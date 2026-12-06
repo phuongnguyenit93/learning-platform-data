@@ -1,43 +1,43 @@
-# Xác định chủ sở hữu và quy trình cập nhật tài liệu theo thay đổi phần mềm
+# Defining Ownership and Processes for Updating Documentation Alongside Software Changes
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objective and context
 
-TechDocs đưa tài liệu kỹ thuật vào cùng trải nghiệm khám phá phần mềm của Backstage. Tuy nhiên, việc tạo được một trang tài liệu chưa bảo đảm trang đó có người chịu trách nhiệm, còn đúng với phiên bản phần mềm đang chạy hoặc được cập nhật khi API, cấu hình và quy trình vận hành thay đổi.
+TechDocs brings technical documentation into the same software discovery experience in Backstage. However, being able to create a documentation page does not guarantee that someone is accountable for it, that it matches the running software version, or that it gets updated when APIs, configurations, and operational procedures change.
 
-Một dịch vụ có thể được nhiều nhóm cùng phát triển, nhưng cần có một đầu mối chịu trách nhiệm cuối cùng về tài liệu của dịch vụ. Khi thay đổi phần mềm được đề xuất, nhóm cần xác định tài liệu nào bị ảnh hưởng, ai phải cập nhật, ai duyệt và cách kiểm tra bản tài liệu mới được build/publish thành công.
+A service may be developed by multiple teams, yet there must be one point of ultimate accountability for the service's documentation. When software changes are proposed, the team needs to determine which documents are affected, who must update them, who approves them, and how to verify the new documentation version builds and publishes cleanly.
 
-Bài học thuộc chương **TechDocs** của module `DEVOPS_BACKSTAGE`, tập trung vào quản trị vòng đời tài liệu theo mô hình docs-like-code:
+This lesson belongs to the **TechDocs** chapter of module `DEVOPS_BACKSTAGE`, focusing on documentation lifecycle governance under the docs-like-code model:
 
-- Xác định owner bằng Software Catalog và quy ước trách nhiệm của nhóm.
-- Liên kết tài liệu với đúng entity và repository bằng annotation TechDocs.
-- Cập nhật tài liệu cùng thay đổi phần mềm qua pull request.
-- Kiểm tra, build và publish tài liệu trong CI/CD.
-- Theo dõi độ mới, review định kỳ và xử lý tài liệu khi phần mềm thay đổi hoặc ngừng hoạt động.
+- Identifying owners using Software Catalog and team responsibility conventions.
+- Linking documentation to the right entity and repository via TechDocs annotations.
+- Updating documentation alongside software changes via pull requests.
+- Validating, building, and publishing documentation in CI/CD.
+- Tracking freshness, periodic reviews, and handling documentation when software changes or retires.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt owner của phần mềm với người viết/reviewer tài liệu.
-2. Dùng `spec.owner`, `backstage.io/techdocs-ref`, `backstage.io/techdocs-entity` và `backstage.io/techdocs-entity-path` đúng mục đích.
-3. Tổ chức `docs/`, `mkdocs.yml` và `catalog-info.yaml` trong repository.
-4. Thiết kế quy trình cập nhật tài liệu gắn với pull request và thay đổi code.
-5. Tạo pipeline kiểm tra, generate và publish TechDocs.
-6. Xác nhận bản tài liệu được publish tương ứng với commit đã merge.
-7. Quản lý review định kỳ, ownership transfer và tài liệu của service đã deprecated.
+1. Distinguish the software owner from documentation authors/reviewers.
+2. Use `spec.owner`, `backstage.io/techdocs-ref`, `backstage.io/techdocs-entity`, and `backstage.io/techdocs-entity-path` for their intended purposes.
+3. Organize `docs/`, `mkdocs.yml`, and `catalog-info.yaml` in a repository.
+4. Design a documentation update workflow tied to pull requests and code changes.
+5. Build pipelines to validate, generate, and publish TechDocs.
+6. Verify the published documentation version corresponds to the merged commit.
+7. Manage periodic reviews, ownership transfers, and documentation for deprecated services.
 
-## 2. Quyền sở hữu tài liệu trong Software Catalog
+## 2. Documentation ownership in Software Catalog
 
-### 2.1. Owner là đầu mối chịu trách nhiệm cuối cùng
+### 2.1. The owner is the ultimate point of accountability
 
-Trong Catalog, `spec.owner` là entity reference của một User hoặc Group chịu trách nhiệm cuối cùng đối với Component. Backstage mô tả owner là entity có trách nhiệm và thẩm quyền phát triển, duy trì component, đồng thời là đầu mối liên hệ khi có sự cố hoặc yêu cầu tính năng.
+In the Catalog, `spec.owner` is the entity reference of a User or Group with ultimate responsibility for the Component. Backstage defines the owner as the entity responsible and authorized to develop and maintain the component, as well as the contact point for incidents or feature requests.
 
-Ví dụ:
+Example:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
 kind: Component
 metadata:
   name: payment-api
-  description: API xử lý thanh toán
+  description: Payment processing API
   annotations:
     backstage.io/techdocs-ref: dir:.
 spec:
@@ -47,57 +47,57 @@ spec:
   system: payment-platform
 ```
 
-Owner thường nên là một Group đại diện cho đội chịu trách nhiệm lâu dài, thay vì một cá nhân có thể chuyển nhóm hoặc rời tổ chức. Các cá nhân vẫn có thể là tác giả, maintainer hoặc reviewer trong quy trình Git.
+The owner should usually be a Group representing the team with long-term responsibility, rather than an individual who might change teams or leave the organization. Individuals can still serve as authors, maintainers, or reviewers in Git workflows.
 
-`spec.owner` tạo quan hệ `ownedBy` từ Component tới Group/User và quan hệ ngược `ownerOf`. Người dùng có thể dùng Catalog để tìm nhóm chịu trách nhiệm, nhưng trường này chủ yếu phục vụ ownership và khám phá. Nó **không tự động cấp quyền truy cập hoặc authorization** trong runtime system.
+`spec.owner` establishes an `ownedBy` relation from the Component to the Group/User and the inverse `ownerOf` relation. Users can use the Catalog to find the responsible team, though this field primarily serves ownership and discovery. It **does not automatically grant access permissions or authorization** in runtime systems.
 
-### 2.2. Phân biệt owner, author và reviewer
+### 2.2. Distinguishing owner, author, and reviewer
 
-Một quy trình tài liệu rõ ràng cần tách các vai trò:
+A clear documentation workflow separates these roles:
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| Software owner (`spec.owner`) | Chịu trách nhiệm cuối cùng về tính đúng, đủ và khả năng bảo trì của tài liệu dịch vụ |
-| Documentation maintainer | Điều phối cấu trúc tài liệu, navigation, style và các lần review |
-| Author | Cập nhật nội dung theo thay đổi cụ thể |
-| Reviewer/approver | Kiểm tra nội dung, tính chính xác kỹ thuật và khả năng vận hành trước khi merge |
-| Platform/TechDocs maintainer | Duy trì engine, pipeline mẫu, storage, quyền publish và hướng dẫn chung |
+| Software owner (`spec.owner`) | Holds ultimate accountability for the accuracy, completeness, and maintainability of service documentation |
+| Documentation maintainer | Coordinates doc structure, navigation, style, and review cycles |
+| Author | Updates content for specific changes |
+| Reviewer/approver | Verifies content, technical accuracy, and operability before merge |
+| Platform/TechDocs maintainer | Maintains engines, pipeline templates, storage, publish permissions, and shared guidelines |
 
-Một người có thể kiêm nhiều vai trò. Với dịch vụ quan trọng, nên có ít nhất một reviewer khác tác giả để giảm rủi ro tài liệu sai hoặc thiếu góc nhìn vận hành.
+One person may wear multiple hats. For critical services, require at least one reviewer distinct from the author to reduce the risk of inaccurate documentation or missing operational perspectives.
 
-### 2.3. Phân công theo loại tài liệu
+### 2.3. Assigning by documentation type
 
-Không phải mọi trang đều cần cùng một reviewer. Có thể thống nhất ma trận:
+Not every page needs the same reviewer. Agree on a matrix:
 
-| Nhóm tài liệu | Owner nội dung chính | Reviewer bổ sung |
+| Documentation group | Primary content owner | Additional reviewer |
 | --- | --- | --- |
-| Tổng quan kiến trúc, domain và dependency | Service owner/tech lead | Architect hoặc owner của hệ thống phụ thuộc |
-| API contract, event và schema | API owner | Consumer/producer team |
-| Cài đặt, cấu hình và triển khai | Service maintainer | Platform/DevOps |
-| Runbook, alert và xử lý sự cố | On-call/service owner | SRE hoặc operations |
-| Security, secret và quyền truy cập | Security champion/service owner | Security team khi thay đổi có rủi ro |
-| Hướng dẫn phát triển và kiểm thử | Maintainer của codebase | Developer khác trong nhóm |
+| Architecture overview, domain, and dependencies | Service owner/tech lead | Architect or owner of dependent systems |
+| API contracts, events, and schemas | API owner | Consumer/producer team |
+| Installation, configuration, and deployment | Service maintainer | Platform/DevOps |
+| Runbooks, alerts, and incident response | On-call/service owner | SRE or operations |
+| Security, secrets, and access permissions | Security champion/service owner | Security team when changes carry risk |
+| Development and testing guides | Codebase maintainer | Another developer on the team |
 
-Ma trận này là quy ước vận hành của tổ chức, không phải trường metadata được TechDocs tự suy ra. Có thể thể hiện reviewer trong `CODEOWNERS`, branch protection hoặc quy tắc pull request của Git provider.
+This matrix is an organizational operating convention, not a metadata field inferred by TechDocs. Reviewers can be enforced via `CODEOWNERS`, branch protection, or pull request rules in the Git provider.
 
-### 2.4. Khi owner thay đổi
+### 2.4. When ownership changes
 
-Khi chuyển quyền sở hữu service:
+When transferring service ownership:
 
-1. Xác nhận Group mới có người và năng lực duy trì phần mềm.
-2. Cập nhật `spec.owner` trong `catalog-info.yaml`.
-3. Chuyển maintainer/reviewer của thư mục docs và file cấu hình CI.
-4. Cập nhật `CODEOWNERS`, lịch review và liên hệ on-call nếu có.
-5. Chạy lại pipeline để xác nhận tài liệu vẫn build và publish.
-6. Ghi nhận ngày chuyển giao cùng những tài liệu cần review lại.
+1. Confirm the new Group has people and capacity to maintain the software.
+2. Update `spec.owner` in `catalog-info.yaml`.
+3. Transfer maintainer/reviewer roles for the docs directory and CI config files.
+4. Update `CODEOWNERS`, review schedules, and on-call contacts if applicable.
+5. Re-run the pipeline to confirm documentation still builds and publishes.
+6. Record the handover date along with documents needing re-review.
 
-Không để owner trỏ tới Group đã bị xóa hoặc không còn chịu trách nhiệm. Nếu Catalog không tìm thấy owner reference, người xem sẽ khó xác định ai phải xử lý nội dung lỗi thời.
+Never leave owner pointing to a deleted Group or one no longer responsible. If the Catalog cannot resolve the owner reference, readers struggle to determine who must fix outdated content.
 
-## 3. Liên kết entity với nguồn TechDocs
+## 3. Linking an entity to its TechDocs source
 
-### 3.1. Cấu trúc tối thiểu trong repository
+### 3.1. Minimal repository structure
 
-Với tài liệu nằm cùng repository của service, cấu trúc phổ biến:
+For documentation co-located in the service repository, a common structure is:
 
 ```text
 payment-api/
@@ -113,16 +113,16 @@ payment-api/
         └── incident-response.md
 ```
 
-- `catalog-info.yaml` khai báo entity và owner.
-- `mkdocs.yml` định nghĩa tên site, navigation và plugin.
-- `docs/` chứa Markdown và hình ảnh.
-- `docs/index.md` là entry point tối thiểu của site.
+- `catalog-info.yaml` declares the entity and owner.
+- `mkdocs.yml` defines site name, navigation, and plugins.
+- `docs/` holds Markdown and images.
+- `docs/index.md` is the minimal entry point of the site.
 
-Thư mục `docs` có thể đổi tên qua cấu hình MkDocs `docs_dir`; các ví dụ trong bài dùng tên mặc định để dễ thống nhất.
+The `docs` folder can be renamed via MkDocs's `docs_dir` config; examples in this lesson use the default name for consistency.
 
 ### 3.2. backstage.io/techdocs-ref
 
-Annotation `backstage.io/techdocs-ref` cho TechDocs biết nơi lấy source để build tài liệu. Với tài liệu đặt cùng repository và cùng thư mục với `catalog-info.yaml`, giá trị thường dùng là:
+The `backstage.io/techdocs-ref` annotation tells TechDocs where to fetch source to build documentation. When docs sit in the same repository and directory as `catalog-info.yaml`, the typical value is:
 
 ```yaml
 metadata:
@@ -130,13 +130,13 @@ metadata:
     backstage.io/techdocs-ref: dir:.
 ```
 
-`dir:.` biểu thị thư mục hiện tại của descriptor. Khi source docs nằm ở một vị trí khác, annotation có thể dùng location reference URL phù hợp với SCM integration, ví dụ `url:https://github.com/acme/platform-docs/tree/main/payment-api`.
+`dir:.` represents the descriptor's current directory. When source docs live in another location, the annotation can use a location reference URL matching SCM integration, e.g. `url:https://github.com/acme/platform-docs/tree/main/payment-api`.
 
-Nên giữ source docs cùng repository của service khi nội dung mô tả API, cấu hình, triển khai và vận hành của chính service đó. Cách này giúp thay đổi code và tài liệu được review, merge và version cùng nhau.
+Keep source docs in the service's own repository when content describes that service's APIs, configuration, deployment, and operations. This lets code and documentation changes be reviewed, merged, and versioned together.
 
-### 3.3. backstage.io/techdocs-entity và techdocs-entity-path
+### 3.3. backstage.io/techdocs-entity and techdocs-entity-path
 
-Trong một số tổ chức, nhiều Component cùng thuộc một monorepo hoặc chia sẻ một bộ tài liệu. Khi đó, một entity có thể tham chiếu TechDocs được sở hữu bởi entity khác:
+In some organizations, multiple Components belong to one monorepo or share one documentation set. An entity can then reference TechDocs owned by another entity:
 
 ```yaml
 metadata:
@@ -144,9 +144,9 @@ metadata:
     backstage.io/techdocs-entity: component:default/platform-handbook
 ```
 
-`backstage.io/techdocs-entity` trỏ tới entity sở hữu site TechDocs bên ngoài. Cách này cho phép nhiều entity dùng chung một nguồn tài liệu mà không cần nhân bản nội dung hoặc build cùng tài liệu nhiều lần.
+`backstage.io/techdocs-entity` points to the entity owning the external TechDocs site. This lets multiple entities share a single documentation source without duplicating content or building the same docs repeatedly.
 
-Entity sở hữu site cũng cần được đăng ký trong Catalog và có owner chịu trách nhiệm:
+The site-owning entity must also be registered in the Catalog with an accountable owner:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -161,9 +161,9 @@ spec:
   owner: group:default/platform-engineering
 ```
 
-Trong ví dụ này, Platform Engineering chịu trách nhiệm cuối cùng về bộ tài liệu dùng chung. Các Component tham chiếu site bằng entity reference của platform-handbook; việc tham chiếu không làm thay đổi owner của chính Component đó.
+In this example, Platform Engineering holds ultimate accountability for the shared documentation set. Components reference the site via platform-handbook's entity reference; referencing does not alter the Component's own owner.
 
-Nếu muốn mở trực tiếp một thư mục con trong site của entity sở hữu, dùng thêm `backstage.io/techdocs-entity-path`:
+To open directly to a subfolder inside the owning entity's site, also use `backstage.io/techdocs-entity-path`:
 
 ```yaml
 metadata:
@@ -172,140 +172,140 @@ metadata:
     backstage.io/techdocs-entity-path: /services/payment-api
 ```
 
-Không khai báo `techdocs-entity` chỉ vì muốn chỉ định owner của tài liệu theo nghĩa tổ chức. Owner chịu trách nhiệm vẫn được khai báo bằng `spec.owner`; `techdocs-entity` là liên kết tới entity đang sở hữu nội dung TechDocs.
+Do not set `techdocs-entity` merely to indicate the organizational owner of the documentation. Accountable ownership is still declared with `spec.owner`; `techdocs-entity` is a link to the entity owning the TechDocs content.
 
-### 3.4. Phân biệt các trường liên quan
+### 3.4. Distinguishing related fields
 
-| Trường | Câu hỏi được trả lời |
+| Field | Question answered |
 | --- | --- |
-| `spec.owner` | Nhóm/cá nhân nào chịu trách nhiệm cuối cùng về Component? |
-| `backstage.io/techdocs-ref` | TechDocs lấy source tài liệu từ đâu? |
-| `backstage.io/techdocs-entity` | Entity nào sở hữu site TechDocs được chia sẻ? |
-| `backstage.io/techdocs-entity-path` | Nội dung của Component nằm ở đường dẫn nào trong site dùng chung? |
-| `backstage.io/source-location` | Source code của Component nằm ở đâu? |
+| `spec.owner` | Which group/individual holds ultimate accountability for the Component? |
+| `backstage.io/techdocs-ref` | Where does TechDocs fetch documentation source? |
+| `backstage.io/techdocs-entity` | Which entity owns the shared TechDocs site? |
+| `backstage.io/techdocs-entity-path` | At which path in the shared site does the Component's content live? |
+| `backstage.io/source-location` | Where does the Component's source code live? |
 
-Các trường này không thay thế cho nhau. `source-location` nói về repository mã nguồn; `techdocs-ref` nói về nơi build tài liệu. Hai nơi có thể giống nhau hoặc khác nhau tùy cách tổ chức repository.
+These fields do not replace one another. `source-location` refers to the source code repository; `techdocs-ref` refers to where documentation is built from. The two locations may be identical or different depending on repository layout.
 
-## 4. Tổ chức nội dung và navigation bằng MkDocs
+## 4. Organizing content and navigation with MkDocs
 
-### 4.1. Tạo mkdocs.yml
+### 4.1. Creating mkdocs.yml
 
-Ví dụ cấu hình:
+Example configuration:
 
 ```yaml
 site_name: Payment API
-site_description: Hướng dẫn phát triển, triển khai và vận hành Payment API
+site_description: Development, deployment, and operations guide for Payment API
 
 nav:
-  - Tổng quan: index.md
-  - Kiến trúc: architecture.md
+  - Overview: index.md
+  - Architecture: architecture.md
   - API: api.md
-  - Cấu hình: configuration.md
-  - Vận hành:
-      - Triển khai: operations/deployment.md
-      - Xử lý sự cố: operations/incident-response.md
+  - Configuration: configuration.md
+  - Operations:
+      - Deployment: operations/deployment.md
+      - Incident response: operations/incident-response.md
 
 plugins:
   - techdocs-core
 ```
 
-`techdocs-core` cung cấp cấu hình plugin cần thiết cho TechDocs. Với một số cấu hình Backstage, backend có thể tự thêm plugin này nếu thiếu; tuy nhiên khai báo tường minh trong repository giúp build local/CI nhất quán và dễ đọc.
+`techdocs-core` provides plugin settings needed for TechDocs. In some Backstage setups, the backend automatically adds this plugin if missing; however, declaring it explicitly in the repository keeps local/CI builds consistent and legible.
 
-### 4.2. Viết index.md theo nhu cầu người đọc
+### 4.2. Writing index.md for reader needs
 
-Trang chủ nên trả lời nhanh:
+The home page should quickly answer:
 
-- Service này giải quyết vấn đề gì?
-- Ai sở hữu và liên hệ nhóm nào?
-- Bắt đầu phát triển hoặc chạy local từ đâu?
-- API, dependency và kiến trúc nằm ở trang nào?
-- Khi production có sự cố, runbook nào cần mở?
+- What problem does this service solve?
+- Who owns it and which team to contact?
+- Where to start developing or running locally?
+- Which pages hold API, dependencies, and architecture?
+- When production has an incident, which runbook should be opened?
 
-Ví dụ:
+Example:
 
 ```markdown
 # Payment API
 
-Payment API tiếp nhận và xử lý yêu cầu thanh toán của hệ thống.
+Payment API accepts and processes payment requests for the system.
 
 ## Owner
 
 - Team: Payments Platform
 - Catalog entity: component:default/payment-api
 
-## Bắt đầu
+## Getting Started
 
-- [Thiết lập môi trường](configuration.md)
-- [Tổng quan kiến trúc](architecture.md)
+- [Environment configuration](configuration.md)
+- [Architecture overview](architecture.md)
 - [API contract](api.md)
 
-## Vận hành
+## Operations
 
-- [Triển khai](operations/deployment.md)
-- [Xử lý sự cố](operations/incident-response.md)
+- [Deployment](operations/deployment.md)
+- [Incident response](operations/incident-response.md)
 ```
 
-### 4.3. Giữ navigation phản ánh luồng công việc
+### 4.3. Keeping navigation aligned with workflows
 
-Navigation nên tổ chức theo nhiệm vụ người đọc: phát triển, tích hợp, triển khai, vận hành và bảo mật. Tránh tạo menu quá sâu hoặc để các file quan trọng chỉ có thể tìm thấy qua search.
+Navigation should be organized around reader tasks: development, integration, deployment, operations, and security. Avoid overly deep menus or leaving key files discoverable only through search.
 
-Khi thêm, đổi tên hoặc xóa trang:
+When adding, renaming, or deleting a page:
 
-- Cập nhật `nav` trong `mkdocs.yml`.
-- Sửa mọi liên kết nội bộ trỏ tới trang cũ.
-- Kiểm tra hình ảnh, file tải xuống và snippet.
-- Xác nhận trang chủ vẫn dẫn tới các hướng dẫn thường dùng.
+- Update `nav` in `mkdocs.yml`.
+- Fix all internal links pointing to the old page.
+- Verify images, downloadable files, and snippets.
+- Confirm the home page still links to commonly used guides.
 
-## 5. Quy trình cập nhật tài liệu gắn với thay đổi phần mềm
+## 5. Workflow for updating docs alongside software changes
 
-### 5.1. Đưa tài liệu vào cùng pull request
+### 5.1. Including documentation in the same pull request
 
-Khi thay đổi code làm thay đổi cách người khác phát triển, tích hợp hoặc vận hành service, cập nhật tài liệu trong cùng pull request là cách dễ review nhất. Reviewer nhìn được code và mô tả tương ứng tại cùng một revision.
+When a code change alters how others develop, integrate with, or operate a service, updating documentation in the same pull request is easiest to review. Reviewers see the code and its corresponding description at the same revision.
 
-Một pull request thay đổi endpoint API nên đồng thời cập nhật:
+A pull request modifying an API endpoint should simultaneously update:
 
-- API reference hoặc OpenAPI definition.
-- Ví dụ request/response.
-- Authentication, error code và rate limit nếu thay đổi.
-- Hướng dẫn consumer migration nếu có breaking change.
-- Runbook/alert nếu cách vận hành hoặc chẩn đoán đã đổi.
+- API reference or OpenAPI definition.
+- Request/response examples.
+- Authentication, error codes, and rate limits if changed.
+- Consumer migration guide if there is a breaking change.
+- Runbooks/alerts if operations or diagnostics changed.
 
-Không cần thêm một trang mới cho mọi commit. Mục tiêu là tài liệu phản ánh hành vi, contract và quy trình mà người dùng thực sự cần biết.
+You do not need a new page for every commit. The goal is for documentation to reflect the behavior, contracts, and procedures users actually need to know.
 
-### 5.2. Ma trận thay đổi và tài liệu phải xem xét
+### 5.2. Matrix of changes and documents to review
 
-| Thay đổi phần mềm | Tài liệu cần rà soát |
+| Software change | Documentation to review |
 | --- | --- |
-| API endpoint, request/response, event schema | API reference, ví dụ tích hợp, migration guide |
-| Cấu hình, biến môi trường, secret | Configuration, installation, security |
-| Database schema hoặc data migration | Data model, migration, backup/restore, troubleshooting |
-| Dependency, service topology, network | Architecture, dependency map, deployment |
-| Container image, manifest, Helm values | Build, release, deployment, rollback |
-| Alert, metric, log hoặc SLO | Monitoring, alert runbook, incident response |
-| Authentication, authorization, role | Security, access setup, operational runbook |
-| Thay đổi hành vi hoặc business rule | Overview, user guide, API behavior, examples |
-| Deprecation hoặc removal | Deprecation notice, migration path, release notes |
+| API endpoint, request/response, event schema | API reference, integration examples, migration guide |
+| Configuration, environment variables, secrets | Configuration, installation, security |
+| Database schema or data migration | Data model, migration, backup/restore, troubleshooting |
+| Dependencies, service topology, network | Architecture, dependency map, deployment |
+| Container image, manifests, Helm values | Build, release, deployment, rollback |
+| Alerts, metrics, logs, or SLOs | Monitoring, alert runbooks, incident response |
+| Authentication, authorization, roles | Security, access setup, operational runbooks |
+| Behavior or business rule changes | Overview, user guide, API behavior, examples |
+| Deprecation or removal | Deprecation notice, migration path, release notes |
 
-Ma trận này có thể được dùng làm checklist trong pull request template. Nếu thay đổi không ảnh hưởng tài liệu, tác giả nên ghi lý do ngắn gọn để reviewer hiểu vì sao không cần cập nhật.
+This matrix can serve as a checklist in pull request templates. If a change does not affect documentation, the author should briefly explain why no update is needed so reviewers understand.
 
-### 5.3. Quy trình pull request
+### 5.3. Pull request workflow
 
-Một quy trình chuẩn:
+A standard workflow:
 
-1. Tác giả xác định thay đổi có ảnh hưởng tài liệu nào.
-2. Tác giả cập nhật Markdown, hình ảnh, `mkdocs.yml` và metadata cần thiết.
-3. CI chạy lint, link check và TechDocs build.
-4. Reviewer code kiểm tra hành vi phần mềm.
-5. Owner hoặc documentation reviewer kiểm tra nội dung, ví dụ và hướng dẫn vận hành.
-6. Pull request chỉ được merge khi các check bắt buộc đạt.
-7. Khi commit được merge vào branch phát hành, pipeline publish TechDocs.
-8. Owner kiểm tra trang đã publish trên Backstage và xác nhận liên kết, navigation, ảnh cùng nội dung quan trọng.
+1. Author identifies which documentation is affected by the change.
+2. Author updates Markdown, images, `mkdocs.yml`, and needed metadata.
+3. CI runs linting, link checks, and TechDocs build.
+4. Code reviewers verify software behavior.
+5. Owner or documentation reviewer checks content, examples, and operational instructions.
+6. Pull request is only merged once required checks pass.
+7. Once the commit merges into the release branch, the pipeline publishes TechDocs.
+8. Owner inspects the published page on Backstage and confirms links, navigation, images, and key content.
 
-Với thay đổi khẩn cấp, có thể cập nhật runbook ngay sau khi khắc phục sự cố, nhưng cần tạo follow-up để đưa nội dung về repository và quy trình review chuẩn.
+For emergency changes, a runbook may be updated immediately after incident resolution, but a follow-up must bring the content back into the repository and standard review workflow.
 
-### 5.4. Dùng CODEOWNERS hoặc cơ chế review tương đương
+### 5.4. Using CODEOWNERS or equivalent review mechanisms
 
-Ví dụ `CODEOWNERS`:
+Example `CODEOWNERS`:
 
 ```text
 /docs/                         @acme/payments-platform
@@ -315,26 +315,26 @@ Ví dụ `CODEOWNERS`:
 /catalog-info.yaml             @acme/platform-engineering
 ```
 
-Đây là cú pháp minh họa cho GitHub; với GitLab, Bitbucket hoặc hệ thống khác, cấu hình approval tương ứng. Đảm bảo owner của tài liệu có thể được yêu cầu review, không chỉ một tài khoản cá nhân đã rời nhóm.
+This is illustrative GitHub syntax; for GitLab, Bitbucket, or other systems, configure corresponding approval rules. Ensure documentation owners can be requested for review, rather than relying on an individual account that may have left the team.
 
-## 6. Tự động kiểm tra, build và publish TechDocs
+## 6. Automating TechDocs checks, build, and publish
 
-### 6.1. Phân biệt build và publish
+### 6.1. Distinguishing build and publish
 
-Quy trình CI/CD thường có các bước:
+CI/CD workflows typically contain these steps:
 
-1. Checkout commit nguồn.
-2. Cài `@techdocs/cli`, MkDocs và plugin phụ thuộc.
-3. Validate cấu trúc và liên kết.
-4. Generate static site bằng TechDocs CLI.
-5. Publish site lên storage.
-6. Backstage `techdocs-backend` đọc static files từ storage để TechDocs Reader hiển thị.
+1. Check out source commit.
+2. Install `@techdocs/cli`, MkDocs, and dependent plugins.
+3. Validate structure and links.
+4. Generate static site via TechDocs CLI.
+5. Publish site to storage.
+6. Backstage `techdocs-backend` reads static files from storage for TechDocs Reader to display.
 
-Trong production, kiến trúc được Backstage khuyến nghị là build docs trong CI/CD và publish vào cloud storage như S3, GCS hoặc Azure Blob Storage. `techdocs-backend` chỉ cần quyền đọc storage; CI/CD cần quyền ghi để publish.
+In production, the Backstage-recommended architecture is building docs in CI/CD and publishing to cloud storage such as S3, GCS, or Azure Blob Storage. `techdocs-backend` only needs storage read permissions; CI/CD needs write permissions to publish.
 
-### 6.2. Cấu hình builder và publisher
+### 6.2. Configuring builder and publisher
 
-Với production build bên ngoài:
+For external production builds:
 
 ```yaml
 techdocs:
@@ -345,22 +345,22 @@ techdocs:
       bucketName: ${TECHDOCS_S3_BUCKET}
 ```
 
-Ví dụ trên minh họa AWS S3; cấu trúc credential và publisher chi tiết cần theo provider đang dùng. Khi `builder` là `external`, `techdocs-backend` chỉ fetch tài liệu đã được CI build/publish, không build lại khi người dùng mở trang.
+The example above illustrates AWS S3; detailed credentials and publisher configuration depend on the provider in use. When `builder` is `external`, `techdocs-backend` only fetches docs already built/published by CI, without rebuilding when users open pages.
 
-Chế độ `local` phù hợp cho trải nghiệm out-of-the-box hoặc môi trường phát triển. Với hệ thống production nhiều replica, storage ngoài giúp site tồn tại độc lập với filesystem của từng pod và tránh mỗi backend instance có bản docs khác nhau.
+`local` mode suits out-of-the-box testing or development environments. For multi-replica production systems, external storage keeps sites independent of individual pod filesystems and prevents backend instances from serving different doc versions.
 
-### 6.3. Pipeline generate và publish
+### 6.3. Generate and publish pipeline
 
-Các lệnh cốt lõi:
+Core commands:
 
 ```bash
-# Preview tài liệu trong môi trường giống Backstage
+# Preview documentation in a Backstage-like environment
 npx @techdocs/cli serve
 
-# Generate site từ repository hiện tại
+# Generate site from current repository
 npx @techdocs/cli generate --no-docker --source-dir . --output-dir ./site
 
-# Publish site cho Catalog entity
+# Publish site for Catalog entity
 npx @techdocs/cli publish \
   --publisher-type awsS3 \
   --storage-name "$TECHDOCS_S3_BUCKET" \
@@ -369,20 +369,20 @@ npx @techdocs/cli publish \
   --skip-if-unchanged
 ```
 
-`generate` tạo static site và content hash để nhận diện nội dung. `publish --skip-if-unchanged` có thể bỏ qua upload nếu output không đổi. Entity triplet phải khớp namespace/kind/name của entity Catalog; không lấy tên hiển thị hoặc URL repository thay thế.
+`generate` creates the static site and a content hash to identify content. `publish --skip-if-unchanged` can skip upload if output is unchanged. The entity triplet must match the Catalog entity's `namespace/kind/name`; do not substitute display name or repository URL.
 
-### 6.4. Trigger CI theo thay đổi
+### 6.4. Triggering CI on changes
 
-Pipeline có thể chạy khi:
+Pipelines can run when:
 
-- `docs/**` thay đổi.
-- `mkdocs.yml` thay đổi.
-- `catalog-info.yaml` thay đổi.
-- File nguồn có ảnh hưởng tới contract hoặc quy trình mà docs mô tả thay đổi.
+- `docs/**` changes.
+- `mkdocs.yml` changes.
+- `catalog-info.yaml` changes.
+- Source files affecting contracts or procedures described in docs change.
 
-Nếu pipeline chỉ trigger theo `docs/**`, thay đổi API hoặc cấu hình có thể bị bỏ sót dù cần cập nhật tài liệu. Một lựa chọn an toàn là chạy TechDocs validation/build trên mọi pull request vào branch chính; publish chỉ chạy sau khi merge hoặc release.
+If a pipeline triggers only on `docs/**`, API or configuration changes needing doc updates can be missed. A safe option is running TechDocs validation/build on every pull request into the main branch; publish only runs after merge or release.
 
-Ví dụ GitHub Actions rút gọn:
+Abbreviated GitHub Actions example:
 
 ```yaml
 name: Validate and publish TechDocs
@@ -442,53 +442,53 @@ jobs:
             --skip-if-unchanged
 ```
 
-Đây là mẫu minh họa; hãy pin phiên bản Node/Python/CLI phù hợp với toolchain đã kiểm thử trong tổ chức. Với repository dùng monorepo, chỉ định `--source-dir` tới đúng thư mục component và cấu hình entity path phù hợp. Không đưa credential publish vào job chạy cho pull request từ fork hoặc untrusted branch.
+This is an illustrative template; pin Node/Python/CLI versions matching the toolchain tested in your organization. For monorepos, pass `--source-dir` to the exact component directory and configure the right entity path. Do not expose publish credentials to jobs running for pull requests from forks or untrusted branches.
 
-Mẫu trên minh họa cách cấp credential qua CI secrets để dễ hiểu luồng publish. Với GitHub Actions production, nên ưu tiên OIDC/workload identity để đổi identity của workflow thành credential ngắn hạn qua IAM role; giới hạn trust policy theo repository, branch hoặc environment được phê duyệt. Với CI provider khác, dùng secret manager và token ngắn hạn theo khả năng của nền tảng, tránh access key dài hạn.
+The template above illustrates supplying credentials via CI secrets to make the publish flow clear. For production GitHub Actions, prefer OIDC/workload identity to exchange workflow identity for short-lived credentials via an IAM role; restrict the trust policy by approved repository, branch, or environment. For other CI providers, use secret managers and short-lived tokens per platform capabilities, avoiding long-lived access keys.
 
-### 6.5. Tách quyền build và quyền publish
+### 6.5. Separating build permissions and publish permissions
 
-CI/CD publisher cần quyền ghi vào prefix/bucket TechDocs; `techdocs-backend` chỉ cần quyền đọc. Nếu dùng storage dùng chung:
+The CI/CD publisher needs write access to the TechDocs prefix/bucket; `techdocs-backend` only needs read access. When using shared storage:
 
-- Giới hạn CI credential vào bucket/prefix cần publish.
-- Hạn chế quyền xóa nếu pipeline chỉ cần upload/update.
-- Không cho frontend truy cập trực tiếp bucket private.
-- Để `techdocs-backend` làm điểm đọc tài liệu qua cơ chế xác thực của Backstage.
-- Xoay vòng credential và tránh in token vào log.
+- Scope CI credentials to the target publish bucket/prefix.
+- Restrict delete permissions if the pipeline only needs to upload/update.
+- Do not let the frontend access private buckets directly.
+- Keep `techdocs-backend` as the read point via Backstage's authentication mechanism.
+- Rotate credentials and avoid printing tokens in logs.
 
-## 7. Quản lý chất lượng và độ mới của tài liệu
+## 7. Managing documentation quality and freshness
 
-### 7.1. CI kiểm tra được gì?
+### 7.1. What can CI verify?
 
-CI có thể xác nhận:
+CI can confirm:
 
-- MkDocs parse được mkdocs.yml.
-- Các trang được liệt kê trong nav tồn tại.
-- Markdown và asset được build.
-- Plugin/extension cần thiết đã cài.
-- Liên kết nội bộ có thể được kiểm tra bằng công cụ link checker.
-- TechDocs CLI generate được output hợp lệ.
-- Publish hoàn tất và đúng entity triplet.
+- MkDocs parses mkdocs.yml.
+- Pages listed in nav exist.
+- Markdown and assets build.
+- Required plugins/extensions are installed.
+- Internal links can be checked using link checker tools.
+- TechDocs CLI generates valid output.
+- Publish completes under the exact entity triplet.
 
-CI không thể tự chứng minh mọi câu hướng dẫn là đúng với hành vi thực tế. Ví dụ lệnh deployment vẫn có thể build thành công dù flag đã lỗi thời hoặc runbook chỉ sai tên dashboard. Những điểm này cần reviewer kỹ thuật và kiểm tra thực hành.
+CI cannot prove every instruction matches real-world behavior. For instance, a deployment command can still build cleanly even if a flag is obsolete or a runbook names the wrong dashboard. These require technical reviewers and hands-on verification.
 
-### 7.2. Xác định chu kỳ review
+### 7.2. Defining review cadence
 
-Đề xuất lịch review theo mức độ thay đổi:
+Suggested review schedule by rate of change:
 
-| Loại tài liệu | Chu kỳ gợi ý | Sự kiện buộc review sớm |
+| Documentation type | Suggested cadence | Event triggering early review |
 | --- | --- | --- |
-| API contract và integration guide | Mỗi thay đổi API; rà soát theo release | Breaking change, schema change |
-| Deployment và configuration | Mỗi thay đổi pipeline/manifest/config | Thay cluster, secret, network, runtime |
-| Runbook và incident response | Sau mỗi incident liên quan; review định kỳ hàng quý | Alert, SLO, dependency hoặc on-call thay đổi |
-| Architecture và dependency | Khi topology thay đổi; rà soát nửa năm | Thêm/bỏ service, database, queue hoặc trust boundary |
-| Onboarding/development guide | Rà soát nửa năm | Toolchain, build/test command hoặc local setup thay đổi |
+| API contracts and integration guides | Every API change; review per release | Breaking change, schema change |
+| Deployment and configuration | Every pipeline/manifest/config change | Cluster, secret, network, or runtime change |
+| Runbooks and incident response | After every related incident; quarterly review | Alert, SLO, dependency, or on-call change |
+| Architecture and dependencies | When topology changes; semi-annual review | Adding/removing services, databases, queues, or trust boundaries |
+| Onboarding/development guides | Semi-annual review | Toolchain, build/test command, or local setup change |
 
-Chu kỳ trên là chính sách tham khảo của tổ chức, không phải tính năng lịch tự động được TechDocs cung cấp.
+The cadence above is an organizational reference policy, not an automatic scheduling feature provided by TechDocs.
 
-### 7.3. Ghi nhận ngày review và tình trạng tài liệu
+### 7.3. Recording review dates and documentation status
 
-Có thể thêm phần metadata ở đầu trang hoặc một trang docs/maintenance.md:
+You can add metadata at the top of pages or a `docs/maintenance.md` page:
 
 ```markdown
 ## Documentation maintenance
@@ -497,157 +497,157 @@ Có thể thêm phần metadata ở đầu trang hoặc một trang docs/mainten
 - Reviewers: Payments Platform, SRE
 - Last reviewed: 2026-11-15
 - Review cadence: quarterly
-- Source revision: cập nhật theo commit của repository
+- Source revision: updated per repository commit
 ```
 
-Thông tin này là quy ước nội dung do nhóm duy trì. TechDocs không tự xác nhận Last reviewed có đúng hay không. Nếu muốn dashboard freshness tự động, tổ chức cần xây dựng automation/metadata convention riêng và đối chiếu với Git history hoặc Catalog.
+This information is a team-maintained content convention. TechDocs does not automatically verify whether Last reviewed is accurate. If an organization wants automated freshness dashboards, it must build its own automation/metadata convention and cross-check against Git history or the Catalog.
 
-### 7.4. Tránh tài liệu lỗi thời
+### 7.4. Avoiding stale documentation
 
-Các dấu hiệu cần kiểm tra:
+Signs to check for:
 
-- Lệnh CLI không còn tồn tại hoặc tham số đã đổi.
-- Ảnh chụp giao diện không còn giống hệ thống hiện tại.
-- URL dashboard, service endpoint hoặc owner group đã đổi.
-- Ví dụ cấu hình chứa secret giả lập không an toàn hoặc tên môi trường cũ.
-- Runbook nhắc tới alert, metric hoặc cluster đã bị xóa.
-- API docs không còn khớp schema đang publish.
+- CLI commands that no longer exist or whose flags changed.
+- UI screenshots that no longer resemble the current system.
+- Changed dashboard URLs, service endpoints, or owner groups.
+- Configuration examples containing unsafe mock secrets or old environment names.
+- Runbooks referencing deleted alerts, metrics, or clusters.
+- API docs no longer matching published schemas.
 
-Đối với runbook quan trọng, nên thực hành theo lịch hoặc trong game day. Một trang build thành công nhưng không ai có thể làm theo vẫn là tài liệu chất lượng thấp.
+For critical runbooks, practice them on schedule or during game days. A page that builds cleanly yet nobody can follow remains low-quality documentation.
 
-### 7.5. Gắn tài liệu với phiên bản phần mềm
+### 7.5. Tying documentation to software versions
 
-Với mô hình docs-like-code, build TechDocs từ cùng commit/tag với code giúp người đọc truy nguyên nội dung về revision đã phát hành. Trong pipeline, nên lưu commit SHA, release tag hoặc build ID trong metadata/artifact của CI để phục vụ audit.
+Under docs-like-code, building TechDocs from the same commit/tag as code lets readers trace content back to the released revision. Pipelines should retain commit SHA, release tag, or build ID in CI metadata/artifacts for auditability.
 
-Site TechDocs thông thường cho một entity phản ánh lần publish gần nhất của entity đó. Nếu tổ chức cần người dùng đọc tài liệu của nhiều release cũ, hãy thiết kế chiến lược version rõ ràng, chẳng hạn:
+A standard TechDocs site for an entity reflects that entity's latest publish. If your organization needs users to read docs for multiple older releases, design an explicit versioning strategy, such as:
 
-- Duy trì tài liệu versioned trong repository và navigation có liên kết tới từng release.
-- Tạo entity/site riêng cho tài liệu phiên bản dài hạn.
-- Dùng hệ thống documentation versioning phù hợp với engine và đã được kiểm thử với TechDocs.
+- Maintaining versioned documentation in the repository with navigation linking to each release.
+- Creating separate entities/sites for long-term versioned docs.
+- Using a documentation versioning system compatible with the engine and tested with TechDocs.
 
-Không giả định rằng chỉ tạo Git tag là Backstage tự động hiển thị bộ chọn phiên bản tài liệu. Cần kiểm tra cách publish, storage path và liên kết giữa từng release trước khi công bố quy trình versioned docs.
+Do not assume simply creating a Git tag makes Backstage automatically display a documentation version selector. Verify how publishing, storage paths, and links between releases behave before announcing a versioned docs process.
 
-## 8. Vòng đời tài liệu khi service thay đổi hoặc ngừng hoạt động
+## 8. Documentation lifecycle when services change or retire
 
-### 8.1. Thay đổi lớn và breaking change
+### 8.1. Major changes and breaking changes
 
-Khi API hoặc hành vi service thay đổi không tương thích:
+When a service's API or behavior changes incompatibly:
 
-1. Ghi rõ phiên bản/commit áp dụng thay đổi.
-2. Cập nhật API reference và migration guide.
-3. Nêu thời hạn hỗ trợ phiên bản cũ nếu có.
-4. Cập nhật ví dụ tích hợp và runbook.
-5. Thêm liên kết từ tài liệu cũ tới hướng dẫn mới.
-6. Publish TechDocs sau khi thay đổi được merge/release.
+1. State clearly which version/commit the change applies to.
+2. Update the API reference and migration guide.
+3. State support timelines for older versions if any.
+4. Update integration examples and runbooks.
+5. Add links from older docs to the new guide.
+6. Publish TechDocs after the change merges/releases.
 
-Không âm thầm thay nội dung của một hướng dẫn cũ nếu người dùng vẫn cần nó để vận hành phiên bản đang chạy. Hãy phân biệt hướng dẫn cho release hiện tại và hướng dẫn migration.
+Do not silently overwrite an older guide if users still need it to operate a running version. Distinguish instructions for the current release from migration guides.
 
-### 8.2. Deprecated và retired
+### 8.2. Deprecated and retired
 
-Khi Component chuyển sang deprecated:
+When a Component moves to deprecated:
 
-- Cập nhật spec.lifecycle trong Catalog.
-- Ghi cảnh báo trên trang TechDocs với ngày deprecation và mốc kết thúc hỗ trợ.
-- Nêu service thay thế và đường dẫn migration.
-- Giữ runbook cần thiết trong thời gian còn vận hành phiên bản cũ.
-- Chuyển spec.owner nếu trách nhiệm đã được bàn giao.
+- Update spec.lifecycle in the Catalog.
+- Add a notice on the TechDocs page with deprecation date and end-of-support milestone.
+- Name the replacement service and migration path.
+- Keep needed runbooks while old versions remain operating.
+- Transfer spec.owner if responsibilities were handed over.
 
-Khi service đã retired:
+When a service is retired:
 
-- Xác nhận không còn consumer hoặc workload cần tài liệu.
-- Lưu trữ tài liệu theo chính sách audit/retention.
-- Gỡ liên kết hoặc entity khỏi trải nghiệm active khi phù hợp.
-- Giữ một trang tombstone ngắn nêu trạng thái retired, ngày kết thúc và service thay thế nếu người dùng vẫn có thể tìm tới.
+- Confirm no consumers or workloads still need the documentation.
+- Archive documentation per audit/retention policy.
+- Remove links or entities from active experiences when appropriate.
+- Keep a brief tombstone page stating retired status, end date, and replacement service if users might still search for it.
 
-Không xóa repository hoặc bucket docs ngay khi xóa Component khỏi Catalog nếu tổ chức vẫn có nghĩa vụ lưu trữ hoặc cần điều tra sự cố lịch sử.
+Do not immediately delete repositories or docs buckets upon removing a Component from the Catalog if the organization still has retention obligations or needs historical incident investigation.
 
-### 8.3. Tài liệu dùng chung trong monorepo
+### 8.3. Shared documentation in a monorepo
 
-Khi một site TechDocs phục vụ nhiều Component:
+When a single TechDocs site serves multiple Components:
 
-- Chọn một entity làm owner của site và gán spec.owner cho entity đó.
-- Dùng backstage.io/techdocs-entity để các Component khác tham chiếu site chung.
-- Dùng backstage.io/techdocs-entity-path khi cần mở đúng thư mục tài liệu của Component.
-- Xác định owner của từng phần nội dung trong CODEOWNERS hoặc quy trình review.
-- Trigger build khi bất kỳ phần source nào của site chung thay đổi.
+- Choose one entity as the site owner and assign spec.owner to that entity.
+- Use backstage.io/techdocs-entity so other Components reference the shared site.
+- Use backstage.io/techdocs-entity-path when needing to open a Component's exact documentation section.
+- Define content section owners in CODEOWNERS or review processes.
+- Trigger builds whenever any part of the shared site's source changes.
 
-Một site dùng chung giảm số lần build và tránh trùng lặp nội dung, nhưng cần quy định ai duyệt thay đổi vì một pull request có thể ảnh hưởng nhiều Component.
+A shared site reduces build counts and avoids content duplication, but requires clear approval rules because a single pull request can affect multiple Components.
 
-## 9. Bảo mật và kiểm soát nguồn tài liệu
+## 9. Security and documentation source controls
 
-TechDocs tạo static site từ nội dung và plugin MkDocs. Do đó:
+TechDocs builds static sites from content and MkDocs plugins. Therefore:
 
-- Không đưa token, private key, password, connection string hoặc dữ liệu production nhạy cảm vào Markdown, ví dụ hay ảnh chụp màn hình.
-- Dùng secret giả lập và dữ liệu đã ẩn danh trong ví dụ.
-- Kiểm tra file đính kèm, ảnh và output log trước khi publish.
-- Chỉ cho CI/CD ghi vào storage prefix cần thiết; techdocs-backend dùng quyền đọc.
-- Không mở public bucket nếu tài liệu chứa thông tin nội bộ.
-- Kiểm tra plugin/extension MkDocs trước khi cho phép dùng trong build.
+- Do not place tokens, private keys, passwords, connection strings, or sensitive production data in Markdown, examples, or screenshots.
+- Use mock secrets and anonymized data in examples.
+- Check attachments, images, and output logs before publishing.
+- Only allow CI/CD to write to the required storage prefix; techdocs-backend uses read permissions.
+- Do not open public buckets if documentation contains internal information.
+- Review MkDocs plugins/extensions before allowing them in builds.
 
-TechDocs có cơ chế kiểm tra danh sách plugin và Markdown extension được phép. Plugin tùy chỉnh có thể chạy code hoặc tạo outbound request trong lúc build; chỉ mở rộng allowlist khi đã audit plugin và cấu hình của nó. Không thêm plugin lạ chỉ để sửa nhanh một lỗi render.
+TechDocs checks a list of permitted plugins and Markdown extensions. Custom plugins can run code or make outbound requests during build; only expand the allowlist after auditing the plugin and its configuration. Do not add unfamiliar plugins just to quick-fix a rendering issue.
 
-Quyền đọc TechDocs và quyền xem source repository cũng là hai phạm vi khác nhau. Nếu tài liệu chứa thông tin cần bảo mật, cần thiết kế access control ở Backstage/storage và repository phù hợp; không xem spec.owner như một ACL.
+TechDocs read access and source repository read access are also two separate scopes. If documentation contains sensitive information, design appropriate access controls across Backstage/storage and repositories; do not treat spec.owner as an ACL.
 
 ## 10. Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Trang TechDocs không xuất hiện trong Component | Thiếu hoặc sai backstage.io/techdocs-ref | Kiểm tra annotation và location reference |
-| Build báo không tìm thấy mkdocs.yml | File không nằm ở thư mục mà techdocs-ref trỏ tới | Đặt lại source directory hoặc annotation |
-| Build báo thiếu docs/index.md | Chưa có entry point hoặc docs_dir sai | Tạo index.md hoặc cấu hình đúng docs_dir |
-| Navigation trỏ tới trang không tồn tại | nav chưa được cập nhật sau khi đổi tên file | Sửa mkdocs.yml và kiểm tra lại link |
-| Ảnh không hiển thị | Đường dẫn asset sai chữ hoa/thường hoặc không nằm trong source tree | Dùng đường dẫn tương đối và commit asset |
-| CI build thành công nhưng Backstage hiển thị site cũ | Publish sai entity triplet, branch hoặc storage prefix | So sánh namespace/kind/name, commit và publisher config |
-| CI publish bị AccessDenied | Credential thiếu quyền ghi hoặc sai bucket | Kiểm tra IAM và bucket/prefix |
-| Backstage không đọc được site từ storage | Backend thiếu quyền đọc hoặc cấu hình publisher khác CI | Kiểm tra quyền đọc và cấu hình techdocs.publisher |
-| Build local được nhưng CI thất bại | Phiên bản MkDocs/plugin hoặc dependency khác nhau | Pin toolchain và build bằng cùng image/CLI |
-| Plugin MkDocs bị bỏ qua | Plugin không nằm trong allowlist TechDocs | Kiểm tra log và audit plugin trước khi cho phép |
-| Docs không được cập nhật khi source code đổi | CI trigger chỉ theo docs/** | Mở rộng path trigger hoặc chạy build trên mọi PR |
-| Component trỏ tới docs của entity khác | Nhầm techdocs-entity với spec.owner | Kiểm tra entity sở hữu site và owner chịu trách nhiệm |
-| Owner không còn tồn tại | Group bị đổi tên/xóa mà Catalog metadata chưa cập nhật | Chuyển spec.owner sang Group hợp lệ |
+| TechDocs page missing on Component | Missing or wrong backstage.io/techdocs-ref | Check annotation and location reference |
+| Build reports mkdocs.yml not found | File not in directory pointed to by techdocs-ref | Fix source directory or annotation |
+| Build reports docs/index.md missing | Entry point missing or wrong docs_dir | Create index.md or configure right docs_dir |
+| Navigation points to missing page | nav not updated after renaming file | Fix mkdocs.yml and re-verify links |
+| Image fails to display | Asset path casing mismatch or outside source tree | Use relative path and commit asset |
+| CI build succeeds yet Backstage shows old site | Published under wrong entity triplet, branch, or storage prefix | Compare namespace/kind/name, commit, and publisher config |
+| CI publish gets AccessDenied | Credentials lack write permission or wrong bucket | Check IAM and bucket/prefix |
+| Backstage cannot read site from storage | Backend lacks read permission or publisher config differs from CI | Check read permissions and techdocs.publisher config |
+| Local build passes yet CI fails | Different MkDocs/plugin or dependency versions | Pin toolchain and build with same image/CLI |
+| MkDocs plugin ignored | Plugin not on TechDocs allowlist | Check logs and audit plugin before permitting |
+| Docs not updated when source code changes | CI triggers only on docs/** | Expand path triggers or run build on every PR |
+| Component points to another entity's docs | Confused techdocs-entity with spec.owner | Check site-owning entity and accountable owner |
+| Owner no longer exists | Group renamed/deleted without updating Catalog metadata | Transfer spec.owner to a valid Group |
 
-Khi build lỗi, có thể preview từ root repository:
+When builds fail, preview from the repository root:
 
 ```bash
 npx @techdocs/cli serve
 ```
 
-Lệnh này giúp kiểm tra MkDocs và trang TechDocs trong môi trường gần với Backstage trước khi điều tra publisher/storage.
+This command tests MkDocs and TechDocs pages in a Backstage-like environment before investigating publisher/storage.
 
-## 11. Quy trình vận hành mẫu cho DEVOPS_BACKSTAGE
+## 11. Sample operational workflow for DEVOPS_BACKSTAGE
 
-Giả sử payments-platform sở hữu payment-api và nhóm SRE review runbook. Quy trình cập nhật mỗi release:
+Suppose payments-platform owns payment-api and the SRE team reviews runbooks. Update workflow per release:
 
-1. Developer thay đổi API hoặc cấu hình và đánh dấu tài liệu bị ảnh hưởng trong pull request.
-2. Developer cập nhật trang API/configuration tương ứng cùng code.
-3. CI chạy link check, TechDocs generate và kiểm tra Catalog descriptor.
-4. CODEOWNERS yêu cầu payments-platform review nội dung service và SRE review phần docs/operations/.
-5. Khi merge vào main, pipeline publish site cho entity default/Component/payment-api.
-6. TechDocs backend đọc site từ bucket private và trả nội dung cho TechDocs Reader.
-7. Owner mở trang Component trên Backstage, kiểm tra nội dung mới và xác nhận revision publish.
-8. Sau release, nhóm rà soát runbook trong buổi review vận hành; nếu alert hoặc dependency đổi, mở PR cập nhật ngay.
+1. Developer changes an API or configuration and flags affected docs in the pull request.
+2. Developer updates corresponding API/configuration pages alongside code.
+3. CI runs link checks, TechDocs generate, and Catalog descriptor validation.
+4. CODEOWNERS requests payments-platform to review service content and SRE to review docs/operations/.
+5. When merged to main, the pipeline publishes the site for entity default/Component/payment-api.
+6. TechDocs backend reads the site from the private bucket and serves content to TechDocs Reader.
+7. Owner opens the Component page in Backstage, verifies new content, and confirms the published revision.
+8. After release, the team reviews runbooks during operational reviews; if alerts or dependencies change, open a PR to update immediately.
 
-Với monorepo chứa nhiều service, entity sở hữu bộ tài liệu dùng chung có thể là component:default/platform-handbook. Các Component khác tham chiếu bằng backstage.io/techdocs-entity, đồng thời dùng techdocs-entity-path để mở đúng phần tài liệu.
+In a monorepo containing multiple services, the entity owning the shared documentation set might be component:default/platform-handbook. Other Components reference it via backstage.io/techdocs-entity, while using techdocs-entity-path to open their exact documentation section.
 
-## 12. Bài tập thực hành
+## 12. Hands-on exercise
 
-Một tổ chức có ba Component: payment-api, payment-worker và billing-web. Cả ba cùng thuộc System payment-platform; payment-api và payment-worker nằm trong một monorepo, còn billing-web có repository riêng.
+An organization has three Components: payment-api, payment-worker, and billing-web. All three belong to System payment-platform; payment-api and payment-worker live in a monorepo, while billing-web has its own repository.
 
-Hãy thực hiện:
+Perform the following:
 
-1. Chọn owner Group cho từng Component và giải thích trách nhiệm của owner.
-2. Thiết kế cấu trúc docs và mkdocs.yml cho monorepo.
-3. Khai báo backstage.io/techdocs-ref cho entity sở hữu site.
-4. Dùng backstage.io/techdocs-entity và backstage.io/techdocs-entity-path để payment-worker tham chiếu tài liệu chung.
-5. Thiết kế CODEOWNERS cho API, deployment và runbook.
-6. Viết checklist pull request khi đổi endpoint API, secret hoặc Kubernetes manifest.
-7. Xây dựng CI chạy TechDocs build ở pull request và publish sau merge.
-8. Đề xuất chu kỳ review và cách đánh dấu tài liệu lỗi thời.
-9. Mô tả cách lưu tài liệu cũ khi payment-worker được retired.
+1. Choose an owner Group for each Component and explain the owner's responsibilities.
+2. Design the docs structure and mkdocs.yml for the monorepo.
+3. Declare backstage.io/techdocs-ref for the entity owning the site.
+4. Use backstage.io/techdocs-entity and backstage.io/techdocs-entity-path so payment-worker references shared documentation.
+5. Design CODEOWNERS for API, deployment, and runbooks.
+6. Write a pull request checklist for changing an API endpoint, secret, or Kubernetes manifest.
+7. Build CI running TechDocs build on pull requests and publishing after merge.
+8. Propose a review cadence and how to flag stale documentation.
+9. Describe how to archive old documentation when payment-worker is retired.
 
-**Tiêu chí hoàn thành:** Catalog chỉ ra được nhóm chịu trách nhiệm; mỗi entity trỏ đúng site/source; thay đổi code có bước đánh giá tài liệu; CI build/publish đúng entity; reviewer phù hợp phê duyệt; tài liệu cũ có quy trình review, version và retirement.
+**Completion criteria:** Catalog identifies accountable teams; each entity points to the right site/source; code changes include documentation evaluation; CI builds/publishes the right entity; appropriate reviewers approve; legacy docs have review, versioning, and retirement processes.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
 - [Backstage – TechDocs Overview](https://backstage.io/docs/features/techdocs/)
 - [Backstage – Creating and Publishing Documentation](https://backstage.io/docs/features/techdocs/creating-and-publishing/)

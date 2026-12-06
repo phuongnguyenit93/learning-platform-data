@@ -1,14 +1,14 @@
-# Lựa chọn nhánh, tag hoặc commit làm targetRevision
+# Choosing a Branch, Tag, or Commit as targetRevision
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể chọn chiến lược Git revision cho một Application, giải thích sự khác nhau giữa theo dõi nhánh, chọn tag và pin commit, đồng thời liên hệ lựa chọn đó với review, quảng bá môi trường, khả năng tái tạo và khôi phục cấu hình.
+After this lesson, you can choose a Git revision strategy for an Application, explain the difference between tracking a branch, selecting a tag, and pinning a commit, and relate that choice to code review, environment promotion, reproducibility, and configuration rollback.
 
-Bài thuộc chương **Nguồn triển khai** của module `DEVOPS_ARGO_CD`. Trọng tâm là `targetRevision` của **nguồn Git**. Với Helm repository hoặc OCI, field cùng tên chọn loại phiên bản khác; không lấy quy tắc Git áp dụng nguyên xi cho mọi source.
+This lesson belongs to the **Deployment Sources** chapter of the `DEVOPS_ARGO_CD` module. The focus is `targetRevision` for **Git sources**. For Helm repositories or OCI, the same-named field selects a different type of version; do not apply Git rules verbatim to every source type.
 
-## 1. targetRevision chọn phiên bản cấu hình mong muốn
+## 1. targetRevision Selects the Desired Configuration Version
 
-Một source Git có thể như sau:
+A Git source might look like this:
 
 ```yaml
 source:
@@ -17,36 +17,36 @@ source:
   path: apps/catalog/overlays/dev
 ```
 
-Ba phần phối hợp:
+The three parts work together:
 
 ```text
-repoURL → repository nào
-revision → phiên bản nào của repository đó
-path → cấu hình nào trong phiên bản đã chọn
+repoURL → which repository
+revision → which version of that repository
+path → which configuration inside the selected version
 ```
 
-Argo CD resolve reference thành nội dung source, render manifest rồi so sánh với cluster. Thay đổi revision có thể thay trạng thái mong muốn; việc đưa thay đổi vào live state còn phụ thuộc sync và policy. [Tracking Strategies](https://argo-cd.readthedocs.io/en/stable/user-guide/tracking_strategies/).
+Argo CD resolves the reference into source content, renders manifests, and compares them against the cluster. Changing the revision can change the desired state; applying changes to live state still depends on sync and policy. [Tracking Strategies](https://argo-cd.readthedocs.io/en/stable/user-guide/tracking_strategies/).
 
-Một Git revision không tự nói rằng image ứng dụng có cùng tag. Commit cấu hình có thể chứa một image digest hoặc tag bất kỳ đã được chọn trong manifest.
+A Git revision does not automatically imply the application image shares the same tag. A configuration commit can reference any image digest or tag selected inside the manifests.
 
-## 2. So sánh ba chiến lược cơ bản
+## 2. Comparing the Three Basic Strategies
 
-| Lựa chọn | Ví dụ | Mốc có thể thay đổi không? | Để chọn cấu hình tiếp theo |
+| Choice | Example | Can the pointer move? | To select the next configuration |
 | --- | --- | --- | --- |
-| Nhánh | `main`, `release/prod` | Đầu nhánh thay đổi khi nhận commit | Đưa commit thích hợp vào nhánh |
-| Tag | `catalog-v1.4.2` | Có thể bị di chuyển nếu chính sách cho phép | Tạo/chọn tag mới hoặc cập nhật theo quy trình |
-| Commit SHA | SHA đầy đủ đã xác minh | Danh tính commit cố định | Cập nhật targetRevision sang commit khác |
+| Branch | `main`, `release/prod` | Branch head moves when new commits arrive | Land the appropriate commit onto the branch |
+| Tag | `catalog-v1.4.2` | Can be moved if policy allows | Create/select a new tag or update per workflow |
+| Commit SHA | Verified full SHA | Commit identity is fixed | Update `targetRevision` to another commit |
 
-Có hai câu hỏi khác nhau:
+There are two distinct questions:
 
-1. Mốc nguồn có thể tự resolve sang nội dung mới không?
-2. Khi nội dung mong muốn mới xuất hiện, hệ thống có tự sync không?
+1. Can the source pointer automatically resolve to new content?
+2. When new desired content appears, does the system automatically sync?
 
-Câu thứ nhất thuộc chiến lược revision. Câu thứ hai thuộc policy triển khai. Branch không bắt buộc auto-sync; pin commit cũng không bắt buộc manual sync.
+The first belongs to revision strategy. The second belongs to deployment policy. Tracking a branch does not force auto-sync; pinning a commit does not force manual sync.
 
-## 3. Theo dõi nhánh: commit vào nhánh là thay đổi trạng thái đích
+## 3. Tracking a Branch: Commits to the Branch Change the Target State
 
-Ví dụ:
+Example:
 
 ```yaml
 source:
@@ -55,49 +55,49 @@ source:
   path: apps/catalog/overlays/dev
 ```
 
-Giả sử `main` lần lượt trỏ tới A, B và C:
+Suppose `main` points successively to A, B, and C:
 
 ```mermaid
 flowchart LR
     A[Commit A: image 1.4.1] --> B[Commit B: image 1.4.2]
-    B --> C[Commit C: cập nhật cấu hình]
-    REF[Nhánh main] -.-> C
+    B --> C[Commit C: config update]
+    REF[Branch main] -.-> C
 ```
 
-Application theo nhánh sẽ dùng phiên bản mà reference resolve tới khi được kiểm tra. Nếu manifest thay đổi, Argo CD có thể phát hiện diff. Không có một lần rollout bắt buộc cho mọi commit: commit chỉ sửa tài liệu có thể không đổi manifest của Application.
+An Application tracking a branch uses whichever version the reference resolves to when checked. If manifests change, Argo CD can detect a diff. There is no mandatory rollout for every commit: a commit editing only documentation may not change the Application's manifests.
 
-### Khi phù hợp
+### When It Fits
 
-Theo dõi nhánh thường dễ vận hành khi quy trình review đã quy định rằng merge vào nhánh là chấp thuận trạng thái mong muốn cho môi trường tương ứng.
+Branch tracking is usually straightforward to operate when the review process defines merging into the branch as approving the desired state for that environment.
 
-Ví dụ, đội có thể dùng nhánh được bảo vệ và giới hạn người merge. Cơ chế kiểm soát nằm ở quy trình Git và quyền, không phải ở cái tên `main` hoặc `production`.
+For instance, a team can use protected branches and restrict who can merge. Control resides in Git workflow and permissions, not in the name `main` or `production`.
 
-### Điều cần cân nhắc
+### Considerations
 
-- Một thay đổi tới nhánh có thể ảnh hưởng nhiều Application dùng chung source hoặc base.
-- Force push/rewrite có thể thay lịch sử nhánh và làm việc truy vết khó hơn.
-- Để tái hiện một sự cố, cần ghi nhận commit cụ thể đã được resolve hoặc triển khai.
-- Môi trường có thể tiếp tục tiến về các commit sau nếu không có bước kiểm soát khác.
+- One change to a branch can affect multiple Applications sharing a source or base.
+- Force pushes/rewrites can alter branch history and make tracing harder.
+- To reproduce an incident, you must record the specific commit that was resolved or deployed.
+- The environment can keep advancing to subsequent commits if there is no other control gate.
 
-Tên nhánh không tự bảo đảm chất lượng. Một nhánh `release/prod` thiếu kiểm soát vẫn có thể nhận thay đổi chưa được kiểm tra.
+A branch name does not guarantee quality by itself. An uncontrolled `release/prod` branch can still receive unvetted changes.
 
-## 4. HEAD không phải nhánh đang mở trên laptop
+## 4. HEAD Is Not the Branch Currently Open on Your Laptop
 
-Có thể gặp:
+You may encounter:
 
 ```yaml
 targetRevision: HEAD
 ```
 
-Đây là symbolic reference được resolve với repository nguồn, không phải working tree hay nhánh đang checkout trên máy người vận hành. Đừng suy rằng chạy `git switch feature-x` ở laptop sẽ làm Argo CD dùng nhánh đó.
+This is a symbolic reference resolved against the source repository, not the working tree or checked-out branch on an operator's machine. Do not assume running `git switch feature-x` on your laptop will make Argo CD use that branch.
 
-`HEAD` thuận tiện trong ví dụ ban đầu, nhưng trong cấu hình cần đọc rõ ý định, một nhánh cụ thể hoặc commit được chọn có thể dễ review hơn. Nếu dùng `HEAD`, vẫn phải biết remote reference tương ứng resolve tới đâu.
+`HEAD` is convenient in initial examples, but in configurations where intent must be read clearly, a specific branch or chosen commit can be easier to review. If using `HEAD`, you must still know what the corresponding remote reference resolves to.
 
-Git mô tả các dạng reference và cách xác định commit trong tài liệu revision parsing. [git-rev-parse](https://git-scm.com/docs/git-rev-parse).
+Git describes reference forms and commit resolution in its revision parsing documentation. [git-rev-parse](https://git-scm.com/docs/git-rev-parse).
 
-## 5. Chọn tag: mốc phát hành do quy trình đặt tên
+## 5. Selecting a Tag: A Release Milestone Named by Workflow
 
-Ví dụ:
+Example:
 
 ```yaml
 source:
@@ -106,115 +106,115 @@ source:
   path: apps/catalog/overlays/prod
 ```
 
-Tag giúp truyền đạt một mốc được đặt tên, như phiên bản cấu hình đã được kiểm tra. Dễ đọc hơn một SHA dài, nhưng ý nghĩa của tag cần được nhóm định nghĩa.
+Tags help communicate a named milestone, such as a vetted configuration version. They are easier to read than a long SHA, though the meaning of a tag must be defined by the team.
 
-Ví dụ, `catalog-v1.4.2` có thể là phiên bản **repository cấu hình**, không mặc định là version source code hoặc image của ứng dụng. Đọc manifest tại tag để biết image và tài nguyên thực tế.
+For example, `catalog-v1.4.2` may be a **configuration repository** version, not necessarily the application source code or image version. Read the manifests at the tag to see the actual images and resources.
 
-### Tag không tự bất biến
+### Tags Are Not Automatically Immutable
 
-Tag Git có thể bị xóa hoặc trỏ lại nếu phía quản lý cho phép. Nếu cùng tên tag được chuyển từ commit A sang B, một Application theo tag có thể thấy trạng thái đích khác mà field targetRevision không đổi.
+Git tags can be deleted or repointed if administration allows it. If the same tag name is moved from commit A to B, an Application tracking the tag can see a different target state without `targetRevision` changing.
 
-Vì vậy, nếu tag được dùng như bản phát hành đã duyệt, cần chính sách bảo vệ và quy trình tạo tag phù hợp. Khi ghi nhận deployment, vẫn lưu commit thực tế mà tag đã resolve.
+Therefore, if tags are used as approved releases, proper protection policies and tag-creation workflows are needed. When recording a deployment, still save the actual commit the tag resolved to.
 
-### Annotated tag và commit
+### Annotated Tags and Commits
 
-Một annotated tag có thể là tag object trỏ tới commit. Khi muốn lấy SHA của commit để pin, hãy resolve tới commit thay vì mặc định mọi object ID hiển thị cạnh tag đều là commit cần dùng.
+An annotated tag can be a tag object pointing to a commit. When extracting a commit SHA to pin, resolve to the commit rather than assuming any object ID displayed next to a tag is the commit to use.
 
-Ví dụ trong clone đã có tag tương ứng:
+Example in a clone that already has the tag:
 
 ```bash
 git rev-parse --verify 'refs/tags/catalog-v1.4.2^{commit}'
 ```
 
-Lệnh dùng revision thật đang tồn tại; tên tag ở ví dụ cần thay theo repository của bạn. [Cách peel và xác minh revision](https://git-scm.com/docs/git-rev-parse).
+The command uses a real existing revision; replace the example tag name with your repository's tag. [How to peel and verify revisions](https://git-scm.com/docs/git-rev-parse).
 
-## 6. Pin commit: lựa chọn nguồn rõ ràng nhất trong Git
+## 6. Pinning a Commit: The Most Explicit Source Choice in Git
 
-Khi `targetRevision` là một commit SHA đầy đủ, Application chọn cấu hình tại commit đó. Commit mới trên nhánh không tự đưa Application sang bản tiếp theo.
+When `targetRevision` is a full commit SHA, the Application selects the configuration at that commit. New commits on the branch do not automatically advance the Application to the next version.
 
-Quy trình điển hình:
+Typical workflow:
 
 ```text
-Chọn commit đã kiểm tra
-  → ghi SHA vào Application tại nguồn quản lý
-    → review thay đổi revision
-      → sync theo policy
-        → kiểm chứng kết quả
+Choose verified commit
+  → record SHA in Application at authoritative source
+    → review revision change
+      → sync per policy
+        → verify result
 ```
 
-Không dùng một chuỗi SHA tùy ý làm ví dụ chạy thật. Lấy SHA từ repository và xác nhận commit chứa đúng path/manifest mà Application cần.
+Do not use an arbitrary SHA string as a live running example. Obtain the SHA from the repository and confirm the commit contains the right path/manifests needed by the Application.
 
-### Lợi ích
+### Benefits
 
-- Có danh tính nguồn cụ thể để đối chiếu.
-- Dễ chỉ ra cấu hình nào được quảng bá giữa các môi trường.
-- Commit tiếp theo trên nhánh không tự làm trạng thái đích đổi.
-- Quyết định chuyển bản được thể hiện bằng thay đổi revision rõ ràng.
+- Provides a concrete source identity for comparison.
+- Makes it clear which configuration was promoted across environments.
+- Subsequent commits on the branch do not alter the target state automatically.
+- Promotion decisions are expressed as explicit revision changes.
 
-### Chi phí vận hành
+### Operational Cost
 
-Mỗi lần quảng bá cần cập nhật revision hoặc dữ liệu sinh Application theo quy trình. Nếu cấu hình Application được ApplicationSet quản lý, revision cần thay ở template/dữ liệu phù hợp; sửa Application con có thể bị ghi lại.
+Each promotion requires updating the revision or Application-generating data per workflow. If the Application config is managed by an ApplicationSet, the revision must change in the appropriate template/data; editing child Applications directly may be overwritten.
 
-Pin không tự xác nhận commit đã được review hoặc đến từ người đáng tin cậy. Nó xác định nội dung, còn quyền và quy trình nguồn quyết định nội dung đó có được chấp nhận hay không.
+Pinning does not automatically certify that a commit was reviewed or came from a trusted author. It identifies the content, while source permissions and workflow determine whether that content is accepted.
 
-## 7. Tên nhánh và tag giống nhau cần xử lý rõ
+## 7. Identical Branch and Tag Names Must Be Handled Explicitly
 
-Giả sử repository có cả:
+Suppose a repository has both:
 
 ```text
 refs/heads/release-1.4
 refs/tags/release-1.4
 ```
 
-Một targetRevision chỉ ghi `release-1.4` làm ý định khó đọc và có thể gây resolve không như mong đợi. Tài liệu Argo CD có hướng dẫn về Git references mơ hồ. [Handling Ambiguous Git References](https://argo-cd.readthedocs.io/en/stable/user-guide/tracking_strategies/).
+A `targetRevision` written simply as `release-1.4` makes intent hard to read and can resolve unexpectedly. Argo CD documentation covers ambiguous Git references. [Handling Ambiguous Git References](https://argo-cd.readthedocs.io/en/stable/user-guide/tracking_strategies/).
 
-Có thể dùng reference đầy đủ phù hợp, chẳng hạn:
+You can use an appropriate full reference, for example:
 
 ```yaml
 targetRevision: refs/heads/release-1.4
 ```
 
-Hoặc chọn commit đã được resolve chính xác. Điều quan trọng là người review biết bạn muốn theo một nhánh hay chọn một mốc phát hành.
+Or select the exact resolved commit. What matters is that reviewers know whether you intend to track a branch or select a release milestone.
 
-Với tag theo semantic version, một số cấu hình còn dùng ràng buộc như `1.4.*`. Đó là chiến lược chọn tag phù hợp mới hơn, không phải pin một tag duy nhất và không phải pattern chọn branch tùy ý.
+For semantic version tags, some setups also use constraints such as `1.4.*`. That is a strategy to pick newer matching tags, not pinning a single tag and not an arbitrary branch-matching pattern.
 
-## 8. Revision và sync policy là hai trục độc lập
+## 8. Revision and Sync Policy Are Two Independent Axes
 
 | Revision | Manual sync | Automated sync |
 | --- | --- | --- |
-| Branch | Có thể phát hiện diff mới và chờ yêu cầu sync | Có thể đồng bộ thay đổi phù hợp khi được phát hiện |
-| Tag cố định theo chính sách | Chờ quyết định sync khi desired khác live | Có thể tự triển khai desired của tag khi cần theo policy |
-| Commit pin | Cấu hình đích cụ thể, thay live bằng thao tác được yêu cầu | Có thể tự đồng bộ tới commit đã chọn theo điều kiện policy |
+| Branch | Can detect new diff and await sync request | Can sync eligible changes when detected |
+| Policy-immutable tag | Awaits sync decision when desired differs from live | Can automatically deploy the tag's desired state when needed per policy |
+| Pinned commit | Specific target configuration; changes live via requested operation | Can automatically sync to the chosen commit per policy conditions |
 
-`selfHeal` còn liên quan việc sửa lệch do live state thay đổi. Không nên xem pin commit như cách tự động tắt đối soát hoặc tự sửa drift. [Automated Sync Policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/).
+`selfHeal` also deals with correcting drift caused by live state changes. Commit pinning should not be viewed as automatically disabling reconciliation or auto-healing drift. [Automated Sync Policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/).
 
-Ví dụ, production pin commit A nhưng có người sửa image trực tiếp trên cluster. Application vẫn có thể phát hiện khác biệt với A; nếu policy thích hợp cho phép, hệ thống có thể đưa live trở về cấu hình A.
+For example, production pins commit A, yet someone edits an image directly on the cluster. The Application can still detect the difference against A; if the appropriate policy allows, the system can bring live state back to configuration A.
 
-Ngược lại, một Application theo main nhưng manual sync có thể hiện `OutOfSync` trong khi bản cũ vẫn phục vụ ổn. Lựa chọn branch không ép workload phải đổi ngay khi có commit mới.
+Conversely, an Application tracking `main` with manual sync can show `OutOfSync` while the older version continues serving steadily. Choosing a branch does not force workloads to change immediately when a new commit arrives.
 
-## 9. Phân biệt revision yêu cầu, đã so sánh và đã triển khai
+## 9. Distinguishing Requested, Compared, and Deployed Revisions
 
-Đây là điểm quan trọng khi điều tra:
+This is crucial during investigations:
 
-| Loại thông tin | Ví dụ | Câu hỏi |
+| Information type | Example | Question |
 | --- | --- | --- |
-| Revision yêu cầu trong spec | `main` | Application được cấu hình theo nguồn nào? |
-| Commit nguồn được resolve/so sánh | B | Trạng thái đích đang được đối chiếu đến từ đâu? |
-| Revision của lần sync thành công trước | A | Cấu hình nào đã được triển khai thành công theo lịch sử? |
+| Revision requested in spec | `main` | What source is the Application configured to follow? |
+| Resolved/compared source commit | B | Where does the desired state currently being compared come from? |
+| Revision of last successful sync | A | Which configuration was historically deployed successfully? |
 
-Ba giá trị có thể khác nhau hợp lệ.
+All three values can legitimately differ.
 
 ```text
-main đã tới B
-Argo CD đã render và so sánh B
-Cluster vẫn khớp bản triển khai A
-Manual sync chưa chạy
-→ Application có thể OutOfSync so với B
+main has reached B
+Argo CD rendered and compared B
+Cluster still matches deployed version A
+Manual sync has not run
+→ Application can be OutOfSync against B
 ```
 
-Không nói “đã triển khai B” chỉ vì UI đang hiển thị B ở thông tin target. Phải đọc trạng thái operation, lịch sử và tài nguyên thực tế.
+Do not say “B has been deployed” merely because the UI displays B in the target info. Read the operation status, history, and live resources.
 
-Các lệnh quan sát:
+Observation commands:
 
 ```bash
 argocd app get catalog-prod --refresh
@@ -224,60 +224,60 @@ argocd app manifests catalog-prod
 argocd app diff catalog-prod
 ```
 
-Lịch sử hiển thị những lần triển khai được ghi nhận; đối chiếu với source/policy hiện tại và trạng thái workload. [Lệnh app history](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_history/), [lệnh app get](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_get/).
+History shows recorded deployments; cross-reference with current source/policy and workload status. [app history command](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_history/), [app get command](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_get/).
 
-Với nhiều nguồn, mỗi source có revision riêng. Không lấy một SHA đơn để đại diện toàn bộ đầu vào nếu Application thực sự kết hợp chart và values ở các nguồn khác nhau.
+With multiple sources, each source has its own revision. Do not take a single SHA to represent all inputs if the Application actually combines charts and values from different sources.
 
-## 10. Pin commit chưa đủ để bảo đảm tái tạo toàn bộ hệ thống
+## 10. Pinning a Commit Is Not Enough to Guarantee Full System Reproducibility
 
-Kết quả render có thể phụ thuộc vào:
+Render output can depend on:
 
-- Helm values hoặc parameter override trên Application.
-- Kustomize remote base hoặc chart dependency.
-- Phiên bản công cụ render/plugin.
-- Dữ liệu bên ngoài mà plugin đọc.
-- Tag image thay đổi nội dung.
+- Helm values or parameter overrides on the Application.
+- Kustomize remote bases or chart dependencies.
+- Renderer/plugin tool versions.
+- External data read by plugins.
+- Image tags whose contents change.
 
-Ví dụ, commit A chứa Kustomize remote base theo một nhánh di động. Nhánh remote thay đổi có thể làm kết quả khác dù repo chính vẫn ở A. Hoặc manifest ở A dùng image `latest`; cùng cấu hình chưa chứng minh mọi Pod sẽ dùng cùng nội dung image theo thời gian.
+For instance, commit A contains a Kustomize remote base tracking a moving branch. A change on the remote branch can alter output even while the main repo stays at A. Or manifests at A use image `latest`; the same configuration does not prove every Pod will run the same image content over time.
 
-Một mốc tái tạo cần ghi nhận cả revision source, đầu vào render và danh tính artifact/image phù hợp. Đây là phân tích thiết kế của toàn chuỗi, không phải một giới hạn được giải quyết chỉ bằng đổi chuỗi targetRevision.
+A reproducible milestone needs to capture source revisions, render inputs, and appropriate artifact/image identities. This is a design analysis of the entire chain, not a limitation solved solely by changing the `targetRevision` string.
 
-## 11. Chọn chiến lược cho dev, staging và production
+## 11. Choosing Strategies for Dev, Staging, and Production
 
-Không có một cách bắt buộc cho mọi tổ chức. Có thể đánh giá theo mục tiêu:
+There is no single mandatory approach for every organization. Evaluate by goal:
 
-| Nhu cầu | Lựa chọn cần cân nhắc |
+| Need | Choice to consider |
 | --- | --- |
-| Môi trường phát triển theo thay đổi được merge | Branch với policy review phù hợp |
-| Mốc phát hành dễ đọc và được bảo vệ | Tag theo quy trình bất biến của đội |
-| Quảng bá cấu hình cụ thể, dễ kiểm chứng | Commit pin |
-| Tự nhận các bản tag mới trong một dòng phiên bản | Ràng buộc tag/version theo khả năng được hỗ trợ |
-| Tái hiện một lần sự cố | Commit thực tế và các đầu vào/artifact đã ghi nhận |
+| Development environment tracking merged changes | Branch with appropriate review policy |
+| Readable, protected release milestones | Tag under the team's immutability workflow |
+| Specific, verifiable configuration promotion | Pinned commit |
+| Automatically picking up new tags in a version line | Tag/version constraints per supported capability |
+| Reproducing an incident | Actual commit and recorded inputs/artifacts |
 
-Một thiết kế minh họa:
+An illustrative design:
 
 ```text
-Dev     → theo nhánh tích hợp đã kiểm soát
-Staging → chọn commit C để kiểm tra
-Prod    → PR cập nhật targetRevision tới C sau khi đạt tiêu chí
+Dev     → tracks a controlled integration branch
+Staging → selects commit C for verification
+Prod    → PR updates targetRevision to C after criteria pass
 ```
 
-Dev và prod có thể dùng path khác nhau. Cùng commit C chứa các overlay khác nhau không có nghĩa manifest phải giống hệt; cấu hình môi trường có thể khác hợp lệ. Nếu mục tiêu là quảng bá cùng image, đối chiếu image digest hoặc danh tính artifact ngoài việc so SHA cấu hình.
+Dev and prod may use different paths. Having the same commit C contain different overlays does not mean manifests must be identical; environment configurations can legitimately differ. If the goal is to promote the exact same image, compare image digests or artifact identities in addition to comparing config SHAs.
 
-Cũng có thể dùng branch theo môi trường hoặc tag phát hành. Khi đó phải xác định ai được di chuyển mỗi mốc và cách chứng minh bản đã kiểm tra là bản được triển khai.
+Per-environment branches or release tags can also be used. In that case, define who may move each pointer and how to prove the tested version is the one deployed.
 
-## 12. Kiểm tra reference trước khi cấu hình Application
+## 12. Checking References Before Configuring an Application
 
-Từ môi trường client có quyền đọc source, có thể xem remote:
+From a client environment with read access to the source, you can inspect the remote:
 
 ```bash
 git ls-remote https://git.example.com/platform/catalog-deploy.git refs/heads/main
 git ls-remote --tags https://git.example.com/platform/catalog-deploy.git
 ```
 
-`git ls-remote` liệt kê references và object IDs từ remote. Với annotated tag, có thể có thông tin peel bổ sung. [git-ls-remote](https://git-scm.com/docs/git-ls-remote).
+`git ls-remote` lists references and object IDs from the remote. For annotated tags, additional peel info may appear. [git-ls-remote](https://git-scm.com/docs/git-ls-remote).
 
-Trong clone local đã đồng bộ source phù hợp:
+In a local clone synced with the appropriate source:
 
 ```bash
 git rev-parse --verify 'refs/heads/main^{commit}'
@@ -285,59 +285,59 @@ git rev-parse --verify 'refs/tags/catalog-v1.4.2^{commit}'
 git log -1 --oneline
 ```
 
-Nhánh local có thể chưa cập nhật bằng remote, nên không tự xem mọi kết quả local là trạng thái mới nhất của server. Thực hiện fetch phù hợp trước khi quyết định nếu cần, rồi kiểm tra commit và path bạn sẽ chọn.
+Local branches may lag behind the remote, so do not automatically treat local output as the server's latest state. Fetch appropriately before deciding if needed, then check the commit and path you will select.
 
-Các lệnh trên chỉ xác nhận từ môi trường client. Argo CD vẫn cần credential và mạng để truy cập cùng source. Sau khi thay revision, kiểm tra lại kết quả render trong Argo CD trước sync.
+The commands above only confirm from the client environment. Argo CD still needs credentials and networking to access the same source. After changing the revision, verify render output in Argo CD before syncing.
 
-## 13. Thay revision bằng thay đổi có thể review
+## 13. Changing Revision via Reviewable Changes
 
-Khi Application được quản lý từ Git, một thay đổi targetRevision nên thể hiện:
+When an Application is managed from Git, a `targetRevision` change should make clear:
 
-- Mốc cũ và mốc mới, gồm commit đã resolve khi cần.
-- Path và nguồn có giữ đúng phạm vi ứng dụng không.
-- Manifest diff đáng chú ý: image, replica, quyền, cấu hình và tài nguyên bị loại.
-- Kết quả kiểm tra môi trường phù hợp.
-- Chính sách sync và cách khôi phục theo thay đổi đó.
+- Old pointer and new pointer, including resolved commits where needed.
+- Whether path and source remain within the application's scope.
+- Notable manifest diffs: images, replicas, permissions, configuration, and removed resources.
+- Relevant environment verification results.
+- Sync policy and rollback plan for that change.
 
-Đừng thay revision trực tiếp ở UI rồi quên rằng nguồn khai báo có thể đưa nó về giá trị cũ. Cần cập nhật ở bên sở hữu Application hoặc dữ liệu ApplicationSet tương ứng.
+Do not change a revision directly in the UI and forget that the declarative source can revert it to the old value. Update it at the owner of the Application or the corresponding ApplicationSet data.
 
-Một lần quảng bá không chỉ là chọn chữ `prod` trong tên branch. Nó là quyết định đưa một tập cấu hình và artifact được xác định vào một đích có quyền phù hợp.
+A promotion is not just picking the word `prod` in a branch name. It is a decision to deliver a defined set of configuration and artifacts to an authorized target.
 
-## 14. Hệ quả đối với rollback
+## 14. Implications for Rollback
 
-Với branch tracking, nhóm có thể tạo commit hoàn tác hoặc cập nhật cấu hình để desired quay về trạng thái được chọn. Với commit pin, có thể review thay revision trở lại một commit thích hợp. Với tag, nên ưu tiên mốc phát hành rõ ràng thay vì âm thầm chuyển nghĩa tag cũ.
+With branch tracking, the team can create a revert commit or update configuration to return desired state to a chosen state. With commit pinning, you can review changing the revision back to an appropriate commit. With tags, prefer explicit release milestones rather than silently repurposing an old tag.
 
-Argo CD có thao tác rollback theo lịch sử với điều kiện riêng, trong đó tài liệu nêu không thực hiện rollback khi automated sync đang bật. Một thao tác rollback vận hành cũng không tự bảo đảm source mong muốn đã được cập nhật. [Giới hạn auto-sync và rollback](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/).
+Argo CD provides a history-based rollback operation with specific conditions, where documentation states rollback is not performed when automated sync is enabled. An operational rollback also does not automatically guarantee the desired source has been updated. [Auto-sync and rollback limitations](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/).
 
-Nếu Git vẫn yêu cầu bản lỗi, vòng đối soát tiếp theo có thể tiếp tục nhắm tới bản đó theo policy. Quyết định khôi phục bền vững cần được ghi ở nguồn quản lý phù hợp.
+If Git still specifies the faulty version, the next reconciliation cycle may continue targeting that version per policy. Durable recovery decisions should be recorded in the appropriate authoritative source.
 
-Cấu hình cũ cũng không tự đảo ngược dữ liệu hoặc migration. Trước khi chọn lại revision, đánh giá khả năng tương thích của workload và dữ liệu hiện tại.
+Old configuration also does not automatically reverse data changes or migrations. Before re-selecting a prior revision, evaluate compatibility with current workloads and data.
 
-## 15. Những lỗi suy luận thường gặp
+## 15. Common Reasoning Mistakes
 
-| Suy luận | Cách hiểu đúng hơn |
+| Misconception | More accurate understanding |
 | --- | --- |
-| Tag luôn bất biến | Cần chính sách bảo vệ; Git có thể cho phép di chuyển tag |
-| Pin commit nghĩa là tắt auto-sync | Revision và policy là hai trục độc lập |
-| HEAD là branch đang checkout trên máy | Argo CD resolve reference của nguồn remote |
-| Target đang là B nghĩa là B đã được triển khai | Phải xem operation/history và live state |
-| Cùng SHA là mọi thứ chắc chắn giống hệt | Còn path, override, dependency, công cụ và artifact |
-| Có image tag mới thì revision phải tự đổi | Cần luồng cập nhật cấu hình tương ứng |
-| `1.4.*` là pin cố định | Đây có thể là chiến lược chọn tag/version phù hợp mới hơn |
-| Đổi revision chỉ thay image | Cả tập manifest ở path có thể thay đổi |
+| Tags are always immutable | Protection policy is needed; Git may allow moving tags |
+| Pinning a commit means disabling auto-sync | Revision and policy are two independent axes |
+| HEAD is the branch checked out locally | Argo CD resolves the remote source's reference |
+| Target shows B so B is already deployed | Must inspect operation/history and live state |
+| Same SHA guarantees everything is identical | Path, overrides, dependencies, tools, and artifacts also matter |
+| A new image tag makes revision change automatically | Requires a corresponding configuration update flow |
+| `1.4.*` is a fixed pin | This can be a strategy selecting newer matching tags/versions |
+| Changing revision only changes images | The entire set of manifests at `path` can change |
 
-## 16. Bài tập lựa chọn
+## 16. Selection Exercise
 
-Một nhóm có dev cần nhận thay đổi sau merge, staging cần giữ nguyên nguồn trong một đợt kiểm tra và production cần biết chính xác cấu hình đã được chấp thuận. Source chứa cả remote base và image tag có thể đổi nội dung.
+A team has dev needing changes after merge, staging needing a frozen source during a test window, and production needing to know the exact approved configuration. The source contains both a remote base and an image tag whose content can change.
 
-Hãy đề xuất:
+Propose:
 
-1. Mỗi môi trường dùng branch, tag hay commit theo quy trình nào?
-2. Ai được thay đổi mốc được theo dõi?
-3. Làm sao ghi nhận commit thực tế của lần triển khai?
-4. Những đầu vào nào còn phải pin hoặc quản lý để tái tạo?
-5. Nếu prod đang so sánh commit mới nhưng chưa sync, cần đọc gì để biết bản đang chạy?
+1. Which workflow of branch, tag, or commit should each environment use?
+2. Who is permitted to change the tracked pointer?
+3. How do you record the actual commit of a deployment?
+4. Which other inputs must still be pinned or managed for reproducibility?
+5. If prod is comparing a new commit not yet synced, what must you read to know what is currently running?
 
-Gợi ý: không có đáp án duy nhất; cần chứng minh quy trình review, mốc nguồn và lịch sử triển khai rõ ràng. Dependency và artifact phải được kiểm soát cùng source; target revision và lần sync thành công không được đánh đồng.
+Hint: there is no single right answer; you must demonstrate clear review workflows, source milestones, and deployment history. Dependencies and artifacts must be controlled alongside the source; target revision and last successful sync must not be conflated.
 
-Hoàn thành bài khi bạn giải thích được **mốc nào có thể di chuyển, ai được di chuyển nó và commit nào thực sự được so sánh/triển khai**. Lựa chọn targetRevision khi đó trở thành một phần của quy trình phát hành có thể kiểm chứng.
+You have completed the lesson when you can explain **which pointer can move, who can move it, and which commit is actually being compared/deployed**. Choosing `targetRevision` then becomes part of a verifiable release process.

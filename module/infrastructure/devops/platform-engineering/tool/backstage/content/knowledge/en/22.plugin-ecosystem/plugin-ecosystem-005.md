@@ -1,67 +1,67 @@
-# Cấu hình annotation, credential và endpoint theo tài liệu plugin
+# Configuring Annotations, Credentials, and Endpoints per Plugin Documentation
 
-## 1. Cấu hình plugin là một hợp đồng tích hợp
+## 1. Plugin Configuration Is an Integration Contract
 
-Trong module **DEVOPS_BACKSTAGE**, hệ sinh thái plugin kết nối Software Catalog với Git, CI/CD, Kubernetes, chất lượng mã, GitOps, monitoring và các công cụ nội bộ. Một plugin thường cần ba nhóm thông tin:
+In the **DEVOPS_BACKSTAGE** module, the plugin ecosystem connects the Software Catalog to Git, CI/CD, Kubernetes, code quality, GitOps, monitoring, and internal tools. A plugin typically requires three groups of information:
 
-1. **Annotation hoặc entity metadata** để xác định tài nguyên nào thuộc về Component/API/Resource đang mở.
-2. **Endpoint và instance configuration** để biết backend phải truy vấn hệ thống nào, ở host nào và qua API path nào.
-3. **Credential và authentication strategy** để backend hoặc người dùng có quyền truy cập đúng phạm vi dữ liệu.
+1. **Annotations or entity metadata** to identify which external resources belong to the currently open Component/API/Resource.
+2. **Endpoint and instance configuration** so the backend knows which system to query, on which host, and via which API path.
+3. **Credentials and authentication strategy** so the backend or user has access to the appropriate scope of data.
 
-Ba nhóm này có liên quan nhưng không thay thế cho nhau. Một Component có annotation GitHub hợp lệ vẫn không tải được dữ liệu nếu backend chưa có GitHub integration hoặc token không đọc được repository. Tương tự, cấu hình Jenkins endpoint và API key không giúp plugin tìm đúng job nếu annotation jenkins.io/job-full-name sai.
+These three groups are related but do not substitute for one another. A Component with a valid GitHub annotation still cannot load data if the backend lacks a GitHub integration or the token cannot read the repository. Similarly, configuring a Jenkins endpoint and API key will not help the plugin find the right job if the `jenkins.io/job-full-name` annotation is wrong.
 
-Bài học này trình bày quy trình cấu hình plugin theo tài liệu của đúng package/version, phân biệt frontend và backend plugin, annotation contract, endpoint, integration, credential, cấu hình nhiều instance, kiểm tra cấu hình và xử lý lỗi. Các ví dụ dùng GitHub, Jenkins, Kubernetes, SonarQube và Argo CD trong bối cảnh DEVOPS_BACKSTAGE.
+This lesson walks through configuring plugins using the documentation for the exact package/version, distinguishing frontend and backend plugins, annotation contracts, endpoints, integrations, credentials, multi-instance setups, configuration validation, and troubleshooting. Examples use GitHub, Jenkins, Kubernetes, SonarQube, and Argo CD in the DEVOPS_BACKSTAGE context.
 
-## 2. Trước khi cấu hình: xác định plugin và phiên bản
+## 2. Before Configuring: Identify the Plugin and Version
 
-Backstage có plugin core, plugin community và plugin do tổ chức tự phát triển. Chúng có thể có mức độ ổn định, package name, cấu hình và cách đăng ký khác nhau.
+Backstage includes core plugins, community plugins, and organization-developed plugins. They can differ in stability, package names, configuration, and registration methods.
 
-Không nên bắt đầu bằng cách sao chép một app-config.yaml bất kỳ. Trước hết, xác định:
+Do not start by copying an arbitrary `app-config.yaml`. First determine:
 
-| Câu hỏi | Điều cần tìm |
+| Question | What to find |
 | --- | --- |
-| Plugin phục vụ chức năng gì? | Entity tab/card, backend API, catalog ingestion, action hoặc processor |
-| Package nào cần cài? | Frontend, backend, backend module, React helper hoặc common package |
-| Plugin thuộc hệ thống nào? | Legacy frontend, new frontend system, legacy backend hay new backend system |
-| Annotation nào được đọc? | Key chính xác, format value, entity kind và điều kiện hiển thị |
-| Endpoint nào được gọi? | Base URL, API URL, public URL, instance name và path |
-| Authentication nào được hỗ trợ? | Token, API key, username/password, GitHub App, OAuth/OIDC, service account |
-| Permission nào được kiểm tra? | Read, create, update, delete hoặc action-specific permission |
-| Cấu hình có schema không? | Tên field, kiểu dữ liệu, required/optional và secret visibility |
+| What capability does the plugin serve? | Entity tab/card, backend API, catalog ingestion, action, or processor |
+| Which packages must be installed? | Frontend, backend, backend module, React helper, or common package |
+| Which system does the plugin target? | Legacy frontend, new frontend system, legacy backend, or new backend system |
+| Which annotations are read? | Exact key, value format, entity kind, and display conditions |
+| Which endpoints are called? | Base URL, API URL, public URL, instance name, and path |
+| Which authentication is supported? | Token, API key, username/password, GitHub App, OAuth/OIDC, or service account |
+| Which permissions are checked? | Read, create, update, delete, or action-specific permissions |
+| Does configuration have a schema? | Field names, data types, required/optional, and secret visibility |
 
-### 2.1. Đọc đúng tài liệu theo package
+### 2.1. Read the Exact Documentation for the Package
 
-Với mỗi plugin:
+For each plugin:
 
-1. Xác định package name trong registry/workspace.
-2. Đọc README và configuration schema đúng package.
-3. Kiểm tra version đang cài trong package.json và lockfile của ứng dụng.
-4. Đối chiếu tài liệu của tag/release tương ứng, nhất là với plugin community.
-5. Kiểm tra hướng dẫn cài frontend và backend riêng.
-6. Tìm annotation contract và ví dụ Catalog entity.
-7. Kiểm tra backend module/extension point cần đăng ký.
-8. Chạy config validation sau khi hoàn tất.
+1. Identify the package name in the registry/workspace.
+2. Read the README and configuration schema for that exact package.
+3. Check the installed version in the application's `package.json` and lockfile.
+4. Cross-check the documentation for the corresponding tag/release, especially for community plugins.
+5. Review separate installation instructions for frontend and backend.
+6. Find the annotation contract and Catalog entity examples.
+7. Check any backend modules or extension points that must be registered.
+8. Run config validation after finishing.
 
-Trang main của một repository community có thể mô tả API mới hơn package đang cài. Nếu README hiện tại nói một field đã đổi tên hoặc package đã chuyển sang alpha/new frontend system, hãy dùng tài liệu của release tương ứng thay vì đoán.
+The `main` branch of a community repository may describe APIs newer than the package you have installed. If the current README mentions a renamed field or a move to alpha/new frontend system, follow the documentation for your installed release instead of guessing.
 
-### 2.2. Phân biệt plugin frontend và backend
+### 2.2. Distinguish Frontend and Backend Plugins
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| Frontend plugin | Hiển thị entity tab/card, gọi Backstage backend API |
-| Backend plugin | Kết nối endpoint bên ngoài, xác thực, lấy dữ liệu và chuẩn hóa response |
-| Backend module | Mở rộng một backend plugin hiện có qua extension point |
-| Common/React package | Chia sẻ types, API client hoặc helper giữa các plugin |
-| Catalog annotation | Cung cấp external resource ID mà plugin dùng để tra cứu |
-| Integration | Cấu hình cách Backstage đọc/publish dữ liệu qua provider dùng chung |
+| Frontend plugin | Renders entity tabs/cards, calls Backstage backend APIs |
+| Backend plugin | Connects to external endpoints, authenticates, fetches data, and normalizes responses |
+| Backend module | Extends an existing backend plugin via an extension point |
+| Common/React package | Shares types, API clients, or helpers across plugins |
+| Catalog annotation | Supplies the external resource ID the plugin uses for lookups |
+| Integration | Configures how Backstage reads/publishes data through shared providers |
 
-Một số plugin chỉ cần frontend, một số cần cả frontend/backend. Không cài backend package chỉ vì có entity tab, và không cho rằng cài frontend package sẽ tự tạo kết nối tới công cụ ngoài.
+Some plugins require only a frontend, while others require both frontend and backend. Do not install a backend package just because an entity tab exists, and do not assume installing a frontend package will automatically connect to an external tool.
 
-### 2.3. New frontend system và legacy frontend
+### 2.3. New Frontend System vs. Legacy Frontend
 
-Các plugin mới có thể hỗ trợ feature discovery hoặc được đăng ký trong features array. Plugin legacy thường cần import component rồi gắn vào EntityPage.tsx.
+Newer plugins may support feature discovery or be registered in the `features` array. Legacy plugins typically require importing components and wiring them into `EntityPage.tsx`.
 
-New frontend system, ví dụ:
+New frontend system example:
 
 ~~~tsx
 import { createApp } from '@backstage/frontend-defaults';
@@ -77,7 +77,7 @@ export const app = createApp({
 });
 ~~~
 
-Legacy frontend system thường gắn component vào EntityPage:
+Legacy frontend system typically attaches components to `EntityPage`:
 
 ~~~tsx
 import {
@@ -102,34 +102,34 @@ const serviceEntityPage = (
 );
 ~~~
 
-Đây là hai cách tích hợp minh họa cho hai frontend system khác nhau. Không trộn import alpha, legacy, feature discovery và component registration nếu README của plugin không yêu cầu.
+These illustrate two integration approaches for two different frontend systems. Do not mix alpha imports, legacy wiring, feature discovery, and component registration unless the plugin's README requires it.
 
-## 3. Các lớp cấu hình và endpoint trong Backstage
+## 3. Configuration Layers and Endpoints in Backstage
 
-Backstage dùng YAML configuration được ghép từ nhiều file và environment. Plugin chỉ đọc được các giá trị nằm trong schema/config visibility phù hợp.
+Backstage uses YAML configuration merged across multiple files and environments. A plugin can only read values permitted by the appropriate schema and config visibility.
 
-### 3.1. Các file cấu hình thường gặp
+### 3.1. Common Configuration Files
 
-| File | Mục đích |
+| File | Purpose |
 | --- | --- |
-| app-config.yaml | Cấu hình nền dùng chung |
-| app-config.local.yaml | Override local, thường không commit |
-| app-config.production.yaml | Override cho môi trường production |
-| app-config.production.local.yaml | Override production cục bộ nếu deployment sử dụng |
+| `app-config.yaml` | Shared base configuration |
+| `app-config.local.yaml` | Local overrides, typically uncommitted |
+| `app-config.production.yaml` | Production environment overrides |
+| `app-config.production.local.yaml` | Local production overrides if used by deployment |
 
-Có thể chọn môi trường bằng BACKSTAGE_ENV. Ví dụ BACKSTAGE_ENV=staging nạp cấu hình nền và file staging theo thứ tự được Backstage quy định. Local override có độ ưu tiên cao hơn file môi trường tương ứng.
+You can select an environment with `BACKSTAGE_ENV`. For example, `BACKSTAGE_ENV=staging` loads the base configuration and the staging file in the order defined by Backstage. Local overrides take precedence over their corresponding environment files.
 
-Không đặt token thật vào file cấu hình được commit. Với phát triển local, app-config.local.yaml cần được loại khỏi version control; với production, lấy secret từ secret manager hoặc environment injection của deployment.
+Never place real tokens into committed config files. For local development, `app-config.local.yaml` should be excluded from version control; for production, pull secrets from a secret manager or deployment environment injection.
 
-### 3.2. Ba loại URL cần phân biệt
+### 3.2. Three URL Types to Distinguish
 
-| Cấu hình | Ý nghĩa |
+| Configuration | Meaning |
 | --- | --- |
-| app.baseUrl | URL mà trình duyệt dùng để mở Backstage frontend |
-| backend.baseUrl | URL mà frontend và các client gọi Backstage backend |
-| Plugin baseUrl/url | Endpoint của hệ thống ngoài như Jenkins, SonarQube, Argo CD hoặc Kubernetes API |
+| `app.baseUrl` | URL the browser uses to open the Backstage frontend |
+| `backend.baseUrl` | URL the frontend and clients use to call the Backstage backend |
+| Plugin `baseUrl`/`url` | Endpoint of an external system such as Jenkins, SonarQube, Argo CD, or Kubernetes API |
 
-Ví dụ:
+Example:
 
 ~~~yaml
 app:
@@ -145,11 +145,11 @@ sonarqube:
   baseUrl: https://sonarqube.acme.example
 ~~~
 
-app.baseUrl và backend.baseUrl không phải endpoint của Jenkins hoặc SonarQube. Endpoint của mỗi plugin được cấu hình theo key riêng mà package đó định nghĩa.
+`app.baseUrl` and `backend.baseUrl` are not the endpoints of Jenkins or SonarQube. Each plugin's endpoint is configured under the dedicated key defined by that package.
 
-### 3.3. Integration config và plugin config
+### 3.3. Integration Config vs. Plugin Config
 
-integrations là cấu hình provider dùng chung cho các khả năng như đọc repository, publish source hoặc xử lý location. Ví dụ GitHub integration có thể được dùng bởi Catalog, Scaffolder và nhiều plugin khác.
+`integrations` holds shared provider configuration for capabilities like reading repositories, publishing source code, or handling locations. For instance, a GitHub integration can be shared by Catalog, Scaffolder, and other plugins.
 
 ~~~yaml
 integrations:
@@ -158,7 +158,7 @@ integrations:
       token: ${GITHUB_TOKEN}
 ~~~
 
-Plugin config là cấu hình riêng của plugin, thường gồm endpoint, instance, authentication và giới hạn truy vấn:
+Plugin config holds plugin-specific settings, typically including endpoints, instances, authentication, and query limits:
 
 ~~~yaml
 jenkins:
@@ -169,17 +169,17 @@ jenkins:
       apiKey: ${JENKINS_API_KEY}
 ~~~
 
-Không đưa mọi endpoint/token vào integrations. Dùng đúng root key mà README/schema của plugin yêu cầu.
+Do not place every endpoint/token under `integrations`. Use the exact root key required by the plugin's README/schema.
 
-### 3.4. Frontend visibility và backend-only secrets
+### 3.4. Frontend Visibility and Backend-Only Secrets
 
-Backstage configuration schema có thể đánh dấu giá trị được phép expose cho frontend. Theo mặc định, cấu hình plugin chỉ dành cho backend không được gửi xuống trình duyệt.
+Backstage configuration schemas mark which values are allowed to be exposed to the frontend. By default, backend-only plugin configuration is not sent to the browser.
 
-Credential, API key, private key, service account token và password phải là backend-only. Không dùng visibility frontend cho secret. Frontend chỉ nên nhận public URL hoặc dữ liệu đã được backend kiểm tra quyền và chuẩn hóa.
+Credentials, API keys, private keys, service account tokens, and passwords must remain backend-only. Never enable frontend visibility for secrets. The frontend should only receive public URLs or data authorized and normalized by the backend.
 
-### 3.5. Environment variables và secret injection
+### 3.5. Environment Variables and Secret Injection
 
-Ví dụ dùng environment variable:
+Example using environment variables:
 
 ~~~yaml
 sonarqube:
@@ -194,31 +194,31 @@ argocd:
           token: ${ARGOCD_PROD_TOKEN}
 ~~~
 
-Backstage cũng hỗ trợ lấy giá trị cấu hình từ nguồn như $env hoặc $file, tùy config loader và deployment. Với production, ưu tiên secret manager/Kubernetes Secret/secret injection của nền tảng triển khai. Không ghi secret vào log, output của pipeline hoặc generated catalog descriptor.
+Backstage also supports loading configuration values from sources such as `$env` or `$file`, depending on the config loader and deployment. For production, prefer a secret manager, Kubernetes Secrets, or the deployment platform's secret injection. Never write secrets into logs, pipeline outputs, or generated catalog descriptors.
 
-## 4. Endpoint, host và network
+## 4. Endpoints, Hosts, and Networking
 
-Endpoint phải được xác định từ góc nhìn của tiến trình đang gọi nó. Nếu Backstage backend chạy trong Kubernetes, localhost là chính container/pod của backend, không phải máy của developer hoặc máy Jenkins.
+Endpoints must be evaluated from the perspective of the process calling them. If the Backstage backend runs in Kubernetes, `localhost` refers to the backend's own container/pod, not the developer's laptop or the Jenkins host.
 
-### 4.1. Checklist endpoint
+### 4.1. Endpoint Checklist
 
-- Dùng URL có scheme rõ ràng, thường là HTTPS trong production.
-- Hostname phải phân giải được từ backend runtime.
-- Port và path phải đúng API base URL của sản phẩm.
-- Nếu endpoint nằm sau reverse proxy, kiểm tra path prefix và rewrite rules.
-- TLS certificate phải được backend tin cậy.
-- Firewall/network policy cho phép outbound connection.
-- DNS, proxy và service mesh không làm sai route.
-- Không lấy endpoint tùy ý từ Catalog annotation nếu plugin không có allowlist.
+- Use URLs with an explicit scheme, typically HTTPS in production.
+- Hostnames must resolve from the backend runtime.
+- Ports and paths must match the product's API base URL.
+- If an endpoint sits behind a reverse proxy, check path prefixes and rewrite rules.
+- TLS certificates must be trusted by the backend.
+- Firewalls/network policies must allow outbound connections.
+- DNS, proxies, and service meshes must not misroute traffic.
+- Never accept arbitrary endpoints from Catalog annotations unless the plugin enforces an allowlist.
 
-### 4.2. Endpoint nội bộ và endpoint hiển thị cho người dùng
+### 4.2. Internal Endpoints vs. User-Facing Endpoints
 
-Một số plugin hỗ trợ hai URL:
+Some plugins support two URLs:
 
-- URL nội bộ mà backend gọi để lấy dữ liệu.
-- URL công khai mà trình duyệt dùng để mở trang chi tiết trên hệ thống ngoài.
+- An internal URL called by the backend to fetch data.
+- A public URL used by the browser to open detail pages in the external system.
 
-Ví dụ SonarQube plugin có thể hỗ trợ baseUrl cho backend và externalBaseUrl cho URL được hiển thị. Cấu hình này hữu ích khi backend truy cập host private nhưng developer truy cập SonarQube qua domain public.
+For example, the SonarQube plugin can support `baseUrl` for the backend and `externalBaseUrl` for displayed links. This is useful when the backend reaches a private host while developers access SonarQube via a public domain.
 
 ~~~yaml
 sonarqube:
@@ -227,23 +227,23 @@ sonarqube:
   apiKey: ${SONARQUBE_TOKEN}
 ~~~
 
-Chỉ dùng field externalBaseUrl nếu plugin/version đang cài có hỗ trợ. Không tự thêm field cùng tên cho plugin khác.
+Only use `externalBaseUrl` if your installed plugin/version supports it. Do not invent the same field name for other plugins.
 
-### 4.3. TLS, CORS và proxy
+### 4.3. TLS, CORS, and Proxies
 
-Frontend thường gọi Backstage backend, còn backend gọi API ngoài. Vì vậy, phần lớn credential nên ở backend và browser không cần gọi trực tiếp Jenkins/Kubernetes/SonarQube.
+The frontend typically calls the Backstage backend, while the backend calls external APIs. Thus, most credentials stay on the backend and the browser does not need to contact Jenkins/Kubernetes/SonarQube directly.
 
-- Giữ TLS verification bật; cài CA certificate cần thiết vào backend runtime khi dùng CA nội bộ.
-- CORS phải cho phép đúng frontend origin, không mở wildcard kèm credentials.
-- Nếu dùng reverse proxy, cấu hình app.baseUrl, backend.baseUrl, forwarded headers và path routing đồng bộ.
-- Không dùng proxy để che giấu một endpoint sai hoặc bỏ qua kiểm tra TLS.
-- Khi plugin hỗ trợ URL override từ entity, giới hạn bằng allowlist/regex; nếu không có cơ chế kiểm soát, không cho Catalog entity điều khiển host kết nối.
+- Keep TLS verification enabled; install required CA certificates in the backend runtime when using an internal CA.
+- CORS must permit only the appropriate frontend origin, never wildcards with credentials.
+- If using a reverse proxy, configure `app.baseUrl`, `backend.baseUrl`, forwarded headers, and path routing consistently.
+- Do not use a proxy to mask an incorrect endpoint or bypass TLS verification.
+- When a plugin allows URL overrides from entities, restrict them via an allowlist/regex; if no control exists, do not allow Catalog entities to dictate connection hosts.
 
-## 5. Annotation phải khớp với cấu hình plugin
+## 5. Annotations Must Match Plugin Configuration
 
-Annotation là external resource identifier, không phải endpoint hay credential. Plugin thường tra cứu theo key/value chính xác.
+Annotations are external resource identifiers, not endpoints or credentials. Plugins usually perform exact key/value lookups.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 metadata:
@@ -257,21 +257,21 @@ metadata:
     argocd/app-name: payment-service
 ~~~
 
-| Plugin | Annotation | Giá trị phải khớp |
+| Plugin | Annotation | Value must match |
 | --- | --- | --- |
-| GitHub | github.com/project-slug | owner/repository |
-| Jenkins | jenkins.io/job-full-name | instance:folder/job hoặc folder/job |
-| SonarQube | sonarqube.org/project-key | instance/project-key hoặc project key mặc định |
-| Kubernetes | backstage.io/kubernetes-id | Label trên Kubernetes resources |
-| Kubernetes | backstage.io/kubernetes-namespace | Namespace chứa workload |
-| Argo CD | argocd/app-name hoặc argocd/app-selector | Tên application hoặc label selector |
-| Argo CD | argocd/instance-name | Tên instance trong backend config |
+| GitHub | `github.com/project-slug` | `owner/repository` |
+| Jenkins | `jenkins.io/job-full-name` | `instance:folder/job` or `folder/job` |
+| SonarQube | `sonarqube.org/project-key` | `instance/project-key` or default project key |
+| Kubernetes | `backstage.io/kubernetes-id` | Label on Kubernetes resources |
+| Kubernetes | `backstage.io/kubernetes-namespace` | Namespace containing the workload |
+| Argo CD | `argocd/app-name` or `argocd/app-selector` | Application name or label selector |
+| Argo CD | `argocd/instance-name` | Instance name in backend config |
 
-Không đặt API token hoặc password vào annotation. Nếu key/value không được plugin đọc, Catalog vẫn có thể lưu annotation nhưng plugin sẽ không dùng nó.
+Never place API tokens or passwords in annotations. If a key/value is not read by a plugin, the Catalog may still store the annotation, yet the plugin will ignore it.
 
-## 6. GitHub integration: host, API endpoint và credential
+## 6. GitHub Integration: Hosts, API Endpoints, and Credentials
 
-GitHub integration của Backstage được khai báo dưới integrations.github. Cấu hình này hỗ trợ các tính năng dùng chung như đọc repository/location và publish dữ liệu.
+Backstage's GitHub integration is declared under `integrations.github`. This supports shared capabilities such as reading repositories/locations and publishing data.
 
 ### 6.1. GitHub.com
 
@@ -282,7 +282,7 @@ integrations:
       token: ${GITHUB_TOKEN}
 ~~~
 
-Với repository public, một số thao tác có thể hoạt động anonymous. Khi cần private repository hoặc organization data, token phải có quyền phù hợp.
+For public repositories, some operations may work anonymously. For private repositories or organization data, the token must hold appropriate permissions.
 
 ### 6.2. GitHub Enterprise
 
@@ -295,21 +295,21 @@ integrations:
       token: ${GHE_TOKEN}
 ~~~
 
-apiBaseUrl và rawBaseUrl là endpoint theo cách GitHub Enterprise triển khai. Không mặc định mọi doanh nghiệp đều dùng cùng path; kiểm tra URL API và raw content của instance.
+`apiBaseUrl` and `rawBaseUrl` are endpoints matching how GitHub Enterprise is deployed. Do not assume every enterprise instance uses the same paths; verify the instance's API and raw content URLs.
 
-### 6.3. Token scope và GitHub App
+### 6.3. Token Scopes and GitHub Apps
 
-Quyền cần cấp tùy cách dùng:
+Required permissions depend on usage:
 
-| Nhu cầu | Quyền thường cần |
+| Need | Typical permissions needed |
 | --- | --- |
-| Đọc private repository | repo hoặc quyền tương đương của GitHub App |
-| Đọc organization/team data | read:org, read:user, user:email theo use case |
-| Scaffolder publish repository/workflow | repo, workflow nếu template tạo GitHub Actions workflow |
+| Read private repositories | `repo` or equivalent GitHub App permissions |
+| Read organization/team data | `read:org`, `read:user`, `user:email` per use case |
+| Scaffolder publish repo/workflow | `repo`, plus `workflow` if templates create GitHub Actions workflows |
 
-Với organization lớn, GitHub App thường có mô hình permission rõ hơn và rate limit phù hợp hơn so với token cá nhân. Credentials của GitHub App gồm App ID, client ID/secret, private key và installation context; file credential phải được giữ ngoài version control.
+For large organizations, a GitHub App typically provides cleaner permission models and better rate limits than personal tokens. GitHub App credentials include App ID, client ID/secret, private key, and installation context; credential files must stay out of version control.
 
-Ví dụ cấu hình một GitHub App credential file được include:
+Example configuring an included GitHub App credential file:
 
 ~~~yaml
 integrations:
@@ -319,18 +319,18 @@ integrations:
         - $include: ./secrets/github-app-credentials.yaml
 ~~~
 
-File được include chứa thông tin nhạy cảm, phải được mount/inject an toàn vào backend runtime và không commit vào repository. Với GitHub Enterprise, host và API endpoint trong integration phải trỏ đúng instance.
+The included file contains sensitive information, must be mounted/injected securely into the backend runtime, and must not be committed to the repository. For GitHub Enterprise, the host and API endpoints in the integration must point to the exact instance.
 
-### 6.4. GitHub integration khác GitHub sign-in
+### 6.4. GitHub Integration Is Different from GitHub Sign-In
 
-Hai cấu hình thường bị nhầm:
+Two configurations are often confused:
 
-- integrations.github: backend dùng để đọc/publish nội dung GitHub.
-- auth.providers.github: cấu hình sign-in/OAuth provider để người dùng đăng nhập Backstage.
+- `integrations.github`: used by the backend to read/publish GitHub content.
+- `auth.providers.github`: configures the sign-in/OAuth provider so users can log into Backstage.
 
-Thêm token vào integrations.github không tự bật nút đăng nhập GitHub. Ngược lại, bật GitHub sign-in không tự cấp quyền đọc mọi private repository cho Catalog/Scaffolder.
+Adding a token to `integrations.github` does not enable a GitHub login button. Conversely, enabling GitHub sign-in does not grant Catalog/Scaffolder permission to read all private repositories.
 
-### 6.5. Annotation repository
+### 6.5. Repository Annotation
 
 ~~~yaml
 metadata:
@@ -338,21 +338,21 @@ metadata:
     github.com/project-slug: acme/payment-service
 ~~~
 
-Slug phải trùng owner và repository thực tế. Nếu dùng GitHub Enterprise, integration host cũng phải khớp host trong URL repository.
+The slug must match the actual owner and repository. When using GitHub Enterprise, the integration host must also match the host in the repository URL.
 
-## 7. Jenkins plugin: job path, instance và API key
+## 7. Jenkins Plugin: Job Paths, Instances, and API Keys
 
-Jenkins community plugin có frontend và backend package riêng. Backend plugin tìm instance/job và gọi Jenkins API; frontend plugin hiển thị build/run data.
+The Jenkins community plugin has separate frontend and backend packages. The backend plugin locates instances/jobs and calls the Jenkins API; the frontend plugin displays build/run data.
 
-Tài liệu community hiện đánh dấu Jenkins backend/frontend plugin là Alpha. Trước khi triển khai production, cần kiểm tra release đang dùng, mức độ ổn định API và khả năng nâng cấp của package; không mặc định plugin community có cùng cam kết ổn định như plugin core.
+Community documentation currently marks the Jenkins backend/frontend plugins as Alpha. Before production deployment, check the installed release, API stability, and upgrade path of the packages; do not assume community plugins carry the same stability guarantees as core plugins.
 
-### 7.1. Cài backend plugin
+### 7.1. Installing the Backend Plugin
 
 ~~~bash
 yarn --cwd packages/backend add @backstage-community/plugin-jenkins-backend
 ~~~
 
-Trong packages/backend/src/index.ts của new backend system:
+In `packages/backend/src/index.ts` of the new backend system:
 
 ~~~ts
 import { createBackend } from '@backstage/backend-defaults';
@@ -362,7 +362,7 @@ backend.add(import('@backstage-community/plugin-jenkins-backend'));
 backend.start();
 ~~~
 
-### 7.2. Cấu hình một Jenkins instance
+### 7.2. Configuring a Single Jenkins Instance
 
 ~~~yaml
 jenkins:
@@ -372,9 +372,9 @@ jenkins:
   projectCountLimit: 100
 ~~~
 
-baseUrl là Jenkins root URL có thể truy cập từ backend. Dùng username/service account riêng cho Backstage và API key/token có quyền đọc job/build cần thiết.
+`baseUrl` is the Jenkins root URL reachable from the backend. Use a dedicated username/service account for Backstage and an API key/token scoped to reading the required jobs/builds.
 
-### 7.3. Cấu hình nhiều instance
+### 7.3. Configuring Multiple Instances
 
 ~~~yaml
 jenkins:
@@ -399,49 +399,49 @@ metadata:
     jenkins.io/job-full-name: staging:payments/main
 ~~~
 
-Nếu không có prefix instance, plugin có thể dùng instance mặc định. Folder/job path phải đúng tên trong Jenkins; ví dụ payments/main tương ứng folder payments chứa job main.
+Without an instance prefix, the plugin may use the default instance. The folder/job path must match the exact name in Jenkins; for example, `payments/main` corresponds to folder `payments` containing job `main`.
 
-### 7.4. Frontend plugin
+### 7.4. Frontend Plugin
 
-Cài frontend package:
+Install the frontend package:
 
 ~~~bash
 yarn --cwd packages/app add @backstage-community/plugin-jenkins
 ~~~
 
-Với legacy EntityPage, thêm EntityJenkinsContent vào CI/CD route và card gần nhất nếu cần. Với new frontend system, kiểm tra package export/feature discovery của đúng version. Frontend package không chứa Jenkins API key; backend giữ credential và trả dữ liệu đã xử lý.
+In a legacy `EntityPage`, add `EntityJenkinsContent` to the CI/CD route and the nearest card if needed. In the new frontend system, check package exports/feature discovery for your exact version. The frontend package does not hold Jenkins API keys; the backend retains credentials and returns processed data.
 
-### 7.5. Override base URL từ entity
+### 7.5. Overriding Base URL from Entities
 
-Một số phiên bản Jenkins plugin hỗ trợ annotation jenkins.io/override-base-url và allowedBaseUrlOverrideRegex. Đây là khả năng nhạy cảm vì entity metadata có thể ảnh hưởng host mà backend kết nối.
+Some versions of the Jenkins plugin support the `jenkins.io/override-base-url` annotation and `allowedBaseUrlOverrideRegex`. This is a sensitive capability because entity metadata can influence which host the backend connects to.
 
-Chỉ bật khi có nhu cầu nhiều Jenkins endpoint cùng chia sẻ credential, và phải giới hạn regex vào domain được kiểm soát. Không cho phép arbitrary URL hoặc host do contributor không tin cậy nhập vào Catalog.
+Enable this only when multiple Jenkins endpoints legitimately share credentials, and restrict the regex to controlled domains. Never allow arbitrary URLs or hosts entered by untrusted Catalog contributors.
 
-## 8. Kubernetes plugin: cluster endpoint, locator và auth
+## 8. Kubernetes Plugin: Cluster Endpoints, Locators, and Auth
 
-Kubernetes integration gồm hai phần:
+The Kubernetes integration consists of two parts:
 
-- @backstage/plugin-kubernetes: hiển thị deployment/pod/resource trên frontend.
-- @backstage/plugin-kubernetes-backend: backend kết nối cluster và lấy dữ liệu.
+- `@backstage/plugin-kubernetes`: displays deployments/pods/resources on the frontend.
+- `@backstage/plugin-kubernetes-backend`: backend that connects to clusters and fetches data.
 
-Backend cần endpoint API server, cluster locator, service locator và authentication strategy.
+The backend requires API server endpoints, a cluster locator, a service locator, and an authentication strategy.
 
-Cài hai package:
+Install both packages:
 
 ~~~bash
 yarn --cwd packages/app add @backstage/plugin-kubernetes
 yarn --cwd packages/backend add @backstage/plugin-kubernetes-backend
 ~~~
 
-Đăng ký backend plugin trong new backend:
+Register the backend plugin in the new backend:
 
 ~~~ts
 backend.add(import('@backstage/plugin-kubernetes-backend'));
 ~~~
 
-### 8.1. Cấu hình cluster tĩnh
+### 8.1. Static Cluster Configuration
 
-Ví dụ dùng config cluster locator:
+Example using the `config` cluster locator:
 
 ~~~yaml
 kubernetes:
@@ -459,67 +459,67 @@ kubernetes:
           serviceAccountToken: ${K8S_PRODUCTION_TOKEN}
 ~~~
 
-Các trường quan trọng:
+Key fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| name | Cluster identifier duy nhất trong cấu hình |
-| url | Kubernetes API server endpoint |
-| authProvider | Cơ chế xác thực với cluster |
-| serviceAccountToken | Token cho auth provider serviceAccount |
-| skipTLSVerify | Có bỏ xác minh TLS hay không; mặc định nên là false |
-| skipMetricsLookup | Bỏ truy vấn CPU/memory metrics nếu cần |
-| title | Tên hiển thị thân thiện |
+| `name` | Unique cluster identifier in configuration |
+| `url` | Kubernetes API server endpoint |
+| `authProvider` | Authentication mechanism for the cluster |
+| `serviceAccountToken` | Token for the `serviceAccount` auth provider |
+| `skipTLSVerify` | Whether to skip TLS verification; should default to `false` |
+| `skipMetricsLookup` | Skip querying CPU/memory metrics if needed |
+| `title` | Friendly display name |
 
-### 8.2. Chọn service locator
+### 8.2. Choosing a Service Locator
 
-| Kiểu | Cách xác định cluster của Component |
+| Type | How a Component's clusters are determined |
 | --- | --- |
-| multiTenant | Giả định Component có thể chạy trên tất cả cluster đã cấu hình |
-| singleTenant | Component chạy trên một cluster được chọn theo cấu hình/annotation |
-| catalogRelation | Dựa vào relation dependsOn tới Resource đại diện cluster |
+| `multiTenant` | Assumes the Component may run across all configured clusters |
+| `singleTenant` | Component runs on a single cluster chosen via config/annotation |
+| `catalogRelation` | Relies on a `dependsOn` relation to a Resource representing the cluster |
 
-Không chọn multiTenant chỉ vì dễ cấu hình. Nếu service chỉ chạy ở production cluster và staging cluster, hãy mô hình hóa quan hệ hoặc chọn locator phù hợp để dữ liệu không bị trộn.
+Do not choose `multiTenant` solely for convenience. If a service only runs in a production cluster and a staging cluster, model the relation or pick the appropriate locator so data is not mixed.
 
-### 8.3. Chọn cluster locator
+### 8.3. Choosing a Cluster Locator
 
-Các locator phổ biến:
+Common locators:
 
-- config: khai báo cluster trực tiếp trong app config.
-- catalog: lấy cluster từ Resource entity có type kubernetes-cluster.
-- gke: khám phá GKE clusters trong Google Cloud project.
-- localKubectlProxy: dùng cho local development.
-- Custom supplier: tích hợp hệ thống quản lý cluster nội bộ.
+- `config`: declare clusters directly in app config.
+- `catalog`: fetch clusters from Resource entities of type `kubernetes-cluster`.
+- `gke`: discover GKE clusters in a Google Cloud project.
+- `localKubectlProxy`: used for local development.
+- Custom supplier: integrate an internal cluster management system.
 
-Với locator catalog, Resource cluster cần các annotation như kubernetes.io/api-server, kubernetes.io/api-server-certificate-authority và kubernetes.io/auth-provider. Component muốn lấy dữ liệu từ cluster đó cần dependsOn tới Resource.
+With the `catalog` locator, cluster Resource entities require annotations such as `kubernetes.io/api-server`, `kubernetes.io/api-server-certificate-authority`, and `kubernetes.io/auth-provider`. Components pulling data from that cluster need a `dependsOn` relation to the Resource.
 
-Không đưa service account token vào Catalog annotation. Catalog entity được trả qua Catalog API; lưu token ở đó có thể làm lộ credential. Locator catalog không cung cấp cách truyền serviceAccountToken từ entity.
+Never put service account tokens in Catalog annotations. Catalog entities are returned via the Catalog API; storing tokens there can leak credentials. The `catalog` locator provides no way to pass `serviceAccountToken` from an entity.
 
-Với locator catalog, Backstage hiện kiểm tra URL API server theo chính sách an toàn: endpoint phải dùng HTTPS và không được trỏ tới private, link-local, loopback hoặc cloud metadata address. Những URL không đạt kiểm tra sẽ bị bỏ qua và backend ghi warning. Chỉ dùng ngoại lệ cho hostname tin cậy trong local development theo cấu hình nguy hiểm được tài liệu plugin mô tả; không mở ngoại lệ này trong production.
+With the `catalog` locator, Backstage currently validates API server URLs under a security policy: endpoints must use HTTPS and must not point to private, link-local, loopback, or cloud metadata addresses. URLs failing validation are skipped and the backend logs a warning. Only enable exceptions for trusted hostnames in local development using the dangerous configuration described in plugin docs; never enable this exception in production.
 
-### 8.4. Authentication providers
+### 8.4. Authentication Providers
 
-Các provider được hỗ trợ phụ thuộc cluster/provider và runtime:
+Supported providers depend on cluster/provider and runtime:
 
-| Provider | Cách dùng |
+| Provider | Usage |
 | --- | --- |
-| aws | IAM credentials/assume role cho EKS |
-| azure | Azure identity cho AKS |
-| google | Google user credential cho GKE |
-| googleServiceAccount | Google Cloud service account/ADC |
-| oidc | OIDC token provider đã cấu hình trong Backstage auth |
-| serviceAccount | Kubernetes service account token hoặc in-cluster client |
-| localKubectlProxy | Phát triển local |
+| `aws` | IAM credentials/assume role for EKS |
+| `azure` | Azure identity for AKS |
+| `google` | Google user credentials for GKE |
+| `googleServiceAccount` | Google Cloud service account/ADC |
+| `oidc` | OIDC token provider configured in Backstage auth |
+| `serviceAccount` | Kubernetes service account token or in-cluster client |
+| `localKubectlProxy` | Local development |
 
-Phân biệt server-side provider và client-side provider. Với server-side, người dùng Backstage có thể nhìn thấy cùng tập dữ liệu mà backend service account được phép đọc. Với client-side, mỗi user xác thực tới cluster bằng danh tính của họ; người dùng không có quyền sẽ không thấy resources.
+Distinguish server-side providers from client-side providers. With server-side providers, Backstage users can see the same dataset that the backend service account is allowed to read. With client-side providers, each user authenticates to the cluster using their own identity; unauthorized users will not see resources.
 
-### 8.5. RBAC và TLS
+### 8.5. RBAC and TLS
 
-Service account nên có Role/ClusterRole chỉ đọc các resource cần hiển thị, ví dụ Deployments, Pods, Services, ReplicaSets, Events và metrics nếu bật. Không cấp cluster-admin chỉ để bật Kubernetes tab.
+Service accounts should hold a Role/ClusterRole with read-only permissions to the resources being displayed, such as Deployments, Pods, Services, ReplicaSets, Events, and metrics if enabled. Never grant `cluster-admin` just to enable the Kubernetes tab.
 
-Giữ TLS verification bật. Nếu cluster dùng private CA, cài CA đúng cách. Không dùng skipTLSVerify: true để chữa lỗi certificate trong production.
+Keep TLS verification enabled. If clusters use a private CA, install the CA properly. Never use `skipTLSVerify: true` to work around certificate errors in production.
 
-### 8.6. Mapping Component tới workload
+### 8.6. Mapping Components to Workloads
 
 Component:
 
@@ -530,7 +530,7 @@ metadata:
     backstage.io/kubernetes-namespace: payments
 ~~~
 
-Deployment và Pod template phải có label:
+Deployments and Pod templates must carry the label:
 
 ~~~yaml
 metadata:
@@ -538,13 +538,13 @@ metadata:
     backstage.io/kubernetes-id: payment-service
 ~~~
 
-Nếu dùng backstage.io/kubernetes-label-selector, selector phải match label thật trên resources. Annotation của Catalog và label của Kubernetes là hai phía của cùng một mapping contract.
+If using `backstage.io/kubernetes-label-selector`, the selector must match actual labels on resources. Catalog annotations and Kubernetes labels are two sides of the same mapping contract.
 
-## 9. SonarQube plugin: project key, token và external URL
+## 9. SonarQube Plugin: Project Keys, Tokens, and External URLs
 
-SonarQube community plugin gồm frontend và backend package. Backend đọc metrics/quality data; frontend hiển thị card và related entities.
+The SonarQube community plugin consists of frontend and backend packages. The backend reads metrics/quality data; the frontend renders cards and related entities.
 
-### 9.1. Cài package
+### 9.1. Installing Packages
 
 Backend:
 
@@ -552,7 +552,7 @@ Backend:
 yarn --cwd packages/backend add @backstage-community/plugin-sonarqube-backend
 ~~~
 
-Đăng ký trong new backend:
+Register in the new backend:
 
 ~~~ts
 backend.add(import('@backstage-community/plugin-sonarqube-backend'));
@@ -564,9 +564,9 @@ Frontend:
 yarn --cwd packages/app add @backstage-community/plugin-sonarqube @backstage-community/plugin-sonarqube-react
 ~~~
 
-Với legacy frontend, thêm EntitySonarQubeCard vào EntityPage. Với new frontend, plugin có thể được bật qua feature discovery hoặc import alpha export theo README của phiên bản đang cài.
+In the legacy frontend, add `EntitySonarQubeCard` to `EntityPage`. In the new frontend, the plugin can be enabled via feature discovery or alpha exports per the README of your installed version.
 
-### 9.2. Một instance
+### 9.2. Single Instance
 
 ~~~yaml
 sonarqube:
@@ -575,7 +575,7 @@ sonarqube:
   authType: Bearer
 ~~~
 
-baseUrl là endpoint mà backend gọi. README hiện hành của community plugin ghi authType mặc định là Basic và có thể đặt thành Bearer. Hãy xác minh giá trị mặc định theo version đang cài trước khi đổi authentication mode.
+`baseUrl` is the endpoint called by the backend. The current community plugin README states that `authType` defaults to `Basic` and can be set to `Bearer`. Verify the default for your installed version before changing authentication mode.
 
 Annotation:
 
@@ -585,9 +585,9 @@ metadata:
     sonarqube.org/project-key: payment-service
 ~~~
 
-Value là project key, không phải tên hiển thị của project.
+The value is the project key, not the project's display name.
 
-### 9.3. Nhiều instance
+### 9.3. Multiple Instances
 
 ~~~yaml
 sonarqube:
@@ -608,11 +608,11 @@ metadata:
     sonarqube.org/project-key: staging/payment-service
 ~~~
 
-Phần trước dấu / là instance name, phần sau là project key. Nếu bỏ instance prefix, plugin dùng instance mặc định theo config.
+The part before `/` is the instance name, and the part after is the project key. If the instance prefix is omitted, the plugin uses the configured default instance.
 
-### 9.4. Internal URL và external URL
+### 9.4. Internal URL and External URL
 
-Khi backend chỉ truy cập được internal host nhưng browser cần link public, plugin hiện hành có thể hỗ trợ:
+When the backend can only reach an internal host while browsers need public links, current plugin versions may support:
 
 ~~~yaml
 sonarqube:
@@ -621,13 +621,13 @@ sonarqube:
   apiKey: ${SONARQUBE_TOKEN}
 ~~~
 
-Kiểm tra field này trong README/schema đúng version trước khi sử dụng.
+Verify this field in the README/schema for your exact version before using it.
 
-## 10. Argo CD plugin: instance URL, token và application selector
+## 10. Argo CD Plugin: Instance URLs, Tokens, and Application Selectors
 
-Argo CD plugin là plugin cộng đồng. Frontend hiển thị deployment lifecycle/summary; backend gọi Argo CD API.
+The Argo CD plugin is a community plugin. The frontend displays deployment lifecycle/summary; the backend calls the Argo CD API.
 
-### 10.1. Cài backend và frontend
+### 10.1. Installing Backend and Frontend
 
 Backend:
 
@@ -635,7 +635,7 @@ Backend:
 yarn --cwd packages/backend add @backstage-community/plugin-argocd-backend
 ~~~
 
-Trong new backend:
+In the new backend:
 
 ~~~ts
 backend.add(import('@backstage-community/plugin-argocd-backend'));
@@ -647,9 +647,9 @@ Frontend:
 yarn workspace app add @backstage-community/plugin-argocd
 ~~~
 
-Với new frontend system, README hiện hành hướng dẫn thêm plugin và translation module vào features. Với legacy frontend, dùng legacy exports và gắn các component Argo CD vào EntityPage. Entity tabs chỉ được hiển thị cho user có permission argocd.view.read; cần cấu hình permission policy cho nhóm được phép xem deployment data.
+In the new frontend system, the current README instructs adding the plugin and translation module to `features`. In the legacy frontend, use legacy exports and wire Argo CD components into `EntityPage`. Entity tabs are only shown to users with the `argocd.view.read` permission; configure permission policies for groups permitted to view deployment data.
 
-### 10.2. Một instance và token
+### 10.2. Single Instance and Token
 
 ~~~yaml
 argocd:
@@ -661,7 +661,7 @@ argocd:
           token: ${ARGOCD_PRODUCTION_TOKEN}
 ~~~
 
-Access token theo từng instance là phương án được README plugin khuyến nghị. Plugin cũng hỗ trợ username/password ở cấp instance hoặc credential mặc định:
+Per-instance access tokens are recommended by the plugin README. The plugin also supports username/password at the instance level or as default credentials:
 
 ~~~yaml
 argocd:
@@ -676,9 +676,9 @@ argocd:
           password: ${ARGOCD_STAGING_PASSWORD}
 ~~~
 
-Không khai báo token và password thật trong repository. Dùng token riêng, scope tối thiểu và quy trình rotate.
+Never declare real tokens or passwords in the repository. Use dedicated tokens, minimal scopes, and a rotation procedure.
 
-### 10.3. Nhiều instance
+### 10.3. Multiple Instances
 
 ~~~yaml
 argocd:
@@ -693,7 +693,7 @@ argocd:
           token: ${ARGOCD_STAGING_TOKEN}
 ~~~
 
-Entity có thể chọn instance:
+Entities can select an instance:
 
 ~~~yaml
 metadata:
@@ -703,7 +703,7 @@ metadata:
     argocd/project-name: payments
 ~~~
 
-Nếu cần hiển thị nhiều applications cho một entity, dùng argocd/app-selector:
+If you need to display multiple applications for one entity, use `argocd/app-selector`:
 
 ~~~yaml
 metadata:
@@ -713,241 +713,241 @@ metadata:
     argocd/project-name: payments
 ~~~
 
-Không khai báo đồng thời argocd/app-name và argocd/app-selector trên cùng entity. argocd/app-name phù hợp khi ánh xạ một application; selector phù hợp khi Component tương ứng nhiều applications.
+Do not declare both `argocd/app-name` and `argocd/app-selector` on the same entity. `argocd/app-name` fits a one-to-one mapping; the selector fits when a Component corresponds to multiple applications.
 
-Một số phiên bản Argo CD plugin chỉ hiển thị entity tabs cho user có permission argocd.view.read. Nếu tab không xuất hiện, kiểm tra permission policy cùng annotation và backend endpoint.
+Some versions of the Argo CD plugin only display entity tabs to users holding the `argocd.view.read` permission. If tabs do not appear, check the permission policy alongside annotations and backend endpoints.
 
-## 11. Credential lifecycle và quyền tối thiểu
+## 11. Credential Lifecycle and Least Privilege
 
-Mỗi plugin nên dùng credential riêng. Tránh một token quản trị dùng chung cho GitHub, Jenkins, Kubernetes và SonarQube.
+Each plugin should use dedicated credentials. Avoid sharing a single administrative token across GitHub, Jenkins, Kubernetes, and SonarQube.
 
-### 11.1. Credential matrix
+### 11.1. Credential Matrix
 
-| Hệ thống | Credential | Quyền nên cấp |
+| System | Credential | Permissions to grant |
 | --- | --- | --- |
-| GitHub | GitHub App hoặc PAT/token | Chỉ repository/org data mà Backstage cần |
-| Jenkins | Service account + API token | Read job/build metadata; không cấp admin |
-| Kubernetes | Service account, cloud identity hoặc OIDC | Read resources/metrics cần thiết |
-| SonarQube | Project/global token phù hợp | Read project analysis/quality metrics |
-| Argo CD | Project-scoped token nếu khả thi | Read applications/project data cần hiển thị |
+| GitHub | GitHub App or PAT/token | Only repository/org data needed by Backstage |
+| Jenkins | Service account + API token | Read job/build metadata; never grant admin |
+| Kubernetes | Service account, cloud identity, or OIDC | Read required resources/metrics |
+| SonarQube | Appropriate project/global token | Read project analysis/quality metrics |
+| Argo CD | Project-scoped token if feasible | Read applications/project data to display |
 
-### 11.2. Quy tắc quản lý secret
+### 11.2. Secret Management Rules
 
-- Secret được lưu trong secret manager hoặc được inject vào backend runtime.
-- Dùng placeholder environment variable trong YAML thay cho literal secret.
-- Không commit app-config.local.yaml có token.
-- Không đưa secret vào metadata.annotations, spec, labels, template outputs hoặc frontend config.
-- Không log Authorization header, API key, password hoặc token.
-- Có lịch rotate và quy trình revoke khi nhân sự/service account thay đổi.
-- Dùng credential riêng cho staging và production.
-- Theo dõi expiry và rate limit của provider.
+- Store secrets in a secret manager or inject them into the backend runtime.
+- Use environment variable placeholders in YAML instead of literal secrets.
+- Never commit `app-config.local.yaml` containing tokens.
+- Never put secrets in `metadata.annotations`, `spec`, `labels`, template outputs, or frontend config.
+- Never log `Authorization` headers, API keys, passwords, or tokens.
+- Maintain a rotation schedule and revocation process when personnel or service accounts change.
+- Use separate credentials for staging and production.
+- Monitor provider expiration and rate limits.
 
-### 11.3. Xoay vòng credential
+### 11.3. Rotating Credentials
 
-Quy trình gợi ý:
+Recommended procedure:
 
-1. Tạo credential mới với quyền tối thiểu tương đương.
-2. Cập nhật secret manager/environment của backend.
-3. Deploy/restart backend theo quy trình môi trường.
-4. Kiểm tra API call và plugin UI.
-5. Thu hồi credential cũ sau khi xác nhận.
-6. Ghi nhận owner, ngày rotate và expiry kế tiếp.
+1. Create a new credential with equivalent least-privilege permissions.
+2. Update the backend secret manager/environment.
+3. Deploy/restart the backend per environment procedures.
+4. Verify API calls and the plugin UI.
+5. Revoke the old credential after confirmation.
+6. Record the owner, rotation date, and next expiration date.
 
-Không rotate bằng cách thay token trong Catalog annotation; Catalog chỉ giữ external resource identifier.
+Never rotate credentials by changing tokens in Catalog annotations; the Catalog only holds external resource identifiers.
 
-## 12. Endpoint security và permission
+## 12. Endpoint Security and Permissions
 
-Plugin backend thường hoạt động như một service account đại diện cho ứng dụng. Điều này có nghĩa user Backstage có thể thấy dữ liệu mà backend credential đọc được, trừ khi plugin áp dụng permission/user-scoped access riêng.
+Plugin backends typically act as an application-wide service account. This means Backstage users may see any data the backend credential can read unless the plugin applies separate permissions or user-scoped access.
 
-Trước khi bật plugin:
+Before enabling a plugin:
 
-- Xác định dữ liệu nào được hiển thị cho mọi người xem entity.
-- Kiểm tra Backstage permission policy và permission của plugin.
-- Nếu cần user-specific access, dùng auth flow tương ứng thay vì credential toàn cục.
-- Giới hạn outbound network theo danh sách host cần thiết.
-- Không cho entity metadata điều khiển endpoint tùy ý.
-- Kiểm tra SSRF khi plugin hỗ trợ URL override.
-- Giữ TLS verification bật và validate certificate.
-- Dùng API endpoint chính thức, tránh endpoint nội bộ không được hỗ trợ.
-- Cấu hình rate limit/cache nếu plugin có hỗ trợ.
+- Identify which data is visible to anyone viewing an entity.
+- Check Backstage permission policies and plugin-specific permissions.
+- If user-specific access is required, use the appropriate auth flow instead of a global credential.
+- Restrict outbound network traffic to required hosts.
+- Never let entity metadata dictate arbitrary endpoints.
+- Check for SSRF risks if a plugin supports URL overrides.
+- Keep TLS verification enabled and validate certificates.
+- Use official API endpoints, avoiding unsupported internal endpoints.
+- Configure rate limiting/caching if supported by the plugin.
 
-### 12.1. Không nhầm integration với user authorization
+### 12.1. Do Not Confuse Integrations with User Authorization
 
-Integration credential trả lời câu hỏi: Backstage backend có thể đọc dữ liệu nào từ provider?
+Integration credentials answer: What data can the Backstage backend read from the provider?
 
-Backstage permission trả lời câu hỏi: User hiện tại được phép thực hiện hoặc xem hành động nào trong portal?
+Backstage permissions answer: Which actions or views is the current user allowed to access in the portal?
 
-Hai lớp này cần được thiết kế cùng nhau. Có backend token không có nghĩa mọi user đều được phép đọc mọi dữ liệu mà token đó truy cập được.
+These two layers must be designed together. Having a backend token does not mean every user should be allowed to read everything that token can access.
 
-## 13. Kiểm tra cấu hình trước khi chạy
+## 13. Validating Configuration Before Running
 
-Backstage tổng hợp configuration schema từ các package đã cài. Dùng CLI để phát hiện sai tên field, thiếu required property hoặc kiểu dữ liệu không hợp lệ:
+Backstage aggregates configuration schemas from installed packages. Use the CLI to catch misspelled fields, missing required properties, or invalid data types:
 
 ~~~bash
 yarn backstage-cli config:check
 ~~~
 
-Một số workspace expose command qua package scripts; kiểm tra script hiện có nếu lệnh CLI được gọi khác trong dự án.
+Some workspaces expose commands through package scripts; check existing scripts if CLI commands are invoked differently in your project.
 
-Kiểm tra thêm:
+Additional checks:
 
-1. Package đã có trong đúng workspace (packages/app hoặc packages/backend).
-2. Backend plugin/module đã được backend.add(...).
-3. Frontend plugin đã được feature discovery hoặc EntityPage đăng ký.
-4. Root config key và field name đúng theo schema.
-5. Environment variables có mặt trong runtime backend.
-6. Endpoint phân giải DNS và kết nối được từ backend.
-7. TLS certificate được tin cậy.
-8. Credential hợp lệ và đủ scope.
-9. Annotation khớp external ID.
-10. Entity page hiển thị plugin và dữ liệu mong đợi.
+1. Packages are present in the right workspace (`packages/app` or `packages/backend`).
+2. Backend plugins/modules are added with `backend.add(...)`.
+3. Frontend plugins are registered via feature discovery or `EntityPage`.
+4. Root config keys and field names match the schema.
+5. Environment variables are present in the backend runtime.
+6. Endpoints resolve DNS and are reachable from the backend.
+7. TLS certificates are trusted.
+8. Credentials are valid and hold sufficient scopes.
+9. Annotations match external IDs.
+10. The entity page renders the plugin and expected data.
 
-Không kiểm tra endpoint nội bộ chỉ từ laptop nếu Backstage chạy trong container/cluster khác. Hãy kiểm tra từ cùng network namespace hoặc runtime tương đương với backend.
+Do not test internal endpoints solely from your laptop if Backstage runs in a different container/cluster. Test from the same network namespace or runtime equivalent to the backend.
 
-## 14. Quy trình triển khai plugin theo từng môi trường
+## 14. Environment-by-Environment Plugin Rollout Flow
 
 ~~~mermaid
 flowchart TD
-    A["Chọn plugin và version"] --> B["Đọc README/config schema"]
-    B --> C["Cài frontend/backend packages"]
-    C --> D["Đăng ký plugin/module"]
-    D --> E["Khai báo endpoint và instance"]
-    E --> F["Inject credential từ secret store"]
-    F --> G["Thêm annotation cho entity thử nghiệm"]
-    G --> H["Chạy config:check"]
-    H --> I{"Cấu hình hợp lệ?"}
-    I -->|Không| J["Sửa field, type hoặc secret"]
+    A["Select plugin and version"] --> B["Read README/config schema"]
+    B --> C["Install frontend/backend packages"]
+    C --> D["Register plugin/module"]
+    D --> E["Declare endpoints and instances"]
+    E --> F["Inject credentials from secret store"]
+    F --> G["Add annotations to test entity"]
+    G --> H["Run config:check"]
+    H --> I{"Config valid?"}
+    I -->|No| J["Fix field, type, or secret"]
     J --> H
-    I -->|Có| K["Khởi động backend và frontend"]
-    K --> L["Kiểm tra endpoint, permission và entity tab"]
-    L --> M{"Dữ liệu đúng?"}
-    M -->|Không| N["Đọc logs, HTTP status và mapping"]
+    I -->|Yes| K["Start backend and frontend"]
+    K --> L["Verify endpoint, permissions, and entity tab"]
+    L --> M{"Data accurate?"}
+    M -->|No| N["Inspect logs, HTTP status, and mapping"]
     N --> E
-    M -->|Có| O["Mở rộng sang staging/production"]
+    M -->|Yes| O["Expand to staging/production"]
 ~~~
 
-### 14.1. Local development
+### 14.1. Local Development
 
-- Dùng sandbox instance hoặc test tenant.
-- Credential có read scope và thời hạn ngắn.
-- Dùng app-config.local.yaml đã được ignore.
-- Chỉ expose endpoint local khi cần.
-- Không dùng production admin token để thử plugin.
+- Use sandbox instances or test tenants.
+- Use read-scoped, short-lived credentials.
+- Use an ignored `app-config.local.yaml`.
+- Expose local endpoints only when needed.
+- Never use production admin tokens to test plugins.
 
 ### 14.2. Staging
 
-- Dùng endpoint staging riêng.
-- Credential và service account riêng.
-- Dùng một số entity/component đại diện.
-- Kiểm tra permission, network, TLS và rate limit.
-- Thử rotate credential và restart backend.
+- Use dedicated staging endpoints.
+- Use dedicated credentials and service accounts.
+- Test with representative entities/components.
+- Verify permissions, networking, TLS, and rate limits.
+- Practice credential rotation and backend restarts.
 
 ### 14.3. Production
 
-- Dùng secret manager và quy trình rotate.
-- Bật TLS verification.
-- Giới hạn egress/network policy.
-- Dùng service account có quyền tối thiểu.
-- Theo dõi plugin errors, latency, rate limits và credential expiry.
-- Ghi rõ owner và quy trình xử lý sự cố cho mỗi integration.
+- Use a secret manager and rotation workflow.
+- Enable TLS verification.
+- Restrict egress/network policies.
+- Use least-privilege service accounts.
+- Monitor plugin errors, latency, rate limits, and credential expiration.
+- Document an owner and incident procedure for each integration.
 
 ## 15. Troubleshooting
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| Plugin tab/card không xuất hiện | Frontend package chưa cài hoặc chưa đăng ký | Kiểm tra feature discovery, EntityPage và entity filter |
-| Tab xuất hiện nhưng trống | Annotation thiếu/sai | So sánh annotation key/value với README plugin |
-| Backend báo config key không hợp lệ | Copy config từ version khác | Kiểm tra config schema đúng package/version |
-| Backend không khởi động | Required field thiếu hoặc environment variable rỗng | Chạy config:check, kiểm tra runtime env |
-| HTTP 401 | Token/password sai hoặc hết hạn | Kiểm tra secret injection và authentication type |
-| HTTP 403 | Credential thiếu permission hoặc user thiếu plugin permission | Kiểm tra provider scope, Backstage permission và RBAC |
-| HTTP 404 | Base URL/path sai hoặc resource ID không tồn tại | Kiểm tra endpoint và annotation |
-| ECONNREFUSED | Backend không tới được host/port | Kiểm tra DNS, network policy, service và port |
-| TLS certificate error | CA chưa được trust hoặc endpoint sai certificate | Cài CA phù hợp; giữ TLS verification |
-| Frontend mở link sai host | Thiếu external/public URL hoặc reverse proxy sai | Kiểm tra plugin external URL và app/backend base URL |
-| Jenkins không tìm thấy job | Full folder path hoặc instance prefix sai | Kiểm tra jenkins.io/job-full-name |
-| Kubernetes không có workload | Locator/service locator hoặc labels không khớp | Kiểm tra cluster config, dependsOn, namespace và labels |
-| SonarQube không có project | Dùng project display name thay vì project key | Lấy project key trong SonarQube |
-| Argo CD không có application | Instance hoặc app name/selector sai | Kiểm tra argocd/instance-name và annotation selector |
-| Một số instance hoạt động, instance khác lỗi | Credential/CA/endpoint riêng từng instance | Kiểm tra từng instance độc lập |
-| Dữ liệu bị rate limit | Token dùng chung hoặc quá nhiều request | Dùng GitHub App, cache, giới hạn truy vấn và credential riêng |
-| Secret không được thay sau deploy | Backend chưa reload config hoặc deployment secret chưa cập nhật | Restart/redeploy theo quy trình và xác minh runtime environment |
+| Plugin tab/card does not appear | Frontend package uninstalled or unregistered | Check feature discovery, `EntityPage`, and entity filters |
+| Tab appears but is empty | Missing/incorrect annotation | Compare annotation key/value against plugin README |
+| Backend reports invalid config key | Config copied from another version | Check config schema for exact package/version |
+| Backend fails to start | Missing required field or empty environment variable | Run `config:check`, inspect runtime env |
+| HTTP 401 | Invalid or expired token/password | Check secret injection and authentication type |
+| HTTP 403 | Credential lacks permissions or user lacks plugin permission | Check provider scopes, Backstage permissions, and RBAC |
+| HTTP 404 | Wrong base URL/path or nonexistent resource ID | Check endpoint and annotations |
+| `ECONNREFUSED` | Backend cannot reach host/port | Check DNS, network policies, services, and ports |
+| TLS certificate error | CA untrusted or wrong endpoint certificate | Install proper CA; keep TLS verification enabled |
+| Frontend opens link to wrong host | Missing external/public URL or misconfigured reverse proxy | Check plugin external URL and app/backend base URLs |
+| Jenkins cannot find job | Wrong full folder path or instance prefix | Check `jenkins.io/job-full-name` |
+| Kubernetes shows no workloads | Mismatched locator/service locator or labels | Check cluster config, `dependsOn`, namespaces, and labels |
+| SonarQube shows no project | Using project display name instead of project key | Retrieve project key from SonarQube |
+| Argo CD shows no application | Wrong instance or app name/selector | Check `argocd/instance-name` and selector annotations |
+| Some instances work, others fail | Per-instance credentials/CA/endpoints differ | Inspect each instance independently |
+| Data gets rate-limited | Shared token or excessive requests | Use GitHub App, caching, query limits, and dedicated credentials |
+| Secret not updated after deploy | Backend hasn't reloaded config or deployment secret wasn't updated | Restart/redeploy per procedure and verify runtime environment |
 
-### 15.1. Đọc lỗi theo lớp
+### 15.1. Layered Fault Inspection
 
-1. **Catalog layer:** entity có annotation trong final entity không?
-2. **Frontend layer:** plugin đã mount và điều kiện hiển thị có match không?
-3. **Backstage backend layer:** route/plugin/module có khởi động không?
-4. **Configuration layer:** endpoint, instance và config schema có đúng không?
-5. **Network layer:** backend có resolve DNS, kết nối port và tin TLS không?
-6. **Authentication layer:** token/username/password có hợp lệ không?
-7. **Authorization layer:** provider và Backstage permission có cho phép đọc không?
-8. **External resource layer:** repository/job/project/cluster/application có tồn tại không?
+1. **Catalog layer:** does the entity carry the annotation in its final entity state?
+2. **Frontend layer:** is the plugin mounted and do visibility predicates match?
+3. **Backstage backend layer:** did the route/plugin/module start cleanly?
+4. **Configuration layer:** are endpoints, instances, and config schemas valid?
+5. **Network layer:** can the backend resolve DNS, connect to the port, and trust TLS?
+6. **Authentication layer:** are tokens/username/password valid?
+7. **Authorization layer:** do both the provider and Backstage permissions allow reads?
+8. **External resource layer:** does the repository/job/project/cluster/application exist?
 
-Kiểm tra từng lớp giúp phân biệt lỗi mapping với lỗi endpoint, credential hoặc quyền truy cập.
+Checking layer by layer separates mapping mistakes from endpoint, credential, or permission issues.
 
-## 16. Checklist trước khi phát hành integration
+## 16. Pre-Release Integration Checklist
 
-### Package và version
+### Packages and Versions
 
-- [ ] Đã xác định plugin, frontend/backend package và version.
-- [ ] Đã đọc README/config schema đúng version.
-- [ ] Đã xác định new/legacy frontend và backend system.
-- [ ] Đã cài đủ package và đăng ký module/plugin.
+- [ ] Identified plugin, frontend/backend packages, and versions.
+- [ ] Read version-matched README/config schema.
+- [ ] Identified new/legacy frontend and backend systems.
+- [ ] Installed all packages and registered modules/plugins.
 
-### Annotation và endpoint
+### Annotations and Endpoints
 
-- [ ] Annotation key đúng tài liệu plugin.
-- [ ] Value trỏ tới external resource tồn tại.
-- [ ] Instance name khớp giữa annotation và config.
-- [ ] Base URL là endpoint API đúng, không nhầm với portal URL.
-- [ ] URL nội bộ và URL hiển thị được tách nếu plugin hỗ trợ.
-- [ ] Endpoint có DNS/network/TLS access từ backend.
+- [ ] Annotation keys match plugin documentation.
+- [ ] Values point to existing external resources.
+- [ ] Instance names match between annotations and config.
+- [ ] Base URL is the proper API endpoint, not confused with a portal URL.
+- [ ] Internal URLs and display URLs are separated if supported by the plugin.
+- [ ] Endpoints have DNS/network/TLS reachability from the backend.
 
-### Credential và permission
+### Credentials and Permissions
 
-- [ ] Secret được inject từ secret store/environment.
-- [ ] Không có secret trong Catalog YAML hoặc frontend config.
-- [ ] Credential có quyền tối thiểu.
-- [ ] Backstage permission policy phù hợp.
-- [ ] Có owner, expiry và quy trình rotate/revoke.
-- [ ] Không cho entity tùy ý điều khiển URL kết nối.
+- [ ] Secrets are injected from a secret store/environment.
+- [ ] No secrets appear in Catalog YAML or frontend config.
+- [ ] Credentials hold least-privilege permissions.
+- [ ] Backstage permission policies are properly configured.
+- [ ] Owners, expiration dates, and rotate/revoke workflows exist.
+- [ ] Entities cannot arbitrarily dictate connection URLs.
 
-### Validation và vận hành
+### Validation and Operations
 
-- [ ] yarn backstage-cli config:check đạt.
-- [ ] Backend logs không có lỗi config/module.
-- [ ] Frontend tab/card xuất hiện đúng.
-- [ ] Plugin đọc đúng tài nguyên và hiển thị đúng dữ liệu.
-- [ ] HTTP 401/403/404 và network errors đã được kiểm tra.
-- [ ] Có dashboard/log/alert cho lỗi tích hợp quan trọng.
-- [ ] Có hướng dẫn xử lý sự cố và owner chịu trách nhiệm.
+- [ ] `yarn backstage-cli config:check` passes.
+- [ ] Backend logs show no config/module errors.
+- [ ] Frontend tabs/cards render properly.
+- [ ] Plugin reads the right resources and displays accurate data.
+- [ ] HTTP 401/403/404 and network errors have been tested.
+- [ ] Dashboards/logs/alerts cover critical integration failures.
+- [ ] Troubleshooting docs and accountable owners are in place.
 
-## 17. Bài thực hành định hướng
+## 17. Guided Practice
 
-Hãy tích hợp GitHub, Jenkins, Kubernetes, SonarQube và Argo CD cho Component payment-service trong DEVOPS_BACKSTAGE.
+Integrate GitHub, Jenkins, Kubernetes, SonarQube, and Argo CD for the `payment-service` Component in DEVOPS_BACKSTAGE.
 
-1. Chọn phiên bản plugin và đọc README/config schema tương ứng.
-2. Cài frontend/backend packages theo từng plugin.
-3. Đăng ký backend plugin/module trong packages/backend/src/index.ts.
-4. Thêm frontend plugin vào feature list hoặc EntityPage theo frontend system.
-5. Cấu hình GitHub integration với host và token/App credential chỉ có quyền cần thiết.
-6. Cấu hình Jenkins endpoint, instance và API key.
-7. Cấu hình Kubernetes cluster locator, service locator, auth provider và read-only RBAC.
-8. Cấu hình SonarQube base URL, project key, auth type và token.
-9. Cấu hình Argo CD endpoint, instance name và access token.
-10. Thêm annotation phù hợp vào catalog-info.yaml.
-11. Inject toàn bộ credential bằng environment/secret manager.
-12. Chạy config schema validation và khởi động backend.
-13. Kiểm tra DNS/TLS/network từ backend runtime.
-14. Mở entity page và xác minh từng plugin đọc đúng resource.
-15. Thử token hết hạn, sai project key, sai job path và sai Kubernetes label để thực hành troubleshooting.
-16. Rotate một credential trong staging và xác minh plugin hoạt động lại.
-17. Kiểm tra permission để người không có quyền không xem được dữ liệu nhạy cảm.
+1. Select plugin versions and read the corresponding READMEs/config schemas.
+2. Install frontend/backend packages for each plugin.
+3. Register backend plugins/modules in `packages/backend/src/index.ts`.
+4. Add frontend plugins to the feature list or `EntityPage` per your frontend system.
+5. Configure the GitHub integration with host and token/App credentials holding only required permissions.
+6. Configure Jenkins endpoints, instances, and API keys.
+7. Configure Kubernetes cluster locators, service locators, auth providers, and read-only RBAC.
+8. Configure SonarQube base URL, project key, auth type, and token.
+9. Configure Argo CD endpoints, instance names, and access tokens.
+10. Add corresponding annotations to `catalog-info.yaml`.
+11. Inject all credentials via environment variables/secret manager.
+12. Run config schema validation and start the backend.
+13. Verify DNS/TLS/networking from the backend runtime.
+14. Open the entity page and verify each plugin reads the right resource.
+15. Test expired tokens, wrong project keys, wrong job paths, and mismatched Kubernetes labels to practice troubleshooting.
+16. Rotate one credential in staging and verify the plugin recovers.
+17. Test permissions to confirm unauthorized users cannot view sensitive data.
 
-**Kết quả mong đợi:** người học có thể đọc tài liệu đúng phiên bản, cấu hình annotation/endpoint/credential theo hợp đồng của từng plugin, phân biệt frontend và backend setup, kiểm tra kết nối từ runtime thực tế và vận hành integration an toàn trong DEVOPS_BACKSTAGE.
+**Expected outcome:** learners can read version-specific documentation, configure annotations/endpoints/credentials according to each plugin's contract, distinguish frontend and backend setups, verify connectivity from the actual runtime, and operate integrations securely in DEVOPS_BACKSTAGE.
 
-## Tài liệu tham khảo
+## References
 
 - [Backstage – Static Configuration](https://backstage.io/docs/conf/)
 - [Backstage – Writing Configuration Files](https://backstage.io/docs/conf/writing/)
@@ -962,4 +962,3 @@ Hãy tích hợp GitHub, Jenkins, Kubernetes, SonarQube và Argo CD cho Componen
 - [Backstage Community – SonarQube Frontend Plugin](https://github.com/backstage/community-plugins/tree/main/workspaces/sonarqube/plugins/sonarqube)
 - [Backstage Community – Argo CD Backend Plugin](https://github.com/backstage/community-plugins/tree/main/workspaces/argocd/plugins/argocd-backend)
 - [Backstage Community – Argo CD Frontend Plugin](https://github.com/backstage/community-plugins/tree/main/workspaces/argocd/plugins/argocd)
-

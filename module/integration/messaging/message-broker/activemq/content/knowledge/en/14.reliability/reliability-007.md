@@ -1,61 +1,61 @@
-# Duplicate detection của Artemis và giới hạn so với chống lặp nghiệp vụ
+# Artemis duplicate detection and its limits compared to business-level deduplication
 
-> **Chương:** Độ tin cậy  
-> **Công nghệ:** Apache ActiveMQ Artemis, Java/JMS; đối chiếu với idempotency của ứng dụng khi một message bị gửi hoặc xử lý lặp.
+> **Chapter:** Reliability  
+> **Technologies:** Apache ActiveMQ Artemis, Java/JMS; contrasted with application-level idempotency when a message is resent or reprocessed.
 
-Một producer gửi lệnh vào broker, mạng ngắt ngay lúc broker đang trả kết quả, producer không chắc message đã đến hay chưa. Gửi lại là cách phục hồi tự nhiên, nhưng có thể khiến **hai bản của cùng một message** cùng được đưa vào queue. Artemis cung cấp **duplicate detection** để nhận biết lần gửi lặp theo một ID do phía gửi cung cấp. Cơ chế này hữu ích, song **không thay thế được chống xử lý trùng trong nghiệp vụ**: consumer có thể bị giao lại message, hoặc hai message hợp lệ về mặt broker vẫn yêu cầu cùng một hiệu ứng thanh toán.
+A producer sends a command to the broker, the network drops right as the broker is returning the result, and the producer is unsure whether the message arrived. Resending is the natural recovery step, yet it can place **two copies of the same message** into the queue. Artemis provides **duplicate detection** to recognize duplicate sends via a sender-supplied ID. This mechanism is useful, but **does not replace business-level duplicate protection**: consumers can still receive redeliveries, or two broker-distinct messages may still request the exact same payment effect.
 
-Bài này chỉ tập trung vào **cách Artemis phát hiện message gửi trùng, phạm vi và độ bền của bộ nhớ ID, cách gửi ID qua Java/JMS, giới hạn qua transaction/HA/bridge, và cách kết hợp với idempotent consumer**. Những kiến thức queue/topic, JMS session hoặc DLQ chỉ được nhắc lại khi thật sự cần giải thích duplicate detection.
+This article focuses specifically on **how Artemis detects duplicate sends, the scope and durability of its ID memory, how to send the ID via Java/JMS, limitations across transactions/HA/bridges, and how to combine it with an idempotent consumer**. Topics like queues/topics, JMS sessions, or DLQs are referenced only where necessary to explain duplicate detection.
 
-## 1. Hai loại “lặp” phải được tách ra
+## 1. Two kinds of "duplication" that must be separated
 
-Đặt một lệnh thanh toán có **paymentAttemptId = pay-741**. Có ít nhất hai vấn đề khác nhau:
+Given a payment command with **paymentAttemptId = pay-741**, there are at least two distinct problems:
 
-**Lặp khi publish (ingress duplicate):** cùng một lệnh logic được gửi vào address Artemis nhiều lần vì producer retry.
+**Publish-time duplication (ingress duplicate):** the same logical command is sent to an Artemis address multiple times due to producer retries.
 
-**Lặp khi consume (delivery hoặc business duplicate):** broker đã có một message, nhưng consumer nhận lại sau rollback/crash; hoặc có **hai message khác nhau** cùng yêu cầu trừ tiền cho pay-741.
+**Consume-time duplication (delivery or business duplicate):** the broker already holds one message, yet the consumer receives it again after rollback/crash; or **two distinct messages** both request charging `pay-741`.
 
-| Trường hợp | Artemis duplicate detection có xử lý được? | Lớp bảo vệ cần thiết |
+| Case | Can Artemis duplicate detection handle it? | Required protection layer |
 |---|---|---|
-| Producer gửi lại **cùng duplicate ID**, cùng address, ID vẫn trong cache | **Có**, broker có thể chặn lần gửi lặp trước khi đưa vào queue | Duplicate detection + kiểm tra cấu hình |
-| Consumer xử lý DB thành công, crash trước ACK; message được broker giao lại | **Không**, đây là redelivery của message đã được chấp nhận | Inbox/idempotency + ACK/transaction |
-| Hai producer tạo hai message với **hai duplicate ID khác nhau** cho một paymentAttemptId | **Không** | Khóa nghiệp vụ/idempotency key |
-| Producer gửi lại cùng ID nhưng cache đã quên ID vì eviction/restart cấu hình không persist | **Không bảo đảm phát hiện** | Cache được cấu hình phù hợp + idempotent consumer |
-| Một message multicast được định tuyến tới nhiều subscription | **Không phải gửi trùng** | Mỗi subscription cần xử lý phần việc của mình |
-| Message được gửi lại sang **address khác** với cùng duplicate ID | Không được dựa vào cache của address cũ | Hợp đồng định tuyến và idempotency xuyên address |
+| Producer resends **same duplicate ID**, same address, ID still in cache | **Yes**, broker can suppress the duplicate send before enqueuing | Duplicate detection + configuration verification |
+| Consumer succeeds on DB, crashes before ACK; broker redelivers message | **No**, this is redelivery of an already-accepted message | Inbox/idempotency + ACK/transaction |
+| Two producers create two messages with **two different duplicate IDs** for one `paymentAttemptId` | **No** | Business key/idempotency key |
+| Producer resends same ID after cache forgot it due to eviction or non-persisted restart | **Detection not guaranteed** | Properly configured cache + idempotent consumer |
+| One multicast message routed to multiple subscriptions | **Not a duplicate send** | Each subscription must process its own work |
+| Message resent to a **different address** with same duplicate ID | Cannot rely on the old address's cache | Routing contract and cross-address idempotency |
 
-### 1.1. Vị trí duplicate detection trong đường đi
+### 1.1. Position of duplicate detection along the path
 
 ~~~mermaid
 flowchart LR
-    P["Producer / Outbox Publisher"] --> S["Artemis: nhận message"]
-    S --> H{"Có _AMQ_DUPL_ID?"}
-    H -->|Không| R["Định tuyến bình thường"]
-    H -->|Có| C{"ID đã có trong cache<br/>của address?"}
-    C -->|Chưa có| N["Ghi nhận ID theo cơ chế broker"] --> R
-    C -->|Đã có| X["Không route bản gửi trùng"]
+    P["Producer / Outbox Publisher"] --> S["Artemis: receives message"]
+    S --> H{"Has _AMQ_DUPL_ID?"}
+    H -->|No| R["Route normally"]
+    H -->|Yes| C{"ID already in<br/>address cache?"}
+    C -->|Not yet| N["Record ID per broker mechanism"] --> R
+    C -->|Already present| X["Do not route duplicate send"]
     R --> Q["Queue / subscription"]
-    Q --> D["Consumer: kiểm tra<br/>business idempotency"]
+    Q --> D["Consumer: check<br/>business idempotency"]
     D --> DB["DB / side effect"]
 ~~~
 
-Sơ đồ mang tính **logic**: trạng thái ID, transaction và journal có chi tiết triển khai riêng; không suy luận rằng broker ghi ID trước hay sau một disk write cụ thể. Điều quan trọng là **duplicate detection kiểm tra ở đầu vào broker, trước khi bản gửi lặp được xử lý như một message mới trong queue**.
+The diagram is **logical**: ID state, transactions, and journal mechanics have their own implementation details; do not infer that the broker persists the ID before or after a specific disk write. What matters is that **duplicate detection checks at broker ingress, before a duplicate send is handled as a new message in the queue**.
 
-### 1.2. Mức đảm bảo thực tế
+### 1.2. Realistic guarantee level
 
-Duplicate detection là cơ chế **best-effort có bộ nhớ hữu hạn và phạm vi xác định**. Khi ID phù hợp còn trong cache của Artemis, bản gửi lại được nhận diện. Nó **không phải** bảo đảm “một nghiệp vụ thực thi đúng một lần vĩnh viễn”.
+Duplicate detection is a **best-effort mechanism with finite memory and defined scope**. While the matching ID remains in Artemis's cache, resends are recognized. It **is not** a guarantee of "one business operation executes once forever".
 
-Thay vì mô tả mơ hồ là exactly-once, nên ghi yêu cầu kiểm chứng:
+Instead of vaguely calling it exactly-once, write verifiable requirements:
 
-- **At most one enqueue** cho các lần gửi lại cùng duplicate ID vào cùng address **khi ID còn được broker ghi nhớ**.
-- **At-least-once handling** vẫn có thể xảy ra ở consumer tùy ACK/transaction và lỗi.
-- **Exactly-once business effect** đòi hỏi quy tắc duy nhất của nghiệp vụ cùng cơ chế idempotency/transaction phù hợp.
+- **At most one enqueue** for resends sharing the same duplicate ID to the same address **while the broker still remembers the ID**.
+- **At-least-once handling** can still occur at the consumer depending on ACKs/transactions and failures.
+- **Exactly-once business effect** requires business uniqueness rules paired with an appropriate idempotency/transaction mechanism.
 
-## 2. Gắn duplicate ID bằng thuộc tính nào?
+## 2. Which property attaches the duplicate ID?
 
-Artemis nhận diện thông điệp có **duplicate detection ID** thông qua thuộc tính đặc biệt **_AMQ_DUPL_ID**. Đây là thuộc tính do **producer/client** gửi tới broker, **không phải JMSMessageID do provider cấp**.
+Artemis recognizes a message's **duplicate detection ID** through the special property **_AMQ_DUPL_ID**. This property is sent by the **producer/client** to the broker, **not the provider-assigned JMSMessageID**.
 
-Với Artemis **Core API**, hằng số liên quan thường được gọi là **Message.HDR_DUPLICATE_DETECTION_ID**. Với Artemis **JMS client**, có thể đặt JMS String property bằng đúng tên **_AMQ_DUPL_ID**:
+In the Artemis **Core API**, the relevant constant is typically **Message.HDR_DUPLICATE_DETECTION_ID**. With the Artemis **JMS client**, you can set a JMS String property named **_AMQ_DUPL_ID**:
 
 ~~~java
 TextMessage message = context.createTextMessage(payload);
@@ -63,36 +63,36 @@ message.setStringProperty("_AMQ_DUPL_ID", "payment-command-cmd-991");
 producer.send(queue, message);
 ~~~
 
-**Nguyên tắc gán ID:**
+**Rules for assigning IDs:**
 
-1. Cùng **một message logic** được publisher phát lại → dùng **cùng _AMQ_DUPL_ID**.
-2. Hai event/command **khác nhau** cùng gửi vào một address → dùng **hai duplicate ID khác nhau**.
-3. ID phải được tạo **trước lần gửi đầu tiên**, lưu cùng bản ghi nguồn/outbox và tái sử dụng khi retry. UUID được sinh lại trong vòng retry là sai.
-4. ID phải đủ duy nhất giữa **các producer cùng gửi vào một address**. Chỉ dùng số đếm cục bộ như “1, 2, 3” có thể đụng ID sau restart hoặc giữa nhiều instance.
-5. **Không sửa ID chỉ vì thay connection, failover hoặc resend.** Lỗi kết nối không biến yêu cầu cũ thành command mới.
-6. Tránh ID chứa secret/PII. Dùng chuỗi ngắn, ổn định và có cấu trúc nếu cần, chẳng hạn **eventId** từ outbox.
+1. The **same logical message** republished by a publisher → use the **same _AMQ_DUPL_ID**.
+2. Two **different** events/commands sent to an address → use **two different duplicate IDs**.
+3. The ID must be generated **before the first send**, stored alongside the source/outbox record, and reused on retries. Generating a fresh UUID inside a retry loop is wrong.
+4. IDs must be sufficiently unique across **all producers sending to an address**. Local counters like "1, 2, 3" can collide after restarts or across multiple instances.
+5. **Do not change the ID just because of connection changes, failovers, or resends.** A connection error does not turn an old request into a new command.
+6. Avoid secrets/PII inside IDs. Use short, stable, structured strings when needed, such as **eventId** from an outbox.
 
-**Định dạng:** với Java/JMS, ví dụ này dùng **String property**. Core protocol có thể hỗ trợ biểu diễn ID khác tùy API; khi có JMS/AMQP/bridge, hãy kiểm tra mapping và chọn định dạng ID chung dễ bảo toàn. Không tự mặc định một custom JMS property tùy ý như **eventId** sẽ kích hoạt cơ chế của broker; Artemis cần đúng thuộc tính được duplicate detection nhận diện.
+**Format:** with Java/JMS, this example uses a **String property**. The Core protocol may support other ID representations depending on API; when JMS/AMQP/bridges are involved, verify mapping and choose a common ID format preserved cleanly. Never assume an arbitrary custom JMS property like **eventId** triggers the broker mechanism; Artemis needs the exact property recognized by duplicate detection.
 
-### 2.1. Đừng dùng JMSMessageID để phát hiện publisher retry
+### 2.1. Do not use JMSMessageID to detect publisher retries
 
 ~~~text
-Lần gửi đầu:
+First send:
     JMSMessageID       = ID:provider-A
     _AMQ_DUPL_ID       = evt-42
     eventId            = evt-42
 
-Lần retry là một thao tác send mới:
+Retry is a new send operation:
     JMSMessageID       = ID:provider-B
     _AMQ_DUPL_ID       = evt-42
     eventId            = evt-42
 ~~~
 
-Broker sử dụng **_AMQ_DUPL_ID** để xem lần gửi thứ hai có trùng theo cache không. **JMSMessageID** của hai lần gửi có thể khác, vì đó là ID do provider cấp cho từng message. **eventId** nằm trong hợp đồng ứng dụng để consumer chống lặp ngay cả khi broker không chặn được.
+The broker uses **_AMQ_DUPL_ID** to check whether the second send duplicates a cached entry. **JMSMessageID** can differ between the two sends because the provider issues it per message. **eventId** sits in the application contract so the consumer can deduplicate even when the broker cannot suppress it.
 
-### 2.2. Khi nào không nên tái sử dụng một duplicate ID?
+### 2.2. When should a duplicate ID NOT be reused?
 
-Ví dụ người dùng thanh toán lại sau khi một lần thử **được xác nhận từ chối** và nghiệp vụ thật sự sinh **paymentAttemptId mới**:
+For instance, a user retries payment after an earlier attempt was **confirmed declined** and the business logic legitimately creates a **new paymentAttemptId**:
 
 ~~~text
 attempt #1: paymentAttemptId=pay-741
@@ -102,139 +102,139 @@ attempt #2: paymentAttemptId=pay-742
             duplicateId=cmd-992
 ~~~
 
-Nếu dùng cùng duplicate ID cho hai command hợp lệ, broker có thể **loại bỏ command thứ hai**, dù đó là thao tác nghiệp vụ mới. Quy tắc đúng không phải “một đơn hàng = một duplicate ID”, mà là **“một lần publish logic cần tái gửi = một duplicate ID”**.
+Reusing the same duplicate ID for two valid commands can cause the broker to **drop the second command**, even though it is a new business operation. The right rule is not "one order = one duplicate ID", but **"one logical publish needing resendability = one duplicate ID"**.
 
-## 3. Cache duplicate ID của Artemis: phạm vi, dung lượng, độ bền
+## 3. Artemis duplicate ID cache: scope, capacity, durability
 
-Artemis lưu những ID đã thấy trong **duplicate ID cache**. Điều quan trọng khi cấu hình là **bộ nhớ này có giới hạn và được quản lý theo address**.
+Artemis stores seen IDs in a **duplicate ID cache**. A critical configuration point is that **this memory is bounded and managed per address**.
 
-### 3.1. Phạm vi theo address
+### 3.1. Per-address scope
 
-Ví dụ:
+Example:
 
 ~~~text
 Address: billing.payment.commands.v1
-    duplicate ID: cmd-991 → đã thấy
+    duplicate ID: cmd-991 → seen
 
 Address: notifications.email.commands.v1
-    duplicate ID: cmd-991 → chưa chắc đã thấy
+    duplicate ID: cmd-991 → not necessarily seen
 ~~~
 
-Gửi lại **cmd-991** vào cùng address **billing.payment.commands.v1** khi cache còn ID có thể bị loại. Nhưng nếu gửi vào address khác, không thể coi ID đã có ở address thanh toán là lá chắn cho address email.
+Resending **cmd-991** to the same address **billing.payment.commands.v1** while cached can be suppressed. Sending it to another address, however, cannot rely on the payment address's cache to shield the email address.
 
-Một address **MULTICAST** có thể route một lần publish hợp lệ tới nhiều queue/subscription. Cache phục vụ **phát hiện lần gửi trùng tới address**, không phải “đảm bảo chỉ một subscription được nhận event”. Vì vậy:
+A **MULTICAST** address can route one valid publish to multiple queues/subscriptions. The cache exists to **detect duplicate sends to the address**, not to "ensure only one subscription receives the event". Thus:
 
 ~~~text
 orders.lifecycle.events.v1  [MULTICAST]
-    ├── inventory.subscription  ← một bản của event hợp lệ
-    └── notification.subscription ← một bản của event hợp lệ
+    ├── inventory.subscription  ← one copy of the valid event
+    └── notification.subscription ← one copy of the valid event
 ~~~
 
-Hai queue nhận cùng eventId **không phải lỗi duplicate publish**. Nếu event được phát lại cùng _AMQ_DUPL_ID khi cache còn ID, broker có thể không route thêm bản sao vào cả hai queue. Mỗi consumer group vẫn phải có idempotency của riêng nó.
+Two queues receiving the same eventId **is not a duplicate-publish error**. If the event is republished with the same `_AMQ_DUPL_ID` while cached, the broker can avoid routing another copy to both queues. Each consumer group must still maintain its own idempotency.
 
-### 3.2. Dung lượng cache quyết định cửa sổ phát hiện
+### 3.2. Cache capacity determines the detection window
 
-Cache là **hữu hạn**. Sau khi lưu đủ nhiều ID mới, ID cũ có thể bị đẩy ra để nhường chỗ. Khi một duplicate ID đã bị eviction, bản resend cũ **có thể được coi như message mới**.
+The cache is **finite**. Once enough new IDs arrive, older IDs can be evicted to make room. After a duplicate ID is evicted, an old resend **may be treated as a new message**.
 
-Ví dụ minh họa một cache chỉ giữ được ba ID:
+Illustrative example of a cache holding only three IDs:
 
 ~~~text
-Thời điểm       ID mới đến       Các ID còn được nhớ (minh họa)
+Time            New ID arriving  Remembered IDs (illustrative)
 t1              A                A
 t2              B                A, B
 t3              C                A, B, C
 t4              D                B, C, D
-t5              A (retry cũ)     A không còn trong cache trước t5
-                                 → không thể chặn dựa vào lịch sử đã mất
+t5              A (late retry)   A is no longer in cache before t5
+                                 → cannot block based on lost history
 ~~~
 
-Đây là sơ đồ về **giới hạn lưu giữ**, không phải cam kết thuật toán eviction chính xác của mọi phiên bản Artemis. Phải kiểm chứng hành vi và cấu hình với broker thực tế.
+This illustrates **retention bounds**, not a promise of the exact eviction algorithm across all Artemis releases. Verify behavior and settings on your actual broker.
 
-**Chọn dung lượng thế nào?** Tối thiểu cân nhắc số **duplicate ID khác nhau đi qua cùng address trong cửa sổ mà producer có thể retry**.
+**How to size capacity?** At minimum, consider the count of **distinct duplicate IDs passing through the same address within the window producers may retry**.
 
-Ví dụ có trung bình 300 message/giây, producer có thể retry sau tối đa 10 phút:
+For example, averaging 300 messages/second where producers may retry up to 10 minutes later:
 
 ~~~text
-300 IDs/giây × 600 giây = 180.000 IDs
+300 IDs/second × 600 seconds = 180,000 IDs
 ~~~
 
-Đó là **ước lượng sàn về dung lượng ID cần giữ theo lưu lượng trung bình**, chưa cộng burst, nhiều producer, lệch đồng hồ, replay outbox, downtime, transaction hoặc margin. **Cần đo thực tế** vì bộ đệm có chi phí RAM/disk và không thể biến cache hữu hạn thành lịch sử nghiệp vụ vĩnh viễn.
+That is a **baseline floor estimate for average traffic**, before adding bursts, multiple producers, clock skew, outbox replays, downtime, transactions, or safety margin. **Measure empirically**, since the buffer consumes RAM/disk and a finite cache cannot turn into a permanent business history.
 
-### 3.3. Cấu hình bộ nhớ ID trong broker.xml
+### 3.3. Configuring ID memory in broker.xml
 
-Trong cấu hình **Apache ActiveMQ Artemis**, các phần tử sau thuộc vùng cấu hình **core** của broker, **không** nằm trong **address-settings**:
+In **Apache ActiveMQ Artemis** configuration, these elements belong in the broker's **core** section, **not** inside **address-settings**:
 
 ~~~xml
-<!-- Fragment cấu hình core của Artemis broker.xml -->
+<!-- Core configuration fragment of Artemis broker.xml -->
 <id-cache-size>20000</id-cache-size>
 <persist-id-cache>true</persist-id-cache>
 ~~~
 
-- **id-cache-size:** số ID mà cache giữ theo chính sách của broker. Giá trị **20000** ở đây là ví dụ; chọn theo throughput/cửa sổ retry và giới hạn tài nguyên, không coi là con số tối ưu chung.
-- **persist-id-cache:** cho phép lưu trạng thái duplicate ID cache theo cơ chế persistence của broker để nó có thể được khôi phục khi broker khởi động lại. Cần bật persistence tổng thể và xác minh hành vi phiên bản đang dùng.
+- **id-cache-size:** number of IDs retained by the cache per broker policy. **20000** here is illustrative; choose based on throughput/retry window and resource limits rather than treating it as a universal optimum.
+- **persist-id-cache:** persists duplicate ID cache state using the broker's persistence mechanism so it can be recovered on broker restart. Global persistence must be enabled, and behavior verified on your version.
 
-**Chú ý:** persistence của message và persistence của duplicate ID cache là những thành phần cấu hình liên quan nhưng **không nên đồng nhất**. Nếu message store còn message sau restart mà duplicate ID cache không được khôi phục, một producer có thể resend bản cũ và broker nhận thêm bản mới.
+**Note:** message persistence and duplicate ID cache persistence are related settings, yet **must not be conflated**. If the message store preserves messages across a restart while the duplicate ID cache is not restored, a producer can resend an old message and the broker will accept a second copy.
 
-Đừng tắt persistence hoặc đặt cache quá nhỏ chỉ vì thử nghiệm cho thấy send nhanh hơn; phải đo tác động đến duplicate ingress sau downtime và replay.
+Do not disable persistence or shrink the cache solely because benchmarks show faster sends; measure the impact on ingress duplicates after downtime and replays.
 
-### 3.4. Restart, failover và cluster
+### 3.4. Restart, failover, and cluster
 
-| Tình huống | Điều có thể xảy ra | Biện pháp |
+| Scenario | What can happen | Mitigation |
 |---|---|---|
-| Restart cùng broker, cache được persist và khôi phục | Các ID còn được lưu có thể tiếp tục được nhận diện | Test bằng cùng ID trước/sau restart |
-| Restart khi không persist ID cache | Lịch sử duplicate ID có thể không còn | Idempotency ở consumer; cân nhắc persist |
-| Failover sang backup / node khác | Khả năng nhìn thấy ID cũ phụ thuộc topology, replication/shared store và phiên bản | Test failover thật, không suy luận từ mỗi cờ persist |
-| Producer đổi đích từ address A sang B | Cache theo address A không tự áp sang B | Business ID xuyên address, kiểm soát routing |
-| Thay broker bằng instance mới không có trạng thái cũ | Duplicate ID history có thể mất | Recovery/replay an toàn bằng inbox và outbox |
+| Same broker restarts, cache persisted and recovered | Stored IDs can continue to be recognized | Test with same ID before/after restart |
+| Restart without persisted ID cache | Duplicate ID history may be lost | Consumer idempotency; consider persisting |
+| Failover to backup / another node | Visibility of old IDs depends on topology, replication/shared store, and version | Test real failover; do not infer from the persist flag alone |
+| Producer switches target from address A to B | Cache on address A does not apply to B | Cross-address business ID; control routing |
+| Replacing broker with a fresh stateless instance | Duplicate ID history may be lost | Safe recovery/replay via inbox and outbox |
 
-**Không viết yêu cầu “cache tồn tại vĩnh viễn qua mọi failover”** nếu chưa kiểm chứng cơ chế lưu/replicate của topology cụ thể. HA, cluster routing và duplicate cache là các trách nhiệm khác nhau.
+**Never specify "cache survives forever across every failover"** without verifying replication/persistence in your specific topology. HA, cluster routing, and duplicate caching are distinct responsibilities.
 
-## 4. Broker xử lý một lần gửi trùng như thế nào?
+## 4. How does the broker handle a duplicate send?
 
-Giả sử producer gửi message với **_AMQ_DUPL_ID = evt-42** vào **billing.payment.commands.v1**.
+Suppose a producer sends a message with **_AMQ_DUPL_ID = evt-42** to **billing.payment.commands.v1**.
 
-1. **Lần đầu:** broker chưa có ID này trong cache của address → message được xử lý/định tuyến bình thường theo transaction/routing policy; ID được ghi nhớ.
-2. **Lần retry:** broker nhận message khác mang cùng duplicate ID khi cache còn hiệu lực → xem là duplicate và **không route thêm bản gửi trùng** vào queue.
-3. **Không có _AMQ_DUPL_ID:** Artemis không có khóa duplicate detection tương ứng để phát hiện bằng cơ chế này; message được xét theo routing bình thường.
-4. **ID cũ đã bị eviction:** broker không còn đủ lịch sử để phân biệt bản retry với message mới theo cache.
+1. **First attempt:** the broker does not have this ID in the address's cache → the message is processed/routed normally per transaction/routing policy; the ID is recorded.
+2. **Retry:** the broker receives another message with the same duplicate ID while cached → treats it as a duplicate and **does not route another duplicate copy** into the queue.
+3. **No _AMQ_DUPL_ID:** Artemis lacks the key to detect duplicates via this mechanism; the message follows normal routing.
+4. **Old ID evicted:** the broker no longer has enough history to distinguish the retry from a new message via the cache.
 
-Một điểm vận hành dễ gây nhầm: việc broker **nhận diện rồi bỏ qua** một bản gửi trùng **không nhất thiết là một lỗi JMS làm producer nhận exception**. Tùy protocol và đường gửi, producer có thể thấy thao tác hoàn tất mà queue **không tăng thêm message**. Vì vậy khi kiểm thử, phải đo **enqueue/routed count và nội dung queue**, không chỉ nhìn lệnh send trả về.
+An easily misunderstood operational detail: the broker **detecting and ignoring** a duplicate send **does not necessarily raise a JMS error or client exception**. Depending on protocol and send path, the producer may observe normal completion while the queue **gains no extra message**. Therefore, when testing, measure **enqueue/routed counts and queue contents**, not just `send()` returns.
 
-### 4.1. Gửi trong transaction
+### 4.1. Sending in a transaction
 
-Khi producer gửi một nhóm message trong **JMS transacted session**, trạng thái duplicate ID và transaction có tương tác. Với Artemis, một duplicate ID phát hiện trong transaction có thể khiến **cả transaction bị bỏ qua** theo quy tắc duplicate detection của broker; không nên thiết kế một transaction chứa nhiều tác vụ không liên quan rồi giả định những message không trùng vẫn luôn được route.
+When a producer sends a group of messages in a **JMS transacted session**, duplicate ID state and transactions interact. In Artemis, a duplicate ID detected inside a transaction can cause **the entire transaction to be ignored** per broker duplicate detection rules; avoid packing unrelated tasks into one transaction and assuming non-duplicate messages will always be routed.
 
-**Quy tắc thực hành:** đối với ví dụ cần kiểm chứng, dùng **mỗi transaction chỉ một message logic** và một duplicate ID. Nếu bài toán bắt buộc publish batch nhiều message/transaction, kiểm thử rõ tác động của duplicate ID đến **toàn batch**, hoặc thiết kế unit of work và retry sao cho tất cả message trong transaction thuộc cùng một lần publish logic. Không đặt một duplicate ID giống nhau cho nhiều message khác nhau một cách tùy tiện.
+**Practical rule:** for verifiable behavior, put **one logical message and one duplicate ID per transaction**. If batch publishing multiple messages per transaction is mandatory, explicitly test how a duplicate ID affects **the entire batch**, or design the unit of work and retries so every message in the transaction belongs to one logical publish. Never arbitrarily reuse the same duplicate ID across multiple distinct messages.
 
-### 4.2. Phân biệt duplicate detection với DLQ và expiry
+### 4.2. Distinguishing duplicate detection from DLQ and expiry
 
-Message bị broker chặn như **duplicate ingress** thông thường không trải qua vòng đời “consumer nhận → rollback → max delivery attempts → DLQ” của một poison message. Nó cũng không phải message hết TTL.
+A message blocked by the broker as an **ingress duplicate** normally never enters the "consumer receives → rolls back → max delivery attempts → DLQ" lifecycle of a poison message. Nor is it an expired-TTL message.
 
-| Cơ chế | Kích hoạt khi | Ý nghĩa |
+| Mechanism | Triggered when | Meaning |
 |---|---|---|
-| **Duplicate detection** | Broker nhận bản publish có duplicate ID đã ghi nhớ | Ngăn bản gửi lại vào queue |
-| **Redelivery** | Message đã vào queue nhưng chưa được ACK/commit khi consumer thất bại | Giao lại message đang tồn tại |
-| **DLQ** | Retry/delivery lỗi theo policy đến ngưỡng | Cách ly message không xử lý được |
-| **Expiry** | Message hết thời hạn hữu ích theo TTL/policy | Loại bỏ/chuyển theo expiry policy |
+| **Duplicate detection** | Broker receives a publish with an already-remembered duplicate ID | Prevents duplicate send from entering the queue |
+| **Redelivery** | Message already in queue was not ACKed/committed when consumer failed | Redelivers existing message |
+| **DLQ** | Retries/delivery failures reach configured threshold | Quarantines unprocessable messages |
+| **Expiry** | Message passes useful lifetime per TTL/policy | Discards/moves per expiry policy |
 
-Nếu metric **send attempts** phía producer tăng nhưng queue count không tăng, hãy cân nhắc **duplicate suppression** trước khi kết luận broker làm rơi message ngẫu nhiên. Nhưng cũng phải kiểm tra sai routing, TTL, authorization và transaction.
+If producer **send attempts** rise while queue counts stay flat, consider **duplicate suppression** before concluding the broker is randomly dropping messages. Still check misrouting, TTL, authorization, and transactions as well.
 
-## 5. Ví dụ Java/JMS: send hai lần với cùng _AMQ_DUPL_ID
+## 5. Java/JMS example: sending twice with the same _AMQ_DUPL_ID
 
-Ví dụ sau dùng **Artemis JMS client** với **javax.jms** (API JMS 2.x). Không áp dụng trực tiếp nội dung về _AMQ_DUPL_ID sang ActiveMQ Classic như một tính năng chung không cần cấu hình: **đây là cơ chế của Artemis**.
+The example below uses the **Artemis JMS client** with **javax.jms** (JMS 2.x API). Do not apply `_AMQ_DUPL_ID` details blindly to ActiveMQ Classic as an out-of-the-box feature: **this is an Artemis mechanism**.
 
-### 5.1. Điều kiện lab
+### 5.1. Lab prerequisites
 
-- Artemis broker thử nghiệm, URL ví dụ **tcp://localhost:61616** với Core acceptor tương ứng.
-- Đã provision **address ANYCAST + queue billing.payment.commands.v1**; hoặc bật auto-create cho namespace lab theo quyền phù hợp.
-- Java dependency **org.apache.activemq:artemis-jms-client** tương thích với broker/JDK và namespace **javax.jms**. Với **jakarta.jms**, chọn client Jakarta phù hợp và đổi import đồng bộ.
-- Biến môi trường **MQ_URL**, **MQ_USER**, **MQ_PASSWORD**; không hardcode credential.
-- Kiểm tra queue đang trống trước mỗi loạt thử hoặc dùng **duplicate ID mới** cho lần lab mới, tránh lẫn dữ liệu cũ.
+- Test Artemis broker, e.g., **tcp://localhost:61616** with a corresponding Core acceptor.
+- Provisioned **ANYCAST address + queue billing.payment.commands.v1**; or auto-create enabled for the lab namespace with proper permissions.
+- Java dependency **org.apache.activemq:artemis-jms-client** compatible with broker/JDK and **javax.jms** namespace. For **jakarta.jms**, pick the matching Jakarta client and update imports consistently.
+- Environment variables **MQ_URL**, **MQ_USER**, **MQ_PASSWORD**; never hardcode credentials.
+- Verify the queue is empty before each test series or use a **fresh duplicate ID** per lab run to avoid mixing with stale data.
 
-Ví dụ provision queue bằng Artemis **broker.xml**:
+Example queue provisioning in Artemis **broker.xml**:
 
 ~~~xml
-<!-- Fragment trong <addresses> của Artemis -->
+<!-- Fragment inside Artemis <addresses> -->
 <addresses>
     <address name="billing.payment.commands.v1">
         <anycast>
@@ -244,9 +244,9 @@ Ví dụ provision queue bằng Artemis **broker.xml**:
 </addresses>
 ~~~
 
-Đây là fragment cấu hình Artemis, không phải cú pháp của Classic.
+This is an Artemis configuration fragment, not Classic syntax.
 
-### 5.2. Chương trình gửi và nhận
+### 5.2. Sender and receiver program
 
 ~~~java
 import java.util.regex.Pattern;
@@ -327,7 +327,7 @@ public final class ArtemisDuplicateIdLab {
             message.setStringProperty(
                 DUPLICATE_ID_PROPERTY, duplicateId);
 
-            // ID nghiệp vụ được consumer sử dụng độc lập.
+            // Business ID used independently by the consumer.
             message.setStringProperty(
                 "paymentAttemptId", paymentAttemptId);
 
@@ -337,8 +337,8 @@ public final class ArtemisDuplicateIdLab {
 
             ctx.commit();
 
-            // Đây KHÔNG phải bằng chứng có một message mới trong queue;
-            // broker có thể đã bỏ qua một bản gửi trùng.
+            // This is NOT proof that a new message entered the queue;
+            // the broker may have ignored a duplicate send.
             System.out.println(
                 "send/commit completed, duplicateId="
                 + duplicateId + ", providerMessageId="
@@ -374,8 +374,8 @@ public final class ArtemisDuplicateIdLab {
                 System.out.println("JMSRedelivered="
                     + message.getJMSRedelivered());
 
-                // Lab: chưa thay đổi database/payment provider.
-                // Production: commit transaction idempotent trước.
+                // Lab: no database/payment provider changes.
+                // Production: commit idempotent transaction first.
                 ctx.commit();
                 System.out.println("receive committed");
             } catch (Exception ex) {
@@ -410,48 +410,48 @@ public final class ArtemisDuplicateIdLab {
 }
 ~~~
 
-**Lưu ý:** đoạn trên chỉ gửi/nhận để quan sát việc chặn duplicate, **không thực hiện thanh toán thật**. Việc đặt **paymentAttemptId** trong property để đọc đơn giản không có nghĩa trường này tự kích hoạt duplicate detection; chỉ **_AMQ_DUPL_ID** đảm nhiệm phần việc ở ingress.
+**Note:** the code above only sends/receives to observe duplicate suppression; it **does not perform real payments**. Setting **paymentAttemptId** as a property for readability does not trigger duplicate detection; only **_AMQ_DUPL_ID** handles ingress deduplication.
 
-### 5.3. Bài thử A: cùng duplicate ID hai lần
+### 5.3. Test A: same duplicate ID twice
 
-Giả sử chạy chương trình với các argument sau:
-
-~~~text
-Lần 1: send evt-42 pay-741
-Lần 2: send evt-42 pay-741
-Sau đó: receive
-Tiếp theo: receive
-~~~
-
-**Kỳ vọng** khi hai lần gửi đến **cùng address**, cache đã hoạt động và ID chưa bị quên:
-
-- Cả hai lần gửi có thể hoàn tất ở client tùy cơ chế trả kết quả, nhưng **chỉ một bản** được route vào queue.
-- Lần **receive** đầu nhận **pay-741** và commit.
-- Lần **receive** thứ hai trả về **No message available** nếu không có message khác và không phát sinh redelivery.
-- Kiểm tra management/console: **message added/enqueued** chỉ tăng tương ứng bản hợp lệ, không phải cứ một lời gọi send là một message mới.
-
-Đừng dựa vào chuỗi **JMSMessageID** của lần retry làm tiêu chí broker đã chấp nhận bản đó. Tiêu chí là **số message được route/enqueue và nội dung consumer nhận**.
-
-### 5.4. Bài thử B: cùng business ID nhưng duplicate ID khác
+Suppose you run the program with these arguments:
 
 ~~~text
-Lần 1: send evt-43 pay-741
-Lần 2: send evt-44 pay-741
-Sau đó: receive
-Tiếp theo: receive
+Attempt 1: send evt-42 pay-741
+Attempt 2: send evt-42 pay-741
+Then:      receive
+Next:      receive
 ~~~
 
-**Kỳ vọng:** có thể nhận **hai message**, vì Artemis thấy hai duplicate ID khác nhau. Cả hai vẫn yêu cầu xử lý **paymentAttemptId=pay-741**, nên consumer phải có idempotency theo **pay-741** hoặc khóa nghiệp vụ tương đương để không trừ tiền hai lần.
+**Expected** when both sends target the **same address**, the cache is active, and the ID has not been forgotten:
 
-Đây là phép thử quan trọng nhất để thấy **duplicate detection không thể thay thế chống lặp nghiệp vụ**.
+- Both sends may complete on the client depending on the reply mechanism, yet **only one copy** is routed to the queue.
+- The first **receive** gets **pay-741** and commits.
+- The second **receive** prints **No message available** if no other messages exist and no redelivery occurs.
+- Inspect management/console: **message added/enqueued** increments only for the valid copy, not once per send call.
 
-### 5.5. Bài thử C: không có _AMQ_DUPL_ID
+Do not use the **JMSMessageID** string of the retry as evidence that the broker accepted that copy. The criterion is **routed/enqueued message count and what the consumer receives**.
 
-Sửa một bản copy lab trong môi trường thử nghiệm để **không set property _AMQ_DUPL_ID**, giữ cùng body/business ID, rồi gửi hai lần. Nếu không có cơ chế khác, cả hai có thể được nhận như hai message mới. **Đừng dùng bài thử này để tự suy ra rằng Artemis không có duplicate detection**; chính producer đã không cung cấp khóa cho nó.
+### 5.4. Test B: same business ID with different duplicate IDs
 
-## 6. Producer phải giữ duplicate ID qua retry và restart thế nào?
+~~~text
+Attempt 1: send evt-43 pay-741
+Attempt 2: send evt-44 pay-741
+Then:      receive
+Next:      receive
+~~~
 
-Trong production, producer thường không thể chỉ tạo một UUID trong RAM ngay trước send và hy vọng nó sống sót khi process crash. Một mô hình phổ biến là **transactional outbox**.
+**Expected:** **two messages** can be received, because Artemis sees two distinct duplicate IDs. Both still request processing **paymentAttemptId=pay-741**, so the consumer needs idempotency on **pay-741** or an equivalent business key to avoid charging twice.
+
+This is the most important experiment showing why **duplicate detection cannot replace business-level deduplication**.
+
+### 5.5. Test C: without _AMQ_DUPL_ID
+
+Modify a test copy in your lab environment to **omit setting property _AMQ_DUPL_ID**, keeping the same body/business ID, and send twice. Without another mechanism, both will be received as two new messages. **Do not conclude from this test that Artemis lacks duplicate detection**; the producer simply did not supply its key.
+
+## 6. How must producers preserve the duplicate ID across retries and restarts?
+
+In production, a producer typically cannot generate a UUID in RAM right before sending and hope it survives a process crash. A common pattern is **transactional outbox**.
 
 ~~~mermaid
 sequenceDiagram
@@ -459,19 +459,19 @@ sequenceDiagram
     participant DB as Database + Outbox
     participant P as Outbox Publisher
     participant B as Artemis
-    API->>DB: Transaction: lưu nghiệp vụ + eventId=evt-42
+    API->>DB: Transaction: save business state + eventId=evt-42
     DB-->>API: Commit
-    P->>DB: Đọc outbox evt-42
+    P->>DB: Read outbox evt-42
     P->>B: Send _AMQ_DUPL_ID=evt-42
-    B-->>P: Kết quả send/commit
-    Note over P,B: Có thể mất mạng trước khi P ghi đã gửi
-    P->>DB: Chưa đánh dấu published
-    P->>DB: Đọc lại evt-42
+    B-->>P: Send/commit outcome
+    Note over P,B: Network may drop before P marks sent
+    P->>DB: Not yet marked published
+    P->>DB: Re-read evt-42
     P->>B: Resend _AMQ_DUPL_ID=evt-42
-    B->>B: Dedupe nếu ID còn trong cache
+    B->>B: Dedupe if ID still in cache
 ~~~
 
-### 6.1. Một schema outbox tối giản
+### 6.1. A minimal outbox schema
 
 ~~~sql
 CREATE TABLE outbox_events (
@@ -484,40 +484,40 @@ CREATE TABLE outbox_events (
 );
 ~~~
 
-Khi tạo event:
+When creating an event:
 
-1. Tạo **event_id** một lần, trong phạm vi của yêu cầu nghiệp vụ.
-2. Trong **cùng transaction database**, cập nhật thực thể nghiệp vụ và ghi outbox row chứa **event_id**.
-3. Publisher đọc bản ghi chưa published, set **_AMQ_DUPL_ID = event_id.toString()** và gửi.
-4. Chỉ đánh dấu published khi đã có kết quả gửi/commit theo contract; nếu kết quả mơ hồ, **phát lại cùng event_id**.
-5. Consumer phải vẫn idempotent vì cache có giới hạn và redelivery còn có thể xảy ra.
+1. Generate **event_id** once, within the scope of the business request.
+2. In the **same database transaction**, update the business entity and insert the outbox row holding **event_id**.
+3. The publisher reads unpublished rows, sets **_AMQ_DUPL_ID = event_id.toString()**, and sends.
+4. Mark published only after obtaining the send/commit outcome per contract; if the outcome is ambiguous, **replay with the same event_id**.
+5. Consumers must stay idempotent because the cache is bounded and redeliveries can still occur.
 
-**Không xóa outbox row ngay sau một lần send không rõ kết quả.** Tùy yêu cầu vận hành, outbox còn là bằng chứng để retry, audit và đối soát khi broker downtime.
+**Do not delete the outbox row immediately after an indeterminate send.** Depending on operational needs, the outbox also serves as evidence for retries, audits, and reconciliation during broker downtime.
 
-### 6.2. Mối quan hệ giữa duplicateId và businessId
+### 6.2. Relationship between duplicateId and businessId
 
-| ID | Đề xuất tạo khi nào? | Phạm vi chống trùng |
+| ID | When to generate? | Deduplication scope |
 |---|---|---|
-| **_AMQ_DUPL_ID** | Khi định nghĩa một lần publish logic/outbox row | Bản gửi lại vào **cùng address** trong cửa sổ cache |
-| **eventId** | Khi tạo sự kiện nghiệp vụ | Sự kiện logic xuyên broker, replay và consumer |
-| **commandId** | Khi nhận một command logic | Một tác vụ yêu cầu thay đổi trạng thái |
-| **paymentAttemptId** | Khi xác lập lần thử thanh toán | Một hiệu ứng thanh toán theo quy tắc nghiệp vụ |
+| **_AMQ_DUPL_ID** | When defining one logical publish/outbox row | Resends to the **same address** within the cache window |
+| **eventId** | When creating a business event | Logical event across brokers, replays, and consumers |
+| **commandId** | When receiving a logical command | One task requesting a state change |
+| **paymentAttemptId** | When establishing a payment attempt | One payment effect per business rules |
 
-Có thể dùng **eventId** làm duplicateId khi một outbox row tương ứng đúng một publish logic vào một address. Nếu một event phải phát vào **nhiều address**, việc dùng cùng eventId ở mỗi address có thể hợp lý vì cache tách theo address; nếu phát nhiều **message logic khác nhau vào cùng address**, phải cấp duplicate ID khác nhau.
+You can use **eventId** as `duplicateId` when one outbox row corresponds to one logical publish to one address. If one event must publish to **multiple addresses**, reusing the same `eventId` per address can work because caches are per-address; if publishing multiple **distinct logical messages to the same address**, assign distinct duplicate IDs.
 
-## 7. Consumer idempotency: lớp bảo vệ không thể bỏ
+## 7. Consumer idempotency: the non-negotiable protection layer
 
-Artemis duplicate detection chỉ có thể chặn **bản publish lặp tại đầu vào** trong điều kiện cache. Sau khi message đã vào queue, consumer vẫn có thể xử lý lại vì:
+Artemis duplicate detection can only block **duplicate publishes at ingress** under cache conditions. Once a message enters the queue, a consumer can still reprocess it because:
 
-- Database đã commit nhưng **JMS ACK/commit bị mất** khi client crash.
-- Consumer chủ động rollback vì một bước xử lý không thành công.
-- Broker failover/connection reconnect làm kết quả commit chưa rõ.
-- Một nghiệp vụ bị tạo thành **hai message khác nhau** với duplicate ID khác nhau.
-- Message được replay thủ công từ DLQ hoặc nguồn dữ liệu lịch sử.
+- The database committed, yet **JMS ACK/commit was lost** in a client crash.
+- The consumer explicitly rolled back because a processing step failed.
+- Broker failover/connection reconnect made the commit outcome uncertain.
+- One business intent was emitted as **two distinct messages** with different duplicate IDs.
+- Messages were replayed manually from a DLQ or historical data store.
 
-### 7.1. Cùng database: inbox + unique constraint
+### 7.1. Same database: inbox + unique constraint
 
-Một bảng inbox theo **consumer group và eventId**:
+An inbox table keyed by **consumer group and eventId**:
 
 ~~~sql
 CREATE TABLE processed_events (
@@ -528,43 +528,43 @@ CREATE TABLE processed_events (
 );
 ~~~
 
-Luồng xử lý đúng khi side effect là **cập nhật trong cùng database**:
+Correct flow when the side effect is **an update in the same database**:
 
 ~~~text
 BEGIN DB TRANSACTION
   INSERT processed_events(consumer_name, event_id)
   ON CONFLICT DO NOTHING
 
-  Nếu INSERT tạo row mới:
-      kiểm tra command/event và cập nhật nghiệp vụ
-  Nếu row đã có:
-      bỏ qua side effect; đọc kết quả cũ nếu cần
+  If INSERT created a new row:
+      validate command/event and update business state
+  If row already existed:
+      skip side effect; read previous result if needed
 COMMIT DB TRANSACTION
 
 ACK / COMMIT JMS
 ~~~
 
-**Điều kiện bắt buộc:** việc ghi inbox và thay đổi nghiệp vụ phải cùng transaction database. Nếu phần nghiệp vụ rollback mà marker inbox đã commit, lần redelivery sau sẽ bị bỏ qua sai. Nếu có nhiều consumer cùng thấy eventId, unique constraint và transaction isolation xử lý xung đột; ứng dụng phải tính đến trạng thái transaction đang diễn ra.
+**Mandatory condition:** writing the inbox and changing business state must share a database transaction. If business updates roll back while the inbox marker committed, future redeliveries will be wrongly skipped. When multiple consumers observe the same `eventId`, the unique constraint and transaction isolation arbitrate contention; applications must account for in-flight transactions.
 
-**Phạm vi khóa:** mỗi consumer group độc lập có thể cần xử lý cùng một event, vì vậy **(consumer_name, event_id)** là ví dụ hợp lý. Với lệnh thanh toán, khóa **(tenant_id, payment_attempt_id)** ở bảng nghiệp vụ có thể quan trọng hơn, đặc biệt khi cùng một paymentAttemptId xuất hiện trong nhiều event/command.
+**Key scope:** each independent consumer group may need to process the same event, so **(consumer_name, event_id)** is a sensible pattern. For payment commands, a business-table key like **(tenant_id, payment_attempt_id)** can be even more critical, especially when the same `paymentAttemptId` appears across multiple events/commands.
 
-### 7.2. Side effect nằm ngoài database
+### 7.2. Side effects outside the database
 
-Nếu consumer gọi cổng thanh toán, gửi email hoặc kích hoạt hệ thống ngoài, một transaction SQL không thể tự rollback hiệu ứng bên thứ ba.
+If the consumer calls a payment gateway, sends an email, or triggers an external system, a SQL transaction cannot roll back third-party effects.
 
-Ví dụ: hai command có cùng paymentAttemptId nhưng eventId khác nhau. Inbox theo eventId cho phép cả hai đi qua, trong khi **business uniqueness** phải từ chối khoản thu thứ hai.
+For example: two commands share `paymentAttemptId` but carry different `eventId`s. An inbox keyed on `eventId` lets both pass, whereas **business uniqueness** must reject the second charge.
 
-Biện pháp:
+Measures:
 
-1. Dùng **paymentAttemptId** làm idempotency key của payment provider nếu họ hỗ trợ.
-2. Lưu trạng thái **PENDING / SUCCEEDED / FAILED / UNKNOWN** và kết quả provider trong hệ thống của mình.
-3. Nếu mất mạng sau khi gọi provider, **query/reconcile** theo cùng key, không tạo attempt mới chỉ vì không thấy reply.
-4. Chỉ ACK JMS sau khi kết quả cần thiết được lưu bền vững; nếu vẫn chưa rõ, giữ trạng thái xử lý phù hợp và tránh gọi charge một lần nữa với khóa mới.
-5. Khi một duplicate tới, trả về hoặc dùng lại kết quả đã lưu thay vì thực hiện side effect thứ hai.
+1. Use **paymentAttemptId** as the payment provider's idempotency key if supported.
+2. Persist state **PENDING / SUCCEEDED / FAILED / UNKNOWN** and provider results in your own system.
+3. If the network drops after calling the provider, **query/reconcile** using the same key instead of creating a new attempt merely because no reply arrived.
+4. ACK JMS only after required results are durably persisted; if still uncertain, keep an appropriate processing state and avoid charging again under a new key.
+5. When a duplicate arrives, return or reuse the stored result rather than executing a second side effect.
 
-Duplicate detection ở broker **không thể nhìn thấy payment provider**; do đó nó không thể chứng minh “chỉ trừ tiền một lần”.
+Broker duplicate detection **cannot see the payment provider**; thus it can never prove "charged only once".
 
-### 7.3. Dùng business ID ổn định, không phải JMSMessageID
+### 7.3. Use stable business IDs, not JMSMessageID
 
 ~~~text
 Message A:
@@ -578,174 +578,174 @@ Message B:
    paymentId    = pay-741
 
 Consumer:
-   paymentId pay-741 đã SUCCEEDED → không charge lại
+   paymentId pay-741 already SUCCEEDED → do not charge again
 ~~~
 
-Broker **đúng khi chấp nhận hai message** vì hai duplicate ID khác nhau. Hệ nghiệp vụ mới là nơi biết **hai message không được tạo hai khoản thu**.
+The broker is **right to accept both messages** because their duplicate IDs differ. The business layer is where the rule **"two messages must not create two charges"** lives.
 
-## 8. Những cửa sổ lỗi cần thử, không chỉ đọc cấu hình
+## 8. Failure windows to test, not just read in config
 
-### 8.1. Broker đã nhận nhưng producer chưa biết
+### 8.1. Broker received it, but producer does not know
 
 ~~~text
-t1: Publisher gửi evt-42 tới address billing.payment.commands.v1
-t2: Artemis đã commit/enqueue bản đầu
-t3: Network đứt trước khi publisher nhận kết quả
-t4: Publisher retry evt-42 với _AMQ_DUPL_ID không đổi
-t5: Artemis còn ID trong cache → suppress duplicate
-t6: Consumer vẫn phải có idempotency khi nhận bản đầu
+t1: Publisher sends evt-42 to address billing.payment.commands.v1
+t2: Artemis commits/enqueues the first copy
+t3: Network drops before publisher receives result
+t4: Publisher retries evt-42 with unchanged _AMQ_DUPL_ID
+t5: Artemis still holds ID in cache → suppresses duplicate
+t6: Consumer must still enforce idempotency on the first copy
 ~~~
 
-Đây là use case chính của duplicate detection. **Nếu retry lại bằng ID khác, cơ chế không thể giúp**.
+This is the primary use case for duplicate detection. **If retries use a different ID, the mechanism cannot help.**
 
-### 8.2. Cache không còn nhớ ID khi replay
+### 8.2. Cache no longer remembers the ID on replay
 
 ~~~text
-t1: Message evt-42 được chấp nhận
-t2: Có rất nhiều ID mới đi qua address
-t3: evt-42 bị eviction khỏi duplicate cache
-t4: Nhiều giờ sau publisher replay evt-42
-t5: Artemis có thể chấp nhận bản replay
-t6: Consumer inbox/eventId từ chối side effect trùng
+t1: Message evt-42 accepted
+t2: Many new IDs pass through the address
+t3: evt-42 is evicted from the duplicate cache
+t4: Hours later publisher replays evt-42
+t5: Artemis may accept the replay
+t6: Consumer inbox/eventId rejects duplicate side effect
 ~~~
 
-Nếu hệ thống có **replay lịch sử kéo dài hàng ngày**, cache không nên được coi như kho lưu vĩnh viễn cho event IDs. Hãy xác định retention của inbox theo cửa sổ retry/replay nghiệp vụ, chứ không chỉ theo kích thước cache broker.
+If the system supports **historical replays spanning days**, the cache must not be treated as permanent storage for event IDs. Size inbox retention to match the business retry/replay window, not just the broker cache size.
 
-### 8.3. Crash sau DB commit, trước JMS ACK
+### 8.3. Crash after DB commit, before JMS ACK
 
 ~~~text
-t1: Consumer nhận evt-42
-t2: DB commit kết quả và processed_events(evt-42)
-t3: Consumer crash, JMS ACK chưa hoàn tất
-t4: Broker redeliver evt-42
-t5: Consumer thấy processed_events đã có
-t6: Không cập nhật nghiệp vụ lần hai; ACK JMS
+t1: Consumer receives evt-42
+t2: DB commits result and processed_events(evt-42)
+t3: Consumer crashes, JMS ACK incomplete
+t4: Broker redelivers evt-42
+t5: Consumer sees processed_events already exists
+t6: No second business update; ACK JMS
 ~~~
 
-Lần redelivery này **không đi lại qua cơ chế duplicate detection tại ingress**. Nó được broker phát lại từ message đã tồn tại; phải có inbox.
+This redelivery **does not pass through ingress duplicate detection again**. It is redelivered by the broker from an already-existing message; an inbox is mandatory.
 
-### 8.4. Resend sau failover
+### 8.4. Resend after failover
 
-Sau failover, broker mới có thể hoặc không thể nhận diện duplicate ID cũ tùy **trạng thái cache được chuyển/khôi phục**. Kiểm thử:
+After failover, the new broker may or may not recognize old duplicate IDs depending on **how cache state is replicated/recovered**. Test:
 
-- Send bản đầu rồi xác nhận queue đang có message.
-- Làm failover theo topology dự kiến.
-- Send lại **cùng _AMQ_DUPL_ID**.
-- Quan sát enqueue count, duplicate log/metric và số message nhận.
-- Lặp bài thử khi message được publish trong transaction và khi producer gặp lỗi giữa send/commit.
+- Send the first copy and confirm the queue holds the message.
+- Trigger failover per the target topology.
+- Resend the **same _AMQ_DUPL_ID**.
+- Observe enqueue counts, duplicate logs/metrics, and received message counts.
+- Repeat when messages are published in transactions and when the producer fails between send/commit.
 
-**Không dùng một lần failover thành công làm bằng chứng toàn bộ thứ tự crash/restart đều an toàn.** Cần test nhiều điểm cắt: trước commit, sau commit nhưng chưa nhận phản hồi, trong reconnect.
+**Never take a single successful failover as proof that every crash/restart sequence is safe.** Test multiple cut points: before commit, after commit before reply, and during reconnect.
 
-## 9. Bảng lỗi cấu hình và cách chẩn đoán
+## 9. Configuration pitfalls and diagnostics table
 
-| Triệu chứng | Nguyên nhân khả dĩ | Phép kiểm chứng |
+| Symptom | Possible cause | Verification check |
 |---|---|---|
-| Gửi cùng body hai lần đều vào queue | Không gắn **_AMQ_DUPL_ID**, hoặc ID khác nhau | Đọc message properties của mỗi lần send |
-| Gắn cùng ID nhưng broker vẫn nhận hai bản | Khác address, cache eviction, restart/failover không có state, mapping protocol sai | Xác minh address thực tế, cấu hình cache và timeline |
-| Producer báo send thành công nhưng queue không tăng | Có thể bị duplicate suppression, cũng có thể do routing/transaction khác | Quan sát server log, enqueue counter, address binding |
-| Message khác nghiệp vụ bị bỏ qua | Producer tái sử dụng cùng duplicate ID | Kiểm tra thuật toán cấp ID và outbox rows |
-| Retry sau restart tạo bản mới | Cache không persist/không được khôi phục hoặc ID đã bị quên | Test trước/sau restart, inspect cấu hình broker |
-| Một event tới nhiều subscription | Đây là fan-out hợp lệ, không phải duplicate ingress | Xem routing MULTICAST và subscription queues |
-| Consumer trừ tiền hai lần dù ingress chỉ có một bản | Redelivery hoặc side effect chưa idempotent | Kiểm tra ACK/DB commit và business key |
-| Nhiều consumer group đều xử lý cùng eventId | Hợp lệ nếu mỗi group có trách nhiệm riêng | Đặt khóa inbox theo consumer group |
-| Duplicate publish không xuất hiện trong DLQ | Duplicate bị loại ở ingress, chưa tới consumer | Đọc duplicate detection diagnostics, không tìm trong DLQ |
-| Giảm cache size làm phát sinh bản lặp ở giờ cao điểm | Cửa sổ giữ ID quá ngắn so với retry/replay | Đo throughput unique IDs và retry horizon |
+| Sending same body twice puts both in queue | **_AMQ_DUPL_ID** omitted, or IDs differ | Inspect message properties of each send |
+| Same ID set, yet broker accepts both | Different address, cache eviction, stateless restart/failover, wrong protocol mapping | Verify actual address, cache settings, and timeline |
+| Producer reports send success, queue stays flat | May be duplicate suppression, or different routing/transaction issue | Check server logs, enqueue counter, address bindings |
+| Distinct business message got dropped | Producer reused the same duplicate ID | Inspect ID generation logic and outbox rows |
+| Retry after restart creates new copy | Cache not persisted/recovered or ID forgotten | Test before/after restart; inspect broker config |
+| One event reaches multiple subscriptions | Valid fan-out, not an ingress duplicate | Inspect MULTICAST routing and subscription queues |
+| Consumer charges twice despite single ingress copy | Redelivery or non-idempotent side effect | Check ACK/DB commit order and business keys |
+| Multiple consumer groups process same eventId | Valid if each group has distinct responsibilities | Scope inbox key by consumer group |
+| Duplicate publishes do not appear in DLQ | Duplicates dropped at ingress before reaching consumer | Read duplicate detection diagnostics, not DLQ |
+| Shrinking cache size causes duplicates at peak | ID retention window shorter than retry/replay horizon | Measure unique IDs/sec throughput and retry horizon |
 
-### 9.1. Quan sát tối thiểu
+### 9.1. Minimal observability
 
-Nên có các chỉ số và trường log sau:
+Include these metrics and log fields:
 
-- Producer: **eventId/commandId**, _AMQ_DUPL_ID, address/destination, attempt number, send/commit result.
-- Broker: duplicate detection logs/management nếu phiên bản cung cấp; queue enqueued, delivering, acknowledged, scheduled, DLQ.
-- Consumer: **JMSMessageID**, eventId/commandId, paymentAttemptId, redelivered/delivery count, inbox hit/miss, kết quả nghiệp vụ.
-- Hạ tầng: broker restart, failover, cache configuration change, disk/journal health, topology và phiên bản.
+- Producer: **eventId/commandId**, `_AMQ_DUPL_ID`, address/destination, attempt number, send/commit outcome.
+- Broker: duplicate detection logs/management where version provides; queue enqueued, delivering, acknowledged, scheduled, DLQ.
+- Consumer: **JMSMessageID**, `eventId`/`commandId`, `paymentAttemptId`, redelivered/delivery count, inbox hit/miss, business outcome.
+- Infrastructure: broker restarts, failovers, cache configuration changes, disk/journal health, topology and version.
 
-**Không suy luận duplicate count = số lần producer retry trong mọi trường hợp.** Một số lần retry có thể không đến broker, bị lỗi kết nối, khác ID hoặc vượt cửa sổ cache. Một số message có thể bị bỏ vì ID vô tình trùng dù chúng là nghiệp vụ khác nhau.
+**Do not assume duplicate count equals producer retry count in every case.** Some retries may never reach the broker, hit connection errors, carry different IDs, or fall outside the cache window. Other messages may be dropped due to accidental ID collisions even when representing distinct business operations.
 
-### 9.2. Không dùng queue count làm phép đo duy nhất
+### 9.2. Do not use queue count as the sole measurement
 
-Queue count không tăng có thể do:
+A flat queue count can stem from:
 
-1. Broker chặn duplicate.
-2. Message bị route sang address/queue khác.
-3. Producer chưa commit transaction.
-4. TTL/expiry hoặc policy khác đã tác động.
-5. Consumer đã nhận và ACK rất nhanh.
+1. Broker blocked a duplicate.
+2. Message routed to another address/queue.
+3. Producer never committed the transaction.
+4. TTL/expiry or another policy acted on it.
+5. Consumer received and ACKed very quickly.
 
-Khi kiểm chứng duplicate detection, **dừng consumer**, dùng queue lab sạch, đo **enqueue/routed counter** và message IDs. Kết hợp server log với property **_AMQ_DUPL_ID** và cấu hình routing để tách các nguyên nhân.
+When verifying duplicate detection, **stop consumers**, use a clean lab queue, and measure **enqueue/routed counters** and message IDs. Correlate server logs with the **_AMQ_DUPL_ID** property and routing config to isolate causes.
 
-## 10. Quy tắc thiết kế và cấu hình production
+## 10. Production design and configuration rules
 
-Một pipeline tin cậy nên có **hai lớp bảo vệ bổ sung**:
+A reliable pipeline should have **two complementary defense layers**:
 
 ~~~mermaid
 flowchart TD
-    A["Database transaction + Outbox<br/>eventId cố định"] --> B["Publisher: gửi _AMQ_DUPL_ID = eventId"]
-    B --> C["Artemis duplicate ID cache<br/>theo address"]
+    A["Database transaction + Outbox<br/>fixed eventId"] --> B["Publisher: send _AMQ_DUPL_ID = eventId"]
+    B --> C["Artemis duplicate ID cache<br/>per address"]
     C --> D["Queue / subscription"]
     D --> E["Consumer: inbox / business unique key"]
     E --> F["DB transaction / external idempotency"]
     F --> G["JMS ACK / commit"]
 ~~~
 
-**Lớp broker:** giảm số message được enqueue do retry của publisher, đặc biệt trong cửa sổ gửi mơ hồ.
+**Broker layer:** reduces enqueued copies from publisher retries, especially during ambiguous send windows.
 
-**Lớp consumer/business:** bảo vệ hiệu ứng trước redelivery, cache eviction, cross-address, duplicated business intent và side effect ngoài broker.
+**Consumer/business layer:** protects effects against redeliveries, cache eviction, cross-address paths, duplicated business intents, and external side effects.
 
-### 10.1. Checklist trước go-live
+### 10.1. Go-live checklist
 
-- [ ] Mỗi lần publish logic có **duplicate ID ổn định**, đủ duy nhất cho address và producer pool.
-- [ ] Producer gắn đúng thuộc tính **_AMQ_DUPL_ID**; đã test đường JMS/Core/AMQP/bridge thực tế, không suy luận mapping.
-- [ ] Outbox hoặc nguồn lưu trạng thái đảm bảo retry **giữ nguyên duplicate ID** sau process crash.
-- [ ] Đã xác định phạm vi address, bao gồm ANYCAST/MULTICAST, cluster và bridge.
-- [ ] Đã đo unique IDs/giây, burst và **retry horizon**; cấu hình **id-cache-size** đủ phù hợp với nguồn lực.
-- [ ] Đã quyết định **persist-id-cache** theo yêu cầu restart/HA, có bài test recovery.
-- [ ] Không dùng một duplicate ID cho hai message nghiệp vụ khác nhau vào cùng address.
-- [ ] Batch JMS transaction được kiểm thử khi có khả năng một message mang ID trùng; không giả định ảnh hưởng chỉ cục bộ từng message.
-- [ ] Consumer có **eventId/commandId** và inbox/unique constraint phù hợp; transaction DB đảm bảo marker và side effect cùng commit.
-- [ ] Khi gọi API ngoài, dùng idempotency key, trạng thái đối soát và xử lý UNKNOWN.
-- [ ] Phân biệt **duplicate detection ingress**, **consumer redelivery**, **DLQ** và **expiry** trong log/monitoring.
-- [ ] Đã thực hành retry cùng ID, retry khác ID, eviction, restart, failover và consumer crash trước ACK.
-- [ ] Có cảnh báo khi gửi nhiều ID trùng bất thường; không ẩn producer bug sau cơ chế suppression.
+- [ ] Every logical publish has a **stable duplicate ID**, sufficiently unique for its address and producer pool.
+- [ ] Producer sets the exact **_AMQ_DUPL_ID** property; tested over actual JMS/Core/AMQP/bridge paths without guessing mapping.
+- [ ] Outbox or durable state ensures retries **preserve the duplicate ID** across process crashes.
+- [ ] Address scope defined, including ANYCAST/MULTICAST, clusters, and bridges.
+- [ ] Measured unique IDs/second, bursts, and **retry horizon**; sized **id-cache-size** appropriately for resources.
+- [ ] Decided **persist-id-cache** per restart/HA requirements, with recovery tests run.
+- [ ] Never reuse one duplicate ID for two distinct business messages to the same address.
+- [ ] Batch JMS transactions tested if any message could carry a duplicate ID; never assume impact is isolated per message.
+- [ ] Consumer has **eventId/commandId** and proper inbox/unique constraint; DB transaction commits marker and side effect together.
+- [ ] External API calls use idempotency keys, reconciliation state, and handle UNKNOWN outcomes.
+- [ ] Distinguish **ingress duplicate detection**, **consumer redelivery**, **DLQ**, and **expiry** in logs/monitoring.
+- [ ] Practiced retries with same ID, retries with different ID, eviction, restarts, failover, and consumer crashes before ACK.
+- [ ] Alerting configured for abnormally high duplicate IDs; do not hide producer bugs behind suppression.
 
-## 11. Bài tập cuối bài: chứng minh giới hạn
+## 11. End-of-article exercises: proving the limits
 
-### Bài A — Cùng duplicate ID qua hai send
+### Exercise A — Same duplicate ID across two sends
 
-Từ chương trình ở mục 5, gửi **evt-201/pay-801** hai lần vào cùng queue; sau đó nhận tới khi trống.
+Using the program in section 5, send **evt-201/pay-801** twice to the same queue; then receive until empty.
 
-**Kết quả mong đợi:** một message được route nếu ID còn trong cache. Phải giải thích vì sao hai lời gọi send/commit thành công ở phía client không nhất thiết tạo hai message.
+**Expected result:** one message is routed if the ID remains in cache. Explain why two client-side successful send/commit calls do not necessarily produce two messages.
 
-### Bài B — Hai duplicate ID, cùng paymentAttemptId
+### Exercise B — Two duplicate IDs, same paymentAttemptId
 
-Gửi **evt-202/pay-801** và **evt-203/pay-801**. Đọc cả hai message.
+Send **evt-202/pay-801** and **evt-203/pay-801**. Read both messages.
 
-**Kết quả mong đợi:** Artemis không có lý do coi hai duplicate ID là một, trong khi nghiệp vụ phải ngăn charge **pay-801** hai lần. Viết unique constraint hoặc idempotency rule giải quyết được trường hợp này.
+**Expected result:** Artemis has no reason to treat two different duplicate IDs as one, while business logic must prevent charging **pay-801** twice. Write a unique constraint or idempotency rule resolving this case.
 
-### Bài C — Cache nhỏ và eviction
+### Exercise C — Small cache and eviction
 
-Trong **broker lab riêng**, giảm **id-cache-size** xuống giá trị rất nhỏ phù hợp thí nghiệm; gửi đủ nhiều ID mới để ID đầu bị đẩy ra. Gửi lại ID cũ, đo số message được enqueue. Hoàn nguyên cấu hình sau bài thử.
+In a **dedicated lab broker**, lower **id-cache-size** to a very small value suitable for testing; send enough new IDs to push the first ID out. Resend the old ID and measure enqueued messages. Revert the configuration after the test.
 
-**Kết quả mong đợi:** duplicate detection không duy trì một tập ID vĩnh viễn. Nêu rõ số ID và thứ tự gửi thực tế, không khẳng định thuật toán eviction ngoài điều đo được.
+**Expected result:** duplicate detection does not retain an infinite set of IDs. State the exact ID counts and send order observed, without claiming eviction algorithm details beyond what was measured.
 
-### Bài D — Restart và persisted cache
+### Exercise D — Restart and persisted cache
 
-Chạy hai lượt trong sandbox: một lượt cache được persist, một lượt không persist, có restart broker giữa send đầu và resend. Ghi nhận cấu hình, log khôi phục và số lần enqueue.
+Run two trials in a sandbox: one with the cache persisted and one without, restarting the broker between initial send and resend. Record configuration, recovery logs, and enqueue counts.
 
-**Kết quả mong đợi:** chỉ ra sự khác biệt giữa **message persistence** và **duplicate ID cache persistence**, đồng thời giải thích giới hạn khi HA chuyển node.
+**Expected result:** highlight the difference between **message persistence** and **duplicate ID cache persistence**, and explain limits during HA node failovers.
 
-### Bài E — Consumer xử lý xong DB nhưng mất ACK
+### Exercise E — Consumer finishes DB then loses ACK
 
-Gửi một message hợp lệ, consumer ghi inbox + thay đổi DB trong một transaction, rồi crash trước commit JMS. Cho broker redeliver.
+Send a valid message; the consumer writes inbox + DB change in one transaction, then crashes before JMS commit. Let the broker redeliver.
 
-**Kết quả mong đợi:** message có thể được giao hơn một lần nhưng **chỉ một hiệu ứng DB**. Artemis duplicate detection không tham gia vào lần redelivery này.
+**Expected result:** the message may be delivered more than once, yet **only one DB effect** occurs. Artemis duplicate detection does not participate in this redelivery.
 
-### Bài F — Lỗi reuse ID
+### Exercise F — ID reuse bug
 
-Cố tình gắn **_AMQ_DUPL_ID giống nhau** cho hai command **thực sự khác nhau** vào một address, khi cache còn ID.
+Deliberately attach the **same _AMQ_DUPL_ID** to two **genuinely different** commands sent to an address while the ID is still cached.
 
-**Kết quả mong đợi:** command thứ hai có thể bị broker chặn như duplicate dù nội dung khác. Giải thích vì sao **ID collision là nguy cơ mất message hợp lệ**, không chỉ nguy cơ tăng duplicate.
+**Expected result:** the second command may be blocked by the broker as a duplicate despite differing content. Explain why **ID collision risks losing valid messages**, not just increasing duplicates.
 
 ---
 
-**Kết luận:** Duplicate detection của **ActiveMQ Artemis** là lớp phòng vệ hiệu quả trước **producer resend** khi message mang **_AMQ_DUPL_ID** ổn định và ID đó còn được cache của **address** ghi nhớ. Cache có giới hạn, phụ thuộc cấu hình persistence/topology và không giải quyết **consumer redelivery** hay **hai message khác ID nhưng cùng ý nghĩa nghiệp vụ**. Do đó giải pháp thực tế là **outbox với ID ổn định → Artemis duplicate detection → consumer inbox/business idempotency → ACK/commit có kiểm soát**. Đây mới là thiết kế có thể giải thích và kiểm chứng về độ tin cậy khi dùng Java/JMS với Artemis.
+**Conclusion:** **ActiveMQ Artemis** duplicate detection is an effective defense against **producer resends** when messages carry a stable **_AMQ_DUPL_ID** and that ID remains remembered by the **address** cache. The cache is bounded, depends on persistence/topology settings, and does not solve **consumer redelivery** or **two differently-IDed messages with the same business intent**. Therefore, the practical solution is **outbox with stable ID → Artemis duplicate detection → consumer inbox/business idempotency → controlled ACK/commit**. Only this design is explainable and verifiable for reliability when using Java/JMS with Artemis.

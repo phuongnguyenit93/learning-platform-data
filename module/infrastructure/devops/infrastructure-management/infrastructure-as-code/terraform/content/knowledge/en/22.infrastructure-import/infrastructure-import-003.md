@@ -1,67 +1,67 @@
-# Xác định địa chỉ cấu hình và định danh import theo tài liệu provider
+# Determining Configuration Addresses and Import Identifiers from Provider Documentation
 
-Khi nhập một tài nguyên đang tồn tại vào Terraform, cần xác định chính xác hai giá trị độc lập: **địa chỉ resource trong cấu hình Terraform** và **định danh import do provider yêu cầu**. Địa chỉ cho biết Terraform sẽ quản lý đối tượng ở vị trí nào trong cấu hình và state; import identifier giúp provider tìm đúng đối tượng trên nền tảng đích. Nhầm một trong hai có thể khiến import thất bại hoặc đưa nhầm tài nguyên vào state.
+When importing an existing resource into Terraform, you must determine two independent values accurately: the **resource address in the Terraform configuration** and the **import identifier required by the provider**. The address tells Terraform where to manage the object in configuration and state; the import identifier helps the provider locate the right object on the target platform. Getting either one wrong can cause the import to fail or bring the wrong resource into state.
 
-Trong module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, import là bước đưa hạ tầng đã được tạo bên ngoài Terraform vào quy trình quản lý bằng cấu hình, state, plan và apply. Bài thuộc chương **Nhập hạ tầng có sẵn**, hướng dẫn đọc tài liệu provider để tìm import format, xây dựng resource address đúng với module và instance, chọn đúng identifier, rồi kiểm tra kết quả sau khi nhập.
+In module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, import is the step that brings infrastructure created outside Terraform into the management workflow of configuration, state, plan, and apply. This lesson belongs to the **Infrastructure Import** chapter and guides you through reading provider documentation to find the import format, constructing resource addresses matching modules and instances, selecting the right identifier, and verifying the results after importing.
 
-## 1. Phân biệt resource address và import identifier
+## 1. Distinguishing resource address and import identifier
 
-Một thao tác import cần hai thông tin:
+An import operation requires two pieces of information:
 
-- **Resource address:** vị trí resource trong cấu hình Terraform và state, ví dụ `aws_instance.web` hoặc `module.compute.aws_instance.web`.
-- **Import identifier:** giá trị mà provider dùng để xác định đối tượng từ xa, ví dụ instance ID, tên bucket, ARM resource ID hoặc một chuỗi ID ghép theo quy ước của resource.
+- **Resource address:** the position of the resource in Terraform configuration and state, such as `aws_instance.web` or `module.compute.aws_instance.web`.
+- **Import identifier:** the value the provider uses to identify the remote object, such as an instance ID, bucket name, ARM resource ID, or a composite ID string following the resource's convention.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
 Terraform resource address: aws_instance.web
 Provider import identifier: i-0123456789abcdef0
-Remote object: EC2 instance trong AWS
+Remote object: EC2 instance in AWS
 ```
 
-Hai giá trị này không thể thay thế cho nhau. `aws_instance.web` không phải ID của EC2 instance; `i-0123456789abcdef0` cũng không phải địa chỉ resource trong cấu hình.
+These two values are not interchangeable. `aws_instance.web` is not the ID of the EC2 instance; `i-0123456789abcdef0` is not the resource address in the configuration either.
 
-| Khái niệm | Được dùng ở đâu | Ví dụ |
+| Concept | Where it is used | Example |
 |---|---|---|
-| Resource type | Khai báo resource block | `aws_instance` |
-| Resource name | Định danh cục bộ trong module | `web` |
-| Resource address | Chỉ vị trí resource trong cấu hình/state | `module.compute.aws_instance.web` |
-| Import identifier | Provider dùng để tìm remote object | `i-0123456789abcdef0` |
-| Remote object ID | Nền tảng đích cấp hoặc dùng để nhận diện đối tượng | Instance ID, ARN, ARM ID |
+| Resource type | Resource block declaration | `aws_instance` |
+| Resource name | Local identifier inside a module | `web` |
+| Resource address | Identifies resource location in config/state | `module.compute.aws_instance.web` |
+| Import identifier | Used by the provider to find the remote object | `i-0123456789abcdef0` |
+| Remote object ID | Assigned or used by the target platform to identify the object | Instance ID, ARN, ARM ID |
 
-Trước khi chạy import, cần trả lời hai câu hỏi:
+Before running import, answer two questions:
 
-1. Resource sẽ được khai báo ở địa chỉ nào trong cấu hình Terraform?
-2. Theo tài liệu của đúng provider và đúng resource type, provider yêu cầu giá trị nào để nhập đối tượng đó?
+1. At which address will the resource be declared in the Terraform configuration?
+2. According to the documentation of the exact provider and resource type, what value does the provider require to import that object?
 
-## 2. Tìm import format trong tài liệu provider
+## 2. Finding the import format in provider documentation
 
-Không có một định dạng import identifier dùng chung cho mọi resource. Mỗi provider và resource type có thể dùng một kiểu khác nhau. Một resource có thể nhập bằng ID đơn giản, trong khi resource khác yêu cầu tên, ARN, đường dẫn đầy đủ hoặc một chuỗi ghép nhiều thành phần.
+There is no single universal import identifier format for all resources. Each provider and resource type may use a different style. One resource may be imported by a simple ID, whereas another requires a name, ARN, full path, or a composite string of multiple components.
 
-### 2.1. Mở đúng tài liệu của resource type
+### 2.1. Opening the exact documentation for the resource type
 
-Quy trình tra cứu:
+Lookup process:
 
-1. Xác định resource type trong cấu hình, ví dụ `aws_instance`, `aws_s3_bucket` hoặc `azurerm_resource_group`.
-2. Mở tài liệu của đúng provider source, chẳng hạn `hashicorp/aws` hoặc `hashicorp/azurerm`.
-3. Tìm trang tài liệu đúng resource type.
-4. Tìm phần **Import** hoặc ví dụ import trong trang đó.
-5. Đọc định dạng ID, các thành phần bắt buộc và ví dụ import.
-6. Đối chiếu định dạng với đối tượng thật trong account, subscription, project và region đang thao tác.
+1. Identify the resource type in the configuration, such as `aws_instance`, `aws_s3_bucket`, or `azurerm_resource_group`.
+2. Open the documentation for the exact provider source, such as `hashicorp/aws` or `hashicorp/azurerm`.
+3. Locate the documentation page for that exact resource type.
+4. Find the **Import** section or import examples on that page.
+5. Read the ID format, required components, and import examples.
+6. Match the format against the real object in the account, subscription, project, and region you are operating in.
 
-Ví dụ tài liệu chính thức:
+Examples of official documentation:
 
 - [AWS provider: aws_instance](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/instance)
 - [AWS provider: aws_s3_bucket](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/s3_bucket)
 - [AzureRM provider documentation](https://registry.terraform.io/providers/hashicorp/azurerm/latest/docs)
 
-Tài liệu provider là nguồn xác định import format cho resource type và phiên bản provider đang dùng. Không suy đoán identifier chỉ từ tên resource hoặc từ cách import một resource khác.
+Provider documentation is the authoritative source for the import format of the resource type and provider version in use. Do not guess an identifier from the resource name alone or from how another resource is imported.
 
-### 2.2. Xác định đúng resource type và provider source
+### 2.2. Identifying the exact resource type and provider source
 
-Tên resource thường có prefix gợi ý provider, nhưng cần đối chiếu với `required_providers` và provider mapping thực tế.
+Resource names usually have a prefix hinting at the provider, but you should cross-check against `required_providers` and the actual provider mapping.
 
-Ví dụ:
+Example:
 
 ```hcl
 terraform {
@@ -79,35 +79,35 @@ terraform {
 }
 ```
 
-`aws_instance` thuộc AWS provider; `azurerm_resource_group` thuộc AzureRM provider. Nếu cấu hình dùng provider alias hoặc nhiều account/region, phải xác định provider configuration nào quản lý resource đó.
+`aws_instance` belongs to the AWS provider; `azurerm_resource_group` belongs to the AzureRM provider. If the configuration uses provider aliases or multiple accounts/regions, you must identify which provider configuration manages that resource.
 
-Một identifier đúng nhưng được import bằng provider configuration trỏ tới sai account hoặc region có thể không tìm thấy đối tượng, hoặc trong một số trường hợp có thể trỏ nhầm tới đối tượng cùng định danh ở môi trường khác.
+A valid identifier imported using a provider configuration pointing to the wrong account or region may fail to find the object, or in some cases mistakenly point to an object with the same identifier in another environment.
 
-### 2.3. Đọc ví dụ import như một định dạng
+### 2.3. Reading import examples as a format template
 
-Tài liệu resource thường cung cấp một lệnh ví dụ có dạng:
+Resource documentation usually provides an example command of the form:
 
 ```shell
 terraform import RESOURCE_ADDRESS IMPORT_ID
 ```
 
-Hãy xác định trong ví dụ:
+Identify in the example:
 
-- `RESOURCE_ADDRESS` là địa chỉ cấu hình mà resource sẽ được quản lý.
-- `IMPORT_ID` là định dạng provider yêu cầu.
-- Giá trị ID có thể là một chuỗi duy nhất hoặc gồm nhiều thành phần theo thứ tự cụ thể.
+- `RESOURCE_ADDRESS` is the configuration address at which the resource will be managed.
+- `IMPORT_ID` is the format required by the provider.
+- The ID value may be a single string or consist of multiple components in a specific order.
 
-Nếu tài liệu nói ID là ARN, hãy dùng ARN đầy đủ. Nếu tài liệu yêu cầu tên resource, không thay bằng Terraform address. Nếu tài liệu yêu cầu ghép ID cha và ID con, phải giữ đúng thứ tự, dấu phân cách và cách viết.
+If the documentation says the ID is an ARN, use the full ARN. If it requires a resource name, do not substitute the Terraform address. If it requires combining a parent ID and a child ID, preserve the exact order, delimiter, and formatting.
 
-Không dùng ví dụ import của resource khác làm căn cứ cho resource đang xử lý.
+Do not use the import example of another resource as the basis for the resource you are handling.
 
-## 3. Xác định resource address trong cấu hình
+## 3. Determining the resource address in configuration
 
-Resource address được tạo từ module path, resource type, resource name và có thể có instance key. Cần xác định địa chỉ trước khi nhập để state nhận đối tượng vào đúng vị trí.
+A resource address is built from the module path, resource type, resource name, and optionally an instance key. Determine the address before importing so state places the object in the right position.
 
-### 3.1. Resource ở root module
+### 3.1. Resource in the root module
 
-Với resource block:
+For a resource block:
 
 ```hcl
 resource "aws_instance" "web" {
@@ -116,17 +116,17 @@ resource "aws_instance" "web" {
 }
 ```
 
-Địa chỉ resource là:
+The resource address is:
 
 ```text
 aws_instance.web
 ```
 
-Tên tệp chứa block không ảnh hưởng tới địa chỉ. Resource ở root module không có prefix `module.<name>`.
+The filename containing the block does not affect the address. Resources in the root module do not have a `module.<name>` prefix.
 
-### 3.2. Resource nằm trong child module
+### 3.2. Resource inside a child module
 
-Giả sử root module gọi child module:
+Suppose the root module calls a child module:
 
 ```hcl
 module "compute" {
@@ -136,7 +136,7 @@ module "compute" {
 }
 ```
 
-Bên trong thư mục module có:
+Inside the module directory is:
 
 ```hcl
 resource "aws_instance" "web" {
@@ -145,23 +145,23 @@ resource "aws_instance" "web" {
 }
 ```
 
-Địa chỉ đầy đủ là:
+The full address is:
 
 ```text
 module.compute.aws_instance.web
 ```
 
-Nếu module nằm sâu nhiều cấp, địa chỉ bao gồm toàn bộ module path, ví dụ:
+If modules are nested multiple levels deep, the address includes the entire module path, for example:
 
 ```text
 module.platform.module.compute.aws_instance.web
 ```
 
-Không import vào địa chỉ root `aws_instance.web` nếu resource được cấu hình bên trong child module. Resource address phải khớp đúng cấu trúc module hiện tại.
+Do not import into the root address `aws_instance.web` if the resource is configured inside a child module. The resource address must match the current module structure.
 
-### 3.3. Resource dùng count
+### 3.3. Resource using count
 
-Nếu resource dùng `count`:
+If a resource uses `count`:
 
 ```hcl
 resource "aws_instance" "worker" {
@@ -171,26 +171,26 @@ resource "aws_instance" "worker" {
 }
 ```
 
-Các địa chỉ instance là:
+The instance addresses are:
 
 ```text
 aws_instance.worker[0]
 aws_instance.worker[1]
 ```
 
-Mỗi instance có một địa chỉ riêng. Khi import một đối tượng cụ thể, phải chọn đúng index mà cấu hình sẽ dùng cho đối tượng đó.
+Each instance has its own address. When importing a specific object, pick the exact index the configuration will use for that object.
 
-Ví dụ lệnh CLI nên đặt địa chỉ có dấu ngoặc trong dấu nháy đơn để shell không diễn giải ký tự:
+CLI commands should wrap addresses containing brackets in single quotes so the shell does not interpret the characters:
 
 ```shell
 terraform import 'aws_instance.worker[0]' i-0123456789abcdef0
 ```
 
-Trước khi import nhiều instance, lập bảng ánh xạ giữa index và remote object. Không dựa vào thứ tự trả về từ API nếu thứ tự đó không ổn định.
+Before importing multiple instances, create a mapping table between indices and remote objects. Do not rely on the order returned by an API if that order is unstable.
 
-### 3.4. Resource dùng for_each
+### 3.4. Resource using for_each
 
-Nếu resource dùng `for_each`:
+If a resource uses `for_each`:
 
 ```hcl
 resource "aws_instance" "service" {
@@ -204,24 +204,24 @@ resource "aws_instance" "service" {
 }
 ```
 
-Các địa chỉ là:
+The addresses are:
 
 ```text
 aws_instance.service["api"]
 aws_instance.service["batch"]
 ```
 
-Khi import, key phải khớp key trong `for_each`:
+When importing, the key must match the key in `for_each`:
 
 ```shell
 terraform import 'aws_instance.service["api"]' i-0123456789abcdef0
 ```
 
-Key là một phần của resource address và trở thành identity của instance trong state. Chọn key có ý nghĩa, ổn định và dễ đối chiếu với hệ thống bên ngoài.
+The key is part of the resource address and becomes the instance's identity in state. Choose meaningful, stable keys that are easy to cross-reference with external systems.
 
-### 3.5. Module instance dùng count hoặc for_each
+### 3.5. Module instance using count or for_each
 
-Module block cũng có thể tạo nhiều instance. Ví dụ:
+A module block can also create multiple instances. Example:
 
 ```hcl
 module "service" {
@@ -230,126 +230,126 @@ module "service" {
 }
 ```
 
-Một resource bên trong module có địa chỉ:
+A resource inside the module has the address:
 
 ```text
 module.service["api"].aws_instance.web
 ```
 
-Địa chỉ import phải bao gồm module instance key và resource address nội bộ. Thiếu key hoặc dùng nhầm key có thể khiến Terraform không tìm thấy resource đích trong cấu hình.
+The import address must include both the module instance key and the internal resource address. Missing the key or using the wrong key can prevent Terraform from finding the target resource in the configuration.
 
-## 4. Xác định import identifier theo loại resource
+## 4. Determining the import identifier by resource type
 
-Provider có thể yêu cầu nhiều dạng identifier. Bảng sau là các dạng thường gặp để định hướng tra cứu; định dạng thực tế luôn phải theo mục **Import** của đúng resource trong tài liệu provider.
+Providers may require various forms of identifiers. The following table summarizes common formats to guide lookup; the actual format must always follow the **Import** section for the exact resource in the provider documentation.
 
-| Dạng identifier | Ví dụ minh họa | Điều cần xác nhận |
+| Identifier form | Illustrative example | What to confirm |
 |---|---|---|
-| ID do cloud cấp | `i-0123456789abcdef0` | Đúng loại resource, account và region |
-| Tên duy nhất | `company-prod-logs` | Phạm vi duy nhất của tên và quy tắc phân biệt hoa/thường |
-| ARN | `arn:aws:...` | Đúng partition, account, region, service và resource path |
-| Đường dẫn tài nguyên đầy đủ | `/subscriptions/.../resourceGroups/...` | Đúng subscription, resource group và provider format |
-| Chuỗi ghép | `parent-id/child-id` | Đúng thành phần, thứ tự và dấu phân cách theo tài liệu |
-| ID số hoặc ID nghiệp vụ | `12345678` | Phạm vi namespace và cách provider tra cứu |
+| Cloud-assigned ID | `i-0123456789abcdef0` | Right resource type, account, and region |
+| Unique name | `company-prod-logs` | Uniqueness scope of the name and case-sensitivity rules |
+| ARN | `arn:aws:...` | Right partition, account, region, service, and resource path |
+| Full resource path | `/subscriptions/.../resourceGroups/...` | Right subscription, resource group, and provider format |
+| Composite string | `parent-id/child-id` | Right components, order, and delimiter per documentation |
+| Numeric or business ID | `12345678` | Namespace scope and how the provider looks it up |
 
-### 4.1. ID do nền tảng cấp
+### 4.1. Platform-assigned IDs
 
-Một số resource dùng ID do API nền tảng cấp. Ví dụ, EC2 instance trong AWS thường được nhận diện bằng instance ID:
+Some resources use IDs assigned by the platform API. For example, an EC2 instance in AWS is commonly identified by its instance ID:
 
 ```shell
 terraform import aws_instance.web i-0123456789abcdef0
 ```
 
-Đây chỉ là ví dụ về dạng identifier. Khi thao tác thực tế, phải dùng ID lấy từ đúng account và region, đồng thời xác nhận provider configuration đang trỏ tới cùng phạm vi.
+This is only an example of the identifier form. In real operations, use the ID retrieved from the right account and region, and confirm the provider configuration points to the same scope.
 
-### 4.2. Tên resource
+### 4.2. Resource names
 
-Một số resource dùng tên làm import identifier. Ví dụ S3 bucket thường được import bằng tên bucket:
+Some resources use a name as the import identifier. For example, an S3 bucket is commonly imported by bucket name:
 
 ```shell
 terraform import aws_s3_bucket.logs company-prod-logs
 ```
 
-Không tự thêm ARN hoặc prefix vào tên nếu tài liệu resource yêu cầu tên thuần. Tên có thể duy nhất toàn cục hoặc chỉ duy nhất trong một phạm vi; cần kiểm tra quy tắc của dịch vụ.
+Do not add an ARN or prefix to the name if the resource documentation requires a plain name. Names may be globally unique or unique only within a scope; check the service's rules.
 
-### 4.3. ARN hoặc resource ID đầy đủ
+### 4.3. ARNs or full resource IDs
 
-Một số resource yêu cầu ARN hoặc đường dẫn định danh đầy đủ. Khi sao chép identifier, giữ nguyên toàn bộ thành phần, bao gồm partition, account, region, resource group hoặc đường dẫn con nếu có.
+Some resources require an ARN or full identifier path. When copying the identifier, keep all components intact, including partition, account, region, resource group, or subpaths if present.
 
-Ví dụ Azure thường biểu diễn tài nguyên bằng ARM resource ID có dạng:
+For example, Azure typically represents resources with an ARM resource ID of the form:
 
 ```text
 /subscriptions/<subscription-id>/resourceGroups/<resource-group>/providers/<namespace>/<type>/<name>
 ```
 
-Không rút gọn ARM resource ID thành tên resource group nếu tài liệu yêu cầu full resource ID.
+Do not shorten an ARM resource ID to just the resource group name if the documentation requires the full resource ID.
 
-### 4.4. Composite import ID
+### 4.4. Composite import IDs
 
-Một số resource không có một ID đơn lẻ đủ để xác định. Provider có thể yêu cầu ghép nhiều giá trị, chẳng hạn ID của đối tượng cha với tên hoặc ID của đối tượng con.
+Some resources do not have a single ID sufficient for identification. The provider may require combining multiple values, such as a parent object ID with a child object's name or ID.
 
-Khi gặp composite ID, ghi lại chính xác:
+When encountering a composite ID, accurately record:
 
-- Thành phần thứ nhất và thứ hai.
-- Thứ tự các thành phần.
-- Dấu phân cách như `/`, `:`, `,` hoặc chuỗi khác.
-- Quy tắc escape nếu thành phần có chứa dấu phân cách.
-- Cách phân biệt ID của parent, child, account hoặc scope.
+- The first and second components.
+- The order of components.
+- The delimiter such as `/`, `:`, `,`, or another string.
+- Escaping rules if a component contains the delimiter.
+- How to distinguish parent, child, account, or scope IDs.
 
-Không tự tạo composite ID theo suy đoán. Một chuỗi có vẻ hợp lý vẫn có thể bị provider phân tích thành một resource khác hoặc không được chấp nhận.
+Do not invent a composite ID by guessing. A plausible-looking string may still be parsed by the provider as a different resource or rejected.
 
-## 5. Đối chiếu remote object trước khi import
+## 5. Cross-checking the remote object before import
 
-Trước khi đưa resource vào state, xác nhận remote object là đối tượng đúng và chưa bị Terraform quản lý ở một địa chỉ khác trong cùng state.
+Before bringing a resource into state, confirm that the remote object is the right one and is not already managed by Terraform at another address in the same state.
 
-### 5.1. Xác nhận phạm vi môi trường
+### 5.1. Confirming environment scope
 
-Kiểm tra các thông tin:
+Verify the following details:
 
-- Cloud account, subscription, project hoặc tenant.
-- Region hoặc location.
-- Backend và workspace Terraform đang sử dụng.
-- Provider configuration và alias.
-- Resource type và remote object ID.
-- Owner hoặc hệ thống hiện đang chịu trách nhiệm quản lý resource.
+- Cloud account, subscription, project, or tenant.
+- Region or location.
+- Terraform backend and workspace currently in use.
+- Provider configuration and alias.
+- Resource type and remote object ID.
+- Owner or system currently responsible for managing the resource.
 
-Tên môi trường trong terminal hoặc tên workspace không đủ để chứng minh provider đang trỏ đúng account. Cần xác minh bằng cấu hình xác thực và thông tin account mà provider/API trả về.
+The environment name in the terminal or workspace name is not enough to prove the provider is pointing to the right account. Verify using authentication configuration and the account info returned by the provider/API.
 
-### 5.2. Kiểm tra đối tượng đã tồn tại
+### 5.2. Verifying the object exists
 
-Sử dụng console, CLI hoặc API của nền tảng để xác nhận:
+Use the platform console, CLI, or API to confirm:
 
-- Resource có tồn tại và ở trạng thái phù hợp.
-- Identifier sao chép là chính xác.
-- Các thuộc tính chính như tên, region, network, encryption hoặc tags khớp dự kiến.
-- Resource không thuộc môi trường khác có tên tương tự.
-- Resource chưa được quản lý trong state hiện tại ở một địa chỉ khác.
+- The resource exists and is in an appropriate state.
+- The copied identifier is accurate.
+- Key attributes such as name, region, network, encryption, or tags match expectations.
+- The resource does not belong to another environment with a similar name.
+- The resource is not already managed in the current state at another address.
 
-Nếu resource đã được Terraform quản lý, import lần nữa có thể tạo ra hai địa chỉ state cùng trỏ tới một remote object. Đây là trạng thái cần tránh vì các thao tác sau có thể xung đột.
+If the resource is already managed by Terraform, importing it again can create two state addresses pointing to the same remote object. This state must be avoided because subsequent operations may conflict.
 
-### 5.3. Kiểm tra state trước khi import
+### 5.3. Checking state before import
 
-Có thể kiểm tra workspace và địa chỉ hiện có:
+You can inspect the current workspace and addresses:
 
 ```shell
 terraform workspace show
 terraform state list
 ```
 
-Tìm resource type hoặc ID liên quan trong state. Với backend remote, bảo đảm đang kết nối đúng backend và workspace trước khi đọc hoặc thay đổi state.
+Search for related resource types or IDs in state. With a remote backend, ensure you are connected to the right backend and workspace before reading or modifying state.
 
-Nếu cần kiểm tra một object đã được quản lý, dùng:
+If you need to inspect an already managed object, use:
 
 ```shell
 terraform state show 'aws_instance.web'
 ```
 
-Không xóa state entry chỉ để import lại nếu chưa có kế hoạch chuyển quyền sở hữu và backup. Thao tác state có thể làm Terraform mất ánh xạ tới resource đang tồn tại.
+Do not delete a state entry just to re-import without an ownership transfer plan and backup. State operations can cause Terraform to lose its mapping to an existing resource.
 
-## 6. Khai báo resource configuration phù hợp với đối tượng thật
+## 6. Declaring resource configuration matching the real object
 
-Import chỉ đưa mapping giữa địa chỉ Terraform và remote object vào state. Nó không tự tạo ra cấu hình hoàn chỉnh và không tự bảo đảm các thuộc tính HCL khớp với resource thực tế.
+Import only puts the mapping between the Terraform address and remote object into state. It does not automatically generate a complete configuration and does not ensure HCL attributes match the actual resource.
 
-Ví dụ resource block:
+Example resource block:
 
 ```hcl
 resource "aws_s3_bucket" "logs" {
@@ -362,88 +362,88 @@ resource "aws_s3_bucket" "logs" {
 }
 ```
 
-Nếu bucket thực tế có versioning, encryption, lifecycle, ownership controls hoặc policy, các phần cấu hình cần được đánh giá và bổ sung theo yêu cầu quản lý. Không giả định resource chỉ có tên bucket là đủ để phản ánh toàn bộ cấu hình hiện có.
+If the actual bucket has versioning, encryption, lifecycle, ownership controls, or a policy, those configuration parts must be evaluated and added according to management requirements. Do not assume that having only the bucket name is enough to reflect the entire existing configuration.
 
-### 6.1. Phân biệt argument, computed attribute và default
+### 6.1. Distinguishing arguments, computed attributes, and defaults
 
-Khi đọc tài liệu resource, chú ý:
+When reading resource documentation, pay attention to:
 
-- **Required arguments:** các thuộc tính cấu hình bắt buộc.
-- **Optional arguments:** thuộc tính có thể cấu hình và thường có default hoặc hành vi mặc định.
-- **Computed attributes:** giá trị provider đọc từ remote object, thường không cần gán trong HCL.
-- **Optional and computed:** thuộc tính vừa có thể cấu hình vừa có thể được provider suy ra.
-- **Deprecated arguments:** thuộc tính cũ có thể cần thay thế khi quản lý resource.
+- **Required arguments:** mandatory configuration attributes.
+- **Optional arguments:** configurable attributes that usually have a default or default behavior.
+- **Computed attributes:** values the provider reads from the remote object, which typically do not need to be assigned in HCL.
+- **Optional and computed:** attributes that can either be configured or inferred by the provider.
+- **Deprecated arguments:** legacy attributes that may need replacement when managing the resource.
 
-Sau import, nếu HCL bỏ qua thuộc tính có giá trị thực tế khác với default mà provider áp dụng, plan có thể đề xuất update. Đọc schema và tài liệu để hiểu thuộc tính nào cần khai báo rõ.
+After import, if HCL omits an attribute whose actual value differs from the default applied by the provider, the plan may propose an update. Read the schema and documentation to understand which attributes need explicit declaration.
 
-### 6.2. Không đưa secret vào cấu hình chỉ để làm plan sạch
+### 6.2. Do not put secrets into configuration just to make the plan clean
 
-Một số resource có secret hoặc dữ liệu nhạy cảm. Không sao chép credential, password hay private key vào HCL hoặc log chỉ để làm plan không còn diff.
+Some resources have secrets or sensitive data. Do not copy credentials, passwords, or private keys into HCL or logs solely to clear diffs from the plan.
 
-Dùng secret manager, biến nhạy cảm và cơ chế xác thực phù hợp. Đánh dấu `sensitive` giúp hạn chế hiển thị nhưng không tự loại giá trị khỏi state hoặc saved plan. Bảo vệ backend và artifact theo chính sách của tổ chức.
+Use a secret manager, sensitive variables, and appropriate authentication mechanisms. Marking `sensitive` limits display but does not remove values from state or saved plans. Protect the backend and artifacts according to organizational policy.
 
-## 7. Import bằng lệnh CLI
+## 7. Importing with the CLI command
 
-Lệnh CLI có dạng:
+The CLI command has the form:
 
 ```shell
 terraform import [options] ADDRESS ID
 ```
 
-Trong đó:
+Where:
 
-- `ADDRESS` là resource address trong cấu hình.
-- `ID` là import identifier theo tài liệu provider.
-- Các option điều khiển hành vi CLI như input, lock timeout hoặc biến cấu hình nếu cần.
+- `ADDRESS` is the resource address in the configuration.
+- `ID` is the import identifier per the provider documentation.
+- Options control CLI behavior such as input, lock timeout, or configuration variables if needed.
 
-Ví dụ:
+Example:
 
 ```shell
 terraform import aws_instance.web i-0123456789abcdef0
 ```
 
-### 7.1. Quy trình import CLI
+### 7.1. CLI import workflow
 
-1. Khai báo resource block tại địa chỉ mục tiêu.
-2. Kiểm tra provider configuration và xác thực.
-3. Xác nhận backend, workspace và account/region.
-4. Sao lưu state nếu đây là môi trường quan trọng.
-5. Tra import identifier trong tài liệu đúng resource.
-6. Chạy `terraform import ADDRESS ID`.
-7. Đọc state bằng `terraform state show`.
-8. Chạy `terraform plan` và xử lý diff có chủ đích.
+1. Declare the resource block at the target address.
+2. Check provider configuration and authentication.
+3. Confirm backend, workspace, and account/region.
+4. Back up state if this is a critical environment.
+5. Look up the import identifier in the exact resource documentation.
+6. Run `terraform import ADDRESS ID`.
+7. Read state with `terraform state show`.
+8. Run `terraform plan` and handle intentional diffs.
 
-Lệnh import CLI cập nhật state; nó không tạo resource trên nền tảng đích và không tự viết đầy đủ cấu hình HCL cho resource. Người vận hành vẫn cần hoàn thiện resource configuration.
+The CLI `import` command updates state; it does not create the resource on the target platform and does not automatically write complete HCL configuration for the resource. Operators still need to finalize the resource configuration.
 
-### 7.2. Import vào địa chỉ có index hoặc key
+### 7.2. Importing into addresses with an index or key
 
-Ví dụ resource dùng `for_each`:
+Example for a resource using `for_each`:
 
 ```shell
 terraform import 'aws_s3_bucket.logs["archive"]' company-prod-archive
 ```
 
-Địa chỉ phải khớp với block resource và key đang tồn tại trong cấu hình. Dùng dấu nháy để bảo vệ ký tự ngoặc vuông và dấu nháy kép khỏi shell.
+The address must match a resource block and key existing in the configuration. Use quotes to protect square brackets and double quotes from the shell.
 
-Với module instance:
+For a module instance:
 
 ```shell
 terraform import 'module.compute.aws_instance.web' i-0123456789abcdef0
 ```
 
-Với module instance dùng `for_each`:
+For a module instance using `for_each`:
 
 ```shell
 terraform import 'module.service["api"].aws_instance.web' i-0123456789abcdef0
 ```
 
-Trước khi chạy, đối chiếu địa chỉ với module block và resource block thực tế. Không đoán module path từ tên thư mục nếu root module gọi thư mục đó bằng một module label khác.
+Before running, cross-check the address against the actual module block and resource block. Do not guess the module path from the directory name if the root module calls that directory using a different module label.
 
-## 8. Import bằng import block trong cấu hình
+## 8. Importing with an import block in configuration
 
-Terraform hỗ trợ `import` block để mô tả việc nhập resource trong cấu hình. Cách này giúp việc import được review cùng mã nguồn và có thể thực hiện thông qua plan/apply.
+Terraform supports `import` blocks to describe resource imports in configuration. This allows the import to be reviewed alongside source code and executed via plan/apply.
 
-Ví dụ:
+Example:
 
 ```hcl
 import {
@@ -457,38 +457,38 @@ resource "aws_instance" "web" {
 }
 ```
 
-Trong đó:
+Where:
 
-- `to` là resource address mà đối tượng sẽ được nhập vào.
-- `id` là identifier theo import format của provider.
-- Resource block mô tả cấu hình mong muốn sau khi Terraform tiếp quản.
+- `to` is the resource address into which the object will be imported.
+- `id` is the identifier following the provider's import format.
+- The resource block describes the desired configuration after Terraform takes over.
 
-Import block được hỗ trợ từ Terraform 1.5.0. Phiên bản Terraform CLI phải đáp ứng yêu cầu này và provider resource phải hỗ trợ import theo cách được khai báo.
+Import blocks are supported starting in Terraform 1.5.0. Your Terraform CLI version must meet this requirement and the provider resource must support import in the declared manner.
 
-### 8.1. Quy trình plan/apply với import block
+### 8.1. Plan/apply workflow with import blocks
 
-Sau khi thêm import block và resource configuration:
+After adding the import block and resource configuration:
 
 ```shell
 terraform init
 terraform plan
 ```
 
-Đọc plan để xác nhận Terraform dự kiến nhập đúng remote object vào đúng địa chỉ. Nếu plan còn có update, replacement hoặc delete, phân tích từng thay đổi trước khi apply.
+Read the plan to confirm Terraform expects to import the right remote object into the right address. If the plan also includes updates, replacements, or deletes, analyze each change before applying.
 
-Khi plan phù hợp và được phê duyệt, apply theo quy trình của nhóm:
+Once the plan is appropriate and approved, apply according to team procedure:
 
 ```shell
 terraform apply
 ```
 
-Sau apply, kiểm tra state và plan lại. Import block có thể được giữ lại để thể hiện lịch sử/ý định import trong cấu hình, hoặc được loại bỏ sau khi import thành công theo quy ước repository. Việc bỏ import block không xóa resource khỏi state.
+After apply, inspect state and re-run plan. The import block can be kept to show import history/intent in configuration, or removed after successful import per repository convention. Removing the import block does not delete the resource from state.
 
-### 8.2. Import nhiều resource bằng for_each
+### 8.2. Importing multiple resources with for_each
 
-Từ Terraform 1.7.0, import block hỗ trợ `for_each` để nhập nhiều đối tượng theo một tập khóa ổn định.
+Starting in Terraform 1.7.0, import blocks support `for_each` to import multiple objects over a stable set of keys.
 
-Ví dụ:
+Example:
 
 ```hcl
 locals {
@@ -510,55 +510,55 @@ import {
 }
 ```
 
-Ở đây, mỗi key xác định một resource instance và `id` cung cấp bucket name tương ứng. Hãy bảo đảm tập key và giá trị ID không trùng lặp hoặc đổi thứ tự/ý nghĩa giữa các lần plan.
+Here, each key identifies a resource instance and `id` supplies the corresponding bucket name. Ensure the set of keys and ID values do not duplicate or change order/meaning between plan runs.
 
-Không dùng `for_each` để che đi việc chưa xác định được mapping giữa remote objects và Terraform addresses. Bảng ánh xạ cần được review trước.
+Do not use `for_each` to obscure an unverified mapping between remote objects and Terraform addresses. The mapping table must be reviewed beforehand.
 
-## 9. Lập bảng ánh xạ trước khi import nhiều tài nguyên
+## 9. Building a mapping table before importing multiple resources
 
-Khi nhập nhiều resource, tạo bảng mapping để người review có thể đối chiếu độc lập.
+When importing multiple resources, create a mapping table so reviewers can cross-check independently.
 
-| Resource address | Resource type | Import identifier | Môi trường/phạm vi | Owner xác nhận |
+| Resource address | Resource type | Import identifier | Environment/scope | Confirmed owner |
 |---|---|---|---|---|
-| `aws_instance.web` | `aws_instance` | `i-0123456789abcdef0` | AWS production / region đã xác nhận | Platform |
+| `aws_instance.web` | `aws_instance` | `i-0123456789abcdef0` | AWS production / confirmed region | Platform |
 | `aws_s3_bucket.logs` | `aws_s3_bucket` | `company-prod-logs` | AWS production | Storage |
 | `module.network.aws_vpc.main` | `aws_vpc` | `vpc-0123456789abcdef0` | AWS production | Network |
 
-Các giá trị trên là ví dụ minh họa. Trong bảng thực tế, không để placeholder chưa được xác minh hoặc ID lấy từ môi trường khác.
+The values above are illustrative examples. In real tables, do not leave unverified placeholders or IDs taken from another environment.
 
-Bảng mapping cần có tối thiểu:
+A mapping table should include at minimum:
 
-- Địa chỉ Terraform chính xác.
-- Resource type và provider source.
-- Import identifier đúng định dạng.
-- Account/subscription/project và region.
-- Nguồn xác nhận identifier.
-- Người chịu trách nhiệm resource.
-- Kết quả import và hậu kiểm.
+- Exact Terraform address.
+- Resource type and provider source.
+- Properly formatted import identifier.
+- Account/subscription/project and region.
+- Verification source for the identifier.
+- Person or team responsible for the resource.
+- Import result and post-import verification.
 
-Bảng mapping đặc biệt hữu ích khi nhiều người cùng nhập tài nguyên hoặc khi cần review import trong pull request.
+Mapping tables are especially useful when multiple people import resources together or when reviewing imports in a pull request.
 
-## 10. Xử lý khi provider không hỗ trợ import
+## 10. Handling cases where the provider does not support import
 
-Không phải mọi resource type đều hỗ trợ import. Nếu tài liệu provider không có mục import hoặc nói resource không hỗ trợ import, không tự tạo ID rồi thử bằng cách suy đoán.
+Not every resource type supports import. If the provider documentation has no import section or states that the resource does not support import, do not invent an ID and try guessing.
 
-Có thể xem xét các hướng sau:
+Consider the following options:
 
-- Kiểm tra resource type khác có phải loại resource cần quản lý hay không.
-- Dùng data source nếu chỉ cần đọc thông tin mà không quản lý vòng đời.
-- Dùng resource thay thế có hỗ trợ import nếu phù hợp với mô hình quản lý.
-- Giữ resource ngoài Terraform và ghi rõ ranh giới ownership.
-- Đánh giá khả năng chuyển đổi hoặc tái tạo resource theo kế hoạch riêng nếu cần Terraform quản lý.
+- Check whether a different resource type is the one that actually needs management.
+- Use a data source if you only need to read information without managing the lifecycle.
+- Use an alternative resource that supports import if it fits the management model.
+- Keep the resource outside Terraform and document the ownership boundary clearly.
+- Evaluate transitioning or recreating the resource under a separate plan if Terraform management is required.
 
-Data source không tương đương import. Data source chỉ đọc thông tin, không chuyển quyền quản lý vòng đời remote object vào state như resource import.
+A data source is not equivalent to an import. A data source only reads information and does not transfer remote object lifecycle management into state like resource import does.
 
-Không tạo một resource block giả hoặc import vào resource type không tương thích để ép Terraform quản lý đối tượng.
+Do not create a dummy resource block or import into an incompatible resource type just to force Terraform to manage an object.
 
-## 11. Hậu kiểm sau import
+## 11. Post-import verification
 
-Import thành công chỉ xác nhận Terraform đã ghi nhận mapping state theo địa chỉ. Nó chưa chứng minh cấu hình hoàn chỉnh hoặc không có drift.
+A successful import only confirms Terraform recorded the state mapping at the address. It does not prove the configuration is complete or free of drift.
 
-Sau import:
+After import:
 
 ```shell
 terraform state list
@@ -566,74 +566,74 @@ terraform state show 'aws_instance.web'
 terraform plan
 ```
 
-Kiểm tra các điểm:
+Check the following points:
 
-- Địa chỉ resource trong state đúng với `to` hoặc CLI address.
-- Provider ID/identifier khớp với remote object đã xác minh.
-- Không có địa chỉ khác trong state đang quản lý cùng một remote object.
-- Các thuộc tính cấu hình quan trọng phản ánh đúng trạng thái thực tế.
-- Plan không đề xuất create/destroy ngoài ý muốn.
-- Các update cần thiết được hiểu và phê duyệt.
-- Output, dependency và module caller tham chiếu đúng resource.
+- The resource address in state matches `to` or the CLI address.
+- The provider ID/identifier matches the verified remote object.
+- No other address in state is managing the same remote object.
+- Critical configuration attributes reflect the actual state.
+- The plan does not propose unintended creates/destroys.
+- Necessary updates are understood and approved.
+- Outputs, dependencies, and module callers reference the resource properly.
 
-Nếu plan đề xuất thay đổi lớn, đừng apply chỉ để làm plan sạch. Phân loại nguyên nhân: HCL thiếu argument, default khác với remote configuration, provider schema thay đổi, drift đã tồn tại hoặc import nhầm đối tượng.
+If the plan proposes major changes, do not apply just to make the plan clean. Classify the cause: HCL missing arguments, default differing from remote configuration, provider schema change, existing drift, or importing the wrong object.
 
-### 11.1. Import không tự đồng bộ toàn bộ cấu hình
+### 11.1. Import does not automatically sync the entire configuration
 
-Ví dụ một bucket đã tồn tại có versioning, encryption, lifecycle, ownership controls hoặc policy. Import bucket resource không nhất thiết tự tạo các block cấu hình cho toàn bộ tính năng đó. Tùy resource type, một số tính năng có thể là resource riêng hoặc block cấu hình riêng.
+For example, an existing bucket has versioning, encryption, lifecycle, ownership controls, or a policy. Importing the bucket resource does not necessarily generate configuration blocks for all of those features. Depending on the resource type, some features may be separate resources or separate configuration blocks.
 
-Cần đọc tài liệu provider để xác định resource model chính xác. Có thể cần import thêm resource phụ trợ, ví dụ cấu hình versioning hoặc policy, nếu provider biểu diễn chúng thành resource riêng.
+Read the provider documentation to determine the exact resource model. You may need to import additional auxiliary resources, such as versioning or policy configurations, if the provider models them as separate resources.
 
-Khi nhiều resource đại diện cho các phần của cùng một dịch vụ, xác định rõ ownership để tránh hai resource quản lý cùng một phần cấu hình.
+When multiple resources represent parts of the same service, define ownership clearly to avoid having two resources manage the same piece of configuration.
 
-## 12. Lỗi thường gặp khi xác định address và import ID
+## 12. Common errors when determining addresses and import IDs
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 |---|---|---|
-| Terraform báo không tìm thấy resource address | Sai module path, resource name hoặc instance key | Đối chiếu cấu hình và module call |
-| Provider báo không tìm thấy object | Sai ID, account, region hoặc provider alias | Xác minh remote object và provider scope |
-| Import thất bại vì ID format | Dùng tên thay vì ARN hoặc thiếu thành phần composite ID | Đọc mục Import trong tài liệu đúng resource |
-| Import vào root nhưng resource nằm trong module | Thiếu module path trong address | Dùng địa chỉ đầy đủ từ module root tới resource |
-| Import vào sai instance | Dùng nhầm count index hoặc for_each key | Lập mapping từng remote object với instance key |
-| Plan đề xuất create sau import | Import vào sai address hoặc state/backend/workspace khác | Kiểm tra state và đúng môi trường |
-| Plan đề xuất update nhiều thuộc tính | Resource configuration chưa phản ánh remote object hoặc default khác | Đọc schema và bổ sung cấu hình có chủ đích |
-| Một remote object xuất hiện ở nhiều address | Import cùng đối tượng vào nhiều địa chỉ | Xác định một owner và xử lý state mapping có kiểm soát |
-| Resource không thể import | Provider/resource type không hỗ trợ import | Dùng data source hoặc phương án ownership khác |
-| Import ID có nhiều thành phần bị sai | Sai thứ tự hoặc dấu phân cách | Sao chép format chính xác từ tài liệu provider |
+| Terraform reports resource address not found | Wrong module path, resource name, or instance key | Cross-check configuration and module calls |
+| Provider reports object not found | Wrong ID, account, region, or provider alias | Verify remote object and provider scope |
+| Import fails due to ID format | Used name instead of ARN or missing composite ID components | Read the Import section of the exact resource documentation |
+| Imported into root while resource is in a module | Missing module path in address | Use full address from root module to resource |
+| Imported into wrong instance | Wrong count index or for_each key | Map each remote object to its instance key |
+| Plan proposes create after import | Imported into wrong address or different state/backend/workspace | Check state and verify the right environment |
+| Plan proposes updating many attributes | Resource configuration does not reflect remote object or defaults differ | Read schema and add intentional configuration |
+| One remote object appears at multiple addresses | Same object imported into multiple addresses | Designate one owner and reconcile state mapping carefully |
+| Resource cannot be imported | Provider/resource type does not support import | Use a data source or alternative ownership approach |
+| Multi-part import ID is incorrect | Wrong order or delimiter | Copy exact format from provider documentation |
 
-## 13. Quy trình import có kiểm soát
+## 13. Controlled import process
 
-1. **Xác định remote object:** xác nhận môi trường, account, region, loại resource và owner.
-2. **Đọc tài liệu provider:** tìm mục Import của đúng resource type và phiên bản provider.
-3. **Chọn resource address:** xác định root/module path, resource name và instance key.
-4. **Chọn import identifier:** dùng đúng ID, tên, ARN, full resource ID hoặc composite format.
-5. **Khai báo resource configuration:** mô tả các thuộc tính cần Terraform quản lý.
-6. **Kiểm tra backend và workspace:** bảo đảm state đích là state đúng.
-7. **Sao lưu state và điều phối locking:** tránh các thao tác state đồng thời.
-8. **Chọn phương thức import:** CLI cho thao tác trực tiếp hoặc import block cho quy trình plan/apply có review.
-9. **Review kết quả:** xác nhận đúng địa chỉ và đúng remote ID.
-10. **Hậu kiểm plan:** phân tích drift và update trước khi apply.
-11. **Ghi nhận ownership:** lưu mapping, nguồn tài liệu và người phê duyệt.
+1. **Identify the remote object:** confirm environment, account, region, resource type, and owner.
+2. **Read provider documentation:** check the Import section for the exact resource type and provider version.
+3. **Choose the resource address:** determine root/module path, resource name, and instance key.
+4. **Choose the import identifier:** use the exact ID, name, ARN, full resource ID, or composite format.
+5. **Declare the resource configuration:** describe the attributes Terraform needs to manage.
+6. **Check backend and workspace:** ensure the target state is the right state.
+7. **Back up state and coordinate locking:** avoid concurrent state operations.
+8. **Choose the import method:** CLI for direct operations or import blocks for reviewed plan/apply workflows.
+9. **Review results:** confirm the right address and right remote ID.
+10. **Verify post-import plan:** analyze drift and updates before applying.
+11. **Record ownership:** save the mapping, documentation source, and approver.
 
 ## Checklist
 
-- [ ] Đã xác định đúng provider source và resource type.
-- [ ] Đã đọc mục Import trong tài liệu chính thức của resource.
-- [ ] Đã phân biệt resource address với import identifier.
-- [ ] Đã xác định đúng root/module path và resource name.
-- [ ] Đã kiểm tra count index hoặc for_each key nếu có.
-- [ ] Đã xác minh account, subscription, project, region và provider alias.
-- [ ] Import identifier đúng format: ID, name, ARN, full path hoặc composite ID.
-- [ ] Remote object tồn tại và chưa được quản lý tại address khác trong state.
-- [ ] Resource configuration mô tả đúng đối tượng thực tế.
-- [ ] Backend, workspace, state backup và locking đã được kiểm tra.
-- [ ] Đã chọn CLI import hoặc import block phù hợp.
-- [ ] Plan được review trước khi apply.
-- [ ] State address và remote ID đã được hậu kiểm.
-- [ ] Drift, update và replacement được phân tích riêng.
-- [ ] Ownership và mapping được ghi nhận rõ ràng.
+- [ ] Correct provider source and resource type identified.
+- [ ] Read the Import section in the resource's official documentation.
+- [ ] Distinguished resource address from import identifier.
+- [ ] Determined exact root/module path and resource name.
+- [ ] Checked `count` index or `for_each` key if applicable.
+- [ ] Verified account, subscription, project, region, and provider alias.
+- [ ] Import identifier matches format: ID, name, ARN, full path, or composite ID.
+- [ ] Remote object exists and is not already managed at another address in state.
+- [ ] Resource configuration accurately describes the actual object.
+- [ ] Backend, workspace, state backup, and locking checked.
+- [ ] Appropriate CLI import or import block selected.
+- [ ] Plan reviewed before applying.
+- [ ] State address and remote ID post-verified.
+- [ ] Drift, updates, and replacements analyzed separately.
+- [ ] Ownership and mapping clearly recorded.
 
-## Tài liệu tham khảo
+## References
 
 - [Terraform CLI: import](https://developer.hashicorp.com/terraform/cli/commands/import)
 - [Terraform Language: import block](https://developer.hashicorp.com/terraform/language/import)

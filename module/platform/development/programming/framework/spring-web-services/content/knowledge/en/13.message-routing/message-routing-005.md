@@ -1,17 +1,17 @@
-# Thứ tự EndpointMapping và cách xử lý nhiều cơ chế cùng tồn tại
+# EndpointMapping Order and Handling Multiple Coexisting Mechanisms
 
-## 1. Bài toán: cùng một SOAP request có thể khớp nhiều cơ chế định tuyến
+## 1. The problem: one SOAP request can match multiple routing mechanisms
 
-Trong một dịch vụ SOAP theo hướng **contract-first** của **Spring Web Services (Spring-WS)**, client gửi thông điệp `GetOrderRequest` tới một URL SOAP. Ứng dụng có thể nhận diện thao tác qua:
+In a **contract-first** **Spring Web Services (Spring-WS)** SOAP service, a client sends a `GetOrderRequest` message to a SOAP URL. The application can identify the operation via:
 
-- **QName của phần tử đầu tiên trong SOAP Body**, chẳng hạn `{urn:example:orders:v1}GetOrderRequest`;
-- **SOAPAction** của binding SOAP/HTTP, chẳng hạn `urn:example:orders:v1:GetOrder`;
-- **WS-Addressing Action** trong một SOAP Header, nếu ứng dụng thực sự sử dụng WS-Addressing;
-- hoặc một cơ chế `EndpointMapping` tùy chỉnh dựa trên thông tin do hệ thống quy định.
+- **The QName of the first element in the SOAP Body**, such as `{urn:example:orders:v1}GetOrderRequest`;
+- **SOAPAction** from the SOAP/HTTP binding, such as `urn:example:orders:v1:GetOrder`;
+- **WS-Addressing Action** in a SOAP Header, if the application actively uses WS-Addressing;
+- or a custom `EndpointMapping` mechanism based on system-defined criteria.
 
-Một request có thể đồng thời chứa cả payload QName, SOAPAction và WS-Addressing Action. Điều quan trọng là **Spring-WS không mặc định hợp nhất tất cả điều kiện này thành một phép kiểm tra logic AND**. `MessageDispatcher` tham vấn các `EndpointMapping` theo thứ tự; ánh xạ đầu tiên tìm được endpoint phù hợp thường quyết định đích xử lý.
+A single request can simultaneously carry a payload QName, a `SOAPAction`, and a WS-Addressing Action. Crucially, **Spring-WS does not combine all of these conditions into a logical AND by default**. `MessageDispatcher` consults `EndpointMapping` beans in order; the first mapping that finds a matching endpoint usually determines the execution target.
 
-Ví dụ hệ thống có hai endpoint:
+For example, suppose a system has two endpoints:
 
 ```text
 OrderQueryEndpoint:
@@ -21,22 +21,22 @@ LegacyOrderEndpoint:
   @SoapAction("urn:example:orders:v1:GetOrder")
 ```
 
-Client gửi payload của `GetOrderRequest` nhưng cũng gửi SOAPAction `urn:example:orders:v1:GetOrder`. **Endpoint nào được chọn?** Câu trả lời không thể suy ra chỉ từ hai annotation: phải kiểm tra các mapping được đăng ký, thứ tự ưu tiên và kết quả khớp ở mỗi mapping.
+The client sends a `GetOrderRequest` payload along with `SOAPAction` `urn:example:orders:v1:GetOrder`. **Which endpoint is selected?** The answer cannot be deduced from those two annotations alone: you must inspect the registered mappings, their priority order, and what each mapping matches.
 
-Trong module `SPRING_WEB_SERVICES`, đây là một mắt xích quan trọng giữa XSD/WSDL, JAXB, `@Endpoint`, interceptor, SOAP Fault và SOAP client. Khi hệ thống có nhiều đối tác hoặc đang chuyển từ tích hợp cũ sang contract-first, một sai khác nhỏ ở thứ tự mapping có thể khiến request đi nhầm nghiệp vụ dù XML vẫn hợp lệ.
+In the `SPRING_WEB_SERVICES` module, this is a critical link connecting XSD/WSDL, JAXB, `@Endpoint`, interceptors, SOAP Faults, and SOAP clients. When a system serves multiple partners or is migrating from legacy integration to contract-first, a subtle mistake in mapping order can route requests to the wrong business logic even when the XML is valid.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích nhiệm vụ của `EndpointMapping` và cách `MessageDispatcher` chọn endpoint.
-2. Phân biệt mapping theo payload QName, SOAPAction và WS-Addressing Action.
-3. Hiểu `Ordered`/`setOrder`, ý nghĩa “mapping đầu tiên khớp” và giới hạn của fallback.
-4. Phân tích xung đột giữa nhiều `EndpointMapping` hoặc nhiều method cùng đăng ký một khóa.
-5. Thiết kế quy tắc định tuyến rõ ràng khi nhiều cơ chế cùng tồn tại, không vô tình bỏ qua một điều kiện bảo mật/hợp đồng.
-6. Kiểm thử cả request hợp lệ, request mâu thuẫn action/payload, và trường hợp không có endpoint.
+1. Explain the role of `EndpointMapping` and how `MessageDispatcher` selects an endpoint.
+2. Distinguish mappings based on payload QName, `SOAPAction`, and WS-Addressing Action.
+3. Understand `Ordered`/`setOrder`, what "first matching mapping" means, and the limits of fallback.
+4. Analyze conflicts between multiple `EndpointMapping` beans or multiple methods claiming the same key.
+5. Design clear routing rules when multiple mechanisms coexist without accidentally bypassing security/contract conditions.
+6. Test valid requests, conflicting action/payload requests, and unmatched endpoint cases.
 
-## 2. EndpointMapping nằm ở đâu trong pipeline Spring-WS?
+## 2. Where does EndpointMapping sit in the Spring-WS pipeline?
 
 ```mermaid
 flowchart TD
@@ -44,49 +44,49 @@ flowchart TD
     H --> S["MessageDispatcherServlet"]
     S --> F["WebServiceMessageFactory + MessageContext"]
     F --> D["MessageDispatcher"]
-    D --> M1{"EndpointMapping thứ nhất"}
-    M1 -->|"Có EndpointInvocationChain"| I["EndpointInterceptor(s)"]
-    M1 -->|"Không có"| M2{"EndpointMapping tiếp theo"}
-    M2 -->|"Có EndpointInvocationChain"| I
-    M2 -->|"Không có"| N["Không tìm được endpoint"]
+    D --> M1{"First EndpointMapping"}
+    M1 -->|"Returns EndpointInvocationChain"| I["EndpointInterceptor(s)"]
+    M1 -->|"No match"| M2{"Next EndpointMapping"}
+    M2 -->|"Returns EndpointInvocationChain"| I
+    M2 -->|"No match"| N["No endpoint found"]
     I --> A["EndpointAdapter / JAXB"]
     A --> E["@Endpoint method"]
-    E --> R["SOAP response hoặc SOAP Fault"]
+    E --> R["SOAP response or SOAP Fault"]
     R --> S
     S --> C
 ```
 
-Đây là sơ đồ luồng logic rút gọn. Cần phân biệt:
+This is a simplified logical flow diagram. Distinguish carefully:
 
-| Thành phần | Nhiệm vụ | Không có trách nhiệm mặc định |
+| Component | Responsibility | Not Responsible For by Default |
 | --- | --- | --- |
-| `MessageDispatcherServlet` | Nhận request HTTP theo servlet mapping và chuyển sang Spring-WS | Không chọn Java method theo `@PayloadRoot` |
-| `WebServiceMessageFactory` | Tạo/đọc SOAP message và Envelope phù hợp version | Không quyết định operation nghiệp vụ |
-| `MessageDispatcher` | Tìm mapping phù hợp, điều phối interceptor/adapter và lỗi | Không tự suy operation từ WSDL theo mỗi request |
-| `EndpointMapping` | Xem request và tìm endpoint hoặc trả “không khớp” | Không thực thi nghiệp vụ |
-| `EndpointInvocationChain` | Gắn endpoint đã tìm được với những interceptor áp dụng | Không bảo đảm client có quyền thực thi operation |
-| `EndpointInterceptor` | Kiểm tra/can thiệp trước và sau invocation | Không tự mặc định là một EndpointMapping khác |
-| `EndpointAdapter` | Chọn cách gọi endpoint, giải quyết tham số và kết quả | Không tìm lại mapping khác khi JAXB lỗi |
-| `@Endpoint` | Thực hiện xử lý nghiệp vụ theo contract | Không tự định tuyến URL transport |
+| `MessageDispatcherServlet` | Receives HTTP requests per servlet mapping and forwards to Spring-WS | Does not choose Java methods by `@PayloadRoot` |
+| `WebServiceMessageFactory` | Creates/parses SOAP messages and Envelopes matching the version | Does not decide the business operation |
+| `MessageDispatcher` | Finds a matching mapping, coordinates interceptors/adapters and errors | Does not infer operations from WSDL per request |
+| `EndpointMapping` | Inspects the request and finds an endpoint or returns "no match" | Does not execute business logic |
+| `EndpointInvocationChain` | Pairs the resolved endpoint with applicable interceptors | Does not guarantee the caller is authorized |
+| `EndpointInterceptor` | Checks/intervenes before and after invocation | Does not act as a fallback `EndpointMapping` |
+| `EndpointAdapter` | Determines how to invoke the endpoint, resolving arguments and return values | Does not search another mapping when JAXB fails |
+| `@Endpoint` | Executes business handling per contract | Does not route transport URLs |
 
-`EndpointMapping` hoạt động **sau bước transport nhận và parse request**, nhưng **trước khi gọi endpoint adapter và business method**. Một lỗi XML không hợp lệ ngay ở message factory có thể không chạm tới mapping nào. Một lỗi TLS/HTTP filter còn có thể xảy ra trước khi Spring-WS nhận được message.
+`EndpointMapping` runs **after transport intake and request parsing**, and **before invoking the endpoint adapter and business method**. A malformed XML error at the message factory may never reach any mapping. A TLS or HTTP filter failure can happen even before Spring-WS sees the message.
 
-### 2.1. EndpointInvocationChain là kết quả của một mapping
+### 2.1. EndpointInvocationChain is the output of a mapping
 
-Khi một `EndpointMapping` tìm được đích, nó cung cấp thông tin endpoint cho dispatcher, thường dưới dạng `EndpointInvocationChain` gắn với các interceptor áp dụng tại mapping đó. Dispatcher dùng kết quả này để đi tiếp đến quá trình xử lý.
+When an `EndpointMapping` finds a target, it returns the endpoint to the dispatcher, typically wrapped in an `EndpointInvocationChain` carrying the interceptors configured for that mapping. The dispatcher uses this chain to proceed with processing.
 
-Điều này có hai hệ quả:
+This has two consequences:
 
-- **Thứ tự EndpointMapping ảnh hưởng cả endpoint và chuỗi interceptor đi kèm**, nếu những mapping có tập interceptor khác nhau.
-- **Không tìm thấy endpoint** khác hẳn với **tìm thấy endpoint rồi bị interceptor từ chối**.
+- **EndpointMapping order affects both the endpoint and its interceptor chain**, if different mappings carry different interceptor sets.
+- **No endpoint found** is completely different from **an endpoint was found and then rejected by an interceptor**.
 
-Đừng tưởng rằng dispatcher sẽ thử `EndpointMapping` tiếp theo sau khi `EndpointAdapter` ném exception hay interceptor trả `false`. Đó không còn là tình huống mapping “không khớp”, mà là một nhánh thực thi/lỗi của endpoint đã được chọn.
+Never assume the dispatcher will try the next `EndpointMapping` after an `EndpointAdapter` throws an exception or an interceptor returns `false`. That is no longer a "no match" mapping outcome, but an execution/error path of the already-selected endpoint.
 
-## 3. Ba tín hiệu định tuyến phải phân biệt
+## 3. Three routing signals to distinguish
 
 ### 3.1. Payload root QName
 
-Với SOAP 1.1:
+In SOAP 1.1:
 
 ```xml
 <soap:Envelope
@@ -100,13 +100,13 @@ Với SOAP 1.1:
 </soap:Envelope>
 ```
 
-Phần tử payload root có tên đầy đủ (*expanded QName*):
+The payload root element has the expanded name (*expanded QName*):
 
 ```text
 {urn:example:orders:v1}GetOrderRequest
 ```
 
-Một endpoint tương ứng:
+A matching endpoint:
 
 ```java
 @PayloadRoot(
@@ -115,9 +115,9 @@ Một endpoint tương ứng:
 )
 ```
 
-Spring-WS có `PayloadRootAnnotationMethodEndpointMapping` để tìm những method được gắn `@PayloadRoot` và đối chiếu payload root QName.
+Spring-WS provides `PayloadRootAnnotationMethodEndpointMapping` to scan methods annotated with `@PayloadRoot` and compare payload root QNames.
 
-Prefix XML **không phải** phần định danh QName. Hai payload dưới đây có cùng QName root:
+XML prefixes are **not** part of QName identity. Both payloads below share the same root QName:
 
 ```xml
 <GetOrderRequest xmlns="urn:example:orders:v1">
@@ -131,11 +131,11 @@ Prefix XML **không phải** phần định danh QName. Hai payload dưới đâ
 </ord:GetOrderRequest>
 ```
 
-Nhưng root `<GetOrderRequest>` **không có namespace** thì là `{}GetOrderRequest` và **không** khớp ánh xạ namespace trên, dù local name giống hệt.
+However, a root `<GetOrderRequest>` **without a namespace** is `{}GetOrderRequest` and **does not** match the namespace mapping above, even though the local name is identical.
 
 ### 3.2. SOAPAction
 
-Một SOAP 1.1 HTTP request có thể mang:
+A SOAP 1.1 HTTP request can carry:
 
 ```http
 POST /ws HTTP/1.1
@@ -144,21 +144,21 @@ Content-Type: text/xml; charset=utf-8
 SOAPAction: "urn:example:orders:v1:GetOrder"
 ```
 
-`SOAPAction` ở ví dụ là **HTTP header**, không phải phần tử XML trong `soap:Header`. Trong Spring-WS, annotation `@SoapAction` và `SoapActionAnnotationMethodEndpointMapping` có thể dùng action để chọn endpoint khi được đăng ký và cấu hình phù hợp:
+`SOAPAction` here is an **HTTP header**, not an XML element inside `soap:Header`. In Spring-WS, `@SoapAction` and `SoapActionAnnotationMethodEndpointMapping` can use this action to select an endpoint when registered and configured:
 
 ```java
 @SoapAction("urn:example:orders:v1:GetOrder")
 ```
 
-SOAPAction là metadata trong SOAP binding. **Không được suy SOAPAction một cách tùy tiện từ Java method name hoặc QName payload**. Đối tác phải đọc giá trị `soap:operation/@soapAction` của WSDL được công bố.
+`SOAPAction` is SOAP binding metadata. **Never arbitrarily guess `SOAPAction` from the Java method name or payload QName.** Partners must read `soap:operation/@soapAction` from the published WSDL.
 
-Với SOAP 1.1, header có thể có giá trị action cụ thể, giá trị rỗng hoặc không xuất hiện tùy binding/stack. Không nên giả định action rỗng tương đương với action không được gửi; phần parser/mapping cụ thể có thể có chính sách xử lý riêng.
+In SOAP 1.1, the header may carry a specific action URI, an empty string, or be omitted depending on binding/stack. Do not assume an empty action is identical to an omitted action; specific parsers/mappings may enforce distinct rules.
 
-Với SOAP 1.2 qua HTTP, action có thể được biểu diễn bằng tham số `action` của media type `application/soap+xml`. Không lấy nguyên quy tắc parsing HTTP SOAP 1.1 để áp cho SOAP 1.2 mà không kiểm tra binding và message factory.
+In SOAP 1.2 over HTTP, the action can be expressed as the `action` parameter on media type `application/soap+xml`. Never apply SOAP 1.1 HTTP `SOAPAction` parsing rules directly to SOAP 1.2 without checking the binding and message factory.
 
 ### 3.3. WS-Addressing Action
 
-Một SOAP message dùng WS-Addressing có thể chứa header:
+A SOAP message using WS-Addressing can include the header:
 
 ```xml
 <soap:Envelope
@@ -176,33 +176,33 @@ Một SOAP message dùng WS-Addressing có thể chứa header:
 </soap:Envelope>
 ```
 
-`wsa:Action` là **một SOAP Header element**, không phải HTTP `SOAPAction`. Nó thuộc giao thức WS-Addressing và chỉ có ý nghĩa định tuyến khi cả hai bên đã thỏa thuận, cấu hình hỗ trợ WS-Addressing và sử dụng mapping phù hợp.
+`wsa:Action` is a **SOAP Header element**, not the HTTP `SOAPAction`. It belongs to WS-Addressing and only acts as a routing signal when both sides agree, WS-Addressing support is configured, and the corresponding mapping is active.
 
-Ba tín hiệu có thể có cùng chuỗi biểu diễn `urn:example:orders:v1:GetOrder`, nhưng chúng **không trở thành một trường dữ liệu duy nhất** chỉ vì giá trị giống nhau.
+All three signals may share the same string `urn:example:orders:v1:GetOrder`, yet they **do not become a single unified field** merely because their values match.
 
-| Tín hiệu | Nằm ở đâu? | Định danh | Cơ chế Spring-WS có thể dùng |
+| Signal | Where Is It? | Identifier | Spring-WS Mechanism Available |
 | --- | --- | --- | --- |
-| Payload root | Phần tử con nghiệp vụ của `soap:Body` | QName namespace + local name | `PayloadRootAnnotationMethodEndpointMapping` |
-| SOAPAction (SOAP 1.1) | HTTP header | Action URI/string của SOAP binding | `SoapActionAnnotationMethodEndpointMapping` |
-| SOAP 1.2 action | Tham số content type/binding | Action theo binding SOAP 1.2 | Mapping action nếu stack hỗ trợ tương ứng |
-| WS-Addressing Action | `soap:Header/wsa:Action` | URI action trong WS-Addressing | Mapping WS-Addressing khi chủ động cấu hình |
+| Payload root | Business child element of `soap:Body` | QName namespace + local name | `PayloadRootAnnotationMethodEndpointMapping` |
+| SOAPAction (SOAP 1.1) | HTTP header | Action URI/string from SOAP binding | `SoapActionAnnotationMethodEndpointMapping` |
+| SOAP 1.2 action | Content-Type parameter / binding | Action per SOAP 1.2 binding | Action mapping if stack supports it |
+| WS-Addressing Action | `soap:Header/wsa:Action` | Action URI in WS-Addressing | WS-Addressing mapping when explicitly configured |
 
-**Lưu ý:** “Có nhiều cách để chọn endpoint” không đồng nghĩa “tất cả cách đều được bật sẵn trong mọi ứng dụng”. Phải xác minh các `EndpointMapping` bean thực tế của Spring context và phiên bản Spring-WS đang chạy.
+**Note:** "Multiple ways to select an endpoint exist" does not mean "all ways are enabled by default in every application." Verify the actual `EndpointMapping` beans in the Spring context and your Spring-WS version.
 
-## 4. MessageDispatcher chọn EndpointMapping theo thứ tự
+## 4. MessageDispatcher selects EndpointMappings in order
 
-### 4.1. Mô hình “mapping đầu tiên trả về endpoint”
+### 4.1. The "first mapping returning an endpoint" model
 
-Hãy hình dung dispatcher có danh sách mapping đã được sắp xếp:
+Imagine the dispatcher holds an ordered list of mappings:
 
 ```text
-EndpointMappings (theo order)
+EndpointMappings (ordered)
   [0] PayloadRootMapping
   [1] SoapActionMapping
   [2] CustomLegacyMapping
 ```
 
-Với mỗi request, dispatcher thử lần lượt:
+For each request, the dispatcher tries them sequentially:
 
 ```text
 for mapping in mappings_in_order:
@@ -216,55 +216,55 @@ for mapping in mappings_in_order:
 no_mapping_matched -> dispatch error / no endpoint
 ```
 
-Đây là **pseudocode mô tả hành vi lựa chọn**, không phải source Java của Spring-WS.
+This is **pseudocode describing selection behavior**, not Spring-WS Java source code.
 
-| Mapping | Kết quả đối với request | Hành động |
+| Mapping | Result for Request | Action |
 | --- | --- | --- |
-| Mapping ưu tiên 0 | Không tìm thấy endpoint | Dispatcher xét mapping kế tiếp |
-| Mapping ưu tiên 1 | Tìm thấy endpoint | Dispatcher dừng tìm, chọn endpoint đó |
-| Mapping ưu tiên 2 | Cũng có thể tìm thấy endpoint | Không còn được xét trong lượt dispatch này |
+| Priority 0 mapping | No endpoint found | Dispatcher tries the next mapping |
+| Priority 1 mapping | Endpoint found | Dispatcher stops searching and selects that endpoint |
+| Priority 2 mapping | Could also find an endpoint | Never consulted during this dispatch |
 
-Điều kiện để xét mapping kế tiếp là **mapping hiện tại không trả được endpoint**. Nếu mapping hiện tại trả endpoint nhưng việc gọi nó thất bại, mặc định không có “fallback” quay lại tìm mapping thứ hai.
+The condition to move to the next mapping is that **the current mapping returned no endpoint**. If the current mapping returns an endpoint and invoking it fails, there is no default "fallback" to search a second mapping.
 
-### 4.2. `Ordered`/`setOrder`: số nhỏ có ưu tiên cao hơn
+### 4.2. `Ordered`/`setOrder`: smaller numbers have higher priority
 
-Các mapping Spring-WS được xây dựng trên cơ chế thứ tự kiểu Spring `Ordered`; với những triển khai có `setOrder(...)`:
+Spring-WS mappings build on Spring's `Ordered` precedence model; for implementations exposing `setOrder(...)`:
 
 ```java
 payloadMapping.setOrder(0);
 soapActionMapping.setOrder(10);
 ```
 
-Giá trị số **nhỏ hơn** thường được xét **trước**. Giá trị âm có thể có ưu tiên cao hơn số không; `Ordered.HIGHEST_PRECEDENCE` và `Ordered.LOWEST_PRECEDENCE` là các mốc quy ước dùng khi cần.
+**Smaller** numbers are typically evaluated **earlier**. Negative values have higher priority than zero; `Ordered.HIGHEST_PRECEDENCE` and `Ordered.LOWEST_PRECEDENCE` are the standard boundary constants when needed.
 
-**Không có ý nghĩa nghiệp vụ cố định cho “0 = PayloadRoot” hoặc “1 = SOAPAction”.** Đây chỉ là ví dụ thứ tự mà ứng dụng **tự cấu hình**. Các giá trị mặc định thực tế có thể phụ thuộc implementation, phiên bản Spring-WS và những bean đang hoạt động; hãy đọc trạng thái runtime hoặc kiểm tra API/cấu hình của phiên bản đang dùng.
+**There is no fixed universal rule that "0 = PayloadRoot" or "1 = SOAPAction."** Those are purely illustrative application-configured numbers. Actual defaults depend on implementation, Spring-WS version, and active beans; inspect runtime state or your version's API/config.
 
-### 4.3. Bằng order nhau không phải chính sách định tuyến
+### 4.3. Tied order is not a routing policy
 
-Nếu hai `EndpointMapping` khác loại có cùng thứ tự ưu tiên và cùng match một request, kết quả có thể phụ thuộc thứ tự bean được khám phá/đăng ký và chi tiết sắp xếp. **Không nên coi thứ tự phát sinh tình cờ đó là hợp đồng ổn định**.
+If two different `EndpointMapping` types share the same priority order and both match a request, the outcome can depend on bean discovery/registration order and sorting internals. **Never treat accidental tie-breaking as a stable contract.**
 
-Khi hai mapping có thể cùng khớp, hãy:
+When two mappings can overlap:
 
-1. Xác định mapping nào được phép ưu tiên.
-2. Đặt order rõ ràng tại điểm cấu hình kiểm soát được.
-3. Đảm bảo mapping ưu tiên thấp chỉ thật sự là **fallback khi mapping cao hơn không có endpoint**.
-4. Viết test request khớp cả hai, không chỉ test request khớp một mapping.
+1. Decide which mapping is permitted to take precedence.
+2. Set explicit order values in a controlled configuration spot.
+3. Ensure the lower-priority mapping genuinely serves only as a **fallback when the higher mapping finds no endpoint**.
+4. Write tests for requests matching both mappings, not just requests matching one.
 
-### 4.4. Phân biệt thứ tự EndpointMapping, interceptor và servlet mapping
+### 4.4. Distinguishing EndpointMapping order, interceptors, and servlet mappings
 
-| Loại thứ tự | Ai quyết định? | Mục tiêu |
+| Order Type | Who Controls It? | Purpose |
 | --- | --- | --- |
-| Servlet mapping priority | Servlet container | Quyết định request HTTP vào `MessageDispatcherServlet` hay servlet khác |
-| EndpointMapping order | Spring-WS dispatcher/mapping beans | Quyết định **cơ chế đầu tiên** tìm được SOAP endpoint |
-| Interceptor chain order | Cấu hình interceptor của mapping/WS | Quyết định trình tự validation, security, logging quanh endpoint |
-| Method adapter/argument resolver | Endpoint adapter cấu hình | Quyết định cách gọi method đã được chọn |
-| HTTP filter order | Servlet filter/Spring Security configuration | Chặn/biến đổi request trước servlet |
+| Servlet mapping priority | Servlet container | Decides whether HTTP request goes to `MessageDispatcherServlet` or another servlet |
+| EndpointMapping order | Spring-WS dispatcher/mapping beans | Decides the **first mechanism** that finds a SOAP endpoint |
+| Interceptor chain order | Mapping/WS interceptor config | Controls sequence of validation, security, and logging around the endpoint |
+| Method adapter/argument resolver | Configured endpoint adapter | Controls how the selected method is invoked |
+| HTTP filter order | Servlet filter/Spring Security config | Intercepts/transforms requests before the servlet |
 
-Đổi `setOrder` trên `EndpointMapping` **không làm** Spring MVC `DispatcherServlet` ưu tiên SOAP, không đổi thứ tự Spring Security filters và cũng không buộc XSD validation chạy trước WS-Security nếu interceptor chain cấu hình ngược lại.
+Changing `setOrder` on an `EndpointMapping` **does not** give Spring-WS priority over Spring MVC `DispatcherServlet`, does not reorder Spring Security filters, and does not force XSD validation to run before WS-Security if the interceptor chain is ordered differently.
 
-## 5. Tình huống xung đột: payload và action cùng khớp nhưng chỉ tới một endpoint
+## 5. Conflict scenario: payload and action both match, only one endpoint runs
 
-Giả sử ứng dụng có:
+Suppose the application has:
 
 ```text
 PayloadRootMapping:
@@ -291,47 +291,47 @@ SOAPAction: "urn:example:orders:v1:GetOrder"
 </soap:Envelope>
 ```
 
-### 5.1. Nếu PayloadRootMapping có ưu tiên cao hơn
+### 5.1. If PayloadRootMapping has higher priority
 
-`PayloadRootMapping` tìm được `OrderQueryEndpoint` và dispatcher dừng tìm kiếm. `SoapActionMapping` không được dùng để “phủ quyết” hay chọn `LegacyOrderEndpoint`.
+`PayloadRootMapping` finds `OrderQueryEndpoint` and the dispatcher stops searching. `SoapActionMapping` is not consulted to "veto" or switch to `LegacyOrderEndpoint`.
 
-### 5.2. Nếu SoapActionMapping có ưu tiên cao hơn
+### 5.2. If SoapActionMapping has higher priority
 
-`SoapActionMapping` tìm được `LegacyOrderEndpoint` và dispatcher dừng tìm kiếm. Điều này có thể dẫn đến lỗi hoặc xử lý sai nếu legacy endpoint thực tế kỳ vọng một payload khác nhưng không tự validate ràng buộc đó.
+`SoapActionMapping` finds `LegacyOrderEndpoint` and the dispatcher stops searching. This can cause errors or misprocessing if the legacy endpoint actually expects a different payload and does not validate that constraint.
 
-### 5.3. Nếu action sai nhưng payload đúng
+### 5.3. If the action is wrong while the payload is right
 
-Giả sử HTTP `SOAPAction` là `urn:example:orders:v1:CancelOrder` nhưng Body vẫn có `GetOrderRequest`.
+Suppose the HTTP `SOAPAction` is `urn:example:orders:v1:CancelOrder` while the Body still holds `GetOrderRequest`.
 
-- Nếu mapping payload được xét trước và match, `GetOrder` vẫn **có thể** được chọn.
-- Nếu mapping action được xét trước và có endpoint `CancelOrder`, endpoint **có thể** bị chọn thay vì `GetOrder`.
-- Nếu server yêu cầu **action và payload bắt buộc nhất quán**, chỉ đặt cả `@PayloadRoot` và `@SoapAction` trên method **không tự tạo một phép AND**. Cần xác thực chính sách đó riêng.
+- If payload mapping runs first and matches, `GetOrder` **can still** be selected.
+- If action mapping runs first and has a `CancelOrder` endpoint, that endpoint **can** be selected instead of `GetOrder`.
+- If the server requires **action and payload to be strictly consistent**, putting both `@PayloadRoot` and `@SoapAction` on the method **does not automatically create an AND**. You must enforce that policy explicitly.
 
-Đây không chỉ là vấn đề thẩm mỹ. Nếu các action có quyền truy cập hoặc side effect khác nhau, routing không rõ ràng có thể tạo hành vi nguy hiểm. Không bao giờ dùng duy nhất một chuỗi SOAPAction do client gửi để bỏ qua authorization và validation của payload.
+This is not merely cosmetic. When operations have different permissions or side effects, ambiguous routing creates dangerous behavior. Never rely solely on a client-sent `SOAPAction` string to bypass payload authorization and validation.
 
-### 5.4. Bảng quyết định cần thiết khi nhiều tín hiệu cùng tồn tại
+### 5.4. Essential decision table when multiple signals coexist
 
-Giả sử chính sách hợp đồng yêu cầu:
+Suppose contract policy requires:
 
 ```text
 GetOrderRequest     <-> SOAPAction GetOrder
 CancelOrderRequest  <-> SOAPAction CancelOrder
 ```
 
-| Payload root | SOAPAction | Contract có nhất quán? | Chính sách khuyến nghị |
+| Payload Root | SOAPAction | Contract Consistent? | Recommended Policy |
 | --- | --- | --- | --- |
-| `GetOrderRequest` | `GetOrder` | Có | Cho phép định tuyến và xử lý sau xác thực |
-| `CancelOrderRequest` | `CancelOrder` | Có | Cho phép định tuyến và xử lý sau xác thực |
-| `GetOrderRequest` | `CancelOrder` | **Không** | Từ chối request hoặc phát Fault có kiểm soát |
-| `CancelOrderRequest` | `GetOrder` | **Không** | Từ chối request hoặc phát Fault có kiểm soát |
-| `GetOrderRequest` | Thiếu/rỗng | Phụ thuộc WSDL/binding | Chấp nhận hoặc từ chối **theo contract công bố**, không suy tùy tiện |
-| QName không biết | `GetOrder` | Không | Không được dùng action để tự suy rằng body hợp lệ |
+| `GetOrderRequest` | `GetOrder` | Yes | Allow routing and process after authentication |
+| `CancelOrderRequest` | `CancelOrder` | Yes | Allow routing and process after authentication |
+| `GetOrderRequest` | `CancelOrder` | **No** | Reject request or return a controlled Fault |
+| `CancelOrderRequest` | `GetOrder` | **No** | Reject request or return a controlled Fault |
+| `GetOrderRequest` | Missing/empty | Depends on WSDL/binding | Accept or reject **per published contract**, never guess |
+| Unknown QName | `GetOrder` | No | Never use action to assume the body is valid |
 
-**Cảnh báo:** bảng là **chính sách thiết kế của ví dụ**, không phải luật mặc định Spring-WS. Runtime cần triển khai và kiểm thử nếu tổ chức muốn thực thi bảng này.
+**Warning:** this table is an **illustrative design policy**, not default Spring-WS behavior. Your runtime must implement and test it if your organization requires enforcing these rules.
 
-## 6. XSD contract-first cho hai operation có thể cùng xuất hiện
+## 6. Contract-first XSD for two coexisting operations
 
-Để minh họa bằng dữ liệu rõ ràng, ta công bố `GetOrder` và `CancelOrder`, mỗi operation có một cặp global elements. Giả sử XSD tại `src/main/resources/xsd/orders.xsd`:
+To illustrate with concrete data, we publish `GetOrder` and `CancelOrder`, each with a global element pair. Assume `src/main/resources/xsd/orders.xsd`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -393,22 +393,22 @@ CancelOrderRequest  <-> SOAPAction CancelOrder
 </xs:schema>
 ```
 
-Với `elementFormDefault="qualified"`, các phần tử con `orderId`, `status` và `reason` cũng nằm trong namespace `urn:example:orders:v1`. Có thể viết XML bằng namespace mặc định hoặc prefix tương ứng; tên prefix không ảnh hưởng kết quả match QName.
+With `elementFormDefault="qualified"`, child elements `orderId`, `status`, and `reason` also reside in namespace `urn:example:orders:v1`. XML can use a default namespace or prefixes; prefix names do not affect QName matching.
 
-### 6.1. Bốn phần tử toàn cục
+### 6.1. Four global elements
 
-| Vai trò | QName trên wire | Type XSD |
+| Role | Wire QName | XSD Type |
 | --- | --- | --- |
-| Input `GetOrder` | `{urn:example:orders:v1}GetOrderRequest` | `GetOrderRequestType` |
-| Output `GetOrder` | `{urn:example:orders:v1}GetOrderResponse` | `GetOrderResponseType` |
-| Input `CancelOrder` | `{urn:example:orders:v1}CancelOrderRequest` | `CancelOrderRequestType` |
-| Output `CancelOrder` | `{urn:example:orders:v1}CancelOrderResponse` | `CancelOrderResponseType` |
+| `GetOrder` input | `{urn:example:orders:v1}GetOrderRequest` | `GetOrderRequestType` |
+| `GetOrder` output | `{urn:example:orders:v1}GetOrderResponse` | `GetOrderResponseType` |
+| `CancelOrder` input | `{urn:example:orders:v1}CancelOrderRequest` | `CancelOrderRequestType` |
+| `CancelOrder` output | `{urn:example:orders:v1}CancelOrderResponse` | `CancelOrderResponseType` |
 
-**Type không phải element name.** `@PayloadRoot(localPart="GetOrderRequest")` khớp `GetOrderRequest`, chứ không khớp `GetOrderRequestType`. Đây là nguyên nhân phổ biến của “no endpoint found” khi client marshal Java class mà quên root `JAXBElement` hoặc `@XmlRootElement` phù hợp.
+**Type is not element name.** `@PayloadRoot(localPart="GetOrderRequest")` matches `GetOrderRequest`, not `GetOrderRequestType`. This is a frequent cause of "no endpoint found" when a client marshals a Java class without a proper `JAXBElement` or `@XmlRootElement`.
 
-### 6.2. WSDL mô tả thêm operation và action
+### 6.2. WSDL further defines operations and actions
 
-Đoạn WSDL 1.1 sau mô tả các message và binding quan trọng để liên hệ với routing. Nó **chưa phải WSDL hoàn chỉnh**, vì bỏ phần `definitions`, `types`, `service` và các namespace declarations bao quanh:
+The following WSDL 1.1 excerpt shows the key messages and bindings relevant to routing. It is **not a complete WSDL**, omitting `definitions`, `types`, `service`, and surrounding namespace declarations:
 
 ```xml
 <wsdl:message name="GetOrderInput">
@@ -455,13 +455,13 @@ Với `elementFormDefault="qualified"`, các phần tử con `orderId`, `status`
 </wsdl:binding>
 ```
 
-Đoạn này giả định đã khai báo `xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/"`, `xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/"` và `xmlns:tns="urn:example:orders:v1"` ở `wsdl:definitions`.
+This snippet assumes `xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/"`, `xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/"`, and `xmlns:tns="urn:example:orders:v1"` are declared on `wsdl:definitions`.
 
-Ở một WSDL tĩnh, hai action được viết chủ động như trên. Nếu dùng `DefaultWsdl11Definition` tạo WSDL từ XSD, hãy **kiểm tra action thực sự được công bố**. Không được khẳng định WSDL tự sinh luôn có hai chuỗi `soapAction` này.
+In a static WSDL, both actions are written explicitly as above. If using `DefaultWsdl11Definition` to generate WSDL from XSD, **inspect the actual published actions**. Never assume auto-generated WSDL always produces these exact two `soapAction` strings.
 
-## 7. Annotation-based routing: `@PayloadRoot` và `@SoapAction` có thể nằm trên cùng method
+## 7. Annotation-based routing: `@PayloadRoot` and `@SoapAction` can appear on the same method
 
-Ví dụ Java dùng Jakarta JAXB binding sinh từ XSD; các generated classes và service nghiệp vụ được giả định có sẵn:
+Java example using Jakarta JAXB bindings generated from XSD; generated classes and the business service are assumed to exist:
 
 ```java
 import jakarta.xml.bind.JAXBElement;
@@ -510,26 +510,26 @@ public class OrdersEndpoint {
 }
 ```
 
-Mã trên minh họa Spring-WS server khi:
+The code above illustrates a Spring-WS server when:
 
-- `OrderService` là thành phần nghiệp vụ do dự án định nghĩa; các method `find`/`cancel` trả type JAXB tương ứng.
-- XJC tạo `GetOrderRequestType`, `CancelOrderRequestType` và `ObjectFactory` với factory methods như trên.
-- Endpoint adapter/JAXB runtime đã được cấu hình hỗ trợ `JAXBElement`; tùy generator cũng có thể dùng class `@XmlRootElement` trực tiếp.
-- Những SOAPAction đã được công bố trong WSDL thực tế của service.
+- `OrderService` is a project-defined business component; `find`/`cancel` return the corresponding JAXB types.
+- XJC generates `GetOrderRequestType`, `CancelOrderRequestType`, and `ObjectFactory` with the factory methods shown.
+- The endpoint adapter/JAXB runtime is configured to support `JAXBElement`; depending on the generator, `@XmlRootElement` classes could also be used directly.
+- The `SOAPAction` values are published in the service's actual WSDL.
 
-**Điểm quan trọng:** hai annotation trên một method cung cấp **hai con đường để tìm cùng method**, không mặc định đồng nghĩa “chỉ được gọi khi cả QName và action đều khớp”. Nếu mapping payload được ưu tiên, request có payload `GetOrderRequest` nhưng action `CancelOrder` vẫn có thể được route đến method `getOrder` trừ khi có một bước kiểm tra bổ sung.
+**Important point:** two annotations on one method create **two paths to find the same method**, not an automatic rule meaning "invoke only when both QName and action match." If payload mapping takes precedence, a request with `GetOrderRequest` payload and `CancelOrder` action can still route to `getOrder` unless an explicit check blocks it.
 
-### 7.1. Có nên đặt cả hai annotation?
+### 7.1. Should you put both annotations?
 
-Có thể hữu ích khi hai nhóm đối tác dùng những cách định tuyến khác nhau và cả hai cùng phải đi tới **một** operation. Tuy nhiên:
+It can be helpful when two partner groups use different routing styles and both must reach **one** operation. However:
 
-- Nếu cả hai annotation định tuyến về **cùng method**, rủi ro route nhầm **method khác** giảm, nhưng rủi ro action/payload không nhất quán vẫn còn.
-- Nếu chúng định tuyến về **hai method khác nhau**, thứ tự mapping trở thành một quyết định nghiệp vụ rất đáng chú ý.
-- Nếu hợp đồng quy định đồng thời cả action và payload, cần **validation/invariant** phù hợp; không coi dual annotation là một phép AND bảo mật.
+- If both annotations route to the **same method**, the risk of routing to a **different method** drops, yet the risk of action/payload inconsistency remains.
+- If they route to **two different methods**, mapping order becomes a critical business decision.
+- If the contract mandates both action and payload together, enforce an explicit **validation/invariant**; never treat dual annotations as a security AND.
 
-### 7.2. Tránh đặt nhiều annotation cùng khóa trên các method khác nhau
+### 7.2. Avoid putting duplicate keys on different methods
 
-Ví dụ sai về ownership:
+Bad ownership example:
 
 ```java
 @PayloadRoot(namespace = NS, localPart = "GetOrderRequest")
@@ -539,19 +539,19 @@ public Object getOrderV1(/* ... */) { return null; }
 public Object getOrderV2(/* ... */) { return null; }
 ```
 
-Cả hai cùng đăng ký một key `{urn:example:orders:v1}GetOrderRequest` trong **cùng kiểu mapping**. Đây là tình huống trùng/không rõ ràng; tùy implementation và thời điểm khởi tạo, ứng dụng có thể cảnh báo/lỗi cấu hình hoặc không thể xác định đúng đích. Không được dựa vào thứ tự khai báo method để chọn V1/V2.
+Both register the same `{urn:example:orders:v1}GetOrderRequest` key in the **same mapping type**. This is an ambiguous/duplicate registration; depending on implementation and startup behavior, the app may warn/fail on config or fail to dispatch deterministically. Never rely on method declaration order in a Java file to pick V1/V2.
 
-Giải pháp:
+Solutions:
 
-1. Mỗi QName payload root có một endpoint owner rõ ràng **trong một mapping**.
-2. Nếu cần version độc lập, thiết kế namespace hoặc global element QName mới theo contract, hoặc tách endpoint rõ ràng theo kiến trúc.
-3. Nếu cần điều kiện ngoài QName, dùng một endpoint làm cửa vào rồi thực hiện validation/dispatch nghiệp vụ có kiểm soát; không cạnh tranh annotation một cách ngầm định.
+1. Give each payload root QName one clear endpoint owner **within a mapping**.
+2. If you need independent versions, design a new namespace or global element QName in the contract, or separate endpoints cleanly in the architecture.
+3. If dispatch depends on conditions beyond QName, use one entry endpoint and perform controlled validation/business dispatch inside rather than competing annotations.
 
-## 8. Cấu hình thứ tự EndpointMapping mà không tạo mapping trùng
+## 8. Configuring EndpointMapping order without creating duplicate mappings
 
-### 8.1. Ví dụ API `setOrder`
+### 8.1. `setOrder` API example
 
-Nếu ứng dụng **tự sở hữu lifecycle của các EndpointMapping**, có thể dùng order để xác định ưu tiên:
+If the application **explicitly owns the lifecycle of its EndpointMappings**, order can define precedence:
 
 ```java
 import org.springframework.ws.server.endpoint.mapping.PayloadRootAnnotationMethodEndpointMapping;
@@ -566,55 +566,55 @@ SoapActionAnnotationMethodEndpointMapping actionMapping =
 actionMapping.setOrder(10);
 ```
 
-Đây là **đoạn minh họa API**, không phải một Java class hoàn chỉnh. Ví dụ này chưa đăng ký bean, chưa cấu hình endpoint adapter/interceptors hay servlet.
+This is an **API illustration**, not a complete Java class. It does not register beans, endpoint adapters, interceptors, or the servlet.
 
-**Cảnh báo quan trọng:** `@EnableWs` và các configuration hỗ trợ của Spring-WS có thể **đăng ký sẵn** annotation-based EndpointMapping. Nếu vừa bật auto-configuration vừa tạo thêm bean mapping cùng loại mà không kiểm soát, có thể sinh mapping trùng và hành vi khó đoán. Không copy đoạn trên thành hai `@Bean` mới trong một ứng dụng đang có mapping mặc định mà chưa xác định ownership.
+**Important warning:** `@EnableWs` and Spring-WS supporting configurations may **already register** annotation-based `EndpointMapping` beans. Enabling auto-configuration while simultaneously instantiating extra mapping beans of the same type without control can produce duplicate mappings and unpredictable behavior. Never copy the snippet above into two new `@Bean` methods in an app with default mappings without establishing ownership first.
 
-### 8.2. Cách làm an toàn khi cần đổi ưu tiên
+### 8.2. Safe steps when changing priority
 
-1. Liệt kê các bean triển khai `EndpointMapping` **đang thực sự có trong Spring application context**. Ghi nhận bean name, implementation class, order và nguồn cấu hình.
-2. Xác định mapping nào do `@EnableWs`/Spring-WS configuration tạo và mapping nào do ứng dụng tạo thủ công.
-3. Lựa chọn **một** cấu hình làm chủ mỗi mapping; nếu cần thay đổi thứ tự, chỉnh đúng bean đang sử dụng qua điểm mở rộng được phiên bản framework hỗ trợ, hoặc thiết kế cấu hình tùy chỉnh có chủ đích.
-4. Tránh giả định rằng `@Order` trên **endpoint method** sẽ quyết định ưu tiên giữa `PayloadRootAnnotationMethodEndpointMapping` và `SoapActionAnnotationMethodEndpointMapping`. Đây là hai cấp khác nhau.
-5. Kiểm thử request khớp cả hai mapping, request chỉ khớp một mapping và request không khớp mapping nào.
-6. Lưu lại quyết định routing và test tương thích khi nâng cấp Spring-WS/Spring Boot.
+1. List all `EndpointMapping` beans **actually present in the Spring application context**. Record bean name, implementation class, order, and configuration source.
+2. Identify which mappings come from `@EnableWs`/Spring-WS config and which are manually created by the application.
+3. Keep **one** configuration as owner of each mapping; to adjust priority, customize the active bean via extension points supported by your framework version, or use an intentional custom configuration.
+4. Do not assume `@Order` on an **endpoint method** sets priority between `PayloadRootAnnotationMethodEndpointMapping` and `SoapActionAnnotationMethodEndpointMapping`. Those are two different levels.
+5. Test requests matching both mappings, requests matching only one, and requests matching none.
+6. Document the routing decision and run compatibility tests when upgrading Spring-WS/Spring Boot.
 
-### 8.3. Có nên đảo thứ tự SOAPAction lên trước payload?
+### 8.3. Should SOAPAction be placed before payload?
 
-**Chỉ khi đó là chính sách có chủ đích**. Mapping action ưu tiên có thể tương thích với client legacy vốn dispatch theo SOAPAction; nhưng nếu action không nhất quán với XML Body, nó có thể chọn endpoint sai.
+**Only when that is a deliberate policy.** Prioritizing action mapping can support legacy clients that dispatch by `SOAPAction`; however, if action disagrees with XML Body, it can select the wrong endpoint.
 
-Ngược lại, payload QName ưu tiên thường phù hợp với contract-first document/literal vì global element QName đã là đầu vào của WSDL. Tuy nhiên, **payload ưu tiên cũng không tự xác thực SOAPAction**. Đừng đánh giá phương án này là bảo đảm an toàn tuyệt đối nếu hệ thống còn có yêu cầu action đồng bộ hoặc WS-Addressing.
+Conversely, prioritizing payload QName suits contract-first document/literal because global element QNames directly anchor the WSDL. Still, **prioritizing payload does not automatically validate `SOAPAction`**. Never view it as guaranteed safety if the system also requires consistent actions or WS-Addressing.
 
-### 8.4. Tại sao không trông đợi order mặc định?
+### 8.4. Why not rely on default order?
 
-Một ứng dụng có thể thay đổi tập mappings khi:
+An application's mapping set can shift when:
 
-- Thêm module hoặc bean tùy chỉnh;
-- Bật hỗ trợ WS-Addressing;
-- Nâng cấp phiên bản Spring-WS hoặc thay cấu hình annotation;
-- Thay child application context hoặc cấu trúc servlet;
-- Thêm một mapping dành cho đối tác legacy.
+- Adding a module or custom bean;
+- Enabling WS-Addressing support;
+- Upgrading Spring-WS or changing annotation configuration;
+- Changing child application contexts or servlet structure;
+- Adding a mapping for a legacy partner.
 
-Vì thế quyết định thứ tự nên được ghi rõ trong kiến trúc và được bảo vệ bằng test, thay vì chỉ dựa trên “tôi thấy chạy đúng trên máy local”.
+Therefore, priority decisions should be documented in the architecture and protected by tests rather than relying on "it seemed to work locally."
 
-## 9. Khi cần “payload AND action” phải xác thực như một invariant riêng
+## 9. When "payload AND action" is required, enforce it as a separate invariant
 
-Một service quy định:
+Suppose a service specifies:
 
 ```text
 GetOrderRequest    + GetOrder SOAPAction
 CancelOrderRequest + CancelOrder SOAPAction
 ```
 
-Không nên kỳ vọng đặt `@PayloadRoot` và `@SoapAction` cùng method là đủ. Cách tiếp cận hợp lý:
+Do not assume putting `@PayloadRoot` and `@SoapAction` on the same method suffices. A sound approach:
 
-1. Chọn một cơ chế **định tuyến chính** dựa trên contract (ví dụ payload QName).
-2. Xác định **action mong đợi** cho từng QName từ WSDL/bảng cấu hình đã review.
-3. Ở điểm xử lý phù hợp (interceptor hoặc logic validation chuyên dụng), đối chiếu thông tin action thực tế với expected action.
-4. Nếu không khớp, dừng xử lý nghiệp vụ và tạo **SOAP Fault có kiểm soát** theo chính sách của service.
-5. Vẫn xác thực caller và phân quyền operation ở tầng security/business, không dùng SOAPAction làm bằng chứng được phép gọi.
+1. Pick one **primary routing** mechanism based on the contract (e.g., payload QName).
+2. Define the **expected action** for each QName from the reviewed WSDL/config table.
+3. At the right processing point (an interceptor or dedicated validation logic), compare the actual action against the expected action.
+4. On mismatch, halt business processing and return a **controlled SOAP Fault** per service policy.
+5. Still authenticate the caller and authorize the operation at the security/business layers—never use `SOAPAction` as authorization proof.
 
-### 9.1. Một bảng invariant giúp kiểm thử rõ ràng
+### 9.1. An invariant table makes testing clear
 
 ```text
 QName -> expected SOAPAction
@@ -626,17 +626,17 @@ QName -> expected SOAPAction
     -> urn:example:orders:v1:CancelOrder
 ```
 
-Khi request có QName `GetOrderRequest` nhưng action của `CancelOrder`, chính sách có thể trả Fault client/sender vì metadata không khớp. Đừng gọi `CancelOrder` và cũng đừng tiếp tục `GetOrder` trong khi client có thể tưởng đã hủy đơn.
+When a request carries `GetOrderRequest` QName with `CancelOrder` action, policy can return a client/sender Fault due to metadata mismatch. Neither execute `CancelOrder` nor proceed with `GetOrder` while the client might believe the order was cancelled.
 
-### 9.2. Interceptor có giới hạn phạm vi
+### 9.2. Interceptors have scope limits
 
-Một `EndpointInterceptor` được gắn theo mapping chỉ chạy **sau khi mapping đã tìm được endpoint** và ở phạm vi chain đó. Nếu muốn kiểm tra action/payload cho **mọi** SOAP request, bao gồm trường hợp chưa tìm thấy endpoint, phải xác định điểm thực thi trước/bao trùm phù hợp và cách xử lý request không có endpoint.
+An `EndpointInterceptor` attached to a mapping only runs **after that mapping has found an endpoint** and only within that chain's scope. If you want to verify action/payload for **every** SOAP request—including unmapped requests—identify an earlier or global execution point and define how unmapped requests are handled.
 
-Đừng coi một interceptor chỉ gắn với `PayloadRootMapping` là đủ để bảo vệ những request có thể được `SoapActionMapping` ưu tiên chọn. Khi có nhiều mapping, **kiểm tra cả coverage của interceptor chains**.
+Never assume an interceptor attached only to `PayloadRootMapping` protects requests that `SoapActionMapping` might match first. With multiple mappings, **audit interceptor chain coverage across all of them**.
 
-### 9.3. Ví dụ kiểm tra action bên trong interceptor
+### 9.3. Example action check inside an interceptor
 
-Đây là **khung cấu trúc** để giải thích cách lấy action. Bảng tra `expectedActionForEndpoint` và cơ chế tạo Fault cần được triển khai theo contract; ví dụ không cố biến một đoạn ngắn thành cơ chế security hoàn chỉnh:
+This is a **structural skeleton** showing how to read the action. The `expectedActionForEndpoint` lookup table and Fault construction must be implemented per contract; this short snippet does not attempt to be a full security mechanism:
 
 ```java
 import org.springframework.ws.WebServiceMessage;
@@ -659,11 +659,11 @@ public class ActionConsistencyInterceptor
         }
 
         String actualAction = soapMessage.getSoapAction();
-        // TODO: kiểm tra actualAction và QName payload gốc
-        // theo bảng contract được phê duyệt.
-        // Nếu không khớp: tạo SOAP Fault theo chính sách,
-        // hoặc ném exception đã có resolver phù hợp.
-        // Không chỉ return false rồi mặc định có Fault.
+        // TODO: verify actualAction and payload root QName
+        // against the approved contract table.
+        // On mismatch: create a SOAP Fault per policy,
+        // or throw an exception handled by a resolver.
+        // Do not just return false assuming a Fault is auto-created.
         return true;
     }
 
@@ -684,99 +684,99 @@ public class ActionConsistencyInterceptor
             MessageContext context,
             Object endpoint,
             Exception ex) {
-        // Dọn tài nguyên theo phạm vi request nếu có.
+        // Clean up request-scoped resources if any.
     }
 }
 ```
 
-Đoạn này **chưa thực thi kiểm tra** (được đánh dấu TODO), chưa được đăng ký vào interceptor chain và yêu cầu Java hỗ trợ `instanceof` pattern matching. Trong triển khai thực tế:
+This snippet **does not yet perform the check** (marked TODO), is not registered into the interceptor chain, and requires a Java version supporting `instanceof` pattern matching. In a real implementation:
 
-- Dùng API đọc payload root QName phù hợp Spring-WS/version, tránh tự parse XML bằng cách không an toàn.
-- Chuẩn hóa cách lấy SOAPAction theo **SOAP version và binding**; không tùy ý so chuỗi với dấu ngoặc kép HTTP ở tầng ứng dụng.
-- Cấu hình lỗi đúng SOAP Fault (không log dữ liệu nhạy cảm); kiểm tra kết quả bằng integration tests.
-- Nếu `wsa:Action` cũng bắt buộc, có thêm một invariant riêng và quy tắc so khớp theo WS-Addressing profile.
+- Use Spring-WS/version-appropriate APIs to extract the payload root QName rather than unsafe manual XML parsing.
+- Normalize `SOAPAction` extraction per **SOAP version and binding**; avoid ad-hoc HTTP quote stripping in application code.
+- Return proper SOAP Faults (without logging sensitive data) and verify via integration tests.
+- If `wsa:Action` is also mandatory, enforce a separate invariant and matching rule per the WS-Addressing profile.
 
-**Một interceptor chưa đăng ký hoặc chỉ nằm sau một mapping có ưu tiên thấp không bảo vệ được mọi con đường vào operation.**
+**An unregistered interceptor—or one attached only behind a lower-priority mapping—cannot protect all paths into an operation.**
 
-## 10. Fallback thực sự: khi nào được thử mapping thứ hai?
+## 10. Real fallback: when is the second mapping tried?
 
-Hai tình huống thường bị nhầm:
+Two commonly confused situations:
 
-### 10.1. Mapping không tìm thấy endpoint
+### 10.1. Mapping finds no endpoint
 
 ```text
 Request payload = {urn:example:legacy:v1}LegacyRequest
 
 PayloadRootMapping.findEndpoint -> null
 SoapActionMapping.findEndpoint  -> LegacyEndpoint
-=> Dispatcher có thể chọn LegacyEndpoint
+=> Dispatcher can select LegacyEndpoint
 ```
 
-Đây là **fallback trong bước tìm mapping**: mapping đầu không có kết quả, mapping sau được thử.
+This is **fallback during mapping lookup**: the first mapping returns nothing, so the next mapping is tried.
 
-### 10.2. Mapping tìm được endpoint nhưng invocation thất bại
+### 10.2. Mapping finds an endpoint, then invocation fails
 
 ```text
 PayloadRootMapping.findEndpoint -> OrdersEndpoint
-EndpointInterceptor            -> validate XSD thất bại
-hoặc EndpointAdapter           -> JAXB unmarshalling thất bại
-hoặc OrdersEndpoint            -> ném exception
-=> Phân nhánh lỗi/Fault, KHÔNG quay lại tìm SoapActionMapping
+EndpointInterceptor            -> XSD validation fails
+or EndpointAdapter             -> JAXB unmarshalling fails
+or OrdersEndpoint              -> throws exception
+=> Enters error/Fault handling, DOES NOT fall back to SoapActionMapping
 ```
 
-Nếu muốn retry, failover sang service khác hoặc định tuyến sang version khác khi business lỗi, đó là **quy tắc ứng dụng/transport riêng**, cần thiết kế an toàn về idempotency và side effect; nó không phải chức năng tự động của thứ tự `EndpointMapping`.
+If you want retries, failover to another service, or routing to another version on business errors, that is a **separate application/transport rule** that must carefully account for idempotency and side effects; it is not an automatic feature of `EndpointMapping` order.
 
-### 10.3. “Không match” khác “mapping ném exception”
+### 10.3. "No match" vs. "mapping throws an exception"
 
-Một mapping **trả null** có thể cho phép dispatcher tiếp tục tìm. Một mapping **ném exception** khi xử lý dữ liệu không hợp lệ có thể đi vào nhánh xử lý lỗi thay vì tiếp tục mapping tiếp theo. Hãy phân biệt hai kết quả này trong log và test.
+A mapping **returning null** lets the dispatcher continue searching. A mapping **throwing an exception** while inspecting invalid data may jump directly to error handling instead of trying the next mapping. Distinguish these two behaviors in logs and tests.
 
-### 10.4. Không có endpoint nào khớp
+### 10.4. No mapping matches
 
-Nếu mọi mapping đều không trả endpoint:
+If every mapping returns no endpoint:
 
-- Dispatcher không có đích để gọi.
-- Tùy cấu hình Spring-WS, exception resolvers, SOAP version và HTTP transport, client có thể thấy SOAP Fault hoặc lỗi server khác.
-- **Không** mặc định có một REST fallback hay một JSON error handler của Spring MVC.
+- The dispatcher has no target to invoke.
+- Depending on Spring-WS config, exception resolvers, SOAP version, and HTTP transport, the client may see a SOAP Fault or another server error.
+- There is **no** automatic fallback to a REST controller or Spring MVC JSON error handler.
 
-Vì vậy hệ thống phải có policy rõ ràng cho unknown QName/action và test HTTP/SOAP response thực tế.
+Therefore, define a clear policy for unknown QNames/actions and test actual HTTP/SOAP responses.
 
-## 11. Chẩn đoán bằng log: phân biệt “không tới mapping” và “mapping chọn sai endpoint”
+## 11. Log diagnostics: "never reached mapping" vs. "mapping picked wrong endpoint"
 
-Một request SOAP có thể thất bại ở:
+A SOAP request can fail at:
 
 ```text
 HTTP/TLS/proxy
   -> MessageDispatcherServlet
   -> SOAP message factory
   -> MessageDispatcher
-       -> EndpointMapping thứ nhất
-       -> EndpointMapping thứ hai (nếu thứ nhất không match)
+       -> First EndpointMapping
+       -> Second EndpointMapping (if first does not match)
        -> EndpointInvocationChain
   -> EndpointInterceptor
   -> EndpointAdapter / JAXB
   -> @Endpoint
-  -> SOAP response hoặc Fault
+  -> SOAP response or Fault
 ```
 
-### 11.1. Ma trận triệu chứng
+### 11.1. Symptom matrix
 
-| Triệu chứng | Tầng ưu tiên kiểm tra | Điều nên đo/ghi nhận |
+| Symptom | Priority Layer to Check | What to Measure / Record |
 | --- | --- | --- |
-| Client không thể kết nối HTTPS | Network/TLS/certificate | DNS, truststore, hostname, mTLS |
-| HTTP 404 body HTML | Proxy/servlet mapping | Public URL, context path, mapping `/ws/*` |
-| HTTP 415 | Media type/SOAP version | `text/xml` vs `application/soap+xml`, Envelope namespace |
-| XML parse error trước endpoint | `WebServiceMessageFactory` | Cấu trúc XML, DTD/security, prefix/namespace |
-| Không có endpoint cho QName root | `PayloadRootAnnotationMethodEndpointMapping` hoặc toàn bộ chain | QName thực tế, bean registration, mapping order |
-| Payload đúng nhưng vào method legacy | Mapping khác được ưu tiên | SOAPAction, WS-Addressing, bean orders |
-| Có method được chọn nhưng không chạy | Interceptor/adapter | Validation, WS-Security, JAXB exception |
-| JAXB báo unexpected element | JAXB/root binding | `JAXBElement`/`@XmlRootElement`, XSD namespace |
-| Method chạy nhưng client nhận Fault | Endpoint/exception resolver/response interceptor | Exception, fault code/detail, response serialization |
-| Không thấy SOAP interceptor log | Request có thể bị chặn trước mapping | Filter chain, HTTP auth, TLS, XML parse |
-| GET WSDL thành công, POST không hoạt động | WSDL publishing không kiểm chứng dispatch | `soap:address`, action, payload QName, servlet |
+| Client cannot open HTTPS connection | Network/TLS/certificates | DNS, truststore, hostname, mTLS |
+| HTTP 404 with HTML body | Proxy/servlet mapping | Public URL, context path, `/ws/*` mapping |
+| HTTP 415 | Media type/SOAP version | `text/xml` vs. `application/soap+xml`, Envelope namespace |
+| XML parse error before endpoint | `WebServiceMessageFactory` | XML syntax, DTD/security, prefix/namespace |
+| No endpoint for root QName | `PayloadRootAnnotationMethodEndpointMapping` or full chain | Actual QName, bean registration, mapping order |
+| Right payload, enters legacy method | Another mapping has higher priority | `SOAPAction`, WS-Addressing, bean orders |
+| Method selected but never executes | Interceptors/adapter | Validation, WS-Security, JAXB exception |
+| JAXB reports unexpected element | JAXB/root binding | `JAXBElement`/`@XmlRootElement`, XSD namespace |
+| Method runs but client gets Fault | Endpoint/exception resolver/response interceptor | Exception, fault code/detail, response serialization |
+| No SOAP interceptor logs at all | Request blocked before mapping | Filter chain, HTTP auth, TLS, XML parse |
+| GET WSDL succeeds, POST fails | WSDL publishing does not verify dispatch | `soap:address`, action, payload QName, servlet |
 
-### 11.2. Những trường quan sát nên ghi trong log
+### 11.2. Observability fields worth logging
 
-Ở môi trường test có thể ghi tối thiểu:
+In test environments, log at least:
 
 ```text
 correlationId=req-100
@@ -791,18 +791,18 @@ result=SOAP_RESPONSE
 elapsedMs=52
 ```
 
-Đây là **định dạng log minh họa**, không phải Spring-WS tự sinh sẵn tất cả trường này. Nhóm triển khai cần chủ động cấu hình logging/metrics/tracing và chỉ ghi những trường an toàn. Không log password, bearer token, `wsse:Security`, chữ ký hoặc SOAP payload chứa dữ liệu cá nhân.
+This is an **illustrative log format**; Spring-WS does not emit all of these fields automatically. Teams must configure logging/metrics/tracing intentionally and record only safe fields. Never log passwords, bearer tokens, `wsse:Security`, signatures, or SOAP payloads containing personal data.
 
-Khi xem log, có thể phân biệt:
+When reading logs, distinguish:
 
-- **Không có `payloadQName`:** request chưa parse được, hoặc instrument ở sai tầng.
-- **Có QName nhưng không có `matchedMapping`:** endpoint discovery có vấn đề.
-- **Có mapping/endpoint nhưng không có business log:** khả năng bị chặn ở interceptor hoặc adapter.
-- **Có business log, client vẫn báo lỗi:** kiểm tra response serialization, Fault, gateway, SOAP client unmarshalling.
+- **Missing `payloadQName`:** request failed to parse, or instrumentation sits at the wrong layer.
+- **QName present, no `matchedMapping`:** endpoint discovery/mapping issue.
+- **Mapping/endpoint present, no business log:** likely blocked in an interceptor or adapter.
+- **Business log present, client still sees error:** check response serialization, Faults, gateway, and SOAP client unmarshalling.
 
-### 11.3. Cần kiểm tra tập bean mapping thật trong runtime
+### 11.3. Inspect the actual runtime mapping beans
 
-Khi có nhiều module cấu hình, hãy kiểm tra **các bean `EndpointMapping` thực sự tồn tại**, thay vì chỉ đọc một class `@Configuration`:
+When multiple configuration modules exist, inspect the **`EndpointMapping` beans that actually exist**, rather than reading only one `@Configuration` class:
 
 ```java
 import java.util.Map;
@@ -838,34 +838,34 @@ public class EndpointMappingInspector {
 }
 ```
 
-Đoạn này là **công cụ chẩn đoán ví dụ**, không tự thực thi khi khởi động. Có thể tích hợp có kiểm soát trong test hoặc startup diagnostics; không nên tùy tiện phát tán thông tin bean nội bộ ra public API.
+This is an **example diagnostic utility**, not something that runs automatically at startup. Use it under controlled conditions in tests or startup diagnostics; never expose internal bean details through a public API.
 
-Quan trọng:
+Important notes:
 
-- Kết quả `getBeansOfType` được dùng để **liệt kê**, không phải bảo đảm thứ tự dispatcher bằng thứ tự map trả về.
-- Muốn biết mapping nào thắng khi hai mapping cùng match, cần kết hợp **order + integration test**.
-- Nếu hệ thống dùng nhiều application context (root/child), phải kiểm tra context mà `MessageDispatcherServlet`/`MessageDispatcher` thực sự sử dụng; chỉ nhìn root context có thể thiếu bean.
-- Với Spring AOP proxy hoặc wrapper, `mapping.getClass()` có thể không phải implementation class nguyên thủy. Khi cần, tìm target type theo API thích hợp.
+- `getBeansOfType` is used to **enumerate** beans; map iteration order does not determine dispatcher order.
+- To know which mapping wins when two match, combine **order inspection + integration tests**.
+- If the system uses multiple application contexts (root/child), inspect the context actually used by `MessageDispatcherServlet`/`MessageDispatcher`; checking only the root context can miss beans.
+- With Spring AOP proxies or wrappers, `mapping.getClass()` may not be the underlying implementation class. Unwrap the target type via the appropriate API if needed.
 
-### 11.4. Đừng dựa vào log của controller REST để debug SOAP
+### 11.4. Do not rely on REST controller logs to debug SOAP
 
-`MessageDispatcherServlet` (Spring-WS) khác `DispatcherServlet` (Spring MVC). Một `@RestController` với `@PostMapping("/ws")` không mặc định nhận request đã được servlet container phân cho Spring-WS. Tương tự, lỗi Spring MVC `@ControllerAdvice` không tự xử lý toàn bộ SOAP Fault của `@Endpoint`.
+`MessageDispatcherServlet` (Spring-WS) is separate from `DispatcherServlet` (Spring MVC). A `@RestController` with `@PostMapping("/ws")` will not automatically receive requests routed by the servlet container to Spring-WS. Likewise, Spring MVC `@ControllerAdvice` handlers do not automatically handle all SOAP Faults from `@Endpoint`.
 
-Nếu SOAP request không xuất hiện trong Spring-WS mapping log, hãy xác nhận servlet URL owner trước khi thử đổi thứ tự `EndpointMapping`. Thứ tự mappings bên trong Spring-WS **không khắc phục được HTTP path bị map sang servlet sai**.
+If SOAP requests never appear in Spring-WS mapping logs, verify servlet URL ownership before adjusting `EndpointMapping` order. Changing mapping order inside Spring-WS **cannot fix an HTTP path routed to the wrong servlet**.
 
-## 12. Kiểm thử routing bằng SOAP request thật
+## 12. Testing routing with real SOAP requests
 
-### 12.1. Dùng một URL SOAP và thay độc lập các tín hiệu
+### 12.1. Use one SOAP URL and vary signals independently
 
-Trong ví dụ này, giả sử ứng dụng chạy local tại:
+In this example, assume the app runs locally at:
 
 ```text
 POST http://localhost:8080/ws
 ```
 
-và đã triển khai các endpoint/binding theo XSD/WSDL mục 6. Trước khi thử, cần xác định cụ thể ứng dụng đang ưu tiên PayloadRootMapping hay SoapActionMapping.
+with endpoints and bindings from section 6 deployed. Before testing, verify whether the app currently prioritizes `PayloadRootMapping` or `SoapActionMapping`.
 
-Tạo file `get-order.xml`:
+Create `get-order.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -880,7 +880,7 @@ Tạo file `get-order.xml`:
 </soap:Envelope>
 ```
 
-Gửi request theo action nhất quán:
+Send a request with consistent action:
 
 ```bash
 curl -i -X POST "http://localhost:8080/ws" \
@@ -889,7 +889,7 @@ curl -i -X POST "http://localhost:8080/ws" \
   --data-binary @get-order.xml
 ```
 
-Gửi cùng payload, đổi action thành một operation khác:
+Send the same payload with another operation's action:
 
 ```bash
 curl -i -X POST "http://localhost:8080/ws" \
@@ -898,11 +898,11 @@ curl -i -X POST "http://localhost:8080/ws" \
   --data-binary @get-order.xml
 ```
 
-**Trước khi nhìn response, phải xác định expected behavior theo chính sách.** Nếu hệ thống yêu cầu action và payload cùng mô tả một operation, ca thứ hai cần bị từ chối **trước khi nghiệp vụ hủy đơn chạy**. Nếu service chỉ định tuyến theo QName và không bắt buộc action, hãy ghi rõ sự khác biệt với WSDL/binding để tránh gây hiểu nhầm cho đối tác.
+**Define expected behavior per policy before looking at the response.** If the system requires action and payload to identify the same operation, the second case must be rejected **before order cancellation runs**. If the service routes solely by QName and ignores action, document that difference from WSDL/binding so partners aren't misled.
 
-Đừng dùng dữ liệu production hay mã đơn thật khi thử request cố ý mâu thuẫn. Operation có side effect như `CancelOrder` nên được thử trên dữ liệu giả lập/sandbox và có assertion ngăn thay đổi dữ liệu ngoài mong muốn.
+Never use production data or real order IDs when sending deliberately conflicting requests. Side-effecting operations like `CancelOrder` must be tested against sandbox/mock data with assertions verifying no unintended state mutations occur.
 
-### 12.2. Gửi request không có SOAPAction
+### 12.2. Sending a request without SOAPAction
 
 ```bash
 curl -i -X POST "http://localhost:8080/ws" \
@@ -910,20 +910,20 @@ curl -i -X POST "http://localhost:8080/ws" \
   --data-binary @get-order.xml
 ```
 
-Kết quả phụ thuộc WSDL/binding, SOAP version và chính sách server. Một mapping dựa trên payload có thể vẫn tìm được endpoint; mapping chỉ dựa SOAPAction có thể không có khóa match.
+The outcome depends on WSDL/binding, SOAP version, and server policy. A payload-based mapping can still find the endpoint; a `SOAPAction`-only mapping may lack a matching key.
 
-Phải phân biệt:
+Distinguish all four cases:
 
-- Không gửi header SOAPAction;
-- Gửi `SOAPAction: ""`;
-- Gửi action cụ thể nhưng không khớp;
-- SOAP 1.2 với action ở Content-Type.
+- Omitting the `SOAPAction` header;
+- Sending `SOAPAction: ""`;
+- Sending a specific non-matching action;
+- SOAP 1.2 with action in `Content-Type`.
 
-Các trường hợp này có thể dẫn tới hành vi khác nhau và đều cần test nếu hệ thống hỗ trợ các client đa dạng.
+These can behave differently and all warrant tests when supporting diverse clients.
 
-### 12.3. Thử QName sai nhưng SOAPAction đúng
+### 12.3. Wrong QName with valid SOAPAction
 
-Lưu payload `unknown-order.xml`:
+Save `unknown-order.xml`:
 
 ```xml
 <soap:Envelope
@@ -937,7 +937,7 @@ Lưu payload `unknown-order.xml`:
 </soap:Envelope>
 ```
 
-Gửi:
+Send:
 
 ```bash
 curl -i -X POST "http://localhost:8080/ws" \
@@ -946,23 +946,23 @@ curl -i -X POST "http://localhost:8080/ws" \
   --data-binary @unknown-order.xml
 ```
 
-Nếu `SoapActionMapping` có endpoint cho `GetOrder`, nó có thể chọn method, nhưng JAXB/validation có thể từ chối payload `UnknownRequest`. Nếu hệ thống triển khai chế độ strict theo cả hai tín hiệu, nên từ chối trước khi có side effect.
+If `SoapActionMapping` has a `GetOrder` endpoint, it may select the method, after which JAXB/validation can reject `UnknownRequest`. If the system enforces strict dual-signal checks, it should reject before side effects occur.
 
-Không được khẳng định một HTTP status hoặc SOAP Fault code cố định cho mọi server. Hành vi chính xác phụ thuộc cấu hình mapper, interceptor, adapter, validator và fault resolver; test phải xác minh điều đó.
+Never assert a universal fixed HTTP status or SOAP Fault code across all servers. Exact behavior depends on mappers, interceptors, adapters, validators, and fault resolvers; tests must verify your actual configuration.
 
-### 12.4. Đối chiếu HTTP response với SOAP Fault
+### 12.4. Comparing HTTP responses vs. SOAP Faults
 
-Khi lỗi dispatch, phản hồi có thể là:
+On dispatch failure, the response can be:
 
-- SOAP Fault đúng phiên bản, có code/reason/detail;
-- HTTP error không có SOAP Envelope (ví dụ từ proxy/servlet);
-- lỗi transport khiến client không nhận được response hoàn chỉnh.
+- A version-matching SOAP Fault with code/reason/detail;
+- A non-SOAP HTTP error (e.g., from proxy or servlet);
+- A transport failure leaving no complete response.
 
-Đặc biệt, `HTTP 500` không đủ để kết luận đã có SOAP Fault. Cần đọc `Content-Type` và body; với SOAP 1.1 thường có `soap:Fault` bên trong `soap:Body`.
+In particular, `HTTP 500` alone does not prove a SOAP Fault was returned. Inspect `Content-Type` and body; SOAP 1.1 typically carries `soap:Fault` inside `soap:Body`.
 
-## 13. Kiểm thử mapping nội bộ bằng Spring-WS test support
+## 13. Testing internal mappings with Spring-WS test support
 
-`MockWebServiceClient` hữu ích để kiểm thử SOAP dispatch ở mức Spring-WS, không cần chạy một HTTP socket thật. Ví dụ giả sử `GetOrderRequest` được route theo QName tới `OrdersEndpoint` và `OrderService` trả kết quả cố định:
+`MockWebServiceClient` is useful for testing SOAP dispatch at the Spring-WS layer without opening a real HTTP socket. Suppose `GetOrderRequest` routes by QName to `OrdersEndpoint` and `OrderService` returns fixed data:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -1005,15 +1005,15 @@ class PayloadRoutingTest {
 }
 ```
 
-**Điều kiện của ví dụ:** phải có `spring-ws-test` và JUnit/Jakarta JAXB stack phù hợp, bean endpoint, mapping/adapter và service nghiệp vụ test data cố định. Java text block yêu cầu Java hỗ trợ cú pháp đó. Khi dùng security interceptor hoặc action mapping bắt buộc action, cần bổ sung SOAP header/action trong request creator phù hợp.
+**Prerequisites:** requires `spring-ws-test`, compatible JUnit/Jakarta JAXB stack, endpoint bean, mapping/adapter, and stubbed `OrderService` test data. Text blocks require a Java version supporting them. If security interceptors or action mappings require an action, supply SOAP headers/action in the request creator.
 
-**Phạm vi kiểm thử:** test trên kiểm chứng message-level mapping và response XML, nhưng **không đủ** để chứng minh `MessageDispatcherServlet`, servlet mapping, HTTPS hay reverse proxy đã cấu hình đúng. Cần thêm test HTTP end-to-end.
+**Test scope:** this test verifies message-level mapping and XML responses, yet is **insufficient** to prove `MessageDispatcherServlet`, servlet mappings, HTTPS, or reverse proxies are configured properly. Add end-to-end HTTP tests as well.
 
-### 13.1. Kiểm thử xung đột phải quan sát method được gọi
+### 13.1. Conflict tests must observe which method ran
 
-Khi có hai mapping có thể trả hai endpoint khác nhau, chỉ assertion response XML đôi khi chưa đủ, vì hai endpoint có thể vô tình trả output giống nhau.
+When two mappings can return two different endpoints, asserting only the response XML may be insufficient if both endpoints happen to return similar output.
 
-Nên thêm assertion trên service/handler:
+Add service/handler-level assertions:
 
 ```text
 Given:
@@ -1021,120 +1021,120 @@ Given:
   SOAPAction = CancelOrder
 
 Expect:
-  invariant check từ chối request
-  OrderService.cancel(...) KHÔNG được gọi
-  response là Fault theo policy
+  invariant check rejects request
+  OrderService.cancel(...) is NOT called
+  response is a Fault per policy
 ```
 
-Với code test, có thể dùng mock service và xác minh **zero invocation** của operation có side effect. Đây là cách phát hiện nguy cơ routing nhầm có tác động nghiệp vụ.
+In test code, mock the service and assert **zero invocations** of side-effecting operations. This catches misrouting risks that carry business impact.
 
-### 13.2. Test thay đổi order
+### 13.2. Testing order changes
 
-Nếu ứng dụng tuyên bố:
+If the application declares:
 
 ```text
 PayloadRootMapping order = 0
 SoapActionMapping order = 10
 ```
 
-hãy kiểm tra:
+verify:
 
-1. Mapping beans đang active thật có đúng giá trị `order`?
-2. Request chỉ có payload hợp lệ được route đúng?
-3. Request chỉ có action được chấp nhận hay bị chặn theo contract?
-4. Request khớp cả hai cùng một endpoint được xử lý một lần?
-5. Request khớp hai endpoint khác nhau bị xử lý theo chính sách, **không vô tình đi nhầm**?
-6. Khi mapping đầu trả null, fallback có thực sự được sử dụng?
-7. Khi interceptor/adapter/endpoint thất bại, có **không** gọi mapping sau hay endpoint khác?
+1. Do the active runtime mapping beans actually hold those `order` values?
+2. Does a request with only a valid payload route properly?
+3. Is an action-only request accepted or blocked per contract?
+4. Is a request matching both on the same endpoint processed once?
+5. Is a request matching two different endpoints handled per policy without **accidentally hitting the wrong one**?
+6. When the first mapping returns null, does fallback actually engage?
+7. When an interceptor/adapter/endpoint fails, does it **never** fall back to subsequent mappings or endpoints?
 
-Với tích hợp đối tác, nên giữ một bộ **contract/routing regression tests** mỗi khi sửa annotations, order, interceptor registration, WSDL hoặc nâng cấp framework.
+For partner integrations, keep a **contract/routing regression suite** whenever editing annotations, orders, interceptor registrations, WSDLs, or upgrading frameworks.
 
-## 14. Tương thích phiên bản và hợp đồng khi chuyển đổi cơ chế routing
+## 14. Version and contract compatibility when switching routing mechanisms
 
-### 14.1. Chuyển từ SOAPAction sang payload QName
+### 14.1. Migrating from SOAPAction to payload QName
 
-Một service legacy có thể định tuyến chủ yếu bằng SOAPAction, trong khi contract-first mới muốn ưu tiên global element QName. Đổi thứ tự đột ngột có thể gây thay đổi hành vi đối với client cũ:
+A legacy service may route primarily by `SOAPAction`, while new contract-first design prefers global element QNames. Abruptly flipping priority order can change behavior for legacy clients:
 
-| Loại client | Trước khi chuyển | Sau khi ưu tiên payload QName |
+| Client Type | Before Switch | After Prioritizing Payload QName |
 | --- | --- | --- |
-| Client đúng WSDL, action và payload nhất quán | Chạy đúng | Nên tiếp tục chạy đúng |
-| Client gửi action đúng nhưng payload sai | Có thể được route theo action rồi lỗi muộn | Mapping theo payload có thể không match hoặc rơi sang fallback |
-| Client không gửi action nhưng payload đúng | Có thể không được route | Có thể được route nếu chính sách cho phép |
-| Client gửi action của operation khác | Có thể route sai method | Có thể route theo payload; vẫn cần kiểm tra invariant |
-| Client dùng namespace phiên bản cũ | Tùy action mapping | Mapping QName mới thường không match nếu namespace đổi |
+| WSDL-compliant client, consistent action and payload | Works | Should keep working |
+| Right action, wrong payload | Routed by action, failed later | Payload mapping may miss or hit fallback |
+| No action, right payload | May fail to route | Can route if policy permits |
+| Action from a different operation | Could hit wrong method | May route by payload; still needs invariant check |
+| Legacy namespace payload | Depends on action mapping | New QName mapping typically won't match if namespace changed |
 
-Đối với những client cũ cố tình vi phạm WSDL mà server trước đây vẫn chấp nhận, việc thay order có thể là breaking behavioral change. Phải quyết định **có cần duy trì hành vi đó không**, thay vì gọi mọi thay đổi là “refactor nội bộ”.
+For legacy clients violating the WSDL that the server previously tolerated, changing order can be a breaking behavioral change. Decide explicitly **whether to preserve that behavior** rather than calling every change an "internal refactor."
 
-### 14.2. Versioning theo namespace
+### 14.2. Versioning by namespace
 
-Ví dụ:
+Example:
 
 ```text
 {urn:example:orders:v1}GetOrderRequest
 {urn:example:orders:v2}GetOrderRequest
 ```
 
-Hai QName khác nhau dù local name giống nhau. Nếu cần hỗ trợ song song:
+These are two distinct QNames despite sharing a local name. To support both in parallel:
 
-- Định nghĩa schema/WSDL rõ ràng cho mỗi version.
-- Đăng ký method endpoint riêng theo QName version, hoặc có adapter chuyển đổi có kiểm soát.
-- Kiểm tra action của từng version, tránh một action “chung chung” vô tình điều hướng cả v1 và v2 sang một endpoint legacy.
-- Đặt validation và authorization nhất quán trên mọi đường routing được hỗ trợ.
+- Define clear schemas/WSDLs for each version.
+- Register separate endpoint methods per version QName, or use a controlled translation adapter.
+- Review actions per version so a generic action doesn't accidentally steer both v1 and v2 to a legacy endpoint.
+- Apply consistent validation and authorization across every supported routing path.
 
-**Không** tạo nhiều methods cùng `@PayloadRoot` QName rồi hy vọng Spring-WS tự chọn phiên bản mới nhất.
+**Never** create multiple methods with the same `@PayloadRoot` QName hoping Spring-WS will auto-pick the newest version.
 
-### 14.3. Công bố WSDL không tự chọn mapping
+### 14.3. Publishing WSDL does not configure mappings automatically
 
-WSDL `wsdl:operation` và `soap:operation/@soapAction` mô tả contract cho client. Spring-WS runtime lựa chọn endpoint dựa trên các `EndpointMapping` đã đăng ký.
+WSDL `wsdl:operation` and `soap:operation/@soapAction` describe the contract for clients. Spring-WS runtime selects endpoints using registered `EndpointMapping` beans.
 
-Do đó:
+Therefore:
 
-- Thêm operation trong WSDL **không** tự thêm `@Endpoint` method.
-- Đổi WSDL SOAPAction nhưng quên cập nhật `@SoapAction` và client có thể làm routing không tương thích.
-- Đổi global element QName trong XSD mà quên `@PayloadRoot` có thể khiến “no endpoint found”.
-- Có đúng annotation trong Java nhưng WSDL công bố sai vẫn khiến client sinh mã/gửi message không đúng.
+- Adding an operation in WSDL **does not** add an `@Endpoint` method.
+- Changing WSDL `SOAPAction` while forgetting `@SoapAction` and clients breaks routing compatibility.
+- Changing a global element QName in XSD while forgetting `@PayloadRoot` causes "no endpoint found."
+- Having right Java annotations with an incorrect published WSDL causes clients to generate code and send wrong messages.
 
-Khi chuyển đổi cơ chế routing, luôn đối chiếu **WSDL/XSD được đối tác tải thực tế** và **tập mapping đang chạy**, không chỉ xem source code.
+When changing routing mechanisms, always compare the **WSDL/XSD partners actually fetch** against the **active runtime mappings**, not just source code.
 
-### 14.4. WS-Addressing cần một chính sách nhất quán riêng
+### 14.4. WS-Addressing requires its own consistency policy
 
-Nếu hệ thống dùng WS-Addressing:
+If the system uses WS-Addressing:
 
-- `wsa:Action` là tín hiệu trên **SOAP Header**, không phải bản sao bắt buộc của HTTP SOAPAction.
-- Một số profile/binding quy định mối quan hệ giữa action của các tầng; phải áp dụng đúng profile đó.
-- WS-Addressing còn có `To`, `ReplyTo`, `MessageID` hoặc correlation theo nhu cầu; chúng không tự được kiểm tra bởi mapping payload.
-- Bảo mật chữ ký SOAP Header, chống replay và xác thực người gửi phải được thiết kế riêng.
+- `wsa:Action` is a **SOAP Header** signal, not an automatic mirror of HTTP `SOAPAction`.
+- Profiles/bindings govern the relationship between actions across layers; apply the exact profile rules.
+- WS-Addressing also brings `To`, `ReplyTo`, `MessageID`, or correlation headers; payload mappings do not validate these automatically.
+- Securing SOAP Header signatures, replay protection, and sender authentication must be designed explicitly.
 
-Trong hệ thống có nhiều mapping, nếu mapping theo WS-Addressing được bật, cần bao gồm nó trong chính sách order/invariant/test, không chỉ kiểm tra payload và SOAPAction.
+When multiple mappings exist and WS-Addressing mapping is enabled, include it in your ordering, invariant, and test policies rather than checking only payload and `SOAPAction`.
 
-## 15. Security và xử lý lỗi khi có nhiều EndpointMapping
+## 15. Security and error handling with multiple EndpointMappings
 
-### 15.1. Mapping không phải xác thực và phân quyền
+### 15.1. Mapping is not authentication or authorization
 
-`EndpointMapping` trả lời câu hỏi **“method nào sẽ xử lý message này?”**, không phải **“caller này có được phép thực hiện hành động đó không?”**.
+`EndpointMapping` answers **"which method will handle this message?"**, not **"is this caller allowed to perform that action?"**
 
-Một request có thể:
+A request can:
 
-1. Mang SOAPAction đúng tên operation cần thực hiện;
-2. Mang payload có QName hợp lệ;
-3. Nhưng caller vẫn **không có quyền** hủy đơn hoặc đọc thông tin của khách hàng khác.
+1. Carry a `SOAPAction` matching the target operation;
+2. Carry a payload with a valid QName;
+3. Yet the caller still **lacks permission** to cancel orders or view another customer's data.
 
-Vì vậy authorization phải được thực hiện theo danh tính người gọi và hành động/tài nguyên nghiệp vụ, không dựa vào SOAPAction hoặc QName tự khai báo.
+Authorization must be enforced using authenticated caller identity and the business operation/resource—never client-supplied `SOAPAction` or QNames.
 
-| Lớp bảo vệ | Câu hỏi xử lý | Ví dụ |
+| Defense Layer | Question Addressed | Example |
 | --- | --- | --- |
-| TLS/mTLS | Kết nối/tổ chức gửi có được xác thực ở tầng transport? | Client certificate hợp lệ |
-| HTTP auth/filter | Request có qua chính sách HTTP entrypoint? | Token, header auth, CSRF theo mô hình |
-| WS-Security interceptor | SOAP Header/token/chữ ký có hợp lệ không? | `wsse:Security`, XML Signature |
-| Action/payload invariant | Các tín hiệu protocol có cùng chỉ một operation? | `GetOrderRequest` không đi kèm action `CancelOrder` |
-| XSD validation | XML có đúng cấu trúc contract? | `orderId` đúng pattern |
-| Business authorization | Caller có quyền thao tác trên đơn hàng cụ thể? | Chỉ chủ sở hữu/nhân viên được quyền hủy |
+| TLS/mTLS | Is the transport connection/sender authenticated? | Valid client certificate |
+| HTTP auth/filters | Does the request pass HTTP entrypoint policy? | Tokens, auth headers, CSRF per model |
+| WS-Security interceptor | Are SOAP Headers/tokens/signatures valid? | `wsse:Security`, XML Signature |
+| Action/payload invariant | Do protocol signals agree on one operation? | `GetOrderRequest` not paired with `CancelOrder` action |
+| XSD validation | Does XML match contract structure? | `orderId` matches pattern |
+| Business authorization | Can caller act on this specific order? | Only owner/staff permitted to cancel |
 
-Một thứ tự mapping sai có thể làm những lớp này được áp dụng **không nhất quán**, đặc biệt nếu từng mapping được gắn interceptor chain khác nhau.
+Incorrect mapping order can apply these layers **inconsistently**, especially if mappings carry different interceptor chains.
 
-### 15.2. Interceptor chỉ gắn một mapping có thể tạo “lỗ hổng đường phụ”
+### 15.2. An interceptor on only one mapping creates a "side-door gap"
 
-Giả sử:
+Suppose:
 
 ```text
 PayloadRootMapping (order=0):
@@ -1145,23 +1145,23 @@ SoapActionMapping (order=10):
   - LegacyLoggingInterceptor
 ```
 
-Nếu payload không khớp mapping thứ nhất nhưng SOAPAction khớp mapping thứ hai, request có thể tới legacy endpoint qua chain **không chứa validation/security giống chain đầu**. Đây là tình huống kiến trúc cần chủ động ngăn ngừa.
+If the payload misses the first mapping while `SOAPAction` matches the second, the request reaches the legacy endpoint through a chain **lacking the validation/security of the first chain**. This is an architectural flaw to prevent proactively.
 
-Giải pháp không chỉ là “đổi order để security chạy trước”. Cần xác định **mọi con đường tới operation đều được bảo vệ bởi các invariant/security bắt buộc**, dùng registration/chính sách bao trùm phù hợp hoặc loại bỏ mapping fallback không cần thiết.
+The fix is not merely "change order so security runs first." Ensure **every entry path to an operation enforces mandatory invariants and security**, either via shared/global interceptor registration or by removing unnecessary fallback mappings.
 
-### 15.3. Chữ ký XML không được thay thế bằng routing metadata
+### 15.3. XML Signatures cannot be replaced by routing metadata
 
-WS-Security chữ ký có thể bảo vệ những phần SOAP được ký theo cấu hình. Điều đó không tự đảm bảo mọi HTTP header hoặc mỗi WS-Addressing field đều đã được ký. Nếu quyết định operation dựa vào một thông tin bên ngoài phạm vi được bảo vệ, phải đánh giá nguy cơ giả mạo/không nhất quán.
+WS-Security signatures protect whichever SOAP parts are configured for signing. That does not guarantee every HTTP header or every WS-Addressing field was signed. If operation selection relies on unverified fields outside the signed scope, evaluate spoofing/mismatch risks.
 
-Ví dụ, nếu SOAP Body đã được ký nhưng HTTP SOAPAction có thể bị thay đổi trong một đoạn hệ thống, ưu tiên dispatch theo action mà không kiểm tra body và quyền có thể làm sai ý định đã ký. Ngược lại, mapping theo Body nhưng bỏ qua một WS-Addressing Action bắt buộc cũng có thể vi phạm profile tích hợp.
+For instance, if the SOAP Body is signed while HTTP `SOAPAction` could be altered in transit, prioritizing action dispatch without verifying body and permissions can subvert signed intent. Conversely, routing by Body while ignoring a mandatory WS-Addressing Action can violate an integration profile.
 
-Hãy để thư viện WS-Security chuyên dụng xác minh chữ ký/canonicalization, certificate chain và phần nội dung được bảo vệ. **Không tự parse/sửa chữ ký XML bằng xử lý chuỗi**, và đừng dùng thành công của `@PayloadRoot` để suy ra tính hợp lệ của bảo mật.
+Let dedicated WS-Security libraries validate signatures/canonicalization, certificate chains, and signed regions. **Never parse or modify XML signatures with string manipulation**, and never infer security validity from `@PayloadRoot` matching.
 
-### 15.4. SOAP Fault khi action/payload không nhất quán
+### 15.4. SOAP Fault on action/payload inconsistency
 
-Nếu contract yêu cầu action và payload phải đồng bộ, server nên xử lý lỗi có chủ đích, tránh gọi endpoint có side effect.
+When the contract requires synchronized action and payload, the server should fail deliberately without running side-effecting endpoints.
 
-Ví dụ Fault SOAP 1.1 minh họa:
+Illustrative SOAP 1.1 Fault example:
 
 ```xml
 <soap:Envelope
@@ -1170,7 +1170,7 @@ Ví dụ Fault SOAP 1.1 minh họa:
     <soap:Body>
         <soap:Fault>
             <faultcode>soap:Client</faultcode>
-            <faultstring>SOAPAction không phù hợp payload</faultstring>
+            <faultstring>SOAPAction does not match payload</faultstring>
             <detail>
                 <err:ContractError>
                     <err:code>ACTION_PAYLOAD_MISMATCH</err:code>
@@ -1181,85 +1181,85 @@ Ví dụ Fault SOAP 1.1 minh họa:
 </soap:Envelope>
 ```
 
-Đây là **mẫu thông điệp**, không phải Fault mà Spring-WS mặc định tạo ra. Muốn công bố và trả đúng `ContractError`, cần XSD/WSDL fault detail contract và một resolver/interceptor phù hợp. Response Fault SOAP 1.1 thường gắn với HTTP `500` theo SOAP/HTTP binding, nhưng hạ tầng, phiên bản SOAP và cấu hình lỗi có thể tạo hành vi khác: kiểm tra thực tế thay vì ấn định.
+This is a **message sample**, not a Fault automatically generated by Spring-WS. Publishing and returning `ContractError` requires an XSD/WSDL fault detail contract and an appropriate resolver/interceptor. SOAP 1.1 Faults normally return HTTP `500` per SOAP/HTTP binding, though infrastructure, SOAP version, and error config may differ: verify empirically rather than assuming.
 
-### 15.5. Client vẫn phải xử lý lỗi transport
+### 15.5. Clients must still handle transport errors
 
-`WebServiceTemplate` ở phía client có thể:
+On the client side, `WebServiceTemplate` may:
 
-- Không kết nối được vì timeout/TLS;
-- Nhận HTTP error từ reverse proxy mà không có SOAP Envelope;
-- Nhận SOAP Fault do server tạo;
-- Nhận SOAP response bình thường nhưng JAXB không unmarshal được vì QName/enum sai.
+- Fail to connect due to timeout or TLS;
+- Receive an HTTP error from a reverse proxy with no SOAP Envelope;
+- Receive a server-generated SOAP Fault;
+- Receive a normal SOAP response that JAXB cannot unmarshal due to a wrong QName or enum.
 
-Đổi order trên server **không xử lý** những lỗi transport hay JAXB ở client. Khi có lỗi, phân loại theo tầng trước khi quyết định retry. Với operation có side effect như `CancelOrder`, một timeout không chứng minh server chưa hủy đơn; cần idempotency/transaction correlation và khả năng tra cứu kết quả.
+Reordering server mappings **does not fix** client transport or JAXB errors. Classify errors by layer before retrying. For side-effecting operations like `CancelOrder`, a timeout does not prove the server didn't cancel the order; use idempotency/transaction correlation and status lookup.
 
-## 16. Các lỗi thiết kế dễ gặp và phương án sửa
+## 16. Common design mistakes and fixes
 
-| Thiết kế/triệu chứng | Vì sao nguy hiểm hoặc sai? | Hướng xử lý |
+| Design / Symptom | Why It Is Dangerous or Wrong | Remedy |
 | --- | --- | --- |
-| Nhiều mapping có cùng order, cùng match request | Thứ tự chọn có thể phụ thuộc đăng ký runtime | Đặt precedence rõ ràng, test trường hợp giao nhau |
-| Hai methods cùng `@PayloadRoot` QName | Một key được nhiều method sở hữu | Tách QName/version hoặc dùng một owner có chủ đích |
-| Đặt `@PayloadRoot` và `@SoapAction` rồi tin rằng cả hai luôn phải khớp | Hai mapping là hai con đường tìm method | Kiểm tra invariant action/payload riêng |
-| SOAPAction mapping ưu tiên với action không khớp Body | Có thể route vào sai operation | Thực thi consistency validation và authorization |
-| Mapping ưu tiên thiếu security interceptor, mapping fallback có security | Request qua đường ưu tiên có thể bỏ qua kiểm tra | Đảm bảo bảo vệ cho mọi đường routing |
-| Mapping fallback không có XSD validation | Client gửi payload sai vẫn có thể vào adapter/service | Dùng validation nhất quán theo contract |
-| Đảo order rồi hy vọng sửa lỗi JAXB | Adapter chỉ chạy sau khi endpoint đã được chọn | Kiểm tra root binding, `JAXBElement`, XSD |
-| Sửa `@Order` trên endpoint method để đổi mapping precedence | Không tác động trực tiếp order của bean EndpointMapping | Cấu hình đúng mapping beans |
-| Tạo thêm mapping bean dưới `@EnableWs` mà không kiểm tra default beans | Có thể có nhiều mapping cùng loại/trùng đăng ký | Xác định ownership và mappings runtime |
-| Chuyển sang WS-Addressing nhưng bỏ kiểm tra `wsa:Action` | Action của các tầng có thể không nhất quán | Xác minh profile, policy và regression tests |
-| Đổi SOAPAction trong WSDL nhưng không sửa annotation/client | Contract và runtime bị lệch | Diff WSDL/Java, test request qua URL public |
-| Đổi global element namespace v1→v2 nhưng giữ `@PayloadRoot` v1 | QName không còn match | Version contract và cập nhật mapping phù hợp |
-| Dựa vào HTTP 200 GET WSDL để kết luận routing hoạt động | WSDL publishing là đường khác SOAP POST | Test SOAP request thật và endpoint invocation |
-| Nhầm HTTP 500 HTML với SOAP Fault | Lỗi có thể đến từ proxy/server | Kiểm tra Content-Type, SOAP Envelope, logs |
-| Log toàn bộ SOAP Header để debug action | Có thể lộ WS-Security token và dữ liệu nhạy cảm | Chỉ log metadata an toàn và masking |
+| Multiple mappings share same order and match request | Winner can depend on runtime bean registration order | Set explicit precedence and test overlapping cases |
+| Two methods share one `@PayloadRoot` QName | One key claimed by multiple methods | Separate QNames/versions or assign one deliberate owner |
+| Adding `@PayloadRoot` and `@SoapAction` expecting both must match | Two mappings act as two independent lookup paths | Enforce action/payload invariant separately |
+| Action mapping takes precedence while action mismatches Body | Can route into the wrong operation | Enforce consistency validation and authorization |
+| Priority mapping lacks security interceptor while fallback has it | Priority path can bypass security checks | Ensure protection across every routing path |
+| Fallback mapping lacks XSD validation | Invalid client payloads reach adapter/service | Apply consistent validation per contract |
+| Reordering mappings hoping to fix JAXB errors | Adapter runs only after endpoint selection | Fix root binding, `JAXBElement`, and XSD |
+| Putting `@Order` on endpoint method to change mapping precedence | Does not order `EndpointMapping` beans | Configure the mapping beans themselves |
+| Adding custom mapping beans under `@EnableWs` without checking defaults | Can duplicate mappings of the same type | Establish ownership and inspect runtime mappings |
+| Switching to WS-Addressing without checking `wsa:Action` | Cross-layer actions can diverge | Verify profile, policy, and regression tests |
+| Changing `SOAPAction` in WSDL without updating annotations/clients | Contract and runtime drift apart | Diff WSDL/Java and test against public URL |
+| Changing global element namespace v1→v2 while keeping v1 `@PayloadRoot` | QName stops matching | Version contract and update mappings |
+| Treating HTTP 200 on GET WSDL as proof routing works | WSDL publishing is separate from SOAP POST | Test real SOAP requests and endpoint execution |
+| Mistaking HTTP 500 HTML for a SOAP Fault | Error may originate at proxy/server | Inspect Content-Type, SOAP Envelope, and logs |
+| Logging full SOAP Headers to debug action | Can expose WS-Security tokens and sensitive data | Log only safe metadata with masking |
 
-### 16.1. Cách hỏi đúng khi gặp “request chạy sai endpoint”
+### 16.1. Right questions to ask when "a request runs the wrong endpoint"
 
-1. Request thực sự vào **Spring-WS servlet** nào, qua URL/context path nào?
-2. SOAP version và Envelope namespace có đúng không?
-3. Payload root QName thực tế là gì?
-4. SOAPAction thực tế được Spring-WS parse thành chuỗi gì?
-5. Có WS-Addressing Action hay không?
-6. Những `EndpointMapping` bean nào đang active, order bao nhiêu?
-7. Mapping nào tìm được endpoint trước?
-8. Mapping đó có interceptor chain nào, có validation/security không?
-9. Method đã chọn có tương thích JAXB/contract không?
-10. Có assertion bảo đảm không gọi nhầm method gây side effect?
+1. Which **Spring-WS servlet** did the request enter, via which URL/context path?
+2. Are the SOAP version and Envelope namespace right?
+3. What is the actual payload root QName?
+4. What string did Spring-WS parse `SOAPAction` into?
+5. Is a WS-Addressing Action present?
+6. Which `EndpointMapping` beans are active, and what are their orders?
+7. Which mapping found an endpoint first?
+8. What interceptor chain does that mapping have—does it include validation/security?
+9. Is the selected method compatible with JAXB and the contract?
+10. Are there assertions ensuring no side-effecting method is invoked mistakenly?
 
-Trả lời tuần tự những câu này giúp phân biệt lỗi **routing** với lỗi **adapter**, **validation**, **security**, **business** hoặc **transport**.
+Answering these in order separates **routing** bugs from **adapter**, **validation**, **security**, **business**, or **transport** failures.
 
-## 17. Bài thực hành có đáp án
+## 17. Practice exercises with answers
 
-### Bài 1. Thứ tự mapping
+### Exercise 1. Mapping order
 
-Giả sử Spring-WS dispatcher đang có:
+Suppose the Spring-WS dispatcher has:
 
 ```text
 PayloadRootMapping: order=0
 SoapActionMapping:  order=20
 ```
 
-Request có payload `GetOrderRequest` và SOAPAction `GetOrder`. Cả hai mapping đều tìm được endpoint nhưng trỏ tới hai method khác nhau.
+A request carries `GetOrderRequest` payload and `GetOrder` `SOAPAction`. Both mappings find endpoints, pointing to two different methods.
 
-**Câu hỏi:** Method nào được chọn?
+**Question:** Which method is selected?
 
-**Đáp án:** Nếu mapping và thứ tự đúng như giả định, `PayloadRootMapping` được thử trước, tìm được endpoint và kết thúc bước lựa chọn; `SoapActionMapping` không được dùng để đổi method. Đây là **hành vi lựa chọn**, chưa phải bằng chứng request hợp đồng an toàn; cần chính sách đồng bộ action/payload.
+**Answer:** Assuming those mappings and orders are active, `PayloadRootMapping` runs first, finds its endpoint, and stops selection; `SoapActionMapping` is not used to override the method. Note this is **selection behavior**, not proof the request is contract-compliant; an action/payload consistency policy is still needed.
 
-### Bài 2. Đảo order
+### Exercise 2. Reversing the order
 
-Thay đổi:
+Change to:
 
 ```text
 PayloadRootMapping: order=20
 SoapActionMapping:  order=0
 ```
 
-Request như bài 1.
+Same request as Exercise 1.
 
-**Đáp án:** Mapping action sẽ được thử trước và có thể chọn method của nó. Điều này cho thấy đổi `order` có thể là thay đổi **hành vi nghiệp vụ**, không chỉ tối ưu hiệu năng.
+**Answer:** The action mapping is tried first and selects its method. This demonstrates that changing `order` is a **business-behavior change**, not a harmless performance tweak.
 
-### Bài 3. Một method có hai annotation
+### Exercise 3. One method with two annotations
 
 ```java
 @PayloadRoot(
@@ -1270,27 +1270,27 @@ Request như bài 1.
 public Object getOrder(/* ... */) { return null; }
 ```
 
-**Câu hỏi:** Nếu client gửi action `CancelOrder` nhưng Body là `GetOrderRequest`, có mặc nhiên bị từ chối vì cả hai annotation không cùng match không?
+**Question:** If a client sends action `CancelOrder` with Body `GetOrderRequest`, is it rejected by default because both annotations didn't match?
 
-**Đáp án:** Không. Hai annotation có thể được **hai EndpointMapping khác nhau** dùng độc lập. Nếu mapping theo payload được ưu tiên và match, method vẫn có thể được chọn. Muốn từ chối, phải thực thi invariant action/payload và kiểm thử.
+**Answer:** No. The two annotations can be evaluated independently by **two different `EndpointMapping` beans**. If payload mapping runs first and matches, the method can still be selected. To reject mismatches, implement and test an action/payload invariant.
 
-### Bài 4. Fallback hợp lệ
+### Exercise 4. Valid fallback
 
-`PayloadRootMapping` không tìm được endpoint và trả “không khớp”. `SoapActionMapping` tìm được một legacy endpoint.
+`PayloadRootMapping` finds no endpoint and returns "no match." `SoapActionMapping` finds a legacy endpoint.
 
-**Câu hỏi:** Dispatcher có thể dùng mapping thứ hai không?
+**Question:** Can the dispatcher use the second mapping?
 
-**Đáp án:** Có, đây là tình huống fallback đúng nghĩa **trong quá trình tìm endpoint**. Nhưng endpoint legacy vẫn phải validate payload và thực hiện authorization/security thích hợp; việc mapping tìm được không bảo đảm XML hợp lệ.
+**Answer:** Yes—this is true fallback **during endpoint lookup**. Still, the legacy endpoint must validate the payload and enforce proper authorization/security; finding a mapping does not guarantee valid XML.
 
-### Bài 5. Fallback không diễn ra sau JAXB exception
+### Exercise 5. No fallback after a JAXB exception
 
-`PayloadRootMapping` đã chọn `OrdersEndpoint`, sau đó `EndpointAdapter` không unmarshal được `GetOrderRequest` vì JAXB không nhận diện root.
+`PayloadRootMapping` selects `OrdersEndpoint`, then `EndpointAdapter` fails to unmarshal `GetOrderRequest` because JAXB does not recognize the root.
 
-**Câu hỏi:** Dispatcher có tự thử `SoapActionMapping` để “cứu” request không?
+**Question:** Does the dispatcher try `SoapActionMapping` to "rescue" the request?
 
-**Đáp án:** Không. Bước tìm endpoint đã hoàn tất. Lỗi đi vào xử lý exception/Fault của invocation, không có fallback tìm mapping tiếp theo. Cần sửa JAXB root mapping như `ObjectFactory`/`JAXBElement` hoặc XSD/adapter tương ứng.
+**Answer:** No. Endpoint lookup already succeeded. The error goes to invocation exception/Fault handling rather than falling back to another mapping. Fix the JAXB root mapping (`ObjectFactory`/`JAXBElement`) or XSD/adapter config.
 
-### Bài 6. Hai method trùng QName
+### Exercise 6. Two methods with duplicate QNames
 
 ```java
 @PayloadRoot(namespace = NS, localPart = "GetOrderRequest")
@@ -1300,13 +1300,13 @@ public Object getV1(/*...*/) { return null; }
 public Object getV2(/*...*/) { return null; }
 ```
 
-**Câu hỏi:** Có thể dựa vào thứ tự method trong file Java để chọn v2 không?
+**Question:** Can we rely on method order in the Java file to select v2?
 
-**Đáp án:** Không. Hai method tranh cùng một mapping key, tạo ambiguity/conflict. Cần một owner hoặc QName/version riêng. Thứ tự method Java không phải cơ chế versioning SOAP.
+**Answer:** No. Both methods compete for the same mapping key, causing ambiguity/conflict. Use one owner or distinct QNames/versions. Java method order is not a SOAP versioning mechanism.
 
-### Bài 7. Thiếu namespace của payload
+### Exercise 7. Missing payload namespace
 
-Client gửi:
+Client sends:
 
 ```xml
 <GetOrderRequest>
@@ -1314,13 +1314,13 @@ Client gửi:
 </GetOrderRequest>
 ```
 
-Endpoint yêu cầu `{urn:example:orders:v1}GetOrderRequest`.
+Endpoint expects `{urn:example:orders:v1}GetOrderRequest`.
 
-**Đáp án:** Payload root không có namespace, tức `{}GetOrderRequest`, nên mapping `@PayloadRoot` theo namespace v1 không match. Cần tạo XML root đúng QName, thường thông qua JAXB-generated root binding.
+**Answer:** The payload root lacks a namespace (`{}GetOrderRequest`), so the `v1` `@PayloadRoot` mapping does not match. Produce an XML root with the right QName, typically via JAXB-generated root bindings.
 
-### Bài 8. HTTP SOAPAction và WS-Addressing Action
+### Exercise 8. HTTP SOAPAction vs. WS-Addressing Action
 
-Client gửi HTTP `SOAPAction: "urn:example:orders:v1:GetOrder"` nhưng SOAP Header có:
+Client sends HTTP `SOAPAction: "urn:example:orders:v1:GetOrder"` while SOAP Header contains:
 
 ```xml
 <wsa:Action xmlns:wsa="http://www.w3.org/2005/08/addressing">
@@ -1328,71 +1328,71 @@ Client gửi HTTP `SOAPAction: "urn:example:orders:v1:GetOrder"` nhưng SOAP Hea
 </wsa:Action>
 ```
 
-**Câu hỏi:** Hai giá trị có tự được framework coi như một tín hiệu thống nhất không?
+**Question:** Does the framework automatically treat these two values as one unified signal?
 
-**Đáp án:** Không được giả định vậy. Chúng thuộc **hai vị trí/protocol** khác nhau. Nếu dùng WS-Addressing, cần policy/action relationship theo profile cụ thể, mapping tương ứng và test mismatch để không route nhầm.
+**Answer:** Never assume that. They belong to **two different locations/protocols**. When using WS-Addressing, define the profile's action policy/relationship, configure the matching mapping, and test mismatches to prevent misrouting.
 
-### Bài 9. Interceptor và đường fallback
+### Exercise 9. Interceptors and fallback paths
 
-Mapping payload có validation/security interceptor, mapping legacy theo action không có interceptor đó. Payload không match nhưng action match endpoint legacy.
+The payload mapping has validation/security interceptors, while the legacy action mapping lacks them. Payload does not match, yet action matches the legacy endpoint.
 
-**Câu hỏi:** Vì sao nguy hiểm?
+**Question:** Why is this dangerous?
 
-**Đáp án:** Request có thể đi qua legacy mapping với interceptor chain không có bảo vệ tương ứng. Cần bảo đảm mọi entry path tới operation đều áp dụng các kiểm tra bắt buộc hoặc loại bỏ fallback thiếu kiểm soát. Chỉ đổi order không tự sửa coverage security.
+**Answer:** Requests can enter the legacy mapping through an interceptor chain missing required protections. Ensure every entry path into an operation applies mandatory checks or remove uncontrolled fallbacks. Reordering mappings alone does not fix security coverage.
 
-### Bài 10. SOAP Fault hay HTTP error?
+### Exercise 10. SOAP Fault or HTTP error?
 
-Trường hợp A: HTTP `500` trả SOAP 1.1 Envelope có `Fault`. Trường hợp B: HTTP `500` trả HTML “Gateway error”.
+Case A: HTTP `500` returns a SOAP 1.1 Envelope with `Fault`. Case B: HTTP `500` returns HTML "Gateway error."
 
-**Đáp án:** A là SOAP Fault; B là lỗi HTTP/proxy/server chưa chắc có SOAP message. Đọc `Content-Type`, body, logs và correlation ID trước khi quy lỗi cho `EndpointMapping`.
+**Answer:** A is a SOAP Fault; B is an HTTP/proxy/server error with no SOAP message. Check `Content-Type`, body, logs, and correlation ID before blaming `EndpointMapping`.
 
-### Bài 11. Nâng cấp framework làm đổi hành vi routing
+### Exercise 11. Framework upgrade alters routing behavior
 
-Sau khi nâng Spring-WS, ứng dụng vẫn có đủ endpoints nhưng một nhóm request legacy chạy vào method khác.
+After upgrading Spring-WS, all endpoints are still present, yet a set of legacy requests routes to a different method.
 
-**Câu hỏi:** Cần kiểm tra những gì?
+**Question:** What should you check?
 
-**Đáp án:** Danh sách `EndpointMapping` bean runtime, giá trị `order` và nguồn đăng ký, overlap giữa payload/action/WS-Addressing, khác biệt annotation scanning, interceptor chains và WSDL/XSD công bố. Chạy lại regression tests cho request match nhiều mapping và test tác động nghiệp vụ, không chỉ test happy path.
+**Answer:** Runtime `EndpointMapping` beans, `order` values and registration sources, overlap across payload/action/WS-Addressing, annotation scanning changes, interceptor chains, and published WSDL/XSD. Re-run regression tests for multi-mapping requests and business side effects, not just happy paths.
 
-### Bài 12. Client đổi action nhưng body không đổi
+### Exercise 12. Client changes action while body stays unchanged
 
-Một client gửi `GetOrderRequest` và SOAPAction `CancelOrder`. Server có operation hủy đơn có side effect.
+A client sends `GetOrderRequest` with `CancelOrder` `SOAPAction`. The server has a side-effecting cancellation operation.
 
-**Câu hỏi:** Test nào cần bảo vệ?
+**Question:** What test assertion must protect against this?
 
-**Đáp án:** Ngoài assertion Fault do invariant mismatch, test phải xác minh **`OrderService.cancel(...)` không được gọi** và đơn hàng không đổi trạng thái. Đây là biện pháp bắt sai định tuyến có tác động nghiệp vụ.
+**Answer:** Beyond asserting the Fault from the invariant mismatch, the test must verify **`OrderService.cancel(...)` was never called** and the order state did not change. This catches misrouting with business side effects.
 
-## 18. Checklist thiết kế EndpointMapping khi nhiều cơ chế tồn tại
+## 18. EndpointMapping design checklist when multiple mechanisms coexist
 
-| Hạng mục | Yêu cầu kiểm tra |
+| Item | Verification Requirement |
 | --- | --- |
-| Contract | WSDL/XSD nêu rõ input/output QName, SOAPAction và SOAP version |
-| Endpoint ownership | Mỗi QName/action key có owner rõ, không trùng không chủ đích |
-| Mapping beans | Biết mapping nào thực sự được đăng ký và thuộc context nào |
-| Order | Giá trị ưu tiên có chủ đích, tránh tie khi nhiều mapping cùng match |
-| Fallback | Chỉ fallback khi mapping không match; không kỳ vọng fallback sau invocation failure |
-| Action/payload | Xác định có bắt buộc nhất quán không và kiểm tra tại đâu |
-| WS-Addressing | Nếu dùng, xác định vai trò của `wsa:Action` và các header liên quan |
-| Interceptors | Validation, WS-Security và logging có coverage cho mọi đường route |
-| Authorization | Mọi endpoint kiểm soát quyền theo danh tính/tài nguyên, không tin action do client tự gửi |
-| JAXB/adapter | Root element, `JAXBElement`/`@XmlRootElement` và XSD đúng contract |
-| SOAP Fault | Error policy rõ, không lộ stack trace/token, Fault tương thích SOAP version |
-| Observability | Có correlation ID và metadata an toàn về mapping/endpoint đã chọn |
+| Contract | WSDL/XSD clearly specifies input/output QNames, `SOAPAction`, and SOAP version |
+| Endpoint ownership | Every QName/action key has a clear owner with no unintended duplicates |
+| Mapping beans | Know exactly which mappings are registered and in which context |
+| Order | Intentional priority values, avoiding ties when mappings overlap |
+| Fallback | Fallback occurs only when a mapping fails to match, never after invocation failure |
+| Action/payload | Decide whether consistency is mandatory and where it is enforced |
+| WS-Addressing | If used, define the role of `wsa:Action` and related headers |
+| Interceptors | Validation, WS-Security, and logging cover every routing path |
+| Authorization | Every endpoint enforces identity/resource permissions, never trusting client-sent actions |
+| JAXB/adapter | Root elements, `JAXBElement`/`@XmlRootElement`, and XSD match contract |
+| SOAP Fault | Clear error policy, no leaked stack traces/tokens, Fault matches SOAP version |
+| Observability | Correlation IDs and safe metadata for selected mapping/endpoint |
 | Regression | Test consistent, inconsistent, missing action, unknown QName, duplicate mapping |
-| Compatibility | Diff WSDL/XSD, test client legacy và behavior khi nâng framework |
+| Compatibility | Diff WSDL/XSD, test legacy clients, and verify behavior on framework upgrades |
 
-## 19. Tổng kết
+## 19. Summary
 
-- Spring-WS có nhiều cách tìm SOAP endpoint; mỗi cách được triển khai qua `EndpointMapping` phù hợp và chỉ hoạt động nếu mapping đó được đăng ký.
-- `MessageDispatcher` xét các mapping theo **thứ tự ưu tiên** và thường dừng ở **mapping đầu tiên tìm được endpoint**.
-- Trong cơ chế `Ordered`, **số order nhỏ hơn thường được xét trước**. Nhưng không nên mặc định mọi mapping có order số cụ thể ở mọi phiên bản.
-- `@PayloadRoot` định tuyến theo QName của payload trong SOAP Body; `@SoapAction` theo SOAP binding action; `wsa:Action` là tín hiệu WS-Addressing ở SOAP Header.
-- **Đặt cả `@PayloadRoot` và `@SoapAction` không tự tạo phép AND**. Nếu contract yêu cầu cả hai nhất quán, phải thực thi invariant và có kiểm thử.
-- Fallback chỉ xảy ra khi **mapping trước không tìm được endpoint**, không tự xảy ra sau lỗi validation, interceptor, adapter hoặc business method.
-- Nhiều mapping đồng nghĩa cần kiểm soát **cả thứ tự và interceptor/security coverage**, tránh đường legacy bỏ qua kiểm tra.
-- Cần nhìn **WSDL/XSD công bố thực tế**, runtime mapping beans và kết quả SOAP request thật để chẩn đoán đúng.
+- Spring-WS offers multiple ways to locate a SOAP endpoint; each is implemented by an `EndpointMapping` and only works when registered.
+- `MessageDispatcher` evaluates mappings in **priority order** and normally stops at the **first mapping that finds an endpoint**.
+- Under `Ordered`, **smaller order numbers generally run first**. However, never assume every mapping has one fixed numeric order across all versions.
+- `@PayloadRoot` routes by the SOAP Body payload QName; `@SoapAction` by the SOAP binding action; `wsa:Action` is a WS-Addressing signal in the SOAP Header.
+- **Putting both `@PayloadRoot` and `@SoapAction` does not automatically create a logical AND.** When the contract requires both to agree, enforce and test an explicit invariant.
+- Fallback occurs only when **an earlier mapping finds no endpoint**, never automatically after validation, interceptor, adapter, or business-method failures.
+- Multiple mappings require controlling **both precedence order and interceptor/security coverage**, so legacy paths cannot bypass checks.
+- Always inspect the **actual published WSDL/XSD**, runtime mapping beans, and real SOAP requests to diagnose issues accurately.
 
-Mô hình tư duy nên ghi nhớ:
+Mental model to remember:
 
 ```text
 Transport
@@ -1401,13 +1401,13 @@ Transport
    -> EndpointInvocationChain (endpoint + interceptors)
    -> EndpointAdapter / JAXB
    -> Business method
-   -> SOAP response hoặc SOAP Fault
+   -> SOAP response or SOAP Fault
    -> Transport
 ```
 
-Trong tích hợp doanh nghiệp, **routing đúng không chỉ là gọi được một method**, mà là chọn **đúng operation theo contract**, áp dụng **đầy đủ validation/security** trên mọi con đường và bảo đảm không có side effect bất ngờ khi các tín hiệu action/payload mâu thuẫn.
+In enterprise integration, **correct routing is not just invoking a method**—it means choosing the **right contract operation**, enforcing **full validation and security** on every path, and ensuring no unintended side effects occur when action and payload signals conflict.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Web Services — Reference Documentation](https://docs.spring.io/spring-ws/docs/current/reference/html/).
 - [Spring Web Services — API Documentation](https://docs.spring.io/spring-ws/docs/current/api/).

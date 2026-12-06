@@ -1,23 +1,23 @@
-# Tránh công bố toàn bộ đối tượng tài nguyên khi chỉ cần một số thuộc tính
+# Avoiding exposing entire resource objects when only specific attributes are needed
 
-## 1. Vì sao không nên xuất toàn bộ resource object?
+## 1. Why shouldn't you export an entire resource object?
 
-Trong Terraform, tham chiếu đến một resource như `aws_instance.web` biểu diễn đối tượng resource với nhiều thuộc tính, gồm giá trị cấu hình, giá trị do provider tính toán và có thể cả thông tin nhạy cảm. Nếu dùng trực tiếp toàn bộ đối tượng làm output, module có thể vô tình công bố nhiều dữ liệu hơn consumer thực sự cần.
+In Terraform, referencing a resource such as `aws_instance.web` represents a resource object with many attributes, including configured values, provider-computed values, and potentially sensitive information. Using the entire object directly as an output can cause a module to inadvertently expose far more data than consumers actually need.
 
-Ví dụ, một module tạo máy chủ có thể chỉ cần cung cấp ID và địa chỉ IP riêng cho root module. Nếu output toàn bộ `aws_instance.web`, consumer sẽ phụ thuộc vào một tập thuộc tính rộng hơn, bao gồm cả những trường có thể thay đổi theo provider version hoặc chứa dữ liệu không nên chia sẻ.
+For example, a module that provisions a server may only need to supply the ID and private IP address to the root module. If it outputs the entire `aws_instance.web` object, consumers become coupled to a broader set of attributes, including fields that may change across provider versions or contain data that should not be shared.
 
-Thiết kế output tốt nên trả lời rõ:
+Good output design should clearly answer:
 
-- Consumer cần thông tin nào để tiếp tục công việc?
-- Thuộc tính nào ổn định và có ý nghĩa với người dùng module?
-- Có thuộc tính nào nhạy cảm hoặc chỉ dùng nội bộ không?
-- Nếu schema resource/provider thay đổi, output contract có bị ảnh hưởng không?
+- What information do consumers need to proceed?
+- Which attributes are stable and meaningful to module users?
+- Are any attributes sensitive or strictly internal?
+- If the resource or provider schema changes, will the output contract be affected?
 
-Nguyên tắc thực hành là công bố giao diện nhỏ, có tên rõ nghĩa và chỉ chứa các thuộc tính cần thiết. Điều này giảm coupling, giới hạn dữ liệu đi qua ranh giới module và giúp nâng cấp module dễ kiểm soát hơn.
+The practical principle is to expose a small, clearly named interface containing only the required attributes. This reduces coupling, limits data crossing module boundaries, and keeps module upgrades easier to control.
 
-## 2. Resource reference là một đối tượng có nhiều thuộc tính
+## 2. A resource reference is an object with many attributes
 
-Một resource block:
+A resource block:
 
 ```hcl
 resource "aws_instance" "web" {
@@ -27,11 +27,11 @@ resource "aws_instance" "web" {
 }
 ```
 
-Có thể được tham chiếu trong expression bằng địa chỉ `aws_instance.web`. Giá trị này là object với các thuộc tính được provider/resource schema định nghĩa, chẳng hạn `id`, `arn`, `private_ip`, `public_ip`, `instance_type` và nhiều trường khác.
+Can be referenced in expressions using the address `aws_instance.web`. This value is an object with attributes defined by the provider and resource schema, such as `id`, `arn`, `private_ip`, `public_ip`, `instance_type`, and many other fields.
 
-Không phải mọi thuộc tính đều có giá trị ngay trong giai đoạn plan. Một số giá trị được provider trả về sau khi tạo resource và chỉ biết sau apply. Một số thuộc tính cũng có thể là nested object hoặc collection.
+Not all attributes have values during the plan phase. Some values are returned by the provider after creating the resource and are only known after apply. Some attributes can also be nested objects or collections.
 
-Khi viết:
+When you write:
 
 ```hcl
 output "web_instance" {
@@ -39,31 +39,31 @@ output "web_instance" {
 }
 ```
 
-output nhận toàn bộ object mà resource reference cung cấp. Consumer có thể bắt đầu tham chiếu đến các trường không được module chủ ý hỗ trợ như một phần API công khai. Khi resource schema thay đổi, output object rộng cũng có thể làm thay đổi giao diện downstream.
+the output receives the entire object provided by the resource reference. Consumers may start referencing fields the module never intended to support as part of its public API. When the resource schema changes, a broad output object can also alter the downstream interface.
 
-## 3. Chỉ xuất các thuộc tính cần thiết
+## 3. Export only the required attributes
 
-Nếu consumer chỉ cần ID và địa chỉ IP riêng, hãy chọn đúng hai thuộc tính:
+If consumers only need the ID and private IP address, select exactly those two attributes:
 
 ```hcl
 output "web_instance_id" {
-  description = "ID của máy chủ web"
+  description = "ID of the web server"
   value       = aws_instance.web.id
 }
 
 output "web_private_ip" {
-  description = "Địa chỉ IP riêng của máy chủ web"
+  description = "Private IP address of the web server"
   value       = aws_instance.web.private_ip
 }
 ```
 
-Hai output này mô tả rõ thông tin được cung cấp. Consumer không phụ thuộc vào toàn bộ schema `aws_instance` và không nhận các trường không liên quan.
+These two outputs clearly describe the information provided. Consumers do not depend on the full `aws_instance` schema and do not receive unrelated fields.
 
-Nếu cần một nhóm thuộc tính có quan hệ, có thể trả về object được chọn lọc:
+If a group of related attributes is needed, return a curated object:
 
 ```hcl
 output "web_connection_info" {
-  description = "Thông tin không nhạy cảm cần cho bước cấu hình tiếp theo"
+  description = "Non-sensitive details needed for the next configuration step"
   value = {
     instance_id = aws_instance.web.id
     private_ip  = aws_instance.web.private_ip
@@ -72,11 +72,11 @@ output "web_connection_info" {
 }
 ```
 
-Object này vẫn là một output, nhưng chỉ chứa các trường module chủ động hỗ trợ. Khi thêm hoặc bỏ thuộc tính, hãy đánh giá ảnh hưởng đến consumer như một thay đổi API.
+This object is still an output, but it contains only the fields the module actively supports. When adding or removing attributes, evaluate the impact on consumers as an API change.
 
-## 4. Phân biệt locals và outputs
+## 4. Distinguishing locals and outputs
 
-`locals` dùng để đặt tên cho biểu thức hoặc giá trị trung gian bên trong một module. Output dùng để công bố một giá trị ra ngoài module hoặc hiển thị ở root module.
+`locals` is used to name expressions or intermediate values inside a module. Outputs are used to expose a value outside the module or display it in the root module.
 
 ```hcl
 locals {
@@ -104,15 +104,15 @@ output "web_summary" {
 }
 ```
 
-`local.web_summary` chỉ là tên nội bộ trong module. Consumer không thể tham chiếu trực tiếp `local.web_summary` từ root module khác. Consumer chỉ truy cập giá trị được công bố qua `module.<name>.<output_name>`.
+`local.web_summary` is only an internal name within the module. Consumers cannot reference `local.web_summary` directly from another root module. Consumers can only access values exposed via `module.<name>.<output_name>`.
 
-Không cần tạo output cho mọi local. Chỉ tạo output khi một consumer thực sự cần sử dụng giá trị đó. Nếu giá trị chỉ phục vụ biểu thức nội bộ, giữ nó trong locals để không mở rộng public interface.
+You do not need to create an output for every local. Create an output only when a consumer genuinely needs to use that value. If a value only serves internal expressions, keep it in `locals` to avoid expanding the public interface.
 
-## 5. Thiết kế output như một hợp đồng module
+## 5. Designing outputs as a module contract
 
-Output là một phần public API của module. Khi root module gọi child module, nó chỉ nên dựa vào các output được tài liệu hóa.
+Outputs are part of a module's public API. When the root module calls a child module, it should rely only on documented outputs.
 
-Ví dụ child module:
+Example child module usage:
 
 ```hcl
 module "network" {
@@ -126,22 +126,22 @@ resource "aws_instance" "app" {
 }
 ```
 
-Root module sử dụng output `application_subnet_id`, không cần biết module mạng tạo resource nội bộ có tên gì, dùng bao nhiêu subnet hay provider schema có thêm thuộc tính nào.
+The root module consumes the `application_subnet_id` output without needing to know what the network module names its internal resources, how many subnets it uses, or what new attributes the provider schema adds.
 
-Một output contract tốt thường có:
+A strong output contract typically has:
 
-- Tên mô tả ý nghĩa nghiệp vụ, không chỉ lặp tên resource nội bộ.
-- Kiểu dữ liệu rõ ràng và ổn định.
-- Description giải thích nội dung, đơn vị và điều kiện có giá trị.
-- Chỉ chứa trường cần thiết cho consumer.
-- Không đưa secret vào output nếu có thể truyền reference hoặc để workload lấy secret lúc runtime.
-- Được kiểm thử qua root module/example để phát hiện thay đổi phá vỡ tương thích.
+- Names that describe business meaning rather than repeating internal resource names.
+- Clear, stable data types.
+- Descriptions explaining content, units, and availability conditions.
+- Only fields needed by consumers.
+- No secrets in outputs when references can be passed or workloads can fetch secrets at runtime.
+- Verification via root modules/examples to catch breaking compatibility changes.
 
-## 6. Tránh output object phụ thuộc quá chặt vào provider schema
+## 6. Avoiding output objects tightly coupled to provider schemas
 
-Provider có thể bổ sung, đổi hoặc loại bỏ thuộc tính theo phiên bản. Nếu module xuất toàn bộ resource object, consumer có thể bắt đầu dựa vào bất kỳ trường nào đang tình cờ có mặt.
+Providers may add, rename, or remove attributes across versions. If a module exports an entire resource object, consumers may start relying on arbitrary fields that happen to be present.
 
-Ví dụ không nên dùng làm public contract:
+Example to avoid as a public contract:
 
 ```hcl
 output "database" {
@@ -149,34 +149,34 @@ output "database" {
 }
 ```
 
-Consumer sau đó có thể tham chiếu `module.database.database.endpoint`, `module.database.database.password`, `module.database.database.tags_all` hoặc một trường provider-specific khác. Module đã vô tình chuyển schema nội bộ thành API công khai.
+Consumers might then reference `module.database.database.endpoint`, `module.database.database.password`, `module.database.database.tags_all`, or another provider-specific field. The module has accidentally turned an internal schema into a public API.
 
-Thay vào đó, chọn các thuộc tính có ý nghĩa với người dùng:
+Instead, select attributes that are meaningful to users:
 
 ```hcl
 output "database_endpoint" {
-  description = "Hostname endpoint của database"
+  description = "Database hostname endpoint"
   value       = aws_db_instance.main.address
 }
 
 output "database_port" {
-  description = "Cổng kết nối database"
+  description = "Database connection port"
   value       = aws_db_instance.main.port
 }
 
 output "database_resource_id" {
-  description = "Định danh resource database trên cloud"
+  description = "Cloud resource identifier of the database"
   value       = aws_db_instance.main.id
 }
 ```
 
-Các thuộc tính cụ thể phụ thuộc resource/provider version. Hãy xác nhận tên và kiểu trong tài liệu provider đang dùng. Public output nên giữ ngữ nghĩa ổn định ngay cả khi cách triển khai nội bộ thay đổi.
+Specific attributes depend on the resource and provider version. Confirm names and types in the documentation of the provider in use. Public outputs should preserve stable semantics even if the internal implementation changes.
 
-## 7. Không xuất secret chỉ vì resource có thuộc tính đó
+## 7. Do not export secrets just because the resource has those attributes
 
-Một resource có thể chứa password, token, connection string hoặc thông tin xác thực. Không nên xuất toàn bộ object chỉ để consumer lấy một trường không nhạy cảm.
+A resource may contain passwords, tokens, connection strings, or credentials. Do not export the entire object merely so consumers can read a non-sensitive field.
 
-Ví dụ, thay vì:
+For example, instead of:
 
 ```hcl
 output "database" {
@@ -184,7 +184,7 @@ output "database" {
 }
 ```
 
-hãy xuất riêng endpoint và port nếu đó là thông tin consumer cần:
+export only the endpoint and port if that is what consumers need:
 
 ```hcl
 output "database_connection_target" {
@@ -195,23 +195,23 @@ output "database_connection_target" {
 }
 ```
 
-Nếu thật sự phải xuất một giá trị nhạy cảm, đánh dấu output là sensitive:
+If a sensitive value truly must be exported, mark the output as sensitive:
 
 ```hcl
 output "database_password" {
-  description = "Mật khẩu database; chỉ consumer được cấp quyền mới được truy cập"
+  description = "Database password; accessible only to authorized consumers"
   value       = aws_database_instance.main.password
   sensitive   = true
 }
 ```
 
-`sensitive = true` che giá trị trong một số hiển thị CLI, nhưng không mã hóa state hoặc loại giá trị khỏi state. Người có quyền đọc state hoặc dùng `terraform output -json`/`-raw` có thể truy cập giá trị. Tốt hơn là không chuyển password qua output; hãy xuất ARN/secret reference và để ứng dụng lấy secret trực tiếp từ secret manager bằng workload identity.
+`sensitive = true` masks the value in certain CLI displays, but it does not encrypt state or remove the value from state. Anyone with permission to read state or run `terraform output -json`/`-raw` can access the value. It is better not to pass passwords through outputs; instead, export an ARN or secret reference and let the application retrieve the secret directly from a secrets manager using workload identity.
 
-## 8. Chọn cấu trúc output cho một resource đơn
+## 8. Choosing output structure for a single resource
 
-Với một resource đơn, có thể xuất các scalar riêng biệt hoặc một object có schema rõ ràng. Chọn dựa trên cách consumer sử dụng.
+For a single resource, you can export separate scalars or an object with a well-defined schema. Choose based on how consumers use the values.
 
-Các output riêng:
+Separate outputs:
 
 ```hcl
 output "load_balancer_dns_name" {
@@ -223,7 +223,7 @@ output "load_balancer_zone_id" {
 }
 ```
 
-Object có chọn lọc:
+Curated object:
 
 ```hcl
 output "load_balancer_info" {
@@ -234,11 +234,11 @@ output "load_balancer_info" {
 }
 ```
 
-Các output riêng phù hợp khi consumer chỉ dùng từng giá trị độc lập. Object phù hợp khi các trường tạo thành một hợp đồng có ý nghĩa chung và thường được tiêu thụ cùng nhau. Tránh output object chỉ là bản sao toàn bộ resource.
+Separate outputs fit when consumers use each value independently. An object fits when the fields form a shared conceptual contract and are typically consumed together. Avoid output objects that are simply copies of an entire resource.
 
-## 9. Chọn thuộc tính từ resource dùng count
+## 9. Selecting attributes from resources using count
 
-Resource dùng `count` tạo collection dạng list. Có thể dùng splat expression để lấy một thuộc tính từ mọi instance:
+Resources using `count` create a list-like collection. A splat expression can extract one attribute from every instance:
 
 ```hcl
 resource "aws_instance" "worker" {
@@ -249,21 +249,21 @@ resource "aws_instance" "worker" {
 }
 
 output "worker_instance_ids" {
-  description = "Danh sách ID máy chủ worker"
+  description = "List of worker server IDs"
   value       = aws_instance.worker[*].id
 }
 
 output "worker_private_ips" {
-  description = "Danh sách IP riêng theo thứ tự count index"
+  description = "List of private IPs ordered by count index"
   value       = aws_instance.worker[*].private_ip
 }
 ```
 
-Output trả về list các scalar, không trả toàn bộ object của từng instance. Consumer vẫn cần hiểu thứ tự list gắn với index của `count`; nếu cần định danh ổn định theo khóa nghiệp vụ, cân nhắc `for_each`.
+The outputs return lists of scalars, not the full object of each instance. Consumers must still understand that list order corresponds to `count` indices; if stable identifiers by business key are needed, consider `for_each`.
 
-## 10. Chọn thuộc tính từ resource dùng for_each
+## 10. Selecting attributes from resources using for_each
 
-Resource dùng `for_each` tạo map instance theo key. Có thể dùng `for` expression để tạo map output chỉ gồm các trường cần thiết:
+Resources using `for_each` create a map of instances by key. A `for` expression can construct an output map containing only the required fields:
 
 ```hcl
 resource "aws_instance" "app" {
@@ -274,7 +274,7 @@ resource "aws_instance" "app" {
 }
 
 output "application_instance_ids" {
-  description = "Map ID theo khóa ứng dụng"
+  description = "Map of IDs by application key"
   value = {
     for name, instance in aws_instance.app :
     name => instance.id
@@ -282,7 +282,7 @@ output "application_instance_ids" {
 }
 
 output "application_endpoints" {
-  description = "Map địa chỉ riêng theo khóa ứng dụng"
+  description = "Map of private addresses by application key"
   value = {
     for name, instance in aws_instance.app :
     name => instance.private_ip
@@ -290,11 +290,11 @@ output "application_endpoints" {
 }
 ```
 
-Consumer nhận map có key ổn định và giá trị đã chọn lọc. Khi thêm hoặc xóa ứng dụng, map phản ánh tập instance hiện tại mà không buộc consumer hiểu resource object đầy đủ.
+Consumers receive a map with stable keys and selected values. When applications are added or removed, the map reflects the current set of instances without forcing consumers to understand the full resource object.
 
-## 11. Chuẩn hóa output bằng local value
+## 11. Standardizing outputs with local values
 
-Khi cần tạo nhiều output liên quan, dùng locals để chuẩn hóa biểu thức:
+When building multiple related outputs, use `locals` to standardize expressions:
 
 ```hcl
 locals {
@@ -309,16 +309,16 @@ locals {
 }
 
 output "application_summary" {
-  description = "Thông tin chọn lọc cho các ứng dụng"
+  description = "Selected details for the applications"
   value       = local.application_summary
 }
 ```
 
-Local `application_summary` tập hợp đúng ba trường cần thiết. Nếu nhiều output cần dùng chung biểu thức, local giúp tránh lặp logic. Không đưa các trường chỉ phục vụ debug hoặc nội bộ vào local được công bố.
+The `application_summary` local collects exactly the three required fields. If multiple outputs share expressions, locals avoid repeating logic. Do not include fields meant only for debugging or internal use in a published local.
 
-## 12. Dùng output để tạo dependency giữa module
+## 12. Using outputs to create dependencies between modules
 
-Output giúp module khác nhận dữ liệu cần thiết mà không truy cập trực tiếp resource nội bộ.
+Outputs allow other modules to receive needed data without accessing internal resources directly.
 
 ```hcl
 module "network" {
@@ -332,42 +332,42 @@ module "application" {
 }
 ```
 
-Tham chiếu `module.network.application_subnet_id` tạo dependency graph ngầm giữa module application và output của module network. Terraform có thể xác định thứ tự cần thiết mà không cần thêm `depends_on` nếu dependency đã được thể hiện qua expression.
+Referencing `module.network.application_subnet_id` creates an implicit dependency graph edge between the application module and the network module's output. Terraform can determine the required ordering without adding `depends_on` when the dependency is already expressed via an expression.
 
-Không xuất toàn bộ `aws_subnet.application` chỉ để module khác lấy `id`. Một output scalar `application_subnet_id` đủ để tạo dependency và giảm coupling với schema resource.
+Do not export the entire `aws_subnet.application` resource just so another module can grab `id`. A scalar `application_subnet_id` output is enough to establish the dependency and reduce coupling to the resource schema.
 
-## 13. Output không phải là data access control
+## 13. Outputs are not data access control
 
-Chỉ xuất một số thuộc tính giúp giảm bề mặt API, nhưng không làm các thuộc tính còn lại biến mất khỏi Terraform state. Terraform vẫn cần lưu dữ liệu resource để quản lý vòng đời, refresh và lập plan.
+Exporting only selected attributes shrinks the API surface area, but it does not remove the remaining attributes from Terraform state. Terraform still needs to store resource data to manage lifecycles, perform refreshes, and build plans.
 
-Do đó:
+Therefore:
 
-- Output tối thiểu giúp consumer chỉ nhìn thấy các giá trị được module công bố.
-- State backend vẫn có thể chứa nhiều thuộc tính hơn output.
-- Người có quyền đọc state có thể thấy dữ liệu không được xuất qua output.
-- `sensitive` không thay thế encryption, backend access control hoặc secret manager.
-- Không dùng output như cơ chế phân quyền giữa các team.
+- Minimal outputs ensure consumers only see values exposed by the module.
+- The state backend can still hold more attributes than outputs expose.
+- Anyone with permission to read state can see data not exported through outputs.
+- `sensitive` does not replace encryption, backend access control, or a secrets manager.
+- Do not use outputs as an authorization mechanism between teams.
 
-Nếu yêu cầu là ngăn một nhóm đọc thuộc tính nhạy cảm trong state, cần tách state/backend và quyền truy cập theo ranh giới phù hợp, hoặc thay đổi kiến trúc để secret không đi qua Terraform state. Chỉ thu hẹp output không giải quyết được quyền đọc state.
+If the requirement is to prevent a group from reading sensitive attributes in state, separate state/backends and access permissions along appropriate boundaries, or redesign the architecture so secrets do not pass through Terraform state. Narrowing outputs alone does not solve state read access.
 
-## 14. Giữ output contract ổn định khi refactor
+## 14. Keeping the output contract stable during refactors
 
-Khi thay đổi cấu trúc resource bên trong module, cố gắng giữ nguyên tên và ý nghĩa output công khai. Ví dụ module có thể chuyển từ một resource đơn sang `for_each`, nhưng vẫn giữ output `application_instance_ids` dưới dạng map theo key ổn định.
+When changing internal resource structure inside a module, strive to preserve public output names and semantics. For example, a module might switch from a single resource to `for_each` while still maintaining `application_instance_ids` as a map keyed by stable identifiers.
 
-Trước khi thay đổi output:
+Before changing an output:
 
-1. Tìm các consumer trong root module và module khác.
-2. Kiểm tra tên, kiểu và cấu trúc giá trị mà consumer đang tham chiếu.
-3. Xác định thay đổi có breaking hay không.
-4. Nếu cần đổi tên, có thể giữ output cũ trong giai đoạn chuyển tiếp.
-5. Cập nhật examples, README và upgrade guide.
-6. Chạy validate/test/plan ở các consumer đại diện.
+1. Locate consumers in root modules and other modules.
+2. Check the names, types, and structures consumers reference.
+3. Determine whether the change is breaking.
+4. If a rename is needed, consider retaining the old output during a transition period.
+5. Update examples, README, and upgrade guide.
+6. Run validate/test/plan across representative consumers.
 
-Xóa output hoặc đổi kiểu từ string sang object có thể làm cấu hình downstream không validate. Thay đổi thứ tự list hoặc key của map cũng có thể làm consumer xử lý sai dù Terraform vẫn chạy thành công.
+Removing an output or changing its type from string to object can cause downstream configurations to fail validation. Changing list ordering or map keys can also cause consumers to misbehave even when Terraform still runs successfully.
 
-## 15. Kiểm thử output bằng Terraform test
+## 15. Testing outputs with Terraform tests
 
-Terraform test có thể kiểm tra output để bảo đảm module chỉ trả về dữ liệu được chọn lọc. Ví dụ:
+Terraform tests can verify outputs to ensure a module returns only the selected data. Example:
 
 ```hcl
 run "exposes_only_required_instance_fields" {
@@ -381,20 +381,20 @@ run "exposes_only_required_instance_fields" {
 
   assert {
     condition     = output.web_instance_id != null
-    error_message = "Module phải công bố ID máy chủ web."
+    error_message = "Module must expose the web server ID."
   }
 }
 ```
 
-Đây là ví dụ integration test; resource và output cần tồn tại trong module thực tế. Vì assertion kiểm tra ID được provider cấp, test dùng `command = apply` để giá trị được xác định sau khi tạo resource. Chỉ chạy kiểu test này trong account/project sandbox, với quyền giới hạn và cleanup được kiểm tra. Với mock provider, có thể kiểm tra biểu thức và shape của output mà không gọi API cloud; khi dùng `command = plan`, hãy assert các giá trị đã biết trong plan thay vì yêu cầu một computed ID phải có giá trị trước apply.
+This is an integration test example; the resource and output must exist in the actual module. Because the assertion checks a provider-assigned ID, the test uses `command = apply` so the value is resolved after creating the resource. Run such tests only in sandbox accounts/projects with limited permissions and verified cleanup. With mock providers, you can test output expressions and shapes without calling cloud APIs; when using `command = plan`, assert values known at plan time rather than requiring a computed ID to exist before apply.
 
-Ngoài Terraform test, nên có một example root module tham chiếu các output công khai. Nếu output đổi tên hoặc kiểu, example sẽ giúp phát hiện consumer bị ảnh hưởng.
+In addition to Terraform tests, maintain an example root module that references public outputs. If an output changes name or type, the example helps catch impacted consumers.
 
-## 16. Output cho dữ liệu tùy chọn và null
+## 16. Outputs for optional data and null
 
-Một số resource chỉ được tạo khi điều kiện đúng. Output cần xử lý trường hợp không có instance để tránh tham chiếu index không tồn tại.
+Some resources are created only when a condition holds. Outputs must handle the zero-instance case to avoid referencing non-existent indices.
 
-Ví dụ:
+Example:
 
 ```hcl
 resource "aws_eip" "optional" {
@@ -403,20 +403,20 @@ resource "aws_eip" "optional" {
 }
 
 output "optional_eip_public_ip" {
-  description = "Địa chỉ IP công cộng nếu EIP được tạo"
+  description = "Public IP address if the EIP is created"
   value       = one(aws_eip.optional[*].public_ip)
 }
 ```
 
-`one` trả về phần tử duy nhất nếu collection có một phần tử và trả `null` nếu collection rỗng; nếu có nhiều hơn một phần tử thì biểu thức báo lỗi. Chỉ dùng khi logic bảo đảm số lượng là không hoặc một.
+`one` returns the single element if the collection has one item and returns `null` if the collection is empty; if there is more than one item, the expression raises an error. Use it only when logic guarantees a count of zero or one.
 
-Với `for_each`, output map rỗng là một kết quả hợp lệ nếu không có instance. Hãy tài liệu hóa khi nào output có thể là `null`, list rỗng hoặc map rỗng để consumer xử lý đúng.
+With `for_each`, an empty map output is a valid result when there are no instances. Document when an output can be `null`, an empty list, or an empty map so consumers handle it properly.
 
-## 17. Đặt tên và mô tả output dễ hiểu
+## 17. Naming and describing outputs clearly
 
-Tên output nên mô tả giá trị công bố và ngữ cảnh sử dụng. Ví dụ:
+Output names should describe the exposed value and usage context. For example:
 
-| Tên nên dùng | Tên khó hiểu |
+| Recommended name | Unclear name |
 | --- | --- |
 | `application_subnet_id` | `subnet` |
 | `database_endpoint` | `db` |
@@ -424,46 +424,46 @@ Tên output nên mô tả giá trị công bố và ngữ cảnh sử dụng. V�
 | `load_balancer_dns_name` | `lb_value` |
 | `private_zone_name_servers` | `result` |
 
-Description nên nói rõ:
+Descriptions should clearly state:
 
-- Giá trị đại diện cho điều gì.
-- Đơn vị hoặc định dạng nếu cần.
-- Giá trị có thể null/rỗng trong điều kiện nào.
-- Có nhạy cảm hoặc hạn chế consumer không.
-- Có phải định danh ổn định để tham chiếu từ module khác không.
+- What the value represents.
+- Units or format if applicable.
+- Under what conditions the value can be null/empty.
+- Whether it is sensitive or restricted to certain consumers.
+- Whether it is a stable identifier for cross-module references.
 
-Không cần đưa mọi chi tiết provider vào description. Hãy mô tả contract mà consumer cần biết và liên kết tới tài liệu module nếu có hướng dẫn sử dụng dài hơn.
+There is no need to copy every provider detail into the description. Describe the contract consumers need to know and link to module documentation for longer usage guides.
 
-## 18. Các lỗi thường gặp
+## 18. Common mistakes
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | How to fix |
 | --- | --- | --- |
-| `value = aws_instance.web` | Công bố toàn bộ resource object và mở rộng coupling | Chọn `id`, `private_ip` hoặc object có schema tối thiểu |
-| Xuất resource object có thuộc tính nhạy cảm | Consumer có thể truy cập dữ liệu không cần thiết | Không xuất secret; dùng secret reference hoặc runtime retrieval |
-| Nghĩ output tối thiểu làm state nhỏ lại | State vẫn lưu dữ liệu resource cần quản lý | Bảo vệ backend/state độc lập |
-| Tạo output cho mọi local | Public interface phình to và khó duy trì | Chỉ xuất giá trị có consumer thực sự cần |
-| Dùng list index không ổn định | Consumer có thể gắn nhầm giá trị khi thứ tự thay đổi | Dùng map với `for_each` key ổn định khi phù hợp |
-| Đổi output name/type không đánh giá consumer | Root module downstream không validate hoặc xử lý sai | Kiểm tra consumer, SemVer và upgrade guide |
-| Xuất secret chỉ vì provider có thuộc tính | Tăng đường đi của secret qua state/plan/output | Dùng secret manager và workload identity |
-| Dùng output như cơ chế authorization | Người đọc state vẫn có thể thấy dữ liệu | Phân quyền backend/state và tách ranh giới bảo mật |
+| `value = aws_instance.web` | Exposes entire resource object and widens coupling | Select `id`, `private_ip`, or a minimal-schema object |
+| Exporting resource objects with sensitive attributes | Consumers can access unintended data | Do not export secrets; use secret references or runtime retrieval |
+| Thinking minimal outputs shrink state | State still stores resource data needed for management | Protect backend/state independently |
+| Creating an output for every local | Public interface bloats and becomes hard to maintain | Export only values consumers actually need |
+| Using unstable list indices | Consumers may bind wrong values when order changes | Use a map with stable `for_each` keys when appropriate |
+| Changing output name/type without checking consumers | Downstream root modules fail validation or misbehave | Check consumers, follow SemVer, and provide an upgrade guide |
+| Exporting secrets just because the provider has the attribute | Expands secret exposure across state/plans/outputs | Use a secrets manager and workload identity |
+| Using outputs as an authorization mechanism | Anyone reading state can still see the data | Enforce backend/state permissions and separate security boundaries |
 
-## 19. Checklist thiết kế output tối thiểu
+## 19. Minimal output design checklist
 
-- [ ] Mỗi output có consumer và mục đích rõ ràng.
-- [ ] Không dùng toàn bộ resource object làm output mặc định.
-- [ ] Chỉ chọn các thuộc tính cần thiết và có ngữ nghĩa ổn định.
-- [ ] Dùng object/map có schema chủ động nếu cần nhóm nhiều giá trị.
-- [ ] Resource `count`/`for_each` được chuyển thành list/map các thuộc tính cần thiết.
-- [ ] Output tùy chọn xử lý rõ `null`, list rỗng hoặc map rỗng.
-- [ ] Secret không được công bố nếu consumer có thể lấy trực tiếp từ secret manager.
-- [ ] Output nhạy cảm được đánh dấu `sensitive` khi thực sự cần, nhưng state vẫn được bảo vệ riêng.
-- [ ] Locals chỉ giữ logic nội bộ; outputs là public contract có tài liệu.
-- [ ] Đã kiểm tra consumer trước khi đổi tên, kiểu hoặc cấu trúc output.
-- [ ] Examples và Terraform tests kiểm tra output contract.
-- [ ] Backend/state access control không dựa vào output để bảo vệ dữ liệu.
+- [ ] Every output has a clear consumer and purpose.
+- [ ] Entire resource objects are not used as default outputs.
+- [ ] Only necessary attributes with stable semantics are selected.
+- [ ] Purpose-built objects/maps are used when grouping multiple values.
+- [ ] `count`/`for_each` resources are transformed into lists/maps of required attributes.
+- [ ] Optional outputs clearly handle `null`, empty lists, or empty maps.
+- [ ] Secrets are not exposed if consumers can fetch them directly from a secrets manager.
+- [ ] Sensitive outputs are marked `sensitive` when genuinely needed, while state remains protected separately.
+- [ ] Locals hold only internal logic; outputs form a documented public contract.
+- [ ] Consumers are checked before renaming, retyping, or restructuring outputs.
+- [ ] Examples and Terraform tests verify the output contract.
+- [ ] Backend/state access control does not rely on outputs to protect data.
 
-## 20. Kết luận
+## 20. Conclusion
 
-Tham chiếu resource như `aws_instance.web` là một object có nhiều thuộc tính. Đưa trực tiếp object đó vào output có thể công bố nhiều dữ liệu hơn consumer cần và làm public API phụ thuộc chặt vào schema provider. Hãy chọn thuộc tính cụ thể như ID, endpoint hoặc private IP; nếu cần nhóm giá trị, tạo object/map có schema tối thiểu và ổn định.
+A resource reference such as `aws_instance.web` is an object with many attributes. Passing that object directly into an output can expose more data than consumers need and tightly couple the public API to the provider schema. Select specific attributes such as IDs, endpoints, or private IPs; when grouping values, build an object or map with a minimal, stable schema.
 
-Locals phù hợp cho biểu thức nội bộ, còn outputs là hợp đồng công khai giữa module với consumer. Output tối thiểu giảm coupling và đường truyền dữ liệu, nhưng không loại các thuộc tính khác khỏi state. Vì vậy, vẫn phải bảo vệ backend/state và tránh đưa secret vào output. Kiểm thử output contract qua examples và Terraform test giúp phát hiện thay đổi phá vỡ tương thích trước khi phát hành module.
+Locals are suited for internal expressions, while outputs form the public contract between a module and its consumers. Minimal outputs reduce coupling and data propagation, but they do not strip other attributes from state. Therefore, you must still protect backends/state and avoid putting secrets in outputs. Testing the output contract through examples and Terraform tests helps catch breaking compatibility changes before releasing a module.

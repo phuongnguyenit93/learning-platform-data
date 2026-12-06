@@ -1,80 +1,80 @@
-# Dùng kết quả cục bộ rồi hợp nhất thay vì tranh chấp liên tục
+# Using Local Results Then Merging Instead of Continuous Contention
 
-## 1. Vấn đề: nhiều worker cùng cập nhật một kết quả
+## 1. Problem: Multiple Workers Updating One Shared Result
 
-Trong module **DATA_PROCESSING**, pipeline đọc, chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp dữ liệu, kết hợp Java Collections và Stream API. Khi tăng số thread hoặc chuyển từ batch tuần tự sang song song/phân tán, một câu hỏi quan trọng xuất hiện:
+In the **DATA_PROCESSING** module, pipelines read, normalize, filter, transform, group, join, and aggregate data using Java Collections and the Stream API. When increasing thread counts or moving from sequential batches to parallel/distributed execution, a key question arises:
 
-> Mỗi worker nên trực tiếp cập nhật **một bảng trạng thái dùng chung**, hay tự tính **kết quả cục bộ** rồi hợp nhất ở một ranh giới xác định?
+> Should each worker directly update **one shared state table**, or compute **local results** and merge them at a well-defined boundary?
 
-Giả sử cần tổng hợp số đơn và doanh thu theo vùng từ một snapshot chứa một triệu đơn đã hợp lệ. Có 8 worker đọc các phần dữ liệu độc lập. Nếu mọi worker đều thực hiện:
+Suppose we must aggregate order count and revenue by region from a snapshot of one million valid orders. Eight workers read disjoint subsets of the data. If every worker executes:
 
 ~~~java
-// Phản ví dụ: HashMap chia sẻ giữa nhiều thread.
+// Counterexample: HashMap shared across multiple threads.
 Totals old = shared.get(groupKey);
 shared.put(groupKey, old.plus(new Totals(amount, 1)));
 ~~~
 
-thì **hai worker có thể đọc cùng giá trị cũ rồi ghi đè nhau**. `HashMap` không thread-safe; thậm chí việc sử dụng đồng thời còn tạo rủi ro ngoài vấn đề mất cập nhật. Chuyển sang `ConcurrentHashMap` và dùng `merge` có thể làm phép cập nhật **nguyên tử theo khóa**, nhưng nếu tất cả đơn đều thuộc vài vùng nóng, các worker vẫn liên tục tranh chấp cùng các khóa.
+then **two workers can read the same old value and overwrite each other**. `HashMap` is not thread-safe; concurrent access causes hazards beyond lost updates. Switching to `ConcurrentHashMap` and using `merge` makes updates **atomic per key**, yet if almost all orders hit a few hot regions, workers still contend continuously on those keys.
 
-Một cách khác:
+An alternative approach:
 
-1. Mỗi worker đọc **một tập đầu vào riêng, không chồng lặp**.
-2. Worker dùng `HashMap<GroupKey, Totals>` **riêng** để cộng theo khóa; không worker nào khác được sửa map đó.
-3. Worker trả về một **partial aggregate** (kết quả cục bộ).
-4. Một giai đoạn **merge** kết hợp các partial theo cùng khóa.
-5. Chỉ khi mọi phần bắt buộc đã hoàn thành và được đối soát, pipeline mới công bố kết quả.
+1. Each worker reads **a dedicated, non-overlapping input subset**.
+2. Each worker uses its **own private `HashMap<GroupKey, Totals>`** to accumulate by key; no other worker may mutate it.
+3. Each worker returns a **partial aggregate** (local result).
+4. A **merge** stage combines partials sharing the same key.
+5. Only once all required parts finish and reconcile does the pipeline publish the result.
 
-Đây là mẫu thiết kế **local aggregation → merge**, còn gặp dưới tên *map-side combine*, *partial aggregation*, *partition-local reduction* hoặc *thread-confined accumulation*, tùy nền tảng.
+This is the **local aggregation → merge** pattern, also known as *map-side combine*, *partial aggregation*, *partition-local reduction*, or *thread-confined accumulation*, depending on the platform.
 
-**Ý tưởng cốt lõi:** thay vì đồng bộ hóa sau mỗi bản ghi, ta chuyển chi phí phối hợp tới **ranh giới hợp nhất**. Mẫu này thường giảm contention, nhưng không tự bảo đảm nhanh hơn trong mọi workload và **không** tự đem lại exactly-once, thứ tự xác định hay kết quả đúng nếu phép merge hoặc cách chia dữ liệu sai.
+**Core idea:** instead of synchronizing on every single record, we move coordination overhead to **the merge boundary**. This often cuts contention, yet does not automatically guarantee speedups on all workloads, and **does not** by itself deliver exactly-once, deterministic order, or correctness if the merge operation or data split is flawed.
 
-## 2. Phân biệt đồng thời, song song và tranh chấp
+## 2. Distinguishing Concurrency, Parallelism, and Contention
 
-| Khái niệm | Ý nghĩa | Trong pipeline xử lý dữ liệu |
+| Concept | Meaning | In a data processing pipeline |
 | --- | --- | --- |
-| **Đồng thời (concurrency)** | Nhiều tác vụ có thể tiến triển trong cùng khoảng thời gian, không nhất thiết chạy thực sự cùng một lúc | Reader, transformer, writer được xen kẽ |
-| **Song song (parallelism)** | Nhiều phép tính diễn ra đồng thời thực sự trên nhiều lõi/máy | Nhiều worker cùng xử lý các partition |
-| **Shared mutable state** | Trạng thái có thể bị nhiều tác vụ sửa | `Map<GroupKey, Totals>` dùng chung |
-| **Contention** | Các tác vụ phải chờ hoặc cạnh tranh tài nguyên chung | Cùng khóa trong `ConcurrentHashMap.compute`, lock, memory bandwidth |
-| **Thread confinement** | Một đối tượng mutable chỉ thuộc quyền thao tác của một thread/tác vụ | `HashMap` cục bộ của một worker |
-| **Merge/combiner** | Gộp các partial theo phép kết hợp được định nghĩa | Cộng `(sum,count)` theo vùng |
+| **Concurrency** | Multiple tasks making progress over the same timeframe, not necessarily running at the exact same instant | Reader, transformer, and writer interleave |
+| **Parallelism** | Multiple computations executing truly simultaneously on multiple cores/machines | Multiple workers process partitions simultaneously |
+| **Shared mutable state** | State modifiable by multiple tasks | Shared `Map<GroupKey, Totals>` |
+| **Contention** | Tasks waiting for or competing over a shared resource | Same key in `ConcurrentHashMap.compute`, locks, memory bandwidth |
+| **Thread confinement** | A mutable object exclusively controlled by one thread/task | A worker's local `HashMap` |
+| **Merge/combiner** | Combining partials using a defined associative operation | Summing `(sum,count)` by region |
 
-**Một chương trình đa luồng không tự nhanh hơn**. Thời gian còn phụ thuộc CPU, tốc độ đọc, số lượng dữ liệu, số nhóm, phân bố khóa, chi phí đồng bộ, bộ nhớ, GC, mạng và sink. Với dữ liệu chỉ vài nghìn dòng, chi phí tạo task và merge có thể **lớn hơn thời gian xử lý tuần tự**.
+**A multi-threaded program is not automatically faster.** Runtime also depends on CPU, read speeds, data volume, group cardinality, key distribution, synchronization overhead, memory, GC, network, and sink. With just a few thousand rows, task creation and merging can **take longer than sequential execution**.
 
-### 2.1. Sơ đồ hai kiến trúc
+### 2.1. Diagram of both architectures
 
 ~~~mermaid
 flowchart TB
-    subgraph S["Cập nhật chung ở mỗi bản ghi"]
+    subgraph S["Shared updates on every record"]
         A1["Worker 1"] --> M["Shared map: key -> state"]
         A2["Worker 2"] --> M
         A3["Worker 3"] --> M
         M --> SO["Output"]
     end
-    subgraph L["Tích lũy cục bộ rồi hợp nhất"]
+    subgraph L["Local accumulation then merge"]
         B1["Worker 1"] --> P1["Partial map 1"]
         B2["Worker 2"] --> P2["Partial map 2"]
         B3["Worker 3"] --> P3["Partial map 3"]
-        P1 --> C["Merge theo khóa"]
+        P1 --> C["Merge by key"]
         P2 --> C
         P3 --> C
-        C --> LO["Output đã đối soát"]
+        C --> LO["Reconciled output"]
     end
 ~~~
 
-Ở nhánh đầu, **mỗi dòng** có thể gây truy cập vào trạng thái chung. Ở nhánh sau, mỗi dòng thường chỉ đụng vào map riêng; số lần phối hợp ở giai đoạn merge phụ thuộc **số khóa cục bộ được tạo ra**, không nhất thiết bằng số dòng.
+In the first branch, **every row** can trigger shared-state synchronization. In the second branch, each row only touches a private map; coordination at merge time scales with **the number of local keys produced**, not necessarily the row count.
 
-## 3. Chọn đúng bài toán trước khi tối ưu
+## 3. Pick the Right Problem Before Optimizing
 
-Bài học dùng ví dụ **báo cáo trạng thái đơn hàng hiện hành**. Đầu vào đã được:
+This lesson uses a **current order-state report** example. Inputs have already been:
 
-- Kiểm tra schema và chuẩn hóa `tenantId`, `region`, số tiền.
-- Chọn **một bản hiện hành có thẩm quyền** cho mỗi `(tenantId,orderId)`.
-- Lọc theo điều kiện nghiệp vụ đã chốt; ví dụ chỉ đơn đủ điều kiện, không hủy.
-- Đối soát rằng không có bản sao của cùng thực thể bị tính hai lần.
-- Chốt thành **snapshot bất biến**, có một tập record hữu hạn.
+- Schema-checked and normalized for `tenantId`, `region`, and monetary amounts.
+- Resolved to **one authoritative current record** per `(tenantId,orderId)`.
+- Filtered by finalized business rules (e.g., eligible, non-cancelled orders only).
+- Reconciled so no entity is counted twice.
+- Frozen into an **immutable snapshot** with a finite record set.
 
-Từ đây, phép toán được định nghĩa là:
+From here, the computation is defined as:
 
 \[
 GroupKey=(tenantId,region)
@@ -85,101 +85,101 @@ Aggregate(GroupKey)=
 \left(\sum amountCents,\ \#orders\right)
 \]
 
-Mỗi `Order` hợp lệ đóng góp **một lần**. Đơn có `amountCents = 0` vẫn tăng `count`. Hai tenant có cùng `orderId` là hai thực thể khác nhau; không được lẫn tenant khi dedup hoặc group.
+Each valid `Order` contributes **once**. An order with `amountCents = 0` still increments `count`. Two tenants with the same `orderId` are distinct entities; never mix tenants during dedup or grouping.
 
-**Lý do cần chốt grain:** nếu đầu vào là **change log** chứa các revision của cùng đơn, phép cộng partial trên mọi dòng là sai: một đơn đã sửa hai lần sẽ bị tính thành nhiều đơn. Khi đó phải **dựng current state hoặc phát delta có idempotency trước**, rồi mới phân tán tổng hợp tương ứng.
+**Why grain must be locked first:** if the input is a **changelog** holding revisions of the same order, summing partials over raw lines is wrong: an order edited twice would be counted as multiple orders. You must **materialize current state or emit idempotent deltas first**, then distribute the corresponding aggregation.
 
-### 3.1. Không đồng nhất phép tính toán học với quy tắc nghiệp vụ
+### 3.1. Do not equate arithmetic accuracy with business correctness
 
-Một phép cộng số học có thể hoàn toàn chính xác, nhưng báo cáo sai nếu:
+Arithmetic addition can be 100% accurate yet the report still be wrong if:
 
-- Worker A và B nhận **hai bản sao cùng orderId**;
-- Join một đơn với nhiều dòng dimension tạo fan-out ngoài dự kiến;
-- Một worker lọc đơn hủy, worker khác không;
-- Khóa nhóm chỉ chứa `region` và bỏ `tenantId`;
-- Cộng VND với USD hoặc cents với đơn vị tiền nguyên;
-- Retry cùng partition làm partial cũ được merge thêm một lần;
-- Một worker dùng phiên bản rule mới nhưng worker khác dùng rule cũ.
+- Workers A and B receive **two copies of the same `orderId`**;
+- Joining an order with multiple dimension rows causes unexpected fan-out;
+- One worker filters cancelled orders while another does not;
+- Group key keeps only `region` and drops `tenantId`;
+- VND and USD, or cents and whole currency units, are summed together;
+- Retrying a partition merges its old partial a second time;
+- One worker applies a new rule version while another applies an old version.
 
-Vì vậy, **song song hóa chỉ được phép sau khi định nghĩa đầu vào, khóa, đơn vị và phép merge đủ rõ**. Tăng số worker không giải quyết lỗi hợp đồng dữ liệu.
+Hence, **parallelization is only valid after input grain, keys, units, and merge operations are fully specified**. Adding workers never fixes a broken data contract.
 
-## 4. Phép merge phải có tính chất phù hợp
+## 4. Merge Operations Must Have Suitable Mathematical Properties
 
-### 4.1. Trạng thái trung gian đúng: sum và count
+### 4.1. Valid intermediate state: sum and count
 
-Với mỗi nhóm, lưu:
+For each group, store:
 
 \[
 S_k=(sum_k,count_k)
 \]
 
-Giữa hai partial:
+Between two partials:
 
 \[
 S_a\oplus S_b=
 (sum_a+sum_b,\ count_a+count_b)
 \]
 
-Trạng thái rỗng:
+Empty state (identity):
 
 \[
 e=(0,0),\quad e\oplus S=S\oplus e=S
 \]
 
-Với **phép cộng nguyên không tràn** hoặc số học chính xác, phép merge có **tính kết hợp**:
+With **non-overflowing integer addition** or exact arithmetic, merging is **associative**:
 
 \[
 (S_a\oplus S_b)\oplus S_c
 =S_a\oplus(S_b\oplus S_c)
 \]
 
-Và có **tính giao hoán**:
+And **commutative**:
 
 \[
 S_a\oplus S_b=S_b\oplus S_a
 \]
 
-Hai tính chất này cho phép đổi **cây gộp** hoặc thứ tự các partial mà không đổi **giá trị nghiệp vụ**. Identity giúp worker không có bản ghi nào vẫn có trạng thái rỗng hợp lệ.
+These two properties let you change the **merge tree** or partial order without altering **business values**. Identity lets a worker receiving zero records still produce a valid empty state.
 
-**Giới hạn:** `Math.addExact` kiểm tra tràn và sẽ ném lỗi thay vì trả kết quả sai; nếu tổng vượt miền `long` thì kết quả không còn được biểu diễn bằng kiểu đó. Cần chuyển sang `BigInteger`/`BigDecimal` hoặc chốt giới hạn đầu vào, không tự bỏ kiểm tra overflow để chương trình “chạy nhanh”.
+**Limitation:** `Math.addExact` checks for overflow and throws instead of returning corrupt numbers; if totals exceed `long` range, switch to `BigInteger`/`BigDecimal` or bound inputs—never strip overflow checks just to "run fast."
 
-### 4.2. Vì sao không nên chỉ merge các trung bình?
+### 4.2. Why not merge averages directly?
 
-Worker A tính `sum=100,count=1,average=100`. Worker B tính `sum=100,count=9,average≈11.11`.
+Worker A computes `sum=100,count=1,average=100`. Worker B computes `sum=100,count=9,average≈11.11`.
 
-Nếu lấy trung bình của hai trung bình:
+Taking the average of the two averages gives:
 
 \[
 \frac{100+11.11}{2}\approx55.56
 \]
 
-thì **sai** so với trung bình của 10 bản ghi:
+which is **wrong** compared to the true average of all 10 records:
 
 \[
 \frac{100+100}{1+9}=20
 \]
 
-**Kết quả trung gian phải mang đủ thông tin để merge đúng**: lưu `(sum,count)`, sau merge mới chia và làm tròn theo hợp đồng. Nếu chỉ giữ `average`, trọng số từng worker đã bị mất.
+**Intermediate results must carry sufficient statistics for a valid merge**: retain `(sum,count)`, dividing and rounding per contract only after merging. Keeping only `average` loses per-worker weights.
 
-### 4.3. Không phải mọi phép toán đều gộp tùy ý
+### 4.3. Not every operation merges freely
 
-| Phép toán | State cục bộ | Có thể hợp nhất như thế nào? | Điều phải giữ |
+| Operation | Local state | How can it merge? | What must hold |
 | --- | --- | --- | --- |
-| `sum` | Tổng | Cộng các tổng | Đơn vị, overflow, tính đúng bản ghi |
-| `count` | Số lượng | Cộng các count | Cùng định nghĩa bản ghi hợp lệ |
-| `average` | `(sum,count)` | Cộng từng thành phần rồi chia | Không trung bình trực tiếp average |
-| `min/max` | Cực trị | Min/max các cực trị cục bộ | Tie-breaker nếu cần bản ghi nguồn |
-| `top-K` | K ứng viên tốt nhất theo comparator tổng | Gộp ứng viên cục bộ rồi lấy K | Comparator và khóa phá hòa xác định |
-| `distinct` | Tập ID hoặc sketch | Union/cấu trúc merge tương thích | Không cộng `distinctCount` khi có giao ID |
-| `median` | Tập giá trị/structure hỗ trợ merge | Phụ thuộc thuật toán và yêu cầu chính xác | Không “trung bình các median” |
-| `first/last` | Giá trị + thứ tự nguồn | Chọn theo vị trí có thẩm quyền | Không theo worker nào hoàn thành trước |
-| Xử lý phụ thuộc thứ tự | State chuyển tiếp, có thể không giao hoán | Merge chỉ khi có hợp đồng rõ | Thứ tự toàn cục hoặc theo khóa |
+| `sum` | Sum | Add sums | Units, overflow checks, accurate record set |
+| `count` | Count | Add counts | Identical valid-record definition |
+| `average` | `(sum,count)` | Add components then divide | Never average averages directly |
+| `min/max` | Extremum | Min/max of local extrema | Tie-breaker if source record is needed |
+| `top-K` | Best K candidates under total comparator | Merge local candidates then take K | Deterministic comparator and tie-breaker |
+| `distinct` | ID set or sketch | Union / compatible sketch merge | Never sum `distinctCount` when IDs overlap |
+| `median` | Value distribution / mergeable structure | Depends on algorithm and exactness requirements | Never "average the medians" |
+| `first/last` | Value + source position | Pick by authoritative position | Never by whichever worker finished first |
+| Order-dependent logic | Transition state, possibly non-commutative | Merge only under strict contracts | Global or per-key ordering |
 
-Ví dụ, worker A thấy các ID `{DH01,DH02}`, worker B thấy `{DH02,DH03}`. Cộng hai `distinctCount=2` cho kết quả 4, trong khi union có **3 ID**. Nếu đã bảo đảm partition theo đúng ID và **không có ID trùng giữa partition**, cộng số distinct cục bộ có thể đúng; chính **điều kiện không giao nhau** tạo ra tính đúng.
+For example, worker A sees IDs `{DH01,DH02}`, worker B sees `{DH02,DH03}`. Adding `distinctCount=2 + 2` gives 4, whereas the union has **3 IDs**. Only when ID-based partitioning guarantees **zero overlapping IDs across partitions** can local distinct counts be summed; it is that **disjointness precondition** that makes summing valid.
 
-### 4.4. Dấu phẩy động làm thay đổi khả năng tái lập
+### 4.4. Floating-point numbers break bit-level reproducibility
 
-Số `double` là xấp xỉ nhị phân và phép cộng không kết hợp chính xác khi làm tròn ở từng bước:
+`double` uses binary approximation, so addition is not strictly associative when rounded at each step:
 
 ~~~java
 double left = (1e16 + (-1e16)) + 1.0;
@@ -189,22 +189,22 @@ System.out.println(left);  // 1.0
 System.out.println(right); // 0.0
 ~~~
 
-Một cây merge có thể trả giá trị khác cây merge khác, dù cùng tập đầu vào. Với KPI tiền phải khớp từng đơn vị, dùng **số nguyên đơn vị nhỏ nhất**, `BigInteger` hoặc `BigDecimal` theo hợp đồng. Với dữ liệu khoa học chấp nhận sai số, có thể dùng `double` kèm chiến lược tổng ổn định số học và **dung sai kiểm chứng**, thay vì bắt mọi thứ luôn bằng nhau theo bit.
+One merge tree can yield a different value from another on the same input. For monetary KPIs requiring exact unit alignment, use **integer minor units**, `BigInteger`, or `BigDecimal` per contract. For scientific data tolerating error, use `double` with numerically stable summation and **verification tolerances** rather than demanding bitwise equality.
 
-## 5. Từ một map dùng chung đến nhiều map riêng
+## 5. From One Shared Map to Many Private Maps
 
-### 5.1. Cách đơn giản nhưng sai: read–modify–write trên HashMap chia sẻ
+### 5.1. Simple but wrong: read–modify–write on a shared HashMap
 
 ~~~java
-// Chỉ để thấy vấn đề: KHÔNG chạy đoạn này đa luồng.
+// Illustrates the bug ONLY: NEVER run this multi-threaded.
 Totals before = shared.get(key);
 Totals after = before.plus(incoming);
 shared.put(key, after);
 ~~~
 
-Giữa `get` và `put`, thread khác có thể thay cùng khóa. Một lần cập nhật bị ghi đè. `HashMap` không hỗ trợ truy cập cấu trúc đồng thời khi có thread sửa; kết quả có thể sai ngay cả khi các lần tăng tưởng như độc lập.
+Between `get` and `put`, another thread can update the same key, overwriting an update. `HashMap` does not support concurrent structural writes; results break even when updates look logically independent.
 
-### 5.2. Sửa tính đúng bằng ConcurrentHashMap nhưng chưa hết contention
+### 5.2. Fixing correctness with ConcurrentHashMap does not eliminate contention
 
 ~~~java
 ConcurrentHashMap<GroupKey, Totals> shared =
@@ -216,19 +216,19 @@ shared.merge(
         Totals::plus);
 ~~~
 
-`merge` của `ConcurrentHashMap` cung cấp cập nhật nguyên tử **theo khóa** cho phép kết hợp. Đây là một cách hợp lệ khi nhiều worker cần đọc kết quả gần như tức thời hoặc số nhóm phân tán tương đối đều.
+`ConcurrentHashMap.merge` provides atomic **per-key** updates for associative operations. This is valid when readers need near-real-time state or when groups are well-distributed.
 
-Nhưng nếu 90% event thuộc cùng `(tenantId,region)`, các cập nhật cùng khóa phải được điều phối; throughput có thể không tăng khi thêm thread. Cũng cần nhớ:
+Yet if 90% of events belong to the same `(tenantId,region)`, updates on that key serialize anyway; adding threads may not increase throughput. Also remember:
 
-- `ConcurrentHashMap` **không** cung cấp transaction tự động trên nhiều khóa.
-- Một snapshot duyệt map trong lúc đang cập nhật **không** mặc nhiên là ảnh nhất quán toàn cục.
-- `compute`/`merge` không nên gọi I/O chậm, blocking RPC hoặc logic tự gọi cập nhật lồng nhau vào map khiến giữ vùng khóa quá lâu.
-- Thay `HashMap` bằng `ConcurrentHashMap` không tự làm sink idempotent hoặc checkpoint an toàn.
+- `ConcurrentHashMap` **does not** provide automatic multi-key transactions.
+- Iterating a map snapshot mid-update **does not** yield a globally consistent cut.
+- `compute`/`merge` must never invoke slow I/O, blocking RPCs, or nested map updates that hold lock bins too long.
+- Replacing `HashMap` with `ConcurrentHashMap` does not make sinks idempotent or checkpoints safe.
 
-### 5.3. Local map rồi merge
+### 5.3. Local map then merge
 
 ~~~java
-// Chạy bên trong một worker; map không bị thread khác sửa.
+// Runs inside a single worker; no other thread mutates this map.
 Map<GroupKey, Totals> local = new HashMap<>();
 for (Order order : myPartition) {
     GroupKey group = new GroupKey(
@@ -239,12 +239,12 @@ for (Order order : myPartition) {
             Totals::plus);
 }
 
-// Sau khi worker hoàn thành, gửi partial cho giai đoạn merge.
-// Không tiếp tục sửa local sau khi đã bàn giao mà không có quy tắc.
+// Once worker finishes, hand partial to the merge stage.
+// Never mutate local after handoff without strict rules.
 return local;
 ~~~
 
-Worker khác có map riêng. Trong giai đoạn merge, nhận `localA` và `localB`:
+Other workers have their own maps. In the merge stage, given `localA` and `localB`:
 
 ~~~java
 Map<GroupKey, Totals> combined = new HashMap<>();
@@ -257,11 +257,11 @@ for (var partial : List.of(localA, localB)) {
 }
 ~~~
 
-Nếu các worker xử lý **các partition không giao nhau** từ một snapshot, cách này cho cùng kết quả như tổng hợp tuần tự khi phép merge đúng. Chi phí đồng bộ không còn phát sinh trên **mỗi đơn** tại shared map. Tuy nhiên, merge vẫn có chi phí CPU/bộ nhớ riêng, và nếu tạo quá nhiều partial map lớn thì chưa chắc nhanh hơn.
+When workers process **disjoint partitions** of a snapshot, this matches sequential aggregation under valid merges. Synchronization overhead is removed from **every order** on a shared map. Still, merging carries its own CPU/memory cost, and creating too many huge partial maps can end up slower.
 
-## 6. Ví dụ đầy đủ: Java 17 với ExecutorService, HashMap cục bộ và merge
+## 6. Full Example: Java 17 with ExecutorService, Local HashMaps, and Merge
 
-Bài toán: một **snapshot đơn hiện hành** có 8 record, đã chuẩn hóa với số tiền tính bằng **cents**. Mỗi cặp `(tenantId,orderId)` là duy nhất. Cần tính `(sumCents,count)` theo `(tenantId,region)` và đối chiếu kết quả tuần tự với kết quả từ 3 worker.
+Problem: a **current-order snapshot** of 8 records, normalized with amounts in **cents**. Each `(tenantId,orderId)` is unique. Compute `(sumCents,count)` by `(tenantId,region)` and reconcile sequential output against 3 workers.
 
 | tenant | orderId | region | amountCents |
 | --- | --- | --- | ---: |
@@ -274,7 +274,7 @@ Bài toán: một **snapshot đơn hiện hành** có 8 record, đã chuẩn hó
 | B | DH03 | HN | 12000 |
 | A | DH05 | DN | 3000 |
 
-**Kết quả kỳ vọng:**
+**Expected result:**
 
 | GroupKey | Sum | Count |
 | --- | ---: | ---: |
@@ -283,9 +283,9 @@ Bài toán: một **snapshot đơn hiện hành** có 8 record, đã chuẩn hó
 | (A,HN) | 7000 | 1 |
 | (B,HCM) | 20000 | 2 |
 | (B,HN) | 12000 | 1 |
-| **Tất cả** | **72000** | **8** |
+| **All** | **72000** | **8** |
 
-### 6.1. Code chạy độc lập trên Java 17
+### 6.1. Standalone Java 17 code
 
 ~~~java
 import java.util.*;
@@ -317,8 +317,8 @@ public final class LocalThenMergeExample {
             Comparator.comparing(GroupKey::tenantId)
                     .thenComparing(GroupKey::region);
 
-    // Preflight trên snapshot: ví dụ chọn từ chối trùng khóa
-    // thay vì đoán revision nào thắng.
+    // Snapshot preflight: example chooses rejecting duplicate keys
+    // instead of guessing which revision wins.
     private static List<Order> validateSnapshot(
             List<Order> input) {
 
@@ -349,7 +349,7 @@ public final class LocalThenMergeExample {
         return snapshot;
     }
 
-    // Chỉ worker sở hữu partition được sửa map này.
+    // Only the worker owning this partition mutates this map.
     private static Map<GroupKey, Totals> aggregateChunk(
             List<Order> snapshot,
             int fromInclusive,
@@ -378,7 +378,7 @@ public final class LocalThenMergeExample {
         return Collections.unmodifiableSortedMap(ordered);
     }
 
-    // Đường tham chiếu tuần tự để đối soát kết quả.
+    // Sequential reference baseline for result reconciliation.
     public static SortedMap<GroupKey, Totals> sequential(
             List<Order> input) {
 
@@ -405,7 +405,7 @@ public final class LocalThenMergeExample {
         int workers = Math.min(
                 requestedWorkers, snapshot.size());
 
-        // Dùng long ở phép tính ceil để tránh int overflow.
+        // Use long in ceiling division to avoid int overflow.
         int chunkSize = (int) (
                 ((long) snapshot.size() + workers - 1) / workers);
 
@@ -416,8 +416,8 @@ public final class LocalThenMergeExample {
             List<Callable<Map<GroupKey, Totals>>> tasks =
                     new ArrayList<>();
 
-            // Chia tập chỉ số thành các khoảng không chồng nhau.
-            // Mỗi task chỉ đọc snapshot và sửa map của chính nó.
+            // Split index space into non-overlapping ranges.
+            // Each task only reads snapshot and mutates its own map.
             for (int from = 0; from < snapshot.size();) {
                 int to = (int) Math.min(
                         (long) snapshot.size(),
@@ -430,14 +430,13 @@ public final class LocalThenMergeExample {
                 from = to;
             }
 
-            // invokeAll đợi các task hoàn thành; lỗi bên trong
-            // từng task được quan sát bằng Future.get().
+            // invokeAll waits for tasks; per-task errors are observed via Future.get().
             List<Future<Map<GroupKey, Totals>>> futures =
                     pool.invokeAll(tasks);
 
             Map<GroupKey, Totals> merged = new HashMap<>();
 
-            // Merge tại một nơi: không worker nào sửa merged.
+            // Single-point merge: no worker mutates merged.
             for (Future<Map<GroupKey, Totals>> future : futures) {
                 Map<GroupKey, Totals> partial = future.get();
                 for (var entry : partial.entrySet()) {
@@ -450,7 +449,7 @@ public final class LocalThenMergeExample {
 
             return freezeSorted(merged);
         } finally {
-            // Không để lại thread pool khi exception/interrupt.
+            // Do not leave thread pool alive on exception/interrupt.
             pool.shutdownNow();
         }
     }
@@ -486,7 +485,7 @@ public final class LocalThenMergeExample {
 }
 ~~~
 
-Kết quả dự kiến:
+Expected output:
 
 ~~~text
 Equal=true
@@ -498,33 +497,33 @@ B/HN => sumCents=12000, count=1
 ALL => sumCents=72000, count=8
 ~~~
 
-### 6.2. Vì sao cách này tránh tranh chấp liên tục?
+### 6.2. Why does this avoid continuous contention?
 
-- `snapshot` là danh sách bất biến ở cấp cấu trúc trong ví dụ; từng `Order` là record chỉ chứa chuỗi và số nguyên đã validate. Worker **đọc**, không sửa snapshot.
-- Các task xử lý những khoảng chỉ số **không giao nhau**: không dòng nào được đưa vào hai task.
-- Mỗi `aggregateChunk` tạo và sở hữu **một HashMap mới**; không thread nào khác cập nhật nó.
-- `Future.get()` đợi worker hoàn tất và lấy kết quả sau khi task đã xong; không đọc một partial đang bị sửa.
-- Luồng gọi `localThenMerge` **tự merge** các partial. Không cần lock ở mỗi bản ghi cho map tổng.
-- `Totals` là record bất biến; `plus` tạo giá trị mới, có `Math.addExact` để báo tràn.
-- `TreeMap` dùng comparator xác định để hiển thị theo khóa; nó **không** là cơ chế gộp nghiệp vụ, chỉ giúp thứ tự xuất ổn định.
+- `snapshot` is structurally unmodifiable in the example; each `Order` is a record holding validated strings and integers. Workers **read** without mutating `snapshot`.
+- Tasks handle **disjoint index ranges**: no row enters two tasks.
+- Each `aggregateChunk` allocates and owns **a fresh HashMap**; no other thread updates it.
+- `Future.get()` waits for worker completion and retrieves results only afterward; never reads a map mid-mutation.
+- The thread calling `localThenMerge` **merges partials alone**. No per-record locks on the total map.
+- `Totals` is an immutable record; `plus` builds a new value using `Math.addExact` to catch overflow.
+- `TreeMap` uses a deterministic comparator for key-ordered display; it is **not** a business combiner, just stable output ordering.
 
-### 6.3. Những giới hạn của code
+### 6.3. Code limitations
 
-Ví dụ thực thi trên **một snapshot hữu hạn trong một JVM**. Nó không mô phỏng Kafka, database, durable checkpoint, sink hoặc idempotent publication. `ExecutorService` hỗ trợ đồng thời trong tiến trình, không tự chuyển trạng thái giữa nhiều máy.
+The example runs over **a finite snapshot inside one JVM**. It does not model Kafka, databases, durable checkpoints, sinks, or idempotent publication. `ExecutorService` provides in-process concurrency, not cross-machine state transfer.
 
-`invokeAll` chờ các task hoàn thành; nếu worker treo vô hạn, chương trình cũng có thể tiếp tục đợi. Hệ thống thật cần **timeout, cancellation, điều kiện dừng và chính sách retry**. Nếu một task bị lỗi, `Future.get()` ném `ExecutionException` và không được công bố bản merge dở. `shutdownNow()` gửi yêu cầu ngắt, không cam kết mọi công việc sẽ dừng tức thì nếu không kiểm tra ngắt.
+`invokeAll` blocks until tasks finish; if a worker hangs indefinitely, the caller waits too. Production needs **timeouts, cancellation, shutdown conditions, and retry policies**. If one task fails, `Future.get()` throws `ExecutionException` and partial merges must never be published. `shutdownNow()` requests interruption; it does not forcibly stop tasks that never check interruption.
 
-Bộ kiểm tra uniqueness dùng `HashSet<OrderKey>` trước khi chia snapshot; nó là lựa chọn đơn giản cho ví dụ, có thêm chi phí bộ nhớ. Ở dữ liệu cực lớn, có thể dùng partition theo khóa rồi dedup theo state store hoặc external sort, nhưng phải bảo đảm **không có cùng entity bị tính ở hai partition**.
+Uniqueness checking uses `HashSet<OrderKey>` before splitting the snapshot; that keeps the demo simple at extra memory cost. For massive datasets, partition by key first then dedup via a state store or external sort, ensuring **the same entity is never counted in two partitions**.
 
-Nếu dữ liệu đã là **sự kiện độc lập**, uniqueness theo orderId không đúng. Hãy thay bằng uniqueness theo eventId hoặc áp logic nghiệp vụ tương ứng; việc dùng local aggregation không quyết định grain thay bạn.
+If your data is **independent events** rather than current order states, checking uniqueness by `orderId` is wrong. Switch to `eventId` uniqueness or the appropriate business logic; local aggregation does not choose your grain for you.
 
-## 7. Java Stream API: collector song song và combiner
+## 7. Java Stream API: Parallel Collectors and Combiners
 
-Java Stream API cũng có mô hình **mỗi nhánh xử lý một phần rồi hợp nhất**, nhưng phải hiểu collector nào được dùng và tác dụng phụ nào bị cấm.
+The Java Stream API also follows a **process branch partials then merge** model, provided you know which collectors are valid and which side effects are forbidden.
 
-### 7.1. Một collector có phép merge đúng
+### 7.1. A collector with a valid merge function
 
-Giả sử `snapshot` đã được validate và `Order`, `GroupKey`, `Totals` giống ví dụ ở phần 6:
+Assuming `snapshot` is validated and `Order`, `GroupKey`, `Totals` match Section 6:
 
 ~~~java
 import java.util.Map;
@@ -542,14 +541,14 @@ Map<GroupKey, Totals> grouped =
                                 Totals::plus)));
 ~~~
 
-`groupingBy` ở đây **không phải concurrent collector**. Khi chạy song song, Stream có thể tạo các map kết quả trung gian và **hợp nhất chúng** theo cơ chế collector, thay vì để mọi worker tùy ý sửa một `HashMap` toàn cục.
+`groupingBy` here is **not a concurrent collector**. In parallel, the Stream creates intermediate result maps and **merges them** via collector mechanics, rather than letting workers arbitrarily mutate a single global `HashMap`.
 
-Mức song song và chi phí gộp phụ thuộc runtime, kích thước/spliterator nguồn, phân bố khóa và bộ gom. **Không** mặc định `parallelStream()` nhanh hơn `stream()`. Việc hợp nhất nhiều map lớn có thể đắt; với nguồn nhỏ, tạo task cũng có overhead.
+Parallelism and merge cost depend on runtime, source size/spliterator, key distribution, and collector. **Never** assume `parallelStream()` beats `stream()`. Merging many huge maps can be expensive; on small sources, task spawning adds overhead.
 
-### 7.2. Vì sao không dùng forEach ghi vào HashMap bên ngoài?
+### 7.2. Why not use `forEach` writing to an external HashMap?
 
 ~~~java
-// PHẢN VÍ DỤ: dữ liệu bị race, không an toàn.
+// COUNTEREXAMPLE: data race, unsafe.
 Map<GroupKey, Totals> shared = new HashMap<>();
 
 snapshot.parallelStream().forEach(order -> {
@@ -562,129 +561,129 @@ snapshot.parallelStream().forEach(order -> {
 });
 ~~~
 
-`HashMap.merge` không tự được đồng bộ khi dùng cùng một map từ nhiều thread. Nếu đổi thành `ConcurrentHashMap`, vấn đề thread safety theo khóa được cải thiện, nhưng nhiều event cùng nhóm có thể vẫn tranh chấp; đồng thời cách viết có **side effect dùng chung** khiến việc kiểm chứng và tái sử dụng pipeline khó hơn.
+`HashMap.merge` is unsynchronized across multiple threads. Switching to `ConcurrentHashMap` fixes per-key thread safety, yet hot groups still contend; furthermore, **shared side effects** make pipelines harder to verify and reuse.
 
-Nếu các bước biến đổi có tính thuần (*pure*), ưu tiên các toán tử Stream như `map/filter/collect/reduce` và collector phù hợp, tránh sửa đối tượng bên ngoài trong `parallelStream().forEach`.
+When transformations are pure, prefer Stream operators like `map/filter/collect/reduce` and valid collectors, avoiding mutating external objects inside `parallelStream().forEach`.
 
-### 7.3. Các thuộc tính của collector/combiner
+### 7.3. Properties of collectors and combiners
 
-Khi tự tạo `Collector` với container mutable, cần chú ý:
+When authoring a custom `Collector` with a mutable container, ensure:
 
-1. **Supplier** tạo container độc lập cho từng lượt tích lũy, không trả về một map dùng chung.
-2. **Accumulator** chỉ sửa container mình sở hữu theo quy tắc collector.
-3. **Combiner** hợp nhất hai container và trả về container hợp lệ, không bỏ phần đã có.
-4. **Finisher** chuyển thành dạng kết quả cuối nếu cần; sau đó không còn task nào được sửa container đã bàn giao.
-5. Phép tích lũy và combiner phải tuân thủ **identity/associativity** để kết quả không phụ thuộc cách chia nhánh trong phạm vi hợp đồng.
+1. **Supplier** allocates an independent container per accumulation branch, never returning a single shared map.
+2. **Accumulator** mutates only its owned container per collector rules.
+3. **Combiner** merges two containers and returns a valid combined container without discarding either side.
+4. **Finisher** transforms to the final result if needed; afterward no task may mutate the handed-over container.
+5. Accumulation and combiner must obey **identity/associativity** so results do not depend on branch splits within contract bounds.
 
-Không được viết combiner chỉ `return left`, vì nó làm mất toàn bộ bản ghi đã tính ở `right`. Cũng không nên trả về cùng một mutable map toàn cục từ supplier.
+Never write a combiner that simply `return left`, which drops everything accumulated in `right`. Never return the same global mutable map from the supplier.
 
-### 7.4. `groupingByConcurrent` không phải thuốc chữa mọi workload
+### 7.4. `groupingByConcurrent` is not a silver bullet
 
-`Collectors.groupingByConcurrent` trả về dạng concurrent map và có thể phối hợp tích lũy đồng thời theo cách khác. Nó thích hợp với một số workload, nhưng:
+`Collectors.groupingByConcurrent` returns a concurrent map and coordinates concurrent accumulation differently. It suits some workloads, yet:
 
-- Có thể vẫn xảy ra contention trên **nhóm nóng** hoặc container downstream.
-- Không bảo đảm thứ tự đầu ra theo encounter order khi collector không có đặc tính yêu cầu.
-- Không tự giải quyết duplicate, rule version, offset/checkpoint hoặc side effect ở sink.
-- Không thay thế thử nghiệm hiệu năng trên số nhóm và phân bố dữ liệu thật.
+- Contention can still strike **hot groups** or downstream containers.
+- Does not guarantee encounter-ordered output when collector lacks ordered characteristics.
+- Does not handle duplicates, rule versions, offsets/checkpoints, or sink side effects.
+- Does not substitute for benchmarking on real group cardinalities and data distributions.
 
-Chọn giữa collector thường, concurrent collector và worker-local map dựa trên **tỷ lệ group cardinality, skew, memory và chi phí merge**, không chỉ dựa vào tên “concurrent”.
+Choose among regular collectors, concurrent collectors, and worker-local maps based on **group cardinality ratio, skew, memory, and merge cost**, not just the word "concurrent."
 
-## 8. Cân đối thời gian, contention và bộ nhớ
+## 8. Balancing Time, Contention, and Memory
 
-Gọi:
+Let:
 
-- `N` là số bản ghi hợp lệ cần xử lý;
-- `P` là số worker/partition thực thi đồng thời;
-- `K` là số khóa nhóm khác nhau trong toàn tập;
-- `K_p` là số khóa khác nhau được worker `p` gặp.
+- `N` be the number of valid records to process;
+- `P` be the number of concurrent workers/partitions;
+- `K` be the number of distinct group keys overall;
+- `K_p` be the number of distinct keys seen by worker `p`.
 
-Một chiến lược worker-local với HashMap thường có:
+A worker-local HashMap strategy typically incurs:
 
-- Khoảng **`O(N)`** thao tác tích lũy cục bộ (chi phí kỳ vọng với hash phân bố phù hợp).
-- Khoảng **`O(Σ K_p)`** thao tác merge các entry cục bộ.
-- Bộ nhớ cho partial maps khoảng **`O(Σ K_p)`**, cộng output và bộ đệm tác vụ.
-- Cận thô `Σ K_p ≤ P×K`, nhưng số thực tế phụ thuộc dữ liệu phân bố ra sao.
+- Roughly **`O(N)`** local accumulations (expected cost under well-distributed hashing).
+- Roughly **`O(Σ K_p)`** merge operations across local entries.
+- Partial-map memory roughly **`O(Σ K_p)`**, plus output and task buffers.
+- Loose bound `Σ K_p ≤ P×K`, though actual size depends on data distribution.
 
-Nếu có **1.000.000 đơn, 8 worker và chỉ 100 nhóm**, tối đa mỗi partial chứa 100 entry, nên tổng số entry phải merge **không quá khoảng 800**, so với **1.000.000 lần** cập nhật per-record vào map chung. Đây là **ước lượng số thao tác merge**, **không phải cam kết tốc độ**; việc tính hash và cộng trong local maps vẫn tốn tài nguyên, và giai đoạn đọc/sort/join có thể là nút nghẽn thực.
+With **1,000,000 orders, 8 workers, and just 100 groups**, each partial holds at most 100 entries, so total entries merged is **at most ~800**, versus **1,000,000** per-record updates on a shared map. This is an **operation-count estimate**, **not a speed guarantee**; hashing and adding in local maps still costs resources, and reading/sorting/joining may be the real bottleneck.
 
-Ngược lại, nếu gần như **mỗi đơn có một khóa nhóm riêng**, thì `K≈N` và `ΣK_p≈N` khi partition không giao nhau. Khi đó local maps có thể chiếm RAM lớn mà **không làm giảm nhiều số entry merge**.
+Conversely, if nearly **every order has its own group key**, then `K≈N` and `ΣK_p≈N` across disjoint partitions. Local maps can consume lots of RAM while **barely reducing merge entry count**.
 
-### 8.1. Đánh đổi thường thấy
+### 8.1. Common trade-offs
 
-| Workload | Shared ConcurrentHashMap | Worker-local rồi merge |
+| Workload | Shared `ConcurrentHashMap` | Worker-local then merge |
 | --- | --- | --- |
-| Ít nhóm, nhiều worker cập nhật liên tục | Có nguy cơ contention cao trên nhóm nóng | Thường giảm tranh chấp trong vòng xử lý |
-| Rất nhiều nhóm, mỗi khóa ít cập nhật | Contention có thể thấp | Nhiều partial entry cần merge, tốn RAM |
-| Kết quả phải đọc gần realtime giữa chừng | Có state chung để truy vấn, nhưng snapshot cần kiểm soát | Cần phát partial/chốt theo nhịp; latency công bố |
-| Batch hữu hạn có ranh giới | Có thể dùng, không bắt buộc tối ưu | Thường phù hợp khi có phép merge đúng |
-| Worker có bộ nhớ rất giới hạn | Một map chung có thể ít bản sao hơn | Nhiều map local có thể vượt giới hạn |
-| Merge theo khóa đòi thứ tự nguồn | Không được làm mất thứ tự | Chỉ an toàn nếu combiner mang đủ thứ tự |
-| Worker ở nhiều máy | Phải có state store/nhắn tin chung | Map-side combine và shuffle partial thường thuận tiện |
+| Few groups, many workers updating heavily | High contention risk on hot groups | Usually cuts contention in the processing loop |
+| Very many groups, few updates per key | Low contention possible | Many partial entries to merge, high RAM usage |
+| Near-real-time mid-run reads needed | Shared state queryable, though snapshots need care | Must emit/finalize partials periodically; publication latency |
+| Finite batch with clear boundary | Usable, not necessarily optimal | Often fits well when a valid merge exists |
+| Very memory-constrained workers | One shared map may hold fewer copies | Multiple local maps may exceed RAM limits |
+| Per-key merge requires source order | Must not lose order | Safe only if combiner preserves ordering |
+| Workers across multiple machines | Requires shared state store/messaging | Map-side combine and partial shuffle are convenient |
 
-### 8.2. Chi phí khởi tạo, merge và GC
+### 8.2. Allocation, merge, and GC costs
 
-Tạo một map mới cho mỗi bản ghi là sai hướng; **một map cho mỗi partition/task** có ý nghĩa hơn. Nhưng tạo quá nhiều task cũng có chi phí cấp phát, Future, scheduler và GC. Nếu P rất lớn, có thể cần **partial aggregation nhiều tầng**: mỗi worker gộp theo batch, mỗi node gộp các worker cục bộ, sau đó reducer toàn cục gộp theo khóa.
+Creating a new map per record goes the wrong way; **one map per partition/task** makes sense. Yet spawning too many tasks also brings allocation, `Future`, scheduler, and GC costs. When P is very large, consider **multi-level partial aggregation**: each worker aggregates batches, each node merges its local workers, then global reducers merge by key.
 
-Khi partial map quá lớn:
+When partial maps grow too large:
 
-- Spill state cục bộ ra đĩa theo cơ chế có quản lý.
-- Chia tiếp theo group key và merge theo phân vùng khóa.
-- Dùng keyed state backend hoặc database aggregation.
-- Hạn chế số task đang hoạt động đồng thời.
-- Theo dõi `state_size_bytes`, số key/group và độ trễ checkpoint.
+- Spill local state to disk in a controlled manner.
+- Partition further by group key and merge per key partition.
+- Use a keyed state backend or database aggregation.
+- Limit concurrently active tasks.
+- Monitor `state_size_bytes`, key/group counts, and checkpoint latency.
 
-Không lấy Big-O rồi kết luận một cấu trúc luôn nhanh hơn: chi phí hash, locality, memory bandwidth, cache miss, phân bố kích thước value và workload đều ảnh hưởng.
+Never jump from Big-O directly to "structure X is always faster": hash cost, locality, memory bandwidth, cache misses, value-size distribution, and workload all matter.
 
-## 9. Hot key, skew và thứ tự phân vùng
+## 9. Hot Keys, Skew, and Partition Ordering
 
-Một nhóm **rất nóng** có thể nhận phần lớn event. Chọn cách phân phối là quyết định quan trọng:
+A **very hot** group can receive most events. Distribution strategy is critical:
 
-### 9.1. Chia theo từng đoạn của input
+### 9.1. Splitting input by contiguous slice
 
-Như ví dụ Java, mỗi task xử lý một **khoảng chỉ số**. Nếu tất cả bản ghi trong một khoảng đều thuộc cùng nhóm nóng, điều đó **không gây tranh chấp map chung** vì worker có map riêng. Nhưng mỗi worker có thể xử lý số bản ghi khác nhau nếu chi phí per-record không đồng đều.
+As in the Java example, each task handles an **index range**. If every record in one range hits the same hot group, it **causes zero shared-map contention** because the worker owns a private map. However, workers can experience uneven runtime if per-record cost varies.
 
-Ưu điểm: cắt input nhanh, dễ xác định partition. Hạn chế: không tự gom mọi event của một entity vào một worker, nên **không phù hợp để áp revision stateful** của entity khi các revision có thể nằm ở nhiều chunk khác nhau.
+Advantage: fast input splitting, straightforward partitions. Limitation: does not co-locate all events of one entity in one worker, so it is **unsuitable for applying stateful revisions** of an entity when revisions span chunks.
 
-### 9.2. Phân vùng theo khóa nhóm
+### 9.2. Partitioning by group key
 
-Nếu mỗi `GroupKey` chỉ có một owner, tất cả event của nhóm được đưa về một worker. Cách này giảm nhu cầu merge state của cùng nhóm, nhưng nhóm nóng có thể làm **một worker quá tải** trong khi những worker khác rảnh. Thêm worker không làm chia nhỏ được một nhóm nếu hợp đồng không cho phép.
+If each `GroupKey` has one owner, all events for that group route to one worker. This avoids merging state for that key, yet a hot group can **overload one worker** while others sit idle. Adding workers cannot split a single group if the contract forbids it.
 
-### 9.3. Hai tầng pre-aggregation để giảm skew
+### 9.3. Two-level pre-aggregation to mitigate skew
 
-Một chiến lược có thể:
+A viable strategy:
 
-1. **Ở map-side**, mỗi worker cộng các dòng của nhóm nóng vào partial riêng.
-2. Shuffle **partial per group**, không gửi từng dòng riêng lẻ.
-3. Reducer hợp nhất các partial bằng phép toán kết hợp.
+1. **Map-side**, each worker accumulates hot-group rows into its own partial.
+2. Shuffle **per-group partials**, not raw individual rows.
+3. Reducers merge partials using the associative operation.
 
-Nếu cần, có thể tạo **subshard/salt** tạm cho phép tổng đơn giản, rồi gộp subshard ở cuối. Nhưng không được tự salt khóa thực thể nếu đang giải quyết thứ tự revision: hai bản cập nhật của cùng order bị chia ra hai owner có thể làm sai state.
+If needed, introduce temporary **subshards/salts** for simple additive metrics, merging subshards at the end. Never salt entity keys when resolving revision order: splitting two updates of the same order across two owners corrupts state.
 
-Một phép toán chỉ cần `sum,count` thường dễ pre-aggregate hơn phép toán cần xem **toàn bộ chuỗi sự kiện có thứ tự** hoặc cần giải quyết **retraction** giữa các nhóm.
+Simple `sum,count` operations pre-aggregate far more easily than operations needing **full ordered event sequences** or cross-group **retractions**.
 
-## 10. Những phép không nên merge trực tiếp
+## 10. Operations That Should NOT Be Merged Directly
 
-### 10.1. Giữ “bản ghi cuối cùng” theo thời điểm worker hoàn thành
+### 10.1. Keeping "latest record" by worker completion time
 
-Giả sử hai worker nhận bản của DH01:
+Suppose two workers receive versions of DH01:
 
 ~~~text
-Worker A: revision 10, kết thúc lúc 12:01
-Worker B: revision 9,  kết thúc lúc 12:02
+Worker A: revision 10, finished at 12:01
+Worker B: revision 9,  finished at 12:02
 ~~~
 
-Nếu hợp nhất bằng “partial đến cuối thắng”, revision 9 sẽ ghi đè revision 10. Đây là **kết quả phụ thuộc lịch thực thi**, không phải quy tắc nghiệp vụ. Phải giữ `(revision,sourceSequence,tieBreaker,payload)` theo hợp đồng và chọn bản có thứ tự **nguồn** cao nhất có thẩm quyền, đồng thời phát hiện xung đột cùng phiên bản.
+If merged by "last arriving partial wins," revision 9 overwrites revision 10. That is a **schedule-dependent outcome**, not a business rule. Keep `(revision,sourceSequence,tieBreaker,payload)` per contract, pick the highest authoritative **source** order, and detect same-version conflicts.
 
-### 10.2. Distinct count với phần giao
+### 10.2. Distinct count with overlap
 
-Một worker thấy ba event ID, worker khác thấy ba event ID, trong đó có một ID chung. Cộng hai count sẽ **tính trùng**. Cần partition/khử trùng đúng theo event ID, merge tập ID hoặc dùng sketch có phép merge được định nghĩa — và chấp nhận độ xấp xỉ nếu dùng sketch.
+One worker sees three event IDs, another sees three event IDs, with one ID in common. Summing both counts **double-counts**. Partition/deduplicate properly by event ID, merge ID sets, or use a mergeable sketch—accepting approximation if using a sketch.
 
-### 10.3. Sliding window và event-time state
+### 10.3. Sliding windows and event-time state
 
-Nếu cần cửa sổ trượt “10 bản ghi mới nhất” theo khóa, hai partial `sum=...` không đủ để biết **10 phần tử cuối theo thứ tự toàn cục**. Phải giữ cấu trúc có thứ tự hoặc chuỗi biên để hợp nhất, đồng thời xử lý bản ghi đến muộn. Với time windows, hai worker chỉ gộp được khi **cùng định danh cửa sổ theo event time** và cùng watermark/lateness policy.
+For a sliding window of "latest 10 records" per key, two `sum=...` partials cannot tell you the **last 10 elements in global order**. You must retain ordered structures or boundary sequences for merging, while handling late records. For time windows, two workers can merge only when sharing the **exact event-time window identifier** and identical watermark/lateness policies.
 
-### 10.4. Reassign/retract một đóng góp
+### 10.4. Reassigning/retracting a contribution
 
-Nếu đơn DH01 đã góp `10000` vào nhóm HCM rồi chuyển sang HN với số `12000`, một lần upsert đúng cần:
+If order DH01 contributed `10000` to group HCM and then moved to HN with `12000`, a proper upsert requires:
 
 \[
 HCM_{new}=HCM_{old}-10000
@@ -694,65 +693,65 @@ HCM_{new}=HCM_{old}-10000
 HN_{new}=HN_{old}+12000
 \]
 
-Nếu worker A xử lý update và worker B không có **đóng góp cũ**, cộng partial mới thôi sẽ làm HCM giữ sai 10000. Cách an toàn là tính **delta đã có nguồn gốc/version** hoặc dựng entity state theo OrderKey trước rồi mới phát các đóng góp/retraction. Trong pipeline phân tán, **hai delta và entity state** cần một ranh giới checkpoint/commit phù hợp để không chỉ ghi một nửa thay đổi.
+If worker A handles the update and worker B lacks the **old contribution**, adding the new partial alone leaves HCM stuck with a wrong 10000. Compute **sourced/versioned deltas**, or materialize entity state by `OrderKey` first before emitting contributions/retractions. In distributed pipelines, **both deltas and entity state** need an aligned checkpoint/commit boundary so half the update is never written alone.
 
-## 11. Từ thread-local đến map-side combine phân tán
+## 11. From Thread-Local to Distributed Map-Side Combine
 
-Trong một JVM, kết quả cục bộ là `HashMap` trong heap của từng task. Trong phân tán, ý tưởng tương tự nhưng khác **cơ chế chuyển giao và độ bền**:
+In one JVM, local results are `HashMap`s on each task's heap. Distributed systems share the idea, yet differ in **transfer mechanics and durability**:
 
 ~~~mermaid
 flowchart LR
-    I["Snapshot / các partition nguồn"] --> W1["Worker A: local aggregate"]
+    I["Snapshot / source partitions"] --> W1["Worker A: local aggregate"]
     I --> W2["Worker B: local aggregate"]
     I --> W3["Worker C: local aggregate"]
     W1 --> P1["Partial A"]
     W2 --> P2["Partial B"]
     W3 --> P3["Partial C"]
-    P1 --> S["Shuffle theo GroupKey"]
+    P1 --> S["Shuffle by GroupKey"]
     P2 --> S
     P3 --> S
-    S --> R["Reducer: merge theo khóa"]
-    R --> V["Đối soát sum/count"]
-    V --> O["Commit và công bố output"]
+    S --> R["Reducer: merge by key"]
+    R --> V["Reconcile sum/count"]
+    V --> O["Commit and publish output"]
 ~~~
 
-Một combiner tại nguồn có thể giảm byte truyền mạng rất nhiều khi **nhiều dòng chung khóa**. Nhưng điều đó yêu cầu phép gộp **tương thích**, không tạo ra side effect không lặp được, và hệ thống vẫn phải xử lý task retry.
+A source-side combiner drastically cuts network bytes when **many rows share keys**. Yet it demands a **compatible** merge, zero non-repeatable side effects, and proper handling of task retries.
 
-### 11.1. Partition và retry có thể làm partial xuất hiện nhiều lần
+### 11.1. Partitions and retries can produce duplicate partials
 
-Giả sử partition P7 xử lý 10.000 bản ghi, ghi partial `(HCM, sum=50000,count=100)`, rồi worker chết trước khi scheduler nhận xác nhận. Scheduler chạy lại P7 và ghi **partial giống hệt**.
+Suppose partition P7 processes 10,000 records, writes partial `(HCM, sum=50000,count=100)`, and the worker dies before the scheduler receives confirmation. The scheduler re-runs P7 and writes an **identical partial**.
 
-Nếu reducer cộng **cả hai partial**, kết quả nhóm HCM tăng gấp đôi đóng góp của P7. Chạy local aggregation **không** làm retry tự trở thành an toàn.
+If the reducer sums **both partials**, HCM's contribution doubles. Using local aggregation **does not** make retries automatically safe.
 
-Các lựa chọn triển khai:
+Implementation options:
 
-- Ghi partial theo khóa ổn định `(logicalRunId, sourceSnapshotId, partitionId, ruleVersion)` và **chỉ dùng một kết quả đã commit** cho mỗi partition.
-- Stage kết quả theo `attemptId`, rồi commit một attempt **được phép** cho partition; reducer chỉ đọc các partial đã được chọn.
-- Dùng transaction/checkpoint của engine nếu nguồn, state và sink cùng nằm trong phạm vi được hỗ trợ.
-- Dùng idempotent upsert cho output theo khóa kết quả, không append bừa các phiên bản retry.
+- Write partials under stable keys `(logicalRunId, sourceSnapshotId, partitionId, ruleVersion)` and **consume only one committed result** per partition.
+- Stage results by `attemptId`, then commit one **authorized** attempt per partition; reducers read only selected partials.
+- Use engine transactions/checkpoints if source, state, and sink sit within a supported boundary.
+- Use idempotent upserts keyed by output key rather than blindly appending retry outputs.
 
-Không để `attemptId` ngẫu nhiên quyết định rằng hai lần xử lý cùng partition là **hai đóng góp nghiệp vụ độc lập**.
+Never let random `attemptId`s make two executions of the same partition look like **two independent business contributions**.
 
-### 11.2. Rebalance và ownership
+### 11.2. Rebalancing and ownership
 
-Khi chuyển partition từ worker A sang B, phải chuyển trạng thái liên quan và vị trí nguồn theo **cùng checkpoint**. Nếu A vẫn tiếp tục ghi sau khi mất quyền, có thể có hai partial cho cùng đoạn log. Dùng run/partition epoch, lease/fencing hoặc cơ chế commit có điều kiện để loại attempt cũ.
+When transferring a partition from worker A to B, transfer associated state and source position under **the same checkpoint**. If A keeps writing after losing authority, two partials can exist for the same log segment. Use run/partition epochs, leases/fencing, or conditional commits to reject stale attempts.
 
-### 11.3. Không phải mọi group đều tồn tại trên một máy
+### 11.3. Not every group lives on one machine
 
-Trong hệ phân tán, mỗi worker sở hữu RAM riêng. Một `HashMap` ở A không tự được B nhìn thấy. Reducer phải nhận các partial qua truyền dữ liệu/broker/đĩa hoặc state backend. Cần phân biệt:
+In distributed systems, each worker has private RAM. A `HashMap` on A is invisible to B. Reducers receive partials via network transfer/brokers/disk or a state backend. Distinguish:
 
-- **Local combine:** giảm số bản ghi phải gửi.
-- **Shuffle/repartition:** chuyển đóng góp tới reducer theo khóa.
-- **Global merge:** tạo kết quả toàn cục được xác định từ các partial hợp lệ.
-- **Publication:** công bố bản kết quả hoàn chỉnh, không phơi bày một phần chưa commit.
+- **Local combine:** reduces records transmitted.
+- **Shuffle/repartition:** routes contributions to reducers by key.
+- **Global merge:** builds deterministic global results from valid partials.
+- **Publication:** exposes the complete result without leaking uncommitted slices.
 
-Một kết quả toàn cục đúng phải được đối soát từ **đủ partitions của cùng input cut và rule version**, không lấy vài partial cũ/vài partial mới rồi coi là một snapshot nhất quán.
+A valid global result must reconcile **all partitions from the same input cut and rule version**, never mixing stale partials with new ones as a single consistent snapshot.
 
-## 12. Streaming: merge theo micro-batch không phải đóng cửa sổ nghiệp vụ
+## 12. Streaming: Merging Micro-Batches Does Not Close Business Windows
 
-Local aggregation có thể diễn ra **liên tục** trong streaming, ví dụ mỗi worker tích lũy vài trăm event rồi gửi delta theo nhóm. Nhưng một micro-batch kết thúc **không** có nghĩa kết quả nghiệp vụ đã cuối cùng.
+Local aggregation can run **continuously** in streaming—e.g., each worker accumulates a few hundred events and emits per-group deltas. Yet a micro-batch ending **does not** mean business results are final.
 
-Ví dụ:
+Example:
 
 ~~~text
 Micro-batch 1: E01 (HCM,+100), E02 (HCM,+200)
@@ -764,45 +763,45 @@ Partial #2:    (HCM,+50,+1)
 Aggregate:     (HCM,350,3)
 ~~~
 
-Nếu sự kiện E03 là **bản gửi lại** của một sự kiện đã cộng ở micro-batch 1, `+50` có thể là sai. Nếu E03 là **sửa tiền của E01**, phải xử lý theo delta của cập nhật, không cộng nguyên ảnh mới.
+If E03 is a **redelivery** of an event already summed in micro-batch 1, `+50` is wrong. If E03 is an **amount amendment to E01**, apply the update delta rather than adding the full new image.
 
-### 12.1. Keyed state giúp owner theo khóa
+### 12.1. Keyed state assigns per-key ownership
 
-Một operator có thể `keyBy(OrderKey)` để xây trạng thái hiện hành và tạo những delta có phiên bản. Sau đó `keyBy(GroupKey)` để cộng các delta. Local pre-aggregation các delta chỉ an toàn khi phép merge phù hợp và **các delta không bị gửi trùng ngoài khả năng khử trùng**.
+One operator can `keyBy(OrderKey)` to maintain current state and emit versioned deltas. A downstream operator then runs `keyBy(GroupKey)` to sum those deltas. Local pre-aggregation of deltas is only safe when the merge fits and **deltas are not duplicated beyond dedup coverage**.
 
-Nếu cộng sum/count trên một stream vô hạn, state còn phải có **TTL, retention, checkpoint và xử lý late event**. Một map sống mãi trong một JVM không đủ để vận hành bền vững.
+When summing/counting over an infinite stream, state also requires **TTL, retention, checkpoints, and late-event handling**. An immortal in-JVM map is insufficient for durable operations.
 
 ### 12.2. Backpressure
 
-Khi producer phát 1.000 sự kiện/giây nhưng bước merge/sink chỉ xử lý 700 sự kiện/giây, backlog có thể tăng khoảng **300 sự kiện/giây** khi tốc độ ổn định. Nếu queue bounded giữ 3.000 sự kiện, nó có thể đầy sau **khoảng 10 giây** từ trạng thái rỗng.
+When producers emit 1,000 events/s while merge/sink handles 700 events/s, backlog grows at roughly **300 events/s** in steady state. A bounded queue holding 3,000 events fills up in **about 10 seconds** from empty.
 
-Pre-aggregation có thể giảm **số partial truyền qua mạng**, nhưng không nhất thiết giảm chi phí kiểm tra schema, join hay thao tác state cho mỗi bản ghi. Cần giới hạn buffer, điều tiết nguồn và thiết kế checkpoint an toàn. **Bỏ event để giảm hàng đợi** có thể làm thay tổng/số lượng và phá ranh giới cửa sổ.
+Pre-aggregation reduces **partials sent over the network**, yet does not eliminate per-record schema checks, joins, or state lookups. Bound buffers, throttle sources, and design safe checkpoints. **Dropping events to shrink queues** alters totals/counts and breaks window boundaries.
 
-## 13. Thiết kế ranh giới commit giữa partial và kết quả
+## 13. Designing Commit Boundaries Between Partials and Results
 
-Một quy trình batch/phân tán có thể chia thành các bước:
+A batch/distributed workflow can be divided into steps:
 
-1. **Chốt input snapshot/cut**, schema, rule version và danh sách partitions dự kiến.
-2. Mỗi worker xử lý **một partition có định danh ổn định**.
-3. Worker ghi partial **vào staging**, kèm `partitionId`, `attemptId`, checksum và số dòng hợp lệ.
-4. Hệ thống kiểm tra mỗi partition có **một bản kết quả được chọn**, không thiếu và không trùng.
-5. Merge các partial **được commit** theo GroupKey.
-6. Đối soát tổng `sum/count` với các bất biến đầu vào.
-7. Công bố đầu ra bằng version/transaction/manifest commit có thẩm quyền.
-8. Cập nhật checkpoint hoặc trạng thái run theo giao thức bảo đảm không bỏ phần chưa commit.
+1. **Lock input snapshot/cut**, schema, rule version, and expected partition list.
+2. Each worker processes **one partition with a stable identifier**.
+3. Workers write partials **to staging**, tagged with `partitionId`, `attemptId`, checksum, and valid row count.
+4. System verifies each partition has **one selected result**, neither missing nor duplicated.
+5. Merge **committed** partials by `GroupKey`.
+6. Reconcile `sum/count` totals against input invariants.
+7. Publish outputs via authoritative version/transaction/manifest commit.
+8. Update checkpoints or run status under a protocol guaranteeing uncommitted work is never skipped.
 
 ~~~text
-Đã đọc partition ≠ đã tính xong partial
-Đã tính xong partial ≠ partial đã được commit
-Đã merge trong RAM ≠ kết quả đã được công bố an toàn
-Đã công bố output ≠ checkpoint nguồn tự động nhất quán
+Read partition ≠ finished computing partial
+Finished computing partial ≠ partial committed
+Merged in RAM ≠ output safely published
+Published output ≠ source checkpoint automatically consistent
 ~~~
 
-Với dữ liệu cực lớn, có thể lưu **partition-level partials** để retry chỉ một phần. Nhưng checkpoint phải gắn **input snapshot**, source positions, rule version và commit ID. Nếu đổi số worker hoặc repartition, cần quy tắc bảo đảm không nhân đôi hoặc bỏ sót bất cứ đoạn dữ liệu nào.
+For huge datasets, persist **partition-level partials** to retry only failed parts. Yet checkpoints must bind to **input snapshot**, source positions, rule version, and commit ID. When worker counts change or repartitioning occurs, enforce rules so no data slice is duplicated or missed.
 
-### 13.1. Bất biến partition coverage
+### 13.1. Partition coverage invariant
 
-Nếu snapshot gồm các bản ghi có khóa vật lý duy nhất, và `P_i` là tập bản ghi do worker i xử lý, yêu cầu:
+If a snapshot holds records with unique physical keys, and `P_i` is the set handled by worker i, require:
 
 \[
 P_i\cap P_j=\varnothing\quad (i\ne j)
@@ -812,11 +811,11 @@ P_i\cap P_j=\varnothing\quad (i\ne j)
 \bigcup_i P_i=D_{\mathrm{eligible}}
 \]
 
-Trong đó `D_eligible` là **toàn bộ tập bản ghi đủ điều kiện** tại input cut. Cần phân biệt bản ghi vật lý với thực thể nghiệp vụ: nếu snapshot chứa bản sao hoặc các revision, sự không chồng lặp vật lý vẫn **không đảm bảo** mỗi thực thể chỉ được tính một lần.
+where `D_eligible` is **the entire eligible record set** at the input cut. Distinguish physical records from business entities: if the snapshot has duplicates or revisions, physical disjointness still **does not guarantee** each entity is counted once.
 
-### 13.2. Bất biến tổng hợp
+### 13.2. Aggregation invariants
 
-Với nhóm `g`:
+For group `g`:
 
 \[
 MergedCount_g=\sum_i PartialCount_{i,g}
@@ -826,7 +825,7 @@ MergedCount_g=\sum_i PartialCount_{i,g}
 MergedSum_g=\sum_i PartialSum_{i,g}
 \]
 
-và trên toàn bộ nhóm (nếu mỗi đơn đủ điều kiện nằm đúng một nhóm):
+and across all groups (when each eligible order belongs to exactly one group):
 
 \[
 \sum_g MergedCount_g
@@ -838,92 +837,92 @@ và trên toàn bộ nhóm (nếu mỗi đơn đủ điều kiện nằm đúng 
 =\sum_{o\in D_{\mathrm{eligible}}}o.amountCents
 \]
 
-Các đẳng thức này cho phép phát hiện thiếu/nhân partition, tính sai nhóm, hoặc lỗi lọc. Nếu bản ghi amount 0 bị đếm hai lần, **sum có thể vẫn khớp nhưng count sai**; vì vậy phải đối soát cả hai.
+These identities catch missing/duplicated partitions, wrong grouping, or filtering bugs. If a zero-amount record is double-counted, **sum still matches while count fails**; always reconcile both.
 
-## 14. Quan sát contention, skew và hiệu năng bằng số đo
+## 14. Measuring Contention, Skew, and Performance Empirically
 
-Không nên mặc định “cứ tăng số worker là nhanh”. Hãy đo workload cụ thể:
+Never assume "more workers equals faster." Measure your actual workload:
 
-| Metric | Câu hỏi |
+| Metric | Question |
 | --- | --- |
-| `input_records_per_second` | Nguồn cấp được bao nhiêu bản ghi? |
-| `records_processed_per_second` | Pipeline thật sự xử lý được bao nhiêu? |
-| `groups_per_partition` | Mỗi local map có bao nhiêu khóa? |
-| `distinct_groups_global` | Có bao nhiêu khóa kết quả? |
-| `partial_entries_merged` | Merge cần xử lý bao nhiêu entry? |
-| `aggregation_cpu_time` | CPU dành cho phép tính cục bộ bao nhiêu? |
-| `merge_cpu_time` | Merge có thành nút nghẽn không? |
-| `worker_wait_time` / `lock_contention` | Thời gian chờ đồng bộ khi dùng shared map |
-| `partition_skew_ratio` | Task chậm nhất so với median, có hot partition không? |
-| `peak_heap` / `gc_pause` | Bản sao map có làm tăng memory/GC không? |
-| `shuffle_bytes` | Bao nhiêu byte mạng được tiết kiệm nhờ local combine? |
-| `queue_depth` / `backpressure_time` | Downstream đang gây nghẽn không? |
-| `retry_count` / `duplicate_partials` | Có partial bị phát lại sau lỗi không? |
-| `output_count_reconciliation` | Tổng count theo nhóm có bằng expected không? |
+| `input_records_per_second` | How fast is the source feeding? |
+| `records_processed_per_second` | How fast is the pipeline actually processing? |
+| `groups_per_partition` | How many keys sit in each local map? |
+| `distinct_groups_global` | How many final output keys exist? |
+| `partial_entries_merged` | How many entries hit the merge stage? |
+| `aggregation_cpu_time` | How much CPU goes to local computation? |
+| `merge_cpu_time` | Is merging becoming a bottleneck? |
+| `worker_wait_time` / `lock_contention` | Synchronization wait when using a shared map |
+| `partition_skew_ratio` | Slowest task vs. median—is there a hot partition? |
+| `peak_heap` / `gc_pause` | Do local map copies inflate memory/GC? |
+| `shuffle_bytes` | How many network bytes were saved by local combining? |
+| `queue_depth` / `backpressure_time` | Is downstream causing backups? |
+| `retry_count` / `duplicate_partials` | Are partials being re-emitted after failures? |
+| `output_count_reconciliation` | Does total grouped count match expectations? |
 
-### 14.1. Kế hoạch benchmark công bằng
+### 14.1. Fair benchmark plan
 
-Để so sánh **tuần tự**, **ConcurrentHashMap dùng chung** và **local merge**, cần chạy trên **cùng snapshot và cùng rule**. Chuẩn bị nhiều phân bố:
+To compare **sequential**, **shared `ConcurrentHashMap`**, and **local merge**, run on **the same snapshot and rules**. Test across varied distributions:
 
-- **Ít nhóm nóng:** 1–10 khóa với hàng triệu event.
-- **Nhóm trung bình:** vài trăm hoặc vài nghìn khóa.
-- **Cardinality cao:** gần một khóa mỗi bản ghi.
-- **Skew:** 90% bản ghi vào một khóa, phần còn lại phân tán.
-- **Record có chi phí xử lý khác nhau:** parse/join/normalize có thể chiếm CPU lớn hơn aggregation.
+- **Few hot groups:** 1–10 keys across millions of events.
+- **Moderate groups:** hundreds or thousands of keys.
+- **High cardinality:** nearly one key per record.
+- **Skewed:** 90% of records in one key, the rest spread out.
+- **Variable per-record cost:** parsing/joining/normalization may dominate CPU over aggregation.
 
-Đo `p50/p95/p99` latency theo loại thao tác, throughput, wall-clock time, CPU, heap, GC và thời gian merge. Có warmup/JIT, kiểm soát số worker/heap và số lần chạy. Với microbenchmark Java, cân nhắc **JMH**; không kết luận từ một phép đo `System.nanoTime()` trên một list quá nhỏ.
+Measure `p50/p95/p99` latencies by operation, throughput, wall-clock time, CPU, heap, GC, and merge duration. Include JIT warmup, fixed worker/heap limits, and multiple runs. For Java microbenchmarks, consider **JMH**; never draw conclusions from one `System.nanoTime()` measurement on a tiny list.
 
-**Điều kiện bắt buộc trước khi tối ưu:** tất cả phương án phải tạo ra **kết quả giống nhau theo hợp đồng**, bao gồm group keys, sum, count và cách xử lý overflow. Một giải pháp “nhanh” do bỏ mất dữ liệu không được coi là tối ưu.
+**Mandatory prerequisite before optimizing:** every candidate must yield **contract-identical outputs**, including group keys, sums, counts, and overflow handling. A "fast" solution achieved by dropping records is not an optimization.
 
-## 15. Sai lầm thường gặp
+## 15. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Nhiều thread gọi `HashMap.get/put` chung | Race, mất cập nhật | Thread confinement hoặc concurrent structure đúng |
-| Nghĩ `ConcurrentHashMap` hết tranh chấp | Hot key vẫn tạo contention | Local combine, điều chỉnh partition, đo workload |
-| Local map tạo một lần cho mỗi record | Tăng allocation và GC vô ích | Một map theo task/partition/batch phù hợp |
-| Quên combiner/merge | Bỏ mất đóng góp của các nhánh | Test identity, associativity, partition coverage |
-| Merge các average thay vì sum/count | Mất trọng số | Lưu `(sum,count)` rồi mới chia |
-| Dùng `double` và yêu cầu kết quả bit-identical | Thay cây gộp làm đổi sai số | Kiểu chính xác hoặc tolerance/thuật toán số ổn định |
-| Cộng distinctCount từ các tập có giao | Đếm trùng | Dedup theo ID hoặc union/sketch |
-| Lấy “bản cuối cùng” theo thứ tự task trả về | Lùi revision | Chọn theo source version/order có thẩm quyền |
-| Bỏ tenant khỏi GroupKey | Lẫn dữ liệu các tenant | Khóa ghép đầy đủ |
-| Chia log cập nhật tùy ý rồi cộng amount | Cộng mọi revision thành doanh thu | Dựng entity current state hoặc delta hợp lệ |
-| Merge partial của cả attempt cũ và mới | Nhân đôi một partition sau retry | Stage, commit một partial theo partition |
-| Công bố khi còn worker chưa hoàn tất | Báo cáo thiếu part | Quality gate đủ partition và output version |
-| Đổi worker count làm đổi input cut | Không còn cùng bài toán để so | Chốt snapshot/rule/partition coverage |
-| Dùng map cục bộ trong stream vô hạn mà không TTL | State tăng vô hạn | Keyed state store, retention, checkpoint |
-| Đặt I/O chậm trong `compute` | Khóa nóng chờ lâu | Tách I/O khỏi hàm cập nhật per-key |
-| Một phép cộng `long` tràn | Tổng sai âm thầm | `Math.addExact` hoặc kiểu số lớn hơn |
+| Multiple threads calling shared `HashMap.get/put` | Races, lost updates | Thread confinement or proper concurrent structures |
+| Thinking `ConcurrentHashMap` removes all contention | Hot keys still contend | Local combine, partition tuning, measure workload |
+| Allocating a local map per individual record | Pointless allocation and GC pressure | One map per task/partition/batch |
+| Forgetting the combiner/merge | Drops branch contributions | Test identity, associativity, partition coverage |
+| Merging averages instead of `(sum,count)` | Loses weights | Store `(sum,count)` and divide last |
+| Using `double` while expecting bit-identical output | Changing merge trees alters rounding error | Exact types or tolerances / stable summation |
+| Summing `distinctCount` from overlapping sets | Double-counts overlapping IDs | Deduplicate by ID or union/merge sketches |
+| Picking "latest record" by task return order | Reverts revisions | Pick by authoritative source version/order |
+| Omitting tenant from `GroupKey` | Mixes data across tenants | Complete composite keys |
+| Splitting update logs arbitrarily and adding amounts | Sums every revision as revenue | Materialize current entity state or valid deltas |
+| Merging partials from both old and retry attempts | Doubles a partition on retry | Stage and commit one partial per partition |
+| Publishing before all workers finish | Partial/incomplete reports | Quality gate for all partitions and output versions |
+| Changing worker count shifts the input cut | Benchmarks compare different inputs | Lock snapshot/rules/partition coverage |
+| Using an unbounded local map in an infinite stream without TTL | Unbounded state growth | Keyed state store, retention, checkpoints |
+| Placing slow I/O inside `compute` | Hot keys block callers for long | Decouple I/O from per-key update callbacks |
+| `long` addition overflows silently | Wrong totals without error | `Math.addExact` or larger numeric types |
 
-## 16. Kiểm thử để biết local-merge thật sự tương đương
+## 16. Testing That Local-Merge Is Truly Equivalent
 
-### 16.1. Ma trận kiểm thử
+### 16.1. Test matrix
 
-| Trường hợp | Kết quả kỳ vọng |
+| Case | Expected outcome |
 | --- | --- |
-| Tập rỗng | Trả map rỗng |
-| Một bản ghi, một worker | Sum=count đúng |
-| 8 dòng mẫu, 3 worker | Tổng 72000 và count 8 |
-| 8 dòng mẫu, 1/2/8 worker | Mọi kết quả bằng bản tuần tự |
-| Hai tenant có cùng orderId | Không gộp nhầm entity |
-| Một đơn amount=0 | Count tăng, sum không đổi |
-| Input có duplicate entity | Preflight từ chối; không cộng trùng |
-| Một partition không có bản ghi một nhóm | Merge không làm mất các nhóm khác |
-| Nhiều worker chung một khóa nóng | Kết quả đúng; không có race |
-| Rất nhiều khóa, ít record/khóa | Kết quả đúng; kiểm tra RAM/merge cost |
-| Tràn `long` ở local hoặc merge | Ném lỗi, không công bố output sai |
-| Task thất bại giữa chừng | Không công bố partial output như kết quả hoàn chỉnh |
-| Retry cùng partition | Chỉ một partial được phép đóng góp |
-| Rebalance hoặc đổi partition count | Không bỏ/lặp nguồn; kết quả tương đương |
-| Bản cập nhật revision thấp | Không ghi đè entity revision cao |
-| Phát delta đổi vùng | Rút cũ, cộng mới; tổng toàn tenant đúng |
-| Đổi thứ tự merge | Giá trị sum/count nguyên chính xác tương đương |
-| Dùng `double` với nhiều thứ tự | Đánh giá theo sai số/dung sai, không ép kết quả bit-identical |
-| Dữ liệu có lỗi schema | Reject/quarantine theo rule trước khi aggregate |
-| Snapshot tham chiếu đổi giữa các worker | Phải phát hiện sai version, không merge hai quy tắc |
+| Empty set | Returns empty map |
+| Single record, single worker | Accurate sum and count |
+| 8 sample rows, 3 workers | Total 72000 and count 8 |
+| 8 sample rows, 1/2/8 workers | All results equal sequential baseline |
+| Two tenants sharing `orderId` | Entities never merge together |
+| One order with `amount=0` | Count increments, sum unchanged |
+| Input containing duplicate entity | Preflight rejects; never double-counts |
+| One partition missing a group | Merging preserves other groups |
+| Many workers hitting one hot key | Correct output; zero races |
+| Very high cardinality, few rows/key | Correct output; monitor RAM/merge cost |
+| `long` overflow locally or during merge | Throws error; never publishes bogus output |
+| Task fails mid-run | Never publishes partial output as complete |
+| Retry of same partition | Only one partial allowed to contribute |
+| Rebalance or partition count change | Zero drops/duplication; equivalent output |
+| Lower-revision update arrives | Never overwrites higher-revision entity |
+| Region-changing delta emitted | Retracts old, adds new; tenant total accurate |
+| Changed merge order | Exact integer sum/count remain identical |
+| `double` under varied merge orders | Validate within error tolerance, not bit-identity |
+| Schema-invalid rows | Rejected/quarantined per rules before aggregation |
+| Reference snapshot shifts between workers | Version mismatch detected; never mix rule versions |
 
-### 16.2. Một bài test đối chiếu trực tiếp
+### 16.2. Direct comparison test
 
 ~~~java
 import java.util.*;
@@ -954,27 +953,27 @@ if (count != rows.size()) {
 }
 ~~~
 
-Đặt đoạn test trong phương thức có `throws Exception` (hoặc bắt `InterruptedException/ExecutionException`). `count` chỉ đủ chứng minh khi tính đúng mỗi bản ghi một lần trong dữ liệu đã validate; nên đối chiếu **cả sum theo khóa, danh sách khóa và count** như `Map.equals` ở trên.
+Place this snippet inside a method declaring `throws Exception` (or catch `InterruptedException/ExecutionException`). `count` alone proves correctness only when each validated record counts once; always compare **per-key sums, key sets, and counts** via `Map.equals` above.
 
-Test này kiểm tra bộ mô phỏng một JVM; muốn kết luận an toàn trong hệ phân tán cần thêm fault injection ở các điểm: worker chết sau khi ghi partial, reducer chết giữa merge, sink commit thành công nhưng checkpoint lỗi, lease hết hạn, partition rebalance và late correction.
+This tests the single-JVM simulator; proving distributed safety also needs fault injection: worker crash after partial write, reducer crash mid-merge, sink commit success with checkpoint failure, lease expiration, partition rebalance, and late corrections.
 
-### 16.3. Property-based test quan trọng
+### 16.3. Important property-based tests
 
-Với một tập dữ liệu đã chốt, phép cộng chính xác và grouping đúng:
+Given a frozen dataset, exact addition, and valid grouping:
 
-1. **Partition invariance:** chia đầu vào thành các nhóm con **không giao nhau** theo nhiều cách, merge lại được cùng map kết quả.
-2. **Merge associativity:** với ba partial bất kỳ, gộp trái hay phải cho cùng giá trị số học.
-3. **Identity:** merge với map rỗng không đổi kết quả.
-4. **Conservation:** tổng count sau merge bằng số bản ghi đủ điều kiện.
-5. **Group integrity:** một bản ghi thuộc đúng một GroupKey nếu báo cáo không có fan-out.
-6. **Retry idempotency:** phát lại kết quả partition đã commit không tăng sum/count lần thứ hai.
-7. **No publish on failure:** thiếu bất kỳ partition bắt buộc nào thì bản công bố toàn cục chưa được xem là thành công.
+1. **Partition invariance:** split input into **disjoint** subsets in multiple ways; merging yields the exact same result map.
+2. **Merge associativity:** for any three partials, left- or right-associated merges give the same arithmetic value.
+3. **Identity:** merging with an empty map leaves results unchanged.
+4. **Conservation:** post-merge total count equals eligible record count.
+5. **Group integrity:** one record belongs to one `GroupKey` if the report has no fan-out.
+6. **Retry idempotency:** re-delivering a committed partition partial never increments sum/count twice.
+7. **No publish on failure:** missing any required partition forbids marking global publication successful.
 
-Các bất biến không thể phát hiện **mọi** sai sót ngữ nghĩa, vì vậy vẫn cần kiểm tra grain, đơn vị tiền, quality rule và lineage dữ liệu nguồn.
+Invariants cannot catch **all** semantic bugs, so also verify grain, currency units, quality rules, and source data lineage.
 
-## 17. Bài tập thực hành có đáp án
+## 17. Practice Exercise with Answers
 
-Một job tổng hợp số lượng và tiền theo `(tenantId,region)` từ snapshot hiện hành. Ba worker có các partial:
+A job aggregates order count and amount by `(tenantId,region)` from a current snapshot. Three workers produce partials:
 
 | Worker | Key | sumCents | count |
 | --- | --- | ---: | ---: |
@@ -985,59 +984,59 @@ Một job tổng hợp số lượng và tiền theo `(tenantId,region)` từ sn
 | W3 | (A,HCM) | 0 | 1 |
 | W3 | (B,HCM) | 15000 | 1 |
 
-**Câu hỏi 1.** Sau merge, kết quả theo khóa là gì?
+**Question 1.** After merging, what are the per-key results?
 
-**Đáp án:**
+**Answer:**
 
 - `(A,HCM): sum=30000,count=4`.
 - `(A,HN): sum=7000,count=1`.
 - `(B,HCM): sum=20000,count=2`.
 
-Toàn bộ là `sum=57000,count=7`. Có một bản ghi giá trị 0 ở A/HCM, nên count vẫn tăng.
+Overall: `sum=57000,count=7`. One zero-amount record exists in A/HCM, so count still increments.
 
-**Câu hỏi 2.** Vì sao không để mọi worker trực tiếp cộng vào một `HashMap` chung?
+**Question 2.** Why not let every worker add directly into a shared `HashMap`?
 
-**Đáp án:** `HashMap` không an toàn khi nhiều thread cùng sửa. Dùng `ConcurrentHashMap.merge` có thể giúp cập nhật nguyên tử từng khóa, nhưng vẫn có thể tranh chấp ở nhóm nóng. Map cục bộ giúp gom nhiều bản ghi thành ít entry merge.
+**Answer:** `HashMap` is unsafe under concurrent multi-thread modifications. Using `ConcurrentHashMap.merge` makes per-key updates atomic, yet hot groups still contend. Local maps consolidate many records into fewer merge entries.
 
-**Câu hỏi 3.** Nếu W2 lỗi sau khi ghi partial rồi chạy lại, reducer có được nhận cả W2 cũ và W2 mới không?
+**Question 3.** If W2 fails after writing its partial and retries, may the reducer accept both old W2 and new W2?
 
-**Đáp án:** Không, trừ khi chúng thật sự đại diện **hai partition đầu vào khác nhau**. Với retry cùng partition, chỉ một partial đã commit được đóng góp vào kết quả toàn cục.
+**Answer:** No, unless they genuinely represent **two distinct input partitions**. For a retry of the same partition, only one committed partial may contribute to the global total.
 
-**Câu hỏi 4.** Nếu chỉ biết average của W1 là 8500 và average của W2 trên 3 dòng là khoảng 8333.33, có lấy trung bình hai số để có average chung không?
+**Question 4.** Given only W1's average 8500 and W2's average ~8333.33 across 3 rows, can we average those two numbers for the overall average?
 
-**Đáp án:** Không. Phải lấy `(sumW1+sumW2)/(countW1+countW2)` vì worker có số lượng bản ghi khác nhau; tránh làm tròn average cục bộ trước khi hợp nhất.
+**Answer:** No. Compute `(sumW1+sumW2)/(countW1+countW2)` because workers processed different record counts; avoid rounding local averages before merging.
 
-**Câu hỏi 5.** Nếu trong nguồn có DH01 revision 1 amount=10000 và revision 2 amount=12000, mỗi worker xử lý một revision, có cộng thành 22000 không?
+**Question 5.** If the source has DH01 revision 1 `amount=10000` and revision 2 `amount=12000` processed by different workers, should they be summed to 22000?
 
-**Đáp án:** Không nếu chỉ số là **giá trị đơn hiện hành**. Phải chọn revision 2 (hoặc áp delta hợp lệ) rồi mới tổng hợp. Local merge không tự hiểu revision hay tombstone.
+**Answer:** No if the metric represents **current entity values**. Select revision 2 (or apply valid deltas) before aggregating. Local merge does not infer revisions or tombstones.
 
-**Câu hỏi 6.** Nếu merge dùng `double`, đổi cây merge có thể tạo output khác dù dữ liệu giống không?
+**Question 6.** If merging uses `double`, can changing the merge tree yield different output for identical input?
 
-**Đáp án:** Có. Dấu phẩy động có sai số và phép cộng không kết hợp chính xác; dùng số học phù hợp contract hoặc quy tắc sai số/tái lập định trước.
+**Answer:** Yes. Floating-point arithmetic has rounding errors and is not strictly associative; use contract-appropriate arithmetic or predefined error tolerances/numerical algorithms.
 
-**Câu hỏi 7.** Nếu tất cả event thuộc một GroupKey, chia theo GroupKey có giải quyết được hot key không?
+**Question 7.** If all events hit a single `GroupKey`, does partitioning by `GroupKey` fix the hot key?
 
-**Đáp án:** Chưa chắc: một owner có thể thành nút nghẽn. Có thể local pre-aggregate ở nhiều worker rồi gộp partial, nếu phép toán cho phép và không phá xử lý revision theo thực thể.
+**Answer:** Not necessarily: that single owner becomes a bottleneck. Local pre-aggregation across workers followed by a merge helps if the operation permits and does not break per-entity revision ordering.
 
-**Câu hỏi 8.** Với count window 100 bản ghi theo sensor, có thể merge các count cục bộ mà không giữ thứ tự không?
+**Question 8.** For a count window of 100 sensor readings, can local counts be merged without preserving order?
 
-**Đáp án:** Không đủ để giữ **ranh giới từng cửa sổ**. Cần ordinal/source order và trạng thái cửa sổ đủ thông tin; cộng count toàn kỳ chỉ cho tổng số bản ghi chứ không xác định từng nhóm 100 mẫu.
+**Answer:** Not enough to preserve **individual window boundaries**. You need ordinals/source ordering and sufficient window state; summing counts over the whole period only yields total readings, not 100-sample group boundaries.
 
-## 18. Checklist quyết định local-merge
+## 18. Local-Merge Decision Checklist
 
-Trước khi chọn worker-local aggregation, hãy kiểm tra:
+Before choosing worker-local aggregation, check:
 
-- **Grain:** mỗi bản ghi đóng góp một lần hay là phiên bản/điều chỉnh của thực thể?
-- **GroupKey:** có đầy đủ tenant, nguồn, currency, thời gian/cửa sổ cần thiết?
-- **Partition coverage:** các phần input có không chồng lặp và bao phủ đủ tập?
-- **State:** dữ liệu cần tích lũy có merge được không; identity/associativity/tie-breaker đã rõ?
-- **Numerics:** số nguyên/decimal có giới hạn và rounding phù hợp? Có kiểm soát tràn?
-- **Contention:** nhóm nóng nhiều hay ít; shared map có thực sự là nút nghẽn?
-- **Memory:** tổng số partial entry có vượt RAM/GC không; có spill/bounded concurrency?
-- **Parallel API:** có tránh side effect vào map chia sẻ? Collector/combiner có đúng?
-- **Distributed:** shuffle, keyed ownership, source generation và schema/rule version nhất quán?
-- **Retry:** chỉ một partial được commit cho mỗi partition logic?
-- **Publication:** reducer đã kiểm tra đủ partitions và đối soát trước khi công bố?
-- **Verification:** có test nhiều worker count, merge tree, skew, retry/crash, overflow và late correction?
+- **Grain:** does each record contribute once, or represent an entity version/adjustment?
+- **GroupKey:** does it include required tenant, source, currency, and time/window fields?
+- **Partition coverage:** are input slices non-overlapping and collectively exhaustive?
+- **State:** is the accumulated data mergeable; are identity, associativity, and tie-breakers clear?
+- **Numerics:** do integer/decimal types have proper bounds and rounding? Is overflow checked?
+- **Contention:** are hot groups common; is a shared map actually bottlenecking?
+- **Memory:** could total partial entries exceed RAM/GC; is spill or bounded concurrency needed?
+- **Parallel API:** are shared-map side effects avoided; are collectors/combiners valid?
+- **Distributed:** are shuffle, keyed ownership, source generations, and schema/rule versions consistent?
+- **Retries:** is at most one partial committed per logical partition?
+- **Publication:** does the reducer verify complete partition coverage and reconcile before publishing?
+- **Verification:** are there tests across worker counts, merge trees, skew, retries/crashes, overflow, and late corrections?
 
-**Kết luận:** Khi phép tổng hợp có **trạng thái trung gian gộp được**, mỗi worker tự tính kết quả cục bộ rồi hợp nhất thường là chiến lược hiệu quả để giảm truy cập liên tục vào shared mutable state, đặc biệt khi nhiều bản ghi thuộc ít nhóm nóng. Tuy vậy, lợi ích hiệu năng phải được đo trên workload thật, còn tính đúng phải dựa trên **grain, khóa, ranh giới partition, tính chất phép merge, số học, retry và checkpoint**. Trong DATA_PROCESSING, thiết kế này giúp Java Collections/Stream API và pipeline batch, streaming, phân tán có thể mở rộng mà không đánh đổi sự chính xác của dữ liệu chỉ để tăng số luồng.
+**Conclusion:** When an aggregation has **mergeable intermediate state**, having each worker compute local results before merging is often an effective strategy to eliminate continuous contention on shared mutable state—especially when many records hit a small number of hot groups. Even so, performance gains must be measured on real workloads, while correctness relies on **grain, keys, partition boundaries, merge properties, arithmetic, retries, and checkpoints**. In DATA_PROCESSING, this design lets Java Collections/Stream API and batch, streaming, and distributed pipelines scale without trading data accuracy for extra threads.

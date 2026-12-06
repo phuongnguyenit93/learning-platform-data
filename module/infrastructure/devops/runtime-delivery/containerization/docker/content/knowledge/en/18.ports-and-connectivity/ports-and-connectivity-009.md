@@ -1,29 +1,29 @@
-# Chẩn đoán cổng trùng, kết nối bị từ chối và kết nối hết thời gian chờ
+# Diagnosing Port Conflicts, Connection Refused, and Connection Timeouts
 
-Một dịch vụ chạy trong Docker có thể báo `port is already allocated` ngay lúc khởi tạo, còn một client khác lại báo `Connection refused` hoặc `Connection timed out` khi cố gọi API. Ba thông báo này **không mô tả cùng một vấn đề**. Chúng xảy ra ở những vị trí khác nhau trong đường đi của kết nối, nên cần các bước kiểm tra và cách sửa khác nhau.
+A service running in Docker may fail with `port is already allocated` right at startup, while another client receives `Connection refused` or `Connection timed out` when calling an API. These three messages **do not describe the same problem**. They occur at different stages along the connection path, so each requires distinct checks and fixes.
 
-- **Cổng trùng / bind thất bại:** Docker Engine hoặc ứng dụng không chiếm được cổng/IP mà nó muốn lắng nghe.
-- **Kết nối bị từ chối:** nỗ lực mở TCP connection đến địa chỉ/cổng đích nhận tín hiệu từ chối nhanh, thường do không có listener hoặc firewall chủ động từ chối.
-- **Kết nối hết thời gian chờ:** client không hoàn tất được một giai đoạn kết nối hoặc không nhận đủ phản hồi trong giới hạn thời gian. Cần xác định **timeout ở DNS, TCP connect, TLS hay HTTP response**.
+- **Port conflict / bind failure:** Docker Engine or the application cannot claim the port/IP it wants to listen on.
+- **Connection refused:** an attempt to open a TCP connection to the target address/port receives a prompt rejection signal, typically because nothing is listening or a firewall actively rejects it.
+- **Connection timed out:** the client fails to complete a connection phase or receive a complete response within its deadline. You must determine whether **the timeout occurred during DNS, TCP connect, TLS, or HTTP response**.
 
-Trong chương **Cổng và kết nối** của module Docker, bài này đưa ra quy trình chẩn đoán có bằng chứng cho Docker Engine, Dockerfile, user-defined bridge, Docker Compose và hệ thống CI/CD, đồng thời liên hệ tới kiểm soát tài nguyên, logging, bảo mật và vận hành. Mục tiêu là tìm được **lớp lỗi đầu tiên** thay vì đổi cổng, mở firewall hoặc chạy container đặc quyền theo suy đoán.
+Within the **Ports and Connectivity** chapter of the Docker module, this lesson provides an evidence-based diagnostic workflow for Docker Engine, Dockerfiles, user-defined bridges, Docker Compose, and CI/CD pipelines, linking to resource controls, logging, security, and operations. The goal is finding the **first failing layer** rather than guessing by changing ports, opening firewalls, or running privileged containers.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **host IP**, **host port**, **container IP**, **container port** và địa chỉ `localhost` theo network namespace.
-2. Đọc cú pháp `docker run -p` và Compose `ports:`, kiểm tra published ports bằng `docker ps`, `docker port` và `docker inspect`.
-3. Tách lỗi **host port bị chiếm** khỏi lỗi **ứng dụng trong container bind sai địa chỉ/cổng**.
-4. Đọc kết quả `curl -v`, `--connect-timeout`, `--max-time` và phân biệt TCP connect timeout với HTTP response timeout.
-5. Kiểm tra network, DNS, firewall, port listener và health của ứng dụng theo trình tự không phá hủy dữ liệu.
-6. Tái hiện ba tình huống bằng lab độc lập, tránh đổi firewall hoặc gửi traffic tới địa chỉ ngẫu nhiên.
-7. Hiểu giới hạn của môi trường Linux, Docker Desktop trên Windows/macOS, remote Docker context và proxy.
-8. Đề xuất biện pháp sửa lỗi an toàn cho Compose/production mà không vô tình công bố database, admin API hoặc secret.
+1. Distinguish **host IP**, **host port**, **container IP**, **container port**, and `localhost` by network namespace.
+2. Read `docker run -p` and Compose `ports:` syntax, and inspect published ports with `docker ps`, `docker port`, and `docker inspect`.
+3. Separate **host port already in use** errors from **wrong bind address/port inside the container**.
+4. Read `curl -v`, `--connect-timeout`, and `--max-time` outputs, and distinguish a TCP connect timeout from an HTTP response timeout.
+5. Inspect networks, DNS, firewalls, port listeners, and application health in a non-destructive order.
+6. Reproduce all three scenarios with isolated labs without altering firewalls or sending traffic to random external IPs.
+7. Understand environment limits across Linux, Docker Desktop on Windows/macOS, remote Docker contexts, and proxies.
+8. Propose safe fixes for Compose/production without accidentally exposing databases, admin APIs, or secrets.
 
-## 1. Mô hình kết nối: một request phải đi qua những đâu?
+## 1. Connection Model: What Does a Request Traverse?
 
-Hãy xét Nginx trong container lắng nghe cổng `80` và được publish thành `127.0.0.1:18090:80` trên host. Đây là **cú pháp minh họa, chưa cần chạy ngay**; Lab A ở phần 6 sẽ tạo đúng container này **một lần** để tránh chiếm port trước bài thực hành:
+Consider Nginx in a container listening on port `80` and published as `127.0.0.1:18090:80` on the host. This is **illustrative syntax—do not run it yet**; Lab A in Section 6 creates this exact container **once** so the port stays free prior to the exercise:
 
 ~~~bash
 docker run -d --name ports-lab-first \
@@ -31,114 +31,114 @@ docker run -d --name ports-lab-first \
   nginx:alpine
 ~~~
 
-Trên Bash/zsh, ký hiệu `\` ở cuối dòng nối lệnh; khi dùng PowerShell, hãy nhập lệnh `docker run` thành **một dòng** hoặc dùng cú pháp tiếp dòng riêng của PowerShell.
+In Bash/zsh, `\` continues a command across lines; in PowerShell, enter the `docker run` command on **one line** or use PowerShell's own line-continuation syntax.
 
 ~~~mermaid
 flowchart LR
-    H["HTTP client trên host\n127.0.0.1:18090"] --> P["Docker publish / NAT / proxy\nhost port 18090"]
-    P --> B["Container IP trên bridge\ncontainer port 80"]
-    B --> L["Nginx lắng nghe\n0.0.0.0:80"]
-    C["Container khác cùng bridge"] -->|"http://CONTAINER_IP:80\nnếu network policy cho phép"| B
+    H["HTTP client on host\n127.0.0.1:18090"] --> P["Docker publish / NAT / proxy\nhost port 18090"]
+    P --> B["Container IP on bridge\ncontainer port 80"]
+    B --> L["Nginx listening\n0.0.0.0:80"]
+    C["Other container on same bridge"] -->|"http://CONTAINER_IP:80\nif network policy allows"| B
 ~~~
 
-Trong một request thực tế, đường đi còn có thể gồm DNS, TCP handshake, TLS handshake, reverse proxy, HTTP routing và ứng dụng. **Vị trí lỗi quyết định cách kiểm tra.** Cần tránh kết luận “Docker mạng lỗi” từ một thông báo HTTP bất kỳ.
+In a real request, the path can also involve DNS, TCP handshake, TLS handshake, reverse proxies, HTTP routing, and the application. **Where it fails dictates how to check it.** Never jump to "Docker networking is broken" from an arbitrary HTTP error.
 
-| Vị trí | Ví dụ | Chức năng |
+| Location | Example | Purpose |
 | --- | --- | --- |
-| Địa chỉ host | `127.0.0.1` | Giới hạn kết nối từ host vào loopback theo cấu hình publish |
-| Cổng host | `18090` | Cổng TCP được Docker công bố trên host/backend |
-| Địa chỉ container | IP thuộc bridge, có thể thay đổi | Đích chuyển tiếp vào container |
-| Cổng container | `80` | Cổng ứng dụng thực sự lắng nghe |
-| Bind address ứng dụng | `0.0.0.0:80` hoặc `127.0.0.1:80` | Quyết định interface nào trong **container** nhận kết nối |
-| Tên DNS nội bộ | `web`/`api` trên user-defined bridge | Giúp container khác tìm endpoint mà không hard-code IP |
+| Host address | `127.0.0.1` | Restricts host connections to loopback per publish config |
+| Host port | `18090` | TCP port published by Docker on the host/backend |
+| Container address | Bridge IP; can change | Forwarding target into the container |
+| Container port | `80` | Port the application actually listens on |
+| App bind address | `0.0.0.0:80` or `127.0.0.1:80` | Controls which interfaces inside the **container** accept connections |
+| Internal DNS name | `web`/`api` on user-defined bridge | Lets other containers locate endpoints without hardcoding IPs |
 
-### 1.1. Chỉ thị EXPOSE không mở cổng host
+### 1.1. The `EXPOSE` Instruction Does Not Open a Host Port
 
-Dockerfile có thể chứa:
+A Dockerfile may contain:
 
 ~~~dockerfile
 EXPOSE 8080
 ~~~
 
-`EXPOSE` chỉ ghi **metadata** về cổng ứng dụng dự kiến sử dụng. Nó không tạo socket, không buộc ứng dụng lắng nghe và không tự publish host port. Muốn host kết nối tới một dịch vụ trên bridge, thường cần `docker run -p` hoặc Compose `ports:`; còn **container cùng user-defined bridge** thường có thể gọi bằng tên service và cổng container mà không cần publish.
+`EXPOSE` records only **metadata** about the port the app expects to use. It creates no socket, forces no process to listen, and does not publish a host port. For the host to reach a service on a bridge, you usually need `docker run -p` or Compose `ports:`; **containers on the same user-defined bridge** can normally connect using service name and container port without publishing.
 
-Ngược lại, một ứng dụng có thể lắng nghe cổng `8080` dù Dockerfile không có `EXPOSE 8080`. Để kiểm tra cổng đang hoạt động, phải quan sát ứng dụng và kết quả mạng, không chỉ đọc Dockerfile.
+Conversely, an app can listen on port `8080` even if the Dockerfile omits `EXPOSE 8080`. To verify active ports, observe the running app and network behavior, not just the Dockerfile.
 
-### 1.2. Localhost của host khác localhost của container
+### 1.2. Host Localhost Differs from Container Localhost
 
-Mỗi container trên bridge có network namespace riêng:
+Each container on a bridge has its own network namespace:
 
-- `127.0.0.1:8080` **bên trong** container `api` là loopback của `api`.
-- `127.0.0.1:8080` **bên trong** container `frontend` là loopback của `frontend`, không tự chuyển tới `api`.
-- `127.0.0.1:18090` **trên host** là published endpoint nếu Docker đã publish đúng IP và cổng.
-- Từ container `frontend` cùng user-defined bridge, thường dùng `http://api:8080` thay vì host-published port.
+- `127.0.0.1:8080` **inside** container `api` is `api`'s loopback.
+- `127.0.0.1:8080` **inside** container `frontend` is `frontend`'s loopback, not automatically forwarded to `api`.
+- `127.0.0.1:18090` **on the host** is the published endpoint if Docker published that IP and port.
+- From container `frontend` on the same user-defined bridge, call `http://api:8080` instead of the host-published port.
 
-Điều này đặc biệt quan trọng khi ứng dụng chỉ bind `127.0.0.1` trong container. Dù Docker đã publish `18090:8080`, request chuyển tới **container IP:8080** vẫn có thể thất bại vì listener chỉ nhận loopback nội bộ.
+This matters especially when an app binds only `127.0.0.1` inside the container. Even though Docker published `18090:8080`, requests forwarded to **container IP:8080** fail because the listener accepts internal loopback only.
 
-### 1.3. TCP khác HTTP, TLS và DNS
+### 1.3. TCP Differs from HTTP, TLS, and DNS
 
-Một kết nối HTTP/TLS thường trải qua:
+An HTTP/TLS connection typically goes through:
 
 ~~~mermaid
 flowchart TD
-    A["Client có hostname URL"] --> B["DNS: tìm IP"]
+    A["Client has hostname URL"] --> B["DNS: look up IP"]
     B --> C["TCP: SYN / SYN-ACK / ACK"]
-    C --> D{"Dùng HTTPS?"}
-    D -->|Có| E["TLS handshake, xác minh certificate"]
-    D -->|Không| F["Gửi HTTP request"]
+    C --> D{"Using HTTPS?"}
+    D -->|Yes| E["TLS handshake, verify certificate"]
+    D -->|No| F["Send HTTP request"]
     E --> F
-    F --> G["Server xử lý và trả HTTP response"]
+    F --> G["Server processes and returns HTTP response"]
 ~~~
 
-**Lỗi DNS** như `Could not resolve host` hoặc `getaddrinfo ENOTFOUND` xảy ra trước khi có TCP connection tới IP mong muốn. **Lỗi TCP connect** như `Connection refused` hoặc `Connection timed out` không phải HTTP `404`/`500`. **Lỗi TLS** như `certificate verify failed` xảy ra sau một phần của kết nối mạng. **HTTP 503** cho thấy bạn đã nhận được response HTTP từ một thành phần nào đó, dù ứng dụng phía sau có thể chưa sẵn sàng.
+**DNS errors** like `Could not resolve host` or `getaddrinfo ENOTFOUND` happen before any TCP connection to the intended IP. **TCP connect errors** like `Connection refused` or `Connection timed out` are not HTTP `404`/`500`. **TLS errors** like `certificate verify failed` happen partway through connecting. **HTTP 503** proves you received an HTTP response from some component, even if the backend behind it is not ready.
 
-## 2. Khi Docker báo cổng trùng: lỗi nằm ở host binding
+## 2. When Docker Reports a Port Conflict: The Error Is in Host Binding
 
-Một thông báo thường gặp khi tạo container:
+A common error during container creation:
 
 ~~~text
 Bind for 0.0.0.0:8080 failed: port is already allocated
 ~~~
 
-Hoặc:
+Or:
 
 ~~~text
 driver failed programming external connectivity ... bind: address already in use
 ~~~
 
-Đây là các ví dụ thông báo, cách diễn đạt thực tế thay đổi theo phiên bản Docker/network backend. Lỗi thường xuất hiện vì **một process/container khác đã chiếm host IP:port tương ứng**, hoặc có xung đột quy tắc cấp phát host port. Nó không nhất thiết nói rằng cổng **trong container** bị chiếm.
+These are sample messages; exact phrasing varies by Docker version and network backend. The error usually occurs because **another process or container already holds that host IP:port**, or there is a host port allocation conflict. It does not normally mean the port **inside the container** is occupied.
 
-### 2.1. Một host port không tự dùng được cho hai listener giống nhau
+### 2.1. One Host Port Cannot Normally Serve Two Identical Listeners
 
-Hai container này cùng yêu cầu `127.0.0.1:18090` trên cùng Docker Engine:
+These two containers both ask for `127.0.0.1:18090` on the same Docker Engine:
 
 ~~~bash
 docker run -d --name ports-lab-first -p 127.0.0.1:18090:80 nginx:alpine
 docker run -d --name ports-lab-conflict -p 127.0.0.1:18090:80 nginx:alpine
 ~~~
 
-Nếu container đầu đã chiếm cổng và không có cơ chế chia sẻ đặc biệt, lệnh thứ hai dự kiến thất bại. **Đây là thí nghiệm có chủ ý**, không phải hướng dẫn sửa lỗi bằng cách cưỡng bức dừng container đầu tiên.
+Once the first container claims the port without special sharing mechanisms, the second command is expected to fail. **This is an intentional experiment**, not a prompt to forcefully stop the first container.
 
-Nhưng hai container có thể dùng **cổng container giống nhau** và **host ports khác nhau**:
+However, two containers can share the **same container port** with **different host ports**:
 
 ~~~bash
 docker run -d --name ports-lab-second -p 127.0.0.1:18091:80 nginx:alpine
 ~~~
 
-`ports-lab-first` và `ports-lab-second` đều lắng nghe **container port 80** độc lập, vì chúng nằm trong network namespaces khác nhau. Khác biệt quan trọng là `18090` và `18091` ở phía host.
+`ports-lab-first` and `ports-lab-second` both listen independently on **container port 80** because they sit in separate network namespaces. What differs is `18090` vs. `18091` on the host side.
 
-Trên một Engine bình thường, host IP cũng tham gia quyết định xung đột: binding `127.0.0.1:18090` và binding vào một địa chỉ host khác có thể cùng tồn tại **tùy interface, quy tắc publish và cách Docker thực thi**. Nhưng binding wildcard `0.0.0.0:18090` thường xung đột với listener dùng cùng cổng trên một giao diện IPv4 tương ứng. Với IPv6 (`::`), dual-stack và proxy, phải kiểm tra kết quả thực tế thay vì suy đơn giản từ chuỗi IP.
+On a standard Engine, the host IP also determines conflicts: binding `127.0.0.1:18090` and binding another host IP can coexist **depending on interfaces, publish rules, and Docker implementation**. By contrast, wildcard binding `0.0.0.0:18090` typically conflicts with a listener using the same port on a matching IPv4 interface. For IPv6 (`::`), dual-stack, and proxies, check actual Engine behavior instead of guessing from IP strings.
 
-### 2.2. Phân biệt container chiếm port và process host chiếm port
+### 2.2. Distinguishing a Container Holding the Port vs. a Host Process
 
-Port host có thể đã được chiếm bởi:
+A host port may already be claimed by:
 
-1. Container khác đang publish chính port đó.
-2. Một web server/process trực tiếp trên host.
-3. Một reverse proxy, service development, IDE, VPN/proxy hoặc ứng dụng khác.
-4. Network forwarding/daemon backend có listener chưa được dọn kịp thời hoặc policy riêng.
+1. Another container publishing that port.
+2. A web server or process running directly on the host.
+3. A reverse proxy, dev service, IDE, VPN/proxy, or other application.
+4. Network forwarding or a daemon backend listener not yet cleaned up or governed by its own policy.
 
-Đầu tiên tìm mapping Docker:
+First check Docker mappings:
 
 ~~~bash
 docker ps --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}"
@@ -147,92 +147,92 @@ docker port ports-lab-first
 docker inspect --format '{{json .NetworkSettings.Ports}}' ports-lab-first
 ~~~
 
-Nếu port không xuất hiện trong `docker ps`, điều đó **không chứng minh** host port đang trống; một process ngoài Docker vẫn có thể sở hữu nó. Cũng cần phân biệt container đang Running với container Create/Exited sau khi Docker thất bại ở bước network setup.
+If the port does not appear in `docker ps`, that **does not prove** the host port is free; a non-Docker process on the host can still own it. Also distinguish Running containers from Created/Exited containers left behind when Docker failed during network setup.
 
-### 2.3. Kiểm tra process đang listen trên host
+### 2.3. Checking Processes Listening on the Host
 
-Trên Linux có các công cụ tương ứng:
+On Linux, use corresponding socket tools:
 
 ~~~bash
 sudo ss -lntp '( sport = :18090 )'
 sudo lsof -nP -iTCP:18090 -sTCP:LISTEN
 ~~~
 
-Không phải host nào cũng có `lsof`, và kết quả `ss` phụ thuộc quyền truy cập. Trên một số cấu hình Docker sử dụng NAT/iptables/nftables, published port có thể không tương ứng với một process `docker-proxy` đang hiện trong output `ss`. Vì vậy kết hợp dữ liệu **Docker inspect** và host socket/firewall, không dựa vào một công cụ.
+Not every host has `lsof`, and `ss` details depend on permissions. On Docker configurations using NAT/iptables/nftables, a published port may not correspond to a `docker-proxy` process visible in `ss`. Always combine **Docker inspect** with host socket/firewall checks rather than relying on one tool.
 
-Trên Windows PowerShell (khi có quyền cần thiết):
+On Windows PowerShell (with appropriate privileges):
 
 ~~~powershell
 Get-NetTCPConnection -LocalPort 18090 -State Listen -ErrorAction SilentlyContinue
 Get-Process -Id 1234
 ~~~
 
-`1234` là **ví dụ PID**; thay bằng `OwningProcess` thực tế từ `Get-NetTCPConnection`. Windows cũng có `netstat -ano` và công cụ Resource Monitor. Khi Docker Desktop sử dụng VM/backend, kết quả host có thể không hiển thị tất cả network forwarding giống Linux Engine; cần đối chiếu với Docker CLI.
+`1234` is an **example PID**; replace it with the real `OwningProcess` returned by `Get-NetTCPConnection`. Windows also provides `netstat -ano` and Resource Monitor. When Docker Desktop runs a VM/backend, host results may not display all network forwarding the way Linux Engine does; cross-check with Docker CLI.
 
-Trên macOS:
+On macOS:
 
 ~~~bash
 lsof -nP -iTCP:18090 -sTCP:LISTEN
 ~~~
 
-**Không kill process theo PID khi chưa biết nó là gì.** Nếu một service khác đang phục vụ traffic thật, hãy đổi host port, cấu hình reverse proxy hoặc điều phối lại lịch triển khai theo quy trình, thay vì dừng ngẫu nhiên.
+**Never kill a process by PID before knowing what it is.** If another service serves live traffic, pick another host port, put a reverse proxy in front, or coordinate a maintenance window rather than killing processes blindly.
 
-### 2.4. Sửa lỗi host port đã dùng
+### 2.4. Resolving a Host Port Conflict
 
-Ba hướng phổ biến:
+Three common paths:
 
-- **Giữ service hiện tại, đổi host port của service mới:** ví dụ từ `18090:80` sang `18092:80` nếu port mới còn trống.
-- **Dùng reverse proxy:** chỉ một proxy publish `80`/`443`, định tuyến theo hostname/path đến các container backend bằng tên service trong network nội bộ.
-- **Giải phóng port đúng quy trình:** xác định chủ sở hữu, dừng/thay đổi service cũ khi có quyền và kế hoạch; không làm mất kết nối của dịch vụ khác.
+- **Keep the existing service, change the new service's host port:** e.g., from `18090:80` to `18092:80` if the new port is free.
+- **Use a reverse proxy:** have only the proxy publish `80`/`443` and route by hostname/path to backend containers using service names on an internal network.
+- **Free the port properly:** identify the owner and stop/reconfigure the old service only with authorization and a plan, without breaking other services.
 
-Không cần đổi cổng ứng dụng `80` của Nginx chỉ vì host port `18090` đã dùng. Port mapping cho phép **host port khác container port**.
+You do not need to change Nginx's container port `80` just because host port `18090` is occupied. Port mapping allows **the host port to differ from the container port**.
 
-## 3. Connection refused: bị từ chối ở đâu?
+## 3. Connection Refused: Where Was It Rejected?
 
-Trong TCP/IP, client gửi SYN để thiết lập kết nối. Nếu đích **chủ động từ chối**, client có thể nhận TCP RST và lập tức báo `Connection refused`/`ECONNREFUSED`. Điều này thường xảy ra khi không có process lắng nghe ở **địa chỉ và cổng đích** hoặc firewall dùng quy tắc reject.
+In TCP/IP, a client sends SYN to open a connection. If the destination **actively refuses**, the client can receive a TCP RST and immediately report `Connection refused`/`ECONNREFUSED`. This typically occurs when no process listens on **that destination address and port** or a firewall applies a reject rule.
 
 ~~~mermaid
 sequenceDiagram
     participant C as TCP client
-    participant S as Địa chỉ/cổng đích
+    participant S as Target address/port
     C->>S: SYN
-    S-->>C: RST (không có listener / reject)
+    S-->>C: RST (no listener / reject)
     Note over C: ECONNREFUSED / Connection refused
 ~~~
 
-Đây là mô hình giản lược cho kết nối TCP thông thường. Các cơ chế port-forwarding/proxy có thể trả lỗi theo cách khác nếu Docker chấp nhận kết nối ở host nhưng không nối được tới listener trong container.
+This is a simplified diagram for standard TCP connections. Port-forwarding/proxy implementations may surface errors differently if Docker accepts the connection on the host yet cannot reach a listener inside the container.
 
-### 3.1. Những nguyên nhân thường gặp
+### 3.1. Common Causes
 
-| Tình huống | Kết quả có thể thấy | Cách xác minh |
+| Scenario | Observable symptom | How to verify |
 | --- | --- | --- |
-| Ứng dụng chưa start hoặc đã crash | Refused ở cổng mục tiêu | `docker ps -a`, `docker logs`, exit code |
-| App bind sai cổng | Refused khi gọi cổng cấu hình cũ | Log startup, env `PORT`, socket listener |
-| App bind `127.0.0.1` thay vì `0.0.0.0` | Gọi qua container IP từ mạng khác thất bại | Kiểm tra cấu hình listen address bên trong container |
-| Host gọi một port chưa publish | Refused hoặc lỗi network khác | `docker port`/`inspect` |
-| Từ container dùng `localhost` để gọi container khác | Refused từ chính container client | Xác định network namespace, gọi service name đúng |
-| Container đang restart/crash-loop | Kết nối không ổn định, có thể refused | `docker events`, restart count, health/log |
-| Firewall chủ động reject | Refused nhanh | Kiểm tra policy và logs từ môi trường có quyền |
-| Port forwarding tới container port không có listener | Refused, reset hoặc empty reply tùy backend | Kiểm tra publish mapping **và** listener |
+| App not started or crashed | Refused on target port | `docker ps -a`, `docker logs`, exit code |
+| App bound the wrong port | Refused when calling old configured port | Startup logs, `PORT` env var, socket listener |
+| App bound `127.0.0.1` instead of `0.0.0.0` | Calling container IP from another network fails | Check listen address config inside container |
+| Host called an unpublished port | Refused or other network error | `docker port`/`inspect` |
+| Container used `localhost` to call another container | Refused from inside the client container itself | Verify network namespace; call right service name |
+| Container restarting / crash-looping | Intermittent connectivity, may be refused | `docker events`, restart count, health/logs |
+| Firewall actively rejecting | Prompt refusal | Check policy and logs from authorized environment |
+| Port forwarding to container port without listener | Refused, reset, or empty reply depending on backend | Check publish mapping **and** listener |
 
-**Không thể kết luận cổng host đang trùng chỉ vì client nhận refused.** Trùng port thường làm **dịch vụ không bind được khi khởi tạo**, còn refused là triệu chứng **một client cố kết nối tới endpoint không nhận**.
+**Do not conclude a host port conflict exists just because a client receives refused.** Port conflicts prevent a **service from binding at startup**, whereas refused means **a client connected to an endpoint with no accepting listener**.
 
-### 3.2. Địa chỉ bind của ứng dụng rất quan trọng
+### 3.2. Application Bind Address Is Critical
 
-Ví dụ ứng dụng Node.js hoặc Python trong container có thể bind:
+For example, a Node.js or Python app inside a container can bind:
 
 ~~~text
-127.0.0.1:3000    # chỉ nhận loopback trong chính container
-0.0.0.0:3000      # nhận trên các giao diện IPv4 của container
+127.0.0.1:3000    # accepts loopback inside this container only
+0.0.0.0:3000      # accepts across IPv4 interfaces of the container
 ~~~
 
-Nếu Docker publish `127.0.0.1:18093:3000` trên host, kết nối chuyển vào container IP:3000; ứng dụng chỉ bind loopback của container có thể không nhận. Cần cấu hình ứng dụng bind `0.0.0.0` khi muốn **container khác hoặc published port** truy cập, đồng thời giới hạn **địa chỉ publish ở host**, network membership và authentication để tránh mở rộng bề mặt tấn công.
+If Docker publishes `127.0.0.1:18093:3000` on the host, connections route to container IP:3000; an app bound only to container loopback may reject them. Configure the app to bind `0.0.0.0` when **other containers or published ports** need access, while restricting the **host publish address**, network membership, and authentication to avoid widening the attack surface.
 
-**Hai lớp bind riêng biệt:** `0.0.0.0` bên trong container giúp app nhận traffic qua bridge; `127.0.0.1` trong `-p 127.0.0.1:18093:3000` giúp giới hạn cách host công bố dịch vụ. Chúng không mâu thuẫn.
+**Two separate bind layers:** `0.0.0.0` inside the container lets the app accept bridge traffic; `127.0.0.1` in `-p 127.0.0.1:18093:3000` restricts how the host exposes the service. They do not contradict each other.
 
-### 3.3. Kiểm tra listener, không chỉ EXPOSE
+### 3.3. Inspect the Listener, Not Just `EXPOSE`
 
-Khi container có công cụ:
+When tools exist inside the container:
 
 ~~~bash
 docker exec APP_CONTAINER sh -c 'ss -lnt 2>/dev/null || netstat -lnt 2>/dev/null || echo "No listener tool available"'
@@ -240,22 +240,22 @@ docker logs --tail 100 APP_CONTAINER
 docker inspect --format '{{.State.Status}} {{.State.ExitCode}}' APP_CONTAINER
 ~~~
 
-`APP_CONTAINER` phải được thay bằng tên thật. Không phải image nào cũng có `sh`, `ss` hoặc `netstat`; với `scratch`/distroless, cần log, metrics, health endpoint hoặc debug container được phép thay vì cố cài tool vào production image.
+Replace `APP_CONTAINER` with the real name. Not every image includes `sh`, `ss`, or `netstat`; for `scratch`/distroless images, use logs, metrics, health endpoints, or an approved debug container instead of installing tools into production images.
 
-Trong Compose, còn cần kiểm tra `command`, `entrypoint`, biến môi trường `PORT` và config của app. Nhiều framework mặc định listen `127.0.0.1` trong môi trường phát triển, không phù hợp khi chuyển vào container.
+In Compose, also inspect `command`, `entrypoint`, the `PORT` env var, and app config. Many frameworks default to `127.0.0.1` in development, which breaks bridge accessibility inside containers.
 
-## 4. Timeout: phải biết giai đoạn nào đã hết giờ
+## 4. Timeout: Identify Which Phase Ran Out of Time
 
-“Timeout” không phải một mã lỗi duy nhất. Client có thể chờ DNS, TCP handshake, TLS handshake, dữ liệu HTTP đầu tiên hoặc toàn bộ response body. Một application client cũng có thể có timeout riêng cho connection pool, đọc socket, gọi database, xử lý request hoặc health check.
+"Timeout" is not one single error. A client may wait on DNS, TCP handshake, TLS handshake, first HTTP bytes, or the full response body. Application clients also enforce separate timeouts for connection pools, socket reads, database queries, request handling, or health checks.
 
 ~~~mermaid
 flowchart TD
-    A["Client bắt đầu request"] --> B["DNS lookup"]
+    A["Client starts request"] --> B["DNS lookup"]
     B --> C["TCP connect"]
-    C --> D["TLS handshake nếu HTTPS"]
-    D --> E["Gửi request"]
-    E --> F["Chờ response headers"]
-    F --> G["Đọc response body"]
+    C --> D["TLS handshake if HTTPS"]
+    D --> E["Send request"]
+    E --> F["Wait for response headers"]
+    F --> G["Read response body"]
     B -.-> T1["DNS timeout"]
     C -.-> T2["Connect timeout"]
     D -.-> T3["TLS handshake timeout"]
@@ -263,71 +263,71 @@ flowchart TD
     G -.-> T5["Transfer / total timeout"]
 ~~~
 
-### 4.1. TCP connection timeout
+### 4.1. TCP Connection Timeout
 
-Ở lớp TCP, client gửi SYN mà **không nhận được SYN-ACK hoặc phản hồi kết thúc phù hợp** trước deadline. Ví dụ firewall **DROP** gói, route tới dải IP không tới được, lỗi network path, mất kết nối VPN hoặc security group chưa cho phép. Client thường thử lại SYN theo chính sách TCP, khiến lỗi mất nhiều thời gian hơn lỗi chủ động từ chối.
+At the TCP layer, the client sends SYN and **receives neither SYN-ACK nor a terminal error** before its deadline. Examples include a firewall **DROP** rule, a route to an unreachable IP range, a broken network path, a dropped VPN, or an unpermitted security group. Clients usually retransmit SYN per TCP policy, making connect timeouts take noticeably longer than active refusals.
 
 ~~~mermaid
 sequenceDiagram
     participant C as TCP client
-    participant N as Đường mạng / firewall DROP
+    participant N as Network path / firewall DROP
     participant S as TCP server
     C->>N: SYN
-    Note over N: Gói bị drop hoặc mất
+    Note over N: Packet dropped or lost
     C->>N: SYN retransmission
-    Note over C: Hết connect deadline
-    C--xS: TCP connect không hoàn tất
+    Note over C: Connect deadline expires
+    C--xS: TCP connect incomplete
 ~~~
 
-Một kết nối TCP bị timeout **không đủ để khẳng định firewall đang chặn**. Có thể host sai IP, routing lỗi, subnet trùng, server tắt, DNS trả địa chỉ không phù hợp hoặc dịch vụ bị quá tải khiến handshake không hoàn tất. Cần kiểm tra DNS/route, TCP và log từ cả hai phía nếu có quyền.
+A TCP connection timeout **is not enough to prove a firewall is dropping packets**. The host could have the wrong IP, broken routing, overlapping subnets, a powered-off server, stale DNS, or an overloaded service failing to complete handshakes. Check DNS/routes, TCP state, and logs on both sides if permitted.
 
-### 4.2. HTTP response timeout
+### 4.2. HTTP Response Timeout
 
-TCP có thể đã kết nối thành công, client đã gửi HTTP request, nhưng ứng dụng **xử lý quá lâu** hoặc reverse proxy không chuyển đủ dữ liệu trước deadline. Khi đó lỗi không phải “cổng chưa mở”, mà là **đường ứng dụng sau khi kết nối**.
+TCP may already be connected and the HTTP request sent, yet the app **takes too long to process** or a reverse proxy fails to forward enough data before the deadline. Here the fault is not "port closed," but **post-connect application processing**.
 
-Ví dụ:
+Examples:
 
-- Backend chờ truy vấn database bị khóa hoặc truy cập dependency chậm.
-- Request bị xếp hàng vì CPU/RAM cạn hoặc thread/connection pool đầy.
-- Reverse proxy chờ upstream; timeout của proxy thấp hơn thời gian xử lý.
-- Server đã gửi headers nhưng body streaming chậm, client hết thời gian toàn request.
-- Client đặt timeout quá thấp so với công việc được phép thực hiện.
+- Backend waiting on a locked database query or slow downstream dependency.
+- Requests queued due to CPU/RAM exhaustion or full thread/connection pools.
+- Reverse proxy waiting on an upstream whose processing exceeds proxy timeout.
+- Server sent headers, then streamed the body too slowly and hit the total request deadline.
+- Client timeout set lower than the allowed work duration.
 
-Khi tăng timeout, phải đánh giá root cause và giới hạn tài nguyên. Nâng `--max-time` hoặc timeout trong proxy có thể làm request thành công nhưng **không sửa** bottleneck, deadlock hoặc lỗi service.
+Before increasing timeouts, examine root causes and resource limits. Raising `--max-time` or proxy timeouts might let requests finish without **fixing** bottlenecks, deadlocks, or failing services.
 
-### 4.3. DNS, TLS, HTTP cũng có lỗi riêng
+### 4.3. DNS, TLS, and HTTP Have Distinct Errors Too
 
-| Giai đoạn | Dấu hiệu | Bước điều tra |
+| Stage | Symptom | Investigation step |
 | --- | --- | --- |
 | DNS | `Could not resolve host`, `ENOTFOUND` | Hostname/service name, Docker network, resolver, DNS logs |
-| TCP connect | `Connection refused` | Listener, đúng IP:port, bind address, policy reject |
-| TCP connect | `Connection timed out` | Route, firewall DROP, network reachability, proxy |
-| TLS handshake | `SSL connection timeout` hoặc handshake failure | Certificate/SNI, proxy, TLS termination, thời gian |
-| TLS verification | `certificate verify failed`, `x509` | CA trust, SAN, chain, clock; không tắt verify |
-| HTTP headers/read | `Operation timed out`, upstream timeout | App logs, CPU/RAM, dependency, reverse proxy, request trace |
-| HTTP response | `502 Bad Gateway` | Proxy đã phản hồi; upstream lỗi/kết nối thất bại |
-| HTTP response | `504 Gateway Timeout` | Gateway/proxy hết thời gian đợi upstream |
-| HTTP response | `503 Service Unavailable` | Service chưa sẵn sàng hoặc quá tải theo logic server |
+| TCP connect | `Connection refused` | Listener, right IP:port, bind address, reject policy |
+| TCP connect | `Connection timed out` | Routes, firewall DROP, network reachability, proxy |
+| TLS handshake | `SSL connection timeout` or handshake failure | Certificate/SNI, proxy, TLS termination, system clock |
+| TLS verification | `certificate verify failed`, `x509` | CA trust, SANs, chain, clock; never disable verify |
+| HTTP headers/read | `Operation timed out`, upstream timeout | App logs, CPU/RAM, dependencies, reverse proxy, request trace |
+| HTTP response | `502 Bad Gateway` | Proxy responded; upstream errored or connection failed |
+| HTTP response | `504 Gateway Timeout` | Gateway/proxy timed out waiting on upstream |
+| HTTP response | `503 Service Unavailable` | Service unready or overloaded per server logic |
 
-HTTP `502/503/504` chứng minh **một thành phần HTTP đã tạo response**, không nhất thiết là backend cuối đã nhận request. Phải xác định response do ingress, reverse proxy, API gateway hay ứng dụng phát ra, rồi đọc log/trace tương ứng.
+HTTP `502/503/504` proves **some HTTP component generated a response**, not necessarily that the final backend received the request. Determine whether the response came from ingress, reverse proxy, API gateway, or app, and read its logs/traces.
 
-### 4.4. curl --connect-timeout và --max-time
+### 4.4. `curl --connect-timeout` and `--max-time`
 
-Curl hỗ trợ hai giới hạn dễ dùng để phân biệt:
+Curl offers two handy flags to separate phases:
 
 ~~~bash
 curl -v --connect-timeout 2 --max-time 8 http://127.0.0.1:18090/
 ~~~
 
-`--connect-timeout 2` đặt giới hạn cho **giai đoạn kết nối** (bao gồm các bước kết nối mà curl thực hiện, như DNS/TCP và TLS trong những trường hợp liên quan). `--max-time 8` đặt giới hạn cho **toàn bộ transfer**. Không nên mô tả `--connect-timeout` là “chỉ chờ SYN đúng hai giây” trong mọi tình huống.
+`--connect-timeout 2` caps the **connection phase** (covering connection steps curl performs, such as DNS/TCP and TLS where applicable). `--max-time 8` caps the **entire transfer**. Do not describe `--connect-timeout` as "waiting solely for SYN for exactly two seconds" in every scenario.
 
-Khi timeout xảy ra:
+When a timeout hits:
 
-- Nếu chưa có dòng `Connected to ...` trong output verbose và client báo connect deadline, ưu tiên xem DNS/TCP/proxy.
-- Nếu đã kết nối và gửi HTTP request mà vẫn chờ response, ưu tiên xem ứng dụng, reverse proxy và backend.
-- Dòng log của curl chỉ phản ánh kết nối của **client curl cụ thể**; nếu hệ thống dùng service mesh, proxy hoặc load balancer, cần đối chiếu đường đi thật.
+- If verbose output never prints `Connected to ...` and reports the connect deadline, check DNS/TCP/proxy first.
+- If it already connected and sent the HTTP request while waiting on the response, inspect the app, reverse proxy, and backend.
+- Curl's output reflects only **this curl client's** connection; if traffic passes through a service mesh, proxy, or load balancer, trace the full path.
 
-Bạn có thể in một số thời gian curl ghi nhận:
+You can print curl timing metrics:
 
 ~~~bash
 curl -sS -o /dev/null \
@@ -335,38 +335,38 @@ curl -sS -o /dev/null \
   --connect-timeout 3 --max-time 10 http://127.0.0.1:18090/
 ~~~
 
-Đây là ví dụ Bash/zsh; với PowerShell, nên nhập lệnh trên **một dòng**, dùng `curl.exe` và thay `/dev/null` bằng thiết bị đích phù hợp trên Windows (thường là `NUL`). Với HTTP không dùng TLS, trường `time_appconnect` thường bằng 0; các số là thời gian tính từ đầu request theo định nghĩa của curl, không phải các khoảng độc lập cần cộng lại. Nếu request thất bại trước giai đoạn nào đó, chỉ số tương ứng có thể là 0 hoặc không đầy đủ.
+This is a Bash/zsh example; in PowerShell, enter it on **one line**, invoke `curl.exe`, and replace `/dev/null` with the Windows null device (typically `NUL`). For plain HTTP without TLS, `time_appconnect` is normally 0; each value is cumulative elapsed time from the start of the request as defined by curl, not independent intervals to sum. If the request fails early, later timings may be 0 or incomplete.
 
-### 4.5. Đừng dùng IP “đen” ngẫu nhiên để tạo connect timeout
+### 4.5. Do Not Ping/SYN Random "Blackhole" IPs to Simulate Timeouts
 
-Một số hướng dẫn khuyên gửi SYN tới địa chỉ Internet bất kỳ để cố tạo timeout. Kết quả đó không tất định, có thể gây traffic không cần thiết và không phản ánh mạng Docker. Trong bài này, ta **không** thay firewall host và **không** quét IP của bên thứ ba. Thực hành timeout được tái hiện bằng một HTTP server cố ý phản hồi chậm trên loopback: đó là **response timeout**, không phải TCP connect timeout. Với connect timeout thật, nên phân tích từ môi trường test đã được cấp quyền và có network DROP/ACL được kiểm soát.
+Some guides suggest sending SYN packets to an arbitrary Internet IP to force a timeout. That is non-deterministic, generates unwanted external traffic, and does not reflect Docker networking. In this lesson, we **do not** alter host firewalls and **do not** scan third-party IPs. The timeout lab uses an intentionally slow HTTP server on loopback: that demonstrates a **response timeout**, not a TCP connect timeout. For real connect timeouts, analyze in an authorized test environment with controlled DROP/ACL rules.
 
-## 5. Quy trình chẩn đoán theo tầng, không đoán mò
+## 5. Layer-by-Layer Diagnostic Process, Not Guesswork
 
-Một trình tự thực tế:
+A practical sequence:
 
 ~~~mermaid
 flowchart TD
-    A["Request thất bại"] --> B{"Docker run/Compose tạo container được?"}
-    B -->|Không, bind/port allocated| C["Kiểm tra host IP:port đã được dùng"]
-    B -->|Có| D["docker ps -a + logs + inspect"]
-    D --> E{"Container running và app ready?"}
-    E -->|Không| F["Sửa startup/crash/health/resource"]
-    E -->|Có| G["Kiểm tra client gọi đúng endpoint"]
-    G --> H{"Có DNS resolution?"}
-    H -->|Không| I["Sửa network membership/name/DNS"]
-    H -->|Có| J{"TCP connect hoàn tất?"}
-    J -->|Refused| K["Kiểm tra listener, bind, port, REJECT"]
-    J -->|Timeout| L["Kiểm tra route, DROP, firewall, proxy"]
-    J -->|Có| M{"TLS/HTTP thành công?"}
-    M -->|TLS lỗi| N["Certificate/CA/SNI/handshake"]
-    M -->|HTTP timeout/5xx| O["Ứng dụng, upstream, resource, deadlines"]
-    M -->|Thành công| P["Xác nhận đúng chức năng và auth"]
+    A["Request failed"] --> B{"Did docker run/Compose create the container?"}
+    B -->|No, bind/port allocated| C["Check host IP:port already in use"]
+    B -->|Yes| D["docker ps -a + logs + inspect"]
+    D --> E{"Container running and app ready?"}
+    E -->|No| F["Fix startup/crash/health/resources"]
+    E -->|Yes| G["Check client calls right endpoint"]
+    G --> H{"DNS resolves?"}
+    H -->|No| I["Fix network membership/name/DNS"]
+    H -->|Yes| J{"TCP connect completes?"}
+    J -->|Refused| K["Check listener, bind, port, REJECT"]
+    J -->|Timeout| L["Check route, DROP, firewall, proxy"]
+    J -->|Yes| M{"TLS/HTTP succeeds?"}
+    M -->|TLS error| N["Certificate/CA/SNI/handshake"]
+    M -->|HTTP timeout/5xx| O["App, upstream, resources, deadlines"]
+    M -->|Succeeds| P["Verify function and auth"]
 ~~~
 
-**Đặt câu hỏi đầu tiên:** lỗi xuất hiện **lúc container start** hay **lúc một client gửi request**? Nếu Docker không bind được host port, hãy kiểm tra port conflict trước. Nếu container đã chạy và có client báo refused, hãy xác minh listener/endpoint. Nếu client báo timeout, xác định giai đoạn và đường truyền.
+**Ask first:** did the error happen **at container start** or **when a client sent a request**? If Docker cannot bind the host port, check port conflicts first. If the container is running and clients get refused, verify the listener and endpoint. If clients time out, identify the phase and network path.
 
-### 5.1. Xác định Docker context đang thao tác
+### 5.1. Confirm Which Docker Context You Are Targeting
 
 ~~~bash
 docker context ls
@@ -374,9 +374,9 @@ docker info --format '{{.Name}} {{.OSType}}/{{.Architecture}}'
 docker ps -a
 ~~~
 
-Một lệnh `docker ps` trên laptop có thể đang điều khiển **remote Docker Engine**. Khi đó host port được publish trên **máy có daemon**, không tự xuất hiện ở `localhost` của laptop. Đây là nguyên nhân thường gặp khi CI hoặc developer dùng Docker context từ xa.
+Running `docker ps` on a laptop might control a **remote Docker Engine**. In that case, host ports are published on the **daemon machine**, not automatically on the laptop's `localhost`. This is a classic pitfall when CI or developers use remote Docker contexts.
 
-### 5.2. Kiểm tra trạng thái container và lỗi lúc khởi động
+### 5.2. Check Container Status and Startup Errors
 
 ~~~bash
 docker ps -a --filter name=ports-lab
@@ -384,11 +384,11 @@ docker inspect --format '{{.State.Status}} {{.State.ExitCode}} {{.State.Error}}'
 docker logs --tail 100 ports-lab-first
 ~~~
 
-`docker inspect` và `docker logs` cần container **còn tồn tại**. Nếu lệnh `docker run --rm` đã xóa container khi thoát, không thể đọc lại trạng thái bằng ID cũ. Với sự cố chưa hiểu, nên tạm giữ container đã exit và thu thập bằng chứng trước khi dọn.
+`docker inspect` and `docker logs` require the container to **still exist**. If `docker run --rm` deleted it upon exit, you cannot inspect that container ID afterward. For mysterious failures, keep exited containers around to gather evidence before cleaning up.
 
-Lệnh `docker inspect` cho biết `State`, `HostConfig.PortBindings`, `NetworkSettings.Ports`, networks và image config; kiểm tra cả **thời gian start**, **restart policy** và thông báo của ứng dụng. Container ở trạng thái `running` không bảo đảm endpoint đã ready nhận request.
+`docker inspect` reveals `State`, `HostConfig.PortBindings`, `NetworkSettings.Ports`, networks, and image config; also check **start time**, **restart policy**, and app messages. A `running` container is not guaranteed ready to serve requests.
 
-### 5.3. Xác minh port publishing và listener là hai việc riêng
+### 5.3. Verify Port Publishing and Listeners Separately
 
 ~~~bash
 docker port ports-lab-first
@@ -396,19 +396,19 @@ docker inspect --format '{{json .HostConfig.PortBindings}}' ports-lab-first
 docker inspect --format '{{json .NetworkSettings.Ports}}' ports-lab-first
 ~~~
 
-`HostConfig.PortBindings` thể hiện **ý định cấu hình**; `NetworkSettings.Ports` thường cho biết port mappings khi container đã được thiết lập. Một container không có published port vẫn có thể nhận request từ container khác **cùng network** nếu app lắng nghe đúng container port.
+`HostConfig.PortBindings` reflects **requested configuration**; `NetworkSettings.Ports` shows port mappings once the container is set up. A container with no published ports can still receive requests from other containers **on the same network** if the app listens on the container port.
 
-Kiểm tra port trong container:
+Check listening ports inside the container:
 
 ~~~bash
 docker exec ports-lab-first sh -c 'netstat -lnt 2>/dev/null || echo "No netstat in this image"'
 ~~~
 
-Nếu image không có `sh`/`netstat`, xem log server, health endpoint hoặc dùng một container debug trên đúng user-defined bridge. Không giả định container production có bộ tiện ích mạng đầy đủ.
+If the image lacks `sh`/`netstat`, inspect server logs, health endpoints, or run a debug container on the right user-defined bridge. Do not assume production containers include full network utility suites.
 
-### 5.4. Kiểm tra hostname và route từ đúng network namespace
+### 5.4. Check Hostnames and Routes from the Right Network Namespace
 
-Với user-defined bridge ví dụ `app-net`, service `api` và `db` cùng mạng có thể gọi nhau bằng tên. Nhưng trên default `bridge`, Docker không tự cấp khả năng phân giải tên container tương đương. Khi có lỗi:
+On a user-defined bridge such as `app-net`, `api` and `db` on the same network can call each other by name. On the default `bridge`, Docker does not provide equivalent automatic container name resolution. When troubleshooting:
 
 ~~~bash
 docker network ls
@@ -416,36 +416,36 @@ docker network inspect app-net
 docker inspect --format '{{json .NetworkSettings.Networks}}' api
 ~~~
 
-`app-net` và `api` là **tên minh họa**, phải thay bằng mạng/container thực tế. Nếu container không ở cùng network, sửa Compose/networks hoặc `docker network connect` khi được phép thay vì ghi cứng container IP.
+`app-net` and `api` are **illustrative names**—replace them with real network/container names. If containers are not on the same network, update Compose/`networks` or use `docker network connect` where authorized rather than hardcoding container IPs.
 
-Với DNS nội bộ, có thể dùng một container client cùng mạng:
+For internal DNS, run a client container on the same network:
 
 ~~~bash
 docker run --rm --network app-net alpine:3.21 nslookup api
 ~~~
 
-Chỉ chạy sau khi bạn xác nhận `app-net` tồn tại và cho phép container thử nghiệm vào mạng đó. Trong production, kết nối một container debug vào backend network cũng tạo thêm quyền tiếp cận; phải tuân thủ chính sách và xóa ngay sau khi kiểm tra.
+Run this only after confirming `app-net` exists and test containers are allowed on it. In production, attaching a debug container to a backend network grants network access; follow policy and remove it immediately after verification.
 
-### 5.5. Phân biệt chẩn đoán từ host và từ container
+### 5.5. Separate Host Diagnostics from Container Diagnostics
 
-| Người gọi | Địa chỉ nên thử khi cấu hình tương ứng | Tránh nhầm |
+| Caller | Address to test when configured accordingly | Pitfall to avoid |
 | --- | --- | --- |
-| Browser trên host tới Nginx published `127.0.0.1:18090:80` | `http://127.0.0.1:18090` | Không dùng container IP như giao diện hỗ trợ chung trên Docker Desktop |
-| Container `frontend` tới `api` cùng user-defined bridge | `http://api:3000` | `localhost` là frontend |
-| Container `api` tới database `db` cùng network | `db:5432` | Không dùng host port chỉ để kết nối nội bộ |
-| Client trên máy khác muốn tới dịch vụ được publish | IP/DNS của **Docker host** và host port được cho phép | `127.0.0.1` là loopback máy client, không phải Docker host |
-| Host muốn gọi container đang ở remote Engine | Endpoint reachable của **remote daemon host** | Docker context không tự publish cổng lên laptop |
-| Container gọi dịch vụ trên chính host | Địa chỉ host có thể truy cập, hoặc `host.docker.internal` khi nền tảng hỗ trợ | Không mặc định `localhost` là host |
+| Host browser to Nginx published `127.0.0.1:18090:80` | `http://127.0.0.1:18090` | Do not assume container IP works directly on Docker Desktop |
+| Container `frontend` to `api` on same user-defined bridge | `http://api:3000` | `localhost` is `frontend` |
+| Container `api` to database `db` on same network | `db:5432` | Do not route internal traffic through host ports |
+| Client on another machine to published service | **Docker host** IP/DNS and allowed host port | `127.0.0.1` is the client's loopback, not the Docker host |
+| Host calling container on remote Engine | Reachable endpoint of **remote daemon host** | Docker context does not publish ports onto your laptop |
+| Container calling service on host itself | Reachable host IP, or `host.docker.internal` where supported | Do not assume `localhost` is the host |
 
-Trong một số cấu hình Docker Desktop, host và VM có các đường chuyển tiếp đặc biệt. Cách đáng tin vẫn là kiểm tra **từ đúng client** và đúng địa chỉ được cấu hình, không suy diễn chỉ từ IP của container trong inspect.
+In some Docker Desktop setups, the host and VM use specialized forwarding paths. The reliable approach is testing **from the real client** against the configured endpoint, rather than inferring reachability from container IPs in `inspect`.
 
-## 6. Lab A — Tái hiện xung đột host port một cách an toàn
+## 6. Lab A — Safely Reproducing a Host Port Conflict
 
-**Mục đích:** chứng minh hai container có thể cùng chạy Nginx tại **container port 80**, nhưng không thể cùng chiếm một **host binding**. Chỉ sử dụng port host cao và loopback để tránh vô tình công khai Nginx trên LAN.
+**Goal:** prove two containers can both run Nginx on **container port 80**, yet cannot claim the same **host binding**. Use high host ports and loopback to avoid accidentally exposing Nginx on the LAN.
 
-**Điều kiện:** Docker Engine hoạt động và port `18090`/`18091` của host còn trống. Nếu đang có service khác dùng một trong các port này, **chọn hai port host cao khác** thay vì dừng service đó. Các câu lệnh dưới đây là lệnh một dòng, dùng được với Docker CLI từ Bash, zsh và PowerShell.
+**Prerequisites:** working Docker Engine and host ports `18090`/`18091` free. If another service already uses one of these ports, **pick two other free high host ports** instead of stopping that service. The commands below are single-line and work in Bash, zsh, and PowerShell.
 
-### 6.1. Chạy container thứ nhất
+### 6.1. Run the First Container
 
 ~~~bash
 docker pull nginx:alpine
@@ -454,32 +454,32 @@ docker ps --filter name=ports-lab-first
 docker port ports-lab-first
 ~~~
 
-Kết quả `docker port` sẽ cho thấy container `80/tcp` được chuyển tới host binding tương ứng. Kiểm thử trên host:
+`docker port` shows container `80/tcp` forwarded to the corresponding host binding. Test on the host:
 
 ~~~bash
 curl -v --connect-timeout 2 --max-time 8 http://127.0.0.1:18090/
 ~~~
 
-Khi Nginx đã sẵn sàng, bạn thường nhận `HTTP/1.1 200 OK` và HTML mặc định. Nếu request đầu tiên chạy quá sớm, kiểm tra `docker logs ports-lab-first` rồi thử lại.
+Once Nginx is ready, you should get `HTTP/1.1 200 OK` and default HTML. If the first request runs too quickly, check `docker logs ports-lab-first` and retry.
 
-### 6.2. Tạo lỗi cổng trùng có chủ ý
+### 6.2. Trigger an Intentional Port Conflict
 
 ~~~bash
 docker run -d --name ports-lab-conflict -p 127.0.0.1:18090:80 nginx:alpine
 ~~~
 
-Trong cấu hình thông thường, lệnh này **dự kiến thất bại** với lỗi `port is already allocated` hoặc `address already in use`. Đây là tình huống cần quan sát; **không** cho rằng cả hai container đã chạy thành công.
+In standard setups, this command is **expected to fail** with `port is already allocated` or `address already in use`. Observe the output; **do not** assume both containers started cleanly.
 
-Kiểm tra kết quả và dấu vết container tạo dở:
+Inspect results and any partially created container:
 
 ~~~bash
 docker ps -a --filter name=ports-lab
 docker port ports-lab-first
 ~~~
 
-Nếu `ports-lab-conflict` có tồn tại ở trạng thái Created/Exited, có thể dùng `docker rm ports-lab-conflict` sau khi xác minh đó là container lab. Không chạy lệnh xóa khi chưa kiểm tra tên.
+If `ports-lab-conflict` remains in Created/Exited state, remove it with `docker rm ports-lab-conflict` after confirming it is the lab container. Never run delete commands without checking names first.
 
-### 6.3. Đổi host port, giữ nguyên container port
+### 6.3. Change Host Port, Keep Container Port Unchanged
 
 ~~~bash
 docker run -d --name ports-lab-second -p 127.0.0.1:18091:80 nginx:alpine
@@ -487,9 +487,9 @@ curl -v http://127.0.0.1:18091/
 docker port ports-lab-second
 ~~~
 
-Hai Nginx giờ có thể cùng chạy, mỗi container vẫn lắng nghe port `80`, nhưng nhận traffic từ hai **host ports** khác nhau. Như vậy sửa lỗi không đòi hỏi thay Dockerfile hoặc thay cấu hình Nginx.
+Both Nginx containers now run concurrently, each still listening on port `80` while receiving traffic from two different **host ports**. Fixing the conflict required changing neither the Dockerfile nor Nginx configuration.
 
-### 6.4. Thu thập bằng chứng và dọn lab
+### 6.4. Gather Evidence and Clean Up the Lab
 
 ~~~bash
 docker ps --format "table {{.Names}}\t{{.Ports}}"
@@ -497,22 +497,22 @@ docker inspect --format '{{json .HostConfig.PortBindings}}' ports-lab-first
 docker inspect --format '{{json .HostConfig.PortBindings}}' ports-lab-second
 ~~~
 
-Sau khi chắc chắn đã xong:
+Once certain you are done:
 
 ~~~bash
 docker stop ports-lab-first ports-lab-second
 docker rm ports-lab-first ports-lab-second
 ~~~
 
-Nếu có container `ports-lab-conflict` tạo dở, hãy dọn **riêng** đúng tên đó. Không xóa mọi Nginx hoặc chạy `docker system prune` trên Docker Engine dùng chung.
+If `ports-lab-conflict` was left behind, remove **only** that exact name. Never delete unrelated Nginx containers or run `docker system prune` on a shared Docker Engine.
 
-**Kết luận Lab A:** cổng trùng xảy ra tại bước **host port binding**. Việc hai image cùng `EXPOSE 80` hoặc hai container cùng nghe `80` trong namespace riêng **không** tạo xung đột host port nếu không publish cùng endpoint.
+**Lab A takeaway:** port conflicts occur at **host port binding**. Two images sharing `EXPOSE 80` or two containers listening on `80` in separate namespaces **do not** collide unless they publish the same host endpoint.
 
-## 7. Lab B — Tái hiện Connection refused ở cổng container không có listener
+## 7. Lab B — Reproducing Connection Refused on an Unlistened Container Port
 
-**Mục đích:** dùng hai container trong cùng **user-defined bridge** để loại bỏ bớt biến số port publishing. Một Nginx lắng nghe `80` nhưng không lắng nghe `9999`; client gọi bằng tên DNS nội bộ.
+**Goal:** use two containers on the same **user-defined bridge** to remove port-publishing variables. Nginx listens on `80` but not on `9999`; the client calls via internal DNS.
 
-### 7.1. Tạo mạng, chạy Nginx và thử kết nối thành công
+### 7.1. Create Network, Run Nginx, and Verify a Working Connection
 
 ~~~bash
 docker network create --driver bridge ports-lab-net
@@ -521,38 +521,38 @@ docker run --rm --network ports-lab-net alpine:3.21 nslookup ports-lab-nginx
 docker run --rm --network ports-lab-net alpine:3.21 wget -qO- http://ports-lab-nginx:80/
 ~~~
 
-Nginx ở đây **không publish host port** nhưng container Alpine cùng network vẫn có thể gọi bằng `ports-lab-nginx:80`. Khi `nslookup` thành công, bạn biết DNS có thể tìm được endpoint Nginx; khi `wget` trả HTML, bạn biết cả TCP và HTTP đã hoạt động.
+Here Nginx **publishes no host port**, yet the Alpine container on the same network reaches `ports-lab-nginx:80`. When `nslookup` succeeds, DNS finds the Nginx endpoint; when `wget` returns HTML, both TCP and HTTP work.
 
-### 7.2. Gọi vào cổng 9999 không được lắng nghe
+### 7.2. Call Unlistened Port 9999
 
 ~~~bash
 docker run --rm --network ports-lab-net alpine:3.21 sh -c 'wget -T 3 -O - http://ports-lab-nginx:9999/ || echo "Expected: no service listening on 9999"'
 ~~~
 
-Trên setup thông dụng, BusyBox `wget` sẽ báo `Connection refused` khi không có listener tại container IP:9999. Dòng `Expected...` là thông điệp của script sau khi `wget` thất bại; nó **không** tự chứng minh cụ thể errno là ECONNREFUSED. Cần xem nguyên văn stderr của `wget`. Nếu policy firewall bất thường DROP lưu lượng, có thể thấy timeout thay vì refused.
+On standard setups, BusyBox `wget` reports `Connection refused` because nothing listens on container IP:9999. The `Expected...` message comes from the shell script after `wget` fails; it **does not** prove the exact errno is `ECONNREFUSED`. Read the raw `wget` stderr. Under unusual firewall DROP policies, you might see a timeout instead of refused.
 
-**Hãy phân biệt:** DNS tới `ports-lab-nginx` đã hoạt động, network và container vẫn tồn tại, nhưng **cổng đích sai**. Đổi port thành `80` là cách sửa hợp lý; không cần đổi DNS, thêm `-p` hoặc cấp quyền Docker cao hơn.
+**Distinguish clearly:** DNS for `ports-lab-nginx` works, and the network and container are healthy, yet **the target port is wrong**. Changing the port to `80` is the right fix; you do not need to touch DNS, add `-p`, or raise Docker privileges.
 
-### 7.3. Ứng dụng chỉ bind loopback trong container
+### 7.3. Application Bound Only to Loopback Inside Container
 
-Ví dụ thứ hai dùng Python HTTP server tích hợp (chỉ dành cho lab, không dùng làm production server). Container chạy server nhưng chỉ bind loopback:
+A second example uses the built-in Python HTTP server (lab only, never for production). The container runs the server bound solely to loopback:
 
 ~~~bash
 docker run -d --name ports-lab-loopback --network ports-lab-net python:3.13-alpine python -m http.server 8000 --bind 127.0.0.1
 docker exec ports-lab-loopback python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8000/', timeout=3).status)"
 ~~~
 
-Lệnh `docker exec` gọi từ **chính container server** thường nhận HTTP 200 vì nó dùng loopback **bên trong** container. Nếu server vừa khởi động, chờ nó lắng nghe và thử lại.
+The `docker exec` call from **inside the server container** returns HTTP 200 because it uses **internal container** loopback. If the server just launched, wait until it listens and retry.
 
-Nhưng từ container Alpine **khác**:
+Yet from **another** Alpine container:
 
 ~~~bash
 docker run --rm --network ports-lab-net alpine:3.21 sh -c 'wget -T 3 -O - http://ports-lab-loopback:8000/ || echo "Expected: loopback-only listener is not reachable over bridge"'
 ~~~
 
-Kết nối tới `ports-lab-loopback:8000` sử dụng **bridge IP** của Python container, không phải loopback nội bộ, nên thường không kết nối được.
+Connecting to `ports-lab-loopback:8000` uses the Python container's **bridge IP**, not its internal loopback, so it normally fails.
 
-Chuyển thành listener trên mọi interface IPv4 của **container**:
+Switch the listener to all IPv4 interfaces inside the **container**:
 
 ~~~bash
 docker stop ports-lab-loopback
@@ -561,11 +561,11 @@ docker run -d --name ports-lab-loopback --network ports-lab-net python:3.13-alpi
 docker run --rm --network ports-lab-net alpine:3.21 wget -qO- http://ports-lab-loopback:8000/
 ~~~
 
-Khi server ready, client cùng bridge có thể nhận trang directory listing. Bài học: đôi khi **DNS, network và port mapping đều đúng**, nhưng ứng dụng chỉ nghe loopback nên request qua bridge vẫn bị từ chối.
+Once the server is ready, the same-bridge client receives the directory listing. Lesson: sometimes **DNS, networking, and port mappings are all right**, yet the app listens only on loopback so bridge requests are still refused.
 
-**Bảo mật:** listen `0.0.0.0` trong container không phải lý do để publish ra tất cả interface host. Cần giới hạn `ports:`/`-p` và network membership theo nhu cầu; Python `http.server` là server lab không có authentication.
+**Security:** listening on `0.0.0.0` inside the container is no reason to publish on all host interfaces. Restrict `ports:`/`-p` and network membership as needed; Python `http.server` is an unauthenticated lab server.
 
-### 7.4. Dọn Lab B
+### 7.4. Clean Up Lab B
 
 ~~~bash
 docker stop ports-lab-loopback ports-lab-nginx
@@ -573,13 +573,13 @@ docker rm ports-lab-loopback ports-lab-nginx
 docker network rm ports-lab-net
 ~~~
 
-Chỉ xóa khi không còn container khác tham gia `ports-lab-net`. Nếu báo network có active endpoints, xem `docker network inspect ports-lab-net` thay vì cưỡng bức xóa tài nguyên không thuộc bài lab.
+Delete only when no other containers remain attached to `ports-lab-net`. If Docker reports active endpoints, run `docker network inspect ports-lab-net` rather than forcing removal of resources outside the lab.
 
-## 8. Lab C — HTTP response timeout khi TCP đã kết nối
+## 8. Lab C — HTTP Response Timeout After TCP Connects
 
-**Mục đích:** tạo một HTTP service cố ý chậm trên **host loopback** để thấy curl **kết nối TCP thành công** nhưng **không đợi đủ phản hồi**. Lab này không thay firewall, không làm rớt gói của người khác và **không giả lập TCP connect timeout**.
+**Goal:** build an intentionally slow HTTP service on **host loopback** to observe curl **completing TCP connect** yet **failing to wait long enough for the response**. This lab modifies no firewalls, drops no other users' packets, and **does not simulate a TCP connect timeout**.
 
-Tạo một thư mục riêng:
+Create a dedicated directory:
 
 ~~~text
 ports-timeout-lab/
@@ -587,9 +587,9 @@ ports-timeout-lab/
 └── delay_server.py
 ~~~
 
-### 8.1. HTTP server với hai endpoint
+### 8.1. HTTP Server with Two Endpoints
 
-Tạo `delay_server.py`:
+Create `delay_server.py`:
 
 ~~~python
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -612,7 +612,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             self.wfile.write(body)
         except (BrokenPipeError, ConnectionResetError):
-            # Client đã hết thời gian chờ và đóng socket.
+            # Client already timed out and closed the socket.
             pass
 
 
@@ -622,9 +622,9 @@ if __name__ == "__main__":
     server.serve_forever()
 ~~~
 
-`/healthz` trả ngay `ok`; `/slow` ngủ **5 giây trước khi gửi HTTP response**. `ThreadingHTTPServer` xử lý nhiều kết nối bằng threads, nên một request chậm không nhất thiết giữ toàn bộ server. Đây là code giảng dạy, không có authentication, rate limiting hoặc shutdown orchestration đầy đủ.
+`/healthz` replies immediately with `ok`; `/slow` sleeps **5 seconds before sending the HTTP response**. `ThreadingHTTPServer` handles connections on threads so one slow request does not necessarily block the whole server. This is instructional code without authentication, rate limiting, or full shutdown orchestration.
 
-Tạo `Dockerfile`:
+Create `Dockerfile`:
 
 ~~~dockerfile
 FROM python:3.13-alpine
@@ -634,11 +634,11 @@ EXPOSE 8080
 CMD ["python", "-u", "/app/delay_server.py"]
 ~~~
 
-Không có bước cấp quyền root bất thường, secret hoặc phụ thuộc ngoài Python stdlib. Với ứng dụng thật, cần thực hiện hardening image, cấu hình non-root, timeout phù hợp, resource limits và log tập trung.
+No unusual root steps, secrets, or external dependencies beyond Python stdlib. For real apps, harden images, run non-root, configure proper timeouts, set resource limits, and centralize logs.
 
-### 8.2. Build và chạy chỉ trên loopback host
+### 8.2. Build and Run on Host Loopback Only
 
-Trong thư mục `ports-timeout-lab`:
+Inside `ports-timeout-lab`:
 
 ~~~bash
 docker build -t ports-lab-delay:1 .
@@ -647,57 +647,57 @@ docker logs --tail 20 ports-lab-slow
 curl -v --connect-timeout 2 --max-time 8 http://127.0.0.1:18096/healthz
 ~~~
 
-Kỳ vọng nhận HTTP 200 với `ok` khi server đã ready. Nếu port `18096` đang được sử dụng, đổi **host port** sang một cổng còn trống; không cần đổi `8080` trong Python server.
+Expect HTTP 200 with `ok` once ready. If port `18096` is occupied, change the **host port** to an available one; there is no need to alter `8080` in the Python server.
 
-### 8.3. Gây timeout ở giai đoạn chờ response
+### 8.3. Trigger a Timeout While Waiting for the Response
 
 ~~~bash
 curl -v --connect-timeout 2 --max-time 2 http://127.0.0.1:18096/slow
 ~~~
 
-Thông thường curl báo lỗi dạng:
+Normally curl reports an error like:
 
 ~~~text
 curl: (28) Operation timed out after ... milliseconds with 0 bytes received
 ~~~
 
-Trong output verbose, bạn có thể thấy curl **đã kết nối và gửi request**; lỗi xảy ra vì `--max-time 2` nhỏ hơn thời gian xử lý 5 giây. Đây là **request/response timeout**, không phải dấu hiệu port đang bị chiếm hay TCP SYN bị firewall DROP.
+In verbose output, you can see curl **already connected and sent the request**; the timeout happened because `--max-time 2` is shorter than the 5-second processing delay. This is a **request/response timeout**, not a port conflict or firewall DROP of TCP SYN.
 
-Thử lại với deadline rộng hơn:
+Retry with a wider deadline:
 
 ~~~bash
 curl -v --connect-timeout 2 --max-time 10 http://127.0.0.1:18096/slow
 ~~~
 
-Request thường nhận HTTP 200 sau khoảng 5 giây. Không rút ra kết luận rằng “tăng timeout luôn là cách sửa tốt”: ứng dụng thật cần xác định vì sao request chậm, số worker bị giữ, khả năng quá tải và timeout của các proxy/dependency liên quan.
+The request should return HTTP 200 after roughly 5 seconds. Do not conclude "raising timeouts is always the right fix": in real apps, investigate why requests are slow, how many workers are tied up, overload risks, and timeouts across upstream proxies and dependencies.
 
-### 8.4. Phân tích log server và thời gian client
+### 8.4. Analyze Server Logs and Client Timings
 
 ~~~bash
 docker logs --tail 50 ports-lab-slow
 curl -sS -o /dev/null -w 'tcp=%{time_connect}s first_byte=%{time_starttransfer}s total=%{time_total}s\n' --max-time 10 http://127.0.0.1:18096/slow
 ~~~
 
-Thời gian `time_connect` có thể nhỏ, trong khi `time_starttransfer` lớn vì server chờ 5 giây. Các con số thay đổi theo môi trường và không phải cam kết hiệu năng. Khi client đã đóng kết nối do timeout, server có thể ghi log gửi response sau đó, nhưng không còn client đợi dữ liệu.
+`time_connect` is small while `time_starttransfer` is large because the server waits 5 seconds. Numbers vary by environment and are not performance guarantees. When a client closes the socket after timing out, the server may log writing the response afterward even though no client remains to read it.
 
-### 8.5. Dọn Lab C
+### 8.5. Clean Up Lab C
 
 ~~~bash
 docker stop ports-lab-slow
 docker rm ports-lab-slow
 ~~~
 
-Image `ports-lab-delay:1` vẫn có thể tồn tại sau khi xóa container; nếu không còn cần lab, có thể xóa **đúng image thử nghiệm** bằng `docker image rm ports-lab-delay:1` khi không còn container tham chiếu. Không dùng lệnh prune diện rộng.
+The `ports-lab-delay:1` image still remains after removing the container; if you no longer need the lab, delete **just the test image** with `docker image rm ports-lab-delay:1` once no containers reference it. Avoid broad prune commands.
 
-**Kết luận Lab C:** hai cờ timeout của curl là công cụ giúp **phân biệt lớp lỗi**. Request đã được TCP chấp nhận nhưng server chậm thì cách xử lý tập trung vào application/HTTP deadline, không phải cố mở một host port mới.
+**Lab C takeaway:** curl's two timeout flags help **separate failing layers**. Once TCP connects yet the server is slow, focus on application/HTTP deadlines rather than opening new host ports.
 
-## 9. Docker Compose: ports, expose, network và xung đột khi scale
+## 9. Docker Compose: `ports`, `expose`, Networks, and Scaling Conflicts
 
-Trong Docker Compose, mỗi service thuộc một hoặc nhiều networks. Nếu không khai báo network riêng, Compose thường tạo **user-defined network mặc định cho project**, nơi các services có thể gọi nhau bằng **service name**. Quy tắc host port vẫn giống Docker CLI: hai service trên cùng Docker host không thể đồng thời publish cùng một host endpoint theo cách thông thường.
+In Docker Compose, each service joins one or more networks. When no custom network is declared, Compose normally creates a **project default user-defined network** where services call each other by **service name**. Host port rules remain identical to Docker CLI: two services on the same Docker host cannot normally publish the same host endpoint concurrently.
 
-### 9.1. Mẫu Compose self-contained với Nginx và client
+### 9.1. Self-Contained Compose Example with Nginx and Client
 
-Tạo một thư mục thí nghiệm riêng với file `compose.yaml`:
+Create a dedicated lab directory with `compose.yaml`:
 
 ~~~yaml
 services:
@@ -711,7 +711,7 @@ services:
     command: ["sleep", "3600"]
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 docker compose -p ports-compose-lab config
@@ -722,19 +722,19 @@ docker compose -p ports-compose-lab exec client wget -qO- http://web:80/
 docker compose -p ports-compose-lab port web 80
 ~~~
 
-Kết quả mong đợi: từ `client`, DNS phân giải service `web` và kết nối tới `web:80` **mà không cần truy cập host port 18097**. `docker compose port web 80` cho biết published host endpoint khi service đã khởi động thành công.
+Expected result: from `client`, DNS resolves `web` and connects to `web:80` **without touching host port 18097**. `docker compose port web 80` prints the published host endpoint once the service starts.
 
-Từ host có thể thử:
+From the host, test:
 
 ~~~bash
 curl --connect-timeout 2 --max-time 8 http://127.0.0.1:18097/
 ~~~
 
-Chỉ chạy khi port `18097` còn trống. Nếu Compose không khởi động được vì cổng trùng, hãy kiểm tra service/process đang sở hữu cổng và đổi host port cho lab này, không dừng một ứng dụng khác chỉ để làm ví dụ.
+Run only if port `18097` is free. If Compose fails to start due to a port conflict, inspect the owning service/process and change this lab's host port rather than stopping another app for a demo.
 
-### 9.2. expose không giống ports
+### 9.2. `expose` Is Not `ports`
 
-Nếu viết:
+If you write:
 
 ~~~yaml
 services:
@@ -744,13 +744,13 @@ services:
       - "80"
 ~~~
 
-`expose` mô tả cổng nội bộ phục vụ giao tiếp giữa services; **không publish** cổng ra host. Trên user-defined bridge mặc định của Compose, các container cùng network có thể truy cập các port đang được app lắng nghe dù bạn **không** khai báo `expose`. Vì vậy `expose` không phải quy tắc firewall cũng không phải điều kiện để DNS service discovery hoạt động.
+`expose` documents internal ports for inter-service communication; it **does not publish** ports to the host. On Compose's default user-defined bridge, same-network containers can reach any port an app listens on even if you **omit** `expose`. Thus `expose` is neither a firewall rule nor a prerequisite for DNS service discovery.
 
-Khi cần client từ ngoài Docker Engine kết nối vào web, dùng `ports:` phù hợp. Khi chỉ cần `api` gọi `db` trên backend network, không cần publish database port ra host.
+When clients outside Docker Engine need to reach `web`, configure `ports:` appropriately. When only `api` calls `db` on a backend network, do not publish the database port to the host.
 
-### 9.3. Cấu hình ports dài để đọc rõ IP, protocol và target
+### 9.3. Long `ports` Syntax for Clear IP, Protocol, and Target
 
-Ví dụ:
+Example:
 
 ~~~yaml
 services:
@@ -763,33 +763,33 @@ services:
         protocol: tcp
 ~~~
 
-Đây là **biến thể thay thế** của service `web` phần 9.1, không thêm cả hai cấu hình `ports` vào cùng một service. Cú pháp dài giúp tách:
+This is an **alternative variant** of `web` in Section 9.1—do not add both `ports` blocks to the same service. Long syntax clearly separates:
 
-- `target`: cổng trong container.
-- `published`: cổng host.
-- `host_ip`: địa chỉ interface host được yêu cầu bind.
-- `protocol`: `tcp` hoặc `udp`.
+- `target`: container port.
+- `published`: host port.
+- `host_ip`: requested host bind interface address.
+- `protocol`: `tcp` or `udp`.
 
-Không phải mọi engine/driver đều hỗ trợ mọi tùy chọn `host_ip` giống nhau; nếu backend báo unsupported, kiểm tra phiên bản/khả năng triển khai thay vì lặng lẽ bỏ ràng buộc IP và mở cổng lên `0.0.0.0`.
+Not all engines/drivers support every `host_ip` option identically; if a backend rejects it as unsupported, check version/capabilities instead of silently dropping the IP restriction and opening `0.0.0.0`.
 
-### 9.4. Scale nhiều replica với host port cố định
+### 9.4. Scaling Replicas with a Fixed Host Port
 
-Giả sử service `web` khai báo:
+Suppose `web` declares:
 
 ~~~yaml
 ports:
   - "127.0.0.1:18097:80"
 ~~~
 
-Nếu yêu cầu nhiều replicas trên **cùng Docker Engine**, cả các replica đều muốn chiếm `127.0.0.1:18097` và dễ xảy ra conflict. Muốn scale, có thể dùng reverse proxy/load balancer có một published endpoint, các backend replicas chỉ kết nối qua network nội bộ; hoặc để runtime tự cấp host ports phù hợp khi mục đích cho phép.
+If you request multiple replicas on the **same Docker Engine**, every replica tries to claim `127.0.0.1:18097`, causing conflicts. To scale, place a reverse proxy/load balancer in front with a single published endpoint while backend replicas connect only via the internal network, or let the runtime assign dynamic host ports when appropriate.
 
-**Không** mặc định một lệnh `docker compose up --scale web=3` sẽ hoạt động với fixed host port trên một Docker host. Cũng không dùng `container_name:` cố định cho service cần scale nhiều replicas.
+**Never** assume `docker compose up --scale web=3` works with a fixed host port on one Docker host. Also avoid fixed `container_name:` on services that scale to multiple replicas.
 
-### 9.5. depends_on không bảo đảm app đã sẵn sàng
+### 9.5. `depends_on` Does Not Guarantee App Readiness
 
-Compose có thể điều phối thứ tự tạo/start container bằng `depends_on`, và ở các cấu hình phù hợp có thể kết hợp **healthcheck** với điều kiện `service_healthy`. Nhưng một process đã start chưa chắc đã bind port xong, tải schema database xong hoặc sẵn sàng xử lý request.
+Compose can order container creation/startup via `depends_on`, and in suitable configs pair **healthchecks** with `service_healthy`. Yet a started process has not necessarily finished binding ports, loading database schemas, or becoming ready for requests.
 
-Ví dụ logic readiness nên kiểm tra **chức năng**:
+A readiness check should verify **actual function**:
 
 ~~~yaml
 services:
@@ -802,110 +802,110 @@ services:
       retries: 3
 ~~~
 
-Đây là cấu hình **minh họa**: image `my-api:1` phải tồn tại, có executable `curl` và endpoint `/healthz`. Nếu dùng image tối giản không có curl, phải cung cấp phép kiểm tra khác; không thêm curl vào production image một cách máy móc chỉ để theo mẫu.
+This is an **illustrative** configuration: `my-api:1` must exist with `curl` and `/healthz`. For minimal images lacking curl, use another check mechanism; do not blindly add curl to production images just to copy a snippet.
 
-Healthcheck có thể báo container unhealthy ngay cả khi port TCP đang mở, chẳng hạn ứng dụng chưa kết nối được database. Phân biệt **liveness**, **readiness** và độ trễ dependency giúp tránh restart vô hạn mà không giải quyết root cause.
+A healthcheck can mark a container unhealthy even when the TCP port is open—for example, if the app cannot connect to its database. Distinguishing **liveness**, **readiness**, and dependency latency avoids endless restart loops without fixing the root cause.
 
-### 9.6. Dọn Compose lab
+### 9.6. Clean Up the Compose Lab
 
 ~~~bash
 docker compose -p ports-compose-lab down
 ~~~
 
-Lệnh thường dọn containers/network thuộc project. Không thêm `--volumes` khi chỉ muốn dọn bài mạng: một project thật có thể chứa named volumes dữ liệu bền, và `down -v` có thể xóa dữ liệu.
+This removes containers/networks owned by the project. Do not add `--volumes` when only cleaning up a networking exercise: a real project may hold persistent named volumes, and `down -v` deletes them.
 
-## 10. Khác biệt môi trường: Linux Engine, Docker Desktop và remote daemon
+## 10. Environment Differences: Linux Engine, Docker Desktop, and Remote Daemons
 
-Một câu trả lời đúng trên Linux host có thể cần điều chỉnh khi Docker hoạt động trong VM hoặc chạy từ xa.
+An answer valid on a Linux host may require adjustments when Docker runs inside a VM or remotely.
 
-| Môi trường | Vị trí network/port forwarding | Nguyên nhân nhầm phổ biến |
+| Environment | Location of networking/port forwarding | Common confusion |
 | --- | --- | --- |
-| Docker Engine trực tiếp trên Linux | Network namespaces, bridge và firewall ở Linux host | Nhầm host port với container port; firewall forwarding/NAT |
-| Docker Desktop trên Windows | Linux containers chạy qua backend Linux/VM với tích hợp Windows networking | `ss` trên Windows không phản ánh mọi trạng thái backend; `localhost` của host khác IP bridge |
-| Docker Desktop trên macOS | Linux containers qua backend VM | Không thấy `docker0` trực tiếp trên macOS; không route thẳng container IP |
-| Docker Engine remote qua context/SSH | Network được cấu hình tại **remote host** | Từ laptop gọi `localhost:PORT` nhưng port thực publish trên remote host |
-| Docker rootless | Cơ chế port forwarding/network có thể khác Docker daemon root | Một số port thấp, quyền bind hoặc đường forwarding có giới hạn riêng |
-| CI/buildx builder riêng | Network cho bước build có thể khác network của runtime container | Chẩn đoán lỗi `RUN curl` bằng cấu hình mạng runtime là sai lớp |
+| Docker Engine directly on Linux | Network namespaces, bridges, and firewalls on the Linux host | Confusing host port with container port; forwarding/NAT firewall rules |
+| Docker Desktop on Windows | Linux containers run inside a Linux/VM backend with Windows network integration | `ss` on Windows does not show all backend state; host `localhost` differs from bridge IPs |
+| Docker Desktop on macOS | Linux containers inside a VM backend | No `docker0` directly on macOS; no direct routing to container IPs |
+| Remote Docker Engine via context/SSH | Networking configured on the **remote host** | Calling `localhost:PORT` on the laptop when port is published on the remote host |
+| Rootless Docker | Port forwarding/networking differs from rootful daemon | Certain low ports, bind rights, or forwarding paths have specific limits |
+| Dedicated CI/Buildx builder | Build-time network may differ from runtime container network | Debugging `RUN curl` using runtime network config targets the wrong layer |
 
-### 10.1. Tên host.docker.internal dùng đúng chỗ
+### 10.1. Using `host.docker.internal` in the Right Place
 
-Docker Desktop thường cung cấp `host.docker.internal` cho trường hợp **container gọi tới dịch vụ trên host**. Trên Docker Engine Linux có cấu hình phù hợp, có thể thêm mapping `host-gateway`. Nhưng đây **không** phải tên thay thế tùy ý cho service `api` trong cùng Compose network.
+Docker Desktop normally provides `host.docker.internal` when a **container calls a host service**. On suitably configured Linux Docker Engines, you can add a `host-gateway` mapping. However, this is **not** an arbitrary replacement for service `api` on the same Compose network.
 
-Ví dụ:
+Examples:
 
-- Container A gọi container B: ưu tiên `http://service-b:8080` trên user-defined network.
-- Container gọi ứng dụng ở host: xác định host endpoint thực và cơ chế `host.docker.internal` khi hỗ trợ.
-- Host browser gọi container: ưu tiên published host port, ví dụ `http://127.0.0.1:18097`.
+- Container A calling Container B: prefer `http://service-b:8080` on a user-defined network.
+- Container calling an app on the host: identify the real host endpoint and `host.docker.internal` where supported.
+- Host browser calling a container: prefer the published host port, e.g., `http://127.0.0.1:18097`.
 
-Không đổi mọi URL thành `host.docker.internal` chỉ vì các request ban đầu báo refused; cách đó có thể khiến lưu lượng đi vòng qua host và vô tình mở ranh giới mạng khác.
+Never rewrite all URLs to `host.docker.internal` just because initial requests returned refused; doing so detours traffic through the host and can accidentally open different network boundaries.
 
-### 10.2. Cẩn trọng với --network host
+### 10.2. Be Careful with `--network host`
 
-Trong host network mode (khi nền tảng hỗ trợ), container chia sẻ network namespace với host theo mô hình tương ứng. Vì vậy cách dùng `-p` không có ý nghĩa như bridge port mapping, và Docker có thể bỏ qua tùy chọn publish cùng cảnh báo.
+In host network mode (where supported by the platform), the container shares the host's network namespace under the corresponding model. Consequently, `-p` has no bridge-style port mapping effect, and Docker may ignore publish flags with a warning.
 
-Không chuyển service từ `bridge` sang `host` chỉ để né xung đột port. Host network còn làm các listener của ứng dụng tranh chấp trực tiếp với socket host, có thể tăng phạm vi truy cập và hạn chế khả năng phân đoạn mạng.
+Never switch a service from `bridge` to `host` just to dodge a port conflict. Host networking also makes app listeners contend directly with host sockets, potentially widening exposure and limiting network segmentation.
 
-### 10.3. IPv4, IPv6 và wildcard binding
+### 10.3. IPv4, IPv6, and Wildcard Binding
 
-Nếu host lắng nghe `127.0.0.1:PORT`, đó là loopback IPv4; `[::1]:PORT` là loopback IPv6. Binding `0.0.0.0:PORT` là wildcard IPv4, `[::]:PORT` thường là wildcard IPv6; tương tác dual-stack phụ thuộc hệ điều hành/socket options.
+Listening on `127.0.0.1:PORT` is IPv4 loopback; `[::1]:PORT` is IPv6 loopback. Binding `0.0.0.0:PORT` is IPv4 wildcard, while `[::]:PORT` is normally IPv6 wildcard; dual-stack interactions depend on OS and socket options.
 
-Khi `curl localhost` thất bại nhưng `curl 127.0.0.1` thành công (hoặc ngược lại), kiểm tra địa chỉ `localhost` được DNS/hosts giải thành IPv4 hay IPv6 và cổng listener đang bind giao diện nào. Có thể thử `curl -4` hoặc `curl -6` để phân biệt đường đi, nhưng **không** tắt IPv6 trên toàn host chỉ để giải quyết một port binding chưa hiểu.
+When `curl localhost` fails while `curl 127.0.0.1` works (or vice versa), check whether DNS/hosts resolves `localhost` to IPv4 or IPv6 and which interface the listener binds. Test with `curl -4` or `curl -6` to isolate address families, but **never** disable IPv6 host-wide just to work around an uninvestigated port binding.
 
-### 10.4. Proxy và VPN có thể tạo timeout giả như lỗi container
+### 10.4. Proxies and VPNs Can Masquerade as Container Timeouts
 
-Một HTTP client có proxy settings như `HTTP_PROXY`/`HTTPS_PROXY` có thể gửi request tới **proxy** thay vì kết nối trực tiếp tới service bạn nghĩ là đích. `NO_PROXY` cần cấu hình đúng cho các hostname/IP nội bộ nếu chính sách cho phép. Với VPN, subnet Docker trùng route doanh nghiệp có thể khiến gói tin đi sai đường.
+An HTTP client with `HTTP_PROXY`/`HTTPS_PROXY` set may send requests to the **proxy** instead of connecting directly to the service you expect. Configure `NO_PROXY` accurately for internal hostnames/IPs when policy permits. With VPNs, overlapping Docker subnets and corporate routes can misroute packets.
 
-Vì vậy trong log `curl -v`, hãy xem dòng cho biết **đang kết nối tới hostname/IP nào** và có dùng proxy hay không. Việc thử `--noproxy` cần tuân thủ chính sách mạng; không tắt proxy bắt buộc hay vô hiệu kiểm tra TLS một cách tùy tiện.
+In `curl -v` logs, inspect the lines showing **which hostname/IP is actually connected** and whether a proxy is used. Testing `--noproxy` must respect network policies; never disable mandatory proxies or TLS checks casually.
 
-## 11. Firewall và NAT: từ chối khác với thả rơi
+## 11. Firewalls and NAT: Refusing vs. Dropping
 
-Firewall có thể quyết định cho phép, từ chối ngay hoặc thả rơi gói tin. Từ góc nhìn TCP client:
+A firewall can allow, immediately reject, or silently drop packets. From a TCP client's viewpoint:
 
-| Hành động trên đường mạng | Tín hiệu thường gặp | Ý nghĩa thực hành |
+| Network path action | Typical signal | Practical meaning |
 | --- | --- | --- |
-| Không có listener, kernel trả TCP RST | `Connection refused` | Đã tới đích/đường phản hồi phù hợp, nhưng không có socket nhận |
-| Firewall dùng `REJECT` (có phản hồi tương ứng) | Refused hoặc network error nhanh | Có chính sách từ chối, không nhất thiết app không chạy |
-| Firewall dùng `DROP` | Connect timeout | Gói không được phản hồi trong deadline |
-| Network path sai/route mất | Timeout, unreachable hoặc lỗi khác | Không kết luận từ một lỗi duy nhất |
-| Proxy nhận request nhưng upstream lỗi | `502`/`504`/reset | Cần xem log proxy và backend |
+| No listener; kernel returns TCP RST | `Connection refused` | Reached target/return path, but no socket accepts connections |
+| Firewall uses `REJECT` (with response) | Refused or quick network error | Policy actively rejects; app is not necessarily down |
+| Firewall uses `DROP` | Connect timeout | Packets receive no reply before deadline |
+| Bad network path / missing route | Timeout, unreachable, or other error | Never conclude from one single error |
+| Proxy received request, upstream failed | `502`/`504`/reset | Inspect proxy and backend logs |
 
-### 11.1. Docker có thể thay đổi firewall forwarding rules
+### 11.1. Docker Can Modify Firewall Forwarding Rules
 
-Trên Linux, Docker Engine thường cấu hình rules cho NAT/forwarding khi publish ports. Một số quy tắc firewall ở host có thể xử lý packet ở các chains/hook khác đường mà bạn dự đoán. Đối với Docker dùng iptables backend, tài liệu Docker thường nhắc đến chain `DOCKER-USER` cho chính sách lọc do người quản trị đặt trước một số rules forwarding. Với nftables backend hoặc môi trường khác, cách triển khai có thể thay đổi.
+On Linux, Docker Engine configures NAT/forwarding rules when publishing ports. Host firewall rules may inspect packets in chains/hooks different from what you expect. For Docker's iptables backend, Docker documentation points to the `DOCKER-USER` chain for admin-defined filtering rules ahead of Docker forwarding rules. On the nftables backend or other setups, mechanics differ.
 
-**Không chỉnh iptables/nftables trong bài lab này.** Với sự cố production, kiểm tra quy tắc từ người có quyền quản trị và ghi lại thay đổi. Tắt toàn bộ firewall hoặc thêm `--privileged` là cách sửa nguy hiểm, có thể làm dịch vụ lộ ra mạng khác mà không giải quyết nguyên nhân cấu hình.
+**Do not modify iptables/nftables in this lab.** For production incidents, inspect rules via authorized admins and log any changes. Disabling the entire firewall or adding `--privileged` is dangerous, potentially exposing services to unintended networks without fixing the underlying configuration.
 
-### 11.2. Máy host, reverse proxy và load balancer có thể có nhiều cổng
+### 11.2. Hosts, Reverse Proxies, and Load Balancers Introduce Multiple Hops
 
-Ví dụ:
+Example:
 
 ~~~text
 Internet client -> LB:443 -> reverse proxy:8443 -> container api:3000
 ~~~
 
-Có thể phát sinh lỗi ở **một trong ba hop**. Nếu browser báo `504 Gateway Timeout`, có thể LB đã nối TCP tới proxy nhưng proxy không nhận được response từ API, hoặc chính LB hết giờ. Cần đối chiếu timestamp, request ID, upstream address và timeout của từng hop.
+Failures can arise at **any of the three hops**. If a browser gets `504 Gateway Timeout`, the LB may have connected to the proxy while the proxy got no response from the API, or the LB itself timed out. Correlate timestamps, request IDs, upstream addresses, and timeouts at each hop.
 
-Đừng chỉ tăng cổng hoặc đổi `-p` khi lỗi nằm ở backend worker, DNS upstream hoặc truy vấn database. Hãy kiểm tra **đường gọi client thực sự dùng**, thay vì suy luận từ container IP trong `docker inspect`.
+Never keep bumping ports or changing `-p` when the bottleneck is a backend worker, upstream DNS, or database query. Trace **the actual path clients use** rather than extrapolating from container IPs in `docker inspect`.
 
-### 11.3. TCP và UDP không có cùng kiểu báo lỗi
+### 11.3. TCP and UDP Do Not Report Errors the Same Way
 
-`docker run -p 18090:80` mặc định publish **TCP**. Khi ứng dụng dùng UDP, phải chỉ định giao thức phù hợp, ví dụ:
+`docker run -p 18090:80` defaults to **TCP**. When an app uses UDP, specify the matching protocol, for example:
 
 ~~~bash
 docker run -p 127.0.0.1:15353:53/udp SOME_DNS_IMAGE
 ~~~
 
-Đây là cú pháp minh họa, **không chạy được** nếu chưa thay `SOME_DNS_IMAGE` bằng image DNS server hợp lệ. UDP **không có TCP three-way handshake**, nên không thể dùng `Connection refused`/`SYN timeout` theo cùng nghĩa với TCP để chẩn đoán mọi gói UDP.
+This is illustrative syntax—**it cannot run** until `SOME_DNS_IMAGE` is replaced with a valid DNS server image. UDP has **no TCP three-way handshake**, so you cannot diagnose every UDP failure via `Connection refused`/`SYN timeout` the same way as TCP.
 
-Lúc phân tích một dịch vụ UDP (DNS, metrics, game traffic), hãy kiểm tra protocol đúng trong `docker ps`/`docker inspect`, công cụ test UDP, packet capture và ICMP response nếu được phép. Một host port UDP có thể cùng số với TCP port mà không phải luôn xung đột, vì protocol là một phần của socket binding.
+When analyzing a UDP service (DNS, metrics, game traffic), check the protocol in `docker ps`/`docker inspect`, use UDP test tools, and run authorized packet captures or inspect ICMP errors. A UDP host port can share a port number with TCP without conflicting, because protocol is part of the socket binding tuple.
 
-## 12. Bằng chứng cần thu thập trước khi sửa cấu hình
+## 12. Evidence to Collect Before Changing Configuration
 
-Trong vận hành, người điều tra nên ghi lại tối thiểu: **client ở đâu**, **endpoint nào được gọi**, **thời điểm lỗi**, **thông báo gốc**, **Docker Engine/context**, **container image và trạng thái**, **port mapping**, **network**, và **log ứng dụng/proxy**. Chỉ với những thông tin này, phần lớn lỗi có thể được khoanh vùng đúng lớp.
+In operations, an investigator should capture at least: **client origin**, **target endpoint**, **timestamp**, **verbatim error**, **Docker Engine/context**, **container image and state**, **port mappings**, **networks**, and **app/proxy logs**. With just those facts, most issues isolate cleanly to the right layer.
 
-### 12.1. Bộ lệnh kiểm tra nhanh cho Docker CLI
+### 12.1. Quick Docker CLI Diagnostic Set
 
-Các lệnh sau dùng tên `APP_CONTAINER` và `APP_NETWORK` làm mẫu; **thay bằng tên thật**, không chạy nguyên giá trị đó:
+These commands use `APP_CONTAINER` and `APP_NETWORK` as placeholders; **replace them with real names** rather than running literally:
 
 ~~~bash
 docker context ls
@@ -920,55 +920,55 @@ docker network inspect APP_NETWORK
 docker logs --timestamps --tail 100 APP_CONTAINER
 ~~~
 
-Mỗi lệnh trả lời câu hỏi khác nhau:
+Each command answers a different question:
 
-- `docker ps -a`: container có tồn tại và đang Running/Exited/Restarting không?
-- `State.Error`/`ExitCode`: container có bị lỗi setup, ứng dụng có thoát ngay không?
-- `PortBindings`: lệnh chạy yêu cầu bind host IP:port nào?
-- `NetworkSettings.Ports` và `docker port`: mapping nào được Docker gán trên container đang tồn tại?
-- `NetworkSettings.Networks`: endpoint/container thuộc network nào, có DNS aliases nào?
-- `docker network inspect`: network, gateway, subnet và thành viên có phù hợp không?
-- `docker logs`: app có lỗi startup, listener, dependency hoặc shutdown không?
+- `docker ps -a`: does the container exist and is it Running, Exited, or Restarting?
+- `State.Error`/`ExitCode`: did container setup fail, or did the app exit immediately?
+- `PortBindings`: which host IP:port bindings did the run command request?
+- `NetworkSettings.Ports` and `docker port`: which mappings did Docker assign on the live container?
+- `NetworkSettings.Networks`: which networks is the container on, and what DNS aliases exist?
+- `docker network inspect`: do network, gateway, subnet, and members align?
+- `docker logs`: are there startup, listener, dependency, or shutdown errors?
 
-Container **không còn tồn tại** thì `inspect`/`logs` theo tên cũ không hoạt động; nếu cần điều tra, đừng vội dùng `--rm` hoặc `docker compose down` trước khi thu thập trạng thái.
+Once a container **no longer exists**, `inspect`/`logs` by old name fail; during investigations, avoid running `--rm` or `docker compose down` before collecting state.
 
-### 12.2. Phân biệt curl exit codes và HTTP status
+### 12.2. Distinguishing `curl` Exit Codes from HTTP Status
 
-`curl` thường dùng các exit codes sau; mã còn có thể bị ảnh hưởng bởi cách gọi, TLS backend, proxy và lỗi khác:
+`curl` commonly returns these exit codes (though exact codes can vary by invocation, TLS backend, proxy, and failure mode):
 
-| Curl exit code | Nhóm lỗi thường gặp | Đọc thêm |
+| Curl exit code | Common error group | Check next |
 | --- | --- | --- |
-| `6` | Không phân giải được hostname | DNS/network/service name |
-| `7` | Không kết nối được tới host | Refused hoặc connect failure; xem stderr |
-| `28` | Timeout | Dựa vào verbose/timing để biết connect hay response |
-| `35` | Lỗi SSL/TLS connect | Handshake/protocol/proxy |
-| `60` | Không xác minh được certificate | CA trust/SAN/chain |
-| `0` | Lệnh curl thành công theo tiêu chí của curl | **Chưa chắc** HTTP status là 2xx nếu không dùng `--fail` |
+| `6` | Could not resolve host | DNS/network/service name |
+| `7` | Failed to connect to host | Refused or connect failure; read stderr |
+| `28` | Operation timeout | Use verbose/timing to tell connect vs. response |
+| `35` | SSL/TLS connect error | Handshake/protocol/proxy |
+| `60` | Certificate verification failed | CA trust/SAN/chain |
+| `0` | Curl succeeded by curl's criteria | **Does not guarantee** 2xx HTTP status unless `--fail` is passed |
 
-Một HTTP response `404` **không mặc định làm curl trả exit code khác 0**. Khi cần kiểm tra request thành công ở tầng HTTP, thêm `--fail` hoặc xác minh `HTTP status` được in ra. Ví dụ:
+An HTTP `404` **does not by default make curl exit non-zero**. When testing for HTTP success, pass `--fail` or inspect the printed `HTTP status`. Example:
 
 ~~~bash
 curl -fsS --connect-timeout 2 --max-time 8 http://127.0.0.1:18090/
 ~~~
 
-Trong CI, ghi cả exit code và HTTP status, đồng thời tránh làm rơi mất lỗi thật khi pipe stdout qua công cụ khác. Với Bash, `set -o pipefail` có thể hữu ích trong shell script đã được kiểm thử; PowerShell sử dụng cơ chế kiểm tra exit code khác.
+In CI, log both exit code and HTTP status, and avoid swallowing failures when piping stdout. In Bash, `set -o pipefail` helps in tested scripts; PowerShell uses its own exit-code checks.
 
-### 12.3. Xem socket đang LISTEN trong môi trường đúng
+### 12.3. Checking LISTEN Sockets in the Right Environment
 
-Trên Linux host:
+On a Linux host:
 
 ~~~bash
 ss -lnt
 ss -lnu
 ~~~
 
-`-t` lọc TCP, `-u` lọc UDP, `-l` là socket đang listen/nhận, `-n` tránh phân giải tên. Để biết process PID có thể cần `-p` và quyền cao hơn. Nhưng trong nhiều Docker Desktop/VM hoặc network NAT setups, `ss` của host chính không phản ánh đầy đủ những mapping thuộc Docker daemon backend.
+`-t` filters TCP, `-u` filters UDP, `-l` shows listening/receiving sockets, and `-n` skips name resolution. Seeing process PIDs may require `-p` and higher privileges. Yet in many Docker Desktop/VM or NAT setups, host `ss` does not reflect all mappings inside the Docker daemon backend.
 
-Trong container, công cụ `ss`/`netstat` có thể không được cài. Không dùng kết quả lệnh “command not found” làm bằng chứng app không có listener; hãy đọc log ứng dụng hoặc thử trực tiếp từ client trên cùng network.
+Inside containers, `ss`/`netstat` may be absent. Never treat "command not found" as proof the app has no listener; check app logs or probe directly from a client on the same network.
 
-### 12.4. Resource pressure cũng tạo ra timeout
+### 12.4. Resource Pressure Causes Timeouts Too
 
-Port mở và DNS hợp lệ chưa đủ để HTTP luôn trả lời đúng hạn. Container có thể bị CPU throttling, thiếu RAM, OOM killed, cạn file descriptors hoặc connection pool; database phụ thuộc có thể quá tải.
+Open ports and valid DNS do not guarantee timely HTTP replies. A container may suffer CPU throttling, memory exhaustion, OOM kills, exhausted file descriptors, or full connection pools; dependent databases may be overloaded.
 
 ~~~bash
 docker stats --no-stream
@@ -976,46 +976,46 @@ docker inspect --format '{{.State.OOMKilled}} {{.State.ExitCode}}' APP_CONTAINER
 docker logs --timestamps --tail 200 APP_CONTAINER
 ~~~
 
-Các lệnh này không tự chỉ ra chính xác nguyên nhân nhưng giúp loại trừ một số giả thuyết. Nếu `OOMKilled=true`, container có thể thoát và client thấy refused sau đó. Nếu CPU bị giới hạn mạnh, TCP có thể vẫn connect được nhưng HTTP xử lý lâu dẫn tới response timeout.
+These commands do not pinpoint every cause alone, yet help rule out hypotheses. With `OOMKilled=true`, the container may exit and clients subsequently see refused. Under heavy CPU throttling, TCP may connect while slow HTTP handling causes response timeouts.
 
-Đừng chỉ tăng `--memory` hoặc `--cpus` khi chưa biết workload, mức tài nguyên thực và log sự cố. Tăng giới hạn có thể cần nhưng phải kèm đo lường, load testing và cấu hình timeout có chủ đích.
+Do not simply raise `--memory` or `--cpus` without understanding the workload, actual resource usage, and incident logs. Raising limits may be necessary, paired with measurement, load testing, and deliberate timeout tuning.
 
-### 12.5. Packet capture là lựa chọn cuối theo quyền
+### 12.5. Packet Capture Is an Authorized Last Resort
 
-Khi vẫn chưa phân biệt được firewall DROP, RST, routing hay proxy, người có quyền quản trị có thể dùng packet capture/tracing trên **đúng interface và node** để xem SYN, SYN-ACK, RST, retransmissions và handshake TLS. Việc capture có thể ghi thông tin nội bộ, IP, token hoặc dữ liệu ứng dụng nếu không mã hóa; phải có phạm vi, bộ lọc và chính sách lưu/đọc/xóa bằng chứng.
+When firewall DROP, RST, routing, and proxy behavior still cannot be separated, authorized administrators can capture/trace packets on the **right interface and node** to inspect SYN, SYN-ACK, RST, retransmissions, and TLS handshakes. Captures can record internal metadata, IPs, tokens, or unencrypted payloads; apply strict scope, filters, access controls, and retention rules.
 
-Không yêu cầu mọi developer chạy container `--privileged`, tắt firewall hoặc bắt toàn bộ lưu lượng production để làm bài tập. Phần lớn tình huống có thể chẩn đoán trước bằng `docker inspect`, logs, DNS lookup và request có timeout rõ ràng.
+Never ask developers to run `--privileged` containers, disable firewalls, or capture all production traffic for an exercise. Most issues resolve earlier via `docker inspect`, logs, DNS lookups, and properly timed requests.
 
-## 13. Bảng chẩn đoán nhanh: biểu hiện → lớp lỗi → cách khắc phục
+## 13. Quick Diagnostic Matrix: Symptom → Failing Layer → Safe Fix
 
-| Biểu hiện | Vị trí nghi ngờ | Kiểm tra đầu tiên | Hướng sửa an toàn |
+| Symptom | Suspected layer | First check | Safe remediation |
 | --- | --- | --- | --- |
-| `port is already allocated` lúc `docker run` | Host port binding | `docker ps --format`, `ss`/`lsof` hoặc PowerShell sockets | Đổi host port hoặc điều phối service sở hữu |
-| `bind: address already in use` trong app log | Listener **bên trong container** hoặc host network | App listen config, các process trong cùng namespace | Sửa listener/port hoặc tiến trình trùng |
-| `Connection refused` từ host | Không có endpoint/listener ở host:port, reject | `docker port`, trạng thái container, host IP | Publish đúng port, start app đúng |
-| `Connection refused` từ container khác | App không listen container port, sai bind IP hoặc reject | DNS, container IP:port, app logs | Bind phù hợp, dùng service name và cổng nội bộ |
-| `Connection timed out` | Route/firewall DROP/network | DNS đã phân giải chưa, route/proxy, logs | Sửa đường mạng/chính sách theo quyền |
-| `Operation timed out` sau khi `Connected to` | TLS/HTTP response/transfer | Curl verbose/timing, app/proxy logs | Phân tích upstream/resource/timeout |
-| `Could not resolve host` | DNS | `nslookup` trên cùng network | Sửa service name, aliases, network attachment |
-| `SSL certificate problem` | TLS trust/hostname/chain | SAN, CA, hostname, SNI, proxy | Cài CA hợp lệ, sửa certificate; không dùng `-k` |
-| `HTTP 404` | HTTP route hoặc resource | URL path, reverse proxy, app logs | Sửa route/resource, không đổi host port khi TCP đã OK |
-| `HTTP 401/403` | Authentication/authorization | Token, identity, ACL, logs không chứa secret | Cấp quyền đúng; không mở toàn bộ network |
-| `HTTP 502` | Gateway → upstream | Proxy/backend logs, upstream DNS:port | Sửa backend/upstream connection |
-| `HTTP 504` | Gateway chờ upstream quá lâu | Timeout chain, app query/resource | Xác định chậm ở hop nào, sửa bottleneck |
-| `port is already allocated` khi scale Compose | Fixed host port cho nhiều replicas | Compose `ports` và số replicas | Reverse proxy/định tuyến hoặc host port phù hợp |
-| Host truy cập được nhưng container khác lỗi | Namespace, DNS hoặc app bind | Network membership và URL container → container | Dùng service name/container port, bind đúng |
-| Container truy cập được nhưng host lỗi | Chưa publish hoặc publish sai host IP | `docker port`/`inspect` và firewall | Publish rõ IP:host port khi cần |
-| Chỉ Docker Desktop/CI lỗi | Backend VM/remote Engine/proxy | `docker context ls`, `docker info`, đường request | Sửa cấu hình ở đúng Engine/builder |
-| IPv4 chạy nhưng localhost lỗi bất thường | IPv4/IPv6 mismatch | `curl -4`/`curl -6`, socket listener | Cấu hình bind/DNS đúng address family |
-| App restart loop, request lúc được lúc không | Crash, OOM, health/restart policy | `docker ps -a`, `OOMKilled`, logs | Sửa startup, dependency, resource |
+| `port is already allocated` during `docker run` | Host port binding | `docker ps --format`, `ss`/`lsof`, or PowerShell sockets | Pick another host port or coordinate the owning service |
+| `bind: address already in use` in app logs | Listener **inside container** or host network | App listen config, processes in same namespace | Fix listener/port or conflicting process |
+| `Connection refused` from host | Missing endpoint/listener on host:port, or reject | `docker port`, container status, host IP | Publish right port, start app cleanly |
+| `Connection refused` from another container | App not listening on container port, wrong bind IP, or reject | DNS, container IP:port, app logs | Bind properly; use service name and internal port |
+| `Connection timed out` | Routing / firewall DROP / network | Does DNS resolve, routes/proxies, logs | Fix network path/policy with authorization |
+| `Operation timed out` after `Connected to` | TLS/HTTP response/transfer | Curl verbose/timing, app/proxy logs | Investigate upstream/resources/timeouts |
+| `Could not resolve host` | DNS | `nslookup` on same network | Fix service name, aliases, network attachment |
+| `SSL certificate problem` | TLS trust/hostname/chain | SANs, CA, hostname, SNI, proxy | Install valid CA, fix certificate; never use `-k` |
+| `HTTP 404` | HTTP route or resource | URL path, reverse proxy, app logs | Fix route/resource; don't change host port if TCP works |
+| `HTTP 401/403` | Authentication/authorization | Token, identity, ACLs, sanitized logs | Grant proper permissions; don't open entire network |
+| `HTTP 502` | Gateway → upstream | Proxy/backend logs, upstream DNS:port | Fix backend/upstream connection |
+| `HTTP 504` | Gateway waited too long on upstream | Timeout chain, app queries/resources | Identify slow hop and fix bottleneck |
+| `port is already allocated` when scaling Compose | Fixed host port across multiple replicas | Compose `ports` and replica count | Use reverse proxy/routing or dynamic host ports |
+| Host connects, another container fails | Namespace, DNS, or app bind | Network membership and container → container URL | Use service name/container port and right bind |
+| Container connects, host fails | Not published or wrong host IP | `docker port`/`inspect` and firewall | Explicitly publish IP:host port when needed |
+| Fails only on Docker Desktop/CI | VM backend / remote Engine / proxy | `docker context ls`, `docker info`, request path | Fix config on the right Engine/builder |
+| IPv4 works, `localhost` fails unexpectedly | IPv4/IPv6 mismatch | `curl -4`/`curl -6`, socket listener | Align bind/DNS to the right address family |
+| App restart loop, intermittent requests | Crash, OOM, health/restart policy | `docker ps -a`, `OOMKilled`, logs | Fix startup, dependencies, resources |
 
-## 14. Các tình huống vận hành cần quyết định đúng
+## 14. Operational Scenarios Requiring Sound Decisions
 
-### 14.1. Hai service development đều muốn dùng 3000 trên host
+### 14.1. Two Development Services Both Want Port 3000 on the Host
 
-**Hiện trạng:** một frontend đang publish `127.0.0.1:3000:3000`, một backend khác cũng cần container port `3000`.
+**Situation:** a frontend publishes `127.0.0.1:3000:3000`, and a backend also uses container port `3000`.
 
-**Hướng xử lý:** giữ cổng nội bộ của mỗi service, đổi host port của một dịch vụ:
+**Solution:** keep each service's internal port unchanged and change one service's host port:
 
 ~~~yaml
 services:
@@ -1029,114 +1029,114 @@ services:
       - "127.0.0.1:3001:3000"
 ~~~
 
-Đây là ví dụ **cấu hình**: hai image cần được build/cung cấp trước. Backend chạy trong container vẫn nghe `3000`, còn host dùng `3001`. Nếu frontend container gọi backend trên cùng Compose network, nó dùng `http://backend:3000`, không gọi `localhost:3001`.
+This is a **configuration** example: both images must already be built/supplied. Inside the container, `backend` still listens on `3000`, while the host accesses `3001`. If `frontend` calls `backend` over the shared Compose network, it uses `http://backend:3000`, never `localhost:3001`.
 
-Không ép hai host ports cùng số chỉ để giống tài liệu phát triển; cổng public chỉ cần thống nhất tại reverse proxy hoặc cấu hình môi trường bên ngoài.
+Do not force both host ports to match just to mirror dev docs; public ports only need to align at the reverse proxy or external environment config.
 
-### 14.2. Database container healthy nhưng ứng dụng báo refused
+### 14.2. Database Container Is Healthy, Yet App Gets Refused
 
-**Hiện trạng:** database `db` chạy, Docker `ps` ghi Running, application `api` báo refused khi gọi `localhost:5432`.
+**Situation:** database `db` is running, `docker ps` shows Running, yet app `api` gets refused calling `localhost:5432`.
 
-**Phân tích:** `localhost` trong `api` trỏ về `api`, không phải `db`. Kiểm tra hai service có cùng Docker network hay không, DNS name `db` và cấu hình port database. Đổi connection string thành `db:5432` trong môi trường phù hợp, sau đó xác minh database sẵn sàng accept connection và có authentication đúng.
+**Analysis:** `localhost` inside `api` points to `api`, not `db`. Check whether both services share a Docker network, verify DNS name `db`, and check the database port config. Update the connection string to `db:5432` in the proper environment, then confirm the database accepts connections with valid authentication.
 
-Không thêm `-p 5432:5432` chỉ để API cùng network truy cập DB. Làm vậy có thể công bố database ra host/LAN mà không giải quyết lỗi dùng sai localhost.
+Never add `-p 5432:5432` just so an API on the same network can reach the DB. Doing so can expose the database on host/LAN without fixing the wrong `localhost` reference.
 
-### 14.3. Reverse proxy trả 504 sau một lần deploy
+### 14.3. Reverse Proxy Returns 504 After a Deployment
 
-**Hiện trạng:** container reverse proxy nghe `443`, DNS OK, TCP tới proxy OK nhưng một API endpoint bị `504 Gateway Timeout`.
+**Situation:** reverse proxy container listens on `443`, DNS is fine, TCP to proxy works, yet an API endpoint returns `504 Gateway Timeout`.
 
-**Phân tích:** cần xem proxy upstream address, request ID, backend logs, timeout settings và độ trễ truy vấn dữ liệu. Nếu proxy chờ `api:3000` nhưng API mới đổi cổng thành `8080`, có thể có connect failure/refused dẫn tới 502/504 tùy proxy. Nếu backend vẫn ở cổng đúng nhưng xử lý 90 giây trong khi proxy timeout 30 giây, đó là vấn đề xử lý hoặc timeout policy.
+**Analysis:** check the proxy upstream address, request ID, backend logs, timeout settings, and query latency. If the proxy targets `api:3000` while the updated API moved to port `8080`, connection failures can yield 502/504 depending on the proxy. If the backend still listens on the right port yet takes 90 seconds while proxy timeout is 30 seconds, that is a processing or timeout-policy issue.
 
-**Hướng xử lý:** đồng bộ upstream destination với service config, đo thời gian backend, đặt timeout có lý do và kiểm thử tải. Không kết luận `443` “bị chặn” vì browser nhận 504 — proxy đã trả được HTTP response.
+**Solution:** align upstream destination with service config, measure backend latency, set justified timeouts, and load test. Never conclude `443` is "blocked" when the browser receives 504—the proxy already returned an HTTP response.
 
-### 14.4. Docker Desktop gọi localhost được nhưng đồng đội ở LAN không vào
+### 14.4. Docker Desktop Works on Localhost, LAN Teammate Cannot Connect
 
-**Hiện trạng:** container publish `127.0.0.1:18090:80`; browser cùng máy gọi thành công, máy khác trong mạng gọi `HOST_IP:18090` thất bại.
+**Situation:** container publishes `127.0.0.1:18090:80`; local browser succeeds, another LAN machine calling `HOST_IP:18090` fails.
 
-**Phân tích:** cấu hình loopback-only là **chủ đích giới hạn truy cập**, không phải sự cố nếu service chỉ dùng local. Nếu yêu cầu công bố tới LAN, cần thiết kế host bind, firewall, TLS/authentication, allowlist và kiểm tra proxy/VPN; không chỉ bỏ phần `127.0.0.1:` mà quên đánh giá rủi ro.
+**Analysis:** loopback-only binding is an **intentional access restriction**, not a bug if the service is local-only. If LAN access is truly required, design host binding, firewalls, TLS/authentication, allowlists, and proxy/VPN checks rather than simply deleting `127.0.0.1:` without assessing risk.
 
-**Hướng xử lý:** xác định nhu cầu mạng thật, publish trên interface được cấp phép, kiểm tra đường truy cập từ đúng client và ghi rõ chính sách. Với API quản trị hoặc database, ưu tiên reverse proxy hoặc VPN được bảo vệ thay vì mở trực tiếp tất cả interface.
+**Solution:** confirm actual network requirements, publish on an approved interface, test from the intended client, and document the policy. For admin APIs or databases, prefer a reverse proxy or secured VPN over exposing all interfaces directly.
 
-### 14.5. Buildx RUN curl timeout nhưng docker run lại kết nối được
+### 14.5. Buildx `RUN curl` Times Out While `docker run` Connects Fine
 
-**Hiện trạng:** lệnh `RUN curl` trong Dockerfile không kết nối được package registry, trong khi container runtime trên user-defined bridge vẫn truy cập API bình thường.
+**Situation:** a `RUN curl` step in the Dockerfile fails to reach a package registry, while a runtime container on a user-defined bridge reaches APIs fine.
 
-**Phân tích:** BuildKit builder có thể dùng driver/network/proxy/CA trust **khác** runtime container. Đây là **lỗi trong môi trường build**, không được giải quyết bằng việc nối container runtime vào mạng mới.
+**Analysis:** the BuildKit builder can use a **different** driver, network, proxy, or CA trust store than runtime containers. This is a **build-environment failure**, not fixed by attaching runtime containers to a new network.
 
-**Hướng xử lý:** kiểm tra `docker buildx ls`, cấu hình builder, proxy/no_proxy, DNS, CA và chính sách egress CI. Khi cần credential, sử dụng BuildKit secret/SSH mount thay vì `ARG` chứa token và tránh in secret vào build log.
+**Solution:** check `docker buildx ls`, builder config, proxy/`no_proxy`, DNS, CAs, and CI egress policies. When credentials are needed, use BuildKit secret/SSH mounts instead of `ARG` tokens and keep secrets out of build logs.
 
-### 14.6. Kết nối chập chờn khi container bị thay mới
+### 14.6. Flaky Connectivity During Container Replacement
 
-**Hiện trạng:** service name vẫn `api`, nhưng một số requests tới API thất bại ngay lúc `docker compose up -d` thay container.
+**Situation:** service name remains `api`, yet some requests fail right as `docker compose up -d` replaces the container.
 
-**Phân tích:** DNS có thể trỏ tới endpoint mới, trong khi các kết nối cũ bị đóng; ứng dụng có thể cache IP lâu hơn đời container, không retry hoặc bắt đầu phục vụ trước khi ready. Một số request sẽ thấy refused, reset hoặc timeout tùy thời điểm.
+**Analysis:** DNS updates to the new endpoint while existing connections close; clients may cache IPs longer than the container's lifetime, omit retries, or hit the new container before it is ready. Requests may see refused, reset, or timeout depending on timing.
 
-**Hướng xử lý:** dùng service name, readiness/healthcheck, dừng mềm, thời gian chờ phù hợp, retries có backoff/jitter cho thao tác idempotent và connection pool xử lý reconnect. Không hard-code IP container và không coi restart policy là thay thế cho quản lý readiness.
+**Solution:** use service names, readiness/healthchecks, graceful shutdown, drain windows, retries with backoff/jitter for idempotent operations, and connection pools that handle reconnects. Never hardcode container IPs and never treat restart policies as a substitute for readiness management.
 
-## 15. Bảo mật khi sửa lỗi kết nối
+## 15. Security When Fixing Connectivity Errors
 
-Một thao tác “làm cho kết nối chạy” có thể mở thêm rủi ro. Cần giữ nguyên tắc quyền tối thiểu:
+A change that "makes it connect" can introduce new risks. Follow least privilege:
 
-- **Không** đổi `127.0.0.1:HOSTPORT:CONTAINERPORT` thành `HOSTPORT:CONTAINERPORT` trên production nếu chưa kiểm tra bề mặt công khai và firewall.
-- **Không** dùng `--network host` hoặc `--privileged` để bỏ qua một lỗi bind/DNS chưa hiểu.
-- **Không** publish database, Redis, admin API hoặc debug port chỉ để một container khác dùng được chúng; ưu tiên user-defined network và service discovery.
-- **Không** tắt TLS verification, proxy security hoặc firewall chỉ để làm curl thành công.
-- **Không** paste token, cookie, Authorization header hoặc URL chứa mật khẩu vào ticket/log chẩn đoán. Dùng request IDs và log đã che dữ liệu.
-- **Không** tùy tiện chạy network sniffers/container debug có đặc quyền trên host production. Yêu cầu quyền và phạm vi kiểm tra rõ ràng.
-- **Có** thu thập lỗi gốc, trạng thái/container logs, publish mapping, cấu hình app bind và đường đi request trước khi sửa.
-- **Có** kiểm tra lại từ cả bên trong network lẫn client cần truy cập bên ngoài, vì một phép thử localhost thành công không xác minh được chính sách LAN/Internet.
+- **Never** change `127.0.0.1:HOSTPORT:CONTAINERPORT` to `HOSTPORT:CONTAINERPORT` in production without reviewing public exposure and firewalls.
+- **Never** use `--network host` or `--privileged` to bypass an uninvestigated bind/DNS error.
+- **Never** publish databases, Redis, admin APIs, or debug ports just so another container can reach them; prefer user-defined networks and service discovery.
+- **Never** disable TLS verification, proxy security, or firewalls just to make `curl` pass.
+- **Never** paste tokens, cookies, Authorization headers, or password-bearing URLs into diagnostic tickets/logs. Use request IDs and redacted logs.
+- **Never** run privileged network sniffers or debug containers casually on production hosts. Require explicit authorization and scope.
+- **Do** collect the original error, container state/logs, publish mappings, app bind settings, and request path before applying fixes.
+- **Do** re-test from both inside the network and authorized external clients, as a passing localhost test does not validate LAN/Internet policies.
 
-Một ứng dụng lắng nghe `0.0.0.0` **bên trong** container có thể là cần thiết, nhưng phải kết hợp network segmentation, host binding, authentication và TLS theo mục đích. Một service không publish port ra host vẫn có thể bị container khác **cùng bridge** truy cập; đừng coi `EXPOSE` hoặc việc thiếu `ports:` là firewall.
+An app listening on `0.0.0.0` **inside** a container may be necessary, yet must be paired with network segmentation, host bindings, authentication, and TLS as appropriate. An unpublished service can still be reached by other containers on **the same bridge**; never treat `EXPOSE` or omitting `ports:` as a firewall.
 
-## 16. Bài thực hành tổng hợp
+## 16. Comprehensive Hands-On Exercises
 
-### Bài A — Phân tích host port conflict
+### Exercise A — Analyzing a Host Port Conflict
 
-1. Dùng `docker ps` và công cụ socket của host để xác định port `18090` có đang được dùng hay không.
-2. Tạo Nginx `ports-lab-first` với publish `127.0.0.1:18090:80`.
-3. Thử tạo `ports-lab-conflict` với cùng host binding. Ghi lại **nguyên văn** lỗi và xác nhận container nào thực sự Running.
-4. Tạo Nginx khác với host port `18091` nhưng vẫn container port `80`. Vì sao lần này không có conflict?
-5. Đối chiếu `HostConfig.PortBindings` và `NetworkSettings.Ports`.
-6. Dọn đúng các container lab đã tạo; giải thích vì sao không dùng `docker system prune`.
+1. Use `docker ps` and host socket tools to check whether port `18090` is free.
+2. Create Nginx `ports-lab-first` publishing `127.0.0.1:18090:80`.
+3. Attempt to create `ports-lab-conflict` with the same host binding. Record the **verbatim** error and confirm which container is actually Running.
+4. Create another Nginx with host port `18091` while keeping container port `80`. Why is there no conflict this time?
+5. Compare `HostConfig.PortBindings` and `NetworkSettings.Ports`.
+6. Clean up only the lab containers you created; explain why not to run `docker system prune`.
 
-**Câu hỏi cần trả lời:** tại sao một process trên host có thể gây xung đột ngay cả khi `docker ps` không liệt kê container publish port đó? Khi nào `127.0.0.1:18090` và `0.0.0.0:18090` có thể xung đột?
+**Question to answer:** why can a host process cause a conflict even when `docker ps` lists no container publishing that port? When can `127.0.0.1:18090` and `0.0.0.0:18090` conflict?
 
-### Bài B — Chẩn đoán Connection refused
+### Exercise B — Diagnosing Connection Refused
 
-1. Tạo mạng `ports-lab-net` và Nginx không publish host port như phần 7.
-2. Dùng `nslookup` từ Alpine để chứng minh tên `ports-lab-nginx` phân giải được.
-3. Thử `http://ports-lab-nginx:80/` và `http://ports-lab-nginx:9999/`. Ghi nhận lỗi khác nhau.
-4. Chạy Python HTTP server bind `127.0.0.1:8000` trong container. So sánh request từ **chính container đó** với request từ **container khác**.
-5. Chuyển server sang bind `0.0.0.0:8000`; kiểm tra lại.
-6. Giải thích vì sao thêm `-p` không phải cách sửa cốt lõi khi hai container cùng bridge nhưng app chỉ bind loopback.
+1. Create `ports-lab-net` and an Nginx container without publishing host ports as in Section 7.
+2. Use `nslookup` from Alpine to prove `ports-lab-nginx` resolves.
+3. Test `http://ports-lab-nginx:80/` and `http://ports-lab-nginx:9999/`. Record the differing errors.
+4. Run Python HTTP server bound to `127.0.0.1:8000` inside a container. Compare requests from **that container itself** vs. **another container**.
+5. Switch the server to bind `0.0.0.0:8000`; retest.
+6. Explain why adding `-p` is not the root fix when two containers share a bridge yet the app binds only loopback.
 
-**Câu hỏi cần trả lời:** `Connection refused` có tự chứng minh client đã kết nối tới đúng ứng dụng không? Nếu firewall dùng REJECT, tại sao cũng có thể thấy lỗi bị từ chối?
+**Question to answer:** does `Connection refused` prove the client reached the right application? If a firewall uses REJECT, why can you still see a refused error?
 
-### Bài C — Phân biệt hai loại timeout
+### Exercise C — Distinguishing Two Types of Timeouts
 
-1. Tạo `delay_server.py` và Dockerfile như phần 8.
-2. Chạy `/healthz` với `--connect-timeout 2 --max-time 8` để kiểm tra TCP và HTTP đều hoạt động.
-3. Chạy `/slow` với `--max-time 2`; ghi nhận thông báo, exit code và dòng `Connected to` trong curl verbose.
-4. Chạy lại `/slow` với `--max-time 10`; so sánh `time_connect`, `time_starttransfer` và `time_total`.
-5. Nêu vì sao đây **không** phải TCP connect timeout, dù curl dùng cùng từ `timed out`.
-6. Đề xuất cách chẩn đoán khi một proxy HTTP trả `504` cho backend này.
+1. Create `delay_server.py` and `Dockerfile` as in Section 8.
+2. Hit `/healthz` with `--connect-timeout 2 --max-time 8` to confirm both TCP and HTTP work.
+3. Hit `/slow` with `--max-time 2`; record the message, exit code, and `Connected to` line in verbose curl output.
+4. Retry `/slow` with `--max-time 10`; compare `time_connect`, `time_starttransfer`, and `time_total`.
+5. Explain why this is **not** a TCP connect timeout despite curl using the word `timed out`.
+6. Propose how to troubleshoot when an HTTP proxy returns `504` for this backend.
 
-**Câu hỏi cần trả lời:** nếu client nhận response timeout, tăng timeout lên 60 giây có thể giúp trong tình huống nào, và có nguy cơ che giấu lỗi nào?
+**Question to answer:** if a client sees a response timeout, when can raising the timeout to 60 seconds help, and what bugs might it mask?
 
-### Bài D — Docker Compose service discovery
+### Exercise D — Docker Compose Service Discovery
 
-1. Tạo `compose.yaml` ở phần 9 với `web` và `client`.
-2. Dùng `docker compose config` kiểm tra published host port và service names.
-3. Dùng `docker compose exec client` để gọi `http://web:80/` không đi qua host port.
-4. Kiểm tra `docker compose port web 80` và từ host gọi `http://127.0.0.1:18097/`.
-5. Mô tả điều gì xảy ra nếu nhiều replicas cùng khai báo host port `18097`.
-6. Giải thích vì sao `expose: ["80"]` không thay thế `ports:` để host browser truy cập.
+1. Create `compose.yaml` from Section 9 with `web` and `client`.
+2. Run `docker compose config` to verify published host ports and service names.
+3. Use `docker compose exec client` to call `http://web:80/` without going through the host port.
+4. Check `docker compose port web 80` and from the host call `http://127.0.0.1:18097/`.
+5. Describe what happens if multiple replicas declare the fixed host port `18097`.
+6. Explain why `expose: ["80"]` does not replace `ports:` for host browser access.
 
-**Câu hỏi cần trả lời:** service name có thay đổi khi container được recreate không? Vì sao client vẫn cần retry/reconnect dù DNS service name đúng?
+**Question to answer:** does the service name change when a container is recreated? Why do clients still need retry/reconnect logic even with accurate service-name DNS?
 
-### Bài E — Quy trình ứng phó sự cố trên môi trường thực tế
+### Exercise E — Production Incident Response Flow
 
-Giả sử một service triển khai bằng Docker Compose có các dấu hiệu:
+Suppose a Docker Compose service exhibits these symptoms:
 
 ~~~text
 frontend: GET http://api:3000/orders -> Connection refused
@@ -1144,15 +1144,15 @@ api logs: Listening on 127.0.0.1:3000
 docker compose ps: api = running
 ~~~
 
-Hãy trình bày **thứ tự**:
+Present **in order**:
 
-1. Xác minh frontend và API cùng network, tên `api` phân giải ra endpoint nào.
-2. Xem cấu hình listen address và chứng minh vì sao chỉ `127.0.0.1` làm frontend không kết nối được.
-3. Sửa API bind `0.0.0.0:3000` theo cách an toàn, không publish API port ra host nếu không cần.
-4. Đánh giá readiness/healthcheck và retries khi API được recreate.
-5. Đề xuất ba phép kiểm tra sau sửa: DNS từ frontend, TCP/HTTP nội bộ và chức năng endpoint có xác thực.
+1. Verify `frontend` and `api` share a network and what endpoint `api` resolves to.
+2. Inspect listen address config and prove why `127.0.0.1` blocks `frontend`.
+3. Fix `api` to bind `0.0.0.0:3000` safely without publishing the API port to the host if unneeded.
+4. Review readiness/healthchecks and retries during `api` recreation.
+5. Propose three post-fix tests: DNS from `frontend`, internal TCP/HTTP, and authenticated endpoint functionality.
 
-Tiếp theo, phân tích tình huống **khác**:
+Next, analyze a **different** scenario:
 
 ~~~text
 browser -> https://app.example.com/report -> 504 Gateway Timeout
@@ -1161,75 +1161,75 @@ api logs: report query took 75 seconds
 proxy response deadline: 30 seconds
 ~~~
 
-Chỉ ra tại sao đây **không** phải host port conflict, và lập phương án xác định bottleneck ở API/database, timeout phù hợp và phương án chạy tác vụ lâu theo kiểu async/job nếu nghiệp vụ cho phép.
+Explain why this is **not** a host port conflict, and plan how to isolate the API/database bottleneck, choose justified timeouts, and move long-running work to an async/job pattern if business logic permits.
 
-### Bài F — Kiểm tra bảo mật khi sửa port
+### Exercise F — Security Review When Fixing Ports
 
-Với service PostgreSQL chỉ được API nội bộ truy cập, nhận xét các cấu hình:
+For a PostgreSQL service accessed only by an internal API, critique these three snippets:
 
 ~~~yaml
-# A: Công bố trên mọi interface của host
+# A: Publish on all host interfaces
 ports:
   - "5432:5432"
 ~~~
 
 ~~~yaml
-# B: Công bố trên loopback host
+# B: Publish on host loopback
 ports:
   - "127.0.0.1:5432:5432"
 ~~~
 
 ~~~yaml
-# C: Không publish; cùng backend network với API
+# C: Do not publish; share backend network with API
 networks:
   - backend
 ~~~
 
-Đây là **ba đoạn cấu hình thay thế**, không phải file Compose hoàn chỉnh để chạy nguyên. Với yêu cầu “chỉ API cùng Docker network truy cập database”, C thường là lựa chọn phù hợp nhất; vẫn cần authentication, quyền dữ liệu và các chính sách mạng cần thiết. A có thể khiến PostgreSQL lộ trên các host interfaces; B giới hạn host-local nhưng **vẫn không phải điều kiện** cho kết nối API cùng bridge.
+These are **three alternative snippets**, not complete Compose files to run directly. For the requirement "only the API on the same Docker network accesses the database," C is usually the best fit—while still requiring authentication, data privileges, and proper network policies. A can expose PostgreSQL across host interfaces; B limits to host-local yet is **still unnecessary** for an API on the same bridge.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-Bài thực hành đạt khi bạn:
+You have mastered this lab when you can:
 
-- Phân biệt được lỗi **không bind được host port** và lỗi **client không mở TCP connection**.
-- Dùng `docker ps`, `docker port`, `docker inspect` và log để xác nhận cấu hình thay vì đoán theo `EXPOSE`.
-- Chứng minh được `Connection refused` khi gọi cổng không có listener và khi app chỉ bind loopback.
-- Chứng minh được **HTTP response timeout** sau khi TCP đã kết nối và nêu vì sao nó khác TCP connect timeout.
-- Chọn đúng URL để kết nối **host → container**, **container → container** và **container → host**.
-- Đọc được Compose `ports`/`expose`, phân tích vấn đề khi scale với host port cố định.
-- Sửa lỗi mà không tự động mở database/admin port ra LAN, tắt firewall hoặc vô hiệu TLS verification.
+- Distinguish **host port bind failures** from **client TCP connection failures**.
+- Use `docker ps`, `docker port`, `docker inspect`, and logs to verify configs instead of guessing from `EXPOSE`.
+- Demonstrate `Connection refused` on an unlistened port and on a loopback-only listener.
+- Demonstrate an **HTTP response timeout** after TCP connects and explain why it differs from a TCP connect timeout.
+- Pick the right URL for **host → container**, **container → container**, and **container → host**.
+- Read Compose `ports`/`expose` and explain scaling constraints with fixed host ports.
+- Fix issues without blindly opening database/admin ports to the LAN, disabling firewalls, or disabling TLS verification.
 
-## 17. Checklist chẩn đoán nhanh trước khi mở ticket
+## 17. Quick Pre-Ticket Diagnostic Checklist
 
-Khi báo cáo một lỗi ports/connectivity, hãy ghi những thông tin **không nhạy cảm** sau:
+When escalating a ports/connectivity issue, record these **non-sensitive** details:
 
-1. **Nguồn gọi:** host local, container/service nào, CI runner, remote host, browser hay proxy.
-2. **Đích:** hostname/IP, protocol TCP/UDP, scheme HTTP/HTTPS, host port hay container port.
-3. **Triệu chứng nguyên văn:** bind failure, DNS error, refused, reset, timeout giai đoạn nào, TLS error hoặc HTTP status.
-4. **Thời điểm và phạm vi:** mới deploy, chỉ một node/architecture, xảy ra ngẫu nhiên hay luôn luôn.
+1. **Caller origin:** local host, which container/service, CI runner, remote host, browser, or proxy.
+2. **Target:** hostname/IP, TCP/UDP protocol, HTTP/HTTPS scheme, host port or container port.
+3. **Verbatim symptom:** bind failure, DNS error, refused, reset, which timeout stage, TLS error, or HTTP status.
+4. **Timing and scope:** post-deploy, single node/architecture, intermittent or constant.
 5. **Docker Engine/context:** local/Desktop/remote, network mode, Compose project.
-6. **Container:** image tag/digest, trạng thái, exit code, restart/OOM status, ứng dụng bind địa chỉ nào.
-7. **Port và network:** `PortBindings`, `NetworkSettings.Ports`, DNS aliases, network membership.
-8. **Kết quả test tối thiểu:** DNS, TCP/HTTP, `curl -v` có timeout phù hợp từ đúng client, log và request ID đã được che token.
-9. **Những gì đã thử:** cổng nào đổi, container nào recreate, cấu hình nào thay; không che giấu thao tác đã thực hiện.
-10. **Mức tác động và yêu cầu bảo mật:** service cần truy cập từ đâu, ai có quyền, có database/admin endpoint hay dữ liệu khách hàng không.
+6. **Container:** image tag/digest, state, exit code, restart/OOM status, app bind address.
+7. **Ports and networks:** `PortBindings`, `NetworkSettings.Ports`, DNS aliases, network membership.
+8. **Minimal test outputs:** DNS, TCP/HTTP, timed `curl -v` from the right client, redacted logs and request IDs.
+9. **Actions already tried:** which ports changed, containers recreated, configs modified—never hide prior steps.
+10. **Impact and security requirements:** who needs access, authorized callers, whether DB/admin endpoints or customer data are involved.
 
-Trên production, ưu tiên hành động **chỉ đọc và có thể quan sát** trước. Một lần `docker rm`, `docker compose down -v` hoặc sửa iptables không có kế hoạch có thể khiến điều tra khó hơn và làm ảnh hưởng dữ liệu; không dùng các lệnh đó như bước đầu chẩn đoán một HTTP timeout.
+In production, start with **read-only, observable checks**. Unplanned `docker rm`, `docker compose down -v`, or iptables edits can destroy evidence and affect live data; never run them as step one for an HTTP timeout.
 
-## 18. Tóm tắt bản chất ba nhóm lỗi
+## 18. Summary Comparison of the Three Error Categories
 
-| Câu hỏi | Cổng trùng | Connection refused | Timeout |
+| Question | Port conflict | Connection refused | Timeout |
 | --- | --- | --- | --- |
-| Xảy ra khi nào? | Thường lúc **bind/listen/publish** | Khi **client kết nối TCP** | Khi một giai đoạn vượt deadline |
-| Dấu hiệu tiêu biểu | `port is already allocated` | `ECONNREFUSED` | `ETIMEDOUT`, curl 28, HTTP 504 |
-| Vị trí ưu tiên xem | Host IP:port, process/Docker mappings | Địa chỉ/cổng đích, listener, reject | DNS/route/firewall hoặc ứng dụng/proxy theo giai đoạn |
-| Kiểm tra nhanh | `docker ps`, `ss`/PowerShell sockets | `docker inspect`, logs, TCP probe | `curl -v`, timing, proxy/app logs |
-| Giải pháp thường gặp | Đổi host port hoặc điều phối listener | Sửa bind, startup, port, network name | Sửa route/policy hoặc latency/deadline/resource |
-| Điều **không** nên làm | Kill process không rõ chủ | Mở tất cả ports khi chưa rõ | Tăng timeout vô hạn hoặc tắt firewall |
+| When does it occur? | Usually during **bind/listen/publish** | When **client attempts TCP connect** | When a phase exceeds its deadline |
+| Typical signal | `port is already allocated` | `ECONNREFUSED` | `ETIMEDOUT`, curl 28, HTTP 504 |
+| First place to inspect | Host IP:port, processes/Docker mappings | Target IP/port, listener, reject policy | DNS/route/firewall or app/proxy per phase |
+| Quick check | `docker ps`, `ss`/PowerShell sockets | `docker inspect`, logs, TCP probe | `curl -v`, timings, proxy/app logs |
+| Common fix | Change host port or coordinate listener | Fix bind, startup, port, network name | Fix route/policy or latency/deadlines/resources |
+| What **NOT** to do | Kill unknown processes | Open all ports blindly | Set infinite timeouts or disable firewalls |
 
-**Ghi nhớ:** Docker quản lý nhiều lớp mạng, nhưng một kết nối thất bại chỉ ra **một điểm lỗi trong chuỗi**. Chẩn đoán hiệu quả là tìm được điểm đó bằng dữ liệu: **container có chạy không → publish đúng không → DNS đúng không → TCP có connect được không → TLS/HTTP có trả lời đúng hạn không**. Đây là cách ổn định nhất để xử lý lỗi trong phát triển, kiểm thử, Docker Compose và triển khai dịch vụ thực tế.
+**Key takeaway:** Docker manages multiple network layers, yet a failed connection pinpoints **one broken link in the chain**. Effective troubleshooting finds that link with data: **is the container running → is publishing right → is DNS right → does TCP connect → do TLS/HTTP reply on time**. This keeps troubleshooting reliable across dev, testing, Docker Compose, and production deployments.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
 - [Docker: Networking overview](https://docs.docker.com/engine/network/)
 - [Docker: Bridge network driver](https://docs.docker.com/engine/network/drivers/bridge/)
@@ -1246,8 +1246,3 @@ Trên production, ưu tiên hành động **chỉ đọc và có thể quan sát
 - [Docker: BuildKit configuration](https://docs.docker.com/build/buildkit/configure/)
 - [curl: Connection timeout and transfer timeout](https://everything.curl.dev/usingcurl/timeouts.html)
 - [curl: Exit codes](https://everything.curl.dev/cmdline/exitcode.html)
-
-
-
-
-

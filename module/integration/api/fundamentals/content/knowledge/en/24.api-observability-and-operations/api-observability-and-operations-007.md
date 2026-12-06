@@ -1,43 +1,43 @@
-# Phân biệt tình trạng tiến trình, khả năng sẵn sàng và khả năng phục vụ nghiệp vụ
+# Distinguishing Process Health, Readiness, and Business Capability
 
-Một API có thể vẫn trả **200 OK** từ endpoint kiểm tra sức khỏe trong khi người dùng không thể đặt hàng. Tiến trình đang chạy, HTTP server còn trả lời, nhưng kết nối đến hệ thống thanh toán đã mất, hàng đợi xác nhận đơn bị tắc hoặc quyền truy cập của một tenant bị cấu hình sai. Ngược lại, một instance đang khởi động có thể **chưa sẵn sàng nhận lưu lượng** dù tiến trình hoàn toàn khỏe mạnh; việc khởi động lại instance ấy liên tục có thể khiến sự cố nặng hơn.
+An API can still return **200 OK** from its health check endpoint while users are unable to place orders. The process is running and the HTTP server still responds, yet connectivity to the payment system is lost, the order confirmation queue is jammed, or a tenant's access permissions are misconfigured. Conversely, a newly starting instance may be **not yet ready to receive traffic** even though the process is completely healthy; repeatedly restarting that instance can worsen an outage.
 
-Trong chương **Khả năng quan sát và vận hành API** của module **INTEGRATION_API_FUNDAMENTALS**, thiết kế API là thiết kế **hợp đồng giao tiếp giữa các hệ thống**, bao gồm request–response, mã HTTP, độ tin cậy, lỗi, khả năng tương thích và hành vi trong sự cố. Bài học này phân biệt ba mức quan sát:
+In the **API Observability and Operations** chapter of the `INTEGRATION_API_FUNDAMENTALS` module, designing an API means designing a **communication contract between systems**, encompassing request–response, HTTP status codes, reliability, errors, compatibility, and incident behavior. This lesson distinguishes three levels of observability:
 
-1. **Tình trạng tiến trình (liveness):** tiến trình có còn vận hành và có khả năng tự tiếp tục hay đang bị kẹt tới mức cần khởi động lại?
-2. **Khả năng sẵn sàng (readiness):** instance này hiện có nên được đưa vào tập nhận lưu lượng mới hay không?
-3. **Khả năng phục vụ nghiệp vụ (business capability/service health):** một thao tác có ý nghĩa với người dùng, như tạo đơn, thanh toán hoặc hoàn tất export, có thực sự đạt điều kiện thành công theo hợp đồng hay không?
+1. **Process health (liveness):** Is the process still running and capable of making progress, or is it stuck to the point of needing a restart?
+2. **Readiness:** Should this instance currently be placed in the pool receiving new traffic?
+3. **Business capability / service health:** Does a meaningful user operation—such as order creation, payment, or export completion—actually meet its success criteria under the contract?
 
-Ba mức liên quan chặt chẽ nhưng **không đồng nhất**. Không thể kết luận khả năng phục vụ nghiệp vụ chỉ từ việc có một PID còn sống, một port đang mở hay một probe nội bộ trả HTTP 200.
+The three levels are closely related yet **not identical**. You cannot conclude business capability merely because a PID is alive, a port is open, or an internal probe returns HTTP 200.
 
-## 1. Ba câu hỏi phải được trả lời riêng
+## 1. Three Questions That Must Be Answered Separately
 
-| Mức quan sát | Câu hỏi chính | Đối tượng được đo | Ví dụ tín hiệu | Hệ quả vận hành thường gặp |
+| Observation level | Core question | Measured target | Example signals | Common operational consequence |
 | --- | --- | --- | --- | --- |
-| **Liveness** | Tiến trình có còn có thể tiến triển không? | Một process/container | Event loop không bị kẹt, endpoint live có thể trả lời | Có thể restart instance khi thực sự mất khả năng tự phục hồi |
-| **Readiness** | Instance có nên nhận request mới? | Instance/pod và các điều kiện phục vụ tại thời điểm hiện tại | Khởi tạo xong, listener hoạt động, dependency bắt buộc sẵn dùng | Thêm hoặc loại instance khỏi danh sách endpoint nhận traffic |
-| **Business capability** | Người dùng có hoàn thành thao tác cụ thể? | Toàn đường đi nghiệp vụ qua API và hệ thống phụ thuộc | Tỷ lệ checkout thành công, xác nhận thanh toán, xuất file thực sự sẵn sàng | Cảnh báo sự cố sản phẩm, giảm chức năng, chuyển hướng hoặc kích hoạt quy trình đối soát |
+| **Liveness** | Can the process still make progress? | A process/container | Event loop not wedged, live endpoint responds | May restart instance when truly unable to self-recover |
+| **Readiness** | Should this instance receive new requests? | Instance/pod and current serving conditions | Initialization done, listener active, mandatory dependencies usable | Add or remove instance from traffic-receiving endpoints |
+| **Business capability** | Can users complete a specific operation? | End-to-end business path through API and dependencies | Checkout success rate, payment confirmation, export file actually ready | Product incident alert, feature degradation, traffic shift, or reconciliation trigger |
 
-Đôi khi còn có **startup probe**: câu hỏi riêng về việc một tiến trình khởi động chậm **đã hoàn tất giai đoạn khởi tạo chưa**. Startup không phải bằng chứng nghiệp vụ; nó giúp tránh coi khởi động chậm là một lỗi liveness.
+Sometimes there is also a **startup probe**: a separate question of whether a slow-starting process **has finished initialization**. Startup is not proof of business health; it prevents treating slow startup as a liveness failure.
 
-### 1.1. Các trạng thái có thể xảy ra đồng thời
+### 1.1. States That Can Coexist Simultaneously
 
-| Tình huống | Liveness | Readiness | Nghiệp vụ đặt hàng |
+| Situation | Liveness | Readiness | Order placement business |
 | --- | --- | --- | --- |
-| Service chạy ổn định, mọi phụ thuộc tốt | Đạt | Đạt | Có thể thành công |
-| Đang tải cấu hình và warm cache lúc khởi động | Đạt | Chưa đạt | Chưa nhận traffic bình thường |
-| Instance chủ động drain trước khi dừng | Đạt | Không đạt | Request đang xử lý có thể tiếp tục |
-| Event loop deadlock, không tiến triển | Không đạt | Thường không đạt | Không phục vụ qua instance đó |
-| Database giao dịch tạm thời mất kết nối | Có thể đạt | Phụ thuộc chính sách và loại endpoint | Tạo đơn có thể thất bại |
-| Payment Provider gián đoạn, catalog vẫn chạy | Đạt | Có thể đạt | Catalog tốt, thanh toán giảm hoặc không khả dụng |
-| API tạo export trả 202, worker ngừng xử lý | Đạt | Có thể đạt | Yêu cầu đã nhận nhưng export không hoàn tất |
-| Một tenant bị cấu hình quyền sai | Đạt | Đạt | Tenant đó không thực hiện được nghiệp vụ |
+| Service running normally, all dependencies healthy | Pass | Pass | Can succeed |
+| Loading config and warming cache during startup | Pass | Not yet pass | Not yet receiving normal traffic |
+| Instance proactively draining before shutdown | Pass | Fail | In-flight requests can continue |
+| Event loop deadlocked, making no progress | Fail | Usually fail | Not serving via that instance |
+| Transactional database temporarily disconnected | May pass | Depends on policy and endpoint type | Order creation may fail |
+| Payment Provider outage, catalog still works | Pass | May pass | Catalog healthy, payments degraded or unavailable |
+| Export API returns 202, worker stopped processing | Pass | May pass | Requests accepted yet exports never finish |
+| One tenant has misconfigured permissions | Pass | Pass | That tenant cannot complete business flows |
 
-Những ô **“có thể”** là chủ ý: không có một công thức readiness chung cho mọi hệ thống. Chính sách quyết định phụ thuộc nào **bắt buộc cho toàn instance**, phụ thuộc nào chỉ làm giảm **một tính năng**, và phụ thuộc nào có thể chịu lỗi tạm thời.
+The **"may"** cells are intentional: there is no single universal readiness formula for all systems. Policy decides which dependencies are **mandatory for the whole instance**, which degrade only **one feature**, and which can tolerate temporary faults.
 
-### 1.2. Vì sao health check 200 chưa đủ?
+### 1.2. Why a 200 Health Check Is Not Enough
 
-Giả sử:
+Suppose:
 
 ~~~http
 GET /health HTTP/1.1
@@ -53,27 +53,27 @@ Content-Type: application/json
 }
 ~~~
 
-Response này chỉ đáng tin trong phạm vi **những điều endpoint thực sự kiểm tra**. Nếu code chỉ trả hằng số 200 khi web server xử lý được request, nó chứng minh một phần nhỏ của **khả năng phản hồi HTTP**. Nó **không chứng minh** database truy cập được, queue còn consumer, provider thanh toán xác nhận được hay client có quyền gọi thao tác cần thiết.
+This response is trustworthy only within the scope of **what the endpoint actually checks**. If code simply returns a constant 200 whenever the web server handles a request, it proves one small slice of **HTTP responsiveness**. It **does not prove** the database is reachable, the queue has consumers, the payment provider can confirm charges, or callers have permission for the required operations.
 
-**“Healthy” là tên trạng thái được hệ thống chọn, không phải bằng chứng tự động rằng mọi nghiệp vụ thành công.** Muốn đánh giá, cần biết cả nội dung kiểm tra, phạm vi, tần suất và điểm quan sát.
+**"Healthy" is a status name chosen by the system, not automatic proof that every business flow succeeds.** Evaluating it requires knowing check contents, scope, frequency, and observation point.
 
-## 2. Liveness: tiến trình còn có khả năng tự tiến triển không?
+## 2. Liveness: Can the Process Still Make Progress on Its Own?
 
-**Liveness** là tín hiệu để hệ thống vận hành nhận ra process không còn hoạt động theo cách có thể phục hồi. Trong các orchestrator như Kubernetes, một liveness probe liên tục thất bại có thể khiến container bị khởi động lại theo chính sách.
+**Liveness** signals to the operations platform when a process is no longer functioning in a recoverable way. In orchestrators like Kubernetes, repeated liveness probe failures can cause the container to be restarted per policy.
 
-### 2.1. Liveness không có nghĩa các hệ thống phụ thuộc đều khỏe
+### 2.1. Liveness Does Not Mean Dependencies Are Healthy
 
-Một implementation liveness có thể kiểm tra rằng:
+A liveness implementation may verify that:
 
-- HTTP server hoặc một cơ chế nội bộ phản hồi được.
-- Event loop/worker chính còn có khả năng thực hiện bước kiểm tra.
-- Process chưa rơi vào trạng thái deadlock hoặc hỏng không thể tự phục hồi mà probe được thiết kế để phát hiện.
+- The HTTP server or an internal mechanism can respond.
+- The main event loop/worker can still execute the check step.
+- The process has not entered a deadlock or unrecoverable broken state that the probe is designed to detect.
 
-**Không nên mặc nhiên gọi database, broker, payment gateway, identity provider và mọi microservice khác trong liveness.** Nếu một dependency toàn vùng gặp sự cố, hàng trăm pod có thể cùng bị restart dù bản thân chúng không hỏng. Điều này có thể tăng tải khởi động, làm mất cache nóng, tăng thời gian phục hồi và tạo **restart storm**.
+**Do not by default call databases, brokers, payment gateways, identity providers, and every other microservice inside liveness.** If a regional dependency suffers an outage, hundreds of pods could be restarted simultaneously even though the pods themselves are not broken. That increases startup load, clears warm caches, lengthens recovery, and triggers a **restart storm**.
 
-Tuy nhiên, một liveness probe quá nông cũng có giới hạn: nếu chỉ kiểm tra process còn tồn tại, nó có thể không nhận ra event loop kẹt hoặc deadlock. Phải lựa chọn **mức kiểm tra đủ phát hiện lỗi mà restart thực sự có thể sửa**, thay vì dùng liveness làm bản sao của business monitor.
+However, an overly shallow liveness probe also has limits: checking only that the process exists can miss a wedged event loop or deadlock. Choose a **check depth that catches failures a restart can actually fix**, rather than turning liveness into a copy of business monitoring.
 
-### 2.2. Ví dụ đường dẫn dành riêng cho liveness
+### 2.2. Example Dedicated Path for Liveness
 
 ~~~http
 GET /internal/health/live HTTP/1.1
@@ -84,39 +84,39 @@ Host: order-api.internal
 HTTP/1.1 204 No Content
 ~~~
 
-Trong ví dụ, **204** nghĩa probe đã đến được ứng dụng và một số bất biến liveness nội bộ đạt yêu cầu. Đây **không phải chuẩn bắt buộc**: một hệ thống khác có thể trả 200 với body ngắn. Nếu trả 204 thì **không gửi body**.
+In this example, **204** means the probe reached the application and internal liveness invariants passed. This is **not a mandatory standard**: another system might return 200 with a short body. If returning 204, **send no body**.
 
-Liveness probe nên có thời gian xử lý ngắn và không yêu cầu truy vấn nghiệp vụ đắt đỏ. Nếu một thread xử lý HTTP dành riêng luôn phản hồi nhưng phần xử lý chính đã deadlock, thiết kế probe cần xem xét thêm **watchdog/progress signal** thật sự đại diện cho khả năng tiến triển của workload.
+Liveness probes should execute quickly without expensive business queries. If a dedicated HTTP thread always responds while the main processing thread is deadlocked, probe design should include a **watchdog/progress signal** that genuinely represents workload progress.
 
-### 2.3. Khi nào restart có ích?
+### 2.3. When Does a Restart Help?
 
-| Nguyên nhân | Restart thường có ích? | Phân tích |
+| Cause | Does restart usually help? | Analysis |
 | --- | --- | --- |
-| Process deadlock không thể tự phục hồi | Có thể | Tạo process mới để thoát trạng thái kẹt |
-| Resource/heap bị hỏng và không thể phục hồi | Có thể | Nhưng vẫn cần tìm root cause |
-| Database toàn vùng gián đoạn 2 phút | Thường không | Restart API không sửa được database |
-| Payment Provider trả 503 | Thường không | Cần retry có giới hạn, circuit breaker, giảm chức năng hoặc xử lý chậm |
-| JWT signing key bị cấu hình sai trên mọi instance | Không giải quyết nguyên nhân | Restart lặp lại vẫn đọc cùng cấu hình sai |
-| Connection pool chết không tự kết nối lại | Có thể tạm thời | Nên sửa cơ chế reconnect và giám sát pool |
-| CPU cao do tải hợp lệ | Không tự động | Có thể cần autoscaling, load shedding hoặc tối ưu thay vì restart |
+| Unrecoverable process deadlock | Possibly | Spawns a fresh process to escape the stuck state |
+| Corrupted resource/heap unable to recover | Possibly | Still requires finding root cause |
+| Region-wide 2-minute database outage | Usually not | Restarting API cannot fix the database |
+| Payment Provider returns 503 | Usually not | Requires bounded retries, circuit breakers, graceful degradation, or throttling |
+| Misconfigured JWT signing key across all instances | Does not resolve cause | Repeated restarts still load the same bad config |
+| Dead connection pool failing to reconnect | Temporarily possibly | Fix reconnect logic and monitor pool health |
+| High CPU from legitimate load | Not automatically | May need autoscaling, load shedding, or optimization instead of restarts |
 
-**Liveness failure là quyết định thay vòng đời process**, không phải lời phán rằng toàn sản phẩm “đang down”. Cần log/metric đủ để điều tra lỗi và tránh dùng restart để che lỗi hệ thống lâu dài.
+**A liveness failure is a process-lifecycle decision**, not a verdict that the whole product is "down." Ensure sufficient logs/metrics to investigate failures and avoid using restarts to mask chronic bugs.
 
-## 3. Readiness: có nên nhận traffic mới vào instance này?
+## 3. Readiness: Should This Instance Receive New Traffic?
 
-**Readiness** quyết định instance có đủ điều kiện **được đưa vào đường phân phối lưu lượng** hay không. Trong Kubernetes, nếu readiness probe không đạt, pod có thể bị loại khỏi các EndpointSlice/service endpoint tương ứng cho routing, trong khi container vẫn chạy. Điều này khác với liveness failure vốn có thể gây restart.
+**Readiness** decides whether an instance qualifies **to enter the traffic distribution pool**. In Kubernetes, if a readiness probe fails, the pod is removed from corresponding EndpointSlices/service endpoints for routing while the container keeps running. This differs from a liveness failure, which can trigger a restart.
 
-### 3.1. Những điều readiness thường kiểm tra
+### 3.1. What Readiness Typically Checks
 
-- Quá trình khởi tạo cần thiết đã hoàn thành: cấu hình, routing, dependency injection, schema check hoặc warm-up bắt buộc.
-- Server listener và thành phần xử lý request đã sẵn dùng.
-- Tài nguyên cục bộ cần thiết không ở trạng thái cạn kiệt kéo dài: ví dụ worker pool, connection pool hoặc queue nội bộ vượt ngưỡng bất khả dụng.
-- Những dependency **bắt buộc để instance thực hiện lời hứa phục vụ chung** có thể được truy cập theo chính sách hợp lý.
-- Instance không trong trạng thái **draining/maintenance** cần ngừng nhận request mới.
+- Essential initialization has finished: config, routing, dependency injection, schema checks, or required warm-up.
+- Server listeners and request-handling components are ready.
+- Required local resources are not chronically exhausted: e.g., worker pools, connection pools, or internal queues above unavailable thresholds.
+- Dependencies **mandatory for the instance to fulfill its general serving promise** are reachable under reasonable policy.
+- The instance is not in a **draining/maintenance** state requiring it to stop taking new requests.
 
-Không phải cứ một dependency lỗi là phải trả unready. Nếu API cung cấp **GET catalog** và **POST checkout** nhưng Payment Provider đang lỗi, loại mọi pod khỏi load balancer có thể khiến cả catalog cũng không thể truy cập. Lúc này có thể giữ readiness đạt và làm **checkout degraded/unavailable** theo hợp đồng riêng.
+Not every dependency failure warrants returning unready. If an API serves **GET catalog** and **POST checkout** while Payment Provider is down, removing all pods from the load balancer would break catalog access too. Instead, keep readiness passing and mark **checkout degraded/unavailable** per its own contract.
 
-### 3.2. Ví dụ readiness chưa đạt
+### 3.2. Example Unready Response
 
 ~~~http
 GET /internal/health/ready HTTP/1.1
@@ -134,66 +134,66 @@ Content-Type: application/json
 }
 ~~~
 
-Trong ví dụ, **503** thể hiện instance hiện không sẵn sàng nhận request bình thường. Một số HTTP probe của orchestrator coi mã 200–399 là thành công, còn mã ngoài khoảng là thất bại; cần đối chiếu cơ chế probe cụ thể để chọn đúng mã. **Cache-Control: no-store** tránh việc health response bị dùng lại không phù hợp bởi HTTP cache trong đường đi có cache.
+In this example, **503** indicates the instance is currently not ready for normal requests. Some orchestrator HTTP probes treat 200–399 as success and codes outside that range as failure; check your specific probe mechanism to pick the right code. **`Cache-Control: no-store`** prevents health responses from being improperly cached along cached paths.
 
-### 3.3. Readiness mang tính “ở thời điểm kiểm tra”
+### 3.3. Readiness Is "At Check Time"
 
-Một readiness probe đạt tại T0 không bảo đảm request đến T0+1 giây chắc chắn thành công. Giữa hai thời điểm, dependency có thể mất kết nối, quota cạn hoặc database failover. Readiness cung cấp **tín hiệu điều phối**, không phải bảo đảm giao dịch đầu cuối.
+A readiness probe passing at T0 does not guarantee a request arriving at T0+1 second will succeed. Between those moments, a dependency may drop, quotas may exhaust, or a database may fail over. Readiness provides a **routing signal**, not an end-to-end transaction guarantee.
 
-Nếu readiness kiểm tra quá nhiều remote dependency trong mỗi chu kỳ, việc health check có thể trở thành nguồn tải, timeout hoặc cascading failure. Cần xác định **timeout, cache trạng thái có kiểm soát, debounce/hysteresis** và cách phân biệt lỗi tức thời với lỗi kéo dài.
+If readiness checks too many remote dependencies on every cycle, health checks themselves can cause load, timeouts, or cascading failures. Define **timeouts, controlled state caching, debounce/hysteresis**, and ways to distinguish transient blips from sustained failures.
 
-### 3.4. Khi pod unready, request đang chạy ra sao?
+### 3.4. When a Pod Becomes Unready, What Happens to In-Flight Requests?
 
-**Unready chủ yếu ảnh hưởng routing request mới**, không tự rollback transaction hay đảm bảo mọi request đang thực thi kết thúc. Khi dừng instance an toàn:
+**Unready primarily affects routing of new requests**; it does not automatically roll back transactions or guarantee all running requests finish. When stopping an instance safely:
 
-1. Chuyển trạng thái sang **draining/unready**.
-2. Để load balancer và các thành phần cập nhật endpoint theo độ trễ thực tế.
-3. Ngừng nhận công việc mới khi phù hợp; xử lý hoặc bàn giao request/job đang chạy.
-4. Commit/trả response theo deadline hoặc cơ chế hủy đã định nghĩa.
-5. Dừng process và cho phép worker khác tiếp tục phần việc có thể phục hồi.
+1. Transition to **draining/unready**.
+2. Allow load balancers and routers time to update endpoints given real propagation lag.
+3. Stop accepting new work where appropriate; finish or hand off in-flight requests/jobs.
+4. Commit/respond within deadlines or defined cancellation rules.
+5. Shut down the process and let other workers resume recoverable tasks.
 
-Không suy rằng chỉ cần readiness trả 503 là các request đã đến sẽ tự rời sang instance khác. Với POST thanh toán, retry sau khi connection bị cắt vẫn cần **idempotency** để tránh tác dụng phụ trùng.
+Do not assume that merely having readiness return 503 causes already-arrived requests to magically migrate to another instance. For payment POSTs, retries after dropped connections still need **idempotency** to prevent duplicate side effects.
 
-## 4. Startup probe: khởi động chậm không đồng nghĩa process chết
+## 4. Startup Probe: Slow Startup Does Not Mean a Dead Process
 
-Một số dịch vụ cần thời gian tải schema, thiết lập kết nối, warm dữ liệu hoặc khởi tạo model. Nếu liveness probe bắt đầu đánh giá quá sớm, process có thể bị kill trước khi khởi tạo xong, tạo vòng lặp restart.
+Some services need time to load schemas, establish connections, warm data, or initialize models. If liveness probes start evaluating too early, the process can be killed before initialization finishes, creating a restart loop.
 
-**Startup probe** được thiết kế để cho service một cửa sổ khởi động riêng. Trong Kubernetes, khi startup probe được cấu hình, liveness/readiness probe được trì hoãn đến khi startup probe thành công; nếu startup probe liên tục thất bại quá ngưỡng, container có thể bị restart theo cấu hình.
+**Startup probes** give services a dedicated initialization window. In Kubernetes, when a startup probe is configured, liveness/readiness probes wait until the startup probe succeeds; if the startup probe fails repeatedly past its threshold, the container can be restarted per configuration.
 
-Ví dụ:
+Example:
 
 ~~~text
-T0: Process bắt đầu chạy.
-T1: /internal/health/startup chưa đạt, service đang nạp cấu hình.
-T2: /internal/health/startup đạt.
-T3: Readiness đánh giá điều kiện nhận traffic.
-T4: Instance được đưa vào service endpoints khi readiness đạt.
+T0: Process starts running.
+T1: /internal/health/startup fails, service is loading config.
+T2: /internal/health/startup succeeds.
+T3: Readiness evaluates conditions to accept traffic.
+T4: Instance is added to service endpoints once readiness passes.
 ~~~
 
-**Startup thành công không có nghĩa thanh toán thành công**, tương tự readiness không chứng minh checkout đầu cuối. Tách ba tín hiệu giúp vận hành giảm restart không cần thiết và định vị lỗi đúng tầng.
+**Startup success does not mean payments succeed**, just as readiness does not prove end-to-end checkout. Separating the three signals reduces unnecessary restarts and isolates errors at the right layer.
 
-## 5. Khả năng phục vụ nghiệp vụ: hệ thống có thực hiện đúng cam kết không?
+## 5. Business Capability: Is the System Delivering Its Commitments?
 
-Một API có thể đạt liveness và readiness, nhưng **đường đi nghiệp vụ** vẫn thất bại vì một hệ thống bên ngoài, cấu hình quyền, logic dữ liệu, worker bất đồng bộ hoặc giới hạn tải. Mức quan sát này cần được gọi rõ là **business capability**, **business transaction health** hoặc **service-level availability** theo định nghĩa của tổ chức; không nên tự coi đó là một health endpoint chung có nghĩa như nhau cho mọi ứng dụng.
+An API can pass liveness and readiness while its **business path** still fails due to an external system, permission config, data logic, async workers, or load limits. This observation level should explicitly be called **business capability**, **business transaction health**, or **service-level availability** per organizational definition; do not treat it as a single generic health endpoint sharing one meaning across every application.
 
-### 5.1. Cùng một API, nhiều khả năng nghiệp vụ khác nhau
+### 5.1. One API, Multiple Distinct Business Capabilities
 
-Giả sử Order Platform cung cấp:
+Suppose Order Platform provides:
 
-| Khả năng | Đường đi chính | Dependency quan trọng | Thành công nghiệp vụ là gì? |
+| Capability | Primary path | Critical dependencies | What is business success? |
 | --- | --- | --- | --- |
-| Xem danh mục | GET /v1/catalog | Catalog DB/index/cache | Trả tập sản phẩm đúng quyền và độ mới được cam kết |
-| Tạo đơn ở draft | POST /v1/orders | Order DB, rules, inventory check theo contract | Đơn được tạo bền vững một lần, trả URI/ID |
-| Xác nhận đơn | POST /v1/orders/{id}/confirm | Inventory, payment, order state | Trạng thái cuối đúng điều kiện đã công bố |
-| Thanh toán | POST /v1/payments | Payment provider, ledger, reconciliation | Trạng thái thanh toán có thẩm quyền xác nhận; không thu trùng |
-| Xuất báo cáo | POST /v1/reports, GET /v1/operations/{id} | Database, queue, worker, object storage | File kết quả thực sự tồn tại và tải được trong quyền |
-| Gửi webhook | Outbox publisher → webhook receiver | Outbox, network, receiver, retry | Delivery đạt chính sách; không tự đồng nghĩa receiver đã hoàn tất nghiệp vụ |
+| View catalog | GET /v1/catalog | Catalog DB/index/cache | Returns product list within permissions and committed freshness |
+| Create draft order | POST /v1/orders | Order DB, rules, inventory check per contract | Order durably created once, returning URI/ID |
+| Confirm order | POST /v1/orders/{id}/confirm | Inventory, payment, order state | Final state matches published conditions |
+| Payment | POST /v1/payments | Payment provider, ledger, reconciliation | Payment state confirmed by authoritative source; no double charge |
+| Export report | POST /v1/reports, GET /v1/operations/{id} | Database, queue, worker, object storage | Result file actually exists and is downloadable within permissions |
+| Send webhook | Outbox publisher → webhook receiver | Outbox, network, receiver, retries | Delivery meets policy; not automatically equal to receiver business completion |
 
-Một lỗi payment provider có thể làm **thanh toán không khả dụng**, trong khi GET catalog vẫn tốt. Nếu dashboard chỉ có một nhãn **API UP**, đội vận hành có thể bỏ qua sự cố checkout. Nếu readiness lại trả 503 cho toàn bộ API chỉ vì payment lỗi, hệ thống có thể làm mất luôn traffic đọc danh mục vốn vẫn phục vụ được.
+A payment provider failure can render **payments unavailable** while GET catalog stays healthy. If dashboards show only one **API UP** label, operations can miss the checkout outage. If readiness returns 503 for the whole API just because payments failed, the system unnecessarily drops catalog read traffic that could still be served.
 
-### 5.2. Ba mức nhìn một workflow bất đồng bộ
+### 5.2. Three Views of an Asynchronous Workflow
 
-Một request tạo export:
+An export request:
 
 ~~~http
 POST /v1/order-exports HTTP/1.1
@@ -208,7 +208,7 @@ Content-Type: application/json
 }
 ~~~
 
-API trả:
+API responds:
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -221,38 +221,38 @@ Content-Type: application/json
 }
 ~~~
 
-Ở mốc này:
+At this milestone:
 
-- **Liveness:** API process đã xử lý được request kiểm tra tương ứng.
-- **Readiness:** API instance được xem là đủ điều kiện nhận request và ghi nhận một operation, theo chính sách.
-- **Business capability:** **chưa có bằng chứng export hoàn tất**. Khả năng “nhận yêu cầu export” có thể tốt, nhưng khả năng “tạo file thành công” chỉ được xác nhận khi worker xử lý, commit kết quả và file truy cập được.
+- **Liveness:** the API process handled the corresponding check/request.
+- **Readiness:** the API instance is deemed eligible to accept requests and persist an operation, per policy.
+- **Business capability:** **no proof yet that the export completed**. The "accept export request" capability may be healthy, yet "successfully generate file" is confirmed only once the worker processes it, commits the result, and the file is accessible.
 
-Nếu worker chết sau khi API trả 202, dashboard dựa trên tỷ lệ **HTTP 202** có thể vẫn xanh. Nhưng số operation **queued quá lâu** tăng liên tục và người dùng không tải được báo cáo. Đây là sự cố nghiệp vụ bất chấp quá trình tiếp nhận request vẫn hoạt động.
+If the worker dies after the API returns 202, a dashboard tracking only **HTTP 202** rates stays green. Meanwhile, **overdue queued** operations keep climbing and users cannot download reports. This is a business incident even though request intake continues operating.
 
-### 5.3. Tiêu chí thành công phải quan sát được
+### 5.3. Success Criteria Must Be Observable
 
-Không nên định nghĩa:
+Do not define:
 
 ~~~text
-Business healthy = /health trả 200.
+Business healthy = /health returns 200.
 ~~~
 
-Thay vào đó:
+Instead:
 
 ~~~text
 Export capability:
-  - Request hợp lệ được ghi nhận theo contract.
-  - Worker nhận công việc trong một khoảng chờ được công bố.
-  - Một tỷ lệ xác định operation đạt trạng thái cuối đúng hạn.
-  - Khi succeeded, file thực sự được tạo, đúng tenant và tải được.
-  - Lỗi sau 202 được ghi thành failed/recovery_required có thể tra cứu.
+  - Valid requests are recorded per contract.
+  - Workers pick up jobs within a published wait bound.
+  - A defined percentage of operations reach terminal state on time.
+  - When succeeded, the file actually exists, matches tenant, and downloads.
+  - Post-202 errors are recorded as failed/recovery_required and queryable.
 ~~~
 
-Với thanh toán, **HTTP 200/201/202 chỉ là kết quả của một lời gọi**; tiêu chí thành công nghiệp vụ phải phản ánh **giao dịch thực sự được xác nhận bởi nguồn có thẩm quyền**, bao gồm trường hợp timeout rồi cần đối soát. **Không coi việc đã gửi request sang provider là thanh toán thành công.**
+For payments, **HTTP 200/201/202 is only the result of one call**; business success criteria must reflect **transactions actually confirmed by an authoritative source**, including timeouts requiring reconciliation. **Never treat merely sending a request to the provider as a successful payment.**
 
-### 5.4. Khi nào nên báo degraded thay vì down?
+### 5.4. When to Report Degraded Instead of Down?
 
-Một platform có thể:
+A platform might represent:
 
 ~~~json
 {
@@ -267,15 +267,15 @@ Một platform có thể:
 }
 ~~~
 
-Đây là **định dạng trạng thái vận hành minh họa**, không phải một chuẩn response buộc API phải triển khai. Một số khả năng có thể chỉ quan sát qua dashboard và synthetic monitor, không nên công khai một endpoint như vậy cho người ngoài nếu nó để lộ hệ thống nội bộ.
+This is an **illustrative operational status format**, not a mandatory response schema APIs must expose. Some capabilities may be observed only via dashboards and synthetic monitors; avoid exposing such an endpoint publicly if it leaks internal architecture.
 
-**Degraded** nên có ý nghĩa cụ thể: phần nào còn hoạt động, phần nào không, mức độ ảnh hưởng và thời điểm quan sát. Không dùng trạng thái degraded làm lý do để client bỏ qua status/error contract của từng request.
+**Degraded** must carry concrete meaning: what still works, what does not, impact scope, and observation time. Never use a degraded banner as an excuse for clients to ignore per-request status/error contracts.
 
-## 6. Dependency health không đồng nghĩa endpoint readiness
+## 6. Dependency Health Is Not Endpoint Readiness
 
-Một API có thể phụ thuộc vào database, cache, message broker, payment provider, object storage và identity provider. Mỗi dependency có thể cần được quan sát, nhưng **không nên tự động tổng hợp bằng phép AND cứng** rằng một thứ bất kỳ lỗi thì toàn pod unready.
+An API may depend on databases, caches, message brokers, payment providers, object storage, and identity providers. Each dependency may need monitoring, yet **do not combine them with a rigid logical AND** where any single fault makes the entire pod unready.
 
-### 6.1. Bản đồ phụ thuộc theo khả năng
+### 6.1. Capability-Based Dependency Map
 
 ~~~mermaid
 flowchart TD
@@ -293,83 +293,83 @@ flowchart TD
     W --> S[Object storage]
 ~~~
 
-Nếu **object storage** lỗi, export có thể thất bại sau 202, nhưng GET order vẫn hoạt động. Nếu **Order DB** không truy cập được, tạo/sửa đơn và nhiều luồng khác có thể thất bại. Readiness policy phải dựa trên **những khả năng mà instance được kỳ vọng phục vụ tại cửa vào**, không chỉ dựa vào danh sách mọi thứ service từng sử dụng.
+If **object storage** fails, exports can fail after 202, yet GET order still works. If **Order DB** becomes unreachable, creating/updating orders and many other flows fail. Readiness policy must reflect **the capabilities the instance is expected to serve at its entry point**, not merely a checklist of every component the service ever touches.
 
-### 6.2. Bốn loại dependency quan trọng
+### 6.2. Four Key Dependency Classes
 
-| Loại | Ví dụ | Cách nhìn readiness và nghiệp vụ |
+| Class | Example | Readiness and business perspective |
 | --- | --- | --- |
-| **Bắt buộc cho hầu hết request** | Database chính với service chỉ phục vụ dữ liệu đó | Có thể làm readiness không đạt nếu tình trạng kéo dài và không có cách phục vụ |
-| **Bắt buộc cho một nhóm endpoint** | Payment provider | Không nhất thiết làm toàn instance unready; báo capability thanh toán không khả dụng |
-| **Tùy chọn/có thể suy giảm** | Recommendation engine | Có thể fallback, nhưng phải đo tỷ lệ fallback và chất lượng |
-| **Bất đồng bộ sau khi tiếp nhận** | Report worker, webhook publisher | API tiếp nhận có thể ready nhưng end-to-end completion suy giảm |
+| **Mandatory for almost all requests** | Primary database for a service solely serving that data | Can make readiness fail if persistent with no serving fallback |
+| **Mandatory for one endpoint group** | Payment provider | Need not make the whole instance unready; report payment capability unavailable |
+| **Optional/gracefully degradable** | Recommendation engine | Can fall back, while measuring fallback rate and quality |
+| **Asynchronous post-acceptance** | Report worker, webhook publisher | Intake API can stay ready while end-to-end completion degrades |
 
-Phân loại này là **quyết định kiến trúc**. Một API chuyên trách duy nhất cho thanh toán có thể coi payment provider là dependency bắt buộc cho readiness; một API tổng hợp nhiều chức năng có thể không nên.
+This classification is an **architectural decision**. A dedicated payments-only API might treat the payment provider as mandatory for readiness; a multi-purpose API likely should not.
 
-### 6.3. Cache làm che lỗi dependency như thế nào?
+### 6.3. How Caching Masks Dependency Failures
 
-Giả sử catalog DB mất kết nối nhưng cache có dữ liệu còn fresh:
+Suppose the catalog DB disconnects while cache still holds fresh data:
 
-- **GET catalog** có thể tiếp tục trả dữ liệu hợp lệ nếu hợp đồng cho phép.
-- **POST cập nhật sản phẩm** có thể thất bại vì bắt buộc ghi database.
-- Một readiness check phụ thuộc DB có thể trả 503 dù GET catalog vẫn phục vụ được.
-- Một readiness check chỉ nhìn cache có thể trả 200 dù toàn bộ thao tác ghi đều thất bại.
+- **GET catalog** can keep returning valid data if the contract allows it.
+- **POST update product** fails because it must write to the database.
+- A DB-dependent readiness check might return 503 even though GET catalog still serves.
+- A cache-only readiness check might return 200 even though all write operations fail.
 
-Không nên hỏi chung “database up không?” rồi thay toàn bộ phân tích nghiệp vụ. Cần biết **từng endpoint có khả năng được phục vụ qua fallback nào**, thời hạn dữ liệu và tiêu chí ghi thành công.
+Do not ask generically "is the database up?" as a stand-in for full business analysis. Know **which endpoints can serve via which fallbacks**, data freshness bounds, and write success criteria.
 
-### 6.4. Timeout, rate limit và circuit breaker ở đường dependency
+### 6.4. Timeouts, Rate Limits, and Circuit Breakers on Dependency Paths
 
-Khi payment provider chậm, API cần có **timeout, retry budget, backoff và circuit breaker** phù hợp với từng thao tác. Nếu liveness chờ một probe deep health gọi tới provider, nó có thể chậm hoặc kẹt cùng dependency. Một design tốt thường:
+When a payment provider slows down, the API needs appropriate **timeouts, retry budgets, backoff, and circuit breakers** per operation. If liveness waits on a deep health probe calling the provider, liveness itself stalls alongside the dependency. A sound design typically:
 
-- Giữ **liveness độc lập** với provider.
-- Readiness chỉ phản ánh dependency khi nó thật sự quyết định khả năng nhận traffic.
-- Quan sát tỷ lệ lỗi/độ trễ của **payment capability** qua request thật và kiểm tra ngoài đường tác nghiệp.
-- Tránh retry storm khi nhiều instance đồng thời gặp sự cố.
-- Dùng idempotency và reconciliation cho thao tác có side effect như thanh toán.
+- Keeps **liveness independent** of providers.
+- Reflects dependencies in readiness only when they truly govern traffic intake capability.
+- Observes error rates/latencies of **payment capability** via real traffic and out-of-band checks.
+- Prevents retry storms when many instances hit faults together.
+- Uses idempotency and reconciliation for side-effecting operations like payments.
 
-**Circuit breaker mở** không chứng minh process đã chết. Nó có thể chính là hành vi bảo vệ quá tải đúng đắn trong lúc dependency chưa sẵn sàng.
+An **open circuit breaker** does not prove the process is dead. It can be proper overload protection while the dependency is unavailable.
 
-## 7. Điểm quan sát khác nhau cho các câu hỏi khác nhau
+## 7. Different Vantage Points Answer Different Questions
 
-Một tình trạng “UP” được đo **từ trong container** không đồng nghĩa endpoint public thật sự truy cập được từ người dùng. Vấn đề có thể nằm ở DNS, TLS, firewall, gateway, routing, CDN, authentication hoặc contract trả về.
+An "UP" status measured **inside a container** does not mean the public endpoint is actually reachable by users. Issues can sit in DNS, TLS, firewalls, gateways, routing, CDNs, authentication, or response contracts.
 
-### 7.1. Mô hình ba góc nhìn
+### 7.1. Three-Perspective Model
 
 ~~~mermaid
 flowchart LR
     K[Orchestrator / local probe] --> L[Liveness / Readiness]
-    S[Synthetic client ngoài hệ thống] --> G[DNS / CDN / Gateway]
+    S[External synthetic client] --> G[DNS / CDN / Gateway]
     G --> A[API Instance]
     A --> B[Dependencies / business workflow]
     R[Real users / RUM + API metrics] --> M[SLI / business outcome]
     B --> M
 ~~~
 
-| Góc nhìn | Đo được gì? | Không tự chứng minh |
+| Vantage point | What it measures | What it does not prove |
 | --- | --- | --- |
-| **Local process probe** | Một instance còn phản hồi và ở trạng thái được nhận traffic | Public URL từ mọi vùng truy cập được |
-| **External synthetic monitor** | Một kịch bản thử qua gần đúng đường đi user | Mọi tenant, quyền, dữ liệu thật và tải thật đều ổn |
-| **Real request telemetry** | Độ trễ, lỗi và kết quả của traffic đang phát sinh | Khả năng của tính năng không có ai sử dụng trong kỳ đo |
-| **Business outcome monitor** | Operation hoàn tất, file tải được, thanh toán đối soát | Từng pod đều live hoặc ready |
+| **Local process probe** | One instance responds and is eligible for traffic | Public URL reachable from every region |
+| **External synthetic monitor** | A test scenario over a path close to users | Every tenant, permission, real dataset, and production load is fine |
+| **Real request telemetry** | Latency, errors, and outcomes of live traffic | Health of features nobody used during the window |
+| **Business outcome monitor** | Operations finish, files download, payments reconcile | Every pod is live or ready |
 
-Phối hợp nhiều góc nhìn giúp phân biệt **API đang có HTTP listener** với **trải nghiệm tích hợp đang vận hành**.
+Combining vantage points separates **"the API has an HTTP listener"** from **"the integration experience is working."**
 
-### 7.2. Probe nằm trước hay sau gateway?
+### 7.2. Probes Before or After the Gateway?
 
-Một probe chỉ gọi **localhost** có thể bỏ qua:
+A probe calling only **localhost** misses:
 
-- Lỗi DNS công khai hoặc hết hạn chứng chỉ TLS.
-- API gateway route sai path/version.
-- CORS hoặc response header bị proxy thay đổi.
-- Lỗi xác thực của tenant cụ thể.
-- CDN trả cached 503/404 không đúng phạm vi.
-- Chặn mạng từ một vùng người dùng.
+- Public DNS failures or expired TLS certificates.
+- API gateway misrouting paths/versions.
+- CORS or response headers altered by proxies.
+- Tenant-specific authentication errors.
+- CDNs serving improperly scoped cached 503/404s.
+- Network blocks from a user region.
 
-Vì vậy synthetic test nên dùng **đường đi gần với client thật** theo điều kiện phù hợp, trong khi local liveness/readiness vẫn giữ mục đích điều phối nhanh. **Không thay local probe bằng test checkout qua internet**, vì thao tác đắt và phụ thuộc nhiều hệ thống có thể gây restart không cần thiết.
+Therefore, synthetic tests should traverse **paths close to real clients** where appropriate, while local liveness/readiness probes keep fast orchestration goals. **Never replace local probes with internet-routed checkout tests**, as expensive multi-system checks can trigger unnecessary restarts.
 
-## 8. Cấu hình probe: ý nghĩa trước, thông số sau
+## 8. Configuring Probes: Meaning First, Parameters Second
 
-Các hệ thống điều phối thường cần endpoint đơn giản để quyết định restart hoặc phân phối traffic. Ví dụ Kubernetes dưới đây dành cho **một ứng dụng HTTP giả định** đã triển khai ba đường dẫn:
+Orchestrators need simple endpoints to decide restarts or traffic routing. The Kubernetes example below is for a **hypothetical HTTP application** exposing three paths:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -416,76 +416,76 @@ spec:
             failureThreshold: 2
 ~~~
 
-**Lưu ý cấu hình:** Trường **terminationGracePeriodSeconds** thuộc **pod spec**, nằm cùng cấp với **containers**, không phải thuộc tính của từng container. Giá trị **5/10 giây, timeout 2 giây, failureThreshold** và thời gian dừng chỉ có tính minh họa, phải được tính theo đặc tính khởi động, tải và thời gian dừng thực tế.
+**Configuration note:** **`terminationGracePeriodSeconds`** belongs to the **pod spec** alongside **`containers`**, not inside an individual container entry. Values like **5/10 seconds, 2-second timeout, `failureThreshold`**, and termination grace periods are illustrative only and must be tuned to actual startup characteristics, load, and shutdown duration.
 
-Đặc biệt, startupProbe với **periodSeconds: 5** và **failureThreshold: 30** tạo một cửa sổ kiểm tra xấp xỉ 150 giây trước khi chạm ngưỡng thất bại theo cấu hình. Cửa sổ thực tế còn phụ thuộc vào thời điểm lịch probe và hành vi orchestrator. Không dùng những giá trị này như “công thức chung” cho mọi JVM, Node.js hoặc service có migration.
+Specifically, a `startupProbe` with **`periodSeconds: 5`** and **`failureThreshold: 30`** creates an inspection window of roughly 150 seconds before hitting the failure threshold per configuration. Actual duration also depends on probe scheduling timing and orchestrator behavior. Never copy these numbers as a "universal recipe" for every JVM, Node.js, or migration-running service.
 
-### 8.1. Một lỗi cấu hình gây vòng lặp restart
+### 8.1. A Configuration Mistake That Causes Restart Loops
 
-Ví dụ sai:
+Bad example:
 
 ~~~text
 /internal/health/live:
     GET Payment Provider /health
-    nếu payment 503 -> API live = false
+    if payment 503 -> API live = false
 ~~~
 
-Khi payment provider gặp sự cố toàn vùng:
+During a region-wide payment provider outage:
 
 ~~~text
 Payment outage
-   -> mọi API pod liveness fail
-   -> orchestrator restart đồng loạt
-   -> mất cache nóng, tăng kết nối DB khi khởi động
-   -> API chưa kịp phục vụ GET catalog
-   -> liveness lại fail và vòng lặp tiếp tục
+   -> every API pod fails liveness
+   -> orchestrator restarts all pods en masse
+   -> warm caches lost, DB connections spike at boot
+   -> API cannot even serve GET catalog
+   -> liveness fails again and loop repeats
 ~~~
 
-Với một chức năng phụ thuộc payment, nên đo **payment capability** riêng và áp dụng fail-fast/circuit breaker. Liveness của Order API không nên mặc định đánh đồng với Payment Provider.
+For a payment-dependent feature, measure **payment capability** separately and apply fail-fast/circuit breakers. Order API liveness should not default to mirroring Payment Provider health.
 
-### 8.2. Một lỗi đối nghịch: readiness quá nông
+### 8.2. The Opposite Mistake: Overly Shallow Readiness
 
-Nếu readiness chỉ luôn trả 200 kể cả khi instance không thể xử lý request mới vì chưa khởi tạo xong routing hoặc connection pool, load balancer có thể tiếp tục gửi traffic và nhận 5xx. Tình trạng này gọi nôm na là **false ready**.
+If readiness always returns 200 even when the instance cannot process new requests due to incomplete routing or uninitialized connection pools, load balancers keep sending traffic and getting 5xx. This is commonly called **false ready**.
 
-Để tránh hai cực đoan, hãy định nghĩa **readiness contract**: những điều kiện cần **cho vai trò traffic hiện tại của instance**, mức lỗi bao lâu thì chuyển unready, và cách khôi phục khi phụ thuộc khỏe lại.
+To avoid both extremes, define a **readiness contract**: conditions required **for the instance's current traffic role**, how long errors persist before turning unready, and how recovery occurs once dependencies heal.
 
-### 8.3. Probe tốn tài nguyên cũng có thể tạo sự cố
+### 8.3. Resource-Heavy Probes Can Also Cause Outages
 
-Một probe chạy mỗi giây mà thực hiện full table scan hoặc tạo một giao dịch thanh toán thử có thể gây tải đáng kể khi nhân với hàng nghìn pod. Nếu probe làm thay đổi dữ liệu, nó còn có thể tạo nghiệp vụ ngoài ý muốn. Một nguyên tắc vận hành:
+A probe running every second that executes a full table scan or creates a test payment transaction can impose massive load across thousands of pods. If a probe mutates data, it can also trigger unintended business side effects. Operational principle:
 
-> Local probe dùng kiểm tra rẻ, có mục đích điều phối. Deep/synthetic business checks dùng môi trường và tần suất riêng, đo kết quả có ý nghĩa với khách hàng.
+> Local probes run cheap checks meant for orchestration. Deep/synthetic business checks run in dedicated environments and cadences, measuring outcomes meaningful to customers.
 
-## 9. Thiết kế endpoint và state machine nội bộ
+## 9. Internal Endpoint Design and State Machine
 
-Một nhóm API có thể thiết kế ba endpoint nội bộ:
+An API team might design three internal endpoints:
 
-| Endpoint | Ý nghĩa | Response khi đạt | Response khi không đạt |
+| Endpoint | Meaning | Passing response | Failing response |
 | --- | --- | --- | --- |
-| **/internal/health/startup** | Khởi tạo thiết yếu đã hoàn thành | 204 hoặc 200 | 503 nếu vẫn khởi tạo |
-| **/internal/health/live** | Process còn có khả năng tiến triển | 204 hoặc 200 | 503/timeout khi không thể phục hồi |
-| **/internal/health/ready** | Instance đang có thể nhận traffic mới | 204 hoặc 200 | 503 khi chưa sẵn sàng hoặc draining |
+| **/internal/health/startup** | Essential initialization completed | 204 or 200 | 503 if still initializing |
+| **/internal/health/live** | Process can still make progress | 204 or 200 | 503/timeout when unrecoverable |
+| **/internal/health/ready** | Instance can currently receive new traffic | 204 or 200 | 503 when not ready or draining |
 
-Các đường dẫn và response code chỉ là **quy ước minh họa**; hạ tầng có thể dùng TCP probe, gRPC health service, command probe hoặc tên endpoint khác. Quan trọng hơn tên route là **không dùng một trạng thái mơ hồ cho ba quyết định khác nhau**.
+Paths and response codes are **illustrative conventions**; infrastructure may use TCP probes, gRPC health services, exec/command probes, or other endpoint names. More important than route names is **not collapsing three distinct decisions into one vague status**.
 
-### 9.1. State machine khi khởi động và dừng
+### 9.1. State Machine During Startup and Shutdown
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> STARTING
-    STARTING --> READY: Khởi tạo xong, ready conditions đạt
-    STARTING --> FAILED: Không thể khởi tạo
-    READY --> UNREADY: Điều kiện nhận traffic không đạt
-    UNREADY --> READY: Điều kiện được khôi phục
-    READY --> DRAINING: Nhận lệnh dừng
-    UNREADY --> DRAINING: Nhận lệnh dừng
-    DRAINING --> TERMINATED: Hoàn tất hoặc hết grace period
+    STARTING --> READY: Initialization complete, ready conditions met
+    STARTING --> FAILED: Unable to initialize
+    READY --> UNREADY: Traffic-serving conditions unmet
+    UNREADY --> READY: Conditions restored
+    READY --> DRAINING: Shutdown signal received
+    UNREADY --> DRAINING: Shutdown signal received
+    DRAINING --> TERMINATED: Completed or grace period expired
     FAILED --> TERMINATED
     TERMINATED --> [*]
 ~~~
 
-Liveness có thể đạt trong các trạng thái **STARTING**, **UNREADY** và **DRAINING**. Nếu process thật sự bị kẹt trong một trạng thái không tự phục hồi, liveness mới cần phát hiện. State machine trên chỉ mô tả vòng đời instance; trạng thái **payment=unavailable** hoặc **export=degraded** là một **trục khác**.
+Liveness can pass during **STARTING**, **UNREADY**, and **DRAINING**. Only when the process is truly wedged in a non-self-recovering state should liveness fail. The state machine above models instance lifecycle; states like **payment=unavailable** or **export=degraded** sit on a **separate axis**.
 
-### 9.2. Ví dụ TypeScript minh họa endpoint health
+### 9.2. Illustrative TypeScript Health Endpoint Example
 
 ~~~typescript
 type Phase = "starting" | "ready" | "unready" |
@@ -543,17 +543,17 @@ class InstanceHealth {
 }
 ~~~
 
-Đây là **khung trạng thái**, không phải health server production đầy đủ. Code thật còn phải giải quyết thread safety/race, debounce, health của listener, watchdog có ý nghĩa thực sự, lifecycle signal và cách thiết lập **essentialLocalStateOk** đáng tin cậy. **Không tự coi một boolean đặt true lúc boot là bằng chứng readiness mãi mãi**; phải cập nhật nó khi điều kiện nhận traffic thay đổi.
+This is a **state skeleton**, not a full production health server. Real code must handle thread safety/races, debouncing, listener health, meaningful watchdogs, lifecycle signals, and reliably updating **`essentialLocalStateOk`**. **Never treat a boolean set to true at boot as permanent proof of readiness**; update it whenever traffic-serving conditions change.
 
-Đặc biệt, handler HTTP trả **204 không được có response body**. Nếu muốn cung cấp **reason_code**, có thể trả body JSON với 503 như ví dụ trước, nhưng hạn chế chi tiết nội bộ và chỉ cho hệ thống quan sát được phép truy cập.
+In particular, HTTP handlers returning **204 must send no response body**. To provide a **`reason_code`**, return a JSON body with 503 as shown earlier, while restricting internal details and limiting access to authorized observability systems.
 
-### 9.3. Health check không nên sử dụng credential người dùng thật
+### 9.3. Health Checks Should Not Use Real Customer Credentials
 
-Probe nội bộ không nên yêu cầu đăng nhập tài khoản khách hàng hoặc một refresh token thật chỉ để đo liveness. Nếu cần kiểm tra authentication như một business capability, dùng **synthetic identity** được phân quyền tối thiểu, thời hạn/rotation rõ và thao tác an toàn. Đừng biến một endpoint công khai trả mọi phiên bản dependency, database host, stack trace hoặc secret thành bảng thông tin cho người không được phép.
+Internal probes should not require logging into real customer accounts or holding real refresh tokens solely to measure liveness. When testing authentication as a business capability, use a least-privileged **synthetic identity** with clear expiry/rotation and safe operations. Never turn a public endpoint returning all dependency versions, database hosts, stack traces, or secrets into an information board for unauthorized callers.
 
-## 10. Trạng thái bất đồng bộ: đã nhận việc khác với hoàn tất việc
+## 10. Asynchronous States: Accepting Work Differs from Completing Work
 
-Hệ thống API thường có **job queue, worker, outbox và webhook**. Trong kiến trúc này, readiness của HTTP service càng không thể đại diện cho toàn pipeline.
+API systems frequently include **job queues, workers, outboxes, and webhooks**. In these architectures, HTTP service readiness cannot represent the entire pipeline.
 
 ~~~mermaid
 sequenceDiagram
@@ -563,99 +563,99 @@ sequenceDiagram
     participant W as Worker
     participant S as Object Storage
     C->>A: POST /v1/reports
-    A->>Q: Ghi operation bền vững
+    A->>Q: Durably persist operation
     Q-->>A: Commit
     A-->>C: 202 + operation_id
-    W->>Q: Nhận job
-    W->>S: Tạo và lưu file
-    S-->>W: Thành công
-    W->>Q: Đánh dấu succeeded
+    W->>Q: Pick up job
+    W->>S: Generate and store file
+    S-->>W: Success
+    W->>Q: Mark succeeded
     C->>A: GET /v1/operations/{id}
     A-->>C: 200 + status succeeded
 ~~~
 
-**Tình huống lỗi:** HTTP API trả 202 bình thường và luôn ready, nhưng worker ngừng consume queue. Nếu hệ thống chỉ đo HTTP response:
+**Failure scenario:** The HTTP API returns 202 normally and stays ready, yet workers stop consuming the queue. If the system measures only HTTP responses:
 
 ~~~text
 HTTP acceptance success rate: 99.9%
 Worker consumption rate: 0 events/min
-Oldest queued operation age: tăng liên tục
-Business completion rate: giảm mạnh
+Oldest queued operation age: rising continuously
+Business completion rate: drops sharply
 ~~~
 
-Do đó cần hai trục riêng:
+Therefore, maintain two distinct axes:
 
-- **Acceptance availability:** request hợp lệ được xác thực, kiểm tra và ghi nhận theo hợp đồng.
-- **Completion availability:** workflow thực sự hoàn tất đúng điều kiện và thời gian được cam kết.
+- **Acceptance availability:** valid requests are authenticated, validated, and persisted per contract.
+- **Completion availability:** workflows actually finish meeting committed criteria and deadlines.
 
-**202 Accepted không đồng nghĩa succeeded.** Với webhook, **2xx từ receiver** thường xác nhận delivery theo contract provider, **không tự xác nhận đã cập nhật đơn, gửi email hoặc đối soát thanh toán**.
+**`202 Accepted` does not equal `succeeded`.** For webhooks, **2xx from the receiver** usually confirms delivery per the provider contract, **not automatically confirming the order was updated, email sent, or payment reconciled**.
 
-### 10.1. SLI bổ sung cho queue/worker
+### 10.1. Additional SLIs for Queues/Workers
 
-| Tín hiệu | Ý nghĩa |
+| Signal | Meaning |
 | --- | --- |
-| Queue depth | Có bao nhiêu job chưa xử lý |
-| Age of oldest pending operation | Job lâu nhất đang chờ bao lâu |
-| Worker processing rate | Số job hoàn tất/đơn vị thời gian |
-| Terminal success/failed/recovery_required | Job kết thúc theo trạng thái nào |
-| Retry count và dead-letter volume | Lỗi lặp, job cần xử lý thủ công |
-| End-to-end completion latency | Từ 202 tới trạng thái cuối hợp lệ |
-| Missing completion callback | Sự kiện hoàn tất không tới người nhận |
+| Queue depth | How many jobs are unprocessed |
+| Age of oldest pending operation | How long the oldest job has been waiting |
+| Worker processing rate | Jobs completed per unit time |
+| Terminal success/failed/recovery_required | Final outcome distribution of jobs |
+| Retry count and dead-letter volume | Repeated failures, jobs needing manual handling |
+| End-to-end completion latency | From 202 to valid terminal state |
+| Missing completion callback | Completion events failing to reach recipients |
 
-Queue depth có thể tăng do tải hợp lệ theo mùa; kết hợp với **tuổi job, thông lượng và deadline nghiệp vụ** để phân biệt backlog bình thường với sự cố. Một worker process còn live không chứng minh nó đã xử lý được job có payload phiên bản mới hoặc truy cập đúng tenant.
+Queue depth can grow due to legitimate seasonal load; combine with **job age, throughput, and business deadlines** to distinguish normal backlogs from outages. A live worker process does not prove it can process jobs with new payload versions or access the right tenants.
 
-## 11. SLI, SLO và error budget: đưa “nghiệp vụ phục vụ được” thành điều đo được
+## 11. SLI, SLO, and Error Budget: Turning "Business Capability" into Something Measurable
 
-**Service Level Indicator (SLI)** là phép đo định lượng về một đặc tính dịch vụ; **Service Level Objective (SLO)** là mục tiêu cho SLI trong một khoảng đo. **Service Level Agreement (SLA)** nếu có là cam kết theo thỏa thuận với các điều khoản riêng. Không nên đánh đồng ba khái niệm.
+A **Service Level Indicator (SLI)** is a quantitative measure of a service property; a **Service Level Objective (SLO)** is a target for an SLI over a measurement window. A **Service Level Agreement (SLA)**, if present, is a contractual commitment with specific terms. Do not equate all three concepts.
 
-Một dashboard có 100% pod **Ready** không phải SLO availability của checkout. Ngược lại, API có thể có một pod unready trong quá trình deploy nhưng người dùng vẫn gọi được bình thường qua những pod còn lại.
+A dashboard showing 100% **Ready** pods is not a checkout availability SLO. Conversely, an API may have one unready pod during a deploy while users still call the service normally through remaining pods.
 
-### 11.1. SLI acceptance và SLI completion
+### 11.1. Acceptance SLI and Completion SLI
 
-Giả sử service export hỗ trợ POST trả 202 và xử lý trong background.
+Suppose an export service supports POST returning 202 and background execution.
 
 ~~~text
 Acceptance SLI:
-  Số request tạo export hợp lệ được ghi nhận bền vững
+  Valid export creation requests durably recorded
   --------------------------------------------------
-           Số request tạo export hợp lệ
+         Valid export creation requests
 
 Completion SLI:
-  Số operation được tiếp nhận hoàn tất thành công trong deadline
+  Accepted operations completing successfully within deadline
   ------------------------------------------------------------
-    Số operation được tiếp nhận thuộc nhóm đo đủ điều kiện
+       Accepted operations in eligible measurement cohort
 ~~~
 
-Không nhất thiết mọi lỗi 4xx do client gửi request sai đều được tính vào mẫu số **availability** của server; nhưng **401/403 bất thường do hệ thống xác thực cấu hình sai** có thể là lỗi dịch vụ dù mã HTTP là 4xx. Cần định nghĩa phương pháp phân loại lỗi, đối tượng được phục vụ và tập request đủ điều kiện trước khi tính SLO.
+Not every 4xx from malformed client input belongs in the server **availability** denominator; yet **anomalous 401/403 spikes from a misconfigured authentication system** can be service failures despite being 4xx HTTP codes. Define error classification methods, served populations, and eligible requests before calculating SLOs.
 
-Ví dụ mục tiêu *minh họa*, không phải chuẩn ngành bắt buộc:
+*Illustrative* target examples, not mandatory industry standards:
 
-| SLO | Mẫu số/cửa sổ | Mục tiêu ví dụ |
+| SLO | Denominator/window | Illustrative target |
 | --- | --- | --- |
-| **GET catalog thành công và dưới 500 ms** | GET hợp lệ của khách hàng trong 28 ngày | 99,9% |
-| **POST order được tiếp nhận đúng hạn** | POST hợp lệ và đủ điều kiện trong 28 ngày | 99,95% |
-| **Checkout hoàn tất trong 2 phút** | Checkout đã nhận, không thuộc loại bị từ chối hợp lệ theo chính sách | 99% |
-| **Export hoàn tất trong 10 phút** | Export hợp lệ đã nhận và đủ thời gian quan sát trạng thái cuối | 98% |
-| **Webhook delivery đạt chính sách** | Event cần giao trong kỳ đo | 99,9% trong deadline định nghĩa |
+| **GET catalog succeeds within 500 ms** | Valid customer GETs over 28 days | 99.9% |
+| **POST order accepted on time** | Valid eligible POSTs over 28 days | 99.95% |
+| **Checkout completes within 2 minutes** | Accepted checkouts, excluding valid business declines per policy | 99% |
+| **Export completes within 10 minutes** | Valid accepted exports with sufficient observation time for terminal state | 98% |
+| **Webhook delivery meets policy** | Events requiring delivery in measurement period | 99.9% within defined deadline |
 
-Nếu checkout bị **từ chối thanh toán hợp lệ** vì ngân hàng không chấp nhận giao dịch, đó không nhất thiết là **lỗi availability**: hệ thống có thể đã xử lý yêu cầu đúng nghiệp vụ. Phải tách **từ chối nghiệp vụ dự kiến** khỏi **lỗi kỹ thuật làm không thể xử lý yêu cầu**. Tương tự, operation bị người dùng chủ động hủy có thể được phân loại khác với timeout worker.
+If checkout receives a **legitimate payment decline** because a bank rejects the card, that is not necessarily an **availability failure**: the system processed the request accurately per business rules. Separate **expected business rejections** from **technical failures preventing request processing**. Similarly, user-cancelled operations can be classified separately from worker timeouts.
 
-### 11.2. Đừng để một request thành công che nhiều phút backlog
+### 11.2. Do Not Let a Fast Request Hide Minutes of Backlog
 
-Giả sử trong một giờ có 10.000 POST export nhận 202 và chỉ 100 operation hoàn tất, còn 9.900 job nằm trong queue:
+Suppose in one hour 10,000 export POSTs receive 202 and only 100 operations finish, leaving 9,900 jobs in the queue:
 
 ~~~text
-HTTP acceptance observed: gần 100% thành công
-Business completion: rất thấp trong deadline theo ví dụ
-Queue wait age: tăng
-User experience: phần lớn không có file tải
+HTTP acceptance observed: nearly 100% success
+Business completion: very low within illustrative deadline
+Queue wait age: rising
+User experience: most lack downloadable files
 ~~~
 
-Nếu chỉ dùng **HTTP status của POST** làm SLI, hệ thống trông tốt dù người dùng không đạt mục tiêu. Với hệ thống bất đồng bộ, đo **completion theo cohort operation đã nhận** và deadline tương ứng; không chỉ chia số succeeded trong một giờ cho số operation được tạo cùng một giờ nếu nhiều operation vẫn đang chạy/chưa đủ thời gian xét.
+Using only **POST HTTP status** as the SLI makes the system look green while users fail to reach their goal. For async systems, measure **completion by accepted operation cohort** and corresponding deadlines; do not merely divide succeeded count in an hour by created count in that same hour when many operations are still running or lack observation time.
 
-### 11.3. Tách từng capability khỏi API overall score
+### 11.3. Separate Individual Capabilities from Overall API Score
 
-Ví dụ Order Platform có thể công bố SLI theo endpoint group:
+For example, Order Platform might publish SLIs by endpoint group:
 
 ~~~text
 catalog_read.availability
@@ -666,375 +666,375 @@ payment.reconciliation_lag
 webhook.delivery_success_within_deadline
 ~~~
 
-Một trung bình chung có thể che đường đi quan trọng nếu catalog nhận nhiều request hơn checkout. Đặt **mục tiêu cho những hành trình người dùng quan trọng** và xem dashboard tổng hợp như công cụ tóm tắt, không thay thế việc kiểm tra từng khả năng.
+A single overall average can hide broken critical paths when catalog receives far more requests than checkout. Set **targets for critical user journeys** and treat overall dashboards as summaries rather than substitutes for checking each capability.
 
-### 11.4. Error budget và dấu hiệu burn
+### 11.4. Error Budgets and Burn Signals
 
-Nếu SLO availability là **99,9%** trong một cửa sổ nhất định, error budget cho tập request đủ điều kiện tương ứng là **0,1%**. Tuy nhiên, không thể suy từ đó một lệnh “được phép down chính xác X phút” nếu mẫu số là request, traffic thay đổi theo giờ hoặc có chính sách loại trừ.
+If an availability SLO is **99.9%** over a given window, the error budget for the eligible request set is **0.1%**. However, you cannot translate that directly into "allowed down for exactly X minutes" when the denominator is request-based, traffic varies by hour, or exclusions apply.
 
-Để cảnh báo, có thể quan sát **burn rate** trên nhiều cửa sổ ngắn/dài nhằm phát hiện khi lỗi đang tiêu thụ ngân sách nhanh. Một cảnh báo đơn thuần “một pod unready trong 10 giây” có thể gây nhiễu nếu dịch vụ vẫn đạt SLO; ngược lại “checkout success giảm mạnh theo vùng” phải được ưu tiên dù tất cả pod ready.
+To alert, monitor **burn rate** across short/long windows to spot when errors are consuming budget rapidly. A pure alert like "one pod unready for 10 seconds" creates noise if the service still meets its SLO; conversely, "checkout success fell sharply in a region" must take priority even when all pods are ready.
 
-## 12. Synthetic business checks: kiểm tra kết quả thật mà không tạo giao dịch thật
+## 12. Synthetic Business Checks: Verifying Real Outcomes Without Real Transactions
 
-**Synthetic monitoring** mô phỏng một kịch bản do hệ thống chọn, từ điểm quan sát xác định. Nó bổ sung cho liveness và request metrics, nhất là khi một tính năng ít được sử dụng nên không có đủ traffic thực để phát hiện lỗi.
+**Synthetic monitoring** simulates a system-chosen scenario from defined vantage points. It complements liveness and request metrics, especially when a rarely used feature lacks enough real traffic to detect failures.
 
-### 12.1. Thiết kế một giao dịch tổng hợp an toàn
+### 12.1. Designing a Safe Synthetic Transaction
 
-Đối với Order API, một kịch bản sandbox:
+For Order API, a sandbox scenario:
 
-1. Đăng nhập bằng **synthetic test identity** có quyền tối thiểu trong tenant thử nghiệm.
-2. GET catalog và xác minh ít nhất một sản phẩm thử đã biết.
-3. POST tạo **draft order** dùng Idempotency-Key ổn định theo lần thử.
-4. GET order theo Location và xác minh trạng thái **draft**, currency và amount.
-5. Cập nhật shipping_note có điều kiện bằng ETag nếu hợp đồng hỗ trợ.
-6. Xóa/hủy draft trong phạm vi sandbox và xác minh không còn side effect mong muốn.
-7. Ghi kết quả, thời gian thực hiện, mã lỗi và điểm gãy; không log secret.
+1. Authenticate using a **least-privileged synthetic test identity** inside a test tenant.
+2. GET catalog and verify at least one known test product.
+3. POST a **draft order** using a per-attempt stable `Idempotency-Key`.
+4. GET the order via `Location` and verify **draft** state, currency, and amount.
+5. Conditionally update `shipping_note` using ETag if supported by the contract.
+6. Delete/cancel the draft within sandbox scope and confirm no unintended side effects remain.
+7. Record outcome, duration, error codes, and break points; do not log secrets.
 
-**Không nên dùng giao dịch thanh toán thật hay đặt hàng thật chỉ để kiểm tra health**. Với thanh toán, ưu tiên **môi trường thử nghiệm được provider hỗ trợ**, giao dịch mô phỏng hoặc tín hiệu kỹ thuật ít rủi ro kết hợp với đo giao dịch thật qua telemetry và đối soát. Không tự tạo “refund rồi thanh toán lại” trong production nếu chưa có quy trình nghiệp vụ và kiểm soát phù hợp.
+**Do not execute real payments or real orders merely as health checks.** For payments, prefer **provider-supported test modes**, simulated transactions, or low-risk technical signals paired with telemetry and reconciliation on real transactions. Never invent "refund then pay again" in production without proper business processes and controls.
 
-### 12.2. Kiểm tra đầu cuối nhưng có giới hạn
+### 12.2. End-to-End Checks Within Bounds
 
-Một synthetic test cần:
+A synthetic test requires:
 
-- **Deadline tổng** để không mắc kẹt vô hạn.
-- **Tần suất có kiểm soát** để tránh chiếm quota hoặc tăng tải trong lúc sự cố.
-- **Idempotency và cleanup** để không tạo bản ghi trùng theo mỗi lần thử.
-- **Định danh riêng** để không trộn đơn thử với báo cáo kinh doanh hoặc doanh thu thật.
-- **Phạm vi quyền tối thiểu** và lưu giữ credential trong secret store.
-- **Cảnh báo rõ lỗi ở bước nào**, không chỉ một nhãn tổng quát FAILED.
-- **Phân biệt lỗi sandbox và production** nếu môi trường thử dùng dependency khác.
+- **Overall deadline** so it never hangs indefinitely.
+- **Controlled frequency** to avoid burning quotas or adding load during incidents.
+- **Idempotency and cleanup** to avoid piling up duplicate records each run.
+- **Distinct identifiers** so test orders do not pollute business or revenue reports.
+- **Least-privileged scope** with credentials stored in a secret store.
+- **Alerts pinpointing which step failed**, not just a generic FAILED label.
+- **Separating sandbox vs. production failures** if test environments use different dependencies.
 
-Một synthetic test có thể thành công nhưng một tenant production cụ thể vẫn lỗi quyền hoặc cấu hình. Vì vậy cần đối chiếu với **telemetry từ request thật** và theo vùng/tenant cohort có kiểm soát quyền riêng tư.
+A synthetic test can pass while a specific production tenant still hits permission or config failures. Cross-check against **real-traffic telemetry** across regions/tenant cohorts with privacy controls.
 
-### 12.3. Tín hiệu nào phù hợp để đánh giá từng khả năng?
+### 12.3. Which Signals Suit Each Capability?
 
-| Capability | Synthetic probe có thể dùng | Dữ liệu thực tế vẫn cần |
+| Capability | Possible synthetic probe | Real data still needed |
 | --- | --- | --- |
-| Catalog | GET sản phẩm thử, kiểm schema/content | Lỗi/độ trễ thật theo khu vực |
-| Create order | Tạo và dọn draft order sandbox | Tỷ lệ tạo đơn thật, constraint, quyền tenant |
-| Checkout | Provider test mode với transaction mô phỏng | Thanh toán thật đã xác nhận, reconciliation lag |
-| Report export | Tạo export nhỏ, poll và tải file thử | Thời gian hoàn tất job lớn, backlog, file retention |
-| Webhook | Phát event thử có chữ ký, receiver ghi inbox và dedup | Delivery thật, retry, queue/DLQ và xử lý nghiệp vụ |
+| Catalog | GET test product, verify schema/content | Real errors/latency by region |
+| Create order | Create and clean up sandbox draft order | Real order creation rate, constraints, tenant permissions |
+| Checkout | Provider test mode with simulated transaction | Confirmed real payments, reconciliation lag |
+| Report export | Create small export, poll, and download test file | Large-job completion time, backlog, file retention |
+| Webhook | Emit signed test event; receiver records inbox and dedupes | Real deliveries, retries, queues/DLQ, and business handling |
 
-Đây là **mô hình test** chứ không phải lời khuyên chạy tất cả probe mỗi vài giây. Test đầu cuối nhiều bước có chi phí và rủi ro cao hơn local readiness nên đặt ở cadence phù hợp.
+This is a **testing model**, not advice to run every probe every few seconds. Multi-step end-to-end tests cost more and carry higher risk than local readiness, so schedule them at appropriate cadences.
 
-## 13. Tại sao một status “UP” có thể đánh lừa vận hành?
+## 13. Why an "UP" Status Can Mislead Operations
 
-Trong hệ phân tán, trạng thái quan sát phụ thuộc **điểm đo, thời gian, quyền, vùng và hành động được kiểm tra**. Dưới đây là các trường hợp dễ gây false green.
+In distributed systems, observed status depends on **measurement point, time, permissions, region, and the action tested**. Below are classic false-green scenarios.
 
-### 13.1. Pod ready nhưng gateway/TLS lỗi
+### 13.1. Pod Ready Yet Gateway/TLS Fails
 
 ~~~text
 Pod /ready: 204
-Service endpoints: có pod sẵn sàng
-Gateway: route /v1/payments cấu hình sai
-Client public GET/POST: 404/502
+Service endpoints: pods ready
+Gateway: /v1/payments route misconfigured
+Public client GET/POST: 404/502
 ~~~
 
-Probe chỉ chạy trong mạng cluster có thể không đi qua gateway. Cần một **external synthetic request** qua đường tương tự client và theo dõi HTTP status ngoài ranh giới pod.
+Probes running inside the cluster network bypass the gateway. Run an **external synthetic request** along a client-like path and monitor HTTP statuses outside pod boundaries.
 
-### 13.2. Authentication lỗi ở một tenant
+### 13.2. Authentication Fails for One Tenant
 
 ~~~text
 Pod /ready: 204
 Database: UP
 Identity provider: UP
-Tenant org_sun: policy mới khiến GET /orders luôn 403 sai
-Tenant org_moon: hoạt động bình thường
+Tenant org_sun: new policy causes GET /orders to wrongly return 403
+Tenant org_moon: operating normally
 ~~~
 
-Kiểm tra “IDP up” không chứng minh **authorization policy được áp dụng đúng**. Monitor cần quan sát **tỷ lệ lỗi 401/403 bất thường**, khả năng theo cohort an toàn và synthetic identity/permission matrix phù hợp, không chỉ kiểm tra token endpoint phản hồi.
+Checking "IDP up" does not prove **authorization policies are applied properly**. Monitor **anomalous 401/403 error rates**, safe cohort breakdowns, and synthetic identity/permission matrices, not just whether the token endpoint responds.
 
-### 13.3. Search index hoặc replica quá trễ
+### 13.3. Search Index or Replica Too Stale
 
 ~~~text
-GET /orders/{id} từ DB primary: thấy đơn mới
-GET /orders?status=confirmed từ search index: chưa thấy
+GET /orders/{id} from primary DB: sees new order
+GET /orders?status=confirmed from search index: missing
 /ready: 204
 ~~~
 
-API có thể vẫn ready nhưng **khả năng tìm kiếm/danh sách** không đáp ứng độ mới mà hợp đồng đã cam kết. Nên đo **replication/index lag** và kiểm tra read consistency. Nếu eventual consistency đã được công bố, việc chậm trong mức cho phép là hành vi dự kiến; vượt mức đó là dấu hiệu suy giảm nghiệp vụ.
+The API can stay ready while **search/listing capability** violates contractual freshness bounds. Measure **replication/index lag** and verify read consistency. If eventual consistency is published, lag within limits is expected behavior; exceeding limits is business degradation.
 
-### 13.4. Worker còn process nhưng không tiêu thụ được job
+### 13.4. Worker Process Alive Yet Consuming Zero Jobs
 
-Worker liveness vẫn đạt, nhưng không có quyền đọc queue sau một lần xoay credential. Nếu service dùng queue depth và **age of oldest job** làm signal, sự cố được phát hiện; nếu chỉ dùng “worker pid tồn tại”, dashboard có thể bỏ qua hàng nghìn operation kẹt.
+Worker liveness passes, yet it lacks queue read permissions after a credential rotation. If the service uses queue depth and **age of oldest job** as signals, the outage is caught; if it relies only on "worker PID exists," dashboards miss thousands of stuck operations.
 
-### 13.5. Cache trả dữ liệu cũ hoặc sai tenant
+### 13.5. Cache Serves Stale or Wrong-Tenant Data
 
-CDN có thể có hit ratio cao và p95 thấp trong khi query key bỏ qua **cursor/filter** hoặc cache dùng lại dữ liệu theo token cũ. Một API trả 200 nhưng **trả sai dữ liệu hoặc ngoài quyền** không thể được coi là “business healthy”. Cần đo đúng đắn bằng **contract tests, authorization tests và synthetic cases** ngoài chỉ số độ trễ.
+A CDN can boast high hit ratios and low p95 while its cache key omits **cursors/filters** or reuses data under an old token. An API returning 200 yet **returning wrong or unauthorized data** is never "business healthy." Verify correctness via **contract tests, authorization tests, and synthetic checks** beyond latency metrics.
 
-### 13.6. Chỉ một region hoặc một kiểu client bị lỗi
+### 13.6. Only One Region or Client Type Fails
 
-Một synthetic monitor chạy từ datacenter gần backend có thể thành công, nhưng người dùng ở vùng khác bị DNS, CDN hoặc route lỗi. Nên đặt điểm đo từ những vùng/đường đi quan trọng, kiểm tra IPv4/IPv6 nếu có yêu cầu, và phân tích lỗi theo client/API version mà không làm metric cardinality bùng nổ.
+A synthetic monitor running from a nearby datacenter succeeds, while users in another region hit DNS, CDN, or routing errors. Place vantage points in key regions, verify IPv4/IPv6 if required, and slice errors by client/API version without exploding metric cardinality.
 
-**Bài học chung:** Tình trạng một **process** không đại diện cho **hành trình người dùng**, và tình trạng một hành trình thử cũng không đại diện cho mọi tenant/role/vùng. Các tín hiệu phải được gắn phạm vi rõ ràng.
+**General lesson:** **Process** status does not represent **user journeys**, and one test journey does not represent every tenant, role, or region. Scope every signal clearly.
 
-## 14. Thiết kế cảnh báo: đúng người, đúng nguyên nhân, đúng mức ảnh hưởng
+## 14. Designing Alerts: Right Person, Right Cause, Right Impact
 
-Nếu mọi tín hiệu đều được chuyển thành một cảnh báo “API DOWN”, đội vận hành sẽ mất thời gian xác định **đây là lỗi một pod, một phụ thuộc hay một hành trình nghiệp vụ**. Cảnh báo cần phản ánh hành động cụ thể mà người nhận có thể thực hiện.
+If every signal triggers an "API DOWN" page, operations wastes time determining **whether it is one pod, a dependency, or a business journey**. Alerts must point to concrete actions the recipient can take.
 
-### 14.1. Bảng cảnh báo theo mức
+### 14.1. Tiered Alerting Table
 
-| Tín hiệu | Mức ảnh hưởng cần đánh giá | Hành động đầu tiên hợp lý |
+| Signal | Impact level to evaluate | Reasonable first action |
 | --- | --- | --- |
-| Một pod liveness fail, các pod còn lại phục vụ tốt | Instance/local | Kiểm tra restart, crash, deadlock, OOM |
-| Tất cả pod readiness fail sau deploy | Toàn service có thể mất endpoint | Xem boot failure, config, migration, policy readiness |
-| Readiness dao động liên tục | Routing/ổn định | Kiểm tra timeout, hysteresis, dependency spike, tải probe |
-| Synthetic GET public lỗi, pod ready | Edge/public path | Kiểm tra DNS, TLS, CDN, gateway, route và authentication |
-| Checkout success rate giảm, catalog bình thường | Capability/payment | Kiểm tra payment provider, inventory, business errors, retry |
-| Export queue age tăng, HTTP 202 vẫn tốt | Async pipeline | Kiểm tra worker, queue, object storage, dead-letter |
-| 401/403 tăng sau policy rollout | Tenant/identity/scope | Xác nhận thay đổi chính sách và quyền, rollback flag nếu cần |
-| 5xx tăng trên một release cụ thể | Deployment | So sánh canary/control và khả năng rollback an toàn |
-| Cache trả dữ liệu ngoài tenant | Bảo mật nghiêm trọng | Cô lập/bypass cache, chặn phục vụ sai, điều tra phạm vi ảnh hưởng |
+| One pod fails liveness, others serve fine | Instance/local | Check restarts, crashes, deadlocks, OOMs |
+| All pods fail readiness after deploy | Entire service may lose endpoints | Check boot failure, config, migrations, readiness policy |
+| Readiness flaps continuously | Routing/stability | Check timeouts, hysteresis, dependency spikes, probe load |
+| Public synthetic GET fails while pods ready | Edge/public path | Check DNS, TLS, CDN, gateway, routes, and authentication |
+| Checkout success drops, catalog normal | Capability/payment | Check payment provider, inventory, business errors, retries |
+| Export queue age climbs, HTTP 202 healthy | Async pipeline | Check workers, queues, object storage, dead-letter queue |
+| 401/403 spikes after policy rollout | Tenant/identity/scope | Verify policy/permission changes, roll back flag if needed |
+| 5xx rises on a specific release | Deployment | Compare canary/control and safe rollback options |
+| Cache returns cross-tenant data | Critical security | Isolate/bypass cache, block bad responses, investigate impact scope |
 
-Không phải cảnh báo nào cũng cần đánh thức người trực on-call. Một pod unready vài giây trong rolling deployment có thể là tín hiệu dự kiến; ngược lại **rò dữ liệu ngoài quyền** cần xử lý ngay, kể cả lượng request nhỏ.
+Not every alert needs to wake on-call. One pod briefly unready during a rolling deploy can be expected; conversely, **unauthorized data exposure** demands immediate action even at low request volumes.
 
-### 14.2. Tránh cảnh báo trùng khi dependency chung bị lỗi
+### 14.2. Avoiding Alert Storms When a Shared Dependency Fails
 
-Nếu một database chung down, hàng chục service sẽ ghi 5xx. Có thể phân tầng thông tin:
+If a shared database goes down, dozens of services log 5xx. Layer the information:
 
 ~~~text
-Database connectivity outage (nguyên nhân hạ tầng)
-  -> Order read availability giảm
-  -> Order create availability giảm
-  -> Checkout completion giảm
+Database connectivity outage (infrastructure cause)
+  -> Order read availability drops
+  -> Order create availability drops
+  -> Checkout completion drops
 ~~~
 
-Vận hành cần thấy cả **nguyên nhân được nghi ngờ** và **ảnh hưởng người dùng**. Chỉ cảnh báo database down có thể thiếu mức tác động; chỉ cảnh báo 20 endpoint lỗi có thể gây nhiễu. Nhóm cảnh báo theo service dependency/incident và thêm business SLI giúp định vị nhanh.
+Operations needs both **suspected cause** and **user impact**. Alerting only "database down" lacks impact scope; firing 20 separate endpoint alerts creates noise. Group alerts by service dependency/incident and include business SLIs for fast localization.
 
-### 14.3. Dùng độ trễ và ngưỡng phù hợp
+### 14.3. Using Appropriate Delays and Thresholds
 
-Một readiness probe fail một lần có thể do jitter hoặc GC pause; một chuỗi fail kéo dài có ý nghĩa khác. Cấu hình **failureThreshold**, thời gian timeout, điều kiện chuyển lại ready và alert window phải phản ánh **thời gian đáp ứng thực tế**.
+A single readiness probe failure may be jitter or a GC pause; a sustained string of failures means something else. Tune **`failureThreshold`**, timeouts, recovery conditions, and alert windows to match **realistic response characteristics**.
 
-Tuy nhiên, không dùng cơ chế debounce kéo dài để che lỗi nghiêm trọng. Với lỗi bảo mật hoặc thao tác thanh toán có nguy cơ thu trùng, **cảnh báo/giảm chức năng ngay** có thể quan trọng hơn việc tránh một cảnh báo giả.
+However, never use long debounce windows to mask critical errors. For security breaches or payment flows risking double charges, **immediate alerting/degradation** outweighs avoiding an occasional false alarm.
 
-### 14.4. Đo cả mức độ suy giảm thay vì chỉ true/false
+### 14.4. Measuring Degree of Degradation Instead of Only True/False
 
-Một synthetic checkout có thể thất bại 1/10 lần, không có nghĩa hoàn toàn unavailable nhưng cũng không “healthy”. Một dashboard tốt cho phép nhìn:
+A synthetic checkout failing 1 out of 10 runs is neither completely unavailable nor "healthy." A good dashboard reveals:
 
-- Tỷ lệ lỗi và **loại lỗi** theo endpoint/capability.
-- Latency p50/p95/p99, timeout, retry và saturation.
-- Số lượng người dùng/tenant/vùng bị ảnh hưởng.
-- Tình trạng backlog và sự chậm trễ nghiệp vụ.
-- Release/config revision liên quan tới thời điểm bắt đầu lỗi.
-- Quá trình phục hồi sau rollback, failover hoặc giảm tải.
+- Error rate and **error type** by endpoint/capability.
+- p50/p95/p99 latency, timeouts, retries, and saturation.
+- Number of affected users/tenants/regions.
+- Backlog state and business delays.
+- Release/config revisions aligned with failure onset.
+- Recovery trajectory after rollback, failover, or load shedding.
 
-**Một trạng thái tổng hợp chỉ có ích nếu biết cách nó được tính.** Không gộp khả năng thanh toán bị lỗi vào điểm trung bình toàn API cao do traffic GET catalog nhiều hơn.
+**A composite status is useful only if its calculation is transparent.** Never bury a broken payment capability inside a high API-wide average dominated by catalog GET traffic.
 
-## 15. Runbook xử lý: từ tín hiệu đến quyết định vận hành
+## 15. Troubleshooting Runbook: From Signal to Operational Decision
 
-Khi API có vấn đề, một trình tự điều tra rõ ràng giúp tránh thao tác gây hại như restart toàn hệ thống hoặc tăng retry vô hạn.
+When an API malfunctions, a clear investigation sequence prevents harmful reactions like restarting the whole fleet or enabling unbounded retries.
 
-### 15.1. Lưu đồ triage
+### 15.1. Triage Flowchart
 
 ~~~mermaid
 flowchart TD
-    A[Người dùng báo lỗi hoặc alert] --> B{Request public có tới service?}
-    B -->|Không| C[Kiểm tra DNS, TLS, gateway, CDN, mạng]
-    B -->|Có| D{Instance live và ready?}
-    D -->|Không live| E[Điều tra crash, deadlock, OOM và restart]
-    D -->|Live nhưng unready| F[Kiểm tra boot, drain, capacity và readiness dependency]
-    D -->|Có| G{Nghiệp vụ nào không đạt?}
-    G -->|HTTP synchronous| H[Inspect dependency, errors, latency, quyền, data]
-    G -->|Async pipeline| I[Inspect queue age, worker, job states và outbox]
-    G -->|Một tenant/role| J[Inspect auth policy, cache scope và config]
-    C --> K[Đối soát phục hồi]
+    A[User reports error or alert fires] --> B{Do public requests reach service?}
+    B -->|No| C[Inspect DNS, TLS, gateway, CDN, network]
+    B -->|Yes| D{Instances live and ready?}
+    D -->|Not live| E[Investigate crashes, deadlocks, OOMs, and restarts]
+    D -->|Live yet unready| F[Inspect boot, draining, capacity, and readiness dependencies]
+    D -->|Yes| G{Which business flow fails?}
+    G -->|HTTP synchronous| H[Inspect dependencies, errors, latency, permissions, data]
+    G -->|Async pipeline| I[Inspect queue age, workers, job states, and outbox]
+    G -->|Single tenant/role| J[Inspect auth policies, cache scopes, and config]
+    C --> K[Verify recovery]
     E --> K
     F --> K
     H --> K
     I --> K
     J --> K
-    K --> L[Đo lại business SLI, kiểm side effects và thông báo]
+    K --> L[Re-measure business SLIs, check side effects, and communicate]
 ~~~
 
-**Không giả định chỉ có một nguyên nhân.** Một lỗi database có thể kích hoạt retry storm ở API, làm CPU tăng và sau đó readiness fail; điều tra cần xem chuỗi nguyên nhân chứ không chỉ triệu chứng cuối.
+**Never assume only a single cause.** A database glitch can trigger an API retry storm, spiking CPU and subsequently failing readiness; trace the causal chain rather than stopping at the final symptom.
 
-### 15.2. Các câu hỏi trong 5 phút đầu sự cố
+### 15.2. Questions in the First 5 Minutes of an Incident
 
-1. Lỗi xảy ra từ **bên ngoài** hay chỉ từ một monitor nội bộ?
-2. Bắt đầu từ khi nào, có liên quan đến **release/config/migration/certificate** mới?
-3. Ảnh hưởng **toàn bộ endpoint**, một capability, một tenant/role hay một vùng?
-4. Những request có trả **503/504**, hoặc 200 nhưng kết quả nghiệp vụ sai?
-5. Có operations đang **queued/running quá hạn** không?
-6. Hệ thống có đang gây **side effect trùng** do retry hoặc restart không?
-7. Có dữ liệu **riêng tư/cross-tenant** bị trả sai qua cache hoặc quyền không?
-8. Có thể **giảm chức năng** an toàn mà vẫn phục vụ các đường đi không phụ thuộc vào vùng lỗi không?
-9. Có đủ **request ID, trace ID, operation ID** để đối soát mà không lộ secret không?
-10. Biện pháp khắc phục dự kiến có làm mất dữ liệu chưa commit, duplicate job hoặc cắt kết nối đột ngột không?
+1. Do errors occur **externally** or only from an internal monitor?
+2. When did it start, and does it align with a recent **release/config/migration/certificate**?
+3. Does it affect **all endpoints**, one capability, one tenant/role, or one region?
+4. Do requests return **503/504**, or 200 with wrong business outcomes?
+5. Are operations stuck **queued/running past deadlines**?
+6. Is the system causing **duplicate side effects** due to retries or restarts?
+7. Is **private/cross-tenant** data being served via cache or broken permissions?
+8. Can we **gracefully degrade** safely to keep independent paths serving?
+9. Do we have **request IDs, trace IDs, operation IDs** to reconcile without leaking secrets?
+10. Could our planned fix drop uncommitted data, duplicate jobs, or sever connections abruptly?
 
-### 15.3. Những thao tác “sửa nhanh” có thể làm sự cố tệ hơn
+### 15.3. "Quick Fixes" That Can Make Incidents Worse
 
-| Thao tác | Rủi ro |
+| Action | Risk |
 | --- | --- |
-| Restart toàn bộ pod vì payment provider down | Làm mất cache, gây connection storm, không khắc phục upstream |
-| Bật liveness deep check cho mọi dependency | Phân tán sự cố phụ thuộc thành restart storm toàn dịch vụ |
-| Tắt readiness để “đưa pod vào traffic bằng mọi giá” | Gửi request tới instance chưa khởi tạo, tăng 5xx |
-| Retry toàn bộ POST thanh toán bằng key mới | Có nguy cơ thu tiền hoặc tạo nghiệp vụ trùng |
-| Xóa queue khi backlog tăng | Mất công việc đã tiếp nhận, vi phạm hợp đồng |
-| Trả 200 từ mọi endpoint để dashboard xanh | Che mất lỗi thật, client quyết định sai |
-| Bỏ authorization khỏi synthetic test cho dễ chạy | Probe không còn đại diện đường đi client thật |
-| Bật cache chung để giảm tải trong sự cố | Có nguy cơ trả dữ liệu sai tenant hoặc stale nguy hiểm |
+| Restart all pods because Payment Provider is down | Clears caches, triggers connection storms, does not fix upstream |
+| Add deep checks for all dependencies into liveness | Turns external dependency outages into service-wide restart storms |
+| Disable readiness to "force pods into traffic" | Sends traffic to uninitialized instances, increasing 5xx |
+| Retry all payment POSTs with new keys | Risks double-charging or duplicating business effects |
+| Purge the queue when backlog grows | Loses accepted work, violating contracts |
+| Return 200 from every endpoint to turn dashboards green | Hides real errors, causing clients to make wrong decisions |
+| Remove authorization from synthetic tests for convenience | Probes no longer reflect real client paths |
+| Enable shared caching to shed load during an incident | Risks serving cross-tenant or dangerously stale data |
 
-Một runbook hiệu quả cần biết **điểm xác nhận durable**, **cơ chế retry/idempotency** và **trạng thái cuối theo nghiệp vụ** trước khi replay công việc hoặc chuyển traffic.
+An effective runbook tracks **durable confirmation points**, **retry/idempotency rules**, and **authoritative business terminal states** before replaying work or shifting traffic.
 
-## 16. Graceful shutdown và triển khai không gián đoạn
+## 16. Graceful Shutdown and Zero-Downtime Deployments
 
-Trong rolling deployment, một pod có thể bị dừng khi đang xử lý request. Thời điểm này minh họa rõ liveness khác readiness: **pod còn sống nhưng chủ động không nhận thêm việc**.
+During a rolling deployment, a pod may be stopped while processing requests. This moment clearly separates liveness from readiness: **the pod is alive yet actively stops taking new work**.
 
-### 16.1. Chuỗi dừng an toàn
+### 16.1. Safe Shutdown Sequence
 
 ~~~text
-T0: Nhận tín hiệu chuẩn bị dừng.
-T1: Chuyển readiness sang false / trạng thái draining.
-T2: Cơ chế routing cập nhật endpoint, cần tính độ trễ propagation.
-T3: Dừng nhận công việc mới ở API/worker theo policy.
-T4: Hoàn tất request đang chạy hoặc chuyển giao/đánh dấu có thể retry.
-T5: Ghi bền operation/outbox/inbox cần phục hồi.
-T6: Đóng listener, connection và tiến trình trước khi hết grace period.
+T0: Termination signal received.
+T1: Transition readiness to false / draining state.
+T2: Routing updates endpoints, accounting for propagation delay.
+T3: Stop accepting new work at API/workers per policy.
+T4: Finish in-flight requests or hand off/mark retryable.
+T5: Durably flush recoverable operation/outbox/inbox records.
+T6: Close listeners, connections, and process before grace period expires.
 ~~~
 
-Thứ tự cụ thể phụ thuộc framework, orchestrator, load balancer, keep-alive connection và cấu hình shutdown. Không hứa “không còn request mới” ngay khi readiness đổi; có thể có connection/request đã đi qua router.
+Exact sequencing depends on frameworks, orchestrators, load balancers, keep-alive connections, and shutdown configs. Never promise "zero new requests" the instant readiness flips; connections/requests already in flight at the router can still arrive.
 
-### 16.2. Test trong lúc deploy
+### 16.2. Testing During Deployment
 
-Để xác minh, thực hiện:
+To verify:
 
-- Gửi các GET đọc liên tục qua gateway khi rollout một bản build mới.
-- Gửi POST có Idempotency-Key và làm dừng instance sau khi đã commit nhưng trước response.
-- Thử một request dài hơn graceful timeout và xác định lỗi trả ra.
-- Cho worker nhận một job rồi dừng trước/sau commit side effect, kiểm thử resume/dedup.
-- Kiểm tra giai đoạn **chưa ready sau startup** không nhận traffic bình thường.
-- Kiểm tra một pod unready không kéo cả API xuống nếu còn instance ready đủ capacity.
-- Đo số 5xx, timeout, retry và backlog trong cả quá trình rollout.
+- Send continuous read GETs through the gateway during a rolling build update.
+- Send a POST with `Idempotency-Key` and terminate the instance after commit yet before responding.
+- Test a request exceeding the graceful timeout and inspect the returned error.
+- Have a worker pick up a job and stop it before/after committing side effects; test resume/dedup.
+- Verify the **unready startup phase** receives no normal traffic.
+- Verify one unready pod does not bring down the API while remaining ready pods have sufficient capacity.
+- Measure 5xx, timeouts, retries, and backlogs throughout the rollout.
 
-Nếu client đã timeout một POST nhưng server có thể đã commit, client cần **tra cứu theo idempotency key/operation ID** thay vì tạo intent mới. Đây là liên kết giữa **lifecycle vận hành** và **hợp đồng request-response**.
+If a client times out on a POST that the server may have committed, the client needs to **look up by idempotency key/operation ID** instead of creating a new intent. This ties **operational lifecycle** directly to the **request-response contract**.
 
-### 16.3. Auto-scaling không thay thế readiness hay completion
+### 16.3. Autoscaling Does Not Replace Readiness or Completion
 
-Khi API autoscale từ 3 lên 20 pod, mỗi pod mới chỉ nên nhận traffic khi đã ready. Nhưng tăng số API pod **không giải quyết** worker pool chết hoặc payment provider bị rate limit. Một hệ thống async có thể cần autoscale worker dựa vào **queue age/throughput**, chứ không chỉ CPU của HTTP API.
+When an API autoscales from 3 to 20 pods, each new pod should receive traffic only after passing readiness. Yet adding API pods **will not fix** a dead worker pool or a rate-limited payment provider. Async systems may need to autoscale workers on **queue age/throughput**, not HTTP API CPU alone.
 
-Ngược lại, scaling quá nhanh trong sự cố dependency có thể tạo thêm hàng nghìn kết nối, tăng tải database và làm toàn hệ thống chậm hơn. Cần giới hạn đồng thời, retry budget, circuit breaker và giám sát saturation.
+Conversely, scaling too aggressively during a dependency outage can open thousands of extra connections, hammering the database and slowing everything down. Pair autoscaling with concurrency limits, retry budgets, circuit breakers, and saturation monitoring.
 
-## 17. Ma trận kiểm thử: tiến trình, readiness và nghiệp vụ
+## 17. Test Matrix: Process, Readiness, and Business Health
 
-Một bộ kiểm thử cần chứng minh **ba lớp có thể thay đổi độc lập** và hệ thống vẫn chọn hành động phù hợp. Test không chỉ nhìn code 200/503; còn phải xem **routing, vòng đời process, trạng thái nghiệp vụ, dữ liệu và khả năng phục hồi**.
+A test suite must prove **the three layers can change independently** while the system picks the right behavior. Tests check more than 200/503 codes; they inspect **routing, process lifecycle, business state, data, and recovery**.
 
-| ID | Tình huống tiêm lỗi | Liveness kỳ vọng | Readiness kỳ vọng | Kỳ vọng nghiệp vụ/vận hành |
+| ID | Fault-injection scenario | Expected liveness | Expected readiness | Expected business/operational behavior |
 | --- | --- | --- | --- | --- |
-| **HL-01** | Process chạy bình thường | Đạt | Đạt sau khởi tạo | API thực hiện request hợp lệ |
-| **HL-02** | Process đang boot, chưa tải cấu hình thiết yếu | Có thể đạt | Không đạt | Chưa đưa instance vào traffic |
-| **HL-03** | Boot chậm nhưng đang tiến triển | Không restart quá sớm nếu startup probe còn trong ngưỡng | Đánh giá sau startup theo cấu hình | Dịch vụ có thời gian khởi tạo được cấp |
-| **HL-04** | Deadlock thực sự ở thành phần chính | Liveness phát hiện thất bại theo thiết kế | Thường không đạt | Có chính sách restart, ghi bằng chứng lỗi |
-| **HL-05** | Process đang drain | Đạt | Không đạt | Request đang chạy được xử lý/chuyển giao |
-| **HL-06** | Readiness fail một lần vì jitter | Không ảnh hưởng liveness | Theo ngưỡng/hysteresis | Không tạo restart storm |
-| **HL-07** | Một pod unready, còn pod khác ready | Pod còn sống theo thực tế | Pod lỗi bị loại routing | API vẫn phục vụ theo capacity |
-| **HL-08** | Tất cả pod unready | Không nhất thiết dead | Không có instance nhận traffic bình thường | Cảnh báo mất endpoint/phụ thuộc |
-| **DP-01** | Database giao dịch mất kết nối | Vẫn đạt nếu process tiến triển | Theo readiness policy | Tạo đơn lỗi có cấu trúc; catalog có thể tiếp tục |
-| **DP-02** | Payment Provider trả 503 | Không restart API vì provider | Không buộc toàn API unready | Checkout suy giảm; catalog không bị ảnh hưởng vô cớ |
-| **DP-03** | Object storage lỗi | Đạt | API nhận export có thể đạt | Export completion failed/retrying; quan sát job |
-| **DP-04** | Queue ngừng nhận job | Có thể đạt | Tùy khả năng tiếp nhận được cam kết | Không ACK 202 giả nếu không ghi bền operation |
-| **DP-05** | Worker ngừng consume queue | HTTP API có thể đạt | HTTP API có thể đạt | Queue age tăng, completion SLI giảm, alert |
-| **DP-06** | Cache phục vụ catalog fresh khi DB đọc tạm lỗi | Đạt | Theo khả năng phục vụ | GET có thể hoạt động, POST ghi vẫn lỗi |
-| **DP-07** | Circuit breaker payment mở | Đạt | Theo capability policy | Payment fail-fast có cấu trúc, tránh retry storm |
-| **BZ-01** | API trả 202 cho export, worker hoàn tất sau | Đạt | Đạt | Chỉ báo succeeded khi có kết quả thật |
-| **BZ-02** | API trả 202, worker chết trước xử lý | Đạt | Có thể đạt | Không coi 202 là completion; job phải phục hồi/failed |
-| **BZ-03** | Timeout sau khi tạo order đã commit | Đạt hoặc phụ thuộc sự cố | Theo tình trạng instance | Retry cùng key không tạo đơn thứ hai |
-| **BZ-04** | Webhook receiver ACK sau ghi inbox nhưng worker lỗi | Đạt | Đạt | Delivery accepted khác business processed; có retry |
-| **EX-01** | DNS/TLS public lỗi, local probes đều đạt | Đạt | Đạt | External synthetic fail, alert ngoài cluster |
-| **EX-02** | Route gateway của API v2 sai | Đạt | Đạt | Contract test qua gateway phát hiện |
-| **EX-03** | Chỉ tenant org_sun bị 403 sai | Đạt | Đạt | Phát hiện theo cohort và đối chiếu policy |
-| **EX-04** | Search index chậm hơn giới hạn freshness | Đạt | Có thể đạt | Business read freshness alert |
-| **SEC-01** | Dữ liệu tenant A xuất hiện ở tenant B qua cache | Đạt | Có thể đạt | **FAIL nghiêm trọng**, không đánh dấu healthy |
-| **OP-01** | Rolling deploy, pod mới chưa ready | Theo tình trạng | Không đạt cho tới lúc sẵn sàng | Không nhận traffic trước boot hoàn tất |
-| **OP-02** | Graceful shutdown giữa POST đã commit và response | Đạt cho tới khi dừng | Chuyển unready khi drain | Khôi phục bằng idempotency, không trùng side effect |
-| **OP-03** | Liveness deep check vào provider bị lỗi | Không được biến dependency outage thành restart storm | Theo thiết kế | Test phát hiện cấu hình health sai |
+| **HL-01** | Process running normally | Pass | Pass after init | API serves valid requests |
+| **HL-02** | Process booting, essential config unloaded | May pass | Fail | Instance kept out of traffic |
+| **HL-03** | Slow boot yet making progress | No premature restart while startup probe within threshold | Evaluated after startup per config | Service gets allotted initialization window |
+| **HL-04** | Real deadlock in core component | Liveness detects failure as designed | Usually fail | Restart policy triggered, failure evidence recorded |
+| **HL-05** | Process draining | Pass | Fail | In-flight requests finished/handed off |
+| **HL-06** | Single readiness blip from jitter | Liveness unaffected | Governed by thresholds/hysteresis | No restart storm |
+| **HL-07** | One pod unready, other pods ready | Pod alive as actual | Faulty pod removed from routing | API keeps serving within remaining capacity |
+| **HL-08** | All pods unready | Not necessarily dead | No instance receives normal traffic | Endpoint/dependency loss alert fires |
+| **DP-01** | Transactional DB loses connection | Passes if process progresses | Per readiness policy | Order creation fails structurally; catalog may continue |
+| **DP-02** | Payment Provider returns 503 | Never restart API for provider | Do not force whole API unready | Checkout degrades; catalog unaffected unnecessarily |
+| **DP-03** | Object storage fails | Pass | Export intake API may pass | Export completion fails/retries; jobs observed |
+| **DP-04** | Queue stops accepting jobs | May pass | Depends on committed intake capability | No fake 202 ACK without durable operation persistence |
+| **DP-05** | Workers stop consuming queue | HTTP API may pass | HTTP API may pass | Queue age grows, completion SLI drops, alert fires |
+| **DP-06** | Cache serves fresh catalog while DB read temporarily fails | Pass | Per serving capability | GETs may work, write POSTs still fail |
+| **DP-07** | Payment circuit breaker open | Pass | Per capability policy | Structured fail-fast payments, avoids retry storms |
+| **BZ-01** | API returns 202 for export, worker finishes later | Pass | Pass | Marked succeeded only once real result exists |
+| **BZ-02** | API returns 202, worker crashes before processing | Pass | May pass | 202 not treated as completion; job recovers/fails |
+| **BZ-03** | Timeout after order creation committed | Pass or depends on fault | Per instance state | Retry with same key creates no second order |
+| **BZ-04** | Webhook receiver ACKs after inbox write yet worker fails | Pass | Pass | Delivery accepted differs from business processed; retries |
+| **EX-01** | Public DNS/TLS fails while local probes pass | Pass | Pass | External synthetic fails, alerts outside cluster |
+| **EX-02** | API v2 gateway route misconfigured | Pass | Pass | Contract tests via gateway catch it |
+| **EX-03** | Only tenant `org_sun` gets wrong 403 | Pass | Pass | Detected via cohorts and policy checks |
+| **EX-04** | Search index lags past freshness bound | Pass | May pass | Business read freshness alert fires |
+| **SEC-01** | Tenant A data leaks to Tenant B via cache | Pass | May pass | **Critical FAIL**, never marked healthy |
+| **OP-01** | Rolling deploy, new pod not yet ready | Per state | Fail until ready | Receives no traffic before boot finishes |
+| **OP-02** | Graceful shutdown between committed POST and response | Passes until exit | Flips unready when draining | Recovers via idempotency, no duplicate side effects |
+| **OP-03** | Deep liveness check hits failing provider | Dependency outage must not become restart storm | Per design | Tests catch misconfigured health check |
 
-Các kết quả **“có thể”** phải được cụ thể hóa bởi **readiness policy** của ứng dụng. Bảng không phải công thức tự động quyết định mỗi dependency down thì HTTP code gì; nó là danh mục tình huống cần có **expected behavior theo hợp đồng**.
+**"May"** cells must be made concrete by the application's **readiness policy**. The table is not an automatic formula dictating HTTP codes for every dependency outage; it is a catalog of scenarios requiring **explicit contract-defined expected behavior**.
 
-### 17.1. Kiểm thử ở cấp unit, integration và end-to-end
+### 17.1. Testing at Unit, Integration, and End-to-End Levels
 
-| Cấp | Điều cần test |
+| Level | What to test |
 | --- | --- |
-| **Unit/state machine** | Chuyển startup → ready, ready → unready/draining, watchdog fail, timeout, điều kiện khôi phục |
-| **Service integration** | Mô phỏng DB/queue/cache/provider lỗi, xem probe và endpoint nghiệp vụ phản hồi |
-| **Orchestrator integration** | Pod có bị restart hay bị loại khỏi endpoint đúng mục đích không, startup probe có bảo vệ boot chậm không |
-| **External synthetic** | DNS, TLS, gateway, auth, route, response schema và các thao tác thử an toàn |
-| **Business end-to-end** | Tạo đơn/checkout/export hoàn tất, side effect một lần, queue worker và đối soát |
-| **Chaos/failure injection** | Cắt dependency, trì hoãn response, thay đổi quyền, kill worker, mất kết nối giữa commit và ACK |
+| **Unit/state machine** | Transitions startup → ready, ready → unready/draining, watchdog fail, timeouts, recovery conditions |
+| **Service integration** | Simulate DB/queue/cache/provider failures; verify probe and business endpoint responses |
+| **Orchestrator integration** | Verify pods restart or drop from endpoints as intended, startup probe protects slow boots |
+| **External synthetic** | DNS, TLS, gateway, auth, routing, response schemas, and safe test actions |
+| **Business end-to-end** | Order creation/checkout/export completion, once-only side effects, queue workers, reconciliation |
+| **Chaos/failure injection** | Sever dependencies, delay responses, alter permissions, kill workers, drop connections between commit and ACK |
 
-Không cần dùng một test production nguy hiểm để chứng minh mọi điều. Test khả năng thu tiền hai lần nên dùng sandbox/test-double và xác nhận idempotency; chaos test có mức ảnh hưởng lớn cần thực hiện trong môi trường kiểm soát và theo quy trình được phép.
+Do not run dangerous production tests to prove everything. Double-charge prevention belongs in sandboxes/test-doubles verifying idempotency; high-impact chaos tests must run in controlled environments under approved procedures.
 
-### 17.2. Kiểm thử routing chứ không chỉ gọi thẳng pod
+### 17.2. Test Routing, Not Just Direct Pod Calls
 
-Một lỗi phổ biến là gọi trực tiếp **/internal/health/ready** thấy 503 và kết luận Kubernetes sẽ tự động loại pod ngay lập tức. Test integration cần quan sát **EndpointSlice/service routing** hoặc cơ chế load balancer tương ứng, gồm độ trễ cập nhật. Nếu có traffic đang chạy, cần xác nhận drain xử lý nó theo hợp đồng.
+A common mistake is curling **`/internal/health/ready`** directly, seeing 503, and assuming Kubernetes drops the pod instantaneously. Integration tests must observe **EndpointSlice/service routing** or load balancer pools, including update lag. If traffic is running, verify draining handles it per contract.
 
-Tương tự, khi tất cả pod unready, một proxy có thể trả 503/502 tùy hạ tầng. **Không hứa client luôn nhận đúng một HTTP code chỉ từ readiness status**; cần kiểm tra toàn đường HTTP thực tế và ghi error contract/fallback.
+Similarly, when all pods are unready, a proxy may return 503 or 502 depending on infrastructure. **Never promise clients a single fixed HTTP code derived solely from readiness status**; test the real HTTP path end-to-end and document error contracts/fallbacks.
 
-### 17.3. Test false green và false red
+### 17.3. Testing False Greens and False Reds
 
-Hai nhóm test quan trọng:
+Two vital test groups:
 
-- **False green:** Probe trả healthy nhưng nghiệp vụ chủ chốt lỗi, ví dụ worker không xử lý export, payment provider down, database query sai quyền.
-- **False red:** Probe trả unhealthy và làm mất traffic dù API vẫn có khả năng phục vụ những chức năng quan trọng, ví dụ recommendation engine lỗi nhưng catalog vẫn trả được.
+- **False green:** Probes report healthy while key business flows fail—e.g., export workers stuck, payment provider down, DB queries violating permissions.
+- **False red:** Probes report unhealthy and drop traffic even while the API can still serve vital capabilities—e.g., recommendation engine down while catalog still serves.
 
-Một bộ test chỉ có case service “hoàn toàn tốt” và “process bị kill” không chứng minh được ranh giới giữa ba trạng thái.
+A test suite checking only "service completely up" and "process killed" fails to verify the boundaries between the three states.
 
-## 18. Mẫu runbook theo ba tín hiệu
+## 18. Runbook Matrix Across the Three Signals
 
-Một runbook cho Order Platform có thể được trình bày:
+A runbook for Order Platform can be structured as:
 
-| Tín hiệu | Diễn giải không nên vội | Thao tác xác minh |
+| Signal | Interpretation to avoid jumping to | Verification action |
 | --- | --- | --- |
-| **live 204** | “Mọi chức năng đều hoạt động” | Kiểm readiness, request error rate và business outcomes |
-| **live fail** | “Database chắc chắn down” | Xem process, watchdog, OOM, thread/event loop, restart history |
-| **ready 503** | “Nghiệp vụ toàn nền tảng đã thất bại” | Kiểm giai đoạn boot/drain, dependency bắt buộc, số instance ready khác |
-| **ready 204** | “Mọi request sẽ thành công” | Kiểm response thực tế và phụ thuộc từng route |
-| **POST trả 202** | “Export đã xong” | Tra operation status, queue age, result file |
-| **Webhook receiver trả 2xx** | “Đơn đã thanh toán và gửi hóa đơn” | Kiểm inbox, consumer, payment status, reconciliation |
-| **Tỷ lệ GET 200 cao** | “Checkout ổn” | Xem checkout completion và payment success riêng |
-| **SLO completion đạt** | “Tất cả tenant đều ổn” | Phân tích cohort/vùng/role và sự cố nghiêm trọng có volume nhỏ |
+| **live 204** | "All features are working" | Check readiness, request error rates, and business outcomes |
+| **live fail** | "The database is definitely down" | Inspect process, watchdog, OOMs, threads/event loop, restart history |
+| **ready 503** | "Platform-wide business has failed" | Check boot/drain phase, mandatory dependencies, other ready instances |
+| **ready 204** | "Every request will succeed" | Check real responses and per-route dependencies |
+| **POST returns 202** | "The export is finished" | Query operation status, queue age, output file |
+| **Webhook receiver returns 2xx** | "Order paid and invoice sent" | Check inbox, consumer, payment status, reconciliation |
+| **High GET 200 rate** | "Checkout is fine" | Inspect checkout completion and payment success separately |
+| **Completion SLO met** | "All tenants are fine" | Slice by cohort/region/role and check low-volume critical faults |
 
-### 18.1. Ví dụ báo cáo sự cố súc tích
+### 18.1. Concise Incident Report Example
 
 ~~~text
 Incident: INC-2026-11-27-001
-Scope: Payment confirmation, org_sun và một phần org_moon
+Scope: Payment confirmation, org_sun and part of org_moon
 Start: 08:02Z
-Process liveness: 100% pod phản hồi
-Readiness: Order API đang nhận traffic, 3/3 pod ready
-Business impact: checkout completion giảm mạnh; catalog GET ổn
-Evidence: payment provider timeout tăng, circuit breaker mở
-Async operations: payment_unknown tăng; cần reconciliation
-Immediate action: giữ catalog, fail-fast checkout theo contract
-Safety: không retry payment bằng key mới; không kết luận fail khi chưa đối soát
-Recovery criterion: payment outcomes được xác minh, backlog và SLI trở lại mức mục tiêu
+Process liveness: 100% of pods responding
+Readiness: Order API receiving traffic, 3/3 pods ready
+Business impact: checkout completion dropped sharply; catalog GET stable
+Evidence: payment provider timeouts rising, circuit breaker open
+Async operations: payment_unknown rising; reconciliation required
+Immediate action: keep catalog serving, fail-fast checkout per contract
+Safety: do not retry payment with a new key; do not assume fail before reconciliation
+Recovery criterion: payment outcomes verified, backlog and SLIs back to target
 ~~~
 
-Số liệu và ID chỉ là **ví dụ**, không phải báo cáo sự cố có thật. Cấu trúc nhấn mạnh **phạm vi ảnh hưởng người dùng**, **tín hiệu local** và **bằng chứng nghiệp vụ**, thay vì chỉ một dòng “service unhealthy”.
+Figures and IDs are **examples**, not a real incident report. The format emphasizes **user impact scope**, **local signals**, and **business evidence**, instead of a single `"service unhealthy"` line.
 
-### 18.2. Điều kiện đóng sự cố
+### 18.2. Incident Closure Criteria
 
-Không nên đóng incident chỉ vì:
+Never close an incident merely because:
 
 ~~~text
 All pods ready.
 ~~~
 
-Tùy sự cố, còn cần:
+Depending on the incident, also verify:
 
-1. Request end-to-end qua đường client đạt điều kiện đúng.
-2. Lỗi/độ trễ quay về mức kiểm soát phù hợp.
-3. Backlog và operation quá hạn được xử lý hoặc có kế hoạch xử lý.
-4. Payment/trạng thái có kết quả chưa xác định được **đối soát**.
-5. Dữ liệu bị ghi trùng hoặc thiếu side effect được khắc phục.
-6. Cảnh báo bảo mật, nếu có, được cô lập/đánh giá phạm vi.
-7. Rollout/feature flag và dependency đã ổn định.
+1. End-to-end requests along client paths meet correctness criteria.
+2. Errors/latency have returned to acceptable levels.
+3. Backlogs and overdue operations are cleared or have an execution plan.
+4. Payments/uncertain-outcome states have been **reconciled**.
+5. Duplicate records or missing side effects have been remediated.
+6. Any security alerts have been contained and scoped.
+7. Rollouts/feature flags and dependencies are stable.
 
-**Readiness trở lại là một mốc phục hồi hạ tầng, không phải bằng chứng duy nhất để đóng sự cố nghiệp vụ.**
+**Returning readiness is an infrastructure recovery milestone, not sole proof to close a business incident.**
 
-## 19. Tình huống vận dụng: API xanh nhưng checkout không hoàn tất
+## 19. Applied Scenario: Green API Yet Checkout Never Completes
 
-Một doanh nghiệp thương mại điện tử vận hành **Order Platform** trên Kubernetes. API có ba endpoint giám sát:
+An e-commerce company operates **Order Platform** on Kubernetes. The API exposes three monitoring endpoints:
 
 ~~~text
 GET /internal/health/live
@@ -1042,130 +1042,130 @@ GET /internal/health/ready
 GET /internal/health/startup
 ~~~
 
-Hệ thống có các khả năng:
+The system provides capabilities:
 
-- **GET /v1/catalog** đọc dữ liệu sản phẩm.
-- **POST /v1/orders** tạo đơn draft.
-- **POST /v1/orders/{id}/confirm** tiếp nhận tác vụ xác nhận và trả **202**.
-- **GET /v1/operations/{id}** xem trạng thái xác nhận.
-- Worker thanh toán gọi Payment Provider và xử lý webhook để đối soát.
+- **GET /v1/catalog** reads product data.
+- **POST /v1/orders** creates draft orders.
+- **POST /v1/orders/{id}/confirm** accepts confirmation jobs and returns **202**.
+- **GET /v1/operations/{id}** checks confirmation status.
+- A payment worker calls Payment Provider and handles reconciliation webhooks.
 
-### 19.1. Dữ kiện sự cố
+### 19.1. Incident Facts
 
-Lúc 09:00:
+At 09:00:
 
 ~~~text
-API pods:                   6/6 Running
-Liveness probe:             6/6 đạt
-Readiness probe:            6/6 đạt
-GET catalog success rate:   99,9% theo kỳ đo ví dụ
-POST order 201 success rate: 99,8%
-POST confirm 202 rate:      99,9%
-Payment completion:         giảm từ 98% xuống 30%
-Oldest pending operation:   tăng từ 10 giây lên 35 phút
-Payment Provider:           nhiều timeout/503
-Export worker:              bình thường
+API pods:                    6/6 Running
+Liveness probe:              6/6 passing
+Readiness probe:             6/6 passing
+GET catalog success rate:    99.9% in illustrative period
+POST order 201 success rate: 99.8%
+POST confirm 202 rate:       99.9%
+Payment completion:          dropped from 98% to 30%
+Oldest pending operation:    rose from 10 seconds to 35 minutes
+Payment Provider:            many timeouts/503s
+Export worker:               normal
 ~~~
 
-Nhóm vận hành phát hiện liveness đang gọi cả Payment Provider và quyết định restart mọi API pod khi provider trả 503. Sau vài phút, số pod restart tăng rất nhanh, catalog bắt đầu chậm vì warm cache lại liên tục, còn checkout vẫn không hoàn tất.
+Operations discovers liveness is also calling Payment Provider and decides to restart all API pods as the provider returns 503. Within minutes, pod restarts spike, catalog slows down from constant cache cold-starts, and checkout still fails to complete.
 
-Một khách hàng nhấn **“Thanh toán”** hai lần vì giao diện chỉ hiển thị **HTTP 202** mà không có operation ID hoặc trạng thái xác nhận cuối. Hai request được gửi với **hai Idempotency-Key khác nhau**.
+A customer clicks **"Pay"** twice because the UI showed only **HTTP 202** without an operation ID or final confirmation state. Two requests go out with **two different `Idempotency-Key`s**.
 
-Sau khi Payment Provider phục hồi, các operation cũ được xử lý trễ, nhưng một số đơn có **payment_unknown** và cần đối soát trước khi xác nhận đã thanh toán.
+Once Payment Provider recovers, old operations finish late, yet several orders end in **`payment_unknown`** needing reconciliation before confirming payment.
 
-### 19.2. Câu hỏi cho người học
+### 19.2. Learner Questions
 
-1. Trước lúc nhóm vận hành restart pod, liveness và readiness đạt chứng minh điều gì? Có chứng minh checkout thành công không?
-2. Payment Provider lỗi có bắt buộc làm **mọi Order API pod unready** không? Điều gì quyết định?
-3. Vì sao gọi Payment Provider trong liveness là lựa chọn nguy hiểm trong tình huống này?
-4. Đâu là những SLI cần tách riêng cho **POST confirm acceptance** và **checkout completion**?
-5. Tại sao tuổi operation đang chờ tăng lên 35 phút là tín hiệu quan trọng dù HTTP 202 rate vẫn cao?
-6. Nếu business yêu cầu thanh toán xong trong 2 phút, những operation **pending 35 phút** nên được phân loại và xử lý ra sao?
-7. Làm sao giữ catalog hoạt động trong khi checkout giảm chức năng, thay vì loại hết API pod khỏi traffic?
-8. Vì sao hai lần nhấn thanh toán với hai Idempotency-Key khác nhau có nguy cơ gây tác dụng phụ trùng?
-9. Khi Payment Provider trở lại, điều kiện nào cho phép đánh dấu một payment **succeeded**, và khi nào phải giữ **payment_unknown/recovery_required**?
-10. Hãy đề xuất ít nhất **mười test** bao phủ liveness, readiness, startup, dependency outage, queue, synthetic payment, duplicate request và graceful shutdown.
-11. Hãy thiết kế cảnh báo để tránh 6 cảnh báo giống nhau từ từng pod mà vẫn thể hiện được **checkout impact**.
-12. Nếu tất cả pod lại ready sau restart, có thể đóng sự cố ngay không? Cần xác minh thêm những gì?
+1. Before operations restarted pods, what did passing liveness and readiness prove? Did they prove checkout succeeded?
+2. Does a Payment Provider outage require marking **all Order API pods unready**? What decides that?
+3. Why was calling Payment Provider inside liveness dangerous here?
+4. Which SLIs should be separated for **POST confirm acceptance** and **checkout completion**?
+5. Why is oldest pending operation age climbing to 35 minutes critical even while HTTP 202 rates remain high?
+6. If business rules require payments to finish within 2 minutes, how should operations **pending for 35 minutes** be classified and handled?
+7. How do you keep catalog serving while degrading checkout instead of pulling all API pods from traffic?
+8. Why do two "Pay" clicks with two different `Idempotency-Key`s risk duplicate side effects?
+9. When Payment Provider returns, what conditions allow marking a payment **`succeeded`**, and when must it stay **`payment_unknown/recovery_required`**?
+10. Propose at least **ten tests** covering liveness, readiness, startup, dependency outages, queues, synthetic payments, duplicate requests, and graceful shutdown.
+11. Design alerting to avoid 6 identical per-pod alerts while still reflecting **checkout impact**.
+12. Once all pods become ready again after restarts, can the incident be closed immediately? What else must be verified?
 
-### 19.3. Hướng giải tham khảo
+### 19.3. Reference Answers
 
-**Câu 1:** Liveness đạt nghĩa mỗi process thỏa điều kiện kiểm tra liveness, readiness đạt nghĩa từng instance được xem là có thể nhận traffic theo policy. Chúng **không chứng minh đường đi thanh toán và đối soát thành công**.
+**Question 1:** Passing liveness means each process passed its liveness check, and passing readiness means each instance was eligible for traffic per policy. They **do not prove payment processing and reconciliation succeeded**.
 
-**Câu 2–3:** Nếu Order API có catalog, tạo draft và nhận request async, Payment Provider có thể chỉ là dependency của **payment capability** chứ không phải điều kiện bắt buộc cho **toàn API readiness**. Gọi provider trong liveness khiến outage bên ngoài biến thành **restart storm**, không giải quyết nguyên nhân.
+**Questions 2–3:** Because Order API also serves catalog, draft creation, and async intake, Payment Provider may belong only to the **payment capability**, not mandatory **overall API readiness**. Checking the provider in liveness turns an external outage into a **restart storm** without fixing the root cause.
 
-**Câu 4–5:** Tách **acceptance SLI** (request hợp lệ được ghi nhận đúng) và **completion SLI** (operation hoàn tất trong deadline được công bố). Queue age, backlog, worker errors và payment_unknown giúp nhận diện job kẹt sau 202.
+**Questions 4–5:** Separate **acceptance SLI** (valid requests properly recorded) from **completion SLI** (operations finishing within published deadlines). Queue age, backlog, worker errors, and `payment_unknown` expose jobs stuck after 202.
 
-**Câu 6:** Operation quá deadline phải được ghi nhận và theo dõi theo policy: có thể retry có giới hạn, chuyển **failed** nếu có căn cứ thất bại hoặc **recovery_required/payment_unknown** khi side effect chưa rõ. **Không được đánh dấu failed chỉ vì client timeout** nếu payment thực tế có thể đã được ghi nhận.
+**Question 6:** Overdue operations must be tracked per policy: bounded retries if safe, transition to **failed** if failure is proven, or **`recovery_required/payment_unknown`** when side effects are uncertain. **Never mark failed merely from client timeout** when payment may actually have been captured.
 
-**Câu 7:** Giữ API pod đủ sức phục vụ catalog; payment path có thể **fail-fast 503/operation status thích hợp**, circuit breaker và thông báo giảm chức năng. Nếu hệ thống được tách thành nhiều service hoặc route, readiness có thể định nghĩa chi tiết theo vai trò của từng service.
+**Question 7:** Keep API pods serving catalog; the payment path can **fail-fast with 503/appropriate operation status**, circuit breakers, and degradation notices. If split into separate services or routes, readiness can be scoped specifically to each service's role.
 
-**Câu 8–9:** Key mới có thể được server hiểu là ý định mới; nếu không có rào nghiệp vụ và idempotency ở payment provider, có nguy cơ thu trùng. Cần tra cứu operation và dùng cùng key cho cùng ý định. Kết quả payment chỉ được đánh dấu succeeded khi có **bằng chứng có thẩm quyền**, không chỉ dựa vào việc gửi HTTP request đi.
+**Questions 8–9:** A new key can be interpreted by the server as a brand-new intent; without business-level guards and provider idempotency, double charging can occur. Look up the existing operation and reuse the same key for the same intent. Payments become `succeeded` only upon **authoritative proof**, never merely from sending an HTTP request.
 
-**Câu 10–11:** Có thể dùng các test HL-02/03/04/05, DP-02/04/05/07, BZ-02/03 và EX-01 từ ma trận. Alert nên nhóm nguyên nhân Payment Provider và gắn business impact checkout completion, thay vì chỉ page mọi pod đang có liveness fail.
+**Questions 10–11:** Use tests HL-02/03/04/05, DP-02/04/05/07, BZ-02/03, and EX-01 from the matrix. Group alerts by Payment Provider cause and tie them to checkout completion business impact instead of paging per-pod liveness failures.
 
-**Câu 12:** Không. Còn phải kiểm tra checkout thực sự hoàn tất, operation quá hạn, payment_unknown, side effect trùng và báo cáo đối soát. Pod ready chỉ là một mốc phục hồi.
+**Question 12:** No. Still verify checkout actually completes, handle overdue operations, reconcile `payment_unknown`, check duplicate side effects, and verify reconciliation reports. Pod readiness is only one recovery step.
 
-## 20. Checklist thiết kế và vận hành cho API
+## 20. API Design and Operations Checklist
 
-### 20.1. Thiết kế probe
+### 20.1. Probe Design
 
-- [ ] Liveness được định nghĩa theo **khả năng tiến triển của process**, không phải kết quả của mọi dependency.
-- [ ] Startup probe hoặc cơ chế tương đương cho phép **khởi tạo chậm hợp lệ** mà không restart sớm.
-- [ ] Readiness phản ánh **khả năng nhận traffic mới**, kể cả startup và draining.
-- [ ] Dependency bắt buộc/tùy chọn/theo tính năng đã được phân loại.
-- [ ] Probe có timeout, ngưỡng lỗi, tần suất và overhead được đo.
-- [ ] Endpoint probe không tạo giao dịch nghiệp vụ hoặc quét dữ liệu đắt đỏ.
-- [ ] Không trả stack trace, token, connection string hoặc thông tin nội bộ nhạy cảm công khai.
-- [ ] Có test lỗi một pod, lỗi toàn dependency và khôi phục để tránh false green/false red.
+- [ ] Liveness defined by **process ability to make progress**, not every dependency's status.
+- [ ] Startup probe or equivalent allows **legitimate slow initialization** without premature restarts.
+- [ ] Readiness reflects **ability to accept new traffic**, including startup and draining.
+- [ ] Dependencies classified as mandatory, optional, or feature-scoped.
+- [ ] Probes have measured timeouts, failure thresholds, frequencies, and overhead.
+- [ ] Probe endpoints never trigger business transactions or expensive scans.
+- [ ] Stack traces, tokens, connection strings, or sensitive internals are never exposed publicly.
+- [ ] Tested single-pod faults, full dependency outages, and recovery to prevent false greens/false reds.
 
-### 20.2. Quan sát khả năng nghiệp vụ
+### 20.2. Business Capability Observability
 
-- [ ] Các **capability quan trọng** được đặt tên và có tiêu chí thành công có thể kiểm chứng.
-- [ ] HTTP acceptance khác **business completion**, đặc biệt với 202/webhook/queue.
-- [ ] Có SLI/SLO phù hợp với hành trình người dùng, không chỉ average HTTP 200.
-- [ ] Có monitor queue depth, worker throughput, oldest pending age và trạng thái cuối.
-- [ ] Timeout hoặc 504 **không bị suy thành “chắc chắn chưa commit”**.
-- [ ] Payment/fulfillment/export có cơ chế **idempotency, retry budget và reconciliation**.
-- [ ] Synthetic checks an toàn, dùng sandbox/identity thử và không phát sinh giao dịch thật ngoài kiểm soát.
-- [ ] Có điểm quan sát ngoài cluster cho DNS/TLS/gateway và một số khu vực quan trọng.
-- [ ] Có phát hiện vấn đề một tenant/role/vùng dù chỉ số trung bình vẫn tốt.
-- [ ] Có cảnh báo khi dữ liệu trả **ngoài quyền** hoặc không đúng contract, không chỉ khi response chậm.
+- [ ] **Critical capabilities** named with verifiable success criteria.
+- [ ] HTTP acceptance separated from **business completion**, especially with 202/webhooks/queues.
+- [ ] SLIs/SLOs align with user journeys, not just average HTTP 200.
+- [ ] Monitored queue depth, worker throughput, oldest pending age, and terminal states.
+- [ ] Timeouts or 504s **are never assumed to mean "definitely uncommitted."**
+- [ ] Payment/fulfillment/export flows implement **idempotency, retry budgets, and reconciliation**.
+- [ ] Synthetic checks run safely in sandboxes/test identities without uncontrolled real transactions.
+- [ ] External vantage points cover DNS/TLS/gateway and key regions.
+- [ ] Single-tenant/role/region failures detected even when averages look healthy.
+- [ ] Alerts catch **unauthorized** or contract-violating responses, not just slow responses.
 
-### 20.3. Vận hành và triển khai
+### 20.3. Operations and Deployment
 
-- [ ] Graceful shutdown chuyển instance **unready/draining** trước khi dừng.
-- [ ] Request/job đang chạy được hoàn tất hoặc bàn giao theo một chính sách có thể phục hồi.
-- [ ] Các thao tác ghi có idempotency để retry sau khi mất response không tạo side effect trùng.
-- [ ] Scaling dựa trên đúng bottleneck: HTTP CPU/RPS, queue age hoặc worker capacity.
-- [ ] Readiness và liveness có **phương án kiểm thử canary/rolling deployment**.
-- [ ] Runbook phân biệt lỗi process, readiness, public gateway và business dependency.
-- [ ] Có khả năng giảm chức năng hoặc fail-fast mà không cắt các chức năng vẫn khỏe.
-- [ ] Alert có owner, severity và hướng điều tra, tránh cảnh báo trùng không cần thiết.
-- [ ] Điều kiện đóng incident bao gồm **business recovery, backlog/reconciliation và bảo mật**.
+- [ ] Graceful shutdown flips instances **unready/draining** before stopping.
+- [ ] In-flight requests/jobs finish or hand off under a recoverable policy.
+- [ ] Write operations use idempotency so retries after lost responses create no duplicate side effects.
+- [ ] Scaling targets the right bottleneck: HTTP CPU/RPS, queue age, or worker capacity.
+- [ ] Readiness and liveness have **canary/rolling deployment test coverage**.
+- [ ] Runbooks separate process faults, readiness issues, public gateways, and business dependencies.
+- [ ] Capability to degrade gracefully or fail-fast without taking down healthy features.
+- [ ] Alerts include owners, severity, and triage guidance, avoiding redundant noise.
+- [ ] Incident closure criteria cover **business recovery, backlog/reconciliation, and security**.
 
-## 21. Tổng kết: ba mức sức khỏe không thay thế cho nhau
+## 21. Summary: Three Health Levels Cannot Substitute for One Another
 
-Một kiến trúc quan sát API đáng tin cậy cần luôn phân biệt:
+A reliable API observability architecture must always separate:
 
-| Câu hỏi | Tín hiệu chính | Không được suy ra |
+| Question | Primary signal | What must not be inferred |
 | --- | --- | --- |
-| **Tiến trình còn sống và có thể tiến triển?** | Liveness | “Mọi endpoint và nghiệp vụ đều hoạt động” |
-| **Instance có nên nhận request mới?** | Readiness | “Mọi request chắc chắn thành công” |
-| **Khởi tạo đã hoàn tất?** | Startup probe | “Nghiệp vụ đầu cuối đã sẵn sàng mọi điều kiện” |
-| **Một thao tác của người dùng có đạt mục tiêu?** | Business SLI, operation state, synthetic và telemetry | “Mọi pod đang ready” hoặc “mọi side effect phụ đã hoàn tất” |
+| **Is the process alive and progressing?** | Liveness | "Every endpoint and business flow works" |
+| **Should the instance take new requests?** | Readiness | "Every request is guaranteed to succeed" |
+| **Has initialization completed?** | Startup probe | "End-to-end business meets all conditions" |
+| **Did a user operation reach its goal?** | Business SLIs, operation state, synthetics, and telemetry | "All pods are ready" or "all secondary side effects finished" |
 
-Các nguyên tắc trọng tâm:
+Core principles:
 
-1. **Liveness cần phát hiện lỗi mà restart có thể giúp**, không biến outage của dependency thành restart hàng loạt.
-2. **Readiness là quyết định điều phối traffic**, không phải trạng thái thành công của doanh nghiệp.
-3. **Startup có mục tiêu riêng:** tránh giết một process đang khởi tạo đúng nhưng chậm.
-4. **Business capability được xác minh theo kết quả có thẩm quyền**, không chỉ HTTP 200/201/202.
-5. **Thành công tiếp nhận và thành công hoàn tất là hai SLI khác nhau** với tác vụ bất đồng bộ và webhook.
-6. **Mỗi chức năng có dependency và mức suy giảm khác nhau**; một provider thanh toán lỗi không nhất thiết làm catalog mất phục vụ.
-7. **Điểm quan sát quyết định điều được chứng minh:** local probe, external synthetic, real traffic metrics và business reconciliation bổ sung lẫn nhau.
-8. **Cấu hình probe quá sâu hoặc quá nông đều có rủi ro**: restart storm và false ready.
-9. **Graceful shutdown và retry/idempotency là hai phần của cùng một câu chuyện vận hành**, nhất là khi response mất sau commit.
-10. **Đóng sự cố phải dựa vào phục hồi nghiệp vụ**, trạng thái công việc và an toàn dữ liệu, không chỉ số pod ready.
+1. **Liveness should catch faults restarts can fix**, never turning dependency outages into fleet-wide restart storms.
+2. **Readiness is a traffic-routing decision**, not business success status.
+3. **Startup has its own goal:** avoid killing a legitimately slow-initializing process.
+4. **Business capability is verified via authoritative outcomes**, not just HTTP 200/201/202.
+5. **Acceptance success and completion success are distinct SLIs** for async jobs and webhooks.
+6. **Each feature has distinct dependencies and degradation modes**; a payment provider fault should not needlessly break catalog reads.
+7. **Observation point dictates what is proven:** local probes, external synthetics, real traffic metrics, and business reconciliation complement one another.
+8. **Both overly deep and overly shallow probes carry risks**: restart storms vs. false ready.
+9. **Graceful shutdown and retries/idempotency belong to the same operational story**, especially when responses drop after commits.
+10. **Closing incidents must rely on business recovery**, job states, and data safety, not merely ready pod counts.
 
-**Câu hỏi vận hành nên luôn được đặt theo đúng tầng:** “Process có đang tiến triển?”, “Instance có thể nhận request mới?”, và “Khách hàng có hoàn tất được nghiệp vụ mà hợp đồng API đã hứa không?”. Khi tách ba câu hỏi và gắn mỗi câu với probe, metrics, SLO và test phù hợp, đội kỹ thuật có thể **phát hiện đúng vấn đề, tránh hành động chữa nhầm và phục hồi API đáng tin cậy hơn**.
+**Operational questions must always be asked at the right layer:** "Is the process progressing?", "Can this instance take new requests?", and "Can customers complete the business operations promised by the API contract?". Separating these three questions and pairing each with suitable probes, metrics, SLOs, and tests enables engineering teams to **detect the right problems, avoid harmful fixes, and recover APIs more reliably**.

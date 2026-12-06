@@ -1,59 +1,59 @@
-# Chế độ renewal và rotation của nguồn cấu hình
+# Renewal and Rotation Modes of Configuration Sources
 
-Một ứng dụng Java có thể đưa giá trị bí mật từ HashiCorp Vault vào Spring `Environment` như một **nguồn cấu hình (`PropertySource`)**. Cách này cho phép đọc các khóa như `reporting.username`, `reporting.password`, khóa API hoặc dữ liệu cấu hình nhạy cảm mà không viết chúng trực tiếp trong `application.yml`. Tuy nhiên, nếu Vault cấp **dynamic credentials có thời hạn**, giá trị cấu hình sẽ hết hiệu lực khi lease hết hạn. Nguồn cấu hình vì vậy cần chính sách **renewal (gia hạn)** hoặc **rotation (lấy giá trị mới)**.
+A Java application can bring secret values from HashiCorp Vault into Spring `Environment` as a **configuration source (`PropertySource`)**. This lets the application read keys like `reporting.username`, `reporting.password`, API keys, or sensitive configuration data without writing them directly in `application.yml`. However, if Vault issues **time-limited dynamic credentials**, configuration values become invalid when their lease expires. The configuration source therefore needs a **renewal** or **rotation (fetching new values)** policy.
 
-Spring Vault cung cấp ba chế độ `@VaultPropertySource(renewal = ...)`: **`OFF`**, **`RENEW`** và **`ROTATE`**. Spring Cloud Vault cũng quản lý vòng đời lease của các nguồn cấu hình mà nó tích hợp bằng `spring.cloud.vault.config.lifecycle.*`. Hai cách cấu hình liên quan cùng một cơ chế nhưng **không dùng cùng một enum hay cùng giá trị mặc định**.
+Spring Vault provides three `@VaultPropertySource(renewal = ...)` modes: **`OFF`**, **`RENEW`**, and **`ROTATE`**. Spring Cloud Vault also manages the lease lifecycle of its integrated configuration sources via `spring.cloud.vault.config.lifecycle.*`. Both configurations deal with the same underlying mechanism, yet **do not share the same enum or the same default values**.
 
-Bài học thuộc chương **Nguồn cấu hình**, trong module **SPRING_VAULT**. Ta sẽ nối khái niệm `PropertySource` với `SecretLeaseContainer`, `VaultTemplate`, Vault token, ACL, lease TTL, thao tác đổi credential của ứng dụng và kiểm thử tích hợp. Ví dụ xuyên suốt là secret tại `database/creds/reporting`: Vault sinh username/password động để một dịch vụ Java truy cập database.
+This lesson belongs to the **Configuration Sources** chapter in the **SPRING_VAULT** module. We will connect `PropertySource` concepts with `SecretLeaseContainer`, `VaultTemplate`, Vault tokens, ACLs, lease TTLs, application credential swapping, and integration testing. The running example uses the secret at `database/creds/reporting`, where Vault generates dynamic usernames/passwords for a Java service to access a database.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Trình bày cách `VaultPropertySource` và `LeaseAwareVaultPropertySource` đưa dữ liệu Vault vào Spring `Environment`.
-2. So sánh ý nghĩa, thời điểm renew và hành vi khi hết lease của **`OFF`**, **`RENEW`**, **`ROTATE`**.
-3. Cấu hình `@VaultPropertySource` theo từng nguồn và nhóm `spring.cloud.vault.config.lifecycle.*` trong Spring Cloud Vault.
-4. Giải thích vì sao **PropertySource đã nhận giá trị mới** không có nghĩa các bean, `@Value`, `@ConfigurationProperties` hay connection pool đều tự cập nhật.
-5. Phân biệt dynamic secret có lease, KV v2 tĩnh, secret có TTL/`refresh_interval` và thời hạn Vault login token.
-6. Kiểm tra sai path, lease expiry, lỗi renew/rotation, thứ tự ưu tiên nguồn cấu hình, rò rỉ credential và race condition.
+1. Explain how `VaultPropertySource` and `LeaseAwareVaultPropertySource` bring Vault data into Spring `Environment`.
+2. Compare the meaning, renewal timing, and lease-expiry behavior of **`OFF`**, **`RENEW`**, and **`ROTATE`**.
+3. Configure `@VaultPropertySource` per source and `spring.cloud.vault.config.lifecycle.*` in Spring Cloud Vault.
+4. Explain why **a PropertySource receiving new values** does not mean beans, `@Value`, `@ConfigurationProperties`, or connection pools automatically update.
+5. Distinguish leased dynamic secrets, static KV v2, secrets with TTL/`refresh_interval`, and Vault login token lifetimes.
+6. Test invalid paths, lease expiry, renewal/rotation failures, configuration source precedence, credential leaks, and race conditions.
 
-## 2. PropertySource là gì và Vault xuất hiện ở đâu?
+## 2. What is a PropertySource and where does Vault fit?
 
-Spring `Environment` chứa một danh sách `PropertySource<?>` có thứ tự ưu tiên. Khi code gọi `environment.getProperty("reporting.username")`, Spring duyệt các nguồn theo thứ tự để tìm giá trị đầu tiên phù hợp. Giá trị có thể đến từ cấu hình ứng dụng, biến môi trường, system properties hoặc từ Vault.
+Spring `Environment` holds an ordered list of `PropertySource<?>` instances. When code calls `environment.getProperty("reporting.username")`, Spring searches sources in precedence order to return the first matching value. Values can come from application config files, environment variables, system properties, or Vault.
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng hỏi reporting.username"] --> B["Spring Environment"]
-    B --> C["Duyệt PropertySources theo độ ưu tiên"]
+    A["App queries reporting.username"] --> B["Spring Environment"]
+    B --> C["Traverse PropertySources by priority"]
     C --> D["Vault-backed PropertySource"]
-    D --> E["Giá trị username hiện hành"]
+    D --> E["Current username value"]
     F["Vault: database/creds/reporting"] --> G["SecretLeaseContainer"]
-    G -->|"Lấy / renew / rotate"| D
-    E --> H["Bean / client dùng cấu hình"]
+    G -->|"Fetch / renew / rotate"| D
+    E --> H["Bean / client consuming config"]
 ```
 
-Cần phân biệt hai hành động:
+Distinguish two actions:
 
-- **Tra cứu property:** Spring đọc một giá trị đang được `PropertySource` cung cấp.
-- **Cập nhật property:** một thành phần quản lý lease nhận secret mới và cập nhật dữ liệu nội bộ của `PropertySource`. Các ứng dụng đang giữ bản sao cũ của property có thể **không biết** sự thay đổi này.
+- **Property lookup:** Spring reads a value currently exposed by the `PropertySource`.
+- **Property update:** a lease-management component receives a new secret and updates the `PropertySource`'s internal data. Consumers holding an old copy of the property may be **unaware** of this change.
 
-Một `PropertySource` không tự là cơ chế xác thực. Để gọi Vault, Spring Vault vẫn cần một **Vault login token** được cấp bằng AppRole, AWS IAM, Kubernetes, TLS certificate hoặc phương thức khác. Sau đó, Vault ACL quyết định đường dẫn secret nào được đọc và lease nào có thể được gia hạn hoặc thu hồi.
+A `PropertySource` is not an authentication mechanism on its own. To call Vault, Spring Vault still needs a **Vault login token** issued via AppRole, AWS IAM, Kubernetes, TLS certificate, or another auth method. Vault ACLs then determine which secret paths may be read and which leases may be renewed or revoked.
 
-### Nguồn động và nguồn tĩnh
+### Dynamic vs. static sources
 
-| Nguồn Vault | Ví dụ path | Đặc trưng | Điều cần lưu ý |
+| Vault source | Example path | Characteristics | What to keep in mind |
 | --- | --- | --- | --- |
-| **Dynamic Database secrets** | `database/creds/reporting` | Phát sinh username/password và lease | Hợp với renew/rotate |
-| **Dynamic cloud credentials** | `aws/creds/reporting-role` | Phát sinh access key/secret key hoặc loại credential tương ứng | Có thể hết hạn, cần làm mới consumer |
-| **KV v1/generic có TTL metadata** | `secret/legacy-app` | Có thể có `refresh_interval` nhưng không có lease ID | Spring Vault có logic làm mới theo TTL phù hợp backend |
-| **KV v2 tĩnh** | `secret/payment` (logical path) | Có các version; không mặc nhiên là dynamic renewable lease | Đọc version mới nhất khác với tự theo dõi thay đổi |
-| **PKI certificate** | `pki/issue/web-role` | Chứng thư có `notAfter` và cơ chế phát hành lại riêng | Không mặc nhiên renew như database lease |
+| **Dynamic Database secrets** | `database/creds/reporting` | Generates username/password and a lease | Suits renew/rotate |
+| **Dynamic cloud credentials** | `aws/creds/reporting-role` | Generates access/secret keys or equivalent credentials | Can expire; consumers must refresh |
+| **KV v1/generic with TTL metadata** | `secret/legacy-app` | May have `refresh_interval` without a lease ID | Spring Vault has TTL-based refresh logic per backend |
+| **Static KV v2** | `secret/payment` (logical path) | Versioned; not a dynamic renewable lease by default | Reading latest version differs from watching changes |
+| **PKI certificate** | `pki/issue/web-role` | Certificates have `notAfter` and separate re-issuance flows | Does not renew like a database lease by default |
 
-Không giả định có thể dùng `ROTATE` để “định kỳ reread mọi key KV v2” nếu nguồn không cung cấp lease hay tín hiệu refresh. Với KV v2, nên thiết kế chiến lược phát hiện thay đổi, reload hoặc phát hành cấu hình độc lập khi cần; `@VaultPropertySource` có thể lấy phiên bản mới nhất **tại thời điểm đọc source** mà không cần thêm `data/` vào path.
+Do not assume `ROTATE` can "periodically re-read every KV v2 key" if the source provides neither a lease nor refresh signals. For KV v2, design explicit change detection, reload, or config rollout strategies as needed; `@VaultPropertySource` reads the latest version **when the source is loaded** without inserting `data/` into the path.
 
-## 3. Ba chế độ của `@VaultPropertySource.Renewal`
+## 3. The Three Modes of `@VaultPropertySource.Renewal`
 
-Spring Vault định nghĩa enum `org.springframework.vault.annotation.VaultPropertySource.Renewal` gồm:
+Spring Vault defines the `org.springframework.vault.annotation.VaultPropertySource.Renewal` enum with:
 
 ```java
 VaultPropertySource.Renewal.OFF
@@ -61,69 +61,69 @@ VaultPropertySource.Renewal.RENEW
 VaultPropertySource.Renewal.ROTATE
 ```
 
-### `OFF` — tắt quản lý lease từ annotation
+### `OFF` — disable lease management from the annotation
 
-Đây là **giá trị mặc định** của `@VaultPropertySource`. Nguồn vẫn đọc dữ liệu ban đầu nhưng **không chủ động gia hạn lease** cho secret theo cấu hình annotation này. Khi dynamic credential hết hạn ở Vault, giá trị mà ứng dụng đã lấy có thể không còn dùng được.
+This is the **default value** of `@VaultPropertySource`. The source still loads initial data, yet **does not actively renew the lease** for the secret under this annotation setting. When dynamic credentials expire in Vault, values the application already read stop working.
 
-`OFF` phù hợp với cấu hình tĩnh hoặc ứng dụng chủ động tự kiểm soát vòng đời secret bằng một thành phần khác. Nó **không có nghĩa** cứ hết hạn thì Spring tự xóa bean hay phát hành secret mới.
+`OFF` suits static configuration or applications that intentionally govern secret lifecycles through another component. It **does not mean** Spring deletes beans or issues new secrets upon expiry.
 
-### `RENEW` — giữ lease hiện hành
+### `RENEW` — keep the current lease alive
 
-Khi secret có lease cho phép renew, Spring Vault gửi yêu cầu gia hạn trước khi lease hết hạn. Mục tiêu là **giữ bộ credential đã phát hành có hiệu lực càng lâu càng được phép**, cho tới giới hạn `max TTL` hoặc khi Vault từ chối renew. Khi đạt hạn cuối, `RENEW` **không tự xin một bộ credential thay thế** theo ngữ nghĩa của mode.
+When a secret has a renewable lease, Spring Vault sends renewal requests before the lease expires. The goal is to **keep the issued credential set valid as long as permitted**, up to `max TTL` or until Vault refuses renewal. Upon reaching terminal expiry, `RENEW` **does not request a replacement credential set** under its mode semantics.
 
-Khi renew thành công, thông thường `username`/`password` không đổi; **TTL mới** của lease mới là dữ liệu thay đổi. Đừng gắn listener `AfterSecretLeaseRenewedEvent` vào logic bắt buộc phải thay DataSource.
+When renewal succeeds, `username`/`password` typically remain unchanged; the **new TTL** on the lease is what updates. Never tie `AfterSecretLeaseRenewedEvent` listeners to logic that strictly expects a new DataSource replacement.
 
-### `ROTATE` — renew rồi lấy secret mới khi lease hết hạn
+### `ROTATE` — renew, then fetch a new secret upon lease expiry
 
-`ROTATE` **cũng thử renew trước**. Khi lease đến giới hạn cuối và hết hạn, Spring Vault cố **lấy một bộ secret mới** từ cùng đường dẫn, nhận lease mới và cập nhật nội dung nguồn cấu hình. Với dynamic credentials, bản mới có thể mang username/password và lease ID khác hoàn toàn.
+`ROTATE` **also attempts renewal first**. When the lease reaches terminal expiry, Spring Vault attempts to **fetch a new secret** from the same path, acquire a new lease, and update the property source contents. For dynamic credentials, the new payload may carry completely different username/password values and lease IDs.
 
-Nếu backend, token, ACL hoặc kết nối mạng ngăn việc lấy lại secret, quá trình rotation có thể thất bại. Không có cam kết rằng credential mới xuất hiện ngay đúng thời điểm lease cũ hết hạn, hoặc rằng toàn bộ tài nguyên phụ thuộc trong ứng dụng đã đổi sang credential mới.
+If the backend, token, ACLs, or network prevent fetching a new secret, rotation can fail. There is no guarantee that new credentials appear at the exact instant the old lease expires, nor that all dependent resources inside the application have switched to the new credentials.
 
-| Tiêu chí | `OFF` | `RENEW` | `ROTATE` |
+| Criterion | `OFF` | `RENEW` | `ROTATE` |
 | --- | --- | --- | --- |
-| Mặc định của `@VaultPropertySource` | **Có** | Không | Không |
-| Đọc secret ban đầu | Có | Có | Có |
-| Tự renew lease | Không | Có nếu đủ điều kiện | Có nếu đủ điều kiện |
-| Giữ credential cũ khi renew thành công | Không có renew từ source | Có | Có |
-| Khi đến terminal lease expiry | Không có lifecycle renewal | Dừng ở expiry; không tự lấy bộ mới | Cố lấy secret/lease mới |
-| Có thể thay username/password trong runtime | Không từ cơ chế này | Không do bản thân renew | **Có**, nếu fetch mới thành công |
-| Phù hợp | Tĩnh hoặc cơ chế refresh khác | Job/secret cần duy trì một credential cố định | Workload sống lâu cần credential luân phiên |
+| Default for `@VaultPropertySource` | **Yes** | No | No |
+| Reads initial secret | Yes | Yes | Yes |
+| Automatically renews lease | No | Yes if eligible | Yes if eligible |
+| Retains old credentials on successful renewal | No renewal from source | Yes | Yes |
+| At terminal lease expiry | No renewal lifecycle | Stops at expiry; does not fetch new set | Attempts to fetch new secret/lease |
+| Can swap username/password at runtime | Not from this mechanism | Not from renewal itself | **Yes**, if new fetch succeeds |
+| Best fit | Static config or separate refresh mechanism | Jobs/secrets needing a stable credential while allowed | Long-lived workloads needing rotating credentials |
 
-**Điểm cần nhớ:** `ROTATE` không tương đương “mỗi vài giây lấy một mật khẩu mới”. Lịch hoạt động phụ thuộc TTL, renewability, max lease time, scheduler và độ trễ Vault.
+**Key point:** `ROTATE` does not mean "fetch a new password every few seconds." Scheduling depends on TTL, renewability, max lease duration, the scheduler, and Vault latency.
 
-## 4. Timeline minh họa với database credentials
+## 4. Illustrative Timeline with Database Credentials
 
-Giả sử Vault tạo credential `A` lúc 09:00, TTL 30 phút, renewable và có thời điểm cuối không thể gia hạn thêm khoảng 11:00.
+Suppose Vault creates credential `A` at 09:00 with a 30-minute TTL, renewable up to a final non-renewable cutoff around 11:00.
 
-| Thời điểm | `OFF` | `RENEW` | `ROTATE` |
+| Time | `OFF` | `RENEW` | `ROTATE` |
 | --- | --- | --- | --- |
-| 09:00 | PropertySource đọc A | PropertySource đọc A | PropertySource đọc A |
-| 09:25 | Không renew | Có thể renew lease A | Có thể renew lease A |
-| 10:15 | A có thể đã hết hạn | Tiếp tục dùng A sau renew | Tiếp tục dùng A sau renew |
-| Gần 11:00 | Không xử lý lease | Cố renew cho đến giới hạn | Cố renew cho đến giới hạn |
-| Lease A hết hạn | Nguồn không bảo đảm A còn hợp lệ | Không tự fetch B | Cố fetch credential B, lease mới |
-| Sau expiry | Ứng dụng phải xử lý theo thiết kế | Không được tiếp tục tin A còn hợp lệ | Nguồn có thể chứa B, nếu đã rotate thành công |
+| 09:00 | PropertySource reads A | PropertySource reads A | PropertySource reads A |
+| 09:25 | No renewal | May renew lease A | May renew lease A |
+| 10:15 | A may already be expired | Keeps using A after renewals | Keeps using A after renewals |
+| Near 11:00 | No lease handling | Attempts renewals up to limit | Attempts renewals up to limit |
+| Lease A expires | Source does not guarantee A is still valid | Does not fetch B | Attempts to fetch credential B and new lease |
+| After expiry | App must handle per design | Must not assume A remains valid | Source may hold B if rotation succeeded |
 
 ```mermaid
 flowchart TD
-    A["PropertySource yêu cầu secret"] --> B["SecretLeaseContainer lấy secret A"]
+    A["PropertySource requests secret"] --> B["SecretLeaseContainer fetches secret A"]
     B --> C{"Renewal mode?"}
-    C -- "OFF" --> D["Không lên lịch renew theo annotation"]
-    C -- "RENEW" --> E["Renew A khi có thể"]
-    C -- "ROTATE" --> F["Renew A khi có thể"]
+    C -- "OFF" --> D["No renewal scheduled by annotation"]
+    C -- "RENEW" --> E["Renew A when eligible"]
+    C -- "ROTATE" --> F["Renew A when eligible"]
     E --> G["Terminal expiry"]
     F --> H["Terminal expiry"]
-    G --> I["Không yêu cầu secret mới bằng mode RENEW"]
-    H --> J["Vault cấp secret B và lease mới"]
-    J --> K["PropertySource nhận dữ liệu B"]
-    K --> L["Ứng dụng phải cập nhật tài nguyên thực sự dùng B"]
+    G --> I["Does not request new secret under RENEW"]
+    H --> J["Vault issues secret B and new lease"]
+    J --> K["PropertySource receives data B"]
+    K --> L["App must update resources actually using B"]
 ```
 
-Thời điểm gia hạn/rotate **không cố định**. Mỗi engine và role có thời gian tối đa khác nhau; việc lên lịch còn chịu ảnh hưởng của `expiryThreshold`, `minRenewal`, đồng hồ nội bộ và lỗi mạng. Timeline chỉ dùng để đối chiếu ngữ nghĩa.
+Exact renewal/rotation timestamps are **not fixed**. Different engines and roles have different max durations; scheduling is also influenced by `expiryThreshold`, `minRenewal`, internal clocks, and network failures. The timeline only illustrates semantics.
 
-## 5. Cấu hình `@VaultPropertySource` theo từng nguồn
+## 5. Configuring `@VaultPropertySource` Per Source
 
-Để dùng Spring Vault thuần, import `@VaultPropertySource` từ `org.springframework.vault.annotation`. Ví dụ:
+For plain Spring Vault, import `@VaultPropertySource` from `org.springframework.vault.annotation`. Example:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -139,7 +139,7 @@ public class ReportingVaultProperties {
 }
 ```
 
-Khi Vault trả map:
+When Vault returns the map:
 
 ```json
 {
@@ -148,14 +148,14 @@ Khi Vault trả map:
   "lease_duration": 1800,
   "data": {
     "username": "v-reporting-a",
-    "password": "<mat-khau-bao-mat>"
+    "password": "<protected-password>"
   }
 }
 ```
 
-nguồn cấu hình đóng góp các property tương ứng **`reporting.username`** và **`reporting.password`**. Tiền tố `reporting.` giúp tránh xung đột với property `username` chung của các nguồn khác. Payload trên đã rút gọn so với response Vault thật.
+the property source contributes **`reporting.username`** and **`reporting.password`**. The `reporting.` prefix prevents collisions with generic `username` keys from other sources. The payload above is abbreviated compared to a full Vault response.
 
-Để chỉ gia hạn mà không fetch credential mới sau terminal expiry:
+To renew only without fetching replacement credentials after terminal expiry:
 
 ```java
 @Configuration(proxyBeanMethods = false)
@@ -167,31 +167,31 @@ class RenewOnlyReportingConfig {
 }
 ```
 
-Các cấu hình trên là **hai biến thể độc lập**, không dùng đồng thời cho cùng một nguồn trong một ứng dụng: điều đó có thể tạo hai đường quản lý lease và các property trùng tên.
+The configurations above are **two independent variants**—do not activate both simultaneously for the same source in one application, as that can create two lease-management streams and colliding property names.
 
-### Ý nghĩa các tham số annotation
+### Meaning of annotation parameters
 
-| Tham số | Ý nghĩa | Khuyến nghị |
+| Parameter | Meaning | Recommendation |
 | --- | --- | --- |
-| `value` | Một hoặc nhiều đường dẫn bí mật ở Vault | Đặt đúng mount/path backend |
-| `propertyNamePrefix` | Thêm prefix vào key | Tách key giữa các engine/workload |
-| `renewal` | `OFF`, `RENEW` hoặc `ROTATE` | Căn cứ TTL và khả năng cập nhật consumer |
-| `ignoreSecretNotFound` | Có thể bỏ qua source không tìm thấy; mặc định `true` | Với secret bắt buộc, nên đặt `false` |
-| `vaultTemplateRef` | Tên bean `VaultTemplate` dùng để truy cập Vault; mặc định `vaultTemplate` | Dùng đúng client, namespace và TLS settings |
+| `value` | One or more Vault secret paths | Match exact backend mount/path |
+| `propertyNamePrefix` | Prepends prefix to keys | Separate keys across engines/workloads |
+| `renewal` | `OFF`, `RENEW`, or `ROTATE` | Base on TTL and consumer update capability |
+| `ignoreSecretNotFound` | Allows ignoring missing sources; defaults to `true` | Set `false` for required secrets |
+| `vaultTemplateRef` | Bean name of `VaultTemplate` used to reach Vault; defaults to `vaultTemplate` | Point to the right client, namespace, and TLS settings |
 
-Nếu một `@Configuration` class có `@VaultPropertySource` nhưng Bean cần credential ngay khi khởi tạo, phải thiết kế đúng thứ tự initialization. Không đưa logic đổi pool vào constructor của chính bean mà làm phát sinh vòng phụ thuộc với Vault connection.
+If a `@Configuration` class uses `@VaultPropertySource` while beans need credentials immediately at startup, design proper initialization ordering. Never place pool-swapping logic inside the constructor of a bean in a way that creates a circular dependency on the Vault connection itself.
 
-### Đường dẫn KV v2
+### KV v2 paths
 
-Với KV v2, path logic như `secret/payment` được Spring Vault xử lý qua mount detection; **không tự thêm `data/`** vào `@VaultPropertySource(value = ...)`. Đường dẫn HTTP `/v1/secret/data/payment` là dạng API thấp hơn; annotation dùng path mức logic. Cần quyền Vault phù hợp với endpoint API cuối cùng, không suy ACL từ tên property.
+For KV v2, logical paths like `secret/payment` are handled by Spring Vault via mount detection; **do not manually insert `data/`** into `@VaultPropertySource(value = ...)`. The HTTP path `/v1/secret/data/payment` is a lower-level API detail; the annotation takes a logical path. Vault permissions must still match the final API endpoint—do not infer ACLs from property names.
 
-## 6. Lớp vận hành phía dưới: `LeaseAwareVaultPropertySource`
+## 6. Underlying Implementation: `LeaseAwareVaultPropertySource`
 
-Khi bật lifecycle, Spring Vault có `org.springframework.vault.core.env.LeaseAwareVaultPropertySource`. Đây là `EnumerablePropertySource` lấy secret qua `SecretLeaseContainer` với một `RequestedSecret` tương ứng.
+When lifecycle management is enabled, Spring Vault uses `org.springframework.vault.core.env.LeaseAwareVaultPropertySource`. It is an `EnumerablePropertySource` that fetches secrets through `SecretLeaseContainer` using a matching `RequestedSecret`.
 
-Tài liệu Spring Vault nêu rõ **nội dung của nguồn này có thể được cập nhật từ background threads, là dữ liệu thay đổi được**, và **property bị loại khi lease hết hạn hoặc bị revoke**.
+The Spring Vault documentation explicitly notes that **this source's contents can be updated from background threads and are mutable**, and **properties are removed when the lease expires or is revoked**.
 
-Ví dụ dựng programmatic (được đặt vào giai đoạn cấu hình `Environment` trước khi ứng dụng cần các property):
+Programmatic construction example (placed during `Environment` setup before the application needs the properties):
 
 ```java
 import org.springframework.core.env.ConfigurableEnvironment;
@@ -199,7 +199,7 @@ import org.springframework.vault.core.env.LeaseAwareVaultPropertySource;
 import org.springframework.vault.core.lease.SecretLeaseContainer;
 import org.springframework.vault.core.lease.domain.RequestedSecret;
 
-// environment và leaseContainer do hệ thống cấu hình Spring cung cấp.
+// environment and leaseContainer are provided by Spring configuration.
 RequestedSecret request =
         RequestedSecret.rotating("database/creds/reporting");
 
@@ -210,11 +210,11 @@ LeaseAwareVaultPropertySource propertySource =
 environment.getPropertySources().addFirst(propertySource);
 ```
 
-Đây là **đoạn minh họa đăng ký**, không phải toàn bộ class Spring Boot chạy độc lập: `environment` và `leaseContainer` phải được khởi tạo, đăng ký, quản lý lifecycle đúng thứ tự. Constructor của `LeaseAwareVaultPropertySource` **tự yêu cầu secret qua container** khi khởi tạo; không nên tạo các đăng ký trùng lặp hoặc hai container cùng quản lý cùng một nguồn mà không có lý do.
+This is a **registration illustration**, not a standalone Spring Boot class: `environment` and `leaseContainer` must be initialized, registered, and lifecycled in the right order. The `LeaseAwareVaultPropertySource` constructor **requests the secret via the container** upon creation; avoid duplicate registrations or having two containers manage the same source unnecessarily.
 
-### Quan hệ với `RequestedSecret.Mode`
+### Relationship with `RequestedSecret.Mode`
 
-`@VaultPropertySource.Renewal` có **ba** giá trị. `RequestedSecret.Mode` chỉ có **`RENEW` và `ROTATE`**:
+`@VaultPropertySource.Renewal` has **three** values, whereas `RequestedSecret.Mode` has only **`RENEW` and `ROTATE`**:
 
 ```java
 RequestedSecret renew =
@@ -224,9 +224,9 @@ RequestedSecret rotate =
         RequestedSecret.rotating("database/creds/reporting");
 ```
 
-Hai mode này xác định hành vi của `SecretLeaseContainer`. `OFF` là quyết định **không đăng ký vòng đời renew từ property source**, nên không có `RequestedSecret.Mode.OFF`. Không dùng nhầm hai enum có tên gần giống nhau.
+These two modes govern `SecretLeaseContainer` behavior. `OFF` is the decision **not to enroll the property source in renewal lifecycle management**, so there is no `RequestedSecret.Mode.OFF`. Avoid confusing the two similarly named enums.
 
-### Chuỗi xử lý lease events
+### Lease event processing sequence
 
 ```mermaid
 sequenceDiagram
@@ -235,7 +235,7 @@ sequenceDiagram
     participant Lease as SecretLeaseContainer
     participant PS as LeaseAwareVaultPropertySource
     participant Env as Spring Environment
-    participant App as Ứng dụng
+    participant App as Application
     Lease->>Vault: GET database/creds/reporting
     Vault-->>Lease: Secret A, lease L1
     Lease-->>PS: SecretLeaseCreatedEvent(A)
@@ -243,11 +243,11 @@ sequenceDiagram
     Env->>PS: Lookup
     PS-->>Env: username A
     Env-->>App: username A
-    Lease->>Vault: Renew L1 trước expiry
-    Vault-->>Lease: TTL được gia hạn
+    Lease->>Vault: Renew L1 before expiry
+    Vault-->>Lease: TTL extended
     Lease-->>PS: AfterSecretLeaseRenewedEvent
-    Note over Lease,Vault: L1 đến terminal expiry
-    Lease->>Vault: GET secret mới (ROTATE)
+    Note over Lease,Vault: L1 reaches terminal expiry
+    Lease->>Vault: GET new secret (ROTATE)
     Vault-->>Lease: Secret B, lease L2
     Lease-->>PS: SecretLeaseRotatedEvent(B)
     App->>Env: getProperty("reporting.username")
@@ -255,13 +255,13 @@ sequenceDiagram
     PS-->>Env: username B
 ```
 
-`SecretLeaseRotatedEvent` kế thừa `SecretLeaseCreatedEvent`. Khi viết listener phân biệt hai loại, kiểm tra rotated trước created hoặc cố ý dùng nhánh chung nếu muốn nhận cả initial và rotation. `AfterSecretLeaseRenewedEvent` không đồng nghĩa có secret mới.
+`SecretLeaseRotatedEvent` extends `SecretLeaseCreatedEvent`. When writing listeners that distinguish the two, check rotated before created, or intentionally use the shared supertype if handling both initial issuance and rotation. `AfterSecretLeaseRenewedEvent` does not imply a new secret was issued.
 
-## 7. Spring Cloud Vault ConfigData và lease lifecycle
+## 7. Spring Cloud Vault ConfigData and Lease Lifecycle
 
-Với Spring Boot sử dụng **Spring Cloud Vault Config**, thông thường việc đưa Vault thành `PropertySource` được thực hiện sớm bằng **ConfigData API** (`spring.config.import: "vault://"`). Cơ chế này có thể tạo nhiều nguồn từ KV và các secret backend được bật.
+In Spring Boot using **Spring Cloud Vault Config**, Vault `PropertySource` entries are normally registered early via the **ConfigData API** (`spring.config.import: "vault://"`). This mechanism can create multiple sources from KV and other enabled secret backends.
 
-Ví dụ `application.yml` chỉ thể hiện cách chọn nguồn và lịch quản lý lease; phương thức authentication và credential cấp cho Spring Cloud Vault cần được cấu hình riêng:
+The following `application.yml` shows only source selection and lease scheduling; authentication methods and credentials for Spring Cloud Vault must be configured separately:
 
 ```yaml
 spring:
@@ -288,41 +288,41 @@ spring:
           expiry-threshold: 7s
 ```
 
-Trong ví dụ, Spring Cloud Vault cấu hình database backend để đọc dynamic credentials theo role `reporting` và đóng góp vào `spring.datasource.username`/`spring.datasource.password`. Tên mount, role và cả tên property phải phù hợp với hệ thống thực tế; YAML chưa bao gồm authentication, TLS truststore và dependency của ứng dụng.
+Here, Spring Cloud Vault configures the database backend to fetch dynamic credentials under role `reporting` and populate `spring.datasource.username`/`spring.datasource.password`. Mount names, role names, and property names must match your real environment; this YAML omits authentication, TLS truststores, and application dependencies.
 
-**Lưu ý về mặc định:** trong Spring Cloud Vault, `spring.cloud.vault.config.lifecycle.enabled` **thường mặc định là `true`** để quản lý lease của nguồn cấu hình tích hợp. Điều này **khác** `@VaultPropertySource(renewal = OFF)` trong Spring Vault thuần. Không suy diễn mặc định của một cơ chế sang cơ chế còn lại.
+**Note on defaults:** in Spring Cloud Vault, `spring.cloud.vault.config.lifecycle.enabled` **typically defaults to `true`** to manage leases for integrated configuration sources. This **differs** from `@VaultPropertySource(renewal = OFF)` in plain Spring Vault. Never extrapolate one mechanism's defaults onto the other.
 
-### Hai nhóm lifecycle độc lập
+### Two independent lifecycle groups
 
-| Nhóm cấu hình | Điều khiển | Điều gì bị tác động khi tắt? |
+| Config group | Controls | What breaks if disabled? |
 | --- | --- | --- |
-| `spring.cloud.vault.config.lifecycle.*` | Lease gắn với secret/nguồn cấu hình | Secret lease có thể không được renew hoặc rotate |
-| `spring.cloud.vault.session.lifecycle.*` | **Vault login token** dùng để gọi API | Token có thể hết hạn, không renew/re-login theo quản lý session |
+| `spring.cloud.vault.config.lifecycle.*` | Leases attached to secrets/config sources | Secret leases may not be renewed or rotated |
+| `spring.cloud.vault.session.lifecycle.*` | **Vault login token** used to call the API | Token can expire without session-managed renewal/re-login |
 
-Token đăng nhập và lease secret thường có liên hệ: nếu Vault token tạo dynamic secret bị hết hạn/thu hồi, các lease phụ thuộc có thể bị thu hồi theo quan hệ token/lease. **Bật secret lifecycle nhưng tắt session lifecycle** không bảo đảm động cơ renew secret còn quyền gọi Vault dài hạn.
+The login token and secret leases are linked: if the Vault token that created a dynamic secret expires or is revoked, child leases can be revoked alongside it. **Enabling secret lifecycle while disabling session lifecycle** does not guarantee the secret renewal engine retains long-term permission to call Vault.
 
-Các version Spring Cloud Vault có thể khác về tên thuộc tính, endpoint mặc định và secret backend tích hợp. Cần kiểm tra hướng dẫn của **phiên bản Spring Cloud Vault + Spring Boot đang chạy**, không sao chép cấu hình legacy `bootstrap.yml` mà không đối chiếu ConfigData API.
+Spring Cloud Vault versions can differ in property names, default endpoints, and integrated secret backends. Always check documentation for **your running Spring Cloud Vault + Spring Boot version**, rather than copying legacy `bootstrap.yml` settings without checking the ConfigData API.
 
-### Renewal/rotation trong ConfigData có giống @VaultPropertySource không?
+### Is ConfigData renewal/rotation identical to @VaultPropertySource?
 
-`@VaultPropertySource` điều khiển **một nguồn** qua enum `Renewal`. `spring.cloud.vault.config.lifecycle.enabled` là **công tắc vòng đời tổng thể** và các tham số lịch/chiến lược dành cho các nguồn cấu hình được Spring Cloud Vault quản lý.
+`@VaultPropertySource` controls **a single source** via the `Renewal` enum. `spring.cloud.vault.config.lifecycle.enabled` is a **global lifecycle switch** and schedule/strategy settings for configuration sources managed by Spring Cloud Vault.
 
-Không có ý nghĩa rằng `enabled=true` là phép gán trực tiếp `Renewal.ROTATE` vào mọi source: từng backend có đặc điểm lease và chính sách riêng. Cần xác minh source thực tế có lease, có thể renew/rotate, và consumer có được cập nhật hay không.
+`enabled=true` does not blindly assign `Renewal.ROTATE` to every source: each backend has its own lease characteristics and policies. Verify whether the actual source has a lease, whether it supports renewal/rotation, and whether consumers actually update.
 
-## 8. Vấn đề lớn nhất: PropertySource thay đổi nhưng bean không đổi
+## 8. The Biggest Trap: PropertySource Changes While Beans Stay Static
 
-Giả sử `LeaseAwareVaultPropertySource` đã cập nhật `reporting.username` từ A sang B. Có ba cách ứng dụng tiêu thụ property:
+Suppose `LeaseAwareVaultPropertySource` updates `reporting.username` from A to B. Applications consume properties in three common ways:
 
-| Cách đọc | Khi property source đổi | Giới hạn |
+| Read pattern | When the property source changes | Limitation |
 | --- | --- | --- |
-| `environment.getProperty("reporting.username")` mỗi lần cần | Có thể đọc được giá trị mới tại thời điểm gọi | Hai property đọc tách biệt có thể đến từ hai generation khác nhau |
-| `@Value("${reporting.username}")` inject vào một field | Thông thường field được gán **lúc tạo bean** | Không tự inject lại khi nguồn cập nhật |
-| `@ConfigurationProperties` bind vào bean startup | Các field đã bind thường giữ giá trị cũ | Không tự rebind trừ khi có cơ chế refresh/rebind riêng |
-| DataSource/HTTP client/TLS context đã khởi tạo | Tiếp tục dùng credential/config đã áp vào resource | Cần cập nhật resource hoặc thay bằng instance mới |
+| `environment.getProperty("reporting.username")` on each use | Can read the new value at call time | Two separate property reads can span two different generations |
+| `@Value("${reporting.username}")` injected into a field | Field is typically assigned **at bean creation** | Does not re-inject automatically when the source updates |
+| `@ConfigurationProperties` bound to startup bean | Bound fields usually keep old values | Does not rebind automatically without an explicit refresh/rebind mechanism |
+| Initialized DataSource/HTTP client/TLS context | Keeps using credentials/config applied at creation | Must reconfigure the resource or swap to a fresh instance |
 
-**Đây không phải lỗi của Vault.** `PropertySource` là chỗ tra cứu configuration value; Spring không mặc định điều phối mọi object đã tiêu thụ giá trị đó. Cơ chế `@RefreshScope`/refresh event của Spring Cloud (nếu được cấu hình và kích hoạt đúng cách) là vấn đề riêng, **không tự động phát sinh chỉ vì lease được renew/rotate**.
+**This is not a Vault bug.** `PropertySource` is a configuration lookup table; Spring does not automatically orchestrate updates across every object that consumed values from it. Spring Cloud `@RefreshScope` / refresh events (when properly configured and triggered) are a separate concern and **do not automatically fire just because a lease was renewed or rotated**.
 
-### Ví dụ gây hiểu nhầm
+### Misleading example
 
 ```java
 import org.springframework.beans.factory.annotation.Value;
@@ -336,34 +336,34 @@ class StaticReportingCredentials {
     @Value("${reporting.password}")
     private String password;
 
-    // Hai field này không tự đổi chỉ vì PropertySource xoay vòng.
+    // These two fields do not automatically change when PropertySource rotates.
 }
 ```
 
-Nếu một DataSource được tạo từ hai field này lúc startup, lease ở Vault có thể đã rotate nhưng DataSource vẫn dùng credential A.
+If a `DataSource` is built from these two fields at startup, the Vault lease may rotate while the `DataSource` still uses credential A.
 
-### Đọc Environment mỗi lần vẫn có race condition
+### Reading Environment per call still has a race condition
 
 ```java
 String username = environment.getProperty("reporting.username");
-// Đúng lúc này PropertySource được cập nhật từ A sang B.
+// Right here, PropertySource updates from A to B.
 String password = environment.getProperty("reporting.password");
-// Có thể trộn username A với password B.
+// Can mix username A with password B.
 ```
 
-`LeaseAwareVaultPropertySource` có thể thay dữ liệu từ background thread; **không coi hai lời gọi `getProperty(...)` là một giao dịch atomic**. Khi có nhiều field phải đi cùng nhau (username/password, certificate/private key, endpoint/token), nên dùng **một snapshot bất biến** được công bố nguyên khối.
+`LeaseAwareVaultPropertySource` can update data from a background thread; **never treat two `getProperty(...)` calls as an atomic transaction**. Whenever multiple fields belong together (username/password, certificate/private key, endpoint/token), publish **an immutable snapshot** atomically as a single unit.
 
-## 9. Công bố credential mới đồng bộ và cập nhật tài nguyên thật
+## 9. Publishing New Credentials Atomically and Updating Real Resources
 
-Một mẫu thiết kế cho ứng dụng Java chạy nhiều thread:
+A solid pattern for multi-threaded Java applications:
 
-1. Spring Vault nhận `SecretLeaseCreatedEvent` hoặc `SecretLeaseRotatedEvent` từ đúng path.
-2. Thành phần xử lý đọc **toàn bộ `event.getSecrets()` trong cùng một event**.
-3. Kiểm tra đủ trường và dựng một immutable snapshot.
-4. Chuyển một reference atomically để các reader thấy **một phiên bản nguyên vẹn**.
-5. Nếu secret dùng để kết nối database/TLS, chuẩn bị và xác minh resource mới **trước khi công bố**; sau đó drain resource cũ theo trạng thái request đang chạy.
+1. Spring Vault receives `SecretLeaseCreatedEvent` or `SecretLeaseRotatedEvent` for the target path.
+2. The handler reads **all of `event.getSecrets()` within the same event**.
+3. Validate required fields and construct an immutable snapshot.
+4. Swap a single reference atomically so readers always observe **one coherent version**.
+5. If secrets back a database/TLS connection, prepare and verify the new resource **before publishing**; then drain the old resource safely according to in-flight requests.
 
-### Ví dụ dùng `AtomicReference`
+### Example using `AtomicReference`
 
 ```java
 import java.util.Map;
@@ -379,7 +379,7 @@ record ReportingCredential(String username, String password) {
         Objects.requireNonNull(username);
         Objects.requireNonNull(password);
         if (username.isBlank() || password.isBlank()) {
-            throw new IllegalArgumentException("Thiếu database credential");
+            throw new IllegalArgumentException("Missing database credential");
         }
     }
 }
@@ -389,92 +389,92 @@ final class CredentialSnapshotStore {
             new AtomicReference<>();
 
     void attach(SecretLeaseContainer container, RequestedSecret requested) {
-        // Đăng ký trước khi container bắt đầu lấy secret.
+        // Register before the container begins fetching secrets.
         container.addLeaseListener(new LeaseListenerAdapter() {
             @Override
             public void onLeaseEvent(SecretLeaseEvent event) {
                 if (!requested.equals(event.getSource())) {
                     return;
                 }
-                // RotatedEvent kế thừa CreatedEvent: nhánh này
-                // cố ý xử lý cả lần đầu và lần rotate.
+                // RotatedEvent extends CreatedEvent: this branch
+                // intentionally handles both initial issuance and rotation.
                 if (event instanceof SecretLeaseCreatedEvent created) {
                     Map<String, Object> secrets = created.getSecrets();
                     ReportingCredential next = new ReportingCredential(
                             Objects.toString(secrets.get("username"), ""),
                             Objects.toString(secrets.get("password"), ""));
-                    current.set(next); // công bố CẢ CẶP cùng lúc
+                    current.set(next); // publish BOTH fields together
                 }
             }
         });
     }
 
     ReportingCredential requireCurrent() {
-        ReportingCredential value = current.get(); // đọc một lần
+        ReportingCredential value = current.get(); // single atomic read
         if (value == null) {
-            throw new IllegalStateException("Chưa có credential hợp lệ");
+            throw new IllegalStateException("No valid credential available yet");
         }
         return value;
     }
 }
 ```
 
-`RequestedSecret requested` là chính request mà `SecretLeaseContainer` quản lý, ví dụ `RequestedSecret.rotating("database/creds/reporting")`; đối tượng `container` phải được start/stop bằng lifecycle Spring. Nếu ứng dụng dùng `@VaultPropertySource`, ví dụ này chỉ minh họa **một consumer riêng** của lease events; tránh tự tạo thêm một container và một lease độc lập chỉ vì đã có annotation.
+`RequestedSecret requested` is the exact request managed by `SecretLeaseContainer`, such as `RequestedSecret.rotating("database/creds/reporting")`; the `container` must be started and stopped via Spring lifecycle hooks. If an application uses `@VaultPropertySource`, this example illustrates **a dedicated consumer** of lease events; avoid spawning a second independent container and lease for the same path unnecessarily.
 
-Code ví dụ chỉ cho thấy **cách công bố dữ liệu cùng nhau**. Để dùng production, cần thêm liên kết đúng lease ID, xử lý event expiry/stale, health check, error listener và cơ chế chuyển database pool. Không log `ReportingCredential` vì `record.toString()` có thể làm lộ password.
+This example shows only **how to publish fields together**. Production code also needs lease ID correlation, expiry/stale handling, health checks, error listeners, and database pool cutover logic. Never log `ReportingCredential`, because `record.toString()` can expose the password.
 
-### Nếu consumer là connection pool
+### When the consumer is a connection pool
 
-Thay cả pool theo trình tự **prepare → validate → atomic swap → drain**. Một `AtomicReference<HikariDataSource>` đổi pointer không tự bảo vệ những request đang sử dụng pool cũ khỏi việc pool bị đóng; cần cơ chế mượn/trả handle, reference count hoặc coordination tương đương.
+Replace the entire pool following **prepare → validate → atomic swap → drain**. Swapping a pointer in `AtomicReference<HikariDataSource>` does not protect requests still using the old pool from premature closure; use borrow/return handles, reference counting, or equivalent coordination.
 
-Không giả định `HikariDataSource.setUsername(...)` rồi `setPassword(...)` là thao tác atomic và không cho rằng connection hiện tại sẽ tự reauthenticate. Lúc Vault revoke credential cũ, request mở connection mới bằng A có thể thất bại; monitor và readiness phải phản ánh trạng thái này.
+Never assume calling `HikariDataSource.setUsername(...)` followed by `setPassword(...)` is atomic, or that existing connections re-authenticate automatically. Once Vault revokes the old credential, requests opening new connections with A fail; monitoring and readiness must reflect that state.
 
-## 10. Thứ tự ưu tiên và nguy cơ fallback bất ngờ
+## 10. Precedence Order and Unexpected Fallback Risks
 
-Spring `Environment` duyệt các property sources theo **thứ tự ưu tiên**. Ví dụ source từ Vault được thêm bằng `sources.addFirst(...)` thường có ưu tiên cao hơn các source đang có; dùng `addLast(...)` thì ngược lại.
+Spring `Environment` searches property sources in **precedence order**. A Vault source added via `sources.addFirst(...)` has higher priority than existing sources; `addLast(...)` has the opposite effect.
 
-Giả sử:
+Suppose:
 
 ```text
-Priority cao  → VaultPropertySource: reporting.password = "<secret-B>"
-Priority thấp → application.yml: reporting.password = "fallback-demo"
+Higher priority → VaultPropertySource: reporting.password = "<secret-B>"
+Lower priority  → application.yml: reporting.password = "fallback-demo"
 ```
 
-Khi dynamic source còn giá trị, lookup trả `<secret-B>`. Nếu một `LeaseAwareVaultPropertySource` loại bỏ property sau khi lease expire/revoke, lookup có thể **rơi xuống giá trị từ source ưu tiên thấp hơn**. Đây là hậu quả cần xem xét về bảo mật và tính đúng đắn: một mật khẩu cũ hoặc giá trị thử nghiệm trong `application.yml` có thể vô tình được dùng.
+While the dynamic source holds a value, lookups return `<secret-B>`. If a `LeaseAwareVaultPropertySource` removes the property upon lease expiry or revocation, lookups can **fall back to the value in the lower-priority source**. This creates serious security and correctness consequences: an old password or test placeholder in `application.yml` could accidentally be used.
 
-Do đó:
+Therefore:
 
-- Không đặt **fallback password production** trong file ứng dụng.
-- Với secret bắt buộc, fail fast hoặc dùng readiness gate khi nguồn Vault không có giá trị.
-- Nếu có nhiều `PropertySource` cùng định nghĩa một key, xác định rõ priority của từng source.
-- Ưu tiên tên property có prefix để giảm va chạm giữa các nguồn.
-- Không coi `ignoreSecretNotFound=true` là phù hợp với mọi secret; đây là mặc định dành cho những nguồn có thể tùy chọn.
+- Never put **production fallback passwords** in application config files.
+- For required secrets, fail fast or block readiness when the Vault source has no value.
+- When multiple `PropertySource` entries define the same key, establish explicit priority for each source.
+- Prefer prefixed property names to reduce collisions across sources.
+- Never treat `ignoreSecretNotFound=true` as suitable for every secret; that default is meant for genuinely optional sources.
 
-`@VaultPropertySource` đặt trên các class được component-scan có thứ tự đăng ký khó kiểm soát chính xác. Khi precedence là yêu cầu nghiệp vụ, cấu hình programmatic `ConfigurableEnvironment.getPropertySources()` là cách rõ ràng hơn.
+`@VaultPropertySource` placed on component-scanned classes has registration order that is hard to control precisely. When precedence is a strict business requirement, programmatic configuration of `ConfigurableEnvironment.getPropertySources()` is clearer.
 
-## 11. Các trường hợp không áp dụng trực tiếp mode ROTATE
+## 11. Cases Where ROTATE Mode Does Not Directly Apply
 
-### KV v2 static secrets
+### Static KV v2 secrets
 
-KV v2 lưu **version**, không tương đương cấp một database lease mới. Nếu ai đó sửa `secret/payment` từ version 2 lên version 3, Spring `Environment` đã đọc version 2 lúc startup không mặc nhiên nhận một “lease expiry event” để tải version 3.
+KV v2 stores **versions**, which are not equivalent to issuing a new database lease. If someone updates `secret/payment` from version 2 to version 3, a Spring `Environment` that read version 2 at startup does not automatically receive a "lease expiry event" to load version 3.
 
-`@VaultPropertySource(value = "secret/payment")` có thể đọc phiên bản hiện hành khi source được tải. Muốn tự động nhìn thấy thay đổi tiếp theo, cần thiết kế **refresh/reload rõ ràng** (cơ chế phát sự kiện từ deployment, polling có kiểm soát, restart/refresh context) và xử lý cập nhật bean/tài nguyên.
+`@VaultPropertySource(value = "secret/payment")` reads the active version when the source loads. To observe subsequent changes automatically, design an **explicit refresh/reload mechanism** (deployment-driven event, bounded polling, context restart/refresh) and update affected beans/resources.
 
 ### Transit encryption
 
-Transit API tạo ciphertext hoặc thực hiện decrypt theo khóa Vault; nó **không** có secret username/password với dynamic lease như `database/creds`. Xoay phiên bản khóa Transit không biến một `VaultPropertySource` thành nguồn credential cần mode `ROTATE`. Khi cần rotate key version, dùng API Transit và chính sách khóa thích hợp.
+The Transit API creates ciphertexts or decrypts via Vault keys; it does **not** issue username/password secrets with dynamic leases like `database/creds`. Rotating a Transit key version does not turn a `VaultPropertySource` into a credential source needing `ROTATE`. When rotating Transit key versions, use the Transit API and appropriate key policies.
 
 ### PKI certificates
 
-Chứng thư X.509 có thời hạn `notBefore`/`notAfter` và có thể cần **phát hành lại**. Spring Vault mới có `CertificateContainer` để quản lý chứng thư, vì nhiều certificate không dùng lease renewable theo kiểu database secrets. Không áp `RENEW` của một database lease cho private key/certificate mà không xem đặc tính engine.
+X.509 certificates have `notBefore`/`notAfter` validity windows and require **re-issuance**. Modern Spring Vault includes `CertificateContainer` for managing certificates, since many certificates do not use database-style renewable leases. Never apply database lease `RENEW` semantics to private keys/certificates without checking engine behavior.
 
-### Secret không renewable hoặc không có lease ID
+### Non-renewable secrets or secrets without lease IDs
 
-Nếu backend không có renewable lease, `RENEW` không tạo ra khả năng renew. Với các nguồn generic có `refresh_interval`, tài liệu Spring Vault mô tả cơ chế làm mới theo TTL của nguồn đó dù không có lease ID; hành vi vẫn phụ thuộc backend và version thư viện.
+If a backend has no renewable lease, `RENEW` cannot make it renewable. For generic sources carrying `refresh_interval`, the Spring Vault documentation describes TTL-based refresh even without a lease ID; behavior still depends on the backend and library version.
 
-## 12. Vault ACL và token lifecycle
+## 12. Vault ACLs and Token Lifecycle
 
-Giả sử service chỉ có quyền lấy database credential từ role `reporting`. Vault ACL tối thiểu có thể bắt đầu bằng:
+Suppose a service only needs database credentials from role `reporting`. A minimal Vault ACL starts with:
 
 ```hcl
 path "database/creds/reporting" {
@@ -482,10 +482,10 @@ path "database/creds/reporting" {
 }
 ```
 
-Khi cần quản lý lease, hãy kiểm tra thêm đúng endpoint mà Spring Vault sử dụng và capabilities phù hợp. Với endpoint hiện đại:
+When lease management is enabled, verify the exact endpoints Spring Vault calls and grant the matching capabilities. For modern endpoints:
 
 ```hcl
-# Ví dụ minh họa đường API; cấp quyền theo policy/role thực tế.
+# Illustrative API paths; scope permissions per actual role/policy.
 path "sys/leases/renew" {
   capabilities = ["update"]
 }
@@ -495,80 +495,80 @@ path "sys/leases/revoke" {
 }
 ```
 
-Không mở rộng `database/*` hoặc `sys/leases/*` vô điều kiện. Với một số thao tác lease, Vault có thể cho chủ sở hữu token làm việc theo token/lease context mà không cần policy rộng tương ứng; kiểm thử policy thực tế trước khi cấp thêm quyền.
+Never widen `database/*` or `sys/leases/*` indiscriminately. For some lease operations, Vault allows the owning token to manage its own leases within token/lease context without broad sys policies; test actual policies before granting extra capabilities.
 
-Ngoài ra, truy cập KV v2 có thể cần mount discovery qua `sys/internal/ui/mounts/...`; và login token có API lookup/renew/revoke riêng. Spring Vault xử lý chúng theo `VaultTemplate`/session manager, không theo property renewal enum.
+In addition, KV v2 access may need mount discovery via `sys/internal/ui/mounts/...`, and login tokens have their own lookup/renew/revoke APIs. Spring Vault handles those via `VaultTemplate`/session managers rather than the property renewal enum.
 
-**Cần tách hai vòng đời:**
+**Separate the two lifecycles:**
 
 ```mermaid
 flowchart TD
     A["Workload authentication"] --> T["Vault token T (TTL, policies)"]
-    T --> S["PropertySource đọc dynamic secret A"]
+    T --> S["PropertySource reads dynamic secret A"]
     S --> L["Secret lease L (TTL, renew, revoke)"]
-    L --> R["RENEW hoặc ROTATE"]
+    L --> R["RENEW or ROTATE"]
     T --> U["Session renewal / re-login"]
-    U --> V["Token T2 khi cần"]
-    R --> W["PropertySource cập nhật"]
-    W --> X["Ứng dụng áp dụng credential cho resource"]
+    U --> V["Token T2 when needed"]
+    R --> W["PropertySource updates"]
+    W --> X["App applies credentials to resources"]
 ```
 
-Khi token mẹ `T` bị thu hồi hoặc hết hạn, Vault có thể thu hồi lease phụ thuộc `L`. Dù cấu hình `ROTATE` hợp lý, request lấy credential mới vẫn thất bại nếu session không còn quyền hoặc không thể đăng nhập lại.
+When parent token `T` is revoked or expires, Vault can revoke child lease `L`. Even with `ROTATE` configured properly, fetching replacement credentials will fail if the session lacks permissions or cannot re-authenticate.
 
-## 13. Thiết kế giám sát và xử lý lỗi
+## 13. Designing Monitoring and Error Handling
 
-Các lỗi dưới đây thường bị nhầm thành “`@VaultPropertySource` không hoạt động”:
+The failures below are commonly mistaken for "`@VaultPropertySource` is broken":
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra/xử lý |
+| Symptom | Possible cause | How to check / resolve |
 | --- | --- | --- |
-| Giá trị được nạp lúc startup rồi không đổi | `renewal` mặc định `OFF` hoặc secret tĩnh không có lease | Xác định nguồn và chế độ; thiết kế refresh nếu là KV v2 |
-| Lease renew thành công nhưng username vẫn như cũ | `RENEW`/`ROTATE` đang **gia hạn** cùng credential | Hành vi bình thường; quan sát lease TTL |
-| Lease hết hạn nhưng không có credential mới | Dùng `RENEW`, backend/ACL lỗi hoặc fetch mới thất bại | Dùng `ROTATE` khi phù hợp, kiểm tra lease error |
-| Source đã có B, bean vẫn dùng A | `@Value` hoặc `@ConfigurationProperties` bind lúc khởi tạo | Áp dụng refresh/rebind hoặc consumer snapshot/đổi resource |
-| Hai key username/password khác phiên bản | Đọc hai property ở hai thời điểm qua `Environment` | Công bố immutable snapshot từ cùng secret event |
-| DB 403/authentication failed sau rotation | Pool chưa đổi credential, connection mới vẫn dùng A | Prepare/validate/swap/drain pool |
-| Environment trả fallback bí mật cũ | Vault source xóa property sau expiry/revoke, source khác còn key | Rà soát precedence, bỏ fallback nhạy cảm |
-| Lỗi 403 ngay khi đọc secret | Vault token thiếu `read` trên path hoặc role chưa phù hợp | Xem ACL, mount, auth method và response lỗi đã lọc |
-| Mọi secret dừng renew sau vài giờ | Vault login token hết TTL/không re-login được | Kiểm tra `session.lifecycle` và nguồn credential auth |
-| Renew lỗi mạng không ổn định | Timeout, network/TLS, Vault unavailable | Bounded retry/backoff và cảnh báo trước terminal expiry |
+| Values load at startup then never change | `renewal` defaults to `OFF` or static secret has no lease | Identify source and mode; design refresh if KV v2 |
+| Lease renewal succeeds yet username stays identical | `RENEW`/`ROTATE` is **renewing** the same credentials | Expected behavior; observe lease TTL |
+| Lease expires without new credentials | Using `RENEW`, backend/ACL error, or new fetch failed | Use `ROTATE` where appropriate; inspect lease errors |
+| Source has B while bean still uses A | `@Value` or `@ConfigurationProperties` bound at startup | Implement refresh/rebind or consumer snapshot/resource swap |
+| Username and password come from different versions | Two separate `Environment` reads across a rotation | Publish an immutable snapshot from a single secret event |
+| DB `403`/authentication failed after rotation | Pool has not rotated credentials; new connections use A | Prepare/validate/swap/drain the pool |
+| Environment returns old fallback secret | Vault source removed property after expiry/revoke, exposing lower source | Audit precedence; remove sensitive fallbacks |
+| `403` on initial secret read | Vault token lacks `read` on path or wrong role | Inspect ACLs, mount, auth method, and filtered error responses |
+| All secrets stop renewing after a few hours | Vault login token reached TTL and failed re-login | Check `session.lifecycle` and auth credentials |
+| Renewals fail with intermittent network errors | Timeout, network/TLS, Vault unavailable | Bounded retry/backoff and alerts before terminal expiry |
 
-`SecretLeaseContainer` có chiến lược xử lý lỗi như `DropOnError`, `RetainOnError`, `RetainOnIoError` tùy phiên bản. **Giữ một lease trong state nội bộ sau lỗi I/O không chứng minh nó còn hiệu lực trên Vault**; cần kiểm tra TTL thực tế và health của tài nguyên phụ thuộc.
+`SecretLeaseContainer` provides error-handling strategies such as `DropOnError`, `RetainOnError`, and `RetainOnIoError` depending on version. **Retaining a lease in internal state after an I/O error does not prove it remains valid on Vault**; monitor actual TTLs and dependent resource health.
 
-### Metric nên có
+### Recommended metrics
 
-- `vault_secret_lease_renew_success_total` / `vault_secret_lease_renew_error_total` theo engine, role, loại lỗi.
-- `vault_secret_rotation_success_total` / `vault_secret_rotation_error_total` cùng độ trễ giữa event và consumer áp dụng.
-- `secret_lease_remaining_seconds` và `vault_login_token_remaining_seconds` (hai gauge riêng).
-- `credential_generation_active` hoặc trạng thái version nội bộ không chứa secret/lease ID đầy đủ làm high-cardinality label.
-- `database_pool_cutover_duration_seconds`, pool cũ còn borrowers và `readiness`.
+- `vault_secret_lease_renew_success_total` / `vault_secret_lease_renew_error_total` by engine, role, and error class.
+- `vault_secret_rotation_success_total` / `vault_secret_rotation_error_total`, plus latency between event and consumer cutover.
+- `secret_lease_remaining_seconds` and `vault_login_token_remaining_seconds` (two separate gauges).
+- `credential_generation_active` or internal version state without exposing full secrets or lease IDs as high-cardinality labels.
+- `database_pool_cutover_duration_seconds`, active borrowers on old pools, and `readiness`.
 
-Tuyệt đối không log username/password, token, private key, toàn bộ map `event.getSecrets()` hoặc response Vault chứa secret. Log loại sự kiện, path/role đã chuẩn hóa, mã lỗi, request ID và thời gian, với kiểm soát truy cập phù hợp.
+Never log usernames/passwords, tokens, private keys, full `event.getSecrets()` maps, or secret-bearing Vault responses. Log event type, normalized path/role, error code, request ID, and timestamp with appropriate access controls.
 
-## 14. Kiểm thử tích hợp cho PropertySource
+## 14. Integration Testing for PropertySource
 
-Các ca sau nên thực hiện trong Vault thử nghiệm với một dynamic secret role có TTL và max TTL đủ ngắn để quan sát, cùng một database test thật nếu kiểm tra credential rotation.
+Run these cases against a test Vault using a dynamic secret role with short enough TTL and max TTL to observe transitions, plus a real test database when validating credential rotation.
 
-| Ca kiểm thử | Cấu hình/thao tác | Kết quả mong đợi |
+| Test case | Configuration / action | Expected outcome |
 | --- | --- | --- |
-| 1. `OFF` | `@VaultPropertySource` không chỉ định `renewal` | Đọc secret đầu, không có lifecycle renew từ annotation |
-| 2. `RENEW` | Secret renewable, TTL ngắn | Lease được gia hạn; giữ cùng credential |
-| 3. `ROTATE` | Secret renewable đạt max TTL | Source lấy secret mới/lease mới khi backend cho phép |
-| 4. Secret không renewable | `RENEW` hoặc `ROTATE` | Không giả định sẽ renew được; hành vi expiry theo mode/backend |
-| 5. Không tìm thấy secret bắt buộc | `ignoreSecretNotFound=false` | Khởi tạo hoặc tải source thất bại rõ ràng |
-| 6. Prefix | `propertyNamePrefix="reporting."` | Có `reporting.username`/`reporting.password` |
-| 7. Precedence | Hai source cùng có key, thay `addFirst/addLast` | Giá trị theo thứ tự cấu hình được xác định |
-| 8. Expiry/revoke | Thu hồi lease test và quan sát source có quản lý lease | Property bị loại/cảnh báo theo lifecycle; kiểm tra fallback |
-| 9. `@Value` giữ snapshot | Tạo bean từ property A rồi source rotate sang B | Bean cũ không tự nhận B |
-| 10. Thread safety | Rotation xảy ra giữa hai lần lookup | Phát hiện rủi ro mixed value; snapshot tránh lỗi |
-| 11. Pool transition | Consumer chuẩn bị pool B và swap | New connections dùng B; old requests được drain |
-| 12. Token session hết hạn | Thu hồi Vault login token và thử renew lease | Lỗi được nhận diện theo session/lease, re-login theo chính sách |
-| 13. Tắt Spring Cloud lifecycle | `config.lifecycle.enabled=false` | Không tiếp tục quản lý renew/rotation tự động từ cơ chế này |
-| 14. KV v2 đổi version | Cập nhật KV v2 bên ngoài ứng dụng | Không giả định PropertySource tự nhận event như dynamic lease |
-| 15. Không log secret | Bật log tích hợp đã kiểm soát | Không xuất hiện credential/token trong logs |
+| 1. `OFF` | `@VaultPropertySource` without `renewal` | Reads initial secret; no annotation-driven lease renewal |
+| 2. `RENEW` | Renewable secret, short TTL | Lease renews; retains same credentials |
+| 3. `ROTATE` | Renewable secret reaches max TTL | Source fetches new secret/lease when backend allows |
+| 4. Non-renewable secret | `RENEW` or `ROTATE` | Do not assume renewable; expiry follows mode/backend |
+| 5. Required secret missing | `ignoreSecretNotFound=false` | Source init/load fails explicitly |
+| 6. Prefix | `propertyNamePrefix="reporting."` | Exposes `reporting.username`/`reporting.password` |
+| 7. Precedence | Two sources share a key; toggle `addFirst/addLast` | Resolved value matches configured order |
+| 8. Expiry/revoke | Revoke test lease and observe lease-managed source | Property removed/warned per lifecycle; verify fallback |
+| 9. `@Value` retains snapshot | Create bean with A, then rotate source to B | Old bean does not automatically pick up B |
+| 10. Thread safety | Rotation occurs between two lookups | Exposes mixed-value risk; snapshots prevent it |
+| 11. Pool transition | Consumer prepares pool B and swaps | New connections use B; old requests drain |
+| 12. Token session expiry | Revoke Vault login token and attempt lease renewal | Failure classified by session/lease; re-login follows policy |
+| 13. Disable Spring Cloud lifecycle | `config.lifecycle.enabled=false` | Automatic renewal/rotation from this mechanism stops |
+| 14. KV v2 version change | Update KV v2 outside application | Do not assume PropertySource emits dynamic-lease events |
+| 15. No secret logging | Enable controlled integration logs | Zero credentials/tokens appear in logs |
 
-Kiểm thử nên xác nhận cả **nội dung `Environment` hiện hành**, **TTL/lease ID** và **kết nối thật của resource tiêu thụ secret**. Nếu chỉ assert `Environment` trả B sau rotate thì chưa chứng minh DataSource hay TLS context đang dùng B.
+Tests should verify **current `Environment` contents**, **TTL/lease IDs**, and **live connections of the secret-consuming resource**. Asserting only that `Environment` returns B after rotation does not prove a `DataSource` or TLS context actually uses B.
 
-### Một bộ assertion tối thiểu
+### Minimal assertion skeleton
 
 ```text
 start Vault test backend with dynamic role
@@ -588,39 +588,39 @@ stop application context
 assert scheduled lease management stopped
 ```
 
-Đây là **pseudocode** mô tả tiêu chí test, không phải Java/JUnit thực thi độc lập. Với các bài kiểm thử có thời gian, dùng timeout cố định hợp lý, clock giả nếu phù hợp và tránh `sleep` tùy ý lâu. Không dùng credential production trong unit/integration test.
+This is **pseudocode** describing test assertions, not standalone runnable Java/JUnit. For time-based tests, use bounded timeouts and fake clocks where appropriate instead of arbitrary long sleeps. Never use production credentials in unit or integration tests.
 
-## 15. Chọn chế độ nào?
+## 15. Which Mode Should You Choose?
 
-| Mục đích | Chọn | Điều kiện vận hành |
+| Purpose | Choice | Operational condition |
 | --- | --- | --- |
-| Đọc cấu hình KV tĩnh lúc khởi động | `OFF` hoặc cơ chế refresh độc lập | Không nhầm version KV với dynamic lease |
-| Job ngắn hạn cần giữ một dynamic credential | `RENEW` | Có phương án dừng/fail khi max lease TTL đến |
-| Service chạy lâu cần thay dynamic credential | `ROTATE` | Consumer phải cập nhật token, pool hoặc client thật |
-| Muốn Spring Cloud Vault tự quản lý lease nguồn cấu hình | `config.lifecycle.enabled=true` | Xác minh backend nguồn được hỗ trợ và token lifecycle |
-| Có bean chỉ bind property tại startup | Dùng cơ chế refresh/rebind rõ ràng hoặc consumer riêng | PropertySource mới không tự đổi bean cũ |
-| Secret cần nhất quán qua nhiều field | Snapshot bất biến + điểm publish atomic | Không đọc hai property ở hai generation khác nhau |
-| Cần điều khiển lease theo từng nguồn trong Spring Vault | `@VaultPropertySource(renewal=...)` | Tránh đè hoặc trùng một nguồn với Cloud Vault |
+| Read static KV config at startup | `OFF` or an independent refresh mechanism | Never confuse KV versions with dynamic leases |
+| Short-lived job keeping one dynamic credential | `RENEW` | Have a plan to stop/fail when max lease TTL arrives |
+| Long-running service swapping dynamic credentials | `ROTATE` | Consumers must update real tokens, pools, or clients |
+| Let Spring Cloud Vault manage config-source leases | `config.lifecycle.enabled=true` | Verify backend support and token lifecycle |
+| Beans binding properties only at startup | Explicit refresh/rebind or dedicated consumer | Mutating a PropertySource does not update old beans |
+| Secrets needing consistency across multiple fields | Immutable snapshot + atomic publish point | Never read paired properties across two generations |
+| Per-source lease control in plain Spring Vault | `@VaultPropertySource(renewal=...)` | Avoid duplicating or colliding with Cloud Vault sources |
 
-**Nguyên tắc chính:** nguồn cấu hình chỉ chịu trách nhiệm **cung cấp và cập nhật các giá trị có thể tra cứu**. `RENEW` giữ lease hiện hành, `ROTATE` có thể đưa secret mới vào PropertySource, nhưng ứng dụng còn phải **đồng bộ việc sử dụng giá trị mới** và kiểm soát Vault login token, ACL, TTL cùng lỗi của tài nguyên đích. Đây là khác biệt giữa “PropertySource đã được refresh” và “ứng dụng đã vận hành ổn định với credential mới”.
+**Core principle:** a configuration source is only responsible for **providing and updating lookup values**. `RENEW` keeps the current lease alive, and `ROTATE` can bring a new secret into the `PropertySource`, yet the application must still **synchronize consumption of the new values** and govern Vault login tokens, ACLs, TTLs, and target-resource failures. That is the difference between "the PropertySource refreshed" and "the application runs reliably on rotated credentials."
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. Vì sao mặc định `OFF` của `@VaultPropertySource` không mâu thuẫn với `spring.cloud.vault.config.lifecycle.enabled=true`?
-2. Khi `RENEW` thành công, `username`/`password` trong source có bắt buộc thay đổi không?
-3. Tại sao `ROTATE` không đồng nghĩa “không renew” và không cam kết rotation theo chu kỳ cố định?
-4. Nếu một bean nhận `@Value("${reporting.password}")` lúc startup, tại sao bean đó có thể tiếp tục dùng A khi `Environment` đã trả B?
-5. Vì sao đọc `reporting.username` và `reporting.password` bằng hai lệnh `getProperty` riêng có thể sai dù PropertySource tự quản lý concurrency?
-6. Nếu source Vault gỡ `reporting.password` sau expiry, điều gì có thể xảy ra khi `application.yml` có property trùng tên?
-7. Nêu khác biệt giữa Vault token TTL, dynamic lease TTL và KV v2 version.
-8. Trường hợp nào nên dùng `CertificateContainer` hoặc cơ chế phát hành chứng thư thay cho `Renewal.ROTATE` của một nguồn database credential?
+1. Why does `@VaultPropertySource`'s default `OFF` not contradict `spring.cloud.vault.config.lifecycle.enabled=true`?
+2. When `RENEW` succeeds, do `username`/`password` in the source necessarily change?
+3. Why does `ROTATE` not mean "no renewal" and does not guarantee fixed-interval rotation?
+4. If a bean receives `@Value("${reporting.password}")` at startup, why can it keep using A after `Environment` already returns B?
+5. Why can reading `reporting.username` and `reporting.password` in two separate `getProperty` calls still fail even if the PropertySource is thread-safe?
+6. If the Vault source removes `reporting.password` after expiry, what happens if `application.yml` defines a key with the same name?
+7. State the differences among Vault token TTL, dynamic lease TTL, and KV v2 version.
+8. When should you use `CertificateContainer` or certificate issuance flows instead of `Renewal.ROTATE` on a database credential source?
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Vault — Property Sources và @VaultPropertySource](https://docs.spring.io/spring-vault/reference/vault/propertysource.html)
+- [Spring Vault — Property Sources and @VaultPropertySource](https://docs.spring.io/spring-vault/reference/vault/propertysource.html)
 - [Spring Vault — VaultPropertySource.Renewal (OFF, RENEW, ROTATE)](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/annotation/VaultPropertySource.Renewal.html)
 - [Spring Vault — LeaseAwareVaultPropertySource](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/env/LeaseAwareVaultPropertySource.html)
-- [Spring Vault — Credential Rotation và SecretLeaseContainer](https://docs.spring.io/spring-vault/reference/vault/credential-rotation.html)
+- [Spring Vault — Credential Rotation and SecretLeaseContainer](https://docs.spring.io/spring-vault/reference/vault/credential-rotation.html)
 - [Spring Vault — RequestedSecret.Mode](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/lease/domain/RequestedSecret.Mode.html)
 - [Spring Cloud Vault — ConfigData API](https://docs.spring.io/spring-cloud-vault/reference/config-data.html)
 - [Spring Cloud Vault — Lease lifecycle management](https://docs.spring.io/spring-cloud-vault/reference/advanced-topics.html)

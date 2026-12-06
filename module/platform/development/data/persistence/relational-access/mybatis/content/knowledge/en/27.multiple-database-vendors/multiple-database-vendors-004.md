@@ -1,29 +1,29 @@
-# Khác biệt cú pháp phân trang, upsert và sinh khóa
+# Syntax Differences in Pagination, Upsert, and Key Generation
 
-Phân trang, upsert và lấy khóa được sinh ra là ba nhóm thao tác dễ bộc lộ khác biệt giữa các hệ quản trị. Trong MyBatis, lập trình viên cần viết đúng SQL của từng môi trường và giữ rõ hợp đồng Java ở phía Mapper.
+Pagination, upserts, and retrieving generated keys are three groups of operations that readily expose differences across database management systems. In MyBatis, developers need to write the right SQL for each environment and keep the Java contract clear on the Mapper side.
 
-`databaseIdProvider` có thể chọn biến thể statement phù hợp, nhưng không tự làm các cú pháp hoặc kết quả trở nên tương đương. Cần kiểm tra cả giá trị trả về, hành vi cạnh tranh, kiểu khóa và thời điểm dữ liệu được xác nhận bởi giao dịch.
+`databaseIdProvider` can select the appropriate statement variant, but it does not automatically make syntax or results equivalent. You need to verify return values, concurrency behavior, key types, and when data is confirmed by a transaction.
 
-## 1. Bắt đầu từ hợp đồng nghiệp vụ
+## 1. Start from the Business Contract
 
-Trước khi chọn cú pháp, xác định điều ứng dụng muốn:
+Before choosing syntax, define what the application wants:
 
-| Thao tác | Câu hỏi cần trả lời |
+| Operation | Questions to Answer |
 |---|---|
-| Phân trang | Trang theo đơn vị nào, thứ tự nào, offset hay cursor? |
-| Upsert | Nếu đã có khóa thì cập nhật trường nào, bỏ qua hay báo xung đột? |
-| Sinh khóa | Ai sinh ID, trả về bằng JDBC hay result set, kiểu Java nào chứa được? |
+| Pagination | What unit is paged, what order, offset or cursor? |
+| Upsert | If the key already exists, which fields are updated, ignored, or rejected as a conflict? |
+| Key generation | Who generates the ID, is it returned via JDBC or a result set, which Java type holds it? |
 
-Ví dụ “lưu sản phẩm nếu chưa có” khác “luôn ghi đè tên sản phẩm khi trùng mã”. Hai thao tác này không nên được gộp thành cùng một method chỉ vì đều có thể viết bằng một dạng upsert.
+For example, "save product if absent" differs from "always overwrite product name on duplicate code." These two operations should not be merged into the same method just because both can be written as a form of upsert.
 
-Tương tự, “lấy tối đa 20 hàng” khác “trang thứ 3 có thứ tự ổn định”. Cú pháp ngắn không thay thế hợp đồng dữ liệu.
+Similarly, "fetch at most 20 rows" differs from "page 3 with a stable order." Short syntax does not replace the data contract.
 
-## 2. Phân trang theo LIMIT/OFFSET và OFFSET/FETCH
+## 2. Pagination with LIMIT/OFFSET and OFFSET/FETCH
 
-Giả sử cần 20 sản phẩm sau 40 hàng đầu theo ID:
+Suppose you need 20 products after the first 40 rows by ID:
 
 ```sql
--- PostgreSQL hoặc MySQL.
+-- PostgreSQL or MySQL.
 SELECT id, code, name
 FROM product
 ORDER BY id
@@ -31,23 +31,23 @@ LIMIT 20 OFFSET 40;
 ```
 
 ```sql
--- SQL Server hoặc Oracle ở phiên bản hỗ trợ cú pháp này.
+-- SQL Server or Oracle on versions supporting this syntax.
 SELECT id, code, name
 FROM product
 ORDER BY id
 OFFSET 40 ROWS FETCH NEXT 20 ROWS ONLY;
 ```
 
-| Nhóm | Điểm cần nhớ |
+| Group | Points to Remember |
 |---|---|
-| `LIMIT count OFFSET offset` | Count đứng trước, offset đứng sau |
-| MySQL `LIMIT offset, count` | Dạng hai đối số có thứ tự khác cách đọc ở trên |
-| SQL Server `OFFSET/FETCH` | Cần `ORDER BY` trong cấu trúc phân trang này |
-| Oracle hỗ trợ row limiting | Kiểm tra phiên bản; môi trường cũ có thể cần truy vấn lồng hoặc cách đánh số hàng |
+| `LIMIT count OFFSET offset` | Count comes first, offset comes second |
+| MySQL `LIMIT offset, count` | Two-argument form has the opposite order from the form above |
+| SQL Server `OFFSET/FETCH` | Requires `ORDER BY` in this pagination structure |
+| Oracle row limiting support | Check version; older environments may need nested queries or row numbering |
 
-PostgreSQL cũng có thể hỗ trợ cách viết theo cú pháp chuẩn tương ứng. Không cần ép mỗi vendor chỉ có đúng một cách viết; mục tiêu là chọn một biến thể được hỗ trợ và kiểm chứng trong phạm vi dự án.
+PostgreSQL can also support writing in the corresponding standard syntax. You do not need to force each vendor to have only one way of writing; the goal is choosing a variant that is supported and verified within the project's scope.
 
-### 2.1. Bind tham số trong MyBatis
+### 2.1. Parameter Binding in MyBatis
 
 ```xml
 <select id="findPage" databaseId="mysql"
@@ -67,32 +67,32 @@ PostgreSQL cũng có thể hỗ trợ cách viết theo cú pháp chuẩn tươn
 </select>
 ```
 
-Các statement nằm trong cùng namespace phù hợp với Mapper. ID vendor là quy ước đã được ánh xạ bởi provider, không phải từ khóa tự động của MyBatis.
+Statements reside in the appropriate Mapper namespace. Vendor IDs are conventions mapped by the provider, not automatic MyBatis keywords.
 
-`limit` và `offset` là giá trị được bind bằng `#{...}`. Kiểm tra chúng ở tầng ứng dụng, giới hạn kích thước trang và dùng số đủ rộng khi tính offset.
+`limit` and `offset` are values bound via `#{...}`. Validate them at the application layer, cap page size, and use sufficiently wide numeric types when calculating offsets.
 
-### 2.2. Cú pháp khác nhưng các yêu cầu không đổi
+### 2.2. Different Syntax, Unchanged Requirements
 
-Mọi biến thể cần cùng quy tắc thứ tự, chẳng hạn `created_at DESC, id DESC` khi thời gian có thể trùng. Dữ liệu thay đổi giữa các request vẫn có thể làm phân trang offset lặp hoặc thiếu hàng dù cú pháp đúng.
+Every variant needs the same ordering rule, such as `created_at DESC, id DESC` when timestamps can tie. Data changing between requests can still cause offset pagination to repeat or skip rows even when the syntax is valid.
 
-OFFSET sâu có thể tốn công duyệt hoặc loại bỏ nhiều hàng. Đổi từ `LIMIT` sang `FETCH NEXT` không tự loại bỏ chi phí đó; có thể cần index, truy vấn theo khóa hoặc một mô hình điều hướng khác.
+Deep OFFSETs can be costly to scan or discard many rows. Switching from `LIMIT` to `FETCH NEXT` does not eliminate that cost; indexes, keyset queries, or another navigation model may be needed.
 
-Nếu truy vấn JOIN một-nhiều, giới hạn hàng SQL không tự tương đương giới hạn số entity gốc được MyBatis dựng ra. Hợp đồng phân trang phải được giữ giống nhau ở các vendor.
+If a query JOINs one-to-many, SQL row limits do not automatically equal the number of root entities MyBatis constructs. The pagination contract must remain the same across vendors.
 
-## 3. Upsert cần một khóa xung đột rõ ràng
+## 3. Upsert Needs a Clear Conflict Key
 
-Giả sử mỗi sản phẩm có `code` duy nhất và nghiệp vụ là: thêm sản phẩm mới; nếu code đã tồn tại thì đổi `name`.
+Suppose each product has a unique `code` and the business rule is: insert a new product; if the code already exists, update `name`.
 
-Schema cần ràng buộc hoặc unique index phù hợp. Chỉ SELECT kiểm tra trước rồi INSERT không tự bảo vệ trước hai request cùng thấy chưa có.
+The schema needs an appropriate constraint or unique index. Simply running a SELECT check first and then INSERT does not protect against two requests both seeing the row absent.
 
 ```text
-Không có code --> thêm hàng mới
-Đã có code   --> cập nhật name theo chính sách
+Code absent  --> insert new row
+Code present --> update name per policy
 ```
 
-Nếu uniqueness nằm trong tenant, mọi biến thể phải dùng đúng phạm vi `(tenant_id, code)`. Không để một vendor xử lý theo code toàn hệ thống còn vendor khác theo tenant.
+If uniqueness is scoped to a tenant, every variant must use the exact `(tenant_id, code)` scope. Do not let one vendor enforce uniqueness globally by code while another scopes by tenant.
 
-## 4. PostgreSQL: ON CONFLICT chỉ rõ đích xung đột
+## 4. PostgreSQL: ON CONFLICT Specifies the Conflict Target
 
 ```xml
 <insert id="upsertByCode" databaseId="postgres">
@@ -103,21 +103,21 @@ Nếu uniqueness nằm trong tenant, mọi biến thể phải dùng đúng ph�
 </insert>
 ```
 
-`EXCLUDED` tham chiếu dữ liệu định insert trong cơ chế của PostgreSQL. Đích `(code)` cần phù hợp với ràng buộc/index duy nhất mà cơ sở dữ liệu có thể dùng cho thao tác này.
+`EXCLUDED` references the row proposed for insertion in PostgreSQL's mechanism. The target `(code)` must match a unique constraint/index that the database can use for this operation.
 
-Nếu mục tiêu là không thay đổi hàng đang tồn tại, dùng chính sách khác:
+If the goal is to leave an existing row unchanged, use a different policy:
 
 ```sql
 ON CONFLICT (code) DO NOTHING
 ```
 
-Hai biến thể có ý nghĩa khác nhau. `DO NOTHING` không khẳng định hàng cũ có cùng tên hoặc cùng nội dung với request mới.
+The two variants have different meanings. `DO NOTHING` does not assert that the old row has the same name or content as the new request.
 
-Một xung đột trên constraint khác cũng không mặc nhiên được xử lý như xung đột đã chỉ định. Cần xác định rõ các khóa có thể bị vi phạm.
+A conflict on a different constraint is also not automatically handled like the specified conflict. Identify all keys that could be violated.
 
 ## 5. MySQL: ON DUPLICATE KEY UPDATE
 
-Với một hàng đầu vào, có thể viết:
+For a single input row, you can write:
 
 ```xml
 <insert id="upsertByCode" databaseId="mysql">
@@ -127,23 +127,23 @@ Với một hàng đầu vào, có thể viết:
 </insert>
 ```
 
-Ví dụ bind lại cùng giá trị tên ở phần update, tránh phụ thuộc một cách tham chiếu giá trị mới chỉ có ở một nhóm phiên bản cụ thể.
+The example rebinds the same name value in the update clause, avoiding reliance on a new-value reference syntax available only in a specific subset of versions.
 
-Điểm cần chú ý là cơ chế MySQL phản ứng với xung đột khóa duy nhất liên quan theo quy tắc của nó, không viết một đích conflict giống PostgreSQL ở ví dụ trên. Khi bảng có nhiều unique key, cần kiểm tra trường hợp mỗi khóa trùng một hàng hoặc một ý nghĩa khác nhau.
+Note that MySQL's mechanism reacts to conflicts on any relevant unique key according to its own rules, rather than specifying a single conflict target like the PostgreSQL example above. When a table has multiple unique keys, check cases where each key collides with a different row or carries a different meaning.
 
-Không mặc định mọi cú pháp hoặc thuộc tính của MySQL Connector/J áp dụng giống hệt cho MariaDB. Dù nhiều phần tương tự, đó vẫn là các tổ hợp máy chủ và driver cần kiểm chứng riêng.
+Do not assume every MySQL Connector/J syntax or option applies identically to MariaDB. Although much is similar, they are still distinct server-and-driver combinations that must be verified separately.
 
-### 5.1. Update count không có cùng ý nghĩa trên mọi vendor
+### 5.1. Update Count Does Not Have the Same Meaning Across Vendors
 
-Số hàng tác động của upsert có thể khác giữa nhánh insert, nhánh update và nhánh không đổi giá trị. Một số tùy chọn driver còn ảnh hưởng cách báo số hàng khớp so với số hàng thực sự thay đổi.
+The affected row count of an upsert can differ across the insert branch, update branch, and no-change branch. Some driver options also affect how matched rows are reported versus actually modified rows.
 
-Không dùng quy tắc chung `affected == 1` để khẳng định “đã tạo mới” trên mọi hệ quản trị. Nếu service cần phân biệt tạo mới/cập nhật/không đổi, hãy thiết kế một kết quả nghiệp vụ rõ ràng và triển khai nó theo khả năng của từng vendor.
+Do not use a universal rule like `affected == 1` to assert "created" across all database engines. If the service needs to distinguish created/updated/unchanged, design a clear business result and implement it according to each vendor's capabilities.
 
-Nếu không cần phân biệt nhánh, một Mapper trả void có thể thể hiện rằng mã gọi không dùng update count tức thời. Tuy vậy, lỗi và trạng thái giao dịch vẫn phải được xử lý.
+If distinguishing branches is unnecessary, a Mapper returning `void` can show that the caller does not rely on immediate update counts. Errors and transaction state must still be handled, however.
 
-## 6. Oracle MERGE và các mô hình ở SQL Server
+## 6. Oracle MERGE and SQL Server Patterns
 
-Ví dụ Oracle:
+Oracle example:
 
 ```xml
 <update id="upsertByCode" databaseId="oracle">
@@ -162,44 +162,44 @@ Ví dụ Oracle:
 </update>
 ```
 
-Oracle `MERGE` diễn tả hai nhánh theo điều kiện match, nhưng không nên suy ra mọi cuộc đua insert đồng thời đều được chuyển thành update giống hệt `ON CONFLICT`. Unique constraint và chính sách xử lý lỗi cạnh tranh vẫn cần thiết.
+Oracle `MERGE` expresses two branches based on a match condition, but you should not infer that all concurrent insert races are turned into updates identically to `ON CONFLICT`. Unique constraints and concurrency error-handling policies are still required.
 
-SQL Server cũng có `MERGE` và có thể dùng các mô hình UPDATE/INSERT được thiết kế theo giao dịch, khóa và ràng buộc phù hợp. Lựa chọn cần xét hành vi cạnh tranh, trigger và đặc tính của phiên bản đang hỗ trợ.
+SQL Server also has `MERGE` and can use UPDATE/INSERT patterns designed around appropriate transactions, locking, and constraints. The choice should consider concurrency behavior, triggers, and characteristics of the supported version.
 
-Một mô hình hai câu lệnh không được bảo vệ vẫn có race:
+An unprotected two-statement pattern still has a race:
 
 ```text
-UPDATE chưa khớp hàng
-    --> giao dịch khác INSERT cùng khóa
-    --> INSERT của giao dịch hiện tại gặp xung đột
+UPDATE matches no row
+    --> another transaction INSERTs the same key
+    --> current transaction's INSERT hits a conflict
 ```
 
-Không gọi một thao tác là “upsert” rồi coi tính nguyên tử và hành vi chờ/khóa đã tự giống nhau giữa các vendor. Hãy kiểm thử hai giao dịch cùng thao tác một khóa trên từng hệ mục tiêu.
+Do not call an operation "upsert" and assume atomicity and wait/lock behavior are automatically identical across vendors. Test two transactions operating concurrently on the same key against each target engine.
 
-## 7. Upsert không tự bảo vệ mọi lost update
+## 7. Upsert Does Not Automatically Prevent All Lost Updates
 
-Một upsert có thể xử lý việc hàng tồn tại hay chưa, nhưng nhánh update vẫn có thể ghi đè một giá trị mới hơn theo chính sách đã viết.
+An upsert handles whether a row exists yet, but the update branch can still overwrite a newer value depending on the written policy.
 
-Nếu yêu cầu là “chỉ cập nhật khi version còn đúng”, cần đưa điều kiện phiên bản hoặc cơ chế cạnh tranh tương ứng vào thiết kế. Nếu yêu cầu là “chỉ thêm”, không chọn nhánh ghi đè để tiện xử lý trùng khóa.
+If the requirement is "update only when the version still matches," include the version condition or an appropriate concurrency mechanism in the design. If the requirement is "insert only," do not choose an overwriting branch just as a shortcut to handle duplicate keys.
 
-Các quy tắc collation, null và chuẩn hóa code cũng ảnh hưởng việc phát hiện xung đột. Các biến thể SQL chỉ tương đương khi schema cùng thể hiện ý nghĩa duy nhất mà nghiệp vụ muốn.
+Collation, null rules, and code normalization also affect conflict detection. SQL variants are equivalent only when schemas express the exact uniqueness semantics the business requires.
 
-## 8. Sinh khóa: schema và cách lấy khóa là hai quyết định
+## 8. Key Generation: Schema and Retrieval Are Two Decisions
 
-| Hệ quản trị | Cơ chế sinh khóa thường gặp | Cách nhận lại thường cần xem xét |
+| Database Engine | Common Key Generation Mechanism | Retrieval Approach to Consider |
 |---|---|---|
-| PostgreSQL | Identity hoặc sequence | JDBC generated keys, `RETURNING` |
+| PostgreSQL | Identity or sequence | JDBC generated keys, `RETURNING` |
 | MySQL | `AUTO_INCREMENT` | JDBC generated keys |
-| SQL Server | `IDENTITY` hoặc sequence | JDBC generated keys, `OUTPUT` |
-| Oracle | Identity ở phiên bản hỗ trợ hoặc sequence | JDBC generated keys theo driver, sequence/selectKey, cơ chế RETURNING phù hợp |
+| SQL Server | `IDENTITY` or sequence | JDBC generated keys, `OUTPUT` |
+| Oracle | Identity in supported versions or sequence | Driver-specific JDBC generated keys, sequence/selectKey, appropriate RETURNING mechanism |
 
-Những cơ chế này không có cú pháp và hợp đồng driver hoàn toàn giống nhau. Cần chọn kiểu Java đủ chứa miền giá trị của cột; không mặc định mọi kiểu số ở database luôn vừa `Integer` hoặc `Long`.
+These mechanisms do not share completely identical syntax and driver contracts. Choose a Java type wide enough for the column's value range; do not assume every numeric database column always fits in `Integer` or `Long`.
 
-Một câu Mapper trả `int` khi insert thường trả số hàng tác động, không phải ID vừa sinh. Muốn lấy ID, phải cấu hình đường trả khóa hoặc dùng statement trả dữ liệu rõ ràng.
+A Mapper insert returning `int` normally returns the affected row count, not the generated ID. To retrieve the ID, configure a key-return path or use a statement that explicitly returns data.
 
-## 9. JDBC generated keys với MyBatis
+## 9. JDBC Generated Keys with MyBatis
 
-Giả sử model `ProductRow` có `Long id`, `String code`, `String name` và accessor phù hợp; phương thức Mapper nhận model trực tiếp:
+Suppose model `ProductRow` has `Long id`, `String code`, `String name`, and appropriate accessors; the Mapper method takes the model directly:
 
 ```java
 int insert(ProductRow product);
@@ -215,7 +215,7 @@ int insert(ProductRow product);
 </insert>
 ```
 
-MyBatis yêu cầu JDBC trả khóa được sinh và gán vào `product.id` theo cấu hình, nếu driver/statement hỗ trợ đúng hợp đồng này.
+MyBatis asks JDBC to return the generated key and assigns it to `product.id` per configuration, provided the driver/statement properly supports this contract.
 
 ```java
 ProductRow product = new ProductRow();
@@ -226,15 +226,15 @@ int affected = mapper.insert(product);
 Long generatedId = product.getId();
 ```
 
-Nếu phương thức nhận model qua `@Param("product")`, đường dẫn thuộc tính có thể cần là `keyProperty="product.id"`, đồng thời tham số SQL cũng dùng cấu trúc phù hợp. Tên property là đường trong đối tượng Java, còn `keyColumn` là tên cột được driver trả về.
+If the method accepts the model via `@Param("product")`, the property path may need to be `keyProperty="product.id"`, with SQL parameters using the matching structure as well. Property name is the path in the Java object, whereas `keyColumn` is the column name returned by the driver.
 
-Không dùng `SELECT MAX(id)` để tìm hàng vừa tạo. Một giao dịch khác có thể đã sinh một khóa lớn hơn giữa các bước, khiến mã gọi nhận ID của hàng khác.
+Do not use `SELECT MAX(id)` to find the newly created row. Another transaction could generate a larger key in between steps, causing the caller to receive another row's ID.
 
-Với batch hoặc insert nhiều hàng, cần kiểm tra số khóa trả về và cách chúng được ghép với các đối tượng đầu vào. Đừng suy luận hành vi của insert một hàng tự mở rộng đúng cho mọi batch/driver.
+For batch or multi-row inserts, check the number of returned keys and how they are matched to input objects. Do not assume single-row insert behavior automatically extends cleanly to every batch/driver combination.
 
-## 10. PostgreSQL RETURNING: statement ghi trả result set
+## 10. PostgreSQL RETURNING: Write Statement Returning a Result Set
 
-Một cách khác là trả trực tiếp dữ liệu từ lệnh ghi:
+Another approach is returning data directly from the write command:
 
 ```xml
 <select id="insertReturning"
@@ -254,15 +254,15 @@ Mapper:
 ProductRow insertReturning(ProductRow input);
 ```
 
-Thẻ `<select>` ở đây phục vụ việc nhận result set; statement bên trong vẫn thay đổi dữ liệu. Thuộc tính `affectData` cần được hỗ trợ bởi phiên bản MyBatis đang dùng và được đặt đúng để mô tả tác động ghi cho cơ chế phiên/giao dịch.
+The `<select>` tag here serves to receive a result set; the statement inside still modifies data. The `affectData` attribute must be supported by the MyBatis version in use and set properly to describe the write effect to session/transaction management.
 
-`flushCache` và `useCache` được đặt tường minh vì không muốn một lệnh insert trả dữ liệu bị xem như truy vấn đọc có thể phục vụ từ cache.
+`flushCache` and `useCache` are set explicitly so an insert returning data is not treated as a read query eligible to be served from cache.
 
-SQL Server có `OUTPUT INSERTED...` cho những nhu cầu tương ứng, nhưng cú pháp, trigger và các giới hạn statement cần được kiểm tra riêng. Oracle `RETURNING ... INTO` có hợp đồng nhận giá trị khác, không sao chép nguyên cách viết `RETURNING` của PostgreSQL vào một `<select>` rồi kỳ vọng tương đương.
+SQL Server has `OUTPUT INSERTED...` for corresponding needs, though syntax, triggers, and statement limits must be checked separately. Oracle `RETURNING ... INTO` has a different value-retrieval contract; do not copy PostgreSQL's `RETURNING` syntax directly into a `<select>` expecting equivalence.
 
-## 11. Oracle sequence và selectKey
+## 11. Oracle Sequences and selectKey
 
-Nếu ứng dụng dùng sequence để lấy ID trước khi insert:
+If the application uses a sequence to obtain an ID before inserting:
 
 ```xml
 <insert id="insertWithSequence" parameterType="example.catalog.ProductRow">
@@ -275,46 +275,46 @@ Nếu ứng dụng dùng sequence để lấy ID trước khi insert:
 </insert>
 ```
 
-Ví dụ giả định sequence đã tồn tại, model có property `id` và schema cho phép ứng dụng cung cấp ID theo cơ chế này. Nó là một phương án thiết kế khóa, không phải đoạn bổ sung bắt buộc cho một cột identity đã được cấu hình theo chính sách khác.
+The example assumes the sequence already exists, the model has property `id`, and the schema allows the application to supply the ID via this mechanism. It is a key-design choice, not a mandatory add-on for an identity column configured under another policy.
 
-`selectKey` chạy trước để gán ID; insert dùng chính ID đó. Với các vendor khác, truy vấn sequence và cú pháp cần thay tương ứng.
+`selectKey` runs beforehand to populate the ID; the insert uses that exact ID. For other vendors, sequence queries and syntax must be adjusted accordingly.
 
-Một ID đã được cấp không chứng minh insert đã thành công hoặc giao dịch đã commit. Rollback cũng không có nghĩa các giá trị sequence/identity sẽ được tái sử dụng liên tục, và MyBatis không tự xóa mọi ID đã gán trong đối tượng Java.
+An issued ID does not prove the insert succeeded or the transaction committed. A rollback also does not mean sequence/identity values will be reused contiguously, and MyBatis does not automatically clear every ID already populated on Java objects.
 
-Không dùng tính liên tục của ID để đếm dữ liệu hoặc suy ra thứ tự commit của các giao dịch.
+Do not use ID contiguity to count records or infer commit ordering across transactions.
 
-## 12. Giữ hợp đồng Mapper nhất quán giữa các biến thể
+## 12. Keeping the Mapper Contract Consistent Across Variants
 
-Khi một phương thức được hỗ trợ ở nhiều vendor, cần thống nhất:
+When a method is supported across multiple vendors, align on:
 
-- Các trường đầu vào bắt buộc và cách xử lý null.
-- Thứ tự, giới hạn và hình dạng kết quả của phân trang.
-- Upsert có quyền thay đổi hàng cũ hay chỉ bỏ qua xung đột.
-- Service có cần biết nhánh insert/update không.
-- ID được gán vào tham số hay trả trong một đối tượng kết quả.
-- Loại lỗi và chính sách giao dịch khi cạnh tranh.
+- Required input fields and null handling.
+- Ordering, limits, and result shape of pagination.
+- Whether upsert may modify an existing row or only ignore conflicts.
+- Whether the service needs to know the insert vs. update branch.
+- Whether the ID is populated on the parameter or returned in a result object.
+- Error categories and transaction policies under concurrency.
 
-Nếu không thể giữ cùng hợp đồng bằng một mapped statement đơn giản, có thể tách lớp điều phối persistence phù hợp. Không ép mọi dialect vào một kiểu trả `int` rồi diễn giải số đó giống nhau dù driver báo theo các quy ước khác nhau.
+If the same contract cannot be maintained with a simple mapped statement, split an appropriate persistence orchestration layer. Do not force every dialect into an `int` return type and interpret that number uniformly even though drivers report it under different conventions.
 
-Một biến thể không được hỗ trợ nên được phát hiện rõ. Fallback SQL chỉ nên tồn tại khi nó thực sự đúng với những môi trường mà fallback có thể được chọn.
+An unsupported variant should be detected clearly. Fallback SQL should exist only when it is genuinely valid for the environments where that fallback can be selected.
 
-## 13. Ma trận kiểm thử cần bao phủ hành vi
+## 13. Test Matrix Covering Behavior
 
-| Nhóm | Trường hợp quan trọng |
+| Group | Important Cases |
 |---|---|
-| Phân trang | Trang đầu/cuối, giá trị sắp xếp trùng, offset sâu, tham số không hợp lệ |
-| Upsert | Chưa có hàng, đã có hàng, dữ liệu không đổi, nhiều unique key, hai giao dịch cùng khóa |
-| Sinh khóa | Một hàng, nhiều hàng/batch, kiểu khóa, keyProperty có wrapper tham số |
-| Giao dịch | Lỗi trước commit, rollback sau khi ID đã được gán, lỗi ở lúc flush/commit |
-| Mapping | Cùng trường kết quả và cùng ý nghĩa số liệu/thời gian giữa các vendor |
-| Cấu hình | Database ID đúng, statement riêng được chọn, fallback đúng hoặc báo không hỗ trợ |
+| Pagination | First/last page, tied sort keys, deep offset, invalid parameters |
+| Upsert | Row absent, row present, unchanged data, multiple unique keys, two transactions on the same key |
+| Key generation | Single row, multi-row/batch, key type, keyProperty with parameter wrapper |
+| Transaction | Failure before commit, rollback after ID populated, failure at flush/commit |
+| Mapping | Same result fields and same numeric/temporal semantics across vendors |
+| Configuration | Correct database ID, specific statement selected, valid fallback or unsupported failure |
 
-Kiểm thử cần dùng phiên bản máy chủ và JDBC driver đại diện cho các môi trường được hỗ trợ. Chế độ tương thích của một cơ sở dữ liệu thử không chứng minh mọi cú pháp, generated keys hoặc hành vi khóa của hệ quản trị đích.
+Tests must use server versions and JDBC drivers representative of supported environments. A compatibility mode in a test database does not prove every syntax, generated-key behavior, or locking behavior of the target database engine.
 
-Với upsert cạnh tranh, xem trạng thái cuối và hợp đồng kết quả sau khi các giao dịch đã hoàn tất, không chỉ kiểm tra câu SQL không báo lỗi trong một lần chạy đơn luồng.
+For concurrent upserts, inspect the final state and result contract after transactions complete, rather than merely checking that SQL executes without error in a single-threaded run.
 
-## 14. Nguyên tắc triển khai
+## 14. Implementation Principles
 
-Tách rõ hợp đồng nghiệp vụ với cú pháp vendor, viết các biến thể cần thiết và chọn chúng bằng cấu hình MyBatis có chủ đích. Phân trang cần cùng thứ tự, upsert cần cùng chính sách xung đột và sinh khóa cần một đường nhận ID được driver hỗ trợ.
+Separate the business contract from vendor syntax, write the needed variants, and select them intentionally via MyBatis configuration. Pagination needs the same ordering, upserts need the same conflict policy, and key generation needs a driver-supported ID-retrieval path.
 
-Kiểm chứng từng biến thể bằng truy vấn cùng giao dịch thật. Khi những khác biệt này được thể hiện rõ, ứng dụng có thể giữ API Java nhất quán mà vẫn chủ động kiểm soát chính xác SQL trên mỗi hệ quản trị.
+Verify every variant using real queries and transactions. When these differences are made explicit, the application can keep a consistent Java API while maintaining precise control over SQL on each database engine.

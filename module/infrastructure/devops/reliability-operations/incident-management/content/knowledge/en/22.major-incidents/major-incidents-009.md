@@ -1,315 +1,311 @@
-# Quản lý ca làm việc, nghỉ ngơi và chuyển giao trong sự cố kéo dài
+# Managing Shifts, Rest, and Handovers During Prolonged Incidents
 
-> **Mô-đun:** DEVOPS_INCIDENT_MANAGEMENT  
-> **Chương:** Sự cố nghiêm trọng
+> **Module:** DEVOPS_INCIDENT_MANAGEMENT  
+> **Chapter:** Major Incidents
 
-Một sự cố nghiêm trọng có thể kéo dài qua nhiều giờ, nhiều ca trực hoặc nhiều ngày. Trong thời gian đó, đội ứng phó phải duy trì khả năng ra quyết định, điều tra và giảm thiểu, đồng thời bảo đảm người tham gia có thể nghỉ ngơi và bàn giao trách nhiệm an toàn. Nếu một người giữ vai trò điều phối quá lâu, thiếu ngủ hoặc phải theo dõi nhiều luồng thông tin liên tục, chất lượng phán đoán và khả năng phát hiện rủi ro sẽ suy giảm.
+A major incident can span hours, multiple shifts, or several days. Throughout that span, the response organization must sustain sharp decision making, investigation, and mitigation while ensuring responders can rest and hand off accountability safely. When one person holds a coordination role too long, misses sleep, or monitors multiple streams nonstop, judgment and risk detection degrade sharply.
 
-Quản lý ca làm việc trong incident không chỉ là thay người trực. Đó là cách duy trì **tính liên tục của chỉ huy, quyền sở hữu hành động, tri thức tình huống và cam kết truyền thông** khi con người luân phiên. Một lần bàn giao tốt giúp người nhận hiểu trạng thái hiện tại, lý do của các quyết định, điều gì cần làm tiếp và những rủi ro không được bỏ sót.
+Incident shift management is more than swapping names on an on-call schedule. It is how you preserve **continuity of command, action ownership, situational context, and communication commitments** across human rotations. A clean handover equips incoming responders to grasp current state, why active choices were made, what happens next, and which hazards cannot be missed.
 
-Bài học này thuộc năng lực quản lý sự cố dịch vụ: phát hiện, phân cấp ảnh hưởng, tổ chức Incident Command, điều tra, giảm thiểu, xác nhận khôi phục, truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó. Nội dung tập trung vào các sự cố kéo dài, nơi lịch ca, thời gian nghỉ và chuyển giao là một phần của năng lực ứng phó.
+This lesson belongs to service incident management capabilities: detection, impact classification, Incident Command, investigation, mitigation, recovery verification, emergency communications, blameless postmortems, runbook improvement, and drills. It concentrates on prolonged incidents where shift schedules, rest, and handovers are integral parts of response capability.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài học, người học có thể:
+After completing this lesson, learners will be able to:
 
-1. Thiết kế lịch ca và luân phiên vai trò phù hợp với thời lượng, mức độ căng thẳng và quy định của tổ chức.
-2. Nhận biết dấu hiệu mệt mỏi có thể làm giảm chất lượng quyết định và chủ động yêu cầu hỗ trợ hoặc nghỉ.
-3. Duy trì quyền chỉ huy, quyền quyết định và ownership trong lúc đổi ca.
-4. Chuẩn bị và thực hiện bàn giao hai chiều giữa người giao và người nhận.
-5. Sử dụng incident log, timeline, decision log, action tracker và status update để bảo toàn bối cảnh.
-6. Xác định thời điểm bàn giao, thời gian overlap và các điều kiện không được để trống vai trò.
-7. Xử lý bàn giao khi tình hình đang biến động, có hành động rủi ro cao hoặc đang chờ quyết định khẩn cấp.
-8. Tổ chức nghỉ ngơi, luân phiên và chuyển giao mà vẫn giữ an toàn, bảo mật và chất lượng truyền thông.
+1. Design shift schedules and role rotations suited to incident duration, cognitive load, and organizational policy.
+2. Recognize signs of fatigue that erode decision quality and proactively ask for relief or rest.
+3. Preserve command authority, decision rights, and ownership across shift boundaries.
+4. Prepare and conduct two-way handovers between outgoing and incoming responders.
+5. Use incident logs, timelines, decision logs, action trackers, and status updates to carry context cleanly.
+6. Set handover timing, overlap windows, and non-vacant coverage rules for critical roles.
+7. Execute handovers while situations shift rapidly, high-risk actions run, or urgent decisions await approval.
+8. Organize rest, rotation, and transfer while upholding safety, security, and communication quality.
 
-## 2. Vì sao sự cố kéo dài cần quản lý ca riêng?
+## 2. Why Prolonged Incidents Require Dedicated Shift Management
 
-Trong một sự cố ngắn, người trực đầu tiên có thể theo dõi từ lúc phát hiện đến khi khôi phục. Với incident kéo dài, cách làm đó tạo ra rủi ro:
+In a short incident, the first responder can often stay from detection through recovery. In prolonged events, that approach introduces severe hazards:
 
-- Người giữ vai trò liên tục bị gián đoạn giấc ngủ và thời gian hồi phục.
-- Sự chú ý giảm, khiến tín hiệu quan trọng bị bỏ qua hoặc một giả thuyết cũ tiếp tục được tin dù bằng chứng đã đổi.
-- Nhiều quyết định được lưu trong trí nhớ hoặc tin nhắn riêng, không có hồ sơ chung.
-- Các nhóm ở múi giờ khác nhau không có cùng bức tranh tình hình.
-- Người thay ca không biết vì sao một biện pháp giảm thiểu được chọn hoặc rủi ro nào đang được chấp nhận.
-- Cam kết cập nhật cho khách hàng, lãnh đạo hoặc bộ phận hỗ trợ có thể bị quên khi người phụ trách rời ca.
+- Continuous role-holders suffer sleep loss and miss recovery periods.
+- Attention narrows, causing responders to miss vital signals or cling to outdated hypotheses despite shifting evidence.
+- Key decisions live solely in memory or private DMs rather than shared records.
+- Teams across time zones lose a unified situational picture.
+- Incoming shifts do not know why a mitigation was picked or which residual risks were accepted.
+- Commitments made to customers, leadership, or support are forgotten when the owner steps away.
 
-Mục tiêu của quản lý ca là duy trì **năng lực ứng phó bền vững**. Đội cần đủ người để điều tra và quyết định, đủ thời gian nghỉ để giảm sai sót do mệt mỏi, và đủ tài liệu để không phụ thuộc vào trí nhớ của một cá nhân.
+Shift management aims to sustain **durable response capacity**. Teams need enough staffing to investigate and decide, enough rest to curb fatigue-driven mistakes, and crisp documentation so continuity never hinges on one person's memory.
 
-## 3. Nguyên tắc tổ chức ca và nghỉ ngơi
+## 3. Principles of Shift and Rest Organization
 
-### 3.1. Tổ chức theo vai trò và năng lực
+### 3.1. Organize by Role and Capability
 
-Lịch ca nên xác định người dự phòng cho các vai trò quan trọng như Incident Commander (IC), Technical Lead, Communications Lead và Scribe. Người thay thế cần có quyền truy cập, kiến thức và thẩm quyền phù hợp. Một danh sách tên mà không có xác nhận sẵn sàng hoặc không có quyền thực hiện công việc sẽ không bảo đảm tính liên tục.
+Shift plans should identify backups for critical roles such as Incident Commander (IC), Technical Lead, Communications Lead, and Scribe. Substitutes need matching access rights, familiarity, and decision authority. A roster of names lacking confirmed availability or proper permissions will not deliver continuity.
 
-### 3.2. Không để vai trò quan trọng mất chủ sở hữu
+### 3.2. Never Leave Critical Roles Unowned
 
-Mỗi vai trò cần có một người đang giữ trách nhiệm và một người nhận thay thế đã được chỉ định. Trong thời điểm chuyển ca, phải xác định rõ ai đang có quyền quyết định. Tránh trạng thái cả người cũ lẫn người mới đều nghĩ người kia đang điều phối.
+Every critical role needs an active owner and a designated successor. During shift transitions, make explicit who holds decision authority at that exact moment—never leave both outgoing and incoming leads assuming the other is commanding.
 
-### 3.3. Nghỉ ngơi là một biện pháp giảm rủi ro vận hành
+### 3.3. Rest Is an Operational Risk-Control Measure
 
-Mệt mỏi có thể làm giảm khả năng tập trung, trí nhớ làm việc, kiểm soát cảm xúc và đánh giá rủi ro. Cho phép người tham gia báo mệt, rời ca và nghỉ ngơi theo kế hoạch là một phần của ứng phó chuyên nghiệp. Không đánh giá cam kết của cá nhân dựa trên việc họ có thức xuyên đêm hay không.
+Fatigue impairs focus, working memory, emotional regulation, and risk evaluation. Empowering participants to flag tiredness, rotate off, and rest per plan is part of professional incident operations. Never judge someone's commitment by whether they pulled an all-nighter.
 
-### 3.4. Không dùng một lịch cố định cho mọi incident
+### 3.4. Do Not Force One Fixed Shift Length on Every Incident
 
-Thời lượng ca, thời gian nghỉ tối thiểu, giới hạn giờ làm, quy tắc trực đêm và yêu cầu nghỉ bù phải theo chính sách nhân sự, quy định pháp luật áp dụng và đặc thù công việc. Bài học này không đưa ra một con số giờ chung. IC hoặc người phụ trách vận hành cần phối hợp với quản lý trực, nhân sự hoặc bộ phận liên quan để lập lịch phù hợp.
+Shift duration, minimum rest intervals, hour caps, overnight rules, and comp-time policies must follow HR policy, applicable labor regulations, and workload demands. This lesson prescribes no single universal hour count. The IC or ops coordinator aligns with direct managers, HR, or staffing leads to schedule appropriately.
 
-### 3.5. Chuyển giao trách nhiệm phải có xác nhận
+### 3.5. Accountability Transfers Only Upon Confirmation
 
-Bàn giao chỉ hoàn tất khi người nhận xác nhận đã tiếp nhận vai trò, hiểu tình trạng và biết hành động tiếp theo. Gửi một tin nhắn rồi rời ca không phải là bàn giao đầy đủ.
+A handover finishes only when the incoming responder confirms taking the role, understands current state, and knows next steps. Dropping a quick chat message and logging off is never an adequate handover.
 
-## 4. Thiết kế cấu trúc ca cho incident
+## 4. Designing Incident Shift Structures
 
-Cấu trúc ca phải phản ánh quy mô và độ phức tạp của sự cố. Với incident nhỏ, một người có thể kiêm nhiệm một số vai trò nếu chính sách cho phép. Với incident nghiêm trọng, nên tách vai trò để giảm tải nhận thức và tạo kiểm tra chéo.
+Shift structure should mirror incident scale and complexity. In small events, one person can wear multiple hats if policy permits. In major incidents, split roles to cut cognitive load and create cross-checks.
 
-| Vai trò | Trách nhiệm trong ca | Điểm cần bàn giao |
+| Role | In-Shift Duties | Handover Essentials |
 |---|---|---|
-| **Incident Commander (IC)** | Điều phối tổng thể, đặt ưu tiên, phân công, quyết định và escalation | Severity, mục tiêu incident, quyết định còn hiệu lực, rủi ro, owner và cam kết tiếp theo |
-| **Technical Lead** | Điều phối điều tra kỹ thuật và biện pháp giảm thiểu | Facts, hypotheses, kết quả kiểm tra, thay đổi đã thực hiện và rollback/stop condition |
-| **Communications Lead** | Quản lý thông điệp theo nhóm người nhận | Nội dung đã gửi, người nhận, thời điểm cập nhật tiếp, điều chưa được công bố |
-| **Scribe** | Ghi timeline, decision log, action tracker và liên kết evidence | Hồ sơ mới nhất, mục chưa ghi, action quá hạn và vị trí lưu trữ |
-| **Service Owner / SME** | Cung cấp hiểu biết sâu về service và dependency | Trạng thái service, giới hạn vận hành, người liên hệ và việc đang chờ |
-| **Operations / On-call** | Thực hiện kiểm tra và hành động theo runbook, theo dõi telemetry | Trạng thái hệ thống, quyền truy cập, lệnh/thao tác đã chạy và kết quả |
+| **Incident Commander (IC)** | Overall coordination, priorities, tasking, decisions, escalations | Severity, incident objective, active decisions, risks, owners, next commitments |
+| **Technical Lead** | Technical investigation & mitigation coordination | Facts, hypotheses, test outcomes, applied changes, rollback/stop conditions |
+| **Communications Lead** | Audience-tailored messaging | Sent updates, recipients, next due times, what stays unpublished |
+| **Scribe** | Timeline, decision log, action tracker, evidence links | Latest records, unlogged gaps, overdue actions, storage paths |
+| **Service Owner / SME** | Deep service and dependency context | Service health, operational bounds, contacts, pending waits |
+| **Operations / On-call** | Runbook checks/actions, telemetry monitoring | System state, permissions, executed commands/results |
 
-Không phải vai trò nào cũng cần đổi ca cùng một thời điểm. Ví dụ, Technical Lead có thể cần overlap với người mới để giải thích trạng thái một thay đổi đang triển khai; Communications Lead có thể giữ nguyên qua một lần cập nhật quan trọng nếu chính sách và tải công việc cho phép. IC chịu trách nhiệm bảo đảm mỗi vai trò đều có chủ sở hữu rõ ràng.
+Not every role must rotate at the exact same minute. For example, a Technical Lead may need longer overlap to brief an ongoing rollout; Communications Lead might finish a scheduled update before rotating if workload and policy allow. The IC ensures every role retains a clear owner.
 
-### Sơ đồ luân phiên và tính liên tục
+### Rotation and Continuity Flow
 
 ~~~mermaid
 flowchart TD
-    A["Ca hiện tại: IC, Technical Lead, Comms, Scribe"] --> B["Chuẩn bị hồ sơ và xác nhận người thay thế"]
-    B --> C["Overlap: đọc status, timeline, decisions, actions và risks"]
-    C --> D{"Người nhận xác nhận hiểu và nhận trách nhiệm?"}
-    D -- "Chưa" --> E["Làm rõ, bổ sung hồ sơ hoặc gọi người hỗ trợ"]
+    A["Current shift: IC, Technical Lead, Comms, Scribe"] --> B["Prepare records and confirm incoming replacements"]
+    B --> C["Overlap: review status, timeline, decisions, actions, and risks"]
+    C --> D{"Incoming responder confirms understanding and accepts role?"}
+    D -- "Not yet" --> E["Clarify, complete missing records, or page backup support"]
     E --> C
-    D -- "Rồi" --> F["Công bố thay đổi vai trò và thời điểm hiệu lực"]
-    F --> G["Ca mới tiếp tục điều phối theo mục tiêu hiện tại"]
-    G --> H["Ca cũ nghỉ ngơi; sẵn sàng liên hệ theo chính sách nếu cần"]
+    D -- "Yes" --> F["Announce role transfer and effective timestamp"]
+    F --> G["New shift continues coordination toward active objectives"]
+    G --> H["Outgoing shift rests; reachable strictly per on-call policy if needed"]
 ~~~
 
-Sơ đồ chỉ mô tả nguyên tắc bàn giao. Cơ chế liên hệ lại người đã rời ca phải tôn trọng thời gian nghỉ và quy định on-call của tổ chức; không mặc định người vừa bàn giao vẫn luôn sẵn sàng làm việc.
+This diagram illustrates handover principles. Reaching back out to off-shift responders must respect rest windows and on-call rules—never assume someone who just rotated off remains constantly available.
 
-## 5. Lập kế hoạch ca và người dự phòng
+## 5. Planning Shifts and Backups Early
 
-Khi incident có dấu hiệu kéo dài, IC hoặc Incident Management Team nên lập kế hoạch ca trước khi người tham gia bắt đầu kiệt sức. Kế hoạch cần có:
+Once an incident looks likely to drag on, the IC or Incident Management Team builds a shift plan before responders hit exhaustion. Include:
 
-- Danh sách vai trò và người giữ vai trò hiện tại.
-- Người thay thế chính và người dự phòng nếu người đó không sẵn sàng.
-- Thời điểm bắt đầu/kết thúc dự kiến và khoảng overlap.
-- Yêu cầu về kỹ năng, quyền truy cập và quyền quyết định.
-- Người quản lý lịch trực hoặc điều phối nhân sự.
-- Cách xử lý khi người thay thế không phản hồi.
-- Phương án duy trì vai trò trong lúc thiếu nhân sự.
-- Quy tắc nghỉ, nghỉ bù và giới hạn liên hệ ngoài ca.
+- Active roles and current holders.
+- Primary replacements plus backups if someone is unavailable.
+- Planned start/end times and overlap windows.
+- Required skills, access rights, and decision authorities.
+- Who manages the roster or staffing coordination.
+- Escalation when a scheduled replacement does not respond.
+- Interim coverage plans during staffing gaps.
+- Rest rules, recovery time, and off-shift contact limits.
 
-### Ma trận năng lực và dự phòng
+### Capability and Backup Matrix
 
-| Vai trò | Người hiện tại | Người thay thế | Người dự phòng | Đã xác nhận sẵn sàng? |
+| Role | Current Holder | Primary Replacement | Backup | Readiness Confirmed? |
 |---|---|---|---|---|
-| IC | IC-A | IC-B | Duty Manager | Có/Chưa |
-| Technical Lead | TL-A | TL-B | Service Owner | Có/Chưa |
-| Communications Lead | Comms-A | Comms-B | Support Lead | Có/Chưa |
-| Scribe | Scribe-A | Scribe-B | Operations Coordinator | Có/Chưa |
+| IC | IC-A | IC-B | Duty Manager | Yes/No |
+| Technical Lead | TL-A | TL-B | Service Owner | Yes/No |
+| Communications Lead | Comms-A | Comms-B | Support Lead | Yes/No |
+| Scribe | Scribe-A | Scribe-B | Operations Coordinator | Yes/No |
 
-Bảng trên là mẫu. Không điền tên người chưa xác nhận khả năng tham gia. Thông tin liên hệ, lịch trực và quyền truy cập cần được lưu trong hệ thống nội bộ phù hợp.
+Sample template only. Never enter names without confirming availability. Keep real contact info, rotas, and permissions inside approved internal tooling.
 
-### Khi thiếu người
+### Handling Staffing Shortfalls
 
-Nếu không có người thay thế đủ năng lực, báo cấp quản lý trực hoặc người chịu trách nhiệm staffing để bổ sung. IC cần giảm số luồng công việc song song, ưu tiên bảo vệ dịch vụ và phân công rõ ràng. Không tự động kéo dài ca của một cá nhân chỉ vì chưa tìm được người thay thế; phải đánh giá rủi ro, thẩm quyền và phương án hỗ trợ.
+If no qualified replacement exists, escalate to duty management or staffing coordinators for reinforcements. The IC narrows parallel workstreams, prioritizes service protection, and keeps assignments tight. Never silently extend someone's shift merely because no replacement appeared—assess risk, authority, and relief options formally.
 
-## 6. Nhận biết và quản lý mệt mỏi
+## 6. Recognizing and Managing Fatigue
 
-Mệt mỏi không phải lúc nào cũng thể hiện bằng việc một người nói rằng họ buồn ngủ. Các dấu hiệu có thể gồm:
+Fatigue rarely arrives simply as someone announcing "I'm sleepy." Watch for:
 
-- Đọc lại cùng một thông tin nhiều lần nhưng khó nhớ.
-- Bỏ sót bước trong runbook hoặc lặp lại thao tác đã thử.
-- Khó theo dõi cuộc trao đổi, phản ứng chậm hoặc nhầm thứ tự sự kiện.
-- Đưa ra quyết định vội, thay đổi ưu tiên liên tục hoặc bám chặt một giả thuyết.
-- Dễ cáu gắt, giảm khả năng lắng nghe hoặc giao tiếp thiếu rõ ràng.
-- Không nhận ra mình cần nghỉ hoặc ngại yêu cầu người khác thay thế.
+- Re-reading the same details repeatedly without retaining them.
+- Skipping runbook steps or repeating already-tried actions.
+- Struggling to follow discussions, lagging responses, or scrambling event sequences.
+- Making rash calls, thrashing priorities, or fixating on one hypothesis.
+- Irritability, poor listening, or clipped, ambiguous communication.
+- Failing to realize they need rest or hesitating to ask for relief.
 
-Khi thấy các dấu hiệu này, hãy trao đổi trực tiếp và tôn trọng. Người quản lý ca có thể đề xuất đổi nhiệm vụ, thêm người kiểm tra chéo, tạm ngừng công việc rủi ro cao hoặc tổ chức bàn giao. Nếu người tham gia cảm thấy không đủ tỉnh táo để tiếp tục một nhiệm vụ an toàn, họ cần có thể báo điều đó mà không bị quy kết.
+Raise concerns directly and respectfully when spotting these signs. Shift leads can swap tasks, add peer review, pause high-risk operations, or trigger handover. Responders must feel safe speaking up when too tired to execute safely, with zero stigma.
 
-### Biện pháp hỗ trợ
+### Supportive Practices
 
-- Lên lịch nghỉ và thay ca chủ động, không chờ đến lúc có lỗi.
-- Bảo đảm người nghỉ có thể rời kênh incident và giảm gián đoạn theo chính sách.
-- Có người dự phòng để xử lý escalation trong lúc người khác nghỉ.
-- Tránh giao một người đồng thời theo dõi dashboard, ghi chép, họp và thực hiện thay đổi production kéo dài.
-- Với hành động có hậu quả lớn, dùng review hoặc xác nhận chéo theo runbook.
-- Ghi lại trạng thái bàn giao trước khi người tham gia nghỉ.
+- Schedule breaks and rotations proactively rather than waiting for errors.
+- Let resting staff mute incident channels and minimize interruptions per policy.
+- Keep backups available to field escalations while primaries rest.
+- Avoid assigning one person to simultaneously watch dashboards, scribe, stay on calls, and execute prolonged production edits.
+- Require peer review or cross-checks for high-impact steps per runbook.
+- Capture handover state cleanly prior to rest breaks.
 
-Không dùng checklist này để chẩn đoán sức khỏe cá nhân. Nếu người tham gia cần hỗ trợ y tế hoặc điều chỉnh công việc, xử lý theo quy trình phù hợp của tổ chức.
+Never use this list to make personal medical diagnoses. If someone needs medical care or workplace accommodations, follow appropriate HR/organizational workflows.
 
-## 7. Chuẩn bị hồ sơ trước khi bàn giao
+## 7. Preparing Records Before Handover
 
-Hồ sơ phải giúp người nhận tiếp tục công việc mà không cần hỏi lại từ đầu. Trước khi bàn giao, rà soát ít nhất các mục sau:
+Documentation must let the incoming shift resume immediately without re-asking basic history. Review at least these items prior to handover:
 
-| Thành phần | Nội dung cần có |
+| Component | Required Content |
 |---|---|
-| **Incident summary** | ID, severity hiện tại, thời điểm bắt đầu, trạng thái và mục tiêu ưu tiên |
-| **Impact** | Hành trình/service/region/tenant bị ảnh hưởng, số liệu đã xác nhận và phần chưa rõ |
-| **Current status** | Điều gì đang xảy ra ngay lúc bàn giao; xu hướng tăng, giảm hay ổn định |
-| **Timeline** | Sự kiện chính, mốc quyết định, deploy, mitigation và cập nhật truyền thông |
-| **Facts** | Quan sát đã xác nhận cùng nguồn, thời gian và phạm vi |
-| **Hypotheses** | Giả thuyết, confidence, bằng chứng ủng hộ/trái chiều và trạng thái kiểm tra |
-| **Unknowns** | Câu hỏi quan trọng, owner và bước xác minh |
-| **Decisions** | Quyết định còn hiệu lực, người quyết định, lý do và điều kiện xem xét lại |
-| **Actions** | Việc đang làm/chờ, owner, deadline, dependency và trạng thái |
-| **Mitigations** | Thay đổi đã áp dụng, phạm vi, kết quả, rủi ro và cách rollback |
-| **Communications** | Thông điệp đã gửi, đối tượng, thời gian và cam kết cập nhật tiếp |
-| **Contacts** | Service owner, on-call, vendor contact và người có thẩm quyền |
-| **Links and access** | Dashboard, logs, traces, runbook, ticket và kênh liên lạc |
-| **Next checkpoint** | Thời điểm đánh giá tiếp, tiêu chí escalation hoặc thay đổi severity |
+| **Incident summary** | ID, current severity, start time, status, priority objective |
+| **Impact** | Affected journeys/services/regions/tenants, verified metrics, unclear parts |
+| **Current status** | What is happening right now; trend worsening, improving, or flat |
+| **Timeline** | Key events, decisions, deploys, mitigations, comms updates |
+| **Facts** | Verified observations with source, timestamp, scope |
+| **Hypotheses** | Active theories, confidence, supporting/contradicting evidence, test status |
+| **Unknowns** | Open critical questions, owners, next verification steps |
+| **Decisions** | Active rulings, approvers, rationale, review triggers |
+| **Actions** | Active/pending tasks, owners, deadlines, dependencies, states |
+| **Mitigations** | Applied changes, scope, outcomes, risks, rollback paths |
+| **Communications** | Sent messages, audiences, timestamps, next update commitments |
+| **Contacts** | Service owners, on-calls, vendor contacts, rightful approvers |
+| **Links & access** | Dashboards, logs, traces, runbooks, tickets, channels |
+| **Next checkpoint** | Next review time, escalation or severity-change triggers |
 
-Mỗi liên kết cần đủ quyền cho người nhận và không chứa credential trong URL hoặc nội dung ghi chú. Nếu quyền truy cập chưa sẵn sàng, ghi rõ ai cần cấp quyền và cách liên hệ.
+Ensure incoming staff hold permissions for all linked tools and keep credentials out of URLs or notes. Where access is still pending, note who grants it and how to reach them.
 
-## 8. Quy trình bàn giao hai chiều
+## 8. Two-Way Handover Workflow
 
-### Bước 1 — Chọn thời điểm và người nhận
+### Step 1 — Select Timing and Confirm Incoming Responder
 
-Thông báo trước cho người nhận theo lịch ca. Xác nhận người nhận đang sẵn sàng, có quyền truy cập và không bị phân công một nhiệm vụ xung đột. Nếu người nhận chưa sẵn sàng, kích hoạt người dự phòng hoặc báo người điều phối staffing.
+Give incoming staff advance notice per schedule. Confirm they are available, hold required permissions, and carry no conflicting tasks. If unavailable, page backups or notify staffing coordinators.
 
-### Bước 2 — Cập nhật hồ sơ chung
+### Step 2 — Refresh Shared Records
 
-Scribe hoặc người đang giữ vai trò cập nhật status, timeline, decision log, action tracker và liên kết bằng chứng. Hoàn tất những ghi chép quan trọng trước khi kể lại, để người nhận có thể đọc theo và đánh dấu mục chưa rõ.
+Scribe or outgoing role-holder updates status, timeline, decision log, action tracker, and evidence links. Finish key entries before speaking so the incoming responder can read along and flag gaps.
 
-### Bước 3 — Tóm tắt có cấu trúc
+### Step 3 — Structured Briefing
 
-Người giao trình bày theo thứ tự: tác động và trạng thái hiện tại; điều đã xác nhận; giả thuyết và điều chưa biết; quyết định đang có hiệu lực; hành động và rủi ro; cam kết truyền thông; việc cần làm tiếp. Bắt đầu bằng những điều có thể làm thay đổi quyết định ngay.
+Present sequentially: current impact and state; verified facts; hypotheses and unknowns; decisions in force; active actions and risks; communication commitments; immediate next steps. Lead with anything capable of changing urgent decisions right away.
 
-### Bước 4 — Người nhận đọc lại và đặt câu hỏi
+### Step 4 — Incoming Read-Back and Q&A
 
-Người nhận không chỉ nghe. Họ cần tự tóm tắt lại:
+The incoming responder does not merely listen—they summarize back:
 
-- Mục tiêu ưu tiên của incident hiện tại là gì?
-- Điều gì đang ảnh hưởng người dùng?
-- Quyết định nào đã được đưa ra và giới hạn nào đang áp dụng?
-- Hành động nào đang chạy hoặc có thể gây rủi ro?
-- Ai đang sở hữu mỗi action?
-- Điều gì cần escalation ngay nếu thay đổi?
-- Khi nào và bằng kênh nào cập nhật tiếp?
+- Current priority objective?
+- Active user impact?
+- Active decisions and constraints?
+- Running or hazardous actions?
+- Who owns each open action?
+- What triggers immediate escalation?
+- When and where is the next update due?
 
-Đây là kỹ thuật read-back giúp phát hiện chỗ hiểu sai hoặc hồ sơ thiếu.
+Read-back catches misunderstandings and documentation gaps immediately.
 
-### Bước 5 — Xác nhận thời điểm chuyển quyền
+### Step 5 — Lock Effective Transfer Timestamp
 
-Người giao và người nhận xác nhận rõ thời điểm có hiệu lực. IC hoặc người có quyền điều phối thông báo thay đổi vai trò trong kênh incident. Cập nhật roster, contact và decision log nếu cần. Với vai trò IC, phải nói rõ ai là IC kể từ thời điểm nào.
+Both agree on the exact transfer timestamp. The IC or coordinator announces role changes in the main channel; update rosters, contact sheets, and decision logs as needed. For IC transitions, state explicitly who commands from that exact minute.
 
-### Bước 6 — Kết thúc ca và nghỉ
+### Step 6 — Close Out Shift and Rest
 
-Người giao xác nhận các mục đã bàn giao, cập nhật thông tin còn thiếu và rời trách nhiệm theo thỏa thuận. Người mới bắt đầu ca theo mục tiêu và cadence hiện hành. Người vừa bàn giao được nghỉ theo lịch; chỉ liên hệ lại theo quy định và trong tình huống cần thiết đã xác định.
+Outgoing responder confirms items transferred, fills any trailing gaps, and steps down as agreed. Incoming responder takes over on the active cadence. Outgoing staff rest per schedule, contacted again strictly under policy for necessary exceptions.
 
-### Nguyên tắc overlap
+### Overlap Principles
 
-Overlap giúp người mới tiếp nhận trong khi người cũ vẫn còn hiện diện để giải đáp. Độ dài overlap phụ thuộc mức độ phức tạp, số lượng action đang mở và rủi ro của incident; tổ chức nên quy định hoặc điều chỉnh theo thực tế. Nếu không thể overlap trực tiếp, dùng hồ sơ viết đầy đủ, read-back qua kênh chính thức và xác nhận từ người điều phối.
+Overlap lets the incoming shift take hold while the outgoing responder remains available for questions. Overlap length scales with complexity, open actions, and risk—set or adjust per org needs. Where live overlap is impossible, rely on thorough written briefs, formal channel read-backs, and coordinator confirmation.
 
-## 9. Chuyển giao vai trò Incident Commander
+## 9. Handing Over the Incident Commander Role
 
-Bàn giao IC có rủi ro cao hơn vì nó thay đổi người chịu trách nhiệm điều phối và quyết định. Người giao IC cần truyền đạt:
+IC handovers carry heightened risk because coordination authority shifts. Outgoing IC covers:
 
-1. Mục tiêu incident và tiêu chí thành công hiện tại.
-2. Severity và căn cứ, cùng điều kiện tăng/giảm mức.
-3. Những quyết định quan trọng đã ban hành và các giới hạn đang có hiệu lực.
-4. Các nhóm đang tham gia, owner, người đang chờ phản hồi và đường escalation.
-5. Hành động rủi ro cao, mitigation đang chạy, cửa sổ thay đổi và stop condition.
-6. Trạng thái truyền thông, người phát ngôn, cam kết và thời điểm cập nhật tiếp.
-7. Các unknown có thể làm thay đổi ưu tiên hoặc quyết định.
-8. Rủi ro về staffing, fatigue, coverage và thời điểm bàn giao kế tiếp.
+1. Current incident objective and success criteria.
+2. Severity, basis, and upgrade/downgrade conditions.
+3. Major decisions already locked and active constraints.
+4. Participating streams, owners, pending waits, escalation lines.
+5. High-risk actions, live mitigations, change windows, stop conditions.
+6. Comms state, spokespeople, commitments, next update timestamp.
+7. Unknowns capable of altering priorities or rulings.
+8. Staffing, fatigue, coverage risks, and next planned rotation.
 
-IC mới cần xác nhận quyền quyết định và phạm vi trách nhiệm. Nếu cần, IC cũ có thể ở lại trong overlap với vai trò cố vấn kỹ thuật hoặc cung cấp bối cảnh, nhưng không giữ quyền điều phối ngầm sau khi đã chuyển giao.
+Incoming IC confirms authority and scope. Outgoing IC may stay briefly during overlap as technical advisor/context provider, yet holds zero shadow command post-transfer.
 
-Không để hai người cùng phát lệnh hoặc thay đổi ưu tiên mà không thống nhất. Khi có bất đồng, dùng cơ chế quyết định và escalation của tổ chức; ghi quyết định cuối cùng và người chịu trách nhiệm.
+Never allow two ICs to issue orders or alter priorities unaligned. On disagreements, follow organizational decision/escalation rules and log final rulings with owners.
 
-## 10. Bàn giao khi đang có hành động quan trọng
+## 10. Handing Over During Critical Active Operations
 
-Không phải mọi thời điểm đều thuận lợi để đổi người. Ví dụ: đang rollback, chuyển traffic, chạy migration, thay đổi firewall hoặc chờ xác nhận từ provider. Không nên bỏ trống trách nhiệm giữa hành động. Cũng không nên trì hoãn nghỉ vô hạn nếu người thực hiện đã mệt mỏi.
+Some moments are awkward for mid-stream swaps: ongoing rollbacks, traffic shifts, migrations, firewall edits, or awaiting vendor confirmations. Neither abandon active work mid-flight nor force exhausted operators to grind indefinitely.
 
-Trước khi chuyển giao, ghi rõ:
+Before handing over an active task, log:
 
-- Mục đích và phạm vi hành động.
-- Người phê duyệt và người thực hiện.
-- Trạng thái hiện tại, bước đã hoàn thành và bước tiếp theo.
-- Lệnh/job/change ID hoặc liên kết tới hệ thống theo dõi.
-- Tín hiệu cần quan sát và tiêu chí dừng.
-- Cách rollback hoặc phục hồi.
-- Hệ thống/phụ thuộc có thể bị ảnh hưởng.
-- Ai có quyền tiếp tục, dừng hoặc hoàn tác.
+- Action goal and exact scope.
+- Approver and executor.
+- Current phase, finished steps, remaining steps.
+- Command/job/change IDs and tracking links.
+- Metrics to watch and stop triggers.
+- Rollback or recovery method.
+- Potentially affected systems/dependencies.
+- Who holds authority to advance, halt, or revert.
 
-Nếu hành động có rủi ro cao, yêu cầu người nhận xem lại trạng thái và xác nhận trước khi tiếp tục. Không để một người mới tự tiếp tục thao tác production chỉ dựa trên lời kể miệng. Dùng phê duyệt và kiểm tra chéo theo runbook, đặc biệt với thay đổi dữ liệu hoặc hành động khó đảo ngược.
+For high-risk actions, require the incoming owner to inspect live state and confirm readiness before taking over. Never let a newcomer continue live production changes solely off verbal summaries. Enforce runbook cross-checks and approvals, especially for data edits or hard-to-reverse steps.
 
-Nếu cần dừng an toàn để bàn giao, chỉ dừng khi có thể làm vậy mà không tăng nguy cơ; nếu không chắc, gọi người có chuyên môn và quyền hạn để quyết định. Bảo toàn trạng thái và bằng chứng trước khi chuyển.
+If pausing safely enables a cleaner handover, pause only when doing so adds zero extra risk; if unsure, bring domain specialists and approvers to decide. Preserve system state and evidence prior to switching.
 
-## 11. Nhịp cập nhật và quản lý công việc qua nhiều ca
+## 11. Maintaining Cadence and Tracking Across Multi-Shift Incidents
 
-Incident kéo dài cần một nhịp hoạt động rõ ràng để các ca không phải tự đoán khi nào cần cập nhật. Nhịp này có thể gồm:
+Long incidents need clear rhythm so shifts never guess when to report. Cadence typically includes:
 
-- **Operational checkpoint:** rà soát tác động, telemetry, action và rủi ro.
-- **Leadership/status update:** thông tin tóm tắt theo cadence được quy định.
-- **Customer/support update:** cập nhật theo cam kết truyền thông đã thống nhất.
-- **Shift handover:** chuyển giao vai trò, trạng thái và trách nhiệm.
-- **Decision review:** xem lại các quyết định tạm thời khi có bằng chứng mới.
+- **Operational checkpoints:** review impact, telemetry, actions, and risks.
+- **Leadership/status updates:** concise summaries on policy cadence.
+- **Customer/support updates:** aligned messaging on agreed schedules.
+- **Shift handovers:** role, status, and accountability transfers.
+- **Decision reviews:** revisit provisional rulings as new evidence lands.
 
-Cadence phụ thuộc severity, tốc độ thay đổi và chính sách truyền thông. Không dùng một lịch chung cho mọi incident. Nếu chưa có cadence, IC cần đặt thời điểm cập nhật tiếp theo và ghi rõ người chịu trách nhiệm.
+Cadence reflects severity, velocity, and comms policy—never force one rigid interval on every incident. Absent preset rules, the IC sets the next checkpoint and names its owner.
 
-### Action tracker qua nhiều ca
+### Cross-Shift Action Tracker
 
-| ID | Hành động | Owner | Trạng thái | Hạn/mốc | Điều kiện hoàn tất |
+| ID | Action | Owner | Status | Due / Milestone | Completion Criteria |
 |---|---|---|---|---|---|
-| A-01 | Đo tỷ lệ lỗi theo tenant | Service owner | Đang làm | Checkpoint tiếp theo | Có số liệu và query link |
-| A-02 | Kiểm tra latency provider | Payment on-call | Chờ phản hồi | Theo escalation policy | Có kết quả từ nguồn độc lập |
-| A-03 | Xác nhận trạng thái giao dịch | Data owner | Chưa bắt đầu | Ưu tiên cao | Đối chiếu transaction IDs |
-| A-04 | Chuẩn bị status update | Communications Lead | Đang làm | Trước lần phát tiếp | Nội dung được duyệt |
+| A-01 | Measure error rate by tenant | Service owner | In progress | Next checkpoint | Figures and query link logged |
+| A-02 | Check vendor latency | Payment on-call | Waiting reply | Per escalation policy | Independent source outcome |
+| A-03 | Verify transaction states | Data owner | Not started | High priority | Reconciled transaction IDs |
+| A-04 | Draft status update | Communications Lead | In progress | Before next publish | Copy approved |
 
-Action phải có một owner rõ ràng, dù có nhiều người hỗ trợ. Khi owner đổi ca, cập nhật owner mới và xác nhận tiếp nhận. Không để action ở trạng thái “team đang xử lý” mà không có người chịu trách nhiệm cụ thể.
+Every action holds one clear owner despite multiple helpers. When owners rotate, update the tracker and secure incoming ACK—never leave items parked under "team working on it" with no named individual.
 
-## 12. Tình huống thực hành: incident thanh toán kéo dài qua ba ca
+## 12. Practice Scenario: Payment Incident Spanning Three Shifts
 
-Giả sử dịch vụ checkout bị timeout ở nhiều region. Incident đã được tuyên bố, IC-A điều phối ca đầu, Technical Lead đang điều tra dependency và Communications Lead đã gửi thông báo nội bộ. Sự cố kéo dài qua đêm.
+Suppose checkout sees multi-region timeouts. An incident is declared; IC-A leads shift one, Technical Lead investigates dependencies, and Communications Lead sends internal updates. The outage runs overnight.
 
-### Trước khi bàn giao ca đầu
+### Prior to Shift One Handover
 
-Facts đã xác nhận:
-
-- Tỷ lệ checkout timeout tăng tại hai region.
-- Synthetic test thất bại ở cả hai region.
-- Nhiều trace lỗi có span downstream tới payment adapter.
-- Một mitigation giới hạn concurrency đã được áp dụng theo runbook và làm tỷ lệ timeout giảm, nhưng chưa về baseline.
+Confirmed facts:
+- Checkout timeout rates rose across two regions.
+- Synthetics fail in both regions.
+- Error traces show downstream spans hitting the payment adapter.
+- A runbook-approved concurrency cap lowered timeouts without returning to baseline.
 
 Hypotheses:
-
-- Provider có thể đang phản hồi chậm.
-- Connection pool của adapter có thể góp phần làm request timeout.
+- Vendor may be responding slowly.
+- Adapter connection pool limits may worsen timeouts.
 
 Unknowns:
+- Unverified whether all vendor-processed transactions recorded in the order database.
+- Tenant-level scope incomplete.
 
-- Chưa xác nhận toàn bộ giao dịch đã được provider xử lý có được ghi nhận trong order database hay không.
-- Chưa đo đủ phạm vi theo tenant.
+Open actions:
+- Payment owner continues comparing outbound timings.
+- Data owner checks transaction states.
+- Communications Lead prepares next update.
 
-Actions đang mở:
+### During Overlap
 
-- Payment owner tiếp tục đối chiếu outbound timing.
-- Data owner kiểm tra trạng thái giao dịch.
-- Communications Lead chuẩn bị cập nhật tiếp theo.
+IC-A walks through status, severity, mitigation decision, stop conditions, and comms commitments. IC-B reads back the objective: keep checkout stable within safe bounds, verify transaction states, and hold concurrency flat without new data. IC-B confirms access to dashboards, tickets, decision log, and vendor escalation paths.
 
-### Trong buổi overlap
+Both agree on transfer time. Scribe records IC-B taking command at that timestamp; IC-A ends shift and rests.
 
-IC-A trình bày status, severity, quyết định mitigation, điều kiện dừng và các cam kết truyền thông. IC-B đọc lại mục tiêu: duy trì checkout trong giới hạn an toàn, xác minh trạng thái giao dịch và không tăng concurrency khi chưa có dữ liệu. IC-B xác nhận đã mở được dashboard, ticket, decision log và kênh provider escalation.
+### Shift Two Discovers New Data Risk
 
-Hai IC thống nhất thời điểm chuyển quyền. Scribe ghi IC-B là người điều phối từ thời điểm đã xác nhận; IC-A kết thúc ca và nghỉ.
+Data owner finds transactions sitting pending in the order DB that vendor reports show authorized. This is a critical new fact and P0 unknown. IC-B holds current mitigation steady, escalates to payment/data owners per workflow, and gates any manual data repair on formal integrity review. Vendor-latency hypothesis updates with new evidence without declaring it sole cause.
 
-### Ca thứ hai phát hiện dữ liệu mới
+### Handover to Shift Three
 
-Data owner phát hiện một nhóm transaction có trạng thái pending ở order database nhưng provider report cho thấy đã được authorize. Đây là fact mới và một unknown quan trọng cần giải quyết. IC-B giữ mitigation hiện tại, chuyển cấp cho payment/data owner theo quy trình và yêu cầu đánh giá tính toàn vẹn giao dịch trước khi thực hiện thao tác sửa dữ liệu. Hypothesis provider latency được cập nhật bằng bằng chứng mới; không tự động kết luận đây là nguyên nhân duy nhất.
+IC-B hands off to IC-C emphasizing the new wrinkle: alongside timeouts, inconsistent transaction states pose active risk. Records reference transaction IDs safely, name reconciliation decision owners, mark paused actions, and list resume gates. IC-C reads back boundaries and confirms ownership.
 
-### Bàn giao sang ca thứ ba
+This illustrates handing over **both technical state and decision context**. Saying merely "timeouts dropped, keep watching" could leave the next shift blind to newly uncovered data risk.
 
-IC-B bàn giao IC-C với điểm nhấn mới: ngoài lỗi timeout, còn có rủi ro trạng thái giao dịch không đồng nhất. Hồ sơ phải ghi các transaction ID qua tham chiếu được kiểm soát, người có quyền quyết định về reconciliation, hành động nào bị tạm dừng và điều kiện cho phép tiếp tục. IC-C đọc lại các giới hạn và xác nhận nhận trách nhiệm.
+## 13. Shift Handover Document Template
 
-Ví dụ cho thấy bàn giao cần chuyển cả **trạng thái kỹ thuật lẫn bối cảnh quyết định**. Nếu chỉ nói “timeout đã giảm, tiếp tục theo dõi”, ca mới có thể bỏ sót rủi ro dữ liệu vừa được phát hiện.
-
-## 13. Mẫu tài liệu bàn giao ca
-
-Có thể dùng mẫu sau trong incident ticket hoặc tài liệu vận hành chung. Thay dữ liệu minh họa bằng thông tin thật; không ghi credential hoặc dữ liệu cá nhân nhạy cảm.
+Use this in incident tickets or shared ops docs. Replace placeholders with live data without storing credentials or sensitive PII.
 
 ~~~yaml
 incident_id: INC-EXAMPLE-001
@@ -324,106 +320,106 @@ handover:
 incident_status:
   severity: "High - provisional"
   state: "Mitigating"
-  objective: "Giữ checkout ổn định và xác minh trạng thái giao dịch"
-  impact: "Timeout tại hai region; phạm vi tenant đang được đo"
+  objective: "Keep checkout stable and verify transaction states"
+  impact: "Timeouts across two regions; tenant scope under measurement"
 confirmed_facts:
-  - "Synthetic checkout thất bại tại hai region"
-  - "Mitigation concurrency đã làm tỷ lệ timeout giảm"
+  - "Synthetic checkout failing in two regions"
+  - "Concurrency cap reduced timeout rates"
 hypotheses:
-  - statement: "Provider có thể phản hồi chậm"
+  - statement: "Provider may be responding slowly"
     confidence: medium
     status: testing
 unknowns:
-  - "Có transaction nào provider authorize nhưng order chưa cập nhật?"
+  - "Did provider authorize transactions missing from order DB?"
 decisions_in_force:
-  - "Giữ giới hạn concurrency theo change record đã duyệt"
-  - "Không chạy reconciliation thủ công khi chưa có phê duyệt"
+  - "Hold concurrency cap per approved change record"
+  - "No manual reconciliation without formal approval"
 open_actions:
   - id: A-01
     owner: "Payment owner"
-    next_step: "Đối chiếu outbound timing"
+    next_step: "Compare outbound timings"
   - id: A-02
     owner: "Data owner"
-    next_step: "Kiểm tra transaction state"
+    next_step: "Verify transaction states"
 communications:
   last_update: "2026-12-01T17:30:00+07:00"
-  next_update_due: "Theo cadence incident"
-  owner: "Communications Lead mới được xác nhận"
+  next_update_due: "Per incident cadence"
+  owner: "Confirmed incoming Communications Lead"
 risks:
-  - "Trạng thái giao dịch có thể không đồng nhất"
-next_checkpoint: "Theo lịch điều phối"
+  - "Transaction state inconsistency possible"
+next_checkpoint: "Per command schedule"
 acknowledgement:
-  receiver_summary: "Đã hiểu mục tiêu, mitigation, action và giới hạn hiện tại"
+  receiver_summary: "Understood current objective, mitigations, actions, and constraints"
   recorded_by: "Incident scribe"
 ~~~
 
-Một mẫu tốt không cần chứa mọi log. Nó phải chỉ tới nơi lưu bằng chứng, ghi rõ điều đang có hiệu lực và giúp người nhận biết chính xác việc nào cần tiếp tục. Lưu hồ sơ tại nơi chung mà ca sau có thể truy cập, theo quyền hạn của tổ chức.
+A strong brief need not dump every log. Point to evidence stores, specify active constraints, and tell the incoming shift exactly what resumes next. Save in shared locations accessible to incoming shifts per organizational permissions.
 
-## 14. Những lỗi bàn giao thường gặp
+## 14. Common Handover Pitfalls
 
-| Lỗi | Hệ quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 |---|---|---|
-| Chỉ gửi tin nhắn “đã bàn giao” | Người nhận không có bối cảnh và chưa xác nhận trách nhiệm | Bàn giao hai chiều, read-back và acknowledgement |
-| Bàn giao dựa trên trí nhớ | Bỏ sót action, rủi ro và quyết định cũ | Cập nhật timeline, decision log và action tracker |
-| Không nói rõ thời điểm đổi IC | Hai người cùng chỉ huy hoặc không ai chỉ huy | Ghi thời điểm hiệu lực và công bố trong kênh |
-| Người nhận không có quyền truy cập | Mất thời gian tìm evidence và không thể hành động | Kiểm tra access trong lúc overlap |
-| Rời ca khi action chưa có owner | Công việc quan trọng bị bỏ dở | Gán owner mới và xác nhận tiếp nhận |
-| Chỉ bàn giao triệu chứng, bỏ qua unknowns | Ca sau lặp lại điều tra hoặc bỏ rủi ro chưa biết | Bàn giao facts, hypotheses và unknowns |
-| Không ghi quyết định đã có hiệu lực | Người mới đảo ngược hoặc lặp lại quyết định | Ghi rationale, approver, phạm vi và stop condition |
-| Coi nghỉ ngơi là tùy chọn | Mệt mỏi làm tăng nguy cơ sai sót | Lập lịch nghỉ và người dự phòng |
-| Gọi người vừa nghỉ liên tục để hỏi lại | Thời gian nghỉ mất tác dụng, incident phụ thuộc cá nhân | Hồ sơ đủ rõ và escalation path thay thế |
-| Không cập nhật thông điệp đang chờ phát | Bỏ lỡ cam kết với khách hàng/lãnh đạo | Bàn giao comms owner, nội dung và deadline |
+| Sending a bare "handed over" ping | Incoming lacks context and hasn't accepted ownership | Two-way handover, read-back, ACK |
+| Handing over purely from memory | Dropped actions, risks, and prior rulings | Update timeline, decision log, action tracker |
+| Unclear IC switch timestamp | Two commanders or zero commanders | Log effective time & announce in channel |
+| Incoming lacks tool permissions | Wastes time hunting access, stalls response | Verify access during overlap |
+| Leaving shift with unowned actions | Key tasks drop | Assign new owners & verify acceptance |
+| Passing symptoms while hiding unknowns | Next shift repeats work or misses blind spots | Hand over facts, hypotheses, and unknowns |
+| Omitting active decisions | Incoming reverses or duplicates prior rulings | Log rationale, approver, scope, stop rules |
+| Treating rest as optional | Fatigue spikes mistakes | Schedule rest & designated backups |
+| Calling rested staff repeatedly for basics | Ruins recovery rest; creates person-dependency | Crisp docs & backup escalation paths |
+| Ignoring queued comms commitments | Missed updates to customers/leadership | Hand over comms owner, copy, deadlines |
 
-## 15. Khi nào cần bàn giao khẩn cấp?
+## 15. When Emergency Handover Is Required
 
-Đôi khi người đang giữ vai trò phải rời vị trí đột xuất do sức khỏe, mất kết nối, sự kiện cá nhân hoặc không còn đủ khả năng tiếp tục. Khi đó:
+Sometimes a responder must drop off suddenly due to illness, connectivity loss, personal emergency, or incapacity:
 
-1. Báo ngay cho IC hoặc người điều phối đang hoạt động.
-2. Chỉ định người thay thế theo roster và escalation policy.
-3. Chia sẻ status ngắn: mục tiêu, tác động, hành động đang chạy, rủi ro và liên kết hồ sơ.
-4. Nếu có thể, yêu cầu người nhận xác nhận ownership qua kênh chính thức.
-5. Người điều phối cập nhật vai trò và thông báo cho các nhóm.
-6. Bổ sung hồ sơ chi tiết sau khi vai trò đã được bảo đảm.
+1. Alert the IC or active coordinator immediately.
+2. Assign replacement per roster and escalation policy.
+3. Share brief status: objective, impact, active work, risks, doc links.
+4. Secure incoming ownership confirmation in the official channel where possible.
+5. Coordinator updates roles and alerts teams.
+6. Backfill detailed notes once role coverage is secured.
 
-Nếu người đang giữ IC đột ngột mất liên lạc, dùng cơ chế succession đã định trước. Không chờ người đó quay lại mới tiếp tục điều phối. Nếu không có succession plan, báo Duty Manager hoặc cấp quản lý trực theo quy trình khẩn cấp của tổ chức và ghi lại quyết định tạm thời.
+If an active IC goes abruptly dark, follow pre-defined succession rather than waiting for them to reconnect. Absent a preset plan, escalate to Duty Manager or direct management per emergency workflow and log interim command.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-**Câu 1.** IC đã điều phối incident liên tục trong thời gian dài và bắt đầu bỏ sót action. Người đó muốn tiếp tục vì nghĩ chỉ mình hiểu toàn bộ bối cảnh. Đội nên làm gì?
+**Q1.** An IC has led a long incident and starts dropping actions, insisting on continuing because "only I understand the full context." What should the team do?
 
-**Gợi ý:** Chuẩn bị bàn giao có overlap, cập nhật hồ sơ và chỉ định IC thay thế đủ năng lực. Người cũ có thể cung cấp bối cảnh trong overlap hoặc làm cố vấn nếu phù hợp, sau đó nghỉ theo chính sách. Tri thức cần được chuyển vào hồ sơ chung, không giữ trong trí nhớ một người.
+**Hint:** Prep an overlap handover, update docs, and bring in a qualified replacement IC. Outgoing IC provides context during overlap or brief advisory, then rests per policy. Knowledge belongs in shared logs, not one person's head.
 
-**Câu 2.** Người nhận ca nói đã đọc ticket nhưng chưa hiểu vì sao concurrency bị giới hạn. Có thể xác nhận bàn giao không?
+**Q2.** An incoming shift lead says they skimmed the ticket yet cannot explain why concurrency is capped. Can handover close?
 
-**Gợi ý:** Chưa. Cần giải thích quyết định, bằng chứng, người phê duyệt, phạm vi và điều kiện dừng; người nhận phải read-back và xác nhận hiểu trước khi tiếp nhận hành động liên quan.
+**Hint:** Not yet. Review the decision, evidence, approver, scope, and stop conditions; require read-back and verified understanding before transferring related actions.
 
-**Câu 3.** Một rollback đang chạy khi ca sắp kết thúc. Người thực hiện có nên rời đi ngay sau khi gửi lệnh cho người mới?
+**Q3.** A rollback runs near shift end. Should the executor sign off right after messaging the incoming engineer?
 
-**Gợi ý:** Không. Ghi trạng thái job, phạm vi, kết quả, tiêu chí dừng và cách rollback; người mới cần xem lại và xác nhận quyền tiếp tục. Nếu hành động rủi ro cao, tuân thủ kiểm tra chéo và phê duyệt theo runbook.
+**Hint:** No. Log job state, scope, progress, stop criteria, and rollback path; incoming must inspect and accept continuation rights. High-risk steps follow runbook peer checks and approvals.
 
-**Câu 4.** Người đã bàn giao được gọi liên tục trong thời gian nghỉ để giải thích các chi tiết đã có thể ghi vào ticket. Đây có phải cách vận hành tốt?
+**Q4.** Off-shift responders keep getting paged during rest hours to explain ticket details that could have been written down. Is that healthy operations?
 
-**Gợi ý:** Không. Bổ sung hồ sơ, xác định người dự phòng và dùng escalation path. Chỉ liên hệ người đang nghỉ trong trường hợp cần thiết theo chính sách, không dùng họ như nguồn tri thức mặc định.
+**Hint:** No. Strengthen records, name backups, and follow escalation paths. Contact resting staff strictly for policy-defined exceptions rather than treating them as human wikis.
 
-**Câu 5.** Ca mới phát hiện một fact làm thay đổi đánh giá severity. Ai cần được thông báo?
+**Q5.** A new shift discovers a fact altering severity. Who needs notification?
 
-**Gợi ý:** IC hiện tại, các owner có hành động liên quan và Communications Lead nếu ảnh hưởng đến thông điệp hoặc cam kết. Ghi fact, nguồn, thời điểm và quyết định điều chỉnh trong hồ sơ chung.
+**Hint:** Active IC, owners of affected actions, and Communications Lead if messaging or commitments shift. Record the fact, source, timestamp, and severity ruling in shared logs.
 
-## 17. Checklist quản lý ca và bàn giao
+## 17. Shift Management and Handover Checklist
 
-- [ ] Có roster vai trò, người thay thế và người dự phòng đã xác nhận.
-- [ ] Có kế hoạch ca, overlap, thời gian nghỉ và cơ chế gọi hỗ trợ theo policy.
-- [ ] Mỗi vai trò quan trọng luôn có một owner tại mọi thời điểm.
-- [ ] Người nhận có quyền truy cập, kỹ năng và thẩm quyền cần thiết.
-- [ ] Incident summary, impact, status và severity đã được cập nhật.
-- [ ] Facts, hypotheses, unknowns và evidence links có thể truy nguyên.
-- [ ] Decision log nêu quyết định còn hiệu lực, rationale và stop condition.
-- [ ] Action tracker có owner mới, trạng thái và mốc tiếp theo.
-- [ ] Mitigation/change đang chạy có trạng thái, rủi ro và phương án hoàn tác.
-- [ ] Cam kết truyền thông và Communications Lead được bàn giao.
-- [ ] Người nhận read-back và xác nhận tiếp nhận.
-- [ ] Thời điểm chuyển quyền được ghi và thông báo trong kênh incident.
-- [ ] Người giao được giải phóng khỏi trách nhiệm và có thời gian nghỉ phù hợp.
-- [ ] Ca mới biết khi nào cần escalation hoặc gọi người dự phòng.
+- [ ] Role roster, replacements, and confirmed backups in place.
+- [ ] Shift plan covers overlap, rest intervals, and relief escalation per policy.
+- [ ] Every critical role has one active owner continuously.
+- [ ] Incoming responders hold necessary permissions, skills, and authority.
+- [ ] Incident summary, impact, status, and severity updated.
+- [ ] Facts, hypotheses, unknowns, and evidence links traceable.
+- [ ] Decision log records active rulings, rationale, and stop conditions.
+- [ ] Action tracker updated with incoming owners, states, next milestones.
+- [ ] Active mitigations/changes list status, risks, and revert paths.
+- [ ] Comms commitments and Communications Lead handed over.
+- [ ] Incoming responder completed read-back and ACK.
+- [ ] Transfer timestamp logged and announced in incident channel.
+- [ ] Outgoing responder formally released for proper rest.
+- [ ] Incoming shift knows escalation and backup triggers.
 
-**Đầu ra của quản lý ca tốt** là một incident tiếp tục được điều phối liền mạch dù người tham gia thay đổi. Người mới có thể tiếp tục từ trạng thái hiện tại, hiểu vì sao các quyết định được đưa ra và biết việc gì cần làm tiếp; người cũ có thể nghỉ ngơi mà không khiến hệ thống phụ thuộc vào sự hiện diện liên tục của họ.
+**Output of sound shift management:** seamless continuity of incident command even as individuals rotate. Incoming staff pick up cleanly, grasp why active rules exist, and know next moves—while outgoing responders rest without leaving systems reliant on their nonstop presence.

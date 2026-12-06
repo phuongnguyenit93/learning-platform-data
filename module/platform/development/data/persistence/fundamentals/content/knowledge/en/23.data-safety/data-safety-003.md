@@ -1,96 +1,96 @@
-# Tách dữ liệu giữa môi trường và giữa các đơn vị thuê
+# Environment Isolation and Tenant Isolation
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **tách môi trường** (*environment isolation*) với **tách đơn vị thuê** (*tenant isolation*) trong một nền tảng lưu trữ dữ liệu.
-2. Xây dựng ranh giới phát triển/kiểm thử/staging/production theo tài khoản hạ tầng, danh tính dịch vụ, kho dữ liệu, secret, khóa mã hóa, backup và quyền truy cập.
-3. So sánh ba mô hình multi-tenancy: **database riêng**, **schema riêng** và **bảng dùng chung có `tenant_id`**, kể cả mô hình lai.
-4. Thiết kế khóa chính/khóa ngoại theo tenant, điều kiện truy vấn, phân quyền và Row-Level Security (RLS) để giảm nguy cơ đọc/ghi chéo tenant.
-5. Truyền tenant context đã xác thực qua service Java đến JDBC transaction mà không làm rò trạng thái qua connection pool.
-6. Nhận diện các đường rò rỉ ngoài database: cache, queue, object storage, search index, log, tracing, export, backup và công cụ quản trị.
-7. Lập kế hoạch kiểm thử âm tính, migration, phục hồi, giám sát và đối soát để chứng minh ranh giới vẫn đúng khi hệ thống phát triển.
+1. Distinguish **environment isolation** from **tenant isolation** within a data storage platform.
+2. Establish boundaries across development/test/staging/production for infrastructure accounts, service identities, data stores, secrets, encryption keys, backups, and access privileges.
+3. Compare three multi-tenancy models: **separate databases**, **separate schemas**, and **shared tables with `tenant_id`**, as well as hybrid models.
+4. Design tenant-aware primary/foreign keys, query predicates, authorization, and Row-Level Security (RLS) to reduce the risk of cross-tenant reads/writes.
+5. Pass an authenticated tenant context through Java services to JDBC transactions without leaking state across connection pools.
+6. Identify leak paths outside the database: caches, queues, object storage, search indexes, logs, traces, exports, backups, and admin tools.
+7. Plan negative tests, migrations, recovery drills, monitoring, and reconciliation to prove boundaries hold as the system evolves.
 
-Bài thuộc chương **An toàn dữ liệu** của module **DATA_PERSISTENCE_FUNDAMENTALS**. Module đặt mục tiêu hiểu lưu trữ bền vững trong Java, từ mô hình dữ liệu, lược đồ, truy vấn, chỉ mục đến transaction, cô lập và kiểm soát đồng thời; đồng thời quản lý lỗi kết nối, tiến hóa schema, bảo mật, sao lưu và hiệu năng. Phân tách đúng phải bảo vệ **đường đọc, đường ghi, vận hành và phục hồi**, không chỉ thêm một cột `tenant_id`.
+This lesson belongs to the **Data Safety** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module. The module aims to teach durable persistence in Java—from data models, schemas, queries, and indexes to transactions, isolation, and concurrency control—while managing connection failures, schema evolution, security, backups, and performance. Proper isolation must protect **read paths, write paths, operations, and recovery**, not merely add a `tenant_id` column.
 
-## 1. Hai trục cô lập khác nhau
+## 1. Two Orthogonal Axes of Isolation
 
-Giả sử công ty cung cấp dịch vụ quản lý đơn hàng dạng SaaS. Hệ thống có:
+Suppose a company provides an order-management SaaS platform. The system has:
 
-- **Môi trường:** `development`, `test`, `staging`, `production`.
-- **Đơn vị thuê:** Tenant A là một doanh nghiệp; Tenant B là doanh nghiệp khác.
+- **Environments:** `development`, `test`, `staging`, `production`.
+- **Tenants:** Tenant A is one enterprise; Tenant B is another enterprise.
 
-Hai trục độc lập tạo thành một ma trận:
+Two independent axes form a matrix:
 
 ~~~text
-                         MÔI TRƯỜNG
+                         ENVIRONMENTS
              DEVELOPMENT    STAGING       PRODUCTION
            +-------------+-------------+-------------+
-Tenant A   | dữ liệu giả | dữ liệu thử | dữ liệu thật |
+Tenant A   | fake data   | test data   | real data   |
            +-------------+-------------+-------------+
-Tenant B   | dữ liệu giả | dữ liệu thử | dữ liệu thật |
+Tenant B   | fake data   | test data   | real data   |
            +-------------+-------------+-------------+
-Tenant C   | dữ liệu giả | dữ liệu thử | dữ liệu thật |
+Tenant C   | fake data   | test data   | real data   |
            +-------------+-------------+-------------+
 ~~~
 
-Mỗi ô phải tuân theo hai bất biến:
+Every cell must satisfy two invariants:
 
-1. **Cross-environment:** tiến trình, credential hay pipeline ở dev/staging không được tùy tiện đọc, ghi, xóa hoặc khôi phục dữ liệu production.
-2. **Cross-tenant:** người dùng, token và tác vụ thuộc Tenant A không được đọc hoặc thay đổi dữ liệu Tenant B nếu chưa có quyền rõ ràng và được kiểm soát.
+1. **Cross-environment:** processes, credentials, or pipelines in dev/staging must never arbitrarily read, write, delete, or restore production data.
+2. **Cross-tenant:** users, tokens, and jobs belonging to Tenant A must never read or modify Tenant B's data without explicit, controlled authorization.
 
-Tách môi trường không thay thế tách tenant. Một production database có thể được cô lập khỏi staging nhưng vẫn bị rò dữ liệu giữa hai tenant vì quên điều kiện `WHERE tenant_id = ?`. Ngược lại, chính sách RLS hoàn chỉnh trong production không ngăn một nhân viên sao chép nguyên bản production database chứa dữ liệu thật vào máy phát triển không được bảo vệ.
+Environment isolation does not replace tenant isolation. A production database may be isolated from staging yet still leak data between two tenants due to a missing `WHERE tenant_id = ?` predicate. Conversely, a flawless RLS policy in production does not prevent an employee from copying a full production database containing real data onto an unprotected developer laptop.
 
-### 1.1. Khái niệm “đơn vị thuê”
+### 1.1. The Concept of a "Tenant"
 
-**Tenant** là ranh giới sở hữu dữ liệu và quyền truy cập theo sản phẩm. Một tenant có thể là một tổ chức, tài khoản doanh nghiệp hoặc workspace. Tenant **không tự đồng nghĩa** với người dùng, database, schema hay một HTTP request.
+A **tenant** is a product-level boundary of data ownership and access control. A tenant can be an organization, an enterprise account, or a workspace. A tenant is **not automatically synonymous** with a user, a database, a schema, or an HTTP request.
 
-Ví dụ một người dùng có quyền ở cả Tenant A và B. Lúc đó người dùng vẫn phải chọn/được cấp tenant context cho thao tác cụ thể. Hệ thống không được suy “đã đăng nhập” là đủ để xem mọi tenant.
+For example, a single user may hold permissions in both Tenant A and Tenant B. Even then, the user must select or be assigned a tenant context for a specific operation. The system must never infer from "is logged in" that the user can view every tenant.
 
-Ngoài tenant còn có các phạm vi khác: owner, phòng ban, dự án, vùng dữ liệu và vai trò quản trị. Hệ thống có thể cần kiểm tra **cả tenant và quyền trên từng tài nguyên**.
+Beyond tenants, there are other scopes: owner, department, project, data region, and administrative role. The system may need to verify **both tenant membership and per-resource permissions**.
 
-## 2. Đặt mô hình đe dọa và mức bảo đảm trước khi chọn kỹ thuật
+## 2. Define the Threat Model and Assurance Level Before Choosing Techniques
 
-Không phải mọi hệ thống cần database vật lý riêng cho từng khách hàng, nhưng mọi hệ thống phải xác định rõ rủi ro.
+Not every system needs a separate physical database per customer, but every system must explicitly define its risks.
 
-| Câu hỏi | Ví dụ cần trả lời |
+| Question | Examples to answer |
 | --- | --- |
-| Ai có thể bị xâm nhập? | Người dùng bình thường, tài khoản dịch vụ, nhân viên vận hành, container ứng dụng |
-| Lỗi phần mềm nào có thể xảy ra? | Quên filter tenant, SQL injection, truyền nhầm token, cache key thiếu tenant |
-| Điều gì cần ngăn tuyệt đối? | Lộ dữ liệu khách hàng khác, staging sửa sản xuất, ghi vượt quyền |
-| Điều gì chấp nhận đánh đổi? | Hiệu năng, chi phí thêm database, độ trễ migration, nhu cầu hỗ trợ đa vùng |
-| Ai được quyền truy cập xuyên tenant? | Tài khoản hỗ trợ theo quy trình đặc biệt, có phạm vi và audit |
-| Có yêu cầu theo vùng/pháp lý không? | Dữ liệu cần lưu ở vị trí xác định, chính sách retention và xóa |
-| Nếu một tầng kiểm soát hỏng? | Database policy, ứng dụng, network hoặc IAM còn lớp phòng thủ nào? |
+| Who can be compromised? | Regular users, service accounts, operators, application containers |
+| What software bugs can occur? | Forgotten tenant filter, SQL injection, misrouted token, cache key missing tenant |
+| What must be prevented at all costs? | Exposing another customer's data, staging modifying production, unauthorized writes |
+| What trade-offs are acceptable? | Performance, cost of extra databases, migration latency, multi-region requirements |
+| Who is allowed cross-tenant access? | Support accounts under a special workflow, scoped and audited |
+| Are there regional/regulatory requirements? | Data residency locations, retention and deletion policies |
+| What if one control layer fails? | What defense remains at DB policy, application, network, or IAM layers? |
 
-Khả năng tách biệt cần được đánh giá theo **đường tấn công và phạm vi sự cố**. Ví dụ shared-table + RLS có thể bảo vệ tốt trước câu SELECT thiếu filter tenant ở ứng dụng, nhưng không biến quyền DB của một ứng dụng đã bị kiểm soát hoàn toàn thành ranh giới tuyệt đối giữa những tenant.
+Isolation strength must be evaluated by **attack path and blast radius**. For example, shared-table + RLS protects well against an application `SELECT` missing a tenant filter, yet does not turn DB privileges of a fully compromised application into an absolute wall between tenants.
 
-Nguyên tắc thiết kế: **defense in depth** — xác thực người dùng, kiểm tra quyền ứng dụng, truyền tenant context đáng tin, áp dụng giới hạn ở DB, rồi bảo vệ tài nguyên phụ và hoạt động vận hành.
+Design principle: **defense in depth** — authenticate the user, verify application permissions, pass a trusted tenant context, enforce DB-level restrictions, and protect auxiliary resources and operations.
 
-## 3. Tách môi trường: không chỉ khác tên database
+## 3. Environment Isolation: More Than Just Different Database Names
 
-Một setup có thể đặt các database `app_dev`, `app_staging` và `app_prod` trên cùng một PostgreSQL instance. Dù có tên khác, chúng vẫn có thể chia sẻ quyền quản trị, CPU, I/O, storage, lỗi cấu hình, backup hoặc tài khoản cloud.
+A setup might place `app_dev`, `app_staging`, and `app_prod` databases on the same PostgreSQL instance. Despite different names, they can still share administrative privileges, CPU, I/O, storage, misconfigurations, backups, or cloud accounts.
 
-Đối với production, mức phân tách thường nên mạnh hơn tùy mức rủi ro:
+For production, separation should generally be stronger according to risk:
 
-| Thành phần | Mục tiêu phân tách | Sai lầm thường gặp |
+| Component | Isolation goal | Common mistake |
 | --- | --- | --- |
-| Tài khoản/project cloud | Production ở account/project có IAM và policy riêng | Một automation token có quyền quản trị tất cả môi trường |
-| Network/VPC/subnet | Chỉ service được cấp quyền kết nối tới database tương ứng | Laptop dev truy cập trực tiếp production qua public endpoint |
-| Database/cluster | Resource/backup/maintenance tách theo yêu cầu rủi ro | Staging và prod dùng chung writable cluster với role quá rộng |
-| Service identity | Mỗi môi trường có danh tính và quyền tối thiểu riêng | Dùng chung DB user/password cho staging và production |
-| Secret và encryption key | Secret scope, rotation, KMS key tách phù hợp | Copy `.env` production vào container test |
-| Object storage | Bucket/container và prefix kiểm soát riêng | Job staging ghi nhầm bucket hóa đơn production |
-| Queue/event bus | Topic/subscription và quyền publish/consume tách | Consumer thử nghiệm nhận event thanh toán thật |
-| Cache/search | Redis namespace/instance và search index tách | Invalidation ở staging xóa cache production |
-| Logging/tracing | Dataset và quyền xem dữ liệu riêng, retention phù hợp | Đẩy PII production sang log test |
-| Backup/restore | Chính sách, khóa, đích khôi phục và quyền riêng | Restore bản production đầy đủ sang môi trường có quyền yếu |
-| CI/CD | Quy trình approval và deployment identity theo env | Pipeline nhánh tính năng có quyền chạy migration prod |
+| Cloud account/project | Production in an account/project with separate IAM and policies | One automation token with admin rights across all environments |
+| Network/VPC/subnet | Only authorized services can connect to the target database | Developer laptops accessing production directly via public endpoint |
+| Database/cluster | Resources/backups/maintenance separated by risk level | Staging and prod sharing a writable cluster with overly broad roles |
+| Service identity | Each environment has its own identity and least privileges | Sharing the same DB user/password across staging and production |
+| Secrets and encryption keys | Secret scopes, rotation, and KMS keys separated properly | Copying production `.env` into a test container |
+| Object storage | Separate buckets/containers and controlled prefixes | Staging job accidentally writing to production invoice bucket |
+| Queue/event bus | Separate topics/subscriptions and publish/consume permissions | Test consumer receiving real payment events |
+| Cache/search | Separate Redis namespaces/instances and search indexes | Staging invalidation deleting production cache |
+| Logging/tracing | Separate datasets, read permissions, and retention | Sending production PII into test logs |
+| Backup/restore | Separate policies, keys, restore targets, and permissions | Restoring full production backup into a weakly protected environment |
+| CI/CD | Environment-specific approval workflows and deployment identities | Feature-branch pipeline having rights to run prod migrations |
 
-Không phải cấu hình “tách hoàn toàn mọi thứ” luôn khả thi về chi phí. Nhưng **tách danh tính, quyền và đường truy cập production** thường là yêu cầu nền tảng; phần dùng chung phải được đánh giá chủ động và có cơ chế chống lỗi dây chuyền.
+"Isolate absolutely everything" is not always cost-effective. However, **isolating identities, privileges, and production access paths** is usually foundational; any shared component must be deliberately evaluated with safeguards against cascading failures.
 
-### 3.1. Luồng dữ liệu theo môi trường
+### 3.1. Environment Data Flows
 
 ~~~text
                     SOURCE CODE / MIGRATIONS
@@ -108,13 +108,13 @@ Không phải cấu hình “tách hoàn toàn mọi thứ” luôn khả thi v�
           Backup dev       Backup staging     Backup prod
 ~~~
 
-**Mã nguồn và migration** có thể dùng chung, nhưng endpoint, principal, dữ liệu và quyền chạy phải do hệ thống triển khai cấp đúng môi trường. Không để code tự đoán production bằng cách kiểm tra một hostname gần giống nhau hoặc fallback sang production khi cấu hình dev thiếu.
+**Source code and migrations** can be shared, but endpoints, principals, data, and execution permissions must be supplied per environment by the deployment system. Never let code guess production by matching similar hostnames or falling back to production when dev configuration is missing.
 
-### 3.2. Fail closed khi cấu hình sai
+### 3.2. Fail Closed on Misconfiguration
 
-Một dịch vụ test không nên tự động kết nối tới production nếu `DB_URL` thiếu. Nên từ chối khởi động khi biến môi trường quan trọng không hợp lệ.
+A test service must never automatically connect to production if `DB_URL` is missing. Startup should be rejected when critical environment settings are invalid.
 
-Ví dụ minh họa policy khi khởi động Java:
+Illustrative Java startup guard:
 
 ~~~java
 public final class EnvironmentGuard {
@@ -134,24 +134,24 @@ public final class EnvironmentGuard {
 }
 ~~~
 
-Đây chỉ là **guard minh họa để phát hiện một cấu hình sai rõ ràng**; so chuỗi URL không phải biện pháp bảo mật đáng tin (DNS alias, proxy và endpoint có thể đổi). Ranh giới thật cần IAM, network policy, credentials riêng, quy trình phân phối secret và database authorization được thực thi độc lập.
+This is only an **illustrative guard to catch an obvious misconfiguration**; substring checks on a URL are not reliable security controls (DNS aliases, proxies, and endpoints can change). Real boundaries require independently enforced IAM, network policies, separate credentials, secret distribution workflows, and database authorization.
 
-### 3.3. Production data dùng cho kiểm thử
+### 3.3. Using Production Data for Testing
 
-Không sao chép dữ liệu khách hàng thật sang dev/staging chỉ vì cần dữ liệu gần thực tế. Ưu tiên:
+Never copy real customer data to dev/staging merely for realistic test data. Prefer:
 
-1. Sinh dữ liệu tổng hợp có phân bố, kích thước và quan hệ phản ánh workload.
-2. Nếu bắt buộc dùng dữ liệu lấy từ production, có quy trình phê duyệt, giới hạn mục đích và phạm vi.
-3. Mask/pseudonymize hoặc anonymize theo yêu cầu, đánh giá nguy cơ tái định danh.
-4. Loại bỏ secret, access token, email/địa chỉ/số điện thoại thật và những tài liệu đính kèm nhạy cảm trước khi dữ liệu rời vùng tin cậy.
-5. Bảo vệ bản sao được tạo trong quá trình xử lý, kể cả file dump tạm, object store, log và bản backup thứ cấp.
-6. Dùng tài khoản, endpoint gửi email/SMS/thanh toán giả lập; ngăn test kích hoạt tác dụng phụ thật.
+1. Generating synthetic data whose distributions, sizes, and relationships reflect the workload.
+2. If production-derived data is unavoidable, requiring an approval workflow, limited purpose, and narrow scope.
+3. Masking/pseudonymizing or anonymizing as required, assessing re-identification risk.
+4. Stripping secrets, access tokens, real emails/addresses/phone numbers, and sensitive attachments before data leaves the trusted zone.
+5. Protecting intermediate copies created during processing, including temporary dump files, object stores, logs, and secondary backups.
+6. Using mock accounts and endpoints for email/SMS/payments; preventing tests from triggering real side effects.
 
-**Pseudonymization không đồng nghĩa anonymization.** Dữ liệu vẫn có thể liên kết lại với cá nhân khi tồn tại khóa hoặc các trường kết hợp dễ nhận dạng. Việc thay email bằng một chuỗi giả không tự bảo đảm dataset không còn thông tin nhạy cảm.
+**Pseudonymization is not synonymous with anonymization.** Data can still be linked back to individuals when identifying keys or combinations of quasi-identifying fields remain. Replacing an email with a fake string does not automatically guarantee a dataset contains no sensitive information.
 
-## 4. Ba mô hình tách tenant phổ biến
+## 4. Three Common Tenant Isolation Models
 
-### 4.1. Database riêng cho từng tenant
+### 4.1. Separate Database per Tenant
 
 ~~~text
 Application / Tenant Router
@@ -161,20 +161,20 @@ Application / Tenant Router
  DB Tenant A  DB B  DB C
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Ranh giới logic và quyền truy cập ở cấp database rõ ràng.
-- Có thể thiết kế backup/restore, retention, encryption và mở rộng độc lập theo tenant.
-- Một tenant có thể có yêu cầu riêng về region hoặc cấu hình khi kiến trúc hỗ trợ.
+- Clear logical and access-privilege boundaries at the database level.
+- Backups/restores, retention, encryption, and scaling can be tailored per tenant.
+- Individual tenants can have specific region or configuration requirements when supported by the architecture.
 
-Đánh đổi:
+Trade-offs:
 
-- Số database/connection pool/migration có thể tăng theo số tenant.
-- Quản trị version schema, health check và routing phức tạp hơn.
-- Dù database khác nhau, chúng có thể vẫn dùng chung instance, storage hoặc quyền quản trị — không tự có cô lập vật lý.
-- Giao dịch/chức năng xuyên tenant đòi hỏi quy trình đặc biệt.
+- Number of databases, connection pools, and migrations can grow with tenant count.
+- Schema version management, health checks, and routing become more complex.
+- Even separate databases can share an instance, storage, or admin privileges—this does not automatically yield physical isolation.
+- Cross-tenant transactions/features require special workflows.
 
-### 4.2. Schema riêng trong một database
+### 4.2. Separate Schema Within One Database
 
 ~~~text
 Database instance
@@ -184,18 +184,18 @@ Database instance
     +-- schema tenant_c: orders, order_items
 ~~~
 
-Ưu điểm: tách namespace đối tượng SQL, dễ phân biệt schema và có thể quản lý quyền theo schema.
+Advantages: separates SQL object namespaces, makes schema boundaries distinct, and enables per-schema privilege management.
 
-Rủi ro:
+Risks:
 
-- Quyền truy cập schema, `search_path` và tenant routing phải đúng.
-- Shared connection pool dễ giữ trạng thái session của tenant cũ nếu reset thiếu.
-- Nâng cấp hàng trăm schema phải có migration orchestration.
-- Toàn bộ schema vẫn có thể chia sẻ CPU, I/O, backup và vai trò database.
+- Schema permissions, `search_path`, and tenant routing must all be exact.
+- Shared connection pools can easily retain an earlier tenant's session state if resets are missed.
+- Upgrading hundreds of schemas requires migration orchestration.
+- All schemas still share CPU, I/O, backups, and database roles.
 
-**Không dùng việc đổi `search_path` trên pooled connection làm biện pháp bảo mật duy nhất.** Cần kiểm soát quyền database và reset tenant scope cho mỗi transaction/request.
+**Never rely solely on switching `search_path` on pooled connections as a security mechanism.** You must enforce database permissions and reset tenant scope per transaction/request.
 
-### 4.3. Bảng dùng chung, mỗi hàng có `tenant_id`
+### 4.3. Shared Tables with `tenant_id` on Every Row
 
 ~~~text
 orders
@@ -208,35 +208,35 @@ orders
 +-----------+----------+------------+
 ~~~
 
-Trong mô hình này, `tenant_id` là phần của khóa và điều kiện truy vấn. Ưu điểm là ít đối tượng DB, triển khai schema đồng nhất và kết nối dễ gom theo workload. Nhưng rủi ro rất rõ: một câu SQL thiếu filter tenant có thể đọc hoặc sửa dữ liệu khách hàng khác.
+In this model, `tenant_id` is part of the keys and query predicates. Advantages include fewer DB objects, uniform schema rollouts, and connections pooled efficiently across workloads. However, the risk is clear: a single SQL query missing the tenant filter can read or modify another customer's data.
 
-Nếu chọn shared tables, nên kết hợp:
+When choosing shared tables, combine:
 
-- Kiểm tra tenant ở API/service.
-- Composite key và foreign key mang `tenant_id`.
-- RLS tại DB nếu engine hỗ trợ phù hợp.
-- Chỉ mục được thiết kế cho truy vấn theo tenant.
-- Cache key, message và object key chứa tenant scope.
-- Test âm tính cố tình truy cập chéo tenant.
+- Tenant checks at the API/service layer.
+- Composite keys and foreign keys including `tenant_id`.
+- RLS at the DB when suitably supported by the engine.
+- Indexes designed for tenant-scoped queries.
+- Cache keys, messages, and object keys containing tenant scope.
+- Negative tests deliberately attempting cross-tenant access.
 
-### 4.4. Bảng so sánh
+### 4.4. Comparison Table
 
-| Tiêu chí | Database-per-tenant | Schema-per-tenant | Shared tables |
+| Criterion | Database-per-tenant | Schema-per-tenant | Shared tables |
 | --- | --- | --- | --- |
-| Ranh giới đối tượng DB | Mạnh hơn về mặt namespace | Tách namespace trong một DB | Chung bảng, tách theo hàng |
-| Chi phí vận hành | Tăng với nhiều tenant | Tăng với số schema/migration | Thường ít đối tượng hơn |
-| Backup/restore tenant | Thường thuận lợi hơn | Có thể cần quy trình lọc theo schema | Thường cần export/restore theo tenant cẩn trọng |
-| Tenant routing | Chọn datasource/database | Chọn schema/context | Truyền tenant_id và policy |
-| Rủi ro quên tenant filter | Thường ít hơn nếu credential chỉ thấy một DB | Phụ thuộc quyền/schema | Cao nếu không có RLS/lớp phòng thủ |
-| Noisy neighbor | Tùy mức tách hạ tầng | Vẫn chia sẻ nhiều tài nguyên | Chia sẻ tài nguyên nhiều |
-| Migration quy mô lớn | Nhiều DB | Nhiều schema | Ít bảng hơn, nhưng bảng có thể rất lớn |
-| Khả năng di chuyển tenant | Chuyển DB/route | Chuyển schema/route | Copy và chuyển theo tập hàng |
+| DB object boundary | Stronger at namespace level | Namespace separation within one DB | Shared tables, separated by row |
+| Operational overhead | Grows with tenant count | Grows with schema/migration count | Typically fewer objects |
+| Per-tenant backup/restore | Generally more straightforward | May require schema-filtered workflows | Requires careful row-level export/restore |
+| Tenant routing | Select datasource/database | Select schema/context | Pass `tenant_id` and policies |
+| Risk of missed tenant filter | Usually lower if credentials see one DB | Depends on privileges/schemas | High without RLS/defense layers |
+| Noisy neighbor | Depends on infrastructure isolation | Still shares many resources | Shares many resources |
+| Large-scale migrations | Many DBs | Many schemas | Fewer tables, though tables can be huge |
+| Tenant portability | Move DB/route | Move schema/route | Copy and migrate row subsets |
 
-Mô hình lai khá phổ biến: phần lớn tenant dùng shared-table, còn tenant có yêu cầu pháp lý hoặc tải lớn được chuyển sang database riêng. Router phải có metadata và version để chuyển đúng authority, tránh đồng thời ghi vào hai nơi mà không có protocol nhất quán.
+Hybrid models are common: most tenants use shared tables, while tenants with regulatory or high-load requirements move to dedicated databases. The router must track metadata and versions to switch authority accurately, avoiding concurrent split-brain writes without a consistent protocol.
 
-## 5. Thiết kế schema PostgreSQL với ranh giới tenant rõ ràng
+## 5. PostgreSQL Schema Design with Clear Tenant Boundaries
 
-Một ví dụ shared-table dùng khóa ghép để mọi tham chiếu từ dòng đơn hàng về đơn đều mang tenant:
+A shared-table example using composite keys so every reference from an order line item to an order carries the tenant:
 
 ~~~sql
 CREATE TABLE tenants (
@@ -268,23 +268,23 @@ CREATE TABLE order_items (
 );
 ~~~
 
-**Điểm quan trọng của khóa ghép:** một `order_items` của Tenant B không thể trỏ đến order thuộc Tenant A bằng cách chỉ cung cấp cùng `order_id` mà bỏ tenant, vì khóa ngoại yêu cầu **cả `tenant_id` và `order_id` trùng một hàng cha**.
+**Why composite keys matter:** an `order_items` row for Tenant B cannot point to an order owned by Tenant A merely by supplying the same `order_id` without matching the tenant, because the foreign key requires **both `tenant_id` and `order_id` to match a parent row**.
 
-Cột `order_id` được sinh bằng identity trong ví dụ, nhưng khóa chính logic vẫn là cặp `(tenant_id, order_id)`. Tính không trùng trên toàn hệ thống của riêng `order_id` không được dùng làm bằng chứng về phân quyền.
+In this example, `order_id` is generated via identity, yet the logical primary key remains `(tenant_id, order_id)`. Global uniqueness of `order_id` alone must never be used as proof of authorization.
 
-### 5.1. UNIQUE phải thể hiện đúng phạm vi nghiệp vụ
+### 5.1. `UNIQUE` Must Reflect the Business Scope
 
-Nếu mỗi tenant có thể dùng cùng mã yêu cầu `checkout-001`, constraint đúng là:
+If each tenant can use the same request key `checkout-001`, the right constraint is:
 
 ~~~sql
 UNIQUE (tenant_id, request_key)
 ~~~
 
-Thay vì `UNIQUE (request_key)` gây xung đột giả giữa các tenant. Nhưng nếu một định danh thật sự cần duy nhất trên toàn hệ thống, có thể cần unique toàn cục; không đưa `tenant_id` vào mọi constraint một cách máy móc.
+Rather than `UNIQUE (request_key)`, which causes false conflicts across tenants. However, if an identifier truly must be globally unique across the system, a global unique constraint may be needed; do not mechanically prepend `tenant_id` to every constraint.
 
-Mọi phép `INSERT ... ON CONFLICT` và idempotency key phải xác định phạm vi tenant. Một request trùng key nhưng khác tenant **không được trả lại kết quả của tenant kia**.
+All `INSERT ... ON CONFLICT` statements and idempotency keys must include tenant scope. A request with a duplicate key from a different tenant **must never return the other tenant's result**.
 
-### 5.2. Truy vấn và chỉ mục đi cùng tenant scope
+### 5.2. Queries and Indexes Align with Tenant Scope
 
 ~~~sql
 SELECT order_id, status, total_amount, created_at
@@ -294,29 +294,29 @@ ORDER BY created_at DESC, order_id DESC
 LIMIT ?;
 ~~~
 
-Chỉ mục ứng viên:
+Candidate index:
 
 ~~~sql
 CREATE INDEX idx_orders_tenant_recent
 ON orders (tenant_id, created_at DESC, order_id DESC);
 ~~~
 
-Khi phần lớn truy vấn được giới hạn theo tenant, đặt `tenant_id` phù hợp trong composite index có thể giúp DB thu hẹp phạm vi đọc. Tuy nhiên, cần kiểm tra **EXPLAIN, actual rows, buffer hit/read** và cả chi phí ghi/index maintenance trên dữ liệu thật.
+When most queries are tenant-scoped, placing `tenant_id` appropriately in a composite index helps the DB narrow scan ranges. Still, verify **EXPLAIN, actual rows, buffer hits/reads**, and write/index maintenance costs on realistic data.
 
-**Chỉ mục không phải cơ chế authorization.** Một query thiếu tenant predicate có thể vẫn chạy nhanh và lộ dữ liệu nếu database role không bị giới hạn.
+**Indexes are not authorization mechanisms.** A query missing a tenant predicate can still execute quickly and leak data if the database role is unrestricted.
 
-### 5.3. Không chỉ kiểm tra tenant ở đầu chuỗi truy vấn
+### 5.3. Do Not Check Tenant Only at the Start of a Query Chain
 
-Ví dụ JOIN nguy hiểm nếu sai khóa:
+Dangerous JOIN example if keys are incomplete:
 
 ~~~sql
--- Sai về mặt mô hình đa tenant nếu order_id có thể trùng:
+-- Broken for multi-tenancy if order_id can collide:
 SELECT *
 FROM orders o
 JOIN order_items i ON i.order_id = o.order_id;
 ~~~
 
-JOIN đúng phải mang đủ tenant scope:
+A proper JOIN carries the full tenant scope:
 
 ~~~sql
 SELECT o.order_id, i.line_no, i.quantity
@@ -327,15 +327,15 @@ JOIN order_items i
 WHERE o.tenant_id = ?;
 ~~~
 
-Với hàng dữ liệu từ bảng cha sang bảng con, bỏ tenant trong JOIN có thể ghép nhầm dữ liệu và khiến thông tin tenant khác đi vào response. Composite foreign key và code review/query test giúp giảm nguy cơ này.
+When joining parent rows to child rows, omitting tenant in the JOIN can match wrong rows and leak another tenant's information into the response. Composite foreign keys and code reviews/query tests reduce this risk.
 
-## 6. Row-Level Security: thêm lớp kiểm soát tại PostgreSQL
+## 6. Row-Level Security: Adding a Control Layer in PostgreSQL
 
-PostgreSQL hỗ trợ **Row-Level Security (RLS)** để áp chính sách đối với hàng được phép đọc, sửa, xóa và thêm. Khi dùng shared tables, RLS là một lớp phòng thủ quan trọng trước đường query vô tình quên tenant filter.
+PostgreSQL supports **Row-Level Security (RLS)** to enforce policies on which rows may be read, updated, deleted, and inserted. With shared tables, RLS provides an important safeguard if a query accidentally omits a tenant filter.
 
-Giả định vai trò runtime `app_runtime` đã được quản trị tạo và cấp quyền tối thiểu cần thiết; vai trò này **không phải superuser, không có thuộc tính `BYPASSRLS` và không sở hữu bảng**.
+Assume runtime role `app_runtime` was created by an administrator with least privileges; this role **is not a superuser, does not have `BYPASSRLS`, and does not own the tables**.
 
-Ví dụ:
+Example:
 
 ~~~sql
 ALTER TABLE orders ENABLE ROW LEVEL SECURITY;
@@ -373,39 +373,39 @@ WITH CHECK (
 );
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `USING` giới hạn hàng mà vai trò được nhìn thấy/thao tác theo operation.
-- `WITH CHECK` kiểm tra hàng mới sau `INSERT` hoặc `UPDATE` phù hợp tenant hiện hành.
-- `current_setting('app.tenant_id', true)` đọc một custom setting; khi chưa có setting, kết quả có thể là NULL và điều kiện so sánh không cho phép hàng nào.
-- `NULLIF(..., '')` xử lý trường hợp setting rỗng; giá trị không chuyển được thành BIGINT sẽ báo lỗi, không phải tự nhận một tenant khác.
-- `FORCE ROW LEVEL SECURITY` khiến chủ bảng thông thường cũng chịu chính sách, nhưng **superuser và role có `BYPASSRLS` vẫn có thể vượt qua RLS** theo quyền PostgreSQL.
+- `USING` restricts rows visible/modifiable per operation.
+- `WITH CHECK` validates the new row after `INSERT` or `UPDATE` against the active tenant.
+- `current_setting('app.tenant_id', true)` reads a custom setting; when unset, it can return NULL so the comparison allows no rows.
+- `NULLIF(..., '')` handles empty settings; values that cannot cast to BIGINT raise an error rather than falling back to another tenant.
+- `FORCE ROW LEVEL SECURITY` subjects normal table owners to policies as well, though **superusers and roles with `BYPASSRLS` can still bypass RLS** per PostgreSQL rules.
 
-RLS chỉ áp dụng cho các bảng đã bật và những role theo quy tắc phù hợp. Bảng `tenants`, bảng audit, aggregate, view, function hoặc nguồn dữ liệu khác phải được phân quyền riêng; **bật RLS trên `orders` không tự bảo vệ mọi bảng trong database**.
+RLS applies only to enabled tables and matching roles. The `tenants` table, audit tables, aggregates, views, functions, and other data sources must have their own access controls; **enabling RLS on `orders` does not automatically protect every table in the database**.
 
-### 6.1. RLS không thay thế xác thực tenant
+### 6.1. RLS Does Not Replace Tenant Authentication
 
-Phải lấy tenant context từ **principal đã xác thực và đã được phép vào tenant**, không tin `tenant_id` do HTTP client gửi lên như một quyền tự thân. Một client có thể đưa `tenant_id=999` trong URL hoặc JSON; service phải kiểm tra membership và vai trò trước khi thực hiện truy cập.
+Tenant context must come from an **authenticated principal authorized for that tenant**, never trusting a `tenant_id` sent by an HTTP client as proof of access. A client can send `tenant_id=999` in a URL or JSON body; the service must verify membership and role before accessing data.
 
-Quan trọng hơn, nếu application DB role được phép chạy SQL tùy ý và có thể thay đổi `app.tenant_id`, kẻ tấn công kiểm soát hoàn toàn connection dưới role này có thể đặt tenant khác. Do đó **RLS dựa trên session variable do chính application role đặt là defense in depth**, không phải ranh giới bảo mật trước một runtime đã bị chiếm quyền thực thi SQL. Với yêu cầu isolation mạnh hơn, cân nhắc credential/DB riêng theo tenant, role-specific policy, trusted gateway hoặc mô hình hạ tầng khác.
+More importantly, if the application DB role can run arbitrary SQL and change `app.tenant_id`, an attacker with full control over a connection under that role can set another tenant. Thus **RLS backed by a session variable set by the application role itself is defense in depth**, not a hard security boundary against a runtime compromised with arbitrary SQL execution. For stronger isolation requirements, consider per-tenant credentials/DBs, role-specific policies, trusted gateways, or other infrastructure models.
 
-### 6.2. Các ngoại lệ và đường tắt cần kiểm soát
+### 6.2. Exceptions and Shortcuts to Control
 
-- Superuser và `BYPASSRLS` không được dùng cho traffic ứng dụng thông thường.
-- Chủ bảng có thể bỏ qua RLS nếu không `FORCE`; cần hiểu quyền sở hữu và deploy/migration role.
-- Function chạy với quyền của chủ sở hữu (`SECURITY DEFINER`), view hoặc extension có thể tạo đường truy cập đặc biệt tùy cấu hình; phải kiểm tra quyền và `search_path`.
-- Constraint như UNIQUE/FK được DB thực thi theo quy tắc toàn vẹn, không được xem RLS như một cơ chế ngăn mọi thông tin suy luận qua lỗi ràng buộc hoặc timing.
-- Các lệnh maintenance, backup, ETL và migration thường có quyền cao hơn, nên cần audit và kiểm tra môi trường/tenant riêng.
+- Superusers and `BYPASSRLS` must never be used for normal application traffic.
+- Table owners can bypass RLS without `FORCE`; understand ownership and deploy/migration roles.
+- Functions running as owner (`SECURITY DEFINER`), views, or extensions can create special access paths depending on configuration; verify privileges and `search_path`.
+- Constraints like UNIQUE/FK are enforced for integrity; do not assume RLS prevents all side-channel inference via constraint errors or timing.
+- Maintenance, backup, ETL, and migration jobs often have higher privileges and need separate auditing and environment/tenant checks.
 
-RLS phải được **thử với đúng role mà ứng dụng production sử dụng**, không chỉ thử bằng tài khoản DBA.
+RLS must be **tested using the exact role used by the production application**, not only a DBA account.
 
-## 7. Java/JDBC: tenant context trong một transaction cụ thể
+## 7. Java/JDBC: Tenant Context Scoped to a Specific Transaction
 
-Khi dùng connection pool, nhiều request từ tenant khác nhau có thể mượn **cùng kết nối vật lý** ở các thời điểm khác nhau. Nếu dùng `SET app.tenant_id = '42'` ở cấp session rồi trả connection, request tiếp theo có nguy cơ thừa hưởng state nếu pool không reset custom setting.
+With connection pools, requests from different tenants can borrow **the same physical connection** at different times. If `SET app.tenant_id = '42'` is executed at session scope and the connection is returned, the next request risks inheriting stale state if the pool does not reset custom settings.
 
-Một thiết kế tốt hơn cho PostgreSQL là truyền setting trong **phạm vi transaction** bằng `set_config(..., true)` (tương đương ý tưởng `SET LOCAL`), rồi để commit/rollback kết thúc phạm vi đó.
+A better design for PostgreSQL sets the parameter at **transaction scope** using `set_config(..., true)` (matching the idea of `SET LOCAL`), letting commit/rollback end that scope.
 
-Ví dụ Java 17:
+Java 17 example:
 
 ~~~java
 import java.math.BigDecimal;
@@ -444,7 +444,7 @@ public final class TenantOrdersRepository {
             connection.setAutoCommit(false);
 
             try {
-                // Ghi tenant scope chỉ trong transaction hiện tại.
+                // Bind tenant scope strictly to the current transaction.
                 try (PreparedStatement scope = connection.prepareStatement(
                         "SELECT set_config('app.tenant_id', ?, true)")) {
                     scope.setString(
@@ -494,32 +494,32 @@ public final class TenantOrdersRepository {
 }
 ~~~
 
-**Giả định bắt buộc:** `TenantContext` phải do tầng xác thực/phân quyền tạo ra và được truyền qua service; repository không tự xác minh membership. Constructor của record tự nó không làm giá trị trở thành đáng tin, nên không để HTTP controller dựng record trực tiếp từ header mà không kiểm tra.
+**Mandatory assumption:** `TenantContext` must be constructed by the authentication/authorization layer and passed through the service; the repository does not verify membership itself. A record constructor alone does not make a value trustworthy, so never let an HTTP controller construct the record directly from a header without verification.
 
-Ở ví dụ này:
+In this example:
 
-1. Mượn `Connection` từ `DataSource`.
-2. `setAutoCommit(false)` mở phạm vi transaction cần cho setting local.
-3. `set_config(..., true)` đặt tenant ID trong cùng transaction và cùng connection.
-4. Query có thêm `WHERE tenant_id = ?` để rõ ý nghĩa và giúp truy vấn/chỉ mục, dù RLS cũng kiểm tra.
-5. Đọc hết `ResultSet`, rồi commit để kết thúc tenant scope.
-6. Khi có lỗi, rollback và đóng tài nguyên bằng `try-with-resources`.
+1. Borrow a `Connection` from `DataSource`.
+2. `setAutoCommit(false)` starts the transaction boundary required for local settings.
+3. `set_config(..., true)` sets the tenant ID within the same transaction and connection.
+4. The query also includes `WHERE tenant_id = ?` for clarity and index usage even when RLS checks it.
+5. Read all of `ResultSet`, then commit to end the tenant scope.
+6. On failure, roll back and close resources via `try-with-resources`.
 
-Ví dụ cố ý **không dùng biến `static` chứa current tenant** và không gán tenant vào singleton repository. Nếu framework cung cấp transaction manager, cần đặt tenant scope ở đầu **transaction thật** do framework quản lý, không vô tình mở một transaction JDBC riêng bên ngoài.
+The example deliberately **avoids any `static` variable holding the current tenant** and avoids storing tenant state on singleton repositories. When a framework provides a transaction manager, set tenant scope at the start of the **real framework-managed transaction**, avoiding accidentally opening a separate JDBC transaction outside it.
 
-### 7.1. Vì sao transaction-scoped setting tốt hơn session-scoped?
+### 7.1. Why Transaction-Scoped Settings Beat Session-Scoped Settings
 
 ~~~text
-Request của Tenant A:
+Tenant A request:
   Connection #7
     BEGIN
     SET LOCAL app.tenant_id = 42
     SELECT/UPDATE ...
     COMMIT
 
-Connection #7 trở về pool.
+Connection #7 returns to the pool.
 
-Request của Tenant B:
+Tenant B request:
   Connection #7
     BEGIN
     SET LOCAL app.tenant_id = 77
@@ -527,15 +527,15 @@ Request của Tenant B:
     COMMIT
 ~~~
 
-Sau commit/rollback, setting local hết hiệu lực theo transaction. Nhờ đó giảm nguy cơ state tenant A ở lại session phục vụ B.
+After commit/rollback, local settings expire with the transaction. This reduces the chance of Tenant A's state remaining on a session serving B.
 
-Tuy nhiên, vẫn phải kiểm tra hành vi thực tế của connection pool, transaction manager, thread hopping và các câu query ngoài transaction. Nếu một query chạy **trước khi tenant scope được đặt**, trong policy fail-closed đúng, nó không được nhìn thấy dữ liệu tenant; đây là một test âm tính quan trọng.
+Even so, verify actual behavior of your connection pool, transaction manager, thread hopping, and any queries running outside transactions. Under a proper fail-closed policy, a query executed **before tenant scope is set** must see zero tenant data; this is a vital negative test.
 
-## 8. Transaction, concurrency và idempotency theo tenant
+## 8. Transactions, Concurrency, and Idempotency per Tenant
 
-Tách tenant không chỉ là chặn SELECT. Mọi đường ghi cần giữ bất biến tại nguồn dữ liệu.
+Tenant isolation is not just blocking `SELECT`. Every write path must preserve invariants at the source of truth.
 
-### 8.1. Đặt hàng và tránh request trùng
+### 8.1. Placing Orders and Avoiding Duplicate Requests
 
 ~~~sql
 INSERT INTO orders (
@@ -546,13 +546,13 @@ ON CONFLICT (tenant_id, request_key) DO NOTHING
 RETURNING order_id;
 ~~~
 
-Key idempotency phải gồm **phạm vi tenant**. Nếu cùng `request_key` được gửi lại sau timeout/COMMIT chưa rõ kết quả, hệ thống cần đọc và so khớp đơn hiện có theo `tenant_id + request_key`, không sinh đơn mới hoặc trả nhầm đơn của tenant khác.
+Idempotency keys must include **tenant scope**. If the same `request_key` is retried after a timeout/uncertain `COMMIT`, the system must look up and match the existing order by `tenant_id + request_key`, neither creating a duplicate order nor returning another tenant's order.
 
-Ràng buộc UNIQUE là nền tảng, nhưng nghiệp vụ còn phải kiểm tra payload gốc, trạng thái và các tác động ngoài DB. Một `SQLException` sau COMMIT không chứng minh transaction thất bại; quy trình đối soát cần dùng connection mới với đúng tenant scope.
+A `UNIQUE` constraint is foundational, while business logic must also verify the original payload, status, and external side effects. An `SQLException` after `COMMIT` does not prove the transaction failed; reconciliation workflows must use a fresh connection with the proper tenant scope.
 
-### 8.2. Không dựa vào cache để giữ bất biến
+### 8.2. Do Not Rely on Cache to Preserve Invariants
 
-Ví dụ stock theo tenant:
+Per-tenant inventory example:
 
 ~~~sql
 UPDATE inventory
@@ -562,19 +562,19 @@ WHERE tenant_id = ?
   AND available >= ?;
 ~~~
 
-Đây là mẫu có điều kiện; cần tạo bảng `inventory`, constraint `available >= 0` và index phù hợp trước khi dùng. Kiểm tra số hàng cập nhật để biết thao tác có hợp lệ. Nếu cần tạo đơn cùng lúc, đặt cập nhật stock và tạo order **cùng transaction**.
+This is a conditional update pattern; create the `inventory` table, `available >= 0` constraint, and suitable indexes before using it. Check affected rows to confirm validity. If creating an order simultaneously, place the stock update and order insert **in the same transaction**.
 
-Nếu hệ thống dùng một tenant ID trong cache key nhưng SQL UPDATE lại quên tenant ID, cache không cứu được tính đúng đắn. **Database constraint, transaction và RLS phải độc lập với đường cache**.
+If the system puts a tenant ID in a cache key yet omits the tenant ID in the SQL `UPDATE`, caching cannot save correctness. **Database constraints, transactions, and RLS must be independent of cache paths.**
 
-### 8.3. Xung đột trên tài nguyên chia sẻ
+### 8.3. Contention on Shared Resources
 
-Hai tenant có thể chia sẻ tài nguyên vật lý DB và ảnh hưởng hiệu năng nhau (noisy neighbor), nhưng không vì vậy mà được chia sẻ object nghiệp vụ sai phạm vi. Các transaction dùng cùng bảng vẫn có thể tranh chấp row/page/index; cần đo lock wait, pool và độ chọn lọc index theo tenant.
+Two tenants may share physical DB resources and affect each other's performance (noisy neighbor), yet must never share out-of-scope business objects. Transactions sharing a table can still contend on rows/pages/indexes; measure lock waits, pool usage, and tenant index selectivity.
 
-Nếu sản phẩm có **tài nguyên thật sự dùng chung nhiều tenant**, chẳng hạn một kho hàng của nhà cung cấp, phải mô hình hóa ownership và quy tắc quyền rõ ràng. Không xóa tenant filter chỉ để giải quyết một use case chia sẻ đặc biệt.
+If a product has **genuinely cross-tenant shared resources**, such as a shared supplier warehouse, model ownership and permission rules explicitly. Never remove tenant filters just to accommodate one shared use case.
 
-## 9. Ngoài PostgreSQL: mọi bản sao dữ liệu đều cần ranh giới
+## 9. Beyond PostgreSQL: Every Data Copy Needs Boundaries
 
-Một dữ liệu có thể chảy qua nhiều hệ thống:
+Data can flow through many systems:
 
 ~~~text
 Java service
@@ -589,25 +589,25 @@ Java service
     +-- Backup / replicas
 ~~~
 
-Mỗi tầng phải thể hiện **environment** và **tenant** đủ để không dùng nhầm dữ liệu.
+Each layer must encode **environment** and **tenant** clearly enough to prevent misusing data.
 
-| Tầng | Rủi ro | Kiểm soát |
+| Layer | Risk | Control |
 | --- | --- | --- |
-| Redis/cache | Key chỉ có `order_id`, tenant A nhận cache B | Key gồm env/tenant/object; giới hạn namespace/IAM, TTL và invalidation |
-| Search | Query thiếu tenant filter; search index gom mọi khách hàng | Phân quyền theo index/tenant, áp filter đáng tin ở server, test chéo tenant |
-| Message/event | Consumer nhận event từ môi trường/tenant khác | Namespace/topic/credential riêng, message metadata đáng tin, authorization |
-| Outbox | Worker dùng global query rồi publish sai tenant | Outbox chứa tenant ID, handler kiểm tra scope, idempotency theo tenant |
-| Object storage | Hai tenant trùng tên file hoặc pre-signed URL không đúng scope | Bucket/prefix và IAM phù hợp, object ownership, URL có thời hạn/ngữ cảnh |
-| Export/report | CSV có dữ liệu nhiều tenant nhưng được gửi một khách hàng | Export job ràng buộc tenant/authorization, kiểm tra trước khi phát hành |
-| Logs/traces | Ghi raw SQL/payload/PII hoặc tenant token | Redaction, quyền truy cập theo env, retention, tránh dữ liệu nhạy cảm |
-| Backup/restore | Restore data production vào staging hoặc chồng dữ liệu tenant khác | Chính sách đích restore, scrub dữ liệu, mã hóa, kiểm chứng identity |
-| Metrics | Label chứa ID bí mật, số lượng nhãn quá cao | Tổng hợp an toàn, phân quyền dashboard, hạn chế cardinality |
+| Redis/cache | Key has only `order_id`, tenant A reads B's cache | Keys include env/tenant/object; namespace/IAM limits, TTL, invalidation |
+| Search | Query omits tenant filter; search index mixes customers | Index/tenant authorization, trusted server-side filters, cross-tenant tests |
+| Message/event | Consumer receives events from another env/tenant | Separate namespaces/topics/credentials, trusted metadata, authorization |
+| Outbox | Worker runs global query and publishes wrong tenant | Outbox carries tenant ID, handler validates scope, per-tenant idempotency |
+| Object storage | Two tenants collide on filenames or mis-scoped presigned URLs | Proper buckets/prefixes and IAM, object ownership, scoped/short-lived URLs |
+| Export/report | CSV includes multiple tenants sent to one customer | Tenant/auth-bound export jobs, verification before release |
+| Logs/traces | Recording raw SQL/payloads/PII or tenant tokens | Redaction, env-scoped access, retention, avoid sensitive data |
+| Backup/restore | Restoring prod data into staging or overwriting another tenant | Target restore policies, data scrubbing, encryption, identity verification |
+| Metrics | Labels hold secret IDs or explode cardinality | Safe aggregation, dashboard permissions, cardinality caps |
 
-Một tiền tố key như `prod:tenant42:order101` giúp tránh nhầm, nhưng **không tự tạo phân quyền** nếu mọi ứng dụng đều có credential đọc toàn bộ Redis. Nên tách Redis instance/ACL khi phạm vi rủi ro đòi hỏi, và kiểm tra tenant ở server trước khi đọc/ghi.
+A key prefix like `prod:tenant42:order101` avoids collisions, yet **does not create authorization** if every app holds credentials able to read all of Redis. Separate Redis instances/ACLs when risk demands, and verify tenant server-side before reading/writing.
 
-### 9.1. Event nhất thiết phải có nguồn gốc và phiên bản
+### 9.1. Events Must Carry Provenance and Version
 
-Ví dụ thông điệp:
+Example message:
 
 ~~~json
 {
@@ -620,13 +620,13 @@ Ví dụ thông điệp:
 }
 ~~~
 
-Các trường trên là minh họa. Consumer **không được tin mù** giá trị tenant/environ trong payload từ nguồn không đáng tin; cần xác thực nguồn, quyền topic, schema và kiểm tra tenant context.
+Fields above are illustrative. Consumers **must never blindly trust** tenant/environment fields in payloads from untrusted sources; authenticate source, topic permissions, schema, and verify tenant context.
 
-Khi retry at-least-once, deduplication cần xét `tenantId` và `eventId` theo hợp đồng. Không ghi một event nhận từ staging vào production chỉ vì payload có trường `environment: production`.
+On at-least-once retries, deduplication must consider `tenantId` and `eventId` per contract. Never write an event received from staging into production merely because its payload declares `environment: production`.
 
-### 9.2. Cache invalidation và multi-tenancy
+### 9.2. Cache Invalidation and Multi-Tenancy
 
-Giả sử Tenant A cập nhật order `101`. Nếu invalidation gửi `DEL order:101` nhưng cache dùng chung ID giữa tenant, có thể xóa nhầm hoặc làm mới sai tenant. Key và event phải có cùng định nghĩa scope, ví dụ:
+Suppose Tenant A updates order `101`. If invalidation issues `DEL order:101` while the cache shares IDs across tenants, it can evict or refresh the wrong tenant. Keys and events must share the exact same scope definition, e.g.:
 
 ~~~text
 production:tenant:42:order:101
@@ -634,210 +634,210 @@ staging:tenant:42:order:101
 production:tenant:77:order:101
 ~~~
 
-Nhưng vẫn cần chống race cache-aside, TTL, versioning hoặc generation guard khi yêu cầu độ mới cao; **key đúng không tự đảm bảo cache luôn mới**.
+You still need protection against cache-aside races, TTLs, versioning, or generation guards when high freshness is required; **a properly scoped key alone does not guarantee cache freshness**.
 
-## 10. Backup, restore và xóa dữ liệu theo tenant/môi trường
+## 10. Backup, Restore, and Deletion per Tenant/Environment
 
-Độ bền dữ liệu chỉ có ý nghĩa nếu có thể khôi phục **đúng tập dữ liệu ở đúng nơi**.
+Durability matters only if you can restore **the right dataset to the right place**.
 
-### 10.1. Backup theo mô hình tenancy
+### 10.1. Backups by Tenancy Model
 
-| Mô hình | Việc sao lưu thường thuận lợi | Thách thức khi khôi phục một tenant |
+| Model | Typically convenient backup | Challenge when restoring one tenant |
 | --- | --- | --- |
-| Database-per-tenant | Sao lưu/restore theo database | Cần quản lý số lượng bản sao và quyền tenant |
-| Schema-per-tenant | Có thể xuất schema riêng tùy công cụ | Dependency xuyên schema, quyền, extension và consistency |
-| Shared-table | Backup database toàn vẹn | Restore một tenant cần chọn đúng hàng/quan hệ, đối soát FK và dữ liệu phụ |
+| Database-per-tenant | Back up/restore per database | Managing copy count and tenant access |
+| Schema-per-tenant | Can export single schema depending on tool | Cross-schema dependencies, grants, extensions, consistency |
+| Shared-table | Whole-database backup | Restoring one tenant requires extracting matching rows/relations, reconciling FKs and auxiliary data |
 
-Nếu dùng shared tables, không thể chỉ `DELETE WHERE tenant_id = ?` để coi như đã xóa mọi dữ liệu tenant: còn dữ liệu ở search, cache, object storage, queue, warehouse, log, backup và bản sao bị giữ theo retention.
+With shared tables, running `DELETE WHERE tenant_id = ?` does not erase all tenant data: copies remain in search, caches, object storage, queues, warehouses, logs, and backups kept per retention.
 
-### 10.2. Khôi phục thử nhưng không lộ production
+### 10.2. Restore Drills Without Exposing Production
 
-Khi diễn tập restore production:
+When rehearsing a production restore:
 
-1. Chọn đích restore được bảo vệ tương xứng với dữ liệu gốc.
-2. Tạo principal và network policy chỉ cho đội/automation được ủy quyền.
-3. Tắt hoặc sandbox các integration gửi email, thanh toán và event ra ngoài.
-4. Không để endpoint restore bị nhận nhầm là primary đang phục vụ.
-5. Kiểm tra độ nhất quán, version schema, WAL/backup chain và kết quả dữ liệu.
-6. Nếu đích là môi trường ít tin cậy hơn, phải **khử nhận dạng phù hợp trước khi cấp quyền rộng**.
-7. Hủy dataset tạm và secret sau bài thử theo quy trình có audit.
+1. Choose a restore target protected equivalently to the source data.
+2. Create principals and network policies strictly for authorized personnel/automation.
+3. Disable or sandbox outbound email, payment, and event integrations.
+4. Prevent the restore endpoint from being mistaken for the live serving primary.
+5. Verify consistency, schema versions, WAL/backup chains, and data integrity.
+6. If the destination is a lower-trust environment, **de-identify appropriately before granting broad access**.
+7. Destroy temporary datasets and secrets after the drill via an audited workflow.
 
-Mục tiêu phục hồi cần được quy định bằng **RPO** (mức mất dữ liệu chấp nhận) và **RTO** (thời gian phục hồi chấp nhận). Backup riêng tenant không đồng nghĩa RPO = 0; replication không thay thế backup lịch sử khi có xóa nhầm hoặc lỗi logic.
+Recovery objectives must specify **RPO** (acceptable data loss) and **RTO** (acceptable recovery time). Per-tenant backups do not imply RPO = 0; replication does not replace historical backups for accidental deletions or logic bugs.
 
-## 11. Migration và mở rộng nhiều tenant
+## 11. Migrations and Multi-Tenant Scaling
 
-Trong môi trường multi-tenant, thay đổi schema có thể phải chạy trên nhiều database/schema khác nhau hoặc một bảng shared-table rất lớn.
+In multi-tenant environments, schema changes may run across many databases/schemas or on one very large shared table.
 
-Các nguyên tắc:
+Principles:
 
-- Dùng **expand–contract** để phiên bản ứng dụng cũ và mới có thể cùng chạy khi rollout.
-- Với database-per-tenant, theo dõi version migration riêng từng tenant; không giả định tất cả hoàn tất cùng lúc.
-- Với shared-table, kiểm tra index, lock, WAL, replication lag và dữ liệu tenant lớn, tránh quét toàn bảng không kiểm soát.
-- Khi thêm cột tenant mới, có lộ trình backfill và thắt chặt constraint; không mặc nhiên coi NULL là tenant “chung”.
-- Khi thêm RLS, kiểm thử mọi query, job và role sử dụng bảng; một migration role đặc quyền phải được kiểm soát riêng.
-- Khi chuyển tenant từ shared DB sang DB riêng, cần chốt authority, sao chép dữ liệu nhất quán, bắt kịp thay đổi và chuyển routing có fencing/quy tắc một writer.
-- Không chạy migration production bằng credential staging hoặc dùng cùng secret chỉ vì cấu hình CI/CD thuận tiện.
+- Use **expand–contract** so old and new application versions can run concurrently during rollout.
+- With database-per-tenant, track migration versions per tenant individually; never assume all finish simultaneously.
+- With shared tables, watch indexes, locks, WAL, replication lag, and large-tenant skew, avoiding uncontrolled full table scans.
+- When adding a new tenant column, plan backfill and constraint tightening; never treat `NULL` as a "shared" tenant by default.
+- When adding RLS, test every query, job, and role touching the table; privileged migration roles need separate controls.
+- When migrating a tenant from a shared DB to a dedicated DB, establish authority, copy data consistently, catch up changes, and switch routing with fencing/single-writer rules.
+- Never run production migrations using staging credentials or share secrets across environments for CI/CD convenience.
 
-### 11.1. Chuyển tenant sang database riêng có thể bị ghi phân kỳ
+### 11.1. Moving a Tenant to a Dedicated Database Risks Split Writes
 
-Ví dụ Tenant A được di chuyển:
+Example moving Tenant A:
 
 ~~~text
-T0: Tenant A ở shared DB
-T1: Copy snapshot sang dedicated DB
-T2: Ứng dụng vẫn ghi shared DB
-T3: Router chuyển đọc sang dedicated DB quá sớm
-T4: Dedicated DB thiếu thay đổi từ T2
+T0: Tenant A in shared DB
+T1: Copy snapshot to dedicated DB
+T2: App still writes to shared DB
+T3: Router switches reads to dedicated DB too early
+T4: Dedicated DB misses changes from T2
 ~~~
 
-Để chuyển an toàn cần có quy trình đồng bộ thay đổi từ snapshot, xác minh checksum/version, chặn hoặc điều phối writes trong thời điểm cutover, cập nhật router theo một nguồn cấu hình đáng tin và có rollback plan. Không dùng việc “copy xong bảng” làm bằng chứng rằng replica/dedicated DB đã bắt kịp.
+Safe migration requires change-data catch-up from the snapshot, checksum/version verification, blocking or coordinating writes during cutover, updating routing from one trusted configuration source, and a rollback plan. Never treat "table copy finished" as proof the replica/dedicated DB has caught up.
 
-Một tenant lớn có thể cần tài nguyên riêng để tránh noisy neighbor, nhưng điều đó không cho phép bỏ qua ranh giới bảo mật hoặc idempotency lúc chuyển.
+A large tenant may need dedicated resources to prevent noisy neighbors, yet that never justifies bypassing security boundaries or idempotency during migration.
 
-## 12. Định danh, quyền và thao tác quản trị đặc biệt
+## 12. Identities, Privileges, and Special Administrative Actions
 
-Ứng dụng có thể cần tài khoản hỗ trợ để xử lý sự cố của khách hàng. Không vì thế mà cấp `SELECT *` mọi tenant cho mọi nhân viên hoặc làm đường truy cập admin không được kiểm toán.
+Applications may need support accounts to troubleshoot customer issues. That does not justify granting `SELECT *` across all tenants to every employee or leaving admin access unaudited.
 
-Một cơ chế hỗ trợ nên có:
+A sound support mechanism needs:
 
-1. Xác thực mạnh, phân quyền tối thiểu và yêu cầu lý do truy cập.
-2. Scope tenant/case cụ thể, thời hạn ngắn và cơ chế phê duyệt khi cần.
-3. Audit ai truy cập gì, lúc nào và cho mục đích gì.
-4. Cơ chế ngăn xuất dữ liệu hàng loạt ngoài phạm vi được phép.
-5. Tách role quản trị migration/backup khỏi role runtime của ứng dụng.
-6. Quy trình **break-glass** cho tình huống khẩn cấp, có giám sát và hậu kiểm.
+1. Strong authentication, least privilege, and mandatory access justification.
+2. Specific tenant/case scope, short expiration, and approval workflows when needed.
+3. Auditing of who accessed what, when, and why.
+4. Controls preventing bulk data exports outside approved scope.
+5. Separating migration/backup admin roles from application runtime roles.
+6. An audited, post-reviewed **break-glass** process for emergencies.
 
-Trong PostgreSQL, một role có `BYPASSRLS` hoặc quyền superuser có thể đi qua hàng rào RLS. Nó phải là **vai trò vận hành đặc biệt**, không phải credential được nhúng trong ứng dụng Java bình thường.
+In PostgreSQL, a role with `BYPASSRLS` or superuser privileges can bypass RLS walls. It must remain a **special operational role**, never a credential embedded in a normal Java application.
 
-Cũng cần xử lý quyền đến từ token/token cache: khi người dùng mất membership trong tenant, không được tiếp tục dùng quyền đã cache quá thời hạn/hợp đồng cho phép trong hành động nhạy cảm.
+Also handle permissions cached in tokens: when a user loses membership in a tenant, do not allow stale cached permissions to authorize sensitive actions beyond policy limits.
 
-## 13. Quan sát: chứng minh rằng ranh giới thật sự hoạt động
+## 13. Observability: Proving Boundaries Actually Hold
 
-Một hệ thống báo “không có sự cố” không đủ chứng minh không có truy cập chéo tenant. Cần chủ động ghi nhận kết quả kiểm thử, audit và các tín hiệu phát hiện bất thường.
+A system reporting "no incidents" does not prove zero cross-tenant access. Actively record test results, audits, and anomaly signals.
 
-| Chỉ số/kiểm tra | Mục đích |
+| Metric/check | Purpose |
 | --- | --- |
-| Số query bị RLS từ chối hoặc trả rỗng do thiếu tenant context | Phát hiện code path không đặt scope đúng |
-| Query không có tenant predicate trong nơi yêu cầu | Kiểm tra regression ở repository/native SQL |
-| Lỗi FK/UNIQUE liên quan `tenant_id` | Phát hiện ghi sai khóa hoặc idempotency scope |
-| Connection pool active/idle, transaction age | Phát hiện session state rò rỉ và transaction dài |
-| Bản ghi cross-tenant access attempt trong audit | Cảnh báo truy cập trái phép hoặc lỗi routing |
-| Số deployment/service không đúng environment identity | Ngăn nhầm endpoint production |
-| Lỗi publish tới topic/bucket ngoài môi trường | Phát hiện cấu hình tích hợp chéo môi trường |
-| Restore drill, RPO/RTO, số bản sao dữ liệu thử còn tồn tại | Kiểm soát vòng đời dữ liệu nhạy cảm |
-| Noisy-neighbor metrics theo tenant hoặc nhóm workload | Điều phối quota và năng lực hạ tầng |
-| Độ trễ xóa dữ liệu qua DB, cache, search, backup | Theo dõi retention và yêu cầu xóa |
+| Queries rejected or returning empty under RLS due to missing tenant context | Detect code paths failing to set scope |
+| Queries missing tenant predicates where required | Catch regressions in repositories/native SQL |
+| FK/UNIQUE errors involving `tenant_id` | Detect mis-keyed writes or idempotency scope errors |
+| Connection pool active/idle counts, transaction age | Detect leaked session state and long transactions |
+| Cross-tenant access attempts in audit logs | Alert on unauthorized access or routing bugs |
+| Deployments/services with mismatched environment identity | Prevent hitting production endpoints by mistake |
+| Publish errors to out-of-environment topics/buckets | Catch cross-environment integration misconfigurations |
+| Restore drills, RPO/RTO, count of lingering test copies | Control sensitive data lifecycle |
+| Noisy-neighbor metrics per tenant or workload group | Manage quotas and infrastructure capacity |
+| Data deletion latency across DB, cache, search, backups | Track retention and erasure obligations |
 
-Đối với log/tracing, tenant ID có thể hữu ích làm thuộc tính truy vết, nhưng tránh đưa dữ liệu nhạy cảm, email, token hoặc tham số SQL nguyên văn vào log. Với metrics, mỗi tenant ID tạo label có cardinality cao; hãy cân nhắc sampling, tập nhóm hoặc hệ thống analytics phù hợp thay vì thêm hàng triệu label.
+In logs/tracing, tenant ID can be a useful trace attribute, yet avoid logging sensitive data, emails, tokens, or raw SQL parameters. In metrics, per-tenant IDs create high-cardinality labels; consider sampling, bucketing, or appropriate analytics systems instead of creating millions of metric series.
 
-## 14. Kịch bản kiểm thử âm tính bắt buộc
+## 14. Mandatory Negative Test Scenarios
 
-Trong môi trường test có hai tenant A và B, tạo dữ liệu cố ý gây nhầm lẫn, ví dụ **cùng `request_key`**, tên file hoặc tên đơn tương tự.
+In a test environment with two tenants A and B, seed deliberately confusing data—such as **identical `request_key`**, similar filenames, or matching order IDs.
 
-### 14.1. Ma trận kiểm thử
+### 14.1. Test Matrix
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 | --- | --- |
-| A đọc `order_id` của B | Không trả dữ liệu B; xử lý 403/404 phù hợp để tránh lộ tồn tại |
-| A sửa đơn của B bằng URL giả | Không hàng nào của B được sửa |
-| A tạo `order_items` tham chiếu order B | FK ghép hoặc policy chặn |
-| Query thiếu `WHERE tenant_id` | RLS runtime vẫn không lộ tenant khác |
-| Transaction thiếu `app.tenant_id` | Fail closed: không thấy/không ghi được hàng tenant |
-| Connection phục vụ A rồi B | B không thừa hưởng tenant scope A |
-| Request song song A/B trên nhiều JVM | Không có cross-tenant data hoặc session leak |
-| Cùng request_key ở A/B | Không xung đột giả, không trả kết quả tenant khác |
-| Cache key có cùng object ID nhưng khác tenant | Hai key độc lập, không cross-tenant hit |
-| Sự kiện Tenant B đi vào consumer Tenant A | Bị chặn hoặc chuyển đúng scope theo contract |
-| Job staging có secret prod giả định | Chính sách IAM/network phải từ chối |
-| Staging cố gọi email/thanh toán thật | Bị chặn hoặc chuyển tới sandbox |
-| Backup prod được restore vào đích test | Chỉ thực hiện bằng quy trình/scope được phê duyệt và bảo vệ dữ liệu |
-| Admin thiếu quyền cố đọc toàn bộ tenant | Bị từ chối và có audit |
-| Tenant mới được tạo/chuyển DB | Router, migration và data boundary đúng |
-| Tenant bị xóa theo chính sách | Không còn dữ liệu trên các tầng trong phạm vi retention đã cam kết |
+| A reads B's `order_id` | Never returns B's data; return 403/404 per policy to avoid leaking existence |
+| A modifies B's order via forged URL | Zero rows belonging to B are modified |
+| A inserts `order_items` referencing B's order | Blocked by composite FK or policy |
+| Query missing `WHERE tenant_id` | Runtime RLS still prevents leaking another tenant |
+| Transaction missing `app.tenant_id` | Fail closed: cannot view or write tenant rows |
+| Connection serves A then B | B does not inherit A's tenant scope |
+| Parallel A/B requests across multiple JVMs | Zero cross-tenant data or session leakage |
+| Same `request_key` in A and B | No false conflict, never returns other tenant's result |
+| Cache keys with same object ID across tenants | Independent keys, zero cross-tenant cache hits |
+| Tenant B event routed to Tenant A consumer | Rejected or routed strictly by contract |
+| Staging job holds hypothetical prod secret | Rejected by IAM/network policy |
+| Staging tries sending real email/payment | Blocked or routed to sandbox |
+| Prod backup restored to test target | Allowed only via approved workflow/scope with data protection |
+| Under-privileged admin tries reading all tenants | Denied and audited |
+| New tenant created/migrated across DBs | Router, migrations, and data boundaries remain intact |
+| Tenant deleted per policy | Zero remaining data across layers within committed retention scope |
 
-RLS không tự cung cấp phản hồi HTTP 403. Một SELECT bị lọc có thể trả danh sách rỗng; tầng API cần định nghĩa hành vi hợp lý, tránh dùng thông báo lỗi/latency làm kênh tiết lộ việc tài nguyên của tenant khác có tồn tại.
+RLS does not automatically return HTTP 403. A filtered `SELECT` may simply return an empty list; the API layer must define appropriate responses without using error messages or latency as side channels revealing whether another tenant's resource exists.
 
-### 14.2. Bài kiểm tra pool với hai tenant
+### 14.2. Connection Pool Test with Two Tenants
 
-Một test tích hợp có thể cố ý dùng pool tối đa một physical connection:
+An integration test can deliberately configure a pool with a maximum of one physical connection:
 
 ~~~text
 Request A:
   borrow Connection #1
   BEGIN
   SET LOCAL app.tenant_id = 42
-  SELECT -> chỉ thấy A
+  SELECT -> sees only A
   COMMIT / close handle
 
 Request B:
-  borrow lại Connection #1
+  borrow Connection #1 again
   BEGIN
   SET LOCAL app.tenant_id = 77
-  SELECT -> chỉ thấy B
+  SELECT -> sees only B
   COMMIT / close handle
 
-Request thiếu tenant:
+Request missing tenant:
   borrow Connection #1
   BEGIN
-  không SET LOCAL
-  SELECT -> không thấy A hoặc B
+  no SET LOCAL
+  SELECT -> sees neither A nor B
   ROLLBACK / close handle
 ~~~
 
-Chạy với database thật và runtime role không có `BYPASSRLS`. Đừng chỉ mock `EntityManager`: mock không chứng minh chính sách DB đã được bật, query/callback khác không bypass, hoặc pool reset state đúng.
+Run against a real database using a runtime role without `BYPASSRLS`. Never only mock `EntityManager`: mocks do not prove DB policies are enabled, other queries/callbacks do not bypass them, or the pool resets state properly.
 
-Một test khác cần thử **kết nối bị ngắt giữa transaction**, rollback, retry và request sau: không được lưu tenant context như một global biến dùng chung hoặc tự động phát lại SQL của tenant A trong request B.
+Another test should simulate a **connection dropped mid-transaction**, rollbacks, retries, and subsequent requests: tenant context must never live in a shared global variable or replay Tenant A's SQL inside Request B.
 
-## 15. Những sai lầm thường gặp
+## 15. Common Pitfalls
 
-**“Staging chỉ khác database name nên đã tách production.”** Nếu dùng chung credential đặc quyền và network, một cấu hình nhầm vẫn có thể sửa production.
+**"Staging has a different database name, so it's isolated from production."** If privileged credentials and networks are shared, a single misconfiguration can still modify production.
 
-**“Dùng dữ liệu production trên laptop tiện kiểm thử hơn.”** Dữ liệu thật phải được bảo vệ theo quyền, mục đích, retention và quy trình khử nhận dạng; bản sao ngoài kiểm soát là rủi ro nghiêm trọng.
+**"Using production data on laptops makes testing easier."** Real data must be protected by access rules, purpose limits, retention, and de-identification workflows; uncontrolled copies pose severe risks.
 
-**“Mỗi hàng có `tenant_id` là an toàn.”** Query, JOIN, FK, cache và job có thể quên tenant scope. Cần nhiều lớp phòng thủ.
+**"Every row having `tenant_id` makes it safe."** Queries, JOINs, FKs, caches, and background jobs can still omit tenant scope. Multiple layers of defense are required.
 
-**“Composite index trên `tenant_id` tự chặn truy cập chéo.”** Index chỉ phục vụ truy vấn; không xác thực quyền.
+**"A composite index on `tenant_id` automatically blocks cross-tenant access."** Indexes serve query performance; they do not enforce authorization.
 
-**“Bật RLS nghĩa là mọi role đều bị lọc.”** Superuser/`BYPASSRLS`, quyền owner, view/function và bảng chưa có policy cần được kiểm tra.
+**"Enabling RLS means every role is filtered."** Superusers/`BYPASSRLS`, table owners, views/functions, and tables without policies must all be checked.
 
-**“RLS dùng session variable tự bảo vệ trước một application DB role bị chiếm quyền.”** Nếu role có thể tự đặt tenant khác, cần các lớp xác thực/role/hạ tầng mạnh hơn.
+**"RLS with a session variable protects against a compromised application DB role."** If the role can set another tenant itself, stronger auth/role/infrastructure layers are needed.
 
-**“Đặt `SET app.tenant_id` một lần cho connection pool là đủ.”** Session state có thể rò sang request khác; dùng transaction-local scope và test reset.
+**"Setting `SET app.tenant_id` once for the connection pool is enough."** Session state can leak to other requests; use transaction-local scope and test resets.
 
-**“Truy vấn JOIN chỉ cần lọc tenant ở bảng cha.”** JOIN thiếu tenant trong khóa có thể ghép sai hàng và tạo rủi ro lộ dữ liệu.
+**"JOIN queries only need a tenant filter on the parent table."** JOINs missing tenant in the key can join wrong rows and risk data leaks.
 
-**“Mỗi tenant khác nhau chỉ cần tiền tố Redis key.”** Key đúng không thay thế ACL hoặc quyền truy cập cache; còn phải xét invalidation và TTL.
+**"Each tenant just needs a Redis key prefix."** Correct keys do not replace ACLs or cache authorization; invalidation and TTLs also matter.
 
-**“Backup database shared-table tự động hỗ trợ khôi phục riêng một tenant.”** Khôi phục theo tenant đòi xuất đúng tập hàng và quan hệ, cùng các hệ phụ trợ.
+**"Shared-table database backups automatically support single-tenant restore."** Restoring one tenant requires extracting matching rows and relations alongside auxiliary systems.
 
-**“Xóa hàng trong DB tức là xóa hết dữ liệu tenant.”** Dữ liệu vẫn có thể tồn tại ở object storage, search, log, event, replica và backup theo retention.
+**"Deleting rows in the DB deletes all tenant data."** Data can persist in object storage, search, logs, events, replicas, and backups per retention.
 
-**“Test bằng role DBA đã chứng minh RLS hoạt động.”** DBA có thể bypass policy; cần test role production.
+**"Testing as a DBA role proves RLS works."** DBAs can bypass policies; test with the production runtime role.
 
-**“TenantContext là class Java nên client không thể giả.”** Giá trị vẫn có thể đến từ input không đáng tin; phải xác thực quyền trước khi tạo context.
+**"`TenantContext` is a Java class, so clients cannot forge it."** Values can still originate from untrusted input; verify authorization before constructing the context.
 
-## 16. Bài tập vận dụng
+## 16. Practice Exercises
 
-**Bài 1 — phân tích hai trục.** Một đội dùng một PostgreSQL cluster cho dev/staging/prod với ba database khác tên nhưng cùng tài khoản superuser. Production là SaaS shared-table. Hãy lập danh sách cách một bug deploy và một bug thiếu tenant filter có thể gây rò dữ liệu, rồi thiết kế các lớp chặn độc lập.
+**Exercise 1 — Two-axis analysis.** A team shares one PostgreSQL cluster across dev/staging/prod with three differently named databases using the same superuser account. Production is a shared-table SaaS. List how a deployment bug and a missing-tenant-filter bug could leak data, and design independent blocking layers.
 
-**Bài 2 — chọn mô hình tenant.** So sánh database-per-tenant, schema-per-tenant và shared-table cho sản phẩm có 500 tenant nhỏ và 3 tenant rất lớn, mỗi tenant có retention khác nhau. Chọn mô hình hoặc mô hình lai; giải thích chi phí migration, backup, isolation và noisy neighbor.
+**Exercise 2 — Choosing a tenancy model.** Compare database-per-tenant, schema-per-tenant, and shared-table for a product with 500 small tenants and 3 very large tenants, each with different retention policies. Choose a model or hybrid approach; explain migration cost, backups, isolation, and noisy neighbors.
 
-**Bài 3 — sửa schema.** Một bảng `order_items(order_id, line_no, tenant_id)` chỉ có FK trên `order_id`. Hãy thiết kế khóa ghép và constraint sao cho item của Tenant B không thể tham chiếu order Tenant A. Nêu truy vấn JOIN đúng.
+**Exercise 3 — Fixing a schema.** Table `order_items(order_id, line_no, tenant_id)` has an FK only on `order_id`. Design composite keys and constraints so a Tenant B item can never reference a Tenant A order. Show the correct JOIN query.
 
-**Bài 4 — RLS.** Trên PostgreSQL thử nghiệm, bật policy theo `app.tenant_id`, dùng runtime role không có `BYPASSRLS`. Chạy ba transaction: tenant A, tenant B và không đặt tenant scope. Kiểm tra SELECT/INSERT/UPDATE đều chỉ tác động tenant được phép.
+**Exercise 4 — RLS.** On a test PostgreSQL instance, enable a policy using `app.tenant_id` with a runtime role lacking `BYPASSRLS`. Run three transactions: tenant A, tenant B, and no tenant scope. Verify `SELECT`/`INSERT`/`UPDATE` affect only permitted tenants.
 
-**Bài 5 — connection pool.** Giả sử pool tối đa một connection, request A chạy xong rồi B mượn lại. Phân tích nguy cơ khi code dùng `SET` cấp session thay vì transaction-local `set_config(..., true)`. Thiết kế test xác minh sau rollback/commit không còn scope cũ.
+**Exercise 5 — Connection pool.** Suppose a pool has max 1 connection; request A finishes and B borrows it. Analyze the risk if code uses session-wide `SET` instead of transaction-local `set_config(..., true)`. Design a test verifying no stale scope remains after rollback/commit.
 
-**Bài 6 — rò qua cache và queue.** Một sự kiện `OrderCreated` thiếu tenant ID làm consumer ghi vào search index theo `orderId` duy nhất; Redis cache cũng dùng `order:{id}`. Hãy sửa schema event, key, quyền topic và quy trình kiểm tra ở consumer.
+**Exercise 6 — Leaks via cache and queue.** An `OrderCreated` event missing a tenant ID causes a consumer to index into search solely by `orderId`; Redis also uses `order:{id}`. Fix the event schema, keys, topic permissions, and consumer validation workflow.
 
-**Bài 7 — production data cho staging.** Nhóm QA cần dữ liệu thực tế để benchmark. Hãy đề xuất quy trình dùng dữ liệu tổng hợp hoặc bản đã khử nhận dạng, bảo vệ file dump tạm, ngăn gửi email/SMS thật, giới hạn quyền và hủy dataset sau thử nghiệm.
+**Exercise 7 — Production data for staging.** QA needs realistic data for benchmarking. Propose a workflow using synthetic data or de-identified data, protecting temporary dumps, preventing real email/SMS delivery, restricting access, and purging the dataset post-test.
 
-**Bài 8 — backup riêng tenant.** Hệ thống shared-table muốn khôi phục một tenant bị xóa nhầm mà không rollback các tenant còn lại. Liệt kê bảng và dịch vụ phụ thuộc, yêu cầu nhất quán thời điểm, cách kiểm tra FK, dữ liệu phụ và idempotency khi nhập lại.
+**Exercise 8 — Per-tenant backup restore.** A shared-table system wants to restore one accidentally deleted tenant without rolling back other tenants. List dependent tables and services, point-in-time consistency needs, FK verification, auxiliary data, and idempotency during re-import.
 
-**Bài 9 — tìm đường bypass.** Một DBA kiểm tra RLS và thấy mọi hàng dù đã tạo policy. Giải thích vai trò owner, superuser, `BYPASSRLS`, `FORCE ROW LEVEL SECURITY` và cách viết integration test bằng runtime role để chứng minh ranh giới thật.
+**Exercise 9 — Finding bypass paths.** A DBA tests RLS and sees all rows despite having created a policy. Explain the roles of owner, superuser, `BYPASSRLS`, `FORCE ROW LEVEL SECURITY`, and how to write an integration test using the runtime role to prove real boundaries.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Tách môi trường** ngăn dev/test/staging truy cập hoặc tác động production ngoài quy trình được ủy quyền; nó đòi hỏi ranh giới từ IAM, network, credentials, data, backup đến integration. **Tách tenant** ngăn một đơn vị thuê đọc/ghi dữ liệu của đơn vị khác; nó cần xác thực và phân quyền đúng ở ứng dụng, schema/constraint phù hợp, tenant context và cơ chế bảo vệ ở DB, đồng thời áp dụng cả cho cache, event, search, object storage và log.
+**Environment isolation** prevents dev/test/staging from accessing or impacting production outside authorized workflows; it requires boundaries across IAM, networks, credentials, data, backups, and integrations. **Tenant isolation** prevents one tenant from reading/writing another's data; it requires proper application authentication and authorization, suitable schemas/constraints, DB tenant context and defenses, and enforcement across caches, events, search, object storage, and logs.
 
-Trong ứng dụng Java, hãy truyền tenant context **đã được xác minh**, đặt phạm vi theo transaction trên connection thật, đóng tài nguyên đúng cách, thử bằng role runtime và chủ động kiểm tra đường đọc/ghi chéo tenant. Chọn mô hình tenancy theo yêu cầu rủi ro/chi phí, nhưng đừng để sự tiện lợi của shared infrastructure xóa bỏ ranh giới dữ liệu mà người dùng và tổ chức đã tin cậy.
+In Java applications, pass a **verified** tenant context, bind scope to transactions on real connections, close resources properly, test with runtime roles, and actively test cross-tenant read/write paths. Choose a tenancy model suited to risk and cost, and never let the convenience of shared infrastructure erase the data boundaries users and organizations trust you to uphold.

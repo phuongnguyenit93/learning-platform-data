@@ -1,249 +1,249 @@
-# Phân biệt mất tín hiệu với dịch vụ đang hoạt động bình thường
+# Distinguishing Signal Loss from Normal Operation
 
-> **Chương:** Phát hiện sự cố  
+> **Chapter:** Incident Detection  
 > **Module:** DEVOPS_INCIDENT_MANAGEMENT  
-> **Mục tiêu thực hành:** Khi biểu đồ phẳng, không có request, alert im lặng hoặc dữ liệu mất hoàn toàn, xác định đó là **nhàn rỗi hợp lệ**, **mất khả năng quan sát**, **không còn người dùng đến được dịch vụ**, hay **dịch vụ đang suy giảm**. Kết quả xác minh phải hỗ trợ phân cấp tác động, Incident Command, điều tra, giảm thiểu, truyền thông, phục hồi và cải tiến runbook.
+> **Practical Goal:** When charts go flat, requests drop to zero, alerts go silent, or data vanishes completely, determine whether it is **legitimately idle**, **loss of observability**, **users unable to reach the service**, or **service degradation**. Verification results must support impact classification, Incident Command, investigation, mitigation, communication, recovery, and runbook improvement.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **giá trị 0**, **counter không tăng**, **không có traffic**, **không có chuỗi dữ liệu**, **mẫu đã cũ** và **hệ thống khỏe** — những khái niệm rất dễ bị đồng nhất nhầm.
-2. Xác định **khi nào có lý do để mong đợi tín hiệu** dựa trên lịch nghiệp vụ, inventory dịch vụ, heartbeat, nguồn phát sự kiện và hợp đồng SLI.
-3. Thiết kế phép kiểm tra phối hợp giữa **liveness của đường đo**, **tính mới của telemetry**, **mức hoạt động kỳ vọng** và **kết quả hành trình người dùng**.
-4. Sử dụng PromQL có ý thức về `up`, `absent_over_time`, `increase`, `rate`, `timestamp`, dữ liệu ít và vector không tồn tại; tránh biến query rỗng thành “0 lỗi”.
-5. Triage nhanh những trường hợp phản ánh người dùng không trùng với trạng thái dashboard; phân cấp incident theo tác động và rủi ro chứ không chỉ theo việc thiếu metric.
-6. Xây dựng quy tắc cảnh báo, runbook và diễn tập cho tình huống dịch vụ ít lưu lượng, nguồn sự kiện hợp lệ nhàn rỗi, exporter ngừng gửi, client không tới được server và đường thông báo lỗi.
-7. Xác nhận khôi phục **riêng** cho chức năng dịch vụ, khả năng quan sát và hậu quả tồn đọng.
+1. Distinguish **zero value**, **unincremented counter**, **no traffic**, **missing series**, **stale sample**, and **healthy system**—concepts frequently conflated by mistake.
+2. Identify **when there is reason to expect signals** from business schedules, service inventories, heartbeats, event producers, and SLI contracts.
+3. Design checks combining **measurement-path liveness**, **telemetry freshness**, **expected workload**, and **user journey outcomes**.
+4. Use PromQL consciously with `up`, `absent_over_time`, `increase`, `rate`, `timestamp`, sparse data, and empty vectors; avoid turning empty queries into "0 errors."
+5. Quickly triage user reports that contradict dashboard status; classify incidents by impact and risk rather than merely by missing metrics.
+6. Build alert rules, runbooks, and drills for low-traffic services, legitimately idle event sources, stopped exporters, unreachable servers, and broken notification paths.
+7. Verify recovery **separately** for service functionality, observability, and backlogged residual effects.
 
-## 2. Câu hỏi gốc: không thấy hoạt động có nghĩa là gì?
+## 2. Root Question: What Does Seeing Zero Activity Mean?
 
-Một bảng điều khiển hiển thị số request mỗi giây bằng 0, không có dòng log lỗi mới và đường biểu diễn CPU gần như nằm ngang. Có ít nhất năm cách giải thích:
+A dashboard shows 0 requests per second, zero new error log lines, and a nearly flat CPU line. There are at least five explanations:
 
-1. **Dịch vụ đang nhàn rỗi hợp lệ:** không có người dùng hoặc công việc đến hạn; process và telemetry vẫn hoạt động bình thường.
-2. **Người dùng không tới được dịch vụ:** lỗi DNS, CDN, TLS, thiết bị hoặc frontend làm request không đi tới điểm đặt metric.
-3. **Đường ghi nhận bị hỏng:** exporter, collector, scrape, ingestion, query hoặc dashboard không còn dữ liệu, trong khi service vẫn có thể xử lý request.
-4. **Dịch vụ ngừng hoạt động:** process lỗi, network partition hoặc dependency khiến request không đến hoặc không được hoàn tất.
-5. **Điểm đo không còn đại diện:** deploy đổi tên metric, label, sampling, route hoặc thuật toán phân loại sự kiện khiến đúng tín hiệu quan trọng bị bỏ sót.
+1. **Service is legitimately idle:** no users or due jobs; processes and telemetry work normally.
+2. **Users cannot reach the service:** DNS, CDN, TLS, device, or frontend faults prevent requests from reaching metric instrumentation points.
+3. **Recording path is broken:** exporters, collectors, scrapes, ingestion, queries, or dashboards lost data while the service may still be handling requests.
+4. **Service stopped working:** process crashes, network partitions, or dependencies stop requests from arriving or completing.
+5. **Measurement is no longer representative:** a deploy renamed metrics, labels, sampling, routes, or event classifiers, dropping key signals.
 
-Không thể chọn một khả năng chỉ từ một đường đồ thị phẳng. Cần kiểm chứng **nguồn dữ liệu còn sống không**, **lẽ ra có hoạt động không**, **luồng người dùng có hoàn tất không** và **đường cảnh báo có truyền được không**.
+You cannot pick one explanation from a flat line alone. Verify **whether the data source is alive**, **whether work was expected**, **whether user journeys finish**, and **whether alert delivery works**.
 
-### 2.1. Sáu trạng thái dễ bị nhầm lẫn
+### 2.1. Six Easily Confused States
 
-| Hiện tượng | Phát biểu đúng | Điều chưa thể kết luận |
+| Phenomenon | Accurate Statement | What Cannot Yet Be Concluded |
 | --- | --- | --- |
-| Giá trị gauge bằng `0`, mẫu cập nhật đều | Tại những thời điểm quan sát, đại lượng được instrument có giá trị 0 | Dịch vụ khỏe; hành trình người dùng thành công |
-| Counter vẫn ở `42`, exporter vẫn scrape đều | Không có increment được quan sát trong khoảng đó | Không có người dùng, không có lỗi hoặc code path instrument hoạt động |
-| `rate(counter[5m]) = 0` với mẫu hợp lệ | Counter không tăng trong cửa sổ hoặc ước lượng tốc độ bằng 0 | Không có traffic ở toàn hệ thống, không có giao dịch bị mất |
-| Không có chuỗi cho bộ lọc | Query không tìm được dữ liệu phù hợp | Giá trị bằng 0 hay đối tượng thực sự không tồn tại |
-| Có chuỗi nhưng timestamp/heartbeat quá cũ | Nguồn hoặc đường truyền tín hiệu có khả năng ngừng cập nhật | Bản thân dịch vụ chắc chắn đã chết |
-| Synthetic end-to-end thành công trong khi traffic thực bằng 0 | Luồng thử nghiệm hoạt động tại các điều kiện đã kiểm tra | Tất cả vùng, phiên bản và tenant đang khỏe |
+| Gauge equals `0`, samples refresh steadily | At observation timestamps, the instrumented value was 0 | Service is healthy; user journeys succeed |
+| Counter stays at `42`, exporter scrapes steadily | No increments occurred during that interval | No users exist, no errors occurred, or instrumented code path works |
+| `rate(counter[5m]) = 0` with fresh samples | Counter did not increment over the window or rate estimates 0 | Whole system has zero traffic; no transactions were lost |
+| No series matches filter | Query found no matching data | Value is zero or target truly does not exist |
+| Series exists with stale timestamp/heartbeat | Source or telemetry transport likely stopped updating | Service itself is definitely dead |
+| E2E synthetic passes while real traffic is 0 | Test flow works under tested conditions | All regions, versions, and tenants are healthy |
 
-**Nguyên tắc:** chỉ được dùng “0” làm kết quả khi biết rõ **đã đo thứ gì, tại thời điểm nào, trên tập đối tượng nào**. “Không có bằng chứng lỗi” khác “có bằng chứng không lỗi”.
+**Principle:** use "0" as a finding only when you know **what was measured, when, and on which cohort**. "No evidence of failure" differs from "evidence of no failure."
 
-### 2.2. Bốn câu hỏi dùng trong ca trực
+### 2.2. Four Questions for On-Call Shifts
 
-1. **Expected:** Có lý do để mong đợi dữ liệu hoặc hoạt động lúc này không?
-2. **Observed:** Thực tế đo được 0, đứng yên, biến mất hay thất bại?
-3. **Measurement health:** Đường thu thập và cảnh báo có đủ mới, đủ bao phủ không?
-4. **User impact:** Có bằng chứng độc lập rằng người dùng vẫn truy cập và hoàn tất việc quan trọng?
+1. **Expected:** Is there reason to expect data or activity right now?
+2. **Observed:** Did we actually observe 0, a flat line, disappearance, or failure?
+3. **Measurement health:** Are collection and alerting sufficiently fresh and comprehensive?
+4. **User impact:** Is there independent evidence that users can still reach and finish critical tasks?
 
-Đây là khung tư duy xuyên suốt bài học. Nếu chưa có bằng chứng, đánh dấu **chưa xác định (UNKNOWN)** và gán người chịu trách nhiệm xác minh; đừng tự động tô xanh.
+This reasoning framework runs through the entire lesson. Without proof, mark **UNKNOWN** and assign a verification owner instead of defaulting to green.
 
-## 3. Phân biệt không có sự kiện với không có telemetry
+## 3. Distinguishing No Events from No Telemetry
 
-### 3.1. Hoạt động nghiệp vụ có thể hợp lệ bằng 0
+### 3.1. Business Activity Can Legitimately Equal Zero
 
-Ví dụ dịch vụ xuất hóa đơn chạy **một lần lúc 02:00**, xử lý xong đến 02:20 rồi nhàn rỗi cả ngày. Tại 14:00:
+For example, an invoicing service runs **once at 02:00**, finishes by 02:20, and stays idle all day. At 14:00:
 
-- `invoices_processed_total` không tăng trong 5 phút là **bình thường**.
-- `up` của exporter vẫn bằng 1 và có mẫu mới.
-- Heartbeat của scheduler vẫn cập nhật.
-- Bản chạy 02:00 đã có kết quả đối soát hợp lệ trước deadline.
-- Synthetic đọc một hóa đơn thử đã chốt vẫn thành công.
+- `invoices_processed_total` remaining flat over 5 minutes is **normal**.
+- Exporter `up` stays 1 with fresh samples.
+- Scheduler heartbeat keeps updating.
+- The 02:00 run passed reconciliation before deadline.
+- Synthetics reading a finalized test invoice still pass.
 
-Nếu đặt cảnh báo “`rate(invoices_processed_total[5m]) == 0` thì page”, đội trực sẽ bị báo động giả gần như cả ngày.
+An alert saying "`rate(invoices_processed_total[5m]) == 0` pages on-call" would false-alarm nearly all day.
 
-### 3.2. Metric đứng yên vì exporter không còn cập nhật
+### 3.2. Frozen Metrics Because Exporters Stopped Updating
 
-Trái lại, một exporter có thể trả lại cùng nội dung cũ qua HTTP sau khi worker bị kẹt; Prometheus vẫn scrape thành công. Khi đó:
+Conversely, an exporter can keep serving cached old content over HTTP after a worker deadlocks; Prometheus scrapes still succeed. Then:
 
-- `up == 1` nếu endpoint scrape vẫn trả lời thành công.
-- Counter vẫn giữ nguyên vì worker không thực hiện thao tác.
-- Nếu exporter có gauge “last successful business operation”, giá trị cũ không nói riêng vì worker hỏng hay vì không có công việc.
-- Nếu có **heartbeat được cập nhật độc lập bởi vòng lặp khỏe đúng nghĩa**, nó có thể cho thấy một thành phần ngừng tiến triển.
-- Nếu heartbeat chỉ được cập nhật bởi HTTP exporter thread, nó **chỉ chứng minh exporter thread còn chạy**, không chứng minh consumer còn xử lý.
+- `up == 1` because the scrape endpoint answers.
+- Counters stay flat because the worker processes nothing.
+- If the exporter exposes a "last successful business operation" gauge, an old timestamp alone cannot tell whether the worker died or had zero work.
+- If an **independent heartbeat updated by a genuinely healthy work loop** exists, it reveals when a component stalls.
+- If the heartbeat is updated solely by the HTTP exporter thread, it **proves only that the exporter thread runs**, not that consumers process work.
 
-Hợp đồng heartbeat phải nêu rõ **thành phần nào làm nó tăng** và điều gì được chứng minh. “Có heartbeat” không đồng nghĩa mọi chức năng bên trong đã khỏe.
+Heartbeat contracts must define **which component updates it** and what it proves. "Has heartbeat" does not guarantee every internal stage is healthy.
 
-### 3.3. Mất chuỗi không có nghĩa counter bằng 0
+### 3.3. Missing Series Does Not Mean Counter Equals Zero
 
-Một counter Prometheus có thể được tạo **chỉ khi một nhánh code chạy lần đầu**. Nếu chưa từng có error, series `errors_total{type="timeout"}` có thể hoàn toàn không tồn tại. Đây là hành vi instrument có thể xảy ra mà không nhất thiết là outage.
+A Prometheus counter may be initialized **only when a code path first executes**. If zero errors ever occurred, `errors_total{type="timeout"}` may not exist at all. This instrumentation behavior can happen normally without indicating an outage.
 
-Ngược lại, khi series vốn thường xuất hiện nhưng đột nhiên biến mất sau deploy, có thể do đổi label/metric, mất scrape hay exporter bị xóa khỏi discovery.
+Conversely, when a normally present series suddenly vanishes after a deploy, it may stem from renamed labels/metrics, lost scrapes, or targets dropped from discovery.
 
-Để phân biệt phải biết:
+To tell them apart, know:
 
-- Series **nào phải luôn tồn tại** nhờ được khởi tạo trước (ví dụ counter kết quả có label `result="good|bad"`).
-- Những series **chỉ xuất hiện theo sự kiện** (ví dụ từng loại lỗi hiếm).
-- Tập target và cohort được kỳ vọng.
-- Trạng thái `up`, heartbeat và nguồn thay thế.
-- Lịch deploy hoặc thay đổi schema/nhãn ngay trước lúc mất tín hiệu.
+- Which series **must always exist** via pre-initialization (e.g., outcome counters with `result="good|bad"`).
+- Which series **appear only on rare events** (e.g., rare error classes).
+- Expected targets and cohorts.
+- `up` status, heartbeats, and alternate sources.
+- Deploy timelines or schema/label changes right before signal loss.
 
-Một dashboard dùng `or vector(0)` hoặc phép điền giá trị 0 có thể **che hoàn toàn** việc chuỗi bị mất. Việc fill-zero chỉ phù hợp khi semantics đã được xác minh là “thiếu series nghĩa là không có sự kiện”, và luôn phải đi kèm kiểm tra telemetry health riêng.
+Dashboards using `or vector(0)` or zero-filling can **completely mask** missing series. Zero-filling is appropriate only when semantics strictly prove "absent series means zero events," and must always pair with separate telemetry-health checks.
 
-## 4. Hợp đồng “tín hiệu kỳ vọng” là điều kiện tiên quyết
+## 4. "Expected Signal" Contracts Are a Prerequisite
 
-Không thể phân biệt nhàn rỗi bình thường với mất tín hiệu nếu không biết điều gì **đáng lẽ phải xảy ra**.
+You cannot separate normal idleness from signal loss without knowing what **should be happening**.
 
-### 4.1. Bốn hợp đồng cần tách biệt
+### 4.1. Four Contracts to Separate
 
-| Hợp đồng | Câu hỏi cụ thể | Ví dụ |
+| Contract | Specific Question | Example |
 | --- | --- | --- |
-| **Inventory** | Service, exporter, worker, vùng, probe nào phải tồn tại? | Mỗi region của checkout phải có 4 worker target |
-| **Measurement** | Tín hiệu nào phải xuất hiện và cập nhật theo nhịp nào? | Scrape mỗi 30 giây, heartbeat collector mỗi 60 giây |
-| **Workload** | Khi nào có yêu cầu hoặc công việc hợp lệ để xử lý? | Batch 02:00 hằng ngày; webhook có thể không phát sinh nhiều giờ |
-| **User outcome** | Nếu có công việc, khi nào phải có kết quả tốt? | 99,9% job đủ điều kiện được xác nhận trước deadline 5 phút |
+| **Inventory** | Which services, exporters, workers, regions, probes must exist? | Every checkout region must have 4 worker targets |
+| **Measurement** | Which signals must emit and refresh at what cadence? | Scrape every 30s, collector heartbeat every 60s |
+| **Workload** | When do valid requests or jobs arrive for processing? | Daily 02:00 batch; webhooks may pause for hours |
+| **User outcome** | When work exists, by when must good outcomes occur? | 99.9% of eligible jobs confirmed within 5-minute deadline |
 
-Một rule “mất tín hiệu” chỉ có thể kiểm chứng đúng nếu biết **đối tượng kỳ vọng** và **nhịp thời gian kỳ vọng**. Còn một rule “không xử lý được job” cần thêm **nguồn xác nhận đã có job đến hạn**.
+A "signal loss" rule works only when it knows **expected entities** and **expected cadences**. A "failing to process jobs" rule also needs **proof that jobs fell due**.
 
-### 4.2. Lịch làm việc và khoảng nhàn rỗi hợp lệ
+### 4.2. Work Schedules and Legitimate Idle Windows
 
-Hệ thống có thể thuộc một trong những loại:
+Systems fall into several patterns:
 
-- **Liên tục có traffic đáng kể:** frontend công khai, API lớn; mất traffic đột ngột so với baseline là tín hiệu quan trọng.
-- **Có tính chu kỳ:** cron, ETL, batch cuối ngày; chỉ kỳ vọng hoạt động trong khoảng đã định.
-- **Theo yêu cầu và lưu lượng thấp:** báo cáo hiếm, tích hợp đối tác ít dùng; khoảng 0 request có thể kéo dài.
-- **Theo sự kiện:** consumer xử lý khi broker có message; không có message mới có thể hoàn toàn bình thường.
-- **Nhận sự kiện từ nhà cung cấp:** partner push webhook không cố định; không có webhook không tự chứng minh hệ mình hỏng.
+- **Continuous significant traffic:** public frontends, major APIs; sharp drops below baseline are strong signals.
+- **Periodic:** cron, ETL, end-of-day batches; active only in scheduled windows.
+- **On-demand and low-traffic:** rare reports, lightly used partner integrations; zero-request gaps may last hours.
+- **Event-driven:** consumers react when brokers hold messages; zero new messages can be completely normal.
+- **Provider-pushed:** partner webhooks arrive irregularly; zero webhooks do not prove your system broke.
 
-Hãy ghi lịch ở **múi giờ và calendar cụ thể**, tính ngày nghỉ, kỳ bảo trì, tháng ngắn, giờ cao điểm và điều kiện nguồn phát hiện có hoạt động. Không dùng “giờ làm việc” để miễn trừ cảnh báo cho một chức năng thiết yếu phục vụ 24/7 nếu thực tế vẫn có người sử dụng.
+Document schedules with **explicit timezones and calendars**, accounting for holidays, maintenance windows, short months, peak hours, and upstream producer status. Never use "business hours" to waive alerts on critical 24/7 functions if real users still depend on them overnight.
 
-### 4.3. Ví dụ hợp đồng cho webhook consumer
+### 4.3. Example Contract for a Webhook Consumer
 
-| Thành phần | Kỳ vọng | Cách đo |
+| Component | Expectation | How Measured |
 | --- | --- | --- |
-| Worker target | 2 worker cho provider B tại production region-a | Inventory và service discovery |
-| Exporter | Scrape mới mỗi 30 giây | `up`, scrape duration, expected target count |
-| Process heartbeat | Mỗi 60 giây cập nhật timestamp | Gauge heartbeat do vòng lặp được định nghĩa rõ |
-| Input | Không có nhịp cố định; có thể 0 sự kiện hợp lệ | Counter sự kiện nguồn hoặc broker offset, không alert `rate=0` đơn lẻ |
-| Output | Mỗi sự kiện đã nhận phải có kết quả cuối trong 3 phút | Domain outcome, pending age, DLQ, đối soát |
-| Probe | Mỗi 5 phút chạy giao dịch thử không gây side effect thật | Synthetic E2E, xác nhận output và idempotency |
-| Notification | Watchdog ngoài kiểm chứng đường alert theo lịch | Receiver ngoài và kênh trực dự phòng |
+| Worker targets | 2 workers for provider B in production `region-a` | Inventory and service discovery |
+| Exporter | Fresh scrape every 30s | `up`, scrape duration, expected target count |
+| Process heartbeat | Timestamp updated every 60s | Heartbeat gauge driven by a clearly defined loop |
+| Input | No fixed cadence; 0 valid events possible | Source event counter or broker offset; never alert solely on `rate=0` |
+| Output | Every received event reaches final state within 3 minutes | Domain outcomes, pending age, DLQ, reconciliation |
+| Probe | Non-destructive synthetic transaction every 5 minutes | E2E synthetic verifying output and idempotency |
+| Notification | External watchdog verifies alert path on schedule | External receiver and backup on-call channel |
 
-Nếu upstream báo đã gửi 200 callback còn phía consumer ghi nhận 0, đó là **khoảng chênh kỳ vọng–quan sát** rất khác so với upstream không hề gửi callback.
+If upstream reports 200 callbacks sent while the consumer records 0, that **expectation–observation gap** differs sharply from upstream sending none.
 
-## 5. Trạng thái quan sát không nên chỉ có xanh và đỏ
+## 5. Observability Status Needs More Than Green and Red
 
-Một trạng thái vận hành hữu ích có thể gồm:
+A practical operational state model includes:
 
-| Trạng thái | Điều kiện tiêu biểu | Cách xử lý |
+| State | Typical Conditions | Handling |
 | --- | --- | --- |
-| **HEALTHY_ACTIVE** | Có thao tác đủ điều kiện, telemetry tin cậy, SLI kết quả đạt | Theo dõi bình thường |
-| **HEALTHY_IDLE** | Không có thao tác đến hạn, nguồn và telemetry vẫn khỏe, synthetic phù hợp thành công | Theo dõi bình thường; không page chỉ vì lưu lượng 0 |
-| **DEGRADED** | Có bằng chứng kết quả người dùng không đạt hoặc rủi ro nghiêm trọng | Triage và kích hoạt incident theo policy |
-| **OBSERVABILITY_DEGRADED** | Thiếu hoặc cũ telemetry, kiểm chứng độc lập chưa thấy tác động | Sửa hệ đo, duy trì kiểm chứng thay thế, đánh giá rủi ro |
-| **UNKNOWN** | Không đủ bằng chứng phân biệt nhàn rỗi/lỗi hoặc không có nguồn độc lập | Giao owner, hạn xác minh, có thể nâng mức nếu rủi ro cao |
-| **NOT_APPLICABLE** | Theo lịch hiện không có đối tượng hay cửa sổ SLI được yêu cầu đánh giá | Không ghi lỗi/đạt tùy tiện; báo rõ điều kiện loại trừ |
+| **HEALTHY_ACTIVE** | Eligible operations present, telemetry trustworthy, outcome SLIs met | Routine monitoring |
+| **HEALTHY_IDLE** | No due operations, sources and telemetry healthy, appropriate synthetics pass | Routine monitoring; do not page merely on 0 traffic |
+| **DEGRADED** | Evidence of failed user outcomes or severe risk | Triage and declare incident per policy |
+| **OBSERVABILITY_DEGRADED** | Missing or stale telemetry; independent checks show no impact yet | Repair monitoring, sustain alternate checks, assess risk |
+| **UNKNOWN** | Insufficient evidence to separate idle from broken, or no independent check | Assign owner, verification deadline; escalate if risk is high |
+| **NOT_APPLICABLE** | Scheduled calendar defines zero targets or SLI windows to evaluate | Do not force pass/fail arbitrarily; state exclusion condition |
 
-Một doanh nghiệp không nhất thiết hiển thị đúng sáu tên trạng thái; điều quan trọng là **không ép UNKNOWN và NOT_APPLICABLE thành HEALTHY**.
+Organizations need not display these exact six labels; what matters is **never coercing `UNKNOWN` and `NOT_APPLICABLE` into `HEALTHY`**.
 
-### 5.1. Sơ đồ quyết định
+### 5.1. Decision Flowchart
 
 ```mermaid
 flowchart TD
-    A[Không thấy request, event hoặc metric mới] --> B{Nguồn đo có còn mới và đủ inventory?}
-    B -- Không --> C[OBSERVABILITY_DEGRADED / UNKNOWN]
-    C --> D[Kiểm chứng synthetic, RUM, nguồn nghiệp vụ và support]
-    D --> E{Có tác động hoặc nguy cơ đáng kể?}
-    E -- Có --> F[DEGRADED: escalate theo tác động]
-    E -- Chưa rõ --> G[Owner kiểm tra telemetry, deadline và nguồn độc lập]
-    B -- Có --> H{Có công việc hợp lệ đã đến hạn?}
-    H -- Không --> I[Kiểm tra source heartbeat, lịch và probe]
-    I --> J{Bằng chứng nhàn rỗi hợp lệ?}
-    J -- Có --> K[HEALTHY_IDLE]
-    J -- Chưa rõ --> G
-    H -- Có --> L{Kết quả nghiệp vụ đạt đúng hạn?}
-    L -- Có --> M[HEALTHY_ACTIVE]
-    L -- Không --> F
+    A[No New Requests, Events, or Metrics] --> B{Measurement Fresh and Inventory Complete?}
+    B -- No --> C[OBSERVABILITY_DEGRADED / UNKNOWN]
+    C --> D[Check Synthetics, RUM, Business Sources, Support]
+    D --> E{Significant Impact or Risk?}
+    E -- Yes --> F[DEGRADED: Escalate by Impact]
+    E -- Unclear --> G[Owner Checks Telemetry, Deadlines, Independent Sources]
+    B -- Yes --> H{Valid Work Already Due?}
+    H -- No --> I[Check Source Heartbeat, Schedule, Probes]
+    I --> J{Valid Idle Evidence?}
+    J -- Yes --> K[HEALTHY_IDLE]
+    J -- Unclear --> G
+    H -- Yes --> L{Business Outcomes Met on Time?}
+    L -- Yes --> M[HEALTHY_ACTIVE]
+    L -- No --> F
     G --> B
 ```
 
-Sơ đồ là công cụ triage, không phải chứng minh logic tuyệt đối. Với **giao dịch tài chính sai, mất dữ liệu hoặc sai quyền truy cập**, cần escalation chuyên biệt ngay khi có dấu hiệu đáng tin, không chờ mọi nhánh kiểm tra hoàn tất.
+This diagram guides triage rather than acting as rigid formal logic. For **wrong financial transactions, data loss, or broken permissions**, follow specialized urgent escalation immediately upon credible signs without waiting for every branch.
 
-## 6. Sự khác biệt giữa “dịch vụ không nhận traffic” và “không còn người dùng”
+## 6. Difference Between "Service Receives No Traffic" and "No Users Exist"
 
-Đây là một điểm mù lớn: khi kết nối từ thiết bị tới server bị hỏng, **server không thể đếm những request chưa từng tới nó**.
+A major blind spot: when connectivity from devices to servers breaks, **servers cannot count requests that never reach them**.
 
-### 6.1. Ví dụ
+### 6.1. Example
 
-Một app di động mới có lỗi cấu hình DNS. Một số người dùng không thể tải màn hình đăng nhập, nên **không có request tới identity API**. Tỷ lệ HTTP 5xx tại identity API có thể thấp hơn trước, CPU giảm, throughput giảm. Nếu chỉ nhìn server, hệ thống trông nhẹ tải.
+A new mobile app release introduces a DNS config bug. Some users cannot load the login screen, so **zero requests reach the identity API**. Identity API HTTP 5xx drops, CPU drops, and throughput drops. Server-side views look calm and lightly loaded.
 
-Nguồn có thể giúp phân biệt:
+Sources that separate the two:
 
-- **RUM/client telemetry**, nếu app còn gửi được lỗi qua đường độc lập.
-- **Synthetic từ mạng/vùng ngoài** thực hiện hành trình từ DNS/TLS đến kết quả cuối.
-- **CDN, edge, gateway**, số phiên mở app và số lần bắt đầu hành trình.
-- **Support/đối tác**, phản ánh người dùng không truy cập được.
-- **Số kết quả nghiệp vụ**, ví dụ phiên đăng nhập hợp lệ hoặc đơn hàng hoàn thành, so với nhu cầu kỳ vọng.
+- **RUM / client telemetry**, if the app can still ship error beacons over an alternate path.
+- **Synthetics from external networks/regions** executing the full flow from DNS/TLS through final state.
+- **CDN, edge, gateway**, app launch counts, and journey-start counts.
+- **Support / partners**, reports of users unable to connect.
+- **Business outcome counts**, e.g., valid logins or completed orders compared against expected demand.
 
-Một synthetic chạy trong data center có thể bỏ qua chính điểm hỏng của người dùng. Cần đặt điểm kiểm thử theo **đường đi thực**, không chỉ gọi HTTP nội bộ.
+A synthetic running inside the data center can bypass the exact point breaking for real users. Place vantage points along **real user paths**, not only internal HTTP calls.
 
-### 6.2. Cẩn trọng với baseline traffic
+### 6.2. Caution with Traffic Baselines
 
-Một hệ thống có traffic giảm 40% so với cùng giờ hôm qua. Có thể vì:
+Suppose traffic drops 40% compared to the same hour yesterday. Causes may be:
 
-- Sự cố người dùng không truy cập được.
-- Nhu cầu thật giảm do cuối tuần, lễ hoặc sự kiện sản phẩm.
-- Chiến dịch kết thúc hoặc feature đã được tắt theo kế hoạch.
-- Một cohort/nhà cung cấp bị ảnh hưởng, các cohort khác vẫn bình thường.
-- Instrumentation thay đổi sau deploy.
-- Đồng hồ, bộ lọc hoặc ingestion làm số đo bị sai.
+- Users unable to reach the service.
+- Genuine demand drop from weekends, holidays, or product events.
+- A marketing campaign ended or a feature was turned off as planned.
+- One cohort/provider broke while others stayed normal.
+- Instrumentation changed after a deploy.
+- Clocks, filters, or ingestion skewed numbers.
 
-**Traffic anomaly** nên mở đường **điều tra nguyên nhân và tác động**, không tự kết luận outage. Đối chiếu cùng ngày trong tuần, giờ địa phương, cohort, funnel conversion, trạng thái probe và telemetry health. Với hành trình quan trọng, sự sụt đột ngột dù số 5xx bằng 0 vẫn đáng xem xét nhanh.
+**Traffic anomalies** should trigger **cause-and-impact investigation**, not automatic outage declarations. Compare same day-of-week, local hours, cohorts, funnel conversion, probe results, and telemetry health. For critical journeys, sudden drops still merit fast review even when HTTP 5xx is 0.
 
-## 7. Hiểu Prometheus: `up`, chuỗi vắng và mẫu cũ
+## 7. Understanding Prometheus: `up`, Absent Series, and Stale Samples
 
-### 7.1. `up` cho biết gì?
+### 7.1. What Does `up` Tell Us?
 
-Trong Prometheus, metric `up` do phía Prometheus tạo cho target scrape:
+In Prometheus, `up` is generated by Prometheus per scrape target:
 
-- `up = 1`: lần scrape mục tiêu thành công theo tiêu chí scrape.
-- `up = 0`: mục tiêu vẫn được biết trong cấu hình/discovery nhưng scrape thất bại.
-- **Không tồn tại chuỗi `up` cho target kỳ vọng**: có thể target đã biến mất khỏi discovery, bị đổi selector/nhãn hoặc hệ lưu trữ/quy tắc truy vấn không còn dữ liệu.
+- `up = 1`: target scrape succeeded per scrape rules.
+- `up = 0`: target remains known in config/discovery, but scrape failed.
+- **No `up` series for an expected target:** target dropped from discovery, selectors/labels changed, or storage/queries lost data.
 
-`up = 1` **không chứng minh** API người dùng, consumer, database hay kết quả nghiệp vụ đều hoạt động. Nó cũng không chứng minh mọi metric cần thiết còn được phát đúng: exporter có thể trả HTTP 200 nhưng bỏ một metric quan trọng.
+`up = 1` **does not prove** user APIs, consumers, databases, or business outcomes work. Nor does it prove every needed metric is emitted: an exporter can return HTTP 200 while omitting a key metric.
 
-### 7.2. `absent_over_time` hoạt động ra sao?
+### 7.2. How `absent_over_time` Works
 
-Hàm `absent_over_time(v[10m])` trả tín hiệu khi **không có mẫu nào** khớp bộ lọc trong toàn bộ cửa sổ. Nó không tự biết danh sách target nào đáng lẽ phải tồn tại và không phát hiện thiếu 1 trong 10 target nếu 9 target còn dữ liệu.
+`absent_over_time(v[10m])` emits a value when **zero samples** match the filter across the entire window. It does not automatically know which targets should exist, and will not catch 1 missing target out of 10 while 9 still report.
 
 ```promql
-# Có target vẫn được khám phá nhưng scrape thất bại:
+# Target still discovered, but scrape fails:
 up{job="checkout-worker"} == 0
 ```
 
 ```promql
-# Trong 10 phút không có bất kỳ chuỗi up nào khớp cả job/vùng này:
+# Over 10 minutes, zero up series matched this job/region:
 absent_over_time(
   up{job="checkout-worker", region="region-c"}[10m]
 )
 ```
 
-Hai cảnh báo giải quyết hai tình huống khác nhau. Nếu còn 2 target trong khi phải có 4, cả `up==0` và `absent_over_time` có thể không báo vì 2 target đang trả lời bình thường. Do đó cần **inventory kỳ vọng** và phép so sánh số target, có đường theo dõi inventory mất dữ liệu riêng.
+These two alerts solve different failures. If 2 targets remain when 4 are expected, both `up==0` and `absent_over_time` may stay silent because 2 targets respond cleanly. Use an **expected inventory** comparison alongside dedicated monitoring for missing inventory itself.
 
-### 7.3. Số target thực và số target kỳ vọng
+### 7.3. Actual Targets vs. Expected Targets
 
-Nếu có gauge `expected_scrape_targets{job="checkout-worker",region="region-c"} 4` được phát từ một nguồn cấu hình/inventory đủ tin cậy, có thể so với số chuỗi `up` trong từng nhóm.
+If a gauge `expected_scrape_targets{job="checkout-worker",region="region-c"} 4` is emitted from a reliable config/inventory source, compare it against live `up` counts per group.
 
 ```promql
-# Số target thực còn được biết trong discovery, kể cả up=0.
+# Live targets known in discovery, including up=0.
 count by (job, region) (
   up{job="checkout-worker"}
 )
 ```
 
-Truy vấn `count` đơn lẻ có thể **không trả chuỗi** nếu cả vùng đã biến mất. Khi thiết kế rule so sánh, cần bảo toàn phía **expected inventory** để thiếu toàn bộ nhóm vẫn hiện ra. Ví dụ minh họa:
+A standalone `count` query can **return nothing** if an entire region disappears. Preserve the **expected inventory** side so total regional disappearance still triggers:
 
 ```promql
 (
@@ -260,30 +260,30 @@ Truy vấn `count` đơn lẻ có thể **không trả chuỗi** nếu cả vùn
 ) > 0
 ```
 
-Ở đây vế `or` đưa số target thực về 0 **chỉ tại những nhóm có inventory kỳ vọng nhưng không có dữ liệu `up`**. Tuy vậy, nếu **chính nguồn inventory cũng mất** thì rule không đủ thông tin; cần watchdog riêng cho inventory và giám sát backend/query. Phải kiểm tra tính khớp nhãn, service discovery, các replica và hành vi cấu hình rule trước khi đưa vào sản xuất. Không dùng inventory được sinh hoàn toàn từ chính target đang mất: điều đó có thể khiến số expected cũng giảm theo và che lỗi.
+Here the `or` branch supplies 0 live targets **only for groups present in expected inventory that lack `up` data**. Still, if the **inventory source itself drops out**, this rule goes blind; pair it with an inventory watchdog and backend/query monitoring. Validate label alignment, service discovery, replicas, and rule semantics before production deployment. Never derive expected inventory solely from the disappearing targets themselves—otherwise expected counts shrink alongside live counts and hide the loss.
 
-### 7.4. Counter không tăng không phải metric mất
+### 7.4. A Flat Counter Is Not a Missing Metric
 
-Giả sử `webhook_messages_processed_total` được khởi tạo và scrape liên tục:
+Assume `webhook_messages_processed_total` is initialized and scraped continuously:
 
 ```promql
-# Số message được xử lý trong 15 phút.
+# Messages processed over 15 minutes.
 sum by (provider, region) (
   increase(webhook_messages_processed_total[15m])
 )
 ```
 
-Kết quả 0 chỉ nói **counter không ghi thêm message** trong cửa sổ; có thể do upstream không gửi, consumer không đọc, event bị drop, mã instrument lỗi hoặc toàn bộ công việc đã được xử lý từ trước. Để phân biệt, cần số sự kiện **nguồn đã phát**, broker lag và heartbeat/đầu ra nghiệp vụ.
+A result of 0 means only that **the counter recorded no additional messages** in the window; causes include upstream sending nothing, consumers not reading, dropped events, broken instrumentation, or prior backlog already drained. Distinguish these using **source emitted counts**, broker lag, and heartbeats/business outcomes.
 
-Ngoài ra `increase` là phép ngoại suy từ mẫu counter để ước lượng mức tăng, nên đôi khi có giá trị không nguyên khi cửa sổ không khớp kỳ scrape. Không nên ép giá trị thành số message tuyệt đối chính xác cho mục đích đối soát tài chính; dùng nguồn domain events/ledger cho kết quả nghiệp vụ chuẩn.
+Also, `increase` extrapolates counter samples to estimate totals and can yield fractional numbers when windows misalign with scrape intervals. Never treat it as an exact accounting total for financial reconciliation; use domain events/ledgers as the system of record.
 
-### 7.5. Timestamp cũ và staleness
+### 7.5. Stale Timestamps and Staleness
 
-Trong PromQL, `timestamp(metric)` trả timestamp của mẫu được chọn. Với chuỗi được cập nhật liên tục, khoảng cách `time()-timestamp(metric)` thường nhỏ. Nhưng trong Prometheus, cơ chế **lookback và stale markers** có thể làm chuỗi cũ **biến mất khỏi instant query**; lúc đó phép trừ không trả tuổi lớn mà **không trả chuỗi**.
+In PromQL, `timestamp(metric)` returns the timestamp of the selected sample. On continuously refreshed series, `time() - timestamp(metric)` stays small. However, Prometheus **lookback and stale markers** can make old series **disappear from instant queries**; subtraction then returns no series instead of a large age.
 
 ```promql
-# Minh họa: nếu một chuỗi còn được instant selector chọn,
-# xem tuổi của timestamp mẫu được chọn.
+# Illustrative: while a series is still matched by instant selector,
+# inspect the age of the selected sample's timestamp.
 time() - timestamp(
   telemetry_heartbeat_timestamp_seconds{
     service="checkout-worker"
@@ -291,14 +291,14 @@ time() - timestamp(
 )
 ```
 
-Phải kết hợp kiểm tra `absent_over_time`, `up`, inventory và heartbeat theo hợp đồng thay vì tin vào một truy vấn timestamp duy nhất.
+Always combine `absent_over_time`, `up`, inventory checks, and contracted heartbeats rather than trusting a single timestamp query.
 
-### 7.6. Heartbeat hoạt động độc lập với traffic
+### 7.6. Traffic-Independent Heartbeats
 
-Giả sử gauge sau đây lưu **Unix timestamp lúc thành phần được kiểm tra hoàn tất vòng lặp heartbeat**:
+Assume a gauge storing the **Unix timestamp when the monitored component completed its heartbeat loop**:
 
 ```promql
-# Cảnh báo khi heartbeat cập nhật lần cuối quá 5 phút.
+# Alert when heartbeat was last updated over 5 minutes ago.
 (
   time() -
   component_heartbeat_timestamp_seconds{
@@ -307,7 +307,7 @@ Giả sử gauge sau đây lưu **Unix timestamp lúc thành phần được ki�
 ) > 300
 ```
 
-Nếu process chết và series biến mất, biểu thức có thể không trả chuỗi; cần thêm:
+If the process dies and the series disappears, subtraction returns nothing; pair with:
 
 ```promql
 absent_over_time(
@@ -317,495 +317,495 @@ absent_over_time(
 )
 ```
 
-Cảnh báo heartbeat phải biết **nhịp kỳ vọng**, **thành phần phát** và **giới hạn sai lệch đồng hồ**. Nếu heartbeat được cập nhật bởi exporter sidecar dù consumer treo, nó không chứng minh consumer khỏe; phải thêm consumer loop progress hoặc synthetic/domain outcome.
+Heartbeat alerts must reflect **expected cadence**, **emitting component**, and **clock-skew bounds**. If an exporter sidecar updates the heartbeat even while the consumer hangs, it proves nothing about consumer health; monitor consumer loop progress or synthetics/domain outcomes.
 
-## 8. Không có mẫu SLI khác với SLI đạt 100%
+## 8. No SLI Samples Differs from 100% SLI
 
-Với SLI kiểu tỷ lệ:
+For a ratio-based SLI:
 
 \[
-\text{SLI}=\frac{\text{số thao tác hợp lệ đạt tiêu chí}}{\text{tổng thao tác hợp lệ}}
+\text{SLI}=\frac{\text{valid operations meeting criteria}}{\text{total valid operations}}
 \]
 
-Nếu mẫu số bằng 0, biểu thức **không có tỷ lệ thành công có ý nghĩa** cho cửa sổ đó. Không được báo 100% theo phép tính `0/0` hoặc tự điền giá trị 0 lỗi.
+When the denominator is 0, the expression has **no meaningful success rate** for that window. Never report 100% from `0/0` or substitute zero failures.
 
-### 8.1. Một ví dụ dễ nhầm
+### 8.1. An Easily Misread Example
 
-| Cửa sổ | Good | Bad | Kết quả hợp lý |
+| Window | Good | Bad | Valid Result |
 | --- | ---: | ---: | --- |
-| 10:00–10:05 | 200 | 0 | SLI 100% với 200 thao tác hợp lệ |
-| 10:05–10:10 | 0 | 0 | Không có thao tác; SLI tỷ lệ sự kiện **không xác định cho cửa sổ đó** |
-| 10:10–10:15 | 0 | 20 | SLI 0% nếu 20 thao tác đủ điều kiện đã kết luận thất bại |
-| 10:15–10:20 | Không đo được | Không đo được | **UNKNOWN**, không phải SLI 100% hay 0% |
+| 10:00–10:05 | 200 | 0 | 100% SLI across 200 valid operations |
+| 10:05–10:10 | 0 | 0 | Zero operations; event-ratio SLI is **undefined for that window** |
+| 10:10–10:15 | 0 | 20 | 0% SLI if 20 eligible operations failed |
+| 10:15–10:20 | Unmeasured | Unmeasured | **UNKNOWN**, neither 100% nor 0% SLI |
 
-Trong hệ thống SLO theo cửa sổ cuộn 30 ngày, khoảng 5 phút không có thao tác **không thêm sự kiện tốt hay xấu** vào tử/mẫu; điều này khác với SLO đo theo phút khả dụng, nơi từng phút có thể có trạng thái đo riêng theo hợp đồng. Cách quy đổi và báo cáo phải dựa vào đúng định nghĩa SLO.
+In a 30-day rolling event SLO, 5 minutes with zero operations **adds neither good nor bad events** to the ratio; this differs from availability-minute SLOs where each minute may carry its own contracted state. Reporting and math must strictly follow your SLO definition.
 
-### 8.2. Khi lưu lượng thấp
+### 8.2. Low-Traffic Cases
 
-Ví dụ một API chỉ có 3 yêu cầu hợp lệ mỗi ngày và 1 yêu cầu không đạt: tỷ lệ lỗi 33,3% là số liệu có thật trong tập nhỏ, nhưng **không tự chứng minh outage diện rộng**. Cần xét:
+An API serving 3 valid requests per day with 1 failure sees a 33.3% error rate—a real number on a small set, yet **not proof of a broad outage**. Consider:
 
-- Giá trị và nguy cơ của thao tác đó: có thể là thanh toán, phục hồi dữ liệu, đổi quyền.
-- Số request, cohort, thời điểm, khả năng lặp lại.
-- Synthetic ngoài vào, nguồn đối tác hoặc đối soát domain.
-- Cửa sổ quan sát phù hợp và điều kiện deadline.
-- Cảnh báo theo **sự kiện quan trọng** thay vì chỉ theo tỷ lệ.
+- Value and risk of that operation (e.g., payments, data recovery, permission updates).
+- Request count, cohort, timing, and repeatability.
+- External synthetics, partner data, or domain reconciliation.
+- Appropriate observation windows and deadlines.
+- Alerting on **critical individual events** instead of ratios alone.
 
-Không dùng yêu cầu “phải có 100 request” để tự động bỏ qua một giao dịch sai không thể đảo ngược. Điều kiện số mẫu phải phục vụ việc **giảm nhiễu thống kê**, không triệt tiêu tuyến escalation rủi ro cao.
+Never let a "must have 100 requests" rule suppress an irreversible corrupted transaction. Sample floors exist to **reduce statistical noise**, not silence high-risk escalation paths.
 
-## 9. Phát hiện nguồn không gửi và đích không nhận trong pipeline sự kiện
+## 9. Detecting Silent Producers and Non-Receiving Targets in Event Pipelines
 
-Một dịch vụ bất đồng bộ cần so sánh ít nhất **đầu vào kỳ vọng**, **đầu vào ghi nhận**, **tiến độ xử lý** và **đầu ra nghiệp vụ**.
+An asynchronous service must compare at least **expected input**, **recorded input**, **processing progress**, and **business output**.
 
 ```mermaid
 flowchart LR
-    A[Nhà cung cấp / producer] -->|Events| B[Broker]
+    A[Provider / Producer] -->|Events| B[Broker]
     B --> C[Consumer]
-    C --> D[Domain state / read model]
-    A --> E[Đối soát nguồn phát]
-    B --> F[Broker offsets / queue age]
-    C --> G[Heartbeat / worker progress]
-    D --> H[Completion / correctness / freshness]
-    E --> I[Đối chiếu]
+    C --> D[Domain State / Read Model]
+    A --> E[Source Reconciliation]
+    B --> F[Broker Offsets / Queue Age]
+    C --> G[Heartbeat / Worker Progress]
+    D --> H[Completion / Correctness / Freshness]
+    E --> I[Cross-Check]
     F --> I
     G --> I
     H --> I
-    I --> J[Healthy idle / Missing signal / Impact / Unknown]
+    I --> J[Healthy Idle / Missing Signal / Impact / Unknown]
 ```
 
-### 9.1. Các trạng thái có thể xảy ra
+### 9.1. Possible States
 
-| Producer | Broker | Consumer | Đầu ra nghiệp vụ | Diễn giải cần xác minh |
+| Producer | Broker | Consumer | Business Output | Interpretation to Verify |
 | --- | --- | --- | --- | --- |
-| Không có sự kiện mới **hợp lệ** | Không có message | Consumer khỏe, heartbeat mới | Không có job đến hạn | Có thể là **nhàn rỗi hợp lệ** |
-| Producer xác nhận đã gửi | Broker không có event | Consumer nhàn rỗi | Không có output | Mất sự kiện trên đường ingest hoặc xác nhận sai từ producer |
-| Broker có message đến hạn | Consumer không tiến triển | Job tồn/queue age tăng | Không có output | Consumer bị kẹt hoặc không nhận assignment |
-| Broker đã tiêu thụ hết | Consumer báo xử lý xong | Kết quả thiếu/sai | Đầu ra không đạt | Ack nhầm, drop, sai logic hoặc write lỗi |
-| Telemetry consumer biến mất | Chưa biết | Chưa biết | Synthetic/domain outcome chưa kiểm tra | **UNKNOWN** cho tới khi có kiểm chứng |
-| Producer không gửi | Traffic người dùng cũng giảm | Telemetry khác bình thường | Hành trình bị chặn ở client | Có thể là sự cố trước ranh giới backend |
+| No **valid** new events | Empty | Healthy, fresh heartbeat | No due jobs | Likely **legitimately idle** |
+| Confirms sending | Missing events | Idle | No output | Dropped on ingest or false producer ack |
+| Has due messages | No progress | Backlog/queue age rising | No output | Consumer stuck or lacking assignment |
+| Consumed completely | Reports finished | Missing/wrong results | Output fails | Erroneous ack, drop, logic bug, or write error |
+| Consumer telemetry gone | Unknown | Unknown | Synthetics/outcomes unchecked | **UNKNOWN** until verified |
+| Not sending | User traffic also down | Other telemetry normal | Journey blocked at client | Possible outage upstream of backend boundary |
 
-### 9.2. Bộ chỉ số cần theo dõi
+### 9.2. Essential Metrics to Track
 
-- `producer_events_accepted_total` hoặc bằng chứng upstream có ý nghĩa nghiệp vụ.
-- Broker message count, partition offset, lag và tuổi message đang chờ.
-- Consumer processed/failed count, heartbeat và last-progress timestamp.
-- DLQ, retry count và age của công việc chưa có kết quả cuối.
-- SLI **completion within deadline** cho mỗi thao tác logic.
-- Sự khác biệt giữa **số sự kiện nguồn đã đến hạn** và **số kết quả đích đã được xác nhận**, dùng cùng cutoff/cohort.
-- Chất lượng telemetry: expected consumer targets, scrape/collector/ingest.
+- `producer_events_accepted_total` or business-meaningful upstream proof.
+- Broker message count, partition offsets, lag, and pending message age.
+- Consumer processed/failed counts, heartbeat, and last-progress timestamp.
+- DLQ, retry count, and age of tasks lacking final state.
+- **Completion within deadline** SLI per logical operation.
+- Gap between **due source events** and **confirmed target outcomes** using aligned cutoffs/cohorts.
+- Telemetry health: expected consumer targets, scrapes/collectors/ingestion.
 
-Không lấy `producer_count(10m) - consumer_count(10m)` làm số event thất lạc tuyệt đối nếu processing có độ trễ qua cửa sổ, retry hoặc dữ liệu đến muộn. Đối soát chính xác nên theo **operation ID, partition/offset, cutoff hoặc watermark thống nhất**.
+Never take `producer_count(10m) - consumer_count(10m)` as an exact count of lost events when processing spans windows, retries, or late arrivals. Reconcile strictly by **operation ID, partition/offset, cutoff, or aligned watermark**.
 
-## 10. Tín hiệu im lặng ở lịch batch: kiểm tra theo deadline
+## 10. Silent Failures in Batch Schedules: Check Against Deadlines
 
-### 10.1. Ví dụ cron ban đêm
+### 10.1. Overnight Cron Example
 
-Một báo cáo chạy 01:00–01:30 mỗi ngày. Trong ca trực buổi chiều, metric `batch_jobs_completed_total` không đổi là bình thường. Nhưng đến 01:40 mà **không có bản báo cáo hợp lệ cho kỳ ngày hôm đó**, đó có thể là sự cố dù CPU và HTTP đều bình thường.
+A report runs 01:00–01:30 daily. During the afternoon shift, `batch_jobs_completed_total` stays flat normally. Yet if 01:40 passes with **no valid report for that day**, it may be an incident even while CPU and HTTP stay normal.
 
-Cần theo dõi:
+Track:
 
-- `expected_run_at`: kỳ chạy dự kiến, theo múi giờ/calendar được định nghĩa.
-- `run_started_at`: scheduler thực sự bắt đầu.
-- `run_completed_at`: job kết thúc xử lý.
-- `result_published_at`: báo cáo đã được công bố.
-- `source_cutoff` và số bản ghi expected/observed.
-- `business_deadline`: thời điểm người dùng cần kết quả đầy đủ, đúng.
+- `expected_run_at`: scheduled run per defined timezone/calendar.
+- `run_started_at`: when the scheduler started.
+- `run_completed_at`: when the job exited.
+- `result_published_at`: when the report went live.
+- `source_cutoff` and expected/observed record counts.
+- `business_deadline`: when users need complete, accurate results.
 
-Một job báo `SUCCESS` chỉ chứng minh code kết thúc theo tiêu chí của job; để xác nhận báo cáo đúng cần **completeness, freshness và correctness**.
+A job returning `SUCCESS` proves only exit criteria; verifying the report requires **completeness, freshness, and correctness**.
 
-### 10.2. Trường hợp không có kỳ chạy hợp lệ
+### 10.2. When No Run Is Expected
 
-Nếu lịch báo cáo là “mỗi ngày làm việc lúc 01:00”, ngày nghỉ có thể không có run. Không nên page chỉ vì hôm đó không xuất bản, **nếu hợp đồng đã quy định không có kỳ chạy**. Ngược lại, đừng suy “hôm nay là ngày nghỉ” khi yêu cầu báo cáo hoặc chức năng vẫn phục vụ 24/7.
+If a report runs "every business day at 01:00," holidays have no run. Avoid paging simply for non-publication **when the contract specifies no run**. Conversely, never wave away failures assuming "today is a holiday" for 24/7 functions.
 
-Lịch kỳ vọng nên là dữ liệu được quản lý, có kiểm thử cho ngày cuối tháng, chuyển múi giờ và các thay đổi lịch. Kỳ chạy bị bỏ qua phải có lý do và owner, không dùng silence vô hạn.
+Expected schedules should be managed data tested for month-ends, DST/timezone shifts, and calendar edits. Skipped runs require documented reasons and owners, never indefinite silences.
 
-## 11. Synthetic, heartbeat và bằng chứng độc lập
+## 11. Synthetics, Heartbeats, and Independent Evidence
 
-### 11.1. Heartbeat không thay thế synthetic
+### 11.1. Heartbeats Do Not Replace Synthetics
 
-Heartbeat cho biết một **thành phần hoặc vòng lặp** đang gửi tín hiệu đúng nhịp. Nó không nhất thiết chứng minh:
+A heartbeat proves a **component or loop** is ticking on cadence. It does not prove:
 
-- API có thể truy cập từ mạng của người dùng.
-- Authentication thực sự hoạt động với tài khoản hợp lệ.
-- Callback từ đối tác nhận và xử lý đúng.
-- Queue không có thông điệp bị ack nhầm.
-- Báo cáo đã được xuất bản đúng và đủ mới.
+- The API is reachable from user networks.
+- Authentication works for valid accounts.
+- Partner callbacks arrive and process properly.
+- Queues are free of wrongly acked messages.
+- Reports published accurately and freshly.
 
-Synthetic end-to-end có thể đi qua DNS/TLS, giao diện, API và trạng thái cuối để kiểm tra một hành trình hoàn chỉnh. Nhưng synthetic cũng có giới hạn: tài khoản test hết hạn, fixture lỗi, một vùng đo không đại diện mọi nơi và kiểm tra giả có thể gây side effect nếu không được thiết kế an toàn.
+End-to-end synthetics traverse DNS/TLS, UI, APIs, and final states to validate a full journey. Yet synthetics have limits too: expired test credentials, stale fixtures, unrepresentative vantages, and side-effect risks if poorly designed.
 
-### 11.2. Các nguồn đối chứng và điều chúng chứng minh
+### 11.2. Corroborating Checks and What They Prove
 
-| Phép đối chứng | Hữu ích khi nào? | Điều cần cảnh giác |
+| Cross-Check | When Useful | Watchouts |
 | --- | --- | --- |
-| Probe ngoài vùng/cloud chính | Khi traffic backend đột ngột mất, DNS/CDN nghi ngờ | Cùng DNS hoặc credential có thể là lỗi chung |
-| RUM/client error | Khi frontend/app phiên bản mới không tới server | Client crash trước telemetry, ad blocker, sampling |
-| Ledger/domain events | Khi API trả 202 hoặc metrics service mất | Độ trễ, cutoff, nguồn có thẩm quyền và đối soát |
-| Support/partner | Khi người dùng thực gặp lỗi nhưng dashboard xanh | Ticket trùng, độ trễ báo, thiên lệch người gửi |
-| Telemetry canary qua ingestion | Khi exporter/backend/query nghi ngờ | Canary thành công không chứng minh mọi cohort đủ |
-| Watchdog thông báo ngoài băng | Khi rule hoặc đường paging im lặng | Watchdog có thể vẫn chạy khi riêng exporter của dịch vụ hỏng |
+| Probes outside primary region/cloud | Backend traffic vanishes; DNS/CDN suspected | Shared DNS or credentials can fail together |
+| RUM / client errors | New frontend/app version stops reaching servers | Client crashes pre-telemetry, ad blockers, sampling |
+| Ledger / domain events | API returns 202 or service metrics drop | Lag, cutoffs, authoritative source reconciliation |
+| Support / partners | Real users fail while dashboards stay green | Duplicate tickets, reporting lag, reporter bias |
+| Telemetry canary via ingestion | Exporter/backend/query suspected | Passing canary does not guarantee every cohort |
+| Out-of-band alerting watchdog | Rules or paging pipeline goes silent | Watchdog can keep ticking while one exporter dies |
 
-**Độc lập** phải được hiểu theo failure domain: mạng, vùng, nhà cung cấp, credential, IAM, DNS, cluster và dữ liệu nguồn. Hai dashboard cùng đọc một Prometheus không phải hai phép xác minh độc lập.
+**Independence** must be evaluated by failure domains: network, region, provider, credentials, IAM, DNS, cluster, and source data. Two dashboards reading one Prometheus server are not two independent checks.
 
-### 11.3. Dead-man's switch cho đường cảnh báo
+### 11.3. Dead-Man's Switch for the Alerting Pipeline
 
-Nếu alert router/người trực không nhận heartbeat định kỳ, một receiver bên ngoài có thể báo rằng **đường cảnh báo chính đã mất khả năng giao thông báo**. Đây là kiểm tra hữu ích vì quy tắc “Prometheus down” chạy trong chính Prometheus có thể không chạy khi Prometheus thật sự hỏng.
+If routers/on-call stop receiving periodic heartbeats, an external receiver flags that **primary alerting lost delivery capability**. This catches cases where an internal "Prometheus down" rule stops evaluating precisely when Prometheus dies.
 
-Tuy nhiên, watchdog định kỳ có thể tiếp tục gửi khi chỉ một nhóm exporter bị chết. Vì thế cần cả:
+Still, periodic watchdogs keep ticking when only one service exporter dies. Combine:
 
-1. **Canary toàn tuyến** từ nguồn phát → collector/ingest → query → rule → router → receiver, và
-2. **Kiểm tra completeness của nguồn telemetry** theo inventory/cohort, và
-3. **Kiểm tra chức năng người dùng thực** bằng synthetic hoặc kết quả nghiệp vụ.
+1. **End-to-end canary** from emitter → collector/ingest → query → rule → router → receiver,
+2. **Telemetry completeness checks** by expected inventory/cohort, and
+3. **Real user-function checks** via synthetics or business outcomes.
 
-Không dùng một watchdog duy nhất để kết luận toàn bộ observability vẫn khỏe.
+Never rely on one watchdog to declare the whole observability stack healthy.
 
-## 12. Thiết kế cảnh báo không nhầm “không có tín hiệu” với “bình thường”
+## 12. Designing Alerts Without Confusing "No Signal" with "Normal"
 
-Một cấu trúc thực tế là **ba lớp cảnh báo độc lập về ý nghĩa**:
+A practical design separates **three semantically distinct alert layers**:
 
-| Lớp | Ví dụ trigger | Đường xử lý |
+| Layer | Trigger Examples | Handling Path |
 | --- | --- | --- |
-| **Chất lượng dịch vụ** | Checkout không hoàn tất đúng hạn, synthetic fail, data correctness sai | Đánh giá tác động; page/Incident Command nếu nghiêm trọng |
-| **Chất lượng telemetry** | Mất expected target, heartbeat cũ, collector drop, không có dữ liệu theo contract | Khôi phục quan sát; dùng nguồn ngoài băng, có thể incident monitoring |
-| **Sự kiện kỳ vọng không xảy ra** | Batch quá deadline, producer xác nhận gửi nhưng đích không thấy, traffic rơi bất thường | Điều tra theo lịch và nguồn nghiệp vụ; escalate nếu có tác động |
+| **Service quality** | Checkout overdue, synthetics fail, data correctness wrong | Assess impact; page / Incident Command if severe |
+| **Telemetry quality** | Missing expected target, stale heartbeat, collector drops, contract data missing | Restore visibility; use out-of-band checks, open monitoring incident if warranted |
+| **Expected event absent** | Batch past deadline, producer confirms send while target shows zero, abnormal traffic drop | Check schedule and business source; escalate if impact exists |
 
-### 12.1. Ví dụ tổ hợp điều kiện
+### 12.1. Combined Logic Examples
 
 ```text
-CASE 1 — Idle hợp lệ
+CASE 1 — Legitimately Idle
   source_events_due = 0
   telemetry_fresh = true
   expected_targets_present = true
   synthetic_or_business_check = pass
-  => HEALTHY_IDLE (không page vì processed_rate = 0)
+  => HEALTHY_IDLE (do not page merely because processed_rate = 0)
 
-CASE 2 — Mất telemetry
+CASE 2 — Lost Telemetry
   telemetry_fresh = false OR expected_targets_present = false
   service_impact = not_yet_verified
   => OBSERVABILITY_DEGRADED / UNKNOWN
-     mở kiểm chứng ngoài băng, có owner và hạn xác minh
+     run out-of-band checks with owner and verification deadline
 
-CASE 3 — Có công việc mà không có output
+CASE 3 — Work Exists Without Output
   source_events_due > 0
   deadline_passed = true
   completed_operations = 0 OR completion_below_objective
-  => DEGRADED; đánh giá tác động và severity
+  => DEGRADED; assess impact and severity
 
-CASE 4 — Không còn người dùng tới được API
+CASE 4 — Users Cannot Reach API
   server_request_rate = 0
   expected_user_activity = significant
   external_synthetic = fail OR verified_user_reports = present
-  => nghi ngờ DEGRADED, không coi request_rate=0 là healthy
+  => suspect DEGRADED; never treat request_rate=0 as healthy
 
-CASE 5 — Mất dữ liệu và có bằng chứng người dùng lỗi
+CASE 5 — Lost Data Plus User Failure Proof
   telemetry_fresh = false
   independent_business_check = fail
-  => xử lý song song incident dịch vụ và monitoring
+  => run service and monitoring incidents in parallel
 ```
 
-Đây là logic minh họa, không phải cú pháp alert rule. Khi thiếu một nguồn, kết quả tổng hợp nên **UNKNOWN** thay vì tự thay dữ liệu chưa có bằng `false`.
+This is illustrative logic, not alert syntax. When a source is missing, the combined state should resolve to **UNKNOWN** rather than substituting `false` for missing data.
 
-### 12.2. Ngưỡng phải phù hợp rủi ro
+### 12.2. Thresholds Must Match Risk
 
-- **Không có traffic bình thường** không nhất thiết page, nhưng **không có telemetry trên dịch vụ quan trọng** có thể khiến đội không phát hiện outage sau đó.
-- **Một sự kiện nghiêm trọng** như sai số dư, thanh toán trùng hoặc sai quyền truy cập có thể cần escalation ngay, bất kể lượng traffic thấp.
-- **Tốc độ tiêu hao error budget (burn rate)** chỉ đo được khi SLI có tử/mẫu đáng tin; không tính error rate trên mẫu số 0 như một giá trị thực.
-- **Cảnh báo dự báo capacity** có thể cần xử lý trước khi SLI bị ảnh hưởng, nhưng nên định tuyến khác cảnh báo có tác động người dùng.
-- **Silence và maintenance window** phải có phạm vi, thời hạn và owner; không để một sự kiện mất dữ liệu thật bị im lặng vô hạn.
+- **Normal zero traffic** need not page, yet **missing telemetry on a critical service** blinds detection for subsequent outages.
+- **One severe event**—wrong balance, duplicate charge, broken permissions—can demand immediate escalation despite low traffic.
+- **Burn rate** is valid only with reliable SLI numerators/denominators; never compute error rates over zero denominators as real values.
+- **Predictive capacity alerts** should fire before SLIs fail, routed distinctly from active user-impact pages.
+- **Silences and maintenance windows** require scope, expiry, and owners; never mute real data loss indefinitely.
 
-## 13. Triage thực tế trong 10 phút đầu
+## 13. Practical Triage in the First 10 Minutes
 
-> 10 phút chỉ là khung luyện tập để hỗ trợ hành động có thứ tự; thời hạn thực tế phụ thuộc chính sách incident của đơn vị. Những dấu hiệu tổn thất cao cần xử lý theo tuyến khẩn ngay.
+> 10 minutes is a practice drill frame for ordered response; real timelines follow organizational incident policy. High-loss signs trigger urgent paths immediately.
 
 ```mermaid
 flowchart TD
-    A[Không có tín hiệu / biểu đồ phẳng / traffic 0] --> B[Ghi lúc thấy mẫu cuối và phạm vi nguồn]
-    B --> C{Những target / heartbeat kỳ vọng còn hoạt động?}
-    C -- Không --> D[Mất quan sát: kiểm tra collector, scrape, ingest, query]
-    C -- Có --> E{Có công việc đã đến hạn hoặc nhu cầu người dùng kỳ vọng?}
-    E -- Không --> F[Kiểm chứng lịch, upstream idle và probe]
-    F --> G{Đủ bằng chứng nhàn rỗi hợp lệ?}
-    G -- Có --> H[Healthy idle; duy trì monitoring]
-    G -- Chưa --> I[Unknown; owner kiểm chứng]
-    E -- Có --> J[Kiểm tra result cuối, timeout, backlog, SLI]
-    J --> K{Kết quả đã đạt?}
-    K -- Không --> L[Incident theo tác động/rủi ro]
-    K -- Có --> M[Healthy active / hoạt động bình thường]
-    D --> N[Synthetic / RUM / đối soát nguồn độc lập]
-    N --> O{Đã thấy tác động người dùng?}
-    O -- Có --> L
-    O -- Chưa rõ --> I
+    A[No Signal / Flat Chart / Zero Traffic] --> B[Record Last Sample Time and Source Scope]
+    B --> C{Expected Targets / Heartbeats Active?}
+    C -- No --> D[Observability Loss: Check Collector, Scrape, Ingest, Query]
+    C -- Yes --> E{Due Work or Expected User Demand?}
+    E -- No --> F[Verify Schedule, Upstream Idle, and Probes]
+    F --> G{Sufficient Legitimate Idle Proof?}
+    G -- Yes --> H[Healthy Idle; Keep Monitoring]
+    G -- No --> I[Unknown; Owner Verifies]
+    E -- Yes --> J[Check Final Outcomes, Timeouts, Backlog, SLI]
+    J --> K{Outcomes Met?}
+    K -- No --> L[Incident per Impact/Risk]
+    K -- Yes --> M[Healthy Active / Normal Operation]
+    D --> N[Synthetics / RUM / Independent Source Reconciliation]
+    N --> O{User Impact Observed?}
+    O -- Yes --> L
+    O -- Unclear --> I
 ```
 
-### 13.1. Checklist có thể thực hiện ngay
+### 13.1. Immediate Checklist
 
-1. **Cụ thể hóa hiện tượng:** metric nào không tăng/mất, từ mấy giờ, ở region/service nào?
-2. **Kiểm tra hiện trạng đo:** `up`, expected inventory, scrape, collector, timestamp mẫu, heartbeat, query và quyền truy cập.
-3. **Hỏi upstream có việc không:** source events, broker offsets, lịch batch, user journey started, traffic edge/CDN.
-4. **Kiểm tra kết quả cuối:** hoàn tất đúng hạn, tính đúng đắn, độ mới dữ liệu, số yêu cầu tồn, DLQ.
-5. **Đối chiếu độc lập:** synthetic ngoài vào, RUM, support/đối tác, domain reconciliation.
-6. **Phân loại:** idle hợp lệ, monitoring degraded, service degraded hay unknown; ghi điều chắc chắn và giả thuyết.
-7. **Quyết định vận hành:** severity dựa trên tác động/rủi ro; có owner và thời điểm đánh giá lại.
-8. **Thực hiện biện pháp an toàn:** khôi phục collector, rollback thay đổi, giảm rollout, bảo vệ giao dịch khỏi retry trùng tùy nguyên nhân đã được đánh giá.
-9. **Cập nhật timeline:** thời điểm mất tín hiệu, bắt đầu tác động, xác minh, mitigation, visibility restored.
-10. **Xác nhận phục hồi hai mặt:** service và telemetry, chưa kể backlog/tác động tồn.
+1. **Pinpoint the phenomenon:** which metric stopped incrementing or disappeared, since when, in which region/service?
+2. **Check measurement state:** `up`, expected inventory, scrapes, collectors, sample timestamps, heartbeats, queries, permissions.
+3. **Check upstream for work:** source events, broker offsets, batch schedules, journey starts, edge/CDN traffic.
+4. **Check final outcomes:** on-time completion, correctness, freshness, pending counts, DLQ.
+5. **Cross-check independently:** external synthetics, RUM, support/partners, domain reconciliation.
+6. **Classify:** legitimately idle, monitoring degraded, service degraded, or unknown; separate certainty from hypotheses.
+7. **Operational decision:** severity by impact/risk; assign owner and re-evaluation time.
+8. **Safe actions:** restore collectors, roll back changes, halt rollouts, protect transactions from duplicate retries based on assessed cause.
+9. **Update timeline:** signal loss time, impact start, verification, mitigation, visibility restored.
+10. **Verify dual recovery:** service and telemetry, plus backlogged/residual impact.
 
-Không yêu cầu phải có hai nguồn đỏ trước khi hành động với nghi ngờ lỗi dữ liệu hoặc thanh toán; một bằng chứng độc lập đủ đáng tin có thể đã đủ để cần điều phối.
+Never wait for two red sources before acting on suspected data or payment corruption; one credible independent proof suffices to coordinate.
 
-## 14. Ma trận quyết định và phân cấp incident
+## 14. Decision Matrix and Incident Classification
 
-| Tình huống | Tác động user đã xác minh? | Monitoring đáng tin? | Hướng quyết định |
+| Scenario | Verified User Impact? | Monitoring Trustworthy? | Decision Guidance |
 | --- | --- | --- | --- |
-| API ít traffic trong đêm, exporter và synthetic khỏe | Không thấy ảnh hưởng; công việc chưa đến hạn | Có | Nhàn rỗi hợp lệ; không page chỉ vì zero traffic |
-| Exporter vùng quan trọng biến mất, synthetic vẫn pass | Chưa xác minh suy giảm dịch vụ | Không đầy đủ | Điều tra incident về observability theo policy; duy trì kiểm chứng ngoài |
-| Traffic ở gateway giảm 90%, probe ngoài fail, ticket cùng triệu chứng | Có dấu hiệu mạnh hoặc đã xác minh | Có thể đủ ở edge, thiếu ở backend | Escalate sự cố dịch vụ; xem DNS/CDN/TLS/client |
-| Source có 100 event đến hạn, consumer processed 0 | Có nguy cơ chậm/thiếu kết quả | Có đủ để đối chiếu | Triage backlog và impact; mở incident nếu vượt deadline/rủi ro |
-| Business outcome sai, exporter vẫn khỏe | Có | Có thể khỏe về telemetry nhưng metric đo sai thứ | Incident theo correctness; sửa SLI/instrumentation |
-| Không có sample, không có probe ngoài, không thể liên hệ đối tác | Chưa xác định | Không | UNKNOWN; kích hoạt phương án kiểm chứng dự phòng, nâng mức theo mức rủi ro |
-| Synthetic fail chỉ ở một vị trí, các đường khác bình thường | Chưa chắc | Có nhiều nguồn | Kiểm tra fixture/mạng vùng đó; không khẳng định outage toàn phần |
+| Overnight low-traffic API; exporters & synthetics healthy | No impact; no due work | Yes | Legitimately idle; do not page on zero traffic |
+| Critical region exporter missing; synthetics pass | Unverified service impact | Incomplete | Investigate observability incident per policy; keep external checks running |
+| Gateway traffic down 90%, external probes fail, matching tickets | Strong or verified impact | Maybe intact at edge, blind in backend | Escalate service incident; inspect DNS/CDN/TLS/clients |
+| Source has 100 due events; consumer processed 0 | High risk of late/missing output | Sufficient to reconcile | Triage backlog and impact; open incident on deadline/risk breach |
+| Business outcomes wrong while exporter stays healthy | Yes | Telemetry healthy but measuring wrong thing | Correctness incident; fix SLI/instrumentation |
+| Zero samples, zero external probes, partner unreachable | Undetermined | No | UNKNOWN; trigger backup verification, escalate by risk |
+| Synthetics fail at one location while other paths look fine | Uncertain | Multiple sources available | Inspect fixture/network there; do not declare total outage |
 
-Severity thuộc chính sách tổ chức và cần xét **chức năng thiết yếu, số người/thao tác, độ dài, khả năng lan rộng, hậu quả khó đảo ngược và workaround**. Không dùng “0 request” hay “mất metric” làm severity cố định, cũng không coi SLI đẹp từ dữ liệu không đầy đủ là chứng minh an toàn.
+Severity follows organizational policy and weighs **critical functions, users/operations affected, duration, spread risk, irreversible harm, and workarounds**. Never map "0 requests" or "missing metric" to fixed severity, nor treat clean SLIs from incomplete data as proof of safety.
 
-## 15. Phối hợp Incident Command khi thiếu khả năng quan sát
+## 15. Coordinating Incident Command Under Lost Observability
 
-Nếu monitoring mất trong lúc dịch vụ có nguy cơ suy giảm, Incident Commander nên giao **hai luồng điều tra song song**:
+If monitoring fails while service degradation is possible, the Incident Commander assigns **two parallel investigation tracks**:
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibilities |
 | --- | --- |
-| **Initial on-call** | Tiếp nhận tín hiệu, kiểm tra contract kỳ vọng, phân loại tạm trạng thái, triệu tập owner phù hợp |
-| **Service owner / investigator** | Đo ảnh hưởng user bằng nguồn còn lại, xem dependency, logs, traces, dữ liệu nghiệp vụ, triển khai giảm thiểu |
-| **Observability owner** | Khôi phục exporter/collector/ingest/query/rule/notification; xác minh inventory, completeness và freshness |
-| **Incident Commander** | Quyết định mức độ, ưu tiên, phụ thuộc và nhịp cập nhật; ngăn việc chỉ sửa dashboard mà quên hậu quả user |
-| **Support / partner liaison** | Thu phản ánh, gộp trùng, xác minh sự kiện upstream và hướng dẫn khách hàng |
-| **Communications lead** | Nêu rõ điều biết, chưa biết và khi nào cập nhật; không khẳng định dịch vụ khỏe do dashboard không đỏ |
+| **Initial on-call** | Intake signal, check expected contracts, provisionally classify state, summon right owners |
+| **Service owner / investigator** | Gauge user impact via surviving sources, inspect dependencies, logs, traces, business data, mitigate |
+| **Observability owner** | Restore exporters/collectors/ingest/queries/rules/notifications; verify inventory, completeness, freshness |
+| **Incident Commander** | Align severity, priorities, dependencies, update cadence; stop team from fixing dashboards while ignoring user harm |
+| **Support / partner liaison** | Gather reports, deduplicate, confirm upstream events, guide customers |
+| **Communications lead** | State clearly what is known, unknown, and next update time; never call service healthy merely because dashboards are not red |
 
-Trong tổ chức nhỏ, một người có thể giữ nhiều vai trò, nhưng **owner của nguồn kiểm chứng độc lập và owner của luồng monitoring** vẫn cần được ghi rõ.
+In small organizations, one person can hold multiple roles, yet **ownership of independent verification and monitoring restoration** must remain explicit.
 
-### 15.1. Truyền thông khi số liệu không đầy đủ
+### 15.1. Communicating with Incomplete Data
 
-Một thông báo đúng không nên nói “dịch vụ hoạt động bình thường” nếu cả vùng đang mất telemetry và chưa có kiểm chứng. Có thể dùng:
+Never announce "service operating normally" while a region has lost telemetry without verification. Use:
 
 ```text
-Chúng tôi ghi nhận số liệu giám sát của chức năng checkout tại
-region-c không cập nhật từ khoảng 10:10 UTC. Hiện chưa đủ dữ liệu
-để kết luận chất lượng dịch vụ trong toàn bộ thời gian bị ảnh hưởng.
+We observed that monitoring metrics for checkout in region-c stopped
+updating around 10:10 UTC. We currently lack sufficient data to confirm
+service quality across the full affected timeframe.
 
-Nhóm vận hành đang kiểm tra bằng giao dịch thử từ bên ngoài và
-đối soát kết quả nghiệp vụ. Chúng tôi cũng đang khôi phục đường
-thu thập số liệu và xác minh các đơn hàng chưa có trạng thái cuối.
+Operations is checking via external test transactions and business-outcome
+reconciliation. We are also restoring telemetry collection and verifying
+orders lacking final status.
 
-Bản cập nhật tiếp theo: [thời điểm, múi giờ].
+Next update: [timestamp, timezone].
 ```
 
-Khi gửi thông điệp cho người dùng, chỉ nêu khía cạnh monitoring nếu nó có liên quan tới sự thật có thể công bố; ưu tiên **triệu chứng, phạm vi, workaround an toàn và mốc cập nhật**. Không đưa tokens, thông tin giao dịch nhạy cảm hay dữ liệu nhận dạng lên kênh chung.
+In user-facing notices, mention monitoring only when relevant to publishable facts; prioritize **symptoms, scope, safe workarounds, and update cadence**. Never share tokens, sensitive transaction details, or PII in public channels.
 
-## 16. Case study A: im lặng là bình thường — consumer webhook ít lưu lượng
+## 16. Case Study A: Silence Is Normal — Low-Traffic Webhook Consumer
 
-### 16.1. Bối cảnh giả định
+### 16.1. Hypothetical Context
 
-Một hệ thống nhận webhook của đối tác để cập nhật tiến độ đơn hàng. Đối tác chỉ gửi sự kiện khi có đơn thay đổi, thường im lặng 30–60 phút vào ban đêm. Đội trực ban đầu đặt rule “`rate(webhook_processed_total[5m]) == 0` thì page”.
+A system receives partner webhooks to update order progress. The partner emits events only on order changes, often staying quiet for 30–60 minutes overnight. On-call initially configured "`rate(webhook_processed_total[5m]) == 0` pages."
 
-Bộ dữ liệu giả định:
+Hypothetical timeline:
 
-| Mốc | Quan sát | Diễn giải |
+| Time | Observation | Interpretation |
 | --- | --- | --- |
-| **23:50** | Consumer xử lý 8 sự kiện cuối, broker trống, status đúng | Đầu ra bình thường |
-| **00:00** | Không có webhook mới, rate xử lý 5 phút bằng 0 | Chưa phải bằng chứng lỗi |
-| **00:05** | Alert rate=0 firing | Rule bỏ qua lịch/nhu cầu đầu vào |
-| **00:08** | `up=1` cho cả hai worker; heartbeat mới 30 giây | Telemetry và thành phần tương ứng đang hoạt động |
-| **00:10** | Đối tác xác nhận không có sự kiện mới trong khoảng; broker không có backlog | Bằng chứng nhàn rỗi hợp lệ |
-| **00:15** | Synthetic thử luồng nhận–xử lý–đọc trạng thái bằng fixture an toàn thành công | Kiểm tra khả năng hoạt động thực |
-| **00:20** | On-call phân loại HEALTHY_IDLE, sửa điều kiện cảnh báo | Không có incident dịch vụ |
+| **23:50** | Consumer processed final 8 events, broker empty, statuses accurate | Normal output |
+| **00:00** | Zero new webhooks, 5m processing rate hits 0 | Not proof of failure |
+| **00:05** | `rate=0` alert fires | Rule ignored input schedule/demand |
+| **00:08** | `up=1` for both workers; heartbeat fresh at 30s | Telemetry and components alive |
+| **00:10** | Partner confirms no new events; broker has zero backlog | Valid idle proof |
+| **00:15** | Synthetic intake→process→read check passes with safe fixture | Verifies live capability |
+| **00:20** | On-call classifies `HEALTHY_IDLE`, updates alert condition | No service incident |
 
-### 16.2. Bài học
+### 16.2. Lessons
 
-Chỉ số `rate=0` **không sai**; cách dùng nó để page đã sai vì không xét có công việc đầu vào. Thay vì rule trên:
+The `rate=0` metric was **not wrong**; paging on it alone was wrong because input demand was ignored. Instead:
 
-- Cảnh báo khi **source/broker có sự kiện đã đến hạn nhưng outcome chưa hoàn tất**.
-- Cảnh báo khi heartbeat, expected targets hoặc synthetic không đạt.
-- Theo dõi source idle dựa trên lịch/điều kiện nghiệp vụ; không suy mặc định là outage.
-- Nếu không thể xác minh upstream, ghi UNKNOWN và tạo bước kiểm tra, không đưa ra kết luận chắc chắn.
-- Dùng số message tồn và age theo deadline để phát hiện consumer kẹt dù rate có thể bằng 0.
+- Alert when **source/broker holds due events while outcomes remain unfinished**.
+- Alert when heartbeats, expected targets, or synthetics fail.
+- Model expected source idleness on business schedules/conditions; never infer outages automatically.
+- If upstream cannot be verified, record `UNKNOWN` and assign a check rather than guessing certainty.
+- Track pending message counts and age against deadlines to catch stuck consumers even when processing rate is 0.
 
-Postmortem nhẹ cho báo động giả có thể rà soát ngưỡng, ownership và sự thiếu vắng hợp đồng tín hiệu kỳ vọng; không đổ lỗi người đặt rule khi dữ liệu về lịch workload chưa được định nghĩa.
+A lightweight false-alarm postmortem reviews thresholds, ownership, and missing expected-signal contracts without blaming whoever created the rule when workload schedules were undocumented.
 
-## 17. Case study B: mất telemetry che một sự cố checkout thật
+## 17. Case Study B: Missing Telemetry Hides a Real Checkout Incident
 
-### 17.1. Bối cảnh giả định
+### 17.1. Hypothetical Context
 
-Dịch vụ checkout có gateway, API, queue và consumer xử lý kết quả thanh toán. Sau deploy, target consumer của `region-c` bị xóa khỏi service discovery; trong khi đó callback provider B không hoàn tất đúng hạn. Dashboard HTTP 5xx từ API vẫn bình thường. Những con số bên dưới là **dữ liệu học tập giả định**.
+A checkout service runs a gateway, API, queue, and payment callback consumer. Post-deploy, `region-c` consumer targets drop out of service discovery while provider B callbacks simultaneously fail deadlines. API HTTP 5xx dashboards remain normal. Numbers below are **hypothetical learning data**.
 
-| Mốc | Dữ kiện | Phán đoán phù hợp |
+| Time | Facts | Sound Judgment |
 | --- | --- | --- |
-| **09:00** | Expected worker targets tại region-c là 4; source và target metrics mới | Baseline |
-| **09:06** | Thay đổi discovery/consumer được triển khai | Mốc cần điều tra |
-| **09:08** | Chỉ còn 2 target xuất hiện trong discovery, cả hai `up=1`; 2 target bị mất | `up=0` không báo, inventory mismatch mới phát hiện |
-| **09:10** | Metric completion của một nhóm request không còn đủ mẫu; dashboard giữ giá trị xanh cũ | Đánh dấu monitoring degraded/unknown |
-| **09:12** | API vẫn trả 202, synthetic checkout qua provider B fail 3/4 lần | Có khả năng tác động thật, cần kiểm chứng |
-| **09:16** | Đối soát domain thấy 120/4.000 giao dịch hợp lệ quá hạn (3%) | Đã có bằng chứng nghiệp vụ về tác động |
-| **09:19** | Support báo nhiều đơn pending, một số báo khách hàng đã bị trừ tiền | Bổ sung tín hiệu, cần ngăn retry không an toàn |
-| **09:22** | IC mở incident, giao owner dịch vụ và owner observability | Hai luồng xử lý song song |
-| **09:30** | Khôi phục discovery và telemetry đủ 4 target, chạy canary ingest/query | Quan sát phục hồi, nhưng dịch vụ chưa chắc phục hồi |
-| **09:42** | Callback được xử lý lại an toàn, SLI theo provider tăng, synthetic pass | Lỗi mới giảm, tiếp tục đối soát |
-| **10:05** | Giao dịch pending đã được đối soát, không phát hiện tác động tồn chưa có owner trong phạm vi kiểm tra | Xác nhận recovery và truyền thông |
+| **09:00** | Expected worker targets in `region-c`: 4; source & target metrics fresh | Baseline |
+| **09:06** | Discovery/consumer change deployed | Change marker to inspect |
+| **09:08** | Only 2 targets appear in discovery, both `up=1`; 2 vanished | `up=0` stays silent; inventory mismatch catches it |
+| **09:10** | Cohort completion metric loses adequate samples; dashboard holds stale green | Mark monitoring degraded/unknown |
+| **09:12** | API returns 202; provider B synthetic checkout fails 3/4 | Likely real impact; verify |
+| **09:16** | Domain reconciliation finds 120/4,000 valid transactions overdue (3%) | Business evidence of impact confirmed |
+| **09:19** | Support reports pending orders, some customers charged | Corroborates; block unsafe retries |
+| **09:22** | IC opens incident, assigns service owner and observability owner | Two parallel workstreams |
+| **09:30** | Discovery and telemetry restored for all 4 targets; canary ingest/query runs | Observability recovering; service not yet confirmed |
+| **09:42** | Callbacks reprocessed safely; per-provider SLI climbs, synthetics pass | New failures drop; continue reconciling |
+| **10:05** | Pending transactions reconciled; zero unowned residual impact in checked scope | Confirm recovery and communicate |
 
-### 17.2. Đường suy luận cần thiết
+### 17.2. Reasoning Chain Needed
 
-1. **`up=1` của 2 target** không phản ánh việc còn 2 target khác đã biến mất. Expected inventory mới làm lộ sự thiếu hụt.
-2. **Metric completion không có đủ mẫu** không phải 100% thành công. Dashboard phải có trạng thái UNKNOWN/không đủ dữ liệu.
-3. **HTTP 202** đo nhận yêu cầu, không chứng minh đơn hàng hoàn tất; synthetic/domain outcome mới cho biết tác động.
-4. **Synthetic fail** cần kiểm tra fixture và vùng; đối soát độc lập củng cố kết luận tác động.
-5. **Khôi phục telemetry** không tự giải quyết giao dịch pending. IC duy trì luồng giảm thiểu và đối soát.
-6. **Số giao dịch bị lỗi và mức rủi ro thanh toán trùng** quyết định escalation, không phải “mất 50% worker target” đơn độc.
+1. **`up=1` on 2 targets** hides 2 missing targets. Expected inventory exposes the gap.
+2. **Under-sampled completion metrics** do not equal 100% success. Dashboards must show `UNKNOWN`/insufficient data.
+3. **HTTP 202** measures intake, not order completion; synthetics/domain outcomes prove user impact.
+4. **Failing synthetics** require fixture/region verification; independent reconciliation confirms impact.
+5. **Telemetry recovery** does not drain pending transactions. IC sustains mitigation and reconciliation.
+6. **Failed transaction counts and double-charge risk** drive escalation—not "50% worker targets missing" alone.
 
-### 17.3. Cải tiến sau sự cố
+### 17.3. Post-Incident Improvements
 
-- Bổ sung nguồn expected target độc lập khỏi service discovery thực tế, kiểm tra thiếu target theo region.
-- Đặt indicator no-data/telemetry freshness trên dashboard thay vì giữ số xanh cuối.
-- Thiết kế domain SLI cho kết quả cuối checkout theo provider, số mẫu và deadline.
-- Thêm synthetic E2E và đường đối soát khi metric chính mất.
-- Kiểm thử config discovery/collector trong canary trước rollout và đặt điều kiện tạm dừng nếu mất khả năng quan sát.
-- Diễn tập đồng thời **sự cố người dùng + sự cố monitoring** với hai owner, runbook và người điều phối.
+- Maintain expected-target sources independent of live service discovery; alert on regional target shortages.
+- Display no-data/freshness indicators on dashboards instead of freezing last green values.
+- Instrument domain SLIs for final checkout outcomes by provider, sample count, and deadline.
+- Keep E2E synthetics and reconciliation fallback paths ready when primary metrics fail.
+- Validate discovery/collector configs in canaries with auto-halt if observability drops.
+- Drill simultaneous **user incident + monitoring incident** with two owners, runbooks, and an IC.
 
-## 18. Xác nhận khôi phục: tách ba mốc thời gian
+## 18. Verifying Recovery: Separate Three Timestamps
 
-Một incident có thể có:
+An incident can have:
 
-1. **Telemetry restored:** exporter/collector/query/rule/notification đã hoạt động và có dữ liệu mới đủ tin cậy.
-2. **Service impact ended:** hành trình người dùng trở về mức chất lượng chấp nhận, được kiểm tra từ phía người dùng.
-3. **Residual effects cleared:** backlog, DLQ, dữ liệu cũ, giao dịch pending hoặc trạng thái không nhất quán được xử lý hoàn tất hoặc giao owner theo chính sách.
+1. **Telemetry restored:** exporters/collectors/queries/rules/notifications working with fresh trustworthy data.
+2. **Service impact ended:** user journeys back to acceptable quality, verified from the user side.
+3. **Residual effects cleared:** backlogs, DLQs, stale data, pending transactions, or inconsistent states resolved or assigned per policy.
 
-Ví dụ telemetry phục hồi 09:30, SLI checkout phục hồi 09:42, còn đối soát xong 10:05. Không dùng một timestamp “resolved” cho cả ba vì sẽ gây nhầm thời gian mất khả năng quan sát với thời gian người dùng chịu tác động.
+For example, telemetry recovers at 09:30, checkout SLI recovers at 09:42, and reconciliation finishes at 10:05. Never collapse all three into one "resolved" timestamp, which conflates observability downtime with user impact duration.
 
-### 18.1. Checklist kiểm chứng sau sửa
+### 18.1. Post-Fix Verification Checklist
 
-| Đối tượng | Bằng chứng cần có |
+| Target | Required Evidence |
 | --- | --- |
-| **Nguồn/target** | Số target bằng expected inventory; không mất vùng/nhóm quan trọng |
-| **Telemetry freshness** | Mẫu mới đến đúng nhịp; heartbeat có semantics rõ; không có khoảng mù mới |
-| **Ingestion và query** | Collector/remote write không drop/reject bất thường, backend query được dữ liệu đủ |
-| **Rule và paging** | Rule được đánh giá, canary đi đến receiver, có kiểm tra notification tới người trực phù hợp |
-| **User journey** | Synthetic từ điểm ảnh hưởng pass; SLI theo cohort và kết quả nghiệp vụ đạt |
-| **Dữ liệu tồn** | Queue, job chờ, callback và giao dịch sai được xử lý/đối soát |
-| **Lịch sử mất mẫu** | Ghi rõ khoảng không đo được, nguồn thay thế, giới hạn ước lượng và phương án báo cáo SLO |
-| **Truyền thông** | Support/đối tác nhận trạng thái cập nhật; người dùng được thông báo về tác động tồn nếu có |
+| **Sources/targets** | Target count matches expected inventory; zero missing critical regions/cohorts |
+| **Telemetry freshness** | Fresh samples arriving on cadence; heartbeats have clear semantics; zero new blind spots |
+| **Ingestion and query** | Collectors/remote write free of abnormal drops/rejects; backends query complete data |
+| **Rules and paging** | Rules evaluating, canary reaches receiver, notification delivery to right on-call verified |
+| **User journey** | Synthetics from affected vantages pass; cohort SLIs and business outcomes met |
+| **Backlogged data** | Queues, pending jobs, callbacks, and bad transactions processed/reconciled |
+| **Missing-sample history** | Unmeasured gaps, alternate sources, estimation limits, and SLO reporting rules documented |
+| **Communication** | Support/partners updated; users notified of any residual effects |
 
-Không tự điền các phút mất telemetry thành “0 lỗi” trong báo cáo SLO. Nếu có thể dựng lại kết quả từ domain events, phải mô tả sự khác biệt về nguồn, đơn vị, cutoff và độ bao phủ. Nếu không thể xác định, ghi rõ khoảng **UNKNOWN** theo quy tắc báo cáo của tổ chức.
+Never fill missing telemetry minutes with "0 errors" in SLO reports. If results can be reconstructed from domain events, note source, unit, cutoff, and coverage differences. Where indeterminable, record **`UNKNOWN`** intervals per organizational reporting rules.
 
-## 19. Bài thực hành: ba khoảng im lặng khác nhau
+## 19. Hands-On Exercise: Three Different Silences
 
-### 19.1. Đề bài
+### 19.1. Prompt
 
-Một nền tảng có ba nhóm dịch vụ. Tất cả số liệu là **giả định**:
+A platform runs three service groups. All figures are **hypothetical**:
 
-| Nhóm | Tín hiệu trong 30 phút | Nguồn kỳ vọng | Quan sát độc lập |
+| Group | 30-Minute Signal | Expected Workload | Independent Observation |
 | --- | --- | --- | --- |
-| **A — Cron báo cáo** | `reports_completed_total` không tăng | Chạy 02:00 mỗi ngày; hiện 14:00 | Báo cáo sáng đã xuất bản đúng, đối soát đạt, scheduler heartbeat mới |
-| **B — Consumer thanh toán** | `processed_rate=0`, `up=1`, broker có 250 message quá deadline | Mọi callback phải xử lý trong 3 phút | Synthetic checkout fail, người dùng có đơn pending |
-| **C — API công khai** | Query RPS không trả chuỗi cho region-c; `up` của region-c cũng vắng | Có 3 target kỳ vọng ở region-c | Synthetic từ region-c fail, region khác pass; collector vừa đổi config |
+| **A — Reporting cron** | `reports_completed_total` flat | Runs 02:00 daily; currently 14:00 | Morning report published accurately, reconciled, scheduler heartbeat fresh |
+| **B — Payment consumer** | `processed_rate=0`, `up=1`, broker holds 250 overdue messages | Every callback must process within 3 minutes | Synthetic checkout fails, users have pending orders |
+| **C — Public API** | RPS query returns zero series for `region-c`; `region-c` `up` also absent | 3 expected targets in `region-c` | `region-c` synthetic fails, other regions pass; collector config changed recently |
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Phân loại A, B, C thành nhàn rỗi hợp lệ, suy giảm dịch vụ, suy giảm giám sát hoặc UNKNOWN; nêu phần còn cần xác minh.
-2. Vì sao `up=1` của B chưa đủ kết luận consumer hoạt động đúng?
-3. Vì sao không nên dùng `up=0` đơn lẻ cho C?
-4. Thiết kế hai cảnh báo có thể hành động cho B và C, trong đó một alert so sánh workload kỳ vọng–thực tế, một alert giám sát inventory/telemetry.
-5. Đề xuất hai nguồn kiểm chứng độc lập, lối phân cấp severity và trách nhiệm của Incident Commander.
-6. Viết tiêu chí phục hồi cho B và C, gồm cả telemetry và kết quả người dùng.
-7. Chọn ba action item postmortem và một kịch bản diễn tập.
+1. Classify A, B, and C as legitimately idle, service degradation, monitoring degradation, or UNKNOWN; state what still needs checking.
+2. Why is `up=1` for B insufficient to conclude the consumer works properly?
+3. Why should `up=0` not be used alone for C?
+4. Design two actionable alerts for B and C—one comparing expected vs. actual workload, one monitoring inventory/telemetry.
+5. Propose two independent checks, severity escalation paths, and Incident Commander duties.
+6. Write recovery criteria for B and C covering both telemetry and user outcomes.
+7. Pick three postmortem action items and one drill scenario.
 
-### 19.2. Gợi ý lời giải
+### 19.2. Suggested Answers
 
-**Nhóm A:** *HEALTHY_IDLE* với bằng chứng đủ mạnh: hiện không có kỳ chạy đến hạn, scheduler và telemetry còn khỏe, báo cáo sáng đúng và đầy đủ. Không page chỉ vì counter không tăng.
+**Group A:** *HEALTHY_IDLE* with strong evidence: no run currently due, scheduler and telemetry healthy, morning report complete and accurate. Do not page solely because the counter is flat.
 
-**Nhóm B:** *DEGRADED*. Broker có 250 message quá deadline và synthetic checkout fail; có tác động người dùng. `up=1` chỉ nói exporter scrape thành công, không bảo đảm consumer xử lý message. Triage kiểm tra assignment, worker progress, DLQ, log/traces, retry/idempotency và domain outcome. Mức severity xét chức năng thanh toán, giao dịch pending, rủi ro tính phí trùng và quy mô ảnh hưởng; cần escalation theo policy.
+**Group B:** *DEGRADED*. Broker holds 250 overdue messages and synthetic checkout fails; users are impacted. `up=1` proves only that the exporter scrape succeeded, not that the consumer processes messages. Triage assignments, worker progress, DLQ, logs/traces, retries/idempotency, and domain outcomes. Severity weighs payment criticality, pending orders, double-charge risk, and scale; escalate per policy.
 
-**Nhóm C:** *OBSERVABILITY_DEGRADED* và có dấu hiệu *DEGRADED* của dịch vụ tại region-c. Khi target biến mất khỏi discovery, `up=0` không phát sinh; expected inventory và absent/check no-data sẽ chỉ ra điểm mù. Synthetic ngoài vào fail là tín hiệu tác động, cần đối chiếu network/CDN/RUM/support. Có thể phải xử lý song song sự cố vùng và telemetry.
+**Group C:** *OBSERVABILITY_DEGRADED* plus signs of regional *DEGRADED* service in `region-c`. When targets vanish from discovery, `up=0` never fires; expected inventory and absent/no-data checks expose the blind spot. Failing outside-in synthetics indicate user impact; cross-check network/CDN/RUM/support. Both the regional service incident and telemetry outage may require parallel handling.
 
-**Cảnh báo B:**
+**Alert B:**
 
 ```text
 source_messages_due > 0
 AND oldest_pending_age > deadline
 AND completed_operations_below_expected
-=> Cảnh báo tác động user; kèm provider/region, số message, runbook.
+=> Alert on user impact; include provider/region, message count, runbook.
 ```
 
-**Cảnh báo C:**
+**Alert C:**
 
 ```text
 expected_target_count{region="region-c"} = 3
 AND discovered_target_count{region="region-c"} < 3
-=> Cảnh báo mất một phần nguồn đo.
-Nếu mọi chuỗi expected đều mất: phải có inventory/watchdog độc lập.
+=> Alert on partial loss of measurement source.
+If all expected series vanish: require independent inventory/watchdog.
 ```
 
-**Kiểm chứng:** synthetic E2E từ ngoài vùng và domain reconciliation; RUM/client reports, partner callback logs hoặc nguồn CDN độc lập cũng có ích nếu không chia sẻ điểm lỗi. Các truy vấn chỉ đo process health không thay thế kết quả cuối.
+**Verification:** external E2E synthetics from outside the region and domain reconciliation; RUM/client reports, partner callback logs, or independent CDN metrics help if they share no failure points. Process-health queries alone never substitute for final outcomes.
 
-**Incident Command:** IC phân owner khôi phục dịch vụ B/C, owner sửa telemetry C, người theo dõi impact, đầu mối hỗ trợ và nhịp cập nhật. Không tuyên bố thành công khi mới khôi phục collector trong khi giao dịch tồn vẫn chưa được xử lý.
+**Incident Command:** IC assigns owners for B/C service recovery, C telemetry repair, impact tracking, support liaison, and update cadences. Never declare success just because collectors recovered while stuck transactions remain unprocessed.
 
-**Recovery:** B phải xử lý message quá hạn theo idempotency, xác minh trạng thái giao dịch cuối, synthetic pass và không còn callback pending không rõ trách nhiệm. C cần đủ target/heartbeat, collector ingest/query, synthetic vùng bị ảnh hưởng pass, route ngoài vào hoạt động; ghi rõ mốc phục hồi và khoảng dữ liệu bị thiếu.
+**Recovery:** B requires idempotent draining of overdue messages, verified final transaction states, passing synthetics, and zero unowned pending callbacks. C requires full targets/heartbeats, collector ingest/query, passing regional synthetics, and working external paths; record recovery timestamps and missing-data windows separately.
 
-**Action items:** bổ sung expected-target inventory, contract SLI cho outcome bất đồng bộ, synthetic theo vùng và test pipeline telemetry; diễn tập tình huống “consumer treo nhưng `up=1`” và “target vùng biến mất khỏi discovery”.
+**Action items:** add expected-target inventories, async-outcome SLI contracts, regional synthetics, and telemetry pipeline tests; drill "consumer hung while `up=1`" and "regional targets dropped from discovery."
 
-## 20. Runbook ngắn: biểu đồ phẳng, không có sự kiện hay mất mẫu
+## 20. Short Runbook: Flat Charts, Zero Events, or Missing Samples
 
 ```text
 TRIGGER
-- Counter đứng yên / traffic giảm về 0 / SLI không có mẫu
-- Target, exporter, heartbeat hoặc metric kỳ vọng biến mất
-- Dashboard xanh nhưng synthetic/support/partner báo lỗi
-- Batch không có kết quả đúng thời hạn
+- Counter flat / traffic drops to 0 / SLI lacks samples
+- Expected target, exporter, heartbeat, or metric disappears
+- Dashboard green while synthetics/support/partners report errors
+- Batch misses deadline without output
 
 NORMALIZE
-1. Ghi metric, label, cohort, cửa sổ, thời điểm mẫu cuối.
-2. Phân biệt 0 hợp lệ, series vắng, heartbeat cũ, mẫu số 0.
-3. Xác định inventory, nhịp scrape, lịch workload, deadline.
-4. Kiểm tra recent deploy, label/metric rename, rule/silence.
+1. Record metric, labels, cohort, window, last sample timestamp.
+2. Separate valid 0, absent series, stale heartbeat, 0 denominator.
+3. Identify inventory, scrape cadence, workload schedule, deadlines.
+4. Check recent deploys, label/metric renames, rules/silences.
 
 CORROBORATE
-5. Target có trong discovery? up=1, up=0 hay up absent?
-6. Collector/ingestion/query/rule có hoạt động và còn mẫu mới?
-7. Upstream có sự kiện/khách hàng/công việc đã đến hạn?
-8. Broker offset, queue age, domain outcome, DLQ thế nào?
-9. Synthetic bên ngoài, RUM, support/partner cho thấy gì?
+5. Targets in discovery? up=1, up=0, or up absent?
+6. Collectors/ingestion/queries/rules running with fresh samples?
+7. Upstream has due events/customers/jobs?
+8. Broker offsets, queue age, domain outcomes, DLQs?
+9. What do external synthetics, RUM, support/partners show?
 
 DECIDE
-10. Healthy idle khi có bằng chứng lịch/nguồn/telemetry và outcome.
-11. Monitoring degraded/unknown khi thiếu khả năng quan sát.
-12. Service degraded khi có tác động người dùng hoặc rủi ro đáng kể.
-13. Giao owner, severity theo policy, Incident Command khi cần.
+10. Healthy idle if backed by schedule/source/telemetry and outcomes.
+11. Monitoring degraded/unknown when observability is lacking.
+12. Service degraded when user impact or significant risk exists.
+13. Assign owner, policy-based severity, Incident Command as needed.
 
 MITIGATE
-14. Khôi phục collection/discovery/rule/pager và giám sát tạm.
-15. Giảm thiểu vấn đề service riêng: rollback, failover, xử lý queue
-    có kiểm soát và không retry thanh toán mù quáng.
-16. Cập nhật triệu chứng, phạm vi chắc chắn và thời điểm kiểm tra lại.
+14. Restore collection/discovery/rules/pagers and interim checks.
+15. Mitigate service bugs independently: rollback, failover, controlled
+    queue draining without blindly retrying payments.
+16. Update symptoms, confirmed scope, and next check time.
 
 RECOVER & IMPROVE
-17. Kiểm chứng inventory, heartbeat, freshness, canary notification.
-18. Kiểm chứng hành trình người dùng, correctness và backlog.
-19. Ghi riêng visibility restored / service recovered / residual clear.
-20. Postmortem không đổ lỗi, sửa runbook và diễn tập no-traffic vs no-data.
+17. Verify inventory, heartbeats, freshness, notification canary.
+18. Verify user journeys, correctness, and backlogs.
+19. Log visibility restored / service recovered / residual cleared separately.
+20. Blameless postmortem; update runbook; drill no-traffic vs no-data.
 ```
 
-## 21. Checklist áp dụng tại đơn vị
+## 21. Organizational Adoption Checklist
 
-- [ ] Mọi SLI trọng yếu có định nghĩa `good`/`bad`, đơn vị, mẫu số và cách xử lý không có thao tác.
-- [ ] Có inventory kỳ vọng của target, collector, vùng, synthetic và nguồn dữ liệu.
-- [ ] Có hợp đồng nhịp heartbeat và biết rõ thành phần nào thực sự cập nhật heartbeat.
-- [ ] Đã phân biệt **counter không tăng** với **mẫu không được scrape**.
-- [ ] Có kiểm tra `up=0` và trường hợp **target biến mất khỏi discovery**.
-- [ ] Dashboard không tô xanh khi query rỗng hoặc timestamp quá cũ; trạng thái UNKNOWN hiển thị rõ.
-- [ ] Batch/cron có deadline theo lịch nghiệp vụ, không page vì idle hợp lệ.
-- [ ] Consumer có phép đối soát sự kiện nguồn đã đến hạn và kết quả cuối, không chỉ queue depth/rate.
-- [ ] Synthetic/RUM đủ phát hiện lỗi trước khi request tới backend.
-- [ ] Có lối kiểm chứng ngoài băng và watchdog cho đường alert, nhận diện failure domain dùng chung.
-- [ ] Có tuyến escalation đặc biệt cho mất dữ liệu, thanh toán trùng, sai quyền và hậu quả không thể đảo ngược.
-- [ ] Alert chứa số mẫu, cohort, mốc thời gian, chủ thể chịu trách nhiệm, dashboard và runbook.
-- [ ] Runbook có nhánh **idle hợp lệ**, **monitoring degraded**, **service degraded** và **unknown**.
-- [ ] Incident Commander có người xử lý tác động người dùng và người phục hồi observability khi cả hai cùng lỗi.
-- [ ] Tiêu chí khôi phục tách telemetry mới, user journey đạt và xử lý hậu quả tồn đọng.
-- [ ] Postmortem và diễn tập kiểm chứng cả “không có nguồn việc” lẫn “nguồn có việc nhưng đích mất tín hiệu”.
+- [ ] Critical SLIs define `good`/`bad`, units, denominators, and zero-operation handling.
+- [ ] Expected inventories cover targets, collectors, regions, synthetics, and data sources.
+- [ ] Heartbeat contracts specify cadences and which component actually updates them.
+- [ ] Alerts distinguish **unincremented counters** from **unscraped samples**.
+- [ ] Checks cover both `up=0` and **targets vanishing from discovery**.
+- [ ] Dashboards never show green on empty queries or stale timestamps; `UNKNOWN` displays clearly.
+- [ ] Batches/crons alert on business deadlines rather than paging during valid idleness.
+- [ ] Consumers reconcile due source events against final outcomes, not just queue depth/rates.
+- [ ] Synthetics/RUM catch failures occurring before requests reach backends.
+- [ ] Out-of-band verification and alert-path watchdogs exist with mapped shared failure domains.
+- [ ] Specialized escalation covers data loss, duplicate charges, wrong permissions, and irreversible harm.
+- [ ] Alerts include sample counts, cohorts, timestamps, owners, dashboards, and runbooks.
+- [ ] Runbooks include branches for **legitimate idle**, **monitoring degraded**, **service degraded**, and **unknown**.
+- [ ] Incident Command assigns separate owners for user impact and observability restoration when both fail.
+- [ ] Recovery criteria separate fresh telemetry, passing user journeys, and cleared residual effects.
+- [ ] Postmortems and drills test both "no upstream work" and "upstream work with silent target telemetry."
 
-## 22. Ghi nhớ
+## 22. Key Takeaways
 
-**Mất tín hiệu, không có hoạt động và dịch vụ hoạt động bình thường là ba khẳng định khác nhau.** `0` chỉ là một giá trị khi phép đo còn đáng tin; counter đứng yên không đồng nghĩa exporter hỏng; series vắng không đồng nghĩa 0 lỗi; và không có request phía server không có nghĩa người dùng vẫn vào được hệ thống. Muốn kết luận đúng, phải biết **đối tượng và hoạt động kỳ vọng**, kiểm tra **presence/freshness/completeness** của telemetry, xác nhận hành trình người dùng bằng nguồn thích hợp và đối chiếu kết quả nghiệp vụ. Nếu bằng chứng chưa đủ, hãy ghi **UNKNOWN**, có owner và mốc xác minh thay vì tự động cho trạng thái xanh. Đây là nền tảng để phát hiện sự cố đáng tin, phân cấp tác động đúng, tổ chức Incident Command kịp thời, truyền thông trung thực và chỉ đóng incident khi cả dịch vụ, hệ đo và những hậu quả còn tồn đều được xử lý.
+**Signal loss, zero activity, and normal service operation are three distinct claims.** `0` is a valid reading only when measurements are trustworthy; a flat counter does not mean a dead exporter; an absent series does not mean 0 errors; and zero server requests do not prove users can reach the system. To conclude accurately, know **expected entities and activity**, verify telemetry **presence/freshness/completeness**, test user journeys with fitting sources, and reconcile business outcomes. Whenever evidence is insufficient, record **`UNKNOWN`** with an owner and verification deadline instead of defaulting to green. This forms the foundation for trustworthy detection, accurate impact classification, timely Incident Command, honest communication, and closing incidents only once the service, monitoring stack, and residual effects are all resolved.

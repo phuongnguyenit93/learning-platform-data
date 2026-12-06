@@ -1,28 +1,28 @@
-# Đánh giá ràng buộc cột, số phép nối và chi phí truy vấn trong kế thừa JPA
+# Evaluating Column Constraints, Join Counts, and Query Costs in JPA Inheritance
 
-## 1. Vì sao chiến lược kế thừa ảnh hưởng tới database?
+## 1. Why does the inheritance strategy affect the database?
 
-Kế thừa là một cơ chế quen thuộc của Java: lớp con dùng lại trạng thái và hành vi từ lớp cha. Trong Jakarta Persistence (JPA), nếu **lớp cha và các lớp con đều là entity trong một hệ phân cấp**, cần quyết định cách biểu diễn hệ phân cấp đó bằng **bảng quan hệ**. Quyết định này ảnh hưởng trực tiếp tới ba vấn đề:
+Inheritance is a familiar Java mechanism: subclasses reuse state and behavior from a superclass. In Jakarta Persistence (JPA), if **both the superclass and subclasses are entities in a hierarchy**, you must decide how to represent that hierarchy with **relational tables**. This decision directly affects three things:
 
-1. **Ràng buộc cột:** một thuộc tính chỉ bắt buộc đối với một loại entity con có thể khai báo NOT NULL, UNIQUE, FOREIGN KEY và CHECK ở đâu?
-2. **Số phép nối:** muốn đọc đầy đủ dữ liệu một entity con hoặc truy vấn đa hình (*polymorphic query*) thì cần bao nhiêu JOIN, có phải dùng UNION hay không?
-3. **Chi phí truy vấn:** hệ quản trị phải đọc bao nhiêu bảng, hàng, index và byte; việc INSERT/UPDATE, phân trang và truy vấn qua quan hệ khác chịu ảnh hưởng gì?
+1. **Column constraints:** where can NOT NULL, UNIQUE, FOREIGN KEY, and CHECK be declared for an attribute required by only one child entity type?
+2. **Join counts:** how many JOINs are needed to read complete data for a child entity or a *polymorphic query*, and is UNION required?
+3. **Query costs:** how many tables, rows, indexes, and bytes must the RDBMS read; how are INSERT/UPDATE, pagination, and queries across other relationships affected?
 
-Đây không chỉ là chuyện chọn annotation rồi để ORM tạo schema. Hai ứng dụng có cùng class Java nhưng khác chiến lược kế thừa có thể tạo SQL rất khác nhau.
+This is not just picking an annotation and letting the ORM generate the schema. Two applications with identical Java classes yet different inheritance strategies can generate very different SQL.
 
-JPA cung cấp ba chiến lược kế thừa entity chính:
+JPA provides three main entity inheritance strategies:
 
-- **SINGLE_TABLE:** toàn bộ hệ phân cấp entity nằm trong một bảng.
-- **JOINED:** lớp cha và từng lớp con có bảng riêng, liên kết bằng cùng khóa chính.
-- **TABLE_PER_CLASS:** mỗi lớp entity concrete có bảng riêng chứa cả thuộc tính được kế thừa.
+- **SINGLE_TABLE:** the entire entity hierarchy resides in one table.
+- **JOINED:** the superclass and each subclass have separate tables, linked by the same primary key.
+- **TABLE_PER_CLASS:** each concrete entity class has its own table containing inherited attributes too.
 
-Ngoài ra, **@MappedSuperclass** giúp dùng lại mapping ở lớp cha nhưng **không tạo một hệ phân cấp entity có thể truy vấn đa hình từ lớp cha**. Đây là một phương án quan trọng khi bài toán không cần đa hình ở tầng persistence.
+In addition, **@MappedSuperclass** helps reuse mappings on the superclass yet **does not create an entity hierarchy queryable polymorphically from the superclass**. This is an important option when the problem does not require polymorphism at the persistence layer.
 
-> Không có chiến lược nào luôn tốt nhất. **SINGLE_TABLE** thường ít JOIN nhất nhưng khó áp đặt NOT NULL riêng cho từng subtype; **JOINED** chuẩn hóa và ràng buộc cột rõ hơn nhưng thường cần JOIN; **TABLE_PER_CLASS** tránh JOIN cha–con khi đọc một subtype nhưng truy vấn đa hình có thể cần UNION và khó đảm bảo uniqueness toàn hệ.
+> No strategy is always best. **SINGLE_TABLE** usually has the fewest JOINs yet makes per-subtype NOT NULL hard to enforce; **JOINED** normalizes data and makes column constraints clearer yet usually needs JOINs; **TABLE_PER_CLASS** avoids parent–child JOINs when reading one subtype yet polymorphic queries may need UNION and hierarchy-wide uniqueness is hard to guarantee.
 
-## 2. Một domain để so sánh nhất quán
+## 2. One domain for consistent comparison
 
-Giả sử ứng dụng quản lý tài sản, với lớp cha trừu tượng **Asset** và hai loại con:
+Suppose an asset management application, with an abstract superclass **Asset** and two child types:
 
 ~~~text
                  Asset
@@ -34,20 +34,20 @@ Giả sử ứng dụng quản lý tài sản, với lớp cha trừu tượng *
        ramGb           seatCount
 ~~~
 
-Yêu cầu nghiệp vụ:
+Business requirements:
 
-- Mỗi Asset có **id** và **assetCode** duy nhất trong toàn hệ thống.
-- **displayName** bắt buộc với mọi tài sản.
-- Laptop bắt buộc có **serialNumber** và có **ramGb** dương.
-- Vehicle bắt buộc có **vin** và có **seatCount** dương.
-- Cần truy vấn cả **tất cả tài sản**, **chỉ Laptop** và **chi tiết một Vehicle**.
-- Có các bảng bên ngoài có thể muốn tham chiếu **Asset bất kể subtype**.
+- Every Asset has an **id** and an **assetCode** unique across the entire system.
+- **displayName** is required for all assets.
+- Laptop requires **serialNumber** and a positive **ramGb**.
+- Vehicle requires **vin** and a positive **seatCount**.
+- Need queries for **all assets**, **Laptops only**, and **details of one Vehicle**.
+- External tables may want to reference **an Asset regardless of subtype**.
 
-Những yêu cầu này cho thấy trade-off rõ ràng giữa ràng buộc theo loại và truy vấn đa hình.
+These requirements highlight clear trade-offs between type-specific constraints and polymorphic queries.
 
-### 2.1. Mapping SINGLE_TABLE làm cơ sở
+### 2.1. SINGLE_TABLE mapping as a baseline
 
-Ví dụ dùng Jakarta Persistence và khóa số cấp bằng sequence ở PostgreSQL:
+Example using Jakarta Persistence and numeric keys assigned by a sequence in PostgreSQL:
 
 ~~~java
 package com.example.assets;
@@ -98,7 +98,7 @@ public abstract class Asset {
 }
 ~~~
 
-Hai subtype:
+Two subtypes:
 
 ~~~java
 package com.example.assets;
@@ -166,13 +166,13 @@ public class Vehicle extends Asset {
 }
 ~~~
 
-Đây là **một mô hình ví dụ**, không phải yêu cầu mọi hệ phải dùng sequence. Nếu DB không hỗ trợ sequence native, cần chọn generator phù hợp provider và schema. Khi chuyển sang JOINED hoặc TABLE_PER_CLASS ở các phần sau, các ví dụ là **phương án mapping thay thế**, không được áp dụng đồng thời những annotation chiến lược lên cùng một hệ entity.
+This is **an example model**, not a requirement for every system to use sequences. If a DB does not support native sequences, choose a generator suitable for your provider and schema. When switching to JOINED or TABLE_PER_CLASS in later sections, the examples are **alternative mapping options**—do not apply multiple strategy annotations simultaneously to the same entity system.
 
-## 3. SINGLE_TABLE: một bảng, ít JOIN nhưng cột riêng subtype thường nullable
+## 3. SINGLE_TABLE: one table, fewer JOINs, yet subtype columns usually nullable
 
-Với **@Inheritance(strategy = InheritanceType.SINGLE_TABLE)**, các trường của Asset, Laptop và Vehicle được trải vào **cùng bảng assets**. Cột discriminator **asset_type** dùng để xác định hàng thuộc lớp con nào.
+With **@Inheritance(strategy = InheritanceType.SINGLE_TABLE)**, fields of Asset, Laptop, and Vehicle are laid out in **the same `assets` table**. The **asset_type** discriminator column identifies which subclass a row belongs to.
 
-Schema PostgreSQL minh họa:
+Illustrative PostgreSQL schema:
 
 ~~~sql
 CREATE SEQUENCE asset_id_seq START WITH 1 INCREMENT BY 1;
@@ -190,7 +190,7 @@ CREATE TABLE assets (
 );
 ~~~
 
-Một vài hàng:
+Sample rows:
 
 | id | asset_type | asset_code | serial_number | ram_gb | vin | seat_count |
 |---:|---|---|---|---:|---|---:|
@@ -198,13 +198,13 @@ Một vài hàng:
 | 2 | VEHICLE | VH-001 | NULL | NULL | VIN-900 | 5 |
 | 3 | LAPTOP | LT-002 | SN-101 | 32 | NULL | NULL |
 
-### 3.1. Vì sao không thể đặt NOT NULL đơn giản trên tất cả subtype column?
+### 3.1. Why can't plain NOT NULL be placed on all subtype columns?
 
-Laptop bắt buộc có serialNumber, nhưng hàng Vehicle **không có serialNumber**. Nếu đặt **serial_number VARCHAR(80) NOT NULL** trên toàn bảng, mọi Vehicle sẽ vi phạm constraint. Điều tương tự xảy ra với vin của Vehicle khi lưu Laptop.
+Laptop requires serialNumber, yet Vehicle rows **do not have a serialNumber**. If you place **serial_number VARCHAR(80) NOT NULL** across the whole table, every Vehicle will violate the constraint. The same happens with Vehicle's vin when storing a Laptop.
 
-Đây là một hạn chế cấu trúc của SINGLE_TABLE: một constraint NOT NULL thông thường áp dụng lên **mọi hàng**, trong khi một thuộc tính lớp con chỉ có ý nghĩa với **một nhóm hàng**.
+This is a structural limitation of SINGLE_TABLE: a normal NOT NULL constraint applies to **every row**, whereas a subclass attribute is meaningful only for **one group of rows**.
 
-Trong Java, lập trình viên có thể viết:
+In Java, developers might write:
 
 ~~~java
 @Basic(optional = false)
@@ -212,11 +212,11 @@ Trong Java, lập trình viên có thể viết:
 private String serialNumber;
 ~~~
 
-Nhưng yêu cầu một subtype không được null **không tự biến thành NOT NULL vật lý hợp lệ cho toàn bảng**. Cách provider kiểm tra mapping và sinh DDL khác nhau; nếu cố dùng **@Column(nullable = false)** trên trường subtype SINGLE_TABLE, DDL tạo NOT NULL toàn cột có thể gây lỗi khi INSERT subtype khác hoặc provider có thể xử lý riêng. Phải xem DDL thật, không dựa vào annotation như bằng chứng rằng DB đã cưỡng chế ràng buộc đúng ý.
+However, requiring non-null on one subtype **does not automatically turn into a valid physical NOT NULL for the entire table**. How providers validate mappings and generate DDL varies; if you force **@Column(nullable = false)** on a SINGLE_TABLE subtype field, DDL creating a table-wide NOT NULL can cause errors when inserting other subtypes, or the provider may handle it specifically. Inspect the real DDL rather than treating annotations as proof that the DB enforces the intended constraint.
 
-### 3.2. CHECK constraint theo discriminator
+### 3.2. CHECK constraints based on the discriminator
 
-Nếu DBMS hỗ trợ CHECK phù hợp, có thể diễn đạt ràng buộc phụ thuộc loại:
+If the DBMS supports appropriate CHECK constraints, type-dependent rules can be expressed:
 
 ~~~sql
 ALTER TABLE assets
@@ -242,20 +242,20 @@ CHECK (
 );
 ~~~
 
-Ví dụ CHECK vừa kiểm tra **bắt buộc có trường của loại mình** vừa cấm trường của loại khác. Nếu nghiệp vụ cho phép lưu tạm dữ liệu thiếu thông tin hoặc hệ phân cấp có thêm subtype, cần thay đổi biểu thức. Trong DBMS khác, tính năng CHECK, ngữ nghĩa NULL và cách thực thi có thể khác, nên phải kiểm tra phiên bản hệ quản trị.
+This CHECK example both enforces **required fields for its own type** and forbids fields belonging to the other type. If the business allows temporarily saving incomplete data or the hierarchy gains more subtypes, this expression must be updated. Across different DBMSs, CHECK features, NULL semantics, and enforcement behavior may differ, so check your specific engine version.
 
-**Ràng buộc qua discriminator là một cách khắc phục có điều kiện, không phải khả năng NOT NULL chuyên biệt sẵn có trên mỗi subtype trong schema một bảng.** Khi thêm một lớp con mới, phải cập nhật CHECK, index, dữ liệu và migration để không chặn những INSERT hợp lệ.
+**Discriminator-based constraints are a conditional workaround, not native per-subtype NOT NULL capability in a single-table schema.** When adding a new subclass, CHECKs, indexes, data, and migrations must be updated to avoid blocking valid INSERTs.
 
-### 3.3. UNIQUE và FOREIGN KEY ở SINGLE_TABLE
+### 3.3. UNIQUE and FOREIGN KEY in SINGLE_TABLE
 
-Cột **asset_code** nằm trong một bảng nên có thể tạo UNIQUE toàn hệ phân cấp tương đối trực tiếp:
+The **asset_code** column resides in one table, so creating a hierarchy-wide UNIQUE constraint is relatively direct:
 
 ~~~sql
 ALTER TABLE assets
 ADD CONSTRAINT uq_asset_code UNIQUE (asset_code);
 ~~~
 
-Một bảng **maintenance_records** muốn tham chiếu bất kỳ Asset nào có thể tạo một khóa ngoại duy nhất tới **assets(id)**:
+A **maintenance_records** table wanting to reference any Asset can create a single foreign key to **assets(id)**:
 
 ~~~sql
 CREATE TABLE maintenance_records (
@@ -265,9 +265,9 @@ CREATE TABLE maintenance_records (
 );
 ~~~
 
-Đó là lợi thế rõ của SINGLE_TABLE khi ứng dụng cần nhiều quan hệ tới base entity.
+That is a clear advantage of SINGLE_TABLE when an application needs many relationships to the base entity.
 
-Với subtype-specific uniqueness như serialNumber của Laptop, có thể tạo UNIQUE(serial_number), nhưng cần xét cách DB xử lý **nhiều NULL**. Trong PostgreSQL, một unique index bình thường cho phép nhiều NULL; trên các hệ khác, quy tắc có thể khác. Nếu cần unique chỉ trong Laptop, một số DB cho phép **partial/filtered unique index**, ví dụ PostgreSQL:
+For subtype-specific uniqueness such as Laptop's serialNumber, you can create UNIQUE(serial_number), though you must consider how the DB handles **multiple NULLs**. In PostgreSQL, a normal unique index allows multiple NULLs; on other engines, rules may differ. If uniqueness is needed only within Laptop, some DBs allow a **partial/filtered unique index**, such as PostgreSQL:
 
 ~~~sql
 CREATE UNIQUE INDEX uq_laptop_serial
@@ -275,11 +275,11 @@ ON assets (serial_number)
 WHERE asset_type = 'LAPTOP';
 ~~~
 
-Đây là giải pháp phụ thuộc DBMS. Nếu uniqueness bao gồm nhiều tenant hoặc trạng thái, điều kiện index cần phản ánh chính xác phạm vi nghiệp vụ.
+This is a DBMS-dependent solution. If uniqueness spans tenants or statuses, the index predicate must accurately reflect business scope.
 
-### 3.4. Chi phí truy vấn của SINGLE_TABLE
+### 3.4. Query costs of SINGLE_TABLE
 
-Một truy vấn đa hình:
+A polymorphic query:
 
 ~~~java
 List<Asset> all = em.createQuery(
@@ -288,17 +288,17 @@ List<Asset> all = em.createQuery(
 ).getResultList();
 ~~~
 
-Provider có thể dịch thành câu SELECT từ **một bảng** với các cột cần thiết và discriminator:
+The provider can translate this into a SELECT from **one table** with the needed columns and discriminator:
 
 ~~~sql
--- SQL minh họa, không cam kết giống một provider cụ thể.
+-- Illustrative SQL, not guaranteed to match a specific provider.
 SELECT id, asset_type, asset_code, display_name,
        serial_number, ram_gb, vin, seat_count
 FROM assets
 ORDER BY asset_code;
 ~~~
 
-Để tải một subtype cụ thể:
+To load one specific subtype:
 
 ~~~java
 List<Laptop> laptops = em.createQuery(
@@ -308,7 +308,7 @@ List<Laptop> laptops = em.createQuery(
  .getResultList();
 ~~~
 
-SQL điển hình lọc theo discriminator và cột lớp con trong cùng bảng:
+Typical SQL filters by discriminator and subclass column within the same table:
 
 ~~~sql
 SELECT *
@@ -317,21 +317,21 @@ WHERE asset_type = 'LAPTOP'
   AND ram_gb >= 16;
 ~~~
 
-**Không cần JOIN cha–con** chỉ để lấy dữ liệu của Laptop, vì tất cả dữ liệu nằm trong một hàng.
+**No parent–child JOIN is needed** just to fetch Laptop data, because all data lives in one row.
 
-Tuy nhiên, một bảng lớn có nhiều subtype và hàng chục cột hiếm khi dùng có thể làm bản ghi rộng, nhiều giá trị NULL, giảm mật độ hàng trên trang lưu trữ hoặc làm tăng I/O của một số truy vấn. DBMS có cách biểu diễn NULL và nén dữ liệu khác nhau; không nên kết luận mọi cột nullable đều tốn đúng kích thước tối đa. Vẫn cần đo với số lượng subtype, cấu trúc index và dữ liệu thực tế.
+However, a large table with many subtypes and dozens of rarely used columns can produce wide rows, many NULL values, lower row density per storage page, or higher I/O for certain queries. DBMSs differ in how they represent NULLs and compress data; do not assume every nullable column consumes its full max size. You still must measure with actual subtype counts, index structures, and real data.
 
-### 3.5. Chi phí ghi dữ liệu
+### 3.5. Write costs
 
-INSERT một Laptop thường cần **một INSERT vào bảng assets** (ngoài thao tác cấp ID nếu có). Không phải ghi riêng bảng cha rồi bảng con. UPDATE thuộc tính chung và thuộc tính riêng đều đụng cùng bảng, đơn giản về số bảng, nhưng khi bảng rất lớn các index và lock trên một bảng trung tâm có thể trở thành điểm tập trung tải.
+INSERTing a Laptop usually requires **one INSERT into `assets`** (aside from key allocation if any). No separate parent-then-child writes are needed. UPDATEs to shared and subtype attributes hit the same table, keeping table count simple; however, on very large tables, indexes and locks on a single central table can become contention hotspots.
 
-Nếu hệ thống có hàng chục subtype tăng theo thời gian, mỗi subtype mới thường yêu cầu **thêm cột vào bảng chung** và cập nhật CHECK/index. Đây cũng là chi phí migration cần đưa vào đánh giá.
+If the system gains dozens of subtypes over time, each new subtype typically requires **adding columns to the shared table** and updating CHECKs/indexes. This is also a migration cost to include in the evaluation.
 
-## 4. JOINED: ràng buộc lớp con tốt hơn, đổi lấy JOIN
+## 4. JOINED: better subclass constraints in exchange for JOINs
 
-Với **@Inheritance(strategy = InheritanceType.JOINED)**, các thuộc tính chung nằm trong bảng cha và thuộc tính riêng nằm ở bảng con. Bảng con có PRIMARY KEY đồng thời là FOREIGN KEY tham chiếu bảng cha.
+With **@Inheritance(strategy = InheritanceType.JOINED)**, shared attributes reside in the parent table and subtype-specific attributes reside in child tables. Child tables have a PRIMARY KEY that is simultaneously a FOREIGN KEY referencing the parent table.
 
-Mapping minh họa của phương án **thay thế**:
+Illustrative mapping for the **alternative** option:
 
 ~~~java
 @Entity
@@ -379,9 +379,9 @@ public class Vehicle extends Asset {
 }
 ~~~
 
-Đoạn mapping rút gọn tập trung vào hình dạng JOINED, không phải phần code ghép chung với phương án SINGLE_TABLE. Các yêu cầu constructor, tạo đối tượng, validation và toàn bộ import cần được bổ sung khi dùng như một chương trình hoàn chỉnh.
+This abbreviated mapping focuses on the JOINED shape, not code mixed with the SINGLE_TABLE option. Constructors, instantiation, validation, and full imports must be added when used in a complete program.
 
-### 4.1. Schema minh họa
+### 4.1. Illustrative schema
 
 ~~~sql
 CREATE TABLE assets (
@@ -403,19 +403,19 @@ CREATE TABLE vehicle_assets (
 );
 ~~~
 
-Đặc điểm quan trọng:
+Key characteristics:
 
-- **assets** chứa các cột dùng chung và unique assetCode trên toàn hệ phân cấp.
-- **laptop_assets** chỉ có hàng Laptop, nên **serial_number NOT NULL** là ràng buộc hợp lệ và có ý nghĩa trên tất cả các hàng của bảng này.
-- **vehicle_assets** chỉ có hàng Vehicle, nên **vin NOT NULL** cũng đơn giản.
-- Khóa **laptop_assets.id** và **vehicle_assets.id** tham chiếu id của assets; các bảng con không cấp ID độc lập.
-- Muốn tìm cả dữ liệu chung và riêng của Laptop, ORM thường cần JOIN giữa assets và laptop_assets.
+- **assets** holds shared columns and enforces unique assetCode across the entire hierarchy.
+- **laptop_assets** holds only Laptop rows, so **serial_number NOT NULL** is valid and meaningful across all rows of this table.
+- **vehicle_assets** holds only Vehicle rows, so **vin NOT NULL** is equally straightforward.
+- Keys **laptop_assets.id** and **vehicle_assets.id** reference assets' id; child tables do not generate independent IDs.
+- To fetch both shared and subtype-specific data of a Laptop, the ORM normally needs a JOIN between assets and laptop_assets.
 
-Chú ý một giới hạn của ràng buộc: FOREIGN KEY từ bảng con về bảng cha bảo đảm **không có hàng con mồ côi**, nhưng bản thân những FK đó **không bảo đảm mỗi hàng assets phải có đúng một hàng trong một bảng con**. Sự nhất quán về subtype thường do ORM/lifecycle và thiết kế DB bổ sung đảm nhiệm. Nếu nhiều ứng dụng ghi SQL trực tiếp, cần xem có cần discriminator, trigger, constraint hoặc quy trình kiểm tra riêng để cấm trạng thái “hàng cha không có subtype” và “một ID nằm ở hai subtype” hay không.
+Note a constraint limitation: FOREIGN KEYs from child tables back to the parent guarantee **no orphan child rows**, yet those FKs alone **do not guarantee every `assets` row has strictly one row in a child table**. Subtype consistency is usually handled by the ORM lifecycle and supplementary DB design. If multiple applications write SQL directly, evaluate whether discriminators, triggers, constraints, or verification workflows are needed to forbid "parent row with no subtype" and "one ID present in two subtypes".
 
-### 4.2. Đếm JOIN khi tải đúng một subtype
+### 4.2. Counting JOINs when loading a single subtype
 
-SQL điển hình để lấy Laptop:
+Typical SQL to fetch a Laptop:
 
 ~~~sql
 SELECT a.id, a.asset_code, a.display_name,
@@ -425,11 +425,11 @@ JOIN laptop_assets l ON l.id = a.id
 WHERE a.id = 10;
 ~~~
 
-Với cây kế thừa hai tầng như ví dụ, cần **một JOIN giữa bảng cha và bảng Laptop** để có đủ các thuộc tính. Nếu Laptop còn kế thừa một lớp trung gian entity và mỗi tầng được ánh xạ thành bảng riêng, số JOIN có thể tăng theo số tầng bảng cần tải.
+With a two-level inheritance tree like the example, **one JOIN between the parent table and Laptop table** is needed to get all attributes. If Laptop also extends an intermediate entity class and each level maps to a separate table, JOIN count can grow with the number of table levels loaded.
 
-Lưu ý: **số JOIN là tính chất của SQL thật được sinh cho từng truy vấn**, không phải một con số bắt buộc cố định của annotation JOINED. Nếu chỉ chọn những cột chung từ bảng cha, provider hoặc SQL thủ công có thể không cần JOIN tới tất cả bảng con.
+Note: **JOIN count is a property of the actual SQL generated for each query**, not a fixed mandatory number of the JOINED annotation. If selecting only shared columns from the parent table, the provider or manual SQL might not need to JOIN all child tables.
 
-### 4.3. Truy vấn đa hình thường tốn JOIN hơn
+### 4.3. Polymorphic queries usually cost more JOINs
 
 JPQL:
 
@@ -440,7 +440,7 @@ List<Asset> assets = em.createQuery(
 ).getResultList();
 ~~~
 
-Nếu cần dựng đầy đủ các object Laptop và Vehicle từ một kết quả đa hình, một SQL khả dĩ:
+If full Laptop and Vehicle objects must be built from a polymorphic result, one possible SQL query is:
 
 ~~~sql
 SELECT a.id, a.asset_code, a.display_name,
@@ -452,9 +452,9 @@ LEFT JOIN vehicle_assets v ON v.id = a.id
 ORDER BY a.asset_code;
 ~~~
 
-Đây là **SQL minh họa**. Hibernate và EclipseLink có thể dùng discriminator, LEFT JOIN, truy vấn bổ sung hoặc chiến lược materialization khác nhau theo phiên bản và fetch plan. Khi có **n** bảng subtype, một truy vấn đa hình cần materialize mọi kiểu có thể có tới **n nhánh LEFT JOIN**, ngoài những join khác. Với nhiều mức kế thừa và nhiều quan hệ, SQL có thể phức tạp hơn đáng kể.
+This is **illustrative SQL**. Hibernate and EclipseLink may use discriminators, LEFT JOINs, supplemental queries, or different materialization strategies depending on version and fetch plan. With **n** subtype tables, a polymorphic query materializing all types can involve up to **n LEFT JOIN branches**, in addition to other joins. With multiple inheritance levels and relationships, SQL can become substantially more complex.
 
-Nhưng không được mặc định một ứng dụng chỉ cần danh sách assetCode cũng phải join mọi subtype. **Projection** chọn cột chung có thể tránh join subtype:
+However, do not assume an application needing only a list of assetCodes must join every subtype. **Projections** selecting shared columns can avoid subtype joins:
 
 ~~~java
 List<Object[]> rows = em.createQuery(
@@ -463,37 +463,37 @@ List<Object[]> rows = em.createQuery(
 ).getResultList();
 ~~~
 
-Tùy mapping và provider, truy vấn chỉ lấy thuộc tính của base entity có thể giảm lượng dữ liệu và JOIN, vì không cần dựng toàn bộ object subtype. Khi hiệu năng quan trọng, nên dùng DTO projection với kiểu rõ ràng thay vì tự tạo mọi entity chỉ để đọc hai trường.
+Depending on mapping and provider, querying only base entity attributes can reduce data transfer and JOINs, because full subtype objects do not need to be constructed. When performance matters, use typed DTO projections instead of instantiating full entities just to read two fields.
 
-### 4.4. Chi phí INSERT/UPDATE/DELETE
+### 4.4. INSERT/UPDATE/DELETE costs
 
-Tạo một Laptop mới thường liên quan ít nhất:
+Creating a new Laptop usually involves at least:
 
-1. Lấy hoặc cấp ID phù hợp.
-2. INSERT hàng **assets**.
-3. INSERT hàng **laptop_assets** dùng chung ID.
+1. Fetching or allocating a suitable ID.
+2. INSERTing the **assets** row.
+3. INSERTing the **laptop_assets** row using the shared ID.
 
-Việc commit transaction giúp các thao tác của một entity không để lại dữ liệu thiếu một nửa khi thực hiện qua JPA đúng cách. Tuy nhiên, có thêm statement, FK check và index write so với một INSERT SINGLE_TABLE. Xóa một entity con cũng phải bảo đảm thứ tự thao tác phù hợp với FK.
+Committing the transaction ensures operations for one entity do not leave half-written data when done properly through JPA. Still, there are extra statements, FK checks, and index writes compared to a single SINGLE_TABLE INSERT. Deleting a child entity must also respect FK-safe ordering.
 
-UPDATE chỉ trường lớp con có thể chỉ đụng bảng con; UPDATE chỉ trường lớp cha có thể chỉ đụng bảng cha, tùy SQL strategy của provider. Đây có thể là lợi ích so với một bảng SINGLE_TABLE rất rộng nhưng cần kiểm tra SQL thực tế, đặc biệt khi provider cập nhật nhiều cột hoặc có optimistic locking.
+UPDATEs touching only child fields may hit only the child table; UPDATEs touching only parent fields may hit only the parent table, depending on the provider's SQL strategy. This can be beneficial compared to a very wide SINGLE_TABLE, though actual SQL must be checked—especially when providers update multiple columns or use optimistic locking.
 
-### 4.5. Lợi ích về quản trị schema
+### 4.5. Schema governance benefits
 
-JOINED phù hợp khi:
+JOINED fits well when:
 
-- Mỗi subtype có nhiều cột bắt buộc và nhiều CHECK/UNIQUE riêng.
-- Dữ liệu subtype lớn, không muốn làm bảng cha rất rộng.
-- Các nhóm có thể có tần suất thay đổi khác nhau.
-- Cần khóa ngoại chung tới Asset, giữ được root table và identity toàn hệ.
-- Truy vấn thường chỉ một subtype hoặc có thể dùng projection cho màn hình danh sách.
+- Each subtype has many required columns and distinct CHECK/UNIQUE constraints.
+- Subtype data is large and you do not want a very wide parent table.
+- Subtype groups evolve at different cadences.
+- A shared foreign key to Asset is needed, preserving a root table and system-wide identity.
+- Queries usually target one subtype or can use projections for list views.
 
-Đổi lại, đọc đầy đủ thông tin subtype thường cần JOIN và INSERT trải qua nhiều bảng.
+In return, reading full subtype details usually requires a JOIN and INSERTs span multiple tables.
 
-## 5. TABLE_PER_CLASS: đọc subtype riêng thuận tiện, truy vấn đa hình có thể dùng UNION
+## 5. TABLE_PER_CLASS: reading individual subtypes is convenient, polymorphic queries may use UNION
 
-Trong **@Inheritance(strategy = InheritanceType.TABLE_PER_CLASS)**, mỗi entity concrete có bảng riêng chứa cả những cột của lớp cha và cột riêng của lớp đó. Với Asset là lớp trừu tượng, có thể chỉ có bảng **laptop_assets** và **vehicle_assets**, không nhất thiết có một bảng assets vật lý dùng chung.
+In **@Inheritance(strategy = InheritanceType.TABLE_PER_CLASS)**, each concrete entity has its own table containing both parent columns and its own columns. Since Asset is abstract, there may only be **laptop_assets** and **vehicle_assets** tables, without necessarily having a physical shared `assets` table.
 
-Mapping minh họa cho **một cấu hình thay thế**, không chạy đồng thời với các ví dụ trước:
+Illustrative mapping for an **alternative configuration**, not run simultaneously with previous examples:
 
 ~~~java
 @Entity
@@ -539,9 +539,9 @@ public class Vehicle extends Asset {
 }
 ~~~
 
-Tất cả subtype dùng chung generator để tránh cấp trùng ID giữa các bảng. Việc dùng SEQUENCE ở đây phù hợp với PostgreSQL, Oracle và các DB/provider có hỗ trợ; **không giả định IDENTITY độc lập của từng bảng sẽ an toàn để nhận diện entity đa hình**. Với TABLE_PER_CLASS, việc bảo đảm không đụng ID giữa các bảng là một yêu cầu thiết kế quan trọng, nhất là khi ứng dụng tham chiếu bằng ID của lớp cha.
+All subtypes share the same generator to avoid issuing duplicate IDs across tables. Using SEQUENCE here suits PostgreSQL, Oracle, and supporting DBs/providers; **do not assume independent per-table IDENTITY will be safe for identifying polymorphic entities**. With TABLE_PER_CLASS, preventing ID collisions across tables is an important design requirement, especially when the application references entities by parent ID.
 
-### 5.1. Schema minh họa
+### 5.1. Illustrative schema
 
 ~~~sql
 CREATE TABLE laptop_assets (
@@ -561,39 +561,39 @@ CREATE TABLE vehicle_assets (
 );
 ~~~
 
-Đây là hai bảng độc lập. Mỗi bảng chứa những cột chung như asset_code và display_name, tức **mapping được dùng lại nhưng cột vật lý bị lặp**.
+These are two independent tables. Each contains shared columns such as `asset_code` and `display_name`, meaning **mappings are reused yet physical columns are duplicated**.
 
-Lợi ích:
+Benefits:
 
-- Cột riêng subtype có thể được khai báo **NOT NULL, CHECK, UNIQUE** một cách trực tiếp.
-- Truy vấn chỉ Laptop có thể đọc **một bảng laptop_assets**, không phải JOIN bảng cha.
-- Các bảng không có nhiều cột nullable không liên quan đến subtype.
+- Subtype-specific columns can declare **NOT NULL, CHECK, UNIQUE** directly.
+- Queries for Laptops only can read **a single `laptop_assets` table** without JOINing a parent table.
+- Tables have no nullable columns unrelated to the subtype.
 
-Chi phí:
+Costs:
 
-- Định nghĩa cột chung phải được duy trì trên nhiều bảng.
-- UNIQUE(asset_code) trong từng bảng **không bảo đảm unique giữa Laptop và Vehicle**.
-- Truy vấn Asset đa hình thường cần **UNION/UNION ALL** giữa các bảng concrete.
-- Không có một bảng Asset vật lý chung để một khóa ngoại SQL đơn giản tham chiếu mọi subtype.
+- Shared column definitions must be maintained across multiple tables.
+- `UNIQUE(asset_code)` in each table **does not guarantee uniqueness between Laptop and Vehicle**.
+- Polymorphic Asset queries usually require **UNION/UNION ALL** across concrete tables.
+- There is no single shared physical Asset table for a simple SQL foreign key to reference all subtypes.
 
-### 5.2. Global uniqueness trở nên khó hơn
+### 5.2. Global uniqueness becomes harder
 
-Trong bảng laptop_assets, unique(asset_code) chỉ ngăn hai Laptop cùng mã. Trong vehicle_assets, unique(asset_code) chỉ ngăn hai Vehicle cùng mã. Database vẫn có thể chứa:
+In `laptop_assets`, `unique(asset_code)` only prevents two Laptops from having the same code. In `vehicle_assets`, `unique(asset_code)` only prevents two Vehicles from having the same code. The database can still contain:
 
 ~~~text
 laptop_assets  asset_code = "ASSET-100"
 vehicle_assets asset_code = "ASSET-100"
 ~~~
 
-Nếu domain yêu cầu assetCode duy nhất **trên toàn bộ hệ phân cấp**, hai UNIQUE constraint riêng lẻ là chưa đủ. Có thể cần:
+If the domain requires `assetCode` to be unique **across the entire hierarchy**, two separate UNIQUE constraints are insufficient. You may need:
 
-- Một bảng đăng ký mã toàn cục riêng với unique constraint và quy trình ghi nhất quán.
-- Một dịch vụ cấp mã có kiểm soát đồng thời, với constraint cuối cùng ở database.
-- Thiết kế lại chiến lược dùng SINGLE_TABLE hoặc JOINED để có root table mang mã.
+- A separate global code registry table with a unique constraint and consistent write workflow.
+- A concurrency-controlled code allocation service, backed by database-level constraints.
+- Redesigning the strategy to use SINGLE_TABLE or JOINED so a root table holds the code.
 
-Không nên chỉ kiểm tra bằng SELECT trong cả hai bảng trước INSERT rồi kết luận không trùng: hai transaction đồng thời có thể cùng quan sát chưa có mã và cùng ghi vào hai bảng khác nhau.
+Do not just check via SELECT in both tables before INSERT and conclude there is no duplicate: two concurrent transactions can both observe the code is absent and both write to two different tables.
 
-### 5.3. Chi phí truy vấn subtype cụ thể
+### 5.3. Query cost for a specific subtype
 
 JPQL:
 
@@ -605,7 +605,7 @@ List<Vehicle> vehicles = em.createQuery(
  .getResultList();
 ~~~
 
-SQL minh họa:
+Illustrative SQL:
 
 ~~~sql
 SELECT id, asset_code, display_name, vin, seat_count
@@ -613,9 +613,9 @@ FROM vehicle_assets
 WHERE seat_count >= 5;
 ~~~
 
-Vì mọi cột cần thiết nằm trong bảng Vehicle, **không có JOIN tới bảng Asset**. Với ứng dụng gần như luôn làm việc trực tiếp theo từng subtype, đây có thể là lợi thế.
+Because every needed column sits in the Vehicle table, **there is no JOIN to an Asset table**. For applications almost always working directly per subtype, this can be an advantage.
 
-### 5.4. Chi phí truy vấn đa hình: UNION
+### 5.4. Polymorphic query cost: UNION
 
 JPQL:
 
@@ -626,7 +626,7 @@ List<Asset> all = em.createQuery(
 ).getResultList();
 ~~~
 
-Vì không có bảng assets duy nhất, provider có thể tạo câu SQL mang ý tưởng như:
+Because there is no single `assets` table, the provider may generate conceptual SQL such as:
 
 ~~~sql
 SELECT
@@ -646,29 +646,29 @@ SELECT
 FROM vehicle_assets;
 ~~~
 
-Đây là **ví dụ hình dạng SQL**, không phải cam kết SQL chính xác Hibernate/EclipseLink sinh ra. Với ORDER BY trên toàn kết quả, provider có thể bao UNION trong truy vấn ngoài hoặc dùng cú pháp của DBMS.
+This is an **example SQL shape**, not a guarantee of the exact SQL Hibernate/EclipseLink emits. With an ORDER BY across the entire result, the provider may wrap the UNION in an outer query or use DBMS-specific syntax.
 
-Khi số subtype concrete tăng:
+As the number of concrete subtypes grows:
 
-1. Số nhánh UNION có thể tăng.
-2. DB có thể phải đọc nhiều bảng/index để trả về tất cả Asset.
-3. Cần hợp nhất hoặc sắp xếp kết quả để phân trang và ORDER BY toàn hệ.
-4. Các loại cột riêng phải được căn chỉnh trong kết quả UNION, thường dùng biểu thức NULL hoặc CAST.
-5. Nếu truy vấn có điều kiện chỉ áp dụng một subtype, optimizer có thể lược bỏ nhánh khi điều kiện cho phép, nhưng không nên giả định mọi provider/DBMS đều tối ưu như nhau.
+1. The number of UNION branches grows.
+2. The DB may have to read multiple tables/indexes to return all Assets.
+3. Results must be merged or sorted for global ORDER BY and pagination.
+4. Subtype-specific column types must align in the UNION output, usually using NULL expressions or CASTs.
+5. If the query has a condition applicable to only one subtype, the optimizer may prune branches when conditions permit, yet do not assume every provider/DBMS optimizes identically.
 
-**UNION ALL** giữ các hàng của mỗi nhánh; **UNION** thông thường còn loại bản sao hoàn toàn theo các cột SELECT và có thể thêm chi phí. Việc provider dùng dạng nào và cách DB tối ưu là chi tiết phải quan sát bằng SQL log và execution plan.
+**UNION ALL** keeps rows from each branch; plain **UNION** also deduplicates across all SELECT columns and can add cost. Which form the provider uses and how the DB optimizes it must be observed via SQL logs and execution plans.
 
-### 5.5. Vấn đề khóa ngoại tới lớp cha
+### 5.5. Foreign key problem to the superclass
 
-Một bảng **maintenance_records(asset_id)** muốn tham chiếu mọi Asset có thể dùng FK tới **assets(id)** khi có bảng root (SINGLE_TABLE/JOINED). Với TABLE_PER_CLASS không có bảng root vật lý chứa mọi ID, nên không có một đích FK SQL đơn giản cho mọi subtype.
+A **maintenance_records(asset_id)** table wanting to reference any Asset can use a FK to **assets(id)** when a root table exists (SINGLE_TABLE/JOINED). With TABLE_PER_CLASS there is no physical root table holding all IDs, so there is no single simple SQL FK target for all subtypes.
 
-Có thể thiết kế tham chiếu kiểu **(asset_type, asset_id)** và kiểm tra tính hợp lệ ở ứng dụng hoặc bằng các cấu trúc DB bổ sung, nhưng foreign key chuẩn không tự chọn bảng đích dựa vào asset_type. Các quan hệ JPA trỏ tới root entity có thể đòi SQL đa hình phức tạp và có giới hạn theo provider/dialect.
+You can design a reference like **(asset_type, asset_id)** and validate in the application or via additional DB structures, yet a standard foreign key cannot dynamically choose its target table based on `asset_type`. JPA relationships pointing to the root entity can require complex polymorphic SQL and face provider/dialect limitations.
 
-Do đó, nếu domain có nhiều quan hệ **@ManyToOne Asset** và cần database bảo vệ toàn vẹn tham chiếu trực tiếp, TABLE_PER_CLASS thường kém thuận lợi hơn SINGLE_TABLE hoặc JOINED.
+Consequently, if the domain has many **@ManyToOne Asset** relationships and needs the database to enforce referential integrity directly, TABLE_PER_CLASS is usually less favorable than SINGLE_TABLE or JOINED.
 
-## 6. @MappedSuperclass: dùng lại trường, không có truy vấn root đa hình
+## 6. @MappedSuperclass: field reuse, no polymorphic root queries
 
-**@MappedSuperclass** không phải một chiến lược @Inheritance entity giống ba chiến lược trên. Nó cho phép lớp cha khai báo mapping chung, được sao chép vào bảng của từng entity kế thừa, nhưng bản thân lớp cha **không được quản lý như một entity độc lập**.
+**@MappedSuperclass** is not an `@Entity` `@Inheritance` strategy like the three above. It lets a superclass declare shared mappings copied into each inheriting entity's table, yet the superclass itself **is not managed as an independent entity**.
 
 ~~~java
 @MappedSuperclass
@@ -700,119 +700,119 @@ public class Vehicle extends AssetBase {
 }
 ~~~
 
-Ví dụ rút gọn để minh họa phạm vi ánh xạ; khi dùng thực tế cần constructor thích hợp và getters/constructors nghiệp vụ. Các cột chung lặp trong laptop_assets và vehicle_assets, tương tự ý tưởng lưu riêng của TABLE_PER_CLASS.
+This snippet is abbreviated to illustrate mapping scope; in real use it needs appropriate constructors, getters, and business constructors. Shared columns repeat in `laptop_assets` and `vehicle_assets`, resembling TABLE_PER_CLASS's separate storage idea.
 
-Khác biệt quan trọng:
+Key differences:
 
-- **AssetBase không phải @Entity**, nên JPQL **select a from AssetBase a** không phải truy vấn entity root hợp lệ.
-- Không thể dùng AssetBase làm entity target của một association JPA theo cách một @Entity root được dùng.
-- Không có identity đa hình chung được JPA quản lý cho mọi subtype chỉ dựa trên @MappedSuperclass.
-- Các bảng con có thể có ID và generator riêng; phải bảo vệ business uniqueness toàn hệ bằng phương án phù hợp nếu nghiệp vụ yêu cầu.
+- **AssetBase is not an @Entity**, so JPQL **select a from AssetBase a** is not a valid entity root query.
+- AssetBase cannot be used as the target entity of a JPA association the way an `@Entity` root can.
+- No shared polymorphic identity is managed by JPA across all subtypes based solely on `@MappedSuperclass`.
+- Child tables can have separate IDs and generators; system-wide business uniqueness must be protected by suitable mechanisms if required.
 
-Nếu ứng dụng thực sự không cần tìm “mọi loại Asset” bằng một JPQL query và chỉ muốn dùng lại một vài trường chung, **@MappedSuperclass có thể đơn giản hơn** việc triển khai một hệ phân cấp entity đa hình.
+If the application genuinely never needs to find "all Asset types" in a single JPQL query and only wants to reuse a few shared fields, **`@MappedSuperclass` can be simpler** than implementing a polymorphic entity hierarchy.
 
-## 7. So sánh ràng buộc cột giữa các chiến lược
+## 7. Comparing column constraints across strategies
 
-| Tiêu chí | SINGLE_TABLE | JOINED | TABLE_PER_CLASS | @MappedSuperclass |
+| Criterion | SINGLE_TABLE | JOINED | TABLE_PER_CLASS | @MappedSuperclass |
 |---|---|---|---|---|
-| Bảng vật lý của root entity | Một bảng cho cả hệ | Có bảng root | Không bắt buộc có bảng cho root trừu tượng | Không có entity root |
-| Cột chung | Một bản trong bảng chung | Một bản trong bảng root | Lặp ở các bảng subtype concrete | Lặp ở các bảng entity con |
-| Cột chỉ của subtype | Trong bảng chung, thường nullable | Trong bảng subtype | Trong bảng subtype | Trong bảng entity con |
-| NOT NULL của trường subtype | Khó áp dụng trực tiếp; thường cần CHECK theo discriminator | Dễ khai báo ở bảng subtype | Dễ khai báo ở bảng subtype | Dễ khai báo ở bảng con |
-| CHECK/UNIQUE riêng subtype | Có thể cần CHECK/partial index phụ thuộc DB | Dễ đặt trên bảng subtype | Dễ đặt trên bảng subtype | Dễ đặt trên bảng con |
-| UNIQUE trên cột chung toàn hệ | Đơn giản trên một bảng | Đơn giản ở root table | Không được bảo đảm bởi UNIQUE riêng mỗi bảng | Không tự được bảo đảm |
-| FK từ bảng khác tới mọi subtype | Đơn giản qua bảng chung | Đơn giản qua bảng root | Khó có FK một bảng tới mọi subtype | Không có entity root làm đích |
-| Ràng buộc “mỗi root đúng một subtype” | Discriminator + CHECK có thể hỗ trợ | Cần xem tính nhất quán hàng root/subtype | Mỗi hàng thuộc bảng subtype, nhưng ID toàn hệ cần kiểm soát | Không có root đa hình |
-| Thay đổi schema khi thêm subtype | Thêm cột vào bảng chung | Thêm bảng subtype | Thêm bảng subtype và logic union | Thêm bảng entity con |
+| Physical table of root entity | One table for the whole hierarchy | Has root table | No table required for abstract root | No entity root |
+| Shared columns | One copy in shared table | One copy in root table | Repeated in concrete subtype tables | Repeated in child entity tables |
+| Subtype-only columns | In shared table, usually nullable | In subtype table | In subtype table | In child entity table |
+| NOT NULL on subtype fields | Hard to apply directly; usually needs discriminator CHECK | Easy to declare on subtype table | Easy to declare on subtype table | Easy to declare on child table |
+| Subtype-specific CHECK/UNIQUE | May need DB-dependent CHECK/partial index | Easy to place on subtype table | Easy to place on subtype table | Easy to place on child table |
+| System-wide UNIQUE on shared column | Simple on one table | Simple on root table | Not guaranteed by per-table UNIQUE | Not automatically guaranteed |
+| FK from another table to any subtype | Simple via shared table | Simple via root table | Hard to have one FK to all subtypes | No entity root as target |
+| "Each root has strictly one subtype" constraint | Discriminator + CHECK can assist | Must watch root/subtype row consistency | Each row lives in a subtype table, yet system-wide IDs need control | No polymorphic root |
+| Schema change when adding a subtype | Add columns to shared table | Add subtype table | Add subtype table and union logic | Add child entity table |
 
-Đặc biệt, **ràng buộc ở Java** và **ràng buộc DB** là hai lớp khác nhau. Chẳng hạn @Basic(optional=false), @Column(nullable=false) và Bean Validation @NotNull có ý nghĩa riêng; database chỉ bảo vệ đúng khi DDL tương ứng thực sự tồn tại và được DB thực thi. Trong SINGLE_TABLE, thông tin trường bắt buộc của subtype rất dễ mất đi nếu chỉ nhìn @Column và không thiết kế CHECK thích hợp.
+In particular, **Java constraints** and **DB constraints** are two separate layers. For instance, `@Basic(optional=false)`, `@Column(nullable=false)`, and Bean Validation `@NotNull` each have their own semantics; the database only enforces properly when the corresponding DDL actually exists and is executed by the DB. In SINGLE_TABLE, subtype required-field semantics are very easily lost if you only look at `@Column` and fail to design proper CHECK constraints.
 
-### 7.1. Bảng quyết định theo dạng constraint
+### 7.1. Decision table by constraint type
 
-**Ràng buộc chung của mọi entity:** Ví dụ assetCode bắt buộc và duy nhất toàn hệ. SINGLE_TABLE và JOINED thường dễ biểu diễn bằng NOT NULL/UNIQUE trên bảng chung. TABLE_PER_CLASS phải giải quyết uniqueness giữa nhiều bảng bằng thiết kế bổ sung.
+**Constraints shared by all entities:** e.g., `assetCode` required and system-wide unique. SINGLE_TABLE and JOINED usually express this easily with NOT NULL/UNIQUE on the shared/root table. TABLE_PER_CLASS must solve cross-table uniqueness with additional design.
 
-**Ràng buộc chỉ một subtype:** Ví dụ Laptop.serialNumber bắt buộc. JOINED/TABLE_PER_CLASS và @MappedSuperclass dễ dùng NOT NULL ở bảng riêng; SINGLE_TABLE thường cần nullable vật lý kết hợp CHECK theo loại.
+**Constraints for one subtype only:** e.g., `Laptop.serialNumber` required. JOINED/TABLE_PER_CLASS and `@MappedSuperclass` easily use NOT NULL on separate tables; SINGLE_TABLE usually needs physical nullability paired with type-conditional CHECKs.
 
-**Quan hệ FK từ entity ngoài tới mọi loại:** SINGLE_TABLE/JOINED có đích root table rõ ràng. TABLE_PER_CLASS và @MappedSuperclass phức tạp hơn nhiều hoặc không hỗ trợ truy cập root như một entity.
+**FK relationships from external entities to any type:** SINGLE_TABLE/JOINED have a clear root table target. TABLE_PER_CLASS and `@MappedSuperclass` are much more complex or do not support accessing the root as an entity.
 
-**Ràng buộc kết hợp nhiều subtype:** Ví dụ assetCode của Laptop không được trùng assetCode của Vehicle. Root table chung có lợi thế lớn; những bảng riêng cần bảng đăng ký mã toàn cục hoặc cơ chế điều phối khác.
+**Constraints spanning multiple subtypes:** e.g., Laptop's `assetCode` must not collide with Vehicle's `assetCode`. A shared root table has a big advantage; separate tables need a global code registry table or another coordination mechanism.
 
-## 8. So sánh số phép JOIN và UNION theo kiểu truy vấn
+## 8. Comparing JOIN and UNION counts by query pattern
 
-Không thể gắn một con số JOIN cố định cho mọi query của một inheritance strategy. Nhưng có thể lập mô hình kỳ vọng theo **loại dữ liệu cần lấy**.
+You cannot attach a fixed JOIN count to every query of an inheritance strategy. However, you can model expectations according to **the kind of data needed**.
 
-| Tình huống | SINGLE_TABLE | JOINED | TABLE_PER_CLASS | @MappedSuperclass |
+| Scenario | SINGLE_TABLE | JOINED | TABLE_PER_CLASS | @MappedSuperclass |
 |---|---|---|---|---|
-| Đọc một Laptop đầy đủ | Một bảng, không JOIN kế thừa | Thường JOIN root + bảng Laptop | Một bảng Laptop | Một bảng Laptop |
-| Đọc một Vehicle đầy đủ | Một bảng, không JOIN kế thừa | Thường JOIN root + bảng Vehicle | Một bảng Vehicle | Một bảng Vehicle |
-| Đọc danh sách Asset đa hình đầy đủ | Một bảng | Có thể LEFT JOIN nhiều subtype | Có thể UNION nhiều bảng concrete | Không truy vấn trực tiếp root |
-| Chỉ lấy id/code thuộc tính chung | Một bảng | Có thể chỉ đọc root | Có thể cần UNION hoặc cách chọn nhánh | Query từng entity con |
-| Lọc thuộc tính Laptop | Một bảng + điều kiện discriminator | JOIN root + Laptop nếu cần dữ liệu root | Một bảng Laptop | Một bảng Laptop |
-| FK của entity ngoài tới mọi Asset | Một FK tới bảng chung | Một FK tới root | Không có bảng root chung | Không có entity root |
-| INSERT Laptop | Một bảng nghiệp vụ | Hai bảng (root và Laptop) | Một bảng Laptop | Một bảng Laptop |
+| Reading one full Laptop | One table, no inheritance JOIN | Usually JOIN root + Laptop table | One Laptop table | One Laptop table |
+| Reading one full Vehicle | One table, no inheritance JOIN | Usually JOIN root + Vehicle table | One Vehicle table | One Vehicle table |
+| Reading a full polymorphic Asset list | One table | May LEFT JOIN multiple subtypes | May UNION multiple concrete tables | Cannot query root directly |
+| Fetching only shared id/code attributes | One table | May read only root | May need UNION or branch selection | Query each child entity |
+| Filtering Laptop attributes | One table + discriminator predicate | JOIN root + Laptop if root data needed | One Laptop table | One Laptop table |
+| FK from external entity to any Asset | One FK to shared table | One FK to root | No shared root table | No entity root |
+| INSERT Laptop | One business table | Two tables (root and Laptop) | One Laptop table | One Laptop table |
 
-Khi nói **JOINED có nhiều JOIN**, cần phân biệt rõ:
+When saying **JOINED has many JOINs**, clearly distinguish:
 
-- **JOIN do kế thừa:** nối các bảng class hierarchy để dựng một object.
-- **JOIN do association:** nối Asset tới Owner, Department, MaintenanceRecord... Những JOIN này có thể xuất hiện ở bất kỳ chiến lược nào.
-- **JOIN do fetch plan:** ORM có thể thêm JOIN do EAGER hoặc fetch join, dù không liên quan đến kế thừa.
+- **Inheritance JOINs:** joining class hierarchy tables to construct one object.
+- **Association JOINs:** joining Asset to Owner, Department, MaintenanceRecord... These JOINs can occur in any strategy.
+- **Fetch-plan JOINs:** the ORM may add JOINs due to EAGER or fetch joins, unrelated to inheritance.
 
-Ví dụ một câu SQL có 6 JOIN không đồng nghĩa “JOINED tạo 6 JOIN”; trong đó có thể chỉ 1 hoặc 2 JOIN phục vụ inheritance, phần còn lại do quan hệ nghiệp vụ.
+For example, a SQL statement with 6 JOINs does not mean "JOINED created 6 JOINs"; perhaps only 1 or 2 JOINs serve inheritance while the rest come from business relationships.
 
-### 8.1. Ước lượng theo số subtype
+### 8.1. Estimating by subtype count
 
-Giả sử hệ phân cấp có **n = 8 lớp con concrete**, một query JPQL tải đầy đủ mọi Asset:
+Suppose a hierarchy has **n = 8 concrete subclasses**, and a JPQL query loads all Assets in full:
 
-- SINGLE_TABLE có thể đọc một bảng chứa toàn bộ cột.
-- JOINED có thể cần nhiều nhánh LEFT JOIN để xác định và tải trường cụ thể của subtype.
-- TABLE_PER_CLASS có thể cần UNION giữa nhiều bảng concrete.
-- @MappedSuperclass không cho phép truy vấn AssetBase như một entity root; ứng dụng phải truy vấn từng loại hoặc tạo một API hợp nhất ở tầng khác.
+- SINGLE_TABLE can read one table containing all columns.
+- JOINED may need multiple LEFT JOIN branches to identify and load subtype-specific fields.
+- TABLE_PER_CLASS may need UNION across multiple concrete tables.
+- `@MappedSuperclass` does not allow querying AssetBase as an entity root; the app must query each type or build a unified API at another layer.
 
-Nhưng **8 JOIN** không đồng nghĩa chắc chắn chậm hơn **8 nhánh UNION**. Chi phí phụ thuộc kích thước bảng, index, số hàng mỗi subtype, selectivity, dạng projection, cache, cách provider sinh SQL và optimizer DB.
+Still, **8 JOINs** does not automatically mean slower than **8 UNION branches**. Cost depends on table sizes, indexes, row counts per subtype, selectivity, projection shape, caching, how the provider generates SQL, and the DB optimizer.
 
-### 8.2. Chi phí của cây kế thừa sâu
+### 8.2. Cost of deep inheritance trees
 
-Nếu có Asset → Vehicle → ElectricVehicle → ElectricTruck và mỗi tầng có một bảng khi dùng JOINED, một object ElectricTruck đầy đủ có thể cần nối dữ liệu qua nhiều tầng. Khi cây sâu, số JOIN theo đường thừa kế tăng, nhưng đổi lại những constraint và cột của từng tầng được tách rõ.
+If there is Asset → Vehicle → ElectricVehicle → ElectricTruck and each level has a table in JOINED, one full ElectricTruck object may require joining data across multiple levels. As the tree deepens, inheritance JOINs increase, though in exchange each tier's constraints and columns stay cleanly separated.
 
-Với SINGLE_TABLE, toàn bộ trường của các tầng vẫn nằm trong một hàng; với TABLE_PER_CLASS, mỗi bảng concrete chứa cột của các tầng, khiến việc thêm một trường chung ở lớp cha có thể đòi sửa nhiều bảng.
+With SINGLE_TABLE, all fields across levels remain in one row; with TABLE_PER_CLASS, each concrete table contains columns from all ancestor levels, causing adding a shared field in a parent class to require modifying multiple tables.
 
-## 9. Đánh giá chi phí truy vấn: đếm JOIN chưa đủ
+## 9. Evaluating query cost: counting JOINs is not enough
 
-Hai câu SQL có số JOIN bằng nhau chưa chắc tốn thời gian bằng nhau. Hệ quản trị phải xử lý:
+Two SQL queries with equal JOIN counts do not necessarily take the same time. The RDBMS must process:
 
-- **Số hàng đầu vào:** bao nhiêu Asset, bao nhiêu Laptop, Vehicle.
-- **Selectivity:** bộ lọc loại bỏ được bao nhiêu hàng.
-- **Độ rộng hàng:** câu SELECT mang theo bao nhiêu cột, byte, kiểu dữ liệu lớn.
-- **Index:** có index tương ứng với WHERE, JOIN và ORDER BY không.
-- **Cardinality ước lượng:** optimizer dự đoán đúng số hàng cho từng bước không.
-- **Thuật toán JOIN:** nested loop, hash join, merge join tùy DBMS và kích thước dữ liệu.
-- **Sort/materialization:** truy vấn đa hình có cần sắp xếp, ghi bộ nhớ tạm hoặc spill ra đĩa không.
-- **Dữ liệu nằm trong cache hay cần I/O:** cold-cache và warm-cache có thể khác nhau rõ.
-- **Network/JDBC:** tổng số dòng và tổng byte truyền từ DB đến ứng dụng.
-- **ORM hydration:** chi phí dựng entity, proxy, persistence context và dirty checking.
+- **Input row counts:** how many Assets, how many Laptops, Vehicles.
+- **Selectivity:** how many rows the filter eliminates.
+- **Row width:** how many columns, bytes, and large data types the SELECT carries.
+- **Indexes:** whether indexes match WHERE, JOIN, and ORDER BY.
+- **Estimated cardinality:** whether the optimizer predicts row counts accurately per step.
+- **JOIN algorithm:** nested loop, hash join, or merge join depending on DBMS and data size.
+- **Sort/materialization:** whether polymorphic queries require sorting, temp memory, or disk spill.
+- **Cached data vs. I/O:** cold-cache and warm-cache can differ markedly.
+- **Network/JDBC:** total rows and total bytes transferred from DB to app.
+- **ORM hydration:** cost of instantiating entities, proxies, persistence context, and dirty checking.
 
-Một query SINGLE_TABLE lấy mọi cột của một bảng rất rộng có thể truyền nhiều dữ liệu không cần thiết. Ngược lại, một query JOINED nối bảng root nhỏ với đúng bảng subtype có index phù hợp có thể rất nhanh. Một truy vấn UNION của TABLE_PER_CLASS trên nhiều bảng nhỏ có thể nhanh hơn một truy vấn JOINED phức tạp, nhưng nếu phải ORDER BY và phân trang trên tất cả bảng lớn, UNION có thể tốn nhiều tài nguyên.
+A SINGLE_TABLE query fetching all columns of a very wide table may transfer much unneeded data. Conversely, a JOINED query joining a small root table with the right indexed subtype table can be very fast. A TABLE_PER_CLASS UNION query across several small tables can beat a complex JOINED query, yet if it must ORDER BY and paginate across large tables, UNION can consume heavy resources.
 
-### 9.1. Phân loại workload trước khi chọn chiến lược
+### 9.1. Classify workloads before choosing a strategy
 
-Nên thống kê ít nhất những nhóm truy vấn:
+Catalog at least these query groups:
 
-| Nhóm | Ví dụ nghiệp vụ | Thuộc tính quan trọng |
+| Group | Business example | Important properties |
 |---|---|---|
-| **Danh sách đa hình** | Màn hình tổng hợp mọi Asset | Tần suất cao, chỉ vài cột chung |
-| **Chi tiết subtype** | Xem một Laptop có RAM/serial | Tải một subtype đầy đủ |
-| **Lọc theo subtype** | Tìm tất cả Laptop có RAM từ 32 GB | Index subtype, selectivity |
-| **Quan hệ đến root** | Mỗi maintenance record tham chiếu một Asset | FK và khả năng đọc Asset qua association |
-| **Thống kê toàn hệ** | Đếm Asset theo loại, trạng thái | Có thể tận dụng discriminator/root |
-| **Ghi nhiều** | Nhập hàng nghìn tài sản | Số INSERT, FK checks, batching |
-| **Cập nhật riêng subtype** | Đổi VIN hoặc serial | Cập nhật một bảng hay bảng rất rộng |
-| **Phân trang theo loại** | Trang 20 của danh sách tất cả tài sản | ORDER BY, LIMIT/OFFSET hoặc keyset pagination |
+| **Polymorphic list** | Overview screen of all Assets | High frequency, only a few shared columns |
+| **Subtype detail** | Viewing one Laptop with RAM/serial | Loading one full subtype |
+| **Subtype filter** | Finding all Laptops with at least 32 GB RAM | Subtype index, selectivity |
+| **Relationship to root** | Each maintenance record references an Asset | FK and reading Asset via association |
+| **System-wide stats** | Counting Assets by type, status | Can leverage discriminator/root |
+| **High-volume writes** | Importing thousands of assets | INSERT count, FK checks, batching |
+| **Subtype-only updates** | Changing VIN or serial | Updating one table vs. a very wide table |
+| **Mixed-type pagination** | Page 20 of all-assets list | ORDER BY, LIMIT/OFFSET, or keyset pagination |
 
-Nếu 95% use case chỉ đọc Laptop, việc tối ưu query Asset đa hình không nhất thiết là ưu tiên. Nếu sản phẩm cung cấp API chung tìm mọi tài sản theo assetCode và hàng chục entity tham chiếu Asset, root table ổn định và global uniqueness có thể quan trọng hơn việc tiết kiệm một JOIN.
+If 95% of use cases only read Laptops, optimizing polymorphic Asset queries is not necessarily the top priority. If the product offers a shared API looking up any asset by assetCode and dozens of entities reference Asset, a stable root table and global uniqueness can matter more than saving one JOIN.
 
-## 10. So sánh những query cụ thể
+## 10. Comparing concrete queries
 
-### 10.1. Query A — chỉ lấy trường chung
+### 10.1. Query A — fetching only shared fields
 
 ~~~java
 List<Object[]> rows = em.createQuery(
@@ -822,14 +822,14 @@ List<Object[]> rows = em.createQuery(
 ).getResultList();
 ~~~
 
-Khi chỉ lấy thuộc tính chung:
+When fetching only shared attributes:
 
-- **SINGLE_TABLE:** đọc các cột chung từ assets, không phải JOIN hierarchy.
-- **JOINED:** có cơ hội đọc từ root assets mà không phải materialize subtype. Provider vẫn có thể thêm join hoặc discriminator logic tùy query/implementation; phải xem SQL thật.
-- **TABLE_PER_CLASS:** có thể phải quét nhiều bảng concrete qua UNION để tạo danh sách đủ mọi loại.
-- **@MappedSuperclass:** không có truy vấn root tương đương. Có thể lập báo cáo bằng native SQL UNION hoặc truy vấn các loại rồi tổng hợp, nhưng đó không còn là một entity root query theo chuẩn JPA.
+- **SINGLE_TABLE:** reads shared columns from `assets`, no hierarchy JOINs.
+- **JOINED:** has an opportunity to read from root `assets` without materializing subtypes. Providers may still add joins or discriminator logic depending on query/implementation; check real SQL.
+- **TABLE_PER_CLASS:** may have to scan multiple concrete tables via UNION to build a complete list across all types.
+- **@MappedSuperclass:** no equivalent root query. Reports can use native SQL UNION or query each type and aggregate, though that is no longer a standard JPA entity root query.
 
-Vì dữ liệu API chỉ dùng ba trường, **DTO projection** thường phù hợp hơn tải đầy đủ entity và mọi cột subtype:
+Because the API only uses three fields, a **DTO projection** is usually better than loading full entities and all subtype columns:
 
 ~~~java
 public record AssetSummary(Long id, String code, String name) {}
@@ -842,9 +842,9 @@ List<AssetSummary> summaries = em.createQuery(
 ).getResultList();
 ~~~
 
-Đoạn trên giả định record AssetSummary nằm trong đúng package được nêu và môi trường hỗ trợ Java record. DTO constructor expression là chức năng JPQL; nó không đòi hỏi tạo object entity với tất cả trường lớp con.
+The snippet assumes record `AssetSummary` resides in the stated package and the environment supports Java records. DTO constructor expressions are a JPQL feature; they do not require instantiating entity objects with all subclass fields.
 
-### 10.2. Query B — chỉ tìm Laptop
+### 10.2. Query B — finding only Laptops
 
 ~~~java
 List<Laptop> laptops = em.createQuery(
@@ -855,18 +855,18 @@ List<Laptop> laptops = em.createQuery(
  .getResultList();
 ~~~
 
-| Chiến lược | Hình dạng SQL có thể gặp |
+| Strategy | Possible SQL shape |
 |---|---|
-| SINGLE_TABLE | SELECT từ assets với điều kiện asset_type = 'LAPTOP' và ram_gb |
-| JOINED | JOIN assets và laptop_assets, lọc ram_gb ở bảng con |
-| TABLE_PER_CLASS | SELECT từ laptop_assets |
-| @MappedSuperclass | SELECT từ laptop_assets |
+| SINGLE_TABLE | SELECT from assets with asset_type = 'LAPTOP' and ram_gb filter |
+| JOINED | JOIN assets and laptop_assets, filter ram_gb on child table |
+| TABLE_PER_CLASS | SELECT from laptop_assets |
+| @MappedSuperclass | SELECT from laptop_assets |
 
-Nếu chỉ truy vấn subtype cụ thể, TABLE_PER_CLASS và @MappedSuperclass có thể tránh JOIN inheritance. Tuy nhiên, nếu truy vấn còn fetch owner, images và tags, số JOIN có thể vẫn lớn do association chứ không do inheritance.
+When querying only a specific subtype, TABLE_PER_CLASS and `@MappedSuperclass` can avoid inheritance JOINs. However, if the query also fetches owner, images, and tags, JOIN count can still be large due to associations rather than inheritance.
 
-### 10.3. Query C — truy vấn theo loại entity
+### 10.3. Query C — querying by entity type
 
-Trong JPQL, **TYPE** có thể được dùng để kiểm tra loại entity thực tế:
+In JPQL, **TYPE** can check the actual entity type:
 
 ~~~java
 List<Asset> onlyLaptops = em.createQuery(
@@ -875,17 +875,17 @@ List<Asset> onlyLaptops = em.createQuery(
 ).getResultList();
 ~~~
 
-Ngữ nghĩa JPQL là chỉ lấy những entity có kiểu Laptop; SQL tạo ra để xác định subtype tùy inheritance strategy:
+JPQL semantics fetch only entities of type Laptop; generated SQL to determine the subtype depends on the inheritance strategy:
 
-- SINGLE_TABLE thường tận dụng discriminator.
-- JOINED có thể dùng discriminator nếu có hoặc join/existence phù hợp.
-- TABLE_PER_CLASS có thể chọn đúng nhánh subtype hoặc vẫn tạo SQL đa hình có bộ lọc, tùy provider.
+- SINGLE_TABLE usually leverages the discriminator.
+- JOINED can use the discriminator if present or appropriate join/existence checks.
+- TABLE_PER_CLASS may pick the right subtype branch or still generate a filtered polymorphic SQL query, depending on the provider.
 
-Đừng cho rằng **TYPE(a)** luôn được provider biến thành một phép so sánh chuỗi rẻ như **asset_type = 'LAPTOP'**. Cần xem execution plan tương ứng.
+Do not assume **TYPE(a)** is always turned by the provider into a cheap string comparison like **asset_type = 'LAPTOP'**. Inspect the execution plan.
 
-### 10.4. Query D — dùng thuộc tính subtype trong truy vấn gốc
+### 10.4. Query D — using subtype attributes in a root query
 
-JPQL có cú pháp **TREAT** để diễn đạt thao tác nhìn một entity dưới dạng subtype:
+JPQL has **TREAT** syntax to express viewing an entity as a subtype:
 
 ~~~java
 List<Asset> highRamAssets = em.createQuery(
@@ -896,11 +896,11 @@ List<Asset> highRamAssets = em.createQuery(
  .getResultList();
 ~~~
 
-Với SINGLE_TABLE, provider có thể lọc discriminator và ram_gb trên một bảng. Với JOINED, có thể phải JOIN laptop_assets. Với TABLE_PER_CLASS, có thể cần điều chỉnh nhánh UNION. TREAT làm rõ chủ đích truy vấn ở tầng JPQL, **không loại bỏ chi phí vật lý** do cách lưu trữ.
+With SINGLE_TABLE, the provider can filter discriminator and `ram_gb` on one table. With JOINED, it may have to JOIN `laptop_assets`. With TABLE_PER_CLASS, it may need to adjust UNION branches. TREAT clarifies query intent at the JPQL tier; **it does not eliminate physical storage costs**.
 
-### 10.5. Query E — thống kê theo loại
+### 10.5. Query E — counting by type
 
-Một truy vấn đếm mọi Asset:
+A query counting all Assets:
 
 ~~~java
 Long count = em.createQuery(
@@ -909,9 +909,9 @@ Long count = em.createQuery(
 ).getSingleResult();
 ~~~
 
-SINGLE_TABLE và JOINED có thể đếm từ bảng root/chung nếu mapping và optimizer cho phép. TABLE_PER_CLASS có thể phải hợp nhất số lượng từ nhiều bảng, hoặc provider có thể dùng UNION/aggregation theo cách riêng. Nếu thống kê thường xuyên trên dữ liệu lớn, có thể cần summary table, materialized view hoặc pipeline báo cáo độc lập; không nên giả định mọi phép đếm phải materialize từng entity.
+SINGLE_TABLE and JOINED can count from the root/shared table if mapping and optimizer permit. TABLE_PER_CLASS may have to combine counts from multiple tables, or the provider may use UNION/aggregation in its own way. If counts run frequently on large datasets, consider summary tables, materialized views, or separate reporting pipelines; do not assume every count must materialize entities.
 
-### 10.6. Query F — phân trang danh sách đa hình
+### 10.6. Query F — paginating a polymorphic list
 
 ~~~java
 List<Asset> page = em.createQuery(
@@ -922,15 +922,15 @@ List<Asset> page = em.createQuery(
  .getResultList();
 ~~~
 
-SINGLE_TABLE thường có điều kiện phân trang/sắp xếp trên một bảng. JOINED có thể phân trang trên root nhưng khi dựng đầy đủ subtype cần join. TABLE_PER_CLASS có thể đòi hợp nhất rồi **sắp xếp trên tập hợp nhiều bảng**, gây chi phí cao hơn so với chỉ đọc một subtype.
+SINGLE_TABLE usually has pagination/sorting conditions on one table. JOINED can paginate on the root yet needs joins when building full subtypes. TABLE_PER_CLASS may require merging and then **sorting across multiple tables**, incurring higher cost than reading one subtype.
 
-Nếu danh sách được phân trang trên tập rất lớn, phân trang bằng OFFSET có thể kém hiệu quả ở trang sâu bất kể chiến lược. Có thể xem xét **keyset pagination** với một sort key duy nhất, ổn định; khi dùng TABLE_PER_CLASS phải đảm bảo sort key và cách tổng hợp nhiều bảng tương thích.
+If paginating over very large datasets, OFFSET pagination performs poorly at deep pages under any strategy. Consider **keyset pagination** with a unique, stable sort key; when using TABLE_PER_CLASS ensure the sort key and multi-table aggregation are compatible.
 
-## 11. Thiết kế index theo hình dạng lưu trữ
+## 11. Designing indexes to match storage shape
 
 ### 11.1. SINGLE_TABLE
 
-Các query thường gặp:
+Common queries:
 
 ~~~sql
 SELECT id, asset_code, display_name
@@ -939,14 +939,14 @@ WHERE asset_type = 'LAPTOP'
 ORDER BY asset_code;
 ~~~
 
-Có thể cân nhắc index có thành phần discriminator và sort/filter column:
+Consider an index including the discriminator and filter/sort columns:
 
 ~~~sql
 CREATE INDEX ix_assets_type_code
 ON assets (asset_type, asset_code);
 ~~~
 
-Với dữ liệu Laptop và filter RAM, trong PostgreSQL có thể cân nhắc partial index:
+For Laptop data and RAM filters, in PostgreSQL you can consider a partial index:
 
 ~~~sql
 CREATE INDEX ix_laptop_ram
@@ -954,11 +954,11 @@ ON assets (ram_gb)
 WHERE asset_type = 'LAPTOP';
 ~~~
 
-Nhưng nếu bảng chỉ vài nghìn hàng và RAM có selectivity thấp, index thêm có thể không được dùng hoặc tăng chi phí ghi nhiều hơn lợi ích đọc. Cần xem execution plan và workload thay vì tạo index cho mọi cột.
+Yet if the table has only a few thousand rows and RAM has low selectivity, an extra index may go unused or cost more on writes than it saves on reads. Inspect execution plans and workloads instead of indexing every column.
 
 ### 11.2. JOINED
 
-Ở JOINED, **assets.id** và **laptop_assets.id** thường có index vì là PRIMARY KEY. Một query join theo ID có đường truy cập rõ ràng:
+In JOINED, **assets.id** and **laptop_assets.id** are usually indexed because they are PRIMARY KEYs. A query joining by ID has a clear access path:
 
 ~~~sql
 SELECT a.id, a.asset_code, l.ram_gb
@@ -967,41 +967,41 @@ JOIN laptop_assets l ON l.id = a.id
 WHERE l.ram_gb >= 32;
 ~~~
 
-Nếu ram_gb có khả năng lọc mạnh, có thể thêm index trên **laptop_assets(ram_gb)**. Optimizer có thể bắt đầu từ những Laptop phù hợp rồi join về assets theo id. Ngược lại, nếu tìm đúng assetCode duy nhất, optimizer có thể tìm một hàng assets qua unique index rồi join laptop_assets bằng PK.
+If `ram_gb` is highly selective, you can add an index on **laptop_assets(ram_gb)**. The optimizer can start from matching Laptops and join back to `assets` by id. Conversely, if looking up a unique `assetCode`, the optimizer can find one `assets` row via its unique index and join `laptop_assets` by PK.
 
-**Không có nghĩa mỗi JOIN phải tạo thêm một index mới**: nhiều cột nối đã được index do PRIMARY KEY. Bước quan trọng là xem DB chọn đường đi dựa trên điều kiện lọc nào.
+**Not every JOIN requires creating a new index**: many join columns are already indexed via PRIMARY KEYs. The key step is checking which table the DB starts from based on filter selectivity.
 
 ### 11.3. TABLE_PER_CLASS
 
-Vì các cột chung lặp ở nhiều bảng, có thể cần index tương tự trên mỗi bảng:
+Because shared columns repeat across tables, similar indexes may be needed on each table:
 
 ~~~sql
 CREATE INDEX ix_laptop_asset_code ON laptop_assets(asset_code);
 CREATE INDEX ix_vehicle_asset_code ON vehicle_assets(asset_code);
 ~~~
 
-Nếu mỗi bảng đã có UNIQUE(asset_code), DB thường có index tương ứng và các index thường trên chỉ là minh họa **không nên tạo trùng lặp vô ích**. Khi dùng TABLE_PER_CLASS, phải quản lý cấu trúc index cho từng subtype, nhưng một index trên laptop_assets không thể giúp trực tiếp đọc hàng vehicle_assets.
+If each table already has `UNIQUE(asset_code)`, the DB usually creates a corresponding index, so the plain indexes above are illustrative and **should not be duplicated uselessly**. With TABLE_PER_CLASS, indexes must be managed per subtype, and an index on `laptop_assets` cannot directly speed up reading `vehicle_assets`.
 
-### 11.4. Không dùng index để thay thế constraint nghiệp vụ
+### 11.4. Do not use indexes to replace business constraints
 
-Một index thông thường giúp truy vấn nhưng **không cấm dữ liệu trùng**. Nếu assetCode cần duy nhất, phải có UNIQUE constraint/unique index theo semantics phù hợp. Với TABLE_PER_CLASS, UNIQUE trên mỗi bảng không bảo đảm unique xuyên bảng; cần một cơ chế toàn cục khác.
+A regular index speeds up queries yet **does not forbid duplicate data**. If `assetCode` must be unique, a UNIQUE constraint/unique index with proper semantics is required. With TABLE_PER_CLASS, per-table UNIQUE does not guarantee cross-table uniqueness; another global mechanism is needed.
 
-## 12. Đo hiệu năng bằng SQL thực tế thay vì dự đoán
+## 12. Measuring performance with real SQL instead of guessing
 
-Quy trình thực nghiệm hữu ích:
+A practical experimental workflow:
 
-1. **Chốt câu hỏi nghiệp vụ** cần tối ưu: danh sách Asset, chi tiết Laptop, query từ MaintenanceRecord...
-2. **Tạo dữ liệu đại diện**: số Asset, tỉ lệ các subtype, số lớp kế thừa, độ dài cột, phân bố bộ lọc.
-3. **Giữ cùng môi trường**: phiên bản DBMS, provider, JDBC driver, pool, index và cấu hình tương thích.
-4. **Bật SQL logging có kiểm soát**: thu đúng câu SQL mà provider thực thi.
-5. **Chạy EXPLAIN/EXPLAIN ANALYZE** tùy hệ quản trị để xem execution plan, hàng đọc, join/scan, sort và I/O.
-6. **Đo end-to-end**: thời gian từ service, số round-trip SQL, kích thước response, lượng object entity và query phát sinh do lazy loading.
-7. **Lặp lại dưới tải đại diện**: đọc nóng/lạnh, số concurrent requests, phân trang và transaction write.
-8. **Ghi lại trade-off**: không chỉ median latency mà còn p95/p99, CPU, bộ nhớ và kế hoạch migration.
+1. **Pin down the business queries** to optimize: Asset list, Laptop detail, MaintenanceRecord query...
+2. **Seed representative data**: Asset counts, subtype ratios, inheritance depth, column lengths, filter distribution.
+3. **Keep the environment consistent**: DBMS version, provider, JDBC driver, pool, indexes, and compatible configuration.
+4. **Enable controlled SQL logging**: capture the exact SQL executed by the provider.
+5. **Run EXPLAIN/EXPLAIN ANALYZE** per RDBMS to inspect execution plans, rows read, joins/scans, sorts, and I/O.
+6. **Measure end-to-end**: service latency, SQL round-trips, response size, entity object counts, and queries triggered by lazy loading.
+7. **Repeat under representative load**: warm/cold reads, concurrent requests, pagination, and write transactions.
+8. **Record trade-offs**: not only median latency, also p95/p99, CPU, memory, and migration plans.
 
-### 12.1. Ví dụ EXPLAIN ANALYZE trên PostgreSQL
+### 12.1. EXPLAIN ANALYZE examples on PostgreSQL
 
-Với SINGLE_TABLE:
+With SINGLE_TABLE:
 
 ~~~sql
 EXPLAIN (ANALYZE, BUFFERS)
@@ -1012,7 +1012,7 @@ ORDER BY asset_code
 LIMIT 20;
 ~~~
 
-Với JOINED:
+With JOINED:
 
 ~~~sql
 EXPLAIN (ANALYZE, BUFFERS)
@@ -1024,7 +1024,7 @@ ORDER BY a.asset_code
 LIMIT 20;
 ~~~
 
-Với TABLE_PER_CLASS, có thể đo query UNION điển hình:
+With TABLE_PER_CLASS, you can measure a typical UNION query:
 
 ~~~sql
 EXPLAIN (ANALYZE, BUFFERS)
@@ -1042,288 +1042,288 @@ ORDER BY asset_code
 LIMIT 20;
 ~~~
 
-Ba câu truy vấn chỉ để minh họa cách kiểm tra **ba dạng SQL**; chúng không tương đương hoàn toàn về tất cả trường và bộ lọc. Khi benchmark cần dùng **các truy vấn có kết quả và yêu cầu dữ liệu tương đương**, cùng dataset thích hợp, để so sánh công bằng.
+These three queries only illustrate how to inspect **three SQL shapes**; they are not strictly equivalent across all fields and filters. When benchmarking, use **queries with equivalent results and data requirements** over the same suitable dataset for a fair comparison.
 
-**EXPLAIN ANALYZE thực thi câu SELECT** và đo trên môi trường hiện tại; nên chạy tại dev/staging thay vì vô tư thử query nặng trên production. Đối với truy vấn ghi, EXPLAIN ANALYZE có thể thực sự thay đổi dữ liệu, cần transaction rollback hoặc môi trường thử riêng theo DBMS.
+**EXPLAIN ANALYZE actually executes the SELECT** and measures in the current environment; run it in dev/staging rather than casually testing heavy queries in production. For write queries, EXPLAIN ANALYZE can actually modify data, requiring transaction rollback or a dedicated test environment per DBMS.
 
-### 12.2. Đọc execution plan như thế nào?
+### 12.2. How to read an execution plan?
 
-Các dấu hiệu đáng xem:
+Signs worth checking:
 
-- **Sequential scan:** có phải đọc hầu hết bảng không? Nếu truy vấn vốn lấy gần tất cả hàng, sequential scan có thể hợp lý.
-- **Index scan:** DB có tận dụng index phù hợp với filter/sort không?
-- **Nested loop:** vòng lặp join có khiến số lần truy cập bảng con tăng mạnh không?
-- **Hash join:** có tạo bảng hash lớn hoặc spill ra đĩa không?
-- **Sort:** sắp xếp bao nhiêu hàng trước LIMIT/OFFSET, có dùng bộ nhớ tạm quá nhiều không?
-- **Append/Union:** TABLE_PER_CLASS có đọc những nhánh không cần thiết không?
-- **Rows estimated vs actual:** thống kê DB có phản ánh phân bố dữ liệu subtype đúng không?
-- **Buffers và I/O:** query chậm do CPU, đọc nhiều page hay chờ storage?
+- **Sequential scan:** is it reading nearly the whole table? If the query genuinely retrieves almost all rows, a sequential scan can make sense.
+- **Index scan:** does the DB leverage suitable indexes for filters/sorts?
+- **Nested loop:** does the join loop cause child table lookups to skyrocket?
+- **Hash join:** does it build a huge hash table or spill to disk?
+- **Sort:** how many rows are sorted before LIMIT/OFFSET, and does it use excessive temp memory?
+- **Append/Union:** does TABLE_PER_CLASS scan unnecessary branches?
+- **Estimated vs. actual rows:** do DB statistics accurately reflect subtype data distribution?
+- **Buffers and I/O:** is the query slow due to CPU, reading many pages, or storage wait?
 
-Không có một toán tử nào luôn xấu. Cần xem **khối lượng dữ liệu và kết quả thực tế**, không chỉ đếm số từ JOIN trong SQL.
+No single operator is always bad. Look at **data volume and actual results**, not just counting the word JOIN in SQL.
 
-### 12.3. Phân biệt JOIN inheritance với N+1 queries
+### 12.3. Distinguishing inheritance JOINs from N+1 queries
 
-Ví dụ một truy vấn Asset trả 100 tài sản, rồi ứng dụng gọi **asset.getOwner().getName()** cho từng tài sản. Nếu association owner là LAZY và chưa tải, provider có thể chạy thêm nhiều SELECT. Đây là vấn đề **N+1** do cách lấy quan hệ, không đồng nghĩa với chi phí JOINED inheritance.
+For instance, an Asset query returns 100 assets, and then the app calls **asset.getOwner().getName()** for each asset. If the `owner` association is LAZY and unloaded, the provider can run 100 extra SELECTs. This is an **N+1** issue from relationship fetching, not equivalent to JOINED inheritance cost.
 
-Vì vậy khi đo:
+So when measuring:
 
-- Ghi số statement và hình dạng SQL của **truy vấn gốc**.
-- Ghi các statement **truy vấn phát sinh khi duyệt association**.
-- Xem fetch plan, entity graph hoặc projection trước khi kết luận chiến lược kế thừa gây tất cả vấn đề.
+- Record statement counts and SQL shapes of the **root query**.
+- Record **extra queries triggered while traversing associations**.
+- Inspect fetch plans, entity graphs, or projections before blaming the inheritance strategy for everything.
 
-Ngay cả SINGLE_TABLE cũng có thể bị N+1 khi đọc association. Ngược lại, JOINED có thể chạy một truy vấn JOIN hợp lý mà không có N+1 nếu fetch plan được thiết kế đúng.
+Even SINGLE_TABLE can suffer from N+1 when reading associations. Conversely, JOINED can run a clean JOIN query with zero N+1 if the fetch plan is designed properly.
 
-## 13. Lựa chọn strategy theo dữ liệu và yêu cầu ràng buộc
+## 13. Choosing a strategy by data and constraint requirements
 
-### 13.1. Khi SINGLE_TABLE thường phù hợp
+### 13.1. When SINGLE_TABLE usually fits
 
-- Hệ phân cấp có ít hoặc vừa subtype, không có quá nhiều trường riêng.
-- Thường truy vấn tất cả subtype trong cùng màn hình hoặc API.
-- Cần **một khóa chính và business key duy nhất** toàn hệ.
-- Nhiều bảng ngoài tham chiếu root entity.
-- Chấp nhận thiết kế CHECK/validation để bảo vệ các trường bắt buộc riêng subtype.
-- Mục tiêu tối ưu là đọc đơn giản, ít JOIN inheritance.
+- Hierarchy has few or moderate subtypes without too many distinct fields.
+- Frequently queries all subtypes together in the same screen or API.
+- Needs **one primary key and unique business key** across the whole system.
+- Many external tables reference the root entity.
+- Acceptable to design CHECKs/validation to protect subtype-specific required fields.
+- Optimization target is simple reads with minimal inheritance JOINs.
 
-**Điểm cần đánh đổi:** bảng rộng, nhiều NULL, ràng buộc subtype phụ thuộc discriminator, migration thêm cột làm thay đổi bảng chung.
+**Trade-offs:** wide table, many NULLs, subtype constraints depend on discriminator, column-adding migrations alter the shared table.
 
-### 13.2. Khi JOINED thường phù hợp
+### 13.2. When JOINED usually fits
 
-- Mỗi subtype có nhiều thuộc tính riêng bắt buộc và constraint quan trọng.
-- Cần root entity được tham chiếu bởi FK và có uniqueness toàn hệ.
-- Dữ liệu lớp cha và lớp con có thể được tối ưu/truy vấn riêng.
-- Số subtype vừa phải, hoặc use case tải đầy đủ một subtype chiếm phần lớn.
-- Chấp nhận JOIN và nhiều INSERT hơn để lấy schema chuẩn hóa.
+- Each subtype has many required subtype-specific attributes and important constraints.
+- Needs a root entity referenced by FKs with system-wide uniqueness.
+- Parent and child data can be optimized/queried separately.
+- Moderate subtype count, or use cases loading a full single subtype dominate.
+- Acceptable to incur JOINs and extra INSERTs for a normalized schema.
 
-**Điểm cần đánh đổi:** truy vấn đa hình có thể LEFT JOIN nhiều bảng; đường kế thừa sâu tăng số JOIN; ghi entity con liên quan nhiều bảng.
+**Trade-offs:** polymorphic queries may LEFT JOIN many tables; deep inheritance paths increase JOINs; writing child entities touches multiple tables.
 
-### 13.3. Khi TABLE_PER_CLASS thường phù hợp
+### 13.3. When TABLE_PER_CLASS usually fits
 
-- Các subtype gần như độc lập và phần lớn truy vấn chỉ theo từng loại cụ thể.
-- Cần schema riêng và constraint rõ cho từng subtype.
-- Truy vấn đa hình rất ít hoặc có thể giải quyết bằng một lớp báo cáo riêng.
-- Chấp nhận duplicated columns/index và giải quyết global key ở kiến trúc khác.
-- Không có nhiều FK bắt buộc phải tham chiếu trực tiếp một root table chung.
+- Subtypes are nearly independent and most queries target one specific type.
+- Needs separate schemas and clear constraints per subtype.
+- Polymorphic queries are rare or handled by a separate reporting layer.
+- Acceptable to duplicate columns/indexes and solve global keys elsewhere in the architecture.
+- Does not have many FKs required to reference a shared root table directly.
 
-**Điểm cần đánh đổi:** UNION trong truy vấn đa hình, global uniqueness khó hơn, quan hệ tới root phức tạp hơn, cần generator ID hợp lệ toàn hierarchy.
+**Trade-offs:** UNION in polymorphic queries, harder global uniqueness, complex root relationships, requires a valid hierarchy-wide ID generator.
 
-### 13.4. Khi @MappedSuperclass thường phù hợp
+### 13.4. When @MappedSuperclass usually fits
 
-- Mục tiêu chính là **dùng lại field và mapping**, không phải đa hình trong persistence.
-- Mỗi subclass là một entity tương đối độc lập.
-- Ứng dụng không cần JPQL query root chung hoặc association trỏ tới lớp cha như entity.
-- Không cần database đảm bảo chung một unique key cho toàn bộ các bảng.
+- Primary goal is **reusing fields and mappings**, not persistence polymorphism.
+- Each subclass is a relatively independent entity.
+- App does not need a shared JPQL query root or associations pointing to the superclass as an entity.
+- Database does not need to enforce one shared unique key across all tables.
 
-**Điểm cần đánh đổi:** không có entity root; nếu phát sinh yêu cầu “quản lý mọi loại Asset như một entity” về sau, có thể phải thiết kế lại schema và code.
+**Trade-offs:** no entity root; if a requirement later arises to "manage all Asset types as one entity", schema and code may need redesigning.
 
-## 14. Chi phí schema migration khi hệ phân cấp thay đổi
+## 14. Schema migration costs when the hierarchy changes
 
-Một chiến lược có vẻ nhanh cho query hiện tại nhưng tốn công khi thêm subtype mới có thể không phù hợp nếu domain thường xuyên phát triển.
+A strategy that looks fast for current queries yet is painful when adding a new subtype may not fit a rapidly evolving domain.
 
-### 14.1. Thêm subtype mới
+### 14.1. Adding a new subtype
 
-Giả sử thêm **Furniture** với thuộc tính **material** bắt buộc.
+Suppose you add **Furniture** with a required **material** attribute.
 
-**SINGLE_TABLE:** thêm cột material vào assets; vì Laptop và Vehicle không có material, cột có thể phải nullable vật lý. Nếu DB dùng CHECK theo asset_type, phải cập nhật CHECK để chấp nhận FURNITURE và yêu cầu material đúng cho loại mới.
+**SINGLE_TABLE:** add column `material` to `assets`; since Laptop and Vehicle have no material, the column must be physically nullable. If the DB uses a CHECK on `asset_type`, update the CHECK to accept FURNITURE and require `material` for the new type.
 
-**JOINED:** thêm bảng furniture_assets với PK/FK tới assets và material NOT NULL; mapping root vẫn dùng chung. Query đa hình có thể sinh thêm JOIN.
+**JOINED:** add table `furniture_assets` with PK/FK to `assets` and `material NOT NULL`; root mapping remains shared. Polymorphic queries may generate an extra JOIN.
 
-**TABLE_PER_CLASS:** thêm bảng furniture_assets chứa cả id, assetCode, displayName và material; mở rộng query UNION, quy tắc global ID và uniqueness cần xem xét.
+**TABLE_PER_CLASS:** add table `furniture_assets` containing `id`, `assetCode`, `displayName`, and `material`; UNION queries expand, and global ID/uniqueness rules must be checked.
 
-**@MappedSuperclass:** thêm Furniture như một entity độc lập thừa hưởng mapping; không có query root chung trừ khi ứng dụng tự tạo.
+**@MappedSuperclass:** add Furniture as an independent entity inheriting mappings; no shared root query unless the application builds one itself.
 
-### 14.2. Thêm thuộc tính chung ở lớp cha
+### 14.2. Adding a shared attribute on the superclass
 
-Giả sử thêm **purchaseDate** bắt buộc cho mọi Asset:
+Suppose you add a required **purchaseDate** for all Assets:
 
-- SINGLE_TABLE: thêm một cột vào assets, xử lý backfill và NOT NULL trên một bảng.
-- JOINED: thêm một cột vào assets, tương tự.
-- TABLE_PER_CLASS: thêm purchase_date vào **mọi bảng concrete** và backfill từng bảng.
-- @MappedSuperclass: tương tự, mỗi bảng entity kế thừa mapping phải thay.
+- SINGLE_TABLE: add one column to `assets`, backfill, and enforce NOT NULL on one table.
+- JOINED: add one column to `assets`, similarly.
+- TABLE_PER_CLASS: add `purchase_date` to **every concrete table** and backfill each table.
+- `@MappedSuperclass`: similarly, every entity table inheriting the mapping must change.
 
-Với hàng triệu dữ liệu cũ, thêm NOT NULL thường cần kế hoạch backfill, default và kiểm soát khóa bảng. Không nên chỉ đặt **@Column(nullable=false)** rồi giả định mọi DB sẽ migrate cột đang tồn tại đúng cách.
+With millions of legacy rows, adding NOT NULL usually requires backfill plans, defaults, and table lock control. Do not just put **@Column(nullable=false)** and assume every DB migrates existing columns safely.
 
-### 14.3. Di chuyển từ chiến lược này sang chiến lược khác
+### 14.3. Migrating from one strategy to another
 
-Đổi @Inheritance trên class rồi khởi động ứng dụng **không phải migration dữ liệu tự động an toàn**:
+Changing `@Inheritance` on a class and restarting the app **is not a safe automatic data migration**:
 
-- SINGLE_TABLE → JOINED cần tách các cột/hàng subtype sang bảng con, duy trì ID và quan hệ.
-- JOINED → SINGLE_TABLE cần hợp nhất các thuộc tính subtype vào bảng chung và xử lý CHECK/NULL.
-- JOINED → TABLE_PER_CLASS cần nhân dữ liệu chung vào mỗi bảng concrete và xét mọi FK tới root.
-- TABLE_PER_CLASS → JOINED cần tạo root table với ID duy nhất, gộp dữ liệu chung, sửa quan hệ và đảm bảo uniqueness toàn hệ.
+- SINGLE_TABLE → JOINED requires splitting subtype columns/rows into child tables, preserving IDs and relationships.
+- JOINED → SINGLE_TABLE requires merging subtype attributes into the shared table and handling CHECK/NULLs.
+- JOINED → TABLE_PER_CLASS requires duplicating shared data into each concrete table and reviewing all FKs to the root.
+- TABLE_PER_CLASS → JOINED requires creating a root table with unique IDs, merging shared data, fixing relationships, and ensuring system-wide uniqueness.
 
-Quá trình có thể ảnh hưởng tới stored procedures, views, index, audit, CDC và API. Nên dùng migration có phiên bản, kiểm tra dữ liệu cũ và có kế hoạch chuyển đổi khi nhiều phiên bản ứng dụng cùng chạy.
+The process can impact stored procedures, views, indexes, audits, CDC, and APIs. Use versioned migrations, verify existing data, and plan transitions when multiple application versions run concurrently.
 
-## 15. Những sai lầm thường gặp khi đánh giá chi phí
+## 15. Common mistakes when evaluating costs
 
-### 15.1. Chọn SINGLE_TABLE rồi đặt NOT NULL trên mọi field subtype
+### 15.1. Choosing SINGLE_TABLE and putting NOT NULL on all subtype fields
 
-Nếu serialNumber chỉ có ý nghĩa với Laptop, một NOT NULL vật lý trên serial_number của bảng chung sẽ chặn cả Vehicle, vốn không có giá trị đó. Cần phân biệt nullable theo loại với nullable của một cột trên **mọi hàng trong bảng**; dùng CHECK theo discriminator hoặc chiến lược bảng riêng khi ràng buộc subtype là yêu cầu bắt buộc.
+If `serialNumber` is meaningful only for Laptop, a physical NOT NULL on `serial_number` in the shared table blocks Vehicles, which lack that value. Distinguish type-specific nullability from column nullability across **all rows in the table**; use discriminator-based CHECKs or separate-table strategies when subtype constraints are mandatory.
 
-### 15.2. Cho rằng @Column(nullable=false) tự bảo đảm dữ liệu hợp lệ
+### 15.2. Assuming @Column(nullable=false) automatically guarantees valid data
 
-Annotation thể hiện ý định mapping/schema generation nhưng không tự thay đổi một database đã triển khai trong mọi môi trường. Nếu sử dụng migration độc lập, cần đối chiếu DDL thực tế. Bean Validation và ràng buộc DB cũng phải được thiết kế cho phạm vi riêng; một validator Java không thay thế NOT NULL/UNIQUE/CHECK khi có nhiều nguồn ghi.
+Annotations express mapping/schema-generation intent, yet do not automatically alter an already deployed database in every environment. If using independent migrations, verify against real DDL. Bean Validation and DB constraints must also be designed for their respective scopes; a Java validator does not replace NOT NULL/UNIQUE/CHECK when multiple write sources exist.
 
-### 15.3. Cho rằng JOINED luôn tạo đúng một JOIN
+### 15.3. Assuming JOINED always generates strictly one JOIN
 
-Một hệ hai tầng có thể chỉ cần một JOIN để đọc một subtype, nhưng query đa hình đầy đủ có thể cần LEFT JOIN nhiều bảng subtype. Một cây kế thừa sâu cũng làm tăng số bảng cần đọc. Mặt khác, projection thuộc tính chung có thể tránh phần lớn JOIN subtype. Phải kiểm tra **SQL được sinh cho từng use case**.
+A two-level hierarchy may need only one JOIN to read one subtype, yet full polymorphic queries may need LEFT JOINs across many subtype tables. A deep inheritance tree also increases tables read. Conversely, shared-attribute projections can avoid most subtype JOINs. Inspect the **SQL generated per use case**.
 
-### 15.4. Cho rằng TABLE_PER_CLASS không cần JOIN nên luôn nhanh
+### 15.4. Assuming TABLE_PER_CLASS needs no JOINs and is therefore always fast
 
-TABLE_PER_CLASS tránh JOIN thừa kế khi đọc **một subtype cụ thể** nhưng query **Asset** có thể đòi UNION nhiều bảng rồi ORDER BY/LIMIT. Số nhánh UNION và số hàng đầu vào có thể lớn. Nó còn làm quan hệ polymorphic và uniqueness toàn hệ phức tạp hơn.
+TABLE_PER_CLASS avoids inheritance JOINs when reading **one specific subtype**, yet querying **Asset** can require UNIONing many tables followed by ORDER BY/LIMIT. Branch counts and input row volumes can be huge. It also complicates polymorphic relationships and system-wide uniqueness.
 
-### 15.5. Dùng UNIQUE trong từng bảng để bảo vệ business key toàn hệ
+### 15.5. Using per-table UNIQUE to protect a system-wide business key
 
-UNIQUE(asset_code) trên laptop_assets và vehicle_assets chỉ bảo vệ từng bảng. Hai bảng vẫn có thể cùng chứa mã ASSET-100. Nếu quy tắc nghiệp vụ yêu cầu duy nhất toàn hierarchy, cần root table, một bảng registry hoặc giải pháp đảm bảo uniqueness liên bảng khác.
+`UNIQUE(asset_code)` on `laptop_assets` and `vehicle_assets` protects only each table individually. Both tables can still contain `ASSET-100`. If business rules require hierarchy-wide uniqueness, a root table, a registry table, or another cross-table uniqueness mechanism is needed.
 
-### 15.6. Giả định khóa ngoại có thể tham chiếu một UNION view
+### 15.6. Assuming a foreign key can reference a UNION view
 
-Không có root table trong TABLE_PER_CLASS thì một FK SQL đơn giản không thể tự chọn Laptop hoặc Vehicle theo type. Một view kết hợp nhiều bảng không mặc nhiên là đích hợp lệ cho FOREIGN KEY trên mọi DB. Nếu cần tham chiếu Asset đa hình có ràng buộc DB mạnh, nên cân nhắc chiến lược có root table.
+Without a root table in TABLE_PER_CLASS, a simple SQL FK cannot automatically choose Laptop or Vehicle by type. A view combining multiple tables is not automatically a valid target for FOREIGN KEYs on every DB. If polymorphic Asset references need strong DB constraints, consider a strategy with a root table.
 
-### 15.7. Đọc số JOIN mà không xem index và cardinality
+### 15.7. Counting JOINs without looking at indexes and cardinality
 
-Một JOIN qua PRIMARY KEY rất chọn lọc có thể rẻ. Một sequential scan một bảng rất lớn có thể đắt. Cần xem execution plan, số hàng thực, I/O và sorting thay vì kết luận từ số từ khóa JOIN.
+A highly selective JOIN via PRIMARY KEY can be cheap. A sequential scan of a huge table can be expensive. Inspect execution plans, actual row counts, I/O, and sorting instead of judging by the number of JOIN keywords.
 
-### 15.8. Truy vấn entity đầy đủ khi chỉ cần DTO tóm tắt
+### 15.8. Querying full entities when only a summary DTO is needed
 
-Một màn hình chỉ cần id, mã và tên tài sản nhưng dùng **select a from Asset a** có thể khiến ORM materialize subtype, tải các cột không cần và giữ managed entity trong persistence context. DTO projection thường giảm dữ liệu, nhất là với JOINED hoặc TABLE_PER_CLASS.
+A screen needing only id, code, and asset name that uses **select a from Asset a** can force the ORM to materialize subtypes, load unneeded columns, and retain managed entities in the persistence context. DTO projections usually cut data transfer, especially with JOINED or TABLE_PER_CLASS.
 
-### 15.9. Nhầm N+1 với chi phí JOINED
+### 15.9. Confusing N+1 with JOINED cost
 
-Nếu ứng dụng tải Asset rồi truy cập owner, tags hoặc maintenance records trong vòng lặp, ORM có thể tạo N+1 truy vấn do association/fetch plan. SINGLE_TABLE cũng có thể gặp N+1. Cần phân loại các SQL từ inheritance và SQL từ quan hệ nghiệp vụ.
+If the app loads Assets and accesses owner, tags, or maintenance records in a loop, the ORM can generate N+1 queries due to associations/fetch plans. SINGLE_TABLE can also suffer N+1. Separate inheritance SQL from business-relationship SQL.
 
-### 15.10. Chạy benchmark bằng H2 rồi kết luận cho production DB
+### 15.10. Benchmarking on H2 and drawing conclusions for a production DB
 
-H2 có optimizer, DDL và dialect khác PostgreSQL, MySQL, Oracle hoặc SQL Server. Một bài test pass trên H2 chỉ chứng minh mapping hoạt động với H2 ở điều kiện đó. Khi chọn strategy vì hiệu năng hoặc constraint, cần đo trên DBMS/dialect/version tương đương môi trường triển khai.
+H2 has a different optimizer, DDL, and dialect than PostgreSQL, MySQL, Oracle, or SQL Server. A test passing on H2 only proves the mapping works on H2 under those conditions. When choosing a strategy for performance or constraints, measure on the equivalent target DBMS/dialect/version.
 
-### 15.11. Đổi chiến lược bằng một annotation mà không chuyển schema
+### 15.11. Switching strategies via an annotation without migrating schemas
 
-Chuyển từ SINGLE_TABLE sang JOINED không tự sao chép dữ liệu các trường Laptop từ assets sang laptop_assets. Tương tự, TABLE_PER_CLASS cần bảng concrete chứa các cột chung và ID đúng. Cần migration và kế hoạch rollout rõ ràng.
+Switching from SINGLE_TABLE to JOINED does not automatically copy Laptop fields from `assets` to `laptop_assets`. Similarly, TABLE_PER_CLASS needs concrete tables containing shared columns and valid IDs. Clear migrations and rollout plans are required.
 
-### 15.12. Quên việc SQL UPDATE/INSERT khác nhau giữa các chiến lược
+### 15.12. Forgetting that SQL UPDATE/INSERT differs across strategies
 
-Đếm số SELECT chỉ phản ánh một phần workload. Với JOINED, INSERT subtype có thể chạm nhiều bảng; với TABLE_PER_CLASS, các cột chung lặp trong nhiều bảng; với SINGLE_TABLE, một bảng lớn mang cả index cho nhiều subtype. Nếu ứng dụng ghi nhiều, cần đo write throughput, lock và chi phí index bên cạnh tốc độ đọc.
+Counting SELECTs reflects only part of the workload. With JOINED, subtype INSERTs can touch multiple tables; with TABLE_PER_CLASS, shared columns repeat in many tables; with SINGLE_TABLE, one large table carries indexes for multiple subtypes. For write-heavy apps, measure write throughput, locking, and index costs alongside read speed.
 
-### 15.13. Dùng TABLE_PER_CLASS với ID sinh độc lập ở mỗi bảng
+### 15.13. Using TABLE_PER_CLASS with independent ID generation per table
 
-Nếu mỗi subtype cấp ID riêng bắt đầu từ 1, Laptop #1 và Vehicle #1 có thể cùng tồn tại. Khi truy vấn và tham chiếu đa hình, cần đảm bảo danh tính duy nhất theo thiết kế của provider và ứng dụng. Shared sequence/UUID được tạo theo quy tắc rõ ràng thường đơn giản hơn nhiều cơ chế IDENTITY độc lập cho mỗi subtype.
+If each subtype assigns its own IDs starting from 1, Laptop #1 and Vehicle #1 can coexist. For polymorphic queries and references, unique identity must be ensured per provider and application design. Shared sequences or rule-governed UUIDs are usually simpler than independent per-subtype IDENTITY mechanisms.
 
-### 15.14. Lạm dụng inheritance dù domain chỉ cần trường chung
+### 15.14. Overusing inheritance when the domain only needs shared fields
 
-Hai entity có vài thuộc tính giống nhau chưa chắc tạo thành một quan hệ **is-a** cần query đa hình. Nếu Laptop và Vehicle được vận hành hoàn toàn riêng, @MappedSuperclass hoặc composition có thể đủ. Dùng hệ phân cấp entity chỉ để tiết kiệm vài dòng Java có thể mang theo chi phí JOIN/UNION không cần thiết.
+Two entities sharing a few attributes do not necessarily form an **is-a** relationship needing polymorphic queries. If Laptop and Vehicle operate completely separately, `@MappedSuperclass` or composition may suffice. Using an entity hierarchy just to save a few lines of Java can introduce unnecessary JOIN/UNION costs.
 
-## 16. Bài tập đánh giá mô hình
+## 16. Model evaluation exercises
 
-### Bài 1: Ràng buộc bắt buộc của subtype
+### Exercise 1: Required subtype constraints
 
-Mô hình SINGLE_TABLE có hai loại:
+A SINGLE_TABLE model has two types:
 
 ~~~text
-asset_type = 'LAPTOP': serial_number bắt buộc
-asset_type = 'VEHICLE': vin bắt buộc
+asset_type = 'LAPTOP': serial_number required
+asset_type = 'VEHICLE': vin required
 ~~~
 
-**Câu hỏi:** Có nên khai báo cả serial_number và vin là NOT NULL vật lý trong bảng assets?
+**Question:** Should both `serial_number` and `vin` be declared physically NOT NULL in the `assets` table?
 
-**Gợi ý:** Không. Mỗi hàng thuộc một subtype và không có giá trị cho thuộc tính subtype kia. Giữ cột nullable ở schema, cân nhắc CHECK theo discriminator và validation, hoặc dùng JOINED để NOT NULL nằm ở bảng riêng của subtype.
+**Hint:** No. Each row belongs to one subtype and lacks a value for the other subtype's attribute. Keep columns nullable in the schema, consider discriminator-based CHECKs and validation, or use JOINED so NOT NULL sits on each subtype's own table.
 
-### Bài 2: Tính uniqueness toàn hierarchy
+### Exercise 2: Hierarchy-wide uniqueness
 
-Ứng dụng dùng TABLE_PER_CLASS, mỗi bảng laptop_assets và vehicle_assets có UNIQUE(asset_code). Cả hai đều muốn lưu asset_code = "ASSET-007".
+An app uses TABLE_PER_CLASS, and both `laptop_assets` and `vehicle_assets` have `UNIQUE(asset_code)`. Both want to store `asset_code = "ASSET-007"`.
 
-**Câu hỏi:** DB có tự cấm không?
+**Question:** Will the DB block this automatically?
 
-**Gợi ý:** Không. UNIQUE theo từng bảng không có phạm vi liên bảng. Nếu cần uniqueness toàn hệ, cân nhắc bảng registry chứa assetCode duy nhất, một root table hoặc đổi chiến lược.
+**Hint:** No. Per-table UNIQUE has no cross-table scope. If system-wide uniqueness is needed, consider a registry table holding unique `assetCode`, a root table, or changing the strategy.
 
-### Bài 3: Đếm số JOIN inheritance
+### Exercise 3: Counting inheritance JOINs
 
-Một query tải Laptop có Asset → Laptop trong JOINED. Một query khác tải mọi Asset với Laptop, Vehicle, Furniture, Drone.
+One query loads Laptop with Asset → Laptop in JOINED. Another query loads all Assets with Laptop, Vehicle, Furniture, Drone.
 
-**Câu hỏi:** Hai query có chắc cùng số JOIN không?
+**Question:** Do both queries necessarily have the same JOIN count?
 
-**Gợi ý:** Không. Query Laptop đầy đủ thường cần nối bảng cha và bảng Laptop; query đa hình có thể cần nhiều LEFT JOIN để phân biệt/tải các subtype. Số JOIN thật phụ thuộc SQL provider sinh và các cột cần lấy.
+**Hint:** No. Loading a full Laptop usually joins the parent table and Laptop table; a polymorphic query may need multiple LEFT JOINs to distinguish/load subtypes. Actual JOIN count depends on provider-generated SQL and requested columns.
 
-### Bài 4: Chọn strategy cho hệ ghi nhiều và ít truy vấn đa hình
+### Exercise 4: Choosing a strategy for a write-heavy, low-polymorphism system
 
-Một hệ nhập kho có bốn loại tài sản. Mỗi loại có 20 trường riêng và các trường đó có nhiều constraint NOT NULL. 98% truy vấn chỉ đọc từng subtype, hiếm có API hỏi tất cả Asset.
+An inventory system has four asset types. Each type has 20 distinct fields with many NOT NULL constraints. 98% of queries read individual subtypes, with rare API calls asking for all Assets.
 
-**Câu hỏi:** Chiến lược nào đáng cân nhắc?
+**Question:** Which strategy is worth considering?
 
-**Gợi ý:** JOINED và TABLE_PER_CLASS đều đáng xem vì cột subtype ở bảng riêng; TABLE_PER_CLASS có thể tránh JOIN cho query subtype nhưng gây khó nếu cần FK/unique toàn hệ. @MappedSuperclass phù hợp nếu không cần entity root đa hình. Cần xem quan hệ tới Asset, schema và workload thật thay vì chọn chỉ theo con số 98%.
+**Hint:** JOINED and TABLE_PER_CLASS are both worth evaluating because subtype columns sit in separate tables; TABLE_PER_CLASS can avoid JOINs for subtype queries yet creates difficulty if system-wide FKs/uniqueness are needed. `@MappedSuperclass` fits if no polymorphic entity root is needed. Evaluate relations to Asset, schema, and real workload rather than deciding purely from the 98% figure.
 
-### Bài 5: Chọn strategy cho API đa hình tần suất cao
+### Exercise 5: Choosing a strategy for a high-frequency polymorphic API
 
-Một ứng dụng hiển thị danh sách toàn bộ Asset, lọc theo assetCode và có nhiều MaintenanceRecord tham chiếu tới Asset bất kể loại. Mỗi subtype chỉ có hai trường riêng.
+An application displays a list of all Assets, filters by `assetCode`, and has many MaintenanceRecords referencing Asset regardless of type. Each subtype has only two distinct fields.
 
-**Câu hỏi:** Phương án nào có lợi thế?
+**Question:** Which option has the advantage?
 
-**Gợi ý:** SINGLE_TABLE là ứng viên mạnh vì một bảng và một FK root, truy vấn đa hình đơn giản, global UNIQUE(assetCode) trực tiếp. JOINED vẫn phù hợp nếu constraint subtype quan trọng; cần so sánh SQL thực tế.
+**Hint:** SINGLE_TABLE is a strong candidate due to one table, one root FK, simple polymorphic queries, and direct global `UNIQUE(assetCode)`. JOINED remains suitable if subtype constraints matter; compare actual SQL.
 
-### Bài 6: Đọc execution plan
+### Exercise 6: Reading execution plans
 
-Query JOINED từ assets tới laptop_assets có một JOIN nhưng trả 20 hàng trong vài mili giây nhờ index PK. Query SINGLE_TABLE không JOIN nhưng quét toàn bộ hàng triệu assets.
+A JOINED query from `assets` to `laptop_assets` has one JOIN yet returns 20 rows in a few milliseconds thanks to PK indexes. A SINGLE_TABLE query has no JOINs yet scans millions of `assets` rows.
 
-**Câu hỏi:** Có thể kết luận SINGLE_TABLE luôn nhanh hơn vì ít JOIN hơn không?
+**Question:** Can you conclude SINGLE_TABLE is always faster because it has fewer JOINs?
 
-**Gợi ý:** Không. Phải xét WHERE, selectivity, index và số page đã đọc. Một JOIN nhỏ qua index có thể rất rẻ; số JOIN chỉ là một biến trong chi phí.
+**Hint:** No. Evaluate WHERE, selectivity, indexes, and pages read. A small indexed JOIN can be very cheap; JOIN count is only one variable in cost.
 
-### Bài 7: Migration thêm một subtype
+### Exercise 7: Migration adding a subtype
 
-Hệ có SINGLE_TABLE và CHECK yêu cầu trường theo asset_type. Team thêm Furniture với material bắt buộc.
+A system uses SINGLE_TABLE and CHECKs requiring fields by `asset_type`. The team adds Furniture with required `material`.
 
-**Câu hỏi:** Ngoài tạo class Java cần thay đổi gì?
+**Question:** Besides creating the Java class, what needs to change?
 
-**Gợi ý:** Thêm cột material, cập nhật CHECK cho discriminator FURNITURE, xem index và dữ liệu chuyển đổi. Nếu JOINED, chủ yếu thêm bảng Furniture có FK tới root và constraint riêng, nhưng query đa hình có thể thêm nhánh join.
+**Hint:** Add the `material` column, update the CHECK for discriminator FURNITURE, review indexes and migration data. In JOINED, mainly add a Furniture table with FK to root and its own constraints, though polymorphic queries may add a join branch.
 
-### Bài 8: Phân trang đa hình
+### Exercise 8: Polymorphic pagination
 
-Một query Asset ORDER BY assetCode OFFSET 100000 LIMIT 20 chạy trên TABLE_PER_CLASS với mười bảng concrete lớn.
+A query `Asset ORDER BY assetCode OFFSET 100000 LIMIT 20` runs on TABLE_PER_CLASS across ten large concrete tables.
 
-**Câu hỏi:** Vì sao có thể tốn nhiều tài nguyên?
+**Question:** Why can this consume heavy resources?
 
-**Gợi ý:** Provider có thể UNION các nhánh rồi sắp xếp/loại bỏ nhiều hàng để tìm trang sâu. Cần quan sát SQL và plan, cân nhắc projection, index phù hợp và keyset pagination với khóa sắp xếp ổn định.
+**Hint:** The provider may UNION the branches and then sort/discard many rows to reach the deep page. Inspect SQL and plans, consider projections, proper indexes, and keyset pagination with a stable sort key.
 
-### Bài 9: N+1 không phải do inheritance
+### Exercise 9: N+1 is not caused by inheritance
 
-Một query Asset SINGLE_TABLE trả 100 hàng, sau đó service gọi getOwner().getName() cho mỗi Asset và thấy thêm 100 câu SELECT.
+A SINGLE_TABLE Asset query returns 100 rows, then the service calls `getOwner().getName()` on each Asset and sees 100 additional SELECTs.
 
-**Câu hỏi:** Chuyển sang JOINED có tự giải quyết không?
+**Question:** Will switching to JOINED solve this automatically?
 
-**Gợi ý:** Không. N+1 phát sinh từ association và fetch plan. Cần truy vấn/fetch owner phù hợp với nhu cầu, DTO projection hoặc entity graph, không kỳ vọng inheritance strategy sửa lỗi.
+**Hint:** No. N+1 arises from associations and fetch plans. Query/fetch `owner` appropriately for the need, use DTO projections, or entity graphs—do not expect an inheritance strategy to fix it.
 
-### Bài 10: Đánh giá DDL và ứng dụng
+### Exercise 10: Evaluating DDL and application
 
-Team đánh dấu @Column(nullable=false) trên Laptop.serialNumber trong SINGLE_TABLE, nhưng DDL production cho phép NULL và đã có một hàng Laptop bị thiếu serial.
+A team puts `@Column(nullable=false)` on `Laptop.serialNumber` in SINGLE_TABLE, yet production DDL allows NULL and a Laptop row missing a serial number already slipped in.
 
-**Câu hỏi:** Vì sao annotation chưa đủ?
+**Question:** Why weren't annotations enough?
 
-**Gợi ý:** Mapping Java không đảm bảo constraint vật lý tự có trên schema đã tồn tại. Hơn nữa, NOT NULL toàn cột sẽ ảnh hưởng Vehicle. Cần ràng buộc theo discriminator hoặc chuyển schema, migration dữ liệu cũ và validation ứng dụng.
+**Hint:** Java mappings do not ensure physical constraints automatically exist on an existing schema. Furthermore, column-wide NOT NULL would break Vehicle. Discriminator-based constraints or a schema change, legacy data migration, and application validation are needed.
 
-## 17. Checklist khi đánh giá một chiến lược kế thừa
+## 17. Checklist when evaluating an inheritance strategy
 
-Trước khi chốt @Inheritance, nên có câu trả lời cho những điểm sau:
+Before finalizing `@Inheritance`, have answers to these points:
 
-1. **Có thật sự cần polymorphic entity query không?** Nếu không, @MappedSuperclass hoặc composition có thể phù hợp.
-2. **Có bao nhiêu subtype và bao nhiêu cấp sâu?** Cây rộng ảnh hưởng JOIN/UNION, cây sâu ảnh hưởng JOINED theo tầng.
-3. **Bao nhiêu cột chỉ có ý nghĩa với một subtype?** SINGLE_TABLE có thể cần nhiều cột nullable và CHECK.
-4. **Có những NOT NULL/UNIQUE/CHECK quan trọng nào?** Chúng áp dụng toàn hệ hay chỉ một subtype?
-5. **Có cần assetCode duy nhất toàn hệ không?** Root table giúp dễ tạo UNIQUE xuyên hierarchy.
-6. **Có nhiều FK tới lớp cha không?** SINGLE_TABLE/JOINED có bảng root thuận lợi.
-7. **Workload nào chiếm đa số?** Chi tiết subtype, danh sách đa hình, thống kê hay cập nhật dữ liệu?
-8. **Query có cần dựng entity đầy đủ không?** Projection có thể tránh join/tải cột không cần.
-9. **Có phân trang đa hình hoặc ORDER BY lớn không?** TABLE_PER_CLASS có thể phải hợp nhất nhiều bảng.
-10. **Provider sinh SQL thế nào?** Dựa vào log/EXPLAIN thật, không chỉ đọc annotation.
-11. **Các JOIN có phải do inheritance hay do association?** Phân biệt với N+1 để tối ưu đúng chỗ.
-12. **Chi phí ghi và migration chấp nhận được không?** Cần xem số INSERT, index, DDL thêm subtype và dữ liệu cũ.
-13. **Tài khoản DB và schema hiện tại hỗ trợ constraint nào?** CHECK, partial index và DDL phụ thuộc DBMS.
-14. **Đã có benchmark đại diện chưa?** Thử đúng DBMS/provider/dialect và tỉ lệ subtype thực tế.
+1. **Are polymorphic entity queries genuinely needed?** If not, `@MappedSuperclass` or composition may fit.
+2. **How many subtypes and how many levels deep?** Wide trees affect JOIN/UNION; deep trees affect multi-level JOINED.
+3. **How many columns are meaningful to only one subtype?** SINGLE_TABLE may require many nullable columns and CHECKs.
+4. **Which NOT NULL/UNIQUE/CHECK constraints matter?** Do they apply system-wide or to one subtype only?
+5. **Must `assetCode` be system-wide unique?** A root table makes cross-hierarchy UNIQUE easy.
+6. **Are there many FKs to the superclass?** SINGLE_TABLE/JOINED have a convenient root table.
+7. **Which workload dominates?** Subtype details, polymorphic lists, statistics, or data updates?
+8. **Do queries need full entity materialization?** Projections can avoid unneeded joins/columns.
+9. **Is there large polymorphic pagination or ORDER BY?** TABLE_PER_CLASS may have to merge many tables.
+10. **What SQL does the provider generate?** Rely on real logs/EXPLAIN, not just reading annotations.
+11. **Are JOINs from inheritance or associations?** Separate from N+1 to optimize in the right place.
+12. **Are write and migration costs acceptable?** Check INSERT counts, indexes, subtype-adding DDL, and legacy data.
+13. **Which constraints do the DB engine and current schema support?** CHECK, partial indexes, and DDL depend on DBMS.
+14. **Has a representative benchmark been run?** Test on the real DBMS/provider/dialect and realistic subtype ratios.
 
-## 18. Tổng kết
+## 18. Summary
 
-Trong kế thừa JPA, **ràng buộc cột, số phép nối và chi phí truy vấn là ba mặt của cùng một quyết định ánh xạ**:
+In JPA inheritance, **column constraints, join counts, and query costs are three facets of the same mapping decision**:
 
-- **SINGLE_TABLE** giữ mọi entity trong một bảng: query đa hình và khóa ngoại tới root tương đối đơn giản, không cần JOIN inheritance; đổi lại cột riêng subtype thường phải nullable và ràng buộc bắt buộc theo subtype cần CHECK/validation phù hợp.
-- **JOINED** chia cột theo bảng cha–con: NOT NULL/UNIQUE/CHECK riêng subtype dễ biểu diễn hơn và root vẫn được tham chiếu bằng FK; đổi lại đọc đầy đủ subtype thường cần JOIN và ghi entity con liên quan nhiều bảng.
-- **TABLE_PER_CLASS** chứa đủ cột ở từng bảng concrete: đọc riêng subtype có thể không cần JOIN, nhưng query đa hình có thể dùng UNION, uniqueness xuyên hierarchy và FK tới root khó hơn.
-- **@MappedSuperclass** chỉ dùng lại mapping: đơn giản khi các entity độc lập, nhưng không có root entity để truy vấn đa hình.
+- **SINGLE_TABLE** keeps all entities in one table: polymorphic queries and root FKs are relatively simple with no inheritance JOINs; in return, subtype columns must usually allow null and subtype-specific mandatory rules require appropriate CHECKs/validation.
+- **JOINED** splits columns across parent–child tables: subtype NOT NULL/UNIQUE/CHECK are easier to express and the root remains FK-referenceable; in return, reading full subtypes usually needs JOINs and writing child entities touches multiple tables.
+- **TABLE_PER_CLASS** holds full columns in each concrete table: reading a single subtype can avoid JOINs, yet polymorphic queries may use UNION, cross-hierarchy uniqueness and FKs to the root are harder.
+- **`@MappedSuperclass`** only reuses mappings: simple when entities are independent, yet has no root entity for polymorphic queries.
 
-Đừng lựa chọn chỉ bằng cách đếm JOIN trong một câu SQL minh họa. Hãy bắt đầu từ **ràng buộc dữ liệu phải được DB bảo vệ**, **những truy vấn thực sự quan trọng**, **số subtype và chiều sâu hierarchy**, rồi quan sát **SQL mà provider sinh và execution plan trên DB thực tế**. Một chiến lược tốt là chiến lược đáp ứng đúng ngữ nghĩa dữ liệu với tổng chi phí đọc, ghi và thay đổi schema chấp nhận được trong vòng đời ứng dụng.
+Do not choose merely by counting JOINs in an illustrative SQL statement. Start from **data constraints that the DB must enforce**, **the queries that actually matter**, **subtype count and hierarchy depth**, then observe the **SQL your provider generates and execution plans on the real DB**. A good strategy satisfies true data semantics with acceptable total read, write, and schema evolution costs across the application lifecycle.

@@ -1,37 +1,37 @@
-# convertAndSend khác send về chuyển đổi dữ liệu
+# How convertAndSend Differs from send in Data Conversion
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt `RabbitTemplate.send(...)` và `RabbitTemplate.convertAndSend(...)` dựa trên **đối tượng đầu vào**, **bước chuyển đổi payload** và **trách nhiệm thiết lập metadata**.
-2. Hiểu vai trò `org.springframework.amqp.support.converter.MessageConverter` cùng `MessageProperties` trong việc biến Java object thành message AMQP và chuyển ngược khi nhận.
-3. Dùng `SimpleMessageConverter` mặc định cho `String`/`byte[]`, và cấu hình JSON converter cho sự kiện nghiệp vụ.
-4. Viết hai cách gửi **cùng một sự kiện OrderCreated**: `send` với JSON bytes đã chuẩn bị và `convertAndSend` với một Java record.
-5. Chọn cách gửi phù hợp với hợp đồng dữ liệu, xử lý lỗi chuyển đổi, kiểm tra content type, encoding, headers và publisher confirms.
+1. Distinguish `RabbitTemplate.send(...)` and `RabbitTemplate.convertAndSend(...)` based on **input object**, **payload conversion step**, and **metadata responsibility**.
+2. Understand the role of `org.springframework.amqp.support.converter.MessageConverter` and `MessageProperties` in turning a Java object into an AMQP message and converting it back upon receipt.
+3. Use the default `SimpleMessageConverter` for `String`/`byte[]`, and configure a JSON converter for business events.
+4. Write two ways of sending **the same OrderCreated event**: `send` with pre-prepared JSON bytes and `convertAndSend` with a Java record.
+5. Choose the sending method matching your data contract, handle conversion errors, and verify content type, encoding, headers, and publisher confirms.
 
-Trong chương **Gửi nhận với Spring AMQP** của module `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ`, chúng ta sử dụng Spring Boot để xây dựng messaging bất đồng bộ trên RabbitMQ: publisher gửi tới exchange, broker dùng routing key/binding để chuyển vào queue và consumer xử lý theo cơ chế acknowledgement. Câu hỏi của bài này nằm ngay **trước bước publish**: Spring sẽ lấy bytes để gửi đi từ đâu, và ai quyết định định dạng dữ liệu?
+In the **Messaging with Spring AMQP** chapter of the `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ` module, we use Spring Boot to build asynchronous messaging on RabbitMQ: the publisher sends to an exchange, the broker uses routing keys/bindings to route into a queue, and the consumer processes messages via acknowledgements. The question for this lesson sits right **before the publish step**: where does Spring get the bytes to send, and who decides the data format?
 
-## 1. Khác nhau cốt lõi
+## 1. Core Difference
 
-`RabbitTemplate` hỗ trợ cả hai API:
+`RabbitTemplate` supports both APIs:
 
 ~~~java
-// 1. Bạn đã chuẩn bị một AMQP Message (body là byte[]).
+// 1. You have already prepared an AMQP Message (body is byte[]).
 rabbitTemplate.send(exchange, routingKey, amqpMessage);
 
-// 2. Bạn có một Java object; Spring chuyển nó thành AMQP Message.
+// 2. You have a Java object; Spring converts it into an AMQP Message.
 rabbitTemplate.convertAndSend(exchange, routingKey, javaObject);
 ~~~
 
-Trong cả hai trường hợp, đầu ra đi qua cùng đường publish AMQP 0-9-1 của `RabbitTemplate` để gửi tới RabbitMQ. Khác biệt nằm ở bước **tạo Spring AMQP Message**.
+In both cases, the output goes through the same AMQP 0-9-1 publish pipeline of `RabbitTemplate` to RabbitMQ. The difference lies in the step that **creates the Spring AMQP Message**.
 
 ~~~mermaid
 flowchart TD
     A["Java object<br/>OrderCreated"] --> B["convertAndSend"]
     B --> C["MessageConverter.toMessage(object, props)"]
     C --> D["Spring AMQP Message<br/>byte[] body + MessageProperties"]
-    E["Application tự tạo<br/>Message(byte[], props)"] --> F["send"]
+    E["Application builds<br/>Message(byte[], props)"] --> F["send"]
     F --> D
     D --> G["RabbitTemplate publish pipeline"]
     G --> H["RabbitMQ exchange"]
@@ -39,25 +39,25 @@ flowchart TD
     I --> J[("Queue")]
 ~~~
 
-| Tiêu chí | `send(...)` | `convertAndSend(...)` |
+| Criterion | `send(...)` | `convertAndSend(...)` |
 | --- | --- | --- |
-| Đầu vào | `org.springframework.amqp.core.Message` | `Object`: có thể là `String`, `byte[]`, POJO/record... |
-| Ai tạo `byte[] body`? | Ứng dụng hoặc thư viện serializer do ứng dụng gọi trước | `MessageConverter.toMessage(...)` do `RabbitTemplate` sử dụng |
-| Ai gán `contentType`/`contentEncoding`? | Người tạo `MessageProperties` | Converter thiết lập theo định dạng, có thể chỉnh thêm bằng `MessagePostProcessor` |
-| Có gọi converter trước khi publish? | **Không**, vì đã nhận `Message` | **Có** |
-| Cần tự serialize JSON? | Có, nếu muốn gửi JSON bytes | Không, nếu đã cấu hình JSON converter phù hợp |
-| Có dùng chung exchange và routing key? | Có | Có |
-| Có hỗ trợ publisher confirms/mandatory returns? | Có, nếu cấu hình | Có, nếu cấu hình |
-| Điểm mạnh | Kiểm soát chính xác body bytes và metadata | Code nghiệp vụ ngắn, nhất quán định dạng qua converter |
+| Input | `org.springframework.amqp.core.Message` | `Object`: can be `String`, `byte[]`, POJO/record, etc. |
+| Who creates `byte[] body`? | Application or a serializer library invoked by the application beforehand | `MessageConverter.toMessage(...)` used by `RabbitTemplate` |
+| Who sets `contentType`/`contentEncoding`? | Whoever constructs `MessageProperties` | The converter sets them according to the format; can be further adjusted via `MessagePostProcessor` |
+| Calls converter before publishing? | **No**, because a `Message` is already provided | **Yes** |
+| Manual JSON serialization needed? | Yes, if you want to send JSON bytes | No, if an appropriate JSON converter is configured |
+| Shares exchange and routing key handling? | Yes | Yes |
+| Supports publisher confirms/mandatory returns? | Yes, if configured | Yes, if configured |
+| Strength | Exact control over body bytes and metadata | Concise business code, consistent formatting via converter |
 
-**Hai lưu ý:**
+**Two notes:**
 
-- Gọi `send` **không loại bỏ** mọi bước xử lý message. Các `beforePublishPostProcessors` do `RabbitTemplate` cấu hình vẫn có thể áp dụng trong pipeline publish chung. Điều `send` bỏ qua là bước `MessageConverter.toMessage(...)`.
-- Chọn `convertAndSend` **không tự làm payload thành JSON**. Định dạng phụ thuộc converter đang cấu hình; converter mặc định của `RabbitTemplate` là `SimpleMessageConverter`.
+- Calling `send` **does not skip** all message processing steps. Any `beforePublishPostProcessors` configured on `RabbitTemplate` can still run in the shared publish pipeline. What `send` skips is the `MessageConverter.toMessage(...)` step.
+- Choosing `convertAndSend` **does not automatically make the payload JSON**. The format depends on the configured converter; the default converter of `RabbitTemplate` is `SimpleMessageConverter`.
 
-## 2. Spring AMQP Message gồm những gì?
+## 2. What Does a Spring AMQP Message Contain?
 
-Đừng nhầm `org.springframework.amqp.core.Message` với POJO nghiệp vụ hoặc `org.springframework.messaging.Message<?>`. Spring AMQP message chứa:
+Do not confuse `org.springframework.amqp.core.Message` with a business POJO or `org.springframework.messaging.Message<?>`. A Spring AMQP message contains:
 
 ~~~text
 org.springframework.amqp.core.Message
@@ -69,12 +69,12 @@ org.springframework.amqp.core.Message
     ├── correlationId
     ├── deliveryMode      (PERSISTENT / NON_PERSISTENT)
     ├── headers           (schemaVersion, eventType, ...)
-    └── các thuộc tính AMQP khác
+    └── other AMQP properties
 ~~~
 
-RabbitMQ **không biết** Java record `OrderCreated` là gì. Broker nhận body bytes và metadata, sau đó định tuyến theo **exchange + routing key + binding**. Việc giải mã bytes thành `OrderCreated` xảy ra ở **consumer** với converter tương ứng.
+RabbitMQ **does not know** what a Java record `OrderCreated` is. The broker receives body bytes and metadata, then routes based on **exchange + routing key + binding**. Decoding the bytes back into `OrderCreated` happens on the **consumer** using a matching converter.
 
-Với `send`, bạn có thể viết:
+With `send`, you can write:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -96,57 +96,57 @@ Message message = new Message(body, props);
 rabbitTemplate.send("shop.orders.x", "order.created", message);
 ~~~
 
-Nếu đặt `contentType=application/json` nhưng body lại là Java serialized bytes hoặc chuỗi không đúng JSON, broker vẫn có thể lưu message; consumer JSON converter mới phát hiện lỗi giải mã. **Metadata phải phản ánh nội dung thực**.
+If you set `contentType=application/json` while the body is Java serialized bytes or invalid JSON, the broker can still store the message; the consumer's JSON converter will only discover the decoding error later. **Metadata must reflect the actual content.**
 
-## 3. Converter mặc định: SimpleMessageConverter
+## 3. Default Converter: SimpleMessageConverter
 
-`RabbitTemplate` mặc định sử dụng `SimpleMessageConverter` nếu không cấu hình converter khác. Nó hỗ trợ ba nhóm dữ liệu chính:
+`RabbitTemplate` defaults to `SimpleMessageConverter` if no other converter is configured. It supports three main data groups:
 
-| Giá trị truyền cho `convertAndSend` | Hành vi thường gặp của `SimpleMessageConverter` | Điều cần chú ý |
+| Value passed to `convertAndSend` | Typical `SimpleMessageConverter` behavior | Things to watch out for |
 | --- | --- | --- |
-| `String` | Encode ký tự thành bytes và gắn text content type | Consumer cần charset tương thích; mặc định thường dùng UTF-8. |
-| `byte[]` | Dùng bytes làm body, gắn loại nội dung binary | Không tự hiểu bytes là JSON hay XML. |
-| `Serializable` | Có thể dùng **Java native serialization** | Gắn chặt Java producer/consumer; không phù hợp hợp đồng đa ngôn ngữ, tiềm ẩn rủi ro deserialization. |
-| POJO không thuộc nhóm được hỗ trợ | Không có chuyển đổi nghiệp vụ phù hợp | Không dựa vào hành vi fallback; định nghĩa converter đúng và kiểm tra đầu ra. |
+| `String` | Encodes characters to bytes and attaches a text content type | Consumer needs compatible charset; default typically uses UTF-8. |
+| `byte[]` | Uses bytes directly as body, attaches binary content type | Does not automatically treat bytes as JSON or XML. |
+| `Serializable` | Can use **Java native serialization** | Tightly couples Java producer/consumer; unsuitable for polyglot contracts, carries deserialization risks. |
+| Unsupported POJO | No suitable business conversion | Do not rely on fallback behavior; define the proper converter and verify output. |
 
-Ví dụ:
+Example:
 
 ~~~java
-// Với SimpleMessageConverter mặc định:
+// With the default SimpleMessageConverter:
 rabbitTemplate.convertAndSend(
     "shop.orders.x", "order.created", "ORD-42"
 );
-// Thông điệp mang body dạng chuỗi UTF-8.
+// The message carries a UTF-8 string body.
 
-// Không đồng nghĩa tạo JSON từ POJO:
+// Does NOT mean producing JSON from a POJO:
 rabbitTemplate.convertAndSend(
     "shop.orders.x", "order.created", new OrderCreated("evt-1", "ORD-42", "CREATED")
 );
-// Muốn hợp đồng JSON rõ ràng, hãy cấu hình JSON MessageConverter.
+// For an explicit JSON contract, configure a JSON MessageConverter.
 ~~~
 
-Ở ví dụ `OrderCreated` là record không khai báo `implements Serializable`. Đừng mặc định `SimpleMessageConverter` sẽ serialize record này thành JSON. Với các đối tượng `Serializable`, sử dụng Java serialization cũng không phải lựa chọn tốt cho hệ thống trao đổi dữ liệu lâu dài. Trong tích hợp giữa nhiều service, **JSON, Avro hoặc Protobuf có schema** thường dễ bảo trì hơn.
+In the example, `OrderCreated` is a record that does not declare `implements Serializable`. Do not assume `SimpleMessageConverter` will serialize this record to JSON. Even for `Serializable` objects, Java serialization is a poor choice for long-lived data exchange systems. In cross-service integrations, **JSON, Avro, or Protobuf with a schema** are much easier to maintain.
 
-### Chiều nhận cũng dùng converter
+### The Receiving Side Also Uses the Converter
 
-`RabbitTemplate` có cặp API:
+`RabbitTemplate` provides a corresponding pair of APIs:
 
 ~~~java
 Message raw = rabbitTemplate.receive("shop.orders.q");
 Object converted = rabbitTemplate.receiveAndConvert("shop.orders.q");
 ~~~
 
-- `receive(...)` trả về `Message` (body bytes và metadata) hoặc `null` nếu không có message theo timeout cấu hình.
-- `receiveAndConvert(...)` gọi `MessageConverter.fromMessage(...)` trước khi trả về object. Kiểu Java nhận được phụ thuộc converter, content type và thông tin kiểu; **không** bảo đảm luôn là `OrderCreated` nếu chưa cấu hình converter/type mapping phù hợp.
-- `@RabbitListener` cũng sử dụng cơ chế conversion khi ánh xạ message đến tham số method. Framework có thêm bước chuyển đổi tham số method riêng; vì vậy lỗi bind listener đôi khi xuất phát từ converter của listener container chứ không phải từ publisher.
+- `receive(...)` returns a `Message` (body bytes and metadata) or `null` if no message arrives within the configured timeout.
+- `receiveAndConvert(...)` calls `MessageConverter.fromMessage(...)` before returning the object. The returned Java type depends on the converter, content type, and type information; it is **not** guaranteed to always be `OrderCreated` unless appropriate converter/type mapping is configured.
+- `@RabbitListener` also uses the conversion mechanism when mapping messages to method parameters. The framework adds a separate method argument conversion step; therefore, listener binding errors sometimes originate from the listener container's converter rather than the publisher.
 
-**Lưu ý khi thực hành:** hai lệnh `receive` bên trên, nếu chạy liên tiếp trên cùng một queue, là **hai lần lấy message khác nhau**. Chúng không cùng đọc lại một message đã bị lấy khỏi queue.
+**Practice note:** the two `receive` calls above, if executed consecutively on the same queue, are **two separate message retrievals**. They do not re-read the same message that was already removed from the queue.
 
-## 4. Ví dụ Spring Boot: hai cách gửi cùng một sự kiện
+## 4. Spring Boot Example: Two Ways to Send the Same Event
 
-Phần này dùng **Spring Boot 3.x / Spring AMQP 3.x** và `Jackson2JsonMessageConverter`. Với Spring AMQP 4.x, converter JSON dùng Jackson 3 và tên mới là `JacksonJsonMessageConverter`; không copy nguyên import giữa hai dòng phiên bản.
+This section uses **Spring Boot 3.x / Spring AMQP 3.x** and `Jackson2JsonMessageConverter`. With Spring AMQP 4.x, the JSON converter uses Jackson 3 and is named `JacksonJsonMessageConverter`; do not copy imports verbatim across the two version lines.
 
-Giả sử có sự kiện:
+Suppose we have the event:
 
 ~~~json
 {
@@ -156,11 +156,11 @@ Giả sử có sự kiện:
 }
 ~~~
 
-Ứng dụng khai báo một direct exchange và một queue để quan sát cả hai cách gửi. Chạy RabbitMQ trên `localhost:5672` với vhost test; dùng tài khoản `guest/guest` chỉ cho bài lab local.
+The application declares a direct exchange and a queue to observe both sending approaches. Run RabbitMQ on `localhost:5672` with a test vhost; use `guest/guest` only for local lab exercises.
 
 ### 4.1. Dependencies
 
-Trong một dự án Spring Boot 3.x có quản lý phiên bản dependency bằng BOM:
+In a Spring Boot 3.x project managing dependency versions via a BOM:
 
 ~~~xml
 <dependencies>
@@ -175,7 +175,7 @@ Trong một dự án Spring Boot 3.x có quản lý phiên bản dependency bằ
 </dependencies>
 ~~~
 
-File `application.yml`:
+`application.yml` file:
 
 ~~~yaml
 spring:
@@ -191,9 +191,9 @@ spring:
         prefetch: 20
 ~~~
 
-Với production, truyền credentials qua secrets/environment và cấp quyền `configure/read/write` phù hợp trên vhost.
+In production, pass credentials via secrets/environment variables and grant appropriate `configure/read/write` permissions on the vhost.
 
-### 4.2. Record nghiệp vụ
+### 4.2. Business Record
 
 File `src/main/java/com/example/rabbitlab/OrderCreated.java`:
 
@@ -207,9 +207,9 @@ public record OrderCreated(
 ) {}
 ~~~
 
-Đây là dữ liệu Java có type. Khi lên AMQP, nó vẫn phải trở thành `byte[]`. Tránh dùng một class Java nội bộ làm “schema mạng” duy nhất khi các ứng dụng ở khác phiên bản; nên định nghĩa tên sự kiện và phiên bản schema trong hợp đồng tích hợp.
+This is typed Java data. On the AMQP wire, it still must become `byte[]`. Avoid using an internal Java class as the sole "wire schema" when applications run different versions; define event names and schema versions in the integration contract.
 
-### 4.3. Khai báo topology và JSON converter
+### 4.3. Declaring Topology and JSON Converter
 
 File `src/main/java/com/example/rabbitlab/MessagingConfig.java`:
 
@@ -273,11 +273,11 @@ public class MessagingConfig {
 }
 ~~~
 
-Ở đây `Jackson2JsonMessageConverter` được dùng rõ ràng cho cả **publisher** và **listener container**. Khi chuyển đổi đi, converter tạo JSON bytes và metadata tương ứng, có thể bổ sung type headers. Khi nhận, converter dùng content type và thông tin kiểu của listener để ánh xạ dữ liệu thành `OrderCreated`.
+Here `Jackson2JsonMessageConverter` is explicitly configured for both the **publisher** and the **listener container**. On outbound conversion, the converter creates JSON bytes and matching metadata, optionally adding type headers. On receipt, it uses the content type and listener type info to map the data into `OrderCreated`.
 
-Ví dụ sử dụng `ObjectMapper` bean do Spring Boot/Jackson auto-configuration tạo khi Jackson 2 có trong classpath. Nếu project đã có cấu hình JSON riêng (modules, naming strategy, custom serializers), dùng chung cấu hình đó để tránh publisher và consumer giải mã khác nhau.
+This example uses the `ObjectMapper` bean created by Spring Boot/Jackson auto-configuration when Jackson 2 is on the classpath. If the project already has a custom JSON configuration (modules, naming strategy, custom serializers), share that configuration so the publisher and consumer do not decode differently.
 
-### 4.4. Publisher: cả send và convertAndSend
+### 4.4. Publisher: Both send and convertAndSend
 
 File `src/main/java/com/example/rabbitlab/OrderPublisher.java`:
 
@@ -306,7 +306,7 @@ public class OrderPublisher {
         this.objectMapper = objectMapper;
     }
 
-    // Cách A: chuẩn bị Message thủ công, rồi gọi send().
+    // Approach A: manually prepare Message, then call send().
     public void publishWithSend(OrderCreated event)
             throws JsonProcessingException {
         byte[] jsonBody = objectMapper.writeValueAsBytes(event);
@@ -327,14 +327,14 @@ public class OrderPublisher {
         );
     }
 
-    // Cách B: đưa Java object, converter lo serialization.
+    // Approach B: pass Java object, converter handles serialization.
     public void publishWithConvertAndSend(OrderCreated event) {
         rabbitTemplate.convertAndSend(
             MessagingConfig.EXCHANGE,
             MessagingConfig.ROUTING_KEY,
             event,
             message -> {
-                // MessagePostProcessor chạy SAU khi object được convert.
+                // MessagePostProcessor runs AFTER the object is converted.
                 MessageProperties props = message.getMessageProperties();
                 props.setDeliveryMode(MessageDeliveryMode.PERSISTENT);
                 props.setMessageId(event.eventId());
@@ -347,11 +347,11 @@ public class OrderPublisher {
 }
 ~~~
 
-**Hai phương thức đều gửi JSON** vì `send()` tự serialize bằng Jackson `ObjectMapper`, còn `convertAndSend()` đi qua `Jackson2JsonMessageConverter`. Kết quả **tương đương về dữ liệu nghiệp vụ** nhưng không nhất thiết giống hệt từng byte/header: JSON converter có thể thêm type headers như `__TypeId__`, trong khi `Message` tạo thủ công không có các headers đó.
+**Both methods send JSON** because `send()` manually serializes using Jackson's `ObjectMapper`, while `convertAndSend()` goes through `Jackson2JsonMessageConverter`. The results are **equivalent in business data** though not necessarily identical byte-for-byte or header-for-header: the JSON converter may add type headers such as `__TypeId__`, whereas the manually constructed `Message` lacks those headers.
 
-Hai phương thức sẽ gửi **hai message độc lập** nếu bạn gọi cả hai; Spring không tự “gộp trùng” message chỉ vì `eventId` giống nhau.
+Calling both methods sends **two independent messages**; Spring does not automatically "deduplicate" messages just because `eventId` is the same.
 
-### 4.5. Consumer: đọc hai message bằng một kiểu Java
+### 4.5. Consumer: Reading Both Messages with One Java Type
 
 File `src/main/java/com/example/rabbitlab/OrderListener.java`:
 
@@ -372,14 +372,14 @@ public class OrderListener {
             event.orderId(),
             rawMessage.getMessageProperties().getContentType()
         );
-        // Khi phương thức trả về bình thường, container AUTO ACK.
+        // When the method returns normally, the container performs AUTO ACK.
     }
 }
 ~~~
 
-Tham số `OrderCreated` được convert từ body theo converter ở listener factory; tham số `Message` giữ bản gốc để quan sát metadata. Với `@RabbitListener` ở **mức method**, Spring có thể suy luận kiểu đích `OrderCreated` ngay cả khi message do `send` tạo không có type headers. Nếu sử dụng class-level multi-method listener, interface/abstract type hoặc ứng dụng ngoài Spring, cần quản lý type metadata/schema rõ ràng hơn.
+The `OrderCreated` parameter is converted from the body using the listener factory's converter; the `Message` parameter keeps the raw message for observing metadata. With **method-level** `@RabbitListener`, Spring can infer the target type `OrderCreated` even when the message created by `send` has no type headers. If using a class-level multi-method listener, interface/abstract types, or non-Spring applications, manage type metadata/schemas more explicitly.
 
-### 4.6. Chạy demo
+### 4.6. Running the Demo
 
 File `src/main/java/com/example/rabbitlab/RabbitLabApplication.java`:
 
@@ -411,20 +411,20 @@ public class RabbitLabApplication {
 }
 ~~~
 
-Sau khi ứng dụng tạo connection, `RabbitAdmin` sẽ khai báo exchange, queue và binding từ `Declarables`. Console listener dự kiến nhận được hai sự kiện:
+Once the application establishes a connection, `RabbitAdmin` declares the exchange, queue, and binding from `Declarables`. The listener console is expected to receive two events:
 
 ~~~text
 eventId=evt-send-1 orderId=ORD-1001 contentType=application/json
 eventId=evt-convert-1 orderId=ORD-1002 contentType=application/json
 ~~~
 
-Thứ tự log có thể phụ thuộc scheduling của container. Khi chạy lại với cùng `eventId`, message mới **vẫn được publish**; xử lý trùng phải được thiết kế ở tầng nghiệp vụ. Nếu broker, binding hoặc listener chưa sẵn sàng, xử lý lỗi dựa trên tình trạng thực tế thay vì coi ví dụ là phép kiểm tra tính sẵn sàng đầy đủ.
+Log order may depend on container scheduling. Re-running with the same `eventId` **still publishes** new messages; deduplication must be designed at the business layer. If the broker, binding, or listener is not ready, handle errors based on actual state rather than treating the example as a complete readiness check.
 
-## 5. Vai trò MessageConverter và MessagePostProcessor
+## 5. Roles of MessageConverter and MessagePostProcessor
 
-### 5.1. MessageConverter hoạt động hai chiều
+### 5.1. MessageConverter Operates Bidirectionally
 
-Interface chính:
+Main interface:
 
 ~~~java
 public interface MessageConverter {
@@ -436,9 +436,9 @@ public interface MessageConverter {
 }
 ~~~
 
-Các tên trên biểu diễn API Spring AMQP (bỏ qua package/import và các overload hỗ trợ trong bản cụ thể). `toMessage` dùng khi gọi `convertAndSend`; `fromMessage` dùng khi gọi `receiveAndConvert` hoặc khi listener container giải mã.
+The names above represent the Spring AMQP API (omitting package/imports and helper overloads in specific versions). `toMessage` is used when calling `convertAndSend`; `fromMessage` is used when calling `receiveAndConvert` or when the listener container decodes a message.
 
-Ví dụ một sự kiện:
+Example of an event lifecycle:
 
 ~~~text
 Java record OrderCreated
@@ -447,14 +447,14 @@ AMQP Message(body = UTF-8 JSON, contentType = application/json)
     -- RabbitMQ routes via exchange/binding -->
 AMQP Message(byte[] body + properties)
     -- fromMessage(Jackson2JsonMessageConverter) -->
-OrderCreated (hoặc kiểu đích được cấu hình)
+OrderCreated (or configured target type)
 ~~~
 
-Nếu bên gửi dùng JSON converter còn bên nhận dùng `SimpleMessageConverter`, consumer có thể nhận `byte[]` thay vì object. Để tránh lỗi này, thống nhất **wire format** (`application/json`), schema/version và converter hoặc parser tương ứng ở consumer.
+If the sender uses a JSON converter while the receiver uses `SimpleMessageConverter`, the consumer may receive `byte[]` instead of an object. To prevent this error, align on the **wire format** (`application/json`), schema/version, and matching converter or parser on the consumer.
 
-### 5.2. MessagePostProcessor chỉnh message sau chuyển đổi
+### 5.2. MessagePostProcessor Modifies Messages After Conversion
 
-`convertAndSend(..., MessagePostProcessor)` gọi post-processor **sau `toMessage`, trước khi gửi**. Vì vậy nó phù hợp để bổ sung metadata không nằm trong payload:
+`convertAndSend(..., MessagePostProcessor)` invokes the post-processor **after `toMessage`, before sending**. Thus it is well-suited for adding metadata not present in the payload:
 
 ~~~java
 rabbitTemplate.convertAndSend(
@@ -470,52 +470,52 @@ rabbitTemplate.convertAndSend(
 );
 ~~~
 
-`MessagePostProcessor` có thể sửa `body` hoặc `contentType`, nhưng nếu làm vậy phải giữ metadata phù hợp với dữ liệu. Không nên tự biến body JSON thành một định dạng khác và vẫn để `contentType=application/json`.
+`MessagePostProcessor` can modify `body` or `contentType`, but if doing so, metadata must remain consistent with the data. You should not convert a JSON body into another format while leaving `contentType=application/json`.
 
-`RabbitTemplate.setBeforePublishPostProcessors(...)` là cơ chế xử lý chung trước publish, có thể tác động cả `send` lẫn `convertAndSend`; thích hợp cho logging, nén hoặc xử lý chung khi đã thiết kế đúng hợp đồng với consumer.
+`RabbitTemplate.setBeforePublishPostProcessors(...)` is a global pre-publish processing mechanism that can affect both `send` and `convertAndSend`; it is suitable for logging, compression, or shared processing when designed cleanly with the consumer contract.
 
-### 5.3. Khi nào cần truyền trực tiếp Message?
+### 5.3. When to Pass a Message Directly?
 
-Chọn `send` khi bạn **đã có wire bytes chính xác** hoặc một serializer riêng, chẳng hạn:
+Choose `send` when you **already have exact wire bytes** or a custom serializer, such as:
 
-- Payload Avro/Protobuf đã encode ở tầng domain integration, kèm schema ID/content type theo hợp đồng.
-- Tài liệu nhị phân (PDF, ảnh) không cần biến thành POJO.
-- Message chuyển tiếp từ hệ thống khác và cần giữ phần lớn raw body/properties, sau khi kiểm tra an toàn và cập nhật metadata cần thiết.
-- Integration test muốn kiểm soát chính xác bytes và header để thử xử lý lỗi converter.
+- Avro/Protobuf payloads already encoded at the domain integration layer, with contract-defined schema ID/content type.
+- Binary documents (PDF, images) that do not need conversion into POJOs.
+- Messages forwarded from another system where most of the raw body/properties should be preserved, after safety checks and necessary metadata updates.
+- Integration tests wanting exact control over bytes and headers to test converter error handling.
 
-Chọn `convertAndSend` khi logic ứng dụng có `OrderCreated`/`InvoicePaid` dưới dạng Java object và đã chuẩn hóa converter phù hợp. Cách này thường giúp code producer đơn giản, tránh mỗi service tự viết logic JSON khác nhau.
+Choose `convertAndSend` when application logic has `OrderCreated`/`InvoicePaid` as Java objects and a standardized converter is in place. This usually keeps producer code simple and avoids each service writing its own divergent JSON logic.
 
-## 6. Các nhầm lẫn phổ biến
+## 6. Common Misconceptions
 
-| Nhận định sai | Điều đúng |
+| Misconception | Reality |
 | --- | --- |
-| “`convertAndSend` luôn gửi JSON.” | Converter quyết định; mặc định là `SimpleMessageConverter`, cần cấu hình JSON converter. |
-| “`send` gửi thẳng Java object xuống RabbitMQ.” | `send` nhận Spring AMQP `Message` chứa `byte[]`, không nhận tùy ý domain POJO. |
-| “Chỉ cần đặt `contentType=application/json` là body thành JSON.” | `contentType` là metadata; bytes phải do serializer phù hợp tạo ra. |
-| “`convertAndSend` tự convert message khi consumer nhận.” | Chiều gửi dùng `toMessage`; consumer phải có `fromMessage` hoặc parser phù hợp. |
-| “Đổi `send` thành `convertAndSend` sẽ sửa lỗi NO_ROUTE.” | Lỗi NO_ROUTE là vấn đề exchange, routing key và binding; converter không tạo queue/binding. |
-| “`send` bỏ qua mọi post-processor.” | Nó bỏ qua bước object-to-message converter, nhưng vẫn đi qua publish pipeline được cấu hình. |
-| “`convertAndSend` trả về nghĩa là consumer đã xử lý.” | Method hoàn tất lời gọi gửi; broker confirms, mandatory return và consumer ack là cơ chế riêng. |
-| “Producer và consumer Java chia sẻ class là đủ để tương thích.” | Cần thống nhất wire format, content type, encoding, schema và tiến hóa dữ liệu. |
+| "`convertAndSend` always sends JSON." | The converter decides; the default is `SimpleMessageConverter`, so a JSON converter must be configured. |
+| "`send` sends a Java object directly to RabbitMQ." | `send` takes a Spring AMQP `Message` containing `byte[]`, not arbitrary domain POJOs. |
+| "Just setting `contentType=application/json` turns the body into JSON." | `contentType` is metadata; the bytes must be produced by an appropriate serializer. |
+| "`convertAndSend` automatically converts the message when the consumer receives it." | Outbound uses `toMessage`; the consumer must have a matching `fromMessage` or parser. |
+| "Switching `send` to `convertAndSend` fixes a NO_ROUTE error." | NO_ROUTE is an exchange, routing key, and binding issue; converters do not create queues or bindings. |
+| "`send` bypasses all post-processors." | It skips the object-to-message converter step, but still traverses the configured publish pipeline. |
+| "`convertAndSend` returning means the consumer has processed it." | The method only finishes the send call; broker confirms, mandatory returns, and consumer acks are separate mechanisms. |
+| "Java producer and consumer sharing a class is enough for compatibility." | Wire format, content type, encoding, schema, and data evolution must be agreed upon. |
 
-### MessageProperties không phải header nghiệp vụ
+### MessageProperties Are Not Business Headers
 
-Metadata có hai lớp:
+Metadata has two layers:
 
-- **AMQP properties chuyên dụng:** `contentType`, `contentEncoding`, `messageId`, `correlationId`, `deliveryMode`, `expiration`...
-- **Application headers:** `schemaVersion`, `eventType`, `tenantId`, `traceId`... do ứng dụng định nghĩa.
+- **Dedicated AMQP properties:** `contentType`, `contentEncoding`, `messageId`, `correlationId`, `deliveryMode`, `expiration`, etc.
+- **Application headers:** `schemaVersion`, `eventType`, `tenantId`, `traceId`, etc., defined by the application.
 
-Không lạm dụng application headers để chứa dữ liệu nghiệp vụ lớn hoặc bí mật. Cũng không dùng `messageId` làm bảo đảm chống duplicate ở broker: đó chỉ là một thuộc tính; tính idempotent thường phải thực hiện tại consumer hoặc hệ thống nghiệp vụ.
+Do not abuse application headers to store large business payloads or secrets. Nor should you rely on `messageId` as a broker-side deduplication guarantee: it is just a property; idempotency must usually be implemented in the consumer or business system.
 
-## 7. Ảnh hưởng tới độ tin cậy: routing, confirms và acknowledge
+## 7. Impact on Reliability: Routing, Confirms, and Acknowledgements
 
-Việc Spring chuyển object thành JSON **không thay đổi bảo đảm giao nhận** của RabbitMQ. Dù gọi `send` hay `convertAndSend`, bạn vẫn phải thiết kế riêng:
+Having Spring convert an object to JSON **does not alter RabbitMQ's delivery guarantees**. Whether calling `send` or `convertAndSend`, you still must design separately for:
 
-1. **Exchange/binding:** destination tồn tại và routing key khớp.
-2. **Mandatory returns:** phát hiện message không được route tới queue nào (nếu đặt mandatory và xử lý callback).
-3. **Publisher confirms:** biết broker xác nhận hay từ chối lần publish; timeout/mất connection vẫn có thể để trạng thái không xác định.
-4. **Consumer acknowledgement:** báo cho broker biết consumer xử lý delivery; không liên quan đến cách producer serialize.
-5. **Retry/DLX/idempotency:** phản ứng với lỗi xử lý, chuyển message lỗi và phòng trường hợp giao lại.
+1. **Exchange/binding:** the destination exists and the routing key matches.
+2. **Mandatory returns:** detecting messages unroutable to any queue (if mandatory is set and callbacks are handled).
+3. **Publisher confirms:** knowing whether the broker confirmed or rejected the publish; timeouts/connection drops can still leave an unknown state.
+4. **Consumer acknowledgement:** telling the broker the consumer processed the delivery; unrelated to how the producer serialized it.
+5. **Retry/DLX/idempotency:** reacting to processing failures, routing failed messages, and defending against redelivery.
 
 ~~~mermaid
 sequenceDiagram
@@ -526,53 +526,53 @@ sequenceDiagram
     Service->>Converter: convertAndSend(OrderCreated)
     Converter-->>Service: Message(JSON bytes + properties)
     Service->>Broker: basic.publish(exchange, routingKey, Message)
-    Broker-->>Service: publisher confirm (nếu bật)
+    Broker-->>Service: publisher confirm (if enabled)
     Broker->>Listener: delivery
-    Listener->>Listener: fromMessage + xử lý nghiệp vụ
-    Listener-->>Broker: consumer ACK/NACK theo cấu hình
+    Listener->>Listener: fromMessage + business processing
+    Listener-->>Broker: consumer ACK/NACK per config
 ~~~
 
-**Tình huống lỗi chuyển đổi:** nếu converter ném `MessageConversionException`/lỗi serialization **trước bước publish**, RabbitMQ có thể chưa nhận message nào cho lần gọi đó. Đây là lỗi ở phía producer, nên ghi log thông tin sự kiện, kiểm tra schema và quyết định xử lý phù hợp; **không** đánh đồng nó với broker NACK. Ngược lại, khi gọi publish đã bắt đầu mà xảy ra lỗi I/O, kết quả có thể không xác định và retry cần idempotent.
+**Conversion failure scenario:** if the converter throws `MessageConversionException`/serialization error **before the publish step**, RabbitMQ may not have received any message for that call. This is a producer-side error; log the event details, check the schema, and decide on appropriate handling—**do not** equate it with a broker NACK. Conversely, once publishing has started and an I/O error occurs, the outcome may be indeterminate and retries must be idempotent.
 
-### Độ bền dữ liệu và content type
+### Data Durability and Content Type
 
-`deliveryMode=PERSISTENT` có tác dụng cùng với cấu hình queue bền vững và cơ chế xác nhận phù hợp, nhưng không làm mọi lỗi vận hành biến mất. Để kiểm tra message không mất khi broker restart hoặc xử lý lỗi, phải xem lại queue type, producer confirm, retry và cơ chế lưu dữ liệu.
+`deliveryMode=PERSISTENT` works alongside durable queue configuration and proper confirmation mechanisms, but it does not eliminate all operational failures. To verify messages are not lost on broker restarts or processing failures, review queue type, producer confirms, retries, and data persistence mechanisms.
 
-Không nên dùng Java native deserialization cho message từ nguồn không đáng tin. Với JSON, hạn chế type mapping và cấu hình các package được phép tin cậy; ưu tiên hợp đồng schema riêng thay vì để header kiểu Java nội bộ trở thành API công khai giữa các service.
+Do not use Java native deserialization for messages from untrusted sources. With JSON, restrict type mapping and configure allowed trusted packages; prefer explicit schema contracts rather than letting internal Java type headers become a public inter-service API.
 
-## 8. Bài thực hành
+## 8. Hands-on Practice
 
-1. Chạy RabbitMQ local và ứng dụng Spring Boot 3.x ở phần 4. Kiểm tra queue nhận hai message khác nhau, `contentType` đều là `application/json`.
-2. Quan sát raw payload bằng RabbitMQ Management UI hoặc `rabbitTemplate.receive(...)` trong **một consumer lab riêng**. Xác nhận body thực sự là JSON UTF-8, không chỉ dựa trên metadata.
-3. Xem headers của message gửi qua `send` và `convertAndSend`. So sánh `messageId`, `schemaVersion`, `eventType` và type headers do JSON converter thêm.
-4. Đổi Java converter trên publisher về `SimpleMessageConverter` trong một vhost test và thử gửi `OrderCreated`. Quan sát hành vi không mong muốn/ngoại lệ/fallback, từ đó giải thích tại sao POJO không tự biến thành JSON.
-5. Gửi JSON bằng `send` nhưng cố tình đặt `contentType=text/plain` trong lab; quan sát consumer nhận chuỗi/bytes hoặc lỗi chuyển đổi tùy converter và cách listener được cấu hình. Sửa lại metadata rồi thử lại.
-6. Xóa/đổi binding của lab trong môi trường test và thử cả hai API. Giải thích vì sao cả hai đều chịu lỗi routing giống nhau, bất kể cách chuyển đổi dữ liệu.
-7. Thêm `MessagePostProcessor` vào `convertAndSend` để bổ sung `traceId`. Thêm before-publish post-processor chung và xác nhận nó cũng nhìn thấy message tạo bởi `send`.
+1. Run local RabbitMQ and the Spring Boot 3.x application from Section 4. Verify the queue receives two distinct messages, both with `contentType` equal to `application/json`.
+2. Inspect the raw payload using the RabbitMQ Management UI or `rabbitTemplate.receive(...)` in **a separate lab consumer**. Confirm the body is genuinely UTF-8 JSON, not just by checking metadata.
+3. Inspect the headers of messages sent via `send` and `convertAndSend`. Compare `messageId`, `schemaVersion`, `eventType`, and type headers added by the JSON converter.
+4. Switch the publisher converter back to `SimpleMessageConverter` in a test vhost and try sending `OrderCreated`. Observe the unexpected behavior/exception/fallback to explain why a POJO does not automatically become JSON.
+5. Send JSON using `send` while deliberately setting `contentType=text/plain` in the lab; observe the consumer receiving string/bytes or throwing a conversion error depending on the converter and listener configuration. Fix the metadata and retry.
+6. Delete or modify the lab binding in the test environment and test both APIs. Explain why both suffer the exact same routing error regardless of data conversion.
+7. Add a `MessagePostProcessor` to `convertAndSend` to attach `traceId`. Add a shared before-publish post-processor and verify it also sees messages created by `send`.
 
-**Tiêu chí hoàn thành:** xác định được ai tạo bytes trong mỗi API, nêu đúng ảnh hưởng của `MessageConverter` và `MessagePostProcessor`, mô tả cách consumer giải mã thông điệp, và giải thích vì sao độ tin cậy của publish không phụ thuộc việc gọi `send` hay `convertAndSend`.
+**Completion criteria:** identify who builds the bytes in each API, accurately state the effects of `MessageConverter` and `MessagePostProcessor`, describe how the consumer decodes the message, and explain why publish reliability does not depend on calling `send` vs. `convertAndSend`.
 
-## 9. Chẩn đoán nhanh
+## 9. Quick Troubleshooting
 
-| Triệu chứng | Khả năng nguyên nhân | Cách xử lý |
+| Symptom | Likely Cause | Resolution |
 | --- | --- | --- |
-| Consumer nhận `byte[]` thay vì `OrderCreated` | Listener dùng `SimpleMessageConverter` hoặc thiếu type mapping | Cấu hình JSON converter cho listener, kiểm tra content type và kiểu đích. |
-| `MessageConversionException` trước khi gửi | POJO không tương thích converter hoặc JSON serializer lỗi | Kiểm tra converter, model và serializer custom; không retry vô hạn cùng payload lỗi. |
-| Consumer không parse được JSON gửi bằng `send` | Body không đúng JSON hoặc `contentType` sai | So sánh raw bytes với metadata và schema. |
-| Consumer nhận object sai kiểu | Type headers không khớp, message converter tin metadata không phù hợp hoặc inference khác | Cấu hình type mapping/inferred type rõ ràng; tránh tin type headers tùy tiện. |
-| Có publisher ACK nhưng không có consumer log | Message có thể không được route, consumer chưa chạy, TTL/requeue hoặc backlog | Kiểm tra exchange, binding, queue và trạng thái consumer; dùng mandatory return khi cần. |
-| Gửi cùng sự kiện hai lần, DB ghi trùng | Hai lần gọi publish là hai message, hoặc retry khi confirm không rõ | Thêm event ID ổn định, consumer idempotent và kiểm soát retry. |
-| Đổi converter xong lỗi chỉ ở một chiều | Publisher dùng converter mới, listener factory vẫn dùng converter cũ | Cấu hình đúng cả RabbitTemplate lẫn listener container/adapter. |
-| Chỉ lỗi khi nâng Spring AMQP lên 4.x | Tên API JSON converter thay đổi theo dòng Jackson 3 | Dùng `JacksonJsonMessageConverter` của Spring AMQP 4.x và cập nhật dependencies/imports. |
+| Consumer receives `byte[]` instead of `OrderCreated` | Listener uses `SimpleMessageConverter` or lacks type mapping | Configure JSON converter on the listener, check content type and target type. |
+| `MessageConversionException` before sending | POJO incompatible with converter or JSON serializer error | Check converter, model, and custom serializers; do not infinitely retry the same bad payload. |
+| Consumer fails to parse JSON sent with `send` | Invalid JSON body or wrong `contentType` | Compare raw bytes with metadata and schema. |
+| Consumer receives wrong object type | Type headers mismatch, converter trusts unsuitable metadata, or different inference | Configure explicit type mapping/inferred type; avoid blindly trusting type headers. |
+| Publisher ACK received but no consumer log | Message unrouted, consumer not running, TTL/requeue, or backlog | Check exchange, binding, queue, and consumer status; use mandatory returns when needed. |
+| Sending same event twice causes duplicate DB records | Two publish calls produce two messages, or retry on ambiguous confirm | Add stable event ID, idempotent consumer, and controlled retry. |
+| Changing converter breaks only one direction | Publisher uses new converter, listener factory still uses old one | Configure both RabbitTemplate and listener container/adapter properly. |
+| Breaks only after upgrading Spring AMQP to 4.x | JSON converter API name changed with Jackson 3 line | Use Spring AMQP 4.x `JacksonJsonMessageConverter` and update dependencies/imports. |
 
-## 10. Tài liệu tham khảo
+## 10. References
 
-- [Spring AMQP – Sending Messages](https://docs.spring.io/spring-amqp/reference/amqp/sending-messages.html): các overload `send`, `RabbitTemplate`, `Message` và publish metadata.
-- [Spring AMQP – Message Converters](https://docs.spring.io/spring-amqp/reference/amqp/message-converters.html): `convertAndSend`, `SimpleMessageConverter` và converter JSON.
-- [Spring AMQP 3.2 – Message Converters](https://docs.spring.io/spring-amqp/reference/3.2/amqp/message-converters.html): `Jackson2JsonMessageConverter` với Jackson 2.
-- [Spring AMQP 4.x – Message Converters](https://docs.spring.io/spring-amqp/reference/4.0/amqp/message-converters.html): `JacksonJsonMessageConverter` dùng Jackson 3.
-- [Spring AMQP – Message Conversion for Annotated Methods](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/conversion.html): chuyển đổi tại `@RabbitListener` và suy luận kiểu method.
-- [RabbitMQ – Publishers](https://www.rabbitmq.com/docs/publishers): routing, mandatory và publisher reliability.
-- [RabbitMQ – Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): phạm vi ACK/NACK của publisher và consumer.
+- [Spring AMQP – Sending Messages](https://docs.spring.io/spring-amqp/reference/amqp/sending-messages.html): `send` overloads, `RabbitTemplate`, `Message`, and publish metadata.
+- [Spring AMQP – Message Converters](https://docs.spring.io/spring-amqp/reference/amqp/message-converters.html): `convertAndSend`, `SimpleMessageConverter`, and JSON converters.
+- [Spring AMQP 3.2 – Message Converters](https://docs.spring.io/spring-amqp/reference/3.2/amqp/message-converters.html): `Jackson2JsonMessageConverter` with Jackson 2.
+- [Spring AMQP 4.x – Message Converters](https://docs.spring.io/spring-amqp/reference/4.0/amqp/message-converters.html): `JacksonJsonMessageConverter` using Jackson 3.
+- [Spring AMQP – Message Conversion for Annotated Methods](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/conversion.html): conversion in `@RabbitListener` and method type inference.
+- [RabbitMQ – Publishers](https://www.rabbitmq.com/docs/publishers): routing, mandatory flag, and publisher reliability.
+- [RabbitMQ – Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): scope of publisher and consumer ACK/NACK.
 
-> **Ghi nhớ:** `send` nhận **Spring AMQP `Message` đã có bytes và properties**; `convertAndSend` nhận **Java object**, gọi `MessageConverter` để tạo message rồi đi vào cùng đường publish. Chọn API theo nơi bạn muốn đặt trách nhiệm serialization, đồng thời giữ nhất quán content type, schema và converter ở cả hai đầu.
+> **Takeaway:** `send` accepts a **Spring AMQP `Message` with pre-built bytes and properties**; `convertAndSend` accepts a **Java object**, calls `MessageConverter` to build the message, and then enters the same publish pipeline. Choose the API based on where you want serialization responsibility to sit, while keeping content type, schema, and converters consistent at both ends.

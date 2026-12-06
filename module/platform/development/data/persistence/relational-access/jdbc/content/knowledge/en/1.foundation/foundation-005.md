@@ -1,53 +1,53 @@
-# Luồng xử lý từ mở kết nối đến đọc kết quả và giải phóng tài nguyên trong JDBC
+# Processing Flow from Opening a Connection to Reading Results and Releasing Resources in JDBC
 
-## 1. Toàn cảnh một lượt truy cập cơ sở dữ liệu bằng JDBC
+## 1. Overview of a JDBC Database Access Flow
 
-**JDBC (Java Database Connectivity)** là API tiêu chuẩn để ứng dụng Java giao tiếp với cơ sở dữ liệu quan hệ: mở kết nối, gửi câu lệnh SQL, nhận kết quả và quản lý tài nguyên. Trong chương **Nền tảng**, hiểu trọn vẹn luồng xử lý này giúp bạn viết được mã truy cập dữ liệu đúng, dễ bảo trì và hạn chế lỗi rò rỉ kết nối.
+**JDBC (Java Database Connectivity)** is the standard API for Java applications to communicate with relational databases: opening connections, sending SQL statements, receiving results, and managing resources. In the **Foundation** chapter, understanding this entire processing flow helps you write correct, maintainable data access code and avoid connection leaks.
 
-Một lượt **đọc dữ liệu** điển hình có thể diễn đạt như sau:
+A typical **data-reading** flow can be represented as follows:
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng cần đọc dữ liệu"] --> B["Lấy Connection"]
-    B --> C["Tạo PreparedStatement"]
-    C --> D["Gán tham số cho câu SQL"]
+    A["Application needs to read data"] --> B["Obtain Connection"]
+    B --> C["Create PreparedStatement"]
+    C --> D["Bind parameters to SQL statement"]
     D --> E["executeQuery()"]
-    E --> F["Nhận ResultSet"]
+    E --> F["Receive ResultSet"]
     F --> G{"resultSet.next()?"}
-    G -->|Có| H["Đọc cột và ánh xạ sang đối tượng Java"]
+    G -->|Yes| H["Read columns and map to Java object"]
     H --> G
-    G -->|Không| I["Đóng ResultSet"]
-    I --> J["Đóng PreparedStatement"]
-    J --> K["Đóng/trả Connection"]
-    K --> L["Trả dữ liệu cho tầng gọi"]
+    G -->|No| I["Close ResultSet"]
+    I --> J["Close PreparedStatement"]
+    J --> K["Close/return Connection"]
+    K --> L["Return data to caller"]
 ~~~
 
-Ba đối tượng xuất hiện thường xuyên nhất là:
+The three objects that appear most frequently are:
 
-| Đối tượng | Vai trò | Điểm cần nhớ |
+| Object | Role | Key Points |
 | --- | --- | --- |
-| `Connection` | Đại diện cho một phiên làm việc JDBC với cơ sở dữ liệu | Cấp `PreparedStatement`, chứa trạng thái giao dịch, cần đóng/trả pool đúng lúc. |
-| `PreparedStatement` | Câu lệnh SQL đã được chuẩn bị, có thể chứa tham số `?` | Dùng `setXxx()` để truyền giá trị; thực thi bằng `executeQuery()` hoặc `executeUpdate()`. |
-| `ResultSet` | Kết quả dạng bảng/cursor sau khi thực thi truy vấn | Duyệt bằng `next()`, đọc giá trị bằng `getXxx()`, cần đóng khi dùng xong. |
+| `Connection` | Represents a JDBC working session with the database | Creates `PreparedStatement`, holds transaction state, must be closed/returned to the pool on time. |
+| `PreparedStatement` | A prepared SQL statement that may contain `?` parameters | Uses `setXxx()` to pass values; executes via `executeQuery()` or `executeUpdate()`. |
+| `ResultSet` | Tabular/cursor result returned after executing a query | Iterated with `next()`, values read via `getXxx()`, must be closed when finished. |
 
-**Nguyên tắc sở hữu tài nguyên:** phương thức hoặc tầng nào lấy `Connection` thường chịu trách nhiệm kết thúc vòng đời của nó. Nếu một DAO chỉ **nhận** `Connection` từ service đang quản lý giao dịch, DAO không nên tự đóng kết nối đó; DAO vẫn phải đóng những `Statement` và `ResultSet` do mình tạo.
+**Resource ownership principle:** whichever method or layer obtains a `Connection` is generally responsible for ending its lifecycle. If a DAO only **receives** a `Connection` from a service managing a transaction, the DAO should not close that connection itself; the DAO must still close the `Statement` and `ResultSet` objects it creates.
 
-## 2. Bước 1 — Lấy kết nối với cơ sở dữ liệu
+## 2. Step 1 — Obtaining a Database Connection
 
-Bạn có thể lấy kết nối trực tiếp bằng `DriverManager` hoặc thông qua `DataSource`:
+You can obtain a connection directly via `DriverManager` or through a `DataSource`:
 
 ~~~java
-// Cách A: kết nối trực tiếp; URL là ví dụ cho PostgreSQL.
+// Option A: direct connection; URL is an example for PostgreSQL.
 String url = "jdbc:postgresql://localhost:5432/shop";
 try (Connection connection =
          DriverManager.getConnection(url, username, password)) {
-    // Thao tác JDBC tại đây.
+    // JDBC operations here.
 }
 ~~~
 
-`DriverManager.getConnection(...)` yêu cầu driver JDBC tương ứng có trên classpath/module path và phải sử dụng JDBC URL đúng định dạng của driver. Driver hiện đại thường tự đăng ký qua cơ chế service provider của JDBC; bạn không cần mặc định viết `Class.forName("...Driver")` trong mọi dự án.
+`DriverManager.getConnection(...)` requires the corresponding JDBC driver on the classpath/module path and a JDBC URL matching the driver's format. Modern drivers usually auto-register via JDBC's service provider mechanism; you do not need to write `Class.forName("...Driver")` by default in every project.
 
-Trong ứng dụng nhiều yêu cầu, `DataSource` thường được ưu tiên vì dễ cấu hình kết nối và tích hợp connection pool:
+In applications handling many requests, `DataSource` is usually preferred because it simplifies connection configuration and integrates with a connection pool:
 
 ~~~java
 import javax.sql.DataSource;
@@ -56,22 +56,22 @@ import java.sql.SQLException;
 
 public void work(DataSource dataSource) throws SQLException {
     try (Connection connection = dataSource.getConnection()) {
-        // Sử dụng connection trong phạm vi khối try.
-    } // close() được gọi tự động.
+        // Use connection within the try block.
+    } // close() is called automatically.
 }
 ~~~
 
-`DataSource` được cấu hình ở bên ngoài ví dụ (qua container, framework hoặc thư viện pool). Với pool, `Connection.close()` **thường trả kết nối về pool**, không nhất thiết đóng socket vật lý; vì vậy đóng kết nối vẫn là thao tác bắt buộc để pool tái sử dụng tài nguyên.
+`DataSource` is configured outside the example (by a container, framework, or pool library). With a pool, `Connection.close()` **usually returns the connection to the pool**, rather than necessarily closing the physical socket; therefore, closing the connection remains mandatory so the pool can reuse resources.
 
-### Điều gì xảy ra khi lấy kết nối?
+### What Happens When Acquiring a Connection?
 
-Một lần `getConnection()` có thể bao gồm việc mượn kết nối từ pool hoặc mở phiên mới với DBMS, xác thực, thiết lập trạng thái session và kiểm tra khả năng kết nối. Thao tác có thể thất bại vì sai URL, sai thông tin đăng nhập, mạng lỗi, DBMS không hoạt động hoặc pool đã hết kết nối khả dụng.
+A call to `getConnection()` may involve borrowing a connection from a pool or opening a new session with the DBMS, authenticating, initializing session state, and verifying connectivity. The operation can fail due to a wrong URL, invalid credentials, network failure, an inactive DBMS, or an exhausted pool.
 
-Không nên giữ `Connection` dưới dạng biến `static` để tái sử dụng tùy tiện giữa nhiều luồng. Một kết nối có trạng thái giao dịch, tập câu lệnh và tài nguyên đang mở; chia sẻ không kiểm soát dễ dẫn tới lỗi đóng nhầm hoặc commit/rollback nhầm. Thông thường mỗi lượt xử lý nghiệp vụ sẽ mượn một kết nối trong thời gian cần thiết.
+Avoid storing a `Connection` in a `static` field for arbitrary reuse across multiple threads. A connection holds transaction state, active statements, and open resources; uncontrolled sharing easily leads to accidental closes or unintended commits/rollbacks. Normally each unit of business work borrows a connection only for as long as needed.
 
-## 3. Bước 2 — Chuẩn bị SQL và truyền tham số
+## 3. Step 2 — Preparing SQL and Binding Parameters
 
-`Connection` tạo ra `Statement`, `PreparedStatement` hoặc `CallableStatement`. Với truy vấn có dữ liệu đầu vào, nên bắt đầu bằng `PreparedStatement`:
+`Connection` creates a `Statement`, `PreparedStatement`, or `CallableStatement`. For queries with input data, start with `PreparedStatement`:
 
 ~~~java
 String sql = """
@@ -82,60 +82,60 @@ String sql = """
 
 try (PreparedStatement ps = connection.prepareStatement(sql)) {
     ps.setLong(1, 42L);
-    // Thực thi câu lệnh ở bước tiếp theo.
+    // Execute the statement in the next step.
 }
 ~~~
 
-Trong cú pháp Java trên, text block `"""` yêu cầu Java 15 trở lên; nếu sử dụng Java cũ hơn, chỉ cần thay bằng chuỗi thông thường. Dấu `?` là **placeholder** cho *giá trị* SQL; tham số JDBC được đánh số từ **1**, do đó `setLong(1, 42L)` gán giá trị cho placeholder đầu tiên.
+In the Java syntax above, text blocks `"""` require Java 15 or newer; if using an older Java version, simply replace them with regular concatenated strings. The `?` mark is a **placeholder** for a SQL *value*; JDBC parameters are 1-indexed, so `setLong(1, 42L)` sets the value for the first placeholder.
 
-Một số phương thức gán giá trị phổ biến:
+Common value-binding methods:
 
-| Giá trị Java | Phương thức thường dùng |
+| Java Value | Commonly Used Method |
 | --- | --- |
 | `long`, `int` | `setLong(index, value)`, `setInt(index, value)` |
 | `String` | `setString(index, value)` |
 | `BigDecimal` | `setBigDecimal(index, value)` |
 | `boolean` | `setBoolean(index, value)` |
-| `LocalDate` | `setObject(index, date)` khi driver hỗ trợ JDBC 4.2 |
-| SQL `NULL` có kiểu xác định | `setNull(index, java.sql.Types.INTEGER)`, hoặc kiểu SQL phù hợp |
+| `LocalDate` | `setObject(index, date)` when the driver supports JDBC 4.2 |
+| Typed SQL `NULL` | `setNull(index, java.sql.Types.INTEGER)`, or appropriate SQL type |
 
-Ví dụ có hai tham số:
+Example with two parameters:
 
 ~~~java
 String sql = "SELECT id, name FROM product WHERE price >= ? AND name LIKE ?";
 try (PreparedStatement ps = connection.prepareStatement(sql)) {
     ps.setBigDecimal(1, new BigDecimal("100.00"));
     ps.setString(2, "Laptop%");
-    // Hai giá trị được truyền tách khỏi nội dung câu SQL.
+    // Both values are passed separately from the SQL text.
 }
 ~~~
 
-`PreparedStatement` giúp tránh lỗi SQL injection khi truyền **giá trị**. Không ghép giá trị lấy từ người dùng vào SQL bằng nối chuỗi:
+`PreparedStatement` helps prevent SQL injection when passing **values**. Do not concatenate user-supplied values into SQL strings:
 
 ~~~java
-// Tránh: trực tiếp nối input thành mã SQL.
+// Avoid: directly concatenating input into SQL code.
 String unsafe = "SELECT id FROM product WHERE name = '" + inputName + "'";
 
-// Nên: truyền input như một tham số.
+// Recommended: pass input as a parameter.
 String safe = "SELECT id FROM product WHERE name = ?";
 try (PreparedStatement ps = connection.prepareStatement(safe)) {
     ps.setString(1, inputName);
 }
 ~~~
 
-Placeholder không thay thế trực tiếp được **tên bảng, tên cột, từ khóa SQL hoặc toàn bộ mệnh đề ORDER BY**. Nếu cần chọn cột để sắp xếp, hãy giới hạn chúng trong danh sách tên cột được phép rồi xây dựng SQL từ các hằng số đã kiểm soát.
+Placeholders cannot directly substitute for **table names, column names, SQL keywords, or an entire ORDER BY clause**. If you need to choose a sort column dynamically, restrict it to a list of allowed column names and build the SQL from controlled constants.
 
-## 4. Bước 3 — Thực thi câu SQL
+## 4. Step 3 — Executing the SQL Statement
 
-Không phải câu SQL nào cũng trả về `ResultSet`. Chọn phương thức theo kết quả mong muốn:
+Not every SQL statement returns a `ResultSet`. Choose the execution method according to the expected result:
 
-| Phương thức | Thường dùng cho | Giá trị trả về |
+| Method | Typically Used For | Return Value |
 | --- | --- | --- |
-| `executeQuery()` | `SELECT` hoặc câu SQL trả một tập kết quả | `ResultSet` |
-| `executeUpdate()` | `INSERT`, `UPDATE`, `DELETE`; đôi khi DDL | `int`: số dòng tác động (DDL có thể trả `0`) |
-| `execute()` | Trường hợp tổng quát khi có thể có kết quả, số dòng tác động hoặc nhiều kết quả | `boolean`: `true` khi kết quả đầu tiên là `ResultSet` |
+| `executeQuery()` | `SELECT` or SQL returning a single result set | `ResultSet` |
+| `executeUpdate()` | `INSERT`, `UPDATE`, `DELETE`; sometimes DDL | `int`: affected row count (DDL may return `0`) |
+| `execute()` | General case where results, update counts, or multiple results may occur | `boolean`: `true` if the first result is a `ResultSet` |
 
-Ví dụ `UPDATE`:
+`UPDATE` example:
 
 ~~~java
 String sql = "UPDATE product SET stock_quantity = ? WHERE id = ?";
@@ -145,16 +145,16 @@ try (PreparedStatement ps = connection.prepareStatement(sql)) {
 
     int affectedRows = ps.executeUpdate();
     if (affectedRows != 1) {
-        throw new SQLException("Không tìm thấy đúng một sản phẩm cần cập nhật");
+        throw new SQLException("Did not find exactly one product to update");
     }
 }
 ~~~
 
-`executeUpdate()` **không trả về `ResultSet`** trong mô hình sử dụng thông thường; nó trả số dòng mà câu lệnh tác động. Khi cần đọc các hàng của `SELECT`, dùng `executeQuery()` rồi duyệt kết quả.
+`executeUpdate()` **does not return a `ResultSet`** in standard usage; it returns the number of rows affected by the statement. When you need to read rows from a `SELECT`, use `executeQuery()` and iterate the result.
 
-## 5. Bước 4 — Đọc và ánh xạ dữ liệu từ ResultSet
+## 5. Step 4 — Reading and Mapping Data from ResultSet
 
-Ngay sau `executeQuery()`, con trỏ của `ResultSet` nằm **trước dòng đầu tiên**. Cần gọi `next()` trước khi dùng `getXxx()` để đọc các cột:
+Immediately after `executeQuery()`, the `ResultSet` cursor is positioned **before the first row**. You must call `next()` before calling `getXxx()` to read columns:
 
 ~~~java
 try (ResultSet rs = ps.executeQuery()) {
@@ -167,30 +167,30 @@ try (ResultSet rs = ps.executeQuery()) {
 }
 ~~~
 
-Mỗi lần gọi `next()` sẽ cố di chuyển tới dòng tiếp theo; phương thức trả `false` khi hết dữ liệu. Với truy vấn chỉ cần **một** sản phẩm, dùng `if (rs.next())` và xác định rõ cách xử lý khi không tìm thấy dòng nào. Với danh sách, dùng `while (rs.next())`.
+Each call to `next()` attempts to move to the next row and returns `false` when no data remains. For queries expecting **one** product, use `if (rs.next())` and define clear handling when no row is found. For lists, use `while (rs.next())`.
 
-Bạn có thể đọc cột theo tên/nhãn (`rs.getString("name")`) hoặc theo vị trí (`rs.getString(2)`, bắt đầu từ **1**). Đọc theo tên thường dễ hiểu và ít bị ảnh hưởng khi vị trí cột thay đổi, miễn là tên/nhãn cột trong kết quả không mơ hồ. Truy vấn có nhiều cột trùng tên nên dùng alias rõ ràng.
+You can read columns by name/label (`rs.getString("name")`) or by position (`rs.getString(2)`, starting at **1**). Reading by name is generally clearer and less fragile when column positions change, provided column names/labels in the result are unambiguous. Queries with duplicate column names should use explicit aliases.
 
-### SQL NULL và getter của kiểu nguyên thủy
+### SQL NULL and Primitive Getters
 
-Các getter kiểu đối tượng như `getString()` hoặc `getBigDecimal()` có thể trả `null` khi cột chứa SQL `NULL`. Trái lại, `getInt()`, `getLong()` và một số getter kiểu nguyên thủy trả giá trị mặc định (`0`, `false`...) nếu SQL là `NULL`, nên cần gọi `wasNull()` **ngay sau getter đó** để phân biệt:
+Object getters such as `getString()` or `getBigDecimal()` return `null` when a column contains SQL `NULL`. By contrast, `getInt()`, `getLong()`, and other primitive getters return default values (`0`, `false`, etc.) for SQL `NULL`, so you must call `wasNull()` **immediately after that getter** to distinguish `NULL` from a real value:
 
 ~~~java
 int discountPercent = rs.getInt("discount_percent");
 Integer discount = rs.wasNull() ? null : discountPercent;
 ~~~
 
-`wasNull()` kiểm tra giá trị của **lần đọc cột gần nhất**, không phải kiểm tra mọi cột của dòng. Vì vậy hãy dùng ngay sau `getInt` tương ứng.
+`wasNull()` checks the value of the **most recently read column**, not every column in the row. Always call it right after the corresponding `getInt`.
 
-### ResultSet có phải toàn bộ dữ liệu đã ở trong bộ nhớ?
+### Is the Entire ResultSet Already in Memory?
 
-Không nhất thiết. `ResultSet` là giao diện để đọc kết quả; tùy driver, DBMS, chế độ cursor và cấu hình fetch, dữ liệu có thể được tải theo lô hoặc được bộ đệm. `Statement.setFetchSize(n)` chỉ là **gợi ý** số dòng nên fetch mỗi lần, không bảo đảm streaming thật sự trên mọi driver.
+Not necessarily. `ResultSet` is an interface for reading results; depending on the driver, DBMS, cursor mode, and fetch configuration, rows may be fetched in batches or buffered. `Statement.setFetchSize(n)` is only a **hint** for how many rows to fetch at a time and does not guarantee true streaming across all drivers.
 
-Không nên giữ `ResultSet` mở trong thời gian dài để truyền cho tầng giao diện hoặc trả nó ra khỏi một phương thức đã đóng `Connection`. Hãy chuyển các dòng cần thiết thành đối tượng Java trong phạm vi tài nguyên còn mở; với tập dữ liệu lớn, nghiên cứu phân trang hoặc cơ chế streaming riêng của driver.
+Avoid keeping a `ResultSet` open long enough to pass it to a UI layer or return it from a method whose `Connection` has already been closed. Convert the needed rows into Java objects while resources remain open; for large datasets, investigate pagination or driver-specific streaming mechanisms.
 
-## 6. Ví dụ hoàn chỉnh: đọc một sản phẩm theo ID
+## 6. Complete Example: Reading One Product by ID
 
-Giả sử cơ sở dữ liệu có bảng:
+Suppose the database has the table:
 
 ~~~sql
 CREATE TABLE product (
@@ -204,7 +204,7 @@ INSERT INTO product (id, name, price, stock_quantity)
 VALUES (42, 'Bàn phím cơ', 890000.00, 8);
 ~~~
 
-Phương thức sau minh họa trọn vẹn **lấy Connection → tạo PreparedStatement → gán tham số → thực thi → duyệt ResultSet → ánh xạ dữ liệu → giải phóng tài nguyên**. Mã sử dụng Java 17 trở lên để định nghĩa `record`; có thể thay record bằng POJO trong phiên bản Java cũ.
+The following method demonstrates the complete flow: **obtain Connection → create PreparedStatement → bind parameters → execute → iterate ResultSet → map data → release resources**. The code uses Java 17 or newer for `record`; you can replace the record with a POJO in older Java versions.
 
 ~~~java
 import java.math.BigDecimal;
@@ -235,117 +235,117 @@ public final class ProductRepository {
                 WHERE id = ?
                 """;
 
-        // 1. Lấy Connection; 2. Tạo PreparedStatement.
+        // 1. Obtain Connection; 2. Create PreparedStatement.
         try (Connection connection = dataSource.getConnection();
              PreparedStatement ps = connection.prepareStatement(sql)) {
 
-            // 3. Gán giá trị cho placeholder đầu tiên.
+            // 3. Bind value for the first placeholder.
             ps.setLong(1, productId);
 
-            // 4. Thực thi SQL; 5. Nhận ResultSet.
+            // 4. Execute SQL; 5. Receive ResultSet.
             try (ResultSet rs = ps.executeQuery()) {
                 if (!rs.next()) {
-                    return null; // Không có sản phẩm ứng với ID.
+                    return null; // No product matches the ID.
                 }
 
-                // 6. Chuyển một hàng thành đối tượng Java.
+                // 6. Map one row into a Java object.
                 return new Product(
                         rs.getLong("id"),
                         rs.getString("name"),
                         rs.getBigDecimal("price"),
                         rs.getInt("stock_quantity"));
-            } // 7a. Đóng ResultSet trước.
-        } // 7b. Đóng PreparedStatement, rồi Connection.
+            } // 7a. Close ResultSet first.
+        } // 7b. Close PreparedStatement, then Connection.
     }
 }
 ~~~
 
-Sử dụng repository:
+Using the repository:
 
 ~~~java
 ProductRepository repository = new ProductRepository(dataSource);
 ProductRepository.Product product = repository.findById(42L);
 
 if (product == null) {
-    System.out.println("Không tìm thấy sản phẩm");
+    System.out.println("Product not found");
 } else {
     System.out.println(product.name() + " - " + product.price());
 }
 ~~~
 
-Ví dụ giả định `dataSource` đã được cấu hình và bảng `product` có dữ liệu. Không đưa username/password thật trực tiếp vào mã nguồn; cấu hình kết nối thường được nạp từ hệ thống quản lý bí mật hoặc môi trường triển khai.
+This example assumes `dataSource` is configured and the `product` table contains data. Never put real usernames/passwords directly in source code; connection settings are normally loaded from a secrets manager or deployment environment.
 
-**Lưu ý về vị trí `return`:** dù phương thức trả về ngay trong khối `try`, Java vẫn chạy thao tác `close()` cho các tài nguyên trước khi trả kết quả. Đối tượng `Product` đã được tạo trong bộ nhớ nên có thể dùng an toàn sau khi `ResultSet` và `Connection` đóng.
+**Note on `return` placement:** even though the method returns inside the `try` block, Java still executes `close()` on all declared resources before returning the value. Because the `Product` object has already been constructed in memory, it can be safely used after `ResultSet` and `Connection` are closed.
 
-## 7. Giải phóng tài nguyên bằng try-with-resources
+## 7. Releasing Resources with try-with-resources
 
-JDBC thường gắn với tài nguyên giới hạn: phiên DBMS, socket mạng, cursor, bộ đệm, statement handle và vị trí trong connection pool. Bỏ quên đóng tài nguyên có thể dẫn tới tình trạng **hết kết nối khả dụng**, tăng bộ nhớ dùng hoặc để giao dịch giữ khóa quá lâu.
+JDBC typically ties into bounded resources: DBMS sessions, network sockets, cursors, buffers, statement handles, and connection pool slots. Forgetting to close resources can cause **connection pool exhaustion**, rising memory consumption, or transactions holding locks for too long.
 
-`try-with-resources` là cơ chế Java tự gọi `close()` với đối tượng triển khai `AutoCloseable`. `Connection`, `Statement` và `ResultSet` đều hỗ trợ cơ chế này.
+`try-with-resources` is Java's mechanism for automatically calling `close()` on objects implementing `AutoCloseable`. `Connection`, `Statement`, and `ResultSet` all support this mechanism.
 
 ~~~java
 try (Connection c = dataSource.getConnection();
      PreparedStatement ps = c.prepareStatement(sql);
      ResultSet rs = ps.executeQuery()) {
     while (rs.next()) {
-        // Đọc dữ liệu.
+        // Read data.
     }
 }
-// Thứ tự đóng: rs -> ps -> c (ngược thứ tự khởi tạo).
+// Closing order: rs -> ps -> c (reverse of initialization order).
 ~~~
 
-Trong ví dụ rút gọn, truy vấn không có placeholder vì `executeQuery()` được gọi ngay trong phần khởi tạo `ResultSet`. Với câu SQL có tham số, hãy gán bằng `setXxx()` trước khi gọi `executeQuery()`; do đó cú pháp `try` lồng nhau ở mục 6 thường dễ đọc hơn.
+In this compact example, the query has no placeholders because `executeQuery()` is called directly inside the `ResultSet` resource declaration. For SQL with parameters, bind them using `setXxx()` before calling `executeQuery()`; thus, the nested `try` blocks shown in section 6 are usually more readable.
 
-**Thứ tự và quyền sở hữu cần phân biệt:**
+**Closing order and ownership distinctions:**
 
-| Tình huống | Ai đóng tài nguyên? |
+| Situation | Who Closes the Resource? |
 | --- | --- |
-| Repository tự gọi `dataSource.getConnection()` | Repository đóng `ResultSet`, `PreparedStatement` và `Connection` đã mượn. |
-| Service tạo `Connection` rồi truyền xuống nhiều DAO | Service đóng `Connection` sau khi các DAO hoàn thành; mỗi DAO đóng statement/result set do mình tạo. |
-| `ResultSet` được tạo từ `PreparedStatement` | Thường đóng `ResultSet` trước khi đóng `PreparedStatement`. |
-| Kết nối thuộc connection pool | `close()` thường hoàn trả đối tượng logic về pool; vẫn phải gọi đúng hạn. |
+| Repository calls `dataSource.getConnection()` itself | Repository closes `ResultSet`, `PreparedStatement`, and the borrowed `Connection`. |
+| Service creates `Connection` and passes it to multiple DAOs | Service closes `Connection` after the DAOs finish; each DAO closes the statements/result sets it creates. |
+| `ResultSet` created from `PreparedStatement` | Normally close `ResultSet` before closing `PreparedStatement`. |
+| Connection from a connection pool | `close()` typically returns the logical handle to the pool; must still be called promptly. |
 
-Một số driver tự đóng `ResultSet` khi đóng `Statement` liên quan, và đóng `Connection` cũng thường giải phóng tài nguyên con; **không nên chỉ dựa vào đóng tài nguyên cha** để che giấu việc quản lý sai vòng đời. Việc đóng tường minh từng tài nguyên giúp mã có thứ tự rõ ràng và dễ phát hiện lỗi.
+Some drivers automatically close child `ResultSet` instances when the parent `Statement` closes, and closing `Connection` often releases child resources too; **do not rely on closing parent resources** to hide improper lifecycle management. Explicitly closing each resource keeps the order clear and makes bugs easier to spot.
 
-Khi phần thân `try` và việc đóng tài nguyên cùng phát sinh ngoại lệ, Java giữ ngoại lệ chính và ghi các lỗi đóng ở `getSuppressed()`. Đây là một ưu điểm của `try-with-resources` so với nhiều khối `finally` thủ công.
+If both the `try` body and resource closing throw exceptions, Java preserves the primary exception and attaches closing exceptions under `getSuppressed()`. This is a major advantage of `try-with-resources` over nested manual `finally` blocks.
 
-## 8. Xử lý SQLException và giao dịch trong luồng JDBC
+## 8. Handling SQLException and Transactions in the JDBC Flow
 
-Mở kết nối, chuẩn bị SQL, gán tham số, thực thi và đọc kết quả đều có thể ném `SQLException`. Ngoại lệ cung cấp thông tin kỹ thuật như:
+Opening connections, preparing SQL, binding parameters, executing statements, and reading results can all throw `SQLException`. The exception provides technical details such as:
 
-- `getMessage()`: mô tả lỗi do driver cung cấp.
-- `getSQLState()`: mã SQLState để phân loại nhóm lỗi theo chuẩn/triển khai.
-- `getErrorCode()`: mã lỗi riêng của nhà cung cấp DBMS.
-- `getNextException()`: chuỗi ngoại lệ JDBC bổ sung, nếu có.
+- `getMessage()`: error description provided by the driver.
+- `getSQLState()`: SQLState code classifying the error per standard/implementation.
+- `getErrorCode()`: vendor-specific DBMS error code.
+- `getNextException()`: chained additional JDBC exceptions, if any.
 
-Ví dụ chặn lỗi ở ranh giới ứng dụng:
+Example catching errors at an application boundary:
 
 ~~~java
 try {
     ProductRepository.Product result = repository.findById(42L);
-    // Sử dụng kết quả.
+    // Use result.
 } catch (SQLException error) {
     System.err.println("SQLState: " + error.getSQLState());
-    System.err.println("Mã lỗi DBMS: " + error.getErrorCode());
-    // Ghi log theo chính sách ứng dụng rồi thông báo phù hợp cho người dùng.
+    System.err.println("DBMS error code: " + error.getErrorCode());
+    // Log per application policy and notify caller appropriately.
     throw error;
 }
 ~~~
 
-Không nên tiết lộ toàn bộ thông tin kết nối, truy vấn có dữ liệu nhạy cảm hoặc thông báo lỗi hệ thống cho người dùng cuối. Ngoài ra, không nuốt `SQLException` rồi trả danh sách trống: khi đó tầng gọi khó phân biệt “không có dữ liệu” với “đã lỗi truy vấn”.
+Never expose full connection details, queries containing sensitive data, or raw system error messages to end users. Also, do not swallow `SQLException` and return an empty list: callers would be unable to distinguish "no data found" from "query failed."
 
-### Auto-commit liên quan gì tới luồng xử lý?
+### How Does Auto-commit Relate to the Processing Flow?
 
-Theo mặc định, các kết nối JDBC mới thường bật `autoCommit=true`: mỗi câu lệnh SQL sẽ được commit khi câu lệnh **hoàn tất** theo ngữ nghĩa JDBC. Với truy vấn trả `ResultSet`, việc hoàn tất có thể gắn với việc tiêu thụ hoặc đóng kết quả. Đối với thao tác ghi nhiều bước cần cùng thành công hoặc cùng thất bại, phải xác định ranh giới giao dịch thủ công hoặc dùng transaction manager.
+By default, new JDBC connections normally start with `autoCommit=true`: each SQL statement is committed when it **completes** according to JDBC semantics. For queries returning a `ResultSet`, completion may coincide with consuming or closing the result. For multi-step write operations that must succeed or fail together, you must define transaction boundaries manually or use a transaction manager.
 
-Ví dụ đơn giản cho **hai câu lệnh cập nhật trong một giao dịch**, trên cùng `Connection`:
+Simple example of **two update statements in one transaction**, on the same `Connection`:
 
 ~~~java
 try (Connection c = dataSource.getConnection()) {
     c.setAutoCommit(false);
     try {
-        // Thực thi SQL A bằng PreparedStatement tạo từ c.
-        // Thực thi SQL B bằng PreparedStatement tạo từ c.
+        // Execute SQL A using a PreparedStatement created from c.
+        // Execute SQL B using a PreparedStatement created from c.
         c.commit();
     } catch (SQLException | RuntimeException failure) {
         try {
@@ -358,36 +358,36 @@ try (Connection c = dataSource.getConnection()) {
 }
 ~~~
 
-Đây là phác thảo để minh họa vai trò của kết nối; trong mã dùng connection pool còn cần quản lý việc khôi phục trạng thái (`autoCommit`, isolation...) và xử lý trường hợp `rollback` thất bại theo hợp đồng của pool. **Không dựa vào `Connection.close()` như cách thay thế `commit()/rollback()`**, vì trạng thái giao dịch còn mở khi đóng có thể được xử lý khác nhau theo driver/pool.
+This outline illustrates the role of the connection; in code using a connection pool, you also need to manage restoring state (`autoCommit`, isolation, etc.) and handle `rollback` failures according to the pool's contract. **Do not rely on `Connection.close()` as a substitute for `commit()/rollback()`**, because open transaction state at close time may be handled differently depending on the driver/pool.
 
-## 9. Các lỗi thường gặp khi ghép các bước
+## 9. Common Mistakes When Putting the Steps Together
 
-| Hiện tượng | Nguyên nhân có thể xảy ra | Cách khắc phục |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `SQLException: No suitable driver` | Chưa có driver phù hợp hoặc JDBC URL sai | Kiểm tra dependency driver, JDBC URL và cách nạp driver. |
-| `SQLException` khi đọc cột | Tên cột/alias sai hoặc dùng getter không tương thích | Kiểm tra cột thực tế của `SELECT`, dùng alias rõ ràng. |
-| Đọc kết quả trước khi gọi `next()` | Con trỏ `ResultSet` chưa nằm trên dòng hợp lệ | Dùng `if (rs.next())` hoặc `while (rs.next())`. |
-| Kết quả có `0` dù cột nullable | Dùng `getInt()` cho SQL `NULL` | Gọi `wasNull()` ngay sau getter, hoặc dùng kiểu nullable phù hợp. |
-| Đọc dữ liệu sau khi phương thức đã trả về | Trả `ResultSet` khi statement/connection đã đóng | Ánh xạ sang DTO/POJO khi tài nguyên còn mở. |
-| Pool hết kết nối | Quên đóng `Connection` hoặc giữ kết nối quá lâu | Dùng `try-with-resources`, giới hạn phạm vi thao tác, điều tra leak. |
-| `executeQuery()` dùng cho `UPDATE` | Chọn sai API thực thi | Dùng `executeUpdate()` để nhận số dòng tác động. |
-| Lỗi tham số `?` | Đánh số từ 0, thiếu tham số hoặc sai kiểu | Đánh số từ 1, gán đủ tham số và dùng `setXxx` đúng kiểu. |
-| Giao dịch bị commit/rollback ngoài ý muốn | Nhiều DAO tự thay đổi trạng thái hoặc đóng cùng một `Connection` | Xác định rõ tầng sở hữu giao dịch và vòng đời kết nối. |
-| Truy vấn kéo dài hoặc tải quá nhiều dữ liệu | Không giới hạn tập kết quả; phụ thuộc cách fetch của driver | Chọn cột cần thiết, phân trang, cân nhắc query timeout/fetch size và lập chỉ mục. |
+| `SQLException: No suitable driver` | Missing matching driver or wrong JDBC URL | Check driver dependency, JDBC URL, and driver loading. |
+| `SQLException` when reading a column | Wrong column name/alias or incompatible getter | Verify actual `SELECT` columns and use clear aliases. |
+| Reading results before calling `next()` | `ResultSet` cursor is not yet on a valid row | Use `if (rs.next())` or `while (rs.next())`. |
+| Result is `0` despite nullable column | Calling `getInt()` on SQL `NULL` | Call `wasNull()` immediately after the getter, or use an appropriate nullable type. |
+| Reading data after method returns | Returning `ResultSet` after statement/connection closed | Map to DTOs/POJOs while resources are open. |
+| Pool connection exhaustion | Forgot to close `Connection` or held connection too long | Use `try-with-resources`, narrow operation scope, investigate leaks. |
+| Using `executeQuery()` for `UPDATE` | Wrong execution API chosen | Use `executeUpdate()` to get affected row count. |
+| `?` parameter error | 0-based indexing, missing parameters, or type mismatch | Use 1-based indexing, bind all parameters, and match `setXxx` types. |
+| Transaction committed/rolled back unexpectedly | Multiple DAOs alter state or close the same `Connection` | Define clear transaction ownership and connection lifecycle layers. |
+| Slow queries or excessive data loading | Unbounded result sets; driver fetch behavior | Select required columns, paginate, consider query timeout/fetch size and indexing. |
 
-Khi cần giới hạn thời gian thực thi, có thể gọi `ps.setQueryTimeout(seconds)`, nhưng mức độ hỗ trợ/cách hủy truy vấn có thể khác theo driver. Với dữ liệu lớn, `setFetchSize(...)` là một gợi ý; hãy kiểm tra hành vi thực tế của DBMS thay vì mặc định tất cả driver đều streaming.
+When you need to limit execution time, you can call `ps.setQueryTimeout(seconds)`, though driver support and cancellation behavior vary. For large datasets, `setFetchSize(...)` is a hint; verify your DBMS's actual behavior rather than assuming every driver streams.
 
-## 10. Bài thực hành: đọc nhiều sản phẩm và đóng tài nguyên đúng cách
+## 10. Practice Exercise: Reading Multiple Products and Properly Closing Resources
 
-Từ bảng `product` ở mục 6, hãy viết phương thức `findWithMinimumPrice(DataSource dataSource, BigDecimal minimum)` trả danh sách sản phẩm có giá không thấp hơn `minimum`. Các yêu cầu:
+Using the `product` table from section 6, write a method `findWithMinimumPrice(DataSource dataSource, BigDecimal minimum)` returning a list of products whose price is at least `minimum`. Requirements:
 
-1. Lấy một `Connection` từ `DataSource`, tạo `PreparedStatement` với điều kiện `price >= ?`.
-2. Gán `minimum` bằng `setBigDecimal(1, minimum)`.
-3. Gọi `executeQuery()`, dùng `while (rs.next())` để duyệt toàn bộ dòng.
-4. Ánh xạ từng dòng thành `Product`, thêm vào `List<Product>`; không trả trực tiếp `ResultSet`.
-5. Dùng `try-with-resources` để đảm bảo `ResultSet`, `PreparedStatement` và `Connection` được đóng ngay cả khi có ngoại lệ.
+1. Acquire a `Connection` from `DataSource` and create a `PreparedStatement` with `price >= ?`.
+2. Bind `minimum` with `setBigDecimal(1, minimum)`.
+3. Call `executeQuery()` and use `while (rs.next())` to iterate over all rows.
+4. Map each row to a `Product` and add it to `List<Product>`; do not return `ResultSet` directly.
+5. Use `try-with-resources` to ensure `ResultSet`, `PreparedStatement`, and `Connection` are closed even if an exception occurs.
 
-Một cách triển khai phần trọng tâm:
+Core implementation example:
 
 ~~~java
 public List<Product> findWithMinimumPrice(BigDecimal minimum)
@@ -414,19 +414,19 @@ public List<Product> findWithMinimumPrice(BigDecimal minimum)
 }
 ~~~
 
-Đoạn này được đặt **bên trong `ProductRepository`** ở mục 6 và cần bổ sung import `java.util.List` cùng `java.util.ArrayList`. Khi không có sản phẩm phù hợp, phương thức trả danh sách rỗng; khi SQL xảy ra lỗi, nó ném `SQLException` để tầng gọi xử lý.
+This method goes **inside `ProductRepository`** from section 6 and requires importing `java.util.List` and `java.util.ArrayList`. When no products match, the method returns an empty list; when a SQL error occurs, it throws `SQLException` for the caller to handle.
 
-Bạn có thể tự kiểm tra bằng cách chủ động tạo lỗi SQL (ví dụ đổi tên cột thành tên không tồn tại), quan sát ngoại lệ, rồi xác nhận connection pool vẫn nhận lại kết nối. Nếu thêm phần ghi dữ liệu nhiều bước, hãy bổ sung xử lý giao dịch trước khi trả kết nối.
+You can test this yourself by intentionally introducing a SQL error (e.g., changing a column name to a nonexistent one), observing the exception, and verifying that the connection pool still receives the connection back. If you add multi-step writes, add transaction handling before returning the connection.
 
-## 11. Ghi nhớ trình tự thực thi
+## 11. Remembering the Execution Sequence
 
-Mỗi khi viết mã JDBC, hãy tự trả lời:
+Every time you write JDBC code, ask yourself:
 
-- **Kết nối được lấy từ đâu?** `DriverManager` hay `DataSource`, và ai sở hữu quyền đóng nó?
-- **Câu SQL và tham số là gì?** Dùng `PreparedStatement`, gán đúng số thứ tự và kiểu của `?`.
-- **Đang đọc hay ghi?** Dùng `executeQuery()` và `ResultSet` cho tập kết quả, `executeUpdate()` cho số dòng được tác động.
-- **Đọc kết quả ra sao?** Gọi `next()` trước các getter, xử lý trường hợp không có dòng, SQL `NULL` và ánh xạ dữ liệu vào đối tượng Java.
-- **Tài nguyên được giải phóng khi nào?** Đóng `ResultSet`, `Statement`, `Connection` theo đúng quyền sở hữu, ưu tiên `try-with-resources`.
-- **Nếu lỗi hoặc có nhiều thao tác ghi thì sao?** Để ngoại lệ được xử lý minh bạch; đặt `commit/rollback` trong ranh giới giao dịch phù hợp.
+- **Where does the connection come from?** `DriverManager` or `DataSource`, and who owns closing it?
+- **What are the SQL and parameters?** Use `PreparedStatement`, binding `?` with the right 1-based index and type.
+- **Is it a read or write?** Use `executeQuery()` and `ResultSet` for result rows, `executeUpdate()` for affected row counts.
+- **How are results read?** Call `next()` before getters, handle empty results and SQL `NULL`, and map data into Java objects.
+- **When are resources released?** Close `ResultSet`, `Statement`, and `Connection` according to ownership, preferring `try-with-resources`.
+- **What if errors occur or multiple writes exist?** Propagate or handle exceptions transparently; place `commit/rollback` inside appropriate transaction boundaries.
 
-**Cốt lõi của luồng JDBC:** *lấy `Connection` → chuẩn bị và truyền tham số qua `PreparedStatement` → thực thi SQL → duyệt `ResultSet` nếu có → đóng tài nguyên đúng thứ tự*. Hiểu rõ từng bước giúp viết những phương thức truy cập dữ liệu an toàn về vòng đời tài nguyên và dễ mở rộng lên DAO, repository hoặc framework giao dịch sau này.
+**Core of the JDBC flow:** *obtain `Connection` → prepare and bind parameters via `PreparedStatement` → execute SQL → iterate `ResultSet` if present → close resources in the proper order*. Mastering each step helps you write resource-safe data access methods that scale cleanly to DAOs, repositories, or transaction frameworks later on.

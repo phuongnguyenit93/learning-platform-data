@@ -1,141 +1,141 @@
-# Chẩn đoán endpoint, profile và thông tin cấu hình Maven hiệu lực khi dùng Sonatype Nexus Repository
+# Diagnosing Endpoints, Profiles, and Effective Maven Configuration with Sonatype Nexus Repository
 
-## 1. Mục tiêu và tình huống thực tế
+## 1. Objectives and Real-World Context
 
-Trong hệ thống dùng **Sonatype Nexus Repository** để quản lý và phân phối artifact, Maven có thể đọc dependency qua một **group repository** như `maven-public`, Nexus proxy truy xuất Maven Central hoặc kho ngoài, còn pipeline CI/CD đẩy JAR lên **hosted repository** `maven-releases` hay `maven-snapshots`. Khi các cấu hình này được sử dụng cùng nhau, câu hỏi “Maven đang gọi URL nào?” không thể trả lời chỉ bằng cách mở `pom.xml`.
+In environments using **Sonatype Nexus Repository** to manage and distribute artifacts, Maven may read dependencies via a **group repository** such as `maven-public`, Nexus proxies access Maven Central or external repositories, and CI/CD pipelines push JARs to **hosted repositories** `maven-releases` or `maven-snapshots`. When these configurations work together, "Which URL is Maven calling?" cannot be answered merely by opening `pom.xml`.
 
-Một project có thể khai báo Maven Central trong POM nhưng được mirror về Nexus qua `settings.xml`. Một profile chỉ được kích hoạt trên laptop nhưng không active trên CI khiến Maven dùng repository khác. Hoặc người dùng có password đúng nhưng `<server><id>` không khớp mirror ID, dẫn đến HTTP 401.
+A project may declare Maven Central in its POM yet get mirrored to Nexus via `settings.xml`. A profile may be activated on a laptop but inactive in CI, causing Maven to use a different repository. Or a user may have the right password while `<server><id>` fails to match the mirror ID, resulting in HTTP 401.
 
-Bài học trong chương **Maven client** giúp bạn:
+This lesson in the **Maven client** chapter helps you:
 
-1. Tìm đúng các nguồn cấu hình Maven đang sử dụng, kể cả trong CI.
-2. Đọc `help:effective-settings`, `help:effective-pom` và `help:active-profiles`.
-3. Phân biệt endpoint đọc dependency/plugin, mirror, credential và endpoint deploy.
-4. Tái hiện request bằng local Maven repository riêng để loại trừ cache cũ.
-5. Chẩn đoán sai profile, URL, 401/403, 404, lỗi TLS, offline mode và lỗi plugin.
+1. Locate every configuration source Maven is using, including inside CI.
+2. Read `help:effective-settings`, `help:effective-pom`, and `help:active-profiles`.
+3. Distinguish dependency/plugin read endpoints, mirrors, credentials, and deploy endpoints.
+4. Reproduce requests with an isolated local Maven repository to eliminate stale cache effects.
+5. Diagnose wrong profiles, URLs, 401/403, 404, TLS errors, offline mode, and plugin errors.
 
-Các URL `nexus.example.org` và tên kho/tài khoản trong bài là ví dụ giả định. Hãy thay bằng cấu hình thực và kiểm tra hành vi tương ứng với Maven, Maven Help Plugin và Nexus Repository version đang chạy.
+URLs like `nexus.example.org` and repository/account names in this lesson are illustrative. Substitute your actual configuration and verify behavior against the running Maven, Maven Help Plugin, and Nexus Repository versions.
 
-## 2. Bản đồ các nguồn cấu hình Maven
+## 2. Map of Maven Configuration Sources
 
-| Nguồn | Vị trí thường gặp | Có thể thay đổi gì? |
+| Source | Typical Location | What Can It Change? |
 | --- | --- | --- |
-| **Project POM** | `pom.xml`, các module | Dependencies, plugin, repositories, pluginRepositories, profile, distributionManagement |
-| **Parent POM / Super POM** | Từ quan hệ kế thừa và mặc định của Maven | Dependency/plugin management và repository mặc định |
-| **Global settings** | Thư mục cài Maven `conf/settings.xml` | Mirror, server, HTTP proxy, profile |
-| **User settings** | `~/.m2/settings.xml` | Mirror, server, proxy, profile của user |
-| **Settings tùy chọn** | `-s /path/to/settings.xml`, `-gs /path/to/global-settings.xml` | Thay đường dẫn settings mặc định tương ứng |
-| **Cấu hình project** | `.mvn/maven.config`, `.mvn/jvm.config`, Maven Wrapper | Các CLI/JVM options và Maven distribution |
-| **CLI / môi trường** | `-P`, `-D`, `-o`, `-U`, `JAVA_HOME`, môi trường CI | Profile, properties, offline/update flags, JDK |
-| **Local repository** | Thường `~/.m2/repository` hoặc `-Dmaven.repo.local=...` | Artifact/plugin đã tải và metadata cache cục bộ |
+| **Project POM** | `pom.xml`, modules | Dependencies, plugins, repositories, `pluginRepositories`, profiles, `distributionManagement` |
+| **Parent POM / Super POM** | Via inheritance and Maven defaults | Dependency/plugin management and default repositories |
+| **Global settings** | Maven install dir `conf/settings.xml` | Mirrors, servers, HTTP proxies, profiles |
+| **User settings** | `~/.m2/settings.xml` | User-specific mirrors, servers, proxies, profiles |
+| **Custom settings** | `-s /path/to/settings.xml`, `-gs /path/to/global-settings.xml` | Overrides corresponding default settings paths |
+| **Project config** | `.mvn/maven.config`, `.mvn/jvm.config`, Maven Wrapper | CLI/JVM options and Maven distribution |
+| **CLI / environment** | `-P`, `-D`, `-o`, `-U`, `JAVA_HOME`, CI environment | Profiles, properties, offline/update flags, JDK |
+| **Local repository** | Typically `~/.m2/repository` or `-Dmaven.repo.local=...` | Downloaded artifacts/plugins and local metadata cache |
 
-Maven hợp nhất settings toàn cục và settings người dùng; với các trường xung đột, **user settings thường có ưu tiên cao hơn**. Còn POM inheritance, active profiles, mirror matching và plugin resolution có quy tắc riêng. Không nên suy ra một thứ tự ưu tiên tuyến tính duy nhất áp dụng cho mọi trường.
+Maven merges global and user settings; for conflicting fields, **user settings generally take precedence**. Meanwhile, POM inheritance, active profiles, mirror matching, and plugin resolution each follow their own rules. Do not assume a single linear precedence order applies to all fields.
 
-**Maven Wrapper** `./mvnw` có thể gọi phiên bản khác `mvn` trên PATH. `.mvn/maven.config` có thể chèn tùy chọn vào mọi lần chạy dự án. Vì vậy hai máy chạy cùng commit vẫn có thể dùng settings, JDK, active profiles và local cache khác nhau.
+**Maven Wrapper** `./mvnw` can invoke a different version than `mvn` on `PATH`. `.mvn/maven.config` can inject flags into every project invocation. Thus two machines running the same commit can still use different settings, JDKs, active profiles, and local caches.
 
-### 2.1. Chuỗi từ POM tới URL gọi thực tế
+### 2.1. Chain from POM to Actual Called URL
 
 ```mermaid
 flowchart TD
     A["pom.xml + parent POM + active profiles"] --> B["Repositories / pluginRepositories"]
     S["Global/user settings + CLI + .mvn config"] --> C["Maven effective configuration"]
     B --> C
-    C --> D{"Có mirror khớp repository ID?"}
-    D -- Có --> E["Dùng mirror endpoint, ví dụ Nexus group"]
-    D -- Không --> F["Dùng URL repository gốc"]
-    E --> G["Credential theo mirror ID"]
-    F --> H["Credential theo repository ID nếu cần"]
+    C --> D{"Mirror matching repository ID?"}
+    D -- Yes --> E["Use mirror endpoint, e.g. Nexus group"]
+    D -- No --> F["Use original repository URL"]
+    E --> G["Credentials by mirror ID"]
+    F --> H["Credentials by repository ID if needed"]
     G --> I["Maven local cache + network request"]
     H --> I
 ```
 
-Đây là sơ đồ khái niệm. Tại một thời điểm Maven có thể cần resolve dependency, parent POM, plugin hoặc metadata; request thực tế còn phụ thuộc cache và chính sách release/snapshot.
+This is a conceptual diagram. At any moment Maven may need to resolve a dependency, parent POM, plugin, or metadata; actual HTTP requests also depend on cache state and release/snapshot policies.
 
-### 2.2. Phân biệt các phần tử thường bị nhầm
+### 2.2. Distinguishing Commonly Confused Elements
 
-| Phần tử | Vai trò | Ví dụ |
+| Element | Role | Example |
 | --- | --- | --- |
-| `<repositories>` | Nguồn tải dependency | Repository ID `central` hoặc `company-maven` |
-| `<pluginRepositories>` | Nguồn tải Maven build plugins | Plugin repository ID `company-plugins` |
-| `<mirrors>` | Chuyển hướng repository khớp `mirrorOf` | Central được mirror về Nexus group |
-| `<servers>` | Credential gắn với ID endpoint được chọn | `nexus-public` hoặc `nexus-releases` |
-| `<profiles>` | Cấu hình chỉ hoạt động khi profile được kích hoạt | `company-nexus` |
-| `<distributionManagement>` | Khai báo đích deploy release/snapshot | Hosted `maven-releases` |
-| Local repository | Nơi Maven lưu artifact/plugin cục bộ | `~/.m2/repository` |
+| `<repositories>` | Dependency download sources | Repository ID `central` or `company-maven` |
+| `<pluginRepositories>` | Maven build plugin download sources | Plugin repository ID `company-plugins` |
+| `<mirrors>` | Redirects repositories matching `mirrorOf` | Central mirrored to Nexus group |
+| `<servers>` | Credentials bound to the selected endpoint ID | `nexus-public` or `nexus-releases` |
+| `<profiles>` | Configuration active only when the profile is enabled | `company-nexus` |
+| `<distributionManagement>` | Declares release/snapshot deploy destinations | Hosted `maven-releases` |
+| Local repository | Where Maven stores artifacts/plugins locally | `~/.m2/repository` |
 
-**Mirror không tự thay đích deploy**; `distributionManagement` và account publish vẫn cần được cấu hình riêng. Cũng không nên nhầm **Maven local repository** với **Nexus repository** hoặc proxy cache của Nexus.
+**A mirror does not automatically change the deploy target**; `distributionManagement` and publish accounts must still be configured separately. Also avoid confusing the **Maven local repository** with a **Nexus repository** or Nexus proxy cache.
 
-## 3. Chọn đúng endpoint trong Nexus
+## 3. Selecting the Right Endpoint in Nexus
 
-| URL minh họa | Loại Nexus repository | Mục đích |
+| Illustrative URL | Nexus Repository Type | Purpose |
 | --- | --- | --- |
-| `https://nexus.example.org/repository/maven-public/` | Maven group | Đọc dependency, parent POM và plugin qua tập member |
-| `https://nexus.example.org/repository/maven-central-proxy/` | Maven proxy | Proxy tới Maven Central và lưu cache theo yêu cầu |
-| `https://nexus.example.org/repository/maven-releases/` | Maven hosted | Publish hoặc đọc release nội bộ |
-| `https://nexus.example.org/repository/maven-snapshots/` | Maven hosted | Publish hoặc đọc snapshot nội bộ |
+| `https://nexus.example.org/repository/maven-public/` | Maven group | Read dependencies, parent POMs, and plugins across members |
+| `https://nexus.example.org/repository/maven-central-proxy/` | Maven proxy | Proxies Maven Central and caches on demand |
+| `https://nexus.example.org/repository/maven-releases/` | Maven hosted | Publish or read internal releases |
+| `https://nexus.example.org/repository/maven-snapshots/` | Maven hosted | Publish or read internal snapshots |
 
-Maven client có thể dùng group để **resolve**, còn CI dùng hosted để **deploy**. Group thường tập hợp các hosted/proxy member, không phải một bản sao dữ liệu riêng. Nếu group thiếu hosted hoặc proxy phục vụ tọa độ cần dùng, Maven có thể nhận 404 dù URL group hoàn toàn hợp lệ.
+Maven clients typically use the group to **resolve**, while CI uses hosted repositories to **deploy**. A group aggregates hosted/proxy members rather than storing an independent data copy. If the group lacks the hosted or proxy member serving the requested coordinates, Maven can receive a 404 even though the group URL itself is valid.
 
-Ba nơi cần quan sát khi điều tra:
+Three segments to observe during investigation:
 
-- **Client → Nexus:** URL trong log Maven, mirror, credentials và local cache.
-- **Nexus group → member:** hosted/proxy nào chứa artifact? Repository online, policy release/snapshot, quyền và thứ tự member ra sao?
-- **Nexus proxy → upstream:** remote storage, TLS, auth, DNS, cache và trạng thái Maven Central/vendor.
+- **Client → Nexus:** URLs in Maven logs, mirrors, credentials, and local cache.
+- **Nexus group → member:** which hosted/proxy contains the artifact? Are repositories online, and what are the release/snapshot policies, permissions, and member order?
+- **Nexus proxy → upstream:** remote storage, TLS, auth, DNS, cache, and status of Maven Central/vendor.
 
-Nếu developer truy cập Maven Central được nhưng Maven qua Nexus thất bại, lỗi có thể nằm ở **server Nexus → upstream**, không phải Internet của laptop.
+If a developer can reach Maven Central directly while Maven through Nexus fails, the fault may lie on **Nexus server → upstream**, not on the laptop's Internet connection.
 
-## 4. Thu thập chứng cứ về Maven đang chạy
+## 4. Gathering Evidence About the Running Maven Process
 
-### 4.1. Phiên bản Maven và Java
+### 4.1. Maven and Java Versions
 
-Trong thư mục dự án:
+Inside the project directory:
 
 ```bash
 mvn -version
 ```
 
-Nếu dự án dùng Maven Wrapper:
+If the project uses Maven Wrapper:
 
 ```bash
 ./mvnw -version
 ```
 
-Trên Windows có thể dùng `mvnw.cmd`. Ghi Maven version, Java version, working directory và lệnh Maven đầy đủ (bỏ credential). Nếu CI dùng `mvnw` còn developer dùng `mvn`, hãy đối chiếu trước khi sửa repository settings.
+On Windows, use `mvnw.cmd`. Record the Maven version, Java version, working directory, and full Maven command (with credentials stripped). If CI runs `mvnw` while a developer runs `mvn`, align them before changing repository settings.
 
-### 4.2. Settings nào thực sự được dùng?
+### 4.2. Which Settings File Is Actually Used?
 
-Ví dụ CI chạy:
+Suppose CI runs:
 
 ```bash
 mvn -B -ntp -s ./ci/maven-settings.xml clean verify
 ```
 
-Khi đó Maven dùng đường dẫn settings đã chỉ định tương ứng với **working directory của job**, không mặc định dùng file `~/.m2/settings.xml` mà developer vừa sửa. Kiểm tra xem:
+Here Maven uses the specified settings path relative to the **job's working directory**, not the `~/.m2/settings.xml` file the developer just edited. Check:
 
-1. Script CI truyền `-s` hoặc `-gs` không?
-2. Đường dẫn tới file có đúng theo thư mục hiện tại?
-3. File này do repository, job template, secret manager hay image runner cung cấp?
-4. Có tùy chọn Maven từ `.mvn/maven.config` hay môi trường thực thi không?
-5. Có profile `-P`, `-D`, `-o` hoặc `-U` được thêm ở một bước khác không?
+1. Does the CI script pass `-s` or `-gs`?
+2. Is the file path valid relative to the current working directory?
+3. Is this file supplied by the repository, job template, secret manager, or runner image?
+4. Are Maven options injected via `.mvn/maven.config` or the runtime environment?
+5. Are `-P`, `-D`, `-o`, or `-U` added in another step?
 
-Không in toàn bộ biến môi trường CI để kiểm tra, vì có thể lộ token/password. Với secrets, chỉ xác nhận nguồn inject và tên biến.
+Do not dump all CI environment variables to inspect settings, as that can expose tokens/passwords. For secrets, verify only the injection source and variable names.
 
-### 4.3. Bảng chứng cứ chẩn đoán
+### 4.3. Diagnostic Evidence Table
 
-| Cần thu thập | Câu hỏi cần trả lời |
+| What to Collect | Questions to Answer |
 | --- | --- |
-| Lệnh thực chạy | Maven/Wrapper? `-s`? `-P`? `-D`? Offline? |
-| Effective settings | Mirror, server ID, proxy, activeProfiles nào? |
-| Effective POM | Repo, pluginRepo, version và profile nào sau khi hợp nhất? |
-| Active profiles | Điều kiện kích hoạt thực tế có đúng không? |
-| URL request | Maven thực gọi Nexus hay Central/vendor? |
-| Loại request | Dependency, plugin, parent POM, deploy hay script ngoài Maven? |
+| Exact command executed | `mvn` or Wrapper? `-s`? `-P`? `-D`? Offline? |
+| Effective settings | Which mirrors, server IDs, proxies, and `activeProfiles`? |
+| Effective POM | Which repos, pluginRepos, versions, and profiles after merging? |
+| Active profiles | Do activation conditions actually match? |
+| Request URL | Did Maven actually call Nexus or Central/vendor? |
+| Request type | Dependency, plugin, parent POM, deploy, or non-Maven script? |
 | HTTP status | 401/403, 404, timeout, TLS, cached failure? |
-| Cache | Artifact đã nằm trong local Maven repository hay proxy cache chưa? |
+| Cache | Is the artifact already in the local Maven repo or proxy cache? |
 
-## 5. Xem cấu hình hiệu lực với Maven Help Plugin
+## 5. Inspecting Effective Configuration with Maven Help Plugin
 
-### 5.1. Effective settings
+### 5.1. Effective Settings
 
 ```bash
 mvn -B -ntp -s ./ci/maven-settings.xml \
@@ -143,9 +143,9 @@ mvn -B -ntp -s ./ci/maven-settings.xml \
   -Doutput=./effective-settings.xml
 ```
 
-Kết quả giúp kiểm tra mirror, server IDs, proxy và các profile từ settings. Bảo vệ tệp này như dữ liệu **có thể nhạy cảm**: một số cấu hình hay plugin có thể hiển thị thông tin nội bộ hoặc credential; không commit hoặc đăng log đầy đủ công khai.
+The output lets you inspect mirrors, server IDs, proxies, and profiles from settings. Protect this file as **potentially sensitive data**: certain configurations or plugins may expose internal details or credentials; do not commit it or post full logs publicly.
 
-Ví dụ cần tìm:
+Example snippet to look for:
 
 ```xml
 <mirrors>
@@ -160,11 +160,11 @@ Ví dụ cần tìm:
 </activeProfiles>
 ```
 
-Nếu mirror mong muốn không xuất hiện, kiểm tra lại đúng file settings, tham số `-s/-gs` và Maven version. Nếu mirror xuất hiện, điều đó chỉ xác nhận **cấu hình được nhận**, chưa chắc nó khớp repo ID trong request bị lỗi.
+If the expected mirror is missing, re-check the settings file path, `-s/-gs` flags, and Maven version. If the mirror appears, that confirms **the configuration was loaded**, though not yet that it matches the repository ID of the failing request.
 
 ### 5.2. Effective POM
 
-Trong project có POM hợp lệ:
+In a project with a valid POM:
 
 ```bash
 mvn -B -ntp -s ./ci/maven-settings.xml \
@@ -172,7 +172,7 @@ mvn -B -ntp -s ./ci/maven-settings.xml \
   -Doutput=./effective-pom.xml
 ```
 
-Khi plugin version hỗ trợ, có thể bật verbose để tìm nguồn của một số khai báo:
+When supported by the plugin version, enable verbose mode to trace declaration origins:
 
 ```bash
 mvn -B -ntp -s ./ci/maven-settings.xml \
@@ -180,28 +180,28 @@ mvn -B -ntp -s ./ci/maven-settings.xml \
   -Doutput=./effective-pom-verbose.xml
 ```
 
-Kiểm tra `repositories`, `pluginRepositories`, `distributionManagement`, dependency management và plugin versions. **Effective POM có thể vẫn ghi Central** dù Maven thực gọi Nexus nhờ mirror: mirror được chọn ở tầng resolution, vì vậy phải kiểm chứng bằng effective settings và log request.
+Check `repositories`, `pluginRepositories`, `distributionManagement`, dependency management, and plugin versions. **The effective POM may still show Central** even when Maven actually contacts Nexus via a mirror: mirror selection happens at the resolution layer, so verify using effective settings and request logs.
 
-### 5.3. Active profiles
+### 5.3. Active Profiles
 
 ```bash
 mvn -B -ntp -s ./ci/maven-settings.xml help:active-profiles
 ```
 
-Hoặc kích hoạt profile theo chủ đích:
+Or explicitly activate a profile:
 
 ```bash
 mvn -B -ntp -s ./ci/maven-settings.xml \
   -Pcompany-nexus help:active-profiles
 ```
 
-Profile có thể được kích hoạt qua `-P`, `<activeProfiles>` trong settings, hoặc `<activation>` theo property/JDK/OS/file và các điều kiện hỗ trợ. Nếu ID không tồn tại trong nguồn mà Maven đọc, chỉ truyền `-P` không thể tạo repository mới; hãy xem warning và danh sách active profiles thực tế.
+Profiles can be activated via `-P`, `<activeProfiles>` in settings, or `<activation>` conditions (property/JDK/OS/file, etc.). If an ID does not exist in any source Maven reads, passing `-P` alone cannot create a new repository; inspect warnings and the actual list of active profiles.
 
-**Lưu ý:** Các goal Help Plugin cũng phải được Maven resolve như plugin bình thường. Nếu plugin chưa có trong local cache, một Maven client đang lỗi mạng/mirror có thể không tải được cả `help:effective-settings`. Khi đó bắt đầu từ file cấu hình và log request đầu tiên thay vì kết luận nội dung POM sai.
+**Note:** Help Plugin goals must also be resolved by Maven like normal plugins. If the plugin is not in the local cache, a Maven client with broken networking/mirror config may fail to download `help:effective-settings` itself. In that case, start from the raw config files and initial request logs instead of concluding the POM is invalid.
 
-## 6. Chẩn đoán mirrorOf và credential server ID
+## 6. Diagnosing mirrorOf and Credential Server IDs
 
-### 6.1. Mirror đến Nexus group
+### 6.1. Mirroring to a Nexus Group
 
 ```xml
 <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0">
@@ -215,20 +215,20 @@ Profile có thể được kích hoạt qua `-P`, `<activeProfiles>` trong setti
 </settings>
 ```
 
-Với `mirrorOf=*`, Maven thay các repository phù hợp bằng endpoint Nexus này khi resolve. Nó có thể phục vụ cả dependency và plugin nếu group có đúng member; không tự thêm upstream vendor còn thiếu vào Nexus group.
+With `mirrorOf=*`, Maven replaces matching repositories with this Nexus endpoint during resolution. It can serve both dependencies and plugins if the group contains the right members; it does not automatically add missing vendor upstreams to the Nexus group.
 
-| Mẫu mirrorOf | Ý nghĩa |
+| mirrorOf Pattern | Meaning |
 | --- | --- |
-| `*` | Match các repository Maven |
-| `central` | Match repository **ID** `central` |
-| `external:*` | Match các remote repo ngoài loại localhost/file |
-| `*,!special-repo` | Match đa số, trừ repository ID `special-repo` |
+| `*` | Matches Maven repositories |
+| `central` | Matches repository **ID** `central` |
+| `external:*` | Matches remote repos other than localhost/`file:` |
+| `*,!special-repo` | Matches most repos, excluding repository ID `special-repo` |
 
-Pattern liên quan HTTP external repositories phụ thuộc Maven version. **mirrorOf so khớp ID, không phải URL**. Với nhiều mirror, quy tắc chọn phải được kiểm tra theo phiên bản Maven đang chạy; tránh chồng các rule mơ hồ.
+Patterns targeting external HTTP repositories depend on Maven version. **`mirrorOf` matches IDs, not URLs**. When multiple mirrors exist, selection rules must be verified for the running Maven version; avoid overlapping, ambiguous rules.
 
-### 6.2. Server ID phải khớp endpoint Maven đã chọn
+### 6.2. Server ID Must Match the Endpoint Selected by Maven
 
-Với mirror ID `nexus-maven-public`, khai báo credentials tương ứng:
+For mirror ID `nexus-maven-public`, declare matching credentials:
 
 ```xml
 <servers>
@@ -240,13 +240,13 @@ Với mirror ID `nexus-maven-public`, khai báo credentials tương ứng:
 </servers>
 ```
 
-Hai biến môi trường là placeholder cho secret được cấp an toàn. Nếu chỉ có `<server><id>central</id>` trong settings nhưng Maven chọn mirror `nexus-maven-public`, credential có thể không được áp dụng dù username/password đúng.
+The two environment variables are placeholders for securely provisioned secrets. If settings only has `<server><id>central</id>` while Maven selects mirror `nexus-maven-public`, credentials will not be applied even if the username/password are valid.
 
-Với repository **không có mirror**, credential được tra theo repository ID. Với **deploy**, credential cần khớp ID của `distributionManagement` (xem phần 8), không phải mirror đọc.
+For a repository **without a mirror**, credentials are looked up by the repository ID. For **deploy**, credentials must match the ID in `distributionManagement` (see section 8), not the read mirror.
 
-## 7. Chẩn đoán Maven profiles có chứa repository
+## 7. Diagnosing Maven Profiles Containing Repositories
 
-Có thể dùng một profile settings để bổ sung nguồn Maven. Đây là **phương án cấu hình riêng** với mirror wildcard ở phần 6:
+A settings profile can be used to add Maven sources. This is a **separate configuration approach** from the wildcard mirror in section 6:
 
 ```xml
 <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0">
@@ -276,23 +276,23 @@ Có thể dùng một profile settings để bổ sung nguồn Maven. Đây là 
 </settings>
 ```
 
-Profile được khai báo trong `<profiles>` **chưa chắc active**; ở ví dụ trên, `<activeProfiles>` kích hoạt nó. Cấu hình profile bổ sung repository, **không ép mọi URL đi qua Nexus như mirrorOf wildcard**. Khi tổ chức yêu cầu kiểm soát hoàn toàn nguồn tải, cần đánh giá mirror và egress policy.
+A profile declared in `<profiles>` is **not necessarily active**; in the example above, `<activeProfiles>` activates it. Profile configuration adds repositories—it **does not force every URL through Nexus like a wildcard `mirrorOf`**. When the organization requires strict control of all download sources, evaluate mirrors and egress policies.
 
-Những nguyên nhân profile khác nhau giữa laptop và CI:
+Reasons a profile behaves differently between a laptop and CI:
 
-- Job không truyền `-Pcompany-nexus`, hoặc dùng settings không có `<activeProfiles>` tương ứng.
-- `<activation>` phụ thuộc JDK, OS, property hoặc file khác giữa máy.
-- Parent POM và POM project khai báo profile cùng ID/khác nguồn; phải kiểm tra cách Maven hợp nhất.
-- `activeByDefault` không đồng nghĩa luôn active khi có profile khác được kích hoạt.
-- Maven version, `.mvn/maven.config` hoặc tham số CI khác.
+- The job does not pass `-Pcompany-nexus`, or uses settings without the corresponding `<activeProfiles>`.
+- `<activation>` depends on JDK, OS, property, or file conditions that differ across machines.
+- Both parent POM and project POM define profiles with the same ID/different sources; check how Maven merges them.
+- `activeByDefault` does not remain active once another profile is explicitly activated.
+- Different Maven versions, `.mvn/maven.config`, or CI flags.
 
-Nếu profile `company-nexus` xuất hiện trong effective settings nhưng vắng trong `help:active-profiles`, cần kiểm tra **cơ chế kích hoạt**; việc profile có định nghĩa không đồng nghĩa Maven đã đưa nội dung của nó vào mô hình dùng để build.
+If profile `company-nexus` appears in effective settings yet is absent from `help:active-profiles`, check its **activation mechanism**; being defined does not mean Maven merged its contents into the active build model.
 
-## 8. Phân biệt dependency resolution, plugin resolution và deploy
+## 8. Distinguishing Dependency Resolution, Plugin Resolution, and Deploy
 
-### 8.1. Dependency khác plugin ở nguồn truy xuất
+### 8.1. Dependencies Differ from Plugins in Download Sources
 
-Một Maven project thường khai báo dependencies trong `<dependencies>`:
+A Maven project typically declares dependencies under `<dependencies>`:
 
 ```xml
 <dependencies>
@@ -304,13 +304,13 @@ Một Maven project thường khai báo dependencies trong `<dependencies>`:
 </dependencies>
 ```
 
-Dependencies có thể lấy từ `<repositories>` sau khi Maven áp dụng active profiles, mirror và các policy. **Build plugins** như Maven Compiler Plugin hoặc Maven Surefire Plugin thường được resolve theo `<pluginRepositories>`; plugin cũng có dependencies riêng.
+Dependencies are fetched from `<repositories>` after Maven applies active profiles, mirrors, and policies. **Build plugins** such as Maven Compiler Plugin or Maven Surefire Plugin are resolved from `<pluginRepositories>`; plugins also carry their own dependencies.
 
-Một tình huống điển hình: Maven tải JAR bình thường nhưng lỗi `PluginResolutionException` hay “No plugin found for prefix”. Khi đó không nên chỉ xem `repositories`; cần đối chiếu `pluginRepositories`, mirror, group membership, version plugin và cache. Nếu `mirrorOf=*` đúng, cả nguồn dependency và plugin thường được chuyển qua cùng Nexus group, nhưng group đó vẫn cần phục vụ đủ artifact plugin liên quan.
+A classic case: Maven downloads JARs fine yet fails with `PluginResolutionException` or "No plugin found for prefix." In that situation, do not look only at `<repositories>`; check `pluginRepositories`, mirrors, group membership, plugin versions, and caches. With a valid `mirrorOf=*`, both dependency and plugin sources route through the same Nexus group, though that group must still serve the required plugin artifacts.
 
-### 8.2. Deploy sử dụng endpoint riêng
+### 8.2. Deploy Uses a Separate Endpoint
 
-Phát hành nội bộ bằng Maven Deploy Plugin thường sử dụng `<distributionManagement>` trong POM:
+Internal publishing with Maven Deploy Plugin typically uses `<distributionManagement>` in the POM:
 
 ```xml
 <distributionManagement>
@@ -325,17 +325,17 @@ Phát hành nội bộ bằng Maven Deploy Plugin thường sử dụng `<distri
 </distributionManagement>
 ```
 
-Trong `settings.xml`, thông tin xác thực publish cần có `<server>` ID `nexus-releases` hoặc `nexus-snapshots` tùy bản được deploy. **Mirror resolve không tự thay URL deploy**. Nếu `mvn verify` thành công nhưng `mvn deploy` báo 401/403, phải kiểm tra credential và quyền publish trên **hosted**, version policy và redeploy policy; không cấp quyền ghi vào group/proxy để khắc phục.
+In `settings.xml`, publish credentials need `<server>` IDs `nexus-releases` or `nexus-snapshots` matching the build being deployed. **A download mirror does not alter the deploy URL**. If `mvn verify` succeeds yet `mvn deploy` returns 401/403, inspect deploy credentials, publish permissions on the **hosted** repo, version policy, and redeploy policy; never grant write permissions on a group or proxy to fix it.
 
-Maven `-SNAPSHOT` còn có cách quản lý metadata và tên tệp timestamped. Tọa độ snapshot khai báo trong POM có thể không trùng hoàn toàn tên file vật lý trong hosted repository; hãy kiểm tra metadata khi chẩn đoán lỗi snapshot.
+Maven `-SNAPSHOT` builds also use metadata and timestamped filenames. Snapshot coordinates in a POM may not match the exact physical filename in the hosted repository; inspect metadata when troubleshooting snapshot errors.
 
-## 9. Kiểm chứng endpoint thực bằng local Maven repository cô lập
+## 9. Verifying the Real Endpoint with an Isolated Local Maven Repository
 
-Một lần build thành công trên laptop chưa chứng minh Nexus đang phục vụ gói: Maven có thể lấy artifact/plugin từ `~/.m2/repository` mà không gửi request mạng.
+A successful build on a laptop does not prove Nexus is serving the package: Maven can pull artifacts/plugins from `~/.m2/repository` without sending network requests.
 
-### 9.1. Tạo settings chẩn đoán tối thiểu
+### 9.1. Create Minimal Diagnostic Settings
 
-Ví dụ lưu tệp `settings-diagnostic.xml` tại thư mục làm việc, đã thay domain giả định bằng Nexus thật:
+Example `settings-diagnostic.xml` saved in the working directory, replacing the placeholder domain with your real Nexus:
 
 ```xml
 <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0">
@@ -349,9 +349,9 @@ Ví dụ lưu tệp `settings-diagnostic.xml` tại thư mục làm việc, đã
 </settings>
 ```
 
-Đây là cấu hình đọc cho môi trường không yêu cầu đăng nhập. Nếu Nexus yêu cầu xác thực, thêm `<servers>` chứa ID mirror và secret phù hợp, theo quy trình bảo vệ mật khẩu. Tệp thử chỉ có mục đích chẩn đoán; trong CI, ưu tiên chính **settings hiệu lực của job** cần điều tra để không che giấu lỗi do settings khác nhau.
+This is a read configuration for environments not requiring login. If Nexus requires authentication, add `<servers>` with the mirror ID and matching secret per password protection practices. This test file is for diagnostics only; in CI, prioritize investigating the **job's actual effective settings** so you do not hide differences between settings files.
 
-### 9.2. Dùng một plugin đã chỉ rõ phiên bản
+### 9.2. Use a Plugin with an Explicit Version
 
 ```bash
 mvn -B -ntp -s ./settings-diagnostic.xml \
@@ -361,22 +361,22 @@ mvn -B -ntp -s ./settings-diagnostic.xml \
   -Dtransitive=false
 ```
 
-Lệnh tải artifact demo `commons-lang3:3.14.0`. Maven cũng có thể tải Maven Dependency Plugin và dependencies của chính plugin, nên log không chỉ chứa một request POM/JAR.
+This downloads demo artifact `commons-lang3:3.14.0`. Maven may also download Maven Dependency Plugin and its own dependencies, so logs will contain more than a single POM/JAR request.
 
-- `-Dmaven.repo.local=./.m2-diagnostic` dùng local repository tạm riêng, giúp kiểm tra kết nối thực.
-- `-Dtransitive=false` hạn chế lấy dependency bắc cầu của **artifact mục tiêu**, không loại bỏ dependency của Maven plugin đang chạy.
-- `-B` chạy batch mode, `-ntp` tắt download progress.
-- Chỉ chọn version plugin và thư viện đã được phê duyệt, có thực trong nguồn Nexus đang kiểm tra.
+- `-Dmaven.repo.local=./.m2-diagnostic` uses an isolated temporary local repository to test live connectivity.
+- `-Dtransitive=false` skips transitive dependencies of the **target artifact**, without skipping dependencies of the running Maven plugin itself.
+- `-B` runs in batch mode; `-ntp` suppresses download progress output.
+- Choose only approved plugin and library versions that actually exist in the Nexus source under test.
 
-Không xóa local repository thực của developer hoặc proxy cache production để “bắt Maven tải lại”. Sau kiểm tra có thể dọn thư mục chẩn đoán nếu chắc chắn không có job khác sử dụng.
+Do not delete developers' real local repositories or production proxy caches to "force Maven to re-download." Clean up the diagnostic directory afterward once sure no other job uses it.
 
-### 9.3. Đối chiếu ba loại bằng chứng
+### 9.3. Cross-Check Three Types of Evidence
 
-1. **Log Maven:** Có dòng tải từ `https://nexus.example.org/repository/maven-public/` không? Có chuyển sang Central ngoài ý muốn không?
-2. **Nexus:** Repository group/member có phục vụ đúng package không? Nếu qua proxy, asset đã cache và log có thông tin upstream không?
-3. **Nội dung:** Tệp POM/JAR được tải thành công, có thể xác minh checksum nếu mục tiêu kiểm tra tính toàn vẹn?
+1. **Maven logs:** Do lines show downloads from `https://nexus.example.org/repository/maven-public/`? Does anything fall back to Central unexpectedly?
+2. **Nexus:** Does the group/member serve the expected package? If via a proxy, was the asset cached and do logs show upstream activity?
+3. **Content:** Were POM/JAR files downloaded cleanly, and can checksums be verified when integrity checks are part of the goal?
 
-Để kiểm tra HTTP độc lập với Maven, có thể dùng GET tới một POM được biết là tồn tại:
+To test HTTP independently of Maven, issue a GET to a POM known to exist:
 
 ```bash
 curl --fail --location --show-error \
@@ -385,13 +385,13 @@ curl --fail --location --show-error \
   'https://nexus.example.org/repository/maven-public/org/apache/commons/commons-lang3/3.14.0/commons-lang3-3.14.0.pom'
 ```
 
-Nếu endpoint yêu cầu Basic Auth, có thể dùng `curl --user USERNAME` để nhập password tương tác (khi client hỗ trợ), tránh chèn password vào lệnh hoặc URL. Với PowerShell, dùng `curl.exe` nếu `curl` là alias khác. Không tắt kiểm tra TLS.
+If the endpoint requires Basic Auth, use `curl --user USERNAME` to enter the password interactively (where supported), avoiding embedding passwords in commands or URLs. In PowerShell, use `curl.exe` if `curl` is an alias. Never disable TLS verification.
 
-**HTTP 200 qua curl** chỉ chứng minh URL có thể trả nội dung; nó không chứng minh Maven đang dùng đúng settings, profile và server ID. Cần phối hợp với log và ba goal Help Plugin.
+**HTTP 200 from curl** proves only that the URL can return content; it does not prove Maven is using the right settings, profiles, and server IDs. Pair it with Maven logs and the three Help Plugin goals.
 
-## 10. Dùng debug log có kiểm soát
+## 10. Using Debug Logs Under Control
 
-Nếu các bước trên chưa làm rõ nguồn URL, có thể dùng Maven debug flag:
+If the steps above do not clarify the target URL, use Maven's debug flag:
 
 ```bash
 mvn -X -B -ntp -s ./settings-diagnostic.xml \
@@ -399,134 +399,132 @@ mvn -X -B -ntp -s ./settings-diagnostic.xml \
   validate
 ```
 
-Lệnh `validate` thường không bắt buộc tải dependency; nó chỉ giúp xem một phần quá trình startup/configuration. Khi cần debug download, chạy goal thật sự resolve dependency hoặc plugin (như ví dụ phần 9) trong môi trường bảo vệ log.
+`validate` does not normally trigger dependency downloads; it only reveals part of startup/configuration. To debug downloads, run a goal that actually resolves dependencies or plugins (as in section 9) in an environment with protected logs.
 
-**Log `-X` có thể chứa dữ liệu nhạy cảm** từ URL, properties, plugin, header hoặc extension. Chỉ bật tại phạm vi phù hợp, kiểm duyệt log trước khi chia sẻ; không tự động đưa raw debug log vào artifact CI công khai.
+**`-X` logs can expose sensitive data** from URLs, properties, plugins, headers, or extensions. Enable only when scoped appropriately and sanitize logs before sharing; never upload raw debug logs as public CI artifacts.
 
-Các dấu hiệu có ích:
+Useful log indicators:
 
-| Dấu hiệu trong log | Phân tích ban đầu |
+| Log Signal | Initial Analysis |
 | --- | --- |
-| `Using mirror nexus-maven-public for central` | Maven đã chọn mirror khi resolve repo ID `central` |
-| Request tới Maven Central dù cần Nexus | Có thể mirror chưa áp dụng, settings sai hoặc plugin/script tự gọi ngoài Resolver |
-| `401 Unauthorized` | Kiểm tra thông tin xác thực, `server id` và endpoint thực được gọi |
-| `403 Forbidden` | Kiểm tra quyền read/publish, policy, repository/member và user |
-| `404 Not Found` | Path, artifact version, group member, version policy hoặc cache âm |
-| `PKIX path building failed` | Chứng chỉ/CA/JDK trust store của client hoặc upstream cần kiểm tra |
-| `Unknown host` / `Connect timed out` | DNS, firewall, proxy và hướng kết nối |
-| `Non-resolvable parent POM` | Kiểm tra parent coordinates, relativePath, profile và repository resolution |
-| `No plugin found for prefix` | Kiểm tra pluginRepositories, plugin metadata và mirror |
-| `was not found ... during a previous attempt` | Có thể liên quan cache kết quả tải thất bại của Maven |
+| `Using mirror nexus-maven-public for central` | Maven selected the mirror while resolving repo ID `central` |
+| Request to Maven Central when Nexus is expected | Mirror did not apply, wrong settings, or plugin/script bypassed Resolver |
+| `401 Unauthorized` | Check credentials, `server id`, and the actual endpoint called |
+| `403 Forbidden` | Check read/publish permissions, policies, repository/members, and user |
+| `404 Not Found` | Path, artifact version, group member, version policy, or negative cache |
+| `PKIX path building failed` | Client or upstream certificate/CA/JDK truststore needs checking |
+| `Unknown host` / `Connect timed out` | DNS, firewall, proxy, and network reachability |
+| `Non-resolvable parent POM` | Check parent coordinates, `relativePath`, profile, and repository resolution |
+| `No plugin found for prefix` | Check `pluginRepositories`, plugin metadata, and mirrors |
+| `was not found ... during a previous attempt` | Likely related to Maven's cached failed download state |
 
-Thông báo chỉ là dấu hiệu, không thay thế quan sát URL và request thật. Phân biệt **Maven → Nexus** với **Nexus → Maven Central/vendor upstream** để xác định đúng đầu mối xử lý mạng/TLS.
+Messages are indicators only, not substitutes for inspecting actual URLs and requests. Separate **Maven → Nexus** from **Nexus → Maven Central/vendor upstream** to pinpoint which hop owns the network/TLS issue.
 
-## 11. Lỗi do local cache, offline mode và update policy
+## 11. Errors Caused by Local Cache, Offline Mode, and Update Policy
 
-### 11.1. Local Maven repository và kết quả thất bại đã cache
+### 11.1. Local Maven Repository and Cached Failures
 
-Khi Maven không tìm được artifact, local repository có thể lưu dấu trạng thái như tệp `.lastUpdated`. Những lần chạy tiếp theo có thể sử dụng kết quả cũ theo update policy, không lập tức gọi lại repository. Kiểm tra đúng `-Dmaven.repo.local`, path artifact và profile/endpoint trước khi kết luận Nexus không cập nhật.
+When Maven fails to find an artifact, the local repository can store status markers like `.lastUpdated`. Subsequent runs may reuse that cached failure until the update interval elapses, without immediately contacting the repository again. Verify `-Dmaven.repo.local`, artifact paths, and profiles/endpoints before concluding Nexus is out of date.
 
-### 11.2. Tác dụng của `-U`
+### 11.2. Effect of `-U`
 
-`mvn -U` yêu cầu Maven kiểm tra cập nhật theo cơ chế của nó, đặc biệt liên quan snapshot, metadata và lần resolve thất bại; nó có thể hữu ích sau khi upstream phát hành package.
+`mvn -U` asks Maven to check for updates according to its rules, especially for snapshots, metadata, and prior resolution failures; this helps after an upstream package is published.
 
-Tuy nhiên `-U`:
+However, `-U`:
 
-- Không biến artifact chưa tồn tại trên upstream thành artifact có thật.
-- Không sửa quyền `401/403` hay cấu hình mirror sai.
-- Không xóa/invalidate **negative cache tại Nexus proxy**.
-- Không thay thế bước kiểm chứng Maven local repository và version policy.
+- Does not make an unpublished upstream artifact exist.
+- Does not fix `401/403` permissions or a misconfigured mirror.
+- Does not clear/invalidate **negative cache on a Nexus proxy**.
+- Does not replace verifying the Maven local repository and version policies.
 
-Nếu proxy Nexus trước đó cache kết quả 404, cần kiểm tra TTL và dùng cơ chế invalidate/refresh **đúng repository** khi có lý do, quyền và đánh giá tác động.
+If a Nexus proxy previously cached a 404, check the TTL and use targeted invalidation/refresh on **that specific repository** only with justification, permission, and impact assessment.
 
-### 11.3. Offline mode
+### 11.3. Offline Mode
 
-Nếu CLI hoặc `.mvn/maven.config` vô tình thêm `-o`, Maven chạy **offline** và không yêu cầu remote repository dù URL Nexus đúng. Một runner có local cache đầy đủ có thể build thành công trong offline mode, nhưng runner mới thiếu plugin sẽ lỗi. Đây không phải bằng chứng rằng Nexus group hoặc proxy đang hoạt động.
+If the CLI or `.mvn/maven.config` inadvertently includes `-o`, Maven runs **offline** and makes no remote repository requests even when Nexus URLs are configured properly. A runner with a populated local cache can still build offline, while a fresh runner missing plugins will fail. That is not evidence that the Nexus group or proxy is working.
 
-### 11.4. Cùng commit, hai runner cho kết quả khác
+### 11.4. Same Commit, Different Results on Two Runners
 
-Những khác biệt thường gặp: Maven/JDK version, `mvnw` vs `mvn`, settings file/secret injection, active profiles, DNS/TLS trust, local cache và update policy. Tái hiện trong môi trường có Maven/JDK, settings và local repo được kiểm soát thay vì chỉ so sánh nội dung `pom.xml`.
+Common causes of divergence: Maven/JDK versions, `mvnw` vs. `mvn`, settings file/secret injection, active profiles, DNS/TLS trust, local cache, and update policies. Reproduce in an environment with controlled Maven/JDK, settings, and local repo rather than comparing `pom.xml` alone.
 
-## 12. Bảng chẩn đoán lỗi endpoint, profile và cấu hình hiệu lực
+## 12. Diagnostic Table for Endpoint, Profile, and Effective Configuration Errors
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng kiểm tra |
+| Symptom | Common Cause | What to Check |
 | --- | --- | --- |
-| Developer gọi Nexus, CI gọi Central | CI đọc settings khác, mirrorOf không khớp, khác Maven wrapper | So sánh lệnh, `-s`, effective settings và URL trong log |
-| Effective POM hiển thị Central nhưng log gọi Nexus | Mirror settings đang hoạt động | Bình thường nếu mirror/group hợp lệ |
-| Profile repository có định nghĩa nhưng không active | Thiếu `-P`/activeProfiles hoặc activation không đạt | `help:active-profiles`, nguồn profile, JDK/OS/property |
-| Dependency resolve được nhưng Maven plugin báo lỗi | pluginRepositories/mirror/plugin version/cache | Effective POM, log plugin resolution, group members |
-| Maven nhận 401 khi đọc group | Mirror ID khác server ID hoặc credential không được inject | Effective settings, secrets source và user read |
-| `mvn verify` thành công, `mvn deploy` bị 403 | Credential deploy hoặc policy hosted sai | DistributionManagement, server ID deploy, quyền publish/redeploy |
-| Gói vừa xuất bản nhưng Maven vẫn 404 | Coordinates/path sai, snapshot policy, local cache, Nexus negative cache | Kiểm tra upstream/member, metadata TTL và update policy |
-| TLS lỗi ở CI, developer không lỗi | JDK CA/trust store khác hoặc TLS proxy | `mvn -version`, cert chain, cấu hình mạng CI |
-| Request báo timeout | Mạng từ client tới Nexus hoặc từ Nexus tới upstream lỗi | Kiểm tra DNS/route, proxy, log và health hai phía |
-| Maven offline báo plugin thiếu | Có `-o` hoặc cache không đầy đủ | Lệnh, `.mvn/maven.config`, local repo |
-| Group không tìm thấy package nội bộ | Hosted chưa là member, sai version, quyền không đủ | Group membership, endpoint, policy và asset thực |
-| Cùng một project dùng version khác | Dependency management/BOM/profile/version range khác | Effective POM, active profiles, dependency tree |
-| Log nhắc URL ngoài Nexus dù mirror đúng | Plugin, extension hoặc script riêng tự gọi URL | Phân biệt network call ngoài Maven Resolver với dependency resolution |
+| Developer hits Nexus, CI hits Central | CI reads different settings, `mirrorOf` mismatch, different Maven wrapper | Compare commands, `-s`, effective settings, and logged URLs |
+| Effective POM shows Central yet logs hit Nexus | Mirror settings are working | Normal if mirror/group are configured properly |
+| Profile repository defined yet inactive | Missing `-P`/`activeProfiles` or activation condition unmet | `help:active-profiles`, profile source, JDK/OS/properties |
+| Dependencies resolve yet Maven plugin fails | `pluginRepositories`/mirror/plugin version/cache | Effective POM, plugin resolution logs, group members |
+| Maven receives 401 reading group | Mirror ID differs from server ID or secret not injected | Effective settings, secrets source, and read user |
+| `mvn verify` passes, `mvn deploy` gets 403 | Wrong deploy credentials or hosted policy | `distributionManagement`, deploy server ID, publish/redeploy privileges |
+| Package just published yet Maven still gets 404 | Wrong coordinates/path, snapshot policy, local cache, Nexus negative cache | Check upstream/members, metadata TTL, and update policy |
+| TLS fails in CI, passes on developer machine | Different JDK CA/truststore or TLS proxy | `mvn -version`, cert chain, CI network setup |
+| Request times out | Network failure from client to Nexus or Nexus to upstream | Check DNS/routes, proxies, logs, and health on both sides |
+| Maven offline reports missing plugin | `-o` enabled or incomplete cache | Command, `.mvn/maven.config`, local repo |
+| Group cannot find internal package | Hosted missing from group, wrong version, insufficient permissions | Group membership, endpoint, policy, and actual assets |
+| Same project resolves a different version | Different dependency management/BOM/profile/version range | Effective POM, active profiles, dependency tree |
+| Logs mention non-Nexus URL despite valid mirror | Plugin, extension, or custom script calls URL directly | Separate non-Resolver network calls from dependency resolution |
 
-## 13. Tình huống thực hành có đáp án
+## 13. Practice Scenarios with Answers
 
-**Tình huống A.** `pom.xml` không có URL Nexus, effective POM vẫn hiện Maven Central, nhưng log Maven tải từ `maven-public`. Cấu hình có mâu thuẫn không?
+**Scenario A.** `pom.xml` has no Nexus URL, the effective POM still lists Maven Central, yet Maven logs show downloads from `maven-public`. Is the config contradictory?
 
-**Đáp án:** Không nhất thiết. Mirror từ effective settings có thể thay URL tại giai đoạn resolution. Xem `mirrorOf` và dòng Maven chọn mirror.
+**Answer:** Not necessarily. A mirror from effective settings can replace the URL during resolution. Check `mirrorOf` and Maven's mirror-selection log lines.
 
-**Tình huống B.** Mirror ID là `nexus-maven-public`; phần `servers` chỉ có `id=central`. Maven trả 401.
+**Scenario B.** Mirror ID is `nexus-maven-public`; `<servers>` only contains `id=central`. Maven returns 401.
 
-**Đáp án:** Cần server ID phù hợp **mirror ID thực sự được chọn**. Đồng thời kiểm tra secret injection, user status và quyền read trên Nexus group.
+**Answer:** You need a server ID matching **the mirror ID actually selected**. Also verify secret injection, user status, and read permissions on the Nexus group.
 
-**Tình huống C.** Profile `company-nexus` tồn tại trong settings, nhưng `help:active-profiles` không liệt kê nó trên CI.
+**Scenario C.** Profile `company-nexus` exists in settings, yet `help:active-profiles` omits it on CI.
 
-**Đáp án:** Kiểm tra activeProfiles/`-P`, activation conditions, đúng settings file, Maven version và cấu hình CI. Profile chỉ được khai báo chưa đủ để Maven áp dụng repositories của nó.
+**Answer:** Check `activeProfiles`/`-P`, activation conditions, the exact settings file loaded, Maven version, and CI config. Simply defining a profile does not activate its repositories.
 
-**Tình huống D.** `mvn test` trên máy developer thành công; CI fresh runner không tìm được Maven Surefire Plugin.
+**Scenario D.** `mvn test` passes on a developer machine; a fresh CI runner cannot find Maven Surefire Plugin.
 
-**Đáp án:** Developer có thể có plugin cache. Cần so sánh pluginRepositories, mirror, Help Plugin output, plugin version và quyền Nexus; kiểm thử với local repo riêng.
+**Answer:** The developer likely has the plugin cached. Compare `pluginRepositories`, mirrors, Help Plugin outputs, plugin versions, and Nexus permissions; test with an isolated local repo.
 
-**Tình huống E.** Maven `-U` vẫn 404 sau khi vendor vừa publish phiên bản mới qua Nexus proxy.
+**Scenario E.** Maven `-U` still gets 404 after a vendor just published a new version via a Nexus proxy.
 
-**Đáp án:** Kiểm tra artifact có thực ở upstream, Nexus negative cache/metadata cache và local Maven cache. `-U` không trực tiếp invalidate cache của Nexus.
+**Answer:** Check whether the artifact exists upstream, check Nexus negative cache/metadata cache, and check Maven local cache. `-U` does not directly invalidate Nexus caches.
 
-**Tình huống F.** Maven đọc dependency từ `maven-public` thành công nhưng deploy release lên `maven-releases` bị 403.
+**Scenario F.** Maven reads dependencies from `maven-public` cleanly yet deploying a release to `maven-releases` fails with 403.
 
-**Đáp án:** Resolve và deploy có URL và privilege riêng. Kiểm tra distributionManagement, ID của server deploy, account publish và hosted policy. Không cấp quyền ghi cho group để sửa lỗi.
+**Answer:** Resolution and deployment use separate URLs and privileges. Check `distributionManagement`, deploy server ID, publish account, and hosted policy. Never grant write access on the group to fix it.
 
-**Tình huống G.** CI chạy `mvn -o verify` thành công khi Nexus mất mạng.
+**Scenario G.** CI runs `mvn -o verify` successfully while Nexus is unreachable.
 
-**Đáp án:** Kết quả có thể hoàn toàn từ local cache; không chứng minh endpoint Nexus hay proxy upstream vẫn khả dụng.
+**Answer:** The build likely ran entirely from local cache; it does not prove the Nexus endpoint or proxy upstream is available.
 
-## 14. Quy trình điều tra tuần tự
+## 14. Sequential Investigation Procedure
 
-1. **Đọc lệnh chạy thật:** Maven/Wrapper/JDK version, working directory, `-s/-gs`, `-P`, `-o` và các option được nạp từ project/CI.
-2. **Đọc cấu hình hiệu lực:** `help:effective-settings` để kiểm tra mirrors và server IDs; bảo vệ output.
-3. **Xác minh profile:** `help:active-profiles` và điều kiện activation.
-4. **Đọc POM hiệu lực:** `help:effective-pom` để xem repositories, pluginRepositories, deployment và phiên bản plugin/dependency.
-5. **Xác định URL thật:** Phân biệt endpoint resolve (thường là Nexus group) với deploy (hosted), và với upstream của proxy.
-6. **Tái hiện có kiểm soát:** Dùng Maven local repo cô lập để tải một artifact/plugin đã biết, quan sát request và log.
-7. **Khoanh vùng lỗi:** Credential/permission, repository member/policy, local/negative cache, DNS/TLS/network, blob store hoặc upstream.
-8. **Sửa đúng cấu hình và kiểm tra lại:** Lưu thay đổi trong nguồn cấu hình CI/hạ tầng được quản lý, thử cùng bản Maven/JDK và kiểm tra cả đọc dependency lẫn publish nếu nằm trong phạm vi.
+1. **Inspect the actual command:** Maven/Wrapper/JDK versions, working directory, `-s/-gs`, `-P`, `-o`, and options loaded from project/CI.
+2. **Inspect effective settings:** `help:effective-settings` to verify mirrors and server IDs; protect the output.
+3. **Verify profiles:** `help:active-profiles` and activation conditions.
+4. **Inspect effective POM:** `help:effective-pom` to inspect repositories, `pluginRepositories`, deployment config, and plugin/dependency versions.
+5. **Identify real URLs:** distinguish the resolve endpoint (usually Nexus group) from deploy (hosted) and proxy upstream.
+6. **Reproduce under control:** use an isolated local Maven repo to download a known artifact/plugin and observe requests and logs.
+7. **Isolate the fault:** credentials/permissions, repository members/policies, local/negative cache, DNS/TLS/network, blob store, or upstream.
+8. **Fix the right config and re-verify:** store changes in managed CI/infrastructure configuration, test with the same Maven/JDK versions, and verify both reads and publishes if in scope.
 
-Hạn chế xóa hàng loạt Maven cache hoặc Nexus proxy cache trước khi biết tầng lỗi. Một profile inactive hoặc mirror ID sai có thể tạo lỗi giống như repository đang hỏng.
+Avoid bulk-wiping Maven caches or Nexus proxy caches before knowing which layer failed. An inactive profile or mismatched mirror ID can mimic a broken repository.
 
-## 15. Checklist trước khi bàn giao pipeline
+## 15. Pre-Handover Pipeline Checklist
 
-- [ ] Maven/Wrapper và Java version được ghi nhận; working directory đúng.
-- [ ] Đã xác minh file global/user/`-s`/`-gs` thực sự được Maven dùng.
-- [ ] `help:effective-settings` xác nhận mirror và server IDs, output không lộ secrets.
-- [ ] `help:active-profiles` liệt kê đúng profile cần dùng.
-- [ ] `help:effective-pom` được đối chiếu repositories, pluginRepositories và distributionManagement.
-- [ ] URL Maven resolve được điều hướng tới Nexus endpoint được duyệt, không gọi upstream ngoài ý muốn.
-- [ ] Credentials read khớp mirror/repository ID; credentials deploy khớp distributionManagement ID.
-- [ ] Đã thử request end-to-end bằng local Maven repository riêng khi cần.
-- [ ] Đã phân biệt lỗi Maven local cache, Nexus negative cache và lỗi upstream.
-- [ ] Các lỗi 401/403, 404, TLS, timeout, offline mode và plugin resolution có hướng chẩn đoán.
-- [ ] Maven release/snapshot publish tới hosted phù hợp; group/proxy được dùng cho đọc.
-- [ ] Settings, log và báo cáo chẩn đoán được bảo vệ khỏi lộ mật khẩu/token.
+- [ ] Maven/Wrapper and Java versions documented; working directory verified.
+- [ ] Confirmed which global/user/`-s`/`-gs` settings file Maven actually uses.
+- [ ] `help:effective-settings` confirms mirrors and server IDs without exposing secrets.
+- [ ] `help:active-profiles` lists all intended profiles.
+- [ ] `help:effective-pom` verified for repositories, `pluginRepositories`, and `distributionManagement`.
+- [ ] Maven resolution URLs route to approved Nexus endpoints without unintended upstream calls.
+- [ ] Read credentials match mirror/repository ID; deploy credentials match `distributionManagement` ID.
+- [ ] Tested end-to-end requests using an isolated local Maven repository where needed.
+- [ ] Distinguished Maven local cache errors, Nexus negative cache, and upstream errors.
+- [ ] Diagnostic steps documented for 401/403, 404, TLS, timeout, offline mode, and plugin resolution.
+- [ ] Maven releases/snapshots publish to appropriate hosted repos; group/proxy used for reading.
+- [ ] Settings, logs, and diagnostic reports protected against password/token leakage.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-Khi Maven chạy với Sonatype Nexus Repository, **endpoint thực tế** là kết quả của POM, global/user settings, CLI, active profiles, mirror selection và trạng thái local cache. Chỉ đọc `pom.xml` hoặc thấy profile tồn tại chưa đủ để kết luận Maven đang dùng đúng Nexus group.
+When Maven runs with Sonatype Nexus Repository, the **effective endpoint** is the combined result of the POM, global/user settings, CLI flags, active profiles, mirror selection, and local cache state. Reading `pom.xml` or seeing a profile declared is not enough to conclude Maven is hitting the right Nexus group.
 
-Dùng ba goal `help:effective-settings`, `help:active-profiles` và `help:effective-pom` để quan sát cấu hình; sau đó xác minh bằng request tải thật với local repository riêng. Phân biệt mirror phục vụ **đọc dependency/plugin** với distributionManagement phục vụ **deploy lên hosted**, đồng thời bảo vệ credentials và log. Cách chẩn đoán có thứ tự này giúp pipeline Maven đáng tin cậy, dễ kiểm toán và dễ khắc phục sự cố.
-
-
+Use `help:effective-settings`, `help:active-profiles`, and `help:effective-pom` to inspect configuration; then verify with real download requests using an isolated local repository. Separate mirrors for **reading dependencies/plugins** from `distributionManagement` for **deploying to hosted**, while protecting credentials and logs. This ordered diagnostic workflow keeps Maven pipelines reliable, auditable, and straightforward to troubleshoot.

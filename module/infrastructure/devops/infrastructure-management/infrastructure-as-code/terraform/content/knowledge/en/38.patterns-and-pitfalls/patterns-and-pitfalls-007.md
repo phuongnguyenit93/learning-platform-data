@@ -1,223 +1,223 @@
-# Tránh lạm dụng -target, -auto-approve và ignore_changes
+# Avoiding Overuse of `-target`, `-auto-approve`, and `ignore_changes`
 
-## Mục tiêu
+## Objectives
 
-Terraform được thiết kế để so sánh cấu hình mong muốn với state và hạ tầng thực tế, sau đó lập một plan thể hiện toàn bộ thay đổi cần thiết trong phạm vi root module. Một số tùy chọn có thể thay đổi cách Terraform lập plan, yêu cầu xác nhận hoặc xử lý khác biệt giữa cấu hình và giá trị runtime. Dùng chúng thiếu kiểm soát dễ che mất thay đổi liên quan, bỏ qua review hoặc để drift kéo dài.
+Terraform is designed to compare desired configuration against state and real-world infrastructure, then generate a plan showing all changes required within the scope of the root module. Certain flags and arguments alter how Terraform plans, prompts for confirmation, or handles differences between configuration and runtime values. Using them without proper controls easily hides related changes, bypasses review, or lets drift persist unchecked.
 
-Ba cơ chế cần hiểu rõ:
+Three mechanisms must be clearly understood:
 
-- **-target:** giới hạn một lần plan/apply vào resource hoặc module được chỉ định cùng các dependency cần thiết. Đây là công cụ ngoại lệ để xử lý tình huống đặc biệt, không phải cách chia nhỏ triển khai thường ngày.
-- **-auto-approve:** bỏ bước hỏi xác nhận tương tác trước apply. Nó không kiểm tra plan có an toàn, không thay thế approval của tổ chức và không tự thêm policy gate.
-- **lifecycle.ignore_changes:** yêu cầu Terraform bỏ qua khác biệt ở các thuộc tính được chỉ định trong giai đoạn lập kế hoạch cập nhật. Nó chuyển quyền kiểm soát những thuộc tính đó sang một cơ chế khác và có thể che drift.
+- **`-target`:** restricts a plan or apply run to specified resources or modules and their required dependencies. It is an exceptional tool for special situations, not a routine way to split deployments.
+- **`-auto-approve`:** skips the interactive confirmation prompt before `apply`. It does not verify that the plan is safe, does not replace organizational approval, and does not automatically add a policy gate.
+- **`lifecycle.ignore_changes`:** instructs Terraform to ignore differences in specified attributes during update planning. It transfers control over those attributes to another mechanism and can mask drift.
 
-Bài học thuộc module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**. Module hướng dẫn thực hành quản lý hạ tầng bằng Terraform và HCL, từ provider, resource, module đến quy trình plan/apply và đồ thị phụ thuộc; đồng thời giúp bạn bảo vệ state, sử dụng backend và khóa, phát hiện drift, kiểm thử thay đổi và tích hợp CI/CD để triển khai hạ tầng có kiểm soát. Trong chương **Mẫu thiết kế và lỗi thường gặp**, bài này tập trung tránh lạm dụng ba cơ chế trên, hiểu hệ quả đối với dependency graph, review, drift và quy trình triển khai.
+This lesson belongs to the **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM** module. The module teaches practical infrastructure management with Terraform and HCL, from providers, resources, and modules to plan/apply workflows and the dependency graph; it also helps you protect state, use backends and locking, detect drift, test changes, and integrate CI/CD for controlled infrastructure delivery. In the **Patterns and Pitfalls** chapter, this lesson focuses on avoiding overuse of these three mechanisms and understanding their impact on the dependency graph, reviews, drift, and deployment workflows.
 
-Sau khi hoàn thành, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Giải thích vì sao targeted plan không đại diện cho toàn bộ thay đổi trong root module.
-- Nhận biết trường hợp hiếm hoi có thể dùng -target và cách quay lại full plan.
-- Phân biệt -auto-approve với approval gate trong CI/CD hoặc HCP Terraform.
-- Dùng saved plan để review và apply đúng artifact đã được duyệt.
-- Hiểu chính xác thuộc tính nào bị bỏ qua bởi ignore_changes và tác động đến drift.
-- Xác định owner của thuộc tính do autoscaler hoặc controller bên ngoài quản lý.
-- Chọn biện pháp thay thế như -replace, module/state boundary hoặc điều chỉnh ownership.
-- Thiết kế exception có lý do, phạm vi, thời hạn và bằng chứng kiểm chứng.
+- Explain why a targeted plan does not represent all changes in the root module.
+- Recognize the rare cases where `-target` may be warranted and how to return to a full plan.
+- Distinguish `-auto-approve` from approval gates in CI/CD or HCP Terraform.
+- Use saved plans to review and apply the exact approved artifact.
+- Understand precisely which attributes are ignored by `ignore_changes` and its effect on drift.
+- Identify owners of attributes managed by external autoscalers or controllers.
+- Choose alternatives such as `-replace`, module/state boundaries, or ownership adjustments.
+- Design exceptions with clear justification, scope, expiration, and verification evidence.
 
-## Ba cơ chế và rủi ro chính
+## The three mechanisms and their primary risks
 
-| Cơ chế | Thay đổi hành vi nào? | Rủi ro khi lạm dụng |
+| Mechanism | What behavior does it change? | Risk when overused |
 |---|---|---|
-| -target | Giới hạn resource/module được xét cùng dependency cần thiết | Plan không đầy đủ; thay đổi liên quan bị hoãn; state và output có thể chưa phản ánh toàn bộ cấu hình |
-| -auto-approve | Bỏ prompt xác nhận tương tác của Terraform CLI | Apply có thể chạy mà không có người review plan; lỗi trigger/credential có thể dẫn tới thay đổi ngoài ý muốn |
-| ignore_changes | Bỏ qua diff update ở thuộc tính đã chỉ định | Drift hoặc thay đổi bảo mật ở thuộc tính đó không còn được Terraform đề xuất sửa |
+| `-target` | Limits considered resources/modules plus required dependencies | Incomplete plans; related changes deferred; state and outputs may lag behind full configuration |
+| `-auto-approve` | Skips the Terraform CLI interactive confirmation prompt | Applies may run without human plan review; trigger/credential mistakes can cause unintended changes |
+| `ignore_changes` | Ignores update diffs on specified attributes | Drift or security changes on those attributes are no longer flagged for correction by Terraform |
 
-Ba cơ chế giải quyết ba vấn đề khác nhau. Không dùng một cơ chế để bù cho thiếu sót của cơ chế khác. Ví dụ, -target không thay thế module boundary; -auto-approve không thay thế approval; ignore_changes không thay thế một thiết kế ownership rõ ràng.
+These three mechanisms solve three different problems. Never use one mechanism to compensate for deficiencies in another. For instance, `-target` does not replace module boundaries; `-auto-approve` does not replace approvals; `ignore_changes` does not replace clear ownership design.
 
-## Vì sao không nên dùng -target như quy trình triển khai thường ngày?
+## Why shouldn't `-target` be used as a routine deployment workflow?
 
-Tùy chọn -target yêu cầu Terraform tập trung vào một địa chỉ resource hoặc module và những dependency cần thiết để xử lý mục tiêu đó. Nó hữu ích trong một số tình huống phục hồi hoặc khi Terraform hướng dẫn xử lý một dependency graph đặc biệt. Tuy nhiên, nó không phải cơ chế tổng quát để chọn một phần thay đổi tùy ý rồi coi kết quả là trạng thái hoàn chỉnh.
+The `-target` option directs Terraform to focus on a specific resource or module address and the dependencies needed to process that target. It is useful in certain recovery situations or when Terraform guides you through a special dependency graph issue. However, it is not a general-purpose mechanism for cherry-picking partial changes and treating the result as complete.
 
-Ví dụ:
+Example:
 
 ~~~bash
 terraform plan -target=aws_instance.api
 ~~~
 
-Terraform có thể đưa vào plan instance và các dependency cần thiết, chẳng hạn subnet hoặc security group mà instance tham chiếu. Những resource khác trong cùng cấu hình có thể không được xét trong lần plan đó, kể cả khi chúng cần thay đổi để đạt trạng thái mong muốn.
+Terraform will include the instance and its required dependencies, such as the subnet or security group referenced by the instance. Other resources in the same configuration may be excluded from that plan, even if they need updates to reach the desired state.
 
-### Những gì targeted plan có thể bỏ sót
+### What a targeted plan can miss
 
-- Thay đổi ở resource khác không nằm trên dependency path của target.
-- Thay đổi cấu hình có liên quan về mặt nghiệp vụ nhưng không được biểu diễn bằng reference trong graph.
-- Drift ở resource không được target.
-- Output hoặc giá trị downstream chưa được cập nhật theo toàn bộ cấu hình.
-- Thay đổi cần thiết ở module khác nhưng không phải dependency của target.
-- Một số vấn đề chỉ xuất hiện khi xét toàn bộ graph và toàn bộ tập resource.
+- Changes to other resources not on the target's dependency path.
+- Configuration changes related in business logic that are not represented via graph references.
+- Drift in untargeted resources.
+- Outputs or downstream values not yet updated across the full configuration.
+- Required changes in other modules that are not dependencies of the target.
+- Issues that only surface when evaluating the complete graph and full resource set.
 
-Terraform thường cảnh báo khi dùng targeting vì plan kết quả có thể không đại diện đầy đủ cho cấu hình. Sau một lần targeted apply, trạng thái tổng thể có thể vẫn chưa hội tụ.
+Terraform warns when targeting is used because the resulting plan may not fully represent the configuration. After a targeted apply, the overall system state may still not have converged.
 
-### Dependency được bao gồm không có nghĩa toàn bộ consumer được bao gồm
+### Including dependencies does not mean including all consumers
 
-Nếu resource A tham chiếu resource B, targeting A thường cần B để A có thể được tạo hoặc cập nhật. Nhưng targeting B không đồng nghĩa mọi resource tiêu thụ B sẽ được đưa vào plan. Đây là lý do targeted plan có thể tạo ra kết quả một phần.
+If resource A references resource B, targeting A generally includes B so A can be created or updated. However, targeting B does not automatically bring every resource consuming B into the plan. That is why a targeted plan can yield partial results.
 
 ~~~mermaid
 flowchart TD
     B[Network resource B] --> A[Application resource A]
     B --> C[Monitoring resource C]
     B --> D[DNS resource D]
-    E[Target A] --> F[Terraform xét A và dependency cần thiết]
-    F -. không tự động bao gồm .-> C
-    F -. không tự động bao gồm .-> D
+    E[Target A] --> F[Terraform evaluates A and required dependencies]
+    F -. does not automatically include .-> C
+    F -. does not automatically include .-> D
 ~~~
 
-Nếu B thay đổi, A, C và D có thể đều cần điều chỉnh. Chỉ target A có thể để C và D chưa được cập nhật.
+If B changes, A, C, and D might all need adjustments. Targeting only A can leave C and D out of date.
 
-## Khi nào -target có thể hợp lý?
+## When can `-target` be justified?
 
-Chỉ xem xét targeting khi có lý do cụ thể và đã hiểu phạm vi tác động. Một số trường hợp:
+Consider targeting only with a specific reason and a clear understanding of blast radius. Some cases include:
 
-1. **Phục hồi sau apply thất bại một phần:** một resource đã tạo thành công nhưng phần còn lại thất bại; cần xử lý một dependency cụ thể sau khi đã đối chiếu remote object với state.
-2. **Khắc phục dependency graph trong tình huống đặc biệt:** Terraform hoặc tài liệu provider yêu cầu một thao tác có phạm vi hẹp để đưa hệ thống về trạng thái có thể lập plan đầy đủ.
-3. **Thay đổi khẩn cấp có phạm vi hẹp:** quy trình incident đã xác định rõ resource cần xử lý, owner chấp thuận và có kế hoạch chạy full plan ngay sau đó.
+1. **Recovering from a partial apply failure:** one resource succeeded while others failed; a specific dependency needs handling after reconciling remote objects against state.
+2. **Resolving a special dependency graph issue:** Terraform or provider documentation directs a narrowly scoped operation to bring the system into a state where a full plan can run.
+3. **Narrowly scoped emergency change:** an incident process identifies the exact resource to address, the owner approves, and a full plan is scheduled immediately afterward.
 
-Ngay cả trong các trường hợp này, target không được xem là hoàn tất toàn bộ lần triển khai. Hãy ghi lý do, resource address, người phê duyệt, plan artifact và bước xác minh tiếp theo.
+Even in these cases, targeting is not considered a complete deployment. Record the reason, resource address, approver, plan artifact, and follow-up verification steps.
 
-### Quy trình targeted operation có kiểm soát
+### Controlled targeted operation workflow
 
-1. Xác định nguyên nhân khiến full plan/apply không thể tiến hành.
-2. Đối chiếu resource từ xa với Terraform state; xác định resource đã tồn tại hay chưa.
-3. Xác định địa chỉ resource chính xác và dependency liên quan.
-4. Tạo targeted plan thành file để review.
-5. Kiểm tra action create/update/delete/replace, input và output.
-6. Xin approval theo quy trình incident/change management.
-7. Apply đúng saved plan đã được review.
-8. Chạy full plan không có -target để phát hiện phần thay đổi còn lại.
-9. Review và xử lý phần chênh lệch cho đến khi full plan phản ánh trạng thái mong muốn.
-10. Ghi lại lý do dùng target và kết quả xác minh.
+1. Identify why a full plan/apply cannot proceed.
+2. Reconcile remote resources against Terraform state; verify whether the resource already exists.
+3. Determine the exact resource address and relevant dependencies.
+4. Generate a targeted plan saved to a file for review.
+5. Inspect create/update/delete/replace actions, inputs, and outputs.
+6. Obtain approval per incident/change management procedures.
+7. Apply the exact reviewed saved plan.
+8. Run a full plan without `-target` to surface remaining changes.
+9. Review and resolve remaining differences until the full plan reflects desired state.
+10. Document the reason for targeting and verification results.
 
-Ví dụ tạo plan giới hạn:
+Example of generating a targeted plan:
 
 ~~~bash
 terraform plan -target=aws_instance.api -out=targeted.tfplan
 terraform show targeted.tfplan
 ~~~
 
-Sau khi review và được duyệt:
+After review and approval:
 
 ~~~bash
 terraform apply targeted.tfplan
 ~~~
 
-Tiếp theo phải tạo full plan:
+Follow immediately with a full plan:
 
 ~~~bash
 terraform plan -out=full-after-target.tfplan
 terraform show full-after-target.tfplan
 ~~~
 
-Full plan là bước kiểm tra bắt buộc để biết còn thay đổi nào chưa được thực hiện. Không mặc định rằng targeted apply thành công có nghĩa toàn bộ cấu hình đã đồng bộ.
+The full plan is a mandatory verification step to reveal any unapplied changes. Never assume a successful targeted apply means the entire configuration is synchronized.
 
-### Tránh dùng -target để chia module thành nhiều đợt
+### Avoid using `-target` to break a module into phases
 
-Nếu nhóm thường xuyên target từng resource để triển khai một hệ thống lớn, hãy xem lại cấu trúc module và state:
+If a team routinely targets individual resources to deploy a large system, revisit the module and state structure:
 
-- Nhóm resource có lifecycle và owner độc lập nên có module hoặc state boundary phù hợp.
-- Resource có dependency rõ nên tham chiếu output/input để Terraform xây dựng graph.
-- Nếu cần orchestration theo giai đoạn, dùng pipeline stage có điều kiện và contract rõ ràng.
-- Nếu nhiều nhóm thay đổi cùng một vùng, xác định ownership và concurrency.
+- Groups of resources with independent lifecycles and owners should have appropriate module or state boundaries.
+- Resources with clear dependencies should reference outputs/inputs so Terraform constructs the graph.
+- When phased orchestration is needed, use conditional pipeline stages and explicit contracts.
+- When multiple teams modify the same area, clarify ownership and concurrency.
 
-Không nên dùng target như một bộ điều phối thủ công thay cho dependency graph. Cách đó khiến người vận hành phải nhớ thứ tự, dễ bỏ sót resource và làm plan khó review.
+Do not use `-target` as a manual orchestrator in place of the dependency graph. That forces operators to memorize ordering, risks skipping resources, and makes plans hard to review.
 
-## Phân biệt -target với -replace
+## Distinguishing `-target` from `-replace`
 
-Hai tùy chọn phục vụ mục đích khác nhau:
+These two options serve different purposes:
 
-| Tùy chọn | Ý nghĩa |
+| Option | Meaning |
 |---|---|
-| -target=ADDRESS | Giới hạn tập resource/module được xét cùng dependency cần thiết |
-| -replace=ADDRESS | Yêu cầu Terraform thay thế một resource cụ thể trong plan |
+| `-target=ADDRESS` | Limits the evaluated set of resources/modules plus required dependencies |
+| `-replace=ADDRESS` | Instructs Terraform to replace a specific resource in the plan |
 
-Nếu mục tiêu là tạo lại một instance bị lỗi hoặc cần thay thế có chủ đích, -replace thường diễn đạt đúng ý định hơn là target resource đó. Ví dụ:
+If the goal is to recreate a broken instance or perform an intentional replacement, `-replace` expresses that intent more accurately than targeting the resource. Example:
 
 ~~~bash
 terraform plan -replace=aws_instance.api -out=replace.tfplan
 terraform show replace.tfplan
 ~~~
 
-Review kỹ việc replacement có gây downtime, đổi IP, mất dữ liệu hoặc làm thay đổi dependency hay không. -replace không phải lệnh “chỉ chạy resource đó”; Terraform vẫn lập plan cho cấu hình đầy đủ và bao gồm các thay đổi liên quan.
+Carefully review whether replacement causes downtime, IP changes, data loss, or dependency ripple effects. `-replace` does not mean “run only this resource”; Terraform still plans the full configuration and includes related changes.
 
-## Vì sao -auto-approve cần được kiểm soát?
+## Why must `-auto-approve` be controlled?
 
-Trong chế độ tương tác, Terraform hiển thị plan rồi yêu cầu người dùng xác nhận trước khi apply. Tùy chọn -auto-approve bỏ prompt đó:
+In interactive mode, Terraform displays the plan and waits for user confirmation before applying. The `-auto-approve` flag skips that prompt:
 
 ~~~bash
 terraform apply -auto-approve
 ~~~
 
-Điều này hữu ích trong automation đã có các lớp review/approval khác. Nhưng nếu pipeline gọi lệnh này trực tiếp sau một trigger không được bảo vệ, Terraform có thể thực hiện thay đổi phá hủy mà không có người xem plan.
+This is useful in automation that already enforces other review and approval layers. However, if a pipeline invokes it directly from an unprotected trigger, Terraform can execute destructive changes without anyone ever reading the plan.
 
--auto-approve chỉ bỏ prompt xác nhận của Terraform CLI. Nó không:
+`-auto-approve` only suppresses the Terraform CLI confirmation prompt. It does not:
 
-- Xác minh plan có đúng mục tiêu nghiệp vụ.
-- Phân biệt resource an toàn với resource production quan trọng.
-- Thay thế code review, change approval hoặc policy-as-code.
-- Bảo đảm credential của pipeline có phạm vi tối thiểu.
-- Bảo đảm plan được tạo từ commit đã được review.
-- Tự kiểm tra quota, chi phí, downtime hoặc data loss.
-- Bảo vệ khỏi một pipeline trigger nhầm branch hoặc artifact cũ.
+- Verify the plan matches business intent.
+- Distinguish safe resources from critical production resources.
+- Replace code review, change approval, or policy-as-code.
+- Guarantee the pipeline's credentials follow least privilege.
+- Guarantee the plan came from a reviewed commit.
+- Automatically check quotas, costs, downtime, or data loss.
+- Protect against triggering on the wrong branch or a stale artifact.
 
-### Prompt của Terraform khác approval của tổ chức
+### Terraform's CLI prompt differs from organizational approval
 
-Prompt CLI là một tương tác tại terminal. Approval của tổ chức là một quyết định có danh tính, quyền hạn, bằng chứng và audit trail. Hai thứ không tương đương.
+A CLI prompt is a terminal interaction. Organizational approval is a decision backed by identity, authority, evidence, and an audit trail. The two are not equivalent.
 
-Một pipeline có thể bỏ prompt CLI nhưng vẫn có manual approval stage, protected environment, policy check và quyền apply riêng. Ngược lại, bỏ prompt mà không có approval gate sẽ loại bỏ một lớp kiểm soát quan trọng.
+A pipeline can skip the CLI prompt while still enforcing manual approval stages, protected environments, policy checks, and isolated apply permissions. Conversely, skipping the prompt with no approval gate removes a critical control layer.
 
-### Không dùng auto-approve trên mọi branch
+### Never use auto-approve across all branches
 
-Một thiết kế thường gặp:
+A common design pattern:
 
-| Sự kiện | Hành vi phù hợp |
+| Event | Appropriate behavior |
 |---|---|
-| Pull request từ branch không tin cậy | Format, validate, test; plan trong context an toàn; không có quyền apply production |
-| Pull request đã mở review | Tạo plan artifact để reviewer xem |
-| Merge vào branch được bảo vệ | Tạo lại plan từ commit đã merge và state hiện tại |
-| Deploy staging | Apply theo policy của môi trường; có thể tự động nếu approval đã được thiết kế trước |
-| Deploy production | Approval độc lập, protected environment và apply identity giới hạn |
-| Incident khẩn cấp | Quy trình break-glass có người chịu trách nhiệm, audit và review sau sự cố |
+| Pull request from an untrusted branch | Format, validate, test; plan in a safe context; no production apply permissions |
+| Pull request open for review | Generate a plan artifact for reviewers to inspect |
+| Merge to a protected branch | Regenerate plan from the merged commit and current state |
+| Staging deployment | Apply per environment policy; can be automatic if pre-approved by design |
+| Production deployment | Independent approval, protected environment, and restricted apply identity |
+| Emergency incident | Break-glass procedure with an accountable operator, audit, and post-incident review |
 
-Không cấp production credential cho code hoặc pipeline có thể bị sửa bởi contributor không đáng tin cậy.
+Never grant production credentials to code or pipelines modifiable by untrusted contributors.
 
-## Saved plan và approval trong CI/CD
+## Saved plans and approvals in CI/CD
 
-Một cách phổ biến để review trước khi apply là tạo saved plan:
+A standard way to review before applying is generating a saved plan:
 
 ~~~bash
 terraform plan -out=tfplan
 terraform show tfplan
 ~~~
 
-Sau khi reviewer hoặc approval gate chấp thuận đúng plan artifact:
+Once reviewers or an approval gate approve that exact plan artifact:
 
 ~~~bash
 terraform apply tfplan
 ~~~
 
-Khi truyền saved plan cho apply, Terraform thực hiện plan đã lưu và không hỏi lại prompt tương tác. Vì vậy, không cần dựa vào -auto-approve để apply một saved plan. Approval phải được thực hiện trước bước apply trong pipeline hoặc hệ thống quản lý thay đổi.
+When passed a saved plan, `apply` executes the saved plan without prompting interactively. Thus, `-auto-approve` is not needed to apply a saved plan. Approvals must happen prior to the `apply` step in the pipeline or change management system.
 
-### Saved plan phải được bảo vệ
+### Saved plans must be protected
 
-Plan file có thể chứa thông tin nhạy cảm và dữ liệu hạ tầng. Xử lý nó như artifact bảo mật:
+Plan files can contain sensitive details and infrastructure metadata. Treat them as security-sensitive artifacts:
 
-- Chỉ người và job cần thiết được đọc.
-- Gắn artifact với commit SHA, workspace, environment và run ID.
-- Không upload vào nơi công khai hoặc log.
-- Dùng retention ngắn và xóa theo policy.
-- Không để job PR không tin cậy thay thế plan artifact của job đặc quyền.
-- Apply đúng artifact đã được review; nếu plan stale hoặc state đã đổi, tạo plan mới và review lại.
+- Allow only authorized users and jobs to read them.
+- Bind artifacts to commit SHA, workspace, environment, and run ID.
+- Never upload them to public locations or raw logs.
+- Enforce short retention and purge per policy.
+- Never allow untrusted PR jobs to overwrite plan artifacts of privileged jobs.
+- Apply the exact reviewed artifact; if the plan is stale or state changed, generate and review a new plan.
 
-Saved plan có thể không còn áp dụng được nếu state thay đổi sau khi plan được tạo. Khi Terraform từ chối apply do plan stale, không tìm cách ép dùng artifact cũ; hãy lập plan mới.
+A saved plan becomes invalid if state changes after plan creation. When Terraform rejects applying a stale plan, never attempt to force the old artifact; generate a fresh plan.
 
-### Ví dụ pipeline hai bước
+### Example two-step pipeline
 
 ~~~text
 Pull request
@@ -226,16 +226,16 @@ Pull request
 Format / validate / tests
     |
     v
-Plan với identity chỉ đọc cần thiết
+Plan with required read-only identity
     |
     v
 Review plan artifact
     |
     v
-Merge vào protected branch
+Merge into protected branch
     |
     v
-Tạo hoặc xác nhận plan gắn với commit đã merge
+Generate or confirm plan tied to merged commit
     |
     v
 Policy checks + cost checks
@@ -244,41 +244,41 @@ Policy checks + cost checks
 Manual approval / protected environment
     |
     v
-Apply đúng saved plan
+Apply exact saved plan
     |
     v
 Post-apply verification
 ~~~
 
-Nếu pipeline tạo plan từ pull request rồi áp dụng plan đó sau khi merge, cần bảo đảm commit và trạng thái state vẫn tương ứng. Một thiết kế an toàn thường tạo lại plan từ commit đã merge, sau đó review/approve đúng artifact cuối cùng.
+If a pipeline plans on a pull request and applies after merge, ensure the commit and state remain aligned. A safer design typically regenerates the plan from the merged commit, then reviews/approves that final artifact.
 
-## Thiết kế auto-apply có kiểm soát
+## Designing controlled auto-apply
 
-Không phải môi trường nào cũng cần manual approval. Một nhóm có thể tự động apply staging hoặc môi trường ephemeral nếu đã giới hạn phạm vi và chấp nhận rủi ro. Điều quan trọng là điều kiện tự động phải được định nghĩa trước.
+Not every environment requires manual approval. A team may auto-apply staging or ephemeral environments if scope is bounded and risk is accepted. What matters is defining automation conditions upfront.
 
-Các điều kiện nên có:
+Recommended conditions:
 
-- Branch được bảo vệ và review bắt buộc.
-- CI workflow được kiểm soát, không nhận credential production từ fork/PR không tin cậy.
-- Plan được lưu và gắn với commit/environment.
-- Policy kiểm tra region, encryption, tags, resource allowlist và cost threshold.
-- Apply role giới hạn theo workspace/account/project.
-- State backend có locking và quyền truy cập thích hợp.
-- Pipeline concurrency ngăn nhiều apply xung đột.
-- Có kiểm tra health và thông báo kết quả sau apply.
-- Có quy trình dừng/rollback hoặc phục hồi khi apply thất bại.
+- Protected branches with mandatory code reviews.
+- Controlled CI workflows that never expose production credentials to untrusted forks/PRs.
+- Saved plans tied to commit and environment.
+- Policy checks validating region, encryption, tags, resource allowlists, and cost thresholds.
+- Apply roles scoped by workspace/account/project.
+- State backends with locking and appropriate access controls.
+- Pipeline concurrency controls preventing conflicting applies.
+- Post-apply health checks and outcome notifications.
+- Stop/rollback or recovery procedures when apply fails.
 
-### Phân tách plan và apply identity
+### Separating plan and apply identities
 
-Plan job thường cần quyền đọc state và đọc các resource cần refresh. Apply job cần quyền thay đổi tài nguyên. Nếu nền tảng cho phép, dùng identity khác nhau để giảm rủi ro khi job plan xử lý mã chưa tin cậy.
+Plan jobs typically need permission to read state and refresh resources. Apply jobs need permission to mutate infrastructure. When supported by the platform, separate identities to reduce risk when plan jobs evaluate untrusted code.
 
-Không chia sẻ một credential quản trị lâu dài giữa mọi pipeline. Ưu tiên OIDC/federation hoặc credential ngắn hạn, giới hạn theo repository, branch, environment và audience.
+Never share a single long-lived administrative credential across all pipelines. Prefer OIDC/federation or short-lived credentials scoped by repository, branch, environment, and audience.
 
-## Hiểu đúng lifecycle.ignore_changes
+## Understanding `lifecycle.ignore_changes` properly
 
-ignore_changes là lifecycle meta-argument trong resource block. Nó yêu cầu Terraform bỏ qua các khác biệt ở thuộc tính đã chỉ định khi lập kế hoạch cập nhật resource. Cơ chế này hữu ích khi một hệ thống khác là owner có chủ đích của một thuộc tính runtime.
+`ignore_changes` is a `lifecycle` meta-argument inside a resource block. It directs Terraform to ignore differences on specified attributes when planning resource updates. This is useful when another system intentionally owns a runtime attribute.
 
-Ví dụ, Terraform tạo Auto Scaling Group với desired capacity ban đầu, sau đó autoscaler điều chỉnh số instance theo tải:
+For example, Terraform creates an Auto Scaling Group with an initial desired capacity, and an autoscaler subsequently adjusts instance counts based on load:
 
 ~~~hcl
 resource "aws_autoscaling_group" "application" {
@@ -299,38 +299,38 @@ resource "aws_autoscaling_group" "application" {
 }
 ~~~
 
-Ở đây Terraform vẫn tạo ASG với giá trị desired_capacity ban đầu. Trong các lần plan cập nhật tiếp theo, Terraform bỏ qua khác biệt của thuộc tính đó để autoscaler có thể điều chỉnh capacity mà không bị Terraform kéo ngược về giá trị cấu hình.
+Here Terraform still creates the ASG with the initial `desired_capacity`. On subsequent update plans, Terraform ignores differences on that attribute so the autoscaler can adjust capacity without Terraform pulling it back to the configured value.
 
-### ignore_changes không bỏ qua mọi thứ
+### `ignore_changes` does not ignore everything
 
-Điều cần nhớ:
+Key facts to remember:
 
-- Nó áp dụng cho các thuộc tính được chỉ định, không tự động bỏ qua mọi thay đổi của resource.
-- Nó tác động tới diff trong giai đoạn update; giá trị cấu hình vẫn được dùng khi tạo resource ban đầu.
-- Các thuộc tính không nằm trong danh sách vẫn được Terraform quản lý bình thường.
-- Nó không bỏ qua lỗi API, lỗi provider hoặc lỗi xác thực cấu hình.
-- Nó không ngăn Terraform destroy resource khi cấu hình loại bỏ resource hoặc lifecycle cho phép xóa.
-- Nó không tự tạo cơ chế quan sát, audit hay bảo mật thay cho owner bên ngoài.
+- It applies only to the specified attributes, not automatically to every change on the resource.
+- It affects diffs during update planning; configured values are still used during initial creation.
+- Unlisted attributes remain managed by Terraform as usual.
+- It does not suppress API errors, provider errors, or configuration validation errors.
+- It does not stop Terraform from destroying the resource if removed from configuration or allowed by lifecycle.
+- It does not provide monitoring, auditing, or security controls in place of the external owner.
 
-### ignore_changes = all
+### `ignore_changes = all`
 
-Terraform hỗ trợ ignore_changes = all để bỏ qua mọi khác biệt thuộc tính trong các lần cập nhật. Resource vẫn được tạo ban đầu theo cấu hình và vẫn có thể bị destroy khi bị loại khỏi cấu hình. Dùng all làm Terraform gần như không còn reconcile các thuộc tính của resource sau khi tạo.
+Terraform supports `ignore_changes = all` to ignore all attribute diffs during updates. The resource is still created initially from configuration and can still be destroyed when removed from configuration. Using `all` means Terraform essentially stops reconciling the resource's attributes after creation.
 
-Đây là lựa chọn rất rộng. Chỉ xem xét khi resource được quản lý hoàn toàn bởi hệ thống khác sau bootstrap và lifecycle/ownership đã được thiết kế rõ. Trong phần lớn trường hợp, chỉ nên ignore một thuộc tính cụ thể.
+This is a very broad setting. Consider it only when a resource is handed over completely to another system after bootstrap and lifecycle/ownership are explicitly designed. In most cases, ignore only specific attributes.
 
-## Khi nào ignore_changes hợp lý?
+## When is `ignore_changes` reasonable?
 
-Một số trường hợp:
+Examples include:
 
-1. **Autoscaler quản lý capacity:** Terraform tạo cấu trúc Auto Scaling Group, autoscaler điều chỉnh desired capacity theo metric.
-2. **Controller quản lý một annotation/label:** Kubernetes controller thêm hoặc cập nhật field được xác định rõ, còn Terraform quản lý phần cấu hình khác.
-3. **Dịch vụ quản lý một giá trị runtime:** một dịch vụ khác cập nhật thuộc tính được xác định là external-owned và không nên bị Terraform ghi đè.
+1. **Autoscaler managing capacity:** Terraform provisions the Auto Scaling Group structure, while an autoscaler adjusts desired capacity from metrics.
+2. **Controller managing an annotation or label:** a Kubernetes controller adds or updates a well-defined field while Terraform manages the rest of the config.
+3. **Service managing a runtime value:** another service updates an explicitly designated external-owned attribute that Terraform should not overwrite.
 
-Mỗi trường hợp phải có owner cụ thể, nguồn dữ liệu chuẩn, cách kiểm tra và quy trình thay đổi. Nếu không có các yếu tố này, ignore_changes dễ trở thành cách che drift.
+Every case must have a concrete owner, authoritative source, inspection method, and change process. Without these, `ignore_changes` easily becomes a way to sweep drift under the rug.
 
-### Không dùng ignore_changes để che lỗi cấu hình
+### Do not use `ignore_changes` to mask configuration errors
 
-Ví dụ không tốt:
+Bad example:
 
 ~~~hcl
 resource "aws_security_group" "application" {
@@ -343,163 +343,163 @@ resource "aws_security_group" "application" {
 }
 ~~~
 
-Nếu một nhóm khác vô tình mở ingress ra Internet, Terraform có thể không đề xuất sửa lại các thuộc tính bị ignore. Điều đó có thể che drift bảo mật nghiêm trọng.
+If another team accidentally opens ingress to the Internet, Terraform may not propose reverting the ignored attributes. This can conceal severe security drift.
 
-Hãy sửa nguồn gây khác biệt nếu:
+Fix the source of the discrepancy when:
 
-- Một người sửa resource ngoài Terraform mà không có ownership contract.
-- Provider trả giá trị khác với cấu hình do bug hoặc normalization.
-- Module đặt default sai hoặc cấu hình không ổn định.
-- Nhiều state cùng quản lý một resource.
-- Một controller thay đổi field mà Terraform vẫn phải kiểm soát.
+- Someone edits a resource outside Terraform without an ownership contract.
+- A provider returns a value different from configuration due to a bug or normalization.
+- A module sets a bad default or unstable expression.
+- Multiple states manage the same resource.
+- A controller modifies a field that Terraform must still control.
 
-Không dùng ignore_changes như cách làm cho plan “xanh” khi chưa hiểu nguyên nhân diff.
+Never use `ignore_changes` merely to make a plan turn “green” before understanding the root cause of a diff.
 
-## Xác định ownership của thuộc tính
+## Defining attribute ownership
 
-Trước khi bỏ qua một thuộc tính, ghi rõ ai là owner của nó:
+Before ignoring an attribute, document who owns it:
 
-| Thuộc tính | Owner | Nguồn chuẩn | Kiểm soát |
+| Attribute | Owner | Authoritative source | Control |
 |---|---|---|---|
-| VPC CIDR | Network Terraform state | HCL và review change | Full plan, policy |
-| ASG desired capacity | Autoscaler | Scaling policy/metrics | Monitoring và autoscaler event |
-| ASG min/max capacity | Platform Terraform state | HCL | Plan và approval |
-| Kubernetes replica count | HPA hoặc GitOps, tùy thiết kế | HPA spec hoặc GitOps repo | Metrics, rollout, audit |
-| Security group ingress | Security/network team | Policy và Terraform code | Security scan, drift detection |
+| VPC CIDR | Network Terraform state | HCL and change review | Full plan, policy |
+| ASG desired capacity | Autoscaler | Scaling policy/metrics | Monitoring and autoscaler events |
+| ASG min/max capacity | Platform Terraform state | HCL | Plan and approval |
+| Kubernetes replica count | HPA or GitOps, by design | HPA spec or GitOps repo | Metrics, rollout, audit |
+| Security group ingress | Security/network team | Policy and Terraform code | Security scan, drift detection |
 
-Không để hai hệ thống cùng là owner của một thuộc tính. Nếu Terraform và autoscaler cùng ghi desired capacity, một hệ thống có thể liên tục đảo ngược thay đổi của hệ thống kia.
+Never allow two systems to co-own the same attribute. If both Terraform and an autoscaler write `desired_capacity`, one system can continuously undo the other's changes.
 
-### Ownership contract cần ghi gì?
+### What should an ownership contract record?
 
-- Tên thuộc tính chính xác và resource address.
-- Hệ thống chịu trách nhiệm thay đổi thuộc tính.
-- Lý do thuộc tính cần được quản lý ngoài Terraform.
-- Phạm vi và thời hạn áp dụng.
-- Cách theo dõi giá trị runtime và phát hiện thay đổi bất thường.
-- Ai được thay đổi ownership hoặc gỡ ignore_changes.
-- Kế hoạch xử lý khi controller bên ngoài ngừng hoạt động.
+- Exact attribute name and resource address.
+- System responsible for modifying the attribute.
+- Reason the attribute must be managed outside Terraform.
+- Scope and effective duration.
+- How runtime values are monitored and abnormal changes detected.
+- Who is authorized to change ownership or remove `ignore_changes`.
+- Contingency plan if the external controller stops working.
 
-Nếu owner bên ngoài không còn hoạt động, cần quyết định chuyển quyền kiểm soát về Terraform và xóa ignore_changes theo một change có review.
+If the external owner is retired, decide how to return control to Terraform and remove `ignore_changes` via a reviewed change.
 
-## ignore_changes và drift detection
+## `ignore_changes` and drift detection
 
-Drift là khác biệt giữa cấu hình/state mong muốn và hạ tầng thực tế. Khi một thuộc tính nằm trong ignore_changes, Terraform chủ động không đề xuất điều chỉnh thuộc tính đó trong plan update. Vì vậy, plan bình thường không còn là bằng chứng đầy đủ rằng thuộc tính runtime đang đúng theo policy.
+Drift is the difference between desired configuration/state and actual infrastructure. When an attribute is listed in `ignore_changes`, Terraform intentionally stops proposing adjustments for it during update plans. Consequently, a normal plan is no longer sufficient proof that the runtime attribute complies with policy.
 
-Muốn kiểm soát thuộc tính external-owned:
+To keep externally owned attributes under control:
 
-- Dùng monitoring/API inventory để quan sát giá trị thực tế.
-- Đặt threshold và alert cho giá trị vượt giới hạn.
-- Kiểm tra controller có đang hoạt động và ghi audit event.
-- Có policy độc lập kiểm tra các invariant bảo mật.
-- Review định kỳ danh sách ignore_changes và owner.
+- Use monitoring/API inventories to observe actual runtime values.
+- Configure thresholds and alerts for out-of-bounds values.
+- Verify the controller is healthy and emitting audit events.
+- Enforce independent policies checking security invariants.
+- Periodically review the list of `ignore_changes` entries and their owners.
 
-Ví dụ: autoscaler có thể điều chỉnh desired capacity, nhưng min_size và max_size vẫn phải được Terraform quản lý. Policy hoặc monitoring cần cảnh báo nếu capacity vượt giới hạn kinh doanh hoặc nếu autoscaler không hoạt động.
+For example, an autoscaler may adjust `desired_capacity`, while `min_size` and `max_size` remain managed by Terraform. Policies or monitoring should alert if capacity breaches business bounds or if the autoscaler stalls.
 
-### Bỏ ignore_changes có kiểm soát
+### Removing `ignore_changes` safely
 
-Khi chuyển ownership về Terraform:
+When returning ownership to Terraform:
 
-1. Xác nhận controller bên ngoài đã dừng ghi thuộc tính.
-2. Đọc giá trị runtime hiện tại.
-3. Quyết định giá trị mong muốn và cập nhật HCL.
-4. Xóa đúng thuộc tính khỏi ignore_changes.
-5. Chạy plan và xác minh Terraform chỉ đề xuất thay đổi dự kiến.
-6. Apply theo approval.
-7. Theo dõi controller và resource sau thay đổi để bảo đảm không có hai writer.
+1. Confirm the external controller has stopped writing to the attribute.
+2. Read the current runtime value.
+3. Decide on the desired value and update HCL.
+4. Remove the exact attribute from `ignore_changes`.
+5. Run `plan` and confirm Terraform proposes only the intended change.
+6. Apply following approval.
+7. Monitor both controller and resource afterward to verify there are no dual writers.
 
-Không xóa ignore_changes trước khi dừng controller nếu controller vẫn tiếp tục ghi giá trị. Hai hệ thống có thể tạo vòng lặp cập nhật.
+Do not remove `ignore_changes` before stopping the controller if the controller will continue mutating the value. Two systems can enter an update loop.
 
-## Anti-pattern thường gặp
+## Common anti-patterns
 
-| Anti-pattern | Hệ quả | Hướng thiết kế tốt hơn |
+| Anti-pattern | Consequence | Better design direction |
 |---|---|---|
-| Target từng resource cho mọi lần deploy | Plan thiếu thay đổi liên quan, phải nhớ thứ tự thủ công | Dependency graph, module boundary và pipeline stage |
-| Target để tránh nhìn thấy destroy action | Che thay đổi phá hủy cần review | Hiểu nguyên nhân destroy, sửa cấu hình/lifecycle và review full plan |
-| Auto-approve ngay sau PR từ fork | Code không tin cậy có thể kích hoạt apply | Tách PR validation khỏi privileged apply |
-| Auto-approve trên production mà không có gate | Không có approval độc lập cho thay đổi rủi ro | Saved plan, policy, protected environment và approval |
-| Apply plan cũ sau khi state đã đổi | Plan stale hoặc không còn phản ánh trạng thái mới | Tạo plan mới và review lại |
-| ignore_changes = all để dập diff | Terraform ngừng reconcile gần như toàn bộ resource | Xác định field external-owned và ignore hẹp |
-| Ignore security group rule để tránh conflict | Drift mở quyền có thể không được phát hiện | Phân chia resource ownership và policy security |
-| Ignore field vì provider có bug mà không theo dõi | Bug/behavior bất thường bị che lâu dài | Pin version/workaround có thời hạn, issue và test |
-| Dùng target để xử lý resource bị timeout mà không kiểm tra state | Có thể tạo trùng hoặc xóa nhầm object | Đối chiếu remote inventory, state và import/recovery |
-| Dùng auto-approve như bằng chứng CI đã kiểm tra plan | Nhầm lẫn giữa bỏ prompt và approval | Tạo approval stage riêng, gắn với đúng artifact |
+| Targeting individual resources on every deploy | Plans miss related changes; manual ordering required | Dependency graph, module boundaries, and pipeline stages |
+| Targeting to avoid seeing a `destroy` action | Hides destructive changes that need review | Understand the destroy cause, fix config/lifecycle, and review full plan |
+| Auto-approving directly on PRs from forks | Untrusted code can trigger applies | Separate PR validation from privileged applies |
+| Auto-approving production with no gate | No independent approval for risky changes | Saved plans, policies, protected environments, and approvals |
+| Applying a stale plan after state changed | Plan is stale or no longer matches current state | Generate a fresh plan and re-review |
+| `ignore_changes = all` to silence diffs | Terraform stops reconciling almost the entire resource | Identify externally owned fields and ignore narrowly |
+| Ignoring security group rules to avoid conflicts | Permissive drift may go undetected | Partition resource ownership and enforce security policies |
+| Ignoring fields for a provider bug without tracking | Bugs/unexpected behavior remain hidden long-term | Pin versions/time-bound workarounds, file issues, and add tests |
+| Targeting a timed-out resource without checking state | Risk of creating duplicates or deleting wrong objects | Reconcile remote inventory against state and import/recover |
+| Treating `-auto-approve` as proof CI checked the plan | Confuses skipping a prompt with approval | Add a separate approval stage tied to the exact artifact |
 
-## Ví dụ lựa chọn cách xử lý
+## Decision examples
 
-### Tình huống 1: một resource bị lỗi sau apply một phần
+### Scenario 1: a resource fails mid-way through a partial apply
 
-Một apply tạo network thành công nhưng instance timeout. Không target instance ngay lập tức. Trước tiên kiểm tra instance đã được cloud tạo hay chưa và state đã ghi ID chưa. Nếu resource đã tồn tại nhưng state thiếu, xử lý import/reconciliation theo quy trình. Nếu cần targeted plan để phục hồi, ghi lý do, review dependency và chạy full plan sau đó.
+An apply creates networking successfully, but an instance times out. Do not target the instance immediately. First verify whether the cloud created the instance and whether state recorded its ID. If the resource exists remotely but is missing from state, perform import/reconciliation per procedure. If a targeted plan is needed for recovery, document the reason, review dependencies, and run a full plan afterward.
 
-### Tình huống 2: autoscaler thay đổi desired capacity
+### Scenario 2: an autoscaler modifies `desired_capacity`
 
-Nếu autoscaler là owner chính thức, có thể ignore_changes chỉ cho desired_capacity. Terraform vẫn quản lý min/max, subnet và launch template. Monitoring kiểm tra desired capacity thực tế; policy giới hạn min/max và cảnh báo khi autoscaler hoạt động bất thường.
+If the autoscaler is the official owner, you can put `ignore_changes` solely on `desired_capacity`. Terraform continues managing min/max, subnets, and launch templates. Monitoring tracks actual `desired_capacity`; policies constrain min/max and alert if autoscaling behaves abnormally.
 
-### Tình huống 3: pipeline cần tự động triển khai staging
+### Scenario 3: a pipeline needs automated staging deployments
 
-Có thể dùng automation không prompt nếu branch được bảo vệ, plan gắn với commit, policy và cost check pass, apply identity giới hạn, state có lock và post-apply verification hoạt động. Production vẫn có thể yêu cầu approval riêng.
+Promptless automation is viable if branches are protected, plans tie to commits, policy and cost checks pass, apply identities are narrowly scoped, state uses locking, and post-apply verification runs. Production can still require separate approval.
 
-### Tình huống 4: provider tạo perpetual diff
+### Scenario 4: a provider causes a perpetual diff
 
-Không thêm ignore_changes cho toàn resource. So sánh HCL, plan, state và API response; xác định field nào bị normalize hoặc provider bug. Nếu một controller bên ngoài là owner, ignore đúng field đó và ghi contract. Nếu không, nâng cấp/fix provider hoặc sửa cấu hình nguồn.
+Do not add `ignore_changes` across the whole resource. Compare HCL, plan, state, and API responses to pinpoint which field is normalized or hitting a provider bug. If an external controller owns it, ignore just that field and record a contract. Otherwise, upgrade/fix the provider or adjust source configuration.
 
-### Tình huống 5: muốn thay thế một resource cụ thể
+### Scenario 5: replacing a specific resource intentionally
 
-Dùng -replace để thể hiện yêu cầu replacement, review plan và tác động. Không dùng -target chỉ vì muốn Terraform “chạm” vào resource đó; target giới hạn tập graph và có thể bỏ sót thay đổi khác.
+Use `-replace` to state replacement intent and review the plan and impact. Never use `-target` just because you want Terraform to “touch” that resource; targeting narrows the graph and can omit other needed changes.
 
-## Checklist trước khi dùng từng cơ chế
+## Checklists before using each mechanism
 
-### Trước khi dùng -target
+### Before using `-target`
 
-- [ ] Có lý do ngoại lệ cụ thể và được ghi nhận.
-- [ ] Đã xác định resource address chính xác.
-- [ ] Đã kiểm tra remote object và state.
-- [ ] Hiểu dependency được bao gồm và consumer có thể bị bỏ sót.
-- [ ] Targeted plan được lưu và review.
-- [ ] Có approval phù hợp với mức độ rủi ro.
-- [ ] Apply đúng saved plan đã được duyệt.
-- [ ] Có full plan sau targeted apply và xử lý phần còn lại.
-- [ ] Không biến targeting thành quy trình deploy định kỳ.
+- [ ] A specific exception rationale exists and is recorded.
+- [ ] The exact resource address is identified.
+- [ ] Remote object and state have been inspected.
+- [ ] Included dependencies and potentially omitted consumers are understood.
+- [ ] The targeted plan is saved and reviewed.
+- [ ] Approval matches the risk level.
+- [ ] Only the approved saved plan is applied.
+- [ ] A full plan follows the targeted apply and remaining diffs are handled.
+- [ ] Targeting is not turned into a routine deployment workflow.
 
-### Trước khi dùng -auto-approve
+### Before using `-auto-approve`
 
-- [ ] Có approval/policy gate độc lập với prompt CLI.
-- [ ] Branch, workflow và artifact được bảo vệ.
-- [ ] Plan được review và gắn với commit/environment.
-- [ ] Apply identity có quyền tối thiểu.
-- [ ] State backend có locking và audit.
-- [ ] Có concurrency control và post-apply checks.
-- [ ] PR/fork không tin cậy không nhận quyền apply production.
-- [ ] Có runbook xử lý apply thất bại và thay đổi phá hủy.
+- [ ] An approval/policy gate exists independently of the CLI prompt.
+- [ ] Branches, workflows, and artifacts are protected.
+- [ ] Plans are reviewed and bound to commit/environment.
+- [ ] Apply identity follows least privilege.
+- [ ] State backend enforces locking and auditing.
+- [ ] Concurrency controls and post-apply checks are active.
+- [ ] Untrusted PRs/forks never receive production apply privileges.
+- [ ] Runbooks exist for failed applies and destructive changes.
 
-### Trước khi dùng ignore_changes
+### Before using `ignore_changes`
 
-- [ ] Thuộc tính cụ thể cần bỏ qua đã được xác định.
-- [ ] Có external owner và nguồn dữ liệu chuẩn.
-- [ ] Không có hai hệ thống cùng ghi thuộc tính.
-- [ ] Giá trị runtime vẫn được monitoring/policy kiểm tra.
-- [ ] Phạm vi ignore hẹp nhất có thể.
-- [ ] Có lý do, owner, ngày review và cách gỡ.
-- [ ] Không che drift bảo mật hoặc lỗi provider chưa hiểu.
-- [ ] Đã đánh giá ảnh hưởng khi controller bên ngoài ngừng hoạt động.
+- [ ] The exact attribute to ignore is identified.
+- [ ] An external owner and authoritative data source exist.
+- [ ] No two systems write to the same attribute.
+- [ ] Runtime values remain checked by monitoring/policy.
+- [ ] Ignore scope is as narrow as possible.
+- [ ] Reason, owner, review date, and removal criteria are documented.
+- [ ] Security drift or unexplained provider bugs are not masked.
+- [ ] Impact when the external controller stops working has been assessed.
 
-## Bài tự kiểm tra
+## Self-check questions
 
-1. Vì sao -target có thể tạo một plan không đầy đủ dù dependency của target được bao gồm?
-2. Sau targeted apply, cần làm gì để xác minh toàn bộ root module đã hội tụ?
-3. Khi nào -replace diễn đạt đúng ý định hơn -target?
-4. -auto-approve bỏ bước nào và không thay thế những approval nào?
-5. Vì sao saved plan phải được bảo vệ như artifact có thể chứa dữ liệu nhạy cảm?
-6. Khi apply một saved plan, điều gì xảy ra nếu state đã thay đổi?
-7. ignore_changes ảnh hưởng đến create và update khác nhau như thế nào?
-8. ignore_changes = all làm giảm khả năng reconcile ra sao?
-9. Vì sao thuộc tính security group không nên bị ignore chỉ để dập diff?
-10. Cần có những thành phần nào trong ownership contract cho thuộc tính do autoscaler quản lý?
+1. Why can `-target` produce an incomplete plan even though the target's dependencies are included?
+2. After a targeted apply, what must be done to verify the entire root module has converged?
+3. When does `-replace` express intent more accurately than `-target`?
+4. Which step does `-auto-approve` skip, and which approvals does it not replace?
+5. Why must a saved plan be protected as an artifact that may contain sensitive data?
+6. When applying a saved plan, what happens if state has already changed?
+7. How does `ignore_changes` affect resource creation versus updates differently?
+8. How does `ignore_changes = all` reduce reconciliation capability?
+9. Why should security group attributes not be ignored merely to silence a diff?
+10. What elements belong in an ownership contract for an attribute managed by an autoscaler?
 
-Bạn hoàn thành bài khi có thể review một pipeline Terraform, giải thích vì sao một lần targeting là ngoại lệ, thiết kế approval độc lập với prompt CLI và chứng minh mọi thuộc tính bị ignore vẫn có owner cùng cơ chế quan sát. Mọi exception cần có phạm vi, lý do, bằng chứng và kế hoạch quay về full reconciliation.
+You have mastered this lesson when you can review a Terraform pipeline, explain why a given targeting run is an exception, design approvals independent of CLI prompts, and prove that every ignored attribute still has a clear owner and observability. Every exception must carry a scope, rationale, evidence, and a plan to return to full reconciliation.
 
-Terraform hoạt động an toàn nhất khi dependency graph thể hiện đầy đủ quan hệ, plan được review trước apply và mỗi thuộc tính có một owner rõ ràng. Hãy dùng -target cho phục hồi hoặc tình huống đặc biệt rồi chạy full plan; chỉ bỏ prompt bằng -auto-approve khi pipeline đã có approval và policy gate tương đương; chỉ dùng ignore_changes cho thuộc tính do hệ thống khác quản lý và vẫn được giám sát. Đừng để ba cơ chế này che khuất trạng thái thực hoặc thay thế quy trình quản trị thay đổi.
+Terraform works safest when the dependency graph captures full relationships, plans are reviewed before apply, and every attribute has one clear owner. Reserve `-target` for recovery or special exceptions followed by a full plan; bypass CLI prompts with `-auto-approve` only when the pipeline already enforces equivalent approval and policy gates; use `ignore_changes` solely for attributes managed and monitored by another system. Never let these three mechanisms obscure actual state or replace change governance.
 
-## Tài liệu tham khảo
+## References
 
 - [Terraform CLI: plan](https://developer.hashicorp.com/terraform/cli/commands/plan)
 - [Terraform CLI: apply](https://developer.hashicorp.com/terraform/cli/commands/apply)

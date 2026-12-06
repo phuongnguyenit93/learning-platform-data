@@ -1,65 +1,65 @@
-# Đọc và ghi nhiều bản ghi trong một giao dịch
+# Reading and Writing Multiple Records in a Single Transaction
 
-> **Chương:** Giao dịch  
-> **Phạm vi:** `DATA_PERSISTENCE_FUNDAMENTALS` — thiết kế ranh giới persistence cho Java, đọc và ghi dữ liệu nhất quán, xử lý cạnh tranh đồng thời và lỗi kết nối, tiến hóa lược đồ, bảo mật, sao lưu và tối ưu hiệu năng.
+> **Chapter:** Transactions  
+> **Scope:** `DATA_PERSISTENCE_FUNDAMENTALS` — designing persistence boundaries for Java, reading and writing data consistently, handling concurrency contention and connection failures, schema evolution, security, backups, and performance optimization.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Nhận biết một thao tác nghiệp vụ cần **đọc và thay đổi nhiều bản ghi như một đơn vị công việc**.
-2. Xác định ranh giới `BEGIN`/`COMMIT`/`ROLLBACK`, điều kiện kiểm tra nghiệp vụ và các bất biến cần giữ.
-3. Hiểu sự khác nhau giữa **tính nguyên tử** và **tính cô lập**, đặc biệt khi nhiều giao dịch cùng đọc rồi ghi các bản ghi liên quan.
-4. Sử dụng giao dịch trong SQL và Java (Spring JDBC hoặc JDBC thuần), kiểm tra số hàng bị tác động và xử lý lỗi an toàn.
-5. Lựa chọn khóa bản ghi, cập nhật có điều kiện, mức cô lập và chiến lược retry phù hợp; nhận diện giới hạn khi làm việc với hệ thống bên ngoài cơ sở dữ liệu.
+1. Recognize when a business operation requires **reading and modifying multiple records as a single unit of work**.
+2. Define `BEGIN`/`COMMIT`/`ROLLBACK` boundaries, business validation conditions, and invariants to preserve.
+3. Understand the difference between **atomicity** and **isolation**, especially when multiple transactions read and write related records concurrently.
+4. Use transactions in SQL and Java (Spring JDBC or plain JDBC), check affected row counts, and handle errors safely.
+5. Select row locking, conditional updates, isolation levels, and retry strategies appropriately; recognize limitations when interacting with systems outside the database.
 
-## 1. Vì sao đọc và ghi nhiều hàng cần chung một giao dịch?
+## 1. Why Do Reading and Writing Multiple Rows Need One Shared Transaction?
 
-Một thao tác nghiệp vụ thường được biểu diễn bằng nhiều câu SQL. Ví dụ, chuyển 120.000 đồng từ tài khoản A sang tài khoản B bao gồm:
+A business operation is often expressed as multiple SQL statements. For example, transferring 120,000 VND from account A to account B involves:
 
-- Đọc số dư A và B, xác minh cả hai tài khoản tồn tại.
-- Xác minh A còn đủ tiền và hai tài khoản khác nhau.
-- Trừ tiền ở A, cộng tiền ở B.
-- Ghi thông tin lần chuyển tiền và hai bút toán đối ứng để kiểm tra sau này.
+- Reading the balances of A and B, verifying that both accounts exist.
+- Verifying that A has sufficient funds and the two accounts differ.
+- Debiting A and crediting B.
+- Recording the transfer details and two balancing entries for later verification.
 
-Nếu mỗi câu SQL tự commit riêng, hệ thống có thể trừ tiền khỏi A rồi bị lỗi trước khi cộng vào B. Dữ liệu lúc này phản ánh **một phần thao tác nghiệp vụ**, gây sai lệch số dư hoặc sổ ghi nhận.
+If each SQL statement commits on its own, the system might debit A and then fail before crediting B. At that point, the data reflects **a partial business operation**, corrupting balances or ledger records.
 
-**Giao dịch (transaction)** gom các thao tác đọc/ghi liên quan thành một đơn vị có điểm hoàn tất rõ ràng. Nếu tất cả điều kiện và câu lệnh thành công, ứng dụng `COMMIT`; nếu một bước thất bại, ứng dụng `ROLLBACK` các thay đổi chưa commit của giao dịch đó.
+A **transaction** groups related read/write operations into one unit with a clear completion point. If all conditions and statements succeed, the application executes `COMMIT`; if any step fails, the application executes `ROLLBACK` on the uncommitted changes of that transaction.
 
-Ví dụ khác:
+Other examples:
 
-| Nghiệp vụ | Các bản ghi liên quan | Bất biến cần giữ |
+| Business operation | Related records | Invariant to maintain |
 | --- | --- | --- |
-| Tạo đơn hàng | `orders`, `order_items`, `inventory` | Đơn hàng không được xác nhận nếu không giữ được số lượng hàng cần bán. |
-| Chuyển tiền | Hai `account`, `transfer_record`, `transfer_entry` | Không tạo chuyển tiền một phía; không cho số dư âm theo chính sách. |
-| Đặt chỗ | `booking` và các hàng quản lý chỗ | Một chỗ không được bán hai lần cho cùng thời điểm. |
-| Gán quyền | `user`, `user_role`, `audit_log` | Thay đổi quyền và bản ghi kiểm toán cùng phản ánh một thao tác thành công. |
+| Creating an order | `orders`, `order_items`, `inventory` | An order must not be confirmed if the required quantity of items cannot be reserved. |
+| Money transfer | Two `account` rows, `transfer_record`, `transfer_entry` | Never create a one-sided transfer; forbid negative balances per policy. |
+| Reservation | `booking` and slot-management rows | One slot must not be sold twice for the same time period. |
+| Role assignment | `user`, `user_role`, `audit_log` | Permission changes and the audit record together reflect one successful action. |
 
-Giao dịch là ranh giới của **tính nhất quán ở cấp lưu trữ**, nhưng việc chọn đúng điều kiện kiểm tra và cách phối hợp các giao dịch vẫn là trách nhiệm thiết kế.
+A transaction is the boundary of **storage-level consistency**, while choosing the right validation conditions and coordinating concurrent transactions remains a design responsibility.
 
-## 2. Một giao dịch bao gồm những bước nào?
+## 2. What Steps Make Up a Transaction?
 
-Sơ đồ sau thể hiện quy trình đọc và ghi nhiều bản ghi:
+The following diagram illustrates the workflow for reading and writing multiple records:
 
 ```mermaid
 flowchart TD
-    A["Bắt đầu giao dịch"] --> B["Đọc và khóa các bản ghi cần thay đổi"]
-    B --> C{"Điều kiện nghiệp vụ hợp lệ?"}
-    C -- "Không" --> R["ROLLBACK"]
-    C -- "Có" --> D["Cập nhật các bản ghi liên quan"]
-    D --> E["Ghi bút toán / lịch sử"]
-    E --> F{"Có lỗi hoặc số hàng ghi bất thường?"}
-    F -- "Có" --> R
-    F -- "Không" --> G["COMMIT"]
+    A["Begin transaction"] --> B["Read and lock records to be modified"]
+    B --> C{"Business conditions valid?"}
+    C -- "No" --> R["ROLLBACK"]
+    C -- "Yes" --> D["Update related records"]
+    D --> E["Write entries / history"]
+    E --> F{"Error or unexpected row count?"}
+    F -- "Yes" --> R
+    F -- "No" --> G["COMMIT"]
 ```
 
-Đặt mọi bước vào một giao dịch giúp đạt **atomicity (tính nguyên tử)**: hoặc toàn bộ các thay đổi thuộc giao dịch được commit, hoặc không thay đổi nào của giao dịch được công nhận. Khi một câu `UPDATE` thất bại, điều đó không tự động có nghĩa ứng dụng đã rollback trên mọi DBMS; ứng dụng/framework phải kết thúc giao dịch đúng cách.
+Putting all steps inside one transaction achieves **atomicity**: either all changes belonging to the transaction are committed, or none of the transaction's changes are accepted. When an `UPDATE` fails, that does not automatically mean the application has rolled back across all DBMSs; the application/framework must terminate the transaction properly.
 
-Tuy nhiên, tính nguyên tử không đồng nghĩa với việc các giao dịch đồng thời sẽ không ảnh hưởng lẫn nhau. Đọc một giá trị, tính toán trong Java rồi ghi lại có thể tạo **lost update**, hoặc hai giao dịch đều thấy điều kiện còn đúng rồi cùng ghi làm sai bất biến. Những tình huống này cần phân tích mức cô lập và cơ chế khóa.
+However, atomicity does not mean concurrent transactions cannot interfere with one another. Reading a value, computing in Java, and writing back can create a **lost update**, or two transactions may both see a condition as true and write together, breaking the invariant. Those scenarios require analyzing isolation levels and locking mechanisms.
 
-## 3. Mô hình ví dụ: chuyển tiền có ghi lịch sử
+## 3. Example Model: Money Transfer with History Logging
 
-Sử dụng PostgreSQL để minh họa. Bảng `account` lưu số dư hiện tại; `transfer_record` lưu một yêu cầu chuyển tiền; `transfer_entry` lưu hai biến động số dư:
+Using PostgreSQL for illustration. The `account` table stores current balances; `transfer_record` stores each transfer request; `transfer_entry` stores two balance movements:
 
 ```sql
 CREATE TABLE account (
@@ -88,26 +88,26 @@ INSERT INTO account (id, balance)
 VALUES (101, 500000.00), (202, 250000.00);
 ```
 
-Mô hình này phục vụ học tập: `CHECK (balance >= 0)` giúp bảo vệ số dư khỏi âm; khóa chính `request_id` ngăn ghi trùng một lần chuyển tiền theo mã yêu cầu; khóa ngoại giúp không tham chiếu tài khoản không tồn tại. Hai bút toán có `delta` đối ứng về mặt ứng dụng, ví dụ `-120000.00` và `+120000.00`. Lược đồ trên **chưa tự kiểm tra tổng hai bút toán bằng 0**, số lượng bút toán phải bằng 2, hoặc tính hợp lệ của mọi vòng đời giao dịch. Một hệ thống tài chính thực cần thêm kiểm soát và đối soát phù hợp.
+This model is for learning purposes: `CHECK (balance >= 0)` protects balances from turning negative; primary key `request_id` prevents duplicate recording of a transfer by request ID; foreign keys prevent referencing non-existent accounts. Two entries have balancing `delta` values at the application level, such as `-120000.00` and `+120000.00`. The schema above **does not automatically check that the sum of two entries equals 0**, that the number of entries equals 2, or the validity of the full transaction lifecycle. A real financial system needs additional controls and reconciliation.
 
-Không dùng `double`/`float` trong Java để tính tiền; dùng `BigDecimal` với quy tắc làm tròn, đơn vị tiền và giới hạn độ chính xác đã thống nhất. Kiểu `NUMERIC(18, 2)` trong ví dụ cũng chỉ phù hợp khi tiền tệ/nghiệp vụ sử dụng hai chữ số thập phân.
+Never use `double`/`float` in Java for monetary math; use `BigDecimal` with agreed rounding rules, currency units, and precision limits. The `NUMERIC(18, 2)` type in the example is also suitable only when the currency/domain uses two decimal places.
 
-### 3.1. Các bước SQL trong cùng transaction
+### 3.1. SQL Steps Within the Same Transaction
 
-Giả sử chuyển 120.000 từ tài khoản `101` sang `202`:
+Suppose we transfer 120,000 from account `101` to `202`:
 
 ```sql
 BEGIN;
 
--- Khóa các hàng liên quan trước khi đọc/đánh giá điều kiện.
+-- Lock related rows before reading/evaluating conditions.
 SELECT id, balance
 FROM account
 WHERE id IN (101, 202)
 ORDER BY id
 FOR UPDATE;
 
--- Ứng dụng phải xác nhận có đủ hai hàng và account 101 >= 120000.
--- Nếu không thỏa, ROLLBACK và dừng, không thực hiện các lệnh dưới.
+-- The application must confirm both rows exist and account 101 >= 120000.
+-- If not satisfied, ROLLBACK and stop; do not execute the statements below.
 
 UPDATE account
 SET balance = balance - 120000.00, updated_at = now()
@@ -130,29 +130,29 @@ VALUES
 COMMIT;
 ```
 
-Ví dụ SQL này trình bày **đường đi khi điều kiện hợp lệ**; nó không phải một script có thể chạy nguyên khối mà tự xử lý nhánh số dư thiếu. Trong ứng dụng thực, các bước kiểm tra quyết định `COMMIT` hay `ROLLBACK` và kiểm tra số lượng hàng được cập nhật trước khi tiếp tục.
+This SQL example presents the **happy path when conditions hold**; it is not a standalone script that handles an insufficient-balance branch on its own. In a real application, checks decide between `COMMIT` or `ROLLBACK` and verify the updated row count before continuing.
 
-Kết quả sau commit thành công:
+Result after a successful commit:
 
-| Tài khoản | Trước | Thay đổi | Sau |
+| Account | Before | Change | After |
 | --- | ---: | ---: | ---: |
-| `101` | 500.000 | -120.000 | 380.000 |
-| `202` | 250.000 | +120.000 | 370.000 |
-| **Tổng** | **750.000** | **0** | **750.000** |
+| `101` | 500,000 | -120,000 | 380,000 |
+| `202` | 250,000 | +120,000 | 370,000 |
+| **Total** | **750,000** | **0** | **750,000** |
 
-Nếu câu `INSERT` bút toán thất bại và transaction rollback, cả hai lần cập nhật số dư trước đó cũng được hoàn tác. Nếu ứng dụng mất kết nối **trong lúc commit**, không được mặc định rằng rollback đã xảy ra: kết quả commit có thể chưa biết chắc từ phía client.
+If the entry `INSERT` fails and the transaction rolls back, both earlier balance updates are also undone. If the application loses its connection **during commit**, do not assume rollback occurred: the commit outcome may be uncertain from the client side.
 
-### 3.2. Khi nào cần đọc và khóa?
+### 3.2. When Is Read-and-Lock Needed?
 
-Trong PostgreSQL, `SELECT ... FOR UPDATE` khóa các hàng được chọn cho đến khi giao dịch kết thúc, giúp giao dịch khác không thể cập nhật/khóa xung đột cùng các hàng đó ngay lập tức. Giao dịch cạnh tranh có thể phải chờ và sau đó nhìn thấy trạng thái mới hoặc nhận lỗi tùy mức cô lập.
+In PostgreSQL, `SELECT ... FOR UPDATE` locks the selected rows until the transaction ends, preventing other transactions from immediately updating or acquiring conflicting locks on those same rows. Competing transactions may wait and then observe the new state or receive an error depending on the isolation level.
 
-Đọc cả hai tài khoản trong cùng giao dịch có hai mục đích: kiểm tra tồn tại/điều kiện nghiệp vụ và giữ một trạng thái đủ ổn định để tính toán trước khi ghi. Nhưng `FOR UPDATE` chỉ khóa **các hàng tìm thấy**; nó không tự khóa mọi hàng có thể xuất hiện sau này hoặc bảo vệ điều kiện tổng hợp trên tập bản ghi thay đổi.
+Reading both accounts within the same transaction serves two purposes: checking existence/business conditions and keeping a sufficiently stable state to compute before writing. However, `FOR UPDATE` only locks **the rows found**; it does not lock rows that may appear later or protect aggregate conditions over a changing set of records.
 
-Để giảm nguy cơ deadlock khi nhiều giao dịch chuyển tiền qua lại, hãy khóa các tài khoản theo **một thứ tự cố định** (chẳng hạn `id` tăng dần), bất kể đâu là nguồn và đích. Cách này giảm xung đột vòng chờ giữa các giao dịch tuân thủ cùng quy tắc, nhưng không loại bỏ mọi deadlock.
+To reduce deadlock risk when many transactions transfer money back and forth, lock accounts in a **fixed order** (for instance ascending `id`), regardless of which is source and which is destination. This reduces circular-wait conflicts among transactions following the same rule, though it does not eliminate all deadlocks.
 
-## 4. Cài đặt ở Java bằng Spring JDBC
+## 4. Implementing in Java with Spring JDBC
 
-Với Spring, `@Transactional` xác định ranh giới giao dịch tại phương thức nghiệp vụ. Các thao tác `JdbcTemplate` phải tham gia cùng `DataSource` và transaction manager tương ứng. Ví dụ sau minh họa việc khóa từng tài khoản theo thứ tự `id` tăng dần, đọc trạng thái và ghi nhiều hàng trong **một** transaction:
+With Spring, `@Transactional` defines the transaction boundary on the business method. `JdbcTemplate` operations must participate in the corresponding `DataSource` and transaction manager. The example below illustrates locking each account in ascending `id` order, reading state, and writing multiple rows in **one** transaction:
 
 ```java
 import java.math.BigDecimal;
@@ -182,8 +182,8 @@ public class TransferService {
         long first = Math.min(fromId, toId);
         long second = Math.max(fromId, toId);
 
-        // Hai SELECT chạy trên cùng connection/transaction;
-        // khóa tài khoản theo thứ tự id để giảm deadlock.
+        // Both SELECTs run on the same connection/transaction;
+        // lock accounts in id order to reduce deadlocks.
         BigDecimal firstBalance = jdbc.queryForObject(
             "SELECT balance FROM account WHERE id = ? FOR UPDATE",
             BigDecimal.class, first);
@@ -224,26 +224,26 @@ public class TransferService {
             "INSERT INTO transfer_entry (request_id, account_id, delta) "
                 + "VALUES (?, ?, ?)",
             requestId, toId, amount);
-        // Thành công: Spring commit khi phương thức trả về bình thường.
-        // RuntimeException hoặc DataAccessException: mặc định rollback.
+        // Success: Spring commits when the method returns normally.
+        // RuntimeException or DataAccessException: rolls back by default.
     }
 }
 ```
 
-**Những điều cần chú ý khi áp dụng:**
+**Important points when applying:**
 
-1. Nếu không tìm thấy tài khoản, `queryForObject` sẽ ném ngoại lệ của Spring JDBC; transaction phải rollback. Không bỏ qua lỗi và tiếp tục xử lý với số dư giả định bằng 0.
-2. Ví dụ chỉ chấp nhận số tiền có tối đa hai chữ số thập phân; khi đưa vào sản phẩm, kiểm tra giới hạn giá trị, đơn vị tiền, quyền chuyển khoản và trạng thái tài khoản theo quy tắc nghiệp vụ thực tế.
-3. `@Transactional` mặc định rollback với `RuntimeException` và `Error`; với **checked exception**, cần cấu hình `rollbackFor` hoặc chủ động chuyển lỗi thành loại phù hợp khi có yêu cầu rollback. Không nuốt exception rồi trả kết quả “thành công”.
-4. Nếu tự gọi `this.transfer(...)` bên trong chính class ở chế độ proxy mặc định của Spring, lời gọi có thể **không đi qua transaction proxy**. Phương thức giao dịch nên được gọi qua bean do Spring quản lý.
-5. Không tạo `Connection` khác hoặc chạy SQL qua `DataSource` khác bên trong cùng thao tác rồi mặc nhiên cho rằng nó thuộc cùng giao dịch. Cần transaction manager và cơ chế kết nối được quản lý thống nhất.
-6. Lệnh `UPDATE` kiểm tra số hàng ảnh hưởng giúp phát hiện tình huống bất thường; ràng buộc `CHECK`, `PRIMARY KEY` và `FOREIGN KEY` tiếp tục bảo vệ dữ liệu ở tầng DB.
+1. If an account is not found, `queryForObject` throws a Spring JDBC exception; the transaction must roll back. Never ignore the error and continue assuming a balance of 0.
+2. The example only accepts amounts with at most two decimal places; in production, validate value limits, currency units, transfer permissions, and account status according to actual business rules.
+3. `@Transactional` rolls back by default on `RuntimeException` and `Error`; for **checked exceptions**, configure `rollbackFor` or explicitly translate errors into an appropriate exception type when rollback is required. Never swallow an exception and return a "success" result.
+4. Calling `this.transfer(...)` inside the same class under Spring's default proxy mode may **bypass the transaction proxy**. Transactional methods should be called through the Spring-managed bean.
+5. Never create another `Connection` or run SQL against a different `DataSource` inside the same operation assuming it shares the same transaction. A unified transaction manager and connection management mechanism are required.
+6. Checking affected row counts on `UPDATE` helps detect abnormal conditions; `CHECK`, `PRIMARY KEY`, and `FOREIGN KEY` constraints continue protecting data at the DB layer.
 
-**Thử nghiệm bắt buộc trong môi trường kiểm thử:** chuyển tiền thành công; số dư thiếu; tài khoản không tồn tại; chèn trùng `request_id`; lỗi khi ghi bút toán sau khi cập nhật số dư; hai lần chuyển tiền đồng thời; và mất kết nối/timeout. Với lỗi phát sinh trước commit, sau rollback tổng số dư và các bản ghi lịch sử phải trở lại trạng thái ban đầu.
+**Mandatory test cases in the test environment:** successful transfer; insufficient balance; non-existent account; duplicate `request_id` insert; failure writing entries after updating balances; two concurrent transfers; and connection drop/timeout. For errors occurring before commit, after rollback the total balance and history records must return to their initial state.
 
-## 5. Tự quản lý transaction bằng JDBC thuần
+## 5. Managing Transactions Manually with Plain JDBC
 
-Không dùng framework, JDBC thường hoạt động với `autoCommit = true`: mỗi statement hoàn tất được commit riêng. Muốn gom nhiều thao tác, phải tắt auto-commit trên **cùng một `Connection`**:
+Without a framework, JDBC usually operates with `autoCommit = true`: each completed statement is committed individually. To group multiple operations, disable auto-commit on **the same `Connection`**:
 
 ```java
 import java.sql.Connection;
@@ -255,10 +255,10 @@ public void runUnitOfWork(DataSource dataSource) throws SQLException {
         boolean oldAutoCommit = connection.getAutoCommit();
         connection.setAutoCommit(false);
         try {
-            // 1. SELECT ... FOR UPDATE trên connection này.
-            // 2. Kiểm tra điều kiện nghiệp vụ.
-            // 3. UPDATE nhiều hàng, INSERT lịch sử bằng chính connection.
-            // 4. Kiểm tra số hàng cập nhật và các bất biến cần thiết.
+            // 1. SELECT ... FOR UPDATE on this connection.
+            // 2. Check business conditions.
+            // 3. UPDATE multiple rows, INSERT history using the same connection.
+            // 4. Verify updated row counts and required invariants.
             connection.commit();
         } catch (SQLException | RuntimeException failure) {
             try {
@@ -274,29 +274,29 @@ public void runUnitOfWork(DataSource dataSource) throws SQLException {
 }
 ```
 
-Đây là **khung quản lý transaction**, không phải hàm chuyển tiền hoàn chỉnh; SQL thực tế vẫn phải được viết bằng `PreparedStatement`/tham số hóa, đảm bảo mọi statement dùng `connection` đang quản lý. Việc khôi phục `autoCommit` trong `finally` nên được xử lý theo chính sách connection pool và lỗi kết nối của ứng dụng; nếu rollback/commit thất bại, kết nối có thể không còn dùng lại an toàn.
+This is a **transaction management skeleton**, not a complete transfer function; actual SQL must use `PreparedStatement`/parameterization and ensure all statements use the managed `connection`. Restoring `autoCommit` in `finally` should align with the application's connection pool policy and connection-error handling; if rollback/commit failed, the connection may no longer be safe for reuse.
 
-Nếu logic nghiệp vụ không hợp lệ (như không đủ hàng), ném ngoại lệ hoặc kết thúc nhánh bằng rollback rõ ràng. Đừng gọi `commit()` trong một helper trước khi tất cả bản ghi được ghi xong. Với JDBC thuần, tự động rollback khi đóng connection không phải cơ chế mà ứng dụng nên dựa vào để thay thế `rollback()` chủ động.
+If business logic fails (such as insufficient inventory), throw an exception or end the branch with an explicit rollback. Never call `commit()` inside a helper before all records are written. In plain JDBC, implicit rollback upon closing a connection is not a mechanism applications should rely on instead of explicit `rollback()`.
 
-## 6. Đọc nhiều bản ghi trong một giao dịch có luôn là ảnh chụp nhất quán?
+## 6. Do Multiple Reads in One Transaction Always See a Consistent Snapshot?
 
-**Không nhất thiết.** Một giao dịch không mặc định bảo đảm mọi câu `SELECT` nhìn thấy cùng một snapshot trên mọi hệ quản trị hoặc mọi mức cô lập.
+**Not necessarily.** A transaction does not automatically guarantee that every `SELECT` sees the same snapshot across all DBMSs or all isolation levels.
 
-Trong PostgreSQL:
+In PostgreSQL:
 
-| Mức cô lập | Đặc trưng quan trọng khi đọc nhiều lần | Hệ quả khi ghi |
+| Isolation Level | Key Behavior for Multiple Reads | Consequence on Writes |
 | --- | --- | --- |
-| `READ COMMITTED` (mặc định) | Mỗi câu lệnh nhìn một snapshot tại đầu câu lệnh; hai `SELECT` liên tiếp có thể thấy dữ liệu đã commit khác nhau. | Cần khóa hoặc ghi có điều kiện khi giá trị vừa đọc là cơ sở ra quyết định ghi. |
-| `REPEATABLE READ` | Các lần đọc thông thường trong giao dịch nhìn snapshot nhất quán của giao dịch. | Vẫn phải xử lý xung đột cập nhật/serialization error; snapshot ổn định không tự bảo vệ mọi bất biến liên hàng. |
-| `SERIALIZABLE` | Cố gắng cho kết quả tương đương một thứ tự thực thi tuần tự. | Có thể hủy một giao dịch với lỗi serialization; ứng dụng phải retry **toàn bộ transaction** khi phù hợp. |
+| `READ COMMITTED` (default) | Each statement sees a snapshot as of the start of that statement; two consecutive `SELECT`s can see different committed data. | Requires locks or conditional writes when a just-read value drives a write decision. |
+| `REPEATABLE READ` | Normal reads within the transaction see a consistent transaction snapshot. | Must still handle update conflicts/serialization errors; a stable snapshot does not automatically protect all cross-row invariants. |
+| `SERIALIZABLE` | Aims to produce outcomes equivalent to some serial execution order. | May abort a transaction with a serialization error; the application must retry the **entire transaction** when appropriate. |
 
-Tên mức cô lập giống nhau giữa các DBMS không đảm bảo chi tiết triển khai giống nhau. Trước khi áp dụng kỹ thuật khóa, cần kiểm tra hành vi của hệ quản trị đang dùng.
+Identical isolation level names across DBMSs do not guarantee identical implementation details. Before applying locking techniques, check the behavior of the database engine in use.
 
-### 6.1. Lost update khi đọc rồi ghi giá trị tính sẵn
+### 6.1. Lost Update When Reading and Writing Precomputed Values
 
-Hai yêu cầu cùng đọc tồn kho `available = 5`; mỗi yêu cầu muốn bán 4 sản phẩm. Nếu cả hai đọc rồi chạy `UPDATE inventory SET available = 1`, một lần ghi có thể ghi đè kết quả của lần kia. Việc đặt chúng trong hai transaction độc lập chưa chắc đã loại bỏ lỗi.
+Two requests both read inventory `available = 5`; each wants to sell 4 items. If both read and run `UPDATE inventory SET available = 1`, one write can overwrite the other's result. Putting them in two independent transactions does not necessarily eliminate the bug.
 
-Cách thường dùng là **cập nhật có điều kiện bằng một statement nguyên tử**:
+A common solution is a **conditional update in one atomic statement**:
 
 ```sql
 UPDATE inventory
@@ -305,70 +305,70 @@ WHERE product_id = 88
   AND available >= 4;
 ```
 
-Ứng dụng kiểm tra số hàng cập nhật: `1` nghĩa là đã giữ được số lượng theo điều kiện; `0` nghĩa là không có hàng hoặc không đủ hàng tại thời điểm cập nhật. Trong PostgreSQL ở `READ COMMITTED`, khi câu lệnh này cạnh tranh cùng hàng, điều kiện được kiểm tra lại phù hợp sau khi chờ cập nhật xung đột. Sau đó ứng dụng ghi `orders` và `order_items` **trong cùng transaction**; nếu bước tạo đơn thất bại, phần trừ tồn kho được rollback.
+The application checks the updated row count: `1` means the quantity was reserved per the condition; `0` means the item does not exist or stock was insufficient at update time. In PostgreSQL under `READ COMMITTED`, when this statement contends on the same row, the condition is re-evaluated appropriately after waiting for the conflicting update. Then the application writes `orders` and `order_items` **in the same transaction**; if order creation fails, the inventory deduction is rolled back.
 
-Đây là lựa chọn đơn giản khi chỉ cần thay đổi **một hàng theo điều kiện**. Với quy tắc phải đọc nhiều hàng trước khi quyết định hoặc liên quan tổng trên nhiều hàng, cần thiết kế khóa và mức cô lập phù hợp hơn.
+This is a simple option when modifying **one row conditionally**. For rules requiring reading multiple rows before deciding or involving sums across many rows, stronger lock and isolation designs are needed.
 
-### 6.2. Write skew và điều kiện trên một tập bản ghi
+### 6.2. Write Skew and Conditions Over a Set of Records
 
-Giả sử phòng trực phải luôn có ít nhất một nhân viên trực. Hai giao dịch cùng đọc thấy hai nhân viên A và B đang trực. Giao dịch 1 cho A nghỉ; giao dịch 2 cho B nghỉ. Mỗi giao dịch chỉ cập nhật một hàng khác nhau, nên khóa riêng hai hàng đó có thể không chặn được việc cả hai cùng commit nếu các lần đọc không được bảo vệ thích hợp.
+Suppose an on-call shift must always have at least one staff member on duty. Two transactions both read that two employees A and B are on call. Transaction 1 sets A off duty; transaction 2 sets B off duty. Because each transaction updates only a different row, locking those two rows individually may not block both from committing if the reads are not properly protected.
 
-Đây là ví dụ **write skew**: từng cập nhật hợp lệ theo điều kiện đã đọc, nhưng kết quả chung vi phạm bất biến. Cần cân nhắc khóa một hàng đại diện cho trạng thái chung, khóa toàn bộ tập hàng liên quan theo thứ tự ổn định, hoặc `SERIALIZABLE` với cơ chế retry. Không mặc định rằng một giao dịch “đã đọc hết các hàng” thì đã khóa chúng.
+This is an example of **write skew**: each update is valid given the condition it read, yet the combined result violates the invariant. Consider locking a parent/representative row for the shared state, locking the entire relevant row set in a consistent order, or using `SERIALIZABLE` with retries. Never assume that because a transaction "read all the rows," it has locked them.
 
-## 7. Những lỗi và tình huống cạnh tranh thường gặp
+## 7. Common Errors and Contention Scenarios
 
-| Tình huống | Tín hiệu hoặc nguyên nhân | Cách xử lý |
+| Scenario | Signal or Cause | Handling |
 | --- | --- | --- |
-| Không đủ số dư / hết tồn kho | Điều kiện nghiệp vụ không đạt | Rollback; trả lỗi nghiệp vụ có ý nghĩa; không retry mù quáng. |
-| Vi phạm `UNIQUE`/`FOREIGN KEY` | Trùng mã yêu cầu hoặc bản ghi tham chiếu không hợp lệ | Rollback; phân biệt ràng buộc nào bị vi phạm trước khi ánh xạ lỗi. |
-| Deadlock | Hai transaction giữ khóa và chờ khóa của nhau theo vòng | DB chọn một transaction để hủy; rollback/retry toàn bộ transaction theo chính sách, với giới hạn số lần và khoảng đợi phù hợp. |
-| Serialization failure | DB không thể giữ lịch thực thi tương đương tuần tự | Retry toàn bộ transaction khi mã nghiệp vụ có thể chạy lại an toàn. |
-| Lock timeout | Chờ khóa vượt giới hạn | Kiểm tra trạng thái transaction, rollback hoặc thoát theo chính sách; xem xét transaction quá dài. |
-| Mất kết nối trong lúc commit | Client không biết chắc DB đã commit hay chưa | Tra cứu theo mã yêu cầu duy nhất/idempotency key; tránh tự động tạo lần chuyển mới. |
+| Insufficient balance / out of stock | Business condition not met | Roll back; return a meaningful business error; do not retry blindly. |
+| `UNIQUE`/`FOREIGN KEY` violation | Duplicate request ID or invalid referenced record | Roll back; identify which constraint was violated before mapping the error. |
+| Deadlock | Two transactions hold locks and wait on each other in a cycle | DB picks one transaction to abort; roll back/retry the entire transaction per policy, with capped attempts and suitable backoff. |
+| Serialization failure | DB cannot maintain a serializable execution schedule | Retry the entire transaction when the business code can safely re-run. |
+| Lock timeout | Waiting for a lock exceeded limit | Check transaction state, roll back or exit per policy; inspect overly long transactions. |
+| Connection lost during commit | Client cannot tell whether DB committed or not | Look up by unique request ID / idempotency key; avoid creating a new transfer automatically. |
 
-Trong PostgreSQL, SQLSTATE thường gặp là `40P01` cho deadlock, `40001` cho serialization failure, `23505` cho unique violation. Không nên nhận diện lỗi bằng cách so sánh thông điệp tiếng Anh, và không đánh đồng ba nhóm lỗi này.
+In PostgreSQL, common SQLSTATE codes are `40P01` for deadlock, `40001` for serialization failure, and `23505` for unique violation. Do not identify errors by matching English error messages, and do not conflate these three error groups.
 
-**Retry đúng cách:** mở transaction **mới**, đọc lại mọi dữ liệu điều kiện, tính lại thay đổi và dùng lại một `request_id` nhất quán. Nếu lần trước đã commit nhưng client không nhận phản hồi, khóa duy nhất `request_id` cho phép phát hiện thao tác đã tồn tại; hệ thống phải so sánh nội dung yêu cầu, trạng thái và kết quả đã lưu trước khi coi lần gọi lại là thành công. Unique key giúp chặn ghi trùng, nhưng tự nó chưa giải quyết đầy đủ idempotency của API.
+**Proper retries:** open a **new** transaction, re-read all conditional data, recompute changes, and reuse a consistent `request_id`. If the previous attempt committed while the client missed the response, the `request_id` unique key detects the existing operation; the system must compare request contents, status, and saved outcome before treating the retry as a success. A unique key prevents duplicate inserts, yet by itself does not fully solve API idempotency.
 
-## 8. Chọn ranh giới transaction đúng
+## 8. Choosing the Right Transaction Boundary
 
-Một transaction thường nên bắt đầu ngay trước nhóm đọc/ghi phải nhất quán và kết thúc ngay sau khi các bản ghi cần thiết đã được cập nhật:
+A transaction should generally start right before the group of reads/writes that must be consistent and end immediately after the required records are updated:
 
-- **Không giữ transaction trong khi chờ người dùng** hoặc thực hiện xử lý dài không cần truy cập cơ sở dữ liệu; việc này giữ connection và khóa quá lâu.
-- **Không gọi HTTP/email/thanh toán bên ngoài ngay trong transaction rồi giả định rollback DB sẽ thu hồi tác động đã xảy ra ở dịch vụ khác.** Transaction của một DB không tự bao phủ dịch vụ ngoài nó. Để phát sự kiện sau commit một cách đáng tin cậy, cân nhắc **transactional outbox**: ghi trạng thái nghiệp vụ và bản ghi outbox trong một transaction, sau đó worker chuyển sự kiện đi và xử lý gửi trùng ở bên nhận.
-- **Không chia một thao tác nguyên tử thành nhiều transaction** chỉ để giảm thời gian giữ khóa nếu việc chia tách làm mất bất biến. Nếu nghiệp vụ kéo dài, cần thiết kế workflow, trạng thái trung gian, idempotency và bù trừ có kiểm soát.
-- **Không lồng nhiều transaction tùy tiện.** Trong Spring, `PROPAGATION_REQUIRED` thường dùng chung transaction đang có; `REQUIRES_NEW` tạo transaction độc lập, có thể commit ngay cả khi transaction ngoài rollback. Chỉ dùng khi hành vi này thực sự được yêu cầu.
-- **Hạn chế dữ liệu đọc/ghi và thời gian giữ khóa:** dùng chỉ mục cho cột tìm kiếm, khóa theo thứ tự nhất quán, giám sát deadlock và truy vấn chậm. Đánh giá kế hoạch truy vấn và số hàng bị quét trước khi dùng `FOR UPDATE` trên tập lớn.
+- **Never hold a transaction while waiting for a user** or performing long work that does not need database access; this holds connections and locks too long.
+- **Never call external HTTP/email/payment services inside a transaction assuming a DB rollback will undo effects in another system.** One DB's transaction does not cover services outside it. To emit events reliably post-commit, consider a **transactional outbox**: write business state and an outbox record in one transaction, then have a worker deliver events and handle duplicates on the receiving side.
+- **Never split one atomic operation into multiple transactions** just to shorten lock hold time if splitting breaks the invariant. If a workflow is long-running, design workflow state, intermediate statuses, idempotency, and controlled compensation.
+- **Never nest transactions arbitrarily.** In Spring, `PROPAGATION_REQUIRED` normally shares the existing transaction; `REQUIRES_NEW` creates an independent transaction that can commit even if the outer transaction rolls back. Use it only when that behavior is truly required.
+- **Limit read/write data and lock hold time:** index lookup columns, lock in a consistent order, monitor deadlocks and slow queries. Evaluate query plans and scanned row counts before using `FOR UPDATE` on large sets.
 
-Tách rõ **read-only transaction** dùng để báo cáo hoặc dựng màn hình và **read-modify-write transaction** dùng để đảm bảo bất biến. Khi chỉ đọc, cần chọn mức cô lập theo yêu cầu nhất quán của báo cáo; khi đọc rồi ghi, cần xác định những dữ liệu nào phải được bảo vệ khỏi thay đổi cạnh tranh.
+Clearly separate **read-only transactions** used for reports or rendering screens from **read-modify-write transactions** used to enforce invariants. When reading only, choose isolation according to report consistency needs; when reading then writing, identify which data must be protected from concurrent modification.
 
-### Mối liên hệ với backup, bảo mật và tiến hóa schema
+### Relationship to Backups, Security, and Schema Evolution
 
-Giao dịch giúp dữ liệu sau commit có ranh giới nhất quán, nhưng không thay thế sao lưu, giám sát lưu trữ hoặc thử nghiệm khôi phục. Với migration schema, phải xét các phiên bản ứng dụng cùng chạy và cách chúng ghi nhiều bảng; một thay đổi cấu trúc có thể yêu cầu chiến lược triển khai từng bước để tránh breaking change giữa các phiên bản.
+Transactions ensure data has consistent commit boundaries, yet they do not replace backups, storage monitoring, or restore testing. For schema migrations, account for concurrently running application versions and how they write across multiple tables; structural changes may require phased rollout strategies to avoid breaking changes between versions.
 
-Đối với bảo mật, mọi truy vấn phải dùng tham số hóa và thực thi theo quyền truy cập phù hợp. Khóa và transaction không tự đảm bảo người gọi có quyền chuyển tiền hoặc đọc tài khoản. Lưu vết giao dịch hữu ích để điều tra, nhưng log không nên phơi bày thông tin bí mật, dữ liệu định danh hoặc nội dung SQL có tham số nhạy cảm.
+For security, every query must use parameterization and execute with appropriate access privileges. Locks and transactions do not guarantee a caller is authorized to transfer money or read an account. Recording transaction traces helps investigation, though logs must not expose secrets, PII, or SQL statements containing sensitive parameters.
 
-## 9. Bài thực hành: tạo đơn hàng có nhiều dòng
+## 9. Practice Exercise: Creating a Multi-Line Order
 
-**Đề bài:** khách hàng đặt hai sản phẩm, mỗi sản phẩm cần một số lượng khác nhau. Thiết kế một transaction tạo hàng `orders`, các hàng `order_items` và trừ tồn kho từng sản phẩm. Không được để lại đơn hàng hoàn tất nếu bất kỳ dòng hàng nào không đủ tồn kho.
+**Problem:** a customer orders two products, each with a different quantity. Design a transaction that creates the `orders` row, the `order_items` rows, and deducts inventory for each product. No completed order may remain if any line item has insufficient stock.
 
-Một khung thuật toán phù hợp:
+A suitable algorithm outline:
 
-1. Bắt đầu transaction; dùng một mã yêu cầu duy nhất nếu API có retry.
-2. Kiểm tra thông tin khách hàng/quyền tạo đơn; chuẩn hóa danh sách sản phẩm, gộp các dòng trùng sản phẩm và sắp xếp `product_id` theo thứ tự cố định.
-3. Với từng sản phẩm, chạy `UPDATE inventory SET available = available - ? WHERE product_id = ? AND available >= ?`, kiểm tra kết quả đúng một hàng; nếu dòng nào trả về 0, rollback.
-4. Ghi `orders` và toàn bộ `order_items` trong chính transaction, với khóa ngoại và các ràng buộc cần thiết.
-5. Commit; chỉ khi commit thành công mới trả trạng thái hoàn tất. Nếu cần gửi xác nhận, dùng cơ chế sau commit/outbox thích hợp.
+1. Start the transaction; use a unique request ID if the API supports retries.
+2. Validate customer info/order authorization; normalize the product list, merge duplicate product lines, and sort `product_id` in a fixed order.
+3. For each product, run `UPDATE inventory SET available = available - ? WHERE product_id = ? AND available >= ?`, check for exactly one affected row; if any returns 0, roll back.
+4. Write `orders` and all `order_items` in the same transaction, with foreign keys and required constraints.
+5. Commit; only return completion status once commit succeeds. If confirmation needs to be sent, use an appropriate post-commit/outbox mechanism.
 
-**Câu hỏi kiểm tra:**
+**Review questions:**
 
-1. Nếu đã trừ tồn kho dòng 1 nhưng dòng 2 thiếu hàng, dữ liệu sau rollback phải thế nào?
-2. Vì sao chỉ dùng `synchronized` trong một instance Java không bảo vệ đủ khi dịch vụ chạy trên nhiều instance?
-3. Nếu hai người cùng đặt sản phẩm còn đúng 1 đơn vị, câu `UPDATE ... WHERE available >= 1` giúp tránh tình huống nào?
-4. Khi nào nên dùng `SELECT ... FOR UPDATE`, khi nào một câu cập nhật có điều kiện là đủ?
-5. Vì sao mất kết nối lúc `COMMIT` khác với lỗi rõ ràng trước khi commit?
-6. Làm thế nào để giao dịch DB và sự kiện gửi sang dịch vụ vận chuyển không bị lệch lâu dài khi tiến trình bị dừng đột ngột?
+1. If line 1's stock was deducted yet line 2 lacks inventory, what must the data look like after rollback?
+2. Why is using `synchronized` inside one Java instance insufficient protection when the service runs on multiple instances?
+3. If two users concurrently order a product with only 1 unit remaining, what scenario does `UPDATE ... WHERE available >= 1` prevent?
+4. When should `SELECT ... FOR UPDATE` be used, and when is a single conditional update statement enough?
+5. Why does losing connection during `COMMIT` differ from an explicit error before commit?
+6. How can a DB transaction and an event sent to a shipping service avoid long-term drift when a process stops abruptly?
 
-## Ghi nhớ
+## Takeaways
 
-**Một thao tác nghiệp vụ nhất quán cần một ranh giới transaction rõ ràng**, nhưng `BEGIN`/`COMMIT`/`ROLLBACK` chỉ giải quyết phần nguyên tử của các thay đổi. Khi đọc rồi ghi nhiều bản ghi, phải xác định bất biến, chọn cách khóa hoặc cập nhật có điều kiện, hiểu mức cô lập, kiểm tra số hàng thực sự được ghi và chuẩn bị cho xung đột đồng thời. Trong Java, hãy dùng transaction manager hoặc cùng một JDBC connection xuyên suốt đơn vị công việc; xử lý rollback, retry và kết quả commit chưa xác định theo cơ chế có thể kiểm chứng.
+**A consistent business operation needs a clear transaction boundary**, yet `BEGIN`/`COMMIT`/`ROLLBACK` only address the atomicity of changes. When reading and writing multiple records, define invariants, choose locking or conditional updates, understand isolation levels, verify actual affected row counts, and prepare for concurrent conflicts. In Java, use a transaction manager or the same JDBC connection throughout the unit of work; handle rollbacks, retries, and indeterminate commit outcomes with verifiable mechanisms.

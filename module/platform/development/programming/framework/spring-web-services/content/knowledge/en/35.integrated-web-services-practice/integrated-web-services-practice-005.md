@@ -1,47 +1,47 @@
-# Xây dựng validation và SOAP Fault nghiệp vụ có detail theo schema
+# Implementing Validation and Business SOAP Faults with Schema-Compliant Details
 
-## 1. Bối cảnh và kết quả cần đạt
+## 1. Context and Expected Outcomes
 
-Trong tích hợp doanh nghiệp bằng **Spring Web Services (Spring-WS)**, thông điệp SOAP cần tuân thủ hợp đồng XML đã công bố. Hệ thống đặt hàng phải phân biệt được hai nhóm sai lệch:
+In enterprise integration with **Spring Web Services (Spring-WS)**, SOAP messages must adhere to the published XML contract. An ordering system must distinguish between two categories of invalid requests:
 
-- **Sai hợp đồng (schema validation):** thiếu trường bắt buộc, sai kiểu dữ liệu, sai namespace, sai thứ tự phần tử hoặc giá trị không thỏa ràng buộc XSD. Ví dụ: số lượng bằng 0 khi XSD yêu cầu số nguyên dương.
-- **Sai quy tắc nghiệp vụ (business validation):** thông điệp hợp lệ theo XSD nhưng vi phạm chính sách hệ thống. Ví dụ: yêu cầu 101 sản phẩm khi giới hạn nghiệp vụ là 100.
+- **Contract violations (schema validation):** missing required fields, wrong data types, wrong namespace, wrong element ordering, or values failing XSD restrictions. Example: quantity equals 0 when the XSD requires a positive integer.
+- **Business rule violations (business validation):** a message is XSD-valid yet violates system policy. Example: requesting 101 items when the business cap is 100.
 
-Bài thực hành tổng hợp thuộc module **SPRING_WEB_SERVICES** triển khai dịch vụ SOAP theo hướng *contract-first*: thiết kế XSD/WSDL, dùng JAXB và endpoint Spring-WS, chặn request sai cấu trúc bằng interceptor, phát sinh SOAP Fault có phần **detail** khớp schema và kiểm thử từ góc nhìn client. Quy trình này giúp các hệ thống khác xử lý lỗi bằng mã ổn định thay vì phải phân tích chuỗi thông báo.
+This integrated practice lesson in the **SPRING_WEB_SERVICES** module implements a SOAP service *contract-first*: designing XSD/WSDL, using JAXB and Spring-WS endpoints, rejecting structurally invalid requests via an interceptor, emitting SOAP Faults with a schema-valid **detail** element, and testing from the client's perspective. This approach lets integrating systems branch on stable error codes instead of parsing human-readable error strings.
 
-Sau bài này, người học có thể:
+After completing this lesson, you will be able to:
 
-1. Định nghĩa request, response và kiểu dữ liệu lỗi nghiệp vụ bằng XSD.
-2. Công bố một WSDL có khai báo fault nghiệp vụ để client hiểu hợp đồng.
-3. Bật validation XML ở biên dịch vụ và phân biệt nó với kiểm tra nghiệp vụ.
-4. Chuyển ngoại lệ nghiệp vụ thành SOAP Fault theo chuẩn, trong đó detail có cấu trúc hợp lệ.
-5. Viết ca kiểm thử cho đường thành công, request không hợp lệ và lỗi nghiệp vụ; kiểm tra tương thích SOAP 1.1/1.2 và JAXB.
+1. Define request, response, and business fault data types in XSD.
+2. Publish a WSDL declaring the business fault so clients understand the contract.
+3. Enable XML validation at the service boundary and distinguish it from business checks.
+4. Translate business exceptions into standard SOAP Faults with structurally valid details.
+5. Write tests covering the happy path, invalid requests, and business faults, and verify SOAP 1.1/1.2 and JAXB compatibility.
 
-> Phạm vi ví dụ: **Java 17+, Spring Boot 3.x và Spring-WS 4.x** (Jakarta XML/SOAP). Các ví dụ dưới đây dùng SOAP 1.1, một endpoint đặt hàng và SAAJ để tạo Fault detail. Nếu dự án dùng Boot 2.x/Spring-WS 3.x, các import javax/jakarta và cấu hình phụ thuộc sẽ khác.
+> Example scope: **Java 17+, Spring Boot 3.x, and Spring-WS 4.x** (Jakarta XML/SOAP). The examples below use SOAP 1.1, an order placement endpoint, and SAAJ to build the Fault detail. If your project uses Boot 2.x/Spring-WS 3.x, javax/jakarta imports and dependency settings will differ.
 
-## 2. Thiết kế contract-first và ranh giới validation
+## 2. Contract-First Design and Validation Boundaries
 
-Một yêu cầu đặt hàng có hai trường: mã đơn hàng và số lượng. XSD kiểm soát mã đơn hàng có ký tự hợp lệ, độ dài 1–40 và số lượng dương; hệ thống kiểm tra bổ sung giới hạn 100 sản phẩm. Khi vi phạm giới hạn, dịch vụ trả mã lỗi **QUANTITY_LIMIT** cùng thông điệp an toàn và mã đối chiếu (**correlationId**).
+An order placement request has two fields: an order ID and a quantity. The XSD enforces valid characters and length 1–40 for the order ID and a positive integer for quantity; the system additionally checks a limit of 100 items. When the limit is exceeded, the service returns error code **QUANTITY_LIMIT** along with a safe message and a reference ID (**correlationId**).
 
-| Tình huống | Lớp phát hiện | Kết quả mong đợi |
+| Scenario | Detecting Layer | Expected Outcome |
 | --- | --- | --- |
-| Thiếu orderId; quantity = 0 | XSD / PayloadValidatingInterceptor | SOAP Fault phía client (Client/Sender) |
-| quantity = 101 | Dịch vụ nghiệp vụ | SOAP Fault phía client có BusinessFault detail, code = QUANTITY_LIMIT |
-| orderId đã xử lý trước đó | Dịch vụ nghiệp vụ / lưu trữ | SOAP Fault có BusinessFault detail, code = ORDER_DUPLICATED |
-| quantity = 100, orderId hợp lệ | Endpoint và service | PlaceOrderResponse thành công |
-| Lỗi cơ sở dữ liệu hoặc sự cố nội bộ | Hạ tầng / xử lý lỗi máy chủ | SOAP Fault phía server (Server/Receiver), không để lộ stack trace |
+| Missing orderId; quantity = 0 | XSD / PayloadValidatingInterceptor | Client-side SOAP Fault (Client/Sender) |
+| quantity = 101 | Business service | Client-side SOAP Fault with BusinessFault detail, code = QUANTITY_LIMIT |
+| orderId already processed previously | Business service / persistence | SOAP Fault with BusinessFault detail, code = ORDER_DUPLICATED |
+| quantity = 100, valid orderId | Endpoint and service | Successful PlaceOrderResponse |
+| Database error or internal failure | Infrastructure / server error handling | Server-side SOAP Fault (Server/Receiver), no stack trace leaked |
 
-Một hệ thống thực tế thường có ba lớp kiểm tra:
+A production system typically has three validation layers:
 
-1. **XML well-formed + SOAP processing:** XML parser và SOAP stack xử lý cấu trúc envelope và cú pháp XML.
-2. **XSD validation:** xác nhận payload thuộc vocabulary của hợp đồng công bố.
-3. **Business validation:** kiểm tra trạng thái hệ thống, giới hạn, quyền nghiệp vụ, tính duy nhất và các quy tắc liên trường.
+1. **XML well-formedness + SOAP processing:** the XML parser and SOAP stack process envelope structure and XML syntax.
+2. **XSD validation:** confirms the payload belongs to the published contract vocabulary.
+3. **Business validation:** checks system state, limits, business permissions, uniqueness, and cross-field rules.
 
-XSD không thay thế nghiệp vụ: số lượng 101 vẫn là một số nguyên dương hợp lệ. Ngược lại, đưa giới hạn kinh doanh thường xuyên thay đổi vào XSD có thể làm thay đổi contract và buộc client cập nhật không cần thiết.
+XSD does not replace business logic: a quantity of 101 is still a valid positive integer. Conversely, encoding frequently changing business thresholds into the XSD alters the contract and forces unnecessary client updates.
 
-## 3. Định nghĩa XSD cho request, response và fault
+## 3. Defining the XSD for Request, Response, and Fault
 
-Tạo tài nguyên minh họa **src/main/resources/xsd/orders.xsd**:
+Create the illustrative resource **src/main/resources/xsd/orders.xsd**:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -95,7 +95,7 @@ Tạo tài nguyên minh họa **src/main/resources/xsd/orders.xsd**:
 </xs:schema>
 ~~~
 
-Một request hợp lệ về mặt cấu trúc:
+A structurally valid request:
 
 ~~~xml
 <ord:PlaceOrderRequest xmlns:ord="urn:example:orders:v1">
@@ -104,27 +104,27 @@ Một request hợp lệ về mặt cấu trúc:
 </ord:PlaceOrderRequest>
 ~~~
 
-Request trên **qua XSD**, nhưng sẽ thất bại khi kiểm tra giới hạn nghiệp vụ. Nếu quantity bằng 0, sai kiểu xs:positiveInteger và interceptor có thể chặn trước khi endpoint chạy.
+The request above **passes XSD validation**, yet fails the business cap check. If quantity is 0, it fails xs:positiveInteger and the interceptor can reject it before the endpoint runs.
 
-Cần chú ý các điểm sau:
+Note the following points:
 
-- Namespace và tên phần tử tạo thành **QName**, ví dụ {urn:example:orders:v1}BusinessFault. Prefix ord chỉ là ký hiệu tùy chọn; namespace URI mới là phần xác định hợp đồng.
-- Do elementFormDefault="qualified", các phần tử con code, message, correlationId trong Fault detail cũng phải thuộc namespace này.
-- xs:sequence yêu cầu **đúng thứ tự** các phần tử, đồng thời mỗi trường xuất hiện đúng một lần khi không đặt minOccurs/maxOccurs.
-- Không dùng message làm định danh lỗi máy đọc. Client nên nhánh xử lý theo code; message có thể được dịch hoặc diễn đạt lại.
-- Khi mở rộng danh sách code enum, phải đánh giá tương thích với client sinh mã từ XSD. Nếu yêu cầu bổ sung mã linh hoạt, có thể chọn kiểu xs:string và công bố bộ mã lỗi riêng.
+- Namespace and element name form a **QName**, such as {urn:example:orders:v1}BusinessFault. The prefix ord is only an optional alias; the namespace URI identifies the contract.
+- Because elementFormDefault="qualified", the child elements code, message, and correlationId inside Fault detail must also belong to this namespace.
+- xs:sequence requires **exact element order**, and each field appears once when minOccurs/maxOccurs are omitted.
+- Do not use message as a machine-readable error identifier. Clients should branch on code; message may be localized or reworded.
+- When extending the enum code list, assess compatibility with clients generated from the XSD. If flexible code additions are required, consider xs:string alongside a separately published error catalog.
 
-## 4. Liên kết fault trong WSDL
+## 4. Binding the Fault in WSDL
 
-XSD định nghĩa dữ liệu; WSDL 1.1 xác định operation và thông điệp lỗi mà client có thể nhận. Một trích đoạn WSDL cho operation placeOrder:
+XSD defines data; WSDL 1.1 defines the operations and fault messages a client may receive. A WSDL excerpt for the placeOrder operation:
 
 ~~~xml
-<!-- Trong wsdl:definitions đã khai báo:
+<!-- Inside wsdl:definitions with declared:
      xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/"
      xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/"
      xmlns:tns="urn:example:orders:v1"
      targetNamespace="urn:example:orders:v1"
-     và wsdl:types có import/nhúng orders.xsd. -->
+     and wsdl:types importing/embedding orders.xsd. -->
 
 <wsdl:message name="PlaceOrderInput">
     <wsdl:part name="parameters" element="tns:PlaceOrderRequest"/>
@@ -159,11 +159,11 @@ XSD định nghĩa dữ liệu; WSDL 1.1 xác định operation và thông đi�
 </wsdl:binding>
 ~~~
 
-Đây là **trích đoạn**, chưa phải toàn bộ tệp WSDL triển khai được. WSDL thực tế còn cần phần wsdl:definitions, wsdl:types tham chiếu XSD và wsdl:service/wsdl:port cùng soap:address. Các URL import schema phải truy cập được từ môi trường sinh client.
+This is an **excerpt**, not a complete deployable WSDL file. A real WSDL also requires wsdl:definitions, wsdl:types referencing the XSD, and wsdl:service/wsdl:port with soap:address. Any schema import URLs must be reachable from the client code-generation environment.
 
-Spring-WS có DefaultWsdl11Definition để sinh WSDL từ XSD theo quy ước suffix Request/Response/Fault. Tuy nhiên **không được mặc định suy ra** rằng một phần tử tên BusinessFault sẽ tự động được gắn vào operation placeOrder theo đúng ý định: cần kiểm tra WSDL thực sự đã phát hành. Với yêu cầu khai báo wsdl:fault rõ ràng và ổn định, cách dễ kiểm soát là cung cấp WSDL tĩnh đã duyệt bằng SimpleWsdl11Definition.
+Spring-WS provides DefaultWsdl11Definition to generate WSDL from XSD using Request/Response/Fault suffix conventions. However, **never assume** that an element named BusinessFault will automatically attach to placeOrder as intended: inspect the actual published WSDL. When clear and stable wsdl:fault declarations are required, the easiest way to maintain control is serving an approved static WSDL via SimpleWsdl11Definition.
 
-Ví dụ đăng ký WSDL tĩnh, có toàn bộ nội dung tại **src/main/resources/wsdl/orders.wsdl**:
+Example of registering a static WSDL whose full content lives at **src/main/resources/wsdl/orders.wsdl**:
 
 ~~~java
 @Bean(name = "orders")
@@ -173,11 +173,11 @@ public SimpleWsdl11Definition ordersWsdl() {
 }
 ~~~
 
-Khi MessageDispatcherServlet được ánh xạ vào /ws/*, tài liệu thường được công bố tại **/ws/orders.wsdl**. Xác nhận endpoint thực tế, WSDL và schemaLocation trong môi trường chạy, thay vì chỉ dựa vào tên bean.
+When MessageDispatcherServlet is mapped to /ws/*, the document is typically published at **/ws/orders.wsdl**. Verify the live endpoint, WSDL, and schemaLocation in the running environment instead of relying solely on the bean name.
 
-## 5. Cấu hình validation tại biên Spring-WS
+## 5. Configuring Validation at the Spring-WS Boundary
 
-Một cấu hình Spring-WS minh họa:
+An illustrative Spring-WS configuration:
 
 ~~~java
 import java.util.List;
@@ -238,15 +238,15 @@ public class OrdersWsConfig implements WsConfigurer {
 }
 ~~~
 
-Các import và class còn lại được trình bày ở phần tiếp theo. Spring Boot có thể tự cấu hình MessageDispatcherServlet khi dùng starter web services; ví dụ trên cố ý chỉ rõ URL để người học nhìn thấy điểm vào SOAP. Khi áp dụng vào ứng dụng đang chạy, chọn **một** cơ chế đăng ký servlet để tránh ánh xạ chồng lấn.
+The remaining imports and classes are shown in the next sections. Spring Boot can auto-configure MessageDispatcherServlet when using the web services starter; the example above explicitly specifies the URL so learners see the SOAP entry point. When integrating into an existing application, choose **one** servlet registration mechanism to avoid overlapping mappings.
 
-PayloadValidatingInterceptor kiểm tra **payload bên trong SOAP Body** theo XSD. Bật validateRequest để chặn đầu vào sớm; validateResponse giúp phát hiện response thành công bị sai schema trong quá trình phát triển và tích hợp. Việc này **không tự chứng minh** rằng cấu trúc Fault detail đã hợp lệ: phải kiểm tra Fault detail riêng bằng XSD trong test.
+PayloadValidatingInterceptor validates the **payload inside the SOAP Body** against the XSD. Enable validateRequest to reject invalid input early; validateResponse catches schema-invalid success responses during development and integration. This **does not automatically prove** that the Fault detail structure is valid: Fault details must be validated separately against the XSD in tests.
 
-Interceptor kiểm tra cấu trúc; nó không tự động gọi kiểm tra nghiệp vụ hay tạo BusinessFault detail theo schema ở trên. Theo hành vi mặc định, lỗi XSD dẫn đến một SOAP Fault báo lỗi validation, nhưng không nhất thiết có BusinessFault detail. Nếu hợp đồng yêu cầu **mọi** lỗi client đều mang một detail chuẩn, cần mở rộng cơ chế xử lý validation errors của interceptor để phát ra kiểu fault thống nhất và viết kiểm thử cho đường đó.
+The interceptor validates structure; it does not invoke business checks or generate a BusinessFault detail matching the schema above. By default, an XSD error yields a SOAP Fault reporting validation failure, not necessarily with a BusinessFault detail. If the contract requires **every** client error to carry a standard detail element, customize the interceptor's validation error handling to emit a unified fault and write tests for that path.
 
-## 6. Tạo nghiệp vụ và ngoại lệ có mã lỗi ổn định
+## 6. Creating Business Logic and Exceptions with Stable Error Codes
 
-Giả sử công cụ JAXB/XJC đã sinh các lớp PlaceOrderRequest và PlaceOrderResponse từ orders.xsd trong package example.orders.jaxb. Endpoint dưới đây nhận request đã được Spring-WS ánh xạ theo QName, áp dụng quy tắc 100 sản phẩm rồi trả response:
+Assume JAXB/XJC generated PlaceOrderRequest and PlaceOrderResponse from orders.xsd in package example.orders.jaxb. The endpoint below receives requests routed by Spring-WS via QName, enforces the 100-item rule, and returns the response:
 
 ~~~java
 import java.math.BigInteger;
@@ -272,7 +272,7 @@ public class OrdersEndpoint {
         if (request.getQuantity().compareTo(BigInteger.valueOf(100)) > 0) {
             throw new BusinessRuleException(
                 "QUANTITY_LIMIT",
-                "Số lượng tối đa cho một đơn là 100.",
+                "Maximum quantity per order is 100.",
                 UUID.randomUUID().toString());
         }
 
@@ -284,7 +284,7 @@ public class OrdersEndpoint {
 }
 ~~~
 
-Ngoại lệ nghiệp vụ tách rõ thông điệp công khai khỏi nguyên nhân nội bộ:
+The business exception cleanly separates the public message from internal causes:
 
 ~~~java
 public final class BusinessRuleException extends RuntimeException {
@@ -306,15 +306,15 @@ public final class BusinessRuleException extends RuntimeException {
 }
 ~~~
 
-Ở hệ thống thực, quy tắc và kiểm tra orderId trùng nên nằm trong **service** có giao dịch và repository, không đặt trực tiếp trong endpoint. Ví dụ trên giữ ngắn đường đi dữ liệu để tập trung vào Fault. Mã theo dõi đơn hàng và correlationId ở đây chỉ là dữ liệu minh họa; triển khai thực cần định danh có ý nghĩa, ghi log tương ứng và bảo đảm idempotency.
+In a real system, rules and duplicate orderId checks belong in a transactional **service** with a repository, not directly inside the endpoint. The example keeps the data flow short to focus on Faults. Tracking IDs and correlationId values here are illustrative; production implementations need meaningful identifiers, corresponding logging, and idempotency guarantees.
 
-Một ngoại lệ nghiệp vụ phải chứa code nằm trong enum BusinessCodeType. Có thể dùng Java enum cho code để tránh nhập sai chính tả; khi thêm mã mới cần cập nhật contract theo quy trình versioning.
+A business exception must carry a code belonging to the BusinessCodeType enum. You can use a Java enum for codes to avoid typos; when adding a new code, update the contract through your versioning workflow.
 
-## 7. Ánh xạ BusinessRuleException thành SOAP Fault có detail
+## 7. Mapping BusinessRuleException to a SOAP Fault with Detail
 
-Trong SOAP 1.1, lỗi dữ liệu/điều kiện từ phía người gọi thường là **Client**; lỗi xử lý không mong đợi của server thường là **Server**. SOAP 1.2 dùng các mã tương ứng **Sender** và **Receiver**. Ở đây ta chọn Client cho QUANTITY_LIMIT vì request có cấu trúc hợp lệ nhưng không thể chấp nhận theo quy tắc nghiệp vụ.
+In SOAP 1.1, caller data/precondition errors are typically **Client**; unexpected server processing errors are typically **Server**. SOAP 1.2 uses the corresponding codes **Sender** and **Receiver**. Here we choose Client for QUANTITY_LIMIT because the request is structurally valid yet rejected by a business rule.
 
-Một EndpointExceptionResolver sẽ nhận ngoại lệ, thêm SOAP Fault vào response và tạo một phần tử **ord:BusinessFault** ngay dưới SOAP detail. Để thể hiện rõ thao tác DOM/SOAP và tránh biến đổi XML bằng nối chuỗi, ví dụ dùng SAAJ của Jakarta:
+An EndpointExceptionResolver intercepts the exception, attaches a SOAP Fault to the response, and adds an **ord:BusinessFault** element directly under SOAP detail. To make DOM/SOAP manipulation explicit and avoid building XML via string concatenation, the example uses Jakarta SAAJ:
 
 ~~~java
 import java.util.Locale;
@@ -345,8 +345,8 @@ public final class BusinessFaultResolver
             return false;
         }
 
-        // Spring-WS sinh faultcode Client (SOAP 1.1)
-        // hoặc Sender (SOAP 1.2), tùy phiên bản SOAP đang dùng.
+        // Spring-WS produces faultcode Client (SOAP 1.1)
+        // or Sender (SOAP 1.2), depending on the active SOAP version.
         response.getSoapBody().addClientOrSenderFault(
             "Business rule rejected", Locale.ENGLISH);
 
@@ -376,17 +376,17 @@ public final class BusinessFaultResolver
 }
 ~~~
 
-Điểm quan trọng của cách xây dựng trên:
+Key highlights of this implementation:
 
-- BusinessFault là **phần tử gốc duy nhất** trong detail cho loại lỗi này. Ba phần tử con tuân thủ xs:sequence và cùng namespace với XSD.
-- SAAJ tạo node XML, nên giá trị message được escape đúng; không ghép chuỗi XML từ ngoại lệ hoặc dữ liệu người dùng.
-- Resolver chỉ xử lý BusinessRuleException. Nó trả false với ngoại lệ khác để cơ chế lỗi khác xử lý tiếp; tuyệt đối không chuyển mọi lỗi máy chủ thành QUANTITY_LIMIT.
-- Ví dụ này giả định message factory là **SAAJ**. Nếu ứng dụng cấu hình Axiom hoặc công nghệ SOAP message khác, phải thay cách tạo detail bằng API trung lập hoặc implementation tương ứng.
-- Mọi code và message công khai cần được kiểm soát: tránh đưa SQL, stack trace, token, chi tiết chứng chỉ hoặc thông tin hệ thống ra phản hồi. Ghi log nội bộ theo correlationId.
+- BusinessFault is the **single root element** inside detail for this error type. Its three child elements match xs:sequence and share the XSD namespace.
+- SAAJ builds XML nodes, so message values are properly escaped; never concatenate XML strings from exceptions or user input.
+- The resolver handles only BusinessRuleException. It returns false for other exceptions so downstream resolvers can handle them; never map all server errors to QUANTITY_LIMIT.
+- This example assumes the **SAAJ** message factory. If the application configures Axiom or another SOAP message implementation, build the detail using a transport-neutral API or the matching implementation.
+- All public codes and messages must be controlled: avoid exposing SQL, stack traces, tokens, certificate details, or system internals in responses. Log details internally under correlationId.
 
-Nếu dùng SoapFaultMappingExceptionResolver, có thể map loại exception vào mã Fault và tùy biến phần detail ở customizeFault. Việc chọn một điểm xử lý lỗi thống nhất sẽ tránh nhiều resolver ghi đè cùng một response.
+If you use SoapFaultMappingExceptionResolver, you can map exception classes to Fault codes and customize the detail inside customizeFault. Choosing a single unified error-handling entry point prevents multiple resolvers from overwriting the same response.
 
-### SOAP Fault thực tế của tình huống quantity = 101
+### Actual SOAP Fault for quantity = 101
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -400,7 +400,7 @@ Nếu dùng SoapFaultMappingExceptionResolver, có thể map loại exception v�
             <detail>
                 <ord:BusinessFault>
                     <ord:code>QUANTITY_LIMIT</ord:code>
-                    <ord:message>Số lượng tối đa cho một đơn là 100.</ord:message>
+                    <ord:message>Maximum quantity per order is 100.</ord:message>
                     <ord:correlationId>662c1ad3-e1b1-48ed-8b78-a8fcf60ef164</ord:correlationId>
                 </ord:BusinessFault>
             </detail>
@@ -409,13 +409,13 @@ Nếu dùng SoapFaultMappingExceptionResolver, có thể map loại exception v�
 </soapenv:Envelope>
 ~~~
 
-**Chỉ** trích phần tử ord:BusinessFault (và descendants) rồi kiểm tra với orders.xsd. Không dùng orders.xsd để validate toàn bộ SOAP Envelope: Envelope thuộc namespace và schema của chuẩn SOAP, không thuộc schema nghiệp vụ.
+Extract **only** the ord:BusinessFault element (and its descendants) when validating against orders.xsd. Never validate the entire SOAP Envelope against orders.xsd: the Envelope belongs to the SOAP specification's namespace and schema, not the business schema.
 
-Trong SOAP 1.2, cấu trúc chuyển thành env:Fault/env:Code/env:Value, env:Reason/env:Text và env:Detail. Không được trả body Fault theo định dạng SOAP 1.1 trong một envelope SOAP 1.2. Ở các hệ thống dùng SOAP Fault qua HTTP, thường gặp HTTP 500 cho SOAP 1.1 fault; client cần đọc SOAP body thay vì chỉ xét mã HTTP.
+In SOAP 1.2, the structure changes to env:Fault/env:Code/env:Value, env:Reason/env:Text, and env:Detail. Never return a SOAP 1.1 Fault body inside a SOAP 1.2 envelope. In systems serving SOAP Faults over HTTP, HTTP 500 is common for SOAP 1.1 faults; clients must inspect the SOAP body rather than judging solely by HTTP status code.
 
-## 8. Thử request với client SOAP
+## 8. Testing Requests with a SOAP Client
 
-Gói request vào SOAP 1.1 Envelope:
+Wrap the request in a SOAP 1.1 Envelope:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -432,7 +432,7 @@ Gói request vào SOAP 1.1 Envelope:
 </soapenv:Envelope>
 ~~~
 
-Lưu nội dung vào **business-invalid.xml** và gửi tới servlet đã cấu hình:
+Save this content to **business-invalid.xml** and send it to the configured servlet:
 
 ~~~bash
 curl -i http://localhost:8080/ws \
@@ -441,28 +441,28 @@ curl -i http://localhost:8080/ws \
   --data-binary @business-invalid.xml
 ~~~
 
-Kết quả mong đợi: SOAP Fault có mã Client và BusinessFault/code = QUANTITY_LIMIT. Với quantity = 100, nhận PlaceOrderResponse có accepted = true. Với quantity = 0, interceptor XSD trả lỗi validation trước khi thực thi nghiệp vụ. SOAPAction trong ví dụ phù hợp WSDL minh họa; dispatch theo @PayloadRoot dựa vào QName của payload.
+Expected result: a SOAP Fault with code Client and BusinessFault/code = QUANTITY_LIMIT. With quantity = 100, you receive PlaceOrderResponse with accepted = true. With quantity = 0, the XSD interceptor returns a validation fault before business execution. The SOAPAction in the example matches the illustrative WSDL; dispatching via @PayloadRoot relies on the payload's QName.
 
-Client Spring-WS dùng WebServiceTemplate thường nhận lỗi SOAP thông qua **SoapFaultClientException**. Có thể đọc fault code/reason và sau đó kiểm tra detail bằng QName/schema để đổi thành loại lỗi domain tương ứng:
+A Spring-WS client using WebServiceTemplate typically receives SOAP faults via **SoapFaultClientException**. You can read the fault code/reason and then inspect the detail by QName/schema to translate it into the appropriate domain error:
 
 ~~~java
 try {
     Object response = webServiceTemplate.marshalSendAndReceive(request);
-    // Xử lý PlaceOrderResponse...
+    // Process PlaceOrderResponse...
 } catch (SoapFaultClientException ex) {
     QName faultCode = ex.getFaultCode();
     String reason = ex.getFaultStringOrReason();
-    // Đọc ex.getSoapFault().getFaultDetail(), xác nhận
-    // phần tử {urn:example:orders:v1}BusinessFault, rồi parse
-    // code/correlationId theo contract đã công bố.
+    // Read ex.getSoapFault().getFaultDetail(), verify the
+    // {urn:example:orders:v1}BusinessFault element, then parse
+    // code/correlationId per the published contract.
 }
 ~~~
 
-Trong đoạn minh họa trên, webServiceTemplate và request được khởi tạo trong client; cần import org.springframework.ws.soap.client.SoapFaultClientException và javax.xml.namespace.QName. Không nên quyết định nghiệp vụ dựa trên reason/message vì chúng có thể thay đổi theo ngôn ngữ hoặc cấu hình server.
+In the snippet above, webServiceTemplate and request are initialized in the client; import org.springframework.ws.soap.client.SoapFaultClientException and javax.xml.namespace.QName. Never drive business decisions from reason/message text because wording can vary by locale or server configuration.
 
-## 9. Kiểm thử tự động và xác nhận tính tương thích
+## 9. Automated Testing and Compatibility Verification
 
-Test ở cấp Spring-WS có thể dùng MockWebServiceClient để đưa payload vào MessageDispatcher mà không cần chạy HTTP server. Ví dụ tối giản:
+Spring-WS tests can use MockWebServiceClient to feed payloads directly into MessageDispatcher without starting an HTTP server. Minimal example:
 
 ~~~java
 import org.junit.jupiter.api.BeforeEach;
@@ -512,7 +512,7 @@ class OrdersSoapTest {
 }
 ~~~
 
-Hai test trên mới chứng minh có Fault đúng phía, **chưa** chứng minh nội dung detail đúng hợp đồng. Với kiểm thử tích hợp HTTP/SAAJ, đọc SOAP Envelope phản hồi, tìm node theo QName {urn:example:orders:v1}BusinessFault rồi đưa riêng node đó vào javax.xml.validation.Validator:
+The two tests above only prove that a client-side Fault occurred, **not** that the detail content satisfies the contract. In HTTP/SAAJ integration tests, read the response SOAP Envelope, locate the node by QName {urn:example:orders:v1}BusinessFault, and pass that node alone to javax.xml.validation.Validator:
 
 ~~~java
 import javax.xml.XMLConstants;
@@ -521,95 +521,95 @@ import javax.xml.validation.SchemaFactory;
 import javax.xml.transform.dom.DOMSource;
 import org.w3c.dom.Element;
 
-// detailRoot: Element BusinessFault lấy từ SOAP Fault response.
+// detailRoot: BusinessFault Element extracted from the SOAP Fault response.
 Schema schema = SchemaFactory
     .newInstance(XMLConstants.W3C_XML_SCHEMA_NS_URI)
     .newSchema(new java.io.File("src/main/resources/xsd/orders.xsd"));
 schema.newValidator().validate(new DOMSource(detailRoot));
 ~~~
 
-Đây là đoạn khẳng định schema: test cần **tự lấy** detailRoot từ phản hồi thực tế và assert trước rằng node tồn tại, namespace URI và localName đều khớp. Test cũng nên assert code đúng QUANTITY_LIMIT và correlationId có giá trị; nếu không, có thể xảy ra false positive khi chỉ kiểm tra faultcode.
+This is the schema assertion step: tests must **extract** detailRoot from the live response and first assert that the node exists and that both namespace URI and localName match. Tests should also assert that code equals QUANTITY_LIMIT and correlationId is populated; otherwise, checking only faultcode can yield false positives.
 
-### Ma trận test khuyến nghị
+### Recommended Test Matrix
 
-| Ca kiểm thử | Payload / điều kiện | Assertion |
+| Test Case | Payload / Condition | Assertion |
 | --- | --- | --- |
-| Thành công | orderId hợp lệ, quantity = 1 và 100 | Không có Fault; response khớp XSD |
-| Thiếu trường | Thiếu orderId | Client/Sender Fault trước endpoint |
-| Sai kiểu | quantity = chữ hoặc 0 | Client/Sender Fault từ validation |
-| Sai QName | Sai namespace PlaceOrderRequest | Endpoint không nhận như hợp đồng; kiểm tra phản hồi lỗi theo cấu hình dispatcher |
-| Sai thứ tự | quantity trước orderId | Validation thất bại bởi xs:sequence |
-| Quy tắc nghiệp vụ | quantity = 101 | Client/Sender Fault, BusinessFault detail qua XSD, QUANTITY_LIMIT |
-| Đơn trùng | Repository báo đã xử lý | BusinessFault detail, ORDER_DUPLICATED |
-| Sự cố hệ thống | Service ném lỗi hạ tầng | Server/Receiver Fault, không lộ thông tin nhạy cảm |
-| SOAP version | Client 1.1 và 1.2 được cấu hình tương ứng | Envelope/Fault đúng phiên bản, detail vẫn đúng QName |
-| Client code generation | Sinh stub từ WSDL công bố | Stub thấy operation và wsdl:fault, giải mã được mã lỗi |
+| Success | Valid orderId, quantity = 1 and 100 | No Fault; response matches XSD |
+| Missing field | Missing orderId | Client/Sender Fault before endpoint |
+| Invalid type | Non-numeric or 0 quantity | Client/Sender Fault from validation |
+| Wrong QName | Wrong PlaceOrderRequest namespace | Endpoint does not match contract; verify error per dispatcher config |
+| Wrong order | quantity before orderId | Validation fails due to xs:sequence |
+| Business rule | quantity = 101 | Client/Sender Fault, XSD-valid BusinessFault detail, QUANTITY_LIMIT |
+| Duplicate order | Repository reports already processed | BusinessFault detail, ORDER_DUPLICATED |
+| System failure | Service throws infrastructure error | Server/Receiver Fault, no sensitive info leaked |
+| SOAP version | Configured 1.1 and 1.2 clients | Version-accurate Envelope/Fault, detail keeps expected QName |
+| Client code generation | Generate stubs from published WSDL | Stubs expose operation and wsdl:fault, decode error codes |
 
-Nếu dùng API tự sinh từ WSDL, kiểm thử thật với ít nhất một client khác ngôn ngữ (ví dụ .NET hoặc JAX-WS/Jakarta XML WS) để kiểm tra phần tử fault, prefix/namespace và cách map exception. Lưu cả request/response mẫu trong test fixture như hợp đồng tương thích.
+If using stubs generated from the WSDL, test against at least one client in a different language/stack (such as .NET or JAX-WS/Jakarta XML WS) to verify the fault element, prefixes/namespaces, and exception mapping. Store sample requests and responses as test fixtures for compatibility regression checks.
 
-## 10. Các lỗi triển khai thường gặp
+## 10. Common Implementation Mistakes
 
-**(1) Có detail nhưng sai schema.** Người viết thêm trực tiếp code và message dưới phần detail, thiếu phần tử gốc BusinessFault; hoặc quên namespace cho con; hoặc thêm con sai thứ tự. Cách khắc phục là kiểm tra detailRoot độc lập với XSD và assert QName.
+**(1) Detail present but invalid against schema.** Developers place code and message directly under detail without the BusinessFault wrapper element, forget child namespaces, or add children out of order. Fix this by validating detailRoot independently against the XSD and asserting the QName.
 
-**(2) XSD và WSDL mất đồng bộ.** XSD có BusinessFault nhưng WSDL không khai báo wsdl:fault, khiến client sinh code không nhận kiểu fault này. Cần phát hành và review WSDL thực tế sau khi build, đồng thời bảo đảm import schema truy cập được.
+**(2) XSD and WSDL out of sync.** The XSD defines BusinessFault, yet the WSDL omits wsdl:fault, so code-generated clients do not recognize the fault type. Publish and review the built WSDL, and ensure schema imports are accessible.
 
-**(3) Interceptor chỉ validate request.** Server có thể trả payload sai schema mà không phát hiện. Có thể bật validateResponse và thêm test phản hồi; tùy yêu cầu môi trường, cân nhắc chi phí và cách xử lý lỗi phản hồi. Fault detail vẫn cần test riêng.
+**(3) Interceptor validates only requests.** The server might return schema-invalid payloads undetected. Enable validateResponse and add response tests; weigh runtime cost and response-error handling per environment requirements. Fault details still require separate validation tests.
 
-**(4) Coi mọi lỗi là Client/Sender.** Lỗi database, lỗi ký XML hoặc sự cố nội bộ không phải do dữ liệu nghiệp vụ của caller. Phân loại đúng giúp hệ thống đối tác quyết định có retry, cảnh báo hay yêu cầu sửa request.
+**(4) Treating every error as Client/Sender.** Database failures, XML signing errors, or internal bugs are not caused by the caller's business data. Accurate classification helps partner systems decide whether to retry, alert, or fix the request.
 
-**(5) Lộ thông tin trong faultstring/detail.** Không phản chiếu raw exception hoặc nội dung XML người dùng gửi. Chỉ công bố mã và thông điệp an toàn, dùng correlationId để tra log.
+**(5) Leaking internals in faultstring/detail.** Never reflect raw exceptions or arbitrary user-supplied XML back to callers. Publish only safe codes and messages, using correlationId for log lookup.
 
-**(6) Coi JAXB unmarshalling là kiểm tra mọi ràng buộc XSD.** JAXB mapping chỉ ánh xạ XML; nhiều ràng buộc như pattern/minLength và quy tắc nghiệp vụ cần validation được cấu hình rõ. Kiểm thử riêng từng lớp và bảo đảm client có thể thực hiện schema validation nếu cần.
+**(6) Assuming JAXB unmarshalling enforces all XSD constraints.** JAXB mapping only binds XML; many constraints such as pattern/minLength and business rules require explicit validation. Test each layer independently and allow clients to run schema validation if needed.
 
-**(7) Nhầm SOAP Fault với mã HTTP.** SOAP Fault là nội dung giao thức. Mã HTTP phụ thuộc SOAP version và transport; client phải phân tích envelope, không chỉ coi mọi phản hồi HTTP khác 2xx là lỗi không có body.
+**(7) Confusing SOAP Faults with HTTP status codes.** A SOAP Fault is protocol-level content. HTTP status codes depend on SOAP version and transport; clients must parse the envelope rather than treating every non-2xx HTTP response as a bodyless failure.
 
-**(8) Thay đổi contract không quản lý phiên bản.** Đổi namespace, đổi thứ tự xs:sequence, đổi tên code hoặc bỏ phần tử có thể phá client cũ. Cần versioning namespace và kiểm thử tương thích trước khi triển khai.
+**(8) Unversioned contract changes.** Changing namespaces, reordering xs:sequence, renaming error codes, or removing elements breaks existing clients. Enforce namespace versioning and compatibility testing before rollout.
 
-## 11. Vận hành an toàn trong tích hợp doanh nghiệp
+## 11. Safe Operations in Enterprise Integration
 
-Khi đưa bài thực hành vào môi trường tích hợp thật, hãy tách trách nhiệm và giữ một quy ước lỗi nhất quán:
+When taking this lab into real integration environments, separate responsibilities and maintain consistent error conventions:
 
-- **Quy tắc XML và bảo mật:** giới hạn kích thước SOAP request, cấu hình parser chống DTD/XXE, tránh XML bomb; giới hạn độ dài trường và số lượng phần tử; đặt timeout cho client/downstream. XSD validation không thay thế các biện pháp này.
-- **WS-Security và chứng chỉ:** áp dụng kiểm tra chữ ký, timestamp, token/chứng chỉ qua interceptor trước khi xử lý dữ liệu nghiệp vụ. Lỗi xác thực/ủy quyền cần chính sách Fault riêng, không trá hình thành QUANTITY_LIMIT; không công bố khóa hay chi tiết xác minh mật mã.
-- **Khả năng truy vết:** correlationId nên đi xuyên suốt request, log, service call và phản hồi; kiểm tra độ dài/định dạng nếu nhận từ caller. Không dùng ID nhạy cảm làm correlationId.
-- **Bền vững hợp đồng:** giới hạn bộ mã lỗi được công bố; quản lý tương thích cho enum code, WSDL fault và XML schema. Test xuyên phiên bản trước khi chuyển đối tác.
-- **Idempotency và retry:** QUANTITY_LIMIT là lỗi nghiệp vụ cần sửa dữ liệu, không retry nguyên trạng. ORDER_DUPLICATED có thể liên quan yêu cầu lặp; quy định rõ cách xử lý idempotency. Lỗi hạ tầng có thể retry theo chính sách backoff khi thao tác an toàn.
-- **Quan sát vận hành:** đo số request sai XSD, số Fault theo code, latency validation, tỷ lệ Server/Receiver Fault; log có cấu trúc nhưng che dữ liệu nhạy cảm.
+- **XML rules and security:** cap SOAP request size, configure parsers against DTD/XXE and XML bombs, bound field lengths and element counts, and set client/downstream timeouts. XSD validation does not replace these defenses.
+- **WS-Security and certificates:** verify signatures, timestamps, and tokens/certificates in an interceptor before processing business data. Authentication/authorization failures need their own fault policy rather than masquerading as QUANTITY_LIMIT; never expose keys or cryptographic verification details.
+- **Traceability:** propagate correlationId across requests, logs, service calls, and responses; validate length/format when accepted from callers. Never use sensitive identifiers as correlationId.
+- **Contract durability:** keep the published error code set concise; manage compatibility across code enums, WSDL faults, and XML schemas. Test across versions before handing off to partners.
+- **Idempotency and retries:** QUANTITY_LIMIT is a business error requiring input correction, not an identical retry. ORDER_DUPLICATED may indicate a retried call; define idempotency semantics explicitly. Infrastructure failures may be retried with backoff when operations are safe.
+- **Operational observability:** track XSD validation failures, Fault counts by code, validation latency, and Server/Receiver Fault rates; emit structured logs with sensitive fields masked.
 
-Một luồng xử lý mong đợi:
+Expected processing flow:
 
 ~~~mermaid
 flowchart TD
-    A[SOAP request] --> B[XML parser và SOAP message]
-    B --> C{Payload khớp XSD?}
-    C -- Không --> D[Client hoặc Sender Fault do validation]
-    C -- Có --> E[JAXB và endpoint]
-    E --> F{Đạt quy tắc nghiệp vụ?}
-    F -- Không --> G[BusinessRuleException]
+    A[SOAP request] --> B[XML parser and SOAP message]
+    B --> C{Payload matches XSD?}
+    C -- No --> D[Client or Sender Fault from validation]
+    C -- Yes --> E[JAXB and endpoint]
+    E --> F{Meets business rules?}
+    F -- No --> G[BusinessRuleException]
     G --> H[BusinessFaultResolver]
-    H --> I[SOAP Fault có BusinessFault detail]
-    F -- Có --> J[PlaceOrderResponse]
-    J --> K[Validate response theo XSD]
-    K --> L[SOAP response thành công]
+    H --> I[SOAP Fault with BusinessFault detail]
+    F -- Yes --> J[PlaceOrderResponse]
+    J --> K[Validate response against XSD]
+    K --> L[Successful SOAP response]
 ~~~
 
-Sơ đồ tập trung vào đường đi chuẩn. Ngoại lệ parsing, bảo mật và lỗi hạ tầng cần các nhánh xử lý riêng theo cấu hình service.
+The diagram focuses on the primary flow. Parsing exceptions, security failures, and infrastructure errors require dedicated handling paths per service configuration.
 
-## 12. Bài tập mở rộng và tiêu chí hoàn thành
+## 12. Extension Exercises and Acceptance Criteria
 
-**Bài tập A — thêm lỗi ORDER_DUPLICATED.** Mô phỏng repository phát hiện orderId trùng. Ném BusinessRuleException với code ORDER_DUPLICATED, dùng đúng BusinessFault detail hiện có, không tạo biến thể XML tùy tiện. Kiểm thử lời gọi lặp lại và xác định yêu cầu idempotency.
+**Exercise A — add ORDER_DUPLICATED.** Simulate a repository detecting a duplicate orderId. Throw BusinessRuleException with code ORDER_DUPLICATED using the existing BusinessFault detail structure without inventing custom XML variants. Test repeated calls and define idempotency requirements.
 
-**Bài tập B — chuẩn hóa lỗi schema.** Mặc định lỗi do PayloadValidatingInterceptor tạo ra có thể khác BusinessFault detail. Đặt yêu cầu mọi lỗi đầu vào đều có fault detail theo contract, bổ sung code VALIDATION_ERROR vào XSD và điều chỉnh xử lý validation errors; kiểm thử rằng message công khai không lộ chuỗi parser nội bộ. Cập nhật WSDL và client trước khi áp dụng thay đổi hợp đồng.
+**Exercise B — standardize schema errors.** By default, faults raised by PayloadValidatingInterceptor may differ from BusinessFault detail. Require all client input errors to return a contract-compliant fault detail, add code VALIDATION_ERROR to the XSD, customize validation error handling, and verify public messages do not leak internal parser strings. Update the WSDL and client before applying the contract change.
 
-**Bài tập C — kiểm tra client liên nền tảng.** Sinh client từ WSDL thực tế rồi gửi các request 0, 100 và 101. Xác minh client nhận faultcode, detail QName, code và correlationId; làm thêm trường hợp SOAP 1.2 nếu hai bên hỗ trợ.
+**Exercise C — cross-platform client verification.** Generate a client from the live WSDL and send requests with quantity 0, 100, and 101. Verify the client receives the faultcode, detail QName, code, and correlationId; add a SOAP 1.2 scenario if both sides support it.
 
-Một bài triển khai đạt yêu cầu khi:
+An implementation meets acceptance criteria when:
 
-1. XSD định nghĩa request, response và BusinessFault có code và correlationId, được versioning rõ.
-2. WSDL công bố operation và khai báo wsdl:fault tương ứng, client sinh mã thành công.
-3. Request sai schema bị chặn trước xử lý nghiệp vụ.
-4. Request đúng XSD nhưng vi phạm giới hạn được trả Client/Sender Fault với phần detail kiểm chứng được bằng XSD.
-5. Request hợp lệ được phản hồi đúng schema; ngoại lệ máy chủ được phân loại riêng.
-6. Test tự động kiểm tra cả faultcode, **nội dung detail theo QName/XSD**, và khả năng giải mã từ client.
+1. The XSD defines request, response, and BusinessFault (with code and correlationId) and is explicitly versioned.
+2. The WSDL publishes the operation and corresponding wsdl:fault, and client stub generation succeeds.
+3. Schema-invalid requests are rejected before business execution.
+4. XSD-valid requests violating limits receive a Client/Sender Fault whose detail passes XSD validation.
+5. Valid requests return schema-compliant responses; server exceptions are classified separately.
+6. Automated tests verify faultcode, **detail contents by QName/XSD**, and client-side decoding.
 
-Kết quả mong đợi là một dịch vụ Spring Web Services có hợp đồng lỗi minh bạch, có thể mở rộng, kiểm thử được và đủ ổn định để tích hợp với hệ thống doanh nghiệp.
+The expected outcome is a Spring Web Services service with a transparent, extensible, and testable error contract that is stable enough for enterprise system integration.

@@ -1,46 +1,46 @@
-# Bảo đảm nhiều nhất một lần (at-most-once)
+# At-Most-Once Guarantees (at-most-once)
 
-Giả sử một consumer Java đọc sự kiện thanh toán từ log, sau đó chuẩn hóa, kiểm tra hợp lệ, lọc `PAID` và cộng doanh thu theo ngày. Consumer **đánh dấu offset đã hoàn tất trước khi ghi kết quả**. Nếu ứng dụng mất điện giữa hai hành động, sự kiện có thể không được xử lý, nhưng lần chạy tiếp theo lại đọc từ offset mới. Người vận hành thấy **không có giao dịch bị xử lý lặp**, trong khi báo cáo vẫn thiếu tiền.
+Suppose a Java consumer reads payment events from a log, then normalizes, validates, filters `PAID`, and sums daily revenue. The consumer **marks the offset complete before writing the result**. If the application loses power between the two actions, the event may go unprocessed, yet the next run reads from the new offset. Operators observe **no duplicate transaction processing**, while the report is still missing money.
 
-Đây là đánh đổi cốt lõi của **bảo đảm nhiều nhất một lần** (*at-most-once*): với một đơn vị thông điệp và một phạm vi delivery được định nghĩa rõ, hệ thống **không giao lại thông điệp sau khi đã xác nhận/tiến qua nó**, nên có thể **mất xử lý hoặc mất kết quả** khi xảy ra lỗi.
+This is the core trade-off of **at-most-once guarantees**: for a clearly defined message unit and delivery scope, the system **does not redeliver a message after acknowledging or advancing past it**, so **processing or results can be lost** when failures occur.
 
-Bài thuộc chương **Bảo đảm kết quả** của module **DATA_PROCESSING**. Nội dung liên hệ trực tiếp với pipeline **chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp** bằng **Java 17, Collections và Stream API**, đồng thời xem xét **batch, streaming, xử lý phân tán, state, cửa sổ thời gian, điều tiết tải, retry, lỗi và kiểm chứng kết quả**.
+This lesson belongs to the **Result Guarantees** chapter of the **DATA_PROCESSING** module. It connects directly to pipelines for **normalization, filtering, transformation, grouping, joining, and aggregation** using **Java 17, Collections, and Stream API**, while examining **batch, streaming, distributed processing, state, time windows, backpressure, retries, errors, and result verification**.
 
-**Phạm vi quan trọng:** “at-most-once” có thể được dùng cho **delivery của một thông điệp trên một chặng**, **lần gọi handler**, hoặc **hiệu ứng nghiệp vụ**. Ba khái niệm này **không tự tương đương**. Bài sẽ luôn nói rõ đang cam kết về phần nào.
+**Critical scope:** "at-most-once" can refer to **delivery of a message over one hop**, **handler invocations**, or **business effects**. These three concepts **are not automatically equivalent**. This lesson always specifies which part is promised.
 
-## 1. At-most-once nghĩa là gì?
+## 1. What Does At-Most-Once Mean?
 
-Đối với một logical delivery identifier `m` và một ranh giới nhận cụ thể, **at-most-once delivery** nghĩa là số lần `m` được giao cho phía nhận trong phạm vi được bảo đảm **không vượt quá một**:
+For a logical delivery identifier `m` and a specific receiving boundary, **at-most-once delivery** means the number of times `m` is delivered to the receiver within the guaranteed scope **never exceeds one**:
 
 ```text
 deliveryAttempts(m) ∈ {0, 1}
 
-At-most-once không bắt buộc:
+At-most-once does NOT require:
 deliveryAttempts(m) = 1
 ```
 
-Vì có thể bằng **0**, at-most-once **không phải** lời hứa rằng mọi thông điệp được xử lý, mọi bản ghi được lưu, mọi giao dịch được ghi vào sink hoặc mọi báo cáo đều đầy đủ. Một message có thể:
+Because it can be **0**, at-most-once is **not** a promise that every message is processed, every record is saved, every transaction reaches the sink, or every report is complete. A message may:
 
-- Không đến người nhận vì mất kết nối và nguồn không retry;
-- Được nguồn đánh dấu đã đọc rồi ứng dụng crash trước khi xử lý;
-- Đi qua handler nhưng chưa ghi được sink và bị bỏ khi lỗi;
-- Bị cắt bởi chính sách retention, giới hạn queue hoặc xử lý quá tải theo hợp đồng **cho phép mất**;
-- Được giao **một lần** nhưng hiệu ứng ở hệ thống downstream không thành công.
+- Never reach the receiver due to network loss when the source does not retry;
+- Be marked read by the source, followed by an application crash before processing;
+- Enter the handler without reaching the sink and be dropped on error;
+- Be dropped by retention policies, queue limits, or overload shedding under a **loss-permitted** contract;
+- Be delivered **once**, yet its effect in a downstream system fails.
 
-### 1.1. “Không quá một lần” không đồng nghĩa “chính xác một lần”
+### 1.1. "At Most Once" Does Not Mean "Exactly Once"
 
-| Thuộc tính | At-most-once | At-least-once | Exactly-once effect |
+| Property | At-most-once | At-least-once | Exactly-once effect |
 | --- | --- | --- | --- |
-| Bản ghi có thể không được áp dụng? | **Có** | Không trong phạm vi replay/retention và giả định hệ hồi phục, nếu giao thức đúng | Không trong phạm vi giao dịch/nguồn đủ bền theo hợp đồng |
-| Có thể giao lại khi lỗi? | Không trong phạm vi delivery được bảo đảm | **Có** | Delivery vẫn có thể lặp, nhưng hiệu ứng logic được khử trùng |
-| Có thể có nhiều delivery của cùng logical message? | Không, theo phạm vi được định nghĩa | Có | Có |
-| Có cần dedup/idempotency ở sink? | Vẫn có thể cần để xử lý nguồn gửi trùng hoặc side effect retry độc lập | Thường cần | **Cần cơ chế tương đương** như transaction/unique key/state nhất quán |
-| Nguy cơ chủ đạo | **Mất dữ liệu/kết quả** | **Xử lý trùng** | Chi phí phối hợp source–state–sink và phạm vi bảo đảm |
-| Chi phí phục hồi | Có thể thấp do không phát lại | Cần giữ/replay trạng thái | Cần giao thức hiệu ứng đúng một lần |
+| Can a record fail to be applied? | **Yes** | No within replay/retention and recovery assumptions, if protocol is sound | No within transaction/durable source scope per contract |
+| Can it be redelivered on failure? | No within the guaranteed delivery scope | **Yes** | Delivery may still repeat, but logical effects are deduplicated |
+| Can there be multiple deliveries of the same logical message? | No, within the defined scope | Yes | Yes |
+| Is dedup/idempotency still needed at the sink? | Still potentially needed for source-emitted duplicates or independent side-effect retries | Usually needed | **Equivalent mechanism needed** such as transactions/unique keys/consistent state |
+| Primary risk | **Data/result loss** | **Duplicate processing** | Source–state–sink coordination cost and scope boundaries |
+| Recovery cost | Can be low since no replay | Requires retaining/replaying state | Requires an exactly-once effect protocol |
 
-**Exactly-once processing effect** không có nghĩa mỗi packet hoặc mỗi message trên mạng chỉ được truyền đúng một lần. Producer/consumer có thể retry nhiều lần nhưng chỉ một hiệu ứng được **commit**. Ngược lại, at-most-once delivery không tự chứng minh mỗi giao dịch được hạch toán chính xác một lần: nếu producer đã phát **hai event IDs khác nhau cho cùng một giao dịch**, transport có thể giao mỗi event một lần mà downstream vẫn cộng hai lần.
+**Exactly-once processing effect** does not mean every network packet or message is transmitted only once. Producers/consumers may retry multiple times, yet only one effect is **committed**. Conversely, at-most-once delivery does not prove each transaction is accounted for exactly once: if a producer emits **two distinct event IDs for the same transaction**, the transport may deliver each event once while downstream still counts it twice.
 
-### 1.2. Ba loại định danh cần phân biệt
+### 1.2. Three Identifiers to Distinguish
 
 ```text
 sourcePosition = (topic="payments", partition=2, offset=105)
@@ -48,15 +48,15 @@ deliveryId     = "provider-attempt-998"
 businessKey    = (tenantId="T1", eventId="E5")
 ```
 
-- **Source position:** định danh một vị trí trong nguồn, ví dụ một offset trong một partition; dùng để theo dõi tiến độ đọc.
-- **Delivery attempt:** một lần gửi có thể có ID khác khi retry.
-- **Business event key:** định danh logical event ổn định để bảo vệ hiệu ứng nghiệp vụ.
+- **Source position:** identifies a location in the source, such as an offset in a partition; tracks read progress.
+- **Delivery attempt:** a transmission attempt that may receive a new ID on retry.
+- **Business event key:** a stable logical event identifier protecting business effects.
 
-Nếu nhà cung cấp tạo `deliveryId` mới cho mỗi webhook retry, dedup theo ID lần gửi có thể **không nhận ra sự kiện trùng**. Nếu hai tenant dùng cùng `eventId`, dedup chỉ theo `eventId` có thể **loại nhầm sự kiện hợp lệ**. Nếu order có revision, `(tenantId,orderId,revision)` có thể định danh thay đổi, còn `(tenantId,orderId)` là khóa của state hiện hành.
+If a provider generates a new `deliveryId` for each webhook retry, deduplicating by delivery ID **fails to recognize duplicate events**. If two tenants share the same `eventId`, deduplicating by `eventId` alone **wrongly drops valid events**. If an order has revisions, `(tenantId,orderId,revision)` can identify a change, while `(tenantId,orderId)` keys the current state.
 
-### 1.3. “Một lần” phải gắn với ranh giới
+### 1.3. "Once" Must Be Bound to a Boundary
 
-Một pipeline có thể có nhiều đoạn:
+A pipeline can span multiple hops:
 
 ```mermaid
 flowchart LR
@@ -66,190 +66,190 @@ flowchart LR
     S --> O["Dashboard / report"]
 ```
 
-Broker không redeliver message cho consumer ở chặng B **không chứng minh** consumer ghi database thành công ở chặng C. Database chấp nhận một lệnh ghi **không chứng minh** một khoản tiền chỉ được ghi một lần nếu upstream phát hai logical event khác nhau cho cùng giao dịch.
+The broker not redelivering a message to the consumer at hop B **does not prove** the consumer wrote to the database successfully at hop C. The database accepting a write **does not prove** a payment was recorded only once if upstream emitted two distinct logical events for the same transaction.
 
-Khi nói “hệ thống at-most-once”, phải trả lời tối thiểu:
+When describing an "at-most-once system," answer at minimum:
 
-1. **Đơn vị gì?** Source record, delivery attempt, event key, side-effect hay snapshot output?
-2. **Trong phạm vi nào?** Một consumer group, một partition, một session, một source snapshot hay end-to-end?
-3. **Khi nào coi đã xác nhận?** ACK message, commit offset, ghi inbox, thay đổi checkpoint hay ghi sink?
-4. **Lỗi nào được xét?** Timeout, restart, network partition, partial batch write, reshard, retry?
-5. **Thời gian cam kết bao lâu?** Trong một lần chạy, suốt retention, hay trong toàn vòng đời event?
+1. **Which unit?** Source record, delivery attempt, event key, side effect, or output snapshot?
+2. **Within what scope?** One consumer group, one partition, one session, one source snapshot, or end-to-end?
+3. **When is it considered acknowledged?** Message ACK, offset commit, inbox write, checkpoint advance, or sink write?
+4. **Which failures are covered?** Timeouts, restarts, network partitions, partial batch writes, reshards, retries?
+5. **How long is the commitment valid?** Within a single run, across retention, or across the entire event lifecycle?
 
-## 2. Cơ chế phổ biến: xác nhận trước khi xử lý
+## 2. Common Mechanism: Acknowledging Before Processing
 
-Một cách dễ thấy để đạt **không giao lại** trên chặng source→consumer là **đánh dấu thông điệp đã được nhận/tiến qua trước khi xử lý**:
+An obvious way to achieve **no redelivery** on the source→consumer hop is to **mark the message as received/passed before processing**:
 
 ```mermaid
 sequenceDiagram
     participant C as Java consumer
     participant Q as Source / broker
     participant S as Sink
-    C->>Q: Nhận message tại offset 5
+    C->>Q: Receive message at offset 5
     C->>Q: Commit nextOffset=6
-    Q-->>C: Commit thành công, đã ghi bền vững
-    Note over C: Lỗi/crash trước khi xử lý
-    Note over Q: Khi phục hồi, consumer bắt đầu từ 6
-    C->>Q: Đọc từ offset 6
+    Q-->>C: Commit succeeded, durably recorded
+    Note over C: Error/crash before processing
+    Note over Q: On recovery, consumer starts at 6
+    C->>Q: Read from offset 6
     Q-->>C: Message offset 6
-    Note over S: Message offset 5 không có hiệu ứng
+    Note over S: Message offset 5 has no effect
 ```
 
-Ở ví dụ này, **cam kết của nguồn đã được ghi bền vững trước khi handler xử lý**. Khi ứng dụng crash, nó không còn cơ hội nhận lại bản offset 5 qua cùng cơ chế replay vì checkpoint nguồn đã tiến đến 6.
+In this example, **the source commitment was durably persisted before the handler processed the record**. When the application crashes, it never gets another chance to receive offset 5 through the normal replay mechanism because the source checkpoint already advanced to 6.
 
-> Một dòng gọi `commit()` hoặc `ack()` chưa đủ. Phải xác định **lệnh đã thành công bền vững chưa**, phạm vi commit là gì, và hệ thống nguồn có tôn trọng tiến độ đó khi consumer restart hay không. Nếu commit bị lỗi hoặc timeout không rõ kết quả, không được giả định at-most-once chỉ vì đã gọi hàm.
+> Calling `commit()` or `ack()` is not enough. You must determine **whether the operation succeeded durably**, what the commit scope is, and whether the source respects that progress upon consumer restart. If the commit fails or times out with an unknown outcome, do not assume at-most-once just because the function was called.
 
-### 2.1. Các thời điểm có thể mất xử lý
+### 2.1. Points Where Processing Can Be Lost
 
 ```text
-(1) Consumer nhận dữ liệu tại offset n
-(2) Ghi bền vững cursor/ACK tiến đến n+1
+(1) Consumer receives data at offset n
+(2) Durably persists cursor/ACK advancing to n+1
 (3) Parse / validate / normalize
-(4) Dùng event để cập nhật group/window state
-(5) Ghi sink/audit/quarantine bền vững
+(4) Apply event to group/window state
+(5) Durably write sink/audit/quarantine
 
-Nếu crash giữa (2) và (5), nguồn có thể
-không phát lại offset n dù hiệu ứng chưa hoàn tất.
+If crashing between (2) and (5), the source may
+not redeliver offset n even though effects are incomplete.
 ```
 
-| Thời điểm lỗi | Offset đã được đánh dấu? | Khả năng qua restart |
+| Failure Point | Offset Marked? | Behavior Across Restart |
 | --- | --- | --- |
-| Trước khi xác nhận offset | Chưa | Có thể thử lại theo giao thức nguồn, nếu dữ liệu còn |
-| Sau commit offset, trước validate | Đã | **Có thể mất toàn bộ quyết định** cho record |
-| Sau validate, trước ghi kết quả | Đã | **Có thể mất hiệu ứng nghiệp vụ** |
-| Sau cập nhật state RAM, trước lưu state | Đã | **Có thể mất trạng thái** khi crash |
-| Sau sink ghi thành công | Đã | Hiệu ứng có thể tồn tại, nhưng vẫn cần kiểm tra kết quả commit |
-| Sau sink timeout không rõ đã commit chưa | Đã | Không thể suy đoán hiệu ứng có/không; cần truy vấn/idempotency nếu nghiệp vụ yêu cầu |
+| Before acknowledging offset | No | May be retried per source protocol, if data still exists |
+| After offset commit, before validate | Yes | **May lose the entire decision** for the record |
+| After validate, before writing result | Yes | **May lose the business effect** |
+| After updating RAM state, before persisting state | Yes | **May lose state** on crash |
+| After sink write succeeded | Yes | Effect may exist, yet commit outcome still needs verification |
+| After sink timeout with unknown commit status | Yes | Cannot guess whether effect occurred; requires lookup/idempotency if business demands |
 
-**Không được nhầm “đã đọc” với “đã xử lý thành công”.** Chênh lệch nằm ở thứ tự **ack/commit**, tiến độ đọc, trạng thái nghiệp vụ và cách ghi sink.
+**Do not confuse "read" with "successfully processed."** The gap lies in the order of **ack/commit**, read progress, business state, and sink writes.
 
-### 2.2. ACK trước và ACK sau: nhìn từ một thông điệp
+### 2.2. ACK-Before vs. ACK-After: Single-Message View
 
-| Cấu hình lý tưởng hóa | Thứ tự | Khi lỗi ở giữa | Đánh đổi |
+| Idealized Configuration | Order | When Failing in Between | Trade-Off |
 | --- | --- | --- | --- |
-| **ACK/commit trước xử lý** | `ACK → PROCESS → SINK` | Không được phát lại, có thể mất | At-most-once delivery ở chặng đã nêu |
-| **ACK/commit sau xử lý bền vững** | `PROCESS → SINK → ACK` | Có thể phát lại nếu ACK chưa thành công | At-least-once ở chặng replay được |
-| **Giao thức transaction/idempotency phù hợp** | `PROCESS/STATE/SINK + PROGRESS` có phối hợp | Có thể replay nhưng không nhân hiệu ứng | Exactly-once effect trong phạm vi bảo đảm |
+| **ACK/commit before processing** | `ACK → PROCESS → SINK` | Not redelivered, may be lost | At-most-once delivery on the stated hop |
+| **ACK/commit after durable processing** | `PROCESS → SINK → ACK` | May redeliver if ACK failed | At-least-once on replayable hop |
+| **Appropriate transaction/idempotency protocol** | Coordinated `PROCESS/STATE/SINK + PROGRESS` | May replay without multiplying effects | Exactly-once effect within guaranteed scope |
 
-Đây là mô hình sư phạm, **không phải cấu hình tự động được mọi broker cung cấp**. Ví dụ, consumer **auto-commit định kỳ** có thể commit một offset **trước hoặc sau** khi xử lý một số record; gọi chế độ đó là “luôn at-most-once” là không chính xác nếu không kiểm tra trình tự và hợp đồng API cụ thể.
+This is a pedagogical model, **not an automatic configuration provided by every broker**. For example, periodic **auto-commit** may commit an offset **before or after** some records are processed; calling that mode "always at-most-once" is inaccurate without inspecting the exact ordering and API contract.
 
-### 2.3. Commit cả batch trước khi xử lý: mất phần đuôi
+### 2.3. Pre-Committing an Entire Batch: Losing the Tail
 
-Giả sử poll một batch `[100,150)` và commit `nextOffset=150` **trước** khi xử lý:
+Suppose a consumer polls batch `[100,150)` and commits `nextOffset=150` **before** processing:
 
 ```text
 Commit nextOffset=150: DONE
 Process offsets 100..119: DONE
 Process offset 120: CRASH
-Offsets 120..149: không có hiệu ứng
-Restart: đọc từ offset 150
+Offsets 120..149: no effects
+Restart: read from offset 150
 ```
 
-Batch có 50 bản ghi, chỉ 20 bản đầu hoàn thành; **30 bản còn lại mất xử lý** theo chính sách không phát lại. Cách này có thể làm ít thao tác commit, nhưng **mở rộng cửa sổ mất dữ liệu**. Commit từng record có thể thu nhỏ vùng mất nhưng tăng overhead, và vẫn không bảo đảm không mất record vừa commit.
+Out of 50 records in the batch, only the first 20 completed; **the remaining 30 lost processing** under the no-replay policy. This reduces commit operations, yet **widens the data-loss window**. Committing per record shrinks the loss window at higher overhead, while still not guaranteeing the just-committed record cannot be lost.
 
-Ở nguồn nhiều partition, cần xử lý **tiến độ từng partition**. Không lấy offset lớn nhất của một partition làm offset chung rồi bỏ qua các partition khác.
+For multi-partition sources, track **progress per partition**. Never use the highest offset of one partition as a shared offset and skip other partitions.
 
-## 3. Điều được bảo đảm và điều không được bảo đảm
+## 3. What Is Guaranteed vs. What Is Not Guaranteed
 
-### 3.1. Những điều có thể khẳng định khi điều kiện đúng
+### 3.1. What Can Be Asserted When Conditions Hold
 
-Khi nguồn và receiver cùng thực thi chính xác at-most-once delivery ở một ranh giới:
+When both source and receiver accurately enforce at-most-once delivery at a boundary:
 
-- **Một source record sẽ không được redeliver quá một lần** trong phạm vi hợp đồng đó.
-- Sau một commit nguồn thành công, consumer có thể tiếp tục từ cursor mới thay vì phát lại record cũ.
-- Chi phí replay/reconciliation của riêng tuyến delivery có thể ít hơn.
-- Người vận hành chấp nhận rủi ro mất record để đơn giản hóa hoặc giảm độ trễ của một số workload best-effort.
+- **A source record will not be redelivered more than once** within that contract's scope.
+- After a successful source commit, the consumer can resume from the new cursor instead of replaying old records.
+- Replay/reconciliation overhead for that delivery link alone may be lower.
+- Operators accept the risk of losing records to simplify or lower latency for certain best-effort workloads.
 
-Các điều trên cần **giả định cụ thể**: nguồn tuân thủ ACK/cursor, durable commit, không có hai owner cùng xử lý một record ngoài hợp đồng, và hệ thống không tự phát lại bằng đường khác.
+These statements require **specific assumptions**: the source honors ACK/cursors, commits are durable, no two owners process the same record outside the contract, and no alternate channel replays events.
 
-### 3.2. Những điều không thể suy ra
+### 3.2. What Cannot Be Inferred
 
-**At-most-once không tự bảo đảm**:
+**At-most-once does NOT automatically guarantee**:
 
-- Mọi record sẽ được giao ít nhất một lần;
-- Mọi record sẽ được parse/validate và ghi audit;
-- Mọi sự kiện hợp lệ sẽ có mặt trong tổng hợp;
-- Không có hai **event khác ID** cùng biểu diễn một giao dịch;
-- Không có side effect bị ghi hai lần do ứng dụng tự retry sau timeout;
-- Một `HashMap`/`Collector` song song luôn thread-safe;
-- Checkpoint, queue RAM, sink và source progress có transaction nhất quán;
-- Thứ tự toàn cục giữa các partition hoặc event-time window completeness;
-- Không mất dữ liệu khi nguồn/queue đầy, retention hết hạn hoặc worker crash;
-- Kết quả có thể được gọi là **exactly-once business effect**.
+- Every record is delivered at least once;
+- Every record is parsed/validated and audited;
+- Every valid event appears in aggregates;
+- No two **differently-IDed events** represent the same transaction;
+- No side effect is written twice by application-level retries after timeout;
+- A parallel `HashMap`/`Collector` is thread-safe;
+- Checkpoints, RAM queues, sinks, and source progress share a consistent transaction;
+- Global ordering across partitions or event-time window completeness;
+- Zero data loss when sources/queues fill, retention expires, or workers crash;
+- That the result qualifies as an **exactly-once business effect**.
 
-### 3.3. Không có duplicate không chứng minh dữ liệu đầy đủ
+### 3.3. Zero Duplicates Does Not Prove Complete Data
 
-Nếu một hệ thống có 100 source records và chỉ 92 record đi đến sink, nhưng không record nào được ghi hai lần, thì:
+If a system has 100 source records and only 92 reach the sink, with none written twice:
 
 ```text
 duplicateEffects = 0
 missingEffects = 8
 ```
 
-Nó có thể đáp ứng **“không phát lại”** ở chặng source, nhưng **không đáp ứng** một hợp đồng yêu cầu doanh thu của đủ 100 record. Với nguồn có **at-most-once**, metric `duplicateRate≈0` là **không đủ** để tuyên bố hệ thống chính xác.
+It may satisfy **"no replay"** on the source hop, yet **violates** a contract requiring revenue across all 100 records. With an **at-most-once** source, `duplicateRate≈0` is **insufficient** to declare the system accurate.
 
-## 4. Khi nào có thể chấp nhận at-most-once?
+## 4. When Is At-Most-Once Acceptable?
 
-Chọn guarantee dựa trên **hậu quả của một event bị bỏ**, không chỉ throughput.
+Choose guarantees based on **the consequence of dropping an event**, not throughput alone.
 
-| Loại dữ liệu | At-most-once có thể phù hợp? | Điều kiện quan trọng |
+| Data Type | Might At-Most-Once Fit? | Key Condition |
 | --- | --- | --- |
-| Telemetry best-effort, high-frequency | **Có thể** | Chấp nhận mất mẫu, ghi nhận drop rate và coverage |
-| Dashboard tiến độ cập nhật liên tục | **Có thể** | Snapshot mới sẽ thay thế snapshot cũ; vẫn có trạng thái “stale” |
-| Vị trí con trỏ chuột/livestream presence | **Có thể** | Giá trị mới hơn có thể khiến bản cũ không còn hữu ích |
-| Metrics xấp xỉ từ sampling đã công bố | **Có thể** | Công bố sampling/loss policy và sai số |
-| Thông báo phụ trợ có thể tạo lại | **Có thể** | Có đường dựng lại hoặc tự hết hạn |
-| Ledger, thanh toán, sổ cái, đối soát doanh thu bắt buộc | **Thường không** | Cần giữ mọi event hợp lệ, replay và idempotency |
-| Quản lý tồn kho bắt buộc nhất quán | **Thường không** | Mất một thay đổi có thể làm state sai |
-| Audit bảo mật/tuân thủ bắt buộc | **Thường không** | Không được im lặng thiếu bằng chứng |
-| Changelog dùng để tạo materialized view chính | **Thường không** | Mất một revision khiến state cuối sai |
-| Event time window cần kết quả đầy đủ | **Thường không** | Window có thể thiếu event nhưng vẫn trông hợp lệ |
+| Best-effort, high-frequency telemetry | **Possibly** | Sample loss acceptable; track drop rate and coverage |
+| Continuously updated status dashboards | **Possibly** | Newer snapshots supersede old ones; "stale" state still exists |
+| Mouse cursor position / livestream presence | **Possibly** | Newer values render older ones obsolete |
+| Approximate metrics from published sampling | **Possibly** | Disclose sampling/loss policy and error bounds |
+| Re-creatable auxiliary notifications | **Possibly** | Rebuild path exists or alerts expire |
+| Ledgers, payments, mandatory revenue reconciliation | **Usually not** | Must retain all valid events, replay, and idempotency |
+| Strictly consistent inventory management | **Usually not** | Losing one mutation corrupts final state |
+| Mandatory security/compliance audits | **Usually not** | Cannot silently omit evidence |
+| Changelogs driving primary materialized views | **Usually not** | Missing a revision leaves wrong final state |
+| Event-time windows requiring complete results | **Usually not** | Windows can miss events while still looking valid |
 
-**Phân biệt loại bỏ có chủ đích với mất bất ngờ.** Sampling 1/10 event theo hợp đồng là một chính sách rõ ràng; mất ngẫu nhiên 10% event do ACK sớm không tạo ra mẫu thống kê không chệch nếu xác suất mất phụ thuộc nhóm, payload, thời điểm cao tải hoặc partition.
+**Distinguish intentional dropping from unexpected loss.** Sampling 1/10 of events by contract is an explicit policy; randomly losing 10% due to early ACKs does not produce an unbiased statistical sample if loss probability depends on group, payload, peak load, or partition.
 
-### 4.1. Ví dụ telemetry có mất mẫu
+### 4.1. Example of Lossy Telemetry
 
-Một ứng dụng quan sát FPS phát 60 mẫu/giây, dashboard chỉ cần hiển thị giá trị gần nhất:
+An FPS monitoring app emits 60 samples/second and a dashboard only needs the latest reading:
 
-- Nếu một mẫu `fps=58` bị bỏ và ngay sau đó có mẫu `fps=59`, người xem có thể chấp nhận chỉ nhìn thấy 59.
-- Nếu cần đếm **chính xác số frame dropped** hoặc chẩn đoán một sự cố trong 100 ms, việc mất mẫu lại có thể làm sai phân tích.
-- Nếu người dùng phải nhận **cảnh báo an toàn**, không được mặc định đó chỉ là telemetry best-effort.
+- If `fps=58` is dropped and `fps=59` arrives right after, viewers may accept seeing only 59.
+- If you need **exact counts of dropped frames** or to diagnose a 100 ms incident, losing samples can skew analysis.
+- If users rely on **safety alerts**, never assume those are merely best-effort telemetry.
 
-Không có guarantee nào “tốt nhất” nếu chưa nêu **SLO, dữ liệu bắt buộc và sai số chấp nhận được**.
+No guarantee is "best" without stating **SLOs, mandatory data, and acceptable error bounds**.
 
-## 5. Ví dụ dữ liệu: không giao lặp nhưng doanh thu vẫn thiếu
+## 5. Data Example: No Redelivery Yet Revenue Is Still Short
 
-Ta xét **12 source records** có offset `0..11` trong **một partition giả lập**. Mỗi record mang:
+Consider **12 source records** at offsets `0..11` in **one simulated partition**. Each record carries:
 
 ```text
 sourcePosition = ("payment-events", partition=0, offset)
 businessKey    = (tenantId, eventId)
 status         = PAID | CANCELLED
-amountVnd      = số nguyên không âm
-eventTime      = timestamp ISO-8601 có offset
+amountVnd      = non-negative integer
+eventTime      = ISO-8601 timestamp with offset
 businessDay    = LocalDate(eventTime, Asia/Ho_Chi_Minh)
 ```
 
-Pipeline tạo doanh thu theo `GroupKey=(businessDay,tenantId)`, chỉ tính bản **PAID hợp lệ duy nhất**. Những bản `CANCELLED` hợp lệ nhưng không tính vào chỉ số; bản gửi trùng cùng business key và payload đã chuẩn hóa không cộng lại; bản sai schema hoặc xung đột được đưa vào nhánh `REJECTED`.
+The pipeline computes revenue by `GroupKey=(businessDay,tenantId)`, counting only **unique valid PAID** records. Valid `CANCELLED` records are excluded from the metric; duplicate deliveries with the same business key and normalized payload are not added again; schema failures or conflicts go to `REJECTED`.
 
-**Dữ liệu đã chốt:**
+**Frozen dataset:**
 
-| Offset | Logical key | Trạng thái | Amount VND | Ngày VN | Diễn giải |
+| Offset | Logical Key | Status | Amount VND | VN Date | Explanation |
 | ---: | --- | --- | ---: | --- | --- |
-| 0 | T1/E1 | PAID | 100 | 29/11 | Hợp lệ |
-| 1 | T1/E2 | PAID | 200 | 29/11 | Hợp lệ |
-| 2 | T2/E1 | PAID | 50 | 29/11 | Hợp lệ, khác tenant |
-| 3 | T1/E3 | CANCELLED | 300 | 29/11 | Hợp lệ nhưng loại khỏi doanh thu |
-| 4 | T1/E4 | PAID | 80 | **28/11** | Hợp lệ |
-| **5** | **T1/E5** | **PAID** | **500** | **29/11** | **Bị mất do crash sau pre-commit** |
-| 6 | T2/E2 | PAID | 125 | 29/11 | Hợp lệ |
-| 7 | T1/E2 | ` paid ` | 200 | 29/11 | Duplicate của offset 1, cùng `Instant` |
-| 8 | T1/E6 | PAID | -5 | 29/11 | REJECTED: tiền âm |
-| 9 | T1/E7 | PAID | 75 | 29/11 | Hợp lệ |
-| 10 | T2/E3 | PAID | 40 | **28/11** | Hợp lệ |
-| 11 | T1/E1 | PAID | 999 | 29/11 | REJECTED: event key xung đột với offset 0 |
+| 0 | T1/E1 | PAID | 100 | 29/11 | Valid |
+| 1 | T1/E2 | PAID | 200 | 29/11 | Valid |
+| 2 | T2/E1 | PAID | 50 | 29/11 | Valid, different tenant |
+| 3 | T1/E3 | CANCELLED | 300 | 29/11 | Valid but excluded from revenue |
+| 4 | T1/E4 | PAID | 80 | **28/11** | Valid |
+| **5** | **T1/E5** | **PAID** | **500** | **29/11** | **Lost due to crash after pre-commit** |
+| 6 | T2/E2 | PAID | 125 | 29/11 | Valid |
+| 7 | T1/E2 | ` paid ` | 200 | 29/11 | Duplicate of offset 1, same `Instant` |
+| 8 | T1/E6 | PAID | -5 | 29/11 | REJECTED: negative amount |
+| 9 | T1/E7 | PAID | 75 | 29/11 | Valid |
+| 10 | T2/E3 | PAID | 40 | **28/11** | Valid |
+| 11 | T1/E1 | PAID | 999 | 29/11 | REJECTED: event key conflicts with offset 0 |
 
-**Khi không crash**:
+**Without crash:**
 
 ```text
 sourceRecords=12
@@ -262,7 +262,7 @@ excludedCANCELLED=1
 sum=1170 VND
 ```
 
-**Khi pre-commit offset 5 rồi crash trước handler**:
+**When pre-committing offset 5 then crashing before handler:**
 
 ```text
 sourceRecords=12
@@ -278,33 +278,33 @@ sum=670 VND
 lostAmount = 1170 - 670 = 500 VND
 ```
 
-Không có **offset nào** được handler chạy hai lần trong mô phỏng. Nhưng **offset 5 bị bỏ** và thiếu đúng 500 VND. Điều này minh họa khác biệt giữa **không redelivery** và **đầy đủ kết quả**.
+No **offset** was executed twice by the handler in the simulation. Yet **offset 5 was skipped**, leaving exactly 500 VND missing. This illustrates the difference between **no redelivery** and **complete results**.
 
-### 5.1. So sánh theo từng nhóm
+### 5.1. Per-Group Comparison
 
-| GroupKey | Full input count/sum | Sau crash at-most-once | Sai khác |
+| GroupKey | Full Input Count/Sum | After At-Most-Once Crash | Discrepancy |
 | --- | --- | --- | --- |
 | 2026-11-28 / T1 | 1 / 80 | 1 / 80 | 0 |
 | 2026-11-28 / T2 | 1 / 40 | 1 / 40 | 0 |
-| 2026-11-29 / T1 | 4 / 875 | **3 / 375** | **Thiếu 1 và 500 VND** |
+| 2026-11-29 / T1 | 4 / 875 | **3 / 375** | **Missing 1 and 500 VND** |
 | 2026-11-29 / T2 | 2 / 175 | 2 / 175 | 0 |
-| **Tổng** | **8 / 1.170** | **7 / 670** | **Thiếu 1 và 500 VND** |
+| **Total** | **8 / 1,170** | **7 / 670** | **Missing 1 and 500 VND** |
 
-Kể cả khi hai tổng bằng nhau, việc so **từng GroupKey** vẫn cần thiết: một event thiếu 100 VND ở T1 và một event thừa 100 VND ở T2 có thể triệt tiêu tổng toàn cục, nhưng báo cáo theo tenant vẫn sai.
+Even when grand totals match, comparing **each GroupKey** remains essential: missing 100 VND in T1 and overcounting 100 VND in T2 can cancel out globally while per-tenant reports are still wrong.
 
-## 6. Java 17: mô phỏng pre-commit, crash và khôi phục
+## 6. Java 17: Simulating Pre-Commit, Crash, and Recovery
 
-Chương trình dưới đây dùng Java Collections và Stream API để tạo **hai kết quả từ cùng snapshot**:
+The program below uses Java Collections and Stream API to produce **two results from the same snapshot**:
 
-1. **`fullReference`:** duyệt toàn bộ 12 source records theo offset, chuẩn hóa và tổng hợp thành baseline.
-2. **`atMostOnce`:** trước khi gọi handler cho mỗi offset, cập nhật `nextCommittedExclusive=offset+1` trong một **checkpoint mô phỏng**; nếu đang ở offset 5 thì giả lập crash sau khi đã cập nhật cursor, **trước khi gọi handler**.
-3. Chạy tiếp với **cùng checkpoint mô phỏng** để thấy consumer tiếp tục từ offset 6. Sau cùng, đối soát số handled, những offset đã bỏ, tập sự kiện duy nhất, nhóm và tổng tiền.
+1. **`fullReference`:** scans all 12 source records by offset, normalizes, and aggregates a baseline.
+2. **`atMostOnce`:** before invoking the handler for each offset, updates `nextCommittedExclusive=offset+1` in a **simulated checkpoint**; at offset 5, simulates a crash after updating the cursor and **before invoking the handler**.
+3. Continues with **the same simulated checkpoint** to show the consumer resuming from offset 6. Finally, reconciles handled count, skipped offsets, unique events, groups, and total amount.
 
-**Quan trọng:** `Checkpoint` trong code chỉ là **trạng thái RAM mô phỏng một cursor bền vững**. Lần “restart” là gọi tiếp hàm trong cùng JVM, **không phải kill/restart process**, không ghi broker/database. Vì thế chương trình **minh họa ngữ nghĩa và lỗi có thể xảy ra**, không chứng minh độ bền hay bảo đảm delivery của một hệ thống thực.
+**Important:** `Checkpoint` in this code is only **RAM state simulating a durable cursor**. The "restart" simply invokes the method again in the same JVM—**not a real process kill/restart**, and it does not write to a broker or database. Therefore, the program **illustrates semantics and potential failures** without proving durability or delivery guarantees of a real system.
 
-### 6.1. Mã nguồn hoàn chỉnh
+### 6.1. Complete Source Code
 
-Lưu thành `AtMostOnceGuaranteeDemo.java` khi thực hành trên Java 17:
+Save as `AtMostOnceGuaranteeDemo.java` when practicing on Java 17:
 
 ```java
 import java.math.BigDecimal;
@@ -346,7 +346,7 @@ public class AtMostOnceGuaranteeDemo {
         }
     }
 
-    // BigDecimal chính xác; record bất biến để tránh shared-state races.
+    // Exact BigDecimal; immutable record to avoid shared-state races.
     record Stats(long count, BigDecimal sum) {
         static Stats zero() {
             return new Stats(0, BigDecimal.ZERO);
@@ -386,7 +386,7 @@ public class AtMostOnceGuaranteeDemo {
             throw new DataProblem("INVALID_STATUS");
         }
 
-        // Hợp đồng mẫu: VND nguyên không âm, không floating point.
+        // Sample contract: non-negative integer VND, no floating point.
         String money = required(raw.amountVnd(), "MISSING_AMOUNT");
         if (!money.matches("[0-9]+")) {
             throw new DataProblem("INVALID_AMOUNT");
@@ -408,7 +408,7 @@ public class AtMostOnceGuaranteeDemo {
         );
     }
 
-    // State của handler/sink nằm trong RAM: không phải durable ledger.
+    // Handler/sink state lives in RAM: not a durable ledger.
     static final class Ledger {
         final Map<EventKey, Event> unique = new LinkedHashMap<>();
         final Map<GroupKey, Stats> groups = new TreeMap<>();
@@ -479,8 +479,8 @@ public class AtMostOnceGuaranteeDemo {
         }
     }
 
-    // Mô hình giả lập checkpoint đã "được ghi bền".
-    // Trên thực tế phải chờ nguồn xác nhận commit thành công.
+    // Simulates a "durably persisted" checkpoint.
+    // In practice, must wait for source confirmation of commit success.
     static final class Checkpoint {
         int nextCommittedExclusive = 0;
 
@@ -493,7 +493,7 @@ public class AtMostOnceGuaranteeDemo {
         }
     }
 
-    // Một lần chạy; nếu crash, caller gọi lại với cùng checkpoint.
+    // One run; on crash, caller invokes again with same checkpoint.
     static void processAtMostOnce(
             List<Delivery> source, Checkpoint checkpoint,
             Ledger ledger, int crashOffset) {
@@ -505,11 +505,11 @@ public class AtMostOnceGuaranteeDemo {
                     "SOURCE_OFFSET_NOT_CONTIGUOUS");
             }
 
-            // Điểm quyết định at-most-once:
-            // cursor tiến lên TRƯỚC khi handler nhìn thấy record.
+            // At-most-once decision point:
+            // cursor advances BEFORE handler sees the record.
             checkpoint.precommit(delivery.offset());
 
-            // Crash ở đây làm offset này không được phát lại.
+            // Crashing here prevents this offset from being redelivered.
             if (delivery.offset() == crashOffset) {
                 throw new SimulatedCrash(delivery.offset());
             }
@@ -566,12 +566,12 @@ public class AtMostOnceGuaranteeDemo {
                 "2026-11-28T17:04:00Z"),
             new Raw("T1", "E4", "PAID", "80",
                 "2026-11-28T16:59:00Z"),
-            // Offset 5: sẽ mất xử lý sau precommit rồi crash.
+            // Offset 5: processing lost after precommit then crash.
             new Raw("T1", "E5", "PAID", "500",
                 "2026-11-28T17:05:00Z"),
             new Raw("T2", "E2", "PAID", "125",
                 "2026-11-28T17:06:00Z"),
-            // Cùng E2/T1, cùng Instant, khác offset biểu diễn.
+            // Same E2/T1, same Instant, different offset representation.
             new Raw("T1", "E2", " paid ", "200",
                 "2026-11-29T00:02:00+07:00"),
             new Raw("T1", "E6", "PAID", "-5",
@@ -580,7 +580,7 @@ public class AtMostOnceGuaranteeDemo {
                 "2026-11-28T17:09:00Z"),
             new Raw("T2", "E3", "PAID", "40",
                 "2026-11-28T16:55:00Z"),
-            // Xung đột cùng event key E1/T1 nhưng tiền khác.
+            // Conflict: same event key E1/T1 but different amount.
             new Raw("T1", "E1", "PAID", "999",
                 "2026-11-28T17:01:00Z")
         );
@@ -605,8 +605,8 @@ public class AtMostOnceGuaranteeDemo {
                 + " after=PRECOMMIT before=HANDLER");
         }
 
-        // "Khôi phục" giả lập với checkpoint còn nguyên trong RAM.
-        // Không thực hiện restart JVM hoặc đọc durable storage.
+        // Simulated "recovery" with checkpoint still in RAM.
+        // Does not restart JVM or read durable storage.
         processAtMostOnce(source, checkpoint, reduced, -1);
 
         baseline.checkInternalInvariants();
@@ -684,7 +684,7 @@ public class AtMostOnceGuaranteeDemo {
 }
 ```
 
-### 6.2. Cách chạy và kết quả dự kiến
+### 6.2. How to Run and Expected Output
 
 ```text
 javac AtMostOnceGuaranteeDemo.java
@@ -704,12 +704,12 @@ NO_REPROCESSING=PASS
 COMPLETENESS=FAIL_EXPECTED
 ```
 
-Hai dòng cuối **không mâu thuẫn**: hệ không xử lý offset nào hai lần, nhưng **thiếu một hiệu ứng** so với nguồn đầy đủ.
+The last two lines **do not contradict each other**: the system processed no offset twice, yet **one effect is missing** compared to the full source.
 
-### 6.3. Giải thích theo từng offset
+### 6.3. Offset-by-Offset Walkthrough
 
 ```text
-Đầu tiên: checkpoint.nextCommittedExclusive = 0
+Initially: checkpoint.nextCommittedExclusive = 0
 
 offset 0:
   precommit next=1 -> handler -> T1/E1 +100
@@ -718,44 +718,44 @@ offset 4:
   precommit next=5 -> handler -> T1/E4 +80
 
 offset 5:
-  precommit next=6 -> CRASH (KHÔNG GỌI handler)
+  precommit next=6 -> CRASH (HANDLER NOT CALLED)
 
-restart giả lập:
-  đọc checkpoint.next=6
+simulated restart:
+  read checkpoint.next=6
 offset 6..11:
-  precommit từng vị trí -> handler
-  không quay lại offset 5
+  precommit each position -> handler
+  does not go back to offset 5
 
-Kết thúc:
+End:
   checkpoint.next=12
   sourceRecords=12
   handlerInvocations=11
   skipped=[5]
 ```
 
-Điểm đặc biệt:
+Key details:
 
-- **Offset 5 thuộc giao dịch hợp lệ 500 VND**, nên mất xử lý làm doanh thu giảm đúng 500.
-- Offset 7 là **duplicate business event** của offset 1, dù offset source khác. Transport có thể giao **mỗi offset đúng một lần**, nhưng dữ liệu đầu vào vẫn có hai record cho cùng logical event. Dedup nghiệp vụ là một tầng bảo vệ riêng.
-- Offset 8 là **dữ liệu không hợp lệ**; ngay cả trong at-most-once, nếu handler thực sự được gọi, ta vẫn phải phân loại vào `REJECTED`, không gộp nó với bản bị **mất trước xử lý**.
-- Offset 11 có event key `T1/E1` nhưng amount khác 100→999; không được coi là delivery trùng nội dung. Quy tắc ví dụ đưa nó vào `REJECTED/CONFLICTING_ID`.
-- Ngày của offset 4 và 10 là **28/11 ở Việt Nam**, cho thấy kết quả nhóm phụ thuộc **event time**, không phải thời điểm consumer restart.
+- **Offset 5 belongs to a valid 500 VND transaction**, so losing its processing lowers revenue by exactly 500.
+- Offset 7 is a **duplicate business event** of offset 1, even at a different source offset. The transport may deliver **each offset at most once**, yet input data can still contain two records for the same logical event. Business deduplication is a separate layer of protection.
+- Offset 8 is **invalid data**; even under at-most-once, if the handler is actually invoked, we must classify it as `REJECTED`, not lump it together with records **lost before processing**.
+- Offset 11 shares event key `T1/E1` with a different amount (100→999); it must not be treated as a content-identical duplicate delivery. The example's rule sends it to `REJECTED/CONFLICTING_ID`.
+- Offsets 4 and 10 fall on **28/11 in Vietnam time**, showing that grouping depends on **event time**, not when the consumer restarts.
 
-### 6.4. Giới hạn và rủi ro của mô phỏng
+### 6.4. Simulation Limitations and Risks
 
-Chương trình **không** có durable checkpoint, server HTTP, Kafka, queue bền, database transaction hoặc restart thật. `Checkpoint` và `Ledger` vẫn còn trong heap khi hàm ném `SimulatedCrash`. Một process bị kill thực sự sẽ mất các biến đó.
+The program has **no** durable checkpoint, HTTP server, Kafka, durable queue, database transactions, or real restarts. `Checkpoint` and `Ledger` remain on the heap when the method throws `SimulatedCrash`. An actual killed process loses those variables.
 
-Để triển khai at-most-once qua restart cần tối thiểu **nguồn có checkpoint/ACK bền vững và bảo đảm resume từ vị trí đã chốt**. Nếu source commit fail, application phải quyết định lại theo giao thức; không được coi gọi `precommit()` trong RAM là đã commit thật.
+To implement at-most-once across restarts requires at least a **source with durable checkpoints/ACKs and guaranteed resumption from the committed position**. If the source commit fails, the application must decide again per protocol; never treat calling `precommit()` in RAM as a real commit.
 
-Mã cũng giữ toàn bộ source, audit, dedup map và output map trong RAM, phù hợp **bài toán minh họa hữu hạn**. Nó **không** chứng minh pipeline có thể chạy vô hạn mà không vượt bộ nhớ. Trong môi trường thực cần checkpoint, retention, giới hạn buffer, state backend và quy tắc xử lý lỗi riêng.
+The code also holds the entire source, audit log, dedup map, and output map in RAM, fitting a **finite illustrative problem**. It does **not** prove the pipeline can run unboundedly without running out of memory. Production requires checkpoints, retention, bounded buffers, state backends, and dedicated error policies.
 
-## 7. At-most-once trong những giao thức nhận dữ liệu
+## 7. At-Most-Once Across Ingestion Protocols
 
-Không thể khẳng định một sản phẩm hay API “là at-most-once” chỉ từ tên gọi. Phải xem **thứ tự ACK và xử lý**, hợp đồng redelivery và cấu hình của consumer.
+You cannot claim a product or API "is at-most-once" from its name alone. You must examine the **order of ACK and processing**, redelivery contracts, and consumer configuration.
 
-### 7.1. Broker/log: commit offset trước khi gọi handler
+### 7.1. Broker/Log: Commit Offset Before Invoking Handler
 
-Một thuật toán **minh họa, không phụ thuộc SDK cụ thể**:
+An **illustrative, SDK-agnostic** algorithm:
 
 ```text
 for each partition:
@@ -767,100 +767,100 @@ for each partition:
     for record in batch:
         parse -> validate -> transform -> sink
 
-Sau crash:
-    resume từ vị trí đã commit
+After crash:
+    resume from committed position
 ```
 
-Tuyến này có rủi ro **mất mọi record chưa xử lý trong batch đã pre-commit**. Việc xử lý `poll` theo partition, quản lý offset và commit có những chi tiết riêng ở mỗi broker; pseudo-code trên chỉ mô tả chiến lược về mặt ngữ nghĩa.
+This path risks **losing every unprocessed record in the pre-committed batch**. Per-partition `poll` handling, offset management, and commit mechanics vary by broker; the pseudocode above describes only the semantic strategy.
 
-**Không thể đơn giản bật auto-commit rồi gắn nhãn at-most-once.** Auto-commit theo thời gian có thể chạy **sau** khi handler bắt đầu, đôi khi dẫn đến replay; hoặc chạy quá sớm, làm rơi dữ liệu. Cần kiểm tra ứng dụng thực sự xác định và chốt offset theo đúng trình tự nào, source có thể redeliver trong tình huống rebalance hay không, và phía sink có side effect retry độc lập không.
+**You cannot simply enable auto-commit and label it at-most-once.** Time-based auto-commit can fire **after** handlers begin (sometimes causing replay) or fire too early (dropping data). You must verify the exact sequence in which the application determines and commits offsets, whether the source can redeliver during rebalances, and whether the sink performs independent retries of side effects.
 
-### 7.2. Message queue: ACK trước khi xử lý
+### 7.2. Message Queue: ACK Before Processing
 
-Một API queue có thao tác ACK/xóa thông điệp trước khi xử lý:
+A queue API that ACKs/deletes a message before processing:
 
 ```text
 message = receive()
-ack(message)                // chờ xác nhận kết quả nếu hợp đồng hỗ trợ
+ack(message)                // wait for confirmation if contract supports it
 doBusinessProcessing(message)
 ```
 
-Nếu crash sau ACK, message có thể biến mất khỏi queue mặc dù chưa ghi kết quả. Nếu `ack` thất bại hoặc timeout, hành vi phải dựa trên hợp đồng queue; **đừng mặc định một lời gọi ACK là thành công**.
+If a crash occurs after ACK, the message may disappear from the queue even though no result was persisted. If `ack` fails or times out, behavior must follow the queue contract; **do not assume calling ACK means it succeeded**.
 
-Ngược lại, `process → durable sink → ack` có thể gây **redelivery** sau crash trước ACK, dẫn tới at-least-once delivery nếu queue giữ/retry đúng, và cần idempotency ở downstream.
+Conversely, `process → durable sink → ack` can cause **redelivery** after a crash before ACK, yielding at-least-once delivery if the queue retains/retries properly and requiring downstream idempotency.
 
-### 7.3. Webhook push: nguồn gửi một lần, không retry
+### 7.3. Webhook Push: Source Sends Once Without Retry
 
-Producer phát một HTTP POST rồi **không gửi lại** nếu network timeout có thể tạo hành vi best-effort/at-most-once attempt ở phía producer. Nhưng:
+A producer issuing an HTTP POST and **not retrying** on network timeout can create best-effort/at-most-once attempt behavior on the producer side. However:
 
-- Producer chỉ biết đã **gửi yêu cầu**, không biết chắc endpoint đã ghi thành công.
-- Endpoint có thể đã xử lý nhưng response thất lạc; nếu một thành phần khác cũng phát lại, hiệu ứng có thể trùng.
-- Nếu producer phát **hai message logical khác nhau** từ cùng giao dịch, một lần gửi mỗi message vẫn có thể gây double count.
-- Nếu webhook được nhận vào queue RAM và server trả `2xx` trước khi ghi bền, một crash làm mất event dù phía nguồn tin đã được nhận.
+- The producer only knows it **sent the request**, not whether the endpoint wrote successfully.
+- The endpoint may have processed it while the response was lost; if another component also resends it, effects may duplicate.
+- If the producer emits **two different logical messages** for the same transaction, one delivery per message can still cause double counting.
+- If the webhook enters a RAM queue and the server returns `2xx` before durable persistence, a crash loses the event even though the sender believes it was received.
 
-Trước khi gọi webhook pipeline “at-most-once”, cần xác định: **producer có retry không, retry theo status nào, eventId có ổn định không, ingress ACK ở mốc nào, có durable inbox hay không**.
+Before calling a webhook pipeline "at-most-once," verify: **does the producer retry, on which statuses, is `eventId` stable, at what milestone does ingress ACK, and is there a durable inbox?**
 
-### 7.4. At-most-once của nhiệm vụ scheduled job
+### 7.4. At-Most-Once of a Scheduled Job Task
 
-Một scheduler có thể cố tránh hai task attempt cho cùng `jobId`. Nhưng nếu task chạy một lần rồi crash trước khi ghi hết output, phần dữ liệu còn lại vẫn thiếu. Ngược lại, nếu scheduler chạy lại task nhưng sink dùng idempotent upsert, **số lần chạy task >1** không có nghĩa **hiệu ứng nghiệp vụ >1**.
+A scheduler may try to avoid running two task attempts for the same `jobId`. Yet if the task runs once and crashes before writing all outputs, the remaining data is still missing. Conversely, if the scheduler reruns the task while the sink uses idempotent upserts, **task execution count > 1** does not mean **business effect count > 1**.
 
-Đừng dùng cùng một từ “once” cho **task execution**, **record delivery** và **database effect** nếu chưa xác định rõ đối tượng.
+Do not use the same word "once" for **task execution**, **record delivery**, and **database effect** without specifying the subject.
 
-## 8. Kết quả nghiệp vụ: có thể thiếu mà vẫn đúng theo delivery guarantee
+## 8. Business Results: Missing Data Can Still Satisfy the Delivery Guarantee
 
-At-most-once thường được nói đến như một lựa chọn “không trùng bản ghi”. Nhưng trong module DATA_PROCESSING, phép tính còn có các bước khác:
+At-most-once is often discussed as a choice for "no duplicate records." Yet in the DATA_PROCESSING module, computation includes additional stages:
 
 ```mermaid
 flowchart LR
-    S["Nguồn đã chốt"] --> C["ACK/commit sớm"]
+    S["Committed source"] --> C["Early ACK/commit"]
     C --> P["Validate/normalize"]
     P --> D["Dedup/event state"]
     D --> F["Filter"]
     F --> J["Join/enrichment"]
     J --> G["Group/window aggregate"]
     G --> K["Sink"]
-    C -. "Crash/mất mốc" .-> L["Thiếu record ở mọi bước sau"]
+    C -. "Crash/lost milestone" .-> L["Missing records in all downstream stages"]
 ```
 
-**Thiếu một input có thể tác động nhiều chỉ số**:
+**Losing a single input can affect multiple metrics**:
 
-- `count` giảm một nếu bản bị thiếu có điều kiện góp vào nhóm.
-- `sum` giảm theo số tiền của bản bị thiếu, có thể ảnh hưởng chênh lệch doanh thu hoặc chỉ số rủi ro.
-- `min/max` có thể sai nếu bản bị thiếu vốn là cực trị.
-- `distinctCustomers` có thể giảm nếu đó là lần xuất hiện duy nhất của khách.
-- `average` có thể tăng hoặc giảm tùy giá trị thiếu; không chỉ là phép trừ một giá trị khỏi tử số.
-- Một event bị thiếu trước **join** có thể làm mất nhiều cặp kết quả nếu join một–nhiều theo hợp đồng.
-- Một event bị thiếu trước **window membership** có thể khiến **nhiều cửa sổ** thiếu đồng thời.
-- Một revision bị thiếu có thể làm materialized view giữ **state cũ** dù các delivery trước đó đầy đủ.
+- `count` decreases by one if the missing record qualified for a group.
+- `sum` decreases by the missing record's amount, distorting revenue discrepancies or risk metrics.
+- `min/max` can be wrong if the missing record happened to be an extremum.
+- `distinctCustomers` can drop if it was a customer's sole appearance.
+- `average` can rise or fall depending on the missing value; it is not merely subtracting a value from the numerator.
+- A missing event before a **join** can drop multiple output pairs under a one-to-many join contract.
+- A missing event before **window membership** can cause **multiple windows** to undercount simultaneously.
+- A missing revision can leave a materialized view stuck at **stale state** even if all earlier deliveries were complete.
 
-### 8.1. Lọc không sửa được mất dữ liệu
+### 8.1. Filtering Does Not Fix Lost Data
 
-Không được gộp bốn tình huống sau thành một nhánh “bỏ bản ghi”:
+Never lump these four situations into a single "dropped record" branch:
 
-| Tình huống | Ý nghĩa | Ví dụ |
+| Situation | Meaning | Example |
 | --- | --- | --- |
-| **EXCLUDED_BY_RULE** | Event hợp lệ nhưng không thuộc metric | `CANCELLED` không thuộc doanh thu `PAID` |
-| **REJECTED** | Handler đã thấy record và xác định sai hợp đồng | `amountVnd=-5` |
-| **DUPLICATE** | Handler đã thấy logical event lặp theo key/payload | `T1/E2` được phát hai lần |
-| **MISSING_BEFORE_HANDLER** | Không có quyết định vì record bị bỏ qua sau ACK/commit sớm | Offset 5 trong Java demo |
+| **EXCLUDED_BY_RULE** | Valid event outside the metric | `CANCELLED` excluded from `PAID` revenue |
+| **REJECTED** | Handler saw record and found contract violation | `amountVnd=-5` |
+| **DUPLICATE** | Handler saw repeated logical event by key/payload | `T1/E2` emitted twice |
+| **MISSING_BEFORE_HANDLER** | No decision because record was skipped after early ACK/commit | Offset 5 in the Java demo |
 
-`REJECTED` có `sourceRef/reason` chỉ khi handler thực sự đã xử lý record và ghi dấu vết phù hợp. Một record **chưa từng vào handler** thường không có audit cấp bản ghi. Muốn biết nó thiếu, phải so với **manifest, log nguồn, offset/record count hoặc nguồn tham chiếu độc lập**.
+`REJECTED` carries `sourceRef/reason` only when the handler actually processed the record and wrote a trace. A record that **never entered the handler** usually has no record-level audit entry. Detecting its absence requires comparing against a **manifest, source log, offset/record count, or independent reference source**.
 
-### 8.2. Dedup state cũng có thể bị ảnh hưởng
+### 8.2. Dedup State Can Also Be Affected
 
-Giả sử event `E1` hợp lệ được gửi ở offset 5 nhưng mất trước handler. Sau đó producer gửi một delivery mới của **cùng E1** ở offset 10:
+Suppose valid event `E1` is sent at offset 5 and lost before the handler. Later, the producer sends a new delivery of **the same E1** at offset 10:
 
-1. Consumer at-most-once có thể xử lý offset 10 đúng một lần.
-2. Vì dedup state chưa thấy E1 ở offset 5, offset 10 có thể được nhận làm **lần đầu**.
-3. Kết quả **có thể được phục hồi một cách tình cờ** nếu producer gửi lại đúng cùng nội dung, nhưng **đây không phải bảo đảm** của at-most-once.
-4. Nếu producer **không gửi lại**, hiệu ứng thiếu vĩnh viễn trong phạm vi nguồn đã chốt.
-5. Nếu offset 10 mang revision khác, phải dùng quy tắc revision chứ không xem tất cả cùng `eventId` là bản sao.
+1. An at-most-once consumer can process offset 10 once.
+2. Because dedup state never saw E1 at offset 5, offset 10 may be accepted as **the first occurrence**.
+3. The result **may recover by sheer luck** if the producer resends identical content, though **this is not a guarantee** of at-most-once.
+4. If the producer **does not resend**, the effect is permanently lost within the committed source range.
+5. If offset 10 carries a different revision, apply revision rules rather than treating all matching `eventId`s as duplicates.
 
-Không thể dùng việc một kết quả cuối vô tình đúng làm bằng chứng “mọi delivery đã được xử lý”.
+You cannot use an accidentally correct final result as proof that "every delivery was processed."
 
-### 8.3. Correction/revision còn nguy hiểm hơn append-only
+### 8.3. Corrections/Revisions Are Riskier Than Append-Only
 
-Giả sử một đơn `T1/O9` có chuỗi thay đổi:
+Suppose order `T1/O9` goes through a sequence of changes:
 
 ```text
 revision 1: PAID 100 VND
@@ -868,60 +868,60 @@ revision 2: PAID 150 VND
 revision 3: CANCELLED
 ```
 
-Nếu revision 2 bị mất ở một bước at-most-once, nhưng revision 3 vẫn được áp với trạng thái hiện hành và có logic rút đúng đóng góp, trạng thái cuối có thể vẫn là CANCELLED. Tuy nhiên nếu revision 3 bị mất, hệ có thể giữ `PAID 150` mãi dù đơn đã hủy. Nếu revision 2 mang ngày/segment mới và revision 3 cũng phụ thuộc bản này, việc mất revision 2 còn có thể làm **retraction sai nhóm**.
+If revision 2 is lost at an at-most-once step, yet revision 3 is applied against current state with proper retraction logic, final state may still end up CANCELLED. However, if revision 3 is lost, the system may keep `PAID 150` forever despite cancellation. If revision 2 changed the date/segment and revision 3 depended on it, losing revision 2 can even cause **retraction from the wrong group**.
 
-Vì vậy một materialized view chỉ nhận change stream at-most-once thường cần **full snapshot hoặc periodic reconciliation** nếu nghiệp vụ yêu cầu đúng hoàn toàn. Nếu nguồn không thể replay đủ, đôi khi phải dựng lại từ hệ thống bản ghi gốc thay vì “retry event” vốn đã bị xóa.
+Thus, a materialized view consuming an at-most-once change stream often requires **full snapshots or periodic reconciliation** when business rules demand complete accuracy. When the source cannot replay enough history, rebuilding from the source system of record may be necessary instead of "retrying an event" that was already discarded.
 
-## 9. Batch, streaming và xử lý phân tán
+## 9. Batch, Streaming, and Distributed Processing
 
-### 9.1. Batch: pre-commit lô tạo cửa sổ mất lớn
+### 9.1. Batch: Batch Pre-Commit Creates Large Loss Windows
 
-Trong batch ETL, xử lý file 1.000.000 bản ghi theo các chunk 10.000 dòng. Nếu job đánh dấu chunk số 42 “DONE” **trước** khi ghi output, crash sau khi làm 1.000/10.000 dòng có thể làm mất **9.000 dòng** khi scheduler bỏ qua chunk đã đánh dấu.
+In batch ETL, a 1,000,000-record file is processed in 10,000-row chunks. If a job marks chunk 42 "DONE" **before** writing output, crashing after 1,000/10,000 rows can lose **9,000 rows** when the scheduler skips the marked chunk.
 
-Để khắc phục khi **không chấp nhận mất dữ liệu**:
+To fix this when **data loss is unacceptable**:
 
-- Đặt chunk vào trạng thái `IN_PROGRESS` và chỉ `DONE` sau khi output/manifest đã commit phù hợp.
-- Mọi attempt dùng `runId`, `chunkId` và `attemptId`; chỉ một attempt được công bố.
-- Chọn output idempotent theo khóa/version hoặc transaction để có thể retry an toàn.
-- Đối soát nguồn file manifest, record count, checksum và tổng theo nhóm.
-- Nếu job chỉ yêu cầu best-effort, phải ghi rõ **chính sách bỏ chunk khi lỗi**, tỷ lệ thiếu và tác động tới metric.
+- Put chunks in `IN_PROGRESS` and mark `DONE` only after the output/manifest has committed appropriately.
+- Tag every attempt with `runId`, `chunkId`, and `attemptId`; publish only one attempt.
+- Use key/version-idempotent output or transactions for safe retries.
+- Reconcile source file manifests, record counts, checksums, and per-group sums.
+- If the job only requires best-effort, document **chunk-drop policies**, loss rates, and metric impact.
 
-Một lần chạy batch với các partial từ nhiều partition **không tự đủ** nếu một partial đã được đánh dấu hoàn tất quá sớm rồi thiếu dữ liệu.
+A batch run assembling partials from multiple partitions **is not automatically complete** if a partial was marked finished too early and dropped data.
 
-### 9.2. Streaming: offset, retention và state dài hạn
+### 9.2. Streaming: Offsets, Retention, and Long-Lived State
 
-Trong streaming liên tục, nguồn có thể không bao giờ kết thúc. Khi tiêu thụ at-most-once:
+In continuous streaming, a source may never terminate. When consuming at-most-once:
 
-- ACK/commit sớm có thể làm mất cả event khi worker crash.
-- Consumer vẫn cần giới hạn `maxPollRecords`, `inFlightBytes`, queue size và state cardinality.
-- Nếu commit cả nhiều partition, phải theo dõi **vector source positions**, không chỉ một offset chung.
-- Một số engine/broker có thể redeliver theo những trường hợp cụ thể mặc dù application thiết kế ACK sớm; không tự tuyên bố guarantee mà chưa thử failure/rebalance thật.
-- Nếu một event bị thiếu trước window state, engine có thể phát **kết quả thiếu nhưng vẫn đóng cửa sổ** theo watermark; watermark không thể khôi phục dữ liệu chưa từng đến.
-- Nếu cần sửa sau đó, phải có **replay/backfill** từ nguồn tin cậy vẫn giữ event, hoặc đường correction/version có thể đối soát.
+- Early ACK/commit can lose entire events when a worker crashes.
+- Consumers still need bounds on `maxPollRecords`, `inFlightBytes`, queue sizes, and state cardinality.
+- When committing across multiple partitions, track **a vector of source positions**, not a single shared offset.
+- Some engines/brokers can still redeliver under specific scenarios despite an application's early-ACK design; never declare a guarantee without testing real failures/rebalances.
+- If an event is dropped before window state, the engine can emit **incomplete results and close the window** on watermark; watermarks cannot recover data that never arrived.
+- If later repair is required, ensure **replay/backfill** from a trusted source that retains events, or a reconcilable correction/version path.
 
-**At-most-once không biến mất khi bạn dùng window/aggregation framework**. Một streaming engine có thể bảo đảm checkpoint mạnh, nhưng guarantee end-to-end còn phụ thuộc **cấu hình source, sink, effect và việc commit**.
+**At-most-once does not vanish just because you use a window/aggregation framework.** A streaming engine may offer strong internal checkpoints, while end-to-end guarantees still depend on **source, sink, effect, and commit configuration**.
 
-### 9.3. Event time, watermark và sliding windows
+### 9.3. Event Time, Watermarks, and Sliding Windows
 
-Ví dụ cửa sổ 10 phút trượt mỗi 5 phút:
+Example of a 10-minute window sliding every 5 minutes:
 
 ```text
 E5.eventTime = 10:07
-E5 thuộc:
+E5 belongs to:
   [10:00,10:10)
   [10:05,10:15)
 
-E5 bị mất trước handler:
-  cả hai window thiếu contribution của E5.
+E5 is lost before handler:
+  both windows miss E5's contribution.
 ```
 
-Nếu cùng `E5` sau này được gửi lại dưới một logical revision phù hợp, engine phải dùng **event time gốc**, không gán theo thời gian phát lại. Việc cập nhật hai cửa sổ còn phụ thuộc **allowed lateness**, state retention và chính sách retraction/upsert. **Không được tự cộng bản phát lại vào cửa sổ hiện tại** chỉ vì xử lý lúc 10:30.
+If the same `E5` is later resent under an appropriate logical revision, the engine must use the **original event time**, not assign it by replay time. Updating both windows also depends on **allowed lateness**, state retention, and retraction/upsert policies. **Do not blindly add the resent event to the current window** just because it was processed at 10:30.
 
-Đối soát sliding window phải dùng **membership count** chứ không thể áp `sum(window.count)=includedUnique` cho mọi cấu hình. Nếu event bị mất mà lẽ ra thuộc hai cửa sổ, hai đóng góp sẽ cùng thiếu; event duy nhất vẫn chỉ thiếu **một**.
+Reconciling sliding windows must use **membership counts** rather than assuming `sum(window.count)=includedUnique` for all configurations. If an event belonging to two windows is lost, two contributions are missing; the unique event count is still short by **one**.
 
-### 9.4. Phân tán: mỗi partition có thể mất những offset khác nhau
+### 9.4. Distributed Execution: Different Partitions Can Lose Different Offsets
 
-Trong một consumer group có ba partition nguồn:
+In a consumer group with three source partitions:
 
 ```text
 partition p0: checkpoint nextOffset=101
@@ -929,75 +929,75 @@ partition p1: checkpoint nextOffset=260
 partition p2: checkpoint nextOffset=44
 ```
 
-Nếu worker của p1 crash sau khi commit offset 260, một số record trước 260 **có thể chưa được xử lý**. Offset vector nói consumer **định tiếp tục từ đâu**, không chứng minh mọi record trước đó đã có hiệu ứng.
+If p1's worker crashes after committing offset 260, some records before 260 **may never have been processed**. The offset vector states where the consumer **intends to resume**, not that every prior record produced an effect.
 
-Đổi số worker hoặc rebalance:
+Changing worker counts or rebalancing:
 
-- Partition có thể chuyển owner, nhưng event bị đánh dấu qua **không tự xuất hiện lại**.
-- Nếu source không đủ retention, thậm chí muốn rebuild sau phát hiện thiếu cũng khó.
-- Một partition nóng có thể mất nhiều hơn nếu ứng dụng pre-commit batch lớn đúng lúc nó quá tải.
-- **Đổi số threads** không sửa được phần dữ liệu đã bị bỏ qua trước handler.
-- **Đổi số partitions** cần migration/checkpoint/fencing để tránh cả mất và nhân state khi rescale.
+- Partitions may change owners, yet events already marked past **do not magically reappear**.
+- If source retention is insufficient, rebuilding after detecting loss becomes difficult.
+- A hot partition may lose more records if the application pre-commits large batches right when it is overloaded.
+- **Adding threads** cannot recover data already skipped before handlers.
+- **Changing partition counts** requires state migration/checkpointing/fencing to avoid both losing and duplicating state during rescaling.
 
-Nếu business key được route theo `(tenantId,orderId)` nhưng kết quả tổng hợp theo `(day,tenantId,segment)`, việc thiếu một order ở upstream sẽ làm các partial downstream thiếu; shuffle/merge **không tạo lại dữ liệu đã mất**.
+If business keys route by `(tenantId,orderId)` while results aggregate by `(day,tenantId,segment)`, losing an order upstream causes downstream partials to undercount; shuffling/merging **cannot recreate lost data**.
 
-## 10. Backpressure và at-most-once: hai vấn đề độc lập
+## 10. Backpressure and At-Most-Once Are Independent Concerns
 
-Nguồn có thể gửi nhanh hơn processor/sink. Ví dụ:
-
-```text
-offeredRate = 12.000 events/s
-sinkEquivalentCapacity = 8.000 events/s
-backlogGrowth ≈ 4.000 events/s
-after 60 seconds ≈ 240.000 events
-```
-
-At-most-once **không phải giải pháp tăng năng lực xử lý**. Nó chỉ định nghĩa hành vi khi giao/nhận và retry. Nếu hệ chọn **drop khi queue đầy**, phải nói rõ đây là **load shedding/vi phạm hoặc áp dụng hợp đồng mất mát đã cho phép**, không phải một lợi ích mặc định của at-most-once.
-
-### 10.1. Queue RAM và ACK sớm
+A source can emit faster than the processor/sink. For example:
 
 ```text
-source -> consumer ACK ngay -> bounded RAM queue -> worker -> sink
+offeredRate = 12,000 events/s
+sinkEquivalentCapacity = 8,000 events/s
+backlogGrowth ≈ 4,000 events/s
+after 60 seconds ≈ 240,000 events
 ```
 
-Nếu queue đầy và consumer đã ACK, một record không thể enqueue có thể bị mất. Nếu queue nhận được nhưng tiến trình crash, record đang chờ cũng mất. Một `ArrayBlockingQueue` với capacity cố định giúp chống **OOM** nhưng **không cung cấp durability**.
+At-most-once **is not a capacity-scaling solution**. It only defines delivery/retry behavior. If a system **drops on queue full**, state clearly that this is **load shedding / violating or exercising an explicitly permitted loss contract**, not an inherent benefit of at-most-once.
 
-Các phương án:
+### 10.1. RAM Queues and Early ACKs
 
-- Với **best-effort**, có thể drop có thống kê, nhưng phải công bố `droppedRecords`, lý do, nguồn và sai số.
-- Với **data bắt buộc**, thay vì ACK sớm, cần durable inbox, nguồn giữ replay và commit sau effect thích hợp; tức phải xem lại guarantee.
-- Khi nguồn/broker hỗ trợ giữ backlog, **giảm poll/nhận, giới hạn in-flight**, không đẩy mọi dữ liệu vào RAM.
-- Khi sink chậm, dùng batching, partial aggregation, điều tiết concurrency, state store và theo dõi retention; không khẳng định chúng tự mang lại exactly-once.
+```text
+source -> consumer ACKs immediately -> bounded RAM queue -> worker -> sink
+```
 
-### 10.2. Không để retry storm giả tạo duplicate
+If the queue fills up after the consumer already ACKed, an un-enqueued record may be lost. If enqueued and the process crashes, queued records are also lost. A fixed-capacity `ArrayBlockingQueue` prevents **OOM**, yet **provides zero durability**.
 
-Nếu một bước downstream độc lập retry HTTP/DB write sau timeout, at-most-once delivery từ nguồn **không ngăn side effect bị thực hiện nhiều lần**. Ví dụ database đã nhận lệnh cộng 100, nhưng response bị mất; worker retry lại `UPDATE total=total+100`, có thể cộng 200 dù source chỉ delivered một lần.
+Options:
 
-Nếu nghiệp vụ cần **at-most-once effect** tại sink, phải dùng **idempotency key, unique constraint, versioned upsert hoặc transaction** ở ranh giới sink; khi không xác định commit status thì kiểm tra/giải quyết theo hợp đồng, không retry phép cộng không idempotent vô hạn.
+- For **best-effort**, drop with statistics, exposing `droppedRecords`, reasons, sources, and error bounds.
+- For **mandatory data**, instead of early ACK, use a durable inbox, replayable sources, and post-effect commits—meaning reconsidering the guarantee.
+- When sources/brokers support holding backlogs, **slow down polling/fetching and cap in-flight work** rather than buffering everything in RAM.
+- When sinks are slow, use batching, partial aggregation, concurrency throttling, state stores, and retention monitoring; do not claim these automatically deliver exactly-once.
 
-## 11. Observability: muốn biết mất dữ liệu phải có nguồn đối chiếu
+### 10.2. Do Not Let Retry Storms Create False Duplicates
 
-Một hệ at-most-once không có replay có thể thiếu bản ghi **mà handler không có log về nó**. Vì vậy cần quan sát cả **phía nguồn** và **phía nhận**.
+If an independent downstream step retries an HTTP/DB write after a timeout, at-most-once delivery from the source **does not stop side effects from executing multiple times**. For instance, the database received and committed `+100` while the response was lost; the worker retries `UPDATE total=total+100`, potentially adding 200 even though the source delivered only once.
 
-| Metric | Ý nghĩa | Giới hạn |
+If the business requires **at-most-once effect** at the sink, you must use **idempotency keys, unique constraints, versioned upserts, or transactions** at the sink boundary; when commit status is uncertain, query/resolve per contract rather than blindly retrying non-idempotent additions.
+
+## 11. Observability: Detecting Data Loss Requires a Reference Source
+
+An at-most-once system without replay can drop records **without the handler logging anything about them**. Therefore, observe both **the source side** and **the receiver side**.
+
+| Metric | Meaning | Limitation |
 | --- | --- | --- |
-| `source_records_emitted` | Số record nguồn đã phát trong snapshot/phạm vi | Không phải lúc nào producer cung cấp được |
-| `source_checkpoint_next_offset` | Vị trí nguồn dự định tiếp tục | **Không chứng minh** mọi offset trước đó đã xử lý |
-| `handler_invocations` | Số lần handler thực sự được gọi | Không bao gồm record mất trước handler |
-| `accepted_unique` | Event hợp lệ được nhận và chống trùng | Không bao gồm record chưa từng đến handler |
-| `duplicate_deliveries` | Số lần handler nhận lại business event | Bằng 0 không chứng minh đầy đủ |
-| `rejected_by_reason` | Record sai hợp đồng được kiểm tra | Không bao gồm record bị bỏ trước validate |
-| `sink_committed_count` | Số quyết định/hiệu ứng đã ghi bền vững | Phải phân biệt row count và event count |
-| `precommit_to_handler_gap` | Mức lệch giữa cursor đã chốt và handler đã xử lý | Chỉ có ý nghĩa nếu instrumentation đủ an toàn |
-| `skipped_source_positions` | Vị trí nguồn không có quyết định tương ứng | Cần manifest/sequence hoặc reconciliation độc lập |
-| `queue_drop_count/by_reason` | Dữ liệu bị drop vì quota/capacity | Cần gắn sourceRef và policy nếu có thể |
-| `missing_group_count/sum` | Sai lệch so với full recompute | Cần cùng source snapshot/rule version |
-| `source_retention_remaining` | Thời gian còn để replay/backfill | Hết retention có thể không sửa được |
-| `sink_latency_p95/p99` | Sink có làm tăng rủi ro lỗi sau ACK không | Latency thấp không chứng minh đủ dữ liệu |
+| `source_records_emitted` | Records emitted by source in snapshot/scope | Not always provided by producers |
+| `source_checkpoint_next_offset` | Source position intended for resumption | **Does not prove** all prior offsets were processed |
+| `handler_invocations` | Actual handler invocations | Excludes records lost before handler |
+| `accepted_unique` | Valid events accepted and deduplicated | Excludes records that never reached handler |
+| `duplicate_deliveries` | Business events received repeatedly by handler | Being 0 does not prove completeness |
+| `rejected_by_reason` | Contract-violating records inspected | Excludes records dropped before validation |
+| `sink_committed_count` | Durably persisted decisions/effects | Must distinguish row counts from event counts |
+| `precommit_to_handler_gap` | Gap between committed cursor and handler-processed position | Meaningful only if instrumentation is safe |
+| `skipped_source_positions` | Source positions lacking corresponding decisions | Requires manifests/sequences or independent reconciliation |
+| `queue_drop_count/by_reason` | Data dropped due to quota/capacity | Attach sourceRef and policy when possible |
+| `missing_group_count/sum` | Deviation from full recompute | Requires identical source snapshot and rule version |
+| `source_retention_remaining` | Time left for replay/backfill | Past retention, repairs may be impossible |
+| `sink_latency_p95/p99` | Whether sink latency increases post-ACK risk | Low latency does not prove completeness |
 
-### 11.1. Một phương trình dễ gây hiểu sai
+### 11.1. A Misleading Equation
 
-Nếu chỉ đối soát **những record đã vào handler**, ta có thể thấy:
+If you reconcile only **records that entered the handler**, you may observe:
 
 ```text
 handlerInvocations
@@ -1006,7 +1006,7 @@ handlerInvocations
 11 = 8 + 1 + 2
 ```
 
-Phương trình **đúng** nhưng **không phát hiện offset 5 bị mất**, vì cả tử số và mẫu đều chỉ chứa 11 record đã xử lý. Để phát hiện khoảng thiếu cần:
+The equation **holds**, yet **fails to catch that offset 5 was lost**, because both numerator and denominator cover only the 11 handled records. Detecting the gap requires:
 
 ```text
 sourceSnapshotRecords
@@ -1015,23 +1015,23 @@ sourceSnapshotRecords
 12 = 11 + 1
 ```
 
-Trong đời thực, cần xử lý thêm **pending/in-flight**, failed transactions, source retries và join fanout. Không được so `sourceRecords` đã phát đến offset mới với `handlerInvocations` đang chạy dở rồi kết luận thiếu; phải chốt **cùng phạm vi, cùng thời điểm/cutoff và cùng trạng thái cuối**.
+In production, you must also account for **pending/in-flight** records, failed transactions, source retries, and join fanout. Never compare `sourceRecords` emitted up to a new offset against `handlerInvocations` still in progress and conclude data is missing; freeze **the same scope, cutoff time, and final state**.
 
-### 11.2. Offset liên tục chưa đủ chứng minh không có gap hiệu ứng
+### 11.2. Contiguous Offsets Alone Do Not Prove Zero Effect Gaps
 
-Một checkpoint `nextOffset=12` có thể đến từ:
+A checkpoint `nextOffset=12` can result from either:
 
 ```text
-Đường A: đã xử lý đủ offsets 0..11
-Đường B: đã pre-commit đủ 0..11,
-         nhưng không xử lý offset 5
+Path A: processed all offsets 0..11
+Path B: pre-committed all 0..11,
+        yet failed to process offset 5
 ```
 
-Cả hai cho cùng `nextOffset=12`. **Checkpoint không thay thế manifest kết quả.** Nếu nguồn đã xóa record 5, không có dữ liệu để full recompute từ nguồn đó thì cần nguồn gốc/bản sao lưu độc lập; đôi khi **không thể sửa đầy đủ**.
+Both yield `nextOffset=12`. **Checkpoints do not replace output manifests.** If the source has purged record 5 and no data exists to recompute from that source, an independent source of record or backup is needed; sometimes **full recovery is impossible**.
 
-### 11.3. Lưu chứng cứ mà không tạo lời hứa sai
+### 11.3. Recording Evidence Without Making False Promises
 
-Có thể ghi log/metric ở các mốc:
+You can log/emit metrics at milestones:
 
 ```text
 DELIVERED(sourceRef)
@@ -1041,71 +1041,71 @@ PROCESSED(sourceRef, decision)
 SINK_COMMITTED(sourceRef, outputVersion)
 ```
 
-Nhưng nếu những log này chỉ ở RAM và dùng cùng process có thể crash, sự vắng mặt của log **không phải bằng chứng tuyệt đối**. Muốn đối soát chuẩn cần **nguồn độc lập đủ bền, audit/manifest bền và cách so theo sourceRef/offset vector**. Chi phí này có thể làm mất lợi thế đơn giản của at-most-once; đó là lý do dữ liệu quan trọng thường cần guarantee mạnh hơn.
+However, if those logs reside only in RAM within the same crash-prone process, absence of a log **is not absolute proof**. Accurate reconciliation requires **a sufficiently durable independent source, durable audits/manifests, and comparisons by sourceRef/offset vector**. This overhead can negate the simplicity advantage of at-most-once, which is why critical data usually demands stronger guarantees.
 
-## 12. Thiết kế hợp đồng kết quả: chọn guarantee theo hậu quả
+## 12. Designing the Result Contract: Choosing Guarantees by Consequence
 
-Trước khi quyết định at-most-once, cần định nghĩa:
+Before choosing at-most-once, define:
 
-| Câu hỏi | Ví dụ câu trả lời phù hợp |
+| Question | Examples of Appropriate Answers |
 | --- | --- |
-| Record là gì? | Một lần đo nhiệt độ; một yêu cầu thay đổi đơn; một giao dịch thanh toán |
-| Hậu quả khi mất một record? | Sai số telemetry nhỏ; mất thông báo; sai sổ cái |
-| Có thể dựng lại từ hệ thống gốc? | Có snapshot mới, hoặc source log giữ 30 ngày |
-| Có chấp nhận bản ghi trùng không? | Có thể dedup theo `(tenantId,eventId)` |
-| Có cần đúng thứ tự theo khóa? | Revision của order phải dùng quy tắc phiên bản |
-| Có cần state/window nhất quán? | Cửa sổ 5 phút phải chứa đủ event time theo phạm vi chốt |
-| Có cần bảo đảm từng bản ghi đều tạo audit? | Có với sự kiện phục vụ tuân thủ |
-| Ai là nguồn sự thật? | Ledger gốc, immutable event log, hoặc snapshot định kỳ |
-| Có ngưỡng sai số? | Tối đa 0,1% mẫu telemetry, nhưng không được mất giao dịch tiền |
-| SLA phục hồi? | Rebuild được trong 1 giờ từ source snapshot bền |
+| What is a record? | A temperature reading; an order change request; a payment transaction |
+| Consequence of losing a record? | Minor telemetry error; missed notification; ledger discrepancy |
+| Can it be rebuilt from the source system? | New snapshot available, or source log retained 30 days |
+| Are duplicate records acceptable? | Can dedup by `(tenantId,eventId)` |
+| Is per-key ordering required? | Order revisions must follow version rules |
+| Are consistent state/windows needed? | 5-minute window must hold all event-time records in the frozen scope |
+| Must every record produce an audit trail? | Yes for compliance events |
+| Who is the source of truth? | Origin ledger, immutable event log, or periodic snapshot |
+| What is the error tolerance? | Max 0.1% telemetry sample loss, zero lost monetary transactions |
+| Recovery SLA? | Rebuildable within 1 hour from durable source snapshot |
 
-Một **quyết định kỹ thuật có thể hợp lý** là dùng at-most-once cho **bản tin làm mới giao diện** vì snapshot mới thay thế snapshot cũ, nhưng sử dụng **at-least-once delivery + idempotent sink** cho **giao dịch cần đối soát**. Cùng một ứng dụng có thể dùng hai guarantee khác nhau ở **hai kênh dữ liệu**, miễn hợp đồng và metric không bị lẫn.
+A **sound engineering decision** might use at-most-once for **UI refresh bulletins** where newer snapshots replace older ones, while using **at-least-once delivery + idempotent sinks** for **reconciled transactions**. One application can apply different guarantees across **two data channels**, provided contracts and metrics never bleed together.
 
-### 12.1. At-most-once không cần thiết cho một số bài toán mới nhất
+### 12.1. At-Most-Once May Suffice for Latest-Value Problems
 
-Với dashboard chỉ cần `latest temperature`, nếu bản 10:00:00 bị thiếu nhưng bản 10:00:01 còn, hệ vẫn có thể phục vụ nhu cầu theo dõi. Tuy nhiên, giải pháp **last-write-wins** cần định nghĩa dựa trên **event version/time và quy tắc xung đột**; không được chọn tùy tiện “thread hoàn tất cuối” khi dữ liệu đến lệch.
+For a dashboard showing only `latest temperature`, if the 10:00:00 sample drops while 10:00:01 arrives, the monitoring goal may still be met. Still, **last-write-wins** must be defined by **event version/time and conflict rules**, not arbitrarily by "whichever thread finished last" when data arrives out of order.
 
-Nếu dashboard cần **số mẫu vượt ngưỡng trong ngày**, việc mất mẫu có thể gây sai count. Cùng là telemetry nhưng **metric khác nhau dẫn đến guarantee phù hợp khác nhau**.
+If the dashboard needs the **exact count of threshold breaches per day**, dropping samples makes the count wrong. Even within telemetry, **different metrics require different guarantees**.
 
-### 12.2. Cách tăng guarantee khi phát hiện yêu cầu mạnh hơn
+### 12.2. Strengthening Guarantees When Requirements Tighten
 
-Nếu bắt đầu từ một pipeline best-effort, có thể thay đổi từng ranh giới:
+Starting from a best-effort pipeline, you can upgrade each boundary:
 
-1. **Nguồn bền vững:** giữ event log/inbox đủ lâu để replay trong phạm vi SLA.
-2. **ACK sau mốc an toàn:** không chốt tiến độ trước khi hiệu ứng được giữ bền vững hoặc có cách phát lại.
-3. **Business identity:** chọn khóa dedup/version đúng; phân biệt duplicate với revision.
-4. **State/sink:** transaction hoặc idempotent upsert/changelog; khóa output có version.
-5. **Reconciliation:** định kỳ đối chiếu với nguồn độc lập trên cùng snapshot/offset/rule version.
-6. **Late/correction path:** sửa lại nhóm và cửa sổ đã phát, hoặc backfill theo chính sách.
-7. **Failure injection:** thử crash ở từng mốc trước khi tuyên bố guarantee đã đạt.
+1. **Durable source:** retain event logs/inboxes long enough to replay within SLA.
+2. **ACK after safe milestone:** never finalize progress before effects are durably persisted or replayable.
+3. **Business identity:** choose proper dedup/version keys; separate duplicates from revisions.
+4. **State/sink:** transactions or idempotent upserts/changelogs; versioned output keys.
+5. **Reconciliation:** periodically cross-check against an independent source on identical snapshot/offset/rule version.
+6. **Late/correction path:** update previously emitted groups and windows, or backfill per policy.
+7. **Failure injection:** crash-test at every milestone before claiming the guarantee holds.
 
-**Không chỉ đổi nhãn trong cấu hình** từ at-most-once sang exactly-once. Nếu sink chỉ hỗ trợ phép cộng không idempotent, consumer commit sau sink vẫn có cửa sổ retry sinh hiệu ứng trùng.
+**Never simply change a configuration label** from at-most-once to exactly-once. If the sink supports only non-idempotent additions, committing offsets after sink writes still leaves a retry window that duplicates effects.
 
-## 13. Kiểm thử bảo đảm at-most-once đúng phạm vi
+## 13. Testing At-Most-Once Guarantees Within Scope
 
-Một test chỉ chạy happy path không phát hiện sự khác nhau giữa at-most-once và at-least-once, vì cả hai có thể xử lý đủ dữ liệu khi không có lỗi. Cần **tiêm lỗi tại chính ranh giới commit/handler/sink**.
+Happy-path tests cannot distinguish at-most-once from at-least-once, because both process all data when no errors occur. You must **inject faults precisely at commit/handler/sink boundaries**.
 
-### 13.1. Ma trận lỗi
+### 13.1. Fault Matrix
 
-| Vị trí tiêm lỗi | Kỳ vọng của một tuyến at-most-once pre-commit hợp lệ | Điều phải kiểm tra |
+| Fault Injection Point | Expectation for a Valid Pre-Commit At-Most-Once Path | What Must Be Verified |
 | --- | --- | --- |
-| Trước khi source commit thành công | Không xử lý như đã commit khi trạng thái chưa rõ | Không giả định offset đã tiến |
-| **Ngay sau pre-commit, trước handler** | Record có thể thiếu, không được redeliver qua cursor đã chốt | Không có handler invocation; có gap so với nguồn |
-| Sau parse, trước state update | Record có thể thiếu hiệu ứng | Audit/ledger đối soát với source |
-| Sau state RAM update, trước state snapshot | State có thể mất sau restart | Checkpoint và source cursor lệch nhau |
-| Sau sink commit, trước ứng dụng nhận response | Hiệu ứng có thể đã tồn tại dù response thất lạc | Không phát lại phép cộng không idempotent |
-| Sau source pre-commit nguyên batch, giữa batch | Đuôi batch chưa xử lý có thể mất | Tính đúng số offset thiếu |
-| Source commit timeout không rõ kết quả | Chưa thể khẳng định tiến độ | Không tự chọn diễn giải theo ý muốn |
-| Executor queue đầy sau ACK | Event có thể bị bỏ nếu không có đường giữ khác | Metric drop/ACK contract |
-| Worker rebalance và owner cũ vẫn chạy | Có nguy cơ vi phạm một lần ở tầng xử lý | Fencing và giao thức ownership |
-| Producer gửi hai source records cho cùng event | Transport có thể giao mỗi record một lần | Dedup business key riêng |
-| Sink có retry sau timeout | Có thể trùng side effect | Sink idempotency/transaction |
-| Watermark đóng window khi event thiếu | Window có thể thiếu dữ liệu mà vẫn phát final | Source completeness/late/backfill |
+| Before source commit succeeds | Do not treat as committed when status is unclear | Do not assume offset advanced |
+| **Right after pre-commit, before handler** | Record may be lost, not redelivered past committed cursor | Zero handler invocations; gap against source detected |
+| After parse, before state update | Record may lose effect | Audit/ledger reconciled against source |
+| After RAM state update, before state snapshot | State may be lost on restart | Checkpoint and source cursor diverge |
+| After sink commit, before app receives response | Effect may already exist despite lost response | Do not replay non-idempotent additions |
+| After whole-batch source pre-commit, mid-batch | Unprocessed batch tail may be lost | Accurate count of missing offsets |
+| Source commit timeout with unknown outcome | Progress cannot be confirmed | Do not pick an arbitrary interpretation |
+| Executor queue full after ACK | Events may drop if no alternate store exists | Drop metrics / ACK contract |
+| Worker rebalance while old owner still runs | Risk of violating single-execution at processing layer | Fencing and ownership protocol |
+| Producer emits two source records for same event | Transport may deliver each record once | Separate business-key dedup |
+| Sink retries after timeout | May duplicate side effects | Sink idempotency/transaction |
+| Watermark closes window while events are missing | Window may emit incomplete final results | Source completeness/late/backfill |
 
-### 13.2. Kiểm tra không xử lý lại và kiểm tra không mất là hai test khác nhau
+### 13.2. Testing No-Reprocessing and Completeness Are Separate Tests
 
-**Test không xử lý lại** trong mô phỏng:
+**No-reprocessing test** in simulation:
 
 ```java
 Set<Integer> uniqueHandledOffsets = new HashSet<>(
@@ -1117,7 +1117,7 @@ if (uniqueHandledOffsets.size()
 }
 ```
 
-**Test đầy đủ** lại đòi hỏi tập nguồn:
+**Completeness test** requires the source set:
 
 ```java
 Set<Integer> missing = IntStream.range(0, source.size())
@@ -1125,136 +1125,136 @@ Set<Integer> missing = IntStream.range(0, source.size())
     .collect(java.util.stream.Collectors.toSet());
 missing.removeAll(ledger.handledOffsets);
 
-// Trong demo cố tình tiêm crash ở offset 5:
+// In the demo, a crash is intentionally injected at offset 5:
 if (!missing.equals(Set.of(5))) {
     throw new AssertionError("UNEXPECTED_SOURCE_GAP");
 }
 ```
 
-Hai đoạn này là **ý tưởng kiểm chứng trên List hữu hạn**: với broker/cluster thật, việc biết tập offset cần xử lý, trạng thái in-flight, cutoff của từng partition và cách ghi outcome bền vững phức tạp hơn.
+These snippets illustrate **verification ideas on a finite List**: with a real broker/cluster, determining the target offset set, in-flight state, per-partition cutoffs, and durable outcome tracking is more complex.
 
-### 13.3. Golden dataset để tránh self-consistency giả
+### 13.3. Golden Datasets to Avoid False Self-Consistency
 
-Một pipeline có thể tự kiểm:
+A pipeline can verify:
 
 ```text
 handled = accepted + duplicate + rejected
 ```
 
-và vẫn **không phát hiện thiếu trước handler**. Tối thiểu nên có một trong các điểm chuẩn độc lập:
+and still **miss records lost before the handler**. At minimum, use one independent benchmark:
 
-- Snapshot/source manifest chứa danh tính source records và checksum;
-- Bảng transaction gốc hoặc hệ thống bản ghi chuẩn;
-- Immutable log còn giữ đúng phạm vi và version;
-- Full recompute bằng code/SQL kiểm chứng khác nhánh xử lý thường ngày.
+- A source snapshot/manifest containing source record identities and checksums;
+- An origin transaction table or authoritative system of record;
+- An immutable log retaining the exact range and version;
+- A full recompute via independent code/SQL outside the regular processing path.
 
-Nên so **hợp business event keys**, state cuối, số nhóm, `count`, `sum`, trạng thái revision và watermark/window version, không chỉ nhìn tổng tiền. Chỉ số tổng khớp có thể do lỗi thiếu và lỗi trùng bù trừ nhau.
+Compare **sets of business event keys**, final state, group counts, `count`, `sum`, revision status, and watermark/window versions—not just grand totals. Matching totals can hide canceling missing and duplicate errors.
 
-### 13.4. Tiêu chí PASS/FAIL phải theo hợp đồng, không chỉ theo tên
+### 13.4. PASS/FAIL Criteria Must Follow the Contract, Not Just the Name
 
-Trong ví dụ Java:
+In the Java example:
 
 ```text
 NO_REPROCESSING=PASS
 COMPLETENESS=FAIL_EXPECTED
 ```
 
-Nếu hợp đồng là **best-effort at-most-once delivery**, tình huống này có thể nằm trong giới hạn chấp nhận được, miễn người vận hành nhận biết và có `loss budget`. Nếu hợp đồng là **không được mất thanh toán**, đây là **FAIL nghiệp vụ**, dù test “không xử lý lại” pass.
+If the contract is **best-effort at-most-once delivery**, this outcome may fall within acceptable limits provided operators observe it and have a `loss budget`. If the contract is **no lost payments**, this is a **business FAIL**, even though the "no reprocessing" test passed.
 
-## 14. Những nhầm lẫn thường gặp
+## 14. Common Misconceptions
 
-| Nhầm lẫn | Vì sao sai | Cách hiểu đúng |
+| Misconception | Why It Is Wrong | Correct Understanding |
 | --- | --- | --- |
-| “At-most-once = mọi event đúng một lần” | Có thể **0 lần** | Không quá một lần delivery trong phạm vi |
-| “Không có duplicate nghĩa là chính xác” | Event có thể bị thiếu trước handler | Cần completeness/reconciliation |
-| “Gọi ACK là đã commit” | ACK có thể thất bại/timeout | Chờ xác nhận bền vững theo API |
-| “Auto-commit luôn at-most-once” | Thời điểm commit có thể trước/sau processing | Kiểm tra cơ chế và thử crash thật |
-| “ACK sớm không làm mất dữ liệu” | Crash giữa ACK và sink | At-most-once chấp nhận khả năng mất |
-| “Commit offset đủ chứng minh mọi record đã xử lý” | Offset là tiến độ, không phải outcome manifest | So source positions với handler/sink evidence |
-| “Một partition offset = một eventId” | Source position khác business identity | Giữ cả hai khóa |
-| “Không source redelivery thì sink không thể double count” | Worker có thể retry side effect | Idempotent sink/transaction |
-| “Cứ dùng `HashSet` RAM là đủ dedup” | Restart làm mất set | State bền vững nếu cần guarantee qua crash |
-| “Queue hữu hạn nên không mất” | Queue RAM crash hoặc drop khi đầy | ACK contract, durable inbox hoặc loss policy |
-| “Thêm threads/partitions chữa mất event” | Sự kiện đã bị pre-commit bỏ qua | Thay guarantee/replay, xử lý bottleneck |
-| “Watermark có nghĩa mọi event cũ đã đến” | Watermark là tín hiệu tiến độ có giả định | Late-event/backfill và completeness |
-| “`CANCELLED` là record mất” | Nó đã được xử lý nhưng không thuộc chỉ số PAID | Phân biệt excluded với missing |
-| “Tất cả source duplicates đều là redelivery” | Nguồn có thể phát nhiều bản độc lập | Dedup theo logical ID, revision policy |
-| “At-most-once phù hợp mọi dữ liệu để có latency thấp” | Mất event tài chính/audit có hậu quả lớn | Chọn theo yêu cầu nghiệp vụ |
-| “Sum khớp thì mọi nhóm đúng” | Sai khác nhóm có thể triệt tiêu | So union GroupKey + count/sum |
-| “Có thể sửa mất mát sau khi nguồn hết retention” | Không còn record để xây lại | Lưu nguồn gốc/backup theo yêu cầu |
+| "At-most-once = every event exactly once" | Can be **0 times** | No more than one delivery within scope |
+| "No duplicates means accurate" | Events can be lost before handler | Completeness/reconciliation is required |
+| "Calling ACK means committed" | ACK can fail or time out | Wait for durable confirmation per API |
+| "Auto-commit is always at-most-once" | Commit timing can fall before or after processing | Inspect mechanisms and run real crash tests |
+| "Early ACK never loses data" | Crash between ACK and sink | At-most-once accepts loss risk |
+| "Committed offset proves every record processed" | Offsets track progress, not an outcome manifest | Compare source positions with handler/sink evidence |
+| "One partition offset = one eventId" | Source position differs from business identity | Keep both keys |
+| "Without source redelivery, the sink cannot double count" | Workers can retry side effects | Idempotent sinks/transactions |
+| "An in-RAM `HashSet` suffices for dedup" | Restarts lose the set | Durable state needed for cross-crash guarantees |
+| "Bounded queues prevent loss" | RAM queues crash or drop when full | ACK contract, durable inbox, or loss policy |
+| "Adding threads/partitions fixes lost events" | Pre-committed skipped events stay skipped | Change guarantee/replay, fix bottlenecks |
+| "Watermark means all old events arrived" | Watermark is a progress signal with assumptions | Late-event/backfill and completeness |
+| "`CANCELLED` is a lost record" | It was processed, just excluded from PAID metrics | Distinguish excluded from missing |
+| "All source duplicates are redeliveries" | Sources can emit multiple independent records | Dedup by logical ID, revision policy |
+| "At-most-once suits all data for low latency" | Losing financial/audit events has severe impact | Choose by business requirements |
+| "Matching sums mean every group is right" | Per-group errors can cancel out | Compare union of GroupKeys + count/sum |
+| "Losses can always be fixed after source retention expires" | Records no longer exist to rebuild | Retain origin sources/backups as needed |
 
-## 15. Bài tập vận dụng
+## 15. Practice Exercises
 
-**Bài 1 — Ngữ nghĩa.** Với một record `m`, hãy giải thích vì sao `deliveryAttempts(m)=0` vẫn phù hợp at-most-once. Nếu hệ xử lý đủ mọi record đúng một lần thì có thể gọi là at-most-once không? Những điều kiện nào khiến yêu cầu thứ hai mạnh hơn?
+**Exercise 1 — Semantics.** For a record `m`, explain why `deliveryAttempts(m)=0` still fits at-most-once. If a system processes every record exactly once, can it be called at-most-once? What makes the second requirement stronger?
 
-**Bài 2 — Thứ tự ACK.** Xét ba bước `commit offset → xử lý dữ liệu → ghi sink`. Nếu crash sau commit mà trước handler, điều gì xảy ra khi consumer khởi động lại? Hãy so với `ghi sink → commit offset` khi crash ở giữa.
+**Exercise 2 — ACK Ordering.** Consider `commit offset → process data → write sink`. If a crash happens after commit and before handler, what occurs on consumer restart? Contrast this with `write sink → commit offset` crashing in between.
 
-**Bài 3 — Batch pre-commit.** Consumer poll `[100,150)`, commit nextOffset 150, xử lý thành công 100..119 rồi crash ở 120. Nếu không replay, bao nhiêu record không có hiệu ứng? Tại sao pre-commit từng record có thể thu hẹp phạm vi mất nhưng không loại bỏ hoàn toàn?
+**Exercise 3 — Batch Pre-Commit.** A consumer polls `[100,150)`, commits nextOffset 150, processes 100..119, and crashes at 120. Without replay, how many records lack effects? Why does per-record pre-commit shrink the loss window without eliminating it?
 
-**Bài 4 — Số liệu Java.** Với 12 records của ví dụ, sau crash tại offset 5: có bao nhiêu handler invocations, accepted unique, duplicate, rejected, included và excluded? Tổng doanh thu còn bao nhiêu? Tại sao `nextCommittedExclusive=12` không chứng minh đầy đủ?
+**Exercise 4 — Java Numbers.** In the 12-record example, after crashing at offset 5: how many handler invocations, accepted unique, duplicate, rejected, included, and excluded records are there? What is the remaining revenue? Why doesn't `nextCommittedExclusive=12` prove completeness?
 
-**Bài 5 — Dedup khác delivery.** Hai offset khác nhau mang `T1/E2`, cùng amount và cùng `Instant` nhưng khác cách viết timestamp. At-most-once theo **offset** có cho phép handler nhận cả hai không? Vì sao phải có business dedup?
+**Exercise 5 — Dedup vs. Delivery.** Two different offsets carry `T1/E2` with identical amount and `Instant` but different timestamp formatting. Does offset-level at-most-once allow the handler to receive both? Why is business deduplication still required?
 
-**Bài 6 — Lỗi dữ liệu hay dữ liệu thiếu?** Phân loại: (a) `CANCELLED` hợp lệ, (b) amount âm, (c) delivery trùng event key/nội dung, (d) một source offset bị bỏ sau pre-commit. Trường hợp nào không có audit cấp handler nếu không có nguồn đối chiếu?
+**Exercise 6 — Bad Data vs. Missing Data?** Classify: (a) valid `CANCELLED`, (b) negative amount, (c) duplicate delivery with identical event key/content, (d) a source offset skipped after pre-commit. Which case lacks handler-level audit entries without an independent reference source?
 
-**Bài 7 — Sink retry.** Một event có ID E7 được consumer xử lý một lần; lệnh `UPDATE revenue=revenue+75` thực sự commit nhưng client timeout, sau đó ứng dụng retry lệnh. Kết quả có thể sai thế nào? At-most-once source delivery có bảo vệ được sink không?
+**Exercise 7 — Sink Retry.** Event E7 is processed once by the consumer; `UPDATE revenue=revenue+75` actually commits while the client times out, and the app retries the statement. How can the result go wrong? Does at-most-once source delivery protect the sink?
 
-**Bài 8 — Hai cửa sổ.** Một event E5 thuộc hai sliding windows `[10:00,10:10)` và `[10:05,10:15)`. Nó bị mất ở chặng source trước handler. Đối soát nên báo thiếu bao nhiêu **logical event** và bao nhiêu **window membership**?
+**Exercise 8 — Two Windows.** Event E5 belongs to two sliding windows `[10:00,10:10)` and `[10:05,10:15)`. It is lost on the source side before the handler. Reconciliation should report how many missing **logical events** and how many missing **window memberships**?
 
-**Bài 9 — Backpressure.** Nguồn 12.000 event/s, sink chỉ hoàn tất tương đương 8.000 event/s. Sau 60 giây backlog tăng khoảng bao nhiêu nếu không điều tiết? Tại sao chuyển sang at-most-once và drop khi queue đầy không phải một cách nâng sink capacity?
+**Exercise 9 — Backpressure.** Source emits 12,000 events/s while the sink completes only 8,000 events/s. After 60 seconds without throttling, roughly how large is the backlog? Why is switching to at-most-once and dropping on queue full not a way to increase sink capacity?
 
-**Bài 10 — Đúng phạm vi.** Một topic có partition p0 đã pre-commit nextOffset 100, p1 nextOffset 250. Có thể dùng một con số `250` làm “đã xử lý đủ đến đây” cho cả topic không? Hãy nêu các metadata cần giữ để biết đâu là bằng chứng tiến độ và đâu là bằng chứng kết quả.
+**Exercise 10 — Right Scope.** A topic has partition p0 pre-committed at nextOffset 100 and p1 at nextOffset 250. Can a single number `250` mean "all processed up to here" for the whole topic? List the metadata needed to separate progress evidence from result evidence.
 
-**Bài 11 — Hai loại metric.** Cùng telemetry nhiệt độ được dùng (a) hiển thị giá trị mới nhất, (b) đếm chính xác số lần vượt ngưỡng. Nếu được phép bỏ một số mẫu, guarantee phù hợp có nhất thiết giống nhau không? Giải thích.
+**Exercise 11 — Two Metrics.** The same temperature telemetry is used to (a) display the latest reading, and (b) count exact threshold breaches. If dropping some samples is permitted, must both use the same guarantee? Explain.
 
-**Bài 12 — Tăng guarantee.** Hệ đang ACK webhook ngay sau khi đưa payload vào RAM, worker cập nhật tổng doanh thu bằng `total=total+amount`. Hãy đề xuất một kế hoạch thay đổi để giảm mất/trùng dữ liệu khi crash, bao gồm nơi ghi bền, source replay, idempotency và đối soát.
+**Exercise 12 — Upgrading Guarantees.** A system ACKs webhooks right after putting payloads into RAM, and workers update revenue via `total=total+amount`. Propose a plan to reduce data loss and duplication across crashes, covering durable storage, source replay, idempotency, and reconciliation.
 
-**Bài 13 — Crash sau ghi sink.** Consumer đã pre-commit, sink ghi thành công nhưng response bị mất. Tại sao không thể suy luận “sink thất bại” chỉ từ timeout? Nếu không biết hiệu ứng đã áp hay chưa, giải pháp an toàn cho dữ liệu tài chính là gì?
+**Exercise 13 — Crash After Sink Write.** A consumer pre-committed, the sink wrote successfully, and the response was lost. Why can you not infer "sink failed" from a timeout alone? When unsure whether an effect applied, what is the safe solution for financial data?
 
-**Bài 14 — Đối soát độc lập.** Source manifest có 1.000 event hợp lệ, handler thấy 990 event và phương trình `handled=accepted+duplicate+rejected` hoàn toàn khớp. Có thể tuyên bố pipeline đã xử lý đủ không? Cần thêm điều kiện gì trước khi báo thiếu 10 event một cách chắc chắn?
+**Exercise 14 — Independent Reconciliation.** A source manifest lists 1,000 valid events, the handler saw 990, and `handled=accepted+duplicate+rejected` balances perfectly. Can you claim the pipeline processed everything? What extra checks are needed before definitively reporting 10 missing events?
 
-**Bài 15 — Lỗi state revision.** Changelog một đơn có rev1 PAID 100, rev2 PAID 150, rev3 CANCELLED. Nếu rev3 bị mất do at-most-once, state còn lại có thể sai ra sao? Tại sao full snapshot/reconciliation có thể cần thiết dù số duplicate bằng 0?
+**Exercise 15 — State Revision Loss.** An order's changelog has rev1 PAID 100, rev2 PAID 150, rev3 CANCELLED. If rev3 is lost under at-most-once, how is the remaining state wrong? Why might full snapshots/reconciliation be needed even when duplicate count is 0?
 
-**Gợi ý tự đối chiếu:**
+**Self-check hints:**
 
-1. At-most-once cho phép **0 hoặc 1**, yêu cầu “đúng một lần” còn đòi **không mất**.
-2. Pre-commit có thể mất hiệu ứng; commit sau sink có thể redelivery nếu crash trước ACK, cần idempotency.
-3. **30 record** (offsets 120..149) chưa xử lý; commit mỗi record vẫn có cửa sổ mất sau ACK.
-4. **11 handled, 8 accepted, 1 duplicate, 2 rejected, 7 included, 1 excluded, tổng 670 VND**; checkpoint cuối không có chứng cứ handler đã chạy offset 5.
-5. Hai **source records khác nhau** đều có thể được delivered một lần; business dedup ngăn cộng E2 hai lần.
-6. (a) EXCLUDED, (b) REJECTED, (c) DUPLICATE, (d) MISSING_BEFORE_HANDLER; (d) có thể không có audit cấp handler.
-7. Có thể cộng **150 thay vì 75 VND**; nguồn không redeliver không ngăn retry side effect.
-8. **1 logical event, 2 memberships** bị thiếu.
-9. **240.000 event backlog**; drop làm thay đổi mức mất mát, không tăng throughput sink.
-10. Cần offset/checkpoint **theo partition**, source snapshot và sink/state outcome evidence.
-11. Latest display có thể best-effort, exact threshold count cần dữ liệu đủ hơn.
-12. Durable inbox/log trước ACK, nguồn có replay, checkpoint đúng, dedup/idempotent sink và full reconciliation.
-13. Timeout không chứng minh commit thất bại; truy vấn trạng thái/khóa idempotency hoặc transaction, không cộng mù.
-14. Chưa đủ; cần **cùng source scope/cutoff, xử lý hết in-flight, so manifest/offset/ID**.
-15. Có thể giữ **PAID 150** dù đơn đã CANCELLED; đối soát latest state từ nguồn bền vững.
+1. At-most-once permits **0 or 1**; "exactly once" also requires **no loss**.
+2. Pre-commit risks lost effects; post-sink commit risks redelivery if crashing before ACK, requiring idempotency.
+3. **30 records** (offsets 120..149) unprocessed; per-record commit still leaves a post-ACK loss window.
+4. **11 handled, 8 accepted, 1 duplicate, 2 rejected, 7 included, 1 excluded, total 670 VND**; the final checkpoint holds no evidence that the handler ran offset 5.
+5. Two **distinct source records** can each be delivered once; business dedup stops E2 from being added twice.
+6. (a) EXCLUDED, (b) REJECTED, (c) DUPLICATE, (d) MISSING_BEFORE_HANDLER; (d) may lack handler-level audits.
+7. May add **150 instead of 75 VND**; no source redelivery does not stop side-effect retries.
+8. **1 logical event, 2 memberships** missing.
+9. **240,000-event backlog**; dropping shifts loss levels rather than raising sink throughput.
+10. Need **per-partition** offsets/checkpoints, source snapshots, and sink/state outcome evidence.
+11. Latest display can be best-effort; exact threshold counts require more complete data.
+12. Durable inbox/log before ACK, replayable source, proper checkpoints, dedup/idempotent sink, and full reconciliation.
+13. Timeouts do not prove commit failure; query state/idempotency keys or transactions rather than blindly adding.
+14. Not enough; require **matching source scope/cutoff, zero remaining in-flight work, and manifest/offset/ID comparison**.
+15. May retain **PAID 150** despite CANCELLED; reconcile latest state from a durable source.
 
-## 16. Checklist trước khi chọn at-most-once
+## 16. Checklist Before Choosing At-Most-Once
 
-| Kiểm tra | Câu trả lời mong muốn trước triển khai |
+| Check | Expected Answer Before Deployment |
 | --- | --- |
-| **Đơn vị guarantee** | Source record, handler invocation hay side effect được mô tả rõ |
-| **Ranh giới ACK/commit** | Có sơ đồ trước/sau xử lý và bằng chứng success |
-| **Mức mất chấp nhận được** | Có loss budget/SLO hoặc xác nhận không được mất |
-| **Record quan trọng** | Không áp best-effort cho sổ cái/audit bắt buộc nếu không có cơ chế phục hồi |
-| **Nguồn tin cậy để đối soát** | Có manifest/log/snapshot độc lập nếu cần phát hiện thiếu |
-| **Định danh sự kiện** | Phân biệt source offset, delivery attempt, business event key |
-| **Cách xử lý duplicate nguồn** | Có dedup/version policy không phụ thuộc transport |
-| **Hạ tầng lỗi** | Có thử crash trước/sau ACK, sink write, rebalance và retry |
-| **Hàng đợi và tài nguyên** | Bounded records/bytes, backpressure, drop policy minh bạch |
-| **Window/late data** | Event-time state, watermark, correction/backfill nếu cần |
-| **Phân vùng/offset** | Có vector tiến độ, partition ownership và quy tắc rescale |
-| **Output semantics** | Snapshot/upsert/delta có version; không cộng lại khi downstream retry |
-| **Báo cáo kết quả** | Tách `NO_REPROCESSING`, `COMPLETENESS` và `BUSINESS_RECONCILIATION` |
+| **Guarantee unit** | Source record, handler invocation, or side effect explicitly specified |
+| **ACK/commit boundary** | Pre/post-processing order and success confirmation documented |
+| **Acceptable loss level** | Loss budget/SLO defined or zero-loss requirement confirmed |
+| **Critical records** | Best-effort never applied to mandatory ledgers/audits lacking recovery paths |
+| **Authoritative reference** | Independent manifest/log/snapshot exists to detect missing data |
+| **Event identity** | Separates source offset, delivery attempt, and business event key |
+| **Source duplicates** | Dedup/version policy independent of transport |
+| **Failure testing** | Crash tested before/after ACK, sink write, rebalance, and retry |
+| **Queues and resources** | Bounded records/bytes, backpressure, transparent drop policy |
+| **Windows/late data** | Event-time state, watermarks, correction/backfill if needed |
+| **Partitions/offsets** | Progress vector, partition ownership, and rescaling rules |
+| **Output semantics** | Versioned snapshots/upserts/deltas; downstream retries do not double-add |
+| **Result reporting** | Separates `NO_REPROCESSING`, `COMPLETENESS`, and `BUSINESS_RECONCILIATION` |
 
-### Ghi nhớ
+### Takeaways
 
-- **At-most-once là “không quá một lần” tại một ranh giới được xác định**, nên thông điệp có thể được giao **0 lần**. Đây không phải lời hứa **mọi event đều xuất hiện trong kết quả**.
-- **Commit/ACK trước xử lý** có thể tránh redelivery nhưng tạo cửa sổ **mất dữ liệu khi crash**, đặc biệt nếu pre-commit cả một batch. Commit/ACK sau khi sink ghi bền thường cho phép retry và cần idempotency.
-- **At-most-once delivery khác at-most-once business effect**: producer có thể phát hai source records cho cùng giao dịch, ứng dụng có thể retry sink, và revision/correction phải dùng state/identity riêng.
-- Với **batch, streaming, phân tán, join và cửa sổ thời gian**, một record thiếu có thể làm sai nhiều group/window, kể cả khi mọi phương trình chỉ tính từ **handler inputs** vẫn khớp. Muốn biết đủ hay thiếu phải đối chiếu **cùng source snapshot/offset vector/ruleVersion**.
-- **Chọn guarantee theo hậu quả mất bản ghi**: at-most-once có thể phù hợp dữ liệu best-effort, còn dữ liệu tài chính hoặc audit bắt buộc thường cần replay, durable state/sink, idempotency và đối soát mạnh hơn.
+- **At-most-once means "no more than once" at a defined boundary**, so a message may be delivered **0 times**. It is not a promise that **every event appears in the final result**.
+- **Commit/ACK before processing** avoids redelivery yet opens a **data-loss window on crash**, especially when pre-committing whole batches. Commit/ACK after durable sink writes enables retries and requires idempotency.
+- **At-most-once delivery differs from at-most-once business effect**: producers may emit two source records for one transaction, applications may retry sinks, and revisions/corrections require separate state and identity handling.
+- Across **batch, streaming, distributed execution, joins, and time windows**, a single missing record can skew multiple groups/windows even when equations over **handler inputs** still balance. Proving completeness requires reconciling against **the exact source snapshot, offset vector, and ruleVersion**.
+- **Choose guarantees by the consequence of losing records**: at-most-once can fit best-effort telemetry, whereas financial or mandatory audit data usually requires replay, durable state/sinks, idempotency, and stronger reconciliation.

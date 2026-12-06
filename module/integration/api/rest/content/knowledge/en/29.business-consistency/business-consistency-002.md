@@ -1,24 +1,24 @@
-# Đồng bộ hợp đồng phản hồi với thời điểm commit dữ liệu
+# Aligning the Response Contract with Data Commit Timing
 
-Khách hàng gọi **POST /v1/orders**, API trả **201 Created**, kèm **Location: /v1/orders/o-918**. Ngay lập tức ứng dụng di động gọi GET vào Location và nhận **404**; sau vài giây đơn mới xuất hiện. Ở trường hợp khác, một giao dịch đã được ghi thành công nhưng kết nối đứt trước khi API gửi response: client thấy timeout, gửi lại POST và tạo thêm đơn. Cả hai đều xuất phát từ việc không xác định rõ **thời điểm thay đổi trở nên bền vững** so với **lời hứa trong HTTP response**.
+A client calls **POST /v1/orders**, and the API returns **201 Created** with **Location: /v1/orders/o-918**. Immediately, the mobile app sends a GET request to that Location and receives **404**; a few seconds later, the order appears. In another scenario, a transaction is persisted successfully, but the connection drops before the API sends the response: the client hits a timeout, retries POST, and creates a duplicate order. Both failures stem from not clearly defining **when changes become durable** relative to **what the HTTP response promises**.
 
-Bài thuộc chương **Nhất quán nghiệp vụ** của module **INTEGRATION_API_REST**: thiết kế REST API theo resource/URI, method, HTTP status và hợp đồng dữ liệu, kết hợp idempotency, xử lý lỗi, phân quyền và kiểm thử bằng **Java/Spring**. Trọng tâm: phản hồi phải thể hiện đúng điều hệ thống **đã commit**, **chỉ mới tiếp nhận**, hay **chưa thể xác định kết quả**, chứ không phản ánh một thao tác vừa được gọi trong bộ nhớ.
+This lesson belongs to the **Business Consistency** chapter of the **INTEGRATION_API_REST** module: designing REST APIs around resources/URIs, methods, HTTP status codes, and data contracts, combined with idempotency, error handling, authorization, and testing in **Java/Spring**. Focus: a response must accurately reflect what the system **has committed**, **has only accepted**, or **has an indeterminate outcome for**—not an operation merely invoked in memory.
 
-## 1. Mục tiêu và ba khái niệm cần tách biệt
+## 1. Objectives and Three Concepts to Separate
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **ghi vào bộ nhớ**, **JPA flush**, **database commit**, **publish sự kiện**, **serialize response** và **client nhận đủ response**.
-2. Chọn **200/201/202/204**, **409/412**, **5xx** theo kết quả đã được bảo đảm; không hứa hoàn tất quá sớm.
-3. Đặt ranh giới **@Transactional** đúng cách trong Spring và hiểu transaction interceptor commit lúc nào.
-4. Xử lý hai cửa sổ lỗi: **chưa commit đã lỗi** và **đã commit nhưng HTTP response mất**.
-5. Thiết kế **idempotency key, operation record, outbox, version/ETag** để hỗ trợ retry, tác động ngoài DB và cập nhật cạnh tranh.
-6. Kiểm tra **read-after-write** với read replica, cache, event projection và phân quyền theo tenant.
-7. Kiểm thử xung đột tại commit, mất response, request đồng thời và retry với database thật.
+1. Distinguish **writing to memory**, **JPA flush**, **database commit**, **event publishing**, **response serialization**, and **full response receipt by the client**.
+2. Choose **200/201/202/204**, **409/412**, and **5xx** based on guaranteed outcomes; never promise completion prematurely.
+3. Place **@Transactional** boundaries properly in Spring and understand when the transaction interceptor commits.
+4. Handle two failure windows: **failure before commit** and **committed, but HTTP response lost**.
+5. Design **idempotency keys, operation records, outboxes, and versions/ETags** to support retries, external side effects, and concurrent updates.
+6. Verify **read-after-write** across read replicas, caches, event projections, and tenant authorization.
+7. Test commit-time conflicts, lost responses, concurrent requests, and retries against a real database.
 
-**Transaction commit** là điểm mà hệ quản trị dữ liệu xác nhận các thay đổi của giao dịch theo cấu hình durability/isolation. Nó không có nghĩa **mọi replica, cache, search index hoặc dịch vụ ngoài** đã nhìn thấy thay đổi. **HTTP response** là một thông điệp chạy trên mạng khác với transaction database; không có một giao dịch ACID tự động bao trùm cả việc ghi DB và nhận response ở client.
+**Transaction commit** is the point where the database management system confirms the transaction's changes according to its durability/isolation configuration. It does not mean **every replica, cache, search index, or external service** already sees those changes. An **HTTP response** is a network message separate from the database transaction; there is no automatic ACID transaction spanning both the DB write and client receipt of the response.
 
-## 2. Dòng thời gian: điều gì đã xảy ra trước khi trả 201?
+## 2. Timeline: What Actually Happened Before Returning 201?
 
 ~~~mermaid
 sequenceDiagram
@@ -34,51 +34,51 @@ sequenceDiagram
     DB-->>S: Commit acknowledged
     S-->>A: CreatedOrder(id, version)
     A-->>C: 201 Created + Location + body
-    Note over C,DB: Response có thể thất lạc sau commit
+    Note over C,DB: Response may be lost after commit
 ~~~
 
-Đây là **đường đi đồng bộ thành công mong muốn**. Với Spring AOP proxy gọi method service có **@Transactional**, transaction interceptor mở giao dịch trước method, chạy logic, rồi **commit trước khi lời gọi qua proxy trả kết quả cho controller**. Nếu commit thất bại theo cách được báo rõ, controller không được tiếp tục tạo 201 từ kết quả service; exception phải đi theo nhánh lỗi.
+This is the **intended synchronous happy path**. When a Spring AOP proxy invokes a **@Transactional** service method, the transaction interceptor opens a transaction before the method, executes the logic, and **commits before the proxied call returns to the controller**. If commit fails in a reported manner, the controller must not proceed to build a 201 from the service result; the exception must follow the error path.
 
-Các mốc dễ nhầm:
+Commonly confused milestones:
 
-| Mốc | Ý nghĩa thật | Có được tuyên bố đã tạo resource bền vững? |
+| Milestone | True Meaning | Safe to Declare Resource Durably Created? |
 |---|---|---|
-| DTO qua @Valid | Dữ liệu request hợp lệ về cấu trúc | **Chưa** |
-| Entity mới được tạo trong Java | Object tồn tại trong RAM | **Chưa** |
-| **repository.save** | Entity được quản lý/lên lịch ghi, tùy JPA mapping | **Chưa** |
-| **flush** / SQL INSERT gửi tới DB | DML có thể đã chạy, transaction vẫn chưa commit | **Chưa** |
-| **COMMIT acknowledged** | Transaction thành công theo bảo đảm database | **Có**, với resource đã được transaction ghi |
-| Outbox event còn trong DB | Event đã bền vững cùng transaction | Chỉ bảo đảm **sẽ có dữ liệu để dispatch**, không bảo đảm consumer đã xử lý |
-| Kafka/PSP/search index đã cập nhật | Hệ ngoài quan sát được thay đổi | **Chỉ** khi có bằng chứng từ workflow riêng |
-| HTTP body đã được serialize | Byte được tạo để gửi | Không bảo đảm client đã nhận hoặc đọc |
-| HTTP client nhận 201 | Client quan sát phản hồi thành công | Vẫn cần kiểm tra GET qua đường đọc nhất quán |
+| DTO passes @Valid | Request data is structurally valid | **No** |
+| New entity instantiated in Java | Object exists in RAM | **No** |
+| **repository.save** | Entity is managed/scheduled for write, depending on JPA mapping | **No** |
+| **flush** / SQL INSERT sent to DB | DML may have run, transaction is not yet committed | **No** |
+| **COMMIT acknowledged** | Transaction succeeded under database guarantees | **Yes**, for resources written by the transaction |
+| Outbox event still in DB | Event is durable alongside the transaction | Guarantees only **data exists to dispatch**, not that consumers processed it |
+| Kafka/PSP/search index updated | External systems observe the change | **Only** with evidence from a separate workflow |
+| HTTP body serialized | Bytes generated for transmission | Does not guarantee the client received or read them |
+| HTTP client receives 201 | Client observed a success response | Still requires consistent read path for subsequent GETs |
 
-**Flush không phải commit.** Constraint, trigger, transaction conflict hoặc kết nối DB có thể khiến commit thất bại sau flush. Trả 201 ngay khi gọi saveAndFlush(), tạo side effect ở hệ ngoài trước commit hoặc trả dữ liệu “đã hoàn tất” từ một callback chạy bất đồng bộ đều là rủi ro.
+**Flush is not commit.** Constraints, triggers, transaction conflicts, or DB connection failures can still make commit fail after flush. Returning 201 immediately upon calling `saveAndFlush()`, triggering external side effects before commit, or returning "completed" data from an asynchronous callback are all risky.
 
-### 2.1. Hợp đồng HTTP phải theo đúng mức bảo đảm
+### 2.1. HTTP Contracts Must Match the Level of Guarantee
 
-| Kết quả nghiệp vụ | HTTP thường phù hợp | Cam kết đối với client |
+| Business Outcome | Usually Appropriate HTTP Status | Commitment to Client |
 |---|---|---|
-| Tạo resource **đã commit** | **201 Created + Location** | Resource mới tồn tại ở URI đã công bố, theo access policy |
-| Xử lý thành công, trả representation hiện tại | **200 OK** | Kết quả mô tả operation đã hoàn thành theo contract |
-| PUT/PATCH/DELETE đã commit, không trả entity | **204 No Content** | Thay đổi đã được áp dụng, không có response body |
-| Đã **nhận bền vững** yêu cầu xử lý sau | **202 Accepted** + job link theo contract | Công việc đang chờ/chưa hoàn tất; không được hứa outcome |
-| Trạng thái resource không cho phép thay đổi | **409 Conflict** | Không commit thay đổi xung đột |
-| Precondition **If-Match** không thỏa | **412 Precondition Failed** | Không được ghi đè version client không biết |
-| Lỗi hạ tầng trước khi commit xác định | **500/503** tùy bản chất | Không khẳng định đã thành công |
-| Response mất sau khi commit | Client có thể thấy timeout/502/504 | **Kết quả không xác định ở phía client**; cần tra cứu |
+| Resource created **and committed** | **201 Created + Location** | New resource exists at the published URI, subject to access policy |
+| Processed successfully, returning current representation | **200 OK** | Result describes an operation completed per contract |
+| PUT/PATCH/DELETE committed, no entity returned | **204 No Content** | Change applied, no response body |
+| **Durably accepted** request for later processing | **202 Accepted** + job link per contract | Work is pending/incomplete; outcome must not be promised |
+| Resource state forbids the change | **409 Conflict** | Conflicting change was not committed |
+| **If-Match** precondition not met | **412 Precondition Failed** | Does not overwrite a version unknown to the client |
+| Infrastructure failure before deterministic commit | **500/503** depending on cause | Does not claim success |
+| Response lost after commit | Client may see timeout/502/504 | **Outcome is UNKNOWN to client**; lookup required |
 
-**201 không bắt buộc trả toàn bộ resource**, nhưng **Location** nên trỏ tới tài nguyên chính đã tạo; body nếu có phải khớp danh tính/phiên bản đã commit. URI-reference tương đối là hợp lệ. **202 không bảo đảm job sẽ hoàn tất** và chỉ nên dùng khi hệ thống đã tiếp nhận công việc theo một cơ chế **có thể theo dõi/khôi phục**. **204 không được có response body**.
+**201 does not require returning the full resource**, though **Location** should point to the primary created resource; any body returned must match the committed identity and version. Relative URI-references are valid. **202 does not guarantee the job will succeed** and should only be used once the system has durably persisted the work under a **trackable/recoverable** mechanism. **204 must not contain a response body**.
 
-Không có quy tắc “mọi POST thành công đều 201”: một POST tính toán tức thì có thể trả **200**; một POST kích hoạt job lưu bền vững có thể trả **202**; một lệnh tạo resource hoàn tất giao dịch trả **201**. Cần định nghĩa rõ resource nào tồn tại tại thời điểm response.
+There is no rule saying "every successful POST must return 201": an instant calculation POST can return **200**; a POST enqueuing a durably persisted background job can return **202**; a command that creates a resource within a completed transaction returns **201**. Clearly define which resource exists at response time.
 
-## 3. Ranh giới transaction trong Spring MVC
+## 3. Transaction Boundaries in Spring MVC
 
-Thiết kế đơn giản và dễ kiểm chứng: **Controller xử lý HTTP/actor/DTO; service quản lý transaction và business invariant; database commit trước khi service trả về controller; controller mới dựng response**.
+A simple, verifiable design: **Controller handles HTTP/actor/DTO; service manages the transaction and business invariants; the database commits before the service returns to the controller; only then does the controller construct the response**.
 
-### 3.1. Request, service, response
+### 3.1. Request, Service, Response
 
-Ví dụ Spring Boot 3 / Java 17 / Spring Data JPA. **Các interface và domain class là hợp đồng minh họa**, không phải một project build độc lập; production cần entity/schema, authentication, repository, migration, cấu hình transaction và exception handler phù hợp.
+Spring Boot 3 / Java 17 / Spring Data JPA example. **The interfaces and domain classes represent illustrative contracts**, not a standalone buildable project; production requires proper entity/schema mappings, authentication, repositories, migrations, transaction configuration, and exception handlers.
 
 ~~~java
 import jakarta.validation.Valid;
@@ -115,7 +115,7 @@ class OrderController {
             @Valid @RequestBody CreateOrderRequest request,
             @AuthenticationPrincipal Jwt jwt) {
         Actor actor = actors.fromValidatedJwt(jwt);
-        // Lời gọi qua Spring proxy: service transaction commit trước khi trả về.
+        // Call goes through Spring proxy: service transaction commits before returning.
         CreatedOrder created = service.create(actor, request);
         URI location = URI.create("/v1/orders/" + created.id());
         return ResponseEntity.created(location)
@@ -125,9 +125,9 @@ class OrderController {
 }
 ~~~
 
-Ở đây ID là **UUID server sinh** nên segment URI an toàn; đừng ghép chuỗi với path do client tự nhập. **Location tương đối** tránh lấy host từ header không đáng tin khi app đứng sau reverse proxy. Nếu contract bắt absolute URL, dùng **public origin từ cấu hình/forwarded header được trust**. Actor phải suy từ JWT đã xác thực **issuer/audience/lifetime/scopes**, không lấy tenantId từ JSON.
+Here the ID is a **server-generated UUID**, making the URI segment safe; never concatenate raw client-supplied path segments. A **relative Location** avoids pulling hostnames from untrusted headers behind a reverse proxy. If the contract requires an absolute URL, derive it from **configured public origin or trusted forwarded headers**. The actor must be derived from a JWT with validated **issuer/audience/lifetime/scopes**, never by trusting a `tenantId` in JSON.
 
-Service transaction và outbox:
+Transactional service and outbox:
 
 ~~~java
 import java.util.UUID;
@@ -135,13 +135,13 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 interface OrderStore {
-    // Implementation phải ghi order trong transaction hiện tại.
+    // Implementation must insert the order within the current transaction.
     void insert(UUID id, UUID tenant, UUID user, UUID cart, String status);
 }
 interface CartStore {
-    // 404 nếu cart không tồn tại hoặc không thuộc scope actor.
+    // 404 if the cart does not exist or is outside the actor's scope.
     void requireVisible(UUID tenant, UUID user, UUID cart);
-    // Trả 1 khi claim cart thành công, 0 khi state/scope không còn khớp.
+    // Returns 1 if cart is claimed, 0 if state/scope no longer matches.
     int markCheckoutIfOpen(UUID tenant, UUID user, UUID cart);
 }
 interface OutboxStore {
@@ -179,60 +179,60 @@ class OrderService {
 }
 ~~~
 
-**Điều kiện bắt buộc:** ba Store phải dùng **cùng database/transaction manager** và không tự mở transaction riêng. requireVisible tra cart theo **tenant/owner**, trả 404 nếu không được công bố; markCheckoutIfOpen dùng conditional update chống trạng thái đổi sau lookup, trả 0 thì conflict 409. Order cần unique constraint chống trùng cart. **@Transactional** mặc định cần lời gọi qua Spring proxy; **self-invocation** có thể bỏ qua interceptor. **CreatedOrder không tới controller cho tới khi proxy xử lý xong commit**.
+**Mandatory condition:** all three stores must use the **same database/transaction manager** and must not open independent transactions. `requireVisible` looks up the cart by **tenant/owner** and returns 404 if not visible; `markCheckoutIfOpen` uses a conditional update to guard against state changes after lookup, throwing a 409 conflict if it returns 0. `orders` needs a unique constraint preventing duplicate checkouts per cart. **@Transactional** by default requires invocation through a Spring proxy; **self-invocation** can bypass the interceptor. **CreatedOrder does not reach the controller until the proxy finishes committing**.
 
-Đối với order với version do DB cấp, phải lấy/thiết kế version đúng trước khi dựng ETag/body: trường version=0 trong ví dụ chỉ minh họa trạng thái ban đầu. Trigger hoặc column được DB tự thay đổi có thể đòi một readback trong transaction, và **đọc giá trị không biến flush thành commit**. Đừng trả ETag từ object trong RAM nếu representation sau commit có dữ liệu khác.
+For orders with DB-generated versions, fetch or compute the exact version before building an ETag or body: `version=0` in the example merely illustrates initial state. Triggers or DB-computed columns may require a readback inside the transaction, and **reading values back does not turn a flush into a commit**. Do not return an ETag from an in-memory object if the post-commit representation differs.
 
-### 3.2. SQL để bảo vệ state trước khi commit
+### 3.2. SQL to Protect State Before Commit
 
 ~~~sql
--- Cùng transaction với INSERT orders/outbox.
+-- Same transaction as INSERT orders/outbox.
 UPDATE carts
    SET status = 'CHECKING_OUT'
  WHERE id = :cart_id
    AND tenant_id = :tenant_id
    AND owner_id = :user_id
    AND status = 'OPEN';
--- affected_rows phải = 1; nếu 0 thì rollback, không phát 201.
+-- affected_rows must equal 1; if 0, roll back and never emit 201.
 
--- DDL: chạy một lần qua schema migration, KHÔNG chạy trong request:
+-- DDL: run once via schema migration, NEVER inside a request:
 CREATE UNIQUE INDEX uq_order_cart_per_tenant
     ON orders(tenant_id, cart_id);
 ~~~
 
-Nếu hai request cùng checkout một cart, chỉ một request được claim trạng thái hoặc ghi unique record thành công. **DB constraint là lớp bảo vệ cuối cùng**, còn check-then-act không có atomic update vẫn có race. Khi database từ chối ghi **tại flush hoặc commit**, transaction phải rollback và API ánh xạ lỗi theo ngữ cảnh (thường **409**, hoặc trả kết quả cũ nếu đúng idempotency key), không trả 201 trước khi kiểm chứng.
+If two requests attempt to check out the same cart concurrently, only one can claim the state or insert the unique record. **DB constraints are the last line of defense**, whereas check-then-act without an atomic update still has a race window. When the database rejects a write **at flush or commit**, the transaction must roll back and the API must map the error appropriately (typically **409**, or replay the existing result for a matching idempotency key), never returning 201 prematurely.
 
-### 3.3. Những chỗ đặt transaction sai
+### 3.3. Incorrect Places to Put Transactions
 
 ~~~java
-// SAI: phát 201 khi công việc mới chỉ được xếp trên executor RAM.
+// WRONG: returns 201 when work has only been queued on an in-memory executor.
 @PostMapping("/bad/orders")
 ResponseEntity<Void> createBad(@RequestBody CreateOrderRequest input) {
     executor.execute(() -> orderService.createLater(input));
     return ResponseEntity.created(URI.create("/v1/orders/unknown")).build();
 }
 
-// SAI: flush chỉ đẩy SQL tới DB, không có nghĩa transaction đã commit.
+// WRONG: flush only sends SQL to the DB; it does not mean commit succeeded.
 @Transactional
 void createBadly() {
     repository.saveAndFlush(order);
-    externalPaymentClient.charge(card); // DB rollback không rollback PSP.
+    externalPaymentClient.charge(card); // DB rollback does not roll back the PSP.
 }
 ~~~
 
-Nếu API thật sự nhận job bất đồng bộ, phải **persist job/operation đủ bền vững** trước khi trả **202 + Location**, có worker và trạng thái theo dõi. Khi gọi PSP/queue từ transaction, có thể tạo **dual-write**: DB rollback nhưng PSP đã nhận; hoặc DB commit nhưng publish event thất bại. Dùng transactional outbox và cơ chế idempotent downstream ở phần sau.
+If an API truly accepts an asynchronous job, it must **durably persist the job/operation** before returning **202 + Location**, backed by a worker and status tracking. Calling a PSP or queue inside a transaction risks a **dual-write**: the DB rolls back after the PSP charged the card, or the DB commits while event publishing fails. Use a transactional outbox and downstream idempotency as covered below.
 
-## 4. Hai cửa sổ lỗi và giới hạn của HTTP response
+## 4. Two Failure Windows and the Limits of HTTP Responses
 
-Một client chỉ nhìn thấy **response hoặc sự thiếu vắng response**; nó không thấy thời điểm COMMIT trực tiếp. Vì vậy cần phân biệt hai câu hỏi: **server thực tế đã làm gì?** và **client có bằng chứng gì?**
+A client sees only **the response or the absence of a response**; it never directly observes `COMMIT`. You must therefore separate two questions: **what did the server actually do?** and **what evidence does the client have?**
 
-### 4.1. Lỗi trước khi commit hoàn tất
+### 4.1. Errors Before Commit Completes
 
-Ví dụ constraint được kiểm tra ở commit, database hết connection hoặc transaction bị rollback do xung đột. Nếu DB báo chắc chắn transaction **không commit**, API có thể trả lỗi đúng nguyên nhân: 409 cho business conflict, 412 cho điều kiện If-Match không thỏa, 503/500 cho dependency hoặc lỗi server. **Không được trả Location tới resource mà transaction đã rollback**.
+Examples include constraints checked at commit, database connection exhaustion, or rollback due to contention. If the DB definitively reports that the transaction **did not commit**, the API can return the matching error: 409 for a business conflict, 412 for an unmet `If-Match` condition, or 503/500 for dependency or server errors. **Never return a Location pointing to a resource whose transaction rolled back**.
 
-Nhưng ở một số lỗi kết nối ngay trong lúc commit, server **không chắc** DB đã commit hay chưa vì mất phản hồi từ DB. Trong trường hợp đó, không tuyên bố “rollback chắc chắn”. Hệ thống phải dùng **operation identity, transaction record và query đối soát** để phân biệt kết quả sau khi kết nối phục hồi.
+However, for certain connection drops right at commit time, the server **cannot be certain** whether the DB committed because the DB's acknowledgment was lost. In that case, do not claim "guaranteed rollback." The system must use **operation identity, transaction records, and reconciliation queries** to determine the outcome once connectivity recovers.
 
-### 4.2. Commit thành công, response không tới client
+### 4.2. Commit Succeeded, Response Never Reached the Client
 
 ~~~mermaid
 sequenceDiagram
@@ -251,31 +251,31 @@ sequenceDiagram
     A-->>C: Replayed result, no new order
 ~~~
 
-**DB commit và HTTP delivery không thể gộp thành một transaction atomic chỉ bằng Spring @Transactional.** Việc client gửi ACK HTTP hoặc dùng TCP thành công cũng không tương đương commit giữa các hệ thống. Nếu server cố chờ client xác nhận trước khi commit, client có thể nhận “thành công dự kiến” rồi server rollback; nếu commit trước khi gửi, client vẫn có thể mất response. Bài toán phải được giải bằng **idempotency + khả năng tra kết quả**, không bằng thay đổi thứ tự hai thao tác để giả lập exactly-once.
+**DB commit and HTTP delivery cannot be combined into a single atomic transaction via Spring @Transactional alone.** Client HTTP ACKs or successful TCP writes do not constitute a cross-system commit either. If the server waits for client confirmation before committing, the client may see a "tentative success" before the server rolls back; if it commits before sending, the response can still be lost. The problem must be solved with **idempotency + result lookup**, not by reordering the two steps to fake exactly-once delivery.
 
-### 4.3. Sau commit vẫn có thể phát 500
+### 4.3. 500 Can Still Happen After Commit
 
-Spring MVC thường serialize JSON sau khi controller đã trả object và transaction service hoàn thành. Nếu **Jackson serialization** lỗi sau khi commit, hoặc proxy đóng kết nối khi đã có byte response, client có thể thấy lỗi/response dở dang dù order đã tồn tại. **Không thể rollback DB chỉ vì serialize thất bại sau commit.**
+Spring MVC usually serializes JSON after the controller returns an object and the service transaction has finished. If **Jackson serialization** fails after commit, or a proxy closes the connection mid-response, the client sees an error or truncated response even though the order exists. **You cannot roll back the DB simply because serialization failed post-commit.**
 
-Hãy trả DTO nhỏ, được kiểm tra serialization, không expose lazy JPA entity để serializer vô tình truy vấn sau transaction. Nếu response streaming/SSE hoặc trả file lớn, đừng giữ transaction DB mở suốt thời gian truyền dữ liệu; tách snapshot/trạng thái bền vững với lifecycle của HTTP stream.
+Return small, serialization-tested DTOs, and never expose lazy JPA entities where a serializer might query after the transaction ends. For streaming/SSE responses or large file downloads, do not keep a DB transaction open across transmission; separate durable state snapshots from the HTTP stream lifecycle.
 
-### 4.4. Ma trận diễn giải kết quả
+### 4.4. Outcome Interpretation Matrix
 
-| Quan sát ở API/client | Điều được biết | Hành động đúng |
+| Observed at API / Client | What Is Known | Correct Action |
 |---|---|---|
-| Service trả thành công **sau commit** | Local DB commit đã được xác nhận | Tạo 200/201/204 đúng contract |
-| Validation/authorization lỗi trước ghi | Chưa thực hiện side effect | 400/401/403/404 theo policy |
-| Unique constraint tại commit từ chối | Operation này không commit như dự định | 409 hoặc tra operation đã tồn tại |
-| Mất kết nối DB khi commit | Có thể **không xác định** outcome | Đối soát bằng operation ID |
-| HTTP client timeout | Client không biết commit hay chưa | **Không retry POST với key mới** |
-| HTTP 201 đã nhận, GET đọc replica nhận 404 | Read path chưa bắt kịp, hoặc access-policy lỗi | Khắc phục read consistency, không cho rằng 201 không có hiệu lực |
-| Đã commit local order nhưng chưa gửi event | Outbox còn chờ | Giữ trạng thái domain PENDING/ASYNC, theo dõi delivery |
+| Service returns normally **after commit** | Local DB commit confirmed | Build 200/201/204 per contract |
+| Validation/authorization fails before write | No side effects occurred | 400/401/403/404 per policy |
+| Unique constraint rejects at commit | This attempt did not commit as intended | 409 or look up existing operation |
+| DB connection lost during commit | Outcome may be **indeterminate** | Reconcile via operation ID |
+| HTTP client timeout | Client does not know whether commit happened | **Do not retry POST with a new key** |
+| HTTP 201 received, GET hits replica and gets 404 | Read path lags, or access policy bug | Fix read consistency; do not assume 201 was invalid |
+| Local order committed, event not yet dispatched | Outbox pending | Keep domain state `PENDING`/`ASYNC`, monitor delivery |
 
-**HTTP status 5xx hoặc gateway 504 không phải bằng chứng chắc chắn “server chưa làm gì”**. Đối với operation không idempotent, client phải đọc trạng thái hoặc retry **cùng key**. Đây là điểm phải ghi rõ trong OpenAPI và tài liệu SDK.
+**An HTTP 5xx status or gateway 504 is not proof that "the server did nothing."** For non-idempotent operations, clients must read status or retry with the **same key**. Document this clearly in OpenAPI and SDK guides.
 
-## 5. Idempotency: ràng buộc response với một logical operation
+## 5. Idempotency: Binding Responses to One Logical Operation
 
-**Idempotency-Key** không phải magic header do HTTP tự cấp semantics. API và client cần thống nhất **scope, TTL, fingerprint, trạng thái xử lý và cách replay**. Ví dụ:
+**Idempotency-Key** is not a magic header whose semantics HTTP enforces automatically. API and client must agree on **scope, TTL, fingerprint, processing states, and replay behavior**. Example:
 
 ~~~http
 POST /v1/orders HTTP/1.1
@@ -287,56 +287,56 @@ Content-Type: application/json
 {"cartId":"e72e0410-b765-4c55-a031-2ec29101b31a"}
 ~~~
 
-Một record operation tối thiểu:
+Minimal operation record:
 
-| Trường | Vai trò |
+| Field | Role |
 |---|---|
-| **tenant_id, actor_id, operation_type, idem_key** | Namespace tránh rò kết quả giữa tenant/principal |
-| **request_fingerprint** | Phân biệt retry đúng payload với key trùng payload khác |
-| **state** | IN_PROGRESS, COMPLETED, FAILED_FINAL hoặc trạng thái domain rõ ràng |
-| **resource_id, http_status/headers/body** | Tra và phát lại kết quả đã được quyết định |
-| **created_at, expires_at** | TTL và chính sách dọn sau khi không còn cần replay |
+| **tenant_id, actor_id, operation_type, idem_key** | Namespace preventing cross-tenant/cross-principal result leakage |
+| **request_fingerprint** | Distinguishes valid retries with matching payloads from key reuse with different payloads |
+| **state** | `IN_PROGRESS`, `COMPLETED`, `FAILED_FINAL`, or explicit domain state |
+| **resource_id, http_status/headers/body** | Lookup and replay of the decided outcome |
+| **created_at, expires_at** | TTL and cleanup policy once replay is no longer needed |
 
-**Một transaction** cần ghi order và kết quả idempotency tương ứng, hoặc thiết kế claim/complete có thể phục hồi không để lại kết quả sai sau crash. **Unique constraint** trên scope key ngăn hai request đồng thời cùng chiếm một operation; cần xử lý trạng thái **IN_PROGRESS** (chờ có deadline, trả status/409 theo contract, hoặc 202 khi có resource operation thật) mà không phát hai side effect.
+**A single transaction** should record both the order and its corresponding idempotency outcome—or use a recoverable claim/complete design that leaves no corrupt result on crash. A **unique constraint** on the key scope stops two concurrent requests from claiming the same operation; handle **IN_PROGRESS** (bounded wait, contract-defined status/409, or 202 backed by a real operation resource) without executing two side effects.
 
 ~~~sql
 CREATE UNIQUE INDEX uq_order_operation
     ON idempotent_operations
        (tenant_id, actor_id, operation_type, idem_key);
 
--- Trong cùng transaction tạo order:
--- 1. Claim operation key hoặc kiểm tra record đã commit.
--- 2. Kiểm tra fingerprint và bất biến cart/owner.
+-- Inside the same transaction creating the order:
+-- 1. Claim the operation key or inspect an already committed record.
+-- 2. Verify fingerprint and cart/owner invariants.
 -- 3. INSERT orders, INSERT outbox, UPDATE operation COMPLETED
---    với resource_id/status/response metadata.
--- 4. COMMIT trước khi controller nhận CreatedOrder.
+--    with resource_id/status/response metadata.
+-- 4. COMMIT before the controller receives CreatedOrder.
 ~~~
 
-**Cùng key + cùng payload:** trả lại kết quả/định danh **đã commit**, không trừ quota hoặc tạo đơn lần hai. **Cùng key + payload khác:** trả **409 Conflict** (hoặc lỗi riêng được tài liệu hóa), không âm thầm dùng key đó để tạo resource mới. **Key khác nhưng cùng cart đã checkout:** phải có unique business constraint; Idempotency-Key không thay bất biến “mỗi cart được checkout một lần”.
+**Same key + same payload:** return the **already committed** result/identifier without consuming quota or creating a second order. **Same key + different payload:** return **409 Conflict** (or a documented dedicated error), never silently reusing the key to create a new resource. **Different key for an already checked-out cart:** enforce a unique business constraint; `Idempotency-Key` does not replace the invariant "each cart checks out once."
 
-Nếu DB phát **DataIntegrityViolationException** ở commit, đừng catch rồi tiếp tục đọc trong transaction có thể đã bị đánh dấu rollback-only; hãy để transaction kết thúc, sau đó kiểm tra operation record bằng một transaction đọc riêng. Nếu record vừa được tạo ở request cạnh tranh còn đang in-flight, cần chính sách chờ có giới hạn hoặc trả trạng thái đang xử lý, không đoán lỗi đó chắc là retry hợp lệ.
+If the DB throws `DataIntegrityViolationException` at commit, do not catch it and keep querying inside a transaction marked rollback-only; let that transaction end, then inspect the operation record in a separate read transaction. If a competing in-flight request just inserted the record, use a bounded wait or return an in-progress status rather than assuming the failure is a completed retry.
 
-**TTL hết không được phá bất biến domain**. Sau khi operation key hết hạn, request mới có thể được xem là operation mới; constraint theo cart/payment/beneficiary vẫn phải chặn tạo trùng không hợp lệ. Khi thao tác có side effect tài chính, TTL/khả năng đối soát phải đáp ứng thời gian retry của client và downstream, không chỉ 30 giây tùy ý.
+**TTL expiration must not break domain invariants.** Once an operation key expires, a new request may be treated as a new operation; cart/payment/beneficiary constraints must still prevent invalid duplicates. For operations with financial side effects, TTL and reconciliation windows must cover client and downstream retry windows—not an arbitrary 30 seconds.
 
-### 5.1. Response replay và cache khác nhau
+### 5.1. Response Replay Differs from HTTP Caching
 
-Replay idempotent có thể trả lại **201 + cùng Location và body**, hoặc HTTP status phù hợp khác nếu contract công bố rõ. Đừng tự tạo ETag/Location mới từ đồng hồ request hiện tại trong khi response cũ cần ổn định. **HTTP cache** là vấn đề riêng: một POST response được lưu cho idempotency nội bộ **không đồng nghĩa** proxy/CDN được phép cache công khai. Với đơn hàng có dữ liệu cá nhân, dùng **Cache-Control: no-store** và kiểm tra identity cho mọi replay.
+Idempotent replay can return **201 + the same Location and body**, or another status if clearly specified in the contract. Do not regenerate a fresh ETag or Location from the current clock when the prior response should remain stable. **HTTP caching** is separate: persisting a POST response for internal idempotency **does not permit** proxies/CDNs to cache it publicly. For orders containing personal data, use **Cache-Control: no-store** and re-verify identity on every replay.
 
-### 5.2. Bảng lỗi client cần biết
+### 5.2. Client Retry Rules by Operation Type
 
-| Thao tác | Retry sau timeout | Điều kiện an toàn |
+| Operation | Retry After Timeout | Safety Conditions |
 |---|---|---|
-| **GET** | Thường được phép | Giới hạn attempt/backoff; dữ liệu có thể đã đổi |
-| **PUT** | Idempotent theo semantics method, nhưng vẫn có race | ETag/If-Match hoặc version khi cần ngăn lost update |
-| **DELETE** | Idempotent theo intended effect | Response lặp có thể 204 hoặc 404 theo contract |
-| **POST tạo order** | Không tự động nếu chưa có dedupe | **Cùng Idempotency-Key**, fingerprint và tra kết quả |
-| **POST charge/refund** | Chỉ khi PSP hỗ trợ idempotency hoặc query status | Cùng operation ID trên tất cả các hop |
+| **GET** | Generally permitted | Bounded attempts/backoff; data may have changed |
+| **PUT** | Idempotent by method semantics, still subject to races | ETag/`If-Match` or version when preventing lost updates |
+| **DELETE** | Idempotent by intended effect | Repeated responses may be 204 or 404 per contract |
+| **POST create order** | Not automatically without deduplication | **Same Idempotency-Key**, fingerprint, and result lookup |
+| **POST charge/refund** | Only when PSP supports idempotency or status lookup | Same operation ID across every hop |
 
-Client không được xem timeout là kết quả âm tính rồi tạo key mới. Retry của SDK, gateway và service cần **chung budget**, có jitter và deadline, tránh tạo retry storm. Số lần gửi HTTP có thể nhiều hơn một, nhưng **logical operation phải có nhận dạng ổn định**.
+Clients must not treat a timeout as a negative outcome and generate a new key. SDK, gateway, and service retries need a **shared budget**, jitter, and deadlines to avoid retry storms. HTTP transmissions may exceed one, **but the logical operation must keep a stable identity**.
 
-## 6. Transactional outbox và ranh giới hệ thống ngoài DB
+## 6. Transactional Outbox and Boundaries Outside the DB
 
-Ngay cả khi **orders** đã commit, thao tác “đã thanh toán”, “đã gửi email”, “đã index search” hay “đã trừ tồn kho ở ERP” là câu hỏi **khác** nếu chúng nằm ở service ngoài. Tổ hợp **DB transaction + Kafka publish + HTTP response** không tự tạo atomicity xuyên hệ thống.
+Even when **orders** commits, whether "payment completed," "email sent," "search indexed," or "ERP stock deducted" succeeded is a **separate question** if those systems live outside. Combining **DB transaction + Kafka publish + HTTP response** does not create cross-system atomicity.
 
 ~~~mermaid
 flowchart LR
@@ -351,11 +351,11 @@ flowchart LR
     S --> U["Order status updated later"]
 ~~~
 
-Thực tế, **orders + outbox** được ghi trong **cùng transaction**. Dispatcher sau commit đọc những event chưa gửi, publish có retry và đánh dấu kết quả. Dùng **unique event_id, idempotent consumer hoặc inbox dedupe** vì event có thể được gửi hơn một lần. Nếu dùng callback **@TransactionalEventListener(AFTER_COMMIT)** để gọi broker trực tiếp, callback **không phải durable queue**: process có thể chết giữa commit và publish. Dùng outbox khi mất event là không chấp nhận được.
+In practice, **orders + outbox** are written in the **same transaction**. A post-commit dispatcher reads unpublished events, publishes with retries, and records completion. Use **unique `event_id`, idempotent consumers, or inbox deduplication** because events can be delivered more than once. Using **@TransactionalEventListener(AFTER_COMMIT)** to call the broker directly is **not a durable queue**: the process can crash between commit and publish. Use an outbox whenever event loss is unacceptable.
 
-**Hợp đồng quan trọng:** có thể trả **201** cho resource order **PENDING đã commit**, nhưng **không** trả 200 với “paymentSucceeded=true” trước khi PSP xác nhận. Nếu bản chất resource chưa tạo và hệ thống chỉ nhận một lệnh sẽ xử lý sau, trả **202** với URI của job/operation đã được lưu bền vững là lựa chọn rõ hơn.
+**Key contract point:** returning **201** for a committed **PENDING** order resource is valid, whereas returning 200 with `"paymentSucceeded": true` before PSP confirmation is **not**. If the resource does not yet exist and the system has only accepted an instruction for later execution, returning **202** with the URI of a durably stored job/operation is the clearer choice.
 
-### 6.1. 202 và operation status
+### 6.1. 202 and Operation Status
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -367,33 +367,33 @@ Content-Type: application/json
 {"operationId":"op-918","state":"QUEUED"}
 ~~~
 
-Client có thể GET operation để xem **QUEUED, RUNNING, SUCCEEDED, FAILED**, kết quả hoặc link đến resource mới. **Retry-After** hướng dẫn polling, không bảo đảm job hoàn thành sau 3 giây. Không trả 202 nếu lệnh chỉ nằm trên queue RAM hoặc publish broker thất bại và không có record để khôi phục. Khi sử dụng outbox, nên ghi operation/job và outbox trong cùng transaction trước khi xác nhận 202.
+Clients can GET the operation to see **QUEUED, RUNNING, SUCCEEDED, FAILED**, plus the result or link to the created resource. **Retry-After** advises polling frequency; it does not guarantee completion in 3 seconds. Do not return 202 if the command only sits in an in-memory queue or if broker publishing fails without a persisted record for recovery. When using an outbox, write both the operation/job and outbox record in the same transaction before returning 202.
 
-### 6.2. Saga và bù trừ
+### 6.2. Sagas and Compensation
 
-Nếu workflow dài gồm đặt chỗ → thanh toán → xuất kho, mỗi service có transaction riêng. **Saga** điều phối bước và **compensation** như hủy giữ chỗ/hoàn tiền khi một bước sau thất bại. Compensation là một **nghiệp vụ mới**, không phải rollback ACID của các side effect trước đó: có thể mất thời gian, thất bại tạm thời hoặc cần xử lý thủ công. API phải có trạng thái trung gian **PENDING/PROCESSING/COMPENSATING/FAILED** phản ánh đúng mức nhất quán, không chỉ boolean “success”.
+For long workflows such as reservation → payment → fulfillment, each service maintains its own transaction. A **Saga** coordinates steps and triggers **compensation**—like releasing a reservation or issuing a refund—if a later step fails. Compensation is a **new business action**, not an ACID rollback of prior side effects: it can take time, fail transiently, or require manual intervention. APIs must expose intermediate states like **PENDING/PROCESSING/COMPENSATING/FAILED** reflecting real consistency rather than a bare boolean `success`.
 
-## 7. Read-after-write: 201 xong GET lại phải thấy gì?
+## 7. Read-After-Write: What Should GET Return Immediately After 201?
 
-Một tình huống phổ biến: POST ghi vào **primary**, GET được load balancer đưa tới **read replica** đang lag. Client nhận 201 nhưng GET từ Location nhận 404. Về mặt local DB, đơn đã commit; về trải nghiệm/hợp đồng, client thấy API tự mâu thuẫn.
+A common failure: POST writes to the **primary**, and GET is routed by the load balancer to a lagging **read replica**. The client receives 201, yet GET on `Location` returns 404. Locally in the DB, the order committed; from the client's perspective, the API contradicts itself.
 
-Biện pháp theo yêu cầu nhất quán:
+Mitigations matched to consistency requirements:
 
-| Phương án | Lợi ích | Đánh đổi |
+| Approach | Benefit | Trade-off |
 |---|---|---|
-| Đọc resource vừa tạo từ **primary** | Read-your-writes rõ ràng cho GET sau POST | Tăng tải primary |
-| Session stickiness hoặc **consistency token** | Định tuyến tới replica đã bắt kịp vị trí commit | Cần hạ tầng theo dõi LSN/version |
-| Chờ replica đạt watermark | Client thấy dữ liệu nhất quán khi đã bắt kịp | Tăng độ trễ và cần timeout |
-| **202 + job status** | Trung thực khi resource chưa sẵn sàng theo contract | Client phải polling |
-| Trả **201 + representation đã commit** | Client có dữ liệu ngay mà không GET | Những GET sau vẫn cần consistency policy |
+| Read newly created resource from **primary** | Clear read-your-writes for GET after POST | Increases load on primary |
+| Session stickiness or **consistency token** | Routes to a replica caught up to the commit position | Requires LSN/version tracking infrastructure |
+| Bounded wait for replica watermark | Client sees consistent data once caught up | Adds latency and requires timeouts |
+| **202 + job status** | Honest when the resource is not yet ready per contract | Client must poll |
+| Return **201 + committed representation** | Client receives data immediately without a GET | Subsequent GETs still require a consistency policy |
 
-Không dùng **sleep(500ms)** như bằng chứng replica đã đồng bộ; replica lag thay đổi theo tải. Không hứa mọi edge/CDN đã invalidated ngay khi primary commit; nếu cần read-after-write, cần cấu hình cache invalidation/ETag hoặc bỏ qua cache theo contract.
+Never use `sleep(500ms)` as proof a replica has caught up; replication lag varies with load. Do not promise edges/CDNs are invalidated immediately on primary commit; if read-after-write is required, design explicit cache invalidation/ETags or cache bypass per contract.
 
-**Bảo mật:** GET có thể trả 404 vì tenant/owner không có quyền, hoàn toàn khác 404 do replica lag. Không “sửa” bằng cách chuyển mọi GET sau 201 thành truy vấn không kiểm tra quyền. **Location phải trỏ resource có scope hợp lệ**, và request GET phải xác thực/ủy quyền lại. URI lộ ra không phải bearer credential.
+**Security:** A 404 returned because the tenant/owner lacks permission is completely different from a 404 caused by replica lag. Never "fix" lag by routing post-201 GETs through unauthenticated or un-scoped queries. **Location must refer to an appropriately scoped resource**, and GET must re-authenticate and re-authorize. An exposed URI is not a bearer credential.
 
-### 7.1. ETag, If-Match và version đúng thời điểm
+### 7.1. ETag, If-Match, and Point-in-Time Versioning
 
-Một client sửa order đã đọc ETag:
+A client updates an order after reading its ETag:
 
 ~~~http
 PUT /v1/orders/o-918 HTTP/1.1
@@ -404,7 +404,7 @@ Authorization: Bearer <access-token>
 {"shippingAddressId":"addr-13"}
 ~~~
 
-Server phải thực hiện kiểm tra version **trong cùng thao tác ghi nguyên tử**, chẳng hạn:
+The server must validate the version **within the same atomic write operation**, for example:
 
 ~~~sql
 UPDATE orders
@@ -414,18 +414,18 @@ UPDATE orders
    AND tenant_id = :tenant_id
    AND owner_id = :user_id
    AND version = :expected_version;
--- Nếu affected_rows = 0: phân biệt 404 theo scope hoặc 412 do If-Match.
+-- If affected_rows = 0: distinguish 404 by scope vs 412 from If-Match.
 ~~~
 
-**If-Match dùng strong comparison** theo RFC 9110; ETag trong ví dụ là identifier của representation/version được thiết kế phù hợp, không tự động là raw DB version trong mọi API. Nếu row bị thay đổi sau client đọc, cập nhật phải bị từ chối bằng **412** trước khi commit. Với yêu cầu **If-Match bắt buộc** nhưng thiếu, contract có thể dùng **428 Precondition Required**.
+**If-Match uses strong comparison** per RFC 9110; the ETag in the example is an intentionally designed representation/version identifier, not automatically a raw DB column in every API. If the row changed after the client read it, the update must be rejected with **412** before commit. When **If-Match is mandatory** but omitted, the contract may return **428 Precondition Required**.
 
-Sau **commit thành công**, server có thể trả **204 + ETag mới** hoặc **200 + body mới**, theo hợp đồng. **Không trả version mới từ một update dự kiến chưa commit**. Nếu client lặp lại cùng conditional PUT sau response mất, lần thứ hai có thể nhận 412 vì version đã tăng ở lần đầu; điều đó **không chứng minh lần đầu thất bại**. Client nên GET lại trạng thái và đối soát.
+After a **successful commit**, the server may return **204 + new ETag** or **200 + new body**, per contract. **Never return a new version from an uncommitted tentative update.** If a client repeats the same conditional PUT after a lost response, the second call may get 412 because the first call incremented the version; that **does not prove the first call failed**. The client should GET the current state and reconcile.
 
-## 8. Xử lý lỗi, transaction propagation và bảo mật
+## 8. Error Handling, Transaction Propagation, and Security
 
-### 8.1. Exception handler phải phân biệt lỗi nghiệp vụ và hạ tầng
+### 8.1. Exception Handlers Must Distinguish Business and Infrastructure Errors
 
-Spring MVC có thể dùng **@RestControllerAdvice** để chuẩn hóa **Problem Details (RFC 9457)**. Ví dụ một cart đã đóng:
+Spring MVC can use **@RestControllerAdvice** to standardize **Problem Details (RFC 9457)**. Example for an unavailable cart:
 
 ~~~http
 HTTP/1.1 409 Conflict
@@ -468,47 +468,47 @@ class OrderProblemAdvice {
 }
 ~~~
 
-**Không catch mọi DataIntegrityViolationException rồi trả 409**: một lỗi constraint có thể đến từ bug/schema sai, chứ không phải business conflict đã xác định. Map qua tên invariant/operation cụ thể; lỗi dependency có thể là **500/503**, và nếu mất phản hồi DB ngay ở COMMIT thì outcome có thể không chắc chắn. **Không tự động retry transaction ghi** khi chưa có operation identity. Lỗi do authorization phải là **401/403/404 theo policy**, không phải 500 hay 409 để che việc thiếu quyền.
+**Do not catch every `DataIntegrityViolationException` and return 409**: a constraint error might come from a bug or broken schema rather than a defined business conflict. Map specific invariant/operation names; dependency failures may map to **500/503**, and if DB acknowledgment is lost right at COMMIT, the outcome may be indeterminate. **Never auto-retry write transactions** without operation identity. Authorization failures must return **401/403/404 per policy**, not 500 or 409 masking missing permissions.
 
-### 8.2. Cấu hình @Transactional phải khớp cách gọi thật
+### 8.2. `@Transactional` Configuration Must Match Actual Invocation
 
-Các bẫy cần kiểm chứng:
+Pitfalls to verify:
 
-- **AOP proxy/self-invocation:** method gọi từ cùng instance vào method @Transactional có thể không đi qua proxy; dùng bean service riêng hoặc cách quản lý transaction được Spring hỗ trợ.
-- **Rollback rule:** Spring mặc định rollback trên **RuntimeException/Error**, không mặc định mọi checked exception; khai báo rollbackFor khi thật sự cần, hoặc dùng exception domain nhất quán. Không nuốt exception rồi trả kết quả “thành công”.
-- **Propagation REQUIRES_NEW:** một phần việc có thể commit độc lập dù outer transaction sau đó rollback. Đừng dùng cho ghi business chính nếu cần tính nguyên tử chung.
-- **Async thread:** transaction imperative thường gắn với thread hiện tại; **@Async/CompletableFuture** ở thread khác không tự chia sẻ transaction; với R2DBC/reactive dùng **reactive transaction context** tương ứng.
-- **afterCommit hook:** callback chạy **sau commit** vẫn có thể lỗi và ảnh hưởng request, nhưng không thể rollback thay đổi đã commit. Không thay durable outbox bằng callback gửi broker thuần túy.
-- **Thời điểm trả entity:** tránh cho Jackson serialize lazy JPA association sau transaction. Dùng DTO kiểm soát rõ fields, cache và masking.
+- **AOP proxy/self-invocation:** a method on the same instance calling another `@Transactional` method can bypass the proxy; use separate service beans or Spring-supported transaction management.
+- **Rollback rules:** Spring rolls back by default on **RuntimeException/Error**, not all checked exceptions; declare `rollbackFor` when genuinely needed, or use consistent domain exceptions. Never swallow an exception and return a "success" result.
+- **Propagation `REQUIRES_NEW`:** an inner block may commit independently even if the outer transaction later rolls back. Do not use it for core business writes that require joint atomicity.
+- **Async threads:** imperative transactions bind to the current thread; **@Async/`CompletableFuture`** on another thread do not share the transaction; for R2DBC/reactive, use the corresponding **reactive transaction context**.
+- **`afterCommit` hooks:** callbacks running **after commit** can still throw and disrupt the request, yet cannot roll back already committed changes. Do not replace a durable outbox with a raw broker-publishing callback.
+- **Entity return timing:** avoid letting Jackson serialize lazy JPA associations after the transaction closes. Use DTOs with explicit fields, caching, and masking.
 
-Nếu transaction kết thúc nhưng controller tiếp tục gọi API ngoài để lấy dữ liệu trang trí response, lỗi ở bước đó có thể khiến client thấy 5xx **sau local commit**. Quyết định một trong hai: tách downstream khỏi đường thành công đồng bộ, trả dữ liệu chỉ từ commit đã bảo đảm, hoặc khai báo rõ trạng thái **partial/pending** theo contract.
+If the transaction ends and the controller then calls an external API to enrich the response, a failure there can return 5xx to the client **after local commit**. Choose one of two options: keep downstream calls off the synchronous success path and return only committed data, or expose an explicit **partial/pending** state per contract.
 
-### 8.3. Quyền, cache và dữ liệu phản hồi
+### 8.3. Authorization, Caching, and Response Data
 
-Một **Idempotency-Key đoán được** không được phép mở kết quả của actor khác. Khi tra operation, scope bằng **tenant, principal và operation type**, so fingerprint an toàn và kiểm tra lại quyền theo yêu cầu. Đừng đưa raw token, key, account number, SQL error, internal transaction ID vào URL/Problem Details/log.
+A **guessable Idempotency-Key** must never expose another actor's outcome. When looking up operations, scope by **tenant, principal, and operation type**, compare fingerprints securely, and re-verify permissions as required. Never include raw tokens, keys, account numbers, SQL errors, or internal transaction IDs in URLs, Problem Details, or logs.
 
-Sau commit, response và **Location/ETag** phải cùng resource được phép công bố; tránh dùng **Host/X-Forwarded-Host** do client điều khiển để dựng absolute URL (Host header poisoning). Với dữ liệu cá nhân, thường dùng **Cache-Control: no-store** để tránh shared cache hoặc browser giữ thông tin không mong muốn. **BOLA/IDOR** không thể sửa bằng việc dùng UUID khó đoán.
+After commit, the response and **Location/ETag** must point only to authorized resources; avoid building absolute URLs from client-controlled **Host/X-Forwarded-Host** headers (Host header poisoning). For personal data, typically set **Cache-Control: no-store** to keep shared caches or browsers from retaining sensitive data. **BOLA/IDOR** cannot be fixed simply by using hard-to-guess UUIDs.
 
-## 9. Kiểm thử hợp đồng đúng tại điểm commit
+## 9. Testing the Contract Right at the Commit Point
 
-Unit test trả về **CreatedOrder** có thể chứng minh mapping DTO, **không** chứng minh database đã commit. Để kiểm tra transaction, dùng database thật hoặc môi trường gần production; test in-memory khác DB production có thể không phát hiện **deferred constraints, isolation, trigger và serialization behavior**.
+A unit test returning **CreatedOrder** proves DTO mapping, **not** that the database committed. To test transactions, use a real database or production-like environment; in-memory tests differing from production DBs can miss **deferred constraints, isolation semantics, triggers, and serialization behavior**.
 
-| Tình huống | Thiết lập/fault injection | Bằng chứng cần có |
+| Scenario | Setup / Fault Injection | Required Evidence |
 |---|---|---|
-| POST tạo đơn thông thường | HTTP integration test + DB thật | 201 + Location, row và outbox đã commit, GET trả dữ liệu |
-| Validation sai trước transaction | Request thiếu cartId | 400, không tạo order/outbox |
-| Khác tenant/owner | JWT tenant A, cart tenant B | 403/404 theo contract, không đổi cart |
-| Hai request cùng cart | Barrier đồng thời trên primary DB | Tối đa một order; cart không checkout hai lần |
-| Unique/constraint lỗi ở COMMIT | Deferred constraint hoặc fault point phù hợp DB | **Không có 201**; toàn transaction rollback khi xác định |
-| Thất bại giữa order và outbox | Throw exception trước commit | Không có order “mồ côi” hoặc event “mồ côi” |
-| Commit rồi client mất response | Proxy ngắt kết nối sau commit | Retry cùng key không tạo đơn/trừ quota lần hai |
-| Cùng key + payload khác | Gửi hai POST khác body | 409/contract error, không lộ kết quả khác |
-| GET ngay sau 201 | Route qua replica/cache thật | Đúng read-after-write policy, không 404 giả do lag |
-| If-Match cũ | Hai client cùng sửa version | Một commit, request kia 412; version/ETag nhất quán |
-| Worker outbox retry event | Consumer nhận event lặp | Consumer dedupe, business effect tối đa một lần |
-| Lỗi serialize sau commit | Inject MessageConverter failure | Server log/metric phát hiện, client đối soát bằng operation ID |
+| Standard POST order creation | HTTP integration test + real DB | 201 + Location, order row and outbox committed, GET returns data |
+| Validation failure before transaction | Request missing `cartId` | 400, no order/outbox created |
+| Different tenant/owner | Tenant A JWT, Tenant B cart | 403/404 per contract, cart unchanged |
+| Two concurrent requests on same cart | Concurrent barrier against primary DB | At most one order; cart not checked out twice |
+| Unique/constraint failure at COMMIT | Deferred constraint or DB fault point | **No 201**; whole transaction rolled back when deterministic |
+| Failure between order and outbox | Throw exception before commit | No "orphan" order or "orphan" event |
+| Commit succeeds, client loses response | Proxy drops connection after commit | Retry with same key creates no second order or quota charge |
+| Same key + different payload | Two POSTs with different bodies | 409/contract error, no exposure of other result |
+| GET immediately after 201 | Route through real replica/cache | Matches read-after-write policy, no false 404 from lag |
+| Stale `If-Match` | Two clients concurrently update same version | One commits, the other receives 412; version/ETag consistent |
+| Outbox worker retries event | Consumer receives duplicate event | Consumer deduplicates; business effect happens at most once |
+| Serialization failure after commit | Inject MessageConverter failure | Server logs/metrics detect it; client reconciles via operation ID |
 
-Ví dụ test HTTP hợp đồng với **MockMvc**, giả định project có endpoint GET order, Spring Security JWT fixture và database isolation theo tenant:
+Example HTTP contract test using **MockMvc**, assuming the project defines the GET order endpoint, Spring Security JWT fixture, and tenant-isolated database:
 
 ~~~java
 import static org.springframework.security.test.web.servlet.request
@@ -556,41 +556,41 @@ class OrderCommitContractIT {
 }
 ~~~
 
-Đây là **test skeleton**, chưa chạy độc lập: cần helper **fixtureOpenCartForCurrentActor**, GET endpoint, claims/scope khớp issuer/audience và test database setup. Mock JWT chỉ giúp test route, **không chứng minh chữ ký và token validation production**. Mẫu này kiểm tra request **sau khi nhận 201**; để kiểm chứng commit real, đọc row từ **connection khác sau HTTP request**, không bọc toàn bộ test trong **@Transactional** rồi vô tình dựa trên dữ liệu chưa commit của chính test.
+This is a **test skeleton**, not standalone runnable code: it requires `fixtureOpenCartForCurrentActor`, the GET endpoint, claims/scopes matching your issuer/audience, and test database setup. Mock JWT tests routing, **not production signature and token validation**. This sample verifies a request **after receiving 201**; to verify real commits, inspect rows from a **separate connection after the HTTP request**, rather than annotating the entire test with **@Transactional** and accidentally reading the test's own uncommitted data.
 
-### 9.1. Test race và commit uncertainty
+### 9.1. Testing Races and Commit Uncertainty
 
-Hai request nên được kích hoạt bằng **barrier** (không chỉ hai lời gọi tuần tự) trên hai transaction độc lập, kiểm tra số order, version và event outbox cuối cùng. Với deferred constraint, dùng DB engine/constraint thực tế: lỗi có thể chỉ xuất hiện ở commit, **không** phải saveAndFlush. Với lỗi giữa **COMMIT được DB xử lý** và HTTP response được client nhận, đặt fault ở proxy/network sau commit rồi cho client retry cùng key và query operation.
+Trigger competing requests with a **barrier** (not sequential calls) on two independent transactions, then verify final order counts, versions, and outbox events. For deferred constraints, use a real DB engine/constraint: failures may appear only at commit, **not** on `saveAndFlush`. For failures between **DB processing COMMIT** and the client receiving the HTTP response, inject a fault at the proxy/network after commit and have the client retry with the same key and query the operation.
 
-Đừng dùng một mock repository trả “success” để kết luận hệ thống giải quyết mất response. Test ngoài gateway/proxy/replica cần bao phủ **502/504, load balancer routing, cache staleness, header Location** và retry của SDK. Đồng thời đo tỉ lệ **committed-but-unacknowledged, idempotency replay, outbox lag, rollback, commit latency, 409/412/503**; tránh log PII.
+Do not conclude lost responses are solved just because a mock repository returned "success." Tests across gateways/proxies/replicas must cover **502/504s, load balancer routing, cache staleness, Location headers**, and SDK retries. Also measure rates of **committed-but-unacknowledged, idempotency replays, outbox lag, rollbacks, commit latency, and 409/412/503s**; avoid logging PII.
 
-## 10. Bài tập: đúng thời điểm nào được trả 201?
+## 10. Exercise: Exactly When Can 201 Be Returned?
 
-Một API **POST /v1/tickets** nhận request giữ vé. Server ghi booking ở PostgreSQL, gửi sự kiện qua Kafka để hệ thanh toán xử lý; client có thể gửi lại POST sau timeout. Hệ thống chạy ba replica, GET vé đi qua một read replica thường lag khoảng vài trăm ms. Mỗi ghế chỉ được giữ bởi một booking đang hiệu lực.
+A **POST /v1/tickets** API accepts seat reservation requests. The server writes the booking to PostgreSQL and sends an event via Kafka for the payment system to process; clients may retry POST after a timeout. The system runs three replicas, and ticket GETs hit a read replica that typically lags by a few hundred milliseconds. Each seat can be held by only one active booking.
 
-Hãy:
+Tasks:
 
-1. Quyết định **201 hay 202** khi booking đã commit nhưng chưa thanh toán; mô tả trạng thái và URI tương ứng.
-2. Chỉ ra điểm **commit** trước khi tạo Location; tại sao saveAndFlush chưa đủ?
-3. Thiết kế SQL/unique constraint hoặc conditional update chống hai request giữ cùng ghế.
-4. Bố trí **operation ID, Idempotency-Key, fingerprint** và record kết quả để POST replay không tạo booking thứ hai.
-5. Thiết kế **outbox** để Kafka publish lỗi không làm mất thông điệp; nêu cách consumer dedupe.
-6. Giải quyết GET **404 sau 201** do replica lag mà không làm lộ booking tenant khác.
-7. Lập tối thiểu sáu ca test gồm commit failure, concurrent booking, response-lost-after-commit và conditional update stale.
+1. Decide between **201 and 202** when the booking is committed but unpaid; describe the corresponding status and URI.
+2. Identify the **commit** point before constructing `Location`; explain why `saveAndFlush` is insufficient.
+3. Design SQL/unique constraints or conditional updates preventing two requests from claiming the same seat.
+4. Lay out **operation ID, Idempotency-Key, fingerprint**, and result records so a POST retry does not create a second booking.
+5. Design an **outbox** so Kafka publish failures do not lose messages; explain how consumers deduplicate.
+6. Resolve **404 after 201** caused by replica lag without leaking bookings belonging to other tenants.
+7. Write at least six test cases including commit failure, concurrent booking, response-lost-after-commit, and stale conditional updates.
 
-**Gợi ý:** có thể trả **201** cho booking **PENDING_PAYMENT đã commit** vì booking resource thực sự tồn tại, còn thanh toán là trạng thái về sau; hoặc **202 + /v1/operations/{id}** nếu mới chỉ nhận tác vụ chưa tạo booking. Hai lựa chọn đều hợp lý khi **hợp đồng nói đúng điều đã bền vững**. Ghi booking + outbox + idempotency result trong cùng transaction; không chỉ gửi Kafka rồi trả 201. GET nhất quán qua primary hoặc consistency token, vẫn kiểm tra owner/tenant. Timeout không chứng minh booking thất bại.
+**Suggested direction:** You can return **201** for a committed **`PENDING_PAYMENT`** booking because the booking resource truly exists while payment is a downstream state—or **202 + `/v1/operations/{id}`** if only the task was accepted before creating the booking. Either choice is valid when **the contract accurately states what is durable**. Persist booking + outbox + idempotency result in the same transaction rather than publishing to Kafka and returning 201. Serve consistent GETs from the primary or via a consistency token while still checking owner/tenant. Timeouts do not prove the booking failed.
 
-## 11. Checklist và tham khảo
+## 11. Checklist and References
 
-- [ ] Response **200/201/204** chỉ tuyên bố kết quả đã được xác nhận theo contract; **202** chỉ tiếp nhận bền vững.
-- [ ] Service transaction **commit trước khi** controller dựng response; biết rõ ranh giới Spring proxy, rollback và serialization.
-- [ ] Không nhầm **save/flush với commit**, không publish tác động ngoài DB như thể cùng một transaction ACID.
-- [ ] Có ranh giới rõ cho **commit uncertain** và **response lost after commit**; retry không tạo logical operation mới.
-- [ ] Idempotency key có scope/fingerprint/TTL và kết quả đã commit; DB có business unique constraint.
-- [ ] Outbox và consumer dedupe bảo vệ sự kiện; trạng thái domain không hứa downstream đã hoàn tất quá sớm.
-- [ ] **Location/ETag/If-Match** khớp resource/version và quyền; GET sau 201 có consistency policy.
-- [ ] Kiểm thử DB thật, deferred commit failure, race, replica lag, proxy/network loss và cross-tenant.
+- [ ] Responses **200/201/204** declare only outcomes confirmed per contract; **202** declares durable acceptance only.
+- [ ] Service transactions **commit before** controllers construct responses; Spring proxy boundaries, rollback rules, and serialization behavior are well understood.
+- [ ] **save/flush** is not confused with **commit**, and external side effects are not treated as part of the same ACID transaction.
+- [ ] Clear boundaries exist for **uncertain commits** and **responses lost after commit**; retries never mint a new logical operation.
+- [ ] Idempotency keys have scope, fingerprint, TTL, and stored committed results; the DB enforces business unique constraints.
+- [ ] Outbox and consumer deduplication protect events; domain states do not prematurely promise downstream completion.
+- [ ] **Location/ETag/If-Match** match resource/version and authorization; post-201 GETs have a read consistency policy.
+- [ ] Tested against a real DB, deferred commit failures, races, replica lag, proxy/network drops, and cross-tenant isolation.
 
-Tham khảo: **RFC 9110 HTTP Semantics**, https://www.rfc-editor.org/rfc/rfc9110.html; **RFC 9457 Problem Details**, https://www.rfc-editor.org/rfc/rfc9457.html; **Spring Transaction Management**, https://docs.spring.io/spring-framework/reference/data-access/transaction.html; **Spring Declarative Transaction Rollback**, https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/rolling-back.html; **Spring MVC**, https://docs.spring.io/spring-framework/reference/web/webmvc.html; **Transactional Outbox Pattern**, https://microservices.io/patterns/data/transactional-outbox.html.
+References: **RFC 9110 HTTP Semantics**, https://www.rfc-editor.org/rfc/rfc9110.html; **RFC 9457 Problem Details**, https://www.rfc-editor.org/rfc/rfc9457.html; **Spring Transaction Management**, https://docs.spring.io/spring-framework/reference/data-access/transaction.html; **Spring Declarative Transaction Rollback**, https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/rolling-back.html; **Spring MVC**, https://docs.spring.io/spring-framework/reference/web/webmvc.html; **Transactional Outbox Pattern**, https://microservices.io/patterns/data/transactional-outbox.html.
 
-**Kết luận:** Hợp đồng HTTP phải phản ánh **mốc commit và phạm vi nhất quán mà server thực sự bảo đảm**. Local DB commit không đồng nghĩa hệ ngoài đã hoàn tất, còn HTTP timeout không chứng minh transaction thất bại. Đặt transaction đúng, lưu operation identity, dùng outbox và bảo vệ read-after-write sẽ giúp API trả kết quả trung thực, chống trùng và có thể đối soát sau sự cố.
+**Conclusion:** The HTTP contract must reflect **the commit point and consistency scope the server actually guarantees**. A local DB commit does not mean external systems have finished, and an HTTP timeout does not prove the transaction failed. Placing transactions properly, persisting operation identities, using an outbox, and protecting read-after-write enable APIs to respond honestly, prevent duplicates, and reconcile cleanly after failures.

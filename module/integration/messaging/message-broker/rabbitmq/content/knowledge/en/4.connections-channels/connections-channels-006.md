@@ -1,42 +1,42 @@
-# Thương lượng `frame_max`, `channel_max` và giới hạn tài nguyên trong RabbitMQ
+# Negotiating `frame_max`, `channel_max`, and Resource Limits in RabbitMQ
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Khi ứng dụng Java hoặc Spring AMQP kết nối RabbitMQ, hai phía phải thống nhất một số giới hạn của giao thức **AMQP 0-9-1** trước khi bắt đầu publish hoặc consume. Hai tham số đáng chú ý là:
+When a Java or Spring AMQP application connects to RabbitMQ, both sides must agree on several **AMQP 0-9-1** protocol limits before publishing or consuming begins. Two notable parameters are:
 
-- **`frame_max`**: kích thước tối đa của **một AMQP frame** đi qua connection.
-- **`channel_max`**: số hiệu channel lớn nhất được phép sử dụng, tương ứng giới hạn số channel đồng thời trên **một connection**.
+- **`frame_max`**: the maximum size of **a single AMQP frame** sent over the connection.
+- **`channel_max`**: the highest channel number allowed, corresponding to the limit on concurrent channels on **one connection**.
 
-Chúng được thương lượng trong giai đoạn thiết lập connection. Chọn giá trị không phù hợp có thể gây lỗi handshake, tăng áp lực bộ nhớ, tạo quá nhiều channel, hoặc làm hệ thống xử lý chậm. Các giới hạn này cũng không thay thế giới hạn số connection, số channel toàn node, quota theo user, `max_message_size` hay prefetch.
+These are negotiated during connection setup. Choosing inappropriate values can cause handshake errors, increase memory pressure, spawn excessive channels, or slow processing down. Nor do these limits replace connection limits, node-wide channel limits, per-user quotas, `max_message_size`, or prefetch.
 
-Bài thuộc chương **Kết nối và channel** của module `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ`. Kiến thức sẽ được dùng khi xây dựng luồng bất đồng bộ qua exchange, queue, binding và routing với Java/Spring AMQP, rồi mở rộng đến publisher confirm, consumer acknowledgement, retry, dead-letter, quorum queue, bảo mật, kiểm soát tải và vận hành cụm.
+This lesson belongs to the **Connections and Channels** chapter of module `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ`. This knowledge is used when building asynchronous flows through exchanges, queues, bindings, and routing with Java/Spring AMQP, and extends to publisher confirms, consumer acknowledgements, retries, dead-lettering, quorum queues, security, load control, and cluster operations.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Vẽ lại trình tự `Connection.Tune` → `Connection.Tune-Ok` và tính giá trị giới hạn hiệu lực.
-2. Giải thích vì sao thông điệp 300 KiB có thể gửi qua connection với `frame_max = 64 KiB`.
-3. Phân biệt channel limit **mỗi connection** và quota channel **tổng cộng của user/node**.
-4. Cấu hình và đọc lại các giá trị đã thương lượng bằng RabbitMQ Java client.
-5. Phát hiện, phân loại và khắc phục các lỗi do frame, channel và giới hạn tài nguyên.
+1. Trace the `Connection.Tune` → `Connection.Tune-Ok` sequence and calculate effective negotiated limits.
+2. Explain why a 300 KiB message can be sent over a connection with `frame_max = 64 KiB`.
+3. Distinguish **per-connection** channel limits from **total user/node** channel quotas.
+4. Configure and read back negotiated values using the RabbitMQ Java client.
+5. Detect, classify, and resolve errors caused by frames, channels, and resource limits.
 
-> **Phạm vi giao thức:** `channel_max` và cấu trúc channel trong bài này là của **AMQP 0-9-1**. AMQP 1.0 sử dụng session/link với các giới hạn riêng; không suy diễn nguyên xi cấu hình AMQP 0-9-1 sang MQTT, STOMP hay RabbitMQ Stream Protocol.
+> **Protocol scope:** `channel_max` and the channel model in this lesson apply to **AMQP 0-9-1**. AMQP 1.0 uses sessions/links with their own limits; do not extrapolate AMQP 0-9-1 settings directly to MQTT, STOMP, or RabbitMQ Stream Protocol.
 
-## 1. Đặt các giới hạn đúng vị trí trong kiến trúc
+## 1. Placing Limits in the Right Architectural Layer
 
-Một TCP connection có thể chứa nhiều AMQP channel. Mỗi channel thực hiện các thao tác như khai báo queue, publish, consume, ack; mọi channel trong cùng connection chia sẻ một socket tới broker.
+One TCP connection can carry multiple AMQP channels. Each channel performs operations such as declaring queues, publishing, consuming, and acking; all channels within the same connection share one socket to the broker.
 
 ```mermaid
 flowchart LR
-    subgraph APP["Ứng dụng Java / Spring AMQP"]
+    subgraph APP["Java / Spring AMQP Application"]
       A["Publisher<br/>channel 1"]
       B["Consumer A<br/>channel 2"]
       C["Consumer B<br/>channel 3"]
     end
-    subgraph CONN["Một TCP/TLS connection"]
-      F["Các AMQP frame<br/>frame_max áp dụng từng frame"]
-      N["Channel ID<br/>channel_max giới hạn số kênh"]
+    subgraph CONN["One TCP/TLS connection"]
+      F["AMQP frames<br/>frame_max applies per frame"]
+      N["Channel IDs<br/>channel_max bounds channel count"]
     end
-    R["RabbitMQ node<br/>quota user / node / vhost<br/>RAM, sockets, disk"]
+    R["RabbitMQ node<br/>user / node / vhost quotas<br/>RAM, sockets, disk"]
     A --> F
     B <--> F
     C <--> F
@@ -44,22 +44,22 @@ flowchart LR
     N <--> R
 ```
 
-| Cấu hình | Phạm vi | Câu hỏi mà nó trả lời |
+| Setting | Scope | Question It Answers |
 | --- | --- | --- |
-| `frame_max` | Mỗi **AMQP frame** trên connection | Một frame có thể lớn đến bao nhiêu byte? |
-| `channel_max` (giá trị đã thương lượng) | Mỗi **AMQP 0-9-1 connection** | Có thể mở tối đa bao nhiêu channel có số hiệu hợp lệ? |
-| `max_channels_per_connection` (server) | Mỗi connection mới | Broker cho phép thương lượng tối đa bao nhiêu channel? |
-| `channel_max_per_node` | Một RabbitMQ node | Tổng số channel trên node được phép là bao nhiêu? |
-| User `max-channels` | Tất cả connection của **một user** | User này có thể giữ tối đa bao nhiêu channel trên toàn bộ connection? |
-| `max_connections`, giới hạn theo user/vhost | Node, user hoặc vhost tùy cấu hình | Có thể tạo bao nhiêu connection? |
-| `max_message_size` | Kích thước thông điệp được broker chấp nhận | Toàn bộ message có thể lớn đến bao nhiêu byte? |
-| `basic.qos` / prefetch | Delivery của consumer theo ngữ nghĩa AMQP và cấu hình broker | Broker được để bao nhiêu delivery chưa ack ở phía consumer? |
+| `frame_max` | Each **AMQP frame** on a connection | How many bytes can a single frame be? |
+| `channel_max` (negotiated value) | Each **AMQP 0-9-1 connection** | Up to how many valid channel numbers can be opened? |
+| `max_channels_per_connection` (server) | Each new connection | How many channels at most will the broker allow negotiating? |
+| `channel_max_per_node` | One RabbitMQ node | What is the total number of channels allowed on the node? |
+| User `max-channels` | All connections of **one user** | How many channels total can this user hold across all connections? |
+| `max_connections`, user/vhost limits | Node, user, or vhost depending on config | How many connections can be created? |
+| `max_message_size` | Message size accepted by the broker | How large in bytes can an entire message be? |
+| `basic.qos` / prefetch | Consumer deliveries per AMQP semantics and broker config | How many unacked deliveries can the broker leave with a consumer? |
 
-**Không có quan hệ một channel = một queue hoặc một frame = một message.** Một channel có thể thao tác với nhiều queue và một message có thể đi qua nhiều frame. Vì vậy tăng `channel_max` không đồng nghĩa tăng tốc độ xử lý message; tăng `frame_max` cũng không có nghĩa broker nhận message lớn hơn `max_message_size`.
+**There is no 1-to-1 rule where one channel = one queue or one frame = one message.** One channel can operate on multiple queues, and one message can span multiple frames. Thus raising `channel_max` does not automatically increase message processing speed; raising `frame_max` also does not mean the broker accepts messages larger than `max_message_size`.
 
-## 2. RabbitMQ thương lượng tham số ở bước nào?
+## 2. At Which Step Does RabbitMQ Negotiate Parameters?
 
-`frame_max`, `channel_max` và `heartbeat` được thương lượng **khi mở connection**, sau phần khai báo giao thức và xác thực AMQP, trước khi client bắt đầu mở channel để làm việc.
+`frame_max`, `channel_max`, and `heartbeat` are negotiated **when opening a connection**, after protocol declaration and AMQP authentication, before the client opens channels to do work.
 
 ```mermaid
 sequenceDiagram
@@ -67,10 +67,10 @@ sequenceDiagram
     participant S as RabbitMQ broker
     C->>S: TCP/TLS, AMQP protocol header
     S-->>C: Connection.Start
-    C->>S: Connection.Start-Ok (xác thực)
+    C->>S: Connection.Start-Ok (auth)
     S-->>C: Connection.Tune (channel_max, frame_max, heartbeat)
-    Note over C,S: Client tính giới hạn chấp nhận được
-    C->>S: Connection.Tune-Ok (giá trị đã chọn)
+    Note over C,S: Client computes acceptable limits
+    C->>S: Connection.Tune-Ok (selected values)
     C->>S: Connection.Open (vhost)
     S-->>C: Connection.Open-Ok
     C->>S: Channel.Open (channel 1)
@@ -78,20 +78,20 @@ sequenceDiagram
     C->>S: Basic.Publish / Basic.Consume / Basic.Ack
 ```
 
-### Ai quyết định giá trị cuối cùng?
+### Who Decides the Final Value?
 
-- **Broker** đưa ra giới hạn nó hỗ trợ trên connection khi gửi `Connection.Tune`.
-- **Client** chọn giá trị phù hợp với giới hạn broker và các mức đã yêu cầu trong `ConnectionFactory`, gửi lại qua `Connection.Tune-Ok`.
-- **Broker và client** dùng các giá trị đó khi xử lý frame, quản lý channel và heartbeat trên connection đã mở.
-- **Client không được tự nâng** giới hạn vượt mức broker đề nghị; trường hợp thông điệp Tune-Ok không hợp lệ có thể khiến thiết lập connection thất bại.
+- **Broker** proposes the limits it supports on the connection via `Connection.Tune`.
+- **Client** picks values matching the broker's limits and its own requested levels in `ConnectionFactory`, sending them back in `Connection.Tune-Ok`.
+- **Broker and client** enforce those values when handling frames, managing channels, and running heartbeats on the open connection.
+- **Client cannot unilaterally raise** a limit above what the broker proposed; an invalid `Tune-Ok` can fail connection establishment.
 
-Với `frame_max` và `channel_max`, quy tắc khái quát cho hai giá trị **dương** là **lấy giới hạn nhỏ hơn**. Giá trị `0` ở mức giao thức có nghĩa phía đó **không đưa ra giới hạn cụ thể**; nó không cho phép bỏ qua giới hạn dương của bên còn lại. Trong triển khai thực tế còn có các giới hạn an toàn và tài nguyên của RabbitMQ.
+For `frame_max` and `channel_max`, the general rule for two **positive** values is to **take the smaller limit**. A protocol-level value of `0` means that side **imposes no specific cap**; it does not allow bypassing a positive cap from the other side. Real deployments also enforce RabbitMQ safety and resource limits.
 
-Giới hạn đã thương lượng là thuộc tính của **connection hiện tại**. Nếu bạn đổi `rabbitmq.conf` hoặc yêu cầu của client, cần tạo connection mới để thấy giá trị mới; không có thao tác `setFrameMax` điều chỉnh trực tiếp một connection đang chạy.
+Negotiated limits are properties of the **current connection**. If you change `rabbitmq.conf` or client requests, you must open a new connection to see the new values; there is no `setFrameMax` call that alters an already running connection.
 
-### Ví dụ tính `Tune-Ok`
+### `Tune-Ok` Calculation Example
 
-Giả sử broker đề nghị:
+Suppose the broker proposes:
 
 ```text
 Server Connection.Tune:
@@ -100,7 +100,7 @@ Server Connection.Tune:
     heartbeat   = 60 seconds
 ```
 
-Java client yêu cầu `channel_max = 16`, `frame_max = 65536`, `heartbeat = 30`. Khi hai giới hạn đầu đều dương, giá trị phản hồi dự kiến là:
+The Java client requests `channel_max = 16`, `frame_max = 65536`, `heartbeat = 30`. Since the first two limits are both positive, the expected response is:
 
 ```text
 Client Connection.Tune-Ok:
@@ -109,194 +109,194 @@ Client Connection.Tune-Ok:
     heartbeat   = 30 seconds
 ```
 
-Heartbeat có quy tắc thương lượng riêng; mục tiêu của ví dụ là minh họa hai giới hạn `frame_max` và `channel_max`.
+Heartbeat has its own negotiation rules; this example focuses on illustrating `frame_max` and `channel_max`.
 
-## 3. Hiểu chính xác `frame_max`
+## 3. Understanding `frame_max` Accurately
 
-### 3.1. Frame là gì?
+### 3.1. What Is a Frame?
 
-AMQP 0-9-1 truyền dữ liệu dưới dạng **frame**. Một frame chứa phần header, phần payload (có thể rỗng) và byte đánh dấu kết thúc.
+AMQP 0-9-1 transmits data as **frames**. A frame contains a header, an optionally empty payload, and an end-of-frame marker byte.
 
 ```text
-┌─────────── 7 byte header ────────────┬──── payload ────┬─ 1 byte ─┐
-│ type (1) │ channel (2) │ size (4)   │ 0..N byte       │ frame-end │
+┌─────────── 7-byte header ────────────┬──── payload ────┬─ 1 byte ─┐
+│ type (1) │ channel (2) │ size (4)   │ 0..N bytes      │ frame-end │
 └───────────────────────────────────────┴─────────────────┴───────────┘
-            Tổng kích thước frame = 7 + payload_size + 1
+            Total frame size = 7 + payload_size + 1
 ```
 
-Ba loại frame thường gặp:
+Three common frame types:
 
-- **Method frame**: `basic.publish`, `basic.deliver`, `basic.ack`, `channel.open`, v.v.
-- **Content-header frame**: metadata của nội dung thông điệp, bao gồm các thuộc tính và kích thước body.
-- **Content-body frame**: các byte nội dung message; body lớn có thể được chia thành nhiều body frame.
+- **Method frame**: `basic.publish`, `basic.deliver`, `basic.ack`, `channel.open`, etc.
+- **Content-header frame**: message content metadata, including properties and body size.
+- **Content-body frame**: message payload bytes; large bodies can be split across multiple body frames.
 
-**`frame_max` tính cả 7 byte header và 1 byte frame-end**, không chỉ phần payload. Ví dụ, nếu `frame_max = 65536`, payload tối đa của một body frame theo cấu trúc trên là:
+**`frame_max` includes the 7-byte header and 1-byte frame-end**, not just the payload. For instance, if `frame_max = 65536`, the maximum payload of a body frame under this structure is:
 
 ```text
 65536 - 7 - 1 = 65528 bytes
 ```
 
-Với message có **body 300 KiB = 307200 byte**, số **body frame tối thiểu** khi chỉ xét tải trọng:
+For a message with a **300 KiB = 307200 byte body**, the **minimum number of body frames** considering payload alone is:
 
 ```text
 ceil(307200 / 65528) = 5 body frames
 ```
 
-Một lần publish vẫn có thêm method frame và content-header frame. Phép chia chỉ mô tả kích thước fragment, không phải con số frame cố định cho mọi giao dịch.
+Each publish also sends a method frame and a content-header frame. This division only describes fragment sizing, not a fixed total frame count for every transaction.
 
-> **Điểm cốt lõi:** `frame_max = 64 KiB` **không có nghĩa** mỗi message chỉ được 64 KiB. Client chia body thành nhiều frame; hạn chế kích thước **toàn message** là một cơ chế khác (`max_message_size`).
+> **Core takeaway:** `frame_max = 64 KiB` **does not mean** each message is capped at 64 KiB. The client splits the body into multiple frames; limiting **total message** size is a separate mechanism (`max_message_size`).
 
-### 3.2. Giá trị mặc định và mức tối thiểu
+### 3.2. Defaults and Minimums
 
-Theo tài liệu giới hạn RabbitMQ hiện hành:
+Per current RabbitMQ limits documentation:
 
-| Tham số broker | Giá trị mặc định tham khảo | Ghi chú |
+| Broker Parameter | Reference Default | Notes |
 | --- | --- | --- |
-| `frame_max` | `131072` byte (**128 KiB**) | Tài liệu RabbitMQ khuyên giữ mặc định trừ khi có lý do đã đo đạc |
-| `initial_frame_max` | `8192` byte | Giới hạn áp dụng trước khi hoàn tất thương lượng |
-| `frame_max` tối thiểu client có thể thương lượng với RabbitMQ | `8192` byte | Yêu cầu thấp hơn có thể làm handshake thất bại |
-| `max_message_size` | `16777216` byte (**16 MiB**) trong tài liệu hiện hành | Giới hạn kích thước message riêng, có thể thay đổi theo phiên bản/cấu hình |
+| `frame_max` | `131072` bytes (**128 KiB**) | RabbitMQ docs recommend keeping the default unless measurements justify changing it |
+| `initial_frame_max` | `8192` bytes | Limit applied before negotiation finishes |
+| Minimum `frame_max` client may negotiate with RabbitMQ | `8192` bytes | Requesting less can fail the handshake |
+| `max_message_size` | `16777216` bytes (**16 MiB**) in current docs | Separate message size limit; may vary by version/configuration |
 
-Giá trị mặc định phụ thuộc **phiên bản RabbitMQ và cấu hình triển khai**. Vì vậy hãy đọc **giá trị đã thương lượng trên connection**, đừng chỉ nhìn client đang yêu cầu gì.
+Defaults depend on **RabbitMQ version and deployment config**. Always read the **negotiated value on the connection**, not just what the client requested.
 
-### 3.3. Khi nào nên đổi `frame_max`?
+### 3.3. When Should `frame_max` Be Changed?
 
-Trong phần lớn ứng dụng, **để mặc định**. Mức frame quá nhỏ có thể làm nhiều frame hơn, tăng chi phí xử lý giao thức, I/O và CPU. Mức quá lớn có thể làm tăng kích thước bộ đệm hoặc chi phí cấp phát và rủi ro khi nhận dữ liệu sai quy cách. Không nên đặt frame lớn chỉ để vận chuyển message rất lớn; thay vào đó, hãy xét kích thước message, `max_message_size`, chi phí lưu queue, và mô hình gửi tham chiếu tới object storage nếu dữ liệu quá lớn.
+In most applications, **leave the default**. Too small a frame limit produces more frames, raising protocol processing, I/O, and CPU overhead. Too large a value increases buffer sizes, allocation costs, and risk from malformed frames. Do not set huge frames merely to transport huge messages; instead, review message sizes, `max_message_size`, queue storage cost, and passing references to object storage when payloads are very large.
 
-Nếu cần điều chỉnh cho mục đích đo đạc, hãy bảo đảm giá trị hợp lệ với broker, mở **connection mới** và kiểm tra `getFrameMax()` ở phía client. Những số như `65536` trong bài lab là **ví dụ**, không phải khuyến nghị cấu hình production.
+If adjusting for benchmarking, ensure the value is valid for the broker, open a **new connection**, and check `getFrameMax()` on the client. Values like `65536` in labs are **examples**, not production recommendations.
 
-### 3.4. Hiểu giá trị `0`
+### 3.4. Understanding the `0` Value
 
-Trong AMQP 0-9-1, `frame_max = 0` mô tả **không đặt một trần frame cụ thể ở phía khai báo**. Chẳng hạn Java client mặc định yêu cầu frame-max bằng `0`; khi broker đề nghị `131072`, connection vẫn thường thương lượng **131072**. Không hiểu `0` thành “vô hạn ở cả hai phía” hoặc “bỏ kiểm tra kích thước message”. Hãy tránh ép cả hai phía không giới hạn frame; giữ mặc định an toàn thường hợp lý hơn.
+In AMQP 0-9-1, `frame_max = 0` indicates **no explicit frame ceiling imposed by the declaring side**. For example, the Java client requests frame-max `0` by default; when the broker proposes `131072`, the connection still negotiates **131072**. Do not interpret `0` as "unlimited on both sides" or "disable message size checks." Avoid forcing unlimited frames on both sides; keeping safe defaults is usually better.
 
-## 4. Hiểu chính xác `channel_max`
+## 4. Understanding `channel_max` Accurately
 
-### 4.1. Channel number và channel 0
+### 4.1. Channel Numbers and Channel 0
 
-Mọi channel AMQP 0-9-1 được định danh bằng một **số hiệu trên một connection**, dùng trong header của frame để broker tách các luồng giao thức logic.
+Every AMQP 0-9-1 channel is identified by a **number within a connection**, carried in the frame header so the broker separates logical protocol streams.
 
-- **Channel 0** dành cho các phương thức thuộc **connection**, không phải channel dùng để publish/consume.
-- Với `channel_max = 16`, client được dùng các số hiệu **1 đến 16** trên connection đó.
-- Channel number chỉ duy nhất **trong cùng một connection**. Hai connection khác nhau có thể đều có channel 1.
-- Khi đóng một channel, số hiệu tương ứng có thể được tái sử dụng trên connection đó sau khi vòng đời cũ kết thúc.
-- `channel_max` nói về **giới hạn đồng thời**, không phải tổng số channel đã từng tạo từ lúc ứng dụng khởi động.
+- **Channel 0** is reserved for **connection-level** methods, not for publishing/consuming.
+- With `channel_max = 16`, the client can use numbers **1 through 16** on that connection.
+- Channel numbers are unique only **within a single connection**. Two different connections can both have channel 1.
+- When a channel closes, its number can be reused on that connection once the old lifecycle ends.
+- `channel_max` refers to the **concurrent limit**, not the cumulative number of channels created since application startup.
 
-RabbitMQ dùng cấu hình broker `max_channels_per_connection` để đề nghị trần channel trên từng connection (`channel_max` là tên alias tương thích). Giá trị mặc định được tài liệu RabbitMQ nêu là **2047**, trong khi các mức **16–128** thường phù hợp để bắt đầu đặt guardrail cho nhiều ứng dụng; con số thực tế phải dựa vào concurrency và framework.
+RabbitMQ uses the broker setting `max_channels_per_connection` to propose the per-connection channel ceiling (`channel_max` is a compatibility alias). The default noted in RabbitMQ docs is **2047**, while **16–128** is often a reasonable starting guardrail for many applications; actual values must be based on concurrency and framework behavior.
 
-### 4.2. Tính giá trị channel đã thương lượng
+### 4.2. Calculating Negotiated `channel_max`
 
-| Broker đề nghị | Client yêu cầu | `channel_max` hiệu lực | Diễn giải |
+| Broker Proposed | Client Requested | Effective `channel_max` | Interpretation |
 | ---: | ---: | ---: | --- |
-| 2047 | 16 | **16** | Client tự chọn mức thấp để kiểm soát tài nguyên |
-| 32 | 128 | **32** | Client không thể nâng vượt trần broker |
-| 64 | 64 | **64** | Hai phía thống nhất |
-| 64 | 0 | **64** | `0` ở client là không áp thêm trần, vẫn chịu trần broker |
-| 0 | 16 | **16** | Broker không đề nghị trần giao thức, client vẫn giới hạn |
-| 0 | 0 | Không có trần được khai báo bằng hai trường này | Vẫn có giới hạn giao thức, bộ nhớ, hệ điều hành và quota khác |
+| 2047 | 16 | **16** | Client picks a lower limit to control resources |
+| 32 | 128 | **32** | Client cannot exceed the broker's ceiling |
+| 64 | 64 | **64** | Both sides agree |
+| 64 | 0 | **64** | `0` from client adds no ceiling; broker ceiling still applies |
+| 0 | 16 | **16** | Broker proposes no protocol ceiling; client still caps it |
+| 0 | 0 | No ceiling declared via these two fields | Protocol, memory, OS, and other quotas still apply |
 
-Mã channel number của AMQP 0-9-1 là số 16 bit không dấu; dù một phía dùng `0` để chỉ không giới hạn, điều đó **không có nghĩa có thể mở vô hạn channel thực tế**.
+AMQP 0-9-1 channel numbers are unsigned 16-bit integers; even if one side passes `0` to mean unbounded, that **does not mean infinite channels can actually be opened**.
 
-**Quá giới hạn thì sao?** Nếu client cố mở quá số lượng channel đã thương lượng bằng frame giao thức không hợp lệ, broker có thể đóng **connection** với lỗi nghiêm trọng. RabbitMQ Java client thông thường tự quản lý số hiệu channel và `createChannel()` có thể trả về `null` nếu không còn channel khả dụng; ứng dụng cần xử lý trường hợp này thay vì giả định luôn mở được.
+**What happens if the limit is exceeded?** If a client tries to open more than the negotiated number of channels via invalid protocol frames, the broker may close the **connection** with a fatal error. The RabbitMQ Java client normally tracks channel numbers internally and `createChannel()` may return `null` if no channel slots remain; applications must handle that instead of assuming creation always succeeds.
 
-### 4.3. Vì sao không tăng lên hàng nghìn tùy ý?
+### 4.3. Why Not Raise It to Thousands Arbitrarily?
 
-Mỗi channel tuy nhẹ hơn TCP connection nhưng vẫn dùng **RAM và trạng thái trên client/broker**, cũng như một số tiến trình Erlang trên broker. Mở channel liên tục cho từng message có thể làm tăng số lần round trip và tạo **channel churn**. Không đóng channel, hoặc channel bị đóng do lỗi nhưng ứng dụng tạo thêm vô hạn, có thể gây **channel leak**.
+Although lighter than TCP connections, each channel still consumes **RAM and state on both client and broker**, as well as Erlang processes on the broker. Opening channels continuously per message increases round trips and causes **channel churn**. Failing to close channels—or endlessly opening replacements after channel errors—causes **channel leaks**.
 
-Một thiết kế đơn giản thường giữ vài channel lâu dài hoặc dùng cache/pool; ứng dụng có nhiều thread/consumer nên có cách cấp channel độc lập, được giới hạn và đo đạc. Với Java client, **không chia sẻ tùy ý một `Channel` cho nhiều thread publish đồng thời** vì có thể làm frame bị xen kẽ không an toàn và ảnh hưởng publisher confirms.
+A clean design typically keeps a few long-lived channels or uses a cache/pool; applications with many threads/consumers should allocate channels independently, bounded and measured. With the Java client, **never arbitrarily share a single `Channel` across threads publishing concurrently**, as this causes unsafe frame interleaving and breaks publisher confirms.
 
-## 5. Thương lượng không thay thế các giới hạn tài nguyên
+## 5. Negotiation Does Not Replace Resource Quotas
 
-Hãy hình dung toàn bộ hệ thống có nhiều lớp kiểm soát:
+Think of the system as having multiple layers of control:
 
 ```mermaid
 flowchart TD
-    L["Ứng dụng yêu cầu<br/>requestedChannelMax / requestedFrameMax"]
-    T["Connection.Tune-Ok<br/>giới hạn trên mỗi connection"]
+    L["Application requests<br/>requestedChannelMax / requestedFrameMax"]
+    T["Connection.Tune-Ok<br/>per-connection limits"]
     U["User quotas<br/>max-connections, max-channels"]
     V["Vhost / node quotas<br/>max_connections, channel_max_per_node"]
-    R["Tài nguyên thực<br/>RAM, file descriptors, CPU, disk"]
-    M["Khả năng tải của consumer và queue<br/>prefetch, TTL, max-length, max_message_size"]
+    R["Physical resources<br/>RAM, file descriptors, CPU, disk"]
+    M["Consumer and queue capacity<br/>prefetch, TTL, max-length, max_message_size"]
     L --> T --> U --> V --> R --> M
 ```
 
-### 5.1. Giới hạn theo connection, user và node
+### 5.1. Limits by Connection, User, and Node
 
-| Cơ chế | Công dụng | Ví dụ |
+| Mechanism | Purpose | Example |
 | --- | --- | --- |
-| `max_channels_per_connection` | Trần channel trên **một connection** trước khi thương lượng với client | 32 channel/connection |
-| `channel_max_per_node` | Trần **tổng channel trên một node** | 2000 channel/node |
-| User `max-channels` | Trần **tổng channel của user qua mọi connection** | `app_user`: 100 channel |
-| User `max-connections` | Trần connection của user | `app_user`: 20 connection |
-| Vhost `max-connections` | Trần connection trong một vhost | `/orders`: 80 connection |
-| `max_connections` | Trần connection AMQP tại node | 300 connection/node |
-| `consumer_max_per_channel` | Trần consumer đăng ký trên mỗi channel | 10 consumer/channel |
+| `max_channels_per_connection` | Channel ceiling on **one connection** before negotiation with client | 32 channels/connection |
+| `channel_max_per_node` | Ceiling on **total channels on one node** | 2000 channels/node |
+| User `max-channels` | Ceiling on **total channels of a user across all connections** | `app_user`: 100 channels |
+| User `max-connections` | Connection ceiling for a user | `app_user`: 20 connections |
+| Vhost `max-connections` | Connection ceiling in a vhost | `/orders`: 80 connections |
+| `max_connections` | AMQP connection ceiling at a node | 300 connections/node |
+| `consumer_max_per_channel` | Ceiling on consumers registered per channel | 10 consumers/channel |
 
-**Ví dụ tính quota:** Broker đặt `max_channels_per_connection = 16`. User `app_user` có quota `max-channels = 40`, đang sở hữu 32 channel qua hai connection khác. Khi user mở connection thứ ba với giới hạn thương lượng 16, kết nối đó **không mặc nhiên được mở đủ 16 channel**: chỉ còn **8 slot** theo quota user, ngay cả khi `getChannelMax()` trả về 16. Nếu có thêm quota toàn node, tài nguyên còn khả dụng có thể thấp hơn nữa.
+**Quota calculation example:** The broker sets `max_channels_per_connection = 16`. User `app_user` has quota `max-channels = 40` and already holds 32 channels across two other connections. When the user opens a third connection with a negotiated limit of 16, that connection **cannot automatically open 16 channels**: only **8 slots** remain under the user quota, even though `getChannelMax()` returns 16. If node-wide quotas also apply, available capacity may be even lower.
 
-`channel_max` được báo trên một connection là **trần giao thức đã thương lượng**, không phải số slot channel hiện còn theo mọi quota. Số lượng thực dùng được còn phụ thuộc các connection khác, giới hạn broker và trạng thái hệ thống.
+The `channel_max` reported on a connection is the **negotiated protocol ceiling**, not the currently available channel slots across all quotas. Actual usable capacity depends on other connections, broker limits, and system state.
 
-### 5.2. RAM, socket và áp lực tài nguyên
+### 5.2. RAM, Sockets, and Resource Pressure
 
-- **Connection** tiêu thụ socket/file descriptor, TCP buffers và trạng thái broker. Tạo connection cho từng message làm tăng chi phí handshake và connection churn.
-- **Channel** tiêu thụ RAM/trạng thái xử lý; số channel tăng có thể khiến broker tốn thêm tiến trình và bộ nhớ.
-- **Queue và message backlog** tiêu thụ bộ nhớ/đĩa; `frame_max` nhỏ không ngăn ứng dụng đẩy hàng triệu message vào queue.
-- **Memory alarm hoặc disk alarm** có thể làm RabbitMQ chặn các connection đang publish và áp dụng backpressure. Hệ thống phải xử lý block, timeout, publisher confirms và khả năng reconnect; không coi đây là lỗi do `frame_max`.
-- **Prefetch** giới hạn lượng delivery chưa ack được chuyển tới consumer; nó kiểm soát tải xử lý chứ không tăng số channel hoặc kích thước frame.
+- **Connections** consume sockets/file descriptors, TCP buffers, and broker state. Creating a connection per message raises handshake costs and connection churn.
+- **Channels** consume RAM/processing state; higher channel counts make the broker allocate more processes and memory.
+- **Queues and message backlogs** consume memory/disk; a small `frame_max` does not stop an application from pushing millions of messages into a queue.
+- **Memory alarms or disk alarms** can cause RabbitMQ to block publishing connections and apply backpressure. Systems must handle blocking, timeouts, publisher confirms, and reconnects; do not mistake this for a `frame_max` issue.
+- **Prefetch** limits unacked deliveries pushed to a consumer; it controls processing load rather than raising channel count or frame size.
 
-Một số triển khai tách **publisher connection** và **consumer connection** để hoạt động publish bị block bởi resource alarm ít ảnh hưởng tới luồng consume. Đây là quyết định dựa trên kiến trúc và mức độ cách ly cần thiết.
+Some deployments separate **publisher connections** and **consumer connections** so publisher blocking from resource alarms interferes less with consumption. This decision depends on architecture and required isolation.
 
-### 5.3. Tài nguyên cho hệ thống tin cậy
+### 5.3. Resources for a Reliable System
 
-Dù frame/channel đã cấu hình đúng, một hệ thống bất đồng bộ vẫn cần:
+Even with frames and channels configured properly, an asynchronous system still requires:
 
-- **Publisher confirms** để biết broker đã xử lý publish theo ngữ nghĩa xác nhận; không đồng nghĩa consumer đã hoàn tất nghiệp vụ.
-- **Consumer acknowledgements** sau khi nghiệp vụ được lưu an toàn; consumer cần chịu được redelivery/trùng lặp.
-- **Retry có giới hạn và dead-letter** để cách ly message lỗi, tránh requeue vô hạn.
-- **Quorum queues** khi cần cơ chế nhân bản theo quorum; giới hạn channel không thay thế nhân bản, backup hoặc vận hành cụm.
-- **Xác thực, TLS, quyền vhost, quota theo user** để phân tách workload và ngăn một ứng dụng dùng quá nhiều tài nguyên.
+- **Publisher confirms** to know the broker accepted the publish under confirmation semantics; not synonymous with consumer business completion.
+- **Consumer acknowledgements** after business state is safely persisted; consumers must tolerate redelivery/duplicates.
+- **Bounded retries and dead-lettering** to isolate failing messages and avoid infinite requeues.
+- **Quorum queues** when quorum-based replication is needed; channel limits do not replace replication, backups, or cluster operations.
+- **Authentication, TLS, vhost permissions, and per-user quotas** to isolate workloads and prevent one app from exhausting resources.
 
-## 6. Cấu hình phía broker: `rabbitmq.conf`
+## 6. Broker Configuration: `rabbitmq.conf`
 
-Ví dụ cấu hình minh họa trên một node RabbitMQ:
+Illustrative configuration example on a RabbitMQ node:
 
 ```ini
-# Số channel đồng thời tối đa được broker cho phép trên mỗi AMQP 0-9-1 connection.
+# Maximum concurrent channels allowed by the broker per AMQP 0-9-1 connection.
 max_channels_per_connection = 32
 
-# Mặc định RabbitMQ: 128 KiB/frame. Thông thường không cần chỉnh.
+# RabbitMQ default: 128 KiB/frame. Usually no need to change.
 frame_max = 131072
 
-# Tùy chọn: bảo vệ tổng tài nguyên node.
+# Optional: protect total node resources.
 channel_max_per_node = 2000
 max_connections = 300
 
-# Tùy chọn: tránh một channel tạo quá nhiều consumer.
+# Optional: prevent one channel from creating too many consumers.
 consumer_max_per_channel = 10
 ```
 
-Đây là **cấu hình ví dụ**, không phải bộ số áp dụng cho mọi máy. Node có ít RAM hoặc nhiều consumer cần ngân sách khác; framework có thể sử dụng nhiều channel ẩn cho listener, declaration, publisher và confirms. Hãy thử trên môi trường kiểm soát trước khi đưa ra production.
+This is an **example configuration**, not a template for every machine. Nodes with less RAM or many consumers require different budgets; frameworks may open hidden channels for listeners, declarations, publishers, and confirms. Test in a controlled environment before applying to production.
 
-Khi nâng hoặc hạ `max_channels_per_connection`, **connection hiện có vẫn sử dụng giới hạn đã thương lượng của nó**; các connection được thiết lập lại mới nhìn thấy thiết lập khác. Với cụm RabbitMQ, mỗi node có cấu hình riêng; triển khai nhất quán trên các node mà client có thể kết nối.
+When raising or lowering `max_channels_per_connection`, **existing connections keep their negotiated limits**; only newly established connections observe the updated setting. In a RabbitMQ cluster, each node has its own configuration; deploy settings consistently across nodes that clients may connect to.
 
-### Quota của user và vhost
+### User and Vhost Quotas
 
-Quản trị viên có thể áp thêm quota theo user, độc lập với tham số trong `Connection.Tune`:
+Administrators can apply additional per-user quotas independently of `Connection.Tune` parameters:
 
 ```bash
-# Ví dụ giới hạn tài nguyên của một user ứng dụng.
+# Example resource limits for an application user.
 rabbitmqctl set_user_limits app_user '{"max-connections":20,"max-channels":100}'
 
-# Xem giới hạn user đã cấu hình.
+# View configured user limits.
 rabbitmqctl list_user_limits app_user
 ```
 
-`max-channels` ở đây là **tổng channel trên tất cả connection của user**, không phải 100 channel **cho mỗi connection**. Các lệnh `set_user_limits` làm thay đổi quyền sử dụng tài nguyên của user, vì vậy chỉ thực hiện khi có quyền và đã tính ngân sách cho các ứng dụng dùng chung tài khoản.
+Here `max-channels` is **total channels across all of the user's connections**, not 100 channels **per connection**. `set_user_limits` changes a user's resource entitlements, so execute it only with proper authorization and after budgeting for all apps sharing that account.
 
-Đối với vhost có nhiều ứng dụng, có thể đặt giới hạn connection theo vhost bằng `set_vhost_limits`; nhưng vhost limit **không tự biến thành channel_max trên từng connection**.
+For a vhost serving multiple apps, connection limits per vhost can be set with `set_vhost_limits`; however, a vhost limit **does not automatically become a per-connection `channel_max`**.
 
-## 7. Java client: cấu hình yêu cầu và đọc giá trị thực tế
+## 7. Java Client: Configuring Requests and Reading Actual Values
 
-Ví dụ sử dụng thư viện **RabbitMQ Java client** (artifact Maven `com.rabbitmq:amqp-client`). Giả định đã có broker ở `localhost:5672` và tài khoản được phép kết nối. Các biến môi trường `RABBITMQ_USER` và `RABBITMQ_PASSWORD` được dùng nếu đã thiết lập; `guest/guest` chỉ dành cho lab chạy loopback với cấu hình broker cho phép.
+This example uses the **RabbitMQ Java client** (Maven artifact `com.rabbitmq:amqp-client`). It assumes a broker at `localhost:5672` and an authorized account. Environment variables `RABBITMQ_USER` and `RABBITMQ_PASSWORD` are used if set; `guest/guest` is strictly for loopback labs when allowed by broker config.
 
 ```java
 import com.rabbitmq.client.Channel;
@@ -316,12 +316,12 @@ public class TuningDemo {
         factory.setUsername(System.getenv().getOrDefault("RABBITMQ_USER", "guest"));
         factory.setPassword(System.getenv().getOrDefault("RABBITMQ_PASSWORD", "guest"));
 
-        // YÊU CẦU từ client; broker có thể đề nghị giới hạn thấp hơn.
+        // CLIENT REQUESTS; the broker may propose lower limits.
         factory.setRequestedChannelMax(8);
         factory.setRequestedFrameMax(65_536);
         factory.setRequestedHeartbeat(30);
 
-        // Giữ connection lâu dài trong ứng dụng thật.
+        // Keep connections long-lived in real applications.
         try (Connection connection = factory.newConnection("tuning-demo")) {
             System.out.println("Requested channel_max = "
                     + factory.getRequestedChannelMax());
@@ -334,7 +334,7 @@ public class TuningDemo {
             System.out.println("Negotiated heartbeat = "
                     + connection.getHeartbeat());
 
-            // Hai channel trên cùng một connection TCP.
+            // Two channels on the same TCP connection.
             try (Channel declaration = connection.createChannel();
                  Channel publisher = connection.createChannel()) {
                 if (declaration == null || publisher == null) {
@@ -344,8 +344,8 @@ public class TuningDemo {
                 declaration.queueDeclare(
                         "tuning.demo.q", true, false, false, null);
 
-                // Body 300 KiB lớn hơn frame_max 64 KiB.
-                // Java client tự chia body thành nhiều AMQP content-body frames.
+                // 300 KiB body is larger than 64 KiB frame_max.
+                // Java client splits the body into multiple AMQP content-body frames.
                 byte[] payload = new byte[300 * 1024];
                 Arrays.fill(payload, (byte) 'A');
 
@@ -361,7 +361,7 @@ public class TuningDemo {
 }
 ```
 
-**Kết quả mong đợi nếu broker cho phép mức yêu cầu của client:**
+**Expected output if the broker allows the client's requested limits:**
 
 ```text
 Requested channel_max = 8
@@ -372,49 +372,49 @@ Negotiated heartbeat = 30
 Publish confirmed, bytes=307200
 ```
 
-Nếu broker đặt `max_channels_per_connection = 4`, giá trị `getChannelMax()` sẽ không vượt 4. Nếu broker giới hạn frame nhỏ hơn 65536 nhưng vẫn hợp lệ, `getFrameMax()` phản ánh giá trị nhỏ hơn. **Không hard-code** kết quả ở trên thành kỳ vọng tuyệt đối cho mọi môi trường.
+If the broker sets `max_channels_per_connection = 4`, `getChannelMax()` will not exceed 4. If the broker caps frame size below 65536 (while still valid), `getFrameMax()` reflects the smaller value. **Do not hardcode** the output above as an absolute expectation across all environments.
 
-Ví dụ xác thực được rằng body 300 KiB có thể được publish qua connection với `frame_max` nhỏ hơn kích thước body. Nó **không** chứng minh message đã được consumer xử lý: publisher confirm chỉ xác nhận phía broker; consumer phải ack sau xử lý nghiệp vụ.
+The example verifies that a 300 KiB body can be published over a connection whose `frame_max` is smaller than the body size. It **does not** prove a consumer processed the message: publisher confirm only confirms at the broker; a consumer must ack after business processing.
 
-**Một lưu ý khi mở channel:** `Connection#createChannel()` có thể trả về `null` nếu Java client không cấp được số hiệu channel (ví dụ hết slot theo giới hạn đã thương lượng). Không được dùng giá trị trả về chưa kiểm tra trong code có khả năng mở số lượng lớn channel. Trong ứng dụng thật, hãy dùng pool/cache hoặc cơ chế cấp phát giới hạn theo tải.
+**Note on opening channels:** `Connection#createChannel()` can return `null` if the Java client cannot allocate a channel number (for example, slots exhausted at the negotiated limit). Never use an unchecked return value in code that may open many channels. In production apps, use pooling/caching or load-bounded allocation.
 
-### 7.1. Quan sát trực tiếp trên RabbitMQ
+### 7.1. Direct Observation on RabbitMQ
 
-Trong lúc chương trình đang giữ connection, quản trị viên có thể chạy:
+While the program holds the connection open, an administrator can run:
 
 ```bash
 rabbitmqctl list_connections name user vhost channels channel_max frame_max state
 rabbitmqctl list_channels connection number user consumer_count messages_unacknowledged
 ```
 
-Nếu dùng Docker Compose với service `rabbitmq`, đặt trước bằng `docker compose exec rabbitmq`:
+If using Docker Compose with service `rabbitmq`, prefix with `docker compose exec rabbitmq`:
 
 ```bash
 docker compose exec rabbitmq rabbitmqctl list_connections name user vhost channels channel_max frame_max state
 ```
 
-Bảng `list_connections` hiển thị **giới hạn đã thương lượng cho từng connection** và số channel đang mở. `list_channels` giúp truy nguyên channel theo connection và kiểm tra số consumer/unacked. Management UI cũng cung cấp các mục **Connections**, **Channels** và thống kê tốc độ mở/đóng channel.
+`list_connections` shows the **negotiated limits per connection** and the count of open channels. `list_channels` helps trace channels back to connections and inspect consumer/unacked counts. The Management UI also provides **Connections**, **Channels**, and channel open/close rate stats.
 
-> Demo rất ngắn có thể kết thúc trước khi bạn mở công cụ quan sát: dùng ứng dụng listener chạy lâu hoặc dừng ở điểm breakpoint trong môi trường lab. Không sửa code để mở hàng nghìn channel rồi để quên trong production.
+> Very short demos may finish before you open observation tools: use a long-running listener application or pause at a breakpoint in a lab environment. Never modify production code to open thousands of channels and leave them behind.
 
-### 7.2. Thử nghiệm so sánh có kiểm soát
+### 7.2. Controlled Comparison Experiments
 
-Bạn có thể thay giá trị `factory.setRequestedChannelMax(8)` thành `4` hoặc `16`, mở **connection mới** và so sánh `getChannelMax()`. Làm tương tự với `factory.setRequestedFrameMax(65536)` thành `131072`.
+You can change `factory.setRequestedChannelMax(8)` to `4` or `16`, open a **new connection**, and compare `getChannelMax()`. Do the same for `factory.setRequestedFrameMax(65536)` to `131072`.
 
-Bảng ghi nhận mẫu (dữ liệu minh họa, giả định broker dùng `max_channels_per_connection=32` và `frame_max=131072`):
+Sample observation log (illustrative data assuming broker `max_channels_per_connection=32` and `frame_max=131072`):
 
-| Thử nghiệm | Client yêu cầu channel | Client yêu cầu frame (byte) | Giá trị dự kiến sau thương lượng |
+| Test | Client Requested Channel | Client Requested Frame (bytes) | Expected Negotiated Values |
 | --- | ---: | ---: | --- |
 | A | 8 | 65536 | channel=8, frame=65536 |
 | B | 64 | 65536 | channel=32, frame=65536 |
 | C | 8 | 0 | channel=8, frame=131072 |
 | D | 8 | 131072 | channel=8, frame=131072 |
 
-Các con số trên **không chứng minh tài nguyên đủ** để mở hết channel hay giữ queue/backlog lớn; chúng chỉ mô tả giới hạn giao thức sau thương lượng. Kiểm tra quota user/node và tài nguyên thực tế khi đánh giá tải.
+These numbers **do not prove resources are sufficient** to open every channel or hold large backlogs; they only describe negotiated protocol ceilings. Check user/node quotas and physical resources when evaluating capacity.
 
-## 8. Spring AMQP: phân biệt giới hạn broker với cache channel
+## 8. Spring AMQP: Distinguishing Broker Limits from Channel Cache
 
-Spring AMQP thường sử dụng `CachingConnectionFactory` để quản lý connection và tái sử dụng channel cho `RabbitTemplate` và listener container. Tùy phiên bản Spring Boot, cấu hình có thể gồm:
+Spring AMQP commonly uses `CachingConnectionFactory` to manage connections and reuse channels for `RabbitTemplate` and listener containers. Depending on Spring Boot version, configuration may look like:
 
 ```yaml
 spring:
@@ -432,96 +432,96 @@ spring:
         max-concurrency: 4
 ```
 
-**Phân biệt ba lớp:**
+**Distinguish three layers:**
 
-1. **`channel_max` đã thương lượng**: broker/client quyết định trần channel trong một connection AMQP; xem bằng `getChannelMax()` hoặc `rabbitmqctl list_connections`.
-2. **Spring `channel cache size`**: số channel được giữ lại trong cache sau khi dùng xong; nếu **checkout timeout bằng 0**, bản thân giá trị này **không phải trần channel tuyệt đối**. Khi **checkout timeout dương**, kích thước cache còn trở thành giới hạn số channel có thể được mượn/tạo cho mỗi connection theo cơ chế của `CachingConnectionFactory`.
-3. **Consumer concurrency và prefetch**: số listener làm việc song song và số delivery chưa ack; các giá trị này không chỉnh trực tiếp `frame_max` hay giới hạn channel đã thương lượng.
+1. **Negotiated `channel_max`**: broker/client agree on the channel ceiling inside one AMQP connection; check via `getChannelMax()` or `rabbitmqctl list_connections`.
+2. **Spring `channel cache size`**: number of channels kept in the cache after use; if **checkout timeout is 0**, this setting itself **is not an absolute channel cap**. When **checkout timeout is positive**, cache size also becomes the limit on channels borrowed/created per connection per `CachingConnectionFactory` behavior.
+3. **Consumer concurrency and prefetch**: parallel listener count and unacked deliveries; these settings do not directly change `frame_max` or negotiated channel limits.
 
-Ví dụ: broker cho phép 32 channel trên connection, Spring giới hạn tối đa 8 channel được checkout với timeout dương. Ứng dụng có thể gặp **`AmqpTimeoutException` khi không mượn được channel trong thời gian chờ**, dù giới hạn AMQP bên dưới vẫn là 32. Ngược lại, nếu channel cache không có giới hạn checkout, ứng dụng có thể mở nhiều channel tới gần trần broker nếu tải tăng.
+Example: the broker allows 32 channels per connection, and Spring limits checked-out channels to 8 with a positive timeout. The application may hit **`AmqpTimeoutException` when failing to borrow a channel within the wait time**, even though the underlying AMQP limit is 32. Conversely, if the channel cache has no checkout limit, the app may open channels up toward the broker ceiling under load.
 
-Hãy theo dõi số channel thực tế, cache high-water mark, publisher confirms và listener concurrency trước khi thay đổi cấu hình. Với ứng dụng có nhiều publish đồng thời, phân bổ channel đúng cách giúp tránh lỗi khi chia sẻ một `Channel` Java giữa nhiều thread.
+Monitor actual channel counts, cache high-water mark, publisher confirms, and listener concurrency before tuning settings. For applications with heavy concurrent publishing, proper channel allocation avoids errors from sharing one Java `Channel` across threads.
 
-## 9. Chẩn đoán sự cố theo triệu chứng
+## 9. Troubleshooting by Symptom
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách kiểm tra và xử lý |
+| Symptom | Possible Cause | How to Check and Resolve |
 | --- | --- | --- |
-| Handshake thất bại sau khi hạ `frame_max` quá thấp | Client yêu cầu giá trị dưới mức RabbitMQ hỗ trợ hoặc cấu hình giữa hai phía không hợp lệ | Kiểm tra log kết nối, yêu cầu frame và giới hạn tối thiểu; giữ mặc định nếu không có nhu cầu rõ ràng |
-| Connection mở được nhưng `getFrameMax()` khác client yêu cầu | Broker có giới hạn thấp hơn, hoặc client `0` và nhận mức broker đề nghị | Đối chiếu `Connection.Tune`, `rabbitmq.conf` và `list_connections` |
-| Không mở thêm được channel trên một connection | Hết số hiệu theo `channel_max`, hoặc quota/tài nguyên broker bị giới hạn | Xem `getChannelMax()`, số channel đang mở, user/node quotas; đóng/trả channel đúng cách |
-| Broker đóng connection vì quá nhiều channel | Client vượt giới hạn đã thương lượng ở mức giao thức | Xem log broker về `not_allowed`/channel limit; sửa logic tạo channel và guardrail |
-| Số channel tăng liên tục mà không giảm | Channel leak hoặc consumer/channel không được giải phóng | Quan sát `list_channels`, số channel theo connection và code close/cache |
-| Số channel mở/đóng mỗi giây rất lớn | Channel churn do tạo channel cho từng message hoặc lỗi lặp | Dùng channel sống lâu, cache/pool và sửa nguyên nhân channel exception |
-| Spring báo `AmqpTimeoutException` khi lấy channel | Cache checkout timeout dương và hết slot được phép mượn | So sánh cache size với concurrency, thời gian giữ channel và giới hạn AMQP |
-| Message lớn bị từ chối dù `frame_max` đã tăng | Message vượt `max_message_size` hoặc giới hạn/phân quyền khác | Kiểm tra toàn bộ body, broker `max_message_size`, payload và log |
-| Publish bị chậm/block khi backlog lớn | Memory/disk alarms, flow control, consumer xử lý chậm | Xem state của connection, RAM/disk, queue ready/unacked, confirm latency; xử lý backpressure |
-| Lỗi frame sau khi dùng chung channel nhiều thread | Java client publish đồng thời trên cùng channel gây xen kẽ frame không an toàn | Cấp channel riêng/đồng bộ hóa phù hợp, kiểm tra client log và broker log |
-| Đã sửa `rabbitmq.conf` nhưng connection vẫn báo giá trị cũ | Connection đã thương lượng từ trước khi đổi cấu hình | Kiểm tra cấu hình mới đã nạp; kết nối lại client có kiểm soát và đo lại |
+| Handshake fails after lowering `frame_max` too far | Client requested below RabbitMQ's supported minimum or invalid config between sides | Check connection logs, frame request, and minimum limit; keep default unless clearly needed |
+| Connection opens but `getFrameMax()` differs from client request | Broker has a lower limit, or client passed `0` and accepted broker's proposal | Compare `Connection.Tune`, `rabbitmq.conf`, and `list_connections` |
+| Cannot open more channels on a connection | Exhausted channel numbers per `channel_max`, or user/node quota/resource limit hit | Check `getChannelMax()`, open channel count, user/node quotas; close/return channels properly |
+| Broker closes connection for too many channels | Client exceeded negotiated limit at protocol level | Check broker logs for `not_allowed`/channel limit; fix channel creation logic and guardrails |
+| Channel count grows steadily without dropping | Channel leak or consumers/channels never released | Monitor `list_channels`, channels per connection, and close/cache logic |
+| Very high channel open/close rate per second | Channel churn from creating a channel per message or repeated errors | Use long-lived channels, cache/pool, and fix root cause of channel exceptions |
+| Spring throws `AmqpTimeoutException` getting channel | Positive cache checkout timeout and all borrowable slots busy | Compare cache size against concurrency, channel hold duration, and AMQP limits |
+| Large message rejected even after increasing `frame_max` | Message exceeds `max_message_size` or another limit/permission | Inspect total body size, broker `max_message_size`, payload, and logs |
+| Publishing slows/blocks during large backlog | Memory/disk alarms, flow control, slow consumers | Check connection state, RAM/disk, queue ready/unacked, confirm latency; apply backpressure |
+| Frame errors after sharing channel across threads | Java client concurrent publishing on one channel caused unsafe frame interleaving | Assign dedicated channels or proper synchronization; check client and broker logs |
+| Edited `rabbitmq.conf` but connection still reports old values | Connection negotiated limits before the config change | Verify new config loaded; reconnect clients safely and re-measure |
 
-### Quy trình xử lý ngắn
+### Short Troubleshooting Workflow
 
-1. **Xác định phạm vi:** lỗi lúc handshake, lúc mở channel, lúc publish body lớn hay lúc consumer chịu tải.
-2. **Đọc giá trị đã thương lượng:** `Connection#getFrameMax()`, `Connection#getChannelMax()` hoặc `rabbitmqctl list_connections`.
-3. **Kiểm tra quota:** `max_channels_per_connection`, `channel_max_per_node`, user limits và hạn mức connection/vhost.
-4. **Kiểm tra dấu hiệu tải:** channel count/churn, RAM, file descriptors, memory/disk alarms, queue backlog, unacked và confirm latency.
-5. **Sửa ở đúng lớp:** chỉnh kích thước frame khi thực sự cần; quản lý vòng đời channel, cache và concurrency; giảm backlog, tối ưu consumer hoặc phân tách connection nếu cần.
-6. **Mở connection mới và đo lại:** thay đổi handshake parameter không tự cập nhật trên connection đang chạy.
+1. **Identify the scope:** failure during handshake, opening a channel, publishing a large body, or consumer under load.
+2. **Read negotiated values:** `Connection#getFrameMax()`, `Connection#getChannelMax()`, or `rabbitmqctl list_connections`.
+3. **Check quotas:** `max_channels_per_connection`, `channel_max_per_node`, user limits, and connection/vhost limits.
+4. **Check load signals:** channel count/churn, RAM, file descriptors, memory/disk alarms, queue backlog, unacked, and confirm latency.
+5. **Fix at the right layer:** adjust frame size only when truly needed; manage channel lifecycle, caching, and concurrency; reduce backlog, optimize consumers, or separate connections if necessary.
+6. **Open a new connection and re-measure:** handshake parameter changes do not update running connections automatically.
 
-Không áp dụng biện pháp “tăng mọi limit” để chữa mọi lỗi. Tăng quota khi ứng dụng đang leak channel chỉ đẩy thời điểm cạn tài nguyên ra xa hơn.
+Do not apply a "raise every limit" approach to every error. Raising quotas while an app leaks channels only delays resource exhaustion.
 
-## 10. Bài tập tình huống
+## 10. Case Studies
 
-### Tình huống A: yêu cầu vượt trần broker
+### Scenario A: Client Request Exceeds Broker Ceiling
 
-Broker đặt `max_channels_per_connection = 32`, Java client `setRequestedChannelMax(128)`.
+Broker sets `max_channels_per_connection = 32`; Java client calls `setRequestedChannelMax(128)`.
 
-**Câu hỏi:** Giá trị `getChannelMax()` dự kiến là bao nhiêu? Client có thể đòi 128 channel bằng cách tiếp tục gọi `createChannel()` không?
+**Question:** What is the expected `getChannelMax()`? Can the client still obtain 128 channels by repeatedly calling `createChannel()`?
 
-**Giải đáp:** Trần đã thương lượng là **32**. Client không được vượt trần broker. Java client không thể hợp lệ mở số hiệu channel ngoài giới hạn; ứng dụng cần quản lý số channel hoặc tạo thêm connection nếu kiến trúc/tài nguyên cho phép.
+**Answer:** The negotiated ceiling is **32**. The client cannot exceed the broker ceiling. The Java client cannot validly open channel numbers past the limit; the app must manage channel count or open additional connections if architecture and resources allow.
 
-### Tình huống B: thông điệp 300 KiB qua frame 64 KiB
+### Scenario B: 300 KiB Message Over a 64 KiB Frame Connection
 
-Client `getFrameMax() = 65536`, publish body 300 KiB.
+Client has `getFrameMax() = 65536` and publishes a 300 KiB body.
 
-**Câu hỏi:** Message chắc chắn bị từ chối vì `300 > 64` không?
+**Question:** Is the message guaranteed to be rejected because `300 > 64`?
 
-**Giải đáp:** **Không.** Body được chia thành nhiều content-body frame; tối thiểu năm body frame với tính toán payload của ví dụ. Message vẫn phải đáp ứng `max_message_size` và các giới hạn khác.
+**Answer:** **No.** The body is split into multiple content-body frames; at least five body frames under the example payload math. The message must still satisfy `max_message_size` and other limits.
 
-### Tình huống C: user còn ít channel toàn cục
+### Scenario C: User Nearly Exhausts Global Channel Quota
 
-Một user có `max-channels = 40`, đang dùng 37 channel trên nhiều connection. Connection mới có `getChannelMax() = 16`.
+A user has `max-channels = 40` and currently uses 37 channels across multiple connections. A new connection has `getChannelMax() = 16`.
 
-**Câu hỏi:** Connection mới có thể chắc chắn mở thêm 16 channel không?
+**Question:** Can the new connection definitely open 16 more channels?
 
-**Giải đáp:** **Không.** Quota user chỉ còn ba channel tổng cộng trước khi chạm mức 40 (nếu không có channel nào được đóng); `channel_max = 16` chỉ là trần của riêng connection.
+**Answer:** **No.** The user quota only has three channels remaining before hitting 40 (assuming none are closed); `channel_max = 16` is only that single connection's ceiling.
 
-### Tình huống D: thay cấu hình khi ứng dụng đang chạy
+### Scenario D: Config Change While Application Is Running
 
-Bạn nâng `max_channels_per_connection` từ 16 lên 64 trên broker nhưng Java service lâu dài vẫn in `getChannelMax() = 16`.
+You increase `max_channels_per_connection` from 16 to 64 on the broker, yet a long-running Java service still prints `getChannelMax() = 16`.
 
-**Câu hỏi:** Điều gì đang xảy ra?
+**Question:** What is happening?
 
-**Giải đáp:** Connection đó đã thương lượng 16 khi được mở (hoặc client chủ động yêu cầu 16). Kiểm tra cả giới hạn client, xác nhận broker đã nạp cấu hình và **mở connection mới** để thương lượng lại.
+**Answer:** That connection negotiated 16 when it opened (or the client explicitly requested 16). Check client limits too, verify the broker loaded the config, and **open a new connection** to renegotiate.
 
-### Tình huống E: Spring cache bị đầy
+### Scenario E: Spring Cache Full
 
-Spring `cache.channel.size=8`, `checkout-timeout=2s`; broker cho phép 64 channel/connection. Khi có nhiều tác vụ, một lệnh publish bị `AmqpTimeoutException`.
+Spring has `cache.channel.size=8` and `checkout-timeout=2s`; the broker allows 64 channels/connection. Under heavy tasks, a publish call throws `AmqpTimeoutException`.
 
-**Câu hỏi:** Vì sao vẫn hết channel trong Spring?
+**Question:** Why did Spring still run out of channels?
 
-**Giải đáp:** Khi checkout timeout dương, Spring đặt giới hạn mượn/tạo channel theo cache size; hiện có tám slot đang được giữ. Cần xem thời gian giữ channel, concurrency và cấu hình cache; nâng broker `channel_max` không tự giải quyết giới hạn Spring.
+**Answer:** With a positive checkout timeout, Spring caps borrowed/created channels to the cache size; all eight slots are currently held. Inspect channel hold times, concurrency, and cache settings; raising broker `channel_max` does not solve Spring's local limit.
 
-## 11. Những nguyên tắc cần nhớ
+## 11. Principles to Remember
 
-- **`frame_max` áp dụng cho frame, không phải message**; message body có thể được chia thành nhiều frame.
-- **`channel_max` áp dụng cho từng connection**, channel 0 dành cho connection, không dùng publish/consume.
-- **Giá trị client yêu cầu chưa chắc là giá trị hiệu lực**; kiểm tra kết quả thương lượng trên connection.
-- **Giới hạn mỗi connection khác quota theo user/node/vhost**; còn phải xét bộ nhớ, socket, file descriptors và nhu cầu concurrency.
-- **Mức mặc định của RabbitMQ thường đủ tốt**, nhất là với `frame_max`. Với channel, đặt guardrail vừa đủ và quan sát channel leak/churn.
-- **Java/Spring AMQP cần tái sử dụng channel an toàn**, phân biệt cache và limit, quản lý publisher confirms/consumer acks độc lập với giới hạn kết nối.
-- **Thay đổi broker configuration cần đánh giá tác động**, rồi thử lại trên connection mới và theo dõi metrics.
+- **`frame_max` applies per frame, not per message**; a message body can be split across multiple frames.
+- **`channel_max` applies per connection**; channel 0 is reserved for connection methods and not used to publish/consume.
+- **What the client requests is not always the effective limit**; check the negotiated values on the connection.
+- **Per-connection limits differ from user/node/vhost quotas**; also account for memory, sockets, file descriptors, and concurrency needs.
+- **RabbitMQ defaults are usually good enough**, especially for `frame_max`. For channels, set reasonable guardrails and monitor channel leaks/churn.
+- **Java/Spring AMQP must reuse channels safely**, distinguish caching from hard limits, and manage publisher confirms/consumer acks independently of connection limits.
+- **Broker configuration changes require impact assessment**, testing on a new connection, and tracking metrics.
 
-### Tài liệu tham khảo
+### References
 
 - [RabbitMQ — Channels](https://www.rabbitmq.com/docs/channels)
 - [RabbitMQ — Connections](https://www.rabbitmq.com/docs/connections)

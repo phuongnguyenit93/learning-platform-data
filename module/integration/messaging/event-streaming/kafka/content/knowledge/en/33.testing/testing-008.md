@@ -1,100 +1,100 @@
-# Kiểm thử key, thứ tự, offset và khả năng phát lại
+# Testing Keys, Ordering, Offsets, and Replayability
 
-Trong Kafka, một bài kiểm thử luồng sự kiện cần xác nhận nhiều hơn việc producer gửi thành công và consumer nhận được bản tin. Với luồng đơn hàng, chẳng hạn, các sự kiện của cùng một đơn hàng phải đi qua cùng partition để giữ thứ tự; consumer chỉ được xác nhận offset sau khi xử lý thành công; khi cần chạy lại, hệ thống phải đọc lại được dữ liệu còn lưu và không tạo tác dụng phụ trùng lặp.
+In Kafka, testing an event stream requires verifying more than a successful producer send and consumer receipt. In an order flow, for example, events for the same order must travel through the same partition to preserve ordering; consumers must commit offsets only after processing succeeds; and when reprocessing is needed, the system must re-read retained data without causing duplicate side effects.
 
-Bài học này thuộc chương **Kiểm thử** của module **KAFKA**. Nội dung tập trung vào cách kiểm chứng key, thứ tự bản tin, offset của consumer và khả năng phát lại trong một hệ thống event streaming dùng Apache Kafka, Java và Spring Kafka.
+This lesson belongs to the **Testing** chapter of the **KAFKA** module. It focuses on verifying keys, message ordering, consumer offsets, and replayability in an event-streaming system built with Apache Kafka, Java, and Spring Kafka.
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-- Kiểm tra key được định tuyến vào partition phù hợp và hiểu giới hạn của bảo đảm thứ tự.
-- Viết integration test xác nhận thứ tự theo offset trong cùng partition.
-- Phân biệt vị trí đọc hiện tại với offset đã commit.
-- Kiểm tra commit sau xử lý và phát lại bằng seek hoặc consumer group mới.
-- Thiết kế test ổn định khi có nhiều partition, retry, consumer group và dữ liệu được giữ theo retention.
+- Verify that keys route consistently to the right partition and understand the limits of ordering guarantees.
+- Write integration tests confirming offset order within the same partition.
+- Distinguish the current read position from the committed offset.
+- Test post-processing commits and replay via `seek` or a fresh consumer group.
+- Design reliable tests across multiple partitions, retries, consumer groups, and retained data.
 
-## 1. Những bảo đảm cần kiểm thử
+## 1. Guarantees That Need Testing
 
-Kafka lưu bản tin trong các partition. Mỗi bản tin có thể mang key, value, partition, offset, timestamp và header. Key thường được dùng để chọn partition; offset xác định vị trí bản tin trong một partition.
+Kafka stores messages inside partitions. Each message can carry a key, value, partition, offset, timestamp, and headers. The key is commonly used to choose a partition; the offset identifies the message's position within a partition.
 
-| Thành phần | Điều cần xác nhận | Giới hạn cần nhớ |
+| Component | What to Verify | Limitations to Remember |
 |---|---|---|
-| Key | Các bản tin cùng key được định tuyến nhất quán | Kết quả phụ thuộc partitioner, cách serialize key và số partition |
-| Partition | Bản tin được ghi vào partition dự kiến | Không nên mặc định hai key khác nhau luôn nằm ở hai partition khác nhau |
-| Thứ tự | Bản tin trong cùng partition được đọc theo thứ tự offset | Kafka không tạo một thứ tự tổng thể giữa nhiều partition |
-| Offset | Consumer commit đúng vị trí sau khi xử lý | Offset là vị trí trong partition, không phải số thứ tự nghiệp vụ |
-| Replay | Consumer có thể đọc lại từ vị trí đã chọn | Chỉ đọc lại được dữ liệu vẫn còn trong log và còn nhìn thấy theo isolation level |
+| Key | Messages with the same key route consistently | Outcome depends on the partitioner, key serialization, and partition count |
+| Partition | Messages land in the expected partition | Do not assume two different keys always land in two different partitions |
+| Ordering | Messages in the same partition are read in offset order | Kafka provides no global ordering across multiple partitions |
+| Offset | Consumer commits the right position after processing | Offset is a position in a partition, not a business sequence number |
+| Replay | Consumer can re-read from a chosen position | Only data still within retention and visible under the isolation level can be replayed |
 
-### Key và partition
+### Keys and Partitions
 
-Với producer dùng partitioner mặc định và bản tin có key, Kafka dùng byte của key đã serialize để chọn partition. Vì vậy, cùng một key thường đi vào cùng partition khi số partition và cấu hình partitioner không đổi. Điều này cho phép consumer xử lý các sự kiện của cùng một thực thể theo thứ tự trong partition đó.
+With a producer using the default partitioner and keyed messages, Kafka uses the serialized key bytes to select a partition. Hence, identical keys generally go to the same partition as long as partition count and partitioner configuration stay unchanged. This allows consumers to process events for a single entity in order within that partition.
 
-Không nên viết test khẳng định hai key khác nhau phải nằm ở hai partition khác nhau. Hai key khác nhau hoàn toàn có thể được ánh xạ vào cùng partition. Hợp đồng hữu ích hơn là: nhiều bản tin có cùng key phải được định tuyến vào cùng partition trong cùng điều kiện cấu hình.
+Never write a test asserting that two different keys must land in two different partitions. Two distinct keys can easily hash to the same partition. The more useful contract is: multiple messages sharing the same key must route to the same partition under the same configuration.
 
-Kết quả định tuyến cũng có thể thay đổi khi:
+Routing results can also change when:
 
-- Ứng dụng thay đổi key serializer, khiến byte của key thay đổi.
-- Ứng dụng dùng custom partitioner.
-- Số partition của topic thay đổi.
-- Producer chỉ định partition trực tiếp thay vì để partitioner lựa chọn.
+- The application changes key serializers, altering the serialized key bytes.
+- The application uses a custom partitioner.
+- The topic's partition count changes.
+- The producer specifies an explicit partition instead of relying on the partitioner.
 
-Key null không có byte key để hash như key thông thường; key rỗng vẫn là một giá trị riêng được serialize và có thể được hash. Với key null, partitioner có thể phân phối bản tin theo cơ chế khác, chẳng hạn sticky partitioning. Nếu nghiệp vụ yêu cầu thứ tự theo thực thể, producer cần gửi key ổn định và có ý nghĩa.
+Null keys have no key bytes to hash like regular keys; empty keys are still distinct values that get serialized and hashed. For null keys, the partitioner may distribute messages differently, such as via sticky partitioning. If business rules require per-entity ordering, producers must send a stable, meaningful key.
 
-Một thay đổi số partition cần được xem là thay đổi hợp đồng định tuyến. Khi số partition tăng, cùng một key có thể được ánh xạ sang partition mới. Các sự kiện cũ và mới của thực thể đó khi ấy có thể nằm ở hai partition khác nhau và được xử lý đồng thời. Nếu thứ tự xuyên suốt của một thực thể là yêu cầu bắt buộc, hãy kiểm soát việc thay đổi partition và kiểm thử chiến lược chuyển đổi trước khi áp dụng.
+A change in partition count must be treated as a routing-contract change. Increasing partitions can map the same key to a new partition. Old and new events for that entity may then reside in two different partitions and be processed concurrently. If strict per-entity ordering across the transition is required, control partition changes and test the migration strategy before applying it.
 
-### Thứ tự
+### Ordering
 
-Kafka bảo đảm thứ tự bản ghi trong một partition theo thứ tự chúng được append vào log. Consumer đọc partition đó theo offset tăng dần. Kafka không bảo đảm thứ tự toàn cục giữa các partition, kể cả khi các bản tin có timestamp gần nhau.
+Kafka guarantees record order within a single partition in the order records are appended to the log. Consumers read that partition in ascending offset order. Kafka does not guarantee global ordering across partitions, even if messages have close timestamps.
 
-Vì vậy, test thứ tự nên tập trung vào đúng phạm vi nghiệp vụ:
+Therefore, ordering tests should target the right business scope:
 
-- Với luồng đơn hàng, kiểm tra các sự kiện cùng **orderId** có cùng partition và offset tăng dần.
-- Với luồng có nhiều partition, không so sánh thứ tự tuyệt đối của các key độc lập.
-- Với nhiều producer đồng thời, không giả định thứ tự gửi ở phía ứng dụng là thứ tự broker nhận được nếu không có cơ chế phối hợp.
-- Với listener xử lý bất đồng bộ, kiểm tra cả thứ tự hoàn tất tác vụ nghiệp vụ. Thứ tự consumer nhận bản tin không tự động bảo đảm thứ tự các tác dụng phụ trong thread pool.
+- In an order flow, verify events sharing the same **orderId** share a partition and have ascending offsets.
+- In multi-partition flows, do not compare absolute ordering across independent keys.
+- With multiple concurrent producers, do not assume application-side send order equals broker append order without coordination.
+- With listeners processing asynchronously, verify the completion order of business side effects too. Consumer receipt order does not automatically guarantee execution order inside a thread pool.
 
-Nếu producer cần duy trì thứ tự khi retry, hãy cấu hình idempotence phù hợp và kiểm tra các thiết lập liên quan đến số request đang chờ trên một connection. Với Kafka client hiện đại, idempotence có các ràng buộc tương thích về **max.in.flight.requests.per.connection**; nên khai báo cấu hình chủ đích thay vì dựa vào mặc định khác nhau giữa các phiên bản.
+If a producer must preserve order during retries, configure idempotence properly and check settings governing in-flight requests per connection. In modern Kafka clients, idempotence carries compatibility constraints on **max.in.flight.requests.per.connection**; declare configs explicitly rather than relying on defaults that vary across versions.
 
-### Offset và commit
+### Offsets and Commits
 
-Offset chỉ có ý nghĩa trong phạm vi một partition. Ví dụ, offset 25 của partition 0 không có quan hệ thứ tự với offset 25 của partition 1.
+An offset is meaningful only within a single partition. For example, offset 25 on partition 0 has no ordering relationship with offset 25 on partition 1.
 
-Cần phân biệt hai khái niệm:
+Distinguish two concepts:
 
-- **Position** là vị trí tiếp theo mà consumer sẽ đọc. Position có thể tiến lên ngay sau khi **poll()** trả bản ghi, trước khi ứng dụng xử lý xong bản ghi đó.
-- **Committed offset** là vị trí consumer group đã lưu để tiếp tục ở lần chạy sau. Khi xử lý bản ghi offset 25 xong, consumer thường commit offset 26, tức vị trí tiếp theo cần đọc.
+- **Position** is the next offset the consumer will read. Position can advance immediately after **poll()** returns records, before the application finishes processing them.
+- **Committed offset** is the position the consumer group saved so it can resume on the next run. After processing offset 25, a consumer typically commits offset 26—the next offset to read.
 
-Nếu ứng dụng commit trước khi hoàn tất tác dụng phụ, một lần khởi động lại có thể bỏ qua bản tin chưa được xử lý. Nếu ứng dụng xử lý xong nhưng chưa commit, bản tin có thể được giao lại sau khi consumer khởi động lại. Đây là lý do phổ biến khiến hệ thống at-least-once cần xử lý idempotent.
+If an application commits before completing side effects, a restart can skip unprocessed messages. If it finishes processing without committing, messages can be redelivered after a restart. This is a common reason why at-least-once systems need idempotent processing.
 
-Offset cũng không phải bộ đếm số lượng bản tin đã xử lý. Topic compacted, bản tin thuộc transaction bị abort hoặc isolation level **read_committed** có thể khiến consumer quan sát các khoảng offset bị bỏ qua. Test nên so sánh vị trí và quan hệ tăng giảm, không nên suy ra số bản tin chỉ bằng phép trừ offset trong mọi loại topic.
+Nor is an offset a count of processed messages. Compacted topics, records from aborted transactions, or `read_committed` isolation can cause consumers to observe gaps in offsets. Tests should compare positions and monotonicity rather than inferring message counts purely by subtracting offsets on all topic types.
 
-## 2. Thiết kế bộ kiểm thử
+## 2. Designing the Test Suite
 
-Tách kiểm thử theo ranh giới để lỗi dễ xác định:
+Split tests along boundaries so failures are easy to diagnose:
 
-| Loại test | Phạm vi | Ví dụ assertion |
+| Test Type | Scope | Example Assertions |
 |---|---|---|
-| Unit test | Custom partitioner, key serializer, logic tạo event | Key được serialize ổn định; partitioner trả partition hợp lệ |
-| Integration test producer | Producer và broker thật hoặc broker nhúng | Metadata trả về có key, partition và offset đúng kỳ vọng |
-| Integration test consumer | Consumer group và broker | Bản tin cùng key được đọc theo offset; group commit đúng vị trí |
-| Listener test | Spring Kafka container và handler | Xử lý thành công mới acknowledge; lỗi được retry theo cấu hình |
-| Replay test | Seek hoặc group offset | Bản tin cũ được đọc lại; xử lý lặp không nhân đôi tác dụng phụ |
+| Unit test | Custom partitioner, key serializer, event creation logic | Keys serialize consistently; partitioner returns valid partitions |
+| Producer integration test | Producer and real or embedded broker | Returned metadata has expected key, partition, and offset |
+| Consumer integration test | Consumer group and broker | Same-key records are read in offset order; group commits the right position |
+| Listener test | Spring Kafka container and handler | Acknowledges only on success; failures retry per config |
+| Replay test | `seek` or group offsets | Old records are re-read; reprocessing does not duplicate side effects |
 
-Với các hợp đồng liên quan đến partition, offset và commit, hãy dùng integration test có broker. Unit test có thể kiểm tra logic partitioner hoặc serializer nhưng không chứng minh được broker đã ghi và consumer group đã lưu offset như mong đợi.
+For contracts involving partitions, offsets, and commits, use integration tests with a broker. Unit tests can check partitioner or serializer logic, yet cannot prove the broker persisted records and the consumer group saved offsets as expected.
 
-Để test ổn định:
+To keep tests stable:
 
-1. Dùng topic riêng cho test hoặc tạo topic có tên duy nhất cho mỗi lần chạy.
-2. Dùng group id riêng cho từng test. Không để test phụ thuộc offset còn sót từ lần chạy trước.
-3. Tắt auto commit khi test cần kiểm soát chính xác thời điểm commit.
-4. Chờ điều kiện bằng deadline và **poll()** thay vì **Thread.sleep()** với thời gian cố định.
-5. Chỉ khẳng định partition cụ thể khi partition là một phần của hợp đồng, ví dụ custom partitioner đã được kiểm thử riêng.
-6. Dọn consumer, producer, container và topic test theo vòng đời fixture.
+1. Use dedicated test topics or create uniquely named topics per run.
+2. Use a dedicated group ID per test. Do not let tests depend on leftover offsets from earlier runs.
+3. Disable auto-commit when tests must control exact commit timing.
+4. Wait on conditions using deadlines and **poll()** instead of fixed **Thread.sleep()** durations.
+5. Assert a specific partition index only when the partition itself is part of the contract (e.g., a custom partitioner tested separately).
+6. Clean up consumers, producers, containers, and test topics per the fixture lifecycle.
 
-## 3. Integration test với Spring Kafka và Kafka Consumer
+## 3. Integration Test with Spring Kafka and Kafka Consumer
 
-Ví dụ dưới đây kiểm tra ba điều trong một topic test có ba partition và đang rỗng: hai bản tin cùng key đi vào cùng partition, offset của bản tin sau lớn hơn bản tin trước, và consumer có thể commit rồi seek về offset cũ để đọc lại.
+The example below checks three things on an empty three-partition test topic: two messages with the same key go to the same partition, the second message's offset is greater than the first's, and the consumer can commit and then seek back to the earlier offset to replay.
 
-Giả định test fixture đã khởi chạy broker, tạo một topic riêng cho test và cấu hình **KafkaTemplate<String, String>** dùng String serializer. **bootstrapServers** là địa chỉ broker của fixture. Có thể dùng Testcontainers hoặc Embedded Kafka; cách khởi tạo broker tùy phiên bản thư viện trong dự án.
+Assume the test fixture started a broker, created a dedicated test topic, and configured **KafkaTemplate<String, String>** with String serializers. **bootstrapServers** is the fixture's broker address. Either Testcontainers or Embedded Kafka can be used; broker setup depends on your project's library versions.
 
     import static org.junit.jupiter.api.Assertions.assertEquals;
     import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -166,7 +166,7 @@ Giả định test fixture đã khởi chạy broker, tạo một topic riêng c
             }
 
             assertEquals(2, received.size(),
-                    "Consumer phải nhận đủ hai bản tin của key đang kiểm tra");
+                    "Consumer must receive both messages for the tested key");
 
             ConsumerRecord<String, String> firstRead = received.get(0);
             ConsumerRecord<String, String> secondRead = received.get(1);
@@ -207,17 +207,17 @@ Giả định test fixture đã khởi chạy broker, tạo một topic riêng c
             }
 
             assertTrue(firstRecordWasReplayed,
-                    "Consumer phải đọc lại được bản tin sau khi seek");
+                    "Consumer must be able to replay the message after seek");
         }
     }
 
-Đây là một test tích hợp minh họa. Trong dự án thực tế, đặt phương thức trong test class có fixture quản lý broker và topic. Topic phải mới hoặc rỗng để phép so sánh offset đầu tiên không bị ảnh hưởng bởi dữ liệu từ test khác. Nếu dùng Kafka client cũ chưa có overload **committed(Set<TopicPartition>)**, dùng overload tương ứng với phiên bản client đang được dự án quản lý.
+This is an illustrative integration test. In a real project, place the method inside a test class whose fixture manages the broker and topic. The topic must be fresh or empty so initial offset comparisons are unaffected by data from other tests. If using an older Kafka client lacking the **committed(Set<TopicPartition>)** overload, use the overload matching your project's managed client version.
 
-Test trên xác nhận định tuyến và thứ tự ở phía broker, sau đó kiểm tra commit và replay ở phía consumer. Nó chưa chứng minh logic nghiệp vụ của listener là idempotent; phần đó cần một test riêng kiểm tra trạng thái hoặc bản ghi nghiệp vụ sau khi cùng event được xử lý nhiều lần.
+This test verifies broker routing and ordering, then tests consumer commits and replay. It does not prove the listener's business logic is idempotent; that requires a separate test checking business state or records after the same event is processed multiple times.
 
-## 4. Kiểm thử listener và thời điểm acknowledge
+## 4. Testing Listeners and Acknowledgment Timing
 
-Với Spring Kafka, thời điểm commit phụ thuộc acknowledgment mode của listener container. Nếu dùng manual acknowledgment, handler nên acknowledge sau khi thao tác nghiệp vụ đã thành công:
+With Spring Kafka, commit timing depends on the listener container's acknowledgment mode. With manual acknowledgment, the handler should acknowledge after business processing succeeds:
 
     @KafkaListener(
             topics = "orders",
@@ -231,79 +231,79 @@ Với Spring Kafka, thời điểm commit phụ thuộc acknowledgment mode củ
         acknowledgment.acknowledge();
     }
 
-Trong ví dụ, **manualAckFactory** cần được cấu hình với **AckMode.MANUAL** hoặc **AckMode.MANUAL_IMMEDIATE** theo chủ đích của ứng dụng. Hai chế độ có cách gom và commit acknowledgment khác nhau; test phải phản ánh đúng cấu hình đang chạy.
+In this example, **manualAckFactory** must be configured with **AckMode.MANUAL** or **AckMode.MANUAL_IMMEDIATE** per application intent. The two modes differ in how acknowledgments are batched and committed; tests must reflect the active configuration.
 
-Một kịch bản integration test hữu ích:
+A useful integration test scenario:
 
-1. Gửi một event có key và event id đã biết.
-2. Cho listener xử lý thành công, sau đó kiểm tra offset đã commit theo acknowledgment mode.
-3. Gửi event tiếp theo và làm handler phát sinh lỗi trước khi acknowledge.
-4. Xác nhận offset không vượt qua event chưa xử lý thành công, theo chính sách error handler và retry đang cấu hình.
-5. Khởi động lại container hoặc để retry diễn ra, rồi xác nhận event được giao lại và xử lý đúng.
+1. Send an event with a known key and event ID.
+2. Let the listener process successfully, then verify the committed offset matches the acknowledgment mode.
+3. Send the next event and make the handler throw an error before acknowledging.
+4. Verify the offset does not advance past the failed event, per the configured error handler and retry policy.
+5. Restart the container or let retries proceed, then verify the event is redelivered and processed properly.
 
-Không chỉ kiểm tra số lần listener được gọi. Hãy kiểm tra kết quả nghiệp vụ, chẳng hạn số dòng trong bảng projection, trạng thái đơn hàng hoặc một event idempotency đã được ghi nhận. Nếu cùng một event được phát lại, kết quả cuối cùng phải đúng theo hợp đồng nghiệp vụ.
+Do not only check how many times the listener was called. Verify business outcomes—such as row counts in the projection table, order status, or a recorded idempotency event. If the same event is replayed, the final outcome must satisfy the business contract.
 
-Khi listener chuyển việc sang executor hoặc xử lý song song, cần kiểm tra thứ tự hoàn tất. Consumer có thể đọc tuần tự từ một partition nhưng các tác vụ được gửi sang thread pool vẫn có thể hoàn thành không theo thứ tự. Nếu nghiệp vụ yêu cầu xử lý tuần tự theo key, hãy giữ cơ chế tuần tự hóa ở tầng xử lý và viết test cho chính cơ chế đó.
+When a listener delegates work to an executor or processes concurrently, test completion order. A consumer may read sequentially from a partition while tasks submitted to a thread pool still finish out of order. If business rules require sequential processing per key, keep serialization at the processing layer and test that exact mechanism.
 
-Retry topic cũng ảnh hưởng đến thứ tự quan sát. Khi một event lỗi được chuyển sang retry topic trong lúc event tiếp theo tiếp tục được xử lý từ topic chính, thứ tự hoàn tất của cùng key có thể thay đổi. Nếu yêu cầu nghiệp vụ bắt buộc event sau phải chờ event trước, cần thiết kế retry và việc tạm dừng partition phù hợp, rồi kiểm thử cả trường hợp lỗi và phục hồi.
+Retry topics also affect observed order. When a failing event moves to a retry topic while subsequent events continue processing from the main topic, completion order for the same key can invert. If business rules require later events to wait for earlier ones, design retries and partition pausing appropriately, and test both failure and recovery cases.
 
-## 5. Kiểm thử phát lại
+## 5. Testing Replay
 
-Có hai cách phổ biến để kiểm tra replay:
+There are two common ways to test replay:
 
-**Seek trong consumer hiện tại.** Sau khi partition đã được assign, gọi **seek(topicPartition, offset)** để thay đổi position của consumer. Cách này phù hợp để kiểm tra việc đọc lại một đoạn log trong integration test. **seekToBeginning()** cũng chỉ thay đổi position của consumer hiện tại; group offset chỉ được lưu khi consumer commit.
+**Seek in the current consumer.** After partitions are assigned, call **seek(topicPartition, offset)** to move the consumer's position. This works well for testing re-reading a slice of the log in integration tests. **seekToBeginning()** likewise changes only the current consumer's position; group offsets update only when committed.
 
-**Dùng consumer group mới hoặc reset group offset.** Một group mới chưa có committed offset sẽ dùng **auto.offset.reset** khi bắt đầu đọc. Đặt giá trị **earliest** để đọc từ đầu phần dữ liệu còn được giữ. Với group đã có committed offset, đổi **auto.offset.reset** sang **earliest** không tự động đưa group về đầu log. Muốn reset group hiện có, cần chủ động thay đổi offset của group; khi dùng công cụ reset offset hoặc AdminClient, hãy bảo đảm group không còn consumer hoạt động theo yêu cầu của thao tác đó.
+**Use a new consumer group or reset group offsets.** A new group without committed offsets uses **auto.offset.reset** when it begins reading. Set **earliest** to read from the beginning of retained data. For a group that already has committed offsets, changing **auto.offset.reset** to **earliest** does not rewind the group to the start of the log. To reset an existing group, explicitly alter group offsets; when using an offset-reset tool or AdminClient, ensure the group has no active consumers as required by the operation.
 
-Khi kiểm thử replay, cần phân biệt:
+When testing replay, distinguish:
 
-- **Dữ liệu còn tồn tại:** retention có thể xóa dữ liệu cũ. Topic compacted có thể loại bỏ phiên bản cũ của cùng key, nên không phù hợp nếu bài kiểm thử cần phát lại toàn bộ lịch sử sự kiện.
-- **Dữ liệu được phép nhìn thấy:** consumer dùng isolation level **read_committed** không đọc các bản ghi thuộc transaction đã abort.
-- **Offset được chọn:** replay từ offset 40 không có nghĩa offset 40 chắc chắn là bản ghi nghiệp vụ thứ 40.
-- **Tác dụng phụ:** phát lại là hành vi bình thường của Kafka. Consumer cần idempotency, chẳng hạn lưu event id đã xử lý, dùng khóa duy nhất trong cơ sở dữ liệu hoặc cập nhật trạng thái theo phiên bản.
+- **Remaining data:** retention may have deleted old records. Compacted topics may drop older values for the same key, making them unsuitable if tests must replay full event history.
+- **Visible data:** consumers using `read_committed` isolation skip records from aborted transactions.
+- **Selected offset:** replaying from offset 40 does not mean offset 40 is necessarily the 40th business record.
+- **Side effects:** replay is normal Kafka behavior. Consumers need idempotency—such as storing processed event IDs, database unique constraints, or versioned state updates.
 
-Một replay test tốt không dừng ở việc xác nhận consumer đọc lại được record. Test nên phát lại cùng event và xác nhận hệ thống không tạo thêm khoản thanh toán, không nhân đôi dòng dữ liệu và không làm trạng thái nghiệp vụ lùi về phiên bản cũ.
+A good replay test does not stop at verifying the consumer re-read the record. It replays the same event and verifies the system does not create extra payments, duplicate database rows, or regress business state to an older version.
 
-## 6. Các tình huống cần có trong test suite
+## 6. Scenarios to Include in the Test Suite
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 |---|---|
-| Hai event liên tiếp có cùng key | Cùng partition; offset tăng theo thứ tự broker ghi |
-| Hai event có key khác nhau | Không áp đặt chúng phải nằm ở hai partition khác nhau |
-| Topic có nhiều partition | Chỉ kiểm tra thứ tự trong từng partition hoặc từng key |
-| Consumer chưa xử lý xong | Offset chưa được commit vượt qua phần chưa xử lý theo ack mode |
-| Consumer xử lý xong rồi dừng | Group tiếp tục từ committed offset |
-| Consumer dừng trước commit | Event có thể được giao lại; handler xử lý idempotent |
-| Consumer mới với **earliest** | Đọc từ đầu dữ liệu còn được giữ khi group chưa có offset |
-| Group đã có offset | **auto.offset.reset** không tự reset offset hợp lệ hiện có |
-| Replay một event | Tác dụng phụ nghiệp vụ không bị nhân đôi |
-| Listener chạy song song | Thứ tự hoàn tất đáp ứng yêu cầu nghiệp vụ theo key |
-| Producer retry | Không tạo bản ghi trùng ngoài hợp đồng và vẫn giữ thứ tự theo cấu hình producer |
-| Transaction bị abort | Consumer **read_committed** không nhìn thấy bản ghi thuộc transaction đó |
+| Two consecutive events with same key | Same partition; offsets increase in broker append order |
+| Two events with different keys | Never force them to land on two different partitions |
+| Topic with multiple partitions | Verify ordering only within each partition or per key |
+| Consumer has not finished processing | Offset is not committed past unprocessed work per ack mode |
+| Consumer finishes processing then stops | Group resumes from the committed offset |
+| Consumer stops before commit | Event may be redelivered; handler processes idempotently |
+| New consumer with **earliest** | Reads from the beginning of retained data when group has no offsets |
+| Group already has offsets | **auto.offset.reset** does not overwrite valid existing offsets |
+| Replay an event | Business side effects are not duplicated |
+| Listener runs concurrently | Completion order meets per-key business requirements |
+| Producer retry | No unintended duplicates and ordering is preserved per producer config |
+| Aborted transaction | `read_committed` consumer does not see records from that transaction |
 
-## 7. Lỗi kiểm thử thường gặp
+## 7. Common Testing Mistakes
 
-- **Dùng chung group id giữa nhiều test:** test sau tiếp tục từ offset test trước và có thể không nhận được dữ liệu mong đợi. Hãy tạo group id duy nhất.
-- **Bật auto commit trong test offset:** commit có thể xảy ra theo chu kỳ và khiến kết quả phụ thuộc thời gian. Tắt auto commit khi cần kiểm soát commit.
-- **Đợi bằng sleep cố định:** thời gian khởi động broker và rebalance thay đổi giữa máy chạy. Dùng poll có deadline và thông báo lỗi rõ ràng khi hết thời gian.
-- **Khẳng định thứ tự toàn cục:** các partition độc lập không có một thứ tự tổng thể. So sánh offset chỉ trong cùng partition.
-- **Giả định offset liền nhau:** compaction và transaction có thể tạo khoảng trống trong những record consumer quan sát.
-- **Chỉ test nhận bản tin:** producer gửi thành công không chứng minh consumer commit đúng hoặc logic nghiệp vụ an toàn khi replay.
-- **Không cô lập topic:** dữ liệu cũ làm sai kết quả đọc từ **earliest**. Dùng topic test riêng hoặc dọn dữ liệu bằng fixture phù hợp.
-- **Bỏ qua thay đổi số partition:** việc tăng partition có thể thay đổi định tuyến của key. Đưa thay đổi này vào kiểm thử nâng cấp topic nếu thứ tự theo key là yêu cầu.
+- **Sharing a group ID across tests:** later tests resume from earlier tests' offsets and may miss expected data. Generate unique group IDs.
+- **Enabling auto-commit in offset tests:** periodic background commits make results timing-dependent. Disable auto-commit when verifying commit timing.
+- **Waiting with fixed sleeps:** broker startup and rebalance times vary across machines. Poll with a deadline and fail with clear error messages on timeout.
+- **Asserting global order:** independent partitions have no global ordering. Compare offsets only within the same partition.
+- **Assuming contiguous offsets:** compaction and transactions can leave gaps in the offsets a consumer observes.
+- **Testing only message receipt:** a successful producer send does not prove proper consumer commits or replay-safe business logic.
+- **Not isolating topics:** stale records corrupt reads from **earliest**. Use dedicated test topics or proper fixture cleanup.
+- **Ignoring partition count changes:** increasing partitions can change key routing. Include this in topic-upgrade tests if per-key ordering is required.
 
-## 8. Checklist trước khi hoàn thành
+## 8. Pre-Completion Checklist
 
-- [ ] Key được tạo ổn định và serialize đúng như hợp đồng.
-- [ ] Các event cùng key được định tuyến vào cùng partition trong cấu hình đang kiểm thử.
-- [ ] Test thứ tự chỉ so sánh bản ghi trong cùng partition.
-- [ ] Test bao gồm producer retry và cấu hình idempotence nếu hệ thống sử dụng chúng.
-- [ ] Auto commit được tắt trong test cần xác minh thời điểm commit.
-- [ ] Offset commit trỏ đến vị trí tiếp theo sau phần đã xử lý thành công.
-- [ ] Có test cho trường hợp lỗi trước acknowledgment và giao lại event.
-- [ ] Có test seek hoặc consumer group mới để phát lại dữ liệu.
-- [ ] Có test xác nhận handler idempotent khi event được xử lý lặp.
-- [ ] Topic, group id và dữ liệu được cô lập giữa các lần chạy.
-- [ ] Các test bất đồng bộ dùng deadline thay vì sleep cố định.
+- [ ] Keys are generated deterministically and serialized per contract.
+- [ ] Events with the same key route to the same partition under the tested configuration.
+- [ ] Ordering tests compare records only within the same partition.
+- [ ] Tests cover producer retries and idempotence config if used by the system.
+- [ ] Auto-commit is disabled in tests verifying commit timing.
+- [ ] Committed offsets point to the next position after successfully processed work.
+- [ ] Tests cover failures prior to acknowledgment and event redelivery.
+- [ ] Tests cover `seek` or fresh consumer groups for data replay.
+- [ ] Tests verify idempotent handlers when events are processed multiple times.
+- [ ] Topics, group IDs, and test data are isolated across runs.
+- [ ] Asynchronous tests use deadlines instead of fixed sleeps.
 
-Khi các kiểm thử này đi qua, nhóm phát triển có bằng chứng rõ ràng hơn về hợp đồng định tuyến, thứ tự theo partition, quản lý offset và khả năng phục hồi bằng replay. Những kiểm thử này nên chạy cùng integration test của producer, consumer và listener trong pipeline CI để phát hiện sớm thay đổi cấu hình hoặc hành vi khi nâng cấp Kafka và Spring Kafka.
+Once these tests pass, the team has clear evidence of routing contracts, per-partition ordering, offset management, and replay recovery. Run these alongside producer, consumer, and listener integration tests in the CI pipeline to catch config or behavior changes early when upgrading Kafka and Spring Kafka.

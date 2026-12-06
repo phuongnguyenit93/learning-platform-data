@@ -1,179 +1,179 @@
-# Chọn bộ phiên bản JDK, Spring Framework, Spring Boot và Spring-WS tương thích
+# Choosing a Compatible Set of JDK, Spring Framework, Spring Boot, and Spring-WS Versions
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong chương **Khởi tạo dự án** của module **SPRING_WEB_SERVICES**, chúng ta cần chọn một bộ công nghệ đủ ổn định để xây dựng SOAP service theo hướng **contract-first**: thiết kế XSD/WSDL, ánh xạ JAXB, triển khai endpoint và SOAP client, xử lý SOAP Fault, interceptor, XML security, WS-Security, chứng chỉ và kiểm thử liên thông với hệ thống doanh nghiệp.
+In the **Project Initialization** chapter of the **SPRING_WEB_SERVICES** module, we need to select a technology stack stable enough to build **contract-first** SOAP services: designing XSD/WSDL, JAXB mapping, implementing endpoints and SOAP clients, handling SOAP Faults, interceptors, XML security, WS-Security, certificates, and interoperability testing with enterprise systems.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Hiểu **bốn tầng phiên bản**: JDK, Spring Framework, Spring Boot, Spring Web Services (Spring-WS), cùng vai trò của Servlet/Jakarta EE, Maven/Gradle và thư viện bảo mật XML.
-2. Tra **tài liệu System Requirements và dependency management** để chọn một bộ phiên bản được quản lý và thử nghiệm cùng nhau, thay vì ghép các bản phát hành theo suy đoán.
-3. Phân biệt **Java tối thiểu**, Java dùng để chạy Maven/Gradle, Java dùng để biên dịch, Java chạy production và Java được thư viện hỗ trợ.
-4. Khởi tạo một dự án Spring Boot với **starter Web Services** và BOM đúng nhánh, không vô tình trộn Spring Framework/Spring-WS từ hai thế hệ khác nhau.
-5. Hiểu những thay đổi liên quan đến **Jakarta EE**, JAXB, Servlet container, WSS4J, SOAP message factory và SOAP client khi nâng cấp.
-6. Chẩn đoán lỗi phụ thuộc bằng Maven/Gradle dependency tree, rồi kiểm thử một SOAP endpoint thực thay vì chỉ kết luận từ kết quả biên dịch.
-7. Viết **quyết định chọn phiên bản** có lý do, ràng buộc, kiểm thử và kế hoạch cập nhật bản vá.
+1. Understand the **four version layers**: JDK, Spring Framework, Spring Boot, Spring Web Services (Spring-WS), along with the roles of Servlet/Jakarta EE, Maven/Gradle, and XML security libraries.
+2. Consult the **System Requirements and dependency management documentation** to pick a version set managed and tested together, rather than combining releases by guesswork.
+3. Distinguish between **minimum Java**, Java used to run Maven/Gradle, Java used to compile, Java running in production, and Java supported by libraries.
+4. Initialize a Spring Boot project with the **Web Services starter** and the right branch BOM without accidentally mixing Spring Framework/Spring-WS from two different generations.
+5. Understand changes related to **Jakarta EE**, JAXB, Servlet container, WSS4J, SOAP message factory, and SOAP client when upgrading.
+6. Diagnose dependency errors using the Maven/Gradle dependency tree, then test a real SOAP endpoint instead of drawing conclusions from compilation results alone.
+7. Write a **version selection decision** with rationale, constraints, testing, and a patch update plan.
 
-## 1. Vì sao chọn phiên bản là bước đầu của một dự án SOAP?
+## 1. Why Is Choosing Versions the First Step of a SOAP Project?
 
-Một ứng dụng SOAP không chỉ sử dụng mỗi Spring Boot. Đường đi thường gồm:
+A SOAP application does not use Spring Boot alone. Its dependency chain typically includes:
 
 ```mermaid
 flowchart TD
-    A[JDK chạy build và ứng dụng] --> B[Spring Boot và dependency management]
+    A[JDK running build and application] --> B[Spring Boot and dependency management]
     B --> C[Spring Framework]
     B --> D[Spring Web Services]
     C --> E[Servlet / Jakarta APIs]
     D --> E
     D --> F[JAXB, XML parser, SOAP message factory]
     D --> G[WS-Security, WSS4J, XML Signature]
-    B --> H[Maven hoặc Gradle, plugin, test runner]
-    F --> I[SOAP Endpoint và SOAP Client]
+    B --> H[Maven or Gradle, plugins, test runner]
+    F --> I[SOAP Endpoint and SOAP Client]
     G --> I
     E --> I
 ```
 
-Nếu một thành phần đòi API hoặc bytecode mà thành phần khác không cung cấp, ứng dụng có thể:
+If one component requires an API or bytecode that another component does not provide, the application may:
 
-- **Không biên dịch**: `package jakarta.xml.bind does not exist`, `cannot find symbol`.
-- **Biên dịch nhưng không khởi động**: `NoSuchMethodError`, `NoClassDefFoundError` hoặc `BeanCreationException`.
-- **Khởi động nhưng lỗi khi nhận SOAP**: không tạo được `MessageDispatcherServlet`, không đọc được XSD/WSDL, JAXB marshal sai namespace.
-- **Chỉ lỗi khi bật bảo mật**: WSS4J, parser XML, thư viện chữ ký hoặc chứng chỉ phụ thuộc phiên bản không tương thích.
-- **Chạy được nhưng không được hỗ trợ vận hành**: Java/container quá cũ, thư viện đã ngừng nhận bản vá, cấu hình không khớp chính sách doanh nghiệp.
+- **Fail to compile**: `package jakarta.xml.bind does not exist`, `cannot find symbol`.
+- **Compile but fail to start**: `NoSuchMethodError`, `NoClassDefFoundError`, or `BeanCreationException`.
+- **Start up but fail when receiving SOAP**: unable to create `MessageDispatcherServlet`, unable to read XSD/WSDL, JAXB marshalling with the wrong namespace.
+- **Fail only when security is enabled**: WSS4J, XML parser, signature library, or certificates depend on incompatible versions.
+- **Run but lack operational support**: Java/container too old, libraries no longer receiving patches, configurations mismatching enterprise policies.
 
-Vì vậy, chọn phiên bản là **quyết định kiến trúc và vận hành**, không chỉ là đổi một con số trong `pom.xml` hoặc `build.gradle`.
+Therefore, choosing versions is an **architectural and operational decision**, not just changing a number in `pom.xml` or `build.gradle`.
 
-## 2. Nắm vai trò của từng tầng trước khi chọn
+## 2. Understand Each Layer's Role Before Choosing
 
-| Thành phần | Vai trò chính | Điều cần xác minh |
+| Component | Main Role | What to Verify |
 | --- | --- | --- |
-| **JDK** | Runtime JVM, trình biên dịch Java, TLS/crypto provider, công cụ build. | Phiên bản tối thiểu/tối đa được hỗ trợ; JDK LTS tổ chức cho phép; khả năng chạy build và production. |
-| **Spring Framework** | IoC/DI, web infrastructure, OXM, resource abstractions, exception handling, cơ sở cho Spring-WS. | Nhánh Framework nào được Spring Boot đã chọn quản lý; yêu cầu Java và Jakarta EE. |
-| **Spring Boot** | Auto-configuration, starter, quản lý dependency (BOM), plugin build, web server, cấu hình. | Phiên bản ổn định có hỗ trợ; System Requirements; starter và các module được quản lý. |
-| **Spring Web Services** | SOAP endpoints, `WebServiceTemplate`, WSDL exposure, payload mapping, SOAP Fault và interceptor. | Spring-WS được Boot BOM quản lý; compatibility với Spring Framework, Jakarta và SOAP stack. |
-| **Servlet container** | Nhận HTTP và cung cấp servlet API cho Spring-WS SOAP/HTTP. | Servlet/Jakarta EE baseline, Tomcat/Jetty phù hợp; cấu hình reverse proxy/TLS. |
-| **JAXB/Jakarta XML Bind** | Sinh class từ XSD, marshal/unmarshal XML từ/đến đối tượng Java. | Dùng `jakarta.xml.bind.*` đúng thế hệ; JAXB runtime/codegen có sẵn và cùng dòng. |
-| **WS-Security / WSS4J** | Kiểm tra/gắn chữ ký, token, timestamp, encryption, chứng chỉ. | Version quản lý, thuật toán/chính sách, crypto provider, XML security dependencies. |
-| **Maven/Gradle** | Giải quyết dependency, chạy Java compiler và test, đóng gói. | Phiên bản build tool và JDK chạy build tool có được hỗ trợ không. |
+| **JDK** | JVM runtime, Java compiler, TLS/crypto provider, build tools. | Minimum/maximum supported version; organization-approved LTS JDK; ability to run build and production. |
+| **Spring Framework** | IoC/DI, web infrastructure, OXM, resource abstractions, exception handling, foundation for Spring-WS. | Which Framework branch is managed by the chosen Spring Boot; Java and Jakarta EE requirements. |
+| **Spring Boot** | Auto-configuration, starters, dependency management (BOM), build plugins, web server, configuration. | Supported stable version; System Requirements; managed starters and modules. |
+| **Spring Web Services** | SOAP endpoints, `WebServiceTemplate`, WSDL exposure, payload mapping, SOAP Faults, and interceptors. | Spring-WS managed by Boot BOM; compatibility with Spring Framework, Jakarta, and SOAP stack. |
+| **Servlet container** | Receives HTTP and provides Servlet API for Spring-WS SOAP/HTTP. | Servlet/Jakarta EE baseline, compatible Tomcat/Jetty; reverse proxy/TLS configuration. |
+| **JAXB/Jakarta XML Bind** | Generates classes from XSD, marshals/unmarshals XML to/from Java objects. | Uses the right generation of `jakarta.xml.bind.*`; JAXB runtime/codegen available and aligned. |
+| **WS-Security / WSS4J** | Verifies/attaches signatures, tokens, timestamps, encryption, certificates. | Managed version, algorithms/policies, crypto provider, XML security dependencies. |
+| **Maven/Gradle** | Resolves dependencies, runs Java compiler and tests, packages artifacts. | Whether the build tool version and the JDK running the build tool are supported. |
 
-**Thứ tự ưu tiên thực tế:** chọn nhánh Spring Boot phù hợp yêu cầu dự án, để **BOM của Boot chọn Spring Framework, Spring-WS và phần lớn dependencies**, sau đó chọn JDK, build tool và cấu hình bảo mật có thể chạy được trên nhánh đó.
+**Practical order of priority:** choose a Spring Boot branch that fits project requirements, let **Boot's BOM select Spring Framework, Spring-WS, and most dependencies**, then select a JDK, build tool, and security configuration that can run on that branch.
 
-Không nên bắt đầu bằng “Spring Framework 7.1 + Spring-WS 4.1 chắc cũng được”, rồi tìm cách ép Spring Boot chạy theo; lựa chọn đó có thể vượt ngoài những tổ hợp đã được kiểm thử.
+Do not start with "Spring Framework 7.1 + Spring-WS 4.1 will probably work", and then try to force Spring Boot to follow; that choice may fall outside tested combinations.
 
-## 3. Bảng tham chiếu phiên bản có kiểm chứng
+## 3. Verified Version Reference Table
 
-Các giá trị sau được đối chiếu với **tài liệu Spring Boot chính thức tại ngày 27/11/2026**. Chúng minh họa **hai nhánh có thật**; các bản vá mới và cửa sổ hỗ trợ có thể thay đổi sau ngày này.
+The following values are verified against **official Spring Boot documentation as of November 27, 2026**. They illustrate **two real branches**; newer patches and support windows may change after this date.
 
-| Tiêu chí | Nhánh Spring Boot 3.5.x | Nhánh Spring Boot 4.2.x |
+| Criterion | Spring Boot 3.5.x Branch | Spring Boot 4.2.x Branch |
 | --- | --- | --- |
-| Bản tài liệu/BOM được đối chiếu | **Spring Boot 3.5.16** | **Spring Boot 4.2.0** |
-| Spring Framework đi kèm theo nhánh đã xem | **6.2.19** | **7.1.0** |
-| Spring-WS do Boot quản lý | **4.1.4** | **5.1.0** |
-| Java tối thiểu của Boot | **17** | **17** |
-| Khoảng Java được Boot công bố tương thích | **17–25** | **17–27** |
-| Servlet container nhúng phổ biến | **Tomcat 10.1**, Servlet 6.0 | **Tomcat 11.0**, Servlet 6.1 |
-| Jakarta EE định hướng baseline | Thế hệ **Jakarta EE 10** của Spring 6/Boot 3 | Thế hệ **Jakarta EE 11** của Spring 7/Boot 4 |
-| Maven được Boot hỗ trợ | **3.6.3+** | **3.6.3+** |
-| Gradle được Boot hỗ trợ | **7.6.4+ thuộc nhánh 7.x**, hoặc **8.4+ thuộc nhánh 8.x** | **8.14+ thuộc nhánh 8.x**, hoặc **9.x** |
-| Starter Web Services nên dùng | `spring-boot-starter-web-services` | `spring-boot-starter-webservices` |
-| Tình huống nên cân nhắc | Hệ thống đang theo Spring 6 / Tomcat 10.1 hoặc cần lộ trình nâng cấp từng bước. | Dự án mới khi toàn bộ dependency và container sẵn sàng cho Spring 7 / Jakarta EE 11. |
+| Referenced docs/BOM release | **Spring Boot 3.5.16** | **Spring Boot 4.2.0** |
+| Bundled Spring Framework per inspected branch | **6.2.19** | **7.1.0** |
+| Spring-WS managed by Boot | **4.1.4** | **5.1.0** |
+| Boot minimum Java | **17** | **17** |
+| Boot-published compatible Java range | **17–25** | **17–27** |
+| Common embedded Servlet container | **Tomcat 10.1**, Servlet 6.0 | **Tomcat 11.0**, Servlet 6.1 |
+| Target Jakarta EE baseline | **Jakarta EE 10** generation of Spring 6/Boot 3 | **Jakarta EE 11** generation of Spring 7/Boot 4 |
+| Maven supported by Boot | **3.6.3+** | **3.6.3+** |
+| Gradle supported by Boot | **7.6.4+ on 7.x branch**, or **8.4+ on 8.x branch** | **8.14+ on 8.x branch**, or **9.x** |
+| Recommended Web Services starter | `spring-boot-starter-web-services` | `spring-boot-starter-webservices` |
+| When to consider | Systems currently on Spring 6 / Tomcat 10.1 or needing a phased upgrade path. | New projects when all dependencies and containers are ready for Spring 7 / Jakarta EE 11. |
 
-**Chính xác về ý nghĩa của bảng:**
+**Exact meaning of the table:**
 
-- **3.5.16/4.2.0** là **mốc tài liệu được đọc**, không phải lời hứa rằng chúng luôn là bản mới nhất.
-- **6.2.19/7.1.0** và **4.1.4/5.1.0** là các phiên bản được công bố trong những BOM tương ứng. Khi thay Boot patch/minor, phải đọc lại bảng managed dependencies của **đúng bản Boot**.
-- “Java tối thiểu 17” không có nghĩa tổ hợp **JDK bất kỳ mới hơn + Gradle bất kỳ cũ hơn** sẽ hoạt động. Build tool có **ma trận Java riêng**.
-- “Tương thích đến Java 27” là phạm vi Boot công bố cho mốc tài liệu này; addon như XML security, thư viện SOAP client cũ hoặc thư viện do doanh nghiệp tự viết vẫn cần thử nghiệm.
-- **Không ghép hai cột** bằng cách ép `spring-ws-core:4.1.4` vào Boot 4.2 hoặc Spring Framework 7 vào Boot 3.5 nếu không có bằng chứng và nhu cầu rõ ràng.
+- **3.5.16/4.2.0** are **documentation reference checkpoints**, not a guarantee that they are always the latest releases.
+- **6.2.19/7.1.0** and **4.1.4/5.1.0** are the versions published in their respective BOMs. When changing a Boot patch/minor version, re-read the managed dependencies table for that **exact Boot version**.
+- "Minimum Java 17" does not mean any combination of **any newer JDK + any older Gradle** will work. Build tools have **their own Java compatibility matrix**.
+- "Compatible up to Java 27" is the range published by Boot at this checkpoint; add-ons such as XML security, older SOAP client libraries, or internal enterprise libraries still require testing.
+- **Do not mix the two columns** by forcing `spring-ws-core:4.1.4` into Boot 4.2 or Spring Framework 7 into Boot 3.5 without clear evidence and necessity.
 
-Nguồn dùng cho bảng:
+Sources used for the table:
 
 - [Spring Boot 3.5 — System Requirements](https://docs.spring.io/spring-boot/3.5/system-requirements.html)
 - [Spring Boot 3.5 — Managed Dependency Coordinates](https://docs.spring.io/spring-boot/3.5/appendix/dependency-versions/coordinates.html)
 - [Spring Boot 4.2 — System Requirements](https://docs.spring.io/spring-boot/system-requirements.html)
 - [Spring Boot 4.2 — Managed Dependency Coordinates](https://docs.spring.io/spring-boot/appendix/dependency-versions/coordinates.html)
-- [Spring Boot — Build Systems và starter](https://docs.spring.io/spring-boot/reference/using/build-systems.html)
+- [Spring Boot — Build Systems and Starters](https://docs.spring.io/spring-boot/reference/using/build-systems.html)
 
-### 3.1. Ví dụ lựa chọn nhất quán
+### 3.1. Consistent Selection Examples
 
-**Bộ A — phục vụ dự án duy trì Spring 6:**
+**Set A — for a project maintaining Spring 6:**
 
 ```text
-JDK phát triển / production: 21 (nằm trong phạm vi Boot 3.5 công bố)
-Spring Boot:               3.5.x (chốt patch được hỗ trợ)
-Spring Framework:          6.2.x (để Boot BOM chọn)
-Spring Web Services:       4.1.x (để Boot BOM chọn)
+Dev / production JDK:      21 (within Boot 3.5 published range)
+Spring Boot:               3.5.x (pin to supported patch)
+Spring Framework:          6.2.x (let Boot BOM choose)
+Spring Web Services:       4.1.x (let Boot BOM choose)
 Servlet container:         Tomcat 10.1 / Servlet 6.0
-Build tool:                Maven đủ mức yêu cầu, hoặc Gradle được hỗ trợ
-JAXB:                      jakarta.xml.bind.* (không phải javax.xml.bind.*)
+Build tool:                Maven meeting requirement, or supported Gradle
+JAXB:                      jakarta.xml.bind.* (not javax.xml.bind.*)
 ```
 
-**Bộ B — ứng dụng mới dựa trên Spring 7:**
+**Set B — new application based on Spring 7:**
 
 ```text
-JDK phát triển / production: 21 hoặc 25 sau kiểm thử
-Spring Boot:               4.2.x (chốt patch được hỗ trợ)
-Spring Framework:          7.1.x (để Boot BOM chọn)
-Spring Web Services:       5.1.x (để Boot BOM chọn)
+Dev / production JDK:      21 or 25 after testing
+Spring Boot:               4.2.x (pin to supported patch)
+Spring Framework:          7.1.x (let Boot BOM choose)
+Spring Web Services:       5.1.x (let Boot BOM choose)
 Servlet container:         Tomcat 11 / Servlet 6.1
-Build tool:                Maven đủ mức yêu cầu, hoặc Gradle phù hợp JDK
-JAXB:                      jakarta.xml.bind.*; kiểm tra tool sinh code
+Build tool:                Maven meeting requirement, or Gradle compatible with JDK
+JAXB:                      jakarta.xml.bind.*; verify codegen tool
 ```
 
-Các ví dụ không có nghĩa JDK 21 luôn là lựa chọn tốt nhất. Lựa chọn phụ thuộc tiêu chuẩn doanh nghiệp, bản vá bảo mật, thời gian hỗ trợ, hình ảnh container, công cụ giám sát và đặc biệt là khả năng tương thích với **hệ thống SOAP đối tác**.
+These examples do not mean JDK 21 is always the best choice. The selection depends on enterprise standards, security patches, support timelines, container images, monitoring tools, and especially compatibility with **partner SOAP systems**.
 
-## 4. Quy tắc chọn bộ phiên bản theo điều kiện dự án
+## 4. Rules for Choosing a Version Set Based on Project Constraints
 
-Trước khi mở Spring Initializr, trả lời các câu hỏi sau.
+Before opening Spring Initializr, answer the following questions.
 
-### 4.1. Dự án mới hay nâng cấp dự án cũ?
+### 4.1. New Project or Upgrading an Existing One?
 
-**Dự án mới** có thể ưu tiên một nhánh Boot mới còn được hỗ trợ nếu tất cả các dependency liên quan (JAXB codegen, SOAP library phía client, WSS4J, container triển khai, plugin build) đã tương thích. Với mốc tài liệu này, **Boot 4.2 + Spring Framework 7.1 + Spring-WS 5.1** là một bộ có quản lý dependency chính thức.
+**A new project** can prefer a newer supported Boot branch if all related dependencies (JAXB codegen, client-side SOAP library, WSS4J, deployment container, build plugins) are already compatible. At this documentation checkpoint, **Boot 4.2 + Spring Framework 7.1 + Spring-WS 5.1** is an officially managed dependency set.
 
-**Dự án đang hoạt động** cần đánh giá phạm vi thay đổi và chính sách hỗ trợ. Nếu hệ thống mới lên Spring Boot 3.5 và Servlet 6.0, việc nhảy ngay sang Boot 4.2 có thể kéo theo chuyển Servlet 6.1, cập nhật các API đã bị bỏ, rà soát Spring Security/WSS4J. Một bản nâng cấp có thể chia thành các chặng nhỏ, mỗi chặng có test SOAP contract và security.
+**An active project** must assess change scope and support policies. If the system recently moved to Spring Boot 3.5 and Servlet 6.0, jumping straight to Boot 4.2 may entail moving to Servlet 6.1, updating removed APIs, and auditing Spring Security/WSS4J. An upgrade can be split into small milestones, each backed by SOAP contract and security tests.
 
-### 4.2. JDK của tổ chức có giới hạn gì?
+### 4.2. Are There Organizational JDK Restrictions?
 
-Nếu doanh nghiệp chỉ cho chạy **Java 11**, các nhánh **Spring Boot 3.5 và 4.2 không phù hợp** vì yêu cầu tối thiểu là Java 17. Hai hướng cần bàn:
+If the enterprise only permits **Java 11**, the **Spring Boot 3.5 and 4.2 branches are unsuitable** because the minimum requirement is Java 17. Two paths should be discussed:
 
-1. Nâng Java runtime, toolchain và container để có thể sử dụng Spring hiện đại.
-2. Nếu không thể nâng, phải xử lý như một ràng buộc hệ thống legacy, có kế hoạch vận hành/bảo mật riêng và xem xét vòng đời hỗ trợ của stack cũ. Không coi việc tự ép version về thấp là một giải pháp an toàn cho dự án mới.
+1. Upgrade the Java runtime, toolchain, and containers so modern Spring can be used.
+2. If upgrading is not possible, treat it as a legacy system constraint with dedicated operational/security planning and review the support lifecycle of the older stack. Never treat forcing versions downward as a safe solution for a new project.
 
-Nếu doanh nghiệp cho Java 17/21/25, hãy chọn phiên bản **LTS đã được tổ chức chuẩn hóa**, xác định patch JDK và kiểm tra khả năng chạy trên tất cả môi trường. Java 21 và Java 25 là hai lựa chọn LTS thường được cân nhắc; không có yêu cầu mọi dự án phải chọn Java mới nhất chỉ vì Boot hỗ trợ.
+If the enterprise allows Java 17/21/25, pick an **organization-standardized LTS version**, specify the JDK patch, and verify runtime capability across all environments. Java 21 and Java 25 are two commonly considered LTS options; there is no requirement that every project pick the newest Java just because Boot supports it.
 
-### 4.3. Có yêu cầu về Servlet container và Jakarta EE không?
+### 4.3. Are There Servlet Container and Jakarta EE Requirements?
 
-Spring Boot 4.2 theo tài liệu hiện tại dùng **Servlet 6.1** và các server tương ứng như Tomcat 11. Các ứng dụng deploy trên application server do doanh nghiệp quản lý phải xác minh server **thực sự cung cấp Servlet API phù hợp**. Không nên compile theo Servlet 6.1 rồi triển khai lên container chỉ hỗ trợ Servlet 6.0 và hy vọng mọi API đều có sẵn.
+According to current documentation, Spring Boot 4.2 uses **Servlet 6.1** and corresponding servers such as Tomcat 11. Applications deployed as WARs to enterprise-managed application servers must verify that the server **actually provides the matching Servlet API**. Do not compile against Servlet 6.1, deploy to a container supporting only Servlet 6.0, and hope every API is available.
 
-Spring Boot 3.5 đi với nhánh Spring 6 và Tomcat 10.1 phổ biến. Nếu đối tác đang sử dụng proxy, servlet filter hoặc thư viện chỉ tương thích container cũ, cần đưa tương thích runtime vào quyết định chọn nhánh.
+Spring Boot 3.5 pairs with the Spring 6 branch and commonly Tomcat 10.1. If a partner or infrastructure uses proxies, servlet filters, or libraries only compatible with an older container, factor runtime compatibility into branch selection.
 
-### 4.4. Có thư viện bên thứ ba không nằm trong BOM?
+### 4.4. Are There Third-Party Libraries Outside the BOM?
 
-Lập danh sách:
+Make an inventory:
 
-- JAXB generator và JAXB runtime.
-- SOAP client library, WS-Addressing, SAAJ/MessageFactory tùy stack.
-- WSS4J, Apache Santuario XML Security, provider crypto.
-- HTTP transport/TLS client, Apache HttpClient nếu dùng.
-- Plugin Maven/Gradle sinh class XSD/WSDL.
-- Công cụ test SOAP: Spring-WS Test, SOAPUI, CXF client hoặc hệ thống test đối tác.
-- Thư viện nội bộ có import `javax.*` hoặc phụ thuộc Spring 5/6.
+- JAXB generator and JAXB runtime.
+- SOAP client library, WS-Addressing, SAAJ/MessageFactory depending on stack.
+- WSS4J, Apache Santuario XML Security, crypto providers.
+- HTTP transport/TLS client, Apache HttpClient if used.
+- Maven/Gradle plugins for generating classes from XSD/WSDL.
+- SOAP testing tools: Spring-WS Test, SoapUI, CXF client, or partner test harnesses.
+- Internal libraries importing `javax.*` or depending on Spring 5/6.
 
-Với từng dependency **không được Boot quản lý**, cần xem release notes, Java/Jakarta baseline, transitive dependencies, hỗ trợ version và phản hồi từ bài kiểm thử tích hợp. Đó là lý do phải chọn **cả bộ**, không chỉ chọn số lớn nhất của từng thư viện.
+For each dependency **not managed by Boot**, review release notes, Java/Jakarta baseline, transitive dependencies, version support, and integration test feedback. That is why you must pick **the entire set**, not just the highest version number of each library.
 
-## 5. Quan hệ Boot BOM — Framework — Spring-WS
+## 5. Boot BOM — Framework — Spring-WS Relationship
 
-### 5.1. BOM là gì?
+### 5.1. What Is a BOM?
 
-**BOM (Bill of Materials)** là danh sách phiên bản dependency được framework phát hành để các thư viện hoạt động theo một tập thống nhất. Trong ứng dụng Spring Boot, BOM quản lý các phiên bản phổ biến của:
+A **BOM (Bill of Materials)** is a dependency version list published by a framework so libraries operate as a unified set. In a Spring Boot application, the BOM manages common versions of:
 
-- Spring Framework modules như `spring-core`, `spring-context`, `spring-webmvc`.
-- Spring Web Services modules như `spring-ws-core`, `spring-ws-security` và `spring-ws-test`.
-- Nhiều thư viện hỗ trợ khác như logging, JAXB/Jakarta, test, validation và runtime liên quan.
+- Spring Framework modules such as `spring-core`, `spring-context`, `spring-webmvc`.
+- Spring Web Services modules such as `spring-ws-core`, `spring-ws-security`, and `spring-ws-test`.
+- Many supporting libraries such as logging, JAXB/Jakarta, testing, validation, and related runtimes.
 
-Maven parent `spring-boot-starter-parent` nhập cơ chế dependency management của Boot. Với Gradle, có thể dùng Spring Dependency Management Plugin hoặc Gradle native `platform` để áp BOM. Khi có BOM phù hợp, dependency được quản lý **không cần ghi số phiên bản từng artifact**.
+The Maven parent `spring-boot-starter-parent` imports Boot's dependency management mechanism. With Gradle, you can use the Spring Dependency Management Plugin or Gradle native `platform` to apply the BOM. With the right BOM in place, managed dependencies **do not require specifying individual artifact versions**.
 
-Ví dụ khai báo hợp lý dưới Maven parent Boot:
+Example of clean declarations under the Boot Maven parent:
 
 ```xml
 <dependency>
@@ -181,31 +181,31 @@ Ví dụ khai báo hợp lý dưới Maven parent Boot:
     <artifactId>spring-boot-starter-webservices</artifactId>
 </dependency>
 
-<!-- Chỉ bổ sung nếu dự án cần xử lý WS-Security -->
+<!-- Add only if the project needs WS-Security processing -->
 <dependency>
     <groupId>org.springframework.ws</groupId>
     <artifactId>spring-ws-security</artifactId>
 </dependency>
 ```
 
-Trong ví dụ Boot 4.2, BOM tự quản lý `spring-ws-security` phiên bản cùng dòng `spring-ws-core`. Không cần khai báo `<version>5.1.0</version>` cho mỗi thư viện.
+In the Boot 4.2 example, the BOM automatically manages `spring-ws-security` at the same line version as `spring-ws-core`. You do not need to declare `<version>5.1.0</version>` on each library.
 
-### 5.2. Quy tắc tránh phiên bản chồng chéo
+### 5.2. Rules to Avoid Overlapping Versions
 
-**Được khuyến nghị:**
+**Recommended:**
 
 ```text
-Chọn Spring Boot 4.2.x
-    -> Import BOM đúng bản Boot
-        -> Dùng starter webservices của Boot 4
-            -> Nếu cần, thêm spring-ws-security không khai báo version
-                -> Kiểm tra resolved dependency tree
+Choose Spring Boot 4.2.x
+    -> Import matching Boot BOM
+        -> Use Boot 4 webservices starter
+            -> If needed, add spring-ws-security without declaring a version
+                -> Inspect the resolved dependency tree
 ```
 
-**Cần điều tra trước khi sử dụng:**
+**Needs investigation before use:**
 
 ```xml
-<!-- Ví dụ rủi ro: ép Framework 6 vào ứng dụng Boot 4.2 / Framework 7 -->
+<!-- Risky example: forcing Framework 6 into a Boot 4.2 / Framework 7 app -->
 <dependency>
     <groupId>org.springframework</groupId>
     <artifactId>spring-context</artifactId>
@@ -213,10 +213,10 @@ Chọn Spring Boot 4.2.x
 </dependency>
 ```
 
-Hoặc:
+Or:
 
 ```xml
-<!-- Ví dụ rủi ro: ép Spring-WS 4.1 vào Boot 4.2 quản lý Spring-WS 5.1 -->
+<!-- Risky example: forcing Spring-WS 4.1 into Boot 4.2 which manages Spring-WS 5.1 -->
 <dependency>
     <groupId>org.springframework.ws</groupId>
     <artifactId>spring-ws-core</artifactId>
@@ -224,78 +224,78 @@ Hoặc:
 </dependency>
 ```
 
-Bản thân Maven có thể **resolve** được các dependency như vậy nhưng tính đúng đắn của runtime không được bảo đảm. Không lấy “lệnh `mvn package` thành công” làm bằng chứng bộ dependency đã tương thích với SOAP, JAXB, security và Servlet container.
+Maven itself may still **resolve** such dependencies, yet runtime correctness is not guaranteed. Do not take "`mvn package` succeeded" as proof that the dependency set is compatible with SOAP, JAXB, security, and the Servlet container.
 
-**Không nhất thiết mọi version phải trùng nhau về số.** Boot `4.2`, Spring Framework `7.1` và Spring-WS `5.1` là các project có **quy tắc đánh số khác nhau**. Câu hỏi đúng là “BOM/ma trận hỗ trợ phiên bản nào?”, không phải “sao không phải 4.2 cho cả ba?”.
+**Version numbers do not have to match across projects.** Boot `4.2`, Spring Framework `7.1`, and Spring-WS `5.1` are separate projects with **different versioning schemes**. The right question is "Which versions does the BOM/matrix support?", not "Why aren't all three 4.2?".
 
-## 6. JDK: phân biệt môi trường chạy build, biên dịch và production
+## 6. JDK: Distinguishing Build Runtime, Compilation, and Production
 
-Một dự án có thể gặp ít nhất **bốn giá trị Java**:
+A project may encounter at least **four Java values**:
 
-1. **Java của shell/IDE**: kết quả `java -version` trên máy lập trình.
-2. **JDK đang chạy Maven hoặc Gradle**: kiểm tra `mvn -version` hoặc `./gradlew --version`. Nó có thể khác Java ở terminal nếu IDE/toolchain đặt riêng.
-3. **JDK và release target dùng để biên dịch**: ví dụ biên dịch trên JDK 21 nhưng tạo bytecode và giới hạn API theo Java 17 bằng `--release 17`.
-4. **JVM production**: phiên bản trong Docker image, VM hoặc application server thực sự khởi động ứng dụng.
+1. **Shell/IDE Java**: output of `java -version` on the developer machine.
+2. **JDK running Maven or Gradle**: check `mvn -version` or `./gradlew --version`. It can differ from terminal Java if the IDE/toolchain sets it separately.
+3. **JDK and release target used to compile**: e.g., compiling on JDK 21 while producing bytecode and restricting APIs to Java 17 via `--release 17`.
+4. **Production JVM**: the version inside the Docker image, VM, or application server actually starting the application.
 
-**Tương thích là giao của tất cả điều kiện**: Boot, Spring-WS, plugin build, Gradle/Maven runtime, SOAP library và JVM production.
+**Compatibility is the intersection of all conditions**: Boot, Spring-WS, build plugins, Gradle/Maven runtime, SOAP libraries, and the production JVM.
 
-### 6.1. Kiểm tra môi trường
+### 6.1. Checking the Environment
 
 ```bash
 java -version
 javac -version
 mvn -version
 
-# Nếu dùng Gradle Wrapper:
+# If using Gradle Wrapper:
 ./gradlew --version
 ```
 
-Trên Windows PowerShell, có thể chạy `.\gradlew.bat --version` hoặc `.\mvnw.cmd -version` nếu wrapper được tạo; cú pháp lệnh phù hợp với shell đang dùng.
+On Windows PowerShell, you can run `.\gradlew.bat --version` or `.\mvnw.cmd -version` if the wrapper was generated; adapt command syntax to your shell.
 
-### 6.2. Java toolchain không thay thế kiểm tra build-tool runtime
+### 6.2. Java Toolchains Do Not Replace Checking Build-Tool Runtime
 
-Giả sử chọn Java 25 cho ứng dụng, nhưng dùng **Gradle 8.14** chạy trên Java 25. Mặc dù Boot 4.2 hỗ trợ Gradle 8.14+ và hỗ trợ Java 25, **Gradle 8.14 không được liệt kê là có thể chạy trên Java 25** trong ma trận Gradle. Theo tài liệu Gradle hiện hành, chạy Gradle trên Java 25 cần **Gradle 9.1.0+**.
+Suppose you choose Java 25 for the application, but use **Gradle 8.14** running on Java 25. Even though Boot 4.2 supports Gradle 8.14+ and supports Java 25, **Gradle 8.14 is not listed as able to run on Java 25** in Gradle's matrix. Per current Gradle documentation, running Gradle on Java 25 requires **Gradle 9.1.0+**.
 
-Cần xét đồng thời:
+Consider all of these simultaneously:
 
 ```text
-Spring Boot ↔ phiên bản Gradle có hỗ trợ
-Gradle       ↔ JDK dùng để chạy Gradle
-Java plugin  ↔ JDK toolchain dùng để compile/test
-Application  ↔ JDK dùng để chạy production
+Spring Boot  ↔ supported Gradle version
+Gradle       ↔ JDK used to run Gradle
+Java plugin  ↔ JDK toolchain used to compile/test
+Application  ↔ JDK used to run in production
 ```
 
-Ví dụ bộ nhất quán với Boot 4.2:
+Example of a consistent set with Boot 4.2:
 
 ```text
 Boot:                4.2.0
-Gradle wrapper:      9.1+ (nếu muốn chạy Gradle trên JDK 25)
+Gradle wrapper:      9.1+ (if running Gradle itself on JDK 25)
 Gradle daemon JVM:   25
 Java toolchain:      25
-Production JVM:      25 (cùng patch level được quản lý)
+Production JVM:      25 (same managed patch level)
 ```
 
-Hoặc dùng Gradle 8.14 với **Gradle daemon chạy JDK 21**, Java toolchain 21 và JVM production 21. Quyết định cuối cùng cần theo ma trận Gradle và chính sách tổ chức; Gradle còn phân biệt **chạy build tool** với **biên dịch/test bằng toolchain**.
+Alternatively, use Gradle 8.14 with **Gradle daemon running JDK 21**, Java toolchain 21, and production JVM 21. Final choices must follow the Gradle matrix and organizational policy; Gradle separates **running the build tool** from **compiling/testing via toolchains**.
 
-Nguồn: [Gradle — Compatibility Matrix](https://docs.gradle.org/current/userguide/compatibility.html).
+Source: [Gradle — Compatibility Matrix](https://docs.gradle.org/current/userguide/compatibility.html).
 
-### 6.3. Vì sao nên chốt JDK patch level?
+### 6.3. Why Pin the JDK Patch Level?
 
-Khác với Java major (17/21/25), số **patch** của JDK ảnh hưởng đến bản vá bảo mật, TLS, truststore, xử lý crypto và runtime. Trong tích hợp SOAP có WS-Security, XML Signature và chứng chỉ, cập nhật bản vá JDK là nhiệm vụ vận hành quan trọng.
+Unlike the Java major version (17/21/25), the JDK **patch** number affects security fixes, TLS, truststores, crypto handling, and runtime behavior. In SOAP integrations with WS-Security, XML Signature, and certificates, keeping JDK patches updated is a critical operational task.
 
-Hãy ghi cả:
+Record all of the following:
 
-- Java major và distribution được phê duyệt (ví dụ Temurin hoặc distribution doanh nghiệp hỗ trợ).
-- Patch level cụ thể hoặc chính sách patch theo đợt.
-- JDK trong CI/build image, local development và production.
-- Danh sách algorithm/TLS/chứng chỉ bị chính sách JDK từ chối, nếu có.
-- Ngày đánh giá lại và kết quả kiểm thử khi thay patch.
+- Approved Java major version and distribution (e.g., Temurin or enterprise-supported distribution).
+- Specific patch level or scheduled patch policy.
+- JDK in CI/build images, local development, and production.
+- List of algorithms/TLS versions/certificates disabled by JDK security policy, if any.
+- Re-evaluation date and test results whenever changing patches.
 
-Không đưa private key hoặc mật khẩu keystore vào tài liệu lựa chọn phiên bản.
+Do not put private keys or keystore passwords into version selection documents.
 
-## 7. Maven: tạo một bộ Spring Boot 4.2 nhất quán
+## 7. Maven: Creating a Consistent Spring Boot 4.2 Setup
 
-Ví dụ cho **dự án mới** dùng Spring Boot **4.2.0**, Java **21**, Spring-WS **5.1** theo BOM:
+Example for a **new project** using Spring Boot **4.2.0**, Java **21**, and Spring-WS **5.1** via BOM:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -323,13 +323,13 @@ Ví dụ cho **dự án mới** dùng Spring Boot **4.2.0**, Java **21**, Spring
     </properties>
 
     <dependencies>
-        <!-- Boot 4: starter cho Spring Web Services -->
+        <!-- Boot 4: starter for Spring Web Services -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-webservices</artifactId>
         </dependency>
 
-        <!-- Bổ sung khi ứng dụng cần WS-Security/WSS4J -->
+        <!-- Add when the application needs WS-Security/WSS4J -->
         <dependency>
             <groupId>org.springframework.ws</groupId>
             <artifactId>spring-ws-security</artifactId>
@@ -353,20 +353,20 @@ Ví dụ cho **dự án mới** dùng Spring Boot **4.2.0**, Java **21**, Spring
 </project>
 ```
 
-Ví dụ này minh họa **cách quản lý phiên bản**, không triển khai đầy đủ WSDL/XSD, JAXB generated classes, truststore hoặc chính sách xác minh WS-Security. Chỉ thêm `spring-ws-security` khi thật sự cần chức năng đó; một ứng dụng demo không dùng bảo mật thông điệp có thể bỏ dependency này.
+This example demonstrates **version management**, not a full implementation of WSDL/XSD, JAXB generated classes, truststores, or WS-Security verification policies. Only add `spring-ws-security` when that capability is truly needed; a demo application without message-level security can omit this dependency.
 
-Các điểm cần quan sát:
+Key points to observe:
 
-- `parent` quản lý dependency nên **không cần** khai báo `spring-framework` và `spring-ws-core` version bằng tay.
-- Chọn **`spring-boot-starter-webservices`** trên Boot 4.2. Tên cũ `spring-boot-starter-web-services` vẫn có thể tồn tại dưới dạng tương thích nhưng được đánh dấu **deprecated**; ví dụ mới nên dùng tên được khuyến nghị.
-- Java 21 nằm trong dải Boot 4.2 hỗ trợ. Nếu đổi sang Java 25, phải cập nhật CI, production JDK và build tool như đã phân tích.
-- `spring-boot-starter-webservices-test` hỗ trợ nhóm thư viện test cho Spring Web Services ở Boot 4; còn yêu cầu thử nghiệm bảo mật thực tế phải có cấu hình/test data phù hợp.
+- `parent` manages dependencies, so **there is no need** to manually specify `spring-framework` and `spring-ws-core` versions.
+- Choose **`spring-boot-starter-webservices`** on Boot 4.2. The older name `spring-boot-starter-web-services` may still exist for compatibility but is marked **deprecated**; new examples should use the recommended name.
+- Java 21 falls within Boot 4.2's supported range. If switching to Java 25, update CI, production JDK, and build tools as analyzed earlier.
+- `spring-boot-starter-webservices-test` provides test libraries for Spring Web Services in Boot 4; real security testing still requires proper configuration and test data.
 
-Nếu doanh nghiệp dùng một Maven parent riêng (không kế thừa Boot parent), có thể dùng **`spring-boot-dependencies` BOM trong `dependencyManagement`** và cấu hình plugin riêng. Không được khai báo đồng thời các dependency management chồng nhau mà không hiểu thứ tự ưu tiên và chiến lược override.
+If an enterprise uses a custom Maven parent (instead of inheriting Boot's parent), you can import the **`spring-boot-dependencies` BOM inside `dependencyManagement`** and configure plugins separately. Do not declare overlapping dependency management blocks simultaneously without understanding precedence and override strategy.
 
-### 7.1. Maven Wrapper và kết quả resolve
+### 7.1. Maven Wrapper and Resolution Output
 
-Từ thư mục dự án có Maven Wrapper:
+From a project directory with Maven Wrapper:
 
 ```bash
 ./mvnw -version
@@ -375,25 +375,25 @@ Từ thư mục dự án có Maven Wrapper:
 ./mvnw package
 ```
 
-Trong PowerShell trên Windows có thể dùng `.\mvnw.cmd` với các tham số tương tự. Kiểm tra cây dependency tìm:
+In Windows PowerShell, you can use `.\mvnw.cmd` with the same arguments. Inspect the dependency tree for:
 
-- Có một tập phiên bản Spring Framework hợp lý cho Boot 4.2 (`7.1.x` của BOM).
-- `spring-ws-core` và `spring-ws-security` cùng nhánh do Boot quản lý (`5.1.x` theo mốc).
-- Không có `spring-context:6.x` hoặc `spring-ws-core:4.x` bị kéo vào do khai báo trực tiếp/cấu hình override.
-- Servlet/Jakarta API và thư viện JAXB/WSS4J không bị lẫn thế hệ ngoài ý định.
+- A coherent Spring Framework version set for Boot 4.2 (`7.1.x` from the BOM).
+- `spring-ws-core` and `spring-ws-security` on the same Boot-managed branch (`5.1.x` at this checkpoint).
+- No `spring-context:6.x` or `spring-ws-core:4.x` pulled in by direct declarations or override configs.
+- No unintended generational mismatch across Servlet/Jakarta APIs and JAXB/WSS4J libraries.
 
-Để thu hẹp cây dependency, Maven Dependency Plugin hỗ trợ tham số lọc, ví dụ:
+To narrow down the dependency tree, the Maven Dependency Plugin supports filtering parameters, for example:
 
 ```bash
 ./mvnw dependency:tree "-Dincludes=org.springframework.ws:*"
 ./mvnw dependency:tree "-Dincludes=org.springframework:*"
 ```
 
-Chỉ đọc `dependency:tree` chưa đủ chứng minh mọi hành vi SOAP đúng, nhưng giúp phát hiện sớm nhiều xung đột classpath.
+Reading `dependency:tree` alone is not enough to prove all SOAP behaviors are correct, but it catches many classpath conflicts early.
 
-## 8. Gradle: dùng BOM và toolchain cùng bộ phiên bản
+## 8. Gradle: Using BOM and Toolchain with the Same Version Set
 
-Đối với dự án chọn Spring Boot **4.2.0**, có thể dùng **Gradle Groovy DSL** và quản lý version qua Gradle native `platform`.
+For a project choosing Spring Boot **4.2.0**, you can use **Gradle Groovy DSL** and manage versions through Gradle's native `platform`.
 
 ```groovy
 plugins {
@@ -415,7 +415,7 @@ repositories {
 }
 
 dependencies {
-    // Sử dụng BOM Boot cho cả runtime và test.
+    // Use Boot BOM for both runtime and test.
     implementation platform('org.springframework.boot:spring-boot-dependencies:4.2.0')
     testImplementation platform('org.springframework.boot:spring-boot-dependencies:4.2.0')
 
@@ -430,17 +430,17 @@ tasks.named('test') {
 }
 ```
 
-Đoạn trên chọn **một cách** quản lý dependency bằng Gradle native platform. Một cấu hình khác dùng **`io.spring.dependency-management` plugin** có thể nhập BOM từ Boot; khi đó không cần lặp lại `platform(...)` như ví dụ. Chọn một cách rõ ràng để dễ đọc cây phụ thuộc và tránh hai nguồn version kiểm soát cùng một artifact.
+The snippet above chooses **one approach** to dependency management via Gradle native platform. An alternative setup uses the **`io.spring.dependency-management` plugin** to import Boot's BOM; in that case, repeating `platform(...)` as shown is unnecessary. Pick one clear approach so the dependency graph stays readable and you avoid two version sources controlling the same artifact.
 
-### 8.1. Lưu ý quan trọng với Gradle
+### 8.1. Important Notes for Gradle
 
-- **Java toolchain 21** quyết định JDK dùng để biên dịch/test theo cấu hình, nhưng không nhất thiết là JVM chạy chính Gradle daemon.
-- Build script giả định Gradle Wrapper thuộc một phiên bản Boot 4.2 hỗ trợ (Gradle 8.14+ hoặc 9.x), và JVM chạy Gradle cũng tương thích với release Gradle đó.
-- Nếu nâng Java lên 25 và cho Gradle **chạy trên JDK 25**, hãy chọn Gradle **9.1+** theo ma trận Gradle; không chỉ đổi `JavaLanguageVersion.of(21)` sang `of(25)` rồi bỏ qua wrapper.
-- Chỉ thêm starter/thư viện thật cần thiết; `spring-boot-starter-webservices` cung cấp tích hợp SOAP, không cần thêm một starter REST chỉ để dùng SOAP.
-- Nếu quy trình công ty dùng BOM quản lý tập trung, phải kiểm tra nguồn BOM cuối cùng và cách Gradle chọn version khi có conflict.
+- **Java toolchain 21** determines the JDK used to compile/test as configured, not necessarily the JVM running the Gradle daemon itself.
+- The build script assumes the Gradle Wrapper uses a version supported by Boot 4.2 (Gradle 8.14+ or 9.x), and that the JVM running Gradle is compatible with that Gradle release.
+- If upgrading Java to 25 and having Gradle **run on JDK 25**, pick Gradle **9.1+** per the Gradle matrix; do not just change `JavaLanguageVersion.of(21)` to `of(25)` and ignore the wrapper.
+- Only add needed starters/libraries; `spring-boot-starter-webservices` provides SOAP integration, so you do not need to add a REST starter just to use SOAP.
+- If company processes use a centrally managed BOM, verify the final BOM source and how Gradle resolves version conflicts.
 
-### 8.2. Kiểm tra dependency với Gradle
+### 8.2. Checking Dependencies with Gradle
 
 ```bash
 ./gradlew --version
@@ -450,11 +450,11 @@ tasks.named('test') {
 ./gradlew test
 ```
 
-Trong Windows PowerShell: `.\gradlew.bat`. Lệnh `dependencyInsight` giúp tìm vì sao một phiên bản được chọn và có dependency nào yêu cầu bản khác; rất hữu ích khi bảo trì dự án tích hợp nhiều SOAP client libraries.
+In Windows PowerShell: `.\gradlew.bat`. The `dependencyInsight` command reveals why a version was selected and which dependency requested another version; this is very helpful when maintaining projects integrating multiple SOAP client libraries.
 
-## 9. Dự án Spring Boot 3.5 dùng starter nào?
+## 9. Which Starter Does a Spring Boot 3.5 Project Use?
 
-Nếu chọn **Boot 3.5.x**, Starter Web Services được tài liệu nhánh đó gọi là **`spring-boot-starter-web-services`** (có dấu gạch nối giữa `web` và `services`). Ví dụ khai báo:
+If choosing **Boot 3.5.x**, the Web Services starter is named **`spring-boot-starter-web-services`** (with a hyphen between `web` and `services`) in that branch's documentation. Example declaration:
 
 ```xml
 <parent>
@@ -476,26 +476,26 @@ Nếu chọn **Boot 3.5.x**, Starter Web Services được tài liệu nhánh đ
 </dependencies>
 ```
 
-Đây là **đoạn trích** của `pom.xml`, không phải POM hoàn chỉnh đứng độc lập. Với Boot 3.5.16, dependency coordinates chính thức được đối chiếu cho `spring-ws-core`, `spring-ws-security` là **4.1.4**. Nếu cần, khai báo `spring-ws-security` không gắn version để BOM xử lý.
+This is a **snippet** of `pom.xml`, not a complete standalone POM. With Boot 3.5.16, the verified official dependency coordinate for `spring-ws-core` and `spring-ws-security` is **4.1.4**. If needed, declare `spring-ws-security` without a version so the BOM handles it.
 
-**Khi nâng cấp từ Boot 3.5 sang 4.2**, tên starter **được khuyến nghị** đổi từ `spring-boot-starter-web-services` sang `spring-boot-starter-webservices`. Đây là một thay đổi thư viện cấp build, độc lập với cấu trúc XML của WSDL/XSD, nhưng có thể khiến khởi tạo dự án lỗi nếu copy nhầm artifact cũ từ tài liệu ở nhánh khác.
+**When upgrading from Boot 3.5 to 4.2**, the **recommended** starter name changes from `spring-boot-starter-web-services` to `spring-boot-starter-webservices`. This is a build-level library change independent of WSDL/XSD XML structure, though copying an old artifact name from another branch's documentation can cause project initialization errors.
 
-Tham khảo: [Spring Boot 3.5 — Web Services](https://docs.spring.io/spring-boot/3.5/reference/io/webservices.html) và [Spring Boot hiện hành — Web Services](https://docs.spring.io/spring-boot/reference/io/webservices.html).
+References: [Spring Boot 3.5 — Web Services](https://docs.spring.io/spring-boot/3.5/reference/io/webservices.html) and [Current Spring Boot — Web Services](https://docs.spring.io/spring-boot/reference/io/webservices.html).
 
-## 10. Jakarta EE và JAXB: điểm gãy thường gặp khi nâng cấp
+## 10. Jakarta EE and JAXB: Common Breakpoints During Upgrades
 
-### 10.1. Từ javax sang jakarta
+### 10.1. From javax to jakarta
 
-Các hệ thống Java EE cũ thường có code:
+Older Java EE systems often contain code like:
 
 ```java
-// Ví dụ trong dự án cũ
+// Example in legacy project
 import javax.xml.bind.JAXBElement;
 import javax.xml.bind.annotation.XmlRootElement;
 import javax.servlet.http.HttpServletRequest;
 ```
 
-Những hệ thống Spring Framework 6+/Boot 3+ dùng các API Jakarta tương ứng:
+Spring Framework 6+/Boot 3+ systems use the corresponding Jakarta APIs:
 
 ```java
 import jakarta.xml.bind.JAXBElement;
@@ -503,102 +503,102 @@ import jakarta.xml.bind.annotation.XmlRootElement;
 import jakarta.servlet.http.HttpServletRequest;
 ```
 
-Đây là chuyển đổi namespace **API Java**, không có nghĩa namespace XML của các schema nghiệp vụ phải đổi từ `urn:example:orders:v1` thành thứ khác.
+This is a **Java API namespace** transition; it does not mean business schema XML namespaces must change from `urn:example:orders:v1` to something else.
 
-**Lỗi phổ biến:** file XSD không đổi nhưng lớp Java sinh ra từ XSD vẫn import `javax.xml.bind.annotation.*` vì công cụ codegen quá cũ. Khi đưa vào Boot 4, project có thể không biên dịch hoặc phát sinh mismatch runtime. Phải nâng plugin/codegen JAXB phù hợp với Jakarta, **sinh lại nguồn Java**, rồi kiểm tra XML namespace, element name và marshalling.
+**Common error:** the XSD file is unchanged, yet Java classes generated from the XSD still import `javax.xml.bind.annotation.*` because the codegen tool is too old. When moved to Boot 4, the project may fail to compile or suffer runtime mismatches. Upgrade the JAXB plugin/codegen to one compatible with Jakarta, **regenerate the Java sources**, then verify XML namespaces, element names, and marshalling.
 
-### 10.2. Java 17+ không còn JAXB như một phần mặc định của JDK
+### 10.2. Java 17+ No Longer Includes JAXB in the Default JDK
 
-JAXB đã bị tách khỏi JDK trong các phiên bản Java hiện đại. Khi dùng Java 17/21/25, đừng giả định chỉ có JDK là đủ để tạo `JAXBContext`.
+JAXB was removed from the JDK in modern Java releases. When using Java 17/21/25, do not assume the JDK alone is enough to instantiate `JAXBContext`.
 
-- **API JAXB** như `jakarta.xml.bind.JAXBContext` cần có ở classpath.
-- **Runtime JAXB provider** phải thực thi marshalling/unmarshalling.
-- **Code generation** (xjc hoặc Maven/Gradle plugin) là thành phần build riêng, có thể cần phiên bản tương thích Jakarta và JDK hiện tại.
-- Starter/BOM có thể quản lý hoặc kéo một số dependencies; cần **kiểm tra dependency tree thực tế** trước khi tự thêm nhiều phiên bản.
+- **JAXB API** such as `jakarta.xml.bind.JAXBContext` must be on the classpath.
+- **JAXB runtime provider** must perform marshalling/unmarshalling.
+- **Code generation** (`xjc` or a Maven/Gradle plugin) is a separate build component that may require a version compatible with Jakarta and the current JDK.
+- Starters/BOMs may manage or pull in some dependencies; **inspect the actual dependency tree** before manually adding multiple versions.
 
-Bài học này chưa xây dựng toàn bộ plugin sinh JAXB để không khóa vào một phiên bản codegen cụ thể. Khi triển khai, chọn plugin được duy trì tương thích với Java/Jakarta của nhánh Boot đã chốt và dùng integration tests để xác nhận class sinh ra đọc/ghi XML đúng XSD.
+This lesson does not lock in a full JAXB generation plugin setup to avoid tying you to one specific codegen version. When implementing, select a maintained plugin compatible with the Java/Jakarta level of your chosen Boot branch and use integration tests to verify that generated classes read/write XML conforming to the XSD.
 
-### 10.3. Spring Framework 7 và Jakarta EE 11
+### 10.3. Spring Framework 7 and Jakarta EE 11
 
-Spring Framework 7 / Boot 4 dùng baseline **Jakarta EE 11** và **Servlet 6.1** theo tài liệu release/migration. Điều này có thể ảnh hưởng:
+Spring Framework 7 / Boot 4 targets **Jakarta EE 11** and **Servlet 6.1** as its baseline per release/migration documentation. This can affect:
 
-- Servlet container khi deploy WAR.
-- Filter và Servlet API do thư viện bên ngoài sử dụng.
-- Bean Validation, JPA, JMS và các API Jakarta khác nếu dự án SOAP kết hợp các phần đó.
-- Thư viện có phụ thuộc transitive vào Servlet/Jakarta thế hệ cũ.
-- API bị deprecate/loại bỏ khi nâng major Spring.
+- The Servlet container when deploying WARs.
+- Filters and Servlet APIs used by external libraries.
+- Bean Validation, JPA, JMS, and other Jakarta APIs if the SOAP project integrates with them.
+- Libraries with transitive dependencies on older Servlet/Jakarta generations.
+- APIs deprecated or removed when bumping Spring major versions.
 
-Vì thế **không chỉ** nhìn version Spring-WS. Một SOAP endpoint chạy thành công trên local embedded Tomcat nhưng deploy WAR lên application server khác vẫn cần kiểm tra compatibility ở runtime đó.
+Therefore, **do not** look only at the Spring-WS version. A SOAP endpoint that runs fine on local embedded Tomcat still needs runtime compatibility checks when deployed as a WAR to another application server.
 
-## 11. SOAP, XML và WS-Security có thêm ràng buộc phiên bản nào?
+## 11. What Additional Version Constraints Do SOAP, XML, and WS-Security Impose?
 
-Dù chọn đúng Boot BOM, các tính năng tích hợp doanh nghiệp vẫn cần kiểm chứng riêng.
+Even with the right Boot BOM chosen, enterprise integration capabilities still need dedicated verification.
 
-### 11.1. XSD/WSDL không tự đổi khi nâng Spring
+### 11.1. XSD/WSDL Should Not Change Just Because Spring Upgraded
 
-Nếu Spring-WS nâng từ 4.1 lên 5.1, XML Schema/WSDL đã được đối tác thỏa thuận **không nên tự đổi** chỉ vì thư viện Java đổi version. Hãy kiểm tra:
+If Spring-WS upgrades from 4.1 to 5.1, XML Schemas/WSDLs already agreed upon with partners **should not silently change** simply because a Java library changed version. Verify:
 
-- WSDL public còn đúng namespace, `wsdl:portType`, `binding`, `service`, `soap:address`.
-- Endpoint mapping còn khớp `@PayloadRoot(namespace, localPart)`.
-- JAXB classes marshal/unmarshal cùng global element và kiểu dữ liệu.
-- SOAP 1.1/1.2 message factory, `Content-Type` và SOAPAction phù hợp hợp đồng.
-- SOAP Fault code, fault detail và status HTTP còn đúng thỏa thuận.
+- Public WSDL still has the exact namespace, `wsdl:portType`, `binding`, `service`, and `soap:address`.
+- Endpoint mappings still match `@PayloadRoot(namespace, localPart)`.
+- JAXB classes marshal/unmarshal the same global elements and data types.
+- SOAP 1.1/1.2 message factory, `Content-Type`, and SOAPAction match the contract.
+- SOAP Fault codes, fault details, and HTTP statuses still comply with the agreement.
 
-Một thay đổi dependency có thể ảnh hưởng đến **serialization XML** (thứ tự, namespace prefix, nil, thời gian) ngay cả khi Java method giữ nguyên. Cần kiểm thử bằng payload mẫu và client thực.
+A dependency change can affect **XML serialization** (element order, namespace prefixes, `xsi:nil`, date/time formats) even when Java methods remain identical. Test with sample payloads and real clients.
 
-### 11.2. Security stack là hệ phụ thuộc riêng
+### 11.2. Security Stack Is Its Own Dependency Subsystem
 
-Nếu dịch vụ dùng Spring-WS `Wss4jSecurityInterceptor` hoặc cơ chế tương ứng, hãy kiểm tra:
+If the service uses Spring-WS `Wss4jSecurityInterceptor` or an equivalent mechanism, verify:
 
-- Spring-WS Security module cùng nhánh với Spring-WS Core.
-- Phiên bản WSS4J và thư viện XML Signature/XML Encryption được dependency management lựa chọn.
-- JDK crypto provider và chính sách thuật toán; cấu hình chứng chỉ/keystore/truststore.
-- Hỗ trợ xác minh và tạo **UsernameToken**, **Timestamp**, **Signature**, **Encryption** theo profile đối tác.
-- Hành vi khi thiếu header bắt buộc, chứng chỉ không tin cậy, chữ ký sai hoặc timestamp hết hạn.
-- Cơ chế parser an toàn chống XXE, external entity, entity expansion, signature wrapping và tải XML quá lớn.
+- The Spring-WS Security module matches the Spring-WS Core branch.
+- WSS4J and XML Signature/XML Encryption library versions selected by dependency management.
+- JDK crypto providers and algorithm policies; certificate/keystore/truststore configurations.
+- Support for verifying and generating **UsernameToken**, **Timestamp**, **Signature**, and **Encryption** per partner profiles.
+- Behavior when a required header is missing, a certificate is untrusted, a signature is invalid, or a timestamp is expired.
+- Secure parser settings protecting against XXE, external entities, entity expansion, signature wrapping, and oversized XML payloads.
 
-Không dùng `mustUnderstand` như một phép kiểm tra bảo mật. Nó thể hiện nghĩa vụ xử lý SOAP Header; tính hợp lệ của chữ ký/token vẫn phải được xác minh bởi security stack đã cấu hình.
+Do not treat `mustUnderstand` as a security check. It expresses an obligation to process a SOAP Header; signature/token validity must still be verified by the configured security stack.
 
-### 11.3. SOAP client library có thể là nút thắt nâng cấp
+### 11.3. SOAP Client Libraries Can Become an Upgrade Bottleneck
 
-Bên server dùng Spring-WS 5.1 nhưng đối tác có thể dùng CXF, Axis, JAX-WS/Jakarta XML WS hoặc SDK riêng. **Hai phía không cần chạy cùng phiên bản thư viện Java**. Điều kiện là trao đổi **SOAP/WSDL/XSD/WS-Security** tương thích.
+The server may use Spring-WS 5.1 while partners use CXF, Axis, JAX-WS/Jakarta XML WS, or custom SDKs. **Both sides do not need to run the same Java library version.** The requirement is compatible **SOAP/WSDL/XSD/WS-Security** exchange.
 
-Phải kiểm thử đúng các trường hợp:
+Explicitly test:
 
-- WSDL import và XSD schema được tải bằng client generator.
-- Request và response XML đúng QName, schema và SOAP version.
-- Header bắt buộc, SOAPAction, WS-Addressing nếu có.
-- TLS/mTLS, thuật toán ký, chứng chỉ và SOAP Fault.
-- Payload lớn, timeout, retry/idempotency theo chính sách.
+- WSDL imports and XSD schemas loaded by client generators.
+- Request and response XML matching QNames, schemas, and SOAP versions.
+- Required headers, SOAPAction, and WS-Addressing if applicable.
+- TLS/mTLS, signing algorithms, certificates, and SOAP Faults.
+- Large payloads, timeouts, and retry/idempotency per policy.
 
-**Không giải quyết xung đột trong một ứng dụng** bằng cách cho cả hai major Spring-WS và nhiều version Spring Framework vào cùng classpath rồi mong classloader tự chọn đúng.
+**Do not resolve conflicts in a single application** by placing two major versions of Spring-WS and multiple versions of Spring Framework onto the same classpath hoping the classloader picks the right ones.
 
-## 12. Spring-WS Boot auto-configuration: smoke test cơ bản
+## 12. Spring-WS Boot Auto-Configuration: Basic Smoke Test
 
-Mục tiêu của bước kiểm tra đầu tiên sau khi chốt bộ phiên bản là: **ứng dụng khởi động, WSDL/XSD công bố được và endpoint nhận/trả SOAP hợp đồng**. Cần thêm kiểm thử security sau khi xác minh nền tảng cơ bản.
+The goal of the initial verification step after locking the version set is: **the application starts up, WSDL/XSD are exposed, and the endpoint receives/returns contract SOAP messages**. Add security tests right after verifying the basic foundation.
 
-### 12.1. Cấu trúc dự án đề xuất
+### 12.1. Recommended Project Structure
 
 ```text
 soap-order-service/
-├─ pom.xml                       (hoặc build.gradle + settings.gradle)
-├─ mvnw / mvnw.cmd                (nếu dùng Maven Wrapper)
+├─ pom.xml                       (or build.gradle + settings.gradle)
+├─ mvnw / mvnw.cmd                (if using Maven Wrapper)
 ├─ src/
 │  ├─ main/
 │  │  ├─ java/com/example/soap/
 │  │  │  ├─ SoapApplication.java
 │  │  │  ├─ config/WebServiceConfig.java
 │  │  │  ├─ endpoint/OrderEndpoint.java
-│  │  │  └─ ... (JAXB classes generated từ XSD)
+│  │  │  └─ ... (JAXB classes generated from XSD)
 │  │  └─ resources/
 │  │     ├─ application.yml
 │  │     ├─ xsd/orders.xsd
-│  │     └─ wsdl/                 (nếu công bố WSDL tĩnh)
+│  │     └─ wsdl/                 (if exposing static WSDLs)
 │  └─ test/
 │     └─ java/.../OrderEndpointIntegrationTest.java
 ```
 
-Ví dụ ứng dụng chính:
+Main application example:
 
 ```java
 package com.example.soap;
@@ -614,7 +614,7 @@ public class SoapApplication {
 }
 ```
 
-Spring Boot có auto-configuration cho Spring Web Services khi starter tương ứng có mặt. Với Boot hiện hành, có thể cấu hình vị trí WSDL tĩnh bằng:
+Spring Boot provides auto-configuration for Spring Web Services when the corresponding starter is present. With current Boot, static WSDL locations can be configured via:
 
 ```yaml
 spring:
@@ -622,171 +622,171 @@ spring:
     wsdl-locations: classpath:/wsdl
 ```
 
-Tài liệu Spring Boot cũng mô tả tự đăng ký `SimpleWsdl11Definition` và `SimpleXsdSchema` cho các WSDL/XSD tương ứng. Đây là cơ chế **công bố tài liệu**; nếu bạn cần sinh WSDL từ XSD bằng `DefaultWsdl11Definition`, phải cấu hình bean/đường dẫn theo quy ước Spring-WS và kiểm thử thực tế.
+Spring Boot documentation also describes auto-registering `SimpleWsdl11Definition` and `SimpleXsdSchema` for matching WSDLs/XSDs. This is a **document exposure** mechanism; if you need to generate WSDL from XSD using `DefaultWsdl11Definition`, you must configure beans/paths following Spring-WS conventions and test them directly.
 
-**Lưu ý:** Chỉ có `SoapApplication` và `application.yml` ở trên chưa tạo endpoint nghiệp vụ. Một dự án đầy đủ vẫn phải viết XSD/WSDL, JAXB hoặc payload model, `@Endpoint`, schema validation, xử lý Fault và security. Mục tiêu của bước này là xác định starter và auto-configuration hoạt động trước khi thêm chức năng.
+**Note:** Having only `SoapApplication` and `application.yml` above does not create a business endpoint. A complete project still needs XSD/WSDL, JAXB or payload models, `@Endpoint`, schema validation, Fault handling, and security. The goal of this step is to confirm the starter and auto-configuration work before adding features.
 
-### 12.2. Bài smoke test cần chạy sau khi khởi tạo
+### 12.2. Smoke Tests to Run After Initialization
 
 ```text
-1. Build và unit tests chạy trong CI với JDK đã chốt.
-2. Spring Boot khởi động không có lỗi classpath/bean/Servlet.
-3. URL WSDL/XSD có thể truy cập theo cấu hình public.
-4. SOAP client gửi request với payload QName đúng.
-5. Endpoint trả response tương ứng, validate được bằng XSD.
-6. Gửi payload sai schema: nhận lỗi được cấu hình.
-7. Gửi yêu cầu thiếu WS-Security Header bắt buộc: bị từ chối.
-8. Thử chứng chỉ/timestamp không hợp lệ: SOAP Fault bảo mật đúng.
-9. Thử qua reverse proxy và TLS của môi trường triển khai.
-10. Quan sát dependency tree trong artifact dùng cho production.
+1. Build and unit tests pass in CI with the locked JDK.
+2. Spring Boot starts with no classpath/bean/Servlet errors.
+3. WSDL/XSD URLs are reachable per public configuration.
+4. SOAP client sends a request with the expected payload QName.
+5. Endpoint returns a matching response that validates against the XSD.
+6. Send an invalid-schema payload: receive the configured error.
+7. Send a request missing a required WS-Security Header: request is rejected.
+8. Test invalid certificate/timestamp: proper security SOAP Fault returned.
+9. Test through the deployment environment's reverse proxy and TLS.
+10. Inspect the dependency tree inside the production artifact.
 ```
 
-Không kết luận “hoàn toàn tương thích” chỉ vì dự án tạo xong bằng Spring Initializr. **Tương thích thực tế** là kết quả của build, startup, hợp đồng XML, SOAP transport và security integration tests cùng nhau.
+Do not conclude "100% compatible" just because Spring Initializr generated the project cleanly. **Real compatibility** is the combined outcome of build, startup, XML contract, SOAP transport, and security integration tests.
 
-## 13. Quy trình chuẩn để chọn bộ phiên bản trước khi bắt đầu coding
+## 13. Standard Process for Selecting a Version Set Before Coding
 
 ```mermaid
 flowchart TD
-    A[Thu thập yêu cầu JDK và môi trường doanh nghiệp] --> B[Chọn Spring Boot major/minor được hỗ trợ]
-    B --> C[Đọc System Requirements đúng phiên bản]
-    C --> D[Đọc managed dependency coordinates]
-    D --> E[Chọn JDK, Maven/Gradle và Servlet container]
-    E --> F[Kiểm tra JAXB, SOAP client, WSS4J, Jakarta]
-    F --> G{Mọi ràng buộc tương thích?}
-    G -- Không --> H[Điều chỉnh Boot/JDK/tool hoặc kế hoạch nâng cấp]
+    A[Gather JDK and enterprise environment requirements] --> B[Choose supported Spring Boot major/minor]
+    B --> C[Read System Requirements for exact version]
+    C --> D[Read managed dependency coordinates]
+    D --> E[Choose JDK, Maven/Gradle, and Servlet container]
+    E --> F[Check JAXB, SOAP client, WSS4J, Jakarta]
+    F --> G{All constraints compatible?}
+    G -- No --> H[Adjust Boot/JDK/tool or upgrade plan]
     H --> C
-    G -- Có --> I[Chốt parent/BOM và starter]
-    I --> J[Kiểm tra dependency tree]
+    G -- Yes --> I[Lock parent/BOM and starter]
+    I --> J[Inspect dependency tree]
     J --> K[Build + startup + SOAP contract/security smoke tests]
-    K --> L{Đạt toàn bộ?}
-    L -- Không --> M[Phân tích lỗi và phụ thuộc thực tế]
+    K --> L{All pass?}
+    L -- No --> M[Analyze errors and actual dependencies]
     M --> F
-    L -- Có --> N[Ghi ADR/compatibility baseline và lịch cập nhật]
+    L -- Yes --> N[Record ADR/compatibility baseline and update schedule]
 ```
 
-### 13.1. Mẫu ghi quyết định lựa chọn (ADR)
+### 13.1. Decision Record Template (ADR)
 
-Một ghi chép ngắn có thể dùng trong dự án:
+A short record usable in a project:
 
 ```markdown
-# ADR: Baseline công nghệ SOAP Service
+# ADR: SOAP Service Technology Baseline
 
-Ngày đánh giá: 2026-11-27
-Phạm vi: SubmitOrder SOAP service, Java, Spring-WS, SOAP 1.1.
+Evaluation date: 2026-11-27
+Scope: SubmitOrder SOAP service, Java, Spring-WS, SOAP 1.1.
 
-Quyết định:
-- JDK: 21 LTS, patch do đội nền tảng quản lý.
-- Spring Boot: 4.2.0 (sẽ cập nhật patch theo quy trình vận hành).
-- Spring Framework: dùng phiên bản do Boot BOM quản lý (7.1.0 tại mốc này).
-- Spring-WS: dùng phiên bản do Boot BOM quản lý (5.1.0 tại mốc này).
-- Build: Maven Wrapper theo chuẩn nội bộ, Maven version đáp ứng Boot.
+Decision:
+- JDK: 21 LTS, patches managed by platform team.
+- Spring Boot: 4.2.0 (patch updates per operational process).
+- Spring Framework: version managed by Boot BOM (7.1.0 at this checkpoint).
+- Spring-WS: version managed by Boot BOM (5.1.0 at this checkpoint).
+- Build: Maven Wrapper per internal standard, Maven version meeting Boot requirements.
 - Container: embedded Tomcat 11/Servlet 6.1.
 - Starter: spring-boot-starter-webservices.
-- Security: TLS/mTLS và WS-Security theo policy tích hợp; quản lý chứng chỉ riêng.
-- Validation: XSD, SOAP Fault, interceptor, conformance tests qua endpoint thật.
+- Security: TLS/mTLS and WS-Security per integration policy; separate certificate management.
+- Validation: XSD, SOAP Fault, interceptors, conformance tests against real endpoint.
 
-Điều kiện triển khai:
-- JAXB codegen tương thích Jakarta và JDK đã chọn.
-- Không phát hiện Spring Framework/WS major lẫn nhau trong dependency tree.
-- WSDL/XSD được đối tác kiểm thử và SOAP request/response/Fault tương thích.
-- Gateway/SSL/certificates đã được kiểm tra ở môi trường gần production.
-- Các CVE/bản vá liên quan được đánh giá trước release.
+Deployment conditions:
+- JAXB codegen compatible with Jakarta and selected JDK.
+- No mixed Spring Framework/WS major versions found in dependency tree.
+- WSDL/XSD tested by partner and SOAP request/response/Fault verified compatible.
+- Gateway/SSL/certificates verified in pre-production environment.
+- Relevant CVEs/patches evaluated prior to release.
 
-Khi thay đổi:
+On change:
 - Recheck official BOM + release notes + tool compatibility.
-- Chạy lại contract, security và smoke tests.
+- Re-run contract, security, and smoke tests.
 ```
 
-Đoạn này là **mẫu tài liệu**, không phải file ADR thực tế được tạo trong module. Không nên copy nguyên bộ phiên bản nếu tổ chức chọn JDK/Boot khác hoặc thời điểm cài đặt đã có bản vá mới.
+This snippet is a **documentation template**, not an actual ADR file created in the module. Do not copy these exact version numbers verbatim if your organization selects a different JDK/Boot or newer patches are available at setup time.
 
-## 14. Nâng cấp Spring Boot 3.5 → 4.2: cần kiểm tra những gì?
+## 14. Upgrading Spring Boot 3.5 → 4.2: What Needs Checking?
 
-Đây là **chuyển major** của Boot và Spring Framework, nên cần kế hoạch:
+This is a **major transition** for Boot and Spring Framework, so plan carefully:
 
-| Vùng thay đổi | Câu hỏi |
+| Change Area | Questions to Ask |
 | --- | --- |
-| **Java** | Java đang chạy local, CI, production có đúng phiên bản hỗ trợ? Có lệch giữa build và runtime không? |
-| **Spring Framework** | Các API bị xóa/thay đổi trong Spring 7 có ảnh hưởng code và thư viện nội bộ không? |
-| **Servlet/Jakarta** | Server đã hỗ trợ Servlet 6.1/Jakarta EE 11 chưa? Có dependency bám Servlet/Jakarta API đời trước không? |
-| **Starter Web Services** | Có chuyển sang `spring-boot-starter-webservices` đúng tên mới? |
-| **Spring-WS** | Cơ chế SOAP message factory, endpoint mapping, interceptors và client template có thay đổi tương thích API nào cần sửa không? |
-| **JAXB/XSD** | Công cụ sinh class còn dùng `javax.xml.bind`? XML output có đổi tên namespace, kiểu hoặc format không? |
-| **WS-Security** | WSS4J, chứng chỉ, chữ ký, timestamp, callback, algorithm support có đúng không? |
-| **Build tool** | Wrapper Maven/Gradle, Java toolchain và plugin codegen hoạt động với JDK mới không? |
-| **Contract** | WSDL public, XSD, SOAP Header, Fault, binding/Content-Type còn đáp ứng client cũ không? |
-| **Vận hành** | TLS, reverse proxy, metrics/logging, request size, thread pools và container image có cần điều chỉnh? |
+| **Java** | Are local, CI, and production Java runtimes on a supported version? Is there a build vs. runtime mismatch? |
+| **Spring Framework** | Do APIs removed/changed in Spring 7 affect application code or internal libraries? |
+| **Servlet/Jakarta** | Does the server already support Servlet 6.1/Jakarta EE 11? Do any dependencies cling to older Servlet/Jakarta APIs? |
+| **Web Services Starter** | Did you switch to the new `spring-boot-starter-webservices` name? |
+| **Spring-WS** | Are there API compatibility changes in SOAP message factory, endpoint mapping, interceptors, or client templates? |
+| **JAXB/XSD** | Does the class generator still emit `javax.xml.bind`? Did XML output change namespaces, types, or formatting? |
+| **WS-Security** | Are WSS4J, certificates, signatures, timestamps, callbacks, and algorithm support accurate? |
+| **Build tool** | Do Maven/Gradle wrappers, Java toolchains, and codegen plugins work with the new JDK? |
+| **Contract** | Do exposed WSDLs, XSDs, SOAP Headers, Faults, and binding/Content-Type still satisfy legacy clients? |
+| **Operations** | Do TLS, reverse proxies, metrics/logging, request size limits, thread pools, and container images need tuning? |
 
-Các bước thực tế:
+Practical steps:
 
-1. Nâng bản vá **trong nhánh 3.5.x hiện tại** và xử lý cảnh báo deprecation trước khi chuyển major.
-2. Chốt baseline của các SOAP requests/responses/Fault và thu thập WSDL/XSD đang được đối tác sử dụng.
-3. Chuyển Boot parent/plugin/BOM sang 4.x đã chọn; đổi tên starter nếu phù hợp.
-4. Để BOM chọn lại Spring Framework và Spring-WS; bỏ override version không còn lý do.
-5. Sửa API và dependency theo Jakarta EE 11/Servlet 6.1, nâng plugin JAXB.
-6. Chạy dependency tree, build, startup; sau đó thử endpoint SOAP, WS-Security, chứng chỉ và tương thích client.
-7. Triển khai trên môi trường gần production; nếu yêu cầu tương thích quá lớn, giữ endpoint/hợp đồng phiên bản cũ trong thời gian chuyển đổi.
+1. Update patches **within the current 3.5.x branch** and resolve deprecation warnings before the major jump.
+2. Capture a baseline of SOAP requests/responses/Faults and collect WSDLs/XSDs actively used by partners.
+3. Switch the Boot parent/plugin/BOM to the chosen 4.x release; update the starter name as appropriate.
+4. Let the BOM re-select Spring Framework and Spring-WS; remove version overrides that are no longer justified.
+5. Update APIs and dependencies for Jakarta EE 11/Servlet 6.1, and upgrade JAXB plugins.
+6. Run the dependency tree, build, and startup; then test SOAP endpoints, WS-Security, certificates, and client compatibility.
+7. Deploy to a staging environment close to production; if compatibility impact is high, keep legacy contract/endpoint versions active during migration.
 
-Tham khảo tài liệu thay đổi chính thức: [Spring Boot 4.0 Migration Guide](https://github.com/spring-projects/spring-boot/wiki/Spring-Boot-4.0-Migration-Guide) và [Spring Framework 7.0 Release Notes](https://github.com/spring-projects/spring-framework/wiki/Spring-Framework-7.0-Release-Notes). Dù đã sử dụng Boot 4.2, vẫn cần hiểu các thay đổi **4.0** vì đây là ranh giới major mà ứng dụng 3.5 phải đi qua.
+Refer to official change logs: [Spring Boot 4.0 Migration Guide](https://github.com/spring-projects/spring-boot/wiki/Spring-Boot-4.0-Migration-Guide) and [Spring Framework 7.0 Release Notes](https://github.com/spring-projects/spring-framework/wiki/Spring-Framework-7.0-Release-Notes). Even when targeting Boot 4.2 directly, you still need to understand **4.0** changes because that is the major boundary a 3.5 application crosses.
 
-## 15. Chẩn đoán lỗi tương thích bằng triệu chứng
+## 15. Diagnosing Compatibility Issues by Symptom
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách kiểm tra |
+| Symptom | Likely Cause | How to Check |
 | --- | --- | --- |
-| `UnsupportedClassVersionError` | Chạy bytecode được biên dịch cho Java cao hơn JVM runtime. | `java -version`; version compiler/toolchain; Java trong container/CI. |
-| `NoSuchMethodError` khi khởi động | Hai thư viện Spring hoặc thư viện bổ sung dùng API khác version. | Maven/Gradle dependency tree, conflict resolution, loại override lệch BOM. |
-| `NoClassDefFoundError: javax/xml/bind/...` | Class/thư viện legacy vẫn dùng JAXB `javax`. | Import generated sources, plugin codegen, dependency tree JAXB. |
-| `NoClassDefFoundError: jakarta/servlet/...` | Chạy nhầm servlet container/API hoặc thiếu runtime Servlet/Jakarta. | Container target, packaging WAR/JAR, Servlet version của server. |
-| Không tạo được SOAP endpoint | Thiếu starter/auto-configuration, bean, servlet mapping hoặc package scan. | Startup logs, starter version, bean `@Endpoint`, namespace cấu hình. |
-| WSDL đọc được nhưng client không gọi được | Sai URL `soap:address`, SOAP version, Content-Type, SOAPAction hoặc TLS. | So WSDL public và HTTP SOAP request thực; kiểm tra proxy. |
-| JAXB marshal/unmarshal lỗi | Không có JAXB provider, generated code sai phiên bản hoặc namespace không khớp XSD. | JAXB runtime + codegen, mẫu XML thực, schema validation. |
-| SOAP Fault khác mong đợi | Fault mapping, Spring-WS hoặc SOAP version không tương thích. | Wire-level SOAP, handler/interceptor và contract fault. |
-| Chữ ký WS-Security bị từ chối | Crypto policy/chứng chỉ/provider, algorithm, ID reference hoặc canonicalization. | WSS4J config, truststore/keystore, valid signed parts, timestamp. |
-| Gradle không chạy trên JDK mới | Gradle runtime chưa hỗ trợ Java đó, dù Boot có hỗ trợ. | `./gradlew --version` và Gradle Java compatibility matrix. |
-| Lỗi khi deploy WAR nhưng local JAR chạy tốt | Container bên ngoài không đáp ứng Servlet/Jakarta baseline. | Version application server, Servlet API và runtime classpath. |
+| `UnsupportedClassVersionError` | Running bytecode compiled for a higher Java version than the JVM runtime. | `java -version`; compiler/toolchain version; Java in container/CI. |
+| `NoSuchMethodError` on startup | Two Spring or add-on libraries compiled against different API versions. | Maven/Gradle dependency tree, conflict resolution, remove BOM-deviating overrides. |
+| `NoClassDefFoundError: javax/xml/bind/...` | Legacy class/library still uses `javax` JAXB. | Generated source imports, codegen plugin, JAXB dependency tree. |
+| `NoClassDefFoundError: jakarta/servlet/...` | Wrong servlet container/API or missing Servlet/Jakarta runtime. | Target container, WAR/JAR packaging, server Servlet version. |
+| Failed to create SOAP endpoint | Missing starter/auto-configuration, bean, servlet mapping, or package scan. | Startup logs, starter version, `@Endpoint` bean, configuration namespace. |
+| WSDL readable but client calls fail | Wrong `soap:address` URL, SOAP version, Content-Type, SOAPAction, or TLS. | Compare exposed WSDL and actual HTTP SOAP request; check proxy. |
+| JAXB marshal/unmarshal errors | Missing JAXB provider, wrong generated code version, or XSD namespace mismatch. | JAXB runtime + codegen, real XML samples, schema validation. |
+| Unexpected SOAP Fault | Incompatible Fault mapping, Spring-WS, or SOAP version. | Wire-level SOAP, handlers/interceptors, and fault contract. |
+| WS-Security signature rejected | Crypto policy/certificate/provider, algorithm, ID reference, or canonicalization. | WSS4J config, truststore/keystore, valid signed parts, timestamp. |
+| Gradle refuses to run on new JDK | Gradle runtime does not support that Java version yet, even if Boot does. | `./gradlew --version` and Gradle Java compatibility matrix. |
+| WAR deploy fails while local JAR runs fine | External container does not meet the Servlet/Jakarta baseline. | Application server version, Servlet API, and runtime classpath. |
 
-**Phương pháp điều tra:** bắt đầu từ lỗi đầu tiên có nguyên nhân cụ thể, xem dependency thật sau khi resolve, đối chiếu yêu cầu của **đúng phiên bản**, rồi chạy một phép thử tối thiểu lặp lại được. Không sửa bằng cách thêm ngẫu nhiên nhiều phiên bản `spring-core` hoặc `spring-ws-core` vào POM.
+**Investigation method:** start from the first error with a concrete root cause, inspect actual resolved dependencies, verify requirements for that **exact version**, then run a minimal reproducible test. Never fix issues by randomly adding multiple versions of `spring-core` or `spring-ws-core` to the POM.
 
-## 16. Những sai lầm thường gặp khi chọn phiên bản
+## 16. Common Mistakes When Selecting Versions
 
-### 16.1. “Java 17 tối thiểu thì chạy Java 27 trên mọi công cụ đều được”
+### 16.1. "Minimum Java 17 means running Java 27 across all tools will work"
 
-Sai. Chưa chắc Gradle wrapper, JAXB generator, crypto provider hoặc thư viện SOAP đối tác tương thích với Java 27. Cần kiểm tra **từng tầng**, đặc biệt build tool runtime và phụ thuộc không do Boot quản lý.
+False. Gradle wrappers, JAXB generators, crypto providers, or partner SOAP libraries might not support Java 27 yet. Verify **every layer**, especially the build tool runtime and dependencies outside Boot's management.
 
-### 16.2. “Spring Boot và Spring Framework nên cùng số major”
+### 16.2. "Spring Boot and Spring Framework should share the same major number"
 
-Sai. Spring Boot 4.2 được quản lý cùng Spring Framework 7.1; mỗi dự án có vòng đời và cách đánh số riêng. Hãy tin vào BOM và System Requirements hơn là so số phiên bản bằng mắt.
+False. Spring Boot 4.2 is managed alongside Spring Framework 7.1; each project has its own lifecycle and numbering scheme. Trust the BOM and System Requirements rather than eyeballing version digits.
 
-### 16.3. “Lấy Spring-WS mới nhất rồi thêm vào Boot cũ”
+### 16.3. "Grab the latest Spring-WS and drop it into an older Boot"
 
-Có thể gây lệch API hoặc dependency transitive. Nếu cần version Spring-WS ngoài BOM, phải có lý do kỹ thuật, danh sách override, ma trận tương thích từ nguồn đáng tin và test đủ rộng; mặc định dùng version Boot quản lý.
+This can introduce API skew or transitive dependency conflicts. If you need a Spring-WS version outside the BOM, document the technical reason, override list, credible compatibility matrix, and thorough tests; by default, stick to the Boot-managed version.
 
-### 16.4. “Kế thừa Boot parent nhưng vẫn chỉ định version cho mọi dependency”
+### 16.4. "Inheriting Boot parent while hardcoding versions on every dependency"
 
-Làm giảm giá trị của dependency management và tăng khả năng xung đột. Chỉ chỉ định version khi **không được BOM quản lý** hoặc có ngoại lệ có kiểm soát.
+This defeats the purpose of dependency management and increases conflict risk. Only specify a version when **not managed by the BOM** or for a controlled exception.
 
-### 16.5. “Build pass nghĩa là SOAP và WS-Security pass”
+### 16.5. "Passing build means SOAP and WS-Security pass"
 
-Không. Xung đột JAXB namespace, SOAP version, namespace prefix, SOAP Fault, chữ ký hoặc chứng chỉ có thể chỉ xuất hiện lúc giao tiếp với client. Phải gửi thông điệp thực và kiểm tra cả lỗi.
+No. JAXB namespace conflicts, SOAP versions, namespace prefixes, SOAP Faults, signatures, or certificates may surface only during live client communication. Send real messages and test error paths too.
 
-### 16.6. “Cứ cập nhật Boot thì WSDL/XSD sẽ tốt hơn”
+### 16.6. "Upgrading Boot automatically improves WSDL/XSD"
 
-Không. Boot/Spring-WS là **implementation stack**. XSD/WSDL là **contract** đối tác đã thỏa thuận. Cập nhật framework không phải quyền tự ý thay payload/schema hay fault message; mọi thay đổi giao diện phải được quản lý phiên bản.
+No. Boot/Spring-WS is the **implementation stack**. XSD/WSDL is the **contract** agreed with partners. Framework updates do not grant permission to alter payloads/schemas or fault messages; all interface changes must be versioned.
 
-### 16.7. “Spring Initializr chọn dependency gì cũng giống nhau giữa 3.5 và 4.2”
+### 16.7. "Spring Initializr dependencies are identical between 3.5 and 4.2"
 
-Không. Các starter và module có thể đổi tên/tách nhỏ giữa major release. Ví dụ Web Services starter được khuyến nghị là `spring-boot-starter-web-services` ở 3.5 và `spring-boot-starter-webservices` ở 4.2. Đọc docs cho **nhánh đã chọn**, không copy POM cũ mà không kiểm tra.
+No. Starters and modules can be renamed or split across major releases. For example, the recommended Web Services starter is `spring-boot-starter-web-services` in 3.5 and `spring-boot-starter-webservices` in 4.2. Read docs for the **chosen branch**, never copy an old POM blindly.
 
-## 17. Bài tập thực hành
+## 17. Practice Exercises
 
-### Bài 1 — Chọn một bộ tương thích
+### Exercise 1 — Choosing a Compatible Set
 
-Doanh nghiệp chạy JDK 21, Servlet container Tomcat 11 và muốn khởi tạo SOAP service mới. Đội phát triển muốn dùng Spring Boot 4.2.0. Spring Framework và Spring-WS nào được Boot BOM quản lý ở mốc bài học?
+An enterprise runs JDK 21, Servlet container Tomcat 11, and wants to initialize a new SOAP service. The team wants to use Spring Boot 4.2.0. Which Spring Framework and Spring-WS versions are managed by the Boot BOM at this lesson's checkpoint?
 
-**Đáp án:** Spring Framework **7.1.0**, Spring-WS **5.1.0** theo dependency coordinates của Boot 4.2.0. JDK 21 nằm trong phạm vi Java được Boot công bố. Kiểm tra Tomcat 11 đáp ứng Servlet 6.1 và các dependency WS-Security/JAXB khác trước khi chốt release.
+**Answer:** Spring Framework **7.1.0**, Spring-WS **5.1.0** per Boot 4.2.0 dependency coordinates. JDK 21 is within Boot's published Java range. Verify Tomcat 11 satisfies Servlet 6.1 and check other WS-Security/JAXB dependencies before finalizing the release.
 
-### Bài 2 — Phát hiện xung đột
+### Exercise 2 — Detecting a Conflict
 
-Một POM kế thừa `spring-boot-starter-parent:4.2.0` nhưng khai báo trực tiếp:
+A POM inherits `spring-boot-starter-parent:4.2.0` but explicitly declares:
 
 ```xml
 <dependency>
@@ -796,86 +796,85 @@ Một POM kế thừa `spring-boot-starter-parent:4.2.0` nhưng khai báo trực
 </dependency>
 ```
 
-Có nên giữ không?
+Should this be kept?
 
-**Đáp án:** Không nên giữ như một lựa chọn mặc định. Boot 4.2.0 quản lý Spring-WS 5.1.0; ép 4.1.4 làm lệch bộ phụ thuộc và có thể gây lỗi với Framework 7/Jakarta. Hãy bỏ version override, dùng starter/BOM và chạy dependency tree; chỉ cân nhắc ngoại lệ sau khi xác minh hỗ trợ và test.
+**Answer:** It should not be kept as a default choice. Boot 4.2.0 manages Spring-WS 5.1.0; forcing 4.1.4 skews the dependency set and can cause errors with Framework 7/Jakarta. Remove the version override, rely on the starter/BOM, and run the dependency tree; only consider an exception after verifying support and testing.
 
-### Bài 3 — Java mới nhưng Gradle cũ
+### Exercise 3 — New Java with Old Gradle
 
-Dự án dùng Boot 4.2.0, muốn chạy cả build bằng JDK 25 và chọn Gradle 8.14. Có vấn đề gì?
+A project uses Boot 4.2.0, wants to run the build itself on JDK 25, and chooses Gradle 8.14. What is the issue?
 
-**Đáp án:** Boot hỗ trợ JDK 25 và Gradle 8.14 là một version thuộc phạm vi build tool Boot cho phép, nhưng **Gradle 8.14 không được xác nhận chạy trên JDK 25**. Nếu Gradle daemon chạy JDK 25, chọn Gradle **9.1+** theo ma trận Gradle. Hoặc sử dụng JDK được Gradle 8.14 hỗ trợ để chạy build tool, cấu hình Java toolchain riêng khi phù hợp.
+**Answer:** Boot supports JDK 25 and Gradle 8.14 is within Boot's allowed build tool range, but **Gradle 8.14 is not confirmed to run on JDK 25**. If the Gradle daemon runs JDK 25, select Gradle **9.1+** per the Gradle matrix. Otherwise, use a JDK supported by Gradle 8.14 to run the build tool, configuring a separate Java toolchain where appropriate.
 
-### Bài 4 — Lỗi JAXB sau nâng cấp
+### Exercise 4 — JAXB Error After Upgrade
 
-Từ Boot 2.x chuyển sang Boot 4.2, XSD vẫn đúng nhưng Java generated sources import `javax.xml.bind.annotation.XmlRootElement`. Nguyên nhân và hướng xử lý?
+Migrating from Boot 2.x to Boot 4.2, the XSD remains valid, yet generated Java sources import `javax.xml.bind.annotation.XmlRootElement`. What is the cause and how do you fix it?
 
-**Đáp án:** Công cụ sinh JAXB hoặc generated sources còn thuộc thế hệ API `javax`. Dự án Boot 4 dùng Jakarta. Cập nhật JAXB codegen/runtime tương thích Jakarta, sinh lại lớp và kiểm thử marshal/unmarshal với schema, thay vì thêm bừa một bộ JAXB cũ để tránh lỗi compile.
+**Answer:** The JAXB generation tool or generated sources belong to the `javax` API generation. Boot 4 projects use Jakarta. Update the JAXB codegen/runtime to a Jakarta-compatible version, regenerate the classes, and test marshalling/unmarshalling against the schema rather than blindly adding an old JAXB bundle to silence compile errors.
 
-### Bài 5 — Client khác thư viện server
+### Exercise 5 — Client Using a Different Library Than Server
 
-Server dùng Spring-WS 5.1, đối tác dùng SOAP client bằng Apache CXF phiên bản khác. Hai bên có bắt buộc phải dùng cùng version Java library không?
+The server uses Spring-WS 5.1, while a partner uses a SOAP client built with a different version of Apache CXF. Must both sides use the same Java library version?
 
-**Đáp án:** Không. Tính liên thông phụ thuộc **WSDL/XSD, SOAP version, SOAPAction, SOAP Headers, Fault, WS-Security và TLS** tương thích, không đòi cùng tên/version thư viện. Hai bên phải thử request/response/Fault thực và thống nhất security profile.
+**Answer:** No. Interoperability depends on compatible **WSDL/XSD, SOAP version, SOAPAction, SOAP Headers, Faults, WS-Security, and TLS**, not matching library names or versions. Both sides must test real requests/responses/Faults and agree on the security profile.
 
-### Bài 6 — Chọn Maven starter đúng nhánh
+### Exercise 6 — Choosing the Branch-Specific Maven Starter
 
-Hãy điền tên starter Spring Web Services cho hai nhánh từ bảng:
+Fill in the Spring Web Services starter name for both branches from the table:
 
 ```text
 Spring Boot 3.5.x -> ______________________________
 Spring Boot 4.2.x -> ______________________________
 ```
 
-**Đáp án:** `spring-boot-starter-web-services` cho Boot 3.5.x; `spring-boot-starter-webservices` cho Boot 4.2.x. Tên cũ ở Boot 4 được đánh dấu deprecated, vì vậy dự án mới nên chọn tên hiện hành.
+**Answer:** `spring-boot-starter-web-services` for Boot 3.5.x; `spring-boot-starter-webservices` for Boot 4.2.x. The older name in Boot 4 is marked deprecated, so new projects should select the current name.
 
-### Bài 7 — Tình huống triển khai production
+### Exercise 7 — Production Deployment Scenario
 
-Dự án biên dịch với JDK 21 nhưng triển khai Docker image Java 17, đặt Java release target 21. Tại sao có thể không khởi động dù cả Java 17 và 21 đều nằm trong dải Boot 4.2 hỗ trợ?
+A project compiles with JDK 21, sets the Java release target to 21, but deploys to a Java 17 Docker image. Why might it fail to start even though both Java 17 and 21 are within Boot 4.2's supported range?
 
-**Đáp án:** Bytecode Java 21 không chạy trên JVM Java 17. “Boot hỗ trợ Java 17–27” không có nghĩa class biên dịch cho Java 21 có thể chạy ngược trên Java 17. Cần thống nhất production JDK với target hoặc biên dịch với `--release 17` và đảm bảo mọi dependency hỗ trợ Java 17.
+**Answer:** Java 21 bytecode cannot run on a Java 17 JVM. "Boot supports Java 17–27" does not mean classes compiled for Java 21 can run backward on Java 17. Align the production JDK with the compile target or compile with `--release 17` while ensuring all dependencies support Java 17.
 
-### Bài 8 — Chọn version khi có lỗ hổng bảo mật
+### Exercise 8 — Choosing Versions During a Security Advisory
 
-Một thư viện XML Signature bị cảnh báo an ninh. Đội phát triển muốn thêm `<version>...` vào dependency ngay mà không kiểm tra Boot BOM. Nên làm gì?
+An XML Signature library receives a security advisory. The dev team wants to immediately add `<version>...` to the dependency without checking the Boot BOM. What should be done?
 
-**Đáp án gợi ý:** Xác minh advisory và các version bị ảnh hưởng, xem Boot BOM/WS-Security có bản vá quản lý mới không, ưu tiên nâng maintenance release được hỗ trợ. Nếu cần override khẩn cấp, ghi rõ lý do, phạm vi, tương thích với WSS4J/Spring-WS, chạy security tests (signature, token, timestamp, encryption) và lên lịch gỡ override khi BOM đã cập nhật.
+**Suggested answer:** Verify the advisory and affected versions, check whether the Boot BOM/WS-Security has a new managed patch, and prefer upgrading to a supported maintenance release. If an emergency override is required, document the reason, scope, and compatibility with WSS4J/Spring-WS, run security tests (signature, token, timestamp, encryption), and schedule removing the override once the BOM updates.
 
-## 18. Checklist lựa chọn phiên bản trước khi tạo dự án
+## 18. Version Selection Checklist Before Creating a Project
 
-- [ ] Đã ghi rõ target JDK trong **local, CI, build tool, container và production**, bao gồm patch policy.
-- [ ] Đã chọn Spring Boot major/minor/patch còn được tổ chức chấp nhận; đọc **System Requirements của đúng nhánh**.
-- [ ] Đã tra **managed dependency coordinates** để lấy đúng Framework và Spring-WS.
-- [ ] Maven/Gradle và JDK dùng để chạy build tool tương thích; đã chọn wrapper version.
-- [ ] Starter Web Services đúng nhánh Boot và không lẫn tên cũ theo thói quen.
-- [ ] Không có override Spring Framework/Spring-WS major không có căn cứ trong POM/Gradle.
-- [ ] Servlet container hỗ trợ đúng Servlet/Jakarta baseline của Boot.
-- [ ] JAXB generated classes và runtime dùng API Jakarta tương thích.
-- [ ] Thư viện SOAP client, WSS4J, XML security và crypto provider đã được rà soát.
-- [ ] XSD/WSDL được quản lý như hợp đồng độc lập với implementation version.
-- [ ] Build, startup, schema validation, SOAP request/response/Fault, interceptor và WS-Security tests có kết quả.
-- [ ] Đã ghi quyết định chọn phiên bản, lý do, ngoại lệ, nguồn tài liệu và kế hoạch cập nhật patch.
+- [ ] Documented target JDKs across **local, CI, build tool, container, and production**, including patch policy.
+- [ ] Selected an organization-approved Spring Boot major/minor/patch; read **System Requirements for that exact branch**.
+- [ ] Checked **managed dependency coordinates** to confirm exact Framework and Spring-WS versions.
+- [ ] Verified Maven/Gradle and the JDK running the build tool are compatible; locked wrapper version.
+- [ ] Selected the branch-appropriate Web Services starter without carrying over deprecated names out of habit.
+- [ ] Confirmed no unjustified Spring Framework/Spring-WS major overrides exist in POM/Gradle.
+- [ ] Verified the Servlet container supports Boot's Servlet/Jakarta baseline.
+- [ ] Verified JAXB generated classes and runtime use compatible Jakarta APIs.
+- [ ] Audited SOAP client libraries, WSS4J, XML security, and crypto providers.
+- [ ] Managed XSD/WSDL as a contract independent of implementation versions.
+- [ ] Verified build, startup, schema validation, SOAP request/response/Fault, interceptors, and WS-Security test results.
+- [ ] Recorded the version decision, rationale, exceptions, documentation sources, and patch update plan.
 
-## 19. Tài liệu chính thức để tự cập nhật bảng phiên bản
+## 19. Official Resources to Refresh the Version Matrix Yourself
 
-Vì Spring phát hành phiên bản mới thường xuyên, **luôn tra lại trước khi tạo dự án thật**. Các đường dẫn chính thức dưới đây giúp kiểm tra mà không phải ghi nhớ cứng các con số trong bài:
+Because Spring releases new versions frequently, **always double-check before creating a real project**. The official links below let you verify without memorizing the numbers in this lesson:
 
-1. [Spring Boot — System Requirements](https://docs.spring.io/spring-boot/system-requirements.html) — Java, Spring Framework, Maven/Gradle, Servlet container được hỗ trợ trên nhánh hiện hành.
-2. [Spring Boot — Managed Dependency Coordinates](https://docs.spring.io/spring-boot/appendix/dependency-versions/coordinates.html) — phiên bản thực sự được Boot quản lý, gồm `spring-ws-core` và `spring-ws-security`.
-3. [Spring Boot 3.5 — System Requirements](https://docs.spring.io/spring-boot/3.5/system-requirements.html) — đối chiếu với dự án đang dùng thế hệ Spring 6.
-4. [Spring Boot 3.5 — Managed Dependencies](https://docs.spring.io/spring-boot/3.5/appendix/dependency-versions/coordinates.html) — đối chiếu Spring-WS 4.1.x và các module liên quan.
-5. [Spring Boot — Web Services](https://docs.spring.io/spring-boot/reference/io/webservices.html) — starter, auto-configuration, WSDL exposure, `WebServiceTemplate`.
-6. [Spring Boot — Build Systems](https://docs.spring.io/spring-boot/reference/using/build-systems.html) — tên starter và thay đổi/deprecation qua các nhánh.
-7. [Gradle — Compatibility Matrix](https://docs.gradle.org/current/userguide/compatibility.html) — Gradle nào có thể chạy trên JDK nào.
-8. [Spring Framework 7.0 Release Notes](https://github.com/spring-projects/spring-framework/wiki/Spring-Framework-7.0-Release-Notes) — Java/Jakarta baseline và thay đổi khi nâng lên Spring 7.
-9. [Spring Boot 4.0 Migration Guide](https://github.com/spring-projects/spring-boot/wiki/Spring-Boot-4.0-Migration-Guide) — thay đổi lớn khi đi từ Boot 3 lên Boot 4.
-10. [Spring Web Services — Reference Documentation](https://docs.spring.io/spring-ws/reference/) — endpoint, WSDL, SOAP client, interceptor, WS-Security và các khái niệm đặc thù của Spring-WS.
+1. [Spring Boot — System Requirements](https://docs.spring.io/spring-boot/system-requirements.html) — Java, Spring Framework, Maven/Gradle, and Servlet containers supported on the current branch.
+2. [Spring Boot — Managed Dependency Coordinates](https://docs.spring.io/spring-boot/appendix/dependency-versions/coordinates.html) — actual versions managed by Boot, including `spring-ws-core` and `spring-ws-security`.
+3. [Spring Boot 3.5 — System Requirements](https://docs.spring.io/spring-boot/3.5/system-requirements.html) — reference for projects on the Spring 6 generation.
+4. [Spring Boot 3.5 — Managed Dependencies](https://docs.spring.io/spring-boot/3.5/appendix/dependency-versions/coordinates.html) — reference for Spring-WS 4.1.x and related modules.
+5. [Spring Boot — Web Services](https://docs.spring.io/spring-boot/reference/io/webservices.html) — starters, auto-configuration, WSDL exposure, `WebServiceTemplate`.
+6. [Spring Boot — Build Systems](https://docs.spring.io/spring-boot/reference/using/build-systems.html) — starter names and changes/deprecations across branches.
+7. [Gradle — Compatibility Matrix](https://docs.gradle.org/current/userguide/compatibility.html) — which Gradle version runs on which JDK.
+8. [Spring Framework 7.0 Release Notes](https://github.com/spring-projects/spring-framework/wiki/Spring-Framework-7.0-Release-Notes) — Java/Jakarta baseline and changes when upgrading to Spring 7.
+9. [Spring Boot 4.0 Migration Guide](https://github.com/spring-projects/spring-boot/wiki/Spring-Boot-4.0-Migration-Guide) — major changes when moving from Boot 3 to Boot 4.
+10. [Spring Web Services — Reference Documentation](https://docs.spring.io/spring-ws/reference/) — endpoints, WSDL, SOAP clients, interceptors, WS-Security, and Spring-WS-specific concepts.
 
-Các ví dụ phiên bản trong bài được đối chiếu vào **27/11/2026**. Sau thời điểm này, hãy xác định phiên bản stable/maintenance đúng nhu cầu và kiểm tra lại dependency coordinates, thay vì giả định một dòng patch cũ luôn là dòng nên dùng.
+The version examples in this lesson were verified on **November 27, 2026**. Beyond this date, identify the appropriate stable/maintenance versions for your needs and re-verify dependency coordinates instead of assuming an older patch line should still be used.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Chọn Spring Boot trước, để BOM của Boot quản lý Spring Framework và Spring-WS; sau đó xác nhận JDK, Maven/Gradle, Servlet/Jakarta, JAXB, SOAP client và WS-Security cùng tương thích.** Java tối thiểu không nói hết câu chuyện, và việc build thành công không bảo đảm trao đổi SOAP đúng hợp đồng.
+**Choose Spring Boot first, let Boot's BOM manage Spring Framework and Spring-WS; then verify JDK, Maven/Gradle, Servlet/Jakarta, JAXB, SOAP client, and WS-Security compatibility together.** Minimum Java does not tell the whole story, and a passing build does not guarantee contract-compliant SOAP exchanges.
 
-Với Spring Web Services theo hướng **contract-first**, phiên bản framework phải được chọn sao cho **XSD/WSDL không bị phá vỡ**, endpoint/JAXB nhận đúng payload, SOAP client trao đổi đúng Envelope/Fault và interceptor bảo mật xác minh được chữ ký, chứng chỉ, timestamp. Định kỳ đối chiếu tài liệu chính thức, chạy dependency tree và kiểm thử tích hợp trên môi trường gần production là cách duy trì dịch vụ SOAP doanh nghiệp ổn định.
-
+With **contract-first** Spring Web Services, framework versions must be chosen so that **XSD/WSDL remain unbroken**, endpoints/JAXB accept the exact payload, SOAP clients exchange proper Envelopes/Faults, and security interceptors verify signatures, certificates, and timestamps. Periodically checking official docs, running the dependency tree, and running integration tests in a production-like environment is how stable enterprise SOAP services are maintained.

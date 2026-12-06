@@ -1,67 +1,67 @@
-# Xử lý người tiêu thụ chậm và áp lực ngược trong truy vấn JDBC quy mô lớn
+# Handling Slow Consumers and Backpressure in Large-Scale JDBC Queries
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong **JDBC**, một chương trình Java có thể đọc hàng triệu bản ghi từ cơ sở dữ liệu quan hệ qua `DataSource`, `Connection`, `PreparedStatement` và `ResultSet`. Vấn đề không chỉ là lấy dữ liệu nhanh từ DBMS: dữ liệu còn phải được **người tiêu thụ (*consumer*)** xử lý, chẳng hạn mã hóa thành CSV, ghi tệp, gửi qua HTTP, đưa vào message broker hoặc biến đổi rồi chuyển sang một dịch vụ khác. Nếu database/driver cung cấp hàng nhanh hơn tốc độ consumer xử lý, hệ thống có thể tích lũy hàng trong bộ nhớ, kéo dài thời gian giữ connection và làm tăng độ trễ cho những request khác.
+In **JDBC**, a Java program can read millions of records from a relational database via `DataSource`, `Connection`, `PreparedStatement`, and `ResultSet`. The challenge is not just fetching rows quickly from the DBMS: the data must also be processed by a **consumer**, such as encoding into CSV, writing files, streaming over HTTP, publishing to a message broker, or transforming and forwarding to another service. If the database or driver delivers rows faster than the consumer can handle them, the system can accumulate rows in memory, prolong connection hold times, and increase latency for other requests.
 
-**Áp lực ngược (*backpressure*)** là cơ chế khiến phía tạo dữ liệu (*producer*) **giảm tốc, tạm chờ hoặc bị giới hạn số phần tử đang bay** khi phía tiêu thụ chưa theo kịp. Với JDBC, áp lực ngược cần được thiết kế ở nhiều tầng: vòng lặp `ResultSet.next()`, bộ đệm của driver, hàng đợi trong JVM, kết nối đang mượn từ pool và khả năng tiếp nhận dữ liệu của hệ thống đích.
+**Backpressure** is a mechanism causing the data **producer** to **slow down, wait, or limit in-flight items** when the consumer falls behind. With JDBC, backpressure must be designed across multiple layers: the `ResultSet.next()` loop, driver buffers, in-JVM queues, connections borrowed from the pool, and the destination system's ingestion capacity.
 
-Bài thuộc chương **Truy vấn quy mô lớn** hướng dẫn cách xử lý consumer chậm bằng các API JDBC tiêu chuẩn, quản lý connection/transaction, giới hạn bộ nhớ và xây dựng pipeline có backpressure rõ ràng.
+This lesson in the **Large-scale Queries** chapter shows how to handle slow consumers using standard JDBC APIs, manage connections and transactions, bound memory, and build pipelines with explicit backpressure.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **streaming theo JDBC**, **fetch size**, **phân trang truy vấn**, **hàng đợi có giới hạn** và **backpressure**.
-- Hiểu vì sao `setFetchSize(...)` không bảo đảm driver chỉ giữ từng ấy hàng trong bộ nhớ.
-- Thiết kế luồng đọc **đồng bộ theo nhu cầu** và luồng **producer–consumer có queue hữu hạn**.
-- Tránh giữ JDBC connection hoặc transaction trong lúc consumer chậm vì mạng, đĩa hoặc xử lý CPU.
-- Chọn kích thước batch/page, số phần tử chờ và giới hạn đồng thời theo ngân sách RAM, pool và DBMS.
-- Xử lý timeout, hủy tác vụ, lỗi giữa luồng, checkpoint và retry mà không nhầm “đã đọc” với “đã xử lý bền vững”.
+- Distinguish **JDBC streaming**, **fetch size**, **query pagination**, **bounded queues**, and **backpressure**.
+- Explain why `setFetchSize(...)` does not guarantee the driver keeps only that many rows in memory.
+- Design **demand-driven synchronous** reading flows and **producer–consumer flows with bounded queues**.
+- Avoid holding JDBC connections or transactions while consumers stall on network, disk, or CPU work.
+- Choose batch/page sizes, queue capacity, and concurrency limits based on RAM, pool, and DBMS budgets.
+- Handle timeouts, cancellation, mid-stream failures, checkpoints, and retries without confusing "read" with "durably processed."
 
-## 1. Người tiêu thụ chậm xuất hiện ở đâu?
+## 1. Where do slow consumers appear?
 
-Hãy hình dung một job xuất 10 triệu sự kiện thành các tệp nén. Database có thể đọc 30.000 hàng/giây, nhưng thao tác nén và ghi object storage chỉ duy trì 8.000 hàng/giây. Nếu producer cứ đọc và thêm vào `List` hoặc một queue không giới hạn, lượng dữ liệu chưa xử lý tăng liên tục.
+Imagine a job exporting 10 million events into compressed files. The database can read 30,000 rows/second, while compression and object-storage uploads sustain only 8,000 rows/second. If the producer keeps reading and appending into a `List` or an unbounded queue, unprocessed data grows continuously.
 
-Các ví dụ consumer chậm:
+Examples of slow consumers:
 
-| Consumer | Nguyên nhân chậm | Tác động có thể thấy |
+| Consumer | Cause of slowness | Observable impact |
 | --- | --- | --- |
-| HTTP client tải file | Băng thông thấp, client tạm dừng đọc, backpressure của TCP | Kết nối JDBC bị giữ khi ứng dụng ghi response trực tiếp |
-| Ghi tệp hoặc object storage | I/O đĩa, upload mạng hoặc retry từ hệ đích | Queue tăng hoặc thời gian giữ connection dài |
-| Xử lý JSON/CSV/nén | CPU và tạo nhiều đối tượng Java | Tăng heap, GC và độ trễ |
-| Gửi message broker | Broker throttling, giới hạn partition hoặc xác nhận chậm | Producer dồn việc chưa được xác nhận |
-| Gọi API khác cho từng hàng | Latency mạng và rate limit của dịch vụ ngoài | Mỗi hàng phải chờ lâu; connection dễ bị giữ quá thời gian cần thiết |
-| UI/ứng dụng phân trang | Người dùng không yêu cầu trang tiếp theo ngay | Không nên duy trì cursor và transaction vô hạn |
+| HTTP client downloading a file | Low bandwidth, client pauses reading, TCP backpressure | JDBC connection stays held while writing response directly |
+| File or object storage writes | Disk I/O, network upload, or destination retries | Queue grows or connection hold duration lengthens |
+| JSON/CSV formatting / compression | CPU cost and heavy Java object allocation | Higher heap usage, GC, and latency |
+| Publishing to a message broker | Broker throttling, partition limits, or slow acknowledgments | Producer accumulates unacknowledged work |
+| Calling another API per row | Network latency and external service rate limits | Each row waits long; connections stay held far longer than needed |
+| Paginated UI/application | User does not request the next page immediately | Cursors and transactions must not stay open indefinitely |
 
-Dùng `ResultSet` không tự giải quyết mọi trường hợp trên. **Cần chọn ranh giới sở hữu dữ liệu**: ứng dụng có thể giữ con trỏ database đang mở rồi đọc dần, hoặc đọc một trang vào DTO độc lập, trả connection, sau đó mới chuyển trang cho consumer.
+Using a `ResultSet` alone does not solve all of these cases. **Choose clear data-ownership boundaries**: the application can keep a database cursor open and read incrementally, or read one page into detached DTOs, return the connection, and only then hand the page to the consumer.
 
 ```mermaid
 flowchart LR
-    DB["DBMS"] --> JDBC["Driver JDBC / ResultSet"]
-    JDBC --> Producer["Producer đọc hàng"]
-    Producer --> Queue["Hàng đợi ứng dụng"]
-    Queue --> Sink["Consumer: file / mạng / broker"]
-    Sink -. "Chậm hoặc quá tải" .-> Queue
-    Queue -. "Đầy: chặn hoặc hạn chế producer" .-> Producer
+    DB["DBMS"] --> JDBC["JDBC Driver / ResultSet"]
+    JDBC --> Producer["Producer reading rows"]
+    Producer --> Queue["Application queue"]
+    Queue --> Sink["Consumer: file / network / broker"]
+    Sink -. "Slow or overloaded" .-> Queue
+    Queue -. "Full: blocks or throttles producer" .-> Producer
 ```
 
-Nếu hàng đợi có dung lượng hữu hạn, việc nó đầy tạo tín hiệu để producer **ngừng lấy thêm dữ liệu** hoặc không phát thêm công việc. Nếu hàng đợi không giới hạn, sự khác biệt tốc độ dễ chuyển thành áp lực RAM thay vì áp lực ngược được kiểm soát.
+When the queue has bounded capacity, filling it signals the producer to **stop pulling more data** or stop dispatching new work. When the queue is unbounded, speed mismatches turn into RAM pressure instead of controlled backpressure.
 
-## 2. Phân biệt các loại giới hạn
+## 2. Distinguishing different kinds of limits
 
-| Cơ chế | Giới hạn điều gì? | Không bảo đảm điều gì? |
+| Mechanism | What it limits | What it does NOT guarantee |
 | --- | --- | --- |
-| `Statement.setFetchSize(n)` | **Gợi ý** cho driver số hàng nên lấy mỗi lượt từ DBMS | Không phải giới hạn tổng kết quả, heap hoặc số hàng cần xử lý |
-| `Statement.setMaxRows(n)` | Giới hạn số hàng tối đa trong `ResultSet` theo hợp đồng API | Không bảo đảm phân trang tối ưu hay mọi driver lấy dữ liệu theo streaming |
-| `LIMIT/FETCH FIRST` hoặc cú pháp tương đương | Số hàng SQL trả ở truy vấn một trang | Không mặc định có snapshot nhất quán giữa các trang |
-| `ArrayBlockingQueue<>(q)` | Số phần tử/page chờ trong **queue của ứng dụng** | Không giới hạn buffer nội bộ driver hay số connection từ pool |
-| Semaphore/admission control | Số job truy vấn được phép hoạt động đồng thời | Không làm database nhanh hơn hay thay thế pool |
-| Connection pool maximum | Số connection có thể được cấp đồng thời từ pool | Không giới hạn số virtual thread/request đang chờ lấy connection |
-| Timeout/deadline | Khoảng thời gian cho phép một bước xử lý | Không bảo đảm SQL đã bị hủy hoặc transaction đã rollback |
-| Kích thước page theo byte | Ngân sách dữ liệu ứng dụng giữ ở một trang | Không thay thế giới hạn theo hàng, đặc biệt với dữ liệu phân phối không đều |
+| `Statement.setFetchSize(n)` | **Hints** to the driver how many rows to fetch per trip from the DBMS | Not a cap on total results, heap, or rows to process |
+| `Statement.setMaxRows(n)` | Caps maximum rows in a `ResultSet` per the API contract | Does not ensure optimal pagination or driver streaming |
+| `LIMIT/FETCH FIRST` or equivalent | Rows SQL returns for a single-page query | Does not imply a consistent snapshot across pages |
+| `ArrayBlockingQueue<>(q)` | Items/pages waiting in the **application queue** | Does not bound internal driver buffers or pooled connections |
+| Semaphore / admission control | Number of concurrent query jobs allowed | Does not speed up the database or replace a connection pool |
+| Connection pool maximum | Concurrent connections the pool can lease | Does not limit virtual threads/requests queued waiting for connections |
+| Timeouts / deadlines | Allowed duration for a processing step | Does not guarantee SQL was aborted or the transaction rolled back |
+| Byte-based page size | Data budget kept by the application for one page | Does not replace row limits, especially with skewed row sizes |
 
-**Fetch size không phải backpressure cuối-cuối (*end-to-end*).** Driver có thể lấy dữ liệu theo cụm, ứng dụng vẫn có thể đưa hàng vào queue vô hạn. Ngược lại, một queue rất nhỏ không giải quyết được tình trạng driver đã tải toàn bộ `ResultSet` trước khi producer nhận hàng đầu tiên.
+**Fetch size is not end-to-end backpressure.** A driver may fetch rows in chunks while the application pushes them into an unbounded queue. Conversely, a tiny queue cannot prevent a driver from loading an entire `ResultSet` before the producer reads the first row.
 
-### 2.1. Một cách đọc đúng về setFetchSize
+### 2.1. Reading setFetchSize accurately
 
 ```java
 try (PreparedStatement ps = connection.prepareStatement(
@@ -69,57 +69,57 @@ try (PreparedStatement ps = connection.prepareStatement(
         ResultSet.TYPE_FORWARD_ONLY,
         ResultSet.CONCUR_READ_ONLY)) {
 
-    ps.setFetchSize(256); // Hint cho driver, không phải hard memory cap.
+    ps.setFetchSize(256); // Hint for the driver, not a hard memory cap.
 
     try (ResultSet rs = ps.executeQuery()) {
         while (rs.next()) {
             long id = rs.getLong("event_id");
             String type = rs.getString("event_type");
-            // Xử lý từng hàng hoặc chuyển tới consumer có giới hạn.
+            // Process row by row or pass to a bounded consumer.
         }
     }
 }
 ```
 
-Đây là mảnh mã minh họa trong phạm vi đã có `Connection connection`. `TYPE_FORWARD_ONLY` phù hợp với đường đọc tuần tự. Driver/DBMS có thể:
+This is an illustrative snippet assuming an existing `Connection connection`. `TYPE_FORWARD_ONLY` suits sequential reading. The driver/DBMS may:
 
-- Thực sự dùng cursor và fetch từng nhóm hàng.
-- Đệm nhiều hàng hơn `fetchSize`.
-- Bỏ qua gợi ý hoặc yêu cầu cấu hình đặc thù để bật cursor/streaming.
+- Actually use a cursor and fetch batches of rows.
+- Buffer more rows than `fetchSize`.
+- Ignore the hint or require driver-specific settings to enable cursor/streaming mode.
 
-Ví dụ, với một số cấu hình PostgreSQL JDBC, cơ chế cursor-based fetching đòi hỏi transaction phù hợp (thường không phải auto-commit mặc định). Driver MySQL và các DBMS khác có điều kiện streaming/cursor riêng. **Không áp dụng một thiết lập chung cho mọi driver**; cần kiểm tra tài liệu phiên bản đang dùng và quan sát heap, network và hành vi thực tế.
+For example, in some PostgreSQL JDBC configurations, cursor-based fetching requires a suitable transaction (typically not default auto-commit). MySQL drivers and other DBMSs have their own streaming/cursor requirements. **Do not apply one generic setting across all drivers**; consult documentation for your exact driver version and inspect heap, network, and runtime behavior.
 
-## 3. Áp lực ngược trực tiếp: chỉ gọi ResultSet.next() khi consumer sẵn sàng
+## 3. Direct backpressure: calling ResultSet.next() only when the consumer is ready
 
-Trong JDBC đồng bộ, một cách đơn giản để có backpressure ở **tầng ứng dụng** là:
+In synchronous JDBC, a simple way to establish **application-layer** backpressure is:
 
-1. Gọi `rs.next()` để lấy một hàng.
-2. Chuyển các cột cần thiết thành DTO.
-3. Gọi consumer **đồng bộ** để xử lý xong hàng đó.
-4. Chỉ khi consumer trả về, mới gọi `rs.next()` lần tiếp theo.
+1. Call `rs.next()` to obtain one row.
+2. Convert the required columns into a DTO.
+3. Call the consumer **synchronously** to finish processing that row.
+4. Only after the consumer returns, call `rs.next()` again.
 
 ```mermaid
 sequenceDiagram
     participant JDBC as JDBC / ResultSet
-    participant Java as Producer Java
+    participant Java as Java Producer
     participant Sink as Consumer
     Java->>JDBC: rs.next()
-    JDBC-->>Java: Hàng 1
-    Java->>Sink: accept(hàng 1)
-    Note over Sink: Consumer chậm
-    Sink-->>Java: Đã xử lý
+    JDBC-->>Java: Row 1
+    Java->>Sink: accept(row 1)
+    Note over Sink: Slow consumer
+    Sink-->>Java: Processed
     Java->>JDBC: rs.next()
-    JDBC-->>Java: Hàng 2
+    JDBC-->>Java: Row 2
 ```
 
-Cách này tránh **tích lũy hàng trong một queue của ứng dụng**: producer không lấy hàng tiếp theo khi consumer còn bận. Tuy nhiên, nó vẫn có hai giới hạn đáng kể:
+This avoids **accumulating rows in an application queue**: the producer does not fetch the next row while the consumer is busy. However, it still has two notable limitations:
 
-- **Connection và cursor vẫn đang mở trong lúc consumer chậm.** Với HTTP hoặc object storage chậm, thời gian mượn connection có thể bằng thời gian truyền toàn bộ dữ liệu.
-- **Driver có thể đã prefetch** hoặc đệm trước nhiều hàng. Backpressure ở vòng lặp Java không mặc nhiên điều khiển bộ đệm trong driver/server.
+- **The connection and cursor stay open while the consumer is slow.** Over slow HTTP or object storage, connection checkout duration can equal the entire transfer duration.
+- **The driver may have prefetched** or pre-buffered many rows. Backpressure at the Java loop does not automatically control driver/server buffers.
 
-### 3.1. Ví dụ Java đọc tuần tự và ghi CSV
+### 3.1. Java example: sequential reading and CSV writing
 
-Ví dụ bảng `audit_events(event_id BIGINT, event_type VARCHAR(...), summary VARCHAR(...))`. Hàm dưới đây ghi từng hàng vào `Writer` do caller cung cấp, không tạo `List` chứa toàn bộ kết quả.
+Consider table `audit_events(event_id BIGINT, event_type VARCHAR(...), summary VARCHAR(...))`. The method below writes each row to a caller-provided `Writer` without building a `List` of all results.
 
 ```java
 import java.io.IOException;
@@ -145,7 +145,7 @@ public final class StreamingCsvExporter {
             """;
 
         try (Connection connection = dataSource.getConnection()) {
-            // Một số driver cần transaction để giữ server-side cursor.
+            // Some drivers require a transaction to maintain a server-side cursor.
             connection.setAutoCommit(false);
             long written = 0;
 
@@ -162,7 +162,7 @@ public final class StreamingCsvExporter {
                             String type = rs.getString("event_type");
                             String summary = rs.getString("summary");
 
-                            // Hàm CSV phải escape quote/newline đúng chuẩn.
+                            // CSV helper must properly escape quotes/newlines.
                             output.write(id + ","
                                 + csv(type) + ","
                                 + csv(summary) + "\n");
@@ -179,7 +179,7 @@ public final class StreamingCsvExporter {
                 throw error;
             }
 
-            // Giao dịch chỉ đọc trong ví dụ; kết thúc sau khi đóng cursor.
+            // Read-only transaction in this example; end it after closing cursor.
             connection.rollback();
             return written;
         }
@@ -187,44 +187,44 @@ public final class StreamingCsvExporter {
 
     private static String csv(String value) {
         if (value == null) {
-            return ""; // Chính sách ví dụ cho SQL NULL.
+            return ""; // Example policy for SQL NULL.
         }
         return "\"" + value.replace("\"", "\"\"") + "\"";
     }
 }
 ```
 
-Mã dùng Java 15+ vì text block; có thể thay bằng chuỗi thường ở phiên bản Java cũ. Cần gọi hàm với `Writer` có charset rõ ràng (chẳng hạn UTF-8) và có cơ chế giới hạn kích thước output. Hàm **không đóng `output`** vì `Writer` thuộc caller.
+This code uses Java 15+ for text blocks; ordinary strings work on older Java versions. Call it with a `Writer` using an explicit charset (such as UTF-8) and output size limits. The method **does not close `output`** because the caller owns `Writer`.
 
-**Ưu điểm:** không xây danh sách hàng khổng lồ trong Java, nhịp `rs.next()` theo tốc độ ghi. **Nhược điểm:** nếu output chậm, một connection và transaction đọc có thể bị giữ trong suốt thời gian ghi. Lựa chọn này phù hợp hơn với đích ghi nhanh/ổn định hoặc tác vụ được giới hạn đồng thời, và khi tính nhất quán snapshot của một truy vấn dài là yêu cầu quan trọng.
+**Advantages:** avoids building an enormous row list in Java, pacing `rs.next()` to the write rate. **Drawback:** if the output is slow, a connection and read transaction may stay open for the entire write duration. This option fits fast/steady sinks or concurrency-capped tasks, and cases where snapshot consistency of a single long query matters.
 
-**Lưu ý lỗi truyền:** `output.write(...)` có thể đã gửi một phần kết quả trước khi ném `IOException`; `connection.rollback()` **không thể thu hồi** những byte đã gửi cho client/tệp. Với file xuất cần nguyên vẹn, cân nhắc ghi vào file tạm, hoàn thành, kiểm tra rồi mới công bố.
+**Transmission-failure note:** `output.write(...)` may have already sent partial output before throwing `IOException`; `connection.rollback()` **cannot retract** bytes already sent to the client or file. For exports that must be whole, consider writing to a temporary file, completing and verifying it, and only then publishing it.
 
-## 4. Khi consumer chậm: tách connection khỏi thời gian tiêu thụ
+## 4. When the consumer is slow: decouple connections from consumption time
 
-Một lựa chọn khác là **phân trang theo khóa (*keyset pagination*)**:
+Another approach is **keyset pagination**:
 
-1. Mượn connection, chạy SQL lấy một trang nhỏ có thứ tự ổn định.
-2. Đọc đủ trang vào DTO độc lập rồi **đóng `ResultSet`, `PreparedStatement` và `Connection`**.
-3. Đưa trang cho consumer. Consumer có thể chậm mà **không giữ connection của trang đó**.
-4. Chỉ sau khi trang đã được xử lý hoặc chuyển vào queue hữu hạn, lấy trang tiếp theo.
+1. Borrow a connection and run SQL to fetch one small page in a stable order.
+2. Read the page into detached DTOs, then **close `ResultSet`, `PreparedStatement`, and `Connection`**.
+3. Hand the page to the consumer. The consumer can be slow without **holding that page's connection**.
+4. Only after the page is processed or placed into a bounded queue, fetch the next page.
 
 ```mermaid
 flowchart TD
-    A["GET page từ DB"] --> B["Copy sang DTO độc lập"]
-    B --> C["Đóng ResultSet / Statement / Connection"]
-    C --> D["Consumer nhận và xử lý trang"]
-    D --> E{"Còn dữ liệu / còn hạn mức?"}
-    E -->|"Có"| A
-    E -->|"Không"| F["Kết thúc / checkpoint"]
+    A["GET page from DB"] --> B["Copy into detached DTOs"]
+    B --> C["Close ResultSet / Statement / Connection"]
+    C --> D["Consumer receives and processes page"]
+    D --> E{"More data / within quota?"}
+    E -->|"Yes"| A
+    E -->|"No"| F["Finish / checkpoint"]
 ```
 
-### 4.1. Vì sao ưu tiên keyset so với OFFSET sâu?
+### 4.1. Why prefer keyset over deep OFFSET?
 
-Với một khóa tăng ổn định `event_id`, truy vấn có thể là:
+With a monotonically increasing key `event_id`, the query can be:
 
 ```sql
--- Ví dụ dùng LIMIT; DBMS khác có thể cần FETCH FIRST/cú pháp riêng.
+-- Example using LIMIT; other DBMSs may require FETCH FIRST or specific syntax.
 SELECT event_id, event_type, summary
   FROM audit_events
  WHERE event_id > ?
@@ -233,19 +233,19 @@ SELECT event_id, event_type, summary
  LIMIT ?;
 ```
 
-Tham số lần lượt là:
+Parameters in order:
 
-- `lastSeenId`: ID cuối của trang trước.
-- `highWatermark`: ID cao nhất được chọn lúc bắt đầu export, nếu muốn loại các ID lớn được thêm sau đó.
-- `pageSize`: số hàng cao nhất trong trang.
+- `lastSeenId`: last ID of the previous page.
+- `highWatermark`: highest ID chosen at the start of the export, if excluding later high IDs.
+- `pageSize`: maximum rows per page.
 
-Dùng `ORDER BY event_id` với một khóa **duy nhất, ổn định và có index phù hợp** giúp tránh chi phí duyệt offset sâu. Nếu sort theo `created_at` không duy nhất, cần thêm khóa phụ như `(created_at, id)` và điều kiện keyset nhất quán. Không đưa tên cột hoặc `ORDER BY` từ input của người dùng vào SQL mà không có whitelist.
+Using `ORDER BY event_id` with a **unique, stable, properly indexed** key avoids deep offset scan costs. When sorting by non-unique `created_at`, add a tie-breaker key such as `(created_at, id)` and consistent keyset predicates. Never inject user-supplied column names or `ORDER BY` clauses into SQL without an allowlist.
 
-**High watermark không phải snapshot tuyệt đối.** Giả sử `MAX(event_id)` được đọc đầu job, một transaction khác có thể commit muộn hàng với ID nhỏ hơn high watermark; các trang sau vẫn có thể quan sát dữ liệu mới đó. Hàng có thể bị cập nhật hoặc xóa giữa hai trang. Nếu báo cáo cần một snapshot nhất quán tuyệt đối tại một thời điểm, phải dùng chiến lược snapshot/isolation/export phù hợp với DBMS hoặc mô hình dữ liệu bất biến; keyset đơn thuần chỉ tạo cách đi qua tập dữ liệu có giới hạn.
+**A high-water mark is not an absolute snapshot.** Suppose `MAX(event_id)` is read at job start: another transaction may still commit a row later with an ID below the high-water mark; later pages could observe that new data. Rows may also be updated or deleted between pages. If a report requires an absolute point-in-time snapshot, use a snapshot/isolation/export strategy suited to the DBMS or an immutable data model; keyset alone only walks a bounded dataset.
 
-### 4.2. Ví dụ Java: đóng connection trước khi gọi consumer
+### 4.2. Java example: closing the connection before invoking the consumer
 
-Trong ví dụ, bảng `audit_events` có khóa `event_id` là số **dương**, duy nhất, không bị thay đổi và có index. Giá trị `summary` được giả định vừa phải; với LOB rất lớn cần dùng streaming và ngân sách byte riêng.
+In this example, `audit_events` has a **positive**, unique, immutable, indexed `event_id` key. `summary` is assumed moderately sized; for huge LOBs, use streaming and separate byte budgets.
 
 ```java
 import java.sql.Connection;
@@ -274,7 +274,7 @@ public final class KeysetPageReader {
     public void exportPages(int pageSize, PageConsumer consumer)
             throws Exception {
         if (pageSize <= 0) {
-            throw new IllegalArgumentException("pageSize phải dương");
+            throw new IllegalArgumentException("pageSize must be positive");
         }
         Objects.requireNonNull(consumer, "consumer");
 
@@ -290,10 +290,10 @@ public final class KeysetPageReader {
                 break;
             }
 
-            // fetchPage() đã đóng Connection trước khi trả về.
+            // fetchPage() has already closed Connection before returning.
             consumer.accept(page);
 
-            // Cập nhật cursor CHỈ sau khi consumer trả về thành công.
+            // Advance cursor ONLY after consumer returns successfully.
             lastSeenId = page.get(page.size() - 1).id();
         }
     }
@@ -342,66 +342,66 @@ public final class KeysetPageReader {
                 }
             }
         }
-        // ResultSet, Statement và Connection đã được đóng.
+        // ResultSet, Statement, and Connection are closed.
         return values;
     }
 }
 ```
 
-**Điểm mấu chốt:** `consumer.accept(page)` được gọi **sau** khi `fetchPage()` đã trả connection về pool. Nếu consumer ghi object storage mất 3 giây, connection không bị giữ trong 3 giây đó.
+**Key takeaway:** `consumer.accept(page)` is called **after** `fetchPage()` has returned the connection to the pool. If the consumer takes 3 seconds writing to object storage, no connection is held during those 3 seconds.
 
-Ví dụ có **backpressure trực tiếp theo trang**: chưa xử lý xong trang hiện tại thì chưa đọc trang tiếp theo. `PageConsumer` có thể ghi file, nén dữ liệu hoặc gửi tới dịch vụ khác, nhưng cần bảo đảm **định nghĩa rõ “trả về thành công”**. Nếu consumer chỉ đưa việc vào queue không giới hạn rồi trả về ngay, áp lực ngược sẽ bị mất ở tầng sau.
+The example provides **direct page-level backpressure**: the next page is not queried until the current page finishes processing. `PageConsumer` can write files, compress data, or send to another service, provided **"successful return" is clearly defined**. If the consumer merely pushes work into an unbounded queue and returns immediately, backpressure vanishes downstream.
 
-### 4.3. Giới hạn riêng cho kích thước trang theo byte
+### 4.3. Enforcing a byte-based limit on page size
 
-`pageSize=500` không đủ để bảo đảm bộ nhớ ổn định nếu `summary` có thể từ 100 byte đến hàng megabyte. Một trang 500 hàng rất rộng vẫn có thể tiêu tốn nhiều RAM.
+`pageSize=500` is not enough to keep memory steady if `summary` varies from 100 bytes to megabytes. A 500-row page of wide rows can still consume huge RAM.
 
-Nên kết hợp:
+Combine:
 
-- Giới hạn số hàng/trang.
-- Ngưỡng dung lượng dữ liệu thực tế hoặc **ước tính** cho trang/queue.
-- Giới hạn độ dài cột hoặc chính sách riêng cho BLOB/CLOB.
-- Giới hạn số tác vụ đang giữ trang và số consumer song song.
+- A row-count limit per page.
+- An actual or **estimated** byte threshold per page/queue.
+- Column length limits or dedicated handling for BLOB/CLOB columns.
+- Limits on in-flight tasks holding pages and concurrent consumers.
 
-Trong ví dụ, `new ArrayList<>(pageSize)` chỉ ấn định sức chứa ban đầu, **không có khả năng tự áp ngưỡng byte**. Nếu dữ liệu có phần tử cực lớn, có thể thay bằng đọc nhiều trang nhỏ, tách payload sang đường streaming LOB, hoặc spool dữ liệu sang tệp trước khi đóng connection.
+In the example, `new ArrayList<>(pageSize)` only sets initial capacity; it **does not enforce a byte threshold**. If elements can be huge, read smaller pages, move payloads onto LOB streaming paths, or spool data to files before closing the connection.
 
-## 5. Hàng đợi hữu hạn giữa producer và consumer
+## 5. Bounded queue between producer and consumer
 
-Đôi khi producer cần chuẩn bị trang tiếp theo trong lúc consumer đang xử lý trang hiện tại, ví dụ đọc từ DBMS và nén dữ liệu đồng thời. Khi đó có thể đặt một `BlockingQueue` **hữu hạn** giữa hai bên.
+Sometimes the producer needs to prepare the next page while the consumer processes the current page—for example, reading from the DBMS while compressing concurrently. You can place a **bounded** `BlockingQueue` between the two sides.
 
 ```text
 Reader [fetch page]  --put(page)-->  BoundedQueue(capacity=3)
                                         |
                                         v
-                               Consumer [take -> xử lý]
+                               Consumer [take -> process]
 ```
 
-Nếu queue có sức chứa 3 trang:
+If the queue holds up to 3 pages:
 
-- Producer có thể đọc trước tối đa 3 trang đang nằm trong queue, ngoài trang producer/consumer hiện đang giữ.
-- Khi queue đầy, `put(...)` **chặn producer** cho đến khi consumer lấy bớt trang.
-- Nếu producer đọc từng trang bằng connection ngắn như phần 4, nó sẽ **đóng connection trước khi chờ `put(...)`**, tránh giữ tài nguyên DB trong lúc queue đầy.
-- Nếu đọc cursor dài rồi chặn ở `put(...)` ngay giữa một `ResultSet`, connection và transaction **vẫn bị giữ** khi consumer chậm.
+- The producer can read ahead at most 3 queued pages, plus any page currently held by producer/consumer.
+- When the queue is full, `put(...)` **blocks the producer** until the consumer removes a page.
+- If the producer fetches each page via a short-lived connection as in section 4, it **closes the connection before waiting in `put(...)`**, avoiding holding DB resources while the queue is full.
+- If reading a long cursor and blocking on `put(...)` mid-`ResultSet`, the connection and transaction **stay held** while the consumer lags.
 
-### 5.1. Ví dụ Java 21: producer virtual thread và queue hữu hạn
+### 5.1. Java 21 example: virtual-thread producer and bounded queue
 
-Ví dụ dưới đây sử dụng lại `KeysetPageReader.fetchPage(...)` và `maxEventId()` cần được điều chỉnh quyền truy cập trong cùng lớp (chẳng hạn dùng `private` khi hai hàm ở chung lớp). Để tránh phụ thuộc vào chi tiết truy cập, phần dưới thể hiện một **lớp điều phối nằm cùng lớp `KeysetPageReader`**, dùng các phương thức `maxEventId()` và `fetchPage()` đã định nghĩa ở phần trước.
+The example below reuses `KeysetPageReader.fetchPage(...)` and `maxEventId()` with compatible visibility inside the same class (such as `private` when both methods live in the same class). To avoid access-modifier assumptions, the snippet below shows a **coordinator method inside the `KeysetPageReader` class**, calling `maxEventId()` and `fetchPage()` defined previously.
 
 ```java
-// Các import bổ sung trong KeysetPageReader:
+// Additional imports inside KeysetPageReader:
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
-// Phương thức đặt TRONG class KeysetPageReader đã định nghĩa ở phần 4.
+// Method placed INSIDE class KeysetPageReader defined in section 4.
 public void exportWithBoundedQueue(
         int pageSize, int queueCapacity, PageConsumer consumer)
         throws Exception {
 
     if (pageSize <= 0 || queueCapacity <= 0) {
-        throw new IllegalArgumentException("Các ngưỡng phải dương");
+        throw new IllegalArgumentException("Limits must be positive");
     }
     Objects.requireNonNull(consumer, "consumer");
 
@@ -410,7 +410,7 @@ public void exportWithBoundedQueue(
     AtomicBoolean producerDone = new AtomicBoolean(false);
     AtomicReference<Throwable> producerFailure = new AtomicReference<>();
 
-    // Virtual thread chỉ giúp điều phối I/O; không tăng DB connections.
+    // Virtual thread only coordinates I/O; it does not increase DB connections.
     Thread producer = Thread.ofVirtual().start(() -> {
         try {
             long upperId = maxEventId();
@@ -425,13 +425,13 @@ public void exportWithBoundedQueue(
                     break;
                 }
 
-                // fetchPage() đã trả Connection về pool.
-                // put() bị chặn nếu queue đầy: backpressure.
+                // fetchPage() has returned Connection to pool.
+                // put() blocks when queue is full: backpressure.
                 queue.put(page);
                 lastSeenId = page.get(page.size() - 1).id();
             }
         } catch (Throwable failure) {
-            // Truyền cả lỗi ngoài SQLException tới caller.
+            // Propagate non-SQLException errors back to caller too.
             producerFailure.set(failure);
         } finally {
             producerDone.set(true);
@@ -439,7 +439,7 @@ public void exportWithBoundedQueue(
     });
 
     try {
-        // Thoát khi producer kết thúc và các trang chờ đã được xử lý.
+        // Exit once producer finishes and queued pages are drained.
         while (!producerDone.get() || !queue.isEmpty()) {
             List<AuditRow> page = queue.poll(
                 200, TimeUnit.MILLISECONDS
@@ -457,190 +457,190 @@ public void exportWithBoundedQueue(
             throw error;
         }
     } finally {
-        // Khi consumer thất bại/hủy: báo producer dừng.
-        // Driver JDBC có thể không dừng tức thời vì interrupt.
+        // On consumer failure/cancellation: signal producer to stop.
+        // JDBC driver may not abort immediately on interrupt.
         producer.interrupt();
         producer.join();
     }
 }
 ```
 
-Đoạn ví dụ dùng **Java 21** cho `Thread.ofVirtual()` và Java 17+ cho `record`. Đây là mẫu giáo dục về hàng đợi hữu hạn; ứng dụng thật cần chính sách deadline/cancellation toàn tiến trình, giám sát lỗi, xử lý trạng thái `InterruptedException` và cơ chế dừng/hủy phù hợp với driver. Không nên bắt `Throwable` để **bỏ qua lỗi nghiêm trọng**; ở đây nó được chuyển về luồng gọi sau khi queue đã thoát, và các loại `Error` không bị cố ý nuốt.
+This snippet uses **Java 21** for `Thread.ofVirtual()` and Java 17+ for `record`. It is an educational bounded-queue pattern; real applications need end-to-end deadlines/cancellation policies, error monitoring, proper `InterruptedException` state handling, and driver-compatible statement cancellation. Never catch `Throwable` just to **ignore fatal errors**; here it is rethrown on the calling thread after the queue drains, and `Error` instances are not swallowed.
 
-**Ưu điểm của thiết kế này:** producer chỉ mượn connection bên trong `fetchPage()`, đóng connection trước khi gọi `queue.put(page)`. Khi consumer chậm, queue đầy làm producer dừng đọc thêm **mà không giữ connection**.
+**Advantage of this design:** the producer borrows a connection only inside `fetchPage()`, closing it before calling `queue.put(page)`. When the consumer slows down, a full queue halts further reads **without holding a connection**.
 
-**Giới hạn quan trọng:** các trang đã xử lý trước khi producer báo lỗi có thể đã được gửi ra bên ngoài. Đây là một pipeline có khả năng **hoàn tất một phần**, không phải transaction nguyên tử của toàn bộ export. `producer.join()` có thể chờ lâu khi JDBC call chưa phản ứng với interrupt; cần timeout/driver cancellation khi triển khai production.
+**Important limitation:** pages processed before the producer fails may already have been emitted externally. This pipeline supports **partial completion**, not an all-or-nothing atomic export transaction. `producer.join()` can block if a JDBC call ignores interrupts; add timeouts/driver cancellation in production.
 
-### 5.2. Tính ngân sách queue
+### 5.2. Calculating the queue memory budget
 
-Nếu:
+Let:
 
-- `Q` = số trang tối đa trong queue.
-- `P` = số hàng tối đa/trang.
-- `R` = kích thước trung bình ước tính của một hàng DTO.
+- `Q` = maximum pages in the queue.
+- `P` = maximum rows per page.
+- `R` = estimated average size of one DTO row.
 
-Bộ nhớ dữ liệu **chỉ riêng queue** xấp xỉ:
+Payload memory **for the queue alone** is roughly:
 
 \[
 M_{\text{queue}} \approx Q \times P \times R
 \]
 
-Ví dụ với 3 trang × 200 hàng/trang × 2 KiB/hàng, dữ liệu DTO ước tính khoảng **1,17 MiB** trước overhead Java, `String`/`List`, các page producer/consumer đang giữ và buffer driver.
+For example, with 3 pages × 200 rows/page × 2 KiB/row, DTO payload estimates around **1.17 MiB** before Java object overhead, `String`/`List` structures, in-flight producer/consumer pages, and driver buffers.
 
-Đây là **ước lượng**, không phải hard memory cap. Khi hàng biến thiên lớn, dùng kích thước ở percentile cao và thêm ngưỡng byte thực tế. Hệ thống có 10 pipeline chạy đồng thời còn phải tính tổng queue, pool, thread, network và output buffer.
+This is an **estimate**, not a hard memory cap. When row widths vary wildly, calculate with high-percentile sizes and enforce an actual byte limit. A system running 10 pipelines concurrently must budget across all queues, pools, threads, network buffers, and output buffers combined.
 
-## 6. Mô hình tốc độ: producer nhanh hơn consumer thì chuyện gì xảy ra?
+## 6. Rate model: what happens when the producer outpaces the consumer?
 
-Gọi:
+Let:
 
-- `λ_p`: tốc độ producer tạo hàng (hàng/giây).
-- `λ_c`: tốc độ consumer thực sự hoàn thành hàng (hàng/giây).
-- `B`: số hàng đang chờ trong các bộ đệm của ứng dụng.
+- `λ_p`: producer generation rate (rows/second).
+- `λ_c`: consumer actual completion rate (rows/second).
+- `B`: rows queued in application buffers.
 
-Nếu không giới hạn queue và tốc độ trung bình lâu dài `λ_p > λ_c`, backlog có thể tăng gần như:
+Without queue bounds and with sustained average rate `λ_p > λ_c`, the backlog grows roughly at:
 
 \[
 \frac{dB}{dt} \approx \lambda_p - \lambda_c
 \]
 
-Ví dụ producer cung cấp 15.000 hàng/giây, consumer chỉ xử lý 5.000 hàng/giây: backlog tăng khoảng 10.000 hàng mỗi giây khi producer không bị chặn, trước khi tài nguyên cạn hoặc hệ thống phải giảm tải.
+For instance, if the producer supplies 15,000 rows/second while the consumer handles 5,000 rows/second, backlog increases by roughly 10,000 rows per second when unthrottled, until resources exhaust or the system sheds load.
 
-Với queue hữu hạn, backlog trong queue không tăng vô hạn. Thay vào đó producer sẽ phải **chờ**, giảm tốc trung bình xuống mức mà consumer và giới hạn hệ thống cho phép. Điều này bảo vệ RAM nhưng có thể tăng thời gian xử lý tổng thể. Để hoàn thành nhanh hơn, cần cải thiện consumer hoặc tăng năng lực một cách có kiểm soát, không chỉ nâng giới hạn queue.
+With a bounded queue, queued backlog cannot grow indefinitely. Instead, the producer **waits**, slowing its average rate to match the consumer and system limits. That protects RAM, though it extends total job runtime. To finish faster, speed up the consumer or scale capacity carefully rather than simply enlarging the queue.
 
-### Các chiến lược khi consumer liên tục chậm
+### Strategies when consumers are persistently slow
 
-| Chiến lược | Dùng khi | Cần đánh đổi |
+| Strategy | When to use | Trade-offs |
 | --- | --- | --- |
-| Chặn producer / không fetch trang tiếp theo | Dữ liệu không được phép mất | Công việc lâu hơn, producer chờ |
-| Giảm page size và queue capacity | Bộ nhớ biến động hoặc có LOB | Nhiều round trip/chi phí quản lý hơn |
-| Tăng consumer workers có giới hạn | Xử lý độc lập, thứ tự không quan trọng hoặc có thể khôi phục | Tăng CPU/I/O tải trên sink, có thể đảo thứ tự |
-| Spool ra file/kho trung gian | Sink chậm nhưng cần trả connection DB sớm | Tốn đĩa, cần cleanup, quota và phục hồi |
-| Giới hạn admission/job chạy đồng thời | Pool/DBMS hoặc sink đang quá tải | Tăng thời gian chờ hoặc từ chối job mới |
-| Hủy export quá hạn | Yêu cầu bị hủy hoặc SLA không còn phù hợp | Cần cleanup, trạng thái chưa hoàn tất và retry |
-| Bỏ bớt dữ liệu có kiểm soát | Chỉ với dữ liệu được phép mất (ví dụ telemetry lấy mẫu) | Không phù hợp với audit, tài chính hay export phải đủ |
+| Block producer / stop fetching next page | Data loss is unacceptable | Job takes longer; producer waits |
+| Reduce page size and queue capacity | Variable row sizes or LOB columns | More round trips / management overhead |
+| Scale consumer workers within bounds | Independent processing, order does not matter or can be restored | Higher CPU/I/O load on sink; may reorder rows |
+| Spool to temporary file / staging store | Sink is slow yet DB connections must return promptly | Uses disk; requires cleanup, quotas, and recovery |
+| Limit admission / concurrent jobs | Pool, DBMS, or sink is saturated | Increases queue wait or rejects new jobs |
+| Abort overdue exports | Caller canceled or SLA no longer valid | Requires cleanup, partial-state tracking, and retries |
+| Controlled sampling/dropping | Only when data loss is explicitly permitted (e.g., sampled telemetry) | Unsuitable for audits, finance, or complete exports |
 
-**Không sử dụng cơ chế drop khi dữ liệu phải đầy đủ.** Với sự kiện nghiệp vụ hoặc xuất báo cáo cần chính xác, xử lý chậm phải được giải quyết bằng backpressure, tăng năng lực đích hoặc lưu trung gian bền vững, không bằng cách làm mất hàng.
+**Never drop records when completeness is required.** For business events or accurate reports, slow consumers must be addressed via backpressure, scaling the sink, or durable intermediate storage — never by discarding rows.
 
-## 7. Connection pool và transaction khi consumer chậm
+## 7. Connection pools and transactions with slow consumers
 
-Giả sử pool có 10 connection, 20 HTTP request đồng thời xuất dữ liệu. Nếu mỗi request giữ một `ResultSet` streaming trong 30 giây để chờ client tải, tối đa khoảng 10 request có thể mượn connection, còn các request khác chờ pool hoặc timeout.
+Suppose a pool has 10 connections and 20 concurrent HTTP export requests arrive. If each request holds a streaming `ResultSet` for 30 seconds waiting on client downloads, at most about 10 requests can borrow connections while others wait or time out.
 
-### 7.1. Hai thiết kế đối chiếu
+### 7.1. Comparing architectural options
 
-| Thiết kế | Thời gian giữ connection | Tính nhất quán dữ liệu | Bộ nhớ |
+| Design | Connection hold time | Data consistency | Memory |
 | --- | --- | --- | --- |
-| Cursor dài + consumer trực tiếp | Có thể bằng cả thời gian truyền | Có thể giữ một snapshot/cursor theo semantics DBMS | Có thể nhỏ ở ứng dụng, phụ thuộc driver |
-| Keyset pages + xử lý từng trang | Chỉ trong từng lần đọc trang | Có thể thay đổi giữa các trang | Giới hạn theo trang |
-| Keyset pages + queue hữu hạn | Ngắn cho mỗi trang; producer có thể prefetch | Có thể thay đổi giữa các trang | Giới hạn theo trang × queue và overhead |
-| Đọc sang file tạm rồi phục vụ client | Connection được trả sau giai đoạn spool | Snapshot theo cách đọc/spool được thiết kế | Dùng đĩa thay vì giữ toàn bộ RAM |
-| Bản snapshot được DBMS tạo riêng | Phụ thuộc tính năng DBMS | Có thể đảm bảo đồng nhất cao hơn | Chi phí DBMS/snapshot và lưu trữ |
+| Long cursor + direct consumer | Potentially equal to entire transfer duration | Can preserve a snapshot/cursor per DBMS semantics | Potentially small in app; depends on driver |
+| Keyset pages + per-page processing | Only during each page read | May change between pages | Bounded per page |
+| Keyset pages + bounded queue | Short per page; producer can prefetch | May change between pages | Bounded by page × queue plus overhead |
+| Spool to temp file then serve client | Connection released right after spooling | Snapshot per chosen read/spool strategy | Uses disk rather than keeping everything in RAM |
+| DBMS-native snapshot export | Depends on DBMS capability | Can offer strong uniformity | DBMS/snapshot and storage cost |
 
-Không có lựa chọn tối ưu cho mọi hệ thống. Nếu yêu cầu **snapshot nhất quán** quan trọng, một transaction đọc kéo dài có thể hợp lý nhưng phải tính chi phí giữ cursor, connection và phiên bản dữ liệu trong DBMS. Nếu ưu tiên pool availability và consumer chậm, page ngắn hoặc spool thường dễ kiểm soát hơn.
+No option is universally optimal. If **consistent snapshots** are essential, a long read transaction may be justified once cursor, connection, and DBMS row-version costs are budgeted. If pool availability and slow consumers dominate, short pages or spooling are usually easier to control.
 
-### 7.2. Tránh kéo dài transaction chỉ để chờ sink
+### 7.2. Avoid holding transactions just to wait on sinks
 
-Trong transaction thủ công, `Connection.setAutoCommit(false)` và `ResultSet` server-side cursor có thể giữ transaction đang mở cho tới khi query được tiêu thụ và `commit()/rollback()`. Dù không ghi dữ liệu, transaction đọc dài vẫn có thể tiêu thụ tài nguyên DBMS hoặc ảnh hưởng việc dọn phiên bản dữ liệu, tùy hệ quản trị.
+Under manual transactions, `Connection.setAutoCommit(false)` and a server-side cursor `ResultSet` can keep a transaction active until the query is drained and `commit()/rollback()` runs. Even read-only, long transactions consume DBMS resources or impede version cleanup depending on the DBMS.
 
-Không chuyển `setAutoCommit(true)` giữa lúc đang đọc cursor để “giải phóng” transaction, vì đổi chế độ có thể kết thúc transaction và làm cursor/locator không còn hợp lệ. Hãy hoàn tất và đóng `ResultSet`/statement rồi kết thúc transaction theo contract.
+Never flip `setAutoCommit(true)` mid-cursor to "release" the transaction, because toggling auto-commit may end the transaction and invalidate cursors/locators. Finish reading and close `ResultSet`/statement, then end the transaction per contract.
 
-### 7.3. Giới hạn số export đồng thời
+### 7.3. Cap concurrent exports
 
-Giới hạn queue trong **mỗi job** không đủ nếu có hàng trăm job chạy cùng lúc. Cần thêm semaphore/admission control trên số job:
+Bounding a queue **per job** is insufficient if hundreds of jobs run concurrently. Add admission control / a semaphore across jobs:
 
 ```java
 java.util.concurrent.Semaphore exportSlots =
     new java.util.concurrent.Semaphore(4);
 
 if (!exportSlots.tryAcquire()) {
-    throw new IllegalStateException("Quá nhiều export đang hoạt động");
+    throw new IllegalStateException("Too many active exports");
 }
 
 try {
-    // Gọi exportPages(...) hoặc exportWithBoundedQueue(...).
+    // Call exportPages(...) or exportWithBoundedQueue(...).
 } finally {
     exportSlots.release();
 }
 ```
 
-Đây là ví dụ điều phối trong một instance. Giới hạn 4 chỉ là số minh họa; nên chọn theo ngân sách pool, tài nguyên DBMS, sink và số replica. Nếu toàn cụm có nhiều instance, semaphore cục bộ không tạo giới hạn toàn cụm.
+This illustrates single-instance coordination. The limit of 4 is illustrative; size it to your pool budget, DBMS resources, sink capacity, and replica count. In multi-instance deployments, a local semaphore does not enforce a cluster-wide limit.
 
-## 8. Timeout, cancellation và kết quả chưa hoàn tất
+## 8. Timeouts, cancellation, and incomplete results
 
-Một request có thể hết hạn khi đang:
+A request may expire while:
 
-1. Chờ suất xử lý hoặc connection pool.
-2. Chờ `executeQuery()`.
-3. Đọc `ResultSet.next()`.
-4. Chờ `queue.put(...)` hoặc `queue.take()/poll()`.
-5. Chờ consumer ghi tệp/network.
-6. Đóng tài nguyên, kết thúc transaction hoặc báo trạng thái.
+1. Waiting for an admission slot or connection pool lease.
+2. Waiting in `executeQuery()`.
+3. Reading `ResultSet.next()`.
+4. Waiting in `queue.put(...)` or `queue.take()/poll()`.
+5. Waiting for the consumer to write to file/network.
+6. Closing resources, ending transactions, or reporting status.
 
-Các timeout có phạm vi khác nhau:
+Timeouts differ in scope:
 
-| Cơ chế | Phạm vi | Điều không được kết luận |
+| Mechanism | Scope | What must NOT be assumed |
 | --- | --- | --- |
-| Pool acquisition timeout | Thời gian chờ cấp connection | Query đã chạy hay chưa nếu request đã qua bước khác |
-| `Statement.setQueryTimeout(...)` | Thời gian thực thi statement mà driver cố gắng áp dụng | Toàn bộ pipeline/output sẽ dừng đúng hạn |
-| Socket/network timeout của driver | I/O giao tiếp database | Consumer HTTP/tệp đã hoàn tất |
-| Timeout của queue/semaphore | Chờ tài nguyên trong JVM | Thao tác SQL phía database bị hủy |
-| Interrupt/cancel virtual thread | Yêu cầu tác vụ chấm dứt | Driver/DBMS đã lập tức ngừng lệnh SQL |
-| Deadline toàn job | Thời hạn nghiệp vụ | Output dở dang tự được thu hồi |
+| Pool acquisition timeout | Time waiting for a connection lease | Whether SQL ran if past that stage |
+| `Statement.setQueryTimeout(...)` | Statement execution limit the driver attempts to enforce | That the entire pipeline/output stops on time |
+| Driver socket/network timeout | Database network I/O | That HTTP/file consumers finished |
+| Queue/semaphore timeout | Waiting for in-JVM resources | That server-side SQL was canceled |
+| Interrupt/cancel virtual thread | Requests task termination | That the driver/DBMS immediately halted SQL |
+| End-to-end job deadline | Business time limit | That partial output is automatically retracted |
 
-Nếu consumer thất bại, cần báo producer dừng, giải phóng `ResultSet`, `PreparedStatement` và `Connection`. Khi một driver không phản ứng nhanh với interrupt, có thể phải dùng `Statement.cancel()`, network timeout hoặc các cơ chế riêng của pool/driver để giới hạn thời gian dừng. **Không cam kết cancellation tức thời**.
+If the consumer fails, signal the producer to stop and release `ResultSet`, `PreparedStatement`, and `Connection`. When a driver responds sluggishly to interrupts, use `Statement.cancel()`, network timeouts, or pool/driver abort mechanisms to bound stop latency. **Never promise instant cancellation.**
 
-### 8.1. Dữ liệu đầu ra đã gửi không rollback bằng JDBC
+### 8.1. Sent output cannot be rolled back via JDBC
 
-Khi export đã gửi 70% file tới client rồi lỗi, `rollback()` của transaction đọc không thu hồi được phần nội dung đã truyền. Một cách vận hành an toàn là:
+When an export has sent 70% of a file to a client and then fails, `rollback()` on the read transaction cannot retract bytes already transmitted. Safer operational practices:
 
-- Đưa kết quả vào **file tạm** rồi chỉ publish sau khi hoàn chỉnh.
-- Sử dụng trạng thái job (`PENDING`, `RUNNING`, `COMPLETED`, `FAILED`) và chỉ công bố đường dẫn khi hoàn tất.
-- Với response streaming trực tiếp, trả tín hiệu thất bại phù hợp và bảo đảm client không coi file thiếu là đầy đủ.
-- Nếu yêu cầu toàn vẹn nội dung, cung cấp kích thước kỳ vọng hoặc checksum khi thiết kế cho phép.
+- Write output to a **temporary file** and publish only once complete.
+- Track job states (`PENDING`, `RUNNING`, `COMPLETED`, `FAILED`) and expose download paths only upon completion.
+- For direct HTTP streaming, signal failure appropriately and ensure clients do not mistake a truncated stream for complete data.
+- When content integrity matters, supply expected size or checksums where the protocol permits.
 
-Với pipeline **ghi** vào sink khác, cần định nghĩa transaction/idempotency riêng. Không tự coi việc `consumer.accept(page)` trả về là bằng chứng dữ liệu đã bền vững nếu consumer chỉ enqueue một việc chưa được xác nhận.
+For pipelines **writing** to another sink, define separate transaction/idempotency semantics. Never treat `consumer.accept(page)` returning as proof data is durable if the consumer only enqueued unacknowledged work.
 
-## 9. Checkpoint và retry khi truy vấn nhiều trang
+## 9. Checkpoints and retries across multi-page queries
 
-Khi export hàng triệu bản ghi có thể kéo dài, retry từ đầu có thể tốn kém hoặc tạo bản sao output. Với keyset pagination, `lastSeenId` có thể làm **cursor tiến độ**, nhưng chỉ nên ghi checkpoint sau khi trang trước đã được sink xác nhận theo hợp đồng.
+When exporting millions of records takes a long time, restarting from scratch can be expensive or duplicate output. With keyset pagination, `lastSeenId` serves as a **progress cursor**, yet checkpoints must be persisted only after the previous page is confirmed by the sink per contract.
 
 ```text
-Bước 1: đọc page có id từ 101 đến 200
-Bước 2: consumer xử lý page, ghi ra đích
-Bước 3: đích xác nhận theo mức độ bền vững đã định
-Bước 4: lưu checkpoint lastCommittedId = 200
-Bước 5: đọc tiếp WHERE event_id > 200
+Step 1: read page with ids 101 to 200
+Step 2: consumer processes page and writes to destination
+Step 3: destination acknowledges at defined durability level
+Step 4: persist checkpoint lastCommittedId = 200
+Step 5: continue reading WHERE event_id > 200
 ```
 
-Nếu checkpoint được ghi **trước** khi consumer hoàn tất, một lần crash có thể làm mất trang chưa kịp ghi. Nếu consumer ghi xong nhưng chương trình crash **trước** checkpoint, trang đó có thể được xử lý lại khi restart.
+If a checkpoint is persisted **before** the consumer finishes, a crash can skip unwritten pages. If the consumer finishes writing and crashes **before** persisting the checkpoint, that page may be reprocessed on restart.
 
-Để giảm sai lệch:
+To reduce discrepancies:
 
-- Dùng ID bất biến và thứ tự ổn định.
-- Lưu checkpoint cùng metadata export, filter và high watermark đã chọn.
-- Thiết kế sink idempotent hoặc có khả năng phát hiện trang đã ghi; nếu cần exactly-once, phải có giao thức phối hợp phù hợp thay vì chỉ dựa vào `lastSeenId`.
-- Không giữ `ResultSet`/connection từ lần chạy cũ để tiếp tục sau restart.
-- Đánh giá lại snapshot và những cập nhật/xóa xảy ra trong lúc job đang chạy.
+- Use immutable IDs and deterministic ordering.
+- Save checkpoints alongside export metadata, filters, and the chosen high-water mark.
+- Make sinks idempotent or capable of detecting already-written pages; if exactly-once semantics are needed, implement a coordinated protocol rather than relying on `lastSeenId` alone.
+- Never keep a `ResultSet`/connection across restarts to resume.
+- Account for snapshots and updates/deletes occurring while the job runs.
 
-**Keyset cursor là tiến độ duyệt, không phải bằng chứng exactly-once.** Đọc mỗi hàng đúng một lần ở mức câu lệnh SQL chưa bảo đảm sink đã ghi mỗi bản ghi đúng một lần sau sự cố.
+**A keyset cursor tracks traversal progress, not an exactly-once guarantee.** Reading each row once at the SQL level does not guarantee the sink wrote every record once across failures.
 
-## 10. Tham số hóa và tối ưu SQL cho luồng đọc lớn
+## 10. Parameterization and SQL optimization for large read streams
 
-Backpressure ở ứng dụng chỉ kiểm soát luồng dữ liệu sau khi DBMS đã chuẩn bị kết quả. Nếu truy vấn chậm vì scan/sort lớn, quá nhiều cột hoặc thiếu index, một queue nhỏ không giải quyết nguyên nhân.
+Application-level backpressure only throttles flow after the DBMS prepares results. If queries are slow due to massive scans/sorts, wide projections, or missing indexes, a small queue will not fix the root cause.
 
-Các thực hành hữu ích:
+Helpful practices:
 
-- Chỉ chọn **những cột cần dùng**; tránh `SELECT *` trong export lớn nếu không cần toàn bộ payload.
-- Dùng `WHERE` chọn phạm vi phù hợp và `ORDER BY` trên khóa có index.
-- Với keyset, dùng điều kiện tiến trang đúng với bộ khóa sắp xếp; nếu có nhiều cột sort, xây điều kiện tie-breaker đúng.
-- Sử dụng `PreparedStatement` cho giá trị động; không nối giá trị người dùng vào SQL.
-- Không để consumer chậm quyết định việc tăng fetch size vô hạn.
-- Đọc LOB lớn theo stream với vòng đời connection rõ ràng, thay vì materialize tất cả trong page/queue.
-- Giữ transaction ngắn nếu không cần snapshot dài; đo tác động của isolation và server-side cursor.
-- Không đọc mọi bản ghi vào `List` trước khi gọi consumer; hãy dùng page/buffer hữu hạn.
+- Select only **needed columns**; avoid `SELECT *` in large exports when full payloads are unnecessary.
+- Use selective `WHERE` ranges and `ORDER BY` on indexed keys.
+- With keyset, align next-page predicates with sort keys; add proper tie-breaker conditions for multi-column sorts.
+- Use `PreparedStatement` for dynamic values; never concatenate user input into SQL.
+- Never let slow consumers motivate raising fetch size indefinitely.
+- Stream large LOBs with explicit connection lifecycles rather than materializing everything inside pages/queues.
+- Keep transactions short when long snapshots are unnecessary; measure isolation and server-side cursor overhead.
+- Never read all records into a `List` before calling the consumer; use bounded pages/buffers.
 
-### Keyset với khóa tổng hợp
+### Keyset with composite keys
 
-Nếu sắp xếp theo thời điểm có thể trùng nhau, cách duyệt ổn định có thể cần:
+When sorting by timestamps that may collide, stable traversal may require:
 
 ```sql
 SELECT event_id, created_at, event_type
@@ -651,88 +651,88 @@ SELECT event_id, created_at, event_type
  LIMIT ?;
 ```
 
-Đây là ví dụ cú pháp dạng `LIMIT`; khi áp dụng, cần giữ đúng điều kiện filter khác, index phù hợp và quy tắc xử lý `NULL`, timestamp/time zone. Tránh vừa dùng `ORDER BY created_at` không duy nhất vừa lưu mỗi timestamp làm cursor, vì có thể bỏ sót các hàng cùng thời điểm.
+This illustrates `LIMIT` syntax; preserve other filters, matching indexes, and `NULL` or timestamp/timezone rules. Avoid sorting solely by non-unique `created_at` while storing only timestamp as the cursor, as tied rows may be skipped.
 
-## 11. Đo đạc backpressure trong production
+## 11. Measuring backpressure in production
 
-Một pipeline có backpressure hoạt động tốt khi tốc độ producer **tự giảm** khi consumer chậm, bộ nhớ không tăng vô hạn và connection pool vẫn phục vụ được những nhu cầu khác.
+A pipeline with healthy backpressure **slows the producer automatically** when the consumer lags, keeps memory bounded, and leaves the connection pool able to serve other workloads.
 
-| Chỉ số | Giúp phát hiện | Câu hỏi chẩn đoán |
+| Metric | What it reveals | Diagnostic question |
 | --- | --- | --- |
-| Queue depth và thời gian queue đầy | Consumer không theo kịp | Bao nhiêu phần trăm thời gian producer bị chặn? |
-| Tốc độ producer (hàng/s) | Năng lực lấy dữ liệu | Có thật sự cần lấy nhanh hơn không? |
-| Tốc độ consumer **đã xác nhận** (hàng/s) | Nút cổ chai phía đích | Dữ liệu đã được ghi bền vững hay chỉ enqueue? |
-| Thời gian `queue.put/take` | Backpressure tại ranh giới producer/consumer | Queue đầy thường xuyên hay đang thiếu dữ liệu? |
-| Kích thước page theo hàng và byte | Bộ nhớ và phân phối dữ liệu | Có hàng lớn bất thường không? |
-| Heap / GC pause | Đệm quá mức, giữ tham chiếu | Bộ nhớ tăng theo số job/queue? |
-| Active/idle/waiting connections | Connection pool bị giữ lâu | Có nhiều cursor chờ consumer không? |
-| Connection hold time p95/p99 | Liên quan tới chậm HTTP/sink | Đã đóng connection trước khi chờ output chưa? |
-| Query latency, lock waits, DB CPU | Nút cổ chai phía DBMS | Cần tối ưu SQL/index hay giới hạn export? |
-| Job duration, cancellation và retry | Độ tin cậy vận hành | Job bị chậm, bị hủy hay thực thi lại? |
-| Checkpoint lag | Tiến độ được công nhận | Có đang đọc nhanh hơn tốc độ hoàn tất thực tế? |
+| Queue depth and time queue stays full | Consumer falling behind | What percentage of time is the producer blocked? |
+| Producer rate (rows/s) | Data retrieval speed | Do we actually need to read any faster? |
+| **Confirmed** consumer rate (rows/s) | Sink bottleneck | Is data durably written or merely enqueued? |
+| `queue.put/take` wait time | Backpressure at producer/consumer boundary | Is the queue constantly full or starved? |
+| Page size in rows and bytes | Memory and payload distribution | Are there abnormally large rows? |
+| Heap / GC pauses | Over-buffering, retained references | Does memory scale with job/queue count? |
+| Active/idle/waiting connections | Pool connections held too long | Are many cursors stalling on consumers? |
+| Connection hold time p95/p99 | Correlation with slow HTTP/sink | Are connections closed before output waits? |
+| Query latency, lock waits, DB CPU | DBMS bottleneck | Do SQL/indexes need tuning or export throttling? |
+| Job duration, cancellations, retries | Operational reliability | Are jobs timing out, canceling, or retrying? |
+| Checkpoint lag | Acknowledged progress | Are reads running far ahead of durable completion? |
 
-### 11.1. Ví dụ phân tích số liệu
+### 11.1. Metric analysis example
 
-Các con số sau chỉ là **dữ liệu giả định để minh họa**, không phải benchmark JDBC:
+The numbers below are **synthetic illustrative data**, not a real JDBC benchmark:
 
-| Cấu hình | Pool active p95 | Queue depth p95 | Heap tăng thêm | Tốc độ hoàn tất |
+| Configuration | Pool active p95 | Queue depth p95 | Additional heap | Completion rate |
 | --- | ---: | ---: | ---: | ---: |
-| Cursor dài, ghi trực tiếp ra HTTP | 10/10 | Không có queue | 25 MiB | 5.000 hàng/s |
-| Cursor dài + queue 1.000 trang | 10/10 | 995 trang | 1,8 GiB | 5.100 hàng/s |
-| Keyset page 200, queue 3 trang | 2/10 | 3 trang | 40 MiB | 5.000 hàng/s |
-| Keyset page 200 + sink tối ưu | 3/10 | 1 trang | 45 MiB | 11.000 hàng/s |
+| Long cursor, writing straight to HTTP | 10/10 | No queue | 25 MiB | 5,000 rows/s |
+| Long cursor + 1,000-page queue | 10/10 | 995 pages | 1.8 GiB | 5,100 rows/s |
+| Keyset page 200, 3-page queue | 2/10 | 3 pages | 40 MiB | 5,000 rows/s |
+| Keyset page 200 + optimized sink | 3/10 | 1 page | 45 MiB | 11,000 rows/s |
 
-Bảng thể hiện một bài học: **tăng queue không tự tăng tốc consumer**. Khi đích vẫn chỉ xử lý 5.000 hàng/giây, queue lớn chủ yếu biến chênh lệch tốc độ thành áp lực RAM. Tách connection ra khỏi thời gian tiêu thụ và giới hạn queue có thể giữ thông lượng tương đương nhưng bảo vệ pool và bộ nhớ tốt hơn.
+The table teaches one clear lesson: **enlarging the queue does not speed up the consumer**. While the sink stays at 5,000 rows/s, a huge queue mostly turns the rate mismatch into RAM pressure. Decoupling connections from consumption time and bounding the queue achieves the same throughput while protecting both the pool and memory.
 
-## 12. Các lỗi thiết kế thường gặp
+## 12. Common design mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Gọi `rs.next()` liên tục rồi thêm mọi hàng vào `List` | Dùng RAM theo toàn bộ kết quả | Consumer đồng bộ, paging hoặc queue hữu hạn |
-| Coi `setFetchSize(100)` là hard cap 100 hàng trong heap | Driver có thể đệm nhiều hơn | Kiểm thử trên driver thật và giám sát heap |
-| Dùng queue không giới hạn giữa DB reader và sink chậm | Backlog và OOM | `ArrayBlockingQueue`/bounded flow, giới hạn byte |
-| Chặn `queue.put()` khi cursor/connection còn mở | Connection pool bị giữ do sink chậm | Đóng connection trước khi enqueue (đọc theo trang) |
-| Phân trang `OFFSET` rất sâu không đo chi phí | DBMS scan/sort nhiều | Keyset theo khóa ổn định, có index |
-| Dùng keyset nhưng không có khóa tie-breaker | Bỏ sót/đọc trùng các hàng cùng khóa sort | Điều kiện theo tổ hợp khóa có thứ tự |
-| Xem high watermark là snapshot tuyệt đối | Có thể thấy dữ liệu cập nhật/commit muộn | Snapshot DBMS hoặc mô hình bất biến nếu cần |
-| Tăng page size/queue khi consumer yếu | Heap tăng nhưng throughput không tăng | Tìm nút cổ chai consumer, giới hạn phát |
-| Gửi LOB vào queue dưới dạng `byte[]` cực lớn | Page không còn bounded theo byte | Stream LOB/spool riêng, giới hạn kích thước |
-| Hủy `Future` rồi coi query đã dừng | Driver có thể chưa ngừng I/O | Cancel/timeout/close và đối soát |
-| Coi trang đã được đọc là đã hoàn tất | Checkpoint sớm, mất dữ liệu khi crash | Checkpoint sau khi sink xác nhận |
-| Giả định rollback JDBC thu hồi output đã gửi | File/HTTP đích có thể dở dang | File tạm, trạng thái job và checksum |
-| Chỉ giới hạn queue từng job, không giới hạn job đồng thời | Tổng heap/pool vẫn bị quá tải | Admission toàn instance/cụm |
-| Tối ưu chỉ theo throughput truy vấn | Consumer, pool và tail latency có thể xấu đi | Đo throughput đã hoàn tất và tài nguyên toàn pipeline |
+| Calling `rs.next()` in a loop and appending every row to a `List` | RAM scales with total result size | Synchronous consumer, pagination, or bounded queue |
+| Treating `setFetchSize(100)` as a hard cap of 100 rows in heap | Driver may buffer more rows | Test on the real driver and monitor heap |
+| Using an unbounded queue between DB reader and slow sink | Backlog buildup and OOM | `ArrayBlockingQueue`/bounded flow, byte limits |
+| Blocking in `queue.put()` while cursor/connection stay open | Connection pool tied up by slow sink | Close connection before enqueueing (page-based reading) |
+| Very deep `OFFSET` pagination without measuring cost | DBMS scans/sorts heavily | Indexed keyset over stable keys |
+| Using keyset without a tie-breaker key | Skips or duplicates rows sharing sort keys | Composite key predicates matching total order |
+| Treating high-water mark as an absolute snapshot | May see updates or late commits | DBMS snapshots or immutable models when required |
+| Enlarging page size or queue when the consumer is weak | Heap grows without throughput gains | Fix consumer bottleneck, throttle producer |
+| Putting LOBs into queues as huge `byte[]` arrays | Pages are no longer byte-bounded | Stream/spool LOBs separately, cap byte sizes |
+| Canceling a `Future` and assuming SQL stopped | Driver may still block on I/O | Cancel/timeout/close and reconcile |
+| Marking a read page as completed | Premature checkpoint, data loss on crash | Checkpoint after sink acknowledgment |
+| Assuming JDBC rollback retracts sent output | Destination file/HTTP may stay partial | Temp files, job states, and checksums |
+| Bounding queue per job without capping concurrent jobs | Total heap/pool still overloaded | Instance/cluster-wide admission control |
+| Optimizing solely for query throughput | Consumer, pool, and tail latency degrade | Measure end-to-end completion throughput and full pipeline resources |
 
-## 13. Bài luyện tập
+## 13. Practice exercises
 
-**Bài 1 — Backlog không giới hạn.** Producer tạo 12.000 hàng/giây, consumer xử lý 4.000 hàng/giây. Nếu không có backpressure, backlog tăng khoảng bao nhiêu hàng mỗi giây?
+**Exercise 1 — Unbounded backlog.** A producer generates 12,000 rows/s while the consumer processes 4,000 rows/s. Without backpressure, roughly how fast does backlog grow?
 
-*Đáp án:* Khoảng 8.000 hàng/giây, nếu tốc độ trung bình duy trì và không có giới hạn khác.
+*Answer:* Around 8,000 rows/second, while average rates hold and no other limit applies.
 
-**Bài 2 — Fetch size.** `ps.setFetchSize(200)` có đảm bảo ứng dụng chỉ dùng bộ nhớ cho 200 hàng trong mọi driver không?
+**Exercise 2 — Fetch size.** Does `ps.setFetchSize(200)` guarantee the app uses memory for only 200 rows across all drivers?
 
-*Đáp án:* Không. Đây là hint về fetch, driver có thể đệm khác; các DTO/queue/output buffer còn tiêu thụ bộ nhớ riêng.
+*Answer:* No. It is a fetch hint and drivers may buffer differently; DTOs, queues, and output buffers also consume memory.
 
-**Bài 3 — Connection hold time.** Một API giữ `ResultSet` streaming trong lúc ghi vào HTTP response chậm. Vì sao pool 10 connection có thể đầy dù mỗi truy vấn chỉ cần vài chục mili giây để đọc một khối?
+**Exercise 3 — Connection hold time.** An API holds a streaming `ResultSet` open while writing to a slow HTTP response. Why can a 10-connection pool fill up even though each query takes only tens of milliseconds to fetch a batch?
 
-*Đáp án:* Connection đang bị giữ trong thời gian client chậm; tổng thời gian sở hữu connection không chỉ gồm thời gian thực thi SQL.
+*Answer:* Connections stay held during slow client writes; total connection hold duration includes far more than SQL execution time.
 
-**Bài 4 — Queue hữu hạn.** Một queue có 4 trang, mỗi trang nhiều nhất 250 hàng, mỗi DTO trung bình 1 KiB. Dữ liệu DTO ước tính trong queue là bao nhiêu, trước overhead?
+**Exercise 4 — Bounded queue.** A queue holds 4 pages, each with at most 250 rows, averaging 1 KiB per DTO. What is the estimated DTO payload in the queue before overhead?
 
-*Đáp án:* 4 × 250 × 1 KiB = 1.000 KiB, xấp xỉ 0,98 MiB. Chưa tính trang đang xử lý/đang tạo và bộ nhớ driver.
+*Answer:* 4 × 250 × 1 KiB = 1,000 KiB, roughly 0.98 MiB, excluding in-flight producer/consumer pages and driver buffers.
 
-**Bài 5 — Keyset consistency.** Export ghi nhận `MAX(event_id)=10.000` rồi đọc từng trang theo ID. Có chắc đó là snapshot chính xác của database ở thời điểm lấy max không?
+**Exercise 5 — Keyset consistency.** An export records `MAX(event_id)=10,000` and reads pages by ID. Is this guaranteed to be an exact snapshot of the database when max was taken?
 
-*Đáp án:* Không. Hàng có ID thấp hơn có thể được commit muộn hoặc sửa/xóa trong lúc export, tùy isolation và mô hình dữ liệu.
+*Answer:* No. Rows with lower IDs could commit late or be updated/deleted during the export, depending on isolation and data model.
 
-**Bài 6 — Checkpoint.** Consumer đã enqueue page vào một hàng đợi bên ngoài nhưng chưa nhận xác nhận ghi bền vững. Có nên lưu checkpoint của page đó chưa?
+**Exercise 6 — Checkpointing.** The consumer enqueued a page into an external queue without durable write confirmation yet. Should the checkpoint advance for that page?
 
-*Đáp án:* Chưa nếu hợp đồng hoàn tất yêu cầu sink đã xác nhận dữ liệu. Ghi checkpoint sớm có thể bỏ mất page khi hệ thống đích hoặc job gặp lỗi.
+*Answer:* No, if completion requires durable sink confirmation. Premature checkpointing can drop the page if the destination or job crashes.
 
-**Bài 7 — Hủy tác vụ.** `producer.interrupt()` được gọi trong lúc driver đang chờ database. Có chắc JDBC statement đã dừng và connection lập tức được trả về pool?
+**Exercise 7 — Task cancellation.** `producer.interrupt()` is called while the driver waits on the database. Is the JDBC statement guaranteed to stop and return the connection to the pool immediately?
 
-*Đáp án:* Không. Cần quan sát khả năng hủy của driver, áp dụng timeout/cancel/cleanup và kiểm tra trạng thái connection/transaction.
+*Answer:* No. Verify driver cancellation support, apply timeouts/cancel/cleanup, and inspect connection/transaction state.
 
-## Kết luận
+## Conclusion
 
-**Xử lý người tiêu thụ chậm trong JDBC là bài toán kiểm soát toàn bộ đường đi của dữ liệu, không chỉ chỉnh `fetchSize`.** Áp lực ngược có thể bắt đầu bằng việc chỉ gọi `ResultSet.next()` khi consumer sẵn sàng, nhưng cách đó có thể giữ connection lâu. Với hệ thống xuất dữ liệu quy mô lớn, phân trang theo khóa, **đóng connection trước khi giao trang cho consumer** và sử dụng queue hữu hạn giúp kiểm soát bộ nhớ và giảm thời gian chiếm pool, đổi lại phải xử lý nhất quán dữ liệu giữa các trang. Hãy phân biệt fetch size, page size, queue capacity, connection limit và số job đang chạy; đặt timeout/cancellation, checkpoint sau khi đích đã xác nhận và đo throughput hoàn tất cùng heap, GC, queue depth và connection hold time. Khi các giới hạn này được thiết kế theo năng lực của cả DBMS lẫn hệ thống đích, pipeline JDBC có thể xử lý dữ liệu lớn một cách ổn định mà không để consumer chậm kéo sập dịch vụ.
+**Handling slow consumers in JDBC means controlling the entire data path, not merely tweaking `fetchSize`.** Backpressure can start by calling `ResultSet.next()` only when the consumer is ready, though that can hold connections open long. For large-scale exports, keyset pagination, **closing connections before handing pages to consumers**, and bounded queues keep memory controlled and shrink pool occupancy, at the trade-off of cross-page consistency semantics. Distinguish fetch size, page size, queue capacity, connection limits, and concurrent jobs; apply timeouts/cancellation, checkpoint only after sink confirmation, and measure completion throughput alongside heap, GC, queue depth, and connection hold time. When limits align with both DBMS and destination capacity, JDBC pipelines process large datasets reliably without letting slow consumers topple the service.

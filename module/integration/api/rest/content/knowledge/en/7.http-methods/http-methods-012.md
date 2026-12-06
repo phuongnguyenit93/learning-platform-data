@@ -1,28 +1,28 @@
-# OPTIONS, Allow và mô tả phương thức được hỗ trợ
+# OPTIONS, Allow, and describing supported methods
 
-## 1. Bài toán: client biết có thể làm gì với một resource bằng cách nào?
+## 1. The problem: how does a client know what it can do with a resource?
 
-Trong REST API, URI định danh **resource**, còn phương thức HTTP diễn tả **hành động theo ngữ nghĩa giao thức**. Một client có thể đọc tài liệu qua **GET**, cập nhật một phần qua **PATCH**, nhưng không được tạo hoặc xóa tài liệu tại cùng URI. Nếu client muốn biết resource hỗ trợ những phương thức nào trước khi gửi yêu cầu, HTTP cung cấp phương thức **OPTIONS** và trường header phản hồi **Allow**.
+In a REST API, the URI identifies a **resource**, while the HTTP method expresses an **action under protocol semantics**. A client may read a document via **GET** and partially update it via **PATCH**, yet not be permitted to create or delete documents at the same URI. If a client wants to discover which methods a resource supports before sending a request, HTTP provides the **OPTIONS** method and the **Allow** response header field.
 
-Ví dụ resource **/api/documents/42** có thể cho phép **GET**, **HEAD**, **PATCH** và **OPTIONS**, trong khi **POST** chỉ hợp lệ với collection **/api/documents**. Nếu client gửi **DELETE /api/documents/42** mà resource không cho phép DELETE, server có thể trả **405 Method Not Allowed** kèm **Allow**.
+For example, resource **/api/documents/42** may permit **GET**, **HEAD**, **PATCH**, and **OPTIONS**, whereas **POST** is valid only on the **/api/documents** collection. If a client sends **DELETE /api/documents/42** and the resource disallows DELETE, the server can return **405 Method Not Allowed** with **Allow**.
 
-Trong module **INTEGRATION_API_REST**, bài này liên kết cách thiết kế resource/URI với phương thức và mã trạng thái HTTP, hợp đồng dữ liệu rõ ràng, OpenAPI, xác thực/phân quyền, cache, kiểm thử và cách triển khai bằng Java/Spring hoặc công nghệ tương đương.
+In the **INTEGRATION_API_REST** module, this lesson connects resource/URI design with HTTP methods and status codes, clear data contracts, OpenAPI, authentication/authorization, caching, testing, and implementation in Java/Spring or equivalent technologies.
 
-Sau bài học, bạn cần có thể:
+After this lesson, you should be able to:
 
-1. Giải thích **OPTIONS**, phạm vi request target và ngữ nghĩa safe/idempotent.
-2. Phân biệt **Allow**, **405 Method Not Allowed** và **501 Not Implemented**.
-3. Phân biệt yêu cầu thăm dò phương thức bình thường với **CORS preflight OPTIONS** của trình duyệt.
-4. Tạo và kiểm tra phản hồi OPTIONS/Allow đúng cho một API nhiều resource.
-5. Triển khai cấu hình phù hợp trong Spring MVC/Spring Security và kiểm thử bằng curl/OpenAPI.
+1. Explain **OPTIONS**, request-target scopes, and safe/idempotent semantics.
+2. Distinguish **Allow**, **405 Method Not Allowed**, and **501 Not Implemented**.
+3. Distinguish ordinary method-discovery probes from browser **CORS preflight OPTIONS** requests.
+4. Produce and verify correct OPTIONS/Allow responses for a multi-resource API.
+5. Implement appropriate configuration in Spring MVC/Spring Security and test with curl/OpenAPI.
 
-## 2. Ngữ nghĩa của OPTIONS theo HTTP
+## 2. OPTIONS semantics under HTTP
 
-**OPTIONS** yêu cầu server mô tả các lựa chọn liên lạc hoặc năng lực liên quan tới một **target resource**, hoặc tới server nói chung khi request target là dấu sao. Nó dùng để hỏi khả năng được hỗ trợ; bản thân việc hỏi **không có nghĩa client đã thực hiện một thay đổi nghiệp vụ**.
+**OPTIONS** requests that the server describe the communication options or capabilities associated with a **target resource**, or with the server in general when the request target is an asterisk. It is used to query supported capabilities; querying itself **does not mean the client performed a business state change**.
 
-### Hai dạng request target cần phân biệt
+### Two request-target forms to distinguish
 
-**Hỏi một resource cụ thể:**
+**Querying a specific resource:**
 
 ~~~http
 OPTIONS /api/documents/42 HTTP/1.1
@@ -31,9 +31,9 @@ Accept: */*
 
 ~~~
 
-Trong trường hợp này, câu hỏi là: “Server có những lựa chọn giao tiếp nào đối với **/api/documents/42**?”
+In this case, the question is: "What communication options does the server offer for **/api/documents/42**?"
 
-**Hỏi về server nói chung:**
+**Querying the server in general:**
 
 ~~~http
 OPTIONS * HTTP/1.1
@@ -41,29 +41,29 @@ Host: api.example.test
 
 ~~~
 
-Request target **\*** không chỉ đến một resource tài liệu; nó hỏi năng lực áp dụng cho server ở phạm vi chung. Đây là cú pháp HTTP đặc biệt, **không phải** URI **/\*** hay **/api/***. Không nên sử dụng phản hồi OPTIONS * như danh sách phương thức chính xác cho mọi resource.
+Request target **\*** does not refer to a document resource; it queries capabilities applying to the server as a whole. This is special HTTP syntax, **not** URI **/\*** or **/api/***. Do not use an OPTIONS * response as an exact method list for every resource.
 
-### Safe và idempotent
+### Safe and idempotent
 
-Theo ngữ nghĩa HTTP, **OPTIONS là phương thức safe**: mục đích client yêu cầu là lấy thông tin, không phải đổi trạng thái nghiệp vụ. Safe method cũng được xem là **idempotent** ở cấp ngữ nghĩa giao thức: lặp lại cùng yêu cầu OPTIONS không được khiến tài nguyên nghiệp vụ thay đổi dồn tích.
+Under HTTP semantics, **OPTIONS is a safe method**: the client's requested intent is retrieving information, not changing business state. Safe methods are also considered **idempotent** at the protocol semantics level: repeating the same OPTIONS request must not cause cumulative business resource changes.
 
-Server có thể ghi access log, metric hoặc audit cho mỗi lần gọi; các tác động phụ nội bộ ấy không biến OPTIONS thành một lệnh tạo/xóa tài liệu. Một implementation dùng OPTIONS để kích hoạt job, gửi email hoặc ghi đơn hàng là **sai mục đích phương thức**.
+The server may write access logs, metrics, or audits for each call; those internal incidental effects do not turn OPTIONS into a document create/delete command. An implementation that uses OPTIONS to trigger jobs, send emails, or record orders is **misusing the method**.
 
-| Thuộc tính | OPTIONS |
+| Property | OPTIONS |
 |---|---|
-| Mục đích | Khám phá năng lực giao tiếp của resource/server |
-| Safe | Có |
-| Idempotent | Có theo ngữ nghĩa phương thức |
-| Thường dùng request body | Không cần; body trong OPTIONS có ngữ nghĩa không được HTTP chuẩn hóa chung |
-| Phản hồi thường gặp | **200 OK** hoặc **204 No Content**, tùy có nội dung mô tả hay không |
-| Có bắt buộc trả Allow? | Không bắt buộc cho mọi phản hồi OPTIONS thành công |
-| Cache HTTP thông thường | Phản hồi OPTIONS **không cacheable** theo HTTP semantics |
+| Purpose | Discover communication capabilities of a resource/server |
+| Safe | Yes |
+| Idempotent | Yes by method semantics |
+| Typical request body | None needed; body in OPTIONS has no universally standardized HTTP semantics |
+| Common responses | **200 OK** or **204 No Content**, depending on whether descriptive content is returned |
+| Must always return Allow? | Not mandatory for every successful OPTIONS response |
+| Standard HTTP cacheability | OPTIONS responses are **not cacheable** under HTTP semantics |
 
-Không giả định mọi server hoặc reverse proxy đều hỗ trợ OPTIONS trên mọi đường dẫn. OPTIONS là phương thức được định nghĩa trong HTTP, nhưng **hành vi phục vụ** còn phụ thuộc cấu hình endpoint, proxy, CORS và lớp bảo mật.
+Do not assume every server or reverse proxy supports OPTIONS on every path. OPTIONS is defined in HTTP, but **serving behavior** still depends on endpoint, proxy, CORS, and security-layer configuration.
 
-## 3. Header Allow diễn đạt điều gì?
+## 3. What does the Allow header express?
 
-**Allow** là trường header phản hồi liệt kê các phương thức HTTP hiện được quảng bá là được phép đối với **target resource**.
+**Allow** is a response header field listing the HTTP methods currently advertised as permitted for the **target resource**.
 
 ~~~http
 HTTP/1.1 204 No Content
@@ -71,28 +71,28 @@ Allow: GET, HEAD, PATCH, OPTIONS
 
 ~~~
 
-Ý nghĩa: với target resource tương ứng, server công bố bốn phương thức **GET**, **HEAD**, **PATCH** và **OPTIONS**. Danh sách phương thức phân tách bằng dấu phẩy; thứ tự không mang ý nghĩa ưu tiên. Client không được suy luận rằng hỗ trợ PATCH đồng nghĩa chấp nhận mọi **định dạng dữ liệu PATCH**.
+Meaning: for the corresponding target resource, the server advertises four methods—**GET**, **HEAD**, **PATCH**, and **OPTIONS**. Method names are comma-separated; order carries no priority meaning. Clients must not infer that supporting PATCH means accepting every **PATCH data format**.
 
-### Các quy tắc quan trọng
+### Important rules
 
-| Quy tắc | Giải thích |
+| Rule | Explanation |
 |---|---|
-| **Allow phụ thuộc resource** | **/api/documents** có thể cho POST, còn **/api/documents/42** chỉ có GET/PATCH |
-| **Allow là thông tin tại thời điểm phản hồi** | Tập phương thức có thể thay đổi theo trạng thái hoặc cấu hình server |
-| **Allow có thể xuất hiện trong OPTIONS thành công** | Hữu ích cho khám phá khả năng, nhưng chuẩn không bắt buộc mọi OPTIONS phải có |
-| **Allow bắt buộc trong 405** | Origin server **MUST** tạo Allow khi phản hồi **405 Method Not Allowed** |
-| **Allow không thay thế authorization** | Một phương thức được liệt kê vẫn có thể yêu cầu authentication/permission |
-| **Danh sách trống có ý nghĩa** | **Allow:** với giá trị trống có thể cho biết hiện không có phương thức nào được phép trên resource |
+| **Allow depends on the resource** | **/api/documents** may allow POST, while **/api/documents/42** only has GET/PATCH |
+| **Allow is point-in-time information** | The method set can change based on server state or configuration |
+| **Allow may appear in successful OPTIONS** | Useful for capability discovery, though the standard does not require every OPTIONS to include it |
+| **Allow is mandatory in 405** | Origin servers **MUST** generate Allow when responding with **405 Method Not Allowed** |
+| **Allow does not replace authorization** | A listed method may still require authentication/permissions |
+| **An empty list has meaning** | **Allow:** with an empty value can indicate no methods are currently allowed on the resource |
 
-Phần **Allow** mô tả **khả năng phương thức của resource**, không phải giấy phép vô điều kiện cho người gọi. Ví dụ server có thể hỗ trợ DELETE nhưng người dùng chỉ có quyền GET; yêu cầu DELETE vẫn phải trải qua xác thực và phân quyền. Chính sách bảo mật có thể chủ động hạn chế thông tin được tiết lộ, nhưng không được dùng một header quảng bá như cơ chế kiểm soát truy cập.
+**Allow** describes **method capabilities of the resource**, not an unconditional license for the caller. For example, a server may support DELETE while the user only has GET permission; a DELETE request must still pass authentication and authorization. Security policy may intentionally limit disclosed information, yet must never rely on an advertised header as an access-control mechanism.
 
-### HEAD và OPTIONS trong danh sách
+### HEAD and OPTIONS in the list
 
-**HEAD** có ngữ nghĩa như GET nhưng phản hồi **không có message content**. Framework thường hỗ trợ HEAD cho route GET; tuy nhiên cần kiểm thử hành vi thực tế của server, proxy và middleware trước khi ghi HEAD vào Allow. Không tự suy ra rằng OPTIONS luôn xuất hiện chỉ vì server triển khai HTTP.
+**HEAD** has the same semantics as GET except the response has **no message content**. Frameworks often support HEAD for GET routes; however, test actual behavior across server, proxies, and middleware before listing HEAD in Allow. Never assume OPTIONS is always enabled just because the server implements HTTP.
 
-### Hỗ trợ PATCH: mô tả thêm định dạng
+### Supporting PATCH: describing formats too
 
-Một resource chấp nhận PATCH có thể trả thêm **Accept-Patch** để nêu các media type cho patch document, ví dụ:
+A resource accepting PATCH can additionally return **Accept-Patch** to list media types for patch documents, e.g.:
 
 ~~~http
 HTTP/1.1 204 No Content
@@ -101,13 +101,13 @@ Accept-Patch: application/merge-patch+json
 
 ~~~
 
-**Accept-Patch** không thay thế Allow. Nó trả lời câu hỏi “PATCH nhận kiểu tài liệu gì?”, còn Allow trả lời “phương thức HTTP nào được hỗ trợ?”. Trường này hữu ích khi xây API cập nhật một phần, và cách xử lý merge patch phải được mô tả trong hợp đồng API.
+**Accept-Patch** does not replace Allow. It answers "which document types does PATCH accept?", whereas Allow answers "which HTTP methods are supported?" This field is helpful when building partial-update APIs, and merge-patch handling must still be documented in the API contract.
 
-## 4. OPTIONS và mã trạng thái phản hồi
+## 4. OPTIONS and response status codes
 
-### OPTIONS thành công có hoặc không có nội dung
+### Successful OPTIONS with or without content
 
-**204 No Content** phù hợp khi server chỉ cần trả metadata trong header:
+**204 No Content** fits when the server only needs to return metadata in headers:
 
 ~~~http
 OPTIONS /api/documents/42 HTTP/1.1
@@ -119,9 +119,9 @@ Accept-Patch: application/merge-patch+json
 
 ~~~
 
-Đây là cặp request/response được đặt chung để dễ đọc. **204 không được có response body**, và server không được gửi **Content-Length** trong phản hồi 204.
+This request/response pair is placed together for readability. **204 must have no response body**, and the server must not send **Content-Length** in a 204 response.
 
-**200 OK** có thể dùng khi server cung cấp nội dung mô tả thêm, với định dạng được API xác định:
+**200 OK** can be used when the server supplies additional descriptive content in a format defined by the API:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -135,9 +135,9 @@ Content-Type: application/json
 }
 ~~~
 
-JSON trên là **quy ước minh họa của API**, không phải định dạng bắt buộc được chuẩn HTTP quy định cho OPTIONS. Nếu dùng body tùy biến, cần công bố schema để client có thể đọc đúng.
+The JSON above is an **illustrative API convention**, not a mandatory HTTP format for OPTIONS. If using a custom body, publish its schema so clients can parse it reliably.
 
-### Khi phương thức đã biết nhưng resource không chấp nhận: 405
+### When a method is known but disallowed by the resource: 405
 
 ~~~http
 DELETE /api/documents/42 HTTP/1.1
@@ -151,54 +151,54 @@ Content-Type: application/problem+json
   "type": "https://api.example.test/problems/method-not-allowed",
   "title": "Method Not Allowed",
   "status": 405,
-  "detail": "Resource này không hỗ trợ DELETE."
+  "detail": "This resource does not support DELETE."
 }
 ~~~
 
-**405** nghĩa là server **nhận ra phương thức** nhưng target resource không hỗ trợ nó. Origin server phải kèm **Allow** để thông báo tập phương thức hiện hành. Body theo **Problem Details** ở trên chỉ là ví dụ; thiết kế lỗi có thể tùy hợp đồng, nhưng status và header phải nhất quán.
+**405** means the server **recognizes the method** but the target resource does not support it. The origin server must include **Allow** to advertise the current method set. The **Problem Details** body above is only an example; error formatting may vary by contract, provided status and headers remain consistent.
 
-### Phân biệt 405, 501, 401, 403 và 404
+### Distinguishing 405, 501, 401, 403, and 404
 
-| Tình huống | Mã thường phù hợp | Ý nghĩa |
+| Scenario | Typically appropriate code | Meaning |
 |---|---|---|
-| DELETE là phương thức server hiểu, nhưng không hỗ trợ trên URI này | **405** | Method Not Allowed; có Allow |
-| Server không nhận ra/không có khả năng hỗ trợ phương thức đó đối với bất kỳ resource nào | **501** | Not Implemented; khác với 405 |
-| Endpoint yêu cầu xác thực mà chưa có credentials hợp lệ | **401** | Unauthorized theo HTTP; thường kèm thử thách xác thực phù hợp |
-| Đã nhận diện người gọi nhưng không được phép thực hiện | **403** | Forbidden; không cần quảng bá phương thức để cấp quyền |
-| Resource không tồn tại, hoặc server chọn không tiết lộ sự tồn tại | **404** | Not Found |
-| CORS preflight bị từ chối theo chính sách | Có thể là **403** hoặc phản hồi không có quyền CORS thích hợp | Trình duyệt không thực hiện cross-origin request mong muốn |
+| DELETE is understood by the server, but unsupported on this URI | **405** | Method Not Allowed; includes Allow |
+| Server does not recognize/cannot support that method for any resource | **501** | Not Implemented; distinct from 405 |
+| Endpoint requires authentication and lacks valid credentials | **401** | Unauthorized under HTTP; typically includes matching auth challenge |
+| Caller identified but forbidden to execute | **403** | Forbidden; no need to advertise methods to grant access |
+| Resource missing, or server chooses not to disclose existence | **404** | Not Found |
+| CORS preflight rejected by policy | May be **403** or a response lacking valid CORS grants | Browser will not send the desired cross-origin request |
 
-Kết quả thực tế phụ thuộc **thứ tự filter, routing, xác thực và proxy**: ví dụ middleware có thể trả 401/403 trước khi router xác định 405. Khi thiết kế API, cần có chính sách nhất quán; không nên coi mọi DELETE trả 403 hoặc 404 đều là lỗi phương thức.
+Actual outcomes depend on **filter, routing, authentication, and proxy ordering**: for example, middleware may return 401/403 before the router determines 405. When designing an API, establish a consistent policy; do not treat every DELETE returning 403 or 404 as a method error.
 
-## 5. Quan hệ giữa OPTIONS, resource và REST contract
+## 5. Relationship between OPTIONS, resources, and the REST contract
 
-Một API có collection và item resource nên có tập phương thức được thiết kế riêng:
+An API with collection and item resources should have a tailored method set for each:
 
-| Resource | Ý nghĩa | Các method ví dụ | Method bị từ chối ví dụ |
+| Resource | Meaning | Example methods | Example rejected methods |
 |---|---|---|---|
-| **/api/documents** | Danh sách và tạo tài liệu | GET, HEAD, POST, OPTIONS | DELETE cả collection nếu API không cho phép |
-| **/api/documents/{id}** | Một tài liệu cụ thể | GET, HEAD, PATCH, OPTIONS | POST vào item URI nếu không được thiết kế |
-| **/api/documents/{id}/versions** | Các phiên bản của tài liệu | GET, HEAD, POST, OPTIONS | PUT khi không hỗ trợ thay thế toàn bộ collection |
-| **/api/jobs/{id}** | Trạng thái một tác vụ | GET, HEAD, DELETE, OPTIONS (nếu cho hủy) | PATCH nếu không có hành vi cập nhật từng phần |
+| **/api/documents** | List and create documents | GET, HEAD, POST, OPTIONS | DELETE whole collection if API forbids it |
+| **/api/documents/{id}** | A specific document | GET, HEAD, PATCH, OPTIONS | POST to item URI if not designed |
+| **/api/documents/{id}/versions** | Versions of a document | GET, HEAD, POST, OPTIONS | PUT when full-collection replacement is unsupported |
+| **/api/jobs/{id}** | Status of a job | GET, HEAD, DELETE, OPTIONS (if cancellable) | PATCH if no partial update behavior exists |
 
-Danh sách trên là **bản thiết kế giả định**, không phải yêu cầu bắt buộc của REST. Một API có thể chọn PUT để thay thế toàn bộ một resource, hoặc không cho DELETE vì quy tắc lưu trữ. Phương thức được hỗ trợ phải thống nhất ở **router, authorization, tài liệu OpenAPI và kiểm thử**.
+The list above is a **hypothetical design**, not a mandatory REST prescription. An API may choose PUT to replace an entire resource, or forbid DELETE due to retention rules. Supported methods must stay consistent across **router, authorization, OpenAPI docs, and tests**.
 
-### Khám phá không đồng nghĩa thực thi
+### Discovery does not equal execution
 
-Client có thể gửi OPTIONS để thăm dò và sau đó gọi PATCH. Tuy nhiên giữa hai yêu cầu:
+A client may send OPTIONS to probe and then call PATCH. Yet between the two requests:
 
-- Quyền người dùng có thể thay đổi.
-- Resource có thể bị khóa, xóa hoặc chuyển trạng thái.
-- Feature flag hoặc phiên bản API có thể thay đổi.
-- API gateway có thể có chính sách riêng theo tenant hoặc origin.
+- User permissions may change.
+- The resource may be locked, deleted, or change state.
+- Feature flags or API versions may change.
+- An API gateway may enforce tenant- or origin-specific policies.
 
-Vì vậy client **vẫn phải xử lý lỗi của thao tác thật**. OPTIONS không cung cấp “đặt chỗ quyền” cho request tiếp theo và không thay thế optimistic concurrency, **ETag/If-Match**, idempotency hay kiểm tra trạng thái nghiệp vụ.
+Therefore, clients **must still handle errors on the actual operation**. OPTIONS does not reserve permissions for the next request, nor does it replace optimistic concurrency, **ETag/If-Match**, idempotency, or business-state checks.
 
-## 6. CORS preflight: cũng là OPTIONS nhưng hỏi điều khác
+## 6. CORS preflight: also OPTIONS, yet asking a different question
 
-Trong ứng dụng web, bạn sẽ thường thấy trình duyệt tự gửi **OPTIONS** trước một số cross-origin request. Đây là **CORS preflight**, nhằm hỏi server xem origin, phương thức và các header của request sắp gửi có được chính sách CORS cho phép hay không.
+In web applications, you will often see browsers automatically sending **OPTIONS** before certain cross-origin requests. This is a **CORS preflight**, asking the server whether the origin, method, and headers of the upcoming request are allowed by the CORS policy.
 
-Ví dụ frontend chạy tại **https://shop.example.test**, API tại **https://api.example.test**. JavaScript sắp gửi một request **PATCH** với **Authorization** và **Content-Type: application/merge-patch+json**. Trình duyệt có thể gửi:
+For example, the frontend runs at **https://shop.example.test**, and the API at **https://api.example.test**. JavaScript is about to send a **PATCH** request with **Authorization** and **Content-Type: application/merge-patch+json**. The browser may send:
 
 ~~~http
 OPTIONS /api/documents/42 HTTP/1.1
@@ -209,7 +209,7 @@ Access-Control-Request-Headers: authorization,content-type
 
 ~~~
 
-Phản hồi preflight hợp lệ theo chính sách ứng dụng có thể là:
+A valid preflight response per application policy may be:
 
 ~~~http
 HTTP/1.1 204 No Content
@@ -221,45 +221,45 @@ Vary: Origin, Access-Control-Request-Method, Access-Control-Request-Headers
 
 ~~~
 
-Đây là ví dụ cho **một origin được cho phép**. Phản hồi preflight không bắt buộc phải có **Allow**, dù API có thể bổ sung Allow nếu muốn cung cấp cả metadata về resource.
+This illustrates an **allowed origin**. Preflight responses are not required to include **Allow**, though an API may add Allow if it also wants to supply resource metadata.
 
-### Phân biệt ba header dễ bị nhầm
+### Distinguishing three easily confused headers
 
-| Header | Dùng ở đâu | Trả lời câu hỏi |
+| Header | Where used | Question answered |
 |---|---|---|
-| **Allow** | Phản hồi, đặc biệt là **405**, và có thể là OPTIONS thành công | Resource có thể nhận các **HTTP methods** nào? |
-| **Access-Control-Request-Method** | Request **OPTIONS preflight** do trình duyệt tạo | Trình duyệt dự định gọi method nào sau preflight? |
-| **Access-Control-Allow-Methods** | Phản hồi **CORS preflight** | Chính sách CORS cho origin/request đó cho phép các method nào? |
+| **Allow** | Responses, especially **405**, and optionally successful OPTIONS | Which **HTTP methods** can this resource accept? |
+| **Access-Control-Request-Method** | **OPTIONS preflight** request generated by browser | Which method does the browser intend to call after preflight? |
+| **Access-Control-Allow-Methods** | **CORS preflight** response | Which methods does the CORS policy permit for that origin/request? |
 
-**Allow và Access-Control-Allow-Methods không đồng nghĩa.** Một route có thể hỗ trợ DELETE ở mức HTTP nhưng chính sách CORS chỉ cho web frontend dùng GET/PATCH; ứng dụng server-to-server vẫn có thể gọi DELETE nếu có quyền. Ngược lại, nếu CORS quảng bá DELETE nhưng route không triển khai DELETE, preflight có thể thành công và request DELETE thực tế vẫn nhận 405.
+**Allow and Access-Control-Allow-Methods are not synonymous.** A route may support DELETE at the HTTP level while CORS policy only permits the web frontend to use GET/PATCH; server-to-server apps can still call DELETE if authorized. Conversely, if CORS advertises DELETE while the route does not implement DELETE, preflight may succeed and the actual DELETE request still receives 405.
 
-### Những trường CORS khác cần hiểu
+### Other CORS fields to understand
 
-- **Origin:** origin của trang web gửi request, gồm scheme, host và port.
-- **Access-Control-Request-Headers:** tên các header không thuộc nhóm được phép tự động mà trình duyệt muốn gửi trong request thật.
-- **Access-Control-Allow-Origin:** origin được đọc phản hồi, không phải danh sách người dùng đã xác thực.
-- **Access-Control-Allow-Headers:** tên header được chấp nhận theo CORS.
-- **Access-Control-Allow-Credentials:** cho phép trình duyệt gửi/phơi bày phản hồi với credentials theo quy tắc CORS; phải cấu hình đúng và hiểu tác động bảo mật.
-- **Access-Control-Max-Age:** thời gian trình duyệt có thể lưu kết quả preflight vào **CORS-preflight cache**, có giới hạn do browser áp dụng.
-- **Vary:** quan trọng khi phản hồi thay đổi theo Origin hoặc yêu cầu preflight, tránh cache/proxy tái sử dụng sai chính sách.
+- **Origin:** origin of the webpage sending the request, consisting of scheme, host, and port.
+- **Access-Control-Request-Headers:** names of non-safelisted headers the browser wants to send in the real request.
+- **Access-Control-Allow-Origin:** origin allowed to read the response, not an authenticated user list.
+- **Access-Control-Allow-Headers:** header names accepted under CORS.
+- **Access-Control-Allow-Credentials:** allows browsers to send/expose responses with credentials per CORS rules; must be configured carefully with security impact understood.
+- **Access-Control-Max-Age:** duration browsers may store the preflight outcome in the **CORS-preflight cache**, subject to browser-enforced caps.
+- **Vary:** important when responses vary by Origin or preflight headers, preventing caches/proxies from reusing the wrong policy.
 
-**Lưu ý về cache:** HTTP định nghĩa phản hồi OPTIONS không cacheable bởi HTTP cache thông thường. Việc trình duyệt dùng **Access-Control-Max-Age** để cache quyết định preflight là **cơ chế CORS riêng**, không phủ định quy tắc HTTP này.
+**Caching note:** HTTP defines OPTIONS responses as not cacheable by regular HTTP caches. Browsers using **Access-Control-Max-Age** to cache preflight decisions is a **separate CORS mechanism** that does not contradict that HTTP rule.
 
-### Preflight không xảy ra với mọi cross-origin request
+### Preflight does not occur for every cross-origin request
 
-Một cross-origin **GET** chỉ dùng các header đơn giản phù hợp có thể không cần preflight. Dù vậy, phản hồi GET thực tế vẫn phải đáp ứng quy tắc CORS để JavaScript đọc được nó. Các yêu cầu có phương thức hoặc header ngoài nhóm cho phép tự động, như PATCH hay Authorization trong ví dụ, thường kích hoạt preflight.
+A cross-origin **GET** using only qualifying simple headers may require no preflight. Even then, the actual GET response must satisfy CORS rules for JavaScript to read it. Requests using methods or headers outside the automatically permitted set, such as PATCH or Authorization in the example, typically trigger preflight.
 
-Browser chủ động thực thi CORS; công cụ như **curl/Postman** không tự chặn truy cập dữ liệu vì thiếu CORS header. Bởi vậy, chạy curl thành công **không chứng minh** frontend trình duyệt sẽ vượt qua CORS.
+Browsers actively enforce CORS; tools like **curl/Postman** do not block data access for missing CORS headers. Therefore, succeeding in curl **does not prove** a browser frontend will pass CORS.
 
-### Bảo mật: CORS không phải authorization
+### Security: CORS is not authorization
 
-CORS là chính sách trình duyệt kiểm soát việc JavaScript từ một origin truy cập phản hồi cross-origin. Nó **không thay thế** authentication, authorization, CSRF protection, validation hay rate limiting. Request thực tế vẫn phải xác thực token/session và kiểm tra quyền resource.
+CORS is a browser policy controlling whether JavaScript from an origin can access cross-origin responses. It **does not replace** authentication, authorization, CSRF protection, validation, or rate limiting. The actual request must still authenticate tokens/sessions and check resource permissions.
 
-Với request dùng credentials, **không** trả **Access-Control-Allow-Origin: \*** đồng thời với **Access-Control-Allow-Credentials: true**; browser sẽ từ chối kiểu kết hợp này. Khi dùng allowlist origin động, phải xác thực origin theo allowlist chặt chẽ và trả đúng origin được phép, tránh phản chiếu tùy ý.
+For credentialed requests, **never** return **Access-Control-Allow-Origin: \*** alongside **Access-Control-Allow-Credentials: true**; browsers reject that combination. When using a dynamic origin allowlist, validate origins strictly against the allowlist and return the exact permitted origin rather than echoing arbitrarily.
 
-Về thông lệ, CORS preflight do trình duyệt gửi **không mang credentials thông thường**; lớp bảo mật cần cho phép việc kiểm tra preflight hợp lệ trước khi yêu cầu xác thực request thật. Ngoại lệ triển khai trình duyệt/chứng chỉ phía client có thể tồn tại, nhưng không nên thiết kế luồng preflight phụ thuộc token Authorization của người dùng.
+By convention, browser-sent CORS preflights **do not carry regular credentials**; the security layer must allow valid preflight checks before requiring authentication on the real request. Edge cases with client certificates or browser implementations may exist, but preflight flows should never depend on a user's Authorization token.
 
-## 7. Một chuỗi request thực tế: OPTIONS trước, PATCH sau
+## 7. A real request sequence: OPTIONS first, PATCH next
 
 ~~~mermaid
 sequenceDiagram
@@ -268,23 +268,23 @@ sequenceDiagram
     participant A as REST API
     B->>G: OPTIONS /api/documents/42 (Origin, ACR-Method: PATCH)
     G-->>B: 204 + Access-Control-Allow-*
-    Note over B: Kiểm tra origin, method và headers
+    Note over B: Check origin, method, and headers
     B->>G: PATCH /api/documents/42 + Authorization
-    G->>A: PATCH đã qua routing, authentication và authorization
-    A->>A: Kiểm tra schema, quyền và phiên bản dữ liệu
-    A-->>G: 200/204 hoặc lỗi nghiệp vụ/HTTP phù hợp
-    G-->>B: Response và CORS headers thích hợp
+    G->>A: PATCH after routing, authentication, and authorization
+    A->>A: Validate schema, permissions, and data version
+    A-->>G: 200/204 or matching business/HTTP error
+    G-->>B: Response and appropriate CORS headers
 ~~~
 
-Preflight chỉ quyết định browser có được **gửi request thực tế theo chính sách CORS** hay không. Request PATCH sau đó vẫn có thể trả **401**, **403**, **404**, **409**, **412**, **415** hoặc **422** tùy tình huống. Phản hồi CORS thành công không có nghĩa cập nhật dữ liệu chắc chắn thành công.
+Preflight only determines whether the browser may **send the actual request under CORS policy**. The subsequent PATCH request can still return **401**, **403**, **404**, **409**, **412**, **415**, or **422** depending on circumstances. A successful CORS response does not mean the data update will succeed.
 
-Nếu preflight không đạt, trình duyệt có thể báo lỗi CORS và **không gửi PATCH thực tế**. Server sẽ không có log của PATCH, chỉ thấy OPTIONS. Đây là nguyên nhân thường khiến nhà phát triển hiểu sai rằng controller PATCH “không được gọi”.
+If preflight fails, the browser reports a CORS error and **never sends the actual PATCH**. The server will have no PATCH log, only OPTIONS. This often causes developers to mistakenly think the PATCH controller "was not called."
 
-## 8. Triển khai bằng Java và Spring MVC
+## 8. Implementation with Java and Spring MVC
 
-### 8.1. Khai báo route đúng với ngữ nghĩa HTTP
+### 8.1. Declaring routes matching HTTP semantics
 
-Spring MVC dùng annotation mapping để gắn phương thức với resource. Ví dụ dưới đây minh họa route GET cho một item; dữ liệu trả về là giả định:
+Spring MVC uses mapping annotations to bind methods to resources. The example below illustrates a GET route for an item; returned data is hypothetical:
 
 ~~~java
 import java.util.Map;
@@ -298,18 +298,18 @@ import org.springframework.web.bind.annotation.RestController;
 public class ItemController {
     @GetMapping("/{id}")
     public Map<String, Object> getItem(@PathVariable String id) {
-        return Map.of("id", id, "name", "Ví dụ");
+        return Map.of("id", id, "name", "Example");
     }
 }
 ~~~
 
-Với cấu hình Spring MVC thông dụng, framework có thể **tự xử lý HEAD/OPTIONS** cho các route đã khai báo và tạo **Allow** dựa trên mapping. Request dùng phương thức khác trên cùng route thường được xử lý thành **405**. Hành vi phản hồi cụ thể phải được kiểm tra với **phiên bản Spring, Spring Security, filter và reverse proxy** đang dùng; không nên khẳng định mọi OPTIONS sẽ là 204 hay mọi response sẽ có cùng Allow.
+In common Spring MVC setups, the framework can **handle HEAD/OPTIONS automatically** for declared routes and generate **Allow** from mappings. Requests using another method on the same route typically resolve to **405**. Exact response behavior must be verified against your **Spring version, Spring Security, filters, and reverse proxies**; never assume every OPTIONS returns 204 or every response carries the same Allow.
 
-Khi cần chủ động tùy biến OPTIONS (chẳng hạn cung cấp metadata đặc thù hoặc Accept-Patch), có thể cấu hình handler riêng. Nếu làm vậy, **đừng hard-code Allow không còn khớp với mapping thực tế**.
+When customizing OPTIONS intentionally (e.g., providing custom metadata or Accept-Patch), you can configure a dedicated handler. If doing so, **never hard-code Allow values that drift out of sync with actual mappings**.
 
-### 8.2. Ví dụ OPTIONS handler tùy biến
+### 8.2. Example custom OPTIONS handler
 
-Trong một controller có route GET và PATCH thực sự được triển khai ở tầng service, có thể thêm một handler như sau:
+In a controller where GET and PATCH routes are genuinely implemented in the service layer, you can add a handler like:
 
 ~~~java
 import org.springframework.http.HttpMethod;
@@ -317,7 +317,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestMethod;
 
-// Đặt trong controller tương ứng; chỉ quảng bá những method đã triển khai.
+// Place in the corresponding controller; advertise only implemented methods.
 @RequestMapping(path = "/{id}", method = RequestMethod.OPTIONS)
 public ResponseEntity<Void> optionsItem() {
     return ResponseEntity.noContent()
@@ -327,11 +327,11 @@ public ResponseEntity<Void> optionsItem() {
 }
 ~~~
 
-Đây là **đoạn minh họa**, không phải một controller độc lập có thể chạy ngay; nó giả định các route GET/PATCH cùng resource tồn tại. Nếu ứng dụng chỉ có GET thì phải sửa Allow theo thực tế. Với Spring MVC, xử lý CORS preflight của framework/filter có thể **chặn hoặc trả phản hồi trước khi controller OPTIONS tùy biến được gọi**, nên cấu hình CORS cần được kiểm thử riêng.
+This is an **illustrative snippet**, not a standalone runnable controller; it assumes GET/PATCH routes exist on the same resource. If the application only supports GET, update Allow to match reality. In Spring MVC, framework/filter CORS preflight handling may **intercept or respond before a custom controller OPTIONS handler is invoked**, so CORS config must be tested separately.
 
-### 8.3. Cấu hình CORS có allowlist rõ ràng
+### 8.3. CORS configuration with an explicit allowlist
 
-Ví dụ cấu hình dành cho frontend được phép truy cập API từ một origin xác định:
+Example configuration for a frontend permitted to access the API from a specific origin:
 
 ~~~java
 import java.util.List;
@@ -362,36 +362,36 @@ public class ApiCorsConfiguration {
 }
 ~~~
 
-Trong ứng dụng dùng Spring Security, cần **kích hoạt tích hợp CORS trong security filter chain** (ví dụ qua cấu hình **http.cors(...)** phù hợp phiên bản) để preflight được xử lý trước bước xác thực yêu cầu thật. Không chỉ thêm cấu hình CORS ở controller rồi mặc định preflight sẽ đi qua mọi security filter.
+In applications using Spring Security, **enable CORS integration in the security filter chain** (e.g., via version-appropriate **http.cors(...)** config) so preflights are processed before real-request authentication. Never add CORS config only at the controller and assume preflights will pass every security filter.
 
-Ví dụ không bật **allowCredentials** vì trường hợp này chưa xác định sử dụng cookie/session. Nếu ứng dụng dùng credentials/cookies, phải thiết kế riêng policy origin, CSRF và SameSite, rồi kiểm thử. Không dùng **allowedOrigins = ["*"]** theo thói quen cho API có dữ liệu nhạy cảm.
+The example disables **allowCredentials** because this scenario does not specify cookies/sessions. If an application uses credentials/cookies, design origin policy, CSRF, and SameSite explicitly, and test them. Do not set **allowedOrigins = ["*"]** out of habit for APIs handling sensitive data.
 
-### 8.4. Các tình huống lỗi trong Spring
+### 8.4. Failure scenarios in Spring
 
-| Quan sát | Nguyên nhân khả dĩ | Kiểm tra |
+| Observation | Possible cause | Check |
 |---|---|---|
-| OPTIONS trả **401/403** | Security filter bắt authentication trước CORS | Thứ tự filter, tích hợp CORS, chính sách preflight |
-| OPTIONS trả **404** | Proxy không chuyển tiếp, route/mapping không khớp | URL, context path, gateway và Spring mappings |
-| OPTIONS trả **405** | Route/handler hoặc filter không hỗ trợ OPTIONS | Allow, mapping và log framework |
-| OPTIONS trả **200/204** nhưng browser vẫn báo CORS | Header **Access-Control-Allow-*** không đúng origin/method/header | Kiểm tra chính xác preflight trong DevTools |
-| OPTIONS đúng nhưng PATCH trả 403 | Phân quyền của request thực tế bị từ chối | Role/scope/resource ownership, token |
-| Allow khác tài liệu API | Route thay đổi, reverse proxy hoặc handler hard-code | Kiểm thử hợp đồng trên môi trường triển khai thật |
+| OPTIONS returns **401/403** | Security filter enforces authentication before CORS | Filter order, CORS integration, preflight policy |
+| OPTIONS returns **404** | Proxy does not forward, route/mapping mismatch | URL, context path, gateway, and Spring mappings |
+| OPTIONS returns **405** | Route/handler or filter does not support OPTIONS | Allow, mappings, and framework logs |
+| OPTIONS returns **200/204** but browser still reports CORS error | **Access-Control-Allow-*** headers mismatch origin/method/header | Inspect exact preflight in DevTools |
+| OPTIONS succeeds but PATCH returns 403 | Real request authorization denied | Role/scope/resource ownership, token |
+| Allow differs from API docs | Route changed, reverse proxy, or hard-coded handler | Contract tests in real deployment environment |
 
-Với Spring, nhiều trường hợp xử lý **HEAD** hoặc **OPTIONS** tự động có thể tạo phản hồi khác kỳ vọng về status hoặc header. Hãy kiểm tra **hành vi thực tế**, tránh viết test chỉ dựa trên một status giả định.
+With Spring, automatic **HEAD** or **OPTIONS** handling can produce statuses or headers different from expectations. Verify **actual behavior** rather than writing tests against a single assumed status.
 
-## 9. Kiểm thử bằng curl và HTTP client
+## 9. Testing with curl and HTTP clients
 
-Các lệnh dưới đây dùng tên miền **api.example.test** làm chỗ giữ chỗ; thay bằng host của môi trường thử nghiệm.
+The commands below use **api.example.test** as a placeholder domain; substitute your test environment's host.
 
-### 9.1. OPTIONS trực tiếp trên resource
+### 9.1. Direct OPTIONS on a resource
 
 ~~~bash
 curl -i -X OPTIONS https://api.example.test/api/items/42
 ~~~
 
-Kiểm tra status (có thể 200 hoặc 204), header Allow nếu API công bố, và **không có side effect nghiệp vụ**. Nếu API bảo vệ route ở gateway, có thể nhận status khác; ghi lại hành vi như một phần hợp đồng.
+Verify status (may be 200 or 204), Allow header if advertised by the API, and **no business side effects**. If the API protects routes at a gateway, a different status may occur; document that behavior as part of the contract.
 
-### 9.2. Mô phỏng CORS preflight
+### 9.2. Simulating CORS preflight
 
 ~~~bash
 curl -i -X OPTIONS \
@@ -401,55 +401,55 @@ curl -i -X OPTIONS \
   https://api.example.test/api/items/42
 ~~~
 
-Kiểm tra **Access-Control-Allow-Origin**, **Access-Control-Allow-Methods** và **Access-Control-Allow-Headers** khớp với origin, method, header được yêu cầu. Chạy lại với một origin không được tin cậy để đảm bảo server **không cấp quyền CORS ngoài allowlist**.
+Verify **Access-Control-Allow-Origin**, **Access-Control-Allow-Methods**, and **Access-Control-Allow-Headers** match the requested origin, method, and headers. Re-run with an untrusted origin to ensure the server **does not grant CORS outside the allowlist**.
 
-### 9.3. Phương thức nhận diện được nhưng route không cho phép
+### 9.3. Recognized method disallowed on route
 
 ~~~bash
 curl -i -X DELETE https://api.example.test/api/items/42
 ~~~
 
-Nếu server nhận diện DELETE nhưng resource không hỗ trợ, và không có lớp security từ chối trước, kỳ vọng **405** kèm header **Allow** phản ánh route thực tế. Đừng dùng DELETE với URL có thể xóa dữ liệu thật; hãy dùng **môi trường thử nghiệm** và một route đã xác nhận không cho phép DELETE.
+If the server recognizes DELETE, the resource does not support it, and no security layer rejects earlier, expect **405** with an **Allow** header reflecting the actual route. Never run DELETE against URLs that could delete real data; use a **test environment** and a route confirmed to disallow DELETE.
 
-### 9.4. HEAD có body hay không?
+### 9.4. Does HEAD have a body?
 
 ~~~bash
 curl -I https://api.example.test/api/items/42
 ~~~
 
-Kiểm tra response **không có body**, có metadata thích hợp; header có thể khác GET ở một số trường mà chỉ được tính khi tạo nội dung. Nếu Allow chứa HEAD, test phải chứng minh HEAD thực sự hoạt động.
+Verify the response **has no body** and has appropriate metadata; headers may differ from GET on fields computable only while generating content. If Allow lists HEAD, tests must prove HEAD actually works.
 
-### 9.5. OPTIONS * trên kết nối HTTP/1.1
+### 9.5. OPTIONS * on an HTTP/1.1 connection
 
 ~~~bash
 curl --http1.1 -i -X OPTIONS --request-target '*' \
   https://api.example.test/
 ~~~
 
-Một số proxy, load balancer hoặc server không hỗ trợ yêu cầu này hoặc không chuyển tiếp theo cách mong đợi; sử dụng khi thực sự cần kiểm tra năng lực server tổng quát. Không coi phản hồi này là danh sách endpoint/operation của REST API.
+Some proxies, load balancers, or servers do not support this request or do not forward it as expected; use it when you genuinely need to inspect server-wide capabilities. Never treat its response as the endpoint/operation list of a REST API.
 
-### Ma trận kiểm thử tối thiểu
+### Minimum test matrix
 
-| Kiểm thử | Điều muốn chứng minh |
+| Test | What to prove |
 |---|---|
-| OPTIONS vào resource hợp lệ | Status/Allow/metadata đúng, không thay đổi tài nguyên |
-| OPTIONS vào URI khác | Allow theo đúng URI, không copy từ collection sang item |
-| DELETE/POST sai target | 405 có Allow nếu router đã xác định method không được phép |
-| Method không được server nhận diện | 501 khi máy chủ thực sự không hỗ trợ method đó |
-| Preflight origin hợp lệ | CORS phản hồi đúng origin, method, request headers |
-| Preflight origin bị cấm | Không cấp quyền CORS cho origin ngoài allowlist |
-| Preflight cho method không được chấp nhận | Browser không thể tiến hành request theo CORS |
-| Preflight hợp lệ nhưng request thật thiếu quyền | Request thật nhận 401/403 theo chính sách |
-| HEAD trên GET resource | Không gửi body, metadata phù hợp |
-| Có proxy/gateway | Header/status không bị gateway thay đổi trái hợp đồng |
+| OPTIONS on valid resource | Status/Allow/metadata accurate, resource unaltered |
+| OPTIONS on different URI | Allow matches exact URI, not copied from collection to item |
+| DELETE/POST on wrong target | 405 with Allow when router determines method is disallowed |
+| Unrecognized method by server | 501 when server truly lacks support for that method |
+| Preflight with valid origin | CORS responds with matching origin, method, request headers |
+| Preflight with disallowed origin | No CORS permission granted to origin outside allowlist |
+| Preflight for unaccepted method | Browser cannot proceed with request under CORS |
+| Valid preflight but real request lacks permission | Real request gets 401/403 per policy |
+| HEAD on GET resource | No body sent, appropriate metadata |
+| Behind proxy/gateway | Headers/statuses not altered against contract by gateway |
 
-**Cảnh báo kiểm thử:** status 200/204 từ curl chỉ cho biết server đã trả lời OPTIONS; nó không có nghĩa trình duyệt sẽ chấp nhận preflight. Cần kiểm tra header thực tế và thử một request từ browser nếu tính năng phụ thuộc CORS.
+**Testing warning:** status 200/204 from curl only shows the server answered OPTIONS; it does not mean a browser will accept the preflight. Inspect actual headers and test a request from a browser if the feature depends on CORS.
 
-## 10. Diễn đạt hợp đồng trong OpenAPI
+## 10. Expressing the contract in OpenAPI
 
-OpenAPI mô tả các operation theo phương thức và URI. Một resource có thể có GET/PATCH, còn phản hồi OPTIONS có thể do gateway hoặc framework tự cung cấp. Hợp đồng cần nói rõ **những operation nghiệp vụ** được hỗ trợ; nếu chủ động cung cấp OPTIONS metadata, bạn cũng có thể mô tả operation **options**.
+OpenAPI describes operations by method and URI. A resource may declare GET/PATCH, while OPTIONS responses are supplied automatically by a gateway or framework. The contract must clarify **supported business operations**; if explicitly providing OPTIONS metadata, you can also document an **options** operation.
 
-Ví dụ rút gọn theo phong cách OpenAPI 3:
+Abbreviated OpenAPI 3 style example:
 
 ~~~yaml
 openapi: 3.1.0
@@ -465,14 +465,14 @@ paths:
         schema:
           type: string
     get:
-      summary: Đọc một tài liệu
+      summary: Read a document
       responses:
         '200':
-          description: Đọc thành công
+          description: Read succeeded
         '404':
-          description: Không tìm thấy
+          description: Not found
     patch:
-      summary: Cập nhật một phần tài liệu
+      summary: Partially update a document
       requestBody:
         required: true
         content:
@@ -481,75 +481,75 @@ paths:
               type: object
       responses:
         '204':
-          description: Cập nhật thành công, không có body
+          description: Updated successfully, no body
         '412':
-          description: Điều kiện If-Match không đạt
+          description: If-Match precondition failed
     options:
-      summary: Khám phá các phương thức hỗ trợ
+      summary: Discover supported methods
       responses:
         '204':
-          description: Không có nội dung, trả metadata trong header
+          description: No content, returns metadata in headers
           headers:
             Allow:
-              description: Các HTTP method được quảng bá cho resource
+              description: HTTP methods advertised for the resource
               schema:
                 type: string
                 example: GET, HEAD, PATCH, OPTIONS
 ~~~
 
-Ví dụ YAML này mô tả một API **thực sự triển khai OPTIONS và công bố Allow**. Nếu OPTIONS chỉ dùng nội bộ ở tầng CORS/framework và không là một operation được hỗ trợ công khai, không bắt buộc phải thêm options trong từng path. Ngược lại, document GET/PATCH mà router lại chỉ hỗ trợ GET sẽ khiến client hiểu sai; **OpenAPI và hành vi thực tế cần được đối chiếu bằng contract test**.
+This YAML example describes an API that **actually implements OPTIONS and advertises Allow**. If OPTIONS is handled purely internally at the CORS/framework layer and is not a publicly supported operation, adding `options` under every path is not required. Conversely, documenting GET/PATCH when the router only implements GET misleads clients; **OpenAPI and actual behavior must be cross-checked with contract tests**.
 
-**OpenAPI không thay thế CORS policy.** Tài liệu operation không tự quyết định trình duyệt có được gửi cross-origin request. CORS còn phụ thuộc origin, request method, header và credentials, phải cấu hình/kiểm thử ở lớp phục vụ request thật.
+**OpenAPI does not replace a CORS policy.** Operation documentation does not decide whether a browser may send cross-origin requests. CORS still depends on origins, request methods, headers, and credentials, and must be configured/tested at the live request-serving layer.
 
-## 11. Những lỗi phổ biến và cách khắc phục
+## 11. Common errors and how to fix them
 
-| Phản mẫu | Tác động | Cách sửa |
+| Anti-pattern | Impact | Fix |
 |---|---|---|
-| Dùng OPTIONS để tạo/xóa tài nguyên | Vi phạm safe semantics, gây side effect bất ngờ | Tách hành động nghiệp vụ sang POST/PUT/PATCH/DELETE phù hợp |
-| Bỏ header Allow trong phản hồi 405 | Client mất thông tin phương thức được hỗ trợ, vi phạm quy tắc HTTP | Cho router sinh Allow và viết contract test |
-| Dùng Allow thay Access-Control-Allow-Methods | Browser vẫn từ chối preflight | Trả các header CORS chuẩn trên phản hồi preflight |
-| Nghĩ preflight thành công là người dùng đã được cấp quyền | Tạo nguy cơ bỏ qua kiểm tra authorization | Xác thực và kiểm tra quyền trên request thực |
-| Bật Access-Control-Allow-Origin: * với credentials | Browser không chấp nhận; có thể dẫn tới policy sai | Dùng allowlist origin cụ thể và cấu hình credentials đúng |
-| Chặn mọi OPTIONS bằng authentication | Frontend cross-origin không gửi được request chính | Tích hợp CORS trước auth, kiểm tra request thật riêng |
-| Hard-code Allow và quên cập nhật khi đổi route | 405 hoặc OPTIONS quảng bá sai hành vi | Sinh từ routing hoặc đồng bộ bằng contract test |
-| OPTIONS 204 nhưng có response body/Content-Length | Vi phạm quy tắc phản hồi 204 | Bỏ body và Content-Length |
-| Cho rằng OPTIONS HTTP được CDN cache như GET | Hiểu sai hiệu lực và trạng thái cache | Phân biệt HTTP cache với CORS preflight cache |
-| Chỉ thử curl, kết luận browser chắc chắn hoạt động | Curl không thực thi CORS như trình duyệt | Thử browser DevTools và kiểm tra preflight |
-| Giả định OPTIONS * mô tả mọi URI | Sai phạm vi request target | Hỏi OPTIONS trên resource cụ thể |
-| Quảng bá PATCH nhưng không định nghĩa media type hợp lệ | Client gặp 415 hoặc cập nhật sai | Document Content-Type, schema; cân nhắc Accept-Patch |
+| Using OPTIONS to create/delete resources | Violates safe semantics, unexpected side effects | Move business actions to appropriate POST/PUT/PATCH/DELETE |
+| Omitting Allow header in 405 responses | Clients lose supported-method info, violates HTTP rules | Let router emit Allow and write contract tests |
+| Using Allow instead of Access-Control-Allow-Methods | Browser still rejects preflight | Return standard CORS headers on preflight responses |
+| Thinking successful preflight grants user authorization | Risk of skipping authorization checks | Authenticate and authorize on the actual request |
+| Enabling Access-Control-Allow-Origin: * with credentials | Rejected by browsers; can lead to flawed policy | Use an explicit origin allowlist and configure credentials properly |
+| Blocking all OPTIONS with authentication | Cross-origin frontend cannot send main requests | Integrate CORS before auth; enforce auth on real requests |
+| Hard-coding Allow and forgetting to update when routes change | 405 or OPTIONS advertises stale behavior | Generate from routing or sync with contract tests |
+| OPTIONS 204 with response body/Content-Length | Violates 204 response rules | Omit body and Content-Length |
+| Assuming HTTP OPTIONS is cached by CDNs like GET | Misunderstands cache validity and state | Distinguish HTTP cache from CORS preflight cache |
+| Testing only with curl and assuming browsers work | Curl does not enforce CORS like browsers | Test in browser DevTools and inspect preflight |
+| Assuming OPTIONS * describes every URI | Wrong request-target scope | Query OPTIONS on specific resources |
+| Advertising PATCH without defining valid media types | Clients hit 415 or update incorrectly | Document Content-Type, schema; consider Accept-Patch |
 
-## 12. Bài tập tình huống: API quản lý báo cáo
+## 12. Case study exercise: report management API
 
-Một hệ thống quản lý báo cáo định nghĩa:
+A report management system defines:
 
-- **/api/reports**: GET để liệt kê, POST để tạo yêu cầu tạo báo cáo.
-- **/api/reports/{id}**: GET để xem trạng thái, DELETE để hủy nếu job chưa hoàn tất.
-- **/api/reports/{id}/download**: GET tải báo cáo đã tạo.
-- Tất cả resource cho phép OPTIONS, và framework hỗ trợ HEAD cho GET.
-- Frontend hợp lệ chạy tại **https://portal.example.test**. CORS của frontend được cho phép GET/POST/DELETE theo từng route tương ứng và các request headers cần thiết; request thật vẫn yêu cầu quyền.
+- **/api/reports**: GET to list, POST to create a report-generation request.
+- **/api/reports/{id}**: GET to inspect status, DELETE to cancel if the job has not finished.
+- **/api/reports/{id}/download**: GET to download the generated report.
+- All resources permit OPTIONS, and the framework supports HEAD for GET.
+- An authorized frontend runs at **https://portal.example.test**. Frontend CORS permits GET/POST/DELETE per corresponding route and required request headers; actual requests still require authorization.
 
-### Yêu cầu
+### Tasks
 
-1. Lập bảng **Allow** mong đợi cho từng URI. Giải thích vì sao **POST /api/reports/{id}** không hợp lệ theo thiết kế.
-2. Viết phản hồi **405** cho **PUT /api/reports/123**, có Allow và problem details tùy chọn.
-3. Viết request **OPTIONS preflight** khi frontend muốn gửi **DELETE /api/reports/123** với header Authorization.
-4. Trả lời: Nếu preflight cho DELETE thành công nhưng tài khoản người dùng không có quyền hủy, request DELETE thật phải làm gì?
-5. Nếu một gateway từ chối OPTIONS trước khi Spring Security xử lý CORS, người dùng thấy hiện tượng gì? Nêu bước kiểm tra cụ thể.
-6. Giải thích vì sao cache kết quả preflight trong browser khác với cache HTTP của response OPTIONS.
+1. Build the expected **Allow** table for each URI. Explain why **POST /api/reports/{id}** is invalid under this design.
+2. Write the **405** response for **PUT /api/reports/123**, with Allow and optional problem details.
+3. Write the **OPTIONS preflight** request when the frontend wants to send **DELETE /api/reports/123** with an Authorization header.
+4. Answer: If preflight for DELETE succeeds yet the user account lacks cancellation permission, what must the actual DELETE request do?
+5. If a gateway blocks OPTIONS before Spring Security handles CORS, what symptom does the user see? List concrete inspection steps.
+6. Explain why caching preflight outcomes in the browser differs from HTTP caching of OPTIONS responses.
 
-### Gợi ý đáp án
+### Suggested answers
 
-**Bảng Allow theo mô hình đã giả định:**
+**Allow table under the assumed model:**
 
-| Target | Allow mong đợi |
+| Target | Expected Allow |
 |---|---|
 | **/api/reports** | GET, HEAD, POST, OPTIONS |
 | **/api/reports/123** | GET, HEAD, DELETE, OPTIONS |
 | **/api/reports/123/download** | GET, HEAD, OPTIONS |
 
-**PUT /api/reports/123** phải trả **405** khi router hiểu PUT nhưng item resource không hỗ trợ; Allow tương ứng là **GET, HEAD, DELETE, OPTIONS**. **POST /api/reports/{id}** không phù hợp với contract vì việc tạo báo cáo đã được thiết kế dưới collection **POST /api/reports**.
+**PUT /api/reports/123** must return **405** when the router recognizes PUT and the item resource disallows it; matching Allow is **GET, HEAD, DELETE, OPTIONS**. **POST /api/reports/{id}** violates the contract because report creation is designed under collection **POST /api/reports**.
 
-**Preflight DELETE** có dạng:
+**DELETE preflight** looks like:
 
 ~~~http
 OPTIONS /api/reports/123 HTTP/1.1
@@ -560,7 +560,7 @@ Access-Control-Request-Headers: authorization
 
 ~~~
 
-Nếu origin/method/header được chính sách CORS chấp nhận, server có thể trả:
+If origin/method/header are accepted by CORS policy, the server may return:
 
 ~~~http
 HTTP/1.1 204 No Content
@@ -571,32 +571,32 @@ Vary: Origin, Access-Control-Request-Method, Access-Control-Request-Headers
 
 ~~~
 
-Request DELETE **thực tế** vẫn phải được kiểm tra danh tính và quyền trên báo cáo 123; có thể trả **403** khi người gọi không có quyền. Nếu job đã hoàn tất và không thể hủy vì trạng thái nghiệp vụ, API cần trả mã lỗi phù hợp với contract, chẳng hạn **409 Conflict**, cùng thông điệp rõ ràng; không dùng 405 cho xung đột trạng thái nếu DELETE vẫn là phương thức được endpoint hỗ trợ.
+The **actual** DELETE request must still validate identity and permissions on report 123; it can return **403** when the caller lacks permission. If the job already completed and cannot be cancelled due to business state, the API must return a contract-appropriate error code such as **409 Conflict** with a clear message; do not use 405 for state conflicts when DELETE remains a supported endpoint method.
 
-Nếu gateway chặn OPTIONS, trình duyệt có thể báo **lỗi preflight/CORS**, và controller DELETE không nhận request. Hãy xem Network tab, response headers/status của OPTIONS và cấu hình route/filter giữa browser, gateway và API.
+If a gateway blocks OPTIONS, the browser reports a **preflight/CORS error**, and the DELETE controller never receives the request. Inspect the Network tab, OPTIONS response headers/status, and route/filter configs across browser, gateway, and API.
 
-**Access-Control-Max-Age** cho browser nhớ quyết định preflight theo cơ chế CORS. Nó không biến phản hồi OPTIONS thành phản hồi GET có thể được HTTP cache lưu và tái sử dụng tùy ý.
+**Access-Control-Max-Age** lets browsers remember preflight decisions under the CORS mechanism. It does not turn an OPTIONS response into a GET response that HTTP caches may store and reuse arbitrarily.
 
-## 13. Checklist trước khi đưa API vào production
+## 13. Pre-production checklist
 
-- [ ] Mỗi URI có danh sách phương thức được thiết kế rõ, phản ánh đúng resource và hành vi nghiệp vụ.
-- [ ] OPTIONS không tạo side effect; phân biệt resource-target OPTIONS với **OPTIONS ***.
-- [ ] Các route trả **405 có Allow** hợp lệ; phân biệt 405 với 501, 401, 403 và 404.
-- [ ] Danh sách **Allow** khớp route thực tế, bao gồm HEAD/OPTIONS nếu thực sự được hỗ trợ.
-- [ ] Nếu công bố PATCH, media type, contract và điều kiện cập nhật được mô tả.
-- [ ] CORS policy có allowlist origin, methods và headers rõ; không nhầm Allow với Access-Control-Allow-Methods.
-- [ ] Preflight không bị security filter/proxy chặn sai; request thật vẫn được authentication/authorization đầy đủ.
-- [ ] Cấu hình credentials, CSRF và CORS được xem xét theo cơ chế đăng nhập thực tế.
-- [ ] API không gửi body/Content-Length trong 204; 200 có body thì có schema/mime type hợp lệ.
-- [ ] OpenAPI, route, gateway và contract test đồng nhất; có kiểm thử OPTIONS, 405, HEAD và preflight.
-- [ ] Kiểm thử cả trình duyệt và HTTP client; xác minh CORS cache khác HTTP caching.
-- [ ] Có logs/metrics theo request ID để phân biệt lỗi ở gateway, CORS filter, router và authorization.
+- [ ] Every URI has a clearly designed method list reflecting the resource and business behavior.
+- [ ] OPTIONS creates no side effects; resource-target OPTIONS is distinguished from **OPTIONS ***.
+- [ ] Routes returning **405 include valid Allow**; 405 is distinguished from 501, 401, 403, and 404.
+- [ ] **Allow** lists match actual routes, including HEAD/OPTIONS only if genuinely supported.
+- [ ] If PATCH is advertised, media types, contracts, and update preconditions are documented.
+- [ ] CORS policy has explicit origin, method, and header allowlists; Allow is not confused with Access-Control-Allow-Methods.
+- [ ] Preflights are not wrongly blocked by security filters/proxies; real requests still undergo full authentication/authorization.
+- [ ] Credentials, CSRF, and CORS settings align with the actual login mechanism.
+- [ ] API sends no body/Content-Length in 204; 200 with a body has a valid schema/media type.
+- [ ] OpenAPI, routes, gateway, and contract tests align; OPTIONS, 405, HEAD, and preflights are tested.
+- [ ] Tested with both browsers and HTTP clients; CORS cache is verified separately from HTTP caching.
+- [ ] Logs/metrics carry request IDs to distinguish failures at gateway, CORS filter, router, and authorization.
 
-**Điểm cần nhớ:** **OPTIONS** là cách hỏi khả năng giao tiếp; **Allow** mô tả phương thức hiện được hỗ trợ đối với resource và là header bắt buộc trong phản hồi **405**; còn **Access-Control-Allow-Methods** thuộc chính sách **CORS preflight** của trình duyệt. Ba khái niệm có liên quan nhưng phục vụ các câu hỏi khác nhau. Thiết kế REST API đúng đòi hỏi khớp **ngữ nghĩa HTTP, hợp đồng tài nguyên, bảo mật và hành vi thực tế của framework/gateway**.
+**Key takeaway:** **OPTIONS** queries communication capabilities; **Allow** describes currently supported methods for a resource and is mandatory in **405** responses; and **Access-Control-Allow-Methods** belongs to browser **CORS preflight** policy. These three concepts relate to one another yet answer different questions. Sound REST API design requires aligning **HTTP semantics, resource contracts, security, and actual framework/gateway behavior**.
 
-### Tài liệu chuẩn để tra cứu
+### Authoritative references
 
-- **RFC 9110 — HTTP Semantics:** phần OPTIONS, Allow, 405 Method Not Allowed và 501 Not Implemented.
-- **RFC 5789 — PATCH Method for HTTP:** phương thức PATCH và header Accept-Patch.
-- **WHATWG Fetch Standard:** thuật toán CORS-preflight, các header Access-Control-* và CORS-preflight cache.
-- **OpenAPI Specification 3.1:** mô tả path, operation, response và response headers.
+- **RFC 9110 — HTTP Semantics:** sections on OPTIONS, Allow, 405 Method Not Allowed, and 501 Not Implemented.
+- **RFC 5789 — PATCH Method for HTTP:** PATCH method and Accept-Patch header.
+- **WHATWG Fetch Standard:** CORS-preflight algorithm, Access-Control-* headers, and CORS-preflight cache.
+- **OpenAPI Specification 3.1:** describing paths, operations, responses, and response headers.

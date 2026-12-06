@@ -1,14 +1,14 @@
-# Kết hợp đọc token và ánh xạ một phần sang đối tượng
+# Combining Token Reading and Partial Object Mapping
 
-Jackson có thể xử lý JSON ở nhiều mức: đọc token tuần tự bằng Streaming API, tạo cây dữ liệu bằng Tree Model hoặc ánh xạ trực tiếp sang lớp Java bằng Data Binding. Trong ứng dụng thực tế, không nhất thiết phải chọn duy nhất một cách cho toàn bộ tài liệu. Một thiết kế rất hữu ích là **dùng `JsonParser` để điều khiển luồng đọc ở cấp tài liệu, sau đó dùng `ObjectMapper` để ánh xạ từng phần dữ liệu cần thiết thành DTO**.
+Jackson can process JSON at multiple levels: reading tokens sequentially with the Streaming API, creating a data tree with the Tree Model, or mapping directly to Java classes with Data Binding. In real applications, you do not have to choose a single approach for the entire document. A very useful design is **using `JsonParser` to control document-level flow and then using `ObjectMapper` to map only the needed parts into DTOs**.
 
-Cách kết hợp này đặc biệt phù hợp với tệp JSON lớn hoặc message có một mảng chứa rất nhiều bản ghi. Parser duyệt tài liệu theo thứ tự và bỏ qua những nhánh không cần thiết. Khi gặp một object cần xử lý, ứng dụng giao object hiện tại cho Jackson Databind để tạo DTO có kiểu rõ ràng. Sau khi xử lý bản ghi đó, parser tiếp tục đọc phần tiếp theo.
+This hybrid approach is especially effective for large JSON files or messages containing an array with huge numbers of records. The parser walks the document sequentially and skips unneeded branches. When it encounters an object that needs processing, the application hands that current object to Jackson Databind to construct a strongly typed DTO. After processing that record, the parser moves on to the next part.
 
-Nhờ vậy, code vẫn sử dụng được các lớp Java, annotation và custom deserializer quen thuộc, trong khi không phải tạo một `List` hoặc `JsonNode` chứa toàn bộ tài liệu trong bộ nhớ.
+As a result, the code still benefits from familiar Java classes, annotations, and custom deserializers, while avoiding building a `List` or `JsonNode` holding the entire document in memory.
 
-## 1. Vì sao cần kết hợp Streaming và Data Binding?
+## 1. Why Combine Streaming and Data Binding?
 
-Giả sử một hệ thống nhận file import có cấu trúc:
+Suppose a system receives an import file with the structure:
 
 ```json
 {
@@ -30,9 +30,9 @@ Giả sử một hệ thống nhận file import có cấu trúc:
 }
 ```
 
-File thực tế có thể chứa hàng trăm nghìn hoặc hàng triệu phần tử trong `records`. Ứng dụng chỉ cần đọc metadata ở đầu file, sau đó xử lý từng record.
+Actual files may contain hundreds of thousands or millions of elements in `records`. The application only needs to read metadata at the top of the file and then process each record.
 
-Nếu dùng Data Binding để đọc toàn bộ tài liệu:
+If using Data Binding for the whole document:
 
 ```java
 ImportFile file = mapper.readValue(input, ImportFile.class);
@@ -42,49 +42,49 @@ for (StudentRecord record : file.getRecords()) {
 }
 ```
 
-Code ngắn và dễ đọc, nhưng toàn bộ `ImportFile`, danh sách record và các object con thường được tạo và giữ trong heap cho đến khi xử lý xong. Với file lớn, object graph có thể tiêu tốn bộ nhớ đáng kể.
+The code is short and readable, but the whole `ImportFile`, the list of records, and child objects are normally created and kept on the heap until processing finishes. For large files, the object graph can consume significant memory.
 
-Nếu dùng Streaming API hoàn toàn, ứng dụng phải tự đọc từng token và tự gán từng trường:
+If using the Streaming API exclusively, the application must read every token and assign every field manually:
 
 ```java
 while (parser.nextToken() != JsonToken.END_OBJECT) {
-    // Tự nhận diện field, đọc giá trị và gán vào object.
+    // Identify fields manually, read values, and assign to object.
 }
 ```
 
-Cách này kiểm soát tốt nhưng có thể tạo nhiều code xử lý trạng thái, đặc biệt khi record có object lồng nhau, collection, ngày giờ và quy tắc chuyển đổi riêng.
+This offers fine control but can generate substantial state-handling boilerplate, especially when records have nested objects, collections, dates/times, and custom conversion rules.
 
-Kết hợp hai cách cho phép:
+Combining both lets you:
 
-1. Parser đọc metadata và tìm đúng mảng `records`.
-2. Parser duyệt từng object trong mảng.
-3. `ObjectMapper.readValue(parser, StudentRecord.class)` ánh xạ object hiện tại thành DTO.
-4. Ứng dụng validate và xử lý DTO.
-5. Parser tiếp tục đọc phần tiếp theo.
+1. Have the parser read metadata and locate the `records` array.
+2. Have the parser step through each object in the array.
+3. Have `ObjectMapper.readValue(parser, StudentRecord.class)` map the current object to a DTO.
+4. Have the application validate and process the DTO.
+5. Have the parser continue reading the next part.
 
-## 2. Vai trò của JsonParser và ObjectMapper
+## 2. Roles of JsonParser and ObjectMapper
 
-Hai thành phần có trách nhiệm khác nhau:
+The two components have distinct responsibilities:
 
-| Thành phần | Trách nhiệm trong mô hình kết hợp |
+| Component | Responsibility in the Hybrid Model |
 |---|---|
-| `JsonFactory` | Tạo parser/generator và quản lý cấu hình đọc/ghi ở mức JSON Core |
-| `JsonParser` | Đọc token tuần tự, xác định vị trí, điều hướng object/array và bỏ qua nhánh không cần |
-| `ObjectMapper` | Ánh xạ một phần JSON hiện tại thành DTO hoặc cây `JsonNode` |
-| DTO / model | Biểu diễn dữ liệu đã được chọn để xử lý |
-| Application/service layer | Validate nghiệp vụ, lưu trữ hoặc chuyển tiếp bản ghi |
+| `JsonFactory` | Creates parsers/generators and manages JSON Core read/write settings |
+| `JsonParser` | Reads tokens sequentially, tracks position, navigates objects/arrays, and skips unneeded branches |
+| `ObjectMapper` | Maps the current JSON section into a DTO or `JsonNode` tree |
+| DTO / model | Represents the data selected for processing |
+| Application/service layer | Performs business validation, persistence, or record forwarding |
 
-`ObjectMapper` có `JsonFactory` riêng. Khi cần parser dùng cùng cấu hình factory với mapper, có thể tạo parser qua:
+`ObjectMapper` holds its own `JsonFactory`. When you need a parser sharing the mapper's factory configuration, create the parser via:
 
 ```java
 JsonParser parser = mapper.getFactory().createParser(input);
 ```
 
-Sau đó truyền chính parser đó vào `mapper.readValue(...)`. Jackson Databind sẽ đọc từ vị trí parser hiện tại và tạo đối tượng theo kiểu đích.
+Then pass that same parser into `mapper.readValue(...)`. Jackson Databind reads from the parser's current position and instantiates the target type.
 
-## 3. Ví dụ cơ bản: đọc array lớn, ánh xạ từng object
+## 3. Basic Example: Reading a Large Array and Mapping Each Object
 
-Giả sử file JSON có cấu trúc là một array các học viên:
+Suppose a JSON file consists of an array of students:
 
 ```json
 [
@@ -131,7 +131,7 @@ public class StudentRecord {
 }
 ```
 
-Đọc từng object:
+Reading each object:
 
 ```java
 import com.fasterxml.jackson.core.JsonParser;
@@ -182,13 +182,13 @@ public final class StudentImporter {
 }
 ```
 
-`ObjectMapper.readValue(parser, StudentRecord.class)` đọc object hiện tại và tạo DTO. Khi quá trình ánh xạ hoàn tất, parser đã tiêu thụ object đó; vòng lặp gọi `nextToken()` để đi tới token tiếp theo. Vì vậy, không gọi thêm `nextToken()` ngay sau `readValue()` để “đóng object” lần nữa, nếu không có thể bỏ qua phần tử kế tiếp.
+`ObjectMapper.readValue(parser, StudentRecord.class)` reads the current object and builds the DTO. Once mapping finishes, the parser has already consumed that object; the loop calls `nextToken()` to advance to the next token. Therefore, do not call an extra `nextToken()` right after `readValue()` to "close the object" again, or you may skip the next element.
 
-Điểm quan trọng là chỉ một `StudentRecord` đang được ánh xạ ở mỗi vòng lặp. Nếu `process()` ghi bản ghi vào database rồi không giữ reference lâu dài, bộ nhớ cần cho các DTO có thể được giới hạn gần với một record đang xử lý cộng với buffer của parser và dữ liệu tạm của tầng lưu trữ.
+The key point is that only one `StudentRecord` is mapped per loop iteration. If `process()` writes the record to the database without holding a long-lived reference, the memory needed for DTOs remains bounded close to the single record being processed plus parser buffers and temporary storage-layer data.
 
-## 4. Kết hợp Streaming và Binding trong một object envelope
+## 4. Combining Streaming and Binding in an Object Envelope
 
-Tài liệu thực tế thường có metadata và nhiều nhánh. Ví dụ:
+Real-world documents often contain metadata and multiple branches. Example:
 
 ```json
 {
@@ -208,7 +208,7 @@ Tài liệu thực tế thường có metadata và nhiều nhánh. Ví dụ:
 }
 ```
 
-Ta có thể ánh xạ metadata nhỏ thành DTO, đọc từng record thành DTO, rồi bỏ qua nhánh `debug` nếu không cần:
+We can map the small metadata into a DTO, read each record into a DTO, and skip the `debug` branch if unneeded:
 
 ```java
 public class ImportMetadata {
@@ -233,7 +233,7 @@ public class ImportMetadata {
 }
 ```
 
-Ví dụ xử lý envelope:
+Envelope-processing example:
 
 ```java
 import com.fasterxml.jackson.core.JsonParser;
@@ -294,7 +294,7 @@ public final class ImportEnvelopeReader {
                         process(batchId, metadata, record);
                     }
                 } else {
-                    // Bỏ qua toàn bộ object/array con nếu field không cần xử lý.
+                    // Skip entire child object/array if the field does not need processing.
                     parser.skipChildren();
                 }
             }
@@ -318,22 +318,22 @@ public final class ImportEnvelopeReader {
 }
 ```
 
-Ví dụ này minh họa cách parser điều khiển cấp tài liệu. Các field scalar được đọc trực tiếp; `metadata` được ánh xạ thành một DTO nhỏ; `records` được duyệt từng object; `debug` được bỏ qua bằng `skipChildren()`.
+This example shows how the parser drives document-level flow. Scalar fields are read directly; `metadata` is mapped into a small DTO; `records` is traversed object by object; `debug` is skipped with `skipChildren()`.
 
-Nếu thứ tự field trong JSON không được bảo đảm, `records` có thể xuất hiện trước `batchId` hoặc `metadata`. Khi xử lý từng record, code trên có thể chưa biết metadata nếu field đó xuất hiện phía sau. Có một số cách giải quyết:
+If field order in JSON is not guaranteed, `records` could appear before `batchId` or `metadata`. When processing each record, the code above might not yet know the metadata if that field appears later. Several options exist:
 
-- Quy định metadata phải xuất hiện trước mảng records trong hợp đồng sinh dữ liệu, nếu producer kiểm soát được thứ tự và consumer chấp nhận quy ước này.
-- Đọc metadata trước bằng một lượt streaming riêng nếu nguồn có thể đọc lại hoặc seek được.
-- Tạm ghi record vào nơi lưu trữ trung gian rồi xử lý sau khi đã đọc metadata.
-- Nếu metadata nhỏ nhưng thứ tự field không cố định, lưu các record đã parse trong batch giới hạn và xử lý sau khi gặp metadata; cách này chỉ phù hợp khi giới hạn batch rõ ràng.
+- Specify that metadata must precede the records array in the data-generation contract, if the producer controls ordering and the consumer agrees to that convention.
+- Read metadata first in a separate streaming pass if the source is re-readable or seekable.
+- Stage records temporarily and process them after reading metadata.
+- If metadata is small yet field order is unfixed, buffer parsed records in a bounded batch and process them once metadata is seen; this applies only when batch limits are clear.
 
-JSON object về mặt ngữ nghĩa không nên dựa vào thứ tự khóa. Nếu logic cần metadata trước records, hãy thiết kế xử lý không phụ thuộc thứ tự hoặc quy định rõ giao thức ở tầng producer/consumer.
+Semantically, JSON objects should not rely on key order. If logic requires metadata before records, design processing to be order-independent or define an explicit protocol between producer and consumer.
 
-## 5. Kết hợp Streaming với Tree Model cho một phần dữ liệu
+## 5. Combining Streaming with the Tree Model for Partial Data
 
-Không phải mọi record đều cần DTO. Có thể đọc một object cụ thể thành `JsonNode` để xử lý linh hoạt, trong khi vẫn stream tài liệu bên ngoài.
+Not every record requires a DTO. You can read a specific object into a `JsonNode` for flexible handling while still streaming the outer document.
 
-Ví dụ, một mảng event lớn có nhiều loại payload:
+For example, a large array of events with different payload shapes:
 
 ```json
 [
@@ -342,7 +342,7 @@ Ví dụ, một mảng event lớn có nhiều loại payload:
 ]
 ```
 
-Ta dùng parser để duyệt từng event, ánh xạ mỗi event thành một cây nhỏ:
+We use the parser to iterate through each event and map each event into a small tree:
 
 ```java
 while (parser.nextToken() != JsonToken.END_ARRAY) {
@@ -374,13 +374,13 @@ while (parser.nextToken() != JsonToken.END_ARRAY) {
 }
 ```
 
-Ở đây, toàn bộ tài liệu không được tạo thành một cây lớn. Mỗi lần chỉ có một event node tree. Cách này hữu ích khi payload nhỏ nhưng schema phụ thuộc vào event type.
+Here, the entire document is never built into one giant tree. Only a single event node tree exists at a time. This works well when payloads are small but the schema depends on the event type.
 
-Nếu event chứa một trường payload rất lớn và chỉ cần một vài thuộc tính, có thể dùng parser trực tiếp để đọc payload thay vì tạo cả cây event. Hãy chọn mức trừu tượng theo phần dữ liệu cần giữ.
+If an event contains a very large payload field and only a few attributes are needed, you can use the parser directly to read the payload instead of creating an event tree. Choose the abstraction level according to the portion of data that needs to be retained.
 
-## 6. Chỉ đọc một số trường của object bằng Streaming API
+## 6. Reading Only Selected Object Fields with the Streaming API
 
-Nếu DTO quá lớn hoặc chỉ cần một vài trường, có thể đọc token thủ công. Ví dụ một record có nhiều thuộc tính nhưng pipeline chỉ cần `id` và `status`:
+If a DTO is overly large or only a few fields are needed, you can read tokens manually. For example, a record has many properties, yet the pipeline only needs `id` and `status`:
 
 ```java
 long id = -1;
@@ -414,69 +414,69 @@ while (parser.nextToken() != JsonToken.END_OBJECT) {
 }
 ```
 
-Đoạn code minh họa cách kiểm tra token trước khi lấy giá trị. Trong code thực tế, cần xác định trường bắt buộc, xử lý null, kiểm tra range và trường hợp khóa xuất hiện lặp lại theo chính sách của ứng dụng.
+The snippet illustrates checking the token before extracting the value. In production code, identify required fields, handle null, validate ranges, and handle duplicate keys according to your application's policy.
 
-Nếu chỉ cần một số trường scalar và cấu trúc rất đơn giản, đọc token thủ công có thể hiệu quả. Nếu record có nhiều trường, object lồng nhau hoặc quy tắc ánh xạ phức tạp, Data Binding cho từng record thường dễ bảo trì hơn.
+If only a few scalar fields are needed and the structure is very simple, manual token reading can be efficient. If records have many fields, nested objects, or complex mapping rules, Data Binding per record is usually easier to maintain.
 
-## 7. Quy tắc vị trí parser khi chuyển giữa token và databinding
+## 7. Parser Position Rules When Switching Between Tokens and Databinding
 
-Đây là phần quan trọng nhất khi kết hợp hai API. `JsonParser` có một token hiện tại. `ObjectMapper.readValue(parser, Type.class)` bắt đầu đọc từ token hiện tại và tiêu thụ giá trị JSON tương ứng.
+This is the most critical part when combining the two APIs. `JsonParser` has a current token. `ObjectMapper.readValue(parser, Type.class)` begins reading from the current token and consumes the corresponding JSON value.
 
-Ví dụ parser đang ở `START_OBJECT` của record:
+For example, the parser is at `START_OBJECT` of a record:
 
 ```text
 START_ARRAY
     |
-    +--> START_OBJECT  <-- parser hiện tại
+    +--> START_OBJECT  <-- current parser position
     |       |
     |       +-- FIELD_NAME / VALUE ...
     |       +-- FIELD_NAME / VALUE ...
     |       |
     |       +--> END_OBJECT
     |
-    +--> START_OBJECT  <-- record kế tiếp
+    +--> START_OBJECT  <-- next record
 ```
 
-Khi gọi:
+When calling:
 
 ```java
 StudentRecord record = mapper.readValue(parser, StudentRecord.class);
 ```
 
-Jackson tiêu thụ object hiện tại. Sau khi trả về, parser thường đang ở token kết thúc của giá trị đó, ví dụ `END_OBJECT`. Vòng lặp bên ngoài gọi `parser.nextToken()` để tiến tới giá trị kế tiếp.
+Jackson consumes the current object. Upon return, the parser is normally at that value's closing token, e.g., `END_OBJECT`. The outer loop calls `parser.nextToken()` to advance to the next value.
 
-Một số lỗi thường gặp:
+Some common mistakes:
 
-- Gọi `nextToken()` trước khi `readValue()` trong khi parser đã ở đầu object, làm bỏ qua token cần ánh xạ.
-- Gọi thêm `nextToken()` ngay sau `readValue()` và bỏ qua phần tử tiếp theo.
-- Truyền parser khi nó đang ở `FIELD_NAME` thay vì token bắt đầu giá trị.
-- Gọi `readValue()` ở token không phải đầu một giá trị phù hợp với kiểu đích.
-- Không kiểm tra `null` khi stream kết thúc bất thường trước `END_ARRAY` hoặc `END_OBJECT`.
-- Dùng `skipChildren()` khi parser đang ở scalar và giả định nó sẽ tự đọc tới token tiếp theo; phương thức này chỉ bỏ qua phần con của cấu trúc hiện tại và không thay thế logic điều khiển vòng lặp.
+- Calling `nextToken()` before `readValue()` when the parser is already at the object's start, skipping the token to be mapped.
+- Calling an extra `nextToken()` right after `readValue()` and skipping the next element.
+- Passing the parser while it is positioned on `FIELD_NAME` instead of the value's start token.
+- Calling `readValue()` on a token that does not start a value compatible with the target type.
+- Failing to check for `null` when the stream ends unexpectedly before `END_ARRAY` or `END_OBJECT`.
+- Using `skipChildren()` when the parser is at a scalar while assuming it will advance to the next token; this method only skips child items of the current structure and does not replace loop control logic.
 
-Khi code phức tạp, hãy ghi rõ trạng thái mong đợi trước và sau mỗi lần gọi parser hoặc databind. Điều này giúp tránh lỗi bỏ token và parse nhầm record.
+When code gets complex, document the expected state before and after each parser or databind call. This prevents dropped tokens and misparsed records.
 
-## 8. Xử lý field không cần thiết bằng skipChildren()
+## 8. Skipping Unneeded Fields with skipChildren()
 
-Một trong những lợi ích của streaming là có thể bỏ qua nhánh dữ liệu mà ứng dụng không cần giữ:
+One advantage of streaming is skipping data branches the application does not need to keep:
 
 ```java
 if ("records".equals(fieldName)) {
-    // Đọc mảng records.
+    // Read the records array.
 } else {
     parser.skipChildren();
 }
 ```
 
-Nếu field không cần xử lý là object hoặc array lồng nhau, `skipChildren()` chuyển parser đến token kết thúc cấu trúc con hiện tại. Nếu field là scalar, không có cấu trúc con để bỏ qua.
+If an unneeded field is a nested object or array, `skipChildren()` moves the parser to the closing token of the current child structure. If the field is a scalar, there is no child structure to skip.
 
-Ví dụ file có trường `diagnostics` chứa dữ liệu rất lớn nhưng import job không dùng đến. Thay vì tạo `JsonNode` hoặc map cho diagnostics, parser có thể bỏ qua toàn bộ nhánh đó. Điều này tránh cấp phát object graph không cần thiết.
+For instance, a file has a `diagnostics` field containing massive data that the import job does not use. Instead of creating a `JsonNode` or map for diagnostics, the parser can skip the entire branch. This avoids unnecessary object-graph allocations.
 
-Tuy nhiên, bỏ qua một nhánh không có nghĩa là bỏ qua mọi giới hạn đầu vào. Parser vẫn phải đọc qua byte/token để tiến tới phần tiếp theo, và ứng dụng vẫn cần giới hạn kích thước file, độ sâu lồng nhau, độ dài chuỗi/số và thời gian xử lý.
+However, skipping a branch does not skip all input limits. The parser must still read through bytes/tokens to move onward, and the application still needs limits on file size, nesting depth, string/number length, and processing time.
 
-## 9. Ánh xạ từng phần tử bằng ObjectReader
+## 9. Mapping Each Element with ObjectReader
 
-Nếu cùng một kiểu record được đọc nhiều lần, có thể tạo `ObjectReader` một lần rồi tái sử dụng:
+If the same record type is read repeatedly, you can create an `ObjectReader` once and reuse it:
 
 ```java
 ObjectReader studentReader = mapper.readerFor(StudentRecord.class);
@@ -491,15 +491,15 @@ while (parser.nextToken() != JsonToken.END_ARRAY) {
 }
 ```
 
-`ObjectReader` giữ kiểu đích và các tùy chọn deserialize. Nó phù hợp khi adapter có chính sách đọc riêng, chẳng hạn bật/tắt xử lý trường lạ hoặc dùng một cấu hình coercion cụ thể. Reader có thể được tạo khi adapter khởi tạo và dùng lại cho từng record.
+`ObjectReader` holds the target type and deserialization options. It fits when an adapter has its own reading policy, such as enabling/disabling unknown-field handling or using specific coercion settings. The reader can be created when the adapter initializes and reused for every record.
 
-Không thay đổi cấu hình `ObjectMapper` dùng chung trong từng vòng lặp. Nếu có chính sách khác nhau theo loại record, tạo reader phù hợp trước khi xử lý hoặc chọn reader theo loại đã xác định bằng một envelope nhỏ.
+Do not mutate a shared `ObjectMapper`'s configuration inside a loop. If policies differ by record type, create the appropriate readers ahead of time or select a reader by a type identified from a small envelope.
 
-## 10. Xử lý record có kiểu generic
+## 10. Handling Records with Generic Types
 
-Nếu phần tử trong mảng là kiểu generic, có thể tạo `JavaType` hoặc `TypeReference` cho từng phần tử.
+If elements in the array have generic types, you can construct a `JavaType` or `TypeReference` for each element.
 
-Ví dụ JSON chứa các wrapper:
+Example where JSON contains wrappers:
 
 ```java
 JavaType itemType = mapper.getTypeFactory()
@@ -517,11 +517,11 @@ while (parser.nextToken() != JsonToken.END_ARRAY) {
 }
 ```
 
-Parser vẫn điều khiển mảng bên ngoài; Databind ánh xạ từng phần tử theo `JavaType` đầy đủ. Đây là cách kết hợp streaming với generic type mà không cần đọc toàn bộ danh sách.
+The parser still drives the outer array; Databind maps each element according to the full `JavaType`. This combines streaming with generic types without loading the whole list.
 
-## 11. Streaming đầu ra kết hợp với serialize từng object
+## 11. Streaming Output Combined with Serializing Individual Objects
 
-Mô hình kết hợp cũng áp dụng khi ghi JSON. `JsonGenerator` tạo cấu trúc array/envelope bên ngoài, còn `ObjectWriter` hoặc `ObjectMapper` ghi từng DTO:
+The hybrid model also applies when writing JSON. `JsonGenerator` writes the outer array/envelope structure, while `ObjectWriter` or `ObjectMapper` writes each DTO:
 
 ```java
 import com.fasterxml.jackson.core.JsonGenerator;
@@ -555,30 +555,30 @@ public static void exportStudents(
 }
 ```
 
-Generator quản lý dấu ngoặc và field ở cấp tài liệu; writer ghi nội dung từng object vào generator hiện tại. Ứng dụng không cần tạo một chuỗi JSON lớn rồi ghép vào envelope.
+The generator manages braces and document-level fields; the writer writes each object's content to the current generator. The application does not need to build a huge JSON string and splice it into an envelope.
 
-`Iterable` trong ví dụ cần cung cấp dữ liệu theo cách phù hợp với mục tiêu streaming. Nếu `students` là một `List` chứa hàng triệu object đã nạp sẵn, dữ liệu vẫn chiếm heap dù output được ghi tuần tự. Hãy dùng nguồn dữ liệu tuần tự hoặc cursor/stream có giới hạn, và đóng tài nguyên nguồn đúng cách.
+The `Iterable` in the example must supply data in a way aligned with streaming goals. If `students` is a `List` holding millions of preloaded objects, the data still occupies heap even though output is written sequentially. Use a sequential data source or bounded cursor/stream, and close source resources properly.
 
-## 12. Quản lý tài nguyên và quyền sở hữu stream
+## 12. Resource Management and Stream Ownership
 
-Parser và generator thường được quản lý bằng try-with-resources:
+Parsers and generators are normally managed with try-with-resources:
 
 ```java
 try (InputStream input = Files.newInputStream(path);
      JsonParser parser = mapper.getFactory().createParser(input)) {
-    // Đọc và ánh xạ từng phần.
+    // Read and map parts sequentially.
 }
 ```
 
-Khi method nhận một `InputStream` do caller cung cấp, cần thống nhất ai chịu trách nhiệm đóng stream. Ví dụ trước tạo stream bên trong importer nên importer có thể đóng. Nếu caller truyền stream đã mở và còn cần dùng sau khi importer hoàn tất, cần cấu hình/thiết kế quyền sở hữu rõ ràng để parser không đóng nguồn ngoài ý muốn.
+When a method accepts a caller-provided `InputStream`, agree on who is responsible for closing the stream. The earlier example creates the stream inside the importer, so the importer can close it. If the caller passes an already-open stream and still needs it after the importer finishes, establish clear ownership/configuration so the parser does not close the source unexpectedly.
 
-Jackson có các `JsonParser.Feature`/`StreamReadFeature` và `JsonGenerator.Feature`/`StreamWriteFeature` liên quan đến việc tự đóng nguồn/đích. API cụ thể thay đổi theo dòng phiên bản; hãy kiểm tra phiên bản Jackson của dự án trước khi cấu hình. Không nên bật/tắt các feature này tùy tiện ở mỗi request.
+Jackson provides `JsonParser.Feature`/`StreamReadFeature` and `JsonGenerator.Feature`/`StreamWriteFeature` related to auto-closing sources/targets. Exact APIs vary by version series; check your project's Jackson version before configuring. Do not toggle these features arbitrarily per request.
 
-## 13. Kiểm soát bộ nhớ: streaming phải đi xuyên suốt pipeline
+## 13. Controlling Memory: Streaming Must Span the Entire Pipeline
 
-Streaming parser chỉ giúp giảm bộ nhớ nếu các tầng phía sau không tích lũy dữ liệu vô hạn.
+A streaming parser reduces memory only if downstream stages do not accumulate data unboundedly.
 
-Ví dụ vẫn tốn bộ nhớ:
+Example that still consumes high memory:
 
 ```java
 List<StudentRecord> all = new ArrayList<>();
@@ -589,7 +589,7 @@ while (parser.nextToken() != JsonToken.END_ARRAY) {
 }
 ```
 
-Parser đọc tuần tự nhưng `all` giữ mọi record trong heap. Nếu mục tiêu là xử lý file rất lớn, hãy xử lý/ghi từng record hoặc gom batch có giới hạn:
+The parser reads sequentially, yet `all` retains every record on the heap. When processing very large files, handle/persist each record or group into bounded batches:
 
 ```java
 List<StudentRecord> batch = new ArrayList<>(500);
@@ -609,22 +609,22 @@ if (!batch.isEmpty()) {
 }
 ```
 
-Kích thước 500 chỉ là ví dụ. Cần chọn batch size dựa trên dung lượng record, heap, tốc độ database và giới hạn transaction. Batch quá nhỏ tăng số lần gọi downstream; batch quá lớn tăng lượng object được giữ và chi phí retry.
+500 is only an illustrative size. Choose a batch size based on record footprint, heap, database speed, and transaction limits. Batches that are too small increase downstream call overhead; batches that are too large increase retained objects and retry costs.
 
-Nếu producer đọc nhanh hơn consumer, queue không giới hạn cũng có thể làm heap tăng liên tục. Hãy dùng queue có giới hạn, backpressure hoặc cơ chế đọc theo nhu cầu. Streaming ở parser không tự động tạo backpressure cho toàn bộ ứng dụng.
+If the producer reads faster than the consumer, an unbounded queue can also grow heap continuously. Use bounded queues, backpressure, or pull-based reading. Streaming at the parser does not automatically introduce backpressure across the entire application.
 
-## 14. Xử lý lỗi khi đang đọc một phần tài liệu
+## 14. Handling Errors Mid-Document
 
-Với một file lớn, lỗi có thể xuất hiện sau khi nhiều record đã được xử lý. Cần xác định chính sách:
+In a large file, an error can occur after many records have already been processed. Define a policy:
 
-- Dừng toàn bộ import khi có record lỗi.
-- Bỏ qua record lỗi và ghi nhận lỗi theo record.
-- Ghi record hợp lệ vào vùng staging rồi xác nhận batch sau khi hoàn tất.
-- Cho phép resume từ checkpoint nếu nguồn dữ liệu và định dạng hỗ trợ định vị lại.
+- Abort the entire import when a record fails.
+- Skip the faulty record and log per-record errors.
+- Write valid records to a staging area and confirm the batch upon completion.
+- Allow resuming from a checkpoint if the data source and format support repositioning.
 
-Parser có thể ném `JsonParseException` khi cú pháp JSON không hợp lệ. Databind có thể ném `JsonMappingException` khi một record không khớp kiểu DTO. Lỗi I/O có thể xảy ra khi file hoặc network stream bị gián đoạn. Các lỗi này nên được phân biệt ở tầng import adapter để có thông tin nguồn, vị trí và record liên quan.
+The parser can throw `JsonParseException` on invalid JSON syntax. Databind can throw `JsonMappingException` when a record does not match the DTO type. I/O errors can happen if a file or network stream is interrupted. Distinguish these errors at the import adapter layer to capture source, position, and record details.
 
-Ví dụ bọc lỗi ánh xạ record:
+Example wrapping record mapping errors:
 
 ```java
 try {
@@ -638,22 +638,22 @@ try {
 }
 ```
 
-`InvalidImportRecordException` là ngoại lệ ứng dụng minh họa. Trong thực tế, có thể ghi nhận `parser.currentLocation()` hoặc vị trí lỗi từ `JsonMappingException` để hỗ trợ chẩn đoán. Không ghi toàn bộ payload nếu nó chứa thông tin nhạy cảm.
+`InvalidImportRecordException` is an illustrative application exception. In practice, you can capture `parser.currentLocation()` or error locations from `JsonMappingException` to aid diagnosis. Do not log entire payloads if they contain sensitive information.
 
-Nếu đã ghi một số record vào database trước khi lỗi, không thể giả định toàn bộ import tự động rollback. Cần thiết kế transaction theo batch, staging table, idempotency key hoặc cơ chế bù trừ phù hợp với nghiệp vụ.
+If some records have already been written to the database before an error occurs, do not assume the entire import rolls back automatically. Design per-batch transactions, staging tables, idempotency keys, or compensating mechanisms suited to the domain.
 
-## 15. Giới hạn dữ liệu đầu vào
+## 15. Limiting Input Data
 
-Streaming giúp tránh tạo cây lớn, nhưng parser vẫn phải đọc và xử lý toàn bộ token được yêu cầu. Với dữ liệu không tin cậy, cần giới hạn:
+Streaming avoids building large trees, yet the parser must still read and process every requested token. For untrusted data, restrict:
 
-- Kích thước file/body sau giải nén.
-- Độ sâu lồng nhau.
-- Độ dài chuỗi và số.
-- Số lượng record tối đa trong một batch hoặc một lần import.
-- Thời gian xử lý và tốc độ đọc.
-- Bộ nhớ của batch, queue và tầng downstream.
+- Post-decompression file/body size.
+- Nesting depth.
+- String and number lengths.
+- Maximum record count in a batch or import run.
+- Processing time and read rate.
+- Memory of batches, queues, and downstream layers.
 
-Các phiên bản Jackson mới hỗ trợ `StreamReadConstraints` để giới hạn độ sâu lồng nhau, độ dài chuỗi và số. Ví dụ:
+Modern Jackson versions support `StreamReadConstraints` to cap nesting depth, string length, and number length. Example:
 
 ```java
 StreamReadConstraints constraints = StreamReadConstraints.builder()
@@ -669,69 +669,69 @@ JsonFactory factory = JsonFactory.builder()
 ObjectMapper mapper = new ObjectMapper(factory);
 ```
 
-Các giới hạn trên chỉ minh họa. Hãy chọn theo hợp đồng và phiên bản Jackson thực tế. Giới hạn parser không thay thế giới hạn tổng kích thước request, số record hoặc thời gian xử lý ở tầng ứng dụng.
+The limits above are purely illustrative. Choose limits according to your contract and actual Jackson version. Parser limits do not replace total request size, record count, or processing-time limits at the application tier.
 
-## 16. Khi nào nên dùng cách kết hợp?
+## 16. When Should You Use the Hybrid Approach?
 
-| Tình huống | Cách tiếp cận phù hợp |
+| Scenario | Appropriate Approach |
 |---|---|
-| JSON nhỏ, cấu trúc ổn định | Data Binding toàn bộ DTO |
-| JSON lớn là array các object có schema ổn định | Streaming parser + Data Binding từng object |
-| Envelope có metadata nhỏ và mảng record lớn | Streaming ở envelope, binding metadata và từng record |
-| Event có payload khác nhau theo type | Streaming từng event + Tree Model cho event nhỏ hoặc binding theo type |
-| Chỉ cần một vài trường trong object rất lớn | Streaming token thủ công |
-| Cần xử lý một object lồng nhau phức tạp nhưng tài liệu ngoài lớn | Streaming bên ngoài + binding subtree hiện tại |
-| Xuất array lớn từ nguồn dữ liệu tuần tự | JsonGenerator + ObjectWriter cho từng object |
-| Cần truy cập ngẫu nhiên nhiều lần trên toàn bộ tài liệu | Tree Model hoặc lưu trữ/index trung gian, nếu bộ nhớ phù hợp |
+| Small JSON, stable structure | Full-DTO Data Binding |
+| Large JSON that is an array of schema-stable objects | Streaming parser + per-object Data Binding |
+| Envelope with small metadata and a large record array | Streaming at envelope, binding metadata and each record |
+| Events with payloads varying by type | Streaming per event + Tree Model for small events or binding by type |
+| Only a few fields needed from a very large object | Manual token streaming |
+| Need to process a complex nested object inside a large outer document | Outer streaming + binding current subtree |
+| Exporting a large array from a sequential data source | JsonGenerator + ObjectWriter per object |
+| Need repeated random access across the whole document | Tree Model or intermediate storage/indexing, if memory permits |
 
-Kết hợp Streaming và Databind thường là điểm cân bằng khi tài liệu lớn nhưng từng record có cấu trúc rõ ràng. Nếu toàn bộ payload nhỏ, dùng Data Binding trực tiếp thường đơn giản hơn. Nếu chỉ cần vài trường, đọc token thủ công có thể tiết kiệm cấp phát hơn. Hãy chọn theo dữ liệu và thao tác thực tế.
+Combining Streaming and Databind often strikes the right balance when the document is huge yet individual records have clear schemas. If the whole payload is small, direct Data Binding is usually simpler. If only a few fields are needed, manual token reading can save allocations. Choose based on real data and operations.
 
-## 17. Các lỗi thường gặp
+## 17. Common Mistakes
 
-### Đọc toàn bộ danh sách rồi mới xử lý
+### Reading the Entire List Before Processing
 
-Ánh xạ `List<Record>` giúp code ngắn nhưng giữ mọi phần tử trong heap. Với dữ liệu lớn, hãy stream từng object hoặc xử lý theo batch có giới hạn.
+Mapping `List<Record>` keeps code short but retains all elements on the heap. For large data, stream each object or process in bounded batches.
 
-### Dùng readValue tại sai token
+### Calling readValue on the Wrong Token
 
-Trước khi gọi `mapper.readValue(parser, Record.class)`, parser phải đang ở token bắt đầu giá trị object phù hợp, thường là `START_OBJECT`. Nếu đang ở `FIELD_NAME` hoặc token scalar, kết quả sẽ không như mong muốn.
+Before calling `mapper.readValue(parser, Record.class)`, the parser must be on the start token of an appropriate object value, typically `START_OBJECT`. If it is on `FIELD_NAME` or a scalar token, the result will not match expectations.
 
-### Gọi nextToken quá nhiều lần
+### Calling nextToken Too Many Times
 
-Databind đã tiêu thụ object hiện tại. Vòng lặp chỉ cần gọi `nextToken()` để tiến đến phần tử tiếp theo. Gọi thêm một lần sau khi readValue có thể bỏ qua record.
+Databind already consumes the current object. The loop only needs to call `nextToken()` to move to the next element. An extra call right after `readValue` can skip a record.
 
-### Bỏ qua nhánh nhưng không kiểm tra cấu trúc
+### Skipping Branches Without Validating Structure
 
-Nếu field `records` phải là array, hãy xác nhận token là `START_ARRAY`. Không coi một object hoặc scalar là danh sách hợp lệ.
+If the `records` field must be an array, confirm the token is `START_ARRAY`. Do not treat an object or scalar as a valid list.
 
-### Metadata xuất hiện sau mảng records
+### Metadata Appearing After the Records Array
 
-Không dựa vào thứ tự khóa JSON nếu hợp đồng không quy định. Nếu xử lý record cần metadata, hãy thiết kế để không phụ thuộc thứ tự hoặc dùng bước trung gian.
+Do not depend on JSON key order if the contract does not mandate it. If record processing needs metadata, design order-independent handling or use an intermediate step.
 
-### Parser streaming nhưng downstream vẫn tích lũy vô hạn
+### Streaming Parser While Downstream Accumulates Unboundedly
 
-Danh sách kết quả, queue không giới hạn, cache hoặc batch quá lớn vẫn có thể làm hết heap. Streaming phải được duy trì đến tầng lưu trữ/consumer.
+Result lists, unbounded queues, caches, or oversized batches can still exhaust the heap. Streaming must be preserved all the way to the persistence/consumer tier.
 
-### Không xác định ai đóng stream
+### Ambiguity Over Who Closes the Stream
 
-Đóng parser có thể đóng nguồn tùy cấu hình. Hãy quy định rõ quyền sở hữu stream và dùng try-with-resources ở đúng tầng.
+Closing the parser may close the source depending on configuration. Define stream ownership explicitly and place try-with-resources at the proper layer.
 
-## 18. Quy trình triển khai mô hình kết hợp
+## 18. Implementation Steps for the Hybrid Model
 
-1. Xác định cấu trúc JSON ngoài cùng và phần nào có thể lớn không giới hạn.
-2. Chọn các field cần đọc trực tiếp, field có thể bỏ qua và subtree cần ánh xạ.
-3. Tạo `JsonParser` từ `JsonFactory` của mapper đã cấu hình.
-4. Kiểm tra token bắt đầu của tài liệu và từng object/array quan trọng.
-5. Dùng parser đọc metadata scalar hoặc bỏ qua nhánh không cần bằng `skipChildren()`.
-6. Khi gặp một object cần xử lý, gọi `ObjectReader.readValue(parser)` hoặc `ObjectMapper.readValue(parser, Type.class)` ngay tại token bắt đầu object.
-7. Validate DTO, xử lý hoặc lưu theo batch giới hạn.
-8. Để parser tiến tới token tiếp theo đúng một lần sau mỗi giá trị đã tiêu thụ.
-9. Xác nhận kết thúc cấu trúc và không còn nội dung thừa nếu hợp đồng yêu cầu một tài liệu JSON duy nhất.
-10. Đóng tài nguyên đúng quyền sở hữu, xử lý lỗi và ghi nhận vị trí lỗi cần thiết.
-11. Đo heap, throughput và thời gian xử lý trên dữ liệu đại diện; kiểm tra cả tốc độ downstream và backpressure.
+1. Identify the outermost JSON structure and which parts can grow unboundedly.
+2. Decide which fields to read directly, which fields to skip, and which subtrees to map.
+3. Create `JsonParser` from the `JsonFactory` of the configured mapper.
+4. Validate starting tokens of the document and key objects/arrays.
+5. Use the parser to read scalar metadata or skip unneeded branches with `skipChildren()`.
+6. When reaching an object to process, call `ObjectReader.readValue(parser)` or `ObjectMapper.readValue(parser, Type.class)` right at the object's start token.
+7. Validate DTOs, process, or save in bounded batches.
+8. Advance the parser to the next token exactly once after each consumed value.
+9. Verify structural completion and no trailing content if the contract requires a single JSON document.
+10. Close resources according to ownership, handle errors, and log error locations as needed.
+11. Measure heap, throughput, and processing time on representative data; verify downstream speed and backpressure as well.
 
-## 19. Tổng kết
+## 19. Summary
 
-Kết hợp đọc token và ánh xạ một phần sang đối tượng giúp xử lý JSON lớn mà vẫn giữ được lợi ích của DTO có kiểu rõ ràng. `JsonParser` điều khiển luồng tài liệu, tìm phần cần xử lý và bỏ qua nhánh không cần; `ObjectMapper` hoặc `ObjectReader` ánh xạ object hiện tại thành DTO; ứng dụng xử lý record rồi tiếp tục đọc.
+Combining token reading and partial object mapping lets you process large JSON while retaining the benefits of strongly typed DTOs. `JsonParser` drives document flow, locates sections to process, and skips unneeded branches; `ObjectMapper` or `ObjectReader` maps the current object into a DTO; the application processes the record and continues reading.
 
-Điểm quan trọng nhất là giữ đúng vị trí parser khi chuyển giữa Streaming API và Databind. Parser phải ở token bắt đầu của giá trị cần ánh xạ, và sau khi `readValue()` tiêu thụ giá trị đó, vòng lặp chỉ tiến tiếp một lần. Đồng thời, hãy duy trì giới hạn bộ nhớ ở toàn pipeline bằng batch và backpressure, quản lý stream rõ ràng, xử lý lỗi theo chính sách import và kiểm tra giới hạn dữ liệu đầu vào. Khi từng phần dữ liệu có schema rõ ràng nhưng tài liệu tổng thể rất lớn, mô hình kết hợp này thường mang lại sự cân bằng tốt giữa hiệu quả và khả năng bảo trì.
+The most important rule is keeping the parser positioned accurately when switching between the Streaming API and Databind. The parser must sit on the start token of the value to be mapped, and after `readValue()` consumes that value, the loop advances only once. Meanwhile, maintain memory bounds across the entire pipeline using batches and backpressure, manage stream lifecycles clearly, handle errors per import policy, and enforce input data limits. When individual records have clear schemas inside a very large document, this hybrid model usually provides a solid balance between efficiency and maintainability.

@@ -1,399 +1,399 @@
-# Quản lý thay đổi lịch trực và thông tin liên hệ
+# Managing Changes to On-Call Schedules and Contact Information
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích vì sao thay đổi **lịch trực (on-call schedule)** và **thông tin liên hệ (contact methods)** là thay đổi có ảnh hưởng trực tiếp đến độ tin cậy của hệ thống ứng phó sự cố.
-- Phân biệt **đổi ca một lần, đổi ca qua lại (swap), override tạm thời, điều chỉnh vòng trực dài hạn, thay đổi đội sở hữu và thay đổi kênh liên hệ**; biết sự khác nhau giữa cập nhật lịch và chuyển giao incident đang mở.
-- Thiết kế quy trình **đề nghị → kiểm tra coverage/năng lực → xác nhận/phê duyệt → cập nhật nguồn chính thức → kiểm thử → thông báo/bàn giao → lưu dấu vết**.
-- Kiểm tra đúng người nhận cảnh báo ở thời điểm hiệu lực, bao gồm primary, backup, escalation, múi giờ, ngày lễ, kênh dự phòng và trường hợp một tích hợp không đồng bộ.
-- Xử lý an toàn tình huống đổi ca gấp, mất điện thoại, tài khoản/MFA lỗi, nhân sự rời nhóm, người nhận không ACK hoặc pager service bị gián đoạn.
-- Quản lý thông tin liên hệ theo nguyên tắc **chính xác, riêng tư, có kiểm soát truy cập và có phương án xác minh**; đánh giá chất lượng thay đổi bằng test case và chỉ số vận hành.
+- Explain why changes to **on-call schedules** and **contact methods** directly affect incident response reliability.
+- Distinguish **one-off overrides, shift swaps, temporary overrides, long-term rotation updates, service ownership transfers, and contact method updates**; understand the difference between updating schedules and handing over open incidents.
+- Design a workflow covering **request → coverage/capability check → confirmation/approval → official source update → testing → notice/handover → audit trail**.
+- Verify the right alert recipient at effective boundaries, including primary, backup, escalation, time zones, holidays, fallback channels, and out-of-sync integrations.
+- Safely handle urgent shift changes, lost phones, broken accounts/MFA, offboarding staff, missing ACKs, or paging service outages.
+- Manage contact information under principles of **accuracy, privacy, access control, and verification**; evaluate change quality using test cases and operational metrics.
 
-Bài thuộc chương **Trực vận hành** của module **DEVOPS_INCIDENT_MANAGEMENT**. Mục tiêu module là xây dựng năng lực quản lý sự cố dịch vụ từ **phát hiện, phân cấp mức độ ảnh hưởng và tổ chức Incident Command đến điều tra, giảm thiểu và xác nhận khôi phục**; đồng thời học **truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó**. Khi lịch trực hoặc đường liên hệ sai, toàn bộ chuỗi đó có thể chậm lại dù hệ thống giám sát phát hiện sự cố rất nhanh.
+This lesson belongs to the **On-Call Operations** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. The module builds service incident management capabilities from **detection, impact severity classification, and Incident Command through investigation, mitigation, and recovery verification**, alongside **emergency communications, blameless postmortems, runbook improvements, and response drills**. When schedules or contact paths are wrong, the entire chain stalls even when monitoring detects failures immediately.
 
-> **Nguyên tắc vận hành:** “Đã đổi tên trong bảng lịch” không đồng nghĩa “cảnh báo thực sự sẽ tới đúng người có năng lực và đang sẵn sàng”. Một thay đổi chỉ đạt yêu cầu khi **phạm vi trách nhiệm, thời điểm có hiệu lực, khả năng liên hệ, đường dự phòng và bằng chứng kiểm tra** đều rõ ràng.
+> **Operational principle:** "Updating a name in a calendar table" does not mean "alerts will actually reach a capable, available responder." A change only meets requirements when **accountability scope, effective timestamp, reachability, fallback path, and verification evidence** are all clear.
 
-## 1. Lịch trực và thông tin liên hệ là hai lớp khác nhau
+## 1. On-Call Schedules and Contact Info Are Two Distinct Layers
 
-### 1.1. Bốn câu hỏi phải trả lời
+### 1.1. Four Questions That Must Be Answered
 
-Trong một dịch vụ cần ứng phó 24×7, hệ thống cần phân biệt bốn bước:
+For a service requiring 24×7 response, tooling must resolve four distinct steps:
 
-1. **Dịch vụ nào và đội nào?** Service catalog cùng chính sách routing xác định đội tiếp nhận.
-2. **Ai đang có trách nhiệm?** Lịch trực và override xác định primary, backup theo thời điểm.
-3. **Liên lạc với người đó bằng cách nào?** Hệ thống paging lấy kênh liên hệ đang hoạt động, thứ tự ưu tiên và cơ chế dự phòng.
-4. **Người đó có thể thực sự xử lý không?** Người nhận phải đủ kỹ năng, có quyền, công cụ, phương tiện và khả năng theo dõi; ACK và hoạt động triage được xác nhận.
+1. **Which service and team?** Service catalog plus routing policy determine the owning team.
+2. **Who is accountable right now?** On-call schedules and overrides resolve primary and backup for that timestamp.
+3. **How do we reach that person?** Paging systems fetch active contact methods, priority order, and fallback channels.
+4. **Can that person actually respond?** Recipient must have skills, permissions, tools, working devices, and bandwidth; ACK and triage activity confirm intake.
 
 ~~~mermaid
 flowchart LR
-    A["Alert + service_id + severity"] --> B["Policy routing / service owner"]
-    B --> C["Lịch primary/backup có hiệu lực"]
-    C --> D["Hồ sơ liên hệ của từng responder"]
-    D --> E["Provider gửi notification"]
-    E --> F{"Có ACK hợp lệ?"}
-    F -- "Có" --> G["Triage / incident response"]
-    F -- "Không" --> H["Backup / escalation / fallback"]
+    A["Alert + service_id + severity"] --> B["Routing policy / service owner"]
+    B --> C["Active primary/backup schedule"]
+    C --> D["Individual responder contact profile"]
+    D --> E["Provider sends notification"]
+    E --> F{"Valid ACK?"}
+    F -- "Yes" --> G["Triage / incident response"]
+    F -- "No" --> H["Backup / escalation / fallback"]
     H --> G
 ~~~
 
-Nếu sửa **số điện thoại** mà không thay lịch, người đang trực vẫn là người cũ nhưng hệ thống có thêm kênh mới. Nếu đổi **người trực** mà không kiểm tra contact methods của người mới, routing có thể chọn đúng tên nhưng notification không đến nơi. Nếu đổi **owner của dịch vụ**, cả routing policy, lịch, runbook và quyền sản xuất đều cần rà soát.
+Changing a **phone number** without altering the schedule keeps the same responder while updating their delivery channel. Changing the **on-call person** without checking the incoming responder's contact methods may pick the right name while failing delivery. Changing the **service owner** requires reviewing routing policies, schedules, runbooks, and production access together.
 
-### 1.2. Những khái niệm liên quan
+### 1.2. Related Concepts
 
-| Đối tượng | Vai trò | Nguồn thông tin nên được quản lý |
+| Object | Role | Managed source of truth |
 | --- | --- | --- |
-| **Service ownership** | Đội chịu trách nhiệm với dịch vụ/môi trường | Service catalog được phê duyệt |
-| **Routing policy** | Chọn đội/lịch, page hay ticket, tuyến no-ACK | Nền tảng alerting/paging, cấu hình có kiểm soát thay đổi |
-| **On-call schedule** | Primary/backup theo giờ, ngày, người, vùng | Lịch trực chính thức có lịch sử/override |
-| **Escalation policy** | Người/tuyến tiếp theo nếu không phản hồi | Policy vận hành gắn với lịch và mức tác động |
-| **Contact profile** | Kênh gửi tới một responder đã xác thực | Hồ sơ cá nhân trong công cụ paging/nhận dạng có phân quyền |
-| **Contact verification** | Bằng chứng kênh thực sự nhận và ACK được | Test notification hoặc sự kiện xác minh có kiểm soát |
-| **Incident assignment** | Người đang làm IC, technical lead, SME, communications | Bản ghi incident/timeline chính thức |
-| **Handover** | Trạng thái, rủi ro, thay đổi và việc mở từ ca trước | Bản bàn giao liên kết tới incident/change/ticket |
+| **Service ownership** | Team accountable for service/environment | Approved service catalog |
+| **Routing policy** | Selects team/schedule, page vs. ticket, no-ACK path | Alerting/paging platform, change-controlled config |
+| **On-call schedule** | Primary/backup by hour, day, person, region | Official schedule with history/overrides |
+| **Escalation policy** | Next person/tier upon non-response | Operational policy linked to schedule and impact |
+| **Contact profile** | Delivery channels for an authenticated responder | Individual profile in paging/identity tool with access control |
+| **Contact verification** | Proof a channel actually delivers and ACKs | Test notification or controlled verification event |
+| **Incident assignment** | Active IC, technical lead, SMEs, communications | Official incident record/timeline |
+| **Handover** | System state, risks, temporary configs, and open work | Handover record linked to incidents/changes/tickets |
 
-**Lịch cho cảnh báo mới** và **phân công trong incident đã mở** là hai loại trạng thái riêng. Việc chuyển ca không mặc nhiên chuyển toàn bộ vai trò IC hoặc technical responder của sự cố đang diễn ra.
+**Schedule for new alerts** and **assignments in open incidents** are two separate states. Rotating a shift does not automatically transfer IC or technical responder roles on an ongoing outage.
 
-## 2. Nhận diện các kiểu thay đổi cần quản lý
+## 2. Identifying Types of Changes to Manage
 
-### 2.1. Bảng phân loại
+### 2.1. Classification Table
 
-| Kiểu thay đổi | Ví dụ | Rủi ro chính | Phạm vi cần kiểm tra |
+| Change type | Example | Primary risk | Scope to verify |
 | --- | --- | --- | --- |
-| **Đổi ca một lần (one-off override)** | An bận tối thứ ba, Chi thay 18:00–23:00 | Override không hết hạn, mất backup | Mốc hiệu lực, lịch đích, thời hạn kết thúc, người nhận |
-| **Hoán đổi hai ca (swap)** | An và Bình đổi ca tuần 2 ↔ tuần 4 | Một người bị xếp hai ca, đội không đủ coverage | Cả hai ca, ngày nghỉ, vai trò và xác nhận hai bên |
-| **Thay thế khẩn cấp** | Primary ốm, thiết bị mất hoặc mạng gián đoạn | Khoảng trống không có responder | Backup/tuyến cuối, thời điểm kích hoạt, ACK thực tế |
-| **Đổi luân phiên dài hạn** | Thêm người mới vào rotation từ tháng tới | Sai chu kỳ, người mới chưa đủ năng lực | Toàn bộ khoảng thời gian dự kiến, ngày lễ, công bằng tải |
-| **Điều chỉnh primary/backup** | Chi chuyển thành primary, An thành backup | Trùng người, backup thiếu quyền | Hai vai trò, escalation, thử notification |
-| **Chuyển ownership dịch vụ** | Payment API từ Core Payment sang Payment Platform | Policy cũ vẫn page đội cũ | Catalog, alert labels, schedule, runbook, quyền, handover |
-| **Cập nhật contact methods** | Đổi điện thoại, thêm SMS/gọi thoại, đổi email định danh | Kênh chưa xác minh, push token cũ | Hồ sơ contact, thứ tự ưu tiên, test delivery và ACK |
-| **Cập nhật danh bạ khẩn cấp** | Thay đầu mối tuyến cuối hoặc vendor | Call tree trỏ người không còn trách nhiệm | Quyền truy cập, người trực, phương án dự phòng |
-| **Nhân sự gia nhập/rời đội** | Onboarding/offboarding | Người đã rời nhóm vẫn nhận page; người mới thiếu quyền | Lịch, policy, contact, access, ownership và tài liệu |
+| **One-off override** | An busy Tuesday evening; Chi covers 18:00–23:00 | Override never expires, backup lost | Effective window, target schedule, expiry, assignee |
+| **Shift swap** | An and Binh trade Week 2 ↔ Week 4 | One person double-booked, team loses coverage | Both shifts, rest gaps, roles, mutual confirmation |
+| **Emergency replacement** | Primary sick, device lost, or network outage | Gap with zero responder | Backup/final tier, activation time, real ACK |
+| **Long-term rotation edit** | Adding newcomer to rotation next month | Broken cadence, newcomer unready | Full forward horizon, holidays, fairness of load |
+| **Primary/backup adjustment** | Chi moves to primary, An moves to backup | Same person twice, backup lacks access | Both roles, escalation, test notification |
+| **Service ownership transfer** | Payment API moves from Core Payment to Payment Platform | Old policy keeps paging old team | Catalog, alert labels, schedules, runbooks, access, handover |
+| **Contact methods update** | New phone, adding SMS/voice, changing identity email | Unverified channel, stale push token | Contact profile, priority order, delivery and ACK test |
+| **Emergency directory update** | Changing final-tier contact or vendor contact | Call tree points to departed owner | Access controls, on-duty contact, fallback plan |
+| **Staff onboarding/offboarding** | Joining or leaving the team | Departed member still paged; newcomer lacks access | Schedules, policies, contacts, access, ownership, docs |
 
-Không nên đồng nhất **một thay đổi liên hệ cá nhân** với **một thay đổi thẩm quyền sở hữu dịch vụ**. Phạm vi xét duyệt phải tương ứng mức rủi ro.
+Never equate **a personal contact update** with **a service ownership change**. Review rigor must match risk level.
 
-### 2.2. Thay đổi đã lên kế hoạch và thay đổi khẩn cấp
+### 2.2. Planned Changes vs. Emergency Changes
 
-**Thay đổi đã lên kế hoạch**: xin trước, đánh giá coverage, người thay nhận và phê duyệt, cập nhật trước mốc bắt đầu, thử tuyến nhận cảnh báo, sau đó đóng yêu cầu.
+**Planned changes:** requested ahead of time, coverage checked, replacement accepts and approver signs off, updated before start time, delivery tested, then ticket closed.
 
-**Thay đổi khẩn cấp**: cần khôi phục coverage ngay khi người trực không sẵn sàng. Có thể dùng cơ chế **emergency override** theo policy được ủy quyền, sau đó rà soát và lưu hồ sơ bổ sung. Quy trình khẩn cấp không cho phép tùy tiện xóa lịch sử, dùng tài khoản chung hoặc bỏ qua nguyên tắc có người thực sự ACK.
+**Emergency changes:** restore coverage immediately when an active responder becomes unavailable. An authorized **emergency override** per policy may be applied first, followed by retroactive review and documentation. Emergency processes never permit erasing history, using shared accounts, or skipping real human ACK.
 
-## 3. Điều kiện không được phá vỡ khi đổi lịch
+## 3. Invariants That Must Never Break During Schedule Changes
 
-Một lịch có thể hợp lệ về cú pháp nhưng vô dụng về vận hành. Trước khi chấp thuận phải kiểm tra các **bất biến coverage**.
+A schedule can be syntactically valid yet operationally useless. Before approving, verify these **coverage invariants**.
 
-### 3.1. Coverage và người có năng lực
+### 3.1. Coverage and Qualified Responders
 
-- Mọi thời điểm trong **giờ cam kết hỗ trợ** có primary hợp lệ.
-- Có backup/tuyến escalation phù hợp với loại dịch vụ và policy; không vô tình xếp cùng một người làm cả primary lẫn backup nếu điều đó làm mất dự phòng.
-- Người được xếp ca **biết phạm vi dịch vụ**, có runbook, quyền truy cập production cần thiết và kênh liên lạc hoạt động.
-- Người đó **đồng ý nhận ca hoặc được phân công theo cơ chế có xác nhận**; không suy ra “có tên” là có khả năng trực.
-- Không có hai lịch hoặc nhiều dịch vụ critical xếp chồng khiến một người không thể thực hiện trách nhiệm cùng lúc mà không có cách phân tải.
-- Các khoảng nghỉ, lịch ngày lễ, ca đêm và giới hạn sức khỏe/khối lượng trực phải được đội quản lý theo chính sách áp dụng.
-- Đội giữ tuyến dự phòng khi primary không ACK, khi đồng thời nhiều incident hoặc khi người nhận mất kết nối.
+- Every moment within **committed support hours** has a valid primary.
+- Backup/escalation paths match service tier and policy; never accidentally assign the same person as both primary and backup if doing so removes redundancy.
+- Scheduled responders **know the service scope**, have runbooks, necessary production access, and working contact channels.
+- Responders **accepted the shift or were assigned via confirmed mechanism**; never assume "listed name" equals availability.
+- Two overlapping schedules or critical services do not stack onto one person simultaneously without load-sharing mechanisms.
+- Rest intervals, holidays, night shifts, and health/workload caps follow applicable policy.
+- Backup escalation remains functional if primary fails to ACK, multiple incidents coincide, or connectivity drops.
 
-Ví dụ: Bình đủ kiến thức về Payment API nhưng không có quyền xem log production, còn An là backup nhưng đang đi công tác không thể nhận pager. Sửa lịch để “có hai tên” không giải quyết được **năng lực ứng phó**. Cần chọn người đủ điều kiện hoặc bố trí người kèm/đầu mối hợp lệ.
+Example: Binh knows Payment API well yet lacks production log access, while An is backup but traveling with no pager reception. Editing the schedule to list "two names" does not establish **real response capacity**. Pick eligible staff or arrange a valid mentored pair.
 
-### 3.2. Mốc hiệu lực và múi giờ
+### 3.2. Effective Timestamps and Time Zones
 
-Thay đổi phải nêu rõ:
+Changes must state explicitly:
 
-- **Start time** và **end time** kèm timezone, ví dụ `2026-12-04 18:00 +07:00`.
-- Loại trách nhiệm: primary, backup, tuyến cuối hay một phần của đội.
-- Dịch vụ, môi trường, region/khung giờ mà thay đổi áp dụng.
-- Mối quan hệ với rotation gốc: override tạm hay sửa lịch dài hạn.
-- Khi hết override, lịch nào có hiệu lực và có cần kiểm tra lại không.
+- **Start time** and **end time** with time zone, e.g., `2026-12-04 18:00 +07:00`.
+- Accountability role: primary, backup, final tier, or partial team slice.
+- Service, environment, region/hours covered.
+- Relation to base rotation: temporary override vs. permanent rotation change.
+- Upon override expiration, which schedule resumes and whether re-verification is required.
 
-Không dùng những mô tả mơ hồ như “tối mai”, “thứ hai ca sáng” hoặc “đến hết tuần này” trong cấu hình chính thức. Tại các vùng có daylight saving time (DST), giờ địa phương có thể lặp hoặc không tồn tại. Dùng **timestamp có offset/UTC hoặc quy tắc timezone rõ** và kiểm thử đúng mốc giao ca.
+Avoid vague phrases like "tomorrow night," "Monday morning," or "rest of this week" in official configs. In regions observing Daylight Saving Time (DST), local wall-clock times can repeat or vanish. Use **timestamps with offsets/UTC or explicit time zone rules** and test right across shift boundaries.
 
-### 3.3. Bảng kiểm tra bất biến
+### 3.3. Invariant Verification Table
 
-| Điều kiện | Ví dụ lỗi | Xử lý trước khi áp dụng |
+| Invariant | Failure example | Fix before applying |
 | --- | --- | --- |
-| **Primary luôn tồn tại** | Override kết thúc 22:00, rotation mới bắt đầu 23:00 | Điều chỉnh mốc hoặc bố trí người trực bổ sung |
-| **Backup thực sự độc lập** | An vừa primary vừa backup vì một lần swap | Chọn backup khác có quyền và năng lực |
-| **Không có ca bất khả thi** | Chi được giao hai Sev1-critical services cùng giờ không có hỗ trợ | Phân tải, bổ sung backup, điều chỉnh kế hoạch |
-| **Người nhận có quyền** | Người mới chưa truy cập dashboard/cluster | Hoàn tất onboarding hoặc xếp ca kèm |
-| **Thiết bị liên hệ hoạt động** | Push chưa đăng nhập trên máy mới | Test push, SMS/gọi thoại và ACK |
-| **Lịch và policy đồng bộ** | Router vẫn dùng schedule cũ | Cập nhật tham chiếu, thử đúng route |
-| **Thông tin khẩn cấp bảo vệ được** | Danh bạ cá nhân bị đưa vào repository công khai | Chuyển sang kho có phân quyền và audit |
-| **Việc mở có người phụ trách** | Incident Sev1 đang mở nhưng không ai giữ technical lead sau đổi ca | Bàn giao riêng theo IC, ghi xác nhận |
+| **Primary always exists** | Override ends 22:00, new rotation starts 23:00 | Align boundaries or schedule interim coverage |
+| **Backup truly independent** | Swap leaves An as both primary and backup | Pick a distinct backup with access and skills |
+| **No impossible concurrent load** | Chi assigned two Sev1-critical services at once without help | Redistribute load, add backup, adjust plan |
+| **Receiver holds permissions** | Newcomer lacks dashboard/cluster access | Complete onboarding or assign paired shift |
+| **Contact devices work** | Push not logged in on new phone | Test push, SMS/voice, and ACK |
+| **Schedules and policies stay synced** | Router still references legacy schedule | Update reference, test live route |
+| **Emergency info stays protected** | Personal directory committed to public repo | Move to access-controlled store with auditing |
+| **Open work retains owner** | Sev1 open yet nobody holds technical lead after shift change | Run dedicated IC handover with confirmed acceptance |
 
-## 4. Vai trò và quyền thay đổi
+## 4. Roles and Change Permissions
 
-Không phải ai muốn đổi ca cũng nên có quyền trực tiếp chỉnh mọi policy hoặc danh sách liên hệ của người khác.
+Not everyone requesting a swap should directly edit every policy or another colleague's contact profile.
 
-| Vai trò | Quyền/trách nhiệm điển hình | Bằng chứng |
+| Role | Typical rights / duties | Evidence |
 | --- | --- | --- |
-| **Người đề nghị đổi ca** | Nêu lý do ở mức cần thiết, thời gian, người thay và phạm vi | Yêu cầu có ID và thời gian |
-| **Người thay ca** | Xác nhận có thể trực, sẵn sàng pager, đủ kỹ năng/quyền | Chấp nhận yêu cầu hoặc ACK trong quy trình |
-| **Schedule owner/on-call lead** | Kiểm tra coverage, xung đột, tải trực và phê duyệt trong phạm vi | Approval và kiểm tra lịch |
-| **Người quản trị paging** | Triển khai thay đổi có kiểm soát khi cần đặc quyền | Audit event/version cấu hình |
-| **Service owner/SRE lead** | Bảo đảm chính sách hỗ trợ, backup, runbook và trách nhiệm dịch vụ | Rà soát thay đổi phạm vi lớn |
-| **Incident Commander** | Quyết định phân vai trong incident đang mở và bàn giao xuyên ca | Timeline/assignment của incident |
-| **Người sở hữu contact profile** | Cập nhật kênh của mình qua quy trình xác thực | Dấu vết thay đổi, test contact |
-| **Security/IT/Identity** | Quản lý xác thực, thiết bị, offboarding, quyền và dữ liệu nhạy cảm | Kết quả kiểm soát bảo mật |
+| **Requester** | States operational reason at needed level, timeframe, replacement, scope | Request with ID and timestamps |
+| **Replacement responder** | Confirms availability, pager readiness, skills/access | Acceptance or ACK in workflow |
+| **Schedule owner / on-call lead** | Checks coverage, conflicts, workload, and approves within bounds | Approval and schedule validation |
+| **Paging administrator** | Executes controlled changes requiring elevated privileges | Audit event / config version |
+| **Service owner / SRE lead** | Ensures support policy, backup, runbooks, and service accountability | Review for major scope changes |
+| **Incident Commander** | Rules on role changes in open incidents and cross-shift handover | Incident timeline / assignments |
+| **Contact profile owner** | Updates personal channels via authenticated flow | Change log, contact test |
+| **Security / IT / Identity** | Manages auth, devices, offboarding, access, and sensitive data | Security control verification |
 
-Bảng chỉ là mô hình phân công tham khảo. Tổ chức cần xác định ai được **đề nghị, chấp thuận, sửa trực tiếp và kiểm toán**. Một quản lý có quyền phê duyệt thay ca không mặc định được đọc toàn bộ số điện thoại cá nhân; quản trị viên paging không mặc định được phép tự phân bổ ca khi chưa có quyền quyết định.
+This table is a reference assignment model. Organizations must define who can **request, approve, edit directly, and audit**. A manager authorized to approve swaps does not automatically need read access to raw personal phone numbers; a paging admin does not automatically hold authority to assign shifts unilaterally.
 
-### 4.1. Những thay đổi nên cần kiểm tra bổ sung
+### 4.1. Changes Warranting Extra Review
 
-- Chuyển toàn bộ lịch của một dịch vụ critical sang đội mới.
-- Xóa người cuối cùng có quyền nhận Sev1 trong ca.
-- Đổi escalation policy hoặc tuyến cuối.
-- Thay đổi coverage nhiều tuần/ca, tác động ngày lễ và timezone.
-- Thêm người chưa qua kiểm tra năng lực để trực độc lập.
-- Thay đổi khẩn cấp trong lúc đang có incident nghiêm trọng.
+- Moving an entire critical service schedule to a new team.
+- Removing the last responder with Sev1 privileges from a shift.
+- Modifying escalation policies or final-tier routes.
+- Altering multi-week coverage spanning holidays or time zones.
+- Adding someone who has not passed readiness checks to independent rotation.
+- Emergency changes executed during an active major incident.
 
-Nên dùng cơ chế phê duyệt tương ứng mức rủi ro. Không biến việc tự đổi số liên hệ hợp lệ thành quy trình quá nặng; thay vào đó yêu cầu **xác thực và thử kênh liên hệ**.
+Match approval weight to risk. Do not bury routine verified self-service contact updates in heavy bureaucracy; instead require **authentication and delivery testing**.
 
-## 5. Quy trình thay đổi đã lên kế hoạch
+## 5. Planned Change Workflow
 
-Một quy trình rõ ràng giúp giảm “đổi ca trong chat nhưng không sửa lịch chính thức”.
+A clear workflow prevents "swapped in chat without updating the official schedule."
 
-### 5.1. Vòng đời đề nghị → đóng yêu cầu
+### 5.1. Request-to-Closure Lifecycle
 
 ~~~mermaid
 flowchart TD
-    A["Gửi đề nghị / ghi phạm vi và mốc"] --> B["Kiểm tra năng lực và coverage"]
-    B --> C{"Có xung đột hoặc thiếu điều kiện?"}
-    C -- "Có" --> D["Sửa lịch đề xuất / tìm người đủ điều kiện"]
+    A["Submit request / log scope and timestamps"] --> B["Check capability and coverage"]
+    B --> C{"Conflicts or unmet invariants?"}
+    C -- "Yes" --> D["Revise proposed schedule / find eligible person"]
     D --> B
-    C -- "Không" --> E["Người thay xác nhận và approver phê duyệt"]
-    E --> F["Áp dụng vào nguồn lịch chính thức"]
-    F --> G["Kiểm tra resolver và các hệ thống liên quan"]
-    G --> H{"Kết quả đúng?"}
-    H -- "Không" --> I["Rollback / kích hoạt fallback và sửa lỗi"]
+    C -- "No" --> E["Replacement confirms and approver signs off"]
+    E --> F["Apply to official schedule source"]
+    F --> G["Check resolver and connected systems"]
+    G --> H{"Resolution accurate?"}
+    H -- "No" --> I["Rollback / activate fallback and fix"]
     I --> G
-    H -- "Đúng" --> J["Thông báo + bàn giao việc/rủi ro"]
-    J --> K["Xác nhận nhận ca và đóng change có audit"]
+    H -- "Yes" --> J["Notify + hand over open items/risks"]
+    J --> K["Confirm shift acceptance and close change with audit"]
 ~~~
 
-### 5.2. Từng bước cụ thể
+### 5.2. Concrete Steps
 
-**Bước 1 – Ghi yêu cầu chính xác.** Có ID, dịch vụ, lý do nghiệp vụ cần thiết (không yêu cầu công bố thông tin riêng tư không liên quan), primary/backup trước và sau, thời gian bắt đầu/kết thúc, timezone, loại thay đổi, người đề nghị và cách liên hệ khi khẩn cấp.
+**Step 1 – Record exact request.** Include ID, service, necessary operational reason (without demanding irrelevant private details), before/after primary & backup, start/end timestamps, time zone, change type, requester, and urgent contact path.
 
-**Bước 2 – Kiểm tra trước khi chấp thuận.** Mô phỏng lịch trước/trong/sau thời gian thay đổi; xem khoảng hở, ca trùng, cả primary và backup, năng lực, quyền, nghĩa vụ trực và các incident đang mở. Nếu có rủi ro cao phải có kế hoạch xử lý trước.
+**Step 2 – Pre-approval checks.** Simulate schedule before/during/after change window; check gaps, overlaps, both primary and backup, skills, access, concurrent duties, and open incidents. High-risk changes require mitigation plans first.
 
-**Bước 3 – Xác nhận người nhận và phê duyệt.** Người được giao đồng ý hoặc xác nhận theo cơ chế được công bố; schedule owner chấp thuận theo mức rủi ro. Đừng nhầm một emoji trong nhóm chat với việc người mới đã sẵn sàng nhận pager nếu quy trình yêu cầu xác nhận cụ thể.
+**Step 3 – Replacement confirmation and approval.** Assignee confirms via documented mechanism; schedule owner approves per risk level. Do not mistake a chat emoji reaction for pager readiness if policy requires explicit confirmation.
 
-**Bước 4 – Cập nhật nguồn chính thức.** Dùng chức năng swap/override hoặc cấu hình được kiểm soát để tạo một thay đổi có mốc hiệu lực. Tránh tự sửa cả nhiều lịch/policy khi chỉ cần override một ca.
+**Step 4 – Update official source.** Use swap/override tools or versioned config to apply a timestamped change. Avoid editing multiple base rotations when a single shift override suffices.
 
-**Bước 5 – Xác minh phân giải lịch.** Kiểm tra người được chọn **trước mốc, trong mốc và sau khi override hết hạn**. Nếu routing, schedule và contact profile nằm ở các hệ thống khác nhau, phải xác nhận chúng thực sự đồng bộ.
+**Step 5 – Verify schedule resolution.** Inspect resolved responders **before, during, and after override expiration**. If routing, schedules, and contact profiles live in separate systems, confirm they synced properly.
 
-**Bước 6 – Thử đường liên hệ có kiểm soát.** Với thay đổi đáng kể, dùng test notification/sandbox hoặc kênh thử được phê duyệt để kiểm tra đúng tài khoản/thiết bị và hành vi ACK, kể cả backup. Không tạo sự cố production hoặc đánh thức người không tham gia diễn tập.
+**Step 6 – Controlled contact test.** For significant changes, use test notifications/sandboxes or approved test channels to verify delivery to the right account/device and ACK behavior, including backup. Never cause production disruption or wake uninvolved people.
 
-**Bước 7 – Bàn giao.** Gửi bản tóm tắt tình trạng hệ thống, rủi ro, alert silence, thay đổi tạm, incident và việc mở. Phân biệt ownership của **alert mới** với incident đang được IC điều phối.
+**Step 7 – Handover.** Share concise system state, risks, alert silences, temporary configs, incidents, and open tasks. Separate **new-alert ownership** from IC-coordinated active incidents.
 
-**Bước 8 – Xác nhận và đóng.** Người nhận xác nhận phạm vi, thời gian và kênh liên lạc; change có trạng thái hoàn thành, bằng chứng test, người phê duyệt và đường rollback hoặc kế hoạch sửa nếu bất thường.
+**Step 8 – Confirm and close.** Receiver confirms scope, hours, and contact path; change record logs completion status, test evidence, approver, and rollback/reversion plan if anomalies arise.
 
-### 5.3. Khi phải dừng thay đổi
+### 5.3. When to Halt a Change
 
-Không tiếp tục chuyển ca độc lập nếu:
+Do not proceed with independent handover if:
 
-- Người thay chưa xác nhận hoặc đang không thể liên hệ.
-- Không đủ primary/backup/coverage theo policy.
-- Người mới thiếu quyền/kỹ năng bắt buộc và không có phương án trực có giám sát.
-- Pager hoặc thiết bị chưa thể nhận thông báo, không có kênh dự phòng.
-- Lịch mới không hiển thị đúng người ở mốc hiệu lực.
-- Đang thực hiện thao tác incident rủi ro cao mà chuyển vai trò sẽ làm mất kiểm soát.
+- Replacement has not confirmed or is unreachable.
+- Primary/backup/coverage invariants fail policy.
+- Incoming responder lacks mandatory access/skills and no supervised arrangement exists.
+- Pager or device cannot receive alerts and no fallback exists.
+- Schedule resolver fails to reflect the right person at effective boundary.
+- A high-risk incident action is mid-flight where swapping would break control.
 
-Khi dừng, dùng **lịch hợp lệ gần nhất hoặc tuyến fallback đã được duyệt**, ghi rõ ai giữ trách nhiệm. Không “cứ cập nhật rồi sửa sau” khi điều đó khiến Sev1 có thể không tới ai.
+When halting, fall back to the **latest valid schedule or approved fallback route**, clearly logging who holds accountability. Never "save now and fix later" if doing so leaves Sev1s unrouted.
 
-## 6. Cập nhật kênh liên hệ an toàn và đáng tin cậy
+## 6. Updating Contact Channels Safely and Reliably
 
-Kênh liên hệ là thành phần quan trọng ngang lịch trực. Có người trong lịch nhưng điện thoại không rung hoặc tài khoản không còn đăng nhập có thể dẫn đến không ACK.
+Contact channels matter as much as the schedule itself. Having the right name on the schedule still causes a no-ACK if the phone stays silent or the app signed out.
 
-### 6.1. Phân biệt các kênh
+### 6.1. Comparing Contact Channels
 
-| Kênh | Ưu điểm | Rủi ro và điều cần thử |
+| Channel | Strengths | Risks and what to test |
 | --- | --- | --- |
-| **Push của ứng dụng paging** | Có thể ACK và xem alert nhanh | Thiết bị đăng xuất, thông báo bị chặn, Do Not Disturb, mất mạng |
-| **Cuộc gọi thoại** | Có thể đánh thức người trực khi push không đủ | Số không đúng, chặn cuộc gọi không quen, vùng phủ sóng, roaming |
-| **SMS** | Có ích khi dữ liệu di động yếu | Trễ giao, nhà mạng lọc, không bảo đảm người đọc/ACK |
-| **Email** | Phù hợp lưu thông tin không khẩn cấp và chi tiết | Lọc spam, không thích hợp làm tuyến duy nhất cho Sev1 nếu không được bảo đảm |
-| **Chat/incident bridge** | Tốt cho phối hợp và truyền bối cảnh | Chưa chứng minh người trực nhận page; công cụ có thể cùng điểm lỗi |
-| **Kênh khẩn cấp độc lập** | Dùng khi provider paging hoặc tài khoản chính lỗi | Danh bạ phải được duy trì, giới hạn quyền xem, diễn tập và xác nhận người nhận |
+| **Paging app push** | Fast ACK and rich alert context | Logged-out device, muted notifications, Do Not Disturb, offline |
+| **Voice call** | Wakes responders when push misses | Wrong number, unknown-caller blocking, poor signal, roaming |
+| **SMS** | Works on weak mobile data | Delivery lag, carrier filtering, no proof of reading/ACK |
+| **Email** | Good for non-urgent details and records | Spam filters; unsuitable as sole Sev1 path unless guaranteed |
+| **Chat / incident bridge** | Great for collaboration and context | Does not prove alert intake; shared failure domain with workspace |
+| **Independent emergency channel** | Backup when primary paging or SSO fails | Directory must stay current, access-controlled, drilled, and human-verified |
 
-**Delivery success ≠ human acknowledgment.** Provider báo “sent” hay “delivered” không bảo đảm người trực đã nghe và nhận trách nhiệm. Cần test hoặc ACK có định danh theo cơ chế của tổ chức.
+**Delivery success ≠ human acknowledgment.** A provider reporting "sent" or "delivered" does not guarantee the responder heard it and took ownership. Require testing or identity-bound ACK per organizational rules.
 
-### 6.2. Các bước khi đổi điện thoại hoặc số liên hệ
+### 6.2. Steps When Changing Phones or Contact Numbers
 
-1. **Xác thực chủ sở hữu** qua phương thức hợp lệ; cập nhật hồ sơ của đúng người.
-2. **Thêm/đăng ký kênh mới** theo quy trình: ứng dụng, số thoại, SMS hoặc thiết bị được quản lý.
-3. **Xác minh kênh mới:** gọi thử/nhận push/SMS hoặc yêu cầu xác minh mà nền tảng hỗ trợ; thử ACK nếu có môi trường test.
-4. **Kiểm tra thứ tự ưu tiên và fallback:** ví dụ push trước, gọi thoại sau nếu chưa ACK, nhưng phải theo policy thực.
-5. **Thử khả năng hoạt động trong điều kiện thực tế:** quyền thông báo, chế độ yên lặng, mạng, MFA và nguồn điện theo chính sách thiết bị.
-6. **Chỉ gỡ kênh cũ sau khi kênh mới đã hoạt động** và việc sử dụng kênh cũ được xử lý an toàn. Nếu thiết bị cũ mất/bị đánh cắp, phải vô hiệu hóa phiên hoặc quyền bị ảnh hưởng **ngay theo quy trình an ninh**, không chờ test hoàn tất.
-7. **Xác nhận và ghi log** thay đổi: ai thay, khi nào, kết quả thử, phần nào còn hạn chế và ai theo dõi.
-8. **Nếu đang trực mà không thể hoàn tất:** gọi backup để tiếp nhận tạm, cập nhật lịch/override và chỉ nhận lại khi kênh mới được kiểm chứng.
+1. **Authenticate profile owner** via valid auth; update the right individual's profile.
+2. **Register new channel** via official flow: app, voice number, SMS, or managed device.
+3. **Verify new channel:** place test call/push/SMS or platform verification prompt; test ACK if sandbox available.
+4. **Check priority order and fallback:** e.g., push first, voice fallback if unACKed, matching active policy.
+5. **Test under real conditions:** notification permissions, silent/DND overrides, cellular/Wi-Fi, MFA, and battery settings per device policy.
+6. **Remove old channel only after new channel passes** and old channel deactivation is safe. If old device was lost/stolen, revoke sessions and access **immediately per security policy** without waiting for new tests.
+7. **Confirm and audit log** change: actor, timestamp, test outcome, remaining caveats, and follow-up owner.
+8. **If currently on shift and unable to finish:** call backup for interim takeover, log schedule/override, and only resume once verified.
 
-Đừng yêu cầu gửi số điện thoại cá nhân, mã OTP hay token MFA vào kênh chat chung để “nhờ người khác cài hộ”. Thông tin định danh và phương thức xác thực phải qua công cụ chính thức có kiểm soát truy cập.
+Never ask someone to post personal phone numbers, OTPs, or MFA tokens in public chat to "help set it up." Identity data and auth methods belong strictly in access-controlled official tools.
 
-### 6.3. Thông tin cần quản lý và thông tin không nên sao chép
+### 6.3. Data to Manage vs. Data Never to Copy Widely
 
-| Nên quản lý trong hệ thống được phê duyệt | Không nên đưa vào runbook/ticket rộng quyền |
+| Store inside approved systems | Never put in broad runbooks / tickets |
 | --- | --- |
-| Định danh responder ổn định, vai trò, lịch có hiệu lực | Mật khẩu cá nhân, recovery codes, token MFA |
-| Kênh gửi đã xác minh và trạng thái sử dụng | Danh sách đầy đủ số điện thoại cá nhân không được phép phổ biến |
-| Kênh dự phòng, mức sẵn sàng và đường hỗ trợ | Địa chỉ nhà, dữ liệu gia đình hoặc thông tin riêng tư không cần cho ứng phó |
-| Ai có quyền cập nhật, lịch sử thay đổi | Khóa API cho nền tảng paging |
-| Mốc kiểm tra lại, kết quả test và chủ sở hữu | Log chứa thông tin khách hàng hoặc bí mật sản xuất |
+| Stable responder ID, role, active schedule | Personal passwords, recovery codes, MFA tokens |
+| Verified delivery channels and status | Broadly shared lists of personal phone numbers |
+| Fallback channels, readiness state, support paths | Home addresses, family info, private data unneeded for response |
+| Edit permissions, change history | Paging platform API keys |
+| Next verification date, test results, owners | Logs containing customer PII or production secrets |
 
-Thông tin liên hệ phải theo nguyên tắc **thu thập tối thiểu, giới hạn mục đích, truy cập theo vai trò, lưu giữ theo chính sách và có quy trình xóa/điều chỉnh khi không còn cần**. Nhóm vận hành cần biết **làm sao gọi người đúng**, không nhất thiết phải nhìn thấy dữ liệu cá nhân thô.
+Manage contact details by **minimal collection, purpose limitation, role-based access, policy retention, and deletion/cleanup upon offboarding**. Operations teams need to know **how to reach the right role**, without exposing raw personal data unnecessarily.
 
-## 7. Hoán đổi ca và override tạm thời
+## 7. Shift Swaps and Temporary Overrides
 
-### 7.1. Swap cần kiểm tra cả hai phía
+### 7.1. Swaps Must Check Both Sides
 
-Ví dụ An và Bình muốn đổi hai ca nguyên tuần:
+Suppose An and Binh swap two full-week shifts:
 
-- Ca A: An primary, Chi backup.
-- Ca B: Bình primary, Dũng backup.
-- Sau đổi: Bình nhận ca A, An nhận ca B; backup có thể giữ nguyên nếu phù hợp.
+- Shift A: An primary, Chi backup.
+- Shift B: Binh primary, Dung backup.
+- After swap: Binh takes Shift A, An takes Shift B; backups stay if valid.
 
-Không chỉ đổi một trường tên. Cần xem **cả hai khoảng thời gian**, lịch nghỉ, khoảng cách giữa các ca, độ tải, năng lực, quyền, trùng trách nhiệm và xác nhận của hai người. Nếu một người không thể tham gia một trong hai ca, swap phải được điều chỉnh hoặc không chấp nhận.
+Never flip just one name field. Inspect **both timeframes**, planned leave, rest gaps between shifts, load balance, skills, access, overlapping duties, and mutual confirmation. If either party cannot cover one of the two shifts, adjust or reject the swap.
 
-### 7.2. Override một phần ca
+### 7.2. Partial-Shift Overrides
 
-Giả sử An có việc đột xuất từ 18:00 đến 22:00 ngày 4/12, Chi nhận thay trong khoảng đó.
+Suppose An has an urgent commitment 18:00–22:00 on Dec 4, and Chi covers that window.
 
-| Mốc (ICT, minh họa) | Primary đúng | Backup cần kiểm tra | Điều cần xác minh |
+| Window (ICT, illustrative) | Correct primary | Backup to verify | What to confirm |
 | --- | --- | --- | --- |
-| Trước **18:00** | An | Chi | Lịch cơ sở vẫn áp dụng |
-| **18:00–22:00** | Chi | Một backup đủ điều kiện **khác Chi** | Override không làm mất backup |
-| Sau **22:00** | An, nếu vẫn sẵn sàng | Chi | Override hết hạn, không còn route tới người thay |
-| Đang có incident lúc **21:59** | Theo người đã ACK và IC phân công | Theo điều phối | Không đổi responder incident chỉ do hết override |
+| Before **18:00** | An | Chi | Base schedule remains active |
+| **18:00–22:00** | Chi | An eligible backup **other than Chi** | Override does not eliminate backup |
+| After **22:00** | An, if still available | Chi | Override expired, stops routing to Chi |
+| Incident open at **21:59** | Whoever ACKed and IC assigned | Per coordination | Do not swap incident responder merely because override ended |
 
-Cần phân biệt **người hiện trực thay** với **backup được dùng khi primary không ACK**. Nếu Chi chuyển từ backup lên primary, phải đặt backup khác hoặc áp dụng một cơ chế đã được phê duyệt để không mất lớp dự phòng.
+Distinguish **interim primary replacement** from **backup used on no-ACK**. If Chi steps up from backup to primary, assign a distinct backup or approved mechanism so redundancy remains intact.
 
-### 7.3. Nên dùng override hay sửa vòng trực?
+### 7.3. Override vs. Rotation Edit
 
-- **Override:** thay một khoảng ngắn hoặc trường hợp ngoại lệ; có thời điểm kết thúc rõ, không thay cấu trúc rotation gốc.
-- **Swap:** trao đổi trách nhiệm giữa các khoảng cụ thể; hai bên đều phải xác nhận.
-- **Sửa rotation:** thay đổi quy luật dài hạn, đội hình hoặc chu kỳ; cần đánh giá ảnh hưởng nhiều tuần và truyền thông đến toàn đội.
-- **Đổi service ownership:** ngoài lịch trực còn phải thay catalog, routing, runbook, quyền và các liên kết vận hành.
+- **Override:** covers a short window or exception; explicit expiration, leaves base rotation untouched.
+- **Swap:** exchanges accountability between specific blocks; requires mutual confirmation.
+- **Rotation edit:** alters long-term cadence, roster, or cycle; assess multi-week impact and notify entire team.
+- **Service ownership change:** beyond schedule updates, also update catalog, routing, runbooks, permissions, and operational links.
 
-Mọi thay đổi cần có **nguồn lịch duy nhất**. Đừng duy trì một bảng bên ngoài và lịch paging độc lập mà không đồng bộ, vì hai hệ thống có thể đưa ra kết quả khác nhau đúng lúc Sev1.
+Maintain a **single source of truth** for schedules. Never keep a manual spreadsheet alongside an independent unsynced paging schedule—the two can return conflicting responders right during a Sev1.
 
-## 8. Thay đổi lịch khẩn cấp khi người trực không thể đáp ứng
+## 8. Emergency Schedule Changes When an On-Call Responder Is Unavailable
 
-Tình huống khẩn cấp có thể gồm ốm đột ngột, mất điện thoại, mất mạng, bị khóa MFA, sự cố đồng thời hoặc người trực kiệt sức sau incident kéo dài.
+Emergencies include sudden illness, lost phone, network outage, locked MFA, concurrent incidents, or exhaustion after prolonged outages.
 
-### 8.1. Quy trình khẩn cấp an toàn
+### 8.1. Safe Emergency Workflow
 
-1. **Phát hiện sự thiếu khả dụng:** người trực báo trước nếu có thể; nếu đang có page không ACK, escalation tự động phải tiếp tục theo policy.
-2. **Giữ trách nhiệm ứng phó:** backup hoặc tuyến cuối được gọi và **xác nhận tiếp nhận**; với incident mở, IC quyết định thay người xử lý.
-3. **Chỉ định người thay đủ điều kiện:** có quyền, năng lực, công cụ và không tạo khoảng trống backup.
-4. **Áp dụng emergency override có mốc bắt đầu/kết thúc**, ghi lý do vận hành cần thiết, người phê duyệt theo chính sách và người thực hiện.
-5. **Xác nhận hiệu lực ngay:** resolver chọn đúng primary/backup, người thay nhận được thông báo và có thể ACK.
-6. **Thông báo đội liên quan và cập nhật bàn giao:** alert mới, incident đang chạy, việc rủi ro cao và mốc tiếp theo.
-7. **Rà soát sau khi ổn định:** chuẩn hóa ghi nhận, sửa thông tin thiết bị/quyền, điều chỉnh lịch nghỉ nếu cần, rút kinh nghiệm bằng cách không đổ lỗi.
+1. **Detect unavailability:** responder notifies early if possible; if an alert goes unACKed, auto-escalation continues per policy.
+2. **Maintain response accountability:** backup or final tier is paged and **confirms intake**; for open incidents, IC reassigns active roles.
+3. **Assign an eligible replacement:** possesses access, skills, tools, and leaves no backup gap.
+4. **Apply emergency override with start/end timestamps**, noting operational justification, policy approver, and executor.
+5. **Verify immediately:** resolver picks right primary/backup, replacement receives notifications and can ACK.
+6. **Notify relevant teams and update handover:** new alerts, open incidents, high-risk actions, next milestones.
+7. **Post-stabilization review:** formalize records, fix device/access issues, adjust rest schedule if needed, run blameless learning review.
 
-Không áp đặt cho người vừa báo không đủ điều kiện sức khỏe phải tiếp tục trực “cho đến khi tìm được người”. Đội cần có phương án dự phòng về staffing và quản lý khối lượng để xử lý trường hợp này.
+Never force someone reporting a medical or safety unavailability to keep holding the pager "until we find someone." Teams need staffing depth and workload governance to absorb emergencies.
 
-### 8.2. Sự cố không có primary và backup hợp lệ
+### 8.2. When Neither Primary Nor Backup Is Available
 
-Khi hai người dự kiến đều không khả dụng, một alert critical đang ở tình trạng **chưa có người nhận hợp lệ** cho đến khi một responder được xác nhận. Không xem việc gửi email cho quản lý là giải quyết xong. Cần dùng **tuyến intake/đội phản hồi khẩn cấp có người trực**, tiếp tục leo thang và công bố ai chịu trách nhiệm tạm thời theo policy.
+When both scheduled responders are unavailable, a critical alert remains **unowned** until a valid responder confirms. Emailing a manager does not resolve it. Trigger the **staffed incident intake/emergency response route**, continue escalating, and announce interim accountability per policy.
 
-Nếu không đủ người đủ năng lực để hỗ trợ 24×7, đây là **rủi ro hệ thống** cần báo người sở hữu dịch vụ/quản lý vận hành để lựa chọn biện pháp phù hợp với cam kết, không che bằng lịch có tên người không thực sự sẵn sàng.
+If a team lacks enough qualified responders to sustain 24×7 coverage, report it as a **systemic operational risk** to the service owner/operations leadership to align commitments with resources—never mask gaps with unavailable names on a schedule.
 
-## 9. Thay đổi nhân sự, quyền và service ownership
+## 9. Staffing, Access, and Service Ownership Changes
 
-### 9.1. Onboarding người mới vào rotation
+### 9.1. Onboarding Someone New Into the Rotation
 
-Trước khi cho kỹ sư mới trực độc lập:
+Before approving independent on-call duty:
 
-- Hiểu kiến trúc dịch vụ, phụ thuộc, SLI/SLO và severity policy.
-- Có quyền đọc monitoring/log/trace, runbook, service catalog và các công cụ incident cần thiết.
-- Biết ranh giới quyền thao tác, quy trình phê duyệt, rollback và tuyến SME.
-- Đã tham gia shadow/paired rotation hoặc diễn tập theo chương trình của đội.
-- Đã xác minh contact methods, pager, MFA, thiết bị và kênh dự phòng.
-- Đã qua bài thử **page → ACK → triage → escalation → handover** phù hợp phạm vi.
-- Có backup và mentor trong ca đầu nếu chính sách yêu cầu.
+- Understands service architecture, dependencies, SLIs/SLOs, and severity policy.
+- Holds read access to monitoring/logs/traces, runbooks, service catalog, and incident tools.
+- Knows action boundaries, approval workflows, rollback steps, and SME paths.
+- Completed shadow/paired shifts or drills per team program.
+- Verified contact methods, pager, MFA, device, and fallback channels.
+- Passed a scope-appropriate **page → ACK → triage → escalation → handover** drill.
+- Has backup and mentor support on first shift if required by policy.
 
-Không dùng quyền truy cập production rộng để bù việc chưa có chương trình đào tạo; quyền phải đủ nhiệm vụ và có kiểm soát.
+Never hand out broad production admin rights as a shortcut around structured training; permissions must match defined tasks under control.
 
-### 9.2. Offboarding và chuyển đội
+### 9.2. Offboarding and Team Transfers
 
-Khi người trực rời đội hoặc chấm dứt vai trò:
+When an on-call member leaves the team or role:
 
-1. Xác định ca đang diễn ra và ca tương lai có tên người đó.
-2. Bố trí người thay đủ điều kiện, backup và lịch có hiệu lực; xác minh không còn lỗ hổng.
-3. Chuyển giao incident/ticket/việc mở với người nhận xác nhận.
-4. Loại khỏi routing/schedule và các danh sách liên hệ vận hành tương ứng.
-5. Thu hồi quyền truy cập theo quy trình Identity/Security; xử lý thiết bị/kênh xác thực theo chính sách.
-6. Kiểm tra route test và danh bạ khẩn cấp không trỏ người đã rời vai trò.
-7. Áp dụng chính sách bảo vệ, lưu giữ và xóa thông tin liên hệ cá nhân phù hợp.
+1. Identify current and future scheduled shifts bearing their name.
+2. Assign eligible replacements, backups, and active schedules; verify zero gaps remain.
+3. Hand over open incidents/tickets/work with receiver confirmation.
+4. Remove from routing/schedules and operational contact directories.
+5. Revoke access per Identity/Security procedures; handle devices/auth channels per policy.
+6. Run route tests and check emergency directories no longer point to departed staff.
+7. Apply retention, protection, and cleanup policies for personal contact data.
 
-**Không để hệ thống pager phụ thuộc tài khoản của người đã offboard** hoặc API token cá nhân không có chủ sở hữu; tích hợp cần dùng cơ chế danh tính dịch vụ được phê duyệt.
+**Never let paging integrations rely on an individual's departing account** or unowned personal API tokens; integrations must use approved service identities.
 
-### 9.3. Đổi owner của toàn bộ dịch vụ
+### 9.3. Changing Ownership of an Entire Service
 
-Đổi người trực trong một team là việc khác với đổi **đội chịu trách nhiệm**. Khi Payment API chuyển từ đội cũ sang đội mới, phải kiểm tra:
+Swapping responders inside a team differs from transferring **team accountability**. Moving Payment API from old team to new team requires checking:
 
-| Thành phần | Yêu cầu |
+| Component | Requirement |
 | --- | --- |
-| Service catalog | Owner mới, đầu mối phụ thuộc, phạm vi môi trường được ghi rõ |
-| Alert routing | Rule chọn đúng đội mới; không còn điều kiện gắn cứng tên đội cũ |
-| Schedule/escalation | Primary, backup, tuyến cuối của đội mới đủ người và được thử |
-| Runbook/monitoring | Dashboard, alert IDs, trạng thái và thao tác an toàn có thể truy cập |
-| Production access | Cấp/thu hồi quyền theo vai trò và thời điểm hiệu lực |
-| Incident/ticket đang mở | Có handover rõ ai tiếp tục, ai là IC, ai cập nhật |
-| Contact/call tree | Kênh và đầu mối khẩn cấp phù hợp, được xác minh |
-| Cutover/rollback | Mốc có timezone, tiêu chí thành công và fallback có người trực |
+| Service catalog | New owner, dependency contacts, environment scope updated |
+| Alert routing | Rules select new team; no hardcoded legacy team names left |
+| Schedules / escalation | New team's primary, backup, final tier staffed and tested |
+| Runbooks / monitoring | Dashboards, alert IDs, state, and safe actions accessible |
+| Production access | Grant/revoke role-based permissions at effective timestamp |
+| Open incidents / tickets | Explicit handover of who continues, IC, comms |
+| Contacts / call tree | Validated emergency channels and contacts |
+| Cutover / rollback | Timestamped with time zone, success criteria, staffed fallback |
 
-Không nên đổi catalog ngay rồi “hy vọng lịch đội mới tự nhận”. Một **đợt chuyển owner** cần kế hoạch cutover và test end-to-end.
+Never flip the catalog and "hope the new team's schedule picks it up." An **ownership migration** requires a cutover plan and end-to-end tests.
 
-## 10. Trạng thái hiệu lực và đồng bộ giữa các hệ thống
+## 10. Effective State and Cross-System Synchronization
 
-Trong thực tế có thể có **HR/calendar**, **công cụ quản lý lịch**, **pager provider**, **alert router**, **service catalog** và **incident system**. Khi thay đổi, các hệ thống có thể đồng bộ chậm hoặc dùng cache.
+Real environments often span **HR/calendars**, **scheduling tools**, **paging providers**, **alert routers**, **service catalogs**, and **incident platforms**. Changes can propagate slowly or hit caches.
 
-### 10.1. Nguồn sự thật và luồng đồng bộ
+### 10.1. Source of Truth and Sync Flow
 
 ~~~mermaid
 flowchart LR
-    R["Yêu cầu thay đổi + approval"] --> S["Nguồn lịch trực chính thức"]
+    R["Change request + approval"] --> S["Official schedule source"]
     S --> P["Paging schedule / override resolver"]
     C["Service catalog / routing policy"] --> P
-    I["Contact profile đã xác minh"] --> P
-    P --> A["Alert mới: chọn người trực tại mốc hiệu lực"]
+    I["Verified contact profile"] --> P
+    P --> A["New alert: resolve responder at effective boundary"]
     P --> T["Test route + ACK"]
     A --> L["Audit / incident response"]
     T --> L
 ~~~
 
-**Đồng bộ chỉ là thành công khi kết quả quan sát đúng.** Một API trả HTTP 200 cho lệnh cập nhật không bảo đảm cache của routing đã thay đổi hoặc provider đã nhận hồ sơ liên hệ mới.
+**Sync only succeeds when observed behavior matches.** An API returning HTTP 200 for an update does not guarantee router caches refreshed or the provider accepted the new contact profile.
 
-### 10.2. Chỉ số thời điểm dễ gây hiểu nhầm
+### 10.2. Timestamps Easily Confused
 
-- **Request time:** lúc yêu cầu đổi ca được gửi.
-- **Approval time:** lúc người có thẩm quyền chấp thuận.
-- **Configuration updated time:** lúc công cụ ghi lịch/override mới.
-- **Effective time:** lúc người mới thực sự chịu trách nhiệm theo lịch.
-- **Notification event time:** alert tạo/sent trước hay sau mốc hiệu lực.
-- **ACK time:** người được chọn thực sự nhận trách nhiệm.
+- **Request time:** when the swap request was submitted.
+- **Approval time:** when the authorized approver signed off.
+- **Configuration updated time:** when tooling saved the schedule/override.
+- **Effective time:** when the incoming responder actually assumes calendar duty.
+- **Notification event time:** whether the alert fired/sent before or after the effective boundary.
+- **ACK time:** when the resolved person actually accepted accountability.
 
-Nếu alert được tạo lúc 08:59, nhưng provider gửi lại vào 09:01 khi đổi ca ở 09:00, không được suy luận rằng đó chắc chắn là alert mới thuộc ca sau. Cần đọc ID, mốc phát page và trạng thái incident để phân biệt retry với sự kiện mới. **Tuyến nhận alert mới** và **responder của incident đang chạy** được quyết định theo hai cơ chế khác nhau.
+If an alert fires at 08:59 yet the provider retries delivery at 09:01 across a 09:00 shift change, do not assume it is a brand-new alert for the next shift. Inspect IDs, initial page timestamp, and incident state to separate retries from new events. **New-alert intake** and **active incident responders** follow separate rules.
 
-### 10.3. Khi update đã lưu nhưng hệ thống paging chưa đồng bộ
+### 10.3. When Updates Save Yet Paging Remains Out of Sync
 
-- Đừng công bố “đã đổi ca hoàn tất” chỉ dựa trên giao diện lịch.
-- Kiểm tra schedule resolver/preview tại ba mốc **trước, trong và sau** override.
-- Xác nhận alert route đúng từ policy tới schedule; nếu khả thi, thử notification có kiểm soát.
-- Nếu tích hợp lỗi, **giữ một tuyến được xác minh có người nhận** và ghi rõ fallback/owner tạm.
-- Nếu cần rollback, khôi phục cấu hình hợp lệ đã kiểm chứng, kiểm tra lại hiện trạng; tránh rollback về người đã nghỉ hoặc không còn quyền.
-- Tạo ticket xử lý độ trễ đồng bộ, kiểm tra tích hợp/credential/caching theo quyền hạn.
+- Never announce "swap complete" purely from looking at a calendar UI.
+- Inspect the schedule resolver/preview **before, during, and after** the override window.
+- Confirm end-to-end route from policy to schedule; run controlled test notifications when feasible.
+- If integration fails, **keep a verified active route with a real owner** and document interim fallback/owner.
+- If rollback is needed, restore a verified valid config and recheck live state; never roll back onto someone who left or lacks access.
+- Open a ticket for sync lag, checking integration/credentials/caching within authorized scope.
 
-Không nên sửa thủ công nhiều nơi để “chữa cháy” mà không ghi lại, vì sau khi đồng bộ hoàn tất dữ liệu có thể bị ghi đè và đảo ngược ngoài dự tính.
+Avoid manually patching multiple disconnected UIs to "hotfix" state without tracking, as subsequent syncs can silently overwrite and invert changes.
 
-## 11. Mẫu thay đổi lịch trực và liên hệ
+## 11. Templates for Schedule and Contact Changes
 
-### 11.1. Biểu mẫu yêu cầu thay đổi (dữ liệu giả định)
+### 11.1. Change Request Record (Hypothetical Data)
 
 ~~~yaml
-# PSEUDO-DATA: bản ghi change minh họa, không phải cấu hình chạy trực tiếp.
+# PSEUDO-DATA: illustrative change record, not live runnable config.
 change_id: "ONCALL-CHG-2026-042"
 change_type: temporary_primary_override
 service_id: payment-api
@@ -439,270 +439,270 @@ audit:
   retain_test_evidence_in_approved_system: true
 ~~~
 
-Tên `engineer-an`, `engineer-chi` và `engineer-binh` là **định danh giả định**. Hồ sơ thay đổi không cần ghi số điện thoại riêng; hệ thống paging tự tra phương thức liên hệ của người đó từ nơi có quyền truy cập thích hợp.
+Identifiers `engineer-an`, `engineer-chi`, and `engineer-binh` are **hypothetical**. Change records do not need personal phone numbers; paging tooling resolves contact methods securely from access-controlled profiles.
 
-### 11.2. Mẫu đề nghị bằng Markdown
+### 11.2. Markdown Request Template
 
 ~~~markdown
 # ON-CALL CHANGE REQUEST — <change ID>
 
 - Service / environment / team:
-- Loại: override / swap / rotation / contact / owner migration / emergency
-- Phạm vi primary/backup và tuyến escalation liên quan:
-- Hiệu lực: <YYYY-MM-DD HH:mm UTC offset> → <YYYY-MM-DD HH:mm UTC offset>
-- Người trực trước / sau (theo định danh chính thức):
-- Lý do vận hành phù hợp; độ khẩn cấp:
-- Trạng thái xác nhận của người thay:
-- Kiểm tra coverage: primary, backup, ca trùng, kỹ năng, quyền:
-- Incident/rủi ro/công việc đang mở cần bàn giao:
-- Người chấp thuận và thời điểm chấp thuận:
-- Link thay đổi trong hệ thống chính thức:
-- Kết quả kiểm tra lịch trước/trong/sau:
-- Kết quả test notification/ACK hoặc lý do chưa test:
-- Kênh liên lạc dự phòng và người chịu trách nhiệm nếu test lỗi:
-- Xác nhận người nhận và thời điểm:
-- Kế hoạch rollback/hết hiệu lực:
-- Kết quả kiểm tra sau đổi và trạng thái đóng change:
+- Type: override / swap / rotation / contact / owner migration / emergency
+- Primary/backup scope and related escalation paths:
+- Effective window: <YYYY-MM-DD HH:mm UTC offset> → <YYYY-MM-DD HH:mm UTC offset>
+- Before / after responders (by official identity):
+- Operational reason; urgency level:
+- Replacement confirmation status:
+- Coverage checks: primary, backup, overlaps, skills, permissions:
+- Open incidents / risks / work needing handover:
+- Approver and approval timestamp:
+- Link to change in official system:
+- Schedule resolution check results before/during/after:
+- Test notification/ACK result or reason skipped:
+- Fallback contact path and owner if test fails:
+- Receiver confirmation and timestamp:
+- Rollback / expiration plan:
+- Post-change verification and closure status:
 ~~~
 
-### 11.3. Mẫu xác nhận nhận thay ca
+### 11.3. Sample Shift Coverage Acceptance
 
-> **Xác nhận ONCALL-CHG-2026-042 – Payment API production.** Tôi nhận primary từ **18:00 đến 22:00 ICT ngày 04/12/2026**, đã kiểm tra thiết bị paging, quyền dashboard, runbook và lịch có hiệu lực. Backup trong khoảng này là Bình, đã xác nhận. Tôi nhận các alert mới thuộc khung giờ này; các incident đang mở vẫn theo phân công IC cho đến khi có handover riêng. Nếu mất khả năng nhận page, tôi sẽ kích hoạt tuyến backup ngay theo policy.
+> **Confirming ONCALL-CHG-2026-042 – Production Payment API.** Taking primary from **18:00 to 22:00 ICT on 2026-12-04**; verified paging device, dashboard access, runbooks, and active schedule. Backup during this window is Binh, confirmed. I take new alerts during this window; open incidents remain per IC assignment unless separately handed over. If unable to receive pages, I will trigger backup immediately per policy.
 
-Thông điệp xác nhận chỉ nên chứa **thông tin cần thiết về trách nhiệm**, không yêu cầu công khai số điện thoại cá nhân.
+Confirmation messages should carry only **accountability details**, never requiring public exposure of personal phone numbers.
 
-## 12. Case study: đổi ca sát mốc có Sev1 đang mở
+## 12. Case Study: Shift Change During an Active Sev1
 
-**Bối cảnh giả định:** Core Payment vận hành Payment API 24×7. Ca cũ kết thúc **09:00 ICT**, primary **An**, backup **Chi**. Ca mới có primary **Bình**, backup **Dũng**. Một Sev1 đang diễn ra do tỷ lệ thanh toán thành công suy giảm; **Hà là IC**, còn **An đang là technical lead**. Người phụ trách lịch vừa nhận được đề nghị An phải rời ca đúng 09:00.
+**Hypothetical context:** Core Payment operates Payment API 24×7. Outgoing shift ends **09:00 ICT**, primary **An**, backup **Chi**. Incoming shift has primary **Binh**, backup **Dung**. A Sev1 is active for falling payment success; **Ha is IC** and **An is technical lead**. Schedule owner receives notice An must leave right at 09:00.
 
-### 12.1. Dòng thời gian
+### 12.1. Timeline
 
-| Giờ ICT | Diễn biến | Quyết định/kiểm tra |
+| Time (ICT) | Event | Decision / verification |
 | --- | --- | --- |
-| **08:40** | An thông báo không thể tiếp tục sau 09:00 | Xác minh Bình/Dũng sẵn sàng, đủ quyền và có kênh hoạt động |
-| **08:45** | Schedule owner kiểm tra lịch tương lai và phê duyệt đúng người nhận | Không để primary/backup trùng; rà soát người đang tham gia incident |
-| **08:50** | Kiểm tra resolver tại 08:59/09:00/09:01 và contact profile | Bảo đảm alert mới sẽ đi đúng người |
-| **08:53** | IC Hà yêu cầu An bàn giao trạng thái kỹ thuật | Mô tả SLI, hành động, feature flag, rủi ro dữ liệu, giả thuyết |
-| **08:57** | Bình xác nhận đã nhận nội dung kỹ thuật; Dũng xác nhận backup | Đủ điều kiện nhận alert mới, tiếp tục theo dõi incident theo phân vai |
-| **09:00** | Lịch ca mới có hiệu lực, Bình nhận alert mới | Pager routing đúng người, change có bằng chứng |
-| **09:02** | Hà công bố technical lead chuyển từ An sang Bình, sau khi Bình ACK nhận nhiệm vụ | **Chuyển vai trò incident riêng**; không chỉ dựa thay lịch |
-| **09:08** | Tỷ lệ lỗi giảm sau workaround, nhưng backlog giao dịch vẫn tồn | Chưa đóng incident khi chưa xác minh dữ liệu |
-| **09:15** | Bình và SME cập nhật tiến độ, kế hoạch đối soát | IC giữ nhịp truyền thông, owner phần tồn rõ |
+| **08:40** | An reports inability to continue past 09:00 | Verify Binh/Dung availability, permissions, and active channels |
+| **08:45** | Schedule owner checks upcoming schedule and approves proper assignees | Prevent primary/backup collision; inspect open-incident participants |
+| **08:50** | Test resolver at 08:59/09:00/09:01 and contact profiles | Ensure new alerts route accurately |
+| **08:53** | IC Ha asks An to hand over technical state | Cover SLIs, actions, feature flags, data risks, hypotheses |
+| **08:57** | Binh confirms receiving technical context; Dung confirms backup | Eligible for new alerts, continue incident per role split |
+| **09:00** | New shift takes effect, Binh receives new alerts | Pager routing hits right person, change evidenced |
+| **09:02** | Ha announces technical lead moves from An to Binh after Binh ACKs task | **Separate incident role transfer**; not implied solely by schedule |
+| **09:08** | Error rate drops after workaround, yet transaction backlog persists | Do not close incident before data verification |
+| **09:15** | Binh and SMEs update progress and reconciliation plan | IC keeps update cadence, backlog owner clear |
 
-Nếu alert Sev1 mới được tạo lúc **09:01**, phải đến Bình theo lịch hiệu lực; nếu là retry của alert 08:58, người xử lý thực tế phụ thuộc trạng thái ACK/incident đã có. Không được máy móc chuyển mọi notification tới An hoặc Bình mà thiếu kiểm tra ID và trách nhiệm hiện hữu.
+If a new Sev1 fires at **09:01**, it routes to Binh per active schedule; if it is a retry of an 08:58 alert, handling depends on existing ACK/incident state. Never blindly reroute notifications between An and Binh without checking IDs and active ownership.
 
-### 12.2. Nhánh A: Bình chưa đủ quyền production
+### 12.2. Branch A: Binh Lacks Sufficient Production Permissions
 
-Không thể coi thay lịch là thành công. Nhóm phải bố trí một responder đủ quyền hoặc hình thức trực có giám sát đã được chấp thuận, ghi rõ ai giữ technical lead, ai nhận pager, ai có quyền thao tác và tuyến phê duyệt khi cần. Bình không được mượn tài khoản An để rollback.
+Schedule change cannot count as successful. Assign an authorized responder or approved supervised pairing, explicitly recording who holds technical lead, who receives pages, who holds execution rights, and the approval path. Binh must never borrow An's account to run a rollback.
 
-### 12.3. Nhánh B: Chi cũng bị xếp ca primary khác
+### 12.3. Branch B: Chi Is Already Primary on Another Shift
 
-Schedule owner phải kiểm tra tải và **backup của ca mới**. Không dùng một người trong hai vai trò quan trọng nếu không thể duy trì đáp ứng. Điều chỉnh người hỗ trợ hoặc kích hoạt tuyến dự phòng; thử lại resolver trước khi coi change đã hoàn tất.
+Schedule owner inspects workload and **incoming shift backup**. Never double-book one person across two critical roles if responsiveness cannot be sustained. Adjust backup or trigger fallback path; retest resolver before marking the change complete.
 
-### 12.4. Nhánh C: điện thoại của Bình bị mất lúc 08:58
+### 12.4. Branch C: Binh Loses Phone at 08:58
 
-Bình báo không thể nhận page; vô hiệu hóa kênh/phiên rủi ro theo chính sách bảo mật. Nhóm kích hoạt người thay đủ điều kiện hoặc kênh độc lập, cập nhật emergency override và xác nhận có người thật nhận trách nhiệm. Không chỉ nhắn “cố dùng máy khác” mà không kiểm tra.
+Binh reports inability to receive pages; revoke at-risk device sessions per security policy. Team mobilizes an eligible replacement or independent channel, logs emergency override, and confirms a real person holds accountability. Never simply tell them "try another phone" without verifying.
 
-### 12.5. Nhánh D: lịch đúng nhưng page vẫn đến An
+### 12.5. Branch D: Schedule Looks Right Yet Pages Still Go to An
 
-Phải kiểm tra routing policy, schedule reference, override, cache/synchronization, notification retry và thời điểm alert. Tạm sử dụng tuyến được xác minh, ghi sai lệch, sửa nguyên nhân và test end-to-end. **Không chỉ xóa An khỏi mọi lịch** khi người đó còn có thể là technical lead của incident cũ.
+Inspect routing policy, schedule references, overrides, cache/sync, notification retries, and alert creation time. Use a verified interim route, log the discrepancy, fix root cause, and retest end-to-end. **Never wipe An from every schedule** while An may still hold technical lead on an older incident.
 
-Tình huống và mốc thời gian là **dữ liệu minh họa**, không mô tả hệ thống thực.
+Scenarios and timestamps are **illustrative data**, not descriptions of a live system.
 
-## 13. Thử nghiệm thay đổi lịch và contact end-to-end
+## 13. Testing Schedule and Contact Changes End-to-End
 
-### 13.1. Mô phỏng trước, gửi thử có kiểm soát sau
+### 13.1. Simulate First, Then Run Controlled Live Tests
 
-**Kiểm thử logic:** sử dụng lịch và mốc thời gian giả để xác nhận primary/backup, route, override và điểm hết hạn. Không phát page thật.
+**Logic testing:** feed mock schedules and timestamps to verify primary/backup resolution, routes, overrides, and expirations. Sends zero real pages.
 
-**Kiểm thử end-to-end:** dùng chức năng test notification hoặc luồng thử được đánh dấu, có sự đồng ý của người tham gia. Theo dõi từ alert/router tới schedule, contact method, kênh gửi và **ACK hợp lệ**. Kiểm tra fallback nhưng tránh đánh thức sai người hoặc tạo tải sản xuất không cần thiết.
+**End-to-end testing:** use test notifications or marked test flows with participant consent. Trace from alert/router through schedule, contact method, delivery channel, and **valid ACK**. Test fallbacks without waking uninvolved people or adding production load.
 
-### 13.2. Ma trận kiểm thử
+### 13.2. Test Matrix
 
-| ID | Tình huống | Điều kiện đạt |
+| ID | Scenario | Pass criteria |
 | --- | --- | --- |
-| **C01** | Override đổi primary trong khung giờ cụ thể | Trước/during/sau mốc có đúng người và backup |
-| **C02** | Override hết hạn | Tự trở về rotation hợp lệ, không kéo dài ngoài ý muốn |
-| **C03** | Swap hai ca giữa hai người | Cả hai ca được cập nhật, không gây xung đột hay trùng người |
-| **C04** | Primary và backup vô tình là cùng một người | Validation chặn hoặc yêu cầu phương án thay thế |
-| **C05** | Người thay không đủ quyền production | Không phê duyệt trực độc lập; bố trí người đủ điều kiện |
-| **C06** | Người nhận chưa xác nhận thay ca | Yêu cầu chưa được coi là hoàn tất, có owner giữ coverage |
-| **C07** | Đổi số điện thoại và thiết bị push | Kênh mới được xác minh; contact cũ được xử lý an toàn |
-| **C08** | Mất điện thoại khi đang trực | Emergency coverage kích hoạt, tài khoản/thiết bị cũ bị xử lý theo security |
-| **C09** | Người trực nghỉ đột xuất, backup nhận tạm | Có ACK thực tế và override có mốc hiệu lực/expiry |
-| **C10** | Alert phát ngay sát lúc đổi ca | Có quy tắc xác định người nhận cho alert mới và incident cũ |
-| **C11** | Lịch đã đổi nhưng router vẫn cache schedule cũ | Phát hiện sai lệch, dùng fallback, sửa và kiểm tra lại |
-| **C12** | Provider paging không gửi được notification | Kênh độc lập/fallback có người nhận, không chỉ báo “sent” |
-| **C13** | Ca qua hai timezone có DST | Không có giờ trống/lặp không chủ ý; timestamp được giải quyết đúng |
-| **C14** | Person rời đội nhưng còn trong tuyến cuối | Cập nhật schedule/contact/access và kiểm tra không còn route tới người đó |
-| **C15** | Chuyển service ownership sang đội mới | Catalog, policy, lịch, quyền, runbook và handover đều khớp |
-| **C16** | Hai Sev1 đang mở lúc chuyển ca | IC và technical responder có xác nhận bàn giao riêng; không mất owner |
-| **C17** | Contact profile thay đổi nhưng chưa test | Change chưa được đánh dấu fully verified; có phương án giám sát/fallback |
-| **C18** | Retry notification cũ sau mốc đổi ca | Không nhầm sự kiện cũ thành alert mới, timeline vẫn đầy đủ |
-| **C19** | Danh bạ khẩn cấp bị mất quyền truy cập | Người đúng vai trò dùng được kênh dự phòng, không lộ dữ liệu |
-| **C20** | Thực hiện rollback lịch sai | Khôi phục coverage tới người thực sự sẵn sàng; test lại |
+| **C01** | Override swaps primary for fixed window | Before/during/after boundaries resolve right primary and backup |
+| **C02** | Override expires | Reverts cleanly to valid base rotation without lingering |
+| **C03** | Swap two shifts between two engineers | Both shifts updated, zero conflicts or duplicate person |
+| **C04** | Primary and backup accidentally same person | Validation blocks or forces alternative |
+| **C05** | Replacement lacks production permissions | Blocked from independent duty; qualified arrangement made |
+| **C06** | Replacement has not confirmed swap | Request stays incomplete, current owner retains coverage |
+| **C07** | Phone number and push device change | New channel verified; old contact safely retired |
+| **C08** | Phone lost while on shift | Emergency coverage activated, old session/device handled per security |
+| **C09** | On-call sick suddenly, backup takes interim | Real ACK and bounded override with expiry logged |
+| **C10** | Alert fires right on shift transition | Deterministic rule assigns new alert vs. existing incident |
+| **C11** | Schedule updated yet router caches old schedule | Discrepancy caught, fallback used, synced and retested |
+| **C12** | Paging provider fails delivery | Independent fallback reaches real person, not just "sent" |
+| **C13** | Shift spans two time zones with DST | Zero accidental gap or repeat hour; timestamps resolve cleanly |
+| **C14** | Person leaves team yet remains in final tier | Schedule/contact/access updated and tested unroutable |
+| **C15** | Service ownership migrates to new team | Catalog, policy, schedules, rights, runbooks, handover all align |
+| **C16** | Two Sev1s active at shift change | IC and technical responders confirmed separately; zero lost owners |
+| **C17** | Contact profile updated yet untested | Change remains unverified; monitoring/fallback active |
+| **C18** | Old notification retries past shift change | Old retry not mistaken for new alert; timeline preserved |
+| **C19** | Emergency directory loses access | Authorized roles can still use backup path without leaking data |
+| **C20** | Rolling back a bad schedule edit | Restores coverage to actually available responders; retested |
 
-### 13.3. Lưu bằng chứng thế nào?
+### 13.3. Retaining Audit Evidence
 
-Một thay đổi đạt cần có:
+A complete change record preserves:
 
-- Change ID, service/team/môi trường, mốc có timezone, loại thay đổi và phạm vi.
-- Người trước/sau, primary/backup/tuyến cuối và trạng thái đồng ý/approval.
-- Bằng chứng kiểm tra coverage/năng lực/quyền.
-- ID bản cấu hình/override trong hệ thống chính thức và phiên bản liên quan.
-- Kết quả resolver ở **trước, trong, sau** thời điểm hiệu lực.
-- Test notification/ACK nếu thực hiện; người thử, thời gian, kết quả và dấu hiệu không thành công.
-- Link handover và ownership incident đang mở nếu có.
-- Kết quả theo dõi sau đổi, phương án fallback/rollback và người đóng change.
+- Change ID, service/team/environment, timestamps with time zone, change type, and scope.
+- Before/after assignees, primary/backup/final tier, and acceptance/approval status.
+- Evidence of coverage/skill/permission checks.
+- Config/override ID in official system and version reference.
+- Resolver output **before, during, and after** effective window.
+- Test notification/ACK results if run; tester, timestamps, pass/fail details.
+- Links to handovers and open-incident ownership if applicable.
+- Post-change monitoring, fallback/rollback plan, and closure actor.
 
-Chỉ lưu thông tin liên hệ thô trong hệ thống có quyền thích hợp. Báo cáo test có thể dùng **ID kênh, trạng thái delivered/ACK và thời gian**, không cần lộ số điện thoại.
+Keep raw contact info strictly inside properly permissioned systems. Test reports can record **channel ID, delivered/ACK state, and timestamps** without exposing phone numbers.
 
-## 14. Theo dõi sức khỏe lịch và kênh liên hệ
+## 14. Monitoring Schedule and Contact Health
 
-Đừng chỉ chờ incident mới kiểm tra kênh trực. Có thể chủ động phát hiện:
+Do not wait for an outage to discover broken on-call channels. Proactively detect:
 
-- **Khoảng hở lịch:** không có primary/backup hợp lệ ở thời điểm cam kết.
-- **Coverage không đủ năng lực:** người mới chưa qua kiểm tra hoặc quyền truy cập đã hết.
-- **Contact chưa xác minh:** thiếu phương thức cần thiết, test lỗi hoặc tài khoản đăng xuất.
-- **Thay đổi chưa phê duyệt:** override được tạo mà thiếu xác nhận người nhận hoặc không rõ mốc hết hạn.
-- **Lệch giữa catalog/routing/schedule:** đội hoặc tham chiếu lịch không còn tồn tại.
-- **Chờ đồng bộ kéo dài:** cập nhật đã lưu nhưng resolver chưa chọn lịch mới.
-- **Tỷ lệ chuyển cấp do no-ACK tăng:** có thể do contact lỗi, người trực quá tải, thiết bị hỏng hoặc alert nhiễu.
-- **Emergency override lặp lại:** cần xem lại staffing, khối lượng ca và phương án dự phòng.
-- **Contact/danh bạ đã lỗi thời:** nhân sự rời đội hoặc kênh chưa được kiểm tra trong chu kỳ được quy định.
+- **Coverage gaps:** committed windows missing valid primary/backup.
+- **Unqualified coverage:** newcomer unverified or access permissions expired.
+- **Unverified contacts:** missing required methods, failing tests, or logged-out apps.
+- **Unapproved changes:** overrides created without receiver confirmation or expiration.
+- **Catalog/routing/schedule drift:** referenced team or schedule no longer exists.
+- **Sync lag:** saved updates not yet reflected in live resolver.
+- **Rising no-ACK escalation rate:** signals bad contacts, responder overload, broken devices, or noisy alerts.
+- **Repeated emergency overrides:** indicates staffing, shift workload, and backup issues.
+- **Stale directories:** departed staff still listed or channels overdue for verification.
 
-### 14.1. Chỉ số tham khảo
+### 14.1. Reference Metrics
 
-| Chỉ số | Cách đo | Hành động khi xấu |
+| Metric | Measurement | Action when degrading |
 | --- | --- | --- |
-| **Coverage health** | Phút trong khung hỗ trợ có primary/backup hợp lệ / tổng phút cam kết | Sửa rotation/override, bố trí dự phòng |
-| **Schedule-change verification rate** | Thay đổi cần test có bằng chứng test đạt / tổng thay đổi thuộc phạm vi | Bổ sung kiểm soát trước khi đóng change |
-| **Contact verification freshness** | Tỷ lệ responder có kênh được xác minh trong thời hạn chính sách | Chạy test có kiểm soát, xử lý thiết bị hoặc hồ sơ cũ |
-| **First-correct-recipient rate** | Page đến đúng người hiện trực ngay lần đầu / số page được đánh giá | Kiểm tra routing, lịch, cache, timezone |
-| **Wrong-recipient pages** | Số page tới người không có trách nhiệm ở mốc phát sinh | Rà soát override, swap, retry và ownership |
-| **Change propagation latency** | Thời gian từ cập nhật được chấp thuận/lưu đến khi resolver phản ánh đúng | Kiểm tra tích hợp và cache |
-| **No-ACK escalation rate** | Tỷ lệ page phải gọi backup/tuyến cuối | Đánh giá tải, contact và khả năng nhận page |
-| **Emergency replacement rate** | Tỷ lệ ca thay khẩn cấp theo kỳ | Xem staffing, nghỉ ngơi, lịch và công cụ |
-| **Handover acknowledgment** | Tỷ lệ ca đổi có người nhận xác nhận trong khung quy định | Sửa yêu cầu bàn giao và thông báo |
-| **Aging overrides** | Override quá hạn, thiếu owner hoặc chưa được rà soát | Dọn cấu hình cũ và phục hồi policy |
+| **Coverage health** | Supported minutes with valid primary/backup / total committed minutes | Fix rotation/overrides, arrange backup |
+| **Schedule-change verification rate** | Changes requiring test with pass evidence / total in-scope changes | Enforce verification gate before closing changes |
+| **Contact verification freshness** | Responders with verified channels within policy window / total responders | Run controlled tests, update stale profiles/devices |
+| **First-correct-recipient rate** | Pages hitting right active person on first attempt / evaluated pages | Inspect routing, schedules, cache, time zones |
+| **Wrong-recipient pages** | Pages hitting someone not accountable at fire time | Audit overrides, swaps, retries, ownership |
+| **Change propagation latency** | Time from approved save until live resolver reflects change | Inspect integrations and caching |
+| **No-ACK escalation rate** | Share of pages escalating to backup/final tier | Review workload, contacts, reachability |
+| **Emergency replacement rate** | Share of urgent last-minute shift replacements per period | Review staffing, rest, schedules, tooling |
+| **Handover acknowledgment** | Transitions with confirmed receiver within SLA | Enforce handover requirements and alerts |
+| **Aging overrides** | Expired, unowned, or unreviewed overrides | Clean up stale configs and restore base policy |
 
-Ví dụ:
+Examples:
 
 ~~~text
 Coverage health (%) =
-    Tổng phút có đủ primary và backup hợp lệ trong giờ cam kết
-    ---------------------------------------------------------- × 100
-                  Tổng phút hỗ trợ đã cam kết
+    Total minutes with valid primary and backup in committed hours
+    -------------------------------------------------------------- × 100
+                   Total committed support minutes
 
 Schedule-change verification rate (%) =
-    Số thay đổi thuộc phạm vi có bằng chứng kiểm thử đạt
-    --------------------------------------------------- × 100
-            Tổng số thay đổi cần kiểm thử theo policy
+    In-scope changes with passing test evidence
+    ------------------------------------------- × 100
+      Total changes requiring testing per policy
 ~~~
 
-**Cần định nghĩa mẫu số rõ**: không bỏ qua ca nghỉ lễ, đêm hoặc thay đổi khẩn cấp chỉ vì khó kiểm tra. Đồng thời không đánh giá cá nhân chỉ dựa vào tần suất đổi ca; nhu cầu nghỉ, bệnh, tải trực và chất lượng công cụ là yếu tố hệ thống.
+**Define denominators transparently:** never skip holidays, nights, or emergency changes simply because they are harder to check. Equally, never evaluate individuals by swap frequency; rest needs, illness, load, and tooling quality are systemic factors.
 
-### 14.2. Postmortem không đổ lỗi khi lịch/liên hệ gây chậm phản hồi
+### 14.2. Blameless Postmortems When Schedule/Contact Gaps Slow Response
 
-Sau một incident bị page nhầm hoặc không ai ACK, nên hỏi:
+After a mispaged or unACKed incident, ask:
 
-- Quy tắc routing, catalog và schedule đã chọn ai theo timestamp thực tế?
-- Mốc hiệu lực/UTC offset/override có rõ và chính xác không?
-- Người thay đã xác nhận có quyền và thiết bị hoạt động chưa?
-- Có kiểm thử ở ranh giới ca và kiểm tra cache sau cập nhật không?
-- Provider báo gửi thành công nhưng người trực có thật sự nhận không?
-- Backup/tuyến cuối có được kích hoạt, ACK và bàn giao rõ không?
-- Đổi liên hệ đã được xác thực và kiểm tra kênh dự phòng chưa?
-- Có phải quá tải pager hoặc thiếu người khiến người trực không thể theo dõi?
-- Những test/alert về chính hệ thống trực nào có thể phát hiện lỗi sớm hơn?
+- Which person did routing, catalog, and schedule resolve at the exact event timestamp?
+- Were effective boundaries, UTC offsets, and overrides unambiguous and accurate?
+- Had the replacement confirmed permissions and working devices?
+- Did checks cover shift boundaries and post-save cache sync?
+- When the provider reported sent, did the responder actually receive it?
+- Did backup/final tier fire, ACK, and hand over cleanly?
+- Were contact updates verified alongside fallback paths?
+- Did pager overload or understaffing prevent sustained monitoring?
+- Which automated check or alert on the on-call system itself could have caught this sooner?
 
-Đầu ra phải là **hành động có owner, hạn và tiêu chí hoàn thành**, ví dụ sửa policy, bổ sung validator, tự động cảnh báo coverage gap, cải thiện quy trình contact hoặc diễn tập emergency replacement. Không dùng postmortem để quy lỗi cho người bị mất thiết bị hay phải nghỉ đột xuất.
+Outputs must be **action items with owners, deadlines, and verification criteria**—e.g., fix policies, add validators, alert on coverage gaps, improve contact verification, or drill emergency replacements. Never blame someone for losing a phone or sudden illness.
 
-## 15. Bài thực hành tổng hợp
+## 15. Comprehensive Practice Exercise
 
-### 15.1. Bối cảnh
+### 15.1. Context
 
-Đội Core Payment có lịch trực cố định cho Payment API production: **An primary và Chi backup** trong khung 18:00–22:00 thứ sáu; **Bình primary và Dũng backup** từ 22:00 về sau. An thông báo có việc không thể trực từ 19:00 đến 22:00. Chi đồng ý nhận primary trong khoảng đó, nhưng không thể cùng làm backup. Đồng thời:
+Core Payment runs a fixed schedule for production Payment API: **An primary and Chi backup** for Friday 18:00–22:00; **Binh primary and Dung backup** from 22:00 onward. An reports unavailability from 19:00 to 22:00. Chi agrees to take primary during that window, yet cannot simultaneously serve as backup. Additionally:
 
-- Một Sev2 đang mở; IC hiện tại là Hà, technical responder là An.
-- Chi vừa đổi thiết bị, ứng dụng paging chưa được test nhận notification.
-- Bình có lịch của dịch vụ critical khác từ 20:00 đến 21:00.
-- Dũng có đủ quyền và có thể thay backup nếu đã xác nhận.
-- Hệ thống lịch và router có thể đồng bộ chậm.
+- A Sev2 incident is open; current IC is Ha, technical responder is An.
+- Chi recently changed devices and has not tested paging app push notifications yet.
+- Binh is scheduled primary on another critical service from 20:00 to 21:00.
+- Dung has full permissions and can cover backup if confirmed.
+- Schedule and router systems may exhibit sync lag.
 
-### 15.2. Câu hỏi
+### 15.2. Questions
 
-1. Từ **19:00–22:00**, primary và backup nên được xếp như thế nào?
-2. Ai cần xác nhận thay ca và ai có quyền phê duyệt?
-3. Điều gì phải kiểm tra với contact profile của Chi trước khi giao primary?
-4. Những thời điểm nào cần test schedule resolver?
-5. Sev2 đang mở có tự chuyển technical responder từ An sang Chi không?
-6. Nếu router vẫn page An lúc 19:05, phải làm gì để bảo đảm có người xử lý?
-7. Nếu Chi mất điện thoại lúc 20:30, quy trình emergency replacement cần những bước nào?
-8. Thông tin gì được lưu trong change record mà không làm lộ dữ liệu cá nhân?
+1. From **19:00–22:00**, how should primary and backup be arranged?
+2. Who must confirm the shift change and who approves it?
+3. What must be verified on Chi's contact profile before granting primary?
+4. At which timestamps must the schedule resolver be tested?
+5. Does the open Sev2 automatically transfer technical responder from An to Chi?
+6. If the router still pages An at 19:05, what must happen to ensure active handling?
+7. If Chi loses their phone at 20:30, what steps does emergency replacement require?
+8. What details belong in the change record without exposing personal data?
 
-### 15.3. Gợi ý đáp án
+### 15.3. Suggested Answers
 
-**1.** Chi có thể là primary 19:00–22:00 **chỉ khi contact hoạt động và đủ quyền**. Chọn backup **khác Chi**, chẳng hạn Dũng nếu xác nhận sẵn sàng và không bị xếp chồng trách nhiệm không khả thi. Bình có xung đột 20:00–21:00 nên cần xem xét rất thận trọng thay vì mặc định giao backup.
+**1.** Chi can serve as primary 19:00–22:00 **only once contacts work and permissions are verified**. Assign a backup **distinct from Chi**, such as Dung if confirmed available and free of conflicting overload. Binh has a 20:00–21:00 conflict, so avoid defaulting backup onto Binh without careful feasibility check.
 
-**2.** An đề nghị, Chi và người nhận backup xác nhận, schedule owner hoặc vai trò được ủy quyền kiểm tra/phê duyệt. Nếu dùng emergency override cần ghi loại ngoại lệ và cơ chế rà soát sau.
+**2.** An requests, Chi and incoming backup confirm, schedule owner or authorized role reviews/approves. If using emergency override, log exception type and post-incident review.
 
-**3.** Kiểm tra thiết bị mới, MFA/SSO, push, SMS/voice theo policy, kênh fallback và ACK bằng test có kiểm soát. Nếu chưa thể xác minh, không giao Chi trực độc lập; cần người đủ điều kiện thay.
+**3.** Test new device, MFA/SSO, push, SMS/voice per policy, fallback channel, and ACK via controlled test. If unverified, do not assign Chi independently; arrange an eligible substitute.
 
-**4.** Kiểm tra ít nhất trước **19:00**, trong **19:00–22:00**, sau **22:00**; thêm mốc 20:00/21:00 nếu có điều chỉnh backup theo xung đột. Dùng timestamp có timezone và xác minh cả router/pager thực tế.
+**4.** Test at minimum before **19:00**, during **19:00–22:00**, and after **22:00**; add 20:00/21:00 checks if backup changes around the conflict. Use timestamps with time zone and verify live router/pager state.
 
-**5.** Không. Phân công responder của incident đang mở cần **IC Hà điều phối và người nhận nhiệm vụ xác nhận**. Việc đổi người nhận alert mới không mặc nhiên chuyển technical lead.
+**5.** No. Reassigning active incident responders requires **IC Ha coordinating and incoming assignee confirming**. Changing who gets new pages does not automatically swap technical lead.
 
-**6.** Kiểm tra nguồn lịch/override, tham chiếu policy, cache và mốc alert; tạm dùng tuyến được xác minh có responder nhận, test lại khi sửa. Ghi sự cố routing, không âm thầm bỏ qua page.
+**6.** Inspect schedule/override source, policy reference, caches, and alert timestamp; use a verified interim path with an active responder, then fix and retest. Log routing defect without ignoring the page.
 
-**7.** Chi báo không khả dụng, xử lý thiết bị mất theo Security, gọi backup/tuyến cuối và cập nhật emergency override có người đủ năng lực. Xác nhận notification/ACK thực tế, bàn giao incident và ghi log trước khi đóng thay đổi.
+**7.** Chi reports unavailability, lost device is handled per Security, call backup/final tier, and apply emergency override to an eligible person. Verify live notification/ACK, hand over incident, and log before closing change.
 
-**8.** Lưu change ID, định danh vai trò, mốc thời gian, người xác nhận/phê duyệt, coverage checks, test status và liên kết ticket. Không đưa số điện thoại riêng, OTP, token, địa chỉ nhà hoặc bí mật vào bản công khai.
+**8.** Log change ID, role IDs, timestamps, confirmers/approvers, coverage checks, test status, and ticket links. Exclude personal phone numbers, OTPs, tokens, home addresses, and secrets from shared records.
 
-### 15.4. Tiêu chí đánh giá đạt
+### 15.4. Evaluation Criteria
 
-Một bài làm đạt cần chứng minh:
+Passing answers demonstrate:
 
-- Không tạo **khoảng trống primary hoặc backup** trong giờ cam kết.
-- Người nhận có **quyền, kỹ năng, kênh liên hệ được kiểm chứng và xác nhận trách nhiệm**.
-- Đúng nguồn lịch, mốc hiệu lực và kiểm tra ở các điểm ranh giới.
-- Phân biệt việc **đổi người nhận page** với **bàn giao incident đang mở**.
-- Có phương án khi provider/thiết bị lỗi và khi thay đổi chưa đồng bộ.
-- Có audit, khả năng trở về cấu hình hợp lệ và bảo vệ dữ liệu cá nhân.
-- Không tự ý thao tác production vượt quyền và không đóng incident chỉ vì đã đổi ca.
+- Zero **primary or backup gaps** during committed hours.
+- Incoming responder has **access, skills, tested contact paths, and confirmed accountability**.
+- Correct schedule source, effective windows, and boundary verification.
+- Separation between **changing page recipients** and **handing over open incidents**.
+- Readiness for provider/device failures and sync lag.
+- Audit trail, safe rollback to valid config, and personal data protection.
+- Zero unauthorized production actions and zero closing incidents merely due to shift rollover.
 
-## 16. Checklist trước khi đóng một thay đổi
+## 16. Pre-Closure Checklist for Schedule/Contact Changes
 
-### Yêu cầu và xét duyệt
+### Request and Review
 
-- [ ] Có change ID, loại thay đổi, service/team, vai trò, mốc bắt đầu/kết thúc với timezone.
-- [ ] Người thay và người nhận backup đã xác nhận; có người duyệt theo policy.
-- [ ] Phạm vi ảnh hưởng alert routing, escalation, incident đang mở đã được rà soát.
-- [ ] Đã kiểm tra lịch trùng, giờ nghỉ, ngày lễ và workload của người trực.
-- [ ] Không có khoảng trống coverage hoặc người không đủ năng lực/quyền.
+- [ ] Has change ID, change type, service/team, roles, start/end timestamps with time zone.
+- [ ] Replacement and backup confirmed; approved per policy.
+- [ ] Impact on alert routing, escalation, and open incidents reviewed.
+- [ ] Checked overlaps, rest intervals, holidays, and responder workload.
+- [ ] Zero coverage gaps and zero unqualified/unauthorized assignments.
 
-### Lịch và thông tin liên hệ
+### Schedules and Contacts
 
-- [ ] Đã cập nhật **nguồn lịch chính thức**, không chỉ thông báo trong chat.
-- [ ] Primary/backup đúng trước, trong và sau mốc override.
-- [ ] Contact profile của người mới đã xác minh phương thức cần thiết.
-- [ ] Kênh dự phòng hoạt động; không dựa độc nhất vào một thiết bị/provider chưa thử.
-- [ ] Không lưu số điện thoại riêng, OTP hay token vào nơi không được phép.
-- [ ] Đã kiểm tra router/pager đồng bộ và kết quả test notification/ACK nếu thuộc phạm vi.
-- [ ] Nếu không đạt, đã rollback/fallback tới người sẵn sàng với trách nhiệm rõ ràng.
+- [ ] Updated **official schedule source**, not merely chat messages.
+- [ ] Primary/backup verified before, during, and after override window.
+- [ ] Incoming responder's contact profile verified required channels.
+- [ ] Fallback channel works; never relying solely on an untested device/provider.
+- [ ] No personal phone numbers, OTPs, or tokens stored in unauthorized locations.
+- [ ] Verified router/pager sync and controlled test notification/ACK where in scope.
+- [ ] If checks failed, rolled back/fell back to an available responder with clear ownership.
 
-### Bàn giao và sau thay đổi
+### Handover and Post-Change
 
-- [ ] Người nhận nắm snapshot hệ thống, rủi ro, việc mở và kênh escalation.
-- [ ] Incident đang mở có IC/technical responder/communication owner rõ, bàn giao riêng nếu cần.
-- [ ] Alert mới sau cutover được xác định là thuộc đúng người theo lịch.
-- [ ] Có bằng chứng audit: ai đổi, ai duyệt, khi nào, đã test gì, kết quả ra sao.
-- [ ] Override tạm có expiry và người kiểm tra sau khi hết hiệu lực.
-- [ ] Các lỗi phát hiện có ticket và người chịu trách nhiệm sửa.
-- [ ] Sau sự cố/diễn tập, cập nhật runbook và cải tiến theo postmortem không đổ lỗi.
+- [ ] Incoming responder holds system snapshot, risks, open work, and escalation paths.
+- [ ] Open incidents have explicit IC/technical responder/comms owner, separately handed over if needed.
+- [ ] New alerts post-cutover route to the right scheduled person.
+- [ ] Audit trail captures who edited, who approved, when, what was tested, and outcomes.
+- [ ] Temporary overrides carry expirations and post-expiry checks.
+- [ ] Discovered defects have tickets and fix owners.
+- [ ] Post-incident/drill, updated runbooks and applied blameless postmortem learnings.
 
-## Tổng kết
+## Summary
 
-Quản lý thay đổi lịch trực và thông tin liên hệ là bảo đảm **không có khoảng trống giữa hệ thống phát cảnh báo và con người có thể tiếp nhận trách nhiệm**. Lịch phải phản ánh **đúng primary/backup tại thời điểm có hiệu lực**; hồ sơ liên hệ phải có kênh **thực sự nhận và ACK được**; cả hai phải được duy trì với năng lực, quyền, backup và tuyến escalation phù hợp.
+Managing schedule and contact changes ensures **zero gap between alerting systems and capable human intake**. Schedules must reflect the **right primary/backup at every effective timestamp**; contact profiles must maintain channels that **genuinely deliver and accept ACKs**; both require appropriate skills, permissions, backup, and escalation paths.
 
-Quy trình tin cậy gồm **yêu cầu rõ → kiểm tra coverage và sẵn sàng → xác nhận/phê duyệt → cập nhật nguồn chính thức → kiểm thử trước/trong/sau mốc → bàn giao có xác nhận → lưu audit và theo dõi**. Khi có thay đổi khẩn cấp, cần ưu tiên khôi phục coverage có người nhận, rồi rà soát sau. Từ các sự cố page sai, no-ACK, override lỗi hoặc liên hệ không hoạt động, đội vận hành có thể cải tiến routing, runbook, lịch, quyền và diễn tập để duy trì Incident Command, giảm thiểu và xác minh khôi phục an toàn.
+A reliable workflow follows **clear request → coverage and readiness checks → confirmation/approval → official source update → boundary tests → confirmed handover → audit and monitoring**. During urgent changes, prioritize restoring confirmed human coverage first and audit afterward. Using lessons from mispages, no-ACKs, broken overrides, and failed contacts, teams harden routing, runbooks, schedules, access, and drills—sustaining Incident Command, mitigation, and safe recovery verification.

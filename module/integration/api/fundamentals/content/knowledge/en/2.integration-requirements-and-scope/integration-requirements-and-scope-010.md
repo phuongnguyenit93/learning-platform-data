@@ -1,218 +1,218 @@
-# Ghi nhận giả định, giới hạn và các trường hợp nằm ngoài phạm vi
+# Recording Assumptions, Constraints, and Out-of-Scope Cases
 
-## 1. Vì sao xác định phạm vi chưa đủ?
+## 1. Why Defining Scope Alone Is Not Enough
 
-Trước khi thiết kế endpoint, cấu trúc JSON hay mã HTTP, hai bên tích hợp cần thống nhất **API sẽ giải quyết nhu cầu nào, trong điều kiện nào và không chịu trách nhiệm cho những gì**. Nếu chỉ ghi “Tích hợp hệ thống bán hàng với đơn vị vận chuyển”, mỗi nhóm có thể tưởng tượng một hợp đồng khác nhau:
+Before designing endpoints, JSON structures, or HTTP status codes, both integrating sides must align on **which needs the API solves, under what conditions, and what it is not responsible for**. Writing simply "Integrate retail system with shipping carrier" leaves each team imagining a different contract:
 
-- Nhóm bán hàng nghĩ rằng gửi yêu cầu là **đã tạo vận đơn thành công**.
-- Nhóm vận chuyển hiểu rằng API chỉ **tiếp nhận yêu cầu**, còn cấp vận đơn là một bước xử lý sau.
-- Nhóm phát triển mặc định có thể gửi lại request khi timeout, trong khi hệ thống đích chưa hỗ trợ chống tạo vận đơn trùng.
-- Nhóm vận hành tưởng trạng thái được đẩy bằng webhook, nhưng đội API chỉ dự kiến cơ chế truy vấn định kỳ.
+- The retail team thinks sending a request means **the shipment was created**.
+- The shipping team understands the API only **accepts the request**, with shipment issuance happening later.
+- Developers assume failed timeouts can be retried freely, while the target system lacks duplicate-shipment protection.
+- Operations assumes statuses arrive via webhooks, while the API team planned periodic polling.
 
-Những hiểu lầm trên có thể tồn tại dù hai đội đã thống nhất một URL và một bản nháp OpenAPI. Chúng bắt nguồn từ các **giả định chưa kiểm chứng**, **giới hạn chưa được công bố** và **những phần việc chưa xác định nằm trong hay ngoài phạm vi**.
+These misunderstandings can survive even after both teams agree on a URL and an OpenAPI draft. They stem from **unverified assumptions**, **undocumented constraints**, and **ambiguity over what sits in or out of scope**.
 
-Trong module **INTEGRATION_API_FUNDAMENTALS**, API được xem là hợp đồng giao tiếp giữa các hệ thống. Hợp đồng này bao gồm mô hình request–response, dữ liệu trao đổi, HTTP, lỗi, phiên bản, bảo mật, độ tin cậy, hiệu năng và khả năng tương thích. Vì vậy, việc ghi nhận ba loại thông tin nói trên là một bước thiết kế nền tảng, giúp giảm tranh cãi khi triển khai, kiểm thử và vận hành.
+In the **INTEGRATION_API_FUNDAMENTALS** module, an API is treated as a communication contract between systems. This contract spans request–response models, exchanged data, HTTP, errors, versioning, security, reliability, performance, and compatibility. Recording those three categories of facts is therefore foundational design work that cuts disputes across implementation, testing, and operations.
 
-**Mục tiêu học tập:** sau bài học, bạn có thể phân biệt giả định, giới hạn và ngoài phạm vi; thiết lập sổ theo dõi có người xác nhận; chuyển chúng thành điều khoản hợp đồng và tiêu chí nghiệm thu; và xử lý khi một giả định không còn đúng.
+**Learning objectives:** after this lesson, you can distinguish assumptions, constraints, and out-of-scope items; establish an owner-backed tracking register; translate entries into contract terms and acceptance criteria; and handle invalidated assumptions.
 
-## 2. Phân biệt giả định, giới hạn và ngoài phạm vi
+## 2. Distinguishing Assumptions, Constraints, and Out-of-Scope Items
 
-Ba khái niệm thường xuất hiện gần nhau nhưng có vai trò khác nhau.
+These three concepts often appear together yet play distinct roles.
 
-| Khái niệm | Câu hỏi cần trả lời | Ví dụ trong tích hợp | Hành động cần làm |
+| Concept | Question to Answer | Integration Example | Action Needed |
 | --- | --- | --- | --- |
-| **Giả định (assumption)** | “Điều gì đang được coi là đúng nhưng chưa được xác minh đủ?” | “Mỗi `externalOrderId` là duy nhất trong một đối tác.” | Ghi mức độ tin cậy, chủ sở hữu, cách và hạn xác nhận |
-| **Giới hạn (constraint/limit)** | “Điều kiện bắt buộc nào giới hạn giải pháp hoặc hành vi hệ thống?” | “Đối tác chỉ cho phép tối đa 60 request/phút.” | Công bố phạm vi áp dụng, cách đo và cách API phản ứng khi vượt giới hạn |
-| **Ngoài phạm vi (out of scope)** | “Công việc hoặc trách nhiệm nào không được cam kết trong đợt tích hợp này?” | “Đợt 1 chưa cung cấp API hủy vận đơn.” | Nêu rõ chức năng bị loại trừ, hậu quả và phương án xử lý liên quan |
+| **Assumption** | "What are we treating as true without sufficient verification yet?" | "Each `externalOrderId` is unique within a partner." | Record confidence level, owner, verification method, and due date |
+| **Constraint / Limit** | "What mandatory condition bounds the solution or system behavior?" | "Partner allows at most 60 requests/minute." | Publish applicability scope, measurement method, and breach behavior |
+| **Out of scope** | "What work or responsibility is explicitly excluded from this integration phase?" | "Phase 1 does not provide a shipment cancellation API." | State excluded capability, impact, and alternative handling |
 
-Một số khái niệm liên quan:
+Related concepts:
 
-- **Yêu cầu (requirement)** là hành vi hoặc điều kiện mà giải pháp **phải đáp ứng**, ví dụ “Client có thể tra cứu trạng thái vận đơn bằng mã yêu cầu”.
-- **Phụ thuộc (dependency)** là điều kiện từ hệ thống, đội nhóm hoặc quyết định khác cần có để triển khai, ví dụ “Phải được cấp thông tin xác thực cho môi trường kiểm thử”. Phụ thuộc có thể tạo ra một giả định hoặc giới hạn, nhưng bản thân nó cần theo dõi tiến độ riêng.
-- **Rủi ro (risk)** là khả năng xảy ra sự kiện gây hậu quả bất lợi, ví dụ “Nếu khóa định danh không duy nhất, thử lại có thể tạo bản ghi trùng”. Rủi ro không phải cách viết khác của giả định: nó mô tả **hậu quả có thể xảy ra nếu giả định sai**.
-- **Quyết định (decision)** là lựa chọn đã được người có thẩm quyền chấp thuận, ví dụ “Đợt 1 dùng polling; webhook được đánh giá ở đợt sau”.
+- **Requirement:** behavior or condition the solution **must satisfy**, e.g., "Clients can look up shipment status by request ID."
+- **Dependency:** condition from another system, team, or decision needed to deliver, e.g., "Test-environment credentials must be provisioned." A dependency can create an assumption or constraint, while needing its own schedule tracking.
+- **Risk:** likelihood of an adverse event, e.g., "If identifier keys are not unique, retries may create duplicate records." Risk is not another phrasing of an assumption: it describes **consequences if an assumption proves false**.
+- **Decision:** choice approved by an authorized owner, e.g., "Phase 1 uses polling; webhooks will be evaluated in a later phase."
 
-### Cùng một vấn đề, ba cách ghi khác nhau
+### One Issue Written Three Ways
 
-Xét trường hợp hệ thống vận chuyển nhận yêu cầu tạo vận đơn:
+Consider a shipping system receiving shipment creation requests:
 
-> **Giả định A-01:** Hệ thống bán hàng có thể cung cấp một `externalOrderId` không đổi và duy nhất trong từng đối tác. Chưa được đội bán hàng xác nhận bằng kiểm thử dữ liệu.
+> **Assumption A-01:** The retail system can supply an `externalOrderId` that is immutable and unique per partner. Not yet verified by the retail team via sample-data testing.
 
-> **Giới hạn C-01:** Trong đợt 1, API chỉ chấp nhận tối đa 60 request tạo vận đơn/phút cho mỗi đối tác, theo giới hạn giả định của ví dụ này; hành vi vượt giới hạn phải được xác nhận trước phát hành.
+> **Constraint C-01:** In Phase 1, the API accepts at most 60 shipment-creation requests/minute per partner (hypothetical limit for this example); breach behavior must be confirmed prior to release.
 
-> **Ngoài phạm vi O-01:** Chức năng tự động hủy vận đơn sau khi tạo không nằm trong đợt 1. Quy trình xử lý yêu cầu hủy sẽ được thống nhất riêng.
+> **Out of scope O-01:** Automated shipment cancellation after creation is excluded from Phase 1. Cancellation request handling will be agreed separately.
 
-Nếu A-01 được xác minh, nó có thể trở thành **yêu cầu dữ liệu được xác nhận**. C-01 là một **ràng buộc phải thiết kế và kiểm thử**. O-01 xác định **ranh giới cam kết**. Không nên trộn cả ba vào một câu mơ hồ như “Hệ thống sẽ hỗ trợ đơn hàng trong giới hạn hiện tại”.
+Once A-01 is verified, it becomes a **confirmed data requirement**. C-01 is a **constraint to design and test against**. O-01 marks the **commitment boundary**. Never blend all three into a vague line like "The system will support orders within current limits."
 
-## 3. Thu thập thông tin trước khi viết sổ giả định
+## 3. Gathering Facts Before Writing an Assumption Register
 
-Ghi nhận hiệu quả bắt đầu bằng việc hỏi đúng người và kiểm tra bằng chứng, thay vì chỉ suy diễn từ màn hình nghiệp vụ hoặc một bản mô tả sơ bộ.
+Effective documentation begins by asking the right people and checking evidence, rather than guessing from UI mockups or a rough brief.
 
-| Góc nhìn | Câu hỏi cần đặt | Vai trò nên tham gia |
+| Perspective | Questions to Ask | Roles to Involve |
 | --- | --- | --- |
-| **Mục tiêu tích hợp** | Sự kiện nào kích hoạt trao đổi? Kết quả kinh doanh đo được là gì? | Chủ sản phẩm/nghiệp vụ |
-| **Dòng dữ liệu** | Dữ liệu nào được gửi? Ai tạo, sở hữu và có quyền sửa từng trường? | Chủ dữ liệu, nhà phân tích, kỹ thuật |
-| **Vòng đời** | “Tiếp nhận”, “xử lý”, “hoàn tất” khác nhau thế nào? Có trường hợp hủy hoặc đảo ngược? | Chủ quy trình hai bên |
-| **Ranh giới hệ thống** | Hệ thống nào kiểm tra, lưu dữ liệu, quyết định giá trị cuối và phát thông báo? | Kiến trúc sư, nhóm tích hợp |
-| **Bảo mật** | Danh tính bên gọi, quyền theo tenant, phân loại dữ liệu và yêu cầu lưu giữ ra sao? | Nhóm bảo mật và chủ dữ liệu |
-| **Độ tin cậy** | Nếu timeout, mất mạng, gửi trùng, chậm đồng bộ thì làm gì? | Nhóm tích hợp, vận hành |
-| **Hiệu năng/vận hành** | Khối lượng đỉnh, timeout, rate limit, giờ bảo trì và cách giám sát? | Vận hành, nhà cung cấp API |
-| **Tiến hóa** | Client cũ được hỗ trợ bao lâu? Thay đổi schema, enum hoặc endpoint được thông báo thế nào? | Chủ API và các bên tiêu thụ |
+| **Integration goal** | Which event triggers exchange? What is the measurable business outcome? | Product / business owner |
+| **Data flow** | What data is sent? Who creates, owns, and edits each field? | Data owner, analyst, engineering |
+| **Lifecycle** | How do "accepted," "processing," and "completed" differ? Are cancellations or reversals possible? | Process owners on both sides |
+| **System boundaries** | Which system validates, stores, decides final values, and emits notifications? | Architects, integration team |
+| **Security** | What are caller identities, tenant scopes, data classifications, and retention rules? | Security team and data owners |
+| **Reliability** | What happens on timeouts, network drops, duplicate sends, or sync lag? | Integration team, operations |
+| **Performance / ops** | Peak volumes, timeouts, rate limits, maintenance windows, and monitoring? | Operations, API provider |
+| **Evolution** | How long are older clients supported? How are schema, enum, or endpoint changes announced? | API owner and consumers |
 
-**Nguồn bằng chứng** có thể là hợp đồng nghiệp vụ đã chấp thuận, tài liệu API có phiên bản, dữ liệu mẫu được phép sử dụng, kết quả thử tích hợp, log đã loại thông tin nhạy cảm và xác nhận bằng văn bản của người phụ trách. Nếu thông tin chỉ xuất phát từ câu “chắc là vậy”, hãy ghi là **chưa xác nhận**.
+**Evidence sources** include signed-off business contracts, versioned API docs, approved sample data, integration test runs, sanitized logs, and written confirmations from owners. If an assertion rests only on "probably yes," record it as **unconfirmed**.
 
-### Phân biệt “chưa biết” với “không hỗ trợ”
+### Separating "Unknown" from "Unsupported"
 
-“Chưa biết đối tác có hỗ trợ webhook không” là **câu hỏi mở**, không có nghĩa webhook không được hỗ trợ. “Đã quyết định đợt 1 không triển khai webhook” là **ngoài phạm vi**. “Webhook chỉ gửi được đến URL HTTPS công khai” là một **giới hạn kỹ thuật**, nếu đã có bằng chứng xác nhận. Viết đúng loại giúp tránh tình trạng một sự thật chưa kiểm tra bị biến thành cam kết.
+"Not sure if the partner supports webhooks" is an **open question**—it does not mean webhooks are unsupported. "Decided not to build webhooks in Phase 1" is **out of scope**. "Webhooks only deliver to public HTTPS URLs" is a **technical constraint**, once confirmed by evidence. Labeling each accurately prevents turning unchecked guesses into promises.
 
-## 4. Tạo sổ giả định có thể kiểm chứng
+## 4. Building a Verifiable Assumption Register
 
-Một giả định chỉ hữu ích khi có cách xác minh và người chịu trách nhiệm. Nên dùng **assumption register** với tối thiểu các trường:
+An assumption is useful only when it has a verification path and an accountable owner. Use an **assumption register** with at least these fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| **ID** | Mã duy nhất, ổn định như `A-01` để tham chiếu từ đặc tả và kiểm thử |
-| **Phát biểu** | Một mệnh đề cụ thể, có thể kiểm chứng, tránh “hệ thống ổn định” hoặc “dữ liệu chuẩn” |
-| **Nguồn/bằng chứng hiện có** | Tài liệu, kết quả kiểm thử hoặc người đã cung cấp thông tin |
-| **Người xác nhận** | Vai trò có thẩm quyền xác nhận đúng/sai; khác với người ghi chép |
-| **Trạng thái** | Chưa xác nhận, đang xác minh, đã xác nhận, bị bác bỏ hoặc đã thay thế |
-| **Hạn xác nhận** | Mốc trước thời điểm phải chốt thiết kế, kiểm thử hoặc phát hành |
-| **Cách xác minh** | Truy vấn dữ liệu, thử API, xem hồ sơ giao diện, xác nhận nghiệp vụ... |
-| **Tác động nếu sai** | Những thay đổi cần làm về schema, HTTP, bảo mật, retry, tiến độ... |
-| **Quyết định sau xác minh** | Cập nhật yêu cầu/giới hạn, đổi phạm vi hoặc mở rủi ro và kế hoạch xử lý |
+| **ID** | Unique, stable ID like `A-01` for referencing from specs and tests |
+| **Statement** | Concrete, testable proposition; avoid vague claims like "system is stable" or "data is clean" |
+| **Current source / evidence** | Document, test output, or person who supplied the info |
+| **Confirming owner** | Role with authority to confirm true/false; distinct from the note-taker |
+| **Status** | Unconfirmed, verifying, confirmed, invalidated, or superseded |
+| **Confirmation deadline** | Milestone before design freeze, testing, or launch |
+| **Verification method** | Data query, API probe, UI review, business sign-off, etc. |
+| **Impact if false** | Required changes to schemas, HTTP, security, retries, timelines, etc. |
+| **Post-verification action** | Promote to confirmed requirement/constraint, adjust scope, or log risk and mitigation |
 
-Ví dụ sổ giả định cho một dự án **giả định** tích hợp bán hàng và vận chuyển:
+Example assumption register for a **hypothetical** retail-and-shipping integration:
 
-| ID | Giả định cần kiểm tra | Chủ xác nhận | Cách xác minh | Hậu quả nếu sai | Trạng thái |
+| ID | Assumption to Verify | Confirming Owner | Verification Method | Impact if False | Status |
 | --- | --- | --- | --- | --- | --- |
-| `A-01` | `externalOrderId` duy nhất trong từng đối tác | Chủ dữ liệu hệ bán hàng | Kiểm tra dữ liệu mẫu và quy tắc sinh ID | Phải bổ sung khóa khác để chống trùng | Chưa xác nhận |
-| `A-02` | Đối tác không cần biết trạng thái vận đơn ngay trong response tạo mới | Chủ sản phẩm hai bên | Thống nhất luồng nghiệp vụ và thời gian chấp nhận chờ | Có thể phải đổi từ bất đồng bộ sang mô hình khác | Đang xác minh |
-| `A-03` | Mọi thời điểm gửi qua API có múi giờ hoặc dùng UTC | Chủ tích hợp hai bên | Soát schema và dữ liệu lịch sử | Nguy cơ sai thời hạn lấy hàng | Chưa xác nhận |
-| `A-04` | Client có thể giữ và gửi lại khóa idempotency cho cùng một ý định tạo | Nhóm phát triển phía gọi | Kiểm thử retry sau mất kết nối | Phải xây cơ chế tra cứu/chống trùng thay thế | Chưa xác nhận |
+| `A-01` | `externalOrderId` is unique within each partner | Retail data owner | Check sample data and ID generation rules | Must add another key for deduplication | Unconfirmed |
+| `A-02` | Partner does not need final tracking status inside the creation response | Product owners on both sides | Align on business flow and tolerable wait time | May need to shift from async to another pattern | Verifying |
+| `A-03` | All API timestamps carry timezone offsets or use UTC | Integration leads on both sides | Audit schema and historical samples | Risk of wrong pickup deadlines | Unconfirmed |
+| `A-04` | Client can persist and resend idempotency keys per creation intent | Caller engineering team | Test retry behavior after disconnects | Must build alternative lookup/dedup mechanism | Unconfirmed |
 
-**Lưu ý:** đây là tình huống minh họa, không phải số liệu hay quy định thực tế của một hệ thống. Người phụ trách phải xác nhận từ hệ thống đích trước khi chuyển thành yêu cầu chính thức.
+**Note:** this scenario is illustrative, not real metrics or rules of an actual system. Owners must verify against target systems before promoting entries into formal requirements.
 
-### Cách viết một giả định đủ tốt
+### How to Write a Good Assumption
 
-So sánh:
+Compare:
 
-- **Mơ hồ:** “Mã đơn hàng luôn đúng.”
-- **Có thể kiểm chứng:** “Trong phạm vi một `partnerId`, `externalOrderId` là chuỗi không rỗng, không đổi sau khi tạo và không được tái sử dụng cho hai đơn khác nhau; đội dữ liệu hệ bán hàng xác nhận bằng quy tắc sinh ID và kiểm tra mẫu trước khi chốt thiết kế.”
+- **Vague:** "Order IDs are always valid."
+- **Verifiable:** "Within a single `partnerId`, `externalOrderId` is a non-empty string, immutable after creation, and never reused across two distinct orders; the retail data team confirms via ID-generation rules and sample checks before design freeze."
 
-Một giả định tốt phải có **phạm vi**, **điều kiện đúng/sai** và **cách xác minh**. Không nên chọn cách “cứ triển khai trước” nếu giả định ảnh hưởng đến tiền, dữ liệu cá nhân, quyền truy cập hoặc khả năng tránh giao dịch trùng.
+A good assumption states **scope**, **truth conditions**, and **verification method**. Never adopt "just build it first" when an assumption affects money, personal data, access rights, or duplicate-transaction safety.
 
-### Vòng đời của giả định
+### Assumption Lifecycle
 
 ~~~text
-Phát hiện điều chưa chắc chắn
-            |
-            v
-     Ghi ID và tác động
-            |
-            v
-Giao người xác nhận + thời hạn
-            |
-            v
-   Thu thập bằng chứng
-      /           \
-     /             \
-Được xác nhận    Bị bác bỏ
-     |               |
-     v               v
-Chuyển thành      Điều chỉnh thiết kế,
-yêu cầu/giới hạn  phạm vi và rủi ro
-đã xác nhận           |
-     \_______________/
-             |
-             v
-     Cập nhật hợp đồng,
-     kiểm thử và quyết định
+Uncertainty discovered
+          |
+          v
+  Log ID and impact
+          |
+          v
+Assign owner + deadline
+          |
+          v
+   Gather evidence
+      /        \
+     /          \
+Confirmed    Invalidated
+    |             |
+    v             v
+Promote to    Revise design,
+confirmed     scope, and risks
+req/limit         |
+    \_____________/
+           |
+           v
+   Update contract,
+   tests, and decisions
 ~~~
 
-Không xóa bản ghi khi giả định bị bác bỏ: giữ lịch sử, bằng chứng và quyết định giúp giải thích vì sao hợp đồng thay đổi.
+Never delete entries when invalidated: keeping the history, evidence, and decisions explains why the contract evolved.
 
-## 5. Ghi nhận giới hạn với đơn vị đo và phạm vi áp dụng
+## 5. Recording Constraints with Units and Applicability Scope
 
-Giới hạn có thể xuất phát từ hệ thống nguồn, nhà cung cấp, ngân sách, chính sách bảo mật hoặc khả năng vận hành. Phát biểu “API chịu tải tốt” không đủ để một bên tích hợp thiết kế client. Thay vào đó, cần chỉ rõ **đại lượng, đơn vị, đối tượng áp dụng, thời điểm và cách xử lý khi chạm giới hạn**.
+Constraints may stem from source systems, providers, budgets, security policies, or operational capacity. Saying "API handles high load" does not help an integrator build a client. Specify **quantity, unit, applicability scope, timing, and breach handling**.
 
-| Loại giới hạn | Ví dụ cần làm rõ | Ảnh hưởng tới hợp đồng API |
+| Constraint Category | Examples to Clarify | Impact on API Contract |
 | --- | --- | --- |
-| **Chức năng** | Chỉ hỗ trợ tạo và tra cứu vận đơn; chưa hỗ trợ sửa địa chỉ sau tạo | Danh sách endpoint, trạng thái được phép chuyển |
-| **Dữ liệu** | Độ dài `externalOrderId`, số phần tử `items`, đơn vị tiền, định dạng ngày | Schema, validation, mã lỗi |
-| **Lưu lượng** | Số request/phút tính theo tenant hay toàn API; burst có được phép không | 429, `Retry-After`, backoff, hàng đợi |
-| **Thời gian** | Timeout, thời gian xử lý dự kiến, khoảng trễ đồng bộ | 202, API tra cứu trạng thái, kỳ vọng nhất quán |
-| **Bảo mật** | Phạm vi token, quyền theo đối tác, giới hạn IP hoặc dữ liệu được phép lưu | Security scheme, 401/403, kiểm tra quyền từng tài nguyên |
-| **Hạ tầng** | Chỉ triển khai một vùng, phụ thuộc hệ thống đích theo lịch bảo trì | Xử lý 503, lịch bảo trì và phương án dự phòng |
-| **Vận hành** | Giữ log hoặc dữ liệu trạng thái trong thời gian đã thỏa thuận | Khả năng tra cứu, hỗ trợ sự cố, chính sách lưu trữ |
-| **Thay đổi** | Khung thời gian thông báo breaking change và kỳ hạn dùng phiên bản cũ | Versioning, deprecation, kế hoạch nâng cấp client |
+| **Functional** | Supports only creation and lookup; address edits after creation unsupported | Endpoint list, allowed state transitions |
+| **Data** | Length of `externalOrderId`, `items` array bounds, currency units, date formats | Schemas, validation, error codes |
+| **Traffic** | Requests/minute per tenant vs. global; are bursts allowed? | 429, `Retry-After`, backoff, queuing |
+| **Timing** | Timeouts, expected processing duration, sync lag | 202, status lookup API, consistency expectations |
+| **Security** | Token scopes, per-partner permissions, IP rules, allowed stored data | Security schemes, 401/403, resource-level authz |
+| **Infrastructure** | Single-region deployment, dependency maintenance windows | 503 handling, maintenance schedules, fallbacks |
+| **Operations** | Log or status-record retention windows | Lookup horizon, incident support, retention policies |
+| **Change management** | Breaking-change notice periods and legacy version sunset windows | Versioning, deprecation, client upgrade plans |
 
-### Ví dụ viết giới hạn có thể kiểm thử
+### Writing a Testable Constraint
 
-Thay cho “API không hỗ trợ quá nhiều request”, viết một điều khoản minh họa:
+Instead of "API does not allow too many requests," write an illustrative clause:
 
-> **C-02 — Giới hạn tốc độ (giả định cần phê duyệt):** Mỗi `partnerId` được gửi tối đa 60 request/phút tới `POST /v1/shipments`, tính theo cửa sổ thời gian được nhà cung cấp quy định. Request vượt hạn mức nhận `429 Too Many Requests`; server có thể cung cấp `Retry-After`. Cách tính cửa sổ, cho phép burst và hạn mức khác cho môi trường kiểm thử phải được hai bên xác nhận trước khi ký hợp đồng API.
+> **C-02 — Rate Limit (Proposed, Awaiting Approval):** Each `partnerId` may send up to 60 requests/minute to `POST /v1/shipments`, measured over the provider's defined window. Excess requests receive `429 Too Many Requests`; the server may return `Retry-After`. Window mechanics, burst allowances, and test-environment quotas must be confirmed by both sides before signing the API contract.
 
-Điều khoản này chỉ có giá trị sau khi chốt **số lượng**, **scope tính**, **cách đo** và **hành vi API**. Nếu thời hạn còn chưa rõ, phải để trạng thái **đề xuất**, không âm thầm ghi như một đảm bảo đã được phía đích chấp thuận.
+This clause holds weight only after locking down **number**, **counting scope**, **measurement method**, and **API behavior**. While timelines remain unsettled, keep it in **proposed** status rather than presenting it as an approved provider guarantee.
 
-Một ví dụ khác:
+Another example:
 
-> **C-03 — Quy ước thời gian:** Trường `pickupAt` dùng chuỗi ngày giờ RFC 3339 có offset múi giờ. Nếu bên gọi không cung cấp offset, server trả lỗi validation đã công bố. Hai bên cần xác nhận quy tắc này tương thích với hệ thống nguồn.
+> **C-03 — Timestamp Convention:** `pickupAt` uses RFC 3339 date-time strings with explicit timezone offsets. Missing offsets trigger the published validation error. Both sides must confirm compatibility with the source system.
 
-Giới hạn có thể dẫn đến thiết kế cụ thể: chọn một schema rõ ràng, đưa thông tin vào tài liệu OpenAPI, thêm kiểm thử 429/422, dùng hàng đợi, hoặc giảm tốc độ phía client. **Ghi nhận không có nghĩa là đã giải quyết**; cần chỉ ra tác động và hạng mục triển khai đi kèm.
+Constraints can drive concrete design choices: picking a crisp schema, documenting OpenAPI bounds, adding 429/422 tests, queuing, or client-side throttling. **Recording does not mean solved**; document impacts and follow-up implementation tasks.
 
-## 6. Xác định rõ những gì nằm ngoài phạm vi
+## 6. Explicitly Defining What Is Out of Scope
 
-Danh sách ngoài phạm vi giúp hai bên thống nhất **đợt bàn giao này không bao gồm chức năng hoặc trách nhiệm nào**. Nó không phải nơi “giấu” các vấn đề quan trọng chưa giải quyết.
+An out-of-scope list aligns both parties on **which features or responsibilities this delivery excludes**. It is not a rug to sweep critical unresolved problems under.
 
-Một mục ngoài phạm vi nên có bốn phần:
+Each out-of-scope item should cover four parts:
 
-1. **Chức năng/trách nhiệm bị loại trừ:** mô tả cụ thể thay vì “các tính năng nâng cao”.
-2. **Ranh giới áp dụng:** áp dụng cho endpoint nào, giai đoạn nào, dữ liệu hoặc trường hợp nào.
-3. **Hệ quả đối với client và nghiệp vụ:** bên gọi sẽ làm gì khi gặp tình huống đó.
-4. **Hướng xử lý:** quy trình thủ công, hệ thống khác, điều kiện đề xuất cho giai đoạn sau hoặc chủ sở hữu quyết định.
+1. **Excluded feature / responsibility:** describe specifically rather than writing "advanced features."
+2. **Applicability boundary:** which endpoints, phases, data, or scenarios it covers.
+3. **Impact on clients and business:** what callers must do when encountering that scenario.
+4. **Alternative path:** manual process, another system, candidate future phase, or decision owner.
 
-Ví dụ:
+Examples:
 
-| ID | Ngoài phạm vi đợt 1 | Hệ quả/hướng xử lý |
+| ID | Out of Scope for Phase 1 | Consequence / Handling Path |
 | --- | --- | --- |
-| `O-01` | **Hủy vận đơn qua API** sau khi vận đơn đã được cấp | Chưa công bố endpoint hủy; yêu cầu hủy theo quy trình hỗ trợ riêng đã được hai bên thống nhất |
-| `O-02` | **Webhook đẩy thay đổi trạng thái** | Client tra cứu qua `GET /v1/shipments/{id}`; tần suất polling phải tôn trọng rate limit |
-| `O-03` | **Đồng bộ toàn bộ lịch sử vận đơn trước ngày triển khai** | Nếu cần chuyển dữ liệu lịch sử, phải có một hạng mục migration riêng |
-| `O-04` | **Đối soát cước và thanh toán** | Phạm vi API chỉ liên quan tạo và theo dõi vận đơn; nghiệp vụ tài chính thuộc luồng/hợp đồng khác |
-| `O-05` | **Chỉnh sửa người nhận sau khi vận đơn đã tiếp nhận** | Phải định nghĩa cách xử lý qua kênh hỗ trợ hoặc giai đoạn tiếp theo; không giả định client có thể `PATCH` |
+| `O-01` | **Canceling shipments via API** once issued | No cancel endpoint exposed; cancellations follow an agreed manual support workflow |
+| `O-02` | **Push webhooks for status changes** | Clients poll `GET /v1/shipments/{id}`; polling frequency must obey rate limits |
+| `O-03` | **Syncing full historical shipments prior to launch date** | Historical backfill requires a separate migration workstream if needed |
+| `O-04` | **Freight billing and financial settlement** | API covers shipment creation and tracking only; billing lives in a separate flow/contract |
+| `O-05` | **Editing recipient details after intake** | Must be handled via support channels or a future phase; clients cannot assume `PATCH` exists |
 
-**Ngoài phạm vi không có nghĩa bỏ qua an toàn.** Chẳng hạn, “không làm giao diện quản trị quyền” có thể nằm ngoài phạm vi, nhưng API vẫn phải kiểm tra phân quyền ở runtime. “Không thực hiện đối soát thanh toán” không có nghĩa được bỏ qua xử lý trùng request tạo vận đơn, vì tạo trùng vẫn gây rủi ro cho phạm vi đã cam kết.
+**Out of scope never means skipping safety.** For instance, "no admin UI for permissions" can be out of scope, yet the API must still enforce authorization at runtime. "No billing reconciliation" does not mean skipping duplicate-request protection on shipment creation, because duplicates still break in-scope promises.
 
-### Phân biệt ngoài phạm vi với trường hợp lỗi
+### Separating Out of Scope from Error Cases
 
-Nếu không cung cấp `DELETE /v1/shipments/{id}`, không nhất thiết phải định nghĩa một lỗi nghiệp vụ cho request xóa này; nó đơn giản là **operation chưa được công bố**. Nếu công bố `POST /v1/shipments/{id}/cancel` nhưng chỉ cho hủy ở một số trạng thái, đó là **chức năng trong phạm vi có quy tắc nghiệp vụ**, và API cần nêu rõ lỗi như 409 khi trạng thái không cho phép. Đừng ghi “hủy vận đơn ngoài phạm vi” trong khi tài liệu vẫn có endpoint hủy.
+If `DELETE /v1/shipments/{id}` is not provided, you do not need a business error contract for deleting—it is simply an **unpublished operation**. If `POST /v1/shipments/{id}/cancel` *is* published yet permits cancellation only in certain states, that is an **in-scope feature with business rules**, requiring errors like 409 when state disallows it. Never write "cancellation is out of scope" while leaving a cancel endpoint in the spec.
 
-### Chú ý đến trách nhiệm giữa hai bên
+### Mind Shared Accountability Between Parties
 
-Ranh giới phạm vi cần nói rõ **ai làm gì**: hệ thống bán hàng chịu trách nhiệm kiểm tra người dùng có quyền khởi tạo yêu cầu; dịch vụ vận chuyển vẫn phải tự xác thực và kiểm tra quyền của bên gọi; mỗi bên chịu trách nhiệm về dữ liệu do mình phát sinh và những cam kết đã thống nhất. Không dùng cụm “đối tác tự chịu trách nhiệm dữ liệu” để che phần API bắt buộc kiểm tra theo hợp đồng hoặc bảo mật.
+Scope boundaries must clarify **who does what**: the retail system verifies user authority to initiate requests; the shipping service still authenticates and authorizes callers independently; each side accounts for its own emitted data and agreed commitments. Never write "partner is responsible for its own data" to excuse skipping mandatory contract or security checks in the API.
 
-## 7. Tình huống xuyên suốt: tích hợp tạo và theo dõi vận đơn
+## 7. End-to-End Scenario: Shipment Creation and Tracking Integration
 
-Giả sử **hệ thống bán hàng A** cần gửi yêu cầu tạo vận đơn cho **dịch vụ vận chuyển B**. Mục tiêu giai đoạn đầu được đề xuất là:
+Suppose **Retail System A** needs to request shipment creation from **Shipping Service B**. The proposed Phase 1 goal is:
 
-> Khi một đơn hàng đạt trạng thái sẵn sàng giao, A có thể yêu cầu B tiếp nhận yêu cầu vận chuyển và sau đó tra cứu trạng thái xử lý, với khả năng phát hiện lỗi và tránh tạo trùng khi kết nối không ổn định.
+> When an order is ready to ship, A can ask B to accept a shipping request and later look up processing status, with error visibility and duplicate protection across flaky connections.
 
-Đây là **bài toán minh họa**, không phải thông tin về một hệ thống có thật. Các con số, endpoint và chính sách bên dưới đều là đề xuất cần được xác nhận khi dùng trong dự án.
+This is an **illustrative scenario**, not real specifications of an actual system. Numbers, endpoints, and policies below are proposals requiring confirmation in real projects.
 
-### 7.1. Chốt hành vi dự kiến trước khi chốt URL
+### 7.1. Lock Down Intended Behavior Before Locking URLs
 
-| Hạng mục | Trong phạm vi dự kiến | Cần xác nhận thêm |
+| Item | Proposed In-Scope | Needs Further Confirmation |
 | --- | --- | --- |
-| Tạo yêu cầu | `POST /v1/shipments` với `externalOrderId`, thông tin người nhận và gói hàng | Các trường dữ liệu tối thiểu, loại dữ liệu nhạy cảm |
-| Phản hồi tiếp nhận | Trả `202 Accepted` cùng `requestId` và đường dẫn tra cứu | Hệ thống B có hỗ trợ xử lý bất đồng bộ thật không? |
-| Tra cứu kết quả | `GET /v1/shipments/requests/{requestId}` trả trạng thái xử lý | Tập trạng thái, thời hạn lưu request, tần suất polling |
-| Xác thực | Token theo cơ chế hai bên chọn | Cách cấp/thu hồi token, quyền và tenant |
-| Chống trùng | Khóa idempotency trên một yêu cầu tạo vận đơn | Cách nhận biết cùng payload, thời hạn giữ khóa và xử lý xung đột |
-| Phục hồi lỗi | Trả HTTP status, error code và request ID | Các loại lỗi có thể retry và thời gian chờ |
+| Create request | `POST /v1/shipments` with `externalOrderId`, recipient, and package info | Minimum required fields, sensitive data types |
+| Intake response | Return `202 Accepted` with `requestId` and lookup path | Does System B truly process asynchronously? |
+| Status lookup | `GET /v1/shipments/requests/{requestId}` returns processing status | State enum, request retention TTL, polling cadence |
+| Authentication | Token via mutually chosen scheme | Token issuance/revocation, scopes, tenant binding |
+| Deduplication | Idempotency key per shipment creation request | Matching payload rules, key TTL, conflict handling |
+| Error recovery | Return HTTP status, error code, and request ID | Retryable error classes and wait intervals |
 
-Đề xuất dùng **202 Accepted** chỉ hợp lý khi API thật sự nhận yêu cầu để xử lý tiếp và cung cấp cách theo dõi trạng thái. Nếu B đã cấp vận đơn trong cùng request, thiết kế có thể phù hợp hơn với **201 Created** và `Location` đến tài nguyên mới. Không được tự chọn status chỉ vì “sẽ xây API”.
+Proposing **202 Accepted** makes sense only when the API genuinely queues/processes asynchronously and offers status tracking. If B issues tracking numbers synchronously within the call, **201 Created** with `Location` pointing to the new resource fits better. Never pick status codes arbitrarily just to "ship an API."
 
-### 7.2. Ví dụ hợp đồng request–response ở trạng thái đề xuất
+### 7.2. Proposed Request–Response Contract Example
 
 ~~~http
 POST /v1/shipments HTTP/1.1
@@ -225,8 +225,8 @@ Idempotency-Key: partner-a-order-7842
 {
   "externalOrderId": "order-7842",
   "recipient": {
-    "name": "Khach hang mau",
-    "address": "Dia chi minh hoa"
+    "name": "Sample Customer",
+    "address": "Sample Address"
   },
   "packages": [
     {
@@ -249,137 +249,137 @@ X-Request-Id: req-27b4
 }
 ~~~
 
-Lưu ý tính chất **minh họa** của các trường: `Idempotency-Key` chỉ phát huy tác dụng khi B thực sự triển khai cơ chế chống trùng; `weightGrams` dùng gram là một đề xuất cần xác nhận; thông tin người nhận là dữ liệu cá nhân phải kiểm soát truy cập và lưu trữ theo yêu cầu áp dụng. Trong triển khai thật, cần schema đầy đủ, địa chỉ có cấu trúc và kiểm tra dữ liệu phù hợp.
+Note the **illustrative** nature of these fields: `Idempotency-Key` works only if B actually implements deduplication; `weightGrams` in grams is a proposal awaiting sign-off; recipient details are personal data requiring access and retention controls under applicable policies. Production implementations require full schemas, structured addresses, and proper validation.
 
-### 7.3. Gắn giả định, giới hạn, ngoài phạm vi với quyết định thiết kế
+### 7.3. Linking Assumptions, Constraints, and Out-of-Scope Items to Design Decisions
 
-| Mã | Phát biểu/điều kiện dự kiến | Nếu được xác nhận, cần ghi ở đâu? |
+| ID | Statement / Proposed Condition | Where to Record Once Confirmed |
 | --- | --- | --- |
-| `A-01` | ID đơn hàng duy nhất trong một đối tác | Quy tắc định danh, schema và kiểm thử tạo trùng |
-| `A-02` | Chấp nhận xử lý bất đồng bộ | Mô tả 202, vòng đời trạng thái, API tra cứu |
-| `A-04` | Client gửi lại khóa idempotency ổn định | Header, scope khóa, xử lý retry và xung đột |
-| `C-02` | Hạn mức 60 request/phút/đối tác (ví dụ) | Rate limit, phản hồi 429, vận hành và load test |
-| `C-03` | Ngày giờ có offset (đề xuất) | Schema và validation 422 |
-| `O-01` | Chưa có chức năng hủy vận đơn | Danh mục operation giai đoạn 1 và quy trình hỗ trợ |
-| `O-02` | Chưa có webhook | Luồng polling, giới hạn tần suất và tài liệu client |
+| `A-01` | Order ID unique per partner | Identifier rules, schema, duplicate tests |
+| `A-02` | Asynchronous processing accepted | `202` spec, state lifecycle, lookup API |
+| `A-04` | Client resends stable idempotency keys | Headers, key scope, retry & conflict handling |
+| `C-02` | 60 requests/min/partner cap (example) | Rate limiting, 429 response, ops, load tests |
+| `C-03` | Datetime with offset (proposed) | Schema and 422 validation |
+| `O-01` | No shipment cancellation | Phase 1 operation catalog and support runbook |
+| `O-02` | No webhooks | Polling flow, cadence limits, client docs |
 
-**Traceability** là khả năng truy ngược từ một điều khoản tới quyết định thiết kế và kiểm thử. Ví dụ, khi giả định `A-04` bị bác bỏ vì client không giữ được khóa idempotency, nhóm thiết kế phải sửa cả **hợp đồng retry**, **cơ chế chống trùng** và **kịch bản kiểm thử mất kết nối**. Không nên chỉ đổi một dòng trong sổ giả định rồi để OpenAPI, client và test tiếp tục hoạt động theo giả định cũ.
+**Traceability** means tracing from a clause back to design choices and tests. When `A-04` is invalidated because clients cannot persist idempotency keys, the team must update the **retry contract**, **deduplication design**, and **disconnect test cases**. Never edit one row in an assumption log while leaving OpenAPI, clients, and tests running on stale assumptions.
 
-## 8. Chuyển bản ghi thành hợp đồng và tiêu chí nghiệm thu
+## 8. Turning Records into Contracts and Acceptance Criteria
 
-Một sổ giả định/giới hạn/ngoài phạm vi là **tài liệu quản lý quyết định**. Nó cần liên kết với tài liệu kỹ thuật có thể kiểm thử, thay vì tồn tại đơn độc trong biên bản họp.
+An assumptions/constraints/out-of-scope register is a **decision-management artifact**. It must connect to testable technical specs rather than sitting isolated in meeting notes.
 
-| Bản ghi đã thống nhất | Tài liệu/hiện vật nhận tác động | Ví dụ tiêu chí nghiệm thu |
+| Agreed Record | Affected Artifacts | Example Acceptance Criterion |
 | --- | --- | --- |
-| Quy tắc ID duy nhất | Schema request, unique constraint, error catalog | Cùng ID cùng ý định không sinh hai vận đơn; ID trùng khác ý định có phản hồi đã công bố |
-| Chấp nhận bất đồng bộ | Operation và schema response, trạng thái job | Request 202 có mã tra cứu; trạng thái cuối phản ánh thành công/thất bại |
-| Giới hạn tốc độ | Tài liệu HTTP 429, header, vận hành | Quá hạn mức nhận phản hồi đúng chính sách, client backoff được |
-| Phạm vi truy cập theo tenant | Security scheme, authorization, kiểm thử | Token đối tác A không xem được dữ liệu đối tác B |
-| Ngoài phạm vi hủy | Danh sách endpoint, tài liệu nghiệp vụ | Không công bố operation hủy; người dùng biết kênh xử lý thay thế |
-| Thời gian/đơn vị | Schema, ràng buộc dữ liệu, ví dụ | Thời điểm thiếu offset hoặc khối lượng sai đơn vị bị từ chối theo hợp đồng |
+| Unique ID rule | Request schema, unique constraints, error catalog | Same ID & intent creates no second shipment; reused ID with different intent returns published response |
+| Async acceptance | Operation & response schemas, job states | 202 returns lookup ID; terminal states reflect success/failure |
+| Rate limits | HTTP 429 docs, headers, ops config | Over-limit calls follow policy; clients back off cleanly |
+| Per-tenant scope | Security scheme, authz, tests | Partner A token cannot read Partner B data |
+| Cancellation out of scope | Endpoint catalog, business docs | No cancel op exposed; users know alternate support channel |
+| Time / units | Schema, data bounds, examples | Missing offsets or invalid weight units are rejected per contract |
 
-Ví dụ một đoạn tài liệu quyết định có thể dùng ngay trong cuộc họp chốt phạm vi:
+Example scope decision snippet ready for a scoping sign-off meeting:
 
 ~~~yaml
 scopeDecision:
   id: "D-007"
-  topic: "Tạo vận đơn qua API"
+  topic: "Create shipment via API"
   status: "PROPOSED"
   inScope:
-    - "Tiếp nhận yêu cầu tạo vận đơn"
-    - "Tra cứu trạng thái xử lý qua requestId"
+    - "Accept shipment creation requests"
+    - "Look up processing status via requestId"
   assumptions:
-    - "A-01: externalOrderId duy nhất theo đối tác"
-    - "A-02: hai bên chấp nhận xử lý bất đồng bộ"
+    - "A-01: externalOrderId is unique per partner"
+    - "A-02: both sides accept asynchronous processing"
   constraints:
-    - "C-02: giới hạn tốc độ còn chờ phê duyệt"
+    - "C-02: rate limit awaiting approval"
   outOfScope:
-    - "O-01: hủy vận đơn qua API"
-    - "O-02: webhook trạng thái"
+    - "O-01: shipment cancellation via API"
+    - "O-02: status webhooks"
   approvalsNeeded:
-    - "Chủ sản phẩm phía gọi"
-    - "Chủ sản phẩm phía nhận"
-    - "Đại diện bảo mật và vận hành cho các điều kiện tương ứng"
+    - "Calling-side product owner"
+    - "Receiving-side product owner"
+    - "Security and operations leads for respective conditions"
 ~~~
 
-Đây là **mẫu ghi chép giả định**; định dạng trường không phải chuẩn HTTP hay OpenAPI. `status: PROPOSED` giúp người đọc biết đây chưa phải quyết định có hiệu lực. Sau khi phê duyệt, cần lưu lịch sử phiên bản và liên kết đến bản OpenAPI và bài kiểm thử liên quan.
+This is an **illustrative tracking template**; its field names are not an HTTP or OpenAPI standard. `status: PROPOSED` signals it is not yet binding. Once approved, preserve version history and link to the matching OpenAPI spec and test suite.
 
-### Phân biệt tiêu chí nghiệm thu với giả định
+### Distinguishing Acceptance Criteria from Assumptions
 
-- **Giả định:** “Hệ thống B lưu trạng thái yêu cầu trong ít nhất 7 ngày.”
-- **Yêu cầu sau khi được xác nhận:** “B cung cấp truy vấn trạng thái theo `requestId` trong 7 ngày kể từ lúc tiếp nhận.”
-- **Tiêu chí nghiệm thu:** “Với request tạo thành công, truy vấn theo `requestId` còn trả được kết quả trong thời gian cam kết; sau thời hạn lưu có hành vi và mã phản hồi đã công bố.”
+- **Assumption:** "System B retains request status for at least 7 days."
+- **Confirmed requirement:** "B provides status lookup by `requestId` for 7 days from intake."
+- **Acceptance criterion:** "For an accepted creation request, lookup by `requestId` returns outcomes throughout the committed retention window; post-retention queries follow published status codes and behavior."
 
-Con số **7 ngày chỉ là ví dụ**, không phải SLA thực tế. Bên sở hữu B phải xác nhận thời hạn lưu và cách kiểm thử trước khi nó trở thành yêu cầu.
+The **7-day figure is merely an example**, not a real SLA. System B's owner must confirm retention duration and testing before it becomes a requirement.
 
-## 9. Xử lý giả định bị bác bỏ hoặc giới hạn thay đổi
+## 9. Handling Invalidated Assumptions or Shifting Constraints
 
-Trong dự án tích hợp, thay đổi là bình thường: hệ thống đối tác chưa hỗ trợ một header, khối lượng tăng ngoài dự kiến hoặc quyền truy cập bị giới hạn hơn. Điều quan trọng là thay đổi phải đi qua quy trình rõ ràng.
+Change is normal in integrations: a partner lacks header support, volume spikes beyond forecasts, or access shrinks. What matters is channeling change through an explicit workflow.
 
-1. **Ghi nhận bằng chứng mới.** Ví dụ kiểm thử cho thấy `externalOrderId` trùng giữa hai cửa hàng của cùng đối tác; cập nhật `A-01` là bị bác bỏ và dẫn chứng kiểm thử.
-2. **Đánh giá tác động.** Khóa chống trùng có thể cần thêm `storeId`; schema request, lưu trữ, retry và khả năng tương thích đều có thể bị ảnh hưởng.
-3. **Đề xuất phương án.** Tạo khóa ghép `partnerId + storeId + externalOrderId`, hoặc dùng ID do hệ thống B phát hành; so sánh độ phức tạp và rủi ro.
-4. **Xin quyết định từ chủ thể phù hợp.** Người quyết định nghiệp vụ phê duyệt phạm vi, đội kỹ thuật xác nhận khả thi, bảo mật và vận hành xem xét tác động thuộc trách nhiệm của mình.
-5. **Cập nhật tất cả hiện vật liên quan.** Đặc tả, OpenAPI, ví dụ, error catalog, test case, hướng dẫn tích hợp, kế hoạch phát hành và bản ghi quyết định.
-6. **Thông báo cho bên tiêu thụ trước khi thay đổi có hiệu lực.** Nếu ảnh hưởng client đang hoạt động, xử lý theo chính sách phiên bản và tương thích đã cam kết.
+1. **Log the new evidence.** Testing shows `externalOrderId` collides across two stores of the same partner; mark `A-01` invalidated and attach test proof.
+2. **Assess impact.** Deduplication keys may need `storeId`; request schemas, storage, retries, and compatibility may all shift.
+3. **Propose options.** Build composite key `partnerId + storeId + externalOrderId`, or use System B-issued IDs; compare complexity and risk.
+4. **Get decisions from right owners.** Business approves scope, engineering confirms feasibility, security and ops review impacts in their domains.
+5. **Update all linked artifacts.** Specs, OpenAPI, examples, error catalogs, test cases, integration guides, rollout plans, and decision logs.
+6. **Notify consumers before changes take effect.** If active clients are impacted, follow committed versioning and compatibility policies.
 
-Không nên đánh dấu “đã xử lý” khi mới nhận biết vấn đề. Một vấn đề chỉ được đóng khi có **quyết định**, **người chịu trách nhiệm** và **bằng chứng triển khai/kiểm chứng** phù hợp.
+Never mark an issue "resolved" when you have only noticed it. An item closes only with a **decision**, an **accountable owner**, and **implementation/verification evidence**.
 
-### Những giả định nào phải chốt trước khi phát hành?
+### Which Assumptions Must Be Settled Before Release?
 
-Nên xem giả định là điều kiện chặn phát hành khi nó liên quan đến:
+Treat an assumption as release-blocking whenever it affects:
 
-- **Mất dữ liệu hoặc giao dịch trùng:** định danh, retry, timeout, tính idempotent.
-- **Bảo mật và quyền truy cập:** tenant, dữ liệu cá nhân, cách cấp quyền, thời hạn credential.
-- **Ngữ nghĩa dữ liệu có tác động nghiệp vụ:** tiền, đơn vị đo, múi giờ, trạng thái hoàn tất.
-- **Khả năng vận hành bắt buộc:** cách phục hồi sau sự cố, API tra cứu trạng thái, giới hạn mà client phải tuân thủ.
+- **Data loss or duplicate transactions:** identifiers, retries, timeouts, idempotency.
+- **Security and access rights:** tenancy, personal data, authorization, credential lifetimes.
+- **Business-critical data semantics:** money, units of measure, timezones, terminal statuses.
+- **Mandatory operability:** incident recovery, status lookup APIs, client-enforced limits.
 
-Với giả định ít tác động, nhóm có thể chấp nhận rủi ro có thời hạn nếu người có thẩm quyền đồng ý, ghi rõ điều kiện và kế hoạch xử lý. Không được biến quyết định chấp nhận rủi ro thành “sự thật đã xác nhận”.
+For low-impact assumptions, teams may accept time-boxed risk if authorized owners approve and document conditions and mitigation plans. Never disguise risk acceptance as a "confirmed fact."
 
-## 10. Các lỗi thường gặp khi ghi phạm vi
+## 10. Common Mistakes When Documenting Scope
 
-| Cách ghi chưa tốt | Vì sao nguy hiểm | Cách viết tốt hơn |
+| Poor Writing | Why It Is Dangerous | Better Writing |
 | --- | --- | --- |
-| “Dữ liệu luôn hợp lệ.” | Không chỉ rõ loại dữ liệu, nguồn, điều kiện | Ghi schema và quy tắc validation; nêu người xác nhận |
-| “API sẽ phản hồi nhanh.” | Không có đơn vị hay mức tải | Định nghĩa độ trễ mục tiêu dưới điều kiện đo được, nếu thực sự cam kết |
-| “Hỗ trợ retry.” | Không rõ retry loại lỗi nào và có thể tạo trùng không | Nêu timeout, status, idempotency, backoff, giới hạn |
-| “Không xử lý các lỗi đặc biệt.” | Mơ hồ, đùn đẩy trách nhiệm an toàn | Liệt kê lỗi hoặc hành vi nào không hỗ trợ và phương án thay thế |
-| “Webhook ở giai đoạn sau.” | Không có quyết định về cách lấy trạng thái hiện tại | Ghi rõ polling trong phạm vi và webhook ngoài phạm vi đợt 1 |
-| “Mọi bên đã đồng ý.” | Không truy được ai phê duyệt nội dung nào | Ghi người phê duyệt, phiên bản tài liệu, ngày và quyết định |
-| “Ngoài phạm vi: bảo mật.” | Không thể loại bỏ kiểm soát bảo mật cốt lõi | Tách chức năng quản trị bổ sung khỏi kiểm soát API bắt buộc |
-| “Đã chốt giới hạn 60 req/phút” khi chưa xác minh | Biến đề xuất thành cam kết giả | Đánh dấu đề xuất và giao chủ xác nhận trước release |
+| "Data is always valid." | Omits data types, sources, rules | Specify schemas, validation rules, and confirming owner |
+| "API responds fast." | No units or load conditions | State latency targets under measurable conditions if genuinely committed |
+| "Supports retries." | Unclear which errors retry or whether duplicates occur | Specify timeouts, statuses, idempotency, backoff, limits |
+| "Special errors not handled." | Vague, shirks safety responsibility | List unsupported errors/behaviors and fallback paths |
+| "Webhooks in next phase." | Leaves current status retrieval undecided | State polling is in scope and webhooks are out of scope for Phase 1 |
+| "Everyone agreed." | Impossible to trace who approved what | Record approver, doc version, date, and decision |
+| "Out of scope: security." | Core security controls cannot be dropped | Separate optional admin UIs from mandatory API security checks |
+| "Locked 60 req/min limit" unverified | Turns a proposal into a fake promise | Flag as proposed and assign confirming owner before release |
 
-### Ba câu hỏi để tự đánh giá
+### Three Self-Check Questions
 
-**Câu hỏi 1:** Đội tích hợp tin rằng mọi timeout đều có thể gửi lại `POST` mà không tạo dữ liệu trùng, nhưng chưa kiểm tra hệ thống đích. Đây là loại thông tin nào?
+**Question 1:** The integration team believes any timed-out `POST` can be retried safely without duplicates, without having checked the target system. What category is this?
 
-**Trả lời:** Là **giả định chưa xác nhận** có rủi ro cao. Cần xác minh idempotency hoặc có cơ chế tra cứu kết quả trước khi thiết kế retry và chốt hợp đồng.
+**Answer:** A high-risk **unconfirmed assumption**. Verify idempotency or outcome lookup before designing retries and finalizing the contract.
 
-**Câu hỏi 2:** API chỉ cho phép 60 request/phút/tenant và trả 429 khi vượt mức. Điều này là giới hạn hay ngoài phạm vi?
+**Question 2:** The API allows 60 requests/min/tenant and returns 429 when exceeded. Is this a constraint or out of scope?
 
-**Trả lời:** Là **giới hạn** vì chức năng vẫn được hỗ trợ trong điều kiện xác định. Cần tài liệu hóa scope tính, cách đo, hành vi 429 và phương án giảm tải; con số chỉ có giá trị khi được xác nhận.
+**Answer:** A **constraint**, since the feature works within defined bounds. Document counting scope, measurement, 429 behavior, and throttling options; the number applies only once confirmed.
 
-**Câu hỏi 3:** Giai đoạn 1 không cung cấp webhook và client phải tự truy vấn trạng thái. Chỉ cần ghi “webhook ngoài phạm vi” đã đủ chưa?
+**Question 3:** Phase 1 omits webhooks so clients must query status themselves. Is writing "webhooks out of scope" enough?
 
-**Trả lời:** Chưa. Cần mô tả **luồng thay thế trong phạm vi**: endpoint tra cứu, trạng thái, điều kiện kết thúc polling, hạn mức và cách xử lý khi thất bại.
+**Answer:** No. You must specify the **in-scope alternative flow**: lookup endpoint, statuses, polling stop conditions, rate limits, and failure handling.
 
-## 11. Checklist chốt phạm vi hợp đồng API
+## 11. Checklist for Finalizing API Contract Scope
 
-Trước khi đội phát triển hiện thực hoặc công bố API, hãy kiểm tra:
+Before engineering builds or publishes the API, verify:
 
-- [ ] Mục tiêu tích hợp được mô tả bằng **kết quả nghiệp vụ có thể kiểm chứng**.
-- [ ] Các hệ thống, bên gọi, bên nhận và chủ sở hữu dữ liệu được xác định.
-- [ ] Mỗi giả định quan trọng có ID, phạm vi, bằng chứng, người xác nhận, trạng thái và hạn xử lý.
-- [ ] Các điều chưa biết được phân biệt với quyết định đã chốt và tính năng chưa hỗ trợ.
-- [ ] Giới hạn có **đơn vị**, **phạm vi áp dụng**, **cách đo** và **hành vi khi vượt giới hạn**.
-- [ ] Ngoài phạm vi nêu cụ thể chức năng/trách nhiệm bị loại trừ và luồng thay thế phù hợp.
-- [ ] Những giả định liên quan tới bảo mật, dữ liệu, retry, idempotency và trạng thái giao dịch đã được chốt trước khi phát hành.
-- [ ] Mỗi quyết định ảnh hưởng request–response được chuyển thành schema, status, header và error contract rõ ràng.
-- [ ] Từng giới hạn quan trọng có tiêu chí nghiệm thu hoặc bài kiểm thử hợp đồng tương ứng.
-- [ ] Thay đổi có người phê duyệt, lịch sử quyết định và thông báo cho các bên tiêu thụ.
+- [ ] Integration goal is phrased as **verifiable business outcomes**.
+- [ ] Systems, callers, receivers, and data owners are identified.
+- [ ] Every key assumption has an ID, scope, evidence, confirming owner, status, and due date.
+- [ ] Unknowns are separated from confirmed decisions and unsupported features.
+- [ ] Constraints carry **units**, **applicability scope**, **measurement methods**, and **breach behavior**.
+- [ ] Out-of-scope items name excluded features/responsibilities and valid alternative flows.
+- [ ] Assumptions affecting security, data, retries, idempotency, and transaction states are settled pre-release.
+- [ ] Every request–response decision maps to crisp schemas, statuses, headers, and error contracts.
+- [ ] Key constraints tie to acceptance criteria or contract tests.
+- [ ] Changes record approvers, decision history, and consumer notices.
 
-## 12. Kết luận
+## 12. Conclusion
 
-**Giả định** là điều cần xác nhận; **giới hạn** là điều kiện mà giải pháp phải tuân thủ; **ngoài phạm vi** là ranh giới chức năng hoặc trách nhiệm được cam kết. Ghi nhận đầy đủ cả ba giúp đội tích hợp lựa chọn đúng mô hình request–response, schema, mã HTTP, chính sách lỗi, bảo mật, độ tin cậy, hiệu năng và phiên bản API. Một bản ghi tốt luôn có **người sở hữu, bằng chứng và tác động kỹ thuật**, rồi được nối tới tài liệu hợp đồng và kiểm thử. Khi đó, hai hệ thống có thể phối hợp dựa trên những cam kết đã được kiểm chứng thay vì dựa vào điều mỗi bên tự tưởng là hiển nhiên.
+**Assumptions** must be verified; **constraints** bound what the solution must obey; **out-of-scope items** mark committed feature and responsibility borders. Documenting all three helps teams select the right request–response patterns, schemas, HTTP codes, error policies, security, reliability, performance, and versioning. A solid entry always pairs **owner, evidence, and technical impact**, linking onward to contract docs and tests. That way, systems coordinate on verified commitments rather than what each team assumed was obvious.
 
-**Tài liệu tham khảo định hướng:** RFC 9110 (HTTP Semantics), RFC 9457 (Problem Details for HTTP APIs), OpenAPI Specification 3.1. Các mẫu sổ giả định, giới hạn, ngoài phạm vi và số liệu trong bài là ví dụ phục vụ học tập, không phải quy định bắt buộc của các tiêu chuẩn này.
+**Guiding references:** RFC 9110 (HTTP Semantics), RFC 9457 (Problem Details for HTTP APIs), OpenAPI Specification 3.1. The assumption, constraint, and out-of-scope templates and numbers in this lesson are educational examples, not mandatory rules of those standards.

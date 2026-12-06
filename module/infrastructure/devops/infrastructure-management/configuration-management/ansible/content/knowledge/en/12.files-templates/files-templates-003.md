@@ -1,51 +1,51 @@
-# Sinh cấu hình theo host bằng `ansible.builtin.template` và Jinja2
+# Generating Per-Host Configurations with `ansible.builtin.template` and Jinja2
 
-## 1. Bài toán: một mẫu cấu hình cho nhiều máy
+## 1. The Problem: One Configuration Template for Many Hosts
 
-Giả sử nhóm vận hành quản lý hai máy web, `web01` và `web02`. Chúng cùng chạy Nginx, cùng có cấu trúc file cấu hình, nhưng phải lắng nghe cổng hoặc tên miền khác nhau. Nếu sao chép thủ công từng bản cấu hình, việc cập nhật về sau dễ sinh sai lệch: một máy bị quên sửa, một máy giữ tham số cũ hoặc sai quyền file.
+Suppose an operations team manages two web servers, `web01` and `web02`. Both run Nginx and share the same configuration file structure, yet must listen on different ports or domain names. Copying individual configuration variants manually easily introduces drift on later updates: one host is forgotten, one keeps an old parameter, or file permissions end up wrong.
 
-**Ansible template** giải quyết bài toán bằng cách giữ **một mẫu nguồn (template)** và cung cấp **bộ biến riêng cho mỗi host**. Khi thực thi, Ansible kết hợp template với biến của host được chọn để tạo nội dung cuối cùng, rồi chuyển file đến managed node.
+**Ansible templates** solve this by keeping **a single source template** and supplying **a separate set of variables per host**. At execution time, Ansible combines the template with the selected host's variables to generate the final content, then delivers the file to the managed node.
 
-Trong module học Ansible, kỹ thuật này kết nối nhiều mảng kiến thức:
+In the Ansible learning module, this technique ties together multiple areas:
 
-- **Inventory, `group_vars` và `host_vars`:** xác định máy nào cần nhận cấu hình nào.
-- **Kết nối và phân quyền:** dùng SSH/connection plugin, tài khoản phù hợp và `become` nếu ghi vào thư mục hệ thống.
-- **Playbook và module:** triển khai file bằng `ansible.builtin.template`, kiểm soát trạng thái file và gọi handler khi thay đổi.
-- **Biến Jinja2:** nội suy giá trị, điều kiện, vòng lặp, filter và kiểm tra biến bắt buộc.
-- **Roles/collections, Vault, kiểm tra trước thay đổi:** tổ chức mẫu dùng lại, bảo vệ bí mật, dùng `--check --diff` và hậu kiểm trên nhiều máy.
+- **Inventory, `group_vars`, and `host_vars`:** determining which host receives which configuration values.
+- **Connections and privilege escalation:** using SSH/connection plugins, an appropriate account, and `become` when writing to system directories.
+- **Playbooks and modules:** deploying files with `ansible.builtin.template`, managing file state, and notifying handlers on change.
+- **Jinja2 variables:** value interpolation, conditionals, loops, filters, and required-variable checks.
+- **Roles/collections, Vault, pre-change checks:** organizing reusable templates, protecting secrets, using `--check --diff`, and post-verifying across multiple hosts.
 
-> **Nguyên tắc:** Mẫu mô tả cấu trúc chung; inventory/vars mô tả điểm khác nhau giữa các host. Không tạo nhiều bản sao file cấu hình chỉ vì khác một vài tham số.
+> **Principle:** The template describes the shared structure; inventory/vars describe what differs between hosts. Never maintain duplicate configuration files simply because a few parameters differ.
 
-## 2. Phân biệt `template` và `copy`
+## 2. Distinguishing `template` and `copy`
 
-Hai module thường dùng khi quản lý file:
+Two modules commonly used for file management:
 
-| Nhu cầu | Lựa chọn thường phù hợp | Lý do |
+| Need | Typically Suitable Choice | Reason |
 |---|---|---|
-| Chuyển một file tĩnh giống hệt đến các máy | `ansible.builtin.copy` | Không cần xử lý cú pháp Jinja2 trong file nguồn |
-| Tạo cấu hình với tên host, cổng, domain khác nhau | `ansible.builtin.template` | Kết xuất nội dung dựa trên biến của mỗi host |
-| Bảo đảm đường dẫn/thư mục, owner, group và mode | `ansible.builtin.file` | Quản lý thuộc tính filesystem, không phải kết xuất nội dung |
-| Thay vài dòng trong một file đang được quản lý bên ngoài | Cân nhắc `lineinfile` / `blockinfile` nếu thích hợp | Sửa phần được kiểm soát thay vì sở hữu toàn bộ file |
+| Push an identical static file to hosts | `ansible.builtin.copy` | No Jinja2 syntax processing needed in the source file |
+| Generate configs with per-host hostnames, ports, or domains | `ansible.builtin.template` | Renders content using each host's variables |
+| Ensure directory/path, owner, group, and mode | `ansible.builtin.file` | Manages filesystem attributes, not content rendering |
+| Change a few lines in an externally managed file | Consider `lineinfile` / `blockinfile` if appropriate | Modifies a controlled portion rather than owning the entire file |
 
-`template` phù hợp khi đội vận hành **sở hữu cấu hình đầu ra** và muốn Ansible duy trì nó như một đơn vị. Nếu một phần mềm khác cũng chỉnh cùng file, quản lý cả file bằng template có thể ghi đè thay đổi từ phần mềm đó. Cần xác định rõ **nguồn sự thật (source of truth)** trước khi chọn module.
+`template` fits when the operations team **owns the output configuration** and wants Ansible to maintain it as a single unit. If another piece of software also modifies the same file, managing the whole file via a template can overwrite changes made by that software. Establish the **source of truth** clearly before choosing a module.
 
-Về luồng xử lý:
+Processing flow:
 
 ~~~mermaid
 flowchart LR
-    A["Inventory<br/>group_vars / host_vars"] --> R["Ansible control node<br/>kết xuất Jinja2"]
-    B["templates/nginx.conf.j2<br/>mẫu chung"] --> R
-    R -->|"SSH / connection plugin"| H1["web01<br/>nginx.conf riêng"]
-    R -->|"SSH / connection plugin"| H2["web02<br/>nginx.conf riêng"]
-    H1 --> V["Kiểm tra cấu hình<br/>và hậu kiểm dịch vụ"]
+    A["Inventory<br/>group_vars / host_vars"] --> R["Ansible control node<br/>Jinja2 rendering"]
+    B["templates/nginx.conf.j2<br/>shared template"] --> R
+    R -->|"SSH / connection plugin"| H1["web01<br/>host-specific nginx.conf"]
+    R -->|"SSH / connection plugin"| H2["web02<br/>host-specific nginx.conf"]
+    H1 --> V["Configuration validation<br/>and service verification"]
     H2 --> V
 ~~~
 
-`src` của `ansible.builtin.template` thông thường là đường dẫn **trên control node** (tương đối với playbook hoặc vai trò role theo quy tắc tìm kiếm của Ansible). `dest` là đường dẫn **trên managed node**. Jinja2 được kết xuất ở phía control node với ngữ cảnh biến của host đang được xử lý, rồi nội dung kết quả được quản lý ở máy đích.
+The `src` of `ansible.builtin.template` is normally a path **on the control node** (relative to the playbook or role following Ansible's search rules). `dest` is a path **on the managed node**. Jinja2 is rendered on the control node with the variable context of the host being processed, and the resulting content is managed on the target host.
 
-## 3. Cấu trúc thư mục mẫu
+## 3. Sample Directory Structure
 
-Để dễ học, sử dụng một project Ansible nhỏ:
+To keep learning clear, use a small Ansible project:
 
 ~~~text
 ansible-demo/
@@ -60,7 +60,7 @@ ansible-demo/
 └── deploy-nginx.yml
 ~~~
 
-Các đường dẫn và tên miền dưới đây chỉ là ví dụ. Khi thực hành cần tạo các file minh họa trong project của bạn và sử dụng máy đã được cấp phép quản trị. Các IP thuộc dải dành cho tài liệu, không phải hạ tầng production thực tế.
+The paths and domain names below are examples. When practicing, create the illustrative files in your project and use machines you are authorized to administer. The IP addresses belong to documentation ranges, not real production infrastructure.
 
 Inventory `inventory.ini`:
 
@@ -73,11 +73,11 @@ web02.example.internal ansible_host=192.0.2.12
 ansible_user=deploy
 ~~~
 
-`web01.example.internal` và `web02.example.internal` là **inventory hostname**. Biến `ansible_host` cung cấp IP/địa chỉ dùng để kết nối. Không mặc định chúng là cùng một giá trị.
+`web01.example.internal` and `web02.example.internal` are **inventory hostnames**. The `ansible_host` variable provides the IP/address used to connect. Do not assume they always hold the same value.
 
-### 3.1. Giá trị chung trong `group_vars`
+### 3.1. Shared Values in `group_vars`
 
-Tệp `group_vars/web.yml`:
+File `group_vars/web.yml`:
 
 ~~~yaml
 ---
@@ -86,11 +86,11 @@ web_environment: staging
 web_server_name: default.example.internal
 ~~~
 
-Đây là cấu hình chung cho nhóm `web`. Giá trị `web_server_name` chỉ là mặc định minh họa; khi triển khai thực tế, nếu domain phải được chỉ định chính xác cho từng host, nên kiểm tra và yêu cầu khai báo rõ ràng thay vì cho phép fallback không phù hợp.
+This is the shared configuration for the `web` group. The `web_server_name` value is merely an illustrative default; in real deployments, if each host must have an explicitly assigned domain, validate and require explicit declarations rather than allowing an unintended fallback.
 
-### 3.2. Ghi đè theo `host_vars`
+### 3.2. Overriding with `host_vars`
 
-Tệp `host_vars/web01.example.internal.yml`:
+File `host_vars/web01.example.internal.yml`:
 
 ~~~yaml
 ---
@@ -98,7 +98,7 @@ web_listen_port: 8081
 web_server_name: web01.example.internal
 ~~~
 
-Tệp `host_vars/web02.example.internal.yml`:
+File `host_vars/web02.example.internal.yml`:
 
 ~~~yaml
 ---
@@ -106,19 +106,19 @@ web_listen_port: 8082
 web_server_name: web02.example.internal
 ~~~
 
-Khi Ansible giải quyết biến cho một host, host vars thường ghi đè group vars cùng tên theo quy tắc variable precedence. Do đó, với ví dụ này:
+When Ansible resolves variables for a host, host vars generally override group vars of the same name according to variable precedence rules. Therefore, in this example:
 
-| Biến | `web01.example.internal` | `web02.example.internal` |
+| Variable | `web01.example.internal` | `web02.example.internal` |
 |---|---|---|
 | `web_listen_port` | `8081` | `8082` |
 | `web_server_name` | `web01.example.internal` | `web02.example.internal` |
 | `web_environment` | `staging` | `staging` |
 
-Tệp `host_vars` phải được đặt ở vị trí mà Ansible nạp và có tên khớp **inventory hostname**, không phải mặc định khớp địa chỉ `ansible_host`. Nếu host thuộc nhiều nhóm có biến trùng tên, hoặc có `--extra-vars`, giá trị cuối có thể khác ví dụ. Kiểm tra kỹ nguồn biến và các override dùng trong lệnh chạy.
+`host_vars` files must be placed where Ansible loads them and named to match the **inventory hostname**, not necessarily the `ansible_host` address. If a host belongs to multiple groups with overlapping variable names, or if `--extra-vars` is passed, final values may differ from the example. Check variable sources and overrides used in the command invocation carefully.
 
-## 4. Viết template Jinja2 cho cấu hình Nginx
+## 4. Writing a Jinja2 Template for Nginx Configuration
 
-Tệp `templates/nginx.conf.j2`:
+File `templates/nginx.conf.j2`:
 
 ~~~jinja2
 # Managed by Ansible. Do not edit this file directly.
@@ -141,9 +141,9 @@ http {
 }
 ~~~
 
-Ký hiệu `{{ variable }}` yêu cầu Jinja2 nội suy giá trị của biến vào vị trí đó. Khi được áp dụng cho hai host, cùng một file `.j2` tạo nội dung khác nhau.
+The `{{ variable }}` syntax tells Jinja2 to interpolate the variable's value at that position. Applied to two hosts, the same `.j2` file produces different contents.
 
-Ví dụ phần khác nhau trên `web01`:
+Example of the differing section on `web01`:
 
 ~~~nginx
 server {
@@ -156,7 +156,7 @@ server {
 }
 ~~~
 
-Trên `web02`:
+On `web02`:
 
 ~~~nginx
 server {
@@ -169,38 +169,38 @@ server {
 }
 ~~~
 
-Hai đoạn trên chỉ trích **khối `server`** để minh họa; file kết xuất hoàn chỉnh vẫn có `worker_processes`, `events` và `http` theo mẫu. Việc các host có nội dung khác nhau đến từ **giá trị biến** chứ không phải Ansible tự sửa template gốc.
+The two snippets above excerpt only the **`server` block** for illustration; the full rendered file still contains `worker_processes`, `events`, and `http` from the template. The per-host differences come from **variable values**, not from Ansible editing the source template.
 
-### Ba loại cú pháp Jinja2 cần nhận biết
+### Three Types of Jinja2 Syntax to Recognize
 
-| Cú pháp | Vai trò | Ví dụ |
+| Syntax | Role | Example |
 |---|---|---|
-| `{{ ... }}` | In giá trị/biểu thức ra nội dung file | `{{ web_listen_port }}` |
-| `{% ... %}` | Điều khiển luồng khi kết xuất | `{% if enable_metrics %}`, `{% for item in items %}` |
-| `{# ... #}` | Comment chỉ dành cho template, không xuất hiện trong file kết quả | `{# Chú thích cho người viết role #}` |
+| `{{ ... }}` | Prints a value/expression into file content | `{{ web_listen_port }}` |
+| `{% ... %}` | Controls rendering flow | `{% if enable_metrics %}`, `{% for item in items %}` |
+| `{# ... #}` | Template-only comment; does not appear in output file | `{# Note for role author #}` |
 
-Khác với `when` trong task (viết biểu thức trực tiếp), template văn bản dùng `{{ }}` để **in ra nội dung**. Đây là hai ngữ cảnh Jinja2 khác nhau, không nên hoán đổi cú pháp.
+Unlike `when` in tasks (where expressions are written directly), text templates use `{{ }}` to **output content**. These are two different Jinja2 contexts and their syntax should not be swapped.
 
-## 5. Viết playbook triển khai template an toàn
+## 5. Writing a Safe Template Deployment Playbook
 
-Một playbook mẫu `deploy-nginx.yml`:
+Sample playbook `deploy-nginx.yml`:
 
 ~~~yaml
 ---
-- name: Sinh cấu hình Nginx theo từng máy web
+- name: Generate per-host Nginx configuration
   hosts: web
   gather_facts: false
   become: true
 
   pre_tasks:
-    - name: Kiểm tra các biến quan trọng đã được định nghĩa
+    - name: Check that required variables are defined
       ansible.builtin.assert:
         that:
           - web_listen_port is defined
           - web_server_name is defined
-        fail_msg: "Thiếu web_listen_port hoặc web_server_name"
+        fail_msg: "Missing web_listen_port or web_server_name"
 
-    - name: Kiểm tra kiểu dữ liệu và giá trị đầu vào
+    - name: Validate input data types and values
       ansible.builtin.assert:
         that:
           - web_listen_port is integer
@@ -208,15 +208,15 @@ Một playbook mẫu `deploy-nginx.yml`:
           - web_listen_port <= 65535
           - web_server_name is string
           - web_server_name is match('^[A-Za-z0-9.-]+$')
-        fail_msg: "Cổng hoặc server_name không hợp lệ"
+        fail_msg: "Invalid port or server_name"
 
   tasks:
-    - name: Cài Nginx trên Ubuntu hoặc Debian đã được cấp quyền
+    - name: Install Nginx on authorized Ubuntu or Debian host
       ansible.builtin.apt:
         name: nginx
         state: present
 
-    - name: Kết xuất và cài đặt cấu hình Nginx
+    - name: Render and install Nginx configuration
       ansible.builtin.template:
         src: templates/nginx.conf.j2
         dest: /etc/nginx/nginx.conf
@@ -227,10 +227,10 @@ Một playbook mẫu `deploy-nginx.yml`:
         validate: "/usr/sbin/nginx -t -c %s"
       notify: Reload Nginx
 
-    - name: Chạy các handler đang chờ trước bước hậu kiểm
+    - name: Run pending handlers before verification step
       ansible.builtin.meta: flush_handlers
 
-    - name: Xác minh HTTP trên chính managed node
+    - name: Verify HTTP on the managed node itself
       ansible.builtin.uri:
         url: "http://127.0.0.1:{{ web_listen_port }}/health"
         status_code: 200
@@ -251,70 +251,70 @@ Một playbook mẫu `deploy-nginx.yml`:
         state: reloaded
 ~~~
 
-**Giả định rõ của ví dụ:** Máy đích chạy Ubuntu/Debian và có APT, Nginx tại `/usr/sbin/nginx`, hệ thống dịch vụ hỗ trợ `service` và tài khoản SSH được cấp `sudo` cần thiết. Nếu hệ điều hành khác, package/service name hoặc đường dẫn Nginx khác, phải điều chỉnh. Máy cũng cần môi trường Python phù hợp cho các module sử dụng.
+**Explicit assumptions of the example:** Target hosts run Ubuntu/Debian with APT, Nginx is at `/usr/sbin/nginx`, the service system supports `service`, and the SSH account has required `sudo` rights. If the OS, package/service name, or Nginx path differs, adjust accordingly. Target hosts also need an appropriate Python environment for the modules used.
 
-Các bước của playbook:
+Playbook steps:
 
-1. **Kiểm tra đầu vào:** dùng `assert` để tránh đưa cổng hoặc tên server chưa hợp lệ vào tệp cấu hình.
-2. **Đảm bảo package có mặt:** nếu chưa có Nginx, module `apt` cài đặt nó. Không giả định mọi OS sử dụng APT.
-3. **Kết xuất template:** module `template` tạo nội dung với biến **của từng host**.
-4. **Kiểm tra trước khi thay thế file:** `validate` chạy công cụ kiểm tra cấu hình trên tệp tạm.
-5. **Chỉ reload khi file thay đổi:** `notify` đánh thức handler khi kết quả task là `changed`.
-6. **Xác minh sau reload:** `meta: flush_handlers` thực thi handler đang chờ trước khi `uri` kiểm tra endpoint HTTP.
+1. **Validate inputs:** use `assert` to avoid writing invalid ports or server names into the configuration file.
+2. **Ensure package presence:** if Nginx is absent, `apt` installs it. Do not assume every OS uses APT.
+3. **Render template:** the `template` module produces content using **each host's** variables.
+4. **Validate before replacing file:** `validate` runs the config checker on the temporary file.
+5. **Reload only on change:** `notify` triggers the handler when the task result is `changed`.
+6. **Verify after reload:** `meta: flush_handlers` executes pending handlers before `uri` checks the HTTP endpoint.
 
-Biểu thức kiểm tra `web_server_name is match(...)` là **một allowlist đơn giản** để ngăn khoảng trắng và ký tự điều khiển trong ví dụ. Nó không thay thế quy trình xác thực tên miền chuẩn, cấp chứng chỉ, DNS hay các ràng buộc nghiệp vụ khác. Các giá trị như `web_listen_port` và `web_server_name` cần đến từ nguồn cấu hình đã được xét duyệt.
+The `web_server_name is match(...)` check is **a simple allowlist** preventing whitespace and control characters in the example. It does not replace full domain validation, certificate issuance, DNS checks, or other business constraints. Values like `web_listen_port` and `web_server_name` should come from reviewed configuration sources.
 
-### Chú ý về handler và hậu kiểm
+### Notes on Handlers and Post-Verification
 
-Handler thông thường chạy ở các điểm xử lý handler của Ansible (thường ở cuối phần task hoặc cuối play); nếu kiểm tra ngay sau task template mà không flush, dịch vụ có thể **chưa reload cấu hình mới**. Ví dụ gọi `flush_handlers` rõ ràng nhằm tránh hậu kiểm dựa trên trạng thái trước reload.
+Handlers normally execute at Ansible's handler flush points (usually at the end of the tasks section or end of the play); checking right after a template task without flushing may find the service **has not yet reloaded the new configuration**. Calling `flush_handlers` explicitly prevents verifying against pre-reload state.
 
-Handler `Reload Nginx` được kích hoạt khi task template báo `changed=true`, chẳng hạn vì nội dung hoặc metadata của file cần thay đổi. Nếu file đã giống trạng thái mong muốn, task thường báo `ok` và không gọi reload thừa. Tuy nhiên, điều đó không chứng minh dịch vụ sẽ hoạt động mãi: cần kết hợp giám sát sức khỏe ứng dụng sau triển khai.
+The `Reload Nginx` handler fires when the template task reports `changed=true`, such as when file content or metadata changes. If the file already matches the desired state, the task typically reports `ok` and skips unnecessary reloads. Still, that does not prove the service will remain healthy forever: combine with post-deployment application health monitoring.
 
-## 6. Hiểu kỹ các tham số của `ansible.builtin.template`
+## 6. Understanding `ansible.builtin.template` Parameters
 
-| Tham số | Vai trò | Lưu ý |
+| Parameter | Role | Notes |
 |---|---|---|
-| `src` | File template trên control node | Ví dụ `templates/nginx.conf.j2` |
-| `dest` | File kết quả trên managed node | Ví dụ `/etc/nginx/nginx.conf` |
-| `owner`, `group` | Chủ sở hữu và nhóm của file đích | Cần quyền phù hợp để đặt giá trị |
-| `mode` | Quyền truy cập file đích | Nên viết dạng chuỗi như `"0644"`; không để quyền quá rộng |
-| `backup` | Tạo bản sao lưu file cũ khi có thay đổi | Có thể lưu nội dung nhạy cảm; cần chính sách lưu trữ |
-| `validate` | Lệnh kiểm tra file tạm trước khi đặt vào `dest` | Cần placeholder `%s`, không dùng shell pipeline |
-| `force` | Kiểm soát hành vi ghi đè file đích theo module | Chỉ đổi khi hiểu lý do và hậu quả |
-| `newline_sequence` | Kiểu xuống dòng trong file kết xuất | Hữu ích khi hệ thống đích yêu cầu CRLF/LF cụ thể |
-| `block_start_string` / `variable_start_string` | Cấu hình delimiter Jinja2 trong trường hợp cần | Chỉ đổi khi template có cú pháp xung đột |
+| `src` | Template file on the control node | e.g., `templates/nginx.conf.j2` |
+| `dest` | Resulting file on the managed node | e.g., `/etc/nginx/nginx.conf` |
+| `owner`, `group` | Owner and group of destination file | Requires appropriate privileges to set |
+| `mode` | Destination file permissions | Write as a string like `"0644"`; avoid overly broad modes |
+| `backup` | Saves a backup of old file on change | May retain sensitive content; needs retention policy |
+| `validate` | Command checking temporary file before placing at `dest` | Needs `%s` placeholder; no shell pipelines |
+| `force` | Controls overwriting destination file per module rules | Change only when understanding cause and effect |
+| `newline_sequence` | Line ending style in rendered output | Useful when target systems require specific CRLF/LF |
+| `block_start_string` / `variable_start_string` | Configures Jinja2 delimiters when needed | Change only when template content has delimiter conflicts |
 
-Chỉ định `mode` dưới dạng chuỗi đặc biệt quan trọng với các quyền có số 0 đầu. Nếu viết `mode: 644` mà không có dấu nháy, YAML có thể hiểu là số thập phân và kết quả quyền không như mong muốn. Với dữ liệu bí mật như cấu hình chứa token, nên chọn mode hạn chế hơn (chẳng hạn `"0600"`) và cân nhắc cả ownership, backup, log và xử lý diff.
+Specifying `mode` as a string is especially important for leading-zero permissions. Writing unquoted `mode: 644` lets YAML parse it as decimal, producing unintended permissions. For secret data such as token-bearing configs, choose a stricter mode (e.g., `"0600"`) and consider ownership, backups, logs, and diff handling.
 
-### Vì sao `validate` quan trọng?
+### Why `validate` Matters
 
-Ví dụ:
+Example:
 
 ~~~yaml
 validate: "/usr/sbin/nginx -t -c %s"
 ~~~
 
-Với `template`, Ansible có thể ghi nội dung mới vào một file tạm và thay `%s` bằng đường dẫn file tạm đó để **chạy kiểm tra trước khi thay thế file chính**. Nếu validation thất bại, task không nên áp cấu hình lỗi vào đường dẫn đích.
+With `template`, Ansible writes the newly rendered content to a temporary file and substitutes `%s` with that temporary file path to **run checks before replacing the main file**. If validation fails, the task avoids applying a broken config to the target path.
 
-Đây là kiểm tra cú pháp/ngữ nghĩa mà **công cụ validation** hỗ trợ, không phải bảo đảm tuyệt đối rằng dịch vụ sẽ reload thành công hoặc ứng dụng hoạt động đúng. Nếu file kết quả là **fragment** của một cấu hình lớn, lệnh validation cần biết cách kiểm tra fragment trong bối cảnh đầy đủ. Chẳng hạn, `nginx -t -c %s` phù hợp với **file cấu hình Nginx hoàn chỉnh** của ví dụ, không tự nhiên phù hợp với một file chỉ chứa `server { ... }` trong thư mục `conf.d`.
+This checks syntax/semantics supported by the **validation tool**, not an absolute guarantee that the service will reload cleanly or the app will behave properly. If the output file is a **fragment** of a larger config, the validation command must know how to check the fragment in full context. For example, `nginx -t -c %s` suits a **complete Nginx configuration file** as in the example, not naturally a partial file containing only `server { ... }` inside `conf.d`.
 
-`validate` không chạy qua shell để diễn giải pipe/redirect như một lệnh `shell` thông thường; hãy dùng trực tiếp executable và tham số. Với quy trình kiểm tra phức tạp, tạo script kiểm tra được quản lý và chỉ định executable đó, sau khi đã xác minh quyền và nội dung script.
+`validate` does not run via a shell to interpret pipes/redirects like a normal `shell` command; invoke the executable and arguments directly. For complex validation flows, create a managed validation script and specify that executable after verifying its permissions and content.
 
-### Vì sao cần `backup`?
+### Why Consider `backup`?
 
-`backup: true` cho phép giữ một bản cũ của file được thay thế, hữu ích khi điều tra thay đổi hoặc rollback theo quy trình. Tuy nhiên:
+`backup: true` preserves an old copy of the replaced file, helpful when investigating changes or rolling back per procedure. However:
 
-- Bản backup có thể vẫn nằm trên máy đích và tốn dung lượng theo thời gian.
-- Nếu file chứa password/token, bản backup cũng có thể chứa **secret cũ**.
-- Có backup file không có nghĩa là rollback ứng dụng hoặc database sẽ an toàn; mọi thay đổi liên quan cần kế hoạch riêng.
+- Backups remain on target machines and consume disk space over time.
+- If a file holds passwords/tokens, backups can retain **old secrets**.
+- Having a file backup does not guarantee safe application or database rollback; related changes require separate plans.
 
-Do đó, `backup` phải phù hợp với chính sách dữ liệu và quy trình vận hành, không nên bật mặc định cho mọi file nhạy cảm.
+Therefore, `backup` should align with data policies and operational procedures rather than being turned on blindly for sensitive files.
 
-## 7. Dùng điều kiện và vòng lặp Jinja2 trong template
+## 7. Using Jinja2 Conditionals and Loops in Templates
 
-Ngoài nội suy đơn giản, template có thể tạo nội dung tùy theo biến hoặc danh sách.
+Beyond simple interpolation, templates can build content conditionally from variables or lists.
 
-Ví dụ `templates/app.conf.j2` có tính chất minh họa:
+Illustrative `templates/app.conf.j2`:
 
 ~~~jinja2
 # Managed by Ansible
@@ -336,7 +336,7 @@ cidr = {{ cidr }}
 {% endfor %}
 ~~~
 
-Tệp `app.conf.j2` giả định ứng dụng đọc được định dạng INI này, có các key và section phù hợp. Với dữ liệu nguồn đã xác thực:
+`app.conf.j2` assumes the application reads this INI format and recognizes the keys and sections. Given validated input data:
 
 ~~~yaml
 app_name: catalog
@@ -349,13 +349,13 @@ allowed_cidrs:
   - 198.51.100.0/24
 ~~~
 
-Nội dung kết xuất có các phần tương ứng với biến, còn `{% if %}` và `{% for %}` không xuất hiện trong file đích. Filter `sort` giúp thứ tự các phần tử ổn định giữa các lần chạy nếu đầu vào không có thứ tự bảo đảm.
+The rendered content includes the sections matching the variables, while `{% if %}` and `{% for %}` do not appear in the destination file. The `sort` filter keeps element ordering stable across runs if the input has no guaranteed order.
 
-**Đừng lạm dụng template để thực hiện tính toán phức tạp.** Điều kiện kinh doanh, chuẩn hóa danh sách, xác thực kiểu dữ liệu hoặc giá trị bắt buộc nên được giải quyết trước bằng biến cấu hình, tasks kiểm tra hoặc filters thích hợp. Template sẽ dễ kiểm thử hơn nếu chủ yếu lo **định dạng đầu ra**.
+**Do not overuse templates for complex computation.** Business logic, list normalization, data-type validation, or mandatory value checks should be resolved earlier via config variables, validation tasks, or appropriate filters. Templates are easier to test when focused mainly on **output formatting**.
 
-### Biến bắt buộc và biến tùy chọn
+### Required vs. Optional Variables
 
-Một số quy tắc:
+Some conventions:
 
 ~~~jinja2
 {{ app_port | default(8080) }}
@@ -363,54 +363,54 @@ Một số quy tắc:
 {{ app_debug | default(false) | bool }}
 ~~~
 
-- `default(8080)` phù hợp khi chưa khai báo cổng thì dùng cổng 8080 là một chính sách hợp lệ.
-- `mandatory` thích hợp với đầu vào bắt buộc, nhưng **không tự xác nhận** chuỗi rỗng, null, kiểu dữ liệu hoặc domain có đúng hay không.
-- Với cờ `app_debug: false`, `default(false)` bảo toàn giá trị tường minh. Tránh `default(true, true)` nếu nó có thể ghi đè false/0/rỗng ngoài ý muốn.
+- `default(8080)` works when falling back to port 8080 if unspecified is a valid policy.
+- `mandatory` suits required inputs, though it **does not automatically validate** empty strings, null, data types, or whether a domain is well-formed.
+- For flags like `app_debug: false`, `default(false)` preserves explicit values. Avoid `default(true, true)` if it could unexpectedly override false/0/empty values.
 
-Ví dụ trên không phải lời khuyên đặt default cho mọi biến; phải quyết định rõ **undefined**, `null` và giá trị rỗng có ý nghĩa gì với ứng dụng. Nếu thiếu dữ liệu quan trọng, nên dừng playbook sớm bằng `ansible.builtin.assert` thay vì tự sinh cấu hình có placeholder.
+These examples do not mean every variable needs a default; decide clearly what **undefined**, `null`, and empty values mean to the application. If critical data is missing, fail the playbook early with `ansible.builtin.assert` rather than generating configs with placeholders.
 
-## 8. Khác biệt giữa `inventory_hostname`, `ansible_host` và facts
+## 8. Differences Between `inventory_hostname`, `ansible_host`, and Facts
 
-Khi sinh cấu hình theo host, hãy chọn đúng loại danh tính/địa chỉ:
+When generating per-host configurations, choose the right identity/address type:
 
-| Biến | Nguồn | Khi nào dùng |
+| Variable | Source | When to Use |
 |---|---|---|
-| `inventory_hostname` | Tên host trong inventory | Nhãn định danh logic, đặt tên node |
-| `ansible_host` | Biến kết nối được khai báo trong inventory hoặc cấu hình | Địa chỉ Ansible dùng để kết nối; có thể là IP quản trị |
-| `ansible_facts['hostname']` | Dữ liệu thu thập trên managed node | Hostname thực tế mà OS báo |
-| `ansible_facts['default_ipv4']['address']` | Facts mạng nếu được thu thập và có route phù hợp | Địa chỉ mạng được nhận diện theo thông tin hệ thống |
-| `hostvars[...]` | Ngữ cảnh biến của host khác trong inventory | Tham chiếu dữ liệu host khác, cần biết nguồn và độ mới |
+| `inventory_hostname` | Hostname in inventory | Logical identifier label, node naming |
+| `ansible_host` | Connection variable declared in inventory or config | Address Ansible uses to connect; may be a management IP |
+| `ansible_facts['hostname']` | Data gathered on managed node | Actual hostname reported by the OS |
+| `ansible_facts['default_ipv4']['address']` | Network facts if gathered and an appropriate route exists | Network address detected from system state |
+| `hostvars[...]` | Variable context of another host in inventory | Referencing another host's data; know its source and freshness |
 
-Một số máy có IP quản trị riêng với IP phục vụ ứng dụng. Do đó, đưa `ansible_host` vào cấu hình `listen` hoặc upstream có thể sai ý nghĩa. Chọn một biến nghiệp vụ riêng, ví dụ `web_bind_address` hoặc `backend_service_address`, nếu đó là thông tin mà ứng dụng cần.
+Some machines separate management IPs from application-serving IPs. Putting `ansible_host` into `listen` or upstream definitions can therefore be wrong. Choose a dedicated domain variable, such as `web_bind_address` or `backend_service_address`, if that is what the application needs.
 
-Ví dụ template yêu cầu địa chỉ bind:
+Example template requiring a bind address:
 
 ~~~jinja2
 listen {{ web_bind_address }}:{{ web_listen_port }};
 ~~~
 
-Muốn dùng dữ liệu hệ điều hành, playbook phải bảo đảm facts được thu thập:
+To use OS-level data, the playbook must ensure facts are gathered:
 
 ~~~yaml
-- name: Xác minh facts cần dùng trong template
+- name: Verify facts needed by template
   ansible.builtin.assert:
     that:
       - "'default_ipv4' in (ansible_facts | default({}))"
       - "'address' in (ansible_facts['default_ipv4'] | default({}))"
-    fail_msg: "Thiếu IPv4 fact phù hợp; kiểm tra gather_facts và cấu hình mạng"
+    fail_msg: "Missing suitable IPv4 fact; check gather_facts and network config"
 ~~~
 
-Nếu `gather_facts: false`, những facts này có thể không tồn tại hoặc còn từ cache cũ. Nếu dùng `gather_facts: true`, một host không có default IPv4 vẫn có thể thiếu khóa. Đặc biệt với tác vụ thay đổi mạng hoặc dùng cache, cần thu thập lại thông tin đủ mới trước khi quyết định.
+If `gather_facts: false`, these facts may be absent or stale from cache. Even with `gather_facts: true`, a host without a default IPv4 route can still lack the key. Especially after network changes or when caching is enabled, gather fresh facts before deciding.
 
-### Cần dữ liệu từ host khác?
+### Need Data from Another Host?
 
-Ví dụ `hostvars['db01.example.internal']` có thể chứa các biến inventory cho máy DB. Nhưng **OS/network facts** của DB không bảo đảm đã có nếu playbook chỉ chạy trên nhóm web. Nếu chỉ cần endpoint dịch vụ DB, thường tốt hơn là khai báo một biến như `db_endpoint` hoặc dùng service discovery, thay vì phụ thuộc vào một fact của host khác có thể chưa được gather.
+For example, `hostvars['db01.example.internal']` can hold inventory variables for the DB host. However, DB **OS/network facts** are not guaranteed to be populated if the playbook only runs against the web group. If you only need the DB service endpoint, declaring a variable like `db_endpoint` or using service discovery is usually better than depending on another host's potentially ungathered facts.
 
-## 9. Dữ liệu cấu trúc: an toàn khi sinh JSON/YAML
+## 9. Structured Data: Generating JSON/YAML Safely
 
-Khi template tạo ra JSON, YAML hoặc một ngôn ngữ cấu hình có quy tắc escape riêng, **không nên nối chuỗi một cách tùy tiện**.
+When a template produces JSON, YAML, or another configuration language with specific escaping rules, **do not concatenate strings arbitrarily**.
 
-Ví dụ template JSON:
+Example JSON template:
 
 ~~~jinja2
 {
@@ -420,33 +420,33 @@ Ví dụ template JSON:
 }
 ~~~
 
-Filter `to_json` kết xuất giá trị với cách quote/escape phù hợp JSON, giúp tránh lỗi nếu chuỗi có ký tự đặc biệt. Với YAML, có thể dùng `to_nice_yaml` hoặc filter phù hợp để tuần tự hóa cấu trúc dữ liệu, thay vì tự ghép indentation cho đối tượng lồng nhau.
+The `to_json` filter renders values with proper JSON quoting/escaping, preventing errors when strings contain special characters. For YAML, use `to_nice_yaml` or an appropriate serializer rather than manually indenting nested structures.
 
-Các filter này **chỉ bảo đảm cách biểu diễn dữ liệu**, không tự kiểm tra schema, miền giá trị hay ngữ nghĩa ứng dụng. Ví dụ cổng JSON vẫn cần là số nguyên hợp lệ, và một địa chỉ mạng vẫn phải thuộc phạm vi chấp nhận.
+These filters **only guarantee data representation**, not schema validity, value ranges, or application semantics. For example, a JSON port still needs to be a valid integer, and a network address must still fall within accepted bounds.
 
-Với cấu hình Nginx, shell hoặc INI, **escape của JSON không mặc nhiên thích hợp**. Filter `quote` được thiết kế cho ngữ cảnh trích dẫn shell, không phải “bộ lọc chống mọi loại injection”. Hãy dùng ràng buộc đầu vào phù hợp với cú pháp đích và validation thực sự của công cụ.
+For Nginx, shell, or INI configs, **JSON escaping is not automatically appropriate**. The `quote` filter is designed for shell quoting contexts, not as a "universal anti-injection filter". Enforce input constraints matching the target syntax and use real tool validation.
 
-### Khoảng trắng, thứ tự và newline
+### Whitespace, Ordering, and Newlines
 
-Jinja2 tạo văn bản, nên khoảng trắng và dấu xuống dòng cũng là nội dung. Một số parser chấp nhận whitespace tự do; một số định dạng như YAML hoặc Python lại nhạy với indentation.
+Jinja2 produces text, so whitespace and newlines are part of the output. Some parsers ignore free whitespace; formats like YAML or Python are indentation-sensitive.
 
-Các yếu tố cần kiểm soát:
+Factors to control:
 
-- `trim_blocks` và `lstrip_blocks` nếu cần điều chỉnh whitespace của template theo cách module hỗ trợ.
-- Các dấu `-{% ... %}`/`{% ... -%}` hoặc cú pháp trim Jinja2 khi cần tránh dòng trống thừa; sử dụng cẩn thận để không vô tình nối các dòng cấu hình.
-- Thứ tự phần tử: khi sinh file từ collection, cố gắng bảo đảm thứ tự ổn định để không tạo diff không cần thiết.
-- `newline_sequence` và encoding nếu dịch vụ đọc file yêu cầu chuẩn xuống dòng/encoding cụ thể.
+- `trim_blocks` and `lstrip_blocks` when template whitespace needs adjustment as supported by the module.
+- `-{% ... %}`/`{% ... -%}` or Jinja2 whitespace trimming when avoiding extra blank lines; use carefully so configuration lines are not accidentally joined.
+- Element ordering: when generating from collections, enforce stable ordering to avoid spurious diffs.
+- `newline_sequence` and encoding if the reading service requires a specific newline/encoding standard.
 
-Nên xem **nội dung file kết xuất** ở cả hai host mẫu, không chỉ nhìn template gốc.
+Inspect **the rendered file content** on at least two sample hosts, not just the source template.
 
-## 10. Bảo vệ secrets và tránh rò rỉ qua diff, backup
+## 10. Protecting Secrets and Preventing Leaks via Diff or Backups
 
-Template có thể chứa thông tin như password DB, token, private key hoặc khóa API. Đây là nhóm dữ liệu cần quy trình riêng.
+Templates may include DB passwords, tokens, private keys, or API keys. This class of data requires dedicated handling.
 
-Ví dụ một task chứa cấu hình bí mật:
+Example task containing sensitive configuration:
 
 ~~~yaml
-- name: Sinh file credentials chỉ dành cho dịch vụ
+- name: Generate service-only credentials file
   ansible.builtin.template:
     src: templates/credentials.ini.j2
     dest: /etc/myapp/credentials.ini
@@ -458,98 +458,98 @@ Ví dụ một task chứa cấu hình bí mật:
   become: true
 ~~~
 
-Đây là minh họa cú pháp; `credentials.ini.j2` phải do người quản trị tạo và chứa các trường ứng dụng thật sự cần. Bí mật nên được lấy từ **Ansible Vault hoặc secret manager phù hợp**, với phân quyền rõ ràng cho người/máy có quyền giải mã.
+This illustrates syntax; `credentials.ini.j2` must be authored by the administrator with the fields the application actually requires. Secrets should come from **Ansible Vault or an appropriate secrets manager**, with clear access control over who/which machines can decrypt.
 
-Các điểm quan trọng:
+Key points:
 
-1. **`no_log: true` giảm rủi ro hiện secret trong output của task**, nhưng không bảo vệ secret khỏi mọi nơi khác: file đích, các bản backup trước đó, nhật ký ứng dụng hay người có quyền root vẫn cần được quản lý.
-2. **`--diff` có thể hiển thị nội dung cấu hình** nếu không có kiểm soát phù hợp. Với file chứa secret, cần chính sách ghi log và cách chạy check/diff riêng.
-3. **`backup: true` có thể giữ lại secret cũ** trong file backup trên managed node. Đừng mặc định bật backup cho file chứa mật khẩu.
-4. Template có thể được kết xuất ở control node, nên quyền truy cập máy điều khiển, bộ nhớ, workspace và đầu ra công cụ cũng quan trọng.
-5. Không lưu secret thật trực tiếp trong file `group_vars`/`host_vars` dạng plaintext trong Git. Vault mã hóa dữ liệu khi lưu, nhưng không thay thế vòng đời khóa và cơ chế cấp quyền.
+1. **`no_log: true` reduces risk of secrets appearing in task output**, yet does not protect secrets elsewhere: the destination file, prior backups, application logs, or root-privileged users still require management.
+2. **`--diff` can display configuration content** unless controlled. For secret-bearing files, apply dedicated logging policies and check/diff execution rules.
+3. **`backup: true` can retain old secrets** in backup files on managed nodes. Do not enable backups by default for password files.
+4. Templates may be rendered on the control node, so controller access controls, memory, workspace, and tool output matter too.
+5. Never store real secrets in plaintext `group_vars`/`host_vars` files in Git. Vault encrypts data at rest, but does not replace key lifecycle and authorization controls.
 
-Nếu template lấy dữ liệu không đáng tin cậy từ API, biến pipeline hoặc nguồn bên ngoài, phải kiểm tra giá trị trước khi nhúng vào ngôn ngữ cấu hình. Mặc định Jinja2 trong `ansible.builtin.template` dành cho cấu hình văn bản, **không phải cơ chế HTML auto-escape** hoặc công cụ chống injection cho mọi định dạng.
+If a template consumes untrusted data from APIs, pipeline variables, or external sources, validate values before embedding them into configuration syntax. By default, Jinja2 in `ansible.builtin.template` targets plain-text configs, **not HTML auto-escaping** or injection protection for every format.
 
-## 11. Xem trước, triển khai canary và xác minh thực tế
+## 11. Previewing, Canary Deployment, and Real Verification
 
-Một trình tự vận hành thường dùng:
+A common operational sequence:
 
-1. **Xác nhận phạm vi:** inventory, group, host vars và `--limit` có đúng mục tiêu không?
-2. **Xác nhận biến:** tên server, cổng, trạng thái feature flag và các biến bắt buộc có giá trị hợp lệ không?
-3. **Kiểm tra cú pháp playbook:** chạy `--syntax-check`, hiểu rằng bước này không render đầy đủ mọi template theo host.
-4. **Xem thay đổi dự kiến:** dùng `--check --diff` trên một host được phép, đọc cả nội dung được kết xuất và metadata.
-5. **Triển khai thử:** áp dụng trên canary; kiểm tra việc validate, handler reload và endpoint.
-6. **Mở rộng có kiểm soát:** sau khi canary đạt tiêu chí, cập nhật các host còn lại và kiểm tra trạng thái hệ thống.
+1. **Confirm scope:** do inventory, groups, host vars, and `--limit` match the target?
+2. **Validate variables:** are server names, ports, feature flags, and required variables valid?
+3. **Check playbook syntax:** run `--syntax-check`, understanding it does not fully render every per-host template.
+4. **Preview expected changes:** use `--check --diff` on an authorized host, reviewing both rendered content and metadata.
+5. **Canary deployment:** apply on a canary; inspect validation, handler reload, and endpoint health.
+6. **Controlled rollout:** once the canary meets criteria, update remaining hosts and check system health.
 
-Lệnh minh họa:
+Illustrative commands:
 
 ~~~bash
-# Xem đúng những host trong đợt triển khai
+# Check exact hosts in the deployment batch
 ansible-playbook -i inventory.ini deploy-nginx.yml \
   --limit 'web01.example.internal' --list-hosts
 
-# Kiểm tra cú pháp ở mức playbook
+# Check playbook-level syntax
 ansible-playbook -i inventory.ini deploy-nginx.yml \
   --syntax-check
 
-# Đánh giá thay đổi dự kiến trên máy canary
+# Evaluate predicted changes on canary machine
 ansible-playbook -i inventory.ini deploy-nginx.yml \
   --limit 'web01.example.internal' --check --diff
 
-# Chạy thật sau khi được phép
+# Execute for real after approval
 ansible-playbook -i inventory.ini deploy-nginx.yml \
   --limit 'web01.example.internal'
 ~~~
 
-`--check` mô phỏng thay đổi trong giới hạn module; không bảo đảm tất cả tác vụ hoặc ứng dụng sẽ hoạt động giống run thật. Ví dụ, nếu package Nginx chưa được cài, check mode có thể **dự đoán** cài package mà không có binary `nginx` để chạy `validate`, khiến dự đoán/validation không giống một lần chạy thật sau khi package đã cài. Cần phân biệt lỗi do giới hạn mô phỏng với lỗi thật của cấu hình.
+`--check` simulates changes within module limits; it does not guarantee all tasks or applications will behave identically in a real run. For example, if the Nginx package is not yet installed, check mode may **predict** installing the package without an actual `nginx` binary present to run `validate`, making check/validation differ from a real run once the package is installed. Distinguish simulation limitations from genuine configuration errors.
 
-Sau khi triển khai:
+After deployment:
 
 ~~~bash
-# Chạy từ control node, không tự động bảo đảm HTTP được truy cập từ bên ngoài
+# Run from control node; does not automatically prove external HTTP reachability
 ansible -i inventory.ini 'web' \
   --limit 'web01.example.internal' \
   -m ansible.builtin.command \
   -a '/usr/sbin/nginx -t'
 ~~~
 
-Lệnh trên có thể cần quyền đọc các file cấu hình và file log liên quan; thêm `-b` nếu chính sách vận hành yêu cầu và tài khoản được phép. Kết quả kiểm tra cú pháp không thay thế kiểm tra trạng thái dịch vụ và HTTP trên đường truy cập thật của người dùng.
+The command above may need permission to read relevant config and log files; add `-b` if operational policy requires it and the account is authorized. Passing syntax checks does not replace checking service status and HTTP along the real user request path.
 
-### Ý nghĩa `PLAY RECAP`
+### Meaning of `PLAY RECAP`
 
-Một lần chạy có thể báo:
+A run might report:
 
 ~~~text
 PLAY RECAP ************************************************************
 web01.example.internal : ok=7 changed=2 unreachable=0 failed=0 skipped=0 rescued=0 ignored=0
 ~~~
 
-Đây chỉ là **ví dụ minh họa**. `changed=2` không có nghĩa có hai host hay hai file đã được cập nhật; nó đếm kết quả task mà Ansible báo thay đổi. `failed=0` không chứng minh cấu hình đã thỏa mãn mọi yêu cầu nghiệp vụ. Bước hậu kiểm `uri`, điều kiện trạng thái ứng dụng và giám sát sau triển khai vẫn cần thiết.
+This is **purely illustrative**. `changed=2` does not mean two hosts or two files were updated; it counts task results that Ansible reported as changed. `failed=0` does not prove the configuration satisfies every business requirement. Post-checks via `uri`, application state checks, and post-deployment monitoring remain necessary.
 
-Khi chạy lại với cùng biến và nội dung template, task `template` thường báo `ok` nếu file đích đã khớp về nội dung và thuộc tính được quản lý. Đó là một biểu hiện **idempotence**. Nếu mọi lần chạy đều `changed` dù không đổi yêu cầu, hãy kiểm tra biến có giá trị không ổn định, thứ tự danh sách, dấu xuống dòng hoặc những nội dung được sinh từ thời gian/ngẫu nhiên.
+When rerunning with identical variables and template content, a `template` task typically reports `ok` if the destination file already matches in content and managed attributes. That demonstrates **idempotence**. If every run reports `changed` despite no change in requirements, inspect unstable variables, list ordering, line endings, or content generated from timestamps/randomness.
 
-## 12. Những lỗi thường gặp
+## 12. Common Errors
 
-| Dấu hiệu | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| `Could not find or access ...` với `src` | Sai đường dẫn template, vai trò role hoặc cách Ansible tìm file trên controller | Kiểm tra vị trí `templates/` và đường dẫn `src` |
-| Template lỗi `'variable' is undefined` | Biến chưa được khai báo hoặc sai tên | Kiểm tra group_vars/host_vars, dùng `assert`/`mandatory` |
-| Hai host nhận cùng nội dung ngoài ý muốn | Host vars không nạp, cấu hình chung bị ghi đè bởi `-e`/nguồn khác | Xem inventory hostname và biến có hiệu lực |
-| File đích có owner/mode sai | Thiếu quyền `become`, `mode` sai kiểu hoặc cấu hình bị chồng | Đặt owner/group/mode rõ, kiểm tra quyền |
-| Nginx không nhận cấu hình | File sinh sai cú pháp hoặc `server_name`/`listen` không hợp lệ | Dùng `validate`, kiểm tra Nginx thật và hồi phục theo quy trình |
-| File thay đổi nhưng ứng dụng dùng cấu hình cũ | Handler chưa được gọi, chưa flush hoặc reload thất bại | Kiểm tra `notify`, handler và hậu kiểm sau reload |
-| Template luôn báo `changed` | Dữ liệu thay đổi mỗi lượt, thứ tự không ổn định, whitespace/dấu xuống dòng biến động | Tránh đưa timestamp ngẫu nhiên, chuẩn hóa đầu vào và xem diff |
-| `--check` không cho kết quả giống run thật | Module hoặc công cụ validation cần tài nguyên được tạo khi chạy thật | Hiểu giới hạn check mode, thử canary thật theo quy trình |
-| `--diff`/backup làm lộ secret | Nội dung file nhạy cảm bị in ra log hoặc lưu trong bản sao | Dùng `no_log`, quyền file, Vault và chính sách backup/log phù hợp |
-| Template dùng `ansible_facts[...]` nhưng thiếu dữ liệu | Tắt gather, facts thiếu/cũ hoặc máy không có fact đó | Thu thập/kiểm tra facts cần thiết trước khi render |
-| Endpoint vẫn lỗi dù `validate` báo OK | Kiểm tra cú pháp thành công nhưng service chưa reload hoặc ứng dụng phía sau lỗi | Hậu kiểm HTTP, service, phụ thuộc và đường truy cập thật |
+| `Could not find or access ...` on `src` | Wrong template path, role layout, or controller search path | Check `templates/` location and `src` path |
+| Template error `'variable' is undefined` | Variable undeclared or misspelled | Check `group_vars`/`host_vars`, use `assert`/`mandatory` |
+| Two hosts unexpectedly get identical content | `host_vars` not loaded; shared value overridden by `-e`/other source | Check inventory hostname and effective variables |
+| Destination file has wrong owner/mode | Missing `become`, wrong `mode` type, or conflicting config | Set owner/group/mode explicitly; check privileges |
+| Nginx rejects configuration | Rendered file has syntax error or invalid `server_name`/`listen` | Use `validate`, inspect real Nginx, recover per procedure |
+| File changed but app uses old config | Handler not notified, not flushed, or reload failed | Check `notify`, handler, and post-reload verification |
+| Template always reports `changed` | Input data changes each run, unstable ordering, fluctuating whitespace/newlines | Avoid random timestamps, normalize inputs, inspect diff |
+| `--check` results differ from real run | Module or validator requires resources created during real run | Understand check mode limits; run controlled canary |
+| `--diff`/backup exposes secrets | Sensitive file contents printed to logs or saved in backup | Use `no_log`, file permissions, Vault, and backup/log policies |
+| Template uses `ansible_facts[...]` but lacks data | Gathering disabled, facts missing/stale, or host lacks that fact | Gather/verify needed facts before rendering |
+| Endpoint still fails even though `validate` passed | Syntax check succeeded, yet service not reloaded or backend app broken | Post-verify HTTP, service, dependencies, and real path |
 
-### Template trong role
+### Templates in Roles
 
-Khi tổ chức lại thành role, có thể đặt template ở `roles/web_server/templates/nginx.conf.j2` và task ở `roles/web_server/tasks/main.yml`:
+When refactoring into a role, place the template at `roles/web_server/templates/nginx.conf.j2` and the task in `roles/web_server/tasks/main.yml`:
 
 ~~~yaml
-- name: Kết xuất cấu hình Nginx từ role
+- name: Render Nginx configuration from role
   ansible.builtin.template:
     src: nginx.conf.j2
     dest: /etc/nginx/nginx.conf
@@ -560,13 +560,13 @@ Khi tổ chức lại thành role, có thể đặt template ở `roles/web_serv
   notify: Reload Nginx
 ~~~
 
-Trong role, đường dẫn `src: nginx.conf.j2` thường được tìm trong thư mục `templates/` của role theo cơ chế tìm kiếm của Ansible. Các giá trị mặc định có thể đặt trong `roles/web_server/defaults/main.yml` để người dùng role ghi đè theo inventory. Nếu role có handler, handler phải tồn tại và được nạp để tên trong `notify` khớp.
+Inside a role, `src: nginx.conf.j2` is normally resolved in the role's `templates/` directory via Ansible's search path. Default values can live in `roles/web_server/defaults/main.yml` for role users to override in inventory. If the role uses handlers, the handler must exist and be loaded so the name in `notify` matches.
 
-## 13. Bài tập thực hành và tự kiểm tra
+## 13. Practice Exercises and Self-Check
 
-### Bài tập A — Dự đoán nội dung theo host
+### Exercise A — Predict Per-Host Output
 
-Cho template:
+Given template:
 
 ~~~jinja2
 [server]
@@ -575,39 +575,39 @@ port = {{ app_port }}
 environment = {{ app_environment | default('development') }}
 ~~~
 
-Inventory có hai host; `group_vars/web.yml` khai báo:
+Inventory has two hosts; `group_vars/web.yml` declares:
 
 ~~~yaml
 app_port: 8080
 app_environment: staging
 ~~~
 
-`host_vars/web02.example.internal.yml` ghi đè:
+`host_vars/web02.example.internal.yml` overrides:
 
 ~~~yaml
 app_port: 8082
 ~~~
 
-**Câu hỏi:** Hai host `web01.example.internal` và `web02.example.internal` nhận nội dung khác nhau ở đâu?
+**Question:** Where does the rendered content differ between `web01.example.internal` and `web02.example.internal`?
 
-**Gợi ý:** `name` là inventory hostname tương ứng. `port` của `web01` là 8080, của `web02` là 8082. `environment` trên cả hai là staging do nhóm đã cung cấp biến, nên `default('development')` không được dùng.
+**Hint:** `name` matches each inventory hostname. `port` is 8080 for `web01` and 8082 for `web02`. `environment` is staging on both because the group provides the variable, so `default('development')` is not used.
 
-### Bài tập B — Chọn cách quản lý file
+### Exercise B — Choose the File Management Approach
 
-Với từng mục tiêu, chọn một phương án và giải thích:
+For each goal, select an approach and explain why:
 
-1. Chép file chứng chỉ CA công khai giống hệt đến 30 máy.
-2. Tạo `nginx.conf` dùng `listen` và `server_name` riêng cho từng host.
-3. Bảo đảm thư mục `/opt/catalog` có mode `0755`.
-4. Bảo vệ file chứa API token, chỉ user root được đọc.
-5. Nginx phải được reload khi nội dung cấu hình thực sự thay đổi.
+1. Copy an identical public CA certificate file to 30 machines.
+2. Create `nginx.conf` using per-host `listen` and `server_name`.
+3. Ensure `/opt/catalog` directory has mode `0755`.
+4. Protect a file containing an API token so only root can read it.
+5. Nginx must reload only when configuration content actually changes.
 
-**Gợi ý:** (1) `copy`; (2) `template`; (3) `file`; (4) template kết hợp nguồn bí mật được bảo vệ, mode `0600`, `no_log` và chính sách backup; (5) `template` với `notify` đến handler reload, kèm validation và hậu kiểm.
+**Hint:** (1) `copy`; (2) `template`; (3) `file`; (4) template combined with protected secret source, mode `0600`, `no_log`, and backup policy; (5) `template` with `notify` to a reload handler, plus validation and post-verification.
 
-### Bài tập C — Tìm vấn đề trong playbook
+### Exercise C — Spot Issues in a Playbook
 
 ~~~yaml
-- name: Sinh file cấu hình ứng dụng
+- name: Generate application config file
   ansible.builtin.template:
     src: templates/app.conf.j2
     dest: /etc/myapp/app.conf
@@ -615,19 +615,19 @@ Với từng mục tiêu, chọn một phương án và giải thích:
   notify: Reload myapp
 ~~~
 
-**Câu hỏi:** Có những điểm nào nên kiểm tra trước khi áp dụng production?
+**Question:** What should be checked before applying this in production?
 
-**Gợi ý:** `mode: 644` không được quote theo cách khuyến nghị; cần xác minh owner/group, quyền nâng cấp, biến bắt buộc, nội dung đã được kiểm tra bởi công cụ ứng dụng nếu có, handler `Reload myapp` tồn tại và có hậu kiểm. Nếu cấu hình chứa secret, `mode "0644"` cũng có thể quá rộng; cần chính sách bảo mật riêng.
+**Hint:** `mode: 644` is not quoted as recommended; verify owner/group, privilege escalation, required variables, content validation via application tooling if available, existence of the `Reload myapp` handler, and post-verification. If the config holds secrets, `mode "0644"` may also be too broad; apply a dedicated security policy.
 
-### Câu hỏi tổng hợp
+### Review Questions
 
-1. `src` và `dest` của `ansible.builtin.template` nằm ở máy nào?
-2. Vì sao `inventory_hostname` có thể khác `ansible_host` và hostname do OS báo?
-3. Vì sao `validate: "/usr/sbin/nginx -t -c %s"` không phù hợp với mọi fragment Nginx?
-4. Tại sao phải gọi `meta: flush_handlers` trước hậu kiểm trong ví dụ có handler?
-5. Có thể kết luận file chứa secret an toàn chỉ vì task dùng `no_log` không? Vì sao?
-6. Nếu `--check --diff` không báo lỗi, điều đó đã chứng minh run thật và ứng dụng sẽ hoạt động đúng chưa?
+1. On which machines do `src` and `dest` of `ansible.builtin.template` reside?
+2. Why can `inventory_hostname` differ from `ansible_host` and the OS-reported hostname?
+3. Why is `validate: "/usr/sbin/nginx -t -c %s"` not suitable for every Nginx fragment?
+4. Why call `meta: flush_handlers` before post-verification in an example with handlers?
+5. Can you conclude a secret-bearing file is safe simply because the task uses `no_log`? Why or why not?
+6. If `--check --diff` reports no errors, does that prove the real run and application will work properly?
 
-**Gợi ý trả lời:** (1) `src` trên control node, `dest` trên managed node. (2) Chúng có nguồn và chức năng khác nhau: định danh inventory, địa chỉ kết nối, thông tin OS. (3) Lệnh yêu cầu một config hoàn chỉnh; fragment có thể cần ngữ cảnh bao quanh. (4) Để áp reload trước khi gọi endpoint. (5) Không; quyền file, backup, logs, secret source và người có quyền truy cập vẫn quan trọng. (6) Chưa; check mode có giới hạn và phải hậu kiểm sau run thật.
+**Answer hints:** (1) `src` on control node, `dest` on managed node. (2) They have distinct sources and roles: inventory identifier, connection address, OS info. (3) The command expects a complete config; a fragment may need surrounding context. (4) To apply the reload before calling the endpoint. (5) No; file permissions, backups, logs, secret sources, and authorized access still matter. (6) No; check mode has limitations and post-verification after the real run is essential.
 
-**Ghi nhớ:** Dùng **một template chung với biến đúng cho từng host**, kiểm tra đầu vào trước khi kết xuất, quản lý owner/group/mode rõ ràng, validate cấu hình, chỉ reload khi có thay đổi và hậu kiểm trên đúng máy được chọn. Đây là cách biến template Jinja2 thành quy trình quản lý cấu hình có thể lặp lại và kiểm soát được bằng Ansible.
+**Takeaway:** Use **one shared template with the right variables per host**, validate inputs before rendering, manage owner/group/mode explicitly, validate configurations, reload only on change, and post-verify on the exact selected hosts. That turns Jinja2 templates into a repeatable, controllable configuration management workflow in Ansible.

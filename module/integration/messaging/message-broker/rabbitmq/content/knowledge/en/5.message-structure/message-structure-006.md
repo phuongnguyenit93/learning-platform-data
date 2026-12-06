@@ -1,25 +1,25 @@
-# `deliveryMode` và ý nghĩa lưu bền của thông điệp trong RabbitMQ
+# `deliveryMode` and Message Persistence Semantics in RabbitMQ
 
-## 1. Bối cảnh: đã gửi thông điệp, nhưng khi broker khởi động lại thì sao?
+## 1. Context: Message Sent—What Happens If the Broker Restarts?
 
-Trong hệ thống nhắn tin bất đồng bộ với RabbitMQ, dịch vụ đặt hàng phát sự kiện `OrderCreated` qua exchange, broker định tuyến vào queue, sau đó consumer xử lý và xác nhận. Giả sử consumer chưa kịp nhận thì RabbitMQ bị khởi động lại: **thông điệp có còn trong queue hay không?**
+In an asynchronous messaging system using RabbitMQ, the order service emits an `OrderCreated` event through an exchange, the broker routes it into a queue, and a consumer later processes and acknowledges it. Suppose the consumer has not received it yet when RabbitMQ restarts: **will the message still be in the queue?**
 
-Câu trả lời phụ thuộc vào nhiều yếu tố, trong đó có **`deliveryMode` của từng message**, thuộc tính **`durable` và loại queue**, cơ chế lưu trữ của broker, **publisher confirms**, chính sách hết hạn/giới hạn queue và loại sự cố xảy ra.
+The answer depends on multiple factors, including **per-message `deliveryMode`**, queue **`durable` property and queue type**, broker storage mechanisms, **publisher confirms**, expiration/queue-limit policies, and the type of failure that occurred.
 
-`deliveryMode` là một **basic property của message** trong AMQP 0-9-1, được publisher cung cấp khi gửi. Nó cho broker biết message thuộc chế độ **non-persistent** hay **persistent**. Đây là thuộc tính của **mỗi thông điệp**, không phải cờ để chuyển một exchange hoặc queue thành bền vững.
+`deliveryMode` is a **message basic property** in AMQP 0-9-1, supplied by the publisher when sending. It tells the broker whether a message belongs to **non-persistent** or **persistent** mode. It is a **per-message** attribute, not a flag that turns an exchange or queue into a durable resource.
 
-Mục tiêu của bài:
+Lesson objectives:
 
-1. Phân biệt `deliveryMode=1` và `deliveryMode=2`.
-2. Hiểu quan hệ giữa persistent message, durable queue, durable exchange và binding.
-3. Nhận biết phạm vi bảo đảm của publisher confirms và consumer acknowledgements.
-4. Hiểu khác biệt liên quan đến classic queue và quorum queue.
-5. Thiết lập delivery mode bằng RabbitMQ Java Client và Spring AMQP.
-6. Thực hành kiểm chứng, phân tích các cửa sổ mất/trùng message và lựa chọn cấu hình phù hợp.
+1. Distinguish `deliveryMode=1` and `deliveryMode=2`.
+2. Understand the relationship between persistent messages, durable queues, durable exchanges, and bindings.
+3. Recognize the guarantee boundaries of publisher confirms and consumer acknowledgements.
+4. Understand differences between classic queues and quorum queues.
+5. Configure delivery mode with RabbitMQ Java Client and Spring AMQP.
+6. Practice verification, analyze message loss/duplication windows, and select suitable configurations.
 
-## 2. `deliveryMode` nằm ở đâu trong một message?
+## 2. Where Does `deliveryMode` Live in a Message?
 
-### 2.1. Một lần publish gồm những gì?
+### 2.1. What Makes Up a Publish Operation?
 
 ```mermaid
 flowchart LR
@@ -30,21 +30,21 @@ flowchart LR
     C["Consumer"]
     P -->|"basic.publish<br/>routing key=orders.created"| M
     M --> X
-    X -->|"binding khớp"| Q
+    X -->|"matching binding"| Q
     Q -->|"basic.deliver"| C
 ```
 
-Thông tin khi publish có thể được chia thành:
+Information at publish time can be divided into:
 
-| Phần | Ví dụ | Vai trò |
+| Part | Example | Role |
 |---|---|---|
-| **Exchange name** | `orders.events` | Chỉ ra exchange đã tồn tại mà publisher gửi tới. |
-| **Routing key** | `orders.created` | Được exchange đối chiếu với binding để chọn queue. |
-| **Message body** | JSON chứa `orderId`, `eventId` | Payload nghiệp vụ; broker không tự diễn giải JSON. |
-| **Basic properties** | `deliveryMode`, `contentType`, `messageId`, `expiration` | Metadata của **từng message**, trong đó có yêu cầu lưu bền. |
-| **Queue declaration** | `durable=true`, `x-queue-type=classic` hoặc `quorum` | Cấu hình tài nguyên queue, tồn tại độc lập với message. |
+| **Exchange name** | `orders.events` | Specifies the existing exchange to which the publisher sends. |
+| **Routing key** | `orders.created` | Matched against bindings by the exchange to select queues. |
+| **Message body** | JSON containing `orderId`, `eventId` | Business payload; the broker does not interpret JSON automatically. |
+| **Basic properties** | `deliveryMode`, `contentType`, `messageId`, `expiration` | **Per-message** metadata, including the persistence request. |
+| **Queue declaration** | `durable=true`, `x-queue-type=classic` or `quorum` | Queue resource configuration, existing independently of messages. |
 
-Ví dụ body JSON:
+Example JSON body:
 
 ```json
 {
@@ -56,16 +56,16 @@ Ví dụ body JSON:
 }
 ```
 
-Giá trị `deliveryMode` **không nằm trong JSON trên**. Bạn có thể ghi trường tên `deliveryMode` vào JSON, nhưng RabbitMQ sẽ coi đó là dữ liệu ứng dụng, không tự dùng để quyết định lưu bền. Phải truyền nó qua **AMQP BasicProperties** hoặc API tương đương của framework.
+The `deliveryMode` value **does not live inside the JSON above**. You could add a JSON field named `deliveryMode`, but RabbitMQ treats it as opaque application data and will not use it to decide persistence. It must be passed via **AMQP `BasicProperties`** or the framework's equivalent API.
 
-### 2.2. Hai giá trị quan trọng trong AMQP 0-9-1
+### 2.2. Two Key Values in AMQP 0-9-1
 
-| `deliveryMode` | Tên thường dùng | Ý nghĩa đối với RabbitMQ |
+| `deliveryMode` | Common Name | Meaning to RabbitMQ |
 |---|---|---|
-| `1` | **Non-persistent / transient** | Message không yêu cầu chế độ lưu bền theo delivery mode. Với classic queue, không được dựa vào message này để phục hồi qua broker restart. |
-| `2` | **Persistent** | Publisher yêu cầu broker xử lý message theo chế độ persistent; trong **durable classic queue**, đây là điều kiện thiết yếu để message có thể được phục hồi sau restart. |
+| `1` | **Non-persistent / transient** | The message does not request persistent storage via delivery mode. On classic queues, do not rely on this message surviving a broker restart. |
+| `2` | **Persistent** | Publisher requests the broker handle the message in persistent mode; in a **durable classic queue**, this is an essential condition for potential recovery after restart. |
 
-Trong Java Client, cách ghi là:
+In Java Client, you write it as:
 
 ```java
 AMQP.BasicProperties persistentProperties =
@@ -76,15 +76,15 @@ AMQP.BasicProperties persistentProperties =
         .build();
 ```
 
-Khi `deliveryMode` không được đặt, đừng mặc định suy luận message đã persistent. Trong mô hình AMQP 0-9-1, message không được đánh dấu persistent thường được xử lý như non-persistent. Một số framework có **giá trị mặc định riêng** (ví dụ Spring AMQP thường dùng persistent delivery mode trong `MessageProperties`); hãy kiểm tra message properties thực tế thay vì suy từ payload hoặc tên queue.
+When `deliveryMode` is unset, do not assume the message is persistent. In the AMQP 0-9-1 model, a message not marked persistent is typically treated as non-persistent. Some frameworks have **their own defaults** (for instance, Spring AMQP's `MessageProperties` typically defaults to persistent delivery mode); verify actual message properties rather than inferring from payload or queue name.
 
-**Persistent không có nghĩa message được ghi vào đĩa ngay tại thời điểm lệnh `basic.publish` ở client trả về.** Quá trình nhận và ghi/nhân bản message diễn ra bất đồng bộ; publisher cần cơ chế xác nhận để biết broker đã nhận trách nhiệm với lần publish.
+**Persistent does not mean the message is flushed to disk the instant `basic.publish` returns on the client.** Receiving and persisting/replicating the message occur asynchronously; the publisher needs a confirmation mechanism to know the broker accepted responsibility for the publish.
 
-## 3. Durable queue khác persistent message như thế nào?
+## 3. How Does a Durable Queue Differ from a Persistent Message?
 
-### 3.1. `durable` là thuộc tính của topology
+### 3.1. `durable` Is a Topology Property
 
-Khi khai báo queue:
+When declaring a queue:
 
 ```java
 channel.queueDeclare(
@@ -96,24 +96,24 @@ channel.queueDeclare(
 );
 ```
 
-`durable=true` cho biết **định nghĩa queue** cần được giữ qua lần khởi động lại broker. Nhưng message trong queue có còn được phục hồi hay không còn tùy `deliveryMode`, loại queue và quá trình broker xác nhận đã chấp nhận message.
+`durable=true` indicates that the **queue definition** should survive a broker restart. Whether messages inside that queue are recovered also depends on `deliveryMode`, queue type, and whether the broker confirmed accepting the message.
 
-Exchange cũng có thể khai báo `durable=true`. Durable exchange và các binding bền vững phù hợp giúp **đường định tuyến** tồn tại sau restart; nó **không thay thế** persistence của message. Một message đi qua durable exchange nhưng được gửi tới một non-durable queue vẫn không thể dựa vào queue đó để phục hồi sau restart.
+Exchanges can also be declared `durable=true`. A durable exchange and durable bindings preserve **routing paths** across restarts; they **do not replace** message persistence. A message routed through a durable exchange into a non-durable queue still cannot rely on that queue to survive a restart.
 
-### 3.2. Ma trận nền tảng cho classic queue
+### 3.2. Baseline Matrix for Classic Queues
 
-Giả sử message chưa bị consumer ack, chưa hết TTL, chưa bị purge/drop và không có lỗi lưu trữ ngoài phạm vi thiết kế:
+Assuming the message has not been acked by a consumer, has not expired via TTL, has not been purged/dropped, and no out-of-scope storage failure occurred:
 
-| Queue | Message | Sau broker restart, nên kỳ vọng gì? |
+| Queue | Message | What to Expect After Broker Restart? |
 |---|---|---|
-| **Non-durable classic** | `deliveryMode=1` | Queue không được giữ như tài nguyên durable; message không thể được xem là bền vững. |
-| **Non-durable classic** | `deliveryMode=2` | Chỉ message persistent **không cứu được** queue non-durable khỏi bị mất khi restart. |
-| **Durable classic** | `deliveryMode=1` | Định nghĩa queue được giữ, nhưng message transient **không được bảo đảm phục hồi** qua restart. |
-| **Durable classic** | `deliveryMode=2` | Kết hợp cần thiết để RabbitMQ có thể phục hồi message từ lưu trữ bền vững; cần publisher confirms và phải xét cả lỗi đĩa/nút. |
+| **Non-durable classic** | `deliveryMode=1` | Queue is not retained as a durable resource; message cannot be considered persistent. |
+| **Non-durable classic** | `deliveryMode=2` | A persistent message alone **cannot save** a non-durable queue from disappearing on restart. |
+| **Durable classic** | `deliveryMode=1` | Queue definition survives, yet transient messages **are not guaranteed to recover** across restarts. |
+| **Durable classic** | `deliveryMode=2` | Required combination for RabbitMQ to recover messages from durable storage; requires publisher confirms and consideration of disk/node failures. |
 
-Ma trận này mô tả **classic queue**, không áp dụng máy móc cho quorum queue. Message non-persistent vẫn có thể được broker **ghi ra đĩa tạm thời như chi tiết triển khai** để quản lý bộ nhớ. Việc nhìn thấy dữ liệu trên đĩa **không biến** nó thành message có cam kết phục hồi qua restart.
+This matrix describes **classic queues** and does not apply mechanically to quorum queues. Non-persistent messages may still be **temporarily paged to disk as an implementation detail** for memory management. Seeing data on disk **does not turn** a transient message into one guaranteed to recover across a restart.
 
-### 3.3. Cấu hình bền vững thông dụng
+### 3.3. Common Durable Setup
 
 ```text
 Durable exchange:  orders.events      (direct/topic)
@@ -124,15 +124,15 @@ Publisher:         publisher confirms enabled
 Consumer:          manual ack after successful processing
 ```
 
-Kết hợp này nhằm bảo đảm **đường publisher → broker → queue → consumer** có đủ cơ chế để xử lý sự cố thông thường. Nó vẫn chưa hứa hẹn *exactly-once business execution*: publisher có thể retry và sinh bản trùng; consumer có thể commit xong nhưng ack bị thất lạc, dẫn đến redelivery.
+This combination equips the **publisher → broker → queue → consumer** path with mechanisms to handle common failures. Still, it does not promise *exactly-once business execution*: publishers can retry and create duplicates; consumers can commit work while an ack gets lost, triggering redelivery.
 
-## 4. Vai trò của publisher confirms khi cần lưu bền
+## 4. Role of Publisher Confirms When Persistence Matters
 
-### 4.1. `basic.publish` trả về chưa nói lên điều gì?
+### 4.1. What Does `basic.publish` Returning Not Tell You?
 
-Trong RabbitMQ Java Client, việc gọi `channel.basicPublish(...)` thành công thường chỉ cho thấy phía client đã gửi khung giao thức vào đường truyền; không đồng nghĩa broker đã lưu message bền vững hoặc định tuyến thành công đến queue mong muốn.
+In RabbitMQ Java Client, a successful `channel.basicPublish(...)` call normally only indicates that the client wrote protocol frames onto the network connection; it does not mean the broker durably stored the message or routed it to the intended queue.
 
-**Publisher confirms** là cơ chế broker phản hồi `basic.ack`/`basic.nack` ở **channel publish** để publisher biết broker đã nhận trách nhiệm theo semantics của queue/exchange. Với durable classic queue và persistent message, confirm thành công được broker phát khi điều kiện lưu bền liên quan được đáp ứng. Với quorum queue, confirm gắn với cơ chế chấp nhận/nhân bản của quorum. Confirm không phụ thuộc vào việc consumer đã xử lý xong hay chưa.
+**Publisher confirms** are the mechanism where the broker replies with `basic.ack`/`basic.nack` on the **publishing channel** so the publisher knows the broker accepted responsibility per queue/exchange semantics. For durable classic queues with persistent messages, a successful confirm is emitted once relevant durability conditions are met. For quorum queues, confirm corresponds to quorum acceptance/replication. Confirms are independent of whether a consumer has finished processing.
 
 ```mermaid
 sequenceDiagram
@@ -142,40 +142,40 @@ sequenceDiagram
     participant Q as Durable queue
     participant C as Consumer
     P->>B: basic.publish(deliveryMode=2)
-    B->>Q: Định tuyến / ghi nhận persistent message
+    B->>Q: Route / persist message
     B-->>P: publisher basic.ack (confirm)
     Q-->>C: basic.deliver
-    C->>C: Xử lý và commit nghiệp vụ
+    C->>C: Process and commit business work
     C-->>B: consumer basic.ack
 ```
 
-Thứ tự broker gửi publisher confirm và thực hiện delivery **có thể xen kẽ**. Sơ đồ chỉ nhấn mạnh **hai loại acknowledgement độc lập**:
+Broker publisher confirms and message deliveries **can interleave**. The diagram emphasizes **two independent acknowledgements**:
 
-- **Publisher confirm:** broker ↔ publisher, xác nhận trách nhiệm nhận message.
-- **Consumer acknowledgement:** consumer ↔ broker, xác nhận một delivery đã xử lý, từ đó broker có thể loại message khỏi queue.
+- **Publisher confirm:** broker ↔ publisher, confirming responsibility for accepting the message.
+- **Consumer acknowledgement:** consumer ↔ broker, confirming a delivery was processed so the broker can remove the message from the queue.
 
-### 4.2. Confirm không thay thế phát hiện message không được route
+### 4.2. Confirms Do Not Replace Unroutable Detection
 
-Nếu publisher publish vào exchange có tồn tại nhưng routing key không khớp binding nào, broker có thể **confirm `ack` dù không có queue đích**. Khi cần phát hiện tình huống này, sử dụng `mandatory=true` và xử lý **`basic.return`** hoặc cơ chế publisher returns của framework, cùng với confirms.
+If a publisher sends to an existing exchange with a routing key matching no bindings, the broker may still **confirm `ack` despite zero target queues**. To detect this, use `mandatory=true` and handle **`basic.return`** or the framework's publisher-returns callback alongside confirms.
 
-Nếu exchange không tồn tại, broker có thể đóng channel vì lỗi giao thức. Đây là lỗi khác với message không định tuyến được đến queue; không nên chỉ nhìn vào confirm timeout để xác định nguyên nhân.
+If the exchange does not exist, the broker may close the channel with a protocol error. That is distinct from an unroutable message; never rely solely on a confirm timeout to diagnose the cause.
 
-### 4.3. Timeout/mất kết nối tạo trạng thái không chắc chắn
+### 4.3. Timeouts and Disconnects Create Ambiguous States
 
-Giả sử:
+Suppose:
 
-1. Publisher gửi `evt-9001` với `deliveryMode=2`.
-2. Broker đã ghi nhận message đủ điều kiện confirm.
-3. Mạng đứt trước khi publisher đọc được confirm.
-4. Publisher thấy timeout, thử gửi lại.
+1. Publisher sends `evt-9001` with `deliveryMode=2`.
+2. Broker persists/accepts the message sufficiently to confirm.
+3. Network drops before the publisher reads the confirm.
+4. Publisher hits a timeout and retries sending.
 
-Khi đó có thể có **hai bản của cùng sự kiện**. Persistent và publisher confirms giúp tránh mất message, nhưng **không cung cấp exactly-once delivery**. Publisher nên giữ một `eventId` ổn định khi retry, còn consumer cần kiểm tra idempotency, ví dụ ghi `eventId` với unique constraint trong cơ sở dữ liệu.
+This can produce **two copies of the same event**. Persistence and publisher confirms help prevent message loss, yet **do not deliver exactly-once guarantees**. Publishers should keep `eventId` constant across retries, and consumers must enforce idempotency—e.g., recording `eventId` under a database unique constraint.
 
-## 5. Java Client: gửi persistent message và chờ confirm
+## 5. Java Client: Sending Persistent Messages and Waiting for Confirm
 
-Ví dụ sử dụng RabbitMQ Java Client (`com.rabbitmq:amqp-client`, API 5.x) và Java hỗ trợ text block. Broker chạy ở URI cấu hình qua `RABBITMQ_URI`, vhost/user có quyền khai báo exchange, queue, binding và publish. Chỉ dành cho minh họa đường đi; trong hệ thống thật, topology thường được quản lý qua quy trình triển khai rõ ràng.
+Example using RabbitMQ Java Client (`com.rabbitmq:amqp-client`, 5.x API) and Java supporting text blocks. Broker URI is configured via `RABBITMQ_URI`, with vhost/user authorized to declare exchanges, queues, bindings, and publish. Intended to illustrate the path; in real systems, topology is usually managed through explicit deployment workflows.
 
-### 5.1. Publisher hoàn chỉnh
+### 5.1. Complete Publisher
 
 ```java
 import com.rabbitmq.client.AMQP;
@@ -198,7 +198,7 @@ public class PersistentOrderPublisher {
 
         try (Connection connection = factory.newConnection();
              Channel channel = connection.createChannel()) {
-            // Khai báo topology dùng trong ví dụ.
+            // Declare topology used in this example.
             channel.exchangeDeclare(
                 "orders.events", BuiltinExchangeType.DIRECT, true
             );
@@ -232,7 +232,7 @@ public class PersistentOrderPublisher {
             channel.basicPublish(
                 "orders.events",
                 "orders.created",
-                true, // mandatory: yêu cầu basic.return nếu không route
+                true, // mandatory: request basic.return if unroutable
                 properties,
                 json.getBytes(StandardCharsets.UTF_8)
             );
@@ -246,21 +246,21 @@ public class PersistentOrderPublisher {
 }
 ```
 
-Ở ví dụ gửi **một message** này, `waitForConfirmsOrDie(5_000)` đợi confirm ở channel publish; callback return ghi nhận việc message không được định tuyến. Theo hành vi AMQP/RabbitMQ, return cho message mandatory không route được được gửi trước confirm tương ứng. Với hệ thống nhiều publisher bất đồng bộ, phải quản lý confirm sequence number và return/correlation một cách chính xác; **một `AtomicBoolean` chung không đủ để ghép từng kết quả**.
+In this **single-message** example, `waitForConfirmsOrDie(5_000)` waits for confirm on the publish channel; the return callback captures unroutable messages. Per AMQP/RabbitMQ behavior, the return for an unroutable mandatory message arrives before its corresponding confirm. For asynchronous high-throughput publishers, correlate confirm sequence numbers and returns precisely; **a single shared `AtomicBoolean` is insufficient for matching individual outcomes**.
 
-Nếu `orders.created.q` đã tồn tại với định nghĩa khác, `queueDeclare` có thể báo `PRECONDITION_FAILED` thay vì sửa tài nguyên cũ. Ví dụ dùng **durable classic queue** mặc định khi cấu hình broker phù hợp; không sử dụng cùng đoạn code để chuyển một queue đang tồn tại thành quorum queue.
+If `orders.created.q` already exists with different arguments, `queueDeclare` may fail with `PRECONDITION_FAILED` instead of altering the existing resource. The example uses a default **durable classic queue** under standard broker settings; do not reuse this code to convert an existing queue into a quorum queue.
 
-### 5.2. Đổi chế độ để so sánh
+### 5.2. Switching Modes to Compare
 
-Chỉ thay dòng khai báo basic property:
+Change only the basic property builder line:
 
 ```java
 .deliveryMode(1)  // non-persistent
 ```
 
-Tên exchange, queue và routing key giữ nguyên. Message có thể được publish và consumer nhận bình thường trong khi broker hoạt động. Khác biệt quan trọng xuất hiện khi xét **cam kết phục hồi message sau restart hoặc sự cố**; đừng dùng tiêu chí “message đã xuất hiện trong queue” để kết luận nó persistent.
+Exchange, queue, and routing key remain unchanged. Messages publish and arrive normally at consumers while the broker stays up. The crucial difference emerges regarding **recovery guarantees across restarts or failures**; never conclude a message is persistent merely because "it appeared in the queue."
 
-### 5.3. Một consumer mẫu: ack sau khi xử lý
+### 5.3. Sample Consumer: Ack After Processing
 
 ```java
 import com.rabbitmq.client.Channel;
@@ -279,35 +279,35 @@ public class OrderConsumer {
             channel.basicQos(10);
             channel.basicConsume(
                 "orders.created.q",
-                false, // manual ack: không auto-ack khi vừa deliver
+                false, // manual ack: do not auto-ack upon delivery
                 (consumerTag, delivery) -> {
                     long tag = delivery.getEnvelope().getDeliveryTag();
                     try {
                         String body = new String(
                             delivery.getBody(), StandardCharsets.UTF_8
                         );
-                        // DEMO: thay bằng validation, idempotency và
-                        // transaction nghiệp vụ đã commit thành công.
+                        // DEMO: replace with validation, idempotency, and
+                        // a successfully committed business transaction.
                         System.out.println("Đã xử lý: " + body);
                         channel.basicAck(tag, false);
                     } catch (Exception error) {
-                        // Cần cấu hình DLX nếu muốn giữ message lỗi.
+                        // Configure DLX if you want to retain failed messages.
                         channel.basicNack(tag, false, false);
                     }
                 },
                 consumerTag -> { }
             );
-            new CountDownLatch(1).await(); // chạy tới khi chương trình dừng
+            new CountDownLatch(1).await(); // run until stopped
         }
     }
 }
 ```
 
-Đây chỉ là minh họa thứ tự ack. Trong ứng dụng thật, **in ra console không phải transaction nghiệp vụ**. Với thay đổi dữ liệu, phải commit rồi mới ack. Nếu không có DLX, `basicNack(..., requeue=false)` có thể khiến message bị loại; lỗi tạm thời nên có retry có giới hạn và cơ chế trì hoãn. Không dùng `deliveryTag` để nhận diện sự kiện trùng: tag chỉ có ý nghĩa trên channel đã giao message đó.
+This only illustrates ack ordering. In real applications, **printing to the console is not a business transaction**. When modifying data, commit first and ack afterward. Without a DLX, `basicNack(..., requeue=false)` may drop the message; transient errors should have bounded retries with delay. Never use `deliveryTag` to detect duplicates: the tag is valid only on the channel that delivered that message.
 
 ## 6. Spring AMQP: `MessageDeliveryMode.PERSISTENT`
 
-Spring AMQP cung cấp enum `MessageDeliveryMode` để biểu diễn delivery mode. Khi tạo message hoặc publish bằng `RabbitTemplate`, ta có thể đặt rõ:
+Spring AMQP provides the `MessageDeliveryMode` enum. When creating messages or publishing via `RabbitTemplate`, you can set it explicitly:
 
 ```java
 import org.springframework.amqp.core.MessageDeliveryMode;
@@ -340,9 +340,9 @@ public class OrderEventPublisher {
 }
 ```
 
-Với Spring AMQP, `MessageProperties` thường có mặc định persistent delivery mode trong các phiên bản phổ biến; việc đặt **tường minh** giúp thể hiện hợp đồng tin cậy và tránh phụ thuộc giả định về converter hoặc các phần code khác. Khi cần publish non-persistent message để nghiên cứu, sử dụng `MessageDeliveryMode.NON_PERSISTENT` một cách chủ động.
+In Spring AMQP, `MessageProperties` typically defaults to persistent delivery mode in common versions; setting it **explicitly** documents the reliability contract and avoids hidden assumptions about converters or other code. When publishing non-persistent messages for experiments, explicitly set `MessageDeliveryMode.NON_PERSISTENT`.
 
-Để sử dụng publisher confirms và phát hiện unroutable message trong một ứng dụng Spring Boot được cấu hình phù hợp:
+To enable publisher confirms and unroutable detection in a properly configured Spring Boot application:
 
 ```yaml
 spring:
@@ -351,103 +351,103 @@ spring:
     publisher-returns: true
 ```
 
-Sau đó cấu hình `RabbitTemplate` với `mandatory=true` và các callback/correlation data cần thiết. Các thuộc tính trên **không tự** xử lý timeout, nack hay return; ứng dụng phải quyết định retry và đánh dấu trạng thái gửi. Nếu gửi Java object, cần JSON message converter và thỏa thuận schema, không chỉ gán `contentType=application/json` cho một body chưa được serialize thành JSON.
+Then configure `RabbitTemplate` with `mandatory=true` and the required callbacks/correlation data. Those settings **do not automatically** handle timeouts, nacks, or returns; the application must decide retry logic and publish status tracking. When sending Java objects, configure a JSON message converter and agree on schemas rather than merely stamping `contentType=application/json` onto an unserialized body.
 
-### Delivery mode không đồng nghĩa ack mode
+### Delivery Mode Is Not Ack Mode
 
-| Thuộc tính | Phía đặt | Trả lời câu hỏi nào? |
+| Setting | Set By | What Question Does It Answer? |
 |---|---|---|
-| `deliveryMode=PERSISTENT` | Publisher / message properties | Message cần được lưu theo chế độ persistent hay không? |
-| Publisher confirm | Publisher bật trên channel/connection factory | Broker đã nhận trách nhiệm với publish chưa? |
-| `AcknowledgeMode.AUTO` của Spring listener | Listener container | Container ack sau khi listener xử lý thành công theo quy tắc của framework? |
-| `AcknowledgeMode.MANUAL` | Listener container | Ứng dụng chủ động gọi `basicAck`/`basicNack`? |
-| AMQP `autoAck=true` | Consumer `basic.consume` | Broker coi message đã được xác nhận ngay khi giao mà không đợi xử lý? |
+| `deliveryMode=PERSISTENT` | Publisher / message properties | Should the message be stored in persistent mode? |
+| Publisher confirm | Publisher enabled on channel/connection factory | Did the broker accept responsibility for the publish? |
+| Spring listener `AcknowledgeMode.AUTO` | Listener container | Should the container ack after the listener succeeds per framework rules? |
+| `AcknowledgeMode.MANUAL` | Listener container | Does application code explicitly call `basicAck`/`basicNack`? |
+| AMQP `autoAck=true` | Consumer `basic.consume` | Does the broker consider the message acked immediately upon delivery without waiting? |
 
-Đặc biệt, **`AcknowledgeMode.AUTO` trong Spring AMQP không tương đương AMQP `autoAck=true`**: trong chế độ AUTO, listener container thường dùng acknowledgement sau khi xử lý thành công.
+Specifically, **`AcknowledgeMode.AUTO` in Spring AMQP is not equivalent to AMQP `autoAck=true`**: in AUTO mode, the listener container normally acknowledges after listener execution succeeds.
 
-## 7. Quorum queue và classic queue có gì khác về lưu bền?
+## 7. How Do Quorum Queues and Classic Queues Differ on Persistence?
 
-### 7.1. Classic queue
+### 7.1. Classic Queues
 
-Với **durable classic queue**, persistent delivery mode là một thành phần thiết yếu của khả năng phục hồi message. Broker có thể tối ưu việc quản lý dữ liệu giữa RAM và đĩa, nên đừng cố xác định persistence chỉ bằng việc quan sát dung lượng RAM hoặc hoạt động ghi đĩa tại một thời điểm.
+For **durable classic queues**, persistent delivery mode is an essential piece of message recovery. The broker optimizes data management between RAM and disk, so never judge persistence by watching RAM or disk I/O at a single instant.
 
-Publisher confirms giúp ứng dụng phân biệt publish đã được broker chấp nhận theo cơ chế xác nhận với publish **chưa biết kết quả**. Tuy nhiên, nếu node hoặc phương tiện lưu trữ hỏng không thể phục hồi, chỉ có một bản dữ liệu trên một node vẫn có thể bị mất. **Durability (phục hồi sau restart)** và **high availability (tiếp tục hoạt động khi node hỏng)** là hai yêu cầu khác nhau.
+Publisher confirms help an application distinguish publishes accepted under confirmation semantics from **indeterminate** outcomes. However, if a node or storage medium fails unrecoverably, a single copy on one node can still be lost. **Durability (recovering across restart)** and **high availability (continuing to operate when a node fails)** are distinct requirements.
 
-### 7.2. Quorum queue
+### 7.2. Quorum Queues
 
-**Quorum queue** là loại queue dựa trên replication và consensus, được thiết kế cho các workload cần độ tin cậy và sẵn sàng cao trên một tập node. Quorum queue là **durable queue** và lưu message theo cơ chế bền vững của chính loại queue; nó không dùng phân biệt transient/persistent theo cùng cách classic queue dựa vào `deliveryMode`.
+A **quorum queue** is a replicated, consensus-based queue designed for workloads needing high reliability and availability across a cluster of nodes. Quorum queues are **durable queues** that persist messages using their own queue durability mechanism; they do not distinguish transient vs. persistent via `deliveryMode` the same way classic queues do.
 
-Trong RabbitMQ, message publish với `deliveryMode=1` vào quorum queue cũng được xử lý theo cơ chế lưu bền của quorum queue; không nên mong rằng đổi delivery mode sang 1 sẽ biến quorum queue thành hàng đợi chỉ lưu RAM để tăng tốc. Khi message được publisher confirm theo semantics của quorum queue, việc chấp nhận liên quan đến quá trình ghi nhận trên quorum/đa số thành viên có đủ điều kiện.
+In RabbitMQ, a message published with `deliveryMode=1` to a quorum queue is still handled using the quorum queue's persistent storage mechanism; do not expect switching delivery mode to 1 to turn a quorum queue into an in-memory-only queue for speed. When confirmed under quorum queue semantics, acceptance relates to replication/recording across a quorum majority of members.
 
-Những điều cần nhớ:
+Key points to remember:
 
-- Chọn `quorum` bằng cấu hình **queue type**, chẳng hạn `x-queue-type=quorum`, lúc khai báo queue hoặc theo cấu hình mặc định phù hợp.
-- **Không thể tùy ý biến đổi** một classic queue đã có thành quorum queue bằng cách đổi `deliveryMode` của message hoặc khai báo lại cùng tên với argument khác.
-- Khi mất khả năng hình thành quorum, queue có thể không còn xử lý được các thao tác cần quorum, dù publisher vẫn kết nối tới một node còn sống.
-- Độ an toàn còn phụ thuộc replication factor, bố trí node, bộ nhớ/đĩa, publisher confirms và chính sách vận hành; **quorum không có nghĩa bất khả mất dữ liệu trong mọi thảm họa**.
+- Select `quorum` via **queue type** configuration, such as `x-queue-type=quorum` at declaration time or via an appropriate default policy.
+- **You cannot convert** an existing classic queue into a quorum queue by changing message `deliveryMode` or redeclaring with the same name and different arguments.
+- If quorum cannot be formed, the queue may become unable to process operations requiring quorum, even if publishers remain connected to a surviving node.
+- Safety also depends on replication factor, node placement, memory/disk capacity, publisher confirms, and operational practices; **quorum does not mean zero data loss under every catastrophe**.
 
-### 7.3. Bảng quyết định ngắn
+### 7.3. Short Decision Table
 
-| Trường hợp | Thiết kế thường hợp lý |
+| Scenario | Typically Appropriate Design |
 |---|---|
-| Job tạm, có thể phát lại dễ dàng, chấp nhận mất sau restart | Có thể cân nhắc non-persistent trên classic queue theo nhu cầu thực tế. |
-| Sự kiện nghiệp vụ quan trọng dùng classic queue | Durable exchange/queue, `deliveryMode=2`, publisher confirms, manual ack và idempotency. |
-| Sự kiện quan trọng cần chịu lỗi node, cụm hỗ trợ quorum | Quorum queue với topology/phân bố replica phù hợp; xử lý publisher confirms, consumer ack, retry và idempotency. |
-| Cần hiệu năng rất cao, độ trễ thấp | Benchmark theo kích thước message, queue type, đĩa, số consumer, confirm pipeline và mục tiêu mất dữ liệu; không chỉ đổi một cờ. |
+| Ephemeral jobs, easily re-emitted, acceptable to lose on restart | Consider non-persistent on classic queues based on actual needs. |
+| Critical business events using classic queues | Durable exchange/queue, `deliveryMode=2`, publisher confirms, manual ack, and idempotency. |
+| Critical events needing node-fault tolerance on a quorum-capable cluster | Quorum queue with suitable topology/replica placement; handle publisher confirms, consumer acks, retries, and idempotency. |
+| Very high throughput, low latency required | Benchmark with realistic message sizes, queue types, disks, consumer counts, confirm pipelines, and loss budgets; never just flip one flag. |
 
-## 8. Những trường hợp message vẫn mất hoặc bị xử lý lặp
+## 8. Cases Where Messages Are Still Lost or Processed Twice
 
-Persistent message không có nghĩa message sẽ tồn tại mãi. RabbitMQ có thể loại message đúng theo hành vi được cấu hình, hoặc ứng dụng có thể gặp những cửa sổ trạng thái không chắc chắn.
+A persistent message does not mean a message lives forever. RabbitMQ can remove messages per configured behavior, or applications can hit indeterminate windows.
 
-| Tình huống | Điều có thể xảy ra | Hướng xử lý |
+| Scenario | What Can Happen | Mitigation |
 |---|---|---|
-| Publisher đặt `deliveryMode=2` nhưng queue non-durable | Queue không được giữ sau restart. | Khai báo queue durable phù hợp, xem lại lifecycle tài nguyên. |
-| Persistent message nhưng publisher không đợi confirm | Client có thể tưởng gửi thành công khi broker chưa ghi nhận message. | Bật publisher confirms và xử lý nack/timeout. |
-| Publisher mất connection trước khi đọc confirm | Broker có thể đã nhận, nên retry tạo bản trùng. | Dùng `eventId` ổn định, consumer idempotent. |
-| Exchange tồn tại nhưng không có binding khớp | Message có thể không vào queue nghiệp vụ. | `mandatory=true` và xử lý basic.return; giám sát unroutable. |
-| Consumer `autoAck` sớm rồi crash | Broker đã xem là xử lý xong trong khi nghiệp vụ chưa commit. | Manual acknowledgement sau xử lý/commit. |
-| Consumer commit xong, ack bị mất | Broker có thể giao lại cùng sự kiện. | Inbox/deduplication key với unique constraint. |
-| Message hết TTL | Message có thể bị dead-letter hoặc loại theo cấu hình. | Kiểm tra `expiration`, `x-message-ttl`, DLX và giới hạn nghiệp vụ. |
-| Queue quá giới hạn độ dài/dung lượng | Broker áp dụng overflow policy; message có thể bị drop/dead-letter hoặc publish bị từ chối. | Quản lý `max-length`, `overflow`, backpressure và cảnh báo. |
-| Message bị reject/nack không requeue | Có thể vào dead-letter queue hoặc bị loại. | Cấu hình DLX/binding đúng, có quy trình retry/replay. |
-| Queue bị purge/xóa bởi quản trị viên | Message không còn dù được đánh dấu persistent. | Phân quyền, kiểm soát thao tác và quy trình vận hành. |
-| Đĩa hỏng hoặc cụm mất tất cả bản dữ liệu cần thiết | Persistence không cứu được dữ liệu không còn nơi phục hồi. | Quorum/replication, backup/DR và kiểm thử khả năng chịu lỗi. |
+| Publisher sets `deliveryMode=2` on non-durable queue | Queue disappears after restart. | Declare durable queues appropriately; review resource lifecycles. |
+| Persistent message sent without waiting for confirm | Client assumes success when broker never recorded the message. | Enable publisher confirms and handle nacks/timeouts. |
+| Publisher disconnects before reading confirm | Broker may have accepted it, so retries create duplicates. | Use stable `eventId` and idempotent consumers. |
+| Exchange exists but no binding matches | Message never enters a business queue. | Use `mandatory=true` and handle `basic.return`; monitor unroutables. |
+| Consumer uses `autoAck` and crashes early | Broker marks message done before business commit. | Manual acknowledgement after processing/commit. |
+| Consumer commits DB, ack is lost | Broker may redeliver the same event. | Inbox/deduplication key with unique constraint. |
+| Message TTL expires | Message may be dead-lettered or dropped per config. | Verify `expiration`, `x-message-ttl`, DLX, and business limits. |
+| Queue exceeds length/byte limit | Broker applies overflow policy; messages may be dropped/dead-lettered or publishes rejected. | Manage `max-length`, `overflow`, backpressure, and alerts. |
+| Message rejected/nacked without requeue | Routes to DLQ if configured, or is dropped. | Configure DLX/bindings properly; maintain retry/replay workflows. |
+| Queue purged/deleted by an operator | Messages are gone even if marked persistent. | Enforce permissions, change control, and operational procedures. |
+| Disk failure or loss of all required replicas | Persistence cannot restore data when no intact copy remains. | Quorum/replication, backups/DR, and fault-tolerance testing. |
 
-### Ba ranh giới trách nhiệm cần tách biệt
+### Three Responsibility Boundaries to Keep Distinct
 
 ```mermaid
 flowchart LR
-    DB[("Application DB")] -->|"Transactional outbox nếu cần"| O["Publisher"]
+    DB[("Application DB")] -->|"Transactional outbox if needed"| O["Publisher"]
     O -->|"Persistent message<br/>+ confirm"| B[("RabbitMQ durable queue")]
     B -->|"Manual delivery"| C["Consumer"]
     C -->|"Transaction + idempotency"| D[("Business DB")]
-    C -.->|"basic.ack sau commit"| B
+    C -.->|"basic.ack after commit"| B
 ```
 
-1. **Ứng dụng → broker:** persistent message kết hợp durable queue và publisher confirm giúp biết broker đã nhận trách nhiệm với publish, nhưng việc commit nghiệp vụ rồi publish là hai hành động khác nhau. Nếu phải bảo đảm event được phát khi DB commit, dùng **transactional outbox**.
-2. **Broker → consumer:** broker giao message, nhưng chưa biết nghiệp vụ thành công cho tới khi nhận ack. Consumer cần xử lý có khả năng lặp lại và ack đúng thời điểm.
-3. **Consumer → database/API bên ngoài:** RabbitMQ không thể tự thực hiện một transaction nguyên tử với DB hay dịch vụ gửi email. Hãy dùng inbox/idempotency key hoặc cơ chế thiết kế phù hợp cho side effect bên ngoài.
+1. **Application → broker:** persistent messages plus durable queues and publisher confirms tell you the broker took responsibility for the publish, yet committing business state and publishing are two separate actions. When event emission must align with DB commits, use a **transactional outbox**.
+2. **Broker → consumer:** the broker delivers the message, yet does not know business processing succeeded until it receives an ack. Consumers must tolerate redeliveries and ack at the proper boundary.
+3. **Consumer → external DB/API:** RabbitMQ cannot span an atomic transaction across itself and a database or email API. Use an inbox/idempotency key or appropriate compensating designs for external side effects.
 
-## 9. Thực hành: so sánh non-persistent và persistent
+## 9. Lab Exercise: Comparing Non-Persistent and Persistent
 
-### 9.1. Chuẩn bị
+### 9.1. Preparation
 
-Trên **RabbitMQ lab riêng**, bật Management UI, đăng nhập bằng tài khoản có quyền tạo tài nguyên, publish và đọc queue. Dùng cùng vhost trong mọi bước. Không thử restart hoặc purge trên broker production, cluster dùng chung hay queue chứa dữ liệu thật.
+On a **dedicated RabbitMQ lab**, enable the Management UI and sign in with an account authorized to declare resources, publish, and read queues. Use the same vhost for all steps. Never test restarts or purges on a production broker, shared cluster, or queues holding real data.
 
-Tạo topology qua giao diện hoặc Java Client:
+Create topology via UI or Java Client:
 
 ```text
 Exchange: lab.delivery.x       (direct, durable)
 Queue:    lab.delivery.q       (classic, durable, auto-delete=false)
 Binding:  routing key "delivery.test"
-Consumer: chưa chạy trong giai đoạn publish/khởi động lại
+Consumer: not running during publish/restart phase
 ```
 
-Đảm bảo không có consumer khác đọc `lab.delivery.q`, không đặt TTL, queue length limit hoặc DLX có thể làm thay đổi kết quả. Nếu queue đã tồn tại, kiểm tra đúng **classic queue** và các arguments trước khi dùng.
+Ensure no other consumer reads `lab.delivery.q` and no TTL, queue length limit, or DLX alters the outcome. If the queue already exists, verify it is a **classic queue** and inspect its arguments first.
 
-### 9.2. Lần thử A — message non-persistent
+### 9.2. Trial A — Non-Persistent Message
 
-Trong trang exchange `lab.delivery.x`, mở **Publish message** và điền:
+In exchange `lab.delivery.x`, open **Publish message** and enter:
 
 ```text
 Routing key:    delivery.test
@@ -455,13 +455,13 @@ Properties:     delivery_mode = 1 (non-persistent)
 Payload:        {"eventId":"evt-mode-1","kind":"transient"}
 ```
 
-Giao diện giữa các phiên bản có thể ghi `delivery_mode`, `delivery-mode` hoặc dùng các ô properties khác nhau. Chọn đúng basic property của message, không gõ `deliveryMode` vào JSON với hy vọng broker đọc nó.
+UI labels may appear as `delivery_mode`, `delivery-mode`, or property inputs depending on version. Choose the message's actual basic property—do not put `deliveryMode` in JSON expecting the broker to read it.
 
-Publish thành công, mở trang queue và xác nhận message ở trạng thái **Ready** khi không có consumer. Điều này chỉ chứng minh message đang có trong queue **trước restart**, chưa chứng minh persistence.
+Publish, open the queue page, and confirm the message appears as **Ready** while no consumer is running. This only proves the message sits in the queue **before restart**, not persistence.
 
-### 9.3. Lần thử B — message persistent
+### 9.3. Trial B — Persistent Message
 
-Gửi message thứ hai với:
+Publish a second message with:
 
 ```text
 Routing key:    delivery.test
@@ -469,74 +469,66 @@ Properties:     delivery_mode = 2 (persistent)
 Payload:        {"eventId":"evt-mode-2","kind":"persistent"}
 ```
 
-Trong một client lập trình, cần đợi publisher confirm tương ứng trước khi dùng message này làm dữ liệu kiểm thử phục hồi. Khi dùng tính năng Publish trong UI, đừng tự xem thông báo thao tác hoàn tất như một bài kiểm thử publisher confirm đầy đủ của ứng dụng.
+In programmatic clients, always wait for the corresponding publisher confirm before treating this message as recovery test data. When using the UI's Publish tool, do not equate the UI's confirmation popup with a full application publisher-confirm test.
 
-### 9.4. Khởi động lại trong môi trường lab và đối chiếu
+### 9.4. Restart in the Lab Environment and Compare
 
-1. Ghi lại hai message, loại queue và số **Ready** trước thử nghiệm.
-2. Dừng RabbitMQ lab theo cách có kiểm soát, sau đó khởi động lại **cùng instance với vùng lưu trữ được giữ nguyên**. Nếu chạy Docker, phân biệt `docker restart` với xóa rồi tạo container mới không giữ volume/data.
-3. Mở Management UI, kiểm tra `lab.delivery.q` còn tồn tại và xem các message đang chờ.
-4. Với **durable classic queue**, chỉ message persistent đã được broker ghi nhận an toàn mới có cơ sở để kỳ vọng được phục hồi; message non-persistent không có cam kết phục hồi.
-5. Ghi nhận kết quả. Nếu khác dự đoán, kiểm tra queue type, consumer, TTL, hành vi UI, trạng thái broker và cơ chế persistence trước khi kết luận.
+1. Record both messages, queue type, and the **Ready** count prior to testing.
+2. Stop the lab RabbitMQ cleanly, then start **the same instance with persistent storage preserved**. With Docker, distinguish `docker restart` from removing and recreating a container without keeping its volume/data.
+3. Open the Management UI, verify `lab.delivery.q` still exists, and inspect waiting messages.
+4. On a **durable classic queue**, only persistent messages safely acknowledged by the broker have a basis to recover; non-persistent messages have no recovery guarantee.
+5. Record the observations. If results differ from expectations, check queue type, consumers, TTL, UI behavior, broker state, and persistence mechanics before drawing conclusions.
 
-| Quan sát cần giải thích | Liên hệ lý thuyết |
-|---|---|
-| Queue vẫn tồn tại sau restart | `durable=true` của topology. |
-| Persistent message được phục hồi | `deliveryMode=2`, durable classic queue và việc broker đã ghi nhận message theo điều kiện lưu bền. |
-| Non-persistent message không được phục hồi | `deliveryMode=1` không có cam kết qua restart trên classic queue. |
-| Queue bị mất | Có thể queue không durable, auto-delete hoặc instance/vhost/data khác. |
-| Cả hai message biến mất | Cần điều tra consumer/ack, TTL/limit, queue type, cách restart và confirm; không suy ra ngay broker không hỗ trợ persistence. |
+**Do not use this same test as proof when comparing classic and quorum queues.** Quorum queues handle durability differently from classic queues; create a separate quorum queue and inspect quorum/replication state before evaluating node-fault tolerance.
 
-**Không dùng cùng phép thử làm bằng chứng so sánh classic và quorum queue.** Quorum queue xử lý durability khác với classic queue; cần tạo queue quorum riêng và kiểm tra trạng thái quorum/replication trước khi đánh giá chịu lỗi node.
+## 10. Operational Monitoring and Diagnostics
 
-## 10. Quan sát và chẩn đoán khi vận hành
+The Management UI and publisher/consumer telemetry help verify the relevant reliability layers.
 
-Management UI và telemetry của publisher/consumer giúp kiểm tra các lớp bảo đảm liên quan.
-
-| Điều cần quan sát | Cách kiểm tra | Ý nghĩa |
+| What to Observe | How to Inspect | Meaning |
 |---|---|---|
-| Queue durability/type | Trang chi tiết queue | Queue có durable không, classic hay quorum? |
-| Message properties | Dùng công cụ Get messages trên queue lab hoặc log có kiểm soát | `delivery_mode=1/2` được truyền đúng? |
-| Publisher confirms | Callback/metric ứng dụng | Message đã được broker xác nhận theo queue semantics chưa? |
-| Returned/unroutable | `mandatory` + return callback/metric | Message có đúng queue nhận không? |
-| `messages_ready` | Queue metric | Message đang nằm chờ được giao. |
-| `messages_unacknowledged` | Queue metric | Message đã giao nhưng chưa ack; không đồng nghĩa đã hoàn tất nghiệp vụ. |
-| `redelivered` và consumer failures | Consumer log/metric | Delivery có thể đã được gửi lại, cần kiểm tra idempotency. |
-| Disk/memory alarms, node health | Node/cluster metrics | Broker có đủ tài nguyên để tiếp tục nhận và lưu message không? |
-| Quorum/leader/replica health | Chi tiết quorum queue và cluster | Queue có đủ thành viên đang hoạt động để chấp nhận ghi không? |
+| Queue durability/type | Queue details page | Is the queue durable? Classic or quorum? |
+| Message properties | Management UI Get messages on lab queue or controlled logging | Was `delivery_mode=1/2` transmitted properly? |
+| Publisher confirms | App callbacks/metrics | Did the broker confirm per queue semantics? |
+| Returned/unroutable | `mandatory` + return callback/metric | Did the message reach an intended queue? |
+| `messages_ready` | Queue metric | Messages waiting to be delivered. |
+| `messages_unacknowledged` | Queue metric | Delivered but unacked; does not imply business completion. |
+| `redelivered` and consumer failures | Consumer logs/metrics | Deliveries may be repeats; verify idempotency. |
+| Disk/memory alarms, node health | Node/cluster metrics | Does the broker have resources to keep accepting and storing messages? |
+| Quorum/leader/replica health | Quorum queue and cluster details | Does the queue have enough live members to accept writes? |
 
-Khi dùng **Get messages** trên UI, hãy đọc kỹ lựa chọn ack/requeue. Lấy message với ack có thể **tiêu thụ và loại message khỏi queue**; chế độ requeue có thể ảnh hưởng thứ tự giao và cờ redelivery. Không kiểm chứng persistence trên queue production bằng thao tác đọc thủ công nếu không biết hậu quả.
+When using **Get messages** in the UI, read the ack/requeue options carefully. Fetching with ack can **consume and delete messages from the queue**; requeue mode can affect delivery order and the `redelivered` flag. Never verify persistence on production queues by manually popping messages without understanding the consequences.
 
-Một vài nguyên tắc vận hành:
+Operational principles:
 
-- Không log payload chứa dữ liệu cá nhân hoặc secret chỉ để xác minh `deliveryMode`; ghi metadata cần thiết như `eventId`, routing key, queue và confirm status.
-- Cấp quyền `configure`, `write`, `read` theo vhost và nhu cầu; bật TLS cho kết nối cần bảo vệ.
-- Theo dõi độ trễ confirm, backlog, tỷ lệ redelivery/DLQ và dung lượng đĩa. Message persistent có thể tăng áp lực I/O; cần sizing dựa trên workload thay vì mặc định tất cả là miễn phí.
-- Khi sử dụng cluster, kiểm tra thiết kế quorum/replication và chiến lược ứng dụng khi mất kết nối; cùng một message vẫn có thể bị gửi hoặc xử lý trùng khi recovery.
+- Do not log payloads containing personal data or secrets merely to verify `deliveryMode`; log safe metadata like `eventId`, routing key, queue, and confirm status.
+- Grant `configure`, `write`, and `read` permissions scoped by vhost and need; enable TLS for connections requiring transport protection.
+- Track confirm latency, backlog, redelivery/DLQ rates, and disk usage. Persistent messages can raise I/O pressure; size capacity from workload measurements rather than assuming everything is free.
+- In clusters, verify quorum/replication design and application reconnect strategies; the same message can still be re-sent or processed twice during recovery.
 
-## 11. Những nhầm lẫn thường gặp
+## 11. Common Misconceptions
 
-| Nhận định dễ sai | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 |---|---|
-| “`deliveryMode=2` khiến queue tồn tại sau restart.” | Sự tồn tại của queue phụ thuộc **durable queue/topology**, không do message property quyết định. |
-| “`durable=true` nghĩa là mọi message trong queue đều persistent.” | Với classic queue, message có thể mang `deliveryMode=1`; durability của queue và message là hai cấu hình khác nhau. |
-| “Persistent nghĩa là message chỉ nằm trên disk, không có RAM.” | RabbitMQ có thể quản lý message qua RAM và disk; **cam kết phục hồi** là điểm cần hiểu, không phải vị trí lưu tạm. |
-| “Java `basicPublish` không ném lỗi nên broker đã lưu bền.” | Cần **publisher confirms** và kiểm tra đường định tuyến nếu có yêu cầu. |
-| “Publisher confirm chứng minh consumer đã xử lý xong.” | Confirm chỉ thuộc publisher↔broker; consumer acknowledgement và commit nghiệp vụ là các bước khác. |
-| “Persistent message không thể hết hạn hoặc bị xóa.” | TTL, queue limits, DLX, ack, purge/delete và sự cố lưu trữ vẫn có thể khiến message không còn. |
-| “Quorum queue sẽ nhanh hơn nếu publish `deliveryMode=1`.” | Quorum queue lưu message theo cơ chế bền vững của nó; không giả định non-persistent là lối tắt bỏ qua ghi bền. |
-| “RabbitMQ bảo đảm đúng một lần nhờ delivery mode.” | Cần idempotency/outbox/inbox khi muốn xử lý đúng dưới retry, lost confirm và redelivery. |
-| “Có message trong queue là đã kiểm thử restart thành công.” | Chỉ kiểm tra sau một lần restart giữ nguyên dữ liệu, với cùng vhost/queue, và xác định message không bị consumer lấy. |
+| "`deliveryMode=2` makes the queue survive restarts." | Queue survival depends on **durable queue/topology**, not a message property. |
+| "`durable=true` means every message in the queue is persistent." | On classic queues, messages can still carry `deliveryMode=1`; queue durability and message persistence are separate settings. |
+| "Persistent means the message lives strictly on disk, never in RAM." | RabbitMQ manages messages across RAM and disk; **recovery guarantees** are what matter, not transient storage placement. |
+| "Java `basicPublish` didn't throw, so the broker persisted it." | **Publisher confirms** and routing verification are still needed when required. |
+| "Publisher confirm proves the consumer finished processing." | Confirms belong to publisher↔broker; consumer ack and business commit are separate steps. |
+| "Persistent messages can never expire or be removed." | TTL, queue limits, DLX, ack, purge/delete, and storage failures can still remove them. |
+| "A quorum queue gets faster if I publish `deliveryMode=1`." | Quorum queues persist messages via their own replication mechanism; non-persistent mode is not a shortcut to skip durable writes. |
+| "RabbitMQ guarantees exactly-once via delivery mode." | Idempotency/outbox/inbox are required for correctness across retries, lost confirms, and redeliveries. |
+| "Seeing the message in the queue means restart recovery works." | Only verify after a storage-preserving restart, on the same vhost/queue, ensuring no consumer popped it. |
 
-### Checklist trước khi vận hành
+### Pre-Production Checklist
 
-- [ ] Xác định message nào cần tồn tại qua broker restart; không chọn delivery mode theo thói quen.
-- [ ] Với classic queue quan trọng, dùng durable topology, message persistent và publisher confirms.
-- [ ] Với quorum queue, hiểu cơ chế lưu bền/quorum và kiểm chứng replication cùng phạm vi chịu lỗi.
-- [ ] Phát hiện message không được route bằng mandatory/returns khi nghiệp vụ yêu cầu.
-- [ ] Consumer ack sau xử lý an toàn, có idempotency cho redelivery.
-- [ ] Thiết kế retry có giới hạn, DLX/DLQ, TTL và queue limits đúng mục đích.
-- [ ] Theo dõi confirm, ready/unacked, disk/memory alarms và tình trạng cluster.
-- [ ] Không để credentials và dữ liệu nhạy cảm lộ qua URI, payload mẫu hay log.
+- [ ] Identify which messages must survive broker restarts rather than choosing delivery mode by habit.
+- [ ] For critical classic queues, combine durable topology, persistent messages, and publisher confirms.
+- [ ] For quorum queues, understand quorum persistence and verify replication and fault-tolerance boundaries.
+- [ ] Detect unroutable messages via `mandatory`/returns when business rules require it.
+- [ ] Consumers ack after safe processing, with idempotency for redeliveries.
+- [ ] Design bounded retries, DLX/DLQ, TTL, and queue limits purposefully.
+- [ ] Monitor confirms, ready/unacked counts, disk/memory alarms, and cluster health.
+- [ ] Keep credentials and sensitive data out of URIs, sample payloads, and logs.
 
-**Ghi nhớ:** `deliveryMode=2` là **yêu cầu lưu bền của từng message**, không phải cam kết end-to-end rằng message sẽ không bao giờ mất hoặc được xử lý đúng một lần. Với classic queue, nó cần được kết hợp với queue durable và publisher confirms; với quorum queue, phải hiểu cơ chế replication/confirm riêng. Để xây dựng hệ thống RabbitMQ đáng tin cậy, luôn thiết kế đồng thời topology, đường publish, consumer acknowledgement, idempotency và khả năng phục hồi sau sự cố.
+**Key takeaway:** `deliveryMode=2` is a **per-message persistence request**, not an end-to-end guarantee that a message will never be lost or will execute exactly once. On classic queues, pair it with durable queues and publisher confirms; on quorum queues, understand their specific replication/confirm semantics. Building reliable RabbitMQ systems requires co-designing topology, publish path, consumer acknowledgements, idempotency, and failure recovery.

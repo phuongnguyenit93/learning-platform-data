@@ -1,108 +1,108 @@
-# Quản lý thông tin phiên và ngữ cảnh truy cập theo yêu cầu
+# Managing Session Information and Per-Request Access Context
 
-## 1. Vì sao quản lý kết nối phải gắn với ngữ cảnh yêu cầu?
+## 1. Why Must Connection Management Tie Into Request Context?
 
-Trong **JDBC (Java Database Connectivity)**, API Java để truy cập cơ sở dữ liệu quan hệ, ứng dụng gọi `DataSource.getConnection()` để nhận một `Connection` và dùng nó thực thi SQL. Với ứng dụng web hoặc dịch vụ nhiều người dùng, mỗi yêu cầu (*request*) còn có ngữ cảnh riêng: người dùng đã xác thực, tổ chức/tenant được phép truy cập, mã theo dõi yêu cầu, quyền nghiệp vụ, múi giờ hoặc phạm vi giao dịch.
+In **JDBC (Java Database Connectivity)**, the Java API for accessing relational databases, an application calls `DataSource.getConnection()` to receive a `Connection` and execute SQL. In web applications or multi-user services, each request also carries its own context: the authenticated user, authorized organization/tenant, request trace ID, business permissions, time zone, or transaction scope.
 
-Ví dụ, hai yêu cầu đến cùng một API:
+For example, two requests hit the same API:
 
-- Yêu cầu A thuộc tenant `101`, được phép xem đơn hàng của tenant `101`.
-- Yêu cầu B thuộc tenant `202`, chỉ được phép xem đơn hàng của tenant `202`.
+- Request A belongs to tenant `101`, allowed to view tenant `101`'s orders.
+- Request B belongs to tenant `202`, allowed to view only tenant `202`'s orders.
 
-Nếu ứng dụng dùng connection pool, A và B **có thể lần lượt sử dụng cùng một kết nối vật lý** đến cơ sở dữ liệu. Vì vậy, một thay đổi về schema, vai trò, biến phiên hoặc transaction do A thực hiện có thể ảnh hưởng tới B nếu trạng thái đó được giữ lại sai cách.
+If the application uses a connection pool, A and B **may sequentially use the same physical connection** to the database. Consequently, a change to schema, role, session variable, or transaction made by A can affect B if that state is retained improperly.
 
-Mục tiêu của **quản lý thông tin phiên và ngữ cảnh truy cập theo yêu cầu** là bảo đảm mỗi thao tác JDBC chạy với **đúng dữ liệu, đúng quyền và đúng phạm vi hiệu lực**, rồi dọn dẹp tài nguyên trước khi phục vụ yêu cầu tiếp theo.
+The goal of **managing session information and per-request access context** is to ensure every JDBC operation runs with **the right data, the right permissions, and the right effective scope**, then cleans up resources before serving the next request.
 
-## 2. Phân biệt ba phạm vi trạng thái
+## 2. Distinguishing Three State Scopes
 
-Từ “phiên” dễ gây nhầm lẫn vì ứng dụng và cơ sở dữ liệu có nhiều loại phạm vi tồn tại khác nhau.
+The word "session" easily causes confusion because applications and databases have several distinct lifespans.
 
-| Phạm vi | Ai sở hữu? | Ví dụ thông tin | Thời điểm kết thúc |
+| Scope | Who Owns It? | Example Information | When Does It End? |
 |---|---|---|---|
-| **Ngữ cảnh yêu cầu** (*request context*) | Tầng web/dịch vụ | Người dùng đã xác thực, tenant được cấp quyền, request ID, deadline | Khi xử lý yêu cầu hoàn tất |
-| **Lượt mượn `Connection` logic** | Đoạn mã dùng JDBC | `Connection`, `PreparedStatement`, kết quả truy vấn, trạng thái cần khôi phục | Khi gọi `Connection.close()` hoặc ra khỏi `try-with-resources` |
-| **Phiên DB vật lý** (*database session*) | JDBC driver, DBMS và có thể là connection pool | Schema hiện hành, session variables, vai trò SQL, cấu hình phiên | Khi kết nối vật lý bị đóng; trong pool có thể sống qua nhiều lượt mượn |
-| **Giao dịch DB** (*transaction*) | Mã ứng dụng hoặc transaction manager | Các thay đổi chưa commit, khóa và một số thiết lập có phạm vi giao dịch | Khi `commit()` hoặc `rollback()` |
+| **Request context** | Web/service layer | Authenticated user, authorized tenant, request ID, deadline | When request processing finishes |
+| **Logical `Connection` borrow** | JDBC-using code | `Connection`, `PreparedStatement`, query results, state needing restoration | When `Connection.close()` is called or exiting `try-with-resources` |
+| **Physical DB session** | JDBC driver, DBMS, and possibly connection pool | Current schema, session variables, SQL roles, session settings | When the physical connection closes; in a pool, may span many borrows |
+| **DB transaction** | Application code or transaction manager | Uncommitted changes, locks, and transaction-scoped settings | Upon `commit()` or `rollback()` |
 
-Một HTTP request có thể thực hiện nhiều truy vấn hoặc nhiều giao dịch. Một `Connection` logic có thể tồn tại suốt một giao dịch; kết nối vật lý phía dưới có thể được tái sử dụng cho nhiều request khác nhau. **Không có quan hệ một-một mặc định giữa HTTP request, JDBC `Connection` và phiên vật lý của DBMS.**
+One HTTP request can execute multiple queries or multiple transactions. One logical `Connection` can span a transaction; the underlying physical connection can be reused across many different requests. **There is no default one-to-one relationship among an HTTP request, a JDBC `Connection`, and a physical DBMS session.**
 
-Sơ đồ sau biểu diễn hai yêu cầu tuần tự cùng sử dụng một kết nối vật lý trong pool:
+The diagram below depicts two sequential requests sharing one physical connection in a pool:
 
 ```text
 HTTP request A              CONNECTION POOL                 HTTP request B
   tenant=101                       │                           tenant=202
        │                           │                               │
        ├── getConnection() ───────►│                               │
-       │                  Connection logic A                        │
+       │                  Logical Connection A                     │
        │                           │                               │
-       ├── SQL cho tenant 101 ─────┤──► Phiên DB vật lý #1          │
+       ├── SQL for tenant 101 ─────┤──► Physical DB session #1     │
        │                           │                               │
        └── close() ───────────────►│                               │
-                                   │   kiểm tra / làm sạch         │
+                                   │   validate / clean up         │
                                    │◄──────── getConnection() ─────┤
-                                   │         Connection logic B    │
-                                   ├──► Phiên DB vật lý #1 ◄───────┤
+                                   │         Logical Connection B  │
+                                   ├──► Physical DB session #1 ◄───┤
                                    │           tenant 202          │
                                    │◄──────────── close() ─────────┘
 ```
 
-**`Connection.close()` trên handle lấy từ pool thường trả kết nối về pool**, không nhất thiết đóng phiên DB vật lý. Vì vậy, đóng handle là điều bắt buộc nhưng chưa đủ để khẳng định mọi giá trị phiên tùy biến đã được xóa.
+**`Connection.close()` on a handle obtained from a pool usually returns the connection to the pool**, rather than necessarily closing the physical DB session. Therefore, closing the handle is mandatory yet insufficient on its own to guarantee all custom session values were cleared.
 
-## 3. Phân loại thông tin ngữ cảnh trước khi đưa vào JDBC
+## 3. Classifying Context Information Before Passing It Into JDBC
 
-Không phải thông tin nào trong request cũng nên được đẩy vào phiên cơ sở dữ liệu.
+Not every piece of request information belongs inside the database session.
 
-| Thông tin | Nguồn tin cậy và cách sử dụng | Gợi ý quản lý |
+| Information | Trusted Source and Usage | Management Recommendation |
 |---|---|---|
-| **Tenant ID** | Lấy từ kết quả xác thực/phân quyền phía server, không tin trực tiếp ID do client khai báo | Đưa thành tham số `PreparedStatement` trong điều kiện truy vấn; nếu DB dùng RLS, kết hợp chính sách RLS phù hợp |
-| **User ID / vai trò nghiệp vụ** | Đã được máy chủ xác thực và kiểm tra quyền | Dùng ở tầng phân quyền; chỉ ánh xạ sang DB role/session context khi thiết kế DB yêu cầu |
-| **Request ID / trace ID** | Sinh/chuẩn hóa bởi hạ tầng ứng dụng | Ghi log/tracing; có thể đặt biến phiên **có phạm vi giao dịch** nếu DB hỗ trợ |
-| **Schema/catalog** | Giá trị xác định từ cấu hình hoặc mapping tenant đã kiểm duyệt | Ưu tiên SQL đủ điều kiện hoặc chính sách định tuyến rõ ràng; chỉ `setSchema`/`setCatalog` khi driver hỗ trợ |
-| **Múi giờ, locale** | Cấu hình nghiệp vụ đã chuẩn hóa | Thống nhất kiểu lưu trữ và cách chuyển đổi thời gian; tránh đổi setting phiên tùy tiện theo request |
-| **Transaction settings** | Quy tắc nghiệp vụ và transaction manager | Chọn `autoCommit`, isolation/read-only trước các câu lệnh thuộc giao dịch; commit/rollback rõ ràng |
+| **Tenant ID** | Obtained from server-side authentication/authorization, never trusting raw client-declared IDs | Pass as a `PreparedStatement` parameter in query filters; if DB uses RLS, combine with matching RLS policies |
+| **User ID / business role** | Authenticated and permission-checked by the server | Enforce in authorization layer; map to DB role/session context only when DB design requires it |
+| **Request ID / trace ID** | Generated/normalized by application infrastructure | Record in logs/tracing; may set a **transaction-scoped** session variable if supported by DB |
+| **Schema/catalog** | Value resolved from configuration or validated tenant mapping | Prefer qualified SQL or clear routing policies; call `setSchema`/`setCatalog` only when driver supports it |
+| **Time zone, locale** | Standardized business configuration | Standardize storage types and time conversion; avoid arbitrarily altering session settings per request |
+| **Transaction settings** | Business rules and transaction manager | Set `autoCommit`, isolation/read-only before transaction statements; commit/rollback explicitly |
 
-Ví dụ, `tenantId` có thể xuất hiện trong URL `/tenants/202/orders`, nhưng ứng dụng **phải xác thực quyền** của người gọi với tenant `202` trước khi dùng ID đó để truy vấn. Bản thân `PreparedStatement` giúp tránh SQL injection cho **giá trị đầu vào**, nhưng không tự xác minh tenant có thuộc quyền truy cập của người gọi hay không.
+For example, `tenantId` may appear in the URL `/tenants/202/orders`, yet the application **must authorize the caller's access** to tenant `202` before using that ID to query. `PreparedStatement` itself prevents SQL injection for **input values**, but does not verify whether the caller is authorized for that tenant.
 
-Trong thực tế, một lớp `RequestContext` ở tầng dịch vụ có thể chứa `authorizedTenantId`, `userId`, `requestId`. Lớp truy cập dữ liệu chỉ nên nhận những giá trị đã được xác thực và thật sự cần thiết. Không lưu `Connection` vào request context để sử dụng ở mọi thread hoặc giữ qua nhiều request.
+In practice, a `RequestContext` class in the service layer can hold `authorizedTenantId`, `userId`, and `requestId`. The data-access layer should receive only verified and genuinely needed values. Never store a `Connection` inside a request context for use across arbitrary threads or across multiple requests.
 
-## 4. Vòng đời an toàn của một request sử dụng JDBC
+## 4. Safe Lifecycle of a Request Using JDBC
 
-Một quy trình phổ biến gồm các bước:
+A common workflow consists of these steps:
 
-1. **Xác thực, phân quyền trước khi truy vấn**: xác định danh tính và tenant mà request được phép truy cập.
-2. **Lấy kết nối khi cần**: gọi `DataSource.getConnection()` trong phạm vi công việc, tránh giữ connection nhàn rỗi trong khi thực hiện xử lý không liên quan đến DB.
-3. **Cấu hình đúng phạm vi**: nếu cần transaction hoặc biến phiên, đặt chúng trên kết nối vừa mượn **trước** các câu SQL phụ thuộc trạng thái đó.
-4. **Thực thi SQL qua cùng ngữ cảnh đã xác minh**: truyền tham số bằng `PreparedStatement`, kiểm soát quyền và sử dụng nhất quán cùng giao dịch nếu cần tính nguyên tử.
-5. **Hoàn tất giao dịch**: `commit()` khi thành công, `rollback()` khi lỗi; không dựa vào `close()` để ngầm quyết định nghiệp vụ.
-6. **Khôi phục hoặc xóa thiết lập riêng của request**, theo hợp đồng DBMS, driver, pool và transaction manager.
-7. **Đóng tài nguyên**: đóng `ResultSet`, `Statement`, `Connection`, ưu tiên `try-with-resources` để trả handle logic kể cả khi ném ngoại lệ.
+1. **Authenticate and authorize before querying**: establish the caller's identity and which tenant the request may access.
+2. **Acquire a connection when needed**: call `DataSource.getConnection()` within the work scope, avoiding holding an idle connection during non-DB processing.
+3. **Configure the proper scope**: if transactions or session variables are needed, apply them on the newly borrowed connection **before** SQL statements that depend on that state.
+4. **Execute SQL with verified context**: bind parameters via `PreparedStatement`, enforce permissions, and consistently use the same transaction when atomicity is required.
+5. **Finalize the transaction**: `commit()` on success, `rollback()` on error; do not rely on `close()` to implicitly make business decisions.
+6. **Restore or clear request-specific settings**, per DBMS, driver, pool, and transaction-manager contracts.
+7. **Close resources**: close `ResultSet`, `Statement`, and `Connection`, preferring `try-with-resources` so the logical handle returns even if an exception is thrown.
 
 ```text
-Xác thực request
+Authenticate request
       │
       ▼
-Xác định tenant/user/context đáng tin cậy
+Establish trusted tenant/user/context
       │
       ▼
-Mượn Connection → Thiết lập transaction/context cần thiết
+Borrow Connection → Set needed transaction/context
       │
       ▼
-Thực thi SQL bằng tham số và đúng quyền
+Execute SQL with parameters and proper permissions
       │
-      ├── Thành công ──► commit()   ──┐
-      └── Thất bại ────► rollback() ──┤
-                                     ▼
-                        Làm sạch trạng thái cần thiết
-                                     │
-                                     ▼
-                          Đóng / trả Connection
+      ├── Success ──► commit()   ──┐
+      └── Failure ──► rollback() ──┤
+                                   ▼
+                      Clean up needed state
+                                   │
+                                   ▼
+                        Close / return Connection
 ```
 
-Với truy vấn chỉ đọc đơn giản ở chế độ auto-commit mặc định, không nhất thiết phải mở một giao dịch thủ công. Đối với thao tác nhiều câu lệnh phải cùng thành công hoặc cùng thất bại, cần quản lý giao dịch rõ ràng hoặc dùng transaction manager của framework.
+For simple read-only queries in default auto-commit mode, opening a manual transaction is not always necessary. For multi-statement operations that must succeed or fail together, manage transactions explicitly or use the framework's transaction manager.
 
-## 5. Cách làm JDBC phổ biến và độc lập DBMS: đưa tenant vào tham số SQL
+## 5. Common DBMS-Independent JDBC Approach: Passing Tenant as an SQL Parameter
 
-Giả sử bảng `orders` có các cột `id`, `tenant_id`, `status`. Tầng xác thực đã xác định `authorizedTenantId`; repository dùng thông tin đó để giới hạn dữ liệu trả về.
+Suppose table `orders` has columns `id`, `tenant_id`, and `status`. The authentication layer has established `authorizedTenantId`; the repository uses that value to scope returned data.
 
 ```java
 import java.sql.Connection;
@@ -120,7 +120,7 @@ public final class OrderRepository {
         this.dataSource = dataSource;
     }
 
-    // authorizedTenantId phải được tầng dịch vụ xác minh trước khi gọi.
+    // authorizedTenantId must be verified by the service layer before calling.
     public List<String> findStatuses(long authorizedTenantId) throws SQLException {
         String sql = "SELECT status FROM orders " +
                      "WHERE tenant_id = ? ORDER BY id";
@@ -143,30 +143,30 @@ public final class OrderRepository {
 }
 ```
 
-Đoạn mã này có một số tính chất cần ghi nhớ:
+Key properties of this code to remember:
 
-- **Phạm vi dữ liệu thể hiện ngay trong SQL** qua `WHERE tenant_id = ?`; không cần đổi schema hoặc biến phiên để chọn tenant.
-- **Mỗi lần gọi phương thức tự lấy và trả `Connection`**; không giữ kết nối trong field dùng chung của đối tượng repository.
-- **`PreparedStatement` ràng buộc `tenant_id` như giá trị**, giúp tránh ghép chuỗi SQL không an toàn.
-- `try-with-resources` đóng kết quả, statement và connection khi hoàn tất, kể cả khi lỗi.
+- **Data scope is explicit in SQL** via `WHERE tenant_id = ?`; no schema switching or session variable is needed to select the tenant.
+- **Each method call acquires and returns its own `Connection`**; no connection is kept in a shared repository field.
+- **`PreparedStatement` binds `tenant_id` as a value**, avoiding unsafe SQL string concatenation.
+- `try-with-resources` closes the result set, statement, and connection upon completion, even on errors.
 
-Đây là kỹ thuật giới hạn kết quả truy vấn, **không thay thế thiết kế bảo mật**. Toàn bộ các truy vấn đọc/ghi liên quan vẫn phải dùng đúng tenant và quyền; có thể tăng cường bằng phân quyền cơ sở dữ liệu, row-level security (RLS) hoặc một kiến trúc tách dữ liệu tenant phù hợp. Không nên xem việc thêm một điều kiện `WHERE` ở một API riêng lẻ là bằng chứng rằng toàn hệ thống đã cô lập tenant.
+This is a query-scoping technique, **not a substitute for security architecture**. Every related read/write query must still enforce the right tenant and permissions; it can be reinforced with database permissions, row-level security (RLS), or an appropriate tenant-isolation architecture. Never treat adding a `WHERE` clause in one isolated API as proof that the entire system isolates tenants.
 
-## 6. Khi cần biến phiên DB theo request: ưu tiên phạm vi giao dịch
+## 6. When Per-Request DB Session Variables Are Needed: Prefer Transaction Scope
 
-Đôi khi DBMS, audit trigger hoặc hệ thống quan sát cần biết request ID, application context hoặc vai trò đã được xác thực. Một số DBMS cung cấp **session variables** hoặc **transaction-local settings**. Chúng khác nhau đáng kể:
+Sometimes the DBMS, audit triggers, or observability systems need to know the request ID, application context, or authenticated role. Some DBMSs provide **session variables** or **transaction-local settings**. They differ significantly:
 
-| Cách thiết lập | Phạm vi điển hình | Nguy cơ khi dùng connection pool |
+| Setting Type | Typical Scope | Risk with Connection Pooling |
 |---|---|---|
-| **Thiết lập cấp phiên** (*session-scoped*) | Có thể còn hiệu lực đến hết phiên DB vật lý hoặc đến khi được thay đổi/reset | Yêu cầu tiếp theo có thể nhìn thấy giá trị cũ nếu pool không xóa |
-| **Thiết lập cấp giao dịch** (*transaction-scoped*) | Chỉ trong giao dịch hiện tại; kết thúc khi commit/rollback | Hạn chế việc mang trạng thái sang giao dịch sau, nếu dùng đúng cơ chế DBMS |
-| **Giá trị tham số truy vấn** | Chỉ có nghĩa trong câu SQL được gửi | Không thay đổi trạng thái phiên; thuận tiện cho dữ liệu nghiệp vụ |
+| **Session-scoped setting** | May remain active until the physical DB session ends or is explicitly changed/reset | Subsequent requests may observe stale values if the pool does not clear them |
+| **Transaction-scoped setting** | Only within the current transaction; ends at commit/rollback | Limits state carryover to later transactions, when using the proper DBMS mechanism |
+| **Query parameter value** | Valid only within the submitted SQL statement | Does not mutate session state; convenient for business data |
 
-Khi có lựa chọn, ưu tiên đưa dữ liệu nghiệp vụ thành **tham số SQL**, còn thông tin phụ trợ cho audit/tracing nên dùng **thiết lập cấp giao dịch** nếu DBMS hỗ trợ. Tránh dùng một lệnh `SET` cấp phiên cho mỗi request khi không có cơ chế reset trạng thái đáng tin cậy.
+When given a choice, prefer passing business data as **SQL parameters**, while auxiliary audit/tracing metadata should use **transaction-scoped settings** if supported by the DBMS. Avoid issuing session-scoped `SET` commands per request without a reliable state-reset mechanism.
 
-### Ví dụ PostgreSQL: đặt request ID trong một giao dịch
+### PostgreSQL Example: Setting Request ID Within a Transaction
 
-PostgreSQL cho phép dùng `set_config(name, value, is_local)`; tham số thứ ba `true` yêu cầu giá trị có **phạm vi giao dịch hiện tại**. Ví dụ dưới đây đặt `app.request_id` để các thao tác trong cùng transaction có thể tra cứu ngữ cảnh này. Đây là **cú pháp riêng của PostgreSQL**, không phải API SQL chung cho mọi driver JDBC.
+PostgreSQL supports `set_config(name, value, is_local)`; passing `true` as the third argument scopes the value to **the current transaction**. The example below sets `app.request_id` so operations within the same transaction can look up that context. This is **PostgreSQL-specific syntax**, not generic SQL across all JDBC drivers.
 
 ```java
 import java.sql.Connection;
@@ -185,14 +185,14 @@ public final class OrderService {
     public int markReady(long authorizedTenantId, long orderId,
                          String requestId) throws SQLException {
         try (Connection connection = dataSource.getConnection()) {
-            connection.setAutoCommit(false); // Bắt đầu dùng giao dịch tường minh.
+            connection.setAutoCommit(false); // Start explicit transaction usage.
 
             try {
                 try (PreparedStatement context = connection.prepareStatement(
                         "SELECT set_config('app.request_id', ?, true)")) {
                     context.setString(1, requestId);
                     try (ResultSet result = context.executeQuery()) {
-                        result.next(); // SELECT set_config trả về một hàng.
+                        result.next(); // SELECT set_config returns one row.
                     }
                 }
 
@@ -216,113 +216,113 @@ public final class OrderService {
                 }
                 throw failure;
             }
-        } // Connection logic được đóng/trả cho pool.
+        } // Logical Connection is closed/returned to pool.
     }
 }
 ```
 
-Giả định bảng `orders(id, tenant_id, status)` tồn tại, `authorizedTenantId` đã được kiểm tra quyền, `requestId` do ứng dụng sinh/chuẩn hóa và transaction được quản lý trực tiếp tại đây. Khi `commit()` hoặc `rollback()` kết thúc giao dịch, giá trị đặt bởi `set_config(..., true)` hết hiệu lực theo quy tắc PostgreSQL.
+Assume table `orders(id, tenant_id, status)` exists, `authorizedTenantId` has been authorized, `requestId` is generated/normalized by the application, and transactions are managed directly here. Once `commit()` or `rollback()` ends the transaction, the value set by `set_config(..., true)` expires according to PostgreSQL rules.
 
-**Giới hạn cần chú ý:** Đoạn mã minh họa việc quản lý transaction thủ công. Trong hệ thống thật, một connection pool phải có chính sách khôi phục `autoCommit` và các trạng thái khác trước khi cấp lượt mượn mới. Nếu framework hoặc transaction manager đang sở hữu giao dịch, phải dùng chính cơ chế đó để mở giao dịch và đặt ngữ cảnh; không tự gọi `commit()`/`rollback()` làm phá vỡ giao dịch do framework quản lý. Việc khôi phục `autoCommit` hoặc trạng thái phiên còn phụ thuộc hợp đồng pool đang dùng.
+**Limitations to note:** The snippet illustrates manual transaction management. In real systems, a connection pool must enforce policies restoring `autoCommit` and other properties before granting a new borrow. If a framework or transaction manager owns the transaction, use that mechanism to open the transaction and set context; never call `commit()`/`rollback()` directly in a way that breaks framework-managed transactions. Restoring `autoCommit` or session state also depends on the pool's contract.
 
-Tùy thiết kế, cơ sở dữ liệu có thể dùng `current_setting('app.request_id', true)` để đọc request ID trong giao dịch (ví dụ trong trigger audit). Giá trị này chỉ phục vụ **truy vết/điều phối đã được thiết kế**; không nên coi một biến phiên do ứng dụng có thể tự đặt là bằng chứng xác thực danh tính hoặc cơ chế bảo mật độc lập.
+Depending on design, the database can call `current_setting('app.request_id', true)` to read the request ID inside the transaction (e.g., in an audit trigger). This value serves strictly **designed tracing/coordination**; never treat a session variable writable by application code as proof of identity authentication or an independent security boundary.
 
-## 7. Nếu ngữ cảnh là schema, catalog hoặc vai trò SQL
+## 7. When Context Is a Schema, Catalog, or SQL Role
 
-Một kiến trúc khác lưu mỗi tenant ở một schema hoặc database riêng. Khi đó ứng dụng có thể cần chọn schema/catalog hoặc kết nối tới database đích theo mapping đáng tin cậy.
+Another architecture stores each tenant in its own schema or database. The application may then need to select the target schema/catalog or connect to the target database via a trusted mapping.
 
-Với JDBC, các phương thức `Connection.getSchema()`, `setSchema(String)`, `getCatalog()` và `setCatalog(String)` cho phép đọc/đề nghị đổi ngữ cảnh khi driver hỗ trợ. Tuy nhiên:
+In JDBC, `Connection.getSchema()`, `setSchema(String)`, `getCatalog()`, and `setCatalog(String)` allow reading/requesting context changes when supported by the driver. However:
 
-- Không phải DBMS nào cũng dùng catalog/schema theo cùng một mô hình; `setCatalog()` không nhất thiết chuyển sang một database khác.
-- Một số driver không hỗ trợ `setSchema()`; có thể ném `SQLFeatureNotSupportedException` hoặc có hành vi riêng.
-- **Tên schema, catalog và role là định danh**, không thể truyền như giá trị `?` thay cho phần tên bảng trong SQL. Phải chọn chúng từ mapping/danh sách cho phép, không nối chuỗi từ đầu vào tùy ý.
-- Việc đổi schema chỉ thay đổi cách phân giải đối tượng theo quy tắc DBMS; **không tự động cấp hoặc giới hạn quyền**. Quyền DB và chính sách tách tenant vẫn phải được thiết kế và kiểm chứng.
-- Nếu dùng cùng một pool cho nhiều schema, phải bảo đảm trạng thái schema/role được **khôi phục hoặc reset** trước khi kết nối được cấp lại.
+- Not every DBMS models catalogs/schemas identically; `setCatalog()` does not necessarily switch to another database.
+- Some drivers do not support `setSchema()`; they may throw `SQLFeatureNotSupportedException` or behave specially.
+- **Schema, catalog, and role names are identifiers**, so they cannot be passed as `?` placeholders in place of SQL table names. Select them from a trusted mapping/allowlist, never concatenating arbitrary input.
+- Changing schema only alters object name resolution per DBMS rules; **it does not automatically grant or restrict permissions**. DB privileges and tenant-isolation policies must still be designed and verified.
+- When sharing one pool across multiple schemas, ensure schema/role state is **restored or reset** before the connection is handed out again.
 
-Ví dụ truy vấn `SELECT ... FROM sales.orders` có tên schema đủ điều kiện có thể giúp tránh phụ thuộc schema mặc định nếu DBMS hỗ trợ cú pháp đó. Trong các hệ thống nhiều database riêng, một số kiến trúc định tuyến request tới **`DataSource` hoặc pool đã cấu hình cho đúng database** thay vì thử thay đổi database trên một kết nối đang tồn tại.
+For example, a query `SELECT ... FROM sales.orders` with a schema-qualified name can avoid relying on default schema when the DBMS supports that syntax. In systems with separate databases per tenant, some architectures route requests to a **`DataSource` or pool configured for that specific database** instead of attempting to switch databases on an existing connection.
 
-Riêng với PostgreSQL, `search_path` cũng là trạng thái phiên có thể ảnh hưởng tới cách giải quyết tên bảng/hàm. Nếu buộc phải đổi `search_path`, cần kiểm soát những schema được đưa vào danh sách tìm kiếm và phạm vi hiệu lực. Không xem việc thay đổi `search_path` như một thao tác cấp quyền truy cập.
+Specifically in PostgreSQL, `search_path` is also session state affecting table/function name resolution. If changing `search_path` is unavoidable, strictly control which schemas enter the search list and its effective scope. Never treat changing `search_path` as granting access permissions.
 
-## 8. Kết nối, giao dịch và thread: đừng dùng chung sai phạm vi
+## 8. Connections, Transactions, and Threads: Do Not Share Across the Wrong Scope
 
-Thông tin của một HTTP request thường đi qua controller, service và repository. Việc dùng `ThreadLocal` để lưu request context có thể xuất hiện ở một số framework, nhưng **`ThreadLocal` không đồng nghĩa với trạng thái phiên JDBC**:
+An HTTP request's information typically flows through controllers, services, and repositories. Using `ThreadLocal` to hold request context appears in some frameworks, yet **`ThreadLocal` is not equivalent to JDBC session state**:
 
-- `ThreadLocal` chỉ gắn với thread Java; một request bất đồng bộ có thể chuyển thread, và thread pool có thể tái sử dụng thread cho request khác.
-- `Connection` là đối tượng quản lý truy cập và trạng thái transaction. Không nên tự chia sẻ cùng một handle cho nhiều công việc đồng thời.
-- Một lời gọi repository tự tạo `Connection` mới có thể nhận kết nối vật lý khác với lời gọi trước. Nếu nhiều thao tác phải dùng chung transaction, chúng phải được quản lý trên **cùng một transaction context** theo hợp đồng framework hoặc cùng một `Connection` được truyền/giữ trong phạm vi thao tác.
-- `Connection` đã `close()` không còn hợp lệ cho request hiện tại, dù kết nối vật lý phía dưới có thể vẫn sống trong pool.
+- `ThreadLocal` binds only to a Java thread; an async request can hop threads, and thread pools reuse threads across different requests.
+- `Connection` manages access and transaction state. Never share one handle across concurrent tasks.
+- A repository call opening a fresh `Connection` may receive a different physical connection from the previous call. If multiple operations must share a transaction, manage them on **the same transaction context** per framework contract or pass/hold the same `Connection` within the operation scope.
+- A `Connection` that has been `close()`d is no longer valid for the current request, even though the underlying physical connection may remain alive in the pool.
 
-Ví dụ sai về ý tưởng:
+Conceptually wrong example:
 
 ```java
-// Không làm như sau: một Connection dùng chung cho các request.
+// Do not do this: a Connection shared across requests.
 class UnsafeRepository {
     private Connection sharedConnection;
-    // Nhiều thread/request có thể cùng thay schema và transaction trên handle này.
+    // Multiple threads/requests could concurrently change schema and transaction on this handle.
 }
 ```
 
-Nên giữ `DataSource` là thành phần dùng chung đã được cấu hình, còn `Connection` được mượn trong đúng phạm vi công việc. Đối với transaction do framework quản lý, dùng repository và API transaction của framework để mọi truy vấn thuộc cùng giao dịch được gắn với đúng connection.
+Keep the configured `DataSource` as the shared component, while borrowing `Connection` strictly for the scope of work. For framework-managed transactions, use the framework's repository and transaction APIs so all queries in the same transaction bind to the proper connection.
 
-## 9. Xử lý lỗi, timeout và hủy yêu cầu
+## 9. Handling Errors, Timeouts, and Request Cancellation
 
-Quy trình quản lý context vẫn phải hoạt động khi request bị lỗi giữa chừng:
+Context management must still function when a request fails mid-flight:
 
-| Tình huống | Hệ quả tiềm ẩn | Hướng xử lý |
+| Scenario | Potential Consequence | Resolution |
 |---|---|---|
-| Truy vấn SQL ném `SQLException` | Giao dịch có thể cần rollback, connection có thể không còn hợp lệ | Rollback nếu đang quản lý transaction; giữ nguyên nguyên nhân và đóng tài nguyên |
-| Client ngắt kết nối hoặc request hết hạn | Công việc DB có thể còn đang thực thi | Áp dụng timeout phù hợp, cơ chế hủy theo framework/driver, luôn trả connection khi kết thúc |
-| Pool hết kết nối rảnh | Request có thể phải chờ và cuối cùng timeout | Đo số lượt chờ, kiểm tra leak, giao dịch kéo dài và cấu hình pool |
-| Reset session state thất bại | Lượt mượn tiếp theo có thể thấy trạng thái sai | Đánh dấu/loại bỏ kết nối theo chính sách của pool; không tự cấp lại tài nguyên chưa được làm sạch |
-| Giao tiếp với DB bị ngắt khi `commit()` | Có thể chưa chắc giao dịch đã commit hay chưa | Không retry mù lệnh ghi; cần chiến lược idempotency và đối soát trạng thái nghiệp vụ |
+| SQL query throws `SQLException` | Transaction may need rollback; connection may no longer be valid | Rollback if managing the transaction; preserve root cause and close resources |
+| Client disconnects or request expires | DB work may still be executing | Apply appropriate timeouts, framework/driver cancellation, and always return the connection when done |
+| Pool has no idle connections | Request may wait and eventually timeout | Measure wait counts, inspect leaks, long transactions, and pool settings |
+| Resetting session state fails | Next borrow may see wrong state | Mark/evict the connection per pool policy; never re-issue an uncleaned resource |
+| DB communication lost during `commit()` | Uncertain whether the transaction committed | Never blindly retry writes; require idempotency and business-state reconciliation |
 
-`Statement.setQueryTimeout(int)` cho phép yêu cầu giới hạn thời gian thực thi statement; `Connection.setNetworkTimeout(...)` tác động tới một số thao tác mạng và phụ thuộc driver. Chúng **không tự động kết thúc toàn bộ request**, không thay thế deadline ở tầng ứng dụng và không bảo đảm hủy công việc ở máy chủ tức thì.
+`Statement.setQueryTimeout(int)` requests bounding statement execution duration; `Connection.setNetworkTimeout(...)` affects certain network operations and depends on driver support. They **do not automatically terminate the whole request**, do not replace application-level deadlines, and do not guarantee instant cancellation on the server.
 
-Khi có transaction, cần xác định timeout thuộc tầng nào (request, pool acquisition, transaction, statement, mạng) và cách xử lý rollback. Không nên giữ một connection đang chờ gọi API ngoài hoặc chạy xử lý CPU dài nếu việc đó không cần tài nguyên DB.
+When transactions are involved, identify which layer owns each timeout (request, pool acquisition, transaction, statement, network) and how rollback is handled. Avoid holding a connection while waiting on external API calls or running long CPU computations if that work does not need DB resources.
 
-## 10. Quan sát và kiểm thử rò rỉ ngữ cảnh giữa các request
+## 10. Observing and Testing Context Leakage Across Requests
 
-Các chỉ số hữu ích khi vận hành connection pool gồm **số kết nối đang mượn**, **số đang rảnh**, **thời gian chờ mượn**, **thời gian giữ kết nối**, **số timeout** và **số kết nối lỗi**. Có thể kết hợp chúng với request ID trong log của ứng dụng để xác định giao dịch hoặc request giữ kết nối quá lâu.
+Useful metrics when operating a connection pool include **active borrowed connections**, **idle connections**, **borrow wait time**, **connection hold duration**, **timeouts**, and **broken connection counts**. These can be correlated with request IDs in application logs to pinpoint transactions or requests holding connections too long.
 
-Tuy nhiên, không nên xuất mật khẩu, token, câu SQL chứa dữ liệu nhạy cảm hoặc toàn bộ session context vào log. Request ID phục vụ liên kết log có thể được sinh/chuẩn hóa bởi máy chủ, tránh tin vô điều kiện vào chuỗi bất kỳ do client gửi.
+However, never output passwords, tokens, SQL containing sensitive data, or full session contexts into logs. Request IDs for log correlation should be generated/normalized by the server, avoiding blind trust in arbitrary client-sent strings.
 
-Một kiểm thử tích hợp quan trọng cho hệ thống có nhiều tenant:
+An essential integration test for multi-tenant systems:
 
-1. Cấu hình pool nhỏ, chẳng hạn tối đa một kết nối vật lý, để tăng khả năng tái sử dụng cùng phiên DB trong hai lượt mượn tuần tự.
-2. Ở request A, dùng tenant `101`, đặt ngữ cảnh request hoặc schema thử nghiệm, chạy truy vấn và kết thúc công việc.
-3. Ở request B, dùng tenant `202`, mượn tiếp và kiểm tra B chỉ xem được dữ liệu được phép của mình; xác nhận không thừa hưởng ngữ cảnh chỉ dành cho A.
-4. Lặp lại phép thử khi request A thất bại và rollback, khi timeout, và khi pool phải loại bỏ kết nối hỏng.
-5. Nếu dùng thiết lập phiên riêng của DBMS, kiểm tra trực tiếp thông số đó theo quy ước DBMS sau khi kết thúc transaction và trong lần mượn mới.
+1. Configure a small pool, such as max one physical connection, to increase the chance of reusing the same DB session across two sequential borrows.
+2. In request A, use tenant `101`, set request context or a test schema, execute a query, and finish the work.
+3. In request B, use tenant `202`, borrow next, and verify B sees only its authorized data; confirm it does not inherit context meant only for A.
+4. Repeat the test when request A fails and rolls back, when timing out, and when the pool must evict a broken connection.
+5. If using DBMS-specific session settings, directly inspect that parameter per DBMS conventions after the transaction ends and during the new borrow.
 
-Kết quả mong đợi là **không có thông tin đặc thù A gây ảnh hưởng đến B**. Đừng chỉ kiểm tra trên máy phát triển với một request đơn lẻ: lỗi rò rỉ context thường chỉ xuất hiện khi kết nối vật lý được tái sử dụng hoặc khi hai request chạy xen kẽ.
+The expected outcome is **no A-specific information affects B**. Do not test solely on a developer machine with a single request: context leakage bugs typically surface only when physical connections are reused or requests interleave.
 
-## 11. Các nhầm lẫn thường gặp
+## 11. Common Misconceptions
 
-| Nhầm lẫn | Vì sao nguy hiểm? | Cách đúng |
+| Misconception | Why Is It Dangerous? | Correct Approach |
 |---|---|---|
-| “Mỗi HTTP request luôn có một phiên DB vật lý mới.” | Pool có thể tái sử dụng phiên cũ mang session state | Phân biệt request context, lượt mượn logic, transaction và phiên vật lý |
-| “`close()` luôn xóa mọi `SET` của database.” | Nhiều cấu hình phiên riêng của DBMS có thể còn tồn tại | Dùng phạm vi giao dịch hoặc reset đã kiểm chứng |
-| “Tenant ID trong URL là tenant đã được phép.” | Client có thể đổi ID để truy cập dữ liệu tenant khác | Xác thực và phân quyền trước khi truyền ID tới JDBC |
-| “`PreparedStatement` bảo đảm phân quyền.” | Nó ràng buộc giá trị, không kiểm soát quyền truy cập | Phân quyền ở tầng ứng dụng và/hoặc DBMS |
-| “Có thể dùng biến phiên làm bằng chứng người dùng đã xác thực.” | Biến phiên có thể bị thay đổi bởi mã sở hữu kết nối | Thiết kế cơ chế xác thực, quyền DB/RLS và nguồn context đáng tin cậy |
-| “Đổi `setSchema()` là đủ cô lập tenant.” | Schema không thay thế quyền truy cập và còn nguy cơ rò rỉ qua pool | Kiểm tra mapping, quyền và chính sách reset |
-| “`ThreadLocal` tự truyền sang mọi tác vụ bất đồng bộ.” | Request có thể chuyển thread hoặc thread được tái sử dụng | Truyền context theo hợp đồng của framework, làm sạch khi kết thúc |
-| “SQL ghi lỗi kết nối thì cứ gửi lại ngay.” | Có thể chưa biết câu lệnh/giao dịch đã được DB thực hiện hay chưa | Dùng idempotency, đối soát và retry có điều kiện |
+| "Every HTTP request always gets a brand-new physical DB session." | Pools can reuse old sessions carrying session state | Distinguish request context, logical borrow, transaction, and physical session |
+| "`close()` always clears all database `SET` settings." | Many DBMS-specific session settings can persist | Use transaction scope or verified resets |
+| "A Tenant ID in the URL is an authorized tenant." | Clients can tamper with IDs to access other tenants' data | Authenticate and authorize before passing IDs to JDBC |
+| "`PreparedStatement` guarantees authorization." | It binds values; it does not enforce access control | Enforce authorization in the application layer and/or DBMS |
+| "Session variables can serve as proof an identity was authenticated." | Session variables can be mutated by any code owning the connection | Design proper authentication, DB permissions/RLS, and trusted context sources |
+| "Calling `setSchema()` alone isolates tenants." | Schema does not replace access privileges and still risks pool leaks | Verify mapping, permissions, and reset policies |
+| "`ThreadLocal` automatically propagates to all async tasks." | Requests can switch threads or threads get reused | Propagate context per framework contract, clean up on exit |
+| "If write SQL hits a connection error, just resend immediately." | The statement/transaction may already have executed on the DB | Use idempotency, reconciliation, and conditional retries |
 
-## 12. Tình huống tổng hợp
+## 12. Synthesis Scenario
 
-Một ứng dụng cho thuê lưu các đơn đặt chỗ của nhiều tenant chung bảng `bookings(booking_id, tenant_id, status)`. Request A được xác thực thuộc tenant `10`, request B thuộc tenant `20`. Hai request chạy tuần tự và pool có một kết nối vật lý.
+A rental application stores bookings for multiple tenants in a shared table `bookings(booking_id, tenant_id, status)`. Request A is authenticated for tenant `10`, and request B for tenant `20`. Both requests run sequentially and the pool has one physical connection.
 
-**Câu hỏi 1:** B có thể dùng lại phiên DB mà A vừa dùng không?
+**Question 1:** Can B reuse the DB session that A just used?
 
-**Có.** Mỗi request nhận một handle `Connection` logic khác nhau nhưng pool có thể cấp lại cùng kết nối vật lý.
+**Yes.** Each request receives a different logical `Connection` handle, yet the pool can hand out the same physical connection again.
 
-**Câu hỏi 2:** Nếu A đặt biến phiên `app.tenant_id = '10'` bằng một thiết lập cấp phiên rồi trả connection mà không reset, B có thể gặp vấn đề gì?
+**Question 2:** If A sets session variable `app.tenant_id = '10'` using a session-scoped setting and returns the connection without resetting, what issue could B face?
 
-**Có nguy cơ rò rỉ ngữ cảnh.** Nếu B hoặc chính sách truy cập DB phụ thuộc vào giá trị đó, B có thể bị xử lý theo ngữ cảnh cũ. B cần thiết lập lại ngữ cảnh phù hợp theo cơ chế đã kiểm chứng, hoặc hệ thống nên dùng thiết lập cấp giao dịch để tự hết hiệu lực khi transaction kết thúc.
+**Context leakage risk.** If B or DB access policies rely on that value, B may be processed under the stale context. B must re-establish the appropriate context via a verified mechanism, or the system should use transaction-scoped settings that expire automatically when the transaction ends.
 
-**Câu hỏi 3:** Đâu là lựa chọn độc lập DBMS để giới hạn truy vấn theo tenant?
+**Question 3:** What is the DBMS-independent option to scope queries by tenant?
 
-Sau khi xác thực quyền, truyền `authorizedTenantId` vào `PreparedStatement` và sử dụng điều kiện `WHERE tenant_id = ?` một cách nhất quán; đồng thời thiết kế các lớp bảo vệ cần thiết ở DBMS để tránh bỏ sót điều kiện tại một đường truy cập khác.
+After authorizing access, pass `authorizedTenantId` into `PreparedStatement` and consistently filter with `WHERE tenant_id = ?`; simultaneously design necessary DB-side protections so missing the filter on another access path cannot leak data.
 
-**Ghi nhớ:** Trong JDBC, ngữ cảnh truy cập phải được xác định từ yêu cầu đã xác thực và sử dụng trong **phạm vi công việc/giao dịch phù hợp**. `Connection` logic có thể được trả về pool trong khi phiên DB vật lý vẫn tồn tại. Vì vậy, truyền đúng tham số, kết thúc transaction, đóng connection và kiểm soát trạng thái phiên còn sót là những phần liên kết chặt chẽ của quản lý kết nối an toàn.
+**Key takeaway:** In JDBC, access context must come from an authenticated request and be applied within **the appropriate unit-of-work/transaction scope**. A logical `Connection` can return to the pool while the physical DB session persists. Therefore, binding parameters properly, ending transactions, closing connections, and controlling leftover session state are tightly coupled parts of safe connection management.

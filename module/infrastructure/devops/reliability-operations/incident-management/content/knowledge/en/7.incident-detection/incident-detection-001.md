@@ -1,173 +1,173 @@
-# Phát hiện sự cố từ chỉ số người dùng thay vì chỉ theo dõi tài nguyên
+# Detecting Incidents from User Metrics Instead of Monitoring Resources Alone
 
-> **Phạm vi:** Quản lý sự cố dịch vụ (Incident Management) — giai đoạn phát hiện, đánh giá tác động và kích hoạt ứng phó. Bài học tập trung vào câu hỏi: *người dùng có đang thực hiện được điều họ cần, với chất lượng chấp nhận được hay không?*
+> **Scope:** Service Incident Management — the detection, impact assessment, and response activation phase. This lesson focuses on the question: *are users able to accomplish what they need, at an acceptable level of quality?*
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **triệu chứng người dùng nhìn thấy** với **tín hiệu sức khỏe của hạ tầng** và giải thích vì sao chỉ giám sát CPU, RAM, đĩa hay số pod không đủ để phát hiện sự cố dịch vụ.
-2. Chọn và định nghĩa các chỉ số mức dịch vụ (**SLI**) cho hành trình quan trọng: thành công, độ trễ, tính đúng đắn, độ mới của dữ liệu và khả năng hoàn tất giao dịch.
-3. Biến SLI và mục tiêu mức dịch vụ (**SLO**) thành cảnh báo có ngữ cảnh tác động, đồng thời hạn chế báo động giả, bỏ sót và tình huống lưu lượng quá thấp.
-4. Sử dụng cảnh báo làm đầu vào để phân cấp mức độ ảnh hưởng, tổ chức Incident Command, truyền thông, xác nhận khôi phục và cải tiến runbook.
+1. Distinguish **user-visible symptoms** from **infrastructure health signals** and explain why monitoring CPU, RAM, disk, or pod count alone is not sufficient to detect service incidents.
+2. Select and define Service Level Indicators (**SLIs**) for critical journeys: success, latency, correctness, data freshness, and transaction completion.
+3. Turn SLIs and Service Level Objectives (**SLOs**) into impact-aware alerts while reducing false alarms, missed incidents, and low-traffic edge cases.
+4. Use alerts as input to classify impact severity, organize Incident Command, communicate, verify recovery, and improve runbooks.
 
-## 2. Từ "máy chủ đang khỏe" đến "người dùng đang gặp lỗi"
+## 2. From "Servers Are Healthy" to "Users Are Failing"
 
-Giả sử dịch vụ thanh toán có CPU 32%, RAM 55%, không có pod bị restart và mọi máy chủ đều trả lời lệnh kiểm tra sức khỏe. Tuy nhiên, 15% người dùng vừa xác nhận đơn hàng không nhận được trạng thái thanh toán hoàn tất vì một hàng đợi callback bị tắc. Dashboard hạ tầng có thể vẫn xanh; với khách hàng, chức năng quan trọng nhất đang hỏng.
+Suppose the payment service has 32% CPU, 55% RAM, no pod restarts, and every server responds to health checks. However, 15% of users who just confirmed an order do not receive a payment completion status because a callback queue is stuck. Infrastructure dashboards may still be green; for customers, the most critical function is broken.
 
-Tình huống ngược lại cũng xảy ra: CPU của một nhóm worker tăng lên 90% trong vài phút vì tác vụ xử lý theo lô, nhưng hệ thống tự mở rộng, độ trễ giao dịch không đổi và không ai bị ảnh hưởng. Nếu chỉ cảnh báo theo CPU, đội trực có thể bị đánh thức dù chưa có sự cố hướng người dùng.
+The opposite situation also happens: CPU on a worker group rises to 90% for a few minutes due to batch processing, yet the system autoscales, transaction latency does not change, and no one is affected. If alerts fire solely on CPU, the on-call team can be paged even though there is no user-facing incident.
 
-**Nguyên tắc:** phát hiện và ưu tiên sự cố dựa trên **tác động tới người dùng hoặc cam kết dịch vụ**; dùng metric hạ tầng để chẩn đoán nguyên nhân, giải thích nguy cơ và dự báo sự cố sắp xảy ra. Hai nhóm tín hiệu bổ sung cho nhau.
+**Principle:** detect and prioritize incidents based on **user impact or service commitments**; use infrastructure metrics to diagnose root causes, explain risks, and forecast impending incidents. The two signal groups complement each other.
 
-| Nhóm tín hiệu | Trả lời câu hỏi | Ví dụ | Vai trò chủ yếu |
+| Signal Group | Answers the Question | Examples | Primary Role |
 | --- | --- | --- | --- |
-| **Triệu chứng người dùng (symptom)** | Người dùng có hoàn tất công việc không? | Tỷ lệ đặt hàng thành công, thời gian tải trang, phản hồi sai, dữ liệu chậm cập nhật | Phát hiện tác động, ưu tiên và xác nhận khôi phục |
-| **Tín hiệu dịch vụ (service)** | Dịch vụ đang xử lý yêu cầu như thế nào? | Tỷ lệ lỗi tại API, độ trễ đầu cuối, hàng đợi quá hạn | Khoanh vùng thành phần có vấn đề |
-| **Tín hiệu tài nguyên (cause/capacity)** | Vì sao có thể xảy ra lỗi, có nguy cơ cạn năng lực không? | CPU, RAM, dung lượng, connection pool, saturation | Điều tra nguyên nhân, ngăn sự cố dự báo trước |
+| **User symptoms** | Are users completing their task? | Order placement success rate, page load time, wrong responses, stale data | Impact detection, prioritization, and recovery verification |
+| **Service signals** | How is the service processing requests? | API error rate, end-to-end latency, overdue queues | Isolating the problematic component |
+| **Resource signals (cause/capacity)** | Why might errors occur, is there a risk of capacity exhaustion? | CPU, RAM, disk space, connection pool, saturation | Root-cause investigation, proactive incident prevention |
 
-Không phải mọi tín hiệu người dùng đều cần là KPI doanh thu. Với hệ thống nội bộ, "người dùng" có thể là kỹ sư gọi API, tác vụ CI/CD chờ kết quả hoặc một dịch vụ downstream phụ thuộc vào dữ liệu đúng hạn.
+Not every user signal needs to be a revenue KPI. For internal systems, "users" can be engineers calling an API, CI/CD jobs waiting for results, or a downstream service depending on timely data.
 
-## 3. Định nghĩa điều "tốt" từ góc nhìn người dùng
+## 3. Defining "Good" from the User's Perspective
 
-### 3.1. Bắt đầu từ hành trình quan trọng
+### 3.1. Start from Critical Journeys
 
-Hãy liệt kê 3–5 hành trình mà nếu hỏng sẽ tạo ra tổn thất đáng kể, ví dụ:
+List 3–5 journeys whose failure would cause significant loss, for example:
 
-- **Đăng nhập:** người dùng hợp lệ xác thực được và vào trang chính.
-- **Tìm kiếm:** truy vấn trả về kết quả có thể sử dụng trong khoảng thời gian chấp nhận được.
-- **Đặt hàng/thanh toán:** một thao tác mua hàng được ghi nhận chính xác, không thu tiền hai lần và hiển thị trạng thái cuối cùng đúng hạn.
-- **Nhận dữ liệu:** báo cáo hoặc pipeline công bố dữ liệu đầy đủ, đúng mốc thời gian yêu cầu.
+- **Login:** legitimate users authenticate and reach the home page.
+- **Search:** queries return usable results within an acceptable time window.
+- **Ordering/checkout:** a purchase operation is recorded accurately, does not charge twice, and displays the final status on time.
+- **Receiving data:** reports or pipelines publish complete data by the required deadline.
 
-Với từng hành trình, ghi rõ điểm bắt đầu, điều kiện hoàn tất, nhóm người dùng được tính, các lỗi thuộc trách nhiệm dịch vụ và thời gian chờ tối đa. Định nghĩa này quyết định metric có phản ánh đúng trải nghiệm hay không.
+For each journey, specify the starting point, completion condition, eligible user cohort, errors under the service's responsibility, and maximum wait time. This definition determines whether the metric accurately reflects experience.
 
-### 3.2. SLI, SLO và error budget
+### 3.2. SLIs, SLOs, and Error Budget
 
-| Khái niệm | Ý nghĩa | Minh họa với hành trình thanh toán |
+| Concept | Meaning | Illustration with Checkout Journey |
 | --- | --- | --- |
-| **SLI — Service Level Indicator** | Phép đo chất lượng thực tế từ các sự kiện hợp lệ | Tỷ lệ thao tác thanh toán hoàn tất đúng và trong 2 phút |
-| **SLO — Service Level Objective** | Mục tiêu chất lượng trong một khoảng thời gian | Ít nhất 99,9% thao tác hợp lệ đạt SLI trong 30 ngày |
-| **Error budget** | Phần sai lệch có thể chấp nhận theo SLO | Với SLO 99,9%, tối đa 0,1% thao tác hợp lệ có thể không đạt |
-| **Burn rate** | Tốc độ tiêu hao ngân sách lỗi so với mức trung bình cho phép | Tỷ lệ thao tác lỗi 2% tương đương burn rate 20× đối với SLO 99,9% |
+| **SLI — Service Level Indicator** | Measurement of actual quality from valid events | Ratio of valid checkout operations completed accurately within 2 minutes |
+| **SLO — Service Level Objective** | Quality target over a time window | At least 99.9% of valid operations meet the SLI over 30 days |
+| **Error budget** | Acceptable margin of deviation per the SLO | With a 99.9% SLO, at most 0.1% of valid operations may fail to meet it |
+| **Burn rate** | Speed at which the error budget is consumed relative to the allowed average rate | A 2% failure rate corresponds to a 20× burn rate for a 99.9% SLO |
 
-Với SLI dạng tỷ lệ:
+For a ratio-based SLI:
 
 \[
-\text{SLI thành công}=\frac{\text{số thao tác hợp lệ đạt yêu cầu}}{\text{tổng số thao tác hợp lệ}}
+\text{Success SLI}=\frac{\text{valid operations meeting the requirement}}{\text{total valid operations}}
 \]
 
 \[
-\text{Tỷ lệ lỗi}=1-\text{SLI thành công},\qquad
-\text{Burn rate}=\frac{\text{tỷ lệ lỗi quan sát được}}{1-\text{SLO}}
+\text{Error rate}=1-\text{Success SLI},\qquad
+\text{Burn rate}=\frac{\text{observed error rate}}{1-\text{SLO}}
 \]
 
-Ví dụ, trong 10.000 thao tác thanh toán hợp lệ có 200 thao tác không hoàn tất đúng hạn: SLI là 98%, tỷ lệ lỗi 2%, tức tiêu hao ngân sách lỗi nhanh gấp 20 lần mức được phép với SLO 99,9%. Đây là tín hiệu mạnh dù đồ thị CPU vẫn bình thường.
+For example, out of 10,000 valid checkout operations, 200 do not complete on time: the SLI is 98%, the error rate is 2%, meaning the error budget is being burned 20 times faster than the allowed rate for a 99.9% SLO. This is a strong signal even when CPU graphs look normal.
 
-> **Lưu ý:** SLO 99,9% và ngưỡng 2 phút ở đây chỉ là ví dụ. SLO thực tế phải dựa trên nhu cầu người dùng, cam kết dịch vụ, dữ liệu quá khứ và rủi ro kinh doanh; không sao chép một ngưỡng cho mọi hệ thống.
+> **Note:** A 99.9% SLO and a 2-minute threshold here are only examples. Actual SLOs must be based on user needs, service commitments, historical data, and business risk; do not copy one threshold across all systems.
 
-### 3.3. Chọn các loại SLI phù hợp
+### 3.3. Selecting Appropriate SLI Types
 
-| Loại SLI | Cách hiểu từ phía người dùng | Ví dụ đo được | Sai lầm thường gặp |
+| SLI Type | User Perspective | Measurable Examples | Common Pitfalls |
 | --- | --- | --- | --- |
-| **Availability / success** | Thao tác hợp lệ có thành công không? | Số lượt đăng nhập hợp lệ thành công / tổng lượt đăng nhập hợp lệ | Chỉ tính HTTP 5xx; bỏ sót timeout, lỗi trình duyệt hoặc HTTP 200 nhưng giao dịch thất bại |
-| **Latency** | Người dùng phải chờ bao lâu? | Tỷ lệ tìm kiếm có kết quả hữu ích trong 800 ms; p95 thời gian phản hồi | Chỉ đo thời gian xử lý nội bộ mà bỏ qua mạng, CDN, frontend và phụ thuộc ngoài |
-| **Correctness** | Kết quả có đúng không? | Tỷ lệ đơn hàng có tổng tiền và trạng thái đúng | Đồng nhất HTTP 200 với kết quả đúng |
-| **Freshness** | Thông tin có đủ mới không? | Tuổi bản cập nhật mới nhất không quá 5 phút | Pipeline vẫn chạy nhưng dữ liệu bị trễ nhiều giờ |
-| **Completeness / durability** | Dữ liệu có đầy đủ và được lưu bền vững không? | Tỷ lệ sự kiện nhận được và xử lý đủ theo batch ID | Chỉ xem tốc độ xử lý hoặc trạng thái job xanh |
-| **Critical journey** | Chuỗi bước quan trọng có hoàn tất không? | Tỷ lệ mua hàng thành công từ bước xác nhận đến khi nhận biên nhận | Mỗi API riêng lẻ xanh nhưng cả quy trình hỏng vì lỗi tích hợp |
+| **Availability / success** | Does a valid operation succeed? | Successful valid logins / total valid login attempts | Counting only HTTP 5xx; missing timeouts, browser errors, or HTTP 200 with failed transaction |
+| **Latency** | How long must the user wait? | Ratio of searches returning useful results within 800 ms; p95 response time | Measuring only internal processing time while ignoring network, CDN, frontend, and external dependencies |
+| **Correctness** | Is the result right? | Ratio of orders with accurate total amount and status | Equating HTTP 200 with a correct outcome |
+| **Freshness** | Is the information recent enough? | Age of latest update does not exceed 5 minutes | Pipeline is still running, but data is delayed by hours |
+| **Completeness / durability** | Is data complete and durably stored? | Ratio of events received and fully processed per batch ID | Looking only at processing throughput or green job status |
+| **Critical journey** | Does the key sequence of steps finish? | Ratio of successful purchases from confirmation step to receipt delivery | Each individual API is green, but the overall flow breaks due to integration bugs |
 
-Không cần áp dụng tất cả SLI cho mọi dịch vụ. Chọn một số ít chỉ số dễ diễn giải, có chủ sở hữu, đáng tin cậy và gắn trực tiếp với mục tiêu của hành trình.
+There is no need to apply every SLI to every service. Choose a small number of metrics that are easy to interpret, have clear owners, are reliable, and tie directly to the journey's goal.
 
-## 4. Thiết kế phép đo phản ánh đúng người dùng
+## 4. Designing Measurements That Reflect Users Accurately
 
-### 4.1. Xác định mẫu số, tử số và ranh giới trách nhiệm
+### 4.1. Define the Denominator, Numerator, and Responsibility Boundary
 
-Một câu "tỷ lệ thành công 99%" không đủ nếu không biết 99% của cái gì:
+A statement like "99% success rate" is insufficient without knowing 99% of what:
 
-- **Mẫu số:** thao tác nào đủ điều kiện? Có tính yêu cầu từ bot, traffic kiểm thử, truy vấn không hợp lệ, người dùng bị từ chối quyền hợp lệ hay không?
-- **Tử số:** thành công nghĩa là trả HTTP 2xx, có dữ liệu đúng, hay thực sự hoàn tất giao dịch trong thời gian cam kết?
-- **Đơn vị đếm:** một yêu cầu HTTP, một lần thử, hay một thao tác nghiệp vụ logic? Retry tự động có thể khiến một thao tác người dùng sinh nhiều HTTP request.
-- **Ranh giới:** đo từ trình duyệt, API gateway, dịch vụ xử lý hay khi giao dịch được xác nhận bởi đối tác?
-- **Phân nhóm:** dịch vụ có nhiều vùng, tenant, thiết bị hoặc phiên bản ứng dụng không? Một nhóm nhỏ bị hỏng có thể bị che lấp trong trung bình toàn hệ thống.
+- **Denominator:** which operations qualify? Are bot requests, test traffic, invalid queries, or legitimate authorization denials included?
+- **Numerator:** does success mean returning HTTP 2xx, having accurate data, or actually completing the transaction within the committed time?
+- **Counting unit:** an HTTP request, a single attempt, or a logical business operation? Automatic retries can make one user action generate multiple HTTP requests.
+- **Boundary:** measured from the browser, API gateway, processing service, or when the transaction is confirmed by a partner?
+- **Segmentation:** does the service span multiple regions, tenants, devices, or app versions? A small broken cohort can be masked by the global average.
 
-Ví dụ: thao tác bị người dùng hủy trước khi gửi có thể không nằm trong mẫu số SLI thanh toán; thao tác đã gửi nhưng timeout và không rõ kết quả cần được theo dõi là *không đạt* cho đến khi có trạng thái cuối rõ ràng. Cách phân loại phải được thống nhất với nhóm sản phẩm và vận hành.
+For instance, operations canceled by the user before submission may be excluded from the checkout SLI denominator; operations already submitted that time out with an unknown result must be tracked as *not met* until a clear final status is reached. Classification rules must be agreed upon with product and operations teams.
 
-### 4.2. Lấy dữ liệu từ nhiều điểm quan sát
+### 4.2. Collecting Data from Multiple Observation Points
 
-| Nguồn đo | Quan sát tốt | Điểm mù cần bù |
+| Measurement Source | What It Observes Well | Blind Spots to Compensate For |
 | --- | --- | --- |
-| **RUM / client telemetry** (đo từ ứng dụng người dùng thật) | Lỗi JS, trải nghiệm tải trang, thiết bị/mạng, tỷ lệ bỏ cuộc | Trình duyệt bị chặn telemetry, lấy mẫu, ad blocker; người không tải được trang có thể không phát sự kiện |
-| **API gateway / ingress** | Tỷ lệ lỗi, timeout, độ trễ ở ranh giới dịch vụ | Không biết chắc kết quả có đúng nghiệp vụ hay không |
-| **Business / domain events** | Thanh toán được xác nhận, đơn được tạo, dữ liệu được xử lý | Sự kiện trễ, thiếu, xử lý trùng; KPI thay đổi còn do hành vi người dùng |
-| **Synthetic monitoring** (giao dịch mô phỏng định kỳ) | Phát hiện khi ít người dùng thật, đo chuỗi bước cốt lõi | Không đại diện đủ mọi vùng, tài khoản, thiết bị và dữ liệu thật |
-| **Tracing, logs, resource metrics** | Đường đi của giao dịch, nguyên nhân, dependency và saturation | Không thể tự chứng minh người dùng đã hoàn tất hành trình |
+| **RUM / client telemetry** (measured from real user apps) | JS errors, page load experience, device/network, abandonment rate | Browsers blocking telemetry, sampling, ad blockers; users unable to load the page may emit no events |
+| **API gateway / ingress** | Error rate, timeouts, latency at the service boundary | Cannot be certain whether the business outcome is right |
+| **Business / domain events** | Payment confirmed, order created, data processed | Delayed or missing events, duplicate processing; KPI changes can also stem from user behavior |
+| **Synthetic monitoring** (periodic simulated transactions) | Detects issues when real traffic is low, tests core step sequences | Does not fully represent every region, account, device, and real data |
+| **Tracing, logs, resource metrics** | Transaction path, root cause, dependencies, and saturation | Cannot by themselves prove users completed the journey |
 
-Một thiết kế mạnh thường kết hợp **SLI server-side** cho độ bao phủ, **RUM/synthetic** cho góc nhìn ngoài vào và **business events** cho kết quả cuối. Khi các nguồn mâu thuẫn, phải kiểm tra quy trình đo và chất lượng telemetry trước khi kết luận người dùng đã ổn.
+A strong design typically combines **server-side SLIs** for coverage, **RUM/synthetic** for an outside-in perspective, and **business events** for final outcomes. When sources conflict, inspect the measurement pipeline and telemetry quality before concluding users are fine.
 
-### 4.3. Đo theo nhóm nhưng kiểm soát cardinality
+### 4.3. Segmenting While Controlling Cardinality
 
-Phân tích theo vùng triển khai, route chuẩn hóa, loại thiết bị, phiên bản ứng dụng hay tenant quan trọng có thể lộ ra sự cố mà tổng thể che mất. Ví dụ, tỷ lệ thành công chung 99,5% vẫn có thể che giấu việc 50% khách hàng ở một vùng không đăng nhập được.
+Analyzing by deployment region, normalized route, device type, app version, or key tenant can expose incidents hidden by totals. For example, an overall 99.5% success rate can still mask 50% of customers in one region being unable to log in.
 
-Chỉ dùng nhãn metric có số giá trị **hữu hạn, quản lý được** như `service`, `route` chuẩn hóa, `region`, `result`. Không đưa `user_id`, `request_id`, URL chứa ID, email hoặc session ID vào label metric vì làm bùng nổ cardinality và tăng rủi ro lộ dữ liệu. Sử dụng trace/log có chính sách bảo mật và retention phù hợp khi cần truy vết từng yêu cầu.
+Only use metric labels with **bounded, manageable** cardinality such as `service`, normalized `route`, `region`, and `result`. Do not put `user_id`, `request_id`, URLs containing IDs, emails, or session IDs into metric labels because they explode cardinality and increase data exposure risk. Use traces/logs with appropriate access policies and retention when individual requests must be traced.
 
-## 5. Từ tín hiệu đến cảnh báo có thể hành động
+## 5. From Signals to Actionable Alerts
 
 ```mermaid
 flowchart LR
-    A[Hành trình người dùng] --> B[Định nghĩa thao tác tốt / xấu]
-    B --> C[SLI theo dịch vụ và nhóm ảnh hưởng]
-    C --> D[So sánh SLO, burn rate, ngưỡng bảo vệ]
-    D --> E{Có tác động đáng kể?}
-    E -- Có --> F[Cảnh báo kèm dữ liệu tác động]
-    F --> G[Trực vận hành / Incident Commander]
-    G --> H[Điều tra, giảm thiểu, truyền thông]
-    H --> I[Xác nhận SLI và hành trình phục hồi]
-    E -- Chưa rõ --> J[Quan sát bổ sung / kiểm tra chất lượng đo]
+    A[User Journey] --> B[Define Good / Bad Operations]
+    B --> C[SLI by Service and Affected Cohort]
+    C --> D[Compare SLO, Burn Rate, Guardrail Thresholds]
+    D --> E{Significant Impact?}
+    E -- Yes --> F[Alert with Impact Data]
+    F --> G[On-Call / Incident Commander]
+    G --> H[Investigate, Mitigate, Communicate]
+    H --> I[Verify SLI and Journey Recovery]
+    E -- Unclear --> J[Additional Observation / Check Measurement Quality]
     J --> C
 ```
 
-### 5.1. Cảnh báo theo triệu chứng và mức tiêu hao SLO
+### 5.1. Alerting on Symptoms and SLO Burn Rate
 
-Với dịch vụ có đủ lưu lượng, cảnh báo theo **burn rate của error budget** giúp trả lời: tốc độ suy giảm hiện tại có thể phá vỡ cam kết dịch vụ đến mức cần hành động hay không?
+For services with sufficient traffic, alerting on **error budget burn rate** helps answer: could the current degradation rate breach the service commitment quickly enough to require action?
 
-Ví dụ tham khảo cho SLO theo 30 ngày:
+Reference example for a 30-day SLO:
 
-- **Mức khẩn cấp:** burn rate vượt 14,4× ở *cả* cửa sổ 1 giờ và 5 phút; ưu tiên đánh thức người trực vì ngân sách đang bị tiêu hao rất nhanh.
-- **Mức cảnh báo sớm:** burn rate vượt 6× ở *cả* cửa sổ 6 giờ và 30 phút; cần điều tra diễn biến kéo dài.
+- **Urgent level:** burn rate exceeds 14.4× across *both* 1-hour and 5-minute windows; prioritize paging the on-call engineer because the budget is burning rapidly.
+- **Early warning level:** burn rate exceeds 6× across *both* 6-hour and 30-minute windows; investigate sustained degradation.
 
-Đây là mẫu cảnh báo nhiều cửa sổ thường dùng, **không phải ngưỡng mặc định bắt buộc**. Cần hiệu chuẩn theo thời lượng SLO, mức độ quan trọng, mẫu lưu lượng, giới hạn nhiễu và khả năng phản ứng của đội trực. Kết hợp cửa sổ dài với ngắn giúp phát hiện cả sự cố đáng kể lẫn việc chỉ tăng lỗi thoáng qua.
+This is a commonly used multi-window alerting pattern, **not a mandatory default threshold**. It must be calibrated to SLO duration, criticality, traffic patterns, noise limits, and on-call response capacity. Combining long and short windows catches significant incidents while filtering transient spikes.
 
-Với dịch vụ ít lưu lượng, một lỗi đơn lẻ có thể làm tỷ lệ lỗi 100%. Hãy kết hợp **số mẫu tối thiểu**, số người bị ảnh hưởng, yêu cầu synthetic hoặc chính sách cảnh báo riêng cho thao tác hiếm nhưng có rủi ro cao; tránh chỉ dựa vào một tỷ lệ phần trăm.
+For low-traffic services, a single error can push the error rate to 100%. Combine **minimum sample counts**, affected user counts, synthetic probes, or dedicated alerting policies for rare high-risk operations; avoid relying solely on a percentage.
 
-### 5.2. Cảnh báo triệu chứng không chỉ có HTTP 5xx
+### 5.2. Symptom Alerts Go Beyond HTTP 5xx
 
-- Cảnh báo **timeout** hoặc giao dịch không nhận được kết quả cuối trong thời gian chấp nhận được, kể cả gateway trả 200.
-- Cảnh báo **độ trễ tăng** từ thước đo đầu cuối; với một số dịch vụ, tỷ lệ yêu cầu vượt ngưỡng người dùng chịu được dễ hành động hơn chỉ nhìn p95/p99.
-- Cảnh báo **dữ liệu quá hạn** dù pipeline và queue vẫn báo khỏe.
-- Cảnh báo **giảm đột ngột tỷ lệ hoàn tất hành trình** sau khi đã loại trừ biến động tự nhiên của lưu lượng và sự kiện kinh doanh.
-- Cảnh báo **mất telemetry**: số mẫu đột ngột bằng 0, exporter ngừng gửi hoặc probe synthetic không chạy. "Không có lỗi được ghi nhận" có thể là "không còn đo được lỗi".
+- Alert on **timeouts** or transactions that do not reach a final state within an acceptable time, even if the gateway returns 200.
+- Alert on **increased latency** from end-to-end measurements; for some services, the ratio of requests exceeding a user-tolerable threshold is more actionable than looking only at p95/p99.
+- Alert on **stale data** even when pipelines and queues report healthy.
+- Alert on **sudden drops in journey completion rate** after accounting for natural traffic fluctuations and business events.
+- Alert on **missing telemetry**: sample count suddenly drops to 0, exporters stop sending, or synthetic probes stop running. "No recorded errors" may mean "no longer able to measure errors."
 
-Các tín hiệu bảo vệ năng lực như gần cạn đĩa, kết nối database hoặc hàng đợi vẫn cần cảnh báo chủ động trước khi người dùng bị ảnh hưởng. Chúng nên có nhãn và tuyến xử lý khác cảnh báo sự cố đã xảy ra, tùy mức nguy cấp.
+Capacity guardrails such as near-full disk, database connection exhaustion, or growing queues still need proactive alerts before users are impacted. They should carry distinct labels and routing from active user-impact incident alerts, depending on urgency.
 
-### 5.3. Ví dụ đo SLI bằng Prometheus/PromQL
+### 5.3. Example SLI Measurement with Prometheus/PromQL
 
-Giả sử hệ thống phát một counter `journey_attempts_total{journey="checkout",result="good|bad",region="..."}`. Mỗi **thao tác checkout logic hợp lệ** được ghi đúng một lần khi biết kết quả cuối; `good` nghĩa là hoàn tất đúng nghiệp vụ trong thời gian mục tiêu. Các thao tác đang chờ quá hạn phải được kết luận `bad` thay vì biến mất khỏi mẫu số.
+Suppose the system emits a counter `journey_attempts_total{journey="checkout",result="good|bad",region="..."}`. Each **valid logical checkout operation** is recorded exactly once when its final outcome is known; `good` means business completion within the target time. Pending operations past their deadline must be resolved as `bad` instead of disappearing from the denominator.
 
 ```promql
-# Tỷ lệ thao tác checkout không đạt trong 5 phút, trên toàn dịch vụ.
+# Ratio of failed checkout operations over 5 minutes, service-wide.
 sum(rate(journey_attempts_total{journey="checkout",result="bad"}[5m]))
 /
 sum(rate(journey_attempts_total{journey="checkout"}[5m]))
 ```
 
 ```promql
-# Tỷ lệ không đạt theo vùng; giúp phát hiện nhóm bị ảnh hưởng cục bộ.
+# Failure ratio by region; helps detect locally affected cohorts.
 sum by (region) (rate(journey_attempts_total{journey="checkout",result="bad"}[5m]))
 /
 sum by (region) (rate(journey_attempts_total{journey="checkout"}[5m]))
 ```
 
 ```promql
-# Burn rate quan sát với SLO 99,9% (ngân sách lỗi 0,001).
+# Observed burn rate for a 99.9% SLO (error budget 0.001).
 (
   sum(rate(journey_attempts_total{journey="checkout",result="bad"}[1h]))
   /
@@ -175,97 +175,97 @@ sum by (region) (rate(journey_attempts_total{journey="checkout"}[5m]))
 ) / 0.001
 ```
 
-Những truy vấn này minh họa **ý nghĩa phép đo**, chưa phải rule cảnh báo hoàn chỉnh. Trước khi đưa vào production, cần xử lý mẫu số bằng 0, số mẫu quá nhỏ, dữ liệu đến trễ, lỗi instrument, ngắt chuỗi metric và hai cửa sổ cùng vượt ngưỡng. Counter phải được phát đồng nhất giữa các instance và phân loại `good`/`bad` không trùng hoặc thiếu. Nếu dùng `histogram_quantile()` cho p95 độ trễ, histogram phải bao phủ đúng phạm vi đo và đủ bucket; p95 không thay thế phép đo tỷ lệ hoàn tất đúng hạn.
+These queries illustrate **measurement semantics**, not production-ready alert rules. Before deploying to production, handle zero denominators, small sample sizes, late-arriving data, instrumentation faults, metric series gaps, and multi-window gating. Counters must be emitted consistently across instances, and `good`/`bad` classification must be mutually exclusive and exhaustive. If using `histogram_quantile()` for p95 latency, the histogram must cover the right range with enough buckets; p95 does not replace an on-time completion ratio.
 
-## 6. Ví dụ xuyên suốt: thanh toán có HTTP 200 nhưng người dùng thất bại
+## 6. End-to-End Example: Checkout Returns HTTP 200 While Users Fail
 
-**Bối cảnh:** gateway trả HTTP 200 sau khi nhận yêu cầu thanh toán, nhưng một phần callback từ nhà cung cấp thanh toán không được xử lý. Người dùng thấy màn hình "đang xử lý" kéo dài hoặc không biết đã bị trừ tiền hay chưa.
+**Context:** the gateway returns HTTP 200 after accepting a payment request, but part of the callbacks from the payment provider go unprocessed. Users see an endless "processing" screen or do not know whether they have been charged.
 
-| Quan sát | Trước sự cố | Khi xảy ra sự cố |
+| Observation | Before Incident | During Incident |
 | --- | --- | --- |
-| CPU ứng dụng | 30–40% | 30–40% |
-| HTTP 5xx từ gateway | Khoảng 0,1% | Khoảng 0,1% |
-| Thanh toán xác nhận đúng trong 2 phút | 99,95% | 88% |
-| Tuổi callback chưa xử lý lâu nhất | Dưới 20 giây | Trên 8 phút |
-| Phản ánh từ người dùng | Bình thường | Tăng ticket "đã trừ tiền nhưng chưa có đơn" |
+| Application CPU | 30–40% | 30–40% |
+| Gateway HTTP 5xx | Around 0.1% | Around 0.1% |
+| Payments confirmed accurately within 2 minutes | 99.95% | 88% |
+| Age of oldest unprocessed callback | Under 20 seconds | Over 8 minutes |
+| User reports | Normal | Surge in tickets: "charged but no order" |
 
-Các số liệu trong bảng là dữ liệu **giả định phục vụ học tập**.
+The numbers in this table are **hypothetical data for learning purposes**.
 
-1. **Phát hiện:** SLI "thanh toán xác nhận đúng trong 2 phút" xuống 88%, vượt xa mức lỗi cho phép; dashboard HTTP 5xx không phát hiện được triệu chứng.
-2. **Đánh giá:** người trực xác định đây là hành trình trọng yếu, ghi nhận thời điểm bắt đầu, số thao tác/khách hàng liên quan, vùng và phiên bản bị ảnh hưởng. Từ dữ liệu này, đội trực kích hoạt quy trình incident với mức độ phù hợp.
-3. **Incident Command:** Incident Commander điều phối người điều tra callback, người triển khai giảm thiểu và đầu mối truyền thông. Mọi giả thuyết kỹ thuật cần gắn với bằng chứng tác động.
-4. **Giảm thiểu:** tạm giảm tốc xử lý hoặc chuyển hướng luồng có lỗi, khôi phục consumer, xử lý an toàn các sự kiện tồn đọng và kiểm tra idempotency trước khi retry; không tái thanh toán một cách mù quáng.
-5. **Xác nhận khôi phục:** đo tỷ lệ thanh toán hoàn tất đúng hạn trở lại trong thời gian đủ dài, đối chiếu giao dịch với đối tác, xử lý các đơn tồn và xác minh qua hành trình synthetic hoặc giao dịch kiểm soát. CPU giảm hoặc hàng đợi trống **chưa đủ** để đóng sự cố.
-6. **Sau sự cố:** postmortem không đổ lỗi mô tả khoảng trống phát hiện, lý do HTTP 200 đánh lừa, thay đổi SLI/cảnh báo, bổ sung runbook và diễn tập mất callback.
+1. **Detection:** the "payments confirmed accurately within 2 minutes" SLI drops to 88%, far exceeding the allowed error level; the HTTP 5xx dashboard misses the symptom.
+2. **Assessment:** the on-call engineer identifies this as a critical journey and records the start time, number of affected operations/customers, and affected regions and versions. Using this data, the team triggers the incident process at an appropriate severity.
+3. **Incident Command:** the Incident Commander coordinates someone investigating callbacks, someone deploying mitigation, and a communications lead. Every technical hypothesis must be tied to impact evidence.
+4. **Mitigation:** temporarily throttle processing or reroute the failing flow, restore the consumer, safely drain backlogged events, and verify idempotency before retrying; do not blindly re-charge payments.
+5. **Recovery verification:** verify the on-time payment completion rate stays recovered over a sufficient window, reconcile transactions with the partner, process backlogged orders, and verify via a synthetic journey or controlled transaction. Dropping CPU or an empty queue is **not enough** to close the incident.
+6. **Post-incident:** a blameless postmortem documents the detection gap, why HTTP 200 was misleading, SLI/alert changes, runbook updates, and callback-loss drills.
 
-### Mẫu thông tin tối thiểu trong một cảnh báo
+### Minimum Information Template in an Alert
 
 ```text
-Tên: Checkout completion SLI burn rate cao
-Dịch vụ/hành trình: checkout — xác nhận thanh toán trong 2 phút
-Bắt đầu: <thời điểm phát hiện>; vùng/nhóm: <nhãn đã xác minh>
-SLI hiện tại / SLO: <số đo, cửa sổ> / <mục tiêu>
-Tác động: <số thao tác không đạt, tỷ lệ và nhóm người dùng liên quan>
-Nguồn kiểm chứng: <dashboard SLI, synthetic, đối soát giao dịch>
-Người trực / liên hệ: <owner và tuyến escalation>
-Runbook: <liên kết tới cách xác minh, giảm thiểu, rollback>
+Name: High Checkout Completion SLI Burn Rate
+Service/Journey: checkout — payment confirmation within 2 minutes
+Started: <detection timestamp>; Region/Cohort: <verified labels>
+Current SLI / SLO: <measured value, window> / <target>
+Impact: <number of failed operations, rate, and affected user cohort>
+Verification Sources: <SLI dashboard, synthetic, transaction reconciliation>
+On-Call / Contact: <owner and escalation path>
+Runbook: <link to verification, mitigation, rollback steps>
 ```
 
-Không ghi tên khách hàng, thông tin thẻ hoặc dữ liệu nhận dạng cá nhân vào thông báo cảnh báo dùng chung. Dùng mã tham chiếu và quyền truy cập phù hợp nếu cần điều tra giao dịch cụ thể.
+Do not include customer names, card details, or personally identifiable information in shared alert notifications. Use reference IDs and properly permissioned access when specific transactions need investigation.
 
-## 7. Kết nối phát hiện với quản lý sự cố
+## 7. Connecting Detection to Incident Management
 
-Một cảnh báo tốt phải giúp đội trực quyết định **có cần mở incident**, **ai bị ảnh hưởng**, **mức độ khẩn cấp** và **hành động đầu tiên**. Severity không nên dựa duy nhất trên burn rate: cần xét chức năng thiết yếu, số lượng/nhóm người dùng, thời gian kéo dài, phạm vi vùng, tính đúng đắn dữ liệu, nguy cơ tổn thất không thể đảo ngược và nghĩa vụ truyền thông.
+A good alert must help the on-call team decide **whether to open an incident**, **who is affected**, **how urgent it is**, and **what first action to take**. Severity should not rely solely on burn rate: consider critical functionality, number/type of users, duration, regional scope, data correctness, risk of irreversible loss, and communication obligations.
 
-| Giai đoạn | Câu hỏi thực hành | Đầu ra mong đợi |
+| Phase | Practical Questions | Expected Outputs |
 | --- | --- | --- |
-| **Triage** | Metric có đáng tin? Tác động đã xảy ra hay chỉ có nguy cơ? Có ảnh hưởng tập trung ở một cohort? | Tóm tắt triệu chứng, số mẫu và phạm vi tác động; quyết định mở incident/escalate |
-| **Incident Command** | Ai chỉ huy, ai điều tra, ai truyền thông? Mốc cập nhật tiếp theo là gì? | Vai trò rõ ràng, timeline và kênh phối hợp |
-| **Điều tra** | SLI thay đổi từ khi nào? Có deploy, dependency, cấu hình hay traffic nào trùng thời điểm? | Các giả thuyết được kiểm chứng bằng log, trace và metric hạ tầng |
-| **Giảm thiểu** | Có rollback, failover, rate limit, tắt feature, xử lý backlog an toàn được không? | Biện pháp hạn chế tác động kèm người chịu trách nhiệm |
-| **Truyền thông** | Người dùng nào không thực hiện được thao tác gì? Có giải pháp tạm thời không? | Thông báo đúng phạm vi, mức độ chắc chắn và lịch cập nhật |
-| **Khôi phục** | SLI, synthetic và kết quả nghiệp vụ đều đã bình thường? Backlog và giao dịch dang dở đã được xử lý? | Bằng chứng xác nhận trải nghiệm khôi phục, thời điểm kết thúc tác động |
-| **Postmortem / cải tiến** | Vì sao phát hiện sớm/muộn? Metric nào chưa phản ánh tác động? | Action item có owner, hạn, cách kiểm chứng và cập nhật runbook |
+| **Triage** | Is the metric trustworthy? Has impact already occurred or is it only a risk? Is impact concentrated in one cohort? | Summary of symptoms, sample count, and impact scope; decision to open/escalate an incident |
+| **Incident Command** | Who commands, who investigates, who communicates? When is the next update? | Clear roles, timeline, and coordination channel |
+| **Investigation** | When did the SLI change? Did any deploy, dependency, config, or traffic shift coincide? | Hypotheses tested against logs, traces, and infrastructure metrics |
+| **Mitigation** | Can we rollback, failover, rate limit, disable a feature, or drain backlog safely? | Impact-limiting actions with assigned owners |
+| **Communication** | Which users cannot complete what action? Is there a workaround? | Notice accurately stating scope, confidence level, and update cadence |
+| **Recovery** | Are SLIs, synthetics, and business outcomes back to normal? Have backlog and stuck transactions been handled? | Evidence confirming experience recovery and impact end time |
+| **Postmortem / Improvement** | Why was detection early/late? Which metric failed to reflect impact? | Action items with owners, due dates, verification criteria, and runbook updates |
 
-Runbook nên nêu rõ định nghĩa SLI, dashboard, cách kiểm tra mất dữ liệu đo, truy vấn phân nhóm, dependency cần xem, phương án giảm thiểu an toàn, tuyến escalation và điều kiện đóng sự cố. Nếu chưa xác định được nguyên nhân, vẫn có thể truyền thông minh bạch về **triệu chứng đã xác minh** và tiến độ điều tra.
+Runbooks should clearly specify the SLI definition, dashboards, how to check for missing telemetry, segmentation queries, dependencies to inspect, safe mitigation options, escalation paths, and incident closure criteria. If the root cause is not yet identified, you can still communicate transparently about **verified symptoms** and investigation progress.
 
-## 8. Những bẫy triển khai phổ biến
+## 8. Common Implementation Pitfalls
 
-| Bẫy | Hệ quả | Cách phòng tránh |
+| Pitfall | Consequence | Prevention |
 | --- | --- | --- |
-| Chỉ đặt alert CPU/RAM/pod restart | Bỏ sót lỗi nghiệp vụ hoặc báo động khi người dùng vẫn ổn | Ưu tiên vài SLI gắn với hành trình quan trọng; giữ alert tài nguyên cho capacity và điều tra |
-| Lấy HTTP 200 làm thành công tuyệt đối | Bỏ sót kết quả sai, thanh toán treo, dữ liệu cũ | Định nghĩa điều kiện nghiệp vụ `good`/`bad` và kiểm chứng từ đầu đến cuối |
-| Chỉ xem số trung bình toàn hệ thống | Che sự cố theo vùng, thiết bị, tenant, phiên bản | Dashboard phân nhóm phù hợp; hạn chế cardinality |
-| Chỉ có tỷ lệ, không xét mẫu số | Tỷ lệ lỗi dao động mạnh ở ít traffic hoặc không xác định khi 0 request | Dùng ngưỡng số mẫu, synthetic, cảnh báo thiếu telemetry và chính sách cho giao dịch hiếm |
-| Đếm mỗi retry như một người dùng mới | Phóng đại hoặc bóp méo tỷ lệ thao tác thất bại | Phân biệt request với thao tác logic; dùng operation ID để khử trùng lặp an toàn |
-| Phụ thuộc hoàn toàn vào một nguồn đo | Lỗi của chính hệ đo khiến dashboard xanh giả | Kết hợp gateway, RUM, synthetic, business events và giám sát pipeline telemetry |
-| Chỉ báo lỗi hiện tại, không theo dõi chất lượng dài hạn | Lỗi nhỏ kéo dài tiêu hao hết SLO | Dùng cửa sổ ngắn/dài, burn rate và báo cáo xu hướng |
-| Kết thúc incident khi hạ tầng ổn | Người dùng vẫn chờ xử lý backlog hoặc dữ liệu sai chưa sửa | Có tiêu chí recovery dựa trên SLI và xác minh kết quả nghiệp vụ |
+| Alerting only on CPU/RAM/pod restarts | Misses business failures or pages when users are fine | Prioritize a few SLIs tied to critical journeys; keep resource alerts for capacity and investigation |
+| Treating HTTP 200 as absolute success | Misses wrong results, stuck payments, stale data | Define business `good`/`bad` conditions and verify end-to-end |
+| Looking only at global averages | Masks incidents in specific regions, devices, tenants, or versions | Segment dashboards appropriately while bounding cardinality |
+| Tracking ratios without denominators | Error rate swings wildly at low traffic or becomes undefined at 0 requests | Use sample thresholds, synthetics, missing-telemetry alerts, and policies for rare transactions |
+| Counting every retry as a new user | Inflates or distorts failure rate | Distinguish requests from logical operations; use operation IDs for safe deduplication |
+| Relying on a single measurement source | Failures in the measurement system create false-green dashboards | Combine gateway, RUM, synthetic, business events, and telemetry pipeline monitoring |
+| Alerting only on current errors without long-term quality tracking | Low-grade persistent errors exhaust the SLO | Use short/long windows, burn rate, and trend reporting |
+| Closing incidents when infrastructure stabilizes | Users still wait on backlogs or unfixed wrong data | Establish recovery criteria based on SLIs and business outcome verification |
 
-## 9. Bài thực hành: thiết kế khả năng phát hiện cho một dịch vụ
+## 9. Hands-On Exercise: Designing Detection for a Service
 
-**Tình huống:** dịch vụ đăng nhập có metric CPU, bộ nhớ và số lỗi 5xx, nhưng người dùng trên một phiên bản ứng dụng di động không đăng nhập được sau thay đổi luồng xác thực. API trả 401/403 nên dashboard 5xx vẫn xanh.
+**Scenario:** the login service has CPU, memory, and 5xx error metrics, yet users on one mobile app version cannot log in after an authentication flow change. The API returns 401/403, so the 5xx dashboard remains green.
 
-Hãy thực hiện các bước sau:
+Complete the following steps:
 
-1. Viết định nghĩa một **lượt đăng nhập hợp lệ** và điều kiện thành công mà người dùng nhìn thấy; phân biệt thông tin xác thực sai thực sự với việc tài khoản hợp lệ bị hệ thống từ chối do lỗi.
-2. Đề xuất SLI tối thiểu cho tỷ lệ đăng nhập thành công và thời gian hoàn tất đăng nhập. Xác định tử số, mẫu số, điểm ghi nhận và quy tắc với retry/timeout.
-3. Chọn những nhóm cần xem riêng, chẳng hạn `app_version`, `platform`, `region`, nhưng tránh label theo từng người dùng.
-4. Viết logic cảnh báo theo SLO hoặc tỷ lệ lỗi, kèm điều kiện số mẫu; bổ sung synthetic cho luồng đăng nhập bằng tài khoản kiểm thử.
-5. Lập checklist triage gồm dashboard SLI, log auth, thay đổi cấu hình/deploy, so sánh nhóm bị ảnh hưởng, người chịu trách nhiệm và tiêu chí xác nhận khôi phục.
+1. Write a definition of a **valid login attempt** and the user-visible success condition; distinguish genuinely wrong credentials from valid accounts being rejected due to a system bug.
+2. Propose minimal SLIs for login success rate and login completion time. Define numerator, denominator, recording point, and rules for retries/timeouts.
+3. Choose dimensions to slice separately, such as `app_version`, `platform`, `region`, while avoiding per-user labels.
+4. Write alert logic based on SLO or error rate with sample-count conditions; add a synthetic check for the login flow using a test account.
+5. Build a triage checklist covering the SLI dashboard, auth logs, config/deploy changes, affected-cohort comparison, owners, and recovery verification criteria.
 
-**Gợi ý đáp án:** Không nên tính tất cả HTTP 401/403 là lỗi dịch vụ, vì mật khẩu sai là một kết quả từ chối đúng. Tuy nhiên, 401/403 xuất hiện với tài khoản hợp lệ do lỗi token, cấu hình hoặc phiên bản ứng dụng có thể là lỗi trong SLI đăng nhập. Để phân biệt, cần telemetry tại điểm hoàn tất hành trình và dữ liệu chẩn đoán đủ tin cậy. Nếu phiên bản mới gặp lỗi, phân tích theo `app_version` giúp phát hiện sớm dù tổng hệ thống chưa vượt ngưỡng. Có thể giảm thiểu bằng rollback phiên bản/cấu hình liên quan, sau đó dùng đăng nhập synthetic và SLI thật để xác nhận.
+**Suggested Answer:** Not all HTTP 401/403 responses should count as service errors, because an incorrect password is a valid rejection. However, 401/403 responses occurring for valid accounts due to token bugs, misconfiguration, or app version issues can constitute failures in the login SLI. Distinguishing them requires telemetry at the journey completion point and reliable diagnostic data. If a new version is failing, slicing by `app_version` detects it early even before the overall system crosses thresholds. You can mitigate by rolling back the relevant version/config, then confirm recovery using synthetic logins and real SLIs.
 
-### Checklist sẵn sàng đưa vào vận hành
+### Operational Readiness Checklist
 
-- [ ] Mỗi hành trình trọng yếu có chủ sở hữu và định nghĩa rõ "thao tác tốt".
-- [ ] SLI có tử số, mẫu số, nguồn đo, cửa sổ, quy tắc xử lý timeout/retry và cách kiểm tra chất lượng dữ liệu.
-- [ ] SLO và ngưỡng cảnh báo được thống nhất theo tác động, có đánh giá mức lưu lượng thấp và nhóm người dùng.
-- [ ] Alert cho biết tác động, dashboard, runbook, người trực và tuyến escalation.
-- [ ] Có cách đối chiếu bên ngoài (synthetic/RUM hoặc domain events) và cảnh báo thiếu telemetry.
-- [ ] Diễn tập ít nhất một tình huống **hạ tầng xanh nhưng hành trình người dùng hỏng**.
-- [ ] Runbook ghi rõ bằng chứng khôi phục từ phía người dùng và cách xử lý giao dịch/dữ liệu tồn đọng.
+- [ ] Each critical journey has an owner and a clear definition of a "good operation."
+- [ ] SLIs specify numerator, denominator, measurement source, window, timeout/retry rules, and data quality checks.
+- [ ] SLOs and alert thresholds are agreed upon by impact, accounting for low traffic and user cohorts.
+- [ ] Alerts include impact, dashboard, runbook, on-call owner, and escalation path.
+- [ ] External cross-checks (synthetic/RUM or domain events) and missing-telemetry alerts are in place.
+- [ ] At least one drill has been run for **green infrastructure with a broken user journey**.
+- [ ] Runbooks specify user-facing recovery evidence and how to handle backlogged transactions/data.
 
-## 10. Ghi nhớ
+## 10. Key Takeaways
 
-**Phát hiện sự cố tốt bắt đầu từ hành trình người dùng:** đo việc họ có hoàn tất tác vụ đúng, đủ nhanh và với kết quả chính xác hay không. SLI/SLO giúp biến trải nghiệm này thành tín hiệu rõ ràng; burn rate và phân nhóm giúp ưu tiên phản ứng; còn metric hạ tầng, logs và traces giúp tìm nguyên nhân. Một incident chỉ nên được coi là khôi phục khi **chất lượng dịch vụ mà người dùng nhận được** đã thực sự hồi phục và các hậu quả tồn đọng đã được xử lý.
+**Good incident detection starts with the user journey:** measure whether users complete tasks accurately, quickly enough, and with the right outcome. SLIs/SLOs turn that experience into clear signals; burn rate and cohort segmentation prioritize response; infrastructure metrics, logs, and traces uncover the cause. An incident should only be considered recovered when **the service quality users receive** has truly recovered and any backlogged side effects have been resolved.

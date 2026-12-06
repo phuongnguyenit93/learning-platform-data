@@ -1,65 +1,65 @@
-# Đọc tương thích khi dữ liệu hoặc lược đồ có nhiều phiên bản trong Hibernate
+# Compatible Reading When Data or Schemas Have Multiple Versions in Hibernate
 
-Trong một hệ thống Java dùng Hibernate, thay đổi cấu trúc cơ sở dữ liệu hiếm khi chỉ là sửa một annotation `@Column` rồi chạy lại ứng dụng. Khi triển khai liên tục, thường có một khoảng thời gian mà **ứng dụng cũ, ứng dụng mới và các hàng dữ liệu được ghi ở nhiều định dạng** cùng tồn tại.
+In Java systems using Hibernate, changing database structures is rarely as simple as editing a `@Column` annotation and restarting the app. Under continuous deployment, there is almost always a window where **old applications, new applications, and rows written in multiple formats** coexist.
 
-Ví dụ: phiên bản đầu lưu giá đơn hàng vào cột `amount_cents BIGINT`, sau đó hệ thống muốn dùng `amount_decimal DECIMAL(19,2)` và `currency_code VARCHAR(3)`. Trong quá trình triển khai:
+For example, the initial version stores order amounts in an `amount_cents BIGINT` column, and later the system wants `amount_decimal DECIMAL(19,2)` and `currency_code VARCHAR(3)`. During rollout:
 
-- Hàng cũ chỉ có `amount_cents`.
-- Hàng mới có thể có cả hai cách biểu diễn.
-- Một vài instance cũ vẫn chỉ biết cột legacy.
-- Một vài instance mới muốn đọc định dạng mới.
-- Background job đang chuyển dần dữ liệu.
-- Tenant A đã cập nhật schema, tenant B chưa.
-- Message hoặc JSON payload lưu lâu vẫn có cấu trúc cũ.
+- Old rows have only `amount_cents`.
+- New rows may have both representations.
+- Some older instances still know only the legacy column.
+- Some newer instances want to read the new format.
+- A background job is gradually converting data.
+- Tenant A has upgraded its schema, while tenant B has not.
+- Long-lived messages or JSON payloads still hold the old structure.
 
-Nếu code mới chỉ gọi `order.getAmountDecimal()`, hàng cũ có thể trả `null`. Nếu code mới mapping một cột chưa tồn tại trên database, ngay cả câu `SELECT` cũng có thể thất bại. Nếu code cũ không còn đọc được hàng mới, rolling deployment có thể hỏng ngay giữa quá trình rollout.
+If new code simply calls `order.getAmountDecimal()`, old rows may return `null`. If new code maps a column that does not yet exist in the database, even a `SELECT` can fail. If old code can no longer read new rows, rolling deployments can break mid-rollout.
 
-**Đọc tương thích** là khả năng diễn giải đúng dữ liệu thuộc các phiên bản hợp lệ **trong một cửa sổ chuyển đổi được xác định**, mà không âm thầm mất nghĩa, không giả định schema đã đồng bộ ở mọi nơi và không phá tính nhất quán của những transaction đang chạy.
+**Compatible reading** is the ability to accurately interpret data across valid versions **within a defined transition window**, without silently losing meaning, assuming schemas are uniform everywhere, or breaking transaction consistency for active traffic.
 
-Bài học tập trung vào:
+This lesson focuses on:
 
-1. Phân biệt version của ứng dụng, schema, dữ liệu và entity.
-2. Thiết kế quy trình **expand → migrate → contract** với các mốc an toàn cho cả reader và writer.
-3. Xây **dual-read** có quy tắc chọn nguồn rõ ràng, không chỉ viết `COALESCE` tùy tiện.
-4. Áp dụng Hibernate mapping, JPQL/Criteria projection, `AttributeConverter` và xử lý JSON phiên bản.
-5. Bảo vệ dữ liệu khi rollback ứng dụng, chạy backfill song song, dùng L1/L2 cache hoặc nhiều tenant.
-6. Kiểm thử ma trận phiên bản, quan sát tỷ lệ legacy-read và xác định khi nào có thể xóa nhánh tương thích.
+1. Distinguishing application, schema, data, and entity versions.
+2. Designing an **expand → migrate → contract** workflow with safe milestones for both readers and writers.
+3. Building **dual-read** with explicit source-selection rules rather than careless `COALESCE`.
+4. Applying Hibernate mappings, JPQL/Criteria projections, `AttributeConverter`, and versioned JSON handling.
+5. Protecting data during application rollbacks, parallel backfills, L1/L2 caching, and multi-tenancy.
+6. Testing the version matrix, observing legacy-read rates, and deciding when compatibility branches can be deleted.
 
-> Phạm vi: bài viết dùng `jakarta.persistence` và các API Hibernate hiện đại. Với Hibernate 5 hoặc dự án `javax.persistence`, cần dùng import và API tương ứng. Cách triển khai migration trên PostgreSQL, MySQL, Oracle, SQL Server hay DBMS khác phải xét cú pháp và đặc điểm transaction/DDL cụ thể; không có một SQL migration portable cho mọi hệ thống.
+> Scope: this article uses `jakarta.persistence` and modern Hibernate APIs. For Hibernate 5 or `javax.persistence` projects, use corresponding imports and APIs. Migration execution on PostgreSQL, MySQL, Oracle, SQL Server, or other DBMSs must consider engine-specific syntax and transaction/DDL behavior; there is no single SQL migration portable across all systems.
 
 ---
 
-## 1. Bốn loại version không được nhầm lẫn
+## 1. Four Types of Versions Not to Confuse
 
-Từ “version” thường được dùng cho nhiều thứ:
+The word "version" is overloaded across several concepts:
 
-| Loại | Ví dụ | Nó trả lời câu hỏi gì? |
+| Type | Example | Question It Answers |
 | --- | --- | --- |
-| Application version | `order-service 2.8` | Binary này biết đọc/ghi những cấu trúc nào? |
-| Database schema version | Flyway migration `V42` | Bảng, cột, index và constraint nào đã tồn tại? |
-| Data representation version | `amount_format_version = 1/2` | **Hàng/payload này** đang mang ý nghĩa và format nào? |
-| JPA optimistic locking version | `@Version long version` | Hàng đã bị một transaction khác thay đổi chưa? |
+| Application version | `order-service 2.8` | Which structures does this binary know how to read/write? |
+| Database schema version | Flyway migration `V42` | Which tables, columns, indexes, and constraints exist? |
+| Data representation version | `amount_format_version = 1/2` | Which meaning and format does **this row/payload** carry? |
+| JPA optimistic locking version | `@Version long version` | Has another transaction modified this row? |
 
-Đặc biệt, `@Version` của Hibernate **không phải** version của dữ liệu để lựa chọn parser.
+Specifically, Hibernate's `@Version` **is not** a data version for selecting a parser.
 
 ```java
 @Version
 private long version;
 ```
 
-Thuộc tính trên thường giúp phát hiện concurrent updates qua optimistic locking. Nếu hàng có `version = 9`, không thể suy ra nó đang chứa JSON schema v9 hoặc cột amount format v9.
+That property helps detect concurrent updates via optimistic locking. Seeing `version = 9` on a row never tells you it holds JSON schema v9 or amount format v9.
 
-### Ba câu hỏi cần hỏi trước mỗi migration
+### Three Questions to Ask Before Every Migration
 
-1. **Schema có cột cần đọc chưa?** Nếu chưa, HQL/SQL tham chiếu cột sẽ lỗi, bất kể hàng có dữ liệu hay không.
-2. **Dữ liệu đã chuyển format chưa?** Cột tồn tại không có nghĩa mọi hàng đã backfill.
-3. **Những writer nào vẫn đang hoạt động?** Nếu một binary cũ còn ghi vào cột cũ, bản mới phải hiểu và xử lý khả năng dữ liệu mới đã stale.
+1. **Does the schema have the column to read yet?** If not, HQL/SQL referencing the column will fail regardless of row data.
+2. **Has the data converted format yet?** A column existing does not mean every row is backfilled.
+3. **Which writers remain active?** If an older binary still writes the old column, the new binary must handle the possibility that new data has gone stale.
 
-Chỉ khi tách ba câu hỏi đó, ta mới xây được một kế hoạch đọc tương thích thực sự.
+Only by separating these three questions can you build a truly sound compatible-reading plan.
 
-## 2. Một tình huống xuyên suốt: đổi cách lưu số tiền
+## 2. A Running Scenario: Changing How Money Is Stored
 
-Phiên bản đầu lưu số tiền theo cent, cố định đơn vị USD:
+Version one stored amounts in cents, fixed to USD:
 
 ```sql
 CREATE TABLE purchase_orders (
@@ -69,15 +69,15 @@ CREATE TABLE purchase_orders (
 );
 ```
 
-Dữ liệu mẫu:
+Sample data:
 
-| id | amount_cents | Ý nghĩa v1 |
+| id | amount_cents | v1 Meaning |
 | ---: | ---: | --- |
 | 1001 | 1299 | USD 12.99 |
 | 1002 | 0 | USD 0.00 |
-| 1003 | -150 | USD -1.50, nếu domain cho phép số âm |
+| 1003 | -150 | USD -1.50, if domain allows negatives |
 
-Ứng dụng dùng:
+The application used:
 
 ```java
 @Entity
@@ -93,7 +93,7 @@ public class PurchaseOrder {
 }
 ```
 
-Sau này sản phẩm cần lưu số thập phân và mã tiền tệ:
+Later, the product needs decimal amounts and currency codes:
 
 ```sql
 ALTER TABLE purchase_orders
@@ -106,9 +106,9 @@ ALTER TABLE purchase_orders
     ADD COLUMN amount_format_version INTEGER;
 ```
 
-DDL trên chỉ minh họa ý tưởng; cú pháp, locking và tác động lên bảng lớn phụ thuộc DBMS.
+This DDL illustrates the idea only; syntax, locking, and impact on large tables depend on the DBMS.
 
-Mục tiêu cuối:
+Final target:
 
 | id | amount_decimal | currency_code | amount_format_version |
 | ---: | ---: | --- | ---: |
@@ -116,109 +116,109 @@ Mục tiêu cuối:
 | 1002 | 0.00 | USD | 2 |
 | 1003 | -1.50 | USD | 2 |
 
-Nhưng trong giai đoạn chuyển đổi, cùng một bảng có thể chứa cả hàng v1 và v2.
+During transition, however, the same table can hold both v1 and v2 rows.
 
-## 3. Các trạng thái schema và dữ liệu
+## 3. Schema and Data States
 
-Nên đặt tên cho các trạng thái rollout:
+Name your rollout states explicitly:
 
-| Trạng thái | Schema | Dữ liệu |
+| State | Schema | Data |
 | --- | --- | --- |
-| S0 — Legacy | Chỉ có `amount_cents` | Tất cả ở format v1 |
-| S1 — Expanded | Có cả cột cũ và cột mới, cột mới nullable | Có thể chưa backfill |
-| S2 — Migrating | Vẫn có cả cột cũ/mới | Một phần v1, một phần v2, có thể còn writers cũ |
-| S3 — Fully migrated | Vẫn có cả cột cũ/mới | Tất cả hàng thỏa invariant v2, writer mới đã ổn định |
-| S4 — Contracted | Đã loại cột legacy | Chỉ còn format v2 |
+| S0 — Legacy | Only `amount_cents` | All in v1 format |
+| S1 — Expanded | Both old and new columns; new nullable | Possibly un-backfilled |
+| S2 — Migrating | Both old/new columns still present | Part v1, part v2; old writers may still exist |
+| S3 — Fully migrated | Both old/new columns still present | All rows satisfy v2 invariants; new writers stable |
+| S4 — Contracted | Legacy column removed | Only v2 format remains |
 
-Ứng dụng cũng có các mức năng lực:
+Applications also have capability levels:
 
-- **A1:** chỉ biết cột `amount_cents`.
-- **A2:** biết cả hai cách đọc; có chính sách ghi tương thích.
-- **A3:** chỉ dùng các cột mới; không còn phụ thuộc cột cũ.
+- **A1:** knows only `amount_cents`.
+- **A2:** knows how to read both; follows a compatible write policy.
+- **A3:** uses only the new columns; no longer depends on the legacy column.
 
-Một ma trận giản lược:
+A simplified matrix:
 
-| Cặp | Có thể vận hành? | Điều kiện |
+| Pair | Operable? | Condition |
 | --- | --- | --- |
-| A1 + S0 | Có | Trạng thái ban đầu |
-| A1 + S1/S2/S3 | Có điều kiện | Cột cũ vẫn còn và dữ liệu ghi mới vẫn giữ cột cũ đúng nghĩa |
-| A1 + S4 | Không | Query cũ tham chiếu cột đã xóa |
-| A2 + S0 | Thường không | Mapping/query mới tham chiếu những cột chưa tồn tại |
-| A2 + S1/S2/S3 | Có | Dual-read và writer compatibility được thiết kế đúng |
-| A2 + S4 | Thường không | Binary còn mapping/tham chiếu cột cũ |
-| A3 + S1/S2 | Chưa chắc | Có thể vẫn còn hàng chỉ có v1 |
-| A3 + S3/S4 | Có | Dữ liệu và constraints đã đáp ứng format v2 |
+| A1 + S0 | Yes | Initial state |
+| A1 + S1/S2/S3 | Conditionally | Old column remains and new writes keep old column semantically accurate |
+| A1 + S4 | No | Old queries reference a dropped column |
+| A2 + S0 | Usually no | New mappings/queries reference columns that do not yet exist |
+| A2 + S1/S2/S3 | Yes | Dual-read and writer compatibility designed properly |
+| A2 + S4 | Usually no | Binary still maps/references the old column |
+| A3 + S1/S2 | Not necessarily | v1-only rows may still exist |
+| A3 + S3/S4 | Yes | Data and constraints satisfy v2 format |
 
-**Quan trọng:** A2 không “tự động chạy trên S0” chỉ nhờ câu Java `if (newAmount != null)`. Nếu SQL đã SELECT một cột `amount_decimal` chưa tồn tại, JDBC sẽ báo lỗi trước khi Java có cơ hội vào nhánh fallback.
+**Important:** A2 does not "magically run on S0" just because Java has `if (newAmount != null)`. If SQL `SELECT`s a nonexistent `amount_decimal` column, JDBC throws an error before Java ever reaches the fallback branch.
 
-## 4. Backward compatibility và forward compatibility
+## 4. Backward Compatibility and Forward Compatibility
 
-Hai khái niệm dễ bị đảo chiều.
+Two concepts easily swapped around.
 
-### Backward-compatible reader
+### Backward-Compatible Reader
 
-Ứng dụng **mới** có thể đọc dữ liệu do ứng dụng **cũ** ghi.
+A **new** application can read data written by an **old** application.
 
-Ví dụ A2 đọc được hàng v1 với `amount_cents=1299`.
+For example, A2 reads a v1 row with `amount_cents=1299`.
 
-### Forward-compatible reader
+### Forward-Compatible Reader
 
-Ứng dụng **cũ hơn** có thể đọc dữ liệu được ghi theo định dạng **mới hơn** mà vẫn tồn tại trong giai đoạn rollout.
+An **older** application can read data written in a **newer** format that coexists during rollout.
 
-Ví dụ A1 chỉ đọc `amount_cents` vẫn cần thấy đúng USD 12.99 khi A2 ghi cột mới.
+For example, A1 reading only `amount_cents` still needs to see USD 12.99 accurately when A2 writes the new columns.
 
-Điểm khó: code A1 không biết `currency_code` hay định dạng số thập phân; không thể kỳ vọng nó hiểu EUR hay JPY chỉ vì database có cột mới.
+The hard part: A1 code knows nothing about `currency_code` or higher decimal scales; you cannot expect it to understand EUR or JPY merely because the database has new columns.
 
-Do đó thường phải **giới hạn những giá trị/format mà writer mới được phép phát ra** trong giai đoạn còn A1.
+Hence you must usually **restrict which values/formats new writers are allowed to emit** while A1 remains active.
 
-### Compatibility là thuộc tính của một cặp reader–data
+### Compatibility Is a Property of a Reader–Data Pair
 
-Không có một nhãn “backward compatible” tuyệt đối cho cả hệ thống. Hãy chỉ rõ:
+There is no absolute "backward compatible" stamp for an entire system. Specify:
 
-- Reader phiên bản nào?
-- Schema nào?
-- Row/payload format nào?
-- Writer nào?
-- Feature nào được phép bật?
-- Cần đọc, ghi hay rollback theo hướng nào?
+- Which reader version?
+- Which schema?
+- Which row/payload format?
+- Which writers?
+- Which features are permitted?
+- Which direction of read, write, or rollback?
 
-Một hệ thống có thể backward-compatible với hàng cũ, nhưng không forward-compatible khi writer mới bắt đầu phát dữ liệu có currency khác USD.
+A system can be backward-compatible with old rows yet forward-incompatible once new writers begin emitting non-USD currencies.
 
-## 5. Expand → migrate → contract
+## 5. Expand → Migrate → Contract
 
-Mẫu triển khai an toàn phổ biến là **expand–migrate–contract** (cũng gọi expand-and-contract).
+The standard safe deployment pattern is **expand–migrate–contract** (also called expand-and-contract).
 
 ```mermaid
 flowchart TD
-    A["S0 / A1: cột legacy"] --> B["EXPAND: thêm cột mới nullable"]
-    B --> C["Deploy A2: đọc cũ/mới; ghi theo policy tương thích"]
-    C --> D["MIGRATE: backfill, đồng bộ writers và kiểm chứng"]
-    D --> E["Switch read priority / A3: ưu tiên format mới"]
-    E --> F["CONTRACT: loại code/cột legacy sau cửa sổ rollback"]
+    A["S0 / A1: legacy column"] --> B["EXPAND: add nullable new columns"]
+    B --> C["Deploy A2: read old/new; write per compatible policy"]
+    C --> D["MIGRATE: backfill, sync writers, and verify"]
+    D --> E["Switch read priority / A3: prefer new format"]
+    E --> F["CONTRACT: remove legacy code/column after rollback window"]
 ```
 
-Các mốc:
+Milestones:
 
-1. **Expand database:** thêm cột/bảng/constraint mềm mà code A1 vẫn chạy được.
-2. **Deploy compatible reader:** A2 hiểu các hàng v1 và v2.
-3. **Ổn định chính sách writer:** không để cột cũ và mới lệch nghĩa.
-4. **Backfill dữ liệu:** chuyển hàng legacy theo lô, idempotent.
-5. **Kiểm chứng:** không còn hàng legacy ngoài phạm vi được chấp nhận; metrics tốt.
-6. **Chuyển sang canonical v2:** các yêu cầu đọc/ghi dựa trên format mới.
-7. **Contract:** loại nhánh legacy và cột legacy sau khi không còn A1/A2 phụ thuộc nó.
+1. **Expand database:** add soft columns/tables/constraints while A1 code still runs.
+2. **Deploy compatible reader:** A2 understands v1 and v2 rows.
+3. **Stabilize writer policy:** prevent old and new columns from diverging semantically.
+4. **Backfill data:** convert legacy rows in batches, idempotently.
+5. **Verify:** zero out-of-bounds legacy rows remain; metrics look clean.
+6. **Switch to canonical v2:** reads/writes rely on the new format.
+7. **Contract:** drop legacy branches and legacy columns once no A1/A2 relies on them.
 
-**Không gộp tất cả vào một release** nếu ứng dụng triển khai rolling hoặc DB có nhiều nhóm client không nâng cấp cùng lúc.
+**Never bundle everything into one release** if using rolling deployments or if multiple DB client groups upgrade separately.
 
-## 6. Expand phải đi trước code tham chiếu cột mới
+## 6. Expand Must Precede Code Referencing New Columns
 
-Giả sử A2 mapping:
+Suppose A2 maps:
 
 ```java
 @Column(name = "amount_decimal")
 private BigDecimal amountDecimal;
 ```
 
-Ngay cả khi Java có:
+Even if Java contains:
 
 ```java
 if (amountDecimal != null) {
@@ -227,7 +227,7 @@ if (amountDecimal != null) {
 return legacyAmount();
 ```
 
-Hibernate có thể sinh SQL:
+Hibernate may emit SQL:
 
 ```sql
 SELECT
@@ -240,19 +240,19 @@ FROM purchase_orders
 WHERE id = ?;
 ```
 
-Trên S0, các cột mới chưa tồn tại, query thất bại.
+On S0, the new columns do not exist yet, so the query fails.
 
-**Kết luận:** fallback ở Java giải quyết **nhiều phiên bản dữ liệu trong một schema đã được mở rộng**, không tự giải quyết **một schema chưa có cột được mapping**.
+**Conclusion:** Java fallback solves **multiple data versions within an already-expanded schema**; it does not solve **a schema missing mapped columns**.
 
-### Hibernate schema validation cũng có giới hạn
+### Hibernate Schema Validation Also Has Limits
 
-`hibernate.hbm2ddl.auto=validate` có thể phát hiện sự không khớp giữa mapping và schema, nhưng nó không xác nhận mọi hàng đã backfill đúng, hay mọi writer cũ đã ngừng hoạt động.
+`hibernate.hbm2ddl.auto=validate` can catch mapping-to-schema mismatches, yet it does not confirm all rows are properly backfilled or that all legacy writers have stopped.
 
-Trong production, migration schema nên do công cụ như Flyway/Liquibase và quy trình release kiểm soát. Không dùng `hbm2ddl.auto=update` làm phương án thay thế cho kế hoạch triển khai, data backfill và rollback có kiểm chứng.
+In production, schema migrations should be controlled by tools like Flyway/Liquibase and release workflows. Never use `hbm2ddl.auto=update` as a substitute for a deployment plan, data backfill, and verified rollback.
 
-## 7. Một mô hình Money ổn định ở tầng domain
+## 7. A Stable Domain `Money` Model
 
-Tách **định dạng lưu trữ** khỏi **ý nghĩa nghiệp vụ** giúp code đọc tương thích dễ hơn.
+Separating **storage format** from **business meaning** makes compatible reading much cleaner.
 
 ```java
 package com.example.orders.domain;
@@ -270,20 +270,20 @@ public record Money(
 
         if (currencyCode.length() != 3) {
             throw new IllegalArgumentException(
-                "Mã tiền tệ phải có 3 ký tự"
+                "Currency code must be 3 characters"
             );
         }
     }
 }
 ```
 
-Ở đây `Money` là giá trị nghiệp vụ, không phải JPA entity.
+Here `Money` is a domain value object, not a JPA entity.
 
-Lớp lưu trữ v1: `1299 cents`.
+Storage v1: `1299 cents`.
 
-Lớp lưu trữ v2: `12.99` + `USD`.
+Storage v2: `12.99` + `USD`.
 
-Cả hai đều có thể được chuẩn hóa thành:
+Both normalize to:
 
 ```java
 new Money(
@@ -292,15 +292,15 @@ new Money(
 );
 ```
 
-### Không đoán ý nghĩa của dữ liệu legacy
+### Do Not Guess Legacy Data Meaning
 
-Trong ví dụ, cột cũ được **quy ước là USD cents**. Nếu thực tế cột legacy chứa đơn vị không rõ hoặc nhiều currency, không thể tùy tiện đặt `"USD"` cho mọi hàng.
+In this example, the old column is **known by contract to be USD cents**. If the legacy column actually holds unclear units or mixed currencies, you cannot arbitrarily assign `"USD"` to every row.
 
-Trước khi viết converter, cần có **data contract phiên bản cũ**: scale, sign, đơn vị đo, timezone, kiểu mã và giá trị đặc biệt.
+Before writing a converter, confirm the **v1 data contract**: scale, sign, units, timezone, code types, and sentinel values.
 
-## 8. Đổi cents sang BigDecimal chính xác
+## 8. Converting Cents to `BigDecimal` Accurately
 
-Khi legacy có `Long amountCents`:
+When legacy holds `Long amountCents`:
 
 ```java
 static Money fromLegacyCents(long cents) {
@@ -311,7 +311,7 @@ static Money fromLegacyCents(long cents) {
 }
 ```
 
-`BigDecimal.valueOf(cents, 2)` tạo decimal với unscaled value `cents` và scale 2:
+`BigDecimal.valueOf(cents, 2)` creates a decimal with unscaled value `cents` and scale 2:
 
 ```text
 1299 -> 12.99
@@ -319,23 +319,23 @@ static Money fromLegacyCents(long cents) {
 -150 -> -1.50
 ```
 
-Không dùng:
+Never use:
 
 ```java
 new BigDecimal((double) cents / 100);
 ```
 
-cho giá trị tiền, vì bước chuyển qua floating-point có thể mang sai số biểu diễn.
+for monetary values, as converting through floating-point introduces representation errors.
 
-### Chuyển ngược để giữ tương thích A1
+### Reverse Conversion to Maintain A1 Compatibility
 
-Nếu v2 vẫn cần ghi cột cũ:
+If v2 must still write the old column:
 
 ```java
 static long toLegacyCents(Money value) {
     if (!"USD".equals(value.currencyCode())) {
         throw new IllegalArgumentException(
-            "Legacy amount_cents chỉ biểu diễn USD"
+            "Legacy amount_cents only represents USD"
         );
     }
 
@@ -345,13 +345,13 @@ static long toLegacyCents(Money value) {
 }
 ```
 
-`longValueExact()` giúp phát hiện trường hợp không thể biểu diễn chính xác, ví dụ 12.345 USD hoặc giá trị vượt giới hạn Long.
+`longValueExact()` catches values that cannot be represented exactly, such as `12.345` USD or values overflowing `Long`.
 
-**Không âm thầm làm tròn** nếu nghiệp vụ chưa định nghĩa rounding policy. Một giá trị mới không thể biểu diễn ở schema cũ là một tín hiệu **writer đã vượt khả năng forward compatibility**.
+**Do not silently round** unless the business defines a rounding policy. A new value unrepresentable in the old schema signals that **writers have stepped beyond forward compatibility**.
 
-## 9. Dual-read tại entity: hai cột và một quy tắc đọc
+## 9. Dual-Read on the Entity: Two Columns and One Read Rule
 
-Entity A2 có thể mapping cả cách biểu diễn cũ và mới:
+An A2 entity can map both old and new representations:
 
 ```java
 import jakarta.persistence.*;
@@ -385,7 +385,7 @@ public class PurchaseOrder {
         if (Integer.valueOf(2).equals(amountFormatVersion)) {
             if (amountDecimal == null || currencyCode == null) {
                 throw new IllegalStateException(
-                    "Row v2 thiếu dữ liệu amount/currency"
+                    "Row v2 missing amount/currency data"
                 );
             }
 
@@ -396,7 +396,7 @@ public class PurchaseOrder {
                 Integer.valueOf(1).equals(amountFormatVersion)) {
             if (amountCentsLegacy == null) {
                 throw new IllegalStateException(
-                    "Row legacy thiếu amount_cents"
+                    "Legacy row missing amount_cents"
                 );
             }
 
@@ -407,44 +407,44 @@ public class PurchaseOrder {
         }
 
         throw new IllegalStateException(
-            "Không hỗ trợ amount format version: " +
+            "Unsupported amount format version: " +
             amountFormatVersion
         );
     }
 }
 ```
 
-Ở đây:
+Here:
 
-- `null` version được xem là dấu hiệu row legacy **chỉ nếu migration contract quy định như vậy**.
-- `version=2` nghĩa là các cột mới là nguồn dữ liệu có thẩm quyền.
-- Nếu row v2 thiếu cột cần thiết, code báo lỗi thay vì im lặng quay về giá cũ.
-- Version không được nhận biết gây lỗi có kiểm soát, không bị đoán thành v1.
-- `rowVersion` của `@Version` là optimistic locking, độc lập `amountFormatVersion`.
+- `null` version is treated as a legacy row marker **only if the migration contract specifies so**.
+- `version=2` means the new columns are authoritative.
+- If a v2 row lacks required columns, code throws rather than silently falling back to the old price.
+- Unknown versions raise a controlled error instead of guessing v1.
+- `@Version` `rowVersion` is for optimistic locking, independent of `amountFormatVersion`.
 
-### Vì sao dùng field nullable trong giai đoạn chuyển đổi?
+### Why Use Nullable Fields During Transition?
 
-Trong S1/S2, cột mới chưa có ở một số row. Nếu khai báo Java primitive `long` cho giá trị có thể NULL, mất khả năng phân biệt **không có dữ liệu** với **0**. Hãy dùng `Long`/`Integer` khi null mang ý nghĩa trạng thái migration.
+In S1/S2, the new column is absent on some rows. Using a Java primitive `long` for a nullable column loses the distinction between **missing data** and **`0`**. Use `Long`/`Integer` when null denotes migration state.
 
-## 10. Một getter đọc không đồng nghĩa một chính sách ghi
+## 10. A Read Getter Does Not Equal a Write Policy
 
-Method `readAmount()` giải quyết một bài toán: **chọn dữ liệu nào để đọc**.
+The `readAmount()` method solves one problem: **which data to select when reading**.
 
-Nó **không tự giải quyết** cách A1 và A2 ghi đồng thời.
+It **does not automatically resolve** how A1 and A2 write concurrently.
 
-Cần tách policy:
+Separate the policies:
 
-- **Read policy:** với row version này, nguồn nào có thẩm quyền?
-- **Write policy:** writer phải ghi cột nào?
-- **Migration policy:** job chuyển cột cũ thành cột mới như thế nào?
-- **Conflict policy:** nếu hai cột chứa giá trị khác nhau thì báo lỗi, tự sửa hay chấp nhận theo version?
-- **Rollback policy:** nếu quay về A1, cột legacy còn phản ánh bản ghi mới nhất không?
+- **Read policy:** for this row version, which source is authoritative?
+- **Write policy:** which columns must writers populate?
+- **Migration policy:** how does the job convert old columns into new columns?
+- **Conflict policy:** if both columns hold different values, fail, auto-repair, or follow version?
+- **Rollback policy:** if reverting to A1, does the legacy column still reflect the latest record?
 
-Nếu không xác định chúng, một getter fallback có thể trả kết quả đúng lúc đầu nhưng âm thầm trả số cũ sau khi một writer khác cập nhật.
+Without defining these, a fallback getter may return right results at first yet silently return stale numbers after another writer updates the row.
 
-## 11. Dual-write khi ứng dụng cũ vẫn cần đọc
+## 11. Dual-Write While Old Applications Still Need to Read
 
-Trong giai đoạn A1 còn hoạt động, A2 thường phải giữ cột legacy có nghĩa hợp lệ.
+While A1 remains active, A2 usually must keep the legacy column semantically valid.
 
 ```java
 public void changeAmount(Money money) {
@@ -457,82 +457,82 @@ public void changeAmount(Money money) {
 }
 ```
 
-Đây là minh họa ý định **dual-write trong cùng một entity/transaction**, không phải chiến lược đúng cho mọi migration.
+This illustrates **dual-write intent within the same entity/transaction**, not a universal strategy for every migration.
 
-Điều kiện quan trọng:
+Key conditions:
 
-- Currency phải thuộc tập v1 biểu diễn được, ví dụ USD.
-- Scale 2 là hợp lệ theo nghiệp vụ.
-- Cả hai biểu diễn phải ghi atomically trong cùng transaction.
-- Concurrent updates phải được kiểm soát.
-- Writer cũ còn ghi chỉ cột legacy thì phải có cơ chế xử lý đồng bộ hai phía.
+- Currency must stay within what v1 can represent, e.g., USD.
+- Scale 2 must be valid per business rules.
+- Both representations must be written atomically in one transaction.
+- Concurrent updates must be controlled.
+- If old writers still write only the legacy column, a bidirectional or authoritative sync mechanism is needed.
 
-### Mấu chốt: A1 update cột cũ sau khi A2 đã viết v2
+### Key Hazard: A1 Updates the Old Column After A2 Wrote v2
 
-Giả sử:
+Suppose:
 
 ```text
-T1: A2 lưu amount_cents=1200, amount_decimal=12.00, version=2
-T2: A1 đổi amount_cents=1500, không biết amount_decimal
-T3: A2 đọc version=2 và lấy amount_decimal=12.00
+T1: A2 saves amount_cents=1200, amount_decimal=12.00, version=2
+T2: A1 updates amount_cents=1500, unaware of amount_decimal
+T3: A2 reads version=2 and takes amount_decimal=12.00
 ```
 
-Kết quả A2 trả **12.00**, trong khi A1 muốn cập nhật **15.00**.
+A2 returns **12.00**, even though A1 intended **15.00**.
 
-**Đây là lỗi stale dual-read**. Hai cột có dữ liệu không NULL không có nghĩa chúng còn đồng bộ.
+**This is a stale dual-read bug.** Both columns being non-null does not guarantee they are in sync.
 
-Phải quyết định: trong khoảng A1 còn là writer, **cột nào có thẩm quyền** và ai duy trì cột còn lại.
+You must decide: while A1 remains a writer, **which column is authoritative** and who keeps the other column updated.
 
-## 12. Các chiến lược khi nhiều thế hệ writer cùng tồn tại
+## 12. Strategies When Multiple Writer Generations Coexist
 
-### Chiến lược A: cột cũ tiếp tục là source of truth
+### Strategy A: Old Column Remains Source of Truth
 
-Trong thời gian A1 còn ghi, A2 đọc số tiền từ `amount_cents`; cột mới chỉ là shadow/backfill.
+While A1 still writes, A2 reads amounts from `amount_cents`; new columns are shadow/backfill only.
 
-Ưu điểm:
+Pros:
 
-- Không có trường hợp A1 ghi cột cũ nhưng A2 lại ưu tiên dữ liệu mới đã stale.
-- Rollback A2 về A1 dễ hơn nếu mọi giá trị đều còn biểu diễn được ở v1.
+- Impossible for A1 to update old and have A2 prefer stale new data.
+- Rolling back A2 → A1 is easier while all values remain representable in v1.
 
-Nhược điểm:
+Cons:
 
-- Chưa khai thác được khả năng lưu currency/scale mới.
-- Cột mới cần được đồng bộ trước khi chuyển hẳn.
-- Mọi thay đổi A2 vẫn phải tuân theo giới hạn v1.
+- Cannot leverage new currencies/scales yet.
+- New columns must be synced before full cutover.
+- All A2 changes remain bound by v1 constraints.
 
-### Chiến lược B: trigger/database synchronization
+### Strategy B: Trigger/Database Synchronization
 
-Thiết kế trigger đồng bộ cột cũ → mới khi A1 ghi, và có thể mới → cũ khi A2 ghi.
+Design triggers syncing old → new when A1 writes, and optionally new → old when A2 writes.
 
-Ưu điểm: có thể bao phủ writer cũ mà không cần thay A1.
+Pros: can cover legacy writers without modifying A1.
 
-Rủi ro:
+Risks:
 
-- Trigger hai chiều dễ gây vòng lặp, thứ tự cập nhật phức tạp và khó debug.
-- Logic currency/rounding có thể không biểu diễn được trong cột cũ.
-- Bulk backfill, replication và transaction latency cần đo.
-- Từng DBMS có semantics trigger khác nhau.
+- Bidirectional triggers easily cause loops, complex update ordering, and hard debugging.
+- Currency/rounding logic may be unrepresentable in the old column.
+- Bulk backfill, replication, and transaction latency must be measured.
+- Each DBMS has distinct trigger semantics.
 
-Nên có **một hướng ưu tiên rõ**, không dùng trigger đồng bộ hai chiều một cách ngây thơ.
+Establish **one clear precedence direction** rather than naive bidirectional sync triggers.
 
-### Chiến lược C: loại bỏ mọi writer cũ trước khi dùng v2 làm canonical
+### Strategy C: Eliminate All Old Writers Before Treating v2 as Canonical
 
 1. Expand schema.
-2. Deploy A2 đọc legacy, còn ghi format cũ hoặc dual-write theo nguồn có thẩm quyền.
-3. Đợi A1 rời khỏi traffic và worker queues.
-4. Backfill và reconcile.
-5. Chuyển A2/A3 dùng v2 làm canonical.
-6. Sau rollback window, bỏ cột cũ.
+2. Deploy A2 reading legacy while writing old format or dual-writing per authoritative source.
+3. Wait for A1 to drain from traffic and worker queues.
+4. Backfill and reconcile.
+5. Switch A2/A3 to treat v2 as canonical.
+6. After the rollback window, drop the old column.
 
-Đây là chiến lược dễ suy luận hơn nếu quy trình deploy cho phép.
+This strategy is easiest to reason about when deployment processes allow it.
 
-### Chiến lược D: CDC/outbox
+### Strategy D: CDC/Outbox
 
-Change data capture hoặc outbox có thể giữ hai representation đồng bộ theo luồng sự kiện, nhưng cần xử lý ordering, retry, idempotency và độ trễ. Không dùng khi business read cần consistency tức thời nếu pipeline bất đồng bộ chưa có guarantee phù hợp.
+Change data capture or outbox patterns can keep two representations synchronized via event streams, yet require handling ordering, retries, idempotency, and lag. Avoid when business reads require immediate consistency if the async pipeline lacks suitable guarantees.
 
-## 13. Quy tắc ưu tiên phải là contract, không phải may rủi
+## 13. Precedence Rules Must Be a Contract, Not Luck
 
-Một anti-pattern:
+An anti-pattern:
 
 ```java
 public Money amount() {
@@ -544,77 +544,77 @@ public Money amount() {
 }
 ```
 
-Có những trường hợp nó đúng, nhưng cũng có các vấn đề:
+It works in some cases, yet suffers issues:
 
-- `amountDecimal` có thể đã stale sau A1 update.
-- `currencyCode` có thể NULL dù amount không NULL.
-- Có thể có giá trị 0 mới hợp lệ.
-- Format mới có thể thay đổi scale/đơn vị.
-- Một writer mới có thể đánh dấu v2 nhưng thiếu dữ liệu.
+- `amountDecimal` may be stale after an A1 update.
+- `currencyCode` may be `NULL` even when amount is non-null.
+- A new valid `0` value may exist.
+- New formats may change scale/units.
+- A buggy new writer might mark v2 with missing fields.
 
-Ưu tiên tốt hơn:
+Better precedence:
 
 ```text
-Nếu row rõ ràng là v2 và thỏa invariant v2:
-    đọc các cột v2
-Nếu row rõ ràng là v1:
-    chuyển từ cột legacy theo contract v1
-Nếu row khai báo version không hỗ trợ:
-    phát hiện và xử lý như lỗi dữ liệu/version
-Nếu hai nguồn xung đột:
-    áp dụng policy reconciliation đã định nghĩa
+If row is explicitly v2 and satisfies v2 invariants:
+    read v2 columns
+If row is explicitly v1:
+    convert from legacy column per v1 contract
+If row declares an unsupported version:
+    detect and handle as data/version error
+If two sources conflict:
+    apply defined reconciliation policy
 ```
 
-**Presence-check** (`newColumn != null`) chỉ nên được dùng làm version detector khi đã bảo đảm bằng migration và write policy rằng điều kiện đó luôn tương đương “row đã được chuyển đúng”.
+**Presence checks** (`newColumn != null`) should only serve as version detectors when migrations and write policies guarantee that condition always equates to "row was accurately migrated".
 
-## 14. NULL, zero và giá trị thiếu
+## 14. `NULL`, Zero, and Missing Values
 
-Trong migrations, `NULL` thường bị dùng quá nhiều vai trò:
+In migrations, `NULL` is often overloaded with too many meanings:
 
-- Chưa backfill.
-- Không biết số tiền.
-- Giá trị nghiệp vụ thật sự không áp dụng.
-- Writer lỗi nên không ghi.
-- Row đã bị xóa mềm.
-- Format/version chưa hỗ trợ.
+- Not yet backfilled.
+- Amount unknown.
+- Business value genuinely not applicable.
+- Buggy writer omitted it.
+- Soft-deleted row.
+- Unsupported format/version.
 
-Nếu một cột vừa có thể hợp lệ là NULL vừa dùng NULL làm dấu “chưa migrated”, reader không thể tự phân biệt.
+If a column can both legitimately be `NULL` and use `NULL` to mean "unmigrated", readers cannot distinguish the two.
 
-Ví dụ:
+Example:
 
 ```text
 amount_decimal = NULL
 ```
 
-có thể nghĩa:
+could mean:
 
-1. Hàng v1 chưa chuyển.
-2. Hàng v2 không có giá trị (nếu domain cho phép).
-3. Hàng v2 lỗi, thiếu dữ liệu bắt buộc.
+1. Unmigrated v1 row.
+2. v2 row with no value (if domain permits).
+3. Broken v2 row missing required data.
 
-Giải pháp có thể là:
+Possible solutions:
 
 - `amount_format_version`.
-- `migration_status` riêng.
-- Một tag kiểu dữ liệu có semantics rõ.
-- CHECK constraint theo version.
-- Không cho phép NULL nghiệp vụ trong trường hợp thực sự không hợp lệ.
+- Separate `migration_status`.
+- A clear type tag with explicit semantics.
+- Version-conditional `CHECK` constraints.
+- Disallowing business `NULL` when truly invalid.
 
-### Zero không phải missing
+### Zero Is Not Missing
 
-`BigDecimal.ZERO`, `0L` và `false` là giá trị hợp lệ. Không dùng:
+`BigDecimal.ZERO`, `0L`, and `false` are valid values. Never write:
 
 ```java
 if (amount == 0) {
-    // Chưa migrated
+    // Unmigrated
 }
 ```
 
-nếu zero là một số tiền hợp lệ. Không dùng sentinel “-1” khi giá trị âm cũng có thể hợp lệ.
+if zero is a valid amount. Never use a sentinel like `-1` when negative values may also be valid.
 
-## 15. `COALESCE`: ngắn gọn nhưng không biết version
+## 15. `COALESCE`: Concise Yet Version-Blind
 
-Trong SQL:
+In SQL:
 
 ```sql
 SELECT
@@ -622,26 +622,26 @@ SELECT
 FROM purchase_orders;
 ```
 
-Cách này đọc cột mới nếu khác NULL, ngược lại đọc legacy.
+This reads the new column if non-NULL, otherwise legacy.
 
-Ưu điểm:
+Pros:
 
-- Dễ viết.
-- Có thể dùng trong báo cáo/DTO projection.
-- Hữu ích khi cột mới luôn được coi là canonical ngay sau khi được populate và không bao giờ stale.
+- Concise to write.
+- Usable in reports/DTO projections.
+- Helpful when the new column becomes canonical immediately upon population and never goes stale.
 
-Giới hạn:
+Limits:
 
-- Không kiểm tra currency.
-- Không kiểm tra version.
-- Không phát hiện hai cột lệch nhau.
-- Không phân biệt NULL hợp lệ với chưa backfill.
-- Có thể gây conversion integer/decimal sai tùy kiểu SQL và dialect.
-- Có thể làm predicate/filter kém tận dụng index.
+- Does not check currency.
+- Does not check version.
+- Does not detect two columns diverging.
+- Does not distinguish legitimate `NULL` from un-backfilled `NULL`.
+- May cause wrong integer/decimal division depending on SQL types and dialect.
+- Can hinder index usage in predicates/filters.
 
-**COALESCE không phải một protocol migration.** Nó chỉ chọn expression non-NULL đầu tiên.
+**`COALESCE` is not a migration protocol.** It merely picks the first non-NULL expression.
 
-### Chọn CASE theo version khi phù hợp
+### Prefer Versioned `CASE` When Appropriate
 
 ```sql
 SELECT
@@ -656,71 +656,71 @@ SELECT
 FROM purchase_orders;
 ```
 
-SQL này vẫn cần kiểm tra dữ liệu v2 thiếu amount và xử lý version lạ ở application. Một CASE trả NULL cho version không hỗ trợ có thể che lỗi nếu caller không phân biệt với NULL nghiệp vụ.
+This SQL still requires checking v2 rows missing `amount` and handling unknown versions in the application. A `CASE` returning `NULL` for unknown versions can mask errors unless callers separate it from legitimate business `NULL`s.
 
-Với dữ liệu tiền tệ, kiểu `DECIMAL`, phép chia, overflow/rounding và scale cần kiểm chứng trên DBMS thực tế.
+For monetary data, verify `DECIMAL` types, division, overflow/rounding, and scale on the actual DBMS.
 
-## 16. Phân biệt schema compatibility với data compatibility
+## 16. Distinguishing Schema Compatibility from Data Compatibility
 
-Một số team nói “reader tương thích v1/v2” nhưng chỉ kiểm tra row format, bỏ qua việc schema v1 không có cột v2.
+Some teams say "our reader is v1/v2 compatible" after checking only row formats, forgetting that schema v1 lacks v2 columns.
 
-### Data compatibility
+### Data Compatibility
 
-Trên schema S1 đã có cả hai cột:
+On schema S1 where both columns exist:
 
 ```java
 if (version == 2) { readNew(); }
 else { readLegacy(); }
 ```
 
-có thể hoạt động.
+can work.
 
-### Schema compatibility
+### Schema Compatibility
 
-Trên schema S0 không có `amount_decimal`:
+On schema S0 lacking `amount_decimal`:
 
 ```sql
 SELECT amount_decimal FROM purchase_orders;
 ```
 
-thất bại trước bước data mapping.
+fails before data mapping even begins.
 
-Nếu một binary thật sự bắt buộc chạy với cả S0 và S1, cần kiến trúc khác, ví dụ:
+If a single binary truly must run against both S0 and S1, a different architecture is needed, such as:
 
-- Chỉ deploy sau khi S1 đã có ở mọi DB/tenant cần phục vụ.
-- Có hai bộ query/repository implementations theo schema capability được xác định tại startup hoặc routing.
-- Dùng view compatibility được tạo thống nhất trước rollout.
-- Tránh mapping entity của code mới vào cột chưa tồn tại trên schema cũ.
-- Phân vùng rollout theo tenant/schema version rõ ràng.
+- Deploying only after S1 exists on every target DB/tenant.
+- Having two query/repository implementations chosen by schema capability at startup or routing time.
+- Using compatibility views created uniformly before rollout.
+- Avoiding mapping new entities onto columns absent on old schemas.
+- Partitioning rollout explicitly by tenant/schema version.
 
-Không dùng `try/catch(SQLException)` quanh từng truy vấn làm chiến lược chính để “tự đoán schema”: gây thêm round trips, không rõ behavior và dễ che lỗi quyền truy cập/migration khác.
+Never use `try/catch(SQLException)` around every query as a primary strategy to "guess the schema": it adds round trips, produces murky behavior, and easily masks permission or other migration errors.
 
-## 17. Mapping Hibernate tĩnh: một giới hạn thực tế
+## 17. Static Hibernate Mapping: A Practical Constraint
 
-Hibernate xây metadata mapping khi khởi tạo `SessionFactory`. Một entity có:
+Hibernate builds mapping metadata when initializing `SessionFactory`. An entity with:
 
 ```java
 @Column(name = "amount_decimal")
 private BigDecimal amountDecimal;
 ```
 
-sẽ gắn với cột đó theo mapping của persistence unit. Nó không tự thay tên cột theo từng hàng.
+binds to that column for that persistence unit's mapping. It does not dynamically change column names per row.
 
-Với multi-tenancy có các tenant ở các phiên bản schema khác nhau, một `SessionFactory` dùng cùng mapping có thể không chạy được cho mọi tenant chưa được expand.
+With multi-tenancy where tenants sit on different schema versions, a single `SessionFactory` sharing one mapping may fail for un-expanded tenants.
 
-Đây là lý do nên:
+This is why you should:
 
-- Expand schema trên toàn bộ phạm vi tenant cần phục vụ trước deploy A2; hoặc
-- Có cơ chế routing/schema version riêng, với các query/mapping tương thích cho từng nhóm; hoặc
-- Chạy các phiên bản ứng dụng riêng cho các cohort tenant trong thời gian chuyển đổi.
+- Expand the schema across all served tenants before deploying A2; or
+- Use dedicated routing/schema-version selection with compatible queries/mappings per group; or
+- Run separate application versions for tenant cohorts during transition.
 
-**Row-level version và mapping-level schema đều cần được quản lý.** Một `amount_format_version` trên row không thể cứu một SELECT tham chiếu cột chưa tồn tại.
+**Both row-level versions and mapping-level schemas must be managed.** A row-level `amount_format_version` cannot rescue a `SELECT` referencing a nonexistent column.
 
-## 18. Đọc tương thích bằng projection trong JPQL/HQL
+## 18. Compatible Reading via JPQL/HQL Projections
 
-Nếu application chỉ cần hiển thị một danh sách, có thể không cần materialize toàn bộ entity. Trong schema S1/S2, dùng projection lấy dữ liệu thô rồi chuẩn hóa ở service.
+When the application only needs to display a list, materializing full entities may be unnecessary. In schemas S1/S2, use a projection to fetch raw fields and normalize in the service layer.
 
-DTO tạm dùng để đọc:
+Temporary read DTO:
 
 ```java
 package com.example.orders.query;
@@ -758,7 +758,7 @@ List<PriceReadRow> rows = em.createQuery(
 .getResultList();
 ```
 
-Sau đó:
+Then:
 
 ```java
 public Money normalize(PriceReadRow row) {
@@ -793,18 +793,18 @@ public Money normalize(PriceReadRow row) {
 }
 ```
 
-Ưu điểm:
+Pros:
 
-- Reader policy nằm trong một hàm có thể unit-test.
-- DTO kết quả không chứa lazy proxy.
-- SQL chỉ lấy những trường cần để chuẩn hóa.
-- Khi đổi policy, có thể thay logic trong một lớp chuyên trách.
+- Reader policy sits in a single unit-testable function.
+- Resulting DTOs hold no lazy proxies.
+- SQL fetches only the fields needed to normalize.
+- Policy changes happen in one dedicated class.
 
-Nhược điểm: query vẫn tham chiếu toàn bộ cột S1/S2 nên không chạy trên S0; cần pagination khi tập dữ liệu lớn.
+Cons: the query still references all S1/S2 columns so it cannot run on S0; pagination is needed for large datasets.
 
-## 19. Đừng trộn version parsing vào mọi controller
+## 19. Do Not Scatter Version Parsing Across Every Controller
 
-Một anti-pattern:
+An anti-pattern:
 
 ```java
 @GetMapping("/{id}")
@@ -819,9 +819,9 @@ public OrderResponse get(@PathVariable Long id) {
 }
 ```
 
-Nếu 15 endpoints đều lặp logic tương tự, sẽ xuất hiện 15 cách diễn giải format và 15 vị trí cần xóa sau migration.
+If 15 endpoints duplicate similar logic, you end up with 15 format interpretations and 15 places to clean up post-migration.
 
-Tách thành một **compatibility reader** hoặc domain normalization layer:
+Extract a **compatibility reader** or domain normalization layer:
 
 ```text
 Controller
@@ -832,11 +832,11 @@ Controller
    -> Response DTO
 ```
 
-Tầng controller chỉ nhận dữ liệu có ý nghĩa nghiệp vụ đã ổn định.
+The controller layer only receives stabilized business values.
 
-## 20. Khi nào dùng `AttributeConverter`?
+## 20. When to Use `AttributeConverter`?
 
-JPA có:
+JPA provides:
 
 ```java
 @Converter
@@ -846,24 +846,24 @@ public class MoneyConverter
 }
 ```
 
-`AttributeConverter` rất phù hợp khi **cùng một cột database** lưu nhiều biểu diễn ở các thời kỳ, ví dụ:
+`AttributeConverter` fits well when **a single database column** stores multiple historical representations, e.g.:
 
 ```text
 v1: "1299"                  (USD cents)
 v2: "v2|USD|12.99"          (tag|currency|decimal)
 ```
 
-Nó biến giá trị Java domain thành kiểu JDBC và ngược lại.
+It converts between the Java domain value and the JDBC type.
 
-### Điều mà `AttributeConverter` không tự làm được
+### What `AttributeConverter` Cannot Do on Its Own
 
-`AttributeConverter<X,Y>` thông thường nhận **một giá trị cột** thuộc kiểu Y. Nó không tự biết row ID, dữ liệu của cột bên cạnh hay database schema version.
+A standard `AttributeConverter<X,Y>` receives **one column value** of type `Y`. It does not know the row ID, adjacent column values, or the database schema version.
 
-Do đó một converter của cột `amount_decimal` không tự đọc thêm `amount_cents` nếu v2 NULL. Chuyển **giữa hai cột** thường cần entity getter, projection/service mapping hoặc mapping/converter custom mạnh hơn theo Hibernate-specific API.
+Thus a converter on `amount_decimal` cannot automatically read `amount_cents` when v2 is `NULL`. Converting **across two columns** usually needs entity getters, projection/service mappings, or stronger Hibernate-specific custom mappings/converters.
 
-## 21. Ví dụ converter đọc nhiều format trong một cột
+## 21. Example Converter Reading Multiple Formats in One Column
 
-Giả sử cột `amount_value VARCHAR(...)` từng lưu cent dưới dạng số nguyên, còn format mới lưu chuỗi có tag.
+Suppose column `amount_value VARCHAR(...)` used to store integer cents, while the new format stores a tagged string.
 
 ```java
 import jakarta.persistence.AttributeConverter;
@@ -877,7 +877,7 @@ public class MoneyTextConverter
     @Override
     public Money convertToEntityAttribute(String raw) {
         if (raw == null) {
-            return null; // Chỉ khi null hợp lệ theo domain.
+            return null; // Only when null is domain-valid.
         }
 
         if (raw.startsWith("v2|")) {
@@ -922,13 +922,13 @@ Mapping:
 private Money amount;
 ```
 
-Code trên **đọc được v1 và v2**, nhưng luôn ghi v2. Đây là một **chính sách writer** cần bật đúng thời điểm.
+This code **reads both v1 and v2**, yet always writes v2. That is a **writer policy** that must be enabled at the right time.
 
-Nếu A1 vẫn chạy và nó chỉ hiểu chuỗi số nguyên, hàng do A2 ghi theo `"v2|USD|12.99"` sẽ làm A1 lỗi. Read compatibility của A2 không tự bảo đảm forward compatibility của A1.
+If A1 still runs and understands only integer strings, rows written by A2 as `"v2|USD|12.99"` will break A1. A2's read compatibility does not automatically give A1 forward compatibility.
 
-### Không “fallback” mọi lỗi parse sang v1
+### Do Not "Fall Back" Every Parse Error to v1
 
-Đoạn:
+Code like:
 
 ```java
 try {
@@ -938,15 +938,15 @@ try {
 }
 ```
 
-rất nguy hiểm. Một payload v2 bị hỏng có thể bị diễn giải nhầm theo v1 hoặc che mất dữ liệu lỗi.
+is very dangerous. A corrupted v2 payload can be misinterpreted as v1 or mask bad data.
 
-Hãy nhận diện format rõ (prefix/version) rồi validate đúng parser của nó.
+Detect the format explicitly (prefix/version) and validate strictly with its corresponding parser.
 
-## 22. JSON có nhiều phiên bản
+## 22. Multi-Version JSON
 
-Dữ liệu versioned có thể nằm trong JSON/JSONB, không chỉ ở các cột relational.
+Versioned data can reside inside JSON/JSONB, not just relational columns.
 
-Ví dụ v1:
+Example v1:
 
 ```json
 {
@@ -954,7 +954,7 @@ Ví dụ v1:
 }
 ```
 
-Ví dụ v2:
+Example v2:
 
 ```json
 {
@@ -966,11 +966,11 @@ Ví dụ v2:
 }
 ```
 
-Một reader có thể chuẩn hóa cả hai sang `Money`.
+A reader can normalize both to `Money`.
 
-### Java decoder theo version
+### Versioned Java Decoder
 
-Ví dụ khái niệm với Jackson `JsonNode`:
+Conceptual example with Jackson `JsonNode`:
 
 ```java
 public Money decode(JsonNode node) {
@@ -1013,17 +1013,17 @@ public Money decode(JsonNode node) {
 }
 ```
 
-Đây là ví dụ trình bày trọng tâm. Production parser cần validate type/version đầy đủ, length, currency code, decimal precision, scale, giá trị âm, kích thước JSON và nguồn dữ liệu untrusted.
+This example highlights the core idea. Production parsers must thoroughly validate types/versions, lengths, currency codes, decimal precision, scale, negative values, JSON sizes, and untrusted inputs.
 
-### Vì sao amount v2 nên là chuỗi trong ví dụ?
+### Why Should v2 `amount` Be a String in This Example?
 
-JSON number có thể bị parser hoặc client đưa qua binary floating-point. Nếu tiền tệ cần decimal chính xác, biểu diễn `"12.99"` và parse thành `BigDecimal` tránh một bước chuyển qua `double` ngoài ý muốn.
+JSON numbers may be pushed through binary floating-point by parsers or clients. When money needs exact decimals, representing `"12.99"` and parsing into `BigDecimal` avoids unintended `double` conversion.
 
-Một hệ thống vẫn có thể dùng JSON number nếu các bên thống nhất parser decimal chính xác; điều quan trọng là **contract**, không phải bắt buộc mọi API đều encode money thành string.
+Systems can still use JSON numbers if all parties agree on exact decimal parsers; what matters is **the contract**, not forcing every API to encode money as strings.
 
-## 23. Hibernate JSON mapping không giải quyết versioning thay bạn
+## 23. Hibernate JSON Mapping Does Not Handle Versioning for You
 
-Hibernate 6 hỗ trợ JSON mapping theo dialect và cơ chế type phù hợp, ví dụ:
+Hibernate 6 supports JSON mapping per dialect and appropriate type mechanisms, e.g.:
 
 ```java
 @JdbcTypeCode(SqlTypes.JSON)
@@ -1031,43 +1031,43 @@ Hibernate 6 hỗ trợ JSON mapping theo dialect và cơ chế type phù hợp, 
 private OrderDetails details;
 ```
 
-Các import như `org.hibernate.annotations.JdbcTypeCode` và `org.hibernate.type.SqlTypes` là Hibernate-specific.
+Imports such as `org.hibernate.annotations.JdbcTypeCode` and `org.hibernate.type.SqlTypes` are Hibernate-specific.
 
-Mapping JSON không tự biết `OrderDetails` v1/v2 khác nhau thế nào. Jackson/custom deserializer, converter hoặc application decoder vẫn phải diễn giải payload có version.
+JSON mapping does not automatically know how `OrderDetails` v1/v2 differ. Jackson/custom deserializers, converters, or application decoders must still interpret versioned payloads.
 
-Nếu định nghĩa một Java class chỉ biết v2 rồi gặp payload JSON v1 thiếu fields, có thể:
+Defining a Java class that knows only v2 and hitting a v1 JSON payload missing fields can lead to:
 
-- Parse thất bại.
-- Sinh object có fields null/default.
-- Mất thông tin khi ghi ngược.
-- Serialize lại v2 không chính xác.
+- Parsing failure.
+- Objects produced with null/default fields.
+- Data loss on write-back.
+- Incorrect v2 re-serialization.
 
-Vì vậy cần parser rõ cho từng version và test vòng đọc–ghi.
+Thus you need explicit per-version parsers and read–write round-trip tests.
 
-## 24. Unknown fields và unknown versions
+## 24. Unknown Fields and Unknown Versions
 
-Một reader tương thích thường có hai chính sách khác nhau:
+A compatible reader typically applies two different policies:
 
-### Unknown field
+### Unknown Field
 
-Ví dụ payload v2 có thêm `"displayHint"` mà parser cũ không cần. Nếu field này không ảnh hưởng semantics, có thể cho phép bỏ qua theo contract.
+For example, a v2 payload adds `"displayHint"` that an older parser does not need. If this field does not alter semantics, ignoring it may be allowed by contract.
 
-### Unknown major version
+### Unknown Major Version
 
-Ví dụ payload v3 thay `amount` từ USD decimal thành một biểu thức chuyển đổi currency hoặc thay đơn vị đo. Reader v2 **không nên đoán** rằng v3 có thể xử lý như v2.
+For example, a v3 payload changes `amount` from USD decimal to a currency-conversion expression or different unit. A v2 reader **should not guess** that v3 can be processed like v2.
 
-Các lựa chọn:
+Options:
 
-- Từ chối có kiểm soát, ghi metric và đưa record vào hàng xử lý lỗi.
-- Giữ raw payload để xử lý bằng reader phiên bản mới.
-- Chỉ chấp nhận unknown version nếu đã có contract forward compatibility rõ ràng.
-- Không làm mất dữ liệu gốc khi không parse được.
+- Controlled rejection, recording metrics and routing the record to an error queue.
+- Preserving the raw payload to be processed by a newer reader version.
+- Accepting unknown versions only when an explicit forward-compatibility contract exists.
+- Never losing original data on parse failure.
 
-**Tolerant reader không đồng nghĩa silent semantic corruption.**
+**A tolerant reader does not mean silent semantic corruption.**
 
-## 25. Enum thay đổi theo thời gian
+## 25. Enums Evolving Over Time
 
-Đây là một dạng “dữ liệu có nhiều phiên bản” thường bị bỏ qua.
+This is a frequently overlooked form of "multi-version data".
 
 V1:
 
@@ -1077,22 +1077,22 @@ public enum OrderStatus {
 }
 ```
 
-V2 đổi `NEW` thành `DRAFT`. Nếu DB vẫn có chuỗi `"NEW"` và entity dùng:
+V2 renames `NEW` to `DRAFT`. If the DB still contains `"NEW"` and the entity uses:
 
 ```java
 @Enumerated(EnumType.STRING)
 private OrderStatus status;
 ```
 
-một enum V2 không còn giá trị `NEW` có thể không đọc được hàng cũ.
+a V2 enum lacking `NEW` can fail to read old rows.
 
-### Phương án 1: giữ alias trong enum tạm thời
+### Option 1: Keep an Alias in the Enum Temporarily
 
-Giữ cả `NEW` và `DRAFT` trong giai đoạn chuyển đổi, rồi chuẩn hóa ở domain/query layer.
+Keep both `NEW` and `DRAFT` during transition, normalizing in the domain/query layer.
 
-Nhược điểm: cả hai constant có thể lan ra business logic.
+Con: both constants can leak across business logic.
 
-### Phương án 2: converter có alias rõ
+### Option 2: Converter with Explicit Aliases
 
 ```java
 @Converter
@@ -1122,62 +1122,62 @@ public class OrderStatusConverter
 }
 ```
 
-Khi dùng converter, không kết hợp `@Convert` và `@Enumerated` trên cùng attribute như hai cơ chế song song không tương thích. Hãy chọn một mapping rõ ràng.
+When using a converter, do not combine `@Convert` and `@Enumerated` on the same attribute as two incompatible mechanisms. Choose one clear mapping.
 
-### Ordinal enum nguy hiểm khi migration
+### Ordinal Enums Are Hazardous During Migrations
 
-`@Enumerated(EnumType.ORDINAL)` lưu số thứ tự constant. Chèn/đổi thứ tự enum có thể làm dữ liệu cũ được hiểu thành trạng thái khác **mà không báo lỗi**. Trong dữ liệu sống lâu, mã ổn định bằng string/code explicit thường an toàn hơn ordinal.
+`@Enumerated(EnumType.ORDINAL)` stores constant positions. Inserting or reordering enum constants can cause old data to map to different states **without raising an error**. For long-lived data, stable explicit string/code mappings are usually much safer than ordinals.
 
-## 26. Đổi kiểu timestamp, timezone và boolean
+## 26. Changing Timestamp, Timezone, and Boolean Types
 
-Các lỗi versioning không chỉ nằm ở Money.
+Versioning pitfalls are not limited to `Money`.
 
-| Chuyển đổi | Dữ liệu v1 | Dữ liệu v2 | Câu hỏi bắt buộc |
+| Conversion | v1 Data | v2 Data | Mandatory Questions |
 | --- | --- | --- | --- |
-| Time | Epoch milliseconds | ISO-8601 UTC | Cùng timezone và precision không? |
-| Date | `yyyy-MM-dd` | Timestamp có timezone | Ngày nghiệp vụ hay thời điểm thực? |
-| Boolean | `0/1`, `Y/N` | SQL BOOLEAN | NULL nghĩa là gì? |
-| Identifier | Numeric ID | UUID string | Có mapping hai chiều và collision policy không? |
-| Enum | `NEW` | `DRAFT` | Alias có cùng nghĩa nghiệp vụ không? |
-| Address | Text gộp | Nhiều cột có cấu trúc | Có mất thông tin khi parse ngược không? |
-| Money | Cents Long | Decimal + currency | Scale/currency/rounding là gì? |
-| Phone | Free text | E.164 | Số cũ có country code không? |
+| Time | Epoch milliseconds | ISO-8601 UTC | Same timezone and precision? |
+| Date | `yyyy-MM-dd` | Timestamp with timezone | Business calendar date or exact instant? |
+| Boolean | `0/1`, `Y/N` | SQL `BOOLEAN` | What does `NULL` mean? |
+| Identifier | Numeric ID | UUID string | Bidirectional mapping and collision policy? |
+| Enum | `NEW` | `DRAFT` | Does alias share identical business meaning? |
+| Address | Combined text | Structured columns | Is reverse parsing lossy? |
+| Money | Cents `Long` | Decimal + currency | What are scale/currency/rounding? |
+| Phone | Free text | E.164 | Do old numbers include country codes? |
 
-Không nên ép những chuyển đổi **mất thông tin** thành hàm tự động mà không có cơ chế đánh dấu “unknown/unresolved”.
+Never force **lossy** conversions into automatic functions without a way to mark `"unknown/unresolved"`.
 
-### Timestamp đơn vị giây vs milliseconds
+### Seconds vs. Milliseconds Timestamps
 
-Một trường v1 ghi `1700000000` theo seconds, còn v2 dùng milliseconds. Nếu thiếu tag version, một số parser có thể dựa vào số chữ số để đoán. Cách này có thể sai với dữ liệu cũ/giá trị biên.
+A v1 field stores `1700000000` in seconds, while v2 uses milliseconds. Without a version tag, some parsers guess by digit count. That heuristic fails on older dates or boundary values.
 
-Tốt nhất ghi rõ format version hoặc chuẩn hóa dữ liệu trước khi bật v2 canonical.
+It is best to record explicit format versions or normalize data before enabling canonical v2.
 
-## 27. Đổi tên cột: một migration tưởng dễ
+## 27. Column Renames: A Deceptively Simple Migration
 
-Ví dụ từ `customer_name` sang `display_name`.
+For example, from `customer_name` to `display_name`.
 
-**Sai trong rolling deployment:**
+**Wrong during rolling deployment:**
 
 ```sql
 ALTER TABLE customers
 RENAME COLUMN customer_name TO display_name;
 ```
 
-nếu A1 vẫn SELECT `customer_name`, nó lỗi ngay sau migration.
+if A1 still `SELECT`s `customer_name`, it breaks immediately after the migration.
 
-**Hướng an toàn:**
+**Safe approach:**
 
-1. Add `display_name` nullable.
-2. Deploy A2 hiểu cả hai.
-3. Có write policy đồng bộ.
+1. Add nullable `display_name`.
+2. Deploy A2 understanding both.
+3. Have a synchronized write policy.
 4. Backfill `display_name`.
-5. Chuyển readers sang `display_name`.
-6. Chỉ drop `customer_name` sau khi không còn A1/A2 cần nó.
+5. Switch readers to `display_name`.
+6. Drop `customer_name` only once neither A1 nor A2 needs it.
 
-Nếu DBMS hỗ trợ view compatibility hoặc alias ở tầng SQL, đó có thể là lựa chọn khác, nhưng cần hiểu view updateability và transaction semantics.
+If the DBMS supports compatibility views or SQL-level aliases, that is another option, though view updatability and transaction semantics must be understood.
 
-## 28. Tách một bảng thành hai bảng
+## 28. Splitting One Table into Two Tables
 
-Giả sử v1:
+Suppose v1:
 
 ```text
 orders
@@ -1194,16 +1194,16 @@ customers
   id, name, email
 ```
 
-Trong quá trình chuyển đổi, có thể có:
+During transition, you may encounter:
 
-- Đơn hàng chưa có `customer_id`.
-- Hàng `customers` mới được backfill cho một phần orders.
-- A1 tiếp tục update `customer_name` inline.
-- A2 đọc `Customer` association.
+- Orders lacking `customer_id`.
+- `customers` rows populated for only a portion of orders.
+- A1 still updating `customer_name` inline.
+- A2 reading the `Customer` association.
 
-### Dual-read cần tránh mất hàng
+### Dual-Read Must Avoid Dropping Rows
 
-Nếu A2 viết:
+If A2 writes:
 
 ```hql
 select o
@@ -1211,9 +1211,9 @@ from PurchaseOrder o
 join o.customer c
 ```
 
-thì các Order chưa có `customer_id` có thể biến mất do INNER JOIN.
+orders without `customer_id` disappear due to the `INNER JOIN`.
 
-Có thể cần `LEFT JOIN` và fallback từ cột legacy, tùy schema đã expanded:
+You may need `LEFT JOIN` and fallback from legacy columns once the schema is expanded:
 
 ```sql
 SELECT
@@ -1226,35 +1226,35 @@ FROM orders o
 LEFT JOIN customers c ON c.id = o.customer_id;
 ```
 
-Nhưng điều này cũng phải có conflict policy: nếu A1 sửa `customer_name` sau khi `customer_id` được gán, tên nào mới là đúng?
+This also requires a conflict policy: if A1 updates `customer_name` after `customer_id` was assigned, which name wins?
 
-**Tách bảng là migration về quan hệ và ownership**, không chỉ đổi danh sách cột.
+**Splitting tables is a relationship and ownership migration**, not just moving columns.
 
-## 29. Đổi cardinality và association Hibernate
+## 29. Changing Cardinality and Hibernate Associations
 
-Ví dụ v1 có một shipping address lưu trực tiếp trong Order; v2 hỗ trợ nhiều shipping contacts/addresses.
+Suppose v1 stored one shipping address directly on `Order`; v2 supports multiple shipping contacts/addresses.
 
-Một entity mapping:
+An entity mapping:
 
 ```java
 @OneToMany(mappedBy = "order")
 private List<ShippingAddress> addresses;
 ```
 
-không tự hiểu address cũ ở cột `legacy_shipping_address`.
+does not automatically know about old addresses in `legacy_shipping_address`.
 
-Reader A2 có thể:
+Reader A2 can:
 
-1. Query địa chỉ v2 từ bảng mới khi có marker migrated.
-2. Nếu row v1, chuyển từ legacy address sang DTO address đã chuẩn hóa.
-3. Không trả entity giả đã managed nếu không có row trong bảng addresses.
-4. Tách read-model DTO khỏi entity association nếu cần hiển thị dữ liệu chưa migrate.
+1. Query v2 addresses from the new table when a migrated marker is set.
+2. For v1 rows, convert the legacy address into a normalized address DTO.
+3. Avoid returning fake managed entities with no backing row in the addresses table.
+4. Separate read-model DTOs from entity associations if unmigrated data must be displayed.
 
-Một conversion method có thể tạo `ShippingAddressDto` mà không nhất thiết tạo `ShippingAddress` entity. Tránh gọi `entityManager.persist` chỉ để “đọc” legacy address.
+A conversion helper can build `ShippingAddressDto` without needing to create `ShippingAddress` entities. Avoid calling `entityManager.persist` just to "read" legacy addresses.
 
-## 30. `@Formula` có thể tạo read expression nhưng có giới hạn
+## 30. `@Formula` Can Create Read Expressions, Yet Has Limits
 
-Hibernate `@Formula` cho phép một property read-only được tính từ SQL expression:
+Hibernate `@Formula` allows a read-only property computed from an SQL expression:
 
 ```java
 @Formula(
@@ -1263,23 +1263,23 @@ Hibernate `@Formula` cho phép một property read-only được tính từ SQL 
 private BigDecimal readableAmount;
 ```
 
-Nó có thể hữu ích để đơn giản hóa read-model trên schema đã expanded.
+It can simplify read models on an already-expanded schema.
 
-Nhưng:
+However:
 
-- Là Hibernate-specific.
-- Expression phụ thuộc SQL dialect/kiểu dữ liệu.
-- Vẫn tham chiếu **cả hai cột**: không chạy trên S0 nếu cột mới chưa tồn tại.
-- Không tự xử lý currency hoặc version.
-- Không định nghĩa writer policy.
-- Có thể tác động index/query plan.
-- Thay đổi DDL/schema vẫn đòi hỏi migration.
+- It is Hibernate-specific.
+- Expressions depend on SQL dialect/data types.
+- Still references **both columns**: fails on S0 if the new column does not exist yet.
+- Does not handle currency or version automatically.
+- Does not define writer policies.
+- Can affect indexes/query plans.
+- DDL/schema changes still require migrations.
 
-**`@Formula` không phải cơ chế tương thích đa schema thần kỳ.**
+**`@Formula` is not a magic cross-schema compatibility tool.**
 
-## 31. `@ColumnTransformer` cũng không quản lý version migration
+## 31. `@ColumnTransformer` Does Not Manage Version Migrations Either
 
-`@ColumnTransformer` có thể chỉ định SQL read/write transform cho một property:
+`@ColumnTransformer` specifies SQL read/write transformations for a property:
 
 ```java
 @ColumnTransformer(
@@ -1289,31 +1289,31 @@ Nhưng:
 private BigDecimal amount;
 ```
 
-Ý tưởng phù hợp cho một cách biểu diễn database cố định với transformation xác định. Nhưng khi chuyển từ hai cột/format khác nhau, nó không thay thế logic chọn nguồn, đồng bộ writer và data backfill.
+The idea fits a fixed database representation with a deterministic transformation. When migrating between two different columns/formats, it does not replace source selection, writer synchronization, and data backfills.
 
-Ngoài ra, transformation SQL có thể khác dialect và không nhất thiết giữ scale/rounding chính xác. Khi cần multi-version semantics, hãy dùng mapping/read model rõ ràng hơn thay vì nhồi mọi policy vào một annotation.
+Furthermore, SQL transformations can differ by dialect and may not preserve exact scale/rounding. When multi-version semantics are required, use explicit mappings/read models instead of cramming policies into one annotation.
 
-## 32. Không nhầm lazy-loading với đọc tương thích
+## 32. Do Not Confuse Lazy-Loading with Compatible Reading
 
-Một entity có lazy association chưa initialized và một entity có dữ liệu legacy là hai vấn đề khác.
+An entity with an uninitialized lazy association and an entity holding legacy data are two separate issues.
 
-- **Lazy loading:** dữ liệu chưa được tải vào Persistence Context theo fetch plan.
-- **Versioned data:** dữ liệu đã tải nhưng format/cột có thể thuộc phiên bản khác.
+- **Lazy loading:** data has not been fetched into the Persistence Context per fetch plan.
+- **Versioned data:** data is loaded, yet its format/columns belong to an earlier version.
 
-`Hibernate.initialize(...)` không chuyển cột cents thành decimal. `JOIN FETCH` không giải quyết việc dữ liệu cũ có null trong cột v2. Và dual-read không tự sửa N+1.
+`Hibernate.initialize(...)` does not turn cents into decimal. `JOIN FETCH` does not fix legacy rows having nulls in v2 columns. And dual-read does not fix N+1 queries.
 
-Nếu một DTO phải tổng hợp dữ liệu versioned từ association:
+If a DTO aggregates versioned data from associations:
 
-1. Tải đúng tập dữ liệu trong transaction.
-2. Chuẩn hóa từng row theo version.
-3. Trả DTO đã materialize.
-4. Đo số SELECT và chi phí backfill/compatibility logic.
+1. Fetch the right dataset within a transaction.
+2. Normalize each row by version.
+3. Return materialized DTOs.
+4. Measure `SELECT` counts and compatibility/backfill costs.
 
-## 33. Thiết kế backfill idempotent
+## 33. Designing Idempotent Backfills
 
-Sau khi có reader tương thích và writer policy ổn định, migration job chuyển rows cũ thành v2.
+Once compatible readers and stable writer policies are in place, a migration job converts old rows to v2.
 
-SQL minh họa:
+Illustrative SQL:
 
 ```sql
 UPDATE purchase_orders
@@ -1325,36 +1325,36 @@ WHERE amount_format_version IS NULL
    OR amount_format_version = 1;
 ```
 
-Đây chỉ là **minh họa một lần UPDATE**, không phải khuyến nghị chạy trên bảng production lớn. Trước khi dùng cần:
+This is only a **single-`UPDATE` illustration**, not a recommendation for huge production tables. Before using, verify:
 
-- Kiểm tra decimal precision/scale và division semantics.
-- Đảm bảo writer cũ không thể thay cột legacy sau khi row được đánh dấu v2 mà không sync.
-- Không overwrite giá trị v2 hợp lệ trong rerun.
-- Không làm mất giá trị null/unknown cần xử lý riêng.
-- Kiểm tra lock và transaction log size.
+- Decimal precision/scale and division semantics.
+- Old writers cannot alter the legacy column after a row is marked v2 without sync.
+- Reruns do not overwrite valid v2 values.
+- Null/unknown values needing special handling are preserved.
+- Lock impact and transaction log size.
 
 ### Idempotency
 
-Một job idempotent có thể chạy lại mà không chuyển đổi một row đã migrated thành một giá trị khác hoặc ghi đè update mới.
+An idempotent job can re-run without transforming an already-migrated row into a different value or overwriting newer updates.
 
-Điều kiện theo trạng thái version và update trong transaction là nền tảng, nhưng **không đủ** nếu concurrent writers vẫn có thể thay dữ liệu nguồn sau khi job đọc nó.
+Version-state predicates and transactional updates form the base, yet **are insufficient** if concurrent writers can modify source data after the job reads it.
 
-## 34. Backfill theo lô thay vì một transaction khổng lồ
+## 34. Batched Backfills Instead of One Giant Transaction
 
-Với hàng triệu hàng, một `UPDATE` duy nhất có thể giữ locks lâu, tạo nhiều WAL/redo và làm nghẽn hệ thống.
+With millions of rows, a single `UPDATE` can hold locks for a long time, produce massive WAL/redo, and stall the system.
 
-Quy trình theo lô:
+Batched loop:
 
 ```text
 repeat:
-    lấy một batch IDs legacy theo keyset
-    lock/claim batch theo phương án DBMS
-    chuyển đổi trong transaction ngắn
-    ghi metrics và checkpoint
-until không còn row hợp lệ để chuyển
+    fetch a batch of legacy IDs via keyset
+    lock/claim batch per DBMS strategy
+    convert within a short transaction
+    record metrics and checkpoint
+until no eligible rows remain to convert
 ```
 
-SQL pseudo:
+Pseudo-SQL:
 
 ```sql
 SELECT id
@@ -1365,49 +1365,49 @@ ORDER BY id
 FETCH FIRST 500 ROWS ONLY;
 ```
 
-`FETCH FIRST` có cú pháp hỗ trợ khác nhau theo dialect. Sau đó UPDATE đúng batch IDs, commit và tiếp tục.
+`FETCH FIRST` support varies by dialect. Then `UPDATE` those exact batch IDs, commit, and continue.
 
-### Vì sao checkpoint quan trọng?
+### Why Checkpoints Matter
 
-Nếu job chết sau batch 20, có thể chạy lại từ trạng thái ổn định mà không phải bỏ toàn bộ hoặc xử lý lại tùy tiện. Checkpoint phải phản ánh những transaction đã commit, không phải số row mới được đọc vào JVM.
+If the job crashes after batch 20, it can resume from a stable state instead of starting over or re-processing carelessly. Checkpoints must reflect committed transactions, not rows merely read into the JVM.
 
-### Đừng đổi 500 rows thành 500.000 chỉ vì “chạy nhanh hơn”
+### Do Not Change 500 Rows to 500,000 Just to "Run Faster"
 
-Batch size cần đo theo lock time, replication lag, transaction log, DB load, connection pool và SLA. Mục tiêu là migration có thể cùng tồn tại với traffic bình thường.
+Batch size should be tuned against lock times, replication lag, transaction logs, DB load, connection pools, and SLAs. The goal is letting the migration coexist peacefully with normal traffic.
 
-## 35. Race condition giữa backfill và writer
+## 35. Race Conditions Between Backfill and Writers
 
-Một kịch bản:
+Scenario:
 
 ```text
-T1: Backfill đọc amount_cents = 1200.
-T2: Writer A1 cập nhật amount_cents = 1500.
-T3: Backfill ghi amount_decimal = 12.00, version=2.
+T1: Backfill reads amount_cents = 1200.
+T2: Writer A1 updates amount_cents = 1500.
+T3: Backfill writes amount_decimal = 12.00, version=2.
 ```
 
-Nếu không có lock/synchronization phù hợp, row v2 có thể không phản ánh bản ghi cuối.
+Without proper locking/synchronization, the v2 row fails to reflect the latest write.
 
-Các cách quản lý:
+Management approaches:
 
-- Chỉ backfill sau khi ngừng A1 writers.
-- Dùng row lock/transaction isolation/optimistic predicate phù hợp để ngăn ghi xen kẽ.
-- Dùng trigger đồng bộ theo một chiều rõ.
-- Dùng CDC có ordering, replay và reconciliation trước cutover.
-- Backfill nhiều vòng rồi đối chiếu/đánh dấu batch chỉ khi đạt invariant.
-- Thiết kế version/canonical timestamp có ý nghĩa và xử lý conflict.
+- Backfill only after retiring A1 writers.
+- Use row locks/transaction isolation/optimistic predicates to prevent interleaved writes.
+- Use clear unidirectional sync triggers.
+- Use CDC with ordering, replay, and reconciliation before cutover.
+- Run multiple backfill passes, then reconcile/mark batches only when invariants hold.
+- Design meaningful versions/canonical timestamps and conflict handling.
 
-**Không giải quyết race bằng cách “lấy cột nào khác NULL”.** Một stale value vẫn có thể khác NULL.
+**Never "solve" races by "taking whichever column is non-NULL".** A stale value is still non-NULL.
 
-## 36. Optimistic locking và migration
+## 36. Optimistic Locking and Migrations
 
-Trong entity:
+In the entity:
 
 ```java
 @Version
 private long rowVersion;
 ```
 
-Hibernate có thể tạo UPDATE với predicate version để tránh lost update:
+Hibernate can emit `UPDATE`s with version predicates to prevent lost updates:
 
 ```sql
 UPDATE purchase_orders
@@ -1415,40 +1415,40 @@ SET amount_decimal = ?, row_version = ?
 WHERE id = ? AND row_version = ?;
 ```
 
-Nhưng raw SQL backfill:
+However, a raw SQL backfill:
 
 ```sql
 UPDATE purchase_orders SET amount_decimal = ? WHERE id = ?;
 ```
 
-không tự tuân thủ `@Version`.
+does not automatically follow `@Version`.
 
-Nếu database migration hoặc job dùng native SQL chạm cùng rows với Hibernate writers, cần thiết kế:
+If database migrations or native SQL jobs touch the same rows as Hibernate writers, design:
 
-- Cập nhật version column phù hợp nếu semantics yêu cầu.
-- Dùng WHERE predicate hoặc lock để tránh ghi đè dữ liệu đã thay.
-- Xác định khi nào Hibernate managed entities trở nên stale.
-- Tránh để migration job lặng lẽ thay row mà entity Session khác còn tưởng không đổi.
+- Updating the version column appropriately if semantics require.
+- Using `WHERE` predicates or locks to avoid overwriting changed data.
+- Knowing when Hibernate managed entities become stale.
+- Avoiding migration jobs silently mutating rows while other `Session`s believe entities are unchanged.
 
-**`@Version` không tự bảo vệ trước mọi SQL writer ngoài ORM** nếu writer đó không tuân theo protocol optimistic locking.
+**`@Version` does not automatically protect against non-ORM SQL writers** that ignore the optimistic locking protocol.
 
-## 37. Migration constraints phải theo trình tự
+## 37. Migration Constraints Must Follow Order
 
-Không nên thêm `NOT NULL` cho `amount_decimal` ngay lúc expand nếu hàng cũ vẫn NULL.
+Do not add `NOT NULL` to `amount_decimal` during expand while existing rows are still `NULL`.
 
-Một thứ tự thường hợp lý:
+A usually sound order:
 
-1. Add cột mới **nullable**.
-2. Deploy reader/write policy tương thích.
+1. Add new **nullable** columns.
+2. Deploy compatible reader/write policies.
 3. Backfill.
-4. Validate số row chưa chuyển bằng 0 theo phạm vi cần thiết.
-5. Bảo đảm mọi writer mới luôn ghi đúng cột.
-6. Thêm CHECK/NOT NULL/foreign key constraints phù hợp khi DBMS và traffic cho phép.
-7. Chỉ drop cột cũ sau cutover/rollback window.
+4. Validate un-migrated row count equals `0` within scope.
+5. Ensure all active writers populate the right columns.
+6. Add `CHECK`/`NOT NULL`/foreign key constraints when DBMS and traffic permit.
+7. Drop the old column only after cutover/rollback windows.
 
-### CHECK constraint theo version
+### Version-Conditional `CHECK` Constraints
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ```sql
 CHECK (
@@ -1460,62 +1460,62 @@ CHECK (
 )
 ```
 
-Cần xử lý SQL three-valued logic của NULL cẩn thận: một CHECK biểu thức UNKNOWN có thể được coi là thỏa theo DBMS, nên constraint thật cần viết đúng điều kiện cho `NULL`/legacy và có thể kết hợp `NOT NULL` của version.
+Handle SQL three-valued `NULL` logic carefully: a `CHECK` evaluating to `UNKNOWN` may be treated as satisfied by the DBMS, so real constraints must account for `NULL`/legacy cases explicitly and may pair with `NOT NULL` on version.
 
-Các kỹ thuật như PostgreSQL `NOT VALID` / `VALIDATE CONSTRAINT` có thể giúp rollout constraint trên bảng lớn, nhưng là DB-specific, không portable sang mọi DBMS.
+Techniques like PostgreSQL `NOT VALID` / `VALIDATE CONSTRAINT` help roll out constraints on large tables, though they are DB-specific and not portable across all DBMSs.
 
-## 38. Khi nào đổi nguồn đọc từ cũ sang mới?
+## 38. When to Switch Read Source from Old to New?
 
-Đừng đổi sang new-preferred chỉ vì đã backfill “gần xong”.
+Do not switch to new-preferred just because backfill is "almost done".
 
-Điều kiện cutover tham khảo:
+Reference cutover prerequisites:
 
-- Toàn bộ writer A1 đã ngừng hoặc được đồng bộ qua cơ chế đáng tin.
-- Số row legacy nằm trong phạm vi cần cutover bằng 0.
-- Kiểm tra chênh lệch dữ liệu cũ/mới đạt ngưỡng cho phép hoặc đã xử lý.
-- Tất cả tenant/partition liên quan đã đạt schema và data invariant.
-- Query và API mới vượt integration/contract tests.
-- Metrics legacy fallback đã ổn định.
-- Rollback plan có tính đến writer compatibility.
-- Cache đã được refresh/evict khi cần.
-- Không còn async jobs cũ có thể ghi format v1.
+- All A1 writers have stopped or are reliably synced.
+- Legacy rows in cutover scope equal `0`.
+- Old/new data discrepancy checks meet thresholds or are resolved.
+- All relevant tenants/partitions meet schema and data invariants.
+- New queries and APIs pass integration/contract tests.
+- Legacy fallback metrics have stabilized.
+- Rollback plan accounts for writer compatibility.
+- Caches have been refreshed/evicted as needed.
+- No lingering async jobs can write v1 format.
 
-Chỉ sau đó mới bật feature flag hoặc deploy binary new-only.
+Only then enable the feature flag or deploy the new-only binary.
 
-### Feature flag không thay DDL
+### Feature Flags Do Not Replace DDL
 
-Một cờ `readNewAmount=true` có thể chọn Java read policy khi **cả hai cột đã tồn tại**. Nó không thể làm một cột chưa tồn tại xuất hiện trong SQL Hibernate mapping.
+A `readNewAmount=true` flag can choose Java read policy once **both columns already exist**. It cannot materialize a nonexistent column in Hibernate SQL mappings.
 
-## 39. Rollback ứng dụng là một bài toán writer compatibility
+## 39. Application Rollback Is a Writer Compatibility Problem
 
-Giả sử A3 đã ghi EUR 10.50 vào cột mới, trong khi A1 chỉ hiểu USD cents.
+Suppose A3 wrote EUR 10.50 into the new columns, while A1 understands only USD cents.
 
-Rollback code A3 → A1 không thể khôi phục ý nghĩa dữ liệu nếu không có biểu diễn v1 tương thích.
+Rolling back code A3 → A1 cannot preserve meaning if no compatible v1 representation exists.
 
-Một số lựa chọn:
+Options:
 
-- Giữ tính năng multi-currency chưa được bật cho đến sau rollback window.
-- Duy trì cột cũ với giá trị hợp lệ nếu miền dữ liệu mới còn biểu diễn được ở v1.
-- Không cho phép rollback về A1 sau một “point of no return” được phê duyệt.
-- Có quy trình roll-forward sửa lỗi thay vì rollback schema/data khi migration không thể đảo ngược.
-- Có backup và recovery plan nếu yêu cầu business bắt buộc.
+- Keep multi-currency features disabled until the rollback window closes.
+- Maintain the old column with valid values while new data remains v1-representable.
+- Prohibit rolling back to A1 past an approved "point of no return".
+- Establish roll-forward fix workflows instead of schema/data rollbacks for irreversible migrations.
+- Keep backups and recovery plans if strictly mandated by business rules.
 
-**Database migration không phải lúc nào có phép nghịch đảo mất mát bằng 0.** “DROP COLUMN” có thể đảo bằng “ADD COLUMN”, nhưng dữ liệu cột cũ đã mất thì không tự trở lại.
+**Database migrations do not always have lossless inverses.** `"DROP COLUMN"` can be inverted by `"ADD COLUMN"`, yet lost column data does not return on its own.
 
-## 40. Đọc tương thích với multi-tenancy
+## 40. Compatible Reading with Multi-Tenancy
 
-Trong hệ thống nhiều tổ chức:
+In multi-tenant systems:
 
-- Tenant A có schema S2.
-- Tenant B còn S1.
-- Tenant C có dữ liệu v2 nhưng vẫn còn worker v1.
-- Một số tenant dùng database/schema riêng.
+- Tenant A is on schema S2.
+- Tenant B is still on S1.
+- Tenant C has v2 data yet still has a v1 worker.
+- Some tenants use separate databases/schemas.
 
-Nếu dùng cùng một `SessionFactory` mapping tĩnh, cần chắc rằng các schema đang phục vụ chứa tất cả cột được mapping.
+If sharing a single static `SessionFactory` mapping, ensure served schemas contain every mapped column.
 
-### Rollout theo cohort
+### Cohort Rollout
 
-Có thể chọn:
+You may choose:
 
 ```text
 Cohort 1: migrate schema -> deploy reader A2 -> backfill -> enable new
@@ -1523,19 +1523,19 @@ Cohort 2: migrate schema -> deploy reader A2 -> backfill -> enable new
 Cohort 3: ...
 ```
 
-Nhưng không điều hướng một request của tenant chưa expand tới một binary chỉ biết schema mới.
+Never route requests for an un-expanded tenant to a binary that knows only the new schema.
 
-### Per-tenant format version khác per-tenant schema version
+### Per-Tenant Format Version Differs from Per-Tenant Schema Version
 
-Một tenant đã có cột mới chưa chắc mọi row đã migrated. Các metrics/schema gates phải phản ánh cả hai điều kiện.
+A tenant having the new columns does not guarantee every row is migrated. Metrics and gates must track both conditions.
 
-### Không bỏ tenant predicate trong migration/job
+### Never Omit Tenant Predicates in Migrations/Jobs
 
-Backfill theo tenant phải ràng buộc tenant ID từ job context đáng tin. Không dùng một query global update mọi tenant nếu policy, schema hoặc dữ liệu không cho phép.
+Tenant-scoped backfills must filter by a trusted `tenant_id` from job context. Never run a global cross-tenant update unless policy, schema, and data explicitly permit it.
 
-## 41. Phân trang khi đọc dữ liệu nhiều version
+## 41. Pagination When Reading Multi-Version Data
 
-Một danh sách có 1 triệu Orders không nên:
+A list of 1 million orders must never do:
 
 ```java
 List<PurchaseOrder> all = repository.findAll();
@@ -1544,9 +1544,9 @@ return all.stream()
     .toList();
 ```
 
-để sau đó mới phân trang. Cách này tải quá nhiều entity, dễ gây N+1 và giữ Persistence Context lớn.
+and paginate afterward. That loads far too many entities, invites N+1 queries, and bloats the Persistence Context.
 
-### Dùng projection + pagination
+### Use Projection + Pagination
 
 ```java
 List<PriceReadRow> rows = em.createQuery(
@@ -1567,13 +1567,13 @@ List<PriceReadRow> rows = em.createQuery(
 .getResultList();
 ```
 
-Map mỗi row sang DTO/domain Money trong transaction phù hợp.
+Map each row to a DTO/domain `Money` inside an appropriate transaction.
 
-### Query filter phải theo giá trị đã chuẩn hóa
+### Query Filters Must Target Normalized Values
 
-Nếu UI lọc “amount ≥ 20.00” nhưng code query chỉ kiểm tra `amount_decimal >= 20`, các hàng v1 chưa backfill có `amount_decimal=NULL` sẽ bị bỏ qua.
+If the UI filters `"amount >= 20.00"` while the query checks only `amount_decimal >= 20`, un-backfilled v1 rows with `amount_decimal=NULL` are dropped.
 
-Một lựa chọn tạm thời là SQL expression theo version:
+A temporary option is a versioned SQL expression:
 
 ```sql
 WHERE
@@ -1584,45 +1584,45 @@ WHERE
   END >= 20.00
 ```
 
-Nhưng cách này có thể không tận dụng index thông thường trên cột số tiền.
+However, this may prevent using regular indexes on the amount column.
 
-**Đọc tương thích phải bao trùm cả WHERE, ORDER BY, GROUP BY và pagination**, không chỉ việc tính giá trị hiển thị sau khi SELECT.
+**Compatible reading must cover `WHERE`, `ORDER BY`, `GROUP BY`, and pagination**, not merely formatting display values after `SELECT`.
 
-## 42. Sắp xếp động giữa giá trị cũ và mới
+## 42. Dynamic Sorting Across Old and New Values
 
-Giả sử code đọc cả hai cột rồi normalize trong Java, nhưng SQL:
+Suppose code reads both columns and normalizes in Java, yet SQL runs:
 
 ```sql
 ORDER BY amount_decimal DESC
 ```
 
-Hàng legacy có `amount_decimal=NULL` có thể bị xếp sai vị trí, làm pagination bỏ sót/hồi lặp khi user yêu cầu sắp xếp theo giá thực.
+Legacy rows with `amount_decimal=NULL` sort into wrong positions, causing pagination to skip or duplicate items when users sort by actual price.
 
-Muốn sort theo giá nghiệp vụ, query phải sort theo normalized expression, ví dụ CASE hợp lệ, hoặc bảo đảm backfill hoàn tất trước khi bật sort theo field mới.
+To sort by business price, queries must sort on a normalized expression such as a valid `CASE`, or ensure backfill completes before enabling sorting on the new field.
 
-Không làm:
+Never do:
 
 ```text
-SQL phân trang 20 rows theo cột mới
-  -> Java chuyển legacy cents
-  -> Java sort lại 20 DTO
+SQL paginates 20 rows by new column
+  -> Java converts legacy cents
+  -> Java re-sorts the 20 DTOs
 ```
 
-rồi cho rằng toàn bộ tập dữ liệu được sắp đúng. Nó chỉ sort 20 kết quả **sau khi page đã được chọn sai thứ tự**.
+thinking the full dataset is sorted properly. That only sorts 20 results **after the page was already picked in the wrong order**.
 
-### Index và hiệu năng
+### Indexes and Performance
 
-`CASE`/`COALESCE` trong predicate/order có thể làm optimizer khó dùng index trên cột gốc. Với bảng lớn, nên cân nhắc:
+`CASE`/`COALESCE` in predicates/ordering can stop the optimizer from using indexes on base columns. For large tables, consider:
 
-- Backfill trước khi bật tính năng sort/filter mới.
-- Dùng computed/indexed expression nếu DB hỗ trợ.
-- Dùng bảng read model hoặc cột canonical vật lý đã materialize.
-- Theo dõi query plan trước/sau migration.
-- Tạm giới hạn tính năng trong cửa sổ chuyển đổi nếu cần giữ SLA.
+- Completing backfill before enabling new sort/filter features.
+- Using computed/indexed expressions if supported by the DB.
+- Using a materialized read-model table or canonical physical column.
+- Monitoring query plans before/after migration.
+- Temporarily restricting features during the transition window if needed to protect SLAs.
 
-## 43. Tổng hợp và báo cáo giữa hai phiên bản
+## 43. Aggregations and Reporting Across Two Versions
 
-Ví dụ doanh thu:
+Revenue example:
 
 ```sql
 SELECT
@@ -1637,59 +1637,59 @@ FROM purchase_orders
 WHERE status = 'PAID';
 ```
 
-Đây là cách tổng hợp ở SQL theo normalized expression.
+This aggregates in SQL using a normalized expression.
 
-Nhưng:
+However:
 
-- Nếu row v2 có currency EUR và v1 mặc định USD, **không được SUM trực tiếp chúng như cùng đơn vị**.
-- Cần GROUP BY currency hoặc chuyển đổi theo tỷ giá được định nghĩa cho thời điểm nghiệp vụ.
-- Nếu row v2 thiếu dữ liệu, SUM có thể bỏ qua NULL và khiến báo cáo thiếu tiền mà không báo lỗi.
-- Nên có data-quality checks riêng để phát hiện row invalid.
+- If v2 rows contain EUR while v1 defaults to USD, **never `SUM` them together as one unit**.
+- `GROUP BY currency` or convert using defined business exchange rates.
+- If v2 rows lack values, `SUM` ignores `NULL`s and under-reports revenue silently.
+- Add dedicated data-quality checks to catch invalid rows.
 
-Tương tự, COUNT theo điều kiện giá trị phải dùng normalized semantics; không chỉ đếm những hàng đã backfill.
+Likewise, conditional `COUNT`s must use normalized semantics rather than counting only backfilled rows.
 
-### HQL và Criteria
+### HQL and Criteria
 
-Trong schema đã expanded, HQL/Criteria có thể biểu diễn `CASE`, `COALESCE` và phép toán. Nhưng không nên chuyển nguyên cú pháp PostgreSQL/MySQL-specific sang JPQL rồi mong portable. Kiểm chứng SQL được Hibernate generate trên dialect thực tế.
+On an expanded schema, HQL/Criteria can express `CASE`, `COALESCE`, and arithmetic. Do not paste PostgreSQL/MySQL-specific syntax into JPQL expecting portability. Verify the SQL Hibernate generates against the real dialect.
 
-## 44. L1 cache làm kết quả backfill có vẻ không đổi
+## 44. L1 Cache Making Backfill Results Look Unchanged
 
-Hibernate Persistence Context giữ các entity managed trong một Session.
+Hibernate's Persistence Context caches managed entities within a `Session`.
 
 ```java
 PurchaseOrder order = em.find(
     PurchaseOrder.class, orderId
 );
 
-// Một JDBC job khác backfill amount_decimal.
+// Another JDBC job backfills amount_decimal.
 
 Money amount = order.readAmount();
 ```
 
-Nếu `order` đã được tải trước khi job update row, object managed vẫn có state cũ. Hibernate không tự nghe mọi JDBC UPDATE ở ngoài Session.
+If `order` was loaded before the job updated the row, the managed object retains stale state. Hibernate does not automatically listen to external JDBC `UPDATE`s outside the `Session`.
 
-Cần có policy:
+Establish a policy:
 
-- Dùng `EntityManager.refresh(entity)` khi cần reload một entity.
-- Dùng `clear()` hoặc Session mới sau raw SQL/bulk changes theo unit of work.
-- Không gọi `refresh` bừa bãi nếu entity còn pending changes cần giữ.
-- Kết thúc transaction và đọc trong Persistence Context mới để test đúng data state.
+- Use `EntityManager.refresh(entity)` when an entity must be reloaded.
+- Use `clear()` or a new `Session` after raw SQL/bulk updates per unit of work.
+- Do not call `refresh` recklessly if the entity holds pending changes to preserve.
+- End transactions and read in a fresh Persistence Context when testing true DB state.
 
-### Flush khác refresh
+### `flush` Differs from `refresh`
 
-`flush` đẩy ORM pending changes xuống database; nó không tự đọc lại row đã bị external job sửa. `refresh` yêu cầu nạp lại state từ database theo transaction/cache semantics phù hợp.
+`flush` pushes ORM pending changes down to the database; it does not reload rows modified by an external job. `refresh` reloads state from the database according to transaction/cache semantics.
 
-## 45. L2 và query cache trong thời gian backfill
+## 45. L2 and Query Caches During Backfill
 
-Backfill thường thực hiện bằng JDBC/native SQL/batch tool, có thể **không kích hoạt mọi ORM invalidation/lifecycle callback**.
+Backfills often run via JDBC/native SQL/batch tools, which may **bypass ORM invalidation/lifecycle callbacks**.
 
-Nếu Hibernate L2 cache đang giữ PurchaseOrder cũ:
+If Hibernate L2 cache holds stale `PurchaseOrder` entries:
 
-- Query lấy entity ID có thể dùng state cũ từ L2.
-- Query cache có thể giữ kết quả cần được invalidated.
-- Một request đọc data v2 có thể nhận version/columns chưa cập nhật.
+- Entity-ID lookups may serve stale state from L2.
+- Query cache may hold stale results needing invalidation.
+- A request reading v2 data may see un-updated versions/columns.
 
-Tùy API/Hibernate version, có thể evict entity region, collection region hoặc query regions sau các batch/cutover phù hợp:
+Depending on API/Hibernate version, evict entity regions, collection regions, or query regions after batches/cutover where appropriate:
 
 ```java
 SessionFactory sf =
@@ -1699,39 +1699,39 @@ sf.getCache().evictEntityData(PurchaseOrder.class);
 sf.getCache().evictQueryRegions();
 ```
 
-Các phương thức trên minh họa API Hibernate cache quản trị hiện đại; phải xác minh version. Evict toàn region có thể tạo cache stampede và tăng DB load.
+These methods illustrate modern Hibernate cache management APIs; verify against your version. Evicting entire regions can trigger cache stampedes and spike DB load.
 
-### Không trông chờ TTL sửa mọi stale read
+### Do Not Rely on TTL to Fix All Stale Reads
 
-TTL dài có thể kéo dài cửa sổ stale; TTL ngắn làm tăng DB load. Cần thiết kế invalidation, transaction boundaries và cache rollout rõ, đặc biệt khi job ngoài Hibernate thay bảng.
+Long TTLs extend stale windows; short TTLs increase DB load. Explicitly design invalidation, transaction boundaries, and cache rollouts—especially when out-of-band jobs modify tables.
 
-### Rollout có query cache shared giữa hai binary
+### Rollouts with L2/Query Cache Shared Between Two Binaries
 
-Khi thay query shape, entity mapping hoặc cache serialization, cần đánh giá compatibility shared cache/region và có thể đổi namespace/clear regions. Không mặc định mọi cached entry nội bộ đều tương thích qua phiên bản Hibernate.
+When changing query shapes, entity mappings, or cache serialization, verify shared cache/region compatibility and consider changing namespaces or clearing regions. Never assume internal cached entries are binary-compatible across Hibernate versions.
 
-## 46. Read replica và độ trễ dữ liệu
+## 46. Read Replicas and Replication Lag
 
-Nếu app đọc từ replica trong khi backfill ghi primary:
+If the app reads from a replica while backfill writes to the primary:
 
 ```text
-Primary: row migrated v2
-Replica: row vẫn v1 vì replication lag
+Primary: row migrated to v2
+Replica: row still v1 due to replication lag
 ```
 
-Reader tương thích nên đọc được cả hai trong cửa sổ replication lag. Nhưng metrics “đã migrate 100%” lấy từ primary không đảm bảo replica đã nhìn thấy toàn bộ dữ liệu mới.
+Compatible readers should handle both during the replication lag window. However, `"100% migrated"` metrics queried on the primary do not guarantee replicas already see all new data.
 
-Khi bật new-only reader:
+Before enabling a new-only reader:
 
-- Xác nhận replication lag trong ngưỡng.
-- Có gating cho replica/region rollout.
-- Không bỏ fallback nếu một replica còn phục vụ dữ liệu v1.
-- Kiểm tra consistent reads cho nghiệp vụ cần độ chính xác cao.
+- Confirm replication lag is within thresholds.
+- Gate rollout by replica/region.
+- Do not remove fallback while any replica serves v1 data.
+- Check consistent-read needs for high-accuracy workflows.
 
-Read-after-write requirements có thể đòi đọc primary hoặc session consistency phù hợp, không phải chỉ đổi getter.
+Read-after-write guarantees may require primary reads or session consistency, not just swapping a getter.
 
-## 47. Quan sát số lần đọc legacy để biết tiến độ
+## 47. Tracking Legacy Read Counts to Monitor Progress
 
-Một compatibility reader nên có metrics với cardinality có kiểm soát:
+A compatibility reader should emit metrics with controlled cardinality:
 
 ```text
 order_amount_read_total{format="v1"}
@@ -1743,20 +1743,20 @@ order_amount_backfill_rows_total
 order_amount_backfill_retry_total
 ```
 
-Không gắn `orderId`, email hoặc customer ID tùy ý vào label của metrics vì cardinality có thể bùng nổ và làm lộ dữ liệu.
+Never attach unbounded labels like `orderId`, email, or customer ID to metrics, as cardinality explodes and leaks data.
 
-### Hai loại chỉ số cần tách
+### Two Metrics to Separate
 
-- **Database coverage:** bao nhiêu rows đã migrated?
-- **Traffic coverage:** bao nhiêu lượt đọc còn đi qua legacy path?
+- **Database coverage:** how many rows are migrated?
+- **Traffic coverage:** how many reads still hit the legacy path?
 
-Có thể 99.9% rows đã migrated nhưng những 0.1% còn lại là records được đọc nhiều nhất. Ngược lại, metrics legacy read gần 0 không chứng minh không còn row legacy trong database.
+99.9% of rows might be migrated while the remaining 0.1% are the hottest records read most often. Conversely, legacy read metrics near zero do not prove zero legacy rows remain in the database.
 
-Khi chuẩn bị contract, cần cả thống kê coverage toàn bộ dữ liệu và telemetry thực tế.
+Before contraction, verify both full-data coverage stats and live traffic telemetry.
 
-## 48. Logging lỗi dữ liệu không làm lộ thông tin
+## 48. Logging Data Errors Without Exposing Sensitive Info
 
-Nếu reader gặp row v2 thiếu currency:
+If a reader hits a v2 row missing currency:
 
 ```java
 throw new InvalidVersionedDataException(
@@ -1764,30 +1764,30 @@ throw new InvalidVersionedDataException(
 );
 ```
 
-Có thể log ID nội bộ trong môi trường bảo vệ phù hợp, nhưng tránh log nguyên payload chứa PII, số thẻ, email, địa chỉ hoặc token.
+Internal IDs can be logged in appropriately secured environments, while avoiding logging full payloads holding PII, card numbers, emails, addresses, or tokens.
 
-Thông tin hữu ích:
+Useful diagnostics:
 
 - Data format version.
-- Tên field thiếu hoặc sai kiểu.
-- Loại chuyển đổi.
-- Tenant/partition ở mức được phép.
+- Missing or mistyped field name.
+- Conversion type.
+- Tenant/partition at permitted granularity.
 - Correlation ID.
-- Migration batch ID, nếu có.
+- Migration batch ID, if applicable.
 
-Không đưa stack trace/payload nội bộ trực tiếp vào HTTP response cho user. Phân loại lỗi version như lỗi dữ liệu nội bộ, không phải “không tìm thấy Order” mặc định.
+Never leak internal stack traces/payloads directly in HTTP responses to users. Classify version errors as internal data errors, not a default `"Order not found"`.
 
-## 49. Tách lỗi không tương thích khỏi lỗi dữ liệu hỏng
+## 49. Separating Incompatibility Errors from Corrupted Data Errors
 
-Có ít nhất ba nhóm failure:
+There are at least three failure categories:
 
-| Trường hợp | Ví dụ | Hướng xử lý |
+| Case | Example | Action |
 | --- | --- | --- |
-| Schema không đủ | A2 SELECT cột chưa tồn tại trên S0 | Chặn deploy/routing, chạy expand |
-| Version không hỗ trợ | Reader v2 gặp row v3 | Chặn writer v3 hoặc deploy reader mới |
-| Payload/row lỗi | `formatVersion=2` nhưng `currencyCode=NULL` | Phát hiện corruption, quarantine/reconcile |
+| Insufficient schema | A2 `SELECT`s nonexistent column on S0 | Block deploy/routing, run expand |
+| Unsupported version | Reader v2 sees row v3 | Block writer v3 or deploy newer reader |
+| Bad payload/row | `formatVersion=2` yet `currencyCode=NULL` | Flag corruption, quarantine/reconcile |
 
-Không dùng một catch-all:
+Never write a catch-all:
 
 ```java
 catch (RuntimeException ex) {
@@ -1795,15 +1795,15 @@ catch (RuntimeException ex) {
 }
 ```
 
-vì nó che mất khác biệt giữa dữ liệu v1 hợp lệ, một schema chưa migrate và dữ liệu v2 hỏng, đồng thời có thể gây sai tiền.
+as it blurs valid v1 data, unmigrated schemas, and corrupted v2 data while corrupting financial totals.
 
-### Fallback được phép khi nào?
+### When Is Fallback Permitted?
 
-Chỉ khi fallback có **ngữ nghĩa được định nghĩa**. Ví dụ reader v2 thấy formatVersion=1 và tính từ cents theo contract là fallback hợp lệ. Còn formatVersion=2 nhưng missing amount mà tự lấy cents có thể biến một lỗi stale writer thành response sai.
+Only when fallback has **defined semantics**. For example, reader v2 seeing `formatVersion=1` and computing from cents per contract is valid fallback. Conversely, `formatVersion=2` missing `amount` and silently falling back to cents can turn a stale-writer bug into an incorrect response.
 
-## 50. Quản lý feature flag cho read path
+## 50. Feature Flag Governance for Read Paths
 
-Một quy trình có thể sử dụng flags:
+A workflow can use flags:
 
 ```text
 legacy_authoritative = true
@@ -1812,25 +1812,25 @@ write_v2_enabled = false
 new_currency_enabled = false
 ```
 
-Sau đó theo từng bước:
+Step by step:
 
 1. Expand schema.
-2. Deploy A2 hỗ trợ dual-read.
-3. Bật dual-write trong phạm vi tương thích.
+2. Deploy A2 supporting dual-read.
+3. Enable dual-write within compatible bounds.
 4. Backfill/reconcile.
-5. Chuyển `legacy_authoritative` sang false sau khi không còn A1 writers.
-6. Sau rollback window mới bật `new_currency_enabled`.
-7. Loại flags/legacy code sau contract.
+5. Flip `legacy_authoritative` to false once no A1 writers remain.
+6. After the rollback window, enable `new_currency_enabled`.
+7. Remove flags/legacy code after contraction.
 
-Không nên để flags mâu thuẫn, ví dụ new-only writer bật khi legacy-reader vẫn phục vụ. Nên có state machine hoặc điều kiện triển khai rõ thay vì bốn boolean độc lập bị bật tùy ý.
+Prevent contradictory flag combinations, such as enabling new-only writes while legacy-only readers are still active. Use a state machine or explicit rollout gates instead of four independent booleans toggled arbitrarily.
 
-### Flag rollout theo cohort
+### Cohort Flag Rollout
 
-Với multi-tenant, có thể bật flags theo tenant đã đạt schema/data prerequisites. Nhưng phải bảo đảm backend instance phục vụ tenant đó hỗ trợ schema tương ứng.
+With multi-tenancy, flags can be enabled per tenant once that tenant satisfies schema/data prerequisites. Ensure the backend instance serving that tenant supports the matching schema.
 
-## 51. Compatibility view tại database
+## 51. Database Compatibility Views
 
-Một số hệ thống tạo view để phơi bày schema ổn định:
+Some systems create views to expose a stable schema:
 
 ```sql
 CREATE VIEW order_amount_read_model AS
@@ -1849,29 +1849,29 @@ SELECT
 FROM purchase_orders;
 ```
 
-Sau đó một read-only repository truy vấn view thay vì rải fallback expression trong nhiều query.
+Then a read-only repository queries the view instead of duplicating fallback expressions across many queries.
 
-Ưu điểm:
+Pros:
 
-- Một vị trí trung tâm hóa read normalization.
-- Dễ hỗ trợ báo cáo/SQL consumers.
-- Có thể giữ cùng API SQL khi ứng dụng chuyển đổi.
+- Centralizes read normalization in one place.
+- Simplifies reporting/SQL consumer support.
+- Preserves SQL API stability during app transitions.
 
-Giới hạn:
+Limits:
 
-- View vẫn tham chiếu cột chỉ có ở schema expanded.
-- View không tự sửa writer conflicts.
-- Mapping view thành entity Hibernate có cần synthetic ID/immutability và read-only semantics phù hợp.
-- Database có thể không đẩy predicate tối ưu qua view trong mọi trường hợp.
-- Thay view có thể ảnh hưởng query plans và dependent objects.
+- The view still references columns present only in the expanded schema.
+- Views do not resolve writer conflicts.
+- Mapping a view to a Hibernate entity requires a synthetic ID, immutability, and read-only semantics.
+- Databases may not push predicates optimally through views in all cases.
+- Altering views can affect query plans and dependent objects.
 
-Không nhầm **compatibility view** với một lớp transaction/validation toàn năng.
+Do not mistake a **compatibility view** for a full-featured transaction/validation layer.
 
-## 52. Migrate theo kiểu “upcaster” cho sự kiện và dữ liệu lưu lâu
+## 52. "Upcaster"-Style Migration for Events and Long-Lived Payloads
 
-Một kỹ thuật hữu ích khi event/payload có nhiều phiên bản là **upcasting**: chuyển biểu diễn cũ lên một model trung gian/canonical mới.
+A helpful technique when events/payloads have multiple versions is **upcasting**: converting old representations up to an intermediate or canonical new model.
 
-Ví dụ:
+Example:
 
 ```text
 OrderEvent v1
@@ -1884,87 +1884,87 @@ OrderEvent v2
           |
         decode
           v
-Domain event hiện tại
+Current domain event
 ```
 
-Một upcaster cần:
+An upcaster should be:
 
-- Tính quyết định: cùng input cho cùng output.
-- Có contract version rõ.
-- Không dựa vào service/network dễ biến động nếu có thể.
-- Không làm mất raw event khi parse chưa hỗ trợ.
-- Test trên dữ liệu thật của mọi đời version còn lưu.
-- Không dùng “giá trị mặc định” không được domain cho phép.
+- Deterministic: same input always gives same output.
+- Explicitly version-contracted.
+- Free of flaky service/network dependencies where possible.
+- Non-destructive to raw events when parsing is unsupported.
+- Tested on realistic data from every stored historical version.
+- Free of domain-unauthorized "default values".
 
-### Chuỗi upcaster
+### Upcaster Chains
 
-Nếu có v1 → v2 → v3, có thể giữ các chuyển đổi tuần tự và chỉ expose model v3 lên business handler. Nhưng mỗi bước phải rõ đổi nghĩa gì; không nên có hàng chục converter mâu thuẫn hoặc tự động đoán version dựa vào field trùng tên.
+With v1 → v2 → v3, you can chain sequential conversions and expose only the v3 model to business handlers. Each step must make its semantic changes explicit; avoid dozens of conflicting converters or guessing versions from shared field names.
 
-## 53. Event consumer và rolling deployment
+## 53. Event Consumers and Rolling Deployments
 
-Không chỉ database rows, queue có thể chứa event cũ mà một consumer mới phải đọc sau nhiều giờ/ngày.
+Beyond database rows, queues may hold old events that a new consumer must read hours or days later.
 
-Ví dụ:
+Example:
 
-- Producer A1 ghi event v1.
-- Consumer A2 đọc cả v1/v2.
-- Producer A2 chuyển sang v2.
-- Trong một thời gian vẫn có consumer A1.
+- Producer A1 writes event v1.
+- Consumer A2 reads both v1/v2.
+- Producer A2 switches to writing v2.
+- Consumer A1 still exists briefly.
 
-Nếu consumer A1 không đọc được v2, producer A2 không thể phát v2 cho cùng topic/route đó mà không có compatibility strategy.
+If consumer A1 cannot read v2, producer A2 cannot emit v2 onto the same topic/route without a compatibility strategy.
 
-Giải pháp có thể:
+Possible solutions:
 
-- Deploy mọi consumer compatible trước producer mới.
-- Dùng schema registry với compatibility mode phù hợp (Avro/Protobuf/JSON Schema).
-- Phát hai event types/topics trong thời gian chuyển đổi nếu contract yêu cầu.
-- Chia route theo version.
-- Cho consumer xử lý unknown fields nhưng reject unknown semantics, không nuốt lỗi.
+- Deploy all compatible consumers before the new producer.
+- Use a schema registry with an appropriate compatibility mode (Avro/Protobuf/JSON Schema).
+- Emit two event types/topics during transition if contracts require it.
+- Route by version.
+- Have consumers tolerate unknown fields while rejecting unknown semantics rather than swallowing errors.
 
-**Thứ tự nâng cấp reader trước writer** là một nguyên tắc quan trọng cả ở database và message schema.
+**Upgrading readers before writers** is a fundamental principle for both databases and message schemas.
 
-## 54. Khi nào có thể xóa legacy read branch?
+## 54. When Can the Legacy Read Branch Be Removed?
 
-Đừng giữ compatibility code mãi nếu format cũ đã biến mất; nó làm tăng độ phức tạp và nguy cơ bug.
+Do not keep compatibility code forever once old formats disappear; it adds complexity and bug surface area.
 
-Điều kiện trước khi xóa:
+Prerequisites before removal:
 
-- Không còn row/payload v1 trong phạm vi dữ liệu cần đọc.
-- Không còn producer/writer v1.
-- Replica, backup restore, dead-letter queue, archive import không thể đưa dữ liệu v1 trở lại mà thiếu migration.
-- Đã qua rollback window mà A1 còn được phép triển khai.
-- Reconciliation xác nhận cột v2 đủ/đúng, kể cả giá trị zero, null và số âm.
-- Observability legacy-read không còn bất thường.
-- Đã kiểm tra cache/DB replicas.
-- Query/search/sort/report đều dùng v2 semantics.
-- Có kế hoạch khôi phục cho dữ liệu lưu trữ lâu dài nếu audit requirements yêu cầu.
+- Zero v1 rows/payloads remain in active readable scope.
+- Zero v1 producers/writers remain.
+- Replicas, backup restores, dead-letter queues, and archive imports cannot reintroduce v1 data unmigrated.
+- The rollback window allowing A1 deployment has closed.
+- Reconciliation confirms v2 columns are complete/accurate, including zeros, nulls, and negatives.
+- Legacy-read observability shows zero unexpected hits.
+- Caches and DB replicas have been verified.
+- Queries/search/sorting/reports all use v2 semantics.
+- A recovery plan exists for long-term archived data if required by audit policies.
 
-### Một điều thường bị quên: restore từ backup cũ
+### Often Forgotten: Restoring from Old Backups
 
-Sau khi loại converter v1, nếu cần restore snapshot 6 tháng tuổi chỉ có v1, ứng dụng hiện tại có thể không đọc được. Recovery plan cần chạy migration từ backup trước khi phục vụ dữ liệu, hoặc giữ tool/upcaster bên ngoài runtime ứng dụng.
+After deleting the v1 converter, if you ever restore a 6-month-old v1-only snapshot, the current application may fail to read it. Recovery plans must run migrations against restored backups before serving traffic, or retain an upcaster/migration tool outside the app runtime.
 
-## 55. Kiểm thử ma trận ứng dụng × schema × data version
+## 55. Testing the Application × Schema × Data Version Matrix
 
-Integration tests nên thể hiện chính xác cửa sổ tương thích mong muốn.
+Integration tests should exercise the exact intended compatibility window.
 
-| Kịch bản | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| A1 + S0 + v1 | Đọc/ghi theo contract cũ |
-| A1 + S1 + v1 | Vẫn đọc/ghi đúng legacy |
-| A2 + S1 + v1 | Đọc legacy chính xác |
-| A2 + S2 + v1/v2 | Cả hai version chuẩn hóa cùng nghĩa |
-| A2 + v2 thiếu currency | Báo lỗi dữ liệu/metric |
-| A2 + v3 unknown | Không âm thầm coi là v1 |
-| A2 + S0 | Fail rõ ở bootstrap/query hoặc bị chặn routing |
-| A3 + S3 + v2 | Đọc/ghi v2 đúng |
-| A1 + S4 | Không hỗ trợ, phải chặn rollback |
-| A3 + restored backup v1 | Cần migration/upcaster trước |
+| A1 + S0 + v1 | Reads/writes per old contract |
+| A1 + S1 + v1 | Still reads/writes legacy accurately |
+| A2 + S1 + v1 | Reads legacy accurately |
+| A2 + S2 + v1/v2 | Both versions normalize identically |
+| A2 + v2 missing currency | Reports data error/metric |
+| A2 + v3 unknown | Does not silently treat as v1 |
+| A2 + S0 | Fails clearly at bootstrap/query or blocked from routing |
+| A3 + S3 + v2 | Reads/writes v2 accurately |
+| A1 + S4 | Unsupported; rollback must be blocked |
+| A3 + restored v1 backup | Requires migration/upcaster beforehand |
 
-Với rolling deploy, test thêm **A1 writer đang chạy song song A2 reader**, không chỉ các state tĩnh sau migration.
+For rolling deploys, also test **A1 writer running concurrently alongside A2 reader**, not just static post-migration states.
 
-## 56. Kiểm thử chuyển đổi Money bằng unit test
+## 56. Unit Testing Money Conversion
 
-Một số giá trị biên nên kiểm tra:
+Boundary cases to test:
 
 ```java
 @Test
@@ -2012,101 +2012,101 @@ void currencyOutsideLegacyDomainIsRejected() {
 }
 ```
 
-Các ví dụ giả định test project có JUnit Jupiter và static imports tương ứng.
+These examples assume JUnit Jupiter and matching static imports.
 
-Cần thêm test:
+Also test:
 
-- Decimal có hơn hai chữ số thập phân.
-- Giá trị vượt phạm vi Long.
-- Version null/v1/v2/v3.
-- New amount NULL trên row v2.
-- Currency rỗng/sai code.
-- Dữ liệu legacy lỗi parse.
-- Dấu âm/positive boundary theo domain.
-- Same semantic value giữa hai formats.
-- Writer cũ cập nhật sau backfill.
+- Decimals with more than two fractional digits.
+- Values overflowing `Long`.
+- `null`/v1/v2/v3 versions.
+- New amount `NULL` on a v2 row.
+- Blank/invalid currency codes.
+- Corrupted legacy data failing to parse.
+- Negative/positive domain boundaries.
+- Semantic equivalence between the two formats.
+- Old writer updating after backfill.
 
-## 57. Integration test với database thực
+## 57. Integration Testing with a Real Database
 
-Một bài test trên H2 không bảo đảm semantics của PostgreSQL/MySQL/Oracle trong production, đặc biệt với:
+Tests on H2 do not guarantee production PostgreSQL/MySQL/Oracle semantics, especially for:
 
-- DDL transactional/locking.
-- CAST và integer/decimal division.
-- CHECK constraints với NULL.
-- Index trên expression.
-- Enum/JSON type.
-- Trigger order và concurrency.
+- DDL transactions/locking.
+- `CAST` and integer/decimal division.
+- `CHECK` constraints with `NULL`.
+- Expression indexes.
+- Enum/JSON types.
+- Trigger ordering and concurrency.
 - Transaction isolation.
 - Generated columns.
-- Identifier/collation.
+- Identifiers/collations.
 
-Với migration quan trọng, dùng Testcontainers hoặc môi trường database cùng engine/version mục tiêu.
+For important migrations, use Testcontainers or an environment matching the target DB engine/version.
 
-### Một kịch bản migration tích hợp
+### An Integrated Migration Scenario
 
 ```text
-1. Tạo S0 từ migration cũ.
-2. Insert legacy rows, kể cả 0/negative/boundaries.
+1. Build S0 from old migrations.
+2. Insert legacy rows, including 0/negatives/boundaries.
 3. Apply expand migration -> S1.
-4. Khởi động A2 mapping.
-5. Đọc legacy rows và xác minh normalized Money.
-6. Chạy backfill theo batch.
-7. Đọc lại từ EntityManager mới.
-8. Ghi row v2 rồi kiểm tra khả năng A1 đọc trong rollback window.
-9. Chạy reconcile.
-10. Chuyển read priority khi writers cũ đã dừng.
-11. Apply constraints/contract trong môi trường thử.
-12. Xác minh A3 và chặn A1 rollback sau S4.
+4. Boot A2 mappings.
+5. Read legacy rows and verify normalized Money.
+6. Run batched backfill.
+7. Re-read from a fresh EntityManager.
+8. Write v2 row and test A1 readability within rollback window.
+9. Run reconciliation.
+10. Switch read priority once old writers stop.
+11. Apply constraints/contract in test environment.
+12. Verify A3 and block A1 rollback after S4.
 ```
 
-Không chạy trực tiếp một test phá schema trên database production.
+Never run schema-destructive tests directly on a production database.
 
-## 58. Test concurrency khi backfill
+## 58. Testing Concurrency During Backfill
 
-Một test hiệu quả có thể sử dụng hai transaction được điều phối:
+An effective test uses two coordinated transactions:
 
 ```text
-Transaction A: claim/read row legacy
+Transaction A: claim/read legacy row
 Transaction B: update amount_cents
 Transaction A: write amount_decimal/version
-Commit order theo từng kịch bản
+Vary commit ordering per scenario
 ```
 
-Các assertions quan trọng:
+Key assertions:
 
-- Không âm thầm mất update.
-- Reader không lấy amount stale khi version báo v2.
-- Version/locking protocol phát hiện conflict khi áp dụng.
-- Backfill retry idempotent.
-- Nếu cần, row được ghi lại vào reconciliation queue.
+- No silent lost updates.
+- Readers never see stale amounts when version says v2.
+- Versioning/locking protocols detect conflicts where applied.
+- Backfill retries remain idempotent.
+- If needed, conflicting rows route to a reconciliation queue.
 
-Không kết luận “đã test migration” nếu chỉ có test tuần tự trên một thread.
+Do not declare a migration "tested" with only single-threaded sequential tests.
 
-## 59. Kiểm thử truy vấn lọc/sắp xếp/tổng hợp trong mixed data
+## 59. Testing Filtering, Sorting, and Aggregation on Mixed Data
 
-Tạo fixture:
+Create a fixture:
 
-| ID | Version | Legacy cents | V2 amount | Kỳ vọng |
+| ID | Version | Legacy cents | V2 amount | Expected |
 | ---: | ---: | ---: | ---: | ---: |
-| 1 | v1 | 2500 | NULL | 25.00 |
+| 1 | v1 | 2500 | `NULL` | 25.00 |
 | 2 | v2 | 1200 | 12.00 | 12.00 |
-| 3 | v1 | 500 | NULL | 5.00 |
+| 3 | v1 | 500 | `NULL` | 5.00 |
 | 4 | v2 | 0 | 0.00 | 0.00 |
 
-Thử:
+Test:
 
-- `WHERE normalizedAmount >= 10` → IDs 1,2.
-- `ORDER BY normalizedAmount DESC` → 1,2,3,4.
-- `SUM(normalizedAmount)` → 42.00 trong cùng currency.
-- Pagination page size 2 → trang đầu chứa 1,2.
-- Count query → đúng 4 hàng, không chỉ đếm v2.
-- Dữ liệu version lạ → lỗi/metric theo policy, không mất khỏi báo cáo một cách âm thầm.
+- `WHERE normalizedAmount >= 10` → IDs 1, 2.
+- `ORDER BY normalizedAmount DESC` → 1, 2, 3, 4.
+- `SUM(normalizedAmount)` → 42.00 within the same currency.
+- Pagination page size 2 → first page holds 1, 2.
+- Count query → exact 4 rows, not counting v2 only.
+- Unknown version row → error/metric per policy, never silently dropped from reports.
 
-Cách test này phát hiện lỗi mà một unit test converter đơn lẻ không nhìn thấy.
+This test catches bugs invisible to single-converter unit tests.
 
-## 60. Tác động tới query plan và index
+## 60. Impact on Query Plans and Indexes
 
-Một query trước migration:
+A pre-migration query:
 
 ```sql
 SELECT *
@@ -2115,9 +2115,9 @@ WHERE amount_cents >= 1000
 ORDER BY amount_cents DESC;
 ```
 
-có thể dùng index trên `amount_cents`.
+can use an index on `amount_cents`.
 
-Một query compatibility:
+A compatibility query:
 
 ```sql
 SELECT *
@@ -2128,448 +2128,448 @@ WHERE COALESCE(
 ) >= 10.00;
 ```
 
-có thể khó dùng index thông thường do có expression. Ngay cả khi đúng semantics, nó có thể chậm trên bảng lớn.
+may fail to use regular indexes due to the expression. Even if semantically correct, it can be slow on large tables.
 
-Các hướng tối ưu:
+Optimization options:
 
-- Hoàn thành backfill sớm để query trở về predicate đơn giản trên cột canonical.
-- Thử index expression/generated column theo DBMS khi giai đoạn mixed-format kéo dài.
-- Phân tách query theo data version nếu cost/semantics cho phép.
-- Dùng reporting read model đã chuẩn hóa.
-- Không giữ query compatibility complex vô thời hạn nếu có kế hoạch contract.
+- Finish backfill early so queries return to simple predicates on the canonical column.
+- Consider expression indexes/generated columns per DBMS if mixed-format phases last long.
+- Split queries by data version if cost/semantics allow.
+- Use a normalized reporting read model.
+- Do not keep complex compatibility queries indefinitely without a contraction plan.
 
-**Correctness trước, rồi performance có đo lường** — nhưng cũng cần dự trù performance trước rollout lớn.
+**Correctness first, then measured performance**—while projecting performance impact ahead of major rollouts.
 
-## 61. Khi nào nên dùng bulk SQL, khi nào dùng ORM để migrate?
+## 61. When to Use Bulk SQL vs. ORM for Migrations?
 
 ### Bulk SQL/JDBC
 
-Phù hợp khi:
+Suitable when:
 
-- Chuyển đổi deterministic từ những cột cùng bảng.
-- Dữ liệu rất lớn.
-- Không cần chạy entity callbacks từng row.
-- Có policy cache/optimistic locking/backfill concurrency rõ.
-- Dễ kiểm chứng bằng SQL.
+- Deterministic transformation from columns on the same table.
+- Very large datasets.
+- No need to run per-row entity callbacks.
+- Clear policies for caches, optimistic locking, and backfill concurrency.
+- Easily verifiable in SQL.
 
-### Hibernate entity-by-entity
+### Hibernate Entity-by-Entity
 
-Phù hợp khi:
+Suitable when:
 
-- Conversion phụ thuộc domain logic phức tạp, không tiện biểu diễn SQL.
-- Cần validation/mapping nhiều association.
-- Dữ liệu tương đối ít.
-- Có chủ đích sử dụng entity lifecycle.
+- Conversion requires complex domain logic awkward to express in SQL.
+- Validation/mapping across multiple associations is needed.
+- Relatively small data volumes.
+- Intentional reliance on entity lifecycle hooks.
 
-Nhược điểm entity-by-entity:
+Entity-by-entity drawbacks:
 
-- Tốn memory và dirty checking nếu không batch/clear.
-- Có thể gây N+1.
-- Transaction dài nếu dùng một Session cho toàn bảng.
-- Cần xử lý lỗi từng chunk và resume.
+- High memory and dirty-checking overhead unless batched/cleared.
+- Risk of N+1 queries.
+- Long transactions if sharing one `Session` for the whole table.
+- Needs per-chunk error handling and resumability.
 
-### Tránh pha cả hai thiếu ranh giới
+### Avoid Mixing Both Without Clear Boundaries
 
-Nếu một job vừa tải managed entities vừa bulk UPDATE cùng row bằng JDBC, phải hiểu L1/L2 stale state và flush order. Không mặc định entity manager sẽ tự phản ánh raw SQL.
+If a job loads managed entities while bulk-`UPDATE`ing the same rows via JDBC, manage L1/L2 stale state and flush ordering explicitly. Never assume the entity manager automatically reflects raw SQL changes.
 
-## 62. Checklist thiết kế reader tương thích
+## 62. Compatible Reader Design Checklist
 
-Trước khi viết code:
+Before writing code:
 
-1. Liệt kê mọi schema/data format còn tồn tại thật.
-2. Định nghĩa meaning v1 và v2: scale, đơn vị, null, timezone, enum.
-3. Quy định canonical domain representation.
-4. Chọn version tag hay invariant nhận biết row.
-5. Xác định trường hợp invalid và unknown version.
-6. Xác định thứ tự deploy schema trước application.
-7. Xác định ai đang ghi mỗi định dạng, kể cả jobs/consumers cũ.
-8. Thiết kế dual-read với source-of-truth và conflict policy.
-9. Thiết kế dual-write nếu cần rollback về A1.
-10. Bảo đảm dữ liệu v2 mới không vượt khả năng v1 khi A1 còn đọc.
-11. Đưa conversion vào một tầng có thể test và monitor.
-12. Không tham chiếu cột chưa tồn tại trong Hibernate mapping.
-13. Chuẩn hóa cả SELECT, WHERE, ORDER BY, GROUP BY và count query.
-14. Dự liệu chi phí index/query plan.
-15. Backfill idempotent theo batch, có checkpoint.
-16. Xử lý race giữa backfill và writers.
-17. Tính tới optimistic locking và raw SQL.
-18. Thiết kế cache eviction/refresh, replica lag.
-19. Kiểm tra mọi tenant/partition liên quan.
-20. Kiểm thử application × schema × data version.
-21. Quan sát legacy reads và row coverage.
-22. Định nghĩa mốc switch read priority.
-23. Định nghĩa mốc không còn rollback được về A1.
-24. Lập quy trình restore từ backup/archive cũ.
-25. Xóa compatibility logic sau cửa sổ đã cam kết.
+1. List every schema/data format that actually still exists.
+2. Define v1 and v2 meanings: scale, units, nulls, timezones, enums.
+3. Specify the canonical domain representation.
+4. Pick a version tag or row invariant for detection.
+5. Define invalid and unknown-version handling.
+6. Ensure schema deploys before application deploys.
+7. Identify everyone writing each format, including old jobs/consumers.
+8. Design dual-read with a source of truth and conflict policy.
+9. Design dual-write if rollback to A1 is needed.
+10. Ensure new v2 values stay within v1 bounds while A1 still reads.
+11. Isolate conversion in a testable, observable layer.
+12. Never reference nonexistent columns in Hibernate mappings.
+13. Normalize `SELECT`, `WHERE`, `ORDER BY`, `GROUP BY`, and count queries.
+14. Anticipate index/query plan costs.
+15. Backfill idempotently in batches with checkpoints.
+16. Handle races between backfill and writers.
+17. Account for optimistic locking and raw SQL.
+18. Design cache eviction/refresh and replica lag handling.
+19. Check all relevant tenants/partitions.
+20. Test application × schema × data versions and race conditions.
+21. Monitor legacy reads and row coverage.
+22. Define the milestone to switch read priority.
+23. Define the milestone where rollback to A1 is disabled.
+24. Plan restores from old backups/archives.
+25. Delete compatibility logic once the committed window ends.
 
-Checklist không thay thế test và review nghiệp vụ; nó giúp biến “đọc được cả hai format” từ một `if/else` thành một kế hoạch migration rõ.
+A checklist does not replace testing and business reviews; it turns "supporting both formats" from a quick `if/else` into an explicit migration plan.
 
-## 63. Những lỗi thường gặp
+## 63. Common Mistakes
 
-### Lỗi 1: triển khai mapping mới trước khi ADD COLUMN
+### Mistake 1: Deploying New Mapping Before `ADD COLUMN`
 
-Hibernate SELECT cột chưa tồn tại.
+Hibernate `SELECT`s a nonexistent column.
 
-**Sửa:** expand schema trước; dùng deployment gate.
+**Fix:** expand schema first; use deployment gates.
 
-### Lỗi 2: chỉ viết fallback Java rồi nghĩ chạy được trên schema cũ
+### Mistake 2: Writing Java Fallback Thinking It Runs on Old Schemas
 
-Fallback chỉ diễn ra sau khi JDBC trả row; SQL đã lỗi vì thiếu cột.
+Fallback runs only after JDBC returns a row; SQL already failed on the missing column.
 
-**Sửa:** phân biệt schema compatibility và data compatibility.
+**Fix:** distinguish schema compatibility from data compatibility.
 
-### Lỗi 3: dùng `@Version` làm data format version
+### Mistake 3: Using `@Version` as Data Format Version
 
-Nhầm optimistic locking counter với schema/payload version.
+Confusing the optimistic locking counter with schema/payload version.
 
-**Sửa:** dùng field/tag có ý nghĩa riêng như `amountFormatVersion`.
+**Fix:** use a dedicated field/tag like `amountFormatVersion`.
 
-### Lỗi 4: mặc định NULL luôn là legacy
+### Mistake 4: Assuming `NULL` Always Means Legacy
 
-NULL có thể là một giá trị domain hợp lệ hoặc corruption.
+`NULL` can be a valid domain value or corruption.
 
-**Sửa:** version marker và invariants rõ ràng.
+**Fix:** explicit version markers and invariants.
 
-### Lỗi 5: coi zero là chưa migrated
+### Mistake 5: Treating Zero as Unmigrated
 
-Zero có thể là số tiền hợp lệ.
+Zero can be a valid monetary amount.
 
-**Sửa:** dùng nullable wrapper/version tag, không dùng sentinel trùng miền giá trị.
+**Fix:** use nullable wrappers/version tags, never domain-overlapping sentinels.
 
-### Lỗi 6: ưu tiên cột mới khi writer cũ vẫn cập nhật cột legacy
+### Mistake 6: Preferring the New Column While Old Writers Update the Legacy Column
 
-Cột mới có thể stale.
+The new column can go stale.
 
-**Sửa:** xác định canonical source, đồng bộ writer hoặc ngừng writer cũ trước cutover.
+**Fix:** define canonical source, sync writers, or stop old writers before cutover.
 
-### Lỗi 7: dual-write nhưng không kiểm tra giá trị không biểu diễn được ở v1
+### Mistake 7: Dual-Writing Without Guarding Values Unrepresentable in v1
 
-EUR hoặc amount 12.345 không thể giữ nguyên nghĩa trong USD cents.
+EUR or `12.345` cannot be preserved in USD cents.
 
-**Sửa:** giới hạn feature/validate cho tới khi rollback window đóng.
+**Fix:** gate features/validate until the rollback window closes.
 
-### Lỗi 8: `COALESCE` được xem như migration strategy đầy đủ
+### Mistake 8: Treating `COALESCE` as a Complete Migration Strategy
 
-Không biết version, conflict, null semantics hay currency.
+Blind to version, conflicts, null semantics, and currency.
 
-**Sửa:** reader contract có version, ưu tiên và xử lý lỗi.
+**Fix:** versioned reader contracts with precedence and error handling.
 
-### Lỗi 9: converter nuốt mọi lỗi parse
+### Mistake 9: Converters Swallowing All Parse Errors
 
-Dữ liệu hỏng có thể bị hiểu nhầm thành format khác.
+Corrupted data gets misread as another format.
 
-**Sửa:** nhận biết version trước, parse nghiêm ngặt theo version.
+**Fix:** detect version first, parse strictly per version.
 
-### Lỗi 10: enum `ORDINAL` bị đổi thứ tự
+### Mistake 10: Reordering `ORDINAL` Enums
 
-Dữ liệu cũ có thể được hiểu sai mà không ném exception.
+Old data silently maps to wrong states without throwing exceptions.
 
-**Sửa:** dùng stable code/string mapping.
+**Fix:** use stable explicit code/string mappings.
 
-### Lỗi 11: chỉ cập nhật DTO hiển thị mà không đổi WHERE/ORDER BY
+### Mistake 11: Updating Only Display DTOs Without Changing `WHERE`/`ORDER BY`
 
-List/filter/pagination vẫn sai với hàng legacy.
+Lists/filters/pagination stay broken for legacy rows.
 
-**Sửa:** normalized semantics phải có trong SQL lựa chọn result set.
+**Fix:** normalized semantics must apply inside SQL result selection.
 
-### Lỗi 12: sort lại trong Java sau khi SQL đã phân trang
+### Mistake 12: Re-Sorting in Java After SQL Pagination
 
-Chỉ sort subset, không sort toàn bộ dữ liệu.
+Only sorts the subset, not the global dataset.
 
-**Sửa:** chuẩn hóa ORDER BY ở DB hoặc hoàn tất migration trước khi bật sort.
+**Fix:** normalize `ORDER BY` in the DB or finish migration before enabling sort.
 
-### Lỗi 13: SUM tiền nhiều loại currency
+### Mistake 13: `SUM`ming Multiple Currencies Together
 
-Cộng EUR/USD trực tiếp sai nghiệp vụ.
+Adding EUR and USD directly corrupts business totals.
 
-**Sửa:** group theo currency hoặc chuyển đổi theo tỷ giá có contract.
+**Fix:** group by currency or convert via contracted exchange rates.
 
-### Lỗi 14: backfill một UPDATE khổng lồ
+### Mistake 14: One Giant `UPDATE` Backfill
 
-Lock, WAL/redo, replication lag và transaction time có thể vượt SLA.
+Locks, WAL/redo, replication lag, and transaction times can breach SLAs.
 
-**Sửa:** chạy theo chunk có checkpoint/metrics.
+**Fix:** run chunked batches with checkpoints/metrics.
 
-### Lỗi 15: backfill idempotent nhưng không xử lý concurrent writer
+### Mistake 15: Idempotent Backfill Ignoring Concurrent Writers
 
-Một writer mới có thể thay legacy source sau khi job đã đọc.
+A live writer updates the legacy source after the job reads it.
 
-**Sửa:** source-of-truth, lock/version/CDC và reconciliation.
+**Fix:** source-of-truth rules, locks/versions/CDC, and reconciliation.
 
-### Lỗi 16: bulk SQL không tăng/check version như protocol ORM
+### Mistake 16: Bulk SQL Skipping ORM `@Version` Checks/Increments
 
-Hibernate writer có thể không nhận ra concurrent change.
+Hibernate writers may miss concurrent edits.
 
-**Sửa:** thiết kế optimistic locking và update conditions có chủ đích.
+**Fix:** design optimistic locking and update predicates intentionally.
 
-### Lỗi 17: thêm NOT NULL quá sớm
+### Mistake 17: Adding `NOT NULL` Too Early
 
-Các row legacy chưa backfill không đáp ứng constraint.
+Un-backfilled legacy rows violate the constraint.
 
-**Sửa:** constraints sau migration/validation.
+**Fix:** add constraints after migration/validation.
 
-### Lỗi 18: bật feature flag new reader khi một replica/tenant chưa sẵn sàng
+### Mistake 18: Enabling New-Reader Flag Before Replicas/Tenants Are Ready
 
-Một số request vẫn thấy S0 hoặc v1.
+Some requests still hit S0 or v1.
 
-**Sửa:** rollout theo cohort và kiểm tra DB/replica capability.
+**Fix:** cohort rollout and verify DB/replica readiness.
 
-### Lỗi 19: migration xong nhưng L2 cache vẫn giữ row cũ
+### Mistake 19: Migration Completes Yet L2 Cache Serves Stale Rows
 
-Reader có thể thấy state stale.
+Readers see stale state.
 
-**Sửa:** cache invalidation/eviction/refresh plan.
+**Fix:** cache invalidation/eviction/refresh plans.
 
-### Lỗi 20: test chỉ cùng một Persistence Context
+### Mistake 20: Testing Within a Single Persistence Context
 
-L1 che thay đổi JDBC và cache issues.
+L1 masks JDBC updates and cache bugs.
 
-**Sửa:** test trong transaction/EntityManager mới.
+**Fix:** test across fresh transactions/`EntityManager`s.
 
-### Lỗi 21: test chỉ một phiên bản application
+### Mistake 21: Testing Only One Application Version
 
-Không phát hiện A1 writer sau A2 backfill hoặc rollback incompatibility.
+Misses A1 writing after A2 backfill or rollback incompatibilities.
 
-**Sửa:** ma trận A1/A2/A3 × S0/S1/S2/S3/S4.
+**Fix:** test the A1/A2/A3 × S0/S1/S2/S3/S4 matrix.
 
-### Lỗi 22: không có telemetry legacy reader
+### Mistake 22: Missing Legacy-Reader Telemetry
 
-Không biết khi nào an toàn để xóa fallback.
+Impossible to tell when removing fallback is safe.
 
-**Sửa:** metrics legacy/new/invalid/mismatch, kết hợp SQL row coverage.
+**Fix:** track legacy/new/invalid/mismatch metrics alongside SQL row coverage.
 
-### Lỗi 23: xóa legacy column trước khi kết thúc rollback window
+### Mistake 23: Dropping Legacy Columns Before the Rollback Window Ends
 
-A1 rollback có thể fail vì thiếu column.
+A1 rollback fails due to missing columns.
 
-**Sửa:** contract sau khi không còn A1 và đã chấp nhận điểm không quay lại.
+**Fix:** contract only after A1 is gone and the point of no return is accepted.
 
-### Lỗi 24: quên backup restore và dead-letter events cũ
+### Mistake 24: Forgetting Backup Restores and Old Dead-Letter Events
 
-Dữ liệu v1 có thể xuất hiện trở lại sau khi code fallback đã xóa.
+v1 data can reappear after fallback code is deleted.
 
-**Sửa:** giữ migration/upcaster cho recovery và archive path.
+**Fix:** maintain migrations/upcasters for recovery and archive paths.
 
-### Lỗi 25: dùng `hbm2ddl.auto=update` thay quy trình migration
+### Mistake 25: Using `hbm2ddl.auto=update` Instead of a Migration Process
 
-Không giải quyết ordering, backfill, rollback và correctness.
+Fails to solve ordering, backfill, rollback, and correctness.
 
-**Sửa:** versioned schema migration + test rollout.
+**Fix:** versioned schema migrations + tested rollouts.
 
-### Lỗi 26: nghĩ nhiều phiên bản dữ liệu là lỗi lazy-loading
+### Mistake 26: Mistaking Multi-Version Data Issues for Lazy-Loading Bugs
 
-`JOIN FETCH` không chuyển format v1 sang v2.
+`JOIN FETCH` does not transform v1 format into v2.
 
-**Sửa:** tách fetch plan khỏi format normalization.
+**Fix:** separate fetch plans from format normalization.
 
-## 64. Bài thực hành có hướng dẫn
+## 64. Guided Practice Exercises
 
-### Bài 1 — Viết reader cho v1/v2
+### Exercise 1 — Write a Reader for v1/v2
 
-Từ:
+Given:
 
 ```text
 v1: amount_cents=1299
 v2: amount_decimal=12.99, currency_code=USD
 ```
 
-viết hàm trả `Money` và xử lý version không hỗ trợ bằng exception rõ.
+write a function returning `Money` and rejecting unsupported versions with clear exceptions.
 
-### Bài 2 — Kiểm tra zero/negative
+### Exercise 2 — Check Zero/Negative
 
-Chứng minh `0 cents` là `0.00 USD`, không phải “chưa migrated”. Thêm test nếu domain có thể có refund âm.
+Prove `0 cents` becomes `0.00 USD`, not `"unmigrated"`. Add tests if the domain allows negative refunds.
 
-### Bài 3 — Phát hiện stale dual-read
+### Exercise 3 — Catch Stale Dual-Read
 
-Mô phỏng A2 ghi cả hai cột rồi A1 chỉ update `amount_cents`. Hãy chỉ ra tại sao new-preferred getter trả sai.
+Simulate A2 writing both columns followed by A1 updating only `amount_cents`. Show why a new-preferred getter returns stale data.
 
-### Bài 4 — Xây ma trận triển khai
+### Exercise 4 — Build the Deployment Matrix
 
-Vẽ bảng A1/A2/A3 × S0/S1/S2/S3/S4. Đánh dấu các cặp thất bại do thiếu cột, thiếu backfill hoặc không tương thích writer.
+Draw the A1/A2/A3 × S0/S1/S2/S3/S4 table. Mark pairs failing due to missing columns, incomplete backfills, or writer incompatibilities.
 
-### Bài 5 — Converter một cột
+### Exercise 5 — Single-Column Converter
 
-Viết `AttributeConverter<Money,String>` đọc `"1299"` và `"v2|USD|12.99"`. Kiểm tra không phát v2 trước khi tất cả readers có khả năng xử lý.
+Write `AttributeConverter<Money,String>` reading `"1299"` and `"v2|USD|12.99"`. Verify v2 is not emitted before all readers handle it.
 
-### Bài 6 — SQL CASE tương thích
+### Exercise 6 — Compatible SQL `CASE`
 
-Viết SELECT trả amount đã chuẩn hóa theo `amount_format_version`. So sánh với `COALESCE` và mô tả trường hợp stale column.
+Write a `SELECT` returning normalized amounts by `amount_format_version`. Compare with `COALESCE` and describe the stale-column case.
 
-### Bài 7 — Search và ORDER BY
+### Exercise 7 — Search and `ORDER BY`
 
-Tạo bốn rows mixed v1/v2, filter giá tối thiểu và sort giảm dần. Chứng minh sort Java sau `LIMIT` có thể sai toàn cục.
+Create four mixed v1/v2 rows, filter by minimum price, and sort descending. Prove Java sorting after `LIMIT` produces globally wrong ordering.
 
-### Bài 8 — Backfill có thể chạy lại
+### Exercise 8 — Re-Runnable Backfill
 
-Viết job theo batch chỉ cập nhật v1 rows, có checkpoint và không overwrite rows v2 hợp lệ. Thêm test concurrent writer.
+Write a batched job updating only v1 rows with checkpoints and without overwriting valid v2 rows. Add a concurrent-writer test.
 
-### Bài 9 — Constraints
+### Exercise 9 — Constraints
 
-Thiết kế constraint bảo đảm row v2 phải có amount/currency, nhưng v1 trong S1/S2 còn được phép có cột mới NULL.
+Design a constraint ensuring v2 rows have amount/currency while v1 rows in S1/S2 may still leave new columns `NULL`.
 
-### Bài 10 — Migration JSON
+### Exercise 10 — JSON Migration
 
-V1 `{"priceCents":1299}`; v2 `{"version":2,"money":...}`. Viết decoder có branch tường minh và reject unknown version.
+V1 `{"priceCents":1299}`; v2 `{"version":2,"money":...}`. Write a decoder with explicit version branches rejecting unknown versions.
 
-### Bài 11 — Enum alias
+### Exercise 11 — Enum Alias
 
-Đổi `NEW` sang `DRAFT` bằng converter/alias sao cho row cũ còn đọc được. Không dùng ordinal.
+Rename `NEW` to `DRAFT` via converter/alias so old rows remain readable. Do not use ordinals.
 
-### Bài 12 — Cache stale
+### Exercise 12 — Stale Cache
 
-Tải entity trong Session, sau đó dùng JDBC backfill row. Kiểm tra state vẫn cũ; thử refresh/new Session và L2 eviction trong môi trường test.
+Load an entity in a `Session`, then backfill the row via JDBC. Observe stale state; test refresh/new `Session` and L2 eviction in a test environment.
 
-### Bài 13 — Multi-tenant rollout
+### Exercise 13 — Multi-Tenant Rollout
 
-Tenant A đã S2, tenant B còn S0. Giải thích vì sao một mapping A2 tham chiếu cột mới không thể tự chạy trên S0 nhờ Java fallback.
+Tenant A is on S2, tenant B is still on S0. Explain why an A2 mapping referencing new columns cannot run on S0 via Java fallback alone.
 
-### Bài 14 — Rollback
+### Exercise 14 — Rollback
 
-A2 bắt đầu ghi EUR. Trình bày vì sao A1 chỉ biết USD cents không thể đọc dữ liệu mới đúng nghĩa; thiết kế một điểm cấm rollback rõ ràng.
+A2 begins writing EUR. Explain why A1 knowing only USD cents cannot read the new data accurately; define an explicit rollback cutoff point.
 
-### Bài 15 — Telemetry
+### Exercise 15 — Telemetry
 
-Đề xuất metrics legacy read, invalid version, mismatch và số row đã backfill, không dùng ID khách hàng làm label.
+Propose metrics for legacy reads, invalid versions, mismatches, and backfilled row counts without using customer IDs as labels.
 
-## 65. Câu hỏi tự kiểm tra
+## 65. Self-Check Questions
 
-**1. “Đọc tương thích” trong migration có nghĩa gì?**
+**1. What does "compatible reading" mean in migrations?**
 
-Reader hiểu đúng những phiên bản dữ liệu đã cam kết hỗ trợ trong cửa sổ triển khai, không làm mất nghĩa hoặc phụ thuộc cột chưa tồn tại.
+Readers accurately interpret supported data versions within the rollout window without losing meaning or depending on nonexistent columns.
 
-**2. Schema version và data version khác nhau ở đâu?**
+**2. How do schema version and data version differ?**
 
-Schema version cho biết cấu trúc bảng/cột; data version cho biết cách diễn giải một row/payload.
+Schema version identifies table/column structure; data version identifies how to interpret a specific row/payload.
 
-**3. `@Version` của Hibernate có dùng làm data format version không?**
+**3. Can Hibernate's `@Version` be used as a data format version?**
 
-Không. Nó chủ yếu là optimistic locking counter.
+No. It is primarily an optimistic locking counter.
 
-**4. Vì sao fallback Java không cứu được một schema thiếu cột?**
+**4. Why can't Java fallback save a schema missing a column?**
 
-SQL Hibernate SELECT cột không tồn tại sẽ lỗi trước khi Java xử lý row.
+Hibernate SQL `SELECT`ing a nonexistent column fails before Java processes any rows.
 
-**5. Expand trước hay deploy A2 trước?**
+**5. Expand first or deploy A2 first?**
 
-Thông thường expand schema trước code A2 mapping cột mới.
+Normally expand the schema before deploying A2 code mapping the new columns.
 
-**6. Vì sao cột mới nên nullable ở giai đoạn đầu?**
+**6. Why should new columns start nullable?**
 
-Để hàng cũ chưa backfill vẫn hợp lệ khi schema expanded.
+So un-backfilled legacy rows remain valid in the expanded schema.
 
-**7. Có nên dùng `COALESCE` để quyết định cột nào đúng trong mọi trường hợp không?**
+**7. Should `COALESCE` be used to pick the right column in every case?**
 
-Không. Nó chỉ dựa trên NULL, không kiểm tra stale data, version hay conflict.
+No. It checks only `NULL`, ignoring stale data, versions, and conflicts.
 
-**8. Vì sao A1 writer là rủi ro sau khi A2 backfill?**
+**8. Why is an A1 writer risky after A2 backfills?**
 
-A1 có thể update cột cũ mà không cập nhật cột mới, khiến new-preferred reader trả giá trị stale.
+A1 can update the old column without updating the new one, causing new-preferred readers to return stale values.
 
-**9. Khi nào nên để cột cũ là canonical?**
+**9. When should the old column remain canonical?**
 
-Khi A1 writers còn hoạt động và chưa có đồng bộ đáng tin từ cũ sang mới.
+While A1 writers remain active without reliable old-to-new synchronization.
 
-**10. Dual-write có tự bảo đảm rollback được không?**
+**10. Does dual-write automatically guarantee rollback?**
 
-Không nếu v2 có giá trị không biểu diễn được ở v1 hoặc writers không đồng bộ.
+No if v2 holds values unrepresentable in v1 or writers fall out of sync.
 
-**11. Vì sao `BigDecimal.valueOf(cents,2)` phù hợp?**
+**11. Why is `BigDecimal.valueOf(cents,2)` appropriate?**
 
-Nó biểu diễn decimal chính xác từ integer cents với scale 2, không qua floating-point.
+It constructs an exact decimal from integer cents at scale 2 without floating-point arithmetic.
 
-**12. Tại sao converter không tự đọc hai cột cùng lúc?**
+**12. Why can't a converter automatically read two columns at once?**
 
-`AttributeConverter<X,Y>` thông thường nhận một giá trị JDBC cho một mapped attribute.
+A standard `AttributeConverter<X,Y>` receives a single JDBC value for one mapped attribute.
 
-**13. Có nên bỏ qua unknown major JSON version không?**
+**13. Should unknown major JSON versions be ignored?**
 
-Không mặc định; có thể làm sai semantics. Reader cần contract forward compatibility rõ hoặc reject/quarantine.
+Not by default; doing so corrupts semantics. Readers need explicit forward-compatibility contracts or reject/quarantine behavior.
 
-**14. Vì sao đổi tên enum có thể phá dữ liệu?**
+**14. Why can renaming an enum break data?**
 
-DB có thể còn lưu code cũ, trong khi enum mới không còn constant tương ứng.
+The DB may hold old codes while the new enum lacks the matching constant.
 
-**15. Vì sao ordinal enum đặc biệt nguy hiểm?**
+**15. Why are ordinal enums especially dangerous?**
 
-Thay đổi thứ tự constant có thể làm dữ liệu số cũ được hiểu thành trạng thái khác mà không báo lỗi.
+Changing constant order can cause stored numeric values to map silently to different states without throwing exceptions.
 
-**16. `@Formula` có chạy được khi cột mới chưa tồn tại không?**
+**16. Can `@Formula` run if the new column does not exist yet?**
 
-Không nếu expression SQL của nó tham chiếu cột đó.
+No if its SQL expression references that column.
 
-**17. Backfill idempotent có bảo đảm an toàn khi concurrent writer không?**
+**17. Does an idempotent backfill guarantee safety under concurrent writers?**
 
-Không. Cần thêm protocol chống race/conflict.
+No. Additional race/conflict protocols are needed.
 
-**18. `flush` và `refresh` khác nhau thế nào trong Hibernate?**
+**18. How do `flush` and `refresh` differ in Hibernate?**
 
-Flush đồng bộ pending changes từ ORM xuống DB; refresh nạp lại state entity từ DB.
+`flush` pushes ORM pending changes to the DB; `refresh` reloads entity state from the DB.
 
-**19. Bulk JDBC update có tự chạy entity callbacks và L2 invalidation đầy đủ không?**
+**19. Do bulk JDBC updates automatically trigger entity callbacks and full L2 invalidation?**
 
-Không nên giả định. Cần thiết kế cache/ORM lifecycle riêng.
+Never assume so. Design cache/ORM lifecycle handling explicitly.
 
-**20. Vì sao ORDER BY amount_decimal có thể sai trong mixed data?**
+**20. Why can `ORDER BY amount_decimal` fail on mixed data?**
 
-Rows v1 chưa có amount_decimal bị sort theo NULL thay vì giá đã chuẩn hóa.
+v1 rows lacking `amount_decimal` sort by `NULL` instead of normalized price.
 
-**21. Có nên SUM USD và EUR như cùng một loại tiền không?**
+**21. Should USD and EUR be `SUM`med as the same currency?**
 
-Không. Cần quy tắc currency conversion hoặc group theo currency.
+No. Apply currency conversion rules or group by currency.
 
-**22. Vì sao pagination phải được thực hiện theo normalized sorting ở SQL?**
+**22. Why must pagination use normalized sorting in SQL?**
 
-Vì sort sau khi đã chọn page không thể sửa thứ tự toàn bộ dataset.
+Sorting in Java after selecting a page cannot fix global dataset ordering.
 
-**23. Khi nào có thể thêm NOT NULL cho cột mới?**
+**23. When can `NOT NULL` be added to the new column?**
 
-Sau khi data backfill, writers và invariant đã đáp ứng, theo kế hoạch migration phù hợp DBMS.
+Once backfills, writers, and invariants are satisfied, following a DBMS-appropriate migration plan.
 
-**24. Khi nào được drop legacy column?**
+**24. When may the legacy column be dropped?**
 
-Sau khi không còn application/worker cần nó, rollback window kết thúc và data contract đã chuyển hoàn tất.
+Once no applications/workers need it, the rollback window has closed, and the data contract has fully switched.
 
-**25. Nếu chỉ còn 0.1% rows legacy, có thể xóa fallback chưa?**
+**25. If only 0.1% of rows are legacy, can fallback be removed?**
 
-Không nếu các rows đó vẫn cần đọc hoặc có thể xuất hiện từ archive/replica/backup. Cần xác định phạm vi và policy rõ.
+No if those rows are still read or can reappear from archives/replicas/backups. Verify scope and policies first.
 
-**26. Tại sao cần metrics traffic và SQL coverage?**
+**26. Why track both traffic metrics and SQL coverage?**
 
-Một số row ít nhưng được đọc nhiều; hoặc không có traffic legacy nhưng dữ liệu v1 vẫn tồn tại. Hai chỉ số trả lời các câu hỏi khác nhau.
+A tiny subset of rows might receive heavy traffic, or zero legacy traffic might hide lingering v1 data. Both metrics answer different questions.
 
-**27. Multi-tenant schema rollout đòi kiểm tra gì?**
+**27. What does a multi-tenant schema rollout require checking?**
 
-Mapping được phục vụ phải tương thích schema mỗi tenant; data migration completion cũng cần được theo dõi riêng.
+Served mappings must match every tenant's schema; data migration completion must also be tracked per tenant.
 
-**28. Vì sao rollback ứng dụng có thể không đồng nghĩa rollback dữ liệu?**
+**28. Why might application rollback not equal data rollback?**
 
-Dữ liệu v2 có thể mang thông tin không biểu diễn được ở v1; chuyển ngược có thể mất nghĩa.
+v2 data may hold information unrepresentable in v1; converting backward can lose meaning.
 
-**29. Vì sao integration test cần DB engine đúng với production?**
+**29. Why do integration tests need the same DB engine as production?**
 
-DDL, CAST, CHECK, locks, isolation và SQL functions có thể khác giữa DBMS.
+DDL, `CAST`, `CHECK`, locks, isolation, and SQL functions differ across DBMSs.
 
-**30. Có nên giữ nhánh legacy reader mãi không?**
+**30. Should legacy reader branches be kept forever?**
 
-Không nếu cửa sổ tương thích đã kết thúc và mọi path recovery được xử lý; nên xóa để giảm độ phức tạp và rủi ro.
+No once compatibility windows end and recovery paths are addressed; remove them to cut complexity and risk.
 
-## 66. Tóm tắt các nguyên tắc thiết kế
+## 66. Summary of Design Principles
 
-- **Xác định version đang nói đến:** application, schema, data representation và optimistic-lock version là những khái niệm độc lập.
-- **Thực hiện expand → migrate → contract**, không rename/drop cột mà binary cũ còn truy cập.
-- **Chạy schema expansion trước code Hibernate mapping cột mới**; Java fallback không cứu được SQL tham chiếu cột chưa tồn tại.
-- **Chuẩn hóa dữ liệu vào domain value ổn định** trước khi trả DTO hay dùng trong nghiệp vụ.
-- **Dual-read phải có source-of-truth và conflict policy**; kiểm tra NULL không đủ nếu có writer cũ.
-- **Dual-write không tự bảo đảm đồng bộ khi các binary cũ cùng ghi**; cần rollout order, trigger hoặc synchronization protocol rõ.
-- **Hãy coi rollback là một yêu cầu tương thích của writer**, đặc biệt khi format mới chứa dữ liệu không biểu diễn được ở format cũ.
-- **Phân biệt NULL với 0 và “unknown”**, dùng version tag/constraint khi cần.
-- **`AttributeConverter` hợp với nhiều encoding trên một cột**; chuyển giữa nhiều cột cần mapping/read model phù hợp.
-- **JSON/enum/date/time đều cần versioned semantics**, không chỉ SQL columns.
-- **Đọc tương thích phải đúng cả lọc, sắp xếp, tổng hợp và phân trang**, không chỉ phần hiển thị.
-- **Backfill theo lô, idempotent và có khả năng xử lý concurrent writes**.
-- **Hibernate L1/L2/query cache và read replica có thể giữ state cũ** trong migration; cần chính sách refresh/invalidation.
-- **Dùng metrics legacy/new/invalid, coverage và reconciliation** để quyết định mốc cutover.
-- **Kiểm thử ma trận app–schema–data và các race conditions** trên database engine phù hợp.
-- **Chỉ xóa legacy reader/cột sau khi cửa sổ rollback, backup/archive và các consumers cũ đã được xử lý**.
+- **Specify which version you mean:** application, schema, data representation, and optimistic-lock versions are independent concepts.
+- **Follow expand → migrate → contract**, never renaming/dropping columns still accessed by older binaries.
+- **Run schema expansion before Hibernate code mapping new columns**; Java fallbacks cannot rescue SQL referencing nonexistent columns.
+- **Normalize data into a stable domain value** before returning DTOs or executing business logic.
+- **Dual-read requires a source of truth and conflict policy**; `NULL` checks are insufficient when old writers exist.
+- **Dual-write does not guarantee sync when older binaries write concurrently**; enforce rollout ordering, triggers, or synchronization protocols.
+- **Treat rollback as a writer-compatibility requirement**, especially when new formats store data unrepresentable in old formats.
+- **Distinguish `NULL` from `0` and `"unknown"`**, using version tags/constraints where needed.
+- **`AttributeConverter` fits multiple encodings within one column**; migrating across multiple columns requires appropriate mappings/read models.
+- **JSON/enums/dates/times all require versioned semantics**, not just SQL columns.
+- **Compatible reading must cover filtering, sorting, aggregation, and pagination**, not just display.
+- **Backfill in idempotent batches capable of handling concurrent writes.**
+- **Hibernate L1/L2/query caches and read replicas can hold stale state** during migrations; plan refresh/invalidation policies.
+- **Use legacy/new/invalid metrics, coverage, and reconciliation** to decide cutover milestones.
+- **Test the app–schema–data matrix and race conditions** on the right database engine.
+- **Remove legacy readers/columns only after rollback windows, backups/archives, and old consumers are addressed.**
 
-Đọc tương thích thành công không phải là một getter có hai nhánh `if/else`, mà là **một hợp đồng giữa readers, writers, schema và dữ liệu qua từng mốc triển khai**. Khi mỗi phiên bản chỉ được phép phát ra những định dạng mà các consumers còn hoạt động hiểu được, còn ứng dụng mới chuẩn hóa dữ liệu cũ theo quy tắc minh bạch, Hibernate có thể hỗ trợ migration từng bước mà không buộc hệ thống ngừng hoạt động hoặc âm thầm trả dữ liệu sai.
+Successful compatible reading is not a two-branch `if/else` getter, but **a contract uniting readers, writers, schemas, and data across every deployment milestone**. When each version is permitted to emit only formats understood by still-active consumers, and new applications normalize old data under explicit rules, Hibernate can support incremental migrations without taking the system down or silently returning wrong data.

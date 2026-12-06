@@ -1,74 +1,74 @@
-# Quản lý vòng đời CRD cùng rủi ro dữ liệu khi gỡ phần mở rộng
+# Managing CRD Lifecycles and Data Risks When Removing Extensions
 
-Kubernetes cho phép mở rộng API bằng **CustomResourceDefinition (CRD)**. Một đội nền tảng có thể cài operator cơ sở dữ liệu để người dùng khai báo một đối tượng như `DatabaseCluster`; operator quan sát đối tượng đó và tự tạo StatefulSet, Service, PVC, Secret hoặc cả tài nguyên ngoài Kubernetes. Nhờ vậy, nguyên tắc **trạng thái mong muốn** được mở rộng từ các tài nguyên có sẵn sang loại tài nguyên riêng của tổ chức.
+Kubernetes enables extending its API using **CustomResourceDefinitions (CRDs)**. A platform team might install a database operator so users can declare objects like `DatabaseCluster`; the operator watches those objects and creates StatefulSets, Services, PVCs, Secrets, or even resources outside Kubernetes. Thus, the **desired state** principle extends from built-in resources to organization-specific resource types.
 
-Nhưng sự thuận tiện này mang đến một rủi ro lớn: **gỡ một extension không đơn thuần là xóa Deployment chạy operator**. Nếu xóa CRD, Kubernetes còn xóa **mọi custom resource (CR) thuộc CRD ấy**. Nếu xóa CR trong khi controller vẫn chạy, finalizer hoặc logic reconcile có thể xóa cả dữ liệu vật lý, PVC, database hoặc dịch vụ cloud. Ngược lại, xóa controller trước khi xử lý các CR có finalizer có thể làm tài nguyên bị kẹt `Terminating`, và xóa conversion webhook quá sớm có thể khiến API không đọc/chuyển đổi được CR còn lưu.
+Yet this convenience carries a major hazard: **removing an extension is not as simple as deleting the Deployment running the operator**. Deleting a CRD also deletes **every custom resource (CR) belonging to that CRD**. Deleting a CR while the controller still runs can cause finalizers or reconciliation logic to wipe physical data, PVCs, databases, or cloud services. Conversely, deleting the controller before handling CRs with finalizers can leave resources stuck `Terminating`, and deleting a conversion webhook too early can prevent the API from reading or converting stored CRs.
 
-Bài học thuộc chương **Mở rộng Kubernetes** của module **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**. Mục tiêu là hiểu đầy đủ vòng đời **CRD → CR → controller/operator → workload/data**, tác động của versioning/RBAC, và xây dựng quy trình cài, nâng cấp, sao lưu, gỡ bỏ và khôi phục phần mở rộng an toàn trên cluster.
+This lesson belongs to the **Extending Kubernetes** chapter of module **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**. Its goal is to master the full lifecycle **CRD → CR → controller/operator → workload/data**, the impacts of versioning/RBAC, and safe procedures for installing, upgrading, backing up, removing, and recovering extensions on a cluster.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt CRD, custom resource, controller/operator, admission webhook và conversion webhook.
-- Giải thích nguồn trạng thái mong muốn và nơi dữ liệu thực sự tồn tại khi một operator quản lý workload.
-- Lập kế hoạch vòng đời CRD từ cài đặt, áp dụng schema, nâng phiên bản, chuyển đổi dữ liệu lưu trữ đến gỡ bỏ.
-- Phân tích tác động khác nhau giữa **gỡ operator**, **xóa CR**, **xóa CRD**, **xóa namespace** và **xóa tài nguyên phụ thuộc**.
-- Nhận biết rủi ro của finalizer, owner reference, garbage collection, PVC/PV reclaim policy, tài nguyên cloud và webhook không còn phục vụ.
-- Thiết kế preflight, backup, kiểm chứng retention, dry-run và khôi phục từ bản sao đã kiểm thử trước thao tác phá hủy.
-- Chẩn đoán CRD bị kẹt `Terminating`, CR không reconcile, lỗi conversion và mất custom resource sau cài lại CRD.
+- Distinguish CRDs, custom resources, controllers/operators, admission webhooks, and conversion webhooks.
+- Explain sources of desired state and where actual data resides when an operator manages workloads.
+- Plan the full CRD lifecycle from installation, schema enforcement, version upgrades, and stored-data conversion to removal.
+- Analyze the distinct impacts of **removing an operator**, **deleting a CR**, **deleting a CRD**, **deleting a namespace**, and **deleting dependent resources**.
+- Identify risks from finalizers, owner references, garbage collection, PVC/PV reclaim policies, cloud resources, and unavailable webhooks.
+- Design preflight checks, backups, retention verification, dry-runs, and tested restores prior to destructive operations.
+- Diagnose CRDs stuck `Terminating`, unreconciled CRs, conversion failures, and lost custom resources after reinstalling a CRD.
 
-## 2. CRD mở rộng API như thế nào?
+## 2. How Do CRDs Extend the API?
 
-Trong Kubernetes, một CRD khai báo một **kiểu tài nguyên API mới**. Ví dụ CRD `cacheclusters.platform.example.com` có thể thêm resource `CacheCluster` với API version `platform.example.com/v1alpha1`. Sau khi API Server chấp nhận CRD, người dùng có thể tạo CR cụ thể như `CacheCluster/shop-cache`.
+In Kubernetes, a CRD declares a **new API resource type**. For instance, CRD `cacheclusters.platform.example.com` can add resource `CacheCluster` with API version `platform.example.com/v1alpha1`. Once the API Server accepts the CRD, users can create concrete CRs like `CacheCluster/shop-cache`.
 
-Điều quan trọng: **CRD và CR chỉ cung cấp API + nơi lưu trạng thái**, không tự tạo Pod hay điều khiển database. Muốn hiện thực hóa ý định trong `spec`, phải có controller/operator hoặc một hệ thống khác đọc CR rồi thực hiện công việc.
+Crucially: **CRDs and CRs only provide the API and state storage**—they do not create Pods or drive databases themselves. To realize the intent inside `spec`, a controller/operator or external system must read the CR and perform the work.
 
 ```mermaid
 flowchart TD
-    CRD["CRD: định nghĩa loại API, schema, versions"] --> API["Kubernetes API Server / etcd"]
-    USER["GitOps / kubectl: tạo Custom Resource"] --> API
-    API --> CR["CR: spec trạng thái mong muốn"]
+    CRD["CRD: defines API type, schema, versions"] --> API["Kubernetes API Server / etcd"]
+    USER["GitOps / kubectl: creates Custom Resource"] --> API
+    API --> CR["CR: desired-state spec"]
     CR --> CTRL["Controller / Operator: watch + reconcile"]
     CTRL --> STS["StatefulSet / Deployment / Service"]
-    CTRL --> PV["PVC / PV / volume và dữ liệu"]
-    CTRL --> EXT["API ngoài cluster: database, bucket, DNS..."]
-    CTRL -. "status, finalizer, Events" .-> CR
-    WH["Admission / Conversion webhook"] -. "xác thực, chuyển đổi API" .-> API
+    CTRL --> PV["PVC / PV / volumes and data"]
+    CTRL --> EXT["Off-cluster APIs: databases, buckets, DNS..."]
+    CTRL -. "status, finalizers, Events" .-> CR
+    WH["Admission / Conversion webhook"] -. "API validation, conversion" .-> API
 ```
 
-### 2.1. Phân biệt các thành phần
+### 2.1. Distinguishing the Components
 
-| Thành phần | Bản chất | Điều cần nhớ khi nâng cấp/gỡ |
+| Component | Nature | Remember When Upgrading/Removing |
 | --- | --- | --- |
-| **CRD** | Tài nguyên `apiextensions.k8s.io/v1` có phạm vi cluster, khai báo `group`, `names`, `scope`, `versions` và schema. | Xóa CRD sẽ xóa tất cả CR thuộc loại đó; ảnh hưởng toàn cluster, kể cả CR ở namespace khác. |
-| **CR (custom resource)** | Đối tượng cụ thể như `CacheCluster/shop-cache`, có `spec` và đôi khi `status`. | Xóa CR có thể kích hoạt cleanup của operator hoặc garbage collection; rủi ro dữ liệu phụ thuộc logic controller. |
-| **Controller/operator** | Chương trình watch CR, so sánh trạng thái mong muốn với thực tế và reconcile. | Gỡ controller có thể để lại CR và tài nguyên phụ, nhưng cũng làm finalizer và hoạt động khôi phục mất người xử lý. |
-| **Admission webhook** | Kiểm tra, sửa đổi hoặc từ chối thao tác API khi được gọi. | Xóa Service/webhook sai thứ tự có thể làm lệnh tạo/cập nhật/xóa bị chặn, phụ thuộc `failurePolicy` và rule. |
-| **Conversion webhook** | Chuyển đổi object giữa các phiên bản API của cùng CRD. | Nếu webhook ngừng hoạt động khi còn dữ liệu/phiên bản cần conversion, request `get/list/watch` hoặc cập nhật có thể thất bại. |
-| **Finalizer** | Khóa trong `metadata.finalizers` trì hoãn xóa cho tới khi controller hoàn tất cleanup. | Nếu controller mất, CR có thể kẹt xóa; bỏ finalizer bằng tay có thể để lại tài nguyên ngoài cluster hoặc bỏ qua bảo vệ dữ liệu. |
-| **Owner reference / Garbage collector** | Liên kết sở hữu giữa các đối tượng Kubernetes để hỗ trợ xóa phụ thuộc. | Xóa owner có thể khiến dependent resource bị xóa; cần xét policy và quy tắc namespace/scope. |
+| **CRD** | Cluster-scoped `apiextensions.k8s.io/v1` resource declaring `group`, `names`, `scope`, `versions`, and schema. | Deleting a CRD deletes every CR of that type; affects the entire cluster, including other namespaces. |
+| **CR (custom resource)** | Concrete object like `CacheCluster/shop-cache`, with `spec` and often `status`. | Deleting a CR can trigger operator cleanup or garbage collection; data risk depends on controller logic. |
+| **Controller/operator** | Program watching CRs, comparing desired vs. actual state, and reconciling. | Removing the controller leaves CRs and child resources behind, while stranding finalizers and healing operations without a handler. |
+| **Admission webhook** | Validates, mutates, or rejects API calls when invoked. | Removing the Service/webhook out of order can block create/update/delete calls depending on `failurePolicy` and rules. |
+| **Conversion webhook** | Translates objects between API versions of the same CRD. | If the webhook stops while stored data/versions need conversion, `get/list/watch` or update requests can fail. |
+| **Finalizer** | Key in `metadata.finalizers` delaying deletion until the controller finishes cleanup. | If the controller is gone, CRs can get stuck deleting; stripping finalizers manually can orphan external resources or bypass data protection. |
+| **Owner reference / Garbage collector** | Ownership link between Kubernetes objects to support dependent deletion. | Deleting an owner can delete dependents; evaluate policy and namespace/scope rules. |
 
-### 2.2. Dữ liệu của extension nằm ở đâu?
+### 2.2. Where Does Extension Data Live?
 
-Một phần mở rộng có thể sở hữu nhiều loại trạng thái khác nhau:
+An extension can own several distinct layers of state:
 
-| Lớp dữ liệu | Ví dụ | Xóa CRD có tự khôi phục được không? |
+| Data Layer | Example | Does Deleting & Reinstalling the CRD Recover It? |
 | --- | --- | --- |
-| **CR lưu trong etcd** | `DatabaseCluster`, `BackupPolicy`, các trường `spec/status`. | **Không**: xóa CRD sẽ làm các CR tương ứng bị xóa; tạo lại CRD không mang chúng trở lại. |
-| **Workload Kubernetes** | StatefulSet, Pod, Service, ConfigMap, Secret do operator tạo. | Không có bảo đảm chung; ownerReferences, finalizer và logic operator quyết định tác động. |
-| **Volume chứa dữ liệu** | PVC/PV, database files, log và snapshot. | Có thể bị xóa bởi cleanup của operator hoặc theo reclaim policy; giữ CRD không đồng nghĩa bảo vệ bytes. |
-| **Tài nguyên ngoài Kubernetes** | Cloud database, DNS zone, bucket, load balancer, tài khoản SaaS. | Không do Kubernetes GC trực tiếp kiểm soát; operator có thể gọi API xóa, hoặc để lại tài nguyên mồ côi. |
-| **Cấu hình triển khai** | Helm values, manifest CRD, GitOps revision, image/tag operator. | Phải lưu qua Git/IaC/registry hoặc backup riêng. |
-| **Điểm phục hồi và khóa** | Backup DB, CSI VolumeSnapshot, KMS key, certificate. | Cần kế hoạch backup/khôi phục độc lập, phù hợp phiên bản và bảo mật. |
+| **CRs stored in etcd** | `DatabaseCluster`, `BackupPolicy`, `spec/status` fields. | **No:** deleting the CRD deletes corresponding CRs; recreating the CRD does not bring them back. |
+| **Kubernetes workloads** | Operator-created StatefulSets, Pods, Services, ConfigMaps, Secrets. | No universal guarantee; ownerReferences, finalizers, and operator logic govern impact. |
+| **Data volumes** | PVCs/PVs, database files, logs, snapshots. | May be deleted by operator cleanup or reclaim policies; keeping the CRD does not guarantee protecting volume bytes. |
+| **Off-Kubernetes resources** | Cloud databases, DNS zones, buckets, load balancers, SaaS accounts. | Not directly controlled by Kubernetes GC; the operator may call delete APIs or leave orphaned resources. |
+| **Deployment config** | Helm values, CRD manifests, GitOps revisions, operator images/tags. | Must be preserved via Git/IaC/registries or separate backups. |
+| **Recovery points & keys** | DB backups, CSI VolumeSnapshots, KMS keys, certificates. | Require an independent backup/recovery plan matching versions and security rules. |
 
-Vì vậy, câu hỏi “đã backup CRD chưa?” và “đã backup database chưa?” là **hai câu hỏi khác nhau**. Một bản export YAML CRD/CR có thể tái dựng cấu hình nhưng không chứa dữ liệu ứng dụng trên PVC hoặc trong cloud database. Ngược lại, snapshot PVC không tái tạo CR, finalizer, RBAC, Secret và cấu hình controller.
+Hence, "did you back up the CRD?" and "did you back up the database?" are **two separate questions**. Exporting CRD/CR YAML can reconstruct configuration yet holds no application bytes on PVCs or cloud databases. Conversely, a PVC snapshot does not recreate CRs, finalizers, RBAC, Secrets, or controller configuration.
 
-## 3. Ví dụ CRD và CR: chỉ định nghĩa API, chưa có operator
+## 3. CRD and CR Example: API Definition Only, No Operator Yet
 
-Giả sử chúng ta muốn cung cấp API `CacheCluster` cho các nhóm ứng dụng. Đây là ví dụ **phục vụ học tập**, không phải operator hoàn chỉnh và không nên áp dụng trong production nếu chưa có controller, kế hoạch sở hữu dữ liệu và RBAC tương ứng.
+Suppose we want to offer a `CacheCluster` API to application teams. This is an **educational example**, not a production operator, and should not be applied in production without a controller, data ownership plan, and matching RBAC.
 
-### 3.1. Định nghĩa CRD ở phạm vi cluster
+### 3.1. Cluster-Scoped CRD Definition
 
 ```yaml
 apiVersion: apiextensions.k8s.io/v1
@@ -103,7 +103,7 @@ spec:
                   maximum: 9
                 storageSize:
                   type: string
-                  description: "Dung lượng do controller diễn giải, ví dụ 10Gi"
+                  description: "Capacity interpreted by controller, e.g. 10Gi"
             status:
               type: object
               properties:
@@ -114,15 +114,15 @@ spec:
         status: {}
 ```
 
-Các điểm cần phân biệt:
+Key distinctions:
 
-- `metadata.name` của CRD phải có dạng `<plural>.<group>`; CRD có phạm vi **cluster**, dù `scope: Namespaced` khiến các CR cụ thể nằm trong namespace.
-- `versions[].served` cho biết API Server có phục vụ version ấy không; `storage` chỉ định **một version đích dùng để lưu trữ**. Có thể phục vụ nhiều version nhưng chỉ một version được chọn làm storage ở cấu hình hiện thời.
-- `openAPIV3Schema` cung cấp validation/defaulting/pruning theo semantics của Kubernetes. Schema mô tả hình dạng dữ liệu, **không thực thi nghiệp vụ**.
-- `subresources.status` cho phép controller cập nhật `status` riêng qua status subresource; người dùng sửa `spec` không đồng nghĩa được thay status.
-- `storageSize` ở ví dụ là chuỗi minh họa; không có controller thì không tạo PVC và không có cơ chế kiểm tra dung lượng hoặc backup.
+- A CRD's `metadata.name` must follow `<plural>.<group>`; the CRD is **cluster-scoped**, even when `scope: Namespaced` places individual CRs inside namespaces.
+- `versions[].served` controls whether the API Server serves requests for that version; `storage` picks the **single target version used for persistence**. Multiple versions can be served, but only one version can be designated storage in the current configuration.
+- `openAPIV3Schema` provides validation/defaulting/pruning per Kubernetes semantics. The schema describes data shape and **does not execute domain logic**.
+- `subresources.status` lets the controller update `status` independently via the status subresource; permission for users to edit `spec` does not imply permission to alter status.
+- `storageSize` in this example is an illustrative string; without a controller, no PVC is created and nothing checks capacity or backups.
 
-### 3.2. Custom resource cụ thể
+### 3.2. Concrete Custom Resource
 
 ```yaml
 apiVersion: platform.example.com/v1alpha1
@@ -135,147 +135,147 @@ spec:
   storageSize: 10Gi
 ```
 
-Sau khi CRD đã `Established`, API Server có thể lưu đối tượng trên. Nhưng **nếu không có controller hỗ trợ `CacheCluster`**, Kubernetes sẽ không tự tạo ba Pod, StatefulSet hay PVC. `spec.replicas: 3` chỉ là mong muốn được lưu trong CR.
+Once the CRD is `Established`, the API Server can store the object above. Yet **without a controller supporting `CacheCluster`**, Kubernetes will not automatically create three Pods, a StatefulSet, or PVCs. `spec.replicas: 3` is simply desired state stored inside the CR.
 
-Một operator thực sự có thể đọc CR rồi tạo StatefulSet/PVC, ghi status, gắn finalizer để dọn tài nguyên cloud hoặc tạo backup. Các hành động này hoàn toàn phụ thuộc chương trình operator và chính sách cài đặt, không phải hành vi mặc định của CRD.
+A real operator might read the CR, create StatefulSets/PVCs, write status, and attach finalizers to clean up cloud resources or create backups. All of those actions depend entirely on the operator program and install policies, not default CRD behavior.
 
-### 3.3. Lệnh đọc trạng thái CRD và các CR
+### 3.3. Commands to Read CRD and CR State
 
 ```bash
-# Tài nguyên giả định đã được cài trong cluster/lab
+# Assumes resources are already installed in the cluster/lab
 kubectl get crd cacheclusters.platform.example.com
 kubectl describe crd cacheclusters.platform.example.com
 kubectl get crd cacheclusters.platform.example.com -o yaml
 
-# Dùng tên đầy đủ để tránh nhập nhằng với tài nguyên khác
+# Use the full name to avoid ambiguity with other resources
 kubectl get cacheclusters.platform.example.com -A
 kubectl get cachecluster shop-cache -n shop -o yaml
 kubectl api-resources --api-group=platform.example.com
 ```
 
-Nếu CRD chưa tồn tại, các lệnh đọc CR sẽ thất bại vì API Server không nhận diện kind ấy. Điều này không chứng minh controller đã hoặc chưa xóa dữ liệu ở storage bên ngoài. Nếu người dùng không có quyền RBAC đọc CRD hoặc CR, lệnh có thể báo `Forbidden`; cần phân biệt với `NotFound`.
+If the CRD does not exist, CR read commands fail because the API Server does not recognize that kind. That does not prove whether a controller did or did not delete data in external storage. If the user lacks RBAC to read CRDs or CRs, commands may return `Forbidden`; distinguish that from `NotFound`.
 
-## 4. Vòng đời một phần mở rộng: sáu giai đoạn
+## 4. Lifecycle of an Extension: Six Phases
 
-Một extension đáng tin cậy cần thiết kế vòng đời từ **trước khi tạo CR đầu tiên** tới **sau khi gỡ hoàn toàn**:
+A reliable extension requires lifecycle design from **before the first CR is created** until **after full removal**:
 
 ```mermaid
 flowchart LR
-    A["Thiết kế API + ownership"] --> B["Cài CRD + controller/webhook"]
-    B --> C["Tạo CR, reconcile workload"]
-    C --> D["Nâng cấp schema / storage version"]
-    D --> E["Sao lưu, chuyển quyền sở hữu, ngừng ghi"]
-    E --> F["Gỡ controller/CR/CRD theo retention policy"]
-    F --> G["Kiểm chứng dữ liệu còn hoặc đã xóa đúng"]
+    A["Design API + ownership"] --> B["Install CRD + controller/webhook"]
+    B --> C["Create CRs, reconcile workloads"]
+    C --> D["Upgrade schema / storage version"]
+    D --> E["Back up, hand off ownership, stop writes"]
+    E --> F["Remove controller/CR/CRD per retention policy"]
+    F --> G["Verify data is retained or cleanly deleted"]
 ```
 
-### Giai đoạn 1: Thiết kế hợp đồng dữ liệu và quyền sở hữu
+### Phase 1: Design Data and Ownership Contracts
 
-Trước khi triển khai CRD, xác định:
+Before deploying the CRD, determine:
 
-1. **Scope:** CR là namespace-scoped hay cluster-scoped? Ai được tạo/sửa/xóa?
-2. **API contract:** `spec` chứa gì, `status` phản ánh gì, schema validation và versioning ra sao?
-3. **Reconciliation contract:** operator tạo những tài nguyên nào, đặt ownerReference/finalizer nào?
-4. **Data contract:** dữ liệu có trên PVC, PV, object storage, DB cloud hay log ngoài cluster không?
-5. **Deletion contract:** xóa CR có giữ volume và backup không? Có xóa cloud resources không? Có hỗ trợ orphan/adopt không?
-6. **Recovery contract:** cần lưu gì để tái tạo CR và phục hồi dịch vụ; người dùng có được cài lại operator phiên bản cũ không?
+1. **Scope:** are CRs namespace-scoped or cluster-scoped? Who can create/edit/delete?
+2. **API contract:** what goes in `spec`, what does `status` report, how do schema validation and versioning work?
+3. **Reconciliation contract:** which resources does the operator create, and which ownerReferences/finalizers does it set?
+4. **Data contract:** does data live on PVCs, PVs, object storage, cloud DBs, or off-cluster logs?
+5. **Deletion contract:** does deleting a CR keep volumes and backups? Does it delete cloud resources? Are orphan/adopt workflows supported?
+6. **Recovery contract:** what must be backed up to recreate CRs and restore service; can users downgrade to an older operator version?
 
-Không viết một CRD “định nghĩa API cho xong” rồi để cleanup policy phụ thuộc ngẫu nhiên vào cách operator xử lý `delete`.
+Never throw together a CRD "just to get an API defined" and let cleanup policy depend accidentally on how an operator happens to handle `delete`.
 
-### Giai đoạn 2: Cài CRD, controller, webhook theo phụ thuộc
+### Phase 2: Install CRD, Controller, and Webhooks by Dependency Order
 
-Khi cài lần đầu:
+On initial installation:
 
-- Cài/đăng ký CRD và xác minh `Established` trước khi tạo CR.
-- Cài controller/operator, ServiceAccount, RBAC và các dependency theo hướng dẫn release.
-- Nếu dùng validating/mutating/conversion webhook, bảo đảm Service, endpoint, TLS certificate/CA bundle và các rule phù hợp được thiết lập trước khi webhook cần xử lý traffic thật.
-- Tạo CR bằng version được phục vụ và xác minh reconcile tiến triển đến trạng thái thực tế mong muốn.
-- Thiết lập monitoring và backup ngay từ lúc có CR/data production.
+- Install/register the CRD and verify `Established` before creating CRs.
+- Install the controller/operator, ServiceAccount, RBAC, and dependencies per release docs.
+- If using validating/mutating/conversion webhooks, ensure Services, endpoints, TLS certificates/CA bundles, and matching rules are ready before webhooks must handle live traffic.
+- Create CRs using a served version and verify reconciliation progresses to the desired real-world state.
+- Set up monitoring and backups as soon as production CRs/data exist.
 
-Thứ tự thực tế của chart/installer có thể khác: một số operator cần khởi động webhook trước khi cập nhật CRD, trong khi CRD phải có trước CR. **Theo dependency graph và runbook của sản phẩm**, không cố bắt mọi extension theo một chuỗi cứng nhắc.
+Actual installer/chart ordering can vary: some operators need webhooks running before updating a CRD, while CRDs must precede CRs. **Follow the product's dependency graph and runbook**, rather than forcing every extension into one rigid sequence.
 
-### Giai đoạn 3: Vận hành và quan sát
+### Phase 3: Operate and Monitor
 
-Một controller tốt liên tục đối chiếu `spec` và trạng thái thực tế, ghi `status.conditions`/`observedGeneration`, Event và log. Nhưng không phải mọi operator đều xuất các trường giống nhau.
+A good controller continuously compares `spec` with actual state, writing `status.conditions`/`observedGeneration`, Events, and logs. However, not every operator exposes identical fields.
 
-Đo cả hai phía:
+Monitor both sides:
 
-- **Control plane của extension:** CRD `Established`, CR được API nhận, controller/leader khỏe, webhook/APIService hoạt động, RBAC cho phép reconcile.
-- **Data plane của workload:** Pod Ready, Service có endpoint, PVC Bound/volume attach, database replication/quorum, tài nguyên cloud, request nghiệp vụ và backup hiện hành.
+- **Extension control plane:** CRD `Established`, CRs accepted by API, controller/leader healthy, webhooks/APIService working, RBAC permitting reconciliation.
+- **Workload data plane:** Pods Ready, Service endpoints active, PVCs Bound/volumes attached, database replication/quorum, cloud resources, business requests, and current backups.
 
-Một CR có `Ready=True` nhưng phụ thuộc cloud hỏng vẫn cần xác minh thực tế. Ngược lại, tạm thời mất controller có thể khiến workload cũ vẫn chạy nhưng không còn tự sửa lệch trạng thái.
+A CR showing `Ready=True` while cloud dependencies are broken still needs live verification. Conversely, temporary controller loss may let existing workloads keep serving while losing automatic drift repair.
 
-### Giai đoạn 4: Nâng cấp CRD/controller
+### Phase 4: Upgrade CRD/Controller
 
-Nâng cấp có thể thay:
+Upgrades can modify:
 
-- Schema và quy tắc validation/defaulting.
-- CRD `spec.versions[]` (version `served` và `storage`).
-- Conversion strategy (None/Webhook), webhook Service, CA, compatibility.
-- Dữ liệu `spec/status` đã lưu, semantics của controller và finalizer.
-- Phiên bản Kubernetes, CRD API, operator image và dependency Helm/OLM/GitOps.
+- Schemas and validation/defaulting rules.
+- CRD `spec.versions[]` (`served` and `storage` versions).
+- Conversion strategies (None/Webhook), webhook Services, CAs, and compatibility.
+- Stored `spec/status` data, controller semantics, and finalizers.
+- Kubernetes version, CRD API, operator image, and Helm/OLM/GitOps dependencies.
 
-Phải kiểm tra tương thích **đối với CR đang lưu**, không chỉ với CR mới. Một schema mới có field bắt buộc hoặc enum mới có thể làm những lần cập nhật object cũ thất bại; một controller mới có thể hiểu `spec` khác trước và đụng tới dữ liệu.
+Verify compatibility **against existing stored CRs**, not solely newly created CRs. Adding required fields or narrower enums can cause updates to legacy objects to fail; a new controller may interpret `spec` differently and touch live data.
 
-### Giai đoạn 5: Chuẩn bị gỡ hoặc thay operator
+### Phase 5: Prepare to Remove or Replace the Operator
 
-Phải trả lời rõ đang muốn:
+Explicitly answer whether your goal is to:
 
-- **Dừng quản lý nhưng giữ CR/data** để chuyển sang operator khác;
-- **Xóa custom workload nhưng giữ dữ liệu** để có thể phục hồi sau này; hay
-- **Xóa hoàn toàn cả CR, tài nguyên phụ và dữ liệu**, sau khi hết hạn retention/phê duyệt.
+- **Stop management while keeping CRs/data** to hand off to another operator;
+- **Delete custom workloads while retaining data** for later recovery; or
+- **Completely remove CRs, child resources, and data**, after retention periods/approvals expire.
 
-Ba mục tiêu này khác nhau về thứ tự và quyền cần dùng. Không lấy lệnh `helm uninstall` làm câu trả lời duy nhất nếu chưa biết chart cài những thành phần nào.
+These three goals differ in ordering and required permissions. Never treat `helm uninstall` as a universal answer without knowing every resource the chart installed.
 
-### Giai đoạn 6: Gỡ bỏ, kiểm chứng và duy trì backup
+### Phase 6: Remove, Verify, and Maintain Backups
 
-Ngay cả khi API không còn CRD, cần kiểm tra orphaned PV/PVC, external database/bucket, credential, backup, DNS và tài nguyên tính phí. Việc “không còn đối tượng trong `kubectl get`” **không phải bằng chứng dữ liệu đã được lưu an toàn hoặc xóa sạch theo chính sách**.
+Even after the CRD disappears from the API, check for orphaned PVs/PVCs, external databases/buckets, credentials, backups, DNS records, and billable cloud resources. "Nothing left in `kubectl get`" **is not proof that data was safely preserved or cleanly wiped per policy**.
 
-## 5. Rủi ro nghiêm trọng nhất: xóa CRD sẽ xóa custom resources
+## 5. The Highest-Severity Risk: Deleting a CRD Deletes Custom Resources
 
-Theo semantics Kubernetes, khi xóa một CRD, các custom object thuộc CRD đó bị xóa. Sau này cài lại CRD **không tự khôi phục các object đã mất**. Đây là hành vi có phạm vi ảnh hưởng rất lớn vì CRD là tài nguyên cluster-scoped; nó có thể phục vụ CR từ nhiều namespace.
+Under Kubernetes semantics, deleting a CRD deletes all custom objects of that CRD. Reinstalling the CRD afterward **does not restore the lost objects**. This impact is massive because CRDs are cluster-scoped and can serve CRs across dozens of namespaces.
 
-Ví dụ một CRD `databaseclusters.db.example.com` đang được 20 namespace sử dụng. Nếu xóa CRD ấy, không chỉ CR của namespace đang bảo trì mất mà **tất cả `DatabaseCluster` tương ứng** đều có nguy cơ bị xóa khỏi Kubernetes API.
+Suppose `databaseclusters.db.example.com` is used by 20 namespaces. Deleting that CRD puts not just the namespace under maintenance at risk, but **every `DatabaseCluster` across the cluster** at risk of deletion from the Kubernetes API.
 
 ```text
-Trước khi xóa CRD:
+Before deleting CRD:
   CRD databaseclusters.db.example.com
     |- team-a / DatabaseCluster orders
     |- team-b / DatabaseCluster billing
     |- team-c / DatabaseCluster reports
 
-Xóa CRD:
-  API Server dọn các CR của CRD trên toàn cluster
-  (dữ liệu thực ngoài Kubernetes có thể bị controller/GC xử lý riêng)
+Delete CRD:
+  API Server cleans up CRs for that CRD cluster-wide
+  (actual off-Kubernetes data may be handled separately by controller/GC)
 
-Cài lại CRD cùng tên:
-  Định nghĩa API trở lại, nhưng các CR cũ không tự xuất hiện
+Reinstall CRD with same name:
+  API definition returns, but old CRs do not reappear automatically
 ```
 
-Không có một kết quả cố định đối với dữ liệu ở PV/cloud khi xóa CRD. Nó tùy vào thứ tự dọn CR, finalizer, controller còn chạy không, owner reference và policy của từng operator. **Chính sự không chắc chắn này** là lý do phải inventory và định nghĩa retention trước khi xóa.
+There is no single fixed outcome for PV/cloud data when deleting a CRD. It depends on CR cleanup ordering, finalizers, whether the controller is still running, owner references, and each operator's policy. **That exact uncertainty** is why you must inventory and verify retention before deleting anything.
 
-### 5.1. Khác nhau giữa bốn thao tác
+### 5.1. Differences Among Four Operations
 
-| Thao tác | CRD còn? | CR còn? | Workload/data có thể ra sao? |
+| Operation | CRD Remains? | CRs Remain? | What Can Happen to Workloads/Data? |
 | --- | --- | --- | --- |
-| Gỡ Deployment/operator nhưng không đụng CRD | Thường còn. | Thường còn. | Pod/volume/cloud resource có thể vẫn chạy, nhưng không còn reconcile/finalizer xử lý. |
-| Xóa một CR cụ thể | Còn. | CR ấy chuyển sang xóa rồi biến mất nếu cleanup hoàn tất. | Operator có thể xóa workload, PVC, backup hoặc cloud resource tùy chính sách. |
-| Xóa CRD | **Mất.** | **Tất cả CR thuộc kiểu đó bị xóa.** | Phụ thuộc GC/operator/finalizer; có thể mất dữ liệu hoặc để lại tài nguyên mồ côi. |
-| Xóa namespace chứa CR namespaced | CRD cluster-scoped vẫn còn. | CR thuộc namespace đó sẽ bị dọn theo cơ chế xóa namespace. | Finalizer/webhook/dependent resource có thể chặn xóa; PVC và Secret trong namespace cũng chịu rủi ro. |
+| Remove controller Deployment without touching CRD | Usually yes. | Usually yes. | Pods/volumes/cloud resources may keep running, yet lack reconciliation and finalizer handlers. |
+| Delete a specific CR | Yes. | That CR enters deletion and disappears once cleanup finishes. | Operator may delete workloads, PVCs, backups, or cloud resources depending on policy. |
+| Delete the CRD | **Gone.** | **All CRs of that type are deleted.** | Depends on GC/operator/finalizers; risks data loss or orphaned resources. |
+| Delete a namespace holding namespaced CRs | Cluster-scoped CRD stays. | CRs in that namespace are cleaned up via namespace deletion. | Finalizers/webhooks/dependents can block deletion; PVCs and Secrets in the namespace are also at risk. |
 
-Một số installer/Helm chart giữ CRD khi uninstall, trong khi chart khác quản lý CRD như resource thông thường và có thể xóa chúng. **Không suy đoán từ tên công cụ**: xem chart manifests, chính sách ownership và hướng dẫn tháo gỡ của phiên bản cụ thể.
+Some installers/Helm charts leave CRDs behind on uninstall, whereas others manage CRDs like normal templates and delete them. **Never guess from the tool name**: inspect chart manifests, ownership policies, and version-specific uninstall guides.
 
-### 5.2. Helm và GitOps có thể tạo hành vi bất ngờ
+### 5.2. Helm and GitOps Can Produce Unexpected Behavior
 
-- Với **Helm 3**, các CRD đặt trong thư mục `crds/` của chart thường được cài khi install, nhưng **không tự động upgrade hay delete** như resource thông thường khi upgrade/uninstall. CRD được đặt trong `templates/` hoặc được quản lý bởi chart/ứng dụng khác có thể có vòng đời khác.
-- Khi dùng **GitOps prune**, việc xóa một manifest khỏi Git có thể khiến controller GitOps đề nghị xóa tài nguyên đang quản lý. Nếu resource ấy là CRD, hậu quả có thể lan tới mọi CR.
-- Với **OLM/operator lifecycle manager** hoặc công cụ quản lý khác, việc gỡ Subscription/CSV/controller không đồng nghĩa CRD/CR/data cũng bị xóa theo cùng chính sách. Kiểm tra tài liệu installer.
+- With **Helm 3**, CRDs in a chart's `crds/` directory are normally installed during `install`, yet **are not automatically upgraded or deleted** like standard resources on upgrade/uninstall. CRDs placed under `templates/` or managed by another chart/app can follow different lifecycles.
+- With **GitOps pruning**, removing a manifest from Git can prompt the GitOps controller to delete the managed resource. If that resource is a CRD, the blast radius hits every CR.
+- With **OLM (Operator Lifecycle Manager)** or other lifecycle tools, uninstalling a Subscription/CSV/controller does not guarantee CRDs/CRs/data follow the same deletion policy. Consult the installer documentation.
 
-Nên phân tách **ownership CRD**, **ownership controller** và **ownership CR/data**. Quyền cập nhật controller không mặc nhiên bao gồm quyền xóa CRD.
+Separate **CRD ownership**, **controller ownership**, and **CR/data ownership**. Permission to update a controller should not implicitly include permission to delete its CRD.
 
-## 6. Finalizer và garbage collection: an toàn nhưng dễ bị kẹt
+## 6. Finalizers and Garbage Collection: Safe Yet Easy to Wedge
 
-Finalizer thường có dạng khóa tên miền, chẳng hạn:
+Finalizers typically look like domain-namespaced keys, such as:
 
 ```yaml
 metadata:
@@ -283,60 +283,60 @@ metadata:
     - cache.platform.example.com/finalizer
 ```
 
-Khi API Server nhận yêu cầu xóa CR có finalizer, nó ghi `metadata.deletionTimestamp` và giữ object ở trạng thái đang xóa cho đến khi **controller phụ trách** thực hiện cleanup rồi bỏ khóa. Cleanup có thể gồm ngừng ghi, tạo backup cuối, đóng kết nối, xóa hoặc giữ dịch vụ cloud theo policy.
+When the API Server receives a delete request for a CR carrying a finalizer, it sets `metadata.deletionTimestamp` and keeps the object in deleting state until the **responsible controller** finishes cleanup and removes the key. Cleanup can include halting writes, taking a final backup, closing connections, or deleting/retaining cloud services per policy.
 
-### 6.1. Nếu xóa controller trước thì sao?
+### 6.1. What If You Delete the Controller First?
 
-Nếu operator bị gỡ khi vẫn còn CR mang finalizer:
+If the operator is removed while CRs still carry finalizers:
 
-1. Người dùng yêu cầu xóa CR.
-2. API Server đánh dấu CR đang xóa.
-3. Không còn controller xử lý finalizer.
-4. CR có thể bị kẹt `Terminating`; một số thao tác xóa namespace/CRD liên quan cũng có thể bị đình trệ.
+1. A user requests CR deletion.
+2. The API Server marks the CR as deleting.
+3. No controller remains to process the finalizer.
+4. The CR gets stuck in `Terminating`; related namespace/CRD deletions can also stall.
 
-Điều này **không đồng nghĩa** nên xóa finalizer ngay. Finalizer có thể là chốt bảo vệ cuối cùng để tránh mất dữ liệu hoặc rò rỉ tài nguyên cloud. Trước khi gỡ thủ công, cần xác định tác vụ cleanup nào đã chạy, dữ liệu có cần giữ không, external resource nào còn và phương án backup/rollback.
+This **does not mean** you should delete the finalizer immediately. The finalizer may be the last safeguard against data loss or cloud resource leaks. Before manually removing it, determine which cleanup steps ran, whether data must be kept, what external resources remain, and what backup/rollback options exist.
 
-### 6.2. Xóa CR có thể kích hoạt xóa dữ liệu
+### 6.2. Deleting a CR Can Trigger Data Deletion
 
-Một operator database có thể coi việc xóa `DatabaseCluster` là lệnh xóa cả StatefulSet và PVC; operator khác giữ PVC hoặc tạo snapshot trước khi xóa. Với database managed ngoài cluster, operator có thể gọi API xóa instance. Không có một semantics retention chung do Kubernetes áp dụng cho mọi CRD.
+One database operator may treat deleting `DatabaseCluster` as a command to wipe both StatefulSets and PVCs; another keeps PVCs or takes a snapshot before deleting. For externally managed databases, the operator may invoke APIs to destroy the instance. Kubernetes enforces no universal retention semantics across CRDs.
 
-Nếu operator tạo StatefulSet, cần kiểm tra thêm `persistentVolumeClaimRetentionPolicy` (nếu workload hỗ trợ và có cấu hình), PVC có bị xóa trực tiếp bởi controller không, và `PersistentVolume.spec.persistentVolumeReclaimPolicy` của PV đang dùng. Với `Delete`, thao tác xóa PVC/PV có thể dẫn tới xóa volume thực trên backend theo provisioner; với `Retain`, PV/data có thể còn nhưng phải được quản lý, tái gắn và bảo vệ đúng cách.
+If the operator creates StatefulSets, also inspect `persistentVolumeClaimRetentionPolicy` (if supported and configured), whether the controller deletes PVCs directly, and `PersistentVolume.spec.persistentVolumeReclaimPolicy` on backing PVs. Under `Delete`, deleting a PVC/PV can trigger backend volume deletion via the provisioner; under `Retain`, PVs/data may survive yet still require manual tracking, reattachment, and protection.
 
-### 6.3. OwnerReferences và phạm vi garbage collection
+### 6.3. OwnerReferences and Garbage Collection Scope
 
-Kubernetes garbage collector có thể xóa các dependent object dựa trên `metadata.ownerReferences`. Nhưng ownerReference có quy tắc scope; không thể giả định CR namespaced có quyền “sở hữu” hợp lệ một tài nguyên cluster-scoped theo mọi cách. Ngoài ra, xóa với propagation `Foreground`, `Background` hoặc `Orphan` có tác động khác nhau; finalizer và controller vẫn có thể ảnh hưởng.
+The Kubernetes garbage collector can delete dependent objects based on `metadata.ownerReferences`. However, ownerReferences have scope rules; you cannot assume a namespaced CR can validly "own" a cluster-scoped resource in every scenario. Moreover, deleting with `Foreground`, `Background`, or `Orphan` propagation behaves differently, and finalizers/controllers still interact with it.
 
-**Quan trọng:** lựa chọn `--cascade=orphan` hoặc thao tác orphan một object không phải công thức chung bảo vệ dữ liệu. Nó có thể chỉ thay đổi garbage collection trong Kubernetes, trong khi operator vẫn có logic cleanup cloud resource riêng. Cần kiểm tra hành vi thật của implementation.
+**Important:** `--cascade=orphan` or orphaning an object is not a universal data-protection shield. It may affect only Kubernetes garbage collection while the operator still executes its own cloud-resource cleanup logic. Always verify actual implementation behavior.
 
-### 6.4. Quan sát finalizer và chủ sở hữu
+### 6.4. Inspecting Finalizers and Owners
 
 ```bash
-# Điều chỉnh kind/name/namespace đúng cluster
+# Adjust kind/name/namespace for your cluster
 kubectl get cachecluster shop-cache -n shop -o yaml
 kubectl describe cachecluster shop-cache -n shop
 
-# Các đối tượng phía dưới mà operator có thể quản lý
+# Underlying objects the operator might manage
 kubectl get statefulset,deployments,services,pvc -n shop
 kubectl get pv
 kubectl get events -n shop --sort-by=.metadata.creationTimestamp
 ```
 
-Đọc `metadata.finalizers`, `deletionTimestamp`, `ownerReferences`, label selector và Event. Từ PVC tìm PV rồi kiểm tra reclaim policy/storageClass; từ controller log xác định cleanup đã làm tới đâu. Không gỡ finalizer hoặc xóa PVC trên production khi chưa có bằng chứng.
+Read `metadata.finalizers`, `deletionTimestamp`, `ownerReferences`, label selectors, and Events. Follow PVCs to PVs to inspect reclaim policies and StorageClasses; check controller logs to see how far cleanup progressed. Never remove finalizers or delete PVCs in production without evidence.
 
-## 7. Nâng cấp version CRD: served, storage và dữ liệu đang lưu
+## 7. Upgrading CRD Versions: Served, Storage, and Stored Data
 
-Một CRD có thể khai báo nhiều phiên bản API, chẳng hạn `v1alpha1` và `v1beta1`. Đây là hai cách trình bày của **cùng loại custom resource**, không phải hai tập dữ liệu độc lập.
+A CRD can declare multiple API versions, such as `v1alpha1` and `v1beta1`. These are two representations of **the same custom resource type**, not two independent datasets.
 
-### 7.1. `served` khác `storage`
+### 7.1. `served` vs. `storage`
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `spec.versions[].served: true` | API Server nhận request đọc/ghi bằng version đó. |
-| `spec.versions[].storage: true` | Version mà API Server sử dụng làm dạng lưu trữ mục tiêu cho object mới/cập nhật; đúng một version phải được đánh dấu storage trong spec. |
-| `status.storedVersions[]` | Các version có thể vẫn đang tồn tại trong dữ liệu lưu trữ. |
-| `spec.conversion.strategy` | Cách chuyển đổi CR giữa các version; `None` hoặc `Webhook`. |
+| `spec.versions[].served: true` | API Server accepts read/write requests at this version. |
+| `spec.versions[].storage: true` | Target version the API Server uses to persist new/updated objects; exactly one version must be marked storage in spec. |
+| `status.storedVersions[]` | Versions that may still exist in persisted storage data. |
+| `spec.conversion.strategy` | How CRs convert across versions; `None` or `Webhook`. |
 
-Ví dụ hai version được phục vụ, version mới được chọn làm storage:
+Example serving two versions, with the newer version selected for storage:
 
 ```yaml
 spec:
@@ -367,95 +367,95 @@ spec:
                   type: integer
 ```
 
-Đây là **đoạn minh họa**, không phải CRD hoàn chỉnh để `kubectl apply`. Khi đổi `storage` sang version mới, Kubernetes **không tự viết lại toàn bộ object cũ ngay lập tức**. Có thể vẫn còn object ở representation cũ cho đến khi chúng được cập nhật/migrate. Vì vậy, không thể chỉ nhìn `storage: true` rồi xóa ngay version cũ khỏi CRD.
+This is an **illustrative snippet**, not a complete CRD for `kubectl apply`. Switching `storage` to the new version **does not immediately rewrite all legacy objects**. Objects may remain stored in the old representation until updated or migrated. Therefore, never look solely at `storage: true` and immediately remove the old version from the CRD.
 
-### 7.2. Conversion webhook và bẫy phụ thuộc ngược
+### 7.2. Conversion Webhooks and the Reverse-Dependency Trap
 
-Khi schema phiên bản mới khác phiên bản cũ, operator có thể dùng conversion webhook để chuyển đổi chính xác. API Server có thể cần gọi webhook khi client yêu cầu một served version khác dạng object đang lưu.
+When the new version's schema differs from the old version, the operator may use a conversion webhook for accurate translation. The API Server may invoke that webhook whenever a client requests a served version differing from how an object is stored.
 
-Nếu xóa Deployment/Service/Secret phục vụ webhook **trước** khi migrate object và cập nhật CRD, những request cần conversion có thể lỗi. Điều này làm tình huống tháo gỡ phức tạp: operator có thể vừa là chủ nhân của dữ liệu, vừa là dịch vụ cần thiết để **đọc dữ liệu cũ**.
+If you delete the Deployment/Service/Secret backing the webhook **before** migrating objects and updating the CRD, requests needing conversion can fail. This complicates teardown: the operator may simultaneously own the data and serve as the mechanism required to **read legacy data**.
 
-Nếu chọn `conversion.strategy: None`, API Server không tự hiểu phép biến đổi ngữ nghĩa giữa hai schema; không dùng `None` khi cần chuyển tên, cấu trúc hoặc ý nghĩa field mà không có kế hoạch migration.
+When choosing `conversion.strategy: None`, the API Server does not understand semantic transformations between schemas; never use `None` when field names, structures, or meanings change without a verified migration plan.
 
-### 7.3. Migrate storage version theo trình tự
+### 7.3. Migrating Storage Versions in Order
 
-Một lộ trình khái niệm khi nâng `v1alpha1 → v1beta1`:
+Conceptual roadmap when upgrading `v1alpha1 → v1beta1`:
 
-1. **Inventory:** xác nhận CRD, số lượng CR ở mọi namespace, những version đang served/stored và dữ liệu liên quan.
-2. **Backup:** lưu CRD/CR manifests, config/controller version, dữ liệu phụ thuộc và bản khôi phục thử được.
-3. **Chuẩn bị version mới:** schema, conversion webhook, RBAC, controller image và chiến lược tương thích cả object cũ/mới.
-4. **Phục vụ song song:** trong giai đoạn chuyển tiếp, giữ version cũ được phục vụ khi client còn dùng; chỉ chuyển storage sau khi controller/webhook đủ khả năng.
-5. **Migration thực sự:** dùng quy trình lưu trữ/migration được Kubernetes và operator hỗ trợ để **ghi lại các object cũ vào storage version mới**, có kiểm chứng; không giả định `kubectl get -o yaml` đã migrate vì chỉ là bản hiển thị từ API.
-6. **Xác minh stored versions:** kiểm tra đối tượng cũ đã được migrate, client/webhook không cần version cũ và `status.storedVersions` được cập nhật bằng quy trình phù hợp.
-7. **Ngừng served version cũ:** chỉ sau khi đủ bằng chứng và các workload dùng API cũ đã nâng cấp; kiểm tra requests, logs và khả năng rollback.
+1. **Inventory:** confirm the CRD, CR counts across all namespaces, currently served/stored versions, and related data.
+2. **Back up:** save CRD/CR manifests, controller config/versions, dependent data, and a tested restore.
+3. **Prepare new version:** schemas, conversion webhook, RBAC, controller image, and compatibility with both old and new objects.
+4. **Serve concurrently:** during transition, keep the old version served while clients still use it; switch storage only once controllers/webhooks can handle it.
+5. **Perform real migration:** use Kubernetes/operator-supported storage migration workflows to **rewrite legacy objects into the new storage version** with verification; never assume `kubectl get -o yaml` migrated anything, as it only displays the API-converted view.
+6. **Verify stored versions:** confirm old objects are migrated, clients/webhooks no longer need the old version, and `status.storedVersions` updates through proper workflows.
+7. **Sunset old served version:** only after sufficient evidence and upgrading legacy clients; monitor requests, logs, and rollback readiness.
 
-Tránh chỉnh trực tiếp `status.storedVersions` chỉ để “làm trạng thái đẹp” trước khi rewrite object. Nếu xóa version cũ khỏi schema/served khi dữ liệu chưa được migrate, có nguy cơ không đọc hoặc chuyển đổi được dữ liệu còn lưu.
+Avoid editing `status.storedVersions` directly just to "tidy up status" before rewriting objects. Dropping an old version from schema/served while unmigrated data remains risks making stored objects unreadable or unconvertible.
 
-### 7.4. Những thay đổi schema có thể phá compatibility
+### 7.4. Schema Changes That Can Break Compatibility
 
-| Thay đổi | Rủi ro | Kiểm tra |
+| Change | Risk | Verification |
 | --- | --- | --- |
-| Thêm field `required` | Object cũ thiếu field có thể gặp lỗi khi update. | Inventory CR hiện có, defaulting/migration, thử server-side validation. |
-| Giảm miền giá trị (enum/min/max) | Dữ liệu tồn tại không còn phù hợp schema mới. | Chạy thử trên bản sao, chuẩn bị dữ liệu chuyển đổi. |
-| Đổi tên field/ý nghĩa field | Không chỉ là lỗi cú pháp; controller có thể hiểu sai trạng thái mong muốn. | Conversion logic có test với object cũ và mới. |
-| Đổi `storage` version | Object cũ có thể vẫn được lưu dưới version cũ. | Migration và `status.storedVersions`. |
-| Tắt `served` version cũ | Client/GitOps/operator cũ gọi API version đó có thể lỗi. | Thống kê API usage, nâng client trước. |
-| Xóa webhook/CA/Service quá sớm | Request conversion/admission thất bại. | Health endpoint, cert, logs, kiểm tra dependency trước xóa. |
-| Đổi scope hoặc tên resource | Không tương đương “rename” an toàn; có thể cần API/data migration lớn. | Thiết kế migration cấp ứng dụng, backup và phương án cutover. |
+| Adding a `required` field | Existing objects missing the field fail updates. | Inventory existing CRs, test defaulting/migration, server-side validation. |
+| Narrowing value ranges (enum/min/max) | Existing data no longer conforms to new schema. | Dry-run on copies, prepare data transformations. |
+| Renaming fields/changing semantics | More than syntax; controller may misinterpret desired state. | Test conversion logic against both old and new objects. |
+| Switching `storage` version | Legacy objects may stay persisted in old version. | Migration and `status.storedVersions`. |
+| Setting `served: false` on old version | Legacy clients/GitOps/operators calling that version fail. | Audit API usage, upgrade clients first. |
+| Deleting webhook/CA/Service too early | Conversion/admission requests fail. | Check health endpoints, certs, logs, dependencies before removal. |
+| Changing scope or resource name | Not a safe "rename"; may require major API/data migration. | Design app-level migration, backups, and cutover plan. |
 
-## 8. RBAC và bảo mật khi mở rộng Kubernetes
+## 8. RBAC and Security When Extending Kubernetes
 
-CRD là **đăng ký API ở phạm vi cluster**. Quyền tạo CRD thường có phạm vi rất rộng. CR cụ thể có thể chứa endpoint nội bộ, policy hoặc thông tin nhạy cảm trong `spec/status`; một số operator còn quản lý Secret, IAM role và tài nguyên cloud.
+A CRD is a **cluster-scoped API registration**. Permission to create CRDs carries broad impact. Specific CRs can hold internal endpoints, policies, or sensitive configs in `spec/status`; some operators also manage Secrets, IAM roles, and cloud resources.
 
-Các nguyên tắc:
+Principles:
 
-- Cấp quyền **create/update/delete CRD** cho ít danh tính quản trị; tách khỏi quyền chỉnh CR của đội ứng dụng.
-- Với CR namespaced, giới hạn quyền bằng Role/RoleBinding khi có thể; với CR cluster-scoped, dùng ClusterRole có kiểm soát.
-- Controller chỉ được cấp những quyền cần để watch CR và reconcile đúng resource, namespace, Secret, PVC hoặc API ngoài.
-- Audit thao tác xóa CRD/CR và cập nhật schema; ghi actor, timestamp, revision, plan/approval.
-- Dùng admission/policy để ngăn xóa CRD production mà chưa có phê duyệt, nhưng bảo đảm webhook vẫn có thể phục vụ ngay cả khi thành phần phụ đang được nâng cấp.
-- Bảo vệ backup/export CR vì chúng có thể chứa tên hệ thống, token/endpoint hoặc dữ liệu nhạy cảm; không đẩy tùy tiện vào log hoặc repository công khai.
+- Restrict **create/update/delete CRD** rights to minimal admin identities; separate them from app-team CR editing permissions.
+- For namespaced CRs, constrain access with Role/RoleBinding whenever possible; for cluster-scoped CRs, use ClusterRoles carefully.
+- Grant controllers only the permissions needed to watch CRs and reconcile specific resources, namespaces, Secrets, PVCs, or external APIs.
+- Audit CRD/CR deletions and schema updates; record actor, timestamp, revision, and approval/plan.
+- Use admission/policy controls to block unapproved production CRD deletions, while ensuring webhooks remain available even as supporting components upgrade.
+- Protect CR backups/exports since they may hold system names, tokens/endpoints, or sensitive data; never paste them casually into tickets or public repos.
 
-Ví dụ một tài khoản có quyền `delete customresourcedefinitions` có thể xóa API của **mọi namespace**. Quyền ấy không nên tự động cấp cho pipeline deploy ứng dụng chỉ cần cập nhật một CR `CacheCluster`.
+For example, an account holding `delete customresourcedefinitions` can wipe an API across **every namespace**. Such power should never be handed automatically to an app deployment pipeline that only updates a `CacheCluster` CR.
 
-## 9. Preflight bắt buộc trước khi gỡ extension
+## 9. Mandatory Preflight Before Removing an Extension
 
-Trước khi làm thay đổi phá hủy, kiểm tra theo thứ tự **phạm vi → tài nguyên → dữ liệu → phụ thuộc → khả năng khôi phục**.
+Before any destructive change, inspect in order: **scope → resources → data → dependencies → recoverability**.
 
-### 9.1. Liệt kê toàn bộ CRD và CR đang dùng
+### 9.1. Inventory All Active CRDs and CRs
 
 ```bash
-# Ví dụ cho API platform.example.com
+# Example for platform.example.com API
 kubectl get crd cacheclusters.platform.example.com -o yaml
 kubectl get cacheclusters.platform.example.com -A -o wide
 kubectl api-resources --api-group=platform.example.com
 
-# Kiểm tra các tài nguyên mà operator có thể tạo
+# Inspect resources the operator might have created
 kubectl get deployments,statefulsets,daemonsets,services,pvc -A
 kubectl get pv
 
-# Kiểm tra webhook/API extension có liên quan
+# Inspect related webhooks/API extensions
 kubectl get validatingwebhookconfigurations
 kubectl get mutatingwebhookconfigurations
 kubectl get apiservices
 ```
 
-Không dựa duy nhất vào `kubectl get all`: lệnh này **không bao phủ** tất cả kind, đặc biệt CRD/CR, PVC, Secret, RBAC, webhook và nhiều extension. Nếu operator hỗ trợ nhiều CRD, cần inventory **từng CRD** và mọi namespace.
+Do not rely solely on `kubectl get all`: it **omits** many kinds, notably CRDs/CRs, PVCs, Secrets, RBAC, webhooks, and extensions. If an operator installs multiple CRDs, inventory **every CRD** across every namespace.
 
-Khi CRD `scope: Cluster`, các CR không nằm trong namespace; `-A` không tạo thêm phạm vi áp dụng. Đọc `spec.scope` để dùng lệnh/backup đúng.
+When a CRD has `scope: Cluster`, CRs do not live inside namespaces; `-A` adds no extra namespace scoping. Read `spec.scope` to craft accurate commands and backups.
 
-### 9.2. Đọc metadata và policy tại dữ liệu thật
+### 9.2. Inspect Metadata and Policies on Live Data
 
-Với mỗi CR:
+For every CR:
 
-- `metadata.finalizers`, `deletionTimestamp` và `ownerReferences`;
-- `spec` và `status.conditions`, gồm `observedGeneration` nếu operator hỗ trợ;
-- child Deployment/StatefulSet/Service/Secret/PVC, label và ownerReferences;
-- `PersistentVolume.spec.persistentVolumeReclaimPolicy`, StorageClass, snapshot và backup status;
-- tài nguyên external do operator quản lý, cùng chính sách retain/delete và billing;
-- dữ liệu nhạy cảm/credential để restore hoặc adopt vào controller mới.
+- `metadata.finalizers`, `deletionTimestamp`, and `ownerReferences`;
+- `spec` and `status.conditions`, including `observedGeneration` if supported;
+- child Deployments/StatefulSets/Services/Secrets/PVCs, labels, and ownerReferences;
+- `PersistentVolume.spec.persistentVolumeReclaimPolicy`, StorageClass, snapshots, and backup status;
+- operator-managed external resources, along with retain/delete policies and billing;
+- sensitive data/credentials needed to restore or adopt into a new controller.
 
-Ví dụ:
+Example:
 
 ```bash
 kubectl get cachecluster shop-cache -n shop -o yaml
@@ -465,273 +465,275 @@ kubectl get volumesnapshot -A
 kubectl get events -n shop --sort-by=.metadata.creationTimestamp
 ```
 
-`VolumeSnapshot` chỉ dùng khi cluster có CRD và CSI snapshot controller tương ứng. Nếu API không có resource này, lệnh báo lỗi; kiểm tra backup system thực tế thay vì suy ra không có backup.
+`VolumeSnapshot` works only if the cluster has the matching CRDs and CSI snapshot controller installed. If the API lacks that resource, the command errors; inspect the actual backup system rather than assuming no backups exist.
 
-### 9.3. Phân tích phụ thuộc gỡ bỏ
+### 9.3. Analyze Removal Dependencies
 
 ```mermaid
 flowchart TD
-    CR["CR còn được lưu"] --> FIN["Có finalizer?"]
-    FIN --> CTRL["Controller phải còn đủ khả năng cleanup"]
-    CR --> CONV["Cần conversion webhook để đọc/migrate?"]
-    CONV --> WH["Webhook + Service + TLS phải còn"]
-    CR --> OBJ["Có PVC/PV/cloud database/bucket?"]
-    OBJ --> BACK["Backup, retention, phương án restore/adopt"]
-    BACK --> DEC{"Giữ dữ liệu hay xóa dữ liệu?"}
-    DEC -->|"Giữ"| RET["Orphan/Retain/migration theo runbook"]
-    DEC -->|"Xóa có phê duyệt"| CLEAN["Cleanup + audit + verify"]
+    CR["CRs still stored"] --> FIN["Any finalizers?"]
+    FIN --> CTRL["Controller must remain able to clean up"]
+    CR --> CONV["Need conversion webhook to read/migrate?"]
+    CONV --> WH["Webhook + Service + TLS must stay up"]
+    CR --> OBJ["Any PVCs/PVs/cloud databases/buckets?"]
+    OBJ --> BACK["Backups, retention, restore/adopt plan"]
+    BACK --> DEC{"Retain data or delete data?"}
+    DEC -->|"Retain"| RET["Orphan/Retain/migrate per runbook"]
+    DEC -->|"Approved deletion"| CLEAN["Cleanup + audit + verify"]
 ```
 
-Đặt câu hỏi “có thể gỡ controller chưa?” **sau** khi xác minh finalizer, conversion và retention. Nếu điều kiện retention chưa được chứng minh, mặc định **dừng thao tác phá hủy**.
+Ask "can we remove the controller yet?" **after** verifying finalizers, conversion, and retention. Until retention requirements are proven, default to **halting destructive actions**.
 
-## 10. Runbook gỡ phần mở rộng theo hai mục tiêu
+## 10. Extension Removal Runbooks for Two Goals
 
-Không có một lệnh `kubectl delete` chung bảo đảm an toàn cho mọi operator. Dưới đây là **khung ra quyết định**; thao tác cụ thể phải theo tài liệu của extension và chính sách tổ chức.
+No single `kubectl delete` command is universally safe across all operators. Below is a **decision framework**; exact steps must follow the extension's documentation and organizational policy.
 
-### Phương án A: Gỡ controller nhưng giữ CR và dữ liệu để chuyển giao
+### Path A: Remove Controller While Retaining CRs and Data for Handoff
 
-Mục tiêu: thay operator cũ bằng bản mới/nhà cung cấp khác mà **không xóa dữ liệu**.
+Goal: replace an old operator with a new version/vendor **without deleting data**.
 
-1. **Đóng băng thay đổi:** thông báo maintenance, tạm ngừng GitOps prune ngoài ý muốn, dừng automation có thể xóa hoặc tạo lại CRD.
-2. **Inventory và backup:** lưu schema CRD, tất cả CR, controller configuration, Secret/PKI cần thiết; backup PVC/DB/external resource bằng công cụ phù hợp và kiểm tra restore.
-3. **Xác định mô hình sở hữu:** operator mới có thể adopt child resources không? Có tương thích CRD schema, finalizer, ownerReferences và API version không?
-4. **Giải quyết version migration:** nếu cần conversion webhook của operator cũ để đọc CR, giữ nó còn hoạt động cho tới khi object đã migrate và được xác nhận.
-5. **Chuyển giao reconciliation có kiểm soát:** không để **hai controller đồng thời** quản lý cùng resource khi chưa có cơ chế leader/ownership rõ; tránh trường hợp một bên sửa tài nguyên và bên kia sửa lại liên tục.
-6. **Chỉ gỡ controller cũ sau khi** operator mới hoặc quy trình thay thế đã nhận quyền sở hữu một cách được hỗ trợ. Không xóa CRD/CR nếu cần giữ trạng thái API.
-7. **Kiểm tra end-to-end:** CR còn đủ, controller mới hội tụ, Pod/Service/EndpointSlice và dữ liệu hoạt động, backup tiếp tục chạy, external resources không bị nhân bản.
+1. **Freeze changes:** announce maintenance, pause unintended GitOps pruning, halt automation that could delete or recreate CRDs.
+2. **Inventory and back up:** save CRD schemas, all CRs, controller config, needed Secrets/PKI; back up PVCs/DBs/external resources using proper tools and test restore.
+3. **Clarify ownership model:** can the new operator adopt child resources? Is it compatible with CRD schemas, finalizers, ownerReferences, and API versions?
+4. **Resolve version migration:** if the old operator's conversion webhook is needed to read CRs, keep it running until objects are migrated and verified.
+5. **Hand over reconciliation cleanly:** never run **two controllers concurrently** managing the same resources without clear leader/ownership controls; avoid them endlessly fighting over edits.
+6. **Remove the old controller only after** the new operator or replacement workflow has assumed ownership in a supported manner. Do not delete CRDs/CRs if API state must be kept.
+7. **Verify end-to-end:** all CRs remain intact, the new controller converges, Pods/Services/EndpointSlices and data operate cleanly, backups continue, and external resources were not duplicated.
 
-Nếu không tồn tại cơ chế chuyển giao được vendor hỗ trợ, cần kế hoạch migration có downtime/restore test riêng; không cố “adopt” StatefulSet/PVC bằng cách tự sửa ownerReferences/finalizers mà chưa kiểm chứng tác động.
+If no vendor-supported handoff exists, plan a dedicated downtime/restore migration; never manually hack ownerReferences/finalizers to "adopt" StatefulSets/PVCs without verifying impact.
 
-### Phương án B: Gỡ hoàn toàn, chấp nhận xóa dữ liệu theo chính sách
+### Path B: Complete Removal, Accepting Policy-Approved Data Deletion
 
-Mục tiêu: kết thúc dịch vụ, xóa CR/workload/external resource và có bằng chứng dữ liệu đã được xử lý đúng retention.
+Goal: decommission the service, remove CRs/workloads/external resources, and verify data was handled per retention policy.
 
-1. **Phê duyệt phạm vi xóa:** namespace, mọi CR của CRD, owner dữ liệu và thời hạn retention/tuân thủ. Với CRD cluster-scoped, việc gỡ có thể ảnh hưởng toàn tổ chức.
-2. **Tạo và kiểm tra backup cuối:** snapshot PVC **không đủ** nếu cần transaction-consistent DB; bảo đảm external backup, metadata và secret/KMS theo runbook.
-3. **Ngừng nhận ghi/traffic:** drain ứng dụng theo phương án có kiểm soát, tránh update CR trong lúc cleanup.
-4. **Đảm bảo controller, webhook và finalizer handler còn chạy:** quan sát log/health; quyết định xóa CR cụ thể trong phạm vi đã phê duyệt.
-5. **Đợi cleanup hoàn tất:** xác minh CR biến mất, finalizer được xử lý, StatefulSet/PVC/PV/external resource đúng policy; không chỉ nhìn Pod `Terminating`.
-6. **Kiểm tra CRD không còn CR cần bảo tồn:** chỉ sau đó mới cân nhắc xóa CRD và component controller/webhook theo hướng dẫn installer.
-7. **Kiểm chứng hậu gỡ:** không còn reconcile tạo lại resource, không có backup/tài nguyên cloud bị xóa nhầm hoặc mồ côi ngoài kế hoạch, audit và billing đã đối soát.
+1. **Approve deletion scope:** namespaces, every CR of the CRD, data owners, and retention/compliance windows. For cluster-scoped CRDs, removal can impact the whole organization.
+2. **Take and verify final backups:** PVC snapshots **are insufficient** if transaction-consistent DB backups are needed; secure external backups, metadata, and Secrets/KMS per runbook.
+3. **Stop writes/traffic:** drain applications in a controlled manner; avoid CR updates during cleanup.
+4. **Keep controller, webhooks, and finalizer handlers running:** monitor logs/health; delete only approved CRs.
+5. **Wait for cleanup completion:** confirm CRs disappear, finalizers clear, and StatefulSets/PVCs/PVs/external resources match policy; do not watch only Pod `Terminating`.
+6. **Verify no protected CRs remain on the CRD:** only then consider deleting the CRD and controller/webhook components per installer docs.
+7. **Post-removal verification:** no reconciles recreating resources, no accidental deletion or unplanned orphaning of backups/cloud assets, and audits/billing reconciled.
 
-Thứ tự gỡ có thể được operator cụ thể hướng dẫn khác đi, chẳng hạn chuyển retention mode hoặc bỏ binding trước khi delete CR. **Luôn ưu tiên deletion contract của chính operator**; khung này không cấp quyền để xóa dữ liệu không được phê duyệt.
+Specific operators may specify different removal orders, such as switching retention mode or unbinding before deleting CRs. **Always prioritize the operator's deletion contract**; this framework does not authorize deleting unapproved data.
 
-### 10.1. Vì sao không được xóa CRD đầu tiên?
+### 10.1. Why Must You Never Delete the CRD First?
 
-Xóa CRD trước khi inventory/backup làm mất những object CR cần dùng để:
+Deleting the CRD before inventory/backup destroys the CR objects needed to:
 
-- Biết tổng số database/cluster/backup đang tồn tại.
-- Đọc `spec`, retention policy và danh tính external resource.
-- Cho operator xử lý finalizer và hoàn tất cleanup theo một trình tự quan sát được.
-- Migration sang API version/operator mới.
-- Khôi phục các object từ backup đã kiểm thử.
+- Know how many databases/clusters/backups exist.
+- Read `spec`, retention policies, and external resource identities.
+- Let the operator process finalizers and complete cleanup in an observable order.
+- Migrate to a new API version or operator.
+- Restore objects from verified backups.
 
-Thêm nữa, việc xóa CRD khi conversion webhook hỏng hoặc CR đang terminating có thể gây khó khăn trong xử lý, không phải lối tắt đáng tin cậy.
+Furthermore, deleting a CRD while a conversion webhook is broken or CRs are terminating creates operational headaches rather than a reliable shortcut.
 
-## 11. Backup và phục hồi CRD: phải lưu những gì?
+## 11. Backing Up and Restoring CRDs: What Must Be Saved?
 
-### 11.1. Định nghĩa và object chỉ là phần đầu
+### 11.1. Definitions and Objects Are Only the Beginning
 
-Một bộ backup extension cần ít nhất:
+A complete extension backup covers at least:
 
-| Nhóm | Nội dung | Mục đích phục hồi |
+| Category | Contents | Recovery Purpose |
 | --- | --- | --- |
-| CRD schema | `group/names/scope/versions/schema/subresources/conversion` và manifest nguồn. | Tạo lại API cùng kiểu dữ liệu tương thích. |
-| CR objects | `metadata` cần thiết, `spec`, trường liên quan đến versioning và quan hệ dữ liệu; status theo nhu cầu forensic. | Tái dựng trạng thái mong muốn. |
-| Operator/controller | Image digest, Helm chart/version/values, config, RBAC, leader election settings. | Reconcile đúng phiên bản/semantics. |
-| Webhook + CA/TLS | Service, cert, CA bundle, conversion/admission config và endpoint. | Đọc object cũ, conversion và validation khi restore. |
-| Workload/Kubernetes metadata | StatefulSet, PVC/PV, Secret/ConfigMap, Service, RBAC, NetworkPolicy. | Khôi phục ứng dụng và quan hệ phụ thuộc. |
-| Application data | Database backup, WAL/PITR, PVC backup/snapshot, object store và queue. | Phục hồi dữ liệu thật, không chỉ YAML. |
-| External resource | Cloud IDs, KMS keys, DNS, IAM, credential, backup location. | Khôi phục/adopt tài nguyên bên ngoài cluster. |
-| Runbook/audit | Version compatibility, thứ tự khôi phục, checksum và kết quả diễn tập. | Đưa dịch vụ về trạng thái chạy được, theo đúng RPO/RTO. |
+| CRD schema | `group/names/scope/versions/schema/subresources/conversion` and source manifests. | Recreate API with compatible data types. |
+| CR objects | Essential `metadata`, `spec`, versioning fields, and data relations; `status` for forensics if needed. | Reconstruct desired state. |
+| Operator/controller | Image digest, Helm chart/version/values, config, RBAC, leader election settings. | Reconcile with matching semantics/version. |
+| Webhooks + CA/TLS | Service, certs, CA bundle, conversion/admission configs, and endpoints. | Read legacy objects, convert, and validate on restore. |
+| Workload/Kubernetes metadata | StatefulSets, PVCs/PVs, Secrets/ConfigMaps, Services, RBAC, NetworkPolicies. | Restore apps and dependency wiring. |
+| Application data | Database backups, WAL/PITR, PVC backups/snapshots, object stores, queues. | Recover real data, not just YAML. |
+| External resources | Cloud IDs, KMS keys, DNS, IAM, credentials, backup locations. | Restore/adopt off-cluster assets. |
+| Runbook/audit | Version compatibility, restore sequence, checksums, and drill results. | Bring service back within RPO/RTO. |
 
-**Không** sao chép một file YAML chưa kiểm chứng rồi tuyên bố backup hoàn chỉnh. Export CR qua `kubectl get -o yaml` có thể chứa metadata do server sinh ra như `resourceVersion`, `uid`, `managedFields`, `status`; các trường này **không nên được áp dụng lại một cách máy móc** sang cluster mới. Cần dùng công cụ backup/migration hiểu Kubernetes metadata và có cơ chế bảo vệ dữ liệu nhạy cảm.
+**Never** copy an unverified YAML dump and declare backups done. CR exports via `kubectl get -o yaml` include server-generated metadata such as `resourceVersion`, `uid`, `managedFields`, and `status`; these fields **should not be blindly re-applied** into a new cluster. Use backup/migration tools that understand Kubernetes metadata and protect sensitive data.
 
-### 11.2. Lệnh export để kiểm kê, không phải backup production đầy đủ
+### 11.2. Export Commands for Inventory, Not Full Production Backups
 
 ```bash
-# Ví dụ: chạy trong môi trường được cấp quyền và lưu đầu ra vào nơi bảo mật
+# Example: run in an authorized environment and store output securely
 kubectl get crd cacheclusters.platform.example.com -o yaml
 kubectl get cacheclusters.platform.example.com -A -o yaml
 
-# Tập tài nguyên khác cần được kiểm kê/backup riêng
+# Other resource sets requiring separate inventory/backup
 kubectl get pv -o yaml
 kubectl get statefulsets,pvc -A -o yaml
 ```
 
-Lệnh chỉ đưa nội dung ra stdout; hệ thống backup cần lưu ở nơi mã hóa, phân quyền, có chính sách retention và bằng chứng có thể restore. CRD/CR có thể chứa các trường cấu hình nhạy cảm, nên tránh copy trực tiếp vào ticket công khai. Xóa CRD rồi khôi phục từ export cũng có nguy cơ thiếu dữ liệu runtime, CR UID/ownerReferences và trạng thái ngoài cluster.
+These commands only write to stdout; production backup systems must encrypt outputs, restrict access, enforce retention, and prove restorability. CRDs/CRs can contain sensitive configuration fields, so avoid pasting them into public tickets. Deleting a CRD and re-applying exports also risks losing runtime metadata, CR UIDs/ownerReferences, and off-cluster state alignment.
 
-### 11.3. Etcd snapshot có cứu được CRD và CR không?
+### 11.3. Can an Etcd Snapshot Save CRDs and CRs?
 
-Snapshot trạng thái etcd **có thể** chứa dữ liệu API CRD và CR được lưu trong etcd tại mốc chụp, nhưng phục hồi etcd là thao tác control plane lớn với yêu cầu topology/version/quorum/PKI cụ thể. Nó không tự khôi phục bytes của PVC bình thường hay external cloud resources; không nên dùng restore etcd như cách rollback thường ngày chỉ cho một CRD bị xóa.
+An etcd snapshot **can** contain CRD and CR API objects persisted in etcd at snapshot time, yet restoring etcd is a major control-plane operation with strict topology, version, quorum, and PKI requirements. It does not restore standard PVC bytes or external cloud resources; never treat etcd restore as a routine rollback for a single deleted CRD.
 
-Nếu chỉ cần phục hồi CRD/CR, ưu tiên cơ chế backup/restore resource cấp ứng dụng được hỗ trợ với thứ tự CRD → webhook/controller → CR và kiểm chứng external data. Phải cân nhắc nguy cơ **operator tạo resource trùng** khi CR được áp lại nhưng cloud database cũ còn tồn tại.
+To recover CRDs/CRs alone, prefer supported application-level backup/restore mechanisms ordered CRD → webhooks/controller → CRs, while verifying external data. Account for the risk of **the operator creating duplicate resources** if CRs are re-applied while old cloud databases still exist.
 
-### 11.4. Thử restore trước khi gỡ
+### 11.4. Test Restore Before Removal
 
-Diễn tập nên chứng minh:
+A rehearsal should prove:
 
-1. Cluster thử có version Kubernetes/CRD/controller phù hợp và network/storage hoạt động.
-2. Restore schema cùng các version cần thiết trước khi restore CR.
-3. Conversion webhook và admission không chặn việc đọc/áp object cũ.
-4. CR được controller mới/đúng phiên bản xử lý; không vô tình tạo external resource trùng hoặc xóa bản đang chạy.
-5. Data volume/database được khôi phục từ backup nhất quán, có Secret/credential/KMS.
-6. Service, EndpointSlice, Ingress/Gateway và DNS được xác minh theo môi trường; không gửi nhầm traffic hoặc email/payment sang production.
-7. Thời gian phục hồi và mức mất dữ liệu đo được đáp ứng RTO/RPO.
+1. The test cluster has compatible Kubernetes/CRD/controller versions and working networking/storage.
+2. Schemas and required versions are restored prior to CRs.
+3. Conversion webhooks and admission do not reject reading/applying legacy objects.
+4. The new/matching controller processes CRs without duplicating external resources or wiping live instances.
+5. Data volumes/databases restore from consistent backups alongside Secrets/credentials/KMS.
+6. Services, EndpointSlices, Ingress/Gateway, and DNS are verified for the test environment—never leaking traffic, emails, or payments to production.
+7. Measured recovery time and data loss satisfy RTO/RPO.
 
-## 12. Chẩn đoán các sự cố vòng đời phổ biến
+## 12. Diagnosing Common Lifecycle Failures
 
-### 12.1. CRD tồn tại nhưng CR không reconcile
+### 12.1. CRD Exists Yet CRs Do Not Reconcile
 
-**Dấu hiệu:** `kubectl get crd` cho thấy `Established=True`, tạo CR thành công, nhưng không có StatefulSet/PVC.
+**Symptom:** `kubectl get crd` shows `Established=True`, CR creation succeeds, yet no StatefulSet/PVC appears.
 
-**Giả thuyết:** Không có controller, controller crash, không watch namespace/CR version, RBAC `Forbidden`, leader election lỗi, schema/field không được controller hiểu hoặc external API không truy cập được.
+**Hypotheses:** No controller installed, controller crashing, not watching the CR's namespace/version, RBAC `Forbidden`, broken leader election, schema/fields misunderstood by controller, or external API unreachable.
 
-**Điều tra:** Kiểm tra operator Deployment/Pod logs, ServiceAccount/RBAC, CR conditions/Events, namespace watch config và kết nối API. Nhớ rằng CRD tự nó **không** làm reconcile.
+**Investigation:** Check operator Deployment/Pod logs, ServiceAccount/RBAC, CR conditions/Events, namespace watch flags, and API connectivity. Remember CRDs themselves **do not** reconcile.
 
-### 12.2. CR kẹt `Terminating` sau uninstall operator
+### 12.2. CR Stuck `Terminating` After Uninstalling Operator
 
-**Dấu hiệu:** CR có `deletionTimestamp` và `finalizers`, controller Pod đã bị gỡ.
+**Symptom:** CR has `deletionTimestamp` and `finalizers`, while the controller Pod has been removed.
 
-**Giả thuyết:** Không còn process có quyền hoàn tất finalizer, webhook đang lỗi hoặc external cleanup bị mắc.
+**Hypotheses:** No process left with authority to clear finalizers, broken webhooks, or blocked external cleanup.
 
-**Điều tra:** Xác định finalizer do ai sở hữu, xem backup, PVC/PV, cloud IDs và log cleanup trước khi operator bị gỡ. Nếu có thể, khôi phục đúng operator phiên bản tương thích để xử lý finalizer. Nếu phải xử lý thủ công, cần phê duyệt và chứng minh đã thực hiện/chấp nhận hậu quả cleanup tương đương. Không xóa finalizer mù quáng.
+**Investigation:** Identify who owns the finalizer, inspect backups, PVCs/PVs, cloud IDs, and cleanup logs prior to uninstall. If possible, restore a compatible operator version to process the finalizer. If manual cleanup is unavoidable, get approval and prove equivalent cleanup/acceptance first. Never strip finalizers blindly.
 
-### 12.3. `get/list` CR báo lỗi conversion webhook
+### 12.3. `get/list` CR Fails with Conversion Webhook Errors
 
-**Dấu hiệu:** API Server báo conversion failed hoặc không gọi được webhook; CRD vẫn còn.
+**Symptom:** API Server reports conversion failed or cannot reach webhook; CRD still exists.
 
-**Giả thuyết:** Service/Pod webhook đã bị xóa, TLS/CA bundle lỗi, NetworkPolicy chặn, conversion code không hiểu old version hoặc API vẫn còn object stored ở version cũ.
+**Hypotheses:** Webhook Service/Pod deleted, broken TLS/CA bundle, NetworkPolicy blocking, conversion code rejects old version, or storage still holds legacy-version objects.
 
-**Điều tra:** Kiểm tra `spec.conversion` và `status.storedVersions` của CRD, Service/endpoints/certificate/webhook logs, lộ trình migration. Khôi phục webhook tương thích hoặc thực hiện migration chính thức trước khi ngừng served version. Không giả định đổi `conversion.strategy` sang `None` sẽ giữ nguyên ý nghĩa dữ liệu.
+**Investigation:** Inspect the CRD's `spec.conversion` and `status.storedVersions`, Service/endpoints/certs/webhook logs, and migration status. Restore a compatible webhook or run formal storage migration before retiring served versions. Never assume flipping `conversion.strategy` to `None` preserves data meaning.
 
-### 12.4. Sau khi cài lại CRD, toàn bộ CR cũ biến mất
+### 12.4. After Reinstalling CRD, All Old CRs Disappeared
 
-**Dấu hiệu:** CRD đã được tạo lại cùng tên; `kubectl get <kind> -A` trả tập rỗng.
+**Symptom:** CRD recreated with the same name; `kubectl get <kind> -A` returns empty.
 
-**Nguyên nhân:** Việc xóa CRD trước đó đã xóa các CR; cài lại định nghĩa chỉ cung cấp API, không tái tạo instance.
+**Cause:** Previous CRD deletion deleted the CRs; reinstalling the definition restores only the API, not instances.
 
-**Hướng xử lý:** Dừng các controller có khả năng tạo lại/xóa tài nguyên bất ngờ; đối chiếu backup CR/metadata và dữ liệu cloud/PV còn lại, kiểm tra version/webhook, rồi phục hồi với quy trình adopt/migration được hỗ trợ. Không tạo CR mới đại trà trước khi biết external resource có còn hay không.
+**Resolution:** Pause controllers that might unexpectedly recreate or wipe resources; reconcile CR/metadata backups against remaining cloud/PV data, verify versions/webhooks, and restore via supported adopt/migration procedures. Never mass-create fresh CRs before knowing whether external resources still exist.
 
-### 12.5. PVC biến mất hoặc PV đang ở trạng thái Released
+### 12.5. PVCs Vanished or PVs Are in `Released` State
 
-**Dấu hiệu:** Sau khi delete CR, StatefulSet/PVC cũng bị dọn; PV biến mất hoặc có `Released`.
+**Symptom:** After deleting a CR, StatefulSets/PVCs were cleaned up too; PVs vanished or show `Released`.
 
-**Giả thuyết:** Controller cleanup xóa PVC, garbage collection theo owner reference, retentionPolicy của StatefulSet hoặc PV reclaimPolicy quyết định xóa/giữ volume backend.
+**Hypotheses:** Controller cleanup deleted PVCs, owner-reference garbage collection, StatefulSet retentionPolicy, or PV reclaimPolicy triggered backend deletion/retention.
 
-**Điều tra:** Đọc sự kiện/ownerReferences, reclaimPolicy, CSI provisioner logs và inventory snapshot/backup. Nếu reclaimPolicy là `Delete`, data backend có thể đã bị dọn; không tự tạo PVC mới với cùng tên rồi cho rằng data cũ tồn tại.
+**Investigation:** Inspect Events/ownerReferences, reclaimPolicy, CSI provisioner logs, and snapshot/backup inventory. If reclaimPolicy was `Delete`, backend storage may already be wiped; never create a new PVC with the same name assuming old data remains.
 
-### 12.6. GitOps cứ tạo lại CR hoặc xóa tài nguyên sau khi gỡ
+### 12.6. GitOps Recreates CRs or Deletes Resources After Removal
 
-**Dấu hiệu:** Người vận hành xóa bằng tay nhưng vài phút sau CRD/CR quay lại, hoặc việc sửa Git khiến nhiều CR bất ngờ bị prune.
+**Symptom:** An operator manually deletes objects, and minutes later CRD/CRs reappear—or a Git edit triggers unexpected CR pruning.
 
-**Giả thuyết:** Một hay nhiều bộ điều khiển GitOps/Helm/operator cùng sở hữu các tài nguyên; reconcile vẫn bật.
+**Hypotheses:** One or more GitOps/Helm/operator controllers still own the resources with sync/reconcile active.
 
-**Điều tra:** Xác định source of truth, controller ownership/annotations, chính sách prune và thứ tự đồng bộ. Thực hiện thay đổi ở nguồn quản lý, với maintenance/retention guard có phê duyệt; không chỉ thao tác `kubectl delete` rồi hy vọng cluster giữ nguyên.
+**Investigation:** Identify the source of truth, controller ownership/annotations, prune policies, and sync order. Apply changes in the management source with approved maintenance/retention guards; never run `kubectl delete` alone expecting the cluster to stay changed.
 
-### 12.7. Namespace kẹt `Terminating`
+### 12.7. Namespace Stuck `Terminating`
 
-**Dấu hiệu:** Xóa namespace nhưng không thể hoàn tất, còn CR finalizer hoặc discovery lỗi do API extension/webhook.
+**Symptom:** Namespace deletion stalls, leaving CR finalizers or API discovery failures from broken extensions/webhooks.
 
-**Điều tra:** Kiểm tra CR còn lại, finalizer handler, sức khỏe CRD/APIService/conversion, Events và quyền truy cập. Đừng ép xóa finalizer namespace trước khi nhận diện mọi resource bên trong: điều đó có thể làm resource bị mồ côi, khó quản lý hoặc mất dấu dữ liệu.
+**Hypotheses:** Remaining CRs, missing finalizer handler, unhealthy CRD/APIService/conversion webhook, Events, or permission errors.
 
-## 13. Các kịch bản quyết định
+**Investigation:** Inspect remaining CRs, finalizer owners, CRD/APIService/conversion health, Events, and permissions. Never force-strip namespace finalizers before cataloging every object inside: doing so can orphan resources and lose track of live data.
 
-### Kịch bản A: Gỡ operator để đổi nhà cung cấp nhưng phải giữ PVC
+## 13. Decision Scenarios
 
-Một operator `DatabaseCluster` quản lý ba StatefulSet và các PVC chứa dữ liệu sản xuất. Chart phiên bản mới có mô hình CRD khác. Nhóm dự định chạy `helm uninstall old-db-operator` rồi xóa CRD cũ “cho sạch”.
+### Scenario A: Removing an Operator to Switch Vendors While Keeping PVCs
 
-**Phân tích:** Gỡ operator có thể làm các finalizer không còn người xử lý; xóa CRD sẽ xóa các CR và có thể kích hoạt/làm thay đổi chuỗi cleanup. PVC/PV còn hay mất phụ thuộc chính sách của operator và storage. Cần inventory, backup DB nhất quán, kiểm tra retention, conversion/storage version và khả năng adopt trước.
+A `DatabaseCluster` operator manages three StatefulSets and PVCs holding production data. The new chart uses a different CRD model. A team plans to run `helm uninstall old-db-operator` and delete the old CRD "to keep things clean".
 
-**Cách làm:** Dùng runbook migration do các vendor hỗ trợ hoặc restore sang cluster/cụm mới; chỉ decommission API cũ khi dữ liệu và workload đích đã được kiểm chứng. Không coi `Retain` ở một cấp là bằng chứng tất cả cấp khác đều giữ dữ liệu.
+**Analysis:** Removing the operator strands finalizers without a handler; deleting the CRD deletes CRs and can trigger/alter cleanup chains. Whether PVCs/PVs survive depends on operator and storage policies. Inventory, consistent DB backups, retention verification, conversion/storage versions, and adoption feasibility are required first.
 
-### Kịch bản B: CR có finalizer nhưng controller đã bị xóa
+**Approach:** Follow vendor-supported migration runbooks or restore into a new cluster/instance; decommission the old API only after target data and workloads are verified. Never treat `Retain` at one layer as proof all layers retain data.
 
-Một `CacheCluster` kẹt `Terminating` vì finalizer `cache.platform.example.com/finalizer`. Nhóm đề nghị xóa finalizer trực tiếp qua API.
+### Scenario B: CR Has Finalizer Yet Controller Was Deleted
 
-**Phân tích:** Finalizer có thể đang bảo vệ tác vụ snapshot/xóa bucket hoặc giải phóng IP/credential. Xóa khóa không chạy cleanup.
+A `CacheCluster` is stuck `Terminating` due to finalizer `cache.platform.example.com/finalizer`. The team proposes patching out the finalizer directly via the API.
 
-**Cách làm:** Truy vết controller owner, log và external resource; xác minh backup/retention. Khôi phục controller đúng phiên bản để hoàn tất nếu được; chỉ cleanup thủ công sau khi đã làm rõ và phê duyệt hệ quả dữ liệu/bảo mật.
+**Analysis:** The finalizer may guard taking a snapshot, deleting a bucket, or releasing IPs/credentials. Stripping the key skips cleanup.
 
-### Kịch bản C: Nâng `v1alpha1 → v1beta1`, conversion webhook ngừng hoạt động
+**Approach:** Trace the owning controller, logs, and external resources; verify backups/retention. Redeploy the matching controller version to finish cleanly if possible; resort to manual cleanup only after clarifying and approving data/security impacts.
 
-CRD mới phục vụ `v1beta1`; `status.storedVersions` vẫn có `v1alpha1`. Đội vận hành xóa Service webhook của release cũ và một số request `kubectl get` bắt đầu lỗi.
+### Scenario C: Upgrading `v1alpha1 → v1beta1`, Conversion Webhook Goes Down
 
-**Phân tích:** Đổi `storage=true` không tự migrate object cũ. Nếu cần conversion từ `v1alpha1`, webhook phải phục vụ đến khi dữ liệu được chuyển đổi và cách truy cập cũ được ngừng một cách tương thích.
+The upgraded CRD serves `v1beta1`; `status.storedVersions` still contains `v1alpha1`. Operations deleted the previous release's webhook Service, and `kubectl get` calls begin failing.
 
-**Cách làm:** Khôi phục conversion path, migrate và xác minh object persisted, sau đó cập nhật stored version và dỡ đường cũ theo hướng dẫn. Không sửa `status.storedVersions` để che chênh lệch.
+**Analysis:** Setting `storage=true` does not auto-migrate old objects. As long as conversion from `v1alpha1` is needed, the webhook must remain served until data is migrated and legacy access is retired compatibly.
 
-### Kịch bản D: Xóa CRD rồi cài lại, cloud database vẫn tồn tại
+**Approach:** Restore the conversion path, migrate and verify persisted objects, then update stored versions and retire the old path per instructions. Never edit `status.storedVersions` manually to mask the mismatch.
 
-CRD `ManagedDatabase` bị xóa; một cloud database vẫn tồn tại và tiếp tục tính phí. Nhóm khôi phục CR từ backup nhưng controller mới muốn tạo thêm database.
+### Scenario D: CRD Deleted and Reinstalled While Cloud Database Still Exists
 
-**Phân tích:** Tên CR mới/UID có thể không khớp resource identifier mà operator trước đây quản lý. Có nguy cơ **duplicate data source**, lệch DNS/Secret và chi phí cao hoặc ghi vào nhầm database.
+The `ManagedDatabase` CRD was deleted; a cloud database remains running and incurring charges. The team restores CRs from backup, yet the new controller tries to provision another database.
 
-**Cách làm:** Đối chiếu external IDs, owner/credential, adoption/import workflow, network và dữ liệu trước khi cho controller reconcile. Nếu không có cơ chế adopt được hỗ trợ, phục hồi bằng đường riêng thay vì tự gán ownerReference.
+**Analysis:** New CR names/UIDs may mismatch the resource identifiers the prior operator tracked. Risks include **duplicate data sources**, DNS/Secret drift, high costs, or writing to the wrong database.
 
-### Kịch bản E: Extension không còn dùng nhưng CRD có nhiều namespace phụ thuộc
+**Approach:** Reconcile external IDs, ownership/credentials, adoption/import workflows, networking, and live data before letting the controller reconcile. Without a supported adopt flow, recover via a dedicated path instead of faking ownerReferences.
 
-Một nhóm muốn xóa CRD vì namespace của họ không còn CR nào. Inventory `-A` cho thấy các namespace khác vẫn sử dụng cùng kiểu resource.
+### Scenario E: Extension Unused in One Namespace While Shared Across Cluster
 
-**Phân tích:** CRD là API cluster-scoped; xóa CRD phá mọi CR tương ứng bất kể namespace. Đây là thao tác vượt quyền sở hữu dữ liệu của một nhóm.
+One team wants to delete a CRD because their namespace has zero CRs left. Inventory `-A` shows other namespaces still rely on the same resource type.
 
-**Cách làm:** Chỉ dọn CR riêng của namespace sau khi kiểm tra deletion contract; giữ CRD cho các tenant còn lại. Thay đổi CRD phải có approval ở phạm vi cluster.
+**Analysis:** CRDs are cluster-scoped APIs; deleting the CRD destroys every CR regardless of namespace. That exceeds one team's data ownership boundary.
 
-## 14. Bài thực hành tự đánh giá
+**Approach:** Clean up only that namespace's CRs after verifying the deletion contract; keep the CRD for remaining tenants. Cluster-wide CRD changes require cluster-level approval.
 
-### Bài A: Dự đoán tác động xóa
+## 14. Self-Assessment Exercises
 
-Cluster có CRD `databaseclusters.db.example.com` và 10 CR ở bốn namespace. Operator còn chạy, mỗi CR tạo StatefulSet/PVC. Một người muốn xóa CRD để gỡ “phần API không cần thiết”.
+### Exercise A: Predicting Deletion Impact
 
-**Câu hỏi:** Những CR nào bị ảnh hưởng? Dữ liệu PVC có chắc chắn còn không? Kiểm tra gì trước?
+A cluster has CRD `databaseclusters.db.example.com` and 10 CRs across four namespaces. The operator is running, and each CR spawns a StatefulSet/PVC. Someone wants to delete the CRD to clean up "unused API parts".
 
-**Đáp án định hướng:** Mọi CR thuộc CRD trên toàn cluster đều bị xóa, không chỉ CR trong namespace của người thao tác. PVC/PV và dữ liệu cloud không có kết quả chung; cần đọc finalizer/ownerReferences, StatefulSet/PVC retention, PV reclaimPolicy, operator cleanup contract và backup. Phải có phê duyệt cấp cluster và dữ liệu trước khi xóa.
+**Question:** Which CRs are affected? Is PVC data guaranteed to survive? What must be checked first?
 
-### Bài B: Thứ tự tháo gỡ
+**Model answer:** Every CR of that CRD across the entire cluster is deleted, not only those in the actor's namespace. PVCs/PVs and cloud data have no universal outcome; inspect finalizers/ownerReferences, StatefulSet/PVC retention, PV reclaimPolicy, operator cleanup contracts, and backups. Cluster-level and data-owner approvals are mandatory before deleting.
 
-Một CR có finalizer, controller quản lý đã bị scale về 0, conversion webhook của controller còn đang được CRD dùng. Người vận hành định xóa tiếp Service webhook và xóa CRD.
+### Exercise B: Teardown Ordering
 
-**Câu hỏi:** Hai rủi ro lớn nhất? Đề xuất trình tự xử lý thay thế.
+A CR has a finalizer, its managing controller was scaled to 0, and the controller's conversion webhook is still referenced by the CRD. An operator plans to delete the webhook Service next, then delete the CRD.
 
-**Đáp án định hướng:** Finalizer không được hoàn tất vì controller ngừng; conversion requests có thể lỗi khi webhook biến mất. Trước hết xác nhận backup/retention, khôi phục controller/webhook tương thích, di chuyển stored data nếu cần, xử lý CR/finalizer theo hợp đồng xóa và chỉ dọn CRD sau khi đủ điều kiện.
+**Question:** What are the two biggest risks? Propose a safer sequence.
 
-### Bài C: Storage version có thực sự được migrate?
+**Model answer:** Finalizers cannot complete because the controller is stopped; conversion requests will fail once the webhook vanishes. First verify backups/retention, restore compatible controller/webhook replicas, migrate stored data if needed, delete CRs/process finalizers per deletion contract, and remove the CRD only after all prerequisites are met.
 
-CRD có `v1alpha1: served=true, storage=false` và `v1beta1: served=true, storage=true`. `status.storedVersions` vẫn liệt kê cả hai. Một kỹ sư nói “vì `kubectl get -o yaml` hiển thị `apiVersion: .../v1beta1` nên có thể xóa v1alpha1 ngay”.
+### Exercise C: Has the Storage Version Actually Migrated?
 
-**Đáp án định hướng:** Không thể suy ra từ API representation: API Server có thể convert dữ liệu cũ để trả về served version mới. Cần storage version migration có kiểm chứng và xử lý storedVersions đúng quy trình trước khi ngừng hỗ trợ version cũ.
+A CRD has `v1alpha1: served=true, storage=false` and `v1beta1: served=true, storage=true`. `status.storedVersions` still lists both. An engineer claims "because `kubectl get -o yaml` displays `apiVersion: .../v1beta1`, we can remove v1alpha1 right now."
 
-### Bài D: Thiết kế retention cho operator
+**Question/Guidance:** That cannot be inferred from the API response: the API Server can convert legacy stored objects on the fly to present the newly served version. A verified storage version migration and proper `storedVersions` cleanup must precede dropping old version support.
 
-Một custom resource `AnalyticsCluster` quản lý database chứa dữ liệu 90 ngày; tổ chức yêu cầu khi gỡ operator phải giữ dữ liệu 30 ngày và có thể khôi phục trong một cluster khác.
+### Exercise D: Designing Retention for an Operator
 
-**Yêu cầu:** Đề xuất những thông tin và kiểm chứng cần có trước khi uninstall.
+A custom `AnalyticsCluster` resource manages databases holding 90 days of data; policy requires keeping data for 30 days after operator removal and supporting restoration into another cluster.
 
-**Đáp án định hướng:** Có backup database/application-consistent và restore test; snapshot hoặc bản sao lưu độc lập khỏi failure domain; inventory CRD/CR và schema/versions; PVC/PV reclaim policy; dữ liệu ngoài cluster/KMS/Secret; vị trí/khả năng truy cập backup; controller/finalizer cleanup contract; quy trình restore trên cluster mới, kiểm chứng dữ liệu và RTO/RPO. Đừng chỉ dựa vào Helm release history.
+**Prompt:** Propose the information and verification checks needed before uninstalling.
 
-### Bài E: Quyền RBAC
+**Model answer:** Application-consistent database backups and restore tests; snapshots/backups isolated from the cluster failure domain; inventory of CRDs/CRs and schemas/versions; PVC/PV reclaim policies; off-cluster resources/KMS/Secrets; backup locations and access; controller/finalizer cleanup contracts; documented restore workflow on a new cluster with data verification and RTO/RPO checks. Never rely solely on Helm release history.
 
-Một pipeline của đội `payments` chỉ cần thay `spec.replicas` của một CR ở namespace `payments` nhưng được cấp quyền `delete customresourcedefinitions` toàn cluster.
+### Exercise E: RBAC Permissions
 
-**Câu hỏi:** Rủi ro và hướng giảm quyền là gì?
+A `payments` team pipeline only needs to update `spec.replicas` on one CR in namespace `payments`, yet holds cluster-wide `delete customresourcedefinitions`.
 
-**Đáp án định hướng:** Pipeline có thể xóa CRD dùng chung và mất CR của nhiều namespace. Cấp Role/RoleBinding cho tài nguyên CR và namespace cần thiết, không cấp quyền CRD cluster-wide; tách approval và audit cho thay đổi CRD.
+**Question:** What is the risk and how should permissions be narrowed?
 
-## 15. Checklist hiện trường: “gỡ extension” có an toàn chưa?
+**Model answer:** The pipeline can delete a shared CRD and wipe CRs across many namespaces. Grant a Role/RoleBinding scoped strictly to the needed CR resource and namespace, removing cluster-wide CRD rights; separate approvals and auditing for CRD changes.
 
-- [ ] Biết rõ installer/owner: Helm, GitOps, OLM, custom operator hoặc managed platform.
-- [ ] Liệt kê toàn bộ CRD và CR theo namespace/scope, không dùng mỗi `kubectl get all`.
-- [ ] Phân biệt xóa CR, CRD, controller, webhook và namespace; hiểu phạm vi ảnh hưởng.
-- [ ] Xác định tất cả finalizer, ownerReferences, child workloads, PVC/PV và external resources.
-- [ ] Đọc retention/delete semantics của operator, StatefulSet/PVC/PV và storage backend.
-- [ ] Có backup CRD/CR + config/controller version + Secret/PKI và **dữ liệu thực** độc lập.
-- [ ] Có bằng chứng restore data và CR trên môi trường tương thích, đủ quyền và khóa.
-- [ ] Kiểm tra `spec.versions[].served/storage`, `status.storedVersions`, conversion webhook và nhu cầu migration.
-- [ ] Xác minh webhook admission/conversion vẫn hoạt động khi các CR còn được đọc/xóa.
-- [ ] Đặt đúng mục tiêu: chuyển giao giữ dữ liệu hay gỡ hoàn toàn đã được phê duyệt.
-- [ ] Đảm bảo GitOps/Helm/operator không tự tạo lại hoặc prune tài nguyên ngoài dự kiến.
-- [ ] Không xóa finalizer thủ công khi chưa xác minh cleanup và chấp nhận hệ quả.
-- [ ] Sau thay đổi, kiểm chứng Pod Ready, Service/EndpointSlice, PVC/PV, cloud IDs, backup, logs và billing.
-- [ ] Ghi lại audit, version, mốc backup, phương án rollback/restore và kết quả kiểm thử nghiệp vụ.
+## 15. Field Checklist: Is It Safe to "Remove the Extension"?
 
-**Ghi nhớ:** CRD định nghĩa **loại API**; CR lưu **trạng thái mong muốn**; controller/operator biến trạng thái đó thành workload và dữ liệu thực. **Xóa CRD sẽ xóa các CR**, còn xóa CR/controller có thể kích hoạt hoặc làm kẹt chuỗi cleanup liên quan tới PVC, PV, finalizer và tài nguyên cloud. Hãy kiểm tra rõ *ai sở hữu tài nguyên nào, dữ liệu nào phải giữ, phiên bản nào còn được lưu và khôi phục bằng cách nào* trước khi gỡ bất kỳ phần mở rộng Kubernetes nào.
+- [ ] Installer/owner identified: Helm, GitOps, OLM, custom operator, or managed platform.
+- [ ] All CRDs and CRs inventoried by namespace/scope, never relying only on `kubectl get all`.
+- [ ] Distinguished deleting CR, CRD, controller, webhook, and namespace; blast radius understood.
+- [ ] All finalizers, ownerReferences, child workloads, PVCs/PVs, and external resources mapped.
+- [ ] Retention/deletion semantics checked for operator, StatefulSet/PVC/PV, and storage backend.
+- [ ] Independent backups exist for CRD/CR + controller config/version + Secrets/PKI and **actual data**.
+- [ ] Evidence of data and CR restore tested in a compatible environment with required permissions/keys.
+- [ ] `spec.versions[].served/storage`, `status.storedVersions`, conversion webhooks, and migration needs checked.
+- [ ] Confirmed admission/conversion webhooks remain operational while CRs are still read/deleted.
+- [ ] Goal explicitly chosen: data-preserving handoff vs. approved full removal.
+- [ ] Ensured GitOps/Helm/operators will not unexpectedly recreate or prune resources.
+- [ ] No manual finalizer stripping without verifying cleanup and accepting consequences.
+- [ ] Post-change verification of Ready Pods, Services/EndpointSlices, PVCs/PVs, cloud IDs, backups, logs, and billing.
+- [ ] Audit trail, versions, backup timestamps, rollback/restore plans, and functional test outcomes recorded.
+
+**Remember:** CRDs define **API types**; CRs hold **desired state**; controllers/operators turn that state into real workloads and data. **Deleting a CRD deletes its CRs**, while deleting CRs/controllers can trigger or wedge cleanup chains touching PVCs, PVs, finalizers, and cloud assets. Always verify *who owns which resources, what data must survive, which versions remain stored, and how recovery works* before removing any Kubernetes extension.

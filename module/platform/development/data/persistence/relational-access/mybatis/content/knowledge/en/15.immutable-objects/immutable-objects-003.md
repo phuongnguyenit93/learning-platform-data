@@ -1,16 +1,16 @@
-# Đối chiếu tên, thứ tự và kiểu đối số constructor
+# Matching Constructor Argument Names, Order, and Types
 
-## 1. Vì sao cần kiểm tra cả ba yếu tố
+## 1. Why All Three Factors Must Be Checked
 
-Một đối tượng bất biến thường nhận dữ liệu ban đầu qua constructor và không cung cấp setter. Khi đọc dữ liệu bằng MyBatis, ánh xạ constructor phải trả lời chính xác ba câu hỏi: lấy giá trị từ cột nào, đặt giá trị vào đối số nào, và dùng kiểu Java nào để gọi constructor.
+An immutable object typically receives its initial data through a constructor and provides no setters. When reading data with MyBatis, constructor mapping must answer three questions accurately: which column to take the value from, which argument to place the value into, and which Java type to use to invoke the constructor.
 
-Một truy vấn chạy thành công chưa chứng minh đối tượng được tạo đúng. Nếu hai đối số cùng kiểu bị đảo chỗ, Java vẫn có thể tạo đối tượng, nhưng ý nghĩa nghiệp vụ đã sai. Ví dụ, mã kho nguồn và mã kho đích đều là `String`; hoán đổi chúng không gây lỗi kiểu dữ liệu.
+A query running successfully does not prove the object was instantiated correctly. If two arguments of the same type are swapped, Java can still construct the object, yet the domain semantics are already wrong. For instance, origin warehouse code and destination warehouse code are both `String`; swapping them causes no type error.
 
-Bài học này tập trung vào `<constructor>` tường minh trong `resultMap`. Mục tiêu là đọc một chữ ký constructor và viết được bảng đối chiếu giữa kết quả SQL, khai báo XML và đối số Java trước khi tìm lỗi ở những phần khác của Mapper.
+This lesson focuses on explicit `<constructor>` in `resultMap`. The goal is to read a constructor signature and write out a reconciliation table between SQL results, XML declarations, and Java arguments before debugging other parts of the Mapper.
 
-## 2. Ba loại tên có nhiệm vụ khác nhau
+## 2. Three Types of Names Have Different Responsibilities
 
-Xét mô hình đọc tồn kho sau:
+Consider the following inventory read model:
 
 ```java
 package example.inventory;
@@ -45,27 +45,27 @@ public final class StockSummary {
 }
 ```
 
-Giả sử kết quả SQL có một hàng:
+Suppose the SQL result has one row:
 
 | warehouse_id | sku | available_qty |
 | --- | --- | --- |
 | 71 | BOOK-JAVA | 18 |
 
-Bảng đối chiếu cần có là:
+The reconciliation table should be:
 
-| Vị trí trong constructor | Tên đối số | Kiểu Java | Nhãn cột kết quả | Giá trị ví dụ |
+| Position in constructor | Argument name | Java type | Result column label | Example value |
 | --- | --- | --- | --- | --- |
 | 1 | `warehouseId` | `Long` | `warehouse_id` | `71L` |
 | 2 | `sku` | `String` | `sku` | `"BOOK-JAVA"` |
 | 3 | `availableQty` | `Integer` | `available_qty` | `18` |
 
-`column` trong XML xác định cột hoặc nhãn cột của kết quả truy vấn. `name` xác định tên tham số constructor khi sử dụng ánh xạ theo tên. `javaType` xác định kiểu Java của đối số. Tên field, tên tham số và tên cột có thể khác nhau; người viết Mapper cần nối chúng có chủ đích. [Tài liệu MyBatis về constructor](https://mybatis.org/mybatis-3/sqlmap-xml.html#constructor).
+`column` in XML identifies the column or column label of the query result. `name` identifies the constructor parameter name when using name-based mapping. `javaType` specifies the Java type of the argument. Field names, parameter names, and column names can differ; the Mapper author must connect them deliberately. [MyBatis documentation on constructor](https://mybatis.org/mybatis-3/sqlmap-xml.html#constructor).
 
-Trong ví dụ, `@Param` được đặt trên tham số **constructor**. Annotation này không phải annotation trên phương thức Mapper để đặt tên dữ liệu đầu vào truy vấn; vị trí đặt annotation quyết định nó mô tả đối tượng nào.
+In the example, `@Param` is placed on the **constructor** parameters. This annotation is not the annotation on a Mapper method used to name query input data; where the annotation is placed determines which target it describes.
 
-## 3. Ánh xạ theo vị trí
+## 3. Positional Mapping
 
-Khi không khai báo `name`, giữ thứ tự các phần tử constructor tương ứng với chữ ký Java:
+When `name` is not declared, keep the order of constructor elements aligned with the Java signature:
 
 ```xml
 <resultMap id="stockSummaryByPosition"
@@ -87,15 +87,15 @@ Khi không khai báo `name`, giữ thứ tự các phần tử constructor tươ
 </select>
 ```
 
-Chuỗi kiểu đối số ở đây là `(Long, String, Integer)`. Các phần tử XML được viết theo thứ tự đó để khớp với constructor đã khai báo. `idArg` vẫn chiếm một vị trí đối số; nó đồng thời đánh dấu thành phần định danh trong ánh xạ kết quả.
+The argument type sequence here is `(Long, String, Integer)`. The XML elements are written in that order to match the declared constructor. `idArg` still occupies one argument position; it simultaneously marks the identifying component in result mapping.
 
-Lưu ý thứ tự cột trong `SELECT` đang là `available_qty`, `sku`, `warehouse_id`. Mapping tường minh ở trên vẫn nối từng giá trị thông qua `column`; thứ tự cột SQL không phải thứ tự các đối số constructor trong ví dụ này. Không cần đổi vị trí cột SQL chỉ để mô phỏng chữ ký Java.
+Note that the column order in `SELECT` is `available_qty`, `sku`, `warehouse_id`. The explicit mapping above still links each value via `column`; SQL column order is not the constructor argument order in this example. There is no need to reorder SQL columns just to mimic the Java signature.
 
-Ngược lại, nếu giữ `idArg` đầu tiên nhưng đảo hai `arg` thành `available_qty`, `sku` mà không có tên đối số, chuỗi kiểu trở thành `(Long, Integer, String)`. Nó không còn mô tả constructor của `StockSummary`. Việc một giá trị số có thể được gán hoặc chuyển đổi trong một biểu thức Java thông thường không phải bằng chứng rằng MyBatis đã tìm được đúng chữ ký constructor bằng reflection.
+Conversely, if you keep `idArg` first but swap the two `arg` elements to `available_qty`, `sku` without argument names, the type sequence becomes `(Long, Integer, String)`. It no longer describes `StockSummary`'s constructor. The fact that a numeric value could be assigned or converted in an ordinary Java expression is not evidence that MyBatis can find the right constructor signature via reflection.
 
-## 4. Ánh xạ theo tên đối số
+## 4. Mapping by Argument Name
 
-Với tên tham số constructor khả dụng, có thể ghi rõ `name` cho mọi đối số:
+With constructor parameter names available, you can specify `name` explicitly for every argument:
 
 ```xml
 <resultMap id="stockSummaryByName"
@@ -115,39 +115,39 @@ Với tên tham số constructor khả dụng, có thể ghi rõ `name` cho mọ
 </resultMap>
 ```
 
-Thứ tự XML được cố ý viết khác thứ tự constructor. Các tên `availableQty`, `warehouseId`, `sku` là những tên đã đặt bằng `@Param` trong lớp Java. MyBatis hỗ trợ đối chiếu tên để sắp xếp các mapping theo constructor tương ứng; phần xây dựng `ResultMap` cũng kiểm tra sự phù hợp của tên và kiểu đối số. [Mã nguồn chính thức của ResultMap](https://mybatis.org/mybatis-3/xref/org/apache/ibatis/mapping/ResultMap.html).
+The XML order is intentionally written differently from the constructor order. The names `availableQty`, `warehouseId`, and `sku` are the ones declared with `@Param` in the Java class. MyBatis supports name matching to reorder mappings to the corresponding constructor; `ResultMap` construction also validates the compatibility of argument names and types. [Official ResultMap source](https://mybatis.org/mybatis-3/xref/org/apache/ibatis/mapping/ResultMap.html).
 
-Đối chiếu theo tên vẫn cần đúng kiểu. `name="warehouseId"` đi cùng `javaType="java.lang.String"` không mô tả tham số `Long warehouseId` trong ví dụ. Tên đúng không bù cho kiểu sai.
+Name matching still requires the right type. `name="warehouseId"` paired with `javaType="java.lang.String"` does not describe the `Long warehouseId` parameter in the example. A right name does not compensate for a wrong type.
 
-Có hai cách cung cấp tên mà MyBatis có thể dùng cho trường hợp này: đặt `@Param` trên tham số constructor, hoặc giữ tên tham số thực khi biên dịch bằng `-parameters` và bật `useActualParamName`. Ví dụ trong bài chọn `@Param` để mối liên hệ được nhìn thấy ngay trong mã nguồn. [Hướng dẫn ánh xạ constructor theo tên](https://mybatis.org/mybatis-3/sqlmap-xml.html#constructor).
+There are two ways to provide names that MyBatis can use in this case: put `@Param` on constructor parameters, or preserve actual parameter names when compiling with `-parameters` and enabling `useActualParamName`. The example in this lesson chooses `@Param` so the link is immediately visible in source code. [Guide to constructor mapping by name](https://mybatis.org/mybatis-3/sqlmap-xml.html#constructor).
 
-Nếu chọn tên thực từ bytecode, cần bảo đảm cấu hình biên dịch được áp dụng trong bản build đang chạy. Việc IDE hiển thị tên `warehouseId` trong mã nguồn không chứng minh reflection nhận được tên đó trong artifact đã triển khai. Ảnh hưởng của thông tin tên tham số khi biên dịch cần được kiểm tra riêng khi dùng lựa chọn này.
+If you choose actual names from bytecode, ensure the compiler setting is applied in the running build. Seeing the name `warehouseId` in the IDE source code does not prove reflection receives that name in the deployed artifact. The impact of parameter name information during compilation must be checked separately when using that option.
 
-## 5. Không đồng nhất kiểu Java và kiểu JDBC
+## 5. Do Not Conflate Java Types and JDBC Types
 
-Ba lớp thông tin sau xuất hiện cùng nhau nhưng giải quyết những câu hỏi khác nhau:
+The following three layers of information appear together yet answer different questions:
 
-| Thông tin | Câu hỏi cần trả lời | Ví dụ |
+| Information | Question to answer | Example |
 | --- | --- | --- |
-| Kiểu hoặc nhãn cột SQL | Giá trị nào được truy vấn trả về? | `available_qty` |
-| Kiểu JDBC | Driver biểu diễn cột theo loại dữ liệu nào? | `INTEGER` |
-| Kiểu đối số Java | Constructor cần nhận đối tượng hoặc giá trị kiểu gì? | `java.lang.Integer` |
+| SQL column type or label | Which value is returned by the query? | `available_qty` |
+| JDBC type | What kind of data does the driver represent the column as? | `INTEGER` |
+| Java argument type | What object or value type does the constructor expect? | `java.lang.Integer` |
 
-Trong `javaType`, dùng tên lớp đầy đủ khi muốn tránh nhầm alias:
+In `javaType`, use the fully qualified class name when you want to avoid alias confusion:
 
 ```xml
 <arg column="available_qty" javaType="java.lang.Integer"/>
 ```
 
-Với constructor nhận primitive `int`, có thể biểu diễn kiểu primitive bằng alias `_int`:
+For a constructor taking primitive `int`, you can represent the primitive type with the `_int` alias:
 
 ```xml
 <arg column="available_qty" javaType="_int"/>
 ```
 
-Trong hệ alias có sẵn của MyBatis, `int` ánh xạ tới `Integer`, còn `_int` ánh xạ tới primitive `int`; tương tự cần phân biệt `long` và `_long`. Vì vậy không nên đọc `javaType="int"` theo trực giác rằng đây chắc chắn là primitive Java. [Bảng type alias của MyBatis](https://mybatis.org/mybatis-3/configuration.html#typeAliases).
+In MyBatis's built-in alias system, `int` maps to `Integer`, while `_int` maps to primitive `int`; similarly, distinguish `long` and `_long`. Therefore, do not read `javaType="int"` intuitively as guaranteed to mean Java primitive `int`. [MyBatis type alias table](https://mybatis.org/mybatis-3/configuration.html#typeAliases).
 
-Ví dụ constructor sau khác chữ ký ban đầu:
+The following constructor example has a different signature from the original:
 
 ```java
 public StockSummary(Long warehouseId, String sku, int availableQty) {
@@ -155,13 +155,13 @@ public StockSummary(Long warehouseId, String sku, int availableQty) {
 }
 ```
 
-Khi sửa lớp sang chữ ký này, phải kiểm tra lại mapping, trường hợp `SQL NULL`, và quy tắc nghiệp vụ của số lượng tồn kho. Primitive không biểu diễn được `null`; wrapper cho phép biểu diễn sự vắng mặt nhưng ứng dụng vẫn cần quyết định sự vắng mặt có hợp lệ hay không. Không đổi `null` thành `0` chỉ để tránh lỗi nếu hai giá trị mang ý nghĩa khác nhau.
+When changing the class to this signature, you must re-verify the mapping, `SQL NULL` cases, and the domain rules for stock quantity. A primitive cannot represent `null`; a wrapper allows representing absence, though the application still needs to decide whether absence is valid. Do not turn `null` into `0` solely to avoid an error if the two values carry different meanings.
 
-`TypeHandler` chịu trách nhiệm đọc giá trị JDBC sang kiểu Java phù hợp. Nếu cần kiểu nghiệp vụ riêng như `Sku`, khai báo handler và constructor cho chính kiểu đó; chỉ đổi chuỗi `javaType` không tự tạo được cách chuyển một cột `VARCHAR` thành đối tượng nghiệp vụ.
+`TypeHandler` is responsible for reading a JDBC value into the appropriate Java type. If you need a dedicated domain type such as `Sku`, declare the handler and constructor for that type itself; changing only the `javaType` string does not automatically create a way to turn a `VARCHAR` column into a domain object.
 
-## 6. Lỗi đảo đối số cùng kiểu khó phát hiện hơn lỗi constructor
+## 6. Swapping Same-Type Arguments Is Harder to Spot Than Constructor Errors
 
-Xét một mô hình hiển thị tuyến vận chuyển:
+Consider a shipping route display model:
 
 ```java
 package example.shipping;
@@ -189,7 +189,7 @@ public final class RouteLabel {
 }
 ```
 
-Mapping theo vị trí bị viết nhầm:
+A positional mapping written incorrectly:
 
 ```xml
 <resultMap id="wrongRoute" type="example.shipping.RouteLabel">
@@ -200,9 +200,9 @@ Mapping theo vị trí bị viết nhầm:
 </resultMap>
 ```
 
-Giả sử dữ liệu là `origin_code='SGN'`, `destination_code='HAN'`. Chuỗi kiểu vẫn là `(String, String)`, nên chữ ký constructor không giúp phát hiện sự hoán đổi ý nghĩa. Đối tượng có thể mang `originCode="HAN"` và `destinationCode="SGN"`.
+Suppose the data is `origin_code='SGN'`, `destination_code='HAN'`. The type sequence is still `(String, String)`, so the constructor signature gives no hint of the swapped semantics. The object ends up carrying `originCode="HAN"` and `destinationCode="SGN"`.
 
-Một mapping thể hiện ý định rõ hơn là:
+A mapping that expresses intent more clearly is:
 
 ```xml
 <resultMap id="routeLabel" type="example.shipping.RouteLabel"
@@ -216,59 +216,59 @@ Một mapping thể hiện ý định rõ hơn là:
 </resultMap>
 ```
 
-Tuy nhiên, khai báo tên không thay việc đối chiếu nghiệp vụ. Nếu người viết gắn `name="originCode"` với `column="destination_code"`, mapping vẫn diễn đạt sai ý định. Cần kiểm tra cả liên kết `column → name`, không chỉ kiểm tra XML có đủ thuộc tính hay không.
+However, declaring names does not replace domain verification. If the author pairs `name="originCode"` with `column="destination_code"`, the mapping still expresses the wrong intent. Check the `column → name` pairing as well, not just whether the XML has all attributes present.
 
-## 7. Phân biệt ánh xạ constructor tường minh và tự động
+## 7. Distinguishing Explicit and Automatic Constructor Mapping
 
-Ví dụ trong bài đều dùng `<constructor>` với từng `arg` hoặc `idArg`. Khi truy vấn sử dụng `resultType` và dựa vào tự động ánh xạ constructor, cơ chế lựa chọn constructor, nhận diện tên và đối chiếu cột còn phụ thuộc cấu hình tương ứng.
+The examples in this lesson all use `<constructor>` with individual `arg` or `idArg` elements. When a query uses `resultType` and relies on constructor auto-mapping, constructor selection, name recognition, and column matching also depend on the corresponding settings.
 
-`argNameBasedConstructorAutoMapping` là một setting dành cho tự động ánh xạ constructor theo tên. Không nên dùng setting này để suy ra rằng mọi lỗi trong một `<constructor>` tường minh đã được xử lý. Tương tự, `useActualParamName` mô tả khả năng dùng tên thực của tham số; nó không sửa một `name` viết sai trong XML. [Danh sách settings của MyBatis](https://mybatis.org/mybatis-3/configuration.html#settings).
+`argNameBasedConstructorAutoMapping` is a setting intended for name-based constructor auto-mapping. Do not use this setting to assume that all issues in an explicit `<constructor>` are handled. Similarly, `useActualParamName` describes the ability to use actual parameter names; it does not fix a misspelled `name` in XML. [MyBatis settings list](https://mybatis.org/mybatis-3/configuration.html#settings).
 
-Với một mô hình đọc bất biến cần hợp đồng rõ ràng giữa SQL và Java, bảng đối chiếu cùng `resultMap` tường minh là điểm bắt đầu dễ kiểm tra. Sau khi hợp đồng đã đúng, mới cân nhắc giảm khai báo bằng cơ chế tự động trong những truy vấn phù hợp.
+For an immutable read model requiring a clear contract between SQL and Java, a reconciliation table along with an explicit `resultMap` is an easy-to-verify starting point. Only after the contract is right should you consider reducing declarations with automatic mechanisms in suitable queries.
 
-## 8. Cách khoanh vùng khi ánh xạ gặp lỗi
+## 8. How to Isolate Mapping Failures
 
-Đọc lỗi cùng tên mapped statement và `resultMap` đang dùng, sau đó kiểm tra theo thứ tự dữ liệu đi qua:
+Read the error message along with the mapped statement name and `resultMap` in use, then check in the order data flows through:
 
-1. **Xác nhận lớp kết quả.** `type` phải trỏ tới lớp đang được triển khai, kể cả package và phiên bản artifact.
-2. **Ghi lại chữ ký constructor.** Liệt kê số lượng đối số, thứ tự, tên và kiểu thực; chú ý wrapper, primitive và overload.
-3. **Đối chiếu kết quả SQL.** Mỗi `column` phải tồn tại dưới nhãn được trả về; truy vấn JOIN nên đặt alias rõ ràng để tránh nhãn trùng.
-4. **Đối chiếu mapping.** Không có `name` thì kiểm tra thứ tự XML. Có `name` thì kiểm tra tên khả dụng, tên chính xác và kiểu đi kèm.
-5. **Kiểm tra giá trị thực.** Một hàng có `NULL`, giá trị vượt miền kiểu số, hay mã nghiệp vụ không hợp lệ có thể làm việc tạo đối tượng thất bại dù chữ ký đúng.
-6. **Kiểm tra constructor.** Nếu constructor chủ động ném ngoại lệ khi dữ liệu vi phạm bất biến, đọc nguyên nhân gốc thay vì kết luận MyBatis không tìm được constructor.
+1. **Confirm the result class.** `type` must point to the deployed class, including package and artifact version.
+2. **Record the constructor signature.** List the argument count, order, names, and actual types; watch out for wrappers, primitives, and overloads.
+3. **Verify the SQL result.** Every `column` must exist under the returned label; JOIN queries should use clear aliases to avoid duplicate labels.
+4. **Verify the mapping.** Without `name`, check the XML order. With `name`, check name availability, exact spelling, and accompanying type.
+5. **Inspect actual values.** A row with `NULL`, a value exceeding numeric type range, or an invalid domain code can cause object creation to fail even when the signature is right.
+6. **Inspect the constructor.** If the constructor intentionally throws an exception when data violates an invariant, read the root cause instead of concluding MyBatis could not find the constructor.
 
-| Dấu hiệu quan sát được | Điểm cần kiểm tra trước |
+| Observed symptom | What to check first |
 | --- | --- |
-| Không tìm được constructor phù hợp | Số đối số, chuỗi kiểu, wrapper/primitive, overload |
-| Báo không tìm được tên đối số | `name`, `@Param`, thông tin tên trong bản build |
-| Đối tượng được tạo nhưng hai giá trị bị hoán đổi | Liên kết `column → đối số`, nhất là các đối số cùng kiểu |
-| Chỉ lỗi với một số bản ghi | `NULL`, miền giá trị, handler và kiểm tra trong constructor |
-| Chạy trong IDE nhưng lỗi ở môi trường triển khai | Artifact, classpath và cấu hình giữ tên tham số |
+| Unable to find matching constructor | Argument count, type sequence, wrapper/primitive, overloads |
+| Reports argument name not found | `name`, `@Param`, name metadata in the build |
+| Object created but two values are swapped | `column → argument` link, especially same-type arguments |
+| Fails only on certain records | `NULL`, value range, handler, and constructor checks |
+| Works in IDE but fails in deployed environment | Artifact, classpath, and parameter-name retention configuration |
 
-## 9. Thiết kế dữ liệu kiểm chứng có thể phát hiện hoán đổi
+## 9. Designing Verification Data Capable of Catching Swaps
 
-Khi chuẩn bị kiểm thử tích hợp cho Mapper, chọn dữ liệu có thể phân biệt từng vai trò. Hai mã kho đều là `"A"` sẽ che lỗi đảo vị trí; `"SGN"` và `"HAN"` cho phép kiểm tra từng trường một cách rõ ràng.
+When preparing integration tests for a Mapper, choose data that distinguishes each role. Having both warehouse codes equal to `"A"` hides positional swaps; `"SGN"` and `"HAN"` let you verify each field clearly.
 
-Với `StockSummary`, một bộ kỳ vọng có thể được mô tả như sau:
+For `StockSummary`, a set of expectations can be expressed as:
 
 ```java
 StockSummary summary = mapper.findSummaryByPosition(71L, "BOOK-JAVA");
 
-// Các kiểm tra minh họa cần thực hiện trong bộ kiểm thử của ứng dụng:
+// Illustrative assertions to perform in the application's test suite:
 assertEquals(Long.valueOf(71L), summary.getWarehouseId());
 assertEquals("BOOK-JAVA", summary.getSku());
 assertEquals(Integer.valueOf(18), summary.getAvailableQty());
 ```
 
-Chỉ kiểm tra `summary != null` không xác nhận được bảng đối chiếu. Ngoài hàng thông thường, cần lựa chọn tình huống `NULL` phù hợp schema, chuỗi khác nhau ở các đối số cùng kiểu, và giá trị biên của kiểu số. Mỗi tình huống nhằm xác nhận một phần của hợp đồng SQL–constructor, không chỉ xác nhận câu truy vấn trả về hàng.
+Checking only `summary != null` does not confirm the reconciliation table. Beyond normal rows, select `NULL` scenarios matching the schema, distinct strings for same-type arguments, and boundary values for numeric types. Each case aims to verify part of the SQL–constructor contract, not merely that the query returns a row.
 
-## 10. Checklist khi sửa constructor hoặc Mapper
+## 10. Checklist When Modifying a Constructor or Mapper
 
-- Mỗi đối số constructor có nguồn giá trị rõ ràng từ kết quả truy vấn.
-- `column` đúng nhãn cột; `name` đúng tham số Java khi dùng đối chiếu tên.
-- Mapping theo vị trí giữ đúng thứ tự đối số của chữ ký constructor.
-- Mapping theo tên cung cấp tên khả dụng và kiểu phù hợp cho từng đối số.
-- `javaType` phân biệt chính xác primitive, wrapper và kiểu nghiệp vụ.
-- Dữ liệu có `NULL` phù hợp với mô hình Java và bất biến của đối tượng.
-- Các đối số cùng kiểu được kiểm chứng bằng những giá trị có thể phân biệt.
-- Khi thay constructor, xem XML, handler và dữ liệu kỳ vọng như các phần của cùng một hợp đồng truy cập dữ liệu.
+- Every constructor argument has a clear value source from the query result.
+- `column` matches the column label; `name` matches the Java parameter when using name matching.
+- Positional mapping preserves the exact argument order of the constructor signature.
+- Name-based mapping provides available names and appropriate types for each argument.
+- `javaType` accurately distinguishes primitives, wrappers, and domain types.
+- `NULL` data aligns with the Java model and the object's invariants.
+- Same-type arguments are verified using distinguishable values.
+- When changing a constructor, treat XML, handlers, and expected data as parts of the same data-access contract.

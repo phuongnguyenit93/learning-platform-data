@@ -1,33 +1,33 @@
-# Keyspace, bảng và cách tổ chức dữ liệu theo phân vùng
+# Keyspaces, Tables, and Partition-Based Data Organization
 
-## 1. Cassandra không phải cơ sở dữ liệu quan hệ “đổi tên bảng”
+## 1. Cassandra Is Not a Relational Database with "Renamed Tables"
 
-Trong module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, ứng dụng Java thực hành các cách truy cập NoSQL qua MongoDB (document), Redis (key-value), **Apache Cassandra (wide-column)** và Neo4j (graph). Chương **Cassandra căn bản** bắt đầu từ ba câu hỏi cốt lõi:
+In the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module, the Java application practices NoSQL access patterns through MongoDB (document), Redis (key-value), **Apache Cassandra (wide-column)**, and Neo4j (graph). The **Cassandra Foundations** chapter starts from three core questions:
 
-1. **Keyspace** là gì, kiểm soát replication ra sao?
-2. **Table** được định nghĩa bằng CQL như thế nào, có gì khác bảng quan hệ?
-3. **Partition key** và **clustering columns** làm dữ liệu được phân bố và sắp xếp ra sao, từ đó chi phối khả năng truy vấn?
+1. What is a **Keyspace**, and how does it control replication?
+2. How is a **Table** defined in CQL, and how does it differ from a relational table?
+3. How do **partition keys** and **clustering columns** determine how data is distributed and ordered, thereby governing query capabilities?
 
-Một yêu cầu phổ biến là “hiển thị 30 hoạt động mới nhất của một khách hàng”. Nếu viết CQL tùy ý rồi bổ sung index sau, ứng dụng có thể vô tình phải quét nhiều partition hoặc bị Cassandra từ chối truy vấn. Với Cassandra, thường phải **thiết kế bảng theo access pattern trước**, chủ động chọn partition key, clustering key, bucket và replication.
+A common requirement is "display the 30 most recent activities of a customer." If you write arbitrary CQL and try to add indexes later, the application may accidentally scan many partitions or have queries rejected by Cassandra. With Cassandra, you typically must **design tables around access patterns first**, proactively choosing partition keys, clustering keys, buckets, and replication.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Kết thúc bài, người học có thể:
+By the end of this lesson, you will be able to:
 
-- Giải thích keyspace, replication strategy, replication factor, datacenter và failure domain.
-- Viết <code>CREATE KEYSPACE</code>, <code>CREATE TABLE</code>, giải thích mọi thành phần của <code>PRIMARY KEY</code>.
-- Phân biệt **partition key**, **composite partition key**, **clustering columns**, **primary key** và **regular/static columns**.
-- Dự đoán một partition chứa những row nào, thứ tự clustering và đường đọc/ghi có hiệu quả hay không.
-- Hiểu ánh xạ partition key tới token, replica và trách nhiệm của coordinator.
-- Thiết kế bảng cho truy vấn theo tenant/customer/thời gian và chọn chiến lược bucket để tránh partition quá lớn hoặc quá nóng.
-- Dùng Java <code>CqlSession</code> và <code>PreparedStatement</code> để ghi/đọc theo partition.
-- Phân biệt consistency level với replication factor, local durability và backup.
-- Nhận diện <code>ALLOW FILTERING</code>, unbounded partition, unbounded range, tombstone và lạm dụng batch là anti-pattern.
-- Xây dựng kiểm thử dữ liệu, tính đúng đắn theo thứ tự và hành vi khi phân vùng dữ liệu.
+- Explain keyspaces, replication strategies, replication factors, datacenters, and failure domains.
+- Write <code>CREATE KEYSPACE</code> and <code>CREATE TABLE</code>, and explain every component of <code>PRIMARY KEY</code>.
+- Distinguish **partition key**, **composite partition key**, **clustering columns**, **primary key**, and **regular/static columns**.
+- Predict which rows belong to a partition, their clustering order, and whether the read/write paths are efficient.
+- Understand how a partition key maps to tokens, replicas, and the coordinator's responsibilities.
+- Design tables for queries by tenant/customer/time and select a bucketing strategy to avoid overly large or hot partitions.
+- Use Java <code>CqlSession</code> and <code>PreparedStatement</code> to read and write by partition.
+- Distinguish consistency level from replication factor, local durability, and backups.
+- Identify <code>ALLOW FILTERING</code>, unbounded partitions, unbounded ranges, tombstones, and batch misuse as anti-patterns.
+- Build tests for data distribution, ordering correctness, and behavior under data partitioning.
 
-## 2. Một ví dụ nghiệp vụ xuyên suốt
+## 2. A Running Business Example
 
-Giả sử hệ thống ghi nhận hoạt động đặt hàng:
+Suppose a system records order activities:
 
 ~~~text
 tenant-a / cust-01:
@@ -42,81 +42,81 @@ tenant-b / cust-01:
   2026-11-29T08:20Z  ORDER_CREATED   ord-901
 ~~~
 
-Các nhu cầu đọc:
+Read requirements:
 
-- Xem 30 sự kiện gần đây của **một khách trong một tenant**.
-- Phân trang sự kiện từ cũ đến mới hoặc mới đến cũ.
-- Xem hoạt động của khách trong một tháng cụ thể.
-- Tìm một sự kiện theo <code>event_id</code> nếu biết những thông tin định tuyến.
-- Thống kê tổng số đơn theo ngày; đây có thể là **read model khác**, không tự ép vào bảng danh sách.
+- View the 30 most recent events for **one customer within one tenant**.
+- Paginate events from oldest to newest or newest to oldest.
+- View a customer's activities within a specific month.
+- Look up an event by <code>event_id</code> when routing information is known.
+- Aggregate total daily orders; this may be **another read model**, rather than forcing it into the list table.
 
-Cassandra phù hợp với việc biết trước **query shape**, đọc một tập partition có giới hạn và tận dụng thứ tự clustering. Cassandra không có join tổng quát hoặc arbitrary ad-hoc filtering giống database quan hệ theo cách ứng dụng thường kỳ vọng.
+Cassandra fits knowing the **query shape** upfront, reading a bounded set of partitions, and leveraging clustering order. Cassandra does not have general-purpose joins or arbitrary ad-hoc filtering like a relational database in the way applications often expect.
 
-### 2.1. Điểm khác trong mô hình dữ liệu
+### 2.1. Differences in the Data Model
 
-| Khía cạnh | SQL quan hệ thường thấy | Cassandra |
+| Aspect | Typical Relational SQL | Cassandra |
 |---|---|---|
-| Điểm bắt đầu thiết kế | Normalize entities và relationships, tối ưu bằng index/query plan | Access pattern, partition key, clustering order, query-specific tables |
-| Khóa chính | Định danh duy nhất hàng, thường không quyết định node vật lý | **Định danh row và quyết định phân vùng/sắp xếp dữ liệu** |
-| Join | Có thể dùng SQL join khi phù hợp | Thường denormalize/thiết kế bảng khác cho đường đọc |
-| Query theo mọi field | Có optimizer/index đa dạng tùy RDBMS | Có ràng buộc theo partition/clustering; index phụ có điều kiện sử dụng |
-| Transaction nhiều row | Nhiều RDBMS cung cấp ACID transaction rộng | Không giả định CQL batch là ACID transaction đa partition |
-| Mở rộng | Tùy kiến trúc engine | Cassandra thiết kế theo kiến trúc phân tán với replica/partition và scale-out |
+| Design starting point | Normalize entities and relationships, optimize with indexes/query plans | Access patterns, partition keys, clustering order, query-specific tables |
+| Primary key | Uniquely identifies a row, usually does not determine physical node placement | **Identifies a row and determines data partitioning/ordering** |
+| Joins | Can use SQL joins when appropriate | Typically denormalizes/designs separate tables for read paths |
+| Querying any field | Has diverse optimizers/indexes depending on RDBMS | Constrained by partition/clustering; secondary indexes have usage conditions |
+| Multi-row transactions | Many RDBMS provide broad ACID transactions | Do not assume CQL batch is a multi-partition ACID transaction |
+| Scaling | Depends on engine architecture | Cassandra is designed on a distributed architecture with replicas/partitions and scale-out |
 
-Đừng suy rằng Cassandra “không có index” hoặc “không có transaction nào”: nó có secondary indexing, Storage-Attached Indexing tùy phiên bản, lightweight transactions (LWT) và batch; nhưng **những công cụ ấy có giới hạn riêng**, không làm kiến trúc dữ liệu trở thành RDBMS truyền thống.
+Do not assume Cassandra "has no indexes" or "has no transactions": it has secondary indexing, Storage-Attached Indexing depending on version, lightweight transactions (LWT), and batches; however, **those tools have their own limits** and do not turn the data architecture into a traditional RDBMS.
 
-## 3. Những thuật ngữ nền tảng cần phân biệt
+## 3. Foundational Terms to Distinguish
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 |---|---|
-| **Cluster** | Nhóm node Cassandra cộng tác phục vụ dữ liệu |
-| **Node** | Một instance Cassandra lưu trữ hoặc phục vụ dữ liệu theo topology |
-| **Datacenter (DC)** | Đơn vị topology Cassandra để đặt replica và chọn consistency scope; không nhất thiết đồng nghĩa một cloud region trong mọi deployment |
-| **Rack** | Nhóm node cùng failure domain theo cấu hình snitch; ảnh hưởng placement |
-| **Keyspace** | Namespace cho bảng và lựa chọn replication |
-| **Table** | Schema với các cột và primary key, lưu row thuộc nhiều partition |
-| **Partition** | Nhóm row có cùng partition-key value; đơn vị quan trọng trong phân bố và đường đọc |
-| **Partition key** | Một hoặc nhiều cột được hash thành token để xác định placement |
-| **Clustering column** | Cột xác định thứ tự và identity row bên trong một partition |
-| **Primary key** | Tập cột partition key + clustering columns |
-| **Replica** | Node giữ bản sao của một partition theo replication strategy |
-| **Coordinator** | Node nhận request, định tuyến/điều phối tới replica |
-| **Token** | Giá trị tính từ partition key bằng partitioner, dùng để tổ chức token ranges |
-| **SSTable** | Dữ liệu bất biến trên disk, do flush/compaction tạo và quản lý |
-| **Memtable/commit log** | Thành phần trong đường ghi giúp đệm dữ liệu/phục hồi theo cấu hình |
+| **Cluster** | A group of Cassandra nodes collaborating to serve data |
+| **Node** | A Cassandra instance storing or serving data according to topology |
+| **Datacenter (DC)** | A Cassandra topology unit for placing replicas and choosing consistency scope; not necessarily synonymous with a cloud region in every deployment |
+| **Rack** | A group of nodes sharing a failure domain per snitch configuration; affects placement |
+| **Keyspace** | Namespace for tables and replication settings |
+| **Table** | Schema with columns and a primary key, storing rows across many partitions |
+| **Partition** | Group of rows sharing the same partition-key value; a critical unit in distribution and read paths |
+| **Partition key** | One or more columns hashed into a token to determine placement |
+| **Clustering column** | Column(s) determining row order and row identity within a partition |
+| **Primary key** | Set of partition key + clustering columns |
+| **Replica** | A node holding a copy of a partition per the replication strategy |
+| **Coordinator** | The node receiving a request and routing/coordinating it to replicas |
+| **Token** | Value computed from the partition key by the partitioner, used to organize token ranges |
+| **SSTable** | Immutable data on disk, created and managed by flushes/compactions |
+| **Memtable/commit log** | Write-path components providing in-memory buffering and crash recovery per configuration |
 
-Cassandra **không** phân tán từng row ngẫu nhiên theo <code>event_id</code> nếu partition key là <code>(tenant_id, customer_id, bucket)</code>. Các row có cùng partition-key tuple sẽ có cùng token và được lưu cùng logical partition trên những replica của partition đó.
+Cassandra does **not** randomly scatter rows by <code>event_id</code> if the partition key is <code>(tenant_id, customer_id, bucket)</code>. Rows with the same partition-key tuple have the same token and are stored in the same logical partition on the replicas for that partition.
 
-## 4. Từ Java application đến Cassandra cluster
+## 4. From Java Application to Cassandra Cluster
 
 ~~~mermaid
 flowchart TD
     A["Java service / CqlSession"] --> B["Coordinator node"]
-    B --> T["Token của partition key"]
+    B --> T["Partition key token"]
     T --> R1["Replica node A"]
     T --> R2["Replica node B"]
     T --> R3["Replica node C"]
-    R1 --> P1["Partition cùng key"]
-    R2 --> P2["Partition cùng key"]
-    R3 --> P3["Partition cùng key"]
+    R1 --> P1["Partition with same key"]
+    R2 --> P2["Partition with same key"]
+    R3 --> P3["Partition with same key"]
 ~~~
 
-Sơ đồ mô tả replication factor ba tại một datacenter minh họa, không khẳng định coordinator luôn là một trong các replica hoặc thuật toán placement giống nhau cho mọi cấu hình cluster.
+The diagram illustrates a replication factor of three in one datacenter; it does not assert that the coordinator is always one of the replicas or that the placement algorithm is identical across all cluster configurations.
 
-Một request qua Java driver thường gồm:
+A request through the Java driver typically involves:
 
-1. Driver chọn coordinator phù hợp với topology và routing policy; nếu prepared statement có routing key, driver có thể tối ưu bằng token-aware routing.
-2. Coordinator xác định replicas chịu trách nhiệm đối với token/keyspace.
-3. Request được phối hợp tới replicas theo consistency level.
-4. Kết quả hoặc lỗi được trả cho Java.
+1. The driver selects a coordinator based on topology and routing policy; if a prepared statement has a routing key, the driver can optimize using token-aware routing.
+2. The coordinator identifies the replicas responsible for the token/keyspace.
+3. The request is coordinated across replicas according to the consistency level.
+4. Results or errors are returned to Java.
 
-**Cùng partition key** cho phép truy cập dữ liệu cùng một logical partition, nhưng không có nghĩa Cassandra có một file duy nhất cho partition hoặc tất cả row luôn nằm liền nhau trên mọi lớp storage. Memtables, SSTables và compaction quản lý dữ liệu vật lý. Đối với người thiết kế, điểm quan trọng là **định tuyến và locality theo khóa**.
+Having the **same partition key** enables accessing data in the same logical partition, but it does not mean Cassandra stores a single file per partition or that all rows always sit contiguously across every storage layer. Memtables, SSTables, and compaction manage physical data. For the designer, what matters is **key-based routing and locality**.
 
-## 5. Keyspace: namespace và replication policy
+## 5. Keyspace: Namespace and Replication Policy
 
-Keyspace là nơi chứa các bảng Cassandra và định nghĩa **replication strategy/replication factor**. Nếu giống tư duy relational database, keyspace có thể trông như “database namespace”, nhưng một khác biệt lớn là replication policy nằm ở keyspace.
+A keyspace contains Cassandra tables and defines the **replication strategy/replication factor**. From a relational database mindset, a keyspace may look like a "database namespace," but a major difference is that the replication policy lives at the keyspace level.
 
-Ví dụ môi trường phát triển có một DC:
+Example for a single-DC development environment:
 
 ~~~sql
 CREATE KEYSPACE IF NOT EXISTS activity_app
@@ -127,18 +127,18 @@ WITH replication = {
 AND durable_writes = true;
 ~~~
 
-Giải thích:
+Explanation:
 
-- <code>activity_app</code> là tên keyspace.
-- <code>NetworkTopologyStrategy</code> là chiến lược replication dành cho topology phân datacenter.
-- <code>'dc1': 3</code> yêu cầu **replication factor 3 trong datacenter có tên dc1**, cần ít nhất số node/failure-domain thích hợp để đạt thiết kế đặt replica thực tế.
-- <code>durable_writes = true</code> yêu cầu sử dụng commit log cho ghi theo cơ chế Cassandra phù hợp; **không** tự đồng nghĩa mỗi ACK đã fsync ngay lập tức.
+- <code>activity_app</code> is the keyspace name.
+- <code>NetworkTopologyStrategy</code> is the replication strategy for datacenter-aware topologies.
+- <code>'dc1': 3</code> requests a **replication factor of 3 in the datacenter named dc1**, requiring at least the appropriate number of nodes/failure domains to achieve the intended physical replica placement.
+- <code>durable_writes = true</code> enables using the commit log for writes per Cassandra's mechanism; it does **not** automatically mean every ACK has immediately fsynced to disk.
 
-Tên DC trong CQL phải đúng với topology thực tế do Cassandra driver/snitch nhận biết. Đừng copy <code>dc1</code> sang production nếu cluster dùng tên <code>dc-vietnam-1</code> hoặc các tên khác.
+The DC name in CQL must match the actual topology recognized by the Cassandra driver/snitch. Do not copy <code>dc1</code> to production if the cluster uses <code>dc-vietnam-1</code> or other names.
 
-### 5.1. Chọn keyspace theo boundary nào?
+### 5.1. What Boundary Should Determine Keyspaces?
 
-Ví dụ hệ thống có thể dùng:
+For example, a system might use:
 
 ~~~text
 activity_app
@@ -151,17 +151,17 @@ catalog_app
   └── products_by_sku
 ~~~
 
-Không phải cứ mỗi Java class, mỗi tenant hay mỗi endpoint là cần một keyspace. Keyspace là boundary về namespace/replication và chính sách vận hành. Nếu tạo hàng nghìn keyspace/table tùy tiện theo tenant, schema metadata, migrations và quản trị có thể trở thành vấn đề.
+You do not need a separate keyspace for every Java class, every tenant, or every endpoint. A keyspace is a boundary for namespace/replication and operational policy. Creating thousands of arbitrary keyspaces/tables per tenant can turn schema metadata, migrations, and administration into a problem.
 
-Trong multi-tenant system, nhiều tenant thường chia sẻ schema với <code>tenant_id</code> nằm trong partition key hoặc primary key theo chiến lược isolation cụ thể. Nếu cần isolation pháp lý/khả năng mở rộng riêng, có thể cân nhắc mô hình khác; không có một quy tắc chung cho mọi sản phẩm.
+In a multi-tenant system, many tenants typically share a schema with <code>tenant_id</code> in the partition key or primary key under a specific isolation strategy. If legal isolation or separate scaling is required, another model can be considered; there is no single universal rule for every product.
 
-### 5.2. Replication factor không phải consistency level
+### 5.2. Replication Factor Is Not Consistency Level
 
-<code>RF=3</code> có nghĩa Cassandra bố trí ba bản sao logic của partition trong DC tương ứng, **không có nghĩa mỗi write tự đợi cả ba bản sao ACK**.
+<code>RF=3</code> means Cassandra places three logical replicas of a partition in the corresponding DC; it **does not mean every write automatically waits for all three replicas to ACK**.
 
-Consistency level được chọn ở request, ví dụ <code>ONE</code>, <code>LOCAL_QUORUM</code> hoặc <code>ALL</code> theo phạm vi và use case. RF là **khả năng phân bố bản sao**, CL là **điều kiện hoàn thành thao tác đọc/ghi**. Cả hai còn phải xem placement, failure model, storage sync và repair.
+Consistency level is chosen per request—for example <code>ONE</code>, <code>LOCAL_QUORUM</code>, or <code>ALL</code>—depending on scope and use case. RF is the **replica distribution capability**, while CL is the **completion condition for a read/write operation**. Both must also be evaluated alongside placement, failure models, storage sync, and repair.
 
-### 5.3. Multi-datacenter keyspace
+### 5.3. Multi-Datacenter Keyspace
 
 ~~~sql
 CREATE KEYSPACE IF NOT EXISTS activity_global
@@ -172,17 +172,17 @@ WITH replication = {
 };
 ~~~
 
-Đây là ví dụ có hai DC, mỗi DC RF=3. <code>LOCAL_QUORUM</code> ở <code>dc_east</code> không tự chứng minh write đã được fsync ở <code>dc_west</code>. Cross-DC replication và sự chậm trễ truyền mạng cần được theo dõi/kiểm chứng theo topology và consistency policy.
+This is an example with two DCs, each with RF=3. <code>LOCAL_QUORUM</code> in <code>dc_east</code> does not prove a write has been fsynced in <code>dc_west</code>. Cross-DC replication and network propagation delays must be monitored and verified according to topology and consistency policy.
 
-Khi thay đổi RF/DC hoặc cluster topology, cần plan cho bootstrap/repair/streaming và kiểm chứng placement. **Sửa schema keyspace không tức thì tạo đủ dữ liệu replica** trên những node mới cho mọi bản ghi lịch sử nếu chưa thực hiện các bước vận hành cần thiết.
+When changing RF/DCs or cluster topology, you must plan for bootstrap/repair/streaming and verify placement. **Modifying the keyspace schema does not instantaneously create full replica data** on new nodes for all historical records without performing the required operational steps.
 
-### 5.4. Vì sao không mặc định dùng SimpleStrategy?
+### 5.4. Why Not Default to SimpleStrategy?
 
-<code>SimpleStrategy</code> có thể xuất hiện trong tài liệu/dev một DC nhưng thường không được khuyến nghị cho production với topology rack/DC cần placement có nhận biết failure domain. <code>NetworkTopologyStrategy</code> là nền tảng thực tế hơn khi thiết kế nhiều DC/rack, song vẫn cần cấu hình snitch và node placement phù hợp.
+<code>SimpleStrategy</code> may appear in documentation or single-DC dev setups, but it is generally not recommended for production topologies with racks/DCs that require failure-domain-aware placement. <code>NetworkTopologyStrategy</code> is a more practical foundation when designing for multiple DCs/racks, though proper snitch configuration and node placement are still required.
 
-## 6. Bảng CQL: PRIMARY KEY có cấu trúc
+## 6. CQL Tables: Structured PRIMARY KEY
 
-Giả sử muốn danh sách hoạt động theo <code>tenant + customer + tháng</code>, mới nhất trước. Một schema:
+Suppose you want an activity list by <code>tenant + customer + month</code>, newest first. One schema:
 
 ~~~sql
 CREATE TABLE IF NOT EXISTS activity_app.activities_by_customer_month (
@@ -205,7 +205,7 @@ CREATE TABLE IF NOT EXISTS activity_app.activities_by_customer_month (
 );
 ~~~
 
-Cần đọc khóa:
+How to read the key:
 
 ~~~text
 PRIMARY KEY (
@@ -215,14 +215,14 @@ PRIMARY KEY (
 )
 ~~~
 
-- Tập ba cột trong ngoặc kép <code>((...))</code> bên trong PRIMARY KEY xác định **một partition key có nhiều thành phần**.
-- <code>occurred_at</code> và <code>event_id</code> là clustering columns, xác định row identity/thứ tự **trong một partition**.
-- Các cột <code>event_type</code>, <code>order_id</code>, <code>payload_json</code> là regular columns.
-- Hai row trùng **toàn bộ primary key** đại diện cùng logical row; một lệnh INSERT khác không tạo một row mới riêng biệt với cùng key, mà ghi/upsert các giá trị theo semantics Cassandra (timestamp/conflict/TTL).
+- The group of three columns inside double parentheses <code>((...))</code> within PRIMARY KEY defines **a composite partition key with multiple components**.
+- <code>occurred_at</code> and <code>event_id</code> are clustering columns, defining row identity and order **within a partition**.
+- The columns <code>event_type</code>, <code>order_id</code>, and <code>payload_json</code> are regular columns.
+- Two rows with the **exact same full primary key** represent the same logical row; another INSERT does not create a separate new row with the same key, but instead writes/upserts the values according to Cassandra semantics (timestamps/conflicts/TTL).
 
-### 6.1. Nhìn bảng theo partition
+### 6.1. Viewing the Table by Partition
 
-Với hai khách thuộc cùng tenant:
+With two customers belonging to the same tenant:
 
 ~~~text
 Partition: (tenant-a, cust-01, 202611)
@@ -237,42 +237,42 @@ Partition: (tenant-b, cust-01, 202611)
   (2026-11-29 08:20:00, event-05) ORDER_CREATED
 ~~~
 
-Các hàng của cùng partition được sắp theo clustering order đã định nghĩa, hữu ích cho query lấy sự kiện mới nhất mà không cần sort toàn collection. Trong thực tế, cách duyệt/ghi và storage tables phức tạp hơn sơ đồ logic này, nhưng truy vấn phải tuân theo ràng buộc primary key của CQL.
+Rows in the same partition are ordered by the defined clustering order, which is useful for querying the newest events without sorting the entire collection. In practice, traversal/writes and storage tables are more complex than this logical diagram, but queries must obey CQL primary key constraints.
 
-### 6.2. Hai cặp ngoặc: một nguồn nhầm lẫn
+### 6.2. Two Sets of Parentheses: A Common Source of Confusion
 
-So sánh:
+Compare:
 
 ~~~sql
--- Partition key là user_id; timestamp là clustering column.
+-- Partition key is user_id; timestamp is a clustering column.
 PRIMARY KEY (user_id, occurred_at)
 
--- Partition key là (tenant_id, user_id) ghép;
--- occurred_at là clustering column.
+-- Partition key is composite (tenant_id, user_id);
+-- occurred_at is a clustering column.
 PRIMARY KEY ((tenant_id, user_id), occurred_at)
 ~~~
 
-Nếu viết:
+If you write:
 
 ~~~sql
 PRIMARY KEY (tenant_id, user_id, occurred_at)
 ~~~
 
-thì partition key là **tenant_id một mình**, còn <code>user_id</code> là clustering column. Điều đó có thể tạo partition cực lớn/hot nếu một tenant có hàng triệu user/events. Thiếu dấu ngoặc ở vị trí partition key **thay đổi hoàn toàn cách phân bố dữ liệu**.
+then the partition key is **tenant_id alone**, while <code>user_id</code> is a clustering column. That can create an extremely large or hot partition if one tenant has millions of users/events. Missing parentheses around the partition key **completely changes how data is distributed**.
 
-### 6.3. Partition key một cột, partition key ghép, clustering column
+### 6.3. Single-Column Partition Key, Composite Partition Key, and Clustering Columns
 
-| Schema | Partition key | Clustering | Rủi ro hoặc tính chất |
+| Schema | Partition key | Clustering | Risk or property |
 |---|---|---|---|
-| <code>PRIMARY KEY (event_id)</code> | event_id | Không có | Lookup ID tốt; không phục vụ list theo khách/time |
-| <code>PRIMARY KEY (customer_id, occurred_at)</code> | customer_id | occurred_at | Một khách rất hoạt động có thể tạo partition lớn không giới hạn |
-| <code>PRIMARY KEY ((tenant_id,customer_id), occurred_at)</code> | tenant+customer | occurred_at | Phân biệt tenant nhưng vẫn không có time bucket |
-| <code>PRIMARY KEY ((tenant_id,customer_id,bucket), occurred_at,event_id)</code> | tenant+customer+bucket | occurred_at,event_id | Giới hạn tăng trưởng partition theo bucket, cần truy vấn nhiều bucket khi xem dài hạn |
-| <code>PRIMARY KEY (tenant_id, customer_id, occurred_at)</code> | tenant_id | customer_id,occurred_at | Mọi khách cùng tenant vào một partition: dễ hotspot |
+| <code>PRIMARY KEY (event_id)</code> | event_id | None | Good ID lookup; does not serve lists by customer/time |
+| <code>PRIMARY KEY (customer_id, occurred_at)</code> | customer_id | occurred_at | A very active customer can create an unboundedly large partition |
+| <code>PRIMARY KEY ((tenant_id,customer_id), occurred_at)</code> | tenant+customer | occurred_at | Isolates tenants, but still has no time bucket |
+| <code>PRIMARY KEY ((tenant_id,customer_id,bucket), occurred_at,event_id)</code> | tenant+customer+bucket | occurred_at,event_id | Bounds partition growth per bucket; requires querying multiple buckets for long-term views |
+| <code>PRIMARY KEY (tenant_id, customer_id, occurred_at)</code> | tenant_id | customer_id,occurred_at | All customers in the same tenant go into one partition: prone to hotspots |
 
-## 7. Dữ liệu phân bố theo partition key và token
+## 7. Data Distribution by Partition Key and Token
 
-Cassandra thường dùng partitioner như <code>Murmur3Partitioner</code> để hash **toàn bộ giá trị partition key** thành token. Token quyết định vị trí logic trên token ring/ranges và các node replica chịu trách nhiệm lưu trữ.
+Cassandra typically uses a partitioner such as <code>Murmur3Partitioner</code> to hash the **entire partition key value** into a token. The token determines the logical position on the token ring/ranges and which replica nodes are responsible for storing it.
 
 ~~~mermaid
 flowchart LR
@@ -284,25 +284,25 @@ flowchart LR
     D --> G["Node F / rack 3"]
 ~~~
 
-Đây là sơ đồ minh họa, không phải token cụ thể. Cassandra không hash từng clustering key để phân bố row của cùng partition ra các node khác nhau: **partition key quyết định routing**, clustering keys quyết định row identity/order trong partition.
+This is an illustrative diagram, not specific token values. Cassandra does not hash each clustering key to distribute rows of the same partition across different nodes: the **partition key determines routing**, and clustering keys determine row identity/order within the partition.
 
-### 7.1. Vì sao composite key tốt cho multi-tenant?
+### 7.1. Why Are Composite Keys Good for Multi-Tenancy?
 
-Nếu <code>tenant_id</code> nằm trong composite partition key cùng <code>customer_id</code> và bucket, hai tenant có cùng chuỗi customer ID sẽ có partition key khác, nên không va chạm logical partition.
+If <code>tenant_id</code> is part of the composite partition key along with <code>customer_id</code> and bucket, two tenants that share the same customer ID string will have different partition keys and thus will not collide in the same logical partition.
 
-Nhưng đây không phải cơ chế phân quyền: CQL user có quyền SELECT toàn bảng vẫn có thể đọc dữ liệu tenant khác nếu ứng dụng cho phép; **tenant_id trong khóa không tự tạo authorization**. Phải áp dụng tenant scope ở application và quyền database.
+However, this is not an authorization mechanism: a CQL user with SELECT permission on the entire table can still read another tenant's data if the application permits it; **tenant_id in the key does not automatically enforce authorization**. Tenant scope must be enforced at the application layer and via database permissions.
 
-### 7.2. Phân bố đều token không đồng nghĩa phân bố đều tải
+### 7.2. Even Token Distribution Does Not Mean Even Load Distribution
 
-Partitioner có thể phân tán nhiều partition keys tương đối đều, nhưng một vài partition key nhận hàng trăm nghìn request mỗi giây vẫn tạo hotspot trên các replica của chúng. Hash tốt không tự chia **một partition nóng** thành nhiều partition khác. Cần data model theo workload, bucketing/sharding phù hợp khi thật sự cần.
+A partitioner can spread many partition keys relatively evenly, yet a few partition keys receiving hundreds of thousands of requests per second will still create hotspots on their replicas. Good hashing does not automatically split **one hot partition** across multiple other partitions. You must model data around the workload and apply appropriate bucketing/sharding when genuinely needed.
 
-### 7.3. Virtual nodes và topology
+### 7.3. Virtual Nodes and Topology
 
-Cassandra có thể dùng virtual nodes (vnodes) để phân chia token ranges giữa các node. Số token/placement, bootstrap/decommission, repair và streaming phụ thuộc phiên bản/cấu hình cluster. Người viết Java thường không chỉ định “dữ liệu đặt ở node số 3”, mà chọn **partition key** và để replication/topology xử lý placement.
+Cassandra can use virtual nodes (vnodes) to divide token ranges across nodes. Token counts/placement, bootstrap/decommission, repair, and streaming depend on the cluster version and configuration. A Java developer normally does not specify "place data on node 3," but instead chooses the **partition key** and lets replication/topology handle placement.
 
-## 8. Clustering columns: thứ tự và ranh giới truy vấn trong partition
+## 8. Clustering Columns: Ordering and Query Boundaries Within a Partition
 
-Với bảng:
+With the table:
 
 ~~~sql
 PRIMARY KEY (
@@ -313,7 +313,7 @@ PRIMARY KEY (
 WITH CLUSTERING ORDER BY (occurred_at DESC, event_id DESC)
 ~~~
 
-Cassandra có thể trả sự kiện mới nhất trong **một partition** theo thứ tự clustering đã lưu. Query:
+Cassandra can return the newest events in **one partition** in the stored clustering order. Query:
 
 ~~~sql
 SELECT occurred_at, event_id, event_type, order_id
@@ -324,9 +324,9 @@ WHERE tenant_id = 'tenant-a'
 LIMIT 30;
 ~~~
 
-Đây là đường truy cập đúng hướng vì **đủ các thành phần partition key**, và giới hạn số row trả.
+This is a well-aligned access path because **all partition key components are provided** and the returned row count is bounded.
 
-Nếu muốn đọc sau một mốc thời gian trong partition:
+If you want to read after a timestamp within the partition:
 
 ~~~sql
 SELECT occurred_at, event_id, event_type
@@ -338,15 +338,15 @@ WHERE tenant_id = 'tenant-a'
 LIMIT 30;
 ~~~
 
-CQL hỗ trợ các điều kiện clustering theo quy tắc khóa/thứ tự, thường yêu cầu các clustering columns đứng trước được ràng buộc phù hợp trước khi áp range trên column sau. **Không** suy có thể đặt range tùy ý trên mọi clustering column rồi Cassandra sẽ tự dùng index.
+CQL supports clustering conditions according to key/order rules, generally requiring preceding clustering columns to be suitably constrained before applying a range on a later column. Do **not** assume you can put arbitrary ranges on any clustering column and expect Cassandra to index them automatically.
 
-### 8.1. Một cột clustering thứ hai làm gì?
+### 8.1. What Does a Second Clustering Column Do?
 
-Nếu hai event cùng <code>occurred_at</code>, <code>event_id</code> phân biệt row và cung cấp tie-breaker. Nếu bỏ event_id khỏi primary key, hai event xảy ra cùng thời điểm trên cùng partition có thể ghi lên **cùng logical row**, làm mất khả năng lưu cả hai như các sự kiện độc lập.
+If two events share the same <code>occurred_at</code>, <code>event_id</code> distinguishes the rows and acts as a tie-breaker. If you omit event_id from the primary key, two events occurring at the exact same timestamp in the same partition can overwrite the **same logical row**, losing the ability to store both as independent events.
 
-Điều này quan trọng với BSON/Java timestamps có độ chính xác mili giây: nhiều sự kiện có thể cùng timestamp. Có thể dùng UUID ổn định (ví dụ ID sự kiện), hoặc <code>timeuuid</code> khi yêu cầu và cơ chế sinh ID phù hợp. Không mặc định mọi UUID có thứ tự thời gian; UUID ngẫu nhiên không mã hóa chronological ordering.
+This matters with BSON/Java timestamps at millisecond precision: multiple events can share the same timestamp. You can use a stable UUID (e.g., the event ID), or a <code>timeuuid</code> when requirements and ID generation fit. Do not assume every UUID has chronological ordering; random UUIDs do not encode time order.
 
-### 8.2. Clustering order được chọn khi tạo bảng
+### 8.2. Clustering Order Is Chosen at Table Creation
 
 ~~~sql
 WITH CLUSTERING ORDER BY (
@@ -355,28 +355,28 @@ WITH CLUSTERING ORDER BY (
 );
 ~~~
 
-Hướng clustering order ảnh hưởng truy vấn hiệu quả nhất. CQL cho phép một số đảo chiều ORDER BY phù hợp với schema, nhưng không cung cấp arbitrary sort không giới hạn giống query engine quan hệ. Nếu cần một thứ tự hoàn toàn khác theo status hoặc event_type, có thể cần **bảng truy vấn riêng**, không chỉ thêm <code>ORDER BY status</code> rồi mong Cassandra đáp ứng.
+Clustering order direction affects which queries are most efficient. CQL allows certain ORDER BY reversals that match the schema, but it does not provide unbounded arbitrary sorting like a relational query engine. If you need a completely different order by status or event_type, you may need a **separate query table** rather than just adding <code>ORDER BY status</code> and expecting Cassandra to handle it.
 
-### 8.3. Range trong partition khác range trên toàn cluster
+### 8.3. In-Partition Range vs. Cluster-Wide Range
 
-Filter <code>occurred_at >= T</code> có ích sau khi đã định vị một partition. Nhưng yêu cầu “mọi event của mọi user từ thời điểm T” là đường đọc khác: không có partition key, nên có thể đòi scan/phân tán rộng. Cassandra thường cần bảng chuyên biệt (ví dụ timeline theo shard/bucket, summary table hoặc pipeline analytics riêng) cho use case đó.
+A filter like <code>occurred_at >= T</code> works well after locating a single partition. By contrast, a requirement like "all events of all users since time T" is a different read path: without a partition key, it can require wide scanning/scatter-gather. Cassandra typically needs a dedicated table (e.g., sharded/bucketed timelines, summary tables, or a separate analytics pipeline) for that use case.
 
-## 9. Tạo bảng theo truy vấn, không chỉ theo entity
+## 9. Create Tables Around Queries, Not Just Entities
 
-Một bảng Cassandra thường được thiết kế để phục vụ một nhóm truy vấn. Ví dụ:
+A Cassandra table is typically designed to serve a specific group of queries. For example:
 
-| Truy vấn | Table gợi ý | Partition key | Clustering |
+| Query | Suggested table | Partition key | Clustering |
 |---|---|---|---|
-| Hoạt động theo khách và tháng | activities_by_customer_month | (tenant, customer, month) | occurred_at DESC, event_id DESC |
-| Hoạt động theo order | activities_by_order | (tenant, order_id) hoặc thêm bucket nếu cần | occurred_at DESC, event_id DESC |
-| Thống kê đơn/ngày | daily_order_counts | (tenant, day, shard/segment nếu cần) | loại counter/read model tùy giải pháp |
-| Đọc một event theo ID | events_by_id | event_id (có thể gồm tenant) | Không hoặc cột khóa liên quan |
+| Activities by customer and month | activities_by_customer_month | (tenant, customer, month) | occurred_at DESC, event_id DESC |
+| Activities by order | activities_by_order | (tenant, order_id) or add bucket if needed | occurred_at DESC, event_id DESC |
+| Daily order stats | daily_order_counts | (tenant, day, shard/segment if needed) | counter/read model type depending on solution |
+| Read one event by ID | events_by_id | event_id (may include tenant) | None or relevant key columns |
 
-Dữ liệu về cùng một sự kiện có thể được ghi ở **nhiều bảng denormalized** để đáp ứng nhiều đường đọc. Điều này tăng write amplification và đặt ra yêu cầu về **consistency giữa các bảng**. Cassandra không tự cung cấp một global transaction giống SQL cho những bản sao nghiệp vụ được ứng dụng duy trì.
+Data about the same event may be written to **multiple denormalized tables** to satisfy multiple read paths. This increases write amplification and creates a requirement for **cross-table consistency**. Cassandra does not automatically provide a SQL-like global transaction for business copies maintained by the application.
 
-### 9.1. Vì sao không làm một bảng chung cho mọi query?
+### 9.1. Why Not Build One Generic Table for Every Query?
 
-Nếu định nghĩa:
+If you define:
 
 ~~~sql
 CREATE TABLE generic_events (
@@ -388,48 +388,48 @@ CREATE TABLE generic_events (
 );
 ~~~
 
-bảng này phù hợp tra theo <code>event_id</code>. Query “30 event mới nhất của khách” thiếu partition key event_id, nên không tự trở thành hiệu quả. Thêm quá nhiều secondary indexes cũng không nhất thiết giải quyết các pattern sort/range trong khối lượng lớn.
+this table is suited for lookups by <code>event_id</code>. A query for "the 30 newest events for a customer" lacks the partition key event_id, so it will not automatically be efficient. Adding too many secondary indexes does not necessarily solve sort/range patterns at high volume either.
 
-### 9.2. Read model là sự lựa chọn có trách nhiệm
+### 9.2. Read Models Are a Deliberate Engineering Choice
 
-Khi nhân sự kiện sang <code>activities_by_order</code> và <code>activities_by_customer_month</code>, cần định nghĩa:
+When replicating events into <code>activities_by_order</code> and <code>activities_by_customer_month</code>, you must define:
 
-- Source of truth là đâu?
-- Ai ghi các bảng và theo thứ tự nào?
-- Nếu ghi bảng A thành công, bảng B lỗi thì replay/repair ra sao?
-- Event ID có ổn định để ghi lại idempotent không?
-- TTL/retention mỗi bảng có giống nhau không?
-- Khi schema thay đổi, migration/rebuild theo phiên bản nào?
+- Where is the source of truth?
+- Who writes the tables and in what order?
+- If writing table A succeeds and table B fails, how do replay/repair work?
+- Is the event ID stable for idempotent re-writes?
+- Are TTL/retention settings identical across tables?
+- When schemas change, how are migrations/rebuilds versioned?
 
-Nếu MongoDB lưu Order + outbox là nguồn, Cassandra có thể là **projection** được dựng lại từ event stream. Nhưng điều đó chỉ đúng nếu source events/retention và replay path được chứng minh đầy đủ.
+If MongoDB stores Orders + an outbox as the source, Cassandra can act as a **projection** rebuilt from the event stream. However, that holds only if source events, retention, and the replay path are thoroughly verified.
 
-## 10. Partition sizing: rộng bao nhiêu thì quá rộng?
+## 10. Partition Sizing: How Wide Is Too Wide?
 
-Một partition gồm tất cả row có cùng partition key. Nếu chọn partition key quá rộng, row tích lũy không giới hạn, dẫn tới partition lớn và thường đi kèm:
+A partition comprises all rows with the same partition key. Choosing a partition key that is too coarse lets rows accumulate without bound, leading to large partitions often accompanied by:
 
-- Đọc/compaction/repair xử lý nhiều dữ liệu hơn.
-- Hot partition khi nhiều writer/reader cùng chạm một key.
-- Tombstone scan/GC pressure khi có TTL hoặc DELETE nhiều.
-- Độ trễ không ổn định khi phân trang trong một partition cực lớn.
-- Hạn chế khả năng phân tải của một partition trên nhiều replica.
+- More data processed during reads, compaction, and repair.
+- Hot partitions when many writers/readers hit the same key.
+- Tombstone scanning and GC pressure under heavy TTL expiration or DELETEs.
+- Unstable latency when paginating through a massive partition.
+- Reduced ability to spread one partition's load across multiple replicas.
 
-Không có một “kích thước partition tốt nhất” áp dụng cho mọi deployment. Những hướng dẫn vận hành thường khuyên tránh partition lớn tới hàng trăm MiB hoặc lớn hơn, nhưng **mục tiêu thực tế phải đo** theo row size, số row, tombstone density, workload, bản Cassandra và cấu hình storage.
+There is no single "best partition size" that applies to every deployment. Operational guidelines commonly advise avoiding partitions of hundreds of MiB or larger, but **actual targets must be measured** based on row size, row count, tombstone density, workload, Cassandra version, and storage configuration.
 
-### 10.1. Bài tính minh họa
+### 10.1. Illustrative Calculation
 
-Giả sử một khách có 300.000 sự kiện/ngày, mỗi event tương đương 1 KiB dữ liệu logical.
+Suppose a customer generates 300,000 events/day, each event corresponding to 1 KiB of logical data.
 
 \[
-300\,000 \times 1\text{ KiB} \approx 293\text{ MiB/ngày}
+300\,000 \times 1\text{ KiB} \approx 293\text{ MiB/day}
 \]
 
-Nếu partition key chỉ là <code>(tenant_id, customer_id)</code>, dữ liệu sẽ tích lũy qua nhiều ngày. Nếu bucket theo tháng, một tháng hoạt động cao có thể lên gần 9 GiB logical data trước khi tính layout/index/overhead; vẫn rất lớn.
+If the partition key is only <code>(tenant_id, customer_id)</code>, data will accumulate across days. If bucketed by month, a high-activity month can reach nearly 9 GiB of logical data even before layout/index/overhead; that is still huge.
 
-Bucket theo ngày giảm tốc độ tăng của **một** partition, nhưng ví dụ khách siêu hoạt động 293 MiB/ngày có thể vẫn quá lớn. Cần tiếp tục chia thành giờ hoặc thêm shard có kiểm soát tùy workload.
+Bucketing by day slows the growth of **a single** partition, though in this extreme-customer example 293 MiB/day may still be too large. You may need hourly buckets or controlled sharding depending on the workload.
 
-Đây chỉ là ước lượng dung lượng logic. Không nhân trực tiếp với RF để suy partition size tại một replica; RF ảnh hưởng tổng storage trên cluster, còn compression, SSTable format và overhead có thể làm số đo vật lý khác.
+This is only a logical capacity estimate. Do not multiply directly by RF to deduce partition size on a single replica; RF affects total cluster storage, while compression, SSTable format, and overhead can change physical measurements.
 
-### 10.2. Bucket theo thời gian
+### 10.2. Time-Based Bucketing
 
 ~~~sql
 PRIMARY KEY (
@@ -439,28 +439,28 @@ PRIMARY KEY (
 )
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Partition không tăng vô hạn nếu mỗi khoảng thời gian có lượng dữ liệu hữu hạn.
-- Dễ triển khai retention theo bucket/TTL policy.
-- Query trong một tháng chỉ định một partition.
+- Partitions do not grow indefinitely if each time window holds bounded data.
+- Retention by bucket/TTL policy is straightforward to implement.
+- Queries within one month target a single partition.
 
-Đổi lại, muốn lấy 30 event mới nhất **xuyên ba tháng**, Java cần truy vấn nhiều partition/tháng theo thứ tự có kiểm soát, nối/trộn kết quả dựa trên timestamp và event ID. Không viết CQL lọc bằng mỗi <code>tenant_id</code> và mong server tự quét các tháng.
+In return, fetching the 30 newest events **across three months** requires Java to query multiple month partitions in a controlled order and merge results using timestamp and event ID. Do not write CQL filtering only by <code>tenant_id</code> and expect the server to scan months automatically.
 
-### 10.3. Bucket quá nhỏ cũng có chi phí
+### 10.3. Too-Small Buckets Also Have a Cost
 
-Nếu bucket theo từng phút cho mọi khách ít hoạt động, hệ thống sẽ có rất nhiều partition nhỏ và query lịch sử phải mở nhiều partition. Bucket cần cân bằng:
+If you bucket by minute for low-activity customers, the system will produce vast numbers of tiny partitions, and historical queries must open many partitions. Buckets must balance:
 
-- Tốc độ ghi của một entity.
-- Tỷ lệ đọc mới nhất so với đọc lịch sử.
+- Write rate per entity.
+- Ratio of latest reads vs. historical reads.
 - Retention.
-- Số partition mỗi request được phép truy vấn.
-- Mức concurrency/hotspot.
-- Chi phí compaction/repair và số partition nhỏ.
+- Number of partitions allowed per request.
+- Concurrency/hotspot level.
+- Compaction/repair overhead and small-partition counts.
 
-### 10.4. Thêm shard vào partition key khi cần
+### 10.4. Adding a Shard to the Partition Key When Needed
 
-Một mô hình cho khách siêu nóng:
+A model for ultra-hot customers:
 
 ~~~sql
 PRIMARY KEY (
@@ -470,15 +470,15 @@ PRIMARY KEY (
 )
 ~~~
 
-<code>shard_id</code> có thể được tính ổn định từ event ID hoặc quy tắc phân tải. Nhưng query danh sách tất cả event của một khách/ngày sẽ cần fan-out tới các shard và merge-sort, làm tăng network/CPU/complexity.
+<code>shard_id</code> can be computed deterministically from the event ID or a load-spreading rule. However, querying all events for a customer/day will require fanning out across shards and merge-sorting, increasing network, CPU, and complexity.
 
-**Không thêm shard để “mở rộng” mà không thiết kế đường đọc.** Mục tiêu là giảm hotspot và giới hạn partition size trong một giới hạn fan-out chấp nhận được. Với logic không cho phép bỏ sót event, phải biết chính xác tập shard cần quét.
+**Do not add sharding to "scale" without designing the read path.** The goal is to reduce hotspots and cap partition size within an acceptable fan-out budget. For logic that cannot miss events, you must know the exact set of shards to scan.
 
-## 11. Primary key quyết định tính đúng đắn và idempotency
+## 11. Primary Key Determines Correctness and Idempotency
 
-Trong Cassandra, <code>INSERT</code> thường mang ngữ nghĩa upsert theo khóa: cùng primary-key tuple không tạo hai row độc lập. Đây là điểm quan trọng khi một event consumer xử lý lại.
+In Cassandra, <code>INSERT</code> typically has key-based upsert semantics: the same primary-key tuple does not create two independent rows. This matters when an event consumer reprocesses events.
 
-Ví dụ:
+Example:
 
 ~~~sql
 INSERT INTO activity_app.activities_by_customer_month (
@@ -500,33 +500,33 @@ INSERT INTO activity_app.activities_by_customer_month (
 );
 ~~~
 
-Nếu retry **cùng key và cùng payload** với ngữ nghĩa/liveness phù hợp, row cuối có thể vẫn giống nhau. Nhưng không được tự khẳng định mọi retry Cassandra idempotent: write timestamps, TTL, increments (counter), list operations và side effects có thể thay đổi kết quả.
+If retried with the **same key and same payload** under appropriate semantics/liveness, the final row may remain identical. However, never automatically assume every Cassandra retry is idempotent: write timestamps, TTL, counter increments, list operations, and external side effects can alter outcomes.
 
-### 11.1. Trùng event ID nhưng khác partition key
+### 11.1. Duplicate Event IDs Across Different Partition Keys
 
-Nếu consumer nhận cùng một event nhưng mỗi lần tính <code>bucket</code> bằng thời gian xử lý thay vì thời gian sự kiện, hai lần replay có thể ghi vào **hai partition khác nhau**. Khi đó việc <code>event_id</code> nằm trong clustering key chưa đủ để tránh duplicate trên toàn hệ.
+If a consumer receives the same event but computes <code>bucket</code> from processing time rather than event time each run, two replays may write into **two different partitions**. In that case, having <code>event_id</code> in the clustering key is not enough to prevent system-wide duplicates.
 
-Đúng hơn:
+Better:
 
 ~~~text
 partition bucket = bucketFrom(event.occurredAt)
-event_id = stable ID của sự kiện gốc
-tenant/customer = từ nguồn dữ liệu đã xác thực
+event_id = stable ID of the original event
+tenant/customer = from the verified source data
 ~~~
 
-Nếu dữ liệu nguồn cho phép sửa <code>occurredAt</code> hoặc customer, cần quy tắc migration/rewrite để giữ tính nhất quán giữa read models.
+If the source data allows changing <code>occurredAt</code> or customer, you need migration/rewrite rules to maintain consistency across read models.
 
-### 11.2. Đồng thời trên một row
+### 11.2. Concurrency on the Same Row
 
-Hai writer ghi cùng primary key với payload khác nhau dẫn đến reconciliation theo timestamp/conflict rules của Cassandra, không tự là optimistic locking. Nếu cần conditional uniqueness/state transition trên một row/partition thích hợp, đánh giá **lightweight transactions** như <code>IF NOT EXISTS</code>/<code>IF</code> và chi phí Paxos/CAS, thay vì dùng phép đọc trước rồi insert không điều kiện.
+Two writers writing the same primary key with different payloads resolve via Cassandra's timestamp/conflict rules, which is not optimistic locking. If you need conditional uniqueness or state transitions on an appropriate row/partition, evaluate **lightweight transactions** such as <code>IF NOT EXISTS</code>/<code>IF</code> and their Paxos/CAS cost, rather than performing a read-then-unconditional-insert.
 
-### 11.3. Không nhầm PRIMARY KEY với UNIQUE ở mọi bảng
+### 11.3. Do Not Confuse PRIMARY KEY with Cross-Table UNIQUE Constraints
 
-<code>PRIMARY KEY (event_id)</code> bảo vệ identity trong **bảng đó** theo semantics Cassandra. Nó không tạo ràng buộc duy nhất event ID trên những bảng projection khác; Cassandra cũng không có cơ chế foreign key giữa các bảng như RDBMS. Các invariant xuyên bảng phải được thiết kế ở tầng ownership/workflow phù hợp.
+<code>PRIMARY KEY (event_id)</code> protects identity within **that table** per Cassandra semantics. It does not enforce event ID uniqueness across other projection tables, and Cassandra has no RDBMS-style foreign key mechanism between tables. Cross-table invariants must be designed at the appropriate ownership/workflow layer.
 
-## 12. CQL truy vấn đúng partition key
+## 12. CQL Queries Matching the Partition Key
 
-Với bảng <code>activities_by_customer_month</code>, một query hiệu quả thường cung cấp đầy đủ partition key:
+For <code>activities_by_customer_month</code>, an efficient query typically supplies the full partition key:
 
 ~~~sql
 SELECT occurred_at, event_id, event_type, order_id
@@ -537,7 +537,7 @@ WHERE tenant_id = ?
 LIMIT ?;
 ~~~
 
-Để lấy một event cụ thể trong partition, tiếp tục ràng buộc clustering keys:
+To fetch a specific event inside the partition, constrain the clustering keys as well:
 
 ~~~sql
 SELECT event_type, order_id, payload_json
@@ -549,29 +549,29 @@ WHERE tenant_id = ?
   AND event_id = ?;
 ~~~
 
-Phải dùng đúng datatype trong prepared statement: bucket là <code>int</code>, timestamp là <code>timestamp</code>, event ID là <code>uuid</code>. Không biến tất cả thành chuỗi rồi kỳ vọng Cassandra tự ép kiểu cho mọi command.
+You must use the exact data types in prepared statements: bucket is <code>int</code>, timestamp is <code>timestamp</code>, and event ID is <code>uuid</code>. Do not turn everything into strings and expect Cassandra to auto-cast for every command.
 
-### 12.1. Truy vấn không hợp partition key
+### 12.1. Queries That Do Not Match the Partition Key
 
-Ví dụ sai với access pattern hiện tại:
+Invalid examples for the current access pattern:
 
 ~~~sql
--- Không cung cấp đủ partition key nên không phải đường
--- đọc định tuyến một partition như yêu cầu.
+-- Does not provide the full partition key, so it is not
+-- a single-partition routed read as required.
 SELECT * FROM activity_app.activities_by_customer_month
 WHERE event_type = 'PAYMENT_OK';
 
--- Chỉ cung cấp tenant không đủ ba thành phần
--- của composite partition key.
+-- Providing only tenant is insufficient for the three components
+-- of the composite partition key.
 SELECT * FROM activity_app.activities_by_customer_month
 WHERE tenant_id = 'tenant-a';
 ~~~
 
-Cassandra có thể từ chối các truy vấn kiểu này hoặc đòi cơ chế index/filtering đặc biệt. Không thêm <code>ALLOW FILTERING</code> để biến chúng thành API production mà không xem xét quy mô và phương án dữ liệu phù hợp.
+Cassandra may reject such queries or require special indexing/filtering mechanisms. Do not add <code>ALLOW FILTERING</code> to turn them into production APIs without evaluating scale and proper data modeling alternatives.
 
-### 12.2. Range trên clustering và ràng buộc thứ tự
+### 12.2. Ranges on Clustering Columns and Ordering Constraints
 
-Một query có partition key đầy đủ và range trên clustering column đầu thường phù hợp:
+A query with the full partition key and a range on the first clustering column usually works well:
 
 ~~~sql
 SELECT occurred_at, event_id, event_type
@@ -584,21 +584,21 @@ WHERE tenant_id = 'tenant-a'
 LIMIT 100;
 ~~~
 
-Các ràng buộc với nhiều clustering columns tuân theo thứ tự khóa, kiểu điều kiện equality/range và giới hạn CQL. Không được giả định có thể viết bất kỳ tổ hợp filter nào trên clustering columns mà vẫn giữ một truy vấn hiệu quả.
+Constraints across multiple clustering columns follow key order, equality/range rules, and CQL limits. Do not assume you can write any arbitrary filter combination on clustering columns and keep an efficient query.
 
-### 12.3. Vì sao không SELECT * trong endpoint?
+### 12.3. Why Avoid SELECT * in Endpoints?
 
-Một row có <code>payload_json</code> lớn, field bổ sung hoặc dữ liệu nhạy cảm. <code>SELECT *</code> khiến Java tải nhiều hơn mức cần thiết; thay bằng danh sách cột và phân trang theo nhu cầu. Projection CQL không làm server đọc miễn phí nhưng giúp giảm payload và deserialize khi không cần mọi field.
+A row may contain a large <code>payload_json</code>, extra fields, or sensitive data. <code>SELECT *</code> makes Java load more than needed; replace it with an explicit column list and paginate as required. CQL column projection does not make server reads free, but it reduces payload size and deserialization when not every field is needed.
 
-### 12.4. CQL ORDER BY không phải global sort
+### 12.4. CQL ORDER BY Is Not a Global Sort
 
-<code>ORDER BY</code> trong Cassandra được thiết kế xoay quanh clustering order bên trong partition khi đáp ứng các ràng buộc. Yêu cầu “tất cả events của toàn cluster mới nhất đầu tiên” không thể chỉ thêm <code>ORDER BY occurred_at DESC</code> trên bảng bất kỳ và mong kết quả có cùng chi phí như sort một partition. Thiết kế read model phù hợp hoặc dùng pipeline phân tích chuyên dụng.
+<code>ORDER BY</code> in Cassandra is designed around clustering order within a partition when constraints are satisfied. A requirement for "all events across the entire cluster newest first" cannot simply add <code>ORDER BY occurred_at DESC</code> on an arbitrary table and expect the same cost as sorting one partition. Design an appropriate read model or use a dedicated analytics pipeline.
 
-## 13. Java CqlSession: kết nối và quản lý vòng đời
+## 13. Java CqlSession: Connection and Lifecycle Management
 
-Ứng dụng Java nên dùng **Apache Cassandra Java Driver 4.x** với package API <code>com.datastax.oss.driver.api</code> trong ví dụ dưới đây. Tên nhà phát hành/artifact và nhánh hỗ trợ có thể thay đổi theo dự án, bản server hoặc môi trường quản lý; phải xác nhận compatibility ở thời điểm triển khai.
+Java applications should use **Apache Cassandra Java Driver 4.x** with the <code>com.datastax.oss.driver.api</code> package shown in the examples below. Vendor/artifact names and supported branches may vary by project, server version, or managed environment; verify compatibility at deployment time.
 
-Maven minh họa:
+Illustrative Maven dependency:
 
 ~~~xml
 <dependency>
@@ -608,9 +608,9 @@ Maven minh họa:
 </dependency>
 ~~~
 
-Version này là **ví dụ thuộc dòng 4.x**, không được hiểu là phiên bản mới nhất. Kiểm tra dependency management, driver compatible với Cassandra server, JDK và các yêu cầu security của tổ chức trước khi chọn.
+This version is an **example from the 4.x line**, not to be taken as the latest release. Check dependency management, driver compatibility with the Cassandra server, JDK, and organizational security requirements before choosing.
 
-### 13.1. Tạo CqlSession
+### 13.1. Creating a CqlSession
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -634,11 +634,11 @@ public class CassandraHello {
 }
 ~~~
 
-Đối với production, host/port, local datacenter, auth provider, TLS và các tham số driver được quản lý bằng cấu hình an toàn, không hard-code. <code>withLocalDatacenter("dc1")</code> phải đúng tên DC thực; đặt sai có thể gây không chọn được node phù hợp hoặc routing sai.
+For production, host/port, local datacenter, auth provider, TLS, and driver parameters are managed via secure configuration rather than hardcoded. <code>withLocalDatacenter("dc1")</code> must match the real DC name; a wrong value can prevent selecting suitable nodes or cause bad routing.
 
-<code>CqlSession</code> được thiết kế để **dùng chung qua nhiều thread**, quản lý pool và metadata về topology. Không tạo một session mới cho từng HTTP request; việc khởi tạo thường tốn handshake, discovery và kết nối tới các node.
+<code>CqlSession</code> is designed to be **shared across threads**, managing connection pools and topology metadata. Do not create a new session per HTTP request; initialization involves handshakes, discovery, and establishing connections to nodes.
 
-### 13.2. Bean CqlSession trong Spring
+### 13.2. CqlSession Bean in Spring
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -661,15 +661,15 @@ public class CassandraConfiguration {
 }
 ~~~
 
-Trong dự án thực, externalize properties và security config. Nếu dùng **Spring Data Cassandra/Spring Boot Cassandra auto-configuration**, không khai báo thêm CqlSession tùy tiện khi framework đã tạo session; có thể có hai pool, hai cấu hình DC khác nhau hoặc bean injection mơ hồ. Tách ownership rõ: Spring đóng bean một lần lúc shutdown, repository không gọi <code>session.close()</code> sau thao tác.
+In real projects, externalize properties and security configuration. If using **Spring Data Cassandra / Spring Boot Cassandra auto-configuration**, do not arbitrarily declare an extra CqlSession when the framework already creates one; you could end up with two pools, two different DC configurations, or ambiguous bean injection. Keep ownership clear: Spring closes the bean once at shutdown, and repositories never call <code>session.close()</code> after operations.
 
-### 13.3. Driver không tự tạo transaction MongoDB hay Redis
+### 13.3. The Driver Does Not Create Transactions Across MongoDB or Redis
 
-Một <code>CqlSession</code> chỉ quản lý kết nối/query Cassandra. Nó không chia sẻ transaction với MongoDB <code>MongoClient</code>, Lettuce RedisClient hay Neo4j Driver. Nếu Java service ghi nhiều kho, cần phân định source of truth, outbox/eventual synchronization, idempotency và reconciliation.
+A <code>CqlSession</code> only manages Cassandra connections and queries. It does not share transactions with MongoDB <code>MongoClient</code>, Lettuce RedisClient, or Neo4j Driver. If a Java service writes to multiple stores, you must clearly establish the source of truth, outbox/eventual synchronization, idempotency, and reconciliation.
 
-## 14. Prepared statements: ghi đúng composite partition key
+## 14. Prepared Statements: Writing Composite Partition Keys Correctly
 
-Chuẩn bị INSERT CQL một lần và dùng lại prepared statement; không ghép string chứa giá trị người dùng:
+Prepare the CQL INSERT once and reuse the prepared statement; never concatenate strings containing user values:
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -701,24 +701,24 @@ BoundStatement statement = insert.bind(
 session.execute(statement);
 ~~~
 
-Ví dụ này giả định keyspace <code>activity_app</code> có <code>RF=3</code> trong DC địa phương đang hoạt động bình thường; <code>LOCAL_QUORUM</code> ở một Cassandra dev node với RF=1 được cấu hình riêng không mang cùng ý nghĩa khả dụng.
+This example assumes keyspace <code>activity_app</code> has <code>RF=3</code> in a healthy local DC; <code>LOCAL_QUORUM</code> on a standalone dev Cassandra node configured with RF=1 does not carry the same availability semantics.
 
-### 14.1. Bound values đúng datatype
+### 14.1. Bind Values with Exact Data Types
 
-| CQL type | Java Driver API 4.x thường dùng | Chú ý |
+| CQL type | Typical Java Driver 4.x API | Notes |
 |---|---|---|
-| <code>text</code> | <code>String</code> | Encoding UTF-8, chuẩn hóa key |
-| <code>int</code> | <code>int</code>/<code>Integer</code> | Bucket YYYYMM đúng công thức |
-| <code>bigint</code> | <code>long</code>/<code>Long</code> | Tránh overflow và type mismatch |
-| <code>timestamp</code> | <code>Instant</code> | Precision ms, quy tắc UTC |
-| <code>uuid</code> | <code>UUID</code> | Giữ stable ID khi retry |
-| <code>timeuuid</code> | <code>UUID</code> có UUID version 1 phù hợp | Không giả định UUID v4 là timeuuid |
-| <code>boolean</code> | <code>boolean</code> | Xử lý null với boxed type |
-| <code>blob</code> | <code>ByteBuffer</code> | Không biến binary thành string tùy ý |
+| <code>text</code> | <code>String</code> | UTF-8 encoding, normalize keys |
+| <code>int</code> | <code>int</code>/<code>Integer</code> | YYYYMM bucket matching formula |
+| <code>bigint</code> | <code>long</code>/<code>Long</code> | Avoid overflow and type mismatch |
+| <code>timestamp</code> | <code>Instant</code> | Millisecond precision, UTC rules |
+| <code>uuid</code> | <code>UUID</code> | Keep stable ID across retries |
+| <code>timeuuid</code> | <code>UUID</code> with valid UUID version 1 | Do not assume UUID v4 is a timeuuid |
+| <code>boolean</code> | <code>boolean</code> | Handle null with boxed types |
+| <code>blob</code> | <code>ByteBuffer</code> | Do not arbitrarily convert binary to string |
 
-Prepared statements giúp driver biết schema/bind marker và có thể hỗ trợ token-aware routing khi xác định được routing key từ những thành phần partition key. Không suy “prepared = mọi query nhanh” nếu CQL vẫn truy cập partition quá rộng hoặc thiếu khóa định tuyến.
+Prepared statements inform the driver of schema/bind markers and can enable token-aware routing when the routing key is known from partition key components. Do not assume "prepared = every query is fast" if CQL still accesses an overly wide partition or lacks routing keys.
 
-### 14.2. Tính bucket một cách xác định
+### 14.2. Deterministic Bucket Calculation
 
 ~~~java
 import java.time.Instant;
@@ -734,25 +734,25 @@ static int monthBucket(Instant occurredAt) {
 }
 ~~~
 
-Nên dùng **thời điểm sự kiện từ nguồn** thay vì <code>Instant.now()</code> ở consumer, để retry/replay không đổi partition key. Nếu nghiệp vụ dùng ngày địa phương theo một timezone, hãy xác định zone và hợp đồng rõ ràng, không ngầm dùng timezone của JVM.
+Use the **event timestamp from the source** rather than <code>Instant.now()</code> in the consumer so retries/replays do not change the partition key. If the business uses local dates in a specific timezone, define the zone and contract explicitly instead of implicitly relying on the JVM timezone.
 
-### 14.3. Khóa chính không được thiếu/null
+### 14.3. Primary Key Components Must Not Be Missing or Null
 
-Mỗi thành phần primary key phải được cung cấp hợp lệ theo quy tắc Cassandra. Không thiết kế một partition key gồm field tùy chọn thường xuyên null. Với dữ liệu thiếu tenant/customer hoặc timestamp, cần validation/sơ đồ fallback riêng ở application; nếu không, thao tác ghi có thể thất bại.
+Every primary key component must be validly supplied per Cassandra rules. Do not design a partition key containing optional fields that are frequently null. For data missing tenant/customer or timestamp, you need validation or an explicit fallback flow at the application layer; otherwise, writes may fail.
 
-### 14.4. Tại sao không nối SQL string?
+### 14.4. Why Not Concatenate CQL Strings?
 
-Sai:
+Wrong:
 
 ~~~java
-// Không làm: dữ liệu người dùng trở thành một phần CQL.
+// Do not do this: user input becomes part of CQL.
 String cql = "SELECT * FROM activity_app.activities_by_customer_month "
         + "WHERE customer_id = '" + userInput + "'";
 ~~~
 
-Ngoài rủi ro injection/escaping, query này còn thiếu partition key. Dùng prepared statement và whitelist mọi field/operator do ứng dụng quyết định. Bind marker dùng cho **giá trị**, không phải thay thế tùy ý tên table, tên column hay mệnh đề CQL.
+Aside from injection/escaping risks, this query also lacks the full partition key. Use prepared statements and whitelist any application-determined fields/operators. Bind markers are for **values**, not arbitrary substitution of table names, column names, or CQL clauses.
 
-## 15. Java: đọc một partition theo thứ tự clustering
+## 15. Java: Reading a Partition in Clustering Order
 
 Prepared SELECT:
 
@@ -766,7 +766,7 @@ PreparedStatement recent = session.prepare(
     "AND bucket_yyyymm = ? LIMIT ?");
 ~~~
 
-Thực thi:
+Execution:
 
 ~~~java
 import com.datastax.oss.driver.api.core.cql.BoundStatement;
@@ -788,37 +788,37 @@ for (Row row : rows) {
 }
 ~~~
 
-Vì bảng có <code>CLUSTERING ORDER BY (occurred_at DESC, event_id DESC)</code>, truy vấn trong một partition có thể tận dụng thứ tự đã định, không cần Java tải mọi event rồi sort.
+Because the table has <code>CLUSTERING ORDER BY (occurred_at DESC, event_id DESC)</code>, querying within one partition takes advantage of the defined order without Java having to fetch all events and sort them.
 
-**Lưu ý:** <code>ResultSet</code> synchronous có thể fetch thêm page khi duyệt tiếp tùy driver/paging. Không đổ nhiều triệu row vào một List nếu endpoint chỉ cần 30 row. <code>LIMIT 30</code> và projection giúp giới hạn đường đọc theo use case.
+**Note:** Synchronous <code>ResultSet</code> may fetch additional pages as you continue iterating depending on driver/paging settings. Do not pour millions of rows into a List when an endpoint only needs 30 rows. <code>LIMIT 30</code> and column projection help bound the read path for the use case.
 
-### 15.1. Tại sao không quét các bucket tự động?
+### 15.1. Why Are Buckets Not Scanned Automatically?
 
-<code>monthBucket</code> là thành phần partition key. Java muốn đọc 30 event xuyên tháng phải biết bucket nào cần thử. Một chiến lược đơn giản:
+<code>monthBucket</code> is part of the partition key. To read 30 events across months, Java must know which buckets to check. A simple strategy:
 
-1. Truy vấn bucket tháng hiện tại, mới nhất trước.
-2. Nếu chưa đủ 30, truy vấn tháng trước.
-3. Dừng khi đủ 30 hoặc đạt giới hạn số bucket/retention.
-4. Nếu fan-out song song, merge-sort theo <code>occurred_at, event_id</code> ổn định.
-5. Thiết kế response cursor chứa bucket và vị trí thích hợp để tiếp tục trang.
+1. Query the current month's bucket, newest first.
+2. If fewer than 30 rows are returned, query the previous month.
+3. Stop once 30 rows are reached or the bucket/retention limit is hit.
+4. If fanning out in parallel, merge-sort deterministically by <code>occurred_at, event_id</code>.
+5. Design a response cursor carrying the bucket and position needed to resume pagination.
 
-Không thể chỉ thêm <code>WHERE bucket_yyyymm >= 202601</code> mà thiếu các phần còn lại của composite partition key rồi kỳ vọng một truy vấn partition-local tự xuất hiện.
+You cannot simply add <code>WHERE bucket_yyyymm >= 202601</code> while omitting the remaining components of the composite partition key and expect a partition-local query to materialize.
 
-### 15.2. Multi-bucket query và giới hạn công suất
+### 15.2. Multi-Bucket Queries and Capacity Limits
 
-Truy vấn 24 tháng cho mỗi request có thể tạo 24 partition reads, chưa kể retry và nhiều shards. Hãy định nghĩa rõ:
+Querying 24 months per request can generate 24 partition reads, not counting retries and multiple shards. Clearly define:
 
-- Số bucket tối đa cho một API call.
-- Khoảng thời gian được sản phẩm hỗ trợ.
-- Độ trễ p95/p99 khi bucket rỗng.
-- Giá trị của precomputed timeline hoặc summary table cho use case liên tục.
-- Cách xử lý sự kiện đến muộn thuộc bucket cũ.
+- Maximum number of buckets per API call.
+- Time range supported by the product.
+- p95/p99 latency when buckets are empty.
+- Value of a precomputed timeline or summary table for continuous use cases.
+- How late-arriving events belonging to older buckets are handled.
 
-Nếu người dùng cần analytics trên toàn bộ lịch sử/tenant, có thể tách sang workload phân tích thay vì biến Cassandra query-path thành full scan.
+If users need analytics across entire histories/tenants, offload to an analytical workload instead of turning Cassandra's query path into a full scan.
 
-## 16. Java paging: page size khác LIMIT và cursor
+## 16. Java Paging: Page Size vs. LIMIT and Cursors
 
-Trong Cassandra Java Driver, **page size** thường điều khiển số row fetch mỗi trang từ server, còn CQL <code>LIMIT</code> giới hạn tổng số row được xét trả theo truy vấn.
+In the Cassandra Java Driver, **page size** typically controls how many rows are fetched per page from the server, whereas CQL <code>LIMIT</code> caps the total number of rows returned by the query.
 
 ~~~java
 BoundStatement query = recent.bind(
@@ -827,34 +827,34 @@ BoundStatement query = recent.bind(
 
 ResultSet results = session.execute(query);
 
-// Lấy các row theo stream/paging phù hợp; việc duyệt hết
-// ResultSet có thể kích hoạt thêm request đến server.
+// Process rows via streaming/paging; iterating through the entire
+// ResultSet may trigger additional requests to the server.
 for (Row row : results) {
-    // Xử lý một row; dừng khi đã đủ nhu cầu.
+    // Process a row; stop once requirements are met.
 }
 ~~~
 
-Ví dụ trên chỉ minh họa hai mức giới hạn, không đưa ra một cách lưu paging state đầy đủ cho API. Khi xây cursor API, cần dùng paging-state interface/codec của driver phiên bản tương ứng, xác thực token và gắn nó với **cùng statement, cùng bind values, cùng policy**; không nhận paging state không tin cậy rồi dùng cho một truy vấn khác.
+This example only illustrates the two bounds; it does not provide a complete API paging-state persistence pattern. When building a cursor API, use the driver version's paging-state interface/codec, validate the token, and bind it to the **same statement, bind values, and policy**; never accept untrusted paging state and apply it to a different query.
 
-### 16.1. Paging state không phải snapshot dữ liệu bất biến
+### 16.1. Paging State Is Not an Immutable Data Snapshot
 
-Khi có insert/update/delete giữa các trang, kết quả có thể thay đổi theo consistency level, timestamp, tombstone và semantics của driver. Không tự hứa “đúng một ảnh chụp nhất quán” chỉ vì có paging state. Nếu yêu cầu tính đầy đủ tuyệt đối, cần xác định watermark, upper-bound timestamp, reconciliation hoặc lưu danh sách ID theo workflow phù hợp.
+When inserts, updates, or deletes occur between pages, results can shift depending on consistency level, timestamps, tombstones, and driver semantics. Never promise "an exact consistent snapshot" solely because you use paging state. If strict completeness is required, define watermarks, upper-bound timestamps, reconciliation, or persist ID lists according to an appropriate workflow.
 
-### 16.2. Không đếm toàn bộ collection để tạo Page.total
+### 16.2. Do Not Count the Entire Collection Just for Page.total
 
-Khác nhiều RDBMS, Cassandra không tối ưu truy vấn COUNT(*) trên toàn bộ bảng theo kỳ vọng thông thường. Nó có thể phải quét một lượng lớn dữ liệu, đặc biệt không có partition restriction. Với infinite scroll, dùng <code>hasNext</code>/paging state; nếu cần total count, cân nhắc bảng đếm riêng, precomputed aggregation hoặc một hệ thống phân tích thích hợp.
+Unlike many RDBMSs, Cassandra does not optimize <code>COUNT(*)</code> across an entire table in the way developers often expect. It may have to scan large amounts of data, especially without a partition restriction. For infinite scroll, use <code>hasNext</code>/paging state; if a total count is required, consider a dedicated counter table, precomputed aggregation, or a suitable analytical system.
 
-## 17. Java async và batch requests có kiểm soát
+## 17. Java Async and Controlled Batch Requests
 
-Java Driver 4.x có API async như <code>executeAsync()</code> trả <code>CompletionStage&lt;AsyncResultSet&gt;</code> trong những ngữ cảnh phù hợp. Async không tự làm query nhanh hơn nếu Cassandra đang nóng hoặc có quá nhiều fan-out. Khi quét nhiều bucket/shard:
+Java Driver 4.x provides async APIs such as <code>executeAsync()</code> returning <code>CompletionStage&lt;AsyncResultSet&gt;</code> in appropriate contexts. Async does not make queries faster on its own if Cassandra is hot or fan-out is excessive. When scanning multiple buckets/shards:
 
-- Giới hạn số request in-flight bằng semaphore/concurrency budget.
-- Dùng deadline tổng thay vì chờ vô hạn.
-- Không block event loop của driver bằng xử lý business nặng.
-- Hủy/bỏ qua kết quả không còn cần theo semantics driver.
-- Theo dõi overloaded coordinator, timeout và p99.
+- Cap in-flight requests using a semaphore or concurrency budget.
+- Use an overall deadline instead of waiting indefinitely.
+- Do not block the driver's event loop with heavy business processing.
+- Cancel or discard results no longer needed per driver semantics.
+- Monitor overloaded coordinators, timeouts, and p99 latency.
 
-Mẫu phân biệt đường gọi:
+Pattern separating the call path:
 
 ~~~java
 import java.util.concurrent.CompletionStage;
@@ -864,80 +864,80 @@ CompletionStage<AsyncResultSet> pending =
         session.executeAsync(bound);
 ~~~
 
-Không coi returned future là kết quả đã sẵn sàng. Nếu compose nhiều futures, cần khống chế concurrency và giữ đủ thông tin correlation để phát hiện partial failure.
+Do not treat the returned future as an already-ready result. When composing multiple futures, bound concurrency and retain sufficient correlation information to detect partial failures.
 
-### 17.1. Cassandra BATCH không phải công cụ tăng tốc mọi ghi
+### 17.1. Cassandra BATCH Is Not a Speedup Tool for All Writes
 
-CQL có batch statements, nhưng **logged batch nhiều partition** thường làm tăng coordination overhead; không giống bulk insert nhanh tùy ý. Batch cùng partition có use case riêng, logged batch giúp tính nguyên tử về mặt phân phối batch theo guarantees của Cassandra ở phạm vi được hỗ trợ, nhưng **không cung cấp full isolation như SQL ACID transaction đa row/partition**.
+CQL supports batch statements, but **multi-partition logged batches** generally add coordination overhead; they are not an arbitrary bulk-insert accelerator. Single-partition batches have specific use cases, and logged batches assist distribution atomicity within Cassandra's supported guarantees, but they **do not provide full isolation like a multi-row/multi-partition SQL ACID transaction**.
 
-Nếu muốn ghi hàng trăm nghìn sự kiện độc lập, thường cần prepared statement + bounded asynchronous concurrency hoặc batch theo policy cụ thể, không gộp tất cả vào một logged batch khổng lồ.
+If you need to write hundreds of thousands of independent events, you typically need prepared statements + bounded asynchronous concurrency or policy-based batching rather than stuffing everything into one giant logged batch.
 
-## 18. Consistency level theo RF và truy vấn của ứng dụng
+## 18. Consistency Levels Relative to RF and Application Queries
 
-Với RF=3 trong một DC, các mức như sau:
+With RF=3 in a single DC, the levels behave as follows:
 
-| Consistency Level | Ngữ nghĩa giản lược | Trade-off |
+| Consistency Level | Simplified semantics | Trade-off |
 |---|---|---|
-| <code>ONE</code> | Một replica phù hợp xác nhận | Tính sẵn sàng/latency có thể thuận lợi; dễ đọc stale hơn |
-| <code>LOCAL_ONE</code> | Một replica ở local DC | Hữu ích với multi-DC để giữ đường đọc/ghi local |
-| <code>LOCAL_QUORUM</code> | Đa số replica của local DC (RF=3 → 2) | Cân bằng safety/availability theo failure model |
-| <code>QUORUM</code> | Quorum tính theo phạm vi replication liên quan | Có thể ảnh hưởng cross-DC latency trong cluster nhiều DC |
-| <code>ALL</code> | Tất cả replica theo scope có liên quan phải xác nhận | Ít chịu được replica unavailable |
-| <code>SERIAL</code>/<code>LOCAL_SERIAL</code> | Dùng trong pha serial/LWT theo cơ chế hỗ trợ | Không phải thay thế cho mọi normal read/write CL |
+| <code>ONE</code> | One eligible replica acknowledges | Favorable availability/latency; higher chance of stale reads |
+| <code>LOCAL_ONE</code> | One replica in the local DC | Useful in multi-DC setups to keep read/write paths local |
+| <code>LOCAL_QUORUM</code> | Majority of replicas in the local DC (RF=3 → 2) | Balances safety/availability under the failure model |
+| <code>QUORUM</code> | Quorum across the relevant replication scope | Can incur cross-DC latency in multi-DC clusters |
+| <code>ALL</code> | All replicas in the relevant scope must acknowledge | Low tolerance for unavailable replicas |
+| <code>SERIAL</code>/<code>LOCAL_SERIAL</code> | Used in the serial/LWT phase per supported mechanism | Not a substitute for normal read/write CLs |
 
-**RF=3 không có nghĩa mọi request chờ 3 replicas.** Driver/CQL có thể chỉ định CL cho từng statement hoặc execution profile, và policy phải tương ứng business requirement.
+**RF=3 does not mean every request waits for 3 replicas.** The driver/CQL can specify CL per statement or execution profile, and the policy must match business requirements.
 
-### 18.1. Công thức quorum và điều kiện giới hạn
+### 18.1. The Quorum Formula and Its Boundary Conditions
 
-Trong nhiều bài toán cùng phạm vi replication, trực giác quorum là:
+In many scenarios within the same replication scope, the quorum intuition is:
 
 \[
 R + W > RF
 \]
 
-Trong đó R/W là số replica yêu cầu xác nhận đọc/ghi và RF là số bản sao. Với RF=3, <code>R=2, W=2</code> thỏa overlap quorum. Tuy nhiên không nên biến công thức thành lời hứa **linearizability tuyệt đối** trong mọi trường hợp, vì Cassandra dùng last-write-wins timestamp, concurrent writes, read repair/replica health và cơ chế LWT cho các yêu cầu CAS có semantics khác. Cần chọn CL theo nghiệp vụ và kiểm thử race/partition thực.
+where R and W are the numbers of replicas required to acknowledge reads and writes, and RF is the number of replicas. With RF=3, <code>R=2, W=2</code> satisfies quorum overlap. However, do not turn this formula into a promise of **absolute linearizability** in all cases, because Cassandra uses last-write-wins timestamps, concurrent writes, read repair/replica health, and LWT mechanisms with different CAS semantics. Choose CL according to business needs and test real races/partitions.
 
-### 18.2. CL không quyết định thời điểm fsync cục bộ
+### 18.2. CL Does Not Determine Local Fsync Timing
 
-Cassandra có commit log và chế độ đồng bộ log như periodic/batch tùy phiên bản/config. <code>LOCAL_QUORUM</code> định nghĩa số replica cần ACK, **không trực tiếp bảo đảm hai replica đã fsync xuống thiết bị lưu trữ**. Với RPO rất nghiêm ngặt, đánh giá cả commitlog_sync, replication placement, backup và fault-injection test.
+Cassandra has a commit log with sync modes such as periodic or batch depending on version and configuration. <code>LOCAL_QUORUM</code> defines how many replicas must ACK; it **does not directly guarantee two replicas have fsynced to storage devices**. For very strict RPO, evaluate commitlog_sync, replica placement, backups, and fault-injection tests together.
 
-### 18.3. Không cứng hóa LOCAL_QUORUM cho mọi request
+### 18.3. Do Not Hard-Wire LOCAL_QUORUM for Every Request
 
-Một projection có thể replay từ nguồn chính có yêu cầu khác với dữ liệu gốc không thể tái tạo. Với read model eventual, <code>LOCAL_ONE</code> hoặc cấu hình khác có thể hợp nếu sản phẩm chấp nhận stale; với dữ liệu quan trọng hơn, quorum có thể phù hợp. Cân nhắc fault tolerance, độ trễ và workload, không chọn theo câu thần chú “quorum luôn đúng”.
+A projection replayable from a primary source has different requirements than unrecoverable origin data. For an eventual read model, <code>LOCAL_ONE</code> or another setting may be suitable if stale reads are acceptable; for more critical data, quorum may fit. Weigh fault tolerance, latency, and workload rather than following a "quorum is always right" mantra.
 
-## 19. Write path: commit log, memtable và SSTable
+## 19. Write Path: Commit Log, Memtable, and SSTable
 
-Sơ đồ logic:
+Logical diagram:
 
 ~~~mermaid
 flowchart TD
-    A["Write đến replica"] --> B["Commit log"]
+    A["Write reaches replica"] --> B["Commit log"]
     A --> C["Memtable"]
-    B --> D["Crash recovery nếu cần"]
+    B --> D["Crash recovery if needed"]
     C --> E["Flush"]
-    E --> F["SSTable bất biến"]
-    F --> G["Compaction và cleanup"]
+    E --> F["Immutable SSTable"]
+    F --> G["Compaction and cleanup"]
 ~~~
 
-Cassandra thường ghi mutation vào commit log và memtable; sau đó memtable được flush thành SSTable. Quá trình compaction tổ chức lại SSTables và xử lý dữ liệu lỗi thời/tombstone theo điều kiện an toàn.
+Cassandra typically writes mutations to the commit log and memtable; later, the memtable is flushed to an SSTable. Compaction reorganizes SSTables and cleans up obsolete data and tombstones when safe to do so.
 
-**Không diễn giải** rằng việc lệnh CQL đã ACK có nghĩa ngay tức khắc mọi SSTable đã được flush. Ngược lại, chưa flush SSTable không nhất thiết dữ liệu bị mất nếu commit log/replica có thể phục hồi theo cấu hình.
+**Do not interpret** an acknowledged CQL command as meaning all SSTables were immediately flushed. Conversely, not yet flushing to an SSTable does not necessarily mean data is lost if the commit log or replicas can recover it per configuration.
 
-### 19.1. Commit log sync thuộc cấu hình server
+### 19.1. Commit Log Sync Is a Server Configuration
 
-Driver Java không trực tiếp đổi <code>commitlog_sync</code> hoặc storage barrier cho từng request thông thường. Nếu cần tuyên bố một độ bền cụ thể sau power loss, phải kiểm tra server configuration, thiết bị lưu trữ và replication/failover, không suy từ <code>session.execute()</code> thành công.
+The Java driver does not directly change <code>commitlog_sync</code> or storage barriers per regular request. To claim specific durability guarantees after power loss, inspect server configuration, storage hardware, and replication/failover rather than inferring it from a successful <code>session.execute()</code>.
 
-### 19.2. Compaction khác backup
+### 19.2. Compaction Is Not Backup
 
-Compaction có thể gộp SSTables và giảm dữ liệu không còn hợp lệ; nó không tạo backup độc lập chống xóa nhầm hoặc lỗi toàn cluster. Snapshot, incremental backup/archive và restore drill cần thiết nếu dữ liệu không thể dựng lại từ nguồn.
+Compaction merges SSTables and removes obsolete data; it does not provide an independent backup against accidental deletions or cluster-wide failure. Snapshots, incremental backups/archives, and restore drills are essential if data cannot be rebuilt from a source.
 
-### 19.3. Hành vi ghi là upsert, không giống INSERT chỉ thêm
+### 19.3. Write Behavior Is Upsert, Not Append-Only INSERT
 
-Khi ghi cùng primary key, các field có thể được thay đổi theo timestamp/conflict rules. Cassandra không có foreign key/unique constraint trên các business fields khác ngoài primary-key logic theo kiểu quan hệ. Bất biến nghiệp vụ cần thiết kế cẩn thận với LWT hoặc nguồn dữ liệu authoritative phù hợp.
+When writing to the same primary key, fields may be overwritten according to timestamp and conflict rules. Cassandra does not enforce relational-style foreign keys or unique constraints on non-key business fields outside primary-key logic. Business invariants must be carefully designed using LWTs or an appropriate authoritative data source.
 
-## 20. TTL, DELETE và tombstone
+## 20. TTL, DELETE, and Tombstones
 
-Cassandra hỗ trợ TTL để tự hết hạn dữ liệu theo thời gian. Ví dụ minh họa:
+Cassandra supports TTL to automatically expire data over time. Illustrative example:
 
 ~~~sql
 INSERT INTO activity_app.activities_by_customer_month (
@@ -951,29 +951,29 @@ INSERT INTO activity_app.activities_by_customer_month (
 ) USING TTL 2592000;
 ~~~
 
-<code>2592000</code> là khoảng 30 ngày tính theo giây, không phải “một tháng lịch” theo múi giờ. TTL áp dụng theo semantics của write/cell, có thể làm các field hết hạn khác thời điểm nếu viết lại không đồng nhất. Cassandra dùng **tombstone** để biểu diễn dữ liệu đã bị xóa/hết hạn sao cho xóa được hội tụ qua replicas.
+<code>2592000</code> is roughly 30 days in seconds, not "one calendar month" in a specific timezone. TTL applies per write/cell semantics, which can cause fields to expire at different times if overwritten unevenly. Cassandra uses **tombstones** to represent deleted or expired data so deletions converge across replicas.
 
-### 20.1. Tombstone không biến mất tức thời
+### 20.1. Tombstones Do Not Disappear Immediately
 
-Tombstone phải được giữ/lan truyền phù hợp cho tới khi Cassandra có thể loại bỏ theo cơ chế compaction và những điều kiện an toàn. Chạy DELETE hoặc TTL nhiều không có nghĩa disk sẽ trống ngay.
+Tombstones must be retained and propagated appropriately until Cassandra can safely purge them via compaction and safety conditions. Running frequent DELETEs or TTLs does not immediately free disk space.
 
-Trong partition có rất nhiều tombstone, query có thể phải đi qua nhiều marker, tăng chi phí đọc và gây cảnh báo/tác động latency. Hãy đo <code>tombstone scans</code>, partition sizes, GC grace/repair status và compaction metrics theo version.
+In partitions with many tombstones, queries may have to scan past many markers, increasing read cost and triggering warnings or latency spikes. Measure <code>tombstone scans</code>, partition sizes, GC grace/repair status, and compaction metrics per version.
 
-### 20.2. gc_grace_seconds không chỉ là “thời gian chờ dọn”
+### 20.2. gc_grace_seconds Is Not Just a "Cleanup Wait Time"
 
-Tham số như <code>gc_grace_seconds</code> liên quan khả năng giữ tombstone đủ lâu để replica đã offline không hồi sinh dữ liệu bị xóa trong những tình huống nhất định. Rút ngắn tùy tiện để tiết kiệm disk có thể gây rủi ro **zombie data** nếu repair/failure model không được kiểm soát.
+Parameters like <code>gc_grace_seconds</code> govern keeping tombstones long enough so an offline replica does not resurrect deleted data under certain conditions. Arbitrarily shortening it to save disk space introduces the risk of **zombie data** if repair and failure models are not controlled.
 
-### 20.3. TTL không thay kiểm tra quyền truy cập hết hạn
+### 20.3. TTL Does Not Replace Expiration Checks in Authorization
 
-Nếu Cassandra giữ token/session với expiry, ứng dụng cần logic expiry và authorization rõ ràng. TTL/compaction là cơ chế vòng đời dữ liệu; không tự thay điều kiện thời điểm API phải từ chối token. Ngoài ra backup và những read models khác có thể giữ dữ liệu lâu hơn TTL của một bảng.
+If Cassandra holds tokens/sessions with expiry, the application still needs explicit expiry and authorization logic. TTL/compaction is a data lifecycle mechanism; it does not replace the condition for when an API must reject a token. Furthermore, backups and other read models may retain data longer than one table's TTL.
 
-### 20.4. Bucket và retention
+### 20.4. Buckets and Retention
 
-Nếu lịch sử chỉ cần 90 ngày, một mô hình bucket theo ngày/tháng có thể hỗ trợ retention và truy vấn lịch sử rõ ràng. Nhưng nếu application chỉ dùng TTL mà để mọi event cùng partition key không giới hạn, partition có thể chứa nhiều tombstone và gây chi phí lớn. Thực tế phải cân bằng TTL, bucket, row sizes, repair/compaction và dữ liệu sống.
+If only 90 days of history are needed, a daily/monthly bucket model can cleanly support retention and historical queries. However, if an application relies solely on TTL while putting all events into an unbounded partition key, the partition may accumulate many tombstones and incur heavy read costs. In practice, balance TTL, bucketing, row sizes, repair/compaction, and live data.
 
-## 21. LWT và tính duy nhất: khi nào cần IF NOT EXISTS?
+## 21. LWT and Uniqueness: When Do You Need IF NOT EXISTS?
 
-Với một event ID được coi là nguồn định danh:
+For an event ID acting as an identity source:
 
 ~~~sql
 INSERT INTO activity_app.events_by_id (
@@ -985,9 +985,9 @@ INSERT INTO activity_app.events_by_id (
 ) IF NOT EXISTS;
 ~~~
 
-<code>IF NOT EXISTS</code> sử dụng cơ chế conditional update/LWT khi được hỗ trợ và có chi phí khác regular write. Nó giúp thực hiện điều kiện “chưa tồn tại” với ngữ nghĩa của Cassandra đối với một row/partition thích hợp, nhưng không tự đảm bảo tính duy nhất event ID trên **mọi bảng projection**, và không rollback side effects ngoài Cassandra.
+<code>IF NOT EXISTS</code> uses conditional update/LWT mechanisms where supported and has different cost than a regular write. It enforces a "does not yet exist" condition under Cassandra semantics for an appropriate row/partition, but it does not automatically enforce event ID uniqueness across **all projection tables**, nor does it roll back side effects outside Cassandra.
 
-Với prepared LWT trong Java:
+With prepared LWT in Java:
 
 ~~~java
 PreparedStatement createOnce = session.prepare(
@@ -1000,42 +1000,42 @@ boolean applied = session.execute(
     .wasApplied();
 ~~~
 
-<code>applied=false</code> nghĩa điều kiện chưa được thỏa theo kết quả server, không nhất thiết là lỗi kết nối. Nếu timeout, caller vẫn cần phân biệt **unknown outcome**; không tự khẳng định LWT đã hoặc chưa xảy ra mà thiếu đối soát.
+<code>applied=false</code> means the condition was not met according to the server result, not necessarily a connection error. On timeout, the caller must still distinguish an **unknown outcome**; never assume the LWT did or did not happen without reconciliation.
 
-### 21.1. Không áp LWT cho mọi event chỉ để “an toàn”
+### 21.1. Do Not Apply LWT to Every Event Just to Be "Safe"
 
-LWT tốn thêm coordination/round trips so với regular write. Nếu event projection có stable primary key và replay cùng nội dung là an toàn, regular idempotent upsert có thể phù hợp hơn. Nếu cần compare-and-set thực sự trên một bản ghi, LWT có thể chính đáng; hãy đo dưới concurrency thực tế.
+LWT incurs extra coordination and round trips compared to regular writes. If an event projection has a stable primary key and replaying the same content is safe, a regular idempotent upsert may be more suitable. When true compare-and-set on a record is required, LWT can be justified; measure it under realistic concurrency.
 
-### 21.2. LWT không cung cấp foreign key
+### 21.2. LWT Does Not Provide Foreign Keys
 
-Cassandra không kiểm tra rằng <code>order_id</code> trong activities có tồn tại trong MongoDB. Nếu yêu cầu tham chiếu giữa các kho, ứng dụng phải thiết kế ownership, validation và reconciliation theo workflow nghiệp vụ.
+Cassandra does not verify that an <code>order_id</code> in activities exists in MongoDB. If cross-store referential integrity is needed, the application must design ownership, validation, and reconciliation in the business workflow.
 
-## 22. Secondary indexes, SAI và ALLOW FILTERING
+## 22. Secondary Indexes, SAI, and ALLOW FILTERING
 
-Cassandra có những công cụ truy vấn ngoài primary key như secondary indexes và **Storage-Attached Indexing (SAI)** trên các phiên bản/distributions hỗ trợ. Tuy nhiên:
+Cassandra offers query tools beyond the primary key, such as secondary indexes and **Storage-Attached Indexing (SAI)** on supported versions/distributions. However:
 
-- Chúng không thay được việc lựa chọn partition key cho đường đọc phổ biến.
-- Hiệu quả phụ thuộc cardinality, selectivity, phân bố dữ liệu, điều kiện phối hợp, số node, phiên bản.
-- Không mặc định index trả dữ liệu theo một global order mong muốn.
-- Index hỗ trợ một loại filter không tự giải quyết scan/hotspot/partition lớn.
+- They cannot replace choosing the right partition key for common read paths.
+- Effectiveness depends on cardinality, selectivity, data distribution, combined predicates, node count, and version.
+- Do not assume indexes return data in an arbitrary desired global order.
+- An index supporting one filter type does not solve scans, hotspots, or oversized partitions.
 
-### 22.1. Vì sao ALLOW FILTERING thường là dấu hiệu cần xem lại schema?
+### 22.1. Why Is ALLOW FILTERING Usually a Sign to Review the Schema?
 
 ~~~sql
--- Ví dụ một đường đọc đáng nghi trên bảng partitioned by customer.
+-- Example of a suspect read path on a table partitioned by customer.
 SELECT *
 FROM activity_app.activities_by_customer_month
 WHERE event_type = 'PAYMENT_OK'
 ALLOW FILTERING;
 ~~~
 
-Dù CQL có thể cho phép một số câu lọc kiểu này, việc lọc mà không có partition restriction phù hợp có thể tốn công trên nhiều partition/node và không có latency có thể dự đoán khi bảng lớn. Đừng chỉ thêm <code>ALLOW FILTERING</code> cho query đang bị Cassandra từ chối, rồi coi là đã tối ưu.
+Even though CQL may accept some filtering queries like this, filtering without an appropriate partition restriction can cause heavy work across many partitions/nodes and yield unpredictable latency as the table grows. Do not simply add <code>ALLOW FILTERING</code> to a query Cassandra rejected and consider it optimized.
 
-Trong những trường hợp tập dữ liệu nhỏ, truy vấn quản trị giới hạn hoặc phân tích đặc biệt, filtering có thể được cân nhắc với số liệu cụ thể; nhưng API online tải cao thường cần thiết kế lại read model hoặc index phù hợp.
+For small datasets, bounded admin queries, or special-purpose analytics, filtering might be evaluated with concrete numbers; however, high-load online APIs typically require redesigning the read model or using a suitable index.
 
-### 22.2. Một read model riêng cho event_type
+### 22.2. A Separate Read Model for event_type
 
-Nếu nghiệp vụ thường xuyên hỏi “50 sự kiện PAYMENT_OK mới nhất của tenant theo ngày”, thiết kế bảng khác:
+If the business frequently asks for "the 50 most recent PAYMENT_OK events for a tenant on a day," design another table:
 
 ~~~sql
 CREATE TABLE IF NOT EXISTS activity_app.activities_by_type_day (
@@ -1056,13 +1056,13 @@ CREATE TABLE IF NOT EXISTS activity_app.activities_by_type_day (
 );
 ~~~
 
-Tuy nhiên **tenant/type/day** có thể vẫn là một partition quá nóng nếu tenant có hàng triệu payment event/ngày. Có thể thêm <code>shard_id</code> theo event ID, đổi lại fan-out trên read. Phải làm bài tính sizing trước khi chốt.
+However, **tenant/type/day** can still become an overly hot partition if a tenant generates millions of payment events per day. You can add a <code>shard_id</code> derived from event ID, trading off fan-out on reads. Perform sizing calculations before finalizing.
 
-## 23. Static columns, collections và kiểu dữ liệu
+## 23. Static Columns, Collections, and Data Types
 
-Cassandra hỗ trợ **static columns** dùng chung cho các row thuộc cùng partition, trong những schema có clustering columns. Chúng phù hợp một số dữ liệu thực sự gắn với partition, ví dụ metadata của bucket; không nên dùng như global configuration table nếu các partition độc lập.
+Cassandra supports **static columns** shared across all rows belonging to the same partition in schemas that have clustering columns. They fit data truly scoped to a partition, such as bucket metadata; they should not be used like a global configuration table if partitions are independent.
 
-Ví dụ:
+Example:
 
 ~~~sql
 CREATE TABLE IF NOT EXISTS activity_app.customer_events_static_demo (
@@ -1080,110 +1080,110 @@ CREATE TABLE IF NOT EXISTS activity_app.customer_events_static_demo (
 );
 ~~~
 
-<code>bucket_label</code> được lưu ở phạm vi partition, không phải mỗi clustering row. Nếu nhiều writer cập nhật metadata khác nhau trên cùng partition, cần hiểu conflict/timestamp behavior.
+<code>bucket_label</code> is stored at the partition scope, not per clustering row. If multiple writers update different metadata on the same partition, understand the conflict/timestamp behavior.
 
-### 23.1. Collections trong wide-column table
+### 23.1. Collections in Wide-Column Tables
 
-Cassandra có kiểu <code>list</code>, <code>set</code>, <code>map</code>, UDT và các kiểu khác. Nhưng một collection lớn tăng không giới hạn có thể gây vấn đề về read/write/cell/tombstone. Nếu cần truy vấn từng sự kiện độc lập và phân trang, thường tốt hơn lưu **nhiều row clustering** trong một partition giới hạn, không nhồi mọi event thành một <code>list&lt;frozen&lt;...&gt;&gt;</code> trên một row.
+Cassandra supports <code>list</code>, <code>set</code>, <code>map</code>, UDTs, and other types. However, an unboundedly growing collection can cause issues with reads, writes, cells, and tombstones. If you need to query individual events independently and paginate them, it is usually better to store **multiple clustering rows** inside a bounded partition rather than stuffing every event into a <code>list&lt;frozen&lt;...&gt;&gt;</code> in a single row.
 
-### 23.2. Regular columns linh hoạt nhưng không có arbitrary query
+### 23.2. Regular Columns Are Flexible but Do Not Support Arbitrary Queries
 
-Thêm <code>event_type text</code> hoặc <code>order_id text</code> không tự làm <code>WHERE event_type = ?</code> thành đường truy cập hiệu quả. CQL schema cho biết kiểu dữ liệu; **primary key và access pattern** quyết định đường đọc chủ đạo. Đó là điểm phân biệt với tư duy “thêm cột rồi để optimizer xử lý”.
+Adding <code>event_type text</code> or <code>order_id text</code> does not automatically make <code>WHERE event_type = ?</code> an efficient access path. The CQL schema declares data types; **primary keys and access patterns** determine the primary read paths. That is what separates it from the "add columns and let the optimizer figure it out" mindset.
 
-## 24. Schema migration và vận hành keyspace
+## 24. Schema Migration and Keyspace Operations
 
-### 24.1. Không sửa partition key tại chỗ một cách ngây thơ
+### 24.1. Do Not Naively Modify a Partition Key In Place
 
-Thay đổi từ <code>PRIMARY KEY ((tenant, customer), occurred_at)</code> sang <code>((tenant,customer,bucket),occurred_at,event_id)</code> không đơn giản như thêm một non-key column. Partition key quyết định token/placement; muốn thay thường phải tạo **bảng mới**, backfill/replay dữ liệu, chuyển dual-write/read hoặc migration theo kế hoạch, rồi retire bảng cũ.
+Changing from <code>PRIMARY KEY ((tenant, customer), occurred_at)</code> to <code>((tenant,customer,bucket),occurred_at,event_id)</code> is not as simple as adding a non-key column. The partition key dictates tokens and placement; changing it usually requires creating a **new table**, backfilling/replaying data, performing a planned dual-write/read transition or migration, and then retiring the old table.
 
-Một migration an toàn:
+A safe migration:
 
-1. Mô tả access pattern hiện tại và giới hạn partition.
-2. Tạo bảng mới theo schema mục tiêu.
-3. Xác định nguồn sự thật, lịch sử event/backfill và cách tính bucket ổn định.
-4. Ghi event mới vào read model mới với idempotency key.
-5. Backfill lịch sử theo bounded concurrency và checkpoint.
-6. So số event/checksum/version theo tenant/bucket.
-7. Chuyển read traffic có canary/rollback.
-8. Chỉ bỏ bảng cũ khi được phép, đã có backup và xác minh retention.
+1. Document current access patterns and partition bounds.
+2. Create the new table matching the target schema.
+3. Identify the source of truth, historical events/backfill, and deterministic bucket calculation.
+4. Write new events to the new read model with idempotency keys.
+5. Backfill history with bounded concurrency and checkpointing.
+6. Compare event counts/checksums/versions by tenant/bucket.
+7. Shift read traffic with canarying and rollback.
+8. Drop the old table only when authorized, backed up, and retention is verified.
 
-### 24.2. Keyspace RF change cũng là thay đổi vận hành
+### 24.2. Keyspace RF Changes Are Also Operational Changes
 
-Tăng RF hoặc thêm DC ảnh hưởng replica placement và yêu cầu streaming/repair phù hợp. Không coi lệnh <code>ALTER KEYSPACE</code> thành công là dữ liệu lịch sử đã tự có đủ bản sao bền vững tại mọi node. Phải phối hợp đội vận hành và xác minh topology/repair.
+Increasing RF or adding a DC affects replica placement and requires appropriate streaming/repair. Do not assume a successful <code>ALTER KEYSPACE</code> means historical data already has full durable replicas on every node. Coordinate with operations and verify topology/repair.
 
-### 24.3. TTL/index/compaction không chỉ là schema text
+### 24.3. TTL, Indexes, and Compaction Are More Than Schema Text
 
-Thay <code>default_time_to_live</code>, index hoặc compaction strategy có thể tạo tải, ảnh hưởng lượng tombstone và storage. Cần đo trên dữ liệu đại diện, có rollback plan và chú ý dữ liệu cũ không nhất thiết tuân theo TTL/schema mới như dữ liệu mới.
+Changing <code>default_time_to_live</code>, indexes, or compaction strategies can generate load and impact tombstones and storage. Measure on representative data, have a rollback plan, and note that existing data does not necessarily follow new TTL/schema settings the same way new data does.
 
-### 24.4. Không chạy DDL từ mọi HTTP request
+### 24.4. Do Not Run DDL from Every HTTP Request
 
-<code>CREATE KEYSPACE</code>, <code>CREATE TABLE</code> hoặc schema migration nên thuộc một quy trình có owner/đường triển khai rõ, không để hàng trăm Java pods tự đổi schema khi autoscale. CQL driver có schema agreement/metadata và retry behavior riêng; hãy kiểm chứng trạng thái schema trước khi đưa traffic có phụ thuộc bảng mới.
+<code>CREATE KEYSPACE</code>, <code>CREATE TABLE</code>, or schema migrations should belong to a process with a clear owner and deployment path—do not let hundreds of Java pods mutate schemas during autoscaling. The CQL driver has its own schema agreement/metadata and retry behavior; verify schema agreement before sending traffic that depends on new tables.
 
-## 25. Quan sát và chẩn đoán partition nóng / truy vấn tệ
+## 25. Observability and Diagnosing Hot Partitions / Bad Queries
 
-| Dấu hiệu | Nguyên nhân đáng kiểm tra | Hướng xử lý |
+| Symptom | Causes worth checking | Mitigation |
 |---|---|---|
-| P99 tăng trên một customer | Partition nóng, nhiều row/bucket hoặc tombstone | Đo partition size/hot keys, cân nhắc bucket/shard |
-| Query bị từ chối thiếu partition key | WHERE không hợp primary key | Thiết kế read model khác hoặc index có điều kiện |
-| Quét hàng triệu row để lấy 20 | Không có limit/partition restriction, payload lớn | Filter partition-local, clustering range và limit |
-| Nhiều timeout LOCAL_QUORUM | Replica unavailable, load/latency, placement | Kiểm tra RF/topology, read/write latency, GC/disk |
-| Dung lượng disk tăng khi TTL | Tombstones, compaction lag, write amplification | Quan sát tombstone/compaction, điều chỉnh lifecycle |
-| Event bị ghi đè | Primary key thiếu event ID/tie-breaker | Thiết kế row identity ổn định |
-| Event trùng giữa các bucket | Bucket tính theo processing time mỗi lần retry | Bucket từ event time bất biến |
-| Query theo type không hiệu quả | type là regular column, không có access path | Bảng theo type/day hoặc SAI nếu phù hợp |
-| Sự kiện đến muộn không hiện trong trang hiện tại | Event có event time thuộc bucket trước | Định nghĩa late-arrival handling và window |
-| Tổng số event sai so với source | Partial writes/failed consumers/retention | Reconciliation theo stable event IDs/checkpoints |
+| p99 spikes for one customer | Hot partition, too many rows/bucket, or tombstones | Measure partition sizes/hot keys; consider bucketing/sharding |
+| Query rejected for missing partition key | WHERE does not match primary key | Design another read model or conditional index |
+| Scanning millions of rows to get 20 | Missing limit/partition restriction, huge payload | Partition-local filtering, clustering ranges, and limits |
+| Frequent LOCAL_QUORUM timeouts | Unavailable replicas, load/latency, placement | Check RF/topology, read/write latencies, GC/disk |
+| Disk grows despite TTL | Tombstones, compaction lag, write amplification | Monitor tombstones/compaction; tune lifecycle |
+| Events overwritten | Primary key lacks event ID/tie-breaker | Design stable row identity |
+| Duplicate events across buckets | Bucket computed from processing time per retry | Derive bucket from immutable event time |
+| Query by type is inefficient | type is a regular column without an access path | Table by type/day or SAI if appropriate |
+| Late-arriving events missing from current page | Event time belongs to an earlier bucket | Define late-arrival handling and windows |
+| Event counts diverge from source | Partial writes/failed consumers/retention | Reconciliation using stable event IDs/checkpoints |
 
-Cassandra có các công cụ quan sát như <code>nodetool</code>, metrics/JMX, tracing và system tables tùy version. Cần dùng đúng công cụ server đang vận hành, tránh kết luận từ một metric duy nhất. Tracing có chi phí; không bật tracing mọi request production mà thiếu kiểm soát.
+Cassandra provides observability tools such as <code>nodetool</code>, metrics/JMX, tracing, and system tables depending on version. Use the tools appropriate for the running server version and avoid concluding from a single metric. Tracing has overhead; do not enable tracing on all production requests without control.
 
-### 25.1. Không có một EXPLAIN SQL tương đương mọi RDBMS
+### 25.1. There Is No Universal SQL EXPLAIN Equivalent to Every RDBMS
 
-Cassandra không có giao diện explain plan SQL truyền thống luôn cho ra đầy đủ optimizer plan như một số RDBMS. Đừng viết bài test “CQL EXPLAIN” giả định lệnh đó được hỗ trợ giống MongoDB <code>explain()</code>. Thay vào đó, phân tích schema/primary-key restrictions, Cassandra tracing/metrics, query latency, coordinator/replica load, partition sampling và kết quả query trên workload thực.
+Cassandra does not have a traditional SQL explain-plan interface that always prints a full optimizer plan like some RDBMSs. Do not write a test calling "CQL EXPLAIN" assuming it works like MongoDB's <code>explain()</code>. Instead, analyze schema/primary-key restrictions, Cassandra tracing/metrics, query latency, coordinator/replica load, partition sampling, and query results on real workloads.
 
-### 25.2. Quan sát token-aware routing
+### 25.2. Observing Token-Aware Routing
 
-Prepared statements có đủ partition-key bind markers thường giúp driver xác định routing key, từ đó lựa chọn coordinator token-aware khi chính sách driver/topology cho phép. Không bảo đảm mỗi request luôn đi đúng một replica như direct TCP single-host: driver cân nhắc DC, node health, load balancing và failover.
+Prepared statements with all partition-key bind markers typically help the driver determine the routing key, enabling token-aware coordinator selection when driver policies and topology allow. This does not guarantee every request hits one exact replica like direct single-host TCP: the driver considers DCs, node health, load balancing, and failover.
 
-### 25.3. Backup và repair độc lập với CQL session
+### 25.3. Backups and Repair Are Independent of CqlSession
 
-Driver đọc/ghi thành công không chứng minh cluster đã được repair định kỳ, backup có thể restore hoặc các bản sao cùng ở failure domain độc lập. Vận hành cần runbook cho node replacement, repair, snapshot/restore, compaction, tombstones và health của DC.
+Successful driver reads/writes do not prove the cluster is repaired periodically, backups are restorable, or replicas sit in independent failure domains. Operations need runbooks for node replacement, repair, snapshot/restore, compaction, tombstones, and DC health.
 
-## 26. Các anti-pattern phổ biến
+## 26. Common Anti-Patterns
 
-| Anti-pattern | Vì sao nguy hiểm | Cách thiết kế khác |
+| Anti-pattern | Why it is dangerous | Alternative design |
 |---|---|---|
-| Dùng tenant_id làm partition key duy nhất | Một tenant lớn tạo partition cực nóng/lớn | Composite key tenant+entity+bucket |
-| Không có bucket cho lịch sử vô hạn | Partition tăng mãi | Time bucket và retention |
-| Bucket cực nhỏ cho mọi tenant ít hoạt động | Quá nhiều partition và fan-out đọc | Tính bucket theo volume/query shape |
-| Thêm shard mà không có merge strategy | Query fan-out phức tạp, bỏ sót kết quả | Shard deterministic và cursor/merge có giới hạn |
-| PRIMARY KEY thiếu event ID | Event trùng timestamp bị ghi cùng row | Stable event ID clustering |
-| Dùng processing timestamp để tính bucket | Retry ghi sang partition khác | Dùng immutable event time |
-| WHERE không có partition key rồi thêm ALLOW FILTERING | Scan phân tán không kiểm soát | Bảng read-model đúng access pattern |
-| Mong ORDER BY trên regular column | Không hợp clustering order/ràng buộc CQL | Bảng có clustering phù hợp |
-| Dùng SELECT * và tải toàn partition | Network/JVM phình to | Projection/limit/paging |
-| Dùng logged batch cho tất cả writes | Tăng coordination, không là bulk-performance trick | Bounded async writes, batch theo use case |
-| Tưởng RF=3 nghĩa ACK cả 3 replica | RF khác CL | Chọn CL theo failure model |
-| Tưởng LOCAL_QUORUM tương đương fsync | Replica count khác local durability | Kiểm tra commitlog_sync/storage |
-| Giảm gc_grace_seconds chỉ để dọn disk nhanh | Rủi ro hồi sinh dữ liệu xóa | Repair/lifecycle/compaction plan |
-| Dùng LWT cho mọi event không cần CAS | Tăng latency và coordination | Stable-key idempotent writes khi đủ |
-| Một CqlSession mỗi request | Pool/metadata/handshake overhead | Singleton session theo app lifecycle |
-| Ghép CQL string từ input | Injection, lỗi kiểu, query không hợp key | Prepared statements |
-| Xem Cassandra write và Redis cache cùng transaction | Không có atomicity tự nhiên | Outbox + idempotent projections |
+| Using tenant_id as the sole partition key | One large tenant creates an extremely hot/large partition | Composite key tenant+entity+bucket |
+| No bucketing for unbounded history | Partitions grow forever | Time buckets and retention |
+| Tiny buckets for all low-activity tenants | Too many partitions and read fan-out | Size buckets by volume/query shape |
+| Adding sharding without a merge strategy | Complex read fan-out, missed results | Deterministic shards and bounded cursor/merge |
+| PRIMARY KEY lacking event ID | Same-timestamp events overwrite the same row | Stable event ID clustering |
+| Using processing timestamp for bucketing | Retries write into different partitions | Use immutable event time |
+| WHERE without partition key + ALLOW FILTERING | Uncontrolled distributed scans | Properly modeled read-model tables |
+| Expecting ORDER BY on a regular column | Violates clustering order/CQL constraints | Table with suitable clustering |
+| Using SELECT * and loading entire partitions | Network/JVM bloat | Projections/limits/paging |
+| Using logged batches for all writes | Increases coordination; not a bulk-perf trick | Bounded async writes, use-case-specific batches |
+| Thinking RF=3 means all 3 replicas ACK | RF differs from CL | Choose CL per failure model |
+| Thinking LOCAL_QUORUM equals fsync | Replica count differs from local durability | Check commitlog_sync/storage |
+| Lowering gc_grace_seconds just to free disk faster | Risk of resurrecting deleted data | Repair/lifecycle/compaction plan |
+| Using LWT for every event without CAS need | Higher latency and coordination | Stable-key idempotent writes when sufficient |
+| One CqlSession per request | Pool/metadata/handshake overhead | Singleton session per app lifecycle |
+| Concatenating CQL strings from input | Injection, type errors, invalid keys | Prepared statements |
+| Treating Cassandra write and Redis cache as one transaction | No native cross-store atomicity | Outbox + idempotent projections |
 
-## 27. Bài tập thực hành: hoạt động đơn hàng có partition hợp lý
+## 27. Hands-On Exercise: Order Activities with Proper Partitioning
 
-**Bối cảnh:** Java Order Service giữ đơn hàng trong MongoDB; Cassandra là read model cho lịch sử hoạt động, Redis là cache và Neo4j là graph quan hệ. Mỗi event có <code>eventId</code>, <code>tenantId</code>, <code>customerId</code>, <code>orderId</code>, <code>occurredAt</code> và <code>eventType</code>.
+**Context:** A Java Order Service keeps orders in MongoDB; Cassandra serves as the read model for activity history, Redis as the cache, and Neo4j as the relationship graph. Each event has <code>eventId</code>, <code>tenantId</code>, <code>customerId</code>, <code>orderId</code>, <code>occurredAt</code>, and <code>eventType</code>.
 
-### Phần A — Thiết kế keyspace
+### Part A — Keyspace Design
 
-1. Định nghĩa keyspace cho môi trường test một DC và giải thích replication factor phù hợp **số node thực có**.
-2. Định nghĩa keyspace production hai DC, mỗi DC RF3 và giải thích LOCAL_QUORUM, LOCAL_ONE, repair/placement.
-3. Phân biệt <code>durable_writes</code>, RF, CL, commitlog sync và backup.
-4. Nêu rõ một DC Cassandra trong topology không mặc định đồng nghĩa một cloud AZ.
+1. Define a keyspace for a single-DC test environment and explain a replication factor matching **the actual number of nodes available**.
+2. Define a two-DC production keyspace with RF3 per DC and explain LOCAL_QUORUM, LOCAL_ONE, and repair/placement.
+3. Distinguish <code>durable_writes</code>, RF, CL, commitlog sync, and backups.
+4. Explain why a Cassandra DC in topology is not automatically synonymous with a cloud AZ.
 
-### Phần B — Thiết kế table
+### Part B — Table Design
 
-Tạo các read models:
+Create the read models:
 
 ~~~text
 activities_by_customer_month:
@@ -1199,11 +1199,11 @@ events_by_id:
   read = one event by ID
 ~~~
 
-Với mỗi bảng, viết CQL CREATE TABLE, 3 ví dụ INSERT và 2 ví dụ SELECT dùng đúng partition key. Giải thích nếu cùng <code>occurredAt</code> có hai event khác nhau.
+For each table, write CQL CREATE TABLE, 3 sample INSERTs, and 2 sample SELECTs using the full partition key. Explain what happens if two distinct events share the same <code>occurredAt</code>.
 
-### Phần C — Java driver
+### Part C — Java Driver
 
-Viết một repository:
+Implement a repository:
 
 ~~~java
 interface ActivityStore {
@@ -1217,25 +1217,25 @@ interface ActivityStore {
 }
 ~~~
 
-Yêu cầu:
+Requirements:
 
-- Một CqlSession singleton; đóng khi Spring shutdown.
-- Prepared statements khởi tạo/reuse, bind values đúng type.
-- Partition bucket tính từ <code>event.occurredAt</code> UTC.
-- Không ghép user input vào CQL.
-- <code>SELECT</code> có đủ partition key, projection và limit.
-- Chọn consistency profile theo môi trường và giải thích vì sao.
-- Xử lý timeout/unknown outcome, không tạo event ID mới ở mỗi retry.
+- One singleton CqlSession; closed on Spring shutdown.
+- Prepared statements initialized/reused, binding values with exact types.
+- Partition bucket computed from <code>event.occurredAt</code> UTC.
+- Never concatenate user input into CQL.
+- <code>SELECT</code> includes the full partition key, column projection, and limit.
+- Choose a consistency profile per environment and explain why.
+- Handle timeouts/unknown outcomes without generating a new event ID on retry.
 
-### Phần D — Thử phân bố dữ liệu
+### Part D — Data Distribution Testing
 
-Sinh ba workload:
+Generate three workloads:
 
-1. 10.000 khách, mỗi khách 20 event/ngày.
-2. Một khách rất nóng, 300.000 event/ngày.
-3. Sự kiện đến trễ 30 ngày và bị replay hai lần.
+1. 10,000 customers, 20 events/day each.
+2. One ultra-hot customer, 300,000 events/day.
+3. Events arriving 30 days late and replayed twice.
 
-So sánh các schema:
+Compare the schemas:
 
 ~~~sql
 PRIMARY KEY (tenant_id, customer_id, occurred_at)
@@ -1246,71 +1246,70 @@ PRIMARY KEY ((tenant_id, customer_id, bucket_yyyymmdd, shard_id),
              occurred_at, event_id)
 ~~~
 
-Nêu với từng schema partition key là gì, rủi ro hotspot/collision, số partition cần đọc cho danh sách mới nhất và chi phí merge.
+For each schema, identify the partition key, hotspot/collision risks, number of partitions read for the latest list, and merge cost.
 
-### Phần E — Fault injection và dữ liệu vòng đời
+### Part E — Fault Injection and Data Lifecycle
 
-- Kill một Cassandra node test, đo đọc/ghi theo CL đã chọn.
-- Simulate consumer retry cùng event ID, xác minh không tạo row thừa vì bucket thay đổi.
-- Truy vấn event theo type trên bảng không được thiết kế cho type; ghi nhận vì sao CQL hạn chế.
-- Dùng TTL trong bảng test, đo tombstones và hiệu quả compaction sau lượng xóa lớn.
-- Kiểm tra khi một replica bị offline đủ lâu và dữ liệu bị DELETE/TTL, nêu vai trò repair/gc_grace.
-- Dựng lại Cassandra read model từ outbox/events nguồn, so số event/ID theo bucket.
+- Kill one test Cassandra node and measure reads/writes under the chosen CL.
+- Simulate consumer retries with the same event ID and verify no duplicate rows appear due to bucket drift.
+- Query events by type on a table not designed for type; record why CQL restricts it.
+- Use TTL in a test table and measure tombstones and compaction effectiveness after heavy deletions.
+- Test taking a replica offline long enough while records undergo DELETE/TTL, explaining the roles of repair and gc_grace.
+- Rebuild the Cassandra read model from the source outbox/events and compare event counts/IDs per bucket.
 
-### Phần F — Bằng chứng cần nộp
+### Part F — Evidence to Submit
 
-| Nội dung | Bằng chứng |
+| Item | Evidence |
 |---|---|
 | Keyspace | CQL, DC names, RF, replication strategy |
-| Bảng | PK, composite partition key, clustering order |
-| Phân bố | Sơ đồ token/replica và ước lượng partition size |
-| Query | CQL có đủ partition key, range/limit |
-| Java | CqlSession, PreparedStatement, bind đúng |
-| Đồng thời | Stable event IDs, replay/idempotency, LWT khi cần |
-| Consistency | RF vs CL vs log durability, failure model |
+| Tables | PK, composite partition key, clustering order |
+| Distribution | Token/replica diagram and partition size estimates |
+| Queries | CQL with full partition key, range/limit |
+| Java | CqlSession, PreparedStatement, proper binding |
+| Concurrency | Stable event IDs, replay/idempotency, LWT when needed |
+| Consistency | RF vs. CL vs. log durability, failure model |
 | Lifecycle | TTL, tombstones, repair/backup |
-| Hiệu năng | Partition sizes, hot keys, latency, coordinator/replica load |
-| Recovery | Replay/read model reconciliation sau sự cố |
+| Performance | Partition sizes, hot keys, latency, coordinator/replica load |
+| Recovery | Replay/read model reconciliation after failures |
 
-**Tiêu chí đạt:** một query dùng đúng partition key có đường đọc có thể giải thích; một partition được giới hạn theo workload thực tế; Java driver không tạo session theo từng request; replay giữ cùng ID/bucket; người học phân biệt rõ RF/CL và không dùng ALLOW FILTERING làm giải pháp mặc định.
+**Passing criteria:** queries use the proper partition key with an explainable read path; partitions are bounded for real workloads; the Java driver does not create sessions per request; replays preserve ID/bucket; the learner clearly distinguishes RF/CL and does not use ALLOW FILTERING as a default solution.
 
-## 28. Câu hỏi tự đánh giá
+## 28. Self-Assessment Questions
 
-1. Keyspace khác table ở đâu và vì sao replication nằm ở keyspace?
-2. NetworkTopologyStrategy dùng các giá trị DC/RF như thế nào?
-3. RF3 có nghĩa mỗi request chờ ba replica ACK không?
-4. Một cluster có ba VM cùng AZ có mặc định chịu được mất AZ không?
-5. Trong PRIMARY KEY ((tenant,customer,month),timestamp,event_id), đâu là partition key?
-6. Nếu bỏ một cặp ngoặc thành PRIMARY KEY (tenant,customer,timestamp), điều gì thay đổi?
-7. Partition key khác clustering key ở vai trò placement/order nào?
-8. Token của partition key thường được tính từ toàn bộ tuple hay từng row event_id?
-9. Hash partition key có tự chia một hot partition ra nhiều node không?
-10. Vì sao event_id cần là clustering column khi nhiều event có cùng timestamp?
-11. Partition key chỉ có customer_id có giới hạn gì khi lịch sử tăng mãi?
-12. Bucket theo tháng khác bucket theo ngày ở số partition và fan-out ra sao?
-13. Khi thêm shard_id, đường đọc 30 event mới nhất phải xử lý gì?
-14. Vì sao một query chỉ theo event_type không phù hợp với activities_by_customer_month?
-15. ALLOW FILTERING có phải công cụ sửa truy vấn online trên bảng rất lớn không?
-16. Tại sao ORDER BY không hoạt động như global sort trên bất kỳ regular column nào?
-17. Cassandra INSERT với cùng primary key có tạo hai row độc lập không?
-18. Vì sao stable event ID vẫn có thể bị ghi hai lần nếu bucket được tính theo processing time?
-19. LWT IF NOT EXISTS phù hợp trong trường hợp nào và có chi phí gì?
-20. CqlSession được tạo theo request hay theo application lifecycle?
-21. PreparedStatement giúp gì ngoài việc tránh ghép CQL string?
-22. LOCAL_QUORUM với RF3 trong một DC cần bao nhiêu replica xác nhận?
-23. Vì sao R+W>RF không đủ để tuyên bố mọi concurrent write tuyến tính?
-24. LOCAL_QUORUM có tự đảm bảo commit log đã fsync trên hai replica không?
-25. PAGE SIZE khác LIMIT ở đâu? Paging state có tạo snapshot nhất quán không?
-26. Vì sao COUNT(*) toàn bảng không nên là nền tảng tính tổng cho mọi API?
-27. Logged batch Cassandra có tương đương ACID transaction SQL đa partition không?
-28. TTL và DELETE tạo tombstone; vì sao không được giảm gc_grace_seconds tùy tiện?
-29. Static columns khác regular columns ở phạm vi dữ liệu nào?
-30. Vì sao thêm cột event_type không tự tạo một access path hiệu quả theo type?
-31. Nếu sửa partition key, tại sao thường cần bảng mới/backfill thay vì ALTER cột đơn giản?
-32. Trong hệ MongoDB nguồn, Cassandra projection, cần gì để rebuild sau khi projection mất dữ liệu?
-33. Khi timeout sau INSERT, tại sao không nên tạo event ID mới rồi retry?
-34. Muốn kiểm tra query Cassandra, vì sao không giả định có câu CQL EXPLAIN như MongoDB?
-35. Vì sao biết đúng partition key là điều kiện quan trọng hơn việc có một Java DTO đẹp?
+1. How does a keyspace differ from a table, and why is replication configured at the keyspace level?
+2. How does NetworkTopologyStrategy use DC/RF settings?
+3. Does RF3 mean every request waits for three replica ACKs?
+4. Does a cluster of three VMs in the same AZ automatically survive an AZ outage?
+5. In PRIMARY KEY ((tenant,customer,month),timestamp,event_id), what is the partition key?
+6. If one pair of parentheses is removed to make PRIMARY KEY (tenant,customer,timestamp), what changes?
+7. How do partition keys differ from clustering keys in placement vs. ordering?
+8. Is a partition key's token computed from the entire tuple or each individual row's event_id?
+9. Does hashing partition keys automatically split one hot partition across multiple nodes?
+10. Why must event_id be a clustering column when multiple events share the same timestamp?
+11. What limits arise when the partition key is only customer_id as history grows indefinitely?
+12. How do monthly buckets differ from daily buckets in partition count and fan-out?
+13. When shard_id is added, what must the read path for the 30 newest events handle?
+14. Why is a query filtering only by event_type unsuitable for activities_by_customer_month?
+15. Is ALLOW FILTERING a tool for fixing online queries on very large tables?
+16. Why does ORDER BY not work as a global sort on any regular column?
+17. Does Cassandra INSERT with the same primary key create two independent rows?
+18. Why can a stable event ID still be written twice if the bucket is computed from processing time?
+19. When is LWT IF NOT EXISTS appropriate, and what is its cost?
+20. Is CqlSession created per request or per application lifecycle?
+21. What does PreparedStatement provide beyond avoiding CQL string concatenation?
+22. How many replica acknowledgments does LOCAL_QUORUM with RF3 in one DC require?
+23. Why is R+W>RF insufficient to claim all concurrent writes are linearizable?
+24. Does LOCAL_QUORUM automatically guarantee the commit log is fsynced on two replicas?
+25. How does PAGE SIZE differ from LIMIT? Does paging state create a consistent snapshot?
+26. Why should table-wide COUNT(*) not be the foundation for totals in every API?
+27. Is a Cassandra logged batch equivalent to a multi-partition SQL ACID transaction?
+28. TTL and DELETE create tombstones; why must gc_grace_seconds not be lowered arbitrarily?
+29. How do static columns differ from regular columns in data scope?
+30. Why does adding an event_type column not automatically create an efficient access path by type?
+31. When changing a partition key, why are a new table and backfill usually needed instead of a simple column ALTER?
+32. In a MongoDB-source, Cassandra-projection system, what is required to rebuild after projection data loss?
+33. On timeout after an INSERT, why should you not generate a new event ID before retrying?
+34. When inspecting a Cassandra query, why should you not assume a CQL EXPLAIN statement exists like in MongoDB?
+35. Why is knowing the right partition key more important than having a clean Java DTO?
 
-**Kết luận:** Trong Cassandra, **keyspace** thiết lập namespace và chính sách replication; **table** tổ chức các row thành những **partition** theo partition key, còn **clustering columns** xác định định danh và thứ tự trong từng partition. Một thiết kế tốt bắt đầu từ truy vấn của ứng dụng Java: chọn đầy đủ thành phần partition key, clustering phù hợp sort/range, bucket/shard có giới hạn và prepared statements với CqlSession dùng chung. RF không phải CL; ACK không tự là fsync; TTL/repair/backup không thể hoán đổi vai trò. Với Cassandra, thiết kế access pattern và partition **là thiết kế hiệu năng lẫn tính đúng đắn**, không phải bước tối ưu có thể để hoàn toàn tới cuối dự án.
-
+**Conclusion:** In Cassandra, a **keyspace** establishes the namespace and replication policy; a **table** organizes rows into **partitions** by partition key, while **clustering columns** determine row identity and ordering within each partition. Good design starts from the Java application's queries: choose full partition key components, clustering aligned with sorts/ranges, bounded buckets/shards, and prepared statements with a shared CqlSession. RF is not CL; ACK is not automatically fsync; TTL/repair/backup are not interchangeable. With Cassandra, access-pattern and partition design **is both performance design and correctness design**—not an optimization step to leave until the end of a project.

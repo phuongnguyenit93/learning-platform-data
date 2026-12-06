@@ -1,87 +1,87 @@
-# Phân tách cấu hình giữa máy cá nhân, kiểm thử và triển khai
+# Separating Configuration Between Local Development, Testing, and Deployment
 
-## 1. Mục tiêu của bài thực hành
+## 1. Practice Objectives
 
-Trong ứng dụng Java dùng **Spring Vault**, cùng một lời gọi **VaultTemplate** có thể đọc KV v2, sử dụng Transit encryption hoặc xin chứng chỉ PKI ở nhiều môi trường. Tuy nhiên, địa chỉ Vault, cách xác thực workload, chính sách phân quyền, mount và cơ chế tin cậy TLS thường khác nhau giữa **máy cá nhân**, **kiểm thử tích hợp** và **triển khai thật**. Nếu các giá trị này bị trộn lẫn, một lần chạy test có thể đọc nhầm secret thật, một ứng dụng production có thể dùng nhầm root token dev hoặc một bản build phải chứa thông tin bí mật.
+In a Java application using **Spring Vault**, the exact same **VaultTemplate** call can read KV v2, use Transit encryption, or request PKI certificates across multiple environments. However, the Vault address, workload authentication method, authorization policies, mounts, and TLS trust setup normally differ across **local development**, **integration testing**, and **real deployment**. If those values get mixed together, a test run might read real secrets, a production app might fall back to a dev root token, or a build artifact might end up embedding sensitive credentials.
 
-Bài học thuộc chương **Môi trường thực hành**, tập trung thiết kế ranh giới cấu hình để thay đổi môi trường mà không sửa code nghiệp vụ. Trọng tâm là **ai đang chạy ứng dụng, ứng dụng kết nối Vault nào, được cấp quyền gì và lấy thông tin tin cậy từ đâu**.
+This lesson belongs to the **Practice Environment** chapter and focuses on designing configuration boundaries so you can switch environments without changing business code. The core questions are **who is running the application, which Vault it connects to, what permissions it receives, and where trust configuration comes from**.
 
-Kết thúc bài, người học có thể:
+By the end of this lesson, learners will be able to:
 
-1. Lập ma trận cấu hình cho máy cá nhân, test/CI, staging và production.
-2. Phân biệt **cấu hình không nhạy cảm**, **credential đăng nhập** và **giá trị secret do Vault quản lý**.
-3. Tách Spring Boot profile, biến môi trường và cơ chế cấp credential theo workload mà không hardcode token.
-4. Cấu hình đúng endpoint, mount KV v2, logical key, CA/truststore và policy cho từng môi trường.
-5. Cô lập Vault phục vụ kiểm thử tích hợp, kiểm tra quyền và vòng đời token/lease.
-6. Xây dựng tiêu chí ngăn ứng dụng hoặc pipeline vô tình kết nối sai Vault và thực hiện rollout/rollback có kiểm soát.
+1. Build a configuration matrix for local development, test/CI, staging, and production.
+2. Distinguish **non-sensitive configuration**, **login credentials**, and **Vault-managed secret values**.
+3. Separate Spring Boot profiles, environment variables, and workload-based credential delivery without hardcoding tokens.
+4. Configure the right endpoint, KV v2 mount, logical key, CA/truststore, and policies for each environment.
+5. Isolate Vault for integration tests, verifying permissions and token/lease lifecycles.
+6. Establish safeguards that prevent applications or pipelines from accidentally connecting to the wrong Vault and execute controlled rollouts/rollbacks.
 
-**Phạm vi an toàn:** Các địa chỉ và giá trị ví dụ đều là giả lập. Root token cố định, Vault dev mode và HTTP chỉ phục vụ local/CI lab. Không lưu token, AppRole secret ID, private key hoặc dữ liệu thật trong YAML thuộc repository, JAR, log hay ảnh chụp màn hình.
+**Safety scope:** All example addresses and values are mock data. Fixed root tokens, Vault dev mode, and HTTP are strictly for local/CI labs. Never store tokens, AppRole secret IDs, private keys, or real data inside repository YAML files, JARs, logs, or screenshots.
 
-## 2. Ba lớp cần được phân tách
+## 2. Three Layers to Separate
 
-Khi nói “cấu hình Vault”, cần phân biệt ba lớp:
+When talking about "Vault configuration," distinguish three layers:
 
-| Lớp | Ví dụ | Nơi nên quản lý |
+| Layer | Examples | Where it should be managed |
 | --- | --- | --- |
-| **Cấu hình kết nối và định tuyến** | Vault URL, mount KV v2, logical key, timeout, tên auth method, vị trí truststore | Spring profile, biến môi trường, cấu hình triển khai |
-| **Thông tin xác thực workload** | Client token ngắn hạn, AppRole secret ID, Kubernetes service account JWT, chứng chỉ client mTLS nếu dùng | Nền tảng triển khai, identity provider, kênh phân phối credential bảo mật |
-| **Dữ liệu nghiệp vụ bí mật** | Mật khẩu DB, API key, cấu hình nhạy cảm, khóa mã hóa do Transit giữ | Secrets engine của Vault, với policy và vòng đời riêng |
+| **Connection and routing configuration** | Vault URL, KV v2 mount, logical key, timeouts, auth method name, truststore location | Spring profiles, environment variables, deployment manifests |
+| **Workload authentication credentials** | Short-lived client token, AppRole secret ID, Kubernetes service account JWT, mTLS client certificate if used | Deployment platform, identity provider, secure credential delivery channel |
+| **Sensitive business data** | DB passwords, API keys, sensitive settings, encryption keys held by Transit | Vault secrets engines, with dedicated policies and lifecycles |
 
-Ví dụ **VAULT_ADDR** là địa chỉ dịch vụ, không nhất thiết là bí mật; **VAULT_TOKEN** là credential và cần được bảo vệ. **database.password** đọc được từ KV là dữ liệu bí mật, không nên được lấy trước rồi ghi trở lại tệp **application-prod.yml** trong repository.
+For example, **VAULT_ADDR** is a service address, not inherently secret; **VAULT_TOKEN** is a credential and must be protected. **database.password** read from KV is sensitive business data and should never be fetched ahead of time and written back into **application-prod.yml** in the repository.
 
-Sơ đồ luồng đề xuất:
+Recommended flow diagram:
 
 ~~~mermaid
 flowchart TB
-    Code["Một codebase Java<br/>Spring Vault / VaultTemplate"]
+    Code["Single Java codebase<br/>Spring Vault / VaultTemplate"]
     Local["local profile<br/>Vault dev 127.0.0.1"]
-    CI["it profile<br/>Vault container tạm thời"]
+    CI["it profile<br/>Ephemeral Vault container"]
     Stage["staging profile<br/>Vault staging HTTPS"]
     Prod["prod profile<br/>Vault production HTTPS"]
     Code --> Local
     Code --> CI
     Code --> Stage
     Code --> Prod
-    Local --> LAuth["Token lab giới hạn"]
-    CI --> IAuth["Credential test ngắn hạn"]
-    Stage --> SAuth["Identity staging + policy staging"]
-    Prod --> PAuth["Workload identity + policy production"]
+    Local --> LAuth["Restricted lab token"]
+    CI --> IAuth["Short-lived test credential"]
+    Stage --> SAuth["Staging identity + staging policy"]
+    Prod --> PAuth["Workload identity + production policy"]
 ~~~
 
-Tập mã xử lý **KV v2**, **Transit**, **PKI** và kết quả lỗi có thể giống nhau; khác biệt môi trường nằm ở cấu hình kết nối, danh tính, quyền và tài nguyên mà danh tính đó được phép dùng.
+The code handling **KV v2**, **Transit**, **PKI**, and error outcomes can stay identical; environmental differences belong to connection settings, identity, permissions, and the resources that identity is allowed to touch.
 
-## 3. Ma trận máy cá nhân, kiểm thử và triển khai
+## 3. Matrix for Local, Testing, and Deployment
 
-### 3.1. Chọn ranh giới theo môi trường
+### 3.1. Choosing Boundaries by Environment
 
-| Thuộc tính | Máy cá nhân (**local**) | Tích hợp/CI (**it**) | Staging | Production (**prod**) |
+| Property | Personal machine (**local**) | Integration/CI (**it**) | Staging | Production (**prod**) |
 | --- | --- | --- | --- | --- |
-| Vault server | Một Vault dev Docker cục bộ | Vault container tạm thời cho test run | Vault staging non-dev | Vault production non-dev |
-| Địa chỉ ví dụ | **http://127.0.0.1:8200** | Host + cổng ngẫu nhiên do test container cấp | **https://vault-stg.example.invalid** | **https://vault-prod.example.invalid** |
-| Mount KV v2 | **lab-kv/** | **ci-kv/** | **apps-kv/** trong Vault staging | **apps-kv/** trong Vault production |
+| Vault server | Local Docker dev Vault | Ephemeral Vault container per test run | Non-dev staging Vault | Non-dev production Vault |
+| Example address | **http://127.0.0.1:8200** | Host + random port assigned by test container | **https://vault-stg.example.invalid** | **https://vault-prod.example.invalid** |
+| KV v2 mount | **lab-kv/** | **ci-kv/** | **apps-kv/** in staging Vault | **apps-kv/** in production Vault |
 | Logical key | **apps/orders/config** | **apps/orders/config** | **apps/orders/config** | **apps/orders/config** |
-| Xác thực | Token thử nghiệm giới hạn; có thể học AppRole | Token/role test phát mới mỗi suite | AppRole/Kubernetes/JWT/cloud auth phù hợp | Danh tính workload được cấp riêng |
-| Chính sách | Quyền tối thiểu cho ứng dụng demo | Policy riêng cho test | Policy staging | Policy production |
-| TLS | HTTP chỉ ở loopback | Có thể HTTP trong container biệt lập; test TLS riêng khi cần | HTTPS, xác minh CA và SAN | HTTPS, xác minh CA và SAN |
-| Dữ liệu | Giá trị giả, dễ seed lại | Dữ liệu tổng hợp, tái tạo từ bootstrap | Secret staging riêng | Secret thật được quản lý và xoay vòng |
-| Vòng đời | Xóa/tạo lại tùy bài | Test run tạo và dọn tự động | Được vận hành và kiểm soát thay đổi | HA, backup/restore, audit, cảnh báo |
-| Kết quả khi sai credential | Fail và hướng dẫn tạo token lab | Test fail rõ nguyên nhân | Fail closed; báo vận hành | Fail closed; không fallback sang local |
+| Authentication | Restricted test token; can practice AppRole | Fresh test token/role per suite | Suitable AppRole/Kubernetes/JWT/cloud auth | Dedicated provisioned workload identity |
+| Policy | Least privilege for demo app | Dedicated test policy | Staging policy | Production policy |
+| TLS | HTTP on loopback only | May use HTTP in isolated container; test TLS separately when needed | HTTPS, CA and SAN verified | HTTPS, CA and SAN verified |
+| Data | Mock values, easy to re-seed | Synthetic data, recreated via bootstrap | Dedicated staging secrets | Real managed and rotated secrets |
+| Lifecycle | Recreated freely per exercise | Created and cleaned up automatically per test run | Operated with change control | HA, backup/restore, audit, alerting |
+| Result on bad credential | Fail with guidance to issue lab token | Test fails with clear cause | Fail closed; notify ops | Fail closed; never fall back to local |
 
-**example.invalid** là tên miền dùng làm chỗ giữ chỗ, không phải máy chủ hoạt động. Khi triển khai, thay bằng DNS nội bộ thực sự và certificate có SAN khớp. Bảng trên dùng hai Vault server khác nhau cho staging và production; cùng mount name **apps-kv/** không có nghĩa chúng dùng chung dữ liệu khi nằm trên hai cụm tách biệt.
+**example.invalid** is a placeholder domain, not a live server. In real deployments, replace it with internal DNS and a certificate carrying matching SANs. The table above uses two separate Vault servers for staging and production; having the same mount name **apps-kv/** does not mean they share data when located on separate clusters.
 
-### 3.2. Có thể tách bằng cụm, namespace hoặc mount
+### 3.2. Isolation by Cluster, Namespace, or Mount
 
-Một vài chiến lược cách ly:
+Common isolation strategies:
 
-- **Cụm Vault riêng:** production và staging dùng backend Vault độc lập; ranh giới vận hành rõ ràng, thích hợp khi yêu cầu phân tách mạnh.
-- **Namespace Vault**, nếu phiên bản/edition và hạ tầng hỗ trợ: tách đường dẫn và quản trị theo namespace; cần tính cả namespace trong cấu hình client.
-- **Mount và policy riêng trong cùng Vault:** dễ thử nghiệm với **lab-kv/** và **ci-kv/** nhưng có cùng phạm vi hạ tầng; không mặc định coi là mức cô lập tương đương cụm độc lập.
+- **Dedicated Vault clusters:** production and staging run independent Vault backends; clear operational boundary, suited where strong isolation is required.
+- **Vault namespaces**, if supported by your edition/version and infrastructure: separate paths and administration by namespace; remember to include the namespace in client configuration.
+- **Separate mounts and policies within one Vault:** convenient for experimenting with **lab-kv/** and **ci-kv/**, yet they share the same underlying infrastructure boundary; never assume this equals separate-cluster isolation.
 
-Không suy ra rằng đặt tiền tố **prod/** trước logical key là đủ bảo vệ dữ liệu. Ranh giới thật phụ thuộc mount, Vault namespace/cụm, danh tính và policy. Quan trọng hơn, test phải **không có credential và đường mạng cho production** nếu không cần thiết.
+Do not assume prefixing a logical key with **prod/** is enough to protect data. Real boundaries depend on mounts, Vault namespaces/clusters, identities, and policies. Even more importantly, tests must have **no production credentials or network routes** unless strictly justified.
 
-### 3.3. Giữ key logic ổn định, tách đích qua cấu hình
+### 3.3. Keeping Logical Keys Stable, Separating Targets via Config
 
-Một thiết kế dễ kiểm thử là giữ logical key **apps/orders/config** cho cả ba môi trường, nhưng chọn mount/cluster từ cấu hình:
+A test-friendly design keeps the logical key **apps/orders/config** constant across environments while selecting mount/cluster from configuration:
 
 ~~~text
 local:   http://127.0.0.1:8200    + lab-kv  + apps/orders/config
@@ -90,17 +90,17 @@ stage:   https://vault-stg...      + apps-kv + apps/orders/config
 prod:    https://vault-prod...     + apps-kv + apps/orders/config
 ~~~
 
-Trong KV v2, câu lệnh CLI:
+In KV v2, the CLI command:
 
 ~~~bash
 vault kv get -mount=lab-kv apps/orders/config
 ~~~
 
-tương ứng API **GET /v1/lab-kv/data/apps/orders/config**. Nếu môi trường CI dùng mount **ci-kv/**, endpoint đổi thành **/v1/ci-kv/data/apps/orders/config**. Policy của token CI cũng phải trỏ đến **ci-kv/data/**. Spring Vault không tự sửa policy khi một profile chỉ thay tên mount.
+maps to the API **GET /v1/lab-kv/data/apps/orders/config**. If CI uses mount **ci-kv/**, the endpoint becomes **/v1/ci-kv/data/apps/orders/config**. The CI token's policy must also point to **ci-kv/data/**. Spring Vault does not rewrite policies automatically when a profile swaps the mount name.
 
-## 4. Cấu trúc các tệp Spring Boot
+## 4. Structuring Spring Boot Files
 
-Để tránh một file chứa cấu hình của mọi nơi, có thể tổ chức:
+To avoid stuffing every environment into one file, organize resources as:
 
 ~~~text
 src/main/resources/
@@ -110,12 +110,12 @@ src/main/resources/
 ├── application-staging.yml
 └── application-prod.yml
 src/test/
-└── ... test bootstrap và assertions ...
+└── ... test bootstrap and assertions ...
 ~~~
 
-**application.yml** chứa các giá trị chung không nhạy cảm; các file profile chỉ có override cần thiết. Quy ước profile **it** là tên tùy chọn do dự án đặt. Các ví dụ dưới đây dùng namespace tùy chỉnh **training.vault** để ứng dụng tự bind vào client; **đây không phải thuộc tính Spring Vault tự động đọc**.
+**application.yml** holds shared non-sensitive defaults; profile files contain only needed overrides. The **it** profile convention is an optional project-defined name. The examples below use a custom **training.vault** namespace that the application binds into its client; **these are not properties automatically read by Spring Vault**.
 
-### 4.1. application.yml: các quy ước chung
+### 4.1. `application.yml`: Shared Conventions
 
 ~~~yaml
 spring:
@@ -129,9 +129,9 @@ training:
     read-timeout: 5s
 ~~~
 
-Đặt key logic ổn định, timeout theo yêu cầu quan sát và giới hạn chờ. Không đặt token hoặc mật khẩu thật. **connect-timeout** và **read-timeout** ở đây cũng là key tùy chỉnh: muốn có hiệu lực phải ánh xạ chúng vào HTTP client của Spring Vault trong cấu hình Java, chứ chỉ khai báo YAML không tự cấu hình timeout.
+Keep the logical key stable and set timeouts according to observability needs and wait budgets. Never put real tokens or passwords here. **connect-timeout** and **read-timeout** are also custom keys here: for them to take effect, you must wire them into Spring Vault's HTTP client in Java configuration—merely declaring YAML keys does not configure timeouts automatically.
 
-### 4.2. application-local.yml: dùng Vault cá nhân
+### 4.2. `application-local.yml`: Personal Vault
 
 ~~~yaml
 training:
@@ -141,9 +141,9 @@ training:
     auth-kind: token
 ~~~
 
-Chạy local bằng **SPRING_PROFILES_ACTIVE=local** hoặc tham số profile tương ứng. Cho phép địa chỉ loopback mặc định để việc học thuận tiện. Credential đọc KV nằm trong biến môi trường **APP_VAULT_TOKEN**, không nằm trong YAML. Root token dành cho bootstrap; ứng dụng local phải dùng token có policy giới hạn.
+Run locally with **SPRING_PROFILES_ACTIVE=local** or the corresponding profile flag. A default loopback address is convenient for learning. The credential for reading KV lives in the **APP_VAULT_TOKEN** environment variable, not in YAML. The root token is for bootstrapping; the local app must use a policy-restricted token.
 
-### 4.3. application-it.yml: test container do bộ kiểm thử cung cấp
+### 4.3. `application-it.yml`: Test Container Supplied by the Suite
 
 ~~~yaml
 training:
@@ -153,9 +153,9 @@ training:
     auth-kind: token
 ~~~
 
-**Không có địa chỉ mặc định** cho profile tích hợp: framework kiểm thử cần khởi chạy Vault tạm thời, lấy **đúng mapped host/port**, sau đó cấp **APP_VAULT_URI** và token test. Không dùng **http://127.0.0.1:8200** làm fallback vì CI có thể vô tình kết nối tới Vault cục bộ của một runner dùng chung.
+**No default address** for the integration profile: the test framework must launch a temporary Vault, retrieve the **exact mapped host/port**, and supply **APP_VAULT_URI** and a test token. Do not fall back to **http://127.0.0.1:8200**, because CI could accidentally connect to a local Vault left running on a shared runner.
 
-### 4.4. application-staging.yml
+### 4.4. `application-staging.yml`
 
 ~~~yaml
 training:
@@ -166,7 +166,7 @@ training:
     expected-environment: staging
 ~~~
 
-### 4.5. application-prod.yml
+### 4.5. `application-prod.yml`
 
 ~~~yaml
 training:
@@ -177,50 +177,50 @@ training:
     expected-environment: production
 ~~~
 
-Hai profile deploy đều **bắt buộc** bên triển khai cung cấp URI và thực hiện xác thực workload. Mẫu không có **APP_VAULT_TOKEN** hay AppRole secret ID hardcoded. Cấu hình **auth-kind** và **expected-environment** ở đây chỉ là metadata của ứng dụng để chọn adapter và chạy kiểm tra: chưa có ý nghĩa bảo mật nếu chương trình không đọc và thực thi nó.
+Both deployment profiles **require** the deployment platform to supply the URI and perform workload authentication. Neither template hardcodes **APP_VAULT_TOKEN** or an AppRole secret ID. **auth-kind** and **expected-environment** here are application-level metadata used to select adapters and run startup checks: they provide no security value unless your program reads and enforces them.
 
-Một ví dụ triển khai đúng cần đảm bảo:
+A proper deployment setup should ensure:
 
-- **APP_VAULT_URI** do môi trường triển khai quản lý và khớp hostname TLS.
-- Credential do hệ thống danh tính workload cấp; không lấy từ bản build.
-- Vault policy giới hạn các mount/endpoint cần dùng.
-- Java có truststore chứa CA phù hợp, xác minh SAN và không tắt kiểm tra TLS.
-- Một lỗi thiếu biến môi trường hoặc auth config phải khiến ứng dụng thất bại có thông điệp rõ ràng.
+- **APP_VAULT_URI** is managed by the deployment environment and matches the TLS hostname.
+- Credentials come from the workload identity system, never from build artifacts.
+- Vault policies restrict access to only required mounts and endpoints.
+- Java has a truststore containing the appropriate CA, validates SANs, and never disables TLS checks.
+- Missing environment variables or auth configuration cause startup to fail with a clear message.
 
-### 4.6. Kích hoạt profile và thứ tự override
+### 4.6. Profile Activation and Override Precedence
 
-Trên máy cá nhân:
+On a personal machine:
 
 ~~~bash
-# Bash / zsh: dùng token thử nghiệm do Vault lab cấp
+# Bash / zsh: use a test token issued by the lab Vault
 export SPRING_PROFILES_ACTIVE=local
-export APP_VAULT_TOKEN="<token-local-read-only>"
+export APP_VAULT_TOKEN="<local-read-only-token>"
 ./gradlew bootRun
 ~~~
 
-Trên PowerShell:
+On PowerShell:
 
 ~~~powershell
 $env:SPRING_PROFILES_ACTIVE = "local"
-$env:APP_VAULT_TOKEN = "<token-local-read-only>"
+$env:APP_VAULT_TOKEN = "<local-read-only-token>"
 ./gradlew.bat bootRun
 ~~~
 
-Các lệnh Gradle chỉ minh họa cách **người học** chạy ứng dụng có Spring Boot Gradle plugin; nếu dự án dùng Maven hoặc không có Gradle wrapper thì dùng công cụ của dự án. Không có lệnh nào ở đây là lệnh đã chạy trong môi trường biên soạn tài liệu.
+The Gradle commands only illustrate how a **learner** runs an app with the Spring Boot Gradle plugin; if your project uses Maven or lacks a Gradle wrapper, use your project's build tool. None of the commands here represent commands executed in a documentation build environment.
 
-Spring Boot kết hợp cấu hình từ nhiều nguồn; profile-specific file, biến môi trường và tham số khởi chạy có thứ tự ưu tiên theo quy tắc externalized configuration của phiên bản Boot đang dùng. Vì vậy cần **quan sát giá trị hiệu lực**, không chỉ đọc một YAML rồi kết luận. Tránh đặt cùng một key trong quá nhiều nguồn mà không có chủ sở hữu rõ ràng.
+Spring Boot merges configuration from many sources; profile-specific files, environment variables, and launch arguments follow the externalized configuration precedence rules of your Spring Boot version. Therefore, **inspect effective values** rather than reading one YAML file and assuming the outcome. Avoid setting the same key across too many layers without clear ownership.
 
-Không gắn **spring.profiles.active** bên trong file profile-specific để tự kích hoạt chính nó. Profile phải được chọn từ môi trường chạy, test annotation hoặc cấu hình được kiểm soát. Với production, cần chặn việc ghép profile **local** và **prod** nếu điều đó gây ra cấu hình thiếu nhất quán.
+Never set **spring.profiles.active** inside a profile-specific file to activate itself. Profiles should be chosen from the runtime environment, test annotations, or controlled deployment config. For production, block combining **local** and **prod** profiles if doing so could produce inconsistent configuration.
 
-## 5. Tách việc kết nối Vault và việc lấy secret
+## 5. Separating Vault Connectivity from Secret Retrieval
 
-Một ứng dụng nên có ranh giới rõ giữa:
+An application should maintain clear boundaries between:
 
-1. **Environment adapter**: tạo Vault client với endpoint, TLS trust và authentication của môi trường hiện tại.
-2. **Domain adapter/repository**: gọi KV/Transit/PKI trên những mount và key đã cấu hình.
-3. **Business code**: dùng dữ liệu đã được kiểm tra mà không cần biết URL, token hoặc tên auth mount.
+1. **Environment adapter**: builds the Vault client with the current environment's endpoint, TLS trust, and authentication.
+2. **Domain adapter/repository**: calls KV/Transit/PKI on configured mounts and keys.
+3. **Business code**: consumes validated data without knowing URLs, tokens, or auth mount names.
 
-Ví dụ tách trách nhiệm:
+Example separation of responsibilities:
 
 ~~~mermaid
 flowchart TB
@@ -236,15 +236,15 @@ flowchart TB
     PKI --> Service
 ~~~
 
-Nên tránh để mọi service tự ghép địa chỉ **https://.../v1/...**, tự đọc môi trường và tự lưu token. Nếu mỗi lớp tự biết về root token hoặc tự quyết định endpoint, một thay đổi từ staging sang production dễ tạo cấu hình lệch nhau. **VaultTemplate** nên nhận một authentication/session manager nhất quán; các adapter nghiệp vụ chỉ cần biết thao tác và mount liên quan.
+Avoid letting every service assemble **https://.../v1/...** URLs, read raw environment variables, and store tokens on its own. If each layer knows about root tokens or picks endpoints independently, promoting from staging to production easily introduces configuration drift. **VaultTemplate** should receive a consistent authentication/session manager; domain adapters only need the relevant operations and mounts.
 
-Điều này cũng giúp thay xác thực local bằng AppRole/Kubernetes/JWT ở triển khai mà không sửa code đọc **apps/orders/config**. Chính sách và role vẫn do Vault quản lý, không được tự động mở rộng dựa trên tên Spring profile.
+This also lets you swap local token auth for AppRole/Kubernetes/JWT in deployment without touching the code that reads **apps/orders/config**. Policies and roles remain governed by Vault and are never automatically widened based on the active Spring profile name.
 
-## 6. Cấu hình Spring Vault Core theo từng môi trường
+## 6. Configuring Spring Vault Core per Environment
 
-### 6.1. Adapter local và integration test
+### 6.1. Local and Integration-Test Adapter
 
-Với dependency **org.springframework.vault:spring-vault-core** và **Spring Boot** phù hợp, có thể tạo một **VaultTemplate** chỉ dành cho profile **local** hoặc **it**. Trong hai profile đó, token được cấp riêng và đưa từ biến môi trường **APP_VAULT_TOKEN**:
+With compatible **org.springframework.vault:spring-vault-core** and **Spring Boot** dependencies, you can define a **VaultTemplate** exclusively for the **local** or **it** profile. In those two profiles, a dedicated token is passed via the **APP_VAULT_TOKEN** environment variable:
 
 ~~~java
 import java.net.URI;
@@ -282,13 +282,13 @@ public class LabVaultClientConfiguration {
 }
 ~~~
 
-Đây là cách ghép nối cụ thể giữa **training.vault.uri** trong YAML và Spring Vault Core. Class được giới hạn bằng **@Profile({"local", "it"})**, vì vậy không có cơ chế dùng token lab mặc định khi kích hoạt production. Với deployment, cần cung cấp **một bean VaultTemplate khác** dùng workload authentication và HTTP client TLS phù hợp; không nên sao chép class này rồi đổi tên profile thành prod.
+This explicitly connects **training.vault.uri** from YAML to Spring Vault Core. The class is scoped with **@Profile({"local", "it"})**, so there is no fallback to a lab token when production is active. For deployments, provide **a separate `VaultTemplate` bean** using workload authentication and a proper TLS HTTP client; do not copy this class and rename the profile to prod.
 
-Đối với ứng dụng chạy lâu dài, **TokenAuthentication** trực tiếp chỉ là minh họa cơ bản. Token có TTL, có thể bị revoke và có thể cần renew hoặc login lại. **Spring Vault SessionManager** và **ClientAuthentication** phù hợp với auth method được chọn mới chịu trách nhiệm thiết kế vòng đời phiên.
+For long-running applications, direct **TokenAuthentication** is only a basic illustration. Tokens have TTLs, can be revoked, and may require renewal or re-login. **Spring Vault SessionManager** and a **ClientAuthentication** matching your chosen auth method are responsible for designing the session lifecycle.
 
-### 6.2. Adapter đọc secret không biết đang ở môi trường nào
+### 6.2. Environment-Agnostic Secret Reader Adapter
 
-Code nghiệp vụ có thể đọc mount/key từ cấu hình, sử dụng VaultTemplate đã được tạo:
+Business-facing adapters can read mount/key from configuration and use the injected `VaultTemplate`:
 
 ~~~java
 import java.util.Map;
@@ -320,39 +320,39 @@ public class OrdersConfigReader {
         if (result == null || result.getData() == null) {
             throw new IllegalStateException("Vault config was not found");
         }
-        // Phương thức trả data cho logic dùng tiếp; không ghi data vào log.
+        // Returns data for downstream logic; do not write data to logs.
         return result.getData();
     }
 }
 ~~~
 
-Ở local, class đọc **lab-kv/data/apps/orders/config**; ở CI, nếu profile **it** chỉ định **ci-kv**, lời gọi sẽ đọc **ci-kv/data/apps/orders/config**. Tên key không thay đổi và business code không cần biết token là gì.
+Locally, the class reads **lab-kv/data/apps/orders/config**; in CI, if the **it** profile specifies **ci-kv**, the call reads **ci-kv/data/apps/orders/config**. The key name does not change and business code never needs to know what token is in use.
 
-Nếu ứng dụng chỉ dùng **Spring Vault Core**, các thuộc tính **spring.cloud.vault.*** không tự trở thành cấu hình Spring Vault Core và **training.vault.*** cũng không tự sinh bean. **Spring Cloud Vault** là tích hợp khác, có thể tự nạp property từ Vault khi thêm starter và cấu hình tương ứng (chẳng hạn **spring.config.import=vault://** trên các phiên bản hỗ trợ). Chỉ chọn một cơ chế cấu hình làm nguồn chính cho mỗi vai trò, kiểm tra tài liệu của phiên bản Spring Cloud Vault đang dùng và tránh để cả ứng dụng tự đọc KV bằng VaultTemplate lẫn cơ chế import property vô tình đọc cùng key với thứ tự ưu tiên không rõ ràng.
+If an application uses only **Spring Vault Core**, **spring.cloud.vault.*** properties do not automatically configure Spring Vault Core, and **training.vault.*** properties do not create beans on their own. **Spring Cloud Vault** is a separate integration that can automatically load properties from Vault when its starter and corresponding configuration are added (such as **spring.config.import=vault://** on supported versions). Pick one primary configuration mechanism per role, check the documentation for your Spring Cloud Vault version, and avoid having both manual `VaultTemplate` KV reads and property imports accidentally reading the same keys with unclear precedence.
 
-### 6.3. Adapter staging/production cần xác thực theo workload
+### 6.3. Staging/Production Adapter Needs Workload Authentication
 
-Trong môi trường triển khai, cách tạo **ClientAuthentication** có thể khác theo nền tảng:
+In deployment environments, how **ClientAuthentication** is constructed varies by platform:
 
-| Môi trường chạy | Phương thức phù hợp để xem xét | Credential đầu vào | Lưu ý vòng đời |
+| Runtime environment | Suitable method to consider | Input credential | Lifecycle notes |
 | --- | --- | --- | --- |
-| VM hoặc workload không có identity provider khác | **AppRole** | **role_id** và **secret_id** được cấp bảo mật | Secret ID có TTL/lượt dùng; cần cơ chế cấp lại |
-| Kubernetes | **Kubernetes auth** hoặc JWT auth phù hợp | Service account token / JWT của pod | Chú ý audience, rotation, role binding và auth mount |
-| AWS/Azure/GCP | Auth method theo nền tảng cloud | Workload identity / metadata / bằng chứng ký | Không dùng access key tĩnh nếu cơ chế workload identity đáp ứng |
-| Bài test mô phỏng | Token có TTL ngắn | Token mới của test fixture | Xóa token và container khi kết thúc suite |
+| VM or workload without another identity provider | **AppRole** | Securely delivered **role_id** and **secret_id** | Secret ID has TTL/use limits; needs re-issuance workflow |
+| Kubernetes | **Kubernetes auth** or suitable JWT auth | Pod service account token / JWT | Watch audience, rotation, role binding, and auth mount |
+| AWS/Azure/GCP | Cloud platform auth method | Workload identity / metadata / signed proof | Avoid static access keys when workload identity suffices |
+| Mock test suite | Short-lived token | Fresh token from test fixture | Tear down token and container when suite finishes |
 
-AppRole, Kubernetes và cloud auth đều có mục đích cuối là **lấy client token với policy phù hợp**. Hãy giữ chính sách **read data**, **Transit encrypt/decrypt** và **PKI issue** độc lập với phương pháp xác thực; việc đổi auth method không tự động cấp thêm quyền.
+AppRole, Kubernetes, and cloud auth all share the same ultimate goal: **obtaining a client token with appropriate policies**. Keep **data read**, **Transit encrypt/decrypt**, and **PKI issue** policies independent of the authentication method; changing the auth method does not automatically grant extra permissions.
 
-Không triển khai kiểu “nếu AppRole/Kubernetes login lỗi thì tự dùng root token lab” vì đó là một lỗi thiết kế an toàn. Thiếu credential, lỗi CA hay login thất bại phải được báo chính xác, có retry giới hạn khi phù hợp, và ngăn ứng dụng phục vụ các chức năng cần secret cho tới khi xác thực thành công.
+Never implement fallback logic like "if AppRole/Kubernetes login fails, use the lab root token"—that is a security design flaw. Missing credentials, CA failures, or failed logins must be reported accurately, retried within bounds when appropriate, and block the app from serving secret-dependent features until authentication succeeds.
 
-## 7. Bootstrap KV v2 và policy theo môi trường
+## 7. Bootstrapping KV v2 and Policies per Environment
 
-### 7.1. Tạo dữ liệu local với quyền quản trị lab
+### 7.1. Seeding Local Data with Lab Admin Privileges
 
-Trên một Vault dev local chỉ chứa dữ liệu giả, quản trị viên có thể tạo mount và secret bằng Vault CLI:
+On a local dev Vault containing only mock data, an administrator can create mounts and secrets via the Vault CLI:
 
 ~~~bash
-# Khởi tạo khi mount chưa tồn tại; không chạy enable lặp lại.
+# Initialize only when mount does not exist; do not re-run enable.
 vault secrets enable -path=lab-kv kv-v2
 
 vault kv put -mount=lab-kv apps/orders/config \
@@ -363,9 +363,9 @@ vault kv put -mount=lab-kv apps/orders/config \
 vault kv get -mount=lab-kv apps/orders/config
 ~~~
 
-Đây là lệnh mẫu chạy khi Vault CLI đã có **VAULT_ADDR** và quyền quản trị lab; nếu CLI nằm trong Docker, dùng **docker compose exec** tương ứng. Không dùng secret thật trong CLI vì lệnh có thể được ghi vào history hoặc log. Với KV v2, **kv put** tạo thêm một version nếu key đã tồn tại.
+These sample commands assume the Vault CLI already has **VAULT_ADDR** and lab admin privileges; if the CLI runs inside Docker, prefix with **docker compose exec** accordingly. Never pass real secrets in the CLI because commands can end up in shell history or logs. With KV v2, **kv put** adds a new version if the key already exists.
 
-Policy chỉ đọc dành cho **orders-api** ở local:
+Read-only policy for **orders-api** locally:
 
 ~~~hcl
 path "lab-kv/data/apps/orders/config" {
@@ -373,7 +373,7 @@ path "lab-kv/data/apps/orders/config" {
 }
 ~~~
 
-Policy CI phải dùng **mount riêng**:
+CI policy must target its **dedicated mount**:
 
 ~~~hcl
 path "ci-kv/data/apps/orders/config" {
@@ -381,7 +381,7 @@ path "ci-kv/data/apps/orders/config" {
 }
 ~~~
 
-Policy production trên Vault production:
+Production policy on the production Vault:
 
 ~~~hcl
 path "apps-kv/data/apps/orders/config" {
@@ -389,57 +389,57 @@ path "apps-kv/data/apps/orders/config" {
 }
 ~~~
 
-**Không dùng wildcard toàn mount chỉ để khắc phục một lỗi 403.** Ví dụ không nên cấp **path "apps-kv/*"** cho mọi ứng dụng, vì KV v2 tách endpoint dữ liệu, metadata, xóa version và thao tác quản trị. Policy phải cấp đúng capability (ví dụ **read** trên **data/**; **list** trên **metadata/** nếu cần liệt kê).
+**Do not use mount-wide wildcards just to silence a 403 error.** For instance, do not grant **path "apps-kv/*"** to every app, because KV v2 separates data endpoints, metadata, version deletion, and administrative actions. Policies must grant exact capabilities (e.g., **read** on **data/**; **list** on **metadata/** only if listing is needed).
 
-### 7.2. Transit và PKI cũng phải có ranh giới môi trường
+### 7.2. Transit and PKI Also Need Environment Boundaries
 
-Khi ứng dụng dùng Transit encryption hoặc PKI, phải xác định **mount** và **role/key** theo môi trường. Ví dụ:
+When an application uses Transit encryption or PKI, define **mounts** and **roles/keys** per environment. For example:
 
-| Nghiệp vụ | Local | CI | Production |
+| Capability | Local | CI | Production |
 | --- | --- | --- | --- |
 | Transit encrypt | **lab-transit/encrypt/orders** | **ci-transit/encrypt/orders** | **transit/encrypt/orders** |
-| Transit decrypt | Chỉ cấp cho thành phần cần giải mã | Test bằng policy riêng để xác minh bị chặn | Policy độc lập với encrypt |
+| Transit decrypt | Grant only to components needing decryption | Test with dedicated policy to verify denial | Policy independent from encrypt |
 | PKI issue | **lab-pki/issue/lab-server** | **ci-pki/issue/test-server** | **pki/issue/orders-service** |
 
-Các mount, key và role trên là **quy ước thiết kế**, không tự tồn tại. Người quản trị phải tạo engine, khóa hoặc role PKI trước khi test; role PKI giới hạn tên miền và TTL, còn policy cấp quyền gọi endpoint **issue/**. Tránh dùng cùng CA và private key PKI của production cho test, và không sao chép ciphertext/credential để gắn vào dữ liệu giả rồi nhầm thành thực.
+These mounts, keys, and roles are **design conventions**—they do not exist automatically. Administrators must create the engines, keys, or PKI roles before testing; PKI roles restrict domains and TTLs, while policies grant permission to call the **issue/** endpoint. Avoid sharing production CAs and PKI private keys with tests, and never copy real ciphertexts/credentials into mock fixtures where they could be mistaken for fake data.
 
-Với Transit, key được quản lý trong Vault; cùng tên khóa ở hai Vault khác nhau **không mặc định** có vật liệu khóa tương đương. Một ciphertext mã hóa ở staging có thể không giải mã được ở production; đây là lý do dữ liệu mã hóa và quản lý key/backup phải đi cùng kế hoạch di chuyển.
+With Transit, keys are managed inside Vault; identical key names on two separate Vaults do **not** imply identical key material. Ciphertext encrypted in staging normally cannot be decrypted in production; therefore encrypted data, key management, and backups must be planned together during migrations.
 
-### 7.3. Quyền tạo dữ liệu test và quyền của ứng dụng phải khác nhau
+### 7.3. Test Data Setup Permissions Must Differ from App Permissions
 
-Một CI run thường có hai giai đoạn:
+A CI run typically has two phases:
 
-1. **Bootstrap:** dùng quyền cao *bên trong container Vault test*, enable mount, tạo policy, ghi dữ liệu giả và phát token test.
-2. **Execute:** ứng dụng test dùng token bị giới hạn bởi policy, xác minh thao tác được phép và không được phép.
+1. **Bootstrap:** uses elevated privileges *inside the test Vault container* to enable mounts, create policies, write mock data, and issue the test token.
+2. **Execute:** the application under test uses the policy-restricted token to verify both allowed and denied operations.
 
-Không chạy mọi bài test bằng token bootstrap/root; làm vậy các phép thử âm (ví dụ Orders không đọc được Billing hoặc không được gọi Transit decrypt) sẽ mất ý nghĩa. Bootstrap token là công cụ dựng fixture, không phải credential nghiệp vụ.
+Do not run every test under the bootstrap/root token; doing so makes negative tests (e.g., Orders cannot read Billing or cannot call Transit decrypt) meaningless. The bootstrap token is a fixture-setup tool, not a business-runtime credential.
 
-## 8. Cô lập kiểm thử tích hợp bằng Testcontainers
+## 8. Isolating Integration Tests with Testcontainers
 
-### 8.1. Vì sao không dùng Vault local của lập trình viên?
+### 8.1. Why Not Reuse a Developer's Local Vault?
 
-Nếu test trỏ cố định tới **http://127.0.0.1:8200**:
+If tests hardcode **http://127.0.0.1:8200**:
 
-- Trên máy lập trình viên, test có thể chạy đỗ vì secret vô tình đã tồn tại.
-- Trên CI, không chắc có Vault nào nghe cổng 8200.
-- Hai suite chạy song song có thể ghi đè phiên bản KV v2 của nhau.
-- Nếu profile/URL sai, test có nguy cơ truy cập một Vault dùng chung.
+- On a developer's laptop, a test might pass only because a secret happened to remain from manual tinkering.
+- On CI, no Vault may be listening on port 8200 at all.
+- Two parallel suites can overwrite each other's KV v2 versions.
+- If a profile/URL is misconfigured, tests risk hitting a shared Vault instance.
 
-**Testcontainers** hoặc một container Vault tạm thời do pipeline sở hữu giải quyết vấn đề tái lập. Mỗi suite nên có state riêng, tạo mount/secret/policy trước khi khởi tạo client Spring Vault, rồi dọn container khi kết thúc.
+**Testcontainers** or an ephemeral pipeline-owned Vault container solves reproducibility. Each suite gets isolated state, creates mounts/secrets/policies before initializing the Spring Vault client, and tears down the container afterward.
 
-### 8.2. Quy trình một test run
+### 8.2. Lifecycle of a Test Run
 
 ~~~mermaid
 flowchart LR
-    Start["Test suite bắt đầu"] --> New["Tạo Vault dev container<br/>port động"]
-    New --> Init["Bootstrap ci-kv<br/>dữ liệu và policy"]
-    Init --> Token["Cấp token test<br/>read-only"]
-    Token --> Config["Inject endpoint<br/>và test identity"]
-    Config --> Tests["VaultTemplate read<br/>kiểm tra 403/404/TTL"]
-    Tests --> Stop["Dọn container<br/>và credential"]
+    Start["Test suite starts"] --> New["Create dev Vault container<br/>dynamic port"]
+    New --> Init["Bootstrap ci-kv<br/>data and policies"]
+    Init --> Token["Issue test token<br/>read-only"]
+    Token --> Config["Inject endpoint<br/>and test identity"]
+    Config --> Tests["VaultTemplate read<br/>verify 403/404/TTL"]
+    Tests --> Stop["Clean up container<br/>and credentials"]
 ~~~
 
-Ví dụ phác thảo Java cho riêng bước **khởi chạy và đưa endpoint động vào Spring test context**:
+Java sketch specifically illustrating **starting the container and injecting the dynamic endpoint into the Spring test context**:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -470,102 +470,102 @@ class OrdersVaultIntegrationTest {
 
     @Test
     void readsOrdersConfig() {
-        // Gọi bean OrdersConfigReader và kiểm tra dữ liệu fixture.
-        // Cần bootstrap ci-kv và token test trước khi client sử dụng.
+        // Call OrdersConfigReader bean and assert fixture data.
+        // Requires bootstrapping ci-kv and test token before client use.
     }
 }
 ~~~
 
-Đây là **khung cấu trúc**, chưa phải một test độc lập chạy được ngay: cần thêm dependency **Testcontainers Vault + JUnit Jupiter**, bootstrap dữ liệu/policy, cung cấp token test cho client và triển khai assertion. Phải thực hiện bootstrap **trước khi Spring tạo bean VaultTemplate và chạy test** (chẳng hạn qua init commands của container được hỗ trợ bởi phiên bản Testcontainers bạn chọn hoặc bước tạo fixture trước khi nạp context). Không chỉ thêm **@BeforeAll** một cách máy móc nếu trong quá trình khởi động Spring context đã có bean gọi Vault trước thời điểm đó.
+This is a **structural skeleton**, not a standalone runnable test yet: you must add **Testcontainers Vault + JUnit Jupiter** dependencies, bootstrap data/policies, supply the test token to the client, and implement assertions. Bootstrapping must happen **before Spring creates the `VaultTemplate` bean and runs tests** (for example, via container init commands supported by your Testcontainers version or a fixture step prior to context startup). Do not blindly rely on **@BeforeAll** if beans created during Spring context startup already call Vault beforehand.
 
-Ví dụ code ở mục 6 đọc token từ biến môi trường **APP_VAULT_TOKEN**. Trong CI cần cấp đúng biến này **trước khi ứng dụng/test process được tạo**, hoặc dùng **@TestConfiguration** riêng cho profile **it** để cấp **ClientAuthentication** từ token do fixture phát. **@DynamicPropertySource** chỉ giải quyết endpoint nếu ứng dụng đọc cấu hình đó; nó không tự tạo token và không đặt biến môi trường của process.
+The code in section 6 reads the token from the **APP_VAULT_TOKEN** environment variable. In CI, supply this variable **before the application/test process starts**, or use an **it**-scoped **@TestConfiguration** to provide **ClientAuthentication** from the fixture-issued token. **@DynamicPropertySource** only configures the endpoint if your app reads that property; it does not create tokens or set OS process environment variables.
 
-Khi kiểm thử TLS, thay container HTTP bằng một Vault test có certificate/CA riêng; inject địa chỉ HTTPS và truststore tương ứng. Không tắt xác minh chứng thư để phép thử qua được.
+When testing TLS, replace the HTTP container with a test Vault configured with its own certificate/CA, and inject the matching HTTPS address and truststore. Never disable certificate verification just to get a green test.
 
-### 8.3. Ma trận ca test cần thiết
+### 8.3. Essential Test Matrix
 
-| Ca kiểm thử | Tình huống | Kết quả cần đạt |
+| Test case | Scenario | Expected outcome |
 | --- | --- | --- |
-| Đọc KV v2 | Token read đúng **ci-kv/data/apps/orders/config** | Trả dữ liệu tổng hợp |
-| Cấm ghi KV | Token read gọi put | **403**, version không tăng |
-| Cách ly key | Token Orders đọc Billing | **403** |
-| Không tồn tại | Đọc logical key không có | Xử lý null/404 phù hợp API/client |
-| Transit | Token encrypt chỉ được gọi encrypt, không được decrypt | Thành công/bị từ chối đúng policy |
-| PKI | Cấp common name hợp lệ và không hợp lệ | Tuân theo role/TTL |
-| Vòng đời token | Token hết hạn hoặc revoke | Request từ chối hoặc session phục hồi theo thiết kế |
-| Lỗi kết nối | Dừng container Vault test | Timeout/connection error được phân loại rõ |
-| TLS | CA sai hoặc hostname sai | Handshake bị từ chối |
-| Sai profile | Chạy profile it mà thiếu endpoint test | Khởi động thất bại sớm, không fallback local |
+| Read KV v2 | Token with read on **ci-kv/data/apps/orders/config** | Returns synthetic data |
+| Deny KV write | Read token attempts put | **403**, version does not increment |
+| Key isolation | Orders token reads Billing | **403** |
+| Missing key | Read non-existent logical key | Null/404 handling consistent with API/client |
+| Transit | Encrypt token calls encrypt only, not decrypt | Succeeds/denied strictly per policy |
+| PKI | Request valid and invalid common names | Enforces role/TTL |
+| Token lifecycle | Token expires or is revoked | Request rejected or session recovers per design |
+| Connection loss | Stop test Vault container | Timeout/connection error clearly categorized |
+| TLS | Wrong CA or wrong hostname | Handshake rejected |
+| Misconfigured profile | Run `it` profile without test endpoint | Fails fast on startup, no local fallback |
 
-Không hardcode phụ thuộc thứ tự test. Khi tests chạy song song, nên dùng container/namespace riêng hoặc cơ chế đảm bảo dữ liệu fixture không bị thay đổi bởi suite khác.
+Never hardcode test ordering dependencies. When running tests in parallel, use separate containers/namespaces or ensure fixture data cannot be mutated by other suites.
 
-## 9. TLS, secret delivery và vòng đời credential theo profile
+## 9. TLS, Secret Delivery, and Credential Lifecycles per Profile
 
-### 9.1. TLS của local/CI không trở thành cấu hình production
+### 9.1. Local/CI TLS Settings Must Never Become Production Config
 
-Ở local, HTTP có thể được dùng **chỉ tại loopback** để đơn giản hóa bài học. Ở staging/production, Java client cần xác minh certificate của server bằng CA tin cậy và đối chiếu SAN với hostname:
+Locally, HTTP may be used **strictly on loopback** to simplify exercises. In staging/production, Java clients must verify the server certificate against a trusted CA and validate SANs against the hostname:
 
-| Thành phần | Local/CI lab | Staging/production |
+| Component | Local/CI lab | Staging/production |
 | --- | --- | --- |
-| URL | **http://127.0.0.1:8200** hoặc endpoint container biệt lập | **https://vault-...** |
-| CA | Không dùng khi HTTP; có thể dùng CA test riêng để kiểm thử TLS | CA được quản lý và phân phối qua kênh tin cậy |
-| JVM truststore | Tùy bài test TLS | PKCS#12/JVM trust store hoặc cấu hình SSLContext của HTTP client |
-| Xác minh hostname | Không có khi dùng HTTP | Bắt buộc đối chiếu DNS/IP SAN |
-| Token | Token lab ngắn hạn | Token từ auth method gắn với danh tính workload |
+| URL | **http://127.0.0.1:8200** or isolated container endpoint | **https://vault-...** |
+| CA | Unused over HTTP; optional test CA for TLS testing | Managed CA distributed over a trusted channel |
+| JVM truststore | Depends on TLS exercise | PKCS#12/JVM trust store or HTTP client SSLContext config |
+| Hostname verification | Absent over HTTP | Mandatory DNS/IP SAN check |
+| Token | Short-lived lab token | Token from workload-identity auth method |
 
-Ví dụ JVM được chạy với một truststore riêng:
+Example JVM launched with a dedicated truststore:
 
 ~~~text
 -Djavax.net.ssl.trustStore=/etc/app/trust/vault-ca.p12
 -Djavax.net.ssl.trustStoreType=PKCS12
 ~~~
 
-Cần cung cấp cả mật khẩu truy cập truststore theo cơ chế bảo mật phù hợp khi runtime yêu cầu. Không đặt mật khẩu vào script được commit hoặc log. Nếu ứng dụng sử dụng HTTP client được cấu hình **SSLContext riêng**, cần nạp CA/trust manager vào client đó; hai system properties ở trên chỉ có hiệu lực với thành phần dùng JSSE/default trust managers tương ứng.
+Supply the truststore password securely when required at runtime. Never put passwords into committed scripts or logs. If the application uses an HTTP client configured with a **custom SSLContext**, load the CA/trust manager into that client; the two system properties above only affect components using default JSSE trust managers.
 
-**VAULT_CACERT** thường dùng để cấu hình **Vault CLI**. Nó không tự động bảo đảm JVM hoặc HTTP client của Spring Vault tin CA. Đừng chữa lỗi **PKIX path building failed** bằng cách tắt xác minh certificate; cần sửa nguồn trust, SAN, hostname hoặc chuỗi certificate.
+**VAULT_CACERT** typically configures the **Vault CLI**. It does not automatically make the JVM or Spring Vault's HTTP client trust the CA. Never fix **PKIX path building failed** by disabling certificate verification; fix the trust source, SAN, hostname, or certificate chain.
 
-### 9.2. Cấp credential qua môi trường chạy
+### 9.2. Supplying Credentials Through the Runtime Environment
 
-Trong triển khai, không viết:
+In deployments, never write:
 
 ~~~yaml
-# Sai: ví dụ phản-pattern, tuyệt đối không dùng với credential thật.
+# Wrong: anti-pattern example; never use with real credentials.
 training:
   vault:
     token: root-or-long-lived-token
     approle-secret-id: hardcoded-secret-id
 ~~~
 
-Tốt hơn, cấu hình triển khai cung cấp các **đường dẫn, role name hoặc identity reference** không nhạy cảm, còn token/secret ID được lấy qua cơ chế của nền tảng. Ví dụ trong Kubernetes, có thể ràng buộc service account của workload với Vault Kubernetes auth role và giới hạn quyền role đó trong Vault. Nếu chọn AppRole trên VM, cần bảo vệ kênh phân phối **secret_id** và kế hoạch cấp lại khi hết hạn/hết lượt dùng.
+Instead, deployment config supplies non-sensitive **paths, role names, or identity references**, while tokens/secret IDs are obtained through platform mechanisms. For example, in Kubernetes, bind the workload's service account to a Vault Kubernetes auth role and scope that role's permissions inside Vault. If using AppRole on VMs, protect the **secret_id** delivery channel and plan re-issuance upon expiration or use-limit exhaustion.
 
-Đối với các runtime bắt buộc dùng environment variable để cung cấp credential, kiểm soát ai có quyền xem process environment, cấu hình CI, pod spec và log. Không in **env** toàn bộ hoặc dump Spring Environment trong endpoint debug; tắt/cấp quyền cho các actuator endpoint có thể chứa cấu hình.
+For runtimes where environment variables must carry credentials, restrict who can inspect process environments, CI configs, pod specs, and logs. Never dump full **env** or Spring Environment in debug endpoints; disable or lock down actuator endpoints that could expose configuration.
 
-### 9.3. Phân biệt token, lease và dữ liệu KV
+### 9.3. Distinguishing Tokens, Leases, and KV Data
 
-- **Client token** giới hạn phiên truy cập Vault; token có TTL, có thể renew trong điều kiện cho phép, có thể bị revoke.
-- **AppRole secret ID** là đầu vào đăng nhập, có TTL và giới hạn số lần dùng riêng; không phải client token.
-- **Dynamic secret lease** từ engine như database có TTL/lease ID, có thể có cơ chế renew/revoke; vòng đời khác client token.
-- **KV v2 version** là phiên bản của secret tĩnh; không phải TTL hay lease động.
-- **Transit encryption key** ở Vault có vòng đời quản trị/rotation riêng; việc token đổi không đồng nghĩa các ciphertext đã lưu bị đổi.
-- **PKI certificate validity** có thời hạn hiệu lực riêng; thường cần cấp chứng thư mới thay vì giả định có thể kéo dài bằng lease renew.
+- **Client token** scopes a Vault session; tokens have TTLs, may be renewed if permitted, and can be revoked.
+- **AppRole secret ID** is a login input with its own TTL and use-count limit; it is not a client token.
+- **Dynamic secret lease** from engines like database carries a TTL/lease ID and may support renew/revoke; its lifecycle differs from the client token.
+- **KV v2 version** is a static secret revision; it is not a TTL or dynamic lease.
+- **Transit encryption key** inside Vault has its own governance/rotation lifecycle; rotating a token does not alter previously stored ciphertext.
+- **PKI certificate validity** has its own expiration window; typically a new certificate must be issued rather than assuming `lease renew` extends it.
 
-Do đó khi chuyển giữa staging và production, phải xét **cả auth token và secret được cấp**, không chỉ đổi địa chỉ Vault. Nếu workload cần tự động làm mới phiên, thiết kế **SessionManager** cho Spring Vault và kiểm thử trường hợp renew/re-login thất bại. Một token lab có TTL 15 phút chỉ có ý nghĩa kiểm chứng nhanh; không nên dùng cùng cách cấp token thủ công cho ứng dụng chạy lâu dài.
+Therefore, when promoting from staging to production, examine **both auth tokens and issued secrets**, not just the Vault URL. If a workload needs automatic session renewal, design a **SessionManager** for Spring Vault and test renewal/re-login failures. A 15-minute lab token only suffices for quick verification; never use the same manual token pattern for long-lived services.
 
-## 10. Bảo vệ chống kết nối nhầm môi trường
+## 10. Guardrails Against Connecting to the Wrong Environment
 
-### 10.1. Kiểm tra ngay khi startup
+### 10.1. Validating at Startup
 
-Một chiến lược **fail closed** là kiểm tra cấu hình trước khi phục vụ request:
+A **fail-closed** strategy validates configuration before serving traffic:
 
-1. Profile **prod** phải có endpoint HTTPS; host nằm trong danh sách dịch vụ Vault production được phép.
-2. Profile **staging** không được dùng Vault production hoặc URI local.
-3. Profile **it** phải được test harness cấp endpoint động; không có fallback tới cổng 8200 trên host.
-4. **auth-kind** khớp loại workload và credential có sẵn; không fallback sang root token.
-5. **mount** đúng với môi trường; nếu tổ chức cùng cluster, phải xét cả **Vault namespace** và policy.
-6. Certificate chain và SAN hợp lệ; không cho phép biến cấu hình tắt TLS verification trên deploy profile.
-7. Nếu secret thiếu hoặc token không có quyền, báo lỗi có ngữ cảnh đã che bí mật và không tự thử các mount khác.
+1. Profile **prod** must have an HTTPS endpoint; the host must be in the allowed production Vault service list.
+2. Profile **staging** must never point to production Vault or a local URI.
+3. Profile **it** must receive a dynamic endpoint from the test harness; no fallback to host port 8200.
+4. **auth-kind** matches the workload type and available credentials; no fallback to a root token.
+5. **mount** matches the environment; when sharing a cluster, also check **Vault namespace** and policies.
+6. Certificate chain and SAN are valid; disallow disabling TLS verification on deployment profiles.
+7. If a secret is missing or the token lacks permission, fail with masked context and never probe alternative mounts automatically.
 
-Ví dụ giả mã kiểm tra cấu hình khi khởi động:
+Illustrative pseudocode for startup configuration validation:
 
 ~~~java
 void validateVaultSettings(
@@ -587,64 +587,64 @@ void validateVaultSettings(
 }
 ~~~
 
-Đây là **mã minh họa nguyên tắc**, chưa phải bộ kiểm tra cấu hình hoàn chỉnh. Host production thật phải được thay bằng giá trị do đội vận hành kiểm soát; cần kiểm tra cả URI, port, scheme, namespace, trust, auth configuration và trường hợp nhiều profile cùng kích hoạt. Tránh so host bằng phép tìm chuỗi con, vì dễ vô tình chấp nhận tên miền giống nhau.
+This is **illustrative principle code**, not a complete validation suite. Replace the production host with a value controlled by operations; validate URI, port, scheme, namespace, trust, auth config, and active profile combinations. Avoid substring matching on hostnames, which can accidentally accept lookalike domains.
 
-Đừng dựa vào **tên profile** như ranh giới bảo mật duy nhất: policy Vault, workload identity, mạng, ACL, namespace/cluster và quản trị credential mới là các rào chắn thực tế. Bài kiểm tra startup chỉ giúp phát hiện lỗi cấu hình sớm.
+Do not rely on **profile names** as the sole security boundary: Vault policies, workload identities, networking, ACLs, namespaces/clusters, and credential governance are the real enforcement layers. Startup checks merely catch misconfigurations early.
 
-### 10.2. Không chuyển giá trị bí mật qua log và endpoint health
+### 10.2. Keep Secret Values Out of Logs and Health Endpoints
 
-Khi cần giám sát, có thể ghi:
+For observability, safely log:
 
-- Tên profile và **nhãn môi trường** đã cấu hình, không ghi token.
-- Vai trò nghiệp vụ (**orders-api**, **orders-worker**) và loại thao tác (**KV read**, **Transit encrypt**, **PKI issue**).
-- Trạng thái lỗi đã phân loại: kết nối, TLS, Vault sealed, xác thực, policy, key không tồn tại.
-- Độ trễ, tỉ lệ lỗi, số lần retry và mã tương quan khi không chứa dữ liệu bí mật.
+- Profile name and configured **environment label**, never tokens.
+- Business role (**orders-api**, **orders-worker**) and operation type (**KV read**, **Transit encrypt**, **PKI issue**).
+- Categorized failure state: connection, TLS, Vault sealed, authentication, policy, missing key.
+- Latency, error rates, retry count, and correlation IDs containing no sensitive data.
 
-Không ghi raw response từ Vault, plaintext, password, private key, client token, AppRole secret ID hoặc nội dung chứng chỉ có private key. Health endpoint của ứng dụng nên báo **readiness** theo nhu cầu thực, không tự trả toàn bộ trạng thái Vault hay cấu hình được dùng. Nếu Vault bị sealed hoặc mất mạng, cân nhắc ứng dụng cần tạm ngừng readiness hay vẫn phục vụ các tính năng độc lập với Vault.
+Never log raw Vault responses, plaintext, passwords, private keys, client tokens, AppRole secret IDs, or certificate bundles containing private keys. Application health endpoints should report **readiness** based on actual service needs without exposing Vault state or active configuration. If Vault becomes sealed or unreachable, decide whether the app should pause readiness or continue serving Vault-independent features.
 
-### 10.3. Kiểm tra quyền âm trước khi phát hành
+### 10.3. Negative Permission Checks Before Release
 
-Một test đọc KV thành công **chưa đủ** chứng minh quyền tối thiểu. Ít nhất cần khẳng định:
+A passing KV read test is **not enough** to prove least privilege. At minimum, confirm:
 
 ~~~text
 orders-api:
-  GET  <mount>/data/apps/orders/config   -> được phép
-  POST <mount>/data/apps/orders/config   -> bị từ chối
-  GET  <mount>/data/apps/billing/config  -> bị từ chối
-  POST <transit>/decrypt/orders          -> bị từ chối
-  POST <pki>/issue/another-role          -> bị từ chối
+  GET  <mount>/data/apps/orders/config   -> allowed
+  POST <mount>/data/apps/orders/config   -> denied
+  GET  <mount>/data/apps/billing/config  -> denied
+  POST <transit>/decrypt/orders          -> denied
+  POST <pki>/issue/another-role          -> denied
 ~~~
 
-Với KV v2, policy data read là **path ".../data/..."**, còn **list** hoặc metadata read là quyền trên **".../metadata/..."**. Không cấp quyền trên cả mount để tránh lỗi 403 khi không chắc endpoint nào đang được gọi. Khi một phép thử âm thành công ngoài ý muốn, xác định có phải token đang là root token hoặc token mang policy cộng dồn rộng hơn dự kiến không.
+For KV v2, data read policy is **path ".../data/..."**, while **list** or metadata read applies to **".../metadata/..."**. Never grant permissions on the entire mount just to avoid 403 errors when unsure which endpoint is called. Whenever a negative test unexpectedly passes, verify whether the token is a root token or carries cumulative policies broader than intended.
 
-## 11. Quy trình chuyển từ local sang triển khai
+## 11. Promotion Workflow from Local to Deployment
 
-| Giai đoạn | Việc cần hoàn thành | Điều kiện trước khi đi tiếp |
+| Stage | Deliverables | Exit criteria before advancing |
 | --- | --- | --- |
-| **Local** | Vault dev, seed dữ liệu giả, token hạn chế, kiểm tra VaultTemplate | Đọc đúng KV v2, ghi trái quyền bị chặn |
-| **Integration/CI** | Tạo Vault tạm, mount ci-kv, seed data, cấp token mới, chạy test lỗi | Test không phụ thuộc máy người học; không dùng production URL/token |
-| **Staging** | Dựng Vault non-dev, TLS, auth workload, policy staging, Transit/PKI test | Kiểm thử cùng kiểu workload identity và TLS như deploy dự kiến |
-| **Production readiness** | Xác nhận DNS/TLS, mounts, roles, permissions, backup, audit, monitoring | Không còn secret trong artifact; kiểm thử quyền và failover theo yêu cầu |
-| **Rollout** | Deploy cấu hình prod, xác nhận login, KV read, health, latency và cảnh báo | Không có lỗi TLS/403 bất thường, hoạt động trong giới hạn |
-| **Rollback** | Khôi phục bản ứng dụng/cấu hình trước theo kế hoạch | Không dùng chung credential quá rộng hoặc xóa secret/version tùy tiện |
+| **Local** | Dev Vault, mock seed data, restricted token, `VaultTemplate` check | Reads KV v2 accurately; unauthorized writes blocked |
+| **Integration/CI** | Ephemeral Vault, `ci-kv` mount, seeded fixtures, fresh test token, fault tests | Tests do not rely on developer machine; no prod URL/token used |
+| **Staging** | Non-dev Vault, TLS, workload auth, staging policies, Transit/PKI tests | Tested with same workload identity and TLS model as target deployment |
+| **Production readiness** | Verify DNS/TLS, mounts, roles, permissions, backups, audit, monitoring | Zero secrets in artifacts; permissions and failover verified as required |
+| **Rollout** | Deploy prod config; confirm login, KV read, health, latency, alerts | No unexpected TLS/403 errors; metrics within thresholds |
+| **Rollback** | Restore prior app/config version per runbook | No overly broad shared credentials or arbitrary deletion of secrets/versions |
 
-**Tách code build khỏi environment deploy:** Một artifact có thể chạy ở nhiều môi trường với config bên ngoài, nhưng cần cố định phiên bản thư viện, tài nguyên phụ thuộc và chính sách kiểm thử. Nếu staging dùng chính sách/mount khác quá xa production, việc “staging xanh” có thể không phản ánh rủi ro thực tế.
+**Separate code builds from environment deployments:** A single artifact can run across environments via externalized config, while pinning library versions, dependent resources, and test policies. If staging policies/mounts diverge too far from production, a "green staging" run may fail to surface real operational risks.
 
-### 11.1. Quản lý thay đổi khi đổi mount, key hoặc role
+### 11.1. Managing Changes to Mounts, Keys, or Roles
 
-Khi đổi một mount hoặc logical key ở production:
+When changing a mount or logical key in production:
 
-1. Tạo mount/key/role/policy mới (nếu cần) với quản trị Vault và backup phù hợp.
-2. Xác minh workload identity có quyền cần thiết, tránh cấp tạm **root**.
-3. Cập nhật tham số mount/key trong cấu hình deploy và chạy test tương ứng.
-4. Chuyển ứng dụng từng bước, theo dõi lỗi 403/404, TLS, độ trễ và các thao tác liên quan.
-5. Chỉ thu hồi quyền cũ hoặc dọn secret cũ sau khi xác nhận không còn workload phụ thuộc và kế hoạch rollback không cần chúng.
+1. Create the new mount/key/role/policy (if needed) under proper Vault governance and backups.
+2. Verify the workload identity has the necessary permissions without temporarily granting **root**.
+3. Update mount/key settings in deployment config and run matching verification tests.
+4. Roll out incrementally while monitoring 403/404 errors, TLS, latency, and related operations.
+5. Only revoke old permissions or clean up old secrets after confirming no workloads remain dependent and rollback plans no longer need them.
 
-Với Transit và PKI, đổi khóa hoặc CA có thể ảnh hưởng ciphertext, private key, certificate chain và khả năng giải mã dữ liệu cũ. Không coi đổi **mount name** hoặc **PKI role** tương đương việc đổi một chuỗi vô hại trong YAML.
+With Transit and PKI, changing keys or CAs can affect ciphertexts, private keys, certificate chains, and decryption of older data. Never treat changing a **mount name** or **PKI role** like changing a harmless YAML string.
 
-### 11.2. Một lỗi cấu hình điển hình
+### 11.2. A Classic Misconfiguration
 
-Giả sử một bản deploy mang profile **prod** nhưng vẫn còn:
+Suppose a deployment runs with the **prod** profile yet still carries:
 
 ~~~yaml
 training:
@@ -653,66 +653,66 @@ training:
     mount: lab-kv
 ~~~
 
-Trong Kubernetes, **127.0.0.1** trỏ đến chính container ứng dụng, có thể gây **connection refused**. Tệ hơn, nếu một container khác hoặc sidecar vô tình cung cấp dịch vụ ở loopback, ứng dụng có thể kết nối sai đích. Kiểm tra startup và mạng phải phát hiện cấu hình này trước khi phục vụ traffic.
+In Kubernetes, **127.0.0.1** points to the application container itself, likely causing **connection refused**. Worse, if another container or sidecar happens to listen on loopback, the app might hit the wrong service. Startup and network checks must catch this configuration before serving traffic.
 
-Một tình huống khác: production URL đúng nhưng truststore JVM chứa CA của lab; request thất bại với **PKIX** ngay ở TLS. Thay token hoặc mở rộng policy sẽ không giải quyết lỗi đó. Ngược lại, khi TLS đã thành công nhưng policy chỉ cho **lab-kv/data/...** trong khi production dùng **apps-kv/data/...**, Vault trả **403** do sai policy path.
+Another scenario: the production URL is right, yet the JVM truststore holds the lab CA; requests fail immediately at TLS with **PKIX**. Swapping tokens or widening policies will not fix that error. Conversely, when TLS succeeds yet the policy grants **lab-kv/data/...** while production uses **apps-kv/data/...**, Vault returns **403** due to the policy path mismatch.
 
-## 12. Ma trận xử lý sự cố
+## 12. Troubleshooting Matrix
 
-| Hiện tượng | Tầng nghi ngờ | Cách kiểm tra không làm lộ secret |
+| Symptom | Suspected layer | How to check without leaking secrets |
 | --- | --- | --- |
-| Không tìm thấy property **training.vault.uri** | Spring profile / biến môi trường | Profile đang active, tên property, nguồn override |
-| Java gọi đúng URI nhưng không kết nối | DNS, service discovery, port, network policy | DNS/port, health endpoint, timeout |
-| **PKIX path building failed** | Truststore JVM không có CA phù hợp | Alias, fingerprint CA, đường dẫn truststore |
-| Certificate hostname mismatch | URI không khớp SAN | Certificate SAN và hostname thực tế |
-| **Vault sealed / 503** | Trạng thái máy chủ Vault | Vault health/status, quy trình unseal/auto-unseal |
-| **403** khi login | Auth method, workload identity, AppRole secret ID/JWT | Role binding, auth mount, TTL/lượt dùng |
-| **403** khi KV get | Token policy, sai mount/data path | Policy **data/**, token policies, namespace |
-| **404** hoặc null với KV | Secret chưa seed, sai key/version, KV v1/v2 nhầm | CLI với đúng mount, metadata/version |
-| Local chạy nhưng CI fail | Test phụ thuộc dữ liệu cá nhân hoặc URI cố định | Container fixture, bootstrap order, dynamic port |
-| Staging chạy nhưng prod fail | Khác auth role, TLS CA, policy, mount, key | So ma trận môi trường và cấu hình hiệu lực |
-| Token hết hạn sau khi app chạy lâu | Thiếu renew/re-login hoặc credential cấp lại | Token TTL, session manager, auth provider |
-| Transit/PKI lỗi dù KV vẫn đọc được | Mount/role/policy riêng hoặc giới hạn engine | Transit key, PKI role, capability endpoint |
+| Property **training.vault.uri** not found | Spring profile / environment variables | Active profile, property name, override source |
+| Java calls right URI but cannot connect | DNS, service discovery, port, network policy | DNS/port, health endpoint, timeout |
+| **PKIX path building failed** | JVM truststore lacks the right CA | Alias, CA fingerprint, truststore path |
+| Certificate hostname mismatch | URI does not match SAN | Certificate SAN vs. actual hostname |
+| **Vault sealed / 503** | Vault server state | Vault health/status, unseal/auto-unseal process |
+| **403** on login | Auth method, workload identity, AppRole secret ID/JWT | Role binding, auth mount, TTL/use count |
+| **403** on KV get | Token policy, wrong mount/data path | Policy **data/**, token policies, namespace |
+| **404** or null on KV | Unseeded secret, wrong key/version, KV v1/v2 mix-up | CLI with right mount, metadata/version |
+| Passes locally, fails in CI | Test depends on personal data or fixed URI | Container fixture, bootstrap order, dynamic port |
+| Passes in staging, fails in prod | Different auth role, TLS CA, policy, mount, or key | Compare environment matrix and effective config |
+| Token expires after long uptime | Missing renew/re-login or credential re-issuance | Token TTL, session manager, auth provider |
+| Transit/PKI fails while KV still reads | Separate mount/role/policy or engine constraints | Transit key, PKI role, endpoint capability |
 
-Phải phân biệt **lỗi config từ Spring**, **lỗi TLS/mạng**, **Vault chưa sẵn sàng**, **auth/token** và **policy của secrets engine**. Retry có giới hạn có thể phù hợp với lỗi mạng tạm thời, nhưng retry vô hạn không giải quyết policy **403**, sai CA hoặc logical key chưa được tạo.
+Distinguish **Spring config errors**, **TLS/network errors**, **Vault unavailability**, **auth/token errors**, and **secrets engine policy errors**. Bounded retries help transient network glitches, whereas infinite retries never fix a **403** policy error, a wrong CA, or a missing logical key.
 
-## 13. Bài tập thực hành
+## 13. Practice Exercises
 
-### Bài 1 — Hoàn thiện ma trận môi trường
+### Exercise 1 — Completing the Environment Matrix
 
-Từ ứng dụng **orders-api**, lập bảng cho local, it, staging và prod gồm **Spring profile**, **Vault URI**, **mount KV v2**, **logical key**, **auth method**, **nguồn cấp credential**, **TLS/CA** và **policy**. Phân loại giá trị nào có thể ghi trong Git, giá trị nào chỉ được cung cấp khi chạy.
+For **orders-api**, build a table for `local`, `it`, `staging`, and `prod` covering **Spring profile**, **Vault URI**, **KV v2 mount**, **logical key**, **auth method**, **credential source**, **TLS/CA**, and **policy**. Classify which values may live in Git and which must be supplied only at runtime.
 
-### Bài 2 — Tạo hai mount không chia sẻ dữ liệu
+### Exercise 2 — Creating Two Unshared Mounts
 
-Trên một Vault dev cục bộ, tạo **lab-kv/** và **ci-kv/** đều là KV v2. Ghi key **apps/orders/config** ở cả hai với hai giá trị **app_name** khác nhau. Dùng CLI kiểm tra mỗi mount trả dữ liệu riêng, sau đó cấu hình **training.vault.mount** theo profile để VaultTemplate đọc đúng.
+On a local dev Vault, create **lab-kv/** and **ci-kv/**, both as KV v2. Write **apps/orders/config** in both with different **app_name** values. Verify via CLI that each mount returns its own data, then configure **training.vault.mount** per profile so `VaultTemplate` reads the right one.
 
-### Bài 3 — Kiểm tra policy âm
+### Exercise 3 — Negative Policy Testing
 
-Tạo token chỉ có **read** trên **ci-kv/data/apps/orders/config**. Chứng minh token không đọc được **lab-kv/data/apps/orders/config**, không ghi được **ci-kv/data/apps/orders/config** và không đọc được key Billing. Giải thích vì sao cùng logical key chưa có nghĩa cùng quyền.
+Create a token with **read** only on **ci-kv/data/apps/orders/config**. Prove the token cannot read **lab-kv/data/apps/orders/config**, cannot write **ci-kv/data/apps/orders/config**, and cannot read Billing keys. Explain why identical logical keys do not imply identical permissions.
 
-### Bài 4 — Thất bại khi thiếu cấu hình
+### Exercise 4 — Failing Fast on Missing Config
 
-Chạy profile **it** mà không cung cấp URI test; xác nhận ứng dụng thất bại sớm. Cố ý cấu hình profile **prod** với HTTP hoặc URI local trong bộ kiểm tra startup và xác minh nó bị từ chối. Không cần kết nối tới Vault production thật để chạy phép thử này.
+Run the **it** profile without providing a test URI and verify the app fails fast. Intentionally configure the **prod** profile with HTTP or a local URI in your startup validation tests and confirm it is rejected. You do not need to connect to a real production Vault for this test.
 
-### Bài 5 — TLS và workload authentication
+### Exercise 5 — TLS and Workload Authentication
 
-Thiết kế cách cung cấp CA truststore và auth method cho một pod Java tại staging. Giải thích sự khác nhau giữa cấu hình **VAULT_CACERT** của CLI và JVM truststore, giữa Kubernetes/JWT auth và AppRole secret ID, và cách xử lý token hết hạn.
+Design how to provide the CA truststore and auth method to a Java pod in staging. Explain the differences between the CLI's **VAULT_CACERT** setting and the JVM truststore, between Kubernetes/JWT auth and AppRole secret IDs, and how expired tokens are handled.
 
-### Bài 6 — Transit và PKI khi đổi môi trường
+### Exercise 6 — Transit and PKI Across Environments
 
-Liệt kê các yếu tố phải đổi khi một worker đang mã hóa qua Transit ở staging được triển khai sang production: **URL**, **auth role**, **policy**, **Transit mount/key**, khả năng giải mã ciphertext cũ và việc bảo vệ khóa. Đề xuất cách kiểm tra quyền **encrypt** mà không tự cấp **decrypt**. Làm tương tự với PKI issue role và CA.
+List everything that must change when a worker encrypting via Transit in staging moves to production: **URL**, **auth role**, **policy**, **Transit mount/key**, ability to decrypt old ciphertexts, and key protection. Propose how to verify **encrypt** permission without granting **decrypt**. Repeat the analysis for a PKI issue role and CA.
 
-## 14. Checklist hoàn thành
+## 14. Completion Checklist
 
-- [ ] Có profile **local**, **it**, **staging**, **prod** với các giá trị kết nối phù hợp và không chứa credential thật.
-- [ ] **training.vault.*** đã được ứng dụng bind vào VaultTemplate/HTTP client; không giả định property tùy chỉnh có hiệu lực tự động.
-- [ ] Local dùng dữ liệu giả và token giới hạn; root token chỉ dùng để bootstrap.
-- [ ] CI chạy trên Vault tạm thời có mount/secret/policy riêng, endpoint động và token test được cấp lại mỗi run.
-- [ ] Staging/production dùng **HTTPS**, kiểm tra CA/SAN và authentication dựa trên workload.
-- [ ] KV v2 data path và metadata path được phân biệt; policy tối thiểu đúng mount và logical key.
-- [ ] Transit encryption, PKI role, TTL/lease và yêu cầu rotation được xét riêng cho mỗi môi trường.
-- [ ] Profile deploy không thể fallback sang localhost, root token lab hoặc mount thử nghiệm.
-- [ ] Các tình huống thiếu biến môi trường, sai CA, sai quyền, Vault sealed và token hết hạn đã có phép thử hoặc phương án xử lý.
-- [ ] Kế hoạch rollout/rollback không yêu cầu đưa secret vào artifact hoặc cấp quyền rộng ngoài nhu cầu.
+- [ ] Profiles exist for **local**, **it**, **staging**, and **prod** with proper connection values and no real credentials.
+- [ ] **training.vault.*** properties are explicitly bound to `VaultTemplate`/HTTP client; never assume custom properties take effect automatically.
+- [ ] Local uses mock data and a restricted token; the root token is used only for bootstrapping.
+- [ ] CI runs against an ephemeral Vault with dedicated mounts/secrets/policies, dynamic endpoints, and per-run test tokens.
+- [ ] Staging/production use **HTTPS**, CA/SAN validation, and workload-based authentication.
+- [ ] KV v2 data paths and metadata paths are kept distinct; least-privilege policies match exact mounts and logical keys.
+- [ ] Transit encryption, PKI roles, TTLs/leases, and rotation requirements are addressed per environment.
+- [ ] Deployment profiles cannot fall back to localhost, lab root tokens, or test mounts.
+- [ ] Missing env vars, wrong CAs, missing permissions, sealed Vault, and expired tokens have tests or handling plans.
+- [ ] Rollout/rollback plans require neither baking secrets into artifacts nor granting overly broad permissions.
 
-**Kết quả mong đợi:** Cùng một codebase Java có thể sử dụng VaultTemplate trên máy cá nhân, trong kiểm thử và khi triển khai bằng **cấu hình, identity và policy riêng cho từng môi trường**. Ranh giới được kiểm chứng ở cả client lẫn Vault, giúp tránh truy cập nhầm secret, bảo vệ vòng đời credential và làm các ví dụ KV, Transit, PKI có thể lặp lại một cách an toàn.
+**Expected outcome:** The exact same Java codebase can use `VaultTemplate` locally, in tests, and in deployment through **environment-specific configuration, identities, and policies**. Boundaries are verified on both the client and Vault sides, preventing accidental secret cross-access, safeguarding credential lifecycles, and keeping KV, Transit, and PKI examples safely reproducible.

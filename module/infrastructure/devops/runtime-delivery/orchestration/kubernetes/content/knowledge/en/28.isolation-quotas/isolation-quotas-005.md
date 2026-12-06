@@ -1,44 +1,44 @@
-# Ngăn ảnh hưởng từ nhóm dùng tài nguyên chung ngoài phạm vi quota tính toán
+# Preventing Noisy-Neighbor Impact on Shared Resources Beyond Compute Quotas
 
-> **Chương:** Cách ly và hạn mức  
-> **Mô-đun:** `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES`  
-> **Trọng tâm:** Ngăn hiện tượng *noisy neighbor* giữa nhóm/tenant sử dụng chung cluster Kubernetes khi ảnh hưởng nằm **ngoài CPU và RAM**: mạng, DNS, lưu trữ/I/O, API server, log và metrics, registry, cơ sở dữ liệu, queue, dịch vụ đầu ra và các tài nguyên hạ tầng khác. Kết hợp ResourceQuota, LimitRange, RBAC, Pod Security, NetworkPolicy, node isolation, điều tiết lưu lượng, quan sát và quy trình vận hành an toàn.
+> **Chapter:** Isolation and Quotas  
+> **Module:** `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES`  
+> **Focus:** Preventing *noisy neighbor* interference among teams/tenants sharing a Kubernetes cluster when contention lies **outside CPU and RAM**: networking, DNS, storage/I/O, the API server, logs and metrics, registries, databases, queues, egress services, and other infrastructure resources. Combines ResourceQuota, LimitRange, RBAC, Pod Security, NetworkPolicy, node isolation, traffic throttling, observability, and safe operational workflows.
 
-Trong một Kubernetes cluster nhiều nhóm sử dụng chung, mỗi nhóm có thể có namespace, CPU requests/limits và memory quota riêng. Nhưng **quota tính toán không đồng nghĩa cách ly hiệu năng toàn hệ thống**. Một nhóm chạy Job ghi log hàng trăm MB mỗi phút có thể làm đầy pipeline log. Một nhóm khác tạo nhiều kết nối đến database dùng chung khiến nhóm còn lại bị timeout. Một Pod có CPU limit thấp vẫn có thể phát nhiều request mạng, tạo hàng nghìn object/watch trên Kubernetes API hoặc gây áp lực IOPS lên ổ đĩa node. Tất cả có thể làm ứng dụng khác mất SLO dù biểu đồ CPU/RAM quota của từng namespace đều “xanh”.
+In a Kubernetes cluster shared by multiple teams, each team may have its own namespace, CPU requests/limits, and memory quota. Yet **compute quotas do not equal full-system performance isolation**. One team running a Job that logs hundreds of megabytes per minute can saturate the logging pipeline. Another team opening too many connections to a shared database can cause timeouts for everyone else. A Pod with a low CPU limit can still generate high network request rates, create thousands of API objects/watches, or hammer node disk IOPS. Other applications can miss their SLOs even while every namespace's CPU/RAM quota chart looks “green.”
 
-Đây là vấn đề *noisy neighbor*: **một tenant sử dụng tài nguyên hoặc phụ thuộc dùng chung theo cách khiến tenant khác bị ảnh hưởng**. Mục tiêu của bài không phải cách ly mọi nhóm tuyệt đối bằng một flag, mà là:
+This is the *noisy neighbor* problem: **one tenant consumes a shared resource or dependency in a way that degrades another tenant**. The goal of this lesson is not to isolate every team completely with a single magic flag, but rather to:
 
-1. Nhận diện **tài nguyên chia sẻ thật** và đường lan truyền ảnh hưởng.
-2. Hiểu ResourceQuota/LimitRange/Kubernetes scheduler **đã giới hạn gì và chưa giới hạn gì**.
-3. Chọn cơ chế điều tiết/cách ly phù hợp từng tài nguyên: **rate limits, concurrency caps, storage performance classes, API Priority and Fairness, node pools, network policies, quota của backend, backpressure**.
-4. Giữ giới hạn quyền/Blast radius giữa các namespace và workloads, không để nhóm tự vượt “hàng rào” bằng cấu hình Pod.
-5. Đo mức tác động theo **SLO của nhóm bị ảnh hưởng**, không chỉ số requests hoặc CPU của nhóm gây tải.
+1. Identify **actually shared resources** and propagation paths.
+2. Understand what ResourceQuota, LimitRange, and the Kubernetes scheduler **do and do not constrain**.
+3. Choose the right throttling/isolation mechanism per resource: **rate limits, concurrency caps, storage performance classes, API Priority and Fairness, node pools, network policies, backend quotas, and backpressure**.
+4. Enforce permission and blast-radius boundaries across namespaces and workloads so teams cannot bypass guardrails via Pod specs.
+5. Measure impact against the **affected team's SLOs**, not only the noisy team's request count or CPU usage.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt *resource accounting*, *admission quota*, *scheduler placement*, *runtime isolation* và *fairness*.
-2. Giải thích vì sao `ResourceQuota` tính CPU/memory/object counts/storage requests không mặc định bảo đảm **băng thông, IOPS, DNS QPS hoặc latency của API server**.
-3. Phân loại tài nguyên chung ở **node, cluster control plane và dịch vụ bên ngoài**.
-4. Dùng `ResourceQuota` và `LimitRange` để đặt hàng rào baseline, hiểu requests/limits/QoS và giới hạn của ephemeral storage quota.
-5. Thiết kế namespace/tenant boundary bằng RBAC, Pod Security, NetworkPolicy, ServiceAccount và admission controls.
-6. Giảm tác động ở **mạng/Ingress/Egress/DNS** bằng rate limiting, connection caps, traffic shaping khi CNI/dataplane hỗ trợ và quan sát đúng lớp.
-7. Xử lý **PVC capacity vs IOPS/throughput**, local ephemeral disk, CSI/storage classes và log write amplification.
-8. Nhận diện tác động từ Kubernetes API/list-watch storms, webhooks, CRD/object churn và sử dụng **API Priority and Fairness (APF)** theo quản trị platform.
-9. Kiểm soát shared backends như DB/cache/queue/object storage/registry bằng tenant-specific budgets, pools và backpressure.
-10. Hiểu HPA/node autoscaling có thể **khuếch đại** áp lực lên tài nguyên chung thay vì giải quyết.
-11. Xây dựng dashboard, isolation SLO, runbook chẩn đoán noisy neighbor mà không đổ lỗi sai cho nhóm khác.
-12. Thực hành lab có giới hạn trong namespace riêng: kiểm kê quota/limits và quan sát hành vi admission mà **không tạo stress lên mạng, API server, storage hoặc nhóm khác**.
+1. Distinguish *resource accounting*, *admission quota*, *scheduler placement*, *runtime isolation*, and *fairness*.
+2. Explain why `ResourceQuota` tracking CPU/memory/object counts/storage requests does not automatically guarantee **bandwidth, IOPS, DNS QPS, or API server latency**.
+3. Classify shared resources across **nodes, the cluster control plane, and external services**.
+4. Use `ResourceQuota` and `LimitRange` as baseline guardrails while understanding requests/limits/QoS and ephemeral-storage quota limitations.
+5. Design namespace/tenant boundaries using RBAC, Pod Security, NetworkPolicy, ServiceAccounts, and admission controls.
+6. Mitigate **network/Ingress/Egress/DNS** contention via rate limiting, connection caps, traffic shaping where supported by CNI/datapath, and layer-accurate observability.
+7. Address **PVC capacity vs. IOPS/throughput**, local ephemeral disk, CSI/storage classes, and log write amplification.
+8. Identify impact from Kubernetes API list/watch storms, webhooks, and CRD/object churn, and leverage **API Priority and Fairness (APF)** under platform governance.
+9. Protect shared backends such as DBs, caches, queues, object storage, and registries with tenant-specific budgets, pools, and backpressure.
+10. Understand how HPA and node autoscaling can **amplify** pressure on shared dependencies rather than solving it.
+11. Build dashboards, isolation SLOs, and noisy-neighbor runbooks without falsely blaming other teams.
+12. Practice a bounded lab in a dedicated namespace: inventory quotas/limits and observe admission behavior **without stressing networking, the API server, storage, or other teams**.
 
-## 1. Bài toán nhiều nhóm dùng chung cluster
+## 1. The Multi-Team Shared-Cluster Problem
 
-### 1.1. Không có “một quota bảo vệ tất cả”
+### 1.1. There Is No “One Quota to Protect Everything”
 
-Xét một cluster có ba nhóm:
+Consider a cluster with three teams:
 
 ~~~text
-Cluster Kubernetes dùng chung
+Shared Kubernetes Cluster
 ├── namespace team-orders
 │   ├── Deployment orders-api
 │   └── HPA min=2 max=8
@@ -49,19 +49,19 @@ Cluster Kubernetes dùng chung
     ├── Deployment payment-api
     └── StatefulSet payment-cache
 
-Cùng dùng:
-  - worker nodes, NIC, disk trên node
+Sharing:
+  - worker nodes, NICs, node disks
   - CNI, DNS, Service routing, Ingress/Gateway
   - Kubernetes API server, etcd, admission webhooks
   - logging, tracing, monitoring backends
   - storage backend / CSI / object store
-  - database, cache, message broker, external APIs
+  - databases, caches, message brokers, external APIs
 ~~~
 
-Mỗi namespace có quota CPU/memory riêng:
+Each namespace has its own CPU/memory quota:
 
 ~~~yaml
-# Trích đoạn định mức ví dụ, KHÔNG phải policy đầy đủ.
+# Example budget snippet, NOT a complete policy.
 spec:
   hard:
     requests.cpu: "4"
@@ -70,23 +70,23 @@ spec:
     limits.memory: 16Gi
 ~~~
 
-Các giới hạn này **không tự tạo trần** cho:
+These bounds **do not automatically cap**:
 
-- Số request HTTP/s đi qua gateway hoặc DB.
-- IOPS/throughput của PVC và đĩa node.
-- Số truy vấn DNS/s, số kết nối TCP mở.
-- Băng thông egress hoặc cloud egress cost.
-- Tốc độ log phát sinh/metrics series cardinality.
-- QPS tới API server, số watchers/controllers.
-- Sức chứa connection pool hoặc queue của dịch vụ dùng chung.
+- HTTP requests/sec passing through gateways or hitting databases.
+- IOPS/throughput of PVCs and node disks.
+- DNS queries/sec or open TCP connection counts.
+- Egress bandwidth or cloud egress cost.
+- Log generation rates or metrics series cardinality.
+- API server QPS or number of watchers/controllers.
+- Connection pool capacity or queue depth on shared services.
 
-**Một tenant có thể “đúng quota CPU” nhưng “sai quota tác động”** nếu thiếu kiểm soát ở những lớp trên.
+**A tenant can be “within CPU quota” yet “over impact budget”** if controls are missing at those layers.
 
-### 1.2. Noisy neighbor diễn ra theo đường nào?
+### 1.2. How Does a Noisy Neighbor Propagate?
 
 ~~~mermaid
 flowchart TD
-    T["Tenant A: workload tạo tải"] --> NODE["Shared worker node\nCPU, memory, disk I/O, NIC"]
+    T["Tenant A: load-generating workload"] --> NODE["Shared worker node\nCPU, memory, disk I/O, NIC"]
     T --> DNS["CoreDNS / DNS cache"]
     T --> API["Kubernetes API server / etcd"]
     T --> GATE["Ingress / Gateway / Egress"]
@@ -102,37 +102,37 @@ flowchart TD
     BACKEND --> V
 ~~~
 
-Ví dụ: Job xuất báo cáo của nhóm A ghi log cực nhiều. Kubelet/container runtime, log collector DaemonSet và backend log có thể tốn disk/network. Nhóm B không sử dụng thêm CPU quota của A nhưng Pods của B vẫn bị chậm do **cùng node I/O**, gateway hoặc monitoring pipeline.
+Example: Team A's report-export Job emits massive logs. Kubelet/container runtime, the DaemonSet log collector, and the logging backend saturate disk/network. Team B does not touch A's CPU quota, yet B's Pods slow down because they **share node I/O**, gateways, or the monitoring pipeline.
 
-### 1.3. Ba phạm vi chia sẻ cần phân biệt
+### 1.3. Three Sharing Scopes to Distinguish
 
-| Phạm vi | Ví dụ tài nguyên dùng chung | Hướng kiểm soát |
+| Scope | Examples of Shared Resources | Control Direction |
 | --- | --- | --- |
-| **Trong một node** | CPU scheduling, memory pressure, ephemeral disk, local disk I/O, NIC, kubelet, container logs | Requests/limits/QoS, node pools, disk classes, runtime limits, placement |
-| **Toàn cluster/control plane** | API server, etcd, scheduler, admission webhook, CoreDNS, Ingress/Gateway, logging/monitoring | API Priority and Fairness, quotas counts, rate limits, HA, admission, observability |
-| **Ngoài cluster** | DB, Redis, Kafka, object storage, container registry, partner API, cloud egress budgets | Tenant budgets, connection pools, consumer quotas, service-level rate limits và chargeback |
+| **Within a node** | CPU scheduling, memory pressure, ephemeral disk, local disk I/O, NIC, kubelet, container logs | Requests/limits/QoS, node pools, disk classes, runtime limits, placement |
+| **Cluster-wide / control plane** | API server, etcd, scheduler, admission webhooks, CoreDNS, Ingress/Gateway, logging/monitoring | API Priority and Fairness, object-count quotas, rate limits, HA, admission, observability |
+| **External to cluster** | DB, Redis, Kafka, object storage, container registry, partner APIs, cloud egress budgets | Tenant budgets, connection pools, consumer quotas, service-level rate limits, and chargeback |
 
-**Namespace là ranh giới tổ chức/API, không phải VM riêng.** Ngay cả khi mọi Pod ở namespace khác nhau, chúng vẫn có thể cùng node hoặc dùng chung backend.
+**A namespace is an organizational/API boundary, not a dedicated VM.** Even when Pods sit in different namespaces, they can still share nodes or external backends.
 
-### 1.4. Mục tiêu “cách ly” có nhiều mức
+### 1.4. “Isolation” Has Multiple Tiers
 
-Không phải mọi môi trường cần cách ly vật lý. Một mô hình đánh đổi:
+Not every environment requires physical isolation. A trade-off spectrum:
 
-| Mức | Giải pháp thường gặp | Ưu điểm | Rủi ro còn lại |
+| Tier | Common Approach | Advantages | Remaining Risks |
 | --- | --- | --- | --- |
-| **Logic** | Namespaces + RBAC + quotas | Rẻ, dễ quản trị | Chia sẻ node/control plane và nhiều backends |
-| **Runtime/traffic** | NetworkPolicy + Pod Security + gateway/API limits | Giảm bề mặt ảnh hưởng | I/O/DB/log vẫn chia sẻ nếu không giới hạn |
-| **Node pool riêng** | Node affinity/taints + admission kiểm soát placement | Giảm tranh chấp NIC/disk/node | Vẫn chia sẻ API/DNS/logging/backend |
-| **Cluster riêng** | Dedicated cluster/control plane | Ranh giới vận hành mạnh hơn | Dịch vụ/cloud backend vẫn có thể chung |
-| **Hạ tầng/DB riêng** | Isolated storage, DB tiers, networks | Giảm shared bottleneck | Chi phí và độ phức tạp cao |
+| **Logical** | Namespaces + RBAC + quotas | Inexpensive, easy to manage | Shares nodes, control plane, and many backends |
+| **Runtime/traffic** | NetworkPolicy + Pod Security + gateway/API limits | Reduces exposure surface | I/O, DB, and logs still shared unless capped |
+| **Dedicated node pool** | Node affinity/taints + admission controlling placement | Reduces NIC/disk/node contention | Still shares API/DNS/logging/backends |
+| **Dedicated cluster** | Dedicated cluster/control plane | Stronger operational boundary | Cloud services/backends may still be shared |
+| **Dedicated infra/DB** | Isolated storage, DB tiers, networks | Eliminates shared bottlenecks | High cost and operational complexity |
 
-Đối với tenant không tin cậy lẫn nhau hoặc workload có yêu cầu pháp lý/nhạy cảm đặc biệt, **namespace alone không phải ranh giới bảo mật đủ mạnh**; có thể cần node/cluster/identity isolation riêng.
+For mutually untrusted tenants or specially regulated/sensitive workloads, **namespaces alone are not a strong enough security boundary**; dedicated node, cluster, or identity isolation may be needed.
 
-## 2. ResourceQuota, LimitRange và điều chúng không bảo đảm
+## 2. ResourceQuota, LimitRange, and What They Do Not Guarantee
 
-### 2.1. ResourceQuota là hạn mức tổng ở admission
+### 2.1. ResourceQuota Is an Aggregate Admission Cap
 
-`ResourceQuota` trong một namespace có thể giới hạn **tổng requests/limits** và **số lượng một số loại object**. Khi một API operation làm usage vượt hard quota, admission có thể từ chối request:
+A `ResourceQuota` in a namespace can cap **total requests/limits** and **counts of certain object types**. When an API operation pushes usage over `hard`, admission can reject it:
 
 ~~~yaml
 apiVersion: v1
@@ -155,24 +155,24 @@ spec:
     requests.storage: 100Gi
 ~~~
 
-**Đây là ví dụ, không phải khuyến nghị áp mức cụ thể cho mọi nhóm.** Các con số phải tính theo tải, mức dự phòng, cluster capacity và loại workloads. Một quota quá thấp có thể khiến Pod thay thế trong rolling update/HPA không được tạo.
+**This is an example, not a recommendation for specific values across teams.** Numbers must match load, headroom, cluster capacity, and workload profiles. Too tight a quota can block replacement Pods during rolling updates or HPA scaling.
 
-`kubectl describe resourcequota` hoặc `kubectl get resourcequota -o yaml` cho biết `used` và `hard`. Nhưng `used` phản ánh những tài nguyên **được quota accounting tính**, không phản ánh mọi nguồn gây nghẽn runtime.
+`kubectl describe resourcequota` or `kubectl get resourcequota -o yaml` shows `used` and `hard`. However, `used` reflects resources **tracked by quota accounting**, not every runtime bottleneck.
 
-### 2.2. Request, limit và quota không đồng nghĩa nhau
+### 2.2. Requests, Limits, and Quotas Are Not Interchangeable
 
-| Khái niệm | Ai sử dụng? | Mục đích | Không đồng nghĩa |
+| Concept | Used By | Purpose | Does Not Mean |
 | --- | --- | --- | --- |
-| **CPU request** | Scheduler; QoS/accounting, CPU shares theo runtime | Đảm bảo placement/tỷ phần tài nguyên tương đối | CPU usage tối đa |
-| **CPU limit** | Kubelet/container runtime (thường CFS quota) | Giới hạn CPU cgroup, có thể throttle | Mạng/IOPS/DB QPS bị giới hạn |
-| **Memory request** | Scheduler, eviction prioritization | Placement/dự trữ lập kế hoạch | Memory hard cap |
-| **Memory limit** | Runtime/cgroup | Có thể OOMKill khi vượt | Không bảo vệ disk/network |
-| **ResourceQuota hard** | Admission/quota controller | Ngăn tổng tài nguyên được khai báo vượt ngân sách namespace | Runtime fairness ngoài những trường được tính |
-| **LimitRange** | Admission/namespace | Default/min/max per container/Pod/PVC theo loại | Tổng quota namespace hoặc QoS mạng |
+| **CPU request** | Scheduler; QoS/accounting, runtime CPU shares | Placement and relative resource share | Maximum CPU usage |
+| **CPU limit** | Kubelet/container runtime (typically CFS quota) | Cgroup CPU cap, can throttle | Network, IOPS, or DB QPS is capped |
+| **Memory request** | Scheduler, eviction prioritization | Placement and scheduling reservation | Hard memory cap |
+| **Memory limit** | Runtime/cgroup | Can trigger OOMKill if exceeded | Does not protect disk or network |
+| **ResourceQuota hard** | Admission/quota controller | Prevents aggregate declared resources from exceeding namespace budget | Runtime fairness outside tracked fields |
+| **LimitRange** | Admission/namespace | Per-container/Pod/PVC defaults and min/max by type | Aggregate namespace quota or network QoS |
 
-Một request CPU thấp không đồng nghĩa workload dùng ít CPU trong mọi thời điểm; một CPU limit thấp cũng không chặn ứng dụng tạo nhiều network requests khi phần việc chủ yếu **I/O-bound**.
+A low CPU request does not mean a workload uses little CPU at all times; nor does a low CPU limit stop an **I/O-bound** app from flooding the network with requests.
 
-### 2.3. LimitRange cung cấp defaults và ranh giới per-container
+### 2.3. LimitRange Provides Defaults and Per-Container Bounds
 
 ~~~yaml
 apiVersion: v1
@@ -197,34 +197,34 @@ spec:
         memory: 512Mi
 ~~~
 
-Defaults giúp giảm tình trạng thiếu requests/limits, nhất là khi ResourceQuota có `requests.cpu`/`limits.cpu` hoặc HPA CPU utilization cần requests hợp lệ. Tuy nhiên:
+Defaults prevent missing requests/limits, especially when ResourceQuota tracks `requests.cpu`/`limits.cpu` or CPU HPA needs valid requests. Yet:
 
-- `LimitRange` là các rule cấp admission cho đối tượng, **không tạo ra tài nguyên node**.
-- Một Pod có nhiều containers, nhiều Pods hoặc nhiều namespaces vẫn cần tổng budget.
-- Defaults có thể khác explicit specs và phải kiểm tra manifests đã được defaulting.
-- Điều kiện min/max hoặc defaultRequest/limit có thể từ chối workload không tương thích.
-- LimitRange không hạn chế số request tới DB, network bandwidth hay số dòng log.
+- `LimitRange` applies per-object admission rules; **it does not create node resources**.
+- Multiple containers, Pods, or namespaces still need aggregate budgets.
+- Defaults can diverge from explicit specs; inspect defaulted manifests.
+- Incompatible min/max or defaults/limits can reject workloads.
+- LimitRange does not cap DB queries, network bandwidth, or log volume.
 
-### 2.4. Pod QoS không phải QoS cho mọi tài nguyên
+### 2.4. Pod QoS Is Not QoS for Every Resource
 
-Kubernetes thường phân loại Pod QoS thành **Guaranteed**, **Burstable** và **BestEffort** theo cấu hình CPU/memory requests/limits. QoS ảnh hưởng đến việc xử lý pressure/eviction, nhưng:
+Kubernetes commonly classifies Pod QoS as **Guaranteed**, **Burstable**, or **BestEffort** based on CPU/memory requests/limits. QoS influences node pressure and eviction handling, yet:
 
-- **Guaranteed không có nghĩa** storage IOPS hoặc bandwidth được bảo đảm.
-- Pod BestEffort có thể bị eviction sớm hơn dưới pressure, gây churn và ảnh hưởng Service.
-- CPU limits có thể khiến throttling, latency tăng dù CPU request đã được scheduler chấp nhận.
-- Memory request/limit không bảo vệ database/cache/backend chung.
+- **Guaranteed does not mean** storage IOPS or network bandwidth is guaranteed.
+- BestEffort Pods can be evicted earlier under pressure, causing churn and impacting Services.
+- CPU limits can cause throttling and higher latency even though the scheduler honored the CPU request.
+- Memory requests/limits do not protect shared databases, caches, or backends.
 
-**Đừng dùng QoS class để suy ra network I/O isolation.** Nó không phải cơ chế fair-share băng thông đa tenant.
+**Never infer network or I/O isolation from QoS class.** It is not a multi-tenant bandwidth fair-share mechanism.
 
-### 2.5. Một namespace có thể có nhiều quota resources
+### 2.5. A Namespace Can Hold Multiple Quota Resources
 
-Nếu namespace có nhiều ResourceQuota objects, operations phải thỏa các constraints/quota scopes có liên quan. Không dùng thủ thuật tạo quota mới với hard lớn để “bù” quota cũ; cách áp dụng không phải phép cộng ngân sách đơn giản.
+If a namespace contains multiple ResourceQuota objects, operations must satisfy all applicable constraints and scopes. Never create a new quota with a higher `hard` limit to “offset” an existing quota; they do not add together into a larger pool.
 
-Ngoài CPU/memory, quota còn có thể giới hạn số objects, một số extended resources, PVC và storage theo StorageClass. Cấu hình thực phụ thuộc Kubernetes version và resource types đang được hỗ trợ.
+Beyond CPU/memory, quotas can cap object counts, certain extended resources, PVCs, and StorageClass-scoped storage. Actual support depends on Kubernetes version and enabled resource types.
 
-### 2.6. Quota theo namespace, không tự tổng hợp theo team qua nhiều namespaces
+### 2.6. Quotas Are Per-Namespace, Not Automatically Aggregated Across a Team's Namespaces
 
-Giả sử nhóm A sở hữu:
+Suppose Team A owns:
 
 ~~~text
 team-a-dev:      requests.cpu quota = 4
@@ -232,24 +232,24 @@ team-a-staging:  requests.cpu quota = 4
 team-a-prod:     requests.cpu quota = 8
 ~~~
 
-Tổng ngân sách của nhóm **không tự bị chặn ở 8 CPU** chỉ vì mỗi namespace có quota riêng. Nếu cần budget cấp team/tenant trên nhiều namespaces, phải dùng cơ chế quản trị/hierarchical quota/automation phù hợp platform và có định nghĩa owner nhất quán.
+The team's aggregate budget is **not automatically capped at 8 CPU** just because each namespace has its own quota. Enforcing a team-wide budget across multiple namespaces requires platform governance, hierarchical quotas, or automation with consistent ownership.
 
-**Namespace quota không đồng nghĩa organization-level cost budget** hoặc quota toàn bộ tài nguyên cloud do nhóm sử dụng.
+**Namespace quota is not an organization-level cost budget** or a cap on all cloud resources used by a team.
 
-## 3. Lưu trữ: dung lượng quota không phải bảo đảm IOPS
+## 3. Storage: Capacity Quotas Do Not Guarantee IOPS
 
-### 3.1. Tách bốn loại tài nguyên lưu trữ
+### 3.1. Separate Four Storage Resource Dimensions
 
-| Tài nguyên | Ví dụ | Rủi ro noisy neighbor |
+| Resource | Example | Noisy-Neighbor Risk |
 | --- | --- | --- |
-| **PVC/PV dung lượng** | PVC yêu cầu 20Gi | Dùng quota dung lượng nhưng không giới hạn IOPS |
-| **Backend I/O** | Shared block array, NFS, distributed storage | Một tenant phát nhiều read/write làm tăng latency của tenant khác |
-| **Ephemeral storage** | Container writable layer, logs, `emptyDir` dùng disk | Node filesystem đầy; eviction/GC và I/O ảnh hưởng cả node |
-| **Control-plane/CSI** | Provision volume, attach/detach, snapshot APIs | Nhiều PVC/Snapshot operations gây chậm các workload khác |
+| **PVC/PV capacity** | PVC requests 20Gi | Quota caps space, not IOPS |
+| **Backend I/O** | Shared block array, NFS, distributed storage | One tenant's heavy reads/writes raise latency for others |
+| **Ephemeral storage** | Container writable layer, logs, disk `emptyDir` | Node filesystem fills; eviction/GC and I/O hit the whole node |
+| **Control-plane/CSI** | Volume provisioning, attach/detach, snapshot APIs | Bursts of PVC/Snapshot ops slow down other workloads |
 
-Storage là ví dụ điển hình tại sao quota tài nguyên khai báo **không bảo đảm hiệu năng**. Hai PVC đều `20Gi` nhưng một workload ghi tuần tự lớn, workload khác ghi random 4KiB có thể tạo mức IOPS và latency hoàn toàn khác.
+Storage is the textbook example of why declared capacity quotas **do not guarantee performance**. Two `20Gi` PVCs—one doing large sequential writes and the other doing heavy 4KiB random I/O—impose vastly different IOPS and latency loads.
 
-### 3.2. `requests.storage` đếm dung lượng được yêu cầu
+### 3.2. `requests.storage` Counts Requested Capacity
 
 ~~~yaml
 apiVersion: v1
@@ -263,36 +263,36 @@ spec:
     requests.storage: 200Gi
 ~~~
 
-Quota có thể giới hạn **số PVC** và **tổng dung lượng requests PVC** trong namespace. Nó không mặc định:
+This quota can cap **PVC count** and **total requested PVC capacity** in the namespace. It does not by default:
 
-- Bảo đảm mỗi PVC có 1000 IOPS hoặc 100MiB/s.
-- Ngăn quá nhiều concurrent reads trên một NFS share.
-- Giới hạn số API operations tới object storage.
-- Ngăn một volume chậm do backend đã bão hòa hoặc bị throttling ở cloud disk.
-- Bảo đảm mọi PVC được provision nếu StorageClass, capacity hay topology không phù hợp.
+- Guarantee 1000 IOPS or 100MiB/s per PVC.
+- Prevent excessive concurrent reads on an NFS share.
+- Cap API operations against object storage.
+- Prevent a volume from slowing down when the backend saturates or cloud disk throttling kicks in.
+- Guarantee PVCs will provision if StorageClass, capacity, or topology fails.
 
-**PVC Bound chỉ chứng minh volume được bind/provision theo semantics của storage**, không chứng minh throughput/latency đáp ứng SLO.
+**A Bound PVC proves only that a volume bound/provisioned per storage semantics**, not that throughput or latency meets SLOs.
 
-### 3.3. StorageClass và performance tiers
+### 3.3. StorageClass and Performance Tiers
 
-Một platform có thể cung cấp:
+A platform might offer:
 
 ~~~text
 storageclass standard:
-  hướng tới workload thông thường
+  general-purpose workloads
 
 storageclass high-iops:
-  dành cho database/latency-sensitive workloads
+  databases / latency-sensitive workloads
 
 storageclass archive:
-  ưu tiên cost, không phù hợp truy cập độ trễ thấp
+  cost-optimized, not for low-latency access
 ~~~
 
-Các tên này là **ví dụ**, không phải StorageClasses có sẵn. Khả năng provision IOPS/throughput/QoS phụ thuộc CSI driver, backend và cloud provider. Có thể áp quota cho StorageClass cụ thể bằng các resource keys theo cú pháp Kubernetes, ví dụ:
+These names are **examples**, not built-in StorageClasses. Actual IOPS/throughput/QoS support depends on the CSI driver, storage backend, and cloud provider. You can apply quotas per StorageClass using Kubernetes key syntax, e.g.:
 
 ~~~yaml
-# Ví dụ quota theo StorageClass có tên "fast".
-# Chỉ có ý nghĩa nếu StorageClass này tồn tại và được platform hỗ trợ.
+# Example quota for StorageClass named "fast".
+# Meaningful only if this StorageClass exists and is supported by the platform.
 apiVersion: v1
 kind: ResourceQuota
 metadata:
@@ -304,11 +304,11 @@ spec:
     fast.storageclass.storage.k8s.io/persistentvolumeclaims: "5"
 ~~~
 
-Quota này nhằm kiểm soát **số PVC và dung lượng yêu cầu** trong class `fast`, vẫn không tự cap IOPS. IOPS per-volume/per-tenant cần thiết kế ở CSI/backend/storage service hoặc dedicated storage pool.
+This quota caps **PVC count and requested capacity** in class `fast`, yet still does not cap IOPS. Per-volume or per-tenant IOPS requires CSI/backend/storage-service design or dedicated storage pools.
 
-### 3.4. Một tenant ghi log nhiều gây pressure lên node
+### 3.4. A Heavy-Logging Tenant Pressures the Node
 
-Kubelet/container runtime có thể lưu container stdout/stderr logs trên node; log agent DaemonSet đọc và gửi đi. Workload A tạo log quá mức:
+Kubelet/container runtime stores container stdout/stderr logs on the node; a log-agent DaemonSet reads and ships them. Excessive logging by Workload A:
 
 ~~~text
 Pod A stdout → container log files → node filesystem writes
@@ -317,23 +317,23 @@ Pod A stdout → container log files → node filesystem writes
                                       ↓
                            shared network / log backend
 
-Pod B cùng node:
-  image pulls, layer writes, emptyDir reads, kubelet hoạt động
-  → có thể bị ảnh hưởng disk latency hoặc filesystem pressure
+Pod B on same node:
+  image pulls, layer writes, emptyDir reads, kubelet ops
+  → suffers disk latency or filesystem pressure
 ~~~
 
-Thậm chí khi `requests.cpu` và `limits.cpu` của Pod A thấp, đường log có thể tạo I/O và network load đáng kể. Biện pháp:
+Even when Pod A has tiny `requests.cpu` and `limits.cpu`, its logging pipeline can generate heavy disk I/O and network load. Mitigations:
 
-- Giảm log level/chỉ ghi các sự kiện cần thiết; sampling/structured logging.
-- Giới hạn log volume bằng application log rate control và log agent policies.
-- Quota/lifecycle cho log storage backend theo team.
-- Cấu hình runtime log rotation/kubelet `containerLogMaxSize` và `containerLogMaxFiles` bởi platform owner khi phù hợp.
-- Cảnh báo node disk pressure, log agent queue, dropped logs và ingestion throttling.
-- Tách workload phát sinh I/O lớn vào node/storage tiers khác nếu cần.
+- Lower log levels and log only necessary events; use sampling and structured logging.
+- Cap log volume via application log rate controls and log-agent policies.
+- Enforce per-team quotas/lifecycles on the logging backend.
+- Have platform owners configure runtime log rotation / kubelet `containerLogMaxSize` and `containerLogMaxFiles` where appropriate.
+- Alert on node disk pressure, log-agent queues, dropped logs, and ingestion throttling.
+- Move high-I/O workloads onto separate node/storage tiers when needed.
 
-**Log rotation không phải giới hạn runtime write throughput**: Pod có thể tạo và rotate file liên tục, vẫn làm disk/network I/O bận. Cần chặn ở nguồn và có backpressure downstream.
+**Log rotation is not a runtime write-throughput cap**: a Pod can keep writing and rotating files rapidly, saturating disk and network I/O. Throttle at the source and apply downstream backpressure.
 
-### 3.5. Ephemeral-storage requests/limits: có ích nhưng không thay disk QoS
+### 3.5. Ephemeral-Storage Requests/Limits Help Yet Do Not Replace Disk QoS
 
 ~~~yaml
 resources:
@@ -347,19 +347,19 @@ resources:
     ephemeral-storage: 2Gi
 ~~~
 
-`ephemeral-storage` request có thể được scheduler dùng cho placement theo allocatable, còn limit có thể dẫn tới eviction khi local ephemeral storage usage vượt giới hạn theo cơ chế đo lường của kubelet. Nhưng:
+`ephemeral-storage` requests can guide scheduler placement against allocatable storage, while limits can trigger eviction when local ephemeral usage exceeds kubelet measurements. However:
 
-- **Không bảo đảm hoặc cap IOPS/MBps** khi container ghi vào ephemeral storage.
-- Mức đo usage phụ thuộc kubelet filesystem layout/monitoring mode và version.
-- Eviction có thể xảy ra **sau khi** disk pressure làm workloads khác chậm.
-- Logs, writable layers và `emptyDir` disk có thể góp vào usage, nhưng cần hiểu chính xác cấu hình kubelet để biết những paths nào được accounting.
-- `emptyDir.medium: Memory` sử dụng RAM theo semantics tmpfs, không phải disk ephemeral storage thông thường; vẫn có tác động memory.
+- It **does not guarantee or cap IOPS/MBps** when writing to ephemeral storage.
+- Usage accounting depends on kubelet filesystem layout, monitoring mode, and version.
+- Eviction may occur **after** disk pressure has already slowed neighboring workloads.
+- Logs, writable layers, and `emptyDir` disks can contribute to usage, but check exact kubelet config to know which paths are accounted.
+- `emptyDir.medium: Memory` uses RAM under tmpfs semantics rather than disk ephemeral storage, impacting memory instead.
 
-Do vậy phải xem **node-level disk throughput/latency và pressure**, không chỉ `ResourceQuota requests.ephemeral-storage`.
+Therefore, monitor **node-level disk throughput/latency and pressure**, not merely `ResourceQuota` `requests.ephemeral-storage`.
 
-### 3.6. `emptyDir.sizeLimit` và các giới hạn
+### 3.6. `emptyDir.sizeLimit` and Its Limits
 
-Ví dụ:
+Example:
 
 ~~~yaml
 volumes:
@@ -373,13 +373,13 @@ containers:
         mountPath: /scratch
 ~~~
 
-`sizeLimit` giúp khai báo mức dung lượng mong muốn cho volume, nhưng không phải công cụ fair-share IOPS. Với nhiều `emptyDir`/container logs trên node, backend filesystem và kubelet vẫn là tài nguyên chung.
+`sizeLimit` declares an intended capacity cap for the volume, not an IOPS fair-share control. Across multiple `emptyDir` volumes and container logs on one node, the underlying filesystem and kubelet remain shared.
 
-Không mount `hostPath` tới disk lớn của node chỉ để tránh accounting/limit: nó phá ranh giới bảo mật và có thể ghi đầy filesystem của node hoặc dữ liệu workload khác. Enforce Pod Security/admission để hạn chế hostPath đối với tenants không được phê duyệt.
+Never mount `hostPath` to a large node disk just to evade accounting/limits: it breaks security boundaries and can fill the node filesystem or expose other workloads' data. Enforce Pod Security/admission to block `hostPath` for unapproved tenants.
 
-### 3.7. Điều tra khi storage quota “còn dư” nhưng PVC chậm
+### 3.7. Investigating When Storage Quota Has Room Yet PVCs Are Slow
 
-Runbook read-only:
+Read-only runbook:
 
 ~~~bash
 kubectl config current-context
@@ -390,46 +390,46 @@ kubectl -n TEN_NAMESPACE get pods -o wide
 kubectl -n TEN_NAMESPACE get events --sort-by=.metadata.creationTimestamp
 ~~~
 
-Trong phạm vi quyền/platform telemetry, kết hợp:
+Within your permissions/platform telemetry, correlate:
 
-- IOPS, throughput, queue depth, read/write latency từ volume/CSI/backend.
-- Node disk I/O wait, filesystem pressure, ephemeral usage.
-- PVC class, topology, expansion, attach/detach warnings.
-- Job start/finish times và batch concurrency.
-- SLO của ứng dụng bị chậm.
+- IOPS, throughput, queue depth, and read/write latency from volume/CSI/backend.
+- Node disk I/O wait, filesystem pressure, and ephemeral usage.
+- PVC class, topology, expansion, and attach/detach warnings.
+- Job start/finish times and batch concurrency.
+- SLOs of the degraded application.
 
-**Không kết luận “PVC 20Gi còn 10Gi nên storage không thể nghẽn”**. Dung lượng trống không đo tốc độ I/O.
+**Never conclude “the 20Gi PVC has 10Gi free, so storage cannot be bottlenecked.”** Free capacity does not measure I/O speed.
 
-### 3.8. Shared file system và mount contention
+### 3.8. Shared Filesystems and Mount Contention
 
-NFS/RWX shares có thể có server-side throughput/connection limits. Một tenant liệt kê hàng triệu files hoặc làm nhiều small writes gây metadata contention và ảnh hưởng tất cả clients. Nếu workloads có SLO khác nhau:
+NFS/RWX shares can hit server-side throughput or connection limits. One tenant listing millions of files or issuing heavy small writes causes metadata contention across every client. When workloads have differing SLOs:
 
-1. Tách shares/filesystems hoặc storage pools.
-2. Áp bandwidth/IOPS QoS tại backend nếu hỗ trợ.
-3. Batching, cache, giảm random metadata operations.
-4. Dùng per-team quotas hoặc chargeback backend.
-5. Chạy load tests trên hệ thống tách biệt, không stress RWX của production để đo capacity.
+1. Separate shares/filesystems or storage pools.
+2. Enforce backend bandwidth/IOPS QoS if supported.
+3. Batch operations, cache metadata, and reduce random metadata ops.
+4. Use per-team quotas or backend chargeback.
+5. Run load tests in an isolated environment—never stress a production RWX share to measure capacity.
 
-## 4. Mạng, Gateway và DNS: giới hạn CPU không ngăn packet storm
+## 4. Networking, Gateways, and DNS: CPU Limits Do Not Stop Packet Storms
 
-### 4.1. Ba đường traffic
+### 4.1. Three Traffic Paths
 
 ~~~text
 North–south:
   Internet/client → Ingress/Gateway → Service → Pod
 
 East–west:
-  Pod A → Service/Pod B trong cluster
+  Pod A → Service/Pod B inside cluster
 
 Egress:
   Pod → Internet, cloud API, DB, object storage, vendor endpoint
 ~~~
 
-Những luồng này dùng chung network datapath, CNI, NIC, nodes, gateways, NAT/conntrack, DNS và backend. Kubernetes `ResourceQuota` CPU/memory không tự giới hạn **bytes/s, packets/s, connections/s** của chúng.
+These flows share network datapaths, CNIs, NICs, nodes, gateways, NAT/conntrack, DNS, and backends. Kubernetes CPU/memory `ResourceQuota` does not automatically cap their **bytes/s, packets/s, or connections/s**.
 
-### 4.2. NetworkPolicy làm gì và không làm gì?
+### 4.2. What Does NetworkPolicy Do—and Not Do?
 
-`NetworkPolicy` (khi CNI hỗ trợ) chủ yếu kiểm soát **ai được kết nối tới ai** theo selected Pods, namespace selectors, IP blocks và ports/protocols:
+`NetworkPolicy` (when supported by the CNI) mainly controls **who can connect to whom** via selected Pods, namespace selectors, IP blocks, and ports/protocols:
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -452,180 +452,180 @@ spec:
           port: 8080
 ~~~
 
-Trong ví dụ, `podSelector` của peer chọn Pods trong **cùng namespace** nếu không có namespaceSelector. Đây là một mẫu allowlist ingress, chưa phải chính sách toàn diện cho DNS/API/egress.
+In this example, the peer `podSelector` selects Pods in the **same namespace** because no `namespaceSelector` is present. This is an ingress allowlist example, not a full policy for DNS, API, or egress.
 
-**NetworkPolicy chuẩn không tự thiết lập tốc độ tối đa 100 req/s hoặc 10MiB/s**. Nó là reachability isolation, không phải traffic shaping. Nếu cần bandwidth/QPS:
+**Standard NetworkPolicy does not set a cap of 100 req/s or 10MiB/s.** It provides reachability isolation, not traffic shaping. For bandwidth/QPS control, use:
 
-- Gateway/Ingress/controller hỗ trợ rate limits/connection limits.
-- CNI/dataplane hỗ trợ bandwidth management/egress shaping nếu được triển khai.
-- Service mesh proxy hoặc API gateway quotas theo identity/tenant.
-- Application backpressure/concurrency limits.
-- Cloud network policies/NAT/service quotas.
+- Gateways/Ingress controllers supporting rate limits and connection limits.
+- CNI/dataplane bandwidth management or egress shaping where deployed.
+- Service mesh proxies or API gateway quotas keyed by tenant identity.
+- Application-level backpressure and concurrency limits.
+- Cloud network policies, NAT limits, and service quotas.
 
-**Không coi một NetworkPolicy default-deny là đảm bảo performance isolation nếu traffic được phép vẫn có thể bão hòa NIC/backend**.
+**Do not treat a default-deny NetworkPolicy as performance isolation if permitted flows can still saturate NICs or backends.**
 
-### 4.3. Chọn lớp điều tiết theo loại tín hiệu
+### 4.3. Choosing the Right Throttling Layer by Signal Type
 
-| Tải cần kiểm soát | Lớp xử lý hợp lý | Ví dụ |
+| Load to Control | Appropriate Layer | Example |
 | --- | --- | --- |
-| HTTP request rate từ client | API Gateway/Ingress | Per-client/tenant token bucket, burst |
-| Concurrent requests vào backend | App/service mesh | Limit in-flight, queue/backpressure |
+| HTTP request rate from clients | API Gateway/Ingress | Per-client/tenant token bucket, burst |
+| Concurrent requests to backend | App/service mesh | In-flight limits, queueing/backpressure |
 | TCP connection churn | Proxy/network layer | Connection limits, keep-alive pooling |
-| Egress bytes/s | CNI/cloud/network shaping | Egress bandwidth policy khi hỗ trợ |
-| DNS QPS | App DNS cache / NodeLocal DNSCache / DNS control | Cache, retry budget, rate limit |
-| Cross-tenant east–west | NetworkPolicy + service auth | Chỉ cho phép nguồn/đích cần thiết |
-| NAT/conntrack pressure | Node/network telemetry, connection reuse | Giảm short-lived connections, node separation |
+| Egress bytes/s | CNI/cloud/network shaping | Egress bandwidth policy when supported |
+| DNS QPS | App DNS cache / NodeLocal DNSCache / DNS control | Caching, retry budgets, rate limits |
+| Cross-tenant east–west | NetworkPolicy + service auth | Allow only required sources/destinations |
+| NAT/conntrack pressure | Node/network telemetry, connection reuse | Reduce short-lived connections, separate nodes |
 
-Mỗi công cụ có tác dụng khác. **Rate limit request HTTP ở gateway không giới hạn mọi TCP stream bypass gateway**. Một Pod có thể kết nối trực tiếp Pod/Service nếu network policy cho phép, nên phải thiết kế policy theo đường đi thật.
+Each tool acts on a different path. **HTTP rate limiting at the gateway does not govern TCP streams that bypass the gateway.** Pods may connect directly to Pods/Services if network policies permit, so align policies with actual traffic paths.
 
-### 4.4. Token bucket và burst budget
+### 4.4. Token Buckets and Burst Budgets
 
-Để hiểu rate limiting HTTP:
+Understanding HTTP rate limiting:
 
 ~~~text
 Tenant A:
   sustained rate = 100 requests/second
   burst allowance = 200 requests
 
-Nếu A gửi spike 1000 requests:
-  gateway có thể phục vụ phần trong budget,
-  queue hoặc trả 429 cho phần vượt,
-  không chuyển tất cả vào cùng shared DB.
+If A sends a 1000-request spike:
+  gateway serves the in-budget portion,
+  queues or returns 429 for the excess,
+  and protects the shared DB from taking the entire spike.
 ~~~
 
-Con số trên **chỉ minh họa**, không phải setting mặc định. Rate limiter phải có khóa định danh tenant không dễ giả mạo, chính sách retry/backoff, chia sẻ counters nếu gateway chạy nhiều replicas và fail-open/fail-closed được xét theo SLA.
+Numbers above are **illustrative only**, not defaults. Rate limiters need unforgeable tenant keys, retry/backoff policies, shared counters across multi-replica gateways, and SLA-aligned fail-open/fail-closed behavior.
 
-### 4.5. Tốc độ request và concurrency khác nhau
+### 4.5. Request Rate and Concurrency Are Different
 
-Little's Law dạng đơn giản:
+Little's Law in simple form:
 
 \[
 L = \lambda W
 \]
 
-Trong trạng thái ổn định, số request trung bình trong hệ thống `L` bằng throughput `λ` nhân thời gian xử lý trung bình `W`. Nếu backend latency tăng, lượng request in-flight tăng ngay cả khi request rate cố định. Vì vậy:
+In steady state, average concurrent requests in the system `L` equals throughput `λ` times average processing latency `W`. When backend latency rises, in-flight requests grow even if arrival rate stays constant. Therefore:
 
-- Giới hạn **RPS** có thể không bảo vệ backend trước request rất chậm.
-- Giới hạn **concurrency**/queue depth có thể trực tiếp bảo vệ thread pool/DB pool.
-- Có timeout, retries với exponential backoff + jitter.
-- Tránh retry storms khuếch đại traffic do backend đã lỗi.
+- **RPS limits** alone may not protect a backend from very slow requests.
+- **Concurrency** and queue-depth limits directly protect thread pools and DB pools.
+- Enforce timeouts and retries with exponential backoff + jitter.
+- Prevent retry storms that amplify load on an already-degraded backend.
 
-Không dùng công thức như bảo đảm cứng cho traffic burst; đây là mô hình hữu ích khi hệ thống ở trạng thái tương đối ổn định.
+Do not treat the formula as a hard guarantee during traffic bursts; it is a useful steady-state mental model.
 
-### 4.6. CoreDNS cũng có thể thành shared bottleneck
+### 4.6. CoreDNS Can Also Become a Shared Bottleneck
 
-Một container gọi DNS lookup cho mỗi HTTP request thay vì cache/connection reuse có thể làm CoreDNS tải cao. Symptoms:
-
-~~~text
-Tenant A tạo nhiều short-lived connections/DNS queries
-    ↓
-CoreDNS QPS, latency hoặc errors tăng
-    ↓
-Tenant B timeout khi resolve service names
-    ↓
-Pod B CPU/memory vẫn bình thường, app vẫn fail
-~~~
-
-Biện pháp:
-
-- Connection reuse, DNS caching phù hợp TTL và DNS semantics.
-- NodeLocal DNSCache nếu platform triển khai và xác minh an toàn.
-- CoreDNS replicas/capacity, telemetry về QPS/latency/servfail.
-- Quản lý retry budgets; tránh DNS query loops.
-- Node pool/tenant isolation nếu một workload đặc thù gây tải rất lớn.
-
-**Không tăng CoreDNS replicas mù quáng**: nếu nguồn phát DNS queries bất thường không được xử lý, control plane/network/backend vẫn chịu áp lực.
-
-### 4.7. API Gateway hay CNI không thay authentication
-
-Nếu quota theo header `X-Tenant-ID` do client tự cung cấp, tenant A có thể giả tenant B để vượt rate limit. Khóa quota nên dựa danh tính đã được gateway xác thực hoặc token claims đáng tin, kèm bảo vệ header forwarding/identity propagation.
-
-Tương tự, NetworkPolicy không kiểm soát application-level identity. RBAC cho Kubernetes API không quyết định user nào được gọi endpoint `/payments` của app; service authn/authz phải xử lý riêng.
-
-## 5. Kubernetes API server, etcd và admission: quota object không phải quota request rate
-
-### 5.1. Một nhóm có thể làm nghẽn API mà không tăng CPU quota
-
-Ví dụ một controller trong namespace `team-analytics` chạy vòng lặp:
+A container performing a fresh DNS lookup per HTTP request instead of caching or reusing connections can overload CoreDNS. Symptoms:
 
 ~~~text
-Mỗi 100ms:
-  list tất cả Pods trong 10 namespaces
-  xem rồi tạo/xóa ConfigMaps
-  patch status của hàng trăm custom resources
+Tenant A generates high short-lived connections / DNS queries
+    ↓
+CoreDNS QPS, latency, or error rate spikes
+    ↓
+Tenant B times out resolving service names
+    ↓
+Pod B CPU/memory look normal while app still fails
 ~~~
 
-Ngay cả khi controller chỉ request `100m` CPU, chuỗi API calls có thể:
+Mitigations:
 
-- Tăng tải API server/etcd.
-- Tạo nhiều object create/update notifications, watch events.
-- Kéo dài latency những API calls của scheduler/kubelet/controllers khác.
-- Kích hoạt admission webhooks hàng loạt.
-- Tăng audit log volume và backend storage.
-- Làm GitOps/controller khác reconcile chậm.
+- Connection reuse and DNS caching respecting TTLs and DNS semantics.
+- NodeLocal DNSCache if deployed and verified safe by the platform.
+- CoreDNS replicas/capacity and telemetry for QPS/latency/SERVFAIL.
+- Managed retry budgets; avoid DNS query loops.
+- Node pool/tenant isolation when a specific workload drives extreme DNS load.
 
-**ResourceQuota `configmaps: 100` chặn số lượng ConfigMaps đang tồn tại, không tự chặn tạo/xóa 100 ConfigMaps hàng nghìn lần/phút.** Object count quota không phải rate limit.
+**Do not blindly scale CoreDNS replicas**: if the source of abnormal queries is left unchecked, control plane, network, or backends remain under stress.
 
-### 5.2. List/watch và poll khác nhau
+### 4.7. API Gateways and CNIs Do Not Replace Authentication
 
-| Cách quan sát | Đặc điểm | Rủi ro |
+If quotas key off a client-supplied `X-Tenant-ID` header, Tenant A can spoof Tenant B to bypass rate limits. Quota keys should come from gateway-authenticated identities or verified token claims, with strict protection on header forwarding and identity propagation.
+
+Likewise, NetworkPolicy does not enforce application-level identity. Kubernetes API RBAC does not decide who may call an app's `/payments` endpoint; service authn/authz must handle that separately.
+
+## 5. Kubernetes API Server, etcd, and Admission: Object Quotas Are Not Request Rate Quotas
+
+### 5.1. A Team Can Saturate the API Without Touching CPU Quota
+
+Suppose a controller in namespace `team-analytics` runs a tight loop:
+
+~~~text
+Every 100ms:
+  list all Pods across 10 namespaces
+  inspect, then create/delete ConfigMaps
+  patch status on hundreds of custom resources
+~~~
+
+Even if the controller requests only `100m` CPU, that API call stream can:
+
+- Drive up API server/etcd load.
+- Trigger floods of object create/update notifications and watch events.
+- Increase API latency for the scheduler, kubelet, and other controllers.
+- Trigger massive admission webhook traffic.
+- Inflate audit log volume and storage load.
+- Slow down GitOps and other controllers' reconciliation.
+
+**ResourceQuota `configmaps: 100` caps simultaneous ConfigMaps, not creating/deleting 100 ConfigMaps thousands of times per minute.** Object-count quota is not a rate limit.
+
+### 5.2. List/Watch vs. Polling
+
+| Observation Pattern | Characteristic | Risk |
 | --- | --- | --- |
-| **List liên tục** | Gửi request mới, có thể trả nhiều dữ liệu | API CPU/bandwidth, etcd, serialization |
-| **Watch** | Stream updates sau list ban đầu | Nhiều watchers, xử lý event, reconnect storms |
-| **Informer/shared cache** | Dùng cache/watch với resync theo thư viện | Thường hiệu quả hơn polling nếu cấu hình đúng |
-| **Patch/write liên tục** | Mỗi lần ghi có admission/storage/event | Write amplification, resourceVersion conflicts |
+| **Continuous List** | Fresh request, potentially huge payloads | API CPU/bandwidth, etcd load, serialization cost |
+| **Watch** | Streams updates after initial list | Too many watchers, event processing, reconnect storms |
+| **Informer/shared cache** | Cache/watch with library-managed resync | Usually more efficient than polling if configured properly |
+| **Continuous Patch/Write** | Each write triggers admission/storage/events | Write amplification, `resourceVersion` conflicts |
 
-Trong ứng dụng controller:
+In controller applications:
 
-- Dùng client libraries/informers và cache phù hợp thay vì `list` toàn cluster trong loop.
-- Exponential backoff + jitter khi API lỗi `429`, timeout hoặc connection reset.
-- Không retry không giới hạn; đặt retry budget và timeout.
-- Giảm watch scope theo namespace/labels khi API hỗ trợ.
-- Giảm cardinality của watches và subscriptions dư thừa.
-- Tránh ghi status khi giá trị không thay đổi.
+- Use client libraries/informers and shared caches rather than cluster-wide `list` loops.
+- Apply exponential backoff + jitter on `429`, timeouts, or connection resets.
+- Never retry unboundedly; enforce retry budgets and timeouts.
+- Narrow watch scopes to specific namespaces/labels where supported.
+- Trim watch cardinality and redundant subscriptions.
+- Avoid status writes when values have not changed.
 
-**Không cấp ClusterRoleBinding list/watch toàn cluster** nếu workload chỉ cần namespace của mình. Đây vừa là kiểm soát quyền RBAC, vừa là giới hạn phạm vi truy vấn tiềm năng.
+**Do not grant a ClusterRoleBinding for cluster-wide list/watch** when a workload only needs its own namespace. That enforces least-privilege RBAC while bounding query blast radius.
 
-### 5.3. API Priority and Fairness (APF) là gì?
+### 5.3. What Is API Priority and Fairness (APF)?
 
-Kubernetes có cơ chế **API Priority and Fairness** để phân loại và điều tiết request concurrency/queuing trong API server, giúp hạn chế một nhóm request lấn át request khác. Các tài nguyên liên quan gồm:
+Kubernetes provides **API Priority and Fairness** to classify and regulate request concurrency/queuing inside the API server so one client group cannot starve others. Relevant resources include:
 
 ~~~text
 FlowSchema
 PriorityLevelConfiguration
 ~~~
 
-APF có thể dựa trên thuộc tính request như User/Group/ServiceAccount, verb, resource và các rule phân loại theo cấu hình. Tuy nhiên:
+APF classifies requests using attributes like User/Group/ServiceAccount, verb, and resource per configured rules. However:
 
-- APF **không** phải định mức CPU/memory hay network bandwidth của Pods.
-- APF kiểm soát **phần xử lý request bên trong API server** theo các chính sách, không tự giới hạn RPS tới DB của ứng dụng.
-- Cấu hình APF sai có thể làm nghẽn kubelet/controller/scheduler requests quan trọng.
-- Không nên để mỗi team tự sửa FlowSchema/PriorityLevelConfiguration bằng ClusterRoleBinding rộng.
-- Watch requests có đặc điểm xử lý khác requests ngắn; cần hiểu semantics theo Kubernetes server version khi tuning.
+- APF is **not** a CPU/memory or Pod network bandwidth quota.
+- APF governs **request handling inside the API server** per policy; it does not limit RPS to an application's database.
+- Misconfiguring APF can starve critical kubelet/controller/scheduler requests.
+- Individual teams must not edit `FlowSchema`/`PriorityLevelConfiguration` via broad ClusterRoleBindings.
+- Watch requests behave differently from short-lived requests; understand your Kubernetes server version's semantics before tuning.
 
-**APF là công cụ platform-level**, không phải một snippet mà developer chạy trong namespace để tăng ưu tiên riêng cho mình.
+**APF is a platform-level control**, not a snippet developers deploy in their namespace to boost their own priority.
 
-### 5.4. Ví dụ phân lớp lưu lượng API
+### 5.4. Example API Traffic Tiers
 
 ~~~text
 Critical:
-  node/kubelet/controller requests thiết yếu cho cluster
+  essential node/kubelet/controller requests for cluster health
 
 Managed workloads:
-  CI/CD deploy và controllers được phê duyệt
+  approved CI/CD deploys and platform controllers
 
 Tenant clients:
-  developer kubectl, custom operators, automation thông thường
+  developer kubectl, custom operators, standard automation
 
 High-volume batch:
-  reports/export tools có thể backoff/queue
+  reporting/export tools that can tolerate backoff/queuing
 ~~~
 
-Đây là **mô hình tổ chức**, không phải cấu hình mặc định của APF. Mục tiêu là giữ **fairness giữa các nhóm và ưu tiên hoạt động hạ tầng thiết yếu**, không hứa mọi nhóm có băng thông API tuyệt đối cố định.
+This is an **organizational model**, not a default APF configuration. Its goal is **fairness across teams and protection for essential control-plane traffic**, not guaranteeing fixed API bandwidth per team.
 
-### 5.5. Khống chế object churn và CRD amplification
+### 5.5. Containing Object Churn and CRD Amplification
 
-Một tenant có thể tạo CustomResources để kích hoạt controller. Một CRD event có thể dẫn đến:
+A tenant can create CustomResources that drive a controller. One CRD event can trigger:
 
 ~~~text
 Create CustomResource
@@ -633,66 +633,66 @@ Create CustomResource
   → etcd write
   → watcher/controller reconcile
   → create Deployment/Service/PVC/Secret
-  → tạo Pod và storage resources
-  → logging/metrics xuất hiện
+  → create Pods and storage resources
+  → logging/metrics emission
 ~~~
 
-Hàng rào bổ sung:
+Additional guardrails:
 
-- ResourceQuota object counts cho loại resource có support, ví dụ `count/widgets.example.com` khi phù hợp API/quota support.
-- Admission policy kiểm soát ai/namespace/field nào được tạo.
-- Concurrency/rate caps tại custom controller.
-- Đảm bảo controller có workqueue, retry/backoff, no-op reconciliation.
-- Operator owner hiểu “một CR tạo bao nhiêu child objects”.
-- Audit high-churn workloads và SLO của API server.
+- ResourceQuota object counts for supported resources, e.g., `count/widgets.example.com` where supported by API/quota.
+- Admission policies restricting which users/namespaces/fields may be created.
+- Concurrency/rate caps inside custom controllers.
+- Workqueues, retry/backoff, and no-op reconciliation guards in controllers.
+- Operator owners documenting “how many child objects one CR generates.”
+- Auditing high-churn workloads against API server SLOs.
 
-**Đừng chỉ quota Pods** nếu một CustomResource tạo hàng chục child resources hoặc gọi cloud APIs ngoài cluster.
+**Do not quota only Pods** if a single CustomResource spawns dozens of child resources or invokes external cloud APIs.
 
-### 5.6. Webhooks và admission latency là tài nguyên chung
+### 5.6. Webhooks and Admission Latency Are Shared Resources
 
-Một namespace có admission webhooks của platform:
+Suppose a namespace uses platform admission webhooks:
 
 ~~~text
-Tenant A burst tạo 500 Pods
+Tenant A bursts 500 Pod creations
   → 500 admissions
-  → validation/mutation webhooks
+  → validating/mutating webhooks
   → webhook Service Pods, API server connections
-  → Tenant B rollout cũng đợi admission
+  → Tenant B rollouts also wait on admission
 ~~~
 
-Nếu webhook quá chậm hoặc fail-closed, Pod creations của nhiều nhóm bị trì hoãn/từ chối. Biện pháp:
+If a webhook slows down or fails closed, Pod creations across multiple teams stall or get rejected. Mitigations:
 
-- Giới hạn scope match bằng namespace/object selectors và rules chính xác.
-- Webhook replicas/HA/PDB/capacity được platform sizing.
-- Timeout/failurePolicy dựa rủi ro, không mở bypass mù.
-- Admission code tối ưu, không gọi external APIs blocking trong critical path nếu không phù hợp.
-- Rate/admission budgets cho batch jobs tạo quá nhiều Pods.
-- Monitor admission latency/errors, request count theo policy.
+- Narrow match scopes with namespace/object selectors and precise rules.
+- Size webhook replicas, HA, PDBs, and capacity at the platform level.
+- Base timeouts/`failurePolicy` on risk rather than opening blind bypasses.
+- Optimize admission code; avoid blocking external API calls in the critical path where unsuitable.
+- Enforce rate/admission budgets on batch jobs creating large Pod bursts.
+- Monitor admission latency, errors, and request counts per policy.
 
-Admission không phải lối đi riêng của từng namespace. **Một webhook chậm có thể ảnh hưởng toàn cluster** nếu match rộng.
+Admission is not a private lane per namespace. **One slow broad-matching webhook can degrade the entire cluster.**
 
-### 5.7. Triệu chứng API server bị “noisy neighbor”
+### 5.7. Symptoms of an API Server “Noisy Neighbor”
 
-Ví dụ:
+Example:
 
 ~~~text
 Tenant B:
-  kubectl get pods mất nhiều giây
-  Deployment rollout chậm
-  HPA metrics/Scale update có độ trễ
+  kubectl get pods takes many seconds
+  Deployment rollouts stall
+  HPA metrics/Scale updates lag
 
 Tenant A:
-  controller logs nhiều 429 Too Many Requests
-  nhiều LIST/WATCH reconnect, PATCH conflicts
+  controller logs heavy 429 Too Many Requests
+  frequent LIST/WATCH reconnects, PATCH conflicts
 ~~~
 
-Phân tích phải nhìn API server request duration/long-running requests/APF queue metrics (tên cụ thể tùy phiên bản), audit user agents/identities và event rates. Không chỉ dựa CPU của controller tenant A.
+Root-cause analysis requires API server request duration/long-running request/APF queue metrics (exact names vary by version), audit user-agents/identities, and event rates—not just Tenant A's controller CPU.
 
-**Truy cập API audit/APF configurations thường cần quyền platform/admin.** Namespace owner chỉ nên lấy dấu hiệu từ ứng dụng và chuyển cho nhóm hạ tầng, không tự thay APF toàn cluster để đo.
+**Accessing API audit logs and APF configs usually requires platform/admin privileges.** Namespace owners should capture application-side symptoms and escalate to infrastructure rather than modifying cluster-wide APF to test.
 
-## 6. Log, metrics và tracing: một nhóm có thể tiêu thụ ngân sách quan sát của cả cluster
+## 6. Logs, Metrics, and Tracing: One Team Can Consume the Entire Cluster's Observability Budget
 
-### 6.1. Pipeline quan sát là tài nguyên chung
+### 6.1. The Observability Pipeline Is a Shared Resource
 
 ~~~mermaid
 flowchart LR
@@ -703,19 +703,19 @@ flowchart LR
     STORE --> USER["Tenant B queries / alerts / dashboards"]
 ~~~
 
-Nếu tenant A phát log hoặc spans quá nhiều:
+If Tenant A emits excessive logs or spans:
 
-- Node disk, CPU/network agent có thể bị áp lực.
-- Collector buffers đầy, retry storms hoặc backpressure.
-- Backend ingestion rate/budget bị vượt.
-- Tenant B chậm nhận metrics, mất logs hoặc query/dashboard timeout.
-- Chi phí cloud observability tăng dù Pod CPU quota không thay đổi.
+- Node disk and agent CPU/network experience pressure.
+- Collector buffers fill, triggering retry storms or backpressure.
+- Backend ingestion rates or budgets are exceeded.
+- Tenant B sees delayed metrics, dropped logs, or dashboard query timeouts.
+- Cloud observability bills surge while Pod CPU quotas stay flat.
 
-Một số pipelines có cơ chế **drop logs/spans** khi vượt limit. Vì vậy phải phân biệt: *tài nguyên đã được bảo vệ* hay *đã mất dữ liệu cần thiết*.
+Some pipelines **drop logs/spans** when limits are exceeded. You must verify whether *resources were protected* or *critical operational data was silently lost*.
 
-### 6.2. Metrics cardinality là nguồn chi phí ẩn
+### 6.2. Metrics Cardinality Is a Hidden Cost Multiplier
 
-Ví dụ app gắn label `user_id`, `request_id` hoặc `session_id` vào mỗi Prometheus metric series:
+Suppose an app attaches `user_id`, `request_id`, or `session_id` labels to a Prometheus metric:
 
 ~~~text
 http_requests_total{
@@ -725,26 +725,26 @@ http_requests_total{
 }
 ~~~
 
-Mỗi giá trị label mới làm tăng số time series. Điều này có thể:
+Each new label combination creates a new time series. This can:
 
-- Tăng RAM, disk, network và ingest CPU của metrics backend.
-- Tạo query latency cao hoặc OOM ở hệ thống chung.
-- Bão hòa remote-write queues.
-- Gia tăng chi phí lưu trữ và retention.
+- Drive up RAM, disk, network, and ingest CPU on the metrics backend.
+- Cause high query latency or OOMs in shared monitoring infrastructure.
+- Saturate remote-write queues.
+- Inflate storage and retention costs.
 
-Để giảm noisy neighbor:
+To curb noisy neighbors:
 
-- Dùng **low-cardinality labels** (service, method, route template, status class).
-- Không dùng unique IDs/raw URLs/session IDs làm label metrics.
-- Per-tenant ingestion budgets, max series, query limits, recording rules.
-- Drop/transform labels tại collector khi phù hợp.
-- Truyền trace ID trong traces/logs có retention/authorization, không làm metric label không giới hạn.
+- Use **low-cardinality labels** (service, method, route template, status class).
+- Never use unique IDs, raw URLs, or session IDs as metric labels.
+- Enforce per-tenant ingestion budgets, max series, query limits, and recording rules.
+- Drop or relabel unbounded tags at the collector where appropriate.
+- Keep trace IDs inside authorized/retention-managed traces and logs rather than unbounded metric labels.
 
-**ResourceQuota memory của app không cap bộ nhớ metrics backend khi cardinality bị khuếch đại**.
+**An app's memory ResourceQuota does not cap the metrics backend's memory when cardinality explodes.**
 
-### 6.3. Per-tenant log/tracing budgets
+### 6.3. Per-Tenant Log/Tracing Budgets
 
-Một cấu hình vận hành có thể đặt:
+An operational setup might specify:
 
 ~~~text
 Tenant A:
@@ -754,170 +754,170 @@ Tenant A:
   retention: <d> days
 
 Tenant B:
-  budgets độc lập phù hợp criticality
+  independent budgets aligned with criticality
 ~~~
 
-Các biến chỉ là placeholder, không phải Kubernetes resource fields. Implementation phụ thuộc logging/tracing/metrics stack: Loki, Elasticsearch/OpenSearch, Grafana Mimir, Prometheus remote-write, OpenTelemetry Collector, vendor SaaS...
+These variables are placeholders, not Kubernetes resource fields. Implementation depends on your logging/tracing/metrics stack: Loki, Elasticsearch/OpenSearch, Grafana Mimir, Prometheus remote-write, OpenTelemetry Collector, SaaS vendors, etc.
 
-Cần:
+Key needs:
 
-- Lựa chọn điểm enforce (collector, gateway, backend).
-- Identity tenant gắn ở vị trí không dễ bị giả mạo.
-- Alert khi drops/throttling xảy ra.
-- Chi phí/chargeback và chênh lệch giữa ingest được gửi/được nhận.
-- Bảo vệ logs chứa Secret/PII, không “giải quyết” bằng in nhiều dữ liệu nhạy cảm hơn.
+- Choose enforcement points (collector, gateway, backend).
+- Attach tenant identity where it cannot be easily forged.
+- Alert whenever drops or throttling occur.
+- Track costs/chargeback and gaps between sent vs. accepted ingest.
+- Scrub Secrets/PII from logs rather than “debugging” by printing sensitive payloads.
 
-### 6.4. Retention và query isolation
+### 6.4. Retention and Query Isolation
 
-Một team có dashboard query toàn bộ raw logs trong 90 ngày có thể khiến search backend dùng nhiều CPU/I/O. Để bảo vệ teams khác:
+One team running a dashboard querying 90 days of raw logs can spike CPU/I/O across the search backend. To protect other teams:
 
-- Per-tenant query concurrency/cost limits.
-- Giới hạn time ranges hoặc yêu cầu aggregation cho queries nặng.
-- Index lifecycle/retention tiers.
-- Caching, recording rules và sample rates.
-- RBAC/tenancy separation tại observability backend.
-- Dashboards có SLO và cảnh báo chậm, không chỉ CPU cluster.
+- Enforce per-tenant query concurrency and cost limits.
+- Cap time ranges or require aggregation for heavy queries.
+- Use index lifecycle and retention tiers.
+- Leverage caching, recording rules, and sampling rates.
+- Separate RBAC/tenancy inside the observability backend.
+- Give dashboards SLOs and slow-query alerts rather than watching cluster CPU alone.
 
-**Quyền `kubectl get pods` không cấp quyền xem mọi log/trace của mọi tenant**; hệ observability cần authn/authz riêng, đặc biệt khi dữ liệu có PII.
+**Permission for `kubectl get pods` does not grant access to every tenant's logs/traces**; observability systems need independent authn/authz, especially when PII is present.
 
-### 6.5. Lỗi thường gặp: log level DEBUG trong production
+### 6.5. Common Mistake: Leaving `DEBUG` Logging On in Production
 
-Một release bật DEBUG cho mọi request, log request bodies hoặc bearer tokens. Hậu quả kép:
+A release enables `DEBUG` on every request, logging request bodies or bearer tokens. Double fallout:
 
-1. **Hiệu năng**: tăng disk/network/log backend load.
-2. **Bảo mật**: lộ credential, dữ liệu cá nhân, thông tin hệ thống.
+1. **Performance:** spikes disk, network, and log backend load.
+2. **Security:** exposes credentials, PII, and internal details.
 
-Runbook: giảm log level tại app, lọc PII/token, dùng sampling, kiểm tra ingestion/dropped messages, rotate exposed credentials nếu cần, rồi khôi phục performance. Không chỉ nâng quota logs.
+Runbook: drop app log level, scrub PII/tokens, enable sampling, inspect ingestion/dropped counters, rotate exposed credentials if needed, and restore performance. Never simply raise log quotas.
 
-## 7. Database, cache, queue, object storage và các APIs dùng chung
+## 7. Shared Databases, Caches, Queues, Object Storage, and External APIs
 
-### 7.1. HPA có thể khuếch đại shared backend load
+### 7.1. HPA Can Amplify Shared Backend Load
 
-Giả sử nhóm A dùng chung Postgres với nhóm B:
+Suppose Team A shares Postgres with Team B:
 
 ~~~text
-Ứng dụng A:
-  3 replicas, mỗi Pod mở pool tối đa 30 DB connections
-  → tối đa 90 connections
+App A:
+  3 replicas, each Pod pool max 30 DB connections
+  → max 90 connections
 
-HPA tăng:
+HPA scales up:
   12 replicas × 30 connections/Pod
-  → tối đa 360 connections
+  → max 360 connections
 
-Database dùng chung:
-  tổng budget khoảng 250 connections
+Shared database:
+  total budget roughly 250 connections
 ~~~
 
-Những con số này minh họa, không phải limits mặc định. A hoàn toàn có thể nằm trong CPU/memory quota nhưng làm B không lấy được DB connection hoặc tăng query latency. Vì vậy:
+These figures are illustrative, not default limits. Team A stays fully within CPU/memory quota yet starves Team B of DB connections or drives up query latency. Therefore:
 
-- **MaxReplicas** phải xét **per-replica downstream costs**.
-- Có connection pooler/tenant-specific pool limits nếu kiến trúc cho phép.
-- Có concurrency budgets và queueing/backpressure theo team.
-- Dùng DB workload management/resource groups/quotas ở backend nếu hỗ trợ.
-- Monitor active/idle connections, wait time, lock contention và slow queries.
-- Cân nhắc DB instance/schema/cluster tách biệt khi cần strict SLO/isolation.
+- **`maxReplicas`** must factor in **per-replica downstream costs**.
+- Use a connection pooler with per-tenant pool caps where architecture permits.
+- Set per-team concurrency budgets and queuing/backpressure.
+- Use backend DB workload management/resource groups/quotas if supported.
+- Monitor active/idle connections, wait times, lock contention, and slow queries.
+- Consider separate DB instances, schemas, or clusters for strict SLO/isolation needs.
 
-**Giới hạn số Pods không tự giới hạn mọi query**: một Pod có thể gửi hàng nghìn queries/s; cần enforce tại ứng dụng/backend khi phù hợp.
+**Capping Pod counts does not cap queries**: a single Pod can emit thousands of queries/sec; enforce controls at the app/backend layer as needed.
 
-### 7.2. Queue consumers: lag một nhóm lan sang nhóm khác
+### 7.2. Queue Consumers: One Team's Lag Spills Over
 
-Một Kafka/RabbitMQ/SQS hoặc queue backend chia sẻ có thể chịu áp lực:
+A shared Kafka/RabbitMQ/SQS broker can experience pressure:
 
 ~~~text
-Tenant A producer phát messages quá nhanh
-  → broker disk/network / partitions / API quota đầy
-  → Tenant B consumer lag tăng
-  → jobs bị delay dù Pods của B Ready
+Tenant A producer publishes messages too fast
+  → broker disk / network / partitions / API quota saturates
+  → Tenant B consumer lag rises
+  → Jobs delay even though B's Pods are Ready
 ~~~
 
-Biện pháp:
+Mitigations:
 
-- Per-tenant producer/consumer rate quotas nếu broker hỗ trợ.
-- Dedicated topics/partitions/queues và ownership.
-- Batching, acknowledgment và backpressure.
-- Consumer concurrency/max in-flight theo capacity downstream.
-- DLQ/retry with jitter; tránh poison message loop gây throughput collapse.
-- Giới hạn message size và retention theo tenant.
-- Nếu dữ liệu hoặc SLO đòi hỏi, dùng broker pool/cluster riêng.
+- Per-tenant producer/consumer rate quotas where the broker supports them.
+- Dedicated topics/partitions/queues with clear ownership.
+- Batching, acknowledgments, and backpressure.
+- Consumer concurrency / max in-flight tuned to downstream capacity.
+- DLQs and retries with jitter; avoid poison-message loops collapsing throughput.
+- Cap message sizes and retention per tenant.
+- Use separate broker pools/clusters when data sensitivity or SLOs demand it.
 
-Tăng HPA consumers của B chưa chắc giảm lag nếu **broker disk hoặc downstream DB** mới là nút nghẽn.
+Scaling up B's HPA consumers may not reduce lag if **broker disks or the downstream DB** is the real bottleneck.
 
-### 7.3. Cache dùng chung và eviction interference
+### 7.3. Shared Caches and Eviction Interference
 
-Redis/memcached shared có thể bị tenant A:
+A shared Redis/memcached instance can suffer when Tenant A:
 
-- Ghi quá nhiều keys, tăng memory/eviction.
-- Tạo hot keys, network bandwidth bottleneck.
-- Dùng lệnh O(N) làm nghẽn event loop.
-- Tạo nhiều connections hoặc Lua script dài.
+- Writes excessive keys, driving up memory and evictions.
+- Creates hot keys, bottlenecking network bandwidth.
+- Runs `O(N)` commands blocking the event loop.
+- Opens excessive connections or long Lua scripts.
 
-Biện pháp:
+Mitigations:
 
-- Namespacing keys và quotas/capacity theo tenant.
-- Tách Redis instance/database tier cho workloads critical (chỉ logical DB index không luôn là isolation mạnh).
-- Memory/eviction policies theo service và SLO.
-- Tránh unbounded key cardinality, key TTL hợp lý.
-- Per-tenant connection/request limits nếu hỗ trợ.
+- Key namespacing and per-tenant quotas/capacity.
+- Dedicated Redis instances/tiers for critical workloads (logical DB indexes alone rarely give strong isolation).
+- Memory/eviction policies tailored per service and SLO.
+- Avoid unbounded key cardinality; set proper key TTLs.
+- Per-tenant connection/command limits where supported.
 
-**Namespace Kubernetes không bảo vệ Redis keys hoặc cache instance dùng chung**. Cần service authz và backend isolation.
+**Kubernetes namespaces do not protect Redis keys or shared cache instances.** Service authorization and backend isolation are still required.
 
-### 7.4. Cloud object storage và request budget
+### 7.4. Cloud Object Storage and Request Budgets
 
-Tenant A upload rất nhiều objects nhỏ có thể:
+Tenant A uploading hordes of tiny objects can:
 
-- Vượt S3/GCS/Azure API rate/throughput budgets theo kiến trúc.
-- Gây egress cost hoặc NAT saturation.
-- Làm chung một credentials/service account bị throttled.
-- Tăng request latency cho workload B.
+- Exhaust S3/GCS/Azure API rate or throughput budgets depending on architecture.
+- Drive up egress bills or saturate NAT gateways.
+- Throttle a shared credential/service account.
+- Increase request latency for Workload B.
 
-Giải pháp:
+Solutions:
 
-- Bucket/prefix/account hoặc IAM identity riêng theo trust boundary.
-- Per-tenant concurrency/rate limits tại app gateway.
-- Retry với exponential backoff + jitter, xử lý 429/503 hợp lệ.
-- Object size/batching, multipart upload khi phù hợp.
-- Budget/chargeback theo owner, alert egress.
-- Không dùng một static cloud key chung cho tất cả namespaces.
+- Separate buckets, prefixes, accounts, or IAM identities per trust boundary.
+- Per-tenant concurrency/rate limits at app gateways.
+- Retries with exponential backoff + jitter, handling `429`/`503` properly.
+- Object sizing/batching and multipart uploads where suitable.
+- Owner-based budgets/chargeback and egress alerts.
+- Never share a single static cloud key across all namespaces.
 
-Cloud quotas thường áp ở tài khoản/dịch vụ/region/credential hơn là Kubernetes namespace. **Định nghĩa rõ ranh giới quota backend** để không gộp chi phí sai.
+Cloud quotas generally apply per account, service, region, or credential rather than per Kubernetes namespace. **Define backend quota boundaries clearly** to prevent misattributing costs.
 
-### 7.5. Container registry cũng là dependency chung
+### 7.5. Container Registries Are Also Shared Dependencies
 
-Một batch job scale hàng trăm Pods cần pull image lớn có thể gây:
+A batch job scaling hundreds of Pods needing large images can cause:
 
-- Registry API throttling, rate limits hoặc bandwidth cost.
-- Node network/disk contention.
-- Pod startup chậm cho các nhóm khác.
-- ImagePullBackOff ở một số workloads.
+- Registry API throttling, rate limits, or bandwidth costs.
+- Node network and disk contention.
+- Slow Pod startups for unrelated teams.
+- `ImagePullBackOff` across other workloads.
 
-Giải pháp:
+Solutions:
 
-- Dùng image cache/nodes pre-pull khi phù hợp và tuân thủ supply-chain policy.
-- Hạn chế batch Pod creation concurrency.
-- Tối ưu image layers/size, digest pin và registry mirrors đã được phê duyệt.
-- Lập capacity cho registry/NAT/cloud egress.
-- Tách node pools hoặc dùng rollout waves.
+- Approved image caches or node pre-pulling compliant with supply-chain policies.
+- Capping concurrent batch Pod creation.
+- Optimizing image layers/size, digest pinning, and approved registry mirrors.
+- Capacity planning for registry/NAT/cloud egress.
+- Separate node pools or staged rollout waves.
 
-Không vô hiệu hóa image signature/scan chỉ để pull nhanh hơn. Khi registry bị throttling, **HPA desired tăng vẫn không làm Pods Ready nhanh**.
+Never disable image signature checks or scans just to pull faster. When a registry throttles, **raising HPA desired replicas will not make Pods Ready any faster**.
 
-### 7.6. Shared APIs cần quota theo consumer identity
+### 7.6. Shared External APIs Need Consumer-Identity Quotas
 
-Một external API cho cả nhóm A và B có quota `1000 requests/minute` trên **một API key chung**. Khi A dùng hết budget, B nhận `429 Too Many Requests`.
+An external API gives Teams A and B a combined quota of `1000 requests/minute` on **one shared API key**. When A burns the budget, B gets `429 Too Many Requests`.
 
-Thiết kế tốt hơn:
+Better design:
 
-1. Dùng distinct identities/API keys khi provider hỗ trợ.
-2. Limit request budgets per tenant tại API gateway/client.
-3. Có central budget allocator nếu quota provider chung bắt buộc.
-4. Queue và backpressure trước khi chạm provider limit.
-5. Retry dựa `Retry-After` khi có, exponential backoff + jitter.
-6. Observability theo tenant, không chỉ tổng requests.
+1. Use distinct identities/API keys when the provider supports them.
+2. Enforce per-tenant request budgets at the API gateway/client.
+3. Implement a central budget allocator if one shared provider key is unavoidable.
+4. Queue and apply backpressure before hitting the provider ceiling.
+5. Respect `Retry-After` headers alongside exponential backoff + jitter.
+6. Track per-tenant observability rather than aggregate requests alone.
 
-Không đảm bảo bằng CPU quota rằng một API key chung có đủ ngân sách cho hai nhóm.
+CPU quotas cannot guarantee that one shared API key has sufficient headroom for two teams.
 
-### 7.7. Ma trận backend: trần nào nên do ai enforce?
+### 7.7. Backend Matrix: Who Enforces Which Ceiling?
 
-| Shared backend | Thứ cần hạn chế | Enforcement phù hợp | Owner |
+| Shared Backend | What to Constrain | Proper Enforcement Point | Owner |
 | --- | --- | --- | --- |
 | Postgres/MySQL | Connections, query concurrency, IOPS | DB pooler/resource governance, app budgets | Database/platform + teams |
 | Redis | Memory, commands/s, connections | Backend tier/quota, app rate limits | Cache/platform |
@@ -925,47 +925,47 @@ Không đảm bảo bằng CPU quota rằng một API key chung có đủ ngân 
 | Object storage | API QPS, bytes, egress, storage | Cloud IAM/service quotas + gateway | Cloud/platform |
 | Registry | Image pull QPS, bandwidth | Registry quotas/mirrors, scheduling waves | Platform |
 | Partner API | Requests per identity, retries | Per-consumer rate limiter, token budgets | Integrations team |
-| Observability | Ingest rate, cardinality, query concurrency | Collectors/backend multi-tenancy controls | Observability team |
+| Observability | Ingest rate, cardinality, query concurrency | Collector/backend multi-tenancy controls | Observability team |
 
-**Tất cả những ngân sách trên phải có chủ sở hữu và telemetry**, không thể giao hết cho người vận hành Kubernetes ResourceQuota.
+**Every budget above requires an explicit owner and telemetry**; none can be delegated solely to Kubernetes ResourceQuota operators.
 
-## 8. Scheduling và node placement: giảm cạnh tranh ở tài nguyên vật lý
+## 8. Scheduling and Node Placement: Reducing Contention on Physical Resources
 
-### 8.1. “Quota đúng” nhưng cùng node vẫn tranh chấp
+### 8.1. “Within Quota” Yet Contending on the Same Node
 
-Hai Pod có CPU requests hợp lệ đặt trên cùng node. Pod A đọc/ghi liên tục lên node disk, Pod B yêu cầu file latency thấp. Disk I/O có thể nghẽn dù:
+Two Pods with valid CPU requests land on the same node. Pod A continuously reads/writes to node disk, while Pod B needs low file latency. Disk I/O can bottleneck even when:
 
 ~~~text
-Node CPU còn trống
-Namespace ResourceQuota chưa chạm hard
-Pod B memory usage bình thường
+Node CPU has free capacity
+Namespace ResourceQuota is below hard
+Pod B memory usage is normal
 ~~~
 
-Scheduler placement dựa trên **requests và các constraints**, không tự nhận diện mọi workload IOPS/network QPS. Vì vậy có thể cần node isolation theo workload profile.
+Scheduler placement evaluates **requests and scheduling constraints**, without automatically detecting every workload's IOPS or network QPS. Thus, node isolation by workload profile may be warranted.
 
-### 8.2. Node pools dành cho workload profile
+### 8.2. Node Pools by Workload Profile
 
-Ví dụ phân tầng:
+Example tiering:
 
 ~~~text
 nodepool general:
-  stateless APIs thông thường
+  standard stateless APIs
 
 nodepool io-heavy:
   batch exports, indexing, ETL
 
 nodepool latency-critical:
-  giao dịch có yêu cầu p99 thấp
+  transactions requiring low p99
 
 nodepool platform:
-  CNI/CSI/monitoring/control add-ons theo policy
+  CNI/CSI/monitoring/control add-ons per policy
 ~~~
 
-Tên node pools chỉ minh họa. Mục tiêu không nhất thiết một node pool cho mỗi team, mà là **tách workloads có hành vi sử dụng tài nguyên không tương thích**. Các nodes vẫn cần đủ capacity, HA/zones, autoscaling budgets và lifecycle.
+Pool names are illustrative. The goal is not necessarily one node pool per team, but **separating workloads with incompatible resource-usage profiles**. Nodes still need adequate capacity, zone HA, autoscaling budgets, and lifecycle management.
 
-### 8.3. Node affinity, taints và tolerations khác nhau
+### 8.3. How Node Affinity, Taints, and Tolerations Differ
 
-**Node selector/affinity**: workload yêu cầu hoặc ưu tiên node có labels phù hợp.
+**Node selector/affinity:** the workload requires or prefers nodes carrying matching labels.
 
 ~~~yaml
 spec:
@@ -973,13 +973,13 @@ spec:
     workload-tier: io-heavy
 ~~~
 
-**Taint** trên nodes, ví dụ:
+**Taint** on nodes, e.g.:
 
 ~~~text
 dedicated=io-heavy:NoSchedule
 ~~~
 
-**Toleration** trong Pod có thể cho phép Pod được scheduler xét trên node đó:
+**Toleration** on a Pod allows the scheduler to consider that tainted node:
 
 ~~~yaml
 spec:
@@ -990,20 +990,20 @@ spec:
       effect: NoSchedule
 ~~~
 
-**Toleration không bắt buộc Pod phải chạy ở node có taint.** Muốn đặt vào pool cụ thể, kết hợp **nodeSelector/required nodeAffinity** với taint/toleration. Với strict tenancy, platform phải:
+**A toleration does not force a Pod onto a tainted node.** To land on a specific pool, pair **`nodeSelector`/required `nodeAffinity`** with taint/toleration. For strict tenancy, platform must:
 
-- Bảo vệ labels/taints trên nodes.
-- Áp admission để tenant không tự thêm tolerations/affinity nhằm chuyển vào nodepool khác.
-- Kiểm soát quyền create/patch Pods/Deployments.
-- Có Pod Security phù hợp chống privileged/hostPath/hostNetwork vượt boundary.
-- Có nodepool capacity/quota để không cấp tài nguyên vô hạn.
+- Protect node labels and taints.
+- Enforce admission so tenants cannot add tolerations/affinity to jump into other pools.
+- Control `create/patch` permissions on Pods/Deployments.
+- Enforce Pod Security blocking `privileged`/`hostPath`/`hostNetwork` boundary escapes.
+- Maintain nodepool capacity/quotas to avoid unbounded scaling.
 
-Taints/tolerations là **cơ chế scheduling**, không phải vách tường bảo mật mạnh nếu actor được phép tự đặt Pod spec.
+Taints/tolerations are a **scheduling mechanism**, not a strong security wall if untrusted actors can author arbitrary Pod specs.
 
-### 8.4. Mẫu Deployment đặt vào pool I/O-heavy
+### 8.4. Deployment Snippet Placing Workloads on an I/O-Heavy Pool
 
 ~~~yaml
-# Trích đoạn Pod template minh họa; pool/labels phải tồn tại và được owner cấp.
+# Illustrative Pod template excerpt; pool/labels must exist and be owner-approved.
 spec:
   template:
     spec:
@@ -1026,35 +1026,35 @@ spec:
               memory: 2Gi
 ~~~
 
-**Không apply đoạn rời**; thiếu metadata, Deployment selector và bảo mật image. Nếu không có node matching, Pods sẽ Pending; đây là rủi ro cần đánh giá trong capacity plan.
+**Do not apply this partial snippet**; it omits metadata, Deployment selector, and image security fields. If no nodes match, Pods stay Pending—a risk to account for in capacity planning.
 
-### 8.5. PriorityClass không phải công cụ chia băng thông
+### 8.5. PriorityClass Is Not a Bandwidth Slicer
 
-Kubernetes PriorityClass/Pod preemption giúp scheduler ưu tiên Pods khi thiếu capacity, nhưng:
+Kubernetes PriorityClass/Pod preemption lets the scheduler prioritize Pods when capacity is tight, yet:
 
-- Không cấp IOPS hay network bandwidth cho Pod ưu tiên cao.
-- Pod high priority có thể gây preemption workload tenant khác nếu thiết kế sai.
-- Không làm registry/DB/storage backend tăng capacity.
-- Cần hạn chế **ai được sử dụng PriorityClass mạnh**, tránh tenant tự nâng priority.
+- It does not grant IOPS or network bandwidth to high-priority Pods.
+- High-priority Pods can preempt another tenant's workloads if misdesigned.
+- It does not expand registry, DB, or storage backend capacity.
+- You must restrict **who can use high PriorityClasses** so tenants cannot self-promote.
 
-Với workload critical, ưu tiên nodepool/capacity headroom và SLO thay vì cấp priority cực cao cho mọi Pod.
+For critical workloads, prefer dedicated nodepool headroom and SLOs over making every Pod high priority.
 
-### 8.6. PodDisruptionBudget và availability
+### 8.6. PodDisruptionBudget and Availability
 
-`PodDisruptionBudget` (PDB) giới hạn **voluntary disruptions** theo chính sách, hữu ích khi drain/maintenance, nhưng **không chống mọi eviction** do node pressure/hardware failure và không giới hạn IOPS/noisy neighbor. Nếu node disk pressure khiến Pod chết, PDB không thể biến lỗi hạ tầng thành zero disruption.
+`PodDisruptionBudget` (PDB) limits **voluntary disruptions** (such as drains/maintenance) per policy, yet **does not block evictions** from node pressure or hardware failure, nor does it cap IOPS or noisy neighbors. If node disk pressure kills Pods, a PDB cannot turn an infrastructure failure into zero disruption.
 
-Phải kết hợp:
+Combine:
 
-- Replicas và topology spread.
+- Replicas and topology spread.
 - Requests/limits.
-- Dedicated pools khi cần.
-- Graceful shutdown/readiness.
+- Dedicated pools where justified.
+- Graceful shutdown and readiness probes.
 - Node capacity/pressure monitoring.
 - Backend service-level limits.
 
-### 8.7. Tách node không tách control plane hoặc backend
+### 8.7. Separating Nodes Does Not Separate the Control Plane or Backends
 
-Ngay cả khi `team-a` và `team-b` dùng nodepools khác nhau:
+Even when `team-a` and `team-b` run on distinct nodepools:
 
 ~~~text
 Nodepool A ─┐
@@ -1062,57 +1062,57 @@ Nodepool A ─┐
 Nodepool B ─┘
 ~~~
 
-Một API storm/DB connection storm từ A vẫn có thể ảnh hưởng B. **Node isolation là một lớp**, không phải giải pháp đầy đủ cho mọi noisy neighbor.
+An API storm or DB connection storm from A can still hurt B. **Node isolation is one layer**, not a complete cure for every noisy neighbor.
 
-## 9. Cách ly bảo mật: tenant không được tự gỡ hàng rào của tenant khác
+## 9. Security Isolation: Tenants Must Not Lower Each Other's Guardrails
 
-### 9.1. Cách ly hiệu năng phụ thuộc vào cách ly quyền
+### 9.1. Performance Isolation Depends on Permission Isolation
 
-Một cơ chế rate limit hay nodepool riêng trở nên vô nghĩa nếu user có thể:
+Rate limits or dedicated nodepools mean little if a user can:
 
-- Sửa ResourceQuota/LimitRange của mình mà không có review.
-- Tự thêm toleration/nodeSelector để chạy trên pool của nhóm khác.
-- Tạo privileged/hostNetwork/hostPath Pod rồi truy cập tài nguyên node.
-- Tạo ClusterRoleBinding hoặc impersonate ServiceAccount của platform.
-- Sửa NetworkPolicy để cho traffic tới backend nhạy cảm.
-- Thay gateway annotations để vô hiệu hóa rate limit.
-- Thay policy engine exception để bỏ qua kiểm soát.
+- Edit their own ResourceQuota/LimitRange without review.
+- Add tolerations/`nodeSelector`s to schedule onto another team's pool.
+- Create `privileged`/`hostNetwork`/`hostPath` Pods and access node resources.
+- Create ClusterRoleBindings or impersonate platform ServiceAccounts.
+- Edit NetworkPolicies to open traffic to sensitive backends.
+- Alter gateway annotations to disable rate limiting.
+- Edit policy-engine exceptions to bypass checks.
 
-Vì vậy **RBAC và admission** phải bảo vệ chính các công cụ bảo vệ khỏi người được bảo vệ.
+Therefore, **RBAC and admission must protect the guardrails themselves from the tenants they govern**.
 
-### 9.2. Một namespace không phải sandbox bảo mật tuyệt đối
+### 9.2. A Namespace Is Not an Absolute Security Sandbox
 
-Kubernetes namespace giúp phân vùng tài nguyên namespaced, RBAC, quota và một số policies. Tuy nhiên:
+Kubernetes namespaces partition namespaced objects, RBAC, quotas, and several policies. However:
 
-- Nodes và kernel vẫn có thể được chia sẻ.
-- Một số resources là **cluster-scoped**: Node, ClusterRole, StorageClass, PriorityClass...
-- ServiceAccount có thể được cấp ClusterRoleBinding hoặc quyền cross-namespace.
-- NetworkPolicy có hành vi phụ thuộc CNI và không bảo đảm isolation hostNetwork/hostPath.
-- Image/host privilege hoặc các lỗi runtime có thể vượt boundary mong muốn.
-- Shared cloud IAM credentials có thể cho phép thao tác ngoài cluster.
+- Nodes and kernels can still be shared.
+- Some resources are **cluster-scoped**: Node, ClusterRole, StorageClass, PriorityClass, etc.
+- ServiceAccounts can receive ClusterRoleBindings or cross-namespace permissions.
+- NetworkPolicy behavior varies by CNI and may not cover `hostNetwork`/`hostPath`.
+- Image/host privileges or runtime bugs can cross intended boundaries.
+- Shared cloud IAM credentials can grant access outside the cluster.
 
-Với tenants không tin cậy nhau, xét **dedicated nodes/clusters, sandboxed runtimes hoặc isolation tiers** thay vì giả định namespace tương đương VM.
+For mutually untrusted tenants, evaluate **dedicated nodes/clusters, sandboxed runtimes, or isolation tiers** rather than treating namespaces like VMs.
 
-### 9.3. Baseline controls theo tenant namespace
+### 9.3. Baseline Controls per Tenant Namespace
 
-Một bộ nền tảng cần được owner thiết kế:
+An owner-designed baseline stack:
 
-| Lớp | Control | Mục đích |
+| Layer | Control | Purpose |
 | --- | --- | --- |
-| **Identity** | ServiceAccount riêng, short-lived tokens | Không dùng một danh tính quyền rộng cho nhiều apps |
-| **RBAC** | Roles/RoleBindings theo namespace, hạn chế cluster-scoped grants | Không để tenant sửa quota/NetworkPolicy của người khác |
-| **Admission/Pod Security** | PSA restricted hoặc policy tương đương | Chặn Pod privileged/host access không được phép |
-| **Network** | Default-deny với allow rules chính xác, CNI support | Hạn chế cross-tenant reachability |
-| **Scheduling** | Nodepool/taints/affinity + admission controls | Không tự vào pool hạn chế |
-| **Quota/LimitRange** | CPU/mem/ephemeral/object count/StorageClass budgets | Giảm chiếm dụng resource khai báo |
-| **External identity** | Cloud workload identity riêng theo ứng dụng | Không dùng chung S3/DB credentials toàn cluster |
-| **Audit** | API modifications, workload activity, policy events | Điều tra thay đổi và phát hiện bypass |
+| **Identity** | Dedicated ServiceAccounts, short-lived tokens | Avoid sharing one broad identity across apps |
+| **RBAC** | Namespace-scoped Roles/RoleBindings, restricted cluster-scoped grants | Prevent tenants from altering others' quotas/NetworkPolicies |
+| **Admission/Pod Security** | PSA `restricted` or equivalent policy | Block unapproved privileged/host-access Pods |
+| **Network** | Default-deny with exact allow rules, verified CNI enforcement | Restrict cross-tenant reachability |
+| **Scheduling** | Nodepool/taints/affinity + admission controls | Prevent entering restricted pools |
+| **Quota/LimitRange** | CPU/mem/ephemeral/object-count/StorageClass budgets | Curb overconsumption of declared resources |
+| **External identity** | Separate cloud workload identity per app | Avoid cluster-wide shared S3/DB credentials |
+| **Audit** | API modifications, workload activity, policy events | Investigate changes and detect bypasses |
 
-**Có thể áp các controls theo độ nhạy từng tenant**, nhưng không nên bỏ authentication/network isolation chỉ vì namespace đã có ResourceQuota.
+**Controls can scale with tenant sensitivity**, yet authentication and network isolation should never be skipped just because a namespace has a ResourceQuota.
 
-### 9.4. NetworkPolicy default-deny và DNS/API egress
+### 9.4. Default-Deny NetworkPolicy and DNS/API Egress
 
-Một pattern ở namespace tenant:
+A tenant namespace pattern:
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -1127,116 +1127,116 @@ spec:
     - Egress
 ~~~
 
-Nếu CNI triển khai semantics NetworkPolicy, policy này chọn tất cả Pods trong namespace và **không cho ingress/egress mới theo rules của NetworkPolicy** trừ khi policy khác cho phép. **Không apply nguyên xi vào namespace đang chạy**: app có thể mất DNS/API/DB connectivity, readiness fail, kéo theo outage.
+Where the CNI enforces NetworkPolicy semantics, this selects all Pods in the namespace and **blocks new ingress/egress under NetworkPolicy rules** unless other policies allow them. **Never apply verbatim to a live namespace**: apps can lose DNS, API, or DB connectivity, fail readiness, and cause outages.
 
-Sau default deny, cần cho phép đúng DNS, API server, DB, log/metrics exporter, internal service ports và external dependencies được phê duyệt. “Cho DNS” không đồng nghĩa “cho mọi egress”; địa chỉ CoreDNS/NodeLocal DNSCache có thể khác tùy cluster, và CNI xử lý hostNetwork đặc biệt.
+After default-deny, explicitly allow DNS, the API server, DBs, log/metrics exporters, required internal service ports, and approved external endpoints. “Allow DNS” is not “allow all egress”; CoreDNS/NodeLocal DNSCache addressing varies by cluster, and CNIs treat `hostNetwork` specially.
 
-**NetworkPolicy không là bức tường bảo mật cho traffic mà CNI không thực thi**, và không tự đặt trần QPS/bytes.
+**NetworkPolicy is no wall against traffic the CNI does not enforce**, nor does it cap QPS/bytes.
 
-### 9.5. Bảo vệ quota và network policy khỏi self-service bypass
+### 9.5. Protecting Quotas and NetworkPolicies from Self-Service Bypass
 
-Một nhóm được cấp `create/patch deployments` không nhất thiết nên có:
+A team granted `create/patch deployments` does not inherently need:
 
 ~~~text
 patch namespaces
 delete resourcequotas
 create clusterrolebindings
 update priorityclasses
-patch networkpolicies ở namespace khác
+patch networkpolicies in other namespaces
 modify policy exceptions
-create serviceaccounts/token cho SA nhạy cảm
+create serviceaccounts/token for sensitive SAs
 ~~~
 
-Các quyền này cần platform/security owner và approval. Tuy nhiên cũng phải nhận ra **quyền tạo Pod/Deployment có thể gián tiếp dùng ServiceAccount mạnh** nếu namespace chứa SA có quyền rộng mà không có admission kiểm soát. Hãy tách các danh tính đặc quyền khỏi tenants thông thường.
+Those rights belong to platform/security owners with approvals. Note also that **permission to create Pods/Deployments can indirectly leverage a privileged ServiceAccount** if such an SA exists in the namespace without admission constraints. Keep privileged identities isolated from normal tenant namespaces.
 
-### 9.6. Cross-namespace access cần dựa vào identity chứ không chỉ tên Service
+### 9.6. Cross-Namespace Access Should Rely on Identity, Not Only Service Names
 
-Giả sử backend `payments-db` nhận connections từ hai tenant:
+Suppose backend `payments-db` accepts connections from two tenants:
 
 ~~~text
 Tenant A: team-analytics/analytics-worker
 Tenant B: team-payments/payment-api
 ~~~
 
-NetworkPolicy có thể hạn chế nguồn Pods/namespaces theo labels, nhưng database vẫn cần **authentication và permissions riêng**. Nếu dùng cùng DB credential:
+NetworkPolicy can filter source Pods/namespaces by labels, yet the database still needs **separate authentication and permissions**. Sharing one DB credential allows:
 
-- A có thể làm đầy B connection pool.
-- A có thể truy cập dữ liệu của B nếu DB roles không tách.
-- Attribution/chargeback khó chính xác.
-- Revoke credential A có thể làm B mất kết nối.
+- A to exhaust B's connection pool.
+- A to read/modify B's data if DB roles are unseparated.
+- Attribution/chargeback to break down.
+- Revoking A's credential to sever B's connectivity.
 
-Giải pháp: distinct identities, DB roles, pool budgets và telemetry; network controls chỉ là lớp hạn chế reachability.
+Solution: distinct identities, separate DB roles, per-tenant pool budgets, and telemetry; network controls are only the reachability layer.
 
-### 9.7. Cảnh báo với metadata labels do tenant tự kiểm soát
+### 9.7. Beware Tenant-Editable Metadata Labels
 
-Nếu một namespace có thể tự gắn label `tenant=platform`, còn APF/admission/rate limiter dựa duy nhất trên nhãn này để ưu tiên cao, tenant có thể tự nâng quyền gián tiếp. Các identity keys để enforce budget phải có nguồn đáng tin (ServiceAccount/IdP/Gateway mTLS/verified JWT) và quyền sửa bị khóa.
+If a namespace can assign itself `tenant=platform`, and APF, admission, or rate limiters trust that label alone for priority treatment, the tenant can escalate indirectly. Identity keys driving budget enforcement must come from trusted sources (ServiceAccount, IdP, Gateway mTLS, verified JWT) with label editing locked down.
 
-**Fairness phải được áp theo identity đáng tin**, không dựa vào header/label bất kỳ.
+**Fairness must key off trusted identity**, never arbitrary headers or labels.
 
-## 10. HPA, batch jobs và node autoscaling có thể khuếch đại ảnh hưởng
+## 10. HPA, Batch Jobs, and Node Autoscaling Can Amplify Impact
 
-### 10.1. HPA giải quyết thiếu Pod capacity của ứng dụng, không giải quyết mọi shared bottleneck
+### 10.1. HPA Solves App Pod Shortage, Not Shared Backend Bottlenecks
 
 ~~~mermaid
 flowchart TD
-    TRAFFIC["Tenant A traffic tăng"] --> HPA["HPA tăng replicas"]
-    HPA --> P["Nhiều Pods và connections"]
+    TRAFFIC["Tenant A traffic rises"] --> HPA["HPA increases replicas"]
+    HPA --> P["More Pods and connections"]
     P --> DB["Shared DB / queue / registry / DNS"]
     DB --> SAT["Backend saturation"]
-    SAT --> LAT["Tenant A/B latency tăng"]
-    LAT --> RETRY["Retries tăng"]
+    SAT --> LAT["Tenant A/B latency rises"]
+    LAT --> RETRY["Retries spike"]
     RETRY --> TRAFFIC
 ~~~
 
-Vòng lặp này có thể gây **positive feedback**: tải tăng → scale Pods → tăng kết nối/queries → backend chậm → client retries → tải tăng. ResourceQuota CPU của namespace A có thể đặt trần Pod creation, nhưng không nhất thiết ngăn tình trạng backend đã bão hòa trước trần đó.
+This loop creates **positive feedback**: load rises → HPA adds Pods → connections/queries rise → backend slows → clients retry → load rises further. Namespace CPU ResourceQuota caps Pod creation, yet does not stop the backend from saturating well below that cap.
 
-### 10.2. Tính ngân sách downstream theo số replicas
+### 10.2. Calculate Downstream Budgets by Replica Count
 
-Ví dụ:
+Example:
 
 ~~~text
 HPA maxReplicas = 12
-Mỗi Pod có DB pool size = 25 connections
-Ngân sách DB connections của tenant A = 200
+Each Pod DB pool size = 25 connections
+Tenant A DB connection budget = 200
 
-Tối đa theo cấu hình app = 12 × 25 = 300 > 200
+Configured app maximum = 12 × 25 = 300 > 200
 ~~~
 
-Để khớp budget, có thể:
+To fit the budget, you can:
 
-- Giảm per-Pod pool size dựa concurrency thực (ví dụ 15 connections/Pod → 180), nếu đủ throughput.
-- Dùng DB proxy/pooler với hard tenant allocation.
-- Giảm HPA maxReplicas theo capacity test.
-- Dùng queue/backpressure khi peak vượt budget.
-- Tách DB backend nếu SLO bắt buộc tăng capacity.
+- Lower per-Pod pool size based on actual concurrency (e.g., 15 connections/Pod → 180) if throughput suffices.
+- Place a DB proxy/pooler in front with hard per-tenant caps.
+- Lower HPA `maxReplicas` aligned with capacity testing.
+- Use queues/backpressure when peaks exceed budget.
+- Split DB backends if SLOs require higher capacity.
 
-**Các giá trị là ví dụ**, không được suy rằng pool size 15 luôn tốt. Cần thực nghiệm latency/throughput/lock contention và guardrails của DB.
+**Values are illustrative**; never assume pool size 15 is optimal without measuring latency, throughput, lock contention, and DB guardrails.
 
-### 10.3. HPA maxReplicas không phải rate limit
+### 10.3. HPA `maxReplicas` Is Not a Rate Limit
 
-`maxReplicas: 10` hạn chế **desired replicas HPA**, không giới hạn:
+`maxReplicas: 10` caps **HPA desired replicas**; it does not cap:
 
-- Request rate của mỗi Pod.
-- Tổng số Pod objects tạm khi Deployment rolling update có surge.
-- Traffic từ non-HPA Jobs/CronJobs.
-- Số API calls khi app có tight loop.
-- Dung lượng log, DB connections nếu cấu hình per-Pod không theo max.
+- Per-Pod request rates.
+- Temporary Pod count during Deployment rolling-update surge.
+- Traffic from non-HPA Jobs/CronJobs.
+- API calls from tight loops inside an app.
+- Log volume or DB connections if per-Pod settings are not scaled to max.
 
-Ngoài ra quota Pod/count/CPU có thể khiến HPA desired tăng nhưng Deployment Available không tăng; đó là **hàng rào capacity**, không phải hành vi đảm bảo latency. Hãy theo dõi HPA desired/current và Pending/admission denial.
+Furthermore, Pod/count/CPU quotas can freeze Deployment Available replicas below HPA desired replicas; that is a **capacity guardrail**, not a latency guarantee. Monitor HPA desired vs. current alongside Pending and admission denials.
 
-### 10.4. CronJob concurrency cũng quan trọng
+### 10.4. CronJob Concurrency Matters Too
 
-Một CronJob chạy mỗi phút nhưng Job mất 10 phút. Nếu cho phép nhiều Jobs chồng lắp, có thể:
+Suppose a CronJob fires every minute while each Job runs for 10 minutes. Allowing overlapping runs produces:
 
 ~~~text
 00:00 start Job #1
 00:01 start Job #2
 00:02 start Job #3
 ...
-00:09 có tới 10 Jobs cùng chạy
+00:09 up to 10 Jobs running concurrently
 ~~~
 
-`concurrencyPolicy: Forbid` có thể giúp ngăn Jobs từ **cùng một CronJob** chồng nhau, nhưng không điều phối toàn bộ CronJobs của mọi tenant:
+`concurrencyPolicy: Forbid` prevents **the same CronJob's** runs from overlapping, yet does not coordinate across all CronJobs of every tenant:
 
 ~~~yaml
 apiVersion: batch/v1
@@ -1264,62 +1264,62 @@ spec:
                   memory: 512Mi
 ~~~
 
-Đây là **manifest minh họa** với image placeholder, không apply. `Forbid` không đảm bảo global rate limit hoặc FIFO scheduling giữa mọi Jobs; có thể cần batch queue/controller, namespace quotas và node pools riêng.
+This is an **illustrative manifest** with a placeholder image; do not apply it. `Forbid` does not create a global rate limit or FIFO scheduling across Jobs; you may need batch queues/controllers, namespace quotas, and separate node pools.
 
-### 10.5. Node autoscaling cũng có trần
+### 10.5. Node Autoscaling Also Has Ceilings
 
-Khi HPA/Jobs tạo nhiều Pods Pending, node autoscaler có thể bổ sung nodes nếu được cấu hình. Nhưng:
+When HPA or Jobs produce Pending Pods, a node autoscaler can add nodes if configured. However:
 
-- Cloud quota, node pool max, instance types và topology có thể giới hạn.
-- Thời gian provisioning có thể dài hơn SLO.
-- Mỗi node mới làm tăng DaemonSet overhead, image pulls và log agent load.
-- Node autoscaler không giải quyết API server/DB/registry bottleneck.
-- Nếu có namespace quotas không hợp lý, Pods bị quota reject trước khi node autoscaler nhìn thấy Pending Pods.
+- Cloud quotas, node pool max size, instance types, and topology impose caps.
+- Provisioning time may exceed SLO tolerance.
+- Each new node adds DaemonSet overhead, image pulls, and log-agent load.
+- Node autoscaling cannot fix API server, DB, or registry bottlenecks.
+- Unreasonable namespace quotas reject Pods at admission before the node autoscaler ever sees Pending Pods.
 
-Cần phối hợp **HPA max replicas + requests + quota + nodepool budgets + downstream budgets**. Không coi node autoscaler là “cỗ máy sinh capacity vô hạn”.
+Coordinate **HPA `maxReplicas` + requests + quotas + nodepool budgets + downstream budgets**. Never treat a node autoscaler as an “infinite capacity machine.”
 
-### 10.6. Priority/preemption có thể đẩy ảnh hưởng sang nhóm khác
+### 10.6. Priority/Preemption Can Push Contention onto Other Teams
 
-Một Pod có PriorityClass rất cao có thể preempt Pod thấp hơn khi thiếu capacity. Nếu nhóm A tự chọn high priority:
+A Pod with a very high PriorityClass can preempt lower-priority Pods when capacity runs short. If Team A selects high priority itself:
 
 ~~~text
-Tenant A batch Pod high-priority xuất hiện
-  → một số Pod B bị preempt
-  → B mất endpoint, restart, cache warm-up
-  → SLO B giảm
+Tenant A high-priority batch Pod appears
+  → some Tenant B Pods get preempted
+  → B loses endpoints, restarts, warms caches again
+  → B's SLO degrades
 ~~~
 
-Platform nên hạn chế quyền sử dụng PriorityClass cao và xác định chính sách công bằng. Đối với batch jobs, ưu tiên queue/scheduling windows/capacity budgets thay vì “ưu tiên cao cho tất cả”.
+Platforms should restrict who can use high PriorityClasses and define fairness rules. For batch jobs, favor queues, scheduling windows, and capacity budgets over “high priority for everything.”
 
-### 10.7. Các loại “trần” không hoán đổi được
+### 10.7. Non-Interchangeable Ceilings
 
-| Cơ chế | Trần gì? | Không chặn trực tiếp |
+| Mechanism | What It Caps | Does Not Directly Block |
 | --- | --- | --- |
-| HPA `maxReplicas` | Desired replicas của workload | Request rate, DB IOPS |
-| ResourceQuota `pods` | Số Pods theo quota accounting trong namespace | Latency giữa Pods cùng node |
-| ResourceQuota CPU/mem | Tổng requests/limits khai báo | DNS QPS, network bytes |
-| Nodepool max | Số node/capacity của pool | DB connections, API event rate |
-| Ingress rate limit | Requests qua gateway path được kiểm soát | Traffic bypass gateway |
-| NetworkPolicy | Reachability Pod traffic theo CNI | Throughput của flow được phép |
-| DB connection budget | Connections tới DB của tenant | CPU quota của Pod |
-| Storage IOPS tier | Storage throughput/IOPS theo backend contract | DNS, logging, Kubernetes API |
+| HPA `maxReplicas` | Workload desired replicas | Request rate, DB IOPS |
+| ResourceQuota `pods` | Accounted Pod count in namespace | Latency between co-located Pods |
+| ResourceQuota CPU/mem | Total declared requests/limits | DNS QPS, network bytes |
+| Nodepool max | Pool node count/capacity | DB connections, API event rate |
+| Ingress rate limit | Requests through controlled gateway path | Traffic bypassing gateway |
+| NetworkPolicy | Pod traffic reachability per CNI | Throughput on allowed flows |
+| DB connection budget | Tenant connections to DB | Pod CPU quota |
+| Storage IOPS tier | Storage throughput/IOPS per backend contract | DNS, logging, Kubernetes API |
 
-**Muốn bảo vệ nhiều nhóm, phải có nhiều trần trên các đường áp lực khác nhau.**
+**Protecting multiple teams requires ceilings across every distinct pressure path.**
 
-## 11. Thiết kế “ngân sách tác động” theo tenant và SLO
+## 11. Designing Multi-Dimensional Tenant “Impact Budgets” Around SLOs
 
-### 11.1. Từ quota tài nguyên sang budget đa chiều
+### 11.1. From Resource Quotas to Multi-Dimensional Budgets
 
-Một ResourceQuota là một phần của **tenant budget**:
+ResourceQuota is one piece of a **tenant budget**:
 
 ~~~text
 Tenant "team-analytics"
 ├── Kubernetes:
 │   ├── CPU/memory requests/limits
 │   ├── Pod/PVC/Service/object counts
-│   └── ephemeral storage requests/limits
+│   └── ephemeral-storage requests/limits
 ├── Scheduling:
-│   ├── nodepool batch
+│   ├── batch nodepool
 │   ├── max concurrent Jobs
 │   └── allowed PriorityClasses
 ├── Network:
@@ -1332,56 +1332,56 @@ Tenant "team-analytics"
 │   └── object storage request/bytes budgets
 ├── Control plane:
 │   ├── API calls/controller backoff
-│   └── APF classification do platform quản lý
+│   └── platform-managed APF classification
 ├── Shared backends:
-│   ├── DB connections/query budgets
+│   ├── DB connection/query budgets
 │   └── queue producer/consumer budgets
 └── Observability:
-    ├── log bytes, traces sampling
+    ├── log bytes, trace sampling
     └── metrics series/query concurrency
 ~~~
 
-Không phải các trường trên đều được cấu hình bằng Kubernetes-native YAML. Nhiều ngân sách **thuộc gateway, DB, storage hoặc cloud platform**. Điều quan trọng là tài liệu hóa owner và cơ chế enforcement thực tại mỗi lớp.
+Not all fields above are configured via native Kubernetes YAML. Many budgets **live in gateways, DBs, storage systems, or the cloud platform**. Documenting the owner and real enforcement point at each layer is essential.
 
-### 11.2. SLO là của cả nhóm bị ảnh hưởng
+### 11.2. SLOs Belong to the Impacted Team Too
 
-Ví dụ:
+Example:
 
 ~~~text
 Tenant B payment API SLO:
-  p99 < 250 ms cho 99.9% request thành công
+  p99 < 250 ms for 99.9% successful requests
 
 Shared DB budget:
-  B phải lấy được connection trong <= 25 ms
+  B must acquire a connection in <= 25 ms
 
 Shared storage SLO:
-  read latency p99 < 20 ms trong phạm vi workload
+  read latency p99 < 20 ms within workload envelope
 ~~~
 
-Con số minh họa phải xuất phát từ capacity tests và business SLO. Đo noisy neighbor:
+Illustrative figures must derive from capacity tests and business SLOs. Measuring noisy-neighbor impact:
 
-1. **Baseline:** B latency/throughput khi A không chạy heavy job.
-2. **Normal overlap:** B khi A chạy mức được phép thông thường.
-3. **Controlled peak:** A dùng đến ngân sách được phê duyệt trong sandbox/dedicated test.
-4. **Recovery:** Sau khi A dừng tải, B phục hồi trong thời gian chấp nhận được.
+1. **Baseline:** B latency/throughput while A runs no heavy jobs.
+2. **Normal overlap:** B while A runs normal permitted levels.
+3. **Controlled peak:** A exercises up to its approved budget in a sandbox/dedicated test.
+4. **Recovery:** After A stops load, B recovers within acceptable time.
 
-Không dùng stress load vào production của tenant B để “chứng minh” isolation. Thử nghiệm peak phải có môi trường, consent, người giám sát và giới hạn rõ.
+Never fire stress loads into Tenant B's production to “prove” isolation. Peak tests require proper environments, consent, observers, and strict bounds.
 
-### 11.3. Fairness khác nhau giữa các use cases
+### 11.3. Fairness Varies by Use Case
 
-| Mục tiêu | Chiến lược | Rủi ro khi áp sai |
+| Goal | Strategy | Misapplication Risk |
 | --- | --- | --- |
-| **Phân chia công bằng giữa tenants** | Per-tenant quotas, weighted fair queues | Critical tenant có thể thiếu phần ưu tiên cần thiết |
-| **Bảo vệ SLO quan trọng** | Priority tiers, dedicated capacity, reserved budgets | Batch có thể starvation nếu không có fairness floor |
-| **Giảm chi phí** | Burst allowance, scheduled batch windows, autoscaling budgets | Scale-down quá mạnh gây cold-start latency |
-| **Cách ly bảo mật** | Namespace/RBAC/PSA/network/node isolation | Tốn vận hành, vẫn còn shared cloud dependencies |
-| **Đơn giản hóa quản trị** | Shared platform defaults + exceptions có review | Defaults có thể không phù hợp workload đặc thù |
+| **Fair sharing across tenants** | Per-tenant quotas, weighted fair queues | Critical tenants may lack needed priority |
+| **Protect critical SLOs** | Priority tiers, dedicated capacity, reserved budgets | Batch workloads can starve without a fairness floor |
+| **Reduce cost** | Burst allowances, scheduled batch windows, autoscaling budgets | Aggressive scale-down causes cold-start latency |
+| **Security isolation** | Namespace/RBAC/PSA/network/node isolation | Higher ops cost; shared cloud dependencies remain |
+| **Simplify governance** | Shared platform defaults + reviewed exceptions | Defaults may misfit specialized workloads |
 
-Không có một ngưỡng CPU chung cho mọi ứng dụng. SLO-critical payments và long-running ETL cần các **profiles khác nhau**, nhưng phải có accountability/chargeback để tránh ưu tiên vĩnh viễn cho nhóm lớn tiếng nhất.
+No single CPU threshold suits every application. SLO-critical payments and long-running ETL require **different profiles**, paired with accountability/chargeback so the loudest team doesn't monopolize priority forever.
 
-### 11.4. Mô hình tenant profile
+### 11.4. Tenant Profile Model
 
-Ví dụ **tài liệu thiết kế**, không phải Kubernetes API object:
+Example **design document**, not a Kubernetes API object:
 
 ~~~yaml
 tenantId: team-analytics
@@ -1414,184 +1414,184 @@ approvals:
   - platform-owner
 ~~~
 
-Trường `tenantId`/`backendIopsBudget`/`gatewayRps` là schema governance **tự định nghĩa**, Kubernetes không tự đọc hoặc thực thi. Phải map từng field sang controller/API có hỗ trợ và test enforcement. Nếu thiếu backend capability, hãy ghi **“monitor-only”** rõ thay vì giả vờ có hard limit.
+Fields like `tenantId`, `backendIopsBudget`, and `gatewayRps` belong to a **custom governance schema**—Kubernetes does not read or enforce them automatically. Map each field to its actual enforcing controller/API and test enforcement. Where backend enforcement is lacking, explicitly label it **“monitor-only”** rather than pretending a hard cap exists.
 
-### 11.5. Ma trận “đã enforce” hay chỉ “đang quan sát”
+### 11.5. Matrix: “Enforced” vs. “Monitored Only”
 
-| Budget | Policy declared? | Enforcement point | Evidence |
+| Budget | Policy Declared? | Enforcement Point | Evidence |
 | --- | --- | --- | --- |
-| CPU requests | Có | ResourceQuota admission | `used/hard`, quota denies |
-| API server per-tenant fairness | Theo APF config | API server APF | Queue/request latency, 429 |
-| Gateway RPS | Theo gateway policy | Ingress/API Gateway | 429/throttles per tenant |
-| DB max connections | Theo DB/app config | Pooler/DB | Active/wait counts |
-| Storage IOPS | Theo backend tier | CSI/storage service nếu hỗ trợ | IOPS/throttle/latency |
-| Log ingest | Theo collector/backend | Pipeline tenancy limits | Drop/throttle counters |
-| DNS QPS | Có thể chỉ monitor | CoreDNS/NodeLocal DNS hoặc app cache | QPS/latency, cache hits |
+| CPU requests | Yes | ResourceQuota admission | `used/hard`, quota denies |
+| Per-tenant API server fairness | Per APF config | API server APF | Queue/request latency, `429` |
+| Gateway RPS | Per gateway policy | Ingress/API Gateway | `429`/throttles per tenant |
+| DB max connections | Per DB/app config | Pooler/DB | Active/wait counts |
+| Storage IOPS | Per backend tier | CSI/storage service if supported | IOPS/throttling/latency |
+| Log ingest | Per collector/backend | Pipeline tenancy limits | Drop/throttle counters |
+| DNS QPS | Possibly monitor-only | CoreDNS/NodeLocal DNS or app cache | QPS/latency, cache hits |
 
-Ghi rõ khi **không có enforcement**, ai chịu trách nhiệm nếu quan sát thấy vượt mức. Một policy “max IOPS=1000” trong YAML tài liệu không chặn được volume thực nếu backend không áp.
+Where **no enforcement exists**, document who owns remediation if monitoring flags an overrun. Writing “max IOPS=1000” in a YAML spec doc will not cap actual volume IOPS if the backend does not enforce it.
 
-### 11.6. Tenant ID và chargeback phải đáng tin
+### 11.6. Tenant IDs and Chargeback Must Be Trustworthy
 
-Nếu chi phí logs gắn tenant theo label `team` có thể tự sửa, nhóm có thể đổi label để chuyển phí. Một mô hình đáng tin cần:
+If log costs attribute to tenants via a self-editable `team` label, a team could change its label to shift charges. A trustworthy model needs:
 
-- Mapping namespace → owner do platform quản lý.
-- ServiceAccount/cloud IAM identity riêng cho backend.
-- Labels chuẩn có admission validation và quyền sửa phù hợp.
-- Source Git, billing reports, audit reconciliation.
-- Cơ chế xử lý resources không có owner hoặc bị chuyển namespace.
+- Platform-managed namespace → owner mapping.
+- Separate ServiceAccount/cloud IAM identities for backends.
+- Standardized labels with admission validation and restricted edit permissions.
+- Git sources, billing reports, and audit reconciliation.
+- Handling for unowned resources or cross-namespace moves.
 
-**Chargeback chỉ có giá trị khi attribution có thể kiểm chứng**. Không đưa tất cả network egress vào namespace của Pod nếu NAT/gateway thực sự dùng chung mà thiếu telemetry identity.
+**Chargeback is only credible when attribution is verifiable.** Do not charge all network egress to a Pod's namespace if NAT/gateways are shared without per-tenant telemetry identity.
 
-## 12. Quan sát noisy neighbor: nhìn nguyên nhân, nạn nhân và dependency
+## 12. Observing Noisy Neighbors: Cause, Victim, and Shared Dependency
 
-### 12.1. Ba góc nhìn
+### 12.1. Three Perspectives
 
-Một dashboard chung cần theo dõi:
+A shared dashboard should track:
 
-| Góc nhìn | Dữ liệu | Câu hỏi |
+| Perspective | Data | Question |
 | --- | --- | --- |
-| **Tenant nghi gây tải** | CPU, mem, disk writes, network tx, API QPS, logs ingest, DB calls | Ai tăng nhu cầu và ở thời điểm nào? |
-| **Tài nguyên chung** | NIC saturation, disk latency, CoreDNS, API server APF, storage backend, DB queue | Chỗ nào đang bão hòa? |
-| **Tenant bị ảnh hưởng** | p95/p99, error rate, queue age, Pod Ready, HPA desired vs available | Tác động tới trải nghiệm/SLO bao nhiêu? |
+| **Suspected source tenant** | CPU, mem, disk writes, network tx, API QPS, log ingest, DB calls | Who ramped up demand and when? |
+| **Shared resource** | NIC saturation, disk latency, CoreDNS, API server APF, storage backend, DB queues | Where is saturation occurring? |
+| **Impacted tenant** | p95/p99, error rate, queue age, Pod Ready, HPA desired vs. available | How badly are user experience/SLOs affected? |
 
-**Correlation không phải causation**. Hai nhóm có traffic cùng tăng vì chiến dịch marketing; không thể chỉ nhìn “A CPU tăng cùng lúc B chậm” rồi đổ lỗi A. Cần có telemetry chung theo dependency và timeline.
+**Correlation is not causation.** Two teams' traffic may climb simultaneously due to a marketing campaign; never blame Team A merely because “A's CPU rose when B slowed down.” Correlate along dependency paths and timelines.
 
-### 12.2. Tín hiệu node-level
+### 12.2. Node-Level Signals
 
-Theo khả năng stack:
+Depending on stack capabilities:
 
-- Node disk utilization, read/write latency, IOPS, queue depth và filesystem pressure.
-- Network interface throughput/packets/drops, conntrack entries/errors.
-- Kubelet pod start/eviction, image pull latency.
-- Node memory pressure, PID pressure, OOM/restarts.
-- DaemonSet logging/monitoring CPU/memory/queue backlog.
-- Số Pods Pending theo pool/node pressure.
+- Node disk utilization, read/write latency, IOPS, queue depth, and filesystem pressure.
+- Network interface throughput, packets/drops, conntrack entries/errors.
+- Kubelet pod start/eviction timings, image pull latency.
+- Node memory pressure, PID pressure, OOMs/restarts.
+- Logging/monitoring DaemonSet CPU/memory/queue backlogs.
+- Pending Pods per pool/node pressure.
 - Storage mount/CSI attach/provision timings.
 
-Tên metrics thay đổi theo exporter/CNI/CSI/cloud. **Không giả định một số liệu có sẵn trong mọi cluster**. Nếu metrics không có, platform cần bổ sung instrumentation trước khi khẳng định root cause.
+Metric names vary across exporters, CNIs, CSIs, and cloud providers. **Do not assume any specific metric exists on every cluster.** If telemetry is missing, platform must instrument it before asserting root cause.
 
-### 12.3. Tín hiệu control-plane
+### 12.3. Control-Plane Signals
 
-- API request rate/latency phân loại theo verb/resource/user agent khi có thể.
-- APF queues/rejects, priority level utilization.
-- Etcd latency/size/compaction health.
-- Admission webhook request latency/errors.
-- CoreDNS QPS/cache hit/servfail.
-- Controller reconcile errors/retries, watch reconnect storms.
-- API 429 và client backoff behavior.
+- API request rate/latency broken down by verb, resource, and user-agent where possible.
+- APF queues/rejects, priority-level utilization.
+- Etcd latency, size, and compaction health.
+- Admission webhook request latency and errors.
+- CoreDNS QPS, cache hit rate, and SERVFAILs.
+- Controller reconcile errors/retries and watch reconnect storms.
+- API `429` responses and client backoff behavior.
 
-Mục đích là phân biệt “Pod B không được tạo vì quota” với “controller chậm vì API server bão hòa”.
+The aim is distinguishing “Pod B was not created due to quota” from “controller stalled because the API server was saturated.”
 
-### 12.4. Tín hiệu backend/egress
+### 12.4. Backend/Egress Signals
 
-- DB connection active/wait, transaction latency, query wait, locks.
+- DB active/waiting connections, transaction latency, query wait, locks.
 - Broker lag, queue depth, producer throttling.
-- Object storage 429/503, request latency, bytes, cloud cost.
-- Gateway 429/503, inflight requests và upstream saturation.
-- Log ingestion dropped/throttled, traces sampling, metrics active series.
-- Registry pull throttling, image pull failures.
+- Object storage `429`/`503`, request latency, bytes, cloud cost.
+- Gateway `429`/`503`, in-flight requests, and upstream saturation.
+- Log ingestion dropped/throttled, trace sampling, active metrics series.
+- Registry pull throttling and image pull failures.
 
-Chỉ số cho backend phải có attribution theo identity/tenant nếu provider hỗ trợ. Khi không thể có phân tách, cân nhắc tách backend hoặc thêm gateway/proxy kiểm soát.
+Backend metrics should carry identity/tenant attribution where supported. Where separation is impossible, consider splitting backends or inserting a controlling gateway/proxy.
 
-### 12.5. Timeline sự cố mẫu
+### 12.5. Sample Incident Timeline
 
 ~~~text
-10:00  Tenant A khởi chạy batch-report (tải I/O cao)
-10:02  Shared storage latency p99 tăng
-10:03  Tenant B payment-db query latency tăng
-10:04  Tenant B API p95 vượt SLO, retry rate tăng
-10:05  B HPA scale từ 3 → 6 Pods
-10:06  DB connections tăng thêm, B còn chậm hơn
-10:08  A batch được tạm dừng theo quy trình
-10:10  Storage latency giảm; B dần phục hồi
+10:00  Tenant A launches batch-report (high I/O load)
+10:02  Shared storage p99 latency spikes
+10:03  Tenant B payment-db query latency rises
+10:04  Tenant B API p95 breaches SLO, retry rate jumps
+10:05  B HPA scales from 3 → 6 Pods
+10:06  DB connections climb further; B slows down more
+10:08  A batch is paused per approved runbook
+10:10  Storage latency drops; B gradually recovers
 ~~~
 
-Đây là **timeline giả định**, không phải bằng chứng một Job cụ thể đã gây lỗi. Kết luận cần kiểm tra workload ID, node/backend và trace/query metrics; có thể có nguyên nhân khác đồng thời.
+This is a **hypothetical timeline**, not proof against a specific Job. Confirming root cause requires workload IDs, node/backend metrics, and trace/query telemetry; concurrent unrelated causes can exist.
 
-### 12.6. Định nghĩa một chỉ số ảnh hưởng giữa tenants
+### 12.6. Defining a Cross-Tenant Impact Metric
 
-Nếu B p99 baseline là 150ms và khi A chạy batch B p99 là 300ms:
+If B's baseline p99 is 150ms and during A's batch run B's p99 reaches 300ms:
 
 \[
-\text{Tỷ lệ suy giảm latency B}
+\text{B latency degradation ratio}
 =\frac{300-150}{150}\times100\%=100\%.
 \]
 
-Chỉ số chỉ cho thấy **B chậm gấp đôi trong cửa sổ đo**, không tự chứng minh A là nguyên nhân hoặc phân biệt traffic pattern của B. Phải so sánh tải input và các dependency metrics cùng thời điểm.
+This metric only shows **B ran twice as slow during the measurement window**; it does not prove A caused it or distinguish B's own traffic shifts. Compare input load and dependency metrics over the same window.
 
-### 12.7. Alert nên dựa SLO thay vì mức sử dụng đơn lẻ
+### 12.7. Base Alerts on SLOs Rather Than Isolated Utilization
 
-Ví dụ điều kiện:
+Example condition:
 
 ~~~text
 IF:
   shared DB connection wait > threshold
-  AND tenant B p99 latency vượt SLO
-  AND tenant A connection usage đang chạm budget
+  AND tenant B p99 latency breaches SLO
+  AND tenant A connection usage nears budget
 THEN:
-  cảnh báo backend contention
-  link runbook và dashboards
+  alert on backend contention
+  link runbook and dashboards
 ~~~
 
-Thay **threshold** bằng giá trị từ capacity test; không invent giá trị production. Alert không nên tự động xóa Pods của tenant A chỉ vì correlation. Các bước remediation có tác động phải có authorization, owner và rollback.
+Replace **threshold** with values from capacity tests; never invent production thresholds. Alerts should not automatically kill Tenant A's Pods on mere correlation. Disruptive mitigations require authorization, owners, and rollback plans.
 
-## 13. Lab an toàn: quota/limits theo namespace và suy luận tác động ngoài quota
+## 13. Safe Lab: Namespace Quotas/Limits and Reasoning Beyond Quotas
 
-### 13.1. Mục tiêu và ranh giới
+### 13.1. Goals and Boundaries
 
-Lab này **không dùng stress test**. Người học tạo tối đa hai Pods gần như không sử dụng CPU, để quan sát ResourceQuota/LimitRange **ở bước admission**. Sau đó đọc thông tin về node placement, NetworkPolicy và thảo luận tại sao quota Pods/CPU/memory/ephemeral storage **không chứng minh** băng thông, IOPS, DNS QPS hay backend isolation.
+This lab **uses no stress tests**. Learners create at most two nearly zero-CPU Pods to observe ResourceQuota/LimitRange **at admission**. Afterward, inspect node placement and NetworkPolicy info and analyze why Pod/CPU/memory/ephemeral-storage quotas **do not guarantee** bandwidth, IOPS, DNS QPS, or backend isolation.
 
-Bạn sẽ:
+You will:
 
-1. Kiểm tra context và quyền trên một namespace lab mới.
-2. Tạo `ResourceQuota` giới hạn số Pods và budgets nhỏ.
-3. Tạo `LimitRange` cung cấp CPU/memory defaults.
-4. Tạo một Pod idle non-root với resource requests/limits rõ ràng.
-5. Quan sát `used/hard`.
-6. Gửi một Pod thứ hai **chỉ trong namespace lab**, dự đoán bị quota từ chối nếu budget Pod count đã đạt; nếu không bị từ chối, Pod vẫn là process ngủ không phát tải và phải được dọn.
-7. Dùng lệnh chỉ đọc để phân biệt quota admission với node/network/storage telemetry.
-8. Xóa **đúng các tài nguyên do lab tạo**.
+1. Verify context and permissions on a new lab namespace.
+2. Create a `ResourceQuota` capping Pod count and small budgets.
+3. Create a `LimitRange` supplying CPU/memory defaults.
+4. Create an idle non-root Pod with explicit resource requests/limits.
+5. Observe `used/hard`.
+6. Submit a second Pod **only inside the lab namespace**, expecting quota rejection once the Pod count budget is full; if not rejected, the Pod merely sleeps without generating load and must be cleaned up.
+7. Use read-only commands to separate quota admission from node/network/storage telemetry.
+8. Delete **only the resources created by the lab**.
 
-**Không chạy network flood, `dd` trên PVC, disk benchmark, DNS storm, query DB, log spam hoặc API-list loop.** Những thao tác đó có thể gây ảnh hưởng thật tới các nhóm khác và không cần để học bài này.
+**Never run network floods, `dd` on PVCs, disk benchmarks, DNS storms, DB queries, log spam, or API-list loops.** Those actions can harm other teams and are unnecessary for this lesson.
 
-### 13.2. Điều kiện tiên quyết
+### 13.2. Prerequisites
 
-- Cluster sandbox/lab **được phép** và có một namespace riêng do người học sở hữu.
-- Có quyền tạo/xóa ResourceQuota, LimitRange và Pod **trong đúng namespace lab**, hoặc platform owner hỗ trợ cấp sẵn.
-- Có quyền quan sát Pod/quota/events; nếu không có quyền đọc node/metrics thì chỉ xem namespace.
-- Image `busybox:1.36` được admission/registry cho phép, không cần pull image từ endpoint không được phê duyệt.
-- Capacity đủ cho một Pod request **50m CPU và 32Mi memory**, limit 100m/64Mi, workload chỉ chạy `sleep`.
-- Không có ứng dụng của người khác trong namespace lab; tên namespace nếu đã tồn tại phải được owner xác nhận.
-- Không thay kubelet, CNI, quota controller, API server APF, StorageClasses hoặc node taints để làm lab.
+- An **approved** sandbox/lab cluster and a dedicated namespace owned by the learner.
+- Permission to create/delete ResourceQuotas, LimitRanges, and Pods **only inside the lab namespace**, or platform-assisted setup.
+- Permission to inspect Pods/quotas/events; if lacking node/metrics read access, inspect namespace scope only.
+- `busybox:1.36` permitted by admission/registry without pulling from unapproved endpoints.
+- Capacity for one Pod requesting **50m CPU and 32Mi memory**, limit 100m/64Mi, running only `sleep`.
+- No other teams' applications in the lab namespace; confirm ownership if the namespace name already exists.
+- Do not modify kubelet, CNI, quota controller, API server APF, StorageClasses, or node taints for this lab.
 
-Nếu không đủ điều kiện, thực hiện **bài tính toán trên YAML** ở mục 13.10 và không apply.
+If prerequisites are missing, complete the **YAML calculation exercise** in Section 13.10 without applying.
 
-### 13.3. Preflight chỉ đọc
+### 13.3. Read-Only Preflight
 
 ~~~bash
 kubectl config current-context
 kubectl cluster-info
 kubectl get namespace quota-noisy-neighbor-lab
 
-# Quyền đánh giá theo namespace lab:
+# Check permissions scoped to the lab namespace:
 kubectl auth can-i create resourcequotas -n quota-noisy-neighbor-lab
 kubectl auth can-i create limitranges -n quota-noisy-neighbor-lab
 kubectl auth can-i create pods -n quota-noisy-neighbor-lab
 kubectl auth can-i delete pods -n quota-noisy-neighbor-lab
 ~~~
 
-Nếu namespace chưa tồn tại, lệnh `get namespace` có thể báo NotFound. Khi được phép và tên namespace chưa thuộc người khác:
+If the namespace does not exist yet, `get namespace` may return `NotFound`. When permitted and the name belongs to no one else:
 
 ~~~bash
 kubectl create namespace quota-noisy-neighbor-lab
 kubectl -n quota-noisy-neighbor-lab get pods,resourcequotas,limitranges
 ~~~
 
-**Không tự tạo namespace trong production**. Kiểm tra owner, quota hiện hữu và admission policies trước khi apply.
+**Never create namespaces in production.** Check owners, existing quotas, and admission policies before applying.
 
-### 13.4. File quota và LimitRange
+### 13.4. Quota and LimitRange File
 
-Lưu thành `tenant-lab-budget.yaml`:
+Save as `tenant-lab-budget.yaml`:
 
 ~~~yaml
 apiVersion: v1
@@ -1637,13 +1637,13 @@ spec:
         memory: 64Mi
 ~~~
 
-Quota chỉ cho phép tối đa **một Pod được tính theo `pods`** trong namespace theo semantics của ResourceQuota (đặc biệt lưu ý Pod terminal không luôn được tính giống Pod active). CPU/memory/ephemeral budgets còn dư để minh họa **Pod count có thể chặn trước CPU**.
+Quota permits at most **one Pod counted by `pods`** in the namespace under ResourceQuota semantics (noting terminal Pods do not count the same as active Pods). CPU/memory/ephemeral budgets retain headroom to show **Pod count can block before CPU does**.
 
-`LimitRange` có CPU/memory defaults cho containers thiếu khai báo, nhưng Pods mẫu phía dưới sẽ **khai báo explicit** để dễ tính và tránh khác biệt do defaulting. Đây là quota/limits dành cho lab, không gợi ý dùng trong production.
+`LimitRange` provides CPU/memory defaults for containers omitting them, though sample Pods below **declare resources explicitly** for straightforward math and to avoid defaulting surprises. These values are for the lab only, not production recommendations.
 
-### 13.5. Pod A: chỉ ngủ, không phát tải
+### 13.5. Pod A: Sleeps Only, Generates No Load
 
-Lưu thành `tenant-lab-pod-a.yaml`:
+Save as `tenant-lab-pod-a.yaml`:
 
 ~~~yaml
 apiVersion: v1
@@ -1686,9 +1686,9 @@ spec:
           drop: ["ALL"]
 ~~~
 
-Pod có token automount tắt, chạy non-root, không network Service, không PVC/hostPath/hostNetwork và chỉ ngủ. `activeDeadlineSeconds: 600` giới hạn thời gian tồn tại của tác vụ, không phải bảo đảm xóa Pod object sau đúng 600 giây; dọn resource theo bước cuối.
+The Pod disables token automounting, runs non-root, exposes no Services, mounts no PVCs/hostPath/hostNetwork, and only sleeps. `activeDeadlineSeconds: 600` bounds task runtime—it does not guarantee Pod object deletion after 600 seconds; clean up resources in the final step.
 
-### 13.6. Áp quota trước Pod
+### 13.6. Apply Quota Before Pod
 
 ~~~bash
 kubectl config current-context
@@ -1703,21 +1703,21 @@ kubectl -n quota-noisy-neighbor-lab get pod idle-a -o wide
 kubectl -n quota-noisy-neighbor-lab describe resourcequota small-budget
 ~~~
 
-**Kỳ vọng** sau khi Pod A được tạo và đang non-terminal:
+**Expected** after Pod A is created and non-terminal:
 
 ~~~text
 ResourceQuota pods: Used 1 / Hard 1
-requests.cpu:     Used 50m / Hard 100m
-limits.cpu:       Used 100m / Hard 300m
-requests.memory:  Used 32Mi / Hard 128Mi
-limits.memory:    Used 64Mi / Hard 256Mi
+requests.cpu:       Used 50m / Hard 100m
+limits.cpu:         Used 100m / Hard 300m
+requests.memory:    Used 32Mi / Hard 128Mi
+limits.memory:      Used 64Mi / Hard 256Mi
 ~~~
 
-Output thực có thể khác do admission defaults, thời điểm cập nhật status, sidecar injection và policy cluster. **Đừng chạy tiếp nếu có workload/Pod của người khác hoặc Pod bị mutate với tài nguyên lớn ngoài dự tính**.
+Actual output may vary due to admission defaults, status sync lag, sidecar injection, and cluster policies. **Stop if someone else's workloads/Pods appear or the Pod is mutated with unexpectedly large resources.**
 
-### 13.7. Pod B: thử hàng rào object count
+### 13.7. Pod B: Test the Object-Count Guardrail
 
-Tạo `tenant-lab-pod-b.yaml` tương tự Pod A, **chỉ đổi `metadata.name: idle-b`**, vẫn có `activeDeadlineSeconds` và resource limits nhỏ. Để chạy lab tái lập dễ hơn, có thể lưu đầy đủ:
+Create `tenant-lab-pod-b.yaml` identical to Pod A, **changing only `metadata.name: idle-b`**, keeping `activeDeadlineSeconds` and small resource limits. For reproducible execution, save the full file:
 
 ~~~yaml
 apiVersion: v1
@@ -1760,52 +1760,52 @@ spec:
           drop: ["ALL"]
 ~~~
 
-Trước khi apply:
+Before applying:
 
 ~~~bash
 kubectl -n quota-noisy-neighbor-lab describe resourcequota small-budget
 kubectl -n quota-noisy-neighbor-lab get pods
 ~~~
 
-Nếu `pods: Used 1 / Hard 1` và Pod A vẫn non-terminal, việc tạo thêm Pod B thật **được kỳ vọng bị admission từ chối** vì `pods` quota. Chỉ trong sandbox đã được phê duyệt, có thể:
+When `pods: Used 1 / Hard 1` and Pod A is still non-terminal, creating Pod B for real **is expected to be rejected at admission** due to the `pods` quota. Only in an approved sandbox, you may run:
 
 ~~~bash
-# Chỉ chạy khi đã xác nhận tên idle-b chưa tồn tại và Pod A còn active.
+# Run only after confirming idle-b does not exist and Pod A is still active.
 kubectl apply -f tenant-lab-pod-b.yaml
 
 kubectl -n quota-noisy-neighbor-lab get pods
 kubectl -n quota-noisy-neighbor-lab describe resourcequota small-budget
 ~~~
 
-Nếu request báo `exceeded quota: small-budget` liên quan `pods`, đó là **kết quả mong đợi**. Nếu Pod B vẫn được tạo vì quota chưa thực thi, Pod A đã terminal hoặc cấu hình khác dự đoán, **không tạo thêm Pods**; dừng và điều tra. Pod B cũng chỉ ngủ, nhưng cần xóa trong cleanup.
+If the request reports `exceeded quota: small-budget` for `pods`, that is the **expected result**. If Pod B gets created because quota was unenforced, Pod A terminated, or config differed from expectations, **do not create additional Pods**; stop and investigate. Pod B also only sleeps, yet must be deleted during cleanup.
 
-**Lưu ý:** `--dry-run=server` có thể hữu ích để kiểm tra schema/admission; tuy nhiên không nên dùng duy nhất dry-run làm bằng chứng chính xác của **accounting quota liên quan objects đồng thời**. Thử nghiệm Pod B là một request tạo Pod có giới hạn trong namespace riêng, tuyệt đối không áp cho workload thật.
+**Note:** `--dry-run=server` can validate schemas/admission, yet should not be relied upon alone as exact proof of **concurrent-object quota accounting**. Testing Pod B is a bounded Pod creation attempt in a dedicated namespace—never apply this pattern to real workloads.
 
-### 13.8. Vì sao lab không đo được IOPS và DNS QPS?
+### 13.8. Why Couldn't the Lab Measure IOPS or DNS QPS?
 
-Quota đã chứng minh:
+The quota proved:
 
 ~~~text
-Pod count = 1 hard → Pod thứ hai có thể bị reject
-CPU/memory requests/limits có accounting
-ephemeral-storage có requests/limits
+Pod count hard = 1 → second Pod can be rejected
+CPU/memory requests/limits are accounted
+ephemeral-storage has requests/limits
 ~~~
 
-Nhưng hoàn toàn **chưa chứng minh**:
+Yet it proved **nothing** about:
 
 ~~~text
-NIC bandwidth per tenant
-Node disk IOPS limit
+Per-tenant NIC bandwidth
+Node disk IOPS cap
 PVC read/write latency guarantee
-CoreDNS QPS cap
-API server request fairness của team
+CoreDNS QPS ceiling
+Per-team API server request fairness
 Log backend ingestion budget
-DB connection/queue/object storage quota
+DB connection/queue/object-storage quotas
 ~~~
 
-Không có lý do gì phải tạo stress để “lấy bằng chứng thiếu quota”. Kết luận dựa vào **phạm vi tài liệu API của ResourceQuota và kiến trúc shared resources**; kiểm thử hiệu năng thật thuộc một capacity test được lập kế hoạch riêng.
+There is no reason to generate synthetic stress to “prove quotas are missing.” That follows from the **API scope of ResourceQuota and shared-resource architecture**; real performance testing belongs to a separately planned capacity test.
 
-### 13.9. Lệnh chỉ đọc bổ sung
+### 13.9. Additional Read-Only Commands
 
 ~~~bash
 kubectl -n quota-noisy-neighbor-lab get resourcequota small-budget -o yaml
@@ -1814,13 +1814,13 @@ kubectl -n quota-noisy-neighbor-lab get pod idle-a -o yaml
 kubectl -n quota-noisy-neighbor-lab get events --sort-by=.metadata.creationTimestamp
 kubectl -n quota-noisy-neighbor-lab get networkpolicies
 
-# Tùy quyền/cài metrics-server:
+# Subject to permissions / metrics-server installation:
 kubectl -n quota-noisy-neighbor-lab top pods
 ~~~
 
-**Không chạy `kubectl get secrets -o yaml` hay dump kubeconfig/token** để phân tích quota. Nếu thiếu quyền đọc node/StorageClass/APF, nhờ platform owner cung cấp telemetry cần thiết, không tự xin cluster-admin.
+**Never run `kubectl get secrets -o yaml` or dump kubeconfigs/tokens** to analyze quotas. If you lack permissions to read nodes, StorageClasses, or APF, ask the platform owner for the needed telemetry rather than requesting `cluster-admin`.
 
-### 13.10. Bài tính thay thế không cần cluster
+### 13.10. Offline Calculation Alternative Without a Cluster
 
 Quota:
 
@@ -1832,7 +1832,7 @@ requests.memory hard:  128Mi
 limits.memory hard:    256Mi
 ~~~
 
-Một Pod active:
+One active Pod:
 
 ~~~text
 requests.cpu:     50m
@@ -1841,77 +1841,77 @@ requests.memory:  32Mi
 limits.memory:    64Mi
 ~~~
 
-Hỏi: với hai Pod cùng cấu hình, requests CPU =100m (không vượt), memory =64Mi (không vượt), limits CPU=200m (không vượt), vậy vì sao Pod thứ hai bị chặn?
+Question: with two identical Pods, CPU requests = 100m (within cap), memory = 64Mi (within cap), CPU limits = 200m (within cap)—why is the second Pod blocked?
 
-**Đáp án:** Do **`pods hard=1`**, một hạn mức object count độc lập với các ngưỡng CPU/memory. Các điều kiện quota liên quan phải đồng thời được đáp ứng.
+**Answer:** Because **`pods hard=1`**, an object-count cap independent of CPU/memory thresholds. All applicable quota conditions must be satisfied simultaneously.
 
-Hỏi tiếp: nếu một Pod duy nhất mở 10.000 short-lived HTTP connections tới backend, ResourceQuota trong lab có tự từ chối từng connection không?
+Follow-up: if that single Pod opens 10,000 short-lived HTTP connections to a backend, does the lab's ResourceQuota reject individual connections?
 
-**Đáp án:** Không. Kubernetes CPU/memory/object quota không định nghĩa connection-rate limit. Cần gateway/network/backend control phù hợp.
+**Answer:** No. Kubernetes CPU/memory/object quotas do not define connection-rate limits. Appropriate gateway/network/backend controls are needed.
 
-### 13.11. Cleanup an toàn
+### 13.11. Safe Cleanup
 
 ~~~bash
 kubectl config current-context
 kubectl -n quota-noisy-neighbor-lab get pods,resourcequotas,limitranges
 
-# Xóa hai Pod mẫu trước, dù pod B không được tạo.
+# Delete both sample Pods first, even if Pod B was never created.
 kubectl delete -f tenant-lab-pod-b.yaml --ignore-not-found
 kubectl delete -f tenant-lab-pod-a.yaml --ignore-not-found
 
-# Xóa đúng ResourceQuota/LimitRange của lab.
+# Delete only the lab's ResourceQuota/LimitRange.
 kubectl delete -f tenant-lab-budget.yaml --ignore-not-found
 
 kubectl -n quota-noisy-neighbor-lab get pods,resourcequotas,limitranges
 ~~~
 
-Nếu chưa tạo file `tenant-lab-pod-b.yaml`, lệnh `kubectl delete -f` có thể báo lỗi đọc file; bỏ lệnh đó và xóa đúng Pod tên `idle-b` nếu nó tồn tại và thuộc bạn. Chỉ xóa namespace `quota-noisy-neighbor-lab` nếu chính bạn tạo riêng, đã kiểm kê không có resources người khác và được phép:
+If you never created `tenant-lab-pod-b.yaml`, `kubectl delete -f` will error reading the file; skip it and delete Pod `idle-b` directly if it exists and belongs to you. Only delete `quota-noisy-neighbor-lab` if you created it exclusively, verified no one else's resources exist inside, and have permission:
 
 ~~~bash
 kubectl delete namespace quota-noisy-neighbor-lab
 ~~~
 
-**Xóa namespace có thể xóa mọi resource bên trong**, không áp dụng trên namespace chung hoặc khi có PVC/Secret/workload của người khác. Không đụng node, policy cluster hoặc shared backends để dọn lab.
+**Deleting a namespace deletes everything inside it**; never run it on a shared namespace or when others' PVCs/Secrets/workloads exist. Never touch nodes, cluster policies, or shared backends when cleaning up a lab.
 
-## 14. Runbook: tenant B chậm dù CPU/memory quota đều xanh
+## 14. Runbook: Tenant B Is Slow While CPU/Memory Quotas Are All Green
 
-### 14.1. Bắt đầu từ triệu chứng và SLO của nạn nhân
+### 14.1. Start From Victim Symptoms and SLOs
 
-Khi đội B báo latency p99 tăng hoặc Pods bị restart, đừng kết luận ngay “tenant A đang dùng quá quota”. Cần:
+When Team B reports p99 latency spikes or Pod restarts, do not immediately assume “Tenant A is exceeding quota.” Steps:
 
-1. Xác nhận **thời điểm, loại request, dịch vụ và SLO bị ảnh hưởng**.
-2. Kiểm tra thay đổi gần đây của chính tenant B: deploy, config, HPA, DB migrations.
-3. Kiểm tra pod/node placement, DNS, network, storage, backend và API control plane có shared resource nào bão hòa.
-4. Xác định **workload nào tương quan về thời gian** với bottleneck, theo identity/tenant.
-5. Phân biệt **triệu chứng**, **root cause** và **chính sách giới hạn đang thiếu**.
-6. Có biện pháp giảm áp lực **đúng scope** được owner phê duyệt, không xóa Pods người khác trước khi có bằng chứng.
-7. Xác nhận B phục hồi và A vẫn hoạt động trong ngân sách đã thương lượng.
+1. Confirm **timestamp, request type, service, and impacted SLO**.
+2. Check Tenant B's own recent changes: deploys, configs, HPA, DB migrations.
+3. Inspect pod/node placement, DNS, network, storage, backends, and API control plane for saturated shared resources.
+4. Identify **which workload correlates in time** with the bottleneck by identity/tenant.
+5. Distinguish **symptoms**, **root cause**, and **missing limit policy**.
+6. Apply **scoped** pressure relief approved by owners; never delete others' Pods before gathering evidence.
+7. Verify B recovers and A remains within negotiated budgets.
 
-### 14.2. Sơ đồ chẩn đoán
+### 14.2. Diagnostic Flowchart
 
 ~~~mermaid
 flowchart TD
-    A["Tenant B SLO suy giảm"] --> B{"Pod B đủ Ready/Available?"}
-    B -->|Không| C["Pod status, scheduler, quota, storage mounts, admission, image pull"]
-    B -->|Có| D{"Latency ở app hay dependency?"}
-    D -->|App| E["CPU throttling, GC, queue, concurrency, retries"]
-    D -->|Dependency| F{"Dependency nào đang bão hòa?"}
+    A["Tenant B SLO degrades"] --> B{"Are B Pods Ready/Available?"}
+    B -->|No| C["Pod status, scheduler, quota, storage mounts, admission, image pull"]
+    B -->|Yes| D{"Latency in app or dependency?"}
+    D -->|App| E["CPU throttling, GC, queues, concurrency, retries"]
+    D -->|Dependency| F{"Which dependency is saturated?"}
     F --> NET["Ingress/Egress/NIC/DNS"]
     F --> IO["PVC/CSI/node disk IOPS"]
     F --> API["API server/APF/webhook"]
     F --> DB["DB/cache/queue/external API"]
     F --> OBS["Logs/metrics/tracing backend"]
-    NET --> G["Đối chiếu timeline, tenant attribution, quota enforcement"]
+    NET --> G["Correlate timeline, tenant attribution, quota enforcement"]
     IO --> G
     API --> G
     DB --> G
     OBS --> G
     E --> G
     C --> G
-    G --> H["Mitigation scoped + đo phục hồi SLO"]
+    G --> H["Scoped mitigation + verify SLO recovery"]
 ~~~
 
-### 14.3. Bước 1 — Kiểm tra context và tenant namespace
+### 14.3. Step 1 — Inspect Context and Tenant Namespace
 
 ~~~bash
 kubectl config current-context
@@ -1922,9 +1922,9 @@ kubectl -n TEN_NAMESPACE get resourcequota
 kubectl -n TEN_NAMESPACE get limitrange
 ~~~
 
-Nếu thiếu quyền một tài nguyên, dừng ở phạm vi được cho phép và nhờ platform owner. Không tự đọc secrets, cluster-wide audit logs hay thông tin tenant khác ngoài quyền.
+If you lack permission for a resource, stay within authorized bounds and ask the platform owner. Never read secrets, cluster-wide audit logs, or another tenant's data outside your permissions.
 
-### 14.4. Bước 2 — Quota có thật sự là nút chặn admission?
+### 14.4. Step 2 — Is Quota Actually Blocking Admission?
 
 ~~~bash
 kubectl -n TEN_NAMESPACE describe resourcequota TEN_QUOTA
@@ -1933,7 +1933,7 @@ kubectl -n TEN_NAMESPACE describe replicaset TEN_REPLICASET
 kubectl -n TEN_NAMESPACE get events --sort-by=.metadata.creationTimestamp
 ~~~
 
-Nếu message:
+If the message shows:
 
 ~~~text
 exceeded quota: tenant-budget
@@ -1942,16 +1942,16 @@ used: pods=40
 limited: pods=40
 ~~~
 
-Đây là **quota admission deny** trên số Pod theo ví dụ. HPA/Deployment có thể mong thêm replicas nhưng API từ chối tạo Pod. Cách xử lý:
+This is a **Pod-count quota admission denial** in this example. HPA/Deployment may want more replicas while the API rejects Pod creation. Next steps:
 
-- Xem Pod terminal/stale resources và cleanup theo owner.
-- Xem rollout `maxSurge`, HPA desired vs quota hard, Pod count đúng thời điểm.
-- Đánh giá tăng quota nếu cluster/backends đủ capacity và được phê duyệt.
-- Hoặc giảm workload, cân đối resources, sửa batch concurrency.
+- Check terminal/stale Pods and clean up with owner approval.
+- Check rollout `maxSurge`, HPA desired vs. quota hard, and live Pod counts.
+- Evaluate raising quota if the cluster/backends have capacity and approval.
+- Or reduce workload footprint, rebalance resources, or fix batch concurrency.
 
-**Không xóa ResourceQuota** để thử nếu chưa xác định tenant ownership và impact.
+**Never delete ResourceQuotas** to test without confirming tenant ownership and impact.
 
-### 14.5. Bước 3 — HPA desired tăng nhưng Available không tăng
+### 14.5. Step 3 — HPA Desired Rises While Available Stays Flat
 
 ~~~bash
 kubectl -n TEN_NAMESPACE get hpa
@@ -1961,380 +1961,380 @@ kubectl -n TEN_NAMESPACE get pods -o wide
 kubectl -n TEN_NAMESPACE get events --sort-by=.metadata.creationTimestamp
 ~~~
 
-Phân loại:
+Classify:
 
-| HPA/Deployment | Dấu hiệu | Hướng điều tra |
+| HPA/Deployment | Signal | Investigation Path |
 | --- | --- | --- |
-| HPA desired cao, quota reject Pod | `exceeded quota` | Object/resource quota, requests/defaults |
-| Pod Pending | `FailedScheduling` | Nodes/affinity/taints/PVC/requests |
-| Pod ContainerCreating lâu | `Pulling`/CSI events | Registry, network, storage, secrets |
-| Pod Running nhưng not Ready | Probe/dependency errors | App startup/DB/DNS |
-| Pods Ready tăng, B vẫn chậm | p99/DB/storage/gateway saturation | Shared dependencies |
+| High HPA desired, quota rejects Pod | `exceeded quota` | Object/resource quotas, requests/defaults |
+| Pod Pending | `FailedScheduling` | Nodes/affinity/taints/PVCs/requests |
+| Pod ContainerCreating long | `Pulling`/CSI events | Registry, network, storage, secrets |
+| Pod Running yet not Ready | Probe/dependency errors | App startup/DB/DNS |
+| Ready Pods rise yet B stays slow | p99/DB/storage/gateway saturation | Shared dependencies |
 
-**HPA chỉ điều chỉnh số replicas, không hứa capacity thật sự phục vụ request**. Tăng `maxReplicas` có thể làm shared backend tệ hơn nếu không có downstream budget.
+**HPA only adjusts replica count; it cannot promise real backend capacity to serve requests.** Raising `maxReplicas` can worsen shared backend saturation without downstream budgets.
 
-### 14.6. Bước 4 — Disk I/O hoặc ephemeral pressure
+### 14.6. Step 4 — Disk I/O or Ephemeral Pressure
 
-Triệu chứng:
+Symptoms:
 
-- Pod image pull lâu, filesystem latency cao.
-- Kubelet báo disk pressure/eviction.
-- CSI read/write latency tăng, PVC vẫn Bound.
-- Log collector lag, node filesystem đầy hoặc churn.
+- Slow Pod image pulls, high filesystem latency.
+- Kubelet reports disk pressure or evictions.
+- CSI read/write latency spikes while PVCs remain Bound.
+- Log-collector lag, node filesystem filling or churning.
 
-Hỏi:
+Ask:
 
-1. Tenant nào tăng disk read/write, log volume hoặc PVC activity?
-2. Workloads đang cùng node/shared backend không?
-3. `requests.ephemeral-storage`/`limits.ephemeral-storage` có được khai báo không?
-4. StorageClass có performance tier phù hợp không?
-5. Có shared RWX/NFS metadata bottleneck không?
-6. Batch window có trùng request peak của B không?
+1. Which tenant spiked disk reads/writes, log volume, or PVC activity?
+2. Are workloads co-located on the same node or shared storage backend?
+3. Are `requests.ephemeral-storage`/`limits.ephemeral-storage` declared?
+4. Does the StorageClass use an appropriate performance tier?
+5. Is there a shared RWX/NFS metadata bottleneck?
+6. Did a batch window overlap B's traffic peak?
 
-**Đừng chẩn đoán bằng free disk capacity duy nhất**. Cần throughput/IOPS/latency/queue, không chỉ GiB đã dùng.
+**Never diagnose solely from free disk capacity.** Check throughput, IOPS, latency, and queue depth—not just used GiB.
 
-### 14.7. Bước 5 — Network/DNS/NAT
+### 14.7. Step 5 — Network / DNS / NAT
 
-Triệu chứng:
+Symptoms:
 
 ~~~text
-Ứng dụng B connect timeout / DNS SERVFAIL
-Pod B CPU/memory bình thường
-Ingress 5xx, upstream connect errors tăng
+App B connect timeouts / DNS SERVFAIL
+Pod B CPU/memory look normal
+Ingress 5xx, upstream connect errors climb
 ~~~
 
-Kiểm tra:
+Check:
 
-- CoreDNS/NodeLocal DNS query latency, error rate và cache hit.
-- NIC bytes/s, packets dropped, conntrack/NAT entries.
-- NetworkPolicy changes hoặc gateway routing/endpoint health.
-- Retry storms, short-lived connections, DNS lookup per request.
-- Cloud NAT/network/egress quotas, gateway rate limit counters.
+- CoreDNS/NodeLocal DNS query latency, error rate, and cache hit rate.
+- NIC bytes/s, dropped packets, conntrack/NAT entries.
+- NetworkPolicy changes or gateway routing/endpoint health.
+- Retry storms, short-lived connections, per-request DNS lookups.
+- Cloud NAT/network/egress quotas and gateway rate-limit counters.
 
-**NetworkPolicy default deny có thể gây timeout do bị chặn**, khác network saturation. Nếu traffic bị deny theo policy, sửa allowlist chính xác; nếu traffic được phép nhưng quá mức, cần rate/concurrency/throughput controls.
+**A default-deny NetworkPolicy causes timeouts by blocking packets**, which differs from network saturation. If traffic is policy-denied, adjust allowlists accurately; if allowed traffic is excessive, apply rate/concurrency/throughput controls.
 
-### 14.8. Bước 6 — Kubernetes API và admission/webhook bottleneck
+### 14.8. Step 6 — Kubernetes API and Admission/Webhook Bottlenecks
 
-Triệu chứng:
+Symptoms:
 
-- Kubernetes API request latency tăng.
-- Nhiều `429 Too Many Requests` hoặc client throttling.
-- Controllers/Operator/GitOps reconcile chậm.
-- ReplicaSets không tạo Pod dù quota chưa đầy.
-- Webhook timeout hoặc validation failures.
+- Elevated Kubernetes API request latency.
+- Frequent `429 Too Many Requests` or client throttling.
+- Controllers/Operators/GitOps reconcile slowly.
+- ReplicaSets fail to create Pods despite free quota.
+- Webhook timeouts or validation failures.
 
-Kiểm tra qua platform telemetry:
+Inspect via platform telemetry:
 
-- APF classification/queue, request duration, rate per actor/UserAgent.
-- Controller reconciliation/backoff, watch reconnects.
+- APF classification/queues, request duration, rates per actor/UserAgent.
+- Controller reconciliation/backoff and watch reconnects.
 - Etcd latency, object counts/churn.
-- Admission webhook latency/errors, certificate/DNS/Service.
-- Những controllers tạo/update CRD quá nhiều.
+- Admission webhook latency/errors, certificates/DNS/Service health.
+- Controllers creating/updating excessive CRDs.
 
 Mitigation:
 
-- Giảm polling sang informer/watch hợp lý.
-- Throttle creation/reconciliation và retries ở tenant controller.
-- Giới hạn access scope qua RBAC, không cấp list cluster-wide nếu không cần.
-- Platform chỉnh APF/HA/capacity khi có bằng chứng và change approval.
+- Switch polling loops to scoped informers/watches.
+- Throttle object creation/reconciliation and retries in tenant controllers.
+- Narrow RBAC access scope; avoid unnecessary cluster-wide lists.
+- Platform adjusts APF/HA/capacity with evidence and change approval.
 
-**Không tự đổi FlowSchemas/PriorityLevelConfigurations production** chỉ để cho team của mình ưu tiên cao hơn; có thể làm các thành phần cluster-critical chậm hoặc lỗi.
+**Never alter production `FlowSchema`s/`PriorityLevelConfiguration`s** just to raise your team's priority; doing so can starve cluster-critical traffic.
 
-### 14.9. Bước 7 — Shared backend
+### 14.9. Step 7 — Shared Backends
 
-Nếu app B đợi DB/queue/Redis/external APIs:
+If App B is waiting on DB/queue/Redis/external APIs:
 
-| Bằng chứng | Có thể là bottleneck | Kiểm soát |
+| Evidence | Likely Bottleneck | Control |
 | --- | --- | --- |
-| DB pool wait tăng, 429 hoặc connection errors | Too many connections | Pool budget, concurrency, DB capacity |
-| Query latency/lock waits tăng | DB saturation/contention | Query profiling, isolation/maintenance windows |
-| Queue lag tăng nhưng CPU worker thấp | Broker/disks/backend slow | Broker quotas, batching, downstream capacity |
-| Redis evictions/hot-key spikes | Cache contention | Cache tier/keys/tenant limits |
-| Object store 503/429 | Provider throttling | Per-identity rate, retry budget, queue |
-| Registry image pull errors | Registry quota/network | Pull waves, cache/mirror, image size |
+| DB pool waits rise, `429` or connection errors | Too many connections | Pool budgets, concurrency, DB capacity |
+| Query latency / lock waits rise | DB saturation/contention | Query profiling, isolation/maintenance windows |
+| Queue lag rises while worker CPU stays low | Broker/disk/backend slow | Broker quotas, batching, downstream capacity |
+| Redis evictions / hot-key spikes | Cache contention | Cache tiers/keys/tenant limits |
+| Object store `503`/`429` | Provider throttling | Per-identity rates, retry budgets, queuing |
+| Registry image pull errors | Registry quota/network | Pull waves, caches/mirrors, smaller images |
 
-Đừng scale nhiều frontend Pods khi root cause là DB server đã saturated. Có thể cần **rate limit hoặc tạm ngưng batch** theo approved runbook.
+Do not scale up frontend Pods when the root cause is a saturated DB server. You may need to **rate-limit or pause batch runs** under an approved runbook.
 
-### 14.10. Bước 8 — Log và metrics pipeline
+### 14.10. Step 8 — Log and Metrics Pipeline
 
-Một nhóm A bật DEBUG:
+Team A turns on DEBUG:
 
 ~~~text
-T+00: log rate A tăng
-T+03: node log agent queue tăng
-T+05: log backend throttling
-T+07: monitoring của B có dữ liệu trễ, dashboard timeout
+T+00: A's log rate jumps
+T+03: node log-agent queues back up
+T+05: log backend throttles ingestion
+T+07: B's monitoring lags, dashboards time out
 ~~~
 
-Giải pháp:
+Solutions:
 
-- Giảm log verbosity/sampling ở A.
-- Áp ingest budgets và fair queuing theo tenant.
-- Điều chỉnh retention/indexing và metrics cardinality.
-- Cảnh báo mất log, không chỉ dựa ingestion accepted.
-- Bảo vệ dữ liệu nhạy cảm trong debug logs.
+- Lower log verbosity or enable sampling on A.
+- Enforce per-tenant ingest budgets and fair queuing.
+- Adjust retention/indexing and metrics cardinality.
+- Alert on dropped logs, not only accepted ingestion.
+- Protect sensitive data in debug logs.
 
-Nếu giảm log làm mất dữ liệu điều tra sự cố, cần cân bằng loại dữ liệu ưu tiên và retention; không drop mọi security audit để giảm chi phí.
+If trimming logs risks losing incident-investigation telemetry, prioritize critical streams and retention rather than dropping security audit logs to cut cost.
 
-### 14.11. Bước 9 — Chọn mitigation theo tác động nhỏ nhất
+### 14.11. Step 9 — Pick the Least-Disruptive Mitigation
 
-**Thứ tự ưu tiên:**
+**Priority order:**
 
-1. Dừng nguyên nhân bất thường do owner quản lý: tight retry loop, DEBUG logs, batch concurrency.
-2. Áp rate/concurrency budget cụ thể ở gateway/DB/queue/backend.
-3. Giảm tải batch theo schedule hoặc ưu tiên traffic critical.
-4. Tách nodepool/storage tier/backend nếu shared contention lặp lại.
-5. Tối ưu requests/limits/quota/capacity khi đó thực sự là giới hạn.
-6. Platform cân nhắc nâng tài nguyên chung nếu bottleneck là capacity thật.
+1. Stop the abnormal source with owner approval: tight retry loops, DEBUG logs, batch concurrency.
+2. Apply targeted rate/concurrency budgets at gateways, DBs, queues, or backends.
+3. Reschedule batch loads or prioritize critical traffic.
+4. Separate nodepools, storage tiers, or backends if shared contention recurs.
+5. Tune requests/limits/quotas/capacity where they are the true constraint.
+6. Platform expands shared infrastructure if raw capacity is truly exhausted.
 
-Mọi mitigation có side effect: giảm batch có thể làm trễ nghiệp vụ A; tăng quota có thể tăng bill; đổi network policy có thể mở network path; di chuyển nodepool có thể làm Pods Pending. **Ghi owner, rollback và điều kiện phục hồi SLO**.
+Every mitigation carries side effects: throttling batch delays Team A's jobs; raising quotas raises bills; editing network policies can expose paths; moving nodepools can leave Pods Pending. **Document owner, rollback, and SLO recovery criteria.**
 
-### 14.12. Bước 10 — Xác minh phục hồi và ngăn tái diễn
+### 14.12. Step 10 — Verify Recovery and Prevent Recurrence
 
-Sau thay đổi, cần thấy:
+After the change, verify:
 
-- SLO B phục hồi, không chỉ CPU bình thường.
-- Shared backend latency/queue giảm.
-- Tenant A còn hoạt động trong budget đã thống nhất.
-- Không tăng errors/drop rate hoặc tạo SLO regression ở một tenant khác.
-- Enforcements/budgets được ghi trong source of truth.
-- Có alert khi quay lại tình trạng cũ.
-- Postmortem chỉ ra cơ chế nào thiếu: requests/limits, APF, DB budgets, log quotas, nodepool isolation hay identity attribution.
+- B's SLOs recover—not merely that CPU looks normal.
+- Shared backend latency and queues subside.
+- Tenant A continues operating within its agreed budget.
+- No elevated error/drop rates or SLO regressions appear in another tenant.
+- Enforcements/budgets are persisted in the source of truth.
+- Alerts fire if the condition returns.
+- Postmortem pinpoints missing controls: requests/limits, APF, DB budgets, log quotas, nodepool isolation, or identity attribution.
 
-**Đừng tuyên bố kết thúc incident chỉ vì đã xóa bớt Pod A** nếu nguyên nhân là query, gateway hoặc upstream API chung vẫn đang nghẽn.
+**Do not close an incident just because some of A's Pods were deleted** if a shared query, gateway, or upstream API remains clogged.
 
-## 15. Case study: batch tenant A làm tăng latency của tenant B dù quota đều hợp lệ
+## 15. Case Study: Tenant A's Batch Job Spikes Tenant B's Latency Despite Valid Quotas
 
-### 15.1. Kiến trúc
+### 15.1. Architecture
 
-Một cluster có:
+Cluster setup:
 
 ~~~text
 team-analytics namespace:
   CronJob export-daily
-  6 worker Pods khi chạy
-  mỗi Pod request CPU 100m, memory 256Mi
-  PVC 50Gi StorageClass standard
+  6 worker Pods when active
+  each Pod requests 100m CPU, 256Mi memory
+  50Gi PVC on StorageClass standard
   ResourceQuota requests.cpu hard=2, requests.memory hard=4Gi
   ResourceQuota requests.storage hard=100Gi
 
 team-payments namespace:
-  Deployment payment-api 3 replicas
-  StatefulSet payment-db với PVC trên storage backend chung
+  Deployment payment-api, 3 replicas
+  StatefulSet payment-db with PVC on shared storage backend
   ResourceQuota requests.cpu hard=6, requests.memory hard=12Gi
 
 Shared:
-  storage backend tier "standard"
+  "standard" tier storage backend
   node network + log collection
   observability backend
 ~~~
 
-Đây là **kiến trúc giả định** để phân tích cách ly hiệu năng, không phải một cluster thực.
+This is a **hypothetical architecture** for analyzing performance isolation, not a real cluster.
 
-### 15.2. Timeline giả định
+### 15.2. Hypothetical Timeline
 
-| Thời điểm | Quan sát | Điều cần chú ý |
+| Time | Observation | Key Detail |
 | --- | --- | --- |
-| 09:00 | A bắt đầu `export-daily`, 6 Pods đều trong quota | Quota không bị vi phạm |
-| 09:02 | A tăng storage writes và metadata operations | Shared storage I/O |
-| 09:03 | Shared storage read latency p99 tăng 8ms→60ms | Backend đang nghẽn |
-| 09:04 | B `payment-db` query latency tăng | B dùng chung backend |
-| 09:05 | B payment-api p99 180ms→640ms | SLO B vượt ngưỡng |
-| 09:06 | B HPA scale 3→6 (nếu CPU/tín hiệu phù hợp) | Pod count tăng, I/O bottleneck chưa biến mất |
-| 09:07 | A log rate tăng mạnh, collector queue kéo dài | Shared observability pressure |
-| 09:10 | Platform xác minh I/O contention; A owner giảm batch concurrency theo runbook | Mitigation có phê duyệt |
-| 09:15 | Storage latency giảm, B p99 về gần baseline | Kiểm chứng phục hồi |
+| 09:00 | A starts `export-daily`, 6 Pods all within quota | No quota breached |
+| 09:02 | A ramps up storage writes and metadata ops | Shared storage I/O |
+| 09:03 | Shared storage read p99 climbs 8ms → 60ms | Backend saturating |
+| 09:04 | B `payment-db` query latency climbs | B shares the backend |
+| 09:05 | B `payment-api` p99 rises 180ms → 640ms | B breaches SLO |
+| 09:06 | B HPA scales 3 → 6 (if CPU/signals trigger) | More Pods, I/O bottleneck remains |
+| 09:07 | A log rate spikes, collector queues back up | Shared observability pressure |
+| 09:10 | Platform confirms I/O contention; A owner lowers batch concurrency per runbook | Approved mitigation |
+| 09:15 | Storage latency drops; B p99 returns near baseline | Recovery verified |
 
-Các giá trị **chỉ minh họa**. Không được suy causal attribution từ timeline một mình; phải có storage backend IOPS/latency metrics và mapping volumes/tenants đáng tin.
+Values are **illustrative only**. Do not infer causation from a timeline alone; correlate storage backend IOPS/latency metrics and reliable volume-to-tenant mappings.
 
-### 15.3. Tại sao ResourceQuota không cứu được?
+### 15.3. Why Didn't ResourceQuota Prevent This?
 
-Tenant A dùng:
+Tenant A used:
 
 ~~~text
-CPU requests = 6 × 100m = 600m < quota 2 CPU
-Memory requests = 6 × 256Mi = 1536Mi < quota 4Gi
-PVC requested storage = 50Gi trong quota được cấp
+CPU requests = 6 × 100m = 600m < 2 CPU quota
+Memory requests = 6 × 256Mi = 1536Mi < 4Gi quota
+PVC requested storage = 50Gi within granted quota
 ~~~
 
-Nhưng **I/O rate của PVC** có thể bão hòa backend cùng nhóm B. Quota CPU/memory/PVC capacity không cap random read/write IOPS.
+Yet **PVC I/O rates** saturated the backend shared with B. CPU/memory/PVC-capacity quotas do not cap random read/write IOPS.
 
-Điều đó không chứng minh ResourceQuota vô dụng: nó vẫn ngăn một số loại chiếm dụng tài nguyên. Nó chỉ **không đủ** cho vấn đề cụ thể này.
+That does not make ResourceQuota useless—it still blocked several forms of resource hoarding. It is simply **insufficient** for this specific bottleneck.
 
-### 15.4. Vì sao tăng HPA của B chưa chắc hiệu quả?
+### 15.4. Why Didn't Scaling B's HPA Solve It?
 
-Nếu payment-api chậm chủ yếu vì query từ payment-db mất 60ms thay vì 8ms, thêm API Pods có thể:
+When `payment-api` slows down because `payment-db` queries take 60ms instead of 8ms, adding API Pods can:
 
-- Tạo thêm DB connections.
-- Tăng số request in-flight tới database.
-- Tăng retries khi timeout.
-- Không làm storage backend có thêm IOPS.
-- Làm đỉnh queue cao hơn.
+- Open more DB connections.
+- Increase in-flight queries to the database.
+- Trigger more timeout retries.
+- Add zero IOPS to the storage backend.
+- Lengthen queues even further.
 
-HPA là cơ chế tăng capacity ở một tầng, nhưng root bottleneck ở storage của tầng khác. **Không có công thức số replicas nào giải quyết được backend đã bão hòa mà không có kiểm soát tải/capacity phía backend**.
+HPA scales capacity at one tier while the root bottleneck sits in storage at another tier. **No replica formula can fix a saturated backend without load control or backend capacity.**
 
-### 15.5. Kiểm tra bằng chứng trước khi hành động
+### 15.5. Verify Evidence Before Acting
 
 Runbook:
 
-1. B xác nhận p99/5xx/query latency tăng từ 09:04.
-2. A xác nhận Job lịch 09:00 và write pattern đổi sau release.
-3. Platform đối chiếu `StorageClass` và backend volumes/shared pools.
-4. Volume metrics cho thấy A I/O tăng cùng lúc total backend queue depth tăng.
-5. Không có network outage, CPU throttling, DNS failure hoặc DB lock storm khác giải thích cùng dấu hiệu.
-6. A owner đồng ý giảm concurrency hoặc chuyển Job sang window khác.
-7. Quan sát shared storage latency giảm và B p99 phục hồi.
+1. B confirms p99/5xx/query latency jumped at 09:04.
+2. A confirms the 09:00 scheduled Job and a post-release write-pattern change.
+3. Platform maps `StorageClass` to shared backend volumes/pools.
+4. Volume metrics show A's I/O jumping alongside total backend queue depth.
+5. Rule out network outages, CPU throttling, DNS failures, or unrelated DB lock storms.
+6. A's owner agrees to lower concurrency or shift the batch window.
+7. Observe shared storage latency falling and B's p99 recovering.
 
-**Không truy cập PVC hoặc dữ liệu của A/B ngoài quyền chỉ để chứng minh ai có lỗi.** Evidence về IOPS/latency/namespace/pod UID thường đủ, không cần xem nội dung dữ liệu.
+**Never inspect A's or B's PVCs or data outside your authorization just to assign blame.** Volume IOPS/latency/namespace/Pod-UID metrics are sufficient without viewing data contents.
 
-### 15.6. Mitigation trước mắt
+### 15.6. Immediate Mitigation
 
-Có thể:
+Options:
 
-- Giảm `parallelism` hoặc worker concurrency của `export-daily` theo mức được duyệt.
-- Giới hạn I/O ở backend/storage tier nếu CSI/cloud hỗ trợ và không gây ảnh hưởng bất ngờ.
-- Dời batch sang giờ thấp điểm, nếu business deadline cho phép.
-- Cân đối HPA B và DB pool để tránh khuếch đại khi DB chậm.
-- Giảm log verbosity không cần thiết của batch.
-- Thực hiện controlled rollback của batch release nếu nó đã thay đổi I/O pattern.
+- Reduce `export-daily` `parallelism` or worker concurrency to approved levels.
+- Cap I/O at the backend/storage tier if CSI/cloud supports it safely without surprises.
+- Shift batch jobs to off-peak hours if business deadlines allow.
+- Tune B's HPA and DB pools to avoid amplification when the DB slows.
+- Trim unnecessary batch log verbosity.
+- Perform a controlled rollback of the batch release if it altered I/O patterns.
 
-**Không delete Pods của A bằng quyền platform ngay lập tức** trừ khi incident command và runbook cho phép; có thể gây lỗi dữ liệu/Job cần phục hồi.
+**Never have platform immediately delete A's Pods** unless incident command and runbooks authorize it; abrupt kills can corrupt job state or require complex recovery.
 
-### 15.7. Thiết kế phòng ngừa dài hạn
+### 15.7. Long-Term Preventive Design
 
-Sau postmortem:
+Postmortem actions:
 
-| Vấn đề | Control mới | Bằng chứng |
+| Issue | New Control | Evidence |
 | --- | --- | --- |
-| Shared I/O contention | Tách storage performance pools hoặc per-tenant IOPS budget | Volume metrics, I/O throttle |
-| Batch chạy trùng peak | Job scheduling window/concurrency cap | Job start/active concurrency |
-| Log burst | Per-tenant log ingest budget, sampling | Collector dropped/throttled, retained events |
-| B API tăng Pods khi DB chậm | Downstream-aware concurrency limits | DB pool wait và p99 |
-| Thiếu attribution IOPS | Volume/PVC→tenant mapping đáng tin | Dashboards and chargeback |
-| Không có cảnh báo sớm | Alert storage queue depth + B p99 | Phát hiện trước outage |
-| Nhiều nhóm trên một backend nhỏ | Capacity planning / service tier segmentation | SLO tests theo overlap profiles |
+| Shared I/O contention | Separate storage performance pools or per-tenant IOPS budgets | Volume metrics, I/O throttling |
+| Batch overlaps peak | Job scheduling windows / concurrency caps | Job start/active concurrency |
+| Log burst | Per-tenant log ingest budgets, sampling | Collector dropped/throttled, retained events |
+| B API scales when DB slows | Downstream-aware concurrency limits | DB pool wait and p99 |
+| Missing IOPS attribution | Reliable volume/PVC → tenant mapping | Dashboards and chargeback |
+| Lack of early warning | Alert on storage queue depth + B p99 | Detection before SLO breach |
+| Many teams on one small backend | Capacity planning / service-tier segmentation | SLO tests under overlap profiles |
 
-**Tách node pool** có thể giảm node-local disk contention, nhưng nếu hai PVC tiếp tục dùng **chung storage array**, node separation không giải quyết backend IOPS. Cần biết chính xác **tài nguyên nào đang thực sự chia sẻ**.
+**Separating node pools** reduces node-local disk contention, yet if both PVCs hit the **same storage array**, node separation will not isolate backend IOPS. Verify **which resource is actually shared**.
 
-### 15.8. Kết quả chấp nhận sau thay đổi
+### 15.8. Acceptance Criteria After Changes
 
-Trong bài kiểm thử có kiểm soát:
+In a controlled test:
 
 ~~~text
-A hoàn thành batch theo deadline mới
-B p99 không vượt SLO quá error budget
-Storage I/O queue nằm trong năng lực backend
-Log ingestion không kéo theo mất dữ liệu B
-Không Pod/PVC nào bị eviction ngoài dự kiến
-Quota và RBAC không bị nới quyền vô thời hạn
+A completes batch within the new deadline
+B p99 stays within SLO error budget
+Storage I/O queues remain within backend capacity
+Log ingestion causes no data loss for B
+No unexpected Pod/PVC evictions occur
+Quotas and RBAC are not left permanently loosened
 ~~~
 
-Không cần mọi throughput đạt cực đại. Mục tiêu multi-tenancy là **mức dịch vụ dự đoán được và không ảnh hưởng bất hợp lý giữa tenants**.
+Maximum possible throughput is not required. The goal of multi-tenancy is **predictable service levels without unreasonable cross-tenant interference**.
 
-### 15.9. Bài học
+### 15.9. Takeaway
 
-Một tenant có thể:
+A tenant can:
 
-1. Tuân thủ quota CPU/memory.
-2. Không vượt PVC capacity.
-3. Không có Pod Pending.
-4. Vẫn gây ảnh hưởng nặng tới nhóm khác qua I/O, DNS, network hoặc backend.
+1. Comply with CPU/memory quotas.
+2. Stay within PVC capacity.
+3. Have zero Pending Pods.
+4. Still severely degrade another team via I/O, DNS, networking, or shared backends.
 
-**Ngăn noisy neighbor là bài toán lập ngân sách và cách ly đa chiều**, chứ không phải chỉ nâng `requests.cpu` hoặc giảm `limits.memory`.
+**Preventing noisy neighbors requires multi-dimensional budgeting and isolation**, not just tweaking `requests.cpu` or `limits.memory`.
 
-## 16. Những hiểu nhầm thường gặp về cách ly và quota
+## 16. Common Misconceptions About Isolation and Quotas
 
-**“Mỗi namespace có CPU/memory quota thì các nhóm không ảnh hưởng nhau.”** Sai. Vẫn chia sẻ NIC, disk I/O, API server, DNS, storage, logging và backends.
+**“If each namespace has a CPU/memory quota, teams cannot affect each other.”** False. They still share NICs, disk I/O, the API server, DNS, storage, logging, and backends.
 
-**“ResourceQuota là một giới hạn runtime toàn diện.”** Sai. Nó chủ yếu kiểm soát resource accounting/admission theo các tài nguyên được hỗ trợ, không tự cap mọi hoạt động khi Pod đã chạy.
+**“ResourceQuota is a comprehensive runtime limiter.”** False. It primarily governs admission/resource accounting for supported resources and does not cap all live Pod activity.
 
-**“CPU limit 100m nghĩa Pod chỉ tạo được số request/s nhỏ.”** Sai. I/O-bound workload có thể tạo nhiều network connections/API requests với CPU thấp.
+**“A 100m CPU limit means a Pod can only send a few requests/sec.”** False. I/O-bound workloads can open many network connections or API calls using tiny CPU.
 
-**“Memory limit chặn Pod sử dụng băng thông node.”** Sai. Memory limit không phải network bandwidth limit.
+**“A memory limit prevents a Pod from saturating node bandwidth.”** False. Memory limits are not network bandwidth limits.
 
-**“ResourceQuota pods=10 bảo đảm API server không chịu request storm.”** Sai. Một Pod có thể gọi nhiều API operations, tạo event/watcher load.
+**“ResourceQuota `pods=10` guarantees the API server will never see a request storm.”** False. One Pod can emit heavy API calls, events, and watcher load.
 
-**“Quota ConfigMaps=100 giới hạn tốc độ tạo/xóa ConfigMap.”** Sai. Nó giới hạn object count theo quota accounting, không tự giới hạn API create/delete QPS.
+**“Quota `configmaps=100` caps the create/delete rate of ConfigMaps.”** False. It caps current object counts under quota accounting, not API write QPS.
 
-**“LimitRange tự giới hạn tổng tài nguyên namespace.”** Sai. LimitRange chủ yếu kiểm soát defaults/min/max ở cấp đối tượng, còn tổng budget cần ResourceQuota/cơ chế khác.
+**“LimitRange caps total namespace resources.”** False. LimitRange governs per-object defaults/min/max; aggregate budgets require ResourceQuota or other controls.
 
-**“QoS Guaranteed bảo đảm IOPS, network bandwidth và p99.”** Sai. QoS class Kubernetes chủ yếu liên quan CPU/memory requests/limits/eviction semantics.
+**“Guaranteed QoS guarantees IOPS, network bandwidth, and p99.”** False. Kubernetes QoS classes relate primarily to CPU/memory requests/limits and eviction semantics.
 
-**“PVC requests.storage 20Gi bảo đảm 20Gi và IOPS riêng.”** Sai. Dung lượng được yêu cầu không đồng nghĩa performance isolation.
+**“PVC `requests.storage: 20Gi` guarantees 20Gi and dedicated IOPS.”** False. Requested space does not equal performance isolation.
 
-**“PVC Bound chứng minh volume không bị nghẽn.”** Sai. Bound là trạng thái binding/provisioning, không đo throughput/latency.
+**“A Bound PVC proves the volume is not bottlenecked.”** False. Bound indicates provisioning/binding status, not throughput or latency.
 
-**“ephemeral-storage limit luôn chặn I/O ngay từ byte đầu.”** Sai. Kubelet accounting/eviction không đồng nghĩa IOPS shaping, và có monitoring/layout caveats.
+**“An `ephemeral-storage` limit blocks I/O throttling from byte one.”** False. Kubelet accounting/eviction is not IOPS shaping and carries monitoring/layout caveats.
 
-**“emptyDir.sizeLimit là trần MB/s.”** Sai. Nó đề cập dung lượng, không phải throughput.
+**“`emptyDir.sizeLimit` is an MB/s cap.”** False. It relates to capacity, not throughput.
 
-**“Chỉ cần tách nodepool sẽ hết mọi noisy neighbor.”** Sai. API server, DNS, cloud storage, log backends và DB vẫn có thể chung.
+**“Separating nodepools eliminates all noisy neighbors.”** False. API server, DNS, cloud storage, logging backends, and DBs can still be shared.
 
-**“Toleration khiến Pod buộc chạy ở node có taint.”** Sai. Toleration cho phép scheduling xét node đó; muốn bắt buộc pool cần affinity/nodeSelector phù hợp.
+**“A toleration forces a Pod onto tainted nodes.”** False. A toleration merely permits scheduling there; forced placement requires affinity/`nodeSelector`.
 
-**“Taint/toleration là ranh giới an ninh mạnh ngay cả khi tenant tự sửa Pod spec.”** Sai. Cần admission/RBAC giới hạn placements và quyền node/SA.
+**“Taints/tolerations are a strong security boundary even if tenants edit Pod specs.”** False. Admission/RBAC must restrict placement and node/SA privileges.
 
-**“PriorityClass cao bảo đảm ứng dụng không bị ảnh hưởng bởi disk I/O.”** Sai. Scheduler priority/preemption không tạo IOPS hay cloud quota.
+**“A high PriorityClass protects an app from disk I/O contention.”** False. Scheduler priority/preemption creates neither IOPS nor cloud quotas.
 
-**“PodDisruptionBudget ngăn mọi Pod eviction.”** Sai. PDB chủ yếu điều tiết voluntary disruption, không bảo đảm tránh node pressure/hardware failure.
+**“PodDisruptionBudget blocks all Pod evictions.”** False. PDBs govern voluntary disruptions such as drains, not node resource-pressure evictions or hardware failures.
 
-**“NetworkPolicy default-deny giới hạn request rate của kết nối được phép.”** Sai. NetworkPolicy chuẩn điều tiết reachability, không phải RPS/bandwidth shaping.
+**“A default-deny NetworkPolicy caps the request rate of allowed connections.”** False. Standard NetworkPolicy controls reachability, not RPS or bandwidth shaping.
 
-**“NetworkPolicy luôn áp cho hostNetwork Pod như Pod CNI thông thường.”** Không chắc. Phụ thuộc CNI/datapath; cần kiểm thử.
+**“NetworkPolicy always treats `hostNetwork` Pods like normal CNI Pods.”** Uncertain. Depends on the CNI/datapath; test empirically.
 
-**“Gateway rate limit bảo vệ tất cả traffic trong cluster.”** Sai. East–west hoặc egress có thể bypass gateway nếu không được kiểm soát đúng.
+**“Gateway rate limits protect all cluster traffic.”** False. East–west or egress flows can bypass gateways unless constrained properly.
 
-**“Chỉ cần limit RPS là backend luôn an toàn.”** Sai. Slow requests và concurrency/queue depth có thể làm cạn connection/thread pools.
+**“Limiting RPS alone always keeps the backend safe.”** False. Slow requests and concurrency/queue depth can exhaust connection/thread pools.
 
-**“CPU quota tự bảo vệ CoreDNS.”** Sai. App có thể DNS lookup nhiều với CPU thấp; cần caching, retry budgets và DNS telemetry.
+**“CPU quotas protect CoreDNS.”** False. Apps can send high DNS lookups on low CPU; use caching, retry budgets, and DNS telemetry.
 
-**“CoreDNS scale-out vô hạn giải quyết DNS loop.”** Sai. Nguồn query bất thường/retries vẫn gây áp lực shared network/backend.
+**“Scaling CoreDNS infinitely fixes DNS loops.”** False. Abusive query sources/retries continue straining shared networking and backends.
 
-**“APF là ResourceQuota cho mỗi namespace.”** Sai. API Priority and Fairness điều tiết request concurrency/queuing theo FlowSchema/PriorityLevelConfiguration, khác quota CPU/object.
+**“APF is a per-namespace ResourceQuota.”** False. API Priority and Fairness regulates API server request concurrency/queuing via `FlowSchema`/`PriorityLevelConfiguration`, unlike CPU/object quotas.
 
-**“APF quản lý cả request rate đến Postgres.”** Sai. APF thuộc Kubernetes API server, không phải DB gateway.
+**“APF also governs request rates to Postgres.”** False. APF belongs to the Kubernetes API server, not a database gateway.
 
-**“Dùng informer có nghĩa không còn load API.”** Sai. Informers vẫn watch/list/reconnect; thiết kế sai có thể tạo thừa watches và events.
+**“Using informers eliminates all API load.”** False. Informers still list/watch/reconnect; bad designs cause excessive watches and events.
 
-**“Không thấy Pod CPU cao nghĩa không có noisy neighbor.”** Sai. Có thể do I/O/network/API/observability/external backend.
+**“No high Pod CPU means no noisy neighbor.”** False. Contention can stem from I/O, network, API, observability, or external backends.
 
-**“Log rotation đã giới hạn tốc độ ghi log.”** Sai. Rotation chỉ quản dung lượng/lifecycle, Pod vẫn có thể ghi rất nhanh.
+**“Log rotation caps log write rates.”** False. Rotation manages file size/lifecycle; a Pod can still write and rotate rapidly.
 
-**“Metrics có user_id/request_id label giúp debug mà không tốn tài nguyên.”** Sai. High cardinality có thể làm bão hòa metrics backend.
+**“Adding `user_id`/`request_id` labels to metrics aids debugging for free.”** False. High cardinality can saturate or OOM the metrics backend.
 
-**“Namespace RBAC đồng nghĩa có quyền xem mọi logs/traces backend.”** Sai. Observability cần multi-tenant authn/authz riêng.
+**“Namespace RBAC grants read access to all backend logs/traces.”** False. Observability requires independent multi-tenant authn/authz.
 
-**“HPA maxReplicas=8 nghĩa DB không thể có hơn tám connections.”** Sai. Mỗi Pod có pool nhiều connections; Jobs/others cũng dùng DB.
+**“HPA `maxReplicas=8` means the DB can never see more than 8 connections.”** False. Each Pod opens a multi-connection pool, and Jobs/other workloads also connect.
 
-**“HPA scale đúng thì workload SLO chắc đạt.”** Sai. Replica Ready có thể tăng nhưng downstream backend vẫn bão hòa.
+**“When HPA scales properly, the workload SLO will be met.”** False. Ready replicas can climb while a downstream backend stays saturated.
 
-**“Node autoscaler cấp node mới làm PVC backend nhanh hơn.”** Không chắc. Nodes mới không thay đổi giới hạn storage array hay DB.
+**“Node autoscaling adding nodes speeds up a PVC backend.”** Uncertain. Adding compute nodes does not raise storage array or DB limits.
 
-**“CronJob concurrencyPolicy Forbid giới hạn mọi Jobs trong namespace.”** Sai. Nó chủ yếu ảnh hưởng các Jobs của cùng CronJob theo semantics controller.
+**“CronJob `concurrencyPolicy: Forbid` caps all Jobs in the namespace.”** False. It coordinates Jobs of that single CronJob per controller semantics.
 
-**“Kubernetes quota một namespace tự là quota cấp team xuyên nhiều namespaces.”** Sai. Cần governance/hierarchical quotas hoặc budget riêng.
+**“One namespace quota acts as a team budget across multiple namespaces.”** False. Multi-namespace budgets require governance, hierarchical quotas, or aggregation.
 
-**“ServiceAccount ở namespace riêng tự tạo cloud API rate limit riêng.”** Không chắc. Nếu dùng cùng cloud identity/API key, provider vẫn có thể thấy một consumer chung.
+**“Separate namespace ServiceAccounts create separate cloud API rate limits.”** Uncertain. If they map to the same cloud IAM role/API key, the provider sees one consumer.
 
-**“Xóa Pod nhóm A là cách xác nhận A gây ra sự cố.”** Không phù hợp. Có thể phá nghiệp vụ/dữ liệu; cần bằng chứng, approval và phương án ít rủi ro.
+**“Deleting Team A's Pods is how you confirm A caused the incident.”** Inappropriate. Can destroy business state/data; gather evidence, approvals, and use low-risk mitigations.
 
-**“Thấy hai metric tăng cùng lúc chứng minh causal impact.”** Sai. Cần dependency traces, backend saturation, controls và so sánh tải.
+**“Two metrics rising together proves causal impact.”** False. Check dependency traces, backend saturation, controls, and input loads.
 
-**“Tăng mọi resource quota là giải pháp cho Pending.”** Sai. Pending có thể do node/affinity/PVC; quota admission là một nhóm nguyên nhân khác.
+**“Raising every resource quota fixes Pending.”** False. Pending can come from nodes, affinity, or PVCs; quota admission is a different layer.
 
-**“Tăng maxReplicas luôn an toàn vì tenant đã có CPU quota.”** Sai. Scale-out có thể tăng DB connections, registry pulls, logging và API traffic.
+**“Raising `maxReplicas` is always safe when a tenant has CPU quota.”** False. Scaling out increases DB connections, registry pulls, logs, and API traffic.
 
-**“Chỉ đọc SLO của nhóm A là đủ đánh giá noisy neighbor.”** Sai. Phải quan sát nhóm B và shared dependency.
+**“Checking only Team A's SLOs suffices to evaluate noisy neighbors.”** False. Monitor Team B and shared dependencies too.
 
-**“Dán nhãn tenant-id là đủ cho chargeback/enforcement.”** Không nếu nhãn dễ bị tự sửa; cần identity và nguồn ownership đáng tin.
+**“Adding a `tenant-id` label is enough for chargeback/enforcement.”** No, if tenants can self-edit labels; rely on verified identity and ownership sources.
 
-**“Tách namespace bảo mật mạnh bằng cluster riêng là không bao giờ cần.”** Sai. Với trust boundary cao, node/cluster/backend riêng có thể là yêu cầu.
+**“Namespaces provide security equivalent to dedicated clusters, so dedicated clusters are never needed.”** False. High-trust boundaries may require dedicated nodes, clusters, or backends.
 
-## 17. Bài tập tự kiểm tra và đáp án gợi ý
+## 17. Self-Check Exercises and Suggested Answers
 
-### Bài tập 1 — Đếm tài nguyên theo quota
+### Exercise 1 — Counting Resources Against Quota
 
-Namespace có:
+A namespace has:
 
 ~~~yaml
 hard:
@@ -2343,408 +2343,408 @@ hard:
   pods: "5"
 ~~~
 
-Hiện có 4 Pod active, mỗi Pod request 200m CPU và 256Mi memory. Pod thứ năm request 500m CPU, 1Gi memory. Trên các quota này có vượt hard không?
+Four active Pods exist, each requesting 200m CPU and 256Mi memory. A fifth Pod requests 500m CPU and 1Gi memory. Do these three quotas exceed `hard`?
 
-**Gợi ý đáp án:** Tổng CPU `4×200m+500m=1300m≤2000m`; memory `4×256Mi+1024Mi=2048Mi≤4096Mi`; count Pods=5, bằng hard. **Không vượt ba quota này** nếu không có quota/admission ràng buộc khác. Scheduling/capacity vẫn có thể chặn.
+**Suggested answer:** Total CPU `4×200m+500m=1300m ≤ 2000m`; memory `4×256Mi+1024Mi=2048Mi ≤ 4096Mi`; Pod count = 5, equal to `hard`. **Does not exceed these three quotas** absent other quotas/admission rules. Scheduling/capacity can still block it.
 
-### Bài tập 2 — Một quota chặn tất cả
+### Exercise 2 — One Quota Blocks Everything
 
-Giữ hard quota ở bài 1, nhưng namespace đã có 5 Pod active, CPU mới dùng 800m. Một Pod request 50m CPU và 32Mi memory có tạo được không?
+Keep the `hard` quota from Exercise 1, except 5 active Pods already exist while only 800m CPU is used. Can a Pod requesting 50m CPU and 32Mi memory be created?
 
-**Gợi ý đáp án:** Không theo `pods hard=5` nếu Pod được tính là active và quota đã dùng=5; CPU/memory còn dư không làm quota Pod count biến mất.
+**Suggested answer:** No under `pods hard=5` if the Pod counts as active and `used=5`; remaining CPU/memory headroom does not override the Pod-count quota.
 
-### Bài tập 3 — Quota tính toán có giới hạn DB QPS không?
+### Exercise 3 — Do Compute Quotas Cap DB QPS?
 
-Một Pod có limit CPU 100m, làm nhiều I/O-bound SQL queries. CPU chỉ 80m nhưng DB toàn cluster đã bão hòa. Có phải Kubernetes ResourceQuota đang bảo đảm DB fairness không?
+A Pod has a 100m CPU limit and runs heavy I/O-bound SQL queries. CPU stays at 80m while the cluster-wide DB saturates. Is Kubernetes ResourceQuota ensuring DB fairness?
 
-**Gợi ý đáp án:** Không. Cần pool, per-tenant connection/query budgets, throttling/backpressure ở app/DB và có thể tách backend.
+**Suggested answer:** No. You need pooling, per-tenant connection/query budgets, app/DB throttling/backpressure, and possibly separate backends.
 
-### Bài tập 4 — LimitRange khác ResourceQuota
+### Exercise 4 — LimitRange Differs from ResourceQuota
 
-Namespace có LimitRange default CPU request=100m/container nhưng không có ResourceQuota. Tổng CPU requests của namespace tự bị chặn tại 10 CPU không?
+A namespace has a LimitRange default CPU request of 100m/container and no ResourceQuota. Are total namespace CPU requests automatically capped at 10 CPU?
 
-**Gợi ý đáp án:** Không. LimitRange đặt/default resource fields per container/Pod theo rules, không tự định ngân sách tổng 10 CPU. Cần ResourceQuota hoặc tenant governance khác.
+**Suggested answer:** No. LimitRange defaults/validates per container/Pod; it does not impose an aggregate 10-CPU budget. Use ResourceQuota or other tenant governance.
 
-### Bài tập 5 — QoS và IOPS
+### Exercise 5 — QoS and IOPS
 
-Pod `Guaranteed` có CPU/memory requests bằng limits. Có thể cam kết 500 IOPS cho PVC chỉ dựa QoS class không?
+A `Guaranteed` Pod sets CPU/memory requests equal to limits. Can you promise 500 IOPS to its PVC based solely on QoS class?
 
-**Gợi ý đáp án:** Không. QoS class Kubernetes không bảo đảm storage IOPS; cần performance tier/QoS từ storage backend và monitoring.
+**Suggested answer:** No. Kubernetes QoS classes do not guarantee storage IOPS; you need storage backend performance tiers/QoS and monitoring.
 
-### Bài tập 6 — PVC capacity và latency
+### Exercise 6 — PVC Capacity vs. Latency
 
-PVC `20Gi` chỉ dùng 4Gi, nhưng read latency p99 lên 120ms. Có hợp lý không?
+A `20Gi` PVC uses only 4Gi, yet read p99 latency hits 120ms. Is that plausible?
 
-**Gợi ý đáp án:** Có. Capacity usage và I/O latency là đại lượng khác; backend IOPS/queue, network/storage topology và workload pattern có thể gây nghẽn.
+**Suggested answer:** Yes. Capacity usage and I/O latency are distinct; backend IOPS/queues, network/storage topology, and workload patterns can cause contention.
 
-### Bài tập 7 — Ephemeral storage
+### Exercise 7 — Ephemeral Storage
 
-Container có `ephemeral-storage: 1Gi` limit. Nó có thể ghi 100MiB/s trong một khoảng ngắn trước khi chạm 1Gi không?
+A container has an `ephemeral-storage: 1Gi` limit. Can it write at 100MiB/s briefly before reaching 1Gi?
 
-**Gợi ý đáp án:** Có thể. Storage limit không phải throughput cap; kubelet accounting/eviction có thời gian và điều kiện riêng.
+**Suggested answer:** Likely yes. A storage size limit is not a throughput cap; kubelet accounting and eviction follow separate intervals and conditions.
 
-### Bài tập 8 — Log rotation
+### Exercise 8 — Log Rotation
 
-Platform cấu hình container log rotation 10MiB/file. Job tiếp tục ghi 100MiB/min. Node disk I/O sẽ tự giảm xuống 10MiB/min không?
+Platform configures 10MiB/file container log rotation. A Job keeps writing 100MiB/min. Will node disk I/O automatically drop to 10MiB/min?
 
-**Gợi ý đáp án:** Không. Rotation giới hạn vòng đời/kích thước files, không giảm tốc độ ghi ở nguồn. Cần điều chỉnh log level/sampling/agent ingest budget.
+**Suggested answer:** No. Rotation caps file retention/size, not source write rates. Adjust log level, sampling, and agent ingest budgets.
 
-### Bài tập 9 — NetworkPolicy
+### Exercise 9 — NetworkPolicy
 
-NetworkPolicy chỉ cho Pod frontend gọi Service backend TCP/8080. Có bảo đảm frontend chỉ gửi 100 req/s không?
+A NetworkPolicy allows only frontend Pods to call backend Service TCP/8080. Does that guarantee frontend sends at most 100 req/s?
 
-**Gợi ý đáp án:** Không. NetworkPolicy chủ yếu quyết định reachability/ports; rate limit cần gateway/mesh/app/proxy/backend nếu hỗ trợ.
+**Suggested answer:** No. NetworkPolicy governs reachability/ports; rate limiting requires gateway/mesh/app/proxy/backend controls if supported.
 
-### Bài tập 10 — Default deny không phải sửa mọi lỗi
+### Exercise 10 — Default-Deny Does Not Fix Everything
 
-Tenant B timeouts tới DNS sau khi default-deny egress được áp. Có nên tăng CPU quota cho B không?
+Tenant B hits DNS timeouts right after default-deny egress is applied. Should you raise B's CPU quota?
 
-**Gợi ý đáp án:** Trước hết kiểm tra allow rules DNS/NodeLocal DNSCache, CNI, endpoint, policy; tăng CPU quota không tạo network connectivity.
+**Suggested answer:** First check DNS/NodeLocal DNSCache allow rules, CNI, endpoints, and policies; raising CPU quota does not restore network connectivity.
 
-### Bài tập 11 — DNS noisy neighbor
+### Exercise 11 — DNS Noisy Neighbor
 
-Tenant A lookup DNS mới cho từng HTTP request, CoreDNS latency tăng và tenant B gặp SERVFAIL. Hãy nêu ba cách giảm tác động.
+Tenant A runs a fresh DNS lookup per HTTP request, CoreDNS latency spikes, and Tenant B sees SERVFAILs. Name three mitigations.
 
-**Gợi ý đáp án:** Connection reuse/DNS cache với TTL phù hợp, backoff/retry budget, quan sát CoreDNS/NodeLocal DNSCache, platform capacity hoặc tách workload tùy case.
+**Suggested answer:** Connection reuse / TTL-respecting DNS caching, backoff/retry budgets, CoreDNS/NodeLocal DNSCache telemetry, platform scaling, or workload isolation where appropriate.
 
-### Bài tập 12 — API list storm
+### Exercise 12 — API List Storm
 
-Controller A có `list pods` toàn cluster và gọi API mỗi 100ms. Quota `pods: 10` trong namespace A có giới hạn được API QPS của controller không?
+Controller A holds cluster-wide `list pods` permission and polls every 100ms. Does `pods: 10` in namespace A limit the controller's API QPS?
 
-**Gợi ý đáp án:** Không. Quota Pods hạn chế object count, không rate API LIST. Cần informers/watch đúng scope, client-side backoff và platform APF/capacity.
+**Suggested answer:** No. Pod quota caps object count, not API LIST rate. Use scoped informers/watches, client backoff, and platform APF/capacity controls.
 
-### Bài tập 13 — API Priority and Fairness
+### Exercise 13 — API Priority and Fairness
 
-APF có hạn chế DB connections giữa tenant A và B không?
+Does APF cap DB connections between Tenants A and B?
 
-**Gợi ý đáp án:** Không. APF điều tiết requests Kubernetes API server, không phải traffic Postgres. DB cần limits/pools/backend controls riêng.
+**Suggested answer:** No. APF regulates Kubernetes API server requests, not Postgres traffic. DBs need their own limits, pools, and backend controls.
 
-### Bài tập 14 — Quota object count và churn
+### Exercise 14 — Object-Count Quotas and Churn
 
-Namespace luôn chỉ có 20 ConfigMaps nhưng Job tạo/xóa lại 20 ConfigMaps hàng nghìn lần mỗi giờ. Quota `configmaps: 30` có thể vẫn xanh không?
+A namespace always holds 20 ConfigMaps, yet a Job creates and deletes 20 ConfigMaps thousands of times an hour. Can `configmaps: 30` stay green?
 
-**Gợi ý đáp án:** Có. Đếm objects hiện hữu khác write QPS/churn; API server/etcd/admission/audit vẫn chịu tải.
+**Suggested answer:** Yes. Counting concurrent existing objects differs from write QPS/churn; the API server, etcd, admission, and audit logs still carry the load.
 
-### Bài tập 15 — Admission webhook trở thành bottleneck
+### Exercise 15 — Admission Webhook Bottleneck
 
-Tenant A tạo hàng nghìn Pods, webhook validation chậm, nhóm B rollout trễ. Cần kiểm tra tầng nào?
+Tenant A spawns thousands of Pods, slowing a validating webhook and delaying Team B's rollout. Which layer should you inspect?
 
-**Gợi ý đáp án:** Webhook Service health/latency/timeout/match scope, API requests, event rates, client backoff và batching. Không quy ngay CPU quota của B.
+**Suggested answer:** Webhook Service health/latency/timeouts/match scope, API requests, event rates, client backoff, and batching—not B's CPU quota right away.
 
-### Bài tập 16 — Metrics cardinality
+### Exercise 16 — Metrics Cardinality
 
-App tạo metric với label `request_id` luôn unique. Điều gì xảy ra nếu có 100.000 requests với 100.000 giá trị khác nhau?
+An app emits a metric with a unique `request_id` label. What happens across 100,000 requests with 100,000 distinct values?
 
-**Gợi ý đáp án:** Có thể tạo ít nhất 100.000 series/label combinations cho metric đó (tùy labels khác), gây memory/ingest/query costs cao. Dùng route/method/status labels thấp cardinality, để request_id trong traces/logs phù hợp.
+**Suggested answer:** It creates at least 100,000 series/label combinations for that metric (depending on other labels), driving up memory, ingest, and query cost. Keep low-cardinality route/method/status labels on metrics and put `request_id` in authorized traces/logs.
 
-### Bài tập 17 — Log quota monitoring-only
+### Exercise 17 — Monitor-Only Log Quota
 
-Tài liệu tenant ghi budget log 500MiB/ngày nhưng backend không có ingestion limit và không cảnh báo. Có phải hard quota đã enforce không?
+A tenant doc lists a 500MiB/day log budget, yet the backend has no ingestion limit or alerting. Is a hard quota enforced?
 
-**Gợi ý đáp án:** Không. Đây chỉ là ngân sách trên giấy. Cần collector/backend enforcement và evidence hoặc ghi rõ monitor-only.
+**Suggested answer:** No. That is only a budget on paper. Enforce via collector/backend with evidence, or label it monitor-only.
 
-### Bài tập 18 — NodeSelector và toleration
+### Exercise 18 — NodeSelector and Toleration
 
-Pod có toleration `dedicated=batch:NoSchedule` nhưng không có nodeSelector. Nó có chắc chạy ở nodepool batch không?
+A Pod has toleration `dedicated=batch:NoSchedule` without a `nodeSelector`. Will it definitely run on the batch nodepool?
 
-**Gợi ý đáp án:** Không. Toleration cho phép Pod được xét trên tainted nodes, không buộc placement; cần required node affinity/nodeSelector, kiểm soát admission.
+**Suggested answer:** No. A toleration permits scheduling onto tainted nodes without forcing it; add required node affinity/`nodeSelector` and protect via admission.
 
-### Bài tập 19 — Nodepool không tách storage
+### Exercise 19 — Nodepool Does Not Separate Storage
 
-Tenant A và B ở nodepools khác nhau nhưng hai PVC ở cùng storage backend. B còn bị ảnh hưởng IOPS của A không?
+Tenants A and B run in separate nodepools yet their PVCs share one storage backend. Can B still suffer from A's IOPS?
 
-**Gợi ý đáp án:** Có thể. Nodepool giảm contention node-local, không thay backend IOPS. Cần storage pool/tiers/QoS hoặc concurrency budgets.
+**Suggested answer:** Yes. Nodepools reduce node-local contention without changing backend IOPS. Use separate storage pools/tiers/QoS or concurrency budgets.
 
-### Bài tập 20 — PDB và node disk pressure
+### Exercise 20 — PDB and Node Disk Pressure
 
-Pod B có PodDisruptionBudget `minAvailable: 2`, node bị disk pressure và Pod bị eviction. PDB có bảo đảm eviction không xảy ra không?
+Pod B has PodDisruptionBudget `minAvailable: 2`; its node hits disk pressure and evicts the Pod. Does PDB guarantee eviction cannot happen?
 
-**Gợi ý đáp án:** Không. PDB điều tiết voluntary disruptions như drain; không chặn mọi eviction do node resource pressure/hardware failures.
+**Suggested answer:** No. PDB regulates voluntary disruptions like drains; it does not stop evictions from node resource pressure or hardware failures.
 
-### Bài tập 21 — PriorityClass và công bằng
+### Exercise 21 — PriorityClass and Fairness
 
-Tenant A batch Job đặt PriorityClass rất cao, Pod B bị preempt khi thiếu CPU. Đây có phải cách “phân chia công bằng” mặc định không?
+Tenant A's batch Job sets a very high PriorityClass, preempting Pod B when CPU runs tight. Is that default “fair sharing”?
 
-**Gợi ý đáp án:** Không. Priority/preemption có thể ưu tiên workload quan trọng nhưng dễ làm tenant khác mất SLO nếu lạm dụng. Cần policy ai dùng PriorityClass nào, nodepool/headroom và batch scheduling.
+**Suggested answer:** No. Priority/preemption favors critical workloads yet degrades other teams' SLOs if abused. Govern PriorityClass permissions, nodepool headroom, and batch scheduling.
 
-### Bài tập 22 — DB pool và HPA
+### Exercise 22 — DB Pool and HPA
 
-HPA maxReplicas=12, mỗi Pod mở tối đa 25 DB connections, ngân sách tenant tại DB là 200. Có vi phạm ngân sách tiềm tàng không?
+HPA `maxReplicas=12`, each Pod opens up to 25 DB connections, and the tenant's DB budget is 200. Is there a potential budget breach?
 
-**Gợi ý đáp án:** Có. `12×25=300>200`; phải giảm per-Pod pool/concurrency, max replicas hoặc dùng pooler/tenant budget đã test. 300 là trần theo cấu hình giả định, không phải số connections chắc đang mở.
+**Suggested answer:** Yes. `12×25=300>200`; reduce per-Pod pool/concurrency, lower max replicas, or add a tested pooler/tenant budget. 300 is the configured ceiling, not necessarily live open connections.
 
-### Bài tập 23 — RPS và concurrency
+### Exercise 23 — RPS vs. Concurrency
 
-Gateway giới hạn 100 RPS nhưng mỗi request giữ một DB connection 10 giây. Có thể có khoảng bao nhiêu requests in-flight ở trạng thái ổn định nếu đạt 100 RPS?
+A gateway limits 100 RPS, yet each request holds a DB connection for 10 seconds. Roughly how many requests can be in-flight at steady state at 100 RPS?
 
-**Gợi ý đáp án:** Theo Little's Law, `L≈100×10=1000` requests in-flight. Vì vậy giới hạn RPS **không thay** concurrency budget; cần limit in-flight/queue và timeout.
+**Suggested answer:** By Little's Law, `L ≈ 100 × 10 = 1000` in-flight requests. Thus RPS limits **do not replace** concurrency budgets; add in-flight/queue caps and timeouts.
 
-### Bài tập 24 — Retry storm
+### Exercise 24 — Retry Storm
 
-External API trả 429, controller A retry tức thì không backoff. Tenant B cũng dùng API key đó bị lỗi. Cần sửa gì?
+An external API returns `429`, and controller A retries immediately without backoff. Tenant B sharing that API key fails too. What needs fixing?
 
-**Gợi ý đáp án:** Retry có backoff+jitter, tôn trọng Retry-After khi có, shared/per-tenant budget, circuit breaker và identities riêng nếu hỗ trợ.
+**Suggested answer:** Retries with backoff + jitter, honoring `Retry-After`, shared/per-tenant budgets, circuit breakers, and separate identities where supported.
 
-### Bài tập 25 — Shared cloud identity
+### Exercise 25 — Shared Cloud Identity
 
-Hai namespaces có ServiceAccounts Kubernetes khác nhau nhưng cùng map tới một cloud IAM role/API key. Nhà cung cấp throttles theo IAM identity. Có độc lập quota không?
+Two namespaces use different Kubernetes ServiceAccounts yet map to one cloud IAM role/API key. The provider throttles by IAM identity. Are quotas independent?
 
-**Gợi ý đáp án:** Không chắc; provider có thể coi là cùng một consumer. Cần distinct backend identity/quota attribution nếu cần isolation thực.
+**Suggested answer:** Unlikely; the provider may treat them as one consumer. Separate backend identities/quota attribution when true isolation is required.
 
-### Bài tập 26 — Registry pull spike
+### Exercise 26 — Registry Pull Spike
 
-Một nhóm tạo 200 Pods cùng lúc cần image 1Gi, registry bị throttled. Nhóm khác có image pull chậm. CPU/memory quota đã đạt mục tiêu bảo vệ registry chưa?
+One team creates 200 Pods simultaneously pulling a 1Gi image, throttling the registry. Other teams see slow image pulls. Did CPU/memory quotas protect the registry?
 
-**Gợi ý đáp án:** Không. Cần rollout waves, limit concurrent Pod creates, image optimization/cache/mirrors, registry/network capacity và identity-aware pull budgets.
+**Suggested answer:** No. Use rollout waves, concurrent Pod-creation caps, image optimization/caches/mirrors, registry/network capacity, and identity-aware pull budgets.
 
-### Bài tập 27 — CronJob ConcurrencyPolicy
+### Exercise 27 — CronJob `concurrencyPolicy`
 
-Hai CronJobs cùng namespace, mỗi Job giới hạn `concurrencyPolicy: Forbid`. Có phải chỉ một Job trong cả namespace được chạy đồng thời không?
+Two CronJobs in the same namespace each set `concurrencyPolicy: Forbid`. Can at most one Job run in the entire namespace at once?
 
-**Gợi ý đáp án:** Không. Forbid điều tiết jobs thuộc từng CronJob, không tạo global namespace concurrency quota. Cần batch queue/tenant quotas/scheduler ngoài.
+**Suggested answer:** No. `Forbid` governs Jobs belonging to each individual CronJob, not a namespace-wide concurrency quota. Use batch queues, tenant quotas, or external schedulers.
 
-### Bài tập 28 — Node autoscaling
+### Exercise 28 — Node Autoscaling
 
-HPA desired từ 4 lên 20, 16 Pods Pending. Node autoscaler đang cấp node. Có chắc DB và observability backends chịu được 20 Pods không?
+HPA desired jumps from 4 to 20, leaving 16 Pods Pending. The node autoscaler provisions nodes. Are DB and observability backends guaranteed to handle 20 Pods?
 
-**Gợi ý đáp án:** Không. Node capacity khác downstream capacity. Phải tính DB pools, log ingest, DNS, registry, request/concurrency budgets và SLO.
+**Suggested answer:** No. Node capacity differs from downstream capacity. Size DB pools, log ingest, DNS, registry, request/concurrency budgets, and SLOs.
 
-### Bài tập 29 — Tenant budget xuyên namespaces
+### Exercise 29 — Cross-Namespace Tenant Budgets
 
-Team A có ba namespaces, mỗi namespace quota requests.cpu=4 CPU. Team A có trần tổng 4 CPU không?
+Team A owns three namespaces, each with `requests.cpu=4` CPU quota. Is Team A's aggregate ceiling 4 CPU?
 
-**Gợi ý đáp án:** Không. Tổng khả năng request có thể tới 12 CPU theo những quota độc lập này, tùy other constraints. Muốn tổng team budget cần governance/hierarchical quota/cơ chế tổng hợp.
+**Suggested answer:** No. Combined request potential reaches 12 CPU across independent quotas, subject to other constraints. Enforcing a team-wide ceiling requires governance, hierarchical quotas, or aggregation.
 
-### Bài tập 30 — Cách ly RBAC và storage
+### Exercise 30 — RBAC Isolation vs. Storage
 
-Tenant A có namespace riêng và RBAC không đọc được Pod B, nhưng cả hai dùng một NFS server. A có thể làm B chậm khi phát nhiều metadata operations không?
+Tenant A has its own namespace and RBAC blocking reads of B's Pods, yet both share an NFS server. Can A slow down B via heavy metadata operations?
 
-**Gợi ý đáp án:** Có. API RBAC không cách ly hiệu năng NFS. Cần server quotas/performance tiers, fair-share I/O hoặc tách shares/pools.
+**Suggested answer:** Yes. API RBAC does not isolate NFS performance. Use server quotas/performance tiers, I/O fair-sharing, or separate shares/pools.
 
-### Bài tập 31 — NetworkPolicy và security
+### Exercise 31 — NetworkPolicy and Security
 
-Nodepool batch có taint, nhưng người dùng được tự set toleration/nodeSelector và chạy privileged Pods. Nodepool đó đã là strong tenancy boundary chưa?
+A batch nodepool has a taint, yet users can set tolerations/`nodeSelector`s themselves and run privileged Pods. Is that nodepool a strong tenancy boundary?
 
-**Gợi ý đáp án:** Chưa. Cần admission hạn chế placement, RBAC, Pod Security, kiểm soát ServiceAccount/host access và có thể cluster riêng với tenants không tin cậy.
+**Suggested answer:** Not yet. Admission must restrict placement alongside RBAC, Pod Security, ServiceAccount/host-access controls, and potentially dedicated clusters for untrusted tenants.
 
-### Bài tập 32 — Noisy neighbor và lỗi mạng
+### Exercise 32 — Noisy Neighbor vs. Network Error
 
-Pod B DNS lookup timeout ngay sau khi NetworkPolicy thay đổi; CoreDNS QPS vẫn bình thường. Nên nghi nguyên nhân gì trước?
+Pod B DNS lookups time out right after a NetworkPolicy change while CoreDNS QPS looks normal. What should you suspect first?
 
-**Gợi ý đáp án:** Policy egress/DNS reachability, NodeLocal DNSCache addresses, CNI enforcement, không mặc định DNS saturation. Xem policy changes và network telemetry.
+**Suggested answer:** Egress policy / DNS reachability, NodeLocal DNSCache addresses, or CNI enforcement—not DNS saturation. Inspect recent policy changes and network telemetry.
 
-### Bài tập 33 — Policy bypass qua label
+### Exercise 33 — Label-Based Policy Bypass
 
-Gateway rate limiter lấy tenant từ header `X-Team` do client tự ghi. Vì sao nguy hiểm?
+A gateway rate limiter reads tenant identity from a client-supplied `X-Team` header. Why is this dangerous?
 
-**Gợi ý đáp án:** Client có thể mạo danh nhóm khác để vượt budget. Quota key phải gắn với authenticated identity/verified claim, không chỉ header không tin cậy.
+**Suggested answer:** Clients can impersonate another team to bypass budgets. Quota keys must derive from authenticated identities or verified claims, never untrusted headers.
 
-### Bài tập 34 — Admission quota mà Pod vẫn chậm
+### Exercise 34 — Admission Quota Passing Yet Pod Slow
 
-Pod A có ResourceQuota trong quota, Pod B vẫn chậm. Có nên tăng ResourceQuota của B làm bước đầu?
+Pod A's ResourceQuota is within limits, yet Pod B is slow. Should raising B's ResourceQuota be your first move?
 
-**Gợi ý đáp án:** Không nếu chưa có bằng chứng quota đang chặn Pod/resource. Cần điều tra shared network/storage/API/backends, app bottleneck và SLO.
+**Suggested answer:** Not without evidence that quota is blocking B's Pods/resources. Investigate shared network, storage, API, backends, app bottlenecks, and SLOs.
 
-### Bài tập 35 — APF sửa sai
+### Exercise 35 — Misconfigured APF
 
-Một operator A tạo request storm, admin nâng APF priority của toàn bộ group A lên mức cao nhất. Có thể làm nhóm B tệ hơn không?
+An operator in A causes a request storm, so an admin elevates all of Group A to the highest APF priority. Can that worsen Team B's experience?
 
-**Gợi ý đáp án:** Có. APF tuning không đúng có thể làm nhóm khác và cluster-critical traffic chậm. Ưu tiên sửa client polling/backoff/scope, platform APF review có monitoring.
+**Suggested answer:** Yes. Improper APF tuning can starve other teams and cluster-critical traffic. Fix client polling/backoff/scope first, and review platform APF changes with monitoring.
 
-### Bài tập 36 — Log drop và trạng thái hệ thống
+### Exercise 36 — Log Drops and System Health
 
-Sau khi bật ingest rate limit cho team A, backend hết nghẽn nhưng security audit logs của A bị drop. Có thể coi mitigation hoàn chỉnh không?
+After enabling an ingest rate limit on Team A, backend congestion clears yet A's security audit logs are dropped. Is the mitigation complete?
 
-**Gợi ý đáp án:** Chưa. Cần bảo vệ đường audit quan trọng, phân loại telemetry theo mức cần thiết, alert dropped data, retention/priority và chi phí phù hợp.
+**Suggested answer:** No. Protect critical audit streams, classify telemetry by criticality, alert on drops, and tune retention/priority and costs appropriately.
 
-### Bài tập 37 — Tính suy giảm latency
+### Exercise 37 — Calculating Latency Degradation
 
-Tenant B p99 baseline 120ms, khi A batch chạy tăng lên 300ms. Tỷ lệ tăng là bao nhiêu?
+Tenant B baseline p99 is 120ms; during A's batch run it climbs to 300ms. What is the percentage increase?
 
-**Gợi ý đáp án:** `(300−120)/120×100%=150%`. Kết quả chỉ thể hiện suy giảm trong cửa sổ đo; chưa chứng minh A gây ra, cần đối chiếu backend/tải đầu vào.
+**Suggested answer:** `(300 − 120) / 120 × 100% = 150%`. This quantifies degradation in the window; it does not by itself prove A caused it without backend and input-load correlation.
 
-### Bài tập 38 — Chọn tầng bảo vệ
+### Exercise 38 — Choosing the Protection Layer
 
-Một Service API dùng chung bị bão hòa do tenant A gửi quá nhiều HTTP requests qua gateway. Hãy chọn hai controls khác NetworkPolicy.
+A shared API Service is saturated by Tenant A flooding HTTP requests through a gateway. Name two controls other than NetworkPolicy.
 
-**Gợi ý đáp án:** Per-tenant gateway rate limit và max concurrency/queue backpressure; bảo vệ bằng authenticated tenant identity, retry budget và app/backend capacity. NetworkPolicy không tự giới hạn RPS.
+**Suggested answer:** Per-tenant gateway rate limits and max concurrency/queue backpressure, keyed by authenticated tenant identity with retry budgets and app/backend capacity controls. NetworkPolicy does not cap RPS.
 
-### Bài tập 39 — Ưu tiên theo SLO
+### Exercise 39 — SLO-Based Prioritization
 
-Analytics A cần hoàn thành batch trong 2 giờ, Payments B yêu cầu p99 dưới 250ms. Shared storage backend không đáp ứng hai workload đồng thời. Nên làm gì?
+Analytics A must finish a batch in 2 hours; Payments B requires p99 under 250ms. The shared storage backend cannot serve both concurrently. What should you do?
 
-**Gợi ý đáp án:** Đánh giá batch windows/rate cap hoặc storage tier/pool riêng, reserved IOPS cho B, cost/SLO tradeoffs và approval hai owners. Không tự preempt hoặc xóa A Pods nếu thiếu evidence.
+**Suggested answer:** Evaluate batch windows/rate caps or separate storage tiers/pools, reserved IOPS for B, cost/SLO trade-offs, and dual-owner approvals. Never preempt or delete A's Pods without evidence.
 
-### Bài tập 40 — Tình huống tổng hợp
+### Exercise 40 — Synthesis Scenario
 
-Namespace A có CPU/memory/PVC quotas; CronJob tăng log/metrics cardinality; HPA ở namespace B tăng replicas nhưng app B vẫn timeout vì DB pool và metrics backend đều nghẽn. Hãy đề xuất chuỗi xử lý.
+Namespace A has CPU/memory/PVC quotas; a CronJob spikes log/metrics cardinality; HPA in namespace B scales out yet B still times out because both the DB pool and metrics backend are saturated. Propose a remediation sequence.
 
-**Gợi ý đáp án:** Xác nhận B SLO và dependency latency; phân tách log ingest/cardinality, DB connection waits, gateway retry; đối chiếu A CronJob changes và backend identity; giảm nguồn log/cardinality và batch concurrency theo owner; áp ingest budgets và DB pool/concurrency caps; cân đối HPA max; xác minh B phục hồi, A còn đạt deadline; cập nhật tenant budget/GitOps/alerts và postmortem. Không chỉ tăng ResourceQuota hoặc node count.
+**Suggested answer:** Verify B's SLOs and dependency latencies; isolate log ingest/cardinality, DB connection waits, and gateway retries; correlate A's CronJob changes and backend identities; curb log/cardinality emissions and batch concurrency with A's owner; enforce ingest budgets and DB pool/concurrency caps; align HPA max; verify B recovers and A meets its deadline; update tenant budgets/GitOps/alerts and complete a postmortem. Do not merely raise ResourceQuotas or node counts.
 
-## 18. Bảng quyết định nhanh: tài nguyên nghẽn → control → bằng chứng
+## 18. Quick Decision Table: Bottleneck → Control → Evidence
 
-| Dấu hiệu | Quota CPU/mem có đủ? | Control cần xem | Bằng chứng đáng tin |
+| Symptom | Is CPU/Mem Quota Enough? | Control to Inspect | Reliable Evidence |
 | --- | --- | --- | --- |
-| Pod bị `exceeded quota pods` | **Không**; đây là quota object | ResourceQuota/LimitRange, Pod counts, HPA/rollout surge | Quota used/hard, Events |
-| CPU throttling ở tenant A | Có thể cần chỉnh compute | Requests/limits, capacity, QoS | cgroup CPU throttling, latency |
-| Node disk pressure/ephemeral writes | **Không** | Ephemeral requests/limits, log rate, node capacity | Disk write latency, filesystem pressure, evictions |
-| PVC còn dung lượng nhưng p99 chậm | **Không** | Storage performance tier/QoS, IOPS budget | Volume/backend latency, queue depth |
-| Egress bandwidth/NAT đầy | **Không** | Egress shaping, per-tenant budgets, connection reuse | NIC/NAT drops, bytes, connection metrics |
-| Ingress 429 và DB còn khỏe | Không trực tiếp | API gateway rate/connection limits | Gateway reject/budget counters |
-| API server 429/chậm | Không trực tiếp | APF, controller client backoff, API capacity | APF queues, request duration, client identity |
-| CoreDNS SERVFAIL cao | Không trực tiếp | DNS caching/backoff, CoreDNS capacity | DNS QPS/servfail/cache hit |
-| Log backend ingestion throttled | Không trực tiếp | Collector budgets, sampling, log levels | Dropped/accepted bytes, lag |
-| Metrics backend OOM/queries chậm | Không trực tiếp | Series cardinality/query limits | Active series, query concurrency |
-| DB connection pool đầy | **Không** | Per-tenant pool/concurrency, DB limits | Active/wait/timeout counts |
-| Queue broker throughput bão hòa | **Không** | Broker quotas, producer rate, batching | Lag, producer throttling, disk throughput |
-| Pods Ready tăng mà SLO vẫn xấu | Không nhất thiết | Downstream saturation, gateway routing, retry storms | Tracing, p99, DB/storage/network metrics |
-| Batch ảnh hưởng nhóm khác trên cùng node | Một phần | Nodepool, scheduling, I/O/network controls | Co-location và resource pressure metrics |
-| Batch ảnh hưởng qua shared DB dù tách node | **Không** | Backend tenant quotas/tách backend | DB query/connection metrics theo identity |
+| Pod hits `exceeded quota pods` | **No**; object quota | ResourceQuota/LimitRange, Pod counts, HPA/rollout surge | Quota `used/hard`, Events |
+| CPU throttling in Tenant A | Compute adjustment may help | Requests/limits, capacity, QoS | cgroup CPU throttling, latency |
+| Node disk pressure / ephemeral writes | **No** | Ephemeral requests/limits, log rate, node capacity | Disk write latency, filesystem pressure, evictions |
+| PVC has free space yet p99 slow | **No** | Storage performance tier/QoS, IOPS budget | Volume/backend latency, queue depth |
+| Egress bandwidth/NAT saturated | **No** | Egress shaping, per-tenant budgets, connection reuse | NIC/NAT drops, bytes, connection metrics |
+| Ingress `429` while DB is healthy | Not directly | API gateway rate/connection limits | Gateway reject/budget counters |
+| API server `429`/slow | Not directly | APF, controller client backoff, API capacity | APF queues, request duration, client identity |
+| High CoreDNS SERVFAILs | Not directly | DNS caching/backoff, CoreDNS capacity | DNS QPS/SERVFAIL/cache hits |
+| Log backend ingestion throttled | Not directly | Collector budgets, sampling, log levels | Dropped/accepted bytes, lag |
+| Metrics backend OOM / slow queries | Not directly | Series cardinality / query limits | Active series, query concurrency |
+| DB connection pool exhausted | **No** | Per-tenant pools/concurrency, DB limits | Active/wait/timeout counts |
+| Queue broker throughput saturated | **No** | Broker quotas, producer rates, batching | Lag, producer throttling, disk throughput |
+| Ready Pods rise while SLO stays bad | Not necessarily | Downstream saturation, gateway routing, retry storms | Tracing, p99, DB/storage/network metrics |
+| Batch hurts another team on same node | Partially | Nodepool, scheduling, I/O/network controls | Co-location and resource-pressure metrics |
+| Batch hurts via shared DB despite separate nodes | **No** | Backend tenant quotas / split backends | Per-identity DB query/connection metrics |
 
-**Bảng này để chọn hướng điều tra**, không phải luật kết luận chỉ từ một triệu chứng. Ví dụ `429` có thể đến từ API server, gateway hoặc external API; phải phân biệt response source bằng logs/headers/tracing được phép và không in credentials.
+**Use this table to steer investigation**, not as an automatic diagnosis from one symptom. For instance, `429` can come from the API server, gateway, or an external API; verify the response source via authorized logs/headers/traces without printing credentials.
 
-### 18.1. Thứ tự ưu tiên của các biện pháp
+### 18.1. Priority Order of Mitigations
 
-Nếu cùng lúc có thiếu compute và external bottleneck:
+When compute shortages and external bottlenecks occur together:
 
-1. **Bảo vệ tính toàn vẹn và an toàn:** không để một tenant vượt namespace/RBAC/Pod Security.
-2. **Bảo vệ SLO quan trọng:** đặt backpressure/rate limits cho shared backend theo ngân sách.
-3. **Điều chỉnh nguồn phát tải:** batch concurrency, log/metrics emission, retries.
-4. **Cấp capacity đúng tầng:** tăng DB IOPS hay gateway throughput khi đã đo, không thêm CPU node nếu nghẽn DB.
-5. **Phân tách dài hạn:** nodepools/storage pools/backend instances/cluster riêng khi cần.
-6. **Governance:** quota source-of-truth, identity attribution, alerts và exception expiration.
+1. **Protect integrity and security:** prevent tenants from bypassing namespaces, RBAC, or Pod Security.
+2. **Protect critical SLOs:** enforce budgeted backpressure/rate limits on shared backends.
+3. **Throttle load at the source:** batch concurrency, log/metrics emission, retries.
+4. **Add capacity at the right layer:** raise DB IOPS or gateway throughput once measured—do not add compute nodes for a DB bottleneck.
+5. **Long-term separation:** dedicated nodepools, storage pools, backend instances, or clusters where justified.
+6. **Governance:** budget source of truth, identity attribution, alerts, and expiring exceptions.
 
-Không nên chọn “thêm node” là phương án đầu tiên trong mọi sự cố Kubernetes.
+“Add nodes” should never be the reflex response to every Kubernetes incident.
 
-### 18.2. Chọn namespace, nodepool hay cluster riêng?
+### 18.2. Namespace, Nodepool, or Dedicated Cluster?
 
-| Câu hỏi | Nếu câu trả lời là Có | Gợi ý |
+| Question | If Yes | Suggestion |
 | --- | --- | --- |
-| Chỉ cần team ownership/API separation? | Có | Namespace + RBAC/quota/policies |
-| Workload dùng I/O/network node quá khác nhau? | Có | Nodepool/placement riêng có admission bảo vệ |
-| Cần cách ly control plane/API server? | Có | Cân nhắc cluster riêng |
-| Cần dữ liệu/identity isolation nghiêm ngặt? | Có | Cluster/credentials/backend riêng theo threat model |
-| Có shared DB/storage bottleneck không? | Có | Backend tiers/QoS hoặc instance/pool riêng |
-| Cần giảm chi phí với batch linh hoạt? | Có | Batch windows, priority fairness, rate/queue budgets |
+| Need only team ownership / API separation? | Yes | Namespace + RBAC/quotas/policies |
+| Workloads have vastly different node I/O or network profiles? | Yes | Dedicated nodepool/placement protected by admission |
+| Need control-plane / API server isolation? | Yes | Evaluate a dedicated cluster |
+| Need strict data / identity isolation? | Yes | Dedicated cluster/credentials/backends per threat model |
+| Shared DB/storage bottleneck? | Yes | Backend tiers/QoS or dedicated instances/pools |
+| Need cost reduction with flexible batch? | Yes | Batch windows, priority fairness, rate/queue budgets |
 
-**Tách cluster không tự tách database cloud hoặc egress API quota**. Hãy vẽ đường phụ thuộc trước khi quyết định đầu tư.
+**Splitting clusters does not automatically split cloud databases or egress API quotas.** Map every dependency before investing.
 
-## 19. Checklist vận hành nhiều nhóm dùng cluster chung
+## 19. Multi-Team Shared-Cluster Operations Checklist
 
-### 19.1. Kiểm kê trước onboarding tenant
+### 19.1. Pre-Onboarding Tenant Inventory
 
-- [ ] Có owner của tenant, namespaces, service accounts và backends.
-- [ ] Xác định workload profile: interactive, batch, stateful, latency-critical, platform agents.
-- [ ] Xác định SLO/criticality và peak traffic/concurrency đã biết.
-- [ ] Có ResourceQuota CPU/memory/object counts phù hợp node capacity.
-- [ ] Có LimitRange defaults/min/max phù hợp workloads/sidecars.
-- [ ] Có quota PVC/dung lượng/StorageClass nếu cần và hiểu rõ **không giới hạn IOPS**.
-- [ ] Có quản lý ephemeral storage/logging để tránh disk pressure.
-- [ ] Có danh sách shared dependencies: DNS, API server, Ingress/Gateway, storage, DB, cache, queue, object storage, registry, observability.
-- [ ] Có contact escalation cho platform/network/storage/DB/observability owners.
-- [ ] Không gán cluster-admin cho tenant để tự sửa quota hoặc node placement.
+- [ ] Documented owner for tenant, namespaces, ServiceAccounts, and backends.
+- [ ] Identified workload profile: interactive, batch, stateful, latency-critical, platform agents.
+- [ ] Defined SLO/criticality and known peak traffic/concurrency.
+- [ ] ResourceQuota CPU/memory/object counts aligned with node capacity.
+- [ ] LimitRange defaults/min/max aligned with workloads and sidecars.
+- [ ] PVC/capacity/StorageClass quotas where needed, with explicit awareness that **they do not cap IOPS**.
+- [ ] Managed ephemeral storage/logging to prevent disk pressure.
+- [ ] Listed shared dependencies: DNS, API server, Ingress/Gateway, storage, DB, cache, queue, object storage, registry, observability.
+- [ ] Escalation contacts for platform, network, storage, DB, and observability owners.
+- [ ] Tenants are never given `cluster-admin` to edit quotas or node placement.
 
-### 19.2. Kiểm soát compute và scheduler
+### 19.2. Compute and Scheduler Controls
 
-- [ ] CPU/memory requests và limits dựa profiling/capacity, không dùng giá trị quá nhỏ để “vượt” scheduler.
-- [ ] HPA maxReplicas phù hợp quota, rollout surge và downstream capacity.
-- [ ] Pod count quota không chặn recovery/rolling update dự kiến.
-- [ ] Jobs/CronJobs có concurrency/retry/backoff chính sách phù hợp.
-- [ ] Nodepools có đủ capacity/headroom, topology HA và autoscaling budgets.
-- [ ] Workload I/O-heavy/latency-critical được tách placement khi có evidence.
-- [ ] Taints/tolerations/nodeSelector được bảo vệ bằng admission/RBAC, không do tenant tự chọn nodepool đặc quyền.
-- [ ] PriorityClasses không được tự đặt quá cao gây preemption cho nhóm khác.
-- [ ] PDB được dùng đúng cho voluntary disruption, không coi là bảo vệ mọi evictions.
-- [ ] Node disk/NIC/kubelet/CNI/CSI pressure có telemetry.
+- [ ] CPU/memory requests and limits grounded in profiling/capacity, never under-declared to “beat” the scheduler.
+- [ ] HPA `maxReplicas` aligned with quotas, rollout surge, and downstream capacity.
+- [ ] Pod-count quota leaves room for expected recovery and rolling updates.
+- [ ] Jobs/CronJobs use appropriate concurrency, retry, and backoff policies.
+- [ ] Nodepools maintain capacity/headroom, HA topology, and autoscaling budgets.
+- [ ] I/O-heavy and latency-critical workloads use separated placement when backed by evidence.
+- [ ] Taints/tolerations/`nodeSelector` protected via admission/RBAC so tenants cannot select privileged pools.
+- [ ] PriorityClasses cannot be self-elevated to preempt other teams.
+- [ ] PDBs configured properly for voluntary disruptions, without assuming protection from all evictions.
+- [ ] Telemetry covers node disk, NIC, kubelet, CNI, and CSI pressure.
 
-### 19.3. Kiểm soát network và DNS
+### 19.3. Network and DNS Controls
 
-- [ ] NetworkPolicy chỉ cho traffic cần thiết và CNI thực thi đúng.
-- [ ] Đã test default-deny + explicit DNS/API/DB allows trong staging.
-- [ ] Hiểu hostNetwork/NodeLocal DNSCache/CNI semantics và ngoại lệ.
-- [ ] Gateway rate limit dựa authenticated tenant identity, không header dễ giả mạo.
-- [ ] Có RPS, burst và max in-flight/concurrency khi phù hợp.
-- [ ] Egress budgets/bytes/connection churn được monitor hoặc enforce bằng CNI/cloud/gateway khi hỗ trợ.
-- [ ] Có retry budget/backoff+jitter, connection reuse và timeouts.
-- [ ] CoreDNS QPS/latency/servfail và NAT/conntrack metrics được theo dõi.
-- [ ] Không dùng NetworkPolicy như bằng chứng đã rate-limit.
+- [ ] NetworkPolicies permit only required traffic and CNI enforcement is verified.
+- [ ] Tested default-deny + explicit DNS/API/DB allows in staging.
+- [ ] Understood `hostNetwork`/NodeLocal DNSCache/CNI semantics and exceptions.
+- [ ] Gateway rate limits key off authenticated tenant identity, not spoofable headers.
+- [ ] Configured RPS, burst, and max in-flight/concurrency where suitable.
+- [ ] Egress budgets/bytes/connection churn monitored or enforced via CNI/cloud/gateway where supported.
+- [ ] Configured retry budgets, backoff + jitter, connection reuse, and timeouts.
+- [ ] CoreDNS QPS/latency/SERVFAIL and NAT/conntrack metrics monitored.
+- [ ] NetworkPolicy is never cited as proof of rate limiting.
 
-### 19.4. Kiểm soát storage và observability
+### 19.4. Storage and Observability Controls
 
-- [ ] PVC requests.storage quota theo nhu cầu, không giả định IOPS guarantee.
-- [ ] StorageClass/CSI/backend có performance tier phù hợp workload.
-- [ ] IOPS/throughput/latency/queue depth đo được per volume hoặc tenant.
-- [ ] Shared RWX/NFS metadata operations có capacity test và fairness strategy.
-- [ ] Ephemeral storage requests/limits được áp khi phù hợp, kubelet accounting hiểu rõ.
-- [ ] Container logs có rotation, volume control và nguồn log được sampling khi cần.
-- [ ] Log ingest/quota/dropped events theo tenant được giám sát.
-- [ ] Metrics labels có cardinality kiểm soát; tránh IDs ngẫu nhiên/URLs full path.
-- [ ] Tracing sampling và query concurrency được quản lý theo SLO/cost.
-- [ ] Dữ liệu log/traces/metrics có authn/authz/retention và bảo vệ PII/Secrets.
+- [ ] PVC `requests.storage` quotas sized to demand, without assuming IOPS guarantees.
+- [ ] StorageClass/CSI/backend provides workload-appropriate performance tiers.
+- [ ] IOPS/throughput/latency/queue depth measurable per volume or tenant.
+- [ ] Shared RWX/NFS metadata operations capacity-tested with fairness strategies.
+- [ ] Ephemeral-storage requests/limits applied where appropriate, with kubelet accounting understood.
+- [ ] Container logs have rotation, volume caps, and source sampling where needed.
+- [ ] Per-tenant log ingest/quota/dropped events monitored.
+- [ ] Metric label cardinality controlled; avoid random IDs and full URL paths.
+- [ ] Trace sampling and query concurrency managed per SLO/cost.
+- [ ] Logs/traces/metrics enforce authn/authz, retention, and PII/Secret scrubbing.
 
-### 19.5. Kiểm soát control plane và API
+### 19.5. Control-Plane and API Controls
 
-- [ ] Controllers dùng client libraries/backoff/informers đúng scope, không poll LIST liên tục.
-- [ ] API server/APF latency/queues/429 có telemetry.
-- [ ] API requests có attribution theo identity/user agent khi có thể.
-- [ ] ResourceQuota object counts áp cho CRDs/high-churn resources phù hợp.
-- [ ] Admission webhooks có HA, timeout/failurePolicy hợp lý và match scope đúng.
-- [ ] RBAC tránh list/watch toàn cluster không cần thiết.
-- [ ] Người dùng tenant không tự chỉnh APF, admission, Namespace labels/quotas trái policy.
-- [ ] GitOps/CRD controllers có reconcile rate/queue limits và tránh write-noop loops.
-- [ ] Khi API latency tăng, có runbook để phân biệt tenant storm với backend/control-plane failure.
+- [ ] Controllers use properly scoped client libraries, backoff, and informers rather than continuous LIST polling.
+- [ ] API server/APF latency, queues, and `429`s have telemetry.
+- [ ] API requests carry identity/user-agent attribution where possible.
+- [ ] Object-count ResourceQuotas cover relevant CRDs/high-churn resources.
+- [ ] Admission webhooks are HA with sound timeouts/`failurePolicy` and narrow match scopes.
+- [ ] RBAC avoids unnecessary cluster-wide list/watch.
+- [ ] Tenants cannot alter APF, admission, or policy Namespace labels/quotas.
+- [ ] GitOps/CRD controllers enforce reconcile rate/queue caps and avoid no-op write loops.
+- [ ] Runbook distinguishes tenant API storms from backend/control-plane failures when API latency spikes.
 
-### 19.6. Kiểm soát shared backends
+### 19.6. Shared Backend Controls
 
-- [ ] DB connection pools per app/tenant khớp HPA maxReplicas.
-- [ ] Có backend concurrency/lock/query budgets hoặc isolation tiers.
-- [ ] Queue/broker quotas/lag/retention được phân chia theo producer/consumer identities.
-- [ ] Object storage/API rate và egress costs theo cloud identity/tenant.
-- [ ] Container registry pull rate/capacity hỗ trợ rollout/spike hợp lý.
-- [ ] Gateway/external API quotas không dùng một credential chung nếu SLO cần độc lập.
-- [ ] Không để retries khuếch đại sự cố backend.
-- [ ] Có owner chịu trách nhiệm khi tenant vượt budget, không dựa duy nhất auto-delete Pods.
+- [ ] App/tenant DB connection pools align with HPA `maxReplicas`.
+- [ ] Backend concurrency/lock/query budgets or isolation tiers in place.
+- [ ] Queue/broker quotas/lag/retention partitioned by producer/consumer identities.
+- [ ] Object-storage API rates and egress costs tracked per cloud identity/tenant.
+- [ ] Container registry pull rates/capacity handle reasonable rollouts/spikes.
+- [ ] Gateway/external API quotas avoid single shared credentials when SLOs require independence.
+- [ ] Retries cannot amplify backend outages.
+- [ ] Clear owner accountability when a tenant exceeds budget, rather than relying solely on auto-deleting Pods.
 
-### 19.7. Security và governance
+### 19.7. Security and Governance
 
-- [ ] Namespace RBAC/ServiceAccount identities tách theo workload/tenant.
-- [ ] PSA restricted hoặc admission controls phù hợp trust model.
-- [ ] Tenant không có quyền sửa ClusterRoleBinding, PriorityClass, quota/limits của nhóm khác.
-- [ ] Quyền tạo Pod/Deployment không gián tiếp dùng được ServiceAccount có đặc quyền quá mức.
-- [ ] Nodepool labels, taints và placement policies có kiểm soát.
-- [ ] Cloud IAM identities/backend roles không dùng chung vô trách nhiệm.
-- [ ] Tenant identity cho rate limit/chargeback xuất phát từ nguồn đáng tin.
-- [ ] Có policy-as-code/GitOps và audit cho thay đổi budgets.
-- [ ] Ngoại lệ quota/rate-limit/placement có owner, timebox, approval và biện pháp giảm rủi ro.
-- [ ] Với tenant không tin cậy hoặc dữ liệu nhạy cảm, đã đánh giá node/cluster/backend isolation mạnh hơn.
+- [ ] Namespace RBAC/ServiceAccount identities separated per workload/tenant.
+- [ ] PSA `restricted` or admission controls aligned with the trust model.
+- [ ] Tenants cannot modify ClusterRoleBindings, PriorityClasses, or others' quotas/limits.
+- [ ] Pod/Deployment creation permissions cannot indirectly leverage overly privileged ServiceAccounts.
+- [ ] Nodepool labels, taints, and placement policies controlled.
+- [ ] Cloud IAM identities/backend roles not shared carelessly.
+- [ ] Tenant identities for rate limiting and chargeback derive from trusted sources.
+- [ ] Policy-as-code/GitOps and audits track budget changes.
+- [ ] Quota/rate-limit/placement exceptions carry owner, timebox, approval, and risk mitigations.
+- [ ] Untrusted tenants or sensitive data evaluated for stronger node/cluster/backend isolation.
 
-### 19.8. Điều tra và khắc phục sự cố
+### 19.8. Investigation and Incident Response
 
-- [ ] Có SLO theo tenant và shared dependency latency metrics.
-- [ ] Dashboard phân biệt **tenant gây tải — shared bottleneck — tenant bị ảnh hưởng**.
-- [ ] Có khả năng đối chiếu Pod UID, PVC, node, backend identity và timeline theo quyền.
-- [ ] Có runbook cho storage latency, DNS, APF, gateway, DB, observability.
-- [ ] Alert tránh kết luận nguyên nhân chỉ từ một correlation.
-- [ ] Biện pháp giảm tải có owner/rollback, không xóa Pods nhóm khác tùy tiện.
-- [ ] Sau mitigation, đo SLO của cả bên gây tải và bị ảnh hưởng.
-- [ ] Root cause và ngân sách được cập nhật qua review/source of truth.
-- [ ] Không thử benchmark/stress lên cluster sản xuất hoặc backend chung mà thiếu phê duyệt.
+- [ ] Per-tenant SLOs and shared dependency latency metrics in place.
+- [ ] Dashboards separate **load-generating tenant — shared bottleneck — impacted tenant**.
+- [ ] Ability to correlate Pod UID, PVC, node, backend identity, and timeline within permissions.
+- [ ] Runbooks ready for storage latency, DNS, APF, gateway, DB, and observability.
+- [ ] Alerts avoid blaming root cause from correlation alone.
+- [ ] Load-shedding actions carry owner/rollback; never arbitrarily delete other teams' Pods.
+- [ ] Post-mitigation, measure SLOs for both noisy and impacted teams.
+- [ ] Update root cause and budgets via review/source of truth.
+- [ ] Never run benchmarks/stress tests on production clusters or shared backends without approval.
 
-## 20. Tổng kết: bảo vệ tài nguyên chia sẻ theo từng tầng
+## 20. Summary: Protecting Shared Resources Layer by Layer
 
-### 20.1. Quy tắc năm câu hỏi
+### 20.1. The Five-Question Rule
 
-Khi một nhóm chuẩn bị chạy ứng dụng hoặc khi xuất hiện noisy neighbor, hãy hỏi:
+Before onboarding an application or when a noisy neighbor appears, ask:
 
-1. **Tài nguyên nào thật sự dùng chung?** CPU, RAM, disk IOPS, PVC backend, NIC/NAT, DNS, API server, log collector, DB, broker, registry hay cloud API?
-2. **Quota hiện tại đo và chặn đại lượng nào?** Object count, CPU request, storage capacity, RPS, IOPS, connection count, active series hay network throughput?
-3. **Điểm enforce có thật không?** Kubernetes admission, CNI/gateway, CSI/backend, DB pooler, message broker, APF hoặc observability platform?
-4. **Ai có thể sửa/vượt hàng rào?** Developer RBAC, ServiceAccount, admission exceptions, gateway headers, PriorityClass, node tolerations hoặc cloud identities?
-5. **Làm thế nào xác minh không ảnh hưởng nhóm khác?** SLO từng tenant, shared backend latency/queues, negative tests, controlled capacity tests và rollback.
+1. **Which resources are actually shared?** CPU, RAM, disk IOPS, PVC backend, NIC/NAT, DNS, API server, log collector, DB, broker, registry, or cloud APIs?
+2. **What quantity does the current quota measure and block?** Object count, CPU request, storage capacity, RPS, IOPS, connection count, active series, or network throughput?
+3. **Is the enforcement point real?** Kubernetes admission, CNI/gateway, CSI/backend, DB pooler, message broker, APF, or observability platform?
+4. **Who can alter or bypass the guardrail?** Developer RBAC, ServiceAccounts, admission exceptions, gateway headers, PriorityClasses, node tolerations, or cloud identities?
+5. **How do we verify other teams are unaffected?** Per-tenant SLOs, shared backend latency/queues, negative tests, controlled capacity tests, and rollbacks.
 
-Nếu không trả lời được câu thứ ba, chưa nên gọi một giá trị cấu hình là **hard quota**; nó có thể mới là **ngân sách mong muốn/monitor-only**.
+If you cannot answer the third question, do not call a configuration value a **hard quota**; it may still be only an **intended/monitor-only budget**.
 
-### 20.2. Tư duy thiết kế nhiều lớp
+### 20.2. Layered Design Thinking
 
 ~~~mermaid
 flowchart TB
@@ -2758,56 +2758,43 @@ flowchart TB
     STORAGE --> SERVICES
     TENANT --> CONTROL["API Priority and Fairness + controller backoff"]
     TENANT --> OBS["Logs/metrics/traces tenancy limits"]
-    SERVICES --> SLO["SLO và shared dependency telemetry"]
+    SERVICES --> SLO["SLOs and shared dependency telemetry"]
     CONTROL --> SLO
     OBS --> SLO
     SLO --> REVIEW["Capacity, policy review, remediation"]
     REVIEW --> TENANT
 ~~~
 
-Mỗi lớp có chức năng khác nhau:
+Each layer has a distinct job:
 
-- **Quota/LimitRange** giúp giới hạn tài nguyên khai báo và tài nguyên object ở admission.
-- **Node isolation** giảm một số dạng tranh chấp vật lý khi pool được thực thi đúng.
-- **NetworkPolicy** giới hạn đường kết nối, không phải lưu lượng trên đường được phép.
-- **Gateway/rate/concurrency limits** bảo vệ service request path cụ thể.
-- **Storage performance governance** bảo vệ throughput/latency ngoài PVC capacity.
-- **APF** quản lý fairness của Kubernetes API, không phải tất cả dịch vụ ngoài cluster.
-- **DB/queue/observability budgets** ngăn ảnh hưởng dây chuyền ở những shared dependencies.
-- **RBAC/admission/cloud identity** giữ mọi hàng rào không bị actor tenant tự vượt.
-- **Telemetry và SLO** cho biết thiết kế có thực sự bảo vệ nhóm bị ảnh hưởng.
+- **Quota/LimitRange** bounds declared compute and object resources at admission.
+- **Node isolation** reduces physical node-level contention when pools are properly enforced.
+- **NetworkPolicy** limits allowed connection paths, not traffic volume on permitted paths.
+- **Gateway/rate/concurrency limits** protect specific service request paths.
+- **Storage performance governance** protects throughput/latency beyond PVC capacity.
+- **APF** manages Kubernetes API fairness, not external services.
+- **DB/queue/observability budgets** stop cascading impact across shared dependencies.
+- **RBAC/admission/cloud identity** keep tenants from bypassing guardrails.
+- **Telemetry and SLOs** verify whether the design actually protects impacted teams.
 
-### 20.3. Một công thức tư duy về blast radius
+### 20.3. A Conceptual Formula for Blast Radius
 
-Không có công thức Kubernetes chuẩn tính mức ảnh hưởng tổng của một tenant, nhưng có thể mô tả định tính:
+There is no standard Kubernetes formula for total tenant impact, yet qualitatively:
 
 ~~~text
-Tác động tối đa tiềm tàng của tenant
-≈ tổng nhu cầu theo thời gian
-  × phạm vi tài nguyên được phép truy cập
-  × mức chia sẻ/công suất của dependencies
-  ÷ hiệu quả của rate limits, fairness và isolation
+Maximum potential tenant impact
+≈ aggregate demand over time
+  × scope of accessible resources
+  × degree of dependency sharing/utilization
+  ÷ effectiveness of rate limits, fairness, and isolation
 ~~~
 
-Đây là **mô hình khái niệm**, không phải công thức toán định lượng để gán mức phần trăm đảm bảo. Ý chính: càng nhiều shared dependencies và càng thiếu limits ở từng tầng, một hành vi của tenant càng dễ lan ra ngoài namespace.
+This is a **conceptual model**, not a quantitative formula for guaranteed percentages. The point: the more shared dependencies exist and the fewer per-layer limits you enforce, the more easily one tenant's behavior ripples beyond its namespace.
 
-### 20.4. Kết luận
+### 20.4. Conclusion
 
-**ResourceQuota và LimitRange là nền tảng cần thiết nhưng chưa đủ để cách ly các nhóm sử dụng chung Kubernetes.** Chúng giúp quản lý CPU/memory requests/limits, số object, PVC capacity và một số tài nguyên khai báo; chúng **không tự bảo đảm** IOPS, network bandwidth, DNS QPS, Kubernetes API request fairness, log ingestion, metrics cardinality, DB connections hay throughput của queue/registry/cloud APIs.
+**ResourceQuota and LimitRange are necessary foundations yet insufficient alone to isolate teams sharing Kubernetes.** They govern CPU/memory requests and limits, object counts, PVC capacity, and declared resources; they **do not guarantee** IOPS, network bandwidth, DNS QPS, Kubernetes API fairness, log ingestion, metrics cardinality, DB connections, or queue/registry/cloud API throughput.
 
-Để ngăn *noisy neighbor*, trước tiên phải xác định **đường chia sẻ tài nguyên**, sau đó áp cơ chế đúng tầng: nodepool và placement cho node-local interference; storage QoS/backend tier cho I/O; gateway/mesh/app limits cho request/concurrency; CoreDNS caching cho DNS; APF và controller backoff cho API server; observability budgets cho log/metrics; DB/queue/cloud quota cho dependencies. Các giới hạn phải có **owner, identity đáng tin, enforcement thật, telemetry và quy trình thay đổi an toàn**.
+To prevent *noisy neighbors*, first map **resource-sharing paths**, then enforce controls at the right layer: nodepools and placement for node-local interference; storage QoS/backend tiers for I/O; gateway/mesh/app limits for request rate and concurrency; CoreDNS caching for DNS; APF and controller backoff for the API server; observability budgets for logs/metrics; and DB/queue/cloud quotas for downstream dependencies. Every limit requires **an owner, trusted identity, real enforcement, telemetry, and a safe change workflow**.
 
-Trong mô hình điều phối Kubernetes, Pod, Deployment, HPA, scheduler, networking và storage cùng tạo nên chuỗi phục vụ workload theo trạng thái mong muốn. Một nhóm có thể hoàn toàn nằm trong CPU/memory quota nhưng vẫn làm nhóm khác trễ hoặc lỗi qua tài nguyên chung. **Cách ly hiệu quả được đo bằng SLO của cả nhóm gây tải lẫn nhóm bị ảnh hưởng**, chứ không chỉ bởi cột `Used/Hard` của ResourceQuota. Hãy kết hợp least privilege, ngân sách đa chiều, backpressure, quan sát và kiểm chứng để các nhóm có thể dùng chung cluster **mà không truyền rủi ro hiệu năng hoặc bảo mật cho nhau một cách không kiểm soát**.
-
-
-
-
-
-
-
-
-
-
-
-
-
+In Kubernetes orchestration, Pods, Deployments, HPA, the scheduler, networking, and storage together form a desired-state delivery chain. One team can stay completely inside its CPU/memory quota while still slowing down or breaking another team via shared resources. **Effective isolation is measured by the SLOs of both the load-generating team and the impacted team**, not solely by the `Used/Hard` column of a ResourceQuota. Combine least privilege, multi-dimensional budgets, backpressure, observability, and verification so teams can share a cluster **without passing uncontrolled performance or security risks to one another**.

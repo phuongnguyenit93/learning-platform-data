@@ -1,29 +1,29 @@
-# Phân biệt trạng thái ứng dụng với trạng thái tài nguyên
+# Distinguishing Application State from Resource State
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Trong chương **Ràng buộc REST** của module **INTEGRATION_API_REST**, việc phân biệt trạng thái ứng dụng với trạng thái tài nguyên giúp giải thích một câu thường gây nhầm lẫn: một REST API có thể yêu cầu giao tiếp stateless trong khi server vẫn lưu đơn hàng, tài khoản và kết quả thanh toán.
+In the **REST Constraints** chapter of the **INTEGRATION_API_REST** module, distinguishing application state from resource state clarifies a commonly confusing statement: a REST API can require stateless communication while the server still stores orders, accounts, and payment results.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt vị trí hiện tại của client trong một luồng tương tác với tình trạng nghiệp vụ của tài nguyên.
-- Giải thích vì sao lưu dữ liệu tài nguyên trên server không mâu thuẫn với ràng buộc stateless.
-- Phát hiện một yêu cầu đang phụ thuộc vào ngữ cảnh hội thoại ẩn của các yêu cầu trước.
-- Thiết kế URI, request và response để client gửi đủ ngữ cảnh, còn server kiểm soát dữ liệu và chuyển trạng thái nghiệp vụ.
-- Vận dụng sự phân biệt này trong ứng dụng Java/Spring hoặc công nghệ tương đương.
+- Distinguish a client's current position in an interaction flow from the business condition of a resource.
+- Explain why storing resource data on the server does not conflict with the stateless constraint.
+- Spot a request that depends on hidden conversational context from earlier requests.
+- Design URIs, requests, and responses so the client supplies sufficient context while the server controls data and business state transitions.
+- Apply this distinction in a Java/Spring application or equivalent technology.
 
-## 2. Một tình huống có nhiều loại trạng thái
+## 2. A Scenario with Multiple Kinds of State
 
-Người dùng mở một ứng dụng mua hàng và thực hiện các bước:
+A user opens a shopping app and performs these steps:
 
-1. Xem danh sách đơn hàng.
-2. Chọn đơn `ord_8421`.
-3. Mở hộp thoại thanh toán.
-4. Chọn một phương thức thanh toán.
-5. Gửi yêu cầu tạo thanh toán.
-6. Theo dõi kết quả xử lý.
+1. View the order list.
+2. Select order `ord_8421`.
+3. Open the payment dialog.
+4. Choose a payment method.
+5. Submit a request to create a payment.
+6. Track processing results.
 
-Trong lúc đó, server quản lý một đơn hàng với dữ liệu:
+Meanwhile, the server manages an order with data:
 
 ```json
 {
@@ -34,29 +34,29 @@ Trong lúc đó, server quản lý một đơn hàng với dữ liệu:
 }
 ```
 
-Hai nhóm thông tin đang tồn tại cùng lúc:
+Two groups of information exist at the same time:
 
-| Thông tin | Ý nghĩa trong tình huống này |
+| Information | Meaning in This Scenario |
 |---|---|
-| Client đang hiển thị màn hình chi tiết | Vị trí hiện tại trong tương tác |
-| Người dùng vừa mở hộp thoại thanh toán | Bước tương tác của client |
-| Client đang chờ phản hồi HTTP | Tình trạng thực hiện yêu cầu tại client |
-| Đơn hàng đang chờ thanh toán | Tình trạng nghiệp vụ của tài nguyên đơn hàng |
-| Một thanh toán đang được xử lý | Tình trạng nghiệp vụ của tài nguyên thanh toán |
+| Client is displaying the detail screen | Current position in the interaction |
+| User just opened the payment dialog | Interaction step of the client |
+| Client is waiting for an HTTP response | Request execution status at the client |
+| Order is awaiting payment | Business condition of the order resource |
+| A payment is being processed | Business condition of the payment resource |
 
-Nếu đóng hộp thoại, đơn hàng không vì thế chuyển thành đã thanh toán. Nếu đơn được thanh toán từ một thiết bị khác, màn hình hiện tại cũng không tự động trở thành dữ liệu mới nhất.
+Closing the dialog does not make the order paid. If the order is paid from another device, the current screen does not automatically become the latest data either.
 
-Hai nhóm trạng thái có liên hệ, nhưng không phải cùng một thứ.
+The two groups of state are related, but they are not the same thing.
 
-## 3. Trạng thái ứng dụng là gì?
+## 3. What Is Application State?
 
-### 3.1. Vị trí và ngữ cảnh của client trong tương tác
+### 3.1. The Client's Position and Context in the Interaction
 
-Trong ngữ cảnh kiến trúc REST, **trạng thái ứng dụng** mô tả client đang ở đâu trong tiến trình sử dụng ứng dụng: đang tương tác với tài nguyên nào, đã nhận những biểu diễn nào và có thể chọn hành động tiếp theo nào.
+In the context of REST architecture, **application state** describes where the client is in using the application: which resource it is interacting with, which representations it has received, and which next actions it can choose.
 
-Một phần trạng thái đó có thể được thể hiện trong URL, dữ liệu ở bộ nhớ client hoặc các biểu diễn và điều khiển mà client đang sử dụng.
+Part of that state may be reflected in URLs, data in client memory, or representations and controls the client is currently using.
 
-Ví dụ minh họa tại client:
+Illustrative client-side example:
 
 ```json
 {
@@ -68,15 +68,15 @@ Ví dụ minh họa tại client:
 }
 ```
 
-Đây là mô hình trạng thái giao diện phục vụ ví dụ, không phải cấu trúc JSON mà REST bắt buộc phải có. Nó giúp thấy rằng người dùng có thể đổi màn hình, mở hoặc đóng hộp thoại mà chưa thay đổi dữ liệu chính thức của đơn hàng.
+This is a UI state model for illustration, not a mandatory JSON structure in REST. It helps show that the user can switch screens or open and close dialogs without altering the order's official data.
 
-Khái niệm này cũng rộng hơn các biến hiển thị của một giao diện. Một chương trình Java chạy nền vẫn có tiến trình tương tác: lấy danh sách công việc, chọn một tài nguyên, nhận phản hồi và quyết định gửi yêu cầu tiếp theo.
+This concept is also broader than display variables in a UI. A background Java program still has interaction progress: fetching a job list, picking a resource, receiving a response, and deciding what request to send next.
 
-### 3.2. Client quản lý tiến trình tương tác của mình
+### 3.2. The Client Manages Its Own Interaction Progress
 
-Trong giao tiếp REST stateless, client giữ và truyền ngữ cảnh cần thiết cho các yêu cầu tiếp theo. Server không cần nhớ rằng cùng client đó vừa mở màn hình nào để hiểu một yêu cầu mới.
+In stateless REST communication, the client holds and passes the context needed for subsequent requests. The server does not need to remember which screen that same client just opened to understand a new request.
 
-Ví dụ, sau khi người dùng chọn đơn hàng, client có thể gửi:
+For example, after the user selects an order, the client can send:
 
 ```http
 GET /orders/ord_8421 HTTP/1.1
@@ -84,17 +84,17 @@ Host: api.example.test
 Accept: application/json
 ```
 
-Yêu cầu đã chỉ ra tài nguyên cần đọc. Server không cần tra một biến phiên có tên `lastSelectedOrderId` để xác định đơn nào đang được hỏi.
+The request already specifies the resource to read. The server does not need to look up a session variable named `lastSelectedOrderId` to tell which order is being asked about.
 
-Ví dụ HTTP trong bài lược bỏ thông tin xác thực để tập trung vào ngữ cảnh tài nguyên. Trong triển khai thực tế, mỗi yêu cầu cần mang thông tin xác thực theo cơ chế đã chọn và được kiểm tra quyền truy cập phù hợp.
+The HTTP examples in this lesson omit authentication credentials to focus on resource context. In real implementations, each request must carry credentials per the chosen mechanism and undergo proper access checks.
 
-## 4. Trạng thái tài nguyên là gì?
+## 4. What Is Resource State?
 
-### 4.1. Tình trạng hiện tại của đối tượng được quản lý
+### 4.1. Current Condition of the Managed Entity
 
-**Trạng thái tài nguyên** là thông tin mô tả tình trạng hiện tại của một tài nguyên mà API cung cấp. Với tài nguyên đơn hàng, đó có thể là các dòng sản phẩm, tổng tiền, địa chỉ nhận hàng và tình trạng thanh toán.
+**Resource state** is information describing the current condition of a resource exposed by the API. For an order resource, this can include line items, total amount, shipping address, and payment status.
 
-Trạng thái tài nguyên không chỉ là trường có tên `status`:
+Resource state is not just a field named `status`:
 
 ```json
 {
@@ -111,80 +111,80 @@ Trạng thái tài nguyên không chỉ là trường có tên `status`:
 }
 ```
 
-Trong biểu diễn này, số lượng sản phẩm và tổng tiền cũng là thông tin về trạng thái của đơn. Một API không có trường `status` vẫn có tài nguyên và trạng thái tài nguyên.
+In this representation, item quantity and total amount are also information about the order's state. An API without a `status` field still has resources and resource state.
 
-Server quản lý trạng thái có thẩm quyền trong ví dụ này. Client có thể giữ một bản sao để hiển thị, nhưng bản sao đó có thể cũ so với dữ liệu hiện tại ở server.
+The server manages authoritative state in this example. The client may hold a copy for display, but that copy can lag behind current server data.
 
-### 4.2. Biểu diễn không phải toàn bộ tài nguyên
+### 4.2. A Representation Is Not the Entire Resource
 
-Response JSON là một **biểu diễn** của tài nguyên tại thời điểm xử lý yêu cầu. Server có thể chỉ công khai một phần dữ liệu, tổng hợp từ nhiều nguồn hoặc cung cấp các biểu diễn khác nhau theo quyền của người gọi.
+A JSON response is a **representation** of the resource at request-processing time. The server may expose only part of the data, aggregate from multiple sources, or provide different representations based on caller permissions.
 
-Ví dụ, khách hàng có thể xem trạng thái giao hàng; nhân viên có thể xem thêm dữ liệu nghiệp vụ được phân quyền. Không bên nào cần nhận toàn bộ bản ghi cơ sở dữ liệu.
+For instance, a customer may see delivery status; staff may see additional authorized business data. Neither party needs to receive the entire database record.
 
-Tài nguyên cũng không bắt buộc tương ứng một bảng, một hàng dữ liệu hoặc một đối tượng Java. Một báo cáo được tính khi có yêu cầu vẫn có thể là tài nguyên. Việc dữ liệu tồn tại lâu hay ngắn, nằm trong bộ nhớ hay cơ sở dữ liệu không đủ để phân loại nó thành trạng thái ứng dụng hoặc trạng thái tài nguyên.
+A resource also does not have to correspond to a single table, a data row, or a Java object. A report computed on demand can still be a resource. Whether data is long-lived or short-lived, in memory or in a database, is insufficient to classify it as application state or resource state.
 
-## 5. So sánh trực tiếp
+## 5. Direct Comparison
 
-| Tiêu chí | Trạng thái ứng dụng | Trạng thái tài nguyên |
+| Criterion | Application State | Resource State |
 |---|---|---|
-| Câu hỏi điển hình | Client đang ở bước nào và sẽ tương tác tiếp ra sao? | Đối tượng đang được quản lý có tình trạng gì? |
-| Ví dụ trong bài | Đang xem đơn nào, hộp thoại nào đang mở | Đơn đang chờ thanh toán, tổng tiền bao nhiêu |
-| Vai trò trong giao tiếp REST | Client quản lý ngữ cảnh tương tác và gửi thông tin cần thiết | Server quản lý dữ liệu có thẩm quyền và áp dụng quy tắc thay đổi |
-| Khác nhau giữa hai thiết bị | Mỗi thiết bị có thể ở một màn hình khác nhau | Cùng đọc một tài nguyên nhưng có thể nhận các bản sao ở thời điểm khác nhau |
-| Khi đóng một màn hình | Có thể bị xóa hoặc được client khôi phục | Không tự động thay đổi chỉ vì màn hình bị đóng |
-| Khi người khác cập nhật dữ liệu | Client cần xử lý việc dữ liệu đang xem đã cũ | Trạng thái có thẩm quyền thay đổi theo thao tác hợp lệ |
+| Typical question | Which step is the client on and how will it interact next? | What is the condition of the managed entity? |
+| Example in this lesson | Which order is open, which dialog is open | Order awaiting payment, what the total amount is |
+| Role in REST communication | Client manages interaction context and sends needed info | Server manages authoritative data and enforces change rules |
+| Difference across two devices | Each device can be on a different screen | Reading the same resource, though copies may come from different points in time |
+| When closing a screen | May be cleared or restored by the client | Does not automatically change just because a screen closed |
+| When someone else updates data | Client needs to handle that displayed data is stale | Authoritative state changes according to valid operations |
 
-Một dữ liệu đang nằm ở client chưa chắc chỉ là trạng thái ứng dụng. Chẳng hạn, JSON đơn hàng trong bộ nhớ client là bản sao của biểu diễn tài nguyên; thông tin “đang mở trang chi tiết” là ngữ cảnh tương tác.
+Data sitting on the client is not necessarily only application state. For instance, order JSON in client memory is a copy of a resource representation; "currently viewing detail page" is interaction context.
 
-Tương tự, một dữ liệu được lưu trên server cần được xem xét theo ý nghĩa sử dụng. Chỉ nhìn vị trí lưu không đủ kết luận thiết kế có tuân thủ stateless hay không.
+Similarly, data stored on the server must be evaluated by how it is used. Looking only at storage location cannot determine whether a design complies with statelessness.
 
-## 6. Stateless không có nghĩa là server không lưu dữ liệu
+## 6. Stateless Does Not Mean the Server Stores No Data
 
-### 6.1. Điều yêu cầu phải tự mang theo
+### 6.1. What Requests Must Carry Themselves
 
-Với giao tiếp stateless, mỗi yêu cầu từ client phải chứa thông tin cần thiết để server hiểu yêu cầu đó, thay vì dựa vào ngữ cảnh hội thoại của những yêu cầu trước đang được giữ riêng trên server.
+In stateless communication, each request from a client must contain the information needed for the server to understand it, instead of relying on conversational context from earlier requests kept privately on the server.
 
-Thông tin đó có thể nằm trong:
+That information can reside in:
 
-- Phương thức HTTP và URI xác định thao tác cùng tài nguyên.
-- Các header cần thiết, chẳng hạn loại nội dung hoặc thông tin xác thực.
-- Query parameter được hợp đồng quy định.
-- Request body mô tả dữ liệu mà client đề nghị xử lý.
+- HTTP method and URI identifying the operation and resource.
+- Necessary headers, such as content type or authentication credentials.
+- Query parameters defined by the contract.
+- Request body describing data the client proposes to process.
 
-Điều này không yêu cầu gửi lại toàn bộ đơn hàng, toàn bộ dữ liệu tài khoản hay lịch sử giao dịch trong mỗi request. Server vẫn đọc tài nguyên hiện có, tra quyền và áp dụng quy tắc nghiệp vụ của hệ thống.
+This does not require resending the entire order, full account data, or transaction history on every request. The server still reads existing resources, checks permissions, and applies system business rules.
 
-### 6.2. Phụ thuộc vào tài nguyên khác với phụ thuộc vào hội thoại ẩn
+### 6.2. Dependence on Another Resource vs. Dependence on a Hidden Conversation
 
-So sánh hai cách hiểu một yêu cầu tạo thanh toán:
+Compare two ways of interpreting a payment-creation request:
 
 ```text
-Cách A:
-  "Thanh toán cho đơn mà client này đã chọn ở yêu cầu trước."
-  Server cần nhớ selectedOrderId của phiên tương tác.
+Approach A:
+  "Pay for the order this client selected in the previous request."
+  Server needs to remember the interaction session's selectedOrderId.
 
-Cách B:
-  "Tạo thanh toán cho đơn ord_8421."
-  Request xác định đơn cần xử lý.
-  Server đọc trạng thái hiện tại của đơn ord_8421.
+Approach B:
+  "Create a payment for order ord_8421."
+  Request identifies the order to process.
+  Server reads the current state of order ord_8421.
 ```
 
-Cách A phụ thuộc vào ngữ cảnh hội thoại ẩn. Cách B phụ thuộc vào tài nguyên được xác định rõ trong yêu cầu.
+Approach A depends on hidden conversational context. Approach B depends on a resource explicitly identified in the request.
 
-Đơn hàng có thể phải được tạo trước khi thanh toán. Sự phụ thuộc nghiệp vụ đó không làm yêu cầu thanh toán trở thành stateful theo nghĩa phiên hội thoại. Server cần đơn hàng đang tồn tại và hợp lệ, không cần nhớ client đã đi qua các màn hình nào.
+An order may have to be created before payment. That business dependency does not make the payment request stateful in the conversational-session sense. The server needs an existing, valid order, not a memory of which screens the client visited.
 
-### 6.3. Các loại dữ liệu server vẫn có thể quản lý
+### 6.3. Types of Data the Server Can Still Manage
 
-Việc lưu đơn hàng, tài khoản, cấu hình, chính sách truy cập, log hoặc dữ liệu cache không tự động vi phạm stateless. Cần xem liệu server có phải giữ ngữ cảnh hội thoại của riêng client để hiểu yêu cầu tiếp theo hay không.
+Storing orders, accounts, configurations, access policies, logs, or cached data does not automatically violate statelessness. One must examine whether the server has to retain client-specific conversational context to understand the next request.
 
-Tương tự, dùng token không tự động làm toàn bộ API stateless. Nếu request có token nhưng server vẫn phải tra “đơn đang chọn trong phiên” để biết đối tượng cần xử lý, sự phụ thuộc hội thoại vẫn còn.
+Likewise, using tokens does not automatically make an entire API stateless. If a request carries a token yet the server still looks up "the order selected in the session" to know what entity to act upon, conversational coupling remains.
 
-Đánh giá cơ chế đăng nhập và quản lý phiên cần xét thiết kế cụ thể. Trong bài này, điểm phân biệt là ngữ cảnh cần để hiểu yêu cầu và trạng thái tài nguyên mà yêu cầu đang tác động tới.
+Evaluating login and session mechanisms requires inspecting the concrete design. In this lesson, the dividing line is context needed to understand a request versus the state of the resource the request acts upon.
 
-## 7. Sửa một luồng phụ thuộc vào phiên hội thoại
+## 7. Fixing a Session-Dependent Flow
 
-### 7.1. Thiết kế ban đầu
+### 7.1. Initial Design
 
-Giả sử hệ thống triển khai hai yêu cầu:
+Suppose a system implements two requests:
 
 ```http
 POST /checkout/select-order HTTP/1.1
@@ -195,14 +195,14 @@ Content-Type: application/json
 }
 ```
 
-Server ghi thông tin vào phiên:
+The server writes into the session:
 
 ```text
 session.selectedOrderId = "ord_8421"
 session.currentStep = "PAYMENT"
 ```
 
-Sau đó client gửi:
+Then the client sends:
 
 ```http
 POST /checkout/pay HTTP/1.1
@@ -213,20 +213,20 @@ Content-Type: application/json
 }
 ```
 
-Yêu cầu thứ hai không xác định đơn cần thanh toán. Server phải tìm lại `selectedOrderId` và có thể cả `currentStep` của phiên để diễn giải nó.
+The second request does not identify which order to pay. The server must look up `selectedOrderId` and possibly `currentStep` from the session to interpret it.
 
-Một số hệ quả có thể xuất hiện:
+Several consequences may arise:
 
-- Hai tab chọn hai đơn khác nhau nhưng dùng chung phiên, khiến biến đơn đang chọn bị ghi đè.
-- Client khác không thể gửi trực tiếp yêu cầu thanh toán nếu chưa chạy bước chọn đơn để tạo ngữ cảnh.
-- Việc phân phối yêu cầu qua nhiều server phải tính đến nơi đang giữ phiên hội thoại.
-- Kiểm thử một yêu cầu phải dựng thêm lịch sử tương tác dù tài nguyên đơn hàng đã tồn tại.
+- Two tabs selecting two different orders share a session, overwriting the selected-order variable.
+- Another client cannot send the payment request directly without first running the select-order step to establish context.
+- Distributing requests across multiple servers must account for where the conversational session lives.
+- Testing one request requires setting up interaction history even though the order resource already exists.
 
-Chia sẻ session giữa các server có thể giúp vận hành thiết kế này, nhưng không loại bỏ sự phụ thuộc vào ngữ cảnh hội thoại. Một hệ thống vẫn có thể chủ động chọn thiết kế có phiên; khi đó cần mô tả đúng đặc tính của nó.
+Sharing sessions across servers can help operate this design, but does not remove the dependency on conversational context. A system may still deliberately choose a session-based design; when doing so, its characteristics should be stated accurately.
 
-### 7.2. Thiết kế yêu cầu chỉ rõ tài nguyên
+### 7.2. Designing Requests That Explicitly Identify the Resource
 
-Với bài toán trên, có thể để client chọn đơn trong trạng thái tương tác của chính nó rồi gửi:
+For the problem above, the client can keep the selected order in its own interaction state and send:
 
 ```http
 POST /orders/ord_8421/payments HTTP/1.1
@@ -239,18 +239,18 @@ Accept: application/json
 }
 ```
 
-Hợp đồng của ví dụ quy định:
+The example contract specifies:
 
-- `ord_8421` trong URI xác định đơn cần tạo thanh toán.
-- `paymentMethodId` đề nghị phương thức thanh toán mà người gọi được phép sử dụng.
-- Server kiểm tra danh tính, quyền đối với đơn và phương thức thanh toán.
-- Server đọc số tiền từ dữ liệu có thẩm quyền, kiểm tra đơn còn được phép thanh toán và tạo tài nguyên thanh toán theo quy tắc nghiệp vụ.
+- `ord_8421` in the URI identifies the order for which to create a payment.
+- `paymentMethodId` proposes a payment method the caller is permitted to use.
+- The server verifies identity and permissions on both the order and the payment method.
+- The server reads the amount from authoritative data, verifies the order is still eligible for payment, and creates a payment resource per business rules.
 
-Client không gửi trường `currentStep` để chứng minh đã đi qua màn hình thanh toán. Đi qua một màn hình cũng không phải điều kiện cấp quyền.
+The client does not send a `currentStep` field to prove it passed through the payment screen. Visiting a screen is not an authorization condition either.
 
-### 7.3. Phân biệt tạo thanh toán và hoàn tất thanh toán
+### 7.3. Distinguishing Payment Creation from Payment Completion
 
-Server có thể trả:
+The server can return:
 
 ```http
 HTTP/1.1 201 Created
@@ -266,17 +266,17 @@ Content-Type: application/json
 }
 ```
 
-`201 Created` cho biết tài nguyên thanh toán đã được tạo thành công. Nó không tự khẳng định tiền đã được thanh toán xong. Ở thời điểm này, thanh toán còn `PENDING` và đơn có thể vẫn là `AWAITING_PAYMENT`.
+`201 Created` indicates the payment resource was created successfully. By itself it does not claim the money has finished settling. At this point, the payment is still `PENDING` and the order may remain `AWAITING_PAYMENT`.
 
-Khi server nhận được kết quả thanh toán hợp lệ theo cơ chế của hệ thống, server mới chuyển các tài nguyên liên quan sang trạng thái tương ứng. Client không được quyết định đơn đã thanh toán chỉ vì hộp thoại đã đóng hoặc một hiệu ứng thành công đã chạy.
+Only when the server receives a valid payment outcome through the system's mechanism does it transition the related resources to their corresponding states. The client must not decide the order is paid just because a dialog closed or a success animation played.
 
-## 8. Trạng thái ứng dụng và tài nguyên phối hợp qua biểu diễn
+## 8. Application State and Resource State Coordinate Through Representations
 
-### 8.1. Server có thể chỉ ra các hành động tiếp theo
+### 8.1. The Server Can Indicate Next Actions
 
-Client cần biết mình có thể làm gì sau khi nhận một biểu diễn. Trong REST, các liên kết và điều khiển trong biểu diễn có thể hướng dẫn những chuyển tiếp đó.
+The client needs to know what it can do after receiving a representation. In REST, links and controls inside representations can guide those transitions.
 
-Ví dụ API dùng một cấu trúc biểu diễn được định nghĩa riêng:
+For example, an API using a custom-defined representation structure:
 
 ```json
 {
@@ -299,57 +299,57 @@ Ví dụ API dùng một cấu trúc biểu diễn được định nghĩa riên
 }
 ```
 
-Tên `actions`, cấu trúc từng phần tử và ý nghĩa `create-payment` là quy ước của biểu diễn ví dụ, không phải những trường JSON bắt buộc chung cho REST. Client cần hiểu ngữ nghĩa biểu diễn và dữ liệu cần gửi theo hợp đồng.
+The name `actions`, each element's structure, and the meaning of `create-payment` are conventions of this example representation, not universal mandatory JSON fields for REST. Clients must understand representation semantics and required payloads per contract.
 
-Server có thể dựa trên trạng thái tài nguyên và quyền hiện tại để cung cấp điều khiển phù hợp. Client dùng những thông tin đó để quyết định bước tương tác tiếp theo, chẳng hạn hiển thị lựa chọn thanh toán.
+The server can use current resource state and permissions to offer appropriate controls. The client uses that information to decide its next interaction step, such as showing the payment option.
 
-Điều này không yêu cầu server lưu việc hộp thoại của client đang mở hay đóng. Server cung cấp khả năng tương tác; client điều khiển tiến trình sử dụng những khả năng đó.
+This does not require the server to store whether the client's dialog is open or closed. The server advertises interaction capabilities; the client drives the flow of using those capabilities.
 
-### 8.2. Hành động được hiển thị không thay thế kiểm tra lúc thực hiện
+### 8.2. Advertised Actions Do Not Replace Checks at Execution Time
 
-Một biểu diễn có thể cũ ngay sau khi được trả về. Người dùng khác có thể hủy đơn, hoặc một lần thanh toán khác có thể đã hoàn tất.
+A representation can become stale immediately after being returned. Another user may cancel the order, or another payment attempt may have finished.
 
-Vì vậy, ngay cả khi client vừa thấy hành động `create-payment`, server vẫn phải kiểm tra lại khi nhận `POST`. Nếu trạng thái hiện tại không cho phép thao tác, API có thể trả `409 Conflict` theo hợp đồng và hướng dẫn client tải lại dữ liệu.
+Therefore, even if the client just saw the `create-payment` action, the server must still re-check upon receiving `POST`. If the current state forbids the operation, the API can return `409 Conflict` per contract and guide the client to reload data.
 
-Việc kiểm tra và cập nhật còn phải được bảo vệ phù hợp trước các yêu cầu cạnh tranh. Đọc trạng thái hợp lệ rồi cập nhật mà không xét thay đổi đồng thời vẫn có thể tạo lỗi nghiệp vụ.
+Checking and updating must also be properly protected against concurrent requests. Reading valid state and then updating without considering concurrent changes can still cause business errors.
 
-## 9. Một luồng đầy đủ nhìn từ hai loại trạng thái
+## 9. A Complete Flow Viewed Through Both Types of State
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant S as REST API
-    participant D as Kho dữ liệu
+    participant D as Data Store
     C->>S: GET /orders/ord_8421
-    S->>D: Đọc đơn và kiểm tra quyền
-    D-->>S: Đơn đang AWAITING_PAYMENT
-    S-->>C: 200 + biểu diễn đơn và hành động phù hợp
-    Note over C: Mở hộp thoại, chọn phương thức thanh toán
+    S->>D: Read order and check permissions
+    D-->>S: Order is AWAITING_PAYMENT
+    S-->>C: 200 + order representation and matching actions
+    Note over C: Open dialog, choose payment method
     C->>S: POST /orders/ord_8421/payments
-    S->>D: Kiểm tra điều kiện và tạo thanh toán
-    S-->>C: 201 + thanh toán PENDING
-    Note over C: Hiển thị đang xử lý
-    Note over S,D: Khi có kết quả hợp lệ, cập nhật tài nguyên
+    S->>D: Check conditions and create payment
+    S-->>C: 201 + PENDING payment
+    Note over C: Display processing state
+    Note over S,D: On valid outcome, update resources
     C->>S: GET /orders/ord_8421
-    S->>D: Đọc trạng thái hiện tại
-    D-->>S: Đơn đã PAID
-    S-->>C: 200 + biểu diễn đơn hiện tại
+    S->>D: Read current state
+    D-->>S: Order is PAID
+    S-->>C: 200 + current order representation
 ```
 
-Trong luồng này:
+In this flow:
 
-- Việc mở hộp thoại, chọn phương thức và chuyển sang màn hình đang xử lý thuộc tiến trình tương tác của client.
-- Việc đơn đang chờ thanh toán hay đã thanh toán là trạng thái tài nguyên.
-- Mỗi yêu cầu chỉ rõ tài nguyên cần xử lý; server không cần nhớ màn hình trước đó của client.
-- Client cập nhật những gì đang hiển thị dựa trên phản hồi, thay vì biến trạng thái giao diện thành bằng chứng về kết quả nghiệp vụ.
+- Opening the dialog, choosing a payment method, and switching to a processing screen belong to the client's interaction progress.
+- Whether the order is awaiting payment or paid is resource state.
+- Each request explicitly specifies the resource to process; the server does not need to remember the client's prior screen.
+- The client updates what it displays based on responses, instead of turning UI state into evidence of business outcomes.
 
-Việc client gửi yêu cầu theo một trình tự không làm giao tiếp mất tính stateless. Điểm quyết định là server có cần nhớ hội thoại trước đó để hiểu yêu cầu hiện tại hay không.
+Sending requests in a sequence does not break stateless communication. The deciding factor is whether the server must remember an earlier conversation to understand the current request.
 
-## 10. Tổ chức dữ liệu trong ứng dụng Java/Spring
+## 10. Organizing Data in a Java/Spring Application
 
-### 10.1. Tách mô hình giao diện khỏi hợp đồng API
+### 10.1. Separate the UI Model from the API Contract
 
-Không nên sao chép nguyên trạng thái màn hình thành request API:
+Do not copy screen state verbatim into an API request:
 
 ```json
 {
@@ -361,9 +361,9 @@ Không nên sao chép nguyên trạng thái màn hình thành request API:
 }
 ```
 
-Phần lớn dữ liệu ở đây chỉ mô tả cách client đang trình bày tương tác. Server không nên dùng `confirmButtonEnabled` hoặc `wizardStep` làm căn cứ cho phép thanh toán.
+Most fields here only describe how the client is presenting the interaction. The server should not rely on `confirmButtonEnabled` or `wizardStep` as grounds to allow payment.
 
-Với URI đã xác định đơn, body có thể chỉ cần:
+With the URI already identifying the order, the body may only need:
 
 ```json
 {
@@ -371,9 +371,9 @@ Với URI đã xác định đơn, body có thể chỉ cần:
 }
 ```
 
-Yêu cầu vẫn cần các header và thông tin xác thực phù hợp. Đơn giản hóa body không có nghĩa là bỏ các điều kiện để hiểu hoặc cho phép thao tác.
+The request still requires appropriate headers and credentials. Simplifying the body does not mean omitting conditions needed to understand or authorize the operation.
 
-### 10.2. DTO minh họa bằng Java
+### 10.2. Illustrative Java DTOs
 
 ```java
 import java.math.BigDecimal;
@@ -389,127 +389,127 @@ record PaymentResponse(
 ) {}
 ```
 
-Ví dụ chỉ mô tả dữ liệu trao đổi. Các `record` không tự cung cấp kiểm tra đầu vào, phân quyền, xử lý HTTP hoặc lưu trữ.
+This example only describes exchanged data. The `record` types do not provide input validation, authorization, HTTP handling, or persistence by themselves.
 
-Khi triển khai bằng Java/Spring, có thể phân chia trách nhiệm như sau:
+In a Java/Spring implementation, responsibilities can be divided as follows:
 
-| Thành phần | Trách nhiệm trong tình huống tạo thanh toán |
+| Component | Responsibility in the Payment Creation Scenario |
 |---|---|
-| HTTP controller hoặc adapter | Lấy mã đơn từ URI, đọc body và ngữ cảnh xác thực, ánh xạ phản hồi HTTP |
-| Application service | Điều phối thao tác tạo thanh toán với người gọi, mã đơn và phương thức được đề nghị |
-| Domain hoặc logic nghiệp vụ | Kiểm tra trạng thái đơn, quyền thực hiện theo nghiệp vụ và các điều kiện thanh toán |
-| Tầng lưu trữ | Đọc, ghi tài nguyên và hỗ trợ cơ chế nhất quán phù hợp |
-| Client | Giữ màn hình hiện tại, dữ liệu đang nhập và tình trạng chờ phản hồi |
+| HTTP controller or adapter | Extract order ID from URI, read body and auth context, map HTTP response |
+| Application service | Coordinate payment creation with caller, order ID, and proposed payment method |
+| Domain or business logic | Check order status, business permissions, and payment preconditions |
+| Persistence layer | Read/write resources and support appropriate consistency mechanisms |
+| Client | Hold current screen, in-progress inputs, and pending-response status |
 
-Ứng dụng không cần lưu `selectedOrderId` trong một phiên hội thoại để service biết đang xử lý đơn nào. Mã đơn đã là đầu vào rõ ràng của thao tác.
+The application does not need to store `selectedOrderId` in a conversational session for the service to know which order is being processed. The order ID is already an explicit input to the operation.
 
-### 10.3. Dữ liệu client gửi không tự trở thành dữ liệu có thẩm quyền
+### 10.3. Client-Sent Data Does Not Automatically Become Authoritative
 
-Nếu một client bổ sung trường `status: "PAID"`, server không được coi đó là bằng chứng thanh toán thành công. API cần xác định rõ trường được phép nhận và cách xử lý trường ngoài hợp đồng.
+If a client adds `"status": "PAID"`, the server must not treat it as proof of successful payment. The API needs to define accepted fields clearly and specify how out-of-contract fields are handled.
 
-Quy tắc này cũng áp dụng với tổng tiền, mã khách hàng hoặc quyền truy cập. Client có thể đề nghị thao tác; server quyết định việc thay đổi tài nguyên có hợp lệ hay không.
+This rule also applies to total amount, customer ID, or access permissions. The client can propose an operation; the server decides whether changing the resource is valid.
 
-## 11. Những trường hợp dễ phân loại sai
+## 11. Easily Misclassified Cases
 
-### 11.1. Giỏ hàng được lưu trên server
+### 11.1. Shopping Cart Stored on the Server
 
-Một giỏ hàng có mã riêng, các dòng sản phẩm và khả năng đọc hoặc cập nhật theo quyền có thể được mô hình hóa thành tài nguyên:
+A shopping cart with its own ID, line items, and permission-scoped read/update capabilities can be modeled as a resource:
 
 ```http
 GET /carts/cart_901 HTTP/1.1
 Accept: application/json
 ```
 
-Client gửi rõ mã giỏ hàng. Server đọc trạng thái giỏ và kiểm tra người gọi có quyền sử dụng giỏ đó.
+The client sends the cart ID explicitly. The server reads the cart state and verifies the caller has permission to use that cart.
 
-Ngược lại, nếu server phải nhớ “giỏ mà client này đã chọn ở bước trước” để hiểu một yêu cầu không xác định đối tượng, thiết kế vẫn có ngữ cảnh hội thoại ẩn.
+Conversely, if the server must remember "which cart this client selected in the previous step" to interpret a request without a target identifier, the design still has hidden conversational context.
 
-Đặt tên một đối tượng là “resource” hoặc gán cho nó một URI chưa đủ giải quyết vấn đề. Cần xem request có xác định đầy đủ ý định và đối tượng hay vẫn chỉ hoạt động nhờ lịch sử tương tác đang được server giữ.
+Calling an object a "resource" or giving it a URI is not enough to solve the issue. Examine whether requests fully specify intent and target or still work only thanks to interaction history retained by the server.
 
-### 11.2. Quy trình nghiệp vụ có nhiều bước
+### 11.2. Multi-Step Business Workflows
 
-Một hồ sơ vay có trạng thái `DRAFT`, `SUBMITTED`, `APPROVED` là ví dụ về tài nguyên có vòng đời nghiệp vụ. Các trạng thái đó có ý nghĩa dù người dùng đang mở màn hình nào.
+A loan application with states `DRAFT`, `SUBMITTED`, and `APPROVED` is an example of a resource with a business lifecycle. Those states have meaning regardless of which screen the user currently has open.
 
-Trong khi đó, “đang mở tab thứ hai của biểu mẫu” thường thuộc tiến trình tương tác của client.
+Meanwhile, "currently on the second tab of the form" usually belongs to the client's interaction progress.
 
-Nếu sản phẩm có yêu cầu lưu tiến độ nhập liệu giữa nhiều thiết bị, có thể thiết kế tài nguyên bản nháp với hợp đồng rõ ràng. Khi ấy cần xác định dữ liệu nào được lưu và kiểm soát quyền ra sao. Không nên mặc định mọi bước của một wizard đều là trạng thái nghiệp vụ, cũng không nên mặc định mọi quy trình nhiều bước đều vi phạm stateless.
+If the product requires saving entry progress across multiple devices, a draft resource with a clear contract can be designed. In that case, define what data is stored and how permissions are enforced. Neither assume every wizard step is business state, nor assume every multi-step workflow violates statelessness.
 
-### 11.3. Bộ lọc danh sách và tìm kiếm đã lưu
+### 11.3. List Filters and Saved Searches
 
-Bộ lọc đang chọn trong màn hình có thể thuộc ngữ cảnh tương tác. Client có thể thể hiện nó trong request:
+A filter currently selected on screen may belong to interaction context. The client can express it in the request:
 
 ```http
 GET /orders?status=AWAITING_PAYMENT HTTP/1.1
 Accept: application/json
 ```
 
-Nếu người dùng muốn lưu một tìm kiếm để dùng lại hoặc chia sẻ, hệ thống có thể cung cấp tài nguyên tìm kiếm đã lưu. Cùng một loại dữ liệu ban đầu có thể được đưa vào một khả năng nghiệp vụ có hợp đồng riêng.
+If the user wants to save a search for reuse or sharing, the system can provide a saved-search resource. The same underlying data can be turned into a business capability with its own contract.
 
-Điểm phân biệt là ý nghĩa và cách sử dụng dữ liệu, không chỉ tên biến hoặc nơi lưu.
+The distinction lies in meaning and usage, not merely variable names or storage location.
 
-### 11.4. Mã trạng thái HTTP và trạng thái nghiệp vụ
+### 11.4. HTTP Status Codes and Business State
 
-Ba thông tin sau thuộc ba lớp ý nghĩa khác nhau:
+The following three pieces of information belong to three different layers of meaning:
 
-| Thông tin | Ý nghĩa |
+| Information | Meaning |
 |---|---|
-| `200 OK` | Yêu cầu HTTP đã được xử lý thành công theo ngữ nghĩa của phương thức |
-| `order.status = "AWAITING_PAYMENT"` | Đơn hàng đang chờ thanh toán |
-| `paymentDialogOpen = true` | Client đang mở hộp thoại thanh toán |
+| `200 OK` | HTTP request was processed successfully per the method's semantics |
+| `order.status = "AWAITING_PAYMENT"` | Order is awaiting payment |
+| `paymentDialogOpen = true` | Client currently has the payment dialog open |
 
-Một `GET` trả `200 OK` có thể mang biểu diễn của một đơn đã hủy. Một `POST` trả `201 Created` có thể tạo thanh toán còn đang chờ xử lý. Không nên dùng mã HTTP thay thế toàn bộ mô hình trạng thái nghiệp vụ.
+A `GET` returning `200 OK` can carry the representation of a cancelled order. A `POST` returning `201 Created` can create a payment that is still pending. HTTP codes should not replace the entire business state model.
 
-### 11.5. Client mất phản hồi sau khi gửi yêu cầu
+### 11.5. Client Loses Response After Sending Request
 
-Nếu request tạo thanh toán bị timeout, client biết mình chưa nhận được kết quả; client chưa thể kết luận rằng server chưa tạo thanh toán.
+If a payment creation request times out, the client knows it has not received a result; it cannot yet conclude the server failed to create the payment.
 
-“Đang chờ”, “timeout” hoặc “hiển thị nút thử lại” là trạng thái xử lý tại client. Thanh toán có tồn tại và đã đi đến đâu là câu hỏi về tài nguyên trên server.
+"Pending," "timed out," or "show retry button" are processing states on the client. Whether the payment exists and how far it progressed are questions about resource state on the server.
 
-Thiết kế tra cứu kết quả và xử lý yêu cầu lặp cần được thống nhất riêng, chẳng hạn phối hợp với cơ chế idempotency. Việc phân biệt hai loại trạng thái giúp tránh coi trạng thái mạng ở client là kết quả nghiệp vụ chính thức.
+Result lookup and duplicate-request handling must be designed and agreed separately, such as coordinating with an idempotency mechanism. Separating the two types of state prevents treating client network status as an official business outcome.
 
-## 12. Tự kiểm tra và vận dụng
+## 12. Self-Check and Application
 
-### 12.1. Câu hỏi kiểm tra thiết kế
+### 12.1. Design Check Questions
 
-1. Yêu cầu hiện tại có xác định rõ tài nguyên cần đọc hoặc thay đổi không?
-2. Server có phải nhớ client vừa chọn gì ở một request trước mới hiểu request này không?
-3. Dữ liệu đang lưu có ý nghĩa nghiệp vụ riêng hay chỉ giúp server nhớ vị trí hội thoại của client?
-4. Client có đang dùng trạng thái màn hình làm bằng chứng cho quyền hoặc kết quả nghiệp vụ không?
-5. Server có kiểm tra lại trạng thái tài nguyên và quyền khi thực hiện thao tác không?
-6. Khi hai thiết bị tương tác với cùng tài nguyên, hệ thống có phân biệt bản sao đang hiển thị với dữ liệu có thẩm quyền không?
-7. Nếu một phản hồi bị mất, client có cách phân biệt kết quả chưa biết với thao tác chắc chắn thất bại không?
+1. Does the current request explicitly identify the resource to read or modify?
+2. Does the server have to remember what the client selected in a previous request to understand this request?
+3. Does stored data carry independent business meaning, or does it merely help the server remember the client's conversational position?
+4. Is the client using screen state as evidence of authorization or business outcomes?
+5. Does the server re-verify resource state and permissions when executing the operation?
+6. When two devices interact with the same resource, does the system distinguish displayed copies from authoritative data?
+7. If a response is lost, does the client have a way to distinguish an unknown outcome from a definite failure?
 
-### 12.2. Bài tập phân loại
+### 12.2. Classification Exercise
 
-Với ứng dụng đặt hàng ở trên, hãy phân loại các thông tin sau và giải thích lý do:
+For the ordering application above, classify each item and explain why:
 
-| Thông tin | Phân loại phù hợp trong tình huống đã mô tả |
+| Information | Appropriate Classification in Described Scenario |
 |---|---|
-| Người dùng đang mở trang chi tiết đơn | Trạng thái ứng dụng tại client |
-| Client đang giữ JSON đơn nhận được trước đó | Bản sao biểu diễn trạng thái tài nguyên |
-| Đơn `ord_8421` có trạng thái `PAID` tại server | Trạng thái tài nguyên |
-| Hộp thoại thanh toán đang hiển thị vòng chờ | Trạng thái tương tác và xử lý tại client |
-| Server giữ `session.selectedOrderId` để hiểu `/checkout/pay` | Ngữ cảnh hội thoại được giữ trên server |
-| Server lưu thanh toán `pay_512` với trạng thái `PENDING` | Trạng thái tài nguyên thanh toán |
-| Một yêu cầu nhận `409 Conflict` | Kết quả HTTP của yêu cầu, không phải một trong hai loại trạng thái đang phân biệt |
+| User is viewing the order detail page | Client-side application state |
+| Client holds previously received order JSON | Copy of a resource state representation |
+| Order `ord_8421` has status `PAID` on server | Resource state |
+| Payment dialog is showing a loading spinner | Client-side interaction and processing state |
+| Server keeps `session.selectedOrderId` to interpret `/checkout/pay` | Conversational context kept on the server |
+| Server stores payment `pay_512` with status `PENDING` | Payment resource state |
+| A request receives `409 Conflict` | HTTP outcome of the request, not one of the two states being distinguished |
 
-### 12.3. Bài tập sửa hợp đồng
+### 12.3. Contract Revision Exercise
 
-Một API duyệt hồ sơ đang làm như sau:
+An application-review API currently works like this:
 
 ```text
 POST /review/select
   body: { "applicationId": "app_17" }
-  server lưu session.selectedApplicationId
+  server stores session.selectedApplicationId
 
 POST /review/approve
-  body: { "comment": "Đủ điều kiện" }
-  server duyệt hồ sơ đang được giữ trong session
+  body: { "comment": "Eligible" }
+  server approves the application held in the session
 ```
 
-Hãy đề xuất một yêu cầu không cần `session.selectedApplicationId` và xác định dữ liệu nào server phải kiểm tra.
+Propose a request that does not need `session.selectedApplicationId` and identify which data the server must verify.
 
-Một phương án là mô hình hóa quyết định duyệt thành tài nguyên thuộc hồ sơ:
+One approach is to model the review decision as a resource belonging to the application:
 
 ```http
 POST /applications/app_17/review-decisions HTTP/1.1
@@ -518,10 +518,10 @@ Accept: application/json
 
 {
   "decision": "APPROVE",
-  "comment": "Đủ điều kiện"
+  "comment": "Eligible"
 }
 ```
 
-Trong phương án này, URI xác định hồ sơ, body mô tả quyết định được đề nghị và thông tin xác thực xác định người gọi theo cơ chế đã chọn. Server kiểm tra quyền duyệt, trạng thái hiện tại của hồ sơ và các điều kiện nghiệp vụ trước khi chấp nhận quyết định.
+In this approach, the URI identifies the application, the body describes the proposed decision, and authentication credentials identify the caller per the chosen mechanism. The server checks approval permissions, current application status, and business conditions before accepting the decision.
 
-Trạng thái “đang mở màn hình duyệt” vẫn do client quản lý. Quyết định duyệt và tình trạng hồ sơ là dữ liệu nghiệp vụ do server kiểm soát. Mỗi yêu cầu làm việc với tài nguyên được chỉ rõ, thay vì dựa vào một hồ sơ được chọn ngầm trong phiên hội thoại trước đó.
+"Currently viewing the review screen" remains managed by the client. The review decision and application status are business data controlled by the server. Every request operates on an explicitly specified resource instead of relying on an application implicitly selected in an earlier conversational session.

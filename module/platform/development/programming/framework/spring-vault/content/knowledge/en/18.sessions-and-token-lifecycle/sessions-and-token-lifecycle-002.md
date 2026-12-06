@@ -1,33 +1,33 @@
-# SimpleSessionManager và phạm vi trách nhiệm
+# SimpleSessionManager and Scope of Responsibility
 
-## 1. Vì sao ứng dụng Spring Vault cần quản lý phiên?
+## 1. Why does a Spring Vault application need session management?
 
-Một ứng dụng Java sử dụng **Spring Vault** và `VaultTemplate` để đọc KV secrets, gọi Transit encryption hoặc PKI có thể gửi nhiều yêu cầu đến HashiCorp Vault. Mỗi yêu cầu cần một Vault token có hiệu lực, nhưng việc đăng nhập lại theo workload (Kubernetes, AppRole, AWS IAM...) sau **mỗi** thao tác vừa tốn thời gian vừa tăng tải lên auth method.
+A Java application using **Spring Vault** and `VaultTemplate` to read KV secrets, call Transit encryption, or use PKI can send many requests to HashiCorp Vault. Each request requires a valid Vault token, but logging in again by workload identity (Kubernetes, AppRole, AWS IAM, etc.) after **every** operation both wastes time and increases load on the auth method.
 
-`SimpleSessionManager` cung cấp cách quản lý phiên tối giản: lấy `VaultToken` từ `ClientAuthentication` và **tái sử dụng token** trong các lần gọi tiếp theo. Điểm giới hạn cần ghi nhớ: nó **không tự gia hạn token, không tự đăng nhập lại khi token hết hạn và không tự revoke token lúc dừng ứng dụng**.
+`SimpleSessionManager` provides minimal session management: it obtains a `VaultToken` from `ClientAuthentication` and **reuses that token** for subsequent calls. The key limitation to remember: it **does not automatically renew tokens, does not automatically re-authenticate when a token expires, and does not automatically revoke tokens on application shutdown**.
 
-Bài thuộc chương **Phiên và vòng đời token** của module **SPRING_VAULT**, giúp người học:
+This lesson belongs to the **Sessions and Token Lifecycle** chapter of the **SPRING_VAULT** module and helps learners:
 
-1. Hiểu quan hệ giữa `ClientAuthentication`, `SessionManager`, `VaultToken` và `VaultTemplate`.
-2. Giải thích cache token, đồng bộ login ban đầu và phạm vi tái sử dụng của `SimpleSessionManager`.
-3. Nhận biết token đã expired/revoked, phân biệt lỗi xác thực với lỗi policy.
-4. So sánh `SimpleSessionManager` và `LifecycleAwareSessionManager`.
-5. Viết ví dụ Java và kiểm chứng với Vault dev server.
+1. Understand the relationship between `ClientAuthentication`, `SessionManager`, `VaultToken`, and `VaultTemplate`.
+2. Explain token caching, initial login synchronization, and the reuse scope of `SimpleSessionManager`.
+3. Recognize expired/revoked tokens and distinguish authentication errors from policy errors.
+4. Compare `SimpleSessionManager` and `LifecycleAwareSessionManager`.
+5. Write Java examples and verify them against a Vault dev server.
 
-## 2. Những thành phần tham gia
+## 2. Participating components
 
-| Thành phần | Chức năng | Phạm vi |
+| Component | Function | Scope |
 | --- | --- | --- |
-| `ClientAuthentication` | `login()` để trả `VaultToken` | Có thể gọi login endpoint hoặc trả token đã được cấu hình |
-| `VaultToken` | Định danh phiên truy cập Vault | Chỉ chứa giá trị token; không phải policy hay bộ lập lịch |
-| `SessionManager` | Cung cấp token qua `getSessionToken()` | Interface cho chiến lược quản lý token |
-| `SimpleSessionManager` | Lấy token lần đầu và dùng lại | Không renew/revoke |
-| `VaultTemplate` | Thực hiện thao tác với Vault bằng token | Không quyết định token có những capability nào |
-| Vault server | Xác minh token và ACL của từng request | Giới hạn thời gian, policy, path và capability |
+| `ClientAuthentication` | Calls `login()` to return a `VaultToken` | Can call a login endpoint or return a preconfigured token |
+| `VaultToken` | Identifies a Vault access session | Only holds the token value; not a policy or scheduler |
+| `SessionManager` | Supplies a token via `getSessionToken()` | Interface for token management strategy |
+| `SimpleSessionManager` | Acquires the token initially and reuses it | Does not renew/revoke |
+| `VaultTemplate` | Performs Vault operations using the token | Does not decide which capabilities the token has |
+| Vault server | Verifies the token and ACL on each request | Enforces lifetime, policies, paths, and capabilities |
 
-**Xác thực workload** quyết định ứng dụng được cấp token dưới danh tính nào. **Phân quyền Vault** quyết định token đó được phép thực hiện thao tác nào. `SimpleSessionManager` chỉ xử lý cách Java lấy và sử dụng token; nó không nâng quyền, đổi role hoặc sửa policy.
+**Workload authentication** determines which identity the application receives a token under. **Vault authorization** determines which operations that token is allowed to perform. `SimpleSessionManager` only handles how Java obtains and uses the token; it does not elevate privileges, switch roles, or modify policies.
 
-## 3. Luồng SimpleSessionManager
+## 3. SimpleSessionManager flow
 
 ~~~mermaid
 sequenceDiagram
@@ -38,85 +38,85 @@ sequenceDiagram
     participant V as Vault
     A->>T: kv.get("apps/demo")
     T->>S: getSessionToken()
-    alt Chưa có token trong manager
+    alt No token in manager yet
         S->>C: login()
         C-->>S: VaultToken T1
-        Note over S: Lưu T1
+        Note over S: Cache T1
     end
     S-->>T: T1
-    T->>V: GET KV v2 với T1
-    V-->>T: Kết quả theo ACL và hiệu lực token
-    A->>T: kv.get("apps/demo") lần hai
+    T->>V: GET KV v2 with T1
+    V-->>T: Result per ACL and token validity
+    A->>T: kv.get("apps/demo") second call
     T->>S: getSessionToken()
-    S-->>T: T1 đã lưu
-    T->>V: GET KV v2 với T1
-    V-->>T: Kết quả
+    S-->>T: Cached T1
+    T->>V: GET KV v2 with T1
+    V-->>T: Result
 ~~~
 
-Khi lần đầu cần token, `SimpleSessionManager` yêu cầu `ClientAuthentication.login()`. Việc login được **đồng bộ**: các luồng cùng sử dụng **một instance** không đua nhau đăng nhập trùng lặp tại thời điểm khởi tạo phiên. Token được lưu trong manager và trả lại cho những lời gọi sau.
+When a token is needed for the first time, `SimpleSessionManager` calls `ClientAuthentication.login()`. The login is **synchronized**: threads sharing **the same instance** do not race into duplicate logins at session initialization time. The token is stored in the manager and returned on subsequent calls.
 
-Việc lấy token có thể diễn ra khi `VaultTemplate` khởi tạo hoặc khi ứng dụng phát sinh thao tác có xác thực, tùy cách cấu hình. Token được cache **theo đối tượng manager**, không phải bộ nhớ dùng chung giữa các JVM, Pod hay mọi Spring application context.
+Token acquisition may happen when `VaultTemplate` initializes or when the application triggers an authenticated operation, depending on configuration. The token is cached **per manager instance**, not in shared memory across JVMs, Pods, or all Spring application contexts.
 
-Mỗi lần request đến Vault, server vẫn xác minh token và quyền ACL. Một token còn nằm trong bộ nhớ ứng dụng **không đồng nghĩa** nó vẫn hợp lệ trên Vault.
+On every request to Vault, the server still verifies the token and ACL permissions. A token still sitting in application memory **does not mean** it is still valid on Vault.
 
-## 4. Ranh giới trách nhiệm của SimpleSessionManager
+## 4. Responsibility boundaries of SimpleSessionManager
 
-Có thể khởi tạo trực tiếp qua các API của Spring Vault:
+It can be instantiated directly via Spring Vault APIs:
 
 ~~~java
-ClientAuthentication authentication = /* cơ chế phù hợp workload */;
+ClientAuthentication authentication = /* workload-appropriate mechanism */;
 SessionManager sessions = new SimpleSessionManager(authentication);
 VaultToken token = sessions.getSessionToken();
 ~~~
 
-Các lớp nằm trong `org.springframework.vault.authentication` (`ClientAuthentication`, `SessionManager`, `SimpleSessionManager`); `VaultToken` nằm trong `org.springframework.vault.support`.
+These classes live in `org.springframework.vault.authentication` (`ClientAuthentication`, `SessionManager`, `SimpleSessionManager`); `VaultToken` lives in `org.springframework.vault.support`.
 
-| Hành vi | SimpleSessionManager thực hiện? |
+| Behavior | Does SimpleSessionManager perform it? |
 | --- | --- |
-| Nhận `ClientAuthentication` khi khởi tạo | Có |
-| Gọi `ClientAuthentication.login()` để lấy token ban đầu | Có |
-| Đồng bộ yêu cầu login đầu tiên của nhiều luồng | Có |
-| Giữ và trả token cho các yêu cầu sau | Có |
-| Lập lịch gia hạn token theo TTL | **Không** |
-| Tự gọi `auth/token/renew-self` | **Không** |
-| Tự nhận diện token hết hạn rồi tạo phiên mới | **Không** |
-| Tự revoke token khi Spring context bị hủy | **Không** |
-| Tự xoay vòng AppRole secret ID, Kubernetes JWT, AWS credential | **Không** |
-| Tự quản lý lease của database credential hoặc chứng thư PKI | **Không** |
+| Accepts `ClientAuthentication` on construction | Yes |
+| Calls `ClientAuthentication.login()` to obtain initial token | Yes |
+| Synchronizes the initial login request across multiple threads | Yes |
+| Retains and returns the token for subsequent requests | Yes |
+| Schedules token renewal based on TTL | **No** |
+| Automatically calls `auth/token/renew-self` | **No** |
+| Automatically detects an expired token and creates a new session | **No** |
+| Automatically revokes the token when the Spring context is destroyed | **No** |
+| Automatically rotates AppRole secret ID, Kubernetes JWT, or AWS credentials | **No** |
+| Automatically manages leases for database credentials or PKI certificates | **No** |
 
-**Hệ quả thực tế:** nếu token T1 bị thu hồi hoặc hết thời hạn, manager vẫn có thể trả lại T1 từ bộ nhớ. Vault có thể phản hồi **403 Forbidden** khi nhận yêu cầu dùng T1. Việc gọi `getSessionToken()` lặp lại không phải thao tác buộc manager đăng nhập lại.
+**Practical consequence:** if token T1 is revoked or expires, the manager may still return T1 from memory. Vault may respond with **403 Forbidden** when receiving a request using T1. Calling `getSessionToken()` repeatedly does not force the manager to log in again.
 
-Cũng không nên đặt một `SimpleSessionManager` mới vào mỗi method đọc secret: mỗi instance mới có cache riêng, làm mất lợi ích tái sử dụng và có thể tạo nhiều lượt login nếu `ClientAuthentication` cần gọi Vault để lấy token.
+You should also avoid creating a new `SimpleSessionManager` inside every secret-read method: each new instance has its own cache, defeating reuse and potentially generating repeated logins if `ClientAuthentication` has to call Vault to obtain a token.
 
-## 5. TTL token khác TTL của secret lease
+## 5. Token TTL vs. secret lease TTL
 
-Token TTL do **Vault server** quyết định theo auth method, role, chính sách và giới hạn thời hạn. Spring Vault có thể được thông báo token có thể gia hạn hay không; `SimpleSessionManager` vẫn không tự lập lịch sử dụng thông tin đó.
+Token TTL is determined by the **Vault server** based on auth method, role, policies, and lifetime limits. Spring Vault can be informed whether a token is renewable; `SimpleSessionManager` still does not schedule anything using that information.
 
-Ví dụ một token không được gia hạn có TTL 60 giây:
+Example of a non-renewable token with a 60-second TTL:
 
 ~~~text
-t = 00s   Workload nhận Vault token T1, TTL=60s
-t = 05s   Spring Vault dùng T1 -> GET thành công
-t = 25s   Spring Vault dùng lại T1 -> GET thành công
-t = 60s   T1 hết hiệu lực theo Vault server
-t = 65s   SimpleSessionManager vẫn có thể trả T1
-t = 65s   Vault từ chối request dùng T1 (thường HTTP 403)
+t = 00s   Workload receives Vault token T1, TTL=60s
+t = 05s   Spring Vault uses T1 -> GET succeeds
+t = 25s   Spring Vault reuses T1 -> GET succeeds
+t = 60s   T1 expires on the Vault server
+t = 65s   SimpleSessionManager may still return T1
+t = 65s   Vault rejects request using T1 (typically HTTP 403)
 ~~~
 
-Nếu chương trình chạy dài hơn TTL, cần cơ chế gia hạn/re-authentication phù hợp, không thể tăng `SimpleSessionManager` lên thành hệ thống renewal bằng cách gọi lại `getSessionToken()`.
+If the program runs longer than the TTL, an appropriate renewal/re-authentication mechanism is required; you cannot turn `SimpleSessionManager` into a renewal system simply by calling `getSessionToken()` again.
 
-Phân biệt bốn khái niệm:
+Distinguish four concepts:
 
-- **Token TTL:** thời gian Vault cho phép dùng token của workload.
-- **Token renewal:** gia hạn token đủ điều kiện, chịu giới hạn của Vault.
-- **Secret lease TTL:** thời gian tồn tại credential động, ví dụ tài khoản database do Vault cấp hoặc chứng thư PKI.
-- **Lease renewal/revocation:** hoạt động riêng trên secret động; token còn hiệu lực không có nghĩa mọi secret lease đã được gia hạn.
+- **Token TTL:** how long Vault allows the workload's token to be used.
+- **Token renewal:** extending an eligible token, subject to Vault's limits.
+- **Secret lease TTL:** lifetime of a dynamic credential, such as a Vault-issued database account or a PKI certificate.
+- **Lease renewal/revocation:** operates separately on dynamic secrets; a valid token does not mean every secret lease has been renewed.
 
-Spring Vault có cơ chế quản lý lease riêng. `SimpleSessionManager` không quản lý vòng đời database credential, Transit key, PKI certificate, và cũng không tự cấp quyền trên các API `secret/data/...`, `transit/...`, `pki/...`.
+Spring Vault has separate lease management mechanisms. `SimpleSessionManager` does not manage the lifecycle of database credentials, Transit keys, or PKI certificates, nor does it grant permissions on `secret/data/...`, `transit/...`, or `pki/...` APIs.
 
-## 6. Ví dụ Java: cấu hình SimpleSessionManager tường minh
+## 6. Java example: explicit SimpleSessionManager configuration
 
-Đoạn ví dụ sau dành cho **Spring Vault 4.1+**, sử dụng API `VaultClient`. Để dễ nhìn hành vi cache, ví dụ nhận token ngắn hạn từ biến môi trường `LAB_VAULT_TOKEN`; đây là cách học tập, không phải phương thức xác thực workload dành cho production.
+The following example targets **Spring Vault 4.1+** and uses the `VaultClient` API. To observe caching behavior clearly, the example reads a short-lived token from the `LAB_VAULT_TOKEN` environment variable; this is for learning purposes, not a production workload authentication method.
 
 ~~~java
 import java.net.URI;
@@ -167,16 +167,16 @@ public class SimpleSessionDemo {
                 throw new IllegalStateException("Secret not found");
             }
 
-            // Không log giá trị secret hoặc token.
+            // Do not log secret values or tokens.
             System.out.println("READ_OK attempt=" + i);
         }
     }
 }
 ~~~
 
-Cả hai lượt đọc dùng chung một `sessionManager`; `VaultTemplate` gửi token đó lên Vault. `TokenAuthentication` lấy token đã cung cấp từ môi trường, do đó đoạn code này minh họa việc tái sử dụng token, **không chứng minh có hai hay một lượt gọi endpoint đăng nhập Vault**.
+Both read attempts share the same `sessionManager`; `VaultTemplate` sends that token to Vault. `TokenAuthentication` reads the token already provided from the environment, so this snippet demonstrates token reuse, **not whether the Vault login endpoint was called once or twice**.
 
-Với **Spring Vault 3.x**, có thể thay phần tạo template bằng overload nhận `VaultEndpoint`, `ClientHttpRequestFactory` và `SessionManager`:
+With **Spring Vault 3.x**, you can replace the template creation with the overload accepting `VaultEndpoint`, `ClientHttpRequestFactory`, and `SessionManager`:
 
 ~~~java
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
@@ -188,11 +188,11 @@ VaultTemplate vault = new VaultTemplate(
 );
 ~~~
 
-Overload này vẫn hiện diện trong Spring Vault 4.1 nhưng được đánh dấu **deprecated**. Khi cập nhật major version, kiểm tra API tương ứng với dependency của dự án.
+This overload still exists in Spring Vault 4.1 but is marked **deprecated**. When upgrading major versions, check the API matching your project's dependencies.
 
-## 7. Kiểm chứng cache mà không cần Vault server
+## 7. Verifying caching without a Vault server
 
-Để phân biệt **cache token** với việc đăng nhập mỗi lần, dùng một `ClientAuthentication` giả, đếm số lần gọi `login()`. Ví dụ Java sau chỉ là kiểm tra mức thành phần, không gửi token giả cho Vault:
+To distinguish **token caching** from logging in every time, use a fake `ClientAuthentication` that counts `login()` calls. The Java example below is strictly a component-level check and does not send the fake token to Vault:
 
 ~~~java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -225,29 +225,29 @@ public class SessionCacheCheck {
 }
 ~~~
 
-Kỳ vọng:
+Expected output:
 
 ~~~text
 PASS loginCalls=1
 ~~~
 
-Nếu chạy nhiều luồng, cần **dùng chung đúng một instance** rồi kiểm tra login ban đầu không bị nhân lên vì race condition. Khi tạo một `SimpleSessionManager` mới cho mỗi luồng, kết quả sẽ khác vì mỗi manager có cache của riêng mình.
+When running multiple threads, you must **share the exact same instance** and verify that initial login is not multiplied by a race condition. If you create a new `SimpleSessionManager` per thread, the result will differ because each manager has its own cache.
 
-Không nên kết luận rằng token vẫn còn hợp lệ chỉ vì `first == second`. Phép kiểm tra trên không xác thực token, TTL hay policy với Vault thật.
+Do not conclude that a token is still valid just because `first == second`. The check above does not validate the token, TTL, or policies against a real Vault server.
 
-## 8. Bài thực hành Vault: thành công, hết hạn và bị thu hồi
+## 8. Vault lab: success, expiration, and revocation
 
-Thực hành chỉ dùng **Vault dev server** và dữ liệu giả, chạy lệnh Bash trên Linux/macOS/Git Bash. Cần Vault CLI và cURL nếu muốn kiểm tra mã HTTP trực tiếp.
+This lab uses only a **Vault dev server** and dummy data, running Bash commands on Linux/macOS/Git Bash. You need the Vault CLI and cURL if you want to inspect HTTP status codes directly.
 
-### 8.1. Chuẩn bị Vault và KV v2
+### 8.1. Prepare Vault and KV v2
 
-Terminal thứ nhất:
+First terminal:
 
 ~~~bash
 vault server -dev -dev-root-token-id=root
 ~~~
 
-Terminal thứ hai:
+Second terminal:
 
 ~~~bash
 export VAULT_ADDR="http://127.0.0.1:8200"
@@ -257,13 +257,13 @@ vault status
 vault secrets list -detailed
 ~~~
 
-Trong chế độ dev, mount `secret/` thường đã được bật ở dạng KV v2. Nếu **chưa tồn tại**, tạo bằng lệnh sau; nếu đã tồn tại, chỉ xác nhận đúng version, không mount chồng:
+In dev mode, the `secret/` mount is usually already enabled as KV v2. If it **does not exist yet**, create it with the command below; if it already exists, only verify the version and do not mount on top of it:
 
 ~~~bash
 vault secrets enable -path=secret -version=2 kv
 ~~~
 
-Tạo secret thử nghiệm và policy **chỉ đọc** cho đúng key:
+Create a test secret and a **read-only** policy for that exact key:
 
 ~~~bash
 vault kv put -mount=secret apps/session-demo \
@@ -276,11 +276,11 @@ path "secret/data/apps/session-demo" {
 HCL
 ~~~
 
-Lưu ý KV v2 dùng API path **`secret/data/apps/session-demo`**, dù lệnh CLI sử dụng key logic `apps/session-demo`.
+Note that KV v2 uses the API path **`secret/data/apps/session-demo`**, even though CLI commands use the logical key `apps/session-demo`.
 
-### 8.2. Cấp token ngắn hạn cho ứng dụng
+### 8.2. Issue a short-lived token for the application
 
-Dùng root token chỉ để tạo token mô phỏng; không truyền root token vào Java:
+Use the root token only to create a simulated token; do not pass the root token into Java:
 
 ~~~bash
 APP_TOKEN="$(vault token create \
@@ -290,40 +290,40 @@ APP_TOKEN="$(vault token create \
   -field=token)"
 ~~~
 
-Vault có thể giới hạn TTL bởi cấu hình hệ thống. Dùng `-renewable=false` để việc không gia hạn trở nên rõ ràng trong lab; **`SimpleSessionManager` vẫn không tự renew cả khi token renewable**.
+Vault may cap TTL via system configuration. Using `-renewable=false` makes non-renewability explicit in the lab; **`SimpleSessionManager` still does not automatically renew even when a token is renewable**.
 
-Kiểm tra quyền trước khi TTL hết:
+Verify permissions before the TTL expires:
 
 ~~~bash
 VAULT_TOKEN="$APP_TOKEN" vault kv get \
   -mount=secret apps/session-demo
 ~~~
 
-Kỳ vọng lệnh đọc thành công. Nếu muốn chạy Java ví dụ ở mục 6, truyền cùng token qua biến môi trường:
+The read command is expected to succeed. To run the Java example in section 6, pass the same token via an environment variable:
 
 ~~~bash
 export LAB_VAULT_TOKEN="$APP_TOKEN"
 
-# Chạy lớp SimpleSessionDemo đã biên dịch trong IDE/ứng dụng Java.
-# Không in giá trị LAB_VAULT_TOKEN vào terminal hoặc CI logs.
+# Run the compiled SimpleSessionDemo class in your IDE/Java application.
+# Do not print the value of LAB_VAULT_TOKEN to the terminal or CI logs.
 ~~~
 
-Kỳ vọng Java in `READ_OK attempt=1` và `READ_OK attempt=2`, khi token còn hạn và secret tồn tại.
+Java is expected to print `READ_OK attempt=1` and `READ_OK attempt=2` while the token is valid and the secret exists.
 
-### 8.3. Kiểm tra sau khi token hết hạn
+### 8.3. Check after the token expires
 
-Để token hết hạn theo TTL thực tế rồi dùng **cùng token cũ**, không tạo lại token:
+Let the token expire according to its actual TTL and then reuse the **same old token** without creating a new one:
 
 ~~~bash
 VAULT_TOKEN="$APP_TOKEN" vault kv get \
   -mount=secret apps/session-demo
 ~~~
 
-Vault thường từ chối với lỗi liên quan token/permission denied (HTTP 403). Trong ứng dụng Java còn chạy, `SimpleSessionManager` vẫn có thể trả token cũ; yêu cầu `kv.get` tiếp theo sẽ thất bại. Nếu khởi động lại Java nhưng vẫn truyền `LAB_VAULT_TOKEN` cũ, một manager mới **không thể tự làm token cũ hợp lệ trở lại**.
+Vault typically rejects it with a token/permission denied error (HTTP 403). In a still-running Java application, `SimpleSessionManager` may still return the old token; the next `kv.get` request will fail. If you restart Java while still passing the old `LAB_VAULT_TOKEN`, a new manager **cannot make the old token valid again**.
 
-### 8.4. Kiểm tra revoke trước khi TTL hết
+### 8.4. Test revocation before TTL expiration
 
-Tạo token khác có TTL dài hơn cho phép kiểm tra chủ động revoke:
+Create another token with a longer TTL to test active revocation:
 
 ~~~bash
 REVOKE_TOKEN="$(vault token create \
@@ -334,125 +334,125 @@ REVOKE_TOKEN="$(vault token create \
 VAULT_TOKEN="$REVOKE_TOKEN" vault kv get \
   -mount=secret apps/session-demo
 
-# Shell hiện vẫn giữ VAULT_TOKEN=root, nên revoke dùng quyền root.
+# The shell still holds VAULT_TOKEN=root, so revoke runs with root privileges.
 vault token revoke "$REVOKE_TOKEN"
 
 VAULT_TOKEN="$REVOKE_TOKEN" vault kv get \
   -mount=secret apps/session-demo
 ~~~
 
-Kết quả: lần đọc trước revoke thành công; lần đọc sau revoke thất bại. Chứng minh **Vault server quyết định hiệu lực token**, không phải giá trị token đang được cache trong JVM.
+Result: the read before revocation succeeds; the read after revocation fails. This proves **the Vault server decides token validity**, not the token value cached in the JVM.
 
-### 8.5. Phân biệt lỗi phân quyền với token hết hiệu lực
+### 8.5. Distinguish authorization errors from expired tokens
 
-Token còn hạn nhưng không có policy `read` đúng path vẫn bị Vault từ chối. Đây là vấn đề **ACL**, không phải lỗi của `SimpleSessionManager`. Tương tự, nếu token có `read` nhưng key không tồn tại, kết quả thường là **404/không có dữ liệu**, không nên tự động xử lý thành lỗi quyền truy cập.
+A valid token without a `read` policy on the exact path is still rejected by Vault. That is an **ACL** issue, not a bug in `SimpleSessionManager`. Likewise, if the token has `read` but the key does not exist, the result is typically **404/no data**, which should not be treated automatically as an access-permission error.
 
-Trong service Java, cần phân loại nguồn lỗi để vận hành: xác thực workload, token hết hạn/thu hồi, ACL path thiếu capability, KV key bị xóa, lỗi mạng hoặc TLS. Không retry vô hạn bằng token cũ và không chuyển sang root token khi gặp 403.
+In a Java service, errors must be classified for operations: workload authentication, expired/revoked token, missing path ACL capability, deleted KV key, network error, or TLS error. Do not retry infinitely with the old token and do not switch to a root token upon encountering 403.
 
-## 9. So sánh với LifecycleAwareSessionManager
+## 9. Comparison with LifecycleAwareSessionManager
 
-Đối với workload chạy dài, Spring Vault có `LifecycleAwareSessionManager` để quản lý token theo vòng đời. Khác biệt thực tế:
+For long-running workloads, Spring Vault provides `LifecycleAwareSessionManager` to manage tokens across their lifecycle. Practical differences:
 
-| Tiêu chí | `SimpleSessionManager` | `LifecycleAwareSessionManager` |
+| Criterion | `SimpleSessionManager` | `LifecycleAwareSessionManager` |
 | --- | --- | --- |
-| Lấy token qua `ClientAuthentication` | Có | Có |
-| Tái sử dụng token trong phiên | Có | Có |
-| Đồng bộ login giữa các luồng | Có | Có |
-| Renew token đủ điều kiện theo lịch | **Không** | Có |
-| Theo dõi TTL/renewability bằng lookup khi phù hợp | **Không** | Có |
-| Bỏ token cũ và thử login lại khi renewal gặp lỗi báo token không hợp lệ | **Không** | Có |
-| Revoke login token khi dispose | **Không** | Có, với **service token** phù hợp |
-| Tham gia lifecycle bean và cần scheduler | Không có lịch quản lý | Có |
-| Quản lý lease của secret động | Không | Không phải nhiệm vụ cốt lõi |
+| Acquires token via `ClientAuthentication` | Yes | Yes |
+| Reuses token within the session | Yes | Yes |
+| Synchronizes login across threads | Yes | Yes |
+| Schedules renewal for eligible tokens | **No** | Yes |
+| Tracks TTL/renewability via lookup when appropriate | **No** | Yes |
+| Discards old token and attempts re-login when renewal fails with invalid-token error | **No** | Yes |
+| Revokes login token on dispose | **No** | Yes, for eligible **service tokens** |
+| Participates in bean lifecycle and requires a scheduler | No scheduled management | Yes |
+| Manages dynamic secret leases | No | Not its core responsibility |
 
-Tài liệu Spring Vault mô tả `LifecycleAwareSessionManager` lập lịch gia hạn cho token có khả năng renew, làm mới token khi cần và xử lý revoke khi dừng bean. Tuy nhiên **không có bảo đảm renewal vô hạn**: còn phụ thuộc max TTL, token type, policy và tình trạng auth method. Một số token (ví dụ batch token) có đặc điểm khác service token; không mặc định tất cả token sẽ được revoke khi shutdown.
+Spring Vault documentation describes `LifecycleAwareSessionManager` as scheduling renewal for renewable tokens, refreshing tokens when necessary, and handling revocation when the bean stops. However, **infinite renewal is not guaranteed**: it still depends on max TTL, token type, policies, and auth method health. Some tokens (for example batch tokens) behave differently from service tokens; do not assume every token will be revoked on shutdown.
 
-**Mặc định phụ thuộc cách khởi tạo:**
+**Defaults depend on how you initialize:**
 
-- Khi tự dựng `new SimpleSessionManager(authentication)`, bạn chủ động chọn hành vi không renew/revoke.
-- Khi dùng `new VaultTemplate(endpoint, authentication)`, template có thể dùng quản lý session đơn giản cho `ClientAuthentication` được cung cấp.
-- Khi mở rộng `AbstractVaultConfiguration`, Spring Vault mặc định cấu hình **`LifecycleAwareSessionManager`**.
-- Nếu dùng Spring Cloud Vault hoặc Vault Agent, cần xem lớp auto-configuration và cơ chế token được sử dụng trong **phiên bản dự án**; không áp đặt giả định một manager cho mọi kiểu tích hợp.
+- When constructing `new SimpleSessionManager(authentication)` directly, you explicitly opt out of renew/revoke behavior.
+- When using `new VaultTemplate(endpoint, authentication)`, the template may use simple session management for the supplied `ClientAuthentication`.
+- When extending `AbstractVaultConfiguration`, Spring Vault configures **`LifecycleAwareSessionManager`** by default.
+- If using Spring Cloud Vault or Vault Agent, inspect the auto-configuration class and token mechanism used in **your project version**; do not assume one manager applies to every integration style.
 
-### Nên chọn khi nào?
+### When to choose which?
 
-`SimpleSessionManager` phù hợp với demo, unit test hoặc batch job ngắn hạn có token và cơ chế cleanup riêng. Một service Spring Boot chạy liên tục với token TTL ngắn thường cần chiến lược renew/re-authentication phù hợp hoặc giải pháp quản lý token riêng ngoài tiến trình.
+`SimpleSessionManager` suits demos, unit tests, or short-lived batch jobs with their own token and cleanup mechanism. A continuously running Spring Boot service with short-TTL tokens typically needs an appropriate renew/re-authentication strategy or an external out-of-process token management solution.
 
-**Không tăng TTL lên vô hạn, lưu root token trong mã hoặc bỏ ACL chỉ để tránh xử lý lifecycle.** Tốt hơn là cấp danh tính workload có đặc quyền tối thiểu, quản lý credential an toàn và xác minh hành vi khi token trở nên không hợp lệ.
+**Do not set TTL to infinity, hardcode root tokens, or drop ACLs just to avoid lifecycle handling.** It is far better to grant a least-privilege workload identity, manage credentials securely, and verify behavior when tokens become invalid.
 
-## 10. Lỗi thường gặp và cách phân biệt
+## 10. Common mistakes and how to distinguish them
 
-### “SimpleSessionManager có thể gọi lại login khi token hết hạn?”
+### "Can SimpleSessionManager call login again when the token expires?"
 
-Không có cơ chế refresh hoặc re-authentication tự động theo vòng đời. Nó tái sử dụng token đang lưu; gọi `getSessionToken()` nhiều lần không biến token hết hạn thành token mới.
+It has no automatic lifecycle refresh or re-authentication mechanism. It reuses the stored token; calling `getSessionToken()` repeatedly does not turn an expired token into a new token.
 
-### “Thay sang LifecycleAwareSessionManager sẽ sửa lỗi 403 do policy?”
+### "Will switching to LifecycleAwareSessionManager fix a 403 caused by policy?"
 
-Không. `403` có thể do token không hợp lệ **hoặc** token hợp lệ thiếu capability cho path. Gia hạn phiên không sửa ACL. Phải kiểm tra role, policies và đường dẫn API thực tế, ví dụ KV v2 có `data/`.
+No. A `403` can come from an invalid token **or** a valid token lacking capabilities for the path. Renewing a session does not fix ACLs. You must inspect roles, policies, and actual API paths, such as `data/` in KV v2.
 
-### “Một SessionManager có nên dùng riêng cho từng người dùng cuối?”
+### "Should a separate SessionManager be used per end user?"
 
-Trong mô hình ứng dụng Java truy cập Vault bằng **danh tính workload**, session manager đại diện cho ứng dụng. Vault policy của token này không tự phân quyền theo người dùng/tenant. API vẫn phải xác thực và phân quyền từng người dùng qua Spring Security hoặc lớp nghiệp vụ.
+In the model where a Java application accesses Vault using a **workload identity**, the session manager represents the application. That token's Vault policies do not automatically authorize per end user or tenant. The API must still authenticate and authorize each user via Spring Security or the business layer.
 
-### “Có thể xem một token từ cache là bằng chứng Vault luôn online?”
+### "Can a cached token be treated as proof that Vault is always online?"
 
-Không. Manager lưu giá trị token, không đảm bảo server hoạt động, TLS hợp lệ, token còn hạn hoặc secret key tồn tại. Kiểm chứng phải dựa trên request thật và các trạng thái của Vault.
+No. The manager stores the token value; it does not guarantee the server is up, TLS is valid, the token is still unexpired, or the secret key exists. Verification must rely on real requests and Vault state.
 
-### “Token được renew thì dynamic secret cũng được renew?”
+### "If the token is renewed, are dynamic secrets renewed too?"
 
-Không. Token TTL và lease TTL của dynamic database credential/PKI là hai vòng đời riêng. Cần dùng cơ chế lease management và chính sách renewal/revocation thích hợp của secrets engine.
+No. Token TTL and the lease TTL of dynamic database credentials/PKI are two separate lifecycles. You need appropriate lease management and renewal/revocation policies from the secrets engine.
 
-### “Có nên log token để tìm lỗi?”
+### "Should tokens be logged for troubleshooting?"
 
-Không. Ghi mức thao tác, role/workload, Vault path đã được kiểm soát, status và correlation ID khi cần. Không ghi Vault token, AppRole secret ID, Kubernetes JWT, giá trị secret hoặc dữ liệu nhạy cảm từ response.
+No. Log the operation level, role/workload, sanitized Vault path, status, and correlation ID when needed. Never log Vault tokens, AppRole secret IDs, Kubernetes JWTs, secret values, or sensitive response data.
 
-## 11. Ma trận kiểm thử khuyến nghị
+## 11. Recommended test matrix
 
-| Trường hợp | Thiết lập | Kỳ vọng |
+| Scenario | Setup | Expected outcome |
 | --- | --- | --- |
-| Login ban đầu | Mock `ClientAuthentication` có bộ đếm | Token được lấy một lần khi cần |
-| Cache token | Hai lần `getSessionToken()` trên cùng manager | Cùng token, không login lại |
-| Truy cập đồng thời | Nhiều luồng chia sẻ manager | Không nhân bản lần login khởi đầu do race |
-| Token hết TTL | Vault dev, token ngắn hạn | Request sau TTL bị Vault từ chối |
-| Token bị revoke | Operator revoke token đang được dùng | Lần đọc sau bị từ chối; Simple manager không tự hồi phục |
-| Token hợp lệ thiếu ACL | Policy không cho `read` KV path | Vault trả 403 dù token chưa hết hạn |
-| Secret bị xóa | Token có quyền nhưng key không tồn tại | Phân loại dữ liệu thiếu riêng với 403 |
-| Service chạy dài | Token renewable, manager có lifecycle | Kiểm tra renew/re-login theo khả năng thực tế của token |
-| Dynamic secret hết lease | Cấp credential với lease ngắn | Cơ chế lease riêng chịu trách nhiệm |
+| Initial login | Mock `ClientAuthentication` with a counter | Token is acquired once when needed |
+| Token cache | Two `getSessionToken()` calls on the same manager | Same token, no second login |
+| Concurrent access | Multiple threads sharing one manager | Initial login is not duplicated due to race |
+| Token TTL expired | Vault dev, short-lived token | Requests after TTL are rejected by Vault |
+| Token revoked | Operator revokes the active token | Next read is rejected; Simple manager does not self-recover |
+| Valid token lacking ACL | Policy denies `read` on KV path | Vault returns 403 even before token expires |
+| Deleted secret | Token has permission but key does not exist | Distinguish missing data from 403 |
+| Long-running service | Renewable token, lifecycle-aware manager | Verify renew/re-login according to token capabilities |
+| Dynamic secret lease expired | Issue credential with short lease | Separate lease mechanism is responsible |
 
-Đối với kiểm thử tích hợp, nên dùng Vault dev/test được cô lập hoặc Testcontainers, xác minh **hành vi thực tế**: mã lỗi, có/không có secret, không lộ giá trị nhạy cảm và không cấp quyền rộng hơn mong đợi.
+For integration testing, use an isolated dev/test Vault or Testcontainers and verify **actual behavior**: error codes, presence/absence of secrets, no sensitive value leakage, and no broader permissions than expected.
 
-## 12. Dọn môi trường lab và tự kiểm tra
+## 12. Lab cleanup and self-check
 
-Chỉ trên **Vault dev server** dùng riêng cho bài, root token có thể dọn dữ liệu thử nghiệm:
+Only on the **Vault dev server** dedicated to this lab, the root token can clean up test data:
 
 ~~~bash
-# Token hết hạn có thể không còn đối tượng để revoke.
+# An expired token may no longer exist to revoke.
 vault token revoke "$APP_TOKEN"
 
-# Xóa secret KV v2 và toàn bộ version của key thử nghiệm.
+# Delete the KV v2 secret and all versions of the test key.
 vault kv metadata delete -mount=secret apps/session-demo
 vault policy delete session-demo-read
 ~~~
 
-Lệnh `vault kv metadata delete` là thao tác xóa vĩnh viễn dữ liệu của key. Không thực hiện với secret thật hoặc mount chưa xác định chính xác.
+`vault kv metadata delete` permanently deletes the key's data. Never run it against real secrets or an unverified mount.
 
-Câu hỏi tự kiểm tra:
+Self-check questions:
 
-1. Có 100 lần đọc Vault qua cùng một `SimpleSessionManager`. Tại sao không cần gọi `ClientAuthentication.login()` 100 lần?
-2. Token T1 hết hạn rồi, `getSessionToken()` có bảo đảm trả token T2 không?
-3. `LifecycleAwareSessionManager` cải thiện những nhiệm vụ nào so với `SimpleSessionManager`?
-4. Khi JWT workload/AppRole credential bị đổi, `SimpleSessionManager` có tự tạo session mới không?
-5. Vì sao thời hạn của Vault token và lease của database credential phải theo dõi riêng?
+1. Suppose there are 100 Vault reads through the same `SimpleSessionManager`. Why doesn't `ClientAuthentication.login()` need to be called 100 times?
+2. After token T1 expires, is `getSessionToken()` guaranteed to return a new token T2?
+3. Which tasks does `LifecycleAwareSessionManager` improve over `SimpleSessionManager`?
+4. When the workload JWT or AppRole credential changes, does `SimpleSessionManager` automatically create a new session?
+5. Why must the lifetime of a Vault token and the lease of a database credential be tracked separately?
 
-**Gợi ý trả lời:** (1) cache token; (2) không; (3) renewal/revocation và lifecycle; (4) không; (5) token bảo vệ lời gọi Vault còn lease kiểm soát secret động được cấp.
+**Answer hints:** (1) token caching; (2) no; (3) renewal/revocation and lifecycle management; (4) no; (5) the token authenticates Vault calls while the lease governs the issued dynamic secret.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Vault — VaultTemplate và Session Management](https://docs.spring.io/spring-vault/reference/vault/imperative-template.html).
+- [Spring Vault — VaultTemplate and Session Management](https://docs.spring.io/spring-vault/reference/vault/imperative-template.html).
 - [SimpleSessionManager — Spring Vault API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/SimpleSessionManager.html).
 - [SessionManager — Spring Vault API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/SessionManager.html).
 - [LifecycleAwareSessionManager — Spring Vault API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/LifecycleAwareSessionManager.html).
 - [VaultTemplate — Spring Vault API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultTemplate.html).
 
-`SimpleSessionManager` giúp ứng dụng Java **lấy và dùng lại Vault token trong một phiên đơn giản**. Mọi yêu cầu về gia hạn/thu hồi token, re-authentication và vòng đời secret lease phải được xử lý bởi những thành phần có trách nhiệm tương ứng.
+`SimpleSessionManager` helps a Java application **obtain and reuse a Vault token within a simple session**. Any requirements for token renewal/revocation, re-authentication, and secret lease lifecycles must be handled by the components responsible for them.

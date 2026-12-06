@@ -1,22 +1,22 @@
-# Kiểm chứng tải lên và tải xuống một artifact đầu tiên trong Nexus Repository
+# Verifying First Artifact Upload and Download in Nexus Repository
 
-## 1. Mục tiêu và phạm vi bài thực hành
+## 1. Practice Objectives and Scope
 
-Sau khi triển khai **Sonatype Nexus Repository**, việc truy cập được giao diện quản trị hay tạo thành công repository chưa đủ chứng minh hệ thống đã sẵn sàng phục vụ chuỗi build và phát hành. Cần xác minh toàn bộ đường đi của một artifact: **tạo ở client → tải lên hosted repository → lưu trong Nexus → tải về → đối chiếu nội dung**.
+After deploying **Sonatype Nexus Repository**, reaching the admin UI or creating a repository is not enough to prove the system is ready for build and release pipelines. You must verify the complete artifact round-trip: **created on client → uploaded to hosted repository → stored in Nexus → downloaded → content verified**.
 
-Bài này dùng một **Raw hosted repository** trong Nexus Repository 3 (NXRM3) làm môi trường kiểm thử. Raw cho phép gửi một tệp bất kỳ bằng HTTP PUT và nhận lại qua HTTP GET, nên có thể xác minh hạ tầng, quyền và lưu trữ trước khi thiết lập Maven, npm hoặc Docker registry. Các ví dụ theo định dạng gói chuyên dụng được trình bày ở phần sau.
+This lesson uses a **Raw hosted repository** in Nexus Repository 3 (NXRM3) as a testbed. Raw allows sending an arbitrary file via HTTP PUT and retrieving it via HTTP GET, letting you validate infrastructure, permissions, and storage before setting up Maven, npm, or Docker registries. Package-format-specific examples appear later in this lesson.
 
-**Định nghĩa hoàn thành:**
+**Definition of Done:**
 
-1. Repository `raw-first-artifact` tồn tại, có định dạng `raw` và loại `hosted`.
-2. Tài khoản thử nghiệm có quyền upload/download tại repository này.
-3. Upload tệp đầu tiên trả HTTP **2xx** và công cụ gửi kết thúc thành công.
-4. Download cùng artifact trả HTTP **200**, tệp tải xuống tồn tại và có **SHA-256 trùng tệp nguồn**.
-5. Xác định được bằng chứng trong Nexus Browse và có thể phân biệt lỗi URL, quyền, chính sách ghi hoặc kết nối.
+1. Repository `raw-first-artifact` exists with format `raw` and type `hosted`.
+2. The test account has upload/download permissions on this repository.
+3. Uploading the first file returns HTTP **2xx** and the client exits cleanly.
+4. Downloading the same artifact returns HTTP **200**, the downloaded file exists, and its **SHA-256 matches the source file**.
+5. Evidence is visible in Nexus Browse, and you can distinguish URL, permission, write-policy, and connectivity errors.
 
-Các hostname, user và repository trong bài chỉ là giá trị minh họa; hãy thay theo môi trường được phép thử. Nếu instance có context path tùy chỉnh, base URL phải bao gồm đúng context path đó.
+Hostnames, users, and repositories here are illustrative; replace them with values authorized in your environment. If your instance uses a custom context path, include it in the base URL.
 
-## 2. Luồng dữ liệu cần xác minh
+## 2. Data Flow to Verify
 
 ```mermaid
 sequenceDiagram
@@ -25,73 +25,73 @@ sequenceDiagram
     participant N as Nexus Repository
     participant B as Blob store
     C->>N: PUT /repository/raw-first-artifact/.../hello.txt
-    N->>N: Kiểm tra xác thực, quyền và policy
-    N->>B: Lưu dữ liệu asset
+    N->>N: Check authentication, permissions, and policy
+    N->>B: Store asset data
     N-->>C: HTTP 2xx
-    C->>N: GET cùng URL asset
-    N->>N: Kiểm tra quyền đọc
-    N->>B: Đọc dữ liệu asset
-    N-->>C: HTTP 200 + byte của file
-    C->>C: So sánh SHA-256 và nội dung
+    C->>N: GET same asset URL
+    N->>N: Check read permissions
+    N->>B: Read asset data
+    N-->>C: HTTP 200 + file bytes
+    C->>C: Compare SHA-256 and contents
 ```
 
-Upload kiểm tra **đường ghi**; download kiểm tra **đường đọc**; so sánh checksum kiểm tra **tính toàn vẹn**. Thiếu một trong ba phép thử sẽ khiến kết luận “artifact hoạt động” chưa đầy đủ.
+Uploading tests the **write path**; downloading tests the **read path**; checksum comparison tests **integrity**. Skipping any one of the three leaves "artifacts work" unproven.
 
-| Thành phần | Giá trị minh họa | Công dụng |
+| Component | Illustrative Value | Purpose |
 |---|---|---|
-| Nexus base URL | `https://nexus.example.com` | Máy chủ Nexus truy cập qua HTTPS |
-| Repository đích | `raw-first-artifact` | Raw hosted nhận tệp do tổ chức phát hành |
-| User thử nghiệm | `lab-uploader` | Tài khoản hạn chế quyền trên repository đích |
-| Tệp nguồn | `hello-nexus-1.0.0.txt` | Artifact đầu tiên để kiểm thử |
-| Path trong repository | `lab/hello-nexus/1.0.0/hello-nexus-1.0.0.txt` | Đường dẫn logic của asset |
-| URL đầy đủ | `https://nexus.example.com/repository/raw-first-artifact/lab/hello-nexus/1.0.0/hello-nexus-1.0.0.txt` | Đích PUT và nguồn GET |
+| Nexus base URL | `https://nexus.example.com` | Nexus server reached over HTTPS |
+| Target repository | `raw-first-artifact` | Raw hosted repo receiving org-published files |
+| Test user | `lab-uploader` | Account with scoped permissions on the target repo |
+| Source file | `hello-nexus-1.0.0.txt` | First artifact to test |
+| Path inside repository | `lab/hello-nexus/1.0.0/hello-nexus-1.0.0.txt` | Logical asset path |
+| Full URL | `https://nexus.example.com/repository/raw-first-artifact/lab/hello-nexus/1.0.0/hello-nexus-1.0.0.txt` | PUT target and GET source |
 
-Đối với Raw, mỗi tệp thường là một component riêng; cách đặt thư mục và phiên bản ở đây là quy ước của bài lab, không phải metadata Maven hay npm tự sinh.
+For Raw, each file is typically an individual component; the folder and version naming here is a lab convention, not auto-generated Maven or npm metadata.
 
-## 3. Chuẩn bị Nexus và tài khoản thử nghiệm
+## 3. Preparing Nexus and the Test Account
 
-### 3.1. Điều kiện tiên quyết
+### 3.1. Prerequisites
 
-- Có instance Nexus Repository 3 đang chạy, URL ổn định và truy cập được từ máy client.
-- Có tài khoản quản trị dùng để tạo repository, role và user; có blob store hoạt động với dung lượng còn trống.
-- Máy thử nghiệm có `curl` và công cụ tính SHA-256: `sha256sum` hoặc `shasum -a 256` (macOS); Windows PowerShell có `Get-FileHash`.
-- Sử dụng HTTPS với chứng thư được client tin cậy. Không thêm `-k` để bỏ kiểm tra TLS khi trao đổi credential thật.
-- Tách account upload thử nghiệm khỏi account quản trị để kiểm tra đúng phạm vi phân quyền.
+- A running Nexus Repository 3 instance with a stable URL reachable from the client machine.
+- An admin account to create the repository, role, and user; an active blob store with free capacity.
+- Test host equipped with `curl` and a SHA-256 utility: `sha256sum` or `shasum -a 256` (macOS); Windows PowerShell provides `Get-FileHash`.
+- HTTPS using certificates trusted by the client. Do not pass `-k` to skip TLS verification when sending real credentials.
+- Separate the upload test account from the admin account to verify authorization boundaries accurately.
 
-Các lệnh chính dưới đây dành cho **Bash** trên Linux, macOS hoặc Git Bash/WSL. Trên PowerShell 5.1, `curl` có thể là alias của `Invoke-WebRequest`; khi muốn dùng cú pháp `curl` như bài, hãy gọi `curl.exe` và thay các lệnh khai báo biến theo cú pháp PowerShell.
+The primary commands below target **Bash** on Linux, macOS, or Git Bash/WSL. In PowerShell 5.1, `curl` may be an alias for `Invoke-WebRequest`; to use `curl` flags as written here, invoke `curl.exe` and adapt variable syntax to PowerShell.
 
-### 3.2. Tạo hosted Raw repository
+### 3.2. Create a Raw Hosted Repository
 
-Trong giao diện quản trị Nexus, mở khu vực **Repositories** (vị trí menu khác nhau giữa Classic UI, Nexus One UI và các release):
+In the Nexus admin UI, open **Repositories** (menu location differs between Classic UI, Nexus One UI, and releases):
 
-1. Chọn **Create repository**, sau đó chọn **raw (hosted)**.
-2. Đặt **Name** là `raw-first-artifact`.
-3. Đảm bảo repository **Online**.
-4. Chọn blob store thích hợp, ví dụ `default` cho môi trường lab.
-5. Chọn **Deployment policy**. Đối với lab, một chính sách không cho redeploy giúp tập thói quen phát hành theo phiên bản bất biến; khi chạy lại hãy dùng version/path mới.
-6. Lưu, mở lại repository để xác nhận **format = raw**, **type = hosted**, tên và blob store chính xác.
+1. Click **Create repository**, then choose **raw (hosted)**.
+2. Set **Name** to `raw-first-artifact`.
+3. Ensure the repository is **Online**.
+4. Select an appropriate blob store, such as `default` for lab environments.
+5. Choose a **Deployment policy**. For a lab, disabling redeploy encourages immutable versioning habits; use a new version/path on subsequent runs.
+6. Save, then reopen the repository to confirm **format = raw**, **type = hosted**, name, and blob store are right.
 
-Không chọn `raw (proxy)` hay `raw (group)` làm đích upload. Proxy cache dữ liệu upstream và group tổng hợp kho; thực hành ghi artifact đầu tiên phải hướng vào hosted.
+Never pick `raw (proxy)` or `raw (group)` as an upload target. Proxies cache upstream content and groups aggregate repositories; initial artifact write tests must target a hosted repository.
 
-### 3.3. Cấp quyền tối thiểu
+### 3.3. Grant Least-Privilege Permissions
 
-Tạo user `lab-uploader` hoặc một service account tương đương, gắn role có quyền cho đúng repository:
+Create user `lab-uploader` (or an equivalent service account) with a role scoped strictly to that repository:
 
-| Hoạt động | Privilege tham khảo ở NXRM3 | Ghi chú |
+| Operation | Reference NXRM3 Privilege | Notes |
 |---|---|---|
-| HTTP PUT tạo asset mới | `nx-repository-view-raw-raw-first-artifact-add` | Cho phép thêm nội dung mới |
-| HTTP GET tải asset | `nx-repository-view-raw-raw-first-artifact-read` | Quyền đọc nội dung |
-| Duyệt nội dung trong UI | `nx-repository-view-raw-raw-first-artifact-browse` | Giúp tìm asset trong Browse |
-| Ghi đè file đã tồn tại (nếu policy cho phép) | `nx-repository-view-raw-raw-first-artifact-edit` | Không cần cấp nếu không thực hành redeploy |
-| Upload bằng giao diện | `nx-component-upload` cùng quyền `edit`/repository theo yêu cầu UI | Khác việc PUT trực tiếp tới repository |
+| HTTP PUT creating a new asset | `nx-repository-view-raw-raw-first-artifact-add` | Permits adding new content |
+| HTTP GET downloading an asset | `nx-repository-view-raw-raw-first-artifact-read` | Read permission |
+| Browsing contents in UI | `nx-repository-view-raw-raw-first-artifact-browse` | Helps locate assets in Browse |
+| Overwriting an existing file (if policy allows) | `nx-repository-view-raw-raw-first-artifact-edit` | Omit unless testing redeploy |
+| Uploading through the UI | `nx-component-upload` plus `edit`/repository privileges required by UI | Distinct from direct PUT to repository |
 
-Theo Sonatype, HTTP PUT vào path mới cần privilege `add` đúng repository; một số hệ sinh thái cần thêm `edit` khi cập nhật metadata. **UI component upload** có yêu cầu quyền riêng là `nx-component-upload` và `edit`. Để bài lab kiểm chứng cả đường đọc, cấp `read` và quyền Browse nếu cần. Tránh sử dụng `nx-admin` để giải quyết lỗi upload đơn lẻ.
+Per Sonatype, HTTP PUT to a new path requires the `add` privilege on that repository; some ecosystems also require `edit` when updating metadata. **UI component upload** separately requires `nx-component-upload` and `edit`. To verify the read path as well in this lab, also grant `read` and `browse` if needed. Avoid assigning `nx-admin` just to bypass an upload error.
 
-Tham khảo: [Uploading Components](https://help.sonatype.com/en/uploading-components.html) và [Upload báo lỗi Not authorized for requested path](https://support.sonatype.com/hc/en-us/articles/360054967054-User-with-Add-privilege-Encounters-Not-authorized-for-requested-path-when-Attempting-to-Upload-to-a-Repository).
+References: [Uploading Components](https://help.sonatype.com/en/uploading-components.html) and [User with Add privilege Encounters "Not authorized for requested path" when Attempting to Upload to a Repository](https://support.sonatype.com/hc/en-us/articles/360054967054-User-with-Add-privilege-Encounters-Not-authorized-for-requested-path-when-Attempting-to-Upload-to-a-Repository).
 
-## 4. Tạo artifact và lưu checksum gốc
+## 4. Create the Artifact and Record Its Original Checksum
 
-Mở Bash trên máy thử nghiệm và chạy:
+Open Bash on the test machine and run:
 
 ```bash
 mkdir -p nexus-first-lab/downloads
@@ -103,21 +103,21 @@ cat nexus-first-lab/hello-nexus-1.0.0.txt
 sha256sum nexus-first-lab/hello-nexus-1.0.0.txt
 ```
 
-Kỳ vọng nội dung khi xem tệp:
+Expected file contents:
 
 ```text
 Nexus first artifact lab - version 1.0.0
 ```
 
-Ghi lại chuỗi SHA-256 đầu ra của **tệp thực tế** trên máy. Không sao chép một checksum bất kỳ từ tài liệu rồi coi là bằng chứng. Nếu máy có `shasum` nhưng không có `sha256sum`, thay bằng `shasum -a 256`.
+Record the SHA-256 string output for the **actual file** on disk. Never copy an arbitrary checksum from documentation as evidence. If your system has `shasum` instead of `sha256sum`, substitute `shasum -a 256`.
 
-Đường dẫn trong repository sẽ chứa `1.0.0` để dễ kiểm soát phiên bản và không đụng vào asset của các lần thực hành sau.
+Including `1.0.0` in the repository path cleanly tracks versions and prevents colliding with later lab runs.
 
-## 5. Upload artifact bằng HTTP PUT
+## 5. Upload the Artifact via HTTP PUT
 
-### 5.1. Ghép URL đúng
+### 5.1. Construct the Exact URL
 
-Từ tên repository và đường dẫn đã chọn:
+From the repository name and chosen path:
 
 ```text
 Base URL:       https://nexus.example.com
@@ -126,22 +126,22 @@ Asset path:     lab/hello-nexus/1.0.0/hello-nexus-1.0.0.txt
 Asset URL:      https://nexus.example.com/repository/raw-first-artifact/lab/hello-nexus/1.0.0/hello-nexus-1.0.0.txt
 ```
 
-Endpoint `/repository/...` ở đây là URL nội dung. Nó khác với REST API quản trị hoặc component upload `/service/rest/v1/...`. Với định dạng Raw, Nexus hỗ trợ PUT trực tiếp đến repository path.
+This `/repository/...` endpoint is the content URL. It differs from admin REST APIs or component upload `/service/rest/v1/...`. For Raw format, Nexus supports direct PUT to the repository path.
 
-### 5.2. Cấu hình biến thực hành
+### 5.2. Set Lab Variables
 
 ```bash
 export NEXUS_USER='lab-uploader'
 export ARTIFACT_URL='https://nexus.example.com/repository/raw-first-artifact/lab/hello-nexus/1.0.0/hello-nexus-1.0.0.txt'
 
-# Đọc mật khẩu/token trong phiên tương tác, không hiển thị ký tự.
+# Read password/token interactively without echoing characters.
 read -r -s -p 'Nexus password or token: ' NEXUS_PASSWORD
 printf '\n'
 ```
 
-Trong pipeline, username và credential cần được truyền từ **secret manager/CI credential store**. Không commit credential vào mã nguồn, không đưa token vào URL và không dùng `curl -v` trong log có thể chứa thông tin xác thực. Đối số `--user` có thể xuất hiện tạm thời trong danh sách tiến trình tùy môi trường; trên hệ thống nhạy cảm hãy dùng cơ chế truyền bí mật được tổ chức cho phép.
+In CI pipelines, pass usernames and credentials from a **secret manager / CI credential store**. Never commit credentials to source code, embed tokens in URLs, or run `curl -v` into logs that might capture auth headers. Depending on the environment, `--user` arguments can briefly appear in process listings; on sensitive hosts use an organization-approved secret-passing mechanism.
 
-### 5.3. Thực hiện upload
+### 5.3. Execute the Upload
 
 ```bash
 curl --fail --silent --show-error \
@@ -152,15 +152,15 @@ curl --fail --silent --show-error \
   "$ARTIFACT_URL"
 ```
 
-Kết quả đạt khi mã HTTP thuộc nhóm **2xx** và mã thoát `curl` là **0**. Khi tạo asset, server thường phản hồi HTTP 201 hoặc mã 2xx phù hợp; đừng dựa vào một mã upload cố định cho mọi release.
+The step passes when the HTTP status is **2xx** and `curl` exits with **0**. When creating an asset, servers typically return HTTP 201 or an appropriate 2xx code; do not hardcode a single upload code across all releases.
 
-Nếu xuất hiện `401`/`403`, `404`, lỗi TLS, timeout hoặc lỗi về chính sách redeploy, **dừng ở bước này để xử lý**. Trong Bash có thể kiểm tra mã thoát của lệnh vừa chạy bằng `echo $?`; trong CI nên để job thất bại khi `curl` trả khác 0, không che bằng `|| true`.
+If you encounter `401`/`403`, `404`, TLS errors, timeouts, or redeploy policy rejections, **stop here to troubleshoot**. In Bash, inspect the exit code with `echo $?`; in CI, let the job fail on nonzero `curl` exits rather than masking them with `|| true`.
 
-**Lưu ý chạy lại:** Nếu đã upload thành công một lần và hosted cấm redeploy, lần PUT thứ hai vào cùng URL có thể bị từ chối. Điều đó không chứng minh artifact bị mất; hãy thử GET trước hoặc phát hành dưới path phiên bản mới.
+**Re-run note:** if an upload already succeeded once and the hosted repo disables redeploy, a second PUT to the same URL will be rejected. That does not mean the artifact is lost; test GET first or publish under a new version path.
 
-### 5.4. Đối chiếu trong Nexus Browse
+### 5.4. Cross-Check in Nexus Browse
 
-Vào **Browse**, chọn repository `raw-first-artifact` và tìm:
+Open **Browse**, choose `raw-first-artifact`, and navigate to:
 
 ```text
 lab/
@@ -169,11 +169,11 @@ lab/
       hello-nexus-1.0.0.txt
 ```
 
-Xác nhận tên/path, kích thước và metadata/checksum nếu giao diện cung cấp. Nếu PUT đã trả 2xx mà không thấy asset, kiểm tra đúng repository, quyền `browse` và tình trạng cập nhật của Browse; thử GET trực tiếp để tách lỗi hiển thị khỏi lỗi lưu nội dung.
+Confirm the name/path, size, and metadata/checksum if shown by the UI. If PUT returned 2xx yet the asset is not visible, verify the right repository, `browse` privilege, and Browse index freshness; test direct GET to separate UI display issues from storage failures.
 
-## 6. Download chính artifact đó bằng HTTP GET
+## 6. Download the Same Artifact via HTTP GET
 
-Sử dụng **cùng URL** đã PUT:
+Use the **exact same URL** used for PUT:
 
 ```bash
 curl --fail --silent --show-error \
@@ -183,24 +183,24 @@ curl --fail --silent --show-error \
   "$ARTIFACT_URL"
 ```
 
-Kỳ vọng:
+Expected output:
 
 ```text
 download_http=200
 ```
 
-Kiểm tra file được tạo và có nội dung:
+Verify the created file and its contents:
 
 ```bash
 ls -l nexus-first-lab/downloads/hello-nexus-1.0.0.txt
 cat nexus-first-lab/downloads/hello-nexus-1.0.0.txt
 ```
 
-Nếu download là `200` nhưng file rỗng hoặc khác nội dung nguồn thì bài test vẫn **chưa đạt**. HTTP thành công là bằng chứng của đường truyền, không thay thế phép kiểm tra tính toàn vẹn. Khi server trả 401/403, kiểm tra quyền `read`/credential; quyền `add` một mình không đảm bảo được đọc.
+If download returns `200` yet the file is empty or differs from the source, the test **has not passed**. HTTP success proves transport, not integrity. If the server returns 401/403, check `read` permissions and credentials; `add` alone does not grant read access.
 
-## 7. Kiểm chứng checksum và nội dung
+## 7. Verify Checksum and Contents
 
-### 7.1. Trên Bash
+### 7.1. On Bash
 
 ```bash
 sha256sum \
@@ -208,71 +208,71 @@ sha256sum \
   nexus-first-lab/downloads/hello-nexus-1.0.0.txt
 ```
 
-Hai dòng phải có cùng **chuỗi 64 ký tự SHA-256**, dù tên đường dẫn file khác nhau. Kiểm chứng trực tiếp ở mức byte:
+Both lines must display the identical **64-character SHA-256 hex digest**, even though their file paths differ. Verify byte-for-byte directly:
 
 ```bash
 if cmp -s \
   nexus-first-lab/hello-nexus-1.0.0.txt \
   nexus-first-lab/downloads/hello-nexus-1.0.0.txt; then
-  echo 'PASS: artifact download trung khop ban goc'
+  echo 'PASS: downloaded artifact matches original'
 else
-  echo 'FAIL: artifact download khac ban goc'
+  echo 'FAIL: downloaded artifact differs from original'
   exit 1
 fi
 ```
 
-Nếu GET vô tình trả một trang HTML lỗi từ reverse proxy hoặc trả nhầm version nhưng HTTP vẫn có vẻ hợp lệ, checksum và so sánh byte giúp phát hiện ngay sai lệch.
+If GET accidentally received a reverse-proxy HTML error page or an unintended version with a 200 status, checksum and byte comparison catch the mismatch immediately.
 
-### 7.2. Trên Windows PowerShell
+### 7.2. On Windows PowerShell
 
-Nếu đã có hai tệp ở đúng vị trí, có thể kiểm tra bằng:
+Once both files are in place, verify with:
 
 ```powershell
 Get-FileHash -Algorithm SHA256 .\nexus-first-lab\hello-nexus-1.0.0.txt
 Get-FileHash -Algorithm SHA256 .\nexus-first-lab\downloads\hello-nexus-1.0.0.txt
 ```
 
-So sánh giá trị `Hash` của hai kết quả. Trên PowerShell, chọn `curl.exe` để dùng các tham số HTTP giống `curl`; phần biến Bash và lệnh `read` không dùng trực tiếp trong PowerShell.
+Compare the `Hash` values from both outputs. In PowerShell, invoke `curl.exe` to pass standard `curl` HTTP flags; Bash variable assignments and `read` do not run directly in PowerShell.
 
-### 7.3. Lưu kết quả nghiệm thu
+### 7.3. Record Acceptance Evidence
 
-| Hạng mục | Bằng chứng cần ghi |
+| Item | Evidence to Record |
 |---|---|
-| Instance | Base URL và phiên bản Nexus đang sử dụng |
+| Instance | Base URL and running Nexus version |
 | Repository | `raw-first-artifact`, `raw` / `hosted` |
-| Đường dẫn | Asset URL đầy đủ, không chứa credential |
+| Path | Full asset URL without credentials |
 | Upload | HTTP 2xx, exit code = 0 |
 | Download | HTTP 200, exit code = 0 |
-| Toàn vẹn | SHA-256 local bằng SHA-256 downloaded, `cmp` thành công |
-| Quản trị | Asset nhìn thấy qua Browse hoặc API phù hợp |
-| Bảo mật | Tài khoản và role test, không ghi password/token |
-| Thời gian | Thời điểm chạy và môi trường lab/staging |
+| Integrity | Local SHA-256 equals downloaded SHA-256, `cmp` succeeds |
+| Admin UI | Asset visible via Browse or appropriate API |
+| Security | Test account and role, never passwords/tokens |
+| Timestamp | Execution time and lab/staging environment |
 
-Một lần thử chỉ đạt khi toàn bộ các phép kiểm tra bắt buộc đều thành công. Việc này giúp tái lập sự cố khi sau đó thay cấu hình repository, reverse proxy, blob store hoặc quyền truy cập.
+A run passes only when every mandatory check succeeds. Keeping these records makes regressions easy to isolate later when modifying repository settings, reverse proxies, blob stores, or permissions.
 
-## 8. Cách khác: upload qua giao diện Nexus
+## 8. Alternative: Upload via the Nexus UI
 
-Một số định dạng được Nexus hỗ trợ **Upload / Upload Component** từ giao diện Browse. Với Raw hosted:
+Some formats support **Upload / Upload Component** from the Browse UI. For Raw hosted:
 
-1. Đăng nhập bằng tài khoản có `nx-component-upload` và các quyền repository mà UI yêu cầu.
-2. Mở **Browse**, tìm `raw-first-artifact` và chọn **Upload Component** (hoặc mở mục **Upload** rồi chọn repository).
-3. Chọn file `hello-nexus-1.0.0.txt` và nhập thư mục tương đối `lab/hello-nexus/1.0.0/` theo biểu mẫu Raw của phiên bản đang dùng.
-4. Bấm **Upload**, xem kết quả và tìm asset mới trong Browse.
-5. Dùng chính URL asset đó chạy lại HTTP GET và SHA-256 như mục 6–7.
+1. Sign in with an account holding `nx-component-upload` and the repository permissions required by the UI.
+2. Open **Browse**, select `raw-first-artifact`, and click **Upload Component** (or open **Upload** and choose the repository).
+3. Select `hello-nexus-1.0.0.txt` and enter relative directory `lab/hello-nexus/1.0.0/` per your version's Raw upload form.
+4. Click **Upload**, check the result, and find the new asset in Browse.
+5. Run HTTP GET and SHA-256 verification against that asset URL as in Sections 6–7.
 
-**Không upload đồng thời qua UI và curl vào cùng path** nếu chính sách deployment không cho redeploy. Khi file đã được upload qua PUT, chỉ cần mở Browse và xem kết quả. UI Upload có các trường thay đổi theo format, ví dụ Maven yêu cầu tọa độ package hoặc POM phù hợp, còn Raw có thể nhận nhiều loại file. **Docker image không được upload qua chức năng này**; dùng Docker client để push.
+**Do not upload via both UI and curl to the exact same path** if deployment policy forbids redeploy. If already uploaded via PUT, simply view the result in Browse. UI Upload fields vary by format—for example, Maven requires GAV coordinates or a valid POM, whereas Raw accepts arbitrary files. **Docker images cannot be uploaded through this UI feature**; use a Docker client to push.
 
-Nếu UI trả `403` nhưng PUT đã hoạt động, kiểm tra `nx-component-upload`, privilege `edit` và các quyền cần cho tính năng UI; không kết luận vội Nexus không lưu được tệp.
+If the UI returns `403` even though PUT works, check `nx-component-upload`, `edit`, and UI-specific permissions before concluding Nexus cannot store files.
 
-Nguồn: [Sonatype – Uploading Components](https://help.sonatype.com/en/uploading-components.html).
+Source: [Sonatype – Uploading Components](https://help.sonatype.com/en/uploading-components.html).
 
-## 9. Hosted, proxy và group kiểm chứng những gì?
+## 9. What Do Hosted, Proxy, and Group Verify?
 
-| Kiểu repository | Kiểm chứng hợp lý | Giới hạn cần hiểu |
+| Repository Type | Reasonable Verification | Limitations to Understand |
 |---|---|---|
-| **Hosted** | Publish artifact trực tiếp, sau đó tải về và đối chiếu checksum | Cách publish phụ thuộc format; Raw hỗ trợ PUT trực tiếp |
-| **Proxy** | Tải artifact từ upstream qua Nexus, kiểm tra cache, kết nối và quyền đọc | Không dùng làm đích upload package nội bộ |
-| **Group** | Resolve/download dependency qua endpoint kết hợp các member | Không phải kho lưu binary riêng; khả năng ghi phụ thuộc format/tính năng |
+| **Hosted** | Publish artifact directly, then download and match checksum | Publish method depends on format; Raw supports direct PUT |
+| **Proxy** | Download upstream artifact through Nexus; check cache, connectivity, and read rights | Not an upload destination for internal packages |
+| **Group** | Resolve/download dependencies through combined member endpoint | Not a standalone binary store; writability depends on format/features |
 
 ```mermaid
 flowchart LR
@@ -283,15 +283,15 @@ flowchart LR
     P --> U["Upstream"]
 ```
 
-Bài test Raw hosted chứng minh luồng lưu/trả **artifact nội bộ**. Để kiểm tra toàn bộ chuỗi build, cần làm thêm phép thử group/proxy và client theo từng định dạng dự kiến dùng trong CI/CD. Ví dụ Maven group có thể đọc được một thư viện công cộng dù quyền publish vào Maven hosted đang sai; ngược lại, upload Raw thành công chưa chứng minh Docker registry vận hành đúng.
+The Raw hosted test proves **internal artifact** storage and retrieval. To validate the full build chain, also test groups/proxies and clients for every format used in CI/CD. For instance, a Maven group might resolve a public library fine while Maven hosted publish rights are broken; conversely, Raw upload success does not prove the Docker registry works.
 
-## 10. Áp dụng nguyên tắc tương tự cho Maven, npm và Docker
+## 10. Applying the Same Principles to Maven, npm, and Docker
 
-Điểm chung vẫn là **publish → retrieve → xác minh đúng artifact/version**. Nhưng mỗi định dạng sử dụng giao thức và metadata khác nhau. **Không dùng HTTP PUT Raw để thay thế `npm publish` hoặc `docker push`.** Sonatype xác nhận PUT trực tiếp tới repository path được hỗ trợ ở một số format như Raw và Maven 2, nhưng npm và Docker không hỗ trợ cách upload giản lược này.
+The shared principle remains **publish → retrieve → verify exact artifact/version**. However, each format uses its own protocol and metadata. **Never use Raw HTTP PUT to replace `npm publish` or `docker push`.** Sonatype documents direct PUT to repository paths for formats like Raw and Maven 2, whereas npm and Docker do not support this simplified upload pattern.
 
-### 10.1. Maven: phát hành đúng tọa độ GAV
+### 10.1. Maven: Publish Exact GAV Coordinates
 
-Giả sử có `maven-releases` (Maven hosted) và một tệp JAR đã build tại `target/demo-1.0.0.jar`:
+Assuming `maven-releases` (Maven hosted) and a built JAR at `target/demo-1.0.0.jar`:
 
 ```bash
 mvn deploy:deploy-file \
@@ -304,19 +304,19 @@ mvn deploy:deploy-file \
   -Durl=https://nexus.example.com/repository/maven-releases/
 ```
 
-Maven cần credential trong cấu hình `settings.xml` với server ID `lab-releases` khớp `-DrepositoryId`. Dự án thật thường phát hành bằng `mvn deploy` và `distributionManagement`; lệnh `deploy:deploy-file` phù hợp một tệp JAR test đã có sẵn. Nếu file không tồn tại, lệnh sẽ thất bại ngay ở client.
+Maven requires credentials in `settings.xml` with a server ID `lab-releases` matching `-DrepositoryId`. Real projects usually publish via `mvn deploy` and `distributionManagement`; `deploy:deploy-file` fits a prebuilt test JAR. If the local file is missing, the command fails immediately on the client.
 
-Sau deploy, kiểm tra `com.example.lab:demo:1.0.0` và URL JAR:
+After deploying, verify `com.example.lab:demo:1.0.0` and the JAR URL:
 
 ```text
 https://nexus.example.com/repository/maven-releases/com/example/lab/demo/1.0.0/demo-1.0.0.jar
 ```
 
-Tải JAR qua HTTP hoặc Maven client rồi so sánh checksum với JAR đã build. Ngoài JAR, kiểm tra POM và metadata phù hợp vì Maven resolver phụ thuộc nhiều asset hơn một file đơn. Một file JAR đặt trong Raw repository không tự trở thành Maven artifact hợp lệ.
+Download the JAR via HTTP or Maven client and compare checksums with the built JAR. Besides the JAR, inspect the POM and metadata because Maven resolvers depend on more than a single binary file. Placing a JAR inside a Raw repository does not make it a valid Maven artifact.
 
-### 10.2. npm: publish package và cài lại
+### 10.2. npm: Publish and Reinstall a Package
 
-Với dự án npm thử nghiệm có `package.json` hợp lệ, chứa tên `@my-team/nexus-lab` và version mới chưa được publish, sau khi thiết lập xác thực npm với hosted:
+With a test npm project containing a valid `package.json` named `@my-team/nexus-lab` at an unpublished version, after configuring npm authentication for hosted:
 
 ```bash
 npm publish --registry=https://nexus.example.com/repository/npm-hosted/
@@ -325,13 +325,13 @@ npm view @my-team/nexus-lab version \
   --registry=https://nexus.example.com/repository/npm-hosted/
 ```
 
-Sau đó kiểm tra thêm bằng `npm pack` hoặc `npm install` từ hosted hay group có chứa hosted. Cần xác minh cả tên package, version, quyền publish, token và registry URL. Lệnh `npm view` chỉ chứng minh registry có metadata tương ứng; muốn chứng minh nội dung thực tế, hãy tải package về và đối chiếu tarball/files ở mức thích hợp.
+Then test further with `npm pack` or `npm install` from hosted or a group containing hosted. Confirm package name, version, publish permissions, token, and registry URL. `npm view` only confirms metadata exists in the registry; to verify real content, fetch the package and inspect the tarball/files as appropriate.
 
-Trong tổ chức, CI thường tải package qua `npm-group` (hosted + proxy) nhưng publish trực tiếp vào `npm-hosted` hoặc cấu hình writable target được hỗ trợ. Đảm bảo hai endpoint này khớp luồng dự kiến.
+In production setups, CI usually installs via `npm-group` (hosted + proxy) while publishing directly to `npm-hosted` or another supported writable target. Ensure both endpoints match your intended workflow.
 
-### 10.3. Docker: push và pull đúng image
+### 10.3. Docker: Push and Pull the Exact Image
 
-Giả sử Nexus Docker hosted được công bố trên `registry.example.com` với HTTPS, authentication realm và routing phù hợp:
+Assuming Nexus Docker hosted is exposed on `registry.example.com` with HTTPS, authentication realm, and proper routing:
 
 ```bash
 docker login registry.example.com
@@ -340,91 +340,91 @@ docker push registry.example.com/team/demo:1.0.0
 docker pull registry.example.com/team/demo:1.0.0
 ```
 
-Docker dùng **registry hostname/port và Registry API** phù hợp, có thể định tuyến qua port connector hoặc path-based routing theo version/cấu hình. Không tự ghép `/repository/docker-hosted/` vào image name theo kiểu URL Raw/Maven nếu triển khai không sử dụng mô hình định tuyến đó.
+Docker relies on the **registry hostname/port and Registry API**, routed through a port connector or path-based routing depending on version/configuration. Do not prepend `/repository/docker-hosted/` to the image name as you would for Raw/Maven URLs unless your deployment specifically uses that routing model.
 
-Ngoài việc pull thành công, đối chiếu **digest** để xác định đúng manifest/content. Tag có thể được gán lại nếu policy cho phép, trong khi digest định danh nội dung chính xác hơn.
+Beyond confirming `docker pull` succeeds, verify the **digest** to ensure the exact manifest/content matches. Tags can be reassigned if policy allows, whereas digests uniquely identify content.
 
-### Đối chiếu cách kiểm thử
+### Verification Comparison Across Formats
 
-| Format | Publish | Retrieve/xác minh |
+| Format | Publish | Retrieve / Verify |
 |---|---|---|
-| **Raw** | HTTP PUT hoặc UI/API Upload | HTTP GET + SHA-256 hoặc `cmp` |
-| **Maven** | Maven deploy/deploy-file tới hosted | Maven resolve hoặc GET JAR/POM + checksum |
-| **npm** | `npm publish` tới npm hosted | `npm view` + `npm pack/install`, kiểm tra version/tarball |
-| **Docker** | `docker push` tới registry | `docker pull` + digest |
+| **Raw** | HTTP PUT or UI/API Upload | HTTP GET + SHA-256 or `cmp` |
+| **Maven** | Maven deploy/deploy-file to hosted | Maven resolve or GET JAR/POM + checksum |
+| **npm** | `npm publish` to npm hosted | `npm view` + `npm pack/install`, verify version/tarball |
+| **Docker** | `docker push` to registry | `docker pull` + digest |
 
-Nguồn: [Programmatic Upload in Nexus 3](https://support.sonatype.com/hc/en-us/articles/115006744008-Repository-How-can-I-programmatically-upload-files-into-Nexus-3), [Components API](https://help.sonatype.com/en/components-api.html), [Docker Registry](https://help.sonatype.com/en/docker-registry.html).
+Sources: [Programmatic Upload in Nexus 3](https://support.sonatype.com/hc/en-us/articles/115006744008-Repository-How-can-I-programmatically-upload-files-into-Nexus-3), [Components API](https://help.sonatype.com/en/components-api.html), [Docker Registry](https://help.sonatype.com/en/docker-registry.html).
 
-## 11. Phân tích sự cố theo bước và mã lỗi
+## 11. Step-by-Step and HTTP-Code Troubleshooting
 
-Khi gặp lỗi, thu thập **thời điểm, thao tác upload/download, URL không chứa credential, HTTP status, repository/path và log tương ứng**. Đừng thay hàng loạt quyền hay cấu hình mạng khi chưa biết lỗi ở đâu.
+When an error occurs, collect **timestamp, upload/download operation, redacted URL without credentials, HTTP status, repository/path, and corresponding logs**. Do not mass-edit permissions or network settings before pinpointing where the failure occurred.
 
-| Dấu hiệu | Nguyên nhân có thể gặp | Hướng kiểm tra |
+| Symptom | Possible Causes | How to Investigate |
 |---|---|---|
-| `curl: (6) Could not resolve host` | Host/DNS sai | Xác minh DNS, hostname và mạng nội bộ |
-| `curl: (7) Failed to connect` | Sai cổng, firewall, reverse proxy hoặc dịch vụ không nghe | Kiểm tra endpoint và kết nối tới Nexus |
-| `curl: (60) SSL certificate problem` | Client chưa tin cậy chứng thư | Cài đúng CA/chuỗi chứng thư; không bỏ qua TLS |
-| HTTP `401 Unauthorized` | Chưa gửi, sai hoặc hết hạn credential | Kiểm tra user/token, authentication realm |
-| HTTP `403 Forbidden` | Thiếu privilege `add/read/edit/browse`; selector giới hạn đường dẫn | Kiểm tra role theo repo và phương thức |
-| HTTP `404` khi PUT | Sai base URL, tên repo, context path, path hoặc repository không tồn tại | Mở lại cấu hình repo, so khớp endpoint |
-| HTTP `404` khi GET | Upload chưa thành công, gọi nhầm path hoặc quyền khiến resource không lộ ra | Xác minh URL PUT/GET giống hệt nhau, kiểm tra Browse |
-| HTTP `400` hoặc `409` khi ghi lại | Tệp đã tồn tại, policy cấm redeploy hoặc request không hợp lệ | Chọn version/path mới, xem deployment policy và log |
-| HTTP `5xx` / timeout | Lỗi dịch vụ, database, blob store hoặc tầng reverse proxy | Xem ứng dụng, dung lượng, sức khỏe backend và mạng |
-| UI Upload lỗi nhưng PUT thành công | Thiếu privilege riêng của UI/định dạng form sai | Kiểm tra `nx-component-upload` và `edit` |
-| Download 200 nhưng checksum khác | Tải nhầm version, file bị thay, tầng trung gian trả nội dung khác | So sánh URL, bytes, cache, log và metadata |
+| `curl: (6) Could not resolve host` | Wrong hostname/DNS | Verify DNS, hostname, and internal networking |
+| `curl: (7) Failed to connect` | Wrong port, firewall, reverse proxy, or service not listening | Check endpoint and connectivity to Nexus |
+| `curl: (60) SSL certificate problem` | Client does not trust certificate | Install proper CA/cert chain; do not disable TLS checks |
+| HTTP `401 Unauthorized` | Missing, wrong, or expired credentials | Check user/token, authentication realm |
+| HTTP `403 Forbidden` | Missing `add/read/edit/browse` privilege; selector restricting path | Check repo-scoped role and HTTP method |
+| HTTP `404` on PUT | Wrong base URL, repo name, context path, asset path, or missing repo | Reopen repo config and match endpoint exactly |
+| HTTP `404` on GET | Upload failed, wrong path, or permissions hide resource | Verify PUT and GET URLs match identically; inspect Browse |
+| HTTP `400` or `409` on re-upload | File already exists, policy blocks redeploy, or invalid request | Choose a new version/path; check deployment policy and logs |
+| HTTP `5xx` / timeout | Service, database, blob store, or reverse-proxy failure | Inspect app logs, disk space, backend health, and network |
+| UI Upload fails while PUT works | Missing UI privilege or invalid form fields | Check `nx-component-upload` and `edit` |
+| Download 200 yet checksum differs | Wrong version fetched, file altered, or intermediary returned different body | Compare URL, byte count, cache, logs, and metadata |
 
-**Upload bị timeout là một trường hợp đặc biệt:** server có thể đã ghi asset nhưng response không đến được client. Trước khi thử PUT lại, hãy thử **GET cùng URL** và so sánh checksum. Nếu nội dung trùng, có thể coi đường ghi đã hoàn tất; nếu không trùng, điều tra tiếp. Điều này đặc biệt hữu ích với hosted cấm redeploy.
+**Upload timeouts are a special case:** the server may have finished writing the asset even though the response never reached the client. Before retrying PUT, run **GET on the same URL** and compare checksums. If the contents match, the write succeeded; if not, investigate further. This is especially valuable when redeploy is disabled on hosted repos.
 
-Tránh chia sẻ log chứa `Authorization`, user token hoặc cookie phiên. Có thể dùng `curl --fail --silent --show-error --write-out` để quan sát status mà không cần in body hoặc header nhạy cảm.
+Avoid sharing logs containing `Authorization`, user tokens, or session cookies. Use `curl --fail --silent --show-error --write-out` to observe HTTP status codes without printing sensitive bodies or headers.
 
-## 12. Đưa phép thử vào CI/CD và quản trị vận hành
+## 12. Bringing Smoke Tests into CI/CD and Operations
 
-Một **smoke test** sau khi triển khai, nâng cấp, chỉnh reverse proxy hoặc thay quyền nên gồm:
+A **smoke test** run after deployment, upgrades, reverse-proxy changes, or permission edits should include:
 
-1. **Chuẩn bị:** tạo artifact thử nghiệm với nội dung cố định hoặc checksum lưu trước; đặt version/path mới cho mỗi lần chạy.
-2. **Publish:** đưa artifact đến hosted repository phù hợp format, xác minh HTTP 2xx hoặc kết quả client tương đương.
-3. **Retrieve:** tải lại bằng cùng phiên bản/địa chỉ, xác minh HTTP 200 hoặc thành công theo client.
-4. **Integrity:** so checksum hoặc digest với artifact gốc, đánh dấu job lỗi khi sai.
-5. **Access:** thử quyền đọc/ghi theo các service account được cấp; không sử dụng admin trong smoke test thông thường.
-6. **Evidence:** lưu status, checksum, repo, version và thời gian trong báo cáo job; không lưu secret.
+1. **Prepare:** create a test artifact with fixed content or a pre-recorded checksum; use a fresh version/path on every run.
+2. **Publish:** upload the artifact to a format-appropriate hosted repo and verify HTTP 2xx or equivalent client success.
+3. **Retrieve:** download it back from the same version/address and verify HTTP 200 or client success.
+4. **Integrity:** compare checksum or digest against the original artifact, failing the job on mismatch.
+5. **Access:** validate read/write with designated service accounts; never use `admin` in routine smoke tests.
+6. **Evidence:** archive status, checksum, repo, version, and timestamp in job reports without storing secrets.
 
-Có thể dành một namespace kiểm thử theo build ID:
+You can dedicate a test namespace keyed by build ID:
 
 ```text
 lab/smoke/<pipeline-id>/<build-id>/hello-nexus.txt
 ```
 
-Vì mỗi lần chạy có thể tạo thêm artifact, hãy áp dụng **cleanup policy** và lịch dọn phù hợp cho repository test. Cleanup và compact blob store là các khâu khác nhau; dung lượng vật lý có thể chưa giảm ngay sau khi nội dung bị đánh dấu xóa. Tuyệt đối không xóa file trực tiếp trong blob store để dọn dữ liệu thừa.
+Because each run creates a new artifact, apply an appropriate **cleanup policy** and schedule on the test repository. Cleanup and blob store compaction are separate steps; physical disk usage may not drop immediately after content is marked deleted. Never delete files directly inside a blob store to reclaim space.
 
-### Mức độ tin cậy của từng bằng chứng
+### Confidence Level of Each Check
 
-| Phép kiểm tra | Chứng minh được | Chưa chứng minh được |
+| Check | What It Proves | What It Does Not Yet Prove |
 |---|---|---|
-| Mở được giao diện Nexus | Instance/UI có phản hồi | Repository có thể lưu và trả artifact |
-| Tạo được hosted repository | Cấu hình repo được lưu | Blob store/read/write thực tế đã đúng |
-| PUT trả 2xx | Server nhận và chấp nhận thao tác ghi | Client tải lại được đúng byte |
-| GET trả 200 | Server trả nội dung qua đường đọc | Nội dung chính xác nếu chưa so checksum |
-| PUT + GET + checksum khớp | Artifact đầu tiên đi qua đường ghi/lưu/đọc nguyên vẹn | Proxy/group, Maven/npm/Docker, backup/restore và tải lớn đều hoạt động |
+| Nexus UI opens | Instance/UI responds | Repository can store and serve artifacts |
+| Hosted repository created | Repository config saved | Blob store/read/write paths actually work |
+| PUT returns 2xx | Server accepted the write request | Client can download identical bytes back |
+| GET returns 200 | Server serves content on read path | Content matches source without checksum verification |
+| PUT + GET + matching checksum | First artifact traverses write/store/read intact | Proxies/groups, Maven/npm/Docker, backup/restore, and load all work |
 
-## 13. Bài tập thực hành nâng cao
+## 13. Advanced Practice Exercises
 
-**Tình huống A — Version mới:** đổi tệp thành `hello-nexus-1.0.1.txt`, đổi nội dung tương ứng, PUT vào thư mục `1.0.1/`, GET và so SHA-256. Giải thích vì sao phát hành version mới an toàn hơn ghi đè release cũ.
+**Scenario A — New version:** rename the file to `hello-nexus-1.0.1.txt`, update its contents accordingly, PUT into `1.0.1/`, GET it back, and compare SHA-256. Explain why releasing a new version is safer than overwriting an existing release.
 
-**Tình huống B — Phân quyền:** tạo tài khoản chỉ có `read` và `browse` trên `raw-first-artifact`; thử tải đúng URL và thử upload vào **path mới**. Kết quả mong đợi: download thành công, PUT bị chặn do không có quyền ghi. Lưu HTTP status, không lưu credential.
+**Scenario B — Authorization:** create an account with only `read` and `browse` on `raw-first-artifact`; test downloading the right URL and uploading to a **new path**. Expected outcome: download succeeds, PUT is blocked due to missing write permissions. Record HTTP status codes without recording credentials.
 
-**Tình huống C — URL sai:** tải một đường dẫn chưa tồn tại và quan sát HTTP 404, sau đó sửa đúng URL. Phân biệt lỗi không tìm thấy artifact với lỗi credential/đường mạng.
+**Scenario C — Wrong URL:** request a non-existent path and observe HTTP 404, then fix the URL. Distinguish artifact-not-found errors from credential or network errors.
 
-**Tình huống D — Tự động hóa:** chuyển URL, user và token thành biến/secret pipeline, thêm bước so checksum và điều kiện khiến job thất bại khi GET/PUT lỗi. Dùng version theo build ID và tính toán chính sách cleanup cho artifact kiểm thử.
+**Scenario D — Automation:** parameterize URL, user, and token via pipeline variables/secrets, add checksum comparison, and fail the job whenever GET/PUT errors occur. Use build-ID versioning and plan a cleanup policy for smoke-test artifacts.
 
-### Ghi nhớ
+### Key Takeaways
 
-- **Hosted** là nơi phát hành artifact nội bộ; Raw là định dạng dễ nhất để thử PUT/GET ban đầu.
-- **Upload 2xx + download 200 + checksum trùng** là ba bằng chứng cốt lõi, bổ sung nhau.
-- **Read, browse, add, edit và component upload** là các quyền khác nhau; dùng tài khoản có quyền tối thiểu phù hợp.
-- **Maven, npm, Docker** phải được kiểm tra bằng client và metadata theo định dạng.
-- **Version rõ ràng, secret quản lý an toàn và cleanup có kiểm soát** giúp đưa kiểm chứng ban đầu vào CI/CD.
+- **Hosted** is where internal artifacts are published; Raw is the simplest format for initial PUT/GET checks.
+- **Upload 2xx + download 200 + matching checksum** form three complementary core proofs.
+- **Read, browse, add, edit, and component upload** are distinct privileges; use accounts with least privilege.
+- **Maven, npm, and Docker** must be verified with format-native clients and metadata checks.
+- **Explicit versioning, secure secret management, and controlled cleanup** turn initial verification into sustainable CI/CD smoke testing.
 
-### Tài liệu tham khảo Sonatype
+### Sonatype References
 
 1. [Raw Repositories](https://help.sonatype.com/en/raw-repositories.html).
 2. [Uploading Components](https://help.sonatype.com/en/uploading-components.html).

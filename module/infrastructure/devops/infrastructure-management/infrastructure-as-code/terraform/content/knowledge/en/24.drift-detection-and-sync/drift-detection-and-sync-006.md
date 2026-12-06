@@ -1,38 +1,38 @@
-# Cập nhật cấu hình để ghi nhận thay đổi hợp lệ mà không che giấu sai lệch
+# Updating Configuration to Record Valid Changes Without Masking Discrepancies
 
-## Drift xuất hiện khi thực tế khác với cấu hình hoặc state
+## Drift occurs when reality differs from configuration or state
 
-Terraform quản lý hạ tầng thông qua ba lớp thông tin có liên quan nhưng không giống nhau:
+Terraform manages infrastructure through three related but distinct layers of information:
 
-- **Cấu hình HCL** mô tả trạng thái mong muốn mà nhóm đã khai báo.
-- **State** lưu binding giữa resource address và đối tượng thật, cùng các thuộc tính Terraform đã biết ở lần làm việc gần nhất.
-- **Hạ tầng thực tế** là trạng thái hiện tại trên cloud hoặc hệ thống đích, có thể đã thay đổi bởi Terraform, người vận hành hoặc công cụ khác.
+- **HCL configuration** describes the desired state declared by the team.
+- **State** stores bindings between resource addresses and real objects, along with attributes Terraform knew during the last run.
+- **Real infrastructure** is the current status in the cloud or target system, which may have been altered by Terraform, operators, or other tools.
 
-Drift là sai khác giữa trạng thái thực tế và trạng thái Terraform đang kỳ vọng hoặc ghi nhận. Drift có thể xuất hiện khi người vận hành sửa resource trên cloud console, một pipeline khác thay đổi thuộc tính, một policy tự động cập nhật tag, hoặc một tài nguyên bị xóa ngoài Terraform.
+Drift is the difference between actual state and the state Terraform expects or has recorded. Drift can occur when an operator edits a resource in the cloud console, another pipeline modifies an attribute, an automated policy updates a tag, or a resource is deleted outside Terraform.
 
-Không phải mọi thay đổi ngoài Terraform đều là lỗi. Có thể một thay đổi đã được phê duyệt và cần trở thành trạng thái mong muốn mới. Khi đó, cần cập nhật HCL và đồng bộ state theo quy trình có review. Ngược lại, nếu thay đổi không được phê duyệt, cần điều tra và đưa hạ tầng về trạng thái được quản lý. Cập nhật state một cách máy móc có thể làm Terraform ngừng phát hiện sai lệch; cập nhật HCL mà không hiểu nguồn thay đổi có thể hợp thức hóa một thay đổi không an toàn.
+Not every change outside Terraform is an error. A change may have been approved and need to become the new desired state. When that happens, update HCL and synchronize state through a reviewed process. Conversely, if the change is unapproved, investigate and bring infrastructure back to the managed state. Mechanically updating state can stop Terraform from detecting discrepancies; updating HCL without understanding the source of change can legitimize an unsafe modification.
 
-Trong module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, xử lý drift phải bắt đầu bằng việc xác định nguồn sự thật và quyền sở hữu của thuộc tính. Mục tiêu là ghi nhận những thay đổi hợp lệ trong cấu hình, đồng thời giữ khả năng phát hiện các thay đổi trái phép hoặc chưa được giải thích.
+In the **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM** module, handling drift must start by identifying the source of truth and attribute ownership. The goal is to record valid changes in configuration while preserving the ability to detect unauthorized or unexplained discrepancies.
 
-## Phân biệt cập nhật HCL, refresh state và reconcile hạ tầng
+## Distinguishing HCL updates, state refresh, and infrastructure reconciliation
 
-Ba hành động thường bị nhầm lẫn:
+Three actions are frequently confused:
 
-| Hành động | Thay đổi gì? | Có sửa hạ tầng thật không? | Mục đích |
+| Action | What changes? | Modifies real infrastructure? | Purpose |
 |---|---|---|---|
-| Cập nhật HCL | Thay đổi trạng thái mong muốn trong mã nguồn | Không, cho đến khi apply một plan có thay đổi resource | Ghi nhận quyết định mới đã được phê duyệt |
-| Refresh state | Đọc trạng thái từ provider và cập nhật thông tin Terraform lưu trong state | Không | Đồng bộ state với trạng thái hiện tại của đối tượng thật |
-| Normal plan/apply | So sánh HCL với trạng thái thực tế đã refresh và thực hiện thay đổi cần thiết | Có thể, khi apply | Đưa hạ tầng về trạng thái HCL mong muốn |
+| Update HCL | Changes desired state in source code | No, until a plan with resource changes is applied | Records a newly approved decision |
+| Refresh state | Reads status from provider and updates information Terraform stores in state | No | Synchronizes state with the current status of real objects |
+| Normal plan/apply | Compares HCL against refreshed actual state and executes needed changes | Potentially, upon apply | Brings infrastructure to the desired HCL state |
 
-`terraform plan` thông thường refresh thông tin resource từ provider trước khi tính toán thay đổi, trừ khi chủ động tắt refresh. Vì vậy, plan là một trong những cách phát hiện drift quan trọng. `terraform plan -refresh-only` tập trung vào các khác biệt cần ghi nhận vào state mà không đề xuất thay đổi resource trên nền tảng. Sau khi review, `terraform apply -refresh-only` hoặc apply saved plan refresh-only sẽ cập nhật state, nhưng không sửa HCL.
+A normal `terraform plan` refreshes resource information from the provider before computing changes, unless refresh is explicitly disabled. Thus, `plan` is a primary way to detect drift. `terraform plan -refresh-only` focuses on differences to record in state without proposing changes to platform resources. After review, `terraform apply -refresh-only` or applying a saved refresh-only plan updates state, but does not edit HCL.
 
-Refresh-only không phải là cách làm cho một thay đổi trái phép trở thành hợp lệ. Nếu HCL vẫn mô tả giá trị cũ, normal plan sau đó có thể đề xuất đưa resource trở lại giá trị cũ. Muốn giữ một thay đổi đã được phê duyệt, phải cập nhật HCL để mô tả trạng thái mong muốn mới rồi xác minh bằng normal plan.
+Refresh-only is not a way to make an unauthorized change valid. If HCL still describes the old value, a subsequent normal plan may propose reverting the resource back to the old value. To keep an approved change, update HCL to describe the new desired state and verify with a normal plan.
 
-## Xác định nguồn sự thật trước khi đồng bộ
+## Determining the source of truth before synchronizing
 
-Trước khi chấp nhận một thay đổi bên ngoài Terraform, cần xác định ai có quyền quyết định trạng thái mong muốn.
+Before accepting a change made outside Terraform, determine who has authority to decide the desired state.
 
-Ví dụ, một EC2 instance đang dùng `t3.small`. Trong một sự cố đã được phê duyệt, đội vận hành đổi instance type trên AWS console thành `t3.medium` để đáp ứng tải. Terraform vẫn khai báo `t3.small`.
+For example, an EC2 instance uses `t3.small`. During an approved incident response, operations changes the instance type in the AWS console to `t3.medium` to handle load. Terraform still declares `t3.small`.
 
 ```hcl
 resource "aws_instance" "application" {
@@ -47,81 +47,81 @@ resource "aws_instance" "application" {
 }
 ```
 
-Trước khi cập nhật mã, hãy xác minh:
+Before updating code, verify:
 
-- Thay đổi có ticket, approval hoặc quyết định vận hành hợp lệ không?
-- Ai đã thực hiện và vì sao?
-- Thuộc tính nào thực sự thay đổi trên remote object?
-- Thay đổi có ảnh hưởng chi phí, hiệu năng, bảo mật, khả năng tương thích hoặc SLA không?
-- Thuộc tính đó do Terraform quản lý hay được giao cho một hệ thống khác quản lý?
-- Có thay đổi liên quan ở resource phụ thuộc hoặc hệ thống khác không?
+- Does the change have a valid ticket, approval, or operational decision?
+- Who performed it and why?
+- Which attributes actually changed on the remote object?
+- Does the change impact cost, performance, security, compatibility, or SLAs?
+- Is that attribute managed by Terraform or delegated to another system?
+- Were related changes made to dependent resources or other systems?
 
-Nếu việc tăng instance type đã được chấp thuận và cần duy trì, HCL phải được cập nhật để phản ánh `t3.medium`. Nếu thay đổi chưa được phê duyệt, không nên cập nhật HCL chỉ để plan trở nên sạch; cần điều tra, khôi phục giá trị mong muốn theo quy trình hoặc xin quyết định chính thức.
+If upgrading the instance type was approved and should be maintained, HCL must be updated to reflect `t3.medium`. If the change was unapproved, do not update HCL just to make the plan clean; investigate, restore the desired value per process, or obtain a formal decision.
 
-## Quy trình phát hiện drift bằng normal plan
+## Workflow for detecting drift with a normal plan
 
-Normal plan là cách kiểm tra cấu hình mong muốn so với hạ tầng hiện tại. Ví dụ:
+A normal plan checks the desired configuration against current infrastructure. Example:
 
 ```bash
 terraform workspace show
 terraform plan -detailed-exitcode
 ```
 
-`-detailed-exitcode` giúp pipeline phân biệt kết quả:
+`-detailed-exitcode` helps pipelines distinguish outcomes:
 
-| Exit code | Ý nghĩa |
+| Exit code | Meaning |
 |---|---|
-| `0` | Plan thành công và không có thay đổi được đề xuất |
-| `1` | Lỗi khi lập kế hoạch |
-| `2` | Plan thành công và có thay đổi được đề xuất |
+| `0` | Plan succeeded with no proposed changes |
+| `1` | Error during planning |
+| `2` | Plan succeeded with proposed changes |
 
-Exit code `2` không tự nói rằng thay đổi đến từ drift hay từ HCL mới. Cần đọc plan theo từng resource address và thuộc tính. Plan có thể chứa đồng thời thay đổi do cấu hình và sai lệch đã xảy ra ngoài Terraform.
+Exit code `2` alone does not state whether changes come from drift or new HCL. Read the plan per resource address and attribute. A plan can simultaneously contain configuration-driven changes and out-of-band discrepancies.
 
-Khi review, phân loại từng thay đổi:
+When reviewing, classify each change:
 
-1. **Thay đổi do HCL:** người viết vừa sửa input, module, resource hoặc lifecycle.
-2. **Drift ngoài Terraform:** trạng thái remote khác state/HCL do tác nhân bên ngoài.
-3. **Thay đổi do provider/API:** provider chuẩn hóa giá trị, API trả dữ liệu mới hoặc schema thay đổi.
-4. **Tài nguyên bị mất:** remote object đã bị xóa hoặc không còn truy cập được.
-5. **Sai phạm vi:** đang chọn nhầm backend, workspace, account, region hoặc credential.
+1. **HCL-driven change:** an author recently modified inputs, modules, resources, or lifecycles.
+2. **External drift:** remote status differs from state/HCL due to an external actor.
+3. **Provider/API change:** provider normalizes values, API returns fresh data, or schema changes.
+4. **Missing resource:** remote object was deleted or is no longer accessible.
+5. **Wrong scope:** wrong backend, workspace, account, region, or credentials selected.
 
-Không apply chỉ vì plan chạy thành công. Một plan có thể hợp lệ nhưng chứa replacement, destroy hoặc thay đổi bảo mật không mong muốn.
+Do not apply solely because `plan` succeeds. A valid plan can still contain unintended replacements, destroys, or security changes.
 
-## Dùng refresh-only để xem những gì đã thay đổi bên ngoài
+## Using refresh-only to inspect what changed externally
 
-Refresh-only mode cho phép xem những cập nhật state mà Terraform có thể ghi nhận từ provider mà không đề xuất sửa resource thật. Tạo plan riêng:
+Refresh-only mode lets you inspect state updates Terraform can record from the provider without proposing edits to real resources. Create a separate plan:
 
 ```bash
 terraform plan -refresh-only -out=drift-refresh.tfplan
 ```
 
-Đọc plan:
+Read the plan:
 
 ```bash
 terraform show drift-refresh.tfplan
 ```
 
-Plan refresh-only có thể cho thấy thuộc tính đã thay đổi ngoài Terraform, resource bị xóa hoặc output cần được cập nhật. Nó giúp tách câu hỏi “provider đang quan sát thấy gì?” khỏi câu hỏi “Terraform sẽ thay đổi hạ tầng như thế nào để khớp HCL?”.
+A refresh-only plan can show attributes modified outside Terraform, deleted resources, or outputs needing updates. It separates the question "what is the provider currently observing?" from "how will Terraform modify infrastructure to match HCL?"
 
-Nếu kết quả phù hợp và việc cập nhật state đã được phê duyệt, áp dụng đúng saved plan:
+If the result is appropriate and the state update is approved, apply the exact saved plan:
 
 ```bash
 terraform apply drift-refresh.tfplan
 ```
 
-Hoặc trong một quy trình tương tác có review trực tiếp:
+Or in an interactive workflow with direct review:
 
 ```bash
 terraform apply -refresh-only
 ```
 
-Refresh-only apply cập nhật state để phản ánh trạng thái remote. Nó không thay đổi cấu hình HCL và không thực hiện các thao tác create/update/destroy trên hạ tầng. Nếu HCL chưa được cập nhật để phản ánh thay đổi được chấp nhận, normal plan tiếp theo có thể đề xuất hoàn nguyên thay đổi đó.
+A refresh-only apply updates state to reflect remote status. It does not alter HCL configuration and does not perform create/update/destroy operations on infrastructure. If HCL has not yet been updated to reflect the accepted change, the next normal plan may propose reverting that change.
 
-Lệnh `terraform refresh` cũ không nên là lựa chọn mặc định trong quy trình hiện đại. Dùng `terraform plan -refresh-only` để review trước, rồi apply refresh-only đã được phê duyệt để cập nhật state.
+The legacy `terraform refresh` command should not be the default choice in modern workflows. Use `terraform plan -refresh-only` to review first, then apply the approved refresh-only plan to update state.
 
-## Ghi nhận thay đổi hợp lệ trong HCL
+## Recording valid changes in HCL
 
-Giả sử việc đổi instance type thành `t3.medium` đã được chấp thuận và sẽ duy trì. Cập nhật cấu hình:
+Suppose changing the instance type to `t3.medium` was approved and will be maintained. Update the configuration:
 
 ```hcl
 resource "aws_instance" "application" {
@@ -136,38 +136,38 @@ resource "aws_instance" "application" {
 }
 ```
 
-Thay đổi này ghi nhận quyết định mới trong source control. Sau khi cập nhật HCL, có thể tạo refresh-only plan để xác minh state sẽ được cập nhật theo remote, rồi apply saved plan đã review. Tiếp theo chạy normal plan:
+This change records the new decision in source control. After updating HCL, you can generate a refresh-only plan to verify how state will update to match remote, then apply the reviewed saved plan. Next, run a normal plan:
 
 ```bash
 terraform plan -detailed-exitcode
 ```
 
-Nếu remote instance đang thực sự dùng `t3.medium`, cấu hình mới mô tả đúng trạng thái đó và không còn thay đổi hạ tầng cần thực hiện. Nếu plan vẫn đề xuất thay đổi, hãy xác định thuộc tính hoặc dependency nào chưa khớp; không chỉnh `ignore_changes` chỉ để làm biến mất diff.
+If the remote instance is actually using `t3.medium`, the new configuration describes that status accurately and no infrastructure changes remain. If the plan still proposes changes, identify which attribute or dependency does not match; do not edit `ignore_changes` just to make the diff disappear.
 
-Trong một số trường hợp, có thể cập nhật HCL trước rồi chạy normal plan. Normal plan sẽ refresh trạng thái hiện tại và so sánh với cấu hình mới. Tuy nhiên, nếu mục tiêu là tách riêng việc cập nhật state khỏi mọi hành động resource, refresh-only plan/apply giúp reviewer nhìn rõ phạm vi đồng bộ state hơn.
+In some cases, you can update HCL first and then run a normal plan. The normal plan refreshes current status and compares it against the new configuration. However, if the goal is to isolate state updates from any resource actions, refresh-only plan/apply gives reviewers clearer visibility into the scope of state synchronization.
 
-## Quy trình xử lý một thay đổi ngoài Terraform
+## Workflow for handling a change outside Terraform
 
-Một workflow an toàn cho thay đổi đã được phê duyệt:
+A safe workflow for an approved change:
 
-1. **Phát hiện:** chạy normal plan hoặc refresh-only plan để xác định resource và thuộc tính bị drift.
-2. **Xác minh:** kiểm tra remote object, log, ticket và người thực hiện; xác nhận account, region, backend và workspace.
-3. **Phân loại:** quyết định giữ thay đổi, hoàn nguyên thay đổi hay chuyển ownership thuộc tính sang một hệ thống khác.
-4. **Phê duyệt:** ghi nhận quyết định, phạm vi và tác động trước khi cập nhật source of truth.
-5. **Cập nhật HCL:** thay đổi đúng thuộc tính đã được chấp thuận, giữ các thuộc tính khác và review diff trong Git.
-6. **Backup:** sao lưu state hiện tại trong vùng được bảo vệ trước thao tác đồng bộ state quan trọng.
-7. **Refresh-only review:** tạo `terraform plan -refresh-only`, đọc từng thay đổi state và xác nhận không có sai lệch chưa giải thích.
-8. **Đồng bộ state:** apply saved refresh-only plan đã được phê duyệt.
-9. **Normal plan:** chạy plan thông thường để xác nhận HCL và remote object đã khớp, không có thay đổi hạ tầng ngoài dự kiến.
-10. **Đóng thay đổi:** lưu lại plan, approval, người thực hiện và kết quả kiểm tra theo quy trình audit.
+1. **Detect:** run a normal plan or refresh-only plan to identify drifted resources and attributes.
+2. **Verify:** inspect remote objects, logs, tickets, and the actor; confirm account, region, backend, and workspace.
+3. **Classify:** decide whether to keep the change, revert it, or transfer attribute ownership to another system.
+4. **Approve:** record the decision, scope, and impact before updating the source of truth.
+5. **Update HCL:** edit only the approved attributes, preserve others, and review the diff in Git.
+6. **Backup:** back up current state in a protected location before major state synchronization operations.
+7. **Refresh-only review:** run `terraform plan -refresh-only`, read each state change, and verify no unexplained discrepancies exist.
+8. **Sync state:** apply the approved saved refresh-only plan.
+9. **Normal plan:** run a normal plan to confirm HCL and remote objects align with no unexpected infrastructure changes.
+10. **Close change:** store the plan, approval, actor, and verification results per audit procedures.
 
-Nếu quyết định là hoàn nguyên thay đổi bên ngoài, không cập nhật HCL để chấp nhận nó. Giữ cấu hình mong muốn và tạo normal plan; review hành động Terraform đề xuất để đưa resource về đúng trạng thái. Chỉ apply khi đã xác nhận hành động an toàn và được phê duyệt.
+If the decision is to revert the external change, do not update HCL to accept it. Keep the desired configuration and generate a normal plan; review the actions Terraform proposes to bring the resource back to the right state. Apply only after confirming the actions are safe and approved.
 
-## Khi remote resource đã bị xóa bên ngoài
+## When a remote resource was deleted externally
 
-Nếu một resource đang có trong state nhưng provider không còn tìm thấy đối tượng thật, refresh có thể ghi nhận resource đã mất. Normal plan sau đó thường đề xuất tạo lại resource vì HCL vẫn yêu cầu nó tồn tại.
+If a resource exists in state but the provider can no longer find the real object, refresh can record that the resource is gone. The subsequent normal plan usually proposes recreating the resource because HCL still requires it to exist.
 
-Ví dụ:
+Example:
 
 ```hcl
 resource "aws_s3_bucket" "logs" {
@@ -175,36 +175,36 @@ resource "aws_s3_bucket" "logs" {
 }
 ```
 
-Nếu bucket bị xóa ngoài Terraform, cần xác minh việc xóa có được phê duyệt không và dữ liệu có thể khôi phục không. Nếu bucket cần tồn tại, normal plan có thể đề xuất tạo mới; nhưng tạo bucket mới không khôi phục dữ liệu đã mất và có thể không dùng được cùng tên nếu tên đã được cấp cho tài khoản khác. Nếu việc xóa là quyết định hợp lệ, cần cập nhật HCL và xử lý state theo quy trình phù hợp thay vì để Terraform liên tục đề xuất tạo lại.
+If the bucket was deleted outside Terraform, verify whether the deletion was approved and whether data can be recovered. If the bucket must exist, a normal plan can propose creating a new one; however, creating a new bucket does not restore lost data and may not allow reusing the same name if another account claimed it. If the deletion was a valid decision, update HCL and handle state through the proper procedure rather than letting Terraform repeatedly propose recreation.
 
-Không dùng refresh-only để che giấu việc resource bị xóa. Refresh-only có thể cập nhật state để không còn binding tới remote object đã mất, nhưng nếu resource block vẫn tồn tại, normal plan sẽ đề xuất tạo lại. Chỉ loại bỏ cấu hình hoặc chuyển giao ownership sau khi đã xác định rõ vòng đời mong muốn.
+Do not use refresh-only to conceal resource deletion. Refresh-only can update state so it no longer binds to the lost remote object, but if the resource block remains, a normal plan will propose recreating it. Only remove configuration or transfer ownership after clearly defining the desired lifecycle.
 
-## Khi có tài nguyên mới được tạo ngoài Terraform
+## When a new resource is created outside Terraform
 
-Nếu một resource mới được tạo bên ngoài và Terraform chưa có binding trong state, refresh không tự động import nó. Terraform chỉ refresh những resource address đã được quản lý. Nếu muốn Terraform nhận ownership của đối tượng mới, cần khai báo resource block và dùng `import` block hoặc `terraform import` theo quy trình nhập tài nguyên.
+If a new resource is created externally and Terraform has no binding in state, refresh does not automatically import it. Terraform only refreshes resource addresses already under management. If you want Terraform to take ownership of the new object, declare the resource block and use an `import` block or `terraform import` according to your resource import workflow.
 
-Nếu Terraform chỉ cần đọc thông tin tài nguyên do hệ thống khác sở hữu, dùng data source hoặc một kênh công bố output phù hợp. Không import chỉ để làm cho Terraform biết ID; import có nghĩa là đưa đối tượng vào vòng đời quản lý của state đó.
+If Terraform only needs to read information about a resource owned by another system, use a data source or an appropriate output publication channel. Do not import solely to let Terraform learn an ID; importing means bringing the object into that state's management lifecycle.
 
-## Phân biệt drift hợp lệ, drift cần sửa và thuộc tính được quản lý bên ngoài
+## Distinguishing valid drift, drift needing remediation, and externally managed attributes
 
-Không phải mọi diff đều cần cùng một hành động. Có thể phân loại như sau:
+Not every diff requires the same action. You can classify them as follows:
 
-| Tình huống | Quyết định | Hành động phù hợp |
+| Scenario | Decision | Appropriate action |
 |---|---|---|
-| Thay đổi ngoài Terraform đã được phê duyệt và sẽ duy trì | Chấp nhận làm trạng thái mong muốn mới | Cập nhật HCL, review refresh-only, đồng bộ state và chạy normal plan |
-| Thay đổi ngoài Terraform chưa được phê duyệt | Không chấp nhận | Điều tra, giữ HCL và review normal plan để hoàn nguyên |
-| Resource bị xóa ngoài Terraform nhưng vẫn cần tồn tại | Cần khôi phục | Kiểm tra backup/dữ liệu và review plan tạo lại hoặc quy trình khôi phục phù hợp |
-| Resource mới ngoài Terraform cần Terraform quản lý | Chuyển ownership | Import sau khi xác định owner cũ, backend, địa chỉ và ID |
-| Thuộc tính do một hệ thống khác chủ động quản lý | Chia trách nhiệm rõ ràng | Cân nhắc `ignore_changes` đúng thuộc tính và ghi rõ owner bên ngoài |
-| Giá trị thay đổi do provider/API chuẩn hóa | Xác minh hành vi provider | Đọc schema/release notes và đánh giá plan, tránh coi mọi diff là thao tác thủ công |
+| Out-of-band change approved and to be maintained | Accept as new desired state | Update HCL, review refresh-only, sync state, and run normal plan |
+| Out-of-band change not approved | Reject | Investigate, keep HCL, and review normal plan to revert |
+| Resource deleted outside Terraform but still needed | Needs restoration | Check backups/data and review recreation plan or recovery procedure |
+| New resource outside Terraform needing Terraform management | Transfer ownership | Import after confirming prior owner, backend, address, and ID |
+| Attribute actively managed by another system | Divide responsibilities clearly | Consider `ignore_changes` on the exact attribute and document the external owner |
+| Value changed due to provider/API normalization | Verify provider behavior | Read schema/release notes and evaluate plan; avoid treating every diff as manual action |
 
-Điểm quan trọng là quyết định phải được ghi nhận. Nếu một thuộc tính được giao cho hệ thống khác quản lý, Terraform cần có cấu hình thể hiện ranh giới đó; nếu không, nhóm vận hành sẽ liên tục gặp diff mà không biết ai chịu trách nhiệm.
+The essential point is that decisions must be documented. If an attribute is delegated to another system, Terraform configuration must express that boundary; otherwise, operations teams will repeatedly see diffs without knowing who is responsible.
 
-## Dùng ignore_changes có giới hạn
+## Using ignore_changes with narrow scope
 
-`lifecycle.ignore_changes` yêu cầu Terraform bỏ qua thay đổi của một số thuộc tính khi lập kế hoạch cập nhật. Đây là công cụ để mô tả ownership có chủ đích cho thuộc tính được hệ thống khác quản lý; không phải nút tắt drift.
+`lifecycle.ignore_changes` instructs Terraform to ignore changes to specified attributes when planning updates. It is a tool to express intentional ownership for attributes managed by another system—not a drift off-switch.
 
-Ví dụ, một hệ thống bên ngoài chịu trách nhiệm gắn tag `LastPatchedBy` sau mỗi lần vá máy. Terraform vẫn quản lý các tag còn lại:
+For example, an external system is responsible for adding the `LastPatchedBy` tag after every machine patch. Terraform continues managing the remaining tags:
 
 ```hcl
 resource "aws_instance" "application" {
@@ -223,9 +223,9 @@ resource "aws_instance" "application" {
 }
 ```
 
-Ví dụ này chỉ nên dùng nếu quy trình tổ chức đã xác định hệ thống vá máy là owner của tag đó. Cần kiểm tra cú pháp và khả năng tham chiếu thuộc tính theo resource/provider version đang dùng.
+This pattern should only be used if organizational processes establish the patching system as owner of that tag. Verify syntax and attribute addressing support for the resource/provider version in use.
 
-Không nên dùng:
+Do not use:
 
 ```hcl
 lifecycle {
@@ -233,25 +233,25 @@ lifecycle {
 }
 ```
 
-cho một resource chỉ để loại bỏ các diff khó hiểu. `ignore_changes = all` khiến Terraform bỏ qua thay đổi thuộc tính trong quá trình cập nhật, làm mất khả năng phát hiện nhiều sai lệch quan trọng. Nếu cần giao một thuộc tính cho hệ thống khác, chỉ ignore đúng thuộc tính đó, nêu rõ owner và có quy trình giám sát độc lập.
+on a resource merely to eliminate confusing diffs. `ignore_changes = all` causes Terraform to ignore attribute changes during updates, eliminating detection of many critical discrepancies. If delegating an attribute to another system, ignore only that exact attribute, specify the owner, and maintain independent monitoring.
 
-`ignore_changes` không ngăn Terraform tạo hoặc hủy resource theo mọi trường hợp, không thay thế phân quyền và không đồng bộ state. Nó chỉ thay đổi cách Terraform xử lý các thuộc tính được liệt kê khi lập kế hoạch cập nhật.
+`ignore_changes` does not stop Terraform from creating or destroying resources in all situations, does not replace access control, and does not synchronize state. It only alters how Terraform handles listed attributes when planning updates.
 
-## Vì sao không nên dùng refresh=false để xử lý drift?
+## Why shouldn't refresh=false be used to handle drift?
 
-Tùy chọn `-refresh=false` bỏ qua bước refresh remote objects trước khi Terraform lập kế hoạch. Điều đó có thể làm plan nhanh hơn trong một số tình huống đặc biệt, nhưng plan có thể không phản ánh drift mới nhất.
+The `-refresh=false` option skips refreshing remote objects before Terraform plans. That can speed up plans in certain special situations, but the plan may fail to reflect the latest drift.
 
 ```bash
 terraform plan -refresh=false
 ```
 
-Không dùng lệnh này như cách làm cho plan sạch hoặc như phương án đồng bộ. Nó không cập nhật state với trạng thái thực tế; ngược lại, nó có thể che khuất thay đổi ngoài Terraform và khiến quyết định apply dựa trên dữ liệu cũ. Nếu cần phát hiện hoặc ghi nhận drift, dùng normal refresh hoặc refresh-only mode.
+Do not use this command as a way to keep plans clean or as a synchronization method. It does not update state with actual conditions; on the contrary, it can conceal changes outside Terraform and base apply decisions on stale data. When drift must be detected or recorded, use normal refresh or refresh-only mode.
 
-Nếu một pipeline dùng `-refresh=false` vì lý do hiệu năng hoặc giới hạn API, cần có cơ chế kiểm tra drift riêng, ghi rõ giới hạn dữ liệu và không dùng plan đó làm bằng chứng rằng hạ tầng đang khớp cấu hình.
+If a pipeline uses `-refresh=false` for performance or API limit reasons, establish a separate drift-checking mechanism, document the data limitation, and do not use that plan as evidence that infrastructure matches configuration.
 
-## Kiểm tra đúng backend, workspace và danh tính provider
+## Verifying the right backend, workspace, and provider identity
 
-Một kết quả plan sai môi trường có thể bị hiểu nhầm là drift hoặc không có drift. Trước khi điều tra, xác nhận phạm vi đang đọc:
+Plan results from the wrong environment can be mistaken for drift or the absence of drift. Before investigating, confirm the scope being read:
 
 ```bash
 terraform workspace show
@@ -259,79 +259,79 @@ terraform workspace list
 terraform state list
 ```
 
-Kiểm tra backend configuration và danh tính provider đang dùng. Với nhiều tài khoản hoặc region, xác minh role, profile, subscription, project và endpoint tương ứng. Không giả định workspace `production` tự động chọn AWS production account; workspace chỉ chọn state theo backend, còn provider identity phải được cấu hình riêng.
+Check backend configuration and active provider identity. With multiple accounts or regions, verify the corresponding role, profile, subscription, project, and endpoint. Do not assume a `production` workspace automatically selects the AWS production account; workspaces only select state in the backend, while provider identity must be configured separately.
 
-Nếu state list rỗng bất thường hoặc plan đề xuất tạo mới toàn bộ resource, dừng lại và kiểm tra backend, key, workspace và credential. Đừng apply để thử kết nối.
+If the state list is unexpectedly empty or the plan proposes recreating every resource, stop and check the backend, key, workspace, and credentials. Never run `apply` to test connectivity.
 
-## Bảo vệ state và plan khi điều tra drift
+## Protecting state and plans during drift investigation
 
-State và saved plan có thể chứa giá trị nhạy cảm. Trước khi đồng bộ:
+State and saved plans can contain sensitive values. Before synchronizing:
 
-- Dùng state locking của backend để tránh các tiến trình cùng ghi state.
-- Sao lưu state nếu quy trình thay đổi quan trọng yêu cầu, ví dụ `terraform state pull` trong vùng lưu trữ được bảo vệ.
-- Không commit state, plan file hoặc thư mục `.terraform` vào repository.
-- Giới hạn quyền đọc plan artifact và log CI/CD.
-- Không in toàn bộ state hoặc output nhạy cảm vào log công khai.
-- Ghi lại resource address, thuộc tính drift, nguồn thay đổi, quyết định và người phê duyệt.
-- Nếu dùng nhiều workspace, xác minh và backup đúng state của từng workspace.
+- Use backend state locking to prevent concurrent state writes.
+- Back up state if critical change procedures require it, such as `terraform state pull` into protected storage.
+- Do not commit state, plan files, or `.terraform` directories to the repository.
+- Restrict read permissions on plan artifacts and CI/CD logs.
+- Do not print full state or sensitive outputs to public logs.
+- Record resource address, drifted attribute, change source, decision, and approver.
+- If using multiple workspaces, verify and back up each workspace's state separately.
 
-Ví dụ tạo backup cho workspace hiện tại:
+Example creating a backup for the active workspace:
 
 ```bash
 terraform state pull > state-before-drift-sync.json
 ```
 
-Lệnh này chỉ đọc state đang được chọn. Nếu có nhiều workspace, cần thực hiện quy trình backup tương ứng cho từng state. Không khôi phục backup cũ bằng cách ghi đè state hiện tại nếu chưa xác định các thay đổi phát sinh sau thời điểm backup.
+This command only reads the currently selected state. If multiple workspaces exist, perform the corresponding backup procedure for each state. Do not overwrite current state with an old backup without identifying changes that occurred after the backup timestamp.
 
-## Quy trình review trong CI/CD
+## Review workflow in CI/CD
 
-Một pipeline có thể tách bước phát hiện drift, quyết định chấp nhận và triển khai:
+A pipeline can separate drift detection, acceptance decisions, and deployment:
 
-1. **Drift check:** chạy plan với refresh bình thường hoặc refresh-only để thu thập thay đổi.
-2. **Phân loại:** tách drift ngoài Terraform khỏi thay đổi do commit HCL mới.
-3. **Review:** gắn resource address, thuộc tính, tác nhân và tác động vào yêu cầu thay đổi.
-4. **Cập nhật mã:** nếu thay đổi hợp lệ, cập nhật HCL và review source diff.
-5. **State sync:** tạo refresh-only plan và yêu cầu phê duyệt trước apply.
-6. **Normal plan:** tạo plan mới sau khi state và HCL đã được đồng bộ.
-7. **Approval/apply:** chỉ apply saved plan đúng backend/workspace đã được phê duyệt.
-8. **Post-check:** kiểm tra state, remote object, output và plan tiếp theo.
-9. **Audit:** lưu kết quả, người duyệt, lý do chấp nhận drift và bằng chứng xác minh.
+1. **Drift check:** run `plan` with normal refresh or `refresh-only` to collect changes.
+2. **Classification:** separate external Terraform drift from changes caused by new HCL commits.
+3. **Review:** attach resource address, attribute, actor, and impact to the change request.
+4. **Code update:** if valid, update HCL and review the source diff.
+5. **State sync:** generate a refresh-only plan and require approval before applying.
+6. **Normal plan:** generate a fresh plan after state and HCL are synchronized.
+7. **Approval/apply:** apply only the approved saved plan for the right backend/workspace.
+8. **Post-check:** inspect state, remote objects, outputs, and subsequent plans.
+9. **Audit:** store results, approver, drift acceptance rationale, and verification evidence.
 
-Không nên tự động apply mọi refresh-only plan chỉ vì chúng không sửa resource thật. State cũng là dữ liệu quản lý quan trọng; chấp nhận một trạng thái sai có thể làm các lần plan sau mất khả năng phát hiện thay đổi. Cần phân quyền và review phù hợp với mức độ quan trọng của môi trường.
+Do not auto-apply every refresh-only plan just because they do not modify real resources. State is also critical management data; accepting an invalid state can strip future plans of the ability to detect changes. Enforce permissions and reviews commensurate with environment criticality.
 
-## Những lỗi thường gặp
+## Common mistakes
 
-**Chạy refresh-only rồi nghĩ HCL đã được cập nhật.** Refresh-only chỉ cập nhật state. HCL vẫn phải được sửa nếu thay đổi ngoài Terraform được chấp nhận làm trạng thái mong muốn mới.
+**Running refresh-only and assuming HCL is updated.** Refresh-only only updates state. HCL must still be edited if an out-of-band change is accepted as the new desired state.
 
-**Cập nhật HCL để làm plan sạch mà chưa xác minh thay đổi.** Việc này có thể hợp thức hóa thao tác trái phép hoặc cấu hình kém an toàn. Xác minh ticket, owner và tác động trước khi đổi source of truth.
+**Updating HCL to make the plan clean without verifying the change.** This can legitimize unauthorized actions or insecure configurations. Verify tickets, owners, and impacts before changing the source of truth.
 
-**Apply normal plan ngay khi chưa phân loại drift.** Normal plan có thể đề xuất revert, replacement hoặc destroy. Review từng hành động và chỉ apply sau phê duyệt.
+**Applying a normal plan immediately before classifying drift.** A normal plan can propose reverts, replacements, or destroys. Review every action and apply only after approval.
 
-**Dùng `-refresh=false` để tránh nhìn thấy diff.** Tùy chọn này bỏ qua refresh và có thể che drift. Không dùng nó làm cách đồng bộ hoặc xác nhận trạng thái.
+**Using `-refresh=false` to avoid seeing diffs.** This option skips refresh and can hide drift. Do not use it as a synchronization or state verification method.
 
-**Dùng `ignore_changes = all` để loại bỏ cảnh báo.** Cách này che giấu nhiều thuộc tính không còn được Terraform kiểm soát. Chỉ ignore thuộc tính được giao rõ cho hệ thống khác quản lý.
+**Using `ignore_changes = all` to suppress warnings.** This masks numerous attributes no longer verified by Terraform. Only ignore attributes explicitly delegated to another management system.
 
-**Nghĩ resource mới ngoài Terraform sẽ tự xuất hiện trong state.** Refresh chỉ cập nhật resource đã được theo dõi. Muốn Terraform quản lý đối tượng mới, cần import; nếu chỉ cần đọc, dùng data source.
+**Assuming new external resources appear automatically in state.** Refresh only updates tracked resources. For Terraform to manage a new object, import it; if only reading is needed, use a data source.
 
-**Đồng bộ nhầm workspace hoặc account.** Xác minh backend, workspace, provider identity và region trước khi plan/apply.
+**Syncing the wrong workspace or account.** Verify backend, workspace, provider identity, and region before planning/applying.
 
-**Dùng backup cũ để ghi đè state mới.** Backup có thể không chứa binding hoặc thay đổi hợp lệ phát sinh sau đó. Phân tích lịch sử và chọn quy trình phục hồi có kiểm soát.
+**Overwriting new state with an old backup.** An old backup may omit valid bindings or changes created afterward. Analyze history and follow a controlled recovery workflow.
 
-## Checklist chấp nhận thay đổi hợp lệ
+## Checklist for accepting valid changes
 
-| Hạng mục | Điều kiện đạt |
+| Item | Acceptance criteria |
 |---|---|
-| Phạm vi | Đúng backend, workspace, account, region và provider identity |
-| Nguồn thay đổi | Có người thực hiện, lý do và bằng chứng/approval |
-| Ownership | Đã xác định thuộc tính do Terraform hay hệ thống khác quản lý |
-| Quyết định | Rõ giữ thay đổi, hoàn nguyên hay chuyển ownership |
-| HCL | Được cập nhật nếu thay đổi sẽ trở thành trạng thái mong muốn mới |
-| State | Refresh-only plan được review; backup được bảo vệ khi cần |
-| Plan | Normal plan sau đồng bộ không còn thay đổi ngoài dự kiến |
-| ignore_changes | Chỉ áp dụng thuộc tính cụ thể, có owner và lý do |
-| Security | Không lộ state, credential hoặc plan artifact |
-| Audit | Có quyết định, phê duyệt, người thực hiện và kết quả kiểm tra |
+| Scope | Correct backend, workspace, account, region, and provider identity |
+| Change source | Identified actor, rationale, and evidence/approval |
+| Ownership | Determined whether Terraform or another system manages the attribute |
+| Decision | Clear whether to keep, revert, or transfer ownership |
+| HCL | Updated if the change becomes the new desired state |
+| State | Refresh-only plan reviewed; backup protected when needed |
+| Plan | Post-sync normal plan shows no unexpected changes |
+| ignore_changes | Applied only to specific attributes with owner and rationale |
+| Security | No leaked state, credentials, or plan artifacts |
+| Audit | Decision, approval, actor, and verification results recorded |
 
-## Kết luận
+## Conclusion
 
-Cập nhật cấu hình để ghi nhận thay đổi hợp lệ cần đồng thời bảo toàn khả năng phát hiện drift. Trước tiên xác minh nguồn thay đổi và owner; nếu quyết định giữ thay đổi, cập nhật HCL để mô tả trạng thái mong muốn mới, dùng refresh-only plan/apply có review để đồng bộ state rồi chạy normal plan để xác nhận không còn sai lệch ngoài dự kiến. Nếu thay đổi chưa được phê duyệt, giữ HCL và điều tra hoặc hoàn nguyên qua plan được duyệt. Chỉ dùng `ignore_changes` cho thuộc tính được giao rõ cho hệ thống khác quản lý; tránh `-refresh=false` và các cách làm sạch plan bằng cách che dữ liệu. Khi backend, workspace, state, HCL và trách nhiệm sở hữu được xác minh, Terraform có thể ghi nhận thay đổi hợp lệ mà vẫn phát hiện được sai lệch cần xử lý.
+Updating configuration to record valid changes must preserve the ability to detect drift. First verify the change source and owner; if deciding to keep the change, update HCL to describe the new desired state, use a reviewed refresh-only plan/apply to sync state, and then run a normal plan to confirm no unexpected discrepancies remain. If the change is unapproved, keep HCL and investigate or revert via an approved plan. Use `ignore_changes` only for attributes clearly delegated to another system; avoid `-refresh=false` and tactics that clean up plans by hiding data. When backend, workspace, state, HCL, and ownership responsibilities are verified, Terraform can record valid changes while continuing to detect discrepancies requiring action.

@@ -1,27 +1,27 @@
-# Tạo FlowExecutor và gắn registry trong Spring Web Flow
+# Creating FlowExecutor and Binding the Registry in Spring Web Flow
 
-Một ứng dụng Spring Web Flow có thể chứa nhiều hành trình như đăng ký tài khoản, đặt phòng và thanh toán. Mỗi hành trình được mô tả bằng một **flow definition**, thường là file XML gồm state, event và transition. Để ứng dụng thực thi được các định nghĩa đó, cần hai thành phần trung tâm: **FlowDefinitionRegistry** để đăng ký và tra cứu flow definition, và **FlowExecutor** để khởi chạy hoặc tiếp tục flow execution dựa trên definition đã đăng ký.
+A Spring Web Flow application can contain many journeys such as account registration, room booking, and checkout. Each journey is described by a **flow definition**, typically an XML file composed of states, events, and transitions. For the application to execute those definitions, two central components are needed: **FlowDefinitionRegistry** to register and look up flow definitions, and **FlowExecutor** to launch or resume flow executions based on the registered definitions.
 
-Bài thuộc chương **Cấu hình hệ thống** của module `SPRING_WEB_FLOW`. Ta sẽ cấu hình registry và executor bằng XML namespace hoặc Java Config, gắn executor với registry, tổ chức flow location và ID, tùy chỉnh flow builder services, listener và repository, rồi kết nối các bean này với Spring MVC.
+This lesson belongs to the **System Configuration** chapter of the `SPRING_WEB_FLOW` module. You will configure the registry and executor using the XML namespace or Java Config, bind the executor to the registry, organize flow locations and IDs, customize flow builder services, listeners, and the execution repository, and wire those beans into Spring MVC.
 
-## 1. Flow registry và FlowExecutor có vai trò gì?
+## 1. What Roles Do the Flow Registry and FlowExecutor Play?
 
-`FlowDefinitionRegistry` là nơi đăng ký các flow definition mà ứng dụng cho phép tra cứu. Mỗi flow được nhận diện bằng một **flow ID**. Registry biết flow nằm ở resource nào và cung cấp definition khi một thành phần cần lấy theo ID.
+`FlowDefinitionRegistry` is where the flow definitions that the application allows to be looked up are registered. Each flow is identified by a **flow ID**. The registry knows which resource holds each flow and supplies the definition when a component looks it up by ID.
 
-`FlowExecutor` là dịch vụ trung tâm điều phối việc thực thi flow. Nó nhận yêu cầu khởi chạy một flow mới hoặc tiếp tục execution đang tồn tại, tìm definition thông qua registry và phối hợp với repository để lưu hoặc khôi phục trạng thái execution.
+`FlowExecutor` is the central service coordinating flow execution. It receives requests to launch a new flow or resume an existing execution, fetches the definition through the registry, and works with the repository to save or restore execution state.
 
-| Thành phần | Trách nhiệm | Ví dụ |
+| Component | Responsibility | Example |
 |---|---|---|
-| **`Flow definition`** | Mô tả state, event, transition, action và view | `booking.xml` |
-| **`FlowDefinitionRegistry`** | Đăng ký và tra cứu definition theo flow ID | ID `booking` trỏ tới `booking.xml` |
-| **`FlowExecutor`** | Khởi chạy hoặc tiếp tục flow execution | Bắt đầu `booking`, xử lý event `confirm` |
-| **`FlowExecutionRepository`** | Lưu và khôi phục trạng thái execution theo cấu hình | Giữ execution/snapshot giữa các request |
-| **`FlowHandlerMapping`** | Ánh xạ URL MVC tới flow ID | URL `/booking` tìm flow `booking` |
-| **`FlowHandlerAdapter`** | Chuyển request MVC vào `FlowExecutor` | Gọi executor để launch/resume |
+| **`Flow definition`** | Describes states, events, transitions, actions, and views | `booking.xml` |
+| **`FlowDefinitionRegistry`** | Registers and looks up definitions by flow ID | ID `booking` points to `booking.xml` |
+| **`FlowExecutor`** | Launches or resumes flow executions | Start `booking`, process event `confirm` |
+| **`FlowExecutionRepository`** | Stores and restores execution state per configuration | Preserves executions/snapshots across requests |
+| **`FlowHandlerMapping`** | Maps MVC URLs to flow IDs | URL `/booking` resolves to flow `booking` |
+| **`FlowHandlerAdapter`** | Forwards MVC requests into `FlowExecutor` | Invokes executor to launch/resume |
 
-Có thể nhớ bằng một câu: **registry cho biết flow nào có thể được tìm thấy; executor dùng flow đó để thực thi hành trình**. Registry không tự xử lý event, còn executor không tự dò toàn bộ thư mục dự án nếu các flow chưa được đăng ký.
+You can remember this in one sentence: **the registry tells you which flows can be found; the executor uses those flows to run the journey**. The registry does not process events itself, and the executor does not scan your project directories if flows have not been registered.
 
-### 1.1. Chuỗi xử lý khi trình duyệt khởi chạy flow
+### 1.1. Processing Sequence When a Browser Launches a Flow
 
 ~~~mermaid
 flowchart TD
@@ -32,16 +32,16 @@ flowchart TD
     E --> F["FlowExecutor"]
     F --> G["FlowDefinitionRegistry"]
     G --> H["booking flow definition"]
-    H --> I["Tạo flow execution"]
-    I --> J["State đầu tiên và view"]
+    H --> I["Create flow execution"]
+    I --> J["Initial state and view"]
     J --> K["HTTP response"]
 ~~~
 
-Sơ đồ thể hiện mối nối chính trong ứng dụng Spring MVC. Registry và executor là phần cấu hình Web Flow; mapping và adapter là lớp tích hợp để request HTTP đi vào flow. Kiểm thử trực tiếp `FlowExecutor` có thể xác minh việc thực thi mà không cần mô phỏng toàn bộ URL routing.
+This diagram shows the primary wiring inside a Spring MVC application. The registry and executor are the Web Flow configuration layer; the mapping and adapter are the integration layer enabling HTTP requests to enter a flow. Testing `FlowExecutor` directly can verify execution without simulating full URL routing.
 
-## 2. Đăng ký flow bằng XML namespace
+## 2. Registering Flows via the XML Namespace
 
-Spring Web Flow cung cấp namespace `webflow-config`. Cấu hình tối thiểu gồm `flow-registry` và `flow-executor`:
+Spring Web Flow provides the `webflow-config` namespace. Minimal configuration consists of `flow-registry` and `flow-executor`:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -67,31 +67,31 @@ Spring Web Flow cung cấp namespace `webflow-config`. Cấu hình tối thiểu
 </beans>
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `flow-registry` tạo bean có ID `flowRegistry`.
-- `flow-location` đăng ký file định nghĩa flow ở đường dẫn đã chỉ định.
-- `id="booking"` đặt flow ID tường minh là `booking`.
-- `flow-executor` tạo bean `flowExecutor` và tham chiếu registry qua `flow-registry`.
+- `flow-registry` creates a bean with ID `flowRegistry`.
+- `flow-location` registers the flow definition file at the given path.
+- `id="booking"` sets an explicit flow ID of `booking`.
+- `flow-executor` creates the `flowExecutor` bean and references the registry via `flow-registry`.
 
-Nếu không khai báo `id` trên `flow-location`, SWF có thể suy ra flow ID theo quy ước từ vị trí hoặc tên file. Đặt ID tường minh giúp tránh nhầm lẫn giữa tên file, thư mục và URL.
+If `id` is omitted on `flow-location`, SWF can infer a flow ID by convention from the path or filename. Assigning an explicit ID avoids confusion between filenames, directories, and URLs.
 
-### 2.1. Đường dẫn resource khác URL trình duyệt
+### 2.1. Resource Paths Differ from Browser URLs
 
-Đường dẫn trong `flow-location` là **vị trí resource mà Spring đọc khi xây dựng registry**, không nhất thiết là URL trình duyệt. Ví dụ `/WEB-INF/flows/booking/booking.xml` là file trong web application; trình duyệt không truy cập trực tiếp file nằm trong `WEB-INF`.
+The path in `flow-location` is **the resource location Spring reads when building the registry**, not necessarily a browser URL. For example, `/WEB-INF/flows/booking/booking.xml` is a file inside the web application; browsers do not access files under `WEB-INF` directly.
 
-| Giá trị | Ví dụ | Dùng ở đâu |
+| Value | Example | Where It Is Used |
 |---|---|---|
 | Resource path | `/WEB-INF/flows/booking/booking.xml` | `flow-location` |
-| Flow ID | `booking` | Registry và lời gọi khởi chạy flow |
-| URL bên ngoài | `/booking` | Routing HTTP qua Spring MVC |
-| Flow execution key | `e1s1` (minh họa) | Nhận diện execution/snapshot khi tiếp tục |
+| Flow ID | `booking` | Registry and flow launch calls |
+| External URL | `/booking` | HTTP routing through Spring MVC |
+| Flow execution key | `e1s1` (illustrative) | Identifying the execution/snapshot on continuation |
 
-URL bên ngoài được xác định bởi `FlowHandlerMapping`, servlet mapping, context path và flow handler. Không lấy resource path của XML làm URL công khai.
+External URLs are governed by `FlowHandlerMapping`, servlet mappings, context paths, and flow handlers. Never treat the XML resource path as a public URL.
 
-### 2.2. Đăng ký nhiều flow
+### 2.2. Registering Multiple Flows
 
-Một registry có thể quản lý nhiều flow definition:
+One registry can manage multiple flow definitions:
 
 ~~~xml
 <webflow:flow-registry id="flowRegistry">
@@ -111,11 +111,11 @@ Một registry có thể quản lý nhiều flow definition:
     flow-registry="flowRegistry" />
 ~~~
 
-Các flow có ID riêng nên được tra cứu độc lập. Mỗi flow nên nằm trong thư mục riêng để chứa definition và tài nguyên liên quan như JSP, message bundle hoặc subflow. Nếu hai flow cùng dùng ID, registry không thể phân biệt chúng theo ý đồ của ứng dụng; hãy chọn ID duy nhất hoặc đặt base path để ID được tạo từ cấu trúc thư mục.
+Flows with distinct IDs are looked up independently. Place each flow in its own directory to hold its definition and related resources such as JSPs, message bundles, or subflows. If two flows share an ID, the registry cannot distinguish them as intended; choose unique IDs or configure `base-path` so IDs are derived from the directory layout.
 
-## 3. Dùng base-path và location pattern
+## 3. Using base-path and Location Patterns
 
-Khi dự án có nhiều flow, khai báo từng `flow-location` có thể dài. `base-path` cho phép đặt thư mục gốc; đường dẫn trong mỗi location sẽ tương đối với thư mục đó.
+When a project has many flows, declaring each `flow-location` explicitly can grow lengthy. `base-path` sets a root directory; paths inside each location become relative to that directory.
 
 ~~~xml
 <webflow:flow-registry
@@ -127,11 +127,11 @@ Khi dự án có nhiều flow, khai báo từng `flow-location` có thể dài. 
 </webflow:flow-registry>
 ~~~
 
-Với base path `/WEB-INF/flows`, các location được giải quyết từ thư mục gốc đó. Theo quy ước ID của registry có base path, phần đường dẫn thư mục tương đối có thể trở thành flow ID. Với cấu trúc ví dụ, các ID thường là `booking`, `registration` và `checkout`. Nếu cần ID khác quy ước, chỉ định `id` trực tiếp.
+With `base-path="/WEB-INF/flows"`, locations resolve relative to that root folder. Under the registry's `base-path` ID convention, the relative folder path can become the flow ID. With the structure above, the IDs are typically `booking`, `registration`, and `checkout`. If you need an ID that differs from the convention, specify `id` explicitly.
 
-### 3.1. Tự động đăng ký theo pattern
+### 3.1. Automatic Pattern-Based Registration
 
-Có thể đăng ký mọi flow file khớp location pattern:
+You can register every flow file matching a location pattern:
 
 ~~~xml
 <webflow:flow-registry
@@ -142,7 +142,7 @@ Có thể đăng ký mọi flow file khớp location pattern:
 </webflow:flow-registry>
 ~~~
 
-Với cấu trúc:
+With the layout:
 
 ~~~text
 /WEB-INF/flows/
@@ -154,13 +154,13 @@ Với cấu trúc:
     checkout-flow.xml
 ~~~
 
-Pattern tìm các file kết thúc bằng `-flow.xml` trong cây thư mục. Base path giúp ID được tạo từ đường dẫn thư mục tương đối, chẳng hạn `booking`, `registration` và `checkout`.
+The pattern finds files ending with `-flow.xml` across the directory tree. The base path enables IDs to be generated from the relative directory path, such as `booking`, `registration`, and `checkout`.
 
-Location pattern phù hợp khi quy ước đặt tên thống nhất. Nếu có XML không phải flow hoặc một số flow cần ID đặc biệt, dùng danh sách location tường minh. Sau khi thêm file mới, kiểm tra registry thật sự nhận flow đó thay vì chỉ thấy file tồn tại trên đĩa.
+Location patterns work well when naming conventions are uniform. If non-flow XML files exist or certain flows require special IDs, use explicit location entries. After adding a new file, verify the registry actually picks up the flow rather than assuming disk presence is enough.
 
-### 3.2. Gán flow ID tùy chỉnh
+### 3.2. Assigning a Custom Flow ID
 
-Nếu tên file hoặc cấu trúc thư mục không phù hợp với ID muốn công bố, chỉ định `id`:
+If the filename or directory structure does not match the ID you want to expose, specify `id`:
 
 ~~~xml
 <webflow:flow-registry id="flowRegistry">
@@ -170,11 +170,11 @@ Nếu tên file hoặc cấu trúc thư mục không phù hợp với ID muốn 
 </webflow:flow-registry>
 ~~~
 
-Trong cấu hình này, flow ID là `bookHotel`, dù file tên `reserve-room.xml` và nằm trong thư mục `hotel`. Các thành phần khác phải dùng đúng ID `bookHotel` khi tra cứu hoặc định tuyến.
+In this configuration, the flow ID is `bookHotel`, even though the file is named `reserve-room.xml` inside the `hotel` directory. Other components must use the exact ID `bookHotel` for lookups and routing.
 
-## 4. Tạo FlowExecutor và gắn với registry
+## 4. Creating FlowExecutor and Binding It to the Registry
 
-Sau khi registry đã đăng ký các definition, tạo `FlowExecutor` và truyền registry vào cấu hình của nó:
+Once the registry holds the definitions, create `FlowExecutor` and pass the registry into its configuration:
 
 ~~~xml
 <webflow:flow-executor
@@ -182,13 +182,13 @@ Sau khi registry đã đăng ký các definition, tạo `FlowExecutor` và truy�
     flow-registry="flowRegistry" />
 ~~~
 
-Mối quan hệ này là điểm cốt lõi của bài. Executor cần registry để tìm flow definition theo ID khi có yêu cầu khởi chạy. Khi tiếp tục một execution, executor còn phối hợp với flow execution repository để khôi phục trạng thái đã lưu.
+This link is the core point of the lesson. The executor needs the registry to look up flow definitions by ID when a launch request arrives. When resuming an execution, the executor also coordinates with the flow execution repository to restore saved state.
 
-Trong ứng dụng thực, nên đặt cả hai bean trong application context mà thành phần tích hợp Web Flow có thể nhìn thấy. Với ứng dụng Spring MVC dùng context cha/con, context chứa `FlowHandlerAdapter` phải truy cập được `flowExecutor`; executor phải tham chiếu đúng registry. Bean nằm trong context con không tự động được context cha nhìn thấy.
+In a real application, place both beans in an application context visible to the Web Flow integration components. In a Spring MVC app with parent/child contexts, the context containing `FlowHandlerAdapter` must be able to access `flowExecutor`, and the executor must reference the intended registry. Beans inside a child context are not automatically visible to the parent context.
 
-### 4.1. Tạo FlowExecutor bằng Java Config
+### 4.1. Creating FlowExecutor with Java Config
 
-Nếu ứng dụng dùng Java Config, kế thừa `AbstractFlowConfiguration` và khai báo hai bean:
+If the application uses Java Config, extend `AbstractFlowConfiguration` and declare both beans:
 
 ~~~java
 package com.example.config;
@@ -221,13 +221,13 @@ public class WebFlowConfig extends AbstractFlowConfiguration {
 }
 ~~~
 
-`getFlowDefinitionRegistryBuilder()` tạo builder cho registry; `addFlowLocation(path, id)` đăng ký file và gán ID; `getFlowExecutorBuilder(flowRegistry())` tạo builder executor đã gắn với registry. Các bean được Spring quản lý nhờ `@Bean`.
+`getFlowDefinitionRegistryBuilder()` creates a registry builder; `addFlowLocation(path, id)` registers a file and assigns an ID; `getFlowExecutorBuilder(flowRegistry())` creates an executor builder bound to that registry. Spring manages the beans via `@Bean`.
 
-Đây là cách cấu hình thay thế cho XML ở phần trước. Không khai báo đồng thời hai registry/executor trùng chức năng trong cùng context nếu không có lý do rõ ràng; khi trộn XML và Java Config, hãy bảo đảm mỗi bean ID duy nhất và executor tham chiếu đúng registry.
+This is an alternative to the XML configuration in earlier sections. Do not declare two duplicate registries or executors in the same context without a clear reason; when mixing XML and Java Config, ensure every bean ID is unique and the executor points to the right registry.
 
-## 5. Tùy chỉnh FlowBuilderServices
+## 5. Customizing FlowBuilderServices
 
-`FlowBuilderServices` cung cấp các dịch vụ mà SWF sử dụng khi **xây dựng flow definition**. Nếu không chỉ định `flow-builder-services`, registry dùng các triển khai mặc định. Khi cần tùy chỉnh, có thể cấu hình conversion service, expression parser hoặc view factory creator.
+`FlowBuilderServices` provides services used by SWF when **building flow definitions**. If `flow-builder-services` is not specified, the registry uses default implementations. When customization is needed, you can configure a conversion service, expression parser, or view factory creator.
 
 ~~~xml
 <webflow:flow-builder-services
@@ -245,18 +245,18 @@ public class WebFlowConfig extends AbstractFlowConfiguration {
 </webflow:flow-registry>
 ~~~
 
-Các bean `conversionService`, `expressionParser` và `viewFactoryCreator` phải được khai báo riêng. Chỉ cấu hình dịch vụ thực sự cần thay đổi; không phải dự án nào cũng cần custom expression parser hoặc view factory.
+The `conversionService`, `expressionParser`, and `viewFactoryCreator` beans must be declared separately. Configure only the services you actually need to customize; not every project needs a custom expression parser or view factory.
 
-| Dịch vụ | Vai trò khi xây dựng flow | Khi nào cần tùy chỉnh |
+| Service | Role During Flow Building | When Customization Is Needed |
 |---|---|---|
-| `ConversionService` | Chuyển kiểu dữ liệu khi xử lý request parameter, action và binding | Có kiểu domain riêng hoặc quy tắc định dạng đặc thù |
-| `ExpressionParser` | Phân tích và đánh giá biểu thức trong flow | Cần parser/cấu hình EL khác mặc định |
-| `ViewFactoryCreator` | Tạo view factory cho các view-state | Cần tích hợp công nghệ view hoặc resolver riêng |
-| Development mode | Cho phép hot reload flow definition và tài nguyên phụ thuộc trong môi trường phát triển | Chỉ bật khi phát triển, không tùy tiện bật production |
+| `ConversionService` | Converts data types when handling request parameters, actions, and binding | Custom domain types or specialized formatting rules |
+| `ExpressionParser` | Parses and evaluates expressions inside flows | Need an EL parser or config other than the default |
+| `ViewFactoryCreator` | Creates view factories for view-states | Need to integrate custom view technologies or resolvers |
+| Development mode | Enables hot reloading of flow definitions and dependent resources in development | Enable only in development, never casually in production |
 
-Với ứng dụng Spring MVC, view factory mặc định thường tạo view factory tích hợp Spring MVC. Nếu dùng resolver hoặc công nghệ view tùy chỉnh, cấu hình view factory tương ứng và kiểm tra đường render thực tế.
+In Spring MVC applications, the default view factory typically creates Spring MVC–integrated view factories. If using custom resolvers or view technologies, configure the matching view factory and test actual view rendering.
 
-### 5.1. Java Config cho FlowBuilderServices
+### 5.1. Java Config for FlowBuilderServices
 
 ~~~java
 @Bean
@@ -278,15 +278,15 @@ public FlowDefinitionRegistry flowRegistry() {
 }
 ~~~
 
-Đoạn trên minh họa cách truyền builder services vào registry builder. Các phương thức `conversionService()`, `expressionParser()` và `viewFactoryCreator()` phải trả về implementation phù hợp và được khai báo trong cấu hình ứng dụng. Đây là phần bổ sung cho Java Config ở phần 4, không phải một class cấu hình độc lập nếu thiếu các bean phụ thuộc.
+This snippet illustrates passing builder services into the registry builder. The `conversionService()`, `expressionParser()`, and `viewFactoryCreator()` methods must return compatible implementations declared in your application configuration. This extends the Java Config from Section 4 rather than forming a standalone configuration class without those supporting beans.
 
-## 6. Gắn listener và cấu hình repository cho FlowExecutor
+## 6. Attaching Listeners and Configuring the Repository on FlowExecutor
 
-Ngoài registry, executor còn có thể cấu hình listener theo vòng đời execution và giới hạn lưu trữ execution/snapshot.
+Beyond the registry, the executor can also be configured with execution lifecycle listeners and execution/snapshot storage limits.
 
-### 6.1. Flow execution listener
+### 6.1. Flow Execution Listeners
 
-Listener quan sát các sự kiện trong vòng đời flow execution, hữu ích cho audit, tích hợp bảo mật hoặc logic hạ tầng cần chạy ở thời điểm thích hợp.
+Listeners observe events during a flow execution's lifecycle, which is useful for auditing, security integration, or cross-cutting infrastructure logic that needs to run at specific points.
 
 ~~~xml
 <webflow:flow-executor
@@ -301,13 +301,13 @@ Listener quan sát các sự kiện trong vòng đời flow execution, hữu íc
 </webflow:flow-executor>
 ~~~
 
-Các bean listener phải triển khai interface listener mà phiên bản SWF yêu cầu. Thuộc tính `criteria` có thể giới hạn listener cho một tập flow ID; nếu bỏ tiêu chí, listener được áp dụng theo cấu hình mặc định của executor.
+Listener beans must implement the listener interface required by your SWF version. The `criteria` attribute restricts a listener to a subset of flow IDs; if criteria are omitted, the listener applies per the executor's default configuration.
 
-Listener không thay thế service nghiệp vụ và không nên dùng để giấu thao tác ghi dữ liệu quan trọng khỏi action-state. Hãy giữ logic nghiệp vụ ở service/action; listener phù hợp cho những mối quan tâm xuyên suốt vòng đời execution.
+Listeners do not replace business services and should not be used to hide critical data writes away from `action-state`s. Keep business logic in services and actions; reserve listeners for cross-cutting concerns across the execution lifecycle.
 
-### 6.2. Giới hạn số execution và snapshot
+### 6.2. Limiting Executions and Snapshots
 
-Repository của executor quản lý trạng thái execution và lịch sử snapshot. Có thể cấu hình giới hạn bằng XML:
+The executor's repository manages execution state and snapshot history. You can configure limits in XML:
 
 ~~~xml
 <webflow:flow-executor
@@ -319,13 +319,13 @@ Repository của executor quản lý trạng thái execution và lịch sử sna
 </webflow:flow-executor>
 ~~~
 
-- `max-executions` giới hạn số flow execution được giữ cho mỗi HTTP session người dùng; khi vượt giới hạn, execution cũ nhất có thể bị loại bỏ.
-- `max-execution-snapshots` giới hạn số snapshot lịch sử được lưu cho mỗi flow execution.
-- Snapshot hỗ trợ hành vi quay lại bằng nút Back của trình duyệt. Nếu tắt snapshot, execution key trỏ đến snapshot chưa lưu có thể không còn dùng được.
+- `max-executions` caps how many flow executions are retained per user HTTP session; when exceeded, the oldest execution may be evicted.
+- `max-execution-snapshots` caps how many historical snapshots are stored per flow execution.
+- Snapshots support browser Back-button navigation. If snapshots are disabled, an execution key pointing to an unstored snapshot may no longer work.
 
-Giá trị `5` và `20` chỉ là cấu hình minh họa. Chọn giới hạn theo số wizard người dùng có thể mở, độ dài hành trình, lượng dữ liệu trong flow scope và yêu cầu hỗ trợ browser history. Snapshot quá nhiều có thể tăng chi phí lưu trữ; giới hạn quá thấp có thể làm người dùng mất khả năng tiếp tục những execution cũ.
+The values `5` and `20` are merely illustrative. Choose limits based on how many wizards a user might open concurrently, journey length, flow-scope data size, and browser history expectations. Too many snapshots increase storage overhead; too low a limit may prevent users from resuming older executions.
 
-### 6.3. Cấu hình tương đương trong Java
+### 6.3. Equivalent Configuration in Java
 
 ~~~java
 @Bean
@@ -338,16 +338,16 @@ public FlowExecutor flowExecutor() {
 }
 ~~~
 
-Các method trên thuộc builder API của Spring Web Flow 2.5.x. Nếu cần giới hạn listener theo flow ID, builder cũng hỗ trợ overload nhận criteria. Chọn XML hoặc Java Config làm nơi quản lý cấu hình executor để tránh những giá trị khác nhau giữa hai nguồn.
+These methods belong to the Spring Web Flow 2.5.x builder API. If you need to scope a listener by flow ID, the builder also provides an overload accepting criteria. Pick either XML or Java Config as the single source of truth for executor settings to avoid conflicting values across two sources.
 
-## 7. Kết nối registry và executor với Spring MVC
+## 7. Connecting the Registry and Executor to Spring MVC
 
-Registry và executor chưa tự biến thành endpoint HTTP. Trong Spring MVC, hai thành phần tích hợp quan trọng là:
+The registry and executor do not turn into HTTP endpoints on their own. In Spring MVC, the two key integration components are:
 
-- `FlowHandlerMapping`: nhận diện URL nào tương ứng với flow ID trong registry.
-- `FlowHandlerAdapter`: nhận flow handler và chuyển request tới `FlowExecutor`.
+- `FlowHandlerMapping`: identifies which URLs correspond to flow IDs in the registry.
+- `FlowHandlerAdapter`: accepts flow handlers and forwards requests to `FlowExecutor`.
 
-Ví dụ phần cấu hình MVC rút gọn:
+Condensed MVC configuration snippet:
 
 ~~~xml
 <bean class="org.springframework.webflow.mvc.servlet.FlowHandlerMapping">
@@ -360,33 +360,33 @@ Ví dụ phần cấu hình MVC rút gọn:
 </bean>
 ~~~
 
-`FlowHandlerMapping` dùng registry để xác định flow theo URL; `FlowHandlerAdapter` dùng executor để khởi chạy hoặc tiếp tục flow execution. Thứ tự `HandlerMapping` cần được thiết kế cùng các controller MVC khác để tránh URL trùng nhau.
+`FlowHandlerMapping` uses the registry to resolve flows by URL; `FlowHandlerAdapter` uses the executor to launch or resume flow executions. `HandlerMapping` order must be designed alongside your other MVC controllers to prevent URL collisions.
 
-Có thể hình dung request `GET /booking` được mapping tới flow ID `booking`. Khi form phát event tiếp theo, request tiếp tục execution thông qua URL do SWF tạo. Mapping/adapter xử lý phần HTTP; executor xử lý phần flow runtime.
+Imagine a `GET /booking` request mapped to flow ID `booking`. When the form fires the next event, the request resumes the execution through the SWF-generated URL. Mapping and adapter handle the HTTP layer; the executor handles the flow runtime.
 
-### 7.1. ApplicationContext nào chứa các bean?
+### 7.1. Which ApplicationContext Holds the Beans?
 
-Trong ứng dụng Spring MVC truyền thống thường có root application context và một child context gắn với `DispatcherServlet`. Bean ở root context có thể được child context nhìn thấy; chiều ngược lại không tự động đúng.
+Traditional Spring MVC applications typically have a root application context and a child context tied to `DispatcherServlet`. Beans in the root context are visible to the child context; the reverse is not automatically true.
 
-Có thể đặt registry/executor trong root context dùng chung, hoặc trong context MVC nếu các thành phần cần thiết cùng truy cập được. Điều quan trọng là context chứa `FlowHandlerMapping` và `FlowHandlerAdapter` phải nhìn thấy đúng `flowRegistry` và `flowExecutor`.
+You can place the registry and executor in a shared root context, or in the MVC context if all required components can access them there. What matters is that the context holding `FlowHandlerMapping` and `FlowHandlerAdapter` can see the exact `flowRegistry` and `flowExecutor` beans.
 
-Nếu ứng dụng có nhiều `DispatcherServlet` hoặc nhiều registry, dùng bean ID/qualifier và cấu hình mapping rõ ràng. Tránh để một adapter lấy nhầm executor gắn với registry của ứng dụng khác.
+If an application has multiple `DispatcherServlet`s or multiple registries, use explicit bean IDs/qualifiers and clear mapping setups. Avoid letting an adapter accidentally pick up an executor wired to a different application's registry.
 
-## 8. Kiểm tra cấu hình sau khi tạo registry và executor
+## 8. Verifying Configuration After Creating the Registry and Executor
 
-Sau khi cấu hình, không chỉ kiểm tra ứng dụng khởi động thành công. Cần xác minh registry có flow ID dự kiến và executor có thể dùng registry đó.
+After configuring, do not check only that the application starts without crashing. Verify that the registry contains the expected flow IDs and the executor can use that registry.
 
-Các bước kiểm tra:
+Verification steps:
 
-1. Xác nhận resource path trỏ đúng file flow XML.
-2. Xác nhận flow ID được tạo đúng theo `id`, filename hoặc base path.
-3. Kiểm tra registry chứa ID cần dùng.
-4. Khởi chạy thử flow qua `FlowExecutor` hoặc request MVC.
-5. Gửi một event tiếp tục flow và xác minh execution được khôi phục.
-6. Kiểm tra view factory nếu flow vào view-state nhưng không render được.
-7. Kiểm tra listener và repository nếu có cấu hình riêng.
+1. Confirm the resource path points to the real flow XML file.
+2. Confirm the flow ID was generated as expected from `id`, filename, or `base-path`.
+3. Verify the registry contains the required ID.
+4. Launch the flow via `FlowExecutor` or an MVC request.
+5. Submit an event to resume the flow and verify the execution is restored.
+6. Check the view factory if the flow enters a `view-state` but fails to render.
+7. Test listeners and repository limits if customized.
 
-Một integration test có thể kiểm tra registry được inject đúng:
+An integration test can verify that the registry is injected properly:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -409,60 +409,60 @@ class WebFlowConfigurationTests {
 }
 ~~~
 
-Ví dụ này giả định `WebFlowConfig` chỉ có một bean `FlowDefinitionRegistry` hoặc bean được chọn đúng. Nếu context có nhiều registry, dùng `@Qualifier("flowRegistry")`. Test xác minh registry nhận flow ID; nó chưa chứng minh view, HTTP routing, security hay toàn bộ execution hoạt động đúng.
+This example assumes `WebFlowConfig` defines a single `FlowDefinitionRegistry` bean or the target bean is unambiguously selected. If the context has multiple registries, add `@Qualifier("flowRegistry")`. The test verifies that the registry has the flow ID; it does not by itself prove views, HTTP routing, security, or full execution work end to end.
 
-### 8.1. Phân biệt lỗi registry với lỗi executor
+### 8.1. Distinguishing Registry Errors from Executor Errors
 
-| Hiện tượng | Lớp cần kiểm tra trước | Nguyên nhân thường gặp |
+| Symptom | Layer to Check First | Common Cause |
 |---|---|---|
-| Không tìm thấy flow ID | Registry | Chưa đăng ký location hoặc ID sai |
-| Không đọc được flow XML | Flow builder/registry | Resource path sai, XML sai schema hoặc flow definition không hợp lệ |
-| Registry tìm thấy flow nhưng không thể khởi chạy | Executor hoặc flow definition | Definition có lỗi khởi tạo, action/view phụ thuộc thiếu |
-| Request URL không vào flow | MVC mapping | `FlowHandlerMapping` không match path hoặc thứ tự handler không phù hợp |
-| Flow vào state nhưng không render view | View factory/resolver | View name, resolver hoặc template path sai |
-| Request tiếp tục không tìm được execution | Execution repository | Session/execution hết hạn, key cũ hoặc snapshot không còn |
+| Flow ID not found | Registry | Missing `flow-location` or wrong ID |
+| Cannot read flow XML | Flow builder/registry | Wrong resource path, invalid XML schema, or invalid flow definition |
+| Registry finds the flow, yet it fails to launch | Executor or flow definition | Initialization error in definition, missing action/view dependency |
+| Request URL does not enter the flow | MVC mapping | `FlowHandlerMapping` does not match path or handler order is wrong |
+| Flow enters state, yet view fails to render | View factory/resolver | Wrong view name, resolver, or template path |
+| Continuation request cannot find execution | Execution repository | Expired session/execution, stale key, or evicted snapshot |
 
-Khi chẩn đoán, tách lỗi theo lớp giúp tránh thay đổi registry trong khi vấn đề thực sự nằm ở URL mapping hoặc view resolution.
+When troubleshooting, separating errors by layer prevents you from tweaking the registry when the real bug is in URL mapping or view resolution.
 
-## 9. Những sai lầm cấu hình thường gặp
+## 9. Common Configuration Mistakes
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 |---|---|---|
-| Khai báo flow file nhưng không đưa vào registry | Executor không tra cứu được flow theo ID | Thêm `flow-location` hoặc location pattern |
-| Nhầm resource path với URL trình duyệt | URL gọi flow trả 404 | Cấu hình `FlowHandlerMapping` riêng |
-| ID suy ra không như dự kiến | URL hoặc lời gọi executor dùng ID sai | Khai báo `id` rõ ràng hoặc kiểm tra quy tắc base path |
-| Executor gắn nhầm registry | Không tìm thấy flow hoặc dùng definition khác | Tham chiếu `flow-registry` tường minh |
-| Có hai flow trùng ID | Registry mơ hồ hoặc không khởi tạo được | Đặt ID duy nhất, tổ chức thư mục |
-| Dùng pattern quá rộng | Đăng ký nhầm XML không phải flow | Dùng hậu tố/đường dẫn pattern nhất quán |
-| Custom builder services chưa được gắn vào registry | Flow dùng converter/view factory mặc định | Đặt `flow-builder-services` trên registry |
-| Listener chưa khai báo bean | Application context không khởi tạo | Đăng ký listener và kiểm tra kiểu tương thích |
-| Giới hạn snapshot quá thấp | Browser Back không còn snapshot tương ứng | Điều chỉnh `max-execution-snapshots` |
-| Quá nhiều execution trong session | Execution cũ bị loại bỏ sớm | Điều chỉnh giới hạn và hướng dẫn người dùng lưu tiến trình |
-| Bean nằm sai application context | Mapping/adapter không thấy registry hoặc executor | Kiểm tra quan hệ root/child context |
+| Creating a flow file without adding it to the registry | Executor cannot look up the flow by ID | Add `flow-location` or a location pattern |
+| Confusing resource paths with browser URLs | Browser URL returns 404 | Configure `FlowHandlerMapping` separately |
+| Derived ID differs from expectations | URLs or executor calls use the wrong ID | Declare an explicit `id` or check `base-path` rules |
+| Executor wired to the wrong registry | Flow not found or wrong definition loaded | Reference `flow-registry` explicitly |
+| Two flows share the same ID | Registry ambiguity or startup failure | Assign unique IDs and organize directories |
+| Overly broad location pattern | Non-flow XML files registered as flows | Use consistent suffixes/path patterns |
+| Custom builder services not attached to registry | Flow uses default converter/view factory | Set `flow-builder-services` on the registry |
+| Listener bean not declared | Application context fails to initialize | Register the listener bean and check interface compatibility |
+| Snapshot limit set too low | Browser Back hits an unavailable snapshot | Increase `max-execution-snapshots` |
+| Too many executions per session | Older executions get evicted early | Tune limits and guide users to save progress |
+| Beans placed in the wrong application context | Mapping/adapter cannot see registry or executor | Check root/child context relationships |
 
-## 10. Bài tập thực hành
+## 10. Practice Exercise
 
-Tạo cấu hình cho ba flow: `registration`, `booking` và `checkout`, với file lần lượt nằm trong các thư mục riêng dưới `/WEB-INF/flows`.
+Create a configuration for three flows: `registration`, `booking`, and `checkout`, with their files located in separate folders under `/WEB-INF/flows`.
 
-Yêu cầu:
+Requirements:
 
-1. Tạo `FlowDefinitionRegistry` và đăng ký ba file bằng XML namespace.
-2. Gán flow ID rõ ràng cho ít nhất một file có tên khác ID.
-3. Thử cấu hình `base-path` và `flow-location-pattern`, sau đó kiểm tra các ID được suy ra.
-4. Tạo `FlowExecutor` tham chiếu đúng registry.
-5. Thêm một execution listener chỉ theo dõi flow `checkout`.
-6. Cấu hình giới hạn execution và snapshot phù hợp với wizard nhiều bước.
-7. Tạo Java Config tương đương bằng `AbstractFlowConfiguration`.
-8. Kết nối `FlowHandlerMapping` và `FlowHandlerAdapter` để URL bên ngoài khởi chạy được flow.
-9. Viết integration test xác nhận registry chứa đủ ba ID và khởi chạy được flow `booking`.
-10. Thử cố ý đổi sai ID hoặc resource path, quan sát lỗi và xác định đúng lớp chịu trách nhiệm.
+1. Create `FlowDefinitionRegistry` and register the three files via the XML namespace.
+2. Assign an explicit flow ID for at least one file whose filename differs from its ID.
+3. Experiment with `base-path` and `flow-location-pattern`, then inspect the derived IDs.
+4. Create `FlowExecutor` referencing the right registry.
+5. Add an execution listener that monitors only the `checkout` flow.
+6. Configure execution and snapshot limits suited to a multi-step wizard.
+7. Write the equivalent Java Config using `AbstractFlowConfiguration`.
+8. Connect `FlowHandlerMapping` and `FlowHandlerAdapter` so external URLs launch the flows.
+9. Write an integration test verifying the registry contains all three IDs and launches the `booking` flow.
+10. Deliberately break an ID or resource path, observe the error, and identify which layer owns the failure.
 
-**Tiêu chí hoàn thành:** bạn có thể giải thích flow definition được đăng ký ở đâu, flow ID được tạo thế nào, `FlowExecutor` lấy definition từ registry ra sao, repository giữ execution như thế nào và Spring MVC đưa request tới executor bằng cách nào. Khi các mối nối này rõ ràng, việc thêm flow mới hoặc thay đổi cách tổ chức tài nguyên sẽ ít gây lỗi cấu hình dây chuyền.
+**Completion criteria:** you can explain where flow definitions are registered, how flow IDs are determined, how `FlowExecutor` retrieves definitions from the registry, how the repository persists executions, and how Spring MVC routes requests to the executor. Once those connections are clear, adding new flows or reorganizing resources will rarely trigger cascading configuration errors.
 
-## Tài liệu tham khảo
+## References
 
-- Spring Web Flow 2.5.1 Reference Guide — [System Setup](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/html/system-setup.html): FlowRegistry, FlowExecutor, location, base path, builder services, listeners và execution repository.
-- Spring Web Flow 2.5.1 Reference Guide — [Spring MVC Integration](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/html/spring-mvc.html): FlowHandlerMapping, FlowHandlerAdapter và cách điều phối request.
-- Spring Web Flow API — [FlowDefinitionRegistry](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/webflow/definition/registry/FlowDefinitionRegistry.html): tra cứu các flow definition đã đăng ký.
+- Spring Web Flow 2.5.1 Reference Guide — [System Setup](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/html/system-setup.html): FlowRegistry, FlowExecutor, locations, base path, builder services, listeners, and execution repository.
+- Spring Web Flow 2.5.1 Reference Guide — [Spring MVC Integration](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/html/spring-mvc.html): FlowHandlerMapping, FlowHandlerAdapter, and request dispatching.
+- Spring Web Flow API — [FlowDefinitionRegistry](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/webflow/definition/registry/FlowDefinitionRegistry.html): looking up registered flow definitions.
 
-*Ghi chú tương thích:* Các ví dụ Java/XML tham chiếu API Spring Web Flow 2.5.x. Khi dùng phiên bản khác, kiểm tra schema namespace, package, Servlet API (`javax.servlet` hoặc `jakarta.servlet`) và bộ Spring Framework tương thích. Không ghép cấu hình của các thế hệ thư viện khác nhau mà chưa xác minh dependency.
+*Compatibility note:* Java and XML snippets reference the Spring Web Flow 2.5.x API. When targeting another version, verify XML namespaces, packages, Servlet API (`javax.servlet` vs. `jakarta.servlet`), and compatible Spring Framework releases. Do not mix configuration snippets across library generations without checking dependencies.

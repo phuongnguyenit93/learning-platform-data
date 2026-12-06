@@ -1,18 +1,18 @@
-# Repartition topic và điều kiện phát sinh phân vùng lại
+# Repartition Topics and Conditions Triggering Repartitioning
 
-Kafka Streams chia topology thành các task dựa trên partition của topic đầu vào. Mỗi task xử lý một hay nhiều partition và giữ state cục bộ cho các key mà task sở hữu. Muốn aggregation hoặc join theo một key, mọi record có cùng key phải được đưa về cùng partition để cùng một task xử lý.
+Kafka Streams divides a topology into tasks based on input topic partitions. Each task processes one or more partitions and holds local state for the keys owned by that task. To aggregate or join by a key, all records sharing that key must be routed to the same partition so one task processes them together.
 
-Vấn đề xuất hiện khi key hiện tại của record không còn phù hợp với partition đang chứa record. Ví dụ topic đầu vào được partition theo orderId, nhưng ứng dụng muốn đếm đơn hàng theo customerId. Hai đơn hàng của cùng khách hàng có thể nằm ở hai partition khác nhau. Nếu mỗi task tự cộng vào state cục bộ, kết quả sẽ bị chia nhỏ và không tạo ra một phép đếm toàn cục theo customerId.
+A problem arises when a record's current key no longer matches the partition holding the record. For example, an input topic is partitioned by orderId, yet the application wants to count orders by customerId. Two orders from the same customer may sit on two different partitions. If each task adds to its local state independently, the results are split and fail to form a single global count per customerId.
 
-Kafka Streams giải quyết việc này bằng repartition topic: một topic nội bộ nhận record sau khi key được xác định lại, rồi phân phối record theo key mới. Các task phía sau đọc topic đó và xử lý những record cùng key trên cùng partition.
+Kafka Streams solves this with a repartition topic: an internal topic receiving records after keys are reassigned, then distributing records by the new key. Downstream tasks read that topic and process records with the same key on the same partition.
 
-Bài viết tập trung vào điều kiện cần repartition, cách Kafka Streams tự động chèn repartition, cách yêu cầu repartition tường minh và những hệ quả về partition count, Serde, ordering, hiệu năng và vận hành.
+This article focuses on when repartitioning is needed, how Kafka Streams inserts repartitioning automatically, how to request repartitioning explicitly, and the consequences for partition counts, Serdes, ordering, performance, and operations.
 
-## 1. Vì sao cần phân vùng lại?
+## 1. Why Repartitioning Is Needed
 
-Một topic Kafka được chia thành nhiều partition. Producer chọn partition cho record, thường dựa trên key đã serialize và partitioner. Kafka Streams tạo các task dựa trên partition của các source topic.
+A Kafka topic is divided into multiple partitions. Producers select a partition for each record, typically using the serialized key and a partitioner. Kafka Streams creates tasks based on the partitions of source topics.
 
-Ví dụ topic orders có sáu partition:
+Example orders topic with six partitions:
 
 ~~~text
 orders
@@ -24,7 +24,7 @@ orders
   P5: order-15, order-23, order-30
 ~~~
 
-Giả sử producer dùng orderId làm key. Kafka phân phối các orderId trên sáu partition. Ứng dụng cần tổng hợp số đơn hàng theo customerId. CustomerId nằm trong value:
+Suppose producers use orderId as the key. Kafka distributes orderIds across six partitions. The application needs to aggregate order counts by customerId. customerId resides in the value:
 
 ~~~json
 {
@@ -34,7 +34,7 @@ Giả sử producer dùng orderId làm key. Kafka phân phối các orderId trê
 }
 ~~~
 
-Hai record của customer-7 có thể nằm ở hai partition khác nhau:
+Two records for customer-7 may land on two different partitions:
 
 ~~~text
 orders
@@ -42,19 +42,19 @@ orders
   P4: order-22, customer-7
 ~~~
 
-Mỗi task chỉ nhìn thấy partition được giao cho nó. Nếu aggregation theo customerId chạy trực tiếp trên phân bố cũ, cùng customer có thể được đếm ở nhiều state store khác nhau.
+Each task sees only the partitions assigned to it. If aggregation by customerId runs directly on the old distribution, the same customer could be counted across multiple separate state stores.
 
-Cần chuyển key từ orderId sang customerId rồi phân phối lại:
+We must change the key from orderId to customerId and redistribute:
 
 ~~~text
-Input topic, partition theo orderId
+Input topic, partitioned by orderId
              |
              v
        selectKey(customerId)
              |
              v
        repartition topic
-       partition theo customerId
+       partitioned by customerId
              |
        +-----+-----+
        |           |
@@ -63,90 +63,90 @@ Input topic, partition theo orderId
   customer-7   customer-8
        |
        v
-  Aggregation theo customerId
+  Aggregation by customerId
 ~~~
 
-Sau repartition, các record có cùng customerId được gửi tới cùng partition của repartition topic theo partitioning strategy đang dùng. Nhờ đó một task có thể duy trì một state nhất quán cho key đó.
+After repartitioning, records with the same customerId are sent to the same partition of the repartition topic under the active partitioning strategy. This lets a single task maintain consistent state for that key.
 
-### 1.1. Key thay đổi chưa có nghĩa record đã chuyển partition
+### 1.1. Changing Keys Does Not Mean Records Moved Partitions
 
-Một thao tác như selectKey() tạo key mới cho record trong topology. Record vẫn đang ở luồng xử lý và task hiện tại tại thời điểm thao tác đó. Việc đổi key trong bộ nhớ không tự di chuyển record giữa các task.
+An operation like selectKey() assigns a new key to records in the topology. The record remains in the current processing stream and task at the time of that operation. Changing the key in memory does not automatically move records across tasks.
 
-Kafka Streams đánh dấu luồng cần repartition khi dùng một số thao tác đổi key của DSL. Khi một thao tác phía sau cần dữ liệu được phân phối theo key mới, framework chèn producer và consumer qua một internal topic.
+Kafka Streams flags the stream as needing repartitioning when certain DSL key-changing operations are used. When a downstream operation requires data distributed by the new key, the framework inserts a producer and consumer via an internal topic.
 
-Đây là lý do cần phân biệt:
+This is why you must distinguish:
 
-- **Re-key:** thay đổi giá trị key gắn với record.
-- **Repartition:** ghi record sang topic trung gian để partition lại theo key/partitioner.
-- **Scale out:** tăng số instance hoặc thread để xử lý nhiều task hơn.
-- **Tăng partition của topic:** thay đổi số partition của một topic Kafka đã tồn tại.
+- **Re-key:** changing the key value attached to a record.
+- **Repartition:** writing records to an intermediate topic to re-partition by the new key/partitioner.
+- **Scale out:** increasing instances or threads to handle more tasks.
+- **Expanding topic partitions:** changing the partition count of an existing Kafka topic.
 
-Bốn việc này có liên quan nhưng không đồng nghĩa với nhau.
+These four actions are related but not synonymous.
 
-## 2. Repartition topic là gì?
+## 2. What Is a Repartition Topic?
 
-Repartition topic là topic nội bộ do Kafka Streams quản lý để chuyển record từ một phân bố partition hiện tại sang phân bố mới.
+A repartition topic is an internal topic managed by Kafka Streams to move records from an existing partition layout to a new partition layout.
 
-Luồng điển hình:
+Typical flow:
 
-1. Task upstream xử lý record và xác định key mới.
-2. Record được serialize bằng key/value Serde tương ứng.
-3. Producer nội bộ ghi record vào repartition topic.
-4. Partitioner chọn partition dựa trên key hoặc cấu hình tùy chỉnh.
-5. Task downstream đọc partition tương ứng.
-6. Grouping, aggregation hoặc join tiếp tục với dữ liệu đã được phân phối lại.
+1. An upstream task processes the record and determines the new key.
+2. The record is serialized with the corresponding key/value Serdes.
+3. An internal producer writes the record to the repartition topic.
+4. The partitioner picks a partition based on the key or custom configuration.
+5. A downstream task reads the corresponding partition.
+6. Grouping, aggregation, or joining proceeds with the redistributed data.
 
-Repartition topic là một điểm nối vật lý trong topology. Dữ liệu đi qua Kafka broker nên có chi phí serialization, network, disk I/O, replication và consumer fetch.
+A repartition topic is a physical junction in the topology. Data passes through Kafka brokers, incurring serialization, network, disk I/O, replication, and consumer fetch costs.
 
-### 2.1. Repartition topic khác changelog topic
+### 2.1. Repartition Topics vs. Changelog Topics
 
-Cả hai đều là internal topic nhưng có mục đích khác nhau.
+Both are internal topics, yet they serve different purposes.
 
-| Tiêu chí | Repartition topic | Changelog topic |
+| Criterion | Repartition topic | Changelog topic |
 |---|---|---|
-| Mục đích | Phân phối lại record theo key/partition | Khôi phục state store |
-| Dữ liệu | Record đang đi qua topology | Thay đổi của state store |
-| Nơi được đọc | Downstream task trong topology | State restoration |
-| Cleanup policy mặc định | delete | compact với key-value store thông thường |
-| Vai trò | Transport giữa các sub-topology | Durability của local state |
-| Tạo khi nào | Cần repartition trong topology | Có state store cần changelog, trừ khi cấu hình khác |
+| Purpose | Redistribute records by key/partition | Restore state stores |
+| Data | Records flowing through the topology | State store mutations |
+| Where read | Downstream tasks in the topology | State restoration |
+| Default cleanup policy | delete | compact for standard key-value stores |
+| Role | Transport between sub-topologies | Durability of local state |
+| When created | Repartition required in topology | State store needs changelog, unless configured otherwise |
 
-Không dùng changelog topic để thay thế repartition topic. Changelog lưu lịch sử thay đổi state theo key; repartition topic mang record đến task sở hữu key mới.
+Do not confuse changelog topics with repartition topics. A changelog stores the history of state changes per key; a repartition topic routes records to the task owning the new key.
 
-### 2.2. Repartition topic là internal resource
+### 2.2. Repartition Topics Are Internal Resources
 
-Tên topic thường có dạng:
+Topic names typically take the form:
 
 ~~~text
 <application.id>-<operator-name>-repartition
 ~~~
 
-Phần operator-name có thể được Kafka Streams sinh tự động hoặc lấy từ tên do ứng dụng cung cấp. Quy tắc tên nội bộ có thể thay đổi giữa các phiên bản; hãy dùng Topology.describe() hoặc metadata của cluster để kiểm tra tên thực tế.
+The operator-name part can be auto-generated by Kafka Streams or taken from a name supplied by the application. Internal naming conventions can vary across versions; use Topology.describe() or cluster metadata to inspect actual names.
 
-Repartition topic thuộc về một Kafka Streams application có application.id tương ứng. Ứng dụng không nên xem topic này như public API để service khác subscribe hoặc ghi dữ liệu trực tiếp.
+A repartition topic belongs to a Kafka Streams application with the matching application.id. Applications should not treat this topic as a public API for other services to subscribe to or write to directly.
 
-## 3. Khi nào Kafka Streams tự động repartition?
+## 3. When Does Kafka Streams Repartition Automatically?
 
-Kafka Streams DSL theo dõi một số thao tác làm thay đổi key và đánh dấu stream cần repartition trước các thao tác downstream cần phân phối theo key.
+The Kafka Streams DSL tracks certain key-changing operations and marks a stream as requiring repartitioning before downstream operations that require distribution by key.
 
-Các thao tác thường gặp:
+Common operations:
 
-| Thao tác | Tác động đến key | Repartition |
+| Operation | Effect on Key | Repartition |
 |---|---|---|
-| selectKey() | Gán key mới | Đánh dấu cần repartition cho grouping/join phía sau |
-| map() | Có thể đổi key và value | Đánh dấu cần repartition cho grouping/join phía sau |
-| groupBy() | Tạo key grouping mới | Luôn yêu cầu repartition |
-| groupByKey() | Dùng key hiện tại | Chỉ repartition nếu stream đã được đánh dấu |
-| mapValues() | Chỉ đổi value, giữ key | Không tự đánh dấu repartition |
-| filter() | Bỏ record, giữ key | Không tự đánh dấu repartition |
-| peek() | Quan sát record, không đổi key | Không tự đánh dấu repartition |
-| repartition() | Chủ động ghi và đọc internal topic | Luôn repartition |
+| selectKey() | Assigns a new key | Marks repartition needed for subsequent grouping/joining |
+| map() | May change key and value | Marks repartition needed for subsequent grouping/joining |
+| groupBy() | Derives a new grouping key | Always requires repartitioning |
+| groupByKey() | Uses current key | Repartitions only if the stream was marked |
+| mapValues() | Changes value only, keeps key | Does not mark repartition needed |
+| filter() | Drops records, keeps key | Does not mark repartition needed |
+| peek() | Observes records, keeps key | Does not mark repartition needed |
+| repartition() | Explicitly writes and reads internal topic | Always repartitions |
 
-Bảng mô tả semantics của DSL. Các thao tác Processor API tùy chỉnh không nhất thiết được DSL nhận diện là đã đổi key; khi cần bảo đảm phân phối lại, hãy gọi repartition() tường minh.
+This table describes DSL semantics. Custom Processor API operations are not necessarily detected by the DSL as having changed the key; when redistribution is required, call repartition() explicitly.
 
-### 3.1. selectKey() rồi groupByKey()
+### 3.1. selectKey() Followed by groupByKey()
 
-Đây là trường hợp phổ biến nhất. Topic orders đang partition theo orderId. Ứng dụng cần aggregation theo customerId:
+This is the most common case. The orders topic is partitioned by orderId. The application needs to aggregate by customerId:
 
 ~~~java
 KStream<String, OrderEvent> orders =
@@ -181,21 +181,21 @@ orderCounts
     );
 ~~~
 
-Giải thích:
+Explanation:
 
-- Source stream có key là orderId.
-- selectKey() đổi key thành customerId.
-- Kafka Streams đánh dấu stream cần repartition.
-- groupByKey() yêu cầu các record cùng key được xử lý cùng nơi.
-- Framework chèn repartition topic trước aggregation.
-- count() duy trì số lượng theo customerId trong state store.
-- KTable đầu ra biểu diễn giá trị mới nhất của từng customerId.
+- The source stream has orderId as key.
+- selectKey() changes the key to customerId.
+- Kafka Streams marks the stream as requiring repartitioning.
+- groupByKey() requires records with the same key to be processed in the same place.
+- The framework inserts a repartition topic before the aggregation.
+- count() maintains counts per customerId in a state store.
+- The output KTable represents the latest value per customerId.
 
-Nếu bỏ qua repartition, các record customerId giống nhau có thể được xử lý trên các task khác nhau dựa trên partition orderId cũ.
+Without repartitioning, records with the same customerId could be processed on different tasks based on the old orderId partitions.
 
-### 3.2. groupBy() luôn repartition
+### 3.2. groupBy() Always Repartitions
 
-groupBy() cho phép tạo grouping key mới ngay trong lời gọi:
+groupBy() lets you compute a new grouping key directly in the call:
 
 ~~~java
 KTable<String, Long> orderCounts =
@@ -210,9 +210,9 @@ KTable<String, Long> orderCounts =
         .count();
 ~~~
 
-groupBy() luôn gây repartition vì nó nhóm theo một key được tính từ mapper. Nếu key đầu vào đã đúng và chỉ muốn nhóm theo key hiện tại, groupByKey() thường phù hợp hơn.
+groupBy() always triggers repartitioning because it groups by a key computed from a mapper. If the input key is already right and you only want to group by the existing key, groupByKey() is usually more appropriate.
 
-### 3.3. groupByKey() chỉ repartition khi cần
+### 3.3. groupByKey() Only Repartitions When Necessary
 
 ~~~java
 KTable<String, Long> counts =
@@ -221,13 +221,13 @@ KTable<String, Long> counts =
         .count();
 ~~~
 
-Nếu source topic đã partition theo key đang dùng và stream chưa có thao tác đổi key trước đó, Kafka Streams không cần tạo repartition topic chỉ để group.
+If the source topic is already partitioned by the current key and the stream has not undergone prior key-changing operations, Kafka Streams does not need to create a repartition topic just to group.
 
-Nếu stream đã đi qua selectKey() hoặc thao tác DSL đánh dấu key thay đổi, groupByKey() sẽ là điểm kích hoạt repartition.
+If the stream went through selectKey() or a DSL operation flagging key modification, groupByKey() becomes the point that triggers repartitioning.
 
-Điều này giúp tránh ghi/đọc Kafka trung gian khi partition mapping hiện tại đã đúng.
+This avoids unnecessary intermediate Kafka writes/reads when existing partition mapping is already valid.
 
-### 3.4. mapValues() giữ key nên thường không cần repartition
+### 3.4. mapValues() Preserves Keys and Usually Avoids Repartitioning
 
 ~~~java
 KStream<String, EnrichedOrder> enriched =
@@ -241,40 +241,40 @@ KStream<String, EnrichedOrder> enriched =
     );
 ~~~
 
-mapValues() giữ nguyên key. Nếu key ban đầu đã là orderId và downstream vẫn xử lý theo orderId, không cần repartition chỉ vì value được chuyển đổi.
+mapValues() keeps the key intact. If the initial key is already orderId and downstream still processes by orderId, no repartition is needed merely because the value changed.
 
-Nếu cần grouping theo customerId, đổi key bằng selectKey() hoặc groupBy() và để DSL/ứng dụng thực hiện repartition ở điểm phù hợp.
+If grouping by customerId is needed, change the key via selectKey() or groupBy() and let the DSL/application repartition at the appropriate point.
 
-## 4. Tại sao đổi key trước aggregation hoặc join?
+## 4. Why Change Keys Before Aggregation or Join?
 
-Aggregation theo key cần một điểm state duy nhất cho mỗi key trong cùng partition. Join theo key cần hai phía có cùng key nằm trên cùng partition number để task có thể ghép dữ liệu cục bộ.
+Keyed aggregations require one state location per key within the same partition. Keyed joins require both sides sharing the same key to sit on the same partition number so a task can join records locally.
 
-### 4.1. Aggregation cần co-location
+### 4.1. Aggregations Need Co-Location
 
-Giả sử customer-7 có 100 đơn hàng:
+Suppose customer-7 has 100 orders:
 
 ~~~text
-Trước repartition:
+Before repartitioning:
 orders P0 -> customer-7: 20 records
 orders P1 -> customer-7: 30 records
 orders P2 -> customer-7: 50 records
 
-Sau repartition:
+After repartitioning:
 orders-by-customer P3 -> customer-7: 100 records
 ~~~
 
-Sau khi dữ liệu được phân phối theo customerId, một task sở hữu partition P3 có thể cập nhật một state store cho customer-7.
+Once data is distributed by customerId, one task owning partition P3 can update a single state store for customer-7.
 
-### 4.2. Join cần co-partitioning
+### 4.2. Joins Need Co-Partitioning
 
-Với KStream-KStream, KStream-KTable và KTable-KTable joins thông thường, dữ liệu đầu vào phải co-partitioned.
+For standard KStream-KStream, KStream-KTable, and KTable-KTable joins, input data must be co-partitioned.
 
-Co-partitioning có hai điều kiện cốt lõi:
+Co-partitioning has two core requirements:
 
-1. Hai topic đầu vào có cùng số partition.
-2. Các producer dùng cùng partitioning strategy để cùng key đi vào cùng partition number.
+1. Both input topics have the same partition count.
+2. Producers use the same partitioning strategy so identical keys go to identical partition numbers.
 
-Ví dụ:
+Example:
 
 ~~~text
 orders-by-customer              customers-by-id
@@ -284,13 +284,13 @@ P2: customer-3                  P2: customer-3
 P3: customer-4                  P3: customer-4
 ~~~
 
-Khi customer-2 xuất hiện ở partition P1 của cả hai topic, task xử lý P1 có thể thực hiện join cục bộ.
+When customer-2 appears in partition P1 of both topics, the task handling P1 can perform the join locally.
 
-Nếu một topic có 4 partition và topic còn lại có 8 partition, hoặc partitioner phân phối cùng key khác nhau, join có thể bị từ chối hoặc tạo kết quả không đúng như mong đợi.
+If one topic has 4 partitions and the other has 8, or partitioners distribute identical keys differently, the join may be rejected or yield unexpected results.
 
-KTable-KTable foreign-key join và GlobalKTable join có semantics riêng, không áp dụng cùng yêu cầu co-partitioning như các join thông thường. Cần xem đúng loại join đang sử dụng.
+KTable-KTable foreign-key joins and GlobalKTable joins have distinct semantics and do not impose the same co-partitioning requirements as standard joins. Verify the exact join type being used.
 
-### 4.3. Ví dụ repartition hai luồng trước join
+### 4.3. Example Repartitioning Two Streams Before Joining
 
 ~~~java
 KStream<String, OrderEvent> ordersByCustomer =
@@ -337,30 +337,30 @@ KStream<String, EnrichedOrder> enriched =
     );
 ~~~
 
-Hai repartition topic được yêu cầu có 12 partition. Cùng key customerId được gửi theo partitioner tương thích. Với ví dụ dùng default partitioner và cùng key Serde, hai luồng có thể co-partition nếu không có cấu hình partitioner khác.
+Both repartition topics are requested with 12 partitions. Identical customerId keys are sent using compatible partitioners. With default partitioners and identical key Serdes, the two streams can co-partition unless overridden by differing partitioner configs.
 
-Không chỉ nhìn số partition. Nếu một phía dùng custom partitioner và phía còn lại dùng default partitioner, cùng key vẫn có thể nằm ở partition khác nhau.
+Do not look solely at partition count. If one side uses a custom partitioner while the other uses the default partitioner, identical keys can still land on different partitions.
 
-### 4.4. Repartition và thứ tự record
+### 4.4. Repartitioning and Record Ordering
 
-Repartition không sắp xếp record theo event timestamp và cũng không tạo ra thứ tự toàn cục giữa các partition.
+Repartitioning does not sort records by event timestamp, nor does it establish global ordering across partitions.
 
-- Trong một source partition, record được đọc theo thứ tự offset. Producer nội bộ chuyển chúng sang repartition topic theo luồng xử lý của task.
-- Nếu cùng key mới đến từ nhiều source partition khác nhau, các record được hợp nhất vào một destination partition theo thứ tự chúng đến producer của partition đó. Không có thứ tự nghiệp vụ toàn cục được bảo đảm giữa các source partition.
-- Sau repartition, các record cùng key nằm trên cùng destination partition và downstream xử lý chúng theo thứ tự append/offset của partition đó.
-- Event đến muộn hoặc event được phát từ nhiều partition có thể xuất hiện theo thứ tự khác với timestamp nghiệp vụ.
+- Within a source partition, records are read in offset order. The internal producer writes them to the repartition topic following task processing flow.
+- When the same new key arrives from multiple source partitions, records merge into one destination partition in the order they reach that partition's producer. No global business ordering is guaranteed across source partitions.
+- After repartitioning, records with the same key sit on the same destination partition, and downstream processes them in append/offset order of that partition.
+- Late-arriving events or events emitted across multiple partitions can appear in an order different from business timestamps.
 
-Ví dụ, order-10 và order-22 vốn ở hai source partition khác nhau nhưng cùng được đổi key thành customer-7. Repartition đưa cả hai về cùng partition mới, nhưng thứ tự giữa chúng phản ánh thứ tự gửi tới partition đích, không nhất thiết là order-10 trước order-22 theo thời gian tạo đơn.
+For example, order-10 and order-22 originated on two different source partitions yet both re-keyed to customer-7. Repartitioning brings both to the same new partition, yet the order between them reflects the order sent to the destination partition—not necessarily order-10 before order-22 by order creation time.
 
-Nếu nghiệp vụ cần thứ tự theo version hoặc sequence, đưa sequence/version vào event và kiểm tra nó trong processor/aggregation. Không dùng repartition như một cơ chế sort hoặc event-time ordering.
+If business logic requires ordering by version or sequence, include sequence/version in the event and check it inside the processor/aggregation. Do not rely on repartitioning as a sorting or event-time ordering mechanism.
 
-## 5. Repartition tường minh bằng Repartitioned
+## 5. Explicit Repartitioning with Repartitioned
 
-DSL có thể tự chèn repartition khi phát hiện key-changing operation tiếp theo cần grouping/join. Trong một số trường hợp, ứng dụng cần chủ động quyết định vị trí và cấu hình repartition.
+The DSL can insert repartitioning automatically when it detects a key-changing operation followed by grouping/joining. In some cases, the application needs explicit control over placement and repartition configuration.
 
-KStream.repartition() luôn tạo điểm repartition, ngay cả khi framework không tự yêu cầu.
+KStream.repartition() always creates a repartition point, even when the framework would not automatically require one.
 
-### 5.1. Chỉ định tên internal topic
+### 5.1. Specifying the Internal Topic Name
 
 ~~~java
 KStream<String, OrderEvent> repartitioned =
@@ -371,11 +371,11 @@ KStream<String, OrderEvent> repartitioned =
     );
 ~~~
 
-Tên được dùng làm phần tên của processor và repartition topic. Tên tường minh giúp topology dễ đọc và thuận tiện khi điều tra.
+The name is used as part of the processor and repartition topic name. Explicit names make topologies easier to read and simpler to investigate.
 
-Tên nội bộ cuối cùng còn gắn với application.id và hậu tố do Kafka Streams quản lý.
+The final internal name is also combined with application.id and suffixes managed by Kafka Streams.
 
-### 5.2. Chỉ định số partition
+### 5.2. Specifying the Partition Count
 
 ~~~java
 KStream<String, OrderEvent> repartitioned =
@@ -387,11 +387,11 @@ KStream<String, OrderEvent> repartitioned =
     );
 ~~~
 
-Số partition xác định mức độ song song tối đa của downstream sub-topology theo topic này. Chọn số partition theo throughput, key cardinality, số task mong muốn, kích thước state và tài nguyên cluster.
+The partition count determines maximum parallelism of the downstream sub-topology consuming this topic. Choose partition counts based on throughput, key cardinality, target task count, state size, and cluster resources.
 
-Tăng partition count không làm một key được xử lý song song hơn. Tất cả record cùng key vẫn cần đi cùng partition để giữ semantics aggregation/join.
+Increasing partition count does not parallelize a single key further. All records for the same key still must go to the same partition to preserve aggregation/join semantics.
 
-### 5.3. Chỉ định key/value Serde
+### 5.3. Specifying Key/Value Serdes
 
 ~~~java
 KStream<String, OrderEvent> repartitioned =
@@ -404,13 +404,13 @@ KStream<String, OrderEvent> repartitioned =
     );
 ~~~
 
-Serde của repartition topic cần khớp với kiểu key/value tại điểm repartition. Nếu default Serde của application không tương thích với kiểu mới sau selectKey() hoặc map(), cần chỉ định Serde tường minh.
+Repartition topic Serdes must match the key/value types at the repartition point. If the application's default Serdes do not match the new types after selectKey() or map(), specify Serdes explicitly.
 
-Lỗi Serde có thể xuất hiện khi serialize trước khi ghi repartition topic hoặc deserialize khi downstream đọc topic.
+Serde errors can surface when serializing before writing to the repartition topic or deserializing when downstream reads the topic.
 
-### 5.4. Chỉ định StreamPartitioner
+### 5.4. Specifying a StreamPartitioner
 
-Có thể cung cấp StreamPartitioner riêng khi cần quy tắc phân phối đặc biệt:
+A custom StreamPartitioner can be provided when special distribution rules are needed:
 
 ~~~java
 KStream<String, OrderEvent> repartitioned =
@@ -425,13 +425,13 @@ KStream<String, OrderEvent> repartitioned =
     );
 ~~~
 
-Custom partitioner phải được thiết kế nhất quán trên tất cả các luồng cần co-partition. Nếu hai phía của join dùng thuật toán khác nhau, cùng key có thể không nằm cùng partition.
+Custom partitioners must be consistent across all streams requiring co-partitioning. If two sides of a join use different algorithms, identical keys may fail to land on the same partition.
 
-Chỉ dùng custom partitioner khi có yêu cầu cụ thể như kiểm soát routing theo tenant hoặc tương thích với partitioning strategy đã tồn tại. Partitioner tùy chỉnh làm tăng trách nhiệm kiểm thử và bảo trì.
+Use custom partitioners only when specifically required, such as tenant-based routing control or compatibility with an existing partitioning strategy. Custom partitioners increase testing and maintenance responsibilities.
 
-## 6. Điều kiện phát sinh repartition trong topology
+## 6. Conditions Triggering Repartitioning in a Topology
 
-Có thể đọc topology theo chuỗi operation:
+You can trace a topology by following the operation chain:
 
 ~~~text
 Source
@@ -439,7 +439,7 @@ Source
   v
 selectKey()
   |
-  |  Stream được đánh dấu cần repartition
+  |  Stream marked as needing repartition
   v
 filter()
   |
@@ -456,24 +456,24 @@ Aggregation
 State store + changelog
 ~~~
 
-Một số trường hợp điển hình:
+Typical cases:
 
-| Chuỗi thao tác | Có repartition? | Lý do |
+| Operation Chain | Repartitions? | Reason |
 |---|---|---|
-| stream → groupByKey → count | Thường không nếu key source đã đúng | Group theo key hiện tại |
-| stream → selectKey → groupByKey → count | Có | Key đã thay đổi |
-| stream → groupBy → count | Có | Group theo key mapper mới |
-| stream → mapValues → groupByKey | Không phát sinh chỉ do mapValues | Key không đổi |
-| stream → filter → groupByKey | Không phát sinh chỉ do filter | Key không đổi |
-| stream → selectKey → filter → groupByKey | Có | Cờ key-changing vẫn cần được xử lý |
-| stream → repartition → aggregate | Có | repartition() luôn materialize internal topic |
-| stream → Processor API đổi key → aggregate | Không nên giả định tự động | Processor API tùy chỉnh có thể không đánh dấu key change cho DSL |
+| stream → groupByKey → count | Usually no if source key is already right | Groups by current key |
+| stream → selectKey → groupByKey → count | Yes | Key changed |
+| stream → groupBy → count | Yes | Groups by new mapper key |
+| stream → mapValues → groupByKey | Not triggered by mapValues | Key unchanged |
+| stream → filter → groupByKey | Not triggered by filter | Key unchanged |
+| stream → selectKey → filter → groupByKey | Yes | Key-changing flag remains active |
+| stream → repartition → aggregate | Yes | repartition() always materializes internal topic |
+| stream → Processor API changing key → aggregate | Do not assume automatic | Custom Processor API may not signal key change to DSL |
 
-### 6.1. Processor API và key-changing operation
+### 6.1. Processor API and Key-Changing Operations
 
-Khi dùng Processor API, ứng dụng có thể tạo record mới bằng ProcessorContext.forward() hoặc API tương ứng của phiên bản đang dùng. DSL không nhất thiết biết processor tùy chỉnh đã đổi key.
+When using the Processor API, an application can emit new records via ProcessorContext.forward() or the matching API for your version. The DSL does not necessarily know a custom processor changed the key.
 
-Nếu sau processor cần grouping hoặc join theo key mới, gọi repartition() rõ ràng:
+If grouping or joining by the new key follows the processor, call repartition() explicitly:
 
 ~~~java
 KStream<String, OrderEvent> processed =
@@ -501,117 +501,117 @@ KTable<String, Long> counts =
         .count();
 ~~~
 
-Ví dụ minh họa vị trí cần repartition. Processor implementation và generic signature cần khớp Kafka Streams version của project.
+This example illustrates where repartitioning belongs. Processor implementation and generic signatures must match your project's Kafka Streams version.
 
-## 7. Chọn partition count cho repartition topic
+## 7. Choosing Partition Count for Repartition Topics
 
-Số partition tác động trực tiếp đến mức song song và phân bố state.
+Partition count directly impacts parallelism and state distribution.
 
-Các yếu tố cần cân nhắc:
+Factors to consider:
 
-- Throughput đầu vào và throughput xử lý trên mỗi task.
-- Số lượng key khác nhau.
-- Mức độ skew của key.
-- Số stream thread và instance dự kiến.
-- Kích thước state store.
-- Tần suất rebalance và chi phí restore.
-- Khả năng chịu tải của broker.
-- Số partition của các topic cần join.
+- Input throughput and per-task processing throughput.
+- Number of distinct keys.
+- Degree of key skew.
+- Expected number of stream threads and instances.
+- State store size.
+- Rebalance frequency and restore cost.
+- Broker load capacity.
+- Partition counts of topics being joined.
 
-### 7.1. Số partition không phải số thread
+### 7.1. Partition Count Is Not Thread Count
 
-Nếu repartition topic có 12 partition, downstream sub-topology có tối đa 12 task tương ứng với các partition đó. Số thread thực tế có thể ít hơn hoặc bằng số task đang được phân công.
+If a repartition topic has 12 partitions, the downstream sub-topology has at most 12 tasks corresponding to those partitions. Actual thread count can be less than or equal to assigned tasks.
 
-Ví dụ:
+Examples:
 
-| Repartition partitions | Stream threads | Ý nghĩa |
+| Repartition Partitions | Stream Threads | Meaning |
 |---:|---:|---|
-| 3 | 1 | Một thread có thể xử lý nhiều task |
-| 6 | 3 | Có thể phân bổ khoảng hai task mỗi thread |
-| 12 | 6 | Có thể phân bổ khoảng hai task mỗi thread |
-| 12 | 16 | Một số thread không có task từ sub-topology này |
+| 3 | 1 | One thread can handle multiple tasks |
+| 6 | 3 | Can distribute roughly two tasks per thread |
+| 12 | 6 | Can distribute roughly two tasks per thread |
+| 12 | 16 | Some threads hold no tasks from this sub-topology |
 
-Số task thực tế còn phụ thuộc source topics, topology và assignment. Không dùng công thức số thread = số partition cho mọi topology.
+Actual task count also depends on source topics, topology, and assignment. Do not use a `threads = partitions` formula for every topology.
 
-### 7.2. Tăng partition count không chia nhỏ một key nóng
+### 7.2. Increasing Partition Count Does Not Split a Hot Key
 
-Nếu một customerId tạo 40% traffic, mọi record của customerId đó vẫn đi vào cùng partition theo semantics grouping. Tăng từ 12 lên 24 partition có thể giúp các key khác phân bố rộng hơn, nhưng không tự chia customerId nóng thành nhiều task.
+If one customerId generates 40% of traffic, every record for that customerId still goes to the same partition under grouping semantics. Raising partitions from 12 to 24 spreads other keys wider, but does not split the hot customerId across multiple tasks.
 
-Cách giải quyết hot key cần thay đổi mô hình nghiệp vụ, ví dụ:
-- Chia key thành shard có kiểm soát rồi thực hiện bước tổng hợp cuối.
-- Dùng hai tầng aggregation.
-- Tách tenant lớn sang luồng riêng.
-- Giảm payload hoặc chi phí xử lý mỗi record.
+Solving hot keys requires changing the business model, such as:
+- Controlled key sharding followed by a final aggregation step.
+- Two-stage aggregation.
+- Routing large tenants to dedicated streams.
+- Reducing payload size or per-record processing cost.
 
-Việc thêm suffix ngẫu nhiên vào key có thể phá vỡ aggregation theo key gốc nếu không có bước hợp nhất sau đó.
+Adding random suffixes to keys breaks aggregation by the original key unless followed by a merging stage.
 
-### 7.3. Partition count của join
+### 7.3. Partition Counts in Joins
 
-Hai đầu vào của join thông thường phải co-partition. Nếu một bên có 12 partition và bên kia 6, chỉ tăng concurrency không sửa được khác biệt này.
+Both inputs of a standard join must be co-partitioned. If one side has 12 partitions and the other has 6, merely increasing concurrency does not fix this mismatch.
 
-Có thể repartition cả hai stream về cùng số partition và cùng partitioner. Nếu topic được ghi bởi các ứng dụng khác nhau, cần bảo đảm producer của chúng dùng cùng key encoding và partitioning strategy.
+You can repartition both streams to the same partition count and partitioner. If topics are written by separate applications, ensure their producers use identical key encoding and partitioning strategies.
 
-### 7.4. Thay đổi partition count sau khi triển khai
+### 7.4. Changing Partition Count After Deployment
 
-Không xem việc tăng partition của source topic như một thay đổi vô hại. Nó có thể ảnh hưởng:
-- Key-to-partition mapping của producer.
-- Co-partitioning của joins.
-- Số task và assignment.
-- Internal repartition topic đã được tạo trước đó.
-- State store placement và thời gian restore.
+Do not treat expanding a source topic's partitions as a harmless change. It can affect:
+- Producer key-to-partition mapping.
+- Co-partitioning of joins.
+- Task count and assignment.
+- Previously created internal repartition topics.
+- State store placement and restore duration.
 
-Repartition topic là internal resource được tạo theo topology và metadata lúc khởi tạo. Khi thay đổi partition count của upstream topic hoặc topology, hãy kiểm tra trạng thái internal topic và compatibility với Kafka Streams version. Không tự tăng partition của internal topic bằng lệnh quản trị nếu chưa có kế hoạch topology/recovery rõ ràng.
+Repartition topics are internal resources created according to the topology and metadata at initialization. When changing upstream topic partition counts or the topology, inspect internal topic states and compatibility with your Kafka Streams version. Never manually alter an internal topic's partition count using admin commands without a clear topology/recovery plan.
 
-## 8. Serde và partitioner quyết định mapping
+## 8. Serdes and Partitioners Determine Mapping
 
-Repartition không chỉ dựa trên object key trong Java. Key phải được serialize thành byte trước khi producer chọn partition.
+Repartitioning does not operate on Java key objects alone. Keys must be serialized into bytes before the producer selects a partition.
 
-Ví dụ hai key Java đều hiển thị là customer-42 nhưng được serialize khác nhau:
+For example, two Java keys both display as customer-42 yet serialize differently:
 
 ~~~text
 Serde A: UTF-8("customer-42")
 Serde B: JSON({"id":"customer-42"})
 ~~~
 
-Byte khác nhau có thể dẫn tới partition khác nhau.
+Different bytes can lead to different partitions.
 
-Vì vậy, với các stream cần co-partition:
-- Dùng cùng key type.
-- Dùng cùng key serialization format.
-- Dùng cùng partitioner hoặc thuật toán tương đương.
-- Dùng cùng số partition.
-- Không chuẩn hóa key khác nhau giữa các producer.
-- Kiểm thử key bytes và partition assignment.
+Therefore, for streams requiring co-partitioning:
+- Use the same key type.
+- Use the same key serialization format.
+- Use the same partitioner or equivalent algorithm.
+- Use the same partition count.
+- Do not normalize keys differently across producers.
+- Test key bytes and partition assignment.
 
-Value Serde cũng quan trọng vì repartition topic phải serialize value để truyền qua Kafka, nhưng value Serde không quyết định partition khi partitioner chỉ dựa trên key.
+The value Serde also matters because the repartition topic must serialize values through Kafka, though the value Serde does not affect partition selection when the partitioner relies solely on keys.
 
-### 8.1. Null key
+### 8.1. Null Keys
 
-Aggregation/grouping theo key cần key hợp lệ. Record có null key thường không thể được phân phối theo key như mong muốn và có thể bị bỏ qua ở các thao tác grouping. Hãy xác định rõ chính sách:
-- Loại bỏ record không có customerId.
-- Gửi sang topic quarantine riêng.
-- Tạo key thay thế có semantics rõ ràng.
-- Ghi metric để theo dõi tỷ lệ key null.
+Keyed aggregation/grouping requires valid keys. Records with null keys generally cannot be routed by key as intended and may be skipped in grouping operations. Define a clear policy:
+- Drop records missing customerId.
+- Route to a separate quarantine topic.
+- Generate a fallback key with clear semantics.
+- Emit metrics tracking the null-key rate.
 
-Không gán một key mặc định chung cho mọi record lỗi nếu điều đó khiến chúng dồn vào một partition và tạo hot key.
+Do not assign one shared default key to all invalid records if doing so funnels them into a single partition and creates a hot key.
 
-## 9. Internal topic được tạo và quản lý như thế nào?
+## 9. How Internal Topics Are Created and Managed
 
-Kafka Streams tự quản lý repartition topic. Ứng dụng không cần tự tạo topic bằng AdminClient cho mỗi toán tử DSL thông thường.
+Kafka Streams manages repartition topics automatically. Applications do not need to manually create topics via AdminClient for each standard DSL operator.
 
-Các đặc điểm chính:
+Key characteristics:
 
-- Topic được tạo theo application.id và tên processor/repartition.
-- Số partition mặc định dựa trên partition count của upstream topics; có thể chỉ định rõ qua Repartitioned.
-- Repartition topic là internal topic dành cho application đó.
-- Dữ liệu được ghi rồi đọc bởi các sub-topology.
-- Kafka Streams quản lý việc purge record đã được tiêu thụ.
-- Topic thường dùng cleanup.policy=delete và retention time vô hạn, vì framework quản lý việc xóa record đã xử lý.
-- Không dùng repartition topic làm kho lưu trữ lâu dài.
+- Topics are named after application.id and processor/repartition names.
+- Default partition count derives from upstream topic partitions; it can be specified explicitly via Repartitioned.
+- Repartition topics are internal topics belonging to that application.
+- Data is written and then read by sub-topologies.
+- Kafka Streams manages purging consumed records.
+- Topics typically use cleanup.policy=delete and infinite retention time, because the framework manages deleting processed records.
+- Never use repartition topics for long-term storage.
 
-### 9.1. Replication factor
+### 9.1. Replication Factor
 
-Repartition topic vẫn là Kafka topic nên chịu ảnh hưởng của broker failure. Kafka Streams cung cấp cấu hình replication.factor cho các internal topics.
+Repartition topics are still Kafka topics and are subject to broker failures. Kafka Streams provides the replication.factor setting for internal topics.
 
 ~~~java
 Properties props = new Properties();
@@ -630,65 +630,65 @@ props.put(
 );
 ~~~
 
-Replication factor bằng 3 tăng khả năng chịu lỗi broker nhưng cần thêm disk/network. Cần kết hợp với broker count, min.insync.replicas và producer acknowledgments theo chính sách durability của cluster.
+A replication factor of 3 improves broker fault tolerance at the cost of extra disk/network. Pair this with broker count, min.insync.replicas, and producer acknowledgments according to cluster durability policy.
 
-Ở các phiên bản Kafka cũ, default replication factor của internal topics có thể khác. Từ các broker version hỗ trợ default replication factor phù hợp, giá trị -1 có thể dùng broker default. Với production, đặt rõ replication factor sau khi kiểm tra Kafka Streams và broker version.
+In older Kafka versions, the default replication factor for internal topics could differ. On broker versions supporting suitable defaults, -1 can defer to the broker default. For production, set replication factor explicitly after checking your Kafka Streams and broker versions.
 
-### 9.2. ACL cho internal topics
+### 9.2. ACLs for Internal Topics
 
-Khi bật security, Kafka Streams client cần quyền tạo và sử dụng internal topics. Tùy cấu hình cluster, cần cấp quyền phù hợp cho:
-- Tạo repartition topic.
-- Ghi và đọc repartition topic.
-- Đọc metadata và mô tả topic.
-- Tạo changelog topic nếu topology có state store.
-- Thực hiện các thao tác quản trị cần thiết cho internal resources.
+When security is enabled, Kafka Streams clients need permissions to create and use internal topics. Depending on cluster configuration, grant appropriate permissions to:
+- Create repartition topics.
+- Write and read repartition topics.
+- Read metadata and describe topics.
+- Create changelog topics if the topology has state stores.
+- Perform required administrative operations for internal resources.
 
-Lỗi ACL có thể khiến application không khởi động hoặc task không thể tiến triển. Không cấp quyền rộng cho mọi topic nếu chỉ cần quyền với namespace của application.
+ACL errors can prevent the application from starting or tasks from making progress. Do not grant broad permissions across all topics when access is only needed for the application's namespace.
 
-### 9.3. Purge và retention
+### 9.3. Purging and Retention
 
-Repartition topic thường có retention vô hạn vì Kafka Streams cần dữ liệu cho đến khi downstream tiêu thụ. Framework sẽ purge các record đã được xử lý theo cơ chế internal topic.
+Repartition topics typically have infinite retention because Kafka Streams needs records until downstream consumes them. The framework purges processed records via its internal topic mechanism.
 
-Cấu hình **repartition.purge.interval.ms** điều khiển tần suất purge các record đã tiêu thụ hoàn toàn. Giá trị mặc định thường là 30 giây trong các phiên bản hiện đại, nhưng cần xác minh theo version.
+The **repartition.purge.interval.ms** setting controls how often fully consumed records are purged. The default is typically 30 seconds in modern versions, though you should verify for your exact version.
 
-Không thay cleanup policy hoặc retention của repartition topic bằng chính sách thông thường của business topic nếu chưa hiểu lifecycle nội bộ. Xóa record chưa được tiêu thụ có thể làm topology mất dữ liệu đang chờ xử lý.
+Do not replace a repartition topic's cleanup policy or retention with standard business-topic policies unless you understand its internal lifecycle. Deleting unconsumed records can cause the topology to lose pending data.
 
-## 10. Chi phí hiệu năng của repartition
+## 10. Performance Cost of Repartitioning
 
-Mỗi repartition thêm một lượt ghi và đọc qua Kafka. Với throughput lớn, đây có thể là một phần đáng kể của tổng chi phí xử lý.
+Every repartition adds a Kafka write and read round-trip. At high throughput, this can account for a significant share of total processing cost.
 
-Các chi phí thường gặp:
+Common costs:
 
-1. Serialize key và value.
-2. Producer gửi record tới broker.
-3. Broker append log và replicate.
-4. Consumer downstream fetch record.
-5. Deserialize key và value.
-6. Task scheduling và context switching.
-7. Disk, network và page cache sử dụng thêm.
+1. Serializing keys and values.
+2. Producer sending records to brokers.
+3. Brokers appending logs and replicating.
+4. Downstream consumer fetching records.
+5. Deserializing keys and values.
+6. Task scheduling and context switching.
+7. Additional disk, network, and page cache usage.
 
-Ví dụ một luồng có 100.000 record/giây và mỗi record trung bình 1 KB. Repartition tạo thêm lưu lượng nội bộ cỡ hàng trăm MB/s trước khi tính overhead protocol và replication. Con số thực tế phụ thuộc compression, batching, kích thước record và broker topology.
+For example, consider a stream at 100,000 records/second averaging 1 KB per record. Repartitioning generates hundreds of MB/s of additional internal traffic before counting protocol overhead and replication. Actual numbers depend on compression, batching, record sizes, and broker topology.
 
-### 10.1. Tránh repartition không cần thiết
+### 10.1. Avoiding Unnecessary Repartitioning
 
-- Dùng groupByKey() khi key hiện tại đã đúng.
-- Dùng mapValues() nếu chỉ cần đổi value.
-- Không gọi repartition() lặp lại nếu không có thay đổi partitioning cần thiết.
-- Đặt key đúng từ producer nếu có thể.
-- Dùng cùng key/partitioning strategy cho các topic sẽ join.
-- Kiểm tra topology để phát hiện repartition topic dư thừa.
+- Use groupByKey() when the current key is already right.
+- Use mapValues() if only changing values.
+- Do not call repartition() repeatedly if no partitioning change is needed.
+- Have producers set the right key from the start when possible.
+- Use the same key/partitioning strategy for topics meant to be joined.
+- Inspect topologies to uncover redundant repartition topics.
 
-### 10.2. Compression và batching
+### 10.2. Compression and Batching
 
-Internal producer/consumer sử dụng cấu hình Kafka Streams và các cấu hình producer/consumer tương ứng. Có thể tối ưu compression, batch size, linger và fetch settings sau khi đo tải thực tế.
+Internal producers/consumers use Kafka Streams settings and corresponding producer/consumer settings. You can tune compression, batch size, linger, and fetch settings after measuring real load.
 
-Không tăng batch hoặc buffer một cách tùy tiện. Repartition là đường nội bộ của topology; thay đổi cấu hình có thể ảnh hưởng latency, memory và thời gian xử lý task.
+Do not raise batch sizes or buffers arbitrarily. Repartitioning sits on the topology's internal path; changing settings can affect latency, memory, and task processing times.
 
-### 10.3. Topology optimization
+### 10.3. Topology Optimization
 
-Kafka Streams có topology optimization nhằm loại bỏ hoặc hợp nhất một số bước không cần thiết, bao gồm các cơ hội giảm repartition topic trong topology phù hợp.
+Kafka Streams includes topology optimization to eliminate or merge certain unnecessary steps, including opportunities to reduce repartition topics in eligible topologies.
 
-Có thể bật tối ưu hóa khi build topology:
+Enable optimization when building the topology:
 
 ~~~java
 Properties props = new Properties();
@@ -702,35 +702,35 @@ Topology topology = builder.build(props);
 KafkaStreams streams = new KafkaStreams(topology, props);
 ~~~
 
-Cấu hình optimization phải được truyền vào overload build(Properties) để topology builder áp dụng tối ưu hóa. Chỉ đặt property khi gọi KafkaStreams mà build topology bằng overload không có Properties có thể không tạo ra topology tối ưu như mong muốn.
+The optimization property must be passed to the build(Properties) overload so the topology builder applies optimizations. Setting the property only when constructing KafkaStreams while calling the no-arg build() may fail to optimize the topology as expected.
 
-Sau khi bật optimization, kiểm tra Topology.describe() và kiểm thử semantics. Không giả định mọi repartition đều có thể loại bỏ; một số repartition là cần thiết để bảo đảm grouping/join đúng.
+After enabling optimization, inspect Topology.describe() and test semantics. Do not assume every repartition can be removed; some repartitions are essential for accurate grouping/joining.
 
-## 11. Quan sát topology và xác nhận repartition
+## 11. Observing the Topology and Confirming Repartitioning
 
-Dùng Topology.describe() để xem các sub-topology, source, processor, sink và internal topic:
+Use Topology.describe() to inspect sub-topologies, sources, processors, sinks, and internal topics:
 
 ~~~java
 StreamsBuilder builder = new StreamsBuilder();
 
-// Xây dựng các stream operations ở đây.
+// Build stream operations here.
 
 Topology topology = builder.build();
 
 System.out.println(topology.describe());
 ~~~
 
-Trong topology description, tìm các thành phần:
-- Sink node ghi vào repartition topic.
-- Source node đọc lại repartition topic.
-- Processor node phía sau grouping hoặc join.
-- Tên internal topic được sinh hoặc đặt tường minh.
+In the topology description, look for:
+- Sink nodes writing to repartition topics.
+- Source nodes reading back from repartition topics.
+- Processor nodes behind grouping or joining.
+- Generated or explicitly configured internal topic names.
 
-Topology description giúp phát hiện một repartition topic được chèn ngoài dự kiến hoặc một key-changing operation chưa có điểm repartition trước stateful operation.
+Topology descriptions help spot unexpected repartition topics or key-changing operations missing a repartition point before a stateful operation.
 
-### 11.1. Kiểm tra trên Kafka cluster
+### 11.1. Inspecting on the Kafka Cluster
 
-Có thể liệt kê topic:
+List topics:
 
 ~~~bash
 kafka-topics.sh \
@@ -738,7 +738,7 @@ kafka-topics.sh \
   --list
 ~~~
 
-Mô tả một internal topic:
+Describe an internal topic:
 
 ~~~bash
 kafka-topics.sh \
@@ -747,26 +747,26 @@ kafka-topics.sh \
   --topic order-analytics-orders-by-customer-repartition
 ~~~
 
-Tên topic trong lệnh chỉ là ví dụ. Hãy lấy tên thực tế từ Topology.describe() hoặc metadata của cluster.
+The topic name in the command is illustrative only. Obtain actual names from Topology.describe() or cluster metadata.
 
-Kiểm tra:
+Inspect:
 - Partition count.
-- Leader và replicas.
+- Leader and replicas.
 - ISR.
 - Topic config.
-- Throughput và log size.
-- ACL.
-- Consumer lag của downstream task nếu metric có thể hiện.
+- Throughput and log size.
+- ACLs.
+- Consumer lag of downstream tasks if exposed in metrics.
 
-Không chỉnh sửa hoặc xóa internal topic bằng tay chỉ vì tên của nó xuất hiện trong danh sách. Kafka Streams sở hữu lifecycle của topic này.
+Do not manually edit or delete internal topics just because they show up in listings. Kafka Streams owns their lifecycle.
 
-## 12. Kiểm thử repartition
+## 12. Testing Repartitioning
 
-Kiểm thử cần chứng minh record cùng key được đưa tới đúng downstream state/partition semantics, và Serde có thể serialize/deserialize thành công.
+Tests should prove that records with matching keys reach the right downstream state/partition semantics, and Serdes serialize/deserialize properly.
 
 ### 12.1. TopologyTestDriver
 
-TopologyTestDriver hữu ích để kiểm thử logic DSL mà không cần broker thật:
+TopologyTestDriver is useful for testing DSL logic without a real broker:
 
 ~~~java
 @Test
@@ -850,161 +850,161 @@ void shouldAggregateOrdersByCustomer() {
 }
 ~~~
 
-Ví dụ minh họa; cần có model, Serde, JUnit và AssertJ phù hợp với project. TopologyTestDriver kiểm tra semantics của topology và state/output, không mô phỏng đầy đủ broker, network, replication, ACL hoặc assignment nhiều partition.
+This example is illustrative; your project needs matching models, Serdes, JUnit, and AssertJ. TopologyTestDriver tests topology semantics and state/output, without fully simulating brokers, networks, replication, ACLs, or multi-partition assignment.
 
-### 12.2. Integration test với broker thật
+### 12.2. Integration Tests with a Real Broker
 
-Dùng EmbeddedKafka hoặc Testcontainers khi cần xác nhận:
-- Internal repartition topic được tạo.
-- Partition count đúng.
-- ACL và replication factor phù hợp.
-- Producer/consumer thực sự serialize và deserialize qua broker.
-- Task assignment và consumer lag.
-- Application restart và state recovery.
-- Rebalance khi scale instance.
-- Ordering của key khi dữ liệu đi qua nhiều partition.
+Use EmbeddedKafka or Testcontainers when you need to confirm:
+- Internal repartition topics are created.
+- Partition counts are accurate.
+- ACLs and replication factors are valid.
+- Real producers/consumers serialize and deserialize through brokers.
+- Task assignment and consumer lag.
+- Application restarts and state recovery.
+- Rebalances when scaling instances.
+- Key ordering as data flows across multiple partitions.
 
-Với join, test ít nhất hai topic có cùng key nhưng record được publish từ các producer độc lập. Xác nhận cùng key tới cùng partition ở cả hai phía.
+For joins, test at least two topics sharing keys where records are published by independent producers. Verify identical keys reach identical partitions on both sides.
 
-## 13. Những lỗi thường gặp
+## 13. Common Errors
 
-### 13.1. Đổi key rồi aggregation nhưng không repartition
+### 13.1. Changing Key and Aggregating Without Repartitioning
 
-Triệu chứng:
-- Kết quả count bị chia theo task.
-- Một customer có nhiều kết quả state không như mong đợi.
-- Join thiếu kết quả vì hai record cùng key nằm ở partition khác.
+Symptoms:
+- Counts are split across tasks.
+- One customer has multiple unexpected state results.
+- Joins miss results because matching keys sit on different partitions.
 
-Khắc phục:
-- Dùng DSL operation có semantics tự động repartition.
-- Hoặc gọi repartition() tường minh trước stateful operation.
-- Kiểm tra Topology.describe().
+Resolution:
+- Use DSL operations with automatic repartition semantics.
+- Or call repartition() explicitly before stateful operations.
+- Inspect Topology.describe().
 
-### 13.2. Serde của key mới không đúng
+### 13.2. Wrong Serde for the New Key
 
-Triệu chứng:
+Symptoms:
 - SerializationException.
 - DeserializationException.
-- Task fail khi bắt đầu xử lý repartition topic.
+- Tasks fail when starting to process the repartition topic.
 
-Khắc phục:
-- Chỉ định key/value Serde qua Grouped hoặc Repartitioned.
-- Kiểm tra key type sau selectKey()/map().
-- Kiểm tra serializer và deserializer tương ứng.
+Resolution:
+- Specify key/value Serdes via Grouped or Repartitioned.
+- Check the key type after selectKey()/map().
+- Verify corresponding serializers and deserializers.
 
-### 13.3. Join hai topic không co-partition
+### 13.3. Joining Two Un-Co-Partitioned Topics
 
-Triệu chứng:
-- Kafka Streams báo lỗi co-partitioning.
-- Kết quả join thiếu hoặc không khớp.
-- Hai topic có số partition khác nhau.
+Symptoms:
+- Kafka Streams reports a co-partitioning error.
+- Join results are missing or mismatched.
+- Two topics have different partition counts.
 
-Khắc phục:
-- Đảm bảo cùng partition count.
-- Dùng cùng key encoding.
-- Dùng cùng partitioner.
-- Repartition cả hai stream với cùng số partition và partitioning strategy nếu cần.
+Resolution:
+- Ensure matching partition counts.
+- Use identical key encoding.
+- Use identical partitioners.
+- Repartition both streams with identical partition counts and partitioning strategies if needed.
 
-### 13.4. Dùng groupBy() thay vì groupByKey()
+### 13.4. Using groupBy() Instead of groupByKey()
 
-Triệu chứng:
-- Topology có repartition topic không cần thiết.
-- Tăng network và broker I/O.
-- Latency cao hơn.
+Symptoms:
+- Topology has unnecessary repartition topics.
+- Increased network and broker I/O.
+- Higher latency.
 
-Khắc phục:
-- Nếu grouping theo key hiện tại, dùng groupByKey().
-- Chỉ dùng groupBy() khi thực sự tính key grouping mới.
+Resolution:
+- If grouping by the existing key, use groupByKey().
+- Only use groupBy() when genuinely computing a new grouping key.
 
-### 13.5. Quá nhiều repartition topic
+### 13.5. Too Many Repartition Topics
 
-Triệu chứng:
-- Nhiều internal topics.
-- Topology nhiều sub-topology.
-- Throughput thấp, network và disk tăng.
-- Application startup và recovery lâu hơn.
+Symptoms:
+- Numerous internal topics.
+- Topology split into many sub-topologies.
+- Low throughput, increased network and disk usage.
+- Slower application startup and recovery.
 
-Khắc phục:
-- Đọc Topology.describe().
-- Tránh đổi key nhiều lần.
-- Đưa key cần thiết vào source topic ngay từ producer nếu có thể.
-- Cân nhắc topology optimization.
-- Đặt tên operator để dễ theo dõi.
+Resolution:
+- Read Topology.describe().
+- Avoid changing keys multiple times.
+- Have producers put the needed key in the source topic when feasible.
+- Consider topology optimization.
+- Name operators for easier tracking.
 
-### 13.6. Internal topic không tạo được
+### 13.6. Internal Topic Cannot Be Created
 
-Nguyên nhân:
-- ACL thiếu.
-- Replication factor lớn hơn số broker khả dụng.
-- Broker không đáp ứng min.insync.replicas.
-- Topic config không hợp lệ.
-- Application ID hoặc internal topic cũ xung đột với topology mới.
+Causes:
+- Missing ACLs.
+- Replication factor exceeds available brokers.
+- Brokers fail to meet min.insync.replicas.
+- Invalid topic configs.
+- Old application ID or internal topics conflict with the new topology.
 
-Khắc phục:
-- Kiểm tra worker/application logs.
-- Kiểm tra ACL và quyền Admin.
-- Kiểm tra broker health, replication và ISR.
-- Kiểm tra application.id và topology version.
-- Dùng quy trình migration/recovery phù hợp thay vì xóa topic thủ công.
+Resolution:
+- Check worker/application logs.
+- Check ACLs and Admin permissions.
+- Check broker health, replication, and ISR.
+- Check application.id and topology version.
+- Follow proper migration/recovery procedures instead of manually deleting topics.
 
-### 13.7. Hot key
+### 13.7. Hot Keys
 
-Triệu chứng:
-- Một partition có lag cao hơn rõ rệt.
-- Một task chiếm phần lớn CPU.
-- Tăng stream threads nhưng throughput không tăng tương ứng.
+Symptoms:
+- One partition shows markedly higher lag.
+- One task consumes most of the CPU.
+- Adding stream threads does not raise throughput proportionally.
 
-Khắc phục:
-- Kiểm tra phân phối key.
-- Xem xét hai tầng aggregation hoặc sharding có kiểm soát.
-- Đo skew trước khi tăng partition count.
-- Không phá vỡ semantics grouping chỉ để chia tải.
+Resolution:
+- Inspect key distribution.
+- Consider two-stage aggregation or controlled sharding.
+- Measure skew before raising partition counts.
+- Do not break grouping semantics merely to spread load.
 
-## 14. Quy trình thiết kế repartition cho một luồng mới
+## 14. Process for Designing Repartitioning for a New Stream
 
-1. Xác định key của source topic và partitioner đang dùng.
-2. Xác định key cần cho aggregation hoặc join downstream.
-3. Kiểm tra key hiện tại có đúng với yêu cầu chưa.
-4. Nếu key đổi, dùng selectKey() hoặc groupBy().
-5. Chọn groupByKey() nếu đã có key đúng; tránh groupBy() không cần thiết.
-6. Chỉ định Serde cho key/value mới.
-7. Với join, xác nhận co-partitioning của cả hai phía.
-8. Chỉ định partition count nếu cần kiểm soát downstream parallelism.
-9. Kiểm tra custom partitioner nếu có.
-10. Dùng Topology.describe() để xác nhận internal repartition nodes.
-11. Test với TopologyTestDriver và broker thật theo nhu cầu.
-12. Đo throughput, lag, latency, disk và network sau triển khai.
-13. Ghi nhận internal topic name, ACL, replication và runbook.
+1. Identify the source topic's key and active partitioner.
+2. Identify the key needed for downstream aggregations or joins.
+3. Check whether the current key already fits the requirement.
+4. If the key changes, use selectKey() or groupBy().
+5. Choose groupByKey() if the key is already right; avoid unnecessary groupBy().
+6. Specify Serdes for the new key/value.
+7. For joins, verify co-partitioning on both sides.
+8. Specify partition counts if controlling downstream parallelism.
+9. Check any custom partitioners.
+10. Use Topology.describe() to verify internal repartition nodes.
+11. Test with TopologyTestDriver and real brokers as needed.
+12. Measure throughput, lag, latency, disk, and network after deployment.
+13. Document internal topic names, ACLs, replication, and runbooks.
 
-## 15. Checklist production
+## 15. Production Checklist
 
-| Hạng mục | Câu hỏi cần xác nhận |
+| Item | Question to Confirm |
 |---|---|
-| Key nguồn | Topic đầu vào đang partition theo key nào? |
-| Key đích | Aggregation/join cần key nào? |
-| Key-changing | Có selectKey(), map() hoặc groupBy() không? |
-| DSL behavior | groupByKey() có kích hoạt repartition vì upstream đã đổi key không? |
-| Explicit repartition | Có cần kiểm soát tên, Serde, partition count hoặc partitioner không? |
-| Serde | Key/value Serde có tương thích kiểu mới không? |
-| Co-partition | Join inputs có cùng partition count và partitioning strategy không? |
-| Partition count | Số partition có đủ cho downstream tasks và throughput không? |
-| Hot key | Có key nào chiếm phần lớn traffic không? |
-| Internal topics | Tên, replication factor, ACL và topic configs có đúng không? |
-| Lifecycle | Đã hiểu Streams quản lý purge và cleanup chưa? |
-| Optimization | Có thể giảm repartition mà vẫn giữ semantics không? |
-| Observability | Có theo dõi internal topic throughput, lag và task metrics không? |
-| Recovery | Application restart có thể restore và tiếp tục xử lý không? |
-| Migration | Thay partition count hoặc topology có kế hoạch rollout không? |
+| Source key | Which key partitions the input topic? |
+| Target key | Which key do aggregations/joins require? |
+| Key-changing ops | Are selectKey(), map(), or groupBy() present? |
+| DSL behavior | Does groupByKey() trigger repartition due to upstream key changes? |
+| Explicit repartition | Do you need control over name, Serdes, partition count, or partitioner? |
+| Serdes | Do key/value Serdes match the new types? |
+| Co-partition | Do join inputs share partition count and partitioning strategy? |
+| Partition count | Are partitions sufficient for downstream tasks and throughput? |
+| Hot keys | Does any key dominate traffic? |
+| Internal topics | Are names, replication factor, ACLs, and topic configs right? |
+| Lifecycle | Is Streams' purge and cleanup management understood? |
+| Optimization | Can repartitions be reduced while keeping semantics? |
+| Observability | Are internal topic throughput, lag, and task metrics tracked? |
+| Recovery | Can application restarts restore and resume processing? |
+| Migration | Is there a rollout plan when changing partition counts or topology? |
 
-## 16. Kết luận
+## 16. Conclusion
 
-Repartition topic là internal topic giúp Kafka Streams chuyển record sang partition phù hợp với key mới. Nó cần thiết khi dữ liệu phải được nhóm hoặc join theo key nhưng partition mapping hiện tại không bảo đảm cùng key nằm cùng task.
+A repartition topic is an internal topic enabling Kafka Streams to move records to partitions matching a new key. It is required when data must be grouped or joined by a key whose existing partition mapping does not guarantee matching keys sit on the same task.
 
-DSL có thể tự động repartition sau các thao tác đổi key như selectKey() hoặc map() khi grouping/join phía sau cần phân phối lại. groupBy() luôn repartition; groupByKey() chỉ repartition khi stream đã được đánh dấu cần repartition. repartition() cho phép ứng dụng chủ động đặt tên, số partition, Serde và partitioner.
+The DSL can automatically repartition after key-changing operations like selectKey() or map() when subsequent grouping/joining needs redistribution. groupBy() always repartitions; groupByKey() repartitions only when the stream is flagged as needing repartition. repartition() lets applications explicitly set names, partition counts, Serdes, and partitioners.
 
-Mỗi repartition tạo thêm lượt ghi/đọc Kafka và ảnh hưởng latency, network, disk, replication và recovery. Hãy chọn key đúng từ đầu, giữ Serde và partitioner nhất quán, bảo đảm co-partitioning khi join, kiểm tra topology trước khi deploy và theo dõi internal topics trong production.
+Every repartition adds Kafka write/read round-trips affecting latency, network, disk, replication, and recovery. Choose the right keys from the start, keep Serdes and partitioners consistent, guarantee co-partitioning for joins, inspect topologies before deployment, and monitor internal topics in production.
 
-## Tài liệu tham khảo
+## References
 
 - Apache Kafka Streams DSL: https://kafka.apache.org/44/streams/developer-guide/dsl-api/
 - Apache Kafka Streams configuration: https://kafka.apache.org/44/streams/developer-guide/config-streams/

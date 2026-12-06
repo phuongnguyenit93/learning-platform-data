@@ -1,76 +1,76 @@
-# Khai báo biến đầu vào và giá trị mặc định trong Ansible Roles
+# Declaring Input Variables and Default Values in Ansible Roles
 
-Trong Ansible, **role** đóng gói tasks, handlers, templates và các biến thành một đơn vị cấu hình có thể tái sử dụng. Muốn dùng cùng một role cho nhiều máy hoặc môi trường, ta cần phân biệt rõ **giá trị mặc định mà role cung cấp** với **giá trị đầu vào do nơi gọi role truyền vào**. Ví dụ, role cấu hình Nginx có thể dùng cổng `8080` theo mặc định, nhưng máy production cần cổng `80` mà không phải sửa code của role.
+In Ansible, a **role** packages tasks, handlers, templates, and variables into a reusable configuration unit. To use the same role across multiple hosts or environments, we must clearly distinguish **default values provided by the role** from **input values passed by the caller**. For instance, a role configuring Nginx can default to port `8080`, while production hosts require port `80` without editing the role's code.
 
-Bài học thuộc phần **Roles** của module `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE`. Đây là một kỹ năng nền tảng để tự động hóa cấu hình hạ tầng nhất quán bằng Ansible: kết hợp inventory, playbook, module, biến Jinja2 và role trước khi mở rộng sang collections, Vault và quy trình kiểm tra thay đổi.
+This lesson belongs to the **Roles** section of the `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE` module. It is a foundational skill for automating consistent infrastructure configuration with Ansible: combining inventory, playbooks, modules, Jinja2 variables, and roles before expanding into collections, Vault, and change verification workflows.
 
-## 1. Sau bài học, bạn làm được gì?
+## 1. What Will You Be Able to Do After This Lesson?
 
-- Khai báo các tham số tùy chỉnh được trong `roles/<ten_role>/defaults/main.yml`.
-- Biết khi nào nên dùng `defaults/main.yml`, `vars/main.yml` hoặc biến từ inventory/playbook.
-- Truyền biến vào role qua `roles:`, `include_role`, `group_vars` và `host_vars`.
-- Hiểu nguồn nào thắng khi cùng một tên biến xuất hiện ở nhiều nơi.
-- Mô tả và kiểm tra hợp đồng đầu vào của role bằng `meta/argument_specs.yml`.
-- Tránh các lỗi thường gặp với kiểu dữ liệu, giá trị rỗng, biến bí mật và cấu trúc dictionary.
+- Declare customizable parameters in `roles/<role_name>/defaults/main.yml`.
+- Know when to use `defaults/main.yml`, `vars/main.yml`, or variables from inventory/playbook.
+- Pass variables into a role via `roles:`, `include_role`, `group_vars`, and `host_vars`.
+- Understand which source wins when the same variable name appears in multiple places.
+- Document and validate a role's input contract using `meta/argument_specs.yml`.
+- Avoid common pitfalls with data types, empty values, secret variables, and dictionary structures.
 
-## 2. Role nhận đầu vào như thế nào?
+## 2. How Does a Role Receive Inputs?
 
-Hãy coi role là một thành phần cấu hình có **giao diện đầu vào**. Role khai báo các biến có tên rõ ràng; tasks và templates đọc những biến đó. Khi sử dụng role, playbook hoặc inventory có thể cung cấp giá trị thích hợp cho từng nhóm máy.
+Think of a role as a configuration component with an **input interface**. The role declares clearly named variables; tasks and templates read those variables. When using the role, the playbook or inventory supplies appropriate values for each host group.
 
 ```mermaid
 flowchart LR
-    A[defaults/main.yml<br/>Giá trị mặc định] --> D[Biến có hiệu lực trong role]
-    B[group_vars, host_vars<br/>Cấu hình theo máy] --> D
-    C[Playbook / tham số role<br/>Giá trị khi gọi] --> D
+    A[defaults/main.yml<br/>Default values] --> D[Effective variables in role]
+    B[group_vars, host_vars<br/>Per-host configuration] --> D
+    C[Playbook / role parameters<br/>Values at invocation] --> D
     D --> E[tasks/main.yml]
     D --> F[templates/*.j2]
-    E --> G[Trạng thái máy đích]
+    E --> G[Target host state]
     F --> G
 ```
 
-Sơ đồ thể hiện các **nguồn cung cấp giá trị**, không hàm ý tất cả nguồn có mức ưu tiên như nhau. Ansible xác định giá trị cuối cùng dựa trên quy tắc *variable precedence*, được trình bày ở mục 5.
+The diagram shows the **sources providing values**; it does not imply all sources have equal priority. Ansible determines the final value based on *variable precedence* rules, covered in section 5.
 
-Cấu trúc thường gặp của một role:
+Typical structure of a role:
 
 ```text
 roles/
 └── nginx_site/
     ├── defaults/
-    │   └── main.yml          # Giá trị công khai có thể ghi đè
+    │   └── main.yml          # Public overridable values
     ├── vars/
-    │   └── main.yml          # Biến nội bộ ưu tiên cao, nếu cần
+    │   └── main.yml          # High-priority internal variables, if needed
     ├── tasks/
-    │   └── main.yml          # Các bước cấu hình
+    │   └── main.yml          # Configuration steps
     ├── templates/
-    │   └── site.conf.j2      # Mẫu cấu hình sử dụng biến
+    │   └── site.conf.j2      # Config template using variables
     ├── handlers/
-    │   └── main.yml          # Xử lý khi cấu hình thay đổi
+    │   └── main.yml          # Actions when config changes
     └── meta/
-        └── argument_specs.yml # Đặc tả và kiểm tra đầu vào (tùy chọn)
+        └── argument_specs.yml # Input specification and validation (optional)
 ```
 
-Không bắt buộc role phải có đủ mọi thư mục. Ansible tự nạp `main.yml` ở các thư mục role thông dụng khi role được sử dụng.
+A role does not have to contain every directory. Ansible automatically loads `main.yml` from standard role directories when the role is used.
 
-### `defaults/main.yml` và `vars/main.yml` khác nhau thế nào?
+### How Do `defaults/main.yml` and `vars/main.yml` Differ?
 
-| Tiêu chí | `defaults/main.yml` | `vars/main.yml` |
+| Criterion | `defaults/main.yml` | `vars/main.yml` |
 |---|---|---|
-| Mục đích chính | Khai báo cấu hình mặc định cho người dùng role tùy chỉnh | Khai báo biến role có độ ưu tiên cao |
-| Độ ưu tiên | Rất thấp; inventory, play và phần lớn nguồn biến khác ghi đè được | Cao hơn inventory và play vars; việc ghi đè thường khó hơn |
-| Giá trị nên đặt | Cổng, đường dẫn triển khai, tên service, tùy chọn tính năng | Hằng số hoặc chi tiết nội bộ thực sự cần mức ưu tiên cao |
-| Khuyến nghị | Nơi mặc định cho các tham số đầu vào công khai | Dùng có chủ đích; không đặt cấu hình muốn tùy chỉnh tại đây |
+| Primary purpose | Declare default configuration for role users to customize | Declare role variables with high precedence |
+| Precedence | Very low; inventory, play, and most other variable sources can override it | Higher than inventory and play vars; overriding is usually harder |
+| Values to place here | Ports, deployment paths, service names, feature toggles | Constants or internal details that truly require high precedence |
+| Recommendation | Default location for public input parameters | Use intentionally; do not place customizable configuration here |
 
-Ví dụ, nếu đặt `nginx_site_port: 8080` trong `vars/main.yml`, việc khai báo `nginx_site_port: 80` ở `group_vars` **không ghi đè được** giá trị đó. Đây là nguyên nhân phổ biến khiến role dường như “không nhận biến”.
+For example, if you set `nginx_site_port: 8080` in `vars/main.yml`, declaring `nginx_site_port: 80` in `group_vars` **will not override** that value. This is a common reason a role appears to "ignore variables."
 
-> **Nguyên tắc thiết kế:** Biến nào là lựa chọn cấu hình của người gọi thì nên khai báo trong `defaults/main.yml`. Đặt tiền tố theo tên role, chẳng hạn `nginx_site_port` thay cho `port`, để giảm xung đột tên giữa các role.
+> **Design principle:** Variables representing caller configuration choices should be declared in `defaults/main.yml`. Prefix them with the role name, such as `nginx_site_port` instead of `port`, to reduce naming conflicts between roles.
 
-## 3. Ví dụ xuyên suốt: role triển khai một website Nginx
+## 3. End-to-End Example: A Role Deploying an Nginx Website
 
-Giả sử quản trị một nhóm máy Linux đã kết nối được từ Ansible. Ta xây role `nginx_site` để cài Nginx, tạo trang tĩnh và xuất cấu hình máy chủ HTTP. Ví dụ giả định bản phân phối có service `nginx` và tải cấu hình từ `/etc/nginx/conf.d/*.conf`; cần điều chỉnh nếu môi trường dùng layout khác.
+Suppose we manage a group of Linux hosts reachable from Ansible. We build the `nginx_site` role to install Nginx, create a static page, and render an HTTP server configuration. The example assumes the distribution provides a `nginx` service and loads configurations from `/etc/nginx/conf.d/*.conf`; adjust if your environment uses a different layout.
 
-### Bước 1 — Khai báo giá trị mặc định
+### Step 1 — Declare Default Values
 
-Tệp `roles/nginx_site/defaults/main.yml`:
+File `roles/nginx_site/defaults/main.yml`:
 
 ```yaml
 ---
@@ -80,11 +80,11 @@ nginx_site_document_root: "/srv/nginx-site"
 nginx_site_index_message: "Trang được quản lý bằng Ansible"
 ```
 
-Ở đây `nginx_site_port` là số nguyên; `nginx_site_server_name`, `nginx_site_document_root` và `nginx_site_index_message` là chuỗi. Người dùng có thể chỉ thay cổng hoặc thay cả bộ thông số mà không sửa role.
+Here `nginx_site_port` is an integer; `nginx_site_server_name`, `nginx_site_document_root`, and `nginx_site_index_message` are strings. Callers can change just the port or the entire set of parameters without modifying the role.
 
-### Bước 2 — Đọc biến trong tasks
+### Step 2 — Read Variables in Tasks
 
-Tệp `roles/nginx_site/tasks/main.yml`:
+File `roles/nginx_site/tasks/main.yml`:
 
 ```yaml
 ---
@@ -132,11 +132,11 @@ Tệp `roles/nginx_site/tasks/main.yml`:
     state: started
 ```
 
-Biểu thức `{{ ... }}` lấy giá trị biến theo cú pháp Jinja2. Task `assert` giúp chặn cổng ngoài khoảng cho phép ngay trong role. `package`, `file`, `copy`, `template` và `service` là các module Ansible bảo đảm trạng thái mong muốn; khi dữ liệu không đổi, các task được thiết kế để tránh báo thay đổi không cần thiết.
+`{{ ... }}` expressions retrieve variable values using Jinja2 syntax. The `assert` task catches out-of-range ports right inside the role. `package`, `file`, `copy`, `template`, and `service` are Ansible modules that enforce the desired state; when inputs remain unchanged, the tasks are designed to avoid reporting unnecessary changes.
 
-### Bước 3 — Tham chiếu biến trong template và handler
+### Step 3 — Reference Variables in Templates and Handlers
 
-Tệp `roles/nginx_site/templates/site.conf.j2`:
+File `roles/nginx_site/templates/site.conf.j2`:
 
 ```nginx
 server {
@@ -151,7 +151,7 @@ server {
 }
 ```
 
-Tệp `roles/nginx_site/handlers/main.yml`:
+File `roles/nginx_site/handlers/main.yml`:
 
 ```yaml
 ---
@@ -161,11 +161,11 @@ Tệp `roles/nginx_site/handlers/main.yml`:
     state: reloaded
 ```
 
-Khi giá trị `nginx_site_port` hoặc `nginx_site_server_name` làm template thay đổi, task `template` sẽ thông báo cho handler. Handler thường chạy ở cuối phần xử lý tương ứng và chỉ được kích hoạt khi task báo `changed`.
+When `nginx_site_port` or `nginx_site_server_name` causes the template to change, the `template` task notifies the handler. The handler typically runs at the end of the corresponding execution section and is triggered only when the task reports `changed`.
 
-### Bước 4 — Gọi role với các nguồn biến khác nhau
+### Step 4 — Call the Role with Different Variable Sources
 
-Để dùng toàn bộ giá trị mặc định, tệp `site.yml` chỉ cần:
+To use all default values, `site.yml` only needs:
 
 ```yaml
 ---
@@ -176,7 +176,7 @@ Khi giá trị `nginx_site_port` hoặc `nginx_site_server_name` làm template t
     - nginx_site
 ```
 
-Nếu toàn bộ nhóm `webservers` dùng cổng khác, khai báo ở `group_vars/webservers.yml` cạnh playbook hoặc trong vị trí inventory phù hợp:
+If the entire `webservers` group uses a different port, declare it in `group_vars/webservers.yml` alongside the playbook or in the appropriate inventory location:
 
 ```yaml
 ---
@@ -184,12 +184,12 @@ nginx_site_port: 8081
 nginx_site_server_name: "staging.example.internal"
 ```
 
-Lúc này role lấy cổng `8081` thay cho mặc định `8080`. Những biến chưa được ghi đè, như `nginx_site_document_root`, vẫn dùng giá trị trong `defaults/main.yml`. Có thể dùng `host_vars/<ten_host>.yml` để tùy chỉnh riêng từng máy.
+The role will now pick port `8081` instead of the default `8080`. Unoverridden variables such as `nginx_site_document_root` continue to use the values in `defaults/main.yml`. You can use `host_vars/<hostname>.yml` to customize individual machines.
 
-Nếu chỉ muốn truyền giá trị ngay tại nơi gọi role, có hai cách thường gặp:
+If you only want to pass values right where the role is invoked, there are two common ways:
 
 ```yaml
-# site.yml: khai báo trực tiếp như tham số role
+# site.yml: declared directly as role parameters
 ---
 - name: Website production
   hosts: webservers
@@ -201,7 +201,7 @@ Nếu chỉ muốn truyền giá trị ngay tại nơi gọi role, có hai cách
 ```
 
 ```yaml
-# site.yml: gọi role động trong danh sách tasks
+# site.yml: dynamically invoke role in the tasks list
 ---
 - name: Website staging
   hosts: webservers
@@ -215,19 +215,19 @@ Nếu chỉ muốn truyền giá trị ngay tại nơi gọi role, có hai cách
         nginx_site_server_name: "preview.example.internal"
 ```
 
-Ngoài `include_role` (nạp role động khi chạy), Ansible còn có `import_role` (nạp tĩnh khi phân tích playbook). Cả hai đều có thể nhận các biến gắn với task gọi role; chọn cách phù hợp với thứ tự thực thi và nhu cầu điều kiện của playbook.
+Besides `include_role` (dynamic loading at runtime), Ansible also provides `import_role` (static loading during playbook parsing). Both can accept variables attached to the role invocation task; choose the one matching your execution order and playbook conditional requirements.
 
-## 4. Phân biệt “đầu vào bắt buộc” và “đầu vào có mặc định”
+## 4. Distinguishing "Required Inputs" from "Inputs with Defaults"
 
-Không phải tham số nào cũng có giá trị an toàn để tự đoán. Ví dụ, role dùng để sao lưu cần biết thư mục đích từ người gọi. Nếu không có nơi nhận dữ liệu, role nên dừng với lỗi rõ ràng.
+Not every parameter has a safe value that can be guessed automatically. For example, a backup role must know the destination directory from the caller. Without a target path, the role should stop with a clear error.
 
-| Loại đầu vào | Cách khai báo | Ví dụ |
+| Input Type | How to Declare | Example |
 |---|---|---|
-| Có mặc định | Đặt biến trong `defaults/main.yml` | `nginx_site_port: 8080` |
-| Bắt buộc người gọi cung cấp | Không tạo mặc định cho biến; đánh dấu `required: true` trong argument spec, hoặc kiểm tra bằng `assert` | `backup_destination` |
-| Tùy chọn có thể bỏ qua | Dùng giá trị mặc định thích hợp hoặc `default(omit)` ở tham số module khi cần | `owner: "{{ file_owner | default(omit) }}"` |
+| Has default | Place variable in `defaults/main.yml` | `nginx_site_port: 8080` |
+| Caller-required | Omit default for the variable; mark `required: true` in argument spec, or check with `assert` | `backup_destination` |
+| Optional / skippable | Use an appropriate default or `default(omit)` on module parameters when needed | `owner: "{{ file_owner | default(omit) }}"` |
 
-Với role viết để chia sẻ trong đội, nên mô tả hợp đồng đầu vào bằng tệp `meta/argument_specs.yml` (được hỗ trợ từ **ansible-core 2.11**):
+For roles written to be shared across a team, document the input contract with `meta/argument_specs.yml` (supported since **ansible-core 2.11**):
 
 ```yaml
 # roles/nginx_site/meta/argument_specs.yml
@@ -258,26 +258,26 @@ argument_specs:
         description: Nội dung hiển thị trên trang index.
 ```
 
-Ansible tự chèn bước kiểm tra các đối số theo đặc tả khi role chạy. Với tham số bắt buộc, có thể dùng:
+Ansible automatically inserts an argument validation step against the specification when the role runs. For a required parameter, you can write:
 
 ```yaml
-# Ví dụ bên trong argument_specs cho một role sao lưu khác
+# Example inside argument_specs for another backup role
 backup_destination:
   type: str
   required: true
-  description: Đường dẫn đích do người gọi phải cung cấp.
+  description: Target path that must be provided by the caller.
 ```
 
-**Hai điểm cần nhớ:**
+**Two things to remember:**
 
-1. `default:` trong argument spec là thông tin mô tả/kiểm tra; **giá trị mặc định thực tế của biến role vẫn phải khai báo trong `defaults/main.yml`**. Giữ hai nơi đồng nhất để tránh tài liệu nói một đằng, role chạy một nẻo.
-2. Kiểm tra `type` có thể chấp nhận giá trị chuyển đổi được, nhưng **không bảo đảm ép kiểu biến gốc khi tasks sử dụng**. Vì vậy vẫn cần xác thực các điều kiện nghiệp vụ như khoảng cổng hợp lệ và dùng filter `| int`, `| bool` có chủ đích.
+1. `default:` in an argument spec is informational/validation metadata; **the actual runtime default value of the role variable must still be declared in `defaults/main.yml`**. Keep both synchronized so documentation does not say one thing while the role does another.
+2. Checking `type` may accept convertible values, but **does not guarantee casting the underlying variable when tasks use it**. Therefore, you still need to validate business rules such as valid port ranges and intentionally apply filters like `| int` or `| bool`.
 
-Nếu một biến đã có giá trị trong `defaults/main.yml`, `required: true` không thể ép người gọi phải truyền giá trị riêng: biến đã được định nghĩa sẵn. Muốn buộc caller cung cấp, hãy bỏ default và quy định đầu vào rõ ràng.
+If a variable already has a value in `defaults/main.yml`, `required: true` cannot force callers to pass a separate value: the variable is already defined. To force callers to provide it, omit the default and specify the input requirement clearly.
 
-## 5. Khi nhiều nơi cùng khai báo một biến: nguồn nào thắng?
+## 5. When Multiple Places Declare the Same Variable: Which Source Wins?
 
-Ansible có quy tắc ưu tiên biến (*variable precedence*). Có thể nhớ thứ tự **rút gọn, từ thấp lên cao** như sau:
+Ansible follows variable precedence rules (*variable precedence*). You can remember a **simplified order, from lowest to highest**, as follows:
 
 ```text
 role defaults
@@ -295,28 +295,28 @@ role parameters / include parameters
 extra vars (-e)
 ```
 
-Đây là sơ đồ để hiểu các nguồn thường gặp; thứ tự đầy đủ còn phân biệt inventory với playbook, `group_vars` với `host_vars`, facts và các kiểu include. Không nên suy ra rằng các biến luôn được “trộn” với nhau: nếu hai nguồn khai báo cùng một **tên biến**, nguồn ưu tiên cao hơn thông thường sẽ thay thế giá trị của nguồn thấp hơn.
+This diagram illustrates common sources; the full precedence order further distinguishes inventory from playbook variables, `group_vars` from `host_vars`, facts, and include types. Do not assume variables are automatically "merged": if two sources declare the same **variable name**, the higher-precedence source normally replaces the value of the lower-precedence one.
 
-Xét biến `nginx_site_port` trong ví dụ:
+Consider `nginx_site_port` in the example:
 
-| Nguồn | Giá trị | Kết quả nếu đây là nguồn cao nhất có khai báo |
+| Source | Value | Result if This Is the Highest Declared Source |
 |---|---:|---:|
 | `roles/nginx_site/defaults/main.yml` | `8080` | `8080` |
 | `group_vars/webservers.yml` | `8081` | `8081` |
-| Tham số role tại `roles:` | `80` | `80` |
-| Extra vars khi gọi playbook | `7070` | `7070` |
+| Role parameter under `roles:` | `80` | `80` |
+| Extra vars when running playbook | `7070` | `7070` |
 
-Ví dụ lệnh ghi đè cuối cùng:
+Example command for the final override:
 
 ```bash
 ansible-playbook -i inventory.ini site.yml -e 'nginx_site_port=7070'
 ```
 
-Lưu ý cú pháp extra vars dạng `key=value` có thể đưa giá trị vào như chuỗi; nếu cần giữ chính xác kiểu số, boolean hoặc cấu trúc YAML, hãy dùng tệp biến YAML (`-e @override.yml`) hoặc JSON. Dù đặt ở đâu, tránh dùng `-e` làm cách cấu hình thường nhật cho cả đội vì nó có mức ưu tiên rất cao và dễ khiến giá trị trong inventory bị che khuất.
+Note that `key=value` syntax for extra vars can pass values in as strings; if you need to preserve exact numbers, booleans, or YAML structures, use a YAML (`-e @override.yml`) or JSON variable file. Wherever placed, avoid using `-e` as the routine configuration mechanism for a team, since its very high precedence easily masks inventory values.
 
-### Vì sao ghi đè dictionary đôi khi mất khóa?
+### Why Does Overriding a Dictionary Sometimes Lose Keys?
 
-Giả sử role khai báo:
+Suppose a role declares:
 
 ```yaml
 # defaults/main.yml
@@ -325,7 +325,7 @@ app_options:
   retries: 3
 ```
 
-Nhưng inventory chỉ đặt:
+But inventory only sets:
 
 ```yaml
 # group_vars/webservers.yml
@@ -333,7 +333,7 @@ app_options:
   timeout: 60
 ```
 
-Với hành vi ghi đè biến mặc định, `app_options` từ inventory thay thế toàn bộ dictionary của role; khóa `retries` không còn. Khi cần gộp có kiểm soát, nên tách hai tên biến rồi dùng filter `combine`:
+With default variable override behavior, `app_options` from inventory replaces the entire role dictionary; the `retries` key is lost. When controlled merging is needed, separate two variable names and use the `combine` filter:
 
 ```yaml
 # defaults/main.yml
@@ -350,30 +350,30 @@ app_options_override:
 ```
 
 ```yaml
-# Dùng tại nơi cần cấu hình hợp nhất
+# Used where merged configuration is needed
 app_effective_options: >-
   {{ app_default_options | combine(app_options_override, recursive=True) }}
 ```
 
-Kết quả là `timeout: 60`, `retries: 3`. Cách đặt hai tên biến giúp hợp đồng đầu vào rõ ràng và không phụ thuộc vào tùy chọn trộn dictionary toàn cục.
+The result is `timeout: 60`, `retries: 3`. Using two variable names keeps the input contract clear and avoids relying on global dictionary-merging settings.
 
-## 6. Giá trị mặc định trong Jinja2 có khác role defaults không?
+## 6. Are Jinja2 Defaults Different from Role Defaults?
 
-**Có.** `defaults/main.yml` khai báo biến đầu vào mặc định của toàn role; filter Jinja2 `default(...)` chỉ chọn giá trị thay thế ngay tại vị trí một biểu thức được đánh giá.
+**Yes.** `defaults/main.yml` declares default input variables for the entire role; the Jinja2 filter `default(...)` only picks a fallback value at the specific spot where an expression is evaluated.
 
 ```jinja2
 {{ nginx_site_port | default(8080) }}
 ```
 
-Biểu thức trên dùng `8080` nếu `nginx_site_port` **chưa được định nghĩa**. Nó không thay thế cổng `0` hay một chuỗi rỗng đã được truyền vào.
+This expression uses `8080` if `nginx_site_port` **is undefined**. It does not replace port `0` or an empty string that was explicitly passed in.
 
 ```jinja2
 {{ nginx_site_port | default(8080, true) }}
 ```
 
-Tham số thứ hai `true` yêu cầu dùng giá trị thay thế cả khi giá trị hiện tại là *falsy* (`0`, `false`, `''`, ...). Điều này có thể che giấu dữ liệu đầu vào sai: chẳng hạn `0` là cổng không hợp lệ và nên bị báo lỗi, không được âm thầm đổi thành `8080`.
+The second argument `true` tells Jinja2 to fall back even when the current value is *falsy* (`0`, `false`, `''`, ...). This can mask invalid inputs: for example, `0` is an invalid port and should trigger an error, not silently turn into `8080`.
 
-Với một module có tham số thật sự không bắt buộc, có thể dùng `omit` để Ansible **không truyền** tham số ấy:
+For a module with a genuinely optional parameter, you can use `omit` so Ansible **does not pass** that parameter:
 
 ```yaml
 - name: Tạo thư mục với owner tùy chọn
@@ -383,56 +383,56 @@ Với một module có tham số thật sự không bắt buộc, có thể dùn
     owner: "{{ app_file_owner | default(omit) }}"
 ```
 
-Đối với các tham số công khai sử dụng ở nhiều tasks/templates, ưu tiên khai báo tập trung trong `defaults/main.yml`; dùng filter `default` cho tình huống cục bộ có lý do cụ thể.
+For public parameters used across multiple tasks and templates, prefer declaring them centrally in `defaults/main.yml`; reserve the `default` filter for specific local situations with a clear reason.
 
-## 7. Quy tắc thiết kế role dễ tái sử dụng và an toàn
+## 7. Guidelines for Designing Reusable and Safe Roles
 
-1. **Đặt tên theo namespace của role.** `nginx_site_port` thể hiện rõ nguồn gốc hơn `port`; cách này giảm lỗi khi nhiều role cùng có biến đặt tên giống nhau.
-2. **Mặc định phải hợp lý và vô hại.** Các giá trị thực sự phụ thuộc môi trường production nên do inventory cung cấp. Không tự tạo mặc định cho dữ liệu mà role không thể đoán đúng.
-3. **Giữ đúng kiểu YAML.** Dùng `true`/`false` cho boolean, `[]` cho list, `{}` cho dictionary; đặt dấu nháy cho chuỗi dễ bị YAML diễn giải nhầm hoặc khi chứa ký tự đặc biệt. Đặt permission dạng chuỗi như `"0644"`.
-4. **Xác thực sớm.** Dùng `meta/argument_specs.yml` cho kiểu dữ liệu và tính bắt buộc; dùng `assert` cho các điều kiện cụ thể như cổng, độ dài, tổ hợp tham số hoặc đường dẫn hợp lệ.
-5. **Không để bí mật trong defaults dạng văn bản thuần.** Mật khẩu, token, private key nên nằm ở nguồn bảo mật phù hợp, thường là biến được mã hóa bằng Ansible Vault và cung cấp từ inventory/biến được quản lý. Khi task có thể in bí mật ra log, dùng `no_log: true` một cách có chọn lọc.
-6. **Đừng lạm dụng `vars/main.yml` hoặc `set_fact` để “khóa” đầu vào.** Hai nguồn này có mức ưu tiên cao hơn nhiều cấu hình inventory. Nếu người dùng cần tùy chỉnh, hãy để biến ở `defaults/main.yml`.
-7. **Tài liệu hóa mỗi input.** Nêu chức năng, kiểu, default, phạm vi cho phép và ví dụ giá trị. Nếu có `argument_specs.yml`, cập nhật nó cùng lúc với defaults và tasks.
+1. **Namespace variable names by role.** `nginx_site_port` expresses origin much better than `port`; this reduces bugs when multiple roles define similarly named variables.
+2. **Defaults must be sensible and harmless.** Values that genuinely depend on production should be supplied by inventory. Do not invent defaults for data the role cannot safely guess.
+3. **Preserve proper YAML types.** Use `true`/`false` for booleans, `[]` for lists, `{}` for dictionaries; quote strings that YAML could misinterpret or that contain special characters. Quote file permissions as strings like `"0644"`.
+4. **Validate early.** Use `meta/argument_specs.yml` for data types and required fields; use `assert` for specific constraints such as port numbers, lengths, parameter combinations, or valid paths.
+5. **Do not put plaintext secrets in defaults.** Passwords, tokens, and private keys belong in a secure source—typically variables encrypted with Ansible Vault and supplied via inventory or managed variables. When a task might print secrets to logs, apply `no_log: true` selectively.
+6. **Do not abuse `vars/main.yml` or `set_fact` to "lock" inputs.** Both have higher precedence than many inventory configurations. If users need to customize a value, keep it in `defaults/main.yml`.
+7. **Document every input.** State its purpose, type, default, allowed range, and example values. If `argument_specs.yml` is present, update it alongside defaults and tasks.
 
-## 8. Kiểm tra trước khi áp dụng và xác minh kết quả
+## 8. Checking Before Applying and Verifying Results
 
-Với ví dụ trên, giả sử bạn tạo inventory `inventory.ini`:
+Using the example above, suppose you create an inventory `inventory.ini`:
 
 ```ini
 [webservers]
 web01 ansible_host=192.0.2.10
 ```
 
-Địa chỉ `192.0.2.10` chỉ dùng để minh họa; thay bằng máy thực tế và bảo đảm quyền truy cập SSH, quyền `become` cùng các gói cần thiết trước khi thực hành.
+The address `192.0.2.10` is illustrative; replace it with a real machine and verify SSH access, `become` privileges, and required packages before practicing.
 
-Chạy lần lượt:
+Run in order:
 
 ```bash
-# Phát hiện lỗi cấu trúc playbook/role trước khi thực thi
+# Detect playbook/role structural errors before execution
 ansible-playbook -i inventory.ini site.yml --syntax-check
 
-# Dự đoán tác động và xem khác biệt cấu hình (nếu module hỗ trợ)
+# Preview impact and view config differences (if supported by modules)
 ansible-playbook -i inventory.ini site.yml --check --diff
 
-# Triển khai lên các máy trong inventory
+# Deploy to hosts in inventory
 ansible-playbook -i inventory.ini site.yml
 ```
 
-Trong check mode, một số task hoặc module không mô phỏng đầy đủ thay đổi, nhất là khi một bước phụ thuộc vào file/gói do bước trước tạo ra. Vì vậy, kết quả `--check` là tín hiệu đánh giá tác động, không phải bảo đảm tuyệt đối rằng chạy thật sẽ thành công.
+In check mode, some tasks or modules cannot fully simulate changes, especially when one step depends on a file or package created by a prior step. Hence, `--check` output is an impact-assessment signal, not an absolute guarantee that a real run will succeed.
 
-Khi kiểm tra một role nhận biến, nên xác nhận tối thiểu các trường hợp: không truyền tham số thì nhận giá trị trong `defaults`; truyền qua `group_vars` thì ghi đè default; tham số trực tiếp khi gọi role ghi đè giá trị inventory; đầu vào không hợp lệ bị từ chối; chạy lại với cùng dữ liệu không gây thay đổi ngoài dự kiến. Với role có bí mật, không bật `--diff` cho task có thể để lộ dữ liệu nhạy cảm.
+When testing a role that takes variables, verify at minimum these cases: passing no parameters uses `defaults`; passing values via `group_vars` overrides defaults; passing role parameters directly at invocation overrides inventory values; invalid inputs are rejected; re-running with the same data produces no unexpected changes. For roles handling secrets, do not enable `--diff` on tasks that could leak sensitive data.
 
-### Bài thực hành tự kiểm tra
+### Self-Check Exercises
 
-1. Từ role `nginx_site`, tạo hai nhóm inventory `staging` và `production`, đặt `nginx_site_port` lần lượt là `8081` và `80`. Giữ nguyên role; dự đoán cổng của từng nhóm trước khi chạy.
-2. Chuyển `nginx_site_port` từ `defaults/main.yml` sang `vars/main.yml`, giữ giá trị inventory `8081`. Quan sát vì sao inventory không ghi đè được nữa; sau đó chuyển biến về `defaults`.
-3. Truyền `nginx_site_port: 70000` vào role. Kiểm tra lỗi của `assert`, sửa về cổng hợp lệ rồi chạy lại `--check --diff`.
+1. From the `nginx_site` role, create two inventory groups `staging` and `production`, setting `nginx_site_port` to `8081` and `80` respectively. Keep the role unchanged; predict the port for each group before running.
+2. Move `nginx_site_port` from `defaults/main.yml` to `vars/main.yml`, keeping the inventory value `8081`. Observe why inventory can no longer override it; then move the variable back to `defaults`.
+3. Pass `nginx_site_port: 70000` into the role. Inspect the `assert` failure, fix it to a valid port, and re-run `--check --diff`.
 
-**Kết luận:** Thiết kế role tốt bắt đầu từ một hợp đồng đầu vào nhỏ, dễ hiểu: biến công khai có default ở `defaults/main.yml`, đầu vào bắt buộc được mô tả và xác thực, inventory quyết định khác biệt giữa các máy, còn playbook có thể ghi đè cho một lần gọi cụ thể. Nhờ vậy, cùng một role có thể vận hành nhiều môi trường mà không sao chép hoặc sửa trực tiếp tasks.
+**Conclusion:** Good role design starts with a small, clear input contract: public variables have defaults in `defaults/main.yml`, required inputs are documented and validated, inventory determines differences between hosts, and the playbook can override values for a specific invocation. That way, the same role can operate across multiple environments without copying or editing tasks directly.
 
-## Tài liệu tham khảo
+## References
 
-- [Ansible Community Documentation — Roles](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_reuse_roles.html): cấu trúc role, truyền biến và `meta/argument_specs.yml`.
-- [Ansible Community Documentation — Using variables](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_variables.html): quy tắc ưu tiên biến, khai báo và sử dụng biến trong playbook.
-- [Ansible Community Documentation — Ansible Vault](https://docs.ansible.com/projects/ansible/latest/vault_guide/index.html): quản lý dữ liệu nhạy cảm khi tự động hóa cấu hình.
+- [Ansible Community Documentation — Roles](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_reuse_roles.html): role structure, passing variables, and `meta/argument_specs.yml`.
+- [Ansible Community Documentation — Using variables](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_variables.html): variable precedence rules, declaring and using variables in playbooks.
+- [Ansible Community Documentation — Ansible Vault](https://docs.ansible.com/projects/ansible/latest/vault_guide/index.html): managing sensitive data when automating configuration.

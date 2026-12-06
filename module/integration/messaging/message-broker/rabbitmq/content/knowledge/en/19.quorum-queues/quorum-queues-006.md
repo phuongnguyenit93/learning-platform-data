@@ -1,43 +1,43 @@
-# Xác nhận publish trong quan hệ với việc sao chép dữ liệu ở RabbitMQ Quorum Queue
+# Publisher Confirms in Relation to Data Replication in RabbitMQ Quorum Queues
 
-Trong một hệ thống nhắn tin bất đồng bộ, publisher gọi `basicPublish` thành công **không đồng nghĩa** dữ liệu đã được RabbitMQ lưu an toàn. Byte được ghi vào TCP socket có thể chưa tới broker; một leader có thể đã nhận message nhưng chưa kịp sao chép tới các replica; hoặc message đã an toàn trong queue nhưng **publisher không nhận được confirm** do kết nối bị mất. Những khác biệt này đặc biệt quan trọng với **quorum queue**, loại queue sử dụng cơ chế đồng thuận để sao chép và duy trì trạng thái qua các RabbitMQ nodes.
+In an asynchronous messaging system, a publisher calling `basicPublish` successfully **does not mean** the data has been safely stored by RabbitMQ. Bytes written to a TCP socket might not have reached the broker yet; a leader might have received a message without replicating it to replicas in time; or the message may already be safe in the queue while **the publisher fails to receive the confirm** due to a lost connection. These distinctions matter especially for a **quorum queue**, which uses a consensus mechanism to replicate and maintain state across RabbitMQ nodes.
 
-Bài thuộc chương **Quorum queue** của module `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ`: xây dựng hệ thống nhắn tin bất đồng bộ bằng exchange, queue, binding, routing và Java/Spring AMQP; kết hợp publisher confirms, consumer acknowledgements, retry, dead-letter, quorum queue, giới hạn tải, bảo mật và vận hành cluster. Chủ đề trực tiếp là **“Xác nhận publish trong quan hệ với việc sao chép dữ liệu”**: message được confirm vào lúc nào, quorum đồng thuận ra sao, chuyện gì xảy ra khi leader/follower chết hoặc mạng bị chia cắt, và ứng dụng phải xử lý confirm `ACK`, `NACK` hoặc `UNKNOWN` thế nào.
+This lesson belongs to the **Quorum queue** chapter of the `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ` module: building asynchronous messaging systems using exchanges, queues, bindings, routing, and Java/Spring AMQP; combining publisher confirms, consumer acknowledgements, retries, dead-lettering, quorum queues, load limiting, security, and cluster operations. The direct topic is **"Publisher confirms in relation to data replication"**: when a message is confirmed, how quorum reaches consensus, what happens when a leader/follower dies or the network partitions, and how the application must handle `ACK`, `NACK`, or `UNKNOWN` confirms.
 
-> **Ý chính:** Đối với message được route tới một **quorum queue**, RabbitMQ chỉ phát publisher confirm thành công khi message đã được **sao chép và xác nhận bởi quorum (đa số) các thành viên** của queue, trở thành dữ liệu an toàn theo mô hình lỗi của quorum queue. Confirm **không** có nghĩa mọi replica đã bắt kịp, consumer đã xử lý nghiệp vụ hay mọi điều kiện thiên tai/phá hủy toàn bộ dữ liệu đều đã được bảo vệ. Khi publisher không nhận được confirm, kết quả có thể **chưa rõ**, tuyệt đối không tự kết luận message chưa vào queue.
+> **Key takeaway:** For a message routed to a **quorum queue**, RabbitMQ issues a successful publisher confirm only once the message has been **replicated to and confirmed by a quorum (majority) of the queue's members**, becoming safe data under the quorum queue's failure model. A confirm does **not** mean every replica has caught up, the consumer has processed the business logic, or catastrophic data-destroying conditions are guarded against. When the publisher receives no confirm, the outcome may be **unknown**—never conclude on your own that the message never entered the queue.
 
-## 1. Mục tiêu và thuật ngữ cần thống nhất
+## 1. Objectives and Shared Terminology
 
-Sau bài học, người đọc có thể:
+After this lesson, the reader will be able to:
 
-1. Giải thích **leader, follower, Raft log, commit, majority/quorum** ở cấp từng quorum queue.
-2. Mô tả mốc **publisher confirm ACK** so với **leader nhận message, các replica ghi log và đa số xác nhận**.
-3. Phân biệt publisher `basic.ack`/`basic.nack`, consumer `basic.ack`/`basic.nack`, `basic.return` và ACK ứng dụng.
-4. Tính quorum cho nhóm 3/5/7 thành viên; giải thích sự đánh đổi **an toàn dữ liệu và khả dụng khi mất đa số**.
-5. Phân tích failure windows: leader chết **trước/sau** khi commit, mất confirm trên đường mạng, follower trễ hoặc partition.
-6. Dùng Java client/Spring AMQP publish có **confirm**, nhận biết **unroutable**, giữ **stable event ID** và tiếp tục với outbox/idempotency khi outcome chưa rõ.
-7. Theo dõi confirm latency, replication/quorum health, flow control, và thực hiện chaos test **chỉ trong lab cô lập**.
+1. Explain **leader, follower, Raft log, commit, and majority/quorum** at the individual quorum queue level.
+2. Describe the **publisher confirm ACK** milestone relative to **leader receipt, replica log writes, and majority confirmation**.
+3. Distinguish publisher `basic.ack`/`basic.nack`, consumer `basic.ack`/`basic.nack`, `basic.return`, and application ACK.
+4. Calculate quorum for 3/5/7-member groups and explain the **data safety vs. availability trade-off upon losing majority**.
+5. Analyze failure windows: leader death **before/after** commit, lost confirms over the network, lagging followers, or partitions.
+6. Use Java client/Spring AMQP to publish with **confirms**, detect **unroutable** messages, preserve a **stable event ID**, and continue with outbox/idempotency when the outcome is unknown.
+7. Monitor confirm latency, replication/quorum health, and flow control, and execute chaos tests **only in an isolated lab**.
 
-### Bảng thuật ngữ
+### Terminology Table
 
-| Khái niệm | Ý nghĩa trong bài |
+| Term | Meaning in this lesson |
 | --- | --- |
-| **Quorum queue** | RabbitMQ queue sao chép bằng thuật toán đồng thuận dựa trên Raft, có leader và các members |
-| **Member/replica** | Một bản sao của queue trên một RabbitMQ node; **không** phải một consumer |
-| **Leader** | Thành viên điều phối thao tác trên queue và replication/commit |
-| **Follower** | Thành viên nhận các bản ghi Raft và tham gia quorum |
-| **Group size** | Số thành viên đã cấu hình cho **queue đó** (ví dụ 3), không nhất thiết bằng tổng số cluster nodes |
-| **Majority/quorum** | Số phiếu/replicas tối thiểu để queue đồng thuận: \(\lfloor n/2\rfloor+1\) |
-| **Commit** | Thao tác log được xác nhận qua majority theo cơ chế đồng thuận; có thể được bảo toàn qua failover theo giả định của Raft |
-| **Publisher confirm** | Phản hồi broker gửi **về publishing channel** cho một hoặc nhiều publish sequence numbers |
-| **Consumer acknowledgement** | Consumer xác nhận **delivery trên consuming channel**, độc lập publisher confirms |
-| **Unknown publish outcome** | Client không nhận được kết luận ACK/NACK chắc chắn do timeout, disconnect hoặc failover |
+| **Quorum queue** | A RabbitMQ queue replicated via a Raft-based consensus algorithm, with a leader and members |
+| **Member/replica** | A copy of the queue on a RabbitMQ node; **not** a consumer |
+| **Leader** | The member coordinating queue operations and replication/commits |
+| **Follower** | A member receiving Raft log entries and participating in quorum |
+| **Group size** | The configured number of members for **that queue** (e.g., 3), not necessarily equal to total cluster nodes |
+| **Majority/quorum** | Minimum votes/replicas required for queue consensus: \(\lfloor n/2\rfloor+1\) |
+| **Commit** | A log operation confirmed by a majority under consensus; preserved across failovers under Raft assumptions |
+| **Publisher confirm** | Broker response sent **to the publishing channel** for one or more publish sequence numbers |
+| **Consumer acknowledgement** | Consumer confirming a **delivery on the consuming channel**, independent of publisher confirms |
+| **Unknown publish outcome** | Client receives no definitive ACK/NACK conclusion due to timeout, disconnect, or failover |
 
-**Giới hạn:** các ngữ nghĩa ở đây áp dụng cho **RabbitMQ AMQP 0-9-1 publisher confirms** và quorum queues. Một số chính sách, field CLI, tính năng retry/delivery limit và cách đo metrics thay đổi theo RabbitMQ version; khi triển khai phải kiểm phiên bản đang chạy.
+**Scope limit:** the semantics here apply to **RabbitMQ AMQP 0-9-1 publisher confirms** and quorum queues. Certain policies, CLI fields, retry/delivery-limit features, and metrics vary across RabbitMQ versions; check your running version during deployment.
 
-## 2. Quorum queue sao chép qua những nút nào?
+## 2. Across Which Nodes Does a Quorum Queue Replicate?
 
-Giả sử cluster có ba RabbitMQ nodes: `rabbit@a`, `rabbit@b`, `rabbit@c`. Queue `orders.critical` được khai báo là **quorum queue** và có ba members, một member trên mỗi node:
+Suppose a cluster has three RabbitMQ nodes: `rabbit@a`, `rabbit@b`, `rabbit@c`. Queue `orders.critical` is declared as a **quorum queue** with three members, one member on each node:
 
 ```mermaid
 flowchart TB
@@ -50,61 +50,61 @@ flowchart TB
     L -->|"quorum committed → publisher confirm"| P
 ```
 
-**Một quorum queue không phải ba queues độc lập.** Nó là **một logical queue** được lưu tại nhiều members để chịu lỗi node. Exchange quyết định route tới logical queue; RabbitMQ tự xử lý leader, replication và follower membership. Publisher không cần phát message ba lần và cũng **không nên** tự publish một bản tới từng node để “tăng độ bền”.
+**A quorum queue is not three independent queues.** It is **one logical queue** stored across multiple members to survive node failures. The exchange decides routing to the logical queue; RabbitMQ automatically handles leader election, replication, and follower membership. Publishers do not need to send the message three times and should **not** manually publish one copy to each node to "increase durability."
 
-### 2.1. Queue members khác với cluster members
+### 2.1. Queue Members Differ from Cluster Members
 
-Một RabbitMQ cluster có **5 nodes**, nhưng queue `orders.critical` có thể chỉ có **3 members**. Khi ấy quorum của queue vẫn là **2/3**, **không phải 3/5**. Hai cluster nodes không chứa replica của queue đó không được tính vào majority của queue.
+A RabbitMQ cluster may have **5 nodes**, while queue `orders.critical` has only **3 members**. Then that queue's quorum is still **2/3**, **not 3/5**. The two cluster nodes not holding a replica of that queue do not count toward that queue's majority.
 
-Ngược lại, một queue có 5 members trên cluster có ít nhất 5 nodes cần **3/5** để đạt majority. Mất một node nằm ngoài queue membership thường không làm giảm quorum của queue ấy, dù có thể ảnh hưởng connections hoặc các queue khác.
+Conversely, a queue with 5 members on a cluster of at least 5 nodes needs **3/5** to reach majority. Losing a node outside a queue's membership generally does not shrink that queue's quorum, though it can affect connections or other queues.
 
-### 2.2. Thành viên không tự tăng chỉ vì thêm node
+### 2.2. Members Do Not Auto-Scale Merely by Adding a Node
 
-Việc thêm RabbitMQ node mới vào cluster **không tự bảo đảm** các quorum queues cũ có thêm member ở node đó. Quản trị viên phải quản lý membership bằng quy trình hỗ trợ của phiên bản triển khai (ví dụ các công cụ `rabbitmq-queues add_member`, `grow`, `shrink`) hoặc cơ chế membership reconciliation được cấu hình. **Đây là thao tác vận hành thay đổi dữ liệu cluster, không phải bài thực hành trên production.**
+Adding a new RabbitMQ node to the cluster **does not automatically ensure** existing quorum queues gain a member on that node. Administrators must manage membership via version-supported procedures (such as `rabbitmq-queues add_member`, `grow`, `shrink`) or configured membership reconciliation mechanisms. **These are operational commands that change cluster data, not production exercises.**
 
-### 2.3. Quorum queue yêu cầu tính bền vững
+### 2.3. Quorum Queues Require Durability
 
-Quorum queue là durable, không hỗ trợ exclusive/temporary queue theo mô hình thông thường. Khi khai báo qua AMQP 0-9-1, `x-queue-type=quorum` là queue argument xác định loại queue lúc tạo, không thể đổi một classic queue có sẵn thành quorum chỉ bằng redeclare hoặc cập nhật policy.
+Quorum queues are durable and do not support standard exclusive/temporary queue models. When declared over AMQP 0-9-1, `x-queue-type=quorum` is a queue argument set at creation time; an existing classic queue cannot be converted to quorum simply by redeclaring or updating a policy.
 
-RabbitMQ lưu message vào quorum queue trên disk theo semantics của loại queue này, kể cả khi AMQP message được gắn non-persistent. Tuy nhiên, trong hệ thống nghiệp vụ nên **chủ động publish persistent (`deliveryMode=2`)** để nhất quán khi message được route tới các queue types khác, dead-lettered sang destination queues, hoặc tham gia đường xử lý khác.
+RabbitMQ stores messages in a quorum queue on disk according to this queue type's semantics, even if an AMQP message is marked non-persistent. However, business systems should **explicitly publish persistent messages (`deliveryMode=2`)** for consistency when messages are routed to other queue types, dead-lettered to destination queues, or enter other processing paths.
 
-## 3. Majority là bao nhiêu và chịu được mấy lỗi?
+## 3. How Big Is the Majority and How Many Faults Are Tolerated?
 
-Với \(n\) members:
+With \(n\) members:
 
 \[
 q=\left\lfloor \frac{n}{2} \right\rfloor+1
 \]
 
-Trong đó \(q\) là số members tối thiểu cần tham gia majority. Số members có thể mất mà vẫn còn đủ majority (khi các members còn lại liên lạc và hoạt động bình thường) là \(n-q\).
+Where \(q\) is the minimum number of members needed for a majority. The number of members that can be lost while retaining majority (provided remaining members can communicate and operate normally) is \(n-q\).
 
-| Members của **một queue** | Majority cần có | Số member failures có thể chịu | Mô hình |
+| Members of **one queue** | Required majority | Tolerated member failures | Model |
 | ---: | ---: | ---: | --- |
-| 1 | 1 | 0 | Không có khả năng chịu mất node chứa member |
-| 2 | 2 | 0 | Một node mất làm queue mất majority |
-| 3 | 2 | 1 | Cấu hình HA phổ biến |
-| 4 | 3 | 1 | Không tăng số lỗi chịu được so với 3 |
-| 5 | 3 | 2 | Phù hợp khi cần chịu mất hai members |
-| 6 | 4 | 2 | Không tăng lỗi chịu được so với 5 |
-| 7 | 4 | 3 | Đổi lại chi phí replication lớn hơn |
+| 1 | 1 | 0 | Cannot tolerate losing the node holding the member |
+| 2 | 2 | 0 | Losing one node breaks queue majority |
+| 3 | 2 | 1 | Common HA configuration |
+| 4 | 3 | 1 | Does not increase tolerated faults over 3 |
+| 5 | 3 | 2 | Suitable when tolerating two member losses is needed |
+| 6 | 4 | 2 | Does not increase tolerated faults over 5 |
+| 7 | 4 | 3 | Trades off against substantially higher replication cost |
 
-**Tại sao hay chọn số lẻ?** Thêm member từ 3 lên 4 vẫn chịu được tối đa **1 lỗi member**, nhưng tăng replication/storage overhead. Lên 5 có thể chịu **2 member failures**, với chi phí lớn hơn. Số lẻ không phải “bùa bảo đảm HA”; độ an toàn thực tế còn phụ thuộc failure domains, disk, network latency, khả năng quorum và vận hành.
+**Why choose odd numbers?** Going from 3 to 4 members still tolerates at most **1 member failure**, while increasing replication/storage overhead. Going to 5 tolerates **2 member failures**, at a higher cost. Odd numbers are not an "automatic HA talisman"; actual safety also depends on failure domains, disks, network latency, quorum availability, and operations.
 
-### 3.1. Majority không đồng nghĩa “mọi replica”
+### 3.1. Majority Does Not Mean "Every Replica"
 
-Trong queue ba members A/B/C, A leader và B đã xác nhận, C đang lag. Khi **A+B đủ majority**, broker có thể xác nhận publish; **không phải chờ C** bắt kịp mới confirm. C vẫn được đồng bộ theo cơ chế replication khi phục hồi/tiến triển.
+In a three-member queue A/B/C, leader A and B have confirmed while C lags. Once **A+B form a majority**, the broker can confirm the publish; it **does not wait for C** to catch up before confirming. C is still synchronized by replication as it recovers/progresses.
 
-Điều này giữ được throughput tốt hơn yêu cầu **100% replicas ACK trước mỗi publish**, đồng thời một leader mới có thể được bầu từ nhóm có committed entries theo Raft safety rules.
+This maintains better throughput than requiring **100% replica ACKs before every publish**, while allowing a new leader to be elected from the group holding committed entries under Raft safety rules.
 
-### 3.2. Khi mất đa số
+### 3.2. When Majority Is Lost
 
-Nếu queue ba members chỉ còn A hoạt động/được kết nối trong một partition, A **không thể đơn phương commit một bản ghi mới** theo majority consensus, dù nó vẫn nhận được traffic TCP qua một RabbitMQ node. Publisher sẽ không nhận confirm thành công cho một message chưa đạt quorum commit; việc publish có thể **chờ, gặp timeout hoặc thất bại** tùy chặng, phiên bản và trạng thái cluster.
+If a three-member queue has only A active/reachable in a partition, A **cannot unilaterally commit a new log entry** under majority consensus, even if it still receives TCP traffic via a RabbitMQ node. The publisher will not receive a successful confirm for a message without quorum commit; publishing may **block, time out, or fail** depending on stage, version, and cluster state.
 
-Quorum queue ưu tiên **không xác nhận dữ liệu chưa đạt majority** hơn là tiếp tục chấp nhận writes với rủi ro chia não (*split brain*). Đây là đánh đổi **consistency/data safety vs availability** quan trọng.
+Quorum queues prefer **not confirming data without majority** over continuing to accept writes with split-brain risk. This is a fundamental **consistency/data safety vs. availability** trade-off.
 
-## 4. Luồng publish từ TCP đến quorum publisher confirm
+## 4. Publish Flow from TCP to Quorum Publisher Confirm
 
-Một bản vẽ đường đi chi tiết cho queue 3 members:
+Detailed path diagram for a 3-member queue:
 
 ```mermaid
 sequenceDiagram
@@ -122,98 +122,98 @@ sequenceDiagram
         F1-->>L: Accepted/confirmed
     and Replicate to C
         L->>F2: Append log entry
-        Note over F2: C có thể lag/không phản hồi ngay
+        Note over F2: C may lag/not respond immediately
     end
-    Note over L: Leader + B = 2/3 → commit theo quorum
+    Note over L: Leader + B = 2/3 → quorum commit
     L-->>P: Publisher basic.ack(seqNo)
-    Note over P: BROKER_CONFIRMED; chưa phải business completed
-    L-->>P: Không có consumer ACK tại bước này
+    Note over P: BROKER_CONFIRMED; not yet business completed
+    L-->>P: No consumer ACK at this step
 ```
 
-Đường minh họa **không khẳng định một chuỗi RPC cố định trong mọi phiên bản**; leader có thể batch/pipe Raft entries, log writes/fsync và confirms. Ngữ nghĩa quan trọng là **quorum đã chấp nhận/xác nhận message trước khi broker đưa publisher ACK về client**.
+The diagram **does not assert a fixed RPC sequence across all versions**; the leader can batch/pipeline Raft entries, log writes/fsyncs, and confirms. The crucial semantic is that **quorum has accepted/confirmed the message before the broker sends the publisher ACK back to the client**.
 
-### 4.1. Các mốc không được đánh đồng
+### 4.1. Milestones That Must Not Be Equated
 
-| Mốc | Sự kiện | Publisher có thể kết luận gì? |
+| Milestone | Event | What can the publisher conclude? |
 | --- | --- | --- |
-| A | Code gọi `basicPublish` và hàm trả về | Đã đưa publish vào client/network path; **chưa có broker guarantee** |
-| B | Broker nhận protocol frames | Broker nhìn thấy request; **chưa chắc route thành công** |
-| C | Exchange chọn một/many queues | Có đích route; **chưa chắc queue an toàn** |
-| D | Leader ghi/nhận log entry | Có một bản tại leader; **chưa đủ quorum** |
-| E | Majority replicas chấp nhận/xác nhận Raft entry | Quorum commit/data-safe theo queue semantics |
-| F | Broker phát `basic.ack` publisher confirm | Broker xác nhận publish sequence thành công |
-| G | Client **thật sự nhận** confirm ACK | App có bằng chứng `BROKER_CONFIRMED` cho publish đó |
-| H | Consumer nhận, xử lý, commit business và `basicAck` delivery | Nghiệp vụ tiến triển; **độc lập với publisher confirm** |
+| A | Code calls `basicPublish` and the method returns | Publish entered the client/network path; **no broker guarantee yet** |
+| B | Broker receives protocol frames | Broker saw the request; **not necessarily routed yet** |
+| C | Exchange selects one/many queues | Target route exists; **not necessarily safe in queue** |
+| D | Leader writes/accepts log entry | One copy on leader; **insufficient for quorum** |
+| E | Majority of replicas accept/confirm Raft entry | Quorum commit/data-safe under queue semantics |
+| F | Broker emits `basic.ack` publisher confirm | Broker confirmed the publish sequence succeeded |
+| G | Client **actually receives** confirm ACK | App has `BROKER_CONFIRMED` proof for that publish |
+| H | Consumer receives, processes, commits business state, and `basicAck`s delivery | Business progresses; **independent of publisher confirm** |
 
-**Một message có thể đạt E/F nhưng không đạt G** nếu đường kết nối tới publisher chết sau commit; đó là **`UNKNOWN` phía publisher**. Nếu producer tự phát lại mà không giữ `eventId`, duplicate business effects có thể xảy ra.
+**A message can reach E/F without reaching G** if the client connection drops after commit; that is **`UNKNOWN` on the publisher side**. If the producer resends without keeping `eventId`, duplicate business effects can occur.
 
-### 4.2. Disk và fsync có liên quan như thế nào?
+### 4.2. How Do Disk and fsync Relate?
 
-Quorum queues dùng log trên disk và cơ chế đồng thuận; tài liệu kỹ thuật RabbitMQ mô tả message được publisher-confirmed sau khi đã được **ghi và fsync trên một quorum các nodes**. Tuy nhiên, người viết ứng dụng không nên đoán thời gian riêng của từng lời gọi `fsync` hoặc suy từ một dòng log WAL rằng publish cụ thể đã được confirm. API contract mà publisher quan sát là **`basic.ack` confirm sau quorum acceptance**, còn thành viên lag, batching, segment compaction và WAL flushing là phần broker đảm nhiệm.
+Quorum queues use on-disk logs and consensus; RabbitMQ technical documentation describes a message as publisher-confirmed after being **written and fsynced on a quorum of nodes**. However, application developers should not guess timings of individual `fsync` calls or infer from a WAL log line that a specific publish was confirmed. The API contract observed by the publisher is **`basic.ack` confirm after quorum acceptance**, while lagging members, batching, segment compaction, and WAL flushing are managed by the broker.
 
-Điều này khác yêu cầu “ghi vào disk của **tất cả** replicas”: majority đủ cho confirm. Nó cũng khác “ghi vào RAM của leader” hoặc “TCP `send()` thành công”.
+This differs from requiring "written to disk on **all** replicas": majority suffices for confirm. It also differs from "written to leader RAM" or "TCP `send()` succeeded."
 
-### 4.3. Confirmed rồi message vẫn có thể biến mất khỏi queue vì các lý do hợp lệ
+### 4.3. Confirmed Messages Can Still Leave the Queue for Valid Reasons
 
-Một `BROKER_CONFIRMED` không hứa message sẽ **nằm trong queue vĩnh viễn**. Message có thể:
+`BROKER_CONFIRMED` does not promise the message will **stay in the queue forever**. A message can:
 
-- Được consumer nhận, **ACK** và broker loại bỏ sau xử lý.
-- Hết **message TTL**, bị dead-letter hoặc loại theo policy.
-- Bị loại theo queue length/overflow/delivery-limit semantics đã cấu hình.
-- Được operator purge hoặc queue bị xóa.
-- Chịu một **sự cố vượt giả định fault tolerance** (ví dụ hỏng/mất vĩnh viễn mọi bản replica cần thiết, hủy toàn bộ disk/backup).
+- Be received by a consumer, **ACKed**, and removed by the broker after processing.
+- Reach **message TTL**, be dead-lettered, or dropped per policy.
+- Be evicted under configured queue length/overflow/delivery-limit semantics.
+- Be purged by an operator or lost via queue deletion.
+- Suffer a **failure beyond fault-tolerance assumptions** (e.g., permanent loss/destruction of all required replicas, wiping all disks/backups).
 
-Publisher confirm nói về **accepted/safe tại mốc publish**, không bảo đảm retention/business completion bất chấp policy và hành động về sau.
+Publisher confirms speak to **accepted/safe at publish time**, not unconditional retention or business completion regardless of subsequent policies and actions.
 
-## 5. Publisher ACK khác consumer ACK và các ACK khác ra sao?
+## 5. How Publisher ACK Differs from Consumer ACK and Other ACKs
 
-Chữ **ACK** xuất hiện nhiều nơi nhưng không có một ý nghĩa chung:
+The word **ACK** appears in many places without sharing a single meaning:
 
-| ACK/response | Hướng đi | Ý nghĩa |
+| ACK/response | Direction | Meaning |
 | --- | --- | --- |
-| AMQP publisher `basic.ack` trong confirm mode | Broker → publishing channel | Publish sequence đã được broker xử lý thành công theo semantics của các queues đích |
-| AMQP publisher `basic.nack` trong confirm mode | Broker → publishing channel | Broker không thể xác nhận thành công publish đó |
-| AMQP `basic.return` | Broker → publishing channel | Một message `mandatory=true` **không route tới queue nào** |
-| AMQP consumer `basic.ack` | Consuming channel → broker | Consumer xác nhận delivery tương ứng đã được xử lý/trách nhiệm đã chuyển an toàn |
-| AMQP consumer `basic.nack`/`basic.reject` | Consuming channel → broker | Delivery bị từ chối; requeue hoặc dead-letter tùy flags/policy |
-| HTTP 200/202 từ business API | Application/service → caller | Chỉ có semantics do API contract quy định; có thể mới accepted |
-| DB COMMIT | Database → application | Transaction nội bộ đã commit; **không** bao gồm broker/external gateway tự động |
+| AMQP publisher `basic.ack` in confirm mode | Broker → publishing channel | Publish sequence was processed by the broker per destination queue semantics |
+| AMQP publisher `basic.nack` in confirm mode | Broker → publishing channel | Broker could not confirm that publish as successful |
+| AMQP `basic.return` | Broker → publishing channel | A `mandatory=true` message **routed to zero queues** |
+| AMQP consumer `basic.ack` | Consuming channel → broker | Consumer confirms the corresponding delivery has been processed/responsibility safely transferred |
+| AMQP consumer `basic.nack`/`basic.reject` | Consuming channel → broker | Delivery rejected; requeued or dead-lettered depending on flags/policy |
+| HTTP 200/202 from business API | Application/service → caller | Carries only the semantics defined by the API contract; might mean accepted only |
+| DB COMMIT | Database → application | Internal transaction committed; does **not** automatically cover brokers/external gateways |
 
-**Không gọi consumer `basicAck` là “publisher confirm của người nhận”**. Publisher confirm và consumer acknowledgement **độc lập**; việc một bên dùng `basic.ack` không chứng minh bên kia đã hoạt động.
+**Do not call consumer `basicAck` the "receiver's publisher confirm."** Publisher confirms and consumer acknowledgements are **independent**; one side using `basic.ack` does not prove the other side succeeded.
 
-### 5.1. Consumer có thể nhận khi publisher chưa nhìn thấy confirm?
+### 5.1. Can a Consumer Receive Before the Publisher Sees Confirm?
 
-Có thể có những cuộc đua/độ trễ đường mạng: broker đã commit và phát delivery, nhưng publisher ACK chưa tới hoặc bị mất. Vì vậy publisher cần **stable logical event IDs**, còn consumer cần **idempotency**. Không dựa vào thứ tự wall-clock của logs từ publisher và consumer ở hai máy khác nhau để xác định dữ liệu đã an toàn.
+Races and network delays can occur: the broker has already committed and dispatched the delivery, while the publisher ACK has not yet arrived or was lost. Therefore publishers need **stable logical event IDs**, and consumers need **idempotency**. Do not rely on wall-clock log timestamps from publisher and consumer on two different machines to judge data safety.
 
-### 5.2. Confirm là theo publishing channel, không theo consumer channel
+### 5.2. Confirms Are Per Publishing Channel, Not Consumer Channel
 
-Publisher bật:
+The publisher enables:
 
 ```java
 channel.confirmSelect();
 ```
 
-Sau đó broker xác nhận các publish sequence numbers trên **channel này**. Khi channel/connection bị đóng và tạo channel mới, số thứ tự, outstanding map và confirm mode phải được quản lý **theo generation mới**. Không mang sequence number cũ gắn vào confirm của channel mới.
+Thereafter the broker confirms publish sequence numbers on **this channel**. When a channel/connection closes and a new channel is opened, sequence numbers, outstanding maps, and confirm mode must be managed **under the new generation**. Do not carry old sequence numbers into confirms on a new channel.
 
-## 6. Exchange routing: quorum confirm không thay thế `mandatory` và topology check
+## 6. Exchange Routing: Quorum Confirms Do Not Replace `mandatory` and Topology Checks
 
-Một điểm dễ bỏ sót: RabbitMQ có thể **phát publisher confirm ACK cho message không route tới queue nào**. Nếu publisher không bật `mandatory`, exchange có thể drop unroutable message theo semantics thông thường mà publisher vẫn nhận `basic.ack` vì broker đã xử lý request.
+An easy point to miss: RabbitMQ can **emit a publisher confirm ACK for a message routed to zero queues**. If the publisher does not enable `mandatory`, the exchange can drop an unroutable message per normal semantics while the publisher still receives `basic.ack` because the broker processed the request.
 
 ```mermaid
 flowchart TD
     P["Publisher confirm mode"] --> EX["orders.events exchange"]
-    EX --> MATCH{"Có matching binding?"}
-    MATCH -->|Không| NR["Không có queue nhận"]
-    NR -->|"mandatory=true"| RET["basic.return rồi basic.ack"]
-    NR -->|"mandatory=false"| ACK["basic.ack<br/>có thể đã drop"]
-    MATCH -->|Có| Q["Quorum queue"]
+    EX --> MATCH{"Matching binding exists?"}
+    MATCH -->|No| NR["No receiving queue"]
+    NR -->|"mandatory=true"| RET["basic.return then basic.ack"]
+    NR -->|"mandatory=false"| ACK["basic.ack<br/>may have been dropped"]
+    MATCH -->|Yes| Q["Quorum queue"]
     Q --> MAJ["Majority accepted/committed"]
     MAJ --> OK["basic.ack publisher confirm"]
 ```
 
 ### 6.1. `mandatory=true` + ReturnCallback
 
-Với AMQP 0-9-1, `mandatory=true` yêu cầu broker trả về message nếu **không thể route tới bất kỳ queue nào**. Thông thường, `basic.return` tới trước publisher `basic.ack` của cùng publish. Vì vậy success condition cần gồm:
+In AMQP 0-9-1, `mandatory=true` asks the broker to return the message if it **cannot route to any queue**. Typically, `basic.return` arrives before the publisher `basic.ack` for the same publish. Thus the success condition should include:
 
 ```text
 PUBLISH_SUCCESS = broker_confirm_ACK
@@ -221,11 +221,11 @@ PUBLISH_SUCCESS = broker_confirm_ACK
                   AND expected_topology_contract_satisfied
 ```
 
-Điều kiện cuối quan trọng: `mandatory` chỉ phát hiện **hoàn toàn unroutable**; nếu exchange route tới **một queue sai** nhưng không tới queue bắt buộc, không có `basic.return`. Cần **topology contract tests**, binding verification và app-level completion metrics.
+The final condition matters: `mandatory` only catches **completely unroutable** messages; if the exchange routes to **one wrong queue** while missing a required queue, there is no `basic.return`. You need **topology contract tests**, binding verification, and app-level completion metrics.
 
-### 6.2. Một exchange route tới nhiều queues
+### 6.2. One Exchange Routing to Multiple Queues
 
-Giả sử `OrderPaid` route cùng lúc tới:
+Suppose `OrderPaid` routes simultaneously to:
 
 ```text
 orders.events (topic)
@@ -233,189 +233,189 @@ orders.events (topic)
    └── audit.events (quorum, 5 members)
 ```
 
-Theo semantics publisher confirms, với một message được route tới nhiều queues, broker chỉ confirm khi **các queues đích đều chấp nhận** message theo yêu cầu tương ứng. Billing cần **2/3**, Audit cần **3/5**, nhưng đây là **hai consensus groups khác nhau**.
+Under publisher confirm semantics, for a message routed to multiple queues, the broker confirms only once **all target queues have accepted** the message per their respective requirements. Billing needs **2/3** and Audit needs **3/5**, yet these are **two separate consensus groups**.
 
-**Không có một Raft majority chung 5/8** cho hai queues. Cũng không nên hiểu một confirm là **distributed atomic transaction** khiến tất cả queues commit/rollback cùng nhau. Nếu một queue đã nhận/commit nhưng queue khác chậm hoặc failure và publisher không có confirm, retry có thể tạo duplicate ở queue đã nhận; consumer groups phải idempotent.
+**There is no shared 5/8 Raft majority** spanning both queues. Nor should a single confirm be treated as a **distributed atomic transaction** making all queues commit/rollback together. If one queue has received/committed while another is slow or fails and the publisher lacks confirm, a retry can produce a duplicate in the queue that already received it; consumer groups must be idempotent.
 
-### 6.3. `mandatory` không đảm bảo giao tới đúng mọi consumer group
+### 6.3. `mandatory` Does Not Ensure Delivery to Every Intended Consumer Group
 
-Nếu event cần **Billing + Audit**, nhưng binding Audit bị thiếu còn Billing vẫn nhận được, `mandatory=true` **không bắt lỗi thiếu Audit**. Hãy có checklist/topology verification trước rollout và metrics nghiệp vụ cho từng consumer group.
+If an event needs **Billing + Audit**, yet the Audit binding is missing while Billing still receives it, `mandatory=true` **will not catch the missing Audit binding**. Maintain pre-rollout topology checklists/verification and business metrics for each consumer group.
 
-## 7. Quorum confirm bảo vệ điều gì và không bảo vệ điều gì?
+## 7. What Quorum Confirms Protect Against and What They Do Not
 
-| Nhận định | Đúng/sai | Giải thích |
+| Statement | True/False | Explanation |
 | --- | --- | --- |
-| “`basicPublish` trả về là đã nhân bản xong” | **Sai** | Chỉ có confirm mới quan sát được điều kiện xác nhận |
-| “Publisher ACK quorum nghĩa là mọi replica đã nhận” | **Sai** | Majority, không phải tất cả members |
-| “Queue 3 members cần ít nhất 2 members đồng thuận” | **Đúng** | Quorum `2/3` |
-| “Queue 5 members cần 3/5” | **Đúng** | Quorum `3/5` |
-| “Cluster 5 nodes nghĩa mọi quorum queue cần 3 nodes” | **Sai** | Majority tính theo **queue membership** |
-| “Follower C lag nhưng leader + B đã commit thì có thể confirm” | **Đúng** | Majority đủ |
-| “Mất quorum, leader một mình vẫn có thể confirm write an toàn” | **Sai** | Không được commit write mới thiếu majority |
-| “ACK quorum là consumer đã xử lý thành công” | **Sai** | Consumer ACK là cơ chế khác |
-| “ACK quorum có nghĩa message không bao giờ bị TTL/purge” | **Sai** | Retention/queue lifecycle vẫn áp dụng |
-| “Publisher timeout nghĩa message chắc chắn chưa vào queue” | **Sai** | Confirm có thể đã bị thất lạc |
-| “Không có `basic.return` nghĩa route tới tất cả queues mong muốn” | **Sai** | `mandatory` chỉ kiểm hoàn toàn unroutable |
-| “Quorum queue tự chống trùng theo `messageId`” | **Sai** | Cần dedup/idempotent consumer ở tầng ứng dụng |
-| “Hai queues cùng nhận event được commit atomic bởi một confirm” | **Sai** | Confirm phản ánh acceptance, không phải multi-queue distributed transaction |
-| “Quorum confirmed giúp chịu lỗi một minority members theo fault model” | **Đúng có điều kiện** | Phải còn majority, không mất vĩnh viễn tất cả dữ liệu/vi phạm giả định hệ thống |
+| "`basicPublish` returning means replication succeeded." | **False** | Only confirms observe broker acceptance |
+| "Quorum publisher ACK means every replica received it." | **False** | Majority, not all members |
+| "A 3-member queue needs at least 2 members to agree." | **True** | Quorum `2/3` |
+| "A 5-member queue needs 3/5." | **True** | Quorum `3/5` |
+| "A 5-node cluster means every quorum queue needs 3 nodes." | **False** | Majority is calculated per **queue membership** |
+| "Follower C lags while leader + B committed, so confirm can succeed." | **True** | Majority suffices |
+| "Without quorum, a lone leader can still safely confirm writes." | **False** | Cannot commit new writes without majority |
+| "Quorum ACK means the consumer finished processing." | **False** | Consumer ACK is a separate mechanism |
+| "Quorum ACK means a message can never expire via TTL/purge." | **False** | Retention/queue lifecycle still applies |
+| "Publisher timeout guarantees the message missed the queue." | **False** | Confirm may simply have been lost |
+| "No `basic.return` proves routing to all intended queues." | **False** | `mandatory` only checks completely unroutable |
+| "Quorum queues auto-deduplicate by `messageId`." | **False** | App-level dedup/idempotent consumer is required |
+| "Two queues receiving one event commit atomically on one confirm." | **False** | Confirm reflects acceptance, not multi-queue distributed transactions |
+| "Quorum confirmed survives minority member faults per fault model." | **Conditionally true** | Majority must remain without permanent total data loss/violated assumptions |
 
-**Mô hình đúng:** publisher confirm là **ranh giới broker data safety**; business consistency cần thêm **outbox, retry có kiểm soát, consumer acknowledgements và idempotency**.
+**Correct mental model:** publisher confirm is the **broker data safety boundary**; business consistency additionally requires **outbox, controlled retries, consumer acknowledgements, and idempotency**.
 
-## 8. Kịch bản leader hỏng trước, trong và sau khi replication
+## 8. Scenarios: Leader Failure Before, During, and After Replication
 
-Để suy luận đúng khi leader failover, hãy chia quá trình publish theo **ranh giới quorum commit** và **ranh giới publisher nhận confirm**.
+To reason cleanly about leader failover, divide publishing across the **quorum commit boundary** and the **publisher confirm-receipt boundary**.
 
 ```mermaid
 flowchart TD
-    A["Publisher basic.publish(evt-42)"] --> B["Leader nhận entry"]
-    B --> C{"Entry đã commit<br/>qua majority?"}
-    C -->|Chưa| D["Leader mất / partition"]
-    D --> E["Uncommitted entry có thể không tồn tại<br/>sau leader election"]
-    E --> U["Publisher outcome UNKNOWN<br/>nếu chưa nhận ACK/NACK"]
-    C -->|Rồi| F["Quorum committed"]
-    F --> G{"Publisher đã nhận confirm ACK?"}
-    G -->|Có| H["BROKER_CONFIRMED"]
-    G -->|Chưa, connection mất| I["Publisher UNKNOWN<br/>nhưng message có thể đã safe"]
-    U --> R["Outbox replay cùng eventId<br/>consumer idempotent"]
+    A["Publisher basic.publish(evt-42)"] --> B["Leader receives entry"]
+    B --> C{"Entry committed<br/>by majority?"}
+    C -->|No| D["Leader lost / partitioned"]
+    D --> E["Uncommitted entry may not exist<br/>after leader election"]
+    E --> U["Publisher outcome UNKNOWN<br/>if no ACK/NACK received"]
+    C -->|Yes| F["Quorum committed"]
+    F --> G{"Did publisher receive confirm ACK?"}
+    G -->|Yes| H["BROKER_CONFIRMED"]
+    G -->|No, connection lost| I["Publisher UNKNOWN<br/>yet message may already be safe"]
+    U --> R["Outbox replay same eventId<br/>idempotent consumer"]
     I --> R
 ```
 
-### 8.1. Leader chết trước majority commit
+### 8.1. Leader Dies Before Majority Commit
 
-1. Publisher gửi `evt-42`; RabbitMQ leader A ghi/nhận log entry.
-2. Chưa có quorum xác nhận (ví dụ chỉ A có entry, B/C chưa nhận).
-3. A crash; B/C bầu leader mới.
-4. Entry chưa committed **có thể không được giữ** trên leader mới, theo Raft log reconciliation.
-5. Publisher không có **positive confirm** chắc chắn cho lần publish ấy.
+1. Publisher sends `evt-42`; RabbitMQ leader A writes/receives the log entry.
+2. No quorum confirmation exists yet (e.g., only A holds the entry, B/C do not).
+3. A crashes; B/C elect a new leader.
+4. The uncommitted entry **may not be retained** on the new leader under Raft log reconciliation.
+5. Publisher has no reliable **positive confirm** for that publish attempt.
 
-Nếu publisher nhận một channel/connection error hoặc timeout, điều cần làm là **quản lý outcome chưa rõ và thử lại với stable `eventId`**. Không tuyên bố “message chắc chắn mất”, bởi network/leader timing có thể khác điều ứng dụng nhìn thấy.
+If the publisher hits a channel/connection error or timeout, the proper action is **managing the unknown outcome and retrying with a stable `eventId`**. Do not assert "the message was definitely lost," as network/leader timing can differ from what the app observed.
 
-### 8.2. Leader chết sau majority commit nhưng trước khi publisher nhận confirm
+### 8.2. Leader Dies After Majority Commit but Before Publisher Receives Confirm
 
-1. Leader A và follower B xác nhận entry, đạt **2/3**.
-2. Message đã committed trong consensus group.
-3. Leader A chết trước khi `basic.ack` tới publisher, hoặc ACK đã gửi nhưng bị mất trong TCP.
-4. B/C bầu leader mới, committed entry được bảo toàn theo giả định Raft/quorum.
-5. Publisher thấy **timeout/disconnect**, dù message đã được queue tiếp nhận an toàn.
-6. Khi outbox relay phát lại, **có thể xuất hiện duplicate message**, không phải lỗi dữ liệu được commit mất.
+1. Leader A and follower B confirm the entry, reaching **2/3**.
+2. The message is committed in the consensus group.
+3. Leader A dies before `basic.ack` reaches the publisher, or the ACK was sent and lost in TCP.
+4. B/C elect a new leader; the committed entry is preserved under Raft/quorum assumptions.
+5. Publisher observes **timeout/disconnect**, even though the queue safely accepted the message.
+6. When the outbox relay replays, **a duplicate message may appear**—that is not loss of committed data.
 
-**Hệ quả:** “không thấy confirm” **khác** “broker không commit”. Nếu producer randomize `messageId` ở mỗi lần publish lại, consumer event dedup có thể không phát hiện replay.
+**Implication:** "did not see confirm" **differs from** "broker did not commit." If the producer randomizes `messageId` on each retry, consumer event deduplication may fail to catch the replay.
 
-### 8.3. Leader chết sau khi publisher đã nhận confirm
+### 8.3. Leader Dies After Publisher Receives Confirm
 
-Khi publisher đã nhận confirm ACK sau quorum commit, việc mất **một member** của nhóm 3 vẫn để lại 2 members, đủ quorum để hệ thống bầu leader mới và tiếp tục xử lý, theo fault model. Message có thể còn trong queue hoặc đã được consumer ACK/delete đúng nghiệp vụ.
+Once the publisher has received a confirm ACK following quorum commit, losing **one member** of a 3-member group leaves 2 members—enough quorum to elect a new leader and continue processing under the fault model. The message remains in the queue or has already been properly consumer-ACKed/deleted.
 
-**Không suy ra:** “mọi lúc cứ còn hai cluster nodes thì queue sống”. Hai nodes còn lại phải là **queue members có thể liên lạc**, không bị mất disk/corrupted storage, không bị ngắt mạng tạo minority partition, và cluster/queue phải còn đáp ứng những điều kiện Raft đang sử dụng.
+**Do not infer:** "whenever two cluster nodes remain, the queue survives." Those two remaining nodes must be **reachable queue members**, without lost disks/corrupted storage, without a minority network partition, and with the cluster/queue still satisfying Raft operating conditions.
 
-### 8.4. Thời gian bầu lại leader
+### 8.4. Leader Re-Election Duration
 
-Khi leader thất bại, có thể có một khoảng thời gian:
+When a leader fails, there may be a period during which:
 
-- Routing/publishing bị chậm trong lúc xác định leader mới.
-- Confirms của messages in-flight tới muộn hoặc publish bị `basic.nack` trong một số tình huống.
-- Client gặp timeout hoặc connection/channel recovery.
-- Consumer registration/delivery bị gián đoạn.
+- Routing/publishing slows while locating the new leader.
+- In-flight confirms arrive late or publishes receive `basic.nack` in certain situations.
+- Clients experience timeouts or connection/channel recovery.
+- Consumer registration/delivery is interrupted.
 
-Không đặt SLA cụ thể “failover chắc chắn hoàn tất trong N mili giây” chỉ dựa vào tài liệu kiến trúc. Đo trên topology, network, phiên bản và workload thực tế.
+Do not promise a specific SLA like "failover definitely completes in N milliseconds" solely from architecture docs. Measure on your actual topology, network, version, and workload.
 
-## 9. Network partition: bảo vệ safety bằng cách ngừng xác nhận trên minority
+## 9. Network Partitions: Protecting Safety by Stopping Commits on the Minority
 
-Xét quorum queue ba members A/B/C:
+Consider a three-member quorum queue A/B/C:
 
 ```text
-Trước partition:
+Before partition:
   A (leader)  <--> B (follower) <--> C (follower)
 
-Sau partition:
+After partition:
   [A]               [B --- C]
   minority          majority 2/3
 ```
 
-Nếu A bị cô lập và B/C còn kết nối, A **không có quyền tạo một committed write mới chỉ bằng chính nó**. B/C có thể bầu leader mới khi đủ điều kiện. Publisher đang kết nối vào A hoặc qua node chuyển tiếp tới A có thể thấy in-flight confirms bị treo/trễ/timeout trong giai đoạn chuyển tiếp.
+If A is isolated while B/C remain connected, A **has no authority to commit new writes on its own**. B/C can elect a new leader when conditions hold. Publishers connected to A or routed through a node forwarding to A may see in-flight confirms hang/lag/time out during the transition.
 
-### 9.1. Cần phân biệt hai loại “quorum”
+### 9.1. Distinguish Two Types of "Quorum"
 
-1. **Cluster membership**: danh sách RabbitMQ nodes cùng cluster.
-2. **Queue Raft membership**: danh sách members thực tế của **logical quorum queue**.
+1. **Cluster membership**: list of RabbitMQ nodes in the same cluster.
+2. **Queue Raft membership**: actual list of members of a **logical quorum queue**.
 
-Quy tắc majority phục vụ xác nhận publish ở đây **dựa trên queue Raft membership**. Một cluster có thể còn nhiều nodes nhưng một queue cụ thể vẫn mất majority nếu các nodes giữ members của queue đó bị ảnh hưởng.
+Majority rules for publish confirmation here **depend on queue Raft membership**. A cluster may still have many live nodes while a specific queue loses majority if the nodes holding that queue's members are affected.
 
-### 9.2. Lỗi không đối xứng
+### 9.2. Asymmetric Failures
 
-Với queue A/B/C, mất **A leader** khác mất **C follower** về độ gián đoạn:
+For queue A/B/C, losing **leader A** differs in disruption from losing **follower C**:
 
-- Mất C follower, A+B vẫn majority → publish có thể tiếp tục được confirm, dù replication backlog/độ dự phòng giảm.
-- Mất A leader, B+C còn majority → cần leader election, có thể có một khoảng dừng/ngắt confirm.
-- Mất B và C, chỉ còn A → **không còn majority**, không thể confirm writes an toàn.
-- A còn mạng với B nhưng C tách ra → A+B có majority; C lag sẽ phải bắt kịp khi trở lại.
+- Losing follower C while A+B remain majority → publishes can still confirm, though replication backlog/redundancy drops.
+- Losing leader A while B+C retain majority → requires leader election, possibly causing a pause/confirm interruption.
+- Losing B and C, leaving only A → **no majority remains**, cannot safely confirm writes.
+- A still connected to B while C is cut off → A+B hold majority; lagging C will catch up upon return.
 
-**Kết luận:** sự cố một follower không nhất thiết chặn confirmations; mất đa số thì không còn điều kiện confirm cho writes mới.
+**Conclusion:** a single follower failure need not block confirms; losing majority removes the ability to confirm new writes.
 
-### 9.3. Không sửa lỗi minority bằng cách “đổi cluster strategy” tùy tiện
+### 9.3. Do Not "Fix" a Minority by Arbitrarily Changing Cluster Strategy
 
-Không được xóa/định nghĩa lại quorum queue, force-reset replica, đổi queue type, thêm node vào topology mà bỏ qua consistency rules hoặc dùng scripts phá dữ liệu để lấy lại throughput. Các thao tác membership/downtime/failover cần runbook và backup, đặc biệt nếu chứa event không thể mất.
+Never delete/redeclare a quorum queue, force-reset replicas, switch queue types, add nodes bypassing consistency rules, or run data-destroying scripts to regain throughput. Membership/downtime/failover actions require runbooks and backups, especially when holding unlosable events.
 
-## 10. Khi publisher thấy ACK, NACK, RETURN hoặc không thấy gì
+## 10. When the Publisher Sees ACK, NACK, RETURN, or Nothing
 
-Đây là **bảng quyết định cốt lõi** cho publisher của một ứng dụng nghiệp vụ:
+This is the **core decision matrix** for a business application publisher:
 
-| Quan sát ở client | Ý nghĩa trực tiếp | Xử lý an toàn |
+| Client observation | Direct meaning | Safe handling |
 | --- | --- | --- |
-| `basic.ack` publisher confirm, không return, topology đúng | Broker đã xử lý publish thành công tới queues đích; quorum queues đã được majority chấp nhận | Mark outbox `BROKER_CONFIRMED`; tiếp tục theo dõi business completion độc lập |
-| `basic.ack` **và** `basic.return` | Không route tới bất cứ queue nào với `mandatory=true` | **Không** mark delivered; sửa binding/topology, retry có kiểm soát |
-| `basic.nack` publisher confirm | Broker không xác nhận thành công publish | Retry theo policy, stable event ID, xem lại channel/broker |
-| Connection/channel mất trước confirm | Không có kết luận từ broker mà client tin cậy | `PUBLISH_UNKNOWN`, giữ outbox và replay idempotent |
-| Confirm wait timeout | Broker có thể đã commit nhưng confirm chưa tới | `PUBLISH_UNKNOWN`, không xóa outbox, không mặc định publish fail |
-| `basicPublish` throw trước khi ghi frames hoàn chỉnh | Publish thất bại ở phía client; broker outcome có thể vẫn bất định tùy điểm lỗi | Giữ record, recovery theo new channel/generation và idempotency |
-| Broker phát `connection.blocked` | Resource alarm đang gây chậm/chặn publisher | Pause/rate-limit publishing, bounded in-flight, không mở connections vô hạn |
-| Confirm ACK nhưng downstream báo chưa xử lý | Broker accepted ≠ consumer completed | Điều tra consumer/inbox/DLQ/business state, không phát duplicate tùy tiện |
+| `basic.ack` publisher confirm, no return, valid topology | Broker successfully processed publish to target queues; quorum queues achieved majority acceptance | Mark outbox `BROKER_CONFIRMED`; track business completion separately |
+| `basic.ack` **and** `basic.return` | Routed to zero queues with `mandatory=true` | **Do not** mark delivered; fix binding/topology, controlled retry |
+| `basic.nack` publisher confirm | Broker could not confirm publish success | Retry per policy, stable event ID, inspect channel/broker |
+| Connection/channel lost before confirm | No trustworthy broker conclusion at client | `PUBLISH_UNKNOWN`, keep outbox and replay idempotently |
+| Confirm wait timeout | Broker may have committed yet confirm did not arrive | `PUBLISH_UNKNOWN`, do not delete outbox, do not assume publish failed |
+| `basicPublish` throws before complete frame write | Client-side failure; broker outcome may still be uncertain depending on failure point | Keep record, recover via new channel/generation and idempotency |
+| Broker sends `connection.blocked` | Resource alarm slowing/blocking publisher | Pause/rate-limit publishing, bounded in-flight, do not open unlimited connections |
+| Confirm ACK received yet downstream reports unprocessed | Broker accepted ≠ consumer completed | Investigate consumer/inbox/DLQ/business state; do not blindly resend duplicates |
 
-### 10.1. Tại sao cần trạng thái `PUBLISH_UNKNOWN`?
+### 10.1. Why Do We Need `PUBLISH_UNKNOWN`?
 
-Trong mạng phân tán, client có thể gửi bytes rồi mất socket trước khi nhận response. Không có cách dùng chính timeout của publisher để phân biệt hoàn toàn hai thế giới:
+In distributed networks, a client can send bytes and then lose the socket before receiving a reply. A publisher timeout alone cannot distinguish these two worlds:
 
 ```text
-World A: Broker chưa commit → replay cần thiết.
-World B: Broker đã commit → replay có thể tạo duplicate.
+World A: Broker has not committed → replay needed.
+World B: Broker already committed → replay may create a duplicate.
 ```
 
-Mẫu xử lý đúng là **at-least-once publishing với stable ID và idempotent consumption**. Nếu business không chấp nhận trùng side effects, cần operation-key uniqueness/transaction và trạng thái kết quả riêng, không chỉ nỗ lực “chọn world A hay B”.
+The right pattern is **at-least-once publishing with stable IDs and idempotent consumption**. If business rules forbid duplicate side effects, use operation-key uniqueness/transactions and dedicated outcome state rather than trying to "guess World A or B."
 
-### 10.2. `basic.nack` không giống “queue thiếu quorum nên sẽ NACK ngay”
+### 10.2. `basic.nack` Does Not Mean "Lacking Quorum Immediately Returns NACK"
 
-Publisher `basic.nack` thường biểu hiện broker không thể xử lý publish. Nhưng khi queue mất quorum, publisher có thể **đợi**, thấy **latency tăng**, gặp **client timeout**, hoặc bị **channel/connection failure** trong quá trình leader failover; không có cam kết cứ thiếu majority sẽ luôn có NACK tức thì. Hệ thống phải có **deadline/timeout và in-flight budget**.
+Publisher `basic.nack` generally indicates the broker cannot process the publish. Yet when a queue loses quorum, a publisher may **wait**, see **rising latency**, hit a **client timeout**, or experience **channel/connection failure** during leader failover; there is no guarantee that lacking majority always produces an instant NACK. Systems must enforce **deadlines/timeouts and an in-flight budget**.
 
-### 10.3. Khi confirm ACK tới muộn
+### 10.3. When Confirm ACK Arrives Late
 
-Nếu client timeout ở giây thứ 10 và coi publish là `UNKNOWN`, một confirm ACK có thể tới sau ở cùng channel/generation. Trạng thái outbox cần **idempotent transition**:
+If a client times out at 10 seconds and marks the publish `UNKNOWN`, a confirm ACK can still arrive later on the same channel/generation. Outbox state needs **idempotent transitions**:
 
 ```text
 PENDING -> IN_FLIGHT -> CONFIRMED
                    \-> UNKNOWN
-UNKNOWN -> CONFIRMED  (nếu nhận confirm tin cậy cho attempt đó)
-UNKNOWN -> RETRY_READY (nếu còn cần replay)
+UNKNOWN -> CONFIRMED  (if a valid confirm arrives for that attempt)
+UNKNOWN -> RETRY_READY (if replay is still needed)
 ```
 
-Không để stale callback của channel generation cũ **đánh dấu thành công** một publish attempt mới với cùng sequence number trên channel khác. Correlation cần thêm **attempt ID + channel generation + publish sequence number**.
+Never let a stale callback from an old channel generation **mark as succeeded** a new publish attempt sharing the same sequence number on a different channel. Correlation requires **attempt ID + channel generation + publish sequence number**.
 
-## 11. Độ bền trong cluster không thay thế backup, retention và idempotency
+## 11. Cluster Durability Does Not Replace Backups, Retention, and Idempotency
 
-Một quorum queue tăng độ an toàn khi minority members thất bại, nhưng không loại bỏ mọi rủi ro:
+A quorum queue improves safety under minority member failures, yet does not eliminate all risks:
 
-- **Xóa queue/purge** có chủ đích hoặc sai sót vẫn làm mất message tương ứng.
-- **TTL, overflow, delivery limit, DLX policy** có thể khiến message rời queue; chúng không bị “vô hiệu hóa vì quorum”.
-- **Consumer ACK** có thể khiến message được loại đúng semantics; nếu consumer ACK trước business commit, công việc nghiệp vụ vẫn có thể mất.
-- **Mất đa số vĩnh viễn**, nhiều disk cùng hỏng hoặc sự cố vượt mô hình chịu lỗi có thể gây gián đoạn nghiêm trọng/mất dữ liệu.
-- **Mất cả failure domain** nếu mọi members cùng AZ/rack/storage bị ảnh hưởng; replica count cao không thay thế placement độc lập.
-- **Lỗi nghiệp vụ** như xử lý thanh toán trùng, invoice sai vẫn xảy ra dù mọi messages được confirmed.
-- **DR/backup/site loss** là bài toán riêng; replication trong một cluster không phải bảo đảm phục hồi sau phá hủy toàn cluster.
+- Deliberate or accidental **queue deletion/purge** still removes the corresponding messages.
+- **TTL, overflow, delivery limit, and DLX policies** can cause messages to leave the queue; quorum does not "disable" them.
+- **Consumer ACK** removes messages per semantics; if a consumer ACKs before business commit, business work can still be lost.
+- **Permanent majority loss**, simultaneous multiple disk failures, or outages exceeding the fault model can cause severe disruption/data loss.
+- **Losing an entire failure domain** if all members share an AZ/rack/storage; high replica count does not replace independent placement.
+- **Business bugs** such as double charging or wrong invoices still happen even when every message is confirmed.
+- **DR/backup/site loss** is a separate problem; intra-cluster replication is not a recovery guarantee against whole-cluster destruction.
 
-**Cách diễn đạt chuẩn:** `publisher confirm ACK` cho quorum queue là **bằng chứng broker đã ghi nhận publish ở cấp quorum data safety**, trong các giả định hệ thống được hỗ trợ. Nó **không phải** bằng chứng phục hồi được sau mọi thiên tai hoặc `BUSINESS_COMPLETED`.
+**Exact phrasing:** a quorum queue `publisher confirm ACK` is **evidence the broker recorded the publish at quorum data safety level**, under supported system assumptions. It is **not** proof of surviving any disaster or `BUSINESS_COMPLETED`.
 
-## 12. Cấu hình đúng quorum queue trước khi benchmark confirms
+## 12. Configuring the Quorum Queue Properly Before Benchmarking Confirms
 
-Ví dụ một vhost dành cho lab: `/quorum-lab` với queue `orders.critical` và exchange `orders.events`.
+Example lab vhost: `/quorum-lab` with queue `orders.critical` and exchange `orders.events`.
 
 ```text
 RabbitMQ cluster (lab):
@@ -430,7 +430,7 @@ Logical queue:
   durable=true
   exclusive=false
   autoDelete=false
-  members: 3 (khởi tạo trên 3 nodes)
+  members: 3 (initialized across 3 nodes)
   majority: 2/3
 
 Routing:
@@ -438,9 +438,9 @@ Routing:
   binding "order.created" -> orders.critical
 ```
 
-**Không chạy các thử nghiệm mất quorum trên cluster production.** Cần ít nhất môi trường test đủ ba RabbitMQ nodes thực sự độc lập để mô phỏng 3-member quorum chịu mất một member. Một quorum queue được khai báo trên **single-node broker** vẫn là quorum queue về type nhưng không có khả năng chịu mất node đó.
+**Never run quorum-loss experiments on a production cluster.** You need a test environment with at least three truly independent RabbitMQ nodes to simulate a 3-member quorum losing one member. A quorum queue declared on a **single-node broker** is still type quorum, yet cannot survive losing that node.
 
-### 12.1. Java: tạo exchange và queue
+### 12.1. Java: Creating the Exchange and Queue
 
 ```java
 import com.rabbitmq.client.BuiltinExchangeType;
@@ -452,7 +452,7 @@ import java.util.Map;
 public class DeclareQuorumLab {
     public static void main(String[] args) throws Exception {
         ConnectionFactory cf = new ConnectionFactory();
-        cf.setHost("localhost"); // trỏ một node/endpoint của cluster lab
+        cf.setHost("localhost"); // point to a node/endpoint of the lab cluster
         cf.setVirtualHost("/quorum-lab");
         cf.setUsername(System.getenv("RABBITMQ_USER"));
         cf.setPassword(System.getenv("RABBITMQ_PASSWORD"));
@@ -478,28 +478,28 @@ public class DeclareQuorumLab {
 }
 ```
 
-`x-queue-type=quorum` và initial group size được áp dụng **lúc khai báo queue mới**, không phải một API để đổi loại/membership của queue đã tồn tại. Trên một cluster chưa đủ nodes để host 3 members theo điều kiện phiên bản, declaration có thể không có topology mong muốn; **đọc quorum status** để xác minh members thực tế, đừng suy từ Java arguments đã gửi.
+`x-queue-type=quorum` and initial group size apply **when declaring a new queue**, not as an API to convert an existing queue's type/membership. On a cluster lacking enough nodes to host 3 members under version rules, the declaration might not yield the intended topology; **read `quorum_status`** to verify actual members rather than assuming from Java arguments sent.
 
-### 12.2. Vì sao không redeclare cùng tên queue với type khác?
+### 12.2. Why Not Redeclare the Same Queue Name with a Different Type?
 
-Nếu queue `orders.critical` hiện tại là classic, việc gọi `queueDeclare` với cùng tên nhưng `x-queue-type=quorum` có thể gây **PRECONDITION_FAILED/406**, đóng channel. RabbitMQ không tự chuyển hàng triệu messages classic thành quorum vì một client thay arguments. Migration cần:
+If `orders.critical` currently exists as classic, calling `queueDeclare` with the same name and `x-queue-type=quorum` can trigger **PRECONDITION_FAILED/406**, closing the channel. RabbitMQ does not automatically convert millions of classic messages into quorum because a client changed arguments. Migration requires:
 
-1. Thiết kế queue mới hoặc migration workflow theo hỗ trợ phiên bản.
-2. Provision exchange/bindings, consumers và publisher routing có kiểm soát.
-3. Đối soát backlog, confirms và duplicate/idempotency.
-4. Có phương án rollback và owner duyệt cutover.
+1. Designing a new queue or a migration workflow supported by your version.
+2. Provisioning exchanges/bindings, consumers, and publisher routing in a controlled manner.
+3. Reconciling backlog, confirms, and duplicates/idempotency.
+4. Having a rollback plan and owner approval for cutover.
 
-Không dùng `queueDelete` trên production để “dọn lỗi 406” mà chưa xử lý dữ liệu cũ.
+Never use `queueDelete` in production to "clear a 406 error" without handling existing data.
 
-### 12.3. Type và replication group size không tự bảo đảm route
+### 12.3. Queue Type and Replication Group Size Do Not Guarantee Routing
 
-Một quorum queue có 3 healthy replicas nhưng **không có binding** với exchange `orders.events` sẽ không nhận `order.created`. `mandatory=true` và topology contract tests là hai thành phần độc lập với Raft replication.
+A quorum queue with 3 healthy replicas yet **no binding** to exchange `orders.events` will never receive `order.created`. `mandatory=true` and topology contract tests are orthogonal to Raft replication.
 
-## 13. Java client: publish persistent, đợi confirm và xử lý `basic.return`
+## 13. Java Client: Publish Persistent, Wait for Confirm, and Handle `basic.return`
 
-Trước tiên dùng cách đơn giản nhất: **mỗi lần chỉ có một publish outstanding** trên một publishing channel. Cách này không có throughput tối ưu, nhưng giúp phân biệt ba outcome `ACK`, `RETURN` và `UNKNOWN` đúng logic.
+Start with the simplest pattern: **only one outstanding publish at a time** on a publishing channel. This lacks optimal throughput, yet clearly separates the three outcomes `ACK`, `RETURN`, and `UNKNOWN`.
 
-### 13.1. Code Java 17+ cho bài lab
+### 13.1. Java 17+ Code for the Lab
 
 ```java
 import com.rabbitmq.client.AMQP;
@@ -527,7 +527,7 @@ public final class SingleConfirmedQuorumPublish {
         try (Connection conn = factory.newConnection("qq-confirm-demo");
              Channel channel = conn.createChannel()) {
 
-            // Bật một lần trên publishing channel.
+            // Enable once on the publishing channel.
             channel.confirmSelect();
 
             publishOne(channel, "evt-42", """
@@ -540,7 +540,7 @@ public final class SingleConfirmedQuorumPublish {
             Channel channel, String eventId, String payload)
             throws IOException, InterruptedException, TimeoutException {
 
-        // LAB: một publish outstanding trên một channel owner thread.
+        // LAB: one outstanding publish on a single channel owner thread.
         AtomicBoolean returned = new AtomicBoolean(false);
 
         ReturnListener onReturn = (
@@ -565,12 +565,12 @@ public final class SingleConfirmedQuorumPublish {
             channel.basicPublish(
                     EXCHANGE,
                     ROUTING_KEY,
-                    true, // mandatory: return nếu không có queue nào nhận
+                    true, // mandatory: return if no queue receives it
                     properties,
                     payload.getBytes(StandardCharsets.UTF_8));
 
-            // Chờ broker publisher confirm; với quorum queue,
-            // ACK thành công đòi hỏi quorum đã chấp nhận message.
+            // Wait for broker publisher confirm; for a quorum queue,
+            // a successful ACK requires quorum acceptance.
             channel.waitForConfirmsOrDie(10_000);
 
             if (returned.get()) {
@@ -586,36 +586,36 @@ public final class SingleConfirmedQuorumPublish {
 }
 ```
 
-**Mã dành cho lab, không phải publisher throughput cao:**
+**Code meant for lab use, not high-throughput publishing:**
 
-- Queue/exchange/binding phải được provision trước (mục 12); `confirmSelect()` **không tự tạo** queue.
-- `waitForConfirmsOrDie(10_000)` đợi tới 10 giây, có thể ném exception nếu NACK hoặc timeout; **timeout không có nghĩa chắc chắn message bị mất**.
-- Return callback có thể được gọi trên thread khác; `AtomicBoolean` giúp nhìn thấy `returned=true` khi return đến. RabbitMQ gửi `basic.return` trước publisher confirm cho publish unroutable. Ví dụ chỉ có **một message outstanding**, không áp dụng callback này trực tiếp cho nhiều messages song song.
-- Trong `catch` ở tầng gọi, nên ghi `PUBLISH_UNKNOWN` hoặc kết luận tách biệt nếu biết rõ NACK/RETURN; **giữ outbox event** để retry/reconcile, không xóa record ngay khi exception.
-- Nếu connection bị đóng trước confirm, channel mới phải được đưa vào confirm mode lại, và publishing sequence numbers được quản lý lại.
-- `mandatory=true` chỉ kiểm hoàn toàn unroutable; không thay topology contract test hoặc bằng chứng business completion.
+- Queue/exchange/binding must be provisioned beforehand (section 12); `confirmSelect()` **does not create** queues.
+- `waitForConfirmsOrDie(10_000)` waits up to 10 seconds and can throw on NACK or timeout; **timeout does not guarantee the message was lost**.
+- The return callback can execute on another thread; `AtomicBoolean` makes `returned=true` visible when a return arrives. RabbitMQ sends `basic.return` before the publisher confirm for an unroutable publish. This example allows only **one outstanding message**; do not apply this shared flag directly to concurrent messages.
+- In caller `catch` blocks, record `PUBLISH_UNKNOWN` or a separate conclusion if NACK/RETURN is clearly known; **retain the outbox event** to retry/reconcile rather than deleting it immediately on exception.
+- If the connection closes before confirm, the new channel must re-enable confirm mode and reset publishing sequence tracking.
+- `mandatory=true` checks completely unroutable publishes only; it does not replace topology contract tests or proof of business completion.
 
-### 13.2. Kết quả quan sát dự kiến
+### 13.2. Expected Observations
 
 ```text
-CASE 1: exchange + queue + binding hợp lệ, quorum còn majority
+CASE 1: valid exchange + queue + binding, quorum retains majority
   -> BROKER_CONFIRMED eventId=evt-42
 
-CASE 2: exchange có nhưng binding không match, mandatory=true
+CASE 2: exchange exists yet binding does not match, mandatory=true
   -> RETURN eventId=evt-42 replyCode=312 reason=NO_ROUTE
-  -> broker vẫn có thể phát publisher ACK
-  -> Ứng dụng coi là UNROUTABLE, không phải success
+  -> broker can still emit publisher ACK
+  -> App treats as UNROUTABLE, not success
 
-CASE 3: quá trình leader election/mất quorum
-  -> confirm trễ, timeout hoặc exception tùy tình huống
-  -> outcome UNKNOWN, không đoán là message chưa tới broker
+CASE 3: leader election / lost quorum in progress
+  -> delayed confirm, timeout, or exception depending on scenario
+  -> UNKNOWN outcome; do not assume the message never reached the broker
 ```
 
-**Không dùng ví dụ trên để đo throughput production**: mỗi publish chờ một lần confirm sẽ chịu ít nhất một lượt latency đường mạng/quorum. Khi số lượng messages cao, cần batch hoặc async confirms.
+**Do not use the example above to benchmark production throughput**: waiting for confirm per publish incurs at least one network/quorum round-trip per message. For high message volumes, batch or async confirms are needed.
 
-## 14. Java: asynchronous publisher confirms để giữ throughput
+## 14. Java: Asynchronous Publisher Confirms to Maintain Throughput
 
-Publisher confirms do broker gửi **bất đồng bộ**. Client có thể publish nhiều messages trong flight rồi nhận `basic.ack`/`basic.nack` cho từng sequence hoặc theo `multiple=true`.
+Publisher confirms are sent **asynchronously** by the broker. A client can publish multiple in-flight messages and receive `basic.ack`/`basic.nack` per sequence or with `multiple=true`.
 
 ```mermaid
 sequenceDiagram
@@ -625,14 +625,14 @@ sequenceDiagram
     P->>Q: publish seq=102 event=evt-B
     P->>Q: publish seq=103 event=evt-C
     Q-->>P: basic.ack(tag=102,multiple=true)
-    Note over P: Mark 101 và 102 confirmed
+    Note over P: Mark 101 and 102 confirmed
     Q-->>P: basic.ack(tag=103,multiple=false)
     Note over P: Mark 103 confirmed
 ```
 
-### 14.1. Tại sao cần `publishSeqNo → outbox event`?
+### 14.1. Why Map `publishSeqNo → outbox event`?
 
-Một `basic.ack(deliveryTag=102,multiple=true)` **không** xác nhận consumer delivery tag 102. Nó xác nhận **publisher sequence number 102 và tất cả outstanding sequence numbers nhỏ hơn/equal trên publishing channel**. Client cần mapping chính xác:
+A `basic.ack(deliveryTag=102,multiple=true)` **does not** acknowledge consumer delivery tag 102. It confirms **publisher sequence number 102 and all smaller/equal outstanding sequence numbers on that publishing channel**. The client needs an accurate map:
 
 ```text
 channel generation=14:
@@ -641,9 +641,9 @@ channel generation=14:
   seq 103 -> outbox event evt-C, publishAttemptId=att-1003
 ```
 
-Với `multiple=true`, phải xử lý **mọi outstanding entries <= deliveryTag**. Nếu chỉ xóa entry có cùng tag, outbox còn các records đã được confirm; relay sẽ phát lại không cần thiết. Ngược lại, nếu xóa tất cả entries khi chỉ `multiple=false`, có thể mark sai các message chưa confirm.
+With `multiple=true`, you must process **every outstanding entry <= deliveryTag**. If you only remove the entry matching that exact tag, confirmed records stay in the outbox and the relay will resend needlessly. Conversely, removing all entries when `multiple=false` falsely marks unconfirmed messages as confirmed.
 
-### 14.2. Mã Java minh họa ACK/NACK tracking
+### 14.2. Illustrative Java Code for ACK/NACK Tracking
 
 ```java
 import com.rabbitmq.client.Channel;
@@ -656,7 +656,7 @@ record PendingPublish(
         String eventId, String publishAttemptId, long generation) {}
 
 final class AsyncConfirmTracker {
-    private final Channel channel; // publishing do một thread sở hữu
+    private final Channel channel; // publishing owned by a single thread
     private final long generation;
     private final ConcurrentNavigableMap<Long, PendingPublish> pending =
             new ConcurrentSkipListMap<>();
@@ -675,7 +675,7 @@ final class AsyncConfirmTracker {
     }
 
     long registerBeforePublish(String eventId, String attemptId) {
-        // Gọi từ duy nhất publishing owner thread.
+        // Call from the sole publishing owner thread.
         long seq = channel.getNextPublishSeqNo();
         pending.put(seq,
                 new PendingPublish(eventId, attemptId, generation));
@@ -685,8 +685,8 @@ final class AsyncConfirmTracker {
     void failLocalBeforeConfirmed(long seq) {
         PendingPublish record = pending.remove(seq);
         if (record != null) {
-            // Ghi PUBLISH_UNKNOWN hoặc điều tra lỗi cụ thể vào
-            // bounded work queue; không nhận định không có publish.
+            // Enqueue PUBLISH_UNKNOWN or specific error investigation to
+            // a bounded work queue; do not assume no publish occurred.
             enqueueResult(record, false, "LOCAL_ERROR_UNKNOWN");
         }
     }
@@ -703,7 +703,7 @@ final class AsyncConfirmTracker {
         }
         for (var entry : pending.headMap(deliveryTag, true).entrySet()) {
             PendingPublish item = entry.getValue();
-            // remove(key, expected): chỉ callback thắng race mới xử lý.
+            // remove(key, expected): only the race-winning callback handles it.
             if (pending.remove(entry.getKey(), item)) {
                 enqueueResult(item, acked,
                         acked ? "BROKER_ACK" : "BROKER_NACK");
@@ -713,42 +713,42 @@ final class AsyncConfirmTracker {
 
     private void enqueueResult(
             PendingPublish item, boolean acked, String reason) {
-        // Hook ứng dụng: chuyển kết quả sang queue executor BOUNDED,
-        // sau đó DB transition theo (eventId,attemptId,generation).
-        // KHÔNG thực hiện basicPublish/DB blocking từ callback ở đây.
+        // Application hook: hand off result to a BOUNDED queue executor,
+        // then DB transition by (eventId, attemptId, generation).
+        // DO NOT run basicPublish/blocking DB calls inside callback here.
     }
 }
 ```
 
-**Giới hạn cố ý của snippet:** phần `registerBeforePublish` và `channel.basicPublish` phải được gọi **theo cùng một publishing owner thread**, không được chen ngang bởi publisher khác; `failLocalBeforeConfirmed` chỉ nên dùng để chuyển trạng thái `UNKNOWN`/recovery khi có lỗi và correlation đúng. Mã chưa cài đặt actual `basicPublish`, mandatory returns correlation, channel close reconciliation, semaphore/bytes budget hoặc durable outbox; nó minh họa **mapping của confirm sequence**.
+**Intentional limitations of this snippet:** `registerBeforePublish` and `channel.basicPublish` must be called on **the exact same publishing owner thread** without interleaving from other publishers; `failLocalBeforeConfirmed` should only transition state to `UNKNOWN`/recovery on error with proper correlation. This code does not yet implement actual `basicPublish`, mandatory return correlation, channel-close reconciliation, semaphore/byte budgets, or a durable outbox; it illustrates **confirm sequence mapping**.
 
-**Điểm tinh vi:** `remove(seq, expected)` chỉ để callback thắng một race xử lý một entry; nó **không** tự bảo đảm event kết quả được lưu bền vững, callback executor có capacity, hay shutdown xử lý hết outstanding entries. Nếu một callback bị bỏ, quá trình phục hồi phải đưa các records chưa xác minh về `PUBLISH_UNKNOWN` để outbox relay xử lý tiếp. Không đem snippet rút gọn này trực tiếp vào hệ thống tài chính mà không có test confirm ranges, channel close và concurrent callbacks.
+**Subtle detail:** `remove(seq, expected)` only ensures one callback winning a race processes an entry; it does **not** by itself guarantee that result events are durably stored, that the callback executor has capacity, or that shutdown drains all outstanding entries. If a callback is dropped, recovery must move unverified records to `PUBLISH_UNKNOWN` so the outbox relay can reprocess them. Do not bring this abbreviated snippet straight into a financial system without testing confirm ranges, channel closes, and concurrent callbacks.
 
-### 14.3. `basic.return` không có publisher sequence number đơn giản
+### 14.3. `basic.return` Lacks a Simple Publisher Sequence Number
 
-Khi nhiều publishes outstanding, `basic.return` cung cấp thông tin về **returned message**, không phải một `deliveryTag` confirm theo cùng dạng. Cần correlation bằng **messageId/publishAttemptId**, ví dụ lưu một header `x-app-publish-attempt-id` theo từng attempt, hoặc sử dụng Spring `CorrelationData`. Không được dùng **một `AtomicBoolean returned` toàn channel** cho nhiều messages, vì return của A có thể làm B bị coi là unroutable.
+When multiple publishes are outstanding, `basic.return` carries information about the **returned message**, not a confirm `deliveryTag` of the same kind. Correlate via **messageId/publishAttemptId**, for example by storing a per-attempt `x-app-publish-attempt-id` header or using Spring `CorrelationData`. Never share **one channel-wide `AtomicBoolean returned`** across multiple messages, because A's return would misclassify B as unroutable.
 
-### 14.4. Callback không phải nơi retry publish/blocking I/O
+### 14.4. Callbacks Are No Place for Retry Publishing or Blocking I/O
 
-Trong RabbitMQ Java client, confirm callback thường chạy trên **client I/O thread/executor**. Không gọi blocking channel RPC, DB transaction dài hoặc re-publish trực tiếp trong callback vì có nguy cơ deadlock/throttle/giữ đường nhận confirms. Hãy enqueue kết quả vào **bounded work queue**, chuyển state trong outbox repository, rồi publisher worker riêng xử lý những publish attempts cần retry.
+In the RabbitMQ Java client, confirm callbacks typically run on the **client I/O thread/executor**. Do not perform blocking channel RPCs, long DB transactions, or direct re-publishes inside callbacks due to deadlock/throttling/confirm-stall risks. Enqueue results to a **bounded work queue**, update state in the outbox repository, and let a separate publisher worker handle attempts needing retry.
 
-### 14.5. In-flight budget để tránh cạn RAM
+### 14.5. In-Flight Budget to Avoid Exhausting RAM
 
-Mỗi outstanding publish cần metadata correlation, payload/reference và timeout tracking. Nếu leader mất quorum và confirms đứng lại, pending map có thể tăng vô hạn nếu publisher vẫn đẩy message vào socket. Đặt:
+Each outstanding publish needs correlation metadata, payload/reference, and timeout tracking. If the leader loses quorum and confirms stall, the pending map grows unboundedly if the publisher keeps pushing messages into the socket. Set:
 
 ```text
-maxOutstandingMessages = 2000   (ví dụ lab, không phải RabbitMQ default)
-maxOutstandingBytes    = 32 MiB (ví dụ lab)
-publishConfirmTimeout  = 10 s   (phụ thuộc RTT/quorum SLO)
+maxOutstandingMessages = 2000   (lab example, not RabbitMQ default)
+maxOutstandingBytes    = 32 MiB (lab example)
+publishConfirmTimeout  = 10 s   (depends on RTT/quorum SLO)
 ```
 
-Khi chạm budget, publisher **ngừng nhận thêm work mới** hoặc giữ trong durable outbox; không tự drop các events đã được commit. Confirm batching và correlation map giúp throughput nhưng không thay capacity planning.
+When hitting the budget, the publisher **stops admitting new work** or holds it in the durable outbox; never silently drop committed events. Confirm batching and correlation maps improve throughput, yet do not replace capacity planning.
 
-## 15. Spring AMQP: correlated confirms + returns
+## 15. Spring AMQP: Correlated Confirms + Returns
 
-Spring AMQP `RabbitTemplate` giúp gắn một `CorrelationData` với mỗi publish và cung cấp `CompletableFuture<CorrelationData.Confirm>` để đọc ACK/NACK. Cần cấu hình **correlated publisher confirms** và **returns**, đồng thời bật `mandatory`.
+Spring AMQP `RabbitTemplate` lets you attach a `CorrelationData` to each publish and exposes `CompletableFuture<CorrelationData.Confirm>` to read ACK/NACK. You should configure **correlated publisher confirms** and **returns**, and enable `mandatory`.
 
-### 15.1. Cấu hình `CachingConnectionFactory`
+### 15.1. Configuring `CachingConnectionFactory`
 
 ```java
 import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
@@ -782,9 +782,9 @@ public class QuorumPublishConfig {
 }
 ```
 
-Trong một Spring Boot project, có thể dùng các **configuration properties** của Spring Boot thay vì tự tạo factory nếu không muốn override auto-configuration. Chỉ cần giữ các điều kiện: confirm type `CORRELATED`, `publisherReturns=true` và `RabbitTemplate.mandatory=true`. Phải kiểm phiên bản Spring AMQP được ứng dụng sử dụng.
+In a Spring Boot project, you can use Spring Boot **configuration properties** instead of manually defining factories if you do not want to override auto-configuration. Just keep these conditions: confirm type `CORRELATED`, `publisherReturns=true`, and `RabbitTemplate.mandatory=true`. Verify the exact Spring AMQP version used by your application.
 
-### 15.2. Gửi message có stable ID, đọc cả confirm lẫn return
+### 15.2. Sending with a Stable ID, Reading Both Confirm and Return
 
 ```java
 import org.springframework.amqp.core.Message;
@@ -809,7 +809,7 @@ public final class ConfirmedOrderPublisher {
         props.setContentType(MessageProperties.CONTENT_TYPE_JSON);
         props.setDeliveryMode(MessageDeliveryMode.PERSISTENT);
 
-        // Correlation ID cho từng publish attempt (khác event ID ổn định).
+        // Per-publish-attempt Correlation ID (distinct from stable event ID).
         CorrelationData correlation = new CorrelationData(
                 event.eventId() + ":" + UUID.randomUUID());
 
@@ -833,36 +833,36 @@ public final class ConfirmedOrderPublisher {
                     + " reply=" + correlation.getReturned().getReplyText());
         }
 
-        // Được phép chuyển outbox row sang BROKER_CONFIRMED
-        // sau khi xác thực đúng attempt/generation trong repository.
+        // Allowed to transition outbox row to BROKER_CONFIRMED
+        // after verifying the right attempt/generation in repository.
     }
 
     public record OutboxEvent(String eventId, byte[] payload) {}
 }
 ```
 
-Ở đây `event.eventId()` lấy từ **transactional outbox đã lưu trước**, còn `UUID.randomUUID()` chỉ tạo **publish attempt correlation ID**, không thay đổi logical event ID. `CorrelationData.getReturned()` dùng API Spring AMQP 2.3.3+; với versions khác cần đối chiếu API/Javadoc thực tế.
+Here `event.eventId()` comes from a **previously persisted transactional outbox**, while `UUID.randomUUID()` only creates a **publish attempt correlation ID**, leaving the logical event ID unchanged. `CorrelationData.getReturned()` uses Spring AMQP 2.3.3+ API; check actual API/Javadoc on other versions.
 
-**Hợp đồng xử lý exception:** `get(10, TimeUnit.SECONDS)` timeout hoặc `send()` gặp connection failure có thể để trạng thái `PUBLISH_UNKNOWN`. Không update outbox thành failed-final rồi xóa; giữ event, kiểm retry policy/backoff, và phát lại cùng `eventId` nếu cần. `Confirm.isAck()` không kiểm consumer completion.
+**Exception handling contract:** timing out on `get(10, TimeUnit.SECONDS)` or hitting a connection failure in `send()` can leave state in `PUBLISH_UNKNOWN`. Do not mark the outbox failed-final and delete it; retain the event, enforce retry/backoff policy, and resend the same `eventId` if needed. `Confirm.isAck()` does not verify consumer completion.
 
-### 15.3. Bảo đảm `getReturned()` được nhìn thấy đúng lúc
+### 15.3. Ensuring `getReturned()` Is Visible at the Right Time
 
-Khi correlated confirms và returns được cấu hình, Spring AMQP cung cấp cơ chế liên kết returned message với `CorrelationData`; theo tài liệu hiện hành, returned message được thiết lập **trước khi future confirm được hoàn tất**. Điều này giúp code đọc:
+When correlated confirms and returns are configured, Spring AMQP links returned messages to `CorrelationData`; per current documentation, the returned message is populated **before the confirm future completes**. This lets code inspect:
 
 ```text
 confirm.isAck() == true
 correlation.getReturned() != null
 ```
 
-và kết luận **broker ACK nhưng message unroutable**. Nếu quên `setPublisherReturns(true)` hoặc `setMandatory(true)`, `getReturned()` có thể `null` dù routing key không match queue nào; code sẽ báo success sai.
+and conclude **broker ACKed yet message was unroutable**. If you forget `setPublisherReturns(true)` or `setMandatory(true)`, `getReturned()` can be `null` even when the routing key matches no queue; code would falsely report success.
 
-### 15.4. `RabbitAdmin`/topology ownership
+### 15.4. `RabbitAdmin` / Topology Ownership
 
-`RabbitTemplate.send` không tự chứng minh queue tồn tại và có quorum đủ. Platform/`RabbitAdmin` cần khai báo và kiểm đúng exchange, quorum queue arguments, binding và vhost **trước khi publisher chạy**. Thay đổi từ classic sang quorum phải qua migration; Spring bean `Queue` tạo tên/type mới không thể chuyển đổi queue cũ tại chỗ.
+`RabbitTemplate.send` does not prove the queue exists and has sufficient quorum. Platform/`RabbitAdmin` must declare and verify the exact exchange, quorum queue arguments, bindings, and vhost **before publishers run**. Switching from classic to quorum requires migration; a Spring `Queue` bean changing name/type cannot convert an old queue in place.
 
-### 15.5. Không đồng nhất `CorrelationData` và business ID
+### 15.5. Do Not Equate `CorrelationData` with Business ID
 
-Một domain event ổn định:
+One stable domain event:
 
 ```text
 eventId = evt-42
@@ -870,16 +870,16 @@ publish attempt 1 correlationId = evt-42:att-1
 publish attempt 2 correlationId = evt-42:att-2
 ```
 
-**Business idempotency dùng `eventId` hoặc operation ID**, không dùng correlation ID thay đổi mỗi attempt. Cần record attempt ID/generation để tránh callback muộn cập nhật sai status.
+**Business idempotency uses `eventId` or an operation ID**, not a correlation ID that changes per attempt. Track attempt ID/generation so late callbacks do not update state wrongly.
 
-## 16. Transactional outbox: bảo vệ khoảng trống giữa DB commit và quorum confirm
+## 16. Transactional Outbox: Bridging the Gap Between DB Commit and Quorum Confirm
 
-Một hệ thống Order API thường có **hai hành động độc lập**:
+An Order API system typically has **two independent actions**:
 
-1. Ghi `order.status=CREATED` vào PostgreSQL.
-2. Publish `OrderCreated` vào RabbitMQ quorum queue để Billing/Inventory xử lý.
+1. Write `order.status=CREATED` to PostgreSQL.
+2. Publish `OrderCreated` to a RabbitMQ quorum queue for Billing/Inventory processing.
 
-Nếu thực hiện:
+If you do:
 
 ```text
 BEGIN database transaction
@@ -888,9 +888,9 @@ COMMIT
 basicPublish(OrderCreated)
 ```
 
-và process chết **sau DB commit nhưng trước publish**, Order đã tồn tại nhưng consumer không bao giờ nhận event. Ngược lại, nếu publish trước DB commit rồi transaction rollback, downstream có thể nhận một event về một Order không tồn tại.
+and the process crashes **after DB commit yet before publish**, the Order exists while consumers never receive the event. Conversely, publishing before DB commit and then rolling back causes downstream to receive an event for a non-existent Order.
 
-**Transactional outbox** xử lý bằng cách lưu business state và **ý định publish** trong **cùng một DB transaction**, rồi relay riêng dùng publisher confirms.
+**Transactional outbox** resolves this by saving business state and the **intent to publish** in **the same DB transaction**, then running a separate relay using publisher confirms.
 
 ```mermaid
 sequenceDiagram
@@ -909,7 +909,7 @@ sequenceDiagram
     R->>DB: Mark BROKER_CONFIRMED if generation=17
 ```
 
-### 16.1. Outbox schema minh họa
+### 16.1. Illustrative Outbox Schema
 
 ```sql
 CREATE TABLE order_outbox (
@@ -928,42 +928,42 @@ CREATE TABLE order_outbox (
 );
 ```
 
-Lược đồ minh họa PostgreSQL, cần thêm retention, schema migration, indexes, payload size policies và quyền truy cập. Điều quan trọng là **`event_id` được tạo một lần trong transaction nghiệp vụ**, không sinh lại trong mỗi publish attempt.
+This is an illustrative PostgreSQL schema; add retention, schema migrations, indexes, payload size policies, and access controls. Crucially, **`event_id` is generated once inside the business transaction**, never regenerated per publish attempt.
 
-### 16.2. Outbox state machine
+### 16.2. Outbox State Machine
 
 ```mermaid
 stateDiagram-v2
     [*] --> PENDING
     PENDING --> PUBLISHING: Lease/claim + generation
     PUBLISHING --> BROKER_CONFIRMED: ACK + no RETURN
-    PUBLISHING --> RETRY_READY: Definitive NACK / unroutable (sau sửa)
+    PUBLISHING --> RETRY_READY: Definitive NACK / unroutable (after fix)
     PUBLISHING --> PUBLISH_UNKNOWN: Timeout/disconnect
     PUBLISH_UNKNOWN --> BROKER_CONFIRMED: Late valid confirm
     PUBLISH_UNKNOWN --> RETRY_READY: Recovery/replay policy
-    RETRY_READY --> PUBLISHING: Backoff, còn budget
+    RETRY_READY --> PUBLISHING: Backoff, budget remains
     BROKER_CONFIRMED --> [*]
 ```
 
-`PUBLISH_UNKNOWN` là **trạng thái của publisher**, không phải trạng thái message chắc chắn đã mất. Retry từ đó có thể tạo duplicate, nên **consumer phải idempotent**.
+`PUBLISH_UNKNOWN` is a **publisher-side state**, not proof that the message was lost. Retrying from it can create duplicates, so **consumers must be idempotent**.
 
-### 16.3. Quorum confirm chưa tạo exactly-once giữa DB và broker
+### 16.3. Quorum Confirms Still Do Not Yield Exactly-Once Between DB and Broker
 
-Cửa sổ còn tồn tại:
+This window still exists:
 
 ```text
-T0  Relay publish evt-42.
-T1  Quorum queue commit evt-42.
-T2  Broker phát confirm ACK.
-T3  Relay crash trước khi mark outbox CONFIRMED.
-T4  Relay mới thấy outbox chưa xác nhận → publish evt-42 lần nữa.
+T0  Relay publishes evt-42.
+T1  Quorum queue commits evt-42.
+T2  Broker emits confirm ACK.
+T3  Relay crashes before marking outbox CONFIRMED.
+T4  New relay sees unconfirmed outbox → publishes evt-42 again.
 ```
 
-**Outbox + quorum publisher confirms** cung cấp một lối đi tốt để **không bỏ sót publish đã cam kết**, nhưng **không ngăn publisher retry đưa cùng event vào broker hai lần**. Consumer phải dùng unique `(consumerGroup,eventId)` hoặc business operation key trong transaction.
+**Outbox + quorum publisher confirms** provide a solid path so **committed intents to publish are not dropped**, yet **do not stop a publisher retry from putting the same event into the broker twice**. Consumers must enforce a unique `(consumerGroup,eventId)` or business operation key inside their transaction.
 
-### 16.4. Claim generation ngăn callback cũ cập nhật attempt mới
+### 16.4. Claim Generation Stops Old Callbacks from Updating New Attempts
 
-Nếu worker A claim `evt-42,generation=17`, lease hết và worker B claim `generation=18`, callback confirm tới muộn từ A **không được tự sửa state của B** nếu các điều kiện đã thay đổi. Trong DB:
+If worker A claims `evt-42,generation=17`, its lease expires, and worker B claims `generation=18`, a late confirm callback from A **must not blindly overwrite B's state** if conditions changed. In the DB:
 
 ```sql
 UPDATE order_outbox
@@ -975,11 +975,11 @@ WHERE event_id = :event_id
   AND status IN ('PUBLISHING', 'PUBLISH_UNKNOWN');
 ```
 
-Kết quả `UPDATE 0 rows` nghĩa callback không còn sở hữu state tương ứng; cần reconciliation/correlation thay vì ghi đè. Một publish đã được confirm ở generation cũ vẫn có thể là bằng chứng broker accepted, nhưng **quy tắc chuyển trạng thái giữa generations** phải do repository đảm nhiệm, không phải callback tùy tiện.
+`UPDATE 0 rows` means the callback no longer owns the active state; trigger reconciliation/correlation rather than overwriting. A publish confirmed in an old generation can still serve as evidence of broker acceptance, yet **cross-generation state transitions** must be governed by the repository, not arbitrary callbacks.
 
-### 16.5. Consumer vẫn cần idempotency
+### 16.5. Consumers Still Need Idempotency
 
-Ví dụ consumer Invoice:
+Example Invoice consumer:
 
 ```sql
 BEGIN;
@@ -988,132 +988,132 @@ INSERT INTO processed_events(consumer_group, event_id)
 VALUES ('invoice-service', :event_id)
 ON CONFLICT (consumer_group, event_id) DO NOTHING;
 
--- Chỉ nếu marker được thêm:
---   kiểm invoice business key;
---   INSERT/UPDATE invoice trong CÙNG transaction.
+-- Only if the marker row was inserted:
+--   check invoice business key;
+--   INSERT/UPDATE invoice in the SAME transaction.
 
 COMMIT;
--- Consumer ACK RabbitMQ delivery sau COMMIT.
+-- Consumer ACKs RabbitMQ delivery after COMMIT.
 ```
 
-Nếu invoice effect nằm ở gateway/database khác, cần outbox/inbox/idempotency **theo operation** nữa. **Không dùng quorum replication để thay thế tính lũy đẳng của tác dụng phụ.**
+If an invoice side effect spans another gateway/database, you also need **per-operation** outbox/inbox/idempotency. **Never use quorum replication as a substitute for idempotent side effects.**
 
-## 17. Độ trễ confirm: chi phí của majority replication
+## 17. Confirm Latency: The Cost of Majority Replication
 
-Nếu publisher chờ leader và majority replicas ghi/confirm Raft log, đường xử lý có thêm **network hops, disk I/O, quorum negotiation và khả năng batching** so với gửi vào một queue không sao chép. Không thể lấy con số latency của TCP local rồi giả định đó là thời gian confirm.
+Because the publisher waits for the leader and a majority of replicas to write/confirm the Raft log, the path incurs additional **network hops, disk I/O, quorum negotiation, and potential batching** compared to writing to an unreplicated queue. You cannot take local TCP latency and assume it represents confirm time.
 
-### 17.1. Các thành phần độ trễ
+### 17.1. Latency Components
 
 ```text
 publisher → broker TCP
   + exchange routing
   + leader log append/WAL
-  + replication tới followers đủ majority
-  + disk persistence/fsync/batching theo RabbitMQ
+  + replication to enough followers for majority
+  + disk persistence/fsync/batching per RabbitMQ
   + Raft commit/confirm generation
   + broker → publisher TCP
 ```
 
-Đây là sơ đồ **logic ảnh hưởng latency**, không phải phép cộng đơn giản của các bước tuần tự trong code RabbitMQ. Các bước có thể chạy song song/pipelined; thời gian bị ảnh hưởng bởi throughput, queue depth, disk, network RTT, batch sizes, resource alarms và network partition.
+This is a **logical diagram of latency contributors**, not a simple sum of sequential steps inside RabbitMQ code. Steps can run concurrently/pipelined; latency is affected by throughput, queue depth, disks, network RTT, batch sizes, resource alarms, and network partitions.
 
-### 17.2. Follower chậm có luôn làm confirm chậm?
+### 17.2. Does a Slow Follower Always Slow Confirms?
 
-**Không nhất thiết.** Với 3 members, nếu leader A và follower B đủ majority, C lag có thể **không nằm trong critical path** của confirm cho những messages đó. Nhưng nếu B mất, leader có thể cần C để tạo majority; khi C chậm hoặc unavailable, confirm latency có thể tăng hoặc progress dừng.
+**Not necessarily.** With 3 members, if leader A and follower B form a majority, a lagging C may stay **outside the critical path** of confirms for those messages. However, if B fails, the leader may need C for majority; if C is slow or unavailable, confirm latency can climb or progress can stall.
 
-Với 5 members, cần leader + **hai** members khác, không cần cả bốn followers. Tối ưu placement/network phải tính **độ trễ tới majority khả dụng**, không chỉ tốc độ replica nhanh nhất.
+With 5 members, the leader needs **two** other members, not all four followers. Placement/network optimization must consider **latency to an available majority**, not merely the fastest single replica.
 
-### 17.3. Confirm throughput và bandwidth
+### 17.3. Confirm Throughput and Bandwidth
 
-Nếu publisher publish **đồng bộ từng message**:
+If a publisher publishes **synchronously message by message**:
 
 ```text
-publish #1 → đợi confirm
-publish #2 → đợi confirm
-publish #3 → đợi confirm
+publish #1 → wait confirm
+publish #2 → wait confirm
+publish #3 → wait confirm
 ```
 
-Thông lượng bị giới hạn bởi round-trip/confirm latency, kể cả khi broker có khả năng xử lý nhiều messages song song. Với async confirm:
+Throughput is capped by round-trip/confirm latency, even when the broker could process many messages in parallel. With async confirms:
 
 ```text
 publish #1, #2, #3, ... #N
 wait/correlate batch confirmations
 ```
 
-Có thể tận dụng batching và pipeline replication, nhưng phải hạn chế **outstanding message count/bytes** và áp backpressure.
+This leverages batching and pipelined replication, yet requires capping **outstanding message count/bytes** and applying backpressure.
 
-### 17.4. Dùng Little’s Law để ước lượng pending
+### 17.4. Estimating Pending Confirms with Little's Law
 
-Ở trạng thái tương đối ổn định:
+In a relatively steady state:
 
 \[
 L \approx \lambda \times W
 \]
 
-- \(L\): số publish đang chờ confirm trung bình.
-- \(\lambda\): tốc độ publish thành công (messages/giây).
-- \(W\): confirm latency trung bình (giây).
+- \(L\): average number of publishes awaiting confirmation.
+- \(\lambda\): successful publish rate (messages/second).
+- \(W\): average confirm latency (seconds).
 
-Ví dụ minh họa nếu \(\lambda=1\,000\) msg/s và \(W=0.1\) s:
+Illustrative example if \(\lambda=1\,000\) msg/s and \(W=0.1\) s:
 
 ```text
 Average outstanding ≈ 100 messages.
 ```
 
-Đừng chỉ cấp semaphore `100` vì p99 latency có thể cao hơn rất nhiều khi failover. Dùng **count/bytes quotas**, quan sát percentiles và áp admission/backpressure, không hứa giữ throughput vô hạn khi quorum mất.
+Do not size a semaphore to just `100`, since p99 latency can be much higher during failover. Enforce **count/byte quotas**, track percentiles, and apply admission/backpressure instead of promising unlimited throughput when quorum fails.
 
-### 17.5. Batch vs async vs individual
+### 17.5. Batch vs. Async vs. Individual
 
-| Chiến lược | Ưu điểm | Rủi ro/đánh đổi |
+| Strategy | Pros | Risks/trade-offs |
 | --- | --- | --- |
-| Wait confirm sau **mỗi message** | Dễ code, đơn giản để học | Throughput thấp, mỗi publish chờ round-trip/quorum |
-| Publish **theo batch**, chờ batch confirm | Ít round-trips hơn | Khi timeout khó biết chính xác những entries đã confirm |
-| **Async confirms**, correlate từng sequence | Tối ưu pipelining/throughput và observability | Phức tạp hơn; phải xử lý `multiple`, NACK, RETURN, disconnect, bounded pending |
+| Wait confirm after **each message** | Simple code, easy to learn | Low throughput; every publish waits for a round-trip/quorum |
+| Publish **in batches**, await batch confirm | Fewer round-trips | On timeout, hard to tell precisely which entries confirmed |
+| **Async confirms**, correlate per sequence | Optimal pipelining/throughput and observability | Higher complexity; must handle `multiple`, NACK, RETURN, disconnect, bounded pending |
 
-Số lượng publishing channels/threads không nên tăng vô hạn: broker và disk/replication có giới hạn. Benchmark với workloads thực, message size, topology, network/AZ placement và failover.
+Publishing channels/threads should not grow without bound: broker, disk, and replication have limits. Benchmark with realistic workloads, message sizes, topology, network/AZ placement, and failovers.
 
-## 18. Flow control: phản ứng khi mất quorum và confirms ùn lại
+## 18. Flow Control: Reacting When Quorum Is Lost and Confirms Pile Up
 
-Một quorum queue có majority khỏe mạnh có thể confirm đều; khi leader mất hoặc disk lag, **confirm latency kéo dài** làm pending map của publisher phình to. Nếu publisher vẫn nhận requests mới vô hạn, ứng dụng có thể hết RAM dù messages chưa được broker xác nhận.
+A quorum queue with a healthy majority confirms steadily; when the leader dies or disk lags, **confirm latency stretches** and the publisher's pending map grows. If the publisher keeps admitting unlimited requests, the app can OOM even though messages remain unconfirmed by the broker.
 
-### 18.1. Bounded in-flight + durable outbox
+### 18.1. Bounded In-Flight + Durable Outbox
 
 ```mermaid
 flowchart TD
-    I["API/Business transaction"] --> DB["DB outbox durable"]
-    DB --> G{"In-flight budget<br/>còn capacity?"}
-    G -->|Có| PUB["Publisher channel"]
+    I["API/Business transaction"] --> DB["Durable DB outbox"]
+    DB --> G{"In-flight budget<br/>has capacity?"}
+    G -->|Yes| PUB["Publisher channel"]
     PUB --> Q["Quorum queue"]
     Q -->|"ACK"| DONE["Mark confirmed + release permit"]
     Q -->|"NACK / timeout / blocked"| BACK["Pending/unknown + backoff<br/>release/reconcile permit"]
-    G -->|Không| HOLD["Giữ outbox backlog<br/>giảm admission"]
+    G -->|No| HOLD["Keep outbox backlog<br/>throttle admission"]
     HOLD --> G
 ```
 
-Số publish in-flight nên bị giới hạn theo cả **count và bytes**, vì hai nghìn messages 1 KiB khác hoàn toàn hai nghìn messages 5 MiB. Với messages lớn, ưu tiên **đưa payload lớn vào object storage**, chỉ gửi reference/checksum qua RabbitMQ khi kiến trúc cho phép.
+In-flight publishes should be bounded by both **count and bytes**, since two thousand 1 KiB messages differ vastly from two thousand 5 MiB messages. For large payloads, prefer **storing large objects in object storage** and passing only a reference/checksum over RabbitMQ where architecture permits.
 
 ### 18.2. Broker `connection.blocked`
 
-RabbitMQ có thể block publishing connections khi chạm memory/disk alarm. Đây **không phải** tín hiệu “mở thêm connection để né hạn mức”. Hãy tạm dừng admission, giữ outbox bền vững, tránh tạo futures/threads vô hạn và resume với ramp-up/jitter khi broker unblocked.
+RabbitMQ blocks publishing connections when hitting memory/disk alarms. This is **not** a cue to "open more connections to bypass limits." Pause admission, retain messages in the durable outbox, avoid spawning unbounded futures/threads, and resume with ramp-up/jitter once the broker unblocks.
 
-**Nếu cùng connection vừa publish vừa consume**, blocked publisher và ACK consumer có thể gây những tình huống khó xử khi chờ lẫn nhau. Cân nhắc tách **publishing connection** khỏi **consuming connection** cho service có cả hai vai trò, cùng shutdown/recovery policy rõ ràng.
+**If the same connection both publishes and consumes**, a blocked publisher and consumer ACKs can create awkward waiting dependencies. Consider separating the **publishing connection** from the **consuming connection** for services playing both roles, with clear shutdown/recovery policies.
 
-### 18.3. Timeout chính là circuit breaker signal, không phải kết luận mất message
+### 18.3. Timeouts Are Circuit Breaker Signals, Not Proof of Message Loss
 
-Nếu confirm chậm:
+When confirms slow down:
 
-- Tăng `PUBLISH_UNKNOWN`/SLO breach counters.
-- Tạm dừng/giảm tốc publisher khi số UNKNOWN/in-flight vượt budget.
-- Không xóa outbox hoặc tự tạo eventId mới.
-- Giữ error reason `leader_election`, `quorum_unavailable`, `return`, `nack`, `connection_blocked` riêng khi có evidence.
-- Khi recover, replay with stable ID và consumer dedupe.
+- Increment `PUBLISH_UNKNOWN`/SLO breach counters.
+- Pause/slow publishing when `UNKNOWN`/in-flight counts exceed budget.
+- Do not delete outbox rows or mint new `eventId`s.
+- Preserve distinct error reasons (`leader_election`, `quorum_unavailable`, `return`, `nack`, `connection_blocked`) when backed by evidence.
+- On recovery, replay with a stable ID and consumer deduplication.
 
-### 18.4. Retry storm còn gây áp lực lên replication
+### 18.4. Retry Storms Also Strain Replication
 
-Khi outbox relay của nhiều services cùng timeout trong một cluster outage, chúng có thể phát lại cùng lúc ngay khi quorum phục hồi. Dùng **exponential backoff có trần và jitter**, giới hạn aggregate publish rate và ưu tiên workload theo nghiệp vụ. Một quorum queue an toàn dữ liệu không thể hấp thụ vô hạn traffic trong thời gian recovery.
+When outbox relays across multiple services all time out during a cluster outage, they can resend simultaneously the moment quorum returns. Apply **capped exponential backoff with jitter**, cap aggregate publish rates, and prioritize business workloads. Even a data-safe quorum queue cannot absorb infinite recovery traffic.
 
-## 19. Consumer manual ACK và sự tồn tại của message sau confirm
+## 19. Consumer Manual ACK and Message Lifespan After Confirm
 
-Publisher confirms và consumer acknowledgements cần được sử dụng **cùng nhau nhưng không nhầm lẫn**:
+Publisher confirms and consumer acknowledgements must be used **together without conflating them**:
 
 ```mermaid
 sequenceDiagram
@@ -1130,76 +1130,76 @@ sequenceDiagram
     C->>Q: consumer basic.ack deliveryTag
 ```
 
-### 19.1. Vì sao vẫn phải dùng manual consumer ACK?
+### 19.1. Why Is Manual Consumer ACK Still Mandatory?
 
-Nếu consumer dùng automatic acknowledgement (broker coi delivery được chấp nhận ngay khi gửi) rồi process chết trước DB commit, message có thể **không được giao lại**, dù nó trước đó đã được publisher confirmed và nhân bản an toàn. Quorum không sửa được lỗi **ACK quá sớm**.
+If a consumer uses automatic acknowledgement (broker considers a delivery settled upon send) and the process crashes before DB commit, the message may **not be redelivered**, even though it was previously publisher-confirmed and safely replicated. Quorum does not fix **premature ACKs**.
 
-Với manual acknowledgements, unacked deliveries có thể được **redeliver** khi consumer/channel mất. Đổi lại, consumer có thể thấy một message hai lần khi **commit xong nhưng ACK bị mất**. Vì thế:
+With manual acknowledgements, unacked deliveries can be **redelivered** if the consumer/channel drops. In return, a consumer may see a message twice if **commit succeeds yet the ACK is lost**. Hence:
 
 ```text
 Business DB transaction + unique(eventId) → COMMIT
-Consumer basicAck → có thể bị mất
-Redelivery → unique marker phát hiện đã xử lý
+Consumer basicAck → can be lost
+Redelivery → unique marker detects prior processing
 ```
 
-### 19.2. Quorum delivery limit không phải số lần business thực hiện
+### 19.2. Quorum Delivery Limit Is Not Business Execution Count
 
-Quorum queues có safeguards liên quan tới repeated delivery failures/poison messages. Nhưng **delivery/acquired counters của broker** và `x-death` **không tương đương** số lần handler tạo tác dụng phụ. Ở RabbitMQ 4.3+, semantics `basic.nack`/`basic.reject` đối với delivery-limit khác một số phiên bản trước, nên **không dựa vào một giả định cũ** để thiết kế retry budget.
+Quorum queues include safeguards against repeated delivery failures/poison messages. Yet **broker delivery/acquired counters** and `x-death` **do not equal** the number of times a handler created side effects. In RabbitMQ 4.3+, `basic.nack`/`basic.reject` semantics relative to delivery-limit differ from some earlier versions, so **do not rely on an outdated assumption** to size retry budgets.
 
-Ứng dụng cần `maxBusinessAttempts`, deadline, idempotency và DLQ/quarantine owner riêng. **Không dùng `nack(requeue=true)` nóng vô hạn**; không coi publisher confirms là biện pháp xử lý poison consumers.
+Applications need their own `maxBusinessAttempts`, deadlines, idempotency, and DLQ/quarantine owner. **Never spin in an infinite hot `nack(requeue=true)` loop**; never treat publisher confirms as poison-consumer protection.
 
-### 19.3. Quorum publisher confirm khác quorum at-least-once dead-lettering
+### 19.3. Quorum Publisher Confirm Differs from Quorum At-Least-Once Dead-Lettering
 
-Đây là hai cơ chế **khác nhau**:
+These are two **distinct mechanisms**:
 
-1. **Publisher confirm đầu vào:** producer gửi message đến quorum queue; broker xác nhận khi message được quorum chấp nhận.
-2. **At-least-once dead-lettering:** source quorum queue đã dead-letter một message; một **internal dead-letter consumer/republisher** có thể giữ lại message ở source cho tới khi target queue(s) xác nhận nội bộ, nếu cấu hình/phiên bản đáp ứng điều kiện.
+1. **Inbound publisher confirm:** producer sends a message to a quorum queue; broker confirms once accepted by quorum.
+2. **At-least-once dead-lettering:** a source quorum queue dead-letters a message; an **internal dead-letter consumer/republisher** can keep the message on the source until target queue(s) confirm internally, when configuration/version conditions are met.
 
-Đừng nhận một publisher ACK đầu vào rồi tuyên bố message sau đó chắc chắn đi thành công qua một DLX do source xử lý. Internal dead-lettering có topology, policy, routing và target availability riêng.
+Do not receive an inbound publisher ACK and claim that a message will later transfer safely via a DLX configured on the source. Internal dead-lettering has its own topology, policy, routing, and target availability.
 
-### 19.4. Những điều kiện khi dùng at-least-once DLX
+### 19.4. Conditions for At-Least-Once DLX
 
-Quorum at-least-once dead-lettering có điều kiện như source quorum, strategy `at-least-once`, overflow `reject-publish` và DLX được cấu hình phù hợp theo phiên bản. Khi DLX hoặc target không route/không confirm, nguồn có thể giữ các dead letters ở trạng thái pending, tăng memory/storage pressure; internal retry có thể tạo **duplicates tại target**. Không thay đổi policy sang `at-most-once` tùy tiện vì có thể làm mất pending dead letters chưa được target confirmed.
+Quorum at-least-once dead-lettering carries requirements such as a quorum source queue, `at-least-once` strategy, `reject-publish` overflow, and a properly configured DLX per version. If the DLX or target fails to route/confirm, the source may hold pending dead letters, raising memory/storage pressure; internal retries can create **duplicates at the target**. Do not casually switch the policy to `at-most-once`, as pending unconfirmed dead letters at the target can be lost.
 
-Đây là **chặng bảo toàn dữ liệu khác** với publisher confirm của producer ban đầu; phải giám sát cả hai nếu yêu cầu end-to-end recovery.
+This is a **different data preservation boundary** from the original producer's publisher confirm; monitor both if end-to-end recovery is required.
 
-## 20. Kiểm tra leader, followers và replication status
+## 20. Inspecting Leader, Followers, and Replication Status
 
-Đừng suy “queue có 3 members” chỉ từ tên cluster hoặc queue argument trong source code. **Phải kiểm trạng thái thực** qua RabbitMQ Management, CLI/HTTP API. Một node đang lên không chứng minh queue member trên node ấy đang theo kịp leader.
+Never infer "the queue has 3 members" from the cluster name or queue arguments in source code. **Verify actual live state** via RabbitMQ Management, CLI, or HTTP API. A running node does not prove the queue member on that node is keeping up with the leader.
 
 ### 20.1. RabbitMQ Management UI
 
-Trong Management UI, chọn đúng vhost và queue `orders.critical`:
+In Management UI, select the proper vhost and queue `orders.critical`:
 
-1. Kiểm **Type** là `quorum`, không phải `classic`.
-2. Xem members/leader/online trạng thái (các field hiển thị thay đổi theo version).
-3. Kiểm `messages_ready`, `messages_unacknowledged`, consumers, total message count.
-4. Quan sát publish ingress, consumer deliver/ack rates và resource alarm.
-5. Đối chiếu with application metrics về confirm `ACK`/`NACK`/timeout; queue depth **không thay thế** confirm statistics.
-6. Nếu cluster có nhiều nodes/AZ, ghi chú members phân bố ra sao; tránh cả ba members cùng failure domain.
-7. Khi queue có target DLX, kiểm target queues separately; publisher ACK đầu vào không cho biết internal DLX transfer sau đó.
+1. Verify **Type** is `quorum`, not `classic`.
+2. Inspect members/leader/online status (displayed fields vary by version).
+3. Check `messages_ready`, `messages_unacknowledged`, consumers, and total message count.
+4. Watch publish ingress, consumer deliver/ack rates, and resource alarms.
+5. Cross-check with application metrics for confirm `ACK`/`NACK`/timeout; queue depth **does not replace** confirm statistics.
+6. If the cluster spans multiple nodes/AZs, verify member placement; avoid placing all three members in one failure domain.
+7. When a queue has a target DLX, inspect target queues separately; inbound publisher ACK tells you nothing about subsequent internal DLX transfers.
 
-Một queue có `messages_ready=0` có thể do đã được consumer ACK, TTL expire, bị drop theo policy, hoặc broker chưa nhận đúng binding; **không suy từ ready=0 rằng publisher confirm đã thành công hay thất bại**.
+A queue showing `messages_ready=0` could mean messages were already consumer-ACKed, TTL-expired, dropped per policy, or never routed due to missing bindings; **never deduce from `ready=0` whether publisher confirms succeeded or failed**.
 
-### 20.2. CLI read-only phục vụ incident
+### 20.2. Read-Only CLI for Incidents
 
-Các lệnh sau chỉ quan sát, không đổi topology:
+The following commands only observe without altering topology:
 
 ```bash
-# Tổng quan cluster membership/running nodes.
+# Cluster membership / running nodes overview.
 rabbitmq-diagnostics cluster_status
 
-# Cảnh báo node có thể là member quan trọng đối với quorum.
+# Warn if a node may be critical to quorum.
 rabbitmq-diagnostics check_if_node_is_quorum_critical
 
-# Thành viên/leader/follower trạng thái của đúng queue.
+# Member/leader/follower state for a specific queue.
 rabbitmq-queues quorum_status --vhost /quorum-lab orders.critical
 
-# Queue types và message counts.
+# Queue types and message counts.
 rabbitmqctl list_queues -p /quorum-lab \
   name type messages_ready messages_unacknowledged consumers
 
-# Exchanges và bindings thực tế.
+# Actual exchanges and bindings.
 rabbitmqctl list_exchanges -p /quorum-lab name type durable
 rabbitmqctl list_bindings -p /quorum-lab \
   source_name destination_name destination_kind routing_key
@@ -1208,13 +1208,13 @@ rabbitmqctl list_bindings -p /quorum-lab \
 rabbitmq-diagnostics alarms
 ```
 
-Các ví dụ dùng cú pháp nối dòng `\` trong POSIX shell; trên Windows PowerShell nhập cả lệnh trên một dòng hoặc dùng backtick phù hợp. Một số output/field flags thay đổi theo RabbitMQ version, nên xem `rabbitmq-queues help`, `rabbitmqctl help` khi cần.
+Examples use `\` line continuation for POSIX shells; on Windows PowerShell enter the command on one line or use the appropriate backtick. Some output/field flags change across RabbitMQ versions, so consult `rabbitmq-queues help` and `rabbitmqctl help` as needed.
 
-**Không chạy** `rabbitmqctl stop_app`, `rabbitmq-queues delete_member`, `grow`, `shrink`, `rebalance`, `queueDelete`, `purge` trên production chỉ để “test xem confirm dừng không”. Đó là các thao tác có ảnh hưởng hoạt động/dữ liệu; cần kế hoạch bảo trì/chaos lab và phê duyệt.
+**Do not run** `rabbitmqctl stop_app`, `rabbitmq-queues delete_member`, `grow`, `shrink`, `rebalance`, `queueDelete`, or `purge` on production merely to "test if confirms stop." Those operations impact availability/data and require a maintenance/chaos lab plan and approval.
 
 ### 20.3. HTTP Management API
 
-Vhost `/quorum-lab` phải được URL-encode:
+The vhost `/quorum-lab` must be URL-encoded:
 
 ```http
 GET /api/queues/%2Fquorum-lab/orders.critical
@@ -1224,59 +1224,59 @@ GET /api/nodes
 GET /api/overview
 ```
 
-Các endpoint Management API có thể trả metadata queue/replica/node và metrics tương ứng với phiên bản. Dùng HTTPS, identity có quyền tối thiểu và không public credential. API metadata không cung cấp **xác nhận end-to-end từng event** như application outbox/correlation logs.
+Management API endpoints return queue/replica/node metadata and metrics appropriate to the version. Use HTTPS, least-privilege identities, and never expose credentials. API metadata does not provide **per-event end-to-end confirmation** the way application outbox/correlation logs do.
 
-### 20.4. `quorum_status` không thay được publisher confirm tracking
+### 20.4. `quorum_status` Does Not Replace Publisher Confirm Tracking
 
-Ngay cả nếu `quorum_status` hiện tất cả members healthy, một publish cụ thể có thể:
+Even if `quorum_status` shows every member healthy, a specific publish can still:
 
-- Gửi sai exchange hoặc routing key.
-- Bị `basic.return` vì không route tới queue.
-- Bị publish timeout trên connection cụ thể.
-- Chưa có publisher confirm vì publish đang in-flight.
-- Được confirm rồi nhưng consumer đã ACK và queue depth bằng 0.
+- Target the wrong exchange or routing key.
+- Be returned via `basic.return` because no queue matched.
+- Hit a publish timeout on a particular connection.
+- Still lack publisher confirm while in-flight.
+- Have been confirmed and already consumer-ACKed so queue depth is 0.
 
-Muốn chứng minh `eventId=evt-42` được broker accepted, phải có **correlated confirm record của publisher** (và không return) hoặc nguồn tương đương, không chỉ một ảnh chụp trạng thái cluster.
+Proving `eventId=evt-42` was accepted by the broker requires a **correlated publisher confirm record** (with no return) or equivalent proof, not just a snapshot of cluster health.
 
-## 21. Metrics và SLO: đo quorum replication qua publisher confirms
+## 21. Metrics and SLOs: Measuring Quorum Replication Through Publisher Confirms
 
-RabbitMQ có broker metrics cho queues, nodes và replication, còn ứng dụng nên có **publisher-level metrics** vì RabbitMQ không biết identity của **business outbox event** trong hệ thống của bạn.
+RabbitMQ exposes broker metrics for queues, nodes, and replication, while the application should emit **publisher-level metrics** since RabbitMQ does not know the identity of a **business outbox event** in your system.
 
-### 21.1. Publisher metrics đề xuất
+### 21.1. Suggested Publisher Metrics
 
-| Metric | Ý nghĩa | Cách sử dụng |
+| Metric | Meaning | Usage |
 | --- | --- | --- |
-| `publish_confirm_ack_total` | Số publish attempts nhận ACK | Theo dõi broker confirmations |
-| `publish_confirm_nack_total` | Số publishes NACKed | Cảnh báo lỗi broker/queue |
-| `publish_return_total` | Số mandatory returns | Phát hiện unroutable/topology drift |
-| `publish_confirm_latency_seconds` | Khoảng thời gian publish → confirm | Quan sát p50/p95/p99 khi follower lag/failover |
-| `publish_confirm_timeout_total` | Số attempts quá timeout | UNKNOWN, không đồng nhất broker lost |
-| `publish_confirm_inflight` | Số publish attempts còn chờ | Backpressure/in-flight cap |
-| `publish_confirm_inflight_bytes` | Tổng bytes đã publish, chưa xác nhận | Bảo vệ RAM/network |
-| `outbox_pending_count` | Events chưa được broker confirmed | Độ bền ý định publish |
-| `outbox_oldest_pending_seconds` | Tuổi event chưa được confirmed lâu nhất | End-to-end publish SLO |
-| `outbox_publish_unknown_count` | Attempts outcome không rõ | Replay/duplicate risk |
-| `publisher_connection_blocked_seconds` | Thời gian publisher bị block | Capacity/resource alarms |
-| `publisher_channel_recovery_total` | Số lần thay channel/generation | Correlation safety |
+| `publish_confirm_ack_total` | Count of publish attempts receiving ACK | Track broker confirmations |
+| `publish_confirm_nack_total` | Count of NACKed publishes | Alert on broker/queue errors |
+| `publish_return_total` | Count of mandatory returns | Detect unroutable/topology drift |
+| `publish_confirm_latency_seconds` | Duration publish → confirm | Monitor p50/p95/p99 during follower lag/failover |
+| `publish_confirm_timeout_total` | Count of timed-out attempts | UNKNOWN; do not equate to broker loss |
+| `publish_confirm_inflight` | Count of awaiting publish attempts | Backpressure/in-flight cap |
+| `publish_confirm_inflight_bytes` | Total published bytes awaiting confirm | Protect RAM/network |
+| `outbox_pending_count` | Events not yet broker confirmed | Publish-intent durability |
+| `outbox_oldest_pending_seconds` | Age of oldest unconfirmed event | End-to-end publish SLO |
+| `outbox_publish_unknown_count` | Attempts with unknown outcome | Replay/duplicate risk |
+| `publisher_connection_blocked_seconds` | Time publisher spent blocked | Capacity/resource alarms |
+| `publisher_channel_recovery_total` | Count of channel/generation changes | Correlation safety |
 
-Các tên metric ở đây là **đề xuất của ứng dụng**, không phải RabbitMQ có sẵn tất cả cùng tên. Hạn chế labels ở `exchange`, `consumer/workload`, `reason` và queue contract với tập giá trị nhỏ; **không đưa `eventId` vào metric label** để tránh high cardinality.
+These metric names are **application suggestions**, not claims that RabbitMQ ships every one verbatim. Keep labels bounded to small sets like `exchange`, `consumer/workload`, `reason`, and queue contract; **never put `eventId` in metric labels** to avoid high cardinality.
 
-### 21.2. Broker/cluster metrics đề xuất
+### 21.2. Suggested Broker/Cluster Metrics
 
-| Nhóm | Chỉ số hoặc trạng thái cần quan sát | Vì sao quan trọng |
+| Group | Signals or states to observe | Why it matters |
 | --- | --- | --- |
-| Quorum availability | Members online, majority available, leader state | Có thể commit writes mới không? |
-| Raft replication | Follower lag, log/snapshot/replica health theo metric hỗ trợ | Follower chậm có thể ảnh hưởng majority sau node failure |
-| Broker resource | Disk free, memory alarm, file descriptors, socket counts | Alarm chặn/throttle publishing |
-| Storage/WAL | Disk IO latency, WAL/segments growth, compaction | Latency/fsync và disk capacity |
-| Network | Inter-node RTT, loss, partitions, TCP reconnect | Quorum confirmation/election latency |
-| Queue | Ready/unacked, ingress/delivery rates | Backlog và consumer health |
-| Internal DLX | Pending dead letters, target unavailable khi được hỗ trợ | Internal replication không tương đương publisher confirm ban đầu |
-| Consumers | Ack/reject rates, redeliveries, processing latency | Business completion/lỗi retry |
+| Quorum availability | Online members, available majority, leader state | Can new writes commit? |
+| Raft replication | Follower lag, log/snapshot/replica health per supported metrics | Slow follower can jeopardize majority after a node fault |
+| Broker resources | Free disk, memory alarm, file descriptors, socket counts | Alarms block/throttle publishing |
+| Storage/WAL | Disk IO latency, WAL/segment growth, compaction | Fsync latency and disk capacity |
+| Network | Inter-node RTT, loss, partitions, TCP reconnects | Quorum confirm/election latency |
+| Queue | Ready/unacked, ingress/delivery rates | Backlog and consumer health |
+| Internal DLX | Pending dead letters, target unavailable (when supported) | Internal replication ≠ initial publisher confirm |
+| Consumers | Ack/reject rates, redeliveries, processing latency | Business completion/retry failures |
 
-Đừng bịa tên metric broker cho mọi phiên bản; dùng Management/Prometheus exporter đúng version và bổ sung application instrumentation nếu không có chỉ số per-message.
+Do not invent broker metric names across versions; use the Management/Prometheus exporter matching your version and add application instrumentation where per-message telemetry is unavailable.
 
-### 21.3. Một câu chuyện SLO đúng
+### 21.3. A Coherent SLO Story
 
 ```text
 API accepted + order/outbox DB COMMIT     → "ACCEPTED"
@@ -1284,28 +1284,28 @@ Publisher confirm ACK from quorum queue  → "BROKER_CONFIRMED"
 Consumer business effect DB COMMIT       → "BUSINESS_COMPLETED"
 ```
 
-Nếu có downstream payment gateway, có thể cần `PROVIDER_ACCEPTED`, `CAPTURED`, `SETTLED` riêng. Không gắn cùng một status `SUCCESS` cho cả ba mốc.
+With a downstream payment gateway, you may also need `PROVIDER_ACCEPTED`, `CAPTURED`, and `SETTLED`. Never overload a single `SUCCESS` status across all three boundaries.
 
-### 21.4. Alerts có giá trị
+### 21.4. Valuable Alerts
 
-- Confirm p99 tăng mạnh khi node follower lag/leader election.
-- `publish_confirm_inflight` sát budget trong nhiều phút.
-- `publish_confirm_timeout_total` tăng và outbox pending age quá SLO.
-- Mandatory returns > 0 sau deploy topology.
-- Một quorum queue critical mất majority/leader unavailable.
-- Inter-node partition hoặc member placement tập trung trong một AZ.
-- Disk/memory alarm hoặc WAL/disk latency tăng.
-- Có broker ACK nhiều nhưng business completion giảm (vấn đề downstream, không phải broker quorum).
+- Sharp p99 confirm jump during follower lag/leader election.
+- `publish_confirm_inflight` near budget for several minutes.
+- Rising `publish_confirm_timeout_total` and outbox pending age breaching SLO.
+- Mandatory returns > 0 after a topology deploy.
+- A critical quorum queue loses majority/leader availability.
+- Inter-node partition or member placement concentrated in a single AZ.
+- Disk/memory alarms or surging WAL/disk latency.
+- High broker ACKs alongside falling business completion (downstream issue, not broker quorum).
 
-**Không tự động force-delete/redeclare queue** theo alert; phản ứng đầu là giảm admission, giữ durable outbox và điều tra root cause.
+**Never auto-force-delete/redeclare queues** on alert; first responses are throttling admission, preserving the durable outbox, and investigating root cause.
 
-## 22. Runbook: publisher không nhận confirm từ quorum queue
+## 22. Runbook: Publisher Receives No Confirm from a Quorum Queue
 
-Khi một ứng dụng báo `waitForConfirmsOrDie` timeout hoặc correlated confirm future quá hạn, **đừng vội gửi trùng cùng event với ID mới**. Dùng trình tự từ application ra broker và quay về.
+When an application throws `waitForConfirmsOrDie` timeouts or correlated confirm futures expire, **do not hastily resend the same event with a new ID**. Follow the path from application out to broker and back.
 
-### Bước 1 — Ghi lại correlation của publish attempt
+### Step 1 — Capture Publish Attempt Correlation
 
-Tìm `eventId`, outbox row, `publishAttemptId`, channel generation, publisher sequence number, exchange, routing key, vhost, message size, timestamp send, timeout, mandatory return và confirm outcome. Tránh log payload nhạy cảm.
+Locate `eventId`, outbox row, `publishAttemptId`, channel generation, publisher sequence number, exchange, routing key, vhost, message size, send timestamp, timeout, mandatory return, and confirm outcome. Avoid logging sensitive payloads.
 
 ```text
 eventId          = evt-order-42
@@ -1318,19 +1318,19 @@ vhost            = /quorum-lab
 confirmOutcome   = UNKNOWN_TIMEOUT
 ```
 
-### Bước 2 — Kiểm topology trước khi nghi mất quorum
+### Step 2 — Check Topology Before Suspecting Quorum Loss
 
-- Exchange tồn tại và đúng type/vhost?
-- Queue `orders.critical` là **quorum**, có binding `order.created`?
-- `mandatory=true` và returns có hoạt động không?
-- Có một queue sai vẫn match nên `mandatory` không phát hiện thiếu queue bắt buộc?
-- Queue type/args có bị đổi sau rollout gây 406 channel error không?
+- Does the exchange exist with the right type/vhost?
+- Is `orders.critical` a **quorum** queue with binding `order.created`?
+- Are `mandatory=true` and returns working?
+- Could an unintended queue still match, masking a missing required queue from `mandatory`?
+- Did queue type/args change in a rollout causing a 406 channel error?
 
-Nếu `basic.return` xuất hiện, sự cố có thể là **routing**, không phải quorum replication.
+If `basic.return` appeared, the problem may be **routing**, not quorum replication.
 
-### Bước 3 — Kiểm queue membership và majority
+### Step 3 — Inspect Queue Membership and Majority
 
-Chạy read-only:
+Run read-only:
 
 ```bash
 rabbitmq-queues quorum_status --vhost /quorum-lab orders.critical
@@ -1338,356 +1338,356 @@ rabbitmq-diagnostics cluster_status
 rabbitmq-diagnostics check_if_node_is_quorum_critical
 ```
 
-Từ output, xác định **đúng queue members** và majority cần có. Nếu queue 3 members chỉ có một member online hoặc không liên lạc được với hai members còn lại, queue mất điều kiện commit mới. Một queue 3 members trong cluster 5 nodes **không** cần 3/5 của toàn cluster.
+From the output, identify the **exact queue members** and needed majority. If a 3-member queue has only one online member or it cannot reach the other two, the queue cannot commit new entries. A 3-member queue in a 5-node cluster **does not** need 3/5 of the whole cluster.
 
-### Bước 4 — Kiểm resource và network
+### Step 4 — Check Resources and Network
 
-- Disk free, memory/disk alarms và publisher `connection.blocked`?
-- Network giữa queue members có partition, RTT tăng hoặc packet loss?
-- CPU, scheduler/IO latency, disk writes/fsync bị chậm?
-- Có leader election/follower catch-up trong broker logs?
-- Có quá nhiều outstanding publishes hoặc payload quá lớn?
+- Free disk, memory/disk alarms, and publisher `connection.blocked`?
+- Network partitions, elevated RTT, or packet loss between queue members?
+- Slow CPU, scheduler/IO latency, or disk writes/fsyncs?
+- Leader elections or follower catch-up in broker logs?
+- Excessive outstanding publishes or oversized payloads?
 
-Không tăng connection pool hoặc prefetch một cách mù quáng khi disk/network/majority mới là bottleneck.
+Do not blindly increase connection pools or prefetch when disk/network/majority is the bottleneck.
 
-### Bước 5 — Bảo vệ dữ liệu khi confirm outcome chưa rõ
+### Step 5 — Protect Data While Confirm Outcome Is Unknown
 
-1. Không đánh dấu outbox `BROKER_CONFIRMED` chỉ vì `basicPublish()` đã trả về.
-2. Không đánh dấu outbox `FAILED_FINAL` hay xóa message do confirm timeout.
-3. Đặt `PUBLISH_UNKNOWN` và có owner/retry deadline.
-4. Giảm/pause publish rate khi vượt in-flight/quota.
-5. Khi cluster khỏe lại, **replay cùng eventId** từ outbox (có backoff+jitter).
-6. Giữ consumer idempotent vì publish đầu **có thể đã được commit**.
-7. Nếu nhiều queues cùng nhận event, xem xét duplicate effects ở những consumer groups đã có dữ liệu.
+1. Never mark outbox `BROKER_CONFIRMED` just because `basicPublish()` returned.
+2. Never mark outbox `FAILED_FINAL` or delete the message on confirm timeout.
+3. Set `PUBLISH_UNKNOWN` with an owner/retry deadline.
+4. Throttle/pause publish rate when exceeding in-flight/quotas.
+5. Once the cluster recovers, **replay the same `eventId`** from outbox (with backoff+jitter).
+6. Keep consumers idempotent because the first publish **may already have committed**.
+7. If multiple queues received the event, account for duplicate effects in consumer groups that already got it.
 
-### Bước 6 — Xác nhận phục hồi
+### Step 6 — Verify Recovery
 
-Kiểm lại publisher confirms, returns, outbox oldest pending, quorum status, broker resource alarms, consumer processing và business state. **Queue depth thấp hoặc application hết exceptions không đủ**, vì outbox có thể còn UNKNOWN hoặc consumer chưa hoàn tất nghiệp vụ.
+Re-check publisher confirms, returns, outbox oldest pending age, quorum status, broker resource alarms, consumer processing, and business state. **Low queue depth or zero app exceptions is not enough**, as the outbox may still hold `UNKNOWN` entries or consumers may not have completed business work.
 
-### Bước 7 — Postmortem
+### Step 7 — Postmortem
 
-Ghi rõ:
+Document:
 
-- Nguyên nhân: leader failure, minority partition, disk alarm, slow follower, topology mismatch, client callback bug hay in-flight overflow?
-- Mốc nào của event đạt được: sent, broker confirmed, business completed?
-- Có duplicate publishes/effects không, idempotency có hoạt động không?
-- Quorum size/member placement đúng SLA và failure domains không?
-- Timeout/in-flight budget/backoff có phù hợp p99 và failover duration không?
-- Regression test nào sẽ ngăn tái diễn?
+- Root cause: leader failure, minority partition, disk alarm, slow follower, topology mismatch, client callback bug, or in-flight overflow?
+- Which event milestones were reached: sent, broker confirmed, business completed?
+- Were there duplicate publishes/effects, and did idempotency hold?
+- Do quorum size and member placement match SLA and failure domains?
+- Do timeouts, in-flight budgets, and backoff fit p99 and failover duration?
+- What regression test prevents recurrence?
 
-## 23. Runbook: leader failover sau khi publisher đã nhận ACK
+## 23. Runbook: Leader Failover After Publisher Received ACK
 
-Nếu business owner báo “message được xác nhận rồi mất sau khi RabbitMQ node A chết”, phân tích phải phân biệt **message broker mất** với **message đã được ACK/expired/dead-lettered**.
+If a business owner reports "confirmed messages vanished after RabbitMQ node A died," analysis must separate **broker message loss** from **messages already ACKed, expired, or dead-lettered**.
 
-1. Lấy bằng chứng publisher confirm ACK đúng publish attempt và **không có return**.
-2. Xác minh publish route tới **queue cần thiết**; `mandatory` không chứng minh đúng mọi binding.
-3. Xác minh queue đang là quorum type, members và replica availability tại thời điểm sự cố.
-4. Kiểm consumer ACKs, unacked/redelivered counts và business processed markers.
-5. Kiểm message TTL, queue overflow, delivery limit, DLX target, purge/delete/config changes.
-6. Kiểm Raft leader-election/partition logs, disk corruption, snapshot/compaction health nếu phù hợp.
-7. Đối soát event IDs từ transactional outbox và downstream inbox/business DB.
-8. Nếu event đã **được consumer xử lý thành công**, không xem ready=0 là data loss.
-9. Nếu chưa được xử lý và broker không còn message, lập incident theo **mức độ bảo toàn dữ liệu**; chỉ replay theo quy trình idempotent từ source of truth, không đoán về mất dữ liệu.
-10. Không tự phá quorum membership hoặc restore một replica cũ trái runbook vì có thể làm sự cố nặng thêm.
+1. Collect proof of the publisher confirm ACK for the exact publish attempt and **no return**.
+2. Verify the publish routed to the **intended queue**; `mandatory` does not validate every binding.
+3. Verify the queue type was quorum, plus its members and replica availability at incident time.
+4. Inspect consumer ACKs, unacked/redelivered counts, and business processed markers.
+5. Check message TTL, queue overflow, delivery limits, DLX targets, and purge/delete/config changes.
+6. Check Raft leader-election/partition logs, disk corruption, and snapshot/compaction health if applicable.
+7. Reconcile event IDs between the transactional outbox and downstream inbox/business DB.
+8. If an event was **successfully processed by the consumer**, do not treat `ready=0` as data loss.
+9. If unprocessed and gone from the broker, open a **data integrity** incident; replay only via idempotent procedures from the source of truth rather than guessing.
+10. Never corrupt quorum membership or restore an old replica against runbooks, as doing so can worsen the outage.
 
-### Hai câu hỏi để đóng incident
+### Two Questions to Close the Incident
 
-**Broker đã đưa ra bảo đảm nào?** Có ACK publisher confirm của đúng event/routing đích, và quorum có còn nằm trong fault model sau đó không?
+**What guarantee did the broker give?** Was there a publisher confirm ACK for the right event/route, and did quorum remain within the fault model afterward?
 
-**Nghiệp vụ đã hoàn tất chưa?** Có unique inbox marker/business effect commit, hay event đang trong outbox/DLQ/UNKNOWN cần xử lý tiếp?
+**Did business processing complete?** Is there a unique inbox marker/committed business effect, or is the event sitting in outbox/DLQ/`UNKNOWN` awaiting processing?
 
-Hai câu hỏi phải được trả lời **bằng chứng độc lập**, không chỉ dựa trên một con số queue messages.
+Both questions must be answered with **independent evidence**, never solely from one queue-depth metric.
 
-## 24. Ma trận tình huống và kết quả publisher confirm
+## 24. Scenario and Publisher Confirm Outcome Matrix
 
-| Tình huống | Trạng thái replication/routing | Publisher quan sát | Quyết định ứng dụng |
+| Scenario | Replication/routing state | What publisher observes | Application decision |
 | --- | --- | --- | --- |
-| 3 members, A leader + B follower committed | Đạt 2/3 majority | ACK có thể đến | `BROKER_CONFIRMED` |
-| 3 members, A+B committed, C lag | Đã đạt majority | ACK **không cần chờ C** | Theo dõi C lag, không xem là failed publish |
-| 3 members, C follower bị mất, A+B khỏe | Vẫn 2/3 | Confirms tiếp tục có thể thành công | HA giảm, ưu tiên phục hồi C |
-| A leader chết, B+C còn majority | Election rồi tiếp tục | Confirm trễ/NACK/timeout tùy chặng | Bảo toàn outbox, xử lý unknown |
-| A leader chết trước quorum commit | Entry chưa safe | Không có ACK tin cậy | Replay same event ID sau recovery |
-| A leader chết sau commit trước ACK về client | Entry safe, response mất | Client UNKNOWN | Replay idempotent có thể duplicate |
-| 3 members chỉ một member online | Không có majority | Wait/timeout/fail | Pause admission, không hứa thành công |
-| Partition A vs B+C | Minority không thể commit | Publish đang qua A có thể timeout | Chuyển connection/leader theo recovery được hỗ trợ |
-| Follower disk chậm nhưng không nằm trong majority bắt buộc | Majority khác còn khỏe | ACK vẫn có thể tới | Monitor lag/capacity |
-| Disk/IO trên majority chậm | Replication/commit chậm | Confirm latency tăng | Rate-limit, kiểm disk/network |
-| Disk/memory alarm | Publishing blocked/throttled | In-flight tăng, timeout | Durable outbox, backpressure |
-| Exchange không có matching queue, `mandatory=false` | Không có replication vào queue nào | ACK vẫn có thể tới | Không coi ACK là delivered |
-| Exchange không có matching queue, `mandatory=true` | Unroutable | RETURN rồi ACK | Báo `UNROUTABLE`, sửa topology |
-| Exchange route tới Billing nhưng thiếu Audit | Billing có thể confirm, Audit không nhận | ACK có thể tới, **không return** | Topology contract test, không tự suy “đủ groups” |
-| Exchange route tới hai quorum queues, một queue chưa đạt majority | Chỉ một đích committed | Confirm có thể chậm/unknown | Replay có thể duplicate ở đích đã commit |
-| Consumer ACK sớm trước DB commit | Broker có thể xóa message | Publisher trước đó đã ACK | Fix consumer transaction/ACK |
-| Consumer DB commit rồi ACK mất | Broker có thể redeliver | Publisher trước đó đã ACK | Consumer dedup theo eventId |
-| TTL expire sau khi confirmed | Message rời queue hợp lệ | Publisher đã ACK | Không gọi là replication mất dữ liệu |
-| Queue bị purge/delete sau ACK | Dữ liệu bị xóa bởi thao tác operator | Publisher đã ACK | Audit và ownership, không đổ lỗi quorum commit |
-| DLX thiếu target sau consumer reject | Internal DLX có thể làm mất dead letter theo strategy | Publish ban đầu ACK | Điều tra DLX strategy/target |
-| Publish ACK bị thất lạc nhưng record safe | Message có thể còn và được xử lý | Client UNKNOWN | Same event ID, outbox + idempotency |
+| 3 members, leader A + follower B committed | Reached 2/3 majority | ACK can arrive | `BROKER_CONFIRMED` |
+| 3 members, A+B committed, C lags | Majority already reached | ACK **need not wait for C** | Monitor C lag; do not treat as failed publish |
+| 3 members, follower C lost, A+B healthy | Still 2/3 | Confirms can keep succeeding | Degraded HA; prioritize restoring C |
+| Leader A dies, B+C retain majority | Election then resume | Confirm delayed/NACK/timeout depending on stage | Preserve outbox, handle unknown |
+| Leader A dies before quorum commit | Entry not yet safe | No reliable ACK | Replay same event ID after recovery |
+| Leader A dies after commit before client ACK | Entry safe, response lost | Client sees UNKNOWN | Idempotent replay may duplicate |
+| 3 members, only one online | No majority | Wait/timeout/fail | Pause admission; do not promise success |
+| Partition A vs. B+C | Minority cannot commit | Publishes via A may time out | Switch connection/leader per supported recovery |
+| Slow follower disk outside required majority | Another majority healthy | ACK can still arrive | Monitor lag/capacity |
+| Slow disk/IO across majority | Replication/commit slow | Confirm latency rises | Rate-limit, check disk/network |
+| Disk/memory alarm | Publishing blocked/throttled | In-flight rises, timeouts | Durable outbox, backpressure |
+| Exchange has no matching queue, `mandatory=false` | Replicated to zero queues | ACK can still arrive | Do not treat ACK as delivered |
+| Exchange has no matching queue, `mandatory=true` | Unroutable | RETURN then ACK | Report `UNROUTABLE`, fix topology |
+| Exchange routes to Billing yet misses Audit | Billing can confirm, Audit misses | ACK can arrive, **no return** | Topology contract test; do not assume "all groups got it" |
+| Exchange routes to two quorum queues, one lacks majority | Only one target committed | Confirm may stall/unknown | Replay may duplicate at already-committed target |
+| Consumer ACKs early before DB commit | Broker may remove message | Publisher already got ACK | Fix consumer transaction/ACK order |
+| Consumer commits DB then ACK lost | Broker may redeliver | Publisher already got ACK | Consumer deduplicates by `eventId` |
+| TTL expires after confirm | Message leaves queue validly | Publisher already got ACK | Do not call it replication data loss |
+| Queue purged/deleted after ACK | Data removed by operator action | Publisher already got ACK | Audit and ownership; do not blame quorum commit |
+| DLX missing target after consumer reject | Internal DLX may drop dead letter per strategy | Initial publish ACKed | Inspect DLX strategy/target |
+| Publish ACK lost yet record safe | Message may remain and get processed | Client sees UNKNOWN | Same event ID, outbox + idempotency |
 
-### Quy tắc ba trạng thái ở publisher
+### Three-State Rule on the Publisher
 
 ```text
 BROKER_CONFIRMED:
   positive confirm + no mandatory return + expected route contract
 
 PUBLISH_FAILED_TO_ROUTE / DEFINITIVE_NACK:
-  return hoặc nack có evidence; sửa nguyên nhân và retry hữu hạn
+  return or NACK with evidence; fix root cause and retry boundedly
 
 PUBLISH_UNKNOWN:
   timeout, connection close, ambiguous write
-  → giữ outbox; retry stable eventId; chống duplicate ở consumer
+  → retain outbox; retry stable eventId; deduplicate at consumer
 ```
 
-Đừng gộp `PUBLISH_UNKNOWN` và `DEFINITIVE_NACK`: **nếu outcome chưa rõ thì dữ liệu có thể đã được replicate**, còn NACK là broker đã báo không thể xác nhận publish thành công. Trong cả hai trường hợp, replay phải chịu được duplicate ở các chặng có thể đã nhận.
+Never merge `PUBLISH_UNKNOWN` and `DEFINITIVE_NACK`: **when the outcome is unknown, the data may already be replicated**, whereas NACK means the broker reported it could not confirm the publish as successful. In both cases, retries must tolerate duplicates at any downstream stage that might already have received the message.
 
-## 25. Bộ thực hành: quorum publisher confirms và replication
+## 25. Lab Suite: Quorum Publisher Confirms and Replication
 
-**Môi trường bắt buộc:** cluster RabbitMQ development/test **ba nodes thực sự**, vhost `/quorum-lab`, queue/quorum messages đều là dữ liệu giả, quyền operator được phê duyệt. Các bài cố ý làm leader/follower unavailable, chia network hoặc trả lỗi **chỉ thực hiện trên cluster test cô lập**, tuyệt đối không gây sự cố trên production/shared cluster. Ghi `eventId`, publish attempt, membership, confirm outcome và queue/business result cho từng bài.
+**Mandatory environment:** a development/test RabbitMQ cluster with **three real nodes**, vhost `/quorum-lab`, synthetic queue/quorum messages only, and approved operator access. Exercises intentionally making a leader/follower unavailable, partitioning the network, or injecting errors **must run only on an isolated test cluster**—never disrupt production or shared clusters. Record `eventId`, publish attempt, membership, confirm outcome, and queue/business result for every exercise.
 
-### Bài 1 — Kiểm tra quorum membership thật sau declaration
+### Exercise 1 — Inspect Actual Quorum Membership After Declaration
 
-1. Tạo cluster test A/B/C và vhost `/quorum-lab`.
-2. Chạy Java `DeclareQuorumLab` của mục 12.
-3. Dùng `rabbitmq-queues quorum_status --vhost /quorum-lab orders.critical`.
-4. Ghi lại leader, followers và members thực tế.
-5. Kiểm `x-queue-type=quorum`, durable và binding `order.created`.
-6. Tính quorum cần có.
+1. Prepare test cluster A/B/C and vhost `/quorum-lab`.
+2. Run Java `DeclareQuorumLab` from section 12.
+3. Run `rabbitmq-queues quorum_status --vhost /quorum-lab orders.critical`.
+4. Record the actual leader, followers, and members.
+5. Verify `x-queue-type=quorum`, durable, and binding `order.created`.
+6. Compute the required quorum.
 
-**PASS:** membership thực tế là 3 members theo môi trường, majority=2, không suy từ tên cluster.
+**PASS:** actual membership is 3 members matching the environment, majority=2, not assumed from the cluster name.
 
-### Bài 2 — Publisher ACK thành công với đủ quorum
+### Exercise 2 — Publisher ACK Succeeds with Sufficient Quorum
 
-1. Dùng Java `SingleConfirmedQuorumPublish` publish event `lab-02`.
-2. Gắn `deliveryMode=2`, `mandatory=true`, bật `confirmSelect`.
-3. Quan sát `BROKER_CONFIRMED`.
-4. Kiểm message có tới queue (đặt consumer tạm dừng trước bài hoặc ghi processed ID).
-5. Tách log publisher confirm ACK và consumer business ACK.
+1. Use Java `SingleConfirmedQuorumPublish` to publish event `lab-02`.
+2. Set `deliveryMode=2`, `mandatory=true`, and enable `confirmSelect`.
+3. Observe `BROKER_CONFIRMED`.
+4. Verify the message reached the queue (pause consumer before the test or record processed ID).
+5. Keep publisher confirm ACK logs separate from consumer business ACK logs.
 
-**PASS:** broker confirmed trước khi ứng dụng coi publish an toàn; không tuyên bố business completed nếu consumer chưa commit.
+**PASS:** broker confirms before the app considers the publish safe; never claim business completed before consumer commit.
 
-### Bài 3 — `basicPublish()` trả về nhưng chưa confirm
+### Exercise 3 — `basicPublish()` Returns Without Confirm
 
-1. Tạo một publisher đơn giản chỉ gọi `basicPublish()` rồi return mà **không bật confirm**.
-2. So sánh với publisher có `confirmSelect()` và wait.
-3. Mô phỏng connection lỗi trước confirm trong cluster lab.
-4. Ghi trạng thái `PUBLISH_UNKNOWN`, không tự gọi `BROKER_CONFIRMED`.
-5. Xác minh readiness/business status không được nâng lên chỉ dựa vào hàm publish return.
+1. Create a simple publisher that only calls `basicPublish()` and returns **without enabling confirms**.
+2. Compare against a publisher using `confirmSelect()` and waiting.
+3. Simulate a connection failure before confirm in the lab cluster.
+4. Record state `PUBLISH_UNKNOWN`, never `BROKER_CONFIRMED`.
+5. Verify readiness/business status is never promoted solely because the publish call returned.
 
-**PASS:** hiểu Java call success không chứng minh majority replication.
+**PASS:** understands Java call success does not prove majority replication.
 
-### Bài 4 — `mandatory=true` phát hiện không có binding
+### Exercise 4 — `mandatory=true` Catches a Missing Binding
 
-1. Trên exchange/queue **lab riêng** chưa có binding `test.unknown`, publish một message `lab-04`.
-2. Bật confirm mode, `mandatory=true` và return listener.
-3. Quan sát `basic.return` rồi publisher confirm ACK theo broker protocol.
-4. Kiểm app **không** mark event as delivered.
-5. Thêm binding trên lab rồi publish event khác, verify route và ACK.
+1. On a **dedicated lab** exchange/queue lacking a `test.unknown` binding, publish `lab-04`.
+2. Enable confirm mode, `mandatory=true`, and a return listener.
+3. Observe `basic.return` followed by publisher confirm ACK per broker protocol.
+4. Verify the app **does not** mark the event as delivered.
+5. Add the lab binding, publish another event, and verify routing and ACK.
 
-**PASS:** ACK không bị hiểu thành “đã vào quorum queue” nếu exchange chưa route tới queue nào.
+**PASS:** ACK is never mistaken for "entered quorum queue" when the exchange routed to zero queues.
 
-### Bài 5 — `mandatory` không phát hiện thiếu một trong hai queues
+### Exercise 5 — `mandatory` Misses One Missing Queue Out of Two
 
-1. Tạo `billing.lab` và `audit.lab` quorum queues với fanout/topic exchange.
-2. Chỉ bind Billing, **cố ý thiếu Audit**.
-3. Publish event `lab-05` với `mandatory=true`.
-4. Kiểm publisher ACK mà không có `basic.return` vì Billing nhận.
-5. Đối chiếu Audit queue chưa nhận event.
-6. Bổ sung binding và chạy topology contract test.
+1. Create `billing.lab` and `audit.lab` quorum queues behind a fanout/topic exchange.
+2. Bind Billing only, **intentionally omitting Audit**.
+3. Publish `lab-05` with `mandatory=true`.
+4. Observe publisher ACK with no `basic.return` because Billing received it.
+5. Verify the Audit queue did not receive the event.
+6. Add the binding and run a topology contract test.
 
-**PASS:** hiểu mandatory kiểm “không queue nào nhận”, không kiểm “mọi group mong muốn đều nhận”.
+**PASS:** understands `mandatory` checks "no queue received," not "every intended group received."
 
-### Bài 6 — Một follower dừng, majority vẫn đủ
+### Exercise 6 — One Follower Stops, Majority Remains
 
-1. Cluster test 3 members A/B/C đều healthy.
-2. Xác định leader qua `quorum_status`.
-3. Chỉ trong **cluster test cô lập**, tạm làm unavailable **một follower** (không xóa data/disk).
-4. Đảm bảo leader và follower khác vẫn liên lạc (2/3).
-5. Publish events với confirms, ghi latency/outcome.
-6. Phục hồi follower, quan sát bắt kịp replication theo metrics.
+1. Healthy 3-member test cluster A/B/C.
+2. Identify the leader via `quorum_status`.
+3. Only in an **isolated test cluster**, temporarily make **one follower** unavailable (without wiping data/disk).
+4. Ensure the leader and remaining follower stay connected (2/3).
+5. Publish events with confirms, recording latency/outcomes.
+6. Restore the follower and observe replication catch-up in metrics.
 
-**PASS:** có thể tiếp tục nhận publisher confirms khi còn majority; latency/độ dự phòng có thể đổi.
+**PASS:** publisher confirms can continue while majority holds; latency/redundancy may shift.
 
-### Bài 7 — Dừng leader, để B/C bầu lại
+### Exercise 7 — Stop Leader, Let B/C Re-Elect
 
-1. Với cluster test A/B/C, xác định leader hiện tại.
-2. Publish chuỗi events `lab-07-*` bằng async confirms, lưu seq map.
-3. Ngắt leader test theo chaos harness được cấp phép, không làm mất B/C.
-4. Quan sát leader election, confirm ACK/NACK/timeout và channel recovery.
-5. Phục hồi leader cũ, kiểm business event IDs, quorum status.
-6. Replay những outbox events chưa có kết luận bằng **cùng eventId**.
+1. On test cluster A/B/C, identify the current leader.
+2. Publish a stream `lab-07-*` using async confirms, maintaining the seq map.
+3. Stop the test leader via approved chaos harness without disrupting B/C.
+4. Observe leader election, confirm ACK/NACK/timeout, and channel recovery.
+5. Restore the old leader and check business event IDs and `quorum_status`.
+6. Replay inconclusive outbox events using **the same eventId**.
 
-**PASS:** không giả định mọi in-flight publish đều failed; có xử lý `UNKNOWN` và duplicate.
+**PASS:** never assumes all in-flight publishes failed; handles `UNKNOWN` and duplicates.
 
-### Bài 8 — Mất majority
+### Exercise 8 — Lose Majority
 
-1. Cluster test 3 members, ghi count/leader/quorum status.
-2. Trong môi trường test cách ly, cho **hai members không còn tham gia majority**.
-3. Publisher tiếp tục gửi **số lượng rất nhỏ** messages giả, dùng confirm timeout hữu hạn.
-4. Quan sát không thể đảm bảo ACK cho writes mới thiếu majority, application chuyển `PUBLISH_UNKNOWN` hoặc lỗi theo kết quả.
-5. Đảm bảo **không có unbounded in-flight**, outbox lưu bền vững.
-6. Phục hồi hai members và xác minh re-election/replication, replay idempotent.
+1. 3-member test cluster; note counts/leader/`quorum_status`.
+2. In the isolated test environment, make **two members unable to participate in majority**.
+3. Publisher sends a **very small number** of synthetic messages with a finite confirm timeout.
+4. Observe inability to guarantee ACKs for new writes without majority; app transitions to `PUBLISH_UNKNOWN` or error accordingly.
+5. Verify **no unbounded in-flight growth** and durable outbox retention.
+6. Restore the two members and verify re-election/replication plus idempotent replay.
 
-**PASS:** thiếu majority không còn khả năng confirm write an toàn; không thử force reconfigure dữ liệu.
+**PASS:** without majority, new writes cannot be safely confirmed; never attempt destructive force reconfiguration.
 
-### Bài 9 — ACK tới muộn sau publisher timeout
+### Exercise 9 — Late ACK After Publisher Timeout
 
-1. Trên broker test, tạo latency artificial ở network path hoặc confirm consumer của mock để mô phỏng **ứng dụng không nhận phản hồi đúng timeout**.
-2. Relay mark `UNKNOWN` sau timeout, giữ outbox row.
-3. Nếu ACK tới muộn đúng channel generation, repository có thể reconcile attempt.
-4. Nếu đã tạo generation mới, stale callback không được ghi đè.
-5. Replay same ID và xác nhận consumer dedup nếu có duplicate.
+1. On a test broker, introduce artificial latency on the network path or mock consumer confirm timing to simulate **the app missing the response before timeout**.
+2. Relay marks `UNKNOWN` after timeout while preserving the outbox row.
+3. If the late ACK matches the same channel generation, the repository may reconcile the attempt.
+4. If a new generation was already created, stale callbacks must not overwrite it.
+5. Replay the same ID and verify consumer deduplication if duplicated.
 
-**PASS:** timeout không tạo false negative “broker chắc chắn chưa commit”.
+**PASS:** timeouts do not yield false negatives claiming "broker definitely never committed."
 
-### Bài 10 — `multiple=true` xác nhận nhiều publish seqs
+### Exercise 10 — `multiple=true` Settles Multiple Publish Sequences
 
-1. Bật `channel.confirmSelect()` và async listeners.
-2. Publish chuỗi `evt-10a`, `evt-10b`, `evt-10c` trên một channel owner thread.
-3. Ghi mỗi `getNextPublishSeqNo()` trước publish.
-4. Test unit `ACK(seq=2,multiple=true)` bằng mock tracker.
-5. Kiểm hai entries đầu resolved, entry thứ ba còn pending.
-6. Test `NACK(seq=3,multiple=false)` và generation khác.
+1. Enable `channel.confirmSelect()` and async listeners.
+2. Publish `evt-10a`, `evt-10b`, `evt-10c` on one channel owner thread.
+3. Record each `getNextPublishSeqNo()` before publishing.
+4. Unit-test `ACK(seq=2,multiple=true)` using a mock tracker.
+5. Verify the first two entries resolve while the third stays pending.
+6. Test `NACK(seq=3,multiple=false)` and a different generation.
 
-**PASS:** không bỏ sót entries hoặc mark nhầm trên channel mới.
+**PASS:** no entries missed or wrongly settled across channel generations.
 
-### Bài 11 — Publish tới nhiều quorum queues
+### Exercise 11 — Publish to Multiple Quorum Queues
 
-1. Tạo hai quorum queues `billing.lab` (3 members) và `audit.lab` (3 members) trên test cluster.
-2. Bind cùng event tới cả hai.
-3. Publish với confirm và ghi event ID.
-4. Mô phỏng một queue thiếu majority **chỉ nếu lab có topology đủ độc lập để làm điều đó an toàn**; nếu không dùng mock.
-5. Quan sát confirm bị ảnh hưởng khi một queue chưa chấp nhận message.
-6. Replay same event ID; kiểm consumer đã nhận lần trước không tạo duplicate effect.
+1. Create two quorum queues `billing.lab` (3 members) and `audit.lab` (3 members) on the test cluster.
+2. Bind the same event to both.
+3. Publish with confirms and record the event ID.
+4. Simulate one queue lacking majority **only if the lab has sufficiently isolated topology to do so safely**; otherwise mock.
+5. Observe confirm behavior when one queue has not accepted the message.
+6. Replay the same event ID; verify the consumer that already processed it causes no duplicate effect.
 
-**PASS:** confirm multi-queue không phải atomic distributed commit giữa hai queues.
+**PASS:** multi-queue confirm is not treated as an atomic distributed commit across two queues.
 
-### Bài 12 — Sự khác biệt giữa publisher confirm và consumer ACK
+### Exercise 12 — Difference Between Publisher Confirm and Consumer ACK
 
-1. Publish `lab-12` vào quorum queue, nhận publisher ACK.
-2. Cho consumer nhận với manual acknowledgement.
-3. Ghi business effect vào DB, sau commit **đóng connection trước consumer ACK**.
-4. Để broker redeliver event trên consumer mới.
-5. Kiểm processed marker/unique business key tránh effect trùng.
-6. ACK delivery mới trên correct channel.
+1. Publish `lab-12` to a quorum queue and get publisher ACK.
+2. Let a consumer receive with manual acknowledgement.
+3. Write the business effect to DB, and right after commit **close the connection before sending consumer ACK**.
+4. Let the broker redeliver the event to a new consumer.
+5. Verify the processed marker/unique business key prevents a duplicate effect.
+6. ACK the new delivery on the proper channel.
 
-**PASS:** publisher ACK vẫn đúng, consumer redelivery vẫn có thể xảy ra.
+**PASS:** even with a valid publisher ACK, consumer redelivery can still occur.
 
-### Bài 13 — Consumer ACK quá sớm
+### Exercise 13 — Premature Consumer ACK
 
-1. Trên queue lab, consumer gọi ACK **trước khi commit** DB.
-2. Mô phỏng crash sau ACK.
-3. Quan sát message có thể không được broker redeliver dù publisher đã nhận confirm.
-4. Sửa code **commit trước ACK**.
-5. Lặp chaos test để chứng minh không mất business effect.
+1. On a lab queue, have the consumer call ACK **before DB commit**.
+2. Simulate a crash right after ACK.
+3. Observe the broker may not redeliver the message even though the publisher received confirm.
+4. Fix code to **commit before ACK**.
+5. Repeat the chaos test to confirm zero lost business effects.
 
-**PASS:** hiểu quorum replication không sửa được sai lầm ACK sớm.
+**PASS:** understands quorum replication cannot rescue premature ACK mistakes.
 
-### Bài 14 — Disk/resource alarm và bounded publisher
+### Exercise 14 — Disk/Resource Alarm and Bounded Publisher
 
-1. Dùng mock điều khiển `connection.blocked` hoặc test cluster được cấu hình alarm **an toàn** (không làm đầy disk production).
-2. Giới hạn 100 in-flight publish attempts và outbox backlog có quota.
-3. Khi blocked/confirm chậm, ngừng nhận thêm vào RAM queue, giữ durable outbox.
-4. Kiểm timeout được ghi `UNKNOWN`, không drop events.
-5. Khi recover, ramp up với backoff/jitter và kiểm queue/broker metrics.
+1. Use a controlled mock for `connection.blocked` or a test cluster with **safe** alarm thresholds (never fill production disks).
+2. Cap in-flight publish attempts at 100 and enforce an outbox backlog quota.
+3. When blocked/confirms slow, stop admitting into the RAM queue and retain the durable outbox.
+4. Verify timeouts record `UNKNOWN` without dropping events.
+5. On recovery, ramp up with backoff/jitter and verify queue/broker metrics.
 
-**PASS:** không tăng connections/futures vô hạn để né alarm.
+**PASS:** never spawns unbounded connections/futures to bypass alarms.
 
-### Bài 15 — Spring AMQP CorrelationData và returns
+### Exercise 15 — Spring AMQP CorrelationData and Returns
 
-1. Bật `publisherConfirmType=CORRELATED`, `publisherReturns=true`.
-2. `RabbitTemplate.mandatory=true`.
-3. Gửi event qua binding hợp lệ, kiểm future `isAck()==true`, returned `null`.
-4. Gửi qua routing key không match, kiểm returned metadata và confirm behavior.
-5. Gây timeout mock/lab, kiểm outbox chuyển UNKNOWN.
-6. Giữ `messageId=eventId` ổn định, chỉ đổi per-attempt `CorrelationData` ID.
+1. Enable `publisherConfirmType=CORRELATED`, `publisherReturns=true`.
+2. Set `RabbitTemplate.mandatory=true`.
+3. Send an event over a valid binding; check future `isAck()==true` and returned `null`.
+4. Send over an unmatched routing key; inspect returned metadata and confirm behavior.
+5. Trigger a mock/lab timeout; verify outbox transitions to `UNKNOWN`.
+6. Keep `messageId=eventId` stable, varying only per-attempt `CorrelationData` ID.
 
-**PASS:** không báo success khi unroutable hoặc khi future chưa có kết luận.
+**PASS:** never reports success when unroutable or when the future is inconclusive.
 
-### Bài 16 — Outbox relay crash sau broker commit trước DB status update
+### Exercise 16 — Outbox Relay Crashes After Broker Commit Before DB Status Update
 
-1. Tạo order + outbox `evt-16` trong một PostgreSQL transaction.
-2. Relay publish và nhận publisher confirm ACK.
-3. **Cố ý crash relay trước khi update outbox status**.
-4. Relay mới claim row sau lease timeout và publish lại cùng ID.
-5. Consumer dùng `(consumerGroup,eventId)` marker trong transaction.
-6. Xác minh chỉ một business effect, outbox cuối cùng thành `BROKER_CONFIRMED`.
+1. Create order + outbox `evt-16` inside one PostgreSQL transaction.
+2. Relay publishes and receives publisher confirm ACK.
+3. **Intentionally crash the relay before updating outbox status**.
+4. A new relay claims the row after lease timeout and republishes the same ID.
+5. Consumer uses a `(consumerGroup,eventId)` marker inside its transaction.
+6. Verify exactly one business effect and the outbox eventually reaches `BROKER_CONFIRMED`.
 
-**PASS:** quorum confirms + outbox đảm bảo đường publish phục hồi, nhưng consumer vẫn phải idempotent.
+**PASS:** quorum confirms + outbox guarantee recoverable publishing, yet consumers must still be idempotent.
 
-### Bài 17 — TTL/DLX sau publisher ACK
+### Exercise 17 — TTL/DLX After Publisher ACK
 
-1. Tạo source quorum queue test có TTL/DLX phù hợp.
-2. Publish một message persistent, nhận publisher ACK.
-3. Cho TTL hết trong điều kiện lab, quan sát message được dead-letter/điều hướng theo policy.
-4. Kiểm source ready=0 không phải bằng chứng initial replication thất bại.
-5. So sánh at-most-once và at-least-once DLX semantics trên test version khi được hỗ trợ.
+1. Create a test source quorum queue with appropriate TTL/DLX.
+2. Publish a persistent message and receive publisher ACK.
+3. Let TTL expire in the lab and observe the message being dead-lettered/routed per policy.
+4. Verify source `ready=0` is not proof that initial replication failed.
+5. Compare at-most-once and at-least-once DLX semantics on the test version when supported.
 
-**PASS:** publisher confirm ban đầu **khác** việc internal DLX target xác nhận thành công về sau.
+**PASS:** initial publisher confirm **differs** from subsequent internal DLX target confirmation.
 
-### Bài 18 — Kiểm failover theo failure domains
+### Exercise 18 — Verifying Failover Across Failure Domains
 
-1. Liệt kê các node/AZ/rack/disk hosting queue members trong lab.
-2. Tạo mô hình 3 members trải trên 3 failure domains (nếu lab cho phép).
-3. So sánh giả định “một node failure” với “một AZ failure”.
-4. Đánh giá quorum còn sống nếu các members cùng AZ bị mất.
-5. Ghi lại placement checklist và cơ chế quản lý membership thực tế.
-6. Không chạy chaos phá network AZ production.
+1. List the nodes/AZs/racks/disks hosting queue members in the lab.
+2. Model 3 members spread across 3 failure domains (if the lab supports it).
+3. Compare a "single node failure" assumption against a "single AZ failure."
+4. Assess surviving quorum if members sharing an AZ are lost.
+5. Document the placement checklist and actual membership management workflow.
+6. Never run destructive AZ network chaos in production.
 
-**PASS:** hiểu 3 replicas trong một failure domain **không** tương đương 3 độc lập.
+**PASS:** understands 3 replicas in one failure domain are **not** equivalent to 3 independent domains.
 
-### Bảng nghiệm thu cuối lab
+### Final Lab Sign-Off Table
 
-| Nhóm | Bằng chứng đạt |
+| Category | Evidence of passing |
 | --- | --- |
-| Quorum arithmetic | Phân biệt 2/3, 3/5, queue members vs cluster nodes |
-| Publish ACK | Chỉ sau quorum accepted; không đợi mọi followers |
-| Routing | Mandatory returns và binding contract đều được kiểm |
-| Leader failure | Trước/sau commit được xử lý đúng với UNKNOWN |
-| Minority partition | Không có false positive “quorum confirmed” |
-| Async mapping | ACK/NACK/multiple đúng seq/generation |
-| Java/Spring | Confirm/return/timeout phân biệt đúng |
-| Outbox | Stable IDs, retry duplicate-safe |
-| Consumer | Commit business trước manual ACK |
-| TTL/DLX | Không nhầm publisher confirm với dead-letter confirm |
-| Backpressure | In-flight/bytes bounded, circuit/retry budgets |
-| Operations | Không có destructive production commands |
+| Quorum arithmetic | Distinguishes 2/3, 3/5, queue members vs. cluster nodes |
+| Publish ACK | Only after quorum accepted; does not await all followers |
+| Routing | Both mandatory returns and binding contracts checked |
+| Leader failure | Before/after commit handled properly with `UNKNOWN` |
+| Minority partition | No false positives claiming "quorum confirmed" |
+| Async mapping | ACK/NACK/`multiple` accurate per seq/generation |
+| Java/Spring | Confirm/return/timeout properly distinguished |
+| Outbox | Stable IDs, duplicate-safe retries |
+| Consumer | Commits business state before manual ACK |
+| TTL/DLX | Never confuses publisher confirm with dead-letter confirm |
+| Backpressure | Bounded in-flight count/bytes, circuit/retry budgets |
+| Operations | Zero destructive production commands |
 
-## 26. Case study: “Publisher timeout nên chúng tôi gửi lại” và hệ quả duplicate
+## 26. Case Study: "Publisher Timed Out So We Resent" and Duplicate Fallout
 
-Một hệ thống Order Processing có ba RabbitMQ nodes A/B/C, queue `orders.critical` kiểu quorum với ba members, route từ `orders.events` theo key `order.created`. Publisher Order API đã bật `confirmSelect`, nhưng **nếu quá 3 giây không thấy ACK** thì tạo một `eventId` mới và publish lại. Consumer Inventory chỉ chống trùng bằng `eventId`, không có unique reservation operation key.
+An Order Processing system has three RabbitMQ nodes A/B/C, quorum queue `orders.critical` with three members, routed from `orders.events` by key `order.created`. Order API publisher enables `confirmSelect`, yet **if no ACK arrives within 3 seconds**, it mints a new `eventId` and republishes. The Inventory consumer deduplicates only by `eventId`, lacking a unique reservation operation key.
 
-### 26.1. Timeline sự cố minh họa
+### 26.1. Illustrative Incident Timeline
 
 ```text
-10:00:00.000  Order DB commit order-42 + outbox event evt-A.
-10:00:00.010  Publisher gửi evt-A qua orders.events.
-10:00:00.020  Leader A nhận, replicate cho B và C.
-10:00:00.050  A+B đạt 2/3; message evt-A được committed.
-10:00:00.060  A chết trước khi publisher nhận confirm ACK.
-10:00:03.010  Publisher timeout 3 s → kết luận sai "evt-A đã mất".
-10:00:03.015  Publisher tạo eventId=evt-B cho cùng OrderCreated.
-10:00:03.030  B/C đã bầu leader mới, evt-B được committed.
-10:00:04.000  Inventory xử lý evt-A, tạo reservation RES-1.
-10:00:04.100  Inventory xử lý evt-B, tưởng là event khác, tạo RES-2.
-10:01:00.000  Order API thấy queue healthy, nhưng tồn kho đã bị giữ hai lần.
+10:00:00.000  Order DB commits order-42 + outbox event evt-A.
+10:00:00.010  Publisher sends evt-A via orders.events.
+10:00:00.020  Leader A receives and replicates to B and C.
+10:00:00.050  A+B reach 2/3; message evt-A is committed.
+10:00:00.060  A dies before publisher receives confirm ACK.
+10:00:03.010  Publisher hits 3s timeout → wrongly concludes "evt-A was lost".
+10:00:03.015  Publisher generates eventId=evt-B for the same OrderCreated.
+10:00:03.030  B/C have elected a new leader; evt-B is committed.
+10:00:04.000  Inventory processes evt-A, creating reservation RES-1.
+10:00:04.100  Inventory processes evt-B, thinking it is another event, creating RES-2.
+10:01:00.000  Order API sees a healthy queue, yet inventory was reserved twice.
 ```
 
-Timeline là **mô phỏng**, không phải cam kết thời gian election/confirm trong RabbitMQ. Sự kiện quan trọng là **evt-A đã được quorum commit** nhưng publisher **không nhìn thấy confirm**, dẫn tới lần publish lại không bảo toàn logical identity.
+The timeline is a **simulation**, not a guarantee of RabbitMQ election/confirm timings. The critical point is that **evt-A was already quorum-committed**, yet the publisher **did not see the confirm**, triggering a retry that failed to preserve logical identity.
 
-### 26.2. Phân tích theo từng lớp
+### 26.2. Layer-by-Layer Breakdown
 
-| Lớp | Cái gì thực sự xảy ra? | Kết luận đúng |
+| Layer | What actually happened? | Correct conclusion |
 | --- | --- | --- |
-| Publisher | Không thấy confirm sau 3 giây | `PUBLISH_UNKNOWN`, không phải confirmed lost |
-| Broker quorum | A+B đã commit evt-A | Raft quorum giữ dữ liệu qua leader failover theo fault model |
-| Recovery | B/C có majority và bầu leader | Tiếp tục xử lý committed entries |
-| Publisher retry | Tạo evt-B cho cùng logical event | Sai identity; có thể tạo duplicate business request |
-| Inventory consumer | Dedupe theo eventId, evt-A khác evt-B | Không chặn được hai lần reservation |
-| Business invariants | Không có unique `(orderId, RESERVE, reservationRequestId)` | Có thể tạo hai reservations |
+| Publisher | Saw no confirm after 3 seconds | `PUBLISH_UNKNOWN`, not confirmed lost |
+| Broker quorum | A+B committed `evt-A` | Raft quorum preserved data across leader failover per fault model |
+| Recovery | B/C held majority and elected leader | Resumed serving committed entries |
+| Publisher retry | Minted `evt-B` for the same logical event | Broken identity; risked duplicate business request |
+| Inventory consumer | Deduplicated by `eventId`; `evt-A` ≠ `evt-B` | Could not prevent double reservation |
+| Business invariants | Lacked unique `(orderId, RESERVE, reservationRequestId)` | Two reservations were allowed |
 
-**Đừng quy kết sự cố thành “quorum queue gửi trùng message”.** RabbitMQ đã tiếp nhận **hai publishes** với hai event IDs khác nhau theo ý publisher. Quorum replication không có nghĩa broker tự nhận biết chúng đại diện cho **cùng một yêu cầu giữ tồn kho**.
+**Never blame this incident as "quorum queue duplicated the message."** RabbitMQ accepted **two publishes** with two distinct event IDs as sent by the publisher. Quorum replication does not make the broker infer they represent **the same inventory reservation request**.
 
-### 26.3. Thiết kế đúng
+### 26.3. Correct Design
 
 ```mermaid
 flowchart TB
@@ -1695,7 +1695,7 @@ flowchart TB
     T --> RELAY["Outbox relay"]
     RELAY -->|"publish(evt-42)"| Q["orders.critical<br/>3-member quorum"]
     Q --> MAJ["Majority commit"]
-    MAJ -. "Confirm ACK bị mất" .-> RELAY
+    MAJ -. "Confirm ACK lost" .-> RELAY
     RELAY -->|"UNKNOWN -> retry SAME evt-42"| Q
     Q --> CON["Inventory consumer"]
     CON --> DEDUP["Unique consumerGroup+evt-42"]
@@ -1703,208 +1703,208 @@ flowchart TB
     OP --> ONCE["Only one reservation effect"]
 ```
 
-**Cách sửa:**
+**How to fix:**
 
-1. **Outbox tạo event ID một lần trong transaction**: `evt-42` không đổi qua leader failover hay publisher retry.
-2. Confirm timeout chuyển `PUBLISH_UNKNOWN` và giữ outbox record, không đổi ID.
-3. Khi broker phục hồi, relay phát lại **cùng messageId/eventId**.
-4. Inventory consumer dùng **event dedup unique key** trong cùng transaction với business effect.
-5. Thêm **reservation operation ID** và business uniqueness để phòng hai logical events khác ID cùng giữ hàng.
-6. Xem `mandatory`/returns và topology contract để đảm bảo confirm không đến từ một route sai.
-7. Giới hạn concurrent publishes và retry rate; tránh tạo storm sau election.
-8. Giám sát `confirm_latency`, `PUBLISH_UNKNOWN`, outbox age và number of duplicated business requests.
+1. **Outbox creates the event ID once inside the transaction**: `evt-42` stays invariant across leader failovers and publisher retries.
+2. Confirm timeout transitions to `PUBLISH_UNKNOWN` and retains the outbox record without changing its ID.
+3. Upon broker recovery, the relay resends **the exact same `messageId`/`eventId`**.
+4. Inventory consumer uses a **unique event-dedup key** inside the same transaction as its business effect.
+5. Add a **reservation operation ID** and business uniqueness to prevent two logical events with different IDs from reserving stock twice.
+6. Check `mandatory`/returns and topology contracts so confirms never come from an unintended route.
+7. Cap concurrent publishes and retry rates; avoid a storm right after election.
+8. Monitor `confirm_latency`, `PUBLISH_UNKNOWN`, outbox age, and duplicated business request counts.
 
-### 26.4. Kiểm chứng sau sửa
+### 26.4. Post-Fix Verification
 
-| Injection | Kỳ vọng |
+| Fault injection | Expectation |
 | --- | --- |
-| Leader chết sau quorum commit trước confirm delivery | Outbox UNKNOWN, retry same ID, một reservation |
-| Leader chết trước quorum commit | Relay replay same ID, cuối cùng một reservation |
-| Confirm tới muộn từ channel cũ | Stale generation không ghi đè state hiện tại |
-| Một follower lag, hai members còn majority | Confirm vẫn có thể thành công |
-| Thiếu binding, `mandatory=true` | Return → không mark delivered |
-| Hai queues route cùng event, một target chậm | Không hiểu timeout là rollback mọi queues |
-| Consumer DB commit rồi ACK lost | Redelivery được dedup, effect không lặp |
-| DLQ replay sau failover | Stable eventId và reservation key bảo vệ nghiệp vụ |
+| Leader dies after quorum commit before confirm delivery | Outbox `UNKNOWN`, retry same ID, one reservation |
+| Leader dies before quorum commit | Relay replays same ID, eventually one reservation |
+| Late confirm arrives from old channel | Stale generation does not overwrite current state |
+| One follower lags while two members retain majority | Confirms can still succeed |
+| Missing binding, `mandatory=true` | Return → not marked delivered |
+| Two queues routed same event, one target slow | Never interpret timeout as rolling back all queues |
+| Consumer DB commits then ACK lost | Redelivery deduplicated, effect not repeated |
+| DLQ replay after failover | Stable `eventId` and reservation key guard business state |
 
-### 26.5. Bài học rút ra
+### 26.5. Lessons Learned
 
-**Quorum confirms và idempotency giải quyết hai bài toán bổ sung.** Quorum confirm cho publisher biết broker đã nhận message **an toàn trong consensus group**; idempotency bảo vệ doanh nghiệp khi producer hoặc broker **gửi/nhận lại** cùng logical event. Không có confirmed response thì **trạng thái không chắc chắn**, không phải quyền tạo một thao tác nghiệp vụ mới.
+**Quorum confirms and idempotency solve two complementary problems.** Quorum confirm tells the publisher the broker stored the message **safely inside the consensus group**; idempotency protects the business when the producer or broker **resends/redelivers** the same logical event. Lacking a confirm response means **state is uncertain**, never license to mint a brand-new business operation.
 
-## 27. Câu hỏi ôn tập và bài tập suy luận
+## 27. Review Questions and Reasoning Exercises
 
-1. Một `basicPublish` trả về không exception có chứng minh leader đã commit message vào quorum queue không?
-2. Tại sao publisher confirm quan trọng hơn chỉ gắn `deliveryMode=2` và `durable=true`?
-3. Với quorum queue 3 members, cần mấy members để tạo majority?
-4. Với 5 members, cần mấy? Chịu mất tối đa mấy members khi phần còn lại liên lạc?
-5. Cluster có 7 nodes, queue chỉ có 3 members. Quorum của queue là bao nhiêu?
-6. Leader A và follower B đã xác nhận entry, C lag. Publisher có thể được ACK không?
-7. Khi chỉ còn một member online của queue ba members, nó có thể tự commit write mới an toàn không?
-8. Nếu leader chết trước khi message được majority commit, thông điệp có chắc chắn tồn tại trên leader mới không?
-9. Nếu leader chết **sau** quorum commit nhưng trước publisher nhận ACK, publisher nhìn thấy trạng thái gì?
-10. Vì sao `PUBLISH_UNKNOWN` cần retry với **cùng eventId**?
-11. `basic.nack` publisher trong confirm mode khác `basic.nack(requeue=true)` của consumer ở đâu?
-12. `basic.return` giải quyết vấn đề gì? Vì sao `basic.ack` vẫn có thể xuất hiện sau `basic.return`?
-13. `mandatory=true` có chứng minh một message đã tới **mọi** queues nghiệp vụ mong muốn không?
-14. Một exchange route tới một quorum queue 3 members và một quorum queue 5 members. Có một Raft majority 5/8 chung cho hai queues không?
-15. Nếu target Billing đã commit nhưng Audit chưa confirm, publisher timeout rồi replay. Billing có cần idempotency không?
-16. `deliveryTag` publisher confirm thuộc phạm vi nào? Nó có là ID nghiệp vụ không?
-17. `multiple=true` với tag 102 có ý nghĩa gì nếu outstanding seqs 100, 101, 102, 103?
-18. Khi publisher channel được tạo mới sau reconnect, có thể reuse sequence IDs của channel cũ để correlate không?
-19. Tại sao không re-publish trực tiếp trong Java confirm callback thread?
-20. Vì sao không dùng một `AtomicBoolean returned` chung cho nhiều outstanding publishes?
-21. `getReturned()` của Spring AMQP cần cấu hình những gì để đáng tin?
-22. `RabbitTemplate` future ACK + returned non-null có được coi publish success không?
-23. Quorum queue có thể confirm sau khi **đa số**, hay nhất thiết tất cả replicas phải ghi?
-24. Vì sao một follower lag có thể ít ảnh hưởng confirm khi một follower khác vẫn khỏe?
-25. Điều gì xảy ra khi minority partition cố nhận publish writes?
-26. Quorum member count và cluster node count khác nhau thế nào?
-27. Thêm một RabbitMQ node mới vào cluster có tự tăng số members cho mọi quorum queues không?
-28. Vì sao 4 members không tăng số lỗi chịu được so với 3?
-29. Tại sao publisher confirm latency phụ thuộc network RTT, disk và replication?
-30. Little’s Law giúp ước lượng số outstanding confirms ra sao?
-31. Nếu `publish_confirm_inflight` tăng mãi khi mất majority, publisher nên phản ứng thế nào?
-32. `connection.blocked` có nên khắc phục bằng mở thêm connections không?
-33. Outbox transaction và broker confirm bảo vệ hai failure windows nào?
-34. Outbox relay crash **sau ACK** nhưng **trước DB status update** có thể tạo duplicate không?
-35. Consumer manual ACK nên gửi trước hay sau business transaction commit?
-36. Publisher ACK có chứng minh consumer đã ACK và business completed không?
-37. Quorum publisher confirm khác at-least-once dead-lettering của quorum queue ở đâu?
-38. Message đã publisher-confirmed nhưng source ready=0: nêu ít nhất ba nguyên nhân không phải mất dữ liệu quorum.
-39. Khi leader election xảy ra, một publish không có confirm nên được coi là chắc chắn failed, hay unknown?
-40. Trong postmortem, cần những dữ liệu nào để phân biệt broker loss, route mismatch, consumer ACK và business duplicate?
+1. Does `basicPublish` returning without an exception prove the leader committed the message to the quorum queue?
+2. Why are publisher confirms more important than merely setting `deliveryMode=2` and `durable=true`?
+3. For a 3-member quorum queue, how many members are required for a majority?
+4. For 5 members, how many? How many member losses are tolerated at most while remaining reachable?
+5. A cluster has 7 nodes, yet a queue has only 3 members. What is that queue's quorum?
+6. Leader A and follower B have confirmed an entry while C lags. Can the publisher be ACKed?
+7. When only one member of a three-member queue is online, can it safely commit new writes on its own?
+8. If the leader dies before a message achieves majority commit, is the message guaranteed to exist on the new leader?
+9. If the leader dies **after** quorum commit yet before the publisher receives ACK, what state does the publisher see?
+10. Why must `PUBLISH_UNKNOWN` retry using **the same `eventId`**?
+11. How does publisher confirm `basic.nack` differ from consumer `basic.nack(requeue=true)`?
+12. What problem does `basic.return` solve? Why can `basic.ack` still follow `basic.return`?
+13. Does `mandatory=true` prove a message reached **every** intended business queue?
+14. An exchange routes to a 3-member quorum queue and a 5-member quorum queue. Is there a combined 5/8 Raft majority across both queues?
+15. If target Billing committed while Audit has not confirmed, publisher times out and replays. Does Billing need idempotency?
+16. What scope does a publisher confirm `deliveryTag` belong to? Is it a business ID?
+17. What does `multiple=true` with tag 102 mean if outstanding sequences are 100, 101, 102, 103?
+18. When a new publisher channel is created after reconnect, can sequence IDs from the old channel be reused for correlation?
+19. Why should you never republish directly inside a Java confirm callback thread?
+20. Why not share a single `AtomicBoolean returned` across multiple outstanding publishes?
+21. What configuration does Spring AMQP's `getReturned()` require to be reliable?
+22. Should a `RabbitTemplate` future ACK + non-null returned message be treated as publish success?
+23. Can a quorum queue confirm after a **majority**, or must every replica write first?
+24. Why might a lagging follower barely impact confirms while another follower stays healthy?
+25. What happens when a minority partition tries to accept publish writes?
+26. How do quorum member count and cluster node count differ?
+27. Does adding a new RabbitMQ node to the cluster automatically grow members for all quorum queues?
+28. Why don't 4 members increase tolerated faults compared to 3?
+29. Why does publisher confirm latency depend on network RTT, disk, and replication?
+30. How does Little's Law help estimate outstanding confirms?
+31. If `publish_confirm_inflight` climbs indefinitely during majority loss, how should the publisher respond?
+32. Should `connection.blocked` be worked around by opening additional connections?
+33. Which two failure windows do the outbox transaction and broker confirms protect?
+34. Can an outbox relay crash **after ACK** yet **before DB status update** cause duplicates?
+35. Should consumer manual ACK be sent before or after business transaction commit?
+36. Does a publisher ACK prove the consumer ACKed and business processing completed?
+37. How does quorum publisher confirm differ from quorum queue at-least-once dead-lettering?
+38. A message was publisher-confirmed yet source `ready=0`: give at least three causes other than quorum data loss.
+39. When leader election occurs, should an unconfirmed publish be considered definitely failed or unknown?
+40. In a postmortem, what evidence distinguishes broker loss, route mismatch, consumer ACK, and business duplicates?
 
-### Gợi ý trả lời trọng tâm
+### Focused Answer Key Hints
 
-1. **Không**, chỉ có xác nhận ở client path.
-2. Confirms mới là bằng chứng broker đã xử lý/persist theo queue semantics.
+1. **No**, only confirmation on the client path.
+2. Confirms provide proof the broker processed/persisted per queue semantics.
 3. **2/3**.
-4. **3/5**, chịu tối đa hai member failures khi còn kết nối.
-5. **2/3**, không phải 4/7.
-6. **Có thể**, vì majority.
-7. **Không**, thiếu majority.
-8. **Không**, uncommitted entry có thể bị loại khi log reconciliation.
-9. **UNKNOWN**, message vẫn có thể safe.
-10. Để consumer nhận diện replay/duplicate đúng logical event.
-11. Publisher phản hồi publish; consumer phản hồi delivery/requeue.
-12. Trả unroutable mandatory message; broker vẫn ACK vì đã xử lý publish.
-13. Không, chỉ kiểm hoàn toàn không queue nào match.
-14. Không, mỗi queue có quorum group riêng.
-15. Có, vì replay có thể tạo duplicate ở Billing.
-16. Publishing channel sequence, không phải business ID.
-17. Xác nhận các outstanding `<=102`; 103 vẫn pending.
-18. Không, phải correlation theo channel generation mới.
-19. Tránh block I/O callback/deadlock.
-20. Return correlation phải per-message/attempt.
-21. Confirm CORRELATED, publisher returns, mandatory.
-22. Không, **UNROUTABLE**.
-23. Majority đủ.
-24. Leader + follower khỏe đủ quorum.
-25. Không commit writes mới an toàn; client có thể timeout/fail.
-26. Majority tính theo queue members.
-27. Không; cần membership management.
-28. Quorum 3/4 nên chỉ chịu 1 failure.
-29. Commit cần leader, replication và disk/network.
+4. **3/5**, tolerating up to two member failures while connected.
+5. **2/3**, not 4/7.
+6. **Yes**, because of majority.
+7. **No**, lacking majority.
+8. **No**, uncommitted entries may be discarded during log reconciliation.
+9. **UNKNOWN**, though the message may still be safe.
+10. So the consumer recognizes replays/duplicates for the same logical event.
+11. Publisher reports on publish; consumer reports on delivery/requeue.
+12. Returns an unroutable mandatory message; broker still ACKs since it processed the publish.
+13. No, it only checks that zero queues matched.
+14. No, each queue has its own quorum group.
+15. Yes, because replay can produce a duplicate in Billing.
+16. Publishing channel sequence, not a business ID.
+17. Confirms all outstanding `<=102`; 103 stays pending.
+18. No, correlate under the new channel generation.
+19. To avoid blocking I/O callbacks or deadlocking.
+20. Return correlation must be per-message/attempt.
+21. `CORRELATED` confirm type, publisher returns enabled, `mandatory=true`.
+22. No, **`UNROUTABLE`**.
+23. Majority suffices.
+24. Leader + healthy follower satisfy quorum.
+25. Cannot safely commit new writes; clients may time out/fail.
+26. Majority is calculated per queue members.
+27. No; requires membership management.
+28. Quorum 3/4 still tolerates only 1 failure.
+29. Committing requires leader, replication, and disk/network.
 30. Outstanding ≈ throughput × average confirm latency.
-31. Bounded pending, pause admission, durable outbox/recovery.
-32. Không; broker resource alarm không được né bằng mở connections.
-33. DB commit trước publish; broker outcome trước DB mark confirmed.
-34. Có, vì relay replay.
-35. **Sau** commit/durable handoff.
-36. Không.
-37. Một cái là inbound publisher → queue; cái còn lại là source DLX → target queue(s).
-38. Consumer ACK, TTL expire, DLX/drop theo policy, purge/delete.
-39. Unknown nếu không có kết luận chắc chắn.
-40. Event ID, attempt ID, confirms/returns, quorum status, routing, policy, consumer ACK và business DB.
+31. Bound pending map, pause admission, rely on durable outbox/recovery.
+32. No; broker resource alarms must not be bypassed by opening more connections.
+33. DB commit before publish; broker outcome before marking DB confirmed.
+34. Yes, via relay replay.
+35. **After** commit/durable handoff.
+36. No.
+37. One is inbound publisher → queue; the other is source DLX → target queue(s).
+38. Consumer ACK, TTL expiry, DLX/drop per policy, purge/delete.
+39. Unknown when lacking a definitive conclusion.
+40. Event ID, attempt ID, confirms/returns, quorum status, routing, policies, consumer ACK, and business DB state.
 
-## 28. Checklist triển khai production
+## 28. Production Deployment Checklist
 
-| Câu hỏi | Tiêu chí nghiệm thu |
+| Question | Acceptance criterion |
 | --- | --- |
-| Queue type đã được xác nhận là quorum? | `x-queue-type=quorum`, kiểm thực trên broker |
-| Quorum queue được khai báo durable/non-exclusive đúng không? | Có, phù hợp loại queue |
-| Có kiểm **group size/members thực tế** thay vì đếm cluster nodes? | Có, leader/followers được quan sát |
-| Group size 3/5 đáp ứng failure tolerance? | Có bài tính majority và test failover |
-| Members trải trên failure domains độc lập? | Có node/AZ/storage placement review |
-| Có biết thêm cluster node không tự tăng queue members? | Có membership ownership/quy trình |
-| Publisher bật `confirmSelect` trên mọi publishing channel? | Có, tự bật lại sau channel recovery |
-| Spring AMQP dùng `CORRELATED` confirms đúng? | Có, publisher confirm future/callback |
-| Message durable/persistent theo hợp đồng? | Có, cân nhắc DLX/queue type khác |
-| Publisher có `mandatory=true` và xử lý returns? | Có, không mark success khi unroutable |
-| Binding/topology contract được test tự động? | Có, phát hiện thiếu consumer group/queue |
-| Có phân biệt ACK, NACK, RETURN, UNKNOWN? | Có outcome model rõ và state transitions |
-| `BROKER_CONFIRMED` chỉ ghi khi positive confirm đúng attempt? | Có correlation + generation |
-| Timeout không bị coi là chắc chắn không commit? | Có `PUBLISH_UNKNOWN` state |
-| Cùng logical event có stable eventId/messageId qua retries? | Có transactional outbox |
-| Outbox event được tạo trong business DB transaction? | Có, không có DB-commit-before-publish gap |
-| Callback cũ không ghi đè worker mới? | Có generation/fencing và unique attempt ID |
-| Java async confirms xử lý `multiple=true` đúng? | Có unit tests cho ACK/NACK ranges |
-| Return callback được correlate đúng per-message? | Có, không dùng global bool khi nhiều in-flight |
-| Không publish/DB block trong client I/O callbacks? | Có bounded executor/worker chuyển giao |
-| Có giới hạn in-flight count và bytes? | Có, test khi quorum mất/latency tăng |
-| Có confirm timeout, retry budget và backoff+jitter? | Có, phù hợp SLO/failover |
-| Có backpressure khi `connection.blocked` hoặc resource alarm? | Có, không mở connections vô hạn |
-| Có giám sát confirm p50/p95/p99 và NACK/RETURN/UNKNOWN? | Có ứng dụng metrics và alerts |
-| Có giám sát quorum members/leader/majority? | Có Management/CLI/API metrics |
-| Có kiểm disk/WAL/fsync/network RTT/AZ placement? | Có dashboard capacity |
-| Có lab kiểm một follower failure? | Có, majority còn 2/3, publishes vẫn confirm nếu điều kiện đủ |
-| Có lab kiểm leader election? | Có, xử lý in-flight unknown và duplicate |
-| Có lab mất majority? | Có, chỉ trong test, không force-reconfigure |
-| Có hiểu confirm không đợi tất cả replicas? | Có bài kiểm follower lag |
-| Có hiểu publisher confirms chờ acceptance của mọi queue đích? | Có, nhưng không giả định distributed atomic commit |
-| Có phân biệt publisher confirm và consumer ACK? | Có, các trạng thái riêng |
-| Consumer dùng manual ACK sau business commit? | Có DB transaction + idempotency marker |
-| Consumer chịu duplicate sau outbox relay crash? | Có unique event/business operation key |
-| DLX/retry/TTL/delivery-limit được phân tích sau publisher ACK? | Có, không nhầm initial confirm với retention |
-| Có kiểm tính đúng khi DLQ re-drive lâu sau confirm? | Có retention và business invariants |
-| Có runbook publish stuck/leader failover/missing binding? | Có operator ownership và escalation |
-| Có backup/DR strategy ngoài queue replication? | Có, không coi quorum là backup toàn cluster |
-| Có bảo mật vhost/TLS/cert/RBAC và không log body nhạy cảm? | Có quyền tối thiểu, audit cluster operations |
-| Có regression test “confirm ACK mất rồi producer retry”? | Có, vẫn một business effect |
-| SLO có tách `ACCEPTED`, `BROKER_CONFIRMED`, `BUSINESS_COMPLETED`? | Có API/business monitoring đúng semantics |
+| Queue type verified as quorum? | `x-queue-type=quorum`, verified live on broker |
+| Quorum queue declared durable/non-exclusive properly? | Yes, matching queue type constraints |
+| Checked **actual group size/members** instead of counting cluster nodes? | Yes, leader/followers inspected |
+| Group size 3/5 meets failure tolerance? | Majority calculation and failover test performed |
+| Members spread across independent failure domains? | Node/AZ/storage placement reviewed |
+| Aware adding cluster nodes does not auto-grow queue members? | Membership ownership/procedure in place |
+| Publisher enables `confirmSelect` on every publishing channel? | Yes, automatically re-enabled after channel recovery |
+| Spring AMQP uses `CORRELATED` confirms properly? | Yes, publisher confirm future/callback handled |
+| Messages durable/persistent per contract? | Yes, considering DLX/other queue types |
+| Publisher sets `mandatory=true` and handles returns? | Yes, never marks success when unroutable |
+| Binding/topology contracts tested automatically? | Yes, catches missing consumer groups/queues |
+| Distinguishes ACK, NACK, RETURN, UNKNOWN? | Clear outcome model and state transitions |
+| `BROKER_CONFIRMED` written only on valid positive confirm for attempt? | Correlation + generation enforced |
+| Timeouts not treated as definitely uncommitted? | `PUBLISH_UNKNOWN` state implemented |
+| Same logical event keeps stable `eventId`/`messageId` across retries? | Transactional outbox in place |
+| Outbox event created inside business DB transaction? | Yes, no DB-commit-before-publish gap |
+| Stale callbacks cannot overwrite newer workers? | Generation/fencing and unique attempt ID enforced |
+| Java async confirms handle `multiple=true` properly? | Unit tests cover ACK/NACK ranges |
+| Return callbacks correlated per message? | Yes, no global boolean for multiple in-flight messages |
+| No publishing/DB blocking inside client I/O callbacks? | Bounded executor/worker handoff used |
+| In-flight count and byte limits enforced? | Yes, tested under quorum loss/latency spikes |
+| Confirm timeout, retry budget, and backoff+jitter configured? | Yes, tuned to SLO/failover |
+| Backpressure on `connection.blocked` or resource alarms? | Yes, never opens unlimited connections |
+| Confirm p50/p95/p99 and NACK/RETURN/UNKNOWN monitored? | Application metrics and alerts active |
+| Quorum members/leader/majority monitored? | Management/CLI/API metrics active |
+| Disk/WAL/fsync/network RTT/AZ placement checked? | Capacity dashboard present |
+| Lab tested single follower failure? | Yes, 2/3 majority retained, confirms continue when conditions hold |
+| Lab tested leader election? | Yes, in-flight unknown and duplicates handled |
+| Lab tested lost majority? | Yes, isolated test only, no force-reconfigure |
+| Understands confirm does not wait for all replicas? | Follower lag test done |
+| Understands publisher confirms await acceptance by all target queues? | Yes, without assuming distributed atomic commit |
+| Distinguishes publisher confirm from consumer ACK? | Yes, separate states tracked |
+| Consumer sends manual ACK after business commit? | DB transaction + idempotency marker present |
+| Consumer handles duplicates after outbox relay crash? | Unique event/business operation key present |
+| DLX/retry/TTL/delivery-limit analyzed post-publisher ACK? | Yes, initial confirm not confused with retention |
+| Verified correctness of DLQ re-drive long after confirm? | Retention and business invariants checked |
+| Runbooks exist for stuck publishes/leader failover/missing bindings? | Operator ownership and escalation defined |
+| Backup/DR strategy exists outside queue replication? | Yes, quorum not treated as whole-cluster backup |
+| vhost/TLS/certs/RBAC secured without logging sensitive bodies? | Least privilege, cluster operations audited |
+| Regression test for "confirm ACK lost then producer retries"? | Yes, still yields one business effect |
+| SLO separates `ACCEPTED`, `BROKER_CONFIRMED`, `BUSINESS_COMPLETED`? | API/business monitoring reflects true semantics |
 
-### Checklist code review cho publisher
+### Code Review Checklist for Publishers
 
-Trước khi approve thay đổi quan trọng, reviewer nên hỏi:
+Before approving a critical change, reviewers should ask:
 
-1. Đường **producer → exchange → queues** có được kiểm bằng binding test không?
-2. Lúc nào hệ thống đánh dấu **broker confirmed** — `basicPublish` return hay confirm ACK?
-3. Nếu **confirm timeout sau quorum commit**, message có được retry **với cùng event ID** không?
-4. Nếu source exchange route tới **nhiều queues**, tiêu chí thành công theo publisher confirm và tiêu chí business completion đã phân biệt chưa?
-5. Nếu leader failover, pending correlation có bị gắn nhầm sang **channel generation mới** không?
-6. Nếu quorum mất trong 5 phút, pending map/threads/bytes có bị giới hạn không?
-7. Nếu **ACK publisher bị mất** nhưng consumer đã xử lý, business unique constraint có ngăn double side effect không?
-8. Có kiểm `mandatory` returns **và** topology contract để không báo success sai route không?
-9. Có dashboard/alert cho `PUBLISH_UNKNOWN` và outbox oldest age không?
-10. Chaos tests trên **cluster riêng** đã chứng minh hồi phục mà không xóa dữ liệu chưa xử lý chưa?
+1. Is the **producer → exchange → queues** path covered by binding tests?
+2. When does the system mark **broker confirmed** — on `basicPublish` return or confirm ACK?
+3. On **confirm timeout after quorum commit**, does the retry reuse **the same event ID**?
+4. When a source exchange routes to **multiple queues**, are publisher confirm success and business completion distinguished?
+5. On leader failover, can pending correlation bleed across into a **new channel generation**?
+6. If quorum is lost for 5 minutes, are pending maps, threads, and bytes bounded?
+7. If **publisher ACK is lost** yet consumers processed it, does a business unique constraint prevent double side effects?
+8. Are both `mandatory` returns **and** topology contracts checked so misrouted publishes aren't falsely marked succeeded?
+9. Do dashboards/alerts exist for `PUBLISH_UNKNOWN` and oldest outbox age?
+10. Have chaos tests on a **dedicated cluster** proved recovery without deleting unprocessed data?
 
-Không trả lời được một trong các câu hỏi trên nghĩa ứng dụng chưa có bằng chứng end-to-end data safety đủ để triển khai workload quan trọng.
+Failing to answer any of these questions means the application lacks sufficient end-to-end data safety evidence for critical workloads.
 
-## 29. Tổng kết
+## 29. Summary
 
-**Publisher confirms là giao diện ứng dụng nhìn thấy cho sự an toàn dữ liệu ở tầng RabbitMQ.** Với quorum queue, một publish chỉ được confirm thành công khi message đã được **majority (quorum) các queue members** chấp nhận/xác nhận theo cơ chế đồng thuận. Queue 3 members cần **2/3**, queue 5 members cần **3/5**; không phải tất cả followers đều bắt kịp, cũng không phải đếm toàn bộ nodes của cluster.
+**Publisher confirms are the application-facing interface for data safety at the RabbitMQ layer.** With a quorum queue, a publish is confirmed as successful only once the message has been **accepted/confirmed by a majority (quorum) of the queue's members** via consensus. A 3-member queue needs **2/3**, and a 5-member queue needs **3/5**; it neither waits for every follower to catch up nor counts every node in the cluster.
 
-Khi leader mất **trước** quorum commit, entry có thể không được bảo toàn. Khi leader mất **sau** commit nhưng publisher ACK bị thất lạc, dữ liệu có thể vẫn an toàn mà client nhìn thấy **`PUBLISH_UNKNOWN`**. Vì thế không thể dùng timeout để chứng minh message mất; cần **transactional outbox, stable event ID và idempotent consumer**. Nếu mất đa số, quorum queue ưu tiên **không xác nhận writes chưa an toàn**, chấp nhận giảm availability để giữ safety theo fault model.
+When a leader fails **before** quorum commit, the entry may not be preserved. When a leader fails **after** commit yet the publisher ACK is lost, the data may remain safe while the client observes **`PUBLISH_UNKNOWN`**. Thus timeouts can never prove message loss; **transactional outbox, stable event IDs, and idempotent consumers** are essential. When majority is lost, quorum queues choose **not to confirm unsafe writes**, trading availability to preserve safety under the failure model.
 
-Để triển khai đúng, publisher cần `confirmSelect` hoặc Spring correlated confirms, xử lý **ACK/NACK/RETURN/UNKNOWN**, `mandatory=true` và topology verification, correlation theo channel generation, bounded in-flight và backpressure. **Consumer ACK, DB commit, dead-letter transfer và business completion là những ranh giới khác** — không thể thay thế nhau bằng một publisher ACK.
+For proper implementation, publishers need `confirmSelect` or Spring correlated confirms, handling of **ACK/NACK/RETURN/UNKNOWN**, `mandatory=true` plus topology verification, correlation by channel generation, bounded in-flight budgets, and backpressure. **Consumer ACKs, DB commits, dead-letter transfers, and business completion are separate boundaries** — none can be replaced by a single publisher ACK.
 
-**Bằng chứng hệ thống vận hành đúng** là kết hợp: queue majority khỏe mạnh; publisher confirm được liên kết chính xác với outbox event; không mất ý định publish khi crash; mọi replay được consumer xử lý lũy đẳng; và business state hoàn tất hoặc có error/reconciliation case bền vững. Quorum replication bảo vệ broker trước một số lỗi node, nhưng không tự sửa routing sai, ACK sớm, side effect trùng hay thiếu backup/DR.
+**Proof of a sound system** comes from combining: healthy queue majorities; publisher confirms accurately correlated to outbox events; no lost publish intent on crash; idempotent consumer handling of all replays; and business completion or durable error/reconciliation tracking. Quorum replication protects the broker against certain node faults, yet cannot fix broken routing, premature ACKs, duplicate side effects, or missing backups/DR.
 
-### Tài liệu tham khảo
+### References
 
 - [RabbitMQ – Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): Raft-based replication, majority, confirm semantics, group size, durability, membership, dead-lettering.
-- [RabbitMQ – Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): thời điểm confirm theo queue type, mandatory return, multiple flags, consumer ACK độc lập.
-- [RabbitMQ – Publishers](https://www.rabbitmq.com/docs/publishers): publisher data safety, confirm strategies, backpressure và client responsibilities.
-- [RabbitMQ – Reliable Publishing with Publisher Confirms (Java Tutorial 7)](https://www.rabbitmq.com/tutorials/tutorial-seven-java): sync/batch/async confirms, sequence map và callback pitfalls.
+- [RabbitMQ – Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): confirm timing per queue type, mandatory returns, multiple flags, independent consumer ACK.
+- [RabbitMQ – Publishers](https://www.rabbitmq.com/docs/publishers): publisher data safety, confirm strategies, backpressure, and client responsibilities.
+- [RabbitMQ – Reliable Publishing with Publisher Confirms (Java Tutorial 7)](https://www.rabbitmq.com/tutorials/tutorial-seven-java): sync/batch/async confirms, sequence maps, and callback pitfalls.
 - [RabbitMQ – Clustering and Network Partitions](https://www.rabbitmq.com/docs/partitions): Raft leader election, minority/majority behavior, diagnostics.
-- [RabbitMQ – How Are the Messages Stored? Not in Memory!](https://www.rabbitmq.com/blog/2025/01/17/how-are-the-messages-stored): quorum message persistence và fsync theo majority.
+- [RabbitMQ – How Are the Messages Stored? Not in Memory!](https://www.rabbitmq.com/blog/2025/01/17/how-are-the-messages-stored): quorum message persistence and majority fsync.
 - [RabbitMQ – Reliability Guide](https://www.rabbitmq.com/docs/reliability): recovery, lost confirms, client responsibilities.
-- [RabbitMQ – Memory and Disk Alarms](https://www.rabbitmq.com/docs/alarms): resource alarms và connection blocking.
+- [RabbitMQ – Memory and Disk Alarms](https://www.rabbitmq.com/docs/alarms): resource alarms and connection blocking.
 - [RabbitMQ – Queues](https://www.rabbitmq.com/docs/queues): durability, queue types, message lifecycle.
-- [RabbitMQ – Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): dead-letter routing và những giới hạn internal republish.
+- [RabbitMQ – Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): dead-letter routing and internal republish limits.
 - [RabbitMQ – Monitoring](https://www.rabbitmq.com/docs/monitoring): broker/queue/node monitoring and health.
-- [RabbitMQ – `rabbitmq-queues` Manual](https://www.rabbitmq.com/docs/man/rabbitmq-queues.8): `quorum_status` và quorum membership operations.
+- [RabbitMQ – `rabbitmq-queues` Manual](https://www.rabbitmq.com/docs/man/rabbitmq-queues.8): `quorum_status` and quorum membership operations.
 - [RabbitMQ Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide): channel confirm APIs, connections, consumer acknowledgements.
 - [Spring AMQP – RabbitTemplate and Publisher Confirms](https://docs.spring.io/spring-amqp/reference/amqp/template.html): correlated publisher confirms, returns, correlation futures.
-- [Spring AMQP – CorrelationData Javadoc](https://docs.spring.io/spring-amqp/docs/4.0.0-M1/api/org/springframework/amqp/rabbit/connection/CorrelationData.html): `getFuture()`, `getReturned()` và confirm correlation.
-- [PostgreSQL – INSERT/ON CONFLICT](https://www.postgresql.org/docs/current/sql-insert.html): transaction-safe dedup marker cho consumer.
+- [Spring AMQP – CorrelationData Javadoc](https://docs.spring.io/spring-amqp/docs/4.0.0-M1/api/org/springframework/amqp/rabbit/connection/CorrelationData.html): `getFuture()`, `getReturned()`, and confirm correlation.
+- [PostgreSQL – INSERT/ON CONFLICT](https://www.postgresql.org/docs/current/sql-insert.html): transaction-safe dedup marker for consumers.

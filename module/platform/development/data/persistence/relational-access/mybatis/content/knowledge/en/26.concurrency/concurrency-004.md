@@ -1,12 +1,12 @@
-# Dùng ràng buộc duy nhất để bảo vệ dữ liệu
+# Using Unique Constraints to Protect Data
 
-Ràng buộc `UNIQUE` giúp cơ sở dữ liệu bảo vệ một quy tắc như “mỗi tenant chỉ có một sản phẩm với cùng mã”. Quy tắc được kiểm tra khi ghi dữ liệu, nên vẫn có hiệu lực khi nhiều request, nhiều phiên MyBatis hoặc nhiều tiến trình cùng thao tác.
+A `UNIQUE` constraint enables the database to enforce a rule such as "each tenant may have only one product with the same code." Because the rule is checked when data is written, it remains effective when multiple requests, multiple MyBatis sessions, or multiple processes operate concurrently.
 
-Trong ứng dụng dùng MyBatis, truy vấn kiểm tra trước khi insert có thể giúp đưa ra phản hồi sớm, nhưng không thay thế ràng buộc duy nhất. SQL và schema phải cùng thể hiện bất biến dữ liệu; mã Java tiếp nhận kết quả cạnh tranh và chuyển thành hành vi nghiệp vụ phù hợp.
+In an application using MyBatis, a pre-insert query check can provide early feedback, but it does not replace a unique constraint. SQL and schema must express the data invariant together; Java code receives the contention outcome and translates it into appropriate business behavior.
 
-## 1. Race của luồng kiểm tra rồi ghi
+## 1. The check-then-write race
 
-Một triển khai thường gặp:
+A common implementation:
 
 ```java
 if (productMapper.countByCode(tenantId, code) == 0) {
@@ -14,38 +14,38 @@ if (productMapper.countByCode(tenantId, code) == 0) {
 }
 ```
 
-Hai giao dịch có thể xen kẽ như sau:
+Two transactions can interleave as follows:
 
 ```text
-A: kiểm tra mã P-100 --> chưa có
-B: kiểm tra mã P-100 --> chưa có
-A: insert mã P-100
-B: insert mã P-100
+A: checks code P-100 --> does not exist
+B: checks code P-100 --> does not exist
+A: inserts code P-100
+B: inserts code P-100
 ```
 
-Nếu schema không có ràng buộc phù hợp, cả hai lần ghi có thể tạo dữ liệu trùng. Việc phương thức có `@Transactional` không tự biến hai câu lệnh “đọc rồi ghi” thành một thao tác kiểm tra duy nhất trên toàn hệ thống.
+If the schema lacks an appropriate constraint, both writes can create duplicate data. Having `@Transactional` on the method does not turn two "read then write" statements into a single system-wide uniqueness check.
 
-Khóa `synchronized` ở một đối tượng Java cũng không bảo vệ trước một tiến trình ứng dụng khác hoặc một công cụ SQL ghi trực tiếp. Cơ sở dữ liệu là nơi các đường ghi cùng gặp nhau và có thể áp dụng ràng buộc một cách nhất quán.
+A `synchronized` lock on a Java object also does not protect against another application process or a SQL tool writing directly. The database is where all write paths converge and where constraints can be enforced consistently.
 
-## 2. Chọn đúng khóa duy nhất theo nghiệp vụ
+## 2. Choosing the right unique key for the business rule
 
-Trước khi thêm constraint, cần xác định chính xác “trùng” nghĩa là gì:
+Before adding a constraint, define precisely what "duplicate" means:
 
-| Yêu cầu | Khóa duy nhất có thể phù hợp |
+| Requirement | Potentially suitable unique key |
 |---|---|
-| Mã sản phẩm duy nhất toàn hệ thống | `code` |
-| Mã sản phẩm duy nhất trong mỗi tenant | `(tenant_id, code)` |
-| Một người dùng chỉ có một lần tham gia sự kiện | `(event_id, user_id)` |
-| Một nguồn chỉ được nhập một bản ghi ngoài với cùng ID | `(source_system, external_id)` |
-| Một request key chỉ dùng một lần trong phạm vi khách hàng | `(client_id, request_key)` |
+| Product code unique system-wide | `code` |
+| Product code unique per tenant | `(tenant_id, code)` |
+| A user can participate in an event only once | `(event_id, user_id)` |
+| A source system may import only one external record per ID | `(source_system, external_id)` |
+| A request key may be used only once per client | `(client_id, request_key)` |
 
-Thêm sai phạm vi có thể chặn dữ liệu hợp lệ hoặc vẫn cho phép trùng theo cách nghiệp vụ không chấp nhận. Ví dụ `UNIQUE(code)` quá chặt nếu hai tenant được phép dùng cùng mã.
+Choosing the wrong scope can block valid data or still allow duplicates in ways the business rejects. For example, `UNIQUE(code)` is too strict if two tenants are allowed to use the same code.
 
-Một khóa chính kỹ thuật tự tăng không thay thế khóa nghiệp vụ. Hai hàng có ID 101 và 102 vẫn có thể cùng mang mã sản phẩm `P-100` nếu chỉ có constraint trên ID.
+An auto-incrementing surrogate primary key does not replace a business key. Two rows with IDs 101 and 102 can still carry the same product code `P-100` if the constraint exists only on the ID.
 
-## 3. Ví dụ schema có UNIQUE tổng hợp
+## 3. Example schema with a composite UNIQUE constraint
 
-Ví dụ theo cú pháp PostgreSQL:
+Example using PostgreSQL syntax:
 
 ```sql
 CREATE TABLE product (
@@ -57,38 +57,38 @@ CREATE TABLE product (
 );
 ```
 
-Ràng buộc cho phép:
+The constraint allows:
 
 ```text
-tenant 10, code P-100 --> một hàng
-tenant 20, code P-100 --> một hàng khác, vẫn hợp lệ
+tenant 10, code P-100 --> one row
+tenant 20, code P-100 --> another row, still valid
 ```
 
-Nhưng không cho phép hai hàng cùng `(tenant_id=10, code='P-100')`.
+But it forbids two rows with the same `(tenant_id=10, code='P-100')`.
 
-Đặt tên constraint rõ ràng giúp đọc schema, migration và chẩn đoán lỗi. Tuy nhiên, thông tin constraint được driver truyền ra có thể khác nhau; không rải việc phân tích chuỗi thông báo lỗi vào mọi service.
+Giving the constraint a clear name helps with reading the schema, migrations, and error diagnosis. However, constraint details exposed by drivers can vary; do not scatter error message string parsing across every service.
 
-Ví dụ dùng `NOT NULL` để làm rõ khóa nghiệp vụ bắt buộc. Cách `UNIQUE` xử lý null khác nhau giữa các hệ quản trị và cấu hình; không dựa vào giả định chung rằng mọi cột nullable đều được bảo vệ theo cùng một cách.
+The example uses `NOT NULL` to make required business keys explicit. How `UNIQUE` treats nulls differs across database engines and configurations; do not rely on a general assumption that nullable columns are protected in the same way.
 
-## 4. Cơ sở dữ liệu phân xử các lần ghi cạnh tranh
+## 4. The database arbitrates competing writes
 
-Khi có constraint, hai giao dịch cùng cố tạo một khóa nghiệp vụ không thể cùng commit hai hàng vi phạm quy tắc đó.
+With the constraint in place, two transactions trying to create the same business key cannot both commit two rows violating that rule.
 
 ```text
-A và B cùng muốn tạo (tenant 10, P-100)
+A and B both try to create (tenant 10, P-100)
     |
-    +-- cơ sở dữ liệu kiểm tra khóa duy nhất
+    +-- database checks unique key
     |
-    +-- một kết quả ghi được chấp nhận theo diễn biến giao dịch
+    +-- one write succeeds depending on transaction progression
     |
-    +-- lần ghi xung đột được xử lý bằng lỗi hoặc cơ chế conflict đã chọn
+    +-- conflicting write is handled via error or chosen conflict mechanism
 ```
 
-Giao dịch đến sau có thể phải chờ giao dịch đang giữ khóa hoặc trạng thái liên quan. Nếu giao dịch trước rollback, kết quả cạnh tranh có thể khác trường hợp nó commit. Không nên thiết kế kiểm thử dựa trên giả định lỗi luôn xuất hiện tức thì ở đúng một mili giây cụ thể.
+The later transaction may have to wait on the transaction holding the lock or related state. If the earlier transaction rolls back, the contention outcome can differ from when it commits. Do not design tests assuming errors always appear instantaneously at a specific millisecond.
 
-Điểm bảo đảm cần quan tâm là trạng thái dữ liệu đã được chấp nhận không vi phạm constraint, chứ không phải request nào luôn thắng.
+The guarantee to care about is that committed data state never violates the constraint, rather than which request always wins.
 
-## 5. Mapper insert và lỗi trùng khóa
+## 5. Insert mapper and duplicate key errors
 
 ```java
 package example.catalog.mapper;
@@ -123,20 +123,20 @@ public interface ProductMapper {
 </mapper>
 ```
 
-Các tham số được bind bằng `#{...}`. Với Executor thông thường, insert thành công trả số hàng tác động; khi constraint bị vi phạm, cơ sở dữ liệu báo lỗi thay vì MyBatis tự trả về 0 như một kết quả kiểm tra trùng.
+Parameters are bound with `#{...}`. With a standard Executor, a successful insert returns the affected row count; when a constraint is violated, the database raises an error rather than MyBatis returning 0 as a duplicate check result.
 
-Trong MyBatis-Spring, lỗi JDBC đi qua cơ chế dịch exception và có thể được phân loại thành `DuplicateKeyException` hoặc nhóm `DataIntegrityViolationException` rộng hơn tùy driver và chiến lược dịch.
+In MyBatis-Spring, JDBC errors pass through the exception translation mechanism and may be categorized as `DuplicateKeyException` or the broader `DataIntegrityViolationException` hierarchy depending on the driver and translation strategy.
 
-## 6. Chuyển xung đột thành lỗi nghiệp vụ
+## 6. Translating conflicts into business errors
 
-Giả sử statement insert của ví dụ chỉ có xung đột mã sản phẩm theo phạm vi nghiệp vụ cần phân loại:
+Suppose the example's insert statement only expects product-code conflicts within the business scope being classified:
 
 ```java
 public class ProductCodeAlreadyExistsException extends RuntimeException {
     public ProductCodeAlreadyExistsException(long tenantId,
                                               String code,
                                               Throwable cause) {
-        super("Mã sản phẩm đã tồn tại trong tenant " + tenantId + ": " + code,
+        super("Product code already exists in tenant " + tenantId + ": " + code,
                 cause);
     }
 }
@@ -162,21 +162,21 @@ public class ProductService {
 }
 ```
 
-`DuplicateKeyException` thuộc `org.springframework.dao`. Service giả định Mapper và transaction manager dùng đúng nguồn dữ liệu, phương thức được gọi qua proxy giao dịch và dùng cơ chế thực thi ghi thông thường.
+`DuplicateKeyException` belongs to `org.springframework.dao`. The service assumes the Mapper and transaction manager use the right data source, the method is called through the transaction proxy, and a standard write execution path is used.
 
-Nếu bảng có nhiều constraint duy nhất khác nhau, không tự quy mọi lỗi trùng khóa thành lỗi trùng `code`. Cần xác định ràng buộc thực sự liên quan ở một lớp xử lý persistence có hợp đồng rõ ràng.
+If the table has multiple distinct unique constraints, do not automatically treat every duplicate key error as a duplicate `code` error. Identify the specific constraint involved in a persistence-handling layer with a clear contract.
 
-Giữ nguyên nhân gốc để chẩn đoán. Lỗi nghiệp vụ là runtime exception trong ví dụ, nên khi truyền ra ranh giới giao dịch nó vẫn phù hợp với quy tắc rollback mặc định của Spring.
+Preserve the root cause for diagnostics. The business exception is a runtime exception in this example, so when propagated across the transaction boundary it still conforms to Spring's default rollback rules.
 
-### 6.1. Kiểm tra trước vẫn có thể dùng, nhưng chỉ là hỗ trợ
+### 6.1. Pre-checks can still be used, but only as an aid
 
-Có thể kiểm tra mã đã tồn tại để đưa thông báo sớm hoặc phục vụ giao diện. Tuy nhiên, sau kiểm tra vẫn phải thực hiện insert dưới sự bảo vệ của `UNIQUE` và xử lý cạnh tranh còn lại.
+You can check whether a code exists to provide early notifications or serve the UI. However, after the check, you must still perform the insert under `UNIQUE` protection and handle remaining contention.
 
-Không viết logic “đã kiểm tra rồi nên lỗi duplicate không thể xảy ra”. Khoảng thời gian giữa SELECT và INSERT luôn cần được xem xét khi có nhiều giao dịch.
+Do not write logic assuming "we already checked, so a duplicate error cannot happen." The window between SELECT and INSERT always matters when multiple transactions run concurrently.
 
-## 7. Khi muốn xung đột trở thành một nhánh kết quả
+## 7. When you want a conflict to become a normal result branch
 
-Một số nghiệp vụ không coi “đã có khóa” là lỗi của thao tác. PostgreSQL có thể dùng `ON CONFLICT` với quy tắc rõ ràng:
+Some business flows do not treat "key already exists" as an operation error. PostgreSQL can use `ON CONFLICT` with an explicit rule:
 
 ```xml
 <insert id="insertIfAbsent">
@@ -186,56 +186,56 @@ Một số nghiệp vụ không coi “đã có khóa” là lỗi của thao t�
 </insert>
 ```
 
-Với đường thực thi thông thường, số hàng tác động có thể cho biết một hàng đã được thêm hay thao tác bị bỏ qua do xung đột:
+On a standard execution path, the affected row count can indicate whether a row was added or the operation was skipped due to conflict:
 
 ```java
 int affected = productMapper.insertIfAbsent(tenantId, code, name);
 if (affected == 0) {
-    // Khóa đã tồn tại theo cơ chế conflict của statement này.
+    // Key already exists according to this statement's conflict mechanism.
 }
 ```
 
-Mapper cần khai báo thêm phương thức với tham số tương ứng. Cú pháp và quy ước số hàng tác động của những hệ quản trị khác phải được kiểm chứng riêng.
+The Mapper must declare an additional method with matching parameters. The syntax and affected-row conventions of other database engines must be verified separately.
 
-`DO NOTHING` không có nghĩa dữ liệu đang tồn tại giống dữ liệu mới. Nếu tên hoặc thuộc tính khác nhau, nghiệp vụ phải quyết định đó là một lần lặp hợp lệ hay một xung đột cần báo.
+`DO NOTHING` does not mean the existing data matches the new data. If the name or attributes differ, business rules must decide whether that is a valid replay or a conflict that needs to be reported.
 
-Tương tự, upsert với `DO UPDATE` là quyết định sửa hàng cũ, không chỉ là cách bỏ lỗi. Cập nhật vô điều kiện có thể ghi đè dữ liệu của request thắng trước đó.
+Similarly, an upsert with `DO UPDATE` is a decision to modify the existing row, not merely a way to suppress errors. An unconditional update can overwrite data from an earlier winning request.
 
-## 8. Lưu ý về giao dịch sau lỗi ràng buộc
+## 8. Transaction notes after a constraint error
 
-Sau khi một statement vi phạm constraint, khả năng tiếp tục giao dịch phụ thuộc hệ quản trị và cách giao dịch được điều phối. Một số môi trường khiến giao dịch không còn tiếp tục bình thường cho đến khi rollback.
+After a statement violates a constraint, whether the transaction can continue depends on the database engine and how transactions are coordinated. Some environments prevent the transaction from continuing normally until it is rolled back.
 
-Không bắt lỗi duplicate rồi tùy tiện chạy nhiều statement tiếp theo trong cùng giao dịch với giả định mọi trạng thái đều còn hợp lệ.
+Do not catch a duplicate error and arbitrarily run additional statements in the same transaction assuming all state remains valid.
 
-Nếu muốn nhánh “đã có” là luồng bình thường, một statement conflict được thiết kế đúng có thể dễ điều phối hơn việc ném lỗi rồi cố tiếp tục trên giao dịch vừa thất bại. Nếu cần đọc lại sau lỗi, hãy xác định ranh giới rollback và giao dịch đọc phù hợp.
+If the "already exists" branch should be a normal flow, a properly designed conflict statement can be easier to coordinate than throwing an error and trying to continue on a failed transaction. If you need to re-read after an error, define an appropriate rollback boundary and read transaction.
 
-### 8.1. Batch và constraint trì hoãn làm đổi thời điểm báo lỗi
+### 8.1. Batches and deferred constraints shift when errors surface
 
-Với `ExecutorType.BATCH`, lỗi có thể xuất hiện khi flush hoặc commit thay vì ngay tại từng lời gọi Mapper. Không dùng giá trị trả về tức thời như số hàng thực sự của một insert đã được cơ sở dữ liệu xác nhận.
+With `ExecutorType.BATCH`, errors may surface during flush or commit rather than immediately at each Mapper call. Do not use the immediate return value as the actual row count of an insert confirmed by the database.
 
-Nếu schema cho phép trì hoãn kiểm tra một constraint, lỗi cũng có thể đến ở thời điểm hoàn tất giao dịch. Một khối `try/catch` chỉ bao câu gọi Mapper bên trong service chưa chắc bao được lỗi xảy ra khi proxy Spring commit sau lúc phương thức trả về.
+If the schema allows deferring a constraint check, the error may also arrive at transaction completion time. A `try/catch` wrapping only the Mapper call inside the service may not catch an error that occurs when the Spring proxy commits after the method returns.
 
-Ví dụ xử lý lỗi ở phần trước phù hợp với đường insert và constraint kiểm tra thông thường đã nêu. Khi đổi Executor hoặc đặc tính constraint, cần kiểm chứng lại vị trí tiếp nhận lỗi.
+The error-handling example above suits standard insert paths and immediate constraint checks. When changing the Executor or constraint characteristics, re-verify where errors are caught.
 
-## 9. Chuẩn hóa, collation và ý nghĩa của “bằng nhau”
+## 9. Normalization, collation, and the meaning of "equal"
 
-Constraint so sánh theo quy tắc của kiểu dữ liệu, collation và biểu thức được cơ sở dữ liệu áp dụng. Nghiệp vụ cần xác định các trường hợp như:
+Constraints compare according to the data type, collation, and expressions applied by the database. Business rules must clarify cases such as:
 
-- `P-100` và `p-100` có được xem là một mã không?
-- Khoảng trắng đầu/cuối có ý nghĩa không?
-- Một trường hợp ký tự Unicode khác biểu diễn có được coi là tương đương không?
+- Are `P-100` and `p-100` considered the same code?
+- Is leading/trailing whitespace significant?
+- Are different Unicode representations of a character considered equivalent?
 
-Nếu mã Java chuẩn hóa một cách nhưng cơ sở dữ liệu cho phép những đường ghi khác không tuân theo, constraint trên cột gốc có thể không bảo vệ đúng khái niệm duy nhất của nghiệp vụ.
+If Java code normalizes one way while the database permits other write paths that do not follow suit, a constraint on the raw column may fail to enforce the business's actual notion of uniqueness.
 
-Có thể cần lưu giá trị chuẩn, dùng collation phù hợp hoặc dùng index/biểu thức theo khả năng của hệ quản trị. Quy tắc phải nhất quán giữa mọi nơi ghi và cơ chế so sánh của constraint.
+You may need to store normalized values, use an appropriate collation, or use an expression/functional index depending on the DBMS's capabilities. Rules must be consistent across all writers and the constraint's comparison semantics.
 
-Không chỉ đổi mọi chuỗi thành chữ thường ở service rồi coi đó là giải pháp chung cho tất cả dữ liệu. Việc chuẩn hóa cần dựa trên hợp đồng cụ thể của mã, ngôn ngữ và miền nghiệp vụ.
+Do not simply lowercase every string in the service and treat it as a universal solution for all data. Normalization should follow the specific contract for the code, language, and business domain.
 
-## 10. Soft delete cần một thiết kế riêng
+## 10. Soft delete requires a dedicated design
 
-Nếu chỉ yêu cầu mã duy nhất trong các bản ghi chưa xóa mềm, `UNIQUE(tenant_id, code)` trên toàn bộ bảng có thể quá chặt vì hàng đã xóa vẫn giữ khóa.
+If codes only need to be unique among non-soft-deleted records, a table-wide `UNIQUE(tenant_id, code)` can be too strict because deleted rows still occupy the key.
 
-Với PostgreSQL, một thiết kế thay thế có thể dùng unique index có điều kiện:
+With PostgreSQL, an alternative design can use a partial unique index:
 
 ```sql
 CREATE UNIQUE INDEX uq_active_product_tenant_code
@@ -243,30 +243,30 @@ ON product (tenant_id, code)
 WHERE deleted_at IS NULL;
 ```
 
-Ví dụ giả định bảng có cột `deleted_at` và đây là phương án thay thế cho chính sách unique toàn bộ hàng, không phải yêu cầu thêm vào mà vẫn giữ nguyên một constraint chặt hơn trái mục tiêu.
+The example assumes the table has a `deleted_at` column and serves as a replacement for a whole-table unique policy, not an extra requirement added while keeping a stricter conflicting constraint.
 
-Không tùy tiện dùng `UNIQUE(tenant_id, code, deleted_at)` rồi khẳng định đã giới hạn được một hàng đang hoạt động với `deleted_at=NULL`. Quy tắc null của unique và khả năng index có điều kiện phụ thuộc hệ quản trị.
+Do not arbitrarily create `UNIQUE(tenant_id, code, deleted_at)` and claim it limits active rows to one when `deleted_at=NULL`. Null handling in unique constraints and partial index support vary by database engine.
 
-Cũng cần định nghĩa hành vi khôi phục hàng đã xóa: nếu một hàng mới đã dùng lại mã, việc khôi phục có thể gặp xung đột và cần chính sách nghiệp vụ rõ ràng.
+You also need to define restore behavior for deleted rows: if a new row has reused the code, restoring the old row may hit a conflict and requires a clear business policy.
 
-## 11. UNIQUE hỗ trợ idempotency nhưng chưa đủ toàn bộ hợp đồng
+## 11. UNIQUE supports idempotency but is not the whole contract
 
-Một khóa duy nhất trên `(client_id, request_key)` có thể ngăn hai request đồng thời tạo hai bản ghi cho cùng một khóa lặp.
+A unique key on `(client_id, request_key)` can prevent two concurrent requests from creating two records for the same replay key.
 
-Nhưng ứng dụng còn cần biết:
+However, the application also needs to know:
 
-- Cùng request key có cùng nội dung đầu vào không?
-- Request trước đang xử lý, đã thành công hay đã thất bại?
-- Kết quả nào được trả lại cho lần gọi lặp?
-- Các tác động bên ngoài có được thực hiện lặp an toàn không?
+- Does the same request key carry the same input payload?
+- Is the previous request still processing, succeeded, or failed?
+- What result should be returned for the repeated call?
+- Are external side effects safe to replay?
 
-Nếu cùng key nhưng nội dung khác, việc âm thầm trả thành công có thể che một lỗi sử dụng API. Nếu gửi sự kiện trước khi insert được commit, constraint trên bảng không tự hoàn tác sự kiện đã gửi.
+If the same key arrives with different content, silently returning success can mask an API usage bug. If an event is emitted before the insert commits, a constraint on the table does not automatically undo the emitted event.
 
-Hãy xem unique key là một công cụ bảo vệ danh tính của thao tác, rồi thiết kế trạng thái hoàn tất và tác động liên quan theo yêu cầu. Nó không tự tạo ra bảo đảm xử lý đúng một lần trên nhiều hệ thống.
+Treat the unique key as a tool to protect an operation's identity, then design completion states and related side effects as required. It does not automatically create an exactly-once processing guarantee across multiple systems.
 
-## 12. Thêm constraint vào bảng đã có dữ liệu
+## 12. Adding constraints to tables that already have data
 
-Trước migration, có thể tìm nhóm trùng:
+Before migrating, you can find duplicate groups:
 
 ```sql
 SELECT tenant_id, code, COUNT(*) AS duplicate_count
@@ -275,40 +275,40 @@ GROUP BY tenant_id, code
 HAVING COUNT(*) > 1;
 ```
 
-Nếu nghiệp vụ dùng quy tắc chuẩn hóa khác, phép kiểm tra cần dùng đúng quy tắc đó. Kiểm tra thêm dữ liệu null hoặc không hợp lệ trước khi áp dụng yêu cầu `NOT NULL`.
+If business logic uses different normalization rules, the check query must apply those same rules. Also check for nulls or invalid values before applying `NOT NULL` requirements.
 
-Không tự xóa ngẫu nhiên các hàng trùng chỉ để DDL chạy được. Cần quyết định hợp nhất, lưu lịch sử hoặc xử lý quan hệ tham chiếu theo nghiệp vụ.
+Do not randomly delete duplicate rows just so DDL can run. You must decide whether to merge, archive history, or fix foreign-key references according to business rules.
 
-Trong lúc tạo ràng buộc trên bảng đang có ghi, cần một kế hoạch migration phù hợp với khả năng của cơ sở dữ liệu. Kiểm tra dữ liệu ở thời điểm trước không bảo đảm không có hàng trùng mới xuất hiện trước lúc constraint có hiệu lực.
+When adding a constraint to a table actively receiving writes, use a migration plan suited to the database's capabilities. Checking data beforehand does not guarantee new duplicates will not appear before the constraint takes effect.
 
-## 13. Kiểm chứng bằng hai giao dịch thật
+## 13. Verifying with two real transactions
 
-Một phép thử đồng thời có ý nghĩa cần hai phiên hoặc giao dịch độc lập cùng cố ghi một khóa nghiệp vụ:
+A meaningful concurrency test needs two independent sessions or transactions trying to write the same business key:
 
-1. Chuẩn bị tenant và đảm bảo khóa thử chưa tồn tại.
-2. Đưa hai tác vụ tới một điểm bắt đầu gần nhau trước khi insert.
-3. Mỗi tác vụ gọi đường service/Mapper thật và hoàn tất giao dịch riêng.
-4. Thu thập kết quả thành công, xung đột và các lỗi khác.
-5. Đọc lại sau khi cả hai giao dịch kết thúc và xác nhận chỉ có một hàng hợp lệ cho khóa đó.
+1. Set up the tenant and ensure the test key does not yet exist.
+2. Bring both tasks close to the same starting point before inserting.
+3. Have each task call the real service/Mapper path and complete its own transaction.
+4. Collect success, conflict, and any other error outcomes.
+5. Re-read after both transactions finish and verify only one valid row exists for that key.
 
-Không đặt điểm chờ bắt buộc cả hai phải vượt qua insert rồi mới cho commit: một insert có thể đang chờ giao dịch còn lại, khiến phép thử tự tạo tình huống kẹt không phản ánh mục tiêu.
+Do not place a wait point forcing both to get past the insert before allowing commits: one insert may be waiting on the other transaction, causing the test to create an artificial hang that does not reflect its goal.
 
-Các trường hợp cần kiểm tra thêm:
+Additional cases to verify:
 
-| Trường hợp | Kết quả theo hợp đồng ví dụ |
+| Case | Expectation per example contract |
 |---|---|
-| Cùng tenant, cùng code | Không có hai hàng vi phạm unique sau hoàn tất |
-| Khác tenant, cùng code | Được phép theo unique tổng hợp |
-| Một giao dịch rollback | Kết quả cạnh tranh phù hợp với trạng thái cuối, không giả định luôn lỗi ngay |
-| Khác cách viết hoa/thường hoặc khoảng trắng | Đúng với quy tắc so sánh đã thiết kế |
-| Handler lỗi duplicate | Giữ nguyên nhân và chuyển đúng loại lỗi nghiệp vụ |
+| Same tenant, same code | No two rows violate uniqueness after completion |
+| Different tenants, same code | Permitted by the composite unique constraint |
+| One transaction rolls back | Competing outcome aligns with final state, without assuming immediate failure |
+| Different casing or whitespace | Matches designed comparison rules |
+| Duplicate error handler | Preserves root cause and maps to the right business error |
 
-Mock Mapper ném sẵn `DuplicateKeyException` chỉ kiểm tra logic xử lý lỗi ở Java. Nó không chứng minh schema thật có constraint hoặc cơ sở dữ liệu thực sự phân xử đúng hai lần ghi cạnh tranh.
+Mocking a Mapper to throw a pre-baked `DuplicateKeyException` only tests Java error-handling logic. It does not prove the real schema has the constraint or that the database properly arbitrates two competing writes.
 
-## 14. Phạm vi bảo vệ của ràng buộc
+## 14. Protection scope of constraints
 
-`UNIQUE` bảo vệ sự duy nhất theo khóa và quy tắc so sánh đã khai báo. Nó không tự ngăn số dư âm, lost update, thứ tự trạng thái sai hoặc mọi xung đột giữa nhiều bảng.
+`UNIQUE` enforces uniqueness according to the declared key and comparison rules. It does not prevent negative balances, lost updates, invalid state transitions, or cross-table conflicts.
 
-Nếu dữ liệu bị chia qua nhiều cơ sở dữ liệu độc lập, một constraint cục bộ không tự bảo đảm duy nhất trên toàn bộ các nguồn. Cần thiết kế phạm vi định danh và cơ chế phối hợp tương ứng.
+If data is partitioned across multiple independent databases, a local constraint does not automatically guarantee global uniqueness across all sources. Identifier scoping and appropriate coordination mechanisms are required.
 
-Trong phạm vi một cơ sở dữ liệu, đặt bất biến duy nhất vào schema, bind SQL rõ ràng và xử lý xung đột ở đúng ranh giới giao dịch. Cách kết hợp đó giúp MyBatis chủ động thực thi SQL mà vẫn có một điểm bảo vệ dữ liệu chung cho các đường ghi đồng thời.
+Within a single database, place uniqueness invariants in the schema, bind SQL explicitly, and handle conflicts at the proper transaction boundary. That combination allows MyBatis to execute SQL cleanly while keeping a shared data safeguard across concurrent write paths.

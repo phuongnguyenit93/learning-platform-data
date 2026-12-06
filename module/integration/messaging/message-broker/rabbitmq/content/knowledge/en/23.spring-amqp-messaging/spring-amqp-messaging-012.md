@@ -1,78 +1,78 @@
-# Thông điệp không chuyển đổi được và xử lý trước khi vào listener trong Spring AMQP
+# Unconvertible Messages and Pre-Listener Handling in Spring AMQP
 
-Giả sử `billing-service` nhận sự kiện `orders.created` qua RabbitMQ và triển khai:
+Suppose `billing-service` consumes `orders.created` events from RabbitMQ and defines:
 
 ```java
 @RabbitListener(queues = "billing.orders.inbox")
 public void onOrderCreated(OrderCreatedEvent event) {
-    // Xử lý nghiệp vụ
+    // Business processing
 }
 ```
 
-Một producer khác gửi body `{"orderId": ` (JSON chưa hoàn chỉnh) với `contentType=application/json`. Message đã vào queue và đã được RabbitMQ giao tới consumer, nhưng Spring không thể tạo đối tượng `OrderCreatedEvent`. **Method `onOrderCreated` chưa chạy**, nên đặt `try/catch` bên trong method không giúp bắt lỗi này.
+Another producer sends the body `{"orderId": ` (incomplete JSON) with `contentType=application/json`. The message enters the queue and RabbitMQ delivers it to the consumer, yet Spring cannot instantiate `OrderCreatedEvent`. **Method `onOrderCreated` has not run yet**, so placing a `try/catch` inside the method will not catch this error.
 
-Bài học thuộc chương **Gửi nhận với Spring AMQP**, tập trung vào đường đi của message trước `@RabbitListener`, cách phân loại lỗi chuyển đổi, cách `ConditionalRejectingErrorHandler` quyết định reject, và cách cấu hình **dead-letter queue (DLQ)** để cách ly dữ liệu hỏng. Ví dụ dùng Spring Boot và AMQP 0-9-1; Spring AMQP 4.x sử dụng Jackson 3, trong khi các dự án Spring AMQP 3.x có thể vẫn sử dụng Jackson 2.
+This lesson belongs to the **Messaging with Spring AMQP** chapter, focusing on the message path prior to `@RabbitListener`, classifying conversion errors, how `ConditionalRejectingErrorHandler` decides to reject, and configuring a **dead-letter queue (DLQ)** to quarantine malformed data. Examples use Spring Boot and AMQP 0-9-1; Spring AMQP 4.x uses Jackson 3, while Spring AMQP 3.x projects may still use Jackson 2.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Mô tả các giai đoạn từ AMQP delivery đến Java method `@RabbitListener`.
-- Phân biệt lỗi JSON/`MessageConverter`, lỗi ánh xạ tham số, validation và lỗi nghiệp vụ xảy ra **sau khi** listener bắt đầu chạy.
-- Giải thích vì sao một số message bị đánh dấu **fatal** và reject mà không requeue.
-- Phân biệt `ErrorHandler` của listener container với `RabbitListenerErrorHandler` gắn vào `@RabbitListener`.
-- Cấu hình JSON converter, xử lý lỗi và DLX/DLQ với ví dụ Spring Boot có thể thực hành.
-- Hiểu tác động của `defaultRequeueRejected`, `AmqpRejectAndDontRequeueException`, `x-death` và acknowledge mode.
-- Chẩn đoán message lỗi qua log, metadata và Management UI mà không làm mất dữ liệu nhạy cảm.
+- Describe the stages from AMQP delivery to the `@RabbitListener` Java method.
+- Distinguish JSON/`MessageConverter` failures, argument mapping failures, validation errors, and business exceptions occurring **after** the listener starts executing.
+- Explain why certain messages are marked **fatal** and rejected without requeuing.
+- Distinguish the listener container's `ErrorHandler` from a `RabbitListenerErrorHandler` attached to `@RabbitListener`.
+- Configure a JSON converter, error handling, and DLX/DLQ with a runnable Spring Boot example.
+- Understand the effects of `defaultRequeueRejected`, `AmqpRejectAndDontRequeueException`, `x-death`, and acknowledge modes.
+- Diagnose failing messages using logs, metadata, and the Management UI without exposing sensitive data.
 
-## 2. Đường đi của một message trước khi vào listener
+## 2. Path of a Message Before Entering the Listener
 
-RabbitMQ chỉ lưu và vận chuyển body dưới dạng bytes cùng properties/headers; nó không chuyển JSON sang Java DTO. Việc chuyển đổi xảy ra **trong Spring AMQP ở phía consumer**.
+RabbitMQ only stores and transports bodies as bytes alongside properties/headers; it does not convert JSON into Java DTOs. Conversion occurs **inside Spring AMQP on the consumer side**.
 
 ```mermaid
 flowchart TD
-    R["RabbitMQ queue<br/>AMQP body + properties"] --> C["Listener container<br/>nhận delivery"]
+    R["RabbitMQ queue<br/>AMQP body + properties"] --> C["Listener container<br/>receives delivery"]
     C --> MC{"AMQP MessageConverter<br/>body + contentType + type info"}
-    MC -->|"Lỗi JSON / encoding / class mapping"| E["Exception trước listener<br/>error handling"]
-    MC -->|"Chuyển đổi bước 1 thành công"| ARG{"Method argument conversion<br/>đến tham số @RabbitListener"}
-    ARG -->|"Lỗi kiểu / validation"| E
-    ARG -->|"Thành công"| M["@RabbitListener method<br/>thực thi nghiệp vụ"]
-    M -->|"Thành công"| ACK["Ack theo container"]
-    M -->|"Ném exception"| E
-    E --> H{"Fatal? Chính sách requeue?"}
-    H -->|"Reject, requeue=false"| DLX["DLX/DLQ nếu có cấu hình"]
+    MC -->|"JSON / encoding / class mapping error"| E["Pre-listener exception<br/>error handling"]
+    MC -->|"Stage 1 conversion succeeds"| ARG{"Method argument conversion<br/>to @RabbitListener parameter"}
+    ARG -->|"Type / validation error"| E
+    ARG -->|"Success"| M["@RabbitListener method<br/>executes business logic"]
+    M -->|"Success"| ACK["Ack per container"]
+    M -->|"Throws exception"| E
+    E --> H{"Fatal? Requeue policy?"}
+    H -->|"Reject, requeue=false"| DLX["DLX/DLQ if configured"]
     H -->|"Requeue=true"| R
 ```
 
-Sơ đồ biểu diễn luồng logic; thứ tự cụ thể của adapter, message converter, method argument converter và error handler còn phụ thuộc phiên bản/cấu hình Spring AMQP. Điều nhất quán là **một lỗi xảy ra trước khi phương thức người dùng được gọi thì không thể bắt bằng `try/catch` nằm trong phương thức đó**.
+The diagram shows the logical flow; exact ordering across adapters, message converters, method argument converters, and error handlers depends on the Spring AMQP version and configuration. What remains consistent is that **an error occurring before the user method is invoked cannot be caught by a `try/catch` inside that method**.
 
-Spring AMQP phân biệt hai giai đoạn chuyển đổi trong listener gắn annotation:
+Spring AMQP separates two conversion stages for annotated listeners:
 
-1. **AMQP message conversion:** `org.springframework.amqp.support.converter.MessageConverter` đọc `org.springframework.amqp.core.Message` (body bytes + `MessageProperties`), tạo payload/đối tượng Java.
-2. **Method argument conversion:** hạ tầng Spring Messaging ánh xạ payload vào tham số của phương thức, ví dụ `OrderCreatedEvent`, và có thể thực hiện validation nếu đã cấu hình.
+1. **AMQP message conversion:** `org.springframework.amqp.support.converter.MessageConverter` reads `org.springframework.amqp.core.Message` (body bytes + `MessageProperties`) and produces a Java payload/object.
+2. **Method argument conversion:** Spring Messaging infrastructure binds the payload onto the method parameter—such as `OrderCreatedEvent`—and may run validation if configured.
 
-Điều này giải thích vì sao một payload có thể parse thành công nhưng vẫn lỗi khi Spring cố gọi một method có tham số không phù hợp.
+This explains why a payload can parse cleanly yet still fail when Spring attempts to invoke a method with an incompatible parameter signature.
 
-## 3. Những lỗi xuất hiện ở từng giai đoạn
+## 3. Errors Appearing at Each Stage
 
-| Tình huống | Giai đoạn thường bị lỗi | Listener đã chạy? | Cách xử lý |
+| Situation | Typical Failing Stage | Listener Ran? | Handling Approach |
 | --- | --- | :---: | --- |
-| Body `{"orderId":` không phải JSON hợp lệ | Jackson JSON converter | Chưa | Xem là dữ liệu hỏng; cách ly, sửa producer/schema |
-| Khai báo `contentEncoding` không hợp lệ | AMQP converter/giải mã | Chưa | Sửa metadata/encoding |
-| Body JSON có trường số nhưng khai báo object/kiểu Java không tương thích | Jackson deserialize | Chưa | Kiểm tra contract, Jackson mapping |
-| `contentType=text/plain` nhưng listener yêu cầu DTO | Có thể converter trả `byte[]`; sau đó lỗi method argument | Chưa | Đồng bộ content type và converter |
-| `@RabbitListener` yêu cầu tham số không ánh xạ được | Spring Messaging method argument conversion | Chưa | Sửa signature hoặc converter |
-| `@Valid` thất bại và validation đã được cấu hình | Validation trước invocation | Chưa | Phân loại là lỗi contract nếu dữ liệu không hợp lệ |
-| JSON hợp lệ, DTO tạo được nhưng `schemaVersion=99` không hỗ trợ | Thường trong validation/logic ứng dụng | Tùy cách triển khai | Reject không requeue theo chính sách |
-| JSON hợp lệ; method đang chạy nhưng database lỗi tạm thời | Logic nghiệp vụ | **Rồi** | Retry hữu hạn/backoff, tránh gửi lại vô hạn |
+| Body `{"orderId":` is invalid JSON | Jackson JSON converter | No | Treat as malformed data; quarantine, fix producer/schema |
+| Invalid `contentEncoding` declared | AMQP converter/decoding | No | Fix metadata/encoding |
+| JSON numeric field mismatched with incompatible Java object/type | Jackson deserialization | No | Inspect contract, Jackson mapping |
+| `contentType=text/plain` while listener expects DTO | Converter may return `byte[]`; fails in method argument binding | No | Align content type and converter |
+| `@RabbitListener` declares an unmappable parameter | Spring Messaging method argument conversion | No | Fix signature or converter |
+| `@Valid` fails when validation is enabled | Pre-invocation validation | No | Classify as contract error if invalid data |
+| Valid JSON, DTO built, but `schemaVersion=99` unsupported | Usually in app validation/logic | Implementation-dependent | Reject without requeue per policy |
+| Valid JSON; method running when DB hits transient failure | Business logic | **Yes** | Bounded retry/backoff, avoid infinite requeues |
 
-**Phân biệt quan trọng:** JSON không hợp lệ thường gây lỗi parse ngay; còn **sai `contentType` không nhất thiết làm JSON converter ném exception**. Tùy version và cấu hình, converter có thể trả raw `byte[]` để bước ánh xạ tham số xử lý. Vì vậy phải theo dõi exception chain, đừng kết luận mọi trường hợp đều là `MessageConversionException` từ Jackson.
+**Crucial distinction:** invalid JSON usually triggers a parse error immediately; **a wrong `contentType` does not always make the JSON converter throw an exception**. Depending on version and config, the converter may return raw `byte[]` for the argument-binding stage to handle. Always inspect the full exception chain rather than assuming every case is a Jackson `MessageConversionException`.
 
-Thêm một tình huống khác: `{"orderId":null}` vẫn là JSON hợp lệ và có thể deserialize thành DTO có trường rỗng. Converter **không tự đảm bảo** contract nghiệp vụ được thỏa mãn. Validation phải được thiết kế riêng.
+Another nuance: `{"orderId":null}` is still valid JSON and can deserialize into a DTO with a null field. A converter **does not automatically enforce** business contract rules. Validation must be implemented explicitly.
 
-## 4. `MessageConverter`, `contentType` và kiểu DTO
+## 4. `MessageConverter`, `contentType`, and DTO Types
 
-`SimpleMessageConverter` mặc định xử lý `String`, `byte[]` và một số dữ liệu Java Serializable. Để nhận JSON thành DTO, cấu hình Jackson JSON converter.
+The default `SimpleMessageConverter` handles `String`, `byte[]`, and certain Java `Serializable` data. To deserialize JSON into DTOs, configure a Jackson JSON converter.
 
 ### Spring AMQP 4.x
 
@@ -91,7 +91,7 @@ public class JsonMessageConfig {
 }
 ```
 
-`JacksonJsonMessageConverter` dùng Jackson 3 trong Spring AMQP 4.x. **Nếu dự án dùng Spring AMQP 3.x**, thay bằng `Jackson2JsonMessageConverter` (Jackson 2):
+`JacksonJsonMessageConverter` uses Jackson 3 in Spring AMQP 4.x. **For Spring AMQP 3.x projects**, substitute `Jackson2JsonMessageConverter` (Jackson 2):
 
 ```java
 import org.springframework.amqp.support.converter.Jackson2JsonMessageConverter;
@@ -104,30 +104,30 @@ MessageConverter jsonMessageConverter() {
 }
 ```
 
-Hai đoạn trên là **hai phương án theo phiên bản**, không đăng ký cả hai bean trong cùng ứng dụng. Khi dùng `spring-boot-starter-amqp` và Spring Boot auto-configuration thông thường, Spring có thể gắn bean `MessageConverter` phù hợp vào `RabbitTemplate` và listener factory mặc định. Nếu tạo factory riêng, phải tự gắn converter vào factory đó.
+These are **two version-specific alternatives**—do not register both beans in the same application. Under standard `spring-boot-starter-amqp` and Spring Boot auto-configuration, Spring attaches an eligible `MessageConverter` bean to `RabbitTemplate` and the default listener factory. If creating custom factories, attach the converter to them explicitly.
 
-### Metadata trên message
+### Message Metadata
 
-Message gửi bởi producer Java hoặc producer ngôn ngữ khác nên có body và properties nhất quán:
+Messages sent by Java or non-Java producers should have consistent body and properties:
 
 ```text
 exchange: orders.events
 routingKey: orders.created
 contentType: application/json
-contentEncoding: UTF-8 (nếu thiết lập thuộc tính này)
+contentEncoding: UTF-8 (if setting this property)
 messageId: 3c770cb5-7e58-4247-a09b-82b88ec38f25
 body: {"eventId":"3c770cb5-7e58-4247-a09b-82b88ec38f25",
        "eventType":"orders.created","schemaVersion":1,
        "orderId":"ORD-1001"}
 ```
 
-Trong Spring AMQP, converter Jackson có thể suy ra Java class từ tham số **concrete** của `@RabbitListener` ở cấp method, ngay cả khi producer không cung cấp header `__TypeId__`. Khi class là interface, abstract type, hoặc dùng multi-method listener, cần xem quy tắc type mapping/headers tương ứng.
+In Spring AMQP, Jackson converters can infer the Java class from a **concrete** parameter on a method-level `@RabbitListener`, even when the producer omits the `__TypeId__` header. When the type is an interface, abstract type, or multi-method listener, consult the corresponding type mapping/header rules.
 
-Không coi header `__TypeId__` chứa tên đầy đủ Java class là hợp đồng dữ liệu liên dịch vụ. Nếu để dữ liệu không đáng tin cậy quyết định class được deserialize, phải giới hạn trusted packages hoặc dùng alias mapping cụ thể; không mở quyền cho tất cả class một cách tùy tiện.
+Do not treat `__TypeId__` carrying a fully qualified Java class name as an inter-service data contract. If untrusted inputs influence which class gets deserialized, restrict trusted packages or use explicit alias mappings; never open deserialization to all classes arbitrarily.
 
-## 5. Vì sao `try/catch` bên trong listener không bắt được?
+## 5. Why Can't `try/catch` Inside the Listener Catch It?
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -138,11 +138,11 @@ public class BillingListener {
     @RabbitListener(queues = "billing.orders.inbox")
     public void handle(OrderCreatedEvent event) {
         try {
-            // Chỉ vào đây khi Spring tạo được OrderCreatedEvent
-            // và chuyển đổi/ánh xạ tham số thành công.
+            // Reached only once Spring constructs OrderCreatedEvent
+            // and parameter conversion/binding succeeds.
             createBillingRecord(event);
         } catch (RuntimeException failure) {
-            // Không bắt được malformed JSON từ trước khi invoke.
+            // Cannot catch malformed JSON from before invocation.
             throw failure;
         }
     }
@@ -162,66 +162,66 @@ public record OrderCreatedEvent(
 }
 ```
 
-Nếu Jackson không parse được body, Spring không thể tạo `event`, nên method `handle(...)` không được gọi. Lỗi sẽ đi theo chuỗi exception của listener adapter/container và tới error handling. Do đó **quan sát log ở tầng container** là cần thiết để phân biệt lỗi pre-listener với lỗi do chính method ném ra.
+If Jackson fails to parse the body, Spring cannot create `event`, so `handle(...)` is never invoked. The failure propagates down the listener adapter/container exception chain to error handling. Thus **monitoring container-level logs** is essential to separate pre-listener errors from exceptions thrown inside the method itself.
 
-## 6. `ConditionalRejectingErrorHandler` mặc định xử lý ra sao?
+## 6. How Does the Default `ConditionalRejectingErrorHandler` Behave?
 
-Trong Spring AMQP, error handler mặc định cho listener container là **`ConditionalRejectingErrorHandler`**. Nó dùng `FatalExceptionStrategy` để phát hiện một số lỗi không thể tự hết nếu broker giao lại **cùng một message**.
+In Spring AMQP, the default error handler for listener containers is **`ConditionalRejectingErrorHandler`**. It uses a `FatalExceptionStrategy` to identify errors that cannot self-heal if the broker redelivers **the exact same message**.
 
-Các lỗi thuộc nhóm fatal được hỗ trợ mặc định bao gồm:
+Exceptions classified as fatal by default include:
 
-| Loại lỗi | Ý nghĩa |
+| Exception Type | Meaning |
 | --- | --- |
-| `org.springframework.amqp.support.converter.MessageConversionException` | Chuyển AMQP body/properties thành đối tượng thất bại |
-| `org.springframework.messaging.converter.MessageConversionException` | Chuyển đổi ở tầng Spring Messaging thất bại |
-| `org.springframework.messaging.handler.annotation.support.MethodArgumentNotValidException` | Validation tham số method không thành công |
-| `org.springframework.messaging.handler.annotation.support.MethodArgumentTypeMismatchException` | Payload không khớp kiểu tham số method |
-| `NoSuchMethodException`, `ClassCastException` trong exception chain liên quan | Không chọn được handler/kiểu xử lý thích hợp |
+| `org.springframework.amqp.support.converter.MessageConversionException` | Converting AMQP body/properties into an object failed |
+| `org.springframework.messaging.converter.MessageConversionException` | Spring Messaging-layer conversion failed |
+| `org.springframework.messaging.handler.annotation.support.MethodArgumentNotValidException` | Method parameter validation failed |
+| `org.springframework.messaging.handler.annotation.support.MethodArgumentTypeMismatchException` | Payload does not match method parameter type |
+| `NoSuchMethodException`, `ClassCastException` in relevant exception chains | Could not select a matching handler or target type |
 
-Nếu xác định exception là **fatal**, handler thường bọc/làm phát sinh `AmqpRejectAndDontRequeueException`. Listener container sau đó từ chối message với ý nghĩa **`requeue=false`**. Khi queue có cấu hình DLX hợp lệ, RabbitMQ có thể chuyển message sang DLQ; nếu không có, message có thể bị loại bỏ.
+When an exception is deemed **fatal**, the handler wraps/raises `AmqpRejectAndDontRequeueException`. The listener container then rejects the message with **`requeue=false`**. If the queue has a valid DLX configured, RabbitMQ can route the message to the DLQ; otherwise, the message may be dropped.
 
-Đây là lựa chọn hợp lý cho dữ liệu cố định bị hỏng: giao lại cùng bytes không thể làm một JSON sai cú pháp trở nên hợp lệ.
+This makes sense for permanently malformed payloads: redelivering the exact same bytes will never turn broken JSON syntax into valid JSON.
 
-### `defaultRequeueRejected` không ghi đè mọi quyết định
+### `defaultRequeueRejected` Does Not Override Every Decision
 
-Thông thường, thuộc tính `defaultRequeueRejected` của listener container là `true`, nghĩa là lỗi handler thông thường có thể khiến message được requeue. Nhưng **fatal conversion** được `ConditionalRejectingErrorHandler` nhận diện và chuyển thành `AmqpRejectAndDontRequeueException`, nên vẫn bị reject **không requeue**.
+Normally, a listener container's `defaultRequeueRejected` defaults to `true`, meaning regular handler exceptions requeue the message. Yet **fatal conversion** errors are detected by `ConditionalRejectingErrorHandler` and translated into `AmqpRejectAndDontRequeueException`, so they are still rejected **without requeue**.
 
-| Trường hợp | Chính sách thông dụng | Hệ quả |
+| Scenario | Common Policy | Consequence |
 | --- | --- | --- |
-| Converter lỗi fatal | `ConditionalRejectingErrorHandler` → không requeue | Dead-letter hoặc discard tùy cấu hình broker |
-| Nghiệp vụ ném exception thông thường | `defaultRequeueRejected=true` | Có thể requeue liên tục nếu không có retry limit |
-| Nghiệp vụ ném `AmqpRejectAndDontRequeueException` | Không requeue | Dead-letter hoặc discard |
-| Nghiệp vụ ném `ImmediateRequeueAmqpException` | Buộc requeue | Dùng cẩn trọng, tránh retry không giới hạn |
-| `defaultRequeueRejected=false` | Lỗi thông thường cũng không requeue | Chỉ phù hợp khi đã có DLQ/chính sách xử lý |
+| Fatal converter error | `ConditionalRejectingErrorHandler` → no requeue | Dead-lettered or discarded per broker config |
+| Business throws regular exception | `defaultRequeueRejected=true` | Can requeue continuously without retry limits |
+| Business throws `AmqpRejectAndDontRequeueException` | No requeue | Dead-lettered or discarded |
+| Business throws `ImmediateRequeueAmqpException` | Forces requeue | Use carefully; avoid unbounded retries |
+| `defaultRequeueRejected=false` | Regular errors also skip requeue | Appropriate only with DLQ/handling policy in place |
 
-Không nên tắt `ConditionalRejectingErrorHandler` rồi tin rằng việc đặt `defaultRequeueRejected=true` sẽ xử lý tốt mọi lỗi: một message độc hại hoặc sai schema có thể khiến consumer đọc lặp vô hạn.
+Do not disable `ConditionalRejectingErrorHandler` assuming `defaultRequeueRejected=true` handles everything: a poison or schema-broken message can trap consumers in an infinite loop.
 
-### AcknowledgeMode.MANUAL
+### `AcknowledgeMode.MANUAL`
 
-Ở chế độ manual ack, lỗi conversion có thể xảy ra trước khi method có cơ hội gọi `basicAck` hoặc `basicNack`. Với các phiên bản Spring AMQP hiện đại, `ConditionalRejectingErrorHandler` có hành vi **reject fatal message ngay cả ở MANUAL mode** (thuộc tính `rejectManual` mặc định là `true`). Nếu tùy biến `rejectManual=false`, phải tự thiết kế đường giải phóng delivery tránh message nằm ở trạng thái unacked.
+In manual ack mode, conversion failures can happen before the method ever has a chance to call `basicAck` or `basicNack`. In modern Spring AMQP releases, `ConditionalRejectingErrorHandler` **rejects fatal messages even in MANUAL mode** (the `rejectManual` property defaults to `true`). If customizing `rejectManual=false`, you must provide your own delivery-settlement path so messages do not stay stuck unacked.
 
-Với `spring.rabbitmq.listener.simple.acknowledge-mode: auto` trong Spring Boot, `AUTO` nghĩa là **container ack sau khi method thành công**; khác với `autoAck=true` của raw RabbitMQ Java Client.
+With `spring.rabbitmq.listener.simple.acknowledge-mode: auto` in Spring Boot, `AUTO` means **the container acks after the method completes cleanly**—unlike raw RabbitMQ Java Client's `autoAck=true`.
 
-### Thận trọng với header `x-death`
+### Beware the `x-death` Header
 
-Message từng đi qua DLX/DLQ có thể có `x-death` do broker thêm vào. Với một message fatal đã có `x-death`, `ConditionalRejectingErrorHandler` mặc định có hành vi **discard** để ngăn vòng lặp dead-letter/retry không hồi kết; cấu hình `discardFatalsWithXDeath` có thể thay đổi hành vi đó.
+Messages that have passed through a DLX/DLQ carry an `x-death` header added by the broker. When a fatal message already carries `x-death`, `ConditionalRejectingErrorHandler` defaults to **discarding** it to break endless dead-letter/retry cycles; `discardFatalsWithXDeath` controls this behavior.
 
-Hệ quả vận hành: đừng xây quy trình chỉ dựa vào việc message malformed sẽ mãi quay lại queue qua TTL/DLX. Dữ liệu không sửa sẽ tiếp tục lỗi; với trường hợp fatal và `x-death`, ứng dụng có thể discard trong lần xử lý tiếp theo. Thiết kế **quarantine queue** và quy trình replay sau khi đã sửa nguyên nhân.
+Operational consequence: never build a workflow assuming malformed messages will endlessly bounce back via TTL/DLX. Unfixed payloads continue failing; for fatal errors carrying `x-death`, the app may discard them on the next pass. Design a **quarantine queue** and a replay workflow run only after fixing the root cause.
 
-## 7. Hai cấp error handler: container và `@RabbitListener`
+## 7. Two Error Handler Levels: Container vs. `@RabbitListener`
 
-Spring AMQP có các điểm mở rộng gần tên nhau nhưng khác phạm vi:
+Spring AMQP offers two similarly named extension points with different scopes:
 
-| Thành phần | Gắn ở đâu? | Xử lý gì? | Chú ý |
+| Component | Attached Where? | Handles What? | Notes |
 | --- | --- | --- | --- |
-| `org.springframework.util.ErrorHandler` (thực thi bằng `ConditionalRejectingErrorHandler`) | `SimpleRabbitListenerContainerFactory` / listener container | Exception từ quá trình nhận, chuyển đổi, gọi listener; quyết định fatal/reject | Ảnh hưởng quyết định requeue/ack cuối cùng |
-| `RabbitListenerErrorHandler` | Bean được tham chiếu bằng `@RabbitListener(errorHandler="...")` | Lỗi trong adapter của listener, có raw AMQP message và exception | Có thể trả reply/throw; không thay mọi lỗi container/broker |
-| `try/catch` trong method | Trong Java method listener | Lỗi xảy ra **sau khi** method bắt đầu | Không thấy lỗi chuyển đổi trước invocation |
-| Retry advice/interceptor | Listener container/advice chain | Retry trong ứng dụng với backoff và recovery policy | Phải giới hạn, phân biệt lỗi có thể retry |
+| `org.springframework.util.ErrorHandler` (implemented by `ConditionalRejectingErrorHandler`) | `SimpleRabbitListenerContainerFactory` / listener container | Exceptions across receiving, conversion, and listener invocation; decides fatal/reject | Governs final requeue/ack decision |
+| `RabbitListenerErrorHandler` | Bean referenced via `@RabbitListener(errorHandler="...")` | Errors in the listener adapter, receiving raw AMQP message and exception | Can return a reply or throw; does not cover all container/broker errors |
+| `try/catch` in method | Inside the listener Java method | Exceptions thrown **after** method entry | Never sees pre-invocation conversion errors |
+| Retry advice/interceptor | Listener container / advice chain | In-app retries with backoff and recovery policy | Must be bounded and distinguish retryable errors |
 
-### 7.1. `RabbitListenerErrorHandler` nhận raw message khi conversion lỗi
+### 7.1. `RabbitListenerErrorHandler` Receives the Raw Message on Conversion Errors
 
-Trong Spring AMQP hiện đại, `@RabbitListener(errorHandler="...")` có thể nhận cả lỗi message conversion; khi lỗi xảy ra trước khi tạo `org.springframework.messaging.Message<?>`, tham số `message` của handler **có thể bằng `null`**, còn `amqpMessage` vẫn cho phép xem metadata của delivery.
+In modern Spring AMQP, `@RabbitListener(errorHandler="...")` can also receive message conversion errors; when failure occurs before constructing `org.springframework.messaging.Message<?>`, the handler's `message` parameter **can be `null`**, while `amqpMessage` still exposes delivery metadata.
 
 ```java
 import org.springframework.amqp.AmqpRejectAndDontRequeueException;
@@ -241,7 +241,7 @@ public class ListenerErrorConfig {
                     props.getContentType(),
                     exception.getClass().getSimpleName());
 
-            // Ném lỗi để container thực hiện reject/no-requeue.
+            // Throw to instruct container to reject without requeuing.
             throw new AmqpRejectAndDontRequeueException(
                     "Invalid event payload or listener conversion", exception);
         };
@@ -249,27 +249,27 @@ public class ListenerErrorConfig {
 }
 ```
 
-Áp dụng bean này vào method:
+Applying the bean to the method:
 
 ```java
 @RabbitListener(
         queues = "billing.orders.inbox",
         errorHandler = "conversionAuditHandler")
 public void onOrderCreated(OrderCreatedEvent event) {
-    // Chỉ chạy sau khi conversion hoàn thành.
+    // Runs only after conversion succeeds.
     createBillingRecord(event);
 }
 ```
 
-Đoạn code chủ đích **không đọc hay in raw body**: payload có thể chứa thông tin nhạy cảm hoặc quá lớn. Trong production, ghi thêm event ID, queue name, correlation ID, trace ID, fingerprint của payload, loại lỗi và thời điểm, theo chính sách log an toàn.
+Notice the snippet deliberately **does not read or print the raw body**: payloads may contain sensitive data or be huge. In production, log event ID, queue name, correlation ID, trace ID, payload fingerprint, error type, and timestamp according to safe logging policies.
 
-Lưu ý việc handler trên **reject mọi exception đi qua nó**. Khi áp dụng vào thực tế, hãy phân loại: lỗi database tạm thời có thể cần retry có giới hạn, còn JSON sai syntax nên cách ly. Không dùng cấu hình này nguyên xi cho listener đang xử lý sự cố tạm thời nếu muốn retry.
+Also note that this handler **rejects every exception passing through it**. In real systems, classify exceptions: transient DB outages may merit bounded retries, whereas invalid JSON syntax should be quarantined. Do not apply this snippet unchanged to a listener needing retries for transient failures.
 
-**Giới hạn:** `RabbitListenerErrorHandler` xử lý lỗi đi qua listener adapter; nó không phải callback cho lỗi TCP/AMQP channel, sự cố broker, lỗi cấu hình topology hoặc mọi lỗi trước adapter. Những tình huống đó vẫn được xử lý ở container, connection factory và hệ thống vận hành.
+**Scope limitation:** `RabbitListenerErrorHandler` handles errors passing through the listener adapter; it is not a callback for TCP/AMQP channel failures, broker outages, topology misconfigurations, or errors prior to the adapter. Those remain handled by the container, connection factory, and operations layer.
 
-### 7.2. Tùy biến quy tắc fatal ở cấp container
+### 7.2. Customizing Fatal Rules at the Container Level
 
-Nếu cần đánh dấu một exception nghiệp vụ **vĩnh viễn** là fatal, Spring AMQP cho phép triển khai `FatalExceptionStrategy` hoặc mở rộng `ConditionalRejectingErrorHandler.DefaultExceptionStrategy`:
+To flag a **permanent** business exception as fatal, Spring AMQP lets you implement `FatalExceptionStrategy` or extend `ConditionalRejectingErrorHandler.DefaultExceptionStrategy`:
 
 ```java
 import org.springframework.amqp.rabbit.listener.ConditionalRejectingErrorHandler;
@@ -283,35 +283,35 @@ class BusinessFatalStrategy
     }
 }
 
-// Bổ sung vào SimpleRabbitListenerContainerFactory do ứng dụng tạo:
+// Attach to an application-created SimpleRabbitListenerContainerFactory:
 factory.setErrorHandler(
         new ConditionalRejectingErrorHandler(new BusinessFatalStrategy()));
 ```
 
-Trong ví dụ, `UnsupportedSchemaVersionException` là exception ứng dụng tự định nghĩa; `factory` là `SimpleRabbitListenerContainerFactory` đã được tạo, gắn connection factory và converter. Hãy kiểm tra chính sách lỗi đang có trước khi thay thế error handler mặc định, đặc biệt khi dùng custom listener container factory. Trong Spring Boot, tự tạo factory khác có thể cần đồng bộ thêm cấu hình từ `SimpleRabbitListenerContainerFactoryConfigurer`.
+In this snippet, `UnsupportedSchemaVersionException` is an application-defined exception; `factory` is an instantiated `SimpleRabbitListenerContainerFactory` already configured with connection factory and converter. Review existing error policies before replacing the default error handler, especially on custom listener container factories. In Spring Boot, creating a custom factory may also require syncing configuration from `SimpleRabbitListenerContainerFactoryConfigurer`.
 
-Không định nghĩa tất cả `RuntimeException` là fatal: timeout database và lỗi mạng tạm thời thường cần retry khác với sai schema không thể tự sửa.
+Never mark every `RuntimeException` as fatal: database timeouts and transient network errors normally need retries rather than immediate rejection like unfixable schema mismatches.
 
-## 8. Tạo queue cách ly để không mất dấu message hỏng
+## 8. Creating a Quarantine Queue to Never Lose Track of Broken Messages
 
-Mục tiêu là khi converter thất bại, message được **reject không requeue**, broker dead-letter sang queue riêng để điều tra. Dùng:
+The goal is: when conversion fails, the message is **rejected without requeue** and dead-lettered by the broker to a dedicated queue for investigation. Use:
 
-- Exchange đầu vào `orders.events` kiểu `topic`.
-- Queue chính `billing.orders.inbox`, bind với `orders.created`.
+- Input exchange `orders.events` of type `topic`.
+- Main queue `billing.orders.inbox`, bound to `orders.created`.
 - Dead-letter exchange `billing.invalid.dlx`.
-- Queue cách ly `billing.orders.invalid`, bind với routing key `invalid`.
+- Quarantine queue `billing.orders.invalid`, bound with routing key `invalid`.
 
 ```mermaid
 flowchart LR
     P["Producer"] -->|"orders.created"| X{{"orders.events<br/>topic"}}
     X --> Q["billing.orders.inbox<br/>main queue"]
-    Q -->|"convert lỗi"| REJ["Reject<br/>requeue=false"]
+    Q -->|"conversion fails"| REJ["Reject<br/>requeue=false"]
     REJ -->|"dead-letter"| D{{"billing.invalid.dlx<br/>direct"}}
     D -->|"invalid"| DLQ["billing.orders.invalid<br/>quarantine"]
-    Q -->|"convert OK"| L["@RabbitListener"]
+    Q -->|"conversion OK"| L["@RabbitListener"]
 ```
 
-### Topology minh họa với Spring AMQP
+### Sample Topology in Spring AMQP
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -363,18 +363,18 @@ public class BillingQueueTopology {
 }
 ```
 
-Đây là ví dụ cho **vhost thực hành mới**. Lệnh `deadLetterExchange(...)` và `deadLetterRoutingKey(...)` ghi cứng các `x-arguments` vào định nghĩa queue. Với production, **RabbitMQ khuyến nghị khai báo DLX bằng policy** để có thể đổi cấu hình khi vận hành mà không phải xóa/tạo lại queue. Nếu queue `billing.orders.inbox` đã tồn tại với arguments khác, khai báo lại có thể lỗi `406 PRECONDITION_FAILED`.
+This example targets a **fresh practice vhost**. `deadLetterExchange(...)` and `deadLetterRoutingKey(...)` hardcode `x-arguments` onto the queue definition. For production, **RabbitMQ recommends declaring DLXs via policies** so settings can evolve operationally without deleting/recreating queues. If `billing.orders.inbox` already exists with different arguments, redeclaring it fails with `406 PRECONDITION_FAILED`.
 
-Đừng nhầm hai điều:
+Do not confuse two facts:
 
-1. `AmqpRejectAndDontRequeueException` chỉ giúp container **yêu cầu broker không requeue**.
-2. **Broker mới là bên quyết định dead-letter**. Nếu thiếu DLX, binding sai, sai quyền hoặc đích không có queue, message có thể không được lưu như mong đợi.
+1. `AmqpRejectAndDontRequeueException` only tells the container to **ask the broker not to requeue**.
+2. **The broker is what actually dead-letters.** If the DLX is missing, bindings are wrong, permissions fail, or no destination queue exists, messages will not be retained as expected.
 
-**Quarantine queue** nên có quyền đọc/ghi hạn chế, retention và quy trình xử lý thủ công hoặc tự động có kiểm soát. Không cho consumer chính lặp lại message hỏng mãi mà không có người quan sát.
+**Quarantine queues** should have restricted read/write permissions, defined retention, and a controlled manual or automated inspection process. Never let the primary consumer loop over broken messages silently without visibility.
 
-## 9. Thử gửi message JSON hỏng mà không qua converter
+## 9. Testing Broken JSON Without Passing Through a Converter
 
-Khi muốn kiểm tra lỗi trước listener, phải gửi **raw bytes** trực tiếp, vì `RabbitTemplate.convertAndSend(...)` với DTO hợp lệ thường tạo JSON hợp lệ. `RabbitTemplate.send(...)` cho phép gửi `Message` với body cố ý sai.
+To test pre-listener failures, send **raw bytes** directly, because `RabbitTemplate.convertAndSend(...)` with a valid DTO produces valid JSON. `RabbitTemplate.send(...)` lets you publish a `Message` with an intentionally broken body.
 
 ```java
 import org.springframework.amqp.core.Message;
@@ -405,34 +405,34 @@ public class InvalidMessagePublisher {
 }
 ```
 
-Khi `@RabbitListener` yêu cầu `OrderCreatedEvent` và factory có Jackson converter, body trên thường dẫn tới lỗi parse. Với `ConditionalRejectingErrorHandler` mặc định, message được nhận diện là fatal và reject không requeue. Nếu topology/DLX của phần 8 đã được khai báo thành công, message sẽ được chuyển tới `billing.orders.invalid`.
+When `@RabbitListener` expects `OrderCreatedEvent` and the factory has a Jackson converter, this body causes a parse error. Under the default `ConditionalRejectingErrorHandler`, the message is flagged fatal and rejected without requeue. If the Section 8 topology/DLX is declared, the message moves to `billing.orders.invalid`.
 
-Thao tác gửi trong ví dụ là phương thức gọi từ một component Java; để chạy, tạo `InvalidMessagePublisher` như Spring bean hoặc gọi từ một runner/controller trong **môi trường test**. Không gửi payload hỏng vào hàng đợi production đang phục vụ nghiệp vụ thật.
+To run the send in a project, register `InvalidMessagePublisher` as a Spring bean or invoke it from a runner/controller in a **test environment**. Never inject malformed payloads into a live production queue serving business traffic.
 
-### Gửi message sai content type để thấy một nhánh khác
+### Sending the Wrong Content Type to Observe Another Branch
 
-Nếu gửi body JSON hợp lệ nhưng đặt `contentType=text/plain`, JSON converter có thể **không xử lý body như JSON** mà trả `byte[]`, sau đó Spring không chuyển được bytes thành DTO method. Hoặc hành vi khác tùy converter/version/config. Đây vẫn có thể là lỗi **trước listener**, nhưng không nhất thiết là Jackson parse exception.
+If you send a valid JSON body with `contentType=text/plain`, the JSON converter may **skip parsing it as JSON** and return `byte[]`, after which Spring fails to convert bytes into the method's DTO—or behave differently depending on converter/version/config. This is still a **pre-listener** error, though not necessarily a Jackson parse exception.
 
-Vì vậy khi chẩn đoán, ghi lại cả `contentType`, `contentEncoding`, class exception và cause chain, thay vì chỉ log "Invalid JSON".
+When diagnosing failures, log `contentType`, `contentEncoding`, exception class, and cause chain rather than just printing "Invalid JSON."
 
-## 10. Khi nào dùng retry, khi nào reject?
+## 10. When to Retry, When to Reject?
 
-Không nên dùng một chính sách retry cho mọi exception.
+Never apply a single retry policy to every exception.
 
-| Lỗi | Có khả năng tự hết khi giao lại *cùng bytes*? | Phương án ưu tiên |
+| Failure | Likely to Self-Heal on Redelivery of *Same Bytes*? | Preferred Action |
 | --- | :---: | --- |
-| JSON sai cú pháp | Không | Reject không requeue, DLQ, sửa producer |
-| Charset/`contentType` sai so với contract | Thường không | Quarantine và sửa metadata/producer |
-| Type header trỏ tới Java class không tin cậy/không có | Không nếu consumer cấu hình không đổi | Giới hạn type mapping, sửa contract |
-| Schema version không hỗ trợ | Không nếu service chưa được nâng cấp | DLQ/đường xử lý version riêng |
-| Thiếu trường bắt buộc | Không | Validation + reject/DLQ |
-| Database mất kết nối | Có thể | Retry có giới hạn, backoff, rồi DLQ/alert |
-| Downstream HTTP 503 | Có thể | Retry có giới hạn, circuit breaker nếu thích hợp |
-| Message đã xử lý nhưng ack thất bại khi đứt mạng | Có thể bị gửi lại | Xử lý idempotent theo `eventId` |
+| Malformed JSON syntax | No | Reject without requeue, DLQ, fix producer |
+| Charset/`contentType` violates contract | Usually no | Quarantine and fix metadata/producer |
+| Type header points to untrusted/missing Java class | No if consumer config unchanged | Restrict type mapping, fix contract |
+| Unsupported schema version | No until service upgraded | DLQ / dedicated version handler |
+| Missing required field | No | Validate + reject/DLQ |
+| Database disconnected | Possibly | Bounded retry with backoff, then DLQ/alert |
+| Downstream HTTP 503 | Possibly | Bounded retry, circuit breaker if appropriate |
+| Message processed but ack lost on disconnect | Possibly redelivered | Idempotent handling keyed by `eventId` |
 
-Với lỗi tạm thời, chọn **retry hữu hạn** ở consumer hoặc retry queue có delay phù hợp; sau giới hạn đưa sang DLQ hoặc cảnh báo. Với lỗi dữ liệu không thể chuyển đổi, đừng dùng TTL/DLX đưa ngay về chính queue cũ nhiều lần.
+For transient errors, use **bounded retries** at the consumer or a properly delayed retry queue; once exhausted, move to a DLQ or raise an alert. For unconvertible payloads, never use TTL/DLX to bounce them right back into the same main queue repeatedly.
 
-### Một cấu hình Spring Boot cần hiểu rõ
+### A Spring Boot Configuration to Understand Clearly
 
 ```yaml
 spring:
@@ -445,24 +445,24 @@ spring:
           enabled: false
 ```
 
-Ví dụ trên giữ hành vi requeue mặc định cho lỗi handler thông thường và **không bật retry advice**. Dù `default-requeue-rejected: true`, `ConditionalRejectingErrorHandler` vẫn có thể reject fatal conversion với `requeue=false`. Nếu bật retry advice, phải xác định ngoại lệ nào nên retry và cách xử lý sau khi hết lần; Spring Retry có thể lặp gọi xử lý ngay cả trước khi method listener thực thi.
+This keeps default requeue behavior for normal handler exceptions and **does not enable retry advice**. Even with `default-requeue-rejected: true`, `ConditionalRejectingErrorHandler` still rejects fatal conversion errors with `requeue=false`. If enabling retry advice, define which exceptions should retry and how exhaustion is handled; Spring Retry can repeat processing attempts even before the listener method executes.
 
-**Không nên chỉ đặt `default-requeue-rejected: false` rồi xem như đã có DLQ.** Khi chưa cấu hình DLX, message thất bại có thể bị loại bỏ. Hãy thiết lập và kiểm tra đường dead-letter trước.
+**Never simply set `default-requeue-rejected: false` and assume you have a DLQ.** Without a configured DLX, failing messages may be discarded. Always provision and verify the dead-letter route first.
 
-## 11. Quan sát để phân biệt lỗi trước listener và lỗi nghiệp vụ
+## 11. Observability to Distinguish Pre-Listener Errors from Business Errors
 
-Cần theo dõi ít nhất bốn nhóm thông tin:
+Monitor at least four signal groups:
 
-| Nhóm | Ví dụ chỉ số/log | Ý nghĩa |
+| Group | Example Metric / Log | Meaning |
 | --- | --- | --- |
-| Tính hợp lệ của message | `message_conversion_failed_total`, content type, schema version | Sự cố hợp đồng giữa producer và consumer |
-| Hoạt động listener | `listener_invoked_total`, `listener_failed_total` | Nếu conversion lỗi thì số lần method được gọi có thể không tăng |
-| Xử lý của broker | `messages_ready` tại DLQ, reject/dead-letter events | Message đã được giữ ở đâu |
-| Độ ổn định hạ tầng | Channel/connection shutdown, redeliveries, consumer count | Phân biệt lỗi dữ liệu với lỗi broker/network |
+| Message validity | `message_conversion_failed_total`, content type, schema version | Contract mismatch between producer and consumer |
+| Listener activity | `listener_invoked_total`, `listener_failed_total` | When conversion fails, method invocation counts do not rise |
+| Broker handling | `messages_ready` on DLQ, reject/dead-letter events | Where failing messages landed |
+| Infrastructure stability | Channel/connection shutdowns, redeliveries, consumer count | Separate data errors from broker/network issues |
 
-Một số công cụ giám sát không cung cấp sẵn tất cả metric trên; các tên có hậu tố `_total` trong bảng chỉ là **gợi ý metric ứng dụng tự định nghĩa**, không phải lời khẳng định RabbitMQ/Spring mặc định xuất đúng tên đó.
+Some monitoring stacks do not expose all of these out of the box; the `_total` names in the table are **suggested application-defined metrics**, not a claim that RabbitMQ/Spring exports those exact names by default.
 
-Gợi ý log an toàn:
+Safe log format suggestion:
 
 ```text
 level=WARN
@@ -475,25 +475,25 @@ exception=MessageConversionException
 action=reject-no-requeue
 ```
 
-Đừng log toàn bộ raw payload theo mặc định. Một message hỏng có thể chứa dữ liệu nhạy cảm, payload cực lớn hoặc ký tự điều khiển nhằm phá cấu trúc log. Khi phải lưu raw body phục vụ điều tra, dùng quarantine có kiểm soát truy cập và thời gian lưu phù hợp.
+Never log full raw payloads by default. Malformed messages can contain sensitive data, massive payloads, or control characters intended to corrupt log structure. When raw bodies must be retained for debugging, use an access-controlled quarantine with bounded retention.
 
-### Những câu hỏi khi có sự cố
+### Diagnostic Checklist When Troubleshooting
 
-1. RabbitMQ có thực sự route message đến đúng queue/vhost không?
-2. Body có phải UTF-8 JSON theo contract đã công bố không? `contentType` có đúng không?
-3. Converter mà listener container đang dùng là `SimpleMessageConverter` hay Jackson converter?
-4. Exception bắt đầu từ Jackson, từ Spring Messaging argument converter hay từ Java method?
-5. `ConditionalRejectingErrorHandler` có đánh dấu fatal không? Message bị reject, requeue hay đi DLQ?
-6. DLX, binding, quyền và queue đích có đủ để giữ message không?
-7. Nếu message từng đi qua DLX (`x-death`), handler có đang discard fatal để tránh vòng lặp không?
+1. Did RabbitMQ actually route the message to the right queue/vhost?
+2. Is the body UTF-8 JSON matching the published contract? Is `contentType` accurate?
+3. Is the listener container using `SimpleMessageConverter` or a Jackson converter?
+4. Did the exception originate in Jackson, Spring Messaging argument conversion, or the Java method?
+5. Did `ConditionalRejectingErrorHandler` mark it fatal? Was the message rejected, requeued, or moved to DLQ?
+6. Are the DLX, binding, permissions, and destination queue properly configured to retain it?
+7. If the message already traversed a DLX (`x-death`), is the handler discarding fatals to prevent loops?
 
-## 12. Bài thực hành: kiểm chứng lỗi xảy ra trước khi listener chạy
+## 12. Hands-On Lab: Verifying Failures Before the Listener Runs
 
-**Chuẩn bị:** RabbitMQ test, Spring Boot có `spring-boot-starter-amqp`, bean converter ở phần 4, topology/DLQ phần 8, và một listener nhận `OrderCreatedEvent` như phần 5. Nếu dùng Spring AMQP 3.x, dùng `Jackson2JsonMessageConverter`; Spring AMQP 4.x dùng `JacksonJsonMessageConverter`.
+**Prerequisites:** Test RabbitMQ, Spring Boot with `spring-boot-starter-amqp`, the converter bean from Section 4, topology/DLQ from Section 8, and a listener receiving `OrderCreatedEvent` as in Section 5. For Spring AMQP 3.x, use `Jackson2JsonMessageConverter`; for Spring AMQP 4.x, use `JacksonJsonMessageConverter`.
 
-### Thí nghiệm A — JSON hợp lệ
+### Experiment A — Valid JSON
 
-1. Publish raw JSON hợp lệ:
+1. Publish valid raw JSON:
 
    ```json
    {
@@ -504,58 +504,58 @@ action=reject-no-requeue
    }
    ```
 
-2. Đặt `contentType=application/json`, gửi tới `orders.events` với routing key `orders.created`.
-3. Xác nhận `BillingListener.handle(...)` chạy một lần cho delivery đó; trong consumer thực tế vẫn phải chuẩn bị xử lý redelivery.
+2. Set `contentType=application/json` and send to `orders.events` with routing key `orders.created`.
+3. Verify `BillingListener.handle(...)` runs once for that delivery; in real consumers, still prepare for redeliveries.
 
-### Thí nghiệm B — JSON sai syntax
+### Experiment B — Malformed JSON Syntax
 
-1. Dùng `InvalidMessagePublisher.publishMalformedJson()` gửi body `{"orderId": `.
-2. Đặt điểm dừng/log tại đầu method `BillingListener.handle`; xác nhận method **không được gọi** vì converter thất bại.
-3. Quan sát exception chain và `ConditionalRejectingErrorHandler`.
-4. Kiểm tra message được dead-letter tới `billing.orders.invalid` nếu DLX đã được cấu hình đúng; xác nhận broker gắn metadata về lý do `rejected`.
-5. Kiểm tra `messageId` và các metadata từ raw message; không cần đọc toàn bộ payload ở log production.
+1. Use `InvalidMessagePublisher.publishMalformedJson()` to send `{"orderId": `.
+2. Place a breakpoint/log at the top of `BillingListener.handle`; confirm the method **is never invoked** because conversion fails.
+3. Inspect the exception chain and `ConditionalRejectingErrorHandler`.
+4. Check that the message was dead-lettered to `billing.orders.invalid` when DLX is configured; confirm broker metadata includes the `rejected` reason.
+5. Inspect `messageId` and metadata from the raw message; avoid dumping full payloads in production logs.
 
-### Thí nghiệm C — Content type không phù hợp
+### Experiment C — Mismatched Content Type
 
-1. Publish **body JSON hợp lệ** nhưng dùng `contentType=text/plain`.
-2. Ghi nhận converter trả dữ liệu gì và lỗi xuất hiện ở bước chuyển đổi nào với phiên bản đang dùng.
-3. Sửa `contentType=application/json` và gửi lại **trên vhost test**, xác nhận DTO được tạo đúng.
-4. Giải thích vì sao một exception chuyển kiểu khác với exception parse JSON.
+1. Publish a **valid JSON body** with `contentType=text/plain`.
+2. Record what the converter returns and which conversion step fails on your version.
+3. Fix `contentType=application/json` and resend **on the test vhost**, confirming the DTO builds properly.
+4. Explain why a type conversion exception differs from a JSON parse exception.
 
-### Thí nghiệm D — Tách lỗi nghiệp vụ khỏi lỗi pre-listener
+### Experiment D — Separating Business Errors from Pre-Listener Errors
 
-1. Gửi JSON hợp lệ để method thực sự được gọi.
-2. Tạm thời khiến method ném exception mô phỏng database timeout; quan sát chính sách requeue/retry.
-3. Trả `default-requeue-rejected` theo cấu hình mong muốn và thiết lập retry hữu hạn nếu cần.
-4. Gửi message có `schemaVersion=99` và validate trong method (hoặc tại tầng validation trước invocation nếu được cấu hình); quyết định reject không requeue vì version không hỗ trợ.
-5. Không đưa message sai cú pháp từ DLQ quay lại main queue trước khi sửa dữ liệu/producer.
+1. Send valid JSON so the method is actually invoked.
+2. Temporarily make the method throw an exception simulating a database timeout; observe requeue/retry policy.
+3. Restore desired `default-requeue-rejected` and configure bounded retries if needed.
+4. Send a message with `schemaVersion=99` and validate inside the method (or at pre-invocation validation if configured); reject without requeue for unsupported version.
+5. Never replay syntactically invalid messages from the DLQ back to the main queue until fixing the data or producer.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-Bạn có thể chỉ ra chính xác **lỗi phát sinh ở conversion, argument binding hay trong listener**, giải thích được vì sao `try/catch` bên trong listener không bắt lỗi pre-invocation, và chứng minh message fatal được cách ly ở DLQ khi topology hợp lệ.
+You can pinpoint whether **an error occurred at conversion, argument binding, or inside the listener**, explain why `try/catch` inside the listener misses pre-invocation errors, and demonstrate fatal messages being quarantined in a DLQ when topology is configured.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-1. Vì sao có message đã được RabbitMQ giao nhưng `@RabbitListener` không được gọi?
-2. Hai giai đoạn conversion của annotated listener khác nhau như thế nào?
-3. Body JSON hợp lệ với `contentType=text/plain` có chắc chắn làm Jackson ném parse exception không?
-4. Những exception nào được `ConditionalRejectingErrorHandler` mặc định xem là fatal?
-5. Vì sao `defaultRequeueRejected=true` vẫn có thể dẫn đến `requeue=false`?
-6. `RabbitListenerErrorHandler` khác container `ErrorHandler` ở phạm vi nào?
-7. Khi `convertedMessage` bằng `null` trong `RabbitListenerErrorHandler`, nên dùng đối tượng nào để lấy message ID/content type?
-8. Vì sao reject không requeue **không** đồng nghĩa message được lưu ở DLQ?
-9. Header `x-death` liên quan gì đến nguy cơ lặp vô hạn của message fatal?
-10. Khi dùng `AcknowledgeMode.MANUAL`, ai xử lý delivery nếu lỗi xảy ra trước method listener?
-11. Thêm trường bắt buộc vào contract JSON có thể gây lỗi ở tầng nào?
-12. Khi nào nên dùng retry với backoff và khi nào nên cách ly message ngay?
+1. Why can RabbitMQ deliver a message while `@RabbitListener` is never invoked?
+2. How do the two conversion stages of an annotated listener differ?
+3. Does a valid JSON body with `contentType=text/plain` always cause Jackson to throw a parse exception?
+4. Which exceptions does the default `ConditionalRejectingErrorHandler` treat as fatal?
+5. Why can `defaultRequeueRejected=true` still result in `requeue=false`?
+6. How does `RabbitListenerErrorHandler` differ in scope from the container's `ErrorHandler`?
+7. When `convertedMessage` is `null` in `RabbitListenerErrorHandler`, which object provides the message ID and content type?
+8. Why doesn't rejecting without requeue automatically guarantee the message is stored in a DLQ?
+9. How does the `x-death` header relate to infinite loop risks for fatal messages?
+10. When using `AcknowledgeMode.MANUAL`, who settles the delivery if an error occurs before the listener method?
+11. At which layer can adding a new required field to the JSON contract cause failures?
+12. When should you use retry with backoff vs. quarantining the message immediately?
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AMQP — Exception Handling](https://docs.spring.io/spring-amqp/reference/amqp/exception-handling.html): `ConditionalRejectingErrorHandler`, fatal conversion, `defaultRequeueRejected`, `x-death` và manual ack.
-- [Spring AMQP — Message Conversion for Annotated Methods](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/conversion.html): hai giai đoạn conversion trước khi gọi `@RabbitListener`.
-- [Spring AMQP — Handling Exceptions in Annotated Listeners](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/error-handling.html): `RabbitListenerErrorHandler` và raw AMQP message khi conversion thất bại.
-- [Spring AMQP — Message Converters](https://docs.spring.io/spring-amqp/reference/amqp/message-converters.html): Jackson JSON converter, content type và type mapping.
-- [Spring Boot — AMQP](https://docs.spring.io/spring-boot/reference/messaging/amqp.html): auto-configuration cho `RabbitTemplate`, `MessageConverter`, listener factory.
-- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): lý do dead-letter, cấu hình policy, DLX/binding, `x-death` và giới hạn vận hành.
+- [Spring AMQP — Exception Handling](https://docs.spring.io/spring-amqp/reference/amqp/exception-handling.html): `ConditionalRejectingErrorHandler`, fatal conversions, `defaultRequeueRejected`, `x-death`, and manual ack.
+- [Spring AMQP — Message Conversion for Annotated Methods](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/conversion.html): two conversion stages before invoking `@RabbitListener`.
+- [Spring AMQP — Handling Exceptions in Annotated Listeners](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/error-handling.html): `RabbitListenerErrorHandler` and raw AMQP messages on conversion failures.
+- [Spring AMQP — Message Converters](https://docs.spring.io/spring-amqp/reference/amqp/message-converters.html): Jackson JSON converters, content type, and type mapping.
+- [Spring Boot — AMQP](https://docs.spring.io/spring-boot/reference/messaging/amqp.html): auto-configuration for `RabbitTemplate`, `MessageConverter`, and listener factories.
+- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): dead-lettering triggers, policy configuration, DLX/bindings, `x-death`, and operational limits.
 
-**Ghi nhớ:** Không phải lỗi của consumer nào cũng xuất hiện trong thân `@RabbitListener`. Nếu body hoặc metadata làm conversion thất bại, Spring có thể reject message **trước khi phương thức bắt đầu**, thông qua chính sách của listener container. Muốn vận hành an toàn, cần hiểu rõ điểm xảy ra lỗi, phân biệt fatal và transient, cấu hình DLX/DLQ có kiểm chứng, và chỉ replay message hỏng sau khi đã xử lý nguyên nhân.
+**Takeaway:** Not every consumer failure happens inside the `@RabbitListener` body. If the body or metadata causes conversion to fail, Spring can reject the message **before the method starts**, governed by listener container policy. Safe operations require pinpointing where errors happen, distinguishing fatal from transient failures, provisioning verified DLX/DLQ routes, and replaying broken messages only after fixing their root cause.

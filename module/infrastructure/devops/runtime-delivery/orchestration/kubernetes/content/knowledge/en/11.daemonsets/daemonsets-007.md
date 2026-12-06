@@ -1,93 +1,93 @@
-# Phân biệt DaemonSet với Deployment và static Pod
+# Distinguishing DaemonSet from Deployment and Static Pod
 
-Trong Kubernetes, việc “chạy một container trên node” có thể được thực hiện bởi nhiều mô hình nhưng **mục đích và nơi giữ trạng thái mong muốn khác nhau**. Một Deployment thường bảo đảm **N replica của một ứng dụng** trên cluster; DaemonSet hướng tới **một Pod trên mỗi node đủ điều kiện**; còn static Pod do **kubelet của một node** trực tiếp quản lý từ cấu hình cục bộ, không có controller cluster-level điều phối.
+In Kubernetes, “running a container on a node” can be achieved with multiple models whose **purposes and desired-state locations differ**. A Deployment typically maintains **N replicas of an application** across the cluster; a DaemonSet aims for **one Pod on each eligible node**; and a static Pod is managed directly by **a single node's kubelet** from local configuration, without cluster-level controller orchestration.
 
-Ví dụ: một dịch vụ web cần ba bản sao không nhất thiết dùng ba node khác nhau, nên Deployment thường phù hợp. Một agent thu thập log cần hoạt động trên mọi worker node, nên DaemonSet phù hợp hơn. Còn các thành phần control plane trên một cụm do `kubeadm` dựng có thể được kubelet khởi động dưới dạng static Pod, kể cả khi API server chưa sẵn sàng.
+For example, a web service needing three replicas does not necessarily require three different nodes, so a Deployment usually fits. A log-collecting agent needs to run on every worker node, so a DaemonSet fits better. Meanwhile, control-plane components on a cluster bootstrapped with `kubeadm` can be started by kubelet as static Pods even before the API server is ready.
 
-Bài học thuộc chương **DaemonSet** trong lộ trình thực hành Kubernetes từ Pod, Deployment, Service tới networking, scheduling, RBAC, giám sát và khắc phục sự cố workload. Mục tiêu là chọn **đúng mô hình quản lý Pod** và vận hành dựa trên trạng thái mong muốn, thay vì chỉ so sánh hình thức các file YAML.
+This lesson belongs to the **DaemonSet** chapter in the Kubernetes hands-on track covering Pods, Deployments, and Services through networking, scheduling, RBAC, monitoring, and workload troubleshooting. The goal is choosing **the right Pod management model** and operating from desired state, rather than merely comparing YAML syntax.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt DaemonSet, Deployment và static Pod theo **nguồn desired state**, đơn vị nhân bản, scheduling, ownership, cập nhật và sự cố.
-- Giải thích vì sao DaemonSet tự phản ứng khi node được thêm/xóa, còn Deployment không tự tăng replica theo số node.
-- Đọc các yếu tố xác định **node đủ điều kiện** cho DaemonSet: node selector, node affinity, taints, tolerations, scheduler và khả năng chạy Pod.
-- Hiểu static Pod, file manifest cục bộ và **mirror Pod** trong Kubernetes API; biết giới hạn quản lý static Pod bằng `kubectl`.
-- Quan sát và cập nhật DaemonSet bằng `kubectl get/describe/rollout`; phân tích chỉ số `desiredNumberScheduled`, `numberReady` và `numberMisscheduled`.
-- Thực hành so sánh DaemonSet và Deployment trên một nhóm node được gắn nhãn riêng, đồng thời xử lý an toàn tình huống agent thiếu trên một node.
+- Distinguish DaemonSet, Deployment, and static Pod by **desired-state source**, scaling unit, scheduling, ownership, updates, and failures.
+- Explain why a DaemonSet reacts automatically when nodes are added or removed, whereas a Deployment does not scale replicas with node count.
+- Read factors determining **eligible nodes** for a DaemonSet: node selector, node affinity, taints, tolerations, scheduler, and Pod runnability.
+- Understand static Pods, local manifest files, and **mirror Pods** in the Kubernetes API; know the limits of managing static Pods with `kubectl`.
+- Observe and update a DaemonSet with `kubectl get/describe/rollout`; analyze `desiredNumberScheduled`, `numberReady`, and `numberMisscheduled`.
+- Practice comparing a DaemonSet and a Deployment on a custom-labeled group of nodes, while safely handling a missing agent on a node.
 
-## 1. Bảng so sánh ba mô hình
+## 1. Comparison Table of the Three Models
 
-| Khía cạnh | **DaemonSet** | **Deployment** | **Static Pod** |
+| Dimension | **DaemonSet** | **Deployment** | **Static Pod** |
 | --- | --- | --- | --- |
-| Mục tiêu | Chạy một bản Pod trên **mỗi node đủ điều kiện** ở trạng thái ổn định | Duy trì **số replica mong muốn** của workload | Chạy Pod do **kubelet trên một node** quản lý trực tiếp |
-| Desired state ở đâu? | `DaemonSet` object trong Kubernetes API | `Deployment` object trong Kubernetes API | File manifest cục bộ hoặc nguồn static Pod do kubelet được cấu hình theo dõi |
-| Thành phần quản lý | DaemonSet controller, các thành phần scheduling/kubelet | Deployment controller → ReplicaSet controller → kubelet | **Kubelet**; không có Deployment/DaemonSet controller quản lý static Pod |
-| Cách quyết định số Pod | Từ tập node thỏa điều kiện | Từ `spec.replicas`, có thể do HPA điều chỉnh | Từ cấu hình riêng của từng node; không tự có quy tắc mỗi node một Pod |
-| Khi thêm node phù hợp | Controller thường tạo thêm Pod cho node mới | Không tự tăng replicas chỉ vì node mới xuất hiện | Không tự tạo Pod trên node mới trừ khi node đó có manifest tương ứng |
-| Khi node biến mất | Trạng thái scheduling/Pod thay đổi; controller điều hòa theo node còn phù hợp | Controller duy trì tổng replica mong muốn, có thể tạo Pod thay thế trên node khác | Kubelet của node đó không còn chạy static Pod; không có controller tự đặt nó trên node khác |
-| Scheduling | DaemonSet controller xác định node đích; **default scheduler** thường bind Pod bằng node affinity | Scheduler chọn node theo constraints của Pod | Kubelet chạy Pod **tại node cục bộ**, không dùng lịch trình Deployment |
-| Cập nhật | `RollingUpdate` hoặc `OnDelete` của DaemonSet | Deployment `RollingUpdate` hoặc `Recreate` | Sửa manifest theo dõi bởi kubelet trên từng node |
-| API object dùng để quản lý? | Có, có thể `kubectl apply/edit/rollout` | Có, có thể `kubectl apply/edit/rollout` | **Mirror Pod** có thể hiện trong API nhưng không phải nguồn desired state của static Pod |
-| Ví dụ phù hợp | Node log agent, metrics collector, CNI/node networking agent, một số storage node plugins | API server ứng dụng, web frontend, backend, workers stateless | Thành phần control plane do kubeadm cấu hình, một số dịch vụ khởi động cấp node |
-| Rủi ro chọn sai | Agent chạy trên quá nhiều node, quyền host cao, thêm node là thêm Pod | Không phủ đủ tất cả node khi ứng dụng cần thu thập log/node metrics | Khó cập nhật đồng loạt, không có rollout API, cấu hình lệch giữa node |
+| Goal | Run one Pod instance on **each eligible node** in steady state | Maintain a **desired number of replicas** of a workload | Run a Pod managed directly by **kubelet on one node** |
+| Where is desired state? | `DaemonSet` object in Kubernetes API | `Deployment` object in Kubernetes API | Local manifest file or static Pod source configured for kubelet to watch |
+| Managing components | DaemonSet controller, scheduling/kubelet components | Deployment controller → ReplicaSet controller → kubelet | **Kubelet**; no Deployment/DaemonSet controller manages static Pods |
+| How Pod count is decided | From the set of eligible nodes | From `spec.replicas`, optionally adjusted by HPA | From each node's individual config; no automatic one-Pod-per-node rule |
+| When an eligible node is added | Controller generally creates an additional Pod for the new node | Does not automatically increase replicas just because a node joined | Does not create Pods on the new node unless that node has a corresponding manifest |
+| When a node disappears | Scheduling/Pod state changes; controller reconciles across remaining eligible nodes | Controller maintains total desired replicas, potentially replacing the Pod on another node | That node's kubelet stops running the static Pod; no controller moves it to another node |
+| Scheduling | DaemonSet controller picks target node; **default scheduler** generally binds Pod via node affinity | Scheduler chooses nodes per Pod constraints | Kubelet runs the Pod **locally on that node**, without Deployment scheduling |
+| Updates | DaemonSet `RollingUpdate` or `OnDelete` | Deployment `RollingUpdate` or `Recreate` | Edit the manifest watched by kubelet on each node |
+| API object for management? | Yes, supports `kubectl apply/edit/rollout` | Yes, supports `kubectl apply/edit/rollout` | **Mirror Pod** may appear in API, yet is not the desired-state source of the static Pod |
+| Suitable examples | Node log agents, metrics collectors, CNI/node networking agents, some storage node plugins | Application API servers, web frontends, backends, stateless workers | Control-plane components configured by kubeadm, some node-bootstrapping services |
+| Risk of wrong choice | Agent runs on too many nodes, high host privileges, adding nodes adds Pods | Fails to cover all nodes when node-level logs/metrics are needed | Hard to update uniformly, no rollout API, config drift across nodes |
 
-**Điểm cốt lõi:** “mỗi node một Pod” là **mục tiêu ở trạng thái hội tụ** của DaemonSet trên các node thỏa điều kiện, không phải một bất biến tuyệt đối từng mili-giây. Trong rolling update hoặc khi Pod đang `Terminating`, số Pod quan sát trên một node có thể tạm khác một; khi node không phù hợp hoặc thiếu capacity, có thể không có Pod đang chạy.
+**Core point:** “one Pod per node” is the DaemonSet's **converged target state** on eligible nodes, not an absolute millisecond-by-millisecond invariant. During rolling updates or while Pods are `Terminating`, observed Pods on a node may temporarily differ from one; if a node is ineligible or lacks capacity, zero Pods may run there.
 
-## 2. Sơ đồ ownership và vòng điều khiển
+## 2. Ownership and Control-Loop Diagram
 
 ~~~mermaid
 flowchart TD
     API["Kubernetes API server"] --> DSC["DaemonSet controller"]
     API --> DEPC["Deployment controller"]
-    DSC --> DSP["Pod do DaemonSet quản lý trên node phù hợp"]
+    DSC --> DSP["DaemonSet-managed Pod on eligible node"]
     DEPC --> RS["ReplicaSet"]
-    RS --> DP["Pod do ReplicaSet quản lý"]
+    RS --> DP["ReplicaSet-managed Pod"]
     DSP --> SCH["Scheduler / kubelet / container runtime"]
     DP --> SCH
-    FILE["File static Pod trên node"] --> KL["Kubelet của node đó"]
-    KL --> SP["Static Pod đang chạy"]
-    KL -.->|"tạo mirror Pod khi API khả dụng"| MIRROR["Mirror Pod trên API server"]
+    FILE["Static Pod file on node"] --> KL["That node's kubelet"]
+    KL --> SP["Running static Pod"]
+    KL -.->|"creates mirror Pod when API available"| MIRROR["Mirror Pod on API server"]
     MIRROR -.-> API
 ~~~
 
-### 2.1. Ownership của Pod
+### 2.1. Pod Ownership
 
-Trong Kubernetes API:
+In the Kubernetes API:
 
-- Pod thuộc DaemonSet thường có `metadata.ownerReferences[0].kind=DaemonSet` và UID tương ứng.
-- Pod thuộc Deployment thường **không trỏ trực tiếp** tới Deployment; nó trỏ tới **ReplicaSet**, và ReplicaSet trỏ tới Deployment.
-- Mirror Pod tương ứng với static Pod **không biến kubelet thành DaemonSet/Deployment controller**. Mirror Pod là bản thể hiện để quan sát thông qua API, không phải Pod template do các workload controller tạo.
+- A DaemonSet Pod typically has `metadata.ownerReferences[0].kind=DaemonSet` and the corresponding UID.
+- A Deployment Pod typically **does not point directly** to the Deployment; it points to a **ReplicaSet**, and the ReplicaSet points to the Deployment.
+- A mirror Pod corresponding to a static Pod **does not turn kubelet into a DaemonSet/Deployment controller**. A mirror Pod is a representation for visibility via the API, not a Pod created from a workload controller's Pod template.
 
-Không dựa vào prefix tên để xác định owner. UID, `ownerReferences` và nguồn manifest mới là bằng chứng đáng tin cậy.
+Do not rely on name prefixes to identify ownership. UID, `ownerReferences`, and manifest source are the reliable evidence.
 
-### 2.2. Reconciliation giải thích hành vi “Pod xuất hiện lại”
+### 2.2. Reconciliation Explains Why a “Deleted Pod Reappears”
 
-Khi xóa một Pod DaemonSet trong cluster còn hoạt động, DaemonSet controller vẫn thấy trên node phù hợp đang thiếu Pod mong muốn, nên có thể tạo lại Pod. Khi xóa một Pod Deployment, ReplicaSet controller thấy tổng replica giảm và có thể tạo Pod mới ở node bất kỳ đáp ứng scheduling constraints. Còn khi xóa **mirror Pod** của static Pod, kubelet vẫn có manifest nguồn nên có thể tạo lại mirror Pod sau đó; thao tác API ấy **không xóa file static Pod trên node**.
+When you delete a DaemonSet Pod in an active cluster, the DaemonSet controller sees the eligible node is missing its desired Pod and may recreate it. When you delete a Deployment Pod, the ReplicaSet controller sees total replicas dropped and may create a new Pod on any node meeting scheduling constraints. Meanwhile, deleting a static Pod's **mirror Pod** leaves kubelet holding the source manifest, so kubelet may recreate the mirror Pod afterward; that API action **does not delete the static Pod file on the node**.
 
-Để tắt một agent đúng cách:
+To properly turn off an agent:
 
-- DaemonSet: cập nhật hoặc xóa **DaemonSet**, hoặc chủ động thay đổi điều kiện node eligibility theo kế hoạch.
-- Deployment: cập nhật/scale **Deployment**.
-- Static Pod: chỉnh nguồn manifest mà kubelet đang theo dõi **trên node liên quan**, theo runbook của bản phân phối.
+- DaemonSet: update or delete the **DaemonSet**, or deliberately adjust node eligibility conditions per plan.
+- Deployment: update/scale the **Deployment**.
+- Static Pod: edit the manifest source watched by kubelet **on the relevant node**, following your distribution's runbook.
 
-## 3. DaemonSet hoạt động theo tập node đủ điều kiện
+## 3. DaemonSet Operates on the Eligible Node Set
 
-DaemonSet không có trường `spec.replicas` như Deployment. Số Pod mong muốn xuất phát từ tập node mà template có thể áp dụng.
+A DaemonSet has no `spec.replicas` field like a Deployment. The desired Pod count comes from the set of nodes where the template applies.
 
-Ví dụ cluster có:
+Example cluster:
 
 ~~~text
-node-a: linux, worker, nhãn telemetry=enabled
-node-b: linux, worker, nhãn telemetry=enabled
-node-c: linux, worker, không có nhãn telemetry
-node-d: control-plane, taint NoSchedule riêng
+node-a: linux, worker, label telemetry=enabled
+node-b: linux, worker, label telemetry=enabled
+node-c: linux, worker, without telemetry label
+node-d: control-plane, custom NoSchedule taint
 ~~~
 
-Một DaemonSet có `nodeSelector: telemetry=enabled` hướng tới node-a và node-b. Nó không tự tạo Pod cho node-c nếu selector không khớp; node-d cũng không được chọn nếu thiếu nhãn và có thể bị chặn bởi taint. Sau khi thêm node-e có nhãn và điều kiện phù hợp, DaemonSet controller thường tạo Pod cho node-e **mà không cần chỉnh số replicas**.
+A DaemonSet with `nodeSelector: telemetry=enabled` targets `node-a` and `node-b`. It does not create a Pod for `node-c` because the selector does not match; `node-d` is also excluded due to the missing label and may be blocked by its taint. After adding `node-e` with matching labels and conditions, the DaemonSet controller creates a Pod for `node-e` **without editing any replica count**.
 
-### 3.1. NodeSelector và nodeAffinity
+### 3.1. NodeSelector and nodeAffinity
 
-Ví dụ chỉ chạy trên Linux node đã được phê duyệt:
+Example running only on approved Linux nodes:
 
 ~~~yaml
 spec:
@@ -98,54 +98,54 @@ spec:
         observability.example.com/enabled: "true"
 ~~~
 
-Đây là **đoạn Pod template**, không phải một manifest DaemonSet độc lập. Tất cả điều kiện `nodeSelector` cần khớp. Có thể dùng `nodeAffinity` để mô tả điều kiện phức tạp hơn, chẳng hạn lựa chọn trong nhiều nhãn. Khi thiết kế eligibility:
+This is a **Pod template fragment**, not a standalone DaemonSet manifest. Every `nodeSelector` pair must match. You can use `nodeAffinity` to express more complex criteria, such as choosing across multiple labels. When designing eligibility:
 
-- Chọn nhãn node do đội quản trị kiểm soát; không giả định mọi node đều giống nhau.
-- Tránh sửa label trên node production chỉ để làm một lab nếu chưa được phê duyệt.
-- Nếu muốn agent chạy **chỉ trên worker node**, phải hiểu nhãn, taint và cấu hình control-plane của cluster; tên nhãn role không phải một tiêu chuẩn cứng cho mọi bản phân phối.
-- Node label thay đổi có thể làm DaemonSet điều chỉnh tập Pod cần có; kiểm tra status và node được chọn sau thay đổi.
+- Pick node labels controlled by the admin team; do not assume all nodes look alike.
+- Avoid editing labels on production nodes just for a lab unless approved.
+- If an agent should run **only on worker nodes**, understand that cluster's labels, taints, and control-plane setup; role label names are not strictly standardized across all distributions.
+- Changing node labels can cause DaemonSets to adjust required Pods; verify status and selected nodes after changes.
 
-### 3.2. Taint và toleration quyết định khả năng được đặt Pod
+### 3.2. Taints and Tolerations Decide Placement Eligibility
 
-Ngay cả khi node có nhãn phù hợp, taint có `NoSchedule` có thể ngăn Pod nếu Pod không có toleration tương ứng. DaemonSet controller **tự thêm một số toleration** để agent có thể hoạt động trong những điều kiện node mà workload thông thường không thích hợp.
+Even when a node has matching labels, a `NoSchedule` taint can block Pods lacking a matching toleration. The DaemonSet controller **automatically adds several tolerations** so agents can function under node states where regular workloads would not fit.
 
-Các toleration tự động điển hình gồm những key liên quan:
+Typical automatic tolerations include keys related to:
 
-- `node.kubernetes.io/not-ready` và `node.kubernetes.io/unreachable` với hiệu ứng `NoExecute` (thường không đặt `tolerationSeconds`).
-- `node.kubernetes.io/memory-pressure`, `node.kubernetes.io/disk-pressure`, `node.kubernetes.io/pid-pressure` với `NoSchedule`.
-- `node.kubernetes.io/unschedulable` với `NoSchedule`.
-- `node.kubernetes.io/network-unavailable` với `NoSchedule` khi Pod dùng `hostNetwork: true`.
+- `node.kubernetes.io/not-ready` and `node.kubernetes.io/unreachable` with `NoExecute` (typically without `tolerationSeconds`).
+- `node.kubernetes.io/memory-pressure`, `node.kubernetes.io/disk-pressure`, `node.kubernetes.io/pid-pressure` with `NoSchedule`.
+- `node.kubernetes.io/unschedulable` with `NoSchedule`.
+- `node.kubernetes.io/network-unavailable` with `NoSchedule` when the Pod uses `hostNetwork: true`.
 
-**Các toleration này không tương đương chấp nhận mọi taint.** Ví dụ taint `node-role.kubernetes.io/control-plane:NoSchedule` hoặc taint riêng của tổ chức có thể cần toleration tường minh nếu yêu cầu chạy agent trên node đó. Không thêm `tolerations: [{operator: Exists}]` cho mọi taint mà không đánh giá phạm vi an toàn.
+**These tolerations do not equate to accepting every taint.** For instance, `node-role.kubernetes.io/control-plane:NoSchedule` or organization-specific taints may require explicit tolerations if an agent must run there. Never add `tolerations: [{operator: Exists}]` for all taints without reviewing safety scope.
 
-Toleration giúp Pod **được phép** schedule trên node có taint, không tự buộc nó phải đến node đó; vẫn cần node affinity/selector, đủ requests, phù hợp topology và cấu hình runtime.
+Tolerations **permit** a Pod to schedule onto a tainted node; they do not force it onto that node—you still need node affinity/selectors, sufficient requests, compatible topology, and valid runtime setup.
 
-### 3.3. DaemonSet controller và scheduler phối hợp
+### 3.3. DaemonSet Controller and Scheduler Coordination
 
-Với cơ chế scheduling thông dụng hiện đại:
+In standard modern scheduling:
 
-1. DaemonSet controller xác định node phải có Pod.
-2. Nó tạo Pod với **node affinity hướng tới node đích**.
-3. Scheduler bind Pod tới node sau khi kiểm tra các yêu cầu scheduling.
-4. Kubelet trên node chạy Pod và báo tình trạng.
+1. The DaemonSet controller determines which node needs a Pod.
+2. It creates the Pod with **node affinity targeting that node**.
+3. The scheduler binds the Pod to the node after checking scheduling constraints.
+4. Kubelet on the node runs the Pod and reports status.
 
-Đừng mặc định controller luôn đặt `spec.nodeName` trực tiếp như static Pod. Pod DaemonSet vẫn chịu ảnh hưởng của scheduler, quota, admission, requests, affinity, một số taint và storage constraints.
+Do not assume the controller always sets `spec.nodeName` directly like a static Pod. DaemonSet Pods remain subject to the scheduler, quotas, admission, requests, affinity, certain taints, and storage constraints.
 
-### 3.4. Có nhất thiết đúng một Pod trên mỗi node?
+### 3.4. Is There Always Strictly One Pod per Node?
 
-Ở trạng thái ổn định, **một Pod cho mỗi node đủ điều kiện** là mục tiêu cơ bản. Nhưng:
+In steady state, **one Pod per eligible node** is the baseline goal. However:
 
-- Node mới có thể chưa có Pod do scheduler hoặc registry chậm.
-- Trong DaemonSet RollingUpdate có `maxSurge > 0`, Pod cũ và mới có thể tạm cùng tồn tại trên một node.
-- Pod đang `Terminating` có thể chưa giải phóng tài nguyên.
-- Các node không còn thỏa điều kiện có thể có Pod cũ trong quá trình dọn.
-- Pod mới có thể ở `Pending`, `ImagePullBackOff` hoặc `CrashLoopBackOff`, khiến số **Ready** thấp hơn số **Desired**.
+- New nodes may temporarily lack a Pod due to scheduler or registry delays.
+- During a DaemonSet `RollingUpdate` with `maxSurge > 0`, old and new Pods may briefly coexist on one node.
+- `Terminating` Pods may not have released resources yet.
+- Nodes that recently lost eligibility may still host an old Pod during cleanup.
+- New Pods may sit in `Pending`, `ImagePullBackOff`, or `CrashLoopBackOff`, keeping **Ready** below **Desired**.
 
-Vì vậy hãy đánh giá đồng thời **desired, current, ready, available, updated, misscheduled** và events; không chỉ đếm tổng Pod.
+Evaluate **desired, current, ready, available, updated, misscheduled**, and events together—never just count total Pods.
 
-## 4. Deployment là mô hình theo tổng replica, không theo từng node
+## 4. Deployment Is a Total-Replica Model, Not Per-Node
 
-Một Deployment khai báo:
+A Deployment declares:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -168,47 +168,47 @@ spec:
           image: docker.io/library/nginx:stable-alpine
 ~~~
 
-Deployment muốn **ba Pod tổng cộng**. Scheduler có thể chọn nhiều node hoặc đặt nhiều Pod trên một node tùy requests, nodeSelector/affinity, taints, topology spread constraints và tài nguyên sẵn có. Không có điều kiện mặc định “mỗi worker node đúng một Pod”.
+The Deployment wants **three Pods in total**. The scheduler may pick multiple nodes or place multiple Pods on one node depending on requests, `nodeSelector`/affinity, taints, topology spread constraints, and available resources. There is no default rule of “strictly one Pod per worker node”.
 
-### 4.1. Thêm node: DaemonSet khác Deployment ra sao?
+### 4.1. Adding Nodes: How Does DaemonSet Differ from Deployment?
 
-Giả sử ban đầu có hai worker node đủ điều kiện:
+Suppose initially there are two eligible worker nodes:
 
-| Trạng thái cluster | DaemonSet (trên mọi worker node phù hợp) | Deployment (`replicas: 3`) |
+| Cluster State | DaemonSet (on all eligible worker nodes) | Deployment (`replicas: 3`) |
 | --- | --- | --- |
-| 2 node phù hợp | Hướng tới 2 Pod, mỗi node một Pod | Hướng tới 3 Pod tổng cộng |
-| Thêm node thứ ba phù hợp | Hướng tới 3 Pod | **Vẫn 3 Pod** nếu replicas không đổi |
-| Thêm node thứ tư phù hợp | Hướng tới 4 Pod | **Vẫn 3 Pod** nếu replicas không đổi |
-| Một node lỗi | Controller theo node còn phù hợp và tình trạng Pod/node | Controller cố duy trì 3 Pod, có thể tạo thay thế ở node khác |
+| 2 eligible nodes | Targets 2 Pods, one per node | Targets 3 Pods total |
+| Third eligible node joins | Targets 3 Pods | **Still 3 Pods** if `replicas` is unchanged |
+| Fourth eligible node joins | Targets 4 Pods | **Still 3 Pods** if `replicas` is unchanged |
+| One node fails | Controller tracks remaining eligible nodes and Pod/node states | Controller maintains 3 Pods total, potentially recreating on another node |
 
-Deployment có thể dùng `podAntiAffinity` hoặc `topologySpreadConstraints` để **phân bố** replicas giữa các node, nhưng điều đó vẫn không chuyển nó thành mô hình tự nhân bản theo số node. Với HPA, Deployment có thể tăng/giảm replicas theo metrics, nhưng không mặc nhiên lấy số node làm mục tiêu.
+A Deployment can use `podAntiAffinity` or `topologySpreadConstraints` to **spread** replicas across nodes, yet that still does not turn it into a model that scales automatically per node. With HPA, a Deployment scales replicas by metrics, not by node count by default.
 
-### 4.2. Vì sao không dùng Deployment cho log agent trên tất cả node?
+### 4.2. Why Not Use a Deployment for a Cluster-Wide Log Agent?
 
-Vì khi số node thay đổi:
+Because as node count changes:
 
-- `replicas=N` có thể không bằng số node đủ điều kiện.
-- Ngay cả khi replicas bằng số node, scheduler không mặc định đảm bảo một Pod/node.
-- Nếu một node được thêm, agent không tự xuất hiện ở đó chỉ vì cluster đã mở rộng.
-- Nếu hai Pod agent cùng chạy trên một node và node khác không có, log hoặc node metrics có thể bị thiếu/thu trùng.
+- `replicas=N` may not match the eligible node count.
+- Even if `replicas` equals node count, the scheduler does not enforce one Pod/node by default.
+- When a node is added, an agent does not automatically appear there just because the cluster grew.
+- If two agent Pods land on one node while another node gets none, logs or node metrics are missed or duplicated.
 
-DaemonSet giải bài toán này trực tiếp bằng quan hệ **node đủ điều kiện → Pod cần có**.
+DaemonSet solves this directly via the **eligible node → required Pod** relationship.
 
-### 4.3. Khi nào Deployment vẫn tốt hơn?
+### 4.3. When Is a Deployment Still Better?
 
-Ứng dụng web, API, consumer có khả năng xử lý công việc ở bất cứ node nào và thường cần autoscaling theo tải. Chúng nên quản lý theo số replica và điều kiện availability/rollout, không bắt buộc một instance trên mỗi node. Chọn DaemonSet cho dịch vụ ứng dụng thông thường có thể khiến số Pod tăng theo autoscaler node không liên quan đến nhu cầu của ứng dụng.
+Web apps, APIs, and consumers able to process work on any node generally need load-based autoscaling. They should be managed by replica count and availability/rollout rules, rather than forcing one instance per node. Using a DaemonSet for ordinary application services causes Pod counts to rise with node autoscaling unrelated to application demand.
 
-## 5. Static Pod: nguồn trạng thái mong muốn ở kubelet của từng node
+## 5. Static Pod: Desired State Lives in Each Node's Kubelet
 
-**Static Pod** được tạo và điều hành trực tiếp bởi kubelet thông qua cấu hình cục bộ (thường là thư mục manifest do kubelet theo dõi). Nó **không** được quản lý qua Deployment/ReplicaSet/DaemonSet và **không** được scheduler phân bổ tới node khác.
+A **Static Pod** is created and managed directly by kubelet via local configuration (usually a manifest directory watched by kubelet). It is **not** managed through Deployment/ReplicaSet/DaemonSet and is **not** scheduled onto other nodes by the scheduler.
 
-Trong cụm dựng bằng `kubeadm`, các thành phần control plane như `kube-apiserver`, `kube-controller-manager` hoặc `kube-scheduler` thường được chạy dưới dạng static Pod. Ví dụ đường dẫn manifest thường gặp là `/etc/kubernetes/manifests`, nhưng **không phải quy ước bắt buộc cho mọi cluster**; nó tùy cấu hình kubelet và bản phân phối. Trong managed Kubernetes, control plane có thể do nhà cung cấp quản lý và không hiển thị như các Pod mà bạn có thể thao tác.
+In `kubeadm`-created clusters, control-plane components like `kube-apiserver`, `kube-controller-manager`, or `kube-scheduler` commonly run as static Pods. A common manifest path is `/etc/kubernetes/manifests`, though this is **not mandatory across all clusters**; it depends on kubelet configuration and distribution. In managed Kubernetes, the control plane may be provider-managed and not exposed as Pods you can inspect or manipulate.
 
-### 5.1. Kubelet giám sát manifest cục bộ
+### 5.1. Kubelet Watches Local Manifests
 
-Kubelet có thể được cấu hình qua `staticPodPath` hoặc cơ chế tương ứng để đọc các manifest Pod. Khi file thay đổi, kubelet cố đưa trạng thái container tương ứng về cấu hình mới. Nếu file bị xóa khỏi nguồn theo dõi, kubelet xử lý việc dừng static Pod tương ứng. Quy trình này khác hẳn việc `kubectl apply -f` tạo Pod trên API server.
+Kubelet can be configured via `staticPodPath` or equivalent to read Pod manifests. When a file changes, kubelet reconciles the container toward the new configuration. If the file is removed from the watched source, kubelet stops the corresponding static Pod. This workflow is completely different from running `kubectl apply -f` to create Pods on the API server.
 
-Ví dụ một **tệp mô tả static Pod** tối giản (chỉ minh họa, **không đặt trên node sản xuất**):
+Example of a minimal **static Pod definition** (illustrative only, **never place on a production node**):
 
 ~~~yaml
 apiVersion: v1
@@ -227,62 +227,62 @@ spec:
           memory: 16Mi
 ~~~
 
-File này chỉ trở thành **static Pod manifest** nếu được kubelet của node cấu hình theo dõi như nguồn static Pod. Tạo một tệp YAML bất kỳ trên laptop không tạo static Pod; ngược lại, gửi YAML qua `kubectl apply` tạo **API-managed Pod**, không phải static Pod.
+This file becomes a **static Pod manifest** only if a node's kubelet is configured to watch it as a static Pod source. Saving a YAML file on your laptop does not create a static Pod; conversely, submitting YAML via `kubectl apply` creates an **API-managed Pod**, not a static Pod.
 
-### 5.2. Mirror Pod là gì?
+### 5.2. What Is a Mirror Pod?
 
-Nếu kubelet có thể kết nối Kubernetes API server, nó thường tạo một **mirror Pod** để phản ánh static Pod trong API, giúp người vận hành xem trạng thái bằng `kubectl`. Mirror Pod có thể mang tên dạng:
+When kubelet can reach the Kubernetes API server, it typically creates a **mirror Pod** to represent the static Pod in the API so operators can inspect its status with `kubectl`. Mirror Pods often carry names like:
 
 ~~~text
 local-worker-<node-name>
 kube-apiserver-<control-plane-node-name>
 ~~~
 
-Mirror Pod thường có annotation `kubernetes.io/config.mirror` để nhận biết bản phản chiếu. **Mirror Pod không phải nơi cấu hình chính**: nó có thể bị xóa khỏi API, nhưng kubelet vẫn nhìn thấy manifest local và có thể tạo lại mirror Pod. Thay image bằng `kubectl set image deployment/...` không tác động được static Pod.
+Mirror Pods typically have the annotation `kubernetes.io/config.mirror` marking the reflection. **A mirror Pod is not the primary configuration source**: it can be deleted from the API, yet kubelet still sees the local manifest and can recreate the mirror Pod. Running `kubectl set image deployment/...` cannot modify a static Pod.
 
-### 5.3. Giới hạn của static Pod
+### 5.3. Limitations of Static Pods
 
-Static Pod có những giới hạn quan trọng:
+Static Pods carry key limitations:
 
-- Nó gắn với **một kubelet/một node**; không tự failover sang node khác nếu node hỏng.
-- Không được quản lý bằng rollout API của DaemonSet/Deployment; đồng bộ bản phát hành giữa nhiều node phải dựa vào cấu hình node và quy trình riêng.
-- Không dùng được những tham chiếu phụ thuộc API object như **ServiceAccount, ConfigMap và Secret** theo cách Pod API-managed thông thường dùng; static Pod phải có đủ cấu hình không dựa vào các đối tượng đó.
-- Nó không nhận ownership/lifecycle từ ReplicaSet/DaemonSet; khả năng quan sát thông qua mirror Pod phụ thuộc kết nối và trạng thái API server.
-- Các thay đổi thủ công trên thư mục static Pod có thể ảnh hưởng trực tiếp tới control plane và yêu cầu quyền trên node; **không dùng như một bài lab ghi file nếu không có cụm thử nghiệm cô lập**.
+- Tied to **one kubelet/one node**; they do not fail over to another node if that node fails.
+- Not managed by DaemonSet/Deployment rollout APIs; rolling out uniform versions across nodes requires external node configuration and procedures.
+- Cannot reference API-dependent objects such as **ServiceAccount, ConfigMap, and Secret** the way regular API-managed Pods do; static Pods must be self-contained without depending on those objects.
+- Lack ReplicaSet/DaemonSet ownership/lifecycle; visibility via mirror Pods depends on API server connectivity and state.
+- Manual edits in the static Pod directory can directly impact the control plane and require node access; **do not use file-writing labs here without an isolated test cluster**.
 
-Một điểm nổi bật: kubelet có thể khởi chạy static Pod cần thiết để dựng control plane **trước khi API server sẵn sàng**, miễn là kubelet/runtime/node đáp ứng các điều kiện của manifest. Đây là lý do mô hình này hữu ích cho bootstrapping. Tuy vậy, việc control plane có thể hoạt động khi mất API không có nghĩa mọi tính năng ứng dụng và lưu trữ đều hoạt động độc lập với API.
+One notable advantage: kubelet can launch static Pods needed to bootstrap the control plane **before the API server is ready**, as long as kubelet/runtime/node satisfy the manifest's requirements. Still, control-plane bootstrapping without the API does not mean application or storage features work independently of the API.
 
-### 5.4. Không có “một static Pod trên mỗi node” nếu không tự phân phối manifest
+### 5.4. No “One Static Pod per Node” Without Distributing Manifests Yourself
 
-Nếu bạn muốn cùng một local agent chạy trên tất cả node bằng static Pods, phải bảo đảm:
+If you tried running the same local agent on every node using static Pods, you would have to ensure:
 
-1. Manifest tương ứng có mặt trên từng node.
-2. Image/credential/config được phân phối thống nhất tới từng node.
-3. Node thêm mới cũng nhận manifest.
-4. Update và rollback được phối hợp qua từng node.
-5. Trạng thái và lỗi được thu thập tập trung.
+1. The corresponding manifest exists on every node.
+2. Images/credentials/configs are distributed consistently to every node.
+3. Newly added nodes also receive the manifest.
+4. Updates and rollbacks are coordinated across nodes.
+5. Status and errors are aggregated centrally.
 
-DaemonSet đã giải quyết phần lớn bài toán đồng bộ node coverage đó ở tầng Kubernetes API; static Pod được dành cho những tình huống có lý do rõ ràng để kubelet tự khởi động độc lập.
+DaemonSet solves most of that node-coverage synchronization at the Kubernetes API layer; static Pods are reserved for cases with strong reasons for kubelet to start them independently.
 
-## 6. Chọn mô hình theo tình huống
+## 6. Choosing a Model by Scenario
 
-| Nhu cầu thực tế | Mô hình thường phù hợp | Lý do / rủi ro |
+| Real-World Need | Typically Suitable Model | Reason / Risk |
 | --- | --- | --- |
-| Thu thập log của mọi node Linux được gắn nhãn quản lý | **DaemonSet** | Tự phủ node mới phù hợp, có rollout và quan sát status |
-| Node exporter cung cấp metrics máy chủ | **DaemonSet** | Một agent/node phù hợp; kiểm soát host permissions |
-| Plugin mạng hoặc storage node plugin cần hiện diện trên các node | **DaemonSet** trong nhiều thiết kế | Phù hợp nhân bản theo node, nhưng thường cần quyền host cao và taint tolerations |
-| Website hoặc API cần 3–20 replicas theo tải | **Deployment** | Replica count, HPA, availability và rollout theo workload |
-| Queue consumer phân phối công việc, không cần mỗi node một bản | **Deployment** hoặc controller khác theo semantics ứng dụng | Tối ưu theo tải chứ không theo số node |
-| Thành phần control plane cần bootstrapping trước API server | **Static Pod** trong cụm dùng kubelet control-plane manifests | Kubelet local có thể khởi chạy độc lập với API |
-| Một tiến trình thử nghiệm chạy trên đúng một node, cần controller API | Pod/Deployment với node affinity tùy mục đích | Static Pod không tự là lựa chọn tốt chỉ vì “một node” |
-| Mỗi node chỉ cần chạy tác vụ một lần rồi kết thúc | Cân nhắc **Job** hoặc operator chuyên dụng | DaemonSet được thiết kế cho Pod lâu dài, không phải batch “run once” bảo đảm hoàn tất |
-| Database cần dữ liệu ổn định theo replica | Thường **StatefulSet** | DaemonSet không tự tạo PVC riêng/ordinal theo database replica |
+| Collect logs on all labeled Linux nodes | **DaemonSet** | Auto-covers eligible new nodes, supports rollouts and status tracking |
+| Node exporter providing host metrics | **DaemonSet** | One agent per eligible node; control host permissions |
+| Network plugin or storage node plugin needed on nodes | **DaemonSet** in many designs | Fits per-node replication, though often needs elevated host rights and tolerations |
+| Website or API needing 3–20 replicas by load | **Deployment** | Replica counts, HPA, availability, and workload-based rollouts |
+| Queue consumer distributing work without needing one per node | **Deployment** or other controller per app semantics | Optimizes for load rather than node count |
+| Control-plane components bootstrapping before API server | **Static Pod** in clusters using kubelet control-plane manifests | Local kubelet can start them independently of the API |
+| A single test process running on one node, needing API control | Pod/Deployment with node affinity depending on purpose | Static Pod is not automatically better just because "one node" |
+| Each node needs a task run once to completion | Consider **Job** or dedicated operator | DaemonSet is designed for long-running Pods, not guaranteed "run once" batch |
+| Database needing stable per-replica storage | Usually **StatefulSet** | DaemonSet does not create per-replica PVCs/ordinals for databases |
 
-**Tránh đồng nhất “system agent” với “bắt buộc privileged”.** Nhiều DaemonSet node-level cần `hostPath`, `hostNetwork` hoặc quyền cao, nhưng mức quyền phải xuất phát từ nhu cầu thật của agent. Pod thu thập metrics ở tầng ứng dụng có thể không cần truy cập host filesystem hay socket runtime.
+**Avoid equating “system agent” with “must be privileged”.** Many node-level DaemonSets require `hostPath`, `hostNetwork`, or elevated privileges, yet privilege levels must derive from actual agent requirements. An app-layer metrics collector may need neither host filesystem access nor runtime sockets.
 
-## 7. Ví dụ manifest DaemonSet: một Pod trên mỗi node được chọn
+## 7. DaemonSet Manifest Example: One Pod per Selected Node
 
-Ví dụ này chỉ chạy trên node có nhãn `demo.example.com/daemonset-lab=enabled`. Container in timestamp để chứng minh nó hoạt động, không truy cập hostPath, không dùng quyền privileged và không cần gọi Kubernetes API:
+This example runs only on nodes labeled `demo.example.com/daemonset-lab=enabled`. The container prints timestamps to prove execution without `hostPath`, `privileged`, or Kubernetes API calls:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -326,24 +326,24 @@ spec:
               memory: 64Mi
 ~~~
 
-### Giải thích các trường
+### Field Explanations
 
-| Trường | Vai trò |
+| Field | Role |
 | --- | --- |
-| `kind: DaemonSet` | Tạo controller điều hòa Pod theo node phù hợp |
-| `spec.selector.matchLabels` | Chọn Pod thuộc DaemonSet; cần khớp label trong Pod template |
-| `spec.template.metadata.labels` | Nhãn của Pod do controller tạo |
-| `spec.template.spec.nodeSelector` | Giới hạn node đủ điều kiện |
-| `updateStrategy` | Quy định cách thay Pod trên các node khi template đổi |
-| `automountServiceAccountToken: false` | Không tự mount token API vào container không cần gọi Kubernetes API |
-| `resources.requests` | Yêu cầu để scheduler xét dung lượng node |
-| `resources.limits` | Giới hạn tài nguyên container theo cấu hình |
+| `kind: DaemonSet` | Creates a controller reconciling Pods per eligible node |
+| `spec.selector.matchLabels` | Selects Pods owned by the DaemonSet; must match labels in Pod template |
+| `spec.template.metadata.labels` | Labels on Pods created by the controller |
+| `spec.template.spec.nodeSelector` | Restricts eligible nodes |
+| `updateStrategy` | Governs how Pods across nodes are replaced when template changes |
+| `automountServiceAccountToken: false` | Prevents auto-mounting API tokens for containers that make no Kubernetes API calls |
+| `resources.requests` | Requests used by scheduler to evaluate node capacity |
+| `resources.limits` | Configured container resource limits |
 
-Không có `spec.replicas` vì DaemonSet tính desired từ node eligibility. Cũng không cần `Service` riêng cho agent chỉ in log: nó không lắng nghe một cổng dịch vụ. Nếu ứng dụng cần truy cập network tới agent theo node, thiết kế Service/hostNetwork/ports nên được phân tích riêng, không coi việc tạo DaemonSet tự sinh endpoint Service.
+There is no `spec.replicas` because DaemonSet computes desired count from node eligibility. Nor does a log-printing agent need a dedicated `Service`: it listens on no service port. If applications need network access to per-node agents, analyze Services/`hostNetwork`/ports separately rather than assuming creating a DaemonSet creates Service endpoints automatically.
 
-## 8. So sánh DaemonSet và Deployment trong cùng bài lab
+## 8. Comparing DaemonSet and Deployment in the Same Lab
 
-Một Deployment tương đương dùng cùng image, nhưng đặt `replicas: 1`:
+An equivalent Deployment using the same image, but with `replicas: 1`:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -378,19 +378,19 @@ spec:
               memory: 64Mi
 ~~~
 
-Giả sử ban đầu **một** node được chọn, kết quả có thể là một Pod DaemonSet + một Pod Deployment trên node đó. Khi thêm nhãn cho **node thứ hai**, DaemonSet tăng `desiredNumberScheduled` từ 1 lên 2 và tạo Pod cho node thứ hai. Deployment vẫn duy trì **một replica**; nó không tự tăng thành hai vì số node đã thay đổi.
+Assuming **one** node is selected initially, the result can be one DaemonSet Pod + one Deployment Pod on that node. When you add the label to a **second node**, the DaemonSet increases `desiredNumberScheduled` from 1 to 2 and creates a Pod for the second node. The Deployment keeps **one replica**; it does not automatically scale to two just because the node count changed.
 
-Đây là phép thử đơn giản nhất để phân biệt hai mô hình mà không cần chỉnh hạ tầng autoscaling hoặc Service.
+This is the simplest experiment to tell the two models apart without touching cluster autoscaling or Services.
 
-## 9. Bài thực hành có kiểm soát: chọn node, triển khai và đối chiếu
+## 9. Controlled Lab: Select Nodes, Deploy, and Compare
 
-### 9.1. Phạm vi an toàn
+### 9.1. Safe Scope
 
-Lab yêu cầu cluster thử nghiệm có `kubectl`, quyền tạo namespace/DaemonSet/Deployment, có ít nhất một node worker sẵn sàng và image BusyBox kéo được. Nếu muốn chứng minh hành vi **node mới phù hợp → DaemonSet tăng Pod**, cần **hai node có thể schedule** và quyền thay đổi node labels được cấp phép.
+The lab requires a test cluster with `kubectl`, permissions to create namespaces/DaemonSets/Deployments, at least one ready worker node, and ability to pull BusyBox. To demonstrate **new eligible node → DaemonSet adds Pod**, you need **two schedulable nodes** and permission to modify node labels.
 
-**Không sửa nhãn node trên cluster production hoặc node dùng chung nếu chưa được phê duyệt.** Nếu bạn chỉ có quyền đọc node, có thể tham khảo phần quan sát DaemonSet hiện hữu và bỏ qua bước gắn nhãn. Bài lab không yêu cầu chỉnh kubelet, node filesystem, taints hay static Pod manifests.
+**Do not modify node labels on production clusters or shared nodes without approval.** If you only have read access to nodes, follow the observation parts on existing DaemonSets and skip labeling steps. The lab requires no changes to kubelet, node filesystems, taints, or static Pod manifests.
 
-Xác định context và node:
+Check context and nodes:
 
 ~~~bash
 kubectl config current-context
@@ -399,26 +399,26 @@ kubectl get nodes --show-labels
 kubectl describe node <NODE_A>
 ~~~
 
-Thay `<NODE_A>` bằng **node worker được phép sửa**. Nếu cluster chỉ có control-plane node bị taint riêng, DaemonSet trong bài lab có thể không được schedule; cần worker thử nghiệm hoặc quy trình/permission phù hợp, **không tự thêm toleration cho mọi taint để lách**.
+Replace `<NODE_A>` with a **worker node you are authorized to modify**. If the cluster has only tainted control-plane nodes, the lab DaemonSet may not schedule; obtain a test worker or proper permissions rather than **adding blanket tolerations to bypass taints**.
 
-### 9.2. Gắn nhãn một node đã được phê duyệt
+### 9.2. Label an Approved Node
 
-Trước hết bảo đảm khóa label `demo.example.com/daemonset-lab` **chưa thuộc cấu hình quan trọng nào**. Không dùng `--overwrite` đối với nhãn có sẵn của tổ chức.
+First confirm the label key `demo.example.com/daemonset-lab` **is not part of any critical configuration**. Never use `--overwrite` on existing organizational labels.
 
 ~~~bash
 kubectl label node <NODE_A> demo.example.com/daemonset-lab=enabled
 kubectl get nodes -l demo.example.com/daemonset-lab=enabled
 ~~~
 
-Ghi nhớ **node nào bạn đã thêm nhãn** để cuối bài gỡ đúng nhãn đó. Nếu không có quyền `patch` node, Kubernetes sẽ từ chối; điều đó không có nghĩa DaemonSet lỗi.
+Keep track of **which nodes you labeled** so you remove only those labels at the end. If you lack `patch` node permissions, Kubernetes will deny the command; that does not mean DaemonSet is broken.
 
-### 9.3. Tạo namespace và hai workload
+### 9.3. Create Namespace and Both Workloads
 
 ~~~bash
 kubectl create namespace ds-compare-lab
 ~~~
 
-Lưu hai manifest ở mục 7 và 8 lần lượt thành `daemonset-demo.yaml` và `deployment-demo.yaml` trên máy quản trị, sau đó:
+Save the manifests from Sections 7 and 8 as `daemonset-demo.yaml` and `deployment-demo.yaml` on your workstation, then run:
 
 ~~~bash
 kubectl apply -f daemonset-demo.yaml
@@ -428,18 +428,18 @@ kubectl -n ds-compare-lab rollout status daemonset/node-sampler --timeout=180s
 kubectl -n ds-compare-lab rollout status deployment/worker-sampler --timeout=180s
 ~~~
 
-Kỳ vọng nếu node A không bị taint chặn và đủ capacity:
+Expected behavior if node A has no blocking taint and sufficient capacity:
 
 ~~~text
 DaemonSet node-sampler: desired=1, ready=1
 Deployment worker-sampler: replicas=1, ready=1
-Pod DaemonSet được đặt trên node A
-Pod Deployment có thể được đặt trên node A
+DaemonSet Pod placed on node A
+Deployment Pod may be placed on node A
 ~~~
 
-Nếu lệnh rollout timeout, kiểm tra scheduler, image registry và node conditions trước khi gán nguyên nhân cho controller.
+If rollout times out, inspect the scheduler, image registry, and node conditions before blaming the controller.
 
-### 9.4. Quan sát ownerReferences và node placement
+### 9.4. Inspect ownerReferences and Node Placement
 
 ~~~bash
 kubectl -n ds-compare-lab get pods -o wide
@@ -450,16 +450,16 @@ kubectl -n ds-compare-lab get pods -l app=worker-sampler \
   -o custom-columns='POD:.metadata.name,NODE:.spec.nodeName,OWNER:.metadata.ownerReferences[*].kind'
 ~~~
 
-Trong kết quả, Pod của `node-sampler` có owner `DaemonSet`; Pod của `worker-sampler` có owner `ReplicaSet`. Xem UID và owner reference đầy đủ:
+In the output, `node-sampler` Pods have owner `DaemonSet`; `worker-sampler` Pods have owner `ReplicaSet`. View full UID and owner references:
 
 ~~~bash
 kubectl -n ds-compare-lab get pod <DAEMONSET_POD_NAME> -o yaml
 kubectl -n ds-compare-lab get pod <DEPLOYMENT_POD_NAME> -o yaml
 ~~~
 
-### 9.5. Tăng số node đủ điều kiện, không tăng replicas Deployment
+### 9.5. Increase Eligible Nodes Without Scaling Deployment Replicas
 
-Nếu có node thứ hai `<NODE_B>` được phép thay đổi nhãn:
+If you have a second node `<NODE_B>` you are permitted to label:
 
 ~~~bash
 kubectl label node <NODE_B> demo.example.com/daemonset-lab=enabled
@@ -469,24 +469,24 @@ kubectl -n ds-compare-lab get deployment worker-sampler
 kubectl -n ds-compare-lab get pods -o wide
 ~~~
 
-Kỳ vọng sau controller reconciliation:
+Expected result after controller reconciliation:
 
-| Workload | Với 1 node đủ điều kiện | Với 2 node đủ điều kiện |
+| Workload | With 1 Eligible Node | With 2 Eligible Nodes |
 | --- | ---: | ---: |
 | DaemonSet `node-sampler` | Desired 1 | Desired 2 |
-| Deployment `worker-sampler` | Replicas 1 | **Vẫn replicas 1** |
+| Deployment `worker-sampler` | Replicas 1 | **Still replicas 1** |
 
-Pod DaemonSet thứ hai chỉ đạt Running/Ready nếu scheduler, runtime và node resources đáp ứng. Deployment có thể nằm trên A hoặc B tùy scheduling; việc thay node label không buộc nó chuyển Pod đang chạy ngay lập tức.
+The second DaemonSet Pod reaches Running/Ready only if the scheduler, runtime, and node resources allow. The Deployment may sit on A or B depending on scheduling; adding a node label does not force an existing Pod to move immediately.
 
-Theo dõi có thể dùng:
+You can watch via:
 
 ~~~bash
 kubectl -n ds-compare-lab get daemonset node-sampler -w
 ~~~
 
-Nhấn `Ctrl+C` khi đã thấy trạng thái hội tụ.
+Press `Ctrl+C` once converged.
 
-### 9.6. Đọc bộ chỉ số chuyên biệt của DaemonSet
+### 9.6. Inspect DaemonSet-Specific Metrics
 
 ~~~bash
 kubectl -n ds-compare-lab get daemonset node-sampler \
@@ -496,20 +496,20 @@ kubectl -n ds-compare-lab describe daemonset node-sampler
 kubectl -n ds-compare-lab get events --sort-by=.lastTimestamp
 ~~~
 
-Giải thích:
+Explanation:
 
-- `desiredNumberScheduled`: số node **nên có** Pod DaemonSet theo eligibility.
-- `currentNumberScheduled`: số node đủ điều kiện hiện có ít nhất một Pod DaemonSet.
-- `numberReady`: số node có Pod DaemonSet Ready.
-- `numberAvailable`: số node có Pod Available, có xét `minReadySeconds` nếu được cấu hình.
-- `updatedNumberScheduled`: số node có Pod chạy template mới.
-- `numberMisscheduled`: số node có Pod DaemonSet **nhưng không còn nên chạy Pod đó** theo điều kiện hiện tại.
+- `desiredNumberScheduled`: nodes that **should have** a DaemonSet Pod per eligibility.
+- `currentNumberScheduled`: eligible nodes currently having at least one DaemonSet Pod.
+- `numberReady`: nodes with a Ready DaemonSet Pod.
+- `numberAvailable`: nodes with an Available Pod, accounting for `minReadySeconds` if set.
+- `updatedNumberScheduled`: nodes with a Pod running the new template.
+- `numberMisscheduled`: nodes running a DaemonSet Pod **that should no longer run that Pod** under current conditions.
 
-Các giá trị này có thể lệch tạm thời trong update, khi node đổi nhãn hoặc Pod đang bị xóa. Không chỉ đọc `READY` từ lệnh `get ds` rồi suy nguyên nhân; xem events và Pod/node cụ thể.
+These values can temporarily diverge during updates, node label changes, or Pod deletions. Never read only `READY` from `get ds` and guess the cause; check events and specific Pods/nodes.
 
-### 9.7. Tái tạo một Pod DaemonSet để quan sát reconciliation
+### 9.7. Recreate a DaemonSet Pod to Observe Reconciliation
 
-Lấy tên một Pod DaemonSet trong lab:
+Get the name of one lab DaemonSet Pod:
 
 ~~~bash
 kubectl -n ds-compare-lab get pods -l app=node-sampler -o wide
@@ -517,61 +517,61 @@ kubectl -n ds-compare-lab delete pod <DAEMONSET_POD_NAME>
 kubectl -n ds-compare-lab get pods -l app=node-sampler -w
 ~~~
 
-Nếu node còn đủ điều kiện, DaemonSet controller thường tạo Pod thay thế ở node đó. Đừng nhầm hoạt động này với việc `kubectl rollout restart` hoặc controller bất ngờ tăng số replicas; đó là **reconciliation** để bảo đảm node coverage. Nhấn `Ctrl+C` dừng watch.
+If the node remains eligible, the DaemonSet controller will create a replacement Pod on that node. Do not confuse this with `kubectl rollout restart` or a controller unexpectedly increasing replicas; it is **reconciliation** maintaining node coverage. Press `Ctrl+C` to stop watching.
 
-### 9.8. Dọn bài lab và trả node labels về trạng thái cũ
+### 9.8. Clean Up Lab and Restore Node Labels
 
-Xóa **namespace lab** sau khi xác nhận không có dữ liệu cần giữ:
+Delete the **lab namespace** after confirming no data needs to be kept:
 
 ~~~bash
 kubectl delete namespace ds-compare-lab
 ~~~
 
-Chỉ gỡ những label do **chính bài lab này thêm**, và chỉ trên node được phê duyệt:
+Remove only the labels **added by this lab**, and only on approved nodes:
 
 ~~~bash
 kubectl label node <NODE_A> demo.example.com/daemonset-lab-
 kubectl label node <NODE_B> demo.example.com/daemonset-lab-
 ~~~
 
-**Không chạy dòng node B nếu bạn chưa từng gắn nhãn node B.** Nếu nhãn đã có trước bài lab, phải khôi phục giá trị ban đầu chứ không xóa. Việc xóa namespace không tự xóa node labels vì Node là tài nguyên cấp cluster.
+**Do not run the node B command if you never labeled node B.** If a label existed prior to the lab, restore its original value rather than deleting it. Deleting a namespace does not delete node labels because Nodes are cluster-scoped resources.
 
-## 10. Quan sát static Pod an toàn, không sửa manifest trên node
+## 10. Observing Static Pods Safely Without Editing Node Manifests
 
-Trên các cụm do `kubeadm` quản lý, có thể có mirror Pod của control plane trong namespace `kube-system`:
+On `kubeadm`-managed clusters, control-plane mirror Pods may exist in the `kube-system` namespace:
 
 ~~~bash
 kubectl -n kube-system get pods -o wide
 ~~~
 
-Khi gặp Pod như `kube-apiserver-<NODE_NAME>` hoặc `kube-scheduler-<NODE_NAME>`, không kết luận chỉ từ tên; cần đọc annotation:
+When seeing Pods like `kube-apiserver-<NODE_NAME>` or `kube-scheduler-<NODE_NAME>`, do not conclude solely from the name; inspect annotations:
 
 ~~~bash
 kubectl -n kube-system get pod <POD_NAME> -o yaml
 
-# Nếu shell hỗ trợ quoting như Bash:
+# If your shell supports quoting like Bash:
 kubectl -n kube-system get pod <POD_NAME> \
   -o jsonpath='{.metadata.annotations.kubernetes\.io/config\.mirror}{"\n"}'
 ~~~
 
-Mirror Pod do kubelet tạo thường có `metadata.annotations["kubernetes.io/config.mirror"]`. Xác nhận không có `ownerReferences` dạng DaemonSet/ReplicaSet, xem `spec.nodeName` và `metadata.annotations`.
+Kubelet-created mirror Pods typically carry `metadata.annotations["kubernetes.io/config.mirror"]`. Confirm there are no DaemonSet/ReplicaSet `ownerReferences`, and inspect `spec.nodeName` and `metadata.annotations`.
 
-**Nếu không thấy static Pod**: có thể cluster managed dùng control plane bên ngoài quyền quan sát, không cho quyền đọc namespace `kube-system`, hoặc thành phần được triển khai theo mô hình khác. Đừng tự truy cập file kubelet trên node hoặc tạo static Pod chỉ để có một kết quả giống ví dụ.
+**If you see no static Pods**: a managed cluster may run the control plane outside your view, restrict read access to `kube-system`, or deploy components differently. Do not access kubelet files on nodes or create static Pods just to reproduce the example output.
 
-### Vì sao không nên thực hành xóa mirror Pod của control plane?
+### Why Shouldn't You Practice Deleting Control-Plane Mirror Pods?
 
-Xóa mirror Pod không phải cách cập nhật static Pod. Tùy thời điểm kubelet có thể tạo lại mirror; thao tác nhầm các thành phần control plane còn có thể gây mất khả năng quan sát, nhiễu sự kiện hoặc gián đoạn ngoài ý muốn nếu người vận hành tiếp tục sửa tệp local. Trong bài này, **chỉ quan sát**; không `kubectl delete` Pod hệ thống và không sửa `/etc/kubernetes/manifests` trên cluster đang dùng.
+Deleting a mirror Pod is not how you update a static Pod. Depending on timing, kubelet may recreate the mirror; tampering with control-plane components can also cause loss of visibility, event noise, or unintended outages if an operator also modifies local files. In this lesson, **observe only**; never `kubectl delete` system Pods and never edit `/etc/kubernetes/manifests` on an active cluster.
 
-Để quản lý static Pod, phải làm theo **runbook của nền tảng** về manifest local, thứ tự thay đổi các node control plane, health check và rollback. Cách cập nhật đó không được thay thế bằng `kubectl rollout undo`.
+To manage static Pods, follow the **platform runbook** for local manifests, control-plane node ordering, health checks, and rollback. That update mechanism cannot be replaced by `kubectl rollout undo`.
 
-## 11. DaemonSet rolling update khác Deployment rolling update
+## 11. DaemonSet Rolling Update vs. Deployment Rolling Update
 
-Cả DaemonSet và Deployment đều có `updateStrategy`/`strategy`, nhưng **đơn vị bảo vệ tiến độ khác nhau**:
+Both DaemonSet and Deployment have `updateStrategy`/`strategy`, yet **their progress protection units differ**:
 
-- **Deployment** điều phối tổng replica của workload, với `maxSurge` và `maxUnavailable` thường mặc định `25%`, và tính phần trăm theo `spec.replicas`.
-- **DaemonSet** điều phối Pod trên các node đủ điều kiện. Với `RollingUpdate`, mặc định thông dụng là `maxUnavailable: 1` và `maxSurge: 0`; các giới hạn tính theo tập node/DaemonSet Pods cần cập nhật. DaemonSet không có `spec.replicas`.
+- **Deployment** orchestrates total workload replicas, with `maxSurge` and `maxUnavailable` often defaulting to `25%`, calculated against `spec.replicas`.
+- **DaemonSet** orchestrates Pods across eligible nodes. For `RollingUpdate`, common defaults are `maxUnavailable: 1` and `maxSurge: 0`; limits are computed against the set of nodes/DaemonSet Pods to update. DaemonSet has no `spec.replicas`.
 
-### 11.1. Một cấu hình cập nhật DaemonSet
+### 11.1. A DaemonSet Update Configuration
 
 ~~~yaml
 spec:
@@ -582,13 +582,13 @@ spec:
       maxSurge: 0
 ~~~
 
-Khi đổi `spec.template`, controller thay Pod dần trên các node để tiến tới version mới. `maxUnavailable: 1` cho phép ở một thời điểm có tối đa một Pod DaemonSet không khả dụng do tiến độ cập nhật theo quy tắc controller; nó **không bảo đảm node/ứng dụng khác không hỏng bất ngờ**.
+When `spec.template` changes, the controller gradually replaces Pods across nodes toward the new version. `maxUnavailable: 1` permits at most one DaemonSet Pod to be unavailable at a time due to update progress per controller rules; it **does not guarantee other nodes/apps will not break unexpectedly**.
 
-Trong phiên bản Kubernetes hỗ trợ, `maxSurge > 0` có thể cho phép Pod mới chạy song song với Pod cũ trên cùng node, giúp tránh khoảng gián đoạn của node agent nếu node đủ capacity và ứng dụng cho phép hai bản chạy đồng thời. Với plugin dùng `hostPort` hoặc lock tài nguyên host duy nhất, chạy song song có thể bị chặn hoặc gây xung đột; không tăng surge nếu agent không hỗ trợ hai instance/node.
+In supported Kubernetes versions, `maxSurge > 0` lets a new Pod run concurrently with an old Pod on the same node, avoiding node-agent gaps if capacity permits and the app supports two simultaneous instances. For plugins using `hostPort` or exclusive host resource locks, concurrent execution may fail or collide; do not raise surge if the agent does not support two instances/node.
 
-**Quy tắc phần trăm khác Deployment:** DaemonSet tính phần trăm `maxUnavailable` và `maxSurge` dựa trên số Pod/nodes mong muốn, với cách làm tròn phù hợp semantics DaemonSet (thường **làm tròn lên** cho giới hạn phần trăm). Trong khi đó, Deployment làm tròn **`maxSurge` lên** nhưng **`maxUnavailable` xuống**. Không bê nguyên cách tính Deployment sang DaemonSet mà không tra tài liệu đúng phiên bản cluster.
+**Percentage rules differ from Deployment:** DaemonSet calculates `maxUnavailable` and `maxSurge` percentages from the desired Pod/node count using DaemonSet rounding semantics (typically **rounding up** for percentage limits). By contrast, Deployment rounds **`maxSurge` up** and **`maxUnavailable` down**. Never copy Deployment math onto DaemonSet without checking documentation for your exact cluster version.
 
-### 11.2. OnDelete không cập nhật Pod ngay khi template thay đổi
+### 11.2. OnDelete Does Not Immediately Update Pods on Template Change
 
 ~~~yaml
 spec:
@@ -596,9 +596,9 @@ spec:
     type: OnDelete
 ~~~
 
-Với `OnDelete`, khi thay Pod template, DaemonSet controller không tự thay tất cả Pod cũ ngay; những Pod được xóa sẽ được tạo lại theo template mới. Mô hình này có thể cần vận hành có kiểm soát ở những node nhạy cảm, nhưng tăng công việc quản lý và rủi ro lệch version nếu bỏ sót node.
+With `OnDelete`, when the Pod template changes, the DaemonSet controller does not immediately replace all old Pods; deleted Pods are recreated with the new template. This model can provide controlled operations on sensitive nodes, at the cost of extra management overhead and version-drift risk if nodes are missed.
 
-### 11.3. Các lệnh rollout
+### 11.3. Rollout Commands
 
 ~~~bash
 kubectl -n <NAMESPACE> rollout history daemonset/<NAME>
@@ -607,15 +607,15 @@ kubectl -n <NAMESPACE> rollout status daemonset/<NAME> --timeout=180s
 kubectl -n <NAMESPACE> describe daemonset <NAME>
 ~~~
 
-Chỉ dùng `rollout restart` trên DaemonSet thật khi hiểu ảnh hưởng: nếu đó là CNI, storage plugin hoặc agent thiết yếu, việc thay các Pod theo node có thể tác động networking/logging/storage. Với DaemonSet của hạ tầng, hãy tuân theo runbook và lịch bảo trì của cluster.
+Run `rollout restart` on a real DaemonSet only when you understand the impact: for CNI, storage plugins, or critical agents, replacing Pods across nodes can affect networking/logging/storage. For infrastructure DaemonSets, follow cluster runbooks and maintenance windows.
 
-### 11.4. Static Pod không có rollout controller
+### 11.4. Static Pods Have No Rollout Controller
 
-Static Pod không có Deployment/DaemonSet controller đánh giá `maxSurge`/`maxUnavailable` trên toàn cluster. Việc thay manifest local trên nhiều node cần được lên kế hoạch bên ngoài, bao gồm kiểm tra health control plane, tránh thay đồng thời các thành phần tạo quorum hoặc API availability.
+Static Pods have no Deployment/DaemonSet controller evaluating `maxSurge`/`maxUnavailable` cluster-wide. Changing local manifests across multiple nodes must be planned externally, including control-plane health checks and avoiding simultaneous changes to components providing quorum or API availability.
 
-## 12. Troubleshooting: vì sao DaemonSet thiếu Pod trên một node?
+## 12. Troubleshooting: Why Is a DaemonSet Missing a Pod on a Node?
 
-Quy trình kiểm tra có thể bắt đầu hoàn toàn bằng lệnh đọc:
+Investigation can start entirely with read-only commands:
 
 ~~~bash
 kubectl -n <NAMESPACE> get daemonset <NAME> -o wide
@@ -626,128 +626,128 @@ kubectl describe node <NODE_NAME>
 kubectl -n <NAMESPACE> get events --sort-by=.lastTimestamp
 ~~~
 
-| Triệu chứng | Khả năng nguyên nhân | Cần kiểm tra |
+| Symptom | Possible Cause | What to Check |
 | --- | --- | --- |
-| `desiredNumberScheduled` thấp hơn số node | Node selector/affinity không khớp; node không được tính đủ điều kiện | `spec.template.spec.nodeSelector`, affinity, node labels và taints |
-| Node có nhãn đúng nhưng không có Pod | Taint riêng không có toleration, admission/quota hoặc controller chưa reconcile | Node taints, `describe daemonset`, events |
-| Pod được tạo nhưng `Pending` | Scheduler không bind do resource requests, affinity, taint hoặc quota | `describe pod`, `FailedScheduling`, node allocatable |
-| Pod ở `ImagePullBackOff` | Image reference/registry auth/network từ node lỗi | Pod Events, imagePullSecrets, registry và runtime |
-| Pod `Running` nhưng `Ready=False` | Readiness probe, config ứng dụng hoặc dependency | Conditions, logs, probe failures |
-| Pod `CrashLoopBackOff` | App exit, permission, liveness, OOM hoặc cấu hình host | `lastState.terminated`, `logs --previous`, securityContext |
-| `numberMisscheduled > 0` | Node trước đây phù hợp nay đổi nhãn/taint; Pod cũ chưa được dọn | Pod/node hiện tại, ownerReferences, deletionTimestamp |
-| Chỉ thiếu trên control-plane node | Taint `node-role.kubernetes.io/control-plane:NoSchedule` hoặc policy riêng | Node taints và tolerations, không mặc định DaemonSet chạy mọi node |
-| Pod agent không truy cập được `/var/log` | Không mount hostPath hoặc quyền filesystem/SELinux | volumeMounts, securityContext và quyền host |
-| Cập nhật DaemonSet đứng giữa chừng | Pod mới chưa Ready, image/hostPort conflict, thiếu capacity, maxUnavailable | Status updated/ready, events, tài nguyên và port |
-| Pod static hiện trong API nhưng không có ownerRefs | Có thể là mirror Pod, không phải Pod “mồ côi” của Deployment | `kubernetes.io/config.mirror` và cấu hình kubelet |
-| Xóa mirror Pod nhưng nó xuất hiện lại | Kubelet vẫn giữ static Pod manifest | Kiểm tra nguồn local theo runbook, không xóa API lặp lại |
-| Deployment Pod không phủ đủ các node | `replicas` cố định, scheduler không bảo đảm một Pod/node | Cân nhắc DaemonSet nếu mục tiêu thực là per-node agent |
+| `desiredNumberScheduled` lower than node count | Node selector/affinity mismatch; node not considered eligible | `spec.template.spec.nodeSelector`, affinity, node labels, and taints |
+| Node has right label but no Pod | Custom taint lacks toleration, admission/quota, or controller has not reconciled | Node taints, `describe daemonset`, events |
+| Pod created but `Pending` | Scheduler cannot bind due to resource requests, affinity, taint, or quota | `describe pod`, `FailedScheduling`, node `allocatable` |
+| Pod in `ImagePullBackOff` | Image reference/registry auth/node network failure | Pod Events, `imagePullSecrets`, registry, and runtime |
+| Pod `Running` but `Ready=False` | Readiness probe, app config, or dependency | Conditions, logs, probe failures |
+| Pod `CrashLoopBackOff` | App exit, permissions, liveness, OOM, or host config | `lastState.terminated`, `logs --previous`, `securityContext` |
+| `numberMisscheduled > 0` | Previously eligible node changed label/taint; old Pod not yet cleaned up | Current Pod/node, `ownerReferences`, `deletionTimestamp` |
+| Missing only on control-plane nodes | `node-role.kubernetes.io/control-plane:NoSchedule` taint or policy | Node taints and tolerations; do not assume DaemonSet runs on every node |
+| Agent Pod cannot access `/var/log` | Missing `hostPath` mount or filesystem/SELinux permissions | `volumeMounts`, `securityContext`, and host permissions |
+| DaemonSet update stalled midway | New Pod not Ready, image/`hostPort` conflict, insufficient capacity, `maxUnavailable` | Updated/ready status, events, resources, and ports |
+| Static Pod appears in API without ownerRefs | May be a mirror Pod, not an "orphaned" Deployment Pod | `kubernetes.io/config.mirror` and kubelet configuration |
+| Mirror Pod deleted yet reappears | Kubelet still holds the static Pod manifest | Inspect local source per runbook; do not repeatedly delete via API |
+| Deployment Pods do not cover all nodes | Fixed `replicas`; scheduler does not guarantee one Pod/node | Consider DaemonSet if the real goal is a per-node agent |
 
-### 12.1. Đừng nhầm Desired với Ready
+### 12.1. Do Not Confuse Desired with Ready
 
-Nếu DaemonSet `DESIRED=5`, `CURRENT=5`, `READY=4`, controller đã có Pod ở năm node phù hợp nhưng **một Pod chưa Ready**. Cần xác định Pod/node nào lỗi; tăng số node không tự giải quyết agent chưa Ready trên node cũ.
+If a DaemonSet shows `DESIRED=5`, `CURRENT=5`, `READY=4`, the controller already placed Pods on five eligible nodes, yet **one Pod is not Ready**. Identify which Pod/node is failing; adding nodes will not fix an unready agent on an existing node.
 
-Nếu `DESIRED=4` nhưng bạn nhìn thấy 5 node, trước tiên xem node thứ năm có bị selector/taint loại trừ hay không. Không thể chỉ đếm node cluster rồi kết luận controller bị lỗi.
+If `DESIRED=4` while you see 5 nodes, first check whether the fifth node is excluded by a selector or taint. Never merely count cluster nodes and assume the controller is broken.
 
-### 12.2. Static Pod và API server mất kết nối
+### 12.2. Static Pods and Disconnected API Server
 
-Nếu một static Pod chạy trên node nhưng mirror Pod không có trên API, kubelet có thể không kết nối được API server hoặc không tạo được mirror do lỗi giao tiếp. Ngược lại, một mirror Pod hiển thị ở API không bảo đảm tiến trình tại node vẫn đang chạy nếu status đã cũ. Cần đối chiếu tình trạng kubelet/runtime, node và hệ thống log của bản phân phối.
+If a static Pod runs on a node without a mirror Pod in the API, kubelet may be unable to reach the API server or create the mirror due to communication errors. Conversely, a mirror Pod visible in the API does not guarantee the process on the node is still alive if status is stale. Cross-check kubelet/runtime status, node health, and your distribution's logs.
 
-Khi kiểm tra control-plane static Pods, tránh thao tác file manifest kiểu “copy/move tạm trong chính thư mục kubelet đang theo dõi” nếu không có runbook: kubelet có thể xử lý cả các file phù hợp trong thư mục và tạo hành vi ngoài ý muốn.
+When inspecting control-plane static Pods, avoid file manipulations like “copying/moving temporary files inside the exact directory kubelet watches” without a runbook: kubelet may parse matching files in that directory and trigger unintended behavior.
 
-## 13. An toàn vận hành: node agent có quyền rất nhạy cảm
+## 13. Operational Safety: Node Agents Hold Sensitive Privileges
 
-DaemonSet dùng để thu thập log, quản lý mạng hoặc storage thường phải tiếp cận máy chủ:
+DaemonSets for log collection, networking, or storage often touch host internals:
 
-- `hostPath` mount thư mục host, ví dụ thư mục log, có thể đưa dữ liệu/credential từ node vào container.
-- `hostNetwork` dùng network namespace của node, ảnh hưởng port binding và cách kiểm soát traffic.
-- `privileged`, Linux capabilities và các socket của runtime có thể mở rộng quyền rất lớn.
-- Tolerations toàn bộ taints có thể khiến agent chạy trên node hạ tầng nhạy cảm.
-- Thay đổi agent trên toàn cluster có thể gây sự cố đồng loạt về networking, storage hoặc observability.
+- `hostPath` mounts host directories (such as log directories), which can expose node data/credentials to containers.
+- `hostNetwork` shares the node's network namespace, affecting port binding and traffic controls.
+- `privileged`, Linux capabilities, and runtime sockets can greatly expand privileges.
+- Tolerating all taints can run agents on sensitive infrastructure nodes.
+- Cluster-wide agent changes can trigger simultaneous networking, storage, or observability outages.
 
-Vì vậy:
+Therefore:
 
-1. **Principle of least privilege:** chỉ cấp host access, capabilities và ServiceAccount RBAC thực sự cần thiết.
-2. **Chọn node có chủ đích:** dùng labels, affinity và tolerations tường minh; không thêm toleration wildcard mặc định.
-3. **Giới hạn tài nguyên:** Pod request/limit phù hợp để một agent/node không gây memory pressure trên tất cả node.
-4. **Rollout có kiểm soát:** cấu hình maxUnavailable/maxSurge dựa trên mức độ quan trọng của agent; theo dõi per-node Ready.
-5. **Xác minh image:** dùng registry tin cậy, digest được kiểm chứng và quy trình cập nhật an toàn.
-6. **Giám sát node churn:** khi cluster autoscaler thêm node, DaemonSet tạo thêm Pod và tiêu thụ một phần capacity của node; tính chi phí agent khi sizing.
-7. **Không sửa static Pod control-plane tùy tiện:** các manifest tại node là đầu vào bootstrap và có thể làm API mất khả dụng khi chỉnh sai.
-8. **Phân quyền:** quyền `update/delete` DaemonSet hoặc thay node labels/taints có tác động rộng hơn một Pod thông thường; dùng RBAC và quy trình phê duyệt phù hợp.
+1. **Principle of least privilege:** grant only genuinely needed host access, capabilities, and ServiceAccount RBAC.
+2. **Intentional node selection:** use explicit labels, affinity, and tolerations; never add wildcard tolerations by default.
+3. **Resource limits:** set suitable Pod requests/limits so one agent/node does not cause memory pressure across all nodes.
+4. **Controlled rollouts:** configure `maxUnavailable`/`maxSurge` based on agent criticality; monitor per-node Ready status.
+5. **Verify images:** use trusted registries, verified digests, and safe update workflows.
+6. **Watch node churn:** when cluster autoscaler adds nodes, DaemonSets create more Pods and consume part of node capacity; include agent overhead in sizing.
+7. **Do not edit control-plane static Pods casually:** node manifests are bootstrap inputs and can break API availability if mis-edited.
+8. **Authorization:** permissions to `update/delete` DaemonSets or modify node labels/taints have wider blast radius than regular Pods; apply RBAC and approval workflows.
 
-### DaemonSet overhead khi autoscaling
+### DaemonSet Overhead During Autoscaling
 
-Scheduler tính requests của các Pod DaemonSet có thể chạy trên node vào bài toán capacity; node autoscaler/provisioner cũng cần cân nhắc overhead của agent trên node mới. Ví dụ node có 2 GiB RAM allocatable không nên được coi toàn bộ 2 GiB dành cho Pod ứng dụng nếu còn CNI, log agent và kubelet/system daemons.
+The scheduler factors requests of DaemonSet Pods that can run on a node into capacity calculations; node autoscalers/provisioners must also account for agent overhead on new nodes. For instance, a node with 2 GiB allocatable RAM does not offer all 2 GiB to application Pods once CNI, log agents, and kubelet/system daemons take their share.
 
-**HPA thông thường không scale DaemonSet theo replicas**, vì DaemonSet không có `spec.replicas` để điều chỉnh như Deployment. Nếu nhu cầu CPU/node agent thay đổi, cân nhắc scale tài nguyên node hoặc điều chỉnh thiết kế agent, thay vì cố “tăng replicas DaemonSet” trên mỗi node.
+**HPA normally does not scale DaemonSets by replicas**, because DaemonSets lack `spec.replicas` to adjust like Deployments. If CPU/agent demand per node changes, consider scaling node resources or tuning agent design instead of trying to “scale DaemonSet replicas” per node.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-**1. Cluster có năm node phù hợp và thêm node thứ sáu. DaemonSet và Deployment 3 replica phản ứng thế nào?**  
-DaemonSet thường tăng số Pod mong muốn từ năm lên sáu khi node mới đủ điều kiện; Deployment vẫn muốn ba replica nếu không có controller khác thay `spec.replicas`.
+**1. A cluster has five eligible nodes and adds a sixth. How do a DaemonSet and a 3-replica Deployment react?**  
+The DaemonSet typically increases desired Pods from five to six once the new node is eligible; the Deployment still wants three replicas unless another controller changes `spec.replicas`.
 
-**2. Một Deployment có `replicas=4` chạy trên bốn node. Có bảo đảm mỗi node một Pod không?**  
-Không. Đó là kết quả scheduling hiện tại, không phải invariant của Deployment. Muốn per-node coverage dùng DaemonSet.
+**2. A Deployment with `replicas=4` runs across four nodes. Does that guarantee one Pod per node?**  
+No. That is merely the current scheduling outcome, not a Deployment invariant. For per-node coverage, use a DaemonSet.
 
-**3. Vì sao DaemonSet có thể không chạy trên control-plane node?**  
-Node có thể không khớp selector/affinity hoặc có taint riêng như `node-role.kubernetes.io/control-plane:NoSchedule` mà Pod không tolerate.
+**3. Why might a DaemonSet not run on control-plane nodes?**  
+The node may not match selectors/affinity or may carry a specific taint like `node-role.kubernetes.io/control-plane:NoSchedule` that the Pod does not tolerate.
 
-**4. DaemonSet Pod có `ownerReferences` tới đối tượng nào?**  
-Thông thường tới DaemonSet. Pod Deployment thông thường trỏ tới ReplicaSet, không trực tiếp tới Deployment.
+**4. Which object do a DaemonSet Pod's `ownerReferences` point to?**  
+Typically to the DaemonSet. Deployment Pods typically point to a ReplicaSet, not directly to the Deployment.
 
-**5. DaemonSet có dùng kube-scheduler không?**  
-Trong cơ chế thông dụng hiện đại, có. DaemonSet controller chỉ định node đích bằng node affinity và default scheduler thực hiện binding sau kiểm tra scheduling.
+**5. Does a DaemonSet use kube-scheduler?**  
+In standard modern mechanisms, yes. The DaemonSet controller specifies the target node via node affinity and the default scheduler binds the Pod after scheduling checks.
 
-**6. Xóa một Pod DaemonSet nhưng DaemonSet còn tồn tại; chuyện gì xảy ra?**  
-Controller sẽ cố tạo Pod thay thế cho node phù hợp để khôi phục trạng thái mong muốn.
+**6. You delete a DaemonSet Pod while the DaemonSet still exists; what happens?**  
+The controller tries to create a replacement Pod for the eligible node to restore desired state.
 
-**7. Static Pod có thể được sửa bằng `kubectl rollout restart daemonset/...` không?**  
-Không. Nó được kubelet quản lý từ manifest cục bộ, không phải do DaemonSet controller điều phối.
+**7. Can a static Pod be updated via `kubectl rollout restart daemonset/...`?**  
+No. It is managed by kubelet from a local manifest, not orchestrated by the DaemonSet controller.
 
-**8. Mirror Pod là bản sao cấu hình để cập nhật static Pod không?**  
-Không. Mirror Pod phục vụ quan sát qua API; nguồn desired state là cấu hình kubelet theo dõi trên node.
+**8. Is a mirror Pod a configuration copy used to update a static Pod?**  
+No. A mirror Pod provides read visibility via the API; the desired-state source is the configuration kubelet watches on the node.
 
-**9. Xóa mirror Pod rồi nó lại hiện ra; vì sao?**  
-Kubelet vẫn quản lý static Pod từ nguồn local và có thể tạo lại mirror Pod khi API khả dụng.
+**9. You delete a mirror Pod and it reappears; why?**  
+Kubelet still manages the static Pod from the local source and recreates the mirror Pod when the API is reachable.
 
-**10. DaemonSet `desiredNumberScheduled=6` nhưng `numberReady=4` có phải chỉ bốn node phù hợp?**  
-Không. Có sáu node cần Pod, nhưng chỉ bốn node có Pod Ready. Cần tìm Pod đang Pending/CrashLoop/Unready.
+**10. Does DaemonSet `desiredNumberScheduled=6` with `numberReady=4` mean only four nodes are eligible?**  
+No. Six nodes need a Pod, yet only four have a Ready Pod. Investigate which Pods are Pending/CrashLoop/Unready.
 
-**11. Có nên dùng `maxSurge: 1` cho DaemonSet có cùng `hostPort: 9100` trên mọi node không?**  
-Không nên mặc định. Hai Pod cùng node cùng dùng hostPort có thể xung đột; phải đánh giá khả năng song song của agent và update strategy.
+**11. Should you use `maxSurge: 1` by default for a DaemonSet binding `hostPort: 9100` on every node?**  
+Not by default. Two Pods on the same node using the same `hostPort` can collide; evaluate agent concurrency support and update strategy.
 
-**12. Một static Pod có thể tự chạy trên node B nếu node A hỏng không?**  
-Không nhờ static Pod cơ bản. Nó gắn với kubelet của node A; để chạy trên node B cần manifest/automation tương ứng trên B.
+**12. Can a static Pod automatically run on node B if node A fails?**  
+Not with basic static Pods. It is bound to node A's kubelet; running on node B requires corresponding manifests/automation on B.
 
-**13. Vì sao `kubectl get daemonsets -A` có thể không thấy agent dù node có process đang chạy?**  
-Agent có thể là static Pod, system daemon ngoài Kubernetes hoặc DaemonSet ở cluster/context khác. Cần kiểm tra kubeconfig/context và nguồn quản lý thực tế.
+**13. Why might `kubectl get daemonsets -A` not show an agent even though a process is running on nodes?**  
+The agent may be a static Pod, an out-of-band system daemon outside Kubernetes, or a DaemonSet in another cluster/context. Check kubeconfig/context and actual ownership.
 
-## 15. Bảng ghi nhớ và tài liệu tham khảo
+## 15. Cheat Sheet and References
 
-| Nhu cầu | Công cụ / nơi xem |
+| Need | Tool / Where to Look |
 | --- | --- |
-| Một Pod/node đủ điều kiện | **DaemonSet** |
-| N replica toàn cluster | **Deployment** |
-| Pod do kubelet khởi động từ manifest local | **Static Pod** |
-| Xem DaemonSet | `kubectl get daemonset -A` |
-| Xem coverage/node placement | `kubectl get pods -n <NS> -o wide` |
-| Xem trạng thái DaemonSet | `.status.desiredNumberScheduled`, `numberReady`, `numberMisscheduled` |
-| Xem nguyên nhân thiếu Pod | `kubectl describe daemonset`, `kubectl describe pod`, `kubectl describe node` |
-| Cập nhật DaemonSet | `kubectl rollout restart/status daemonset/<NAME>` |
-| Xác định owner Pod | `.metadata.ownerReferences` |
-| Nhận biết static mirror Pod | Annotation `kubernetes.io/config.mirror` |
-| Nguồn static Pod | Cấu hình kubelet, thường là một thư mục manifest local |
-| Thêm node → tự có agent | DaemonSet điều hòa khi node phù hợp |
-| Ngăn một loại node chạy agent | Node selector, affinity và taints/tolerations phù hợp |
+| One Pod per eligible node | **DaemonSet** |
+| N replicas cluster-wide | **Deployment** |
+| Pod started by kubelet from local manifest | **Static Pod** |
+| List DaemonSets | `kubectl get daemonset -A` |
+| Inspect coverage/node placement | `kubectl get pods -n <NS> -o wide` |
+| Check DaemonSet status | `.status.desiredNumberScheduled`, `numberReady`, `numberMisscheduled` |
+| Check why a Pod is missing | `kubectl describe daemonset`, `kubectl describe pod`, `kubectl describe node` |
+| Update DaemonSet | `kubectl rollout restart/status daemonset/<NAME>` |
+| Identify Pod owner | `.metadata.ownerReferences` |
+| Identify static mirror Pod | Annotation `kubernetes.io/config.mirror` |
+| Static Pod source | Kubelet configuration, usually a local manifest directory |
+| Add node → agent appears automatically | DaemonSet reconciles when node is eligible |
+| Prevent a node type from running agent | Matching node selector, affinity, and taints/tolerations |
 
-Tài liệu tham khảo chính thức:
+Official references:
 
-- [DaemonSet](https://kubernetes.io/docs/concepts/workloads/controllers/daemonset/) — node eligibility, tolerations, scheduling và update strategy.
-- [Perform a Rolling Update on a DaemonSet](https://kubernetes.io/docs/tasks/manage-daemon/update-daemon-set/) — thao tác cập nhật DaemonSet an toàn.
-- [Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/) — replicas, ReplicaSet và rolling update.
-- [Create Static Pods](https://kubernetes.io/docs/tasks/configure-pod-container/static-pod/) — kubelet local manifest và mirror Pods.
-- [Assigning Pods to Nodes](https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/) — nodeSelector, node affinity.
-- [Taints and Tolerations](https://kubernetes.io/docs/concepts/scheduling-eviction/taint-and-toleration/) — giới hạn Pod placement và tolerations.
-- [Pod Lifecycle](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/) — Pod status, termination và readiness.
+- [DaemonSet](https://kubernetes.io/docs/concepts/workloads/controllers/daemonset/) — node eligibility, tolerations, scheduling, and update strategies.
+- [Perform a Rolling Update on a DaemonSet](https://kubernetes.io/docs/tasks/manage-daemon/update-daemon-set/) — safe DaemonSet update operations.
+- [Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/) — replicas, ReplicaSets, and rolling updates.
+- [Create Static Pods](https://kubernetes.io/docs/tasks/configure-pod-container/static-pod/) — kubelet local manifests and mirror Pods.
+- [Assigning Pods to Nodes](https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/) — `nodeSelector`, node affinity.
+- [Taints and Tolerations](https://kubernetes.io/docs/concepts/scheduling-eviction/taint-and-toleration/) — restricting Pod placement and tolerations.
+- [Pod Lifecycle](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/) — Pod status, termination, and readiness.
 
-**Tổng kết:** chọn **DaemonSet** khi số instance phải bám theo **node đủ điều kiện**; chọn **Deployment** khi cần **số replica workload theo tải và availability**; dùng **static Pod** cho trường hợp kubelet phải tự chạy một Pod từ cấu hình trên node, nhất là khởi động thành phần nền tảng. Mỗi mô hình có chủ sở hữu desired state khác nhau, nên cách cập nhật, chẩn đoán, khôi phục và giới hạn bảo mật cũng khác. Chọn đúng controller trước khi viết YAML là bước đầu tiên để vận hành Kubernetes an toàn và có thể giải thích.
+**Summary:** choose **DaemonSet** when instance count must follow **eligible nodes**; choose **Deployment** when you need **workload replicas scaled by load and availability**; use **static Pods** when kubelet must start a Pod independently from node-local configuration, especially for bootstrapping platform components. Each model has a different desired-state owner, so updating, diagnosing, recovering, and securing them differ accordingly. Picking the right controller before writing YAML is the first step toward operating Kubernetes safely and explainably.

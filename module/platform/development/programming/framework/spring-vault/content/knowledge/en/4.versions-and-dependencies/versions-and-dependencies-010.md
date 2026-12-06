@@ -1,32 +1,32 @@
-# Đọc API, release notes và tài liệu theo đúng dòng đang dùng
+# Reading APIs, Release Notes, and Documentation for Your Exact Version Line
 
-**SPRING_VAULT** giúp ứng dụng Java truy cập HashiCorp Vault qua `VaultTemplate`/`VaultOperations`, xác thực theo workload và chính sách phân quyền, xử lý KV secrets, vòng đời token/lease, Transit encryption, PKI, lỗi và kiểm thử tích hợp. Nhưng khi tìm một ví dụ trên mạng, một đoạn Java có vẻ hợp lý **có thể không tồn tại trong phiên bản Spring Vault mà ứng dụng đang chạy**. Ngược lại, một hướng dẫn cũ có thể khuyên dùng một constructor đã `@Deprecated` hoặc một thư viện cloud SDK không đúng thế hệ.
+**SPRING_VAULT** helps Java applications access HashiCorp Vault via `VaultTemplate`/`VaultOperations`, authenticate using workload identity and access policies, manage KV secrets, token/lease lifecycles, Transit encryption, PKI, error handling, and integration testing. Yet when you find an example online, a seemingly valid Java snippet **might not exist in the Spring Vault version your application actually runs**. Conversely, an older guide may recommend a `@Deprecated` constructor or a cloud SDK from the wrong generation.
 
-**Chương: Phiên bản và phụ thuộc.** Bài học này trình bày một quy trình có thể kiểm chứng để **đọc API, release notes và tài liệu Spring Vault theo đúng dòng đang dùng**. Không dựa vào phỏng đoán từ số phiên bản của Spring Boot hoặc Spring Cloud; trước hết phải xác định **artifact thực sự được resolve**, sau đó mở đúng Reference, Javadoc, release tag, changelog và advisory.
+**Chapter: Versions and Dependencies.** This lesson presents a verifiable workflow to **read Spring Vault APIs, release notes, and documentation for the exact line you are using**. Do not guess from Spring Boot or Spring Cloud version numbers; first identify the **actual resolved artifact**, then open the matching Reference, Javadoc, release tag, changelog, and advisories.
 
-Sau khi học, bạn có thể:
+After studying this lesson, you will be able to:
 
-1. Xác định phiên bản `spring-vault-core` thực tế trong Maven/Gradle, kể cả khi được kéo bởi Spring Cloud Vault starter.
-2. Chọn Reference/Javadoc cho dòng 3.x, 4.0 hoặc 4.1 đúng với classpath, nhận diện `Since`, `Deprecated` và chữ ký API.
-3. Đọc release notes theo **thứ tự thay đổi**: tính năng, breaking change, deprecated/removal, dependency upgrade, bug fix, bảo mật.
-4. Phân biệt tài liệu **Spring Vault Core**, **Spring Cloud Vault Config**, **Spring Boot**, **Spring Cloud release train** và tài liệu **HashiCorp Vault Server**.
-5. Đối chiếu một ví dụ KV/Auth/Transit/PKI với Vault role, policy, token/lease và API HTTP server trước khi đưa vào production.
+1. Identify the actual `spring-vault-core` version in Maven/Gradle, even when pulled in by the Spring Cloud Vault starter.
+2. Select Reference/Javadoc for the 3.x, 4.0, or 4.1 line matching your classpath, recognizing `Since`, `Deprecated`, and API signatures.
+3. Read release notes in **order of impact**: features, breaking changes, deprecations/removals, dependency upgrades, bug fixes, and security.
+4. Distinguish documentation across **Spring Vault Core**, **Spring Cloud Vault Config**, **Spring Boot**, **Spring Cloud release trains**, and **HashiCorp Vault Server**.
+5. Cross-check a KV/Auth/Transit/PKI example against Vault roles, policies, tokens/leases, and server HTTP APIs before moving to production.
 
-> **Thời điểm đối chiếu: 25/11/2026.** Spring đã công bố **Spring Vault 4.0.5 và 4.1.2** ngày 19/11/2026; hai bản vá này sửa **CVE-2026-41698**. Bài dùng nhánh **4.1.x** làm ví dụ nhưng vẫn trình bày cách tra nhánh **3.2.x** và **4.0.x**. “Mới nhất”, nhãn “current” và nội dung redirect của website **có thể đổi sau ngày này**; không thay thế cho việc xác nhận phiên bản tại thời điểm build và deploy.
+> **Reference date: 2026-11-25.** Spring announced **Spring Vault 4.0.5 and 4.1.2** on 2026-11-19; both patches fix **CVE-2026-41698**. This lesson uses the **4.1.x** branch in examples while still showing how to look up **3.2.x** and **4.0.x**. "Latest," "current" labels, and website redirects **can change after this date**; never skip verifying versions at build and deploy time.
 
-## 1. Bốn loại phiên bản thường bị nhầm
+## 1. Four Version Numbers That Are Commonly Confused
 
-Trong một hệ thống Spring Boot + Spring Cloud Vault, có thể gặp đồng thời các con số sau:
+In a Spring Boot + Spring Cloud Vault system, you may see all of these numbers at once:
 
-| Thành phần | Ví dụ ở mốc bài viết | Nó quyết định điều gì? |
+| Component | Example at Reference Date | What Does It Govern? |
 | --- | --- | --- |
-| **Spring Boot** | `4.2.0` | Quản lý nền Framework, JSON, HTTP, lifecycle và auto-configuration của Boot |
-| **Spring Cloud release train** | `2026.0.0` | BOM phối hợp nhiều dự án Cloud với một dòng Boot tương thích |
-| **Spring Cloud Vault Config** | `5.1.0` | Tích hợp Vault với `Environment`/Config Data và cấu hình qua `spring.cloud.vault.*` |
-| **Spring Vault Core** | `4.1.2` | Chứa `VaultTemplate`, `VaultClient`, KV/Transit/PKI, authentication và quản lý session/lease |
-| **HashiCorp Vault Server** | Version do đội vận hành triển khai | Quyết định API/secret engines, mount, policy, auth role và các khả năng phía server |
+| **Spring Boot** | `4.2.0` | Manages Framework baseline, JSON, HTTP, lifecycle, and Boot auto-configuration |
+| **Spring Cloud release train** | `2026.0.0` | BOM coordinating multiple Cloud projects with a compatible Boot line |
+| **Spring Cloud Vault Config** | `5.1.0` | Integrates Vault with `Environment`/Config Data and `spring.cloud.vault.*` properties |
+| **Spring Vault Core** | `4.1.2` | Contains `VaultTemplate`, `VaultClient`, KV/Transit/PKI, authentication, and session/lease management |
+| **HashiCorp Vault Server** | Version deployed by operations | Determines server APIs/secrets engines, mounts, policies, auth roles, and server capabilities |
 
-**Những con số này không phải một bộ “tăng cùng nhau”.** Thông báo Spring Cloud **2026.0.0** mô tả Spring Cloud Vault **5.1.0**, và ghi dự án Cloud Vault đã nâng lên **Spring Vault 4.1.0**. Vì vậy tên release train `2026.0.0` hoặc starter `5.1.0` **không chứng minh** runtime Core đã được vá lên `4.1.2`. Phải kiểm tra dependency tree/lockfile. Tương tự, tài liệu Vault Server có thể mô tả endpoint mới mà thư viện Core cũ chưa có API Java thuận tiện.
+**These numbers do not all "increment together."** The Spring Cloud **2026.0.0** announcement lists Spring Cloud Vault **5.1.0** and notes Cloud Vault upgraded to **Spring Vault 4.1.0**. Therefore, release train `2026.0.0` or starter `5.1.0` **does not prove** runtime Core is already patched to `4.1.2`. Inspect the dependency tree/lockfile. Likewise, Vault Server docs may describe newer endpoints that an older Core library does not yet wrap in a convenient Java API.
 
 ```text
 spring-boot-dependencies:4.2.0
@@ -37,38 +37,38 @@ spring-cloud-starter-vault-config
                 │
         spring-cloud-vault-config:5.1.x
                 │
-         spring-vault-core:4.1.x      ◄─ kiểm tra PATCH thực sự
+         spring-vault-core:4.1.x      ◄─ check actual PATCH
                 │
-         Vault Server /v1/...        ◄─ kiểm tra engine, mount, role, policy
+         Vault Server /v1/...        ◄─ check engine, mount, role, policy
 ```
 
-Đồ thị chỉ mô tả **quan hệ khái niệm**, không phải bản trích tree của một project cụ thể. Phiên bản được chọn có thể thay đổi bởi BOM, dependency management, constraint, `exclude` hoặc lockfile.
+This diagram shows **conceptual relationships**, not a literal tree from a specific project. Selected versions can change due to BOMs, dependency management, constraints, `exclude` rules, or lockfiles.
 
-Nguồn: [Spring Cloud 2026.0.0 GA](https://spring.io/blog/2026/11/20/spring-cloud-2026-0-0-has-been-released/), [Spring Cloud Vault Reference](https://docs.spring.io/spring-cloud-vault/reference/), [Spring Vault Project](https://spring.io/projects/spring-vault/).
+Sources: [Spring Cloud 2026.0.0 GA](https://spring.io/blog/2026/11/20/spring-cloud-2026-0-0-has-been-released/), [Spring Cloud Vault Reference](https://docs.spring.io/spring-cloud-vault/reference/), [Spring Vault Project](https://spring.io/projects/spring-vault/).
 
-## 2. Bắt đầu từ phiên bản thực tế trong ứng dụng
+## 2. Start from the Actual Version in Your Application
 
-### 2.1. Maven: xem cái gì được resolve, không chỉ đọc POM
+### 2.1. Maven: Inspect What Resolves, Not Just What Is Written in the POM
 
 ```bash
-# Ghi nhận JDK và Maven chạy trong CI/container
+# Record the JDK and Maven running in CI/container
 mvn -version
 
-# Nhìn parent, các BOM và dependencyManagement sau khi tổng hợp
+# Inspect parent, BOMs, and dependencyManagement after aggregation
 mvn help:effective-pom
 
-# Xem toàn bộ cây đã chọn, kể cả dependency bắc cầu
+# View the full selected tree, including transitive dependencies
 mvn dependency:tree
 
-# Tập trung vào Core và Spring Cloud Vault
+# Focus on Core and Spring Cloud Vault
 mvn dependency:tree -Dincludes=org.springframework.vault:spring-vault-core
 mvn dependency:tree -Dincludes=org.springframework.cloud:spring-cloud-vault-config
 
-# Khi muốn xem các node đã bị bỏ qua do trùng/xung đột
+# When you want to see nodes omitted due to duplicates/conflicts
 mvn dependency:tree -Dverbose
 ```
 
-Ví dụ kết quả **giả lập**:
+**Hypothetical** sample output:
 
 ```text
 com.example:orders-api:jar:1.0.0
@@ -77,9 +77,9 @@ com.example:orders-api:jar:1.0.0
       \- org.springframework.vault:spring-vault-core:jar:4.1.0
 ```
 
-Đây là ví dụ minh họa cách đọc **bản Core được chọn**, **không** phải tuyên bố rằng mọi bản Spring Cloud Vault 5.1.0 luôn có chính xác các nhánh trên. Với ví dụ này, cần xem advisory và cân nhắc nâng Core lên bản vá `4.1.2` **nếu nằm trong phạm vi tương thích đã kiểm thử**.
+This illustrates how to read the **selected Core version**, **not** a claim that every Spring Cloud Vault 5.1.0 build always yields those exact branches. In this hypothetical case, review advisories and consider upgrading Core to patched `4.1.2` **if within your tested compatibility range**.
 
-### 2.2. Gradle: chọn đúng configuration
+### 2.2. Gradle: Select the Right Configuration
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath
@@ -88,95 +88,95 @@ com.example:orders-api:jar:1.0.0
 ./gradlew dependencyInsight --configuration runtimeClasspath --dependency spring-core
 ```
 
-Trong output Gradle, `requested -> selected` chỉ bản được chọn; `dependencyInsight` giải thích tại sao (BOM, platform, conflict resolution, constraints hoặc lockfile). Với multi-module, chạy lệnh tại **module có runtime cần kiểm tra**, vì root project không nhất thiết có cùng đồ thị. Trên Windows dùng `gradlew.bat`.
+In Gradle output, `requested -> selected` shows the chosen version; `dependencyInsight` explains why (BOM, platform, conflict resolution, constraints, or lockfile). In multi-module builds, run the command on the **module whose runtime you are inspecting**, because the root project does not necessarily share the same graph. On Windows, use `gradlew.bat`.
 
-**Ba điều cần ghi vào biên bản tra cứu:**
+**Three items to record in your lookup notes:**
 
-1. `org.springframework.vault:spring-vault-core`: **version cụ thể** như `4.1.2`.
-2. `spring-framework`/`spring-web`, Jackson, Reactor/WebFlux, Spring Data và cloud SDK liên quan: **những bản thực sự đang trên runtime classpath**.
-3. Đường vào của dependency: **khai báo trực tiếp** hay **kéo transitively** từ Cloud Vault starter/BOM/đơn vị khác.
+1. `org.springframework.vault:spring-vault-core`: the **exact version**, e.g., `4.1.2`.
+2. `spring-framework`/`spring-web`, Jackson, Reactor/WebFlux, Spring Data, and related cloud SDKs: **actual versions on the runtime classpath**.
+3. Dependency origin: **declared directly** or **pulled transitively** from the Cloud Vault starter, BOM, or another module.
 
-Với `spring-vault-core`, cần phân biệt **4.1.2** với **4.1.0**, dù cả hai thuộc dòng **4.1.x**. Javadoc ở mức dòng thường đủ để hiểu chữ ký API, nhưng **patch release notes** mới chỉ ra bug fix, dependency upgrade và advisory.
+For `spring-vault-core`, distinguish **4.1.2** from **4.1.0**, even though both belong to the **4.1.x** line. Line-level Javadoc usually suffices for API signatures, whereas **patch release notes** reveal bug fixes, dependency upgrades, and advisories.
 
-## 3. Thứ tự ưu tiên nguồn khi tìm lời giải
+## 3. Source Priority Order When Looking Up Answers
 
-Không có một trang nào trả lời mọi câu hỏi. Chọn nguồn theo mục đích:
+No single page answers every question. Pick sources by purpose:
 
-| Câu hỏi đang giải quyết | Nguồn nên mở trước | Vì sao |
+| Question You Are Solving | Source to Open First | Why |
 | --- | --- | --- |
-| Cách cấu hình KV, Transit, PKI, auth, lease | **Spring Vault Reference** đúng dòng Core | Giải thích khái niệm, cấu hình, ví dụ và phạm vi API |
-| Method/constructor/parameter có tồn tại ở bản đang chạy không? | **Javadoc** cùng dòng/patch hoặc JAR sources của đúng version | Có chữ ký Java, generic, `Since`, `Deprecated`, exception |
-| Bản 4.1 thêm gì so với 4.0? | **GitHub release notes/tag**, tài liệu migration, compare giữa tags | Chỉ ra tính năng mới, sửa lỗi, nâng dependency, API bị bỏ |
-| Vấn đề xảy ra sau khi cập nhật từ 4.1.1 lên 4.1.2 | **Release tag 4.1.2**, issues/commits gắn với thay đổi | Tách thay đổi patch khỏi thay đổi lớn của cả dòng 4.1 |
-| `spring.config.import: "vault://"` có hợp lệ không? | **Spring Cloud Vault Reference** đúng dòng Cloud Vault | Đây là Config Data/auto-configuration, không phải `VaultTemplate` Core-only |
-| Boot nào đi với Cloud train nào? | **Spring Cloud project/release train notes** + Boot documentation | Tránh ghép Cloud BOM và Boot không tương thích |
-| Endpoint KV v2, Transit, PKI server thực sự nhận gì? | **HashiCorp Vault API/engine docs** + version Vault Server | Spring Java API che một phần đường dẫn và envelope HTTP |
-| Có CVE cần sửa ở bản Core không? | **Spring Security Advisories** và thông báo bản vá | Điều kiện ảnh hưởng và nhánh patch khác các ghi chú tính năng |
-| Nghi ngờ tài liệu chưa cập nhật/khác code | **Source code tại git tag**, Javadoc đúng artifact, test của dự án | Có thể xác minh implementation thay vì suy từ ví dụ cũ |
+| How to configure KV, Transit, PKI, auth, leases | **Spring Vault Reference** for the exact Core line | Explains concepts, configuration, examples, and API scope |
+| Does this method/constructor/parameter exist in my running version? | **Javadoc** for the exact line/patch, or JAR sources of that version | Shows Java signatures, generics, `Since`, `Deprecated`, exceptions |
+| What did 4.1 add compared to 4.0? | **GitHub release notes/tags**, migration guides, tag comparisons | Highlights new features, fixes, dependency bumps, removed APIs |
+| Issue appeared after updating from 4.1.1 to 4.1.2 | **Release tag 4.1.2** and linked issues/commits | Isolates patch changes from broad 4.1 line changes |
+| Is `spring.config.import: "vault://"` valid? | **Spring Cloud Vault Reference** for your Cloud Vault line | Covers Config Data / auto-configuration, not Core-only `VaultTemplate` |
+| Which Boot goes with which Cloud train? | **Spring Cloud project/release train notes** + Boot docs | Prevents pairing incompatible Cloud BOMs and Boot versions |
+| What do Vault KV v2, Transit, or PKI server endpoints actually expect? | **HashiCorp Vault API/engine docs** + Vault Server version | Spring Java APIs abstract parts of HTTP paths and envelopes |
+| Is there a CVE to patch in Core? | **Spring Security Advisories** and patch announcements | Affected conditions and patched branches differ from feature notes |
+| Suspecting docs lag behind or differ from code | **Source code at the git tag**, artifact Javadoc, project tests | Verifies actual implementation instead of guessing from stale examples |
 
-**Cảnh báo:** blog, câu trả lời diễn đàn hoặc snippets tìm kiếm hữu ích để định hướng nhưng có thể dùng milestone, RC, SNAPSHOT, tên lớp thuộc dòng cũ hoặc cấu hình chưa còn được hỗ trợ. Chỉ chốt hướng dẫn sau khi kiểm tra tài liệu của **version đã resolve**.
+**Warning:** blogs, forum answers, and search snippets help orient you, yet may reference milestones, RCs, SNAPSHOTs, old class names, or unsupported settings. Finalize guidance only after checking docs for your **resolved version**.
 
-## 4. Chọn Reference và Javadoc theo đúng dòng
+## 4. Choosing Reference and Javadoc for Your Exact Line
 
-### 4.1. Bảng đường dẫn tài liệu đã đối chiếu
+### 4.1. Verified Documentation URL Table
 
-| Đang dùng | Reference theo dòng | Javadoc theo dòng | Nguồn patch release notes |
+| Using | Line Reference | Line Javadoc | Patch Release Notes Source |
 | --- | --- | --- | --- |
-| **3.2.x** | [Reference 3.2 – VaultTemplate](https://docs.spring.io/spring-vault/reference/3.2/vault/imperative-template.html) | [Javadoc 3.2 – VaultTemplate](https://docs.spring.io/spring-vault/reference/3.2/api/java/org/springframework/vault/core/VaultTemplate.html) | [Spring Vault GitHub Releases](https://github.com/spring-projects/spring-vault/releases) và tag `3.2.n` đang dùng |
-| **4.0.x** | [Reference 4.0 – VaultTemplate](https://docs.spring.io/spring-vault/reference/4.0/vault/imperative-template.html) | [Javadoc 4.0 – VaultTemplate](https://docs.spring.io/spring-vault/reference/4.0/api/java/org/springframework/vault/core/VaultTemplate.html) | [Release 4.0.5](https://github.com/spring-projects/spring-vault/releases/tag/4.0.5) khi xem patch đã vá |
-| **4.1.x** | [Reference 4.1 – VaultTemplate](https://docs.spring.io/spring-vault/reference/4.1/vault/imperative-template.html) | [Javadoc 4.1 – VaultTemplate](https://docs.spring.io/spring-vault/reference/4.1/api/java/org/springframework/vault/core/VaultTemplate.html) | [Release 4.1.2](https://github.com/spring-projects/spring-vault/releases/tag/4.1.2) khi xem patch đã vá |
+| **3.2.x** | [Reference 3.2 – VaultTemplate](https://docs.spring.io/spring-vault/reference/3.2/vault/imperative-template.html) | [Javadoc 3.2 – VaultTemplate](https://docs.spring.io/spring-vault/reference/3.2/api/java/org/springframework/vault/core/VaultTemplate.html) | [Spring Vault GitHub Releases](https://github.com/spring-projects/spring-vault/releases) and the `3.2.n` tag in use |
+| **4.0.x** | [Reference 4.0 – VaultTemplate](https://docs.spring.io/spring-vault/reference/4.0/vault/imperative-template.html) | [Javadoc 4.0 – VaultTemplate](https://docs.spring.io/spring-vault/reference/4.0/api/java/org/springframework/vault/core/VaultTemplate.html) | [Release 4.0.5](https://github.com/spring-projects/spring-vault/releases/tag/4.0.5) when checking patched releases |
+| **4.1.x** | [Reference 4.1 – VaultTemplate](https://docs.spring.io/spring-vault/reference/4.1/vault/imperative-template.html) | [Javadoc 4.1 – VaultTemplate](https://docs.spring.io/spring-vault/reference/4.1/api/java/org/springframework/vault/core/VaultTemplate.html) | [Release 4.1.2](https://github.com/spring-projects/spring-vault/releases/tag/4.1.2) when checking patched releases |
 
-**Bài thực hành 30 giây:** mở đường Javadoc 3.2 rồi 4.0 rồi 4.1 cho cùng lớp `VaultTemplate`; đọc **Constructor Summary** và **Method Summary**. Trên 3.2, tìm `RestTemplateBuilder`; 4.0 có `RestClientBuilder`; 4.1 xuất hiện constructor nhận `VaultClient`. Bạn sẽ thấy ngay vì sao cùng một class name nhưng code mẫu từ các bài khác phiên bản **không thể copy nguyên vẹn**.
+**30-second exercise:** open the Javadoc of `VaultTemplate` for 3.2, then 4.0, then 4.1; compare **Constructor Summary** and **Method Summary**. On 3.2, find `RestTemplateBuilder`; 4.0 has `RestClientBuilder`; 4.1 introduces constructors taking `VaultClient`. You will immediately see why code snippets from articles targeting different versions **cannot be copied verbatim** even for the same class name.
 
-**Lưu ý đặc biệt với website:** đường URL theo dòng, ví dụ `/reference/4.1/...`, có thể được website **redirect về URL canonical** `/reference/...`. Bản hiển thị có thể theo nhánh ổn định hiện hành và dữ liệu cache ở một thời điểm khác. **Luôn đọc banner phiên bản thực tế trên trang**, không chỉ nhìn đường dẫn hoặc tiêu đề kết quả tìm kiếm. Để đối chiếu **patch cụ thể**, dùng link Reference/Javadoc trong **GitHub release tag** của patch đó và xem trang được mở có đúng bản không.
+**Special note on the website:** line-specific URLs such as `/reference/4.1/...` may **redirect to the canonical URL** `/reference/...`. What renders may follow the current stable branch and cached metadata from another point in time. **Always read the actual version banner on the page**, not just the URL path or search result title. To verify a **specific patch**, use the Reference/Javadoc links inside that patch's **GitHub release tag** and confirm the opened page matches.
 
-Trang `https://docs.spring.io/spring-vault/reference/` thường trỏ đến **bản hiện hành**; một ngày khác trang này có thể chuyển sang 4.2+. Do đó nó **không phải permalink** cho hành vi của mã 4.0 hoặc 3.2. Tương tự, tài liệu dưới `/reference/4.1/` vẫn có thể được cập nhật theo bản vá 4.1.x; nếu cần lý giải một lỗi chỉ có ở 4.1.0 thì phải dùng release tag/sources cho 4.1.0.
+`https://docs.spring.io/spring-vault/reference/` typically points to the **current release**; someday it will move to 4.2+. Thus it is **not a permalink** for 4.0 or 3.2 code behavior. Likewise, docs under `/reference/4.1/` can update with 4.1.x patches; if investigating a bug specific to 4.1.0, check the 4.1.0 release tag and source.
 
-Nguồn: [Spring Vault Reference](https://docs.spring.io/spring-vault/reference/), [Spring Vault 4.1.2 release – Links](https://github.com/spring-projects/spring-vault/releases/tag/4.1.2).
+Sources: [Spring Vault Reference](https://docs.spring.io/spring-vault/reference/), [Spring Vault 4.1.2 release – Links](https://github.com/spring-projects/spring-vault/releases/tag/4.1.2).
 
-### 4.2. Javadoc nên đọc theo trình tự nào?
+### 4.2. Recommended Reading Order for Javadoc
 
-Với một class/interface, theo thứ tự:
+For a class or interface, read in this order:
 
-1. **Package + version banner:** ví dụ `org.springframework.vault.core.VaultTemplate`, và Javadoc đang thuộc Spring Vault 4.1 hay 3.2.
-2. **Declaration:** class implements interface nào; code nghiệp vụ có thể phụ thuộc `VaultOperations` thay vì kiểu triển khai cụ thể không?
-3. **Constructor Summary:** constructor nào tồn tại, có `Deprecated` hoặc `Since` không; tham số cần `SessionManager`, `VaultClient` hay `RestTemplateBuilder`?
-4. **Method Summary:** đúng tên, overload, generic return type, nullability; `get` trả `VaultResponse`, `VaultResponseSupport<T>` hay `Mono`?
-5. **Method Details:** mô tả tham số/path, exception, thread-safety và điều kiện như KV v1/v2, namespace, lease TTL.
-6. **See Also/Related Types:** đi tiếp tới `VaultOperations`, `VaultKeyValueOperations`, `VaultToken`, `SessionManager` hoặc `ReactiveVaultOperations`.
-7. **Since/Deprecated for removal:** `Since: 4.1` = không có ở 4.0; `Deprecated since 4.1` = vẫn có thể còn trong 4.1 nhưng khuyến nghị API thay thế; chỉ khi bị loại khỏi artifact mới là **đã xoá**.
+1. **Package + version banner:** e.g., `org.springframework.vault.core.VaultTemplate`, and confirm whether the Javadoc is for Spring Vault 4.1 or 3.2.
+2. **Declaration:** which interfaces the class implements; can business code depend on `VaultOperations` instead of the concrete class?
+3. **Constructor Summary:** which constructors exist, whether `Deprecated` or `Since` appears, and whether parameters take `SessionManager`, `VaultClient`, or `RestTemplateBuilder`.
+4. **Method Summary:** exact names, overloads, generic return types, nullability; does `get` return `VaultResponse`, `VaultResponseSupport<T>`, or `Mono`?
+5. **Method Details:** parameter/path descriptions, exceptions, thread-safety, and preconditions such as KV v1/v2, namespace, or lease TTL.
+6. **See Also / Related Types:** follow links to `VaultOperations`, `VaultKeyValueOperations`, `VaultToken`, `SessionManager`, or `ReactiveVaultOperations`.
+7. **Since / Deprecated for removal:** `Since: 4.1` = absent in 4.0; `Deprecated since 4.1` = still present in 4.1 with a recommended replacement; only when absent from the artifact is it **removed**.
 
-**Không coi dấu `@Deprecated` là lỗi runtime.** Nó là tín hiệu cần lên kế hoạch migration, không phải bằng chứng app đã hỏng. **Không coi `Since: 4.1` là hỗ trợ trong 4.0** dù một trang “current” đề cập phương thức ấy.
+**Do not mistake `@Deprecated` for a runtime error.** It signals a migration path to plan for, not that the app is broken today. **Do not assume `Since: 4.1` is supported in 4.0** just because a "current" page mentions that method.
 
-## 5. Đọc API thực tế: ví dụ từ 3.x → 4.0 → 4.1
+## 5. Reading Real APIs: Examples from 3.x → 4.0 → 4.1
 
-Các ví dụ sau thể hiện **thay đổi ở lớp khởi tạo client**, không phải thay đổi toàn bộ business API.
+The following snippets show **changes at the client-initialization layer**, not changes across the entire business API.
 
-### 5.1. Dòng 3.x: `RestTemplateBuilder`
+### 5.1. 3.x Line: `RestTemplateBuilder`
 
-Javadoc 3.2 định nghĩa các constructor `VaultTemplate(RestTemplateBuilder)` và `VaultTemplate(RestTemplateBuilder, SessionManager)`. Mã ứng dụng có thể dùng:
+Javadoc 3.2 defines `VaultTemplate(RestTemplateBuilder)` and `VaultTemplate(RestTemplateBuilder, SessionManager)`. Application code can use:
 
 ```java
-// Spring Vault 3.2.x: các biến đã được cấu hình ở tầng hạ tầng
+// Spring Vault 3.2.x: variables configured at the infrastructure layer
 VaultOperations vault = new VaultTemplate(restTemplateBuilder, sessionManager);
 ```
 
-`restTemplateBuilder` ở đây là **`org.springframework.vault.client.RestTemplateBuilder`**, không tự đồng nhất với lớp builder từ Spring Boot. Khi chuyển từ framework cũ, đọc **import statement** cùng chữ ký.
+Here `restTemplateBuilder` is **`org.springframework.vault.client.RestTemplateBuilder`**, not to be confused with Spring Boot's builder class of the same name. When porting from older frameworks, verify both the **import statement** and signature.
 
-### 5.2. Dòng 4.0: `RestClientBuilder` trên Spring Framework 7
+### 5.2. 4.0 Line: `RestClientBuilder` on Spring Framework 7
 
-Javadoc 4.0 có constructor `VaultTemplate(RestClientBuilder, SessionManager)`:
+Javadoc 4.0 provides `VaultTemplate(RestClientBuilder, SessionManager)`:
 
 ```java
-// Spring Vault 4.0.x: RestClientBuilder và SessionManager được tạo trước
+// Spring Vault 4.0.x: RestClientBuilder and SessionManager constructed beforehand
 VaultOperations vault = new VaultTemplate(restClientBuilder, sessionManager);
 ```
 
-Tên `RestClientBuilder` trong ví dụ thuộc package `org.springframework.vault.client`. 4.0 còn tồn tại một số đường tương thích với `RestTemplate`, nhưng **có hỗ trợ RestClient không đồng nghĩa đã có `VaultClient`**. Cần kiểm tra cả Spring Framework 7, JSON mapper, HTTP transport, các API bị loại từ version cũ.
+`RestClientBuilder` here belongs to `org.springframework.vault.client`. 4.0 keeps some `RestTemplate` compatibility paths, yet **having `RestClient` support does not mean `VaultClient` exists yet**. Check Spring Framework 7, JSON mappers, HTTP transport, and APIs removed from older versions.
 
-### 5.3. Dòng 4.1: `VaultClient` và constructor mới
+### 5.3. 4.1 Line: `VaultClient` and New Constructors
 
-Javadoc 4.1 ghi constructor `VaultTemplate(VaultClient, SessionManager)` **`Since: 4.1`**:
+Javadoc 4.1 documents `VaultTemplate(VaultClient, SessionManager)` with **`Since: 4.1`**:
 
 ```java
 import org.springframework.vault.authentication.SessionManager;
@@ -184,18 +184,18 @@ import org.springframework.vault.client.VaultClient;
 import org.springframework.vault.core.VaultOperations;
 import org.springframework.vault.core.VaultTemplate;
 
-// Ví dụ đúng từ 4.1 trở lên: được gọi trong configuration
+// Valid starting in 4.1+: called from configuration
 VaultOperations createVaultOperations(VaultClient client,
                                      SessionManager sessionManager) {
     return new VaultTemplate(client, sessionManager);
 }
 ```
 
-Đây là một **đoạn method**, không phải Java file tự chạy; `client` phải được cấu hình HTTPS, timeout, VaultEndpoint và các tùy biến cần thiết, còn `sessionManager` phải biết xác thực bằng workload phù hợp. Từ 4.1, các constructor dùng một số kiểu `RestTemplateBuilder`/`ClientHttpRequestFactory` cũ được đánh dấu **deprecated**, không nhất thiết bị xoá ngay.
+This is a **method snippet**, not a standalone Java file; `client` must be configured with HTTPS, timeouts, `VaultEndpoint`, and needed customizers, while `sessionManager` must handle workload authentication properly. Starting in 4.1, constructors accepting older `RestTemplateBuilder`/`ClientHttpRequestFactory` types are marked **deprecated**, though not immediately removed.
 
-### 5.4. Business API có thể không cần sửa
+### 5.4. Business APIs Often Need No Changes
 
-Một ví dụ đọc secret rõ mount/version:
+Example reading a secret with explicit mount and version:
 
 ```java
 import org.springframework.vault.core.VaultOperations;
@@ -209,75 +209,75 @@ VaultResponse readOrdersConfig(VaultOperations vault) {
 }
 ```
 
-Ở đây `secret` là **KV mount**, `orders/config` là path tương đối trong mount. Phương thức domain `opsForKeyValue(mount, KeyValueBackend.KV_2)` có thể dùng xuyên nhiều dòng đã hỗ trợ nó; **không** tự thêm `secret/data/` vào tham số `get`.
+Here `secret` is the **KV mount** and `orders/config` is the relative path inside the mount. The domain method `opsForKeyValue(mount, KeyValueBackend.KV_2)` works consistently across all versions supporting it; **do not** prepend `secret/data/` to the `get` argument.
 
-Từ 4.1 có thêm overload `opsForKeyValue(String mount)` giúp tự phát hiện KV version; nó cần tương tác với thông tin mount ở Vault server. **Đừng đổi sang overload mới chỉ để code ngắn hơn** nếu policy/mount discovery trong production chưa được kiểm thử. Khi cần phiên bản KV cụ thể, dùng `opsForVersionedKeyValue`.
+Starting in 4.1, an overload `opsForKeyValue(String mount)` auto-detects the KV version, which queries mount info on the Vault server. **Do not switch to the new overload just to shorten code** if mount-discovery permissions are untested in production. When specific KV versions are needed, use `opsForVersionedKeyValue`.
 
-**Bài học từ Javadoc:** xác minh chữ ký ở đúng version, chọn API domain nếu đáp ứng yêu cầu; chỉ đổi phần khởi tạo HTTP, converter hoặc session khi release notes/Javadoc chỉ ra.
+**Lesson from Javadoc:** verify signatures in the exact version, keep domain APIs when they meet requirements, and change HTTP, converter, or session initialization only where release notes/Javadoc direct.
 
-Nguồn: [VaultTemplate Javadoc 3.2](https://docs.spring.io/spring-vault/reference/3.2/api/java/org/springframework/vault/core/VaultTemplate.html), [4.0](https://docs.spring.io/spring-vault/reference/4.0/api/java/org/springframework/vault/core/VaultTemplate.html), [4.1](https://docs.spring.io/spring-vault/reference/4.1/api/java/org/springframework/vault/core/VaultTemplate.html), [4.1.0 release](https://github.com/spring-projects/spring-vault/releases/tag/4.1.0).
+Sources: [VaultTemplate Javadoc 3.2](https://docs.spring.io/spring-vault/reference/3.2/api/java/org/springframework/vault/core/VaultTemplate.html), [4.0](https://docs.spring.io/spring-vault/reference/4.0/api/java/org/springframework/vault/core/VaultTemplate.html), [4.1](https://docs.spring.io/spring-vault/reference/4.1/api/java/org/springframework/vault/core/VaultTemplate.html), [4.1.0 release](https://github.com/spring-projects/spring-vault/releases/tag/4.1.0).
 
-## 6. Cách đọc release notes từ feature lớn đến patch nhỏ
+## 6. How to Read Release Notes from Major Features to Small Patches
 
-Một trang GitHub `/releases/tag/4.1.2` có thể chứa các nhóm:
+A GitHub page like `/releases/tag/4.1.2` typically groups notes into sections:
 
-| Mục release notes | Cần trả lời câu hỏi gì? | Ví dụ ảnh hưởng tới SPRING_VAULT |
+| Release Notes Section | Questions to Answer | Example Impact on SPRING_VAULT |
 | --- | --- | --- |
-| **New Features** | API/engine nào mới xuất hiện? Tên method, `Since`, khả năng bật cấu hình | Spring Vault **4.1.0** đưa vào `VaultClient`, `ManagedSecret`, `CertificateContainer` và KV version detection |
-| **Breaking Changes / Removals** | Lớp, constructor, option hay dependency nào đã bị xoá/đổi hợp đồng? | **4.0.0** nâng Framework 7 và bỏ một số API đã deprecated trước đó; cần đánh giá code cũ |
-| **Deprecations** | API nào còn tồn tại nhưng có hướng thay? Khi nào dự định gỡ? | Các đường custom `RestTemplate` ở 4.1 được khuyến khích chuyển sang `VaultClient` |
-| **Bug Fixes** | Có lỗi thực tế nào ảnh hưởng path, auth, JSON hoặc rotation? | **4.1.2** sửa tình huống concurrent failed certificate rotations có thể ghi đè pending retry |
-| **Dependency Upgrades** | Spring Framework, Data, Reactor, Jackson, Security được nâng tới bản nào? | **4.1.2** công bố Framework **7.0.11**, Reactor **2025.0.9**, Spring Data **2026.0.3**, Jackson 3 **3.1.8** |
-| **Security Advisories** | CVE nào bị ảnh hưởng, fix ở patch nào, điều kiện khai thác là gì? | **CVE-2026-41698** được sửa trong **4.0.5/4.1.2** |
-| **Documentation** | Tài liệu hướng dẫn nào bổ sung hoặc chỉnh sửa? | Ví dụ credential rotation hoặc thay đổi client access |
+| **New Features** | Which APIs/engines were added? Method names, `Since`, config flags | Spring Vault **4.1.0** introduces `VaultClient`, `ManagedSecret`, `CertificateContainer`, and KV version detection |
+| **Breaking Changes / Removals** | Which classes, constructors, options, or dependencies were removed or changed contract? | **4.0.0** bumps to Framework 7 and drops older deprecated APIs; legacy code must be audited |
+| **Deprecations** | Which APIs remain available with a replacement path? When might they be removed? | `RestTemplate` customization paths in 4.1 encourage migrating to `VaultClient` |
+| **Bug Fixes** | Do real bugs affect paths, auth, JSON, or rotation? | **4.1.2** fixes a case where concurrent failed certificate rotations could overwrite a pending retry |
+| **Dependency Upgrades** | To which versions were Spring Framework, Data, Reactor, Jackson, Security bumped? | **4.1.2** lists Framework **7.0.11**, Reactor **2025.0.9**, Spring Data **2026.0.3**, Jackson 3 **3.1.8** |
+| **Security Advisories** | Which CVEs apply, which patch fixes them, and under what conditions? | **CVE-2026-41698** fixed in **4.0.5/4.1.2** |
+| **Documentation** | Which guides were added or updated? | Credential rotation examples or client access updates |
 
-### 6.1. Đọc đúng bản nguồn và so sánh giữa hai tag
+### 6.1. Read the Exact Source Release and Compare Tags
 
-Ví dụ nâng từ `4.1.0` lên `4.1.2`:
+Example upgrading from `4.1.0` to `4.1.2`:
 
-1. Mở [tag 4.1.0](https://github.com/spring-projects/spring-vault/releases/tag/4.1.0) để hiểu **những tính năng có từ đầu dòng 4.1**.
-2. Mở [tag 4.1.2](https://github.com/spring-projects/spring-vault/releases/tag/4.1.2) để xem **bug fix và dependency upgrade của patch**.
-3. Khi cần giải thích thay đổi ở mức code, mở [compare 4.1.0...4.1.2](https://github.com/spring-projects/spring-vault/compare/4.1.0...4.1.2) hoặc commit/issue liên quan; phân biệt thay đổi public API với thay đổi implementation.
-4. Xác minh **artifact đã resolve** là 4.1.2 và test lại, vì đọc release notes không làm `pom.xml`/lockfile tự đổi version.
+1. Open [tag 4.1.0](https://github.com/spring-projects/spring-vault/releases/tag/4.1.0) to understand **features present since the start of the 4.1 line**.
+2. Open [tag 4.1.2](https://github.com/spring-projects/spring-vault/releases/tag/4.1.2) to inspect **bug fixes and dependency upgrades in the patch**.
+3. To explain code-level changes, open [compare 4.1.0...4.1.2](https://github.com/spring-projects/spring-vault/compare/4.1.0...4.1.2) or linked commits/issues, distinguishing public API changes from internal implementation changes.
+4. Confirm the **resolved artifact** is 4.1.2 and re-run tests—reading release notes does not update `pom.xml` or lockfiles by itself.
 
-**Không nên chỉ đọc mục “Features”.** Một bản patch có thể chỉ sửa lỗi bảo mật, concurrency, phụ thuộc HTTP/JSON hoặc TLS — những thứ quan trọng hơn tính năng mới đối với dịch vụ quản lý secrets.
+**Never read only the "Features" section.** A patch release may focus purely on security fixes, concurrency, HTTP/JSON dependencies, or TLS—things far more critical than new features for a secrets-management service.
 
-### 6.2. Mẫu ghi chú đọc release notes cho pull request
+### 6.2. Release Notes Summary Template for a Pull Request
 
 ```text
 Library:     org.springframework.vault:spring-vault-core
 From → To:   4.1.0 → 4.1.2
-Target:      Spring Boot 4.2.x + Cloud Vault 5.1.x (nếu đang dùng starter)
-Why:         Fix CVE-2026-41698 và nhận bug fixes
-Public API:  Đối chiếu Javadoc 4.1 và methods đang gọi
-Classpath:   Spring Framework, Jackson, Reactor, Spring Data resolved versions
+Target:      Spring Boot 4.2.x + Cloud Vault 5.1.x (if using starter)
+Why:         Fix CVE-2026-41698 and pick up bug fixes
+Public API:  Checked against 4.1 Javadoc and active call sites
+Classpath:   Resolved Spring Framework, Jackson, Reactor, Spring Data versions
 Tests:       Workload auth, KV v1/v2, token/lease, Transit, PKI, TLS, 403
 Evidence:    Release tag + advisory + dependency tree + integration test
-Rollback:    Revert BOM/override/lockfile và artifact cùng nhau
+Rollback:    Revert BOM/override/lockfile and artifact together
 ```
 
-Đây là mẫu minh họa; chỉ ghi “Tests: PASS” sau khi CI/test thực sự hoàn thành. Nếu gặp lỗi sau khi nâng, trước tiên so sánh **version thực tế, API delta và thay đổi cấu hình**, thay vì đổ lỗi ngay cho Vault Server.
+This is an illustrative template; only record "Tests: PASS" after CI/tests actually complete. If errors appear after upgrading, compare **actual versions, API deltas, and config changes** first rather than immediately blaming Vault Server.
 
-Nguồn: [Release 4.1.0](https://github.com/spring-projects/spring-vault/releases/tag/4.1.0), [Release 4.1.2](https://github.com/spring-projects/spring-vault/releases/tag/4.1.2), [Spring Vault 4.0.5/4.1.2 announcement](https://spring.io/blog/2026/11/19/spring-vault-4-0-5-4-1-2-available/).
+Sources: [Release 4.1.0](https://github.com/spring-projects/spring-vault/releases/tag/4.1.0), [Release 4.1.2](https://github.com/spring-projects/spring-vault/releases/tag/4.1.2), [Spring Vault 4.0.5/4.1.2 announcement](https://spring.io/blog/2026/11/19/spring-vault-4-0-5-4-1-2-available/).
 
-## 7. Đọc advisory bảo mật tách biệt với bài hướng dẫn thông thường
+## 7. Read Security Advisories Separately from General Guides
 
-Một ví dụ gần ngày viết là **CVE-2026-41698: Spring Vault Path Traversal via unsanitized secret path parameter**. Thông báo Spring ngày **19/11/2026** nêu các patch sửa lỗi **Spring Vault 4.0.5** và **4.1.2**. Khi đánh giá, cần:
+A recent example at the time of writing is **CVE-2026-41698: Spring Vault Path Traversal via unsanitized secret path parameter**. Spring's **2026-11-19** announcement specifies fixes in **Spring Vault 4.0.5** and **4.1.2**. When assessing impact:
 
-1. Xác minh version `spring-vault-core` bằng dependency tree **ở runtime**, không dùng version starter Cloud Vault làm đại diện.
-2. Đọc [advisory chính thức](https://spring.io/security/cve-2026-41698/) để xác định **affected versions** và phạm vi API/điều kiện sử dụng; không suy mọi chương trình chạy Vault đều bị khai thác giống nhau.
-3. Đối chiếu bản vá phù hợp với **nhánh Framework/Boot/Cloud đang dùng**; không ghép Core 4.1 vào Spring Framework 6 chỉ để tăng số patch.
-4. Rà soát **secret path từ nguồn không tin cậy**: không ghép tùy ý URL tuyệt đối, `../`, encoded traversal hoặc input dùng để chọn namespace/Vault endpoint.
-5. Giữ Vault token theo **least privilege**, chỉ cấp `read`/`write` trên đúng KV/Transit/PKI path cần thiết, theo dõi lỗi 403, và dùng TLS.
-6. Tạo integration test để chứng minh path ngoài keyspace bị từ chối; test không được chạy với root token như bằng chứng policy đã đúng.
+1. Verify the **runtime** `spring-vault-core` version via the dependency tree; do not use the Cloud Vault starter version as a proxy.
+2. Read the [official advisory](https://spring.io/security/cve-2026-41698/) to confirm **affected versions** and impacted APIs/conditions; do not assume every Vault app is exposed identically.
+3. Match the patch to your **active Framework/Boot/Cloud branch**; do not force Core 4.1 onto Spring Framework 6 just to get a higher patch number.
+4. Audit **secret paths from untrusted sources**: never concatenate arbitrary absolute URLs, `../`, encoded traversal sequences, or inputs that select namespaces or Vault endpoints.
+5. Keep Vault tokens **least-privilege**, granting `read`/`write` only on exact required KV/Transit/PKI paths, monitor 403 errors, and enforce TLS.
+6. Write integration tests proving out-of-keyspace paths are rejected; never run tests with a root token as proof that policies are right.
 
-**Một bản vá không thay thế thiết kế bảo mật.** Tương tự, `@Deprecated` không phải security advisory: nó thể hiện hướng tiến hóa API, còn advisory chỉ rõ lỗ hổng và nhánh fix. Cần đọc **cả hai** khi nâng dependency.
+**A patch does not replace security design.** Similarly, `@Deprecated` is not a security advisory: it communicates API evolution, whereas an advisory pinpoints vulnerabilities and fixed branches. Read **both** when upgrading dependencies.
 
-## 8. Đọc Spring Cloud Vault đúng dòng, không áp ví dụ Core một cách máy móc
+## 8. Read Spring Cloud Vault by Exact Line—Do Not Apply Core Examples Mechanically
 
-**Spring Vault Core** cung cấp `VaultTemplate`, `VaultOperations`, `VaultClient` và các API token/lease. **Spring Cloud Vault Config** nạp secrets vào Spring `Environment`, cấu hình `spring.config.import` và các tùy chọn `spring.cloud.vault.*`. Hai bộ tài liệu có thể nhắc cùng một authentication method nhưng **hướng dẫn thiết lập khác nhau**.
+**Spring Vault Core** provides `VaultTemplate`, `VaultOperations`, `VaultClient`, and token/lease APIs. **Spring Cloud Vault Config** loads secrets into Spring `Environment`, configuring `spring.config.import` and `spring.cloud.vault.*` properties. Both docs may discuss the same authentication method while giving **different setup instructions**.
 
-Ví dụ **chỉ có ý nghĩa với Spring Cloud Vault starter tương thích**:
+Example that **only applies with a compatible Spring Cloud Vault starter**:
 
 ```yaml
 spring:
@@ -296,110 +296,110 @@ spring:
         backend: secret
 ```
 
-Địa chỉ, role và mount chỉ minh họa. Pod cần ServiceAccount JWT, Vault Kubernetes auth mount/role và policy phù hợp. **Nếu ứng dụng chỉ thêm `spring-vault-core`, cấu hình này không tự tạo cơ chế Config Data của Cloud Vault.**
+Addresses, roles, and mounts are illustrative. The pod needs a ServiceAccount JWT, a Vault Kubernetes auth mount/role, and matching policies. **If the app only adds `spring-vault-core`, this YAML does not enable Cloud Vault's Config Data loader.**
 
-Các trang Cloud Vault theo dòng cần tra:
+Cloud Vault pages to check by version line:
 
-- [Spring Cloud Vault 5.0 – Quick Start](https://docs.spring.io/spring-cloud-vault/reference/5.0/quickstart.html) khi sử dụng **Cloud Vault 5.0.x**.
-- [Spring Cloud Vault 5.1 – Quick Start](https://docs.spring.io/spring-cloud-vault/reference/5.1/quickstart.html) khi sử dụng **Cloud Vault 5.1.x**.
-- [Spring Cloud Vault current](https://docs.spring.io/spring-cloud-vault/reference/) chỉ khi chủ động tra bản hiện hành **và đã kiểm tra banner**.
-- [Spring Cloud releases](https://spring.io/projects/spring-cloud/) để xác định Cloud train/Boot compatibility.
+- [Spring Cloud Vault 5.0 – Quick Start](https://docs.spring.io/spring-cloud-vault/reference/5.0/quickstart.html) when using **Cloud Vault 5.0.x**.
+- [Spring Cloud Vault 5.1 – Quick Start](https://docs.spring.io/spring-cloud-vault/reference/5.1/quickstart.html) when using **Cloud Vault 5.1.x**.
+- [Spring Cloud Vault current](https://docs.spring.io/spring-cloud-vault/reference/) only when intentionally checking the latest line **after verifying the version banner**.
+- [Spring Cloud releases](https://spring.io/projects/spring-cloud/) to confirm Cloud train / Boot compatibility.
 
-**Đọc đúng tính năng:** hỏi “tại sao `spring.config.import=vault://` không load property?” thì tìm **Spring Cloud Vault Config Data**. Hỏi “constructor `VaultTemplate(VaultClient, SessionManager)` có từ khi nào?” thì tìm **Spring Vault Core Javadoc**. Hỏi “KV v2 xoá version khác destroy thế nào?” thì đối chiếu **Spring Vault versioned KV API và HashiCorp Vault KV v2 API**. Việc tìm nhầm kho tài liệu dẫn đến sửa nhầm dependency.
+**Match the question to the right doc set:** asking "why isn't `spring.config.import=vault://` loading properties?" belongs in **Spring Cloud Vault Config Data**. Asking "since when does `VaultTemplate(VaultClient, SessionManager)` exist?" belongs in **Spring Vault Core Javadoc**. Asking "how does KV v2 delete differ from destroy?" requires comparing **Spring Vault's versioned KV API and HashiCorp Vault's KV v2 API**. Looking in the wrong doc repo leads to editing the wrong dependency.
 
-## 9. Một ví dụ đầy đủ: tìm đúng tài liệu cho KV, auth, Transit, PKI và lease
+## 9. Complete Walkthrough: Finding the Right Docs for KV, Auth, Transit, PKI, and Leases
 
-Giả sử dịch vụ `orders-api` đang dùng `spring-vault-core:4.0.5`, xác thực Kubernetes và lấy database credentials có lease; nhóm thấy bài viết nói có `ManagedSecret` và `CertificateContainer`.
+Suppose `orders-api` runs `spring-vault-core:4.0.5`, authenticates via Kubernetes, and retrieves leased database credentials; the team spots an article mentioning `ManagedSecret` and `CertificateContainer`.
 
-| Điều cần làm | Nguồn đúng | Quyết định kỹ thuật |
+| Task | Right Source | Technical Decision |
 | --- | --- | --- |
-| Xác minh có `ManagedSecret` ở 4.0.5 không | Release **4.1.0** + Javadoc **4.0** và **4.1** | Đừng dùng API mới từ 4.1 trong code 4.0 |
-| Đọc KV v2 bằng `VaultOperations` | Reference 4.0 về KV + `VaultKeyValueOperations` Javadoc 4.0 | Dùng overload có `KeyValueBackend.KV_2` phù hợp |
-| Đăng nhập bằng Kubernetes JWT | Reference 4.0 Authentication + Vault server Kubernetes auth | Xác minh role, bound ServiceAccount, namespace, audience, TTL |
-| Gia hạn token và database credential lease | Reference 4.0 Authentication/Lease lifecycle | Phân biệt **token lifecycle** và **secret lease lifecycle** |
-| Mã hóa Transit bằng key đã tạo | Reference 4.0 Transit API + Vault Transit server docs | `opsForTransit` yêu cầu Vault policy trên path encrypt/decrypt |
-| Phát hành chứng chỉ PKI | Reference 4.0 PKI API + Vault PKI server docs | Cấp đúng role/TTL; rotation tự động cần đánh giá API theo dòng |
-| Nâng Core lên 4.1 để có managed rotation | 4.1.0 release notes + 4.1 Javadoc + compatibility | Nâng có kế hoạch, test JSON/HTTP/auth/lease/PKI, không chỉ thay version |
-| Chẩn đoán 403 sau đổi phiên bản | Vault policy/auth docs + response HTTP/trace đã che secret | 403 chưa đủ chứng minh lỗi Java API |
+| Check whether `ManagedSecret` exists in 4.0.5 | Release **4.1.0** + Javadoc **4.0** and **4.1** | Do not call 4.1-only APIs in a 4.0 codebase |
+| Read KV v2 via `VaultOperations` | 4.0 KV Reference + 4.0 `VaultKeyValueOperations` Javadoc | Use the explicit `KeyValueBackend.KV_2` overload |
+| Log in using Kubernetes JWT | 4.0 Authentication Reference + Vault Server Kubernetes auth docs | Verify role, bound ServiceAccount, namespace, audience, TTL |
+| Renew token and database credential leases | 4.0 Authentication / Lease lifecycle Reference | Separate **token lifecycle** from **secret lease lifecycle** |
+| Encrypt via Transit with an existing key | 4.0 Transit API Reference + Vault Transit server docs | `opsForTransit` requires Vault policies on encrypt/decrypt paths |
+| Issue PKI certificates | 4.0 PKI API Reference + Vault PKI server docs | Match role/TTL; automatic rotation depends on version-specific APIs |
+| Upgrade Core to 4.1 for managed rotation | 4.1.0 release notes + 4.1 Javadoc + compatibility matrix | Plan a full upgrade and test JSON/HTTP/auth/lease/PKI, not a bare version bump |
+| Diagnose 403 after version change | Vault policy/auth docs + redacted HTTP response/trace | A 403 alone does not prove a Java API bug |
 
-**Chú ý với phiên bản Vault Server:** một request thuộc KV v2 đi tới endpoint `secret/data/...`, còn thao tác trong Spring domain `opsForKeyValue("secret", KV_2).get("orders/config")` nhận path tương đối `orders/config`. Đọc tài liệu Vault HTTP API mà bỏ qua tầng Spring domain dễ dẫn đến ghép `data/` hai lần.
+**Mind the Vault Server layer:** a KV v2 HTTP request targets `secret/data/...`, while Spring's domain call `opsForKeyValue("secret", KV_2).get("orders/config")` accepts the relative path `orders/config`. Reading Vault HTTP API docs while ignoring the Spring domain layer often causes `data/` to be prepended twice.
 
-**Chú ý với token/lease:** `SessionManager` quản lý Vault token, còn dynamic credentials có `lease_id`/TTL. Khi đọc docs của một API rotation, tìm rõ nó có làm mới **token**, **database credential**, **TLS certificate**, hay chỉ trả response. Một bean load một lần lúc startup không có nghĩa application datasource/SSL tự nhận credential mới.
+**Mind token vs. lease:** `SessionManager` manages the Vault token, whereas dynamic credentials carry their own `lease_id`/TTL. When reading rotation API docs, verify whether the API refreshes the **token**, the **database credential**, the **TLS certificate**, or merely returns a response. A bean loaded once at startup does not automatically push rotated credentials into application datasources or SSL contexts.
 
-## 10. Khi tài liệu chính thức mâu thuẫn hoặc ví dụ không biên dịch
+## 10. When Official Docs Conflict or Examples Fail to Compile
 
-Đôi khi **reference prose chưa theo kịp Javadoc** của patch hoặc dòng mới; cũng có thể website redirect sang bản khác. Dùng trình tự xác minh:
+Sometimes **reference prose lags behind the Javadoc** of a new patch or line, or the website redirects to another version. Follow this verification sequence:
 
-1. Đọc lại **version đang build** (ví dụ `4.1.2`) và **version banner Javadoc**.
-2. Kiểm tra **import** và kiểu tham số: `RestTemplateBuilder` trong Spring Vault khác các builder cùng tên ở framework khác; AWS SDK v1 có package `com.amazonaws.*`, SDK v2 có `software.amazon.awssdk.*`.
-3. So sánh overload/constructor trong Javadoc đúng dòng, nhất là `Since`/`Deprecated`.
-4. Nếu Javadoc còn mơ hồ, xem **source tại release tag** cùng version, rồi tìm test hoặc commit liên quan.
-5. Chạy compile hoặc integration test **ở project của bạn** để xác minh; không copy thêm SDK “cho đủ” hoặc thêm random `exclude`.
-6. Ghi bằng chứng và hạn chế áp dụng: “ví dụ chỉ đúng với 4.1.2”, “yêu cầu Spring Framework 7”, “cần KV v2”, “cần quyền mount discovery”.
+1. Re-read the **exact version you are building** (e.g., `4.1.2`) and the **Javadoc version banner**.
+2. Check **imports** and parameter types: `RestTemplateBuilder` in Spring Vault differs from builders of the same name in other frameworks; AWS SDK v1 uses `com.amazonaws.*`, while SDK v2 uses `software.amazon.awssdk.*`.
+3. Compare overloads/constructors in the matching-line Javadoc, paying close attention to `Since`/`Deprecated`.
+4. If Javadoc remains unclear, inspect **source at the release tag** for that exact version, then check related tests or commits.
+5. Compile or run an integration test **in your own project** to confirm; never add extra SDKs "just in case" or toss in random `exclude`s.
+6. Document evidence and scope constraints: "example valid for 4.1.2+", "requires Spring Framework 7", "requires KV v2", "requires mount discovery permission."
 
-**Ví dụ thực tế 4.1:** Javadoc `AwsIamAuthenticationOptions` mô tả kiểu AWS SDK v2 `software.amazon.awssdk.auth.credentials.AwsCredentialsProvider`, trong khi một số đoạn hướng dẫn lâu đời còn mô tả `BasicAWSCredentials` từ AWS SDK v1. Nếu chỉ copy code theo phần văn xuôi mà không kiểm tra Javadoc **đúng artifact**, code có thể không biên dịch. Tương tự, builder GCP IAM 4.1 dùng tên `credentials(...)`; tên phương thức từ snippet cũ có thể khác. Đối với các trường hợp này **ưu tiên chữ ký API thật của version**, sau đó chọn SDK phù hợp.
+**Real 4.1 example:** `AwsIamAuthenticationOptions` Javadoc uses AWS SDK v2's `software.amazon.awssdk.auth.credentials.AwsCredentialsProvider`, while some older guide sections still mention `BasicAWSCredentials` from AWS SDK v1. Copying code from prose without checking **artifact Javadoc** fails to compile. Similarly, the 4.1 GCP IAM builder uses `credentials(...)`; older snippets may show a different method name. In such cases, **trust the actual API signature of your resolved version**, then pick the matching SDK.
 
-**Không tự động coi mọi thay đổi source là public API:** những class trong `internal`, implementation detail, package-private hoặc test fixture có thể thay đổi dù không có thông báo breaking change. Ưu tiên interface được tài liệu bảo đảm, ví dụ `VaultOperations`, trừ khi cần extension có chủ đích.
+**Do not treat every source change as public API:** classes in `internal`, implementation details, package-private types, or test fixtures can change without breaking-change announcements. Prefer documented public interfaces like `VaultOperations` unless intentionally extending lower layers.
 
-Nguồn: [AWS IAM options Javadoc 4.1](https://docs.spring.io/spring-vault/reference/4.1/api/java/org/springframework/vault/authentication/AwsIamAuthenticationOptions.AwsIamAuthenticationOptionsBuilder.html), [GCP IAM options Javadoc 4.1](https://docs.spring.io/spring-vault/reference/4.1/api/java/org/springframework/vault/authentication/GcpIamCredentialsAuthenticationOptions.GcpIamCredentialsAuthenticationOptionsBuilder.html), [Spring Vault Authentication Methods](https://docs.spring.io/spring-vault/reference/vault/authentication.html).
+Sources: [AWS IAM options Javadoc 4.1](https://docs.spring.io/spring-vault/reference/4.1/api/java/org/springframework/vault/authentication/AwsIamAuthenticationOptions.AwsIamAuthenticationOptionsBuilder.html), [GCP IAM options Javadoc 4.1](https://docs.spring.io/spring-vault/reference/4.1/api/java/org/springframework/vault/authentication/GcpIamCredentialsAuthenticationOptions.GcpIamCredentialsAuthenticationOptionsBuilder.html), [Spring Vault Authentication Methods](https://docs.spring.io/spring-vault/reference/vault/authentication.html).
 
-## 11. Quy trình tra cứu chuẩn cho một ticket hoặc PR nâng cấp
+## 11. Standard Lookup Workflow for a Ticket or Upgrade PR
 
-| Bước | Thao tác | Bằng chứng phải lưu |
+| Step | Action | Evidence to Save |
 | --- | --- | --- |
-| **1. Ghi runtime version** | Maven `dependency:tree` / Gradle `dependencyInsight`; kiểm tra JDK và Framework | Tọa độ Core, Cloud Vault, Boot, Framework và nguồn chọn version |
-| **2. Chọn đúng docs line** | Reference/Javadoc **3.2**, **4.0** hoặc **4.1** | URL + version banner + ngày tra |
-| **3. Xác minh API** | Constructor, import, `Since`, `Deprecated`, return type, exception | Link Javadoc class/method và phương án thay thế |
-| **4. Đọc delta release** | Tag bản cũ, tag bản mới, compare commits/issues | Feature, bug fix, dependency changes, removal |
-| **5. Đọc bảo mật** | Spring Advisory cho những CVE có liên quan | Affected version, fixed version, mitigation cần làm |
-| **6. Kiểm tra Cloud/Boot** | Cloud train tương thích Boot; starter khác Core | BOM và runtime classpath không trộn thế hệ |
-| **7. Đọc Vault Server docs** | KV version, auth role, Transit/PKI path và ACL | Engine/mount/policy/TTL được yêu cầu |
-| **8. Kiểm thử** | Build/compile, test auth/KV/lease/Transit/PKI, lỗi 403/404/TLS | Kết quả CI và test thật, không phải suy đoán |
-| **9. Review & ghi chú** | Ghi link nguồn theo version, không link “latest” chung chung | PR mô tả vì sao API đúng cho version đang dùng |
+| **1. Record runtime versions** | Maven `dependency:tree` / Gradle `dependencyInsight`; check JDK and Framework | Coordinates for Core, Cloud Vault, Boot, Framework, and version source |
+| **2. Pick exact docs line** | Reference/Javadoc for **3.2**, **4.0**, or **4.1** | URL + version banner + lookup date |
+| **3. Verify API** | Constructors, imports, `Since`, `Deprecated`, return types, exceptions | Links to class/method Javadoc and replacement plan |
+| **4. Read release delta** | Old tag, new tag, commit/issue comparisons | Features, bug fixes, dependency shifts, removals |
+| **5. Check security** | Spring Advisories for relevant CVEs | Affected versions, fixed versions, required mitigations |
+| **6. Check Cloud/Boot** | Cloud train matching Boot; starter distinct from Core | BOMs and runtime classpath without mixed generations |
+| **7. Read Vault Server docs** | KV version, auth role, Transit/PKI paths, and ACLs | Required engine/mount/policy/TTL |
+| **8. Test** | Compile/build, test auth/KV/lease/Transit/PKI and 403/404/TLS errors | Real CI and test outputs, never assumptions |
+| **9. Review & document** | Cite versioned source URLs rather than generic "latest" links | PR explains why the API matches the running version |
 
-### Bài thực hành tự kiểm tra
+### Self-Check Exercise
 
-Giả sử bạn nhận nhiệm vụ “sử dụng constructor `VaultTemplate(VaultClient, SessionManager)` để thay một `RestTemplateCustomizer` cũ trên dịch vụ đang dùng Spring Vault 4.0.5”:
+Suppose you receive a task: "use constructor `VaultTemplate(VaultClient, SessionManager)` to replace an old `RestTemplateCustomizer` in a service running Spring Vault 4.0.5":
 
-1. Kiểm tra `spring-vault-core` đang resolve là **4.0.5**.
-2. Mở [VaultTemplate Javadoc 4.0](https://docs.spring.io/spring-vault/reference/4.0/api/java/org/springframework/vault/core/VaultTemplate.html) và [Javadoc 4.1](https://docs.spring.io/spring-vault/reference/4.1/api/java/org/springframework/vault/core/VaultTemplate.html).
-3. Thấy constructor nhận `VaultClient` có `Since: 4.1`; **không** thể thêm đoạn code đó vào dự án 4.0.5 mà chỉ thay import.
-4. Quyết định: tạm dùng đường `RestClientBuilder` được hỗ trợ trên 4.0, hoặc lên kế hoạch nâng cả Core và các dependency cần thiết sang dòng 4.1.
-5. Đọc [release notes 4.1.0](https://github.com/spring-projects/spring-vault/releases/tag/4.1.0) và [4.1.2](https://github.com/spring-projects/spring-vault/releases/tag/4.1.2), xem advisory, rồi kiểm thử Vault auth, KV, token/lease và HTTP/TLS.
+1. Confirm `spring-vault-core` resolves to **4.0.5**.
+2. Open [VaultTemplate Javadoc 4.0](https://docs.spring.io/spring-vault/reference/4.0/api/java/org/springframework/vault/core/VaultTemplate.html) and [Javadoc 4.1](https://docs.spring.io/spring-vault/reference/4.1/api/java/org/springframework/vault/core/VaultTemplate.html).
+3. Observe that the constructor accepting `VaultClient` carries `Since: 4.1`; you **cannot** drop that code into a 4.0.5 project merely by fixing imports.
+4. Decision: either stay on the `RestClientBuilder` path supported in 4.0 for now, or plan a coordinated upgrade of Core and aligned dependencies to 4.1.
+5. Read [release notes 4.1.0](https://github.com/spring-projects/spring-vault/releases/tag/4.1.0) and [4.1.2](https://github.com/spring-projects/spring-vault/releases/tag/4.1.2), check advisories, and test Vault auth, KV, tokens/leases, and HTTP/TLS.
 
-**Đáp án trọng tâm:** class name giống nhau không đồng nghĩa constructor giống nhau; phải kiểm tra **Since** cùng version thực tế.
+**Key answer:** matching class names do not guarantee matching constructors; always check **`Since`** against your actual version.
 
-## 12. Checklist khi đọc bất kỳ ví dụ Spring Vault nào
+## 12. Checklist When Reading Any Spring Vault Example
 
-- [ ] Tôi biết chính xác `org.springframework.vault:spring-vault-core` đang chạy version nào, từ Maven/Gradle **runtime**.
-- [ ] Tôi đang đọc **Spring Vault Core** hay **Spring Cloud Vault**; Boot/Cloud BOM có tương thích không?
-- [ ] Trang Reference/Javadoc đang hiển thị **đúng dòng và patch**; redirect hoặc “current” không làm tôi lạc bản?
-- [ ] Tôi đã kiểm tra `Since`, `Deprecated`, overload, import và kiểu trả về của API cần dùng.
-- [ ] Tôi đã đọc release notes từ bản cũ đến bản mới, bao gồm bug fix, dependency upgrade, removal và migration.
-- [ ] Tôi đã đối chiếu advisory có liên quan (đặc biệt CVE-2026-41698 với những nhánh bị ảnh hưởng).
-- [ ] JSON mapper, HTTP transport, Reactor/Spring Data/cloud SDK đúng thế hệ và hiện diện trên runtime classpath.
-- [ ] Vault Server cung cấp engine/mount/auth role đúng; Vault policy quyền tối thiểu cho KV/Transit/PKI.
-- [ ] Token TTL/lease/rotation và lỗi 401/403/404/TLS đã được kiểm thử ở phiên bản thực tế.
-- [ ] PR hoặc tài liệu nội bộ ghi **version cụ thể + link nguồn + kết quả xác minh**, không chỉ link trang “latest”.
+- [ ] I know the exact resolved version of `org.springframework.vault:spring-vault-core` from Maven/Gradle **runtime**.
+- [ ] I know whether I am reading **Spring Vault Core** or **Spring Cloud Vault**, and whether Boot/Cloud BOMs align.
+- [ ] The Reference/Javadoc page displays the **right line and patch**; redirects or "current" pages have not misled me.
+- [ ] I verified `Since`, `Deprecated`, overloads, imports, and return types for the APIs I plan to call.
+- [ ] I read release notes from old to new version, covering bug fixes, dependency upgrades, removals, and migration notes.
+- [ ] I cross-checked relevant advisories (especially CVE-2026-41698 for affected branches).
+- [ ] JSON mapper, HTTP transport, Reactor/Spring Data/cloud SDK match the stack generation and sit on the runtime classpath.
+- [ ] Vault Server exposes the right engine/mount/auth role, with least-privilege Vault policies for KV/Transit/PKI.
+- [ ] Token TTL/lease/rotation and 401/403/404/TLS errors are tested on the actual version.
+- [ ] PRs or internal docs record **exact versions + versioned source links + verification results**, not vague "latest" links.
 
-**Ghi nhớ:** một cách tra cứu đáng tin cậy bắt đầu từ **artifact đã resolve**, đi tới **Javadoc/Reference theo dòng**, đối chiếu **release tag và advisory theo patch**, rồi kết thúc bằng **kiểm thử trên Vault Server với policy thật**. Đó là cách tránh nhầm API khi xây dựng tích hợp secrets có yêu cầu bảo mật cao.
+**Key takeaway:** a reliable lookup starts from the **resolved artifact**, moves to **version-matched Javadoc/Reference**, cross-checks **patch release tags and advisories**, and finishes by **testing against Vault Server with real policies**. That is how you prevent API mismatches when building high-security secrets integrations.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
-1. [Spring Vault – Project và dòng phát hành](https://spring.io/projects/spring-vault/)
-2. [Spring Vault – Reference hiện hành (nhớ kiểm tra banner)](https://docs.spring.io/spring-vault/reference/)
+1. [Spring Vault – Project and Release Lines](https://spring.io/projects/spring-vault/)
+2. [Spring Vault – Current Reference (always check the version banner)](https://docs.spring.io/spring-vault/reference/)
 3. [Spring Vault 3.2 – VaultTemplate Reference](https://docs.spring.io/spring-vault/reference/3.2/vault/imperative-template.html)
 4. [Spring Vault 3.2 – VaultTemplate Javadoc](https://docs.spring.io/spring-vault/reference/3.2/api/java/org/springframework/vault/core/VaultTemplate.html)
 5. [Spring Vault 4.0 – VaultTemplate Javadoc](https://docs.spring.io/spring-vault/reference/4.0/api/java/org/springframework/vault/core/VaultTemplate.html)
 6. [Spring Vault 4.1 – VaultTemplate Javadoc](https://docs.spring.io/spring-vault/reference/4.1/api/java/org/springframework/vault/core/VaultTemplate.html)
 7. [Spring Vault 4.1.0 – Release Notes](https://github.com/spring-projects/spring-vault/releases/tag/4.1.0)
-8. [Spring Vault 4.1.2 – Release Notes/Javadoc links](https://github.com/spring-projects/spring-vault/releases/tag/4.1.2)
+8. [Spring Vault 4.1.2 – Release Notes / Javadoc Links](https://github.com/spring-projects/spring-vault/releases/tag/4.1.2)
 9. [Spring Vault 4.0.5 – Release Notes](https://github.com/spring-projects/spring-vault/releases/tag/4.0.5)
-10. [Spring Vault 4.0.5 và 4.1.2 – thông báo bản vá 19/11/2026](https://spring.io/blog/2026/11/19/spring-vault-4-0-5-4-1-2-available/)
+10. [Spring Vault 4.0.5 and 4.1.2 – Patch Announcement 2026-11-19](https://spring.io/blog/2026/11/19/spring-vault-4-0-5-4-1-2-available/)
 11. [Spring – CVE-2026-41698 Advisory](https://spring.io/security/cve-2026-41698/)
 12. [Spring Cloud Vault 5.0 – Quick Start](https://docs.spring.io/spring-cloud-vault/reference/5.0/quickstart.html)
 13. [Spring Cloud Vault 5.1 – Quick Start](https://docs.spring.io/spring-cloud-vault/reference/5.1/quickstart.html)
-14. [Spring Cloud 2026.0.0 GA và release train](https://spring.io/blog/2026/11/20/spring-cloud-2026-0-0-has-been-released/)
+14. [Spring Cloud 2026.0.0 GA and Release Train](https://spring.io/blog/2026/11/20/spring-cloud-2026-0-0-has-been-released/)
 15. [Spring Cloud – Release Train Compatibility](https://spring.io/projects/spring-cloud/)
 16. [Maven – Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html)
 17. [Gradle – Viewing and Debugging Dependencies](https://docs.gradle.org/current/userguide/viewing_debugging_dependencies.html)

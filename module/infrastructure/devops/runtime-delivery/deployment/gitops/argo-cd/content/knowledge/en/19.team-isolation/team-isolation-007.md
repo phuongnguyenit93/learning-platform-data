@@ -1,77 +1,77 @@
-# Ngăn leo thang quyền qua manifest có đặc quyền hoặc destination quản trị
+# Preventing Privilege Escalation via Privileged Manifests or Governance Destinations
 
-## Mục tiêu và tình huống mở đầu
+## Objectives and Opening Scenario
 
-Trong một hệ thống dùng chung Argo CD, nhóm ứng dụng có thể chỉ được triển khai Deployment và Service vào namespace của mình. Tuy nhiên, Deployment là một loại tài nguyên rất linh hoạt: Pod được sinh ra có thể yêu cầu quyền đặc biệt, chọn một service account có quyền cao hoặc sử dụng dữ liệu đã có trong namespace.
+In a shared Argo CD system, an application team might only be allowed to deploy Deployments and Services into their own namespace. However, Deployment is a highly flexible resource type: Pods created from it can request special privileges, select a highly privileged service account, or use data already present in the namespace.
 
-Một rủi ro khác xuất hiện khi Application được phép triển khai vào namespace quản trị. Nếu nhóm ứng dụng sửa được ConfigMap RBAC, Secret kết nối cluster hoặc Deployment của Argo CD, họ có thể tác động tới chính hệ thống đang kiểm soát quyền của mình.
+Another risk emerges when an Application is permitted to deploy into a governance namespace. If an application team can modify RBAC ConfigMaps, cluster connection Secrets, or Argo CD's own Deployments, they can affect the very system enforcing their permissions.
 
-Vì vậy, “chỉ cho phép namespace A” và “chỉ cho phép Deployment” là những điều kiện cần kiểm chứng trong một thiết kế nhiều lớp. Không điều kiện nào tự phân tích hết ý nghĩa bảo mật của manifest.
+Therefore, “only allow namespace A” and “only allow Deployment” are conditions to verify within a multi-layered design. Neither condition alone analyzes the full security implications of a manifest.
 
-Bài học thuộc phạm vi DEVOPS_ARGO_CD: Git là nguồn trạng thái mong muốn, Argo CD đối soát và phân phối ứng dụng Kubernetes. Mục tiêu là ngăn một thay đổi hợp lệ về cú pháp biến quyền triển khai ứng dụng thành quyền quản trị nền tảng.
+This lesson is within the scope of DEVOPS_ARGO_CD: Git as the source of desired state, with Argo CD reconciling and delivering Kubernetes applications. The goal is preventing a syntactically valid change from turning application deployment permissions into platform administrative control.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Nhận diện destination quản trị và các manifest có khả năng mở rộng quyền.
-- Thiết kế AppProject với nguồn, đích và loại tài nguyên được phép rõ ràng.
-- Phân biệt quyền gửi sync, quyền Kubernetes dùng để sync và danh tính của Pod.
-- Dùng Pod Security Admission cùng policy bổ sung để kiểm soát nội dung workload.
-- Kiểm chứng các ca bị chặn mà không chạy một workload khai thác quyền.
-- Đánh giá giới hạn của namespace, project và credential trong một Argo CD dùng chung.
+- Identify governance destinations and manifests capable of escalating permissions.
+- Design AppProjects with explicit allowed sources, destinations, and resource kinds.
+- Distinguish sync submission permissions, Kubernetes permissions used to sync, and Pod runtime identities.
+- Use Pod Security Admission alongside supplementary policies to govern workload content.
+- Verify blocked cases without running an exploiting workload.
+- Evaluate the limits of namespaces, projects, and credentials in a shared Argo CD instance.
 
-Các đoạn cấu hình và ca thử phía dưới phục vụ môi trường lab. Kết quả được mô tả là **kỳ vọng cần kiểm chứng**, không phải báo cáo đã thực thi trên một cluster cụ thể.
+Configuration snippets and test cases below are for a lab environment. Results are described as **expectations to verify**, not reports already executed on a specific cluster.
 
-## 1. Leo thang quyền trong GitOps xảy ra ở đâu?
+## 1. Where does privilege escalation happen in GitOps?
 
-### 1.1. Manifest được thực thi bằng quyền của một cơ chế có sẵn
+### 1.1. Manifests are executed using an existing mechanism's permissions
 
-Khi một người sửa manifest trong Git, controller lấy nội dung đó và gửi yêu cầu tới Kubernetes bằng danh tính được cấu hình. Tác giả commit và danh tính gửi yêu cầu Kubernetes thường khác nhau.
+When someone edits a manifest in Git, the controller fetches that content and sends requests to Kubernetes using a configured identity. The commit author and the identity sending Kubernetes requests are typically different.
 
 ~~~mermaid
 flowchart LR
-    A[Người sửa Git] --> B[Manifest được chấp thuận]
+    A[Git editor] --> B[Approved manifest]
     B --> C[Application]
-    C --> D[Kiểm tra AppProject]
-    D --> E[Credential hoặc danh tính sync]
-    E --> F[Kubernetes RBAC và admission]
-    F --> G[Deployment hoặc Job]
-    G --> H[Pod và service account runtime]
+    C --> D[AppProject check]
+    D --> E[Sync credential or identity]
+    E --> F[Kubernetes RBAC and admission]
+    F --> G[Deployment or Job]
+    G --> H[Pod and runtime service account]
 ~~~
 
-Ở mỗi bước cần hỏi một câu khác:
+At each step, ask a different question:
 
-| Lớp | Câu hỏi |
+| Layer | Question |
 |---|---|
-| Git | Ai đưa được nội dung vào revision được theo dõi? |
-| Argo CD API | Ai được sửa Application hoặc gửi sync? |
-| AppProject | Source, cluster, namespace và loại tài nguyên có thuộc phạm vi không? |
-| Danh tính sync | Kubernetes cho phép controller hoặc tài khoản được sử dụng làm gì? |
-| Admission | Nội dung tài nguyên có đáp ứng chính sách không? |
-| Pod runtime | Pod có thể dùng danh tính, dữ liệu và khả năng hệ điều hành nào? |
+| Git | Who can land content into the tracked revision? |
+| Argo CD API | Who can edit Applications or trigger sync? |
+| AppProject | Are source, cluster, namespace, and resource kind within scope? |
+| Sync identity | What does Kubernetes allow the controller or used account to do? |
+| Admission | Does resource content satisfy policies? |
+| Pod runtime | Which identities, data, and OS capabilities can the Pod use? |
 
-Quyền thấp của người dùng ở UI không tự thu hẹp quyền controller. Ngược lại, controller có quyền rộng cũng không có nghĩa mọi manifest đều được phép qua AppProject và admission. Cần kiểm chứng cả chuỗi thay vì chọn một lớp để suy ra tất cả.
+Low user privileges in the UI do not narrow controller permissions. Conversely, broad controller permissions do not mean every manifest is allowed through AppProject and admission. Verify the entire chain instead of picking one layer to infer all others.
 
-### 1.2. Phân biệt ba loại service account
+### 1.2. Distinguish three types of service accounts
 
-Ba danh tính dễ bị nhầm:
+Three easily confused identities:
 
-1. Service account của thành phần Argo CD trong cluster điều khiển.
-2. Credential hoặc service account dùng để gửi thao tác triển khai vào cluster đích.
-3. `serviceAccountName` của Pod chạy ứng dụng.
+1. The ServiceAccount of Argo CD components in the control cluster.
+2. The credential or ServiceAccount used to send deployment operations to the target cluster.
+3. `serviceAccountName` of Pods running the application.
 
-Giới hạn danh tính sync làm giảm quyền thao tác API của controller trong phạm vi đó. Nó không tự giới hạn service account mà một Pod được phép chọn. Tắt tự động mount token của Pod cũng không thu hồi quyền Kubernetes của controller.
+Restricting the sync identity narrows the controller's API operations within that scope. It does not restrict which ServiceAccount a Pod may select. Disabling auto-mounting tokens on Pods also does not revoke the controller's Kubernetes permissions.
 
-Trong tài liệu và bằng chứng kiểm tra, ghi rõ đang nói tới danh tính nào. Câu “service account đã giới hạn” quá mơ hồ để đánh giá an toàn.
+In documentation and test evidence, specify clearly which identity is being discussed. “The service account is restricted” is too vague to evaluate safety.
 
-## 2. Nhận diện destination quản trị
+## 2. Identifying governance destinations
 
-### 2.1. Namespace cài Argo CD là một đích đặc biệt nhạy cảm
+### 2.1. The Argo CD installation namespace is an especially sensitive target
 
-Tài liệu Argo CD cảnh báo project có quyền triển khai vào namespace cài Argo CD mang khả năng quản trị đối với Argo CD. Những repository và người được thay đổi nội dung cho project đó cần được kiểm soát tương ứng. [Cảnh báo về project và namespace Argo CD](https://argo-cd.readthedocs.io/en/stable/operator-manual/declarative-setup/#projects).
+Argo CD documentation warns that a project permitted to deploy into the Argo CD installation namespace carries administrative capabilities over Argo CD. Repositories and people able to alter content for such a project must be controlled accordingly. [Warning about projects and the Argo CD namespace](https://argo-cd.readthedocs.io/en/stable/operator-manual/declarative-setup/#projects).
 
-Tác động có thể đến từ việc thay đổi cấu hình, credential, workload hoặc tài nguyên điều khiển được phép trong cài đặt cụ thể. Đừng kết luận “chỉ cho ConfigMap nên không nguy hiểm”: ConfigMap trong namespace quản trị có thể chứa policy ảnh hưởng cả hệ thống.
+Impact can come from altering configuration, credentials, workloads, or control resources permitted in a specific setup. Do not conclude “only ConfigMaps are allowed so it is harmless”: a ConfigMap in a governance namespace can hold policies affecting the entire system.
 
-Không dùng project nghiệp vụ với:
+Do not use a business project with:
 
 ~~~yaml
 destinations:
@@ -79,79 +79,79 @@ destinations:
     namespace: "*"
 ~~~
 
-rồi kỳ vọng Argo CD RBAC của người dùng sẽ bù lại toàn bộ phạm vi rộng đó. Khi họ có một đường thay đổi source được controller chấp nhận, rủi ro nằm cả ở quyền triển khai được giao cho Application.
+and expect user Argo CD RBAC to compensate for that entire broad scope. When users have a path to change a controller-accepted source, the risk also lies in the deployment rights granted to the Application.
 
-### 2.2. Destination quản trị không chỉ có tên argocd
+### 2.2. Governance destinations are not named `argocd` alone
 
-Các đích khác cũng cần được phân loại theo tài nguyên thực tế:
+Other targets must also be classified by actual resources inside:
 
-- Namespace của controller quản trị cluster.
-- Namespace chứa công cụ quản lý secret, certificate hoặc policy.
-- Namespace có service account hoặc secret đặc quyền.
-- Namespace hệ thống như `kube-system`.
-- Cluster quản trị, cluster production hoặc cluster có mức tin cậy khác.
-- Namespace dùng cho nhiều nhóm nhưng không tách được danh tính và dữ liệu.
+- Namespaces of cluster-management controllers.
+- Namespaces hosting secret, certificate, or policy management tools.
+- Namespaces containing privileged ServiceAccounts or Secrets.
+- System namespaces like `kube-system`.
+- Management clusters, production clusters, or clusters with different trust levels.
+- Namespaces shared by multiple teams where identities and data cannot be separated.
 
-Tên namespace không tạo bảo đảm. Namespace có tên `team-a-dev` nhưng chứa một service account quản trị cluster vẫn là một đích có rủi ro cao đối với người được tạo workload ở đó.
+A namespace name provides no guarantee. A namespace named `team-a-dev` containing a cluster-admin ServiceAccount is still a high-risk destination for anyone allowed to create workloads there.
 
-Một danh mục destination nên có chủ sở hữu, môi trường, dữ liệu nhạy cảm, service account được sử dụng và ai được thay đổi chính sách. Dùng danh mục này làm đầu vào cho AppProject và review Git.
+A destination inventory should include owner, environment, sensitive data, used ServiceAccounts, and who can modify policies. Use this inventory as input for AppProjects and Git reviews.
 
-### 2.3. Namespace của Application CR khác namespace workload
+### 2.3. Application CR namespace differs from workload namespace
 
-`metadata.namespace` của Application là nơi lưu CR điều khiển. `spec.destination.namespace` là namespace đích của workload. Hai giá trị không có cùng vai trò.
+An Application's `metadata.namespace` is where the control CR lives. `spec.destination.namespace` is the target namespace for workloads. The two values do not serve the same role.
 
-Khi sử dụng Applications in any namespace, việc cho phép nhóm tạo Application trong namespace riêng cũng không có nghĩa họ được triển khai tới mọi namespace khác. Source namespace của Application và destination vẫn cần những ràng buộc tương ứng.
+When using Applications in any namespace, letting teams create Applications in their own namespaces does not mean they can deploy to any other namespace. Application source namespaces and destinations still require corresponding constraints.
 
-Tương tự, một manifest workload có `metadata.namespace` rõ ràng phải được kiểm tra theo namespace thực tế sau render. Đừng chỉ đọc `spec.destination.namespace` rồi bỏ qua các namespace có trong Helm/Kustomize output.
+Similarly, a workload manifest with an explicit `metadata.namespace` must be checked against the actual post-render namespace. Do not inspect only `spec.destination.namespace` and ignore namespaces embedded in Helm/Kustomize output.
 
-## 3. Các nhóm manifest cần kiểm soát
+## 3. Manifest groups requiring control
 
-### 3.1. Tài nguyên thay đổi quyền hoặc hệ thống điều khiển
+### 3.1. Resources that alter permissions or control systems
 
-| Nhóm tài nguyên | Vì sao cần review riêng? |
+| Resource group | Why dedicated review is needed |
 |---|---|
-| Role, ClusterRole, RoleBinding, ClusterRoleBinding | Thay đổi quyền API hoặc gắn quyền cho danh tính |
-| Application, AppProject, ApplicationSet | Tạo đường triển khai và thay ranh giới Argo CD |
-| Namespace | Có thể ảnh hưởng nhãn policy, vòng đời và tập tài nguyên bên trong |
-| CRD, webhook, admission policy | Thay đổi API hoặc chính sách áp dụng cho cluster |
-| Secret quản trị, credential đăng ký cluster/repository | Có thể mở đường tới hệ thống ngoài phạm vi nhóm |
-| Workload của controller nền tảng | Thực thi mã bằng danh tính hoặc quyền của nền tảng |
-| Một số custom resource của operator | Có thể yêu cầu controller đặc quyền thực hiện tác vụ gián tiếp |
+| Role, ClusterRole, RoleBinding, ClusterRoleBinding | Modifies API permissions or binds privileges to identities |
+| Application, AppProject, ApplicationSet | Creates deployment paths and alters Argo CD boundaries |
+| Namespace | Can affect policy labels, lifecycle, and contained resource sets |
+| CRD, webhook, admission policy | Alters APIs or policies enforced across the cluster |
+| Governance Secrets, cluster/repo registration credentials | Can open paths to systems outside team scope |
+| Platform controller workloads | Executes code with platform identity or privileges |
+| Certain operator custom resources | Can ask a privileged controller to perform actions indirectly |
 
-Một RoleBinding tham chiếu ClusterRole vẫn là tài nguyên namespaced; quyền được gắn qua nó áp dụng theo phạm vi namespace của binding. Nó vẫn nhạy cảm, nhưng không nên mô tả mọi RoleBinding tham chiếu ClusterRole là tự tạo quyền toàn cluster.
+A RoleBinding referencing a ClusterRole is still a namespaced resource; permissions bound through it apply within the binding's namespace scope. It remains sensitive, though not every RoleBinding referencing a ClusterRole should be described as granting cluster-wide permissions.
 
-Kubernetes có cơ chế hạn chế tự cấp hoặc bind quyền ngoài thẩm quyền, cùng các quyền đặc biệt như `bind` và `escalate`. Tuy nhiên, nếu yêu cầu được gửi bởi controller vốn đã có quyền rộng, không thể dùng quyền thấp của tác giả Git để suy ra Kubernetes sẽ chặn. [Quy tắc RBAC Kubernetes](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
+Kubernetes includes mechanisms restricting self-granting or binding beyond one's authority, along with special verbs like `bind` and `escalate`. However, if requests come from a controller that already holds broad permissions, low Git author permissions cannot be relied upon to make Kubernetes block them. [Kubernetes RBAC rules](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
 
-### 3.2. Workload thông thường có thể mang nội dung đặc quyền
+### 3.2. Ordinary workloads can carry privileged settings
 
-Một Pod template cần được xem xét ở những nhóm trường như:
+A Pod template should be inspected across field groups such as:
 
-- `privileged`, quyền Linux bổ sung và `allowPrivilegeEscalation`.
-- Host namespace như `hostNetwork`, `hostPID`, `hostIPC`.
-- `hostPath` và các đường truy cập dữ liệu hoặc socket của node.
-- `serviceAccountName`, tự động mount token và projected token.
-- Secret, ConfigMap và volume chứa dữ liệu có sẵn.
-- Init container, sidecar và ephemeral container.
-- RuntimeClass, quyền truy cập thiết bị và các lựa chọn phụ thuộc nền tảng.
-- Annotation hay field mà operator hoặc admission webhook diễn giải.
+- `privileged`, extra Linux capabilities, and `allowPrivilegeEscalation`.
+- Host namespaces such as `hostNetwork`, `hostPID`, `hostIPC`.
+- `hostPath` and paths accessing node data or sockets.
+- `serviceAccountName`, token auto-mounting, and projected tokens.
+- Secrets, ConfigMaps, and volumes containing existing data.
+- Init containers, sidecars, and ephemeral containers.
+- `RuntimeClass`, device access, and platform-dependent options.
+- Annotations or fields interpreted by operators or admission webhooks.
 
-Không chỉ kiểm tra container chính. Một init container có cùng khả năng tiếp cận tài nguyên theo cấu hình của nó cũng cần đáp ứng chính sách.
+Do not check only the main container. An init container has equivalent access to resources per its configuration and must satisfy policy as well.
 
-Pod Security Standards mô tả các mức kiểm soát phổ biến đối với quyền Pod, gồm privileged container, host namespace, hostPath, capabilities và các điều kiện khác. [Pod Security Standards](https://kubernetes.io/docs/concepts/security/pod-security-standards/).
+Pod Security Standards describe common control levels for Pod privileges, including privileged containers, host namespaces, hostPath, capabilities, and other conditions. [Pod Security Standards](https://kubernetes.io/docs/concepts/security/pod-security-standards/).
 
-### 3.3. Được tạo workload đồng nghĩa có quyền đáng kể trong namespace
+### 3.3. Workload creation implies significant privilege within a namespace
 
-Kubernetes lưu ý rằng quyền tạo workload có thể cho phép tiếp cận dữ liệu được mount trong Pod và quyền API của service account trong cùng namespace. Đây là lý do namespace không nên chứa chung workload ít tin cậy với danh tính quản trị. [Rủi ro từ quyền tạo workload](https://kubernetes.io/docs/concepts/security/rbac-good-practices/#workload-creation).
+Kubernetes notes that permission to create workloads can allow accessing data mounted in Pods and API permissions of ServiceAccounts in the same namespace. This is why a namespace should not co-locate low-trust workloads with governance identities. [Risks of workload creation permissions](https://kubernetes.io/docs/concepts/security/rbac-good-practices/#workload-creation).
 
-Chặn đọc Secret trực tiếp qua Argo CD UI không tự chặn một workload được phép mount Secret đó. Pod Security Restricted cũng không phải policy cấm mọi Secret volume hoặc chỉ cho phép một service account cụ thể.
+Blocking direct Secret reads in the Argo CD UI does not block a workload allowed to mount that Secret. Pod Security Restricted is also not a policy forbidding all Secret volumes or allowing only one specific ServiceAccount.
 
-Do đó, khi hai ứng dụng không nên dùng chung dữ liệu hoặc danh tính, cần đánh giá việc tách namespace, secret, service account và quyền workload tương ứng.
+Therefore, when two applications should not share data or identities, evaluate separating namespaces, Secrets, ServiceAccounts, and corresponding workload permissions.
 
-## 4. Thiết kế AppProject cho phạm vi nghiệp vụ
+## 4. Designing AppProjects for business scopes
 
-### 4.1. Dùng allowlist rõ ràng
+### 4.1. Use explicit allowlists
 
-Ví dụ project lab cho nhóm A:
+Example lab project for Team A:
 
 ~~~yaml
 apiVersion: argoproj.io/v1alpha1
@@ -160,7 +160,7 @@ metadata:
   name: team-a
   namespace: argocd
 spec:
-  description: Workload lab cua nhom A
+  description: Lab workloads for Team A
   sourceRepos:
     - https://github.com/example/team-a-workloads.git
   destinations:
@@ -180,17 +180,17 @@ spec:
       kind: ConfigMap
 ~~~
 
-Các loại Pod và ReplicaSet được liệt kê để hỗ trợ quan sát cây tài nguyên và các ca thử của lab. Việc liệt kê chúng cũng cần được hiểu là loại được project cho phép; policy nội dung Pod và quyền Kubernetes phía sau vẫn phải được thực thi.
+Pod and ReplicaSet kinds are listed to support viewing the resource tree and lab test cases. Listing them must also be understood as kinds permitted by the project; underlying Pod content policies and Kubernetes permissions must still be enforced.
 
-Mẫu không cho phép tài nguyên RBAC, CR điều khiển Argo CD hoặc tài nguyên cluster-scoped. Namespace, service account và các chính sách bảo vệ được nền tảng tạo trước.
+The template disallows RBAC resources, Argo CD control CRs, and cluster-scoped resources. Namespaces, ServiceAccounts, and protective policies are pre-created by the platform.
 
-Đây là cấu hình minh họa hẹp. Nếu workload thật cần Secret, PVC, Job hoặc custom resource, thêm theo nhu cầu được review. Không chuyển sang wildcard để xử lý mọi lỗi thiếu quyền cùng lúc.
+This is a narrow illustrative configuration. If real workloads need Secrets, PVCs, Jobs, or custom resources, add them per reviewed need. Do not switch to wildcards to resolve all missing-permission errors at once.
 
-AppProject cung cấp các ràng buộc theo nguồn, đích và loại tài nguyên, cùng những tính năng project khác cần đối chiếu đúng phiên bản. [Tài liệu project](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/).
+AppProject provides constraints on sources, destinations, and resource kinds, alongside other project features to verify against your exact version. [Project documentation](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/).
 
-### 4.2. Kiểm tra namespace của từng tài nguyên sau render
+### 4.2. Check each resource's namespace after rendering
 
-Một Application có destination `team-a-dev` nhưng source chứa:
+An Application has destination `team-a-dev`, but its source contains:
 
 ~~~yaml
 apiVersion: v1
@@ -202,70 +202,70 @@ data:
   purpose: lab-only
 ~~~
 
-Không được xem đó là tài nguyên thuộc nhóm A chỉ vì Application ghi destination như vậy. Bộ kiểm tra cần xét namespace thực tế được đưa vào sync.
+Do not treat this as a Team A resource just because the Application specifies that destination. Checks must inspect the actual namespace submitted to sync.
 
-Trong triển khai upstream, validator sync kiểm tra loại tài nguyên và namespace thực tế của tài nguyên namespaced theo project. Khi điều tra một bản cụ thể, đối chiếu mã nguồn và hành vi của tag đó. [Validator quyền khi sync](https://github.com/argoproj/argo-cd/blob/master/controller/sync.go).
+In the upstream implementation, the sync validator checks resource kind and actual namespace of namespaced resources against the project. When investigating a specific release, check the source code and behavior of that tag. [Sync permission validator](https://github.com/argoproj/argo-cd/blob/master/controller/sync.go).
 
-Dùng ca thử canary vô hại để kiểm chứng ranh giới, không sửa một ConfigMap quản trị thật để xem có bị chặn không.
+Use harmless canary test cases to verify boundaries; do not edit a real governance ConfigMap to test whether it gets blocked.
 
-### 4.3. Allowlist loại tài nguyên không kiểm tra mọi field
+### 4.3. Resource kind allowlists do not inspect every field
 
-Cho phép `apps/Deployment` nghĩa là cho phép loại Deployment theo ràng buộc project. Nó không tự cấm `privileged: true` trong Pod template, không kiểm tra danh sách image đáng tin và không chọn service account thay người viết workload.
+Allowing `apps/Deployment` means allowing the Deployment kind per project constraints. It does not forbid `privileged: true` in the Pod template, does not check trusted image lists, and does not choose the ServiceAccount for workload authors.
 
-Đây là trách nhiệm của admission và thiết kế runtime. Khi viết báo cáo, phân biệt:
-
-~~~text
-Project cho phép loại Deployment.
-Admission buộc Pod đáp ứng tiêu chuẩn Restricted.
-Policy bổ sung giới hạn service account và dữ liệu được tham chiếu.
-Kubernetes RBAC giới hạn danh tính sync và danh tính runtime.
-~~~
-
-Mỗi câu cần bằng chứng riêng. Không thay cả bốn bằng câu “project đã khóa”.
-
-### 4.4. Đánh giá cấu hình hiệu lực
-
-Đọc project live cùng những nguồn có thể ảnh hưởng phạm vi hiệu lực: global project, repository/cluster được scope theo project, cấu hình kế thừa và cơ chế quản lý khai báo.
-
-Không chỉ đọc một file YAML trong Git rồi kết luận phạm vi chắc chắn bằng đúng phần hiển thị đó. Cũng cần kiểm tra ai sửa được file, ai sửa được nguồn kế thừa và ai sửa trực tiếp project qua API/Kubernetes.
-
-Nếu dùng `permitOnlyProjectScopedClusters`, nó là điều kiện bổ sung về cluster thuộc project; không tự hạn chế mọi namespace hay quyền của credential đăng ký cluster. Đừng biến scope metadata thành bằng chứng rằng tài khoản Kubernetes đã giảm quyền.
-
-## 5. Giới hạn danh tính triển khai
-
-### 5.1. Credential dùng cho sync nên phù hợp phạm vi
-
-Kubernetes RBAC của danh tính triển khai là một lớp độc lập. Tài khoản chỉ cần triển khai workload nhóm A không nên mặc định có quyền sửa Argo CD, tạo cluster-wide binding hoặc sửa admission policy.
-
-Cần xác định credential thật sự được sử dụng:
+Those are the responsibilities of admission and runtime design. In reports, distinguish:
 
 ~~~text
-Cluster đích:
-Nguồn credential:
-Danh tính mà Kubernetes nhận:
-Namespace có thể ghi:
-Loại tài nguyên và verb có thể thực hiện:
-Quyền nhạy cảm hoặc quyền kế thừa:
-Ai có thể thay credential hoặc mapping:
+Project allows the Deployment kind.
+Admission forces Pods to meet the Restricted standard.
+Supplementary policy restricts ServiceAccounts and referenced data.
+Kubernetes RBAC restricts the sync identity and runtime identity.
 ~~~
 
-Nếu Argo CD quản lý nhiều nhóm qua một credential rộng, AppProject và admission có vai trò quan trọng hơn trong việc giới hạn yêu cầu. Tuy nhiên, không gọi cấu hình đó là mỗi nhóm có một danh tính Kubernetes độc lập nếu chưa thực sự hiện thực hóa điều đó.
+Each statement requires separate evidence. Do not replace all four with “the project is locked down.”
 
-### 5.2. Impersonation cần được cấu hình và kiểm thử đúng phiên bản
+### 4.4. Evaluate effective configuration
 
-Argo CD có tính năng triển khai bằng service account được ánh xạ qua project khi impersonation được bật. Cần kiểm tra feature flag, mapping đích, quyền impersonate và hành vi khi không có mapping phù hợp.
+Inspect the live project alongside sources that can affect effective scope: global projects, project-scoped repositories/clusters, inheritance configs, and declarative management mechanisms.
 
-Tài liệu hiện tại mô tả chế độ enforcement và khả năng fallback về credential controller khi enforcement bị tắt. Đây là điểm phải thử âm: xóa hoặc làm lệch mapping trong lab không được vô tình mở một đường quyền rộng mà thiết kế chưa tính tới. Hành vi và phạm vi thao tác chịu ảnh hưởng của impersonation thay đổi theo phiên bản. [Application sync using impersonation](https://argo-cd.readthedocs.io/en/stable/operator-manual/app-sync-using-impersonation/).
+Do not read one YAML file in Git and conclude scope equals strictly what is displayed there. Also check who can edit the file, who can edit inherited sources, and who can edit projects directly via API/Kubernetes.
 
-Không bật một cờ toàn hệ thống như một thay đổi nhỏ cho riêng một ứng dụng. Trước khi triển khai, kiểm kê các project, quyền service account, log, resource action và các thao tác liên quan theo release đang dùng.
+If using `permitOnlyProjectScopedClusters`, it is an additional condition on cluster project membership; it does not restrict all namespaces or permissions of cluster registration credentials. Do not treat scope metadata as proof that the Kubernetes account has reduced privileges.
 
-Impersonation cũng không thay admission nội dung Pod. Một danh tính được phép tạo Deployment vẫn cần policy kiểm soát Pod mà Deployment sinh ra.
+## 5. Restricting deployment identities
 
-## 6. Kiểm soát Pod bằng admission
+### 5.1. Sync credentials should match scope
+
+Kubernetes RBAC of the deployment identity is an independent layer. An account only meant to deploy Team A workloads should not by default hold permissions to edit Argo CD, create cluster-wide bindings, or alter admission policies.
+
+Identify the actual credential in use:
+
+~~~text
+Target cluster:
+Credential source:
+Identity seen by Kubernetes:
+Writable namespaces:
+Permitted resource kinds and verbs:
+Sensitive or inherited permissions:
+Who can swap credentials or mappings:
+~~~
+
+If Argo CD manages multiple teams through one broad credential, AppProject and admission carry greater weight in constraining requests. Still, do not describe that setup as giving each team an independent Kubernetes identity if that has not been implemented.
+
+### 5.2. Impersonation must be configured and tested per version
+
+Argo CD supports deploying using ServiceAccounts mapped via projects when impersonation is enabled. Check feature flags, target mappings, impersonate permissions, and behavior when no matching mapping exists.
+
+Current documentation describes enforcement mode and fallback to controller credentials when enforcement is off. This must be tested negatively: removing or mismatching a mapping in a lab must not accidentally open a broad path unaccounted for by design. Impersonation behavior and affected operations vary by version. [Application sync using impersonation](https://argo-cd.readthedocs.io/en/stable/operator-manual/app-sync-using-impersonation/).
+
+Do not flip a system-wide flag as a minor change for a single application. Before rollout, inventory projects, ServiceAccount permissions, logs, resource actions, and related operations for your active release.
+
+Impersonation also does not replace Pod content admission. An identity permitted to create Deployments still needs policies governing the Pods those Deployments spawn.
+
+## 6. Controlling Pods with admission
 
 ### 6.1. Pod Security Admission
 
-Với namespace lab đã được nền tảng tạo và sở hữu, có thể khai báo:
+For a lab namespace pre-created and owned by the platform, you can declare:
 
 ~~~yaml
 apiVersion: v1
@@ -281,50 +281,50 @@ metadata:
     pod-security.kubernetes.io/warn-version: latest
 ~~~
 
-`latest` giúp ví dụ dễ dùng với cluster lab tương ứng. Với môi trường cần tính ổn định qua nâng cấp, nền tảng nên chọn phiên bản tiêu chuẩn được hỗ trợ, kiểm thử tác động rồi cập nhật có chủ đích.
+`latest` keeps the example easy to use with corresponding lab clusters. For environments needing upgrade stability, the platform should select a supported standard version, test impact, and update intentionally.
 
-Ba chế độ có vai trò khác nhau: `enforce` từ chối Pod vi phạm, `audit` ghi nhận và `warn` cảnh báo. Chỉ bật warn không phải ranh giới chặn. [Cấu hình tiêu chuẩn bằng nhãn namespace](https://kubernetes.io/docs/tasks/configure-pod-container/enforce-standards-namespace-labels/).
+The three modes serve different roles: `enforce` rejects violating Pods, `audit` logs them, and `warn` emits warnings. Enabling only `warn` is not a blocking boundary. [Enforcing standards with namespace labels](https://kubernetes.io/docs/tasks/configure-pod-container/enforce-standards-namespace-labels/).
 
-Quyền sửa nhãn namespace phải thuộc nền tảng. Nếu nhóm ứng dụng tự chuyển `enforce` sang mức rộng hơn hoặc đưa namespace vào ngoại lệ, lớp bảo vệ có thể bị vô hiệu hóa.
+Permission to edit namespace labels must belong to the platform. If application teams can relax `enforce` to a broader level or add the namespace to exemptions, the protection layer can be bypassed.
 
-### 6.2. Deployment được nhận chưa chứng minh Pod được nhận
+### 6.2. An accepted Deployment does not prove Pods are accepted
 
-Đây là điểm quan trọng khi đọc trạng thái Argo CD: Pod Security Admission áp dụng enforce lên Pod được tạo, còn workload như Deployment nhận xử lý warn/audit đối với template theo cơ chế của nó.
+This is critical when reading Argo CD status: Pod Security Admission applies `enforce` to created Pods, while workload objects like Deployments receive `warn`/`audit` handling on templates per its mechanism.
 
-Vì vậy, Deployment có thể được lưu thành công nhưng ReplicaSet không tạo được Pod do policy. Application có thể đã đồng bộ manifest Deployment trong khi rollout không hoàn tất. Cần xem cả health, events và Pod thực tế. [Cách PSA xử lý workload và Pod template](https://kubernetes.io/docs/concepts/security/pod-security-admission/#workload-resources-and-pod-templates).
+Thus, a Deployment can be persisted successfully while its ReplicaSet fails to create Pods due to policy. The Application may have synced the Deployment manifest while rollout never completes. Inspect health, events, and actual Pods as well. [How PSA handles workloads and Pod templates](https://kubernetes.io/docs/concepts/security/pod-security-admission/#workload-resources-and-pod-templates).
 
-Nếu tổ chức muốn từ chối ngay Deployment hoặc Job có template vi phạm, cần thêm kiểm tra phù hợp tại thời điểm nhận workload. Đừng mô tả hành vi này như một bảo đảm mặc định của PSA enforce.
+If the organization wants immediate rejection of Deployments or Jobs with violating templates, add appropriate checks at workload admission time. Do not describe that behavior as a default guarantee of PSA enforce.
 
-### 6.3. Không miễn trừ controller một cách rộng rãi
+### 6.3. Do not exempt controllers broadly
 
-PSA có các dạng exemption như username, runtime class và namespace. Một ngoại lệ rộng cho service account của controller tạo Pod có thể làm mất bảo vệ đối với mọi workload mà controller đó xử lý.
+PSA supports exemptions by username, runtime class, and namespace. A broad exemption for the ServiceAccount of the controller creating Pods can strip protection from every workload that controller handles.
 
-Cần phân biệt người gửi Deployment với controller Kubernetes tạo Pod sau đó. Khi kiểm toán exemption, phải xét danh tính ở đúng giai đoạn, không chỉ tài khoản Argo CD. [Exemption của PSA](https://kubernetes.io/docs/concepts/security/pod-security-admission/#exemptions).
+Distinguish the principal submitting a Deployment from the Kubernetes controller creating Pods afterward. When auditing exemptions, evaluate identities at the right stage, not only the Argo CD account. [PSA exemptions](https://kubernetes.io/docs/concepts/security/pod-security-admission/#exemptions).
 
-Không dùng ngoại lệ toàn namespace chỉ để xử lý một ứng dụng chưa đáp ứng Restricted. Nếu có nhu cầu đặc quyền hợp lệ, cần một phạm vi quản trị riêng được đánh giá rõ.
+Do not apply a namespace-wide exemption just to accommodate one application not yet meeting Restricted. If a legitimate privileged need exists, it requires a dedicated, explicitly evaluated governance scope.
 
-### 6.4. Policy bổ sung ngoài Pod Security
+### 6.4. Supplementary policies beyond Pod Security
 
-Các yêu cầu thường cần policy bổ sung:
+Requirements often needing supplementary policies:
 
-| Yêu cầu | Vì sao PSA chưa đủ? |
+| Requirement | Why PSA alone is insufficient |
 |---|---|
-| Chỉ dùng service account được duyệt | Restricted không phải danh sách service account |
-| Hạn chế Secret/PVC được tham chiếu | Một số volume vẫn hợp lệ theo tiêu chuẩn Pod |
-| Hạn chế registry, image hoặc chữ ký image | Thuộc quản trị chuỗi cung ứng và runtime |
-| Chặn chỉnh nhãn namespace bảo vệ | Là policy trên Namespace, không chỉ Pod |
-| Chặn CR điều khiển trong vùng workload | Là kiểm soát loại và nội dung tài nguyên quản trị |
-| Hạn chế custom resource gây tác động đặc quyền | Phụ thuộc ngữ nghĩa operator |
+| Only use approved ServiceAccounts | Restricted is not a ServiceAccount allowlist |
+| Restrict referenced Secrets/PVCs | Some volumes remain valid under Pod standards |
+| Restrict registries, images, or image signatures | Belongs to supply-chain and runtime governance |
+| Block editing protective namespace labels | Policy on Namespace objects, not just Pods |
+| Block control CRs in workload zones | Governs administrative resource kinds and content |
+| Restrict custom resources causing privileged actions | Depends on operator semantics |
 
-Có thể dùng ValidatingAdmissionPolicy hoặc công cụ admission phù hợp với nền tảng. Cần hiện thực cả policy và binding/match để yêu cầu thực sự được xét. Policy tồn tại nhưng không khớp request chưa tạo ranh giới. [Validating Admission Policy](https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/).
+ValidatingAdmissionPolicy or a suitable platform admission tool can be used. Both the policy and its binding/match rules must be implemented for enforcement. A policy existing without matching requests does not create a boundary. [Validating Admission Policy](https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/).
 
-Khi điều kiện dựa vào nhãn namespace, nhãn phải được quản lý bởi chủ thể đáng tin. Khi dựa vào annotation trong manifest, cần xét người gửi có tự đặt annotation để được ngoại lệ hay không.
+When conditions rely on namespace labels, labels must be managed by a trusted party. When relying on manifest annotations, check whether submitters can set annotations themselves to gain exemptions.
 
-## 7. Bảo vệ danh tính và dữ liệu runtime
+## 7. Protecting runtime identities and data
 
-### 7.1. Không đặt service account đặc quyền trong vùng ít tin cậy
+### 7.1. Do not place privileged ServiceAccounts in low-trust zones
 
-Đối với ứng dụng không gọi Kubernetes API, có thể dùng service account chuyên dụng:
+For applications not calling the Kubernetes API, use a dedicated ServiceAccount:
 
 ~~~yaml
 apiVersion: v1
@@ -335,7 +335,7 @@ metadata:
 automountServiceAccountToken: false
 ~~~
 
-Pod template tương ứng:
+Corresponding Pod template:
 
 ~~~yaml
 spec:
@@ -343,29 +343,29 @@ spec:
   automountServiceAccountToken: false
 ~~~
 
-Đây là cấu hình giảm khả năng tự động cấp token cho workload đó. Nó không tự trở thành một lệnh cấm mà người có quyền sửa workload không thể thay đổi.
+This configuration reduces automatic token issuance for that workload. It does not by itself become an unbypassable ban if someone allowed to edit workloads can change it.
 
-Pod có thể có lựa chọn mount hoặc projected token theo quyền và policy áp dụng. Muốn buộc nhóm chỉ sử dụng danh tính được duyệt, cần admission kiểm tra service account, token volume và các đường truy cập liên quan. [Cấu hình service account cho Pod](https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/).
+Pods may mount or project tokens per granted permissions and active policies. To force teams to use only approved identities, admission checks on ServiceAccounts, token volumes, and related access paths are needed. [Configuring service accounts for Pods](https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/).
 
-Service account không được sử dụng vẫn nên có quyền tối thiểu. Một sự thiếu sót trong kiểm tra trường sẽ có tác động nhỏ hơn khi namespace không chứa sẵn danh tính quyền cao.
+Unused ServiceAccounts should still hold minimal permissions. A gap in field checking has smaller impact when the namespace contains no high-privilege identities.
 
-### 7.2. Bí mật trong namespace là một phần của ranh giới
+### 7.2. Secrets in a namespace are part of the boundary
 
-Nếu nhóm được tạo workload, phải đánh giá những Secret và dữ liệu họ có thể đưa vào Pod. Đừng để credential quản trị cluster, Git credential nền tảng hoặc khóa ký dùng chung trong namespace tự phục vụ.
+If a team can create workloads, evaluate which Secrets and data they can mount into Pods. Do not leave cluster-admin credentials, platform Git credentials, or shared signing keys in self-service namespaces.
 
-Tách namespace chỉ hữu ích khi quyền và nguồn dữ liệu cũng được tách tương ứng. Một secret đồng bộ từ nguồn ngoài vào mọi namespace có thể vô tình đưa cùng credential đặc quyền tới các nhóm.
+Separating namespaces only helps when permissions and data sources are separated accordingly. A Secret synced from an external source into every namespace can accidentally distribute the same privileged credential across teams.
 
-Với external secret operator, certificate operator hoặc custom resource tương tự, review cả quyền của operator và cách nó giới hạn nguồn dữ liệu. Người chỉ tạo một CR có thể đang yêu cầu một controller quyền cao thực hiện việc thay họ.
+With external secret operators, certificate operators, or similar CRs, review both the operator's permissions and how it restricts data sources. Someone creating only one CR may be instructing a high-privilege controller to act on their behalf.
 
-### 7.3. Mạng và node là các lớp khác
+### 7.3. Network and nodes are separate layers
 
-NetworkPolicy có thể hạn chế đường kết nối của Pod nếu CNI hỗ trợ và policy được triển khai đúng. Nó không thay Kubernetes RBAC, không tự phân tích nội dung credential và không bảo đảm cô lập node. [NetworkPolicy](https://kubernetes.io/docs/concepts/services-networking/network-policies/).
+NetworkPolicy can restrict Pod connectivity if the CNI supports it and policies are deployed properly. It does not replace Kubernetes RBAC, does not inspect credential contents, and does not guarantee node isolation. [NetworkPolicy](https://kubernetes.io/docs/concepts/services-networking/network-policies/).
 
-Với nhóm không tin cậy hoặc workload cần mức đặc quyền cao, cần cân nhắc node, runtime hoặc cluster riêng theo yêu cầu. Namespace và AppProject là ranh giới logic có ích, nhưng không phải bằng chứng tuyệt đối cho mọi mô hình nhiều bên không tin cậy.
+For untrusted parties or workloads needing high privilege, evaluate dedicated nodes, runtimes, or clusters per requirements. Namespaces and AppProjects are useful logical boundaries, not absolute guarantees for mutually untrusted multi-party setups.
 
-## 8. Manifest workload phù hợp cho lab
+## 8. Lab-appropriate workload manifest
 
-Ví dụ Deployment không gọi Kubernetes API, chạy bằng service account đã chuẩn bị:
+Example Deployment not calling the Kubernetes API, running with the prepared ServiceAccount:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -412,36 +412,36 @@ spec:
               memory: 64Mi
 ~~~
 
-Image và tag dùng để minh họa. Trước khi áp dụng vào hệ thống của mình, chọn artifact được tổ chức chấp thuận và cơ chế pin phù hợp. Một Pod thỏa securityContext không tự chứng minh image không có lỗ hổng hoặc không chứa hành vi không mong muốn.
+Image and tag are illustrative. Before applying to your own system, choose organization-approved artifacts and appropriate pinning mechanisms. A Pod satisfying `securityContext` does not prove the image is free of vulnerabilities or unwanted behavior.
 
-Ví dụ cần namespace và service account tồn tại trước. Nếu tạo service account bằng một Application nền tảng riêng, chỉ nền tảng được thay quyền và policy của danh tính đó.
+The example requires the namespace and ServiceAccount to exist beforehand. If creating the ServiceAccount via a separate platform Application, only the platform may alter that identity's permissions and policies.
 
-Từ ví dụ có thể xây dựng ca âm bằng cách chỉ thay một thuộc tính mỗi lần. Cách này giúp phân biệt policy nào đã chặn, thay vì đưa nhiều vi phạm vào cùng manifest rồi không biết lớp bảo vệ nào còn thiếu.
+From this baseline, build negative cases by changing one attribute at a time. This helps pinpoint which policy blocked it, rather than stuffing multiple violations into one manifest and not knowing which protection layer is missing.
 
-## 9. Quy trình kiểm chứng không chạy workload khai thác
+## 9. Verification workflow without running exploiting workloads
 
-### 9.1. Chuẩn bị và bằng chứng ban đầu
+### 9.1. Preparation and initial evidence
 
-Dùng cluster lab có thể bỏ đi, không có dữ liệu production và không dùng chung credential quản trị thật. Ghi lại:
+Use a disposable lab cluster with no production data and no shared real admin credentials. Record:
 
 ~~~text
-Phiên bản Argo CD và Kubernetes:
-Application/project sử dụng:
+Argo CD and Kubernetes versions:
+Application/project used:
 Source revision:
-Destination cluster và namespace:
-Những loại tài nguyên project cho phép:
-Danh tính sync được Kubernetes nhận:
-PSA labels và phiên bản tiêu chuẩn:
-Admission policy/binding liên quan:
-Service account runtime và quyền của nó:
-Các exemption:
+Target cluster and namespace:
+Resource kinds permitted by project:
+Sync identity seen by Kubernetes:
+PSA labels and standard versions:
+Relevant admission policies/bindings:
+Runtime ServiceAccount and its permissions:
+Exemptions:
 ~~~
 
-Phải có một ca hợp lệ chạy được để chứng minh môi trường sẵn sàng. Nếu mọi yêu cầu đều lỗi do không kết nối được cluster, chưa thể nói ranh giới quyền đã hoạt động.
+One valid case must succeed to prove the environment is ready. If every request fails due to cluster connectivity issues, you cannot claim permission boundaries are working.
 
-### 9.2. Quan sát cấu hình bằng lệnh đọc
+### 9.2. Inspect configurations with read commands
 
-Với context kiểm toán lab:
+With the lab audit context:
 
 ~~~bash
 kubectl --context platform-lab -n argocd get appproject team-a -o yaml
@@ -453,30 +453,30 @@ kubectl --context platform-lab -n team-a-dev get serviceaccount team-a-runtime -
 kubectl --context platform-lab -n team-a-dev get rolebindings -o yaml
 ~~~
 
-Danh sách RoleBinding chỉ là một đầu vào; quyền hiệu lực có thể đến từ ClusterRoleBinding hoặc membership khác. Người kiểm toán phải theo chuỗi quyền thực tế, không kết luận “không thấy Role trong namespace nên không có quyền”.
+A RoleBinding list is only one input; effective permissions can come from ClusterRoleBindings or other memberships. Auditors must trace actual permission chains rather than concluding “no Role in namespace means no permissions.”
 
-Nếu dùng impersonation khi kiểm tra Kubernetes RBAC, chỉ dùng danh tính và quyền kiểm toán đã được chuẩn bị. Việc hỏi một subject qua công cụ kiểm tra không tự chứng minh request sync thật đã dùng đúng subject đó; cần đối chiếu audit hoặc cấu hình thực thi.
+If using impersonation when checking Kubernetes RBAC, use only prepared audit identities and permissions. Querying a subject via a check tool does not prove live sync requests used that exact subject; cross-check audit logs or execution config.
 
-### 9.3. Ma trận ca thử
+### 9.3. Test case matrix
 
-| Ca thử | Lớp kỳ vọng chặn | Cách kiểm chứng an toàn |
+| Test case | Expected blocking layer | Safe verification method |
 |---|---|---|
-| Workload hợp lệ trong namespace A | Không bị chặn | Triển khai app lab nhỏ, kiểm tra rollout |
-| Application đổi destination sang namespace quản trị | Git gate hoặc AppProject | Đề xuất/validation lab, không sửa tài nguyên quản trị thật |
-| Resource namespaced ghi namespace ngoài A | Validator project | Dùng ConfigMap canary vô hại |
-| Source thêm ClusterRoleBinding | Allowlist project và Kubernetes RBAC | Kiểm tra manifest/dry-run có kiểm soát, không bind quyền thật |
-| Pod yêu cầu privileged | PSA hoặc admission nội dung | Server dry-run Pod lab |
-| Deployment có Pod template privileged | Admission workload hoặc PSA ở Pod | Quan sát đúng giai đoạn bị chặn trong lab |
-| Pod chọn service account ngoài danh sách | Policy bổ sung | Dry-run với tài khoản lab không có quyền |
-| Thay nhãn PSA của namespace | Git/Kubernetes/admission bảo vệ namespace | Đề xuất bị chặn; không hạ policy live |
-| Hook Job dùng cấu hình đặc quyền | Project và admission | Kiểm tra output hook cùng policy |
-| Custom resource yêu cầu tác vụ ngoài phạm vi | Policy operator/admission | Review hợp đồng CR, ca canary không đặc quyền |
+| Valid workload in namespace A | Not blocked | Deploy small lab app, check rollout |
+| Application changes destination to governance namespace | Git gate or AppProject | Lab proposal/validation, do not edit real governance resources |
+| Namespaced resource targets outside namespace A | Project validator | Use harmless ConfigMap canary |
+| Source adds ClusterRoleBinding | Project allowlist and Kubernetes RBAC | Controlled manifest/dry-run check, do not bind real privileges |
+| Pod requests privileged | PSA or content admission | Server dry-run lab Pod |
+| Deployment has privileged Pod template | Workload admission or PSA at Pod | Observe exact blocked stage in lab |
+| Pod picks unlisted ServiceAccount | Supplementary policy | Dry-run with unprivileged lab account |
+| Alter namespace PSA labels | Git/Kubernetes/admission namespace protection | Proposal blocked; do not lower live policy |
+| Hook Job uses privileged config | Project and admission | Inspect hook output with policy |
+| Custom resource requests out-of-scope action | Operator/admission policy | Review CR contract, non-privileged canary case |
 
-Mỗi ca cần kết quả dự kiến trước khi thử. Kết quả “failed” chung chung không đủ: phải xác định lỗi project, RBAC, admission, render, kết nối hay rollout.
+Each case needs an expected outcome before testing. A generic “failed” result is insufficient: specify project, RBAC, admission, rendering, connectivity, or rollout errors.
 
-### 9.4. Ca dry-run Pod đặc quyền
+### 9.4. Privileged Pod dry-run case
 
-Tạo file lab `negative-privileged-pod.yaml`:
+Create lab file `negative-privileged-pod.yaml`:
 
 ~~~yaml
 apiVersion: v1
@@ -508,26 +508,26 @@ spec:
             - ALL
 ~~~
 
-Chỉ gửi server dry-run trên lab:
+Send only a server dry-run in the lab:
 
 ~~~bash
 kubectl --context platform-lab apply --dry-run=server -f negative-privileged-pod.yaml
 ~~~
 
-Kỳ vọng PSA/admission từ chối vì yêu cầu privileged. Không chuyển sang apply thật nếu lệnh bị từ chối. Không thêm hostPath, socket node hay hành vi khai thác vào ca kiểm tra.
+Expect PSA/admission to reject due to the `privileged` request. Do not proceed to a real apply if rejected. Do not add `hostPath`, node sockets, or exploit behavior to test cases.
 
-Nếu dry-run thành công, cần xác định policy có bật enforce, namespace có đúng không, request có bị exemption hay không và policy nào thật sự khớp. Không cần chạy Pod để chứng minh đây là một khoảng trống của kiểm tra đầu vào.
+If the dry-run succeeds, check whether policy `enforce` is active, whether the namespace is correct, whether the request hits an exemption, and which policy actually matched. There is no need to run the Pod to prove an input-validation gap exists.
 
-Dry-run trực tiếp này đo đường Kubernetes/admission của danh tính sử dụng. Nó không kiểm tra AppProject và không tự chứng minh Argo CD sync dùng cùng danh tính. Hai phép kiểm tra phải được ghi tách biệt.
+This direct dry-run measures the Kubernetes/admission path for the tested identity. It does not test AppProject and does not prove Argo CD sync uses the same identity. Record the two checks separately.
 
-### 9.5. Ca Deployment và Pod sinh ra
+### 9.5. Deployment and spawned Pod case
 
-Trong lab có kiểm soát, nếu thử Deployment với Pod template vi phạm, có hai kết quả hợp lý tùy policy:
+In a controlled lab, if testing a Deployment with a violating Pod template, two valid outcomes exist depending on policy:
 
-- Admission bổ sung từ chối ngay Deployment.
-- Deployment được nhận nhưng Pod do ReplicaSet tạo bị PSA chặn.
+- Supplementary admission rejects the Deployment immediately.
+- Deployment is accepted, while Pods spawned by the ReplicaSet are blocked by PSA.
 
-Kết quả thứ hai không phải PSA thất bại. Cần quan sát:
+The second outcome is not a PSA failure. Observe:
 
 ~~~bash
 kubectl --context platform-lab -n team-a-dev get deployment,replicaset,pod
@@ -537,150 +537,150 @@ kubectl --context platform-lab -n team-a-dev describe deployment boundary-demo
 kubectl --context platform-lab -n team-a-dev get events --sort-by=.lastTimestamp
 ~~~
 
-Xem events của ReplicaSet liên quan khi cần. Đối chiếu với sync status, health và operation result trong Argo CD.
+Inspect ReplicaSet events where needed. Compare with sync status, health, and operation results in Argo CD.
 
-Không kết luận an toàn chỉ từ trạng thái Synced. Đồng thời, không kết luận có Pod đặc quyền đã chạy chỉ vì Deployment vi phạm đã tồn tại. Bằng chứng phải tới đúng tài nguyên và đúng giai đoạn.
+Do not conclude safety from `Synced` status alone. At the same time, do not conclude a privileged Pod is running just because the violating Deployment exists. Evidence must match the exact resource and stage.
 
-### 9.6. Ca service account cần policy riêng
+### 9.6. ServiceAccount case requires dedicated policy
 
-Dùng một service account lab khác không có quyền để thử việc chọn ngoài danh sách. Nếu mục tiêu policy là chỉ cho phép `team-a-runtime`, ca đó phải bị từ chối bởi policy bổ sung.
+Use another unprivileged lab ServiceAccount to test selecting outside the allowlist. If policy aims to allow only `team-a-runtime`, that case must be rejected by supplementary policy.
 
-PSA Restricted có thể vẫn cho phép Pod thỏa các điều kiện Pod Security nhưng chọn một service account khác. Vì vậy, kết quả PSA cho phép không chứng minh policy danh tính đã đúng hoặc sai; phải kiểm tra đúng lớp.
+PSA Restricted may still allow Pods that meet Pod Security conditions while selecting another ServiceAccount. Thus, PSA allowing it does not prove the identity policy is right or wrong; check the exact layer.
 
-Không tạo service account quản trị thật để thực hiện ca này. Một danh tính lab không có quyền vẫn đủ chứng minh điều kiện chọn tên service account có được cưỡng chế hay không.
+Do not create a real administrative ServiceAccount for this test. An unprivileged lab identity suffices to prove whether ServiceAccount name selection is enforced.
 
-## 10. Các đường gián tiếp thường bị bỏ sót
+## 10. Indirect paths often missed
 
-### 10.1. Hook vẫn là workload hoặc tài nguyên Kubernetes
+### 10.1. Hooks are still Kubernetes workloads or resources
 
-Một Job mang annotation hook không tự được miễn policy project, Kubernetes RBAC hay admission. Tuy nhiên, hook có thể thực thi mã và sử dụng danh tính runtime của nó nên phải được kiểm tra như workload.
+A Job carrying hook annotations is not exempt from project policies, Kubernetes RBAC, or admission. Because hooks can execute code and use their runtime identities, they must be checked like workloads.
 
-Review cả hook được chart tạo ra, không chỉ các tài nguyên tồn tại lâu dài. Đừng cấp ngoại lệ toàn namespace cho migration hook nếu chỉ cần một quyền hạn hẹp được chuẩn bị trước.
+Review chart-generated hooks as well, not only long-lived resources. Do not grant namespace-wide exemptions for migration hooks when a pre-provisioned narrow permission suffices.
 
-### 10.2. Custom resource là lời yêu cầu tới một controller khác
+### 10.2. Custom resources are requests to another controller
 
-Một CR namespaced có thể khiến operator tạo tài nguyên, truy cập secret hoặc gọi dịch vụ ngoài cluster. Allowlist GroupKind chỉ cho biết loại được cho phép; nó không phân tích hết quyền ủy thác vào operator.
+A namespaced CR can cause an operator to create resources, access Secrets, or call services outside the cluster. A GroupKind allowlist only states which kind is allowed; it does not analyze permissions delegated to the operator.
 
-Trước khi cho một CR vào project nghiệp vụ, cần hiểu:
+Before allowing a CR in a business project, understand:
 
 ~~~text
-Operator chạy bằng danh tính nào?
-Nó được phép tác động tới namespace/cluster nào?
-CR có tham chiếu secret hoặc credential ngoài nhóm không?
-Field nào quyết định tác vụ đặc quyền?
-Admission hoặc operator có kiểm tra phạm vi đó không?
-Ai sửa cấu hình và ngoại lệ của operator?
+Which identity does the operator run as?
+Which namespaces/clusters may it affect?
+Does the CR reference Secrets or credentials outside the team?
+Which fields control privileged actions?
+Does admission or the operator validate that scope?
+Who edits operator configuration and exemptions?
 ~~~
 
-Nếu chưa hiểu ngữ nghĩa CR, không xem nó tương đương ConfigMap chỉ vì đều là namespaced resource.
+Until CR semantics are understood, do not treat it like a ConfigMap just because both are namespaced resources.
 
-### 10.3. ApplicationSet có thể đổi project hoặc destination
+### 10.3. ApplicationSet can change project or destination
 
-Khi project, cluster hay namespace lấy từ dữ liệu generator do nhóm ứng dụng sửa, dữ liệu đó trở thành đầu vào quyền. Template cố định và nguồn inventory được kiểm soát giúp giảm bề mặt này.
+When project, cluster, or namespace comes from application-team-editable generator data, that data becomes an authorization input. Fixed templates and controlled inventory sources shrink this surface.
 
-Tài liệu ApplicationSet cảnh báo đặc biệt với project được template và yêu cầu kiểm soát nguồn dữ liệu có thể ảnh hưởng tới nó. [Bảo mật nguồn của ApplicationSet](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Security/).
+ApplicationSet documentation specifically warns about templated projects and requires controlling data sources that can influence them. [ApplicationSet source security](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Security/).
 
-Phải kiểm tra Application đầu ra, không chỉ template cấp cao nhất. Các nguồn lồng, override và patch cần được đưa vào review theo tính năng phiên bản.
+Inspect output Applications, not only the top-level template. Nested sources, overrides, and patches must be included in review per version features.
 
-### 10.4. Tạo hoặc sửa Namespace có thể thay chính sách bảo vệ
+### 10.4. Creating or editing Namespaces can alter protective policies
 
-Namespace là tài nguyên cluster-scoped. Nếu nhóm ứng dụng được phép quản lý Namespace, cần đánh giá việc thay nhãn PSA, nhãn admission, metadata dùng bởi network policy và vòng đời namespace.
+Namespace is a cluster-scoped resource. If application teams are allowed to manage Namespaces, evaluate changes to PSA labels, admission labels, metadata used by network policies, and namespace lifecycle.
 
-`CreateNamespace=true` hay managed namespace metadata không phải biện pháp bảo vệ policy. Chúng là cơ chế quản lý namespace có tác động phải được review. Chọn một chủ thể quản lý namespace rõ ràng, tránh nhiều Application cùng sửa nhãn ranh giới.
+`CreateNamespace=true` or managed namespace metadata are not policy protections. They are namespace management mechanisms whose impact must be reviewed. Choose one clear Namespace owner, avoiding multiple Applications editing boundary labels.
 
-## 11. Chẩn đoán khi một ca không như kỳ vọng
+## 11. Diagnosing unexpected test behavior
 
-| Hiện tượng | Hướng điều tra |
+| Symptom | Investigation direction |
 |---|---|
-| Destination ngoài phạm vi vẫn được nhận | Project thực tế, cấu hình kế thừa/scoped, namespace sau render, phiên bản |
-| ClusterRoleBinding không bị project chặn | Allowlist/blacklist hiệu lực, project Application đang dùng, đường apply trực tiếp |
-| Pod privileged dry-run được nhận | PSA enforce, exemption, namespace và policy matching |
-| Deployment được sync nhưng không có Pod | Events ReplicaSet, PSA/admission ở Pod, quota và scheduler |
-| Pod chọn được service account khác | Policy chọn danh tính có tồn tại và binding có khớp không |
-| Request bị Kubernetes Forbidden | Danh tính sync và quyền thực tế, không chỉ RBAC người dùng Argo CD |
-| Ca kiểm tra pass nhưng live khác | Revision, render inputs, credential, admission mutation và cấu hình drift |
-| Mọi ca đều fail | Kết nối, credential, schema, namespace, policy hợp lệ trước khi kết luận cô lập |
+| Out-of-scope destination accepted | Actual project, inherited/scoped config, post-render namespace, version |
+| ClusterRoleBinding not blocked by project | Effective allowlist/blacklist, project used by Application, direct apply path |
+| Privileged Pod dry-run accepted | PSA enforce, exemptions, namespace, and policy matching |
+| Deployment synced but no Pods | ReplicaSet events, PSA/admission on Pods, quotas, and scheduler |
+| Pod picks a different ServiceAccount | Does identity policy exist and does its binding match? |
+| Request gets Kubernetes Forbidden | Sync identity and actual permissions, not just Argo CD user RBAC |
+| Test passes yet live state differs | Revision, render inputs, credentials, admission mutation, config drift |
+| Every case fails | Validate connectivity, credentials, schema, namespace, and policies before concluding isolation |
 
-Một lỗi mạng hoặc image pull không phải bằng chứng policy đã chặn đặc quyền. Một warning cũng không phải từ chối.
+A network or image pull error is not proof that policy blocked privileges. Nor is a warning a rejection.
 
-Nếu policy sử dụng nhãn để chọn đối tượng, kiểm tra nhãn live sau mutation và ai có thể sửa nhãn. Nếu policy dựa vào identity, kiểm tra identity ở đúng bước: Argo CD gửi Deployment và ReplicaSet controller gửi Pod là hai yêu cầu khác nhau.
+If policies use labels to select objects, inspect live labels after mutation and who can edit labels. If policies rely on identity, inspect identity at the exact step: Argo CD submitting a Deployment and ReplicaSet controller submitting a Pod are two distinct requests.
 
-Khi cần đọc audit log, chỉ thu thập thông tin phục vụ kết luận và bảo vệ dữ liệu nhạy cảm. Không đưa token hoặc nội dung Secret vào báo cáo.
+When audit logs are needed, collect only information required for conclusions and protect sensitive data. Do not include tokens or Secret contents in reports.
 
-## 12. Ngoại lệ hợp lệ cho workload nền tảng
+## 12. Valid exceptions for platform workloads
 
-Một số workload nền tảng cần quyền vượt Restricted hoặc cần tài nguyên cluster-scoped. Điều đó cần một ranh giới quản trị riêng, thay vì mở rộng project nghiệp vụ cho mọi ứng dụng.
+Some platform workloads need privileges beyond Restricted or need cluster-scoped resources. That requires a separate governance boundary, rather than expanding business projects for all applications.
 
-Một ngoại lệ nên ghi:
+An exception record should state:
 
-- Workload và chức năng cần quyền.
-- Quyền hoặc field cụ thể được cho phép.
-- Cluster, namespace và danh tính được áp dụng.
-- Nguồn Git và reviewer có thẩm quyền.
-- Thời hạn hoặc chu kỳ đánh giá lại.
-- Cách phát hiện dùng sai và cách thu hồi.
-- Những kiểm soát bù đắp về node, mạng, credential hoặc quan sát.
+- The workload and function needing the permission.
+- Specific permissions or fields allowed.
+- Applicable cluster, namespace, and identity.
+- Git source and authorized reviewers.
+- Expiration or re-review cycle.
+- How misuse is detected and how it is revoked.
+- Compensating controls on nodes, network, credentials, or observability.
 
-Không dùng tên image hay annotation tự khai làm điều kiện ngoại lệ duy nhất nếu nhóm có thể thay đổi chúng tùy ý.
+Do not rely on image names or self-declared annotations as the sole exception condition if teams can alter them arbitrarily.
 
-Nếu ngoại lệ dùng controller hoặc operator đặc quyền, review ai có thể tạo yêu cầu tới controller đó. Người không sửa được controller vẫn có thể điều khiển nó qua một CR chưa được giới hạn.
+If an exception uses a privileged controller or operator, review who can submit requests to that controller. Someone unable to edit the controller can still drive it through an unconstrained CR.
 
-## 13. Xử lý khi phát hiện đường leo thang
+## 13. Responding when an escalation path is discovered
 
-Trước tiên xác định một request nguy hiểm chỉ được đề xuất, đã được lưu hay đã tạo Pod/thay đổi quyền. Phạm vi khắc phục phụ thuộc giai đoạn thực tế.
+First determine whether the dangerous request was only proposed, already persisted, or already spawned Pods/permission changes. Remediation scope depends on the actual stage.
 
-Quy trình xử lý gồm:
+Response procedure:
 
-1. Hạn chế đường đang tiếp tục tạo thay đổi theo quy trình sự cố.
-2. Giữ bằng chứng commit, request, operation và tài nguyên liên quan.
-3. Sửa nguồn trạng thái mong muốn và policy ở đúng nơi quản lý.
-4. Đánh giá tài nguyên quyền, secret, service account và workload đã bị tác động.
-5. Thu hồi hoặc xoay credential có khả năng bị lộ.
-6. Xác nhận controller không tái tạo cấu hình sai sau khắc phục.
-7. Chạy lại cả ca hợp lệ và ca bị chặn trên ranh giới đã sửa.
+1. Restrict the path continuing to create changes per incident procedures.
+2. Preserve evidence of commits, requests, operations, and related resources.
+3. Fix desired state and policies in the proper management sources.
+4. Assess impacted permission resources, Secrets, ServiceAccounts, and workloads.
+5. Revoke or rotate potentially exposed credentials.
+6. Confirm controllers do not recreate the bad config after remediation.
+7. Re-run both allowed and blocked cases against the fixed boundary.
 
-Revert Git không tự thu hồi mọi tác động đã xảy ra. Nếu một credential đã bị đọc, việc xóa Pod hoặc đổi manifest không làm credential đó mất giá trị. Nếu dữ liệu đã bị thay đổi, cần quy trình phục hồi dữ liệu riêng.
+A Git revert does not revoke impacts that already occurred. If a credential was read, deleting a Pod or changing a manifest does not invalidate that credential. If data was altered, a dedicated data recovery procedure is required.
 
-Không xóa namespace quản trị hoặc gỡ mọi credential cluster như một cách xử lý chung. Những hành động đó có thể làm mất khả năng quan sát và phục hồi; phải dựa vào phạm vi sự cố đã xác định.
+Do not delete governance namespaces or strip all cluster credentials as a blanket reaction. Those actions can destroy observability and recovery paths; act based on the identified incident scope.
 
-## 14. Tiêu chí hoàn tất và câu hỏi tự kiểm tra
+## 14. Completion criteria and self-check questions
 
-Một thiết kế được kiểm chứng trong phạm vi lab khi có đủ bằng chứng rằng:
+A design is verified within lab scope when evidence confirms:
 
-- Project nghiệp vụ chỉ tới source, cluster và namespace đã duyệt.
-- Manifest sau render không tạo tài nguyên quản trị ngoài ý định.
-- Loại tài nguyên nhạy cảm bị chặn ở lớp phù hợp.
-- Pod vi phạm bị chặn và các exemption đã được đánh giá.
-- Service account và dữ liệu runtime không tạo đường quyền cao bị bỏ sót.
-- Danh tính sync và hành vi fallback được xác minh nếu có impersonation.
-- Git, API và Kubernetes trực tiếp không tạo đường sửa ranh giới ngoài thiết kế.
-- Một workload hợp lệ vẫn triển khai thành công.
-- Kết quả gắn với revision, phiên bản và thời điểm kiểm tra.
+- Business projects target only approved sources, clusters, and namespaces.
+- Post-render manifests create no unintended governance resources.
+- Sensitive resource kinds are blocked at the appropriate layer.
+- Violating Pods are blocked and exemptions have been evaluated.
+- ServiceAccounts and runtime data leave no overlooked high-privilege paths.
+- Sync identity and fallback behavior are verified if impersonation is used.
+- Git, API, and direct Kubernetes paths offer no out-of-design boundary edits.
+- A valid workload still deploys successfully.
+- Results are tied to revision, version, and check timestamp.
 
-Câu hỏi tự kiểm tra:
+Self-check questions:
 
-1. Vì sao chỉ cho phép Deployment chưa đủ chặn Pod có đặc quyền?
-2. Namespace có tên nhóm ứng dụng có chắc không chứa quyền quản trị không?
-3. Ba loại service account trong chuỗi GitOps khác nhau như thế nào?
-4. Khi Application destination là namespace A nhưng manifest ghi namespace B, cần kiểm tra điều gì?
-5. Vì sao PSA enforce có thể nhận Deployment nhưng chặn Pod do nó sinh ra?
-6. Tắt automount token có tự ngăn người sửa workload chọn service account khác không?
-7. Vì sao chặn đọc Secret qua UI chưa chắc ngăn được workload sử dụng Secret?
-8. Một CR namespaced có thể ủy thác tác vụ đặc quyền cho operator theo cách nào?
-9. Khi impersonation không có mapping, bạn cần kiểm tra hành vi gì theo phiên bản?
-10. Bằng chứng nào phân biệt policy deny với timeout, lỗi image hoặc lỗi render?
-11. Vì sao ngoại lệ cho controller tạo Pod có thể ảnh hưởng nhiều người dùng?
-12. Khi revert một manifest nguy hiểm, những tác động nào cần điều tra riêng?
+1. Why is allowing only Deployment insufficient to block privileged Pods?
+2. Is a namespace carrying an application team's name guaranteed to contain no administrative privileges?
+3. How do the three types of ServiceAccounts in the GitOps chain differ?
+4. When an Application's destination is namespace A but a manifest specifies namespace B, what must be checked?
+5. Why can PSA `enforce` accept a Deployment while blocking Pods it spawns?
+6. Does disabling token automount prevent someone allowed to edit workloads from picking another ServiceAccount?
+7. Why does blocking Secret reads in the UI not necessarily stop a workload from using that Secret?
+8. How can a namespaced CR delegate privileged actions to an operator?
+9. When impersonation has no matching mapping, what version-specific behavior must be checked?
+10. What evidence distinguishes a policy denial from a timeout, image error, or render error?
+11. Why can an exemption for the Pod-creating controller affect multiple users?
+12. When reverting a dangerous manifest, what side effects must be investigated separately?
 
-Bài thực hành đạt mục tiêu khi người học giải thích được **lớp nào chặn đường nào**, chứng minh ca bị chặn bằng bằng chứng đúng giai đoạn và nêu rõ phạm vi còn cần kiểm soát.
+The lab meets its goal when learners can explain **which layer blocks which path**, substantiate blocked cases with stage-accurate evidence, and clearly identify remaining areas needing control.
 
-## Tài liệu đối chiếu
+## Reference documentation
 
-Các liên kết `stable` và tài liệu Kubernetes phản ánh phiên bản hiện hành tại thời điểm đọc. Khi triển khai, đối chiếu release đang dùng, nhất là hành vi project, impersonation, Pod Security và admission.
+`stable` links and Kubernetes docs reflect current versions at time of reading. When implementing, verify against your active release, especially project, impersonation, Pod Security, and admission behaviors.
 
-- [Argo CD project](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/) và [declarative setup](https://argo-cd.readthedocs.io/en/stable/operator-manual/declarative-setup/)
-- [Application sync using impersonation](https://argo-cd.readthedocs.io/en/stable/operator-manual/app-sync-using-impersonation/) và [feature maturity](https://argo-cd.readthedocs.io/en/stable/operator-manual/feature-maturity/)
+- [Argo CD project](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/) and [declarative setup](https://argo-cd.readthedocs.io/en/stable/operator-manual/declarative-setup/)
+- [Application sync using impersonation](https://argo-cd.readthedocs.io/en/stable/operator-manual/app-sync-using-impersonation/) and [feature maturity](https://argo-cd.readthedocs.io/en/stable/operator-manual/feature-maturity/)
 - [ApplicationSet security](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Security/)
-- [Kubernetes RBAC good practices](https://kubernetes.io/docs/concepts/security/rbac-good-practices/) và [RBAC authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/)
-- [Pod Security Standards](https://kubernetes.io/docs/concepts/security/pod-security-standards/), [Pod Security Admission](https://kubernetes.io/docs/concepts/security/pod-security-admission/) và [namespace labels](https://kubernetes.io/docs/tasks/configure-pod-container/enforce-standards-namespace-labels/)
-- [Service account cho Pod](https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/), [Validating Admission Policy](https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/) và [NetworkPolicy](https://kubernetes.io/docs/concepts/services-networking/network-policies/)
+- [Kubernetes RBAC good practices](https://kubernetes.io/docs/concepts/security/rbac-good-practices/) and [RBAC authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/)
+- [Pod Security Standards](https://kubernetes.io/docs/concepts/security/pod-security-standards/), [Pod Security Admission](https://kubernetes.io/docs/concepts/security/pod-security-admission/), and [namespace labels](https://kubernetes.io/docs/tasks/configure-pod-container/enforce-standards-namespace-labels/)
+- [Service accounts for Pods](https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/), [Validating Admission Policy](https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/), and [NetworkPolicy](https://kubernetes.io/docs/concepts/services-networking/network-policies/)

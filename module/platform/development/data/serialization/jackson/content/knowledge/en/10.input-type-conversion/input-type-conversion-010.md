@@ -1,18 +1,18 @@
-# Kiểm thử chính sách chuyển kiểu như một phần hợp đồng dữ liệu
+# Testing Type Conversion Policies as Part of the Data Contract
 
-JSON là định dạng có một số kiểu dữ liệu cơ bản: object, array, string, number, boolean và null. Java lại có nhiều kiểu đích hơn, chẳng hạn int, long, BigDecimal, enum, LocalDate, List<User> hoặc các value object do ứng dụng định nghĩa. Khi Jackson đọc JSON, đôi khi nó có thể chuyển một dạng input sang kiểu Java khác. Hành vi đó gọi là coercion (chuyển kiểu).
+JSON is a format with a few basic data types: object, array, string, number, boolean, and null. Java, meanwhile, has many more target types, such as int, long, BigDecimal, enum, LocalDate, List<User>, or application-defined value objects. When Jackson reads JSON, it can sometimes convert an input shape into a different Java type. That behavior is called coercion (type conversion).
 
-Ví dụ, một API khai báo thuộc tính quantity là int nhưng client gửi chuỗi "5". Jackson có thể chấp nhận và chuyển chuỗi thành số nguyên theo cấu hình tương thích. Nếu client gửi 5.8, Jackson có thể chuyển thành số nguyên theo quy tắc xử lý float-to-integer. Với một số target khác, chuỗi rỗng có thể được xem như null hoặc empty value.
+For example, an API declares property quantity as int, yet a client sends the string "5". Jackson may accept and convert the string into an integer under compatibility settings. If a client sends 5.8, Jackson may convert it to an integer under float-to-integer handling rules. For other targets, an empty string may be treated as null or an empty value.
 
-Những chuyển đổi này ảnh hưởng trực tiếp đến hợp đồng API. Nếu hôm nay hệ thống chấp nhận "5" nhưng sau khi thay cấu hình lại từ chối, client có thể bị lỗi dù payload không thay đổi. Ngược lại, nếu ứng dụng âm thầm chuyển một giá trị sai thành 0 hoặc null, lỗi dữ liệu có thể đi sâu vào nghiệp vụ.
+These conversions directly affect the API contract. If today the system accepts "5" and later rejects it after a configuration change, clients may break even though payloads have not changed. Conversely, if the application silently turns an invalid value into 0 or null, corrupted data can propagate deep into business logic.
 
-Vì vậy, **chính sách coercion cần được thiết kế và kiểm thử như một phần của hợp đồng dữ liệu**, cùng với tên field, kiểu dữ liệu, giá trị bắt buộc và quy tắc null.
+Therefore, **coercion policies must be designed and tested as part of the data contract**, alongside field names, data types, required constraints, and null rules.
 
-## 1. Coercion là gì?
+## 1. What Is Coercion?
 
-Coercion là quá trình Jackson chuyển một dạng JSON input sang kiểu Java đích theo quy tắc được phép.
+Coercion is the process by which Jackson converts a JSON input shape into a target Java type according to permitted rules.
 
-Ví dụ DTO:
+Example DTO:
 
 ~~~java
 public record CreateOrderRequest(
@@ -22,7 +22,7 @@ public record CreateOrderRequest(
 ) {}
 ~~~
 
-JSON có thể gửi các dạng:
+JSON may send these forms:
 
 ~~~json
 {
@@ -32,38 +32,38 @@ JSON có thể gửi các dạng:
 }
 ~~~
 
-Ở đây:
+Here:
 
-- quantity là JSON string nhưng target là int.
-- unitPrice là JSON number và target là BigDecimal.
-- confirmed là JSON string nhưng target là boolean.
+- quantity is a JSON string, while the target is int.
+- unitPrice is a JSON number, and the target is BigDecimal.
+- confirmed is a JSON string, while the target is boolean.
 
-Jackson có thể hỗ trợ một số chuyển đổi scalar theo cấu hình. Tuy nhiên, không nên giả định mọi dạng input đều được chấp nhận hoặc mọi phiên bản Jackson đều có cùng hành vi nếu ứng dụng chưa khóa chính sách.
+Jackson can support several scalar conversions depending on configuration. However, do not assume every input shape is accepted or that every Jackson version behaves identically if the application has not locked down its policy.
 
-### 1.1. Các dạng input cần quan tâm
+### 1.1. Input shapes to consider
 
-Jackson phân biệt nhiều input shape:
+Jackson distinguishes multiple input shapes:
 
-| Input shape | Ví dụ JSON | Ý nghĩa |
+| Input shape | JSON example | Meaning |
 |---|---|---|
-| Integer | 12 | Số nguyên |
-| Float | 12.5 | Số có phần thập phân hoặc dạng exponent |
-| Boolean | true | Giá trị boolean |
-| String | "12" | Chuỗi có nội dung |
-| EmptyString | "" | Chuỗi rỗng |
+| Integer | 12 | Whole number |
+| Float | 12.5 | Number with fractional part or exponent notation |
+| Boolean | true | Boolean value |
+| String | "12" | Non-empty string |
+| EmptyString | "" | Empty string |
 | Array | [1, 2] | JSON array |
-| EmptyArray | [] | Array rỗng |
+| EmptyArray | [] | Empty array |
 | Object | {"value": 1} | JSON object |
-| EmptyObject | {} | Object rỗng |
-| Null | null | Giá trị null |
+| EmptyObject | {} | Empty object |
+| Null | null | Null value |
 
-Không phải mọi input shape đều được chuyển sang mọi kiểu đích. Ví dụ object thường không thể chuyển trực tiếp thành int; array không thể tự động trở thành một object nghiệp vụ nếu không có quy tắc cụ thể.
+Not every input shape can convert to every target type. For instance, an object generally cannot convert directly into an int; an array cannot automatically become a domain object without an explicit rule.
 
-Ngoài các dạng trên, Jackson còn có những quy tắc riêng cho kiểu ngày giờ, enum, collection, map và kiểu do ứng dụng định nghĩa.
+Beyond these shapes, Jackson also has specific rules for date/time types, enums, collections, maps, and application-defined types.
 
-### 1.2. Vì sao coercion có thể nguy hiểm?
+### 1.2. Why coercion can be dangerous
 
-Giả sử API nhận:
+Suppose an API receives:
 
 ~~~json
 {
@@ -71,30 +71,30 @@ Giả sử API nhận:
 }
 ~~~
 
-Nếu Jackson chuyển 3.9 thành 3, request vẫn deserialize thành công. Nhưng hệ thống đã thay đổi ý nghĩa dữ liệu mà client gửi.
+If Jackson converts 3.9 into 3, the request still deserializes successfully. Yet the system has altered the meaning of the data sent by the client.
 
-Một số rủi ro thường gặp:
+Common risks include:
 
-- Giá trị thập phân bị chuyển thành số nguyên, làm mất phần lẻ.
-- Chuỗi không đúng định dạng được chuyển thành null hoặc giá trị mặc định.
-- Field rỗng bị coi là không có dữ liệu.
-- Một scalar được chấp nhận thành collection một phần tử.
-- Field enum lạ bị chuyển thành null hoặc giá trị mặc định.
-- Client gửi sai kiểu nhưng API không trả lỗi, khiến lỗi xuất hiện ở tầng nghiệp vụ sau đó.
+- Decimal values being converted to integers, losing the fractional part.
+- Malformed strings being converted to null or default values.
+- Empty fields being treated as absent data.
+- A scalar being accepted as a one-element collection.
+- Unknown enum values being converted to null or a default value.
+- Clients sending wrong types while the API returns no error, causing failures later in business logic.
 
-Với dữ liệu có ý nghĩa về tiền, số lượng, trạng thái, quyền hoặc thời gian, coercion phải được quyết định rõ ràng.
+For data involving money, quantities, statuses, permissions, or timestamps, coercion must be decided explicitly.
 
-## 2. Phân biệt parse, coercion và validation
+## 2. Distinguishing Parsing, Coercion, and Validation
 
-Ba bước này giải quyết ba câu hỏi khác nhau:
+These three steps answer three distinct questions:
 
-| Bước | Câu hỏi | Ví dụ |
+| Step | Question | Example |
 |---|---|---|
-| Parse | Chuỗi byte/ký tự có phải JSON hợp lệ không? | Thiếu dấu ngoặc hoặc dấu phẩy |
-| Coercion/binding | Giá trị JSON có chuyển được sang kiểu Java đích không? | String "5" vào int |
-| Validation | Giá trị đã chuyển đổi có hợp lệ theo hợp đồng/nghiệp vụ không? | quantity phải lớn hơn 0 |
+| Parse | Is the byte/character sequence valid JSON? | Missing brace or comma |
+| Coercion/binding | Can the JSON value convert to the target Java type? | String "5" into int |
+| Validation | Is the converted value valid per contract/business rules? | quantity must be greater than 0 |
 
-Ví dụ JSON:
+Example JSON:
 
 ~~~json
 {
@@ -102,9 +102,9 @@ Ví dụ JSON:
 }
 ~~~
 
-JSON hợp lệ và Jackson có thể binding thành int thành công. Nhưng quantity âm có thể không hợp lệ theo nghiệp vụ. Bean Validation hoặc service/domain phải kiểm tra điều đó.
+The JSON is valid and Jackson can bind it to int successfully. However, a negative quantity may be invalid per business rules. Bean Validation or the service/domain layer must check that.
 
-Ngược lại, JSON:
+Conversely, JSON:
 
 ~~~json
 {
@@ -112,34 +112,34 @@ Ngược lại, JSON:
 }
 ~~~
 
-có thể không binding được sang int nếu coercion không chuyển đổi được. Đây là lỗi binding, xảy ra trước validation nghiệp vụ.
+cannot bind to int if coercion fails to convert it. This is a binding error occurring before business validation.
 
-Không dùng coercion để thay thế validation. Một giá trị có thể chuyển đổi được nhưng vẫn sai hợp đồng.
+Do not use coercion to replace validation. A value can be convertible yet still violate the contract.
 
-## 3. Chính sách coercion trong Jackson 2.12+
+## 3. Coercion Policies in Jackson 2.12+
 
-Jackson 2.12 bổ sung API CoercionConfig để cấu hình cách xử lý từng input shape theo nhóm kiểu dữ liệu hoặc kiểu Java cụ thể.
+Jackson 2.12 added the CoercionConfig API to configure how each input shape is handled per data type group or specific Java class.
 
-Các thành phần chính:
+Core components:
 
-- LogicalType: nhóm kiểu đích như Integer, Float, Boolean, Textual, Enum, Collection, Map, POJO.
-- CoercionInputShape: dạng input JSON như String, Integer, Float, EmptyString, Array hoặc Object.
-- CoercionAction: hành động Jackson thực hiện khi gặp dạng input đó.
+- LogicalType: target type groups such as Integer, Float, Boolean, Textual, Enum, Collection, Map, POJO.
+- CoercionInputShape: JSON input shapes such as String, Integer, Float, EmptyString, Array, or Object.
+- CoercionAction: the action Jackson takes upon encountering that input shape.
 
-Bốn hành động phổ biến:
+Four common actions:
 
-| CoercionAction | Hành vi |
+| CoercionAction | Behavior |
 |---|---|
-| Fail | Từ chối chuyển đổi và ném lỗi mapping |
-| TryConvert | Thử chuyển đổi theo logic deserializer |
-| AsNull | Xem input như null |
-| AsEmpty | Dùng empty value do deserializer của kiểu đích cung cấp |
+| Fail | Reject conversion and throw a mapping error |
+| TryConvert | Attempt conversion per deserializer logic |
+| AsNull | Treat input as null |
+| AsEmpty | Use the empty value provided by the target type's deserializer |
 
-AsEmpty không nhất thiết giống giá trị default nghiệp vụ. Empty value phụ thuộc kiểu đích và deserializer. Với một số kiểu, empty có thể là chuỗi rỗng, collection rỗng hoặc giá trị mặc định được deserializer định nghĩa. Nếu cần default cụ thể như pageSize = 20, hãy đặt default trong DTO, constructor hoặc builder.
+AsEmpty is not necessarily the same as a business default value. The empty value depends on the target type and deserializer. For some types, empty may be an empty string, an empty collection, or a default defined by the deserializer. If specific defaults like pageSize = 20 are needed, define them in DTOs, constructors, or builders.
 
-### 3.1. Cấu hình theo LogicalType
+### 3.1. Configuring by LogicalType
 
-Ví dụ muốn từ chối chuỗi khi target là kiểu số nguyên:
+For example, to reject strings when the target is an integer type:
 
 ~~~java
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -157,9 +157,9 @@ mapper.coercionConfigFor(LogicalType.Integer)
     );
 ~~~
 
-Sau cấu hình này, các kiểu số nguyên thuộc nhóm LogicalType.Integer sẽ không chấp nhận JSON string chỉ nhờ coercion thông thường.
+After this configuration, integer types in LogicalType.Integer will not accept JSON strings via standard coercion.
 
-Có thể áp dụng cho các dạng input khác:
+It can also be applied to other input shapes:
 
 ~~~java
 mapper.coercionConfigFor(LogicalType.Integer)
@@ -173,17 +173,17 @@ mapper.coercionConfigFor(LogicalType.Integer)
     );
 ~~~
 
-Ví dụ này thể hiện chính sách strict:
+This example expresses a strict policy:
 
-- Số nguyên JSON được chấp nhận.
-- Số thập phân không được tự chuyển thành số nguyên.
-- Chuỗi rỗng không được chuyển thành số nguyên.
+- JSON integers are accepted.
+- Decimal numbers are not automatically converted to integers.
+- Empty strings are not converted to integers.
 
-Nếu ứng dụng cần chấp nhận chuỗi số nhưng từ chối số thập phân, chỉ cấu hình String là TryConvert hoặc giữ hành vi tương thích phù hợp, đồng thời cấu hình Float là Fail. Chính sách phải được kiểm thử với payload thật.
+If the application needs to accept numeric strings while rejecting decimal numbers, configure String as TryConvert or preserve compatible behavior while configuring Float as Fail. Policies must be tested with real payloads.
 
-### 3.2. Cấu hình theo kiểu Java cụ thể
+### 3.2. Configuring by specific Java type
 
-Ngoài LogicalType, có thể cấu hình coercion cho một kiểu Java cụ thể:
+In addition to LogicalType, coercion can be configured for a specific Java type:
 
 ~~~java
 mapper.coercionConfigFor(Integer.class)
@@ -193,13 +193,13 @@ mapper.coercionConfigFor(Integer.class)
     );
 ~~~
 
-Cách này phù hợp khi chỉ một target type cần quy tắc riêng. Cấu hình theo class cụ thể giúp phạm vi hẹp hơn cấu hình theo LogicalType.
+This suits situations where only one target type needs a custom rule. Class-specific configuration provides a narrower scope than LogicalType configuration.
 
-Khi tra cứu coercion, cấu hình cho kiểu cụ thể có thể được ưu tiên so với cấu hình logical type chung. Nếu cùng một kiểu bị tác động bởi nhiều cấp cấu hình, hãy kiểm thử trên đúng phiên bản Jackson mà ứng dụng sử dụng.
+During coercion lookup, class-specific configuration can take precedence over general logical-type configuration. If a single type is affected by multiple configuration levels, test on the exact Jackson version used by the application.
 
-### 3.3. Cấu hình theo nhóm kiểu dữ liệu
+### 3.3. Configuring by data type group
 
-Ví dụ từ chối chuỗi khi target là boolean:
+Example rejecting strings when the target is boolean:
 
 ~~~java
 mapper.coercionConfigFor(LogicalType.Boolean)
@@ -209,7 +209,7 @@ mapper.coercionConfigFor(LogicalType.Boolean)
     );
 ~~~
 
-Nếu API khai báo confirmed là boolean, client phải gửi:
+If the API declares confirmed as boolean, clients must send:
 
 ~~~json
 {
@@ -217,7 +217,7 @@ Nếu API khai báo confirmed là boolean, client phải gửi:
 }
 ~~~
 
-Thay vì:
+Instead of:
 
 ~~~json
 {
@@ -225,13 +225,13 @@ Thay vì:
 }
 ~~~
 
-Điều này làm hợp đồng JSON rõ ràng hơn và giúp phát hiện client gửi sai kiểu ngay ở tầng binding.
+This clarifies the JSON contract and helps catch mistyped client inputs right at the binding layer.
 
-## 4. Kiểm soát String-to-Number
+## 4. Controlling String-to-Number
 
-Đây là một trong những dạng coercion phổ biến nhất.
+This is one of the most common forms of coercion.
 
-Giả sử DTO:
+Suppose the DTO is:
 
 ~~~java
 public record ProductRequest(
@@ -240,17 +240,17 @@ public record ProductRequest(
 ) {}
 ~~~
 
-Một số payload:
+Several payloads:
 
-| JSON input | Ý nghĩa | Chính sách strict thường phù hợp |
+| Input JSON | Meaning | Usually appropriate strict policy |
 |---|---|---|
-| {"quantity": 5} | Integer JSON | Chấp nhận |
-| {"quantity": "5"} | String chứa số | Từ chối nếu hợp đồng yêu cầu number |
-| {"quantity": 5.0} | Float JSON | Từ chối nếu quantity phải là integer |
-| {"quantity": ""} | Empty string | Từ chối |
-| {"quantity": "abc"} | String không phải số | Từ chối |
+| {"quantity": 5} | JSON integer | Accept |
+| {"quantity": "5"} | Numeric string | Reject if contract requires number |
+| {"quantity": 5.0} | JSON float | Reject if quantity must be integer |
+| {"quantity": ""} | Empty string | Reject |
+| {"quantity": "abc"} | Non-numeric string | Reject |
 
-Cấu hình:
+Configuration:
 
 ~~~java
 ObjectMapper strictMapper = JsonMapper.builder().build();
@@ -265,13 +265,13 @@ strictMapper.coercionConfigFor(LogicalType.Float)
     .setCoercion(CoercionInputShape.EmptyString, CoercionAction.Fail);
 ~~~
 
-LogicalType.Float bao gồm các target số có phần thập phân như float, double và các kiểu số tương ứng theo phân loại của Jackson. Hãy test riêng BigDecimal nếu ứng dụng phụ thuộc vào độ chính xác thập phân.
+LogicalType.Float includes numeric targets with decimal parts such as float, double, and corresponding numeric types as categorized by Jackson. Test BigDecimal specifically if the application depends on decimal precision.
 
-### 4.1. Không nhầm số nguyên và số thập phân
+### 4.1. Do not confuse integers and decimals
 
-Feature DeserializationFeature.ACCEPT_FLOAT_AS_INT của Jackson điều khiển việc chấp nhận floating-point input cho target integral type. Feature này mặc định bật trong nhiều cấu hình Jackson 2.
+Jackson's DeserializationFeature.ACCEPT_FLOAT_AS_INT controls accepting floating-point inputs for integral target types. This feature is enabled by default in many Jackson 2 configurations.
 
-Có thể tắt:
+It can be disabled:
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -279,32 +279,32 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ~~~
 
-Cấu hình này giúp từ chối các giá trị float khi target là kiểu số nguyên. Nếu đang dùng CoercionConfig, nên chọn một nơi thể hiện chính sách rõ ràng và test cả hai cơ chế để tránh hiểu nhầm về thứ tự/ưu tiên cấu hình.
+This configuration helps reject float values when the target is an integer type. If using CoercionConfig, pick one clear place to express the policy and test both mechanisms to avoid misunderstanding configuration precedence.
 
-Không dùng int cho dữ liệu cần phần thập phân. Không dùng double để lưu tiền nếu cần độ chính xác thập phân; hãy dùng BigDecimal và quy định scale/rounding ở tầng nghiệp vụ.
+Do not use int for data needing fractional parts. Do not use double to store money if decimal precision is required; use BigDecimal and define scale/rounding in business logic.
 
-### 4.2. String number có thể là hợp đồng hợp lệ
+### 4.2. Numeric strings may be a valid contract
 
-Không phải API nào cũng cần strict tuyệt đối. Một hệ thống cũ có thể đã quy định quantity là chuỗi vì dữ liệu đi qua form hoặc CSV trước khi đến backend.
+Not every API needs absolute strictness. A legacy system may have defined quantity as a string because data passed through forms or CSV before reaching the backend.
 
-Nếu hợp đồng cho phép, có thể chấp nhận string number, nhưng phải xác định:
+If the contract allows it, numeric strings can be accepted, but you must define:
 
-- Có cho phép dấu cộng/trừ không?
-- Có cho phép khoảng trắng ở đầu/cuối không?
-- Có cho phép dấu thập phân hoặc exponent không?
-- Có cho phép dấu phân cách hàng nghìn không?
-- Overflow được xử lý thế nào?
-- Chuỗi rỗng có bị từ chối không?
+- Are plus/minus signs allowed?
+- Is leading/trailing whitespace allowed?
+- Are decimal points or exponent notation allowed?
+- Are thousands separators allowed?
+- How is overflow handled?
+- Are empty strings rejected?
 
-Đừng để một quy tắc parse tổng quát vô tình quyết định các chi tiết nghiệp vụ này.
+Do not let a generic parsing rule accidentally decide these business details.
 
-## 5. Kiểm soát EmptyString và EmptyArray/EmptyObject
+## 5. Controlling EmptyString and EmptyArray/EmptyObject
 
-Empty value là nguồn lỗi phổ biến vì nhiều client form gửi chuỗi rỗng thay cho null hoặc bỏ field.
+Empty values are a common source of bugs because many form clients send empty strings instead of null or omitting fields.
 
-### 5.1. EmptyString vào kiểu số hoặc boolean
+### 5.1. EmptyString into numeric or boolean types
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -313,9 +313,9 @@ Ví dụ:
 }
 ~~~
 
-Không nên mặc định Jackson luôn chuyển chuỗi rỗng thành 0, false hoặc null. Hành vi phụ thuộc target type, coercion config và các feature tương thích.
+Do not assume Jackson always converts empty strings to 0, false, or null. Behavior depends on target type, coercion config, and compatibility features.
 
-Nếu hợp đồng yêu cầu từ chối:
+If the contract requires rejection:
 
 ~~~java
 mapper.coercionConfigFor(LogicalType.Integer)
@@ -331,17 +331,17 @@ mapper.coercionConfigFor(LogicalType.Boolean)
     );
 ~~~
 
-Chuỗi chỉ có khoảng trắng như "   " là một trường hợp cần quyết định riêng. CoercionConfig có hỗ trợ cấu hình cách xem blank string thông qua acceptBlankAsEmpty ở cấp coercion config. Chỉ bật khi hợp đồng muốn coi chuỗi toàn khoảng trắng giống empty string; nếu không, hãy từ chối hoặc chuẩn hóa ở tầng phù hợp.
+Whitespace-only strings like "   " require a separate decision. CoercionConfig supports configuring blank-string treatment via acceptBlankAsEmpty at the coercion config level. Enable it only when the contract treats whitespace-only strings identically to empty strings; otherwise, reject or normalize at the appropriate layer.
 
-### 5.2. EmptyString vào POJO
+### 5.2. EmptyString into POJOs
 
-Một JSON string rỗng không phải JSON object rỗng. Với target là một POJO, Jackson có các feature tương thích như ACCEPT_EMPTY_STRING_AS_NULL_OBJECT và coercion config cho logical type POJO.
+An empty JSON string is not an empty JSON object. For POJO targets, Jackson has compatibility features like ACCEPT_EMPTY_STRING_AS_NULL_OBJECT and coercion config for the POJO logical type.
 
-Không nên bật chế độ này rộng chỉ vì một payload cũ gửi chuỗi rỗng. Nếu một field cần chấp nhận empty string như null, hãy giới hạn chính sách theo kiểu hoặc property và viết test.
+Do not enable this mode broadly just because one legacy payload sends an empty string. If a field must accept an empty string as null, scope the policy to that type or property and write tests.
 
-### 5.3. EmptyArray và EmptyObject
+### 5.3. EmptyArray and EmptyObject
 
-Empty array và empty object cũng có semantics riêng:
+Empty arrays and empty objects also have distinct semantics:
 
 ~~~json
 {
@@ -350,17 +350,17 @@ Empty array và empty object cũng có semantics riêng:
 }
 ~~~
 
-Đây là hai container có mặt nhưng không chứa phần tử/property. Chúng khác với missing và null.
+These are two containers that are present yet contain no elements/properties. They differ from missing and null.
 
-Jackson có feature ACCEPT_EMPTY_ARRAY_AS_NULL_OBJECT cho một số tình huống chuyển empty array thành null khi target là POJO. CoercionConfig cũng cho phép định nghĩa hành vi theo input shape và logical type.
+Jackson has ACCEPT_EMPTY_ARRAY_AS_NULL_OBJECT for certain scenarios converting empty arrays to null when the target is a POJO. CoercionConfig also allows defining behavior by input shape and logical type.
 
-Không nên bật chấp nhận empty array/object cho POJO nếu hợp đồng yêu cầu object có cấu trúc. Một object rỗng có thể deserialize thành instance với toàn bộ field mặc định, khiến payload thiếu dữ liệu nhưng vẫn được chấp nhận.
+Do not enable accepting empty arrays/objects for POJOs if the contract requires structured objects. An empty object can deserialize into an instance with all default fields, causing an incomplete payload to still be accepted.
 
-## 6. Scalar thành Collection và Collection thành Scalar
+## 6. Scalar to Collection and Collection to Scalar
 
-Ngoài chuyển kiểu giá trị, Jackson còn có thể chuyển đổi hình dạng JSON.
+Beyond value type conversion, Jackson can also convert JSON shapes.
 
-Ví dụ target là List<String> nhưng input là scalar:
+For example, target is List<String> while input is a scalar:
 
 ~~~json
 {
@@ -368,7 +368,7 @@ Ví dụ target là List<String> nhưng input là scalar:
 }
 ~~~
 
-Nếu bật DeserializationFeature.ACCEPT_SINGLE_VALUE_AS_ARRAY, Jackson có thể xem scalar như collection một phần tử:
+If DeserializationFeature.ACCEPT_SINGLE_VALUE_AS_ARRAY is enabled, Jackson can treat the scalar as a single-element collection:
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -376,15 +376,15 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ~~~
 
-Kết quả:
+Result:
 
 ~~~java
 List.of("java")
 ~~~
 
-Điều này hữu ích khi tích hợp với API không nhất quán, lúc gửi một phần tử thì trả scalar, lúc gửi nhiều phần tử thì trả array. Tuy nhiên, nó làm hợp đồng kém rõ ràng vì cùng một field có hai hình dạng JSON.
+This helps when integrating with inconsistent APIs that return a scalar for one element and an array for multiple elements. However, it makes the contract less clear because the same field has two JSON shapes.
 
-Chiều ngược lại, UNWRAP_SINGLE_VALUE_ARRAYS cho phép một array chỉ có một phần tử được đọc thành scalar:
+Conversely, UNWRAP_SINGLE_VALUE_ARRAYS allows an array with a single element to be read as a scalar:
 
 ~~~json
 {
@@ -392,13 +392,13 @@ Chiều ngược lại, UNWRAP_SINGLE_VALUE_ARRAYS cho phép một array chỉ c
 }
 ~~~
 
-Nếu bật feature này, target int có thể nhận 5 từ array một phần tử. Chỉ bật khi đối tác thực sự yêu cầu và có test cho array rỗng, array nhiều phần tử và scalar.
+When this feature is enabled, an int target can receive 5 from a single-element array. Enable only when a partner genuinely requires it, with tests for empty arrays, multi-element arrays, and scalars.
 
-Trong API do mình kiểm soát, nên yêu cầu field collection luôn là JSON array, kể cả khi chỉ có một phần tử.
+In APIs under your own control, require collection fields to always be JSON arrays, even with a single element.
 
-## 7. Kiểm soát kiểu Enum và giá trị không biết
+## 7. Controlling Enum Types and Unknown Values
 
-Enum là một dạng coercion/compatibility riêng. Ví dụ:
+Enums are a distinct form of coercion/compatibility. Example:
 
 ~~~java
 public enum OrderStatus {
@@ -416,15 +416,15 @@ JSON:
 }
 ~~~
 
-Nếu client gửi "IN_PROGRESS" mà enum không có giá trị đó, Jackson thường báo lỗi. Đây có thể là hành vi tốt cho API strict vì giúp phát hiện producer và consumer không đồng bộ.
+If a client sends "IN_PROGRESS" when the enum lacks that value, Jackson typically throws an error. This can be desirable for strict APIs because it detects out-of-sync producers and consumers.
 
-Jackson có các feature:
+Jackson provides features:
 
-- READ_UNKNOWN_ENUM_VALUES_AS_NULL: chuyển enum value không biết thành null.
-- READ_UNKNOWN_ENUM_VALUES_USING_DEFAULT_VALUE: dùng constant được đánh dấu @JsonEnumDefaultValue nếu có.
-- @JsonEnumDefaultValue: đánh dấu enum constant làm fallback cho giá trị không biết.
+- READ_UNKNOWN_ENUM_VALUES_AS_NULL: converts unknown enum values to null.
+- READ_UNKNOWN_ENUM_VALUES_USING_DEFAULT_VALUE: uses the constant annotated with @JsonEnumDefaultValue if present.
+- @JsonEnumDefaultValue: marks an enum constant as fallback for unknown values.
 
-Ví dụ:
+Example:
 
 ~~~java
 public enum OrderStatus {
@@ -443,15 +443,15 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ~~~
 
-Giá trị không biết sẽ thành UNKNOWN nếu enum có constant mặc định được đánh dấu.
+Unknown values become UNKNOWN if the enum has a marked default constant.
 
-Đây là quyết định hợp đồng quan trọng. Nếu trạng thái lạ có thể ảnh hưởng thanh toán hoặc chuyển trạng thái đơn hàng, âm thầm chuyển thành UNKNOWN có thể không đủ an toàn. Có thể cần từ chối request và ghi log để producer sửa. Nếu consumer cần forward event mà không hiểu mọi enum mới, fallback có kiểm soát có thể phù hợp hơn.
+This is a major contract decision. If an unfamiliar status could impact payments or order state transitions, silently converting it to UNKNOWN may be unsafe. Rejecting the request and logging for the producer to fix may be required. If a consumer must forward events without understanding every new enum value, a controlled fallback may be more appropriate.
 
-## 8. Date/time và các chuyển đổi định dạng
+## 8. Date/Time and Format Conversions
 
-Date/time không nên được xem là một kiểu scalar chung. Jackson cần module hỗ trợ kiểu java.time và quy tắc định dạng rõ ràng.
+Date/time should not be treated as a generic scalar type. Jackson requires a module supporting java.time types and explicit formatting rules.
 
-Ví dụ DTO:
+Example DTO:
 
 ~~~java
 public record BookingRequest(
@@ -460,7 +460,7 @@ public record BookingRequest(
 ) {}
 ~~~
 
-Một hợp đồng JSON có thể yêu cầu:
+A JSON contract might require:
 
 ~~~json
 {
@@ -469,30 +469,30 @@ Một hợp đồng JSON có thể yêu cầu:
 }
 ~~~
 
-Cần quyết định:
+You need to decide:
 
-- Có chỉ chấp nhận ISO-8601 string hay chấp nhận numeric timestamp?
-- Timestamp tính bằng giây hay millisecond?
-- Có bắt buộc timezone/offset không?
-- LocalDateTime được hiểu theo timezone nào?
-- Có chấp nhận chuỗi chỉ có ngày cho kiểu Instant không?
-- Precision đến giây, millisecond hay nanosecond?
+- Accept only ISO-8601 strings or also numeric timestamps?
+- Are timestamps in seconds or milliseconds?
+- Is a timezone/offset required?
+- Under what timezone is LocalDateTime interpreted?
+- Are date-only strings accepted for Instant?
+- Precision to seconds, milliseconds, or nanoseconds?
 
-JavaTimeModule và các feature liên quan như WRITE_DATES_AS_TIMESTAMPS ảnh hưởng biểu diễn. Cấu hình timezone và date format cũng có thể tác động kết quả.
+JavaTimeModule and related features such as WRITE_DATES_AS_TIMESTAMPS affect representation. Timezone and date format configurations can also impact results.
 
-Hãy test payload đúng và sai format. Không nên chấp nhận nhiều dạng ngày giờ ngoài ý muốn chỉ để một mapper dùng chung với mọi đối tác.
+Test both valid and malformed formats. Avoid accepting unintended date/time variants just to share a single mapper across all partners.
 
-## 9. Kiểm thử coercion như contract test
+## 9. Testing Coercion as Contract Tests
 
-Một contract test nên kiểm tra cả payload được chấp nhận và payload phải bị từ chối. Chỉ test happy path không thể chứng minh chính sách coercion đã được thực thi.
+A contract test should verify both accepted payloads and payloads that must be rejected. Testing only the happy path cannot prove that the coercion policy is enforced.
 
-Ví dụ DTO:
+Example DTO:
 
 ~~~java
 public record QuantityRequest(int quantity) {}
 ~~~
 
-Tạo mapper strict:
+Create a strict mapper:
 
 ~~~java
 ObjectMapper strictMapper = JsonMapper.builder()
@@ -505,7 +505,7 @@ strictMapper.coercionConfigFor(LogicalType.Integer)
     .setCoercion(CoercionInputShape.Float, CoercionAction.Fail);
 ~~~
 
-Test input hợp lệ:
+Test valid input:
 
 ~~~java
 @Test
@@ -521,7 +521,7 @@ void acceptsJsonIntegerForQuantity() throws Exception {
 }
 ~~~
 
-Test từ chối string number:
+Test rejecting numeric string:
 
 ~~~java
 @Test
@@ -537,7 +537,7 @@ void rejectsStringForIntegerQuantity() {
 }
 ~~~
 
-Test từ chối decimal:
+Test rejecting decimal:
 
 ~~~java
 @Test
@@ -553,7 +553,7 @@ void rejectsDecimalForIntegerQuantity() {
 }
 ~~~
 
-Test từ chối chuỗi rỗng:
+Test rejecting empty string:
 
 ~~~java
 @Test
@@ -569,11 +569,11 @@ void rejectsEmptyStringForIntegerQuantity() {
 }
 ~~~
 
-Các test này khóa hành vi của hợp đồng. Nếu sau này ai đó bật lại scalar coercion hoặc đổi mapper, test sẽ phát hiện thay đổi.
+These tests lock down contract behavior. If someone later re-enables scalar coercion or swaps mappers, the tests will catch the change.
 
-## 10. Dùng parameterized test để kiểm tra nhiều input shape
+## 10. Using Parameterized Tests for Multiple Input Shapes
 
-JUnit 5 hỗ trợ parameterized test, giúp kiểm tra nhiều payload có cùng kỳ vọng.
+JUnit 5 supports parameterized tests, making it easy to verify multiple payloads sharing the same expectation.
 
 ~~~java
 @ParameterizedTest
@@ -590,33 +590,33 @@ void rejectsInvalidQuantityShapes(String json) {
 }
 ~~~
 
-Có thể mở rộng với @MethodSource nếu mỗi test case cần mô tả input, target type và expected result.
+You can extend this with @MethodSource when each test case needs to specify input, target type, and expected outcome.
 
-Một test matrix hữu ích:
+A useful test matrix:
 
 | Target type | Input shape | Strict contract |
 |---|---|---|
-| int | Integer JSON | Chấp nhận |
-| int | Float JSON | Từ chối |
-| int | String số | Từ chối nếu không cho phép string number |
-| int | EmptyString | Từ chối |
-| int | Null | Từ chối nếu bật FAIL_ON_NULL_FOR_PRIMITIVES |
-| BigDecimal | Float/Integer JSON | Chấp nhận theo độ chính xác và format đã chọn |
-| BigDecimal | String số | Theo hợp đồng; không tự mặc định chấp nhận |
-| boolean | Boolean JSON | Chấp nhận |
-| boolean | String "true" | Theo coercion policy |
-| List<T> | Array JSON | Chấp nhận |
-| List<T> | Scalar JSON | Từ chối nếu không bật ACCEPT_SINGLE_VALUE_AS_ARRAY |
-| Enum | Giá trị đã biết | Chấp nhận |
-| Enum | Giá trị lạ | Từ chối hoặc fallback theo contract |
+| int | JSON Integer | Accept |
+| int | JSON Float | Reject |
+| int | Numeric string | Reject unless numeric strings allowed |
+| int | EmptyString | Reject |
+| int | Null | Reject if FAIL_ON_NULL_FOR_PRIMITIVES enabled |
+| BigDecimal | JSON Float/Integer | Accept per chosen precision and format |
+| BigDecimal | Numeric string | Per contract; do not accept by default |
+| boolean | JSON Boolean | Accept |
+| boolean | String "true" | Per coercion policy |
+| List<T> | JSON Array | Accept |
+| List<T> | JSON Scalar | Reject unless ACCEPT_SINGLE_VALUE_AS_ARRAY enabled |
+| Enum | Known value | Accept |
+| Enum | Unknown value | Reject or fallback per contract |
 
-Không nên viết một test chỉ xác nhận deserialize không ném lỗi. Hãy assert giá trị cuối cùng, kiểu phần tử và hành vi với dữ liệu sai.
+Do not write a test that only asserts deserialization throws no error. Assert the resulting values, element types, and behavior on invalid data.
 
-## 11. Contract fixture và bảo vệ tương thích
+## 11. Contract Fixtures and Compatibility Protection
 
-Ngoài unit test cho CoercionConfig, nên lưu JSON fixture đại diện cho hợp đồng đã phát hành.
+Beyond unit tests for CoercionConfig, store representative JSON fixtures for published contracts.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ~~~text
 src/test/resources/contracts/
@@ -632,15 +632,15 @@ src/test/resources/contracts/
     └── event-future-field.json
 ~~~
 
-Test đọc fixture giúp người review thấy chính xác payload nào được chấp nhận và payload nào bị từ chối. Khi nâng Jackson, thêm module hoặc thay cấu hình, chạy lại bộ test để phát hiện thay đổi behavior.
+Fixture-driven tests let reviewers see exactly which payloads are accepted and which are rejected. When upgrading Jackson, adding modules, or changing configurations, rerun the test suite to detect behavior changes.
 
-Nếu hợp đồng có nhiều version, hãy tổ chức fixture theo version. Đừng ghi đè payload cũ chỉ vì producer đã phát hành format mới; consumer có thể vẫn cần đọc dữ liệu lịch sử.
+If a contract has multiple versions, organize fixtures by version. Do not overwrite legacy payloads simply because a producer released a new format; consumers may still need to read historical data.
 
-## 12. Phân biệt coercion với validation và normalization
+## 12. Distinguishing Coercion from Validation and Normalization
 
-Coercion chỉ quyết định Jackson có thể chuyển dạng input sang kiểu Java hay không. Sau đó, dữ liệu vẫn cần validation.
+Coercion only decides whether Jackson can convert an input shape to a Java type. Afterward, the data still requires validation.
 
-Ví dụ:
+Example:
 
 ~~~java
 public record CreateProductRequest(
@@ -658,11 +658,11 @@ JSON:
 }
 ~~~
 
-Cả hai giá trị đều có thể binding thành công. Bean Validation mới kiểm tra quantity và price có đạt quy tắc không.
+Both values can bind successfully. Bean Validation checks whether quantity and price satisfy constraints.
 
-Normalization là bước khác nữa. Ví dụ, trim khoảng trắng của mã sản phẩm, chuyển email về dạng chuẩn hoặc chuẩn hóa currency code. Không nên dùng coercion để làm các thao tác này vì coercion thường xảy ra ở tầng binding và không thể hiện đầy đủ ý nghĩa nghiệp vụ.
+Normalization is yet another step. For instance, trimming whitespace from product codes, canonicalizing emails, or normalizing currency codes. Do not use coercion for these operations because coercion happens at the binding layer and does not fully express business semantics.
 
-Có thể tổ chức pipeline:
+A pipeline can be organized as:
 
 ~~~text
 JSON bytes
@@ -686,16 +686,16 @@ Normalization / domain mapping
 Business operation
 ~~~
 
-Tùy kiến trúc, normalization có thể diễn ra trước hoặc trong domain mapping. Điều quan trọng là không nhầm các bước và không để Jackson tự quyết định quy tắc nghiệp vụ.
+Depending on architecture, normalization may occur before or during domain mapping. What matters is keeping the steps distinct and not letting Jackson silently decide business rules.
 
-## 13. Tổ chức cấu hình strict và compatible
+## 13. Organizing Strict and Compatible Configurations
 
-Một ứng dụng có thể cần hai chính sách:
+An application may need two policies:
 
-- Strict: yêu cầu đúng kiểu JSON, từ chối chuyển đổi ngoài hợp đồng.
-- Compatible: chấp nhận một số biến thể input đã được xác định để tích hợp hệ thống cũ.
+- Strict: requires exact JSON types, rejecting out-of-contract conversions.
+- Compatible: accepts explicitly defined input variants for integrating legacy systems.
 
-Ví dụ cấu hình strict:
+Example strict configuration:
 
 ~~~java
 ObjectMapper strictMapper = JsonMapper.builder()
@@ -712,38 +712,37 @@ strictMapper.coercionConfigFor(LogicalType.Boolean)
     .setCoercion(CoercionInputShape.EmptyString, CoercionAction.Fail);
 ~~~
 
-Mapper compatible có thể giữ hoặc cấu hình một số chuyển đổi được hợp đồng cũ cho phép. Không nên đơn giản hóa thành "strict là tốt, compatible là xấu". Một API cũ có client thực tế đang gửi string number có thể cần giữ tương thích trong thời gian chuyển đổi.
+A compatibility mapper can retain or configure specific conversions permitted by a legacy contract. Do not oversimplify into "strict is good, compatible is bad". A legacy API with real clients sending numeric strings may need compatibility during a transition period.
 
-Nếu cần nới lỏng chính sách, hãy giới hạn theo endpoint/đối tác, ghi nhận metric hoặc log về payload dạng cũ, đặt thời hạn hỗ trợ và có kế hoạch loại bỏ. Không bật permissive mode cho toàn bộ ứng dụng chỉ để sửa một tích hợp.
+If relaxing a policy, scope it to the endpoint/partner, record metrics or logs on legacy-shaped payloads, set a support deadline, and plan deprecation. Do not enable permissive mode application-wide just to fix one integration.
 
-## 14. Lưu ý khi nâng phiên bản Jackson
+## 14. Notes When Upgrading Jackson Versions
 
-Coercion behavior và API cấu hình có thể thay đổi hoặc được tinh chỉnh giữa các phiên bản. Khi nâng Jackson:
+Coercion behavior and configuration APIs can change or be refined across versions. When upgrading Jackson:
 
-1. Kiểm tra release notes và migration notes của dòng phiên bản.
-2. Xác nhận BOM quản lý đồng bộ core, databind và module.
-3. Chạy contract fixture cho mọi input shape quan trọng.
-4. Kiểm tra các feature tương thích như ACCEPT_FLOAT_AS_INT, ACCEPT_SINGLE_VALUE_AS_ARRAY và unknown enum handling.
-5. Kiểm tra CoercionConfig theo logical type và class cụ thể.
-6. Xem xét thay đổi trong Spring Boot dependency management nếu nâng qua Boot.
-7. Ghi lại các thay đổi contract có chủ ý.
+1. Review release notes and migration notes for the version line.
+2. Verify BOM alignment across core, databind, and modules.
+3. Run contract fixtures for all key input shapes.
+4. Check compatibility features such as ACCEPT_FLOAT_AS_INT, ACCEPT_SINGLE_VALUE_AS_ARRAY, and unknown enum handling.
+5. Inspect CoercionConfig by logical type and specific class.
+6. Review changes in Spring Boot dependency management if upgrading via Boot.
+7. Document intentional contract changes.
 
-Không nên dựa vào default của Jackson làm tài liệu hợp đồng. Default có thể khác giữa phiên bản hoặc bị thay đổi bởi framework. Nếu một dạng input phải được chấp nhận hoặc từ chối, hãy cấu hình và test tường minh.
+Do not rely on Jackson defaults as contract documentation. Defaults can differ between versions or be altered by frameworks. If an input shape must be accepted or rejected, configure and test it explicitly.
 
-## 15. Checklist thiết kế coercion contract
+## 15. Coercion Contract Design Checklist
 
-- [ ] Đã liệt kê kiểu JSON hợp lệ cho từng field.
-- [ ] Đã quyết định có chấp nhận string number hay không.
-- [ ] Đã quyết định float có được chuyển thành integer không.
-- [ ] Đã quyết định empty string có được xem là null/empty không.
-- [ ] Đã xác định scalar có được chấp nhận thành collection một phần tử không.
-- [ ] Đã quy định enum value lạ sẽ bị từ chối hay fallback.
-- [ ] Đã thống nhất date/time format và timezone.
-- [ ] Đã phân biệt coercion với Bean Validation và normalization.
-- [ ] Đã cấu hình theo LogicalType hoặc kiểu cụ thể trong phạm vi cần thiết.
-- [ ] Đã viết test cho input được chấp nhận và input bị từ chối.
-- [ ] Đã có fixture bảo vệ các hợp đồng đã phát hành.
-- [ ] Đã chạy lại contract test khi nâng Jackson hoặc Spring Boot.
+- [ ] Listed valid JSON types for every field.
+- [ ] Decided whether numeric strings are accepted.
+- [ ] Decided whether floats can convert to integers.
+- [ ] Decided whether empty strings are treated as null/empty.
+- [ ] Specified whether scalars are accepted as single-element collections.
+- [ ] Specified whether unknown enum values are rejected or fall back.
+- [ ] Agreed on date/time formats and timezones.
+- [ ] Distinguished coercion from Bean Validation and normalization.
+- [ ] Configured by LogicalType or specific type within the required scope.
+- [ ] Wrote tests for both accepted and rejected inputs.
+- [ ] Added fixtures protecting published contracts.
+- [ ] Reran contract tests when upgrading Jackson or Spring Boot.
 
-Chính sách chuyển kiểu là một phần của hợp đồng dữ liệu vì nó quyết định ứng dụng hiểu payload của client như thế nào. Hãy định nghĩa input shape được phép, cấu hình coercion trong phạm vi nhỏ nhất cần thiết và khóa hành vi bằng contract test. Khi đó, thay đổi thư viện hoặc cấu hình sẽ không âm thầm làm thay đổi ý nghĩa request.
-
+Type conversion policy is part of the data contract because it determines how the application interprets client payloads. Define permitted input shapes, configure coercion within the narrowest necessary scope, and lock behavior down with contract tests. That way, library upgrades or configuration tweaks will not silently alter the meaning of requests.

@@ -1,93 +1,93 @@
-# Tạo sai lệch trực tiếp trong cluster và quan sát đối chiếu
+# Creating Drift Directly in the Cluster and Observing Reconciliation
 
-Một trong những giá trị của Argo CD là phát hiện live state lệch khỏi trạng thái mong muốn. Để hiểu hành vi này, có thể chủ động tạo một thay đổi nhỏ trong môi trường thực hành rồi quan sát hệ thống so sánh, báo trạng thái và hòa giải.
+One of Argo CD's core values is detecting when live state diverges from desired state. To understand this behavior, you can deliberately introduce a small change in a practice environment and observe how the system compares, reports status, and reconciles.
 
-Bài học thuộc chương **Ứng dụng đầu tiên**. Bài thực hành dùng thao tác tăng replica của Deployment từ một lên hai, giữ Git không đổi. Thay đổi có phạm vi rõ, dễ đọc diff và có đường đưa về baseline.
+This lesson belongs to the **First Application** chapter. The lab scales a Deployment's replicas from one to two while leaving Git unchanged. The change has a clear scope, an easy-to-read diff, and a clean path back to baseline.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Tạo drift có kiểm soát trên một tài nguyên được Argo CD quản lý.
-- Phân biệt thay đổi spec trong cluster với thay đổi trạng thái runtime.
-- Quan sát revision, sync status, health và cây tài nguyên.
-- Giải thích khác biệt giữa manual sync, auto-sync và self-heal.
-- Khôi phục trạng thái thực hành hoặc đưa quyết định lâu dài về Git.
-- Nhận diện các controller và quy tắc diff làm kết quả khác dự kiến.
+- Create controlled drift on a resource managed by Argo CD.
+- Distinguish spec changes in the cluster from runtime status changes.
+- Observe revision, sync status, health, and the resource tree.
+- Explain the differences among manual sync, auto-sync, and self-heal.
+- Restore the practice state or promote a long-term decision into Git.
+- Recognize controllers and diff rules that make results differ from expectations.
 
-## 1. Drift trong bài này là gì?
+## 1. What Is Drift in This Lesson?
 
-Giả sử Git khai báo:
+Suppose Git declares:
 
 ~~~yaml
 spec:
   replicas: 1
 ~~~
 
-Deployment trong Kubernetes cũng đang có một replica. Sau đó người học chạy kubectl để đặt replica thành hai mà không sửa Git.
+The Deployment in Kubernetes also currently has one replica. Then the learner runs `kubectl` to set replicas to two without editing Git.
 
 ~~~text
-Git mong muốn: Deployment/hello có 1 replica
-Live spec:     Deployment/hello có 2 replica
-Git revision:  không đổi
+Git desired:  Deployment/hello has 1 replica
+Live spec:    Deployment/hello has 2 replicas
+Git revision: unchanged
 ~~~
 
-Đây là chênh lệch của trường cấu hình đang được quản lý, không phải một commit phát hành mới.
+This is divergence in a managed configuration field, not a new release commit.
 
-Argo CD cần so sánh live state với manifest mong muốn được tính từ nguồn có hiệu lực. Nếu trường replica không bị bỏ qua và các điều kiện quan sát bình thường, khác biệt sẽ được phản ánh trong diff cùng sync status.
+Argo CD compares live state against the desired manifests computed from the active source. If the `replicas` field is not ignored and observation conditions are normal, the difference will appear in the diff and sync status.
 
-### Hai vòng điều khiển nhìn hai mong muốn khác nhau
+### Two Control Loops Seeing Two Different Desires
 
 ~~~mermaid
 flowchart LR
     Git["Git: replicas = 1"]
-    Argo["Argo CD đối soát"]
+    Argo["Argo CD reconciliation"]
     Dep["Live Deployment: replicas = 2"]
-    Kube["Controller Kubernetes"]
-    Pods["Tạo và duy trì 2 Pod"]
+    Kube["Kubernetes controller"]
+    Pods["Create and maintain 2 Pods"]
     User["kubectl scale"]
     Git --> Argo
-    Dep -->|"trạng thái cần so sánh"| Argo
-    User -->|"đổi live spec"| Dep
+    Dep -->|"state to compare"| Argo
+    User -->|"modify live spec"| Dep
     Dep --> Kube
     Kube --> Pods
-    Argo -.->|"khôi phục nếu chính sách cho phép"| Dep
+    Argo -.->|"restore if policy permits"| Dep
 ~~~
 
-Kubernetes có thể tạo Pod thứ hai vì live Deployment yêu cầu hai replica. Đồng thời, Argo CD có thể báo OutOfSync vì Git vẫn yêu cầu một replica. Hai nhận định này không mâu thuẫn; chúng nằm ở hai vòng điều khiển.
+Kubernetes may create a second Pod because the live Deployment requests two replicas. At the same time, Argo CD may report `OutOfSync` because Git still requests one replica. These two observations do not contradict each other; they reside in two separate control loops.
 
-## 2. Chọn điều kiện thực hành dễ giải thích
+## 2. Choose Practice Conditions That Are Easy to Explain
 
-Dùng Application dev riêng, chẳng hạn:
+Use a dedicated dev Application, for example:
 
-| Thuộc tính | Giá trị minh họa |
+| Attribute | Illustrative Value |
 |---|---|
 | Application | `hello-dev` |
-| Namespace workload | `gitops-lab` |
+| Workload namespace | `gitops-lab` |
 | Deployment | `hello` |
-| Replica trong nguồn | `1` |
-| Replica tạo drift | `2` |
-| Loại nguồn | Một nguồn Git rõ ràng |
-| Chế độ phần đầu | Manual sync |
-| HPA/operator quản lý replica | Không có trong bài này |
+| Replicas in source | `1` |
+| Replicas for drift | `2` |
+| Source type | Single explicit Git source |
+| First-part mode | Manual sync |
+| HPA/operator managing replicas | None in this lesson |
 
-Tên cluster phải được thay bằng context thực hành đã được giao. Không thực hiện bài này trên workload đang chịu một sự cố thật hoặc nơi người khác đang đồng thời điều chỉnh replica.
+The cluster name must be replaced with your assigned practice context. Do not run this exercise on a workload undergoing a real incident or where someone else is concurrently adjusting replicas.
 
-### Các điều kiện cần kiểm tra
+### Prerequisites to Check
 
-- Application đang Synced và workload đạt điều kiện hoạt động bình thường.
-- Manifest render thực sự chứa `replicas: 1`.
-- Không có HPA hoặc operator cùng quản lý replica.
-- Không có ignoreDifferences làm bỏ qua trường replica.
-- Cluster có đủ quota/tài nguyên cho thêm một Pod.
-- Người học có quyền scale Deployment và xem trạng thái.
-- Nhóm đã cho phép thay đổi thực hành trong namespace này.
-- Git không nhận thêm thay đổi trong khoảng quan sát dự kiến.
-- Có đường hòa giải về baseline sau khi xong.
+- The Application is `Synced` and the workload is operating normally.
+- Rendered manifests actually contain `replicas: 1`.
+- No HPA or operator is co-managing replicas.
+- No `ignoreDifferences` rule skips the `replicas` field.
+- The cluster has enough quota/resources for one additional Pod.
+- The learner has permission to scale the Deployment and view status.
+- The team permits practice changes in this namespace.
+- Git receives no additional changes during the observation window.
+- A path exists to reconcile back to baseline afterward.
 
-Nếu môi trường không đáp ứng điều kiện, dùng Application thực hành khác hoặc điều chỉnh bài dưới sự quản lý của người sở hữu. Mục tiêu là quan sát một nguyên nhân và một hệ quả rõ ràng.
+If the environment does not meet these conditions, use another practice Application or adjust the exercise under the owner's supervision. The goal is to observe a clear single cause and effect.
 
-## 3. Ghi baseline trước khi thay đổi
+## 3. Record Baseline Before Making Changes
 
-### 3.1. Xem thông tin Application
+### 3.1. Inspect Application Details
 
 ~~~powershell
 argocd app get hello-dev --refresh
@@ -95,11 +95,11 @@ argocd app get hello-dev --show-operation
 argocd app diff hello-dev
 ~~~
 
-Ghi lại repository, revision đã resolve, path, destination, sync policy và sync options liên quan.
+Record the repository, resolved revision, path, destination, sync policy, and relevant sync options.
 
-Nếu diff đã có sẵn, cần hiểu và xử lý trước. Nếu có operation đang chạy, chờ hoặc phối hợp với người thực hiện; không trộn thêm thử nghiệm vào một lần phát hành.
+If a diff already exists, understand and address it first. If an operation is currently running, wait or coordinate with the operator; do not mix an experiment into an ongoing release.
 
-### 3.2. Xem Deployment và HPA
+### 3.2. Inspect Deployment and HPA
 
 ~~~powershell
 kubectl --context TRAINING_CONTEXT --namespace gitops-lab get deployment hello -o yaml
@@ -107,13 +107,13 @@ kubectl --context TRAINING_CONTEXT --namespace gitops-lab get hpa
 kubectl --context TRAINING_CONTEXT --namespace gitops-lab get pod -l app.kubernetes.io/name=hello
 ~~~
 
-`TRAINING_CONTEXT` là placeholder phải thay bằng context thật.
+`TRAINING_CONTEXT` is a placeholder that must be replaced with a real context.
 
-Không có HPA trong namespace chưa chứng minh không có controller khác; kiểm tra kiến trúc ứng dụng và các automation đang hoạt động nếu trường replica có dấu hiệu bị ghi lại.
+Having no HPA in the namespace does not prove no other controller exists; check the application architecture and active automations if the `replicas` field appears to get overwritten.
 
-### 3.3. Lưu các trường quan trọng trong bộ nhớ
+### 3.3. Capture Key Fields in Memory
 
-Ví dụ PowerShell cho Application một nguồn:
+PowerShell example for a single-source Application:
 
 ~~~powershell
 $labContext = 'TRAINING_CONTEXT'
@@ -129,7 +129,7 @@ $baselineRevision = $applicationBefore.status.sync.revision
 $baselineReplicas = [int]$deploymentBefore.spec.replicas
 
 if ($baselineReplicas -ne 1) {
-    throw 'Bài thực hành này yêu cầu baseline là 1 replica.'
+    throw 'This lab requires a baseline of 1 replica.'
 }
 
 [pscustomobject]@{
@@ -141,46 +141,46 @@ if ($baselineReplicas -ne 1) {
 }
 ~~~
 
-Kiểm tra các lệnh lấy dữ liệu đã thành công trước khi dùng biến. Một lỗi native command hoặc JSON không hợp lệ cần được xử lý, không lấy giá trị trống làm baseline.
+Verify that the retrieval commands succeeded before using the variables. A native command error or invalid JSON must be handled rather than using empty values as a baseline.
 
-Các dữ liệu này giúp đối chiếu sau đó; chúng không phải một bản backup đầy đủ để khôi phục mọi loại thay đổi.
+This data helps with later comparison; it is not a full backup for restoring arbitrary kinds of changes.
 
-## 4. Chuẩn bị màn hình quan sát
+## 4. Prepare Observation Terminals
 
-Có thể mở hai terminal:
+You can open two terminals:
 
-- Một terminal thực hiện thay đổi.
-- Một terminal theo dõi Deployment và cây Application.
+- One terminal to perform the change.
+- One terminal to watch the Deployment and Application tree.
 
-Ví dụ theo dõi Deployment:
+Example for watching the Deployment:
 
 ~~~text
 kubectl --context TRAINING_CONTEXT --namespace gitops-lab get deployment hello --watch --output custom-columns=NAME:.metadata.name,DESIRED:.spec.replicas,READY:.status.readyReplicas,AVAILABLE:.status.availableReplicas
 ~~~
 
-Hoặc quan sát UI và gọi lại CLI tại các mốc cần thiết:
+Or observe in the UI and re-run CLI commands at key milestones:
 
 ~~~powershell
 argocd app resources hello-dev --output tree=detailed
 ~~~
 
-Với self-heal, drift có thể tồn tại ngắn. Chuẩn bị quan sát trước khi scale giúp thấy thay đổi nhanh và tránh hiểu “không kịp nhìn thấy” thành “lệnh không có tác dụng”.
+With self-heal enabled, drift may be short-lived. Setting up observation before scaling helps you catch fast changes and prevents misinterpreting "too fast to see" as "the command had no effect."
 
-Thời gian phát hiện, xử lý hàng đợi và đồng bộ phụ thuộc cấu hình cùng tình trạng hệ thống. Không dùng một số giây cố định làm cam kết cho mọi môi trường.
+Detection, queue processing, and sync timing depend on system configuration and state. Do not treat a fixed number of seconds as a guarantee across environments.
 
-## 5. Tạo một sai lệch nhỏ bằng scale
+## 5. Create a Small Drift Using Scale
 
-Sau khi xác nhận đúng context và baseline:
+After confirming the right context and baseline:
 
 ~~~powershell
 kubectl --context $labContext --namespace $labNamespace scale deployment $labDeployment --current-replicas=1 --replicas=2
 ~~~
 
-`--current-replicas=1` đặt điều kiện trên số replica hiện tại. Nếu môi trường đã đổi khỏi giá trị đó, lệnh có thể từ chối thay vì âm thầm thực hiện trên một baseline khác. [kubectl scale](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_scale/)
+`--current-replicas=1` sets a precondition on the current replica count. If the environment has already changed from that value, the command can reject rather than silently acting on a different baseline. [kubectl scale](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_scale/)
 
-Nếu lệnh báo điều kiện không khớp, đọc trạng thái mới và tìm bên đang thay đổi. Không bỏ điều kiện rồi lặp scale liên tục để thắng một controller.
+If the command reports a precondition mismatch, inspect the new state and find who changed it. Do not drop the precondition and loop scale repeatedly to fight a controller.
 
-### Quan sát ngay live state
+### Observe Live State Immediately
 
 ~~~powershell
 kubectl --context $labContext --namespace $labNamespace get deployment $labDeployment
@@ -188,24 +188,24 @@ kubectl --context $labContext --namespace $labNamespace get deployment $labDeplo
 kubectl --context $labContext --namespace $labNamespace get pod -l app.kubernetes.io/name=hello
 ~~~
 
-Kết quả có thể chuyển qua các mốc:
+Output may progress through these milestones:
 
 ~~~text
-Live spec đổi từ 1 sang 2.
-Controller Kubernetes bắt đầu tăng số Pod.
-Pod mới được lập lịch, kéo image và khởi động.
-Ready/available replica cập nhật sau đó.
+Live spec changes from 1 to 2.
+Kubernetes controller starts increasing Pod count.
+New Pod is scheduled, pulls image, and starts.
+Ready/available replicas update afterward.
 ~~~
 
-Các bước không diễn ra tức thì. Live spec đã là hai không có nghĩa đã có hai Pod Ready.
+These steps are not instantaneous. Live spec being two does not mean two Ready Pods already exist.
 
-### Những gì không thay đổi trong hành động này
+### What Does Not Change in This Action
 
-Lệnh scale không tạo commit Git. Nó cũng không thay image của Pod template.
+The scale command creates no Git commit. Nor does it change the Pod template's image.
 
-Với Deployment, chỉ thay replica không tự tạo một phiên bản Pod template mới như khi đổi image. Số Pod có thể tăng trên ReplicaSet tương ứng với template hiện tại. [Kubernetes Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/)
+For a Deployment, changing only replicas does not create a new Pod template revision as changing the image does. Pod count can scale up on the ReplicaSet matching the current template. [Kubernetes Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/)
 
-## 6. Quan sát đối chiếu trong Argo CD
+## 6. Observe Reconciliation in Argo CD
 
 ~~~powershell
 argocd app get hello-dev --refresh
@@ -213,19 +213,19 @@ argocd app diff hello-dev
 argocd app resources hello-dev --output tree=detailed
 ~~~
 
-Trong chế độ manual và điều kiện bài thực hành, kỳ vọng:
+Under manual mode and lab conditions, expect:
 
-| Dữ liệu | Kết quả dự kiến |
+| Data | Expected Result |
 |---|---|
-| Git revision | Giữ nguyên revision baseline |
+| Git revision | Remains at the baseline revision |
 | Desired replicas | `1` |
 | Live replicas | `2` |
-| Diff | Thể hiện khác biệt trường replica |
-| Sync status | Có thể chuyển sang OutOfSync khi đã đánh giá |
-| Health | Tùy quá trình tăng Pod và điều kiện tài nguyên |
-| Cây tài nguyên | Có thể thêm Pod thuộc template hiện tại |
+| Diff | Shows difference in the `replicas` field |
+| Sync status | May transition to `OutOfSync` once evaluated |
+| Health | Depends on Pod scale-up progress and resource capacity |
+| Resource tree | May include an additional Pod under the current template |
 
-Một diff minh họa, giả định phía trừ là live và phía cộng là desired:
+An illustrative diff, assuming minus is live and plus is desired:
 
 ~~~diff
  spec:
@@ -233,79 +233,79 @@ Một diff minh họa, giả định phía trừ là live và phía cộng là d
 +  replicas: 1
 ~~~
 
-Đọc header của công cụ diff để biết chiều thực tế. Nhận định bằng lời cần là: “cluster đang có hai replica, nguồn mong muốn vẫn là một”.
+Read the diff tool's headers to verify the actual direction. The verbal statement should be: "the cluster currently has two replicas, while the desired source is still one."
 
-### Revision không đổi là bằng chứng gì?
+### What Does an Unchanged Revision Prove?
 
-Nó giúp xác nhận thay đổi này phát sinh ở live state mà không phải một lần cập nhật Git trong kịch bản đang xét. Tuy nhiên, cần kiểm tra cả parameter override và nguồn có hiệu lực nếu môi trường không còn đơn giản như giả định.
+It helps confirm this change originated in live state rather than a Git update in the scenario under study. However, check parameter overrides and active sources as well if the environment is not as simple as assumed.
 
-Không chỉ đọc `targetRevision: main`; đó là tên branch. Dữ liệu cần so sánh là commit đã resolve ở trạng thái tương ứng.
+Do not read only `targetRevision: main`; that is a branch name. The data to compare is the resolved commit at the corresponding state.
 
-### Health có thể vẫn tốt
+### Health May Still Be Good
 
-Hai Pod hoạt động bình thường không làm ứng dụng tự khớp với Git. Application có thể OutOfSync vì replica khác, đồng thời các tài nguyên vẫn đạt đánh giá health.
+Two normally running Pods do not make the application match Git. An Application can be `OutOfSync` because replicas differ, while resources still pass health evaluation.
 
-Ngược lại, thiếu tài nguyên để tạo Pod mới có thể làm workload chưa đạt điều kiện sẵn sàng. Khi ấy cần phân biệt lỗi runtime với nguyên nhân drift.
+Conversely, lacking resources to schedule the new Pod may keep the workload from reaching ready condition. In that case, distinguish a runtime issue from the drift cause.
 
-## 7. Phân biệt phát hiện drift và tự sửa drift
+## 7. Distinguish Drift Detection from Self-Healing
 
-| Chính sách | Kết quả cần kỳ vọng |
+| Policy | Result to Expect |
 |---|---|
-| Manual sync | Hệ thống có thể phát hiện khác biệt; cần thao tác được phép để hòa giải |
-| Auto-sync với self-heal | Hệ thống có thể tự đưa live state trở lại nguồn theo chính sách |
-| Auto-sync nhưng không self-heal | Không nên giả định mọi sửa live ở cùng revision sẽ tự kích hoạt sync |
-| Có thay đổi nguồn hoặc thao tác khác | Có thể xuất hiện một lần sync mới tác động cả trường đang lệch |
-| Replica bị bỏ qua khi diff | Khác biệt có thể không làm sync status thay đổi như bài mẫu |
+| Manual sync | System detects differences; requires authorized operation to reconcile |
+| Auto-sync with self-heal | System can automatically restore live state back to source per policy |
+| Auto-sync without self-heal | Do not assume every live edit at the same revision triggers sync |
+| Another source change or operation occurs | A new sync may run and also affect the drifted field |
+| Replicas ignored in diff | Difference may not change sync status as in the sample lesson |
 
-Argo CD mô tả self-heal là cơ chế cho tự đồng bộ khi live cluster lệch nguồn. Auto-sync có các quy tắc theo revision và tham số; nó không đồng nghĩa một lệnh sửa live luôn được áp lại ngay ở mọi chế độ. [Automated Sync Policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/)
+Argo CD describes self-heal as the mechanism enabling auto-sync when the live cluster drifts from source. Auto-sync has rules tied to revisions and parameters; it does not mean every live edit is immediately reverted in every mode. [Automated Sync Policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/)
 
-### Tắt self-heal không phải cách bảo đảm giữ sửa tay
+### Disabling Self-Heal Is Not a Guarantee That Manual Edits Will Persist
 
-Một lần manual sync hoặc một thay đổi nguồn mới vẫn có thể áp dụng lại cấu hình Git. Với Application nhiều nguồn, thay đổi ở nguồn khác cũng có thể dẫn tới auto-sync.
+A manual sync or a new source change can still reapply the Git configuration. For multi-source Applications, a change in another source can also trigger auto-sync.
 
-Vì vậy, một sửa tay cần được giữ lâu dài phải đi vào nguồn quản lý phù hợp. Không dùng “hiện tại chưa bị hoàn nguyên” làm bằng chứng rằng thay đổi đã được chấp thuận.
+Therefore, any manual edit that needs to persist long-term must go into the appropriate management source. Do not use "it has not been reverted yet" as proof that a change is approved.
 
-### Refresh không phải manual sync
+### Refresh Is Not Manual Sync
 
-Refresh làm hệ thống đánh giá lại dữ liệu. Ở chế độ manual, nó không tự trở thành lệnh apply chỉ vì đã phát hiện drift.
+Refresh makes the system re-evaluate data. In manual mode, it does not automatically become an apply command just because drift was detected.
 
-Ở chế độ auto-sync, đánh giá mới có thể dẫn tới một quyết định đồng bộ theo chính sách. Khi quan sát thí nghiệm, phải đọc chính sách trước khi diễn giải kết quả.
+In auto-sync mode, a fresh evaluation may lead to a sync decision per policy. When observing an experiment, read the policy before interpreting results.
 
-## 8. Hòa giải phần thực hành manual về Git
+## 8. Reconcile the Manual Lab Back to Git
 
-Sau khi đã thu thập bằng chứng, đưa môi trường về trạng thái được chọn. Với bài mẫu, kết quả mong muốn là một replica.
+After collecting evidence, return the environment to the chosen state. For the sample lesson, the desired outcome is one replica.
 
-### Kiểm tra lại trước khi sync
+### Re-Check Before Syncing
 
 ~~~powershell
 argocd app get $labApplication --refresh
 argocd app diff $labApplication
 ~~~
 
-Cần xác nhận:
+Confirm:
 
-- Nguồn vẫn là revision baseline hoặc revision được chấp thuận.
-- Diff chỉ gồm thay đổi thực hành và những thay đổi đã được hiểu.
-- Không có operation hoặc người khác đang can thiệp.
-- Các sync options không đưa thêm hành vi ngoài dự kiến.
-- Replica trong desired vẫn là một.
+- The source is still the baseline revision or an approved revision.
+- The diff consists only of the lab change and understood changes.
+- No other operation or actor is intervening.
+- Sync options introduce no unexpected behavior.
+- Desired replicas is still one.
 
-Nếu có commit hoặc thay đổi cấu hình khác trong thời gian thực hành, đánh giá lại thay vì ép sync một revision cũ chỉ để khớp bản ghi.
+If other commits or configuration changes occurred during the exercise, re-evaluate instead of forcing an old revision sync just to match your notes.
 
-### Sync revision đã kiểm tra
+### Sync the Verified Revision
 
-Trong kịch bản nguồn không đổi và baseline còn là quyết định được chấp thuận:
+In the scenario where source is unchanged and baseline remains the approved decision:
 
 ~~~powershell
 argocd app sync $labApplication --revision $baselineRevision
 argocd app wait $labApplication --sync --health --timeout 180
 ~~~
 
-Lệnh sync có thể tác động các tài nguyên trong phạm vi thao tác, không chỉ replica. Vì vậy, phải đọc diff và cấu hình trước khi dùng nó như bước khôi phục.
+A sync command can affect resources across the operation scope, not just replicas. Therefore, read the diff and configuration before using it as a restoration step.
 
-CLI cung cấp tùy chọn revision cho sync, còn wait cho phép theo dõi các điều kiện được yêu cầu trong thời hạn hữu hạn. [argocd app sync](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_sync/), [argocd app wait](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_wait/)
+The CLI provides `--revision` for sync, and `wait` lets you monitor requested conditions within a finite timeout. [argocd app sync](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_sync/), [argocd app wait](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_wait/)
 
-### Xác minh sau hòa giải
+### Verify After Reconciliation
 
 ~~~powershell
 kubectl --context $labContext --namespace $labNamespace get deployment $labDeployment
@@ -314,17 +314,17 @@ argocd app get $labApplication
 argocd app diff $labApplication
 ~~~
 
-Kỳ vọng desired/live replica cùng là một, Application không còn diff của bài thực hành và workload đạt điều kiện hoạt động. Kubernetes có thể cần thời gian để Pod thừa kết thúc.
+Expect desired/live replicas to both be one, no lab diff remaining in the Application, and the workload operating normally. Kubernetes may take time to terminate the extra Pod.
 
-Không xóa Pod trực tiếp chỉ để cây nhìn lại giống ban đầu. Hãy để controller thực hiện giảm số lượng theo spec đã được hòa giải, trừ khi có lý do vận hành riêng đã được chấp thuận.
+Do not delete Pods directly just to make the tree look like before. Let the controller scale down according to the reconciled spec, unless there is a specific approved operational reason.
 
-## 9. Quan sát bổ sung với self-heal
+## 9. Additional Observation with Self-Heal
 
-Phần này chỉ thực hiện trên Application thực hành đã được phép thử chính sách. Trước khi đổi, ghi lại nguồn quản lý Application và toàn bộ sync policy ban đầu.
+Perform this section only on a practice Application permitted for policy testing. Before changing anything, record the Application's management source and full initial sync policy.
 
-### Cấu hình cần có
+### Required Configuration
 
-Trích đoạn chính sách:
+Policy snippet:
 
 ~~~yaml
 spec:
@@ -334,35 +334,35 @@ spec:
       selfHeal: true
 ~~~
 
-Đây là đoạn minh họa, không phải manifest đầy đủ. Chỉ sửa phần cần thiết qua nguồn đang quản lý Application; giữ các tùy chọn không liên quan.
+This is an illustrative snippet, not a complete manifest. Modify only what is needed through the source managing the Application; preserve unrelated options.
 
-Nếu phiên bản có trường bật/tắt auto-sync riêng, phải xác nhận trạng thái có hiệu lực thực sự cho phép tự đồng bộ. Không nhìn riêng `selfHeal: true` rồi bỏ qua một cấu hình đang vô hiệu hóa auto-sync.
+If your version has a separate auto-sync enable/disable field, verify the effective state actually permits automated sync. Do not look only at `selfHeal: true` while overlooking a setting that disables auto-sync.
 
-Nếu Application do ApplicationSet hoặc Application cha quản lý, sửa ở nguồn sinh thích hợp. Một thay đổi trực tiếp lên đối tượng con có thể bị ghi đè.
+If the Application is managed by an ApplicationSet or parent Application, edit at the appropriate generating source. Direct edits to a child object may be overwritten.
 
-### Thực hiện lại từ baseline
+### Repeat from Baseline
 
-1. Xác nhận Git và live cùng một replica.
-2. Bảo đảm không có diff hoặc thao tác khác.
-3. Mở màn hình quan sát trước.
-4. Scale lên hai với cùng điều kiện `--current-replicas=1`.
-5. Quan sát live spec, diff, operation và replica trở về nguồn.
-6. Xác nhận không có commit workload mới làm thay đổi desired replica.
-7. Ghi lại thời gian và kết quả thực tế.
+1. Confirm Git and live both have one replica.
+2. Ensure there is no other diff or active operation.
+3. Open observation terminals first.
+4. Scale to two using the same `--current-replicas=1` precondition.
+5. Observe live spec, diff, operation, and replicas returning to source.
+6. Confirm no new workload commit changed desired replicas.
+7. Record actual timing and outcomes.
 
-Kỳ vọng là hệ thống có thể tự sửa replica từ hai về một. Pod thứ hai có thể chưa kịp Ready hoặc thậm chí chưa được tạo đầy đủ trước khi desired live được đưa về một.
+Expect the system to automatically correct replicas from two back to one. The second Pod might not even become Ready—or might not be fully created—before live desired replicas is restored to one.
 
-### Đừng cố giữ drift bằng vòng lặp scale
+### Do Not Try to Force Drift with a Scale Loop
 
-Nếu scale cứ bị sửa lại, đó là dữ liệu quan sát cần giải thích. Liên tục ghi hai replica có thể tạo ra một cuộc tranh quyền, gây tải và làm kết quả khó phân tích.
+If scale keeps getting reverted, that is observation data to explain. Repeatedly writing two replicas can create controller contention, generate load, and make results hard to analyze.
 
-Kết thúc phần bổ sung bằng cách khôi phục sync policy về đúng quyết định ban đầu nếu bài thực hành chỉ cho phép thay tạm, rồi kiểm tra nguồn quản lý và live Application đã thống nhất.
+Conclude the optional section by restoring the sync policy to the original decision if the lab only permitted a temporary change, then verify the management source and live Application agree.
 
-## 10. Nếu muốn giữ hai replica lâu dài
+## 10. If You Want to Keep Two Replicas Long-Term
 
-Đây là một quyết định khác với việc tạo drift để quan sát.
+This is a different decision from creating drift to observe it.
 
-Cách đưa quyết định vào Git:
+How to record the decision in Git:
 
 ~~~diff
  spec:
@@ -370,97 +370,97 @@ Cách đưa quyết định vào Git:
 +  replicas: 2
 ~~~
 
-Nếu dùng Helm/Kustomize, sửa giá trị hoặc patch có hiệu lực rồi kiểm tra đầu ra render. Sau review và merge, Argo CD sẽ so với trạng thái mong muốn mới.
+If using Helm/Kustomize, edit the effective values or patch and inspect the rendered output. After review and merge, Argo CD will compare against the new desired state.
 
-Hai trường hợp:
+Two cases:
 
-| Trạng thái trước khi merge | Kết quả cần hiểu |
+| State Before Merge | Outcome to Understand |
 |---|---|
-| Live vẫn đang hai | Desired mới có thể khớp live mà không cần thay đổi số Pod |
-| Live đã được self-heal về một | Nguồn mới tạo ra thay đổi được quản lý từ một lên hai |
+| Live is still two | New desired state may match live without changing Pod count |
+| Live was already self-healed back to one | New source produces a managed change from one to two |
 
-Điểm phân biệt là nơi quyết định được lưu và cách nó được chấp thuận, không chỉ số replica cuối cùng.
+The distinction is where the decision is stored and how it was approved, not merely the final replica count.
 
-Không commit toàn bộ YAML export từ cluster chỉ để giữ replica. Chỉ thay đúng phần cấu hình có chủ đích, tránh đưa status và metadata hệ thống vào nguồn.
+Do not commit a full YAML export from the cluster just to preserve replicas. Change only the intended configuration, avoiding introducing `status` and system metadata into source.
 
-## 11. Vì sao không thấy OutOfSync như dự kiến?
+## 11. Why Might You Not See OutOfSync as Expected?
 
-| Quan sát | Điều cần kiểm tra |
+| Observation | What to Check |
 |---|---|
-| Replica trở về một rất nhanh | Có self-heal hoặc controller khác đang ghi |
-| Live đã hai nhưng diff không hiện replica | Desired có thực sự khai báo một không? Có ignoreDifferences không? |
-| CLI không đọc được đối tượng | Context, namespace, tên và quyền |
-| Application vẫn hiện trạng thái cũ | Đã đánh giá lại chưa, có lỗi quan sát/cache không? |
-| HPA đưa replica sang giá trị khác | Bài đang có nhiều chủ thể sở hữu trường |
-| Git revision đổi trong lúc thử | Có lần phát hành khác cùng diễn ra |
-| Diff có nhiều trường ngoài replica | Baseline không sạch, nguồn/override đã đổi hoặc có mutation |
-| Sync lỗi khi khôi phục | Đọc operation, hook, quyền và API error |
-| Có thêm Pod lỗi Pending/ImagePullBackOff | Điều kiện scheduling hoặc registry, không phải bằng chứng diff sai |
-| Replica khớp nhưng health chưa đạt | Workload còn đang chuyển trạng thái hoặc có lỗi runtime |
+| Replicas revert to one very quickly | Self-heal or another controller is writing |
+| Live is two, yet diff does not show replicas | Does desired actually declare one? Is `ignoreDifferences` set? |
+| CLI cannot read object | Context, namespace, name, and permissions |
+| Application still shows old status | Has it refreshed yet, or are there observation/cache errors? |
+| HPA sets replicas to a different value | Multiple actors own the field |
+| Git revision changed during test | Another release occurred concurrently |
+| Diff shows many fields besides replicas | Dirty baseline, changed source/overrides, or mutations |
+| Sync fails during restoration | Inspect operation, hooks, permissions, and API errors |
+| Extra Pod fails with Pending/ImagePullBackOff | Scheduling or registry conditions, not proof of a broken diff |
+| Replicas match, yet health has not passed | Workload still transitioning or runtime error |
 
-### Quy tắc diff có thể thay đổi điều được báo
+### Diff Rules Can Change What Gets Reported
 
-Argo CD cho phép bỏ qua trường bằng JSON pointer hoặc cơ chế khác. Ví dụ, bỏ qua `/spec/replicas` làm bài thử replica không có cùng kết quả như một Application không có ngoại lệ.
+Argo CD allows ignoring fields via JSON pointers or other mechanisms. For example, ignoring `/spec/replicas` causes a replica test to behave differently from an Application without exceptions.
 
-Hãy đọc cấu hình diff của Application và hệ thống. Không xóa rule hợp lệ của workload dùng HPA chỉ để làm thí nghiệm hiển thị màu khác. [Diff Customization](https://argo-cd.readthedocs.io/en/stable/user-guide/diffing/)
+Read the Application and system diff configuration. Do not remove a valid rule for an HPA-managed workload just to make an experiment show a different color. [Diff Customization](https://argo-cd.readthedocs.io/en/stable/user-guide/diffing/)
 
-Việc một trường được bỏ qua khi diff cũng không tự bảo đảm nó không bị tác động khi sync. Cần xem hành vi apply và sync option liên quan, chẳng hạn `RespectIgnoreDifferences`. [Sync Options](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/)
+A field being ignored during diff also does not guarantee it is untouched during sync. Inspect apply behavior and related sync options, such as `RespectIgnoreDifferences`. [Sync Options](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/)
 
-## 12. Phân biệt với xóa một Pod
+## 12. Distinguish from Deleting a Pod
 
-Một bài thử khác thường gặp là xóa Pod rồi chờ tạo lại. Điều đó có thể minh họa khả năng phục hồi của Kubernetes, nhưng chưa chắc minh họa drift của manifest mà Argo CD trực tiếp quản lý.
+Another common test is deleting a Pod and watching it get recreated. That demonstrates Kubernetes self-recovery, but does not necessarily demonstrate drift of manifests directly managed by Argo CD.
 
-Với Deployment được khai báo trong Git:
+For a Deployment declared in Git:
 
 ~~~text
-Git vẫn có Deployment với replicas = 1.
-Live Deployment vẫn có replicas = 1.
-Một Pod con bị mất.
-Controller Kubernetes tạo Pod thay thế.
+Git still has Deployment with replicas = 1.
+Live Deployment still has replicas = 1.
+A child Pod is lost.
+Kubernetes controller creates a replacement Pod.
 ~~~
 
-Ở đây, spec của tài nguyên gốc có thể vẫn khớp nguồn. Health có thể thay đổi trong giai đoạn phục hồi, trong khi sync status không nhất thiết chuyển sang OutOfSync theo cách bài scale đã làm.
+Here, the parent resource's spec still matches source. Health may change during recovery, whereas sync status does not necessarily flip to `OutOfSync` the way the scale exercise did.
 
-Đây là lý do chọn sửa một trường spec được khai báo để quan sát drift. Nó tách rõ vai trò Argo CD đối chiếu cấu hình khỏi vòng Kubernetes duy trì tài nguyên con.
+This is why editing a declared spec field was chosen to observe drift. It cleanly separates Argo CD's configuration comparison role from Kubernetes's loop maintaining child resources.
 
-Không cần xóa Pod để hoàn thành bài học này; có thể phân tích tình huống bằng sơ đồ và trạng thái quan sát có sẵn.
+You do not need to delete a Pod to complete this lesson; you can analyze the scenario using the diagram and available observed states.
 
-## 13. Ghi lại bằng chứng và khép lại thử nghiệm
+## 13. Record Evidence and Close Out the Experiment
 
-Một bảng kết quả có thể dùng:
+A result table you can use:
 
-| Mốc | Git revision | Desired replica | Live replica | Sync | Health | Ghi chú |
+| Milestone | Git Revision | Desired Replicas | Live Replicas | Sync | Health | Notes |
 |---|---|---:|---:|---|---|---|
-| Baseline | Revision đã ghi | 1 | 1 | Synced | Theo thực tế | Không có thao tác khác |
-| Sau scale | Giữ nguyên | 1 | 2 | Chờ đánh giá/OutOfSync | Theo thực tế | Lệnh scale đã thành công |
-| Sau đối chiếu | Giữ nguyên | 1 | Theo thực tế | Theo thực tế | Theo thực tế | Diff đã đọc |
-| Sau hòa giải | Revision đã xác nhận | 1 | 1 | Synced nếu đã khớp | Đạt tiêu chí | Không còn thay đổi thử nghiệm |
+| Baseline | Recorded revision | 1 | 1 | Synced | Per actual | No other operations |
+| After scale | Unchanged | 1 | 2 | Pending evaluation/OutOfSync | Per actual | Scale command succeeded |
+| After comparison | Unchanged | 1 | Per actual | Per actual | Per actual | Diff read |
+| After reconciliation | Confirmed revision | 1 | 1 | Synced if matched | Meets criteria | No test changes remaining |
 
-Các ô là cấu trúc ghi nhận, không phải kết quả được tự giả định. Nếu self-heal quá nhanh để thấy một mốc, ghi đúng điều đó và bổ sung event/operation hoặc quan sát Deployment phù hợp.
+Cells are a recording structure, not assumed outcomes. If self-heal is too fast to catch a milestone, record that accurately and supplement with relevant events/operations or Deployment observations.
 
-### Điều kiện hoàn tất
+### Completion Criteria
 
-- Deployment đã về trạng thái được chọn.
-- Không còn diff chưa được giải thích từ bài thử.
-- Workload phục vụ bình thường.
-- Sync policy và nguồn quản lý Application đúng quyết định lâu dài.
-- Không có controller đang tranh quyền do thay đổi thực hành.
-- Không còn automation lặp scale hoặc terminal watch không cần thiết.
-- Bản ghi mô tả rõ ai đã thay đổi, thay ở đâu và cơ chế nào hòa giải.
+- Deployment has returned to the chosen state.
+- No unexplained diff remains from the experiment.
+- Workload is serving normally.
+- Sync policy and Application management source match the long-term decision.
+- No controller contention caused by practice changes.
+- No leftover scale-loop automation or unnecessary watch terminals.
+- Notes clearly state who changed what, where it was changed, and which mechanism reconciled it.
 
-Không cần xóa Application, namespace hoặc repository chỉ vì kết thúc bài drift.
+You do not need to delete the Application, namespace, or repository just because the drift exercise ended.
 
-## 14. Liên hệ với can thiệp vận hành thật
+## 14. Connection to Real Operational Interventions
 
-Trong sự cố, một sửa tay có thể cần thiết để giảm ảnh hưởng. Tuy nhiên, Argo CD không tự hiểu ý nghĩa “khẩn cấp” của một lệnh kubectl.
+During an incident, a manual edit may be necessary to mitigate impact. However, Argo CD does not automatically understand the "emergency" intent behind a `kubectl` command.
 
-Quy trình vận hành cần xác định:
+Operational procedures need to define:
 
-1. Ai có quyền can thiệp trực tiếp.
-2. Nguồn và controller nào quản lý trường sắp sửa.
-3. Chính sách nào có thể hoàn nguyên can thiệp.
-4. Ai chốt quyết định lâu dài.
-5. Cách đưa quyết định đó về Git hoặc nguồn có thẩm quyền.
-6. Ai khôi phục đối soát và xác nhận dịch vụ sau sự cố.
+1. Who is authorized to intervene directly.
+2. Which source and controller manage the field about to be edited.
+3. Which policy could revert the intervention.
+4. Who approves the long-term decision.
+5. How to feed that decision back into Git or the authoritative source.
+6. Who restores reconciliation and verifies the service post-incident.
 
-Bài thực hành hoàn tất khi bạn giải thích được vì sao live state đổi mà Git không đổi, tại sao hệ thống chỉ báo hoặc tự sửa trong từng chế độ và cách đưa môi trường về một trạng thái có chủ sở hữu rõ ràng.
+The lab is complete when you can explain why live state changed while Git did not, why the system only alerts in one mode and auto-remediates in another, and how to return the environment to a state with clear ownership.

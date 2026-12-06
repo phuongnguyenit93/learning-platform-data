@@ -1,25 +1,25 @@
-# Thiết lập RBAC, chính sách Pod và NetworkPolicy theo quyền tối thiểu
+# Configuring Least-Privilege RBAC, Pod Security, and NetworkPolicy
 
-**Mục tiêu của bài thực hành:** triển khai một ứng dụng HTTP nhỏ trong namespace thử nghiệm, cấp cho một ServiceAccount **chỉ quyền đọc đúng một ConfigMap**, yêu cầu Pod tuân thủ mức bảo mật `restricted` và chỉ cho phép Pod `frontend` kết nối tới Pod `backend` trên cổng `8080`. Sau đó, **kiểm tra cả thao tác được phép và thao tác bị từ chối**, quan sát bằng chứng ở Kubernetes API và kiểm tra ranh giới mạng thay vì chỉ nhìn trạng thái `Running`.
+**Lab objective:** deploy a small HTTP application in a test namespace, grant a ServiceAccount **read permission to only one specific ConfigMap**, enforce the `restricted` Pod Security standard, and allow only the `frontend` Pod to connect to the `backend` Pod on port `8080`. Afterward, **verify both allowed and denied actions**, inspect evidence in the Kubernetes API, and test network boundaries rather than merely checking `Running` status.
 
-Bài thuộc chương **Thực hành tổng hợp** của module `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES`. Module bao quát Pod, Deployment, Service, networking, lưu trữ, scheduling, RBAC và autoscaling theo mô hình trạng thái mong muốn và vận hành an toàn. Bài lab này kết nối ba lớp kiểm soát bổ sung cho nhau: **RBAC kiểm soát hành động trên Kubernetes API; Pod Security Admission kiểm soát đặc quyền Pod lúc admission; NetworkPolicy kiểm soát kết nối mạng giữa Pod**. Một lớp không thay thế hai lớp còn lại.
+This lab belongs to the **Hands-on Lab** chapter of module `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES`. The module covers Pods, Deployments, Services, networking, storage, scheduling, RBAC, and autoscaling under desired-state management and secure operations. This lab connects three complementary control layers: **RBAC governs actions on the Kubernetes API; Pod Security Admission governs Pod privileges at admission time; NetworkPolicy governs Pod-to-Pod network traffic**. None of the three replaces the other two.
 
-> **Phạm vi an toàn:** Chỉ thực hành trên cluster dùng cho lab, có quyền tạo namespace và tài nguyên trong namespace. Tất cả tên, image, port và endpoint là ví dụ; không áp vào namespace có ứng dụng thật. Các lệnh theo cú pháp Bash/POSIX shell và phải trỏ tới đúng Kubernetes context thử nghiệm. Không làm thay đổi repo/module khác khi thực hành bài đọc này.
+> **Safety Scope:** Practice only on a dedicated lab cluster where you have permission to create namespaces and namespaced resources. All names, images, ports, and endpoints are examples; never apply them to namespaces holding real workloads. Commands use Bash/POSIX shell syntax and must target the test Kubernetes context. Do not modify other repositories or modules while following this guide.
 
-## 1. Kết quả cần đạt và các phép thử
+## 1. Target Outcomes and Verification Tests
 
-Sau lab, người học phải chứng minh được:
+After the lab, you must be able to demonstrate:
 
-| Kiểm soát | Đối tượng | Hành vi **cho phép** | Hành vi **từ chối** |
+| Control | Subject | **Allowed** behavior | **Denied** behavior |
 | --- | --- | --- | --- |
-| **RBAC** | ServiceAccount `frontend-sa` | `get` ConfigMap `lab-public-settings` trong `sec-lab` | `get` Secret, sửa Deployment hoặc đọc ConfigMap khác |
-| **Pod Security Admission** | Namespace `sec-lab` gắn `enforce=restricted` | Pod không root, không leo thang đặc quyền, drop capabilities, dùng `RuntimeDefault` seccomp | Pod đặc quyền (`privileged`) hoặc thiếu các security context bắt buộc |
-| **NetworkPolicy ingress** | Pod `backend` | Nhận traffic TCP `8080` từ Pod `role=frontend` | Nhận traffic từ Pod `role=outsider` |
-| **NetworkPolicy egress** | Pod `frontend` | Gửi tới Pod `backend` cổng `8080`; DNS được mở riêng nếu môi trường hỗ trợ | Kết nối tuỳ ý tới Pod khác/đích khác không nằm trong policy |
+| **RBAC** | ServiceAccount `frontend-sa` | `get` ConfigMap `lab-public-settings` in `sec-lab` | `get` Secrets, update Deployments, or read other ConfigMaps |
+| **Pod Security Admission** | Namespace `sec-lab` labeled `enforce=restricted` | Non-root Pods, no privilege escalation, dropped capabilities, `RuntimeDefault` seccomp | `privileged` Pods or Pods missing required security context fields |
+| **NetworkPolicy ingress** | Pod `backend` | Receive TCP `8080` from Pods with `role=frontend` | Receive traffic from Pods with `role=outsider` |
+| **NetworkPolicy egress** | Pod `frontend` | Send to `backend` Pods on port `8080`; DNS allowed separately if supported by environment | Arbitrary connections to other Pods/destinations outside the policy |
 
-Các kết quả âm tính là **một phần của nghiệm thu**: nếu `outsider` truy cập `backend` được thì bài chưa đạt, dù frontend và backend đều trả HTTP thành công. Tương tự, nếu impersonate `frontend-sa` mà `get secrets` trả `yes`, phải điều tra các RoleBinding/ClusterRoleBinding ngoài tài nguyên vừa tạo.
+Negative tests are **part of acceptance**: if `outsider` can reach `backend`, the lab fails even if both frontend and backend return HTTP responses. Likewise, if impersonating `frontend-sa` returns `yes` for `get secrets`, investigate pre-existing RoleBindings/ClusterRoleBindings beyond the resources you created.
 
-### Sơ đồ mạng mục tiêu
+### Target Network Diagram
 
 ```mermaid
 flowchart LR
@@ -28,24 +28,24 @@ flowchart LR
     O[outsider Pod\nrole=outsider]
     S[Service backend:8080]
     B[backend Pod\napp=backend]
-    F -->|Cho phép TCP 8080| S
+    F -->|Allow TCP 8080| S
     S --> B
-    O -.->|Bị chặn TCP 8080| B
-    F -->|Cho phép DNS 53 nếu đúng DNS Pod| D[CoreDNS]
+    O -.->|Blocked TCP 8080| B
+    F -->|Allow DNS 53 if matching DNS Pods| D[CoreDNS]
   end
-  R[ServiceAccount frontend-sa] -.RBAC: chỉ get 1 ConfigMap.-> A[Kubernetes API]
+  R[ServiceAccount frontend-sa] -.RBAC: only get 1 ConfigMap.-> A[Kubernetes API]
 ```
 
-Đường `frontend → Service backend → backend Pod` cần **cả egress từ frontend và ingress vào backend** được cho phép. NetworkPolicy là cơ chế allow-list cộng gộp: nhiều policy cùng chọn một Pod sẽ **cộng quyền được phép**, không có thứ tự ưu tiên kiểu firewall deny-overrides. Nếu có policy khác từ trước cho phép rộng hơn, bài lab không thể chứng minh deny như thiết kế.
+The path `frontend → Service backend → backend Pod` requires **both egress from frontend and ingress into backend** to be allowed. NetworkPolicy uses an additive allow-list model: multiple policies selecting the same Pod **union their allowed traffic**, with no deny-overrides priority order like traditional firewalls. If an existing policy in the namespace already grants broader access, this lab cannot demonstrate denial as designed.
 
-## 2. Chuẩn bị và kiểm tra điều kiện tiên quyết
+## 2. Preparation and Prerequisite Checks
 
-Cần một cluster thử hỗ trợ `networking.k8s.io/v1` NetworkPolicy, đã cài **CNI thực thi NetworkPolicy**, và API server có **Pod Security Admission** được bật. Kubernetes `PodSecurityPolicy` (PSP) **đã bị loại bỏ từ Kubernetes v1.25**; bài này sử dụng **Pod Security Standards/Pod Security Admission**, không hướng dẫn tạo PSP cũ. Nếu cluster có thêm Kyverno/Gatekeeper/policy khác, hành vi admission có thể nghiêm ngặt hơn ví dụ.
+You need a test cluster supporting `networking.k8s.io/v1` NetworkPolicy, running a **CNI that enforces NetworkPolicy**, and an API server with **Pod Security Admission** enabled. Kubernetes `PodSecurityPolicy` (PSP) **was removed in Kubernetes v1.25**; this lab uses **Pod Security Standards / Pod Security Admission** and does not use legacy PSP. If the cluster runs additional engines such as Kyverno or Gatekeeper, admission behavior may be even stricter than shown.
 
-Các công cụ cần có: `kubectl` đã xác thực, quyền tạo namespace hoặc namespace thử được admin chuẩn bị, quyền tạo Deployment/Service/Role/RoleBinding/NetworkPolicy, quyền `get/describe` resource, quyền `pods/exec` để chạy phép thử. Người vận hành cũng cần quyền **impersonate** ServiceAccount nếu muốn dùng `kubectl auth can-i --as=...`; nếu không có, cần người quản trị được phép thực hiện bước đó.
+Required tools and permissions: authenticated `kubectl`, permission to create namespaces or an admin-prepared test namespace, permissions to create Deployments/Services/Roles/RoleBindings/NetworkPolicies, `get/describe` permissions, and `pods/exec` to run tests. The operator also needs **impersonate** permission on ServiceAccounts to run `kubectl auth can-i --as=...`; otherwise, have an authorized administrator run that check.
 
 ```bash
-# Thay tên context bằng context CỤM THỬ thực sự của bạn.
+# Replace with your actual TEST CLUSTER context.
 CTX=lab-cluster
 NS=sec-lab
 
@@ -54,29 +54,29 @@ kubectl --context "$CTX" cluster-info
 kubectl --context "$CTX" version
 kubectl --context "$CTX" get nodes -o wide
 
-# Quan sát quyền người vận hành trước khi tạo tài nguyên.
+# Check operator permissions before creating resources.
 kubectl --context "$CTX" auth can-i create namespaces
 kubectl --context "$CTX" auth can-i create networkpolicies -n "$NS"
 ```
 
-Phép `can-i` thứ hai có thể cần namespace đã tồn tại để kiểm tra đúng chính sách của cluster; nếu chưa tồn tại, kiểm tra lại **sau khi tạo namespace**. `kubectl` context là tên cục bộ có thể đặt tùy ý, nên ngoài in tên, hãy kiểm tra endpoint, tài khoản cloud/project/cluster ID bằng kênh quản trị. **Không** dùng `kubectl config use-context` toàn cục nếu có thể chỉ định `--context` cho từng lệnh.
+The second `can-i` check may require the namespace to exist first to evaluate cluster policy accurately; if it does not exist yet, re-check **after creating the namespace**. A `kubectl` context is an arbitrary local label, so beyond printing its name, verify the API endpoint, cloud account/project, or cluster ID via administrative channels. **Avoid** setting global `kubectl config use-context` when you can pass `--context` per command.
 
-### Kiểm tra môi trường trước lab
+### Pre-Lab Environment Checklist
 
-| Câu hỏi | Lý do |
+| Question | Reason |
 | --- | --- |
-| Namespace `sec-lab` đã tồn tại chưa? | Không đè hoặc xóa namespace không do lab tạo; nếu đã tồn tại, chọn tên mới và thay đồng bộ YAML/lệnh |
-| CNI có thực thi NetworkPolicy không? | API server vẫn nhận object NetworkPolicy ngay cả khi dataplane **không thực thi**; phép thử deny sẽ phát hiện vấn đề |
-| Cluster có Pod Security Admission không? | Chỉ gắn label mà admission plugin bị tắt thì Pod trái chuẩn có thể được chấp nhận |
-| Cluster có image registry cho `busybox:1.36.1` không? | Nếu bị chặn kéo image thì Pod `ImagePullBackOff`, không được quy lỗi cho RBAC/NetworkPolicy |
-| DNS của cluster ở đâu? | Label CoreDNS/NodeLocal DNSCache có thể khác; policy DNS trong bài cần điều chỉnh theo thực tế |
-| Có policy hệ thống hay service mesh bổ sung không? | Istio/Cilium policy, firewall, mTLS hoặc admission policy có thể thay đổi kết quả test |
+| Does namespace `sec-lab` already exist? | Do not overwrite or delete namespaces you did not create; if it exists, pick a new name and update YAML/commands consistently |
+| Does the CNI enforce NetworkPolicy? | The API server still accepts NetworkPolicy objects even when the data plane **does not enforce them**; deny tests reveal this |
+| Does the cluster enable Pod Security Admission? | Adding labels without the admission plugin enabled lets non-compliant Pods pass |
+| Can the cluster pull `busybox:1.36.1`? | Blocked registry pulls cause `ImagePullBackOff`, which must not be blamed on RBAC/NetworkPolicy |
+| Where is cluster DNS located? | CoreDNS/NodeLocal DNSCache labels may differ; adjust the lab's DNS policy to match |
+| Are extra system policies or a service mesh active? | Istio/Cilium policies, firewalls, mTLS, or admission policies can alter test results |
 
-Chọn một **namespace mới hoàn toàn** cho lab. Nếu namespace đã có NetworkPolicy khác, một policy trong bài không thể thu hồi quyền được policy khác cấp: hãy chuyển sang namespace thử sạch thay vì xóa policy của người khác.
+Choose a **completely fresh namespace** for the lab. If a namespace already holds other NetworkPolicies, policies added in this lab cannot revoke permissions granted by existing ones: move to a clean test namespace rather than deleting someone else's policies.
 
-## 3. Tạo namespace với Pod Security Admission `restricted`
+## 3. Creating a Namespace with `restricted` Pod Security Admission
 
-Lưu YAML sau thành `00-namespace.yaml` trên máy thực hành:
+Save the following YAML as `00-namespace.yaml` on your lab machine:
 
 ```yaml
 apiVersion: v1
@@ -93,20 +93,20 @@ metadata:
 
 ```bash
 kubectl --context "$CTX" get namespace "$NS"
-# Nếu trả NotFound và đã xác minh đây là cluster thử, mới tạo namespace.
+# Only create the namespace if NotFound is returned and you confirmed this is a test cluster.
 kubectl --context "$CTX" apply -f 00-namespace.yaml
 kubectl --context "$CTX" get namespace "$NS" --show-labels
 ```
 
-`enforce` **từ chối** tạo/cập nhật Pod không đạt tiêu chuẩn được cấu hình, `warn` trả cảnh báo cho yêu cầu vi phạm và `audit` gắn annotation vào audit event khi phù hợp. `restricted` là một trong các mức của Pod Security Standards; `privileged` và `baseline` ít hạn chế hơn. Giá trị `latest` theo phiên bản server khiến tập kiểm tra có thể thay đổi khi cluster upgrade. Trong production, nên **pin phiên bản policy** sau khi kiểm thử bản Kubernetes đích, thay vì để `latest` thay đổi không được kiểm soát.
+`enforce` **rejects** Pod creations/updates violating the configured standard, `warn` emits warnings for violating requests, and `audit` attaches annotations to audit events where enabled. `restricted` is one level of Pod Security Standards; `privileged` and `baseline` are less restrictive. Setting `latest` tracks the server's version, meaning checks can change across cluster upgrades. In production, **pin the policy version** after testing against the target Kubernetes release rather than letting `latest` shift uncontrollably.
 
-Pod Security Admission **không tự thêm `securityContext`** để sửa Pod; nó chỉ kiểm tra. Cũng không có nghĩa là mọi cấu hình an toàn được bảo đảm: `restricted` không thay RBAC, NetworkPolicy, policy registry, image signature, secret management hoặc kiểm soát kết nối ra ngoài.
+Pod Security Admission **does not automatically mutate `securityContext`** to fix Pods; it only validates. Nor does it guarantee comprehensive security: `restricted` does not replace RBAC, NetworkPolicy, registry controls, image signing, secret management, or egress filtering.
 
-## 4. Tạo ServiceAccount và RBAC chỉ đọc đúng một ConfigMap
+## 4. Creating ServiceAccounts and RBAC to Read Only One ConfigMap
 
-Ta tách danh tính ứng dụng khỏi danh tính quản trị. `frontend-sa` chỉ có quyền đọc một ConfigMap không nhạy cảm; `backend-sa` không được RoleBinding riêng và các Pod mẫu **không mount API token**, vì tiến trình HTTP ở lab không cần gọi Kubernetes API. Vai trò RBAC vẫn được định nghĩa để có thể **kiểm tra quyền hiệu dụng bằng impersonation**.
+We separate application identities from administrative identities. `frontend-sa` receives permission to read only one non-sensitive ConfigMap; `backend-sa` gets no dedicated RoleBinding, and sample Pods **do not mount API tokens** since the lab HTTP process does not call the Kubernetes API. The RBAC Role is still defined so **effective permissions can be tested via impersonation**.
 
-Lưu YAML sau thành `10-identity-rbac.yaml`:
+Save the following YAML as `10-identity-rbac.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -164,38 +164,38 @@ kubectl --context "$CTX" -n "$NS" describe role public-config-reader
 kubectl --context "$CTX" -n "$NS" describe rolebinding frontend-public-config
 ```
 
-**Vì sao chỉ `get`?** Một service chỉ cần đọc chính xác `lab-public-settings` không cần `list/watch` mọi ConfigMap trong namespace, càng không cần quyền truy cập `secrets`, `pods/exec`, `deployments` hoặc `cluster-admin`. `resourceNames` giới hạn tên object cho động từ như `get`; các thao tác `list/watch` có những yêu cầu về field selector nếu muốn áp `resourceNames` và không được cấp trong ví dụ này.
+**Why only `get`?** A service needing only `lab-public-settings` does not need `list/watch` across all ConfigMaps in the namespace, let alone access to `secrets`, `pods/exec`, `deployments`, or `cluster-admin`. `resourceNames` constrains object names for verbs like `get`; `list/watch` operations have field-selector requirements to support `resourceNames` and are not granted here.
 
-**Quyền RBAC có tính cộng gộp**, không có rule `deny` để vô hiệu một ClusterRoleBinding đang cấp quyền rộng cho cùng ServiceAccount. Nếu phép thử về sau cho thấy `frontend-sa` đọc được Secret, cần kiểm tra binding khác đang áp dụng; việc sửa Role ở ví dụ này **không tự thu hồi** các binding đó.
+**RBAC permissions are additive**, with no `deny` rule to override a broader ClusterRoleBinding targeting the same ServiceAccount. If later tests show `frontend-sa` can read Secrets, check other bindings in scope; editing this Role **will not revoke** those other bindings.
 
-### Kiểm tra quyền được phép và bị từ chối
+### Testing Allowed and Denied Permissions
 
 ```bash
-# Các lệnh --as cần người dùng có quyền impersonate.
+# --as commands require the caller to have impersonate permissions.
 SA="system:serviceaccount:sec-lab:frontend-sa"
 
-# Kỳ vọng yes: đọc đúng ConfigMap đã đặt tên.
+# Expected yes: read the named ConfigMap.
 kubectl --context "$CTX" auth can-i get configmap/lab-public-settings \
   -n "$NS" --as="$SA"
 
-# Kỳ vọng no: ConfigMap khác cùng namespace.
+# Expected no: another ConfigMap in the same namespace.
 kubectl --context "$CTX" auth can-i get configmap/other-settings \
   -n "$NS" --as="$SA"
 
-# Kỳ vọng no: không có quyền đọc Secret hoặc sửa Deployment.
+# Expected no: no permission to read Secrets or update Deployments.
 kubectl --context "$CTX" auth can-i get secrets \
   -n "$NS" --as="$SA"
 kubectl --context "$CTX" auth can-i update deployments.apps \
   -n "$NS" --as="$SA"
 ```
 
-`kubectl auth can-i` hỏi authorizer về quyền **được phép theo danh tính impersonated**, không phải kiểm thử ứng dụng đã đăng nhập được bằng token thật. Nếu người vận hành thiếu quyền `impersonate` sẽ nhận `Forbidden`; **đừng nhầm lỗi impersonation của người thử thành bằng chứng `no` của ServiceAccount**. Tránh tạo bearer token ra stdout/log chỉ để chứng minh RoleBinding. Nếu một workload thực sự phải gọi API, hãy sử dụng cơ chế projected ServiceAccount token ngắn hạn và RBAC tối thiểu, với audience/expiration phù hợp.
+`kubectl auth can-i` queries the authorizer for **permissions granted to the impersonated identity**, not whether an app successfully authenticates with a real token. If the operator lacks `impersonate` permission, it returns `Forbidden`; **do not mistake the tester's impersonation error for a `no` answer on the ServiceAccount**. Avoid dumping bearer tokens to stdout/logs merely to prove a RoleBinding works. When a workload genuinely needs API access, use short-lived projected ServiceAccount tokens with minimal RBAC and appropriate audience/expiration settings.
 
-## 5. Triển khai ba Pod tuân thủ Pod Security `restricted`
+## 5. Deploying Three Pods Compliant with `restricted` Pod Security
 
-Ta cần một HTTP server làm backend, một client được phép và một client không được phép. Để nhìn được mạng rõ ràng, dùng `busybox:1.36.1` cho lab vì có `httpd`, `sh`, `wget`. Nếu tổ chức dùng private registry, đổi thành image tin cậy đã được kiểm định, đồng thời kiểm tra công cụ trong image hỗ trợ các lệnh ví dụ.
+We need one backend HTTP server, one allowed client, and one disallowed client. For clear network visibility, use `busybox:1.36.1` in the lab because it provides `httpd`, `sh`, and `wget`. If your organization mandates a private registry, switch to a vetted internal image and confirm the tools inside support the example commands.
 
-Lưu YAML sau thành `20-workloads.yaml`:
+Save the following YAML as `20-workloads.yaml`:
 
 ```yaml
 apiVersion: apps/v1
@@ -348,7 +348,7 @@ spec:
           drop: ["ALL"]
 ```
 
-**Giải thích thiết kế:** container đều chạy UID khác `0`, `runAsNonRoot: true`, seccomp `RuntimeDefault`, `allowPrivilegeEscalation: false` và `drop: ["ALL"]`; cổng HTTP `8080` không yêu cầu bind cổng đặc quyền. `readOnlyRootFilesystem` là một biện pháp bổ sung, **không phải điều kiện bắt buộc của mọi mức `restricted`**. `emptyDir` giúp server ghi file mẫu mà không ghi vào root filesystem; `fsGroup` hỗ trợ quyền ghi vào volume với nhóm được chỉ định. Trong cluster có chính sách tổ chức khác, cần đối chiếu yêu cầu volume ownership và image.
+**Design notes:** containers run with non-`0` UIDs, `runAsNonRoot: true`, seccomp `RuntimeDefault`, `allowPrivilegeEscalation: false`, and `drop: ["ALL"]`; HTTP port `8080` requires no privileged port binding. `readOnlyRootFilesystem` is an extra hardening measure, **not strictly required by every `restricted` profile check**. `emptyDir` lets the server write its sample file without writing to the root filesystem; `fsGroup` helps ensure write access on the volume for the specified group. On clusters with custom organizational policies, check volume ownership and image requirements.
 
 ```bash
 kubectl --context "$CTX" apply --dry-run=server -f 20-workloads.yaml
@@ -361,27 +361,27 @@ kubectl --context "$CTX" -n "$NS" get pods -o wide --show-labels
 kubectl --context "$CTX" -n "$NS" get svc,endpointslice
 ```
 
-Nếu Pod bị `ImagePullBackOff`, kiểm tra kết nối registry/đúng image, **chưa** chẩn đoán NetworkPolicy. Nếu backend `CrashLoopBackOff`, đọc logs, quyền ghi `/site` và lệnh `httpd`. Nếu Pod bị từ chối ngay khi tạo, xem cảnh báo Pod Security Admission và security context. Phải đưa cả ba Pod vào trạng thái Ready trước khi đo kết nối mạng.
+If Pods hit `ImagePullBackOff`, check registry connectivity/image name rather than blaming NetworkPolicy. If `backend` hits `CrashLoopBackOff`, inspect logs, `/site` write permissions, and the `httpd` command. If Pods are rejected upon creation, inspect Pod Security Admission warnings and security context fields. Bring all three Pods to Ready before measuring network connectivity.
 
-### Đo baseline trước khi áp NetworkPolicy
+### Measuring Baseline Before Applying NetworkPolicy
 
 ```bash
-# Từ frontend: dự kiến trả "sec-lab backend OK".
+# From frontend: expected to return "sec-lab backend OK".
 kubectl --context "$CTX" -n "$NS" exec deploy/frontend -- \
   wget -qO- -T 3 http://backend:8080
 
-# Từ outsider: cũng có thể kết nối khi namespace chưa có policy chặn.
+# From outsider: also succeeds before blocking policies exist in the namespace.
 kubectl --context "$CTX" -n "$NS" exec outsider -- \
   wget -qO- -T 3 http://backend:8080
 ```
 
-Baseline giúp tách lỗi cấu hình ứng dụng/Service/DNS khỏi lỗi do policy được thêm sau đó. Nếu đã không kết nối được **trước** NetworkPolicy, kiểm tra Service selector/EndpointSlice, CoreDNS, kube-proxy hoặc dataplane tương đương, listener `8080`, security policy khác và trạng thái node; không vội coi default-deny là nguyên nhân.
+A baseline separates app/Service/DNS misconfigurations from effects introduced by policies added later. If connectivity already fails **before** NetworkPolicy, inspect Service selector/EndpointSlice, CoreDNS, kube-proxy or equivalent dataplane, listener `8080`, other security policies, and node health—do not blame default-deny prematurely.
 
-## 6. Thiết lập NetworkPolicy mặc định từ chối toàn bộ
+## 6. Configuring Default-Deny NetworkPolicy
 
-NetworkPolicy chỉ có tác dụng với Pod được chọn và các hướng được khai báo trong `policyTypes`. Ta dùng `podSelector: {}` để chọn **mọi Pod trong namespace `sec-lab`**, sau đó chỉ bật các luồng cần thiết bằng policy riêng.
+NetworkPolicy applies only to selected Pods and directions listed in `policyTypes`. We use `podSelector: {}` to select **all Pods in namespace `sec-lab`**, and then explicitly enable only required flows via separate policies.
 
-Lưu thành `30-default-deny.yaml`:
+Save as `30-default-deny.yaml`:
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -400,23 +400,23 @@ spec:
 kubectl --context "$CTX" apply -f 30-default-deny.yaml
 kubectl --context "$CTX" -n "$NS" get networkpolicy
 
-# Sau policy, cả hai lệnh dự kiến KHÔNG kết nối được.
-# Lệnh wget có thể exit khác 0 do timeout hoặc DNS không phân giải được.
+# After the policy, both commands are expected to FAIL to connect.
+# wget may exit non-zero due to timeout or DNS resolution failure.
 kubectl --context "$CTX" -n "$NS" exec deploy/frontend -- \
   wget -qO- -T 3 http://backend:8080
 kubectl --context "$CTX" -n "$NS" exec outsider -- \
   wget -qO- -T 3 http://backend:8080
 ```
 
-**Lưu ý quan trọng:** default-deny egress thường chặn cả DNS, nên lỗi `bad address` hoặc timeout DNS không đủ để chứng minh TCP tới backend đã bị chặn. Lúc này có thể lấy **Pod IP của backend** bằng `kubectl get pods -o wide` rồi test trực tiếp `http://<backend-pod-ip>:8080` từ frontend/outsider trong lab; nếu traffic IP vẫn thông, cần kiểm tra CNI có thực thi NetworkPolicy hay không.
+**Important note:** default-deny egress typically blocks DNS as well, so a `bad address` error or DNS timeout alone does not prove TCP to the backend is blocked. At this stage, grab the **backend Pod IP** via `kubectl get pods -o wide` and test `http://<backend-pod-ip>:8080` directly from `frontend`/`outsider` in the lab; if IP traffic still succeeds, check whether the CNI actually enforces NetworkPolicy.
 
-NetworkPolicy không phải một firewall cho mọi loại traffic: tùy CNI và cấu hình, traffic từ node tới Pod, `hostNetwork`, NodeLocal DNSCache hoặc một số đường dataplane có đặc điểm riêng. Không kết luận mọi địa chỉ trong cluster đều bị chặn chỉ vì đã tạo `default-deny-all`.
+NetworkPolicy is not a blanket firewall for all traffic types: depending on the CNI and setup, node-to-Pod traffic, `hostNetwork`, NodeLocal DNSCache, or specific dataplane paths behave differently. Do not assume every address in the cluster is blocked merely because `default-deny-all` was created.
 
-## 7. Mở đúng luồng frontend → backend và DNS
+## 7. Opening Only the `frontend → backend` and DNS Paths
 
-Ta tách ba policy để dễ review: một policy cho **backend ingress**, một policy cho **frontend egress tới backend**, và một policy **DNS egress** cho frontend.
+We split the allow rules into three policies for clarity during review: one for **backend ingress**, one for **frontend egress to backend**, and one for **frontend DNS egress**.
 
-Lưu thành `40-allow-minimum.yaml`:
+Save as `40-allow-minimum.yaml`:
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -485,41 +485,41 @@ spec:
           port: 53
 ```
 
-Đây là **allow-list namespace-local**: `podSelector` đơn lẻ trong `from`/`to` chỉ chọn Pod trong **cùng namespace** với NetworkPolicy. Khi cần chọn Pod khác namespace, dùng `namespaceSelector` và `podSelector` đúng cách. Trong mục DNS, **hai selector nằm trong cùng một phần tử** `to` nên mang nghĩa `namespace=kube-system` **và** `pod label k8s-app=kube-dns`; nếu tách thành hai phần tử riêng sẽ tạo quan hệ **hoặc**, mở rộng phạm vi không mong muốn.
+This is a **namespace-local allow-list**: a standalone `podSelector` inside `from`/`to` selects Pods only within the **same namespace** as the NetworkPolicy. To select Pods in another namespace, pair `namespaceSelector` and `podSelector` properly. In the DNS policy, **both selectors are inside a single `to` list item**, meaning `namespace=kube-system` **AND** `pod label k8s-app=kube-dns`; splitting them into two separate list items creates an **OR** relationship, unintentionally widening scope.
 
-**Điều chỉnh DNS theo cluster:** `k8s-app: kube-dns` là nhãn thường gặp cho CoreDNS nhưng không phải chuẩn đảm bảo cho mọi cluster. Trước khi áp hoặc khi DNS test lỗi, kiểm tra cấu hình CoreDNS/NodeLocal DNSCache bằng quyền phù hợp; NodeLocal DNSCache có thể dùng IP link-local và không khớp policy mẫu. Không sửa policy thành egress `0.0.0.0/0` chỉ để DNS hoạt động. Test qua Pod IP trước để cô lập vấn đề DNS khỏi vấn đề ingress/egress tới backend.
+**Adjusting DNS for your cluster:** `k8s-app: kube-dns` is a common label for CoreDNS, though not guaranteed across all clusters. Before applying or if DNS tests fail, inspect CoreDNS/NodeLocal DNSCache setup with appropriate permissions; NodeLocal DNSCache may use link-local IPs that do not match this sample policy. Do not open egress to `0.0.0.0/0` just to make DNS work. Test via Pod IP first to isolate DNS issues from backend ingress/egress rules.
 
 ```bash
 kubectl --context "$CTX" -n kube-system get pods --show-labels
 kubectl --context "$CTX" apply -f 40-allow-minimum.yaml
 kubectl --context "$CTX" -n "$NS" get networkpolicy
 
-# Kỳ vọng thành công: frontend gửi HTTP tới backend:8080.
+# Expected success: frontend reaches backend:8080 over HTTP.
 kubectl --context "$CTX" -n "$NS" exec deploy/frontend -- \
   wget -qO- -T 3 http://backend:8080
 
-# Kỳ vọng thất bại: outsider không thuộc role=frontend.
+# Expected failure: outsider does not match role=frontend.
 kubectl --context "$CTX" -n "$NS" exec outsider -- \
   wget -qO- -T 3 http://backend:8080
 ```
 
-Nếu frontend thành công và outsider thất bại, cả mô hình ingress/egress hợp lý cho **luồng cụ thể** đã được kiểm chứng. Tuy nhiên, không thể suy rằng mọi egress ngoài policy đều bị chặn trên mọi dataplane chỉ từ một phép thử. Nên thêm test tới một Pod đích khác trong namespace hoặc endpoint thử được kiểm soát để kiểm tra ý định deny, và kiểm tra logs/flow records của CNI nếu có.
+If `frontend` succeeds and `outsider` fails, the ingress/egress model is verified for that **specific path**. However, you cannot conclude all non-whitelisted egress is blocked across every dataplane from a single check. Add tests targeting another Pod in the namespace or a controlled test endpoint to verify denial intent, and inspect CNI logs/flow records if available.
 
-### Phân biệt ba trường hợp lỗi
+### Distinguishing Three Failure Cases
 
-| Phép thử | Kết quả | Điều cần phân tích |
+| Test | Outcome | What to analyze |
 | --- | --- | --- |
-| `wget http://backend:8080` từ frontend báo `bad address` | DNS thất bại | Kiểm tra DNS egress policy, nhãn/namespace CoreDNS, NodeLocal DNSCache; thử Pod IP |
-| Gọi trực tiếp `backend PodIP:8080` từ frontend timeout | Khả năng ingress/egress hoặc dataplane | Kiểm tra nhãn Pod, `policyTypes`, port, listener, CNI implementation |
-| Frontend thành công nhưng outsider cũng thành công | Allow quá rộng hoặc CNI không enforce | Kiểm tra policy khác, label `outsider`, namespace thực và plugin mạng |
+| `wget http://backend:8080` from frontend reports `bad address` | DNS failure | Check DNS egress policy, CoreDNS labels/namespace, NodeLocal DNSCache; test Pod IP |
+| Direct `backend PodIP:8080` from frontend times out | Likely ingress/egress or dataplane | Check Pod labels, `policyTypes`, ports, listener, CNI implementation |
+| Frontend succeeds but outsider also succeeds | Overly broad allow or CNI not enforcing | Check other policies, `outsider` labels, actual namespace, network plugin |
 
-### Vì sao ingress và egress phải được phép đồng thời?
+### Why Must Both Ingress and Egress Be Allowed Simultaneously?
 
-Nếu backend bị cô lập ingress, chỉ mở **egress của frontend** sẽ chưa đủ. Nếu frontend bị cô lập egress, chỉ mở **ingress vào backend** cũng chưa đủ. Phản hồi của kết nối đã được cho phép thường được cơ chế mạng theo dõi trạng thái kết nối cho phép trở lại; không cần thêm một policy mở mọi chiều phản hồi. Hành vi cụ thể phải được xác nhận trên CNI đang sử dụng.
+If `backend` restricts ingress, opening only **frontend egress** is insufficient. If `frontend` restricts egress, opening only **backend ingress** is likewise insufficient. Return traffic for an allowed connection is normally permitted by connection-tracking (stateful) networking without needing a separate reverse rule. Exact behavior should be confirmed on your cluster's CNI.
 
-## 8. Kiểm thử Pod Security Admission: chặn Pod đặc quyền
+## 8. Testing Pod Security Admission: Blocking a Privileged Pod
 
-Ta tạo một **manifest không an toàn nhưng chỉ dùng server-side dry-run**, không triển khai Pod đặc quyền thật. Lưu thành `50-rejected-pod.yaml`:
+We create an **unsafe manifest used strictly with server-side dry-run**, without deploying an actual privileged Pod. Save as `50-rejected-pod.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -538,22 +538,22 @@ spec:
 ```
 
 ```bash
-# Không tạo Pod thật: chỉ gửi yêu cầu dry-run tới API server.
+# Does not create a real Pod: sends a dry-run request to the API server only.
 kubectl --context "$CTX" apply --dry-run=server -f 50-rejected-pod.yaml
 
-# Kỳ vọng Pod không tồn tại sau phép thử.
+# Expect the Pod does not exist afterward.
 kubectl --context "$CTX" -n "$NS" get pod must-be-rejected
 ```
 
-**Kết quả kỳ vọng:** API server **từ chối** yêu cầu đầu với lỗi liên quan Pod Security `restricted`: `privileged=true`, `allowPrivilegeEscalation`, khả năng chạy root, seccomp/capabilities và các trường không đạt yêu cầu. Không cần khớp chính xác câu chữ lỗi vì nó phụ thuộc phiên bản server. Nếu dry-run **được chấp nhận**, đừng áp thật; cần điều tra label namespace, PodSecurity admission plugin, các ngoại lệ admission và quyền/phiên bản cluster. `--dry-run=client` **không** thực hiện cùng phép kiểm tra admission server như lệnh trên.
+**Expected result:** the API server **rejects** the first command with errors tied to Pod Security `restricted`: `privileged=true`, `allowPrivilegeEscalation`, running as root, seccomp/capabilities, and non-compliant fields. Exact wording varies by server version. If the dry-run **is accepted**, do not apply for real; investigate namespace labels, the PodSecurity admission plugin, admission exemptions, and cluster permissions/version. `--dry-run=client` **does not** run the same server-side admission checks as the command above.
 
-### Pod Security khác RBAC như thế nào?
+### How Does Pod Security Differ from RBAC?
 
-RBAC xác định **ai được gửi thao tác** như `create pods` qua Kubernetes API. Pod Security Admission kiểm tra **Pod được tạo có thỏa quy chuẩn bảo mật không**, dù người tạo có quyền create Pod. Nếu user có quyền tạo Pod nhưng Pod `privileged` bị `restricted` từ chối, hai cơ chế đang phối hợp như thiết kế. Tương tự, Pod `restricted` vẫn có thể bị RBAC từ chối khi một danh tính không có quyền `create pods`; tuân thủ Pod Security không tự cấp quyền Kubernetes API.
+RBAC determines **who can send an API action** such as `create pods` to the Kubernetes API. Pod Security Admission checks **whether the Pod being created meets security standards**, even when the caller is authorized to create Pods. If a user has permission to create Pods yet a `privileged` Pod is rejected by `restricted`, both mechanisms are working together as designed. Conversely, a `restricted`-compliant Pod will still be rejected by RBAC if the identity lacks `create pods` permission; passing Pod Security does not grant Kubernetes API authorization.
 
-## 9. Kiểm tra trạng thái thực tế và ghi bằng chứng
+## 9. Verifying Actual State and Recording Evidence
 
-Một bài lab đạt không chỉ có YAML đúng; cần đọc trạng thái runtime và phân loại **lỗi do RBAC**, **lỗi admission** hay **lỗi networking**. Thu thập các lệnh quan sát sau:
+A passing lab requires more than valid YAML; you must read runtime state and distinguish **RBAC errors**, **admission errors**, and **networking errors**. Collect the following read-only observations:
 
 ```bash
 kubectl --context "$CTX" -n "$NS" get sa,role,rolebinding
@@ -565,134 +565,134 @@ kubectl --context "$CTX" -n "$NS" describe networkpolicy allow-backend-from-fron
 kubectl --context "$CTX" -n "$NS" get events --sort-by=.lastTimestamp
 ```
 
-Với CNI hỗ trợ flow logs/policy tracing, có thể kiểm tra kết nối nào được allow/drop; tên metric, log và công cụ **phụ thuộc provider/CNI** (Calico, Cilium, Antrea và các giải pháp khác). Không có một lệnh `kubectl` chuẩn phổ quát cho mọi flow log. Pod Security Admission có thể ghi audit annotation cho vi phạm tùy cấu hình audit; nếu không truy cập audit log, vẫn có thể dùng lỗi từ `dry-run=server` làm bằng chứng admission.
+With CNIs supporting flow logs/policy tracing, you can inspect which connections were allowed or dropped; metric names, logs, and tools **depend on the provider/CNI** (Calico, Cilium, Antrea, etc.). No single universal `kubectl` command prints all flow logs. Pod Security Admission may write audit annotations for violations depending on audit configuration; without audit log access, errors from `dry-run=server` serve as admission evidence.
 
-### Bảng nghiệm thu để điền
+### Acceptance Table to Fill In
 
-| ID | Phép thử | Kỳ vọng | Bằng chứng cần ghi | Trạng thái |
+| ID | Test | Expected | Evidence to record | Status |
 | --- | --- | --- | --- | --- |
-| T01 | `get configmap/lab-public-settings` với `frontend-sa` | `yes` | `kubectl auth can-i` hoặc kiểm tra tương đương được ủy quyền | Chưa chạy |
-| T02 | `get secrets` với `frontend-sa` | `no` | Kết quả authorization; kiểm tra binding khác nếu không đúng | Chưa chạy |
-| T03 | `update deployments.apps` với `frontend-sa` | `no` | Kết quả authorization | Chưa chạy |
-| T04 | Pod backend/frontend/outsider được admission và Ready | Thành công | Pod conditions, `rollout status`, không có admission error | Chưa chạy |
-| T05 | Pod privileged qua server-side dry-run | Bị từ chối | Thông báo `restricted`, không tạo Pod | Chưa chạy |
-| T06 | Trước default-deny, frontend/outsider gọi backend | Thành công nếu không có policy khác | HTTP body hoặc chẩn đoán baseline | Chưa chạy |
-| T07 | Sau default-deny, frontend/outsider gọi backend PodIP | Thất bại | Exit status/error, dataplane policy thực thi | Chưa chạy |
-| T08 | Sau allow-list, frontend gọi backend | Thành công | `sec-lab backend OK` từ Service hoặc PodIP | Chưa chạy |
-| T09 | Sau allow-list, outsider gọi backend | Thất bại | Timeout/drop, không do DNS-only | Chưa chạy |
-| T10 | Kiểm tra DNS và luồng ngoài whitelist | Chỉ các luồng đã duyệt hoạt động | DNS lookup và trace/flow test môi trường | Chưa chạy |
+| T01 | `get configmap/lab-public-settings` as `frontend-sa` | `yes` | `kubectl auth can-i` or authorized equivalent | Not run |
+| T02 | `get secrets` as `frontend-sa` | `no` | Authorization output; check other bindings if unexpected | Not run |
+| T03 | `update deployments.apps` as `frontend-sa` | `no` | Authorization output | Not run |
+| T04 | `backend`/`frontend`/`outsider` Pods admitted and Ready | Succeeds | Pod conditions, `rollout status`, no admission errors | Not run |
+| T05 | Privileged Pod via server-side dry-run | Rejected | `restricted` error message, Pod not created | Not run |
+| T06 | Before default-deny, `frontend`/`outsider` call `backend` | Succeeds if no other policy blocks | HTTP body or baseline diagnostics | Not run |
+| T07 | After default-deny, `frontend`/`outsider` call `backend` PodIP | Fails | Exit status/error, dataplane policy enforced | Not run |
+| T08 | After allow-list, `frontend` calls `backend` | Succeeds | `sec-lab backend OK` via Service or PodIP | Not run |
+| T09 | After allow-list, `outsider` calls `backend` | Fails | Timeout/drop, not DNS-only | Not run |
+| T10 | Check DNS and non-whitelisted flows | Only approved flows work | DNS lookup and environment trace/flow test | Not run |
 
-Không điền `PASS` cho một bước khi thực tế chưa chạy. Khi lưu log/screenshots, **ẩn token, dữ liệu nhạy cảm, kubeconfig và Secret**. Tài liệu nghiệm thu nên ghi cluster/namespace, phiên bản Kubernetes, CNI, image digest, thời điểm UTC, lệnh thử, expected/actual và người thực hiện. Các kết quả `yes/no` trong bảng này là **kỳ vọng**, không phải kết quả đã chạy trên cluster thật.
+Never mark `PASS` for a step not actually run. When saving logs/screenshots, **redact tokens, sensitive data, kubeconfig, and Secrets**. Acceptance records should note cluster/namespace, Kubernetes version, CNI, image digests, UTC timestamp, test commands, expected/actual outputs, and operator. The `yes/no` values above are **expectations**, not outputs already observed on a real cluster.
 
-## 10. Các bài tập mở rộng có kiểm soát
+## 10. Controlled Extension Exercises
 
-### Bài tập A — Thử sai RoleBinding subject
+### Exercise A — Testing a Misspelled RoleBinding Subject
 
-**Kịch bản:** Đổi tên subject trong một bản sao RoleBinding từ `frontend-sa` thành `frontend-sa-typo`. Hỏi `can-i get configmap/lab-public-settings` còn `yes` không. **Dự kiến:** không, nếu ServiceAccount thật không có quyền từ binding khác. Sau khi xác minh, khôi phục RoleBinding từ manifest chuẩn. Thực hiện trong namespace lab, không sửa binding production.
+**Scenario:** Change the subject name in a copy of the RoleBinding from `frontend-sa` to `frontend-sa-typo`. Check if `can-i get configmap/lab-public-settings` still returns `yes`. **Expected:** no, assuming the real ServiceAccount has no other bindings granting access. After verifying, restore the RoleBinding from the standard manifest. Do this only in the lab namespace, never on production bindings.
 
-### Bài tập B — Test nhãn Pod và tính cộng gộp NetworkPolicy
+### Exercise B — Testing Pod Labels and Additive NetworkPolicy
 
-**Kịch bản:** Dùng một Pod client mới có nhãn `role=outsider`; nó bị chặn, sau đó cân nhắc thay nhãn client thành `role=frontend`. **Dự kiến:** Pod có nhãn được policy chọn có thể được phép kết nối theo rule. **Bài học:** NetworkPolicy tin vào **nhãn do API ghi nhận**; nếu người dùng được tạo/sửa Pod mang nhãn `frontend`, họ có thể tìm cách hưởng chính sách mạng đó. Muốn cô lập tenant, phải phối hợp **RBAC/admission policy hạn chế việc gán nhãn nhạy cảm, namespace boundaries và CNI policy**. Không coi nhãn Pod tự nó là danh tính không thể giả mạo.
+**Scenario:** Take a new client Pod labeled `role=outsider`; it is blocked, then consider changing the client's label to `role=frontend`. **Expected:** a Pod carrying the policy-matched label can connect per the rule. **Takeaway:** NetworkPolicy trusts **labels recorded in the API**; if users are allowed to create or edit Pods with label `frontend`, they can gain that network access. Tenant isolation requires combining **RBAC/admission policies restricting sensitive labels, namespace boundaries, and CNI policies**. Never treat Pod labels alone as unforgeable identities.
 
-### Bài tập C — Sửa một chiều NetworkPolicy
+### Exercise C — Modifying One Direction of NetworkPolicy
 
-**Kịch bản:** Xóa tạm policy `allow-frontend-to-backend` trong một namespace lab đã được phê duyệt, giữ policy backend ingress. **Dự kiến:** frontend lại không truy cập backend được vì egress còn default-deny. Khôi phục rule từ Git/YAML, kiểm tra HTTP. Không làm thử trên production vì có thể gây gián đoạn ứng dụng thật.
+**Scenario:** Temporarily delete `allow-frontend-to-backend` in an approved lab namespace while keeping the backend ingress policy. **Expected:** `frontend` loses access to `backend` because default-deny egress remains active. Restore the rule from Git/YAML and re-verify HTTP. Never test this on production where live apps would be disrupted.
 
-### Bài tập D — Pod thiếu `runAsNonRoot`
+### Exercise D — Pod Missing `runAsNonRoot`
 
-**Kịch bản:** Tạo một bản sao manifest Pod chỉ để `kubectl apply --dry-run=server`, bỏ `runAsNonRoot` và `runAsUser`, giữ mọi thứ khác. **Dự kiến:** mức `restricted` từ chối do thiếu khai báo chạy non-root (tùy phiên bản và các điều kiện tương ứng). Không hạ nhãn namespace thành `privileged` để “cho pass”.
+**Scenario:** Create a copy of a Pod manifest strictly for `kubectl apply --dry-run=server`, removing `runAsNonRoot` and `runAsUser` while keeping everything else. **Expected:** `restricted` rejects it for lacking non-root settings (depending on version and applicable conditions). Never downgrade the namespace label to `privileged` just to "make it pass."
 
-### Bài tập E — Test DNS riêng với dataplane
+### Exercise E — Testing DNS Independently of the Dataplane
 
-**Kịch bản:** Frontend kết nối được backend qua Pod IP nhưng `wget http://backend:8080` trả lỗi DNS. **Dự kiến:** lỗi nằm ở path DNS hoặc policy egress tới DNS; đọc label/namespaces của CoreDNS, địa chỉ resolver `/etc/resolv.conf`, NodeLocal DNSCache và CNI. Mở **chỉ đường DNS cần thiết**, kiểm tra lại Service. Không dùng egress mọi địa chỉ như một cách chữa vĩnh viễn.
+**Scenario:** `frontend` reaches `backend` via Pod IP, yet `wget http://backend:8080` returns a DNS error. **Expected:** the fault lies in the DNS path or DNS egress policy; check CoreDNS labels/namespaces, `/etc/resolv.conf` resolver addresses, NodeLocal DNSCache, and CNI. Open **only the necessary DNS path** and re-test the Service. Never allow unrestricted egress as a permanent workaround.
 
-## 11. Xử lý sự cố thường gặp
+## 11. Common Troubleshooting Scenarios
 
-| Triệu chứng | Giả thuyết hợp lý | Bước kiểm tra ưu tiên |
+| Symptom | Reasonable hypothesis | Priority inspection step |
 | --- | --- | --- |
-| Pod bị từ chối với `violates PodSecurity` | Pod không đạt `restricted` hoặc thêm policy tổ chức | Kiểm tra UID, `runAsNonRoot`, `allowPrivilegeEscalation`, seccomp, capabilities, host namespaces, volume type |
-| `can-i --as` trả `Forbidden` | Người thử thiếu quyền impersonate | Kiểm tra quyền người dùng thực, nhờ admin test; không kết luận Role sai |
-| `can-i get secrets` trả `yes` | Có RoleBinding/ClusterRoleBinding khác cấp quyền | Kiểm tra binding chọn SA/nhóm và admission/policy nền tảng |
-| Backend Pod `ImagePullBackOff` | Registry không truy cập hoặc image sai | `describe pod`, imagePullSecret, registry; NetworkPolicy egress của Pod không điều khiển toàn bộ image pull của node |
-| Backend Pod `CrashLoopBackOff` | Lệnh shell/httpd lỗi, thiếu quyền ghi volume, OOM | Logs, Pod events, volume mount, seccomp; chưa suy là policy mạng |
-| Pod `Ready` nhưng Service không có endpoint | Service selector sai, readiness chưa đạt hoặc EndpointSlice vấn đề | So sánh labels/selector, Pod Ready và EndpointSlice |
-| Cả frontend và outsider bị timeout sau allow-list | DNS policy sai, CNI không hoạt động, nhãn/port sai hoặc rule thiếu một chiều | Test Pod IP, xem `spec.podSelector`, `ingress/egress`, logs CNI |
-| Outsider vẫn gọi backend thành công | Có allow rule rộng khác hoặc CNI không enforce, outsider có nhãn được phép | Liệt kê toàn bộ NetworkPolicy, xác nhận namespace/labels và flow logs |
-| DNS không hoạt động sau default-deny | DNS UDP/TCP 53 bị chặn, NodeLocal DNSCache hoặc nhãn CoreDNS khác | Xem resolver/config CNI, sửa DNS egress đúng đích |
-| NetworkPolicy object tạo được nhưng kết quả test không đổi | CNI thiếu chức năng thực thi NetworkPolicy | Xác minh khả năng CNI và provider; API object tồn tại không bảo đảm enforce |
+| Pod rejected with `violates PodSecurity` | Pod fails `restricted` or extra org policy | Check UID, `runAsNonRoot`, `allowPrivilegeEscalation`, seccomp, capabilities, host namespaces, volume types |
+| `can-i --as` returns `Forbidden` | Caller lacks impersonate permission | Check actual user permissions, ask admin to run test; do not blame the Role |
+| `can-i get secrets` returns `yes` | Another RoleBinding/ClusterRoleBinding grants access | Check bindings targeting the SA/group and platform policies |
+| Backend Pod `ImagePullBackOff` | Unreachable registry or wrong image | `describe pod`, imagePullSecret, registry; Pod egress NetworkPolicy does not govern all node image pulls |
+| Backend Pod `CrashLoopBackOff` | Shell/`httpd` error, volume write error, OOM | Logs, Pod events, volume mounts, seccomp; do not blame network policy yet |
+| Pod `Ready` yet Service has no endpoints | Wrong Service selector, unready, or EndpointSlice issue | Compare labels/selector, Pod Ready, and EndpointSlice |
+| Both `frontend` and `outsider` time out after allow-list | Wrong DNS policy, CNI inactive, wrong labels/ports, or missing one direction | Test Pod IP, check `spec.podSelector`, `ingress/egress`, CNI logs |
+| `outsider` still reaches `backend` | Broader allow rule exists, CNI not enforcing, or `outsider` holds allowed label | List all NetworkPolicies, confirm namespace/labels and flow logs |
+| DNS breaks after default-deny | UDP/TCP 53 blocked, NodeLocal DNSCache, or different CoreDNS labels | Check resolver/CNI config, fix DNS egress target properly |
+| NetworkPolicy object created yet test results unchanged | CNI lacks NetworkPolicy enforcement | Verify CNI capabilities and provider; API object existence does not guarantee enforcement |
 
-### Đừng dùng cách “sửa nhanh” làm mất mục tiêu bảo mật
+### Avoid "Quick Fixes" That Defeat Security Objectives
 
-- Không cấp `cluster-admin` cho ServiceAccount chỉ vì một lệnh API trả `Forbidden`.
-- Không thêm `privileged: true`, `runAsUser: 0` hoặc tắt seccomp để vượt lỗi startup khi chưa có phân tích nguyên nhân.
-- Không mở NetworkPolicy `ingress: - {}` hoặc egress mọi địa chỉ `0.0.0.0/0` chỉ để làm bài test HTTP pass.
-- Không dùng một Pod đang chạy với `hostNetwork` làm client duy nhất để kiểm thử network isolation; hành vi NetworkPolicy có thể khác.
-- Không chỉ test bằng tên Service: lỗi DNS có thể che lỗi ingress/egress; cần phép thử PodIP có kiểm soát.
-- Không coi `Role` có các rule hạn chế là đủ nếu ServiceAccount còn được binding khác cấp quyền rộng.
-- Không dùng `kubectl auth can-i` thay thế mọi phép thử thực tế: authorization, token authentication, admission và dataplane là các lớp khác nhau.
+- Never grant `cluster-admin` to a ServiceAccount simply because an API call returned `Forbidden`.
+- Never add `privileged: true`, `runAsUser: 0`, or disable seccomp to bypass startup errors without root-cause analysis.
+- Never open NetworkPolicy `ingress: - {}` or egress `0.0.0.0/0` just to make an HTTP test pass.
+- Never use a Pod running with `hostNetwork` as the sole client to test network isolation; NetworkPolicy behavior differs.
+- Never test solely by Service name: DNS failures can mask ingress/egress issues; include controlled PodIP checks.
+- Never assume a restricted `Role` is sufficient if the ServiceAccount holds broader permissions via another binding.
+- Never treat `kubectl auth can-i` as a substitute for end-to-end testing: authorization, token authentication, admission, and data plane are distinct layers.
 
-## 12. Thu dọn lab và bảo đảm không xóa nhầm tài nguyên
+## 12. Cleaning Up the Lab Without Deleting the Wrong Resources
 
-Các manifest trong bài chỉ tạo object có phạm vi namespace (cộng với chính Namespace đó), nên có thể dọn bằng cách xóa **namespace lab**. Đây là thao tác **phá hủy toàn bộ tài nguyên trong namespace**, bao gồm mọi PVC/Secret/Pod mà người khác có thể đã thêm; chỉ thực hiện nếu chắc chắn `sec-lab` được tạo riêng cho cuộc thực hành và không có dữ liệu cần giữ.
+The manifests in this lab create only namespaced objects (plus the Namespace itself), so cleanup can remove the **lab namespace**. This operation **destroys all resources in the namespace**, including any PVCs/Secrets/Pods others might have added; execute only when certain `sec-lab` was created solely for this lab and holds no data to keep.
 
 ```bash
-# Quan sát lại context/namespace trước thao tác phá hủy.
+# Inspect context/namespace again before destructive actions.
 kubectl config get-contexts
 kubectl --context "$CTX" get namespace "$NS" --show-labels
 kubectl --context "$CTX" -n "$NS" get all
 kubectl --context "$CTX" -n "$NS" get networkpolicy,role,rolebinding,serviceaccount,configmap
 
-# CHỈ trên cluster/namespace lab do bạn sở hữu; không chạy trên production.
+# ONLY on a lab cluster/namespace you own; never run on production.
 kubectl --context "$CTX" delete namespace "$NS" --wait=true
 
-# Kỳ vọng NotFound sau cleanup.
+# Expect NotFound after cleanup.
 kubectl --context "$CTX" get namespace "$NS"
 ```
 
-Nếu namespace còn ở trạng thái `Terminating`, đừng tự ý xóa finalizer. Kiểm tra tài nguyên còn sót và controller chịu trách nhiệm; trong môi trường có PV/cloud resource, xác minh reclaim policy và các tài nguyên ngoài Kubernetes đã được dọn đúng quy trình. Nếu namespace không do bạn tạo, **không dùng lệnh xóa namespace**; thay bằng cách dọn chính những object mình sở hữu sau khi xác nhận owner.
+If the namespace gets stuck in `Terminating`, do not blindly strip finalizers. Inspect remaining resources and responsible controllers; in environments with PVs or cloud resources, verify reclaim policies and confirm external resources cleaned up properly. If you did not create the namespace, **do not delete the namespace**; delete only the specific objects you own after confirming ownership.
 
-## 13. Tổng kết và checklist vận hành thực tế
+## 13. Summary and Practical Operations Checklist
 
-Một mô hình **least privilege** phải trả lời được ba câu hỏi độc lập:
+A **least privilege** model must answer three independent questions:
 
-1. **Ai được thao tác gì trên API?** → ServiceAccount, RBAC Role/RoleBinding và effective permissions; chỉ cấp verbs/resources/resourceNames thực sự cần.
-2. **Pod được phép chạy với đặc quyền đến đâu?** → Pod Security Standards/Admission `restricted`, securityContext và các admission policy bổ sung; không root, không leo thang đặc quyền, seccomp và capabilities hợp lý.
-3. **Pod được phép giao tiếp với ai, bằng giao thức/cổng nào?** → NetworkPolicy default-deny + allow-list hướng ingress/egress, có kiểm chứng dataplane và đường DNS thật.
+1. **Who can do what on the API?** → ServiceAccounts, RBAC Roles/RoleBindings, and effective permissions; grant only the verbs/resources/resourceNames truly needed.
+2. **With what privileges may Pods run?** → Pod Security Standards/Admission `restricted`, `securityContext`, and extra admission policies; no root, no privilege escalation, proper seccomp and dropped capabilities.
+3. **Who may Pods communicate with, over which protocols/ports?** → Default-deny NetworkPolicy + ingress/egress allow-lists, verified against the data plane and real DNS paths.
 
-| Hạng mục | Tiêu chí trước production |
+| Category | Pre-production criterion |
 | --- | --- |
-| Phạm vi triển khai | Đúng context/namespace, owner và hệ thống quản lý GitOps; không nhầm môi trường |
-| Danh tính | ServiceAccount riêng cho workload; không mount token nếu không dùng API |
-| RBAC | Quyền tối thiểu theo namespace, resource và verb; kiểm tra cả quyền bị từ chối và binding ngoài dự kiến |
-| Pod Security | Policy phù hợp mức bảo mật, kiểm chứng các Pod đang chạy và admission từ chối trường hợp trái chuẩn |
-| NetworkPolicy | Deny mặc định, allow đúng nhãn, namespace, TCP/UDP port; kiểm tra cả ingress và egress |
-| DNS và phụ thuộc | Chỉ mở DNS/đích thật cần thiết; cân nhắc NodeLocal DNSCache, CNI và service mesh |
-| Bảo vệ label | Người dùng không được tùy ý tạo Pod mang nhãn đặc quyền vượt ranh giới tenant |
-| Observability | Có event/audit và flow logs hoặc phép thử allow/deny được ghi bằng chứng |
-| Khả dụng | Probes, Service/EndpointSlice, CNI, resource requests và rollout được giám sát |
-| Thay đổi an toàn | Review manifest, server-side dry-run/diff, canary, phương án rollback và kiểm thử sau thay đổi |
+| Deployment scope | Right context/namespace, owner, and GitOps pipeline; no environment mix-up |
+| Identity | Dedicated ServiceAccount per workload; disable token automount if API is unused |
+| RBAC | Least-privilege by namespace, resource, and verb; test denied actions and unexpected bindings |
+| Pod Security | Policy matches security tier, running Pods verified, non-compliant specs rejected at admission |
+| NetworkPolicy | Default deny, allow only exact labels, namespaces, TCP/UDP ports; verify both ingress and egress |
+| DNS and dependencies | Open only required DNS/targets; account for NodeLocal DNSCache, CNI, and service mesh |
+| Label protection | Users cannot freely create Pods bearing privileged labels across tenant boundaries |
+| Observability | Events/audits and flow logs or documented allow/deny test evidence |
+| Availability | Probes, Service/EndpointSlice, CNI, resource requests, and rollouts monitored |
+| Safe changes | Manifest review, server-side dry-run/diff, canary, rollback plan, and post-change tests |
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao một ServiceAccount chỉ cần `get` một ConfigMap không nên có `list` mọi ConfigMap hay `get secrets`?
-2. `RoleBinding` có scope namespace khác gì `ClusterRoleBinding`? Có thể dùng ClusterRole trong RoleBinding mà vẫn giới hạn namespace không?
-3. Vì sao Pod Security Admission `restricted` không thay thế RBAC hoặc NetworkPolicy?
-4. `PodSecurityPolicy` còn là giải pháp phù hợp cho Kubernetes hiện đại không? Công cụ thay thế trong lab là gì?
-5. Khi tạo default-deny egress, tại sao `wget http://backend:8080` có thể báo `bad address` thay vì timeout TCP?
-6. Vì sao cần **cả** egress của frontend và ingress của backend? Hai policy có thứ tự ưu tiên không?
-7. `namespaceSelector` và `podSelector` nằm trong cùng một phần tử `to` khác gì so với hai phần tử riêng biệt?
-8. Nếu Pod `role=outsider` truy cập backend được dù đã tạo NetworkPolicy, những nguyên nhân nào phải được loại trừ?
-9. `automountServiceAccountToken: false` ảnh hưởng gì đến Pod cần gọi Kubernetes API? Nó có xóa RoleBinding hay không?
-10. Trong trường hợp `kubectl auth can-i --as` trả `Forbidden`, bạn phân biệt lỗi impersonation với thiếu quyền của ServiceAccount như thế nào?
-11. Vì sao policy dựa trên Pod label không đủ để tạo ranh giới bảo mật giữa các tenant được phép tự gán label?
-12. Các bước nghiệm thu nào chứng minh mô hình least privilege hoạt động trên **cluster thực**, chứ không chỉ có YAML hợp lệ?
+1. Why shouldn't a ServiceAccount that only needs to `get` one ConfigMap be granted `list` across all ConfigMaps or `get secrets`?
+2. How does a namespaced `RoleBinding` differ from a `ClusterRoleBinding`? Can you reference a `ClusterRole` inside a `RoleBinding` while staying scoped to one namespace?
+3. Why does `restricted` Pod Security Admission not replace RBAC or NetworkPolicy?
+4. Is `PodSecurityPolicy` still appropriate for modern Kubernetes? What replaces it in this lab?
+5. After applying default-deny egress, why might `wget http://backend:8080` fail with `bad address` instead of a TCP timeout?
+6. Why are **both** frontend egress and backend ingress required? Do two policies have a precedence order?
+7. How do `namespaceSelector` and `podSelector` in one `to` item differ from placing them in two separate list items?
+8. If a Pod with `role=outsider` still reaches `backend` despite NetworkPolicies, what causes must be ruled out?
+9. How does `automountServiceAccountToken: false` affect Pods that need to call the Kubernetes API? Does it delete the RoleBinding?
+10. When `kubectl auth can-i --as` returns `Forbidden`, how do you distinguish an impersonation permission error from missing ServiceAccount permissions?
+11. Why are Pod-label-based policies alone insufficient for security isolation between tenants allowed to set their own labels?
+12. Which acceptance steps prove least privilege works on a **real cluster**, not just as valid YAML?
 
-### Tài liệu tham khảo chính thức
+### Official References
 
-- [Kubernetes — Using RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/): Role, ClusterRole, RoleBinding, ServiceAccount và tính cộng gộp quyền.
-- [Kubernetes — Pod Security Standards](https://kubernetes.io/docs/concepts/security/pod-security-standards/): `privileged`, `baseline`, `restricted` và các security context yêu cầu.
-- [Kubernetes — Pod Security Admission](https://kubernetes.io/docs/concepts/security/pod-security-admission/): chế độ `enforce`, `audit`, `warn` theo namespace label.
-- [Kubernetes — Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/): lựa chọn Pod, default-deny, ingress/egress và additive rules.
-- [Kubernetes — Service Accounts](https://kubernetes.io/docs/concepts/security/service-accounts/): danh tính workload và quản lý token.
-- [Kubernetes — Configure a Security Context for a Pod or Container](https://kubernetes.io/docs/tasks/configure-pod-container/security-context/): UID, capabilities, privilege escalation, seccomp và filesystem.
-- [Kubernetes — Authorization Overview](https://kubernetes.io/docs/reference/access-authn-authz/authorization/): các bước xác thực/ủy quyền và quan hệ với admission.
+- [Kubernetes — Using RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/): Roles, ClusterRoles, RoleBindings, ServiceAccounts, and additive permissions.
+- [Kubernetes — Pod Security Standards](https://kubernetes.io/docs/concepts/security/pod-security-standards/): `privileged`, `baseline`, `restricted`, and required security context fields.
+- [Kubernetes — Pod Security Admission](https://kubernetes.io/docs/concepts/security/pod-security-admission/): `enforce`, `audit`, and `warn` modes via namespace labels.
+- [Kubernetes — Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/): Pod selection, default-deny, ingress/egress, and additive rules.
+- [Kubernetes — Service Accounts](https://kubernetes.io/docs/concepts/security/service-accounts/): workload identity and token management.
+- [Kubernetes — Configure a Security Context for a Pod or Container](https://kubernetes.io/docs/tasks/configure-pod-container/security-context/): UID, capabilities, privilege escalation, seccomp, and filesystem settings.
+- [Kubernetes — Authorization Overview](https://kubernetes.io/docs/reference/access-authn-authz/authorization/): authentication/authorization flow and relationship to admission.

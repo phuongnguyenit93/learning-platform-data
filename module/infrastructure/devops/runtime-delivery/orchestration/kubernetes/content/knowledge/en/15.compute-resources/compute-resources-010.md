@@ -1,83 +1,83 @@
-# Phạm vi hỗ trợ của tài nguyên cấp Pod hoặc thay đổi tài nguyên tại chỗ theo phiên bản
+# Version-Dependent Support for Pod-Level Resources and In-Place Resource Resizing
 
-> **Chương: Tài nguyên tính toán.** Bài thuộc mô-đun `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES`: nắm cơ chế Kubernetes điều phối Pod, Deployment và Service tới networking, lưu trữ, scheduling, RBAC và autoscaling; thực hành triển khai, cập nhật, giám sát và khắc phục sự cố workload trên cluster theo **trạng thái mong muốn** và nguyên tắc vận hành an toàn. Nội dung tập trung vào hai khả năng không nên đánh đồng: **khai báo ngân sách CPU/memory tại cấp Pod** và **điều chỉnh tài nguyên một Pod đang chạy mà không tạo Pod thay thế**. Tính khả dụng của từng khả năng phụ thuộc phiên bản Kubernetes, feature gate, node/runtime, loại tài nguyên và chính sách vận hành.
+> **Chapter: Compute Resources.** This lesson belongs to module `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES`: mastering how Kubernetes orchestrates Pods, Deployments, and Services alongside networking, storage, scheduling, RBAC, and autoscaling; and practicing deploying, updating, monitoring, and troubleshooting cluster workloads under **desired state** and safe operations principles. It focuses on two capabilities that must not be conflated: **declaring a CPU/memory budget at the Pod level** and **resizing a running Pod's resources without replacing the Pod**. Availability of each capability depends on Kubernetes version, feature gates, node/runtime, resource types, and operational policy.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau khi hoàn thành, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Phân biệt `spec.containers[].resources` với `Pod.spec.resources`, bao gồm vai trò request, limit và tài nguyên được hỗ trợ.
-2. Tra cứu các mốc alpha/beta/stable của `PodLevelResources`, `InPlacePodVerticalScaling` và `InPlacePodLevelResourcesVerticalScaling`; hiểu vì sao hỗ trợ API, feature gate và kubelet phải được kiểm chứng riêng.
-3. Giải thích cách scheduler, kubelet và cgroup xử lý ngân sách cấp Pod so với giới hạn từng container.
-4. Thực hiện thay đổi CPU/memory container bằng **Pod `/resize` subresource** trên cluster hỗ trợ, theo dõi `spec`, `status` và các điều kiện `PodResizePending`/`PodResizeInProgress`.
-5. Phân biệt resize cấp **container** với resize **tổng ngân sách cấp Pod**; hiểu `resizePolicy`, restart, QoS, thiếu dung lượng node và giới hạn hệ điều hành.
-6. Lựa chọn giữa **resize tại chỗ** và **sửa Pod template rồi rollout Pod mới** khi làm việc với Deployment, StatefulSet, HPA/VPA hoặc GitOps.
-7. Thực hành manifest và lệnh `kubectl` có kiểm tra an toàn trước khi ghi tài nguyên.
+1. Distinguish `spec.containers[].resources` from `Pod.spec.resources`, including the roles of requests, limits, and supported resource types.
+2. Look up alpha/beta/stable milestones for `PodLevelResources`, `InPlacePodVerticalScaling`, and `InPlacePodLevelResourcesVerticalScaling`, and understand why API, feature gate, and kubelet support must each be verified separately.
+3. Explain how the scheduler, kubelet, and cgroups handle a Pod-level budget vs. per-container limits.
+4. Perform container CPU/memory updates via the **Pod `/resize` subresource** on supported clusters, and track `spec`, `status`, and `PodResizePending`/`PodResizeInProgress` conditions.
+5. Distinguish **container-level** resizing from **Pod-level budget** resizing; understand `resizePolicy`, restarts, QoS, insufficient node capacity, and OS limits.
+6. Choose between **in-place resizing** and **editing the Pod template to roll out replacement Pods** when working with Deployments, StatefulSets, HPA/VPA, or GitOps.
+7. Practice manifests and `kubectl` commands with pre-write safety checks.
 
-## 1. Ba thao tác gần giống nhau nhưng không phải một
+## 1. Three Similar-Looking Operations That Are Not the Same
 
-Giả sử Pod có container `api` và `log-agent`. Ban đầu mỗi container có request/limit riêng; sau thời gian vận hành, nhóm nhận thấy `api` cần CPU lớn hơn nhưng không muốn cắt kết nối đang xử lý.
+Suppose a Pod has containers `api` and `log-agent`. Initially each container has its own request/limit; later the team sees `api` needs more CPU without dropping active connections.
 
-Có ba hướng hành động cần phân biệt:
+Three distinct courses of action exist:
 
-| Hướng | Cấu hình đích | Ý nghĩa | Khả năng làm gián đoạn |
+| Approach | Target configuration | Meaning | Disruption likelihood |
 |---|---|---|---|
-| **Khai báo tài nguyên container** | `spec.containers[].resources.requests/limits` | Phân bổ CPU/memory cho từng container; được dùng rộng rãi ở các Kubernetes trước đây. | Khi sửa Pod template của Deployment, thường tạo Pod mới theo rollout. |
-| **Khai báo tài nguyên cấp Pod** | `spec.resources.requests/limits` trong **PodSpec** | Đặt ngân sách tổng cho Pod, có thể để các container chia sẻ tài nguyên còn trống trong giới hạn chung. | Khai báo khi tạo Pod không đồng nghĩa resize một Pod đã chạy. |
-| **Resize tài nguyên tại chỗ** | Cập nhật **Pod `/resize` subresource** | Yêu cầu kubelet thay đổi CPU/memory của container hoặc ngân sách cấp Pod **trong Pod hiện tại**, khi phiên bản hỗ trợ. | Có thể tránh thay Pod, nhưng có thể cần restart **container**, bị trì hoãn hoặc từ chối. |
+| **Container-level resources** | `spec.containers[].resources.requests/limits` | Allocates CPU/memory per container; widely used across Kubernetes versions. | Editing a Deployment Pod template normally triggers a rollout creating new Pods. |
+| **Pod-level resources** | `spec.resources.requests/limits` in **PodSpec** | Sets a shared budget for the Pod, letting containers draw from spare headroom within the overall cap. | Declaring this at Pod creation does not automatically allow resizing an already-running Pod. |
+| **In-place resource resize** | Patching the **Pod `/resize` subresource** | Requests kubelet to change container CPU/memory or Pod-level budget **on the existing Pod**, when supported. | Can avoid Pod replacement, though it may trigger a **container** restart, be deferred, or be rejected. |
 
-**Sai lầm phổ biến:** thấy `Pod.spec.resources` được API chấp nhận rồi suy ra `kubectl edit pod` có thể tăng CPU của một Pod đang chạy. Khả năng **khai báo tài nguyên cấp Pod** và khả năng **resize tại chỗ** có **feature gate và mốc phát hành riêng**.
+**Common mistake:** seeing `Pod.spec.resources` accepted by the API and assuming `kubectl edit pod` can raise CPU on a running Pod. **Pod-level resource declaration** and **in-place resizing** have **separate feature gates and release milestones**.
 
 ```mermaid
 flowchart TD
-    A["Muốn đổi tài nguyên workload"] --> B{"Đang tạo Pod mới hay sửa Pod đang chạy?"}
-    B -->|"Tạo Pod"| C["Dùng container resources<br/>hoặc Pod.spec.resources nếu được hỗ trợ"]
-    B -->|"Pod đang chạy"| D{"Cluster hỗ trợ Pod /resize?"}
-    D -->|"Không"| E["Sửa controller Pod template<br/>và rollout thay Pod"]
-    D -->|"Có"| F{"Đổi mức nào?"}
+    A["Want to change workload resources"] --> B{"Creating a new Pod or editing a running Pod?"}
+    B -->|"Create Pod"| C["Use container resources<br/>or Pod.spec.resources if supported"]
+    B -->|"Running Pod"| D{"Does cluster support Pod /resize?"}
+    D -->|"No"| E["Edit controller Pod template<br/>and roll out replacement Pods"]
+    D -->|"Yes"| F{"Which level to resize?"}
     F -->|"Container CPU/memory"| G["InPlacePodVerticalScaling"]
-    F -->|"Pod-level CPU/memory"| H["InPlacePodLevelResourcesVerticalScaling<br/>và các điều kiện tiên quyết"]
-    G --> I["Kiểm tra conditions và resources thực tế"]
+    F -->|"Pod-level CPU/memory"| H["InPlacePodLevelResourcesVerticalScaling<br/>and prerequisites"]
+    G --> I["Verify conditions and live resources"]
     H --> I
 ```
 
-Trong các bước thực hành, **không thử đổi tài nguyên bằng cách sửa trực tiếp status hoặc kubelet/cgroup ở node**. Kubernetes phải là nguồn quản lý trạng thái mong muốn; kubelet và runtime chịu trách nhiệm áp giới hạn.
+During practice, **never attempt to alter resources by manually editing status or node kubelet/cgroup state**. Kubernetes must remain the source of desired state; kubelet and the runtime enforce limits.
 
-## 2. Bảng tương thích theo phiên bản: đọc đúng feature state
+## 2. Version Compatibility Matrix: Reading Feature States Accurately
 
-Các mốc dưới đây đối chiếu tài liệu Kubernetes upstream tới **v1.37**. Feature state chỉ mô tả **khả năng của upstream**; cluster managed có thể dùng phiên bản thấp hơn, cấu hình gate khác, runtime chưa hỗ trợ hoặc policy từ chối. Luôn dùng phiên bản **cluster thực tế** làm cơ sở.
+The milestones below follow upstream Kubernetes documentation through **v1.37**. Feature state describes **upstream capability only**; managed clusters may run older versions, custom gate settings, unsupported runtimes, or restrictive admission policies. Always anchor decisions to your **actual cluster version**.
 
-| Khả năng | v1.27–v1.31 | v1.32 | v1.33 | v1.34 | v1.35 | v1.36–v1.37 |
+| Capability | v1.27–v1.31 | v1.32 | v1.33 | v1.34 | v1.35 | v1.36–v1.37 |
 |---|---|---|---|---|---|---|
-| **Tài nguyên theo từng container** `containers[].resources` | Sử dụng thông thường | Sử dụng thông thường | Sử dụng thông thường | Sử dụng thông thường | Sử dụng thông thường | Sử dụng thông thường |
-| **Pod-level resources** `PodLevelResources` | Chưa có upstream như tính năng này | **Alpha**, mặc định tắt | **Alpha**, mặc định tắt | **Beta**, mặc định bật | **Beta**, mặc định bật | **Beta**, mặc định bật |
-| **Resize CPU/memory của container tại chỗ** `InPlacePodVerticalScaling` | **Alpha từ v1.27**, mặc định tắt | **Alpha**, mặc định tắt | **Beta**, mặc định bật | **Beta**, mặc định bật | **Stable**, bật cố định | **Stable**, bật cố định |
-| **Resize ngân sách cấp Pod tại chỗ** `InPlacePodLevelResourcesVerticalScaling` | Chưa có | Chưa có | Chưa có | Chưa có | **Alpha**, mặc định tắt | **Beta từ v1.36**, mặc định bật |
-| **Pod-level resource managers/NUMA** `PodLevelResourceManagers` | Chưa có | Chưa có | Chưa có | Chưa có | Chưa có | Alpha v1.36; Beta v1.37 (mặc định tắt), cần kiểm tra riêng |
+| **Per-container resources** `containers[].resources` | Standard usage | Standard usage | Standard usage | Standard usage | Standard usage | Standard usage |
+| **Pod-level resources** `PodLevelResources` | Not upstream as this feature | **Alpha**, default off | **Alpha**, default off | **Beta**, default on | **Beta**, default on | **Beta**, default on |
+| **Container CPU/memory in-place resize** `InPlacePodVerticalScaling` | **Alpha from v1.27**, default off | **Alpha**, default off | **Beta**, default on | **Beta**, default on | **Stable**, locked on | **Stable**, locked on |
+| **Pod-level budget in-place resize** `InPlacePodLevelResourcesVerticalScaling` | Not available | Not available | Not available | Not available | **Alpha**, default off | **Beta from v1.36**, default on |
+| **Pod-level resource managers/NUMA** `PodLevelResourceManagers` | Not available | Not available | Not available | Not available | Not available | Alpha v1.36; Beta v1.37 (default off), verify separately |
 
-**Các mốc có tính chất quyết định:**
+**Key milestones:**
 
-- **v1.32:** Pod-level resource budget ra mắt alpha, cần bật `PodLevelResources` và kiểm tra mọi component liên quan; chưa phải tính năng mặc định phổ quát.
-- **v1.34:** `PodLevelResources` lên beta, mặc định bật trong upstream. Có thể khai báo `Pod.spec.resources` trên cụm đáp ứng yêu cầu.
-- **v1.35:** `InPlacePodVerticalScaling` cho CPU/memory **container** đạt stable; feature gate được khóa và không còn tắt bằng cách cấu hình gate như trước.
-- **v1.36:** in-place resize **cấp Pod** lên beta mặc định bật với gate `InPlacePodLevelResourcesVerticalScaling`, nhưng vẫn có điều kiện từ controller/node/runtime.
-- **v1.37:** phạm vi tài nguyên cấp Pod vẫn là CPU, memory, hugepages; resize tại chỗ cơ bản vẫn chỉ hỗ trợ **CPU và memory**, với giới hạn tùy loại container/node.
+- **v1.32:** Pod-level resource budget introduced as alpha; requires enabling `PodLevelResources` and verifying all components; not on by default.
+- **v1.34:** `PodLevelResources` reaches beta, enabled by default upstream. `Pod.spec.resources` can be declared on compliant clusters.
+- **v1.35:** `InPlacePodVerticalScaling` for **container** CPU/memory reaches stable; the gate is locked and can no longer be disabled via gate flags.
+- **v1.36:** **Pod-level** in-place resize reaches beta enabled by default under gate `InPlacePodLevelResourcesVerticalScaling`, still subject to controller/node/runtime conditions.
+- **v1.37:** Pod-level resource scope remains CPU, memory, hugepages; core in-place resizing still supports **CPU and memory**, with container-type and node limits.
 
-**Không suy ngược:** câu “Kubernetes v1.35 hỗ trợ in-place resize” **không** tự có nghĩa v1.35 hỗ trợ resize ngân sách cấp Pod mà không bật gate alpha riêng. Ngược lại, hỗ trợ `PodLevelResources` ở v1.34 **không** tự làm mọi trường của PodSpec trở thành mutable khi Pod chạy.
+**Never infer backward or sideways:** "Kubernetes v1.35 supports in-place resize" does **not** mean v1.35 supports Pod-level budget resizing without enabling its separate alpha gate. Likewise, `PodLevelResources` support in v1.34 does **not** make every PodSpec resource field mutable on a running Pod.
 
-### 2.1 Feature state và feature gate khác nhau
+### 2.1 Feature State vs. Feature Gate
 
-- **Alpha:** thường mặc định tắt, API/hành vi có thể thay đổi, không phù hợp production mặc định.
-- **Beta:** thường mặc định bật ở upstream nhưng **không** cam kết mọi tổ hợp CRI, OS, policy của cluster đều hoạt động.
-- **Stable:** API/hành vi đã đạt mức ổn định theo chuẩn upstream; vẫn phải kiểm tra node, quotas, runtime, unsupported resource types và giới hạn hệ thống.
-- **Feature gate:** cờ cấu hình thành phần Kubernetes, ví dụ `PodLevelResources`, `InPlacePodLevelResourcesVerticalScaling`. Cần được bật trên những component liên quan theo tài liệu phiên bản.
-- **Gate bị khóa:** với `InPlacePodVerticalScaling` stable từ v1.35, việc đặt gate sang `false` không còn vô hiệu hóa chức năng như giai đoạn alpha.
+- **Alpha:** normally disabled by default, API/behavior subject to change, unsuitable for production defaults.
+- **Beta:** normally enabled by default upstream, yet **no guarantee** every CRI, OS, and cluster policy combination supports it.
+- **Stable:** API/behavior has stabilized upstream; you must still verify nodes, quotas, runtimes, unsupported resource types, and OS constraints.
+- **Feature gate:** configuration flag on Kubernetes components, e.g., `PodLevelResources`, `InPlacePodLevelResourcesVerticalScaling`. Must be enabled across all relevant components per version docs.
+- **Locked gate:** with `InPlacePodVerticalScaling` stable from v1.35, setting the gate to `false` no longer disables the capability as it did in alpha.
 
-Với các tính năng Pod-level trên cụm có nhiều phiên bản node, **không chỉ nhìn `kubectl version --client`** để kết luận. Cần đối chiếu phiên bản API server, kubelet trên node dự kiến, chính sách feature gates do nhà cung cấp cấu hình và **thử một Pod lab**.
+On clusters with mixed node versions, **never rely solely on `kubectl version --client`**. Verify API server version, kubelet versions on target nodes, provider-managed feature gates, and **test with a lab Pod**.
 
-## 3. Resource requests/limits ở cấp container
+## 3. Container-Level Resource Requests and Limits
 
-Pod truyền thống khai báo tài nguyên cho từng container:
+Traditional Pods declare resources per container:
 
 ```yaml
 apiVersion: v1
@@ -111,30 +111,30 @@ spec:
           memory: "128Mi"
 ```
 
-Ví dụ trên có **hai container chạy song song**:
+This example has **two concurrent containers**:
 
-- Tổng request CPU thường tính từ 150m + 50m = **200m**, tổng request memory = **128Mi** cho các container ứng dụng thông thường, nếu bỏ qua init containers, Pod overhead và các quy tắc đặc biệt.
-- Giới hạn CPU/memory từng container được thực thi ở cấp tương ứng; giới hạn CPU có thể gây **throttling**, vượt giới hạn memory có thể gây **OOM kill**.
-- Scheduler quan tâm **request** khi quyết định node còn chỗ; nó không dùng mức CPU thực đang thấp để bảo đảm một request lớn có thể được schedule.
-- Tổng request của Pod với init containers, sidecars và overhead **không phải lúc nào cũng là phép cộng đơn giản**. Cần xem tài liệu effective Pod requests/limits khi cấu trúc Pod phức tạp.
+- Standard total CPU request is 150m + 50m = **200m**, total memory request = **128Mi** for regular app containers, excluding init containers, Pod overhead, or special rules.
+- Per-container CPU/memory limits enforce at container level; CPU limits can cause **throttling**, and exceeding memory limits can trigger **OOM kill**.
+- The scheduler inspects **requests** when finding node space; low live CPU usage never guarantees a large request will schedule.
+- Total Pod requests with init containers, sidecars, and overhead **are not always simple addition**. Consult effective Pod request rules for complex Pod structures.
 
-**Đơn vị cần tránh nhầm:** `100m` CPU = 0,1 CPU; `100Mi` memory là 100 mebibyte. `500m` CPU không phải 500 CPU. Với memory, `M` và `Mi` khác nhau; `400m` memory **không** có nghĩa 400Mi.
+**Units to keep straight:** `100m` CPU = 0.1 CPU; `100Mi` memory is 100 mebibytes. `500m` CPU is not 500 CPUs. For memory, `M` and `Mi` differ; `400m` memory **does not** mean 400Mi.
 
-### 3.1 Request, limit và QoS
+### 3.1 Requests, Limits, and QoS
 
-| Trường | Dùng ở đâu? | Hiệu ứng thực tế |
+| Field | Where used? | Practical effect |
 |---|---|---|
-| `requests.cpu` | Scheduling; chia sẻ CPU khi tranh chấp. | Ảnh hưởng vị trí Pod, quyền ưu tiên CPU theo trọng số. |
-| `limits.cpu` | Runtime/kernel cgroups ở Linux. | Giới hạn CPU time; quá tải thường bị throttle, không phải OOM. |
-| `requests.memory` | Scheduling và một phần hành vi memory protection tùy hệ thống. | Không phải một vùng RAM vật lý “đặt riêng” tuyệt đối như reservation hard. |
-| `limits.memory` | Runtime/kernel cgroups ở Linux. | Khi vượt giới hạn, có thể bị OOM kill; app phải có headroom. |
-| `status.qosClass` | Phân loại Guaranteed/Burstable/BestEffort khi tạo Pod. | Ảnh hưởng xử lý thiếu tài nguyên; resize tại chỗ không được tự ý chuyển QoS class. |
+| `requests.cpu` | Scheduling; CPU sharing under contention | Affects Pod placement and weighted CPU shares. |
+| `limits.cpu` | Linux runtime/kernel cgroups | Caps CPU time; excess demand typically throttles rather than OOMing. |
+| `requests.memory` | Scheduling and part of memory protection behavior depending on OS/runtime | Not a strictly reserved "hard-pinned" physical RAM slice. |
+| `limits.memory` | Linux runtime/kernel cgroups | Exceeding cap can cause OOM kill; apps need headroom. |
+| `status.qosClass` | Guaranteed/Burstable/BestEffort assigned at Pod creation | Influences resource-shortage handling; in-place resizing cannot arbitrarily change QoS class. |
 
-Các giá trị còn chịu ảnh hưởng **LimitRange**, **ResourceQuota**, Pod overhead, requests của init containers và chính sách admission. Cấu hình hợp lệ về YAML chưa đảm bảo admission hoặc kubelet chấp nhận yêu cầu tài nguyên.
+Values remain subject to **LimitRange**, **ResourceQuota**, Pod overhead, init container requests, and admission policies. Valid YAML does not guarantee admission or kubelet accepts the resource spec.
 
-## 4. Pod-level resources: một ngân sách chung cho Pod
+## 4. Pod-Level Resources: A Shared Budget for the Pod
 
-Với `PodLevelResources`, đặt `resources` **trực tiếp dưới `Pod.spec`**, ngang hàng với `containers`:
+With `PodLevelResources`, place `resources` **directly under `Pod.spec`**, at the same level as `containers`:
 
 ```yaml
 apiVersion: v1
@@ -143,7 +143,7 @@ metadata:
   name: pod-budget-demo
   namespace: compute-lab
 spec:
-  resources:                # Cấp Pod; không phải Pod.spec.containers[].resources
+  resources:                # Pod-level; not Pod.spec.containers[].resources
     requests:
       cpu: "300m"
       memory: "256Mi"
@@ -175,42 +175,42 @@ spec:
           memory: "128Mi"
 ```
 
-Phần **Pod-level** cho phép budget CPU 300m request / 800m limit và memory 256Mi request / 512Mi limit. Hai container vẫn có giới hạn riêng, nhưng có thể chia sẻ phần tài nguyên chung còn trống theo cơ chế enforcement. Các số đã được chọn để không vượt ngân sách Pod, phù hợp ví dụ thực hành.
+The **Pod-level** section defines a 300m CPU request / 800m limit and 256Mi memory request / 512Mi limit budget. Both containers still retain individual caps while able to share unused room within the shared Pod budget under runtime enforcement. Numbers here stay within Pod bounds for clean lab practice.
 
-### 4.1 Quy tắc ưu tiên khi khai báo cả hai tầng
+### 4.1 Precedence Rules When Declaring Both Levels
 
-Theo mô hình Pod-level resources trên các phiên bản hỗ trợ:
+Under the Pod-level resources model on supported versions:
 
-1. Với **loại tài nguyên được khai báo ở cấp Pod**, giá trị Pod-level được ưu tiên khi tính request/limit hiệu lực ở cấp **Pod**; không đơn thuần cộng Pod-level request thêm vào tổng request container.
-2. Container vẫn có thể có **giới hạn riêng**; container không thể tùy tiện vượt giới hạn cgroup của nó chỉ vì phần Pod còn rảnh.
-3. Pod-level limit là **ranh giới tổng**; tổng giới hạn container có thể lớn hơn giới hạn Pod vì không nhất thiết mọi container đều đạt đỉnh cùng lúc. Riêng mỗi giới hạn container phải tuân theo ràng buộc API khi resize.
-4. Với **loại tài nguyên không khai báo ở Pod-level**, effective request/limit tiếp tục được tính theo các quy tắc container/init containers và overhead tương ứng.
-5. QoS và OOM score chịu ảnh hưởng của tài nguyên ở cả hai tầng. Không lấy công thức QoS từ manifest cũ áp máy móc khi Pod-level resources đã được khai báo.
+1. For **resource types declared at the Pod level**, Pod-level values take precedence when determining effective **Pod** request/limit; do not simply add Pod-level requests onto summed container requests.
+2. Containers may still define **individual limits**; a container cannot arbitrarily exceed its own cgroup cap simply because the Pod has spare headroom.
+3. Pod-level limit is the **aggregate boundary**; summed container limits may exceed the Pod limit because containers do not necessarily peak simultaneously. Individual container limits remain subject to API validation rules during resizing.
+4. For **resource types omitted at Pod-level**, effective requests/limits continue using container/init container and overhead rules.
+5. QoS and OOM scoring are influenced by both levels. Never mechanically apply legacy container-only QoS formulas once Pod-level resources are declared.
 
-**Ví dụ tư duy:** Pod cấp request CPU 300m trong khi app 100m và helper 50m. Scheduler không cộng thành 450m chỉ vì cả hai tầng cùng có request; với CPU tại Pod-level, ngân sách Pod được ưu tiên trong mô hình hỗ trợ. Nhưng nếu app có limit CPU 500m, nó vẫn chịu giới hạn đó ngay cả khi limit Pod là 800m.
+**Mental check:** Pod sets CPU request 300m while `app` requests 100m and `helper` 50m. The scheduler does not sum them to 450m simply because both layers specify requests; with CPU set at Pod-level, the Pod budget governs in supported models. Yet if `app` sets CPU limit 500m, it remains bounded by 500m even though the Pod limit is 800m.
 
-### 4.2 Loại tài nguyên nào được cấp Pod-level?
+### 4.2 Which Resource Types Support Pod-Level?
 
-Trong phạm vi Kubernetes v1.37, `Pod.spec.resources` hỗ trợ:
+Through Kubernetes v1.37, `Pod.spec.resources` supports:
 
 - `cpu`;
 - `memory`;
-- `hugepages-<size>`, khi node/ứng dụng thực sự dùng huge pages.
+- `hugepages-<size>`, when nodes/applications actually use huge pages.
 
-**Không** suy rộng thành hỗ trợ `ephemeral-storage`, GPU, thiết bị mở rộng hoặc bất kỳ extended resource nào ở Pod-level chỉ vì chúng được khai báo ở cấp container. Với GPU/thiết bị, phải tham khảo cơ chế cấp tài nguyên theo device plugin/Dynamic Resource Allocation phù hợp.
+**Do not** assume Pod-level support extends to `ephemeral-storage`, GPUs, or any extended resource merely because containers declare them. For GPUs/devices, use appropriate device plugin or Dynamic Resource Allocation mechanisms.
 
-**Lưu ý:** hugepages có quy tắc request/limit đặc thù, không được overcommit như CPU; chúng có thể được khai báo Pod-level trên phiên bản hỗ trợ, **nhưng không thuộc loại được in-place resize cơ bản** trong hướng dẫn này.
+**Note:** hugepages follow specialized request/limit rules and are not overcommitted like CPU; they may be declared at Pod-level on supported versions, **yet do not belong to standard in-place resizing** in this guide.
 
-### 4.3 Hạn chế OS và resource managers
+### 4.3 OS and Resource Manager Constraints
 
-- Theo tài liệu upstream v1.37, **Pod-level resources không hỗ trợ Windows Pods**. Không dùng manifest này làm mặc định cho node Windows.
-- Nếu cần NUMA alignment, CPU Manager/Memory Manager/Topology Manager, phải kiểm tra thêm `PodLevelResourceManagers` và policy runtime; **không** mặc định suy rằng Pod-level CPU/memory tự áp các chính sách topology như container-level.
-- `PodLevelResourceManagers` là một feature gate **riêng**: alpha v1.36, beta v1.37 nhưng mặc định tắt trong bảng gate hiện hành. Việc Pod-level resources hỗ trợ beta không có nghĩa quản lý NUMA cấp Pod đã đồng thời bật.
-- Cần kiểm tra support của kubelet trên **tất cả node đủ điều kiện** nếu cluster chạy mixed-version trong thời gian nâng cấp.
+- Per upstream v1.37 docs, **Pod-level resources do not support Windows Pods**. Never use these manifests by default on Windows nodes.
+- When needing NUMA alignment, CPU Manager, Memory Manager, or Topology Manager, additionally verify `PodLevelResourceManagers` and runtime policy; **do not** assume Pod-level CPU/memory automatically applies container-level topology policies.
+- `PodLevelResourceManagers` is a **separate** feature gate: alpha v1.36, beta v1.37 yet disabled by default in current gate tables. Beta `PodLevelResources` does not mean Pod-level NUMA management is enabled too.
+- Verify kubelet support across **all eligible nodes** if the cluster spans mixed versions during upgrades.
 
-### 4.4 Pod-level resources trong Deployment đặt ở đâu?
+### 4.4 Where Do Pod-Level Resources Go in a Deployment?
 
-Nếu dùng Deployment, cấu hình là `Deployment.spec.template.spec.resources`, vì nó nằm trong **Pod template**:
+In a Deployment, the path is `Deployment.spec.template.spec.resources`, inside the **Pod template**:
 
 ```yaml
 apiVersion: apps/v1
@@ -254,41 +254,41 @@ spec:
             periodSeconds: 5
 ```
 
-Đây là manifest cho **cluster có hỗ trợ Pod-level resources**. Đổi `Deployment.spec.template.spec.resources` có thể khiến Deployment tạo revision/Pod mới theo RollingUpdate; **không đồng nghĩa tự resize những Pod đang chạy** bằng `/resize`. Vì vậy phải phân biệt cập nhật controller template với lệnh resize trực tiếp Pod hiện hữu.
+This manifest targets **clusters supporting Pod-level resources**. Editing `Deployment.spec.template.spec.resources` causes the Deployment to create a new revision and replacement Pods via RollingUpdate; **it does not automatically `/resize` running Pods in place**. Always distinguish updating controller templates from resizing live Pods.
 
-## 5. In-place resize ở cấp container: thay CPU/memory trong Pod đang chạy
+## 5. Container-Level In-Place Resize: Changing CPU/Memory on a Running Pod
 
-### 5.1 Vì sao cần subresource riêng?
+### 5.1 Why a Separate Subresource?
 
-Trước khi có hỗ trợ in-place resize, cách thông thường để đổi request/limit cho ứng dụng là sửa Pod template của controller (Deployment, StatefulSet...) rồi thay Pod. Với `InPlacePodVerticalScaling`, một số trường CPU/memory có thể đổi trên **Pod hiện hữu** qua API `pods/resize`.
+Before in-place resizing, updating app requests/limits meant editing a controller's Pod template (Deployment, StatefulSet, etc.) and replacing Pods. With `InPlacePodVerticalScaling`, certain CPU/memory fields can change on an **existing Pod** via the `pods/resize` API.
 
-Đường đi:
+Flow:
 
 ```mermaid
 sequenceDiagram
     participant O as Operator / automation
     participant API as API server
-    participant K as Kubelet trên node
+    participant K as Kubelet on node
     participant CRI as Container runtime / cgroup
     O->>API: PATCH Pod /resize (CPU/memory)
-    API-->>O: Lưu desired resources, tăng generation
-    K->>API: Theo dõi Pod spec mới
-    K->>K: Kiểm tra policy, capacity, QoS
-    alt Có thể thực thi
-        K->>CRI: Điều chỉnh cgroup hoặc restart container theo resizePolicy
-        K->>API: Cập nhật status resources / observedGeneration
-    else Tạm chưa đủ tài nguyên
+    API-->>O: Stores desired resources, increments generation
+    K->>API: Watches updated Pod spec
+    K->>K: Checks policy, capacity, QoS
+    alt Executable now
+        K->>CRI: Adjusts cgroup or restarts container per resizePolicy
+        K->>API: Updates status resources / observedGeneration
+    else Temporarily short on resources
         K->>API: PodResizePending: Deferred
-    else Không thể đáp ứng trên node
+    else Impossible on node
         K->>API: PodResizePending: Infeasible
     end
 ```
 
-**Điểm quan trọng:** lệnh patch **thành công ở API** chỉ chứng minh yêu cầu mong muốn đã được lưu, **không chứng minh kubelet áp xong**. Pod có thể tồn tại trạng thái spec mới nhưng tài nguyên đang cấp ở runtime vẫn là mức cũ.
+**Crucial point:** a **successful API patch** confirms only that desired state was saved, **not that kubelet finished applying it**. A Pod can reflect the new spec while runtime enforcement remains at the old allocation.
 
-### 5.2 Ví dụ Pod có thể resize
+### 5.2 Example Resizable Pod
 
-Lưu tệp `container-resize.yaml` cho cluster lab có hỗ trợ. Ví dụ chọn QoS Guaranteed: requests và limits bằng nhau đối với CPU và memory.
+Save `container-resize.yaml` for a supported lab cluster. This example uses Guaranteed QoS: equal requests and limits for CPU and memory.
 
 ```yaml
 apiVersion: v1
@@ -316,30 +316,30 @@ spec:
           memory: "128Mi"
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `resizePolicy` đặt **trên container**, không phải `Pod.spec.resources`.
-- `NotRequired` đối với CPU có nghĩa kubelet cố thay CPU mà **không restart container**, nếu runtime/nền tảng đáp ứng.
-- `RestartContainer` đối với memory cho phép restart container khi resize memory; container vẫn nằm trong **cùng Pod** nếu các điều kiện cho phép.
-- Nếu thiếu `resizePolicy` cho một tài nguyên, mặc định là `NotRequired`.
-- Không đặt `RestartContainer` cho Pod có `spec.restartPolicy: Never` theo quy tắc API liên quan. Với ví dụ này, Pod dùng restartPolicy mặc định `Always`.
+- `resizePolicy` sits **on the container**, not under `Pod.spec.resources`.
+- `NotRequired` for CPU tells kubelet to try updating CPU **without restarting the container**, if runtime/platform allows.
+- `RestartContainer` for memory allows restarting the container when resizing memory; the container remains in the **same Pod** where conditions allow.
+- If `resizePolicy` is omitted for a resource, it defaults to `NotRequired`.
+- Do not set `RestartContainer` on Pods with `spec.restartPolicy: Never` per API validation rules. Here the Pod uses default `restartPolicy: Always`.
 
-### 5.3 Thực hiện CPU resize qua `/resize`
+### 5.3 Resizing CPU via `/resize`
 
-Sau khi Pod đã `Running`, thử tăng CPU 100m → 200m ở **cả request và limit**, giữ nguyên memory:
+Once the Pod is `Running`, raise CPU 100m → 200m in **both request and limit**, leaving memory untouched:
 
 ```bash
-# LỆNH GHI; chỉ chạy trong lab được phép và khi cluster hỗ trợ resize.
+# WRITE COMMAND; run only in an authorized lab when cluster supports resize.
 kubectl patch pod container-resize-demo -n compute-lab \
   --subresource=resize --type=merge \
   -p '{"spec":{"containers":[{"name":"sleeper","resources":{"requests":{"cpu":"200m"},"limits":{"cpu":"200m"}}}]}}'
 ```
 
-Lệnh minh họa cú pháp shell POSIX/Bash; khi dùng PowerShell, cần điều chỉnh cách quote JSON và ký tự nối dòng theo shell. `kubectl --subresource=resize` đòi hỏi client hỗ trợ (tài liệu upstream nêu `kubectl >= v1.32`).
+This shows POSIX/Bash quoting; in PowerShell, adjust JSON escaping and line continuations accordingly. `kubectl --subresource=resize` requires a compatible client (upstream docs cite `kubectl >= v1.32`).
 
-Vì Pod đang là Guaranteed, thay **request và limit cùng nhau** giữ được điều kiện QoS; chỉ tăng request lên 200m nhưng giữ limit 100m sẽ không hợp lệ, và chuyển QoS không được hỗ trợ qua resize.
+Because the Pod is Guaranteed, changing **request and limit together** preserves Guaranteed QoS; raising request to 200m while leaving limit at 100m is invalid, and changing QoS class via resize is unsupported.
 
-### 5.4 Quan sát sau khi resize
+### 5.4 Observing After Resize
 
 ```bash
 kubectl get pod container-resize-demo -n compute-lab -o yaml
@@ -350,39 +350,39 @@ kubectl get pod container-resize-demo -n compute-lab \
   -o jsonpath='{.status.containerStatuses[0].restartCount}'
 ```
 
-Phải so:
+Compare these fields:
 
-| Nguồn | Trường | Cần biết |
+| Source | Field | What it tells you |
 |---|---|---|
-| Mong muốn | `spec.containers[0].resources` | Yêu cầu mới đã được API chấp nhận. |
-| Đã cấp/thực thi | `status.containerStatuses[0].resources` | Kubelet báo tài nguyên thực đã áp cho container. |
-| Kế toán phân bổ | `status.containerStatuses[0].allocatedResources` nếu có | Thông tin cấp phát được kubelet ghi, chủ yếu phục vụ điều phối. |
-| Tiến độ | `status.conditions` | Xem `PodResizePending` / `PodResizeInProgress`, reason và message. |
-| Phiên bản yêu cầu | `metadata.generation` và `status.observedGeneration` khi hỗ trợ | Xác định kubelet đã quan sát spec thế hệ nào. |
-| Khởi động lại | `restartCount`, containerID/startedAt và log | Xác minh có restart ngoài dự kiến hay không. |
+| Desired | `spec.containers[0].resources` | New request accepted by the API. |
+| Enforced/active | `status.containerStatuses[0].resources` | Resources kubelet reports actually applied to the container. |
+| Allocation accounting | `status.containerStatuses[0].allocatedResources` if present | Allocation recorded by kubelet, primarily for scheduling/accounting. |
+| Progress | `status.conditions` | Check `PodResizePending` / `PodResizeInProgress`, reasons, and messages. |
+| Spec generation | `metadata.generation` and `status.observedGeneration` when supported | Confirms which spec generation kubelet observed. |
+| Restarts | `restartCount`, `containerID`/`startedAt`, and logs | Confirms whether unexpected restarts happened. |
 
-Nếu `spec` đã là CPU 200m nhưng `status.containerStatuses[].resources` vẫn 100m, **đừng thông báo resize đã hoàn tất**. Đọc condition và Node events, xem liệu request đang Deferred/InProgress hoặc bị Infeasible.
+If `spec` shows 200m CPU yet `status.containerStatuses[].resources` still shows 100m, **do not report the resize complete**. Inspect conditions and Node events to see if it is `Deferred`/`InProgress` or `Infeasible`.
 
-### 5.5 Điều kiện `PodResizePending` và `PodResizeInProgress`
+### 5.5 `PodResizePending` and `PodResizeInProgress` Conditions
 
-| Condition/reason | Nghĩa | Hướng xử lý |
+| Condition/reason | Meaning | Action |
 |---|---|---|
-| `PodResizePending` / `Deferred` | Kubelet chưa đủ điều kiện thực hiện ngay, có thể thử lại khi node còn thêm tài nguyên. | Kiểm tra allocatable, workloads khác, đợi theo SLO hoặc giảm request/đổi node qua rollout. |
-| `PodResizePending` / `Infeasible` | Yêu cầu không thể đáp ứng trên node hiện tại, ví dụ lớn hơn capacity node. | Đặt mức khả thi hoặc chuyển workload sang node phù hợp bằng thay Pod/rollout có kiểm soát. |
-| `PodResizeInProgress` | Đã bắt đầu thực hiện, vẫn đang áp thay đổi. | Quan sát status và container behavior, không coi API patch là hoàn thành. |
-| Không còn condition pending/in-progress, status phản ánh mức mới | Tín hiệu resize đã hoàn tất theo kubelet. | Kiểm tra thêm metric, QoS, throttling/OOM, request thật. |
+| `PodResizePending` / `Deferred` | Kubelet lacks immediate capacity; may retry once node resources free up. | Check allocatable, neighbor workloads, wait per SLO, or lower request/roll onto another node. |
+| `PodResizePending` / `Infeasible` | Request cannot be satisfied on current node (e.g., exceeds node capacity). | Choose a feasible size or move workload via controlled Pod replacement/rollout. |
+| `PodResizeInProgress` | Resize started and is actively being applied. | Monitor status and container health; do not equate API patch with completion. |
+| Pending/in-progress conditions cleared, status matches new spec | Resize completed according to kubelet. | Verify metrics, QoS, throttling/OOM, and real request handling. |
 
-Kubelet có thể retry những resize `Deferred`; với phiên bản/tính năng khác nhau, scheduler/preemption cho resize có hành vi bổ sung. Không dựa vào scheduler sẽ tự evict workload khác để nhường tài nguyên nếu cluster **không** bật các feature gate riêng và chính sách PriorityClass phù hợp.
+Kubelet can retry `Deferred` resizes; depending on version and features, scheduler/preemption behavior for resizes varies. Never count on the scheduler automatically evicting other workloads to make room unless your cluster explicitly enables dedicated feature gates and `PriorityClass` policies.
 
-## 6. In-place resize ngân sách cấp Pod: một tính năng khác
+## 6. In-Place Resizing of the Pod-Level Budget: A Distinct Feature
 
-Khi `PodLevelResources` đã được bật, Pod có thể đặt ngân sách CPU/memory tổng. Nhưng **đổi ngân sách đó sau khi Pod đã chạy** cần `InPlacePodLevelResourcesVerticalScaling` và các điều kiện phiên bản tương ứng.
+Once `PodLevelResources` is enabled, a Pod can declare an aggregate CPU/memory budget. However, **modifying that budget while the Pod runs** requires `InPlacePodLevelResourcesVerticalScaling` and matching version support.
 
-Đây là thay đổi `Pod.spec.resources`, **không phải** `spec.containers[].resources`.
+This modifies `Pod.spec.resources`, **not** `spec.containers[].resources`.
 
-### 6.1 Ví dụ resize Pod-level CPU
+### 6.1 Example: Resizing Pod-Level CPU
 
-Giả sử `pod-budget-demo` ở phần 4 đã được tạo trên cluster hỗ trợ **Pod-level in-place resize** và `spec.resources` ban đầu:
+Suppose `pod-budget-demo` from Section 4 runs on a cluster supporting **Pod-level in-place resize** with initial `spec.resources`:
 
 ```yaml
 spec:
@@ -395,77 +395,77 @@ spec:
       memory: "512Mi"
 ```
 
-Trong cluster lab đã xác nhận hỗ trợ, có thể tăng ngân sách CPU Pod:
+On a verified lab cluster, raise the Pod CPU budget:
 
 ```bash
-# LỆNH GHI. Chỉ chạy sau khi kiểm tra gate, quota và tài nguyên node.
+# WRITE COMMAND. Run only after verifying gates, quotas, and node resources.
 kubectl patch pod pod-budget-demo -n compute-lab \
   --subresource=resize --type=merge \
   -p '{"spec":{"resources":{"requests":{"cpu":"400m"},"limits":{"cpu":"1000m"}}}}'
 ```
 
-Lệnh chỉ thay **request/limit CPU cấp Pod**; không thay `memory` hay từng container. Giá trị mới cần đáp ứng quy tắc API, quota và capacity.
+This patches only **Pod-level CPU request/limit**, leaving `memory` and individual containers untouched. New values must still pass API validation, quotas, and capacity.
 
-**Khác với container resize:** thay ngân sách Pod-level chỉ điều chỉnh giới hạn tổng ở cấp Pod, **không tự yêu cầu restart các container**. Nếu **đồng thời đổi** tài nguyên từng container, `resizePolicy` của **container** vẫn quyết định khi nào cần restart.
+**Contrast with container resizing:** changing the Pod-level budget updates the aggregate Pod cap **without inherently requiring container restarts**. If you **also change** individual container resources, each container's `resizePolicy` still governs restarts.
 
-### 6.2 Kiểm tra ràng buộc giữa Pod và container
+### 6.2 Validating Pod vs. Container Constraints
 
-Theo tài liệu resize cấp Pod v1.37:
+Per v1.37 Pod-level resize documentation:
 
-- **Pod-level requests** sau resize phải **≥ tổng requests tương ứng của các container**, theo quy tắc validation hỗ trợ; ví dụ yêu cầu Pod CPU 100m khi các container đang yêu cầu tổng 150m sẽ không hợp lệ.
-- Với **Pod-level limits**, **mỗi giới hạn của từng container** không được lớn hơn limit Pod tương ứng; nhưng **tổng** giới hạn container **có thể** lớn hơn limit Pod để chia sẻ idle capacity.
-- Với tài nguyên không hỗ trợ resize, phải thay Pod/rollout thay vì cố patch.
-- Các giới hạn QoS, loại container, node/OS và resource managers vẫn áp dụng.
+- Post-resize **Pod-level requests** must be **≥ the sum of corresponding container requests** per supported validation rules; e.g., requesting 100m Pod CPU when containers total 150m is invalid.
+- For **Pod-level limits**, **each individual container's limit** cannot exceed the Pod limit, yet the **sum** of container limits **may** exceed the Pod limit to share idle capacity.
+- For resource types not supporting resize, replace Pods via rollout instead of patching.
+- QoS, container-type, node/OS, and resource manager constraints still apply.
 
-Ví dụ trong bài, app request 100m và helper 50m, nên Pod CPU request 400m đáp ứng điều kiện tổng request 150m. App limit 500m và helper 300m đều ≤ Pod limit 1000m.
+In our example, `app` requests 100m and `helper` 50m, so a 400m Pod CPU request clears the 150m sum. `app` limit 500m and `helper` limit 300m are both ≤ the 1000m Pod limit.
 
-### 6.3 Điều kiện tiên quyết trong phiên bản mới
+### 6.3 Prerequisites in Newer Releases
 
-Trên upstream v1.37, tài liệu thao tác Pod-level resize yêu cầu các feature gate liên quan, bao gồm:
+In upstream v1.37, Pod-level resize documentation requires relevant feature gates, including:
 
 - `PodLevelResources`;
 - `InPlacePodVerticalScaling`;
 - `InPlacePodLevelResourcesVerticalScaling`;
-- `NodeDeclaredFeatures` và khả năng node/runtime tương ứng.
+- `NodeDeclaredFeatures` and matching node/runtime support.
 
-Dù gate mặc định bật trong bản upstream phù hợp, một managed cluster vẫn có thể không cho phép bật/tùy chỉnh feature gate, có node không hỗ trợ, hoặc có policy admission từ chối. Đừng lấy phiên bản `kubectl` làm bằng chứng duy nhất. Nếu yêu cầu trên nhiều node, phải bảo đảm tính tương thích node và đường scheduling; nếu không, giữ cách **thay Pod từ controller template**.
+Even when gates default to on upstream, managed clusters may disallow customizing gates, include older incompatible nodes, or block changes via admission policies. Never treat `kubectl` version as sole proof. When running across multiple nodes, verify node compatibility and scheduling; otherwise stick to **controller template rollouts**.
 
-## 7. Giới hạn và ngoại lệ theo phiên bản cần hiểu trước khi resize
+## 7. Version Limits and Exceptions to Know Before Resizing
 
-Các khả năng resize được mô tả tại đây áp dụng chủ yếu cho **CPU và memory**; không có nghĩa mọi thuộc tính Pod đều đổi được. Bảng dưới đây chỉ ra những câu trả lời thường bị nói quá:
+The resize capabilities described here apply primarily to **CPU and memory**; they do not make every Pod attribute mutable. This table highlights commonly overstated claims:
 
-| Tình huống | Kết luận an toàn | Vì sao |
+| Scenario | Safe conclusion | Why |
 |---|---|---|
-| **Tăng CPU request/limit** | Có thể in-place trên bản hỗ trợ; vẫn có thể Deferred/Infeasible nếu node thiếu capacity. | Controller/kubelet phải đảm bảo phân bổ; không vượt allocatable tùy ý. |
-| **Giảm CPU limit** | Có thể áp giới hạn mới mà không thay Pod nếu chính sách cho phép. | App có thể bị throttle mạnh hơn và tăng latency. |
-| **Tăng memory limit** | Có thể in-place; cân nhắc `resizePolicy` và behavior runtime/app. | Giới hạn cgroup có thể thay, nhưng JVM/heap hoặc cache không tự thay cấu hình nội bộ. |
-| **Giảm memory limit** | Rủi ro cao, không bảo đảm tránh OOM nếu usage gần/vượt limit. | Kubelet có kiểm tra best-effort nhưng có race và áp lực memory đang hoạt động. |
-| **Đổi QoS từ BestEffort sang Burstable** | Không coi là thao tác resize hợp lệ. | QoS của Pod hiện hữu cố định theo lúc tạo. |
-| **Giảm request/limit Guaranteed không đồng bộ** | Không hợp lệ hoặc gây vi phạm phân loại QoS. | Guaranteed cần giữ requests=limits cho CPU/memory theo quy tắc. |
-| **Resize ephemeral-storage, GPU hoặc hugepages** | Không thuộc nhóm in-place CPU/memory cơ bản. | Cần cơ chế/tài nguyên khác; hugepages được khai báo Pod-level nhưng không tự resize như CPU. |
-| **Windows Pod** | Không hỗ trợ Pod-level resources/in-place resize như Linux trong phạm vi upstream v1.37. | Khác biệt hệ điều hành và runtime. |
-| **Static CPU/Memory Manager policy** | Có thể chặn in-place resize. | Tài nguyên/NUMA được cấp theo policy không thể thay tùy ý. |
-| **Pod dùng swap** | Có giới hạn riêng cho memory requests và `resizePolicy`. | Không bảo đảm memory resize theo mọi cấu hình swap. |
-| **Ephemeral container** | Không resize theo cơ chế này. | Debug container không được quản lý như app container thường. |
-| **Init container** | Khả năng thay đổi khác giữa v1.35/v1.36/v1.37; phải đọc bản docs tương ứng. | Hỗ trợ resize init container đã tiến triển, không suy từ container thường. |
+| **Raise CPU request/limit** | Possible in-place on supported versions; may still hit Deferred/Infeasible if node lacks capacity. | Controller/kubelet must honor allocation; cannot exceed allocatable freely. |
+| **Lower CPU limit** | Can apply the tighter cap without replacing the Pod if policy permits. | App may suffer heavier throttling and latency spikes. |
+| **Raise memory limit** | Possible in-place; check `resizePolicy` and runtime/app behavior. | Cgroup cap rises, yet JVM heaps or app caches do not auto-reconfigure. |
+| **Lower memory limit** | High risk; no guarantee against OOM if usage is near/above target limit. | Kubelet performs best-effort checks, yet races and live memory pressure exist. |
+| **Change QoS from BestEffort to Burstable** | Invalid resize operation. | An existing Pod's QoS is immutable after creation. |
+| **Desynchronize Guaranteed request/limit** | Invalid or breaks QoS rules. | Guaranteed must keep requests=limits for CPU and memory. |
+| **Resize ephemeral-storage, GPU, or hugepages** | Outside basic in-place CPU/memory scope. | Separate mechanics; hugepages declare Pod-level yet do not resize like CPU. |
+| **Windows Pods** | Pod-level resources/in-place resize unsupported like Linux in upstream v1.37 scope. | OS and runtime differences. |
+| **Static CPU/Memory Manager policy** | May block in-place resize. | Exclusively pinned/NUMA allocations cannot be mutated arbitrarily. |
+| **Pods using swap** | Special restrictions on memory requests and `resizePolicy`. | Memory resize behavior is not guaranteed across all swap setups. |
+| **Ephemeral containers** | Not resized by this mechanism. | Debug containers are not managed like regular app containers. |
+| **Init containers** | Capabilities evolve between v1.35/v1.36/v1.37; verify version-specific docs. | Init container resize support evolved separately from regular containers. |
 
-**Lưu ý về init container:** trong hướng dẫn v1.36, non-restartable init container chưa hỗ trợ in-place resize; tài liệu v1.37 đã mở rộng phạm vi cho một số init container **đang chạy**, nhưng không cho restart policy `RestartContainer` đối với non-restartable init. Cần kiểm tra phiên bản và feature gate, không làm ví dụ lab trên init container production.
+**Note on init containers:** in v1.36 guides, non-restartable init containers did not support in-place resize; v1.37 expanded support to certain **running** init containers while still disallowing `RestartContainer` policy on non-restartable init containers. Always verify exact version and gates, and never experiment on production init containers.
 
-Ngoài ra, tại v1.37 có những feature gate alpha **riêng** cho trường hợp như resize `emptyDir medium: Memory` hoặc scheduler preemption cho request đang Deferred. Không trộn chúng vào câu khẳng định “resize CPU/memory đã stable” vì các trường hợp bổ sung này không nhất thiết được bật.
+Additionally, v1.37 includes **separate** alpha gates for cases like resizing `emptyDir medium: Memory` or scheduler preemption for Deferred resizes. Never lump those into claims that "CPU/memory resize is stable," as extra gates are not necessarily enabled.
 
-### 7.1 Resize không phải bảo đảm “không gián đoạn”
+### 7.1 In-Place Resize Does Not Guarantee "Zero Disruption"
 
-- Pod UID/IP có thể giữ nguyên khi resize tại chỗ, **nhưng container vẫn có thể restart** nếu `resizePolicy` cho phép hoặc runtime/app gặp lỗi.
-- CPU quota thay đổi có thể gây throttling và làm readiness probe chậm hơn.
-- Giảm memory limit khi heap đang lớn có thể gây OOMKill; tăng memory limit không tự cấu hình heap JVM, memory pool ứng dụng hoặc garbage collector.
-- Một resize `Deferred` có thể kéo dài; nếu không có timeout/alert, hệ thống vận hành có thể nhầm spec mới là giới hạn đang thực thi.
-- Phụ thuộc node/runtime cgroup, OS và các policy khác không tự biến mất chỉ vì API server hỗ trợ subresource.
+- Pod UID/IP can remain unchanged during in-place resize, **yet containers can still restart** if `resizePolicy` allows or the runtime/app hits errors.
+- Changing CPU quotas can induce throttling and slow readiness probes.
+- Lowering memory limits while heap is large can trigger `OOMKilled`; raising memory limits does not reconfigure JVM heap, app memory pools, or GC.
+- A `Deferred` resize can linger; without timeouts or alerts, operators may mistake the new spec for the enforced limit.
+- Node/runtime cgroup, OS, and policy constraints do not vanish just because the API server accepts `/resize`.
 
-## 8. Kịch bản thực hành trên cluster lab
+## 8. Lab Scenarios on a Lab Cluster
 
-> **Không chạy lệnh ghi trên production chỉ để thử tính năng mới.** Bài tập yêu cầu cluster/namespace lab được cấp phép. Chia thành hai nhánh: **A** khai báo Pod-level resources (v1.34+ có gate), **B** resize CPU container (v1.35+ stable hoặc bản beta đã được bật). Nhánh **C** resize Pod-level tại chỗ chỉ chạy khi cluster đáp ứng v1.36+ và mọi gate/node liên quan.
+> **Never run write commands in production just to test new features.** Labs require an authorized lab cluster/namespace. Split into branches: **A** declares Pod-level resources (v1.34+ with gates), **B** resizes container CPU (v1.35+ stable or beta enabled). Branch **C** (in-place Pod-level resize) runs only when the cluster meets v1.36+ with all relevant gates/nodes.
 
-### Bước 1 — Kiểm tra phiên bản và context (chỉ đọc)
+### Step 1 — Check Versions and Context (Read-Only)
 
 ```bash
 kubectl config current-context
@@ -475,7 +475,7 @@ kubectl get nodes -o custom-columns=NAME:.metadata.name,KUBELET:.status.nodeInfo
 kubectl get namespace compute-lab
 ```
 
-Nếu có quyền xem các API resource/schema:
+If permitted to inspect API schemas:
 
 ```bash
 kubectl explain pod.spec.resources
@@ -484,216 +484,216 @@ kubectl explain pod.spec.containers.resizePolicy
 kubectl get --raw /version
 ```
 
-**Không nhầm:** `kubectl explain` thấy field trong schema **không xác nhận** gate đã bật trên mọi node; `kubectl version` cũng không nêu rõ runtime và toàn bộ gates. Hỏi đội platform/cluster admin về feature gate và tham khảo tài liệu Kubernetes **đúng minor version**. Với cluster self-managed, kiểm tra cấu hình component tương ứng qua quy trình quản trị, không sửa flag control plane hoặc kubelet trực tiếp trong bài lab.
+**Do not confuse:** seeing a field in `kubectl explain` **does not confirm** gates are enabled on every node; `kubectl version` also hides runtime details and gates. Ask platform/cluster admins about active feature gates and consult Kubernetes docs for the **exact minor version**. On self-managed clusters, inspect component configs through admin processes—never edit control plane or kubelet flags directly in a lab.
 
-Nếu namespace chưa có, chỉ tạo trên lab được phép:
+If the namespace does not exist, create it only in an authorized lab:
 
 ```bash
 kubectl create namespace compute-lab
 ```
 
-### Bước 2 — Nhánh A: tạo Pod ngân sách cấp Pod
+### Step 2 — Branch A: Create a Pod-Budgeted Pod
 
-Chỉ khi cluster hỗ trợ `PodLevelResources`, lưu manifest `pod-budget-demo.yaml` ở phần 4 và kiểm tra:
+Only when the cluster supports `PodLevelResources`, save `pod-budget-demo.yaml` from Section 4 and validate:
 
 ```bash
 kubectl apply --dry-run=server -f pod-budget-demo.yaml
 kubectl diff -f pod-budget-demo.yaml
 
-# LỆNH GHI, chỉ dùng cluster lab:
+# WRITE COMMAND, lab cluster only:
 kubectl apply -f pod-budget-demo.yaml
 
-# Các lệnh chỉ đọc:
+# Read-only checks:
 kubectl get pod pod-budget-demo -n compute-lab -o wide
 kubectl describe pod pod-budget-demo -n compute-lab
 kubectl get pod pod-budget-demo -n compute-lab -o yaml
 ```
 
-Dùng cùng tên tệp bạn đã lưu. `--dry-run=server` kiểm tra phần lớn schema/admission nhưng không chứng minh Pod được schedule hoặc node/runtime enforce đủ mọi yêu cầu. `kubectl diff` có thể trả exit code 1 khi có thay đổi dự kiến.
+Keep filenames consistent. `--dry-run=server` checks schema/admission yet does not prove scheduling or node/runtime enforcement. `kubectl diff` may return exit code 1 when diffs are expected.
 
-Đọc `.spec.resources` và container resources cùng `.status.qosClass`. Nếu Pod Pending vì CPU/memory request, tìm thông điệp `FailedScheduling` và capacity; đừng đổi thành `requests=0` để vượt qua chính sách mà không hiểu ảnh hưởng.
+Inspect `.spec.resources`, container resources, and `.status.qosClass`. If Pending due to CPU/memory requests, read `FailedScheduling` messages and capacity rather than setting `requests=0` to sneak past checks.
 
-### Bước 3 — Nhánh B: tạo Pod rồi resize CPU của container
+### Step 3 — Branch B: Create a Pod and Resize Container CPU
 
-Lưu `container-resize.yaml` từ phần 5.2 và kiểm tra:
+Save `container-resize.yaml` from Section 5.2 and validate:
 
 ```bash
 kubectl apply --dry-run=server -f container-resize.yaml
 kubectl diff -f container-resize.yaml
 
-# LỆNH GHI, dùng namespace lab:
+# WRITE COMMAND, lab namespace:
 kubectl apply -f container-resize.yaml
 
-# Kiểm tra Pod Running trước khi resize:
+# Confirm Pod is Running before resizing:
 kubectl get pod container-resize-demo -n compute-lab -o wide
 kubectl get pod container-resize-demo -n compute-lab -o yaml
 ```
 
-Ghi nhận `metadata.uid`, CPU/memory ở `spec`, `status.containerStatuses[*].resources`, `restartCount`, `status.qosClass`. Chạy lệnh `kubectl patch ... --subresource=resize` từ phần 5.3 **chỉ khi** xác nhận phiên bản và quyền ghi subresource.
+Record `metadata.uid`, CPU/memory in `spec`, `status.containerStatuses[*].resources`, `restartCount`, and `status.qosClass`. Run `kubectl patch ... --subresource=resize` from Section 5.3 **only after** confirming version support and subresource RBAC.
 
-Sau patch, quan sát bằng lệnh phần 5.4 cho tới khi status kubelet phản ánh CPU 200m hoặc điều kiện báo lỗi. Không ghi “thành công” khi chỉ có kết quả API patch.
+After patching, monitor with Section 5.4 commands until kubelet status shows 200m CPU or an error condition. Never declare "success" solely from the API patch response.
 
-### Bước 4 — Nhánh C: resize Pod-level khi gate được hỗ trợ
+### Step 4 — Branch C: Pod-Level Resize When Gates Are Supported
 
-Chỉ trên cluster hỗ trợ `InPlacePodLevelResourcesVerticalScaling`, dùng Pod `pod-budget-demo` đã chạy từ nhánh A:
+Only on clusters supporting `InPlacePodLevelResourcesVerticalScaling`, using `pod-budget-demo` from Branch A:
 
 ```bash
-# Xem trạng thái trước khi ghi:
+# Inspect state before writing:
 kubectl get pod pod-budget-demo -n compute-lab -o yaml
 
-# LỆNH GHI, dùng lệnh ở phần 6.1 khi đủ điều kiện:
+# WRITE COMMAND, use the command from Section 6.1 when prerequisites hold:
 # kubectl patch pod pod-budget-demo ... --subresource=resize ...
 
-# Kiểm tra sau khi patch:
+# Inspect after patching:
 kubectl get pod pod-budget-demo -n compute-lab -o yaml
 kubectl describe pod pod-budget-demo -n compute-lab
 ```
 
-Lệnh patch đầy đủ đã có trong phần 6.1; dòng ở đây là chú thích nhắc bước, **không** phải lệnh trực tiếp chạy. Đặc biệt đối chiếu Pod-level `spec.resources`, resize conditions, kubelet status và các limit/runtime metrics được phép quan sát. Không dựa vào `kubectl top` để chứng minh **limit mới**: metrics-server chủ yếu cho biết usage, không phải mọi giá trị cgroup.
+The complete patch command appears in Section 6.1; the commented line here is a reminder, **not** a runnable command. Cross-check Pod-level `spec.resources`, resize conditions, kubelet status, and authorized runtime metrics. Never rely on `kubectl top` to prove **new limits**: metrics-server reports usage, not cgroup limits.
 
-### Bước 5 — Dọn dẹp đúng phạm vi
+### Step 5 — Scoped Cleanup
 
-Chỉ xóa những Pod lab do bạn tạo, không xóa namespace chia sẻ:
+Delete only the lab Pods you created, preserving shared namespaces:
 
 ```bash
 kubectl delete pod pod-budget-demo container-resize-demo -n compute-lab --ignore-not-found
 ```
 
-Nếu còn Deployment `web` ở phần minh họa do bạn tự triển khai trong lab, cần dọn riêng bằng quy trình được phép. **Không** thử delete/recreate production Pod để quan sát resize vì có thể gây gián đoạn và mất state gắn với Pod.
+If you also deployed the illustrative `web` Deployment in your lab, clean it up via approved commands. **Never** delete/recreate production Pods just to test resize behavior, as doing so disrupts traffic and drops Pod-bound state.
 
-## 9. Deployment, HPA, VPA và GitOps: ai sở hữu tài nguyên mong muốn?
+## 9. Deployment, HPA, VPA, and GitOps: Who Owns Desired Resources?
 
-Điều quan trọng trong vận hành thực tế: **in-place patch Pod** thay đổi trạng thái của **một Pod hiện hữu**, còn Deployment/StatefulSet quản lý **Pod template cho các Pod được tạo sau này**.
+Crucial operational reality: **in-place patching a Pod** alters **one existing Pod**, while a Deployment/StatefulSet owns the **Pod template for future Pods**.
 
-### 9.1 Khi một Pod do Deployment sở hữu
+### 9.1 When a Deployment Owns the Pod
 
-Một Deployment có Pod template CPU 100m, nhưng người vận hành in-place resize một Pod lên 200m:
+Suppose a Deployment template specifies 100m CPU, and an operator in-place resizes a Pod to 200m:
 
-- Pod đang chạy có thể được kubelet cấp 200m nếu request được chấp nhận.
-- **Deployment template vẫn ghi 100m** nếu chưa sửa.
-- Khi Pod bị thay vì rollout, scale hoặc node failure, Pod mới có thể trở lại 100m.
-- Nếu muốn trạng thái dài hạn **nhất quán và có thể tái lập**, cập nhật nguồn Deployment template/Helm/GitOps theo quy trình. Nhưng đổi template lại có thể tạo revision/rollout và Pod mới; không được hứa rằng update template tự động đồng bộ in-place cho Pod đang chạy.
+- The running Pod may receive 200m from kubelet if admitted.
+- **The Deployment template still says 100m** until updated.
+- When that Pod is replaced by a rollout, scale event, or node loss, the new Pod reverts to 100m.
+- For **consistent, reproducible** long-term state, update the Deployment template/Helm/GitOps source per workflow. Keep in mind editing the template normally triggers a new revision/rollout of replacement Pods; never promise that template updates automatically sync in-place onto existing Pods.
 
-Đây là lý do phải xác định **nguồn chân lý** trước khi dùng `kubectl patch pod --subresource=resize` trên workload controller-managed.
+Identify the **source of truth** before running `kubectl patch pod --subresource=resize` on controller-managed workloads.
 
-### 9.2 HPA và VPA không tương đương
+### 9.2 HPA and VPA Are Not Equivalent
 
-| Cơ chế | Nó điều chỉnh gì? | Liên hệ với resize |
+| Mechanism | What does it adjust? | Relationship to resize |
 |---|---|---|
-| **HPA** | Số replica dựa trên metric (CPU utilization hoặc metric khác). | Không đồng nghĩa tự thay CPU request/limit; thay request có thể ảnh hưởng chỉ số CPU utilization của HPA. |
-| **VPA** | Đề xuất/điều chỉnh request tài nguyên theo dữ liệu sử dụng, tùy bản VPA và update mode. | Một số phiên bản/controller có hỗ trợ in-place hoặc chế độ như `InPlaceOrRecreate`; phải kiểm tra plugin/policy thực tế. |
-| **Deployment RollingUpdate** | Quản lý các Pod/ReplicaSet khi template đổi. | Có thể tạo Pod mới với request/limit mới, không yêu cầu feature gate resize tại chỗ. |
-| **Pod `/resize`** | Điều chỉnh CPU/memory của Pod đang chạy khi hỗ trợ. | Không tự cập nhật bản khai báo controller hay Git. |
+| **HPA** | Replica count from metrics (CPU utilization or others). | Does not adjust container CPU requests/limits; editing requests shifts HPA CPU utilization percentages. |
+| **VPA** | Recommends/adjusts resource requests from usage history, per VPA version and update mode. | Some versions/controllers support in-place modes like `InPlaceOrRecreate`; verify actual plugin/policy. |
+| **Deployment RollingUpdate** | Replaces Pods/ReplicaSets when template changes. | Creates new Pods with updated requests/limits without needing in-place resize gates. |
+| **Pod `/resize`** | Adjusts CPU/memory on running Pods when supported. | Does not update controller specs or Git manifests. |
 
-Không để một automation in-place resize, VPA và GitOps **cùng ghi** giá trị tài nguyên mà không có quy tắc ownership/priority. Nếu hai nguồn liên tục ghi đè, có thể dẫn đến drift và thay đổi không ổn định.
+Never let in-place resize automation, VPA, and GitOps **write to the same fields** without clear ownership/precedence rules. Competing writers cause drift and endless churn.
 
-### 9.3 Tác động tới quota, HPA và cost
+### 9.3 Impact on Quotas, HPA, and Cost
 
-- **Quota:** request lớn hơn có thể bị admission/kiểm tra quota từ chối hoặc làm namespace thiếu ngân sách; kiểm tra `ResourceQuota` và `LimitRange` theo phiên bản/gate hỗ trợ.
-- **Capacity:** CPU/memory request mới có thể khiến node không đủ chỗ hoặc làm scheduler khó đặt Pod khác.
-- **HPA CPU utilization:** CPU usage tính tỷ lệ theo request, nên thay request có thể làm thay đổi tỷ lệ hiển thị dù usage không thay.
-- **Giới hạn CPU:** tăng limit có thể giảm throttling nếu node còn CPU; giảm limit có thể tăng latency và làm readiness timeout.
-- **Memory:** giảm limit có rủi ro OOM; tăng memory không bảo đảm ứng dụng tự tăng heap hay cải thiện hiệu suất.
-- **Chi phí:** requests cao hơn có thể giảm khả năng bin packing, tăng nhu cầu node/cluster autoscaler dù CPU thực không tăng.
+- **Quotas:** higher requests can be rejected by admission/quota checks or exhaust namespace budgets; check `ResourceQuota` and `LimitRange` support for your version/gates.
+- **Capacity:** higher CPU/memory requests can fill nodes or make placing other Pods harder.
+- **HPA CPU utilization:** CPU usage is divided by request, so resizing requests shifts utilization percentages even when traffic is unchanged.
+- **CPU limits:** raising limits eases throttling if nodes have spare CPU; lowering limits risks latency spikes and readiness timeouts.
+- **Memory:** lowering limits risks OOM; raising limits does not auto-tune app heaps or speed up code.
+- **Cost:** higher requests lower bin-packing density, prompting node/cluster autoscalers to provision more nodes even when actual CPU usage is flat.
 
-## 10. Chẩn đoán thất bại theo đúng lớp
+## 10. Layered Failure Diagnosis
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xác minh |
+| Symptom | Common cause | Verification |
 |---|---|---|
-| `unknown field "resources"` dưới PodSpec | Cluster/version không hỗ trợ `PodLevelResources` hoặc gate/schema không phù hợp; cũng có thể sai indent. | `kubectl version`, `kubectl explain pod.spec.resources`, server dry-run, feature gates. |
-| `unknown flag: --subresource` | Client `kubectl` quá cũ. | Kiểm tra client version; dùng bản tương thích đã được tổ chức duyệt. |
-| API báo resize không được phép | Server chưa hỗ trợ subresource, gate tắt, policy/admission hoặc quyền RBAC thiếu. | Xem error status, API server version và quyền `pods/resize`. |
-| `Forbidden` với `pods/resize` | RBAC thiếu quyền trên subresource. | `kubectl auth can-i patch pods/resize -n compute-lab`; xin đúng quyền tối thiểu. |
-| `spec` mới nhưng `status.resources` cũ | Kubelet chưa xử lý xong, Deferred/Infeasible hoặc lỗi runtime. | Pod conditions, `status.observedGeneration`, events và node capacity. |
-| `PodResizePending: Deferred` | Node chưa đủ tài nguyên ngay. | Xem allocatable, request workload khác, kế hoạch giảm tải/rollout node lớn hơn. |
-| `PodResizePending: Infeasible` | Yêu cầu lớn hơn khả năng của node hiện tại hoặc policy cứng. | Điều chỉnh mức khả thi hoặc di chuyển workload có kiểm soát. |
-| Resize CPU thành công nhưng latency xấu hơn | CPU limit mới quá thấp hoặc app/GC chịu áp lực. | CPU throttling, workload metric và readiness. |
-| Resize memory làm restart/OOM | `resizePolicy: RestartContainer` hoặc giảm limit dưới usage, race OOM. | `restartCount`, events, memory working set, log và policy. |
-| Thử đổi QoS bị từ chối | Guaranteed/Burstable/BestEffort class không được chuyển trong in-place resize. | Giữ rule QoS cũ hoặc thay Pod có kiểm soát. |
-| Pod-level request nhỏ hơn tổng container requests | Validation của Pod-level resize không cho phép. | Đối chiếu từng container, init/sidecar liên quan và budget Pod. |
-| Pod-level limit nhỏ hơn limit container riêng | Không đáp ứng ràng buộc Pod-level limit vs individual container limit. | Điều chỉnh limit ở đúng tầng, không giảm dưới từng container. |
-| Pod đang dùng Windows/static CPU manager | Resize không được hỗ trợ với tổ hợp này. | OS, kubelet policy, tài liệu runtime; chọn rollout thay Pod. |
-| Deployment mới quay về resource cũ | Chỉ patch Pod, chưa sửa Pod template/Git. | So `Deployment.spec.template.spec.containers[].resources` hoặc `spec.template.spec.resources` với Pod. |
-| `kubectl top` không phản ánh limit | `top` báo usage, không phải toàn bộ limit/allocated resource. | Xem Pod status/metrics cgroup theo quyền, không chỉ CPU usage. |
-| Server dry-run thành công nhưng Pod Pending | Capacity, quota, image, scheduling, runtime hoặc gate node khác. | Pod events, node/kubelet version, requests và pressure. |
+| `unknown field "resources"` under PodSpec | Cluster/version lacks `PodLevelResources` or wrong gate/schema; or YAML indentation typo. | `kubectl version`, `kubectl explain pod.spec.resources`, server dry-run, feature gates. |
+| `unknown flag: --subresource` | `kubectl` client is too old. | Check client version; upgrade to an organization-approved release. |
+| API reports resize not permitted | Server lacks subresource, gate disabled, admission policy, or missing RBAC. | Inspect error status, API server version, and `pods/resize` permissions. |
+| `Forbidden` on `pods/resize` | Missing RBAC permission on subresource. | `kubectl auth can-i patch pods/resize -n compute-lab`; request least privilege. |
+| Updated `spec` yet stale `status.resources` | Kubelet still applying, `Deferred`/`Infeasible`, or runtime error. | Pod conditions, `status.observedGeneration`, events, and node capacity. |
+| `PodResizePending: Deferred` | Node lacks spare resources right now. | Check allocatable, neighbor requests, shed load, or roll onto larger nodes. |
+| `PodResizePending: Infeasible` | Request exceeds current node capability or hard policies. | Pick feasible values or migrate workload safely. |
+| CPU resize succeeds yet latency worsens | New CPU limit too tight or app/GC pressure. | CPU throttling, workload metrics, and readiness. |
+| Memory resize triggers restart/OOM | `resizePolicy: RestartContainer` or limit dropped below active usage / OOM race. | `restartCount`, events, working set, logs, and policy. |
+| Attempt to change QoS rejected | Guaranteed/Burstable/BestEffort cannot change during in-place resize. | Preserve original QoS rules or replace the Pod safely. |
+| Pod-level request smaller than sum of container requests | Validation rule for Pod-level resize rejects it. | Sum containers, relevant init/sidecars, and Pod budget. |
+| Pod-level limit smaller than an individual container limit | Violates Pod-level vs. container limit validation. | Adjust limits at the proper layer without dipping below any single container. |
+| Pod uses Windows or static CPU manager | Resize unsupported for that combination. | OS, kubelet policy, runtime docs; use replacement rollout. |
+| Deployment reverts to old resources | Patched Pod only, forgot Pod template/Git. | Compare `Deployment.spec.template.spec.containers[].resources` or `spec.template.spec.resources` against Pod. |
+| `kubectl top` does not show new limits | `top` reports usage, not limits/allocated resources. | Check Pod status and authorized cgroup metrics instead of usage alone. |
+| Server dry-run succeeds yet Pod Pending | Capacity, quotas, image, scheduling, runtime, or node gate mismatch. | Pod events, node/kubelet versions, requests, and pressure. |
 
-### 10.1 Quy trình điều tra không sửa bừa
+### 10.1 Disciplined Investigation Sequence
 
-1. **Đúng cluster và node:** current context, API version, kubelet version/OS, gate đúng?
-2. **Đúng field:** đang đổi `Pod.spec.resources` hay `Pod.spec.containers[].resources`? Có sai indent trong Deployment template?
-3. **Đúng loại tài nguyên:** CPU/memory/hugepages; cái nào chỉ khai báo, cái nào hỗ trợ resize tại chỗ?
-4. **Đúng quyền:** có RBAC `patch pods/resize`, quota, admission? Đừng xin `cluster-admin` chỉ để thử.
-5. **Đúng desired spec:** API đã chấp nhận và tăng `metadata.generation` chưa?
-6. **Đúng runtime:** `status.containerStatuses[].resources`/allocated, conditions, events, node capacity, cgroup?
-7. **Đúng ứng dụng:** restartCount, readiness, latency, CPU throttle/OOM, heap và connection draining?
-8. **Đúng nguồn chân lý:** Deployment/StatefulSet/Helm/GitOps/VPA có ghi đè hoặc tạo Pod mới không?
+1. **Right cluster and node:** current context, API version, kubelet version/OS, gates verified?
+2. **Right field:** editing `Pod.spec.resources` or `Pod.spec.containers[].resources`? Indentation clean in Deployment template?
+3. **Right resource type:** CPU/memory/hugepages; which support declaration vs. in-place resize?
+4. **Right permissions:** `patch pods/resize` RBAC, quotas, admission? Never ask for `cluster-admin` just to test.
+5. **Right desired spec:** did the API accept it and bump `metadata.generation`?
+6. **Right runtime state:** `status.containerStatuses[].resources`/allocated, conditions, events, node capacity, cgroups?
+7. **Right app behavior:** `restartCount`, readiness, latency, CPU throttling/OOM, heap, and connection draining?
+8. **Right source of truth:** will Deployment/StatefulSet/Helm/GitOps/VPA overwrite or recreate the Pod?
 
-## 11. Chọn cơ chế nào trong từng tình huống?
+## 11. Choosing the Right Mechanism per Scenario
 
-### Tình huống A — Cần tăng CPU cho Pod API nhưng giữ kết nối hiện hữu
+### Scenario A — Need More CPU on an API Pod Without Dropping Active Connections
 
-Cluster chạy Kubernetes v1.35+ phù hợp, Pod ở Linux node, `cpu resizePolicy: NotRequired`, node còn tài nguyên. Có thể cân nhắc **container-level in-place resize qua `/resize`** cho Pod đang chạy, xác nhận status và latency, rồi cập nhật controller template theo quy trình dài hạn. Nếu Pod nằm trên node thiếu capacity và request Deferred, không coi lệnh patch là giải pháp tức thời.
+Cluster runs compatible Kubernetes v1.35+, Linux nodes, `cpu resizePolicy: NotRequired`, and node has spare capacity. You can evaluate **container-level in-place resize via `/resize`** for the running Pod, verify status and latency, and follow up by updating the controller template for persistence. If the node lacks capacity and the resize turns `Deferred`, do not treat patching as an instant fix.
 
-### Tình huống B — Hai container chia sẻ ngân sách chung
+### Scenario B — Two Containers Sharing One Pool
 
-Một app có container chính và sidecar; nhu cầu CPU của mỗi container thay đổi luân phiên. Trên cluster v1.34+ đã bật `PodLevelResources`, ngân sách cấp Pod cho CPU/memory có thể giúp chia sẻ phần chưa sử dụng giữa các container trong giới hạn chung. Nếu có static CPU/NUMA policy, phải đánh giá thêm feature `PodLevelResourceManagers` và các ràng buộc node; không áp mặc định.
+An app has a main container and a sidecar whose CPU demands alternate. On a v1.34+ cluster with `PodLevelResources` enabled, a Pod-level CPU/memory budget lets them share unused headroom within a joint cap. If static CPU/NUMA policies apply, also check `PodLevelResourceManagers` and node constraints rather than assuming defaults.
 
-### Tình huống C — Muốn đổi ngân sách Pod khi đang chạy
+### Scenario C — Want to Resize a Pod Budget While Running
 
-Ở cluster v1.34 có PodLevelResources beta nhưng **chưa có** Pod-level in-place resize beta. Không được tự giả định `kubectl patch pod --subresource=resize` sẽ đổi `Pod.spec.resources`. Với v1.36+ có hỗ trợ gate/node thích hợp, có thể thử trên lab. Nếu không, cập nhật controller Pod template và thay Pod theo chiến lược.
+A v1.34 cluster has `PodLevelResources` in beta, **not** Pod-level in-place resize in beta. Do not assume `kubectl patch pod --subresource=resize` can alter `Pod.spec.resources`. On v1.36+ with matching gates/nodes, test in a lab. Otherwise update the controller Pod template and roll out replacement Pods.
 
-### Tình huống D — Giảm memory limit để “tối ưu chi phí”
+### Scenario D — Lowering Memory Limit to "Optimize Cost"
 
-Memory usage Pod đang cao và application heap không thể thu nhỏ an toàn. In-place giảm limit có rủi ro OOM; kubelet best-effort không bảo đảm an toàn. Nên đo working set/heap, cấu hình app và đánh giá thay Pod có kiểm soát, hoặc điều chỉnh dần cùng giám sát.
+Pod memory usage is high and application heap cannot shrink safely. In-place limit reduction risks OOM; kubelet's best-effort checks provide no absolute safety net. Measure working set/heap, tune the application, and perform a controlled rollout or gradual monitored adjustment instead.
 
-### Tình huống E — Cluster mixed-version
+### Scenario E — Mixed-Version Cluster
 
-API server đã nâng cấp nhưng một số node còn kubelet cũ/Windows. Pod-level config có thể được API hiểu nhưng workload trên node không tương thích. Chỉ định node pool hỗ trợ, kiểm tra gate/node capability và chạy thử trước khi mở rộng. Không lấy phiên bản control plane cao nhất làm cam kết cho mọi node.
+The API server was upgraded while some nodes still run older kubelets or Windows. The API may accept Pod-level configs that fail or misbehave on older nodes. Target compatible node pools, check gates/node capabilities, and test on a small sample before scaling. Never treat the highest control-plane version as guaranteed across every node.
 
-## 12. Bài tập thực hành và câu hỏi tự kiểm tra
+## 12. Practice Exercises and Self-Check Questions
 
-### 12.1 Bài tập tính toán
+### 12.1 Calculation Exercises
 
-**Bài 1:** Một Pod có hai container. App request 200m CPU/128Mi, sidecar request 50m CPU/32Mi. Không có init containers đặc biệt và không khai báo Pod-level resources. Hỏi request CPU/memory gần đúng của Pod (chưa tính overhead) là bao nhiêu?
+**Exercise 1:** A Pod has two containers. App requests 200m CPU/128Mi, sidecar requests 50m CPU/32Mi. No special init containers and no Pod-level resources declared. Roughly what is the Pod's CPU/memory request (before overhead)?
 
-**Gợi ý:** 250m CPU và 160Mi memory theo trường hợp hai container thông thường; nếu có init containers/sidecar đặc biệt thì dùng quy tắc effective Pod resource.
+**Hint:** 250m CPU and 160Mi memory for two regular containers; if special init containers or sidecars exist, apply effective Pod resource rules.
 
-**Bài 2:** Pod-level CPU request = 400m, hai container lần lượt request 200m và 100m. Có nên scheduler cộng thành 700m? Vì sao?
+**Exercise 2:** Pod-level CPU request = 400m; two containers request 200m and 100m respectively. Should the scheduler sum them to 700m? Why or why not?
 
-**Gợi ý:** Không; với CPU đã khai báo ở Pod-level, Pod budget được ưu tiên cho resource đó. Cần kiểm tra cả validation và admission theo phiên bản.
+**Hint:** No; with CPU declared at Pod-level, the Pod budget governs that resource. Also verify version-specific validation and admission rules.
 
-**Bài 3:** Pod-level CPU limit = 600m, app limit = 400m, helper limit = 400m. Tổng limit container là 800m. Manifest có nhất thiết bị coi sai vì tổng 800m lớn hơn limit Pod 600m không?
+**Exercise 3:** Pod-level CPU limit = 600m, app limit = 400m, helper limit = 400m. Summed container limits equal 800m. Is the manifest necessarily invalid because 800m exceeds the 600m Pod limit?
 
-**Gợi ý:** Không nhất thiết: từng container không vượt 600m, tổng limit có thể lớn hơn ngân sách Pod vì chia sẻ; lúc cả hai sử dụng tối đa, giới hạn tổng Pod vẫn áp dụng.
+**Hint:** Not necessarily: neither individual container exceeds 600m, and summed limits may exceed the Pod budget for sharing; when both peak together, the aggregate Pod limit caps combined usage.
 
-### 12.2 Bài tập theo phiên bản
+### 12.2 Version-Based Questions
 
-1. Cluster v1.32 chưa bật feature gate. Có nên dùng `Pod.spec.resources` trong manifest chung không?
-2. Cluster v1.34 beta hỗ trợ Pod-level budget. Có thể mặc định resize ngân sách Pod đã chạy qua `/resize` không?
-3. Cluster v1.35 stable hỗ trợ container CPU/memory in-place. Pod-Level in-place có chắc bật mặc định không?
-4. Cluster v1.36 beta và feature gate đủ. Trường nào được patch cho Pod-level CPU? Trường nào là container-level?
-5. Vì sao phiên bản `kubectl` mới không chứng minh kubelet trên node hỗ trợ tính năng?
-6. Nếu gate `PodLevelResources` bật nhưng `PodLevelResourceManagers` tắt, có nên hứa NUMA alignment cấp Pod giống container-level không?
-7. Tại sao Windows Pod không thể dùng mặc định cùng manifest Pod-level/resize như Linux trên v1.37?
-8. Tại sao có thể chọn rollout thay Pod dù cluster hỗ trợ in-place resize?
-9. In-place resize CPU có thể làm thay đổi QoS class của Pod đang tồn tại không?
-10. Nếu `PodResizePending: Infeasible`, nên làm gì để không vượt node capacity?
-11. Vì sao `kubectl rollout status deployment/...` và `kubectl patch pod --subresource=resize` là hai quy trình khác nhau?
-12. Cần lưu dấu những gì để xác nhận resize thực sự có hiệu lực ở runtime và ứng dụng?
+1. A v1.32 cluster has not enabled the feature gate. Should you include `Pod.spec.resources` in shared manifests?
+2. A v1.34 beta cluster supports Pod-level budgets. Can you assume resizing a running Pod's budget via `/resize` works out of the box?
+3. A v1.35 stable cluster supports container CPU/memory in-place resize. Is Pod-level in-place resize guaranteed enabled by default?
+4. On a v1.36 beta cluster with gates enabled, which field is patched for Pod-level CPU vs. container-level CPU?
+5. Why does a new `kubectl` version not prove node kubelets support the feature?
+6. If `PodLevelResources` is on while `PodLevelResourceManagers` is off, can you promise container-equivalent Pod-level NUMA alignment?
+7. Why can Windows Pods not blindly share Linux Pod-level/resize manifests on v1.37?
+8. Why might you still pick a replacement rollout over in-place resize even on a cluster supporting in-place resize?
+9. Can in-place CPU resizing change the QoS class of an existing Pod?
+10. On `PodResizePending: Infeasible`, what should you do to respect node capacity?
+11. Why are `kubectl rollout status deployment/...` and `kubectl patch pod --subresource=resize` fundamentally different workflows?
+12. Which evidence must be recorded to confirm a resize truly took effect at runtime and in the app?
 
-**Đáp án ngắn:** (1) Không nên mặc định; cần bật gate và thử đúng môi trường. (2) Không; pod-level in-place có feature gate riêng từ v1.35 alpha/v1.36 beta. (3) Không, là hai tính năng khác. (4) Pod-level là `Pod.spec.resources`; container-level là `spec.containers[].resources`. (5) API server/kubelet/runtime/gate khác nhau. (6) Không, quản lý NUMA cấp Pod có gate riêng. (7) Phạm vi hỗ trợ Windows khác Linux. (8) Để thay PodSpec khác, bảo đảm template tái lập, hoặc do giới hạn runtime/QoS/chính sách. (9) Không. (10) Giảm request, chọn node lớn hơn/rollout theo quy trình và giám sát. (11) Một bên cập nhật controller/Pod template và theo dõi rollout, bên kia yêu cầu đổi tài nguyên Pod hiện hữu. (12) Spec, status.resources, conditions, observedGeneration, restartCount, CPU throttle/OOM và request/latency thực.
+**Short answers:** (1) Not by default; requires enabling the gate and testing in the right environment. (2) No; Pod-level in-place resize has its own gate (v1.35 alpha / v1.36 beta). (3) No, they are separate features. (4) Pod-level uses `Pod.spec.resources`; container-level uses `spec.containers[].resources`. (5) API server, kubelet, runtime, and gates vary independently. (6) No, Pod-level NUMA management has a separate gate. (7) Windows support scope differs from Linux. (8) To change other PodSpec fields, keep controller templates reproducible, or due to runtime/QoS/policy limits. (9) No. (10) Lower requests, use larger nodes/rollouts per workflow, and monitor. (11) One updates a controller/Pod template and tracks a rollout; the other requests changing resources on an existing Pod. (12) Spec, `status.resources`, conditions, `observedGeneration`, `restartCount`, CPU throttling/OOM, and real request/latency metrics.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Kubernetes: Resource Management for Pods and Containers](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/) — request/limit, `Pod.spec.resources`, loại tài nguyên được hỗ trợ và runtime enforcement.
-- [Kubernetes: Assign Pod-level CPU and memory resources](https://kubernetes.io/docs/tasks/configure-pod-container/assign-pod-level-resources/) — Pod-level feature gate, tương quan với container-level và các giới hạn.
-- [Kubernetes: Resize CPU and Memory Resources assigned to Containers](https://kubernetes.io/docs/tasks/configure-pod-container/resize-container-resources/) — container `resizePolicy`, `/resize`, trạng thái và hạn chế.
-- [Kubernetes: Resize CPU and Memory Resources assigned to Pods](https://kubernetes.io/docs/tasks/configure-pod-container/resize-pod-resources/) — Pod-level in-place resize, validation và điều kiện prerequisite.
-- [Kubernetes: Feature Gates](https://kubernetes.io/docs/reference/command-line-tools-reference/feature-gates/) — mốc alpha/beta/stable của từng feature gate.
-- [Kubernetes: Pod Lifecycle](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/) — các điều kiện Pod và cơ chế resize.
-- [Kubernetes: Resource Quotas](https://kubernetes.io/docs/concepts/policy/resource-quotas/) — ngân sách namespace và admission.
-- [Kubernetes: Deployment](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/) — Pod template, rollout và khả năng tái lập trạng thái.
+- [Kubernetes: Resource Management for Pods and Containers](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/) — requests/limits, `Pod.spec.resources`, supported resource types, and runtime enforcement.
+- [Kubernetes: Assign Pod-level CPU and memory resources](https://kubernetes.io/docs/tasks/configure-pod-container/assign-pod-level-resources/) — Pod-level feature gate, interplay with container-level specs, and limitations.
+- [Kubernetes: Resize CPU and Memory Resources assigned to Containers](https://kubernetes.io/docs/tasks/configure-pod-container/resize-container-resources/) — container `resizePolicy`, `/resize`, status, and constraints.
+- [Kubernetes: Resize CPU and Memory Resources assigned to Pods](https://kubernetes.io/docs/tasks/configure-pod-container/resize-pod-resources/) — Pod-level in-place resize, validation, and prerequisites.
+- [Kubernetes: Feature Gates](https://kubernetes.io/docs/reference/command-line-tools-reference/feature-gates/) — alpha/beta/stable milestones per feature gate.
+- [Kubernetes: Pod Lifecycle](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/) — Pod conditions and resize mechanics.
+- [Kubernetes: Resource Quotas](https://kubernetes.io/docs/concepts/policy/resource-quotas/) — namespace budgets and admission.
+- [Kubernetes: Deployment](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/) — Pod templates, rollouts, and state reproducibility.
 
-## Kết luận
+## Conclusion
 
-**Hỗ trợ tài nguyên cấp Pod không đồng nghĩa hỗ trợ resize cấp Pod tại chỗ.** `PodLevelResources` cho phép khai báo ngân sách CPU/memory/hugepages ở `Pod.spec.resources` trên các bản hỗ trợ; `InPlacePodVerticalScaling` điều chỉnh CPU/memory của **container** qua `pods/resize`; còn `InPlacePodLevelResourcesVerticalScaling` cho phép đổi **ngân sách cấp Pod** khi gate và node/runtime đáp ứng. Trong mọi trường hợp, **API patch thành công không có nghĩa kubelet đã áp xong**: phải đối chiếu desired spec, allocated/actual status, resize conditions, restart và sức khỏe ứng dụng. Với Deployment/GitOps, phải quản lý đồng thời **Pod hiện tại** và **Pod template cho lần tạo sau**. Kiểm tra phiên bản/gate và dùng lab trước khi thay đổi production giúp giữ trạng thái mong muốn và vận hành Kubernetes an toàn.
+**Supporting Pod-level resources does not automatically mean supporting in-place Pod-level resizing.** `PodLevelResources` enables declaring CPU/memory/hugepages budgets in `Pod.spec.resources` on supported releases; `InPlacePodVerticalScaling` adjusts **container** CPU/memory via `pods/resize`; and `InPlacePodLevelResourcesVerticalScaling` allows changing the **Pod-level budget** where gates and nodes/runtimes support it. In every case, **a successful API patch does not mean kubelet has finished applying it**: verify desired spec, allocated/actual status, resize conditions, restarts, and application health. With Deployments/GitOps, manage both the **live Pod** and the **Pod template for future Pods**. Checking versions/gates and validating in a lab before production changes keeps Kubernetes desired state consistent and operations safe.

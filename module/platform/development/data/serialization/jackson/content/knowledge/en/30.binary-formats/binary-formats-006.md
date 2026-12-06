@@ -1,16 +1,16 @@
-# Khai báo định dạng khi gửi nhận để tránh đọc sai nội dung
+# Declaring Format When Sending and Receiving to Avoid Misreading Content
 
-Jackson hỗ trợ nhiều định dạng dữ liệu ngoài JSON văn bản, trong đó có các định dạng nhị phân như CBOR, Smile, BSON và Avro. Các định dạng này có thể giúp giảm kích thước payload, tăng tốc độ xử lý hoặc đáp ứng hợp đồng của một hệ thống cụ thể. Tuy nhiên, byte của một định dạng không thể được đọc tùy ý bằng parser của định dạng khác. Nếu bên gửi tạo CBOR nhưng bên nhận lại dùng JSON `ObjectMapper`, kết quả thường là lỗi parse hoặc dữ liệu bị hiểu sai.
+Jackson supports many data formats beyond plain JSON text, including binary formats such as CBOR, Smile, BSON, and Avro. These formats can help reduce payload size, speed up processing, or satisfy a specific system's contract. However, bytes of one format cannot be arbitrarily read by a parser of another format. If the sender produces CBOR while the receiver uses a JSON `ObjectMapper`, the result is usually a parse error or misinterpreted data.
 
-Để tránh lỗi đó, hai đầu giao tiếp phải thống nhất định dạng wire format và khai báo nó rõ ràng ở metadata của giao thức. Với HTTP, request `Content-Type` mô tả định dạng body được gửi lên; `Accept` mô tả định dạng response mà client muốn nhận. Với message broker hoặc file, cần metadata tương đương như content type, schema ID, schema version và file format. Ở phía Java, chọn đúng Jackson factory/mapper cho metadata đã xác thực rồi mới deserialize.
+To avoid that error, both communicating sides must agree on the wire format and declare it explicitly in protocol metadata. With HTTP, the request `Content-Type` describes the format of the sent body; `Accept` describes the response format the client wants to receive. With message brokers or files, equivalent metadata such as content type, schema ID, schema version, and file format is needed. On the Java side, select the matching Jackson factory/mapper for the validated metadata before deserializing.
 
-Một nguyên tắc quan trọng: **metadata định dạng, parser được chọn và bytes thực tế phải nhất quán**. Không đoán định dạng từ tên file hoặc vài byte đầu trong một API công khai, không chuyển bytes nhị phân thành String theo UTF-8, và không coi `Content-Encoding` là tên định dạng dữ liệu.
+An important principle: **format metadata, the chosen parser, and the actual bytes must be consistent**. Do not guess formats from filenames or the first few bytes in a public API, do not convert binary bytes to a UTF-8 `String`, and do not treat `Content-Encoding` as the data format name.
 
-Các ví dụ dùng Jackson 2.x. Module cụ thể và tên media type có thể phụ thuộc format/version hoặc quy ước của hệ thống; hãy công bố một hợp đồng rõ ràng cho cả producer và consumer.
+Examples use Jackson 2.x. Exact modules and media type names may depend on format/version or system conventions; publish a clear contract for both producer and consumer.
 
-## 1. Wire format là gì?
+## 1. What Is a Wire Format?
 
-Wire format là cách dữ liệu được biểu diễn thành bytes để truyền hoặc lưu trữ. Cùng một object Java có thể được mã hóa thành nhiều dạng khác nhau:
+A wire format is how data is represented as bytes for transmission or storage. The same Java object can be encoded into many different forms:
 
 ```text
 Java object
@@ -26,7 +26,7 @@ Java object
     +-- Avro mapper --> Avro encoded bytes + schema contract
 ```
 
-Ví dụ object:
+Example object:
 
 ```java
 public record DeviceEvent(
@@ -36,7 +36,7 @@ public record DeviceEvent(
 }
 ```
 
-JSON có thể biểu diễn thành:
+JSON can represent it as:
 
 ```json
 {
@@ -46,54 +46,54 @@ JSON có thể biểu diễn thành:
 }
 ```
 
-CBOR hoặc Smile biểu diễn cùng thông tin thành chuỗi bytes nhị phân. Nội dung logic giống nhau, nhưng bytes không giống JSON text và cần parser tương ứng.
+CBOR or Smile represents the same information as binary byte sequences. The logical content is identical, but the bytes do not look like JSON text and require the corresponding parser.
 
-### 1.1. Phân biệt định dạng dữ liệu với encoding và compression
+### 1.1. Distinguishing Data Format from Encoding and Compression
 
-Ba khái niệm thường bị nhầm:
+Three concepts are often confused:
 
-| Khái niệm | Trả lời câu hỏi | Ví dụ |
+| Concept | Answers the question | Examples |
 |---|---|---|
-| Data format / media type | Payload được cấu trúc theo định dạng nào? | `application/json`, `application/cbor`, `application/x-jackson-smile` |
-| Character encoding | Byte văn bản được giải mã thành ký tự theo bảng mã nào? | UTF-8 cho JSON/XML/YAML text |
-| Content encoding | Payload đã được nén hoặc biến đổi ở tầng truyền tải như thế nào? | `gzip`, `br` |
+| Data format / media type | What format structures the payload? | `application/json`, `application/cbor`, `application/x-jackson-smile` |
+| Character encoding | Under which character set are text bytes decoded into characters? | UTF-8 for JSON/XML/YAML text |
+| Content encoding | How has the payload been compressed or transformed at the transport layer? | `gzip`, `br` |
 
-Ví dụ HTTP body có thể là CBOR được nén gzip:
+For example, an HTTP body can be gzip-compressed CBOR:
 
 ```http
 Content-Type: application/cbor
 Content-Encoding: gzip
 ```
 
-`Content-Type` vẫn nói body sau khi giải mã content coding là CBOR. `Content-Encoding` cho biết cần giải nén trước khi đưa bytes cho CBOR parser. Gzip không biến CBOR thành JSON và không thay đổi loại mapper cần dùng.
+`Content-Type` still states that the body after decoding content coding is CBOR. `Content-Encoding` indicates that decompression is required before passing bytes to the CBOR parser. Gzip does not turn CBOR into JSON and does not change which mapper must be used.
 
-Với định dạng nhị phân, không gắn `charset=UTF-8` một cách máy móc như đối với text. CBOR/Smile/BSON/Avro là binary representation; charset không mô tả cách parse cấu trúc của chúng.
+For binary formats, do not mechanically append `charset=UTF-8` as done for text. CBOR/Smile/BSON/Avro are binary representations; a charset does not describe how to parse their structure.
 
-## 2. Những định dạng nhị phân thường gặp trong Jackson
+## 2. Common Binary Formats in Jackson
 
-Jackson cung cấp các module dataformat riêng. Cần thêm module tương ứng và tạo mapper bằng factory của format đó.
+Jackson provides separate dataformat modules. Add the matching module and create a mapper using that format's factory.
 
-| Định dạng | Jackson module thường dùng | Factory/mapper | Media type hoặc quy ước thường gặp |
+| Format | Commonly used Jackson module | Factory/mapper | Common media type or convention |
 |---|---|---|---|
 | CBOR | `jackson-dataformat-cbor` | `CBORFactory` / `CBORMapper` | `application/cbor` |
-| Smile | `jackson-dataformat-smile` | `SmileFactory` / `ObjectMapper` | `application/x-jackson-smile` trong hệ sinh thái Jackson |
-| BSON | `jackson-dataformat-bson` | `BsonFactory` / `ObjectMapper` | Thường dùng `application/bson`; xác nhận với hệ thống đích |
-| Avro | `jackson-dataformat-avro` | `AvroFactory` / `AvroMapper` | Media type/schema contract do giao thức hoặc nền tảng quy định |
-| Ion | `jackson-dataformat-ion` | `IonFactory` / mapper tương ứng | `application/ion` trong các hệ thống dùng Amazon Ion |
+| Smile | `jackson-dataformat-smile` | `SmileFactory` / `ObjectMapper` | `application/x-jackson-smile` in the Jackson ecosystem |
+| BSON | `jackson-dataformat-bson` | `BsonFactory` / `ObjectMapper` | Commonly `application/bson`; verify with target system |
+| Avro | `jackson-dataformat-avro` | `AvroFactory` / `AvroMapper` | Media type/schema contract defined by protocol or platform |
+| Ion | `jackson-dataformat-ion` | `IonFactory` / corresponding mapper | `application/ion` in systems using Amazon Ion |
 
-Tên media type phải được hai bên thống nhất. Với format có media type đã đăng ký, ưu tiên dùng đúng tên chuẩn. Với format đặc thù hoặc cách đóng gói riêng, dùng vendor media type hoặc media type nội bộ có tài liệu hóa; không tự đặt nhiều tên alias không cần thiết.
+Media type names must be agreed upon by both parties. For formats with registered media types, prefer the standard name. For specialized formats or custom packaging, use a documented vendor media type or internal media type; do not invent unnecessary aliases.
 
-Không phải mọi binary format đều có cùng đặc tính. CBOR và Smile có thể mang dữ liệu có cấu trúc kiểu JSON; BSON có mô hình document và kiểu dữ liệu riêng; Avro thường cần schema tương ứng để đọc binary payload. Việc khai báo `Content-Type` không tự cung cấp schema còn thiếu.
+Not all binary formats share the same properties. CBOR and Smile can carry JSON-style structured data; BSON has its own document model and data types; Avro generally requires a matching schema to read binary payloads. Declaring `Content-Type` does not supply a missing schema by itself.
 
-## 3. Chọn đúng Jackson factory cho bytes
+## 3. Selecting the Right Jackson Factory for Bytes
 
-Với JSON:
+For JSON:
 
 ```java
 ObjectMapper jsonMapper = new ObjectMapper();
 ```
 
-Với CBOR:
+For CBOR:
 
 ```java
 import com.fasterxml.jackson.dataformat.cbor.CBORFactory;
@@ -102,7 +102,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 ObjectMapper cborMapper = new ObjectMapper(new CBORFactory());
 ```
 
-Với Smile:
+For Smile:
 
 ```java
 import com.fasterxml.jackson.dataformat.smile.SmileFactory;
@@ -110,7 +110,7 @@ import com.fasterxml.jackson.dataformat.smile.SmileFactory;
 ObjectMapper smileMapper = new ObjectMapper(new SmileFactory());
 ```
 
-Tạo bytes:
+Creating bytes:
 
 ```java
 DeviceEvent event = new DeviceEvent("sensor-17", 42L, true);
@@ -120,7 +120,7 @@ byte[] smileBytes = smileMapper.writeValueAsBytes(event);
 byte[] jsonBytes = jsonMapper.writeValueAsBytes(event);
 ```
 
-Đọc bytes bằng mapper tương ứng:
+Reading bytes with the corresponding mapper:
 
 ```java
 DeviceEvent fromCbor = cborMapper.readValue(cborBytes, DeviceEvent.class);
@@ -128,19 +128,19 @@ DeviceEvent fromSmile = smileMapper.readValue(smileBytes, DeviceEvent.class);
 DeviceEvent fromJson = jsonMapper.readValue(jsonBytes, DeviceEvent.class);
 ```
 
-Không làm như sau:
+Do not do the following:
 
 ```java
-// Sai: bytes CBOR không phải JSON text.
+// Wrong: CBOR bytes are not JSON text.
 String text = new String(cborBytes, StandardCharsets.UTF_8);
 DeviceEvent event = jsonMapper.readValue(text, DeviceEvent.class);
 ```
 
-Chuyển bytes nhị phân sang String bằng UTF-8 có thể tạo ký tự rác, làm mất byte hoặc vô tình tạo chuỗi có vẻ hợp lệ nhưng không còn giữ nguyên payload. Dùng `byte[]`, `InputStream` hoặc `ByteBuffer` theo API transport; chỉ giải mã thành String khi payload thực sự là text với charset đã biết.
+Converting binary bytes to a `String` using UTF-8 can produce garbage characters, lose bytes, or accidentally create a string that looks valid while corrupting the payload. Use `byte[]`, `InputStream`, or `ByteBuffer` per the transport API; only decode to `String` when the payload is genuinely text with a known charset.
 
-## 4. Cấu hình mapper theo media type đã khai báo
+## 4. Configuring Mappers by Declared Media Type
 
-Phía nhận cần ánh xạ media type sang parser phù hợp. Có thể tạo registry cố định:
+The receiving side needs to map a media type to an appropriate parser. You can build a fixed registry:
 
 ```java
 public final class WireMappers {
@@ -168,9 +168,9 @@ public final class WireMappers {
 }
 ```
 
-Trong code production, parse media type bằng thư viện/framework HTTP thay vì tự cắt chuỗi header. Header có thể có parameters như `charset` hoặc `version`; so sánh type/subtype sau khi chuẩn hóa và áp dụng policy rõ ràng cho parameters.
+In production code, parse media types using the HTTP library/framework instead of manually splitting header strings. Headers can include parameters such as `charset` or `version`; compare type/subtype after normalization and apply an explicit policy for parameters.
 
-Ví dụ xử lý request:
+Example handling a request:
 
 ```java
 MediaType mediaType = MediaType.parseMediaType(contentTypeHeader);
@@ -180,28 +180,28 @@ ObjectMapper mapper = wireMappers.readerFor(key);
 DeviceEvent event = mapper.readValue(requestBodyBytes, DeviceEvent.class);
 ```
 
-Đoạn ví dụ dùng `org.springframework.http.MediaType`; nếu không dùng Spring, hãy dùng parser media type của framework HTTP đang dùng. Không lấy nguyên header chưa chuẩn hóa làm key nếu có parameters hoặc khác biệt chữ hoa/thường.
+The snippet uses `org.springframework.http.MediaType`; if not using Spring, use the media type parser of your HTTP framework. Do not use the raw unnormalized header as a lookup key if parameters or case differences may occur.
 
-### 4.1. Registry phải là allowlist
+### 4.1. The Registry Must Be an Allowlist
 
-Không nhận tên class/factory từ header rồi khởi tạo bằng reflection. Ví dụ không an toàn:
+Do not take a class/factory name from a header and instantiate it via reflection. Unsafe example:
 
 ```java
 String className = request.getHeader("X-Mapper-Class");
 Class<?> factoryClass = Class.forName(className);
 ```
 
-Thay vào đó, chỉ cho phép một tập media type cố định được server cấu hình. Header chỉ chọn một entry trong registry; nó không được phép cài plugin, nạp class hoặc thay đổi mapper options.
+Instead, permit only a fixed set of server-configured media types. Headers only select an entry from the registry; they must never install plugins, load classes, or mutate mapper options.
 
-### 4.2. Không đổi cấu hình mapper theo từng request
+### 4.2. Do Not Reconfigure Mappers Per Request
 
-`ObjectMapper` nên được cấu hình hoàn tất trước khi dùng đồng thời. Tạo một mapper cho JSON, một mapper cho CBOR và một mapper cho Smile rồi tái sử dụng. Không bật/tắt default typing, thay module hoặc sửa subtype registry theo media type do client gửi.
+`ObjectMapper` should be completely configured before concurrent use. Create one mapper for JSON, one for CBOR, and one for Smile, then reuse them. Do not toggle default typing, swap modules, or modify subtype registries based on client-sent media types.
 
-Nếu hai endpoint có policy khác nhau, tạo mapper/reader được cấu hình riêng cho từng use case. Không dùng một mapper đang phục vụ request rồi thay factory giữa các lần gọi.
+If two endpoints have different policies, create separately configured mappers/readers for each use case. Do not take a mapper actively serving requests and change its factory between calls.
 
-## 5. HTTP `Content-Type` mô tả định dạng body gửi lên
+## 5. HTTP `Content-Type` Describes the Uploaded Body Format
 
-Khi client gửi request có body, `Content-Type` mô tả media type của body đó:
+When a client sends a request with a body, `Content-Type` describes the media type of that body:
 
 ```http
 POST /events HTTP/1.1
@@ -212,30 +212,30 @@ Content-Length: 84
 <binary CBOR bytes>
 ```
 
-Server đọc header, xác định media type được hỗ trợ, chọn mapper tương ứng rồi deserialize bytes. Nếu body là Smile mà header khai báo CBOR, server sẽ chọn sai parser và thường báo lỗi mapping/parse.
+The server reads the header, checks that the media type is supported, picks the matching mapper, and deserializes the bytes. If the body is Smile while the header claims CBOR, the server picks the wrong parser and will typically report a mapping/parse error.
 
-`Content-Type` không phải lời khẳng định đáng tin rằng bytes thực sự đúng format. Nó là metadata do bên gửi khai báo. Server vẫn cần parse và từ chối bytes không hợp lệ theo parser được chọn.
+`Content-Type` is not trustworthy proof that the bytes actually conform to the format. It is metadata declared by the sender. The server must still parse and reject invalid bytes under the selected parser.
 
-### 5.1. Thiếu hoặc không hỗ trợ `Content-Type`
+### 5.1. Missing or Unsupported `Content-Type`
 
-Với endpoint có nhiều format, nên yêu cầu `Content-Type` rõ ràng. Nếu header thiếu hoặc không được hỗ trợ, trả lỗi theo HTTP contract thay vì đoán từ body.
+For endpoints supporting multiple formats, require an explicit `Content-Type`. If the header is missing or unsupported, return an error per HTTP contract instead of guessing from the body.
 
-HTTP status thường dùng:
+Common HTTP status codes:
 
-- `415 Unsupported Media Type`: server không hỗ trợ media type của request body.
-- `400 Bad Request`: media type được hỗ trợ nhưng body malformed hoặc không ánh xạ được.
+- `415 Unsupported Media Type`: the server does not support the request body's media type.
+- `400 Bad Request`: the media type is supported, but the body is malformed or cannot be mapped.
 
-Nếu API có quy ước mặc định khi thiếu header, tài liệu phải nói rõ, ví dụ “thiếu Content-Type được xem là JSON”. Không tự suy đoán khác nhau giữa endpoint.
+If an API has a default convention when the header is missing, documentation must state it clearly, e.g. "missing `Content-Type` is treated as JSON." Do not guess inconsistently across endpoints.
 
-### 5.2. Không dùng file extension làm nguồn chân lý
+### 5.2. Do Not Use File Extensions as the Source of Truth
 
-Tên file `event.cbor` là gợi ý cho người dùng, không phải bằng chứng bytes thực sự là CBOR. File có thể bị đổi tên, tải sai hoặc được tạo bởi một phiên bản khác. Hãy dùng metadata upload (media type đã được chấp nhận), parser đúng và schema/version phù hợp; file extension chỉ hỗ trợ trải nghiệm người dùng.
+A filename like `event.cbor` is a hint for humans, not proof that the bytes are actually CBOR. Files can be renamed, misuploaded, or created by a different version. Rely on upload metadata (an accepted media type), the right parser, and appropriate schema/version checks; file extensions only assist user experience.
 
-## 6. HTTP `Accept` mô tả định dạng response client muốn nhận
+## 6. HTTP `Accept` Describes the Response Format the Client Wants
 
-`Accept` là header thương lượng response. Nó không mô tả định dạng request body.
+`Accept` is a response negotiation header. It does not describe the format of the request body.
 
-Ví dụ client gửi JSON nhưng muốn nhận CBOR:
+Example where a client sends JSON but wants CBOR back:
 
 ```http
 POST /events HTTP/1.1
@@ -245,7 +245,7 @@ Accept: application/cbor
 {"deviceId":"sensor-17","sequence":42,"active":true}
 ```
 
-Server đọc request bằng JSON mapper, xử lý event, sau đó serialize response bằng CBOR mapper và trả:
+The server reads the request with a JSON mapper, processes the event, then serializes the response with a CBOR mapper and returns:
 
 ```http
 HTTP/1.1 200 OK
@@ -254,37 +254,37 @@ Content-Type: application/cbor
 <binary CBOR bytes>
 ```
 
-Hai header có nhiệm vụ khác nhau:
+The two headers serve different roles:
 
-| Header | Câu hỏi |
+| Header | Question |
 |---|---|
-| `Content-Type` | Body tôi vừa gửi lên được mã hóa theo format nào? |
-| `Accept` | Response tôi muốn nhận có thể dùng format nào? |
-| Response `Content-Type` | Server thực tế đã trả body theo format nào? |
+| `Content-Type` | Which format encodes the body I just sent? |
+| `Accept` | Which formats can the response I want to receive use? |
+| Response `Content-Type` | Which format did the server actually use for the returned body? |
 
-Nếu server không thể tạo bất kỳ representation nào trong `Accept`, HTTP thường dùng `406 Not Acceptable`. Nếu có nhiều representation, server chọn theo q-value, thứ tự ưu tiên và policy của API.
+If the server cannot produce any representation listed in `Accept`, HTTP typically uses `406 Not Acceptable`. If multiple representations match, the server selects according to q-values, preference order, and API policy.
 
-### 6.1. Client chấp nhận nhiều format
+### 6.1. Client Accepts Multiple Formats
 
-Ví dụ:
+Example:
 
 ```http
 Accept: application/cbor, application/json;q=0.8
 ```
 
-Client ưu tiên CBOR, nhưng vẫn chấp nhận JSON với mức ưu tiên thấp hơn. Server có thể chọn JSON nếu CBOR không được hỗ trợ hoặc policy không cho phép.
+The client prefers CBOR, yet still accepts JSON at lower priority. The server can choose JSON if CBOR is unsupported or disallowed by policy.
 
-Khi response thay đổi theo `Accept`, cache trung gian cần biết representation phụ thuộc header này. Với HTTP cache, server thường cần gửi `Vary: Accept` khi thích hợp để tránh dùng response JSON cho request đã thương lượng CBOR.
+When responses vary by `Accept`, intermediate caches must know the representation depends on this header. For HTTP caching, servers generally need to send `Vary: Accept` where appropriate to avoid serving a cached JSON response to a request negotiating CBOR.
 
-### 6.2. Không trả sai `Content-Type`
+### 6.2. Never Return the Wrong `Content-Type`
 
-Nếu server serialize bằng `CBORFactory`, response phải khai báo media type CBOR đã thỏa thuận. Không trả `Content-Type: application/json` chỉ vì DTO là object Java hoặc vì endpoint trước đó dùng JSON.
+If the server serializes using `CBORFactory`, the response must declare the agreed CBOR media type. Do not return `Content-Type: application/json` just because the DTO is a Java object or because an earlier endpoint used JSON.
 
-Client thường chọn parser dựa trên response header. Header sai có thể làm client cố parse binary bytes như text JSON và báo lỗi ở nơi khó chẩn đoán.
+Clients typically pick parsers from response headers. A wrong header can cause the client to try parsing binary bytes as JSON text and fail in hard-to-diagnose places.
 
-## 7. Ví dụ Spring MVC với `consumes` và `produces`
+## 7. Spring MVC Example with `consumes` and `produces`
 
-Trong Spring MVC, mapping có thể khai báo media type được nhận và media type được trả:
+In Spring MVC, mappings can declare accepted and returned media types:
 
 ```java
 @PostMapping(
@@ -297,9 +297,9 @@ public EventResponse receive(@RequestBody DeviceEvent event) {
 }
 ```
 
-`consumes` ràng buộc media type của request; `produces` mô tả representation response endpoint có thể cung cấp. Tuy nhiên, annotation không tự cài đặt CBOR converter. Ứng dụng phải đăng ký HTTP message converter dùng `CBORFactory`/CBOR mapper tương ứng và converter phải hỗ trợ media type đã khai báo.
+`consumes` constrains the request media type; `produces` describes the response representation the endpoint can provide. However, annotations do not automatically install a CBOR converter. The application must register an HTTP message converter using `CBORFactory`/CBOR mapper, and that converter must support the declared media type.
 
-Nếu cần cùng endpoint hỗ trợ JSON và CBOR, đăng ký converter cho cả hai và kiểm tra content negotiation:
+If the same endpoint must support both JSON and CBOR, register converters for both and test content negotiation:
 
 ```java
 @PostMapping(
@@ -312,13 +312,13 @@ public EventResponse receive(@RequestBody DeviceEvent event) {
 }
 ```
 
-Framework chọn converter dựa trên request `Content-Type` và response `Accept`. Hãy xác nhận converter order và supported media types; không giả định converter JSON mặc định sẽ tự nhận CBOR.
+The framework chooses converters based on request `Content-Type` and response `Accept`. Verify converter ordering and supported media types; do not assume the default JSON converter will automatically accept CBOR.
 
-Với ứng dụng không dùng Spring, nguyên tắc tương tự áp dụng ở JAX-RS, servlet filter hoặc HTTP handler: kiểm tra media type, chọn reader/writer đã cấu hình và trả đúng response header.
+In non-Spring applications, the same principle applies in JAX-RS, servlet filters, or HTTP handlers: check media types, pick configured readers/writers, and return accurate response headers.
 
-## 8. Ví dụ client gửi CBOR và đọc response CBOR
+## 8. Client Example Sending CBOR and Reading a CBOR Response
 
-Phía Java client:
+Java client side:
 
 ```java
 ObjectMapper cborMapper = new ObjectMapper(new CBORFactory());
@@ -334,7 +334,7 @@ HttpRequest request = HttpRequest.newBuilder()
         .build();
 ```
 
-Khi nhận response:
+When receiving the response:
 
 ```java
 HttpResponse<byte[]> response = httpClient.send(
@@ -358,26 +358,26 @@ EventResponse result = cborMapper.readValue(
         response.body(), EventResponse.class);
 ```
 
-Ví dụ này giả định client chỉ chấp nhận CBOR response. Nếu client gửi nhiều lựa chọn trong `Accept`, cần chọn mapper dựa trên response `Content-Type` thực tế, không chỉ dựa vào format đã ưu tiên trong request.
+This example assumes the client only accepts a CBOR response. If the client sends multiple options in `Accept`, select the mapper based on the actual response `Content-Type`, not merely the format preferred in the request.
 
-Trong code production, kiểm tra status code, content type, content encoding, body size và timeout trước khi deserialize. Không đọc một response body không giới hạn vào `byte[]` nếu server từ xa có thể trả payload rất lớn.
+In production code, validate status code, content type, content encoding, body size, and timeout before deserializing. Do not read an unbounded response body into `byte[]` if a remote server could return an enormous payload.
 
-## 9. Content-Encoding và nén binary payload
+## 9. Content-Encoding and Compressing Binary Payloads
 
-Một binary format có thể được nén trước khi truyền:
+A binary format can be compressed before transmission:
 
 ```http
 Content-Type: application/cbor
 Content-Encoding: gzip
 ```
 
-Thứ tự xử lý logic:
+Logical processing order:
 
 ```text
 HTTP body bytes
       |
       v
-Giải mã Content-Encoding (gzip)
+Decode Content-Encoding (gzip)
       |
       v
 CBOR bytes
@@ -389,36 +389,36 @@ CBORFactory / CBOR mapper
 Java object
 ```
 
-Không đưa trực tiếp gzip bytes vào `CBORFactory`; trước hết phải giải nén theo content encoding. Ngược lại, không khai báo `Content-Encoding: gzip` nếu bytes không được nén.
+Do not pass gzip bytes directly into `CBORFactory`; decompress according to content encoding first. Conversely, do not declare `Content-Encoding: gzip` if the bytes are uncompressed.
 
-Khi hỗ trợ compression, cần giới hạn cả:
+When supporting compression, bound all of:
 
-- Kích thước compressed bytes nhận từ mạng.
-- Kích thước decompressed bytes sau giải nén.
-- Tỷ lệ nén và thời gian giải nén.
-- Số request được giải nén đồng thời.
+- Size of compressed bytes received over the network.
+- Size of decompressed bytes after decompression.
+- Compression ratio and decompression time.
+- Number of requests decompressed concurrently.
 
-Nếu chỉ giới hạn compressed size, một payload có tỷ lệ nén rất cao vẫn có thể bung ra lượng dữ liệu lớn. Đây là lý do cần giới hạn sau giải nén trước khi parse.
+If you only limit compressed size, a payload with a very high compression ratio can expand into huge amounts of data. That is why post-decompression limits are needed before parsing.
 
-## 10. Binary payload không có charset
+## 10. Binary Payloads Have No Charset
 
-Với JSON text, UTF-8 là encoding phổ biến và được quy định trong JSON interchange hiện đại. Với CBOR/Smile/BSON/Avro, bytes không phải văn bản UTF-8 thuần.
+For JSON text, UTF-8 is standard and mandated in modern JSON interchange. For CBOR/Smile/BSON/Avro, bytes are not plain UTF-8 text.
 
-Không làm:
+Do not do:
 
 ```java
 String payload = new String(bytes, StandardCharsets.UTF_8);
 ```
 
-để “đọc thử” một CBOR document. Việc chuyển đổi có thể làm hỏng byte sequence và tạo ký tự thay thế.
+to "peek at" a CBOR document. The conversion can corrupt the byte sequence and insert replacement characters.
 
-Hãy truyền bytes trực tiếp:
+Pass bytes directly:
 
 ```java
 DeviceEvent event = cborMapper.readValue(bytes, DeviceEvent.class);
 ```
 
-Nếu một hệ thống chỉ cho phép vận chuyển text, có thể đóng gói binary bytes dưới dạng Base64 trong JSON:
+If a system only permits text transport, binary bytes can be wrapped as Base64 inside JSON:
 
 ```json
 {
@@ -427,13 +427,13 @@ Nếu một hệ thống chỉ cho phép vận chuyển text, có thể đóng g
 }
 ```
 
-Khi đó outer message là JSON (`Content-Type: application/json`); field `payloadBase64` là chuỗi Base64 chứa binary payload. Receiver phải decode Base64, kiểm tra size và chọn parser theo một format ID allowlist. Không khai báo outer body là `application/cbor` khi nó thực tế là JSON chứa Base64.
+In that case, the outer message is JSON (`Content-Type: application/json`); the `payloadBase64` field is a Base64 string holding the binary payload. The receiver must decode Base64, check size, and pick a parser from a format ID allowlist. Never label the outer body `application/cbor` when it is actually JSON containing Base64.
 
-## 11. BSON và các định dạng document binary
+## 11. BSON and Binary Document Formats
 
-BSON là binary representation cho document có cấu trúc tương tự JSON nhưng có kiểu dữ liệu và encoding riêng. Jackson có `jackson-dataformat-bson` với `BsonFactory`.
+BSON is a binary representation for documents with JSON-like structure but distinct data types and encoding. Jackson has `jackson-dataformat-bson` with `BsonFactory`.
 
-Ví dụ khởi tạo mapper:
+Example mapper initialization:
 
 ```java
 import com.fasterxml.jackson.dataformat.bson.BsonFactory;
@@ -444,15 +444,15 @@ byte[] bson = bsonMapper.writeValueAsBytes(event);
 DeviceEvent restored = bsonMapper.readValue(bson, DeviceEvent.class);
 ```
 
-Khi truyền BSON, hai bên cần thống nhất media type, framing và schema/model. BSON có thể chứa kiểu dữ liệu không tương đương một-một với JSON scalar thông thường. Không giả định mọi BSON document có thể được thay thế bằng JSON mà không mất semantics.
+When transmitting BSON, both sides must agree on media type, framing, and schema/model. BSON can contain types without a one-to-one equivalent in ordinary JSON scalars. Do not assume every BSON document can be replaced with JSON without losing semantics.
 
-Tên media type `application/bson` được dùng trong một số hệ thống; hãy kiểm tra giao thức/SDK của hệ thống đích thay vì áp dụng tùy tiện. Nếu media type không được chuẩn hóa trong hợp đồng nội bộ, công bố vendor media type và version rõ ràng.
+The media type `application/bson` is used in some systems; check the target system's protocol/SDK instead of applying it arbitrarily. If a media type is not standardized in an internal contract, publish an explicit vendor media type and version.
 
-## 12. Avro cần schema tương ứng
+## 12. Avro Requires a Matching Schema
 
-Avro là binary serialization format thường được dùng trong data pipeline và event streaming. Khác với một số format có cấu trúc tự mô tả hơn, Avro binary data thường cần writer schema để giải mã đúng.
+Avro is a binary serialization format commonly used in data pipelines and event streaming. Unlike more self-describing formats, Avro binary data generally requires the writer schema to decode properly.
 
-Với Jackson Avro module, ứng dụng có thể dùng `AvroMapper`/schema API tương ứng. Ví dụ khái quát:
+With the Jackson Avro module, applications can use `AvroMapper`/schema APIs. General example:
 
 ```java
 AvroMapper avroMapper = new AvroMapper();
@@ -464,24 +464,24 @@ DeviceEvent restored = avroMapper.readerFor(DeviceEvent.class)
         .readValue(bytes);
 ```
 
-API cụ thể có thể khác theo version Jackson Avro; hãy kiểm tra Javadoc của module đang dùng. Điểm quan trọng là schema dùng để ghi phải có thể được tìm thấy khi đọc. Chỉ khai báo `Content-Type` là `application/avro` không đủ nếu consumer không biết writer schema.
+Exact APIs may differ by Jackson Avro version; check the Javadoc for the module in use. The key point is that the schema used for writing must be discoverable when reading. Simply declaring `Content-Type` as `application/avro` is insufficient if the consumer does not know the writer schema.
 
-Trong message broker, Avro thường đi kèm schema registry hoặc schema ID/version trong header/envelope. Consumer dùng schema ID để lấy writer schema, sau đó deserialize và có thể áp dụng reader schema để resolve evolution.
+In message brokers, Avro is usually accompanied by a schema registry or a schema ID/version in headers/envelopes. Consumers use the schema ID to retrieve the writer schema, then deserialize and optionally apply a reader schema to resolve evolution.
 
-Không gán schema ID do payload không tin cậy cung cấp vào class/schema loader tùy ý. Schema registry access phải được kiểm soát và chỉ cho phép subject/version hợp lệ.
+Do not pass untrusted payload-supplied schema IDs into arbitrary class/schema loaders. Schema registry access must be controlled and permit only valid subjects/versions.
 
-## 13. Định dạng nhị phân có thể cần schema version hoặc framing
+## 13. Binary Formats May Require Schema Version or Framing
 
-Media type trả lời câu hỏi “format là gì?”, nhưng chưa chắc trả lời đủ:
+Media type answers "what is the format?", but may not answer everything:
 
-- Schema nào được dùng?
-- Version payload nào được ghi?
-- Một body chứa một record hay nhiều record?
-- Có length prefix, checksum hoặc message envelope không?
-- Có compression không?
-- Có encryption/signature ở tầng application không?
+- Which schema was used?
+- Which payload version was written?
+- Does one body contain a single record or multiple records?
+- Is there a length prefix, checksum, or message envelope?
+- Is compression applied?
+- Is there application-layer encryption/signing?
 
-Ví dụ message envelope:
+Example message envelope:
 
 ```text
 Transport headers:
@@ -494,11 +494,11 @@ Body:
   gzip(Avro binary bytes encoded with writer schema 1042)
 ```
 
-Với CBOR/Smile cũng có thể cần `schemaVersion` nếu hai bên thay đổi field semantics theo thời gian. Đừng dựa vào tên class Java hoặc thứ tự field để suy ra schema version.
+CBOR/Smile may also need `schemaVersion` if both sides evolve field semantics over time. Do not rely on Java class names or field ordering to infer schema versions.
 
-## 14. Message broker: truyền format cùng message
+## 14. Message Brokers: Sending Format Alongside Messages
 
-Trong message broker, body thường chỉ là bytes. Consumer cần metadata để chọn parser. Tùy broker, metadata có thể nằm ở property hoặc header:
+In message brokers, the body is typically just bytes. Consumers need metadata to choose a parser. Depending on the broker, metadata can reside in properties or headers:
 
 ```text
 Message:
@@ -508,31 +508,31 @@ Message:
   body = <CBOR bytes>
 ```
 
-Với Kafka, có thể dùng record headers để mang content type/schema metadata; với AMQP, message properties có trường content type; các nền tảng khác có envelope riêng. Tên header cụ thể cần được thống nhất trong hệ thống.
+With Kafka, record headers can carry content type/schema metadata; with AMQP, message properties have a content-type field; other platforms have their own envelopes. Exact header names must be standardized across the system.
 
-Producer phải đặt metadata khớp với serializer đã tạo body. Consumer phải kiểm tra metadata trước khi deserialize. Nếu thiếu content type, hãy áp dụng policy rõ ràng: từ chối, route sang legacy handler đã biết hoặc dùng version mặc định được tài liệu hóa. Không đoán bằng cách thử tất cả parser trên mọi message.
+Producers must set metadata matching the serializer that produced the body. Consumers must inspect metadata before deserializing. If content type is missing, apply an explicit policy: reject, route to a known legacy handler, or use a documented default version. Never guess by trying every parser on every message.
 
-### 14.1. Đừng chỉ dựa vào topic name
+### 14.1. Do Not Rely Solely on Topic Names
 
-Topic `events-cbor` có thể là convention hữu ích, nhưng consumer vẫn nên xác nhận message metadata hoặc contract của topic. Một producer cấu hình sai có thể gửi JSON vào topic CBOR.
+A topic like `events-cbor` can be a helpful convention, but consumers should still verify message metadata or the topic contract. A misconfigured producer can publish JSON into a CBOR topic.
 
-Topic name, schema registry subject và content type nên nhất quán. Nếu topic chỉ nhận một format, ghi rõ điều đó trong schema/contract và giám sát message sai format.
+Topic names, schema registry subjects, and content types should be consistent. If a topic accepts only one format, document that in the schema/contract and monitor for format mismatches.
 
-### 14.2. Dead-letter và lỗi format
+### 14.2. Dead-Lettering and Format Errors
 
-Nếu consumer không parse được bytes:
+If a consumer cannot parse bytes:
 
-- Không retry vô hạn một payload malformed không thể sửa.
-- Ghi nhận content type, schema ID/version và correlation ID.
-- Đưa message vào dead-letter/quarantine theo policy.
-- Không log raw binary bytes hoặc secret.
-- Phân biệt lỗi format, lỗi schema và lỗi business processing.
+- Do not infinitely retry an unfixable malformed payload.
+- Record content type, schema ID/version, and correlation ID.
+- Route the message to dead-letter/quarantine per policy.
+- Do not log raw binary bytes or secrets.
+- Distinguish format errors, schema errors, and business processing errors.
 
-Retry phù hợp với lỗi tạm thời như schema registry unavailable; payload sai format thường cần quarantine hoặc sửa producer.
+Retries are appropriate for transient errors like schema registry unavailability; malformed payloads usually need quarantine or producer fixes.
 
-## 15. File và object storage: lưu metadata cùng bytes
+## 15. Files and Object Storage: Storing Metadata with Bytes
 
-Khi lưu binary payload thành file hoặc object storage, giữ media type và schema metadata cùng object:
+When storing binary payloads as files or in object storage, keep media type and schema metadata alongside the object:
 
 ```text
 Object key: events/2026/11/12/evt-100.cbor
@@ -544,78 +544,78 @@ Metadata:
 Body: <CBOR bytes>
 ```
 
-Nếu chỉ lưu bytes mà không lưu format/version, consumer sau này có thể không biết parser hoặc schema cần dùng. File extension có thể hỗ trợ con người, nhưng metadata object hoặc manifest mới là nguồn định dạng chính.
+If only bytes are stored without format/version, future consumers may not know which parser or schema to use. File extensions can help humans, but object metadata or a manifest should be the primary source of format truth.
 
-Với file import từ người dùng, không tin hoàn toàn `Content-Type` do browser gửi. Xác minh bằng parser tương ứng, giới hạn bytes và từ chối mismatch. Nếu ứng dụng chấp nhận nhiều format, người dùng phải chọn format rõ ràng hoặc hệ thống cần một manifest đã xác thực.
+For user-imported files, do not blindly trust the browser-sent `Content-Type`. Verify with the appropriate parser, enforce byte limits, and reject mismatches. If the application accepts multiple formats, users must choose the format explicitly or the system needs a validated manifest.
 
-## 16. Có nên tự động phát hiện format từ bytes?
+## 16. Should Format Be Auto-Detected from Bytes?
 
-Jackson có các cơ chế format detection như `DataFormatDetector` cho một số factory có khả năng nhận diện. Chúng có thể hữu ích khi xử lý kho file legacy đã biết tập format ứng viên.
+Jackson provides format detection mechanisms such as `DataFormatDetector` for factories that support recognition. These can be useful when processing legacy file archives with a known set of candidate formats.
 
-Tuy nhiên, auto-detection không nên là chính sách mặc định cho API công khai:
+However, auto-detection should not be the default policy for public APIs:
 
-- Không phải mọi format đều có magic header duy nhất hoặc đủ để phân biệt trong mọi trường hợp.
-- Prefix bytes có thể bị cắt hoặc payload bị hỏng.
-- Một số format có thể có bytes đầu trùng nhau hoặc parser detector chỉ nhận diện theo heuristic.
-- Thử nhiều parser làm tăng CPU và tạo hành vi mơ hồ.
-- Detection không thay thế authentication, schema validation hoặc resource limits.
+- Not every format has a unique magic header or enough signal to distinguish in all cases.
+- Prefix bytes can be truncated or payloads corrupted.
+- Some formats can share leading bytes or detectors rely on heuristics.
+- Trying multiple parsers increases CPU usage and introduces ambiguous behavior.
+- Detection does not replace authentication, schema validation, or resource limits.
 
-Nếu buộc phải hỗ trợ legacy auto-detection, chỉ thử một danh sách factory cố định, giới hạn số bytes được xem xét, giới hạn tài nguyên parser và từ chối khi kết quả không rõ ràng. Sau khi phát hiện, vẫn kiểm tra schema/contract và không dùng bytes để quyết định class tùy ý.
+If forced to support legacy auto-detection, try only a fixed list of factories, cap the number of inspected bytes, enforce parser resource limits, and reject ambiguous results. After detection, still validate schema/contract and never use bytes to choose arbitrary classes.
 
-Với giao thức mới, hãy gửi media type hoặc format ID tường minh.
+For new protocols, send an explicit media type or format ID.
 
-## 17. Trường hợp media type và bytes không khớp
+## 17. When Media Type and Bytes Do Not Match
 
-Ví dụ server nhận:
+For example, a server receives:
 
 ```http
 Content-Type: application/json
 ```
 
-nhưng body lại là CBOR bytes. Server chọn JSON mapper theo header và parse thất bại. Không nên tự động fallback sang CBOR sau khi JSON parser lỗi, vì điều đó tạo ambiguity và có thể che giấu lỗi producer.
+but the body is CBOR bytes. The server picks the JSON mapper per the header and parsing fails. Do not automatically fall back to CBOR after the JSON parser fails, as that creates ambiguity and hides producer bugs.
 
-Một số tình huống và phản ứng:
+Scenarios and responses:
 
-| Metadata | Bytes thực tế | Phản ứng |
+| Metadata | Actual bytes | Response |
 |---|---|---|
-| JSON | JSON hợp lệ | Đọc bằng JSON mapper |
-| CBOR | CBOR hợp lệ | Đọc bằng CBOR mapper |
-| Smile | CBOR | Từ chối mismatch |
-| JSON | CBOR | Từ chối mismatch; yêu cầu producer sửa header |
-| Không có type | Bất kỳ binary | Từ chối hoặc route theo contract legacy đã biết |
-| Avro + schema ID hợp lệ | Avro bytes đúng schema | Lấy writer schema rồi deserialize |
-| Avro + schema ID không tồn tại | Avro bytes | Báo schema metadata error; không đoán schema |
+| JSON | Valid JSON | Read with JSON mapper |
+| CBOR | Valid CBOR | Read with CBOR mapper |
+| Smile | CBOR | Reject mismatch |
+| JSON | CBOR | Reject mismatch; require producer to fix header |
+| No type | Any binary | Reject or route via known legacy contract |
+| Avro + valid schema ID | Avro bytes matching schema | Fetch writer schema then deserialize |
+| Avro + nonexistent schema ID | Avro bytes | Report schema metadata error; do not guess schema |
 
-Không nên “thử JSON, nếu lỗi thử CBOR, nếu lỗi thử Smile” trên mọi request. Một payload không rõ format cần được coi là không hợp lệ theo hợp đồng.
+Do not "try JSON, if it fails try CBOR, if it fails try Smile" on every request. A payload with an unclear format should be treated as invalid under the contract.
 
-## 18. Versioning và tương thích giữa producer/consumer
+## 18. Versioning and Compatibility Between Producer and Consumer
 
-Định dạng binary không tự bảo đảm tương thích schema. Ví dụ producer thêm field bắt buộc, đổi kiểu `sequence` từ integer sang string hoặc thay semantics của `active`; consumer cũ có thể không đọc hoặc đọc sai.
+Binary formats do not automatically guarantee schema compatibility. For instance, if a producer adds a required field, changes `sequence` from integer to string, or alters the semantics of `active`, old consumers may fail to read or misread data.
 
-Hãy quản lý:
+Manage:
 
 - Format/media type.
-- Schema version hoặc schema ID.
-- Quy tắc thêm/bỏ/đổi field.
-- Default value và nullable semantics.
+- Schema version or schema ID.
+- Rules for adding/removing/changing fields.
+- Default values and nullable semantics.
 - Enum evolution.
-- Compatibility policy giữa writer và reader schema.
-- Thời gian hỗ trợ payload version cũ.
+- Compatibility policy between writer and reader schemas.
+- Support window for older payload versions.
 
-Với Avro, dùng writer schema và reader schema để thực hiện schema resolution theo quy tắc Avro. Với CBOR/Smile, có thể dùng envelope hoặc header chứa schema version và DTO versioned. Với BSON, thống nhất kiểu dữ liệu và semantics với consumer.
+With Avro, use writer and reader schemas to perform schema resolution per Avro rules. With CBOR/Smile, use envelopes or headers with schema versions and versioned DTOs. With BSON, align data types and semantics with consumers.
 
-Không dùng Java class name làm version. Refactor package không nên làm thay đổi wire contract.
+Do not use Java class names as versions. Package refactoring should not alter wire contracts.
 
-## 19. Không dùng một mapper cho mọi format
+## 19. Do Not Use One Mapper for All Formats
 
-Một mapper được xây dựng từ JSON factory sẽ tạo JSON parser/generator. Đổi tên biến thành `cborMapper` không làm nó đọc được CBOR:
+A mapper built from a JSON factory creates JSON parsers/generators. Renaming the variable to `cborMapper` does not make it read CBOR:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
-// mapper này vẫn dùng JSON factory.
+// this mapper still uses the JSON factory.
 ```
 
-Mapper cần được tạo bằng factory đúng:
+Mappers must be created with the proper factory:
 
 ```java
 ObjectMapper jsonMapper = new ObjectMapper();
@@ -623,13 +623,13 @@ ObjectMapper cborMapper = new ObjectMapper(new CBORFactory());
 ObjectMapper smileMapper = new ObjectMapper(new SmileFactory());
 ```
 
-Có thể chia sẻ cấu hình chung bằng helper hoặc module, nhưng mỗi format cần factory tương ứng. Kiểm tra custom serializer/deserializer, naming, subtype và feature có hoạt động đúng trên từng mapper.
+Shared configuration can be applied via helpers or modules, but each format needs its own factory. Verify that custom serializers/deserializers, naming strategies, subtypes, and features work properly on each mapper.
 
-Đừng giả định mọi annotation hoặc module hoạt động hoàn toàn giống nhau trên mọi dataformat. Binary format có thể có hạn chế về type, root value, object ID hoặc native type support tùy module/version.
+Do not assume every annotation or module works identically across every dataformat. Binary formats can have limitations around types, root values, object IDs, or native type support depending on module/version.
 
-## 20. Dùng `ObjectReader` và `ObjectWriter` theo format/type
+## 20. Using `ObjectReader` and `ObjectWriter` by Format and Type
 
-Sau khi tạo mapper đúng format, có thể tạo reader/writer bất biến cho target type:
+After creating a format-specific mapper, you can create immutable readers/writers for target types:
 
 ```java
 ObjectReader cborEventReader = cborMapper.readerFor(DeviceEvent.class);
@@ -639,78 +639,78 @@ byte[] bytes = cborEventWriter.writeValueAsBytes(event);
 DeviceEvent restored = cborEventReader.readValue(bytes);
 ```
 
-Điều này giúp đóng gói target type và một số feature theo use case. `ObjectReader`/`ObjectWriter` không đổi dataformat factory của mapper; reader được tạo từ JSON mapper vẫn là JSON reader.
+This encapsulates target types and per-use-case features. `ObjectReader`/`ObjectWriter` do not change the mapper's dataformat factory; a reader created from a JSON mapper remains a JSON reader.
 
-Nếu một endpoint cần strict trailing data hoặc view riêng, cấu hình trên reader/writer tương ứng thay vì sửa global mapper sau khi đã dùng.
+If an endpoint needs strict trailing-data checks or a specific view, configure it on the corresponding reader/writer instead of mutating a global mapper after it is in use.
 
-## 21. Kiểm tra framing và trailing bytes
+## 21. Checking Framing and Trailing Bytes
 
-Một HTTP body thông thường thường đại diện cho một document hoặc một message theo contract. Một số binary format/transport có thể hỗ trợ sequence hoặc framing nhiều record.
+An ordinary HTTP body typically represents one document or message under the contract. Some binary formats/transports may support sequences or multi-record framing.
 
-Hãy xác định:
+Determine:
 
-- Một body chứa đúng một object hay một sequence?
-- Có length prefix hoặc message boundary không?
-- Có schema ID/header prefix không?
-- Có checksum hoặc signature không?
-- Bytes thừa sau object đầu tiên có bị từ chối không?
+- Does one body contain exactly one object or a sequence?
+- Is there a length prefix or message boundary?
+- Is there a schema ID/header prefix?
+- Is there a checksum or signature?
+- Are trailing bytes after the first object rejected?
 
-Với contract một value, bật `FAIL_ON_TRAILING_TOKENS` nếu parser/format hỗ trợ và test bytes thừa. Với sequence, dùng streaming reader/parser và giới hạn record count. Không tự cắt payload theo một offset giả định nếu framing không được quy định.
+For single-value contracts, enable `FAIL_ON_TRAILING_TOKENS` if supported by the parser/format and test trailing bytes. For sequences, use a streaming reader/parser and limit record counts. Never slice payloads at an assumed offset if framing is not specified.
 
-## 22. Charset, BOM và định dạng văn bản
+## 22. Charset, BOM, and Text Formats
 
-Một số định dạng Jackson là văn bản (JSON, XML, YAML); một số là nhị phân. Với text format, thống nhất encoding, thường là UTF-8 cho HTTP JSON. Với binary format, không áp dụng charset như cách giải mã text.
+Some Jackson formats are text (JSON, XML, YAML); some are binary. For text formats, agree on encoding, usually UTF-8 for HTTP JSON. For binary formats, do not apply a charset as if decoding text.
 
-Nếu payload là JSON UTF-8, dùng `application/json` và bytes UTF-8. Nếu payload là CBOR, dùng media type CBOR và bytes CBOR. Không dùng `application/octet-stream` cho mọi loại nếu server cần biết parser nào để chọn; chỉ dùng generic binary khi giao thức có một envelope hoặc metadata khác xác định format.
+If a payload is UTF-8 JSON, use `application/json` and UTF-8 bytes. If a payload is CBOR, use the CBOR media type and CBOR bytes. Do not use `application/octet-stream` for everything if the server needs to know which parser to select; use generic binary only when the protocol has an envelope or other metadata identifying the format.
 
-Nếu nhận `application/octet-stream`, cần một contract riêng như header `X-Payload-Format` đã allowlist, manifest đã xác thực hoặc container format tự mô tả. Không lấy tên class/factory từ metadata tùy ý.
+If accepting `application/octet-stream`, require a separate contract such as an allowlisted `X-Payload-Format` header, a validated manifest, or a self-describing container format. Never obtain class/factory names from arbitrary metadata.
 
-## 23. Xử lý media type parameters
+## 23. Handling Media Type Parameters
 
-Media type có thể có parameters:
+Media types can include parameters:
 
 ```http
 Content-Type: application/json; charset=utf-8
 ```
 
-Hoặc một giao thức nội bộ có thể quy định:
+Or an internal protocol might specify:
 
 ```http
 Content-Type: application/vnd.example.event+cbor; version=2
 ```
 
-Khi chọn parser:
+When selecting a parser:
 
-1. Parse header thành media type bằng thư viện chuẩn.
-2. Chuẩn hóa type/subtype theo quy tắc media type.
-3. Kiểm tra parameters được hỗ trợ.
-4. Chọn mapper từ allowlist cố định.
-5. Kiểm tra schema/version metadata riêng nếu cần.
+1. Parse the header into a media type using a standard library.
+2. Normalize type/subtype according to media type rules.
+3. Validate supported parameters.
+4. Select the mapper from a fixed allowlist.
+5. Check separate schema/version metadata if required.
 
-Không loại bỏ mọi parameters một cách mù quáng. `charset` có thể không liên quan với binary format, nhưng `version` hoặc `profile` có thể là một phần của hợp đồng. Tài liệu API cần nói rõ parameters nào được phép và ý nghĩa của chúng.
+Do not blindly strip all parameters. `charset` may be irrelevant for binary formats, whereas `version` or `profile` can be part of the contract. API documentation must state which parameters are permitted and their meanings.
 
-## 24. Đặt media type riêng cho contract nội bộ
+## 24. Defining Custom Media Types for Internal Contracts
 
-Nếu dùng Smile hoặc một binary profile riêng, có thể công bố vendor media type:
+If using Smile or a custom binary profile, you can publish a vendor media type:
 
 ```http
 Content-Type: application/vnd.example.device-event+smile; version=1
 Accept: application/vnd.example.device-event+smile; version=1
 ```
 
-Đây là ví dụ media type do tổ chức định nghĩa, không phải tên mặc định bắt buộc của Jackson. Cần đăng ký/ghi tài liệu nội bộ, nêu rõ:
+This is an example organization-defined media type, not a mandatory Jackson default name. Register/document it internally, specifying:
 
-- Bytes dùng Smile/CBOR/BSON hay một profile cụ thể.
-- Jackson module/version tương thích.
+- Whether bytes use Smile/CBOR/BSON or a specific profile.
+- Compatible Jackson module/version.
 - Schema version.
 - Compression/framing.
-- Quy tắc tương thích và lỗi.
+- Compatibility and error rules.
 
-Vendor media type hữu ích khi body là một hợp đồng domain cụ thể, không chỉ là binary representation tổng quát. Không tạo media type mới cho mọi class Java nếu không có nhu cầu versioning thực sự.
+Vendor media types are useful when the body represents a specific domain contract rather than a general binary representation. Do not invent a new media type for every Java class unless there is a genuine versioning need.
 
-## 25. Test hai đầu giao tiếp với bytes thật
+## 25. End-to-End Testing with Real Bytes
 
-Test tốt nhất là serialize bằng mapper producer, giữ nguyên bytes, rồi deserialize bằng mapper consumer độc lập. Không chỉ test cùng một mapper ở cả hai chiều nếu production có hai service/version khác nhau.
+The best test serializes with the producer mapper, keeps the exact bytes, and deserializes with an independent consumer mapper. Do not test only with the same mapper in both directions if production runs two different services/versions.
 
 ```java
 @Test
@@ -727,7 +727,7 @@ void producerAndConsumerAgreeOnCborWireFormat() throws Exception {
 }
 ```
 
-Test mismatch:
+Testing mismatches:
 
 ```java
 @Test
@@ -743,98 +743,98 @@ void doesNotTreatCborBytesAsJson() throws Exception {
 }
 ```
 
-Test này minh họa rằng mapper sai format không được dùng thay thế. Với một số byte sequence, parser sai có thể báo lỗi khác nhau; điều quan trọng là application chọn parser từ metadata và không fallback tùy tiện.
+This test illustrates that a wrong-format mapper must not be used as a substitute. For certain byte sequences, the wrong parser may throw different errors; what matters is that the application picks the parser from metadata and does not fall back arbitrarily.
 
-## 26. Test HTTP content negotiation
+## 26. Testing HTTP Content Negotiation
 
-Integration test cần kiểm tra:
+Integration tests should verify:
 
-- Request `Content-Type` JSON được JSON converter đọc.
-- Request `Content-Type` CBOR được CBOR converter đọc.
-- Header media type không hỗ trợ trả 415.
-- Body malformed theo format đã khai báo trả 400.
-- `Accept` CBOR nhận response CBOR và header response đúng.
-- `Accept` chỉ chứa format không hỗ trợ trả 406.
-- Client gửi JSON body nhưng `Accept` CBOR vẫn được đọc request bằng JSON và trả response CBOR.
-- Content-Encoding gzip được giải nén đúng trước khi parse, nếu endpoint hỗ trợ.
+- Requests with `Content-Type` JSON are read by the JSON converter.
+- Requests with `Content-Type` CBOR are read by the CBOR converter.
+- Unsupported media type headers return `415`.
+- Malformed bodies under a declared format return `400`.
+- `Accept` CBOR returns a CBOR response with the proper response header.
+- `Accept` containing only unsupported formats returns `406`.
+- A client sending a JSON body with `Accept` CBOR has its request read as JSON and receives a CBOR response.
+- `Content-Encoding` gzip is decompressed properly before parsing, if the endpoint supports it.
 
-Không chỉ assert status code; hãy kiểm tra response `Content-Type` và parse response bytes bằng đúng mapper để xác nhận representation thực tế.
+Do not assert only status codes; inspect the response `Content-Type` and parse response bytes with the matching mapper to verify the actual representation.
 
-## 27. Test schema/version và metadata message broker
+## 27. Testing Schema/Version and Message Broker Metadata
 
-Với Avro hoặc message có schema ID, test cần kiểm tra:
+For Avro or messages with schema IDs, tests should verify:
 
-- Producer ghi đúng content type.
-- Schema ID/version được gắn cùng message.
-- Consumer lấy đúng writer schema.
-- Payload sai schema bị từ chối.
-- Schema version không hỗ trợ được xử lý rõ ràng.
-- Schema registry timeout được phân biệt với payload malformed.
-- Message có metadata thiếu hoặc mâu thuẫn đi vào lỗi/quarantine đúng policy.
+- Producer writes the right content type.
+- Schema ID/version is attached to the message.
+- Consumer retrieves the right writer schema.
+- Payloads violating the schema are rejected.
+- Unsupported schema versions are handled explicitly.
+- Schema registry timeouts are distinguished from malformed payloads.
+- Messages with missing or conflicting metadata follow the error/quarantine policy.
 
-Với CBOR/Smile không dùng schema registry, vẫn nên test version envelope hoặc schema version header nếu model có evolution.
+For CBOR/Smile without a schema registry, still test version envelopes or schema version headers if models evolve.
 
-## 28. Quan sát và chẩn đoán lỗi format
+## 28. Observing and Diagnosing Format Errors
 
-Khi consumer không đọc được payload, log metadata hữu ích:
+When a consumer fails to read a payload, log helpful metadata:
 
-- Producer/service và topic/endpoint.
-- Media type đã nhận.
+- Producer/service and topic/endpoint.
+- Received media type.
 - Content encoding.
-- Schema ID/version nếu có.
+- Schema ID/version if applicable.
 - Payload byte length.
 - Correlation/message ID.
-- Loại parser/mapping exception và vị trí nếu có.
+- Parser/mapping exception type and location if available.
 
-Tránh log toàn bộ binary bytes hoặc chuyển chúng thành chuỗi để debug. Nếu cần giữ payload để điều tra, lưu vào vùng quarantine có quyền truy cập, retention và mã hóa phù hợp.
+Avoid logging full binary bytes or converting them to strings for debugging. If payloads must be retained for investigation, store them in a quarantine area with proper access controls, retention, and encryption.
 
-Các metric có thể theo dõi:
+Metrics to track:
 
-- Số message theo media type.
-- Tỷ lệ parse error theo producer/format/version.
-- Số request bị từ chối do media type không hỗ trợ.
-- Kích thước payload trung bình/p95/p99.
-- Tỷ lệ compression và decompressed size.
-- Schema lookup error và version không hỗ trợ.
+- Message count by media type.
+- Parse error rate by producer/format/version.
+- Requests rejected due to unsupported media types.
+- Average/p95/p99 payload sizes.
+- Compression ratio and decompressed size.
+- Schema lookup errors and unsupported versions.
 
-Metric giúp phát hiện producer gửi nhầm format hoặc một client vẫn dùng schema cũ.
+Metrics help detect producers sending the wrong format or clients still using outdated schemas.
 
-## 29. Những lỗi thường gặp
+## 29. Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| CBOR bytes không đọc được bằng JSON mapper | Parser/factory sai định dạng | Chọn mapper theo media type đã khai báo |
-| Client báo lỗi ký tự UTF-8 khi đọc binary | Binary bytes bị chuyển thành String | Truyền `byte[]`/stream trực tiếp |
-| Server parse sai request dù client serialize đúng | `Content-Type` không khớp body | Sửa header hoặc serializer producer |
-| Response body là CBOR nhưng client cố parse JSON | Response `Content-Type` sai hoặc client bỏ qua header | Trả/đọc đúng response media type |
-| Endpoint khai báo `consumes` CBOR nhưng vẫn lỗi converter | Chưa đăng ký CBOR HTTP message converter | Cấu hình converter với CBOR mapper |
-| Gửi `Accept: application/cbor` nhưng response JSON | Server không thương lượng hoặc không hỗ trợ CBOR writer | Đăng ký converter và kiểm tra `produces`/Accept |
-| Avro bytes không giải mã được | Thiếu hoặc sai writer schema/schema ID | Gắn schema metadata và resolve đúng schema |
-| Payload gzip không đọc được | Đưa compressed bytes thẳng vào mapper | Giải nén theo `Content-Encoding` trước khi parse |
-| Dùng file extension để chọn parser nhưng đọc sai | Tên file không phản ánh bytes | Dùng media type/manifest và validate parser |
-| Auto-detection chọn nhầm format | Detection mơ hồ hoặc dữ liệu bị cắt | Ưu tiên metadata tường minh, giới hạn detector |
-| Producer và consumer dùng format version khác | Không quản lý schema/version | Định nghĩa version và compatibility policy |
-| Consumer thử nhiều parser đến khi có một parser thành công | Fallback che giấu mismatch | Allowlist theo media type và từ chối mismatch |
+| CBOR bytes cannot be read by JSON mapper | Parser/factory has wrong format | Select mapper matching declared media type |
+| Client reports UTF-8 character errors reading binary | Binary bytes were converted to String | Transmit `byte[]`/streams directly |
+| Server misparses request even though client serialized correctly | `Content-Type` does not match body | Fix header or producer serializer |
+| Response body is CBOR but client tries to parse JSON | Wrong response `Content-Type` or client ignores header | Return/read proper response media type |
+| Endpoint declares `consumes` CBOR but still fails converter lookup | CBOR HTTP message converter not registered | Configure converter with CBOR mapper |
+| Sent `Accept: application/cbor` but got JSON response | Server does not negotiate or lacks CBOR writer | Register converter and check `produces`/`Accept` |
+| Avro bytes cannot be decoded | Missing or wrong writer schema/schema ID | Attach schema metadata and resolve proper schema |
+| Gzip payload cannot be read | Compressed bytes passed straight to mapper | Decompress per `Content-Encoding` before parsing |
+| Used file extension to pick parser and misread | Filename does not reflect bytes | Use media type/manifest and validate with parser |
+| Auto-detection chose wrong format | Ambiguous detection or truncated data | Prefer explicit metadata, restrict detector |
+| Producer and consumer use different format versions | Unmanaged schema/version | Define versions and compatibility policies |
+| Consumer tries multiple parsers until one succeeds | Fallback masks mismatch | Allowlist by media type and reject mismatches |
 
-## 30. Quy trình thiết kế gửi/nhận binary payload
+## 30. Process for Designing Binary Payload Exchange
 
-Khi xây dựng một API hoặc message contract có binary format, hãy thực hiện theo trình tự:
+When building an API or message contract with binary formats, follow this sequence:
 
-1. Chọn format dựa trên yêu cầu tương thích, schema, kích thước và hệ sinh thái consumer.
-2. Chọn media type chuẩn hoặc vendor media type đã được tài liệu hóa.
-3. Quy định schema ID/version, framing và compression nếu có.
-4. Producer serialize bằng đúng Jackson factory/mapper.
-5. Producer gắn `Content-Type` hoặc message metadata khớp với bytes.
-6. Consumer kiểm tra metadata và chọn mapper từ allowlist cố định.
-7. Consumer giải mã `Content-Encoding` trước khi parse nếu có.
-8. Consumer đọc bytes bằng `byte[]`/stream, không chuyển binary sang String.
-9. Consumer validate schema, type, resource limits và business rules.
-10. Consumer từ chối media type không hỗ trợ, bytes malformed hoặc metadata mâu thuẫn.
-11. Test cả chiều producer/consumer, mismatch, negotiation và schema evolution.
-12. Theo dõi metric lỗi theo format/version và không log raw payload nhạy cảm.
+1. Select the format based on interoperability, schema, size, and consumer ecosystem requirements.
+2. Select a standard media type or a documented vendor media type.
+3. Define schema ID/version, framing, and compression if applicable.
+4. Producer serializes with the matching Jackson factory/mapper.
+5. Producer attaches `Content-Type` or message metadata matching the bytes.
+6. Consumer inspects metadata and picks a mapper from a fixed allowlist.
+7. Consumer decodes `Content-Encoding` before parsing if present.
+8. Consumer reads bytes via `byte[]`/streams without converting binary to String.
+9. Consumer validates schema, types, resource limits, and business rules.
+10. Consumer rejects unsupported media types, malformed bytes, or conflicting metadata.
+11. Test both producer/consumer directions, mismatches, negotiation, and schema evolution.
+12. Monitor error metrics by format/version and never log sensitive raw payloads.
 
-## 31. Ghi nhớ
+## 31. Takeaways
 
-Định dạng nhị phân chỉ hoạt động đúng khi producer, transport metadata và consumer thống nhất. Jackson cần factory/mapper đúng format: JSON, CBOR, Smile, BSON hoặc Avro không thể được thay thế cho nhau chỉ bằng cách đổi tên biến mapper. Với HTTP, `Content-Type` mô tả request body, `Accept` mô tả response client muốn nhận và response `Content-Type` phải khớp bytes thực tế. Với broker/file, lưu content type cùng schema ID/version và framing cần thiết.
+Binary formats only work properly when producer, transport metadata, and consumer are aligned. Jackson requires the format-specific factory/mapper: JSON, CBOR, Smile, BSON, or Avro cannot be substituted for one another merely by renaming a mapper variable. With HTTP, `Content-Type` describes the request body, `Accept` describes the response the client wants, and the response `Content-Type` must match the actual bytes. With brokers/files, store content type alongside schema ID/version and required framing.
 
-Hãy tách data format khỏi charset và compression; giữ binary payload ở dạng bytes/stream; chọn mapper từ registry allowlist; không để header hoặc payload khởi tạo class tùy ý; và từ chối mismatch thay vì thử parser ngẫu nhiên. Khi media type, schema/version và bytes được khai báo nhất quán, hai đầu có thể deserialize đúng nội dung và lỗi format sẽ dễ phát hiện, chẩn đoán hơn.
+Separate data format from charset and compression; keep binary payloads as bytes/streams; pick mappers from an allowlist registry; never let headers or payloads instantiate arbitrary classes; and reject mismatches instead of trying parsers at random. When media types, schemas/versions, and bytes are declared consistently, both sides can deserialize content accurately and format errors become far easier to detect and diagnose.

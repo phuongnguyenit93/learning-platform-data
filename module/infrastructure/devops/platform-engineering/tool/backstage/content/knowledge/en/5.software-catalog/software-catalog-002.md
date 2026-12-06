@@ -1,23 +1,23 @@
-# Cấu trúc catalog-info.yaml với apiVersion, kind, metadata và spec
+# Structure of catalog-info.yaml with apiVersion, kind, metadata, and spec
 
-> **Chương: Software Catalog.** Trong module **DEVOPS_BACKSTAGE**, Software Catalog là danh mục trung tâm mô tả các thành phần phần mềm, API, tài nguyên, hệ thống và nhóm sở hữu. Tệp `catalog-info.yaml` là một cách phổ biến để khai báo entity dưới dạng YAML. Nắm rõ bốn trường gốc `apiVersion`, `kind`, `metadata` và `spec` giúp bạn mô tả dữ liệu nhất quán, liên kết đúng ownership và tích hợp Catalog với các công cụ DevOps.
+> **Chapter: Software Catalog.** In the **DEVOPS_BACKSTAGE** module, the Software Catalog is the central directory describing software components, APIs, resources, systems, and owning teams. The `catalog-info.yaml` file is a common way to declare entities in YAML. Understanding the four root fields `apiVersion`, `kind`, `metadata`, and `spec` helps you describe data consistently, link ownership accurately, and integrate the Catalog with DevOps tools.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Đọc và giải thích vai trò của bốn trường gốc trong một entity descriptor.
-2. Viết một `catalog-info.yaml` hợp lệ cho `Component`, bao gồm định danh, mô tả, tags, annotations và thông tin trong `spec`.
-3. Phân biệt metadata dùng chung với các thuộc tính nghiệp vụ phụ thuộc vào từng `kind`.
-4. Khai báo owner, system, API và dependency bằng entity reference.
-5. Nhận biết lỗi YAML, lỗi schema, lỗi tham chiếu và lỗi Catalog ingestion.
-6. Thiết kế metadata phục vụ Software Catalog, TechDocs, CI/CD, quan sát hệ thống và trải nghiệm tự phục vụ của developer portal.
+1. Read and explain the role of the four root fields in an entity descriptor.
+2. Write a valid `catalog-info.yaml` for a `Component`, including identifier, description, tags, annotations, and `spec` details.
+3. Distinguish shared metadata from business attributes that depend on each `kind`.
+4. Declare owner, system, APIs, and dependencies using entity references.
+5. Identify YAML errors, schema errors, reference errors, and Catalog ingestion errors.
+6. Design metadata for Software Catalog, TechDocs, CI/CD, observability, and the developer portal's self-service experience.
 
-## 2. catalog-info.yaml là gì?
+## 2. What Is catalog-info.yaml?
 
-`catalog-info.yaml` là tệp YAML chứa một hoặc nhiều thông tin mô tả entity mà Backstage Software Catalog có thể đọc từ một location đã được đăng ký. Trong trường hợp phổ biến, mỗi tệp mô tả một entity như Component, API, Resource hoặc Group.
+`catalog-info.yaml` is a YAML file containing one or more entity descriptions that the Backstage Software Catalog can read from a registered location. Typically, each file describes a single entity such as a Component, API, Resource, or Group.
 
-Một entity descriptor theo định dạng Backstage có bốn trường gốc:
+An entity descriptor in Backstage format has four root fields:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -30,61 +30,61 @@ spec:
   owner: group:default/payments-team
 ```
 
-Cấu trúc tổng quát:
+General structure:
 
 ```yaml
 apiVersion: <entity-descriptor-api-version>
 kind: <entity-kind>
 metadata:
   name: <entity-name>
-  # Các metadata tùy chọn khác
+  # Other optional metadata
 spec:
-  # Các thuộc tính nghiệp vụ theo kind
+  # Kind-specific business attributes
 ```
 
-Bốn trường trả lời bốn câu hỏi khác nhau:
+The four fields answer four distinct questions:
 
-| Trường | Câu hỏi | Ý nghĩa |
+| Field | Question | Meaning |
 |---|---|---|
-| `apiVersion` | Mô tả này tuân theo phiên bản định dạng nào? | Phiên bản schema của entity descriptor |
-| `kind` | Đây là loại entity nào? | Component, API, Resource, Group, System, Domain... |
-| `metadata` | Entity được nhận diện và mô tả ra sao? | Tên, namespace, mô tả, tags, annotations, labels, links... |
-| `spec` | Entity có thuộc tính nghiệp vụ và quan hệ nào? | Owner, type, lifecycle, system, dependency... tùy kind |
+| `apiVersion` | Which format version does this descriptor follow? | Schema version of the entity descriptor |
+| `kind` | What type of entity is this? | Component, API, Resource, Group, System, Domain... |
+| `metadata` | How is the entity identified and described? | Name, namespace, description, tags, annotations, labels, links... |
+| `spec` | What business attributes and relations does the entity have? | Owner, type, lifecycle, system, dependencies... depending on kind |
 
-Catalog xử lý descriptor thành entity để lưu trữ, lập chỉ mục và tạo các quan hệ. Các trường như `relations`, `status`, `uid` hoặc thông tin nguồn quản lý có thể xuất hiện trong entity sau khi được xử lý; thông thường chúng do Catalog sinh ra hoặc quản lý, không phải các trường bạn tự thêm vào `catalog-info.yaml`.
+The Catalog processes the descriptor into an entity for storage, indexing, and relation generation. Fields such as `relations`, `status`, `uid`, or management source metadata may appear in the entity after processing; typically these are generated or managed by the Catalog rather than manually added by you in `catalog-info.yaml`.
 
-## 3. apiVersion: phiên bản định dạng entity
+## 3. apiVersion: Entity Format Version
 
-`apiVersion` xác định schema/định dạng của entity descriptor. Với các entity catalog tiêu chuẩn, giá trị thường dùng là:
+`apiVersion` specifies the schema/format of the entity descriptor. For standard catalog entities, the commonly used value is:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
 ```
 
-Đây là phiên bản API của **entity descriptor**, không phải phiên bản REST API của backend, không phải phiên bản package Backstage và cũng không phải phiên bản của Kubernetes.
+This is the API version of the **entity descriptor**, not the backend REST API version, not the Backstage package version, and not the Kubernetes version.
 
-Cần phân biệt với Software Template: một template Scaffolder có thể dùng `apiVersion: scaffolder.backstage.io/v1beta3`. Nó là định dạng riêng cho Template descriptor, dù Template cũng được Catalog quản lý như một entity. Không thay `apiVersion` của Component bằng phiên bản của Template.
+Distinguish this from a Software Template: a Scaffolder template may use `apiVersion: scaffolder.backstage.io/v1beta3`. That is a separate format for Template descriptors, even though Templates are also managed by the Catalog as entities. Do not replace a Component's `apiVersion` with the Template version.
 
-Khi viết YAML, dùng đúng giá trị mà schema của kind tương ứng yêu cầu. Nếu thay đổi apiVersion, cần bảo đảm phiên bản Backstage/plugin đang chạy hỗ trợ định dạng đó.
+When writing YAML, use the exact value required by the schema of the corresponding kind. If changing `apiVersion`, ensure the running Backstage/plugin version supports that format.
 
-## 4. kind: loại entity đang mô tả
+## 4. kind: The Type of Entity Being Described
 
-`kind` cho Catalog biết entity thuộc nhóm nào và từ đó xác định cấu trúc `spec` tương ứng.
+`kind` tells the Catalog which group the entity belongs to and therefore determines the corresponding `spec` structure.
 
-Các kind thường gặp:
+Common kinds:
 
-| Kind | Mô tả | Ví dụ |
+| Kind | Description | Example |
 |---|---|---|
-| `Component` | Thành phần phần mềm có thể được phát triển, vận hành hoặc triển khai | Website, backend service, thư viện |
-| `API` | Giao diện mà một hệ thống cung cấp cho consumer | REST API, GraphQL API, gRPC API |
-| `Resource` | Hạ tầng hoặc tài nguyên mà phần mềm sử dụng | Database, bucket, queue, cluster |
-| `System` | Nhóm các Component/API/Resource cùng tạo nên một hệ thống | Payment Platform |
-| `Domain` | Phạm vi nghiệp vụ lớn hơn, chứa các System liên quan | Commerce, Identity |
-| `Group` | Nhóm người hoặc đơn vị chịu trách nhiệm | Payments Team, Platform Team |
-| `User` | Danh tính người dùng trong Catalog | Một thành viên đội phát triển |
-| `Location` | Tham chiếu đến một nguồn có thể chứa entity descriptor | Repository hoặc URL catalog file |
+| `Component` | A software component that can be developed, operated, or deployed | Website, backend service, library |
+| `API` | An interface that a system provides to consumers | REST API, GraphQL API, gRPC API |
+| `Resource` | Infrastructure or resource used by software | Database, bucket, queue, cluster |
+| `System` | A group of Components/APIs/Resources forming a system | Payment Platform |
+| `Domain` | A broader business scope containing related Systems | Commerce, Identity |
+| `Group` | A team or organizational unit with responsibility | Payments Team, Platform Team |
+| `User` | A user identity in the Catalog | A development team member |
+| `Location` | A reference to a source that may contain entity descriptors | Repository or catalog file URL |
 
-Ví dụ `kind: Component`:
+Example `kind: Component`:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -97,17 +97,17 @@ spec:
   owner: group:default/payments-team
 ```
 
-`kind` là một phần của danh tính entity. `component:default/payments-service` và `resource:default/payments-service` là hai entity khác nhau dù trùng namespace và name, vì kind khác nhau.
+`kind` is part of the entity's identity. `component:default/payments-service` and `resource:default/payments-service` are two different entities even though they share the same namespace and name, because their kinds differ.
 
-Chọn kind theo bản chất đối tượng. Một API được cung cấp bởi service thường nên có entity `API` riêng để consumer có thể tham chiếu; database dùng chung nên mô tả là `Resource` thay vì nhét toàn bộ thông tin database vào mô tả của Component.
+Choose the kind according to the nature of the object. An API provided by a service should usually have its own `API` entity so consumers can reference it; a shared database should be described as a `Resource` instead of cramming all database details into the Component's description.
 
-## 5. metadata: định danh và thông tin mô tả
+## 5. metadata: Identity and Descriptive Information
 
-`metadata` chứa các thuộc tính nhận diện entity và các metadata có thể dùng chung giữa nhiều kind. Trong đó, `metadata.name` là trường định danh quan trọng.
+`metadata` contains fields that identify the entity and metadata shared across multiple kinds. Among these, `metadata.name` is the key identifying field.
 
-### 5.1 name và namespace
+### 5.1 name and namespace
 
-Ví dụ:
+Example:
 
 ```yaml
 metadata:
@@ -115,11 +115,11 @@ metadata:
   namespace: default
 ```
 
-- `name` là tên entity trong namespace và kind tương ứng.
-- `namespace` phân chia entity theo phạm vi tên. Nếu không khai báo, namespace mặc định thường là `default`.
-- Entity reference đầy đủ thường có dạng `kind:namespace/name`.
+- `name` is the entity name within the corresponding namespace and kind.
+- `namespace` partitions entities into naming scopes. If omitted, the default namespace is usually `default`.
+- A full entity reference typically takes the form `kind:namespace/name`.
 
-Ví dụ:
+Examples:
 
 ```text
 component:default/payments-service
@@ -128,24 +128,24 @@ api:default/payments-api
 resource:default/payments-db
 ```
 
-Dùng tên ổn định, dễ đọc và nhất quán. Quy ước chữ thường, số và dấu gạch ngang giúp tên entity dễ dùng trong URL, script và cấu hình tích hợp. Tránh dùng tên hiển thị có dấu cách làm `metadata.name`; tên thân thiện nên đặt trong `metadata.title`.
+Use stable, readable, and consistent names. Lowercase letters, numbers, and hyphens make entity names easy to use in URLs, scripts, and integration configs. Avoid using display names with spaces as `metadata.name`; human-friendly names belong in `metadata.title`.
 
-### 5.2 title và description
+### 5.2 title and description
 
-`title` là tên hiển thị cho người dùng; `description` tóm tắt chức năng hoặc mục đích entity.
+`title` is the display name for users; `description` summarizes the entity's function or purpose.
 
 ```yaml
 metadata:
   name: payments-service
   title: Payments Service
-  description: Backend xử lý vòng đời thanh toán cho cửa hàng trực tuyến
+  description: Backend handling the payment lifecycle for the online store
 ```
 
-Nên viết mô tả ngắn, cụ thể và giúp lập trình viên quyết định có nên mở entity hay không. Không nhồi thông tin thay đổi liên tục như phiên bản release mới nhất hoặc trạng thái pipeline vào description nếu dữ liệu đó đã có nguồn tích hợp riêng.
+Write short, specific descriptions that help developers decide whether to open the entity. Do not stuff constantly changing details such as the latest release version or pipeline status into the description if that data already has a dedicated integration source.
 
-### 5.3 tags và labels
+### 5.3 tags and labels
 
-`tags` là danh sách nhãn dạng chuỗi, thuận tiện cho phân loại và tìm kiếm:
+`tags` is a list of strings convenient for categorization and search:
 
 ```yaml
 metadata:
@@ -155,7 +155,7 @@ metadata:
     - java
 ```
 
-`labels` là map key/value để gắn metadata có cấu trúc:
+`labels` is a key/value map for attaching structured metadata:
 
 ```yaml
 metadata:
@@ -164,11 +164,11 @@ metadata:
     company.example.com/runtime: kubernetes
 ```
 
-Cả hai giúp tìm/lọc và áp dụng quy ước nội bộ. Hãy thống nhất tên tag/label toàn tổ chức; tránh tạo nhiều biến thể cùng ý nghĩa như `payment`, `payments` và `pay` nếu không có lý do.
+Both help with searching/filtering and applying internal conventions. Standardize tag/label names across the organization; avoid creating multiple variants with the same meaning like `payment`, `payments`, and `pay` without good reason.
 
 ### 5.4 annotations
 
-`annotations` là map key/value dạng chuỗi, thường dùng để tích hợp Catalog entity với các plugin hoặc hệ thống bên ngoài:
+`annotations` is a string key/value map typically used to integrate Catalog entities with plugins or external systems:
 
 ```yaml
 metadata:
@@ -177,19 +177,19 @@ metadata:
     github.com/project-slug: acme/payments-service
 ```
 
-Ví dụ:
+Examples:
 
-- `backstage.io/techdocs-ref` chỉ nguồn tài liệu TechDocs.
-- `github.com/project-slug` có thể giúp plugin GitHub liên kết entity với repository.
-- Các annotation khác phụ thuộc plugin, nhà cung cấp và quy ước tổ chức.
+- `backstage.io/techdocs-ref` specifies the TechDocs documentation source.
+- `github.com/project-slug` allows the GitHub plugin to link the entity to a repository.
+- Other annotations depend on plugins, providers, and organizational conventions.
 
-Annotation là dữ liệu metadata, không phải nơi lưu bí mật. Không đưa access token, mật khẩu, private key hoặc credential vào annotation hay label vì chúng có thể được hiển thị qua Catalog API và giao diện.
+Annotations are metadata, not a place to store secrets. Never put access tokens, passwords, private keys, or credentials in annotations or labels because they can be exposed through the Catalog API and UI.
 
-Tên annotation nên theo quy ước namespace để tránh va chạm. Chỉ sử dụng annotation mà plugin tương ứng hiểu; thêm một chuỗi tùy ý không tự động tạo ra tích hợp.
+Annotation names should follow namespace conventions to avoid collisions. Only use annotations understood by the corresponding plugins; adding an arbitrary string does not automatically create an integration.
 
 ### 5.5 links
 
-`metadata.links` có thể cung cấp liên kết tới dashboard, runbook, repository hoặc công cụ vận hành:
+`metadata.links` can provide links to dashboards, runbooks, repositories, or operational tools:
 
 ```yaml
 metadata:
@@ -204,43 +204,43 @@ metadata:
       type: dashboard
 ```
 
-URL phải trỏ tới tài nguyên mà người dùng được phép truy cập. Link trong Catalog chỉ giúp điều hướng; nó không cấp quyền truy cập cho người dùng và cũng không chứng minh tài nguyên bên ngoài đang hoạt động.
+URLs should point to resources that users are permitted to access. Links in the Catalog only aid navigation; they do not grant access permissions to users and do not prove that the external resource is currently operational.
 
-## 6. spec: thuộc tính nghiệp vụ theo kind
+## 6. spec: Kind-Specific Business Attributes
 
-`spec` mô tả loại, vòng đời, ownership và các quan hệ của entity. Khác với `metadata` có nhiều trường dùng chung, cấu trúc `spec` phụ thuộc vào `kind` và schema tương ứng.
+`spec` describes the entity's type, lifecycle, ownership, and relations. Unlike `metadata`, which has many shared fields, the structure of `spec` depends on `kind` and its corresponding schema.
 
-Với Component, các trường thường gặp:
+For a Component, common fields include:
 
-| Field | Ý nghĩa | Ví dụ |
+| Field | Meaning | Example |
 |---|---|---|
-| `type` | Phân loại Component | `service`, `website`, `library` |
-| `lifecycle` | Giai đoạn vòng đời | `experimental`, `production`, `deprecated` |
-| `owner` | User/Group chịu trách nhiệm | `group:default/payments-team` |
-| `system` | System chứa Component | `system:default/payments` |
-| `subcomponentOf` | Component cha nếu có | `component:default/payments-platform` |
-| `providesApis` | API mà Component cung cấp | `api:default/payments-api` |
-| `consumesApis` | API mà Component sử dụng | `api:default/customer-api` |
-| `dependsOn` | Entity mà Component phụ thuộc | `resource:default/payments-db` |
+| `type` | Component classification | `service`, `website`, `library` |
+| `lifecycle` | Lifecycle stage | `experimental`, `production`, `deprecated` |
+| `owner` | Responsible User/Group | `group:default/payments-team` |
+| `system` | System containing the Component | `system:default/payments` |
+| `subcomponentOf` | Parent Component, if any | `component:default/payments-platform` |
+| `providesApis` | APIs provided by the Component | `api:default/payments-api` |
+| `consumesApis` | APIs consumed by the Component | `api:default/customer-api` |
+| `dependsOn` | Entities the Component depends on | `resource:default/payments-db` |
 
-Các giá trị trong bảng là ví dụ. Một số field có thể được yêu cầu bởi schema, policy hoặc quy ước của tổ chức; hãy kiểm tra schema và rule mà Catalog đang áp dụng.
+Values in the table are examples. Some fields may be required by schemas, policies, or organizational conventions; check the schemas and rules enforced by your Catalog.
 
-### 6.1 owner: trách nhiệm sở hữu
+### 6.1 owner: Ownership Responsibility
 
-`owner` thường tham chiếu đến `Group` hoặc `User`:
+`owner` usually references a `Group` or `User`:
 
 ```yaml
 spec:
   owner: group:default/payments-team
 ```
 
-Điều này cho biết nhóm chịu trách nhiệm về service. Để liên kết có ý nghĩa, entity Group tương ứng phải tồn tại và được Catalog nạp. Nếu owner tham chiếu tới entity không tồn tại, quan hệ có thể không được phân giải như mong muốn.
+This identifies the team responsible for the service. For the link to be meaningful, the corresponding Group entity must exist and be ingested by the Catalog. If owner references a nonexistent entity, the relationship may not resolve as expected.
 
-Ownership hỗ trợ tìm người phụ trách, quản trị danh mục và quy trình vận hành. Nó không thay thế authorization: backend vẫn phải kiểm tra quyền trước khi cho người dùng chạy action nhạy cảm.
+Ownership helps locate maintainers, govern the catalog, and support operational workflows. It does not replace authorization: the backend must still verify permissions before allowing users to run sensitive actions.
 
-### 6.2 system và lifecycle
+### 6.2 system and lifecycle
 
-`system` gom các thành phần thuộc cùng một hệ thống:
+`system` groups components belonging to the same system:
 
 ```yaml
 spec:
@@ -248,11 +248,11 @@ spec:
   lifecycle: production
 ```
 
-`lifecycle` thể hiện giai đoạn phát triển/vận hành theo quy ước của tổ chức. Các giá trị như `experimental`, `production` và `deprecated` thường gặp, nhưng tổ chức có thể định nghĩa quy ước riêng. Lifecycle là metadata quản trị, không tự động phản ánh health check hoặc trạng thái triển khai trực tiếp.
+`lifecycle` represents the development/operational stage according to organizational convention. Values like `experimental`, `production`, and `deprecated` are common, though organizations may define their own conventions. Lifecycle is governance metadata; it does not automatically reflect health checks or live deployment status.
 
-### 6.3 Quan hệ API và dependency
+### 6.3 API and Dependency Relations
 
-Ví dụ Component cung cấp một API và sử dụng một database:
+Example of a Component providing an API and using a database:
 
 ```yaml
 spec:
@@ -262,7 +262,7 @@ spec:
     - resource:default/payments-db
 ```
 
-Một Component khác có thể tiêu thụ API:
+Another Component can consume the API:
 
 ```yaml
 spec:
@@ -270,11 +270,11 @@ spec:
     - api:default/payments-api
 ```
 
-Các field quan hệ dùng entity reference, nhờ đó Catalog có thể tạo quan hệ giữa các entity và hiển thị dependency graph. Hãy kiểm tra spelling, kind, namespace và name của entity được tham chiếu. Việc khai báo một ref không tự tạo entity đích.
+Relation fields use entity references, enabling the Catalog to create relations between entities and display dependency graphs. Verify the spelling, kind, namespace, and name of referenced entities. Declaring a ref does not automatically create the target entity.
 
-## 7. Một catalog-info.yaml hoàn chỉnh cho Component
+## 7. A Complete catalog-info.yaml for a Component
 
-Ví dụ sau kết hợp các trường đã học:
+The following example combines the fields covered so far:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -283,7 +283,7 @@ metadata:
   name: payments-service
   namespace: default
   title: Payments Service
-  description: Backend xử lý vòng đời thanh toán cho cửa hàng trực tuyến
+  description: Backend handling the payment lifecycle for the online store
   tags:
     - payments
     - backend
@@ -314,25 +314,25 @@ spec:
     - resource:default/payments-db
 ```
 
-Đọc từ trên xuống:
+Reading from top to bottom:
 
-1. `apiVersion` chọn định dạng descriptor.
-2. `kind` nói đây là Component.
-3. `metadata.name` và `metadata.namespace` xác định entity ref `component:default/payments-service`.
-4. `title`, `description`, `tags`, `labels` giúp người dùng khám phá và hiểu entity.
-5. `annotations` nối với TechDocs và GitHub integration nếu các plugin được cấu hình.
-6. `links` cung cấp đường dẫn tới repository và dashboard.
-7. `spec` mô tả loại service, vòng đời, nhóm sở hữu, System, API được cung cấp và Resource phụ thuộc.
+1. `apiVersion` selects the descriptor format.
+2. `kind` declares this is a Component.
+3. `metadata.name` and `metadata.namespace` form the entity ref `component:default/payments-service`.
+4. `title`, `description`, `tags`, and `labels` help users discover and understand the entity.
+5. `annotations` connect to TechDocs and the GitHub integration if those plugins are configured.
+6. `links` provide links to the repository and dashboard.
+7. `spec` describes the service type, lifecycle, owning group, System, provided API, and dependent Resource.
 
-Đây là ví dụ minh họa. Khi áp dụng, chỉ giữ annotation/field phù hợp với plugin và dữ liệu thật của tổ chức. Những entity được tham chiếu như `payments-team`, `payments`, `payments-api` và `payments-db` cần được đăng ký riêng trong Catalog.
+This is an illustrative example. In practice, keep only annotations/fields that match your organization's plugins and real data. Referenced entities such as `payments-team`, `payments`, `payments-api`, and `payments-db` must be registered separately in the Catalog.
 
-## 8. spec thay đổi theo từng kind
+## 8. spec Varies by kind
 
-Không sao chép nguyên `spec` của Component sang mọi entity. Mỗi kind có mô hình nghiệp vụ riêng.
+Do not copy a Component's `spec` verbatim to every entity. Each kind has its own business model.
 
 ### 8.1 API
 
-API mô tả contract mà consumer sử dụng. Ví dụ:
+API describes the contract used by consumers. Example:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -340,7 +340,7 @@ kind: API
 metadata:
   name: payments-api
   title: Payments API
-  description: API tạo và truy vấn thanh toán
+  description: API for creating and querying payments
 spec:
   type: openapi
   lifecycle: production
@@ -353,42 +353,42 @@ spec:
     paths:
       /payments:
         get:
-          summary: Liệt kê thanh toán
+          summary: List payments
           responses:
             '200':
-              description: Danh sách thanh toán
+              description: List of payments
 ```
 
-`spec.type` ở đây cho biết loại API, còn `definition` chứa định nghĩa contract. Không nhầm `spec.type: openapi` của API với `spec.type: service` của Component.
+`spec.type` here indicates the API format, while `definition` contains the contract specification. Do not confuse an API's `spec.type: openapi` with a Component's `spec.type: service`.
 
 ### 8.2 Resource
 
-Resource mô tả tài nguyên hạ tầng mà Component có thể sử dụng:
+Resource describes infrastructure resources that Components may use:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
 kind: Resource
 metadata:
   name: payments-db
-  description: Cơ sở dữ liệu phục vụ Payments Service
+  description: Database serving the Payments Service
 spec:
   type: database
   owner: group:default/payments-team
   system: system:default/payments
 ```
 
-`Resource` không phải một service code repository. Nó có thể đại diện database, message broker, object storage hoặc tài nguyên hạ tầng khác theo quy ước.
+A `Resource` is not a service code repository. It can represent a database, message broker, object storage, or other infrastructure resource by convention.
 
 ### 8.3 Group
 
-Group mô tả nhóm chịu trách nhiệm:
+Group describes a responsible team:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
 kind: Group
 metadata:
   name: payments-team
-  description: Nhóm phát triển và vận hành hệ thống thanh toán
+  description: Team developing and operating the payment system
 spec:
   type: team
   profile:
@@ -399,58 +399,58 @@ spec:
     - user:default/alex
 ```
 
-Group có cấu trúc riêng như `profile`, `children` và `members`. Trong triển khai tích hợp IdP, entity Group/User có thể được đồng bộ tự động; không nên tạo bản sao thủ công nếu đã có nguồn danh tính chính thức.
+Group has its own fields such as `profile`, `children`, and `members`. In deployments integrated with an IdP, Group/User entities can be synced automatically; do not manually create duplicates if an official identity source already exists.
 
-### 8.4 System và Domain
+### 8.4 System and Domain
 
-System gom các entity có liên quan về mặt kiến trúc:
+System groups architecturally related entities:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
 kind: System
 metadata:
   name: payments
-  description: Hệ thống xử lý thanh toán
+  description: Payment processing system
 spec:
   owner: group:default/payments-team
   domain: domain:default/commerce
 ```
 
-Domain mô tả phạm vi nghiệp vụ lớn hơn:
+Domain describes a broader business scope:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
 kind: Domain
 metadata:
   name: commerce
-  description: Năng lực nghiệp vụ thương mại
+  description: Commercial business capabilities
 spec:
   owner: group:default/platform-team
 ```
 
-System và Domain giúp người dùng khám phá cấu trúc phần mềm theo góc nhìn nghiệp vụ. Nếu tổ chức không sử dụng hai kind này, không cần tạo entity chỉ để làm YAML dài hơn.
+System and Domain help users explore software structure from a business perspective. If the organization does not use these two kinds, there is no need to create entities just to make YAML longer.
 
-## 9. Entity reference và quan hệ trong Catalog
+## 9. Entity References and Relations in the Catalog
 
-Entity reference là cách một entity chỉ tới entity khác. Dạng đầy đủ thường là:
+An entity reference is how one entity points to another. The full form is typically:
 
 ```text
 <kind>:<namespace>/<name>
 ```
 
-Ví dụ:
+Examples:
 
-| Reference | Entity đích |
+| Reference | Target Entity |
 |---|---|
-| `group:default/payments-team` | Group sở hữu |
-| `system:default/payments` | System chứa Component |
-| `api:default/payments-api` | API được cung cấp |
-| `resource:default/payments-db` | Resource phụ thuộc |
+| `group:default/payments-team` | Owning Group |
+| `system:default/payments` | System containing the Component |
+| `api:default/payments-api` | Provided API |
+| `resource:default/payments-db` | Dependent Resource |
 | `component:default/payments-service` | Component |
 
-Các quan hệ được khai báo ở `spec` hoặc được suy ra bởi Catalog processor. Sau khi các entity được nạp, Catalog có thể hiển thị quan hệ như ownership, API provider/consumer, dependency và membership.
+Relations are declared in `spec` or inferred by Catalog processors. Once entities are ingested, the Catalog can display relations such as ownership, API provider/consumer, dependencies, and membership.
 
-Sơ đồ logic của ví dụ:
+Logical diagram of the example:
 
 ```mermaid
 flowchart TD
@@ -461,39 +461,39 @@ flowchart TD
     D["Domain<br/>commerce"] -->|"contains"| S
 ```
 
-Sơ đồ mô tả ý nghĩa các tham chiếu ở ví dụ, không phải cam kết mọi cạnh đều được tạo chỉ từ một field. Một số quan hệ là nghịch đảo được Catalog suy ra khi entity đích và entity nguồn đã được xử lý.
+The diagram illustrates the meaning of the references in the example, not a guarantee that every edge is generated from a single field. Some relations are inverses inferred by the Catalog once both target and source entities have been processed.
 
-Các lỗi tham chiếu thường gặp:
+Common reference errors:
 
-- Sai kind: viết `component:...` trong khi đích là `resource`.
-- Sai namespace: entity nằm ở `default` nhưng ref chỉ sang namespace khác.
-- Sai name: dùng tên hiển thị thay vì `metadata.name`.
-- Thiếu entity đích: khai báo owner/API/Resource nhưng chưa đăng ký descriptor tương ứng.
-- Nhầm URL repository với entity reference: URL là metadata/link hoặc location; entity reference là định danh nội bộ của Catalog.
+- Wrong kind: writing `component:...` when the target is a `resource`.
+- Wrong namespace: the entity is in `default`, but the ref points to another namespace.
+- Wrong name: using the display name instead of `metadata.name`.
+- Missing target entity: declaring an owner/API/Resource without registering its corresponding descriptor.
+- Confusing a repository URL with an entity reference: a URL is metadata/link or a location; an entity reference is an internal Catalog identifier.
 
-## 10. YAML hợp lệ chưa chắc đã là entity hợp lệ
+## 10. Valid YAML Does Not Guarantee a Valid Entity
 
-Có nhiều lớp kiểm tra khác nhau:
+There are multiple layers of validation:
 
-1. **Cú pháp YAML:** indentation, dấu hai chấm, dấu nháy và kiểu dữ liệu đúng.
-2. **Cấu trúc descriptor:** có đủ trường gốc và đúng kiểu dữ liệu.
-3. **Schema theo kind:** `spec` chứa field phù hợp với kind và schema của phiên bản đang dùng.
-4. **Quy tắc Catalog:** location có được phép cung cấp kind đó không, có policy/processor nào từ chối không.
-5. **Tham chiếu:** owner, system, API và dependency có thể được phân giải tới entity tương ứng.
-6. **Tích hợp:** annotation, URL, TechDocs source hoặc repository có thực sự hoạt động hay không.
+1. **YAML syntax:** correct indentation, colons, quotes, and data types.
+2. **Descriptor structure:** all root fields present with correct types.
+3. **Kind schema:** `spec` contains fields valid for the kind and version schema in use.
+4. **Catalog rules:** whether the location is allowed to provide that kind, and whether any policy/processor rejects it.
+5. **References:** owner, system, API, and dependencies can be resolved to corresponding entities.
+6. **Integrations:** whether annotations, URLs, TechDocs sources, or repositories actually work.
 
-Ví dụ lỗi cú pháp:
+Syntax error example:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
 kind: Component
 metadata:
-name: payments-service  # Sai indentation: name phải nằm dưới metadata
+name: payments-service  # Wrong indentation: name must be nested under metadata
 spec:
   type: service
 ```
 
-Sửa thành:
+Fixed:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -504,7 +504,7 @@ spec:
   type: service
 ```
 
-Ví dụ YAML hợp lệ về cú pháp nhưng sai kiểu:
+Example of syntactically valid YAML with the wrong type:
 
 ```yaml
 metadata:
@@ -512,7 +512,7 @@ metadata:
   tags: payments
 ```
 
-`tags` là danh sách chuỗi, nên phải khai báo:
+`tags` is a list of strings, so it must be declared as:
 
 ```yaml
 metadata:
@@ -521,101 +521,101 @@ metadata:
     - payments
 ```
 
-Một file có thể parse thành YAML nhưng vẫn bị Catalog từ chối vì thiếu kind, sai apiVersion, thiếu metadata.name hoặc dùng spec không đúng schema. Ngược lại, entity có thể được nạp nhưng một quan hệ owner chưa được phân giải vì entity đích chưa tồn tại.
+A file may parse as YAML yet still be rejected by the Catalog due to a missing `kind`, wrong `apiVersion`, missing `metadata.name`, or a `spec` that violates the schema. Conversely, an entity may be ingested, yet an owner relation remains unresolved because the target entity does not exist yet.
 
-## 11. Từ file descriptor đến Software Catalog
+## 11. From Descriptor File to Software Catalog
 
-`catalog-info.yaml` không tự xuất hiện trong giao diện chỉ vì đã commit lên Git. Backstage cần biết location hoặc provider nào sẽ cung cấp file đó.
+`catalog-info.yaml` does not automatically appear in the UI simply because it was committed to Git. Backstage needs to know which location or provider supplies the file.
 
-Luồng xử lý khái quát:
+High-level processing flow:
 
 ```mermaid
 flowchart TD
-    A["catalog-info.yaml<br/>trong repository"] --> B["Location / Entity Provider"]
+    A["catalog-info.yaml<br/>in repository"] --> B["Location / Entity Provider"]
     B --> C["Catalog processing pipeline"]
     C --> D["Parse YAML + validate schema"]
-    D --> E["Processors enrich entity<br/>và tạo relation"]
+    D --> E["Processors enrich entity<br/>and build relations"]
     E --> F["Catalog database"]
     F --> G["Catalog API"]
     G --> H["Backstage frontend"]
-    D -->|"Lỗi parse/schema"| X["Processing error"]
-    E -->|"Thiếu/sai tham chiếu"| Y["Relation không phân giải<br/>hoặc processing warning"]
+    D -->|"Parse/schema error"| X["Processing error"]
+    E -->|"Missing/wrong reference"| Y["Unresolved relation<br/>or processing warning"]
 ```
 
-Các khái niệm:
+Key concepts:
 
-- **Location:** nguồn được đăng ký để Catalog đọc descriptor; ví dụ URL file hoặc đường dẫn file tùy cấu hình.
-- **Entity provider:** thành phần tích hợp có thể đồng bộ entity từ hệ thống ngoài theo cơ chế riêng.
-- **Processor:** các bước xử lý/kiểm tra/bổ sung dữ liệu trong Catalog pipeline.
-- **Catalog database/API:** nơi lưu và cung cấp entity đã xử lý cho frontend và các plugin khác.
+- **Location:** a registered source for the Catalog to read descriptors from; for example, a file URL or file path depending on configuration.
+- **Entity provider:** an integration component that syncs entities from external systems via its own mechanism.
+- **Processor:** steps that process/validate/enrich data in the Catalog pipeline.
+- **Catalog database/API:** stores and serves processed entities to the frontend and other plugins.
 
-Khi entity không xuất hiện, kiểm tra location/provider và processing status trước. Việc YAML đúng trên laptop chưa chứng minh backend có quyền đọc URL, file hoặc repository đó.
+When an entity fails to appear, check the location/provider and processing status first. Valid YAML on a laptop does not prove the backend has permission to read that URL, file, or repository.
 
-## 12. Quy ước viết descriptor cho portal DEVOPS_BACKSTAGE
+## 12. Descriptor Conventions for the DEVOPS_BACKSTAGE Portal
 
-Để Software Catalog hữu ích cho việc tự phục vụ, metadata nên trả lời được các câu hỏi mà lập trình viên thường gặp:
+For the Software Catalog to be useful for self-service, metadata should answer common developer questions:
 
-| Câu hỏi của người dùng | Field hoặc tích hợp liên quan |
+| User Question | Relevant Field or Integration |
 |---|---|
-| Thành phần này là gì? | `metadata.title`, `metadata.description`, `spec.type` |
-| Ai chịu trách nhiệm? | `spec.owner` và entity Group/User |
-| Nó thuộc hệ thống nào? | `spec.system` và System entity |
-| Đang ở giai đoạn nào? | `spec.lifecycle` |
-| Dùng API nào và phụ thuộc tài nguyên gì? | `providesApis`, `consumesApis`, `dependsOn` |
-| Đọc hướng dẫn ở đâu? | `backstage.io/techdocs-ref` |
-| Source code và dashboard ở đâu? | `metadata.links` và annotation tích hợp |
+| What is this component? | `metadata.title`, `metadata.description`, `spec.type` |
+| Who is responsible? | `spec.owner` and Group/User entities |
+| Which system does it belong to? | `spec.system` and System entity |
+| What stage is it in? | `spec.lifecycle` |
+| Which APIs does it use and what resources does it depend on? | `providesApis`, `consumesApis`, `dependsOn` |
+| Where are the guides/docs? | `backstage.io/techdocs-ref` |
+| Where are the source code and dashboards? | `metadata.links` and integration annotations |
 
-Một số nguyên tắc nên thống nhất trong tổ chức:
+Conventions an organization should agree on:
 
-- Duy trì một nguồn metadata có thẩm quyền cho mỗi entity; tránh khai báo cùng entity từ nhiều nguồn không có quy tắc ưu tiên.
-- Dùng `metadata.name` ổn định, có quy ước namespace rõ ràng.
-- Chuẩn hóa owner reference tới Group/User được đồng bộ từ hệ thống danh tính.
-- Thống nhất tags, labels và lifecycle để việc tìm kiếm/phân loại có ý nghĩa.
-- Chỉ thêm annotation mà plugin đang dùng hiểu; ghi rõ quy ước cho annotation nội bộ.
-- Không đưa secret, token, thông tin cá nhân nhạy cảm hoặc dữ liệu vận hành bí mật vào Catalog metadata.
-- Review thay đổi `catalog-info.yaml` qua pull request như một phần thay đổi của service; kiểm tra schema và policy trước khi merge.
-- Xem Catalog là lớp mô tả và khám phá. Trạng thái pipeline, deployment hay health nên lấy từ tích hợp có nguồn dữ liệu cập nhật, không hardcode trong `spec`.
+- Maintain a single authoritative source of metadata per entity; avoid declaring the same entity from multiple sources without precedence rules.
+- Use stable `metadata.name` values with a clear namespace convention.
+- Standardize owner references to Group/User entities synced from the identity system.
+- Standardize tags, labels, and lifecycle values so search and categorization are meaningful.
+- Only add annotations understood by active plugins; document conventions for internal annotations.
+- Do not put secrets, tokens, sensitive personal information, or confidential operational data into Catalog metadata.
+- Review changes to `catalog-info.yaml` via pull requests just like service code changes; validate schemas and policies before merging.
+- Treat the Catalog as a description and discovery layer. Pipeline status, deployments, or health should come from integrations with live data sources, not hardcoded in `spec`.
 
-## 13. Bài thực hành: mô tả một Payments Service
+## 13. Hands-On Exercise: Describing a Payments Service
 
-### Yêu cầu
+### Requirements
 
-Tạo descriptor cho một service thanh toán có các thuộc tính:
+Create a descriptor for a payment service with the following attributes:
 
-- Tên kỹ thuật `payments-service`, tiêu đề `Payments Service`.
+- Technical name `payments-service`, title `Payments Service`.
 - Type `service`, lifecycle `production`.
-- Owner là `group:default/payments-team`.
-- Thuộc `system:default/payments`.
-- Cung cấp `api:default/payments-api`.
-- Phụ thuộc `resource:default/payments-db`.
-- Có tags `payments`, `backend` và annotation TechDocs.
+- Owner is `group:default/payments-team`.
+- Belongs to `system:default/payments`.
+- Provides `api:default/payments-api`.
+- Depends on `resource:default/payments-db`.
+- Has tags `payments`, `backend`, and a TechDocs annotation.
 
-### Các bước thực hiện
+### Steps
 
-1. Tạo `catalog-info.yaml` trong repository của service.
-2. Điền đủ bốn trường gốc và các field cần thiết của `metadata`, `spec`.
-3. Kiểm tra indentation và kiểu dữ liệu của tags, labels, annotations, links.
-4. Đối chiếu các entity reference với Group, System, API và Resource đã có trong Catalog.
-5. Đăng ký location theo quy trình của môi trường phát triển.
-6. Mở Catalog, tìm Component và xác nhận metadata.
-7. Mở tab Relations/Dependencies (nếu portal có) để xem các liên kết.
-8. Nếu có annotation TechDocs, kiểm tra nguồn tài liệu đã tồn tại và được publish trước khi kết luận Docs hoạt động.
+1. Create `catalog-info.yaml` in the service's repository.
+2. Fill in all four root fields and the required fields in `metadata` and `spec`.
+3. Check indentation and data types for tags, labels, annotations, and links.
+4. Cross-check entity references against existing Group, System, API, and Resource entities in the Catalog.
+5. Register the location following your development environment's workflow.
+6. Open the Catalog, find the Component, and verify the metadata.
+7. Open the Relations/Dependencies tab (if available in the portal) to inspect the links.
+8. If using a TechDocs annotation, ensure the documentation source exists and is published before concluding Docs are working.
 
-### Kết quả mong đợi
+### Expected Result
 
-Entity `component:default/payments-service` xuất hiện trong Catalog, có title/description/tags, owner được phân giải và các quan hệ tới System, API, Resource được thể hiện phù hợp. Nếu entity hiển thị nhưng một quan hệ không xuất hiện, kiểm tra entity đích và reference thay vì chỉ sửa giao diện.
+Entity `component:default/payments-service` appears in the Catalog with title/description/tags, its owner resolves, and relations to System, API, and Resource are properly displayed. If the entity appears but a relation is missing, check the target entity and reference instead of only debugging the UI.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. `apiVersion` mô tả phiên bản nào? Nó khác backend REST API version ra sao?
-2. Tại sao `kind` ảnh hưởng tới cấu trúc hợp lệ của `spec`?
-3. Phân biệt `metadata.title` với `metadata.name`.
-4. Khi nào nên dùng `annotations` và khi nào nên dùng `labels`?
-5. Vì sao `spec.owner` không đồng nghĩa người thuộc Group tự động có quyền deploy?
-6. Nếu `dependsOn` tham chiếu tới Resource chưa có trong Catalog, bạn sẽ kiểm tra những gì?
-7. Vì sao YAML parse thành công vẫn có thể bị Catalog từ chối?
+1. Which version does `apiVersion` describe? How does it differ from a backend REST API version?
+2. Why does `kind` affect the valid structure of `spec`?
+3. Distinguish `metadata.title` from `metadata.name`.
+4. When should `annotations` be used versus `labels`?
+5. Why does `spec.owner` not mean members of the Group automatically have deployment permissions?
+6. If `dependsOn` references a Resource not yet in the Catalog, what should you check?
+7. Why can YAML that parses successfully still be rejected by the Catalog?
 
-## 14. Tài liệu tham khảo
+## 14. References
 
 - [Software Catalog — Descriptor Format](https://backstage.io/docs/features/software-catalog/descriptor-format/)
 - [Software Catalog — Concepts](https://backstage.io/docs/features/software-catalog/system-model/)
@@ -623,5 +623,4 @@ Entity `component:default/payments-service` xuất hiện trong Catalog, có tit
 - [Software Catalog — Well-known Relations](https://backstage.io/docs/features/software-catalog/well-known-relations/)
 - [Backstage — Catalog Model](https://backstage.io/docs/features/software-catalog/catalog-model/)
 
-> **Lưu ý phiên bản:** descriptor schema, processor và policy có thể được mở rộng bởi plugin hoặc cấu hình nội bộ. Hãy kiểm tra tài liệu của phiên bản Backstage đang triển khai và quy ước Catalog của tổ chức. Bài này tập trung vào cấu trúc descriptor và cách hiểu metadata/spec; chưa thực hiện vòng Content QA chuyên môn.
-
+> **Version note:** descriptor schemas, processors, and policies may be extended by plugins or internal configurations. Check the documentation for your deployed Backstage version and organizational Catalog conventions. This lesson focuses on descriptor structure and understanding metadata/spec; a dedicated Content QA review has not yet been performed.

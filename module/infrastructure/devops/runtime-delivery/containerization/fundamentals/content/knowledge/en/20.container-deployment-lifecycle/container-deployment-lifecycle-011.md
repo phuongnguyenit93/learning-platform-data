@@ -1,44 +1,44 @@
-# Khái niệm blue-green hoặc rolling và vai trò của proxy hoặc orchestrator
+# Concepts of Blue-Green vs. Rolling and the Role of Proxies or Orchestrators
 
-Blue-green deployment và rolling deployment là hai chiến lược cập nhật ứng dụng nhằm giảm gián đoạn khi đưa phiên bản mới vào vận hành. Blue-green duy trì hai môi trường có khả năng phục vụ tương đương: môi trường đang nhận traffic và môi trường mới được chuẩn bị song song. Khi phiên bản mới đã sẵn sàng, hệ thống chuyển traffic sang môi trường đó. Rolling deployment cập nhật từng nhóm replica theo từng đợt, giữ một phần phiên bản cũ tiếp tục phục vụ trong khi phiên bản mới được khởi chạy và kiểm tra.
+Blue-green deployment and rolling deployment are two application update strategies designed to minimize disruption when introducing a new version into production. Blue-green maintains two equivalent serving environments: one currently receiving traffic and a new one prepared in parallel. Once the new version is ready, the system shifts traffic to it. Rolling deployment updates groups of replicas in batches, keeping a portion of the old version serving while new replicas start up and pass checks.
 
-Proxy hoặc load balancer thường đứng trước ứng dụng để định tuyến request tới các instance phù hợp, quản lý kết nối và ngừng gửi traffic tới instance cần rút khỏi dịch vụ. Orchestrator quản lý trạng thái mong muốn của workload, tạo hoặc thay thế replica, kiểm tra readiness và điều phối tốc độ rollout. Proxy và orchestrator có thể phối hợp: orchestrator tạo endpoint mới, readiness xác nhận endpoint dùng được, còn proxy hoặc service routing đưa traffic tới endpoint đó.
+A proxy or load balancer typically sits in front of the application to route requests to suitable instances, manage connections, and stop sending traffic to instances being drained from service. An orchestrator manages the workload's desired state, creates or replaces replicas, evaluates readiness, and paces rollouts. Proxies and orchestrators work together: the orchestrator spins up new endpoints, readiness confirms those endpoints are usable, and the proxy or service routing directs traffic to them.
 
-Không có chiến lược nào tự bảo đảm zero downtime. Kết quả phụ thuộc khả năng tương thích của ứng dụng và database, readiness check, xử lý session, connection draining, dung lượng dự phòng, cấu hình proxy, hành vi của client và cách rollback. Trong chương **Vòng đời triển khai và cập nhật ứng dụng an toàn**, người học cần hiểu các cơ chế này để chọn cách phát hành phù hợp, kiểm chứng phiên bản đang chạy và giảm rủi ro khi cập nhật.
+Neither strategy guarantees zero downtime on its own. Outcomes depend on application and database compatibility, readiness checks, session handling, connection draining, spare capacity, proxy configuration, client behavior, and rollback readiness. In the **Safe Application Deployment and Update Lifecycle** chapter, learners need to understand these mechanisms to pick suitable release methods, verify running versions, and reduce update risk.
 
-Nội dung thuộc module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, nơi người học thực hành đóng gói, phân phối và chạy image, quản lý network, storage, tài nguyên, bảo mật và vòng đời triển khai.
+This content belongs to the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, where learners practice packaging, distributing, and running images, managing networks, storage, resources, security, and the deployment lifecycle.
 
-## 1. Vì sao cần chiến lược triển khai?
+## 1. Why use a deployment strategy?
 
-Nếu dừng toàn bộ phiên bản cũ rồi mới khởi động phiên bản mới, dịch vụ có thể ngừng phục vụ trong khoảng thời gian:
+If you stop all old instances before starting new ones, the service becomes unavailable during:
 
-1. Dừng tiến trình hoặc container cũ.
-2. Tạo container mới và khởi tạo ứng dụng.
-3. Kết nối database, cache và dependency.
-4. Nạp cấu hình, warm up cache hoặc biên dịch JIT.
-5. Xác nhận ứng dụng sẵn sàng nhận request.
+1. Stopping old processes or containers.
+2. Creating new containers and initializing the app.
+3. Connecting to databases, caches, and dependencies.
+4. Loading config, warming caches, or JIT compilation.
+5. Confirming the app is ready to serve requests.
 
-Với ứng dụng có người dùng liên tục, khoảng gián đoạn này có thể gây lỗi request, mất kết nối hoặc ảnh hưởng giao dịch đang xử lý. Chiến lược triển khai giúp tổ chức việc thay phiên bản để giảm khoảng trống phục vụ và tạo điểm kiểm soát trước khi chuyển toàn bộ traffic.
+For applications with continuous user traffic, this outage window can drop requests, break connections, or disrupt active transactions. Deployment strategies organize version replacement to shrink service gaps and create verification checkpoints before shifting all traffic.
 
-Một chiến lược triển khai cần trả lời:
+A deployment strategy must answer:
 
-- Phiên bản mới được khởi chạy ở đâu và khi nào?
-- Phiên bản cũ tiếp tục phục vụ trong bao lâu?
-- Điều kiện nào chứng minh phiên bản mới đã sẵn sàng?
-- Ai hoặc thành phần nào chuyển traffic?
-- Làm sao ngừng nhận request mới nhưng để request đang chạy hoàn tất?
-- Khi có lỗi, có thể quay lại phiên bản trước bằng cách nào?
-- Database, message schema và dữ liệu có tương thích giữa hai phiên bản không?
-- Có đủ CPU, memory, connection và capacity để chạy đồng thời hai phiên bản không?
+- Where and when is the new version started?
+- How long does the old version keep serving?
+- What criteria prove the new version is ready?
+- Who or what component shifts traffic?
+- How do we stop new requests while letting in-flight requests finish?
+- If errors appear, how do we revert to the prior version?
+- Are databases, message schemas, and data compatible between both versions?
+- Is there enough CPU, memory, connections, and capacity to run both versions concurrently?
 
-## 2. Blue-green deployment là gì?
+## 2. What is blue-green deployment?
 
-Blue-green deployment duy trì hai môi trường triển khai có cấu hình tương đương:
+Blue-green deployment maintains two equivalently configured deployment environments:
 
-- **Blue:** phiên bản hiện đang nhận traffic.
-- **Green:** phiên bản mới được triển khai và kiểm tra trước khi nhận traffic.
+- **Blue:** the version currently serving live traffic.
+- **Green:** the new version deployed and tested prior to receiving traffic.
 
-Trong một thời điểm, một môi trường thường nhận phần lớn hoặc toàn bộ traffic production. Khi Green đã sẵn sàng, proxy, load balancer, router hoặc cơ chế điều phối traffic chuyển request sang Green. Blue được giữ lại trong một khoảng thời gian để có thể rollback nhanh nếu phát hiện vấn đề.
+At any moment, one environment usually handles most or all production traffic. Once Green is ready, a proxy, load balancer, router, or traffic controller directs requests to Green. Blue stays online temporarily to allow fast rollback if problems surface.
 
 ~~~text
                     Client
@@ -46,167 +46,167 @@ Trong một thời điểm, một môi trường thường nhận phần lớn h
                        v
                 Proxy / Load balancer
                        |
-             traffic đang trỏ tới Blue
+             traffic pointing to Blue
                        |
           +------------+------------+
           |                         |
           v                         v
       Blue v1                    Green v2
-      phục vụ                    triển khai,
-      production                 kiểm thử
+      serving                    deployed,
+      production                 testing
 
-Sau khi Green đạt readiness:
+After Green reaches readiness:
 
                     Client
                        |
                        v
                 Proxy / Load balancer
                        |
-             traffic chuyển sang Green
+             traffic shifted to Green
                        |
           +------------+------------+
           |                         |
           v                         v
       Blue v1                    Green v2
-      giữ lại để                 phục vụ
+      retained for               serving
       rollback                   production
 ~~~
 
-### 2.1. Quy trình blue-green
+### 2.1. Blue-green workflow
 
-1. Blue đang phục vụ traffic production.
-2. Triển khai Green với image digest và cấu hình đã phê duyệt.
-3. Chạy smoke test, readiness check và kiểm tra dependency trên Green.
-4. Kiểm tra tương thích database, session, queue và dữ liệu.
-5. Cập nhật proxy hoặc routing để chuyển traffic sang Green.
-6. Theo dõi error rate, latency, saturation và log sau chuyển đổi.
-7. Nếu ổn định, giữ Green làm phiên bản chính và đưa Blue vào trạng thái chờ hoặc xóa theo retention.
-8. Nếu có lỗi, chuyển traffic về Blue khi trạng thái dữ liệu cho phép.
+1. Blue serves production traffic.
+2. Deploy Green using the approved image digest and configuration.
+3. Run smoke tests, readiness checks, and dependency checks against Green.
+4. Verify database, session, queue, and data compatibility.
+5. Update proxy or routing rules to switch traffic to Green.
+6. Monitor error rates, latency, saturation, and logs post-switch.
+7. If stable, keep Green as primary and place Blue on standby or decommission per retention.
+8. If errors occur, switch traffic back to Blue if data state allows.
 
-### 2.2. Điểm mạnh
+### 2.2. Strengths
 
-- Có thể kiểm tra phiên bản mới trước khi đưa người dùng production vào.
-- Chuyển traffic nhanh nếu routing được chuẩn bị tốt.
-- Rollback ở tầng traffic thường đơn giản: đổi upstream hoặc selector về môi trường cũ.
-- Hai môi trường có thể được kiểm tra độc lập.
-- Có thể giảm thời gian gián đoạn khi chuyển phiên bản.
+- Lets you test the new version before exposing production users to it.
+- Fast traffic switch when routing is properly prepared.
+- Traffic-layer rollback is typically straightforward: point upstream or selector back to the old environment.
+- Both environments can be verified independently.
+- Can minimize service disruption during version cutover.
 
-### 2.3. Hạn chế
+### 2.3. Limitations
 
-- Cần capacity đủ để chạy đồng thời hai môi trường, đôi khi gần gấp đôi tài nguyên ứng dụng.
-- Hai môi trường phải tương thích với database, cache, queue và hệ thống dùng chung.
-- Chuyển traffic không tự di chuyển session hoặc request đang chạy.
-- Nếu cả hai môi trường dùng chung database, thay đổi schema phải tương thích ngược và xuôi trong giai đoạn chuyển đổi.
-- Cấu hình proxy, DNS hoặc selector sai có thể chuyển traffic tới môi trường chưa sẵn sàng.
-- Blue không phải bản sao an toàn nếu dữ liệu đã bị Green thay đổi theo cách phiên bản cũ không hiểu.
+- Requires enough capacity to run both environments concurrently—sometimes nearly double the application resources.
+- Both environments must stay compatible with shared databases, caches, queues, and systems.
+- Switching traffic does not automatically migrate active sessions or in-flight requests.
+- If both share a database, schema changes must remain backward- and forward-compatible during transition.
+- Misconfigured proxies, DNS, or selectors can send traffic to an unready environment.
+- Blue is not a safe fallback if Green has already mutated data into a format the old version cannot parse.
 
-### 2.4. Blue-green không có nghĩa phải nhân đôi mọi thành phần
+### 2.4. Blue-green does not require duplicating every component
 
-Hai môi trường ứng dụng có thể dùng chung database, message broker hoặc object storage. Tuy nhiên, dùng chung làm tăng yêu cầu tương thích và cô lập dữ liệu. Nếu Green chạy migration phá vỡ schema cũ, Blue có thể không còn hoạt động sau khi chuyển traffic trở lại.
+Both application environments can share databases, message brokers, or object storage. However, sharing raises compatibility and data-isolation demands. If Green runs a schema-breaking migration, Blue may fail if traffic reverts.
 
-Nếu cần database độc lập để kiểm thử, phải có dữ liệu phù hợp và quy trình đồng bộ riêng. Không nên sao chép dữ liệu production nhạy cảm sang môi trường thử nghiệm mà thiếu kiểm soát truy cập và masking.
+If a separate database is needed for testing, prepare appropriate test data and sync rules. Never copy sensitive production data into test environments without access controls and data masking.
 
-## 3. Rolling deployment là gì?
+## 3. What is rolling deployment?
 
-Rolling deployment cập nhật các replica theo từng nhóm nhỏ. Thay vì dừng tất cả phiên bản cũ cùng lúc, hệ thống lần lượt tạo replica mới, chờ replica đó sẵn sàng, đưa nó vào phục vụ rồi mới thay nhóm tiếp theo.
+Rolling deployment updates replicas in small batches. Rather than stopping all old instances at once, the system launches new replicas, waits for readiness, brings them into service, and then replaces the next batch.
 
 ~~~text
-Ban đầu:
-  [v1] [v1] [v1] [v1]     tất cả replica chạy phiên bản cũ
+Initial:
+  [v1] [v1] [v1] [v1]     all replicas running old version
 
-Đợt 1:
-  [v2] [v1] [v1] [v1]     một replica mới đã sẵn sàng
+Batch 1:
+  [v2] [v1] [v1] [v1]     one new replica is ready
 
-Đợt 2:
-  [v2] [v2] [v1] [v1]     tiếp tục thay một nhóm
+Batch 2:
+  [v2] [v2] [v1] [v1]     continue replacing a batch
 
-Đợt 3:
+Batch 3:
   [v2] [v2] [v2] [v1]
 
-Hoàn tất:
-  [v2] [v2] [v2] [v2]     tất cả replica dùng phiên bản mới
+Complete:
+  [v2] [v2] [v2] [v2]     all replicas running new version
 ~~~
 
-Trong rolling update, có thể tồn tại đồng thời nhiều phiên bản ứng dụng trong cùng một service. Vì vậy, phiên bản mới và cũ phải tương thích với nhau trong thời gian chuyển tiếp.
+During a rolling update, multiple application versions coexist within the same service. Therefore, old and new versions must remain mutually compatible throughout the transition.
 
-### 3.1. Quy trình rolling
+### 3.1. Rolling workflow
 
-1. Xác định số replica hiện tại và mức capacity tối thiểu cần duy trì.
-2. Tạo một hoặc một nhóm replica mới với image digest mới.
-3. Chờ readiness probe thành công.
-4. Thêm endpoint mới vào routing và ngừng cấp traffic cho replica cũ cần thay.
-5. Chờ request đang xử lý trên replica cũ hoàn tất theo drain timeout.
-6. Dừng và xóa replica cũ.
-7. Lặp lại cho tới khi mọi replica dùng phiên bản mới.
-8. Xác minh trạng thái rollout và phiên bản runtime của tất cả replica.
+1. Determine current replica count and minimum capacity to preserve.
+2. Create one or a batch of new replicas with the new image digest.
+3. Wait for readiness probes to succeed.
+4. Add new endpoints to routing and stop sending traffic to old replicas slated for replacement.
+5. Wait for in-flight requests on old replicas to complete within drain timeout.
+6. Stop and delete old replicas.
+7. Repeat until all replicas run the new version.
+8. Verify rollout status and actual runtime versions across all replicas.
 
-### 3.2. Tham số điều khiển rolling
+### 3.2. Rolling control parameters
 
-Orchestrator thường có các tham số để kiểm soát tốc độ và capacity:
+Orchestrators typically expose parameters to tune rollout speed and capacity:
 
-| Tham số | Ý nghĩa |
+| Parameter | Meaning |
 |---|---|
-| maxSurge | Số replica vượt trên desired replica count có thể được tạo tạm thời |
-| maxUnavailable | Số replica tối đa có thể không sẵn sàng trong rollout |
-| minReadySeconds | Thời gian replica phải duy trì trạng thái ready trước khi được xem là ổn định |
-| progressDeadlineSeconds | Khoảng thời gian rollout phải thể hiện tiến triển trước khi bị xem là stalled |
-| terminationGracePeriodSeconds | Thời gian tiến trình có cơ hội shutdown có kiểm soát |
+| maxSurge | Extra replicas allowed temporarily above desired replica count |
+| maxUnavailable | Maximum replicas permitted unavailable during rollout |
+| minReadySeconds | Duration a replica must remain ready before being deemed stable |
+| progressDeadlineSeconds | Time window within which a rollout must show progress before being marked stalled |
+| terminationGracePeriodSeconds | Time allotted for a process to shut down gracefully |
 
-Tên và hành vi tham số phụ thuộc orchestrator. Trong Kubernetes Deployment, maxSurge và maxUnavailable điều khiển chiến lược RollingUpdate; các tham số readiness và termination có vai trò riêng trong vòng đời Pod.
+Exact parameter names and behavior vary by orchestrator. In Kubernetes Deployments, maxSurge and maxUnavailable govern the RollingUpdate strategy; readiness and termination settings govern Pod lifecycles.
 
-### 3.3. Điểm mạnh
+### 3.3. Strengths
 
-- Không cần duy trì hai môi trường hoàn chỉnh tách biệt.
-- Có thể cập nhật với capacity bổ sung nhỏ hơn blue-green.
-- Tốc độ rollout có thể điều chỉnh theo tải và mức rủi ro.
-- Orchestrator có thể tự thay replica, theo dõi readiness và báo rollout bị kẹt.
-- Phù hợp với service stateless có nhiều replica và khả năng chạy song song phiên bản.
+- Eliminates maintaining two completely separate environments.
+- Updates with less extra capacity than blue-green.
+- Rollout speed is tunable to traffic load and risk tolerance.
+- Orchestrators automatically swap replicas, track readiness, and flag stalled rollouts.
+- Fits stateless services with multiple replicas capable of running versions side by side.
 
-### 3.4. Hạn chế
+### 3.4. Limitations
 
-- Phiên bản cũ và mới cùng chạy trong một khoảng thời gian.
-- Lỗi tương thích API, message hoặc database có thể xuất hiện khi hai phiên bản tương tác.
-- Nếu readiness check sai, replica chưa thực sự phục vụ được vẫn có thể nhận traffic.
-- Rollout chậm hoặc bị kẹt nếu replica mới không đạt readiness.
-- Rollback có thể phức tạp nếu migration hoặc side effect đã thay đổi dữ liệu.
-- Không bảo đảm zero downtime nếu số replica quá ít, capacity thiếu hoặc quá trình drain không được thiết kế đúng.
+- Old and new versions run simultaneously for an interval.
+- API, message, or database compatibility bugs can emerge when versions interact.
+- Faulty readiness checks can route traffic to replicas not truly ready to serve.
+- Rollouts slow or stall if new replicas fail readiness.
+- Rollbacks get complicated if migrations or side effects already altered data.
+- Does not guarantee zero downtime if replica counts are too low, capacity is tight, or draining is poorly implemented.
 
-## 4. So sánh blue-green và rolling
+## 4. Comparing blue-green and rolling
 
-| Tiêu chí | Blue-green | Rolling |
+| Criterion | Blue-green | Rolling |
 |---|---|---|
-| Cách thay phiên bản | Chuẩn bị môi trường mới rồi chuyển traffic | Thay replica theo từng đợt |
-| Môi trường chạy đồng thời | Hai nhóm môi trường tương đương | Replica cũ và mới cùng tồn tại trong rollout |
-| Capacity bổ sung | Có thể cần gần một môi trường ứng dụng thứ hai | Thường cần capacity cho maxSurge hoặc nhóm mới |
-| Chuyển traffic | Thường có một điểm chuyển routing tương đối rõ | Traffic thay đổi dần theo endpoint ready |
-| Rollback | Có thể chuyển routing về môi trường cũ nếu dữ liệu tương thích | Orchestrator có thể rollout lại revision trước |
-| Phụ thuộc proxy | Thường cần cơ chế switch traffic rõ ràng | Cần routing tới replica ready và loại replica cũ |
-| Phụ thuộc orchestrator | Có thể triển khai thủ công hoặc bằng orchestrator | Thường cần controller điều phối replica |
-| Rủi ro tương thích phiên bản | Hai môi trường có thể cùng dùng dependency và dữ liệu | Nhiều phiên bản cùng phục vụ một service |
-| Phù hợp | Ứng dụng cần điểm chuyển traffic rõ và có capacity | Service nhiều replica, stateless, rollout liên tục |
+| Replacement mechanism | Prepare new environment then switch traffic | Replace replicas in batches |
+| Coexisting instances | Two equivalent environments | Old and new replicas coexist mid-rollout |
+| Extra capacity | May require nearly a second full app environment | Usually requires capacity for maxSurge or one batch |
+| Traffic shifting | Usually one relatively clean routing switch point | Traffic shifts gradually as endpoints become ready |
+| Rollback | Switch routing back to old environment if data is compatible | Orchestrator rolls back to previous revision |
+| Proxy reliance | Usually needs explicit traffic-switching mechanism | Needs routing to ready replicas and removal of old ones |
+| Orchestrator reliance | Can be done manually or via orchestrator | Usually needs a controller orchestrating replicas |
+| Version compatibility risk | Both environments may share dependencies and data | Multiple versions serve the same service together |
+| Best suited for | Apps needing isolated pre-switch validation and spare capacity | Multi-replica stateless services with continuous rollouts |
 
-Không có lựa chọn tốt nhất cho mọi ứng dụng. Blue-green phù hợp khi cần kiểm tra toàn bộ môi trường mới và chuyển traffic tại một thời điểm kiểm soát. Rolling phù hợp khi service có nhiều replica, tương thích phiên bản và cần cập nhật dần mà không duy trì hai stack hoàn chỉnh.
+Neither choice fits every application. Blue-green suits cases requiring full pre-cutover environment testing and a clean switchover. Rolling suits multi-replica, version-compatible services updating incrementally without duplicating entire stacks.
 
-## 5. Vai trò của proxy hoặc load balancer
+## 5. Role of proxies or load balancers
 
-Proxy hoặc load balancer đứng giữa client và backend. Nó nhận request, chọn backend, quản lý kết nối và có thể áp dụng TLS termination, routing theo host/path, giới hạn lưu lượng hoặc health-based selection.
+A proxy or load balancer sits between clients and backends. It accepts requests, chooses backends, manages connections, and may perform TLS termination, host/path routing, rate limiting, or health-based selection.
 
-Trong triển khai:
+In deployments:
 
-- Với blue-green, proxy thường là điểm chuyển traffic từ Blue sang Green.
-- Với rolling, proxy hoặc service routing nhận danh sách endpoint mới khi chúng ready và loại endpoint cũ khi chúng draining hoặc không còn ready.
-- Proxy có thể giữ kết nối keep-alive, WebSocket hoặc HTTP/2; vì vậy chuyển routing không đồng nghĩa mọi kết nối hiện tại lập tức biến mất.
-- Proxy có thể thực hiện weighted routing để chia traffic theo tỷ lệ nếu được cấu hình và hỗ trợ.
+- With blue-green, the proxy is typically the switch point shifting traffic from Blue to Green.
+- With rolling, the proxy or service routing receives new endpoints as they turn ready and drops old endpoints as they drain or turn unready.
+- Proxies can hold keep-alive, WebSocket, or HTTP/2 connections; switching routes does not make all existing connections vanish instantaneously.
+- Proxies can perform weighted routing to split traffic by percentage if configured and supported.
 
-### 5.1. Proxy không tự biết phiên bản mới đã an toàn
+### 5.1. Proxies do not know if a new version is safe
 
-Proxy chỉ có thể định tuyến dựa trên cấu hình, health check hoặc tín hiệu được tích hợp. Nó không tự hiểu rằng một phiên bản mới có lỗi nghiệp vụ, migration không tương thích hoặc dữ liệu sai.
+Proxies route based purely on configuration, health checks, or integrated signals. They cannot detect business logic bugs, incompatible migrations, or corrupted data in a new version.
 
-Readiness endpoint phải phản ánh khả năng phục vụ request thực tế. Nếu endpoint luôn trả 200 ngay khi process khởi động, proxy có thể gửi traffic trước khi ứng dụng kết nối xong database hoặc nạp cấu hình.
+Readiness endpoints must reflect real request-serving capability. If an endpoint returns 200 as soon as the process starts, the proxy may send traffic before the app connects to its database or loads configuration.
 
-### 5.2. Chuyển upstream trong blue-green
+### 5.2. Switching upstreams in blue-green
 
-Một proxy có thể có hai upstream:
+A proxy can define two upstreams:
 
 ~~~nginx
 upstream orders_blue {
@@ -227,51 +227,51 @@ server {
 }
 ~~~
 
-Trong ví dụ, traffic đang trỏ tới Blue. Sau khi Green được kiểm tra, cấu hình upstream được thay đổi để proxy_pass tới orders_green, sau đó proxy reload theo cách an toàn của sản phẩm proxy đang dùng.
+Here, traffic points to Blue. After Green passes checks, upstream configuration changes proxy_pass to orders_green, followed by a safe proxy reload per the proxy product's mechanism.
 
-Đây là cấu hình minh họa; tên service, DNS, cách reload và xử lý connection draining phụ thuộc môi trường. Không ghi đè file proxy trực tiếp nếu hệ thống có controller hoặc pipeline quản lý cấu hình.
+This configuration is illustrative; service names, DNS, reload steps, and connection draining depend on the environment. Never edit proxy files manually if a controller or pipeline manages configuration.
 
 ### 5.3. Weighted routing
 
-Một số proxy/load balancer cho phép chia traffic theo trọng số. Ví dụ ban đầu có thể gửi phần lớn request tới Blue và một tỷ lệ nhỏ tới Green, sau đó tăng dần tỷ lệ khi metrics ổn định.
+Some proxies/load balancers split traffic by weight. For instance, route most traffic to Blue and a small percentage to Green, gradually increasing weight as metrics hold steady.
 
-Weighted routing gần với canary release hơn blue-green thuần túy. Blue-green truyền thống thường chuyển toàn bộ traffic sau một điểm xác nhận; có thể kết hợp blue-green với canary để giảm rủi ro trước khi chuyển hẳn.
+Weighted routing resembles canary releases more than pure blue-green. Traditional blue-green flips all traffic after a verification gate; combining blue-green with canary reduces risk before full cutover.
 
-Tỷ lệ traffic phải dựa trên capacity, loại request, khả năng phân đoạn người dùng và chất lượng telemetry. Không chỉ tăng phần trăm theo thời gian nếu error rate hoặc latency đang xấu đi.
+Traffic percentages should scale based on capacity, request types, user segmentation, and telemetry quality—never bump percentages solely on a timer while error rates or latency worsen.
 
 ### 5.4. Connection draining
 
-Khi loại một backend khỏi pool, proxy nên ngừng gửi request mới tới backend đó nhưng cho request đang chạy hoàn tất trong khoảng thời gian hợp lý. Đây là connection draining.
+When removing a backend from the pool, the proxy should stop sending new requests to it while letting in-flight requests finish within a reasonable grace window. This is connection draining.
 
-Các tình huống cần chú ý:
+Cases requiring attention:
 
-- Request HTTP dài hoặc upload/download lớn.
-- WebSocket và kết nối streaming.
+- Long HTTP requests or large uploads/downloads.
+- WebSockets and streaming connections.
 - HTTP/2 multiplexing.
-- Consumer giữ kết nối tới broker hoặc database.
-- Request ghi dữ liệu đang trong giao dịch.
+- Consumers holding broker or database connections.
+- Write requests inside active transactions.
 
-Thời gian drain phải tương thích với timeout của proxy, ứng dụng và orchestrator. Nếu container bị kill trước khi request hoàn tất, client có thể nhận lỗi hoặc phải retry.
+Drain durations must align across proxy, application, and orchestrator timeouts. Killing a container before requests finish causes client errors or forced retries.
 
-## 6. Vai trò của orchestrator
+## 6. Role of orchestrators
 
-Orchestrator quản lý workload theo trạng thái mong muốn. Người vận hành khai báo số replica, image, resource limits, health checks và chiến lược cập nhật; orchestrator tạo, theo dõi và thay thế container để đưa hệ thống về trạng thái đó.
+Orchestrators manage workloads toward a desired state. Operators declare replica counts, images, resource limits, health checks, and update strategies; the orchestrator creates, monitors, and replaces containers to converge on that state.
 
-Trong rolling deployment, orchestrator thường:
+During rolling deployments, orchestrators typically:
 
-- Tạo replica mới theo revision mới.
-- Chờ readiness trước khi tính replica là khả dụng.
-- Kiểm soát số replica tạo thêm và số replica được phép unavailable.
-- Đưa endpoint mới vào service routing khi ready.
-- Dừng replica cũ theo thứ tự và thời gian graceful shutdown.
-- Theo dõi tiến độ rollout và báo trạng thái stalled/failed.
-- Có thể rollback về revision trước theo khả năng của nền tảng.
+- Create new replicas using the new revision.
+- Wait for readiness before counting replicas as available.
+- Cap surge replicas and unavailable replicas.
+- Add new endpoints to service routing when ready.
+- Terminate old replicas in order, honoring graceful shutdown periods.
+- Track rollout progress and flag stalled/failed states.
+- Support reverting to prior revisions within platform capabilities.
 
-Orchestrator không tự bảo đảm ứng dụng tương thích dữ liệu hoặc rollback an toàn. Nó điều khiển vòng đời workload theo khai báo; nhóm ứng dụng phải thiết kế readiness, shutdown, schema migration và chính sách release phù hợp.
+Orchestrators do not guarantee application data compatibility or safe rollbacks. They drive workload lifecycles per declarations; application teams remain responsible for readiness, shutdowns, schema migrations, and release policies.
 
 ### 6.1. Kubernetes Deployment rolling update
 
-Ví dụ:
+Example:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -311,11 +311,11 @@ spec:
           terminationGracePeriodSeconds: 30
 ~~~
 
-Manifest minh họa một Deployment bốn replica, cho phép tạo thêm tối đa một replica và có tối đa một replica unavailable trong rollout. Readiness probe kiểm tra endpoint /ready; preStop và grace period cho ứng dụng thời gian ngừng nhận traffic và kết thúc công việc đang chạy. Executable /app/drain phải tồn tại trong image; không dùng shell nếu image distroless không có shell.
+This manifest illustrates a four-replica Deployment allowing at most one extra replica and at most one unavailable replica during rollout. The readiness probe checks /ready; preStop and the grace period give the app time to stop taking traffic and drain active work. The /app/drain executable must exist in the image; avoid shell wrappers in shell-less distroless images.
 
-Với Kubernetes, readiness của Pod ảnh hưởng việc Pod được đưa vào Service endpoint. Liveness probe có mục tiêu khác: phát hiện container cần được khởi động lại. Không dùng liveness thay readiness.
+In Kubernetes, Pod readiness determines whether the Pod enters Service endpoints. Liveness probes serve another purpose: detecting containers needing restart. Never substitute liveness for readiness.
 
-### 6.2. Theo dõi rollout
+### 6.2. Monitoring rollouts
 
 ~~~bash
 kubectl rollout status deployment/orders-api
@@ -323,9 +323,9 @@ kubectl get deployment orders-api
 kubectl get pods -l app=orders-api -o wide
 ~~~
 
-Các lệnh giúp theo dõi tiến độ và replica. Sau rollout, kiểm tra image reference và imageID của từng Pod/container để xác nhận tất cả đã dùng artifact mong muốn.
+These commands track rollout progress and replicas. Afterward, verify each Pod/container's image reference and imageID to confirm all run the intended artifact.
 
-### 6.3. Rollback Kubernetes
+### 6.3. Kubernetes rollback
 
 ~~~bash
 kubectl rollout history deployment/orders-api
@@ -333,11 +333,11 @@ kubectl rollout undo deployment/orders-api
 kubectl rollout status deployment/orders-api
 ~~~
 
-Lệnh undo quay về revision trước theo lịch sử Deployment. Nếu policy yêu cầu rollback tới digest cụ thể, xác minh Pod template của revision đích và image digest thực tế; không chỉ dựa vào số revision.
+undo reverts to a prior revision from Deployment history. If policy requires rolling back to a specific digest, inspect the target revision's Pod template and actual image digest rather than relying on revision numbers alone.
 
-### 6.4. Blue-green với Service selector
+### 6.4. Blue-green with Service selectors
 
-Blue-green có thể được thực hiện bằng hai Deployment và một Service. Blue và Green dùng label khác nhau; Service selector ban đầu trỏ tới Blue. Sau khi Green đạt readiness, cập nhật selector để Service chọn Green.
+Blue-green can be implemented using two Deployments and one Service. Blue and Green carry distinct labels; the Service selector initially points to Blue. Once Green passes readiness, update the selector so the Service targets Green.
 
 ~~~yaml
 apiVersion: v1
@@ -353,13 +353,13 @@ spec:
       targetPort: 8080
 ~~~
 
-Khi Green sẵn sàng, selector có thể đổi track thành green. Cần bảo đảm label của Pod template khớp selector mới và endpoint đã sẵn sàng trước khi chuyển. Cập nhật Service selector là thay đổi routing; nó không tự kiểm tra logic nghiệp vụ của Green.
+Once Green is ready, flip the selector's track to green. Ensure Pod template labels match the new selector and endpoints are ready before switching. Updating a Service selector changes routing only; it does not validate Green's business logic.
 
-## 7. Docker Compose và proxy trong triển khai blue-green
+## 7. Docker Compose and proxies in blue-green deployments
 
-Docker Compose phù hợp để mô tả và chạy một nhóm container trên một Docker host hoặc trong các workflow đơn giản. Compose không phải orchestrator đầy đủ cho rolling update đa node và không tự cung cấp mọi cơ chế rollout, scheduler, health-aware traffic shifting hoặc rollback.
+Docker Compose is suited for defining and running container groups on one Docker host or in simple workflows. Compose is not a multi-node rolling-update orchestrator and does not provide built-in cluster rollouts, scheduling, health-aware traffic shifting, or rollbacks.
 
-Có thể mô phỏng blue-green bằng hai nhóm service hoặc hai project Compose:
+Blue-green can be simulated using two service groups or two Compose projects:
 
 ~~~yaml
 services:
@@ -387,270 +387,270 @@ networks:
     internal: true
 ~~~
 
-Ví dụ cho thấy hai phiên bản có thể cùng chạy trong khi proxy chọn upstream. Cấu hình thực tế cần health check, tên DNS/service phù hợp, volume/config management và quy trình reload proxy. Không để cả hai service cùng publish một host port.
+This shows two versions running concurrently while the proxy picks the upstream. Production setups need health checks, proper DNS/service names, volume/config management, and safe proxy reload procedures. Never let both services publish the same host port.
 
-### 7.1. Chuyển traffic thủ công
+### 7.1. Manual traffic switching
 
-Quy trình đơn giản:
+Simple workflow:
 
-1. Chạy api-green với digest mới.
-2. Kiểm tra log, health và request test qua network nội bộ.
-3. Cập nhật nginx.conf để upstream trỏ tới api-green.
-4. Kiểm tra cú pháp proxy config.
-5. Reload proxy theo cách được hỗ trợ.
-6. Theo dõi metrics và lỗi.
-7. Giữ api-blue để rollback trong thời gian quan sát.
+1. Start api-green with the new digest.
+2. Check logs, health, and run test requests over the internal network.
+3. Update nginx.conf to point upstream to api-green.
+4. Validate proxy configuration syntax.
+5. Reload the proxy safely.
+6. Monitor metrics and errors.
+7. Retain api-blue for rollback during the observation window.
 
-Proxy cần nhìn thấy DNS/service name của backend. Nếu container được thay thế và IP thay đổi, cần bảo đảm proxy cập nhật DNS hoặc cấu hình upstream theo cách phù hợp. Không giả định một IP container luôn ổn định.
+The proxy must resolve backend DNS/service names. If containers are replaced and IPs change, ensure the proxy refreshes DNS or updates upstreams appropriately. Never assume container IPs remain static.
 
-### 7.2. Hạn chế của cách thủ công
+### 7.2. Limitations of manual switching
 
-Nếu thay đổi proxy và triển khai ứng dụng không được điều phối trong cùng một workflow, có thể xuất hiện trạng thái không nhất quán: proxy trỏ tới Green trước khi Green ready, hoặc Green bị xóa trong khi proxy vẫn gửi request tới nó.
+If proxy updates and app deployments are not coordinated within one workflow, inconsistent states arise: the proxy may point to Green before Green is ready, or Green may be removed while the proxy still routes traffic to it.
 
-Pipeline cần có bước kiểm tra, chuyển traffic, xác nhận và rollback. Với nhiều host hoặc nhiều replica, dùng orchestrator hoặc nền tảng deployment có cơ chế rollout rõ ràng sẽ dễ kiểm soát hơn.
+Pipelines should integrate validation, traffic switching, verification, and rollback. Across multiple hosts or many replicas, using an orchestrator or deployment platform with explicit rollout mechanisms gives far tighter control.
 
-## 8. Readiness, health check và điều kiện nhận traffic
+## 8. Readiness, health checks, and traffic acceptance criteria
 
-Readiness xác định instance đã sẵn sàng phục vụ request hay chưa. Liveness xác định tiến trình còn khỏe theo tiêu chí khởi động lại. Startup probe có thể bảo vệ ứng dụng khởi động chậm khỏi bị liveness probe kết luận lỗi quá sớm.
+Readiness determines whether an instance can serve requests. Liveness determines whether a process stays healthy against restart criteria. Startup probes shield slow-starting apps from premature liveness failures.
 
-Một readiness check tốt nên kiểm tra những điều kiện thực sự cần để phục vụ:
+A solid readiness check verifies conditions actually needed to serve:
 
-- Ứng dụng đã nạp cấu hình.
-- Listener đã mở.
-- Dependency bắt buộc đã kết nối hoặc có chiến lược degraded mode.
-- Migration tương thích đã hoàn tất.
-- Worker hoặc cache cần thiết đã sẵn sàng.
+- Configuration loaded.
+- Listeners opened.
+- Mandatory dependencies connected (or degraded mode supported).
+- Compatible migrations finished.
+- Required workers or caches ready.
 
-Không nên đưa mọi dependency tùy chọn vào readiness nếu một dependency chậm có thể làm toàn bộ replica bị loại khỏi traffic dù ứng dụng vẫn phục vụ được một phần chức năng. Readiness cần phản ánh hợp đồng phục vụ thực tế.
+Avoid putting optional dependencies into readiness if one slow optional service would eject all replicas from traffic even when core functionality works. Readiness must match the actual service contract.
 
-### 8.1. Health check không thay thế kiểm thử nghiệp vụ
+### 8.1. Health checks do not replace business testing
 
-Endpoint trả HTTP 200 chỉ chứng minh logic của endpoint đó trả thành công. Nó không chứng minh toàn bộ request path, thanh toán, ghi dữ liệu hoặc tích hợp bên ngoài hoạt động đúng. Dùng smoke test và synthetic transaction có giới hạn để kiểm tra chức năng quan trọng trước và sau khi chuyển traffic.
+An endpoint returning HTTP 200 proves only that that handler succeeded. It does not prove complete request paths, payments, data writes, or external integrations work. Run bounded smoke tests and synthetic transactions before and after shifting traffic.
 
-### 8.2. Tránh readiness flapping
+### 8.2. Avoiding readiness flapping
 
-Nếu readiness thay đổi liên tục do timeout quá ngắn hoặc dependency chập chờn, endpoint có thể liên tục bị thêm/xóa khỏi routing. Cấu hình timeout, period, failure threshold và success threshold phù hợp; theo dõi số lần chuyển trạng thái và thời gian ready ổn định.
+If readiness toggles rapidly due to short timeouts or flaky dependencies, endpoints repeatedly enter and leave routing. Tune timeouts, periods, failure thresholds, and success thresholds appropriately; monitor transition frequency and sustained ready time.
 
-## 9. Graceful shutdown và connection draining
+## 9. Graceful shutdown and connection draining
 
-Khi một replica bị thay thế, nó cần ngừng nhận request mới nhưng hoàn tất request đang chạy. Trình tự thường gồm:
+When replacing a replica, it must stop taking new requests while finishing active ones. Typical sequence:
 
-1. Đánh dấu instance không còn ready hoặc yêu cầu proxy ngừng gửi traffic mới.
-2. Chờ endpoint được loại khỏi routing.
-3. Cho request đang xử lý hoàn tất trong thời gian drain.
-4. Gửi SIGTERM tới tiến trình chính.
-5. Ứng dụng đóng listener, hoàn tất giao dịch, flush log và đóng kết nối.
-6. Nếu hết grace period mà tiến trình chưa kết thúc, runtime có thể gửi SIGKILL.
+1. Mark the instance unready or instruct the proxy to stop sending new traffic.
+2. Wait for the endpoint to drop out of routing.
+3. Let in-flight requests complete within the drain window.
+4. Send SIGTERM to the main process.
+5. App closes listeners, finishes transactions, flushes logs, and closes connections.
+6. If the grace period expires before exit, the runtime sends SIGKILL.
 
-Thời gian drain, proxy timeout và termination grace period phải được thiết kế cùng nhau. Nếu proxy chờ 60 giây nhưng orchestrator kill container sau 10 giây, request dài vẫn có thể bị ngắt.
+Drain windows, proxy timeouts, and termination grace periods must be designed together. If the proxy waits 60 seconds while the orchestrator kills containers after 10 seconds, long requests still break.
 
-### 9.1. PID 1 và signal
+### 9.1. PID 1 and signals
 
-Ứng dụng nên nhận signal từ runtime và xử lý shutdown có kiểm soát. Dùng exec form cho ENTRYPOINT/CMD để tiến trình ứng dụng nhận signal trực tiếp hơn. Nếu có wrapper script, dùng exec để thay shell bằng tiến trình ứng dụng khi phù hợp.
+Applications must receive runtime signals and shut down cleanly. Use exec form in ENTRYPOINT/CMD so the app receives signals directly. With wrapper scripts, use exec to replace the shell with the application process when suitable.
 
-Không giả định shell hoặc init process có sẵn trong image distroless. Nếu ứng dụng tạo child process, cần xử lý việc thu hồi tiến trình con và shutdown theo thiết kế.
+Do not assume shells or init processes exist in distroless images. If the app spawns child processes, handle child reaping and shutdown explicitly.
 
-## 10. Tương thích database và dữ liệu trong rollout
+## 10. Database and data compatibility during rollouts
 
-Trong cả blue-green và rolling, phiên bản cũ và mới có thể cùng truy cập database trong một khoảng thời gian. Migration phá vỡ schema có thể làm phiên bản cũ lỗi ngay cả khi traffic đã chuyển về bản mới.
+In both blue-green and rolling deployments, old and new versions may access the database simultaneously. Schema-breaking migrations can break the old version even when rolling back traffic.
 
-Một chiến lược phổ biến là expand-contract:
+A standard approach is expand-contract:
 
-1. **Expand:** thêm cột/bảng/index mới theo cách vẫn tương thích với phiên bản cũ.
-2. **Deploy:** phát hành ứng dụng mới có thể đọc/ghi schema cũ và mới theo giai đoạn.
-3. **Migrate:** chuyển dữ liệu hoặc backfill theo tiến trình có kiểm soát.
-4. **Switch:** chuyển toàn bộ workload sang code mới và xác minh.
-5. **Contract:** chỉ xóa cột hoặc cấu trúc cũ sau khi không còn consumer phiên bản cũ.
+1. **Expand:** add new columns/tables/indexes compatibly with the old version.
+2. **Deploy:** ship the new app reading/writing both schemas as phased.
+3. **Migrate:** move or backfill data via controlled jobs.
+4. **Switch:** transition the entire workload to the new code and verify.
+5. **Contract:** drop old columns or structures only after zero old consumers remain.
 
-Không chạy migration phá vỡ trước khi chắc chắn không còn replica cũ hoặc consumer cũ. Rollback ứng dụng không tự rollback dữ liệu database; cần kế hoạch riêng cho migration và dữ liệu.
+Never run breaking migrations before confirming no old replicas or consumers remain. Application rollback does not roll back database data; keep separate migration and data plans.
 
-### 10.1. Message schema và event compatibility
+### 10.1. Message schema and event compatibility
 
-Nếu các phiên bản cũ/mới cùng đọc ghi message queue, schema message phải tương thích trong giai đoạn rollout. Dùng thay đổi additive, versioning và consumer có thể xử lý trường chưa biết. Không phát hành producer mới gửi định dạng mà consumer cũ không thể đọc nếu chúng còn chạy.
+If old and new versions share message queues, message schemas must stay compatible during rollout. Use additive changes, versioning, and consumers tolerant of unknown fields. Never deploy producers emitting formats that still-running old consumers cannot parse.
 
-### 10.2. Session và cache
+### 10.2. Sessions and caches
 
-Nếu session nằm trong memory của container, chuyển traffic sang môi trường khác có thể làm mất session. Có thể dùng external session store, token stateless hoặc cơ chế affinity có chủ đích. Sticky session giảm một số lần đổi backend nhưng không giải quyết việc instance cũ bị xóa hoặc rollback.
+In-memory container sessions break when traffic shifts between environments. Use external session stores, stateless tokens, or deliberate affinity. Sticky sessions reduce backend flips, yet do not survive instance deletion or rollbacks.
 
-Cache có thể chứa dữ liệu theo format hoặc semantics của phiên bản. Khi hai phiên bản cùng dùng cache, key versioning và compatibility cần được xem xét.
+Caches may store version-specific formats or semantics. When two versions share a cache, address key versioning and compatibility.
 
-## 11. Capacity và giới hạn tài nguyên
+## 11. Capacity and resource limits
 
-Blue-green cần đủ tài nguyên để chạy môi trường mới trong khi môi trường cũ vẫn phục vụ. Rolling cần đủ tài nguyên cho số replica tăng thêm do maxSurge và cho quá trình warm-up.
+Blue-green needs enough capacity for the new environment while the old environment serves. Rolling needs enough capacity for extra maxSurge replicas and warm-up overhead.
 
-Trước rollout, tính:
+Before rolling out, calculate:
 
-- CPU và memory request/limit của replica mới.
-- Số connection database và connection pool tổng khi chạy hai phiên bản.
-- Giới hạn file descriptor, thread và process.
-- Băng thông, storage I/O và cache warm-up.
-- Capacity của proxy/load balancer.
-- Tải tăng do health check, smoke test và traffic replay.
+- CPU and memory requests/limits for new replicas.
+- Total database connections and connection pools with both versions active.
+- File descriptor, thread, and process limits.
+- Network bandwidth, storage I/O, and cache warm-up.
+- Proxy/load balancer capacity.
+- Added load from health checks, smoke tests, and traffic replay.
 
-Nếu host đã sát memory limit, tạo thêm replica có thể khiến container bị OOM kill. Orchestrator có thể không schedule được Pod mới nếu thiếu capacity; rollout sẽ bị chậm hoặc stalled.
+If hosts sit near memory limits, extra replicas can trigger OOM kills. Orchestrators may fail to schedule new Pods if capacity runs short, delaying or stalling rollouts.
 
-### 11.1. Không đánh đổi capacity tối thiểu để rollout nhanh
+### 11.1. Do not trade away minimum capacity for rollout speed
 
-maxUnavailable quá cao có thể làm giảm số replica phục vụ dưới mức chịu tải. maxSurge quá cao có thể làm scheduler thiếu tài nguyên hoặc tăng tải dependency đột ngột. Chọn giá trị theo số replica, mức redundancy, tải thực tế và khả năng phục hồi.
+Overly high maxUnavailable can drop serving capacity below load demands. Overly high maxSurge can starve schedulers or spike dependency load. Tune values based on replica counts, redundancy, real traffic, and resilience.
 
-Với service chỉ có một replica, rolling update có thể tạo khoảng gián đoạn nếu không có surge capacity hoặc cơ chế khác. Cần ít nhất một instance bổ sung hoặc thiết kế chuyển traffic phù hợp để duy trì phục vụ.
+For a single-replica service, rolling updates can cause outages if maxUnavailable stops the old replica before the new one is ready. Add at least one extra replica, configure surge capacity, or use blue-green behind a proxy. Account for resource capacity and session/data compatibility.
 
-## 12. Rollback và tiêu chí dừng rollout
+## 12. Rollbacks and rollout-halt criteria
 
-Rollback nên được kích hoạt theo tiêu chí đo được, không chỉ theo cảm nhận. Một số tín hiệu:
+Trigger rollbacks on measurable criteria, not gut feeling. Key signals:
 
-- Error rate vượt ngưỡng.
-- Latency p95/p99 tăng đáng kể.
-- Readiness thất bại hoặc replica liên tục restart.
-- Tỷ lệ request thành công của synthetic test giảm.
-- Queue lag hoặc thời gian xử lý tăng.
-- Saturation CPU/memory hoặc throttling vượt ngưỡng.
-- Database error, connection exhaustion hoặc deadlock tăng.
+- Error rate exceeds threshold.
+- p95/p99 latency spikes significantly.
+- Readiness failures or repeated replica restarts.
+- Synthetic test success rate drops.
+- Queue lag or processing duration climbs.
+- CPU/memory saturation or throttling crosses limits.
+- Database errors, connection exhaustion, or deadlocks rise.
 
-### 12.1. Rollback blue-green
+### 12.1. Blue-green rollback
 
-Nếu Green gặp lỗi sau khi nhận traffic, proxy có thể chuyển routing về Blue nếu:
+If Green fails after taking traffic, the proxy can revert routing to Blue provided:
 
-- Blue vẫn đang chạy và đủ capacity.
-- Blue vẫn tương thích với trạng thái database và message hiện tại.
-- Không có dữ liệu chỉ phiên bản Green mới hiểu hoặc ghi theo schema phá vỡ.
-- Các kết nối và session được xử lý phù hợp.
+- Blue is still running with sufficient capacity.
+- Blue remains compatible with current database and message state.
+- Green did not write data or break schemas in ways Blue cannot understand.
+- Open connections and sessions are handled properly.
 
-Không xóa Blue ngay sau chuyển traffic nếu yêu cầu rollback nhanh. Nhưng cũng không giữ môi trường cũ vô thời hạn mà không có patch, quyền truy cập và chính sách cleanup.
+Do not delete Blue immediately after traffic switchover if fast rollback is required. Equally, do not leave old environments running indefinitely without patches, access reviews, and cleanup schedules.
 
-### 12.2. Rollback rolling
+### 12.2. Rolling rollback
 
-Orchestrator có thể triển khai lại revision trước hoặc đặt image digest cũ. Cần xác minh revision trước vẫn tương thích với schema, secret và config hiện tại. Nếu rollout bị stalled, dừng tiến trình rollout và thu thập trạng thái, event, log trước khi thử lại.
+Orchestrators can redeploy a previous revision or apply the old image digest. Verify the prior revision remains compatible with current schemas, secrets, and configs. If a rollout stalls, pause it and collect status, events, and logs before retrying.
 
-### 12.3. Rollback không đảo ngược side effect
+### 12.3. Rollbacks do not undo side effects
 
-Nếu phiên bản mới gửi email, thực hiện thanh toán, tạo record hoặc phát message, chuyển traffic về phiên bản cũ không xóa những side effect đó. Ứng dụng cần idempotency, transaction, outbox hoặc quy trình bù trừ khi nghiệp vụ yêu cầu.
+If the new version sent emails, processed payments, wrote records, or emitted messages, shifting traffic back does not erase those side effects. Applications need idempotency, transactions, outboxes, or compensating workflows when required by the domain.
 
-## 13. Canary là gì và liên hệ với blue-green/rolling
+## 13. What is canary deployment and how does it relate to blue-green/rolling?
 
-Canary deployment gửi một tỷ lệ nhỏ traffic tới phiên bản mới trước khi tăng dần. Đây là chiến lược kiểm soát rủi ro bằng cách giới hạn phạm vi người dùng hoặc request tiếp xúc với phiên bản mới.
+Canary deployment shifts a small percentage of traffic to the new version before ramping up. It bounds risk by limiting the slice of users or requests exposed to the new release.
 
-Canary có thể dùng cùng proxy weighted routing, service mesh hoặc orchestrator hỗ trợ traffic splitting. Nó khác rolling thuần túy ở điểm traffic được phân tỷ lệ có chủ đích; trong rolling, replica mới thường được đưa vào pool khi ready và replica cũ được thay dần.
+Canary can leverage weighted proxy routing, service meshes, or traffic-splitting orchestrators. It differs from pure rolling updates because traffic percentages are explicitly weighted; in rolling updates, new replicas normally join the pool as they turn ready while old replicas are replaced incrementally.
 
-Blue-green có thể mở rộng thành canary nếu proxy chuyển một phần traffic sang Green trước khi chuyển toàn bộ. Khi đó cần xác định rõ tiêu chí tăng tỷ lệ, nhóm người dùng, khả năng rollback và cách tránh bias trong metrics.
+Blue-green extends into canary when a proxy shifts partial traffic to Green before full cutover. Clearly define ramp-up criteria, user cohorts, rollback paths, and ways to prevent metric bias.
 
-## 14. Vai trò và giới hạn của từng thành phần
+## 14. Roles and limitations of each component
 
-| Thành phần | Trách nhiệm chính | Không tự bảo đảm |
+| Component | Primary responsibility | Does not guarantee on its own |
 |---|---|---|
-| Reverse proxy | Nhận request, chọn upstream, TLS, connection draining, weighted routing nếu hỗ trợ | Không tự đánh giá logic nghiệp vụ hoặc schema compatibility |
-| Load balancer | Phân phối traffic và loại backend theo health/config | Không tự tạo hoặc thay container nếu không tích hợp orchestrator |
-| Orchestrator | Desired state, scheduling, replica lifecycle, readiness, rollout và rollback theo khả năng nền tảng | Không bảo đảm migration dữ liệu hoặc ứng dụng tương thích |
-| Service discovery | Công bố endpoint và cập nhật địa chỉ backend | Không tự xác nhận endpoint phục vụ nghiệp vụ đúng |
-| Application | Readiness, graceful shutdown, backward compatibility và xử lý side effect | Không tự điều phối toàn bộ hạ tầng |
-| CI/CD pipeline | Build, kiểm tra, phát hành, cập nhật cấu hình và lưu release evidence | Không bảo đảm runtime đã chạy đúng nếu không xác minh sau rollout |
+| Reverse proxy | Accept requests, select upstreams, TLS, connection draining, weighted routing if supported | Business logic correctness or schema compatibility |
+| Load balancer | Distribute traffic and eject backends by health/config | Creating or replacing containers without orchestrator integration |
+| Orchestrator | Desired state, scheduling, replica lifecycle, readiness, rollouts, and platform rollbacks | Data migrations or application compatibility |
+| Service discovery | Publish endpoints and update backend addresses | Verifying endpoints serve business requests properly |
+| Application | Readiness, graceful shutdown, backward compatibility, side-effect safety | Orchestrating entire infrastructure |
+| CI/CD pipeline | Build, test, publish, update configs, store release evidence | Runtime health without post-rollout verification |
 
-Một hệ thống triển khai an toàn cần ghép các thành phần này thành một workflow có kiểm soát.
+Safe deployment systems weave these components into one controlled workflow.
 
-## 15. Quan sát rollout trong vận hành
+## 15. Observing rollouts in production
 
-Trong rollout, thu thập ít nhất:
+During rollouts, track at least:
 
-- Desired replica count và available replica count.
-- Phiên bản image/digest của từng replica.
-- Trạng thái readiness và thời gian chuyển ready.
-- Số request, error rate và latency theo phiên bản.
-- CPU, memory, throttling và restart count.
-- Connection count, queue lag và database errors.
-- Số kết nối đang drain và timeout.
-- Sự kiện tạo, start, die, stop, destroy hoặc rollout event.
-- Deployment ID, source revision và thời điểm bắt đầu/kết thúc.
+- Desired vs. available replica counts.
+- Image/digest running on each replica.
+- Readiness status and time-to-ready.
+- Request count, error rate, and latency per version.
+- CPU, memory, throttling, and restart counts.
+- Connection counts, queue lag, and database errors.
+- Draining connections and timeouts.
+- Container create, start, die, stop, destroy, or rollout events.
+- Deployment ID, source revision, and start/end timestamps.
 
-Không chỉ theo dõi trạng thái Deployment tổng. Trong quá trình rolling, một số replica có thể đã dùng image mới trong khi replica khác vẫn dùng image cũ. Cần đối chiếu từng container hoặc Pod với digest mục tiêu.
+Do not monitor only aggregate Deployment status. Mid-rollout, some replicas run the new image while others still run the old one. Verify every container or Pod against the target digest.
 
-### 15.1. Correlation ID và phiên bản ứng dụng
+### 15.1. Correlation IDs and application versions
 
-Log và trace nên có service name, deployment ID, version/revision và instance identity. Khi request đi qua proxy tới nhiều replica, trace giúp xác định phiên bản backend đã xử lý request. Không ghi secret hoặc thông tin cá nhân không cần thiết vào log.
+Logs and traces should carry service name, deployment ID, version/revision, and instance identity. As proxies route across replicas, traces pinpoint which backend version handled each request. Never log secrets or unnecessary personal data.
 
-### 15.2. Phát hiện rollout bị kẹt
+### 15.2. Detecting stalled rollouts
 
-Rollout có thể bị kẹt vì image pull error, thiếu capacity, readiness thất bại, crash loop, quota hoặc admission policy. Cần xem event, Pod/container status, log và scheduler message để xác định nguyên nhân. Không tăng maxSurge hoặc bỏ readiness chỉ để làm cho trạng thái rollout chuyển sang complete.
+Rollouts can stall due to image pull failures, lack of capacity, failed readiness, crash loops, quotas, or admission policies. Check events, Pod/container statuses, logs, and scheduler messages to diagnose. Never inflate maxSurge or disable readiness merely to force a rollout status to complete.
 
-## 16. Ví dụ chọn chiến lược
+## 16. Strategy selection examples
 
-### 16.1. API stateless có nhiều replica
+### 16.1. Stateless multi-replica API
 
-Một API có 8 replica, session lưu ở token stateless và database schema hỗ trợ hai phiên bản. Rolling update có thể phù hợp:
+An 8-replica API using stateless tokens and a database schema supporting two versions fits rolling updates:
 
-- Tạo tối đa một hoặc hai replica mới mỗi đợt.
-- Chờ readiness ổn định.
-- Thay replica cũ sau connection drain.
-- Theo dõi error rate và latency theo revision.
-- Dừng rollout nếu replica mới không ready hoặc lỗi tăng.
+- Spin up one or two new replicas per batch.
+- Wait for stable readiness.
+- Replace old replicas after connection draining.
+- Monitor error rates and latency by revision.
+- Halt rollout if new replicas fail readiness or errors spike.
 
-### 16.2. Ứng dụng cần kiểm tra môi trường hoàn chỉnh
+### 16.2. Application needing full-environment testing
 
-Một hệ thống gồm web, API và worker có nhiều cấu hình phụ thuộc. Blue-green có thể phù hợp nếu có capacity:
+A system comprising web, API, and workers with coupled configuration fits blue-green when capacity allows:
 
-- Dựng cả stack Green với digest đã cố định.
-- Chạy smoke test trên đường truy cập nội bộ.
-- Kiểm tra worker không xử lý trùng message với Blue.
-- Xác minh database migration tương thích.
-- Chuyển proxy sang Green.
-- Giữ Blue để rollback khi có lỗi.
+- Stand up the full Green stack using pinned digests.
+- Run smoke tests over an internal path.
+- Verify workers do not double-process messages alongside Blue.
+- Confirm compatible database migrations.
+- Switch proxy to Green.
+- Keep Blue ready for rollback on error.
 
-### 16.3. Service chỉ có một replica
+### 16.3. Single-replica service
 
-Rolling với một replica và maxUnavailable cho phép dừng replica cũ trước khi replica mới sẵn sàng sẽ tạo downtime. Có thể tăng replica, dùng maxSurge phù hợp, hoặc triển khai blue-green phía sau proxy. Phải tính resource capacity và session/data compatibility.
+Rolling a single replica with maxUnavailable permitting old-replica shutdown before the new replica is ready creates downtime. Increase replicas, allow surge capacity, or deploy blue-green behind a proxy—factoring in resource capacity and session/data compatibility.
 
-## 17. Lỗi thường gặp
+## 17. Common errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Fix |
 |---|---|---|
-| Traffic được chuyển sang phiên bản mới nhưng request lỗi | Chuyển trước readiness hoặc smoke test chưa đủ | Kiểm tra readiness và test luồng nghiệp vụ |
-| Proxy tiếp tục gửi request tới container cũ | DNS/upstream hoặc endpoint update chậm | Kiểm tra service discovery, reload và drain |
-| Request đang chạy bị ngắt khi rollout | Grace period ngắn hoặc proxy không drain | Đồng bộ timeout proxy, ứng dụng và orchestrator |
-| Rolling rollout không tiến triển | Pod mới không ready, thiếu capacity hoặc image pull lỗi | Kiểm tra events, readiness, scheduler và registry |
-| Blue rollback được nhưng ứng dụng cũ lỗi database | Migration phá vỡ tương thích | Dùng expand-contract và kiểm tra schema compatibility |
-| Phiên người dùng mất sau switch | Session nằm trong memory của instance | Dùng external session store hoặc token stateless |
-| Phiên bản cũ và mới xử lý message không tương thích | Message schema thay đổi phá vỡ | Dùng versioning và thay đổi tương thích |
-| Hai stack blue-green tranh chấp port | Cả hai publish cùng host port | Chỉ proxy publish port hoặc dùng port/backend network riêng |
-| Rollout complete nhưng người dùng vẫn gặp lỗi | Readiness không phản ánh nghiệp vụ hoặc metrics không phân phiên bản | Thêm smoke test, synthetic test và version-aware telemetry |
-| Rollback không khôi phục trạng thái trước | Side effect hoặc dữ liệu đã thay đổi | Thiết kế idempotency, migration và quy trình bù trừ |
+| Traffic hits new version and requests fail | Switched before readiness or insufficient smoke tests | Enforce readiness and test business flows |
+| Proxy keeps routing to old containers | Slow DNS/upstream or endpoint updates | Check service discovery, reloads, and draining |
+| In-flight requests severed during rollout | Short grace period or proxy lacks draining | Align timeouts across proxy, app, and orchestrator |
+| Rolling rollout makes no progress | New Pods unready, low capacity, or image pull failure | Inspect events, readiness, scheduler, and registry |
+| Blue rollback succeeds yet old app hits DB errors | Breaking schema migration | Use expand-contract and check schema compatibility |
+| User sessions drop after cutover | In-memory instance sessions | Use external session stores or stateless tokens |
+| Old and new versions process messages incompatibly | Breaking message schema changes | Use versioning and compatible schema updates |
+| Two blue-green stacks conflict on ports | Both publish same host port | Publish port only on proxy or use distinct backend ports/networks |
+| Rollout complete yet users see errors | Shallow readiness or metrics lack version breakdown | Add smoke tests, synthetic checks, and version-aware telemetry |
+| Rollback fails to restore prior state | Side effects or mutated data | Design idempotency, migrations, and compensating flows |
 
-## 18. Quy trình triển khai có kiểm soát
+## 18. Controlled deployment workflow
 
-1. Chọn blue-green hoặc rolling theo topology, capacity và compatibility.
-2. Cố định image digest và ghi release ID.
-3. Kiểm tra config, secret reference, resource limits và network.
-4. Xác nhận migration tương thích với phiên bản cũ và mới.
-5. Xây readiness/liveness/startup checks đúng mục đích.
-6. Chuẩn bị proxy route, service selector hoặc orchestrator strategy.
-7. Xác định maxSurge, maxUnavailable, drain timeout và grace period nếu dùng rolling.
-8. Triển khai phiên bản mới trong phạm vi giới hạn.
-9. Chạy smoke test và xác nhận readiness.
-10. Chuyển traffic hoặc tiếp tục thay replica theo từng đợt.
-11. Theo dõi metrics, logs, traces và event theo phiên bản.
-12. Dừng rollout hoặc rollback nếu vượt ngưỡng lỗi.
-13. Xác minh mọi replica đang chạy digest mục tiêu.
-14. Giữ phiên bản cũ theo thời gian rollback cần thiết.
-15. Cleanup tài nguyên cũ sau khi xác nhận dữ liệu và traffic ổn định.
+1. Pick blue-green or rolling based on topology, capacity, and compatibility.
+2. Pin image digests and record release IDs.
+3. Validate configs, secret references, resource limits, and networks.
+4. Confirm migrations are compatible with both old and new versions.
+5. Build purpose-specific readiness/liveness/startup checks.
+6. Prepare proxy routes, service selectors, or orchestrator strategies.
+7. Set maxSurge, maxUnavailable, drain timeouts, and grace periods for rolling updates.
+8. Deploy the new version within bounded scope.
+9. Run smoke tests and confirm readiness.
+10. Switch traffic or advance replica batches incrementally.
+11. Monitor metrics, logs, traces, and events by version.
+12. Pause rollout or roll back if error thresholds trip.
+13. Verify every replica runs the target digest.
+14. Retain the old version for the required rollback window.
+15. Clean up old resources once data and traffic stabilize.
 
-## 19. Checklist trước khi phát hành
+## 19. Pre-release checklist
 
-- Chiến lược blue-green hoặc rolling phù hợp với số replica và capacity.
-- Image được pin bằng digest và release ID được ghi nhận.
-- Phiên bản cũ và mới tương thích với database/schema trong giai đoạn chuyển tiếp.
-- Message schema, cache key và session được xử lý tương thích.
-- Readiness phản ánh khả năng nhận traffic thực tế.
-- Proxy hoặc service routing có thể loại backend và drain kết nối.
-- Graceful shutdown và termination grace period được kiểm thử.
-- Rolling có maxSurge/maxUnavailable phù hợp nếu dùng orchestrator hỗ trợ.
-- Blue-green có bước kiểm tra Green và điểm chuyển traffic rõ ràng.
-- Có tiêu chí dừng rollout và rollback đo được.
-- Metrics phân biệt phiên bản và replica.
-- Mọi replica/pod được kiểm tra image digest sau rollout.
-- Có kế hoạch xử lý side effect và migration nếu rollback.
-- Phiên bản cũ được giữ đủ lâu nhưng có lịch cleanup.
-- Deployment evidence và thời điểm chuyển traffic được lưu an toàn.
+- Blue-green or rolling strategy matches replica count and capacity.
+- Images are pinned by digest and release IDs recorded.
+- Old and new versions stay database/schema-compatible through transition.
+- Message schemas, cache keys, and sessions handle coexistence cleanly.
+- Readiness reflects genuine request-serving capability.
+- Proxy or service routing cleanly removes backends and drains connections.
+- Graceful shutdown and termination grace periods are tested.
+- Rolling updates set appropriate maxSurge/maxUnavailable when orchestrator-managed.
+- Blue-green includes Green verification and a clear traffic-switching point.
+- Measurable rollout-halt and rollback criteria exist.
+- Metrics distinguish versions and replicas.
+- Every replica/pod image digest is verified post-rollout.
+- Plans cover side effects and migrations if rolling back.
+- Old versions stay retained long enough yet follow a cleanup schedule.
+- Deployment evidence and cutover timestamps are securely stored.
 
-## 20. Nguyên tắc kết luận
+## 20. Concluding principles
 
-Blue-green chuẩn bị môi trường mới song song rồi chuyển traffic qua proxy, load balancer hoặc service routing. Rolling thay replica theo từng đợt, thường do orchestrator quản lý desired state, readiness, capacity và vòng đời container. Proxy định tuyến request và drain kết nối; orchestrator tạo/thay workload và điều phối rollout. Hai thành phần phối hợp để cập nhật có kiểm soát, nhưng không thay thế việc kiểm tra tương thích ứng dụng và dữ liệu.
+Blue-green prepares a parallel environment and shifts traffic through a proxy, load balancer, or service routing. Rolling replaces replicas in batches, typically managed by an orchestrator handling desired state, readiness, capacity, and container lifecycles. Proxies route requests and drain connections; orchestrators manage workloads and pace rollouts. Both cooperate for controlled updates, yet neither replaces verifying application and data compatibility.
 
-Để giảm downtime, cần readiness đúng, graceful shutdown, connection draining, capacity dự phòng, telemetry theo phiên bản và kế hoạch rollback. Database migration, session, cache, message schema và side effect phải tương thích khi phiên bản cũ/mới cùng tồn tại. Sau rollout, xác minh digest và trạng thái của mọi replica thay vì chỉ dựa vào trạng thái tổng của service.
+Minimizing downtime requires accurate readiness, graceful shutdown, connection draining, spare capacity, version-aware telemetry, and rollback planning. Database migrations, sessions, caches, message schemas, and side effects must support coexisting versions. Post-rollout, verify the digest and state of every individual replica rather than trusting aggregate service status alone.

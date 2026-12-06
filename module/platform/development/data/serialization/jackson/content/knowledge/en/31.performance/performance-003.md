@@ -1,58 +1,58 @@
-# Lựa chọn byte array, String, tree hoặc stream theo nhu cầu
+# Choosing Byte Array, String, Tree, or Stream Based on Need
 
-Jackson có nhiều cách đọc và ghi cùng một dữ liệu: nhận toàn bộ JSON dưới dạng byte array, giữ JSON trong một String, chuyển nội dung thành JsonNode để thao tác, hoặc đọc/ghi qua stream. Các cách này khác nhau về bộ nhớ, khả năng xử lý dữ liệu lớn, quyền sở hữu tài nguyên và mức độ linh hoạt.
+Jackson offers multiple ways to read and write the same data: receiving the entire JSON as a byte array, holding JSON in a `String`, converting the content into a `JsonNode` for manipulation, or reading/writing through streams. These approaches differ in memory footprint, capability for large data, resource ownership, and flexibility.
 
-Không có lựa chọn nào tốt nhất trong mọi tình huống. Nếu payload nhỏ và cần trả byte trực tiếp cho HTTP client, byte array có thể đơn giản. Nếu cần hiển thị hoặc xử lý JSON text, String thuận tiện. Nếu cần kiểm tra và sửa field động, Tree Model phù hợp. Nếu dữ liệu lớn hoặc cần xử lý từng record, Streaming API giúp tránh giữ toàn bộ tài liệu trong bộ nhớ.
+There is no single best option for every scenario. If payloads are small and must be returned directly as bytes to an HTTP client, a byte array can be simple. If you need to display or process JSON text, `String` is convenient. If you need to inspect and modify fields dynamically, the Tree Model fits. If data is large or must be processed record by record, the Streaming API avoids holding the entire document in memory.
 
-Điểm quan trọng là phân biệt **stream làm nguồn/đích I/O** với **streaming xử lý từng token**. Gọi readValue(InputStream, List.class) vẫn có thể tạo toàn bộ List trong RAM. Muốn giới hạn bộ nhớ theo từng record, cần dùng JsonParser/JsonGenerator hoặc một cơ chế đọc sequence phù hợp.
+The key distinction is between **a stream as an I/O source/sink** and **token-by-token streaming**. Calling `readValue(InputStream, List.class)` can still build the entire `List` in RAM. To bound memory per record, use `JsonParser`/`JsonGenerator` or an appropriate sequence-reading API.
 
-## 1. Bốn cách biểu diễn và xử lý dữ liệu
+## 1. Four Ways to Represent and Process Data
 
-| Cách | Kiểu dữ liệu chính | API tiêu biểu | Mục tiêu |
+| Approach | Primary Data Type | Typical APIs | Goal |
 |---|---|---|---|
-| Byte array | byte[] | writeValueAsBytes(), readValue(byte[]) | Giữ toàn bộ payload ở dạng bytes |
-| String | String | writeValueAsString(), readValue(String) | Giữ toàn bộ JSON text trong bộ nhớ |
-| Tree | JsonNode, ObjectNode, ArrayNode | readTree(), valueToTree(), treeToValue() | Kiểm tra và biến đổi cấu trúc JSON |
-| Stream | InputStream, OutputStream, JsonParser, JsonGenerator | readValue(InputStream), writeValue(OutputStream), Streaming API | Đọc/ghi tuần tự, có thể xử lý dữ liệu lớn |
+| Byte array | `byte[]` | `writeValueAsBytes()`, `readValue(byte[])` | Hold the entire payload in bytes |
+| String | `String` | `writeValueAsString()`, `readValue(String)` | Hold the entire JSON text in memory |
+| Tree | `JsonNode`, `ObjectNode`, `ArrayNode` | `readTree()`, `valueToTree()`, `treeToValue()` | Inspect and transform JSON structure |
+| Stream | `InputStream`, `OutputStream`, `JsonParser`, `JsonGenerator` | `readValue(InputStream)`, `writeValue(OutputStream)`, Streaming API | Sequential read/write, capable of handling large data |
 
-Có hai mức stream cần phân biệt:
+Two levels of streaming must be distinguished:
 
-- **I/O stream:** dữ liệu được đọc từ InputStream hoặc ghi vào OutputStream thay vì phải có sẵn một byte[] hoặc String.
-- **Token streaming:** ứng dụng điều khiển JsonParser/JsonGenerator và xử lý từng token hoặc từng phần tử, không cần tạo toàn bộ cây hay collection.
+- **I/O streaming:** data is read from an `InputStream` or written to an `OutputStream` instead of requiring an existing `byte[]` or `String`.
+- **Token streaming:** the application drives `JsonParser`/`JsonGenerator` and processes individual tokens or elements without constructing the entire tree or collection.
 
-ObjectMapper.readValue(InputStream, MyLargeDto.class) dùng parser đọc từ stream nhưng vẫn tạo toàn bộ MyLargeDto. Nếu DTO có một List rất lớn, toàn bộ List vẫn được giữ trong bộ nhớ. I/O streaming tự nó không bảo đảm memory usage thấp.
+`ObjectMapper.readValue(InputStream, MyLargeDto.class)` uses a parser to read from a stream, yet still constructs the full `MyLargeDto`. If the DTO contains a huge `List`, the entire `List` still resides in memory. I/O streaming by itself does not guarantee low memory usage.
 
-## 2. Quy tắc chọn nhanh
+## 2. Quick Selection Guide
 
 ~~~text
-Cần gì sau khi serialize/đọc?
+What is needed after serializing/reading?
         |
-        +-- Cần toàn bộ bytes để gửi, ký, hash hoặc lưu?
+        +-- Need the full bytes to send, sign, hash, or store?
         |       -> byte[]
         |
-        +-- Cần JSON text để hiển thị hoặc xử lý text?
+        +-- Need JSON text to display or process as text?
         |       -> String
         |
-        +-- Cần tìm, sửa, thêm, xóa field động?
+        +-- Need to dynamically find, edit, add, or remove fields?
         |       -> JsonNode tree
         |
-        +-- Payload lớn hoặc cần xử lý từng phần tử?
+        +-- Large payload or need element-by-element processing?
                 -> InputStream/OutputStream
                    + JsonParser/JsonGenerator
 ~~~
 
-Một vài ví dụ:
+A few examples:
 
-- Controller cần trả payload JSON nhỏ đã serialize: byte[] hoặc để framework serialize object trực tiếp.
-- Test cần so sánh JSON hoặc tạo thông báo lỗi: String hoặc JsonNode.
-- Adapter cần thêm một metadata field vào payload không có DTO cố định: ObjectNode.
-- Import hàng triệu record từ file JSON array: JsonParser và xử lý từng record.
-- Export dữ liệu lớn sang file hoặc HTTP response: JsonGenerator hoặc writer trên OutputStream.
-- Ký số trên đúng bytes được gửi: byte[] có thể cần thiết, hoặc dùng streaming digest/signature nếu giao thức hỗ trợ.
+- A controller returning a small pre-serialized JSON payload: `byte[]` or letting the framework serialize the object directly.
+- Tests comparing JSON or building error messages: `String` or `JsonNode`.
+- An adapter adding a metadata field to a payload without a fixed DTO: `ObjectNode`.
+- Importing millions of records from a JSON array file: `JsonParser` processing record by record.
+- Exporting large data to a file or HTTP response: `JsonGenerator` or a writer over an `OutputStream`.
+- Signing the exact bytes transmitted: `byte[]` may be necessary, or use streaming digest/signature if the protocol supports it.
 
-## 3. Dùng byte array khi cần toàn bộ payload dạng bytes
+## 3. Using Byte Arrays When You Need Full Payload Bytes
 
-ObjectMapper cung cấp writeValueAsBytes() để serialize một Java value thành byte array:
+`ObjectMapper` provides `writeValueAsBytes()` to serialize a Java value into a byte array:
 
 ~~~java
 ObjectMapper mapper = new ObjectMapper();
@@ -60,26 +60,26 @@ ObjectMapper mapper = new ObjectMapper();
 byte[] payload = mapper.writeValueAsBytes(order);
 ~~~
 
-Đọc lại:
+Reading it back:
 
 ~~~java
 Order restored = mapper.readValue(payload, Order.class);
 ~~~
 
-Với JSON mapper mặc định, bytes được tạo theo encoding UTF-8. Đây là lựa chọn tự nhiên khi API tiếp theo nhận byte[], ví dụ HTTP body publisher, message broker hoặc hàm tính hash.
+With the default JSON mapper, bytes are produced in UTF-8 encoding. This is a natural choice when the next API expects `byte[]`, such as an HTTP body publisher, message broker, or hash function.
 
-### 3.1. Khi byte[] phù hợp
+### 3.1. When `byte[]` Fits
 
-Dùng byte array khi:
+Use a byte array when:
 
-- Payload nhỏ hoặc vừa và cần có toàn bộ nội dung trước khi gửi.
-- Thư viện đích yêu cầu byte[].
-- Cần tính chữ ký hoặc hash trên toàn bộ payload đã serialize.
-- Cần lưu payload vào cache hoặc message envelope dưới dạng bytes.
-- Cần đọc lại nhiều lần từ một buffer đã có.
-- Cần đo chính xác số byte của payload trước khi gửi.
+- The payload is small or medium and the full content is needed before sending.
+- The target library requires `byte[]`.
+- You need to compute a signature or hash over the entire serialized payload.
+- You need to store the payload in a cache or message envelope as bytes.
+- You need to read multiple times from an existing buffer.
+- You need to measure the exact byte size of the payload before sending.
 
-Ví dụ:
+Example:
 
 ~~~java
 byte[] payload = mapper.writeValueAsBytes(event);
@@ -89,46 +89,46 @@ String digest = sha256Hex(payload);
 messageBroker.send("order-events", payload);
 ~~~
 
-Nếu chữ ký/hash phải khớp chính xác payload trên wire, hãy ký đúng byte sequence sẽ được gửi. Serialize lại object lần thứ hai có thể tạo bytes khác nếu thứ tự property, timestamp, format hoặc cấu hình generator thay đổi.
+If the signature/hash must match the exact bytes on the wire, sign the exact byte sequence that will be sent. Serializing the object a second time might produce different bytes if property order, timestamps, formatting, or generator settings change.
 
-### 3.2. Chi phí bộ nhớ của byte[]
+### 3.2. Memory Cost of `byte[]`
 
-writeValueAsBytes() phải tạo toàn bộ kết quả trước khi trả về. Với payload lớn, ứng dụng cần giữ byte array đó trong RAM cho đến khi hoàn tất việc gửi hoặc xử lý.
+`writeValueAsBytes()` must build the entire result before returning. For large payloads, the application must hold that byte array in RAM until sending or processing finishes.
 
-Trong quá trình tạo, thư viện có thể dùng buffer nội bộ rồi tạo kết quả cuối. Không nên giả định chỉ có đúng một bản sao payload trong bộ nhớ. Khi gọi thêm các API tạo String hoặc copy buffer, số vùng nhớ có thể tăng.
+During generation, the library may use internal buffers before creating the final result. Do not assume only a single copy of the payload exists in memory. Calling additional APIs that create `String`s or copy buffers can increase memory regions further.
 
-Nếu ứng dụng đang có sẵn byte[] đầu vào, readValue(byte[], Type.class) tránh phải tạo String trung gian:
+If the application already has a `byte[]` input, `readValue(byte[], Type.class)` avoids creating an intermediate `String`:
 
 ~~~java
 Order order = mapper.readValue(payloadBytes, Order.class);
 ~~~
 
-Không nên chuyển bytes thành String rồi mới đọc nếu thực sự không cần text:
+Do not convert bytes into a `String` before reading unless text is actually needed:
 
 ~~~java
 String json = new String(payloadBytes, StandardCharsets.UTF_8);
 Order order = mapper.readValue(json, Order.class);
 ~~~
 
-Việc chuyển bytes thành String tạo thêm đối tượng và phải chọn charset đúng.
+Converting bytes to `String` allocates extra objects and requires choosing the right charset.
 
-### 3.3. byte[] payload khác byte[] property trong DTO
+### 3.3. A `byte[]` Payload Differs from a `byte[]` Property Inside a DTO
 
-Hai tình huống sau không giống nhau:
+These two scenarios are not the same:
 
 ~~~java
 byte[] jsonDocument = mapper.writeValueAsBytes(order);
 ~~~
 
-Đây là toàn bộ tài liệu JSON đã serialize thành UTF-8 bytes.
+This is the entire JSON document serialized as UTF-8 bytes.
 
-Còn:
+Whereas:
 
 ~~~java
 public record Attachment(String name, byte[] content) {}
 ~~~
 
-Ở đây byte[] là một property bên trong object. Với JSON serializer mặc định của Jackson, byte[] property thường được biểu diễn dưới dạng Base64 string trong JSON:
+Here `byte[]` is a property inside the object. With Jackson's default JSON serializer, a `byte[]` property is typically represented as a Base64 string in JSON:
 
 ~~~json
 {
@@ -137,34 +137,34 @@ public record Attachment(String name, byte[] content) {}
 }
 ~~~
 
-Không nhầm byte[] của tài liệu JSON với byte[] của dữ liệu nhị phân bên trong DTO. Các binary dataformat như CBOR có thể biểu diễn byte string theo cách riêng.
+Do not confuse the `byte[]` of the JSON document with a `byte[]` of binary data inside a DTO. Binary dataformats such as CBOR may represent byte strings in their own way.
 
-## 4. Dùng String khi cần JSON text
+## 4. Using String When JSON Text Is Needed
 
-writeValueAsString() serialize object thành một Java String:
+`writeValueAsString()` serializes an object into a Java `String`:
 
 ~~~java
 String json = mapper.writeValueAsString(order);
 ~~~
 
-Đọc:
+Reading:
 
 ~~~java
 Order restored = mapper.readValue(json, Order.class);
 ~~~
 
-String hữu ích khi cần:
+`String` is useful when you need to:
 
-- Ghi JSON vào log có kiểm soát.
-- Hiển thị payload trong công cụ quản trị.
-- Gửi JSON qua API chỉ nhận text.
-- Ghép hoặc lưu nội dung trong hệ thống text-based.
-- Tạo fixture hoặc assertion trong test.
-- Dùng thư viện khác có API nhận String.
+- Log JSON in a controlled way.
+- Display payloads in admin tools.
+- Send JSON through an API that only accepts text.
+- Concatenate or store content in text-based systems.
+- Create fixtures or assertions in tests.
+- Use another library whose API accepts `String`.
 
-### 4.1. String không phải lựa chọn tốt chỉ vì JSON là văn bản
+### 4.1. `String` Is Not a Good Choice Just Because JSON Is Text
 
-String chứa toàn bộ JSON text trong bộ nhớ. Nếu sau đó cần gửi qua network dưới dạng UTF-8 bytes, ứng dụng còn phải mã hóa String thành bytes.
+A `String` holds the entire JSON text in memory. If it later needs to be sent over the network as UTF-8 bytes, the application must also encode the `String` into bytes.
 
 ~~~java
 String json = mapper.writeValueAsString(order);
@@ -172,50 +172,50 @@ String json = mapper.writeValueAsString(order);
 byte[] body = json.getBytes(StandardCharsets.UTF_8);
 ~~~
 
-Đoạn trên hợp lý nếu ứng dụng cần String ở giữa. Nếu chỉ cần HTTP body bytes, dùng writeValueAsBytes() hoặc ghi trực tiếp vào OutputStream sẽ tránh bước String trung gian.
+This snippet makes sense if the application needs the `String` in between. If you only need HTTP body bytes, using `writeValueAsBytes()` or writing directly to an `OutputStream` avoids the intermediate `String` step.
 
-Không dùng getBytes() mà không chỉ định charset. Charset mặc định của môi trường có thể khác nhau. Với JSON qua network, UTF-8 thường là lựa chọn chuẩn và được hỗ trợ rộng rãi.
+Do not call `getBytes()` without specifying a charset. The environment's default charset may vary. For JSON over the network, UTF-8 is the standard and widely supported choice.
 
-### 4.2. Không dùng String cho CBOR hoặc Smile
+### 4.2. Do Not Use `String` for CBOR or Smile
 
-CBOR và Smile là định dạng nhị phân. Không chuyển payload của chúng thành String UTF-8:
+CBOR and Smile are binary formats. Do not convert their payloads into a UTF-8 `String`:
 
 ~~~java
 byte[] cbor = cborMapper.writeValueAsBytes(order);
 ~~~
 
-Giữ bytes và truyền theo media type tương ứng. Nếu cần debug, hãy parse bytes về object hoặc JsonNode rồi tạo JSON text riêng để quan sát. Bản text debug không phải bytes gốc của payload nhị phân.
+Keep the bytes and transmit them with the appropriate media type. If you need to debug, parse the bytes back into an object or `JsonNode` and generate separate JSON text for inspection. The debug text is not the original bytes of the binary payload.
 
-### 4.3. String và dữ liệu nhạy cảm
+### 4.3. `String` and Sensitive Data
 
-JSON String dễ bị ghi log hoặc đưa vào exception message. Trước khi log, cần redact token, password, dữ liệu cá nhân và field nội bộ. Không ghi toàn bộ payload chỉ vì đã có sẵn String.
+JSON `String`s are easily logged or included in exception messages. Before logging, redact tokens, passwords, personal data, and internal fields. Do not log the entire payload just because a `String` is already on hand.
 
-Nếu chỉ cần chẩn đoán, log correlation ID, kích thước, loại message và một số field không nhạy cảm. Việc tạo String không làm dữ liệu an toàn hơn.
+If you only need diagnostics, log a correlation ID, size, message type, and a few non-sensitive fields. Creating a `String` does not make data safer.
 
-## 5. Dùng JsonNode tree khi cần thao tác cấu trúc
+## 5. Using a `JsonNode` Tree When Structural Manipulation Is Needed
 
-Tree Model biểu diễn JSON bằng các node:
+The Tree Model represents JSON with nodes:
 
-- ObjectNode: object có property.
-- ArrayNode: array có phần tử.
-- TextNode: string.
-- NumericNode: number.
-- BooleanNode: boolean.
-- NullNode: JSON null.
+- `ObjectNode`: object with properties.
+- `ArrayNode`: array with elements.
+- `TextNode`: string.
+- `NumericNode`: number.
+- `BooleanNode`: boolean.
+- `NullNode`: JSON null.
 
-Đọc JSON text thành tree:
+Reading JSON text into a tree:
 
 ~~~java
 JsonNode root = mapper.readTree(json);
 ~~~
 
-Chuyển Java object thành tree:
+Converting a Java object into a tree:
 
 ~~~java
 JsonNode root = mapper.valueToTree(order);
 ~~~
 
-Nếu biết root là object:
+If the root is known to be an object:
 
 ~~~java
 ObjectNode object = (ObjectNode) root;
@@ -223,26 +223,26 @@ object.put("source", "checkout");
 object.put("schemaVersion", 2);
 ~~~
 
-Ghi lại JSON:
+Writing JSON back:
 
 ~~~java
 String updatedJson = mapper.writeValueAsString(object);
 ~~~
 
-Tree phù hợp khi cấu trúc cần kiểm tra hoặc biến đổi trước khi bind hoặc gửi tiếp.
+A tree fits when the structure needs to be inspected or transformed before binding or forwarding.
 
-### 5.1. Các trường hợp nên dùng tree
+### 5.1. Cases Where a Tree Should Be Used
 
-- Thêm metadata vào payload động.
-- Kiểm tra field có tồn tại hay không.
-- Xử lý JSON có schema thay đổi theo message type.
-- Chọn subtype dựa trên discriminator trước khi bind.
-- Loại bỏ field không được chuyển tiếp.
-- Biến đổi cấu trúc từ API này sang API khác.
-- So sánh expected/actual JSON trong test.
-- Đọc một phần dữ liệu nhưng vẫn cần truy cập ngẫu nhiên nhiều field.
+- Adding metadata to a dynamic payload.
+- Checking whether a field exists.
+- Handling JSON whose schema varies by message type.
+- Selecting a subtype based on a discriminator before binding.
+- Stripping fields that must not be forwarded.
+- Transforming structure from one API format to another.
+- Comparing expected/actual JSON in tests.
+- Reading part of the data while still needing random access to many fields.
 
-Ví dụ thêm metadata:
+Example adding metadata:
 
 ~~~java
 ObjectNode payload = mapper.valueToTree(order);
@@ -252,33 +252,33 @@ payload.put("correlationId", correlationId);
 payload.remove("internalNote");
 ~~~
 
-### 5.2. Tree giữ toàn bộ cấu trúc trong bộ nhớ
+### 5.2. A Tree Holds the Entire Structure in Memory
 
-readTree() tạo node cho tài liệu. Với JSON rất lớn, toàn bộ cây và các node con sẽ cùng tồn tại trong RAM.
+`readTree()` creates nodes for the document. With very large JSON, the whole tree and its child nodes reside in RAM simultaneously.
 
-Tree có thể dùng nhiều bộ nhớ hơn kích thước JSON text vì mỗi node là object Java có metadata và tham chiếu. Một tài liệu JSON vài chục MB có thể tạo tree lớn hơn đáng kể. Mức tăng cụ thể phụ thuộc số property, số node, string length và JVM.
+A tree can use more memory than the JSON text size because each node is a Java object with metadata and references. A JSON document of tens of MB can produce a substantially larger tree. The exact increase depends on property count, node count, string lengths, and the JVM.
 
-Nếu chỉ cần đọc một field rồi bỏ qua phần còn lại, tree thường là quá nhiều. Dùng parser streaming và skipChildren() cho nhánh không cần xử lý.
+If you only need to read one field and ignore the rest, a tree is usually overkill. Use a streaming parser and `skipChildren()` for branches that do not need processing.
 
-### 5.3. Tree không giữ nguyên văn bản nguồn
+### 5.3. Trees Do Not Preserve Source Text Formatting
 
-Sau khi parse JSON thành JsonNode, các chi tiết như whitespace, indentation, cách escape tương đương hoặc thứ tự định dạng ban đầu không phải là mục tiêu bảo toàn của Tree Model. Khi serialize lại, Jackson tạo JSON mới theo cấu hình mapper.
+Once JSON is parsed into a `JsonNode`, details such as whitespace, indentation, equivalent escaping, or original formatting order are not preserved by the Tree Model. When serialized again, Jackson generates fresh JSON according to the mapper configuration.
 
-Nếu cần ký số trên đúng bytes gốc, lưu bytes gốc riêng. Không parse thành tree rồi ghi lại và kỳ vọng chữ ký vẫn hợp lệ.
+If you need to sign the exact original bytes, store the original bytes separately. Do not parse into a tree, serialize it back, and expect the signature to remain valid.
 
-### 5.4. Tree và convertValue()
+### 5.4. Tree and `convertValue()`
 
-Nếu chỉ cần chuyển object này thành một DTO Java khác, dùng convertValue() hoặc treeToValue() theo mục đích. Không tạo tree rồi chuyển ngay sang kiểu khác nếu không cần thao tác trên tree:
+If you only need to convert one Java object to another DTO, use `convertValue()` or `treeToValue()` as appropriate. Do not build a tree only to immediately convert it into another type if no tree manipulation is needed:
 
 ~~~java
 OrderView view = mapper.convertValue(order, OrderView.class);
 ~~~
 
-Dùng valueToTree() khi đích thực sự là JsonNode. Dùng readTree() khi nguồn là JSON text/bytes/stream. Dùng treeToValue() khi nguồn đã là JsonNode và cần Java type.
+Use `valueToTree()` when the destination truly is a `JsonNode`. Use `readTree()` when the source is JSON text/bytes/stream. Use `treeToValue()` when the source is already a `JsonNode` and you need a Java type.
 
-## 6. Dùng InputStream và OutputStream cho I/O tuần tự
+## 6. Using InputStream and OutputStream for Sequential I/O
 
-ObjectMapper có thể đọc trực tiếp từ InputStream:
+`ObjectMapper` can read directly from an `InputStream`:
 
 ~~~java
 try (InputStream input = Files.newInputStream(path)) {
@@ -286,7 +286,7 @@ try (InputStream input = Files.newInputStream(path)) {
 }
 ~~~
 
-Và ghi trực tiếp vào OutputStream:
+And write directly to an `OutputStream`:
 
 ~~~java
 try (OutputStream output = Files.newOutputStream(path)) {
@@ -294,11 +294,11 @@ try (OutputStream output = Files.newOutputStream(path)) {
 }
 ~~~
 
-Cách này tránh tạo một byte[] hoặc String trung gian do ứng dụng quản lý. Nó phù hợp với file, HTTP body, message broker và các nguồn dữ liệu I/O khác.
+This avoids creating an intermediate `byte[]` or `String` managed by the application. It suits files, HTTP bodies, message brokers, and other I/O data sources.
 
-### 6.1. I/O stream vẫn có thể tạo object graph đầy đủ
+### 6.1. An I/O Stream Can Still Build a Full Object Graph
 
-Đây là điểm dễ nhầm:
+This is a common point of confusion:
 
 ~~~java
 List<Order> orders = mapper.readValue(
@@ -307,29 +307,29 @@ List<Order> orders = mapper.readValue(
 );
 ~~~
 
-Input được đọc từ stream, nhưng kết quả là một List chứa tất cả Order. Nếu file có hàng triệu order, toàn bộ list vẫn nằm trong RAM.
+Input is read from a stream, yet the result is a `List` containing every `Order`. If the file has millions of orders, the entire list still sits in RAM.
 
-Tương tự:
+Similarly:
 
 ~~~java
 JsonNode tree = mapper.readTree(input);
 ~~~
 
-Parser đọc từ stream nhưng kết quả là toàn bộ tree.
+The parser reads from a stream, yet the result is the entire tree.
 
-Stream ở đây chỉ thay đổi cách bytes đi vào/ra. Muốn xử lý theo từng phần tử, cần token streaming hoặc API sequence phù hợp.
+Here, the stream only changes how bytes enter or exit. To process element by element, you need token streaming or an appropriate sequence API.
 
-### 6.2. Khi InputStream/OutputStream phù hợp
+### 6.2. When InputStream/OutputStream Fits
 
-- Đọc file lớn.
-- Ghi response trực tiếp vào HTTP output.
-- Đọc message từ broker.
-- Ghi payload vào file hoặc object storage.
-- Kết nối với compression stream.
-- Không cần giữ JSON text/bytes hoàn chỉnh trong một biến.
-- Muốn pipeline dữ liệu qua nhiều thành phần.
+- Reading large files.
+- Writing responses directly to HTTP output.
+- Reading messages from a broker.
+- Writing payloads to files or object storage.
+- Connecting to compression streams.
+- No need to hold the complete JSON text/bytes in a single variable.
+- Wanting to pipeline data through multiple components.
 
-Ví dụ đọc file nén:
+Example reading a compressed file:
 
 ~~~java
 try (InputStream file = Files.newInputStream(path);
@@ -340,13 +340,13 @@ try (InputStream file = Files.newInputStream(path);
 }
 ~~~
 
-Ở đây Jackson đọc từ stream đã giải nén. Cần giới hạn cả kích thước file nén lẫn kích thước sau giải nén để tránh decompression bomb.
+Here Jackson reads from the decompressed stream. You must limit both the compressed file size and the decompressed size to prevent decompression bombs.
 
-## 7. Token streaming với JsonParser
+## 7. Token Streaming with JsonParser
 
-Nếu cần xử lý dữ liệu lớn mà không tạo toàn bộ collection hoặc tree, dùng JsonParser trực tiếp.
+If you need to process large data without building a full collection or tree, use `JsonParser` directly.
 
-Ví dụ đọc một JSON array chứa nhiều record:
+Example reading a JSON array containing many records:
 
 ~~~json
 [
@@ -356,7 +356,7 @@ Ví dụ đọc một JSON array chứa nhiều record:
 ]
 ~~~
 
-Có thể đọc từng object:
+You can read each object one by one:
 
 ~~~java
 try (JsonParser parser = mapper.getFactory().createParser(input)) {
@@ -376,27 +376,27 @@ try (JsonParser parser = mapper.getFactory().createParser(input)) {
 }
 ~~~
 
-Parser đọc đến đầu mỗi phần tử. readValue(parser, OrderRecord.class) bind một object hiện tại; sau khi xử lý, vòng lặp chuyển sang phần tử tiếp theo.
+The parser advances to the start of each element. `readValue(parser, OrderRecord.class)` binds the current object; after processing, the loop moves to the next element.
 
-Bộ nhớ có thể được giới hạn gần với parser buffers và một OrderRecord đang xử lý, cộng với dữ liệu mà process() giữ lại. Nếu process() thêm mọi record vào một List, lợi ích streaming sẽ mất.
+Memory can be bounded roughly to parser buffers and the single `OrderRecord` currently being processed, plus any data `process()` retains. If `process()` adds every record to a `List`, the streaming benefit is lost.
 
-### 7.1. Bỏ qua nhánh không cần đọc
+### 7.1. Skipping Unneeded Branches
 
-JsonParser có skipChildren() để bỏ qua toàn bộ object/array hiện tại:
+`JsonParser` has `skipChildren()` to skip an entire current object/array:
 
 ~~~java
 if (parser.currentToken() == JsonToken.START_OBJECT) {
-    // Xử lý object
+    // Process object
 } else if (parser.currentToken() == JsonToken.START_ARRAY) {
     parser.skipChildren();
 }
 ~~~
 
-Điều này hữu ích khi payload có nhiều field nhưng ứng dụng chỉ cần một số nhánh.
+This is useful when a payload has many fields but the application only needs certain branches.
 
-### 7.2. Đọc token có kiểm tra shape
+### 7.2. Reading Tokens with Shape Checks
 
-Không nên gọi getText(), getIntValue() hoặc readValue() mà không xác nhận token nếu schema yêu cầu kiểu cụ thể.
+Do not call `getText()`, `getIntValue()`, or `readValue()` without verifying the token if the schema requires a specific type.
 
 ~~~java
 if (parser.currentToken() != JsonToken.VALUE_NUMBER_INT) {
@@ -406,17 +406,17 @@ if (parser.currentToken() != JsonToken.VALUE_NUMBER_INT) {
 int quantity = parser.getIntValue();
 ~~~
 
-Nếu input có thể vượt int, dùng getLongValue() hoặc getBigIntegerValue() rồi kiểm tra range theo hợp đồng.
+If input can exceed `int`, use `getLongValue()` or `getBigIntegerValue()` and check ranges against the contract.
 
-### 7.3. Streaming không tự giải quyết validation
+### 7.3. Streaming Does Not Automatically Solve Validation
 
-Khi xử lý từng record, vẫn cần kiểm tra required field, kiểu dữ liệu, range và precision, quan hệ giữa field, duplicate identifier, unknown field theo policy và quy tắc nghiệp vụ.
+When processing record by record, you still need to check required fields, data types, ranges and precision, cross-field relationships, duplicate identifiers, unknown fields per policy, and business rules.
 
-Streaming thay đổi cách quản lý dữ liệu, không loại bỏ yêu cầu validation.
+Streaming changes how data is managed; it does not eliminate validation requirements.
 
-## 8. Ghi token với JsonGenerator
+## 8. Writing Tokens with JsonGenerator
 
-JsonGenerator cho phép ghi JSON tuần tự vào OutputStream:
+`JsonGenerator` allows writing JSON sequentially to an `OutputStream`:
 
 ~~~java
 try (JsonGenerator generator =
@@ -435,13 +435,13 @@ try (JsonGenerator generator =
 }
 ~~~
 
-Generator ghi token ngay khi ứng dụng gọi writeStartObject(), writeStringField() hoặc writeEndObject(). Không cần tạo toàn bộ JsonNode tree hay String JSON.
+The generator writes tokens as soon as the application calls `writeStartObject()`, `writeStringField()`, or `writeEndObject()`. There is no need to build a full `JsonNode` tree or JSON `String`.
 
-Ví dụ trên tự ghi các field để minh họa token API. Nếu object có cấu trúc phức tạp, có thể dùng databind writer hoặc SequenceWriter để serialize từng phần tử vào generator/stream theo API phù hợp.
+The example above writes fields manually to illustrate the token API. If objects have complex structures, you can use a databind writer or `SequenceWriter` to serialize each element into a generator/stream with the appropriate API.
 
-### 8.1. SequenceWriter cho nhiều giá trị
+### 8.1. `SequenceWriter` for Multiple Values
 
-Jackson ObjectWriter có thể tạo SequenceWriter để ghi một sequence các giá trị:
+Jackson `ObjectWriter` can create a `SequenceWriter` to write a sequence of values:
 
 ~~~java
 ObjectWriter writer = mapper.writerFor(OrderRecord.class);
@@ -455,38 +455,38 @@ try (SequenceWriter sequence =
 }
 ~~~
 
-Cách này hữu ích khi muốn Jackson databind từng object nhưng không tạo List/array JSON trong bộ nhớ. SequenceWriter ghi các phần tử vào một JSON array.
+This is useful when you want Jackson to databind each object without building an in-memory `List`/JSON array. `SequenceWriter` writes elements inside a JSON array.
 
-Nếu giao thức yêu cầu newline-delimited JSON (NDJSON) hoặc nhiều root value thay vì một JSON array, phải chọn cách ghi sequence tương ứng và thống nhất với consumer. Không thay đổi framing mà không cập nhật hợp đồng.
+If the protocol requires newline-delimited JSON (NDJSON) or multiple root values rather than a JSON array, choose the corresponding sequence-writing method and agree on it with the consumer. Do not change framing without updating the contract.
 
-### 8.2. Generator cho định dạng khác
+### 8.2. Generators for Other Formats
 
-JsonGenerator API là mô hình chung. Nếu mapper dùng CBORFactory hoặc SmileFactory, generator tạo bytes theo format tương ứng. Code token có thể tái sử dụng, nhưng bytes đầu ra không còn là JSON text.
+The `JsonGenerator` API is a common model. If the mapper uses `CBORFactory` or `SmileFactory`, the generator emits bytes in the corresponding format. Token-level code can be reused, though the output bytes are no longer JSON text.
 
-Luôn dùng factory tương ứng với định dạng payload.
+Always use the factory matching the payload format.
 
-## 9. So sánh memory và allocation
+## 9. Comparing Memory and Allocation
 
-Bảng dưới đây mô tả xu hướng, không phải con số cố định:
+The table below describes trends, not fixed numbers:
 
-| Cách | Dữ liệu cần giữ | Chi phí bộ nhớ thường gặp |
+| Approach | Data That Must Be Held | Typical Memory Cost |
 |---|---|---|
-| writeValueAsBytes() | Toàn bộ output bytes | Ít nhất một buffer hoàn chỉnh, có thể có buffer/copy trung gian |
-| writeValueAsString() | Toàn bộ JSON text | Toàn bộ String và buffer tạo output |
-| readTree() | Toàn bộ JsonNode tree | Node object và giá trị của toàn tài liệu |
-| readValue(InputStream, DTO) | Toàn bộ DTO đích | Toàn bộ object graph được deserialize |
-| JsonParser xử lý từng record | Parser buffer và record hiện tại | Có thể gần với bộ nhớ giới hạn theo record |
-| JsonGenerator ghi từng record | Generator buffer và record hiện tại | Có thể tránh buffer toàn bộ output |
+| `writeValueAsBytes()` | Entire output bytes | At least one complete buffer, possibly intermediate buffers/copies |
+| `writeValueAsString()` | Entire JSON text | Full `String` and output-building buffers |
+| `readTree()` | Entire `JsonNode` tree | Node objects and values for the whole document |
+| `readValue(InputStream, DTO)` | Entire target DTO | Entire deserialized object graph |
+| `JsonParser` per record | Parser buffer and current record | Can remain close to memory bounded per record |
+| `JsonGenerator` per record | Generator buffer and current record | Can avoid buffering the entire output |
 
-### 9.1. Kích thước payload không bằng heap usage
+### 9.1. Payload Size Does Not Equal Heap Usage
 
-Một JSON text 10 MB không đồng nghĩa ứng dụng chỉ cần 10 MB heap. Khi parse, có thể có parser buffer, String và object cho từng property, collection backing arrays, DTO và nested object, Tree node, buffer của HTTP client hoặc compression, cùng các bản sao byte[] hoặc String trung gian.
+A 10 MB JSON text does not mean the application only needs 10 MB of heap. During parsing, there may be parser buffers, `String`s and objects for each property, collection backing arrays, DTOs and nested objects, tree nodes, HTTP client or compression buffers, plus intermediate `byte[]` or `String` copies.
 
-Tương tự, String trong Java không nên được ước lượng bằng một công thức cố định số byte trên mỗi ký tự cho mọi JVM; representation nội bộ phụ thuộc implementation và nội dung. Điều quan trọng là tránh tạo nhiều bản sao không cần thiết.
+Likewise, `String` in Java should not be estimated using a fixed bytes-per-character formula across all JVMs; internal representation depends on implementation and content. What matters is avoiding unnecessary multiple copies.
 
-### 9.2. Tránh buffer lặp lại
+### 9.2. Avoid Repeated Buffering
 
-Một pipeline không hiệu quả:
+An inefficient pipeline:
 
 ~~~java
 String json = mapper.writeValueAsString(order);
@@ -495,61 +495,61 @@ String copy = new String(bytes, StandardCharsets.UTF_8);
 send(copy.getBytes(StandardCharsets.UTF_8));
 ~~~
 
-Pipeline này tạo nhiều representation liên tiếp. Nếu đích cần bytes:
+This pipeline creates multiple successive representations. If the destination needs bytes:
 
 ~~~java
 byte[] bytes = mapper.writeValueAsBytes(order);
 send(bytes);
 ~~~
 
-Nếu đích là stream:
+If the destination is a stream:
 
 ~~~java
 mapper.writeValue(outputStream, order);
 ~~~
 
-Nếu cần biến đổi field, dùng tree có chủ đích rồi ghi ra đích phù hợp.
+If you need to transform fields, use a tree intentionally and then write it to the appropriate target.
 
-## 10. Charset và encoding: byte[] khác String ở đâu?
+## 10. Charset and Encoding: How `byte[]` Differs from `String`
 
-JSON qua network thường được trao đổi bằng UTF-8. Khi dùng byte API:
+JSON over the network is usually exchanged in UTF-8. When using the byte API:
 
 ~~~java
 byte[] bytes = mapper.writeValueAsBytes(value);
 ~~~
 
-Jackson ghi JSON bytes theo UTF-8.
+Jackson writes JSON bytes in UTF-8.
 
-Khi dùng String API:
+When using the `String` API:
 
 ~~~java
 String json = mapper.writeValueAsString(value);
 ~~~
 
-Kết quả là Java String, chưa phải byte sequence của transport. Khi gửi qua network, phải chọn charset rõ ràng:
+The result is a Java `String`, not yet a transport byte sequence. When sending over the network, specify the charset explicitly:
 
 ~~~java
 byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
 ~~~
 
-Đầu vào cũng tương tự:
+Inputs work similarly:
 
-- readValue(String, Type) nhận ký tự đã được giải mã.
-- readValue(byte[], Type) nhận bytes và parser xử lý encoding theo khả năng format.
-- readValue(InputStream, Type) đọc bytes từ stream.
-- readValue(Reader, Type) nhận ký tự từ Reader.
+- `readValue(String, Type)` accepts already-decoded characters.
+- `readValue(byte[], Type)` accepts bytes, and the parser handles encoding according to format capabilities.
+- `readValue(InputStream, Type)` reads bytes from a stream.
+- `readValue(Reader, Type)` accepts characters from a `Reader`.
 
-Không dùng charset mặc định của máy. Với JSON interchange, UTF-8 là lựa chọn nên thống nhất trừ khi giao thức có quy định khác.
+Do not rely on the machine's default charset. For JSON interchange, UTF-8 should be used consistently unless the protocol specifies otherwise.
 
-Với CBOR và Smile, bytes là encoding nhị phân chứ không phải văn bản UTF-8. Không gọi new String(binaryBytes, UTF_8) để chuyển đổi.
+For CBOR and Smile, bytes are binary encoding rather than UTF-8 text. Do not call `new String(binaryBytes, UTF_8)` to convert them.
 
-## 11. Buffering, compression và backpressure
+## 11. Buffering, Compression, and Backpressure
 
-Streaming không có nghĩa mọi tầng đều không buffer. Jackson có buffer nội bộ; BufferedInputStream/BufferedOutputStream, HTTP client, TLS, compression và broker cũng có thể buffer.
+Streaming does not mean every layer is unbuffered. Jackson has internal buffers; `BufferedInputStream`/`BufferedOutputStream`, HTTP clients, TLS, compression, and brokers may also buffer.
 
 ### 11.1. Buffering
 
-Có thể bọc stream:
+Streams can be wrapped:
 
 ~~~java
 try (InputStream input = new BufferedInputStream(
@@ -567,11 +567,11 @@ try (OutputStream output = new BufferedOutputStream(
 }
 ~~~
 
-Buffering có thể giảm số lần gọi I/O nhỏ. Nhưng thêm nhiều lớp buffer không tự động nhanh hơn; đo trên nguồn/đích thật và tránh giữ buffer quá lớn cho nhiều request đồng thời.
+Buffering can reduce small I/O calls. However, adding multiple buffering layers is not automatically faster; measure against real sources/sinks and avoid holding overly large buffers across many concurrent requests.
 
 ### 11.2. Compression
 
-Có thể đặt compression stream bên ngoài Jackson:
+Compression streams can wrap Jackson externally:
 
 ~~~java
 try (OutputStream file = Files.newOutputStream(path);
@@ -581,21 +581,21 @@ try (OutputStream file = Files.newOutputStream(path);
 }
 ~~~
 
-Thứ tự xử lý là object → Jackson JSON bytes → gzip bytes → file. Khi đọc, thứ tự ngược lại: file → GZIPInputStream → Jackson parser.
+The processing order is object → Jackson JSON bytes → gzip bytes → file. When reading, the order reverses: file → `GZIPInputStream` → Jackson parser.
 
-Compression có thể giảm network/storage nhưng tốn CPU và có thể làm tăng latency. Với payload đã nén hoặc binary, mức tiết kiệm có thể nhỏ. Cần giới hạn kích thước sau giải nén và xử lý decompression bomb.
+Compression can reduce network/storage usage but consumes CPU and may increase latency. For already-compressed or binary payloads, savings may be small. Limit decompressed size and handle decompression bombs.
 
 ### 11.3. Backpressure
 
-Khi ghi trực tiếp vào network stream, tốc độ ghi phụ thuộc tốc độ nhận của bên kia. Stream có thể block hoặc báo lỗi nếu client ngắt kết nối.
+When writing directly to a network stream, write speed depends on the receiver's read speed. The stream may block or error if the client disconnects.
 
-Không tạo toàn bộ payload lớn chỉ để chờ network sẵn sàng nếu có thể serialize trực tiếp theo stream. Tuy nhiên, framework có thể có cơ chế buffering riêng; kiểm tra behavior của HTTP server/client đang dùng.
+Do not materialize a huge payload just to wait for the network to be ready if you can serialize directly over a stream. However, frameworks may have their own buffering behavior; check the behavior of the HTTP server/client in use.
 
-## 12. Quyền sở hữu và đóng stream
+## 12. Stream Ownership and Closing
 
-Khi làm việc với InputStream/OutputStream, phải xác định ai chịu trách nhiệm đóng tài nguyên.
+When working with `InputStream`/`OutputStream`, clarify who is responsible for closing the resource.
 
-Nếu ứng dụng mở file, thường nên dùng try-with-resources:
+If the application opens a file, try-with-resources is normally appropriate:
 
 ~~~java
 try (InputStream input = Files.newInputStream(path)) {
@@ -603,9 +603,9 @@ try (InputStream input = Files.newInputStream(path)) {
 }
 ~~~
 
-Với stream do framework hoặc caller quản lý, không nên đóng nó tùy tiện. Jackson parser/generator có các feature điều khiển việc tự đóng source/target khi parser/generator được đóng. Các feature thường gặp là AUTO_CLOSE_SOURCE và AUTO_CLOSE_TARGET; API cấu hình cụ thể có thể khác theo phiên bản Jackson.
+For streams managed by a framework or caller, do not close them arbitrarily. Jackson parsers/generators have features controlling whether the underlying source/target is automatically closed when the parser/generator closes. Common features are `AUTO_CLOSE_SOURCE` and `AUTO_CLOSE_TARGET`; exact configuration APIs can vary across Jackson versions.
 
-Ví dụ cấu hình factory để không tự đóng target do caller sở hữu:
+Example configuring a factory not to auto-close a caller-owned target:
 
 ~~~java
 JsonFactory factory = JsonFactory.builder()
@@ -615,51 +615,51 @@ JsonFactory factory = JsonFactory.builder()
 ObjectMapper mapper = new ObjectMapper(factory);
 ~~~
 
-Tương tự có thể cấu hình source auto-close theo StreamReadFeature nếu phiên bản đang dùng hỗ trợ API đó.
+Similarly, source auto-close can be configured via `StreamReadFeature` if the version in use supports that API.
 
-Hãy xác nhận lifecycle thực tế trong phiên bản Jackson và framework. Không giả định readValue() hoặc writeValue() luôn để stream mở hay luôn đóng stream trong mọi cấu hình. Với stream HTTP do server quản lý, quyền sở hữu thường thuộc framework.
+Confirm the actual lifecycle in your Jackson version and framework. Do not assume `readValue()` or `writeValue()` always leaves a stream open or always closes it under every configuration. With server-managed HTTP streams, ownership normally belongs to the framework.
 
-### 12.1. Flush và close
+### 12.1. Flush and Close
 
-Flush đẩy dữ liệu đang nằm trong buffer xuống tầng dưới; close thường hoàn tất generator/parser và giải phóng tài nguyên.
+Flush pushes buffered data to the underlying layer; close normally finishes the generator/parser and releases resources.
 
-Nếu ghi một tài liệu JSON hoàn chỉnh, cần bảo đảm generator được hoàn tất trước khi gửi response thành công. Nếu đóng stream quá sớm, payload có thể bị cắt cụt.
+When writing a complete JSON document, ensure the generator is finished before reporting a successful response. Closing a stream prematurely can truncate the payload.
 
-Không gọi flush cho từng field nếu không cần; flush quá thường xuyên có thể giảm throughput. Với streaming response có yêu cầu độ trễ, chọn điểm flush theo giao thức và đo thực tế.
+Do not call `flush()` for every field unnecessarily; flushing too frequently can hurt throughput. For streaming responses with latency requirements, choose flush points based on the protocol and measure in practice.
 
-## 13. Xử lý lỗi khi đang streaming
+## 13. Handling Errors While Streaming
 
-Với byte[] hoặc String, ứng dụng thường có toàn bộ payload sau khi serialize thành công. Với OutputStream, bytes có thể đã được ghi một phần trước khi serializer gặp lỗi hoặc client ngắt kết nối.
+With `byte[]` or `String`, the application typically has the entire payload once serialization succeeds. With an `OutputStream`, bytes may have already been partially written before the serializer fails or the client disconnects.
 
-Điều này ảnh hưởng đến tính nguyên tử:
+This affects atomicity:
 
-- Ghi file trực tiếp: file đích có thể chứa payload dở dang.
-- Ghi HTTP response: sau khi headers/body đã gửi, khó đổi status code thành lỗi khác.
-- Ghi message broker: cần bảo đảm producer không publish message thiếu hoặc chưa commit.
-- Ghi object storage: dùng upload/session semantics phù hợp.
+- Writing directly to a file: the target file may contain an incomplete payload.
+- Writing an HTTP response: once headers/body have been sent, it is hard to switch the status code to another error.
+- Writing to a message broker: ensure producers do not publish incomplete or uncommitted messages.
+- Writing to object storage: use appropriate upload/session semantics.
 
-### 13.1. Ghi file theo kiểu atomic
+### 13.1. Atomic File Writes
 
-Nếu cần file chỉ xuất hiện khi serialize hoàn tất:
+If a file must only appear once serialization finishes:
 
-1. Ghi vào file tạm cùng filesystem.
-2. Đóng generator và stream thành công.
-3. Di chuyển file tạm sang tên đích bằng thao tác atomic nếu filesystem hỗ trợ.
-4. Xóa file tạm nếu có lỗi.
+1. Write to a temporary file on the same filesystem.
+2. Close the generator and stream cleanly.
+3. Move the temporary file to the target name using an atomic operation if the filesystem supports it.
+4. Delete the temporary file on error.
 
-Không ghi đè file tốt bằng payload dở dang nếu quy trình yêu cầu tính toàn vẹn.
+Do not overwrite a valid file with a partial payload when integrity is required.
 
-### 13.2. HTTP response và lỗi giữa chừng
+### 13.2. HTTP Responses and Mid-Stream Errors
 
-Khi server đã gửi một phần body, không thể luôn trả về JSON error body thay thế. Hãy validate dữ liệu trước khi bắt đầu response nếu có thể, hoặc dùng cơ chế streaming protocol có quy tắc kết thúc/lỗi rõ ràng.
+Once a server has sent part of the body, it cannot always return a replacement JSON error body. Validate data before starting the response if possible, or use a streaming protocol mechanism with clear completion/error rules.
 
-Nếu payload được tạo từ database cursor, xác định cách xử lý khi query fail giữa chừng. Client cần biết response đã hoàn chỉnh hay bị ngắt.
+If the payload is generated from a database cursor, decide how to handle a mid-query failure. Clients need to know whether a response is complete or truncated.
 
-## 14. ObjectMapper, ObjectReader và ObjectWriter
+## 14. ObjectMapper, ObjectReader, and ObjectWriter
 
-ObjectMapper nên được cấu hình xong trước khi sử dụng và tái sử dụng. Không tạo mapper mới cho từng record hoặc từng request nếu không có lý do.
+`ObjectMapper` should be fully configured before use and reused. Do not create a new mapper for every record or request without reason.
 
-ObjectReader và ObjectWriter là các đối tượng cấu hình theo operation, phù hợp để tái sử dụng:
+`ObjectReader` and `ObjectWriter` are per-operation configuration objects suitable for reuse:
 
 ~~~java
 ObjectReader orderReader = mapper.readerFor(Order.class);
@@ -669,33 +669,33 @@ Order order = orderReader.readValue(input);
 orderWriter.writeValue(output, order);
 ~~~
 
-Chúng giúp cố định target type, view, root type hoặc một số tùy chọn mà không cần thay đổi mapper dùng chung.
+They fix target type, view, root type, or specific options without mutating the shared mapper.
 
-Nếu cần hai policy khác nhau, ví dụ strict coercion cho API công khai và compatible coercion cho dữ liệu legacy, hãy tạo mapper/reader configuration riêng trước khi xử lý. Không sửa cấu hình mapper dùng chung theo từng request vì ObjectMapper được thiết kế để tái sử dụng sau khi cấu hình hoàn tất.
+If two different policies are required—such as strict coercion for public APIs and compatible coercion for legacy data—create separate mapper/reader configurations before processing. Do not mutate a shared mapper's configuration per request because `ObjectMapper` is designed to be reused after configuration is finalized.
 
-## 15. Dùng byte[], String, tree hoặc stream với HTTP
+## 15. Using byte[], String, Tree, or Stream with HTTP
 
-Lựa chọn phụ thuộc framework và kích thước payload.
+The choice depends on the framework and payload size.
 
-| Tình huống | Lựa chọn thường phù hợp |
+| Scenario | Typically Appropriate Choice |
 |---|---|
-| Response nhỏ, framework serialize DTO tự động | Trả DTO để message converter xử lý |
-| Cần byte[] cho API ký/hash hoặc client | writeValueAsBytes() |
-| Cần trả JSON text đã tạo sẵn | String, kèm Content-Type/charset rõ |
-| Response lớn | Ghi qua OutputStream/streaming response |
-| Cần sửa payload trước khi trả | JsonNode rồi serialize |
-| Request JSON lớn nhưng xử lý từng record | InputStream + JsonParser |
-| Request nhỏ cần DTO đầy đủ | readValue(InputStream, DTO.class) |
+| Small response, framework auto-serializes DTO | Return the DTO for the message converter to handle |
+| Need `byte[]` for signing/hashing APIs or clients | `writeValueAsBytes()` |
+| Need to return pre-built JSON text | `String`, with explicit `Content-Type`/charset |
+| Large response | Write through `OutputStream`/streaming response |
+| Need to edit payload before returning | `JsonNode` then serialize |
+| Large JSON request processed per record | `InputStream` + `JsonParser` |
+| Small request needing full DTO | `readValue(InputStream, DTO.class)` |
 
-Đừng tự serialize thành String rồi trả String từ controller nếu framework có thể serialize DTO trực tiếp. Việc đó có thể khiến JSON text bị quote lần nữa như một JSON string hoặc làm mất content negotiation, tùy kiểu return và converter được chọn.
+Do not manually serialize to a `String` and return `String` from a controller if the framework can serialize the DTO directly. Doing so may cause the JSON text to be quoted a second time as a JSON string or break content negotiation, depending on the return type and chosen converter.
 
-Nếu controller trả byte[], phải đặt Content-Type đúng. Nếu trả String, phải xác định framework có gửi nguyên text hay serialize String thành JSON string; hành vi phụ thuộc converter được chọn.
+If a controller returns `byte[]`, set the right `Content-Type`. If returning `String`, verify whether the framework sends raw text or serializes the `String` into a JSON string; behavior depends on the selected converter.
 
-## 16. Dùng các lựa chọn với file và message broker
+## 16. Using These Options with Files and Message Brokers
 
-### 16.1. File cấu hình nhỏ
+### 16.1. Small Configuration Files
 
-Có thể đọc trực tiếp thành DTO:
+Can be read directly into a DTO:
 
 ~~~java
 try (InputStream input = Files.newInputStream(configPath)) {
@@ -703,71 +703,71 @@ try (InputStream input = Files.newInputStream(configPath)) {
 }
 ~~~
 
-Nếu cần giữ comment và format gốc của file, Jackson Tree Model không bảo toàn những chi tiết đó. Chọn parser/editor hỗ trợ round-trip syntax nếu cần chỉnh sửa file của người dùng.
+If you need to preserve comments and original file formatting, Jackson Tree Model does not preserve those details. Choose a parser/editor supporting round-trip syntax if editing user files.
 
-### 16.2. File JSON lớn gồm nhiều record
+### 16.2. Large JSON Files with Many Records
 
-Dùng parser streaming và xử lý từng phần tử. Tránh deserialize thành List toàn bộ nếu số lượng record lớn.
+Use a streaming parser and process element by element. Avoid deserializing into a full `List` when the record count is large.
 
-Nếu mỗi record cần được ghi vào database, có thể xử lý theo batch nhỏ để cân bằng transaction, throughput và bộ nhớ.
+If each record must be written to a database, process in small batches to balance transactions, throughput, and memory.
 
-### 16.3. Message broker
+### 16.3. Message Brokers
 
-Broker thường nhận byte[]. Với message nhỏ, writeValueAsBytes() đơn giản. Với payload lớn, cân nhắc giới hạn message size, streaming API của client hoặc lưu payload ở object storage rồi gửi reference.
+Brokers typically accept `byte[]`. For small messages, `writeValueAsBytes()` is simple. For large payloads, consider message size limits, client streaming APIs, or storing payloads in object storage and sending a reference.
 
-Không phải mọi broker API đều hỗ trợ streaming message body. Nếu API bắt buộc byte[], Jackson streaming có thể giảm buffer nội bộ nhưng cuối cùng vẫn phải có byte[] theo yêu cầu của broker.
+Not every broker API supports streaming message bodies. If the API mandates `byte[]`, Jackson streaming can reduce internal buffers, though ultimately a `byte[]` will still be required by the broker.
 
-### 16.4. HTTP client
+### 16.4. HTTP Clients
 
-Nếu client API hỗ trợ InputStream/Publisher, có thể nối generator với stream để tránh materialize toàn bộ body. Nếu client yêu cầu byte[], phải tạo payload hoàn chỉnh hoặc dùng một cơ chế publisher có thể phát bytes theo từng phần.
+If the client API supports `InputStream`/`Publisher`, you can connect a generator to a stream to avoid materializing the whole body. If the client requires `byte[]`, build the complete payload or use a publisher mechanism that emits bytes in chunks.
 
-Kiểm tra retry semantics: stream một lần có thể không đọc lại được. Nếu request cần retry, có thể cần buffer, lưu file tạm hoặc tạo lại payload từ nguồn có thể replay.
+Check retry semantics: a single-use stream cannot be re-read. If requests require retries, you may need buffering, temporary files, or regenerating the payload from a replayable source.
 
-## 17. Chọn cách đọc theo mục tiêu
+## 17. Choosing How to Read by Goal
 
-| Mục tiêu | Cách đọc | Ghi chú |
+| Goal | Read Approach | Notes |
 |---|---|---|
-| Đọc JSON text nhỏ | readValue(String, Type) | Có sẵn text |
-| Đọc payload bytes | readValue(byte[], Type) | Không cần decode String |
-| Đọc file/request stream thành DTO | readValue(InputStream, Type) | DTO vẫn được tạo đầy đủ |
-| Kiểm tra field động | readTree(...) | Tạo toàn bộ tree |
-| Đọc array rất lớn từng phần tử | JsonParser | Xử lý từng record |
-| Bỏ qua nhánh lớn không cần dùng | JsonParser.skipChildren() | Không tạo subtree |
-| Đọc nhiều root value | Parser/MappingIterator phù hợp | Cần thống nhất framing |
-| Đọc binary format | Mapper với factory tương ứng | Không dùng JSON mapper mặc định |
+| Read small JSON text | `readValue(String, Type)` | Text already available |
+| Read payload bytes | `readValue(byte[], Type)` | No `String` decoding needed |
+| Read file/request stream into DTO | `readValue(InputStream, Type)` | Full DTO is still created |
+| Inspect dynamic fields | `readTree(...)` | Builds entire tree |
+| Read huge array element by element | `JsonParser` | Processes record by record |
+| Skip large unneeded branch | `JsonParser.skipChildren()` | Does not build subtree |
+| Read multiple root values | Appropriate parser/`MappingIterator` | Must agree on framing |
+| Read binary format | Mapper with corresponding factory | Do not use default JSON mapper |
 
-Nếu input là JSON text trong String, dùng readValue(String, Type) hoặc readTree(String). Nếu input là bytes từ HTTP, dùng byte[] hoặc InputStream trực tiếp. Nếu input là CBOR/Smile, dùng mapper đúng format.
+If input is JSON text in a `String`, use `readValue(String, Type)` or `readTree(String)`. If input is bytes from HTTP, use `byte[]` or `InputStream` directly. If input is CBOR/Smile, use a mapper for that format.
 
-## 18. Chọn cách ghi theo mục tiêu
+## 18. Choosing How to Write by Goal
 
-| Mục tiêu | Cách ghi | Ghi chú |
+| Goal | Write Approach | Notes |
 |---|---|---|
-| Cần JSON bytes hoàn chỉnh | writeValueAsBytes() | Buffer toàn payload |
-| Cần JSON text | writeValueAsString() | Buffer toàn text |
-| Cần ghi file/HTTP stream | writeValue(OutputStream, value) | Tránh String/byte[] trung gian |
-| Cần sửa field động rồi ghi | ObjectNode + writeValue(...) | Tree nằm toàn bộ trong RAM |
-| Cần ghi array lớn từng record | JsonGenerator hoặc SequenceWriter | Tránh tạo List JSON trung gian |
-| Cần ghi CBOR/Smile | Mapper dùng factory đúng format | Output là binary bytes |
+| Need complete JSON bytes | `writeValueAsBytes()` | Buffers entire payload |
+| Need JSON text | `writeValueAsString()` | Buffers entire text |
+| Write file/HTTP stream | `writeValue(OutputStream, value)` | Avoids intermediate `String`/`byte[]` |
+| Edit dynamic fields then write | `ObjectNode` + `writeValue(...)` | Entire tree resides in RAM |
+| Write large array per record | `JsonGenerator` or `SequenceWriter` | Avoids building intermediate JSON `List` |
+| Write CBOR/Smile | Mapper using format-specific factory | Output is binary bytes |
 
-Không chọn stream chỉ vì nghe có vẻ nhanh hơn. Nếu payload nhỏ, byte[] hoặc String có thể đơn giản và hiệu quả đủ tốt. Nếu payload lớn, cần đo heap, allocation, latency và throughput.
+Do not pick streams simply because they sound faster. If payloads are small, `byte[]` or `String` can be simple and efficient enough. If payloads are large, measure heap, allocation, latency, and throughput.
 
-## 19. Benchmark các lựa chọn
+## 19. Benchmarking the Options
 
-Để so sánh đúng, dùng cùng dữ liệu và cùng mapper configuration.
+To compare accurately, use the same data and the same mapper configuration.
 
-Các chỉ số nên đo:
+Metrics to measure:
 
-- Kích thước output bytes.
-- Thời gian serialize/deserialize.
-- Allocation và peak heap.
+- Output size in bytes.
+- Serialization/deserialization time.
+- Allocation and peak heap.
 - GC frequency/pause.
 - Throughput.
-- Latency p50/p95/p99.
-- Số bản sao hoặc buffer lớn.
-- Hành vi khi client đọc chậm.
-- Khả năng retry và replay.
+- p50/p95/p99 latency.
+- Number of large copies or buffers.
+- Behavior when clients read slowly.
+- Retry and replay capability.
 
-Ví dụ đo kích thước:
+Example measuring size:
 
 ~~~java
 byte[] bytes = mapper.writeValueAsBytes(value);
@@ -777,21 +777,21 @@ System.out.println("bytes length = " + bytes.length);
 System.out.println("text length = " + text.length());
 ~~~
 
-Hai con số này không cùng đơn vị: bytes.length là số byte UTF-8; text.length là số UTF-16 code unit trong Java String. Không so sánh trực tiếp chúng như cùng một đơn vị.
+These two numbers do not have the same unit: `bytes.length` is the UTF-8 byte count; `text.length` is the number of UTF-16 code units in the Java `String`. Do not compare them directly as the same unit.
 
-Để benchmark hiệu năng, dùng JMH hoặc harness phù hợp với warm-up, nhiều iteration và dữ liệu đại diện. Không dùng một phép đo System.nanoTime() đơn lẻ làm kết luận production.
+For performance benchmarking, use JMH or a proper harness with warmup, multiple iterations, and representative data. Do not use a single `System.nanoTime()` measurement for production conclusions.
 
-### 19.1. So sánh cả trường hợp nóng và lạnh
+### 19.1. Compare Both Warm and Cold Cases
 
-Mapper tạo mới có chi phí cấu hình và khởi tạo cache. Benchmark phải phản ánh cách ứng dụng sử dụng mapper thực tế: thường là mapper được cấu hình một lần rồi tái sử dụng.
+A newly created mapper incurs configuration and cache initialization costs. Benchmarks must reflect how the application actually uses the mapper: typically configured once and reused.
 
-Nếu mỗi request tạo mapper mới, hãy sửa cách dùng đó trước khi kết luận byte[] hay stream chậm. Mapper lifecycle có thể ảnh hưởng kết quả lớn hơn khác biệt API.
+If a new mapper is created per request, fix that usage before concluding whether `byte[]` or streaming is slow. Mapper lifecycle can impact results more than API differences.
 
-## 20. Kiểm thử lựa chọn dữ liệu
+## 20. Testing Data Representation Choices
 
-Nên kiểm tra rằng các cách biểu diễn cho cùng một data model cho kết quả mong đợi.
+Verify that different representations for the same data model produce expected results.
 
-### 20.1. String và byte[] biểu diễn cùng JSON
+### 20.1. `String` and `byte[]` Represent the Same JSON
 
 ~~~java
 @Test
@@ -808,7 +808,7 @@ void stringAndBytesRepresentSameJson() throws Exception {
 }
 ~~~
 
-### 20.2. Tree chuyển đổi giữ cấu trúc logic
+### 20.2. Converted Tree Preserves Logical Structure
 
 ~~~java
 @Test
@@ -824,7 +824,7 @@ void treeRepresentationMatchesSerializedObject() throws Exception {
 }
 ~~~
 
-### 20.3. Stream đọc được cùng DTO
+### 20.3. Stream Reads the Same DTO
 
 ~~~java
 @Test
@@ -838,79 +838,78 @@ void readsFromInputStream() throws Exception {
 }
 ~~~
 
-### 20.4. Parser xử lý array từng record
+### 20.4. Parser Processing an Array Record by Record
 
-Test một JSON array có nhiều phần tử và xác nhận mỗi record được xử lý đúng, thứ tự không đổi và parser phát hiện array bị cắt cụt.
+Test a JSON array with multiple elements and confirm each record is processed properly, order is preserved, and the parser detects truncated arrays.
 
-### 20.5. Test lifecycle stream
+### 20.5. Testing Stream Lifecycle
 
-Nếu stream do caller sở hữu và cần tiếp tục sử dụng sau mapping, hãy test rằng cấu hình auto-close phù hợp. Đừng chỉ dựa vào giả định về default của phiên bản Jackson.
+If a stream is owned by the caller and must remain usable after mapping, test that auto-close configuration is appropriate. Do not rely solely on assumptions about Jackson version defaults.
 
-### 20.6. Test payload lớn và lỗi giữa chừng
+### 20.6. Testing Large Payloads and Mid-Stream Errors
 
-- Payload vượt giới hạn request.
-- JSON nesting quá sâu.
-- String/number token quá dài.
-- Output stream ném IOException giữa chừng.
-- Client đóng kết nối khi đang ghi.
-- Parser gặp EOF giữa một object.
-- Bộ xử lý record ném lỗi ở phần tử giữa array.
+- Payloads exceeding request limits.
+- Excessively deep JSON nesting.
+- Overly long string/number tokens.
+- Output stream throwing `IOException` mid-write.
+- Client closing the connection while writing.
+- Parser hitting EOF in the middle of an object.
+- Record processor throwing an error on an element midway through an array.
 
-Test các trường hợp này giúp xác định file tạm, transaction, retry hoặc dead-letter behavior có hoạt động đúng không.
+Testing these cases determines whether temporary files, transactions, retries, or dead-letter behavior work properly.
 
-## 21. Những lỗi thường gặp
+## 21. Common Mistakes
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Mistake | Cause | Fix |
 |---|---|---|
-| Dùng String rồi đổi sang bytes dù không cần text | Tạo representation trung gian | Dùng writeValueAsBytes() hoặc OutputStream |
-| Dùng byte[] cho payload rất lớn | Buffer toàn bộ tài liệu | Ghi trực tiếp qua stream |
-| Nghĩ readValue(InputStream, List.class) là streaming theo record | Kết quả vẫn là List đầy đủ | Dùng JsonParser hoặc sequence API |
-| Dùng readTree() cho payload lớn chỉ để đọc một field | Tạo toàn bộ JsonNode tree | Dùng parser và skipChildren() |
-| Dùng tree chỉ để đổi DTO | Thêm bước chuyển đổi | Dùng convertValue() |
-| Dùng String cho CBOR/Smile | Binary bytes bị giải mã sai | Giữ byte[]/stream và mapper đúng format |
-| Dùng charset mặc định | Có thể tạo sai bytes | Chỉ định StandardCharsets.UTF_8 |
-| Gọi getBytes() nhiều lần | Tạo nhiều bản sao | Chọn representation cuối cùng ngay từ đầu |
-| Đóng stream do framework sở hữu | Vi phạm lifecycle của caller | Kiểm tra AUTO_CLOSE_SOURCE/TARGET |
-| Output file dở dang khi serialize lỗi | Ghi trực tiếp vào file đích | Ghi file tạm rồi atomic move |
-| Log toàn bộ JSON | Có thể lộ dữ liệu nhạy cảm | Redact và log field cần thiết |
-| Benchmark một lần | JVM warm-up và I/O gây sai lệch | Dùng JMH/dữ liệu đại diện |
-| Tạo ObjectMapper cho từng request | Tăng chi phí và mất cache | Cấu hình một lần rồi tái sử dụng |
-| So sánh String.length với byte[].length | Hai đơn vị khác nhau | So sánh byte length hoặc encode text sang UTF-8 |
+| Using `String` then converting to bytes when text is not needed | Creating an intermediate representation | Use `writeValueAsBytes()` or `OutputStream` |
+| Using `byte[]` for huge payloads | Buffering the entire document | Write directly via stream |
+| Thinking `readValue(InputStream, List.class)` streams record by record | Result is still a full `List` | Use `JsonParser` or sequence API |
+| Using `readTree()` on huge payloads just to read one field | Building entire `JsonNode` tree | Use parser and `skipChildren()` |
+| Using a tree just to switch DTOs | Extra conversion step | Use `convertValue()` |
+| Using `String` for CBOR/Smile | Binary bytes decoded incorrectly | Keep `byte[]`/stream and format-matching mapper |
+| Using default charset | Can produce wrong bytes | Specify `StandardCharsets.UTF_8` |
+| Calling `getBytes()` multiple times | Creating multiple copies | Choose the final representation from the start |
+| Closing framework-owned streams | Violating caller lifecycle | Check `AUTO_CLOSE_SOURCE`/`TARGET` |
+| Partial output file when serialization fails | Writing directly to target file | Write to temp file then atomic move |
+| Logging entire JSON | Can expose sensitive data | Redact and log only needed fields |
+| Single-shot benchmark | JVM warmup and I/O skew results | Use JMH and representative data |
+| Creating `ObjectMapper` per request | Increases cost and loses cache | Configure once and reuse |
+| Comparing `String.length` with `byte[].length` | Two different units | Compare byte lengths or encode text to UTF-8 |
 
-## 22. Quy trình lựa chọn trong một tính năng
+## 22. Feature Selection Workflow
 
-1. Xác định dữ liệu có cần được chỉnh sửa theo cấu trúc hay không.
-2. Xác định kích thước tối đa và số lượng record.
-3. Xác định API đích nhận String, byte[], DTO hay stream.
-4. Nếu cần toàn bộ bytes, dùng byte[] và tính đến bộ nhớ.
-5. Nếu cần text, dùng String và chọn UTF-8 rõ ràng khi chuyển bytes.
-6. Nếu cần thao tác field động, dùng JsonNode tree.
-7. Nếu payload lớn, dùng InputStream/OutputStream.
-8. Nếu cần memory theo từng record, dùng JsonParser/JsonGenerator hoặc sequence API.
-9. Phân biệt I/O streaming với việc materialize toàn bộ DTO/List/tree.
-10. Xác định ownership, auto-close, flush và error handling.
-11. Cân nhắc compression, backpressure, retry và replay.
-12. Tái sử dụng ObjectMapper/ObjectReader/ObjectWriter đã cấu hình.
-13. Test cùng data model qua các đường đi dự kiến.
-14. Benchmark với payload đại diện trước khi tối ưu.
+1. Determine whether the data needs structural editing.
+2. Determine maximum size and record count.
+3. Determine whether the target API expects `String`, `byte[]`, DTO, or stream.
+4. If full bytes are needed, use `byte[]` and account for memory.
+5. If text is needed, use `String` and explicitly select UTF-8 when converting to bytes.
+6. If dynamic field manipulation is needed, use a `JsonNode` tree.
+7. If payloads are large, use `InputStream`/`OutputStream`.
+8. If per-record bounded memory is needed, use `JsonParser`/`JsonGenerator` or sequence APIs.
+9. Distinguish I/O streaming from materializing a full DTO/`List`/tree.
+10. Define ownership, auto-close, flush, and error handling.
+11. Consider compression, backpressure, retry, and replay.
+12. Reuse configured `ObjectMapper`/`ObjectReader`/`ObjectWriter`.
+13. Test the same data model across expected paths.
+14. Benchmark with representative payloads before optimizing.
 
-## 23. Nguyên tắc nên giữ
+## 23. Principles to Keep
 
-- Dùng byte[] khi cần toàn bộ payload bytes và kích thước nằm trong giới hạn bộ nhớ.
-- Dùng String khi thực sự cần JSON text.
-- Dùng UTF-8 tường minh khi chuyển String sang bytes.
-- Không chuyển CBOR/Smile bytes thành String UTF-8.
-- Dùng JsonNode khi cần truy cập ngẫu nhiên hoặc biến đổi cấu trúc.
-- Nhớ rằng Tree Model giữ toàn bộ tài liệu trong bộ nhớ.
-- readValue(InputStream, DTO.class) vẫn materialize toàn bộ DTO.
-- Dùng JsonParser/JsonGenerator khi cần xử lý token hoặc record tuần tự.
-- Phân biệt I/O streaming với token streaming.
-- Xác định rõ ai sở hữu và đóng InputStream/OutputStream.
-- Xử lý output dở dang bằng file tạm hoặc transaction phù hợp.
-- Không tạo String, byte[] và tree liên tiếp nếu không cần.
-- Tái sử dụng mapper đã cấu hình xong.
-- Benchmark theo payload, concurrency và transport thực tế.
-- Giữ dữ liệu nhạy cảm khỏi log và fixture không được kiểm soát.
+- Use `byte[]` when full payload bytes are needed and size fits within memory bounds.
+- Use `String` when JSON text is genuinely required.
+- Use explicit UTF-8 when converting `String` to bytes.
+- Never convert CBOR/Smile bytes into a UTF-8 `String`.
+- Use `JsonNode` when random access or structural transformation is required.
+- Remember that the Tree Model holds the entire document in memory.
+- `readValue(InputStream, DTO.class)` still materializes the entire DTO.
+- Use `JsonParser`/`JsonGenerator` when sequential token or record processing is needed.
+- Distinguish I/O streaming from token streaming.
+- Clarify who owns and closes `InputStream`/`OutputStream`.
+- Handle partial output with temp files or appropriate transactions.
+- Avoid chaining `String`, `byte[]`, and trees unnecessarily.
+- Reuse a finalized `ObjectMapper`.
+- Benchmark using realistic payloads, concurrency, and transport.
+- Keep sensitive data out of logs and uncontrolled fixtures.
 
-Lựa chọn byte array, String, tree hay stream là quyết định về mục tiêu xử lý và vòng đời dữ liệu. byte[] phù hợp khi cần toàn bộ bytes; String phù hợp khi cần text; JsonNode phù hợp khi cần quan sát và biến đổi cấu trúc; InputStream/OutputStream phù hợp với I/O tuần tự; JsonParser/JsonGenerator phù hợp khi cần xử lý từng token hoặc record với bộ nhớ giới hạn. Hiểu rõ mức độ materialization, charset, stream ownership và chi phí buffer giúp chọn API đơn giản nhất mà vẫn đáp ứng kích thước, hiệu năng và độ tin cậy của hệ thống.
-
+Choosing byte array, `String`, tree, or stream is a decision about processing goals and data lifecycle. `byte[]` fits when full bytes are needed; `String` fits when text is needed; `JsonNode` fits when inspecting and transforming structure; `InputStream`/`OutputStream` fits sequential I/O; `JsonParser`/`JsonGenerator` fits processing individual tokens or records with bounded memory. Understanding materialization levels, charsets, stream ownership, and buffer costs helps you pick the simplest API that satisfies system size, performance, and reliability requirements.

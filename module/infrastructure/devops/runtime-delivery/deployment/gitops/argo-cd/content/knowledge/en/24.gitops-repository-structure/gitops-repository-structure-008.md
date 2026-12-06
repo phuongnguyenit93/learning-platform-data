@@ -1,33 +1,33 @@
-# Thiết lập quy ước tên, nhãn, người sở hữu và hướng dẫn vận hành
+# Establishing Naming, Labeling, Ownership, and Runbook Conventions
 
-Một repo GitOps dễ vận hành cần giúp người đọc trả lời nhanh: đây là ứng dụng nào, chạy ở môi trường và cluster nào, ai chịu trách nhiệm, cấu hình thật nằm ở đâu và khi có sự cố phải làm gì. Tên, metadata, ownership và runbook cần nối được với nhau thay vì trở thành bốn danh sách độc lập.
+An easy-to-operate GitOps repo helps readers answer quickly: which application is this, which environment and cluster does it run in, who is responsible, where does the real config live, and what should be done during an incident? Names, metadata, ownership, and runbooks must connect together instead of becoming four independent lists.
 
-Trong module **DEVOPS_ARGO_CD**, Git lưu trạng thái mong muốn và Argo CD đối soát với Kubernetes. Quy ước tốt giúp xem diff, chọn đúng Application, tìm workload và xử lý drift hoặc rollback đúng phạm vi. Nó cũng giúp một thay đổi tổ chức như chuyển owner không vô tình trở thành đổi tên resource hay thay selector đang chạy.
+In the **DEVOPS_ARGO_CD** module, Git stores desired state and Argo CD reconciles with Kubernetes. Good conventions make it easier to inspect diffs, pick the right Application, locate workloads, and handle drift or rollbacks with the right scope. They also prevent organizational changes like transferring ownership from accidentally renaming resources or altering live selectors.
 
-Bài học dùng dịch vụ `checkout`, môi trường `dev`, cluster ID `c001` và owner `team-checkout`. Prefix `platform.example.com/`, repo URL, nhóm GitHub và runbook URL chỉ là ví dụ; thay bằng các giá trị thuộc tổ chức trước khi áp dụng. Các giới hạn nội bộ đề xuất trong bài là lựa chọn thiết kế minh họa, không phải mọi giới hạn API đều giống nhau.
+This lesson uses service `checkout`, environment `dev`, cluster ID `c001`, and owner `team-checkout`. The prefix `platform.example.com/`, repo URLs, GitHub teams, and runbook URLs are examples only; replace them with your organization's values before adopting. Internal limits suggested here are illustrative design choices, not universal API limits.
 
-## 1. Bắt đầu từ bản ánh xạ định danh
+## 1. Start from an Identity Mapping
 
-Định nghĩa rõ những tên nào biểu diễn dịch vụ, những tên nào biểu diễn một lần triển khai và những tên nào là object quản lý.
+Clearly define which names represent a service, which represent a deployment instance, and which are management objects.
 
-| Khái niệm | Ví dụ | Vai trò |
+| Concept | Example | Role |
 |---|---|---|
-| Service ID ổn định | `svc-0042` | Đối chiếu lâu dài qua catalog, repo và hệ thống vận hành |
-| Service slug | `checkout` | Tên ngắn dễ đọc, dùng trong path và tên resource |
-| Application Argo CD | `checkout-dev-c001` | Một cấu hình phân phối vào một môi trường/cluster cụ thể |
-| AppProject | `team-checkout-dev` | Nhóm phạm vi repo/destination/resource và quyền Argo CD |
-| Namespace workload | `checkout-dev` | Phạm vi resource namespaced ở cluster đích |
-| Cluster ID | `c001` | Khóa đối chiếu cluster, không phải URL API |
-| Owner team | `team-checkout` | Nhóm chịu trách nhiệm vận hành hiện tại |
-| Runbook ID | `rb-checkout` | Tham chiếu tới hướng dẫn vận hành |
+| Stable Service ID | `svc-0042` | Long-term cross-reference across catalogs, repos, and ops systems |
+| Service slug | `checkout` | Short readable name used in paths and resource names |
+| Argo CD Application | `checkout-dev-c001` | A delivery configuration targeting a specific environment/cluster |
+| AppProject | `team-checkout-dev` | Scoped grouping of repos/destinations/resources and Argo CD permissions |
+| Workload namespace | `checkout-dev` | Scope for namespaced resources on the target cluster |
+| Cluster ID | `c001` | Cluster lookup key, not the API URL |
+| Owner team | `team-checkout` | Team currently responsible for operations |
+| Runbook ID | `rb-checkout` | Reference to operational instructions |
 
-Service ID nên ổn định khi đổi người trực hoặc thay owner. Owner team không nên được nhúng vào mọi tên resource nếu nó có thể thay đổi thường xuyên. Tương tự, không thêm phiên bản ứng dụng vào tên Application chỉ để thể hiện release mới; revision/image/metadata phiên bản có nơi quản lý riêng.
+The Service ID should remain stable when on-call rotations or owners change. Owner team names should not be embedded in every resource name if ownership can change frequently. Similarly, do not embed application versions in Application names just to signify a new release; revisions/images/version metadata belong in their own places.
 
-Application name, namespace và cluster không phải cùng một định danh. Có thể có cùng namespace `checkout-dev` ở hai cluster khác nhau. Khi vận hành phải luôn đối chiếu cả cluster ID/server và namespace, không chọn đích chỉ theo một tên quen mắt.
+Application name, namespace, and cluster are not the same identifier. The same `checkout-dev` namespace can exist in two different clusters. During operations, always verify both cluster ID/server and namespace rather than selecting a target from a familiar name alone.
 
-## 2. Chọn mẫu tên ngắn, ổn định và có phạm vi duy nhất
+## 2. Choose Short, Stable, Uniquely Scoped Naming Patterns
 
-Một mẫu đơn giản cho Application là `<service>-<environment>-<cluster-id>`:
+A simple pattern for Applications is `<service>-<environment>-<cluster-id>`:
 
 ```text
 checkout-dev-c001
@@ -35,46 +35,46 @@ checkout-staging-c002
 checkout-prod-c003
 ```
 
-Mẫu AppProject có thể là `<team>-<environment>`; mẫu namespace có thể là `<service>-<environment>` khi mỗi dịch vụ có namespace riêng. Đây là các lựa chọn phải được tổ chức thống nhất, không phải công thức bắt buộc của Argo CD.
+An AppProject pattern could be `<team>-<environment>`; a namespace pattern could be `<service>-<environment>` when each service has its own namespace. These are choices an organization must standardize on, not mandatory Argo CD formulas.
 
-Quy ước nội bộ minh họa:
+Illustrative internal conventions:
 
-- Dùng chữ thường, số và dấu gạch nối cho slug tạo tên resource.
-- Chọn một từ điển environment: `dev`, `staging`, `prod`; không trộn `production`, `prd` và `prod` tùy người viết.
-- Giữ Application name trong một ngân sách ngắn, chẳng hạn tối đa 50 ký tự theo quy ước đội, rồi kiểm tra thêm giới hạn của các hệ thống tiêu thụ tên.
-- Tên phải duy nhất trong phạm vi Argo CD instance và namespace đang sử dụng theo bản cài; với hệ thống nhiều instance, catalog phải có cả instance ID.
-- Không dùng timestamp, ticket hay tên cá nhân như thành phần bắt buộc của tên vận hành ổn định.
+- Use lowercase letters, digits, and hyphens for slugs forming resource names.
+- Pick a single environment vocabulary: `dev`, `staging`, `prod`; do not mix `production`, `prd`, and `prod` depending on the author.
+- Keep Application names within a short budget, such as 50 characters per team convention, and check limits of downstream consumers.
+- Names must be unique within the Argo CD instance and namespace in use per installation; with multiple instances, the catalog must also record instance ID.
+- Do not use timestamps, tickets, or individual people's names as mandatory parts of stable operational names.
 
-Kiểm tra tên **sau render**. Helm chart có thể ghép release name vào tên workload; Kustomize có thể thêm prefix/suffix; ApplicationSet có thể ghép tên cluster và service. Từng phần ngắn không bảo đảm kết quả cuối hợp lệ hoặc không va chạm.
+Check names **after rendering**. Helm charts may prepend release names to workload names; Kustomize may add prefixes/suffixes; ApplicationSets may concatenate cluster and service names. Short individual pieces do not guarantee the final result is valid or collision-free.
 
-Đổi `metadata.name` của Application thường là tạo object mới và bỏ object cũ, không phải chỉ đổi dòng hiển thị. Nếu object cũ có finalizer hoặc nguồn cha bật prune, đổi tên có thể ảnh hưởng vòng đời workload. Đổi tên folder mà output vẫn giữ nguyên metadata.name lại có ý nghĩa khác; phải so sánh manifest kết quả trước khi quyết định.
+Changing an Application's `metadata.name` usually creates a new object and drops the old one, rather than simply changing a display label. If the old object has finalizers or a parent source has prune enabled, renaming can affect workload lifecycles. Renaming a folder while output keeps the same `metadata.name` means something else; compare resulting manifests before deciding.
 
-## 3. Bộ nhãn bắt buộc nên nhỏ và có từ điển
+## 3. Keep Required Labels Small and Controlled by a Vocabulary
 
-Kubernetes có bộ nhãn khuyến nghị `app.kubernetes.io/*`. Có thể dùng chúng cùng prefix riêng cho dữ liệu tổ chức:
+Kubernetes recommends the `app.kubernetes.io/*` label set. You can combine them with your own prefix for organizational data:
 
-| Key | Ví dụ | Ý nghĩa |
+| Key | Example | Meaning |
 |---|---|---|
-| `app.kubernetes.io/name` | `checkout` | Tên ứng dụng/dịch vụ |
-| `app.kubernetes.io/part-of` | `commerce` | Hệ thống lớn hơn mà dịch vụ thuộc về |
-| `app.kubernetes.io/component` | `api` | Thành phần kiến trúc khi cần phân biệt |
-| `app.kubernetes.io/version` | `1.4.2` | Phiên bản ứng dụng được khai báo theo quy trình release |
-| `platform.example.com/service-id` | `svc-0042` | ID ổn định của dịch vụ |
-| `platform.example.com/environment` | `dev` | Môi trường của lần triển khai |
-| `platform.example.com/cluster-id` | `c001` | Cluster đích theo catalog |
-| `platform.example.com/owner` | `team-checkout` | Owner vận hành hiện tại |
+| `app.kubernetes.io/name` | `checkout` | Application/service name |
+| `app.kubernetes.io/part-of` | `commerce` | Larger system the service belongs to |
+| `app.kubernetes.io/component` | `api` | Architectural component when differentiation is needed |
+| `app.kubernetes.io/version` | `1.4.2` | Declared application version per release workflow |
+| `platform.example.com/service-id` | `svc-0042` | Stable service ID |
+| `platform.example.com/environment` | `dev` | Environment of this deployment |
+| `platform.example.com/cluster-id` | `c001` | Target cluster per catalog |
+| `platform.example.com/owner` | `team-checkout` | Current operational owner |
 
-Không bắt mọi resource có mọi nhãn nếu ý nghĩa không phù hợp. Ví dụ version của một cấu hình nền tảng dùng chung có thể khác version dịch vụ; cluster-id trên Application chỉ là dữ liệu mong muốn cần đối chiếu với destination thật.
+Do not force every resource to carry every label when the meaning does not fit. For example, a shared platform configuration's version may differ from a service's version; `cluster-id` on an Application is only desired metadata that must be verified against the real destination.
 
-Nhãn phục vụ nhóm/chọn đối tượng nên có giá trị ngắn và ổn định. URL, email dài, nội dung hướng dẫn hoặc JSON không phù hợp làm label value. Kubernetes giới hạn cú pháp key/value; value tối đa 63 ký tự và có tập ký tự hợp lệ. Dùng chuỗi có dấu nháy cho giá trị giống boolean hoặc số trong YAML.
+Labels used to group/select objects should have short, stable values. URLs, long emails, instructions, or JSON do not belong in label values. Kubernetes restricts key/value syntax; values are capped at 63 characters with a restricted character set. Quote boolean-like or numeric values as strings in YAML.
 
-Các key chuẩn là khuyến nghị để liên thông công cụ, không tự tạo quyền hoặc tự làm cho ứng dụng trở thành Healthy. Xem [Recommended Labels](https://kubernetes.io/docs/concepts/overview/working-with-objects/common-labels/) và [Labels and Selectors](https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/).
+Standard keys are conventions for tool interoperability; they do not grant permissions or automatically make an app Healthy. See [Recommended Labels](https://kubernetes.io/docs/concepts/overview/working-with-objects/common-labels/) and [Labels and Selectors](https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/).
 
-Nên ghi rõ key nào bắt buộc trên Application, key nào bắt buộc trên workload và key nào chỉ có ở cấp catalog. Một bộ label tối thiểu được dùng nhất quán thường dễ vận hành hơn nhiều key không có nơi cập nhật đáng tin cậy.
+Specify which keys are required on Applications, which are required on workloads, and which live only in the catalog. A minimal, consistently maintained label set is easier to operate than many keys lacking a reliable update mechanism.
 
-## 4. Annotation dành cho liên kết và thông tin dài
+## 4. Annotations Are for Links and Long Information
 
-Ví dụ metadata của một Application:
+Example metadata on an Application:
 
 ```yaml
 metadata:
@@ -93,41 +93,41 @@ metadata:
     platform.example.com/catalog-path: catalog/services/checkout.yaml
 ```
 
-`link.argocd.argoproj.io/{name}` là cơ chế Argo CD dùng để hiển thị liên kết trên UI cho resource. Nó không kiểm tra nội dung runbook đã đúng hoặc người trực có quyền mở dashboard. Cần kiểm tra liên kết và quyền truy cập trong diễn tập vận hành. Xem [Annotations and Labels used by Argo CD](https://argo-cd.readthedocs.io/en/stable/user-guide/annotations-and-labels/).
+`link.argocd.argoproj.io/{name}` is the mechanism Argo CD uses to display UI links on resources. It does not check whether runbook content is accurate or whether the on-call engineer has access to the dashboard. Test links and access permissions during operational drills. See [Annotations and Labels used by Argo CD](https://argo-cd.readthedocs.io/en/stable/user-guide/annotations-and-labels/).
 
-| Thông tin | Nơi phù hợp |
+| Information | Appropriate place |
 |---|---|
-| Owner slug để lọc danh sách | Label |
-| Link runbook/dashboard | Annotation |
-| Mô tả dài về trách nhiệm hoặc phạm vi | Catalog hoặc tài liệu |
-| Ticket của thay đổi hiện tại | PR/commit hoặc annotation nếu có quy ước |
-| Password, token, private key | Hệ thống quản lý secret, không phải metadata |
+| Owner slug for filtering lists | Label |
+| Runbook/dashboard links | Annotation |
+| Long description of responsibilities or scope | Catalog or documentation |
+| Ticket for current change | PR/commit or annotation if standardized |
+| Passwords, tokens, private keys | Secret management system, not metadata |
 
-Không đặt token truy cập trong query string của URL runbook/dashboard. Link vận hành nên chỉ tới một tài nguyên được hệ thống xác thực bảo vệ, không mang credential cho người mở link.
+Do not embed access tokens in query strings of runbook/dashboard URLs. Operational links should point to resources protected by an authentication system, not carry credentials for anyone opening the link.
 
-## 5. Metadata tổ chức khác resource tracking và ownerReference
+## 5. Organizational Metadata Differs from Resource Tracking and ownerReferences
 
-Có nhiều loại “owner” cùng xuất hiện nhưng mang ý nghĩa khác:
+Multiple types of "owners" appear together with different meanings:
 
-| Cơ chế | Nó trả lời câu hỏi nào? |
+| Mechanism | Which question does it answer? |
 |---|---|
-| Label `platform.example.com/owner` | Nhóm nào chịu trách nhiệm vận hành? |
-| CODEOWNERS | Nhóm/người nào được yêu cầu review path Git? |
-| Argo CD tracking metadata | Application/instance nào theo dõi resource? |
-| Kubernetes `ownerReferences` | Object nào là owner theo quan hệ controller/garbage collection? |
-| Argo CD/Kubernetes RBAC | Ai thực sự được làm thao tác nào? |
+| Label `platform.example.com/owner` | Which team owns operations? |
+| CODEOWNERS | Which team/person is requested to review a Git path? |
+| Argo CD tracking metadata | Which Application/instance tracks this resource? |
+| Kubernetes `ownerReferences` | Which object is the owner for controller/garbage collection relationships? |
+| Argo CD/Kubernetes RBAC | Who can actually perform which actions? |
 
-Đổi owner label không chuyển Kubernetes ownership, không đổi quyền SSO và không tạo RoleBinding. Ngược lại, xóa ownerReference hoặc tracking metadata để “chuyển team” có thể ảnh hưởng vòng đời resource theo cách không liên quan đến sơ đồ tổ chức.
+Changing an owner label does not transfer Kubernetes ownership, change SSO permissions, or create RoleBindings. Conversely, deleting ownerReferences or tracking metadata to "switch teams" can alter resource lifecycles in ways unrelated to organizational charts.
 
-Argo CD có các phương thức tracking theo annotation hoặc label tùy cấu hình. Tài liệu hiện hành mô tả annotation tracking là mặc định, nhưng cần đọc cấu hình live và lịch sử nâng cấp của bản cài. Với label tracking, `app.kubernetes.io/instance` có thể xung đột với công cụ khác hoặc bị giới hạn độ dài.
+Argo CD uses annotation or label tracking methods depending on configuration. Current docs describe annotation tracking as the default, though you must inspect live configuration and upgrade history for your installation. With label tracking, `app.kubernetes.io/instance` can collide with other tools or hit length limits.
 
-Vì vậy không dùng nhãn instance làm owner team. Không sao chép thủ công `argocd.argoproj.io/tracking-id` từ resource khác vào template chung. Cũng không tự thêm/xóa tracking annotation để làm resource tree trông đúng mà chưa có kế hoạch chuyển quản lý. Xem [Resource Tracking](https://argo-cd.readthedocs.io/en/stable/user-guide/resource_tracking/).
+Therefore, do not use the instance label as the owner team. Do not manually copy `argocd.argoproj.io/tracking-id` from another resource into shared templates. Nor should you manually add/remove tracking annotations just to make the resource tree look right without a management handover plan. See [Resource Tracking](https://argo-cd.readthedocs.io/en/stable/user-guide/resource_tracking/).
 
-Nếu nhiều Argo CD instance cùng truy cập một cluster, cần thiết kế phạm vi và cơ chế nhận diện instance phù hợp. Label có tên giống nhau không tự ngăn hai hệ thống quản lý cùng một resource.
+If multiple Argo CD instances access the same cluster, design proper scopes and instance identification mechanisms. Identical label names do not prevent two systems from managing the same resource.
 
-## 6. Lưu nguồn quyết định owner trong catalog
+## 6. Store Authoritative Owner Decisions in a Catalog
 
-Một hồ sơ dịch vụ có thể lưu dữ liệu tổ chức không nhạy cảm:
+A service record can store non-sensitive organizational data:
 
 ```yaml
 schemaVersion: 1
@@ -150,17 +150,17 @@ service:
       sourcePath: workloads/checkout/overlays/dev-c001
 ```
 
-Đây là schema catalog minh họa, không phải Kubernetes custom resource được Argo CD tự hiểu. Không apply trực tiếp tài liệu này. Nếu muốn sinh Application/label từ catalog, phải có công cụ hoặc template được định nghĩa rõ; chỉ đặt file vào repo không tạo ra cơ chế đồng bộ.
+This is an illustrative catalog schema, not a Kubernetes custom resource understood automatically by Argo CD. Do not apply this document directly. If you want to generate Applications/labels from the catalog, a defined tool or template is needed; simply placing the file in a repo creates no automatic sync.
 
-Chọn catalog làm nơi quyết định ID/owner/runbook, rồi render metadata hoặc đối chiếu qua CI. Trong ví dụ của bài, các YAML được đối chiếu cùng hồ sơ; chúng không có một phép tự cập nhật ngầm khi file catalog đổi.
+Use the catalog as the source of truth for ID/owner/runbook, then render metadata or validate via CI. In this lesson's example, YAMLs are cross-checked against the record; they have no hidden auto-update when the catalog file changes.
 
-Owner nên là nhóm ổn định có cách tìm người trực, thay vì tên một cá nhân có thể nghỉ hoặc chuyển đội. `escalationGroup` phải ánh xạ tới nhóm liên hệ thật trong hệ thống nội bộ; nhãn chỉ ghi một slug không chứng minh có người đang trực.
+An owner should be a stable group with a way to page on-call responders, rather than an individual who may leave or switch teams. `escalationGroup` must map to a real contact group in internal systems; a label holding a slug does not prove someone is on call.
 
-Ghi rõ trách nhiệm của owner: tiếp nhận sự cố, review thay đổi thuộc phạm vi, xác nhận rollback/dữ liệu, duy trì runbook và phối hợp nền tảng khi lỗi vượt ranh giới. Nhóm nền tảng có thể sở hữu cluster/Argo CD mà không mặc nhiên sở hữu logic nghiệp vụ của mọi dịch vụ.
+Specify owner responsibilities: incident response, reviewing scoped changes, confirming rollbacks/data impact, maintaining the runbook, and coordinating with platform when errors cross boundaries. The platform team can own clusters/Argo CD without implicitly owning business logic for every service.
 
-## 7. Tổ chức path và CODEOWNERS theo trách nhiệm thực tế
+## 7. Organize Paths and CODEOWNERS Around Real Responsibilities
 
-Ví dụ repo dùng cho bài học:
+Repo example used for this lesson:
 
 ```text
 platform-gitops/
@@ -177,7 +177,7 @@ platform-gitops/
 └── docs/runbooks/checkout.md
 ```
 
-Khi dùng GitHub, CODEOWNERS minh họa có thể là:
+When using GitHub, an illustrative CODEOWNERS file might be:
 
 ```text
 * @example/platform
@@ -189,17 +189,17 @@ Khi dùng GitHub, CODEOWNERS minh họa có thể là:
 /.github/CODEOWNERS @example/platform
 ```
 
-Tên tổ chức/team phải được thay bằng team thật có quyền phù hợp. Các pattern cụ thể đặt sau pattern mặc định; GitHub sử dụng pattern khớp cuối. Bảo vệ chính CODEOWNERS để người sửa workload không đơn giản tự đổi người review cho thay đổi của mình.
+Organization/team names must be replaced with real teams holding valid permissions. Specific patterns go after the default pattern; GitHub uses the last matching pattern. Protect CODEOWNERS itself so workload editors cannot simply alter who reviews their own changes.
 
-CODEOWNERS tự động yêu cầu review không đồng nghĩa mọi PR bắt buộc có phê duyệt. Cần cấu hình quy tắc branch/ruleset tương ứng. Nhiều owner trên một dòng cũng không tự có nghĩa phải nhận đủ phê duyệt của **tất cả** các nhóm; nếu cần cả review ứng dụng lẫn nền tảng, thiết lập yêu cầu phê duyệt phù hợp và kiểm tra hành vi thật. Xem [About code owners](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners).
+CODEOWNERS automatically requesting reviews does not mean every PR requires approval. Corresponding branch protection/ruleset rules must be configured. Multiple owners on one line also do not automatically require approval from **all** listed teams; if both app and platform reviews are required, configure appropriate approval rules and verify real behavior. See [About code owners](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners).
 
-Trong ví dụ, Application/AppProject do nền tảng review vì thay source, destination hay project có thể thay phạm vi phân phối. Team ứng dụng review workload và runbook. Đây là lựa chọn trách nhiệm cho repo này; tổ chức khác có thể phân chia khác nhưng vẫn phải kiểm soát các field có ảnh hưởng quyền.
+In this example, Applications/AppProjects are reviewed by platform because changing source, destination, or project can alter delivery scope. The app team reviews workloads and runbooks. This is one responsibility split for this repo; another organization may split differently while still controlling permission-impacting fields.
 
-Với nền tảng Git khác, dùng cơ chế ownership/review tương đương và kiểm tra cú pháp riêng, không sao chép CODEOWNERS GitHub rồi giả định mọi chi tiết giống nhau.
+With other Git platforms, use equivalent ownership/review mechanisms and check their specific syntax; do not copy GitHub CODEOWNERS and assume every detail works identically.
 
-## 8. Gắn quy ước vào AppProject và Application thật
+## 8. Bind Conventions into Real AppProjects and Applications
 
-Project cho lab chỉ cần cho phép ConfigMap trong namespace ứng dụng. `projects/team-checkout-dev.yaml`:
+The lab project only needs to permit ConfigMaps in the application namespace. `projects/team-checkout-dev.yaml`:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -221,7 +221,7 @@ spec:
       kind: ConfigMap
 ```
 
-Owner label trên project dùng để tìm nhóm chịu trách nhiệm; quyền sử dụng project vẫn cần Argo CD RBAC, còn credential đích vẫn cần Kubernetes RBAC. Không gắn owner team rồi kết luận group cùng tên đã được phép sync.
+The owner label on the project helps find the responsible team; permission to use the project still requires Argo CD RBAC, and target credentials still require Kubernetes RBAC. Do not attach an owner team label and conclude a group with the same name is allowed to sync.
 
 `applications/checkout/dev-c001.yaml`:
 
@@ -252,13 +252,13 @@ spec:
     namespace: checkout-dev
 ```
 
-Thay SHA và URL bằng dữ liệu thực. Cluster `c001` trong lab được ánh xạ có chủ đích tới local cluster của Argo CD; nhãn cluster-id không tạo ra ánh xạ này và không tự đổi destination. Nếu dùng cluster từ xa, sửa server phù hợp ở project/Application rồi kiểm tra đăng ký và credential.
+Replace SHA and URLs with real data. Cluster `c001` in the lab is intentionally mapped to Argo CD's local cluster; the cluster-id label does not create that mapping and does not change destination. If using a remote cluster, update server appropriately in project/Application and verify registration and credentials.
 
-Application chưa bật automated sync để có thể kiểm tra diff trước khi triển khai. Runbook cần mô tả đúng policy thực tế; nếu sau này bật auto-sync, selfHeal hay prune, tài liệu phải được cập nhật cùng thay đổi đó.
+The Application does not enable automated sync so diffs can be checked prior to deployment. The runbook must describe the actual active policy; if auto-sync, selfHeal, or prune is enabled later, documentation must be updated with that change.
 
-Metadata trên Application CR không tự được copy xuống ConfigMap, Deployment hoặc Pod. Cần khai báo ở workload source hoặc công cụ render tương ứng; nếu không, tìm Application theo owner sẽ được nhưng tìm workload theo owner lại có thể không ra kết quả.
+Metadata on the Application CR is not automatically copied down to ConfigMaps, Deployments, or Pods. It must be declared in workload sources or rendering tools; otherwise, searching Applications by owner works while searching workloads by owner may return nothing.
 
-## 9. Đưa label xuống workload mà không sửa selector ngoài ý định
+## 9. Propagate Labels to Workloads Without Unintended Selector Changes
 
 `workloads/checkout/base/configmap.yaml`:
 
@@ -299,22 +299,22 @@ labels:
     includeTemplates: true
 ```
 
-Kiểm tra tính năng `labels` với phiên bản Kustomize mà repo-server thực dùng. Các cờ này giúp phân biệt nhãn trên metadata, Pod template và selector. Không đổi sang `commonLabels` hoặc bật `includeSelectors: true` chỉ để “nhãn xuất hiện ở khắp nơi”. Xem [Kustomize labels](https://kubectl.docs.kubernetes.io/references/kustomize/kustomization/labels/).
+Check the `labels` feature against the exact Kustomize version repo-server uses. These flags distinguish labels on metadata, Pod templates, and selectors. Do not switch to `commonLabels` or set `includeSelectors: true` just so "labels appear everywhere." See [Kustomize labels](https://kubectl.docs.kubernetes.io/references/kustomize/kustomization/labels/).
 
-Với ConfigMap lab, các nhãn xuất hiện trên metadata. Nếu overlay áp dụng cho Deployment/StatefulSet, `includeTemplates: true` còn đưa nhãn vào Pod template. Thay owner lúc đó có thể tạo rollout Pod mới dù không sửa selector. Nếu không muốn owner thay đổi gây rollout, thiết kế nhóm owner label riêng với includeTemplates false hoặc giữ owner ở cấp resource/catalog; ghi rõ đánh đổi tìm kiếm Pod.
+With the lab ConfigMap, labels appear on metadata. If the overlay applies to a Deployment/StatefulSet, `includeTemplates: true` also puts labels into the Pod template. Changing the owner then can trigger a new Pod rollout even without editing selectors. If you do not want owner changes to cause rollouts, configure a separate owner label group with `includeTemplates: false` or keep owner at resource/catalog level; document the Pod-search trade-off.
 
-Deployment selector trong `apps/v1` không được thay sau khi tạo. Vì vậy không đặt owner team, phiên bản release hoặc lịch trực vào selector chỉ để tiện lọc. Dùng các key nhận diện ổn định phù hợp với workload và kiểm tra selector/Pod template sau render. Tham khảo [Deployment selector](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#label-selector-updates).
+Deployment selectors in `apps/v1` are immutable after creation. Therefore, do not put owner team, release version, or on-call schedule into selectors just for convenient filtering. Use stable identifying keys suited to the workload and inspect selectors/Pod templates after rendering. See [Deployment selector](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#label-selector-updates).
 
-Cũng cần xem selector Service, NetworkPolicy, ApplicationSet hoặc RollingSync có dùng các nhãn đang sửa không. Một thay đổi owner/environment có thể làm thay tập đích hoặc cách điều phối nếu những hệ thống đó chọn theo chính nhãn này. Đừng coi mọi label đều chỉ mang tính trang trí.
+Also check whether Service, NetworkPolicy, ApplicationSet, or RollingSync selectors use the labels being edited. Changing owner/environment can alter target sets or orchestration if those systems select on those labels. Never treat all labels as purely decorative.
 
-## 10. Runbook phải đủ cụ thể để dùng trong sự cố
+## 10. Runbooks Must Be Specific Enough for Incidents
 
-Một runbook có ích cần chỉ rõ identity của ứng dụng, nơi đọc desired state, ai có quyền hành động, cách phân loại lỗi và điều kiện xác nhận phục hồi. Không chỉ ghi “vào Argo CD rồi sync lại”.
+A useful runbook must specify application identity, where to read desired state, who is authorized to act, how to triage failures, and recovery verification criteria. Do not merely write "go to Argo CD and hit sync."
 
-Mẫu rút gọn cho `docs/runbooks/checkout.md`:
+Compact template for `docs/runbooks/checkout.md`:
 
 ```markdown
-# Checkout — hướng dẫn vận hành
+# Checkout — Operational Runbook
 
 Service ID: svc-0042
 Owner: team-checkout
@@ -323,17 +323,17 @@ Application: checkout-dev-c001
 AppProject: team-checkout-dev
 Argo CD instance: management-primary
 Cluster ID: c001
-Namespace workload: checkout-dev
+Workload namespace: checkout-dev
 Desired source: workloads/checkout/overlays/dev-c001
-Policy hiện tại: sync thủ công; kiểm tra policy live trước hành động
+Current policy: manual sync; check live policy before acting
 
-## Trước khi thao tác
+## Before Acting
 
-Xác nhận cluster ID/server, namespace, Application và revision.
-Dùng danh tính được giao quyền; không dán credential vào ticket hoặc chat.
-Xác định nguồn đang sở hữu Application: file khai báo, root app hoặc ApplicationSet.
+Confirm cluster ID/server, namespace, Application, and revision.
+Use an authorized identity; never paste credentials into tickets or chat.
+Identify the source owning the Application: declarative file, root app, or ApplicationSet.
 
-## Thu thập trạng thái
+## Gather Status
 
 ~~~bash
 argocd app get checkout-dev-c001
@@ -342,54 +342,54 @@ argocd app resources checkout-dev-c001
 kubectl --context management -n checkout-dev get configmap checkout-settings
 ~~~
 
-## Phân loại lỗi
+## Failure Triage
 
-Render/source: kiểm tra repo, SHA, path và công cụ render.
-Project/quyền: đọc lỗi repo/destination/kind, hoặc Forbidden từ API đích.
-Drift: so desired/live và xác định thay đổi được phép hay ngoài kế hoạch.
-Workload: với dịch vụ thật, kiểm tra health, event, probe và phụ thuộc.
+Render/source: inspect repo, SHA, path, and rendering tool.
+Project/permissions: read repo/destination/kind errors, or Forbidden from target API.
+Drift: compare desired/live and determine if changes are authorized or unplanned.
+Workload: for real services, check health, events, probes, and dependencies.
 
-## Triển khai hoặc khôi phục cấu hình
+## Deploy or Restore Configuration
 
-Chọn revision đã được owner xác nhận; cập nhật Git ở nguồn sở hữu.
-Xem diff trước khi sync; kiểm tra prune và resource có dữ liệu.
-Sync theo quyền được giao, rồi kiểm tra resource live và tín hiệu phục vụ.
-Revert manifest không tự khôi phục database hoặc dữ liệu đã xóa.
+Select an owner-confirmed revision; update Git at the owning source.
+Inspect diff before syncing; check prune and stateful resources.
+Sync within delegated permissions, then verify live resources and serving signals.
+Reverting manifests does not automatically restore databases or deleted data.
 
-## Khi không thể tiếp tục
+## When Unable to Proceed
 
-Escalate tới commerce-oncall; lỗi cluster/Argo CD phối hợp nhóm nền tảng.
-Ghi thời điểm, instance, Application, revision và lỗi không nhạy cảm.
-Không gỡ finalizer hoặc mở quyền rộng chỉ để xóa trạng thái lỗi trên UI.
+Escalate to commerce-oncall; for cluster/Argo CD errors coordinate with the platform team.
+Record timestamp, instance, Application, revision, and non-sensitive errors.
+Do not strip finalizers or widen permissions just to clear an error status in the UI.
 
-## Kết thúc
+## Wrap-Up
 
-Xác nhận desired/live và tín hiệu ứng dụng phù hợp.
-Đưa thay đổi khẩn cấp về Git, ghi ngoại lệ còn lại và cập nhật runbook nếu thiếu bước.
+Confirm desired/live state and application signals match.
+Bring emergency changes back to Git, log remaining exceptions, and update the runbook if steps were missing.
 ```
 
-`management` trong mẫu là context đã được xác nhận cho cluster lab. Với production, runbook phải có ánh xạ context/server đáng tin cậy và quy trình kiểm tra, không dùng một tên context bất kỳ như bằng chứng đã chọn đúng cluster.
+`management` in the template is the confirmed context for the lab cluster. For production, the runbook must specify a reliable context/server mapping and verification procedure, rather than relying on any context name as proof the right cluster was selected.
 
-Runbook dịch vụ thật cần thêm health endpoint, dashboard, log/tracing, phụ thuộc dữ liệu, thời gian quan sát, người phê duyệt rollback và cách kiểm tra hậu quả nghiệp vụ. Không lấy phép đọc ConfigMap của lab làm tiêu chí một API đang phục vụ tốt.
+Runbooks for real services also need health endpoints, dashboards, logs/tracing, data dependencies, observation windows, rollback approvers, and business-impact verification steps. Do not treat reading a lab ConfigMap as criteria that an API is serving properly.
 
-Ghi rõ điều kiện dừng và escalation: lỗi RBAC, nguồn Git không rõ, diff có xóa dữ liệu hoặc thao tác vượt quyền được giao. Runbook nên giúp người trực biết khi nào đủ bằng chứng để hành động và khi nào cần phối hợp owner khác.
+Clearly state stop conditions and escalation triggers: RBAC errors, unclear Git source, diffs deleting data, or actions exceeding delegated authority. A runbook should help on-call responders know when they have enough evidence to act and when to coordinate with another owner.
 
-## 11. Quy tắc kiểm tra trước merge
+## 11. Pre-Merge Validation Rules
 
-Kiểm tra nên bao phủ cả schema lẫn ý nghĩa, dựa trên output render thay vì chỉ từng file base/overlay.
+Checks should cover both schema and semantics, based on rendered output rather than only individual base/overlay files.
 
-| Kiểm tra | Ví dụ lỗi cần phát hiện |
+| Check | Example error to catch |
 |---|---|
-| Tên theo mẫu và duy nhất | Hai generator tạo cùng `checkout-dev-c001` |
-| Nhãn bắt buộc có giá trị hợp lệ | Owner rỗng, environment viết `production` ngoài từ điển |
-| Nhãn nhất quán với spec | Label dev nhưng destination là namespace prod |
-| Catalog có owner thật | Owner slug không còn ánh xạ tới nhóm vận hành |
-| Runbook tồn tại và liên kết dùng được | File bị đổi path, URL cũ hoặc quyền mở link thiếu |
-| Render đúng phạm vi | Label transformer vô tình thêm owner vào selector |
-| Review đúng chủ thể | Thay project/source/destination nhưng thiếu review nền tảng |
-| Vòng đời được giải thích | Đổi tên Application kéo theo tạo/xóa ngoài dự định |
+| Patterned, unique names | Two generators both produce `checkout-dev-c001` |
+| Required labels have valid values | Empty owner, environment spelled `production` outside vocabulary |
+| Labels consistent with spec | Label says dev while destination is a prod namespace |
+| Catalog has a real owner | Owner slug no longer maps to an operational team |
+| Runbook exists and links work | File moved path, stale URL, or missing access to open link |
+| Render scope accurate | Label transformer accidentally injects owner into selectors |
+| Proper reviewer coverage | Project/source/destination modified without platform review |
+| Lifecycle explained | Renaming an Application triggers unintended creation/deletion |
 
-Từ gốc repo lab, có thể xem output Kustomize và kiểm tra schema với cluster dùng thử:
+From the lab repo root, inspect Kustomize output and validate schema against the test cluster:
 
 ```bash
 kubectl kustomize workloads/checkout/overlays/dev-c001
@@ -399,24 +399,24 @@ kubectl --context management apply --dry-run=server --validate=strict \
   -f applications/checkout/dev-c001.yaml
 ```
 
-Namespace phải tồn tại để phép thử server-side phù hợp. Dry-run không thay thế kiểm tra Argo CD project policy, CODEOWNERS hoặc link runbook. Kết quả render hợp lệ cũng chưa chứng minh owner/catalog có ý nghĩa đúng.
+The namespace must exist for server-side dry-run to run appropriately. Dry-run does not replace checking Argo CD project policy, CODEOWNERS, or runbook links. Valid rendered output also does not prove owner/catalog semantics are accurate.
 
-Nếu CI đọc catalog để so owner, dùng schema rõ và báo lỗi cụ thể như “owner không có trong danh sách nhóm”, “Application name lệch với deployment instance”, “runbook path không tồn tại”. Tránh tự sửa metadata hàng loạt rồi merge mà không cho người review thấy ảnh hưởng.
+If CI reads the catalog to validate owners, use a strict schema and report specific errors such as "owner not in team list," "Application name mismatches deployment instance," or "runbook path does not exist." Avoid auto-fixing metadata in bulk and merging without reviewers seeing the impact.
 
-Một ngoại lệ cần có lý do, owner, phạm vi và thời hạn xem lại. Nếu mọi ứng dụng cũ được miễn toàn bộ quy tắc vĩnh viễn, catalog sẽ tiếp tục không đủ tin cậy để vận hành.
+An exception requires a reason, owner, scope, and review expiration. If all legacy apps are permanently exempted from all rules, the catalog remains unreliable for operations.
 
-## 12. Lab: kiểm tra metadata ở cả Application và resource live
+## 12. Lab: Verify Metadata on Both Application and Live Resources
 
-Chuẩn bị cluster dùng thử c001 với Argo CD trong namespace `argocd`, namespace workload `checkout-dev`, repo/credential đọc được và quyền quản lý ConfigMap. Trong lab, context `management` trỏ chính cluster này.
+Prepare test cluster c001 with Argo CD in namespace `argocd`, workload namespace `checkout-dev`, readable repo/credentials, and ConfigMap management permissions. In the lab, context `management` points to this cluster.
 
 ```bash
 kubectl --context management config current-context
 kubectl --context management create namespace checkout-dev
 ```
 
-Nếu namespace đã có, kiểm tra phạm vi rồi bỏ qua bước tạo. Commit workload/catalog/runbook trước, lấy SHA thực có output workload, rồi điền `targetRevision` của Application. Với monorepo, Application có thể pin một commit đã có workload mà không cần cùng file Application tự chứa SHA của chính commit đang được tạo.
+If the namespace already exists, verify scope and skip creation. Commit workloads/catalog/runbook first, obtain the real SHA containing workload output, then fill in the Application's `targetRevision`. In a monorepo, an Application can pin a commit that already contains the workload without requiring the Application file itself to hold the SHA of the very commit being created.
 
-Tạo project/Application từ các file đã chuẩn bị:
+Create the project/Application from the prepared files:
 
 ```bash
 kubectl --context management apply -f projects/team-checkout-dev.yaml
@@ -426,7 +426,7 @@ argocd app sync checkout-dev-c001
 argocd app wait checkout-dev-c001 --sync --timeout 120
 ```
 
-Kiểm tra nhãn quản lý và nhãn workload bằng hai lệnh riêng:
+Verify management labels and workload labels with two separate commands:
 
 ```bash
 kubectl --context management -n argocd get applications \
@@ -437,39 +437,39 @@ kubectl --context management -n checkout-dev get configmaps \
   -L platform.example.com/owner,platform.example.com/environment
 ```
 
-Kỳ vọng Application `checkout-dev-c001` và ConfigMap `checkout-settings` đều có owner/environment/cluster-id theo quy ước. Đối chiếu Application destination thật với catalog; nhãn cluster-id giống nhau chưa đủ chứng minh đích đúng.
+Expect both Application `checkout-dev-c001` and ConfigMap `checkout-settings` to carry owner/environment/cluster-id per convention. Cross-check the Application's actual destination against the catalog; matching cluster-id labels alone do not prove the target is right.
 
-Mở liên kết runbook từ UI khi đã thay URL ví dụ bằng nơi xuất bản thực tế của tổ chức. Nếu tài liệu chỉ có trong repo, cần một đường truy cập ổn định được phép cho người trực; file đã tồn tại không tự làm URL `ops.example.com` hoạt động.
+Open the runbook link from the UI once the example URL has been replaced with your organization's real publishing location. If docs live only in the repo, provide a stable, accessible link for on-call responders; simply having a file in Git does not make `ops.example.com` work.
 
-Ghi UID Application và ConfigMap trước bài chuyển owner ở phần sau. Bằng chứng này giúp phân biệt cập nhật metadata với xóa/tạo lại object cùng tên.
+Record the Application and ConfigMap UIDs before the ownership transfer exercise in the next section. This evidence distinguishes metadata updates from deleting/recreating objects of the same name.
 
-## 13. Chuyển owner hoặc đổi quy ước mà giữ rõ vòng đời
+## 13. Transferring Owners or Changing Conventions While Keeping Lifecycle Clear
 
-Giả sử dịch vụ chuyển từ `team-checkout` sang `team-commerce-runtime`. Không đổi Application name thành một tên mới chỉ vì team mới nhận quản lý. Service ID, deployment identity và destination có thể giữ nguyên nếu phạm vi triển khai không đổi.
+Suppose the service transfers from `team-checkout` to `team-commerce-runtime`. Do not rename the Application to a new name just because a new team took over management. Service ID, deployment identity, and destination can remain unchanged if deployment scope did not change.
 
-Một thay đổi bàn giao nên gồm:
+A handover change should include:
 
-1. Owner mới xác nhận trách nhiệm, người trực và escalation route hoạt động.
-2. Cập nhật catalog, label Application/AppProject/workload và link runbook khi cần.
-3. Cập nhật CODEOWNERS, quyền Git và quy tắc review phù hợp.
-4. Review riêng quyền Argo CD/SSO/Kubernetes nếu có chuyển quyền; owner label không tự thực hiện bước đó.
-5. Render và xem diff selector/Pod template cùng các selector ApplicationSet liên quan.
-6. Triển khai metadata, kiểm tra UID/resource, truy vấn theo owner mới và thử tìm runbook.
-7. Thu hồi quyền owner cũ theo quyết định bàn giao, không xóa credential dùng chung ngoài phạm vi.
+1. The new owner confirms responsibility, on-call coverage, and working escalation routes.
+2. Update catalog, Application/AppProject/workload labels, and runbook links as needed.
+3. Update CODEOWNERS, Git permissions, and matching review rules.
+4. Review Argo CD/SSO/Kubernetes permissions separately if access is transferred; owner labels do not perform that step.
+5. Render and inspect diffs for selectors/Pod templates and any relevant ApplicationSet selectors.
+6. Deploy metadata, verify UID/resources, query by the new owner, and verify finding the runbook.
+7. Revoke old owner access per handover decision without deleting shared credentials out of scope.
 
-Trong repo lab, commit thay đổi label workload trước rồi cập nhật Application pin SHA mới, đồng thời đưa metadata/catalog về cùng owner. Sau sync, kiểm tra ConfigMap vẫn giữ UID cũ và label owner mới. Application CR cũng phải giữ UID khi chỉ cập nhật metadata/spec cùng tên/namespace.
+In the lab repo, commit the workload label change first, then update the Application to pin the new SHA while aligning metadata/catalog to the same owner. After syncing, confirm the ConfigMap retained its old UID and received the new owner label. The Application CR must also keep its UID when only metadata/spec are updated under the same name/namespace.
 
-Nếu workload là Deployment, label mới trong Pod template có thể gây rollout; kiểm tra đó có nằm trong thay đổi dự kiến không. Nếu owner nằm trong selector cũ, không áp một đổi label đại trà: cần kế hoạch chuyển selector/resource riêng, vì Deployment selector không thể cập nhật tại chỗ.
+If the workload is a Deployment, a new label in the Pod template can trigger a rollout; check whether that is intended. If owner was in the old selector, do not blindly push a label change: plan a dedicated selector/resource migration, because Deployment selectors cannot be updated in place.
 
-Với đổi tên dịch vụ hoặc cấu trúc repo, tách các việc: đổi path, đổi slug hiển thị, đổi resource name và chuyển ownership. Đổi path có thể làm Argo CD không render được nếu Application chưa cập nhật; đổi resource name có thể tạo/xóa; đổi tracking không đúng có thể gây quản lý chồng chéo. Mỗi việc cần diff và điều kiện kiểm chứng tương ứng.
+When renaming a service or restructuring a repo, separate the tasks: path change, display slug change, resource rename, and ownership transfer. Changing a path can break Argo CD rendering if the Application is not updated; renaming resources can cause create/delete; mishandling tracking can cause overlapping management. Each task needs its own diff and verification criteria.
 
-Khi rollback một thay đổi metadata, xem cả quyền và owner thực tế đã bàn giao. Revert label không tự đưa trách nhiệm hoặc quyền truy cập của các team trở lại trạng thái trước.
+When rolling back a metadata change, examine real permissions and actual handed-over responsibilities. Reverting a label does not automatically restore team responsibilities or access permissions to their prior state.
 
-## 14. Kiểm kê định kỳ và tiêu chí quy ước có ích
+## 14. Periodic Auditing and Useful Convention Criteria
 
-Tạo báo cáo từ Application và catalog để tìm owner thiếu, nhãn lệch hoặc runbook cũ. Chỉ đọc các field cần thiết, không xuất Cluster Secret credential để làm một báo cáo metadata.
+Generate reports from Applications and the catalog to catch missing owners, mismatched labels, or stale runbooks. Read only required fields; do not dump Cluster Secret credentials to generate a metadata report.
 
-Một truy vấn nhanh cho các Application thuộc hệ thống commerce:
+A quick query for Applications belonging to the commerce system:
 
 ```bash
 kubectl --context management -n argocd get applications \
@@ -477,19 +477,19 @@ kubectl --context management -n argocd get applications \
   -L platform.example.com/service-id,platform.example.com/owner,platform.example.com/environment,platform.example.com/cluster-id
 ```
 
-Kết quả này chỉ gồm object đã có nhãn part-of; nó không phát hiện được những object bị thiếu chính nhãn dùng để lọc. Vì vậy cần đối chiếu thêm danh sách Application thuộc phạm vi và catalog chuẩn. Tài khoản bị giới hạn Argo CD RBAC cũng có thể chỉ nhìn thấy một phần inventory.
+This result includes only objects carrying the `part-of` label; it will not find objects missing the very label used to filter. Therefore, also reconcile against the full in-scope Application list and authoritative catalog. Accounts restricted by Argo CD RBAC may also see only part of the inventory.
 
-| Dấu hiệu | Điều cần sửa |
+| Sign | What needs fixing |
 |---|---|
-| Application có owner nhưng Pod/resource không có | Cơ chế render/lan truyền metadata chưa được định nghĩa |
-| Link runbook mở được nhưng không chỉ đúng ứng dụng | Ánh xạ identity và nội dung runbook |
-| Team owner không còn tồn tại | Catalog, escalation và quyền truy cập liên quan |
-| Nhãn dev nhưng destination prod | Sai cấu hình có ảnh hưởng triển khai, cần xử lý theo phạm vi thực |
-| Đổi owner làm sync lỗi immutable selector | Quy ước label đã đi vào selector; cần kế hoạch sửa thiết kế |
-| CODEOWNERS có file nhưng PR bỏ qua review | Rule bảo vệ branch/ruleset hoặc ownership path chưa hiệu lực |
-| Hai Application cùng trỏ một resource | Danh tính deployment, tracking và nguồn sở hữu cần được xác định |
-| Resource tree đúng nhưng owner label sai | Tracking kỹ thuật không thay tính đúng đắn của catalog |
+| Application has owner but Pods/resources do not | Metadata rendering/propagation mechanism is undefined |
+| Runbook link opens but points to wrong app | Identity mapping and runbook content |
+| Owner team no longer exists | Catalog, escalation, and related access rights |
+| Dev label yet prod destination | Misconfiguration with deployment impact; fix per real scope |
+| Changing owner fails sync with immutable selector | Label convention leaked into selectors; plan design fix |
+| CODEOWNERS file exists yet PRs bypass review | Branch protection/ruleset or ownership path not enforced |
+| Two Applications point to same resource | Deployment identity, tracking, and owning source must be resolved |
+| Resource tree looks right yet owner label is wrong | Technical tracking does not substitute for catalog accuracy |
 
-Quy ước được coi là dùng được khi người chưa quen dịch vụ vẫn tìm đúng Application, xác nhận đúng cluster/namespace, tìm được owner thật, mở được runbook và hiểu rõ bước triển khai/khôi phục trong phạm vi được giao. Việc kiểm tra nên được lặp lại khi có đổi owner, đổi repo, thêm cluster hoặc thay topology dịch vụ.
+Conventions are useful when someone unfamiliar with a service can still locate the right Application, confirm the exact cluster/namespace, find the real owner, open the runbook, and understand deploy/recovery steps within their delegated scope. Auditing should repeat whenever owners change, repos change, clusters are added, or service topologies shift.
 
-Một bộ quy ước nhỏ, được kiểm tra trên output render và gắn với trách nhiệm thật sẽ có giá trị lâu dài hơn một danh sách tên đẹp. Giữ danh tính ổn định, tách metadata mô tả khỏi quyền và tracking, rồi dùng lab cùng diễn tập vận hành để kiểm chứng rằng những thông tin đó giúp người trực hành động đúng.
+A small set of conventions, verified on rendered output and tied to real responsibilities, provides far more lasting value than a pretty naming list. Keep identities stable, separate descriptive metadata from permissions and tracking, and use labs and operational drills to prove the information helps responders act accurately.

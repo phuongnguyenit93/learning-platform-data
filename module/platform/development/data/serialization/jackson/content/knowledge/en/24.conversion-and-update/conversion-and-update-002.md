@@ -1,21 +1,21 @@
-# Phân biệt chuyển giá trị trong bộ nhớ và đọc một tài liệu JSON
+# Distinguishing In-Memory Value Conversion from Reading a JSON Document
 
-Jackson có hai nhóm thao tác dễ bị nhầm lẫn: **chuyển một giá trị Java đang có trong bộ nhớ sang kiểu Java khác** và **đọc một tài liệu JSON từ chuỗi, byte hoặc stream**. `ObjectMapper.convertValue(...)` phục vụ nhóm thứ nhất; `readValue(...)` phục vụ nhóm thứ hai.
+Jackson has two groups of operations that are easy to confuse: **converting an existing in-memory Java value to another Java type** and **reading a JSON document from a string, bytes, or stream**. `ObjectMapper.convertValue(...)` serves the first group; `readValue(...)` serves the second group.
 
-Hai thao tác có thể tạo ra kết quả giống nhau trong ví dụ đơn giản, nhưng chúng bắt đầu từ hai loại đầu vào khác nhau và đi qua hai luồng xử lý khác nhau. Nếu đầu vào là một object Java, hãy dùng API chuyển đổi trong bộ nhớ. Nếu đầu vào là văn bản hoặc byte JSON, hãy parse tài liệu bằng `readValue(...)`. Đưa một chuỗi JSON vào `convertValue(...)` không có nghĩa Jackson sẽ parse chuỗi đó thành object.
+Both operations can produce the same result in simple examples, but they start from two different kinds of input and go through two different processing paths. If the input is a Java object, use the in-memory conversion API. If the input is JSON text or bytes, parse the document with `readValue(...)`. Passing a JSON string into `convertValue(...)` does not mean Jackson will parse that string into an object.
 
-## 1. Hai bài toán khác nhau
+## 1. Two different problems
 
-Giả sử ứng dụng có kiểu đích:
+Suppose the application has a target type:
 
 ```java
 public record UserDto(Long id, String name, boolean active) {
 }
 ```
 
-Ứng dụng có thể nhận dữ liệu theo hai cách:
+The application may receive data in two ways:
 
-**Trường hợp A — đã có object Java:**
+**Case A — already have a Java object:**
 
 ```java
 Map<String, Object> source = Map.of(
@@ -27,9 +27,9 @@ Map<String, Object> source = Map.of(
 UserDto user = mapper.convertValue(source, UserDto.class);
 ```
 
-Jackson chuyển giá trị `Map` đang nằm trong heap thành `UserDto`.
+Jackson converts the `Map` value residing on the heap into `UserDto`.
 
-**Trường hợp B — đang có tài liệu JSON:**
+**Case B — have a JSON document:**
 
 ```java
 String json = """
@@ -43,41 +43,41 @@ String json = """
 UserDto user = mapper.readValue(json, UserDto.class);
 ```
 
-Jackson parse nội dung JSON, tạo token rồi deserialize thành `UserDto`.
+Jackson parses the JSON content, produces tokens, and deserializes them into `UserDto`.
 
-| Câu hỏi | API phù hợp |
+| Question | Appropriate API |
 |---|---|
-| Tôi đã có `Map`, POJO, record hoặc object Java và muốn chuyển sang kiểu khác | `convertValue(...)` |
-| Tôi có chuỗi JSON cần parse thành object | `readValue(String, ...)` |
-| Tôi có byte JSON từ HTTP/file/message | `readValue(byte[], ...)` hoặc đọc từ stream |
-| Tôi có `JsonNode` và muốn chuyển thành DTO | `treeToValue(...)` hoặc `convertValue(...)` |
-| Tôi có POJO và muốn tạo cây JSON trong bộ nhớ | `valueToTree(...)` |
+| I already have a `Map`, POJO, record, or Java object and want to convert to another type | `convertValue(...)` |
+| I have a JSON string that needs to be parsed into an object | `readValue(String, ...)` |
+| I have JSON bytes from HTTP/file/message | `readValue(byte[], ...)` or read from stream |
+| I have a `JsonNode` and want to convert to a DTO | `treeToValue(...)` or `convertValue(...)` |
+| I have a POJO and want to create an in-memory JSON tree | `valueToTree(...)` |
 
-## 2. convertValue chuyển một giá trị đang ở trong bộ nhớ
+## 2. convertValue converts an in-memory value
 
-`ObjectMapper.convertValue(fromValue, targetType)` nhận một object Java làm nguồn và một kiểu đích. Jackson dùng cơ chế serialize/deserializer nội bộ để chuyển dữ liệu qua biểu diễn token trong bộ nhớ, thường dựa trên `TokenBuffer`, rồi deserialize token đó thành kiểu đích.
+`ObjectMapper.convertValue(fromValue, targetType)` takes a Java object as source and a target type. Jackson uses its internal serialization/deserialization mechanism to pass data through an in-memory token representation, typically backed by `TokenBuffer`, and then deserializes those tokens into the target type.
 
-Luồng khái quát:
+Conceptual flow:
 
 ```text
-Object Java nguồn
+Source Java object
        |
        v
-Serializer của Jackson
+Jackson Serializer
        |
        v
-TokenBuffer trong bộ nhớ
+In-memory TokenBuffer
        |
        v
-Deserializer của Jackson
+Jackson Deserializer
        |
        v
-Object Java đích
+Target Java object
 ```
 
-Không cần tạo một chuỗi JSON hoàn chỉnh rồi parse lại chuỗi đó. Vì vậy, `convertValue` hữu ích khi ứng dụng đã có dữ liệu Java và muốn tái sử dụng mapping rules của Jackson.
+There is no need to produce a full JSON string and parse it back. Therefore, `convertValue` is useful when the application already has Java data and wants to reuse Jackson's mapping rules.
 
-Ví dụ POJO sang DTO:
+Example POJO to DTO:
 
 ```java
 public record CustomerEntityView(
@@ -106,11 +106,11 @@ CustomerResponse response = mapper.convertValue(
 );
 ```
 
-Ví dụ này chỉ chuyển được nếu các property mà Jackson serialize từ nguồn có thể được bind vào kiểu đích. `convertValue` không phải một bộ sao chép property tổng quát như một số bean-mapping library. Nó vẫn tuân theo serializer, deserializer, annotation, module và feature của mapper.
+This example only converts successfully if the properties Jackson serializes from the source can be bound into the target type. `convertValue` is not a general-purpose property copier like some bean-mapping libraries. It still obeys the mapper's serializers, deserializers, annotations, modules, and features.
 
-## 3. readValue đọc một tài liệu JSON thực sự
+## 3. readValue reads an actual JSON document
 
-`readValue(...)` nhận dữ liệu JSON từ nhiều dạng nguồn:
+`readValue(...)` accepts JSON data from many kinds of sources:
 
 ```java
 UserDto fromText = mapper.readValue(json, UserDto.class);
@@ -119,9 +119,9 @@ UserDto fromFile = mapper.readValue(jsonFile.toFile(), UserDto.class);
 UserDto fromStream = mapper.readValue(inputStream, UserDto.class);
 ```
 
-Jackson tạo parser cho nguồn đầu vào, đọc token JSON, kiểm tra cú pháp theo parser configuration và deserialize vào kiểu đích.
+Jackson creates a parser for the input source, reads JSON tokens, checks syntax according to the parser configuration, and deserializes into the target type.
 
-Luồng khái quát:
+Conceptual flow:
 
 ```text
 String / byte[] / InputStream / Reader / File
@@ -133,17 +133,17 @@ String / byte[] / InputStream / Reader / File
               JSON tokens
                     |
                     v
-          Deserializer của Jackson
+         Jackson Deserializer
                     |
                     v
-              Object Java
+              Java Object
 ```
 
-`readValue` là API phù hợp khi dữ liệu đến từ request body, file JSON, message broker, object storage hoặc một hệ thống khác. Nó kiểm tra dữ liệu như một tài liệu JSON thay vì xem đầu vào là một object Java đã tồn tại.
+`readValue` is the right API when data comes from a request body, JSON file, message broker, object storage, or another system. It validates the data as a JSON document rather than treating the input as an existing Java object.
 
-## 4. Một lỗi thường gặp: đưa chuỗi JSON vào convertValue
+## 4. A common mistake: passing a JSON string to convertValue
 
-Đoạn code sau không parse object JSON:
+The following code does not parse a JSON object:
 
 ```java
 String json = "{\"id\":101,\"name\":\"An\",\"active\":true}";
@@ -151,23 +151,23 @@ String json = "{\"id\":101,\"name\":\"An\",\"active\":true}";
 UserDto user = mapper.convertValue(json, UserDto.class);
 ```
 
-Nguồn của `convertValue` là một Java `String`. Jackson xử lý nó như một giá trị string, tương đương token JSON string:
+The source of `convertValue` is a Java `String`. Jackson treats it as a string value, equivalent to a JSON string token:
 
 ```json
 "{\"id\":101,\"name\":\"An\",\"active\":true}"
 ```
 
-Đây không phải JSON object có ba field. Khi deserialize token string thành `UserDto`, Jackson thường báo lỗi ánh xạ vì kiểu đích là object.
+This is not a JSON object with three fields. When deserializing a string token into `UserDto`, Jackson usually reports a mapping error because the target type is an object.
 
-Hãy dùng:
+Use:
 
 ```java
 UserDto user = mapper.readValue(json, UserDto.class);
 ```
 
-Quy tắc cần nhớ: `convertValue` nhận giá trị Java; `readValue` nhận nội dung JSON. Nếu biến có kiểu `String`, hãy xác định nó là văn bản thông thường hay là một tài liệu JSON được mã hóa dưới dạng văn bản.
+Rule to remember: `convertValue` accepts a Java value; `readValue` accepts JSON content. If a variable is of type `String`, determine whether it is plain text or a JSON document encoded as text.
 
-Ngược lại, nếu một property JSON thực sự chứa chuỗi văn bản có ký tự `{` và `}`, ví dụ:
+Conversely, if a JSON property genuinely contains a text string with `{` and `}` characters, for example:
 
 ```json
 {
@@ -175,11 +175,11 @@ Ngược lại, nếu một property JSON thực sự chứa chuỗi văn bản 
 }
 ```
 
-thì `rawText` vẫn là string. Chỉ parse nội dung của nó thành một tài liệu JSON thứ hai nếu contract yêu cầu rõ điều đó.
+then `rawText` is still a string. Only parse its content into a second JSON document if the contract explicitly requires it.
 
-## 5. Chuyển đổi Map sang POJO hoặc record
+## 5. Converting a Map to a POJO or record
 
-Một use case phổ biến là nhận dữ liệu đã được chuyển thành `Map<String, Object>` bởi tầng khác rồi ánh xạ sang DTO:
+A common use case is receiving data already converted into `Map<String, Object>` by another layer and mapping it to a DTO:
 
 ```java
 Map<String, Object> payload = new HashMap<>();
@@ -190,22 +190,22 @@ payload.put("active", true);
 UserDto user = mapper.convertValue(payload, UserDto.class);
 ```
 
-Các key trong map được xem như tên property. Value được chuyển qua deserializer của kiểu property tương ứng.
+Map keys are treated as property names. Values are converted through the deserializer for the corresponding property type.
 
-Việc chuyển đổi có thể chịu ảnh hưởng của:
+Conversion can be affected by:
 
-- Tên property và annotation như `@JsonProperty`.
-- Constructor/record creator mà Jackson sử dụng.
-- `@JsonIgnoreProperties` và cấu hình unknown property.
-- Scalar coercion, ví dụ chuyển một số kiểu number phù hợp.
-- Custom deserializer hoặc module đã đăng ký.
-- Null handling và inclusion không giống nhau giữa serialize/deserialization.
+- Property names and annotations like `@JsonProperty`.
+- The constructor/record creator used by Jackson.
+- `@JsonIgnoreProperties` and unknown property configuration.
+- Scalar coercion, such as converting certain compatible number types.
+- Registered custom deserializers or modules.
+- Differences in null handling and inclusion between serialization and deserialization.
 
-Nếu key trong map không khớp property đích, hành vi phụ thuộc cấu hình unknown property. Với mapper mặc định, `FAIL_ON_UNKNOWN_PROPERTIES` thường được bật cho POJO trong nhiều cấu hình Jackson thuần; framework có thể cấu hình khác. Hãy dùng đúng mapper production và không dựa vào một default không được xác nhận.
+If a key in the map does not match a target property, behavior depends on the unknown property configuration. With a default mapper, `FAIL_ON_UNKNOWN_PROPERTIES` is typically enabled for POJOs in many vanilla Jackson setups; frameworks may configure it differently. Use the exact production mapper and do not rely on an unverified default.
 
-## 6. Chuyển POJO sang Map hoặc kiểu Java tổng quát
+## 6. Converting a POJO to a Map or general Java type
 
-`convertValue` cũng có thể chuyển một object thành map:
+`convertValue` can also convert an object to a map:
 
 ```java
 UserDto user = new UserDto(101L, "An", true);
@@ -216,15 +216,15 @@ Map<String, Object> map = mapper.convertValue(
 );
 ```
 
-Map được tạo dựa trên property mà Jackson serialize. Vì vậy, annotation như `@JsonProperty`, `@JsonIgnore`, view, filter hoặc custom serializer có thể làm thay đổi các entry xuất hiện trong map.
+The map is created based on the properties that Jackson serializes. Therefore, annotations such as `@JsonProperty`, `@JsonIgnore`, views, filters, or custom serializers can alter which entries appear in the map.
 
-Điều này có nghĩa `convertValue` không nhất thiết sao chép toàn bộ field nội bộ của object. Nó chuyển theo góc nhìn serialization của Jackson. Nếu một field bị `@JsonIgnore`, field đó thường không có trong token trung gian và sẽ không xuất hiện trong map kết quả.
+This means `convertValue` does not necessarily copy every internal field of the object. It converts from Jackson's serialization perspective. If a field is annotated with `@JsonIgnore`, that field is typically absent from the intermediate tokens and will not appear in the resulting map.
 
-## 7. Dùng TypeReference hoặc JavaType cho generic target
+## 7. Using TypeReference or JavaType for generic targets
 
-Khi kiểu đích có generic, không nên dùng raw class vì Java type erasure làm mất thông tin tham số.
+When the target type has generics, do not use raw classes because Java type erasure drops parameter information.
 
-Ví dụ chuyển map sang list DTO:
+Example converting a map list to a DTO list:
 
 ```java
 List<Map<String, Object>> rows = loadRows();
@@ -235,7 +235,7 @@ List<UserDto> users = mapper.convertValue(
 );
 ```
 
-Với `readValue`, cũng cần cung cấp generic type:
+With `readValue`, generic types must also be supplied:
 
 ```java
 List<UserDto> users = mapper.readValue(
@@ -244,7 +244,7 @@ List<UserDto> users = mapper.readValue(
 );
 ```
 
-Nếu kiểu được xác định tại runtime, tạo `JavaType`:
+If the type is determined at runtime, construct a `JavaType`:
 
 ```java
 JavaType listType = mapper.getTypeFactory()
@@ -254,7 +254,7 @@ List<UserDto> converted = mapper.convertValue(rows, listType);
 List<UserDto> parsed = mapper.readValue(json, listType);
 ```
 
-Với wrapper generic:
+With a generic wrapper:
 
 ```java
 JavaType responseType = mapper.getTypeFactory()
@@ -263,11 +263,11 @@ JavaType responseType = mapper.getTypeFactory()
 ApiResponse<UserDto> response = mapper.readValue(json, responseType);
 ```
 
-Thông tin generic đầy đủ giúp Jackson chọn đúng deserializer cho từng phần tử hoặc property lồng nhau.
+Full generic information helps Jackson select the right deserializer for each element or nested property.
 
-## 8. Chuyển đổi JsonNode với treeToValue và convertValue
+## 8. Converting JsonNode with treeToValue and convertValue
 
-Nếu nguồn đã là `JsonNode`, có hai API thường dùng:
+If the source is already a `JsonNode`, two APIs are commonly used:
 
 ```java
 JsonNode tree = mapper.readTree(json);
@@ -276,16 +276,16 @@ UserDto first = mapper.treeToValue(tree, UserDto.class);
 UserDto second = mapper.convertValue(tree, UserDto.class);
 ```
 
-`treeToValue(...)` diễn đạt rõ ý định: chuyển một JSON tree thành kiểu Java. `convertValue(...)` tổng quát hơn và cũng có thể nhận `JsonNode` làm nguồn.
+`treeToValue(...)` clearly expresses intent: converting a JSON tree into a Java type. `convertValue(...)` is more general and can also take a `JsonNode` as source.
 
-Ở chiều ngược lại, `valueToTree(...)` chuyển object Java thành cây JSON trong bộ nhớ:
+In the reverse direction, `valueToTree(...)` converts a Java object into an in-memory JSON tree:
 
 ```java
 UserDto user = new UserDto(101L, "An", true);
 JsonNode tree = mapper.valueToTree(user);
 ```
 
-Các API tree hữu ích khi cần kiểm tra hoặc sửa JSON trong bộ nhớ:
+Tree APIs are useful when you need to inspect or modify JSON in memory:
 
 ```java
 ObjectNode tree = (ObjectNode) mapper.valueToTree(user);
@@ -294,33 +294,33 @@ tree.put("source", "admin-console");
 UserDto converted = mapper.treeToValue(tree, UserDto.class);
 ```
 
-Lưu ý `treeToValue` không đọc một chuỗi JSON. Nó nhận một `JsonNode` đã tồn tại. Nếu nguồn là chuỗi, parse bằng `readTree(...)` trước.
+Note that `treeToValue` does not read a JSON string. It takes an existing `JsonNode`. If the source is a string, parse it with `readTree(...)` first.
 
-## 9. convertValue không phải cast hoặc copy object đơn giản
+## 9. convertValue is not a cast or simple object copy
 
-Không nên hiểu `convertValue` như một phép ép kiểu Java:
+Do not think of `convertValue` as a Java cast:
 
 ```java
-UserDto dto = (UserDto) source; // Đây là cast, không phải mapping.
+UserDto dto = (UserDto) source; // This is a cast, not mapping.
 ```
 
-Cast chỉ hợp lệ nếu object runtime đã là `UserDto`. `convertValue` tạo object đích thông qua quy trình serialize/deserialize của Jackson.
+A cast is only valid if the runtime object is already a `UserDto`. `convertValue` creates the target object through Jackson's serialize/deserialize pipeline.
 
-Nó cũng không tương đương một deep clone tổng quát. Kết quả phụ thuộc cấu trúc JSON-like mà serializer tạo ra. Các đặc tính Java không được biểu diễn qua JSON token có thể không được giữ, ví dụ:
+It is also not equivalent to a general-purpose deep clone. The result depends on the JSON-like structure produced by the serializer. Java characteristics not represented via JSON tokens may not be preserved, for example:
 
-- Object identity hoặc quan hệ chia sẻ cùng một instance.
-- Kiểu concrete nếu không có type metadata.
-- Field bị ignore hoặc không có accessor serialize.
-- State nội bộ không được serializer xuất ra.
-- Một số kiểu tài nguyên, stream, proxy hoặc object có vòng tham chiếu.
+- Object identity or shared relationships pointing to the same instance.
+- Concrete types if there is no type metadata.
+- Ignored fields or fields without serialization accessors.
+- Internal state not emitted by the serializer.
+- Certain resource types, streams, proxies, or objects with reference cycles.
 
-Nếu object graph có vòng tham chiếu, Jackson có thể báo lỗi self-reference hoặc xử lý theo annotation/identity configuration. `convertValue` không tự động sao chép graph tùy ý mà không có quy tắc.
+If the object graph has reference cycles, Jackson may report a self-reference error or handle it according to annotations/identity configuration. `convertValue` does not automatically copy arbitrary graphs without rules.
 
-## 10. Custom serializer và deserializer ảnh hưởng convertValue
+## 10. Custom serializers and deserializers affect convertValue
 
-Vì `convertValue` dùng cơ chế serialization và deserialization của mapper, custom module có thể ảnh hưởng cả hai chiều.
+Because `convertValue` uses the mapper's serialization and deserialization mechanisms, custom modules can affect both directions.
 
-Ví dụ custom serializer ghi `Money` thành string:
+Example custom serializer writing `Money` as a string:
 
 ```java
 public final class MoneySerializer extends StdSerializer<Money> {
@@ -339,15 +339,15 @@ public final class MoneySerializer extends StdSerializer<Money> {
 }
 ```
 
-Nếu convert một object chứa `Money` sang kiểu đích cũng có `Money`, token trung gian có thể là string. Deserializer của `Money` phải hiểu đúng string đó. Nếu deserializer mặc định mong đợi object `{currency, amount}`, conversion có thể thất bại.
+If converting an object containing `Money` to a target type that also contains `Money`, the intermediate token may be a string. `Money`'s deserializer must understand that string. If the default deserializer expects an object `{currency, amount}`, the conversion can fail.
 
-Đây là một ví dụ cho thấy `convertValue` chịu ảnh hưởng của JSON contract nội bộ do serializer tạo ra. Nếu cần xác nhận chính xác cách dữ liệu sẽ đi qua wire, hãy serialize thành byte JSON rồi đọc lại bằng `readValue`, đồng thời test contract output độc lập.
+This shows that `convertValue` is influenced by the internal JSON contract generated by the serializer. If you need to verify the exact way data goes over the wire, serialize to JSON bytes and read back with `readValue`, while testing the output contract independently.
 
-## 11. convertValue không được bảo đảm giống hệt serialize rồi readValue
+## 11. convertValue is not guaranteed to be identical to serialize then readValue
 
-Javadoc của Jackson mô tả `convertValue` có mục tiêu chức năng gần với serialize rồi deserialize, nhưng conversion không được bảo đảm giống hệt việc tạo JSON text rồi parse lại. Một số serializer/deserializer có thể dựa vào chi tiết của parser hoặc định dạng token cụ thể; conversion qua `TokenBuffer` có thể khác so với đường đi qua JSON byte/text.
+Jackson's Javadoc describes `convertValue` as functionally similar to serializing then deserializing, but conversion is not guaranteed to be strictly identical to generating JSON text and parsing it back. Some serializers/deserializers may rely on parser details or specific token formats; conversion via `TokenBuffer` can differ from the path through JSON bytes/text.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```java
 Target converted = mapper.convertValue(source, Target.class);
@@ -356,18 +356,18 @@ byte[] jsonBytes = mapper.writeValueAsBytes(source);
 Target parsed = mapper.readValue(jsonBytes, Target.class);
 ```
 
-Hai kết quả thường giống nhau với kiểu dữ liệu thông thường và cấu hình phù hợp. Nhưng nếu ứng dụng có custom serializer, custom deserializer, polymorphic type handling, raw output hoặc format phụ thuộc parser, hãy kiểm tra cả hai đường đi thay vì giả định chúng luôn tương đương.
+The two results are usually the same for common data types and matching configurations. However, if the application has custom serializers, custom deserializers, polymorphic type handling, raw output, or parser-dependent formats, test both paths instead of assuming they are always equivalent.
 
-Một số feature xử lý root wrapping/unwrapping hoặc định dạng đặc thù cũng có thể không có ngữ nghĩa giống nhau giữa convert và thao tác JSON text. Nếu contract phụ thuộc các feature này, hãy dùng `writeValue`/`readValue` trên đúng wire representation và test thực tế.
+Some features handling root wrapping/unwrapping or specialized formats may also not share identical semantics between convert and JSON text operations. If the contract depends on these features, use `writeValue`/`readValue` on the actual wire representation and test it in practice.
 
-## 12. readValue kiểm tra cú pháp JSON; convertValue không parse tài liệu JSON
+## 12. readValue checks JSON syntax; convertValue does not parse JSON documents
 
-Với `readValue`, Jackson phải đọc token từ nguồn JSON. Dữ liệu sai cú pháp có thể gây `JsonParseException` hoặc lỗi `JsonProcessingException` tương ứng.
+With `readValue`, Jackson must read tokens from the JSON source. Malformed syntax can cause `JsonParseException` or a corresponding `JsonProcessingException`.
 
-Ví dụ JSON không hợp lệ:
+Example invalid JSON:
 
 ```java
-String invalidJson = "{\"id\":101,\"name\":\"An\""; // thiếu }
+String invalidJson = "{\"id\":101,\"name\":\"An\""; // missing }
 
 assertThrows(
         JsonProcessingException.class,
@@ -375,9 +375,9 @@ assertThrows(
 );
 ```
 
-`convertValue` không nhận chuỗi đó như tài liệu JSON. Nó xem đây là một string Java; do vậy, lỗi (nếu có) là lỗi chuyển một string value sang `UserDto`, không phải lỗi parser phát hiện dấu `}` bị thiếu.
+`convertValue` does not treat that string as a JSON document. It treats it as a Java string; thus, the error (if any) is an error converting a string value to `UserDto`, not a parser error detecting a missing `}`.
 
-Khi đọc JSON từ input có thể chứa nhiều root value hoặc trailing content, hãy cân nhắc `DeserializationFeature.FAIL_ON_TRAILING_TOKENS`:
+When reading JSON from input that may contain multiple root values or trailing content, consider `DeserializationFeature.FAIL_ON_TRAILING_TOKENS`:
 
 ```java
 ObjectReader strictReader = mapper.readerFor(UserDto.class)
@@ -386,11 +386,11 @@ ObjectReader strictReader = mapper.readerFor(UserDto.class)
 UserDto user = strictReader.readValue(json);
 ```
 
-Feature này giúp từ chối nội dung dư sau root value theo contract. Không nên giả định mọi lời gọi `readValue` đều tự động kiểm tra trailing tokens nếu feature chưa được bật.
+This feature helps reject trailing content after the root value per contract. Do not assume every `readValue` call automatically checks trailing tokens if the feature is not enabled.
 
-## 13. Coercion và kiểu dữ liệu không khớp
+## 13. Coercion and mismatched data types
 
-Trong cả conversion và deserialization, Jackson có thể áp dụng scalar coercion theo cấu hình. Ví dụ một nguồn có số `101` và target là `String`, hoặc nguồn có string `"101"` và target là `Integer`, có thể được chuyển đổi tùy logical type, version và coercion config.
+In both conversion and deserialization, Jackson may apply scalar coercion depending on configuration. For example, a source with the number `101` and target `String`, or a source with the string `"101"` and target `Integer`, may be converted depending on logical type, version, and coercion config.
 
 ```java
 Map<String, Object> source = Map.of("id", "101");
@@ -398,43 +398,43 @@ Map<String, Object> source = Map.of("id", "101");
 UserIdView converted = mapper.convertValue(source, UserIdView.class);
 ```
 
-Đừng dựa vào coercion ngầm nếu contract yêu cầu kiểu chính xác. Với JSON wire format, hãy kiểm tra token type trong output và cấu hình `CoercionConfig` nếu cần từ chối một dạng input. Với conversion trong bộ nhớ, vẫn cần xác định nguồn Java đang cung cấp kiểu gì và mapper có được phép chuyển kiểu đó không.
+Do not rely on implicit coercion if the contract requires exact types. For JSON wire formats, check token types in output and configure `CoercionConfig` if certain input forms must be rejected. For in-memory conversion, still verify what types the Java source provides and whether the mapper is allowed to convert them.
 
-Nếu conversion thất bại, `convertValue` thường ném `IllegalArgumentException` bao bọc nguyên nhân ánh xạ. `readValue` thường ném `JsonProcessingException` hoặc subclass. Khi xử lý lỗi, hãy log nguyên nhân phù hợp và không thay giá trị sai bằng mặc định một cách âm thầm.
+If conversion fails, `convertValue` typically throws `IllegalArgumentException` wrapping the mapping cause. `readValue` typically throws `JsonProcessingException` or a subclass. When handling errors, log the appropriate cause and do not silently replace invalid values with defaults.
 
-## 14. Module, annotation và mapper configuration phải nhất quán
+## 14. Modules, annotations, and mapper configuration must be consistent
 
-`convertValue`, `readValue`, `treeToValue` và `valueToTree` đều dựa trên cấu hình Jackson được dùng cho thao tác đó. Cấu hình có thể bao gồm:
+`convertValue`, `readValue`, `treeToValue`, and `valueToTree` all rely on the Jackson configuration used for that operation. Configuration may include:
 
-- Module như JavaTimeModule hoặc module nghiệp vụ.
-- Serializer/deserializer tùy chỉnh.
-- Mix-in và annotation introspector.
-- Property naming strategy.
-- Visibility và inclusion.
-- Coercion, null handling và unknown property behavior.
+- Modules such as `JavaTimeModule` or domain modules.
+- Custom serializers/deserializers.
+- Mix-ins and annotation introspectors.
+- Property naming strategies.
+- Visibility and inclusion.
+- Coercion, null handling, and unknown property behavior.
 - Polymorphic type configuration.
 
-Nếu conversion chạy bằng một mapper tự tạo khác với mapper của API, kết quả có thể khác. Trong ứng dụng framework, hãy dùng mapper bean đã được cấu hình hoặc factory trung tâm. Đừng tạo `new ObjectMapper()` tùy tiện cho mỗi conversion nếu ứng dụng cần module/feature thống nhất.
+If conversion runs using a newly created mapper that differs from the API's mapper, results can diverge. In framework applications, use the configured mapper bean or a central factory. Do not arbitrarily create `new ObjectMapper()` for each conversion if the application relies on consistent modules/features.
 
-## 15. Chọn API theo loại nguồn dữ liệu
+## 15. Choosing an API by data source type
 
-| Nguồn hiện có | Mục tiêu | API |
+| Existing Source | Target | API |
 |---|---|---|
-| POJO/record | Sang DTO hoặc kiểu Java khác | `convertValue` |
-| `Map<String, Object>` | Sang POJO/record | `convertValue` |
-| POJO/record | Sang `Map` hoặc `List` tổng quát | `convertValue` với `TypeReference`/`JavaType` |
-| Chuỗi JSON | Sang POJO/record | `readValue(String, ...)` |
-| Byte JSON | Sang POJO/record | `readValue(byte[], ...)` |
-| File/InputStream/Reader | Sang POJO/record | `readValue(source, ...)` |
-| JSON đã parse thành `JsonNode` | Sang POJO/record | `treeToValue` hoặc `convertValue` |
-| POJO/record | Sang JSON tree | `valueToTree` |
-| JSON tree | Sang JSON text | `writeValueAsString(tree)` hoặc `writeValueAsBytes(tree)` |
+| POJO/record | To DTO or another Java type | `convertValue` |
+| `Map<String, Object>` | To POJO/record | `convertValue` |
+| POJO/record | To generic `Map` or `List` | `convertValue` with `TypeReference`/`JavaType` |
+| JSON string | To POJO/record | `readValue(String, ...)` |
+| JSON bytes | To POJO/record | `readValue(byte[], ...)` |
+| File/InputStream/Reader | To POJO/record | `readValue(source, ...)` |
+| JSON already parsed to `JsonNode` | To POJO/record | `treeToValue` or `convertValue` |
+| POJO/record | To JSON tree | `valueToTree` |
+| JSON tree | To JSON text | `writeValueAsString(tree)` or `writeValueAsBytes(tree)` |
 
-Nếu ứng dụng cần parse chuỗi JSON nằm bên trong một property string, đó là hai bước riêng: lấy string property, sau đó gọi `readValue` trên chính string đó. Chỉ thực hiện khi schema định nghĩa nested JSON text; nếu không, nên giữ nó như string.
+If the application needs to parse a JSON string located inside a string property, that is two separate steps: extract the string property, then call `readValue` on that string itself. Only do this when the schema defines nested JSON text; otherwise, keep it as a string.
 
-## 16. Ví dụ tổng hợp: nhận JSON, chuyển DTO và chuẩn bị response
+## 16. Combined example: receiving JSON, converting DTO, and preparing response
 
-Giả sử một service nhận payload JSON từ đối tác, deserialize thành request DTO, chuyển sang command nội bộ rồi tạo response DTO:
+Suppose a service receives a JSON payload from a partner, deserializes it into a request DTO, converts it to an internal command, and then creates a response DTO:
 
 ```java
 public record PartnerUserPayload(
@@ -459,7 +459,7 @@ public record UserResponse(
 }
 ```
 
-Đọc JSON từ đối tác:
+Reading JSON from partner:
 
 ```java
 PartnerUserPayload payload = mapper.readValue(
@@ -468,7 +468,7 @@ PartnerUserPayload payload = mapper.readValue(
 );
 ```
 
-Chuyển giá trị trong bộ nhớ sang command:
+Converting the in-memory value to a command:
 
 ```java
 CreateUserCommand command = new CreateUserCommand(
@@ -478,13 +478,13 @@ CreateUserCommand command = new CreateUserCommand(
 );
 ```
 
-Nếu hai kiểu có cùng property name và kiểu tương thích, có thể dùng `convertValue` để mapping, nhưng ví dụ trên có tên field và kiểu khác nhau nên cần logic chuyển đổi tường minh. Sau khi service tạo user, response có thể được serialize ra JSON:
+If two types have identical property names and compatible types, `convertValue` can be used for mapping, but the example above has different field names and types so explicit conversion logic is needed. After the service creates the user, the response can be serialized to JSON:
 
 ```java
 String responseJson = mapper.writeValueAsString(userResponse);
 ```
 
-Luồng tổng thể:
+Overall flow:
 
 ```text
 HTTP JSON body
@@ -502,7 +502,7 @@ Domain mapping / validation
 CreateUserCommand
      |
      v
-Service xử lý nghiệp vụ
+Business logic service
      |
      v
 UserResponse
@@ -514,23 +514,23 @@ writeValueAsString / writeValueAsBytes
 HTTP JSON response
 ```
 
-Trong luồng này, chỉ những bước làm việc với JSON text/bytes mới cần parser hoặc generator. Mapping giữa các object Java có thể dùng code tường minh hoặc `convertValue` nếu hai cấu trúc thực sự tương thích.
+In this flow, only steps dealing with JSON text/bytes need a parser or generator. Mapping between Java objects can use explicit code or `convertValue` if the two structures are genuinely compatible.
 
-## 17. Khi nào nên dùng mapping code tường minh thay cho convertValue?
+## 17. When should explicit mapping code be used instead of convertValue?
 
-`convertValue` tiện khi hai cấu trúc dữ liệu gần giống nhau và mapping theo property là đủ. Nhưng không phải lúc nào nó cũng là lựa chọn tốt nhất.
+`convertValue` is convenient when two data structures are closely aligned and property-based mapping is enough. However, it is not always the best choice.
 
-Nên cân nhắc mapping tường minh khi:
+Consider explicit mapping when:
 
-- Tên property khác nhau hoặc cần ghép nhiều field.
-- Cần tính toán, chuẩn hóa hoặc validation nghiệp vụ.
-- Cần bỏ qua field nhạy cảm hoặc field không được client điều khiển.
-- Cần xử lý null/missing theo chính sách riêng.
-- Entity ORM có lazy proxy hoặc association không nên bị serialize.
-- Cần giữ type identity, object graph hoặc resource lifecycle không phù hợp với JSON-like conversion.
-- Cần compile-time safety và mapping dễ review.
+- Property names differ or multiple fields need to be combined.
+- Calculation, normalization, or business validation is required.
+- Sensitive fields or fields not controlled by the client must be excluded.
+- Null/missing values need custom policies.
+- ORM entities have lazy proxies or associations that should not be serialized.
+- Type identity, object graphs, or resource lifecycles do not fit JSON-like conversion.
+- Compile-time safety and easy-to-review mapping are desired.
 
-Ví dụ:
+For example:
 
 ```java
 UserResponse toResponse(User entity) {
@@ -542,15 +542,15 @@ UserResponse toResponse(User entity) {
 }
 ```
 
-Mapping tường minh cho thấy chính xác field nào được đưa ra API. `convertValue` có thể ngắn hơn, nhưng nó dựa trên metadata serialization và có thể vô tình đưa thêm property nếu model thay đổi.
+Explicit mapping shows exactly which fields are exposed by the API. `convertValue` may be shorter, but it relies on serialization metadata and can accidentally expose extra properties if the model changes.
 
-## 18. Không dùng convertValue để thay thế validation
+## 18. Do not use convertValue as a substitute for validation
 
-Việc chuyển đổi thành công chỉ chứng minh Jackson có thể tạo kiểu đích theo cấu hình. Nó không chứng minh dữ liệu hợp lệ theo nghiệp vụ.
+A successful conversion only proves Jackson can construct the target type per configuration. It does not prove the data is valid according to business rules.
 
-Ví dụ chuỗi `"-3"` có thể chuyển thành `Integer` thành công, nhưng số lượng đơn hàng không được phép âm. Tương tự, một `Map` có thể chuyển thành DTO dù giá trị nằm ngoài giới hạn nghiệp vụ.
+For example, the string `"-3"` can convert to `Integer` successfully, but an order quantity cannot be negative. Similarly, a `Map` can convert to a DTO even if values lie outside business bounds.
 
-Sau `readValue` hoặc `convertValue`, vẫn cần validation:
+After `readValue` or `convertValue`, validation is still needed:
 
 ```java
 CreateOrderRequest request = mapper.readValue(json, CreateOrderRequest.class);
@@ -561,26 +561,26 @@ if (!violations.isEmpty()) {
 }
 ```
 
-Với dữ liệu đã có trong bộ nhớ, validate sau `convertValue` theo cùng quy tắc. Nếu có thể, validate nguồn trước hoặc dùng constructor/factory domain để bảo đảm invariant ngay khi tạo object.
+For in-memory data, validate after `convertValue` using the same rules. When possible, validate the source beforehand or use domain constructors/factories to enforce invariants at object creation time.
 
-## 19. Hiệu năng và bộ nhớ
+## 19. Performance and memory
 
-`convertValue` tránh việc tạo chuỗi JSON hoàn chỉnh và parse lại, nên thường giảm công việc so với `writeValueAsString` rồi `readValue`. Tuy nhiên, nó vẫn thực hiện serialize và deserialize qua token trung gian, có thể cấp phát object và buffer. Không nên xem đây là phép chuyển đổi miễn phí.
+`convertValue` avoids producing a full JSON string and re-parsing it, so it generally reduces work compared to `writeValueAsString` followed by `readValue`. However, it still serializes and deserializes through intermediate tokens, which can allocate objects and buffers. Do not treat it as a zero-cost conversion.
 
-So sánh khái quát:
+General comparison:
 
-| Cách làm | Công việc chính | Khi phù hợp |
+| Approach | Main work | When appropriate |
 |---|---|---|
-| `convertValue` | Serialize source thành token buffer rồi deserialize target | Chuyển đổi object trong bộ nhớ |
-| `writeValueAsBytes` + `readValue` | Serialize thành byte JSON, sau đó parse và deserialize | Kiểm tra wire format hoặc cần byte JSON thực tế |
-| Mapping thủ công | Đọc property và tạo target trực tiếp | Mapping nghiệp vụ rõ, hiệu năng/kiểm soát cao |
-| MapStruct hoặc mapper chuyên dụng | Mapping code được tạo/định nghĩa rõ | Nhiều DTO mapping có cấu trúc ổn định |
+| `convertValue` | Serializes source to token buffer then deserializes target | In-memory object conversion |
+| `writeValueAsBytes` + `readValue` | Serializes to JSON bytes, then parses and deserializes | Verifying wire format or needing actual JSON bytes |
+| Manual mapping | Reads properties and constructs target directly | Clear business mapping, high performance/control |
+| MapStruct or dedicated mapper | Generated/explicitly defined mapping code | Many DTO mappings with stable structure |
 
-Nếu cần chuyển đổi số lượng lớn object trong hot path, hãy benchmark với dữ liệu thật trước khi chọn. Nếu cần xác nhận contract liên hệ thống, ưu tiên kiểm tra byte JSON thực tế thay vì dùng hiệu năng của `convertValue` làm lý do bỏ qua wire serialization.
+If converting large volumes of objects on a hot path, benchmark with realistic data before choosing. If verifying inter-system contracts, prefer checking actual JSON bytes rather than using `convertValue`'s performance as a reason to skip wire serialization tests.
 
-## 20. Test phân biệt convertValue và readValue
+## 20. Tests distinguishing convertValue and readValue
 
-Một test nên xác nhận cả hai API với đúng loại đầu vào:
+A test suite should verify both APIs with their proper input types:
 
 ```java
 @Test
@@ -622,23 +622,23 @@ void convertValueDoesNotParseJsonText() {
 }
 ```
 
-Test cuối minh họa lỗi dùng sai API. Exception cụ thể có thể phụ thuộc kiểu đích và cấu hình; điểm quan trọng là chuỗi JSON được đưa vào như một Java string value, không phải document parser input.
+The final test illustrates the error from using the wrong API. The exact exception may depend on the target type and configuration; the key point is that the JSON string is passed as a Java string value, not as document parser input.
 
-## 21. Bảng quyết định nhanh
+## 21. Quick decision table
 
-| Tình huống | Chọn | Tránh |
+| Situation | Choose | Avoid |
 |---|---|---|
-| Có Java object và muốn map sang DTO tương thích | `convertValue` | Serialize ra string chỉ để map lại nếu không cần wire bytes |
-| Có JSON text từ request/file | `readValue` | `convertValue(jsonText, Target.class)` |
-| Có `JsonNode` | `treeToValue` hoặc `convertValue` | Chuyển tree thành string rồi parse lại không cần thiết |
-| Muốn object thành `JsonNode` | `valueToTree` | Ghi JSON string rồi parse lại chỉ để tạo tree |
-| Cần kiểm tra JSON thực tế gửi qua network | `writeValueAsBytes` rồi test/readValue | Chỉ test bằng `convertValue` |
-| Cần generic target | `TypeReference` hoặc `JavaType` | Raw `List.class`/`Map.class` |
-| Mapping có quy tắc nghiệp vụ hoặc field khác nhau | Code mapping tường minh | Dựa vào property matching tự động mà không kiểm tra |
-| Cần bảo toàn object identity hoặc byte gốc | Thiết kế cơ chế riêng phù hợp | Xem `convertValue` như deep clone hoặc byte-preserving conversion |
+| Have a Java object and want to map to a compatible DTO | `convertValue` | Serializing to string just to map back if wire bytes aren't needed |
+| Have JSON text from request/file | `readValue` | `convertValue(jsonText, Target.class)` |
+| Have a `JsonNode` | `treeToValue` or `convertValue` | Converting tree to string and parsing back unnecessarily |
+| Want an object as a `JsonNode` | `valueToTree` | Writing JSON string and parsing back just to build a tree |
+| Need to verify actual JSON sent over network | `writeValueAsBytes` then test/`readValue` | Testing only with `convertValue` |
+| Need a generic target | `TypeReference` or `JavaType` | Raw `List.class`/`Map.class` |
+| Mapping has business rules or differing fields | Explicit mapping code | Relying on automatic property matching without checks |
+| Need to preserve object identity or original bytes | Design an appropriate dedicated mechanism | Treating `convertValue` as a deep clone or byte-preserving conversion |
 
-## 22. Ghi nhớ
+## 22. Takeaways
 
-`convertValue` chuyển một giá trị Java đang có trong bộ nhớ sang kiểu đích bằng cơ chế serialize/deserialize nội bộ của Jackson, thường qua token buffer và không tạo JSON text trung gian. `readValue` đọc một tài liệu JSON từ string, byte, file hoặc stream, parse token rồi deserialize thành kiểu Java.
+`convertValue` converts an existing in-memory Java value to a target type using Jackson's internal serialization/deserialization mechanism, typically via a token buffer and without creating intermediate JSON text. `readValue` reads a JSON document from a string, bytes, file, or stream, parses tokens, and deserializes them into a Java type.
 
-Một chuỗi JSON đưa vào `convertValue` vẫn là Java `String`; nó không được parse như một object JSON. Dùng `readValue` cho JSON text/bytes, `convertValue` cho object/Map trong bộ nhớ, `treeToValue` cho `JsonNode` sang POJO và `valueToTree` cho POJO sang cây. Cung cấp `TypeReference`/`JavaType` cho generic target, dùng đúng mapper/module production và nhớ rằng conversion không được bảo đảm giống hệt serialize thành JSON rồi parse lại. Chuyển đổi thành công cũng không thay thế validation nghiệp vụ.
+A JSON string passed into `convertValue` remains a Java `String`; it is not parsed as a JSON object. Use `readValue` for JSON text/bytes, `convertValue` for in-memory objects/Maps, `treeToValue` for `JsonNode` to POJO, and `valueToTree` for POJO to tree. Supply `TypeReference`/`JavaType` for generic targets, use the exact production mapper/modules, and remember that conversion is not guaranteed to be identical to serializing to JSON and parsing back. A successful conversion also does not replace business validation.

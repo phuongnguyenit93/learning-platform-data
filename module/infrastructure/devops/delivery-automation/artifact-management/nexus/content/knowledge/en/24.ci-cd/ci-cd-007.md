@@ -1,56 +1,56 @@
-# Dùng phiên bản duy nhất và kiểm soát hai lần chạy xuất bản đồng thời
+# Using Unique Versions and Controlling Concurrent Publishing Runs
 
-> **Chương:** CI/CD  
-> **Module:** DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS — học vận hành Sonatype Nexus Repository để quản lý, phân phối và kiểm soát artifact trong chuỗi build và phát hành; bao gồm hosted/proxy/group repository, Maven, npm, Docker registry, retention, quyền truy cập, CI/CD, sao lưu và xử lý sự cố.
+> **Chapter:** CI/CD  
+> **Module:** DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS — learn to operate Sonatype Nexus Repository to manage, distribute, and control artifacts in the build and release pipeline; including hosted/proxy/group repositories, Maven, npm, Docker registry, retention, access control, CI/CD, backup, and troubleshooting.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
-1. Thiết kế version identity duy nhất cho mỗi lần phát hành và phân biệt release version với build/run ID.
-2. Ngăn hai pipeline đồng thời xuất bản cùng một coordinate/version.
-3. Chọn phạm vi khóa phù hợp với repository, package identity và version.
-4. Hiểu race condition giữa bước kiểm tra artifact tồn tại và bước upload.
-5. Thiết kế publish idempotent, xử lý retry và đối soát artifact đã upload một phần.
-6. Áp dụng immutable release, staging/promotion và readback verification.
-7. Kiểm thử hai runner tranh chấp cùng version và xử lý an toàn khi lock hết hạn hoặc pipeline bị hủy.
+After this lesson, you will be able to:
+1. Design a unique version identity for each release and distinguish release versions from build/run IDs.
+2. Prevent two concurrent pipelines from publishing the same coordinate/version.
+3. Choose lock scopes matching the repository, package identity, and version.
+4. Understand the race condition between checking artifact existence and uploading.
+5. Design idempotent publishing, handle retries, and reconcile partially uploaded artifacts.
+6. Apply immutable releases, staging/promotion, and readback verification.
+7. Test two runners contending for the same version and safely handle lock expiration or pipeline cancellation.
 
-## 1. Vì sao mỗi release cần một version identity duy nhất?
+## 1. Why Does Every Release Need a Unique Version Identity?
 
-Artifact được consumer tham chiếu bằng định danh của hệ sinh thái. Với Maven, định danh thường là groupId, artifactId, version và packaging/classifier; npm dùng package name và version; NuGet dùng package ID/version; Docker thường dùng repository cùng tag hoặc digest.
+Artifacts are referenced by consumers using ecosystem identifiers. For Maven, identifiers are typically `groupId`, `artifactId`, `version`, and packaging/classifier; npm uses package name and version; NuGet uses package ID/version; Docker typically uses repository plus tag or digest.
 
-Nếu hai lần chạy pipeline cùng publish một định danh nhưng tạo ra nội dung khác, consumer có thể nhận nội dung phụ thuộc thứ tự upload, trạng thái cache hoặc repository policy. Điều này làm mất khả năng tái lập build và gây khó khăn khi điều tra.
+If two pipeline runs publish the same identifier but produce different content, consumers can receive content depending on upload order, cache state, or repository policy. This breaks build reproducibility and complicates incident investigation.
 
-Cần phân biệt:
+Distinguish between:
 
-| Định danh | Mục đích | Có nên thay đổi khi retry? |
+| Identifier | Purpose | Should It Change on Retry? |
 | --- | --- | --- |
-| Release version | Định danh công khai mà consumer pin | Không; cùng release phải giữ nguyên |
-| Source revision | Commit/tag tạo đầu vào build | Không cho cùng release |
-| Build/run ID | Nhận diện một lần thực thi pipeline | Có thể khác giữa các lần chạy |
-| Artifact digest | Định danh nội dung bytes thực tế | Chỉ đổi khi nội dung đổi |
-| Publication attempt ID | Nhận diện lần upload/retry | Có thể khác; không thay release version |
+| Release version | Public identifier pinned by consumers | No; must stay identical for the same release |
+| Source revision | Commit/tag producing build inputs | No for the same release |
+| Build/run ID | Identifies a single pipeline execution | Can differ between runs |
+| Artifact digest | Identifies actual byte content | Changes only when content changes |
+| Publication attempt ID | Identifies an upload/retry attempt | Can differ; does not replace release version |
 
-Ví dụ: `payments-api:2.8.1` là release version; `release-4812` là CI run ID; SHA-256 hoặc OCI digest nhận diện nội dung được tạo. Không tạo `2.8.1` mới cho mỗi retry chỉ để tránh xung đột. Nếu nội dung thay đổi, cần version/build identity mới theo release policy.
+For example: `payments-api:2.8.1` is the release version; `release-4812` is the CI run ID; SHA-256 or OCI digest identifies the generated content. Do not generate a new `2.8.1` for every retry just to avoid conflicts. If content changes, a new version/build identity is required per release policy.
 
-## 2. Quy tắc version duy nhất theo hệ sinh thái
+## 2. Unique Version Rules by Ecosystem
 
-Version policy phải định nghĩa trước khi pipeline chạy:
+Version policies must be defined before pipelines run:
 
-| Format | Identity điển hình | Ghi chú |
+| Format | Typical Identity | Notes |
 | --- | --- | --- |
-| Maven | groupId + artifactId + version + extension/classifier | Tách release và snapshot; release version cần immutable policy |
-| npm | package name + version | Một package version là định danh phát hành; không tái dùng version cho nội dung khác |
-| NuGet | package ID + normalized version | Client có quy tắc chuẩn hóa version; kiểm tra version đã tồn tại trước publish |
-| PyPI | project name + version + distribution filename | Một release có thể gồm nhiều wheel/sdist; phải quản lý collision từng file |
-| Go | module path + module version | Tuân thủ major path `/v2` trở lên; không thay nội dung cho cùng module version |
-| Docker/OCI | repository + tag; digest nhận diện nội dung | Tag có thể mutable; deploy nên pin digest |
-| Raw | repository + path theo layout versioned | Tổ chức phải quy định path immutable và collision policy |
+| Maven | `groupId` + `artifactId` + `version` + extension/classifier | Separate releases and snapshots; release versions need immutable policy |
+| npm | package name + version | A package version is a release identifier; do not reuse versions for different content |
+| NuGet | package ID + normalized version | Clients normalize versions; check if version exists before publishing |
+| PyPI | project name + version + distribution filename | One release can include multiple wheels/sdists; per-file collisions must be managed |
+| Go | module path + module version | Follow `/v2`+ major paths; do not alter content for the same module version |
+| Docker/OCI | repository + tag; digest identifies content | Tags can be mutable; deployments should pin digests |
+| Raw | repository + path in versioned layout | Organization must define immutable paths and collision policies |
 
-Không giả định mọi format có cùng cơ chế từ chối duplicate. Nexus repository recipe, redeploy policy, client protocol và edition/version có thể khác nhau. Version policy nên kiểm tra hành vi thật của từng hosted repository.
+Do not assume every format shares the same duplicate-rejection behavior. Nexus repository recipes, redeploy policies, client protocols, and editions/versions can differ. Version policies should be verified against the actual behavior of each hosted repository.
 
-### 2.1. Sinh version một lần từ release source
+### 2.1. Generate the Version Once from the Release Source
 
-Release version nên xuất phát từ nguồn có tính authoritative, chẳng hạn Git tag được bảo vệ hoặc release manifest đã duyệt. Tất cả stage phải tiêu thụ cùng giá trị đó.
+Release versions should come from an authoritative source, such as a protected Git tag or an approved release manifest. All stages must consume that same value.
 
 ~~~bash
 set -eu
@@ -63,18 +63,18 @@ esac
 printf 'Release version: %s\n' "$RELEASE_VERSION"
 ~~~
 
-Đây là kiểm tra mẫu, chưa phải parser SemVer đầy đủ. Dùng thư viện/tooling version-aware nếu policy cần prerelease/build metadata hoặc quy tắc chuẩn hóa cụ thể. Không tạo version từ đồng hồ của từng runner theo cách có thể làm hai pipeline cùng một release sinh hai tên khác nhau.
+This is a sample check, not a full SemVer parser. Use version-aware libraries/tooling if policy requires prerelease/build metadata or specific normalization rules. Do not generate versions from individual runner clocks in a way that could cause two pipelines for the same release to generate two different names.
 
-## 3. Race condition khi hai pipeline cùng publish
+## 3. Race Condition When Two Pipelines Publish Simultaneously
 
-Một lỗi phổ biến là thực hiện trình tự:
+A common mistake is executing this sequence:
 
-1. Pipeline A search Nexus và không thấy version `2.8.1`.
-2. Pipeline B search cùng lúc và cũng không thấy version đó.
-3. Cả hai cùng build hoặc lấy output khác nhau.
-4. Cả hai upload cùng coordinate/version.
+1. Pipeline A searches Nexus and finds version `2.8.1` does not exist.
+2. Pipeline B searches at the same time and also finds that version absent.
+3. Both build or obtain different outputs.
+4. Both upload the same coordinate/version.
 
-Đây là race condition kiểu check-then-act. Search API cho biết trạng thái quan sát được tại thời điểm truy vấn; nó không phải một thao tác khóa hoặc compare-and-set trên coordinate. Hai request kiểm tra riêng biệt không thể bảo đảm chỉ một publisher được phép ghi.
+This is a check-then-act race condition. The Search API reports observable state at query time; it is not a lock or compare-and-set operation on a coordinate. Two separate check requests cannot guarantee only one publisher is allowed to write.
 
 ~~~mermaid
 sequenceDiagram
@@ -83,36 +83,36 @@ sequenceDiagram
     participant B as Pipeline B
     A->>N: Search version 2.8.1
     B->>N: Search version 2.8.1
-    N-->>A: Không tìm thấy
-    N-->>B: Không tìm thấy
+    N-->>A: Not found
+    N-->>B: Not found
     A->>N: Upload 2.8.1 (digest A)
     B->>N: Upload 2.8.1 (digest B)
-    Note over A,B: Cả hai đã vượt qua pre-check
+    Note over A,B: Both passed pre-check
 ~~~
 
-Repository có thể từ chối lần ghi thứ hai, cho phép redeploy, hoặc xử lý một phần theo format/policy. Không dựa vào hành vi đó như cơ chế đồng bộ toàn cục. Kết quả phải được kiểm tra theo Nexus version, repository configuration và client.
+The repository may reject the second write, allow redeploy, or partially process it depending on format/policy. Do not rely on that behavior as a global synchronization mechanism. Results must be tested against your Nexus version, repository configuration, and client.
 
-## 4. Serialize publication ở CI
+## 4. Serializing Publication in CI
 
-Cách đơn giản và thường hiệu quả là bảo đảm chỉ một release job được thực thi đồng thời trong phạm vi xung đột. Lock key nên đủ hẹp để các release độc lập vẫn chạy song song.
+A simple and usually effective approach is ensuring only one release job executes concurrently within a conflict scope. Lock keys should be narrow enough that independent releases can still run in parallel.
 
-Mẫu lock key:
+Lock key pattern:
 
 ~~~text
 publish:<nexus-instance>:<repository>:<format>:<package-coordinate>:<release-version>
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
 publish:nexus-prod:maven-releases:maven:org.example/payment-api:2.8.1
 ~~~
 
-Nếu chỉ khóa theo tên project, hai package khác nhau có thể bị serialize không cần thiết. Nếu khóa quá rộng chỉ theo repository, throughput giảm. Nếu khóa quá hẹp không chứa coordinate/version, hai pipeline có thể vẫn tranh cùng một artifact.
+Locking solely by project name can unnecessarily serialize two different packages. Locking too broadly by repository reduces throughput. Locking too narrowly without coordinate/version lets two pipelines still contend for the same artifact.
 
-### 4.1. GitHub Actions: concurrency group
+### 4.1. GitHub Actions: concurrency Group
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~yaml
 jobs:
@@ -130,7 +130,7 @@ jobs:
           NEXUS_PUBLISH_PASSWORD: ${{ secrets.NEXUS_PUBLISH_PASSWORD }}
 ~~~
 
-Đây là ví dụ cho GitHub Actions. `concurrency` group giúp quản lý các run có cùng key trong phạm vi GitHub Actions workflow/repository theo semantics nền tảng; không phải distributed lock dùng chung giữa nhiều CI platform hoặc nhiều repository độc lập. Nếu các pipeline khác nhau có thể publish cùng coordinate, cần lock scope chung bên ngoài hoặc hợp nhất về một workflow phát hành authoritative.
+This is an example for GitHub Actions. `concurrency` groups manage runs sharing the same key within the GitHub Actions workflow/repository scope per platform semantics; it is not a distributed lock shared across multiple CI platforms or multiple independent repositories. If different pipelines can publish the same coordinate, an external shared lock scope or consolidation into one authoritative release workflow is needed.
 
 ### 4.2. GitLab CI: resource_group
 
@@ -142,11 +142,11 @@ publish_release:
     - ./ci/publish-release.sh
 ~~~
 
-`resource_group` tuần tự hóa các job chia sẻ cùng resource key trong GitLab project. Nếu nhiều project có thể tranh cùng một coordinate trên cùng Nexus instance, key theo project không đủ; cần một cơ chế lock có phạm vi toàn bộ publisher liên quan.
+`resource_group` serializes jobs sharing the same resource key within a GitLab project. If multiple projects can contend for the same coordinate on the same Nexus instance, a per-project key is insufficient; a locking mechanism scoped across all relevant publishers is required.
 
-### 4.3. Jenkins: lockable resource
+### 4.3. Jenkins: Lockable Resource
 
-Với Jenkins có Lockable Resources plugin, có thể khóa resource theo package/release key:
+With the Jenkins Lockable Resources plugin, you can lock a resource by package/release key:
 
 ~~~groovy
 lock(resource: "nexus-maven-org.example-payment-api-2.8.1") {
@@ -154,251 +154,251 @@ lock(resource: "nexus-maven-org.example-payment-api-2.8.1") {
 }
 ~~~
 
-Plugin, tên resource và cách tạo resource cần được cấu hình trên Jenkins controller. Lock trong Jenkins chỉ điều phối những job dùng cùng lock service; nó không ngăn một publisher khác ngoài phạm vi đó.
+The plugin, resource names, and resource creation must be configured on the Jenkins controller. Locks in Jenkins only coordinate jobs using that same lock service; they do not prevent another publisher outside that scope.
 
-## 5. Distributed lock cho nhiều pipeline độc lập
+## 5. Distributed Locks for Multiple Independent Pipelines
 
-Nếu nhiều CI platform, project hoặc controller cùng có thể publish một coordinate, dùng lock service có phạm vi chung hoặc một release coordinator authoritative.
+If multiple CI platforms, projects, or controllers can publish the same coordinate, use a shared-scope lock service or a single authoritative release coordinator.
 
-Lock record nên có:
+A lock record should include:
 
-- Lock key chuẩn hóa theo repository + format + package coordinate + version.
-- Owner/run ID để biết pipeline nào giữ khóa.
-- Lease/TTL để khóa không tồn tại vô hạn khi runner chết.
-- Heartbeat/renewal cho job chạy lâu.
-- Thời điểm acquire/expire và audit log.
-- Cơ chế release an toàn khi success, failure hoặc cancellation.
-- Fencing token hoặc generation number nếu hệ thống hỗ trợ, để publisher cũ không tiếp tục ghi sau khi lease hết hạn.
+- A normalized lock key by repository + format + package coordinate + version.
+- Owner/run ID to identify which pipeline holds the lock.
+- Lease/TTL so locks do not persist forever if a runner dies.
+- Heartbeat/renewal for long-running jobs.
+- Acquire/expire timestamps and audit logs.
+- Safe release mechanism on success, failure, or cancellation.
+- Fencing tokens or generation numbers if supported by the system, so an old publisher cannot continue writing after its lease expires.
 
-### 5.1. Vì sao TTL đơn thuần chưa đủ?
+### 5.1. Why Is TTL Alone Not Enough?
 
-Giả sử pipeline A giữ lock, bị pause lâu hơn TTL; pipeline B lấy lock sau khi lease hết hạn. Nếu A tiếp tục chạy mà không biết khóa đã mất, A và B vẫn có thể publish đồng thời.
+Suppose pipeline A holds a lock and pauses longer than the TTL; pipeline B acquires the lock after the lease expires. If A resumes running without knowing its lock was lost, A and B can still publish concurrently.
 
-Fencing token giải quyết trường hợp này khi resource nhận token và từ chối thao tác của owner có generation cũ. Nexus Search/Upload endpoint thông thường không tự cung cấp fencing protocol tổng quát cho mọi format. Vì vậy, lock service có thể ngăn đa số xung đột ở orchestration layer nhưng không tự biến Nexus thành transactional compare-and-set store.
+Fencing tokens solve this when the resource accepts tokens and rejects operations from owners with stale generations. Nexus Search/Upload endpoints do not generally provide a universal fencing protocol across all formats. Thus, a lock service can prevent most conflicts at the orchestration layer, but it does not automatically turn Nexus into a transactional compare-and-set store.
 
-Giảm rủi ro bằng cách:
-1. Chỉ publisher wrapper được phép lấy credential publish.
-2. Kiểm tra lease/owner ngay trước thao tác upload.
-3. Hạn chế thời gian chạy và heartbeat đúng kỳ.
-4. Không để runner cũ tiếp tục sau lease loss; dừng process upload.
-5. Sau publish, readback và đối chiếu digest.
-6. Dùng Nexus repository policy từ chối redeploy release nếu recipe hỗ trợ.
+Reduce risk by:
+1. Allowing only the publisher wrapper to retrieve publish credentials.
+2. Checking lease/ownership immediately before upload operations.
+3. Limiting execution duration and sending periodic heartbeats.
+4. Never letting an old runner continue after lease loss; terminate the upload process.
+5. Reading back and comparing digests after publishing.
+6. Using Nexus repository policies that reject release redeploys where supported by the recipe.
 
-## 6. Version immutable và redeploy policy
+## 6. Version Immutability and Redeploy Policy
 
-Đối với release stable, cùng coordinate/version/path nên luôn ánh xạ tới cùng nội dung. Nếu cần sửa nội dung, tạo release version mới thay vì thay file tại version cũ.
+For stable releases, the same coordinate/version/path should always map to the same content. If content must be fixed, create a new release version instead of replacing files at the old version.
 
-Trong Nexus, hành vi redeploy phụ thuộc repository format và cấu hình hosted repository. Một số hosted Maven repository có deployment policy như `Disable redeploy`, `Allow redeploy` hoặc `Read-only` (tên và khả năng có thể thay đổi theo version/edition). Chọn policy phù hợp trong UI của instance và thử nghiệm bằng package lab.
+In Nexus, redeploy behavior depends on the repository format and hosted repository configuration. Some Maven hosted repositories have deployment policies such as `Disable redeploy`, `Allow redeploy`, or `Read-only` (exact names and availability may vary by version/edition). Select the appropriate policy in your instance's UI and test with lab packages.
 
-Khuyến nghị vận hành:
-- Release repository: tắt redeploy nếu phù hợp với quy trình và client.
-- Snapshot repository: cho phép cập nhật theo nhu cầu snapshot policy; không dùng snapshot làm release identity bất biến.
-- Không cấp quyền delete/edit cho publisher thông thường.
-- Nếu phải sửa artifact đã phát hành, phát hành version mới và ghi changelog/incident reference.
-- Với npm/NuGet/PyPI/Go/Docker/Raw, xác minh semantics duplicate/version/tag riêng; không suy luận deployment policy Maven áp dụng cho mọi format.
+Operational recommendations:
+- Release repositories: disable redeploy when compatible with workflows and clients.
+- Snapshot repositories: allow updates per snapshot policy; never use snapshots as immutable release identities.
+- Do not grant delete/edit permissions to regular publishers.
+- If a published artifact must be fixed, release a new version and record a changelog/incident reference.
+- For npm/NuGet/PyPI/Go/Docker/Raw, verify format-specific duplicate/version/tag semantics; do not assume Maven deployment policies apply to every format.
 
-Repository policy là lớp phòng thủ bổ sung. Nó không thay thế khóa ở CI và không đảm bảo các package gồm nhiều asset luôn được ghi như một giao dịch nguyên tử.
+Repository policies are an additional defense layer. They do not replace CI locking and do not guarantee that multi-asset packages are always written as an atomic transaction.
 
-## 7. Publish idempotent và xử lý retry
+## 7. Idempotent Publishing and Retry Handling
 
-Idempotent nghĩa là khi cùng một release job được chạy lại với cùng release identity và cùng nội dung, hệ thống đạt cùng trạng thái cuối mà không tạo artifact khác hoặc ghi đè nội dung khác.
+Idempotency means that when the same release job is re-run with the same release identity and the same content, the system reaches the same final state without creating different artifacts or overwriting with different content.
 
-Publish wrapper nên phân biệt ba tình huống:
+The publish wrapper should distinguish three cases:
 
-| Tình huống | Hành động |
+| Case | Action |
 | --- | --- |
-| Version chưa tồn tại | Publish artifact và evidence |
-| Version đã tồn tại, digest giống hệt | Xem là publish trước đã thành công; verify/readback rồi kết thúc thành công theo policy |
-| Version đã tồn tại, digest khác | Fail, quarantine/điều tra; không overwrite |
+| Version does not exist | Publish artifact and evidence |
+| Version already exists, identical digest | Treat previous publish as succeeded; verify/readback and finish successfully per policy |
+| Version already exists, different digest | Fail, quarantine/investigate; do not overwrite |
 
-Không xem mọi HTTP 409/400/5xx là “đã publish rồi”. Cần Search API hoặc download artifact để xác minh đúng component, asset và digest. Lỗi mạng sau khi upload có thể khiến client không biết server đã nhận toàn bộ hay chưa.
+Do not treat every HTTP 409/400/5xx as "already published". Use the Search API or download the artifact to verify the exact component, assets, and digest. A network error after upload may leave the client unsure whether the server received everything.
 
-### 7.1. Preflight và reconciliation
+### 7.1. Preflight and Reconciliation
 
-Quy trình tham khảo:
+Reference procedure:
 
-1. Lấy release version từ source of truth và khóa coordinate/version.
-2. Tính digest của artifact đã build.
-3. Search hosted repository xem coordinate đã tồn tại chưa.
-4. Nếu chưa có, publish.
-5. Nếu có, tải asset phù hợp và so digest.
-6. Digest giống: ghi nhận run trước đã publish cùng nội dung, kiểm tra evidence và kết thúc idempotent.
-7. Digest khác: dừng và phát cảnh báo; không bật redeploy để retry.
-8. Giải phóng lock trong `finally`/cleanup path và lưu audit record.
+1. Obtain the release version from the source of truth and lock the coordinate/version.
+2. Compute the digest of the built artifact.
+3. Search the hosted repository to see whether the coordinate already exists.
+4. If absent, publish.
+5. If present, download the relevant assets and compare digests.
+6. Matching digest: record that a previous run published the same content, check evidence, and finish idempotently.
+7. Different digest: stop and raise an alert; do not enable redeploy to retry.
+8. Release the lock in a `finally`/cleanup path and save audit records.
 
-Preflight search vẫn hữu ích để tránh upload thừa nhưng không đóng race window. Bảo đảm chống concurrent publish phải đến từ serialization/lock và repository policy, không phải chỉ từ search.
+Preflight searches remain useful to avoid redundant uploads, but they do not close the race window. Protection against concurrent publishing must come from serialization/locks and repository policies, not solely from searching.
 
-## 8. Upload nhiều asset và trạng thái publish một phần
+## 8. Multi-Asset Uploads and Partial Publish States
 
-Một release format có thể gồm nhiều file. Ví dụ Maven component có POM, JAR, sources JAR và checksum; Python release có wheel cho nhiều platform và sdist; Docker image gồm manifest/config/layers.
+A release format can consist of multiple files. For example, a Maven component has a POM, JAR, sources JAR, and checksums; a Python release has wheels for multiple platforms plus an sdist; a Docker image has a manifest/config/layers.
 
-Nếu upload bị gián đoạn sau một số file, repository có thể chứa component chưa đủ asset. Retry mù quáng có thể:
-- Bị từ chối vì một số asset đã tồn tại.
-- Ghi đè file nếu redeploy được bật.
-- Tạo release có manifest nhưng thiếu binary hoặc ngược lại.
-- Khiến Search API thấy component dù consumer chưa thể dùng đầy đủ.
+If an upload is interrupted after several files, the repository may hold a component missing some assets. Blind retries can:
+- Be rejected because some assets already exist.
+- Overwrite files if redeploy is enabled.
+- Create a release with a manifest but missing binary, or vice versa.
+- Cause Search API to see the component before consumers can fully use it.
 
-Để tránh publish một phần trở thành release chính thức:
-1. Build toàn bộ asset trước, tính digest và tạo manifest/release file list.
-2. Kiểm tra local output đủ file trước upload.
-3. Dùng staging repository/workflow nếu edition và format hỗ trợ.
-4. Nếu không có staging transaction, publish theo quy trình có lock và trạng thái candidate.
-5. Sau upload, kiểm tra component và từng asset bắt buộc.
-6. Chỉ promote hoặc công bố release khi tất cả file và evidence đã được xác minh.
+To prevent partial publishes from becoming official releases:
+1. Build all assets first, compute digests, and generate a manifest/release file list.
+2. Verify local outputs contain all files before uploading.
+3. Use staging repositories/workflows if supported by edition and format.
+4. If staging transactions are unavailable, publish using a locked workflow and candidate state.
+5. After upload, check the component and every mandatory asset.
+6. Only promote or announce the release once all files and evidence are verified.
 
-Không giả định một lần gọi client upload nhiều asset tạo ra transaction nguyên tử trên Nexus.
+Do not assume a single multi-asset client upload call creates an atomic transaction on Nexus.
 
-## 9. Staging, candidate và promotion
+## 9. Staging, Candidates, and Promotion
 
-Với quy trình release cần kiểm soát nhiều bước, tách candidate khỏi release consumer:
+For release workflows needing multi-step control, separate candidates from consumer releases:
 
 ~~~mermaid
 flowchart TD
-    A["Build một lần"] --> B["Tạo version + manifest + digest"]
-    B --> C["Acquire lock theo coordinate/version"]
-    C --> D["Publish vào candidate/staging"]
-    D --> E["Verify đủ assets và evidence"]
+    A["Build once"] --> B["Generate version + manifest + digest"]
+    B --> C["Acquire lock on coordinate/version"]
+    C --> D["Publish to candidate/staging"]
+    D --> E["Verify complete assets and evidence"]
     E --> F{"Approval/policy pass?"}
-    F -->|Không| G["Giữ quarantine hoặc hủy candidate theo policy"]
-    F -->|Có| H["Promote sang release hosted"]
-    H --> I["Readback và verify digest"]
-    I --> J["Phát hành release record"]
+    F -->|No| G["Hold in quarantine or discard candidate per policy"]
+    F -->|Yes| H["Promote to release hosted"]
+    H --> I["Readback and verify digest"]
+    I --> J["Publish release record"]
 ~~~
 
-Nexus Repository staging capabilities và plugin hỗ trợ phụ thuộc edition/version và format. Nếu không có promotion nguyên tử, thiết kế state machine riêng và chỉ cập nhật release index/consumer pointer sau khi toàn bộ artifact đã sẵn sàng.
+Nexus Repository staging capabilities and plugin support depend on edition/version and format. When atomic promotion is unavailable, design an explicit state machine and update release indexes/consumer pointers only after all artifacts are ready.
 
-Giữ một release manifest bất biến bao gồm source commit, build ID, repository/path, version và digest. Consumer nên pin version/digest chứ không dựa vào alias `latest` có thể thay đổi.
+Maintain an immutable release manifest containing source commit, build ID, repository/path, version, and digest. Consumers should pin versions/digests rather than relying on mutable `latest` aliases.
 
-## 10. Docker/OCI: tag không phải digest
+## 10. Docker/OCI: Tags Are Not Digests
 
-Docker tag như `service:2.8.1` là nhãn có thể được cập nhật tùy registry policy và hành vi push. Digest như `sha256:...` xác định manifest content-addressed.
+A Docker tag such as `service:2.8.1` is a label that can be updated depending on registry policy and push behavior. A digest like `sha256:...` identifies a content-addressed manifest.
 
-Với container release:
-- Khóa push theo registry/repository/tag nếu pipeline có nhiều publisher.
-- Ghi lại digest trả về sau push.
-- Verify pull theo digest từ Nexus registry endpoint.
-- Deploy bằng digest nếu cần bảo đảm đúng image bytes đã duyệt.
-- Không coi tag tồn tại là bằng chứng tag đang trỏ đúng digest mong đợi.
+For container releases:
+- Lock pushes by registry/repository/tag if pipelines have multiple publishers.
+- Record the digest returned after pushing.
+- Verify pulling by digest from the Nexus registry endpoint.
+- Deploy by digest when you need to guarantee the exact approved image bytes.
+- Do not treat tag existence as proof that the tag points to the expected digest.
 
-Ví dụ sau publish:
+Post-publish example:
 
 ~~~bash
 docker push docker.example.com/team/payments-api:2.8.1
 docker buildx imagetools inspect docker.example.com/team/payments-api:2.8.1
 ~~~
 
-Output inspect cần được parse bởi tooling phù hợp để lấy digest; không hard-code một định dạng text ổn định cho mọi Docker CLI version. Ghi digest vào release manifest và verify pull theo digest.
+Inspect output must be parsed by appropriate tooling to extract the digest; do not hard-code a single text format assumed stable across all Docker CLI versions. Record the digest in the release manifest and verify pulling by digest.
 
-## 11. Quan sát và xử lý pipeline tranh chấp
+## 11. Observing and Handling Contending Pipelines
 
-Log cho mỗi lần publish nên ghi:
+Logs for each publish should record:
 
-- Lock key, owner/run ID, thời điểm acquire/release và lease renewal.
+- Lock key, owner/run ID, acquire/release timestamps, and lease renewals.
 - Repository, format, package coordinate, release version.
 - Source commit, toolchain/build ID.
-- Danh sách asset, size và digest trước publish.
-- HTTP result hoặc client result của từng bước upload.
-- Search/readback result và digest sau tải.
-- Trạng thái candidate/staging/promoted.
-- Lý do lock timeout, retry, conflict hoặc manual override.
+- Asset list, sizes, and pre-publish digests.
+- HTTP result or client result for each upload step.
+- Search/readback results and post-download digests.
+- Candidate/staging/promoted state.
+- Reasons for lock timeouts, retries, conflicts, or manual overrides.
 
-Không ghi credential, bearer token, API key hoặc Authorization header.
+Never log credentials, bearer tokens, API keys, or Authorization headers.
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Hai pipeline cùng thấy version chưa tồn tại | Check-then-act race | Dùng CI concurrency hoặc distributed lock; không dựa riêng vào search |
-| Một publish nhận 400/409 sau khi pipeline khác chạy | Duplicate/version conflict hoặc format behavior | Search component/assets và so digest |
-| Cùng version nhưng digest khác | Hai source/build khác nhau cùng claim identity | Fail, quarantine, review tag/approval; không overwrite |
-| Retry bị từ chối dù lần trước timeout | Server đã nhận một phần/toàn bộ upload | Readback từng asset, reconciliation trước retry |
-| Component xuất hiện nhưng thiếu file | Upload nhiều asset bị gián đoạn | So manifest/file list, tiếp tục theo repair policy hoặc version mới |
-| Lock hết hạn khi runner vẫn chạy | Lease/heartbeat lỗi | Dừng publisher cũ, kiểm tra fencing/owner, đối soát Nexus |
-| Hai CI controller vẫn publish đồng thời | Lock scope chỉ ở một platform/project | Chuyển sang coordinator/lock service dùng chung |
-| Docker tag đổi digest | Tag mutable hoặc publisher khác push | Pin/verify digest; khóa tag publish |
-| Release version bị redeploy | Repository policy cho phép hoặc quyền quá rộng | Điều chỉnh policy/role và điều tra audit |
+| Two pipelines both see version absent | Check-then-act race | Use CI concurrency or distributed lock; do not rely solely on search |
+| One publish gets 400/409 after another pipeline runs | Duplicate/version conflict or format behavior | Search component/assets and compare digests |
+| Same version but different digests | Two different sources/builds claimed the same identity | Fail, quarantine, review tag/approval; do not overwrite |
+| Retry rejected despite prior timeout | Server already received part or all of upload | Read back each asset, reconcile before retrying |
+| Component appears but missing files | Multi-asset upload interrupted | Compare manifest/file list, proceed per repair policy or new version |
+| Lock expires while runner still executes | Lease/heartbeat failure | Stop old publisher, check fencing/owner, reconcile Nexus |
+| Two CI controllers still publish concurrently | Lock scope covers only one platform/project | Move to a shared coordinator/lock service |
+| Docker tag changes digest | Mutable tag or another publisher pushed | Pin/verify digest; lock tag publishing |
+| Release version redeployed | Repository policy allows it or overly broad permissions | Adjust policy/roles and audit |
 
-### 11.1. Runbook khi phát hiện cùng version bị tranh chấp
+### 11.1. Runbook When Version Contention Is Detected
 
-1. Dừng các publisher liên quan hoặc revoke khả năng publish theo incident procedure.
-2. Xác định owner/run ID và source commit của từng pipeline.
-3. Tìm component và toàn bộ asset theo repository/coordinate/version.
-4. Download artifact quan trọng và tính digest; so với từng build output.
-5. Xác định policy redeploy và thời điểm upload từng asset.
-6. Không overwrite để “làm cho pipeline xanh”.
-7. Chọn bản phát hành đúng theo approval/source provenance; nếu nội dung không thể phân biệt đáng tin, tạo version mới sau khi điều tra.
-8. Ghi incident/release record và sửa phạm vi lock/version source để không tái diễn.
+1. Stop involved publishers or revoke publish capability per incident procedure.
+2. Identify owner/run ID and source commit for each pipeline.
+3. Search for the component and all assets by repository/coordinate/version.
+4. Download key artifacts and compute digests; compare against each build output.
+5. Check redeploy policy and upload timestamps of each asset.
+6. Do not overwrite just to "make the pipeline green".
+7. Select the rightful release based on approval/source provenance; if content cannot be reliably distinguished, cut a new version after investigation.
+8. Record the incident/release record and fix lock scope/version source to prevent recurrence.
 
-## 12. Bài thực hành: hai runner cùng publish một Maven release
+## 12. Lab Exercise: Two Runners Publishing the Same Maven Release
 
-**Bối cảnh:** Hai runner CI có thể xử lý cùng Git tag `v2.8.1`. Chúng cùng publish `org.example:payment-api:2.8.1` vào `maven-releases` trên Nexus.
+**Scenario:** Two CI runners can process the same Git tag `v2.8.1`. Both publish `org.example:payment-api:2.8.1` to `maven-releases` on Nexus.
 
-### Nhiệm vụ A — tái hiện race condition trong lab
-1. Tạo hai pipeline/run ID A và B.
-2. Cho cả hai thực hiện Search API trước publish và ghi lại kết quả.
-3. Dùng barrier trong test harness để hai runner cùng tiếp tục sau khi cả hai đã preflight.
-4. Cho A/B publish hai artifact lab có digest khác nhau vào cùng coordinate/version.
-5. Ghi status code, server log, asset list và digest sau cùng.
-6. Xác nhận behavior thực tế của hosted repository đang thử; không giả định kết quả của một Nexus version áp dụng cho mọi bản.
+### Task A — Reproduce the Race Condition in the Lab
+1. Create two pipelines/run IDs A and B.
+2. Have both run Search API before publishing and record the results.
+3. Use a barrier in the test harness so both runners proceed together after both complete preflight.
+4. Have A/B publish two lab artifacts with different digests to the same coordinate/version.
+5. Record status codes, server logs, asset lists, and final digests.
+6. Confirm actual behavior of the hosted repository under test; do not assume one Nexus version's behavior applies to every version.
 
-### Nhiệm vụ B — bật serialization
-1. Tạo lock key theo Nexus instance + repository + Maven GAV.
-2. Cấu hình cả hai pipeline dùng cùng lock service/key.
-3. Chạy lại đồng thời; chỉ một runner được publish tại một thời điểm.
-4. Runner thứ hai sau khi lấy lock phải kiểm tra version đã tồn tại và so digest.
-5. Nếu digest trùng, xử lý như idempotent retry; nếu khác, fail và yêu cầu release owner quyết định.
+### Task B — Enable Serialization
+1. Create a lock key from Nexus instance + repository + Maven GAV.
+2. Configure both pipelines to use the same lock service/key.
+3. Re-run concurrently; only one runner may publish at a time.
+4. The second runner, after acquiring the lock, must check whether the version already exists and compare digests.
+5. If digests match, treat as an idempotent retry; if different, fail and require a release owner decision.
 
-### Nhiệm vụ C — kiểm thử failure recovery
-1. Hủy runner trong lúc upload một asset.
-2. Để lock lease hết hạn trong lab và quan sát stale runner.
-3. Kiểm tra publisher wrapper dừng upload khi mất lease.
-4. Khởi động retry và đối soát component/assets hiện có.
-5. Thử redeploy policy disabled và ghi cách client báo duplicate.
-6. Thực hiện readback từ group bằng read-only identity.
+### Task C — Test Failure Recovery
+1. Cancel a runner mid-upload of an asset.
+2. Let a lock lease expire in the lab and observe the stale runner.
+3. Verify the publisher wrapper stops uploading upon losing its lease.
+4. Trigger a retry and reconcile existing components/assets.
+5. Test with redeploy policy disabled and record how the client reports duplicates.
+6. Perform readback from the group using a read-only identity.
 
-### Biên bản nghiệm thu
+### Acceptance Record
 
-| Trường | Dữ liệu cần ghi |
+| Field | Data to Record |
 | --- | --- |
-| Nexus version/edition | Phiên bản thực tế |
-| Repository | `maven-releases` và policy redeploy |
-| Coordinate | groupId/artifactId/version |
+| Nexus version/edition | Actual version |
+| Repository | `maven-releases` and redeploy policy |
+| Coordinate | `groupId`/`artifactId`/`version` |
 | Version source | Git tag/release manifest |
-| Lock mechanism | CI concurrency hoặc distributed lock |
+| Lock mechanism | CI concurrency or distributed lock |
 | Lock key | Repository + coordinate + version |
-| Owner/run ID | Pipeline A/B và lease details |
+| Owner/run ID | Pipeline A/B and lease details |
 | Build identity | Commit SHA, toolchain, build ID |
-| Artifact list | POM/JAR/classifier và digest |
-| Race test | Search result, upload result, final content |
-| Retry test | Same digest/different digest behavior |
+| Artifact list | POM/JAR/classifiers and digests |
+| Race test | Search results, upload results, final content |
+| Retry test | Same digest / different digest behavior |
 | Recovery | Partial upload, lock loss, reconciliation |
 | Verification | Group readback, checksum/digest |
 
-### Câu hỏi tự đánh giá
-1. Release version khác build ID và publication attempt ID như thế nào?
-2. Vì sao version phải được lấy từ một source of truth?
-3. Race condition check-then-act xuất hiện giữa hai bước nào?
-4. Vì sao Search API không phải distributed lock hay compare-and-set?
-5. Lock key nên gồm những thành phần nào?
-6. GitHub concurrency hoặc GitLab resource_group có giới hạn scope ra sao?
-7. Vì sao TTL lock cần heartbeat và fencing khi runner có thể tiếp tục sau lease expiry?
-8. Idempotent retry khác việc bật redeploy như thế nào?
-9. Cần làm gì khi cùng version đã tồn tại với digest khác?
-10. Vì sao upload nhiều asset không nhất thiết là transaction nguyên tử?
-11. Docker tag khác digest ở điểm nào?
-12. Làm thế nào kiểm thử hai runner và chứng minh chỉ một publisher được phép công bố release?
+### Self-Assessment Questions
+1. How does a release version differ from a build ID and a publication attempt ID?
+2. Why must versions come from a single source of truth?
+3. Between which two steps does a check-then-act race condition arise?
+4. Why is the Search API not a distributed lock or compare-and-set?
+5. Which components should a lock key contain?
+6. How are GitHub `concurrency` or GitLab `resource_group` scopes limited?
+7. Why do TTL locks require heartbeats and fencing when a runner might continue after lease expiry?
+8. How does an idempotent retry differ from enabling redeploy?
+9. What must be done when the same version already exists with a different digest?
+10. Why are multi-asset uploads not necessarily atomic transactions?
+11. How do Docker tags differ from digests?
+12. How do you test two runners and prove only one publisher is allowed to announce a release?
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-- **Một release identity chỉ nên ánh xạ tới một nội dung.** Release version lấy từ source of truth như tag/manifest đã duyệt; build ID và attempt ID dùng để truy vết lần chạy.
-- Search trước publish giúp preflight nhưng không chống race condition vì hai pipeline có thể cùng thấy version chưa tồn tại.
-- Serialize theo Nexus instance + repository + format + package coordinate + version; chọn CI concurrency hoặc distributed lock theo phạm vi publisher thực tế.
-- CI-level lock chỉ điều phối các job cùng dùng cơ chế đó. Nhiều CI controller/project cần một lock service/coordinator chung.
-- TTL không tự ngăn stale publisher tiếp tục chạy; cần heartbeat, dừng khi lease mất và fencing nếu resource hỗ trợ.
-- Giữ release stable immutable và tắt redeploy theo khả năng/policy của repository; xác minh behavior riêng cho từng format.
-- Retry phải idempotent: version tồn tại với cùng digest thì verify/reconcile; digest khác thì fail và điều tra, không overwrite.
-- Upload nhiều asset có thể dở dang. Chỉ promote khi đủ asset/evidence và readback verification đạt.
-- Docker tag có thể mutable; lưu và triển khai theo digest khi cần cố định nội dung.
+- **A single release identity should map to only one content payload.** Release versions come from a source of truth such as an approved tag/manifest; build IDs and attempt IDs trace individual runs.
+- Searching before publishing helps preflighting but does not prevent race conditions because two pipelines can both observe the version as absent.
+- Serialize by Nexus instance + repository + format + package coordinate + version; choose CI concurrency or a distributed lock based on actual publisher scope.
+- CI-level locks only coordinate jobs using that same mechanism. Multiple CI controllers/projects need a shared lock service/coordinator.
+- TTL alone does not stop stale publishers from continuing; heartbeats, stopping on lease loss, and fencing (where supported by the resource) are needed.
+- Keep stable releases immutable and disable redeploys per repository capabilities/policies; verify behavior separately for each format.
+- Retries must be idempotent: if the version exists with the same digest, verify/reconcile; if the digest differs, fail and investigate—do not overwrite.
+- Multi-asset uploads can end up partial. Only promote when all assets/evidence are complete and readback verification passes.
+- Docker tags can be mutable; store and deploy by digest when content must be pinned.
 
-## Tài liệu tham khảo
+## References
 
 - [Sonatype — Maven Repositories](https://help.sonatype.com/en/maven-repositories.html)
 - [Sonatype — Maven Deployment Policy](https://help.sonatype.com/en/maven-repositories.html)

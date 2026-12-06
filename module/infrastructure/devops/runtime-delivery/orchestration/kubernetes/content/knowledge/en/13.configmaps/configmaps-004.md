@@ -1,25 +1,25 @@
-# Chọn key, đường dẫn và quyền tệp khi gắn cấu hình
+# Selecting Keys, Paths, and File Permissions When Mounting Configuration
 
-Một ứng dụng có ba file cấu hình: `application.yaml`, `logging.properties` và `feature-flags.json`. Đội phát triển muốn container chỉ nhìn thấy hai file đầu; `application.yaml` phải được đặt tại `/etc/shop/app/config.yaml`, còn `logging.properties` phải được đặt tại `/etc/shop/logging.properties`. Hai file cũng cần quyền đọc phù hợp với tài khoản chạy ứng dụng. Trong Kubernetes, **không cần đóng gói lại image chỉ để thay đổi nội dung và đường dẫn cấu hình**: có thể lưu cấu hình không nhạy cảm trong **ConfigMap**, rồi lựa chọn key, đường dẫn tương đối và mode khi dự phóng nó thành volume.
+An application has three configuration files: `application.yaml`, `logging.properties`, and `feature-flags.json`. The development team wants the container to see only the first two files; `application.yaml` must be placed at `/etc/shop/app/config.yaml`, and `logging.properties` must be placed at `/etc/shop/logging.properties`. Both files also need read permissions matching the account running the application. In Kubernetes, **there is no need to repackage the image just to change configuration contents and paths**: you can store non-sensitive configuration in a **ConfigMap**, then select keys, relative paths, and modes when projecting it as a volume.
 
-Tuy nhiên, việc dùng ConfigMap volume không đơn giản là “copy file vào container”. Có nhiều câu hỏi phải trả lời đúng:
+However, using a ConfigMap volume is not as simple as "copying files into a container." Several questions must be answered accurately:
 
-- Mỗi key của ConfigMap sẽ trở thành file nào?
-- Khi khai báo `items`, key nào được mount và key nào bị loại khỏi volume?
-- `path` khác `mountPath` và `subPath` như thế nào?
-- `defaultMode`/`mode` có thật sự biến volume thành writable không?
-- Vì sao sửa ConfigMap nhưng file trong container không đổi ngay, hoặc không bao giờ đổi nếu dùng `subPath`?
-- Làm sao chọn quyền đọc file khi chạy ứng dụng non-root mà không cấp quyền quá rộng?
+- Which file will each ConfigMap key become?
+- When `items` is declared, which keys are mounted and which are excluded from the volume?
+- How does `path` differ from `mountPath` and `subPath`?
+- Does `defaultMode`/`mode` actually make the volume writable?
+- Why does editing a ConfigMap not change the file inside the container immediately, or ever if using `subPath`?
+- How do you choose file read permissions when running non-root applications without granting overly broad permissions?
 
-Bài thuộc chương **ConfigMap** của lộ trình Kubernetes: từ Pod, Deployment, Service tới networking, lưu trữ, scheduling, RBAC, giám sát và vận hành an toàn theo trạng thái mong muốn. Trọng tâm ở đây là **cách lựa chọn file dự phóng từ ConfigMap và thiết kế quyền truy cập**, không phải biến ConfigMap thành kho bí mật hay ổ đĩa ghi dữ liệu ứng dụng.
+This lesson belongs to the **ConfigMap** chapter of the Kubernetes track: from Pods, Deployments, and Services to networking, storage, scheduling, RBAC, monitoring, and safe desired-state operations. The focus here is **selecting projected files from a ConfigMap and designing access permissions**, not turning ConfigMaps into secret stores or writable application disks.
 
-Sau bài này, bạn sẽ có thể tự viết manifest dùng `volumes[].configMap.items`, `defaultMode` và `volumeMounts`, kiểm tra file thực tế trong Pod, xác định lỗi mount/permission, và lựa chọn phương án cập nhật cấu hình phù hợp với ứng dụng.
+After this lesson, you will be able to write manifests using `volumes[].configMap.items`, `defaultMode`, and `volumeMounts`, inspect actual files inside Pods, diagnose mount/permission errors, and choose an update strategy suited to your application.
 
-## 1. ConfigMap nằm ở đâu trong đường đi của cấu hình?
+## 1. Where Does ConfigMap Sit in the Configuration Path?
 
-**ConfigMap** là một API object **namespaced** lưu các cặp key–value cấu hình **không bí mật**. Các giá trị phổ biến nằm dưới `data` (chuỗi UTF-8) hoặc `binaryData` (dữ liệu nhị phân được biểu diễn bằng base64 trong API).
+**ConfigMap** is a **namespaced** API object storing **non-secret** configuration key-value pairs. Common values live under `data` (UTF-8 strings) or `binaryData` (binary data represented in base64 in the API).
 
-Ví dụ:
+Example:
 
 ~~~yaml
 apiVersion: v1
@@ -40,14 +40,14 @@ data:
     {"checkoutV2": false}
 ~~~
 
-Đây là nguồn cấu hình có **ba key**. Khi khai báo một ConfigMap volume không có `items`, Kubernetes thường dự phóng mỗi key của `data`/`binaryData` thành **một file có tên key** trong thư mục mount.
+This is a configuration source with **three keys**. When declaring a ConfigMap volume without `items`, Kubernetes normally projects every key in `data`/`binaryData` as **a file named after the key** inside the mount directory.
 
 ~~~text
 ConfigMap shop-config (namespace shop-dev)
   data:
-    application.yaml      → nội dung YAML
-    logging.properties    → nội dung properties
-    feature-flags.json    → nội dung JSON
+    application.yaml      → YAML content
+    logging.properties    → properties content
+    feature-flags.json    → JSON content
                   |
                   v
 Pod.spec.volumes:
@@ -61,42 +61,42 @@ container.volumeMounts:
   mountPath: /etc/shop
                   |
                   v
-Container thấy:
+Container sees:
   /etc/shop/application.yaml
   /etc/shop/logging.properties
   /etc/shop/feature-flags.json
 ~~~
 
-Trong kiến trúc này, kubelet lấy ConfigMap tương ứng và thiết lập các file dự phóng cho container. Ứng dụng chỉ cần đọc file ở đường dẫn đã định; nó **không nhất thiết cần gọi Kubernetes API** hoặc có quyền RBAC `get configmaps` từ ServiceAccount của chính nó.
+In this architecture, kubelet fetches the corresponding ConfigMap and sets up the projected files for the container. The application simply reads files at the designated paths; it **does not necessarily need to call the Kubernetes API** or hold RBAC `get configmaps` permissions on its own ServiceAccount.
 
-### 1.1. ConfigMap có những giới hạn nền tảng nào?
+### 1.1. What Are the Fundamental Limits of ConfigMap?
 
-| Đặc tính | Điều cần nhớ |
+| Characteristic | What to Remember |
 | --- | --- |
-| Phạm vi | ConfigMap thuộc **một namespace**; Pod tham chiếu ConfigMap trong **cùng namespace** |
-| Dữ liệu | `data` chứa chuỗi, `binaryData` chứa nội dung nhị phân biểu diễn base64 |
-| Kích thước | ConfigMap không dành cho dữ liệu lớn; giới hạn kích thước ConfigMap phổ biến là **1 MiB** |
-| Bảo mật | Không dùng ConfigMap chứa mật khẩu, token, private key hoặc dữ liệu cần bí mật |
-| Vòng đời | ConfigMap là object độc lập; Pod/Deployment tham chiếu bằng tên, không tự tạo nó |
-| Đồng bộ | ConfigMap volume có thể cập nhật theo cơ chế eventual của kubelet; không tức thời |
-| Ghi dữ liệu | ConfigMap volume là **nguồn cấu hình chỉ đọc**, không phải nơi ứng dụng lưu state |
+| Scope | ConfigMap belongs to **one namespace**; Pods reference ConfigMaps in the **same namespace** |
+| Data | `data` holds strings; `binaryData` holds base64-encoded binary content |
+| Size | ConfigMap is not meant for large data; the common ConfigMap size limit is **1 MiB** |
+| Security | Do not use ConfigMaps for passwords, tokens, private keys, or data needing secrecy |
+| Lifecycle | ConfigMap is an independent object; Pods/Deployments reference it by name and do not create it automatically |
+| Synchronization | ConfigMap volumes can update under kubelet's eventual model; not instantaneous |
+| Writing data | A ConfigMap volume is a **read-only configuration source**, not where applications store state |
 
-Nếu một ứng dụng cần một file cấu hình vài chục MiB hoặc một kho dữ liệu có thể ghi, cần cân nhắc image artifact, PVC, object storage hoặc kiến trúc phân phối cấu hình khác phù hợp hơn.
+If an application needs a configuration file tens of MiB in size or a writable data store, consider image artifacts, PVCs, object storage, or another suitable configuration distribution architecture.
 
-### 1.2. Không nhầm ConfigMap với Secret
+### 1.2. Do Not Confuse ConfigMap with Secret
 
-ConfigMap và Secret có thể được mount thành file với nhiều cấu trúc YAML tương tự, nhưng **ConfigMap không được thiết kế để lưu dữ liệu nhạy cảm**. Dữ liệu trong ConfigMap có thể hiển thị cho những danh tính có quyền đọc ConfigMap trong namespace, và có thể xuất hiện trong manifest/log khi debug.
+ConfigMaps and Secrets can be mounted as files using very similar YAML structures, yet **ConfigMap is not designed to store sensitive data**. Data in a ConfigMap can be viewed by identities with ConfigMap read permissions in the namespace, and may appear in manifests/logs during debugging.
 
-`binaryData` chứa base64 **không phải mã hóa bảo mật**. Nếu cần lưu token, mật khẩu hoặc private key, hãy sử dụng cơ chế quản lý bí mật đã được phê duyệt: Kubernetes Secret kết hợp RBAC, mã hóa lưu trữ phù hợp, external secret manager và luân chuyển credentials khi cần.
+`binaryData` containing base64 is **not security encryption**. If you need to store tokens, passwords, or private keys, use an approved secrets management mechanism: Kubernetes Secret combined with RBAC, appropriate storage encryption, external secret managers, and credential rotation when required.
 
-## 2. volumes, volumeMounts, key và path: bốn tầng cần nối đúng
+## 2. volumes, volumeMounts, key, and path: Four Layers to Connect Correctly
 
-Một Pod muốn sử dụng ConfigMap dưới dạng file có hai phần cơ bản:
+A Pod that wants to consume a ConfigMap as files has two basic parts:
 
-1. **`spec.volumes[]`:** khai báo một volume và nguồn ConfigMap của volume.
-2. **`spec.containers[].volumeMounts[]`:** chọn container nhận volume, nơi mount và tùy chọn chỉ đọc.
+1. **`spec.volumes[]`:** declares a volume and its ConfigMap source.
+2. **`spec.containers[].volumeMounts[]`:** selects which container receives the volume, where it mounts, and read-only options.
 
-Ví dụ đoạn cấu hình:
+Configuration snippet example:
 
 ~~~yaml
 spec:
@@ -114,7 +114,7 @@ spec:
           readOnly: true
 ~~~
 
-Đây là **đoạn Pod spec minh họa**, chưa có `apiVersion`, `kind` và `metadata`. Trong một Pod đầy đủ, nếu ConfigMap `shop-config` có ba key ở phần trước, container có thể đọc:
+This is an **illustrative Pod spec snippet**, missing `apiVersion`, `kind`, and `metadata`. In a complete Pod, if ConfigMap `shop-config` has the three keys from the previous section, the container can read:
 
 ~~~text
 /etc/shop/application.yaml
@@ -122,16 +122,16 @@ spec:
 /etc/shop/feature-flags.json
 ~~~
 
-Từ đây:
+From here:
 
-- `volumes[].name: shop-settings`: bí danh volume **nội bộ Pod**.
-- `configMap.name: shop-config`: tên API object ConfigMap cần lấy từ namespace của Pod.
-- `volumeMounts[].name: shop-settings`: tham chiếu **đúng bí danh volume**, không phải tự động tham chiếu tên ConfigMap.
-- `volumeMounts[].mountPath: /etc/shop`: **đường dẫn tuyệt đối bên trong container**, nơi nội dung volume xuất hiện.
+- `volumes[].name: shop-settings`: **Pod-internal** volume alias.
+- `configMap.name: shop-config`: name of the ConfigMap API object to fetch from the Pod's namespace.
+- `volumeMounts[].name: shop-settings`: references the **exact volume alias**, not automatically the ConfigMap name.
+- `volumeMounts[].mountPath: /etc/shop`: **absolute path inside the container** where volume contents appear.
 
-Tên volume và tên ConfigMap **có thể khác nhau**, miễn liên kết đúng. Lỗi rất thường gặp là dùng tên ConfigMap trong `volumeMounts[].name`, trong khi `volumes[].name` lại đặt tên khác; manifest có thể bị API validation từ chối vì mount tham chiếu volume không tồn tại.
+The volume name and ConfigMap name **can be different**, as long as they are linked properly. A very common mistake is putting the ConfigMap name in `volumeMounts[].name` while `volumes[].name` uses another name; the manifest can be rejected by API validation because the mount references a non-existent volume.
 
-### 2.1. Sơ đồ giải nghĩa items[].key và items[].path
+### 2.1. Diagram Explaining items[].key and items[].path
 
 ~~~mermaid
 flowchart TB
@@ -144,31 +144,31 @@ flowchart TB
     I2 --> M
     M --> F1["/etc/shop/app/config.yaml"]
     M --> F2["/etc/shop/logging.properties"]
-    K3 -.->|"Không nằm trong items"| X["Không xuất hiện trong volume"]
+    K3 -.->|"Not included in items"| X["Does not appear in volume"]
 ~~~
 
-**`items[].key`** chọn key hiện có trong ConfigMap. **`items[].path`** chọn **đường dẫn tương đối bên trong volume** để chứa giá trị của key đó. Ghép với `mountPath` sẽ ra đường dẫn tuyệt đối mà container nhìn thấy.
+**`items[].key`** selects an existing key in the ConfigMap. **`items[].path`** specifies the **relative path inside the volume** to hold that key's value. Combining it with `mountPath` gives the absolute path visible to the container.
 
 \[
-\text{Đường dẫn trong container}
+\text{Path inside container}
 =\text{mountPath}+\text{items[].path}
 \]
 
-Đây là phép ghép đường dẫn theo ý nghĩa logic: Kubernetes tạo cấu trúc thư mục con theo `path`, không phải phép cộng chuỗi tùy tiện. Ví dụ `mountPath: /etc/shop` và `path: app/config.yaml` dẫn tới `/etc/shop/app/config.yaml`.
+This is logical path joining: Kubernetes creates subdirectories according to `path`, not arbitrary string concatenation. For instance, `mountPath: /etc/shop` and `path: app/config.yaml` result in `/etc/shop/app/config.yaml`.
 
-### 2.2. Khi nào cần items?
+### 2.2. When Is items Needed?
 
-Nếu **không** khai báo `items`, các key hợp lệ trong ConfigMap được dự phóng theo tên mặc định.
+If `items` is **not** declared, valid keys in the ConfigMap are projected under their default names.
 
-Khi **có** `items`:
+When `items` **is** present:
 
-- Chỉ **những key được liệt kê** được dự phóng từ ConfigMap vào volume.
-- Mỗi mục phải tham chiếu `key` có trong ConfigMap, trừ khi có cơ chế xử lý nguồn tùy chọn phù hợp.
-- `path` có thể khác `key` và có thể tạo thư mục con bên trong volume.
-- Có thể cấu hình `mode` riêng cho từng file.
-- Những key không được liệt kê **không xuất hiện** ở volume đó, nhưng vẫn còn trong API object ConfigMap.
+- Only **the listed keys** are projected from the ConfigMap into the volume.
+- Every entry must reference an existing `key` in the ConfigMap, unless an appropriate optional source handling mechanism is used.
+- `path` can differ from `key` and can create subdirectories inside the volume.
+- Separate `mode` values can be configured per file.
+- Unlisted keys **do not appear** in that volume, though they still remain in the ConfigMap API object.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 volumes:
@@ -182,32 +182,32 @@ volumes:
           path: logging.properties
 ~~~
 
-Khi mount volume này ở `/etc/shop`, file `/etc/shop/feature-flags.json` **không có**, mặc dù ConfigMap vẫn có key `feature-flags.json`. Đây là cách thu hẹp nội dung được đưa vào filesystem của container, nhưng không phải cách phân quyền đọc **từng key** trong Kubernetes API.
+When mounting this volume at `/etc/shop`, `/etc/shop/feature-flags.json` **does not exist**, even though the ConfigMap still has key `feature-flags.json`. This narrows what gets placed into the container's filesystem, though it is not a mechanism for per-key read access control in the Kubernetes API.
 
-## 3. Chọn đường dẫn file: path, mountPath và subPath
+## 3. Choosing File Paths: path, mountPath, and subPath
 
-Ba trường dễ bị nhầm:
+Three easily confused fields:
 
-| Trường | Vị trí | Giá trị được hiểu như thế nào? | Ví dụ |
+| Field | Location | How Value Is Interpreted | Example |
 | --- | --- | --- | --- |
-| `items[].path` | `volumes[].configMap.items[]` | Đường dẫn **tương đối trong volume**, đặt tên file dự phóng | `app/config.yaml` |
-| `volumeMounts[].mountPath` | Container | Đường dẫn **tuyệt đối trong container**, nơi volume hoặc một phần volume được gắn | `/etc/shop` |
-| `volumeMounts[].subPath` | Container, tùy chọn | Chỉ gắn **một đường dẫn con đã có trong volume** vào mountPath | `app/config.yaml` |
+| `items[].path` | `volumes[].configMap.items[]` | **Relative path inside the volume**, names the projected file | `app/config.yaml` |
+| `volumeMounts[].mountPath` | Container | **Absolute path inside the container**, where the volume or part of it attaches | `/etc/shop` |
+| `volumeMounts[].subPath` | Container, optional | Attaches only **an existing subpath inside the volume** at mountPath | `app/config.yaml` |
 
-### 3.1. Các quy tắc quan trọng của path
+### 3.1. Important Rules for path
 
-`items[].path` là đường dẫn **tương đối** trong vùng volume, ví dụ `config/app.yaml`. Không dùng:
+`items[].path` is a **relative** path within the volume area, such as `config/app.yaml`. Do not use:
 
-- Đường dẫn tuyệt đối như `/etc/app.yaml` bên trong `items[].path`.
-- Thành phần `..` để đi ra ngoài volume.
-- Đường dẫn trỏ ra ngoài cây volume hoặc gây xung đột với những key khác.
-- Đường dẫn có tên không hợp lệ theo quy tắc API/platform.
+- Absolute paths like `/etc/app.yaml` inside `items[].path`.
+- `..` segments to traverse outside the volume.
+- Paths pointing outside the volume tree or colliding with other keys.
+- Paths with invalid names under API/platform rules.
 
-Khi cần đặt file dưới `/etc/app`, hãy dùng `mountPath: /etc/app` và `path: config.yaml`; không đặt `path: /etc/app/config.yaml`.
+When you need a file under `/etc/app`, use `mountPath: /etc/app` and `path: config.yaml`; do not set `path: /etc/app/config.yaml`.
 
-**Đường dẫn và tên file có phân biệt chữ hoa/chữ thường** trong môi trường Linux thông thường. `Config.yaml` và `config.yaml` là hai tên khác nhau; nếu ứng dụng đọc sai tên hoặc thư mục, Kubernetes có thể mount thành công nhưng ứng dụng vẫn báo không tìm thấy file.
+**Paths and filenames are case-sensitive** in typical Linux environments. `Config.yaml` and `config.yaml` are two distinct names; if the application reads the wrong case or directory, Kubernetes may mount successfully while the app still reports file not found.
 
-### 3.2. Mount cả thư mục
+### 3.2. Mounting an Entire Directory
 
 ~~~yaml
 volumeMounts:
@@ -216,15 +216,15 @@ volumeMounts:
     readOnly: true
 ~~~
 
-Đây là cách phổ biến nhất. Kubelet dự phóng các key được chọn thành những file trong một cây thư mục. Khi ConfigMap thay đổi, cơ chế cập nhật của kubelet có thể cập nhật dữ liệu volume sau một độ trễ, giúp ứng dụng đọc lại được phiên bản mới khi được thiết kế phù hợp.
+This is the most common approach. Kubelet projects selected keys as files in a directory tree. When the ConfigMap changes, kubelet's update mechanism can refresh volume data after a delay, allowing appropriately designed applications to re-read the new version.
 
-Nhưng nếu image **đã chứa file** bên trong thư mục `/etc/shop`, việc mount volume vào chính thư mục ấy có thể **che nội dung gốc từ image** trong lúc container đang chạy. Không nhất thiết có thao tác xóa file ở image; chỉ là cây filesystem tại điểm mount được thay bởi volume.
+However, if the image **already contains files** inside `/etc/shop`, mounting a volume onto that exact directory can **mask the original contents from the image** while the container runs. Files in the image are not deleted; rather, the filesystem tree at the mount point is shadowed by the volume.
 
-Ví dụ image có `/etc/shop/certificates/ca.pem`, nhưng volume ConfigMap được mount trọn thư mục `/etc/shop`, file `ca.pem` có thể không còn thấy ở đường dẫn dự kiến. Cần kiểm tra điểm mount và cân nhắc thư mục con riêng hoặc cách bố trí cấu hình rõ ràng hơn.
+For example, if the image has `/etc/shop/certificates/ca.pem` and a ConfigMap volume mounts over the entire `/etc/shop` directory, `ca.pem` may no longer be visible at the expected path. Check mount points and consider a dedicated subdirectory or a clearer configuration layout.
 
-### 3.3. Dùng subPath để mount đúng một file
+### 3.3. Using subPath to Mount Exactly One File
 
-Giả sử chương trình **bắt buộc** tìm cấu hình tại `/etc/legacy-app.yaml`, trong khi bạn không muốn mount trọn `/etc`. Có thể dùng:
+Suppose a program **must** find its configuration at `/etc/legacy-app.yaml`, while you do not want to mount over all of `/etc`. You can use:
 
 ~~~yaml
 volumeMounts:
@@ -234,17 +234,17 @@ volumeMounts:
     readOnly: true
 ~~~
 
-Với volume có `items[].path: app/config.yaml`, `subPath` tham chiếu **đường dẫn đã được dự phóng trong volume**. Nó không tự tham chiếu key `application.yaml` nếu key đã được đổi đường dẫn qua `items`.
+For a volume with `items[].path: app/config.yaml`, `subPath` references **the projected path inside the volume**. It does not automatically reference key `application.yaml` if that key was remapped via `items`.
 
-Đây là mount **một file cụ thể**, giúp tránh che toàn bộ thư mục `/etc`.
+This mounts **one specific file**, avoiding masking the entire `/etc` directory.
 
-**Giới hạn quan trọng:** file ConfigMap được mount thông qua `subPath` **không nhận các cập nhật ConfigMap tự động** trong Pod đang chạy theo cơ chế projection thông thường. Muốn ứng dụng nhìn thấy phiên bản mới qua `subPath`, thường cần **tạo Pod mới** hoặc rollout lại workload để mount lại từ cấu hình hiện tại.
+**Important limitation:** a ConfigMap file mounted via `subPath` **does not receive automatic ConfigMap updates** inside a running Pod under standard projection mechanics. To make the application see a new version through `subPath`, you usually need to **create a new Pod** or roll out the workload so it remounts from current configuration.
 
-Vì vậy, trước khi dùng `subPath` để đáp ứng đường dẫn legacy, hãy hỏi ứng dụng có cần hot reload không. Nếu cần cập nhật runtime mà không restart, mount cả thư mục ở vị trí riêng rồi cấu hình ứng dụng đọc đường dẫn đó thường đơn giản hơn.
+Therefore, before using `subPath` for a legacy path, ask whether the application needs hot reload. If runtime updates without restarts are needed, mounting an entire directory at a separate path and configuring the application to read that path is usually simpler.
 
-### 3.4. Một Pod có thể mount cùng ConfigMap theo hai cách
+### 3.4. One Pod Can Mount the Same ConfigMap Both Ways
 
-Một container có thể dùng **hai volumeMount** cùng tham chiếu một volume nếu các đường dẫn mount không xung đột:
+A container can use **two volumeMounts** referencing the same volume if the mount paths do not conflict:
 
 ~~~yaml
 volumeMounts:
@@ -257,21 +257,21 @@ volumeMounts:
     readOnly: true
 ~~~
 
-Với cấu hình này, sau khi cập nhật ConfigMap:
+With this setup, after updating the ConfigMap:
 
-1. `/etc/shop/app/config.yaml` có thể phản ánh nội dung mới **sau một độ trễ**.
-2. `/etc/legacy-app.yaml` vẫn có thể giữ nội dung cũ vì mount `subPath`.
+1. `/etc/shop/app/config.yaml` will reflect the new content **after a delay**.
+2. `/etc/legacy-app.yaml` will still retain the old content because it is mounted via `subPath`.
 
-Đây không phải lỗi ngẫu nhiên: **hai cách mount có ngữ nghĩa cập nhật khác nhau**. Phần lab sẽ quan sát đúng hiện tượng này.
+This is not a random bug: **the two mount methods have different update semantics**. The lab section will observe this exact phenomenon.
 
-## 4. Quyền tệp: defaultMode và mode
+## 4. File Permissions: defaultMode and mode
 
-Đặt file đúng đường dẫn vẫn chưa đủ: tiến trình trong container còn phải có quyền đọc file đó. Kubernetes cho phép cấu hình các bit permission kiểu Unix cho các file ConfigMap được dự phóng:
+Placing a file at the right path is not enough: the process inside the container must also have permission to read it. Kubernetes lets you configure Unix-style permission bits on projected ConfigMap files:
 
-- `volumes[].configMap.defaultMode`: mode mặc định áp dụng cho các file của volume, nếu file không có mode riêng.
-- `volumes[].configMap.items[].mode`: mode ghi đè cho file được chọn cụ thể.
+- `volumes[].configMap.defaultMode`: default mode applied to volume files that do not specify an individual mode.
+- `volumes[].configMap.items[].mode`: override mode for a specifically selected file.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 volumes:
@@ -288,46 +288,46 @@ volumes:
           mode: 0444
 ~~~
 
-### 4.1. Đọc mode dạng octal
+### 4.1. Reading Octal Modes
 
-| Mode | Chủ file | Nhóm | Người dùng khác | Diễn giải thường gặp |
+| Mode | File Owner | Group | Others | Common Interpretation |
 | --- | --- | --- | --- | --- |
-| `0644` | read/write | read | read | Mặc định thường gặp của file ConfigMap |
-| `0444` | read | read | read | Mọi danh tính có thể đọc theo permission của filesystem |
-| `0400` | read | — | — | Chỉ owner có bit đọc |
-| `0440` | read | read | — | Owner và group có bit đọc |
-| `0640` | read/write | read | — | Có bit write cho owner theo mode, **không biến ConfigMap volume thành writable** |
+| `0644` | read/write | read | read | Common default for ConfigMap files |
+| `0444` | read | read | read | Any identity can read per filesystem permissions |
+| `0400` | read | — | — | Only owner has read bit |
+| `0440` | read | read | — | Owner and group have read bit |
+| `0640` | read/write | read | — | Has write bit for owner in mode, **does not make ConfigMap volume writable** |
 
-Ở đây các con số biểu diễn **bit quyền của file theo hệ thống tệp Unix**, không phải tên role Kubernetes. Owner/group thực tế cần được xác minh trong container; không giả định mọi driver hoặc securityContext có cùng hành vi ownership.
+Here the numbers represent **Unix filesystem permission bits**, not Kubernetes role names. Actual owner/group must be verified inside the container; do not assume every driver or securityContext shares identical ownership behavior.
 
-Trong manifest YAML của Kubernetes, người dùng thường viết `defaultMode: 0444` hoặc `mode: 0400` theo **ký pháp bát phân**. Khi biểu diễn dưới JSON hoặc đọc lại từ Kubernetes API dưới dạng số thập phân, giá trị tương ứng có thể hiện thành `292` cho `0444` và `256` cho `0400`. **Không nhầm giá trị hiển thị 292 thành permission 0292**.
+In Kubernetes YAML manifests, users normally write `defaultMode: 0444` or `mode: 0400` in **octal notation**. When represented in JSON or read back from the Kubernetes API in decimal, the corresponding values appear as `292` for `0444` and `256` for `0400`. **Do not mistake a displayed value of 292 for permission 0292**.
 
-Trong file YAML, phần triển khai parser quyết định cách biểu diễn literal số. Nếu phải thao tác qua JSON, dùng giá trị **thập phân** tương ứng, không viết số có chữ số 8/9 như mã bát phân. Một số công cụ quản lý manifest còn chuyển đổi định dạng số khi render; hãy kiểm tra object được API chấp nhận và quyền file thực tế.
+In YAML files, the parser implementation governs how numeric literals are interpreted. If manipulating JSON, use the corresponding **decimal** value—do not write digits 8/9 as octal codes. Some manifest management tools also convert numeric formats when rendering; verify the object accepted by the API and actual file permissions.
 
-### 4.2. Mode là quyền file, không phải quyền ghi volume
+### 4.2. Mode Is File Permission, Not Volume Writability
 
-ConfigMap volume được Kubernetes cung cấp như **nguồn chỉ đọc**. Do đó:
+A ConfigMap volume is provided by Kubernetes as a **read-only source**. Therefore:
 
 ~~~yaml
 defaultMode: 0644
 ~~~
 
-không có nghĩa ứng dụng được sửa file đó thành công. Bit write trong mode không thể biến mount chỉ đọc thành một nơi lưu dữ liệu có thể ghi. Nếu thử:
+does not mean the application can successfully modify that file. A write bit in the mode cannot turn a read-only mount into writable storage. If you try:
 
 ~~~bash
-kubectl -n TEN_NAMESPACE exec POD_NAME -- sh -c 'echo edited >> /etc/shop/logging.properties'
+kubectl -n NAMESPACE_NAME exec POD_NAME -- sh -c 'echo edited >> /etc/shop/logging.properties'
 ~~~
 
-ứng dụng thường nhận thông báo kiểu `Read-only file system`. Điều này **đúng với thiết kế** của ConfigMap projection, không phải lỗi do owner/group.
+the application normally receives an error like `Read-only file system`. This is **by design** for ConfigMap projection, not an owner/group error.
 
-Tương tự, `volumeMounts[].readOnly: true` diễn đạt rõ ý định và hỗ trợ cấu hình dễ đọc, nhưng bản thân nguồn ConfigMap vẫn là nguồn cấu hình chỉ đọc. Không dùng `readOnly: false` như một mẹo để làm ConfigMap ghi được.
+Similarly, `volumeMounts[].readOnly: true` clearly expresses intent and improves configuration readability, yet the ConfigMap source itself remains read-only. Do not use `readOnly: false` as a trick to make a ConfigMap writable.
 
-### 4.3. Mode 0400 có thể chặn ứng dụng non-root
+### 4.3. Mode 0400 Can Block Non-Root Applications
 
-Một lỗi phổ biến:
+A common error:
 
 ~~~text
-File projected:
+Projected file:
   owner: root
   mode: 0400
 
@@ -335,38 +335,38 @@ Container process:
   uid: 10001
   gid: 10001
 
-Ứng dụng mở /etc/shop/app/config.yaml:
+Application opens /etc/shop/app/config.yaml:
   Permission denied
 ~~~
 
-Mode `0400` chỉ cấp bit đọc cho **owner**. Nếu kubelet tạo file thuộc UID 0 và tiến trình chạy UID 10001, ứng dụng có thể không đọc được dù ConfigMap và Pod đều tồn tại.
+Mode `0400` grants the read bit only to the **owner**. If kubelet creates the file owned by UID 0 and the process runs as UID 10001, the application may fail to read it even though both the ConfigMap and Pod exist.
 
-Để khắc phục theo nguyên tắc quyền tối thiểu:
+To resolve following least-privilege principles:
 
-1. Xác định UID/GID đang chạy thực tế bằng `id` hoặc metadata container.
-2. Kiểm tra owner/group/mode của **file đích thực** (tránh suy luận từ symlink).
-3. Cân nhắc `0444` đối với **cấu hình hoàn toàn không bí mật** cần đọc bởi nhiều UID, nếu được chính sách cho phép.
-4. Nếu cần quyền chỉ cho một group, đánh giá `0440` và cơ chế group/`fsGroup` phù hợp với loại volume và môi trường.
-5. Không chuyển toàn bộ container sang chạy root và không mở quyền tùy tiện chỉ để che lỗi manifest.
+1. Determine the actual running UID/GID via `id` or container metadata.
+2. Check owner/group/mode of the **target file itself** (avoid inferring from symlinks).
+3. Consider `0444` for **completely non-secret configuration** that multiple UIDs need to read, if permitted by policy.
+4. If group-only read access is needed, evaluate `0440` and group/`fsGroup` mechanisms appropriate for the volume type and environment.
+5. Do not switch the whole container to root and do not open permissions arbitrarily just to mask manifest mistakes.
 
-**`fsGroup` không phải nút “sửa mọi lỗi permission”.** Cách kubelet/driver xử lý ownership và quyền có thể khác nhau theo loại volume và phiên bản. Với cấu hình quan trọng, phải kiểm chứng bằng Pod thật trên cluster tương ứng, không dựa vào dự đoán.
+**`fsGroup` is not a magic "fix all permissions" button.** How kubelet/drivers handle ownership and permissions can vary by volume type and version. For critical configurations, verify using a real Pod on the target cluster rather than guessing.
 
-### 4.4. Vì sao ls -l đôi khi cho kết quả khó hiểu?
+### 4.4. Why Does ls -l Sometimes Look Confusing?
 
-Kubernetes thường dùng cơ chế **atomic writer** để dự phóng volume ConfigMap. Bên trong có thể xuất hiện các symlink như `..data` và những file key trỏ qua symlink tới phiên bản dữ liệu thực.
+Kubernetes commonly uses an **atomic writer** mechanism to project ConfigMap volumes. Inside, symlinks such as `..data` may appear, with key files pointing via symlinks to the actual data version.
 
-Do đó `ls -l` có thể hiển thị quyền của **symlink** (thường trông như cho phép mọi người truy cập), khác quyền của **file đích**. Trong lab, ưu tiên:
+As a result, `ls -l` can display permissions of the **symlink** (which often looks world-accessible), differing from permissions of the **target file**. In labs, prefer:
 
 ~~~bash
-kubectl -n TEN_NAMESPACE exec POD_NAME -- ls -lL /etc/shop/app/config.yaml
-kubectl -n TEN_NAMESPACE exec POD_NAME -- stat -L -c '%a %u:%g %n' /etc/shop/app/config.yaml
+kubectl -n NAMESPACE_NAME exec POD_NAME -- ls -lL /etc/shop/app/config.yaml
+kubectl -n NAMESPACE_NAME exec POD_NAME -- stat -L -c '%a %u:%g %n' /etc/shop/app/config.yaml
 ~~~
 
-Lệnh `stat`/`ls` phụ thuộc tiện ích có sẵn trong image; BusyBox trong bài lab hỗ trợ các tiện ích thích hợp. Với image distroless có thể không có shell hoặc `stat`; khi đó dùng image debug được cho phép, ephemeral container theo RBAC hoặc cách quan sát khác, không tự sửa image production tùy tiện.
+`stat`/`ls` commands depend on utilities present in the image; BusyBox in the lab includes suitable utilities. Distroless images may lack a shell or `stat`; in that case use an authorized debug image, ephemeral container per RBAC, or another observation method instead of modifying production images arbitrarily.
 
-## 5. Lựa chọn key có thể gây lỗi ngay lúc tạo Pod
+## 5. Key Selection Can Fail at Pod Creation Time
 
-Khi khai báo `items` và ConfigMap có key:
+When `items` is declared and the ConfigMap has key:
 
 ~~~yaml
 data:
@@ -374,7 +374,7 @@ data:
     mode: staging
 ~~~
 
-nhưng volume lại yêu cầu:
+but the volume requests:
 
 ~~~yaml
 items:
@@ -382,11 +382,11 @@ items:
     path: app/config.yaml
 ~~~
 
-thì mặc định Kubernetes **không thể thiết lập projection theo key yêu cầu**. Pod có thể kẹt ở quá trình tạo container và Events thể hiện lỗi thiết lập volume, chẳng hạn `FailedMount` hoặc thông báo key không tồn tại.
+by default Kubernetes **cannot set up the projection for the requested key**. The Pod can get stuck in container creation, with Events showing volume setup failures such as `FailedMount` or a missing-key message.
 
-### 5.1. optional: true làm thay đổi điều gì?
+### 5.1. What Does optional: true Change?
 
-ConfigMap volume có thể khai báo:
+A ConfigMap volume can declare:
 
 ~~~yaml
 volumes:
@@ -396,75 +396,75 @@ volumes:
       optional: true
 ~~~
 
-Khi ConfigMap tùy chọn chưa có, Pod có thể được tạo mà không có các file dự phóng từ nguồn đó. Với các key được chọn nhưng không tồn tại, tùy chọn có thể khiến mục không được tạo thay vì ngăn mount.
+When an optional ConfigMap does not yet exist, the Pod can still be created without projected files from that source. For selected keys that do not exist, `optional` can omit creating the missing entry instead of blocking the mount.
 
-**Không nên đặt `optional: true` cho cấu hình bắt buộc của ứng dụng chỉ để Pod chuyển sang Running.** Ứng dụng có thể âm thầm chạy với giá trị mặc định sai hoặc đọc file không có. Nếu cấu hình là điều kiện thiết yếu, nên để lỗi xuất hiện rõ, thiết kế health checks và alert phù hợp.
+**Do not set `optional: true` on mandatory application configuration just to get a Pod to Running.** The application may silently run with wrong defaults or read a missing file. If configuration is essential, let errors surface clearly and design proper health checks and alerts.
 
-### 5.2. Những tình huống thường gặp
+### 5.2. Common Scenarios
 
-| Tình huống | Hành vi/rủi ro | Cách xác minh |
+| Scenario | Behavior / Risk | How to Verify |
 | --- | --- | --- |
-| ConfigMap không tồn tại trong namespace của Pod | Volume không được thiết lập khi nguồn bắt buộc | `kubectl -n TEN_NS get configmap TEN_CM` và `describe pod` |
-| `items[].key` sai tên | File không được tạo hoặc mount lỗi | `kubectl get cm -o yaml`, Pod Events |
-| `items[].path` không hợp lệ | Manifest có thể bị API validation từ chối | Dry-run, thông báo validate |
-| Hai mục có cùng đường dẫn đích | Có nguy cơ xung đột, cấu hình không hợp lệ | Rà từng mục `items` và schema validation |
-| Đường dẫn trong ứng dụng khác `mountPath + path` | Pod Running nhưng ứng dụng không thấy file | `kubectl exec ... ls`, log ứng dụng |
-| Mount vào thư mục đã có file từ image | File gốc bị che tại điểm mount | Kiểm tra manifest, image layout và mount |
-| File mode 0400 và process non-root | `Permission denied` | `id`, `stat -L`, securityContext |
-| Dùng `subPath` và cập nhật ConfigMap | File không tự cập nhật trong Pod đang chạy | Đối chiếu volume directory với subPath mount |
-| Ứng dụng chỉ đọc cấu hình một lần khi startup | File cập nhật nhưng tiến trình vẫn giữ giá trị cũ | Logic reload/restart, log cấu hình ứng dụng |
+| ConfigMap missing in Pod's namespace | Volume fails to set up when source is required | `kubectl -n NS_NAME get configmap CM_NAME` and `describe pod` |
+| `items[].key` misspelled | File not created or mount fails | `kubectl get cm -o yaml`, Pod Events |
+| `items[].path` invalid | Manifest may be rejected by API validation | Dry-run, validation message |
+| Two items share the same target path | Collision risk, invalid configuration | Inspect each `items` entry and schema validation |
+| App path differs from `mountPath + path` | Pod Running but app does not see file | `kubectl exec ... ls`, app logs |
+| Mounted onto directory with existing image files | Original files masked at mount point | Check manifest, image layout, and mount |
+| File mode 0400 and non-root process | `Permission denied` | `id`, `stat -L`, securityContext |
+| Using `subPath` and updating ConfigMap | File does not auto-update in running Pod | Compare directory volume vs. subPath mount |
+| App reads config only once at startup | File updates yet process retains old values | Reload/restart logic, app config logs |
 
-Để đọc chi tiết:
+To inspect details:
 
 ~~~bash
-kubectl -n TEN_NAMESPACE describe pod TEN_POD
-kubectl -n TEN_NAMESPACE get events --sort-by=.lastTimestamp
-kubectl -n TEN_NAMESPACE get configmap TEN_CONFIGMAP -o yaml
+kubectl -n NAMESPACE_NAME describe pod POD_NAME
+kubectl -n NAMESPACE_NAME get events --sort-by=.lastTimestamp
+kubectl -n NAMESPACE_NAME get configmap CONFIGMAP_NAME -o yaml
 ~~~
 
-Trên hệ thống nhiều replica, một Pod lỗi không có nghĩa các replica khác cũng lỗi. Xác nhận Pod template, namespace, phiên bản ConfigMap và trạng thái từng Pod trước khi sửa.
+In multi-replica systems, one failing Pod does not mean other replicas are failing too. Confirm Pod template, namespace, ConfigMap version, and individual Pod status before making fixes.
 
-## 6. Cập nhật ConfigMap: tại sao file không đổi ngay?
+## 6. Updating ConfigMap: Why Do Files Not Change Immediately?
 
-ConfigMap là API object; việc `kubectl apply` một ConfigMap mới chỉ cập nhật dữ liệu trong API. Pod đã chạy nhìn thấy giá trị mới tùy theo **phương thức tiêu thụ** và cơ chế đồng bộ của kubelet.
+ConfigMap is an API object; `kubectl apply` on a new ConfigMap only updates data in the API. Running Pods see new values depending on the **consumption method** and kubelet's sync mechanism.
 
-| Cách đưa cấu hình vào container | Khi ConfigMap thay đổi | Hành động ứng dụng thường cần |
+| How Config Enters Container | When ConfigMap Changes | Action Usually Needed by App |
 | --- | --- | --- |
-| **Mount ConfigMap thành cả volume/thư mục** | File dự phóng thường được cập nhật **sau một độ trễ** | Tự đọc lại file hoặc reload cấu hình |
-| **Mount một file qua `subPath`** | Không tự nhận cập nhật projection trong Pod đang chạy | Tạo Pod mới/rollout lại để remount |
-| **`env`/`envFrom` từ ConfigMap** | Biến môi trường của process đã chạy **không thay đổi** | Tạo Pod mới/rollout lại |
-| **Ứng dụng tự gọi API lấy ConfigMap** | Phụ thuộc cơ chế watch/poll và quyền ứng dụng | Xử lý cache, version và lỗi API |
-| **Sao chép ConfigMap sang emptyDir lúc init** | Bản copy trong emptyDir không tự đổi khi nguồn đổi | Quy trình đồng bộ/copy lại hoặc khởi động lại |
+| **Mount ConfigMap as full volume/directory** | Projected files usually update **after a delay** | Re-read file or reload configuration |
+| **Mount single file via `subPath`** | Does not auto-receive projection updates in running Pod | Create new Pod / rollout to remount |
+| **`env`/`envFrom` from ConfigMap** | Running process's environment variables **do not change** | Create new Pod / rollout |
+| **App calls API itself to get ConfigMap** | Depends on watch/poll logic and app permissions | Handle cache, versioning, and API errors |
+| **Copy ConfigMap to emptyDir during init** | Copy in emptyDir does not change when source changes | Re-sync/re-copy process or restart |
 
-### 6.1. Độ trễ cập nhật của volume
+### 6.1. Volume Update Latency
 
-Kubelet định kỳ đồng bộ các volume được dự phóng và có thể dùng cache/watch cho ConfigMap. Độ trễ quan sát thường bao gồm **chu kỳ sync của kubelet cộng độ trễ lan truyền dữ liệu/cache**. Không có cam kết rằng mọi Pod sẽ đổi nội dung ngay sau khi lệnh `kubectl apply` trả thành công.
+Kubelet periodically syncs projected volumes and may use caching/watching for ConfigMaps. Observed latency typically equals **kubelet's sync period plus data/cache propagation latency**. There is no guarantee that all Pods switch contents immediately after `kubectl apply` returns success.
 
-Với ứng dụng cần cập nhật nóng:
+For applications requiring live updates:
 
-- Mount volume vào một thư mục phù hợp, tránh `subPath`.
-- Thiết kế ứng dụng có cơ chế reread/reload (poll file, watcher, SIGHUP hoặc API reload tùy framework).
-- Tránh giả định watcher trên từng file nhận được sự kiện sửa nội dung trực tiếp: atomic writer có thể cập nhật **symlink/đường dẫn tới phiên bản mới** thay vì sửa file tại chỗ.
-- Kiểm tra việc reload có thể diễn ra giữa hai thời điểm cập nhật, đặc biệt với nhiều file phụ thuộc nhau.
+- Mount the volume into a dedicated directory, avoiding `subPath`.
+- Design the application with a re-read/reload mechanism (file polling, watcher, SIGHUP, or reload API depending on framework).
+- Avoid assuming a per-file watcher receives direct in-place write events: the atomic writer may swap **symlinks/paths to a new version** instead of modifying files in place.
+- Test what happens if a reload occurs between two updates, especially with multiple interdependent files.
 
-Nếu ứng dụng chỉ đọc cấu hình khi khởi động, **file đã đổi không đủ**; ứng dụng vẫn có thể dùng giá trị cũ cho tới khi restart hoặc reload.
+If the application only reads configuration on startup, **the file changing is not enough**; the app will keep using old values until restarted or reloaded.
 
-### 6.2. Các bản cấu hình nhất quán giữa nhiều Pod
+### 6.2. Consistent Config Versions Across Multiple Pods
 
-Nếu Deployment có ba Pod, việc chỉnh ConfigMap không đảm bảo cả ba đọc giá trị mới **đồng thời**. Trong một khoảng thời gian có thể tồn tại Pod đang dùng cấu hình cũ và Pod đã thấy cấu hình mới.
+If a Deployment has three Pods, editing a ConfigMap does not guarantee all three read the new values **simultaneously**. For a window of time, Pods using old config and Pods seeing new config can coexist.
 
-Khi cấu hình ảnh hưởng giao thức, schema, route hoặc flag không thể pha trộn, cách quản trị dễ kiểm soát hơn là:
+When config changes affect protocols, schemas, routes, or flags that cannot be mixed, a more controllable governance approach is:
 
-1. Tạo ConfigMap theo **phiên bản hoặc hash nội dung**.
-2. Cập nhật Pod template tham chiếu đúng tên ConfigMap đó.
-3. RollingUpdate theo readiness và giới hạn availability.
-4. Quan sát Pod mới và thực thi rollback theo version rõ ràng nếu cần.
+1. Create ConfigMaps by **version or content hash**.
+2. Update the Pod template to reference that exact ConfigMap name.
+3. RollingUpdate guided by readiness and availability constraints.
+4. Observe new Pods and roll back by explicit version if needed.
 
-Không nên trông đợi cập nhật một ConfigMap cùng tên sẽ hoạt động như giao dịch nguyên tử trên mọi Pod của Deployment.
+Do not expect updating a same-named ConfigMap to act like an atomic transaction across every Pod in a Deployment.
 
 ### 6.3. Immutable ConfigMap
 
-ConfigMap có thể được tạo với:
+A ConfigMap can be created with:
 
 ~~~yaml
 apiVersion: v1
@@ -477,22 +477,22 @@ data:
     mode: staging
 ~~~
 
-Khi `immutable: true`, không thể sửa `data`/`binaryData` của object đó và không thể “bật ngược” tính immutable để tiếp tục chỉnh cùng object. Khi muốn đổi cấu hình, thường tạo **ConfigMap tên mới**, cập nhật workload tham chiếu nó rồi rollout Pod.
+When `immutable: true`, `data`/`binaryData` of that object cannot be edited, nor can immutability be "toggled back" to continue editing the same object. When configuration changes are needed, create a **new ConfigMap name**, update the workload to reference it, and roll out Pods.
 
-Lợi ích của cách quản lý theo phiên bản là có thể đối chiếu Pod template với nội dung cấu hình ở thời điểm triển khai. Tuy nhiên cần quy trình dọn ConfigMap version cũ sau khi chắc chắn không còn workload phụ thuộc.
+The benefit of versioned management is being able to correlate a Pod template with the configuration content at deployment time. However, you need a cleanup workflow for old ConfigMap versions once you are sure no workloads depend on them.
 
-## 7. Thực hành: chọn hai key và đổi đường dẫn
+## 7. Lab: Selecting Two Keys and Changing Paths
 
-Lab sử dụng namespace `configmap-lab` và image `busybox:1.36`. Bạn sẽ tạo một ConfigMap **ba key**, nhưng Deployment chỉ mount **hai key** vào các đường dẫn đã chọn. Sau đó kiểm tra file mode và thử cập nhật ConfigMap để thấy khác biệt giữa mount thư mục và `subPath`.
+This lab uses namespace `configmap-lab` and image `busybox:1.36`. You will create a **three-key** ConfigMap, yet the Deployment mounts only **two keys** at chosen paths. Then you will check file modes and update the ConfigMap to see the difference between directory mount and `subPath`.
 
-### 7.1. Điều kiện và phạm vi an toàn
+### 7.1. Prerequisites and Safety Scope
 
-Bạn cần:
+You need:
 
-- Cluster thử nghiệm có thể kéo image `busybox:1.36` hoặc image mirror đã được cho phép.
-- Quyền tạo/xóa namespace hoặc một namespace lab đã cấp, tạo ConfigMap và Deployment, đọc Pod, thực hiện `exec`.
-- Không sử dụng tên ConfigMap đang phục vụ ứng dụng production.
-- Chỉ dùng nội dung cấu hình **giả**, không chứa token, mật khẩu hay khóa riêng.
+- A test cluster able to pull `busybox:1.36` or an approved image mirror.
+- Permission to create/delete a namespace or an assigned lab namespace, create ConfigMaps and Deployments, read Pods, and run `exec`.
+- Never use a ConfigMap name serving production applications.
+- Use only **dummy** config contents, containing no tokens, passwords, or private keys.
 
 ~~~bash
 kubectl config current-context
@@ -500,7 +500,7 @@ kubectl get nodes -o wide
 kubectl get namespace configmap-lab
 ~~~
 
-Lệnh cuối có thể trả `NotFound`, là kết quả dự kiến nếu namespace chưa được tạo. Nếu tên đã tồn tại và không thuộc quyền quản lý của bạn, **không xóa hoặc dùng lại**. Khi đã xác nhận đúng cluster thử nghiệm:
+The last command may return `NotFound`, which is expected if the namespace has not been created yet. If the name already exists and is not under your management, **do not delete or reuse it**. Once you have confirmed the right test cluster:
 
 ~~~bash
 kubectl create namespace configmap-lab
@@ -509,11 +509,11 @@ kubectl auth can-i create deployments -n configmap-lab
 kubectl auth can-i create pods/exec -n configmap-lab
 ~~~
 
-Nếu thiếu quyền, dừng bước ghi và báo người quản trị cấp namespace/quyền phù hợp; không dùng cluster-admin chỉ để thực hành ConfigMap.
+If permissions are lacking, stop write steps and ask an administrator to grant an appropriate namespace/permissions; do not use cluster-admin just to practice ConfigMaps.
 
-### 7.2. Tạo ConfigMap có ba key
+### 7.2. Create a Three-Key ConfigMap
 
-Lưu thành `shop-config-v1.yaml`:
+Save as `shop-config-v1.yaml`:
 
 ~~~yaml
 apiVersion: v1
@@ -532,18 +532,18 @@ data:
     {"checkoutV2": false}
 ~~~
 
-Áp dụng và xác nhận:
+Apply and verify:
 
 ~~~bash
 kubectl -n configmap-lab apply -f shop-config-v1.yaml
 kubectl -n configmap-lab get configmap shop-config -o yaml
 ~~~
 
-ConfigMap có **ba key** trong API. Chúng ta sẽ **chọn đúng hai key** để đưa vào container.
+The ConfigMap has **three keys** in the API. We will **select exactly two keys** to inject into the container.
 
-### 7.3. Deployment mount hai key, có mode và subPath
+### 7.3. Deployment Mounting Two Keys, with Mode and subPath
 
-Lưu `configmap-reader.yaml`:
+Save `configmap-reader.yaml`:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -596,23 +596,23 @@ spec:
                 mode: 0444
 ~~~
 
-Điểm cần ghi nhớ:
+Points to note:
 
-| Mục | Kết quả |
+| Item | Result |
 | --- | --- |
-| `items[0].key` | Chọn `application.yaml` |
-| `items[0].path` | Đổi tên/đường dẫn thành `app/config.yaml` |
-| `items[0].mode` | Đặt mode file đích `0400` |
-| `items[1].key` | Chọn `logging.properties` |
-| `items[1].path` | Đặt file tại `logging.properties` |
-| `defaultMode` | Áp dụng `0444` cho file không có `mode` riêng |
-| `feature-flags.json` | Không được liệt kê trong `items`, nên không nằm trong projection |
-| `mountPath: /etc/shop` | Mount toàn bộ cây file đã chọn |
-| `subPath: app/config.yaml` | Mount riêng file này tại `/etc/legacy-app.yaml` |
+| `items[0].key` | Selects `application.yaml` |
+| `items[0].path` | Renames/re-paths to `app/config.yaml` |
+| `items[0].mode` | Sets target file mode to `0400` |
+| `items[1].key` | Selects `logging.properties` |
+| `items[1].path` | Places file at `logging.properties` |
+| `defaultMode` | Applies `0444` to files without an individual `mode` |
+| `feature-flags.json` | Not listed in `items`, so excluded from projection |
+| `mountPath: /etc/shop` | Mounts the entire selected file tree |
+| `subPath: app/config.yaml` | Mounts only this file at `/etc/legacy-app.yaml` |
 
-Container BusyBox trong lab chạy bằng quyền mặc định của image và không dùng `runAsNonRoot`, nên có thể đọc file `0400` trong tình huống thông thường. **Không sao chép mode `0400` vào ứng dụng non-root production mà chưa kiểm tra UID/GID và quyền file thực tế.**
+The BusyBox container in the lab runs with the image's default privileges and without `runAsNonRoot`, so it can read a `0400` file in normal circumstances. **Do not copy mode `0400` into a non-root production application without checking UID/GID and actual file permissions.**
 
-Áp dụng:
+Apply:
 
 ~~~bash
 kubectl -n configmap-lab apply -f configmap-reader.yaml
@@ -620,7 +620,7 @@ kubectl -n configmap-lab rollout status deployment/configmap-reader --timeout=12
 kubectl -n configmap-lab get deployment,pods -o wide
 ~~~
 
-### 7.4. Kiểm chứng file xuất hiện ở đâu
+### 7.4. Verify Where Files Appear
 
 ~~~bash
 kubectl -n configmap-lab exec deployment/configmap-reader -- ls -la /etc/shop
@@ -630,7 +630,7 @@ kubectl -n configmap-lab exec deployment/configmap-reader -- cat /etc/shop/loggi
 kubectl -n configmap-lab exec deployment/configmap-reader -- cat /etc/legacy-app.yaml
 ~~~
 
-Kỳ vọng:
+Expected:
 
 ~~~text
 /etc/shop/app/config.yaml
@@ -643,18 +643,18 @@ Kỳ vọng:
   format=json
 
 /etc/legacy-app.yaml
-  (cùng nội dung ứng dụng hello-v1 lúc Pod được tạo)
+  (same content greeting hello-v1 at Pod creation time)
 ~~~
 
-Kiểm tra key bị loại:
+Check the excluded key:
 
 ~~~bash
 kubectl -n configmap-lab exec deployment/configmap-reader -- sh -c 'test ! -e /etc/shop/feature-flags.json && echo "feature-flags.json not projected"'
 ~~~
 
-**PASS:** in ra `feature-flags.json not projected`. Key vẫn có trong ConfigMap API nhưng **không được mount vào container** vì không nằm trong `items`.
+**PASS:** prints `feature-flags.json not projected`. The key remains in the ConfigMap API yet is **not mounted into the container** because it is omitted from `items`.
 
-### 7.5. Kiểm chứng quyền thực tế
+### 7.5. Verify Actual Permissions
 
 ~~~bash
 kubectl -n configmap-lab exec deployment/configmap-reader -- id
@@ -664,21 +664,21 @@ kubectl -n configmap-lab exec deployment/configmap-reader -- stat -L -c '%a %u:%
 kubectl -n configmap-lab exec deployment/configmap-reader -- stat -L -c '%a %u:%g %n' /etc/shop/logging.properties
 ~~~
 
-Kỳ vọng mode của `app/config.yaml` tương ứng `400` và mode của `logging.properties` tương ứng `444` theo cách `stat` hiển thị. Nếu quan sát khác, xem lại mode do API nhận, ownership, securityContext, kiểu volume và phiên bản kubelet; đừng chỉ nhìn symlink của `ls -l`.
+Expected mode of `app/config.yaml` corresponds to `400` and `logging.properties` corresponds to `444` as displayed by `stat`. If you observe something different, check API-accepted mode, ownership, securityContext, volume type, and kubelet version; do not look only at the symlink from `ls -l`.
 
-Thử ghi vào ConfigMap volume **trên Pod lab**:
+Try writing to the ConfigMap volume **on the lab Pod**:
 
 ~~~bash
 kubectl -n configmap-lab exec deployment/configmap-reader -- sh -c 'echo changed >> /etc/shop/logging.properties'
 ~~~
 
-**PASS về hành vi chỉ đọc:** lệnh thất bại với lỗi không thể ghi. Việc `defaultMode: 0444` hay `mode: 0400` là permission của file; việc nguồn volume chỉ đọc là **một ràng buộc khác**.
+**PASS for read-only behavior:** the command fails with an unwritable error. `defaultMode: 0444` or `mode: 0400` controls file permissions; the volume source being read-only is **a separate constraint**.
 
-## 8. Thực hành: cập nhật ConfigMap và so sánh subPath
+## 8. Lab: Updating ConfigMap and Comparing subPath
 
-### 8.1. Tạo phiên bản dữ liệu v2
+### 8.1. Create Data Version v2
 
-Lưu file `shop-config-v2.yaml`:
+Save `shop-config-v2.yaml`:
 
 ~~~yaml
 apiVersion: v1
@@ -697,14 +697,14 @@ data:
     {"checkoutV2": true}
 ~~~
 
-File v2 có **cùng tên ConfigMap** trong cùng namespace và thay dữ liệu. Không dùng `immutable: true` trong lab này vì mục tiêu là quan sát update.
+The v2 file has the **same ConfigMap name** in the same namespace and replaces the data. Do not use `immutable: true` in this lab because the goal is to observe updates.
 
 ~~~bash
 kubectl -n configmap-lab apply -f shop-config-v2.yaml
 kubectl -n configmap-lab get configmap shop-config -o yaml
 ~~~
 
-Sau một khoảng thời gian để kubelet đồng bộ (có thể cần nhiều vòng sync/cache), kiểm tra:
+After allowing time for kubelet to sync (which may take multiple sync/cache cycles), inspect:
 
 ~~~bash
 kubectl -n configmap-lab exec deployment/configmap-reader -- cat /etc/shop/app/config.yaml
@@ -712,20 +712,20 @@ kubectl -n configmap-lab exec deployment/configmap-reader -- cat /etc/shop/loggi
 kubectl -n configmap-lab exec deployment/configmap-reader -- cat /etc/legacy-app.yaml
 ~~~
 
-Kỳ vọng:
+Expected:
 
-| Đường dẫn | Sau ConfigMap update, trước khi tạo Pod mới |
+| Path | After ConfigMap Update, Before Creating New Pod |
 | --- | --- |
-| `/etc/shop/app/config.yaml` | Cuối cùng chuyển sang `greeting: hello-v2`, nếu volume sync bình thường |
-| `/etc/shop/logging.properties` | Cuối cùng chuyển sang `level=DEBUG` |
-| `/etc/legacy-app.yaml` | **Vẫn giữ `hello-v1`** vì được mount bằng `subPath` |
-| `/etc/shop/feature-flags.json` | Vẫn **không có** vì không thuộc `items` |
+| `/etc/shop/app/config.yaml` | Eventually switches to `greeting: hello-v2`, if volume sync works normally |
+| `/etc/shop/logging.properties` | Eventually switches to `level=DEBUG` |
+| `/etc/legacy-app.yaml` | **Still holds `hello-v1`** because it is mounted via `subPath` |
+| `/etc/shop/feature-flags.json` | Still **absent** because it is not in `items` |
 
-**Không nên kết luận lỗi nếu file volume bình thường vẫn hiển thị v1 ngay sau `kubectl apply`.** Cập nhật là eventual; cần quan sát tiếp hoặc xem trạng thái kubelet nếu quá lâu. Điều kiện quan trọng của bài là so sánh hai đường dẫn **sau khi mount thư mục đã cập nhật**.
+**Do not conclude it failed if the standard volume file still shows v1 right after `kubectl apply`.** Updates are eventual; keep observing or check kubelet status if it takes too long. The key step of this exercise is comparing the two paths **after the directory mount has updated**.
 
-### 8.2. Khi cần cả subPath nhìn thấy v2
+### 8.2. When subPath Also Needs to See v2
 
-Vì Deployment quản lý Pod, có thể yêu cầu rollout lại (chỉ trong namespace lab):
+Since a Deployment manages the Pod, you can trigger a rollout (only in the lab namespace):
 
 ~~~bash
 kubectl -n configmap-lab rollout restart deployment/configmap-reader
@@ -733,34 +733,34 @@ kubectl -n configmap-lab rollout status deployment/configmap-reader --timeout=12
 kubectl -n configmap-lab exec deployment/configmap-reader -- cat /etc/legacy-app.yaml
 ~~~
 
-Pod mới mount lại nội dung từ ConfigMap hiện tại, vì vậy `/etc/legacy-app.yaml` sẽ có `hello-v2` nếu rollout và mount thành công.
+The new Pod remounts contents from the current ConfigMap, so `/etc/legacy-app.yaml` will show `hello-v2` if the rollout and mount succeed.
 
-**Lưu ý:** `rollout restart` là thao tác thay đổi Pod. Trong production, chỉ thực hiện theo quy trình cập nhật và chiến lược availability phù hợp; restart có thể gây gián đoạn nếu số replica/readiness/termination không được thiết kế đúng.
+**Note:** `rollout restart` modifies Pods. In production, perform it only according to the update process and proper availability strategy; restarts can cause disruption if replica count/readiness/termination are not properly designed.
 
-### 8.3. Đánh giá kết quả lab
+### 8.3. Evaluating Lab Results
 
-| Phép thử | PASS | Ý nghĩa |
+| Test | PASS | Meaning |
 | --- | --- | --- |
-| File được chọn | Chỉ hai key có file tương ứng | `items` lọc key |
-| Đổi đường dẫn | `application.yaml` xuất hiện ở `app/config.yaml` | `items[].path` quyết định vị trí trong volume |
-| Quyền file | Hai file có mode theo cấu hình | `mode` ghi đè `defaultMode` |
-| Ghi vào volume | Thất bại đúng kỳ vọng | ConfigMap là nguồn chỉ đọc |
-| Cập nhật mount thư mục | Cuối cùng đọc được v2 | Projection được kubelet cập nhật theo thời gian |
-| Cập nhật mount `subPath` | Vẫn đọc v1 trong Pod cũ | `subPath` không hot reload |
-| Rollout Pod mới | `subPath` đọc v2 | Tạo Pod mới để remount cấu hình mới |
+| Selected files | Only two keys have corresponding files | `items` filters keys |
+| Re-pathing | `application.yaml` appears at `app/config.yaml` | `items[].path` determines position in volume |
+| File permissions | Two files have configured modes | `mode` overrides `defaultMode` |
+| Writing to volume | Fails as expected | ConfigMap is a read-only source |
+| Directory mount update | Eventually reads v2 | Projection is updated by kubelet over time |
+| `subPath` mount update | Still reads v1 in old Pod | `subPath` does not hot reload |
+| New Pod rollout | `subPath` reads v2 | New Pod created to remount new config |
 
-Nếu thiếu quyền tạo Deployment, không có image registry hoặc không có lệnh `exec` theo RBAC, ghi `BLOCKED` với nguyên nhân. Không khẳng định đã kiểm chứng runtime nếu chỉ đọc manifest.
+If you lack permission to create Deployments, have no image registry, or lack `exec` under RBAC, record `BLOCKED` with the reason. Do not claim runtime verification if you only read the manifests.
 
-## 9. Ứng dụng cần chỉnh file cấu hình: sao chép sang emptyDir
+## 9. Applications That Must Modify Config Files: Copying to emptyDir
 
-Nhiều ứng dụng legacy cần thay một số giá trị cấu hình trong lúc khởi chạy, ví dụ sinh file bằng template từ thông số runtime. **Không được ghi ngược vào ConfigMap volume**. Một mẫu thích hợp là:
+Many legacy applications need to modify certain configuration values at startup, such as generating files from templates using runtime parameters. **Never write back to a ConfigMap volume.** An appropriate pattern is:
 
-1. Mount ConfigMap chỉ đọc vào `/config-source`.
-2. Init container **copy** file cần thiết sang `emptyDir`.
-3. Container ứng dụng mount `emptyDir` ở thư mục làm việc có quyền ghi.
-4. Ứng dụng sửa bản sao, không đụng ConfigMap gốc.
+1. Mount the ConfigMap read-only at `/config-source`.
+2. Have an init container **copy** needed files to an `emptyDir`.
+3. Have the application container mount `emptyDir` at a writable working directory.
+4. The application modifies the copy without touching the original ConfigMap.
 
-Đoạn Pod spec minh họa:
+Illustrative Pod spec snippet:
 
 ~~~yaml
 spec:
@@ -795,15 +795,15 @@ spec:
           mountPath: /etc/shop
 ~~~
 
-Đây **chưa phải Pod hoàn chỉnh**, vì cần bổ sung `apiVersion`, `kind` và `metadata` nếu muốn triển khai. Bản copy sang `emptyDir` là dữ liệu tạm trong **vòng đời Pod**; khi Pod bị thay thế, init container chạy lại để tạo bản copy mới.
+This is **not yet a complete Pod**, because `apiVersion`, `kind`, and `metadata` must be added to deploy it. The copy in `emptyDir` is temporary data scoped to the **Pod lifecycle**; when the Pod is replaced, the init container runs again to produce a fresh copy.
 
-**Cập nhật ConfigMap nguồn không tự cập nhật bản copy trong emptyDir.** Nếu cần reload, phải có cơ chế đồng bộ giữa volume nguồn và volume writable hoặc rollout Pod. Thiết kế phải làm rõ lúc nào copy mới được lấy và tránh nhiều container cùng ghi cấu hình mà không đồng bộ.
+**Updating the source ConfigMap does not automatically update the copy in emptyDir.** If reload is needed, there must be a sync mechanism between the source volume and writable volume, or a Pod rollout. The design must clarify when a fresh copy is taken and avoid multiple containers writing configuration concurrently without synchronization.
 
-Nếu chạy non-root, init container cần tạo file với UID/GID/mode phù hợp để container chính đọc/ghi. Đừng giải quyết bằng `chmod 777` chung cho mọi file; nên cấp quyền tối thiểu theo owner/group thực tế.
+If running non-root, the init container must create files with appropriate UID/GID/mode so the main container can read/write them. Do not solve this with a blanket `chmod 777` for all files; grant least-privilege permissions according to actual owner/group.
 
-## 10. Dùng ConfigMap qua biến môi trường: khi nào không liên quan quyền tệp?
+## 10. Using ConfigMap via Environment Variables: When File Permissions Do Not Apply
 
-Không phải ứng dụng nào cũng đọc cấu hình từ file. Ví dụ:
+Not every application reads configuration from files. For example:
 
 ~~~yaml
 containers:
@@ -818,33 +818,33 @@ containers:
             key: log-level
 ~~~
 
-Trong trường hợp `env.valueFrom.configMapKeyRef`:
+In the case of `env.valueFrom.configMapKeyRef`:
 
-- `key` dùng để chọn **giá trị** đặt vào biến môi trường, không tạo file trong container.
-- `items[].path`, `defaultMode` và `volumeMounts` **không tham gia**.
-- Giá trị biến môi trường trong process hiện tại không thay đổi khi ConfigMap được cập nhật; cần Pod mới/restart để nhận phiên bản mới.
-- Key `log-level` phải thực sự tồn tại trong ConfigMap tương ứng (ví dụ này chỉ minh họa cấu trúc; ConfigMap ở lab chưa có key đó).
+- `key` selects the **value** placed into the environment variable and creates no files in the container.
+- `items[].path`, `defaultMode`, and `volumeMounts` **are not involved**.
+- The environment variable value in the current process does not change when the ConfigMap is updated; a new Pod/restart is needed to get the new version.
+- Key `log-level` must actually exist in the corresponding ConfigMap (this example only illustrates structure; the lab ConfigMap does not have that key).
 
-`envFrom.configMapRef` có thể nạp nhiều key làm biến môi trường theo quy tắc đặt tên hợp lệ; các key không hợp lệ với biến môi trường có thể bị bỏ qua và xuất hiện Event cảnh báo. Vì vậy **không nên mặc định một key chứa dấu chấm như `logging.properties` sẽ trở thành biến môi trường mà ứng dụng đọc được theo cách mình mong muốn**. Đối với cấu hình file YAML/properties, volume thường rõ ràng và ít phụ thuộc quy tắc biến môi trường hơn.
+`envFrom.configMapRef` can load multiple keys as environment variables according to valid naming rules; keys invalid as environment variables may be skipped with a warning Event. Therefore **do not assume a dotted key such as `logging.properties` will become an environment variable read by the app as intended**. For YAML/properties file configurations, volumes are usually clearer and less dependent on environment variable naming rules.
 
-### 10.1. Chọn file hay biến môi trường?
+### 10.1. Choosing File vs. Environment Variable?
 
-| Nhu cầu | Cách tiêu thụ thường phù hợp |
+| Need | Typically Suitable Consumption Method |
 | --- | --- |
-| File nhiều dòng: YAML, JSON, properties | ConfigMap volume, dùng `items` để chọn key và tên file |
-| Một vài tham số đơn giản của ứng dụng | `env` hoặc `envFrom` nếu framework phù hợp |
-| Cần hot reload file và ứng dụng có watcher | Mount thư mục, tránh `subPath` và thiết kế reload |
-| Cần file nằm đúng đường dẫn legacy | `subPath`, nhưng dự kiến rollout khi cập nhật |
-| Cần sửa cấu hình trong runtime | Copy sang `emptyDir` hoặc cách cấu hình writable phù hợp |
-| Dữ liệu nhạy cảm | Secret hoặc external secret manager, không dùng ConfigMap |
+| Multi-line files: YAML, JSON, properties | ConfigMap volume, using `items` to select keys and filenames |
+| A few simple application parameters | `env`, or `envFrom` if framework fits |
+| Need file hot reload and app has a watcher | Directory mount, avoid `subPath` and design reload |
+| Need file at an exact legacy path | `subPath`, but expect rollouts on updates |
+| Need to edit config at runtime | Copy to `emptyDir` or suitable writable config method |
+| Sensitive data | Secret or external secret manager, do not use ConfigMap |
 
-## 11. Thiết kế quyền truy cập theo nguyên tắc tối thiểu
+## 11. Designing Access Permissions Under Least Privilege
 
-Khi ứng dụng production có nhiều container hoặc chạy non-root, lựa chọn key/path/mode liên quan cả **an toàn dữ liệu** và **khả năng vận hành**.
+When production applications have multiple containers or run non-root, choosing keys/paths/modes impacts both **data safety** and **operability**.
 
-### 11.1. Chỉ mount key thật sự cần
+### 11.1. Mount Only Truly Needed Keys
 
-Nếu ConfigMap có cấu hình cho hai dịch vụ, container A không nên nhận file chỉ dùng bởi container B khi không cần. Có thể dùng hai volume tham chiếu **cùng ConfigMap** nhưng lựa chọn `items` khác nhau, rồi mount vào container tương ứng.
+If a ConfigMap holds configurations for two services, container A should not receive files used only by container B unnecessarily. You can use two volumes referencing the **same ConfigMap** while selecting different `items`, then mount into each respective container.
 
 ~~~yaml
 volumes:
@@ -862,141 +862,141 @@ volumes:
           path: config.yaml
 ~~~
 
-Đây là đoạn minh họa trong `spec.volumes`; mỗi container chọn volume phù hợp trong `volumeMounts`. Cách này giúp giảm file không cần thiết xuất hiện trong filesystem của container, nhưng không thay thế RBAC đối với ConfigMap API hoặc sandbox isolation giữa các container trong cùng Pod.
+This is an illustrative snippet in `spec.volumes`; each container picks the right volume in `volumeMounts`. This reduces unnecessary files appearing in a container's filesystem, though it does not replace RBAC on the ConfigMap API or sandbox isolation between containers in the same Pod.
 
-### 11.2. Chọn mode theo loại dữ liệu và UID
+### 11.2. Choosing Mode by Data Type and UID
 
-Một cấu hình không bí mật được nhiều container non-root đọc có thể dùng mode `0444` nếu chính sách cho phép. Nếu chỉ một UID cần đọc, mode chặt hơn như `0400` có thể phù hợp **khi ownership thực tế đúng với UID đó**. Nếu cần group đọc, `0440` là một lựa chọn về permission, nhưng phải kiểm tra UID/GID và cơ chế fsGroup.
+Non-secret configuration read by multiple non-root containers can use mode `0444` if policy permits. If only one UID needs read access, a tighter mode like `0400` can work **when actual ownership matches that UID**. If group read access is needed, `0440` is a permission option, though UID/GID and `fsGroup` behavior must be verified.
 
-Đừng đặt mode quá chặt rồi âm thầm cho container chạy root. Ngược lại, đừng mở `0777` với kỳ vọng xử lý mọi lỗi: ConfigMap vẫn là read-only và quyền quá rộng có thể vi phạm chính sách ứng dụng.
+Do not set an overly strict mode and then quietly run the container as root. Conversely, do not open `0777` hoping to fix every error: ConfigMap remains read-only, and overly broad permissions may violate application policies.
 
-### 11.3. ConfigMap không phải ranh giới bí mật
+### 11.3. ConfigMap Is Not a Security Boundary
 
-Việc chỉ chọn một số `items` không khiến các key còn lại “được bảo mật” trong API. Người có quyền đọc ConfigMap có thể vẫn thấy nội dung toàn object. Nếu một key cần bảo mật, **tách nó khỏi ConfigMap và quản lý bằng cơ chế secret phù hợp**.
+Selecting only a subset of `items` does not make the remaining keys "secret" in the API. Anyone permitted to read the ConfigMap can still see the entire object's contents. If a key requires confidentiality, **remove it from the ConfigMap and manage it with an appropriate secret mechanism**.
 
-Tránh in `kubectl get cm -o yaml` vào hệ thống log/ticket công khai khi chưa rà soát nội dung. Dù ConfigMap được thiết kế cho dữ liệu không nhạy cảm, lỗi vận hành vẫn có thể khiến người dùng đặt nhầm credentials trong đó.
+Avoid pasting `kubectl get cm -o yaml` into public logs/tickets before reviewing its contents. Even though ConfigMap is designed for non-sensitive data, operational mistakes can still cause users to accidentally place credentials inside one.
 
-### 11.4. Ngăn trôi cấu hình (configuration drift)
+### 11.4. Preventing Configuration Drift
 
-Trong hệ thống dùng GitOps/Helm/Kustomize, chỉnh ConfigMap trực tiếp bằng `kubectl edit` có thể bị công cụ quản lý ghi đè. Một hướng vận hành ổn định:
+In systems using GitOps/Helm/Kustomize, editing ConfigMaps directly via `kubectl edit` can be overwritten by the management tool. A stable operational workflow:
 
-1. Xác định nguồn cấu hình được quản lý.
-2. Chỉnh nội dung và quyền file trong manifest tại nguồn.
-3. Review giá trị `items`, `path`, `mode` và đường dẫn ứng dụng đọc.
-4. Triển khai theo revision/rollout phù hợp với khả năng hot reload của ứng dụng.
-5. Quan sát readiness, log lỗi cấu hình và phiên bản thực tế.
+1. Identify the managed configuration source.
+2. Edit contents and file permissions in the source manifest.
+3. Review `items`, `path`, `mode`, and the paths read by the application.
+4. Deploy via revision/rollout suited to the application's hot-reload capabilities.
+5. Observe readiness, config error logs, and actual version.
 
-Với cấu hình có ảnh hưởng lớn, đưa version/hash cấu hình vào Pod template hoặc tên ConfigMap để mỗi lần thay đổi có dấu vết rõ ràng, tránh ba replica tình cờ dùng ba phiên bản không tương thích.
+For high-impact configurations, include the config version/hash in the Pod template or ConfigMap name so each change leaves a clear trail, preventing three replicas from accidentally running three incompatible versions.
 
-## 12. Chẩn đoán từ biểu hiện đến nguyên nhân
+## 12. Diagnosing from Symptoms to Root Cause
 
-Khi một Pod không khởi động hoặc không đọc được file, hãy phân biệt **lỗi Kubernetes projection**, **lỗi đường dẫn**, **lỗi filesystem permission** và **lỗi logic reload ứng dụng**.
+When a Pod fails to start or fails to read a file, distinguish **Kubernetes projection errors**, **path errors**, **filesystem permission errors**, and **application reload logic errors**.
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng báo không đọc được cấu hình"] --> B{"Pod đã chạy?"}
-    B -->|Chưa| C["Kiểm tra ConfigMap tồn tại,<br/>items.key và FailedMount Events"]
-    B -->|Đã chạy| D{"File có tại đường dẫn mong muốn?"}
-    D -->|Không| E["Đối chiếu mountPath + items.path,<br/>subPath và namespace"]
-    D -->|Có| F{"Đọc file được?"}
-    F -->|Không| G["Kiểm tra mode, owner, UID/GID,<br/>readOnly và securityContext"]
-    F -->|Có| H{"Nội dung mới nhất?"}
-    H -->|Không| I["Kiểm tra kubelet sync,<br/>subPath/env và app reload"]
-    H -->|Có| J["Kiểm tra schema, parser<br/>và semantics ứng dụng"]
+    A["App reports failure to read configuration"] --> B{"Is Pod running?"}
+    B -->|No| C["Check ConfigMap exists,<br/>items.key, and FailedMount Events"]
+    B -->|Yes| D{"Is file at expected path?"}
+    D -->|No| E["Compare mountPath + items.path,<br/>subPath, and namespace"]
+    D -->|Yes| F{"Is file readable?"}
+    F -->|No| G["Check mode, owner, UID/GID,<br/>readOnly, and securityContext"]
+    F -->|Yes| H{"Is content up to date?"}
+    H -->|No| I["Check kubelet sync,<br/>subPath/env, and app reload"]
+    H -->|Yes| J["Check schema, parser,<br/>and application semantics"]
 ~~~
 
-### 12.1. Bộ lệnh đọc an toàn
+### 12.1. Safe Read-Only Command Set
 
 ~~~bash
 kubectl config current-context
-kubectl -n TEN_NAMESPACE get configmap TEN_CONFIGMAP -o yaml
-kubectl -n TEN_NAMESPACE get deployment TEN_DEPLOYMENT -o yaml
-kubectl -n TEN_NAMESPACE get pods -o wide
-kubectl -n TEN_NAMESPACE describe pod TEN_POD
-kubectl -n TEN_NAMESPACE get events --sort-by=.lastTimestamp
+kubectl -n NAMESPACE_NAME get configmap CONFIGMAP_NAME -o yaml
+kubectl -n NAMESPACE_NAME get deployment DEPLOYMENT_NAME -o yaml
+kubectl -n NAMESPACE_NAME get pods -o wide
+kubectl -n NAMESPACE_NAME describe pod POD_NAME
+kubectl -n NAMESPACE_NAME get events --sort-by=.lastTimestamp
 ~~~
 
-Lệnh đọc ConfigMap có thể hiển thị mọi giá trị không bí mật; hãy kiểm tra trước khi chia sẻ output. Nếu file projection có giá trị nhạy cảm do đặt nhầm, cần sửa nguồn, thay credentials bị lộ và xử lý incident phù hợp.
+Commands that read ConfigMaps can display all non-secret values; review before sharing output. If projected files contain sensitive values by mistake, fix the source, rotate exposed credentials, and handle the incident appropriately.
 
-### 12.2. Xem đường dẫn và quyền trong container
+### 12.2. Inspecting Paths and Permissions Inside the Container
 
-Với image có shell:
+For images with a shell:
 
 ~~~bash
-kubectl -n TEN_NAMESPACE exec TEN_POD -c TEN_CONTAINER -- id
-kubectl -n TEN_NAMESPACE exec TEN_POD -c TEN_CONTAINER -- ls -la /etc/shop
-kubectl -n TEN_NAMESPACE exec TEN_POD -c TEN_CONTAINER -- ls -lL /etc/shop/app/config.yaml
-kubectl -n TEN_NAMESPACE exec TEN_POD -c TEN_CONTAINER -- cat /etc/shop/app/config.yaml
+kubectl -n NAMESPACE_NAME exec POD_NAME -c CONTAINER_NAME -- id
+kubectl -n NAMESPACE_NAME exec POD_NAME -c CONTAINER_NAME -- ls -la /etc/shop
+kubectl -n NAMESPACE_NAME exec POD_NAME -c CONTAINER_NAME -- ls -lL /etc/shop/app/config.yaml
+kubectl -n NAMESPACE_NAME exec POD_NAME -c CONTAINER_NAME -- cat /etc/shop/app/config.yaml
 ~~~
 
-Các lệnh `exec` cần RBAC tương ứng (trong nhiều cấu hình là quyền create trên subresource `pods/exec`). Không tự tăng quyền nếu không có quyền debug production.
+`exec` commands require corresponding RBAC (in many setups, `create` permission on the `pods/exec` subresource). Do not escalate your privileges if you lack permission to debug production.
 
-### 12.3. Bảng quyết định khắc phục
+### 12.3. Troubleshooting Decision Table
 
-| Dấu hiệu | Khả năng gốc rễ | Hướng xử lý |
+| Symptom | Likely Root Cause | Remediation |
 | --- | --- | --- |
-| Pod kẹt `ContainerCreating`, có `FailedMount` | ConfigMap thiếu hoặc thiếu key bắt buộc | Sửa tên CM/key/namespace, kiểm tra `optional` |
-| API từ chối manifest | `items.path` không hợp lệ, cấu trúc mount sai hoặc mode ngoài phạm vi | Sửa YAML, dry-run và áp dụng lại |
-| Pod Running nhưng file không có | Sai `mountPath`/`items.path`, key bị loại khỏi `items` | Đọc Pod spec, `ls` và đường dẫn ứng dụng |
-| `Permission denied` | Mode `0400`, UID/GID không phù hợp hoặc policy khác | `id`, `stat -L`, securityContext, fsGroup |
-| `Read-only file system` khi ứng dụng ghi file | Đang ghi trực tiếp vào ConfigMap volume | Dùng `emptyDir`/PVC cho file writable |
-| File ConfigMap cập nhật nhưng app dùng cấu hình cũ | Process chỉ đọc lúc startup | Thiết kế reload hoặc rollout có kiểm soát |
-| File qua `subPath` không đổi | Giới hạn projection của subPath | Tạo Pod mới; tránh subPath nếu cần hot reload |
-| Một số replica có giá trị mới, replica khác cũ | Kubelet cập nhật bất đồng bộ, app reload không đồng thời | Quản lý version và rollout theo Pod template |
-| File từ image “mất” sau mount | Volume che thư mục gốc | Chuyển mountPath sang thư mục riêng hoặc chỉ mount file |
-| ConfigMap có dữ liệu đúng nhưng parser lỗi | Sai schema/cú pháp nội dung, key/path vẫn đúng | Validate YAML/JSON/properties ở CI, test khởi động |
-| `immutable` chặn sửa ConfigMap | ConfigMap đã khai báo immutable | Tạo tên/version mới và cập nhật workload |
+| Pod stuck in `ContainerCreating`, with `FailedMount` | Missing ConfigMap or missing required key | Fix CM name/key/namespace, check `optional` |
+| API rejects manifest | Invalid `items.path`, malformed mount structure, or out-of-range mode | Fix YAML, dry-run, and reapply |
+| Pod Running but file missing | Wrong `mountPath`/`items.path`, key excluded from `items` | Inspect Pod spec, `ls`, and app path |
+| `Permission denied` | Mode `0400`, mismatched UID/GID, or other policy | `id`, `stat -L`, securityContext, fsGroup |
+| `Read-only file system` when app writes file | Writing directly to a ConfigMap volume | Use `emptyDir`/PVC for writable files |
+| ConfigMap file updates yet app uses old config | Process only reads at startup | Design reload or controlled rollout |
+| File via `subPath` does not change | Projection limitation of subPath | Recreate Pod; avoid subPath if hot reload is needed |
+| Some replicas have new value, others old | Kubelet updates asynchronously, apps do not reload simultaneously | Manage versions and roll out via Pod template |
+| Image files "disappear" after mount | Volume masks original directory | Move mountPath to a dedicated directory or mount only a file |
+| ConfigMap has right data yet parser fails | Invalid content schema/syntax even with right key/path | Validate YAML/JSON/properties in CI, test startup |
+| `immutable` blocks ConfigMap edits | ConfigMap declared immutable | Create a new name/version and update workload |
 
-## 13. Bài tập vận dụng
+## 13. Applied Exercises
 
-1. **Ghép đường dẫn:** một Pod mount volume tại `/etc/service`, trong `items` có `key: config.yaml` và `path: conf/runtime.yaml`. Ứng dụng đọc file từ đường dẫn tuyệt đối nào?
-2. **Lọc key:** ConfigMap có ba key `a.yaml`, `b.yaml`, `c.yaml`, nhưng `items` chỉ chọn a và b. Key c còn tồn tại ở đâu và container có thể thấy nó qua volume ấy không?
-3. **SubPath:** trong `items`, key `app.properties` được đổi thành `config/application.properties`. Nếu muốn mount đúng file này vào `/opt/app/app.properties`, giá trị `subPath` phải là gì?
-4. **Permission:** file projected có mode `0400` và owner UID 0; ứng dụng chạy UID 10001. Vì sao ứng dụng có thể nhận `Permission denied`? Đề xuất hai hướng xử lý không cần chạy toàn bộ ứng dụng root.
-5. **Read-only:** vì sao `defaultMode: 0644` không làm ConfigMap volume ghi được?
-6. **Cập nhật:** sửa ConfigMap từ v1 sang v2. Vì sao mount thư mục có thể nhận v2 chậm, trong khi mount `subPath` vẫn giữ v1?
-7. **Application reload:** file đã hiện `hello-v2` sau cập nhật nhưng API vẫn trả `hello-v1`. Có thể lỗi nằm ở đâu ngoài Kubernetes?
-8. **Bảo mật:** vì sao chọn `items` để không mount key `api-token` không đủ bảo vệ token nếu token vẫn lưu trong ConfigMap?
-9. **Immutable:** ConfigMap `immutable: true` đang được Deployment dùng. Khi cần đổi giá trị, tại sao quản lý tên/version mới hợp lý hơn cố sửa object cũ?
-10. **Mount che file:** image có `/etc/shop/default.yaml`, ConfigMap được mount trọn `/etc/shop`. Vì sao file gốc có thể không còn xuất hiện trong container?
-11. **Nhiều replica:** ba Pod cùng Deployment mount ConfigMap, nhưng lúc cập nhật chỉ một Pod đọc nội dung mới. Đây có nhất thiết là lỗi kubelet không?
-12. **Cấu hình cần ghi:** ứng dụng phải tạo file cấu hình cuối từ template ConfigMap. Hãy mô tả hai volume và vai trò init container phù hợp.
+1. **Path joining:** a Pod mounts a volume at `/etc/service`, and `items` contains `key: config.yaml` and `path: conf/runtime.yaml`. From which absolute path does the application read the file?
+2. **Key filtering:** a ConfigMap has three keys `a.yaml`, `b.yaml`, `c.yaml`, while `items` selects only a and b. Where does key c still exist and can the container see it through that volume?
+3. **SubPath:** in `items`, key `app.properties` is mapped to `config/application.properties`. If you want to mount only this file at `/opt/app/app.properties`, what must `subPath` be set to?
+4. **Permission:** a projected file has mode `0400` and owner UID 0; the app runs as UID 10001. Why might the app get `Permission denied`? Propose two fixes without running the whole app as root.
+5. **Read-only:** why does `defaultMode: 0644` not make a ConfigMap volume writable?
+6. **Updates:** editing ConfigMap from v1 to v2. Why can a directory mount pick up v2 slowly while a `subPath` mount keeps v1?
+7. **Application reload:** the file shows `hello-v2` after an update yet the API still returns `hello-v1`. Where could the bug lie outside Kubernetes?
+8. **Security:** why is omitting key `api-token` from `items` not enough to protect the token if it remains stored in the ConfigMap?
+9. **Immutable:** an `immutable: true` ConfigMap is used by a Deployment. When values need to change, why does managing a new name/version make more sense than trying to edit the old object?
+10. **Mount masking files:** an image has `/etc/shop/default.yaml`, and a ConfigMap is mounted over all of `/etc/shop`. Why might the original file no longer appear inside the container?
+11. **Multiple replicas:** three Pods of the same Deployment mount a ConfigMap, yet during an update only one Pod reads the new content. Is this necessarily a kubelet bug?
+12. **Writable config:** an application must generate a final configuration file from a ConfigMap template. Describe the two volumes and the role of an init container suited for this.
 
-### Gợi ý đối chiếu
+### Reference Answers
 
-- **Câu 1:** `/etc/service/conf/runtime.yaml`.
-- **Câu 2:** c vẫn nằm trong ConfigMap API; không được dự phóng vào volume khi không nằm trong `items`.
-- **Câu 3:** `config/application.properties`, vì `subPath` tham chiếu đường dẫn đã dự phóng trong volume, không phải tên key gốc.
-- **Câu 4:** bit đọc chỉ cấp cho owner UID 0; cần mode/group phù hợp và xác minh UID/GID hoặc thiết kế mount/quyền tệp khác.
-- **Câu 5:** ConfigMap là nguồn volume chỉ đọc; mode là file permission, không thay đổi bản chất read-only.
-- **Câu 6:** projection update eventual; `subPath` là bind mount tới file phiên bản ban đầu, không tự theo projection mới.
-- **Câu 7:** ứng dụng có thể cache/parse cấu hình khi startup, không hỗ trợ reload hoặc reload bị lỗi.
-- **Câu 8:** người có quyền đọc ConfigMap API vẫn có thể thấy key, dù nó không được mount vào một container.
-- **Câu 9:** immutable không cho đổi dữ liệu hoặc đảo trạng thái; dùng object mới và rollout dễ truy vết hơn.
-- **Câu 10:** mount che cây file ở image tại điểm mount; chuyển thư mục mount hoặc chọn file bằng subPath có đánh đổi update.
-- **Câu 11:** chưa; kubelet và ứng dụng cập nhật không đồng bộ giữa các Pod.
-- **Câu 12:** ConfigMap volume chỉ đọc là nguồn, `emptyDir` là đích writable; init container copy/biến đổi, app đọc bản copy.
+- **Question 1:** `/etc/service/conf/runtime.yaml`.
+- **Question 2:** c remains in the ConfigMap API; it is not projected into the volume when omitted from `items`.
+- **Question 3:** `config/application.properties`, because `subPath` references the projected path inside the volume, not the original key name.
+- **Question 4:** the read bit is only granted to owner UID 0; appropriate mode/group and verified UID/GID or a different mount/file-permission design are needed.
+- **Question 5:** ConfigMap is a read-only volume source; mode controls file permissions and does not alter its read-only nature.
+- **Question 6:** projection updates are eventual; `subPath` is a bind mount to the initial file version and does not follow new projections.
+- **Question 7:** the application may cache/parse config at startup, lack reload support, or fail during reload.
+- **Question 8:** anyone with ConfigMap API read permission can still see the key, even if it is not mounted into a container.
+- **Question 9:** immutable forbids modifying data or reversing immutability; using a new object and rolling out is easier to trace.
+- **Question 10:** the mount masks the image's file tree at the mount point; switch mount directory or select a single file with subPath accepting the update trade-off.
+- **Question 11:** not necessarily; kubelet and applications update asynchronously across Pods.
+- **Question 12:** read-only ConfigMap volume as source, `emptyDir` as writable destination; init container copies/transforms, and app reads the copy.
 
-## 14. Checklist trước khi đưa ConfigMap volume lên production
+## 14. Checklist Before Taking ConfigMap Volumes to Production
 
-| Cần kiểm tra | Cách làm | Kết quả mong muốn |
+| Check Item | How to Do It | Desired Result |
 | --- | --- | --- |
-| Đúng cluster/namespace | `kubectl config current-context` và tham số `-n` | Không tham chiếu nhầm ConfigMap |
-| Nguồn ConfigMap tồn tại | `kubectl -n TEN_NS get cm TEN_CM` | Đúng tên, namespace và phiên bản |
-| Chỉ mount key cần thiết | Rà `configMap.items[]` | Không đưa file thừa vào container |
-| Tên key chính xác | Đối chiếu `data`/`binaryData` | Không có key thiếu/sai chữ hoa |
-| Đường dẫn đúng | Ghép `mountPath` với `items[].path` | Ứng dụng tìm thấy file |
-| Không che file image quan trọng | Kiểm tra thư mục mount | Không phá đường dẫn cấu hình/library có sẵn |
-| Quyền file phù hợp | `defaultMode`/`mode`, `id`, `stat -L` | Container non-root đọc được, không mở quyền thừa |
-| Phương thức update rõ ràng | Mount thư mục, `subPath`, env hoặc copy | Biết phải hot reload hay rollout |
-| Không có dữ liệu nhạy cảm | Review ConfigMap và pipeline | Bí mật nằm trong cơ chế secret phù hợp |
-| Nội dung cấu hình hợp lệ | Validate schema/YAML/JSON/properties ở CI | Không tạo Pod Ready nhưng app lỗi parser |
-| Triển khai theo phiên bản khi cần | ConfigMap name/hash + Pod template | Có rollback và khả năng truy vết |
-| Giám sát sau rollout | Pod readiness, logs và metrics nghiệp vụ | Xác nhận bản cấu hình có hiệu lực thật |
+| Right cluster/namespace | `kubectl config current-context` and `-n` flag | No referencing wrong ConfigMap |
+| ConfigMap source exists | `kubectl -n NS_NAME get cm CM_NAME` | Right name, namespace, and version |
+| Mount only needed keys | Review `configMap.items[]` | No extraneous files placed in container |
+| Exact key names | Cross-check `data`/`binaryData` | No missing keys or case mismatches |
+| Correct paths | Join `mountPath` with `items[].path` | Application locates files |
+| Do not mask key image files | Check mount directory | Do not break existing config/library paths |
+| Appropriate file permissions | `defaultMode`/`mode`, `id`, `stat -L` | Non-root container can read without overly broad permissions |
+| Clear update strategy | Directory mount, `subPath`, env, or copy | Know whether hot reload or rollout is needed |
+| No sensitive data | Review ConfigMap and pipeline | Secrets live in proper secret mechanisms |
+| Valid config contents | Validate schema/YAML/JSON/properties in CI | Avoid Ready Pods with failing app parsers |
+| Versioned rollout when needed | ConfigMap name/hash + Pod template | Rollback capability and traceability |
+| Monitor after rollout | Pod readiness, logs, and business metrics | Confirm new config actually takes effect |
 
-## 15. Dọn dẹp bài lab
+## 15. Cleaning Up the Lab
 
-Khi đã kết thúc, xác nhận namespace `configmap-lab` chỉ có tài nguyên của bạn:
+When finished, confirm namespace `configmap-lab` contains only your resources:
 
 ~~~bash
 kubectl -n configmap-lab get deployment,pods,configmaps
@@ -1004,21 +1004,21 @@ kubectl -n configmap-lab get pvc
 kubectl -n configmap-lab get events --sort-by=.lastTimestamp
 ~~~
 
-Nếu chỉ muốn dọn hai tài nguyên lab mà **không xóa namespace dùng chung**:
+If you only want to clean up the two lab resources without **deleting a shared namespace**:
 
 ~~~bash
 kubectl -n configmap-lab delete deployment configmap-reader --ignore-not-found
 kubectl -n configmap-lab delete configmap shop-config --ignore-not-found
 ~~~
 
-Nếu `configmap-lab` là namespace do chính bạn tạo, không chứa tài nguyên ngoài lab và đã rà soát toàn bộ nội dung cần giữ, có thể xóa namespace:
+If `configmap-lab` was created solely by you, contains no resources outside this lab, and you have reviewed everything that needs keeping, you can delete the namespace:
 
 ~~~bash
 kubectl delete namespace configmap-lab
 ~~~
 
-**Chú ý:** xóa namespace là thao tác có thể phá hủy nhiều tài nguyên namespaced, không chỉ Deployment và ConfigMap. `kubectl get all` không liệt kê đầy đủ Secret, PVC và mọi custom resource. Không xóa namespace có dữ liệu/workload của người khác; nếu lab được thực hiện trong namespace dùng chung, chỉ xóa hai tài nguyên bạn sở hữu khi chúng không còn được sử dụng.
+**Note:** deleting a namespace is a destructive operation affecting many namespaced resources, not just Deployments and ConfigMaps. `kubectl get all` does not list all Secrets, PVCs, and custom resources. Never delete a namespace containing others' data/workloads; if the lab was run in a shared namespace, delete only the two resources you own when they are no longer used.
 
-## Ghi nhớ
+## Key Takeaways
 
-Khi mount ConfigMap thành file, **`spec.volumes[].configMap.name` chọn ConfigMap trong namespace của Pod; `items[].key` chọn key; `items[].path` đặt đường dẫn tương đối của file; `volumeMounts[].mountPath` xác định nơi volume xuất hiện trong container**. `defaultMode` và `items[].mode` quy định permission của file, nhưng ConfigMap volume **vẫn chỉ đọc** và quyền thực tế còn phụ thuộc UID/GID, ownership và securityContext. Mount toàn thư mục có thể nhận cập nhật ConfigMap sau một độ trễ, còn `subPath` không tự cập nhật file trong Pod đang chạy; ứng dụng chỉ đọc cấu hình lúc startup vẫn cần reload hoặc rollout. Chọn đúng key, đường dẫn, quyền và chiến lược cập nhật giúp ứng dụng dùng cấu hình nhất quán, dễ chẩn đoán và an toàn, nhưng **không biến ConfigMap thành Secret hoặc nơi lưu dữ liệu có thể ghi**.
+When mounting a ConfigMap as files, **`spec.volumes[].configMap.name` chooses the ConfigMap in the Pod's namespace; `items[].key` selects keys; `items[].path` sets the file's relative path; and `volumeMounts[].mountPath` determines where the volume appears in the container**. `defaultMode` and `items[].mode` specify file permissions, yet ConfigMap volumes **remain read-only** and effective permissions also depend on UID/GID, ownership, and securityContext. Mounting an entire directory can receive ConfigMap updates after a delay, whereas `subPath` does not auto-update files in a running Pod; applications that only read config at startup still need reload or rollout. Choosing the right keys, paths, permissions, and update strategy keeps application configuration consistent, diagnosable, and safe, without **turning ConfigMaps into Secrets or writable data stores**.

@@ -1,96 +1,96 @@
-# Lựa chọn kiểu trả về cho truy vấn một bản ghi hoặc nhiều bản ghi
+# Choosing Return Types for Single-Row and Multi-Row Queries
 
-## 1. Kiểu trả về là hợp đồng của Mapper
+## 1. Return Type Is the Mapper's Contract
 
-Một phương thức Mapper không chỉ đặt tên cho câu SQL. Kiểu trả về còn cho người gọi biết truy vấn có thể không tìm thấy dữ liệu, có thể trả về nhiều kết quả và cần được xử lý theo cách nào.
+A Mapper method does more than name an SQL statement. Its return type also tells callers whether a query might find no data, might return multiple results, and how results should be processed.
 
-Trong chương **Mapper** của module **MYBATIS**, lựa chọn kiểu trả về nối ba quyết định:
+In the **Mapper** chapter of the **MYBATIS** module, choosing a return type connects three decisions:
 
-1. Nghiệp vụ mong đợi bao nhiêu kết quả: đúng một, không quá một hay nhiều.
-2. SQL và ràng buộc cơ sở dữ liệu có bảo đảm số lượng đó không.
-3. MyBatis ánh xạ kết quả thành object Java hay tập hợp như thế nào.
+1. How many results business logic expects: exactly one, at most one, or many.
+2. Whether SQL and database constraints guarantee that cardinality.
+3. How MyBatis maps results into Java objects or collections.
 
-MyBatis cho phép ứng dụng Java chủ động viết SQL và ánh xạ tham số, kết quả nhất quán. Chính vì ứng dụng sở hữu SQL, việc khai báo `Customer findByName(...)` không tự khiến tên khách hàng trở thành duy nhất trong cơ sở dữ liệu.
+MyBatis lets Java applications write SQL proactively and map parameters and results consistently. Because the application owns the SQL, declaring `Customer findByName(...)` does not make customer names unique in the database.
 
 ```mermaid
 flowchart TD
-    A[Yêu cầu truy vấn] --> B{Số kết quả theo hợp đồng?}
-    B -->|Không quá một| C[Object hoặc Optional]
-    B -->|Đúng một| D[Object hoặc Optional và kiểm tra bắt buộc]
-    B -->|Nhiều| E[List hoặc cấu trúc tập hợp phù hợp]
-    E --> F{Cách sử dụng?}
-    F -->|Đọc tuần tự thông thường| G[List]
-    F -->|Tra cứu theo khóa| H[Map với MapKey]
-    F -->|Đọc dần tập lớn| I[Cursor với vòng đời tài nguyên rõ ràng]
+    A[Query requirement] --> B{Expected result count by contract?}
+    B -->|At most one| C[Object or Optional]
+    B -->|Exactly one| D[Object or Optional with mandatory check]
+    B -->|Many| E[List or suitable collection structure]
+    E --> F{Usage pattern?}
+    F -->|Normal sequential reading| G[List]
+    F -->|Lookup by key| H[Map with MapKey]
+    F -->|Incremental reading of large sets| I[Cursor with clear resource lifecycle]
 ```
 
-## 2. Bảng lựa chọn nhanh
+## 2. Quick Selection Table
 
-| Nhu cầu | Kiểu trả về thường phù hợp | Khi không có kết quả | Điều phải kiểm tra |
+| Need | Usually Suitable Return Type | When No Results Exist | What Must Be Checked |
 | --- | --- | --- | --- |
-| Tìm theo khóa, có thể không tồn tại | `Customer` | `null` | Caller xử lý thiếu dữ liệu |
-| Tìm theo khóa và muốn thể hiện rõ khả năng vắng mặt | `Optional<Customer>` | `Optional.empty()` | Không dùng Optional để che kết quả trùng |
-| Nghiệp vụ yêu cầu phải tồn tại | Object/Optional rồi chuyển thiếu dữ liệu thành lỗi nghiệp vụ | Lỗi do tầng nghiệp vụ quyết định | SQL và khóa phải giới hạn đúng số kết quả |
-| Tìm nhiều khách hàng | `List<Customer>` | Danh sách rỗng trong luồng MyBatis thông thường | Thứ tự, kích thước và nhu cầu phân trang |
-| Chỉ lấy một cột của nhiều hàng | `List<Long>`, `List<String>` | Danh sách rỗng | `resultType` là kiểu của từng giá trị |
-| Tra cứu kết quả theo ID | `Map<Long, Customer>` với `@MapKey("id")` | Map rỗng trong luồng thông thường | Khóa map thực sự duy nhất |
-| Đọc nhiều kết quả dần | `Cursor<Customer>` | Không có phần tử khi duyệt | Giữ tài nguyên hợp lệ và luôn đóng cursor |
-| Đếm số hàng | `long` hoặc `Long` | `COUNT` thông thường trả `0` | Kiểu số và cấu trúc SQL tổng hợp |
-| Tổng giá trị có thể NULL | `BigDecimal` hoặc lựa chọn mô tả vắng mặt phù hợp | Có thể `null` | Ngữ nghĩa `SUM`, `COALESCE` và hợp đồng nghiệp vụ |
+| Lookup by key, may not exist | `Customer` | `null` | Caller handles missing data |
+| Lookup by key, make absence explicit | `Optional<Customer>` | `Optional.empty()` | Do not use Optional to hide duplicate results |
+| Business requires existence | Object/Optional, then convert absence to business error | Error decided by business layer | SQL and keys must restrict result count properly |
+| Find multiple customers | `List<Customer>` | Empty list in normal MyBatis flow | Ordering, size, and pagination needs |
+| Fetch a single column across rows | `List<Long>`, `List<String>` | Empty list | `resultType` is the type of each value |
+| Look up results by ID | `Map<Long, Customer>` with `@MapKey("id")` | Empty map in normal flow | Map key is genuinely unique |
+| Read many results incrementally | `Cursor<Customer>` | No elements when iterating | Keep resources valid and always close cursor |
+| Count rows | `long` or `Long` | `COUNT` normally returns `0` | Numeric type and aggregate SQL structure |
+| Sum that may be NULL | `BigDecimal` or suitable absence representation | May be `null` | `SUM`, `COALESCE` semantics and business contract |
 
-Các hành vi trên xét Mapper truy vấn thông thường của MyBatis 3 có hỗ trợ kiểu tương ứng. Custom plugin, language driver hoặc lớp wrapper của dự án có thể bổ sung hành vi riêng; không suy ra các tiện ích ngoài MyBatis chỉ từ tên kiểu Java.
+These behaviors apply to standard MyBatis 3 query Mappers with corresponding type support. Custom plugins, language drivers, or project wrapper layers may add custom behavior; do not infer external utilities solely from a Java type name.
 
-## 3. Truy vấn một kết quả: object hoặc Optional
+## 3. Single-Result Queries: Object or Optional
 
-### 3.1. Trả về object
+### 3.1. Returning an Object
 
 ```java
 Customer findById(@Param("id") long id);
 ```
 
-Với đường truy vấn một kết quả thông thường:
+In the standard single-result query path:
 
-- Không có object kết quả: trả `null`.
-- Có một object kết quả: trả object đó.
-- Có nhiều object kết quả: phát sinh lỗi như `TooManyResultsException`.
+- No mapped object: returns `null`.
+- One mapped object: returns that object.
+- Multiple mapped objects: raises an error such as `TooManyResultsException`.
 
-Cách khai báo này phù hợp khi quy ước của dự án cho phép `null` để diễn đạt không tìm thấy. Caller phải kiểm tra trước khi gọi getter:
+This declaration fits when project convention uses `null` to represent not found. Callers must check before invoking getters:
 
 ```java
 Customer customer = mapper.findById(101L);
 if (customer == null) {
-    throw new IllegalStateException("Không tìm thấy khách hàng 101");
+    throw new IllegalStateException("Customer 101 not found");
 }
 ```
 
-MyBatis không tự biết thiếu khách hàng là lỗi hay là một kết quả bình thường của nghiệp vụ. Quyết định đó thường nằm ở tầng điều phối sử dụng Mapper.
+MyBatis does not automatically know whether a missing customer is an error or a normal business outcome. That decision belongs to the orchestration layer using the Mapper.
 
-### 3.2. Trả về Optional
+### 3.2. Returning Optional
 
 ```java
 Optional<Customer> findOptionalById(@Param("id") long id);
 ```
 
-`Optional` làm khả năng vắng mặt xuất hiện ngay trong chữ ký phương thức:
+`Optional` makes the possibility of absence explicit in the method signature:
 
 ```java
 Customer customer = mapper.findOptionalById(101L)
-    .orElseThrow(() -> new IllegalStateException("Khách hàng không tồn tại"));
+    .orElseThrow(() -> new IllegalStateException("Customer does not exist"));
 ```
 
-Không có kết quả sẽ tạo `Optional.empty()`. Có một object sẽ tạo Optional chứa object đó.
+No result produces `Optional.empty()`. One object produces an `Optional` containing that object.
 
-`Optional<Customer>` vẫn là hợp đồng **không quá một**. Nếu SQL trả nhiều object, MyBatis không tự chọn một object để đặt vào Optional. Cần sửa điều kiện SQL, ràng buộc dữ liệu hoặc thay hợp đồng sang tập hợp.
+`Optional<Customer>` is still an **at-most-one** contract. If SQL returns multiple objects, MyBatis does not pick one to put inside Optional. You must fix the SQL condition, data constraints, or switch the contract to a collection.
 
-### 3.3. Đúng một là yêu cầu mạnh hơn không quá một
+### 3.3. Exactly One Is Stronger Than At Most One
 
-Khóa chính bảo đảm không có hai hàng cùng ID, nhưng vẫn có thể không có hàng nào với ID được truyền vào. Vì vậy, tìm theo khóa chính thường có hợp đồng dữ liệu là 0–1, không tự động là đúng một.
+A primary key guarantees no two rows share the same ID, yet there can still be zero rows for a given ID. Thus, lookup by primary key usually has a 0–1 data contract, not automatically exactly one.
 
-Khi nghiệp vụ yêu cầu phải có dữ liệu, chuyển trường hợp vắng mặt thành một lỗi có ý nghĩa ở tầng phù hợp. Không dựa vào `NullPointerException` phát sinh muộn để diễn đạt yêu cầu bắt buộc.
+When business logic requires data to exist, convert the absence case into a meaningful error at the appropriate layer. Do not rely on a delayed `NullPointerException` to enforce a required-data rule.
 
-## 4. Đừng dùng kiểu trả về để che truy vấn sai số lượng
+## 4. Do Not Use the Return Type to Mask Wrong Cardinality
 
-Giả sử nhiều khách hàng có thể cùng tên:
+Suppose multiple customers can share the same name:
 
 ```java
 Customer findByName(@Param("name") String name);
@@ -104,13 +104,13 @@ Customer findByName(@Param("name") String name);
 </select>
 ```
 
-Nếu có hai khách hàng cùng tên, chữ ký này mâu thuẫn với dữ liệu có thể trả về. Những hướng xử lý hợp lý tùy yêu cầu gồm:
+If two customers share a name, this signature conflicts with the data that can be returned. Reasonable fixes depending on requirements include:
 
-- Trả `List<Customer>` nếu nghiệp vụ muốn tất cả khách hàng cùng tên.
-- Tìm bằng khóa thực sự duy nhất như ID hoặc email có ràng buộc unique.
-- Nếu nghiệp vụ thực sự chỉ cần một phần tử đứng đầu theo quy tắc, viết SQL giới hạn với thứ tự xác định.
+- Returning `List<Customer>` if business logic wants all customers with that name.
+- Querying by a genuinely unique key such as ID or an email with a unique constraint.
+- If business logic truly needs only the first element according to a rule, writing SQL with deterministic ordering and row limiting.
 
-Ví dụ “khách hàng cùng tên có ID nhỏ nhất”, với cú pháp giới hạn được hệ quản trị hỗ trợ:
+For example, "customer with the smallest ID for that name," using limiting syntax supported by the DBMS:
 
 ```sql
 SELECT id, email, display_name, active
@@ -120,30 +120,30 @@ ORDER BY id
 FETCH FIRST 1 ROW ONLY
 ```
 
-Đây là một hợp đồng khác với “tìm khách hàng duy nhất theo tên”. Không thêm giới hạn một hàng chỉ để làm biến mất lỗi trùng dữ liệu.
+This is a different contract from "find the unique customer by name." Do not add a one-row limit just to make duplicate-data errors disappear.
 
-Nếu chọn phần tử đầu theo một cột có thể trùng giá trị, cần bổ sung khóa phân xử như ID trong `ORDER BY` để kết quả ổn định theo quy tắc đã định.
+If selecting the first element by a column that may have ties, include a tie-breaker such as ID in `ORDER BY` so results are deterministic under the defined rule.
 
-## 5. Nhiều kết quả: List là lựa chọn thông thường
+## 5. Multiple Results: List Is the Standard Choice
 
 ```java
 List<Customer> findByActive(@Param("active") boolean active);
 ```
 
-Trong luồng truy vấn danh sách thông thường, không tìm thấy dữ liệu sẽ trả danh sách rỗng. Caller có thể dùng:
+In the standard list query flow, finding no data returns an empty list. Callers can write:
 
 ```java
 List<Customer> customers = mapper.findByActive(true);
 if (customers.isEmpty()) {
-    System.out.println("Chưa có khách hàng hoạt động");
+    System.out.println("No active customers yet");
 }
 ```
 
-Không cần bọc danh sách trong `Optional<List<Customer>>` để biểu diễn trường hợp không có phần tử. Danh sách rỗng đã có ngữ nghĩa đó; kiểu bọc kết hợp còn không phải cách mặc định để yêu cầu MyBatis thực hiện truy vấn nhiều kết quả.
+Do not wrap a list in `Optional<List<Customer>>` to represent zero elements. An empty list already carries that semantics; a combined wrapper is also not the default way to ask MyBatis for a multi-result query.
 
-### 5.1. List không tự bảo đảm thứ tự nghiệp vụ
+### 5.1. List Does Not Guarantee Business Order on Its Own
 
-`List` giữ thứ tự các phần tử mà đường truy vấn trả về, nhưng nếu SQL không có `ORDER BY`, không nên coi thứ tự đó là ổn định giữa các lần chạy.
+`List` preserves the order in which the query path returns elements, but if SQL lacks `ORDER BY`, that order should not be considered stable across executions.
 
 ```sql
 SELECT id, email, display_name, active
@@ -152,31 +152,31 @@ WHERE active = ?
 ORDER BY id
 ```
 
-Khi nghiệp vụ cần sắp xếp, đưa quy tắc vào SQL. Không dựa vào việc quan sát một lần thấy dữ liệu tình cờ theo khóa chính.
+When business logic needs sorting, put the rule into SQL. Do not rely on observing rows once arriving in primary-key order by coincidence.
 
-### 5.2. List không tự phân trang
+### 5.2. List Does Not Auto-Paginate
 
-Khai báo `List<Customer>` có thể khiến toàn bộ tập kết quả được dựng trong bộ nhớ. Nếu điều kiện có thể khớp hàng triệu hàng, cần thêm giới hạn, phân trang hoặc cơ chế xử lý dần.
+Declaring `List<Customer>` can materialize the entire result set in memory. If conditions could match millions of rows, add limits, pagination, or incremental processing.
 
-MyBatis core không tự cung cấp một kiểu `Page<Customer>` với tổng số phần tử chỉ vì phương thức được đặt tên `findPage`. Một plugin hoặc thư viện tích hợp có thể làm việc đó, nhưng phải được cấu hình và hiểu riêng.
+MyBatis core does not automatically provide a `Page<Customer>` type with total counts just because a method is named `findPage`. A plugin or integration library can do so, but it must be configured and understood separately.
 
-`RowBounds` cũng không tự bảo đảm câu SQL đã có giới hạn ở tầng cơ sở dữ liệu. Cách giảm lượng dữ liệu truyền và chi phí truy vấn phụ thuộc SQL, driver và plugin đang sử dụng.
+`RowBounds` also does not guarantee that the SQL itself is limited at the database layer. How data transfer and query cost are reduced depends on SQL, the driver, and plugins in use.
 
-### 5.3. Chỉ chọn cột cần dùng
+### 5.3. Select Only Needed Columns
 
-Nếu chỉ cần ID để xử lý tiếp:
+If only IDs are needed for subsequent processing:
 
 ```java
 List<Long> findIdsByActive(@Param("active") boolean active);
 ```
 
-XML có thể chọn một cột và dùng `resultType="java.lang.Long"`. Không cần tạo một object Customer chỉ có mỗi ID rồi bỏ qua các thuộc tính còn lại, trừ khi hợp đồng dữ liệu thực sự cần dạng object đó.
+XML can select one column and use `resultType="java.lang.Long"`. There is no need to construct a Customer object holding only ID while leaving remaining attributes unset, unless the data contract truly requires that object shape.
 
-## 6. Ví dụ xuyên suốt: một Mapper có nhiều hợp đồng trả về
+## 6. End-to-End Example: One Mapper with Multiple Return Contracts
 
-### 6.1. Dữ liệu mẫu
+### 6.1. Sample Data
 
-Ví dụ dùng SQL cơ bản phù hợp H2 và nhiều hệ quản trị có kiểu BOOLEAN tương ứng:
+The example uses basic SQL compatible with H2 and many databases with corresponding BOOLEAN support:
 
 ```sql
 CREATE TABLE customer (
@@ -196,7 +196,7 @@ INSERT INTO customer (id, email, display_name, active)
 VALUES (103, 'an@example.test', 'An Phạm', TRUE);
 ```
 
-### 6.2. Đối tượng kết quả
+### 6.2. Result Object
 
 ```java
 package com.example.domain;
@@ -218,7 +218,7 @@ public class Customer {
 }
 ```
 
-### 6.3. Mapper interface
+### 6.3. Mapper Interface
 
 ```java
 package com.example.persistence;
@@ -249,7 +249,7 @@ public interface CustomerMapper {
 }
 ```
 
-Hai phương thức tìm theo ID được đặt cạnh nhau để so sánh object nullable và Optional. Trong một API thực tế, thường chọn một quy ước nhất quán thay vì giữ hai phương thức tương đương chỉ khác cách bọc kết quả.
+Both ID lookup methods are placed side by side to compare nullable object and Optional. In a real API, pick one consistent convention rather than keeping two equivalent methods differing only in result wrapping.
 
 ### 6.4. Mapper XML
 
@@ -318,9 +318,9 @@ Hai phương thức tìm theo ID được đặt cạnh nhau để so sánh obje
 </mapper>
 ```
 
-Giả định XML đã được đăng ký trong cấu hình và factory đã được dựng với data source đúng. Những khai báo trên quyết định cách ánh xạ từng kết quả; cách đóng gói thành object, Optional, List, Map hoặc Cursor còn dựa vào chữ ký Mapper.
+Assume the XML is registered in the configuration and the factory is built with the right data source. These declarations define how each individual result is mapped; wrapping into object, Optional, List, Map, or Cursor also depends on the Mapper signature.
 
-### 6.5. Đối chiếu một số kết quả
+### 6.5. Verifying Several Results
 
 ```java
 try (SqlSession session = factory.openSession()) {
@@ -334,31 +334,31 @@ try (SqlSession session = factory.openSession()) {
     Map<Long, Customer> byId = mapper.mapByActive(true);
 
     if (lan == null || !"Lan Nguyễn".equals(lan.getDisplayName())) {
-        throw new IllegalStateException("Sai kết quả tìm theo ID");
+        throw new IllegalStateException("Incorrect result for lookup by ID");
     }
     if (missing.isPresent()) {
-        throw new IllegalStateException("ID không tồn tại phải vắng mặt");
+        throw new IllegalStateException("Non-existent ID must be absent");
     }
     if (active.size() != 2 || count != 2L) {
-        throw new IllegalStateException("Sai số khách hàng hoạt động");
+        throw new IllegalStateException("Incorrect active customer count");
     }
     if (!ids.equals(java.util.Arrays.asList(101L, 103L))) {
-        throw new IllegalStateException("Sai danh sách ID hoặc thứ tự");
+        throw new IllegalStateException("Incorrect ID list or order");
     }
     if (!byId.containsKey(101L) || !byId.containsKey(103L)) {
-        throw new IllegalStateException("Sai khóa của map kết quả");
+        throw new IllegalStateException("Incorrect result map keys");
     }
 }
 ```
 
-Đây là mã quan sát hợp đồng của ví dụ, không phải lời khẳng định rằng chương trình đã được chạy trong mọi hệ quản trị. Với dự án thực, đưa các kỳ vọng tương ứng vào kiểm thử tích hợp với fixture được quản lý rõ ràng.
+This snippet illustrates checking the example's contracts, not a claim that the program has been executed across all database systems. For a real project, place corresponding assertions in integration tests with clearly managed fixtures.
 
-## 7. resultType trong XML là kiểu của từng kết quả
+## 7. resultType in XML Is the Type of Each Element
 
-Một lỗi thường gặp là viết:
+A common mistake is writing:
 
 ```xml
-<!-- Không dùng để mô tả danh sách Customer. -->
+<!-- Do not use this to describe a list of Customer. -->
 <select id="findByActive" resultType="java.util.List">
   SELECT id, email, display_name, active
   FROM customer
@@ -366,7 +366,7 @@ Một lỗi thường gặp là viết:
 </select>
 ```
 
-Trong truy vấn danh sách Customer, `resultType` phải mô tả kiểu của mỗi kết quả được ánh xạ, hoặc dùng một `resultMap` thích hợp:
+In a query returning a list of Customer, `resultType` must describe the type of each mapped item, or use an appropriate `resultMap`:
 
 ```xml
 <select id="findByActive" resultType="com.example.domain.Customer">
@@ -377,54 +377,54 @@ Trong truy vấn danh sách Customer, `resultType` phải mô tả kiểu của 
 </select>
 ```
 
-Phương thức Java `List<Customer>` cho MyBatis biết caller cần nhiều kết quả. XML không cần đặt resultType thành List.
+The Java method signature `List<Customer>` tells MyBatis that the caller wants multiple results. XML does not set `resultType` to List.
 
-Tương tự:
+Similarly:
 
-- `Optional<Customer>` vẫn dùng ánh xạ Customer, không dùng `resultType="java.util.Optional"`.
-- `Cursor<Customer>` vẫn ánh xạ từng Customer.
-- `Map<Long, Customer>` với MapKey vẫn cần ánh xạ giá trị Customer, không chuyển resultType thành Map chỉ để khớp lớp chứa.
+- `Optional<Customer>` still uses Customer mapping, not `resultType="java.util.Optional"`.
+- `Cursor<Customer>` still maps each Customer.
+- `Map<Long, Customer>` with MapKey still needs Customer value mapping, not changing `resultType` to Map just to match the outer container class.
 
-Khi dùng `resultType` và ánh xạ tự động, bảo đảm tên cột/alias phù hợp thuộc tính. `resultMap` tường minh hữu ích khi muốn kiểm soát rõ các tên và kiểu.
+When using `resultType` with auto-mapping, ensure column names/aliases match property names. Explicit `resultMap` is useful when you want clear control over names and types.
 
-## 8. Hai ý nghĩa khác nhau của Map
+## 8. Two Different Meanings of Map
 
-### 8.1. Map biểu diễn các cột của một kết quả
+### 8.1. Map Representing the Columns of One Result
 
 ```java
 Map<String, Object> findSummaryById(@Param("id") long id);
 ```
 
-Với XML `resultType="map"`, các key có thể là nhãn cột và value là giá trị JDBC tương ứng. Đây là cách biểu diễn **một hàng** dưới dạng map, nếu không có khai báo khác như MapKey làm thay đổi đường xử lý.
+With XML `resultType="map"`, keys can be column labels and values the corresponding JDBC values. This represents **one row** as a map, provided no other declaration such as MapKey changes the handling path.
 
-Cách này linh hoạt nhưng giảm mức kiểm tra kiểu của Java. Caller phải biết key nào tồn tại và kiểu value thực tế. Cách viết hoa/thường của nhãn còn chịu ảnh hưởng alias, driver và hệ quản trị, nên cần kiểm tra trên môi trường thực tế.
+This approach is flexible but reduces Java type checking. Callers must know which keys exist and what value types actually appear. Label casing is also influenced by aliases, drivers, and the DBMS, so test in the actual environment.
 
-Đừng chọn Map chỉ để tránh tạo một DTO có hợp đồng rõ ràng cho dữ liệu đã ổn định.
+Do not choose Map merely to avoid defining a DTO with a clear contract for stable data.
 
-### 8.2. Map là chỉ mục cho nhiều object
+### 8.2. Map as an Index Over Multiple Objects
 
 ```java
 @MapKey("id")
 Map<Long, Customer> mapByActive(@Param("active") boolean active);
 ```
 
-Ở đây mỗi giá trị là một Customer; `id` là thuộc tính được dùng làm key. Đây không phải map của tên cột.
+Here each value is a `Customer`; `id` is the property used as the key. This is not a map of column names.
 
-Các điều kiện cần giữ:
+Conditions to uphold:
 
-- Thuộc tính key phải được ánh xạ đúng.
-- Kiểu key thực tế phải phù hợp generic đã khai báo.
-- Các object cần key duy nhất nếu không muốn kết quả bị ghi đè.
+- The key property must be mapped properly.
+- The actual key type must match the declared generic type.
+- Objects need unique keys unless overwriting results is intended.
 
-Nếu dùng `@MapKey("active")`, nhiều khách hàng có cùng trạng thái sẽ đụng key. Một map một giá trị cho mỗi key không tự gom tất cả khách hàng thành danh sách; các phần tử có thể ghi đè nhau theo quá trình đưa vào map.
+If `@MapKey("active")` is used, multiple customers sharing the same status collide on the key. A single-value map per key does not group all customers into a list; elements can overwrite one another as they are inserted.
 
-Muốn nhóm thành `Map<Boolean, List<Customer>>`, thường lấy `List<Customer>` rồi nhóm ở Java hoặc thiết kế một bước xử lý rõ ràng. Không giả định MapKey tự xây cấu trúc nhóm nhiều tầng từ generic của phương thức.
+To group into `Map<Boolean, List<Customer>>`, typically fetch `List<Customer>` and group in Java, or design an explicit processing step. Do not assume MapKey automatically builds multi-level grouping structures from the method's generic signature.
 
-`ORDER BY` trong SQL cũng không khiến mọi Map trả về mặc nhiên giữ thứ tự chèn. Nếu thứ tự là yêu cầu, chọn cấu trúc và bước chuyển đổi có bảo đảm cụ thể.
+`ORDER BY` in SQL also does not guarantee every returned Map preserves insertion order by default. If ordering is required, choose a structure and transformation step with explicit guarantees.
 
-## 9. Cursor cho tập kết quả lớn và vòng đời đọc
+## 9. Cursor for Large Result Sets and Reading Lifecycle
 
-`Cursor<Customer>` cho phép duyệt kết quả dần qua API của MyBatis. Nó phù hợp khi cần xử lý nhiều kết quả mà không muốn tạo toàn bộ List trước khi bắt đầu xử lý.
+`Cursor<Customer>` lets callers iterate through results incrementally via MyBatis's API. It is suitable when many results must be processed without building an entire `List` before starting work.
 
 ```java
 try (SqlSession session = factory.openSession();
@@ -437,61 +437,61 @@ try (SqlSession session = factory.openSession();
 }
 ```
 
-`process` đại diện công việc của ứng dụng. Phương thức chứa đoạn mã cần xử lý hoặc khai báo ngoại lệ đóng tài nguyên mà API Cursor yêu cầu.
+`process` represents application work. The enclosing method must handle or declare the resource-closing exception required by the `Cursor` API.
 
-Tài nguyên được đóng theo thứ tự ngược khai báo: cursor trước, session sau. Không trả một cursor từ helper đã đóng session rồi để caller tiếp tục đọc ngoài phạm vi tài nguyên.
+Resources are closed in reverse declaration order: cursor first, session second. Do not return a cursor from a helper that already closed its session for the caller to read outside the resource scope.
 
-### Giới hạn cần hiểu
+### Limitations to Understand
 
-- Cursor không tự bảo đảm JDBC driver chỉ dùng một lượng bộ nhớ nhỏ trong mọi cấu hình.
-- `fetchSize` là gợi ý cho driver, không phải bảo đảm giới hạn số kết quả của truy vấn.
-- Xử lý quá lâu có thể giữ kết nối và giao dịch lâu.
-- Nếu đọc thêm quan hệ lazy cho mỗi phần tử, vẫn có thể phát sinh N+1.
-- Cần chọn ranh giới khi việc xử lý từng phần tử có tác dụng phụ hoặc có thể thất bại giữa chừng.
+- A Cursor does not automatically guarantee the JDBC driver uses minimal memory in every configuration.
+- `fetchSize` is a hint to the driver, not a guarantee of the query's result count limit.
+- Processing too slowly can hold connections and transactions open for a long time.
+- Reading additional lazy relations per item can still trigger N+1 queries.
+- Boundaries must be chosen carefully when per-item processing has side effects or can fail midway.
 
-Khai báo `Stream<Customer>` không phải cách mặc định để yêu cầu MyBatis core thực hiện streaming giống Cursor. Không suy ra hỗ trợ streaming chỉ vì Java có interface Stream.
+Declaring `Stream<Customer>` is not the default way to ask core MyBatis for Cursor-like streaming. Do not assume streaming support solely because Java has a `Stream` interface.
 
-## 10. ResultHandler là một cách xử lý nhiều kết quả khác
+## 10. ResultHandler Is Another Way to Process Multiple Results
 
-Khi muốn callback xử lý kết quả, MyBatis có thể dùng `ResultHandler` thay vì trả toàn bộ List:
+When callback-based result processing is desired, MyBatis can use `ResultHandler` instead of returning a full List:
 
 ```java
 void scanCustomers(ResultHandler<Customer> handler);
 ```
 
-Với XML đã khai báo `resultMap` cho Customer, ứng dụng có thể truyền handler để xử lý từng kết quả. Tham số ResultHandler là tham số điều khiển thực thi, không phải một giá trị cần đưa vào WHERE.
+With XML declaring a `resultMap` for Customer, the application can pass a handler to process each result. A `ResultHandler` parameter controls execution, not a value placed into a WHERE clause.
 
-Cách này cần hợp đồng rõ về tác dụng phụ, dừng xử lý, lỗi và vòng đời phiên. Nếu dùng nested result mapping phức tạp, cũng phải hiểu object đã được lắp ghép đến mức nào tại thời điểm handler nhận nó.
+This approach needs a clear contract for side effects, early termination, error handling, and session lifetime. With complex nested result mappings, you must also understand to what extent an object is assembled when the handler receives it.
 
-Đối với tác vụ trả danh sách thông thường của API, List thường đơn giản hơn. Chọn Cursor hoặc ResultHandler khi có nhu cầu xử lý và quản lý tài nguyên phù hợp, không chỉ vì chúng nghe có vẻ tối ưu hơn.
+For standard API list queries, `List` is usually simpler. Choose `Cursor` or `ResultHandler` when processing and resource management needs fit, not just because they sound more optimized.
 
-## 11. Kiểu vô hướng, giá trị NULL và truy vấn tổng hợp
+## 11. Scalar Types, NULL Values, and Aggregate Queries
 
-### 11.1. Primitive chỉ phù hợp khi kết quả không thể vắng mặt hoặc NULL
+### 11.1. Primitives Fit Only When Results Cannot Be Absent or NULL
 
 ```java
 int findAgeById(@Param("id") long id);
 ```
 
-Nếu không có hàng hoặc giá trị được ánh xạ là `null`, kiểu nguyên thủy `int` không biểu diễn được trạng thái đó. Mapper có thể báo lỗi binding do trả null cho kiểu nguyên thủy.
+If no row exists or the mapped value is `null`, primitive `int` cannot represent that state. The Mapper may throw a binding error from returning null to a primitive type.
 
-Nếu dữ liệu có thể thiếu, cân nhắc `Integer` hoặc hợp đồng mô tả vắng mặt phù hợp. Tránh dùng số `0` để thay thiếu dữ liệu nếu `0` cũng là một giá trị nghiệp vụ hợp lệ.
+If data may be absent, consider `Integer` or a suitable absence contract. Avoid substituting `0` for missing data when `0` is also a valid business value.
 
-MyBatis không tự suy ra `OptionalInt`, `OptionalLong` hay mọi kiểu optional chuyên biệt đều có cùng hỗ trợ với `Optional<T>` của Mapper. Chọn kiểu mà phiên bản và cơ chế ánh xạ đang dùng thực sự hỗ trợ.
+MyBatis does not automatically infer that `OptionalInt`, `OptionalLong`, or other specialized optionals share the same Mapper support as `Optional<T>`. Choose a type actually supported by your version and mapping mechanism.
 
-### 11.2. COUNT thường có thể dùng long
+### 11.2. COUNT Can Often Use long
 
 ```java
 long countByActive(@Param("active") boolean active);
 ```
 
-`SELECT COUNT(*) FROM ... WHERE ...` không có GROUP BY thường trả một hàng với giá trị `0` khi không có hàng nguồn phù hợp. Đây là tình huống thích hợp để dùng kiểu không-null như long nếu giới hạn dữ liệu phù hợp.
+`SELECT COUNT(*) FROM ... WHERE ...` without `GROUP BY` normally returns one row with value `0` when no source rows match. This is an appropriate case for a non-null type like `long` if data bounds fit.
 
-Dùng long cũng tránh một số giới hạn của int cho bảng lớn. Tuy nhiên, phải xét phạm vi số của hệ quản trị, driver và Java nếu có yêu cầu dữ liệu đặc biệt lớn.
+Using `long` also avoids `int` limits on large tables. However, consider numeric bounds across DBMS, driver, and Java if dealing with exceptionally large datasets.
 
-Thêm `GROUP BY` hoặc `HAVING` có thể đổi số hàng kết quả. Không áp dụng kết luận “COUNT luôn trả đúng một hàng” cho mọi cấu trúc SQL chứa COUNT.
+Adding `GROUP BY` or `HAVING` can change the returned row count. Do not apply "COUNT always returns exactly one row" to every SQL query containing COUNT.
 
-### 11.3. SUM có thể trả NULL dù có một hàng tổng hợp
+### 11.3. SUM Can Return NULL Despite Having One Aggregate Row
 
 ```sql
 SELECT SUM(amount)
@@ -499,9 +499,9 @@ FROM invoice
 WHERE customer_id = ?
 ```
 
-Nếu không có giá trị phù hợp, SQL có thể trả một hàng với tổng bằng `NULL`. `BigDecimal` biểu diễn được điều này; `Optional<BigDecimal>` nếu được dùng có thể vắng mặt do giá trị tổng là null, dù phía SQL vẫn có một hàng tổng hợp.
+If no matching values exist, SQL can return one row whose sum is `NULL`. `BigDecimal` can represent this; `Optional<BigDecimal>`, if used, may become empty because the sum value is null, even though SQL returned an aggregate row.
 
-Nếu nghiệp vụ định nghĩa tổng rỗng là không, có thể dùng `COALESCE` với kiểu phù hợp:
+If business logic defines an empty sum as zero, `COALESCE` can be used with an appropriate type:
 
 ```sql
 SELECT COALESCE(SUM(amount), 0)
@@ -509,92 +509,92 @@ FROM invoice
 WHERE customer_id = ?
 ```
 
-Đó là một lựa chọn ngữ nghĩa dữ liệu, không chỉ là thủ thuật tránh null. Với tiền hoặc số chính xác, chọn BigDecimal và kiểm tra scale/precision phù hợp thay vì đổi sang double cho thuận tiện.
+That is a data-semantics choice, not merely a trick to avoid null. For money or exact numbers, choose `BigDecimal` and verify scale/precision instead of switching to `double` for convenience.
 
-## 12. Số hàng SQL và số object gốc có thể khác nhau
+## 12. SQL Row Count and Root Object Count Can Differ
 
-Trong truy vấn đơn giản một bảng, một hàng thường tương ứng một object kết quả. Với join và nested resultMap, nhiều hàng SQL có thể cùng mô tả một object gốc có collection con.
+In a simple single-table query, one row typically corresponds to one result object. With joins and nested resultMaps, multiple SQL rows can collectively describe one root object holding child collections.
 
-Ví dụ một đơn hàng có ba dòng hàng có thể tạo ba hàng join nhưng được MyBatis lắp thành một Order với ba phần tử. Các ánh xạ định danh bằng `<id>` và cấu trúc resultMap có vai trò quan trọng.
+For instance, one order with three line items may produce three joined rows yet be assembled by MyBatis into a single Order containing three elements. Identifying `<id>` mappings and `resultMap` structure play an important role.
 
-Vì thế, khi phân tích hợp đồng trả về một object, phải xét số object gốc được MyBatis tạo ra sau ánh xạ, không chỉ nhìn số hàng thô của ResultSet.
+Therefore, when analyzing a single-object return contract, evaluate the number of root objects MyBatis produces after mapping, rather than just looking at raw ResultSet row counts.
 
-Ngược lại, không dùng `Set` hoặc `DISTINCT` tùy tiện để che một join nhân bản ngoài dự kiến. Cần xác định cardinality và hình dạng kết quả trước, rồi thiết kế SQL và resultMap cho đúng.
+Conversely, do not arbitrarily use `Set` or `DISTINCT` to hide an unintended row-multiplying join. Determine cardinality and result shape first, then design SQL and `resultMap` accordingly.
 
-## 13. Mảng, Set và các cấu trúc chuyên biệt
+## 13. Arrays, Sets, and Specialized Structures
 
-MyBatis có thể xử lý một số kiểu tập hợp và mảng trong đường truy vấn nhiều kết quả, chẳng hạn `Customer[]` hoặc `Set<Customer>`, tùy cách tạo và chuyển đổi kết quả được hỗ trợ.
+MyBatis can handle certain collection types and arrays in multi-result queries, such as `Customer[]` or `Set<Customer>`, depending on supported creation and conversion mechanisms.
 
-Tuy nhiên, List thường là lựa chọn dễ hiểu cho kết quả truy vấn có thứ tự. Khi chọn cấu trúc khác, cần cân nhắc:
+However, `List` is usually the clearest choice for ordered query results. When picking another structure, weigh:
 
-| Cấu trúc | Điều cần làm rõ |
+| Structure | What to Clarify |
 | --- | --- |
-| `Customer[]` | Caller thực sự cần mảng hay chỉ cần danh sách có kích thước thay đổi? |
-| `Set<Customer>` | `equals`/`hashCode` xác định trùng như thế nào và có mất dữ liệu cần quan sát không? |
-| Tập hợp có thứ tự đặc biệt | Cơ chế tạo collection có giữ đúng hợp đồng thứ tự không? |
-| Kiểu wrapper riêng như `Page<Customer>` | Có plugin/lớp chuyển đổi được cấu hình thật sự hay chưa? |
+| `Customer[]` | Does the caller genuinely need an array or just a variable-size list? |
+| `Set<Customer>` | How do `equals`/`hashCode` define duplicates, and could needed data be lost? |
+| Specifically ordered collections | Does the collection creation mechanism preserve the ordering contract? |
+| Custom wrappers like `Page<Customer>` | Is a real plugin/converter actually configured? |
 
-Không chọn Set chỉ để làm số phần tử trông nhỏ hơn sau một truy vấn join sai. Một lớp domain không định nghĩa equality theo ID cũng có thể khiến Set không loại trùng như caller tưởng.
+Do not pick `Set` just to make element counts look smaller after a flawed join query. A domain class that does not define equality by ID may also prevent `Set` from deduplicating as the caller assumes.
 
-## 14. Cách kiểm tra hợp đồng trả về
+## 14. How to Verify Return Contracts
 
-Với dữ liệu fixture nhỏ và biết trước, kiểm tra các tình huống sau:
+Using small, known fixture data, verify these cases:
 
-1. **Một kết quả có thật:** ID, tên và các thuộc tính quan trọng khớp kỳ vọng.
-2. **Không có kết quả:** object là null hoặc Optional rỗng theo hợp đồng đã chọn.
-3. **Nhiều kết quả cho truy vấn một object:** lỗi được bộc lộ thay vì chọn ngẫu nhiên.
-4. **Danh sách rỗng:** caller xử lý bình thường mà không giả định luôn có phần tử đầu.
-5. **Thứ tự:** List khớp ORDER BY, gồm cả quy tắc phân xử khi giá trị sắp xếp trùng.
-6. **Map:** số key và kiểu key khớp; có kiểm tra trường hợp đụng key nếu dữ liệu có thể trùng.
-7. **Giá trị NULL:** primitive, wrapper và Optional có ngữ nghĩa đúng với SQL.
-8. **Cursor:** được duyệt và đóng trong phạm vi phiên hợp lệ, kể cả đường lỗi.
+1. **One existing result:** ID, name, and key attributes match expectations.
+2. **No result:** object is null or empty Optional per chosen contract.
+3. **Multiple results for single-object query:** error is surfaced rather than randomly picking one.
+4. **Empty list:** caller handles it normally without assuming a first element always exists.
+5. **Ordering:** List matches `ORDER BY`, including tie-breaker rules when sort values match.
+6. **Map:** key count and key types match; duplicate-key cases are checked if data can repeat.
+7. **NULL values:** primitives, wrappers, and Optional follow SQL semantics accurately.
+8. **Cursor:** iterated and closed within a valid session scope, including error paths.
 
-Để kiểm tra lỗi nhiều kết quả, cần một truy vấn với điều kiện có thể khớp nhiều object. Không cố chèn trùng khóa chính vào bảng rồi kỳ vọng lỗi xuất hiện ở bước Mapper; cơ sở dữ liệu có thể chặn ngay từ bước chuẩn bị dữ liệu.
+To test a multi-result error, use a query whose conditions can match multiple objects. Do not try inserting duplicate primary keys into a table expecting the error at the Mapper step; the database will reject it during data setup.
 
-Các kiểm tra tích hợp nên dùng schema và driver gần môi trường thực tế khi có kiểu dữ liệu, phân trang hoặc SQL đặc thù. Mock chỉ chứng minh một object giả được trả về không chứng minh ánh xạ của MyBatis đúng.
+Integration checks should use a schema and driver close to the real environment when specialized types, pagination, or DBMS-specific SQL are involved. Mocking only proves a fake object was returned; it does not prove MyBatis mappings are right.
 
-Khi dùng Spring Boot, chọn đúng Mapper do cấu hình ứng dụng quản lý. Với Cursor hoặc lazy loading, giữ ranh giới giao dịch/phiên phù hợp; kiểu trả về không tự kéo dài vòng đời tài nguyên.
+When using Spring Boot, choose the Mapper managed by the application configuration. With Cursor or lazy loading, keep appropriate transaction/session boundaries; return types do not extend resource lifetimes on their own.
 
-## 15. Bài tập củng cố
+## 15. Reinforcement Exercises
 
-### Bài tập 1: Chọn hợp đồng cho email
+### Exercise 1: Choosing a Contract for Email
 
-Email có unique constraint, nhưng email đầu vào có thể chưa được đăng ký. Chọn `Customer`, `Optional<Customer>` hay `List<Customer>`?
+Email has a unique constraint, yet an input email might not be registered. Choose `Customer`, `Optional<Customer>`, or `List<Customer>`?
 
-**Gợi ý:** object nullable hoặc Optional đều mô tả được 0–1 theo quy ước dự án. List không cần thiết nếu hợp đồng đã bảo đảm không quá một; yêu cầu bắt buộc tồn tại được kiểm tra ở tầng nghiệp vụ.
+**Hint:** nullable object or Optional both express 0–1 per project convention. List is unnecessary when the contract already guarantees at most one; mandatory existence is checked in the business layer.
 
-### Bài tập 2: Đánh giá Optional
+### Exercise 2: Evaluating Optional
 
-Đổi một phương thức trả Customer sang Optional có khắc phục lỗi TooManyResultsException không?
+Does changing a method returning `Customer` to `Optional<Customer>` fix a `TooManyResultsException`?
 
-**Gợi ý:** không. Optional biểu diễn vắng mặt, không biến nhiều object thành một object duy nhất.
+**Hint:** no. Optional expresses absence, not collapsing multiple objects into a single one.
 
-### Bài tập 3: Chọn resultType
+### Exercise 3: Choosing resultType
 
-Phương thức trả `List<Customer>` thì XML nên đặt resultType là List hay Customer?
+If a method returns `List<Customer>`, should XML set `resultType` to List or Customer?
 
-**Gợi ý:** Customer là kiểu của từng kết quả, hoặc dùng resultMap cho Customer. Chữ ký Mapper xử lý phần tập hợp.
+**Hint:** Customer is the type of each result item, or use a `resultMap` for Customer. The Mapper signature handles the collection wrapper.
 
-### Bài tập 4: Tìm lỗi MapKey
+### Exercise 4: Finding a MapKey Bug
 
-Một truy vấn trả ba khách hàng, hai người cùng tên. Dùng `@MapKey("displayName")` có bảo đảm map chứa đủ ba khách hàng không?
+A query returns three customers, two sharing the same name. Does `@MapKey("displayName")` guarantee the map holds all three customers?
 
-**Gợi ý:** không. Key trùng có thể làm giá trị ghi đè. Dùng khóa duy nhất hoặc lấy List rồi nhóm thành danh sách theo tên.
+**Hint:** no. Duplicate keys overwrite values. Use a unique key or fetch a List and group into lists by name.
 
-### Bài tập 5: COUNT và SUM
+### Exercise 5: COUNT and SUM
 
-Vì sao một phương thức COUNT có thể trả long thuận tiện, còn SUM số tiền thường cần xét BigDecimal và null?
+Why can a COUNT method conveniently return `long`, while SUM on monetary amounts usually requires considering `BigDecimal` and `null`?
 
-**Gợi ý:** COUNT không nhóm thường trả một giá trị không-null, kể cả bằng không. SUM có thể trả null cho tập giá trị rỗng và cần kiểu số chính xác theo nghiệp vụ.
+**Hint:** ungrouped COUNT usually returns a single non-null value, even when zero. SUM can return null for an empty input set and needs an exact numeric type per business rules.
 
-### Bài tập 6: Cursor thoát khỏi phiên
+### Exercise 6: Cursor Escaping the Session
 
-Một helper mở session trong try-with-resources rồi trả Cursor cho caller. Vì sao chữ ký Cursor chưa đủ khiến thiết kế đúng?
+A helper opens a session inside try-with-resources and returns a `Cursor` to the caller. Why is having the Cursor signature insufficient to make this design right?
 
-**Gợi ý:** session đã đóng trước khi caller duyệt. Cursor vẫn cần tài nguyên thực thi hợp lệ; phải thiết kế lại quyền sở hữu và thời điểm đóng.
+**Hint:** the session closes before the caller iterates. Cursor still needs valid execution resources; ownership and closing timing must be redesigned.
 
-## 16. Nguyên tắc lựa chọn cần giữ
+## 16. Selection Principles to Keep
 
-Bắt đầu từ số lượng kết quả mà nghiệp vụ cho phép, sau đó kiểm tra SQL và ràng buộc có bảo đảm hợp đồng đó hay không. Object/Optional phù hợp 0–1, List phù hợp 0–n, còn Map và Cursor phục vụ những cách sử dụng cụ thể cần điều kiện bổ sung.
+Start from the result count allowed by business rules, then verify whether SQL and constraints enforce that contract. Object/Optional suits 0–1, List suits 0–n, while Map and Cursor serve specific usage patterns requiring extra conditions.
 
-Trong XML, mô tả kiểu của từng kết quả bằng resultType hoặc resultMap. Trong Java, chọn cấu trúc chứa và quy tắc xử lý vắng mặt rõ ràng. Luôn kiểm tra các trường hợp không có, có một, có nhiều và có NULL thay vì chỉ thử đường thành công duy nhất.
+In XML, describe the type of each individual result using `resultType` or `resultMap`. In Java, pick clear container structures and absence-handling rules. Always test zero, one, many, and NULL cases rather than only testing the happy path.

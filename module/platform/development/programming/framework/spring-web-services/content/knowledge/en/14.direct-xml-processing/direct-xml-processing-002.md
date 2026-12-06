@@ -1,16 +1,16 @@
-# DOMSource, StreamSource, StAXSource và đặc điểm truy cập dữ liệu
+# DOMSource, StreamSource, StAXSource, and Data Access Characteristics
 
-Trong dịch vụ SOAP **contract-first**, không phải mọi payload đều cần chuyển thành lớp JAXB trước khi xử lý. Có lúc một endpoint phải đọc một XML document do đối tác cung cấp, giữ nguyên các phần tử mở rộng, dùng XPath để tìm nút, hoặc xử lý một danh sách lớn mà không muốn tạo toàn bộ cây DOM. Java và Spring Web Services (Spring-WS) cung cấp cách làm việc trực tiếp với XML thông qua abstraction **`javax.xml.transform.Source`** và các kiểu triển khai như **`DOMSource`**, **`StreamSource`**, **`StAXSource`**.
+In **contract-first** SOAP services, not every payload needs to be converted into JAXB classes before processing. Sometimes an endpoint must read a partner-provided XML document, preserve extension elements, use XPath to locate nodes, or process a large list without building an entire DOM tree. Java and Spring Web Services (Spring-WS) provide direct XML handling through the **`javax.xml.transform.Source`** abstraction and implementations such as **`DOMSource`**, **`StreamSource`**, and **`StAXSource`**.
 
-Bài thuộc chương **Xử lý XML trực tiếp** của module **SPRING_WEB_SERVICES**. Mục tiêu là hiểu **ba kiểu nguồn dữ liệu**, chọn đúng cách truy cập, quản lý vòng đời reader/parser và sử dụng an toàn trong các dịch vụ SOAP xây dựng từ XSD/WSDL. Nội dung liên hệ với JAXB/Spring OXM, endpoint và SOAP client, schema validation, SOAP Fault, interceptor, XML security, WS-Security, chứng chỉ và kiểm thử tương thích giữa các hệ thống doanh nghiệp.
+This lesson belongs to the **Direct XML Processing** chapter of the **SPRING_WEB_SERVICES** module. The goal is to understand **these three source representations**, pick the right access model, manage reader/parser lifecycles, and use them safely in SOAP services built from XSD/WSDL. The material connects with JAXB/Spring OXM, endpoints and SOAP clients, schema validation, SOAP Faults, interceptors, XML security, WS-Security, certificates, and enterprise interoperability testing.
 
-Các ví dụ dùng API JAXP/StAX có trong Java SE hiện đại và Spring-WS theo mô hình Jakarta. **`javax.xml.transform.*`, `javax.xml.parsers.*` và `javax.xml.stream.*` vẫn là namespace của các API XML thuộc Java SE**, không đổi thành `jakarta.xml.transform` hay `jakarta.xml.stream` chỉ vì JAXB/SAAJ chuyển sang Jakarta.
+The examples use JAXP/StAX APIs included in modern Java SE alongside Jakarta-based Spring-WS. **`javax.xml.transform.*`, `javax.xml.parsers.*`, and `javax.xml.stream.*` remain Java SE XML API namespaces**, and do not change to `jakarta.xml.transform` or `jakarta.xml.stream` just because JAXB/SAAJ moved to Jakarta.
 
-## 1. `Source` là gì và không phải là gì?
+## 1. What `Source` Is and What It Is Not
 
-`Source` là **đầu vào trừu tượng cho một bộ xử lý XML**, ví dụ `Transformer`, `Validator` hoặc thành phần ánh xạ XML. Nó **không tự parse XML**, không mặc nhiên là cây DOM và cũng không bảo đảm dữ liệu có thể đọc lại nhiều lần. Dạng `Source` cho biết dữ liệu đang được cung cấp bằng cấu trúc nào hoặc thông qua cơ chế đọc nào.
+`Source` is an **abstract input to an XML processor**, such as a `Transformer`, `Validator`, or XML mapper. It **does not parse XML by itself**, is not inherently a DOM tree, and does not guarantee the data can be read multiple times. The `Source` type indicates how the data is supplied or via which reading mechanism.
 
-Các interface/class:
+Key interfaces/classes:
 
 ```java
 import javax.xml.transform.Source;
@@ -19,7 +19,7 @@ import javax.xml.transform.stream.StreamSource;
 import javax.xml.transform.stax.StAXSource;
 ```
 
-Đầu ra của transformation được biểu diễn bằng **`Result`**, không phải `Source`:
+Transformation output is represented by **`Result`**, not `Source`:
 
 ```java
 import javax.xml.transform.Result;
@@ -28,49 +28,49 @@ import javax.xml.transform.stream.StreamResult;
 import javax.xml.transform.stax.StAXResult;
 ```
 
-| Loại | Ý nghĩa | Dùng cho |
+| Type | Meaning | Used For |
 | --- | --- | --- |
-| `DOMSource` | Tham chiếu một nút/cây DOM đã hình thành | Phân tích và biến đổi XML khi đã có DOM tree |
-| `StreamSource` | Tham chiếu nguồn byte, character hoặc URI hệ thống | Truyền XML cho parser/transformer đọc từ đầu vào tuần tự |
-| `StAXSource` | Bọc một `XMLStreamReader` hoặc `XMLEventReader` | Đưa luồng sự kiện StAX vào API chấp nhận `Source` |
-| `DOMResult` | Đích nhận DOM tree | Ghi output của một transformer vào DOM |
-| `StreamResult` | Đích nhận byte/character/file | Serialize XML ra stream hoặc writer |
-| `StAXResult` | Đích nhận StAX writer | Ghi sự kiện XML qua API StAX |
+| `DOMSource` | References an already-built DOM node/tree | Analyzing and transforming XML when a DOM tree exists |
+| `StreamSource` | References a byte stream, character stream, or system URI | Passing XML for a parser/transformer to read sequentially |
+| `StAXSource` | Wraps an `XMLStreamReader` or `XMLEventReader` | Feeding a StAX event stream into an API accepting `Source` |
+| `DOMResult` | Target receiving a DOM tree | Writing transformer output into DOM |
+| `StreamResult` | Target receiving bytes/characters/file | Serializing XML to a stream or writer |
+| `StAXResult` | Target receiving a StAX writer | Writing XML events via the StAX API |
 
-**Nguồn và đích không hoán đổi cho nhau.** Một `StreamSource` tạo từ `InputStream` cho bộ xử lý **đọc** dữ liệu; một `StreamResult` tạo từ `OutputStream` cho bộ xử lý **ghi** dữ liệu.
+**Sources and results are not interchangeable.** A `StreamSource` built from an `InputStream` lets a processor **read** data; a `StreamResult` built from an `OutputStream` lets a processor **write** data.
 
 ```mermaid
 flowchart LR
-    X["SOAP Body payload / XML bên ngoài"] --> S["Source"]
-    S --> D["DOMSource: cây nút"]
+    X["SOAP Body payload / external XML"] --> S["Source"]
+    S --> D["DOMSource: node tree"]
     S --> R["StreamSource: byte/char stream"]
     S --> T["StAXSource: event cursor"]
     D --> P["Transformer / Validator / OXM"]
     R --> P
     T --> P
-    P --> O["Result hoặc Java object"]
+    P --> O["Result or Java object"]
 ```
 
-Sơ đồ chỉ nhóm các cách cung cấp XML; nó không ngụ ý cùng một `Source` sẽ tự chuyển thành cả ba dạng. Muốn chuyển đổi, phải sử dụng bộ xử lý tương ứng và chịu chi phí parse/buffer của quá trình đó.
+The diagram simply groups ways to supply XML; it does not imply a single `Source` automatically converts into all three forms. Converting between forms requires running a processor and paying its parsing/buffering cost.
 
-## 2. Bảng so sánh quyết định lựa chọn
+## 2. Decision Comparison Table
 
-| Đặc điểm | `DOMSource` | `StreamSource` | `StAXSource` |
+| Characteristic | `DOMSource` | `StreamSource` | `StAXSource` |
 | --- | --- | --- | --- |
-| Dữ liệu được giữ | Một `Node`/`Document` DOM đã có | `InputStream`, `Reader` hoặc `systemId` | Reader StAX có vị trí hiện tại |
-| Mô hình truy cập | Cây nút, có thể đi cha–con–anh em và tìm kiếm | Không tự có API duyệt nút; consumer quyết định cách parse | Dòng sự kiện, đọc theo thứ tự tiến |
-| Truy cập ngẫu nhiên | Có trên cây DOM | Không trực tiếp | Không; không quay lại sự kiện đã đi qua |
-| Đọc lại nguồn | Có thể lặp trên DOM nếu còn sống và không bị thay đổi | Thường phải tạo stream/reader mới hoặc mở lại URI | Thường phải tạo StAX reader mới từ dữ liệu gốc |
-| Bộ nhớ của representation | Thường tỷ lệ với kích thước tài liệu | Bản thân wrapper nhẹ; consumer có thể buffer toàn bộ | Thường phù hợp xử lý tuần tự, nhưng consumer có thể buffer |
-| Vòng đời | Giữ nút/cây DOM đủ lâu | Quản lý stream/reader và thời điểm tiêu thụ | Quản lý trạng thái và đóng event/stream reader |
-| Bài toán thuận tiện | XPath, cập nhật cây, đọc nhiều nhánh | Chuyển XML nguồn cho transformer/validator | Parse từng phần tử, tài liệu lớn, đọc sự kiện |
-| Rủi ro nổi bật | RAM, mutate nhầm cây, thread safety | Tiêu thụ một lần, charset/URI, external entities | Cursor bị đi quá, đóng sớm, không đọc lại |
+| Data held | An existing DOM `Node`/`Document` | `InputStream`, `Reader`, or `systemId` | StAX reader at its current cursor/position |
+| Access model | Node tree; can navigate parent–child–sibling and search | No built-in node traversal API; consumer decides how to parse | Event stream, read strictly forward |
+| Random access | Yes, on the DOM tree | Not directly | No; cannot rewind past already-read events |
+| Re-reading the source | Can iterate over DOM while alive and unmodified | Usually requires a fresh stream/reader or reopening the URI | Usually requires creating a new StAX reader from the origin data |
+| Representation memory | Typically proportional to document size | Lightweight wrapper itself; consumer may still buffer everything | Generally suited for sequential processing, though consumer may buffer |
+| Lifecycle | Keep DOM node/tree alive long enough | Manage stream/reader and consumption timing | Manage reader state and close event/stream reader |
+| Best-fit problems | XPath, tree edits, reading multiple branches | Passing source XML to transformer/validator | Element-by-element parsing, large documents, event reading |
+| Key risks | RAM usage, accidental tree mutation, thread safety | Single consumption, charset/URI handling, external entities | Cursor advancing past target, premature close, non-rereadable |
 
-**Bộ nhớ chỉ là xu hướng, không phải bảo đảm.** `StreamSource` chỉ cho biết đầu vào dạng stream; nếu consumer chuyển toàn bộ nội dung thành DOM thì tổng chi phí vẫn gần cách parse DOM ngay từ đầu. `StAXSource` cũng không đảm bảo streaming end-to-end nếu transformer, JAXB, validation hay WS-Security materialize tài liệu trong bộ nhớ.
+**Memory behavior is a tendency, not a guarantee.** `StreamSource` only describes stream input; if the consumer materializes the whole content into DOM, total cost stays close to parsing DOM upfront. Nor does `StAXSource` guarantee end-to-end streaming if the transformer, JAXB, validation, or WS-Security materializes the document in memory.
 
-## 3. Hợp đồng SOAP/XSD dùng xuyên suốt ví dụ
+## 3. SOAP/XSD Contract Used Throughout Examples
 
-Giả sử dịch vụ tra cứu đơn hàng nhận một request có mã đơn hàng và phiên bản yêu cầu:
+Suppose an order-lookup service accepts a request with an order ID and an optional line-items flag:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -100,7 +100,7 @@ Giả sử dịch vụ tra cứu đơn hàng nhận một request có mã đơn 
 </xs:schema>
 ```
 
-Payload `GetOrderRequest` hợp lệ:
+Valid `GetOrderRequest` payload:
 
 ```xml
 <o:GetOrderRequest xmlns:o="https://example.org/orders/v1">
@@ -109,7 +109,7 @@ Payload `GetOrderRequest` hợp lệ:
 </o:GetOrderRequest>
 ```
 
-Trong SOAP 1.1, phần tử này nằm **bên trong SOAP Body**:
+In SOAP 1.1, this element sits **inside the SOAP Body**:
 
 ```xml
 <s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"
@@ -124,15 +124,15 @@ Trong SOAP 1.1, phần tử này nằm **bên trong SOAP Body**:
 </s:Envelope>
 ```
 
-Khi Spring-WS gọi `WebServiceMessage#getPayloadSource()`, đối tượng `Source` thường đại diện **payload bên trong Body**, không nhất thiết chứa toàn bộ `Envelope` và `Header`. Vì vậy đừng tìm `s:Envelope` bên trong một `Source` của payload; muốn đọc header hay security metadata, sử dụng `SoapMessage`/interceptor phù hợp.
+When Spring-WS invokes `WebServiceMessage#getPayloadSource()`, the returned `Source` typically represents **the payload inside the Body**, not necessarily the full `Envelope` and `Header`. Do not look for `s:Envelope` inside a payload `Source`; to read headers or security metadata, use `SoapMessage` or the appropriate interceptor.
 
-Định danh `GetOrderRequest` là QName `{https://example.org/orders/v1}GetOrderRequest`. Prefix `o` là tùy chọn; URI namespace và local name mới có ý nghĩa đối với XSD và `@PayloadRoot`.
+The identifier of `GetOrderRequest` is the QName `{https://example.org/orders/v1}GetOrderRequest`. The `o` prefix is arbitrary; the namespace URI and local name are what matter to XSD and `@PayloadRoot`.
 
-## 4. `DOMSource`: truy cập cây DOM
+## 4. `DOMSource`: Accessing the DOM Tree
 
-### 4.1. DOM là cây nút XML
+### 4.1. DOM Is a Tree of XML Nodes
 
-**DOM (Document Object Model)** biểu diễn XML thành các nút như `Document`, `Element`, `Text`, `Attr`. Đã có DOM thì có thể duyệt nhiều lần, truy cập nút con, tra cứu bằng tên mở rộng và thay đổi cây nếu được phép.
+**DOM (Document Object Model)** represents XML as nodes such as `Document`, `Element`, `Text`, and `Attr`. Once you have a DOM, you can traverse it repeatedly, access child nodes, look up expanded names, and mutate the tree if permitted.
 
 ```text
 Document
@@ -143,19 +143,19 @@ Document
         └── Text: true
 ```
 
-`DOMSource` **không tạo cây**. Nó chỉ bọc một nút DOM hiện có, ví dụ:
+`DOMSource` **does not build a tree**. It merely wraps an existing DOM node, for example:
 
 ```java
-Document document = /* DOM đã được parse an toàn */;
+Document document = /* safely parsed DOM */;
 DOMSource entireDocument = new DOMSource(document);
 DOMSource payloadOnly = new DOMSource(document.getDocumentElement());
 ```
 
-Chọn `Document` hay `Element` có ý nghĩa nếu tài liệu có processing instruction, comment ở mức document hoặc các nút cần giữ. Đối với payload SOAP, thường làm việc với phần tử gốc nghiệp vụ là đủ; nếu hợp đồng cần phân tích toàn document, phải xác định rõ phạm vi.
+Choosing `Document` vs. `Element` matters if the document contains processing instructions, document-level comments, or sibling nodes to preserve. For SOAP payloads, working with the business root element is usually enough; if the contract requires inspecting the entire document, define that scope explicitly.
 
-### 4.2. Parse XML an toàn thành DOM
+### 4.2. Safely Parsing XML into DOM
 
-Ví dụ helper tạo DOM từ chuỗi XML **không tin cậy**. Trong môi trường production cần chọn một parser/provider thực thi được các tính năng bảo mật dưới đây; nếu không hỗ trợ thì **từ chối khởi tạo**, không tắt bảo vệ để tiếp tục:
+Example helper building a DOM from an **untrusted** XML string. In production, select a parser/provider that enforces the security features below; if unsupported, **fail initialization** rather than disabling protections to proceed:
 
 ```java
 import java.io.StringReader;
@@ -197,11 +197,11 @@ public final class SecureDom {
 }
 ```
 
-`setNamespaceAware(true)` rất quan trọng: XSD/Spring-WS định tuyến theo QName, không chỉ dựa vào chuỗi prefix. Với các parser có hỗ trợ JAXP property khác nhau, `setAttribute` hoặc `setFeature` có thể báo lỗi; hệ thống cần coi đó là **lỗi cấu hình an toàn** và xử lý rõ ràng.
+`setNamespaceAware(true)` is critical: XSD and Spring-WS route by QName, not just prefix strings. With parsers that vary in JAXP property support, `setAttribute` or `setFeature` may throw an exception; the system should treat that as a **security configuration failure** and handle it explicitly.
 
-Đây là minh họa bảo vệ parser cơ bản, không thay thế các **giới hạn kích thước payload, độ sâu cây, thời gian parse** hoặc cơ chế bảo mật của gateway.
+This illustrates baseline parser hardening; it does not replace **payload size limits, tree depth caps, parse timeouts**, or gateway security controls.
 
-### 4.3. Đọc phần tử con bằng namespace URI
+### 4.3. Reading Child Elements by Namespace URI
 
 ```java
 import org.w3c.dom.Document;
@@ -218,7 +218,7 @@ public final class DomOrderReader {
             throw new IllegalArgumentException("Unexpected payload QName");
         }
 
-        // Chỉ duyệt con trực tiếp, không vô tình chọn một orderId lồng sâu.
+        // Iterate direct children only so a deeply nested orderId is not matched accidentally.
         for (Node child = root.getFirstChild();
                 child != null; child = child.getNextSibling()) {
             if (child.getNodeType() == Node.ELEMENT_NODE
@@ -232,22 +232,22 @@ public final class DomOrderReader {
 }
 ```
 
-Ví dụ này chỉ trích xuất một trường; nó **chưa xác thực XSD** để kiểm tra `xs:sequence`, `includeLines`, dữ liệu lặp hay kiểu `xs:boolean`. Nếu dùng `getElementsByTagNameNS`, cần lưu ý phương thức tìm trong **toàn bộ các hậu duệ**, có thể chọn nhầm một trường cùng tên ở vị trí lồng sâu hơn. Với dữ liệu có XSD nghiêm ngặt, nên validate trước khi xử lý nghiệp vụ.
+This example only extracts one field; it **does not perform XSD validation** to verify `xs:sequence`, `includeLines`, duplicate elements, or the `xs:boolean` type. If using `getElementsByTagNameNS`, keep in mind that it searches **all descendants**, which can mistakenly match a deeper element with the same name. For strict XSD data, validate before business processing.
 
-### 4.4. Khi nào DOM thực sự phù hợp?
+### 4.4. When Is DOM Truly Suitable?
 
-DOM có lợi thế khi cần:
+DOM shines when you need to:
 
-- Đọc nhiều nhánh của cùng một XML mà không muốn parse lại.
-- Thực hiện XPath, so sánh nút hoặc thao tác XML phức tạp.
-- Sửa một phần cây rồi tạo `DOMSource` cho transformer hoặc serializer.
-- Dùng một thư viện yêu cầu đầu vào dạng DOM.
+- Read multiple branches of the same XML without re-parsing.
+- Run XPath queries, compare nodes, or perform complex XML manipulations.
+- Modify part of a tree and produce a `DOMSource` for a transformer or serializer.
+- Integrate with a library that requires DOM input.
 
-Đổi lại, DOM giữ các nút và quan hệ trong bộ nhớ, chi phí đáng kể với XML rất lớn. DOM tree **có thể thay đổi (mutable)**; không chia sẻ để nhiều thread đồng thời sửa/đọc mà không có cơ chế đồng bộ hoặc bất biến thích hợp. Với SOAP có chữ ký XML, **không tùy tiện biến đổi DOM của phần tử đã ký**.
+In exchange, DOM keeps nodes and parent/sibling links in memory, which is costly for very large XML documents. A DOM tree is **mutable**; never share it across multiple threads for concurrent reads/writes without proper synchronization or immutability guarantees. For SOAP messages with XML signatures, **never arbitrarily mutate the DOM of signed elements**.
 
-## 5. `StreamSource`: đưa byte/character stream vào bộ xử lý
+## 5. `StreamSource`: Feeding a Byte/Character Stream into a Processor
 
-`StreamSource` bao bọc nguồn XML dưới một trong các dạng phổ biến:
+`StreamSource` wraps an XML source in one of these common forms:
 
 ```java
 import java.io.InputStream;
@@ -258,21 +258,21 @@ import javax.xml.transform.stream.StreamSource;
 StreamSource fromText = new StreamSource(
         new StringReader("<root><value>42</value></root>"));
 
-InputStream bytes = /* luồng từ resource hoặc request */;
+InputStream bytes = /* stream from a resource or request */;
 StreamSource fromBytes = new StreamSource(bytes);
 
-Reader chars = /* luồng ký tự được tạo bởi ứng dụng */;
+Reader chars = /* character stream created by the application */;
 StreamSource fromChars = new StreamSource(chars);
 
 StreamSource bySystemId =
         new StreamSource("file:/opt/contracts/orders.xml");
 ```
 
-**Ví dụ URI ở đây chỉ minh họa API, không khuyến nghị truy cập file/URL tùy ý**. Khi dùng `systemId` không có stream/reader, processor có thể tự truy cập tài nguyên đó. Với dữ liệu không tin cậy, phải kiểm soát quyền truy cập tài nguyên ngoài và tránh SSRF, XXE hoặc đọc file ngoài ý muốn.
+**The URI example here illustrates the API only, not a recommendation to access arbitrary files/URLs**. When `systemId` is used without a stream/reader, the processor may open that resource itself. For untrusted data, restrict external resource access and guard against SSRF, XXE, or unintended file reads.
 
-### 5.1. Không có sẵn cây hay con trỏ nút
+### 5.1. No Built-in Tree or Node Cursor
 
-`StreamSource` không cung cấp `getFirstChild()` như DOM, cũng không có `next()` như StAX. Nó chỉ đưa nguồn để **consumer** đọc. Ví dụ chuyển StreamSource thành DOM bằng identity transformer:
+`StreamSource` has no `getFirstChild()` like DOM and no `next()` like StAX. It only hands the source to a **consumer** to read. Example converting a `StreamSource` to DOM via an identity transformer:
 
 ```java
 import java.io.StringReader;
@@ -299,41 +299,41 @@ public final class StreamToDom {
 }
 ```
 
-Ở đây, đầu vào là **`StreamSource` nhưng kết quả lại là DOM**. Điều đó chứng minh không thể suy luận rằng “dùng StreamSource thì chắc chắn tiết kiệm bộ nhớ”: xử lý cụ thể đã materialize toàn bộ cây DOM. Trong môi trường khác, `Validator`, JAXB, XSLT hoặc security code có thể đọc nguồn với chiến lược khác nhau.
+Here the input is a **`StreamSource`, yet the output is a DOM**. This proves you cannot infer that "using `StreamSource` definitely saves memory": the actual processor materialized the entire DOM tree. Elsewhere, `Validator`, JAXB, XSLT, or security code may read the source with different buffering behaviors.
 
-### 5.2. InputStream, Reader và encoding
+### 5.2. InputStream, Reader, and Encoding
 
-| Đưa vào `StreamSource` | Ai giải quyết encoding? | Lưu ý |
+| Passed to `StreamSource` | Who Resolves Encoding? | Notes |
 | --- | --- | --- |
-| `InputStream` (byte) | XML parser đọc byte và khai báo encoding/BOM khi phù hợp | Dùng khi cần giữ byte XML gốc và để parser xác định charset |
-| `Reader` (character) | Encoding đã được giải mã ở tầng tạo Reader | Khai báo `encoding` trong XML không thể sửa charset đã decode sai |
-| `systemId` | Processor có thể mở URL/resource | Cần bảo vệ tài nguyên ngoài và xác định URI cơ sở |
+| `InputStream` (bytes) | XML parser inspects bytes and XML encoding/BOM as appropriate | Use when preserving raw XML bytes and letting the parser detect charset |
+| `Reader` (characters) | Encoding was already decoded where the Reader was created | An `encoding` attribute in XML cannot fix a charset decoded wrongly upstream |
+| `systemId` | Processor may open URL/resource | Protect external resources and define base URI carefully |
 
-Ví dụ, nếu dữ liệu gốc là UTF-8 nhưng mã Java tạo `InputStreamReader` bằng charset khác, chữ tiếng Việt có thể bị hỏng **trước khi** `StreamSource` được chuyển cho validator. Với SOAP transport, việc giải mã còn phải tuân thủ thông tin HTTP/SOAP media type và parser của stack đang dùng.
+For instance, if the raw data is UTF-8 but Java code constructs an `InputStreamReader` with another charset, Vietnamese characters may already be corrupted **before** `StreamSource` reaches the validator. Over SOAP transport, decoding must also follow HTTP/SOAP media-type headers and the stack's parser behavior.
 
-### 5.3. `systemId` không chỉ là “địa chỉ tải file”
+### 5.3. `systemId` Is Not Just a "File Download Address"
 
-`Source#setSystemId(...)` có thể cung cấp **base URI** cho việc giải quyết các đường dẫn tương đối trong một số thao tác XML/XSLT. Ví dụ tài liệu XML hoặc stylesheet tham chiếu tài nguyên tương đối, bộ xử lý có thể dùng `systemId` làm cơ sở. Vì thế:
+`Source#setSystemId(...)` can supply the **base URI** for resolving relative paths in certain XML/XSLT operations. For example, if an XML document or stylesheet references relative resources, the processor may resolve them relative to `systemId`. Therefore:
 
-- Với nguồn đáng tin cậy, có thể đặt `systemId` để hỗ trợ URI resolution phù hợp.
-- Với dữ liệu ngoài, hạn chế hoặc chặn truy cập tài nguyên ngoài bằng parser/transformer/schema factory.
-- Không đưa một `systemId` do client tùy ý quyết định vào processor có thể truy cập mạng hoặc filesystem.
+- For trusted sources, set `systemId` when relative URI resolution is needed.
+- For external data, restrict or block external resource access on parser/transformer/schema factories.
+- Never pass a client-controlled `systemId` to a processor that can access the network or filesystem.
 
-Không giả định mọi `Source` đều có `systemId` hoặc mọi consumer đều dùng nó theo cách giống nhau.
+Do not assume every `Source` has a `systemId` or that every consumer uses it identically.
 
-### 5.4. Đọc một lần và quyền sở hữu stream
+### 5.4. Single Read and Stream Ownership
 
-`StreamSource` bọc `InputStream`/`Reader` thường là **nguồn tiêu thụ tiến**. Sau khi một `Transformer` đọc đến cuối, đưa lại **cùng** `StreamSource` vào `Validator` có thể tạo lỗi hoặc chỉ còn EOF.
+A `StreamSource` wrapping an `InputStream`/`Reader` is typically a **forward-only consumable source**. Once a `Transformer` reads to the end, passing the **same** `StreamSource` to a `Validator` may fail or see EOF.
 
 ```java
-// Không nên dùng cùng reader đã tiêu thụ cho cả hai lần:
+// Avoid reusing the same consumed reader across two passes:
 StringReader reader = new StringReader(xml);
 StreamSource source = new StreamSource(reader);
 transformer.transform(source, output);
-// validator.validate(source);  // reader có thể đã hết dữ liệu!
+// validator.validate(source);  // reader may already be exhausted!
 ```
 
-Thay bằng **nguồn mới cho mỗi lượt**:
+Instead, use a **fresh source per pass**:
 
 ```java
 try (StringReader first = new StringReader(xml);
@@ -343,18 +343,18 @@ try (StringReader first = new StringReader(xml);
 }
 ```
 
-Ví dụ giả định `xml` là String đã có, `validator`, `transformer`, `output` được cấu hình phù hợp. Nếu XML rất lớn, việc giữ cả chuỗi trong bộ nhớ không phải giải pháp tối ưu; nên dùng nguồn có thể mở lại đáng tin cậy hoặc thiết kế pipeline chỉ cần parse một lần.
+The example assumes `xml` is already in memory and `validator`, `transformer`, and `output` are properly configured. If the XML is very large, keeping the entire string in memory is not optimal; reopen a trusted repeatable resource or design a single-pass pipeline.
 
-**Ai đóng stream?** Khi ứng dụng mở `InputStream`/`Reader`, ứng dụng thường phải đảm bảo đóng đúng thời điểm sau khi consumer xử lý xong, trừ khi API cụ thể đã chuyển quyền sở hữu một cách rõ ràng. Không đóng reader trước khi transformer/validator tiêu thụ; cũng đừng mặc nhiên trông chờ processor đóng một stream do mình tạo.
+**Who closes the stream?** When the application opens an `InputStream`/`Reader`, the application must generally ensure it is closed after the consumer finishes, unless a specific API explicitly transfers ownership. Never close the reader before the transformer/validator consumes it, and never assume a processor will close a stream you created.
 
-## 6. `StAXSource`: XML pull parser với con trỏ có trạng thái
+## 6. `StAXSource`: XML Pull Parser with a Stateful Cursor
 
-**StAX (Streaming API for XML)** cho phép ứng dụng **chủ động kéo sự kiện** từ XML theo thứ tự. Trong Java có hai kiểu reader chính:
+**StAX (Streaming API for XML)** lets the application **actively pull events** from XML in order. Java offers two main reader styles:
 
-- `XMLStreamReader`: API **cursor**, cung cấp sự kiện hiện tại và `next()` để chuyển tới sự kiện kế.
-- `XMLEventReader`: API **iterator**, trả đối tượng `XMLEvent`, có thể xem `peek()` mà chưa tiêu thụ.
+- `XMLStreamReader`: **cursor** API exposing the current event and `next()` to advance.
+- `XMLEventReader`: **iterator** API returning `XMLEvent` objects, supporting `peek()` without consuming.
 
-`StAXSource` bọc **một trong hai reader đó** để các thành phần chấp nhận `Source` có thể dùng. Nó không sở hữu khả năng tua ngược về đầu file.
+`StAXSource` wraps **either reader** so components accepting `Source` can consume it. It cannot rewind back to the start of a file.
 
 ```java
 import javax.xml.stream.XMLInputFactory;
@@ -364,7 +364,7 @@ import javax.xml.transform.stax.StAXSource;
 
 XMLInputFactory factory = XMLInputFactory.newFactory();
 
-// Hai cách xây StAXSource, minh họa; tạo reader từ input thực tế.
+// Two ways to build a StAXSource, illustrative; create readers from real input.
 XMLStreamReader cursor = factory.createXMLStreamReader(reader1);
 StAXSource fromCursor = new StAXSource(cursor);
 
@@ -372,11 +372,11 @@ XMLEventReader events = factory.createXMLEventReader(reader2);
 StAXSource fromEvents = new StAXSource(events);
 ```
 
-`reader1` và `reader2` là **hai nguồn độc lập**. Trong mã thật, hãy đóng cả reader StAX lẫn stream/reader nguồn theo vòng đời phù hợp. Không dùng một nguồn đã tiêu thụ để tạo hai reader rồi giả định chúng cùng đọc từ đầu.
+`reader1` and `reader2` are **two independent inputs**. In real code, close both the StAX reader and underlying stream/reader according to proper lifecycle ownership. Do not build two readers from a single consumed stream and expect both to read from the beginning.
 
-### 6.1. Cấu hình `XMLInputFactory` an toàn
+### 6.1. Hardening `XMLInputFactory`
 
-Nguồn XML ngoài phải được xử lý với DTD và external entities theo chính sách rõ ràng:
+External XML inputs must be processed with an explicit policy for DTDs and external entities:
 
 ```java
 import javax.xml.stream.XMLInputFactory;
@@ -399,11 +399,11 @@ public final class SecureStax {
 }
 ```
 
-Một provider có thể không hỗ trợ một số property hoặc áp dụng cách xử lý riêng; khi đó cần xác minh cấu hình qua **test XXE cụ thể** và từ chối cấu hình không bảo đảm yêu cầu bảo mật. Kiểm tra thêm giới hạn tài nguyên và document size, vì việc tắt DTD không tự chặn mọi kiểu payload tiêu tốn CPU/RAM.
+A provider may not support certain properties or may behave differently; verify configuration via **dedicated XXE tests** and reject configurations that fail security requirements. Also enforce resource and document size limits, since disabling DTDs alone does not stop all CPU/RAM-exhausting payloads.
 
-### 6.2. Đọc từng sự kiện bằng `XMLStreamReader`
+### 6.2. Reading Event-by-Event with `XMLStreamReader`
 
-Ví dụ đọc `orderId` mà không tự tạo DOM:
+Example extracting `orderId` without building a DOM:
 
 ```java
 import java.io.StringReader;
@@ -434,7 +434,7 @@ public final class StaxOrderReader {
                         inRequest = true;
                     } else if (inRequest && depth == 2
                             && new QName(NS, "orderId").equals(name)) {
-                        // getElementText() đọc đến END_ELEMENT của orderId.
+                        // getElementText() reads up to the END_ELEMENT of orderId.
                         return r.getElementText();
                     }
                 } else if (event == XMLStreamConstants.END_ELEMENT) {
@@ -449,18 +449,18 @@ public final class StaxOrderReader {
 }
 ```
 
-Ví dụ dùng `StringReader` và đối tượng `XMLStreamReader` được đóng khi xong; với `InputStream` hoặc reader có tài nguyên bên ngoài, đóng nguồn đó theo ownership rõ ràng. Đoạn mã trên **trích một trường rồi kết thúc**, không xác thực toàn XSD hay kiểm tra xem `orderId` có xuất hiện trùng, `includeLines` đúng thứ tự hoặc payload có phần tử thừa không. Muốn dùng kết quả cho nghiệp vụ, cần schema/business validation tương ứng.
+The example uses `StringReader` and closes the `XMLStreamReader` when done; with an `InputStream` or reader holding external resources, close that source according to clear ownership. This snippet **extracts one field and stops**—it does not validate the whole XSD or check whether `orderId` repeats, `includeLines` is properly ordered, or extra elements appear. For business use, apply appropriate schema/business validation.
 
-Đặc biệt với `XMLStreamReader`:
+Key specifics of `XMLStreamReader`:
 
-- `next()` di chuyển con trỏ; sự kiện đã đi qua **không còn khả năng truy cập lại** bằng API cursor.
-- `getElementText()` **tiêu thụ** chuỗi sự kiện cho đến kết thúc phần tử hiện tại; không gọi nó rồi trông chờ con trỏ vẫn nằm tại `START_ELEMENT`.
-- `nextTag()` bỏ qua whitespace/comment/processing instruction thích hợp nhưng có thể báo lỗi nếu gặp text không phải whitespace; không dùng khi nội dung trộn (*mixed content*) có ý nghĩa.
-- Phải kiểm tra `getEventType()` và QName đúng sự kiện; không gọi `getLocalName()` hoặc `getText()` trên một trạng thái không hỗ trợ.
+- `next()` advances the cursor; events already passed **cannot be revisited** with the cursor API.
+- `getElementText()` **consumes** the event sequence up through the end of the current element; do not call it and expect the cursor to remain on `START_ELEMENT`.
+- `nextTag()` skips whitespace/comments/processing instructions appropriately, but throws an error on non-whitespace text; do not use it where *mixed content* is significant.
+- Always check `getEventType()` and the proper event QName; never call `getLocalName()` or `getText()` in an unsupported state.
 
-### 6.3. `StAXSource` qua identity transformer
+### 6.3. `StAXSource` Through an Identity Transformer
 
-Khi API chỉ nhận `Source`, có thể bọc reader StAX:
+When an API only accepts `Source`, you can wrap a StAX reader:
 
 ```java
 import java.io.StringReader;
@@ -478,8 +478,8 @@ public final class StaxSourceExample {
             XMLStreamReader cursor =
                     SecureStax.factory().createXMLStreamReader(input);
             try {
-                // Reader mới đang ở START_DOCUMENT, vị trí cho phép
-                // để tạo StAXSource; START_ELEMENT cũng được chấp nhận.
+                // Fresh reader is at START_DOCUMENT, a valid position
+                // to construct StAXSource; START_ELEMENT is also accepted.
                 StAXSource source = new StAXSource(cursor);
                 TransformerFactory tf = TransformerFactory.newInstance();
                 tf.setFeature(
@@ -499,64 +499,64 @@ public final class StaxSourceExample {
 }
 ```
 
-`StAXSource` dùng **reader ở vị trí hiện tại**: với `XMLStreamReader`, constructor mong reader đang ở `START_DOCUMENT` hoặc `START_ELEMENT`. Khi reader đã đi qua root và đứng ở `CHARACTERS` hay `END_ELEMENT` không phù hợp, không thể kỳ vọng constructor nhận như một tài liệu đầy đủ. Cần kiểm tra điều kiện API trước khi chuyển reader cho bộ xử lý.
+`StAXSource` uses the **reader at its current position**: for `XMLStreamReader`, the constructor expects the reader to be positioned at `START_DOCUMENT` or `START_ELEMENT`. Once the reader has moved past the root into `CHARACTERS` or an unmatched `END_ELEMENT`, you cannot expect the constructor to accept it as a complete document. Verify API preconditions before handing the reader to a processor.
 
-Transformer có thể tiêu thụ reader và tạo output XML mới; nó **không tự sinh SOAP Envelope** nếu input chỉ là payload. Việc serialize lại XML có thể thay đổi prefix, XML declaration hoặc cách xuống dòng; điều này cần được cân nhắc với XML Signature và công cụ so sánh message.
+The transformer consumes the reader and produces new XML output; it **does not generate a SOAP Envelope** if the input is only a payload. Re-serializing XML can alter prefixes, the XML declaration, or line breaks, which matters for XML Signatures and message comparison tools.
 
-### 6.4. Cursor và event reader không giống nhau
+### 6.4. Cursor vs. Event Reader Differences
 
-| API StAX | Cách truy cập | Thao tác điển hình |
+| StAX API | Access Pattern | Typical Usage |
 | --- | --- | --- |
-| `XMLStreamReader` | Cursor tại một event; có methods `next`, `getName`, `getText` | Ít đối tượng sự kiện, thao tác tuyến tính |
-| `XMLEventReader` | Iterator trả các đối tượng `XMLEvent`, `peek` nhìn sự kiện sắp tới | Logic theo loại event, chuyển event cho consumer |
-| `StAXSource` | Adapter từ một trong hai reader sang `Source` | Truyền stream sự kiện vào JAXP/Spring OXM |
+| `XMLStreamReader` | Cursor at a single event; has `next`, `getName`, `getText` | Fewer event allocations, linear traversal |
+| `XMLEventReader` | Iterator returning `XMLEvent` objects; `peek` inspects upcoming event | Event-type dispatch, forwarding events to consumers |
+| `StAXSource` | Adapter wrapping either reader as a `Source` | Passing an event stream into JAXP/Spring OXM |
 
-Cả hai loại reader đều cần đóng. `StAXSource` không đồng nghĩa với việc sao chép các sự kiện vào bộ nhớ; nó tham chiếu reader đang chạy. Không chia sẻ một reader mutable cho nhiều thread hoặc nhiều consumer đồng thời.
+Both reader types must be closed. `StAXSource` does not copy events into memory; it references the live reader. Never share a mutable reader across multiple threads or concurrent consumers.
 
-## 7. Khả năng truy cập dữ liệu: xem trước, quay lại và đọc nhiều lần
+## 7. Data Access Capabilities: Peeking, Rewinding, and Multiple Reads
 
-### 7.1. Ba mô hình cần phân biệt
+### 7.1. Three Models to Distinguish
 
 ```text
 DOMSource
   root → child → sibling → parent → root → ...
-  (đã có cây; có thể duyệt lại)
+  (tree exists; can traverse repeatedly)
 
 StreamSource
-  InputStream/Reader → consumer đọc → EOF
-  (wrapper không cung cấp API nút)
+  InputStream/Reader → consumer reads → EOF
+  (wrapper provides no node API)
 
 StAXSource
   START_DOCUMENT → START_ELEMENT → CHARACTERS → END_ELEMENT → ...
-  (reader tiến tới; không tua ngược)
+  (reader advances forward; cannot rewind)
 ```
 
-Từ đây có một hệ quả kiến trúc: khi **cần đọc cùng payload hai lần**, nên thiết kế rõ có cache DOM/buffer hợp lệ hay có nguồn có thể mở lại. Đừng tiêu thụ payload trong logging interceptor rồi hy vọng endpoint hoặc JAXB unmarshal vẫn còn đủ sự kiện.
+This leads to an architectural consequence: when **the same payload must be read twice**, explicitly choose between caching a valid DOM/buffer or having a re-openable source. Do not consume the payload in a logging interceptor and expect the endpoint or JAXB unmarshalling to still find events left.
 
-### 7.2. Đọc lại `Source` sau khi xác thực
+### 7.2. Re-reading `Source` After Validation
 
-Giả sử service muốn:
+Suppose a service wants to:
 
-1. Validate XSD.
-2. Trích xuất `orderId`.
-3. Ghi lại payload đã chuẩn hóa để debug.
+1. Validate against XSD.
+2. Extract `orderId`.
+3. Log a normalized payload for debugging.
 
-Với DOM, có thể parse/validate một lần, giữ DOM trong scope request rồi duyệt nhiều lần. Với StreamSource/StAXSource, việc tiêu thụ một lượt thường khiến lượt sau không còn dữ liệu. Các lựa chọn:
+With DOM, you can parse/validate once, hold the DOM within request scope, and inspect it multiple times. With `StreamSource`/`StAXSource`, consuming in one pass usually leaves no data for the next pass. Options include:
 
-- **Parse DOM có kiểm soát** nếu tài liệu nhỏ/vừa và việc truy cập nhiều lần là chủ đích.
-- **Mở lại nguồn** nếu XML đến từ resource có thể đọc lại và được xác thực tính toàn vẹn, song việc đọc lại network resource có rủi ro thay đổi dữ liệu giữa các lượt.
-- **Chuyển qua một pipeline duy nhất**: validate và extract khi stream còn tiến, nếu thư viện/thiết kế cho phép.
-- **Buffer có giới hạn** trong bộ nhớ hoặc lưu trữ tạm an toàn nếu yêu cầu nghiệp vụ thật sự cần đọc nhiều lượt. Với SOAP message đã ký, phải bảo toàn dữ liệu được ký theo policy.
+- **Controlled DOM parsing** if documents are small/medium and multi-pass access is intentional.
+- **Reopening the source** if the XML comes from a re-readable, integrity-verified resource—though re-reading a network resource risks data changing between reads.
+- **Single-pass pipeline**: validate and extract while the stream advances, if libraries and design allow.
+- **Bounded buffering** in memory or secure temporary storage when business requirements genuinely demand multiple passes. For signed SOAP messages, preserve signed content per policy.
 
-Không mặc định một `StreamSource` có `systemId` là luôn có thể mở lại cùng nội dung: URI có thể thay đổi hoặc không còn truy cập được.
+Never assume a `StreamSource` with a `systemId` can always be reopened with identical content: the URI target may change or become unavailable.
 
-### 7.3. DOM mutability và tác động tới chữ ký XML
+### 7.3. DOM Mutability and Impact on XML Signatures
 
-DOM dễ thao tác nhưng việc thêm, bỏ hoặc đổi thứ tự nút **thay đổi tài liệu**. Nếu một XML Signature đã được xác minh trên một phạm vi dữ liệu, sửa DOM sau đó có thể khiến dữ liệu được xử lý không còn là dữ liệu đã được ký. Với hệ dùng WS-Security, nên dựa vào kết quả xác minh và policy signed parts từ thư viện chuyên trách; đừng tự parse rồi chọn một node cùng tên nhưng không nằm trong vùng đã xác thực.
+DOM is convenient to edit, yet adding, removing, or reordering nodes **changes the document**. If an XML Signature was verified over a specific region, mutating the DOM afterward can mean the processed data no longer matches the signed data. In WS-Security systems, rely on the verification result and signed-parts policy of your security library; never re-parse and pick another node with the same name outside the verified region.
 
-## 8. Tích hợp với Spring-WS: `@RequestPayload Source`
+## 8. Integrating with Spring-WS: `@RequestPayload Source`
 
-Spring-WS có thể đưa XML payload đến phương thức endpoint bằng `@RequestPayload` dưới dạng `Source`, thay vì JAXB object:
+Spring-WS can pass the XML payload to an endpoint method via `@RequestPayload` as a `Source`, instead of a JAXB object:
 
 ```java
 import javax.xml.transform.Source;
@@ -582,18 +582,18 @@ public class XmlOrdersEndpoint {
 }
 ```
 
-Ở đây `OrderXmlProcessor` là service xử lý XML phải được triển khai riêng. Cấu hình Spring-WS cần có adapter/resolver hỗ trợ `Source` cho request/response. Khi endpoint nhận `Source`, **không giả định kiểu runtime chắc chắn là `DOMSource`, `StreamSource` hay `StAXSource`**; message factory và Spring-WS adapter quyết định representation đang được cung cấp.
+Here `OrderXmlProcessor` is an XML processing service that must be implemented separately. Spring-WS configuration requires an adapter/resolver supporting `Source` for request/response. When an endpoint receives `Source`, **do not assume the runtime class is definitely `DOMSource`, `StreamSource`, or `StAXSource`**; the message factory and Spring-WS adapter determine which representation is supplied.
 
-Quan trọng:
+Important points:
 
-- `@PayloadRoot` vẫn định tuyến theo **QName của payload root**, không theo tên class Java.
-- `Source` thường đại diện **SOAP Body payload**, không tự bao gồm SOAP Header.
-- `@ResponsePayload` có thể gửi XML `Source` trả về làm payload khi adapter phù hợp.
-- Một callback hoặc interceptor đọc trước cùng payload có thể ảnh hưởng khả năng tiêu thụ tiếp tùy implementation. Cần kiểm thử bằng message factory được sử dụng thật.
+- `@PayloadRoot` still routes by the **payload root QName**, not by Java class name.
+- `Source` typically represents the **SOAP Body payload**, and does not automatically include SOAP Headers.
+- `@ResponsePayload` writes the returned XML `Source` as the payload when a matching adapter is configured.
+- An upstream callback or interceptor reading the same payload may affect subsequent consumption depending on the implementation. Test with your actual message factory.
 
-### 8.1. Tạo response XML không ghép chuỗi dữ liệu chưa tin cậy
+### 8.1. Building Response XML Without Concatenating Untrusted Strings
 
-Nếu nhận `orderId` rồi muốn trả response:
+If you receive `orderId` and want to return a response:
 
 ```xml
 <o:GetOrderResponse xmlns:o="https://example.org/orders/v1">
@@ -602,14 +602,14 @@ Nếu nhận `orderId` rồi muốn trả response:
 </o:GetOrderResponse>
 ```
 
-Tránh xây XML bằng:
+Avoid building XML like this:
 
 ```java
-// KHÔNG NÊN: orderId có thể chứa ký tự XML đặc biệt.
+// DO NOT DO THIS: orderId could contain special XML characters.
 String xml = "<o:orderId>" + orderId + "</o:orderId>";
 ```
 
-Nên tạo DOM an toàn, để serializer xử lý escaping:
+Instead, build DOM safely and let the serializer handle escaping:
 
 ```java
 import javax.xml.transform.Source;
@@ -640,11 +640,11 @@ public final class OrderResponseXml {
 }
 ```
 
-Đây là helper tạo response XML, chưa thực hiện tra cứu nghiệp vụ, xác thực quyền hoặc SOAP Fault. Với XML response đã nằm trong DOM, Spring-WS dùng adapter/serializer thích hợp để ghi vào SOAP Body. Một ứng dụng dùng JAXB hoàn toàn có thể trả đối tượng JAXB thay cho `DOMSource`; chọn trực tiếp XML khi có lý do kỹ thuật rõ.
+This is a response XML helper; it does not yet perform business lookups, authorization, or SOAP Fault handling. With response XML in a DOM, Spring-WS uses the appropriate adapter/serializer to write it into the SOAP Body. A JAXB-based application can certainly return a JAXB object instead of `DOMSource`; choose direct XML when there is a clear technical reason.
 
-### 8.2. Lấy `Source` qua `MessageContext`
+### 8.2. Obtaining `Source` via `MessageContext`
 
-Một endpoint hoặc interceptor có thể truy cập:
+An endpoint or interceptor can access:
 
 ```java
 import javax.xml.transform.Source;
@@ -655,11 +655,11 @@ public Source currentPayload(MessageContext context) {
 }
 ```
 
-Phương thức minh họa trả một `Source` gắn với request đang xử lý. **Đừng lưu Source/Reader sang một thread hoặc xử lý nền sau khi vòng đời message đã kết thúc**, bởi message, stream hay cursor có thể đã được đóng hoặc tiêu thụ. Nếu cần xử lý bất đồng bộ, phải chuyển dữ liệu sang định dạng/vùng lưu trữ do ứng dụng sở hữu với giới hạn tài nguyên và cơ chế bảo mật phù hợp.
+This helper returns a `Source` bound to the active request. **Never retain the `Source`/`Reader` for another thread or background job after the message lifecycle ends**, because the message, stream, or cursor may already be closed or consumed. If asynchronous processing is needed, copy the data into an application-owned format/storage with proper resource limits and security controls.
 
-## 9. `Source`, JAXB và Spring OXM phối hợp như thế nào?
+## 9. How `Source`, JAXB, and Spring OXM Work Together
 
-**JAXB/Jaxb2Marshaller** xử lý Java object ↔ XML. **`Source`** cung cấp cách biểu diễn XML cho quá trình unmarshal/transform:
+**JAXB/`Jaxb2Marshaller`** handles Java object ↔ XML conversion. **`Source`** supplies the XML representation for unmarshalling/transformation:
 
 ```java
 import javax.xml.transform.Source;
@@ -676,24 +676,24 @@ public GetOrderRequest unmarshal(
 }
 ```
 
-`GetOrderRequest` là lớp JAXB minh họa, phải được sinh/ánh xạ từ XSD. Với những schema mà JAXB sinh root bằng `ObjectFactory`, unmarshal có thể trả `JAXBElement<GetOrderRequest>` thay vì object trực tiếp; xử lý theo binding thực tế.
+`GetOrderRequest` is an illustrative JAXB class that must be generated/mapped from XSD. For schemas where JAXB generates roots via `ObjectFactory`, `unmarshal` may return `JAXBElement<GetOrderRequest>` instead of the object directly; handle according to the actual binding.
 
-Một `Source` được đưa vào JAXB có thể bị tiêu thụ. Không gọi `marshaller.unmarshal(payload)` rồi dùng **cùng source** lần thứ hai để chạy schema validator hoặc transform mà không biết nó có thể đọc lại hay không.
+A `Source` passed to JAXB may be consumed. Do not call `marshaller.unmarshal(payload)` and then reuse the **same source** a second time for a schema validator or transformer without knowing whether it supports re-reading.
 
-### 9.1. Khi nào bỏ qua JAXB?
+### 9.1. When to Skip JAXB?
 
-Xử lý XML trực tiếp có thể hợp lý khi:
+Direct XML processing can make sense when:
 
-- Dữ liệu có nhiều phần tử mở rộng hoặc schema thay đổi theo đối tác.
-- Cần XPath, chữ ký XML hoặc thao tác ở mức cấu trúc.
-- Cần đọc tuần tự một tài liệu lớn với StAX mà không tạo toàn bộ object graph.
-- Ứng dụng đóng vai trò chuyển đổi hoặc định tuyến giữa các hợp đồng XML.
+- Payloads contain many extension elements or schemas vary per partner.
+- XPath, XML signatures, or structural-level manipulation is required.
+- Large documents need sequential StAX reading without building a full object graph.
+- The application acts as a transformer or router between XML contracts.
 
-Ngược lại, JAXB giúp giảm việc tự viết parser ở phần nghiệp vụ cố định, mang type safety và dễ bám XSD. Cả hai hướng vẫn cần **định tuyến SOAP đúng, validation, security và contract tests**.
+Conversely, JAXB cuts down manual parsing code for stable business contracts, brings type safety, and aligns closely with XSD. Both approaches still require **proper SOAP routing, validation, security, and contract tests**.
 
-## 10. XSD validation: `Source` không tự bảo đảm hợp đồng
+## 10. XSD Validation: `Source` Does Not Guarantee Contract Compliance
 
-Ví dụ XSD ở mục 3 quy định `orderId` đứng trước `includeLines`. Một XML well-formed với thứ tự ngược lại có thể parse thành DOM hoặc phát ra các sự kiện StAX bình thường nhưng **không hợp lệ theo XSD**:
+The XSD in Section 3 specifies `orderId` before `includeLines`. Well-formed XML with the reversed order can still parse into DOM or emit normal StAX events, yet it is **invalid per the XSD**:
 
 ```xml
 <o:GetOrderRequest xmlns:o="https://example.org/orders/v1">
@@ -702,7 +702,7 @@ Ví dụ XSD ở mục 3 quy định `orderId` đứng trước `includeLines`. 
 </o:GetOrderRequest>
 ```
 
-Với Java XML Validation:
+With Java XML Validation:
 
 ```java
 import java.io.File;
@@ -732,195 +732,195 @@ public final class OrderSchemaValidator {
 }
 ```
 
-`trustedXsd` phải là schema từ nguồn được kiểm soát. Ví dụ tắt mọi schema import bên ngoài; nếu hợp đồng thật có import/include hợp lệ, cần thiết kế **resolver/allowlist offline** phù hợp, không mở mạng tự do chỉ để schema tải được. Một số parser/provider có thể có khác biệt về feature/property; fail closed khi chính sách bảo vệ không được đáp ứng.
+`trustedXsd` must come from a controlled source. The example disables all external schema imports; if a real contract uses valid imports/includes, design an **offline resolver/allowlist** instead of opening general network access just to load schemas. Some parsers/providers differ in feature/property support; fail closed if security policies cannot be enforced.
 
-`Schema` có thể được quản lý/reuse phù hợp; `Validator` thường dùng **riêng cho mỗi lần validation** nếu có trạng thái xử lý. Với `StreamSource` hoặc `StAXSource`, validator sẽ tiêu thụ source theo cách xử lý của provider; nếu còn cần đọc tiếp thì tạo nguồn riêng hoặc thiết kế pipeline phù hợp.
+`Schema` can be managed/reused appropriately; `Validator` is normally used **per validation** if it holds processing state. With `StreamSource` or `StAXSource`, the validator consumes the source according to the provider's implementation; if further reading is needed, supply a separate source or design the pipeline accordingly.
 
-Trong Spring-WS, `PayloadValidatingInterceptor` có thể xác thực payload theo XSD khi được cấu hình/đăng ký. **XSD validation không xác minh WS-Security signature hoặc business authorization**. Ngoài ra, một XML đúng schema vẫn có thể chứa `orderId` không tồn tại.
+In Spring-WS, `PayloadValidatingInterceptor` can validate payloads against an XSD when configured and registered. **XSD validation does not verify WS-Security signatures or business authorization.** Furthermore, schema-valid XML can still reference a non-existent `orderId`.
 
-## 11. Lỗi nguồn XML, SOAP Fault và bảo mật
+## 11. XML Source Errors, SOAP Faults, and Security
 
-### 11.1. Những tầng lỗi khác nhau
+### 11.1. Different Error Layers
 
-| Tình huống | Tầng phát hiện thường gặp | Cách phân loại |
+| Situation | Typical Detection Layer | Classification |
 | --- | --- | --- |
-| XML chưa well-formed | Parser, SOAP message factory hoặc transformer | Lỗi cú pháp/thông điệp |
-| SOAP 1.2 gửi tới endpoint chỉ SOAP 1.1 | SOAP parser/message factory/transport | Lỗi phiên bản giao thức |
-| `Source`/reader đã bị tiêu thụ | Transformer, JAXB, validator hoặc code xử lý XML | Lỗi vòng đời/tổ chức pipeline |
-| `StAXSource` tạo ở vị trí cursor không hợp lệ | API StAXSource / reader | Lỗi trạng thái con trỏ |
-| Namespace payload sai | Endpoint mapping hoặc XSD validation | Lỗi QName/hợp đồng |
-| Thứ tự phần tử sai XSD | Schema validator | Lỗi hợp đồng dữ liệu |
-| Không tìm thấy order | Business service | Lỗi nghiệp vụ |
-| Chữ ký WS-Security không hợp lệ | Security interceptor | Lỗi bảo mật thông điệp |
-| Certificate TLS không tin cậy | Transport/TLS | Lỗi bảo mật kết nối |
+| Malformed XML | Parser, SOAP message factory, or transformer | Syntax/message error |
+| SOAP 1.2 sent to SOAP 1.1-only endpoint | SOAP parser/message factory/transport | Protocol version error |
+| `Source`/reader already consumed | Transformer, JAXB, validator, or XML processing code | Lifecycle/pipeline design error |
+| `StAXSource` created at invalid cursor position | `StAXSource` API / reader | Cursor state error |
+| Wrong payload namespace | Endpoint mapping or XSD validation | QName/contract error |
+| Element order violates XSD | Schema validator | Data contract error |
+| Order not found | Business service | Business error |
+| Invalid WS-Security signature | Security interceptor | Message security error |
+| Untrusted TLS certificate | Transport/TLS | Connection security error |
 
-Message factory có thể từ chối SOAP Envelope trước khi method `@Endpoint` chạy. Nếu XML payload sai schema, interceptor có thể tạo SOAP Fault theo cấu hình; nếu business code ném exception, exception resolver có thể ánh xạ thành Fault nghiệp vụ.
+The message factory may reject the SOAP Envelope before the `@Endpoint` method runs. If the XML payload violates the schema, an interceptor can generate a configured SOAP Fault; if business code throws an exception, an exception resolver can map it to a business Fault.
 
-**Đừng biến mọi exception thành một SOAP Fault giống nhau.** Với SOAP 1.1 thường phân biệt `Client`/`Server`; SOAP 1.2 dùng `Sender`/`Receiver`. Chi tiết Fault code và HTTP status còn phụ thuộc stack, version và cấu hình lỗi. Không đưa raw XML chứa dữ liệu nhạy cảm hoặc stack trace nội bộ vào Fault response.
+**Do not turn every exception into the exact same SOAP Fault.** SOAP 1.1 normally distinguishes `Client`/`Server`; SOAP 1.2 uses `Sender`/`Receiver`. Exact Fault codes and HTTP statuses also depend on the stack, version, and error configuration. Never include raw XML with sensitive data or internal stack traces in Fault responses.
 
-### 11.2. XML security khi xử lý trực tiếp
+### 11.2. XML Security in Direct Processing
 
-Sử dụng XML ở dạng `Source` không làm cho dữ liệu tự an toàn. Những rủi ro cần kiểm soát:
+Using XML as a `Source` does not automatically make data safe. Risks to control:
 
-- **XXE/SSRF và đọc file:** parser, transformer, schema factory hoặc stylesheet có thể truy cập tài nguyên ngoài nếu cấu hình không giới hạn.
-- **DTD/entity expansion:** nội dung có thể kích hoạt tiêu thụ tài nguyên quá mức khi parser cho phép.
-- **Bộ nhớ:** DOM với message lớn, hoặc buffering từ transformer/WS-Security có thể gây áp lực RAM.
-- **XML Signature wrapping:** không lựa chọn một nút chỉ vì trùng QName nếu phần tử đó không phải nội dung đã được xác minh.
-- **Logging:** không dump toàn bộ SOAP Body/Header chứa dữ liệu cá nhân, token hay chữ ký.
-- **Chứng chỉ:** TLS trust/hostname verification và WS-Security trust policy là những kiểm tra khác nhau.
+- **XXE/SSRF and file reads:** parsers, transformers, schema factories, or stylesheets can access external resources unless restricted.
+- **DTD/entity expansion:** content can trigger excessive resource consumption if permitted by the parser.
+- **Memory:** DOM for large messages, or buffering inside transformers/WS-Security, can create RAM pressure.
+- **XML Signature wrapping:** never select a node solely by matching QName if that element is not the verified signed content.
+- **Logging:** never dump full SOAP Body/Headers containing personal data, tokens, or signatures.
+- **Certificates:** TLS trust/hostname verification and WS-Security trust policies are distinct checks.
 
-Các cấu hình `SecureDom`, `SecureStax` và `TransformerFactory` trong bài **chỉ là nền tảng khởi đầu**. Cần thực hiện test XML độc hại/giới hạn tài nguyên với parser provider, môi trường JVM và policy thực tế; không coi một flag là lớp phòng vệ duy nhất.
+The `SecureDom`, `SecureStax`, and `TransformerFactory` setups in this lesson **are only starting baselines**. Run malicious-XML and resource-limit tests against your actual parser provider, JVM runtime, and policy; never treat a single flag as a complete defense.
 
-### 11.3. WS-Security và chuyển đổi XML
+### 11.3. WS-Security and XML Transformations
 
-WS-Security có thể ký một phần SOAP Header, SOAP Body hoặc attachment. Nếu sau khi xác minh một chữ ký, ứng dụng marshal/transform XML thành nội dung khác rồi sử dụng bản mới cho quyết định nhạy cảm, cần chứng minh vùng dữ liệu được xử lý đúng với **vùng dữ liệu đã được ký/xác minh**. Không tự tin rằng XML semantic equivalence khi parse/serialize lại là đủ cho mọi XML Signature.
+WS-Security may sign part of the SOAP Header, SOAP Body, or attachments. If after verifying a signature the application marshals/transforms the XML into new content and makes sensitive decisions from that copy, you must prove the processed region corresponds to **the exact signed/verified region**. Do not assume semantic XML equivalence across parse/re-serialization satisfies every XML Signature check.
 
-Một `DOMSource` có thể phục vụ các thư viện thao tác chữ ký dựa trên DOM, trong khi `StAXSource` phù hợp một số luồng streaming. Nhưng quyết định bảo mật phụ thuộc **thư viện WS-Security, signed-part policy và representation mà thư viện hỗ trợ**, không chỉ phụ thuộc kiểu `Source`.
+A `DOMSource` serves DOM-based signature libraries, whereas `StAXSource` fits certain streaming flows. Ultimately, security depends on the **WS-Security library, signed-part policy, and representations supported by that library**, not just the `Source` type.
 
-## 12. Hiệu năng: phân biệt “streaming đầu vào” và “streaming toàn pipeline”
+## 12. Performance: Distinguishing "Streaming Input" from "Full-Pipeline Streaming"
 
-So sánh định tính:
+Qualitative comparison:
 
-| Đặc điểm | DOM | StreamSource + consumer | StAX cursor |
+| Aspect | DOM | StreamSource + consumer | StAX cursor |
 | --- | --- | --- | --- |
-| Tạo toàn bộ cây nút | Có | Tùy consumer | Không bắt buộc ở bước parse |
-| Truy cập bất kỳ phần tử nào nhiều lần | Dễ | Cần parse/buffer lại | Không hỗ trợ quay lại |
-| Chi phí khởi tạo | Parse toàn tài liệu | Wrapper nhẹ | Tạo parser và đọc tuần tự |
-| Chi phí trên XML lớn | Có thể lớn theo số nút | Phụ thuộc transformer/JAXB/validator | Có lợi khi logic chỉ cần duyệt một lượt |
-| Kết hợp XPath đầy đủ | Tự nhiên với DOM | Thường cần representation phù hợp | Cần thiết kế thuật toán hoặc chuyển mô hình |
-| Tác động của WS-Security | Có thể đòi hỏi DOM/canonicalization | Có thể buffer | Có thể buffer hoặc dùng security stack hỗ trợ streaming |
+| Builds full node tree | Yes | Depends on consumer | Not required at parse step |
+| Repeated random element access | Easy | Requires re-parsing/buffering | Rewinding not supported |
+| Initialization cost | Full document parse | Lightweight wrapper | Create parser and read sequentially |
+| Cost on large XML | Can grow significantly with node count | Depends on transformer/JAXB/validator | Advantageous for single-pass logic |
+| Full XPath integration | Natural with DOM | Usually needs an appropriate representation | Requires custom logic or switching models |
+| WS-Security impact | May require DOM/canonicalization | May buffer | May buffer or use a streaming-capable security stack |
 
-Không gán con số tốc độ cố định kiểu “StAX nhanh gấp N lần DOM” nếu chưa đo trên workload thật. Xác định kích thước payload, cấu trúc lồng nhau, số field cần truy cập, thao tác validation, việc ký/kiểm tra chữ ký và hành vi transport/message factory trước khi chọn.
+Do not cite fixed speedups like "StAX is N times faster than DOM" without measuring on your real workload. Assess payload size, nesting depth, number of fields accessed, validation, signing/verification, and transport/message factory behavior before choosing.
 
-Một chiến lược hợp lý:
+A sound strategy:
 
-1. Payload nhỏ/vừa, truy cập nhiều lần, XPath phức tạp → cân nhắc DOM có giới hạn kích thước.
-2. Chỉ chuyển tiếp/đưa XML đến JAXP processor khác → `StreamSource` là adapter đơn giản nếu ownership và security được kiểm soát.
-3. Tài liệu lớn, đọc các trường theo thứ tự, ít cần quay lại → cân nhắc `XMLStreamReader` và `StAXSource`.
-4. Hợp đồng dữ liệu ổn định, nghiệp vụ Java chủ đạo → cân nhắc JAXB/Spring OXM, không bắt buộc xử lý XML thủ công.
+1. Small/medium payloads, repeated access, complex XPath → consider DOM with size limits.
+2. Simply forwarding/passing XML to another JAXP processor → `StreamSource` is a simple adapter when ownership and security are controlled.
+3. Large documents, reading fields in sequence, minimal backtracking → consider `XMLStreamReader` and `StAXSource`.
+4. Stable data contracts, Java-centric business logic → consider JAXB/Spring OXM rather than forcing manual XML processing.
 
-## 13. Kiểm thử lựa chọn `Source` trong Spring-WS
+## 13. Testing `Source` Choices in Spring-WS
 
-### 13.1. Ma trận kiểm thử cần có
+### 13.1. Essential Test Matrix
 
-| Ca thử | Mục tiêu |
+| Test Case | Goal |
 | --- | --- |
-| DOMSource từ Document có namespace | Đọc đúng QName và phần tử con |
-| DOMSource từ Element | Xử lý đúng phạm vi root element, không phụ thuộc XML declaration |
-| StreamSource từ InputStream UTF-8 | Giữ đúng ký tự tiếng Việt và namespace |
-| StreamSource từ Reader | Kiểm tra charset được decode đúng trước khi parse |
-| StreamSource không có dữ liệu | Phát hiện EOF / dữ liệu thiếu rõ ràng |
-| Dùng lại StreamSource đã đọc | Không âm thầm dựa vào source có thể đọc lại |
-| StAXSource từ START_DOCUMENT | Processor nhận và tiêu thụ reader đúng |
-| StAXSource từ START_ELEMENT | Xác định rõ chỉ xử lý subtree nếu API/provider hỗ trợ |
-| StAXSource từ vị trí sai | Phát hiện lỗi trạng thái cursor |
-| Reader bị đóng trước khi tiêu thụ | Test làm rõ ownership và lỗi vòng đời |
-| XML sai namespace payload | Endpoint mapping/schema chặn đúng |
-| XML sai `xs:sequence` | XSD validation phát hiện |
-| XML có DTD/external entity | Parser từ chối theo chính sách |
-| Payload cực lớn hoặc quá sâu | Có resource limits, không gây tràn bộ nhớ không kiểm soát |
-| SOAP Header chứa WS-Security | Được xử lý bằng security interceptor, không coi là payload thường |
-| SOAP Fault từ XML không hợp lệ | Client nhận kết quả lỗi theo SOAP version và cấu hình |
-| Nhiều request song song | Không chia sẻ DOM mutable hay StAX reader giữa request |
-| Interceptor đọc payload trước endpoint | Không làm endpoint nhận dữ liệu đã bị tiêu thụ |
+| `DOMSource` from namespaced `Document` | Read QName and child elements accurately |
+| `DOMSource` from `Element` | Handle root element scope properly without relying on XML declaration |
+| `StreamSource` from UTF-8 `InputStream` | Preserve Vietnamese characters and namespaces |
+| `StreamSource` from `Reader` | Verify charset was decoded accurately before parsing |
+| Empty `StreamSource` | Detect EOF / missing data cleanly |
+| Reusing an exhausted `StreamSource` | Avoid silently relying on a re-readable source |
+| `StAXSource` at `START_DOCUMENT` | Processor accepts and consumes reader cleanly |
+| `StAXSource` at `START_ELEMENT` | Clarify subtree-only handling if supported by API/provider |
+| `StAXSource` at invalid position | Catch cursor state errors |
+| Reader closed before consumption | Test clearly exposes ownership and lifecycle bugs |
+| Wrong payload namespace | Endpoint mapping/schema rejects properly |
+| Element order violates `xs:sequence` | XSD validation catches it |
+| XML with DTD/external entity | Parser rejects per policy |
+| Extremely large or deeply nested payload | Resource limits prevent uncontrolled memory exhaustion |
+| SOAP Header containing WS-Security | Handled by security interceptor, not treated as ordinary payload |
+| SOAP Fault from invalid XML | Client receives error matching SOAP version and configuration |
+| Concurrent requests | Mutable DOM or StAX readers are never shared across requests |
+| Interceptor reads payload before endpoint | Endpoint does not receive an already-consumed payload |
 
-### 13.2. So sánh ba nguồn bằng cùng một transformation
+### 13.2. Comparing Three Sources via the Same Transformation
 
-Một cách kiểm chứng đơn giản là tạo **ba nguồn mới độc lập**, cho mỗi nguồn đi qua identity transformer rồi kiểm tra **XML cấu trúc tương đương** (không so sánh prefix/string byte-for-byte):
+A simple verification builds **three independent fresh sources**, passes each through an identity transformer, and checks **structural XML equivalence** (without byte-for-byte prefix/string comparison):
 
 ```java
-// Giả định document, xml và secure StAX factory đã được chuẩn bị.
+// Assumes document, xml, and secure StAX factory are already prepared.
 Source dom = new DOMSource(document);
 Source stream = new StreamSource(new StringReader(xml));
 XMLStreamReader cursor = SecureStax.factory()
         .createXMLStreamReader(new StringReader(xml));
 Source stax = new StAXSource(cursor);
 
-// Dùng một Transformer mới hoặc một cơ chế đã quản lý lifecycle
-// phù hợp cho từng lượt transform.
-// Đóng cursor và các Reader sau khi các lượt xử lý hoàn tất.
+// Use a fresh Transformer or lifecycle-managed mechanism
+// for each transformation pass.
+// Close cursor and Readers after all processing finishes.
 ```
 
-Không dùng đoạn này như chương trình độc lập: nó nêu **cách chuẩn bị ba loại `Source`**. Muốn so sánh chính xác, test phải có import, variable, transformer, output, parser security và cleanup thích hợp; với XML đầu vào là SOAP payload, so sánh theo QName/cấu trúc, không giả định prefix được giữ nguyên.
+Do not treat this snippet as a standalone program: it outlines **how to prepare the three `Source` types**. For an exact comparison, tests need proper imports, variables, transformers, outputs, parser security, and cleanup; when comparing SOAP payload XML, compare by QName/structure rather than assuming prefixes remain unchanged.
 
-### 13.3. Kiểm thử Spring-WS thực sự
+### 13.3. Testing Spring-WS End-to-End
 
-Với Spring-WS, `MockWebServiceClient` có thể kiểm tra endpoint khi gửi XML payload, `MockWebServiceServer` kiểm tra client `WebServiceTemplate` tạo/gửi thông điệp như thế nào. Tuy nhiên, mock test không thay thế end-to-end test cho HTTP, SOAP version, message factory, TLS, proxy hay WS-Security.
+With Spring-WS, `MockWebServiceClient` tests how endpoints handle incoming XML payloads, while `MockWebServiceServer` tests how a `WebServiceTemplate` client creates/sends messages. However, mock tests do not replace end-to-end tests covering HTTP, SOAP version, message factory, TLS, proxies, and WS-Security.
 
-Đặc biệt kiểm thử:
+Specifically test:
 
-- `@RequestPayload Source` nhận loại representation nào trong cấu hình message factory đang dùng.
-- Endpoint có thể đọc payload sau khi `EndpointInterceptor` hoặc validator đã chạy không.
-- Response `@ResponsePayload Source` được serialize thành SOAP Body đúng XSD hay không.
-- SOAP Fault khi reader/transformer gặp lỗi và cơ chế exception resolver phản hồi có đúng policy không.
+- Which runtime representation `@RequestPayload Source` receives under your active message factory configuration.
+- Whether the endpoint can still read the payload after `EndpointInterceptor` or validators run.
+- Whether the returned `@ResponsePayload Source` serializes into a schema-valid SOAP Body.
+- Whether SOAP Faults generated when a reader/transformer fails match your exception resolver policy.
 
-## 14. Lỗi thường gặp và cách chẩn đoán
+## 14. Common Errors and Diagnostics
 
-| Triệu chứng | Nguyên nhân thường gặp | Kiểm tra đầu tiên |
+| Symptom | Common Cause | First Check |
 | --- | --- | --- |
-| `ClassCastException: StreamSource cannot be cast to DOMSource` | Tự giả định runtime Source luôn là DOM | Dùng API `Source` tổng quát hoặc chuyển đổi có kiểm soát |
-| Lần đọc XML thứ hai rỗng | Reader/stream đã đến EOF | Tạo source mới, hoặc dùng DOM/buffer theo thiết kế |
-| `StAXSource` không tạo được | Reader đang ở event không được phép | Kiểm tra cursor ở START_DOCUMENT/START_ELEMENT |
-| `getElementText()` khiến parser bỏ qua phần tử tiếp | API đã tiêu thụ đến END_ELEMENT | Thiết kế lại vòng lặp theo trạng thái reader |
-| Parser tìm root nhưng namespace là null | Quên namespace-aware ở DOM parser | Bật `setNamespaceAware(true)` |
-| XML đúng tên trường nhưng sai namespace | Chỉ so local name/prefix | Đối chiếu QName gồm URI và local name |
-| SAX/DOM báo lỗi entity bên ngoài | Parser security cấu hình đúng đang từ chối DTD | Xác minh hợp đồng có cần DTD; không mở rộng quyền tùy tiện |
-| `TransformerException` khi chuyển XML | Source đã tiêu thụ, XML sai cú pháp hoặc provider không hỗ trợ | Kiểm tra exception cause và lifecycle |
-| JAXB unmarshal lỗi với StAXSource | XML root khác schema, reader sai vị trí hoặc hỗ trợ provider | Xem QName, JAXB classes và cursor state |
-| Soap Fault trước khi endpoint chạy | SOAP Envelope/version sai, transport/parser lỗi | Kiểm tra wire format và message factory |
-| Validation trượt dù direct XML parse được | Payload không đúng XSD hoặc schema khác version | Kiểm tra schema và namespace thực |
-| Memory tăng với StreamSource | Consumer materialize DOM/object graph | Profiling toàn pipeline, không chỉ wrapper |
-| Chữ ký WS-Security sai sau transform | Nội dung/khu vực đã ký thay đổi | Kiểm tra signed parts và bước verify trước/sau |
+| `ClassCastException: StreamSource cannot be cast to DOMSource` | Assuming runtime `Source` is always DOM | Use the general `Source` API or convert explicitly |
+| Second XML read comes back empty | Reader/stream already reached EOF | Create a fresh source, or intentionally use DOM/buffering |
+| `StAXSource` construction fails | Reader is at an unsupported event | Verify cursor is at `START_DOCUMENT`/`START_ELEMENT` |
+| `getElementText()` makes parser skip next element | API already consumed through `END_ELEMENT` | Redesign loop around the updated reader state |
+| Parser finds root but namespace is null | Forgot namespace-aware on DOM parser | Enable `setNamespaceAware(true)` |
+| Matching field name but wrong namespace | Comparing only local name/prefix | Match full QName (URI + local name) |
+| SAX/DOM errors on external entities | Properly hardened parser rejecting DTD | Check if contract needs DTD; never relax protections casually |
+| `TransformerException` converting XML | Source exhausted, malformed XML, or unsupported provider feature | Check root cause and lifecycle |
+| JAXB unmarshal fails with `StAXSource` | Root mismatches schema, wrong reader position, or provider quirk | Inspect QName, JAXB classes, and cursor state |
+| SOAP Fault before endpoint runs | Wrong SOAP Envelope/version or transport/parser error | Inspect wire format and message factory |
+| Validation fails even though direct XML parses | Payload violates XSD or wrong schema version | Check actual schema and namespace |
+| Memory spikes with `StreamSource` | Consumer materializes DOM/object graph | Profile the whole pipeline, not just the wrapper |
+| WS-Security signature fails after transform | Signed content/region altered | Check signed parts and verify order of steps |
 
-**Quy trình khoanh vùng:** trước tiên xác định lỗi là đọc SOAP Envelope, parse XML, chuyển `Source`, validation XSD hay xử lý nghiệp vụ. Đừng sửa XSD chỉ vì `StAXSource` đã bị đọc quá vị trí, và đừng đổ lỗi message factory khi một transformer bị cấu hình cho phép truy cập external entity.
+**Isolation workflow:** first determine whether the failure occurs while reading the SOAP Envelope, parsing XML, converting `Source`, running XSD validation, or executing business logic. Do not edit an XSD just because `StAXSource` was read past its position, and do not blame the message factory when a transformer was configured to allow external entities.
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-Check Exercises
 
-**Câu 1.** Một method nhận `StreamSource` từ Spring-WS, gọi `validator.validate(source)` rồi `jaxb.unmarshal(source)`. Vì sao có thể lỗi?
+**Q1.** A method receives a `StreamSource` from Spring-WS, calls `validator.validate(source)`, and then `jaxb.unmarshal(source)`. Why can this fail?
 
-**Đáp án:** `StreamSource` có thể chứa stream/reader đã bị validator tiêu thụ. Lượt unmarshal không còn dữ liệu. Cần dùng nguồn mới hoặc thiết kế pipeline/DOM có chủ đích.
+**Answer:** `StreamSource` may wrap a stream/reader already consumed by the validator, leaving no data for unmarshalling. Supply a fresh source or intentionally design a pipeline/DOM strategy.
 
-**Câu 2.** Có thể dùng `DOMSource` để đọc ngược từ node con về node cha không?
+**Q2.** Can `DOMSource` be used to navigate backward from a child node to its parent?
 
-**Đáp án:** `DOMSource` bọc DOM node; chính API DOM như `Node#getParentNode()` cho phép duyệt lên cây khi node có parent. Nó không tự triển khai phương thức navigation, nhưng cung cấp representation có khả năng truy cập ngẫu nhiên.
+**Answer:** `DOMSource` wraps a DOM node; DOM APIs like `Node#getParentNode()` allow upward traversal when the node has a parent. `DOMSource` itself adds no navigation methods, but provides a random-access representation.
 
-**Câu 3.** Tại sao dùng `StreamSource` chưa chắc tiết kiệm RAM?
+**Q3.** Why isn't `StreamSource` guaranteed to save RAM?
 
-**Đáp án:** Vì transformer, JAXB, XSD validator hoặc security stack tiêu thụ nó có thể tạo DOM/buffer hoặc object graph lớn. `StreamSource` chỉ biểu diễn nguồn đầu vào.
+**Answer:** Because the consuming transformer, JAXB unmarshaller, XSD validator, or security stack may build a DOM, buffer, or large object graph. `StreamSource` only represents the input source.
 
-**Câu 4.** Vì sao `StAXSource` không phù hợp khi nhiều component cần duyệt cùng tài liệu ở các vị trí tùy ý?
+**Q4.** Why is `StAXSource` unsuitable when multiple components must traverse arbitrary positions of the same document?
 
-**Đáp án:** StAX reader là cursor/iterator tiến tới; các sự kiện đã tiêu thụ không thể đọc lại trực tiếp. Cần mở lại reader hoặc chọn một representation khác.
+**Answer:** A StAX reader is a forward-only cursor/iterator; consumed events cannot be re-read directly. You would need to reopen the reader or choose another representation.
 
-**Câu 5.** `XMLStreamReader#getElementText()` có giữ con trỏ ở đầu phần tử không?
+**Q5.** Does `XMLStreamReader#getElementText()` keep the cursor at the start of the element?
 
-**Đáp án:** Không. Nó tiêu thụ nội dung phần tử cho tới sự kiện kết thúc tương ứng; thuật toán duyệt tiếp phải tính đến vị trí mới của cursor.
+**Answer:** No. It consumes the element's content up to its matching end event; subsequent traversal logic must account for the new cursor position.
 
-**Câu 6.** XML chứa `<a:orderId>` và `<b:orderId>` với cùng URI namespace nhưng prefix khác nhau. Có cùng QName không?
+**Q6.** XML contains `<a:orderId>` and `<b:orderId>` with the same namespace URI but different prefixes. Do they have the same QName?
 
-**Đáp án:** Có, nếu local name và URI namespace giống nhau. Prefix không phải thành phần quyết định tên mở rộng.
+**Answer:** Yes, if the local name and namespace URI match. Prefixes do not define the expanded name.
 
-**Câu 7.** Một endpoint có `@RequestPayload Source` có tự nhận SOAP Header WS-Security dưới cùng `Source` không?
+**Q7.** Does an endpoint with `@RequestPayload Source` automatically receive the WS-Security SOAP Header inside that same `Source`?
 
-**Đáp án:** Không mặc nhiên. Payload Source đại diện dữ liệu Body, còn SOAP Header cần truy cập qua `SoapMessage`/interceptor bảo mật đúng mức.
+**Answer:** Not by default. The payload `Source` represents Body data, whereas SOAP Headers must be accessed via `SoapMessage` or security interceptors at the appropriate layer.
 
-**Câu 8.** Vì sao không nên tự tạo XML bằng nối chuỗi `"<orderId>" + userInput + "</orderId>"`?
+**Q8.** Why shouldn't you build XML by concatenating `"<orderId>" + userInput + "</orderId>"`?
 
-**Đáp án:** Dữ liệu có ký tự `&` hoặc `<` khiến XML sai hoặc thay đổi cấu trúc không mong muốn. Dùng DOM `setTextContent`, JAXB hoặc serializer XML để escaping đúng.
+**Answer:** Input containing `&` or `<` can break XML well-formedness or alter structure unexpectedly. Use DOM `setTextContent`, JAXB, or an XML serializer for proper escaping.
 
-**Câu 9.** `DOMSource` có đảm bảo tài liệu an toàn trước XXE không?
+**Q9.** Does `DOMSource` guarantee that a document is safe from XXE?
 
-**Đáp án:** Không. XXE xảy ra khi DOM được parse hoặc khi component khác xử lý tài nguyên. Phải cấu hình parser và giới hạn external resources trước khi tạo DOM.
+**Answer:** No. XXE occurs when the DOM is parsed or when another component resolves external resources. Harden the parser and restrict external resources before creating the DOM.
 
-**Câu 10.** Có nên sửa DOM đã xác minh chữ ký WS-Security rồi coi dữ liệu mới cũng được ký không?
+**Q10.** Should you modify a DOM whose WS-Security signature has been verified and treat the modified data as still signed?
 
-**Đáp án:** Không. Phải bảo đảm nội dung thực sự được dùng cho quyết định nghiệp vụ trùng với nội dung đã được xác minh theo signed-part policy. Mọi biến đổi cần được thiết kế và đánh giá bảo mật.
+**Answer:** No. Ensure the content actually used for business decisions matches what was verified under the signed-part policy. Any transformation must undergo explicit security design and review.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **`DOMSource`** bọc một cây DOM đã có: dễ truy cập nhiều lần, XPath và chỉnh sửa nút nhưng có chi phí RAM, mutability và rủi ro khi dùng với XML đã ký.
-- **`StreamSource`** đưa byte/character stream hoặc systemId cho processor: wrapper đơn giản, nhưng thường có vòng đời tiêu thụ một lượt và **không bảo đảm streaming end-to-end**.
-- **`StAXSource`** bọc `XMLStreamReader`/`XMLEventReader`: phù hợp duyệt tuần tự theo sự kiện, không hỗ trợ tua ngược và phụ thuộc vị trí/lifecycle của reader.
-- **`Source` không phải `Result`, cũng không phải SOAP Envelope**. Trong Spring-WS, payload Source thường chỉ biểu diễn nội dung Body; message factory và transport xử lý SOAP message.
-- **Parse được XML chưa chắc đúng XSD hoặc an toàn**: kiểm tra QName, schema, XXE/resource limits, SOAP Fault, WS-Security và certificate trust theo tầng riêng.
-- **Chọn mô hình truy cập theo nhu cầu thực tế và kiểm thử cả pipeline**: DOM cho nhiều lượt đọc, stream cho giao tiếp processor, StAX cho xử lý tiến; không chọn chỉ dựa vào tên class.
+- **`DOMSource`** wraps an existing DOM tree: convenient for repeated access, XPath, and node edits, at the cost of RAM, mutability, and risks with signed XML.
+- **`StreamSource`** passes a byte/character stream or `systemId` to a processor: a simple wrapper, yet typically single-use and **not a guarantee of end-to-end streaming**.
+- **`StAXSource`** wraps an `XMLStreamReader`/`XMLEventReader`: suited for forward event-by-event processing, does not support rewinding, and depends on reader position/lifecycle.
+- **`Source` is neither `Result` nor a SOAP Envelope**. In Spring-WS, payload `Source` usually represents Body content only; message factories and transport handle SOAP messages.
+- **Parseable XML is not automatically XSD-valid or secure**: verify QNames, schemas, XXE/resource limits, SOAP Faults, WS-Security, and certificate trust at their proper layers.
+- **Pick the access model based on real needs and test the entire pipeline**: DOM for multi-pass access, stream for processor handoff, StAX for forward processing—never choose based on class name alone.

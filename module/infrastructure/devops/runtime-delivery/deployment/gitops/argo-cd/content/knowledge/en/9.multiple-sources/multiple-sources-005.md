@@ -1,20 +1,20 @@
-# Xử lý tài nguyên trùng định danh và RepeatedResourceWarning
+# Handling Duplicate Resource Identities and RepeatedResourceWarning
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể xác định tài nguyên bị nhiều nguồn khai báo trùng, giải thích quy tắc ưu tiên và phân biệt override có chủ đích với xung đột vô tình. Bạn cũng sẽ biết cách điều tra warning, chọn một nơi khai báo có thẩm quyền và kiểm tra tác động trước khi sửa nguồn.
+After this lesson, you will be able to identify resources declared in duplicate across multiple sources, explain the precedence rule, and distinguish intentional overrides from accidental conflicts. You will also know how to investigate warnings, designate a single authoritative declaration, and evaluate impacts before editing sources.
 
-Bài thuộc chương **Nhiều nguồn** của module `DEVOPS_ARGO_CD`. Trọng tâm là trùng tài nguyên trong đầu ra của một Application; vấn đề hai Application tranh cùng một resource được phân biệt riêng để tránh dùng nhầm tùy chọn xử lý.
+This lesson belongs to the **Multiple Sources** chapter of the `DEVOPS_ARGO_CD` module. The focus is duplicate resources within the output of one Application; contention between two Applications over the same resource is separated so that the wrong remediation option is not chosen.
 
-## 1. Trùng định danh là trùng tài nguyên nào?
+## 1. Which resources count as duplicate identities?
 
-Trong một Application nhiều nguồn, Argo CD xem tài nguyên trùng theo các thành phần:
+In a multi-source Application, Argo CD considers resources duplicates based on these components:
 
 ```text
 group + kind + namespace + name
 ```
 
-Ví dụ hai nguồn đều sinh:
+For example, both sources generate:
 
 ```yaml
 apiVersion: v1
@@ -24,32 +24,32 @@ metadata:
   namespace: catalog-lab
 ```
 
-Chúng nhắm tới cùng ConfigMap ở đích của Application, dù nằm trong hai file hoặc hai repository khác nhau. Đổi tên file không đổi định danh Kubernetes.
+They target the same ConfigMap at the Application's destination, even though they reside in two different files or two different repositories. Renaming a file does not change the Kubernetes resource identity.
 
-Namespace chỉ phân biệt tài nguyên có phạm vi namespace. Hai ClusterRole cùng tên trong cùng cluster không được cô lập bằng cách đặt các Application ở hai namespace đích khác nhau. Kubernetes cũng dùng UID để phân biệt các lần tạo đối tượng, không coi tên file nguồn là danh tính resource. [Object Names and IDs](https://kubernetes.io/docs/concepts/overview/working-with-objects/names/).
+Namespace only distinguishes namespaced resources. Two ClusterRoles with the same name in the same cluster are not isolated by placing the Applications in two different destination namespaces. Kubernetes also uses UIDs to distinguish object creations and does not treat source filenames as resource identities. [Object Names and IDs](https://kubernetes.io/docs/concepts/overview/working-with-objects/names/).
 
-Khi kiểm tra, dùng định danh **sau render** và namespace thực tế được xác định, không chỉ tên gốc trước các phép biến đổi Helm/Kustomize.
+When checking, use the **post-render** identity and resolved actual namespace, not only raw names prior to Helm/Kustomize transformations.
 
-## 2. Nguồn sau được ưu tiên và Argo CD phát warning
+## 2. Later source takes precedence and Argo CD emits a warning
 
-Tài liệu multiple sources quy định: nếu các nguồn sinh cùng group, kind, name và namespace, nguồn xuất hiện sau được ưu tiên; Application có RepeatedResourceWarning nhưng vẫn có thể sync. [Multiple Sources](https://argo-cd.readthedocs.io/en/stable/user-guide/multiple_sources/).
+The multiple sources documentation specifies: if sources emit the same group, kind, name, and namespace, the later source takes precedence; the Application gets a `RepeatedResourceWarning` but can still sync. [Multiple Sources](https://argo-cd.readthedocs.io/en/stable/user-guide/multiple_sources/).
 
 ```mermaid
 flowchart TD
-    A[Nguồn 1 sinh catalog-settings] --> C[Phát hiện cùng định danh]
-    B[Nguồn 2 sinh catalog-settings] --> C
+    A[Source 1 generates catalog-settings] --> C[Duplicate identity detected]
+    B[Source 2 generates catalog-settings] --> C
     C --> W[RepeatedResourceWarning]
-    C --> D[Dùng khai báo của nguồn sau theo quy tắc ưu tiên]
-    D --> S[So sánh và sync theo policy]
+    C --> D[Use later source declaration per precedence rule]
+    D --> S[Compare and sync per policy]
 ```
 
-Warning không tự đồng nghĩa sync chắc chắn bị chặn. Ngược lại, một operation thành công không chứng minh cấu hình trùng là vô hại.
+The warning does not automatically mean sync is blocked. Conversely, a successful operation does not prove the duplicate configuration is harmless.
 
-Nếu nguồn đứng sau không phải nguồn đội định chọn, desired có thể khác ý định dù trạng thái sync nhìn bình thường. Vì vậy, xem warning như dữ kiện về quyền quyết định cấu hình, không chỉ một dòng trang trí trên UI.
+If the later source is not the one the team intended to choose, the desired state can diverge from intent even though sync status looks normal. Therefore, treat the warning as a fact about configuration authority, not mere UI decoration.
 
-## 3. Quy tắc ưu tiên không phải merge từng field
+## 3. The precedence rule is not a field-by-field merge
 
-Giả sử nguồn 1 sinh:
+Suppose source 1 generates:
 
 ```yaml
 apiVersion: v1
@@ -62,7 +62,7 @@ data:
   endpoint: https://catalog.example.com
 ```
 
-Nguồn 2 sinh:
+Source 2 generates:
 
 ```yaml
 apiVersion: v1
@@ -74,15 +74,15 @@ data:
   mode: active
 ```
 
-Không hiểu kết quả ưu tiên là lấy mode từ nguồn 2 rồi tự giữ endpoint của nguồn 1. Đây không phải Kustomize patch, Helm values merge hoặc một phép cộng data của hai ConfigMap.
+Do not interpret the precedence result as taking `mode` from source 2 while automatically preserving `endpoint` from source 1. This is not a Kustomize patch, Helm values merge, or an additive merge of two ConfigMaps' data.
 
-Ở lớp lựa chọn target, đối tượng từ nguồn sau được ưu tiên. Hãy đọc đầy đủ resource đó và xác định mọi field cần có. Với đối tượng phức tạp như Deployment, một bản khai báo “chỉ vài field” dùng như override có thể thiếu cấu hình cần thiết hoặc có ý nghĩa khác mong đợi.
+At the target selection layer, the object from the later source takes precedence. Read that full resource and make sure every required field is present. For complex objects like a Deployment, a declaration with "just a few fields" used as an override can omit required configuration or behave differently than expected.
 
-Tác động cuối lên live còn phụ thuộc cơ chế apply, field management và trạng thái hiện có. Không dùng một field vẫn còn live làm bằng chứng hai nguồn đã được merge. Kubernetes có cơ chế quản lý field riêng, chẳng hạn Server-Side Apply. [Server-Side Apply](https://kubernetes.io/docs/reference/using-api/server-side-apply/).
+The final effect on live state also depends on the apply mechanism, field management, and existing state. Do not cite a field still present on live as proof that the two sources were merged. Kubernetes has its own field management mechanisms, such as Server-Side Apply. [Server-Side Apply](https://kubernetes.io/docs/reference/using-api/server-side-apply/).
 
-## 4. Đổi thứ tự sources có thể đổi desired mà không sửa resource
+## 4. Reordering sources can change desired state without editing resources
 
-Ví dụ:
+Example:
 
 ```yaml
 sources:
@@ -96,29 +96,29 @@ sources:
     path: environments/lab
 ```
 
-Nếu hai nguồn sinh cùng ConfigMap, customization đứng sau. Chỉ đảo hai phần tử có thể đổi bản khai báo được ưu tiên.
+If both sources emit the same ConfigMap, `customization` comes later. Simply swapping the two elements can change which declaration takes precedence.
 
-Vì vậy, một PR sắp xếp lại sources không mặc định là thay đổi định dạng. Review nó như thay đổi có thể ảnh hưởng desired, nhất là khi đã có warning trùng.
+Accordingly, a PR reordering `sources` is not by default a formatting change. Review it as a change capable of altering desired state, especially when a duplicate warning already exists.
 
-Thứ tự nguồn cũng không có nghĩa triển khai xong nguồn 1 rồi mới áp dụng nguồn 2 như hai lượt patch. Sau giai đoạn tổng hợp/lựa chọn, Argo CD làm việc với tập tài nguyên của Application theo cơ chế sync.
+Source order also does not mean deploying all of source 1 first and then applying source 2 like two patch passes. After combination/selection, Argo CD operates on the Application's resource set according to sync rules.
 
-## 5. Những nguyên nhân trùng thường gặp
+## 5. Common causes of duplication
 
-| Nguyên nhân | Ví dụ cần kiểm tra |
+| Cause | Example to check |
 | --- | --- |
-| Hai thư mục đều chứa bản sao cùng resource | ConfigMap chung được copy vào cả app và settings repo |
-| Chart sinh resource đã được khai báo riêng | ServiceAccount hoặc ConfigMap tên cố định |
-| Source bị thêm hai lần | Cùng URL/revision/path xuất hiện lặp trong sources |
-| Chọn sai path | Chọn cả thư mục tổng hợp lẫn một phần đã nằm trong đó |
-| Transform tạo tên trùng | Hai đầu vào khác tên nhưng override/name helper làm chúng hội tụ |
-| Dùng values repo với path ngoài ý định | Nguồn đáng lẽ chỉ cấp values lại sinh thêm resources |
-| Cấu hình chung bị nhiều đơn vị sở hữu | Namespace hoặc tài nguyên cấp cluster xuất hiện ở nhiều nguồn |
+| Both directories contain a copy of the same resource | Shared ConfigMap copied into both app and settings repos |
+| Chart emits a resource also declared separately | ServiceAccount or ConfigMap with a fixed name |
+| Source added twice | Same URL/revision/path appears repeatedly in `sources` |
+| Wrong `path` selected | Selecting both a parent aggregate directory and a subset already inside it |
+| Transform produces colliding names | Two differently named inputs converge via override/name helper |
+| Using values repo with an unintended `path` | Source meant only for values also generates resources |
+| Shared configuration owned by multiple units | Namespace or cluster-scoped resource appears in multiple sources |
 
-Không đoán nguyên nhân chỉ từ tên warning. Cần truy ngược từ định danh được cảnh báo tới từng nguồn thực sự sinh nó tại các revision đang dùng.
+Do not guess the cause from the warning name alone. Trace back from the warned identity to each source actually generating it at the active revisions.
 
-Tài nguyên trong một file được sinh từ template có thể không xuất hiện nguyên tên trong source thô. Tìm kiếm file hỗ trợ điều tra, nhưng manifest sau render mới cho thấy định danh cuối.
+A resource generated by a template may not appear with its literal name in raw source files. Searching raw files assists investigation, but post-render manifests reveal the final identity.
 
-## 6. Thu thập Application, warning và revision trước khi sửa
+## 6. Gather Application, warnings, and revisions before editing
 
 ```bash
 argocd app get catalog-duplicate-lab --refresh
@@ -128,43 +128,43 @@ argocd app manifests catalog-duplicate-lab
 argocd app diff catalog-duplicate-lab
 ```
 
-Ghi nhận:
+Record:
 
-- Định danh resource được warning nêu.
-- Thứ tự sources và vai trò từng nguồn.
-- Revision/version thực tế được resolve.
-- Công cụ và override của từng source.
-- Operation gần nhất và live resource hiện tại.
+- The resource identity named in the warning.
+- The order of `sources` and each source's role.
+- Actual resolved revisions/versions.
+- Tools and overrides for each source.
+- Most recent operation and current live resource.
 
-Các thao tác get/refresh giúp đọc Application và trạng thái; chúng không tự sửa nguồn trùng. [app get](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_get/).
+The `get`/`refresh` commands inspect the Application and its state; they do not fix duplicate sources on their own. [app get](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_get/).
 
-Đừng bắt đầu bằng xóa resource live hoặc chỉnh tracking metadata. Nếu source vẫn sinh hai khai báo, vòng đối soát tiếp theo vẫn gặp cùng vấn đề cấu hình.
+Do not start by deleting the live resource or editing tracking metadata. As long as the sources still emit two declarations, the next reconciliation loop will hit the same configuration issue.
 
-## 7. Đầu ra manifest có thể còn nhiều document cùng định danh
+## 7. Manifest output may still contain multiple documents with the same identity
 
-Khi đọc đầu ra manifests, không mặc định document đầu tiên có tên khớp chính là target được ưu tiên. Ở những bước/API tổng hợp manifest, bạn có thể vẫn thấy các document từ nhiều nguồn trước khi controller xử lý trùng.
+When reading manifest output, do not assume the first document with a matching name is the prioritized target. In manifest aggregation steps/APIs, you may still see documents from multiple sources before the controller resolves duplicates.
 
-Mã nguồn API Application hiện hành cho thấy việc nối manifest từ các nguồn; chi tiết quan sát cần đối chiếu phiên bản hệ thống. [Luồng tổng hợp manifest của Application API](https://github.com/argoproj/argo-cd/blob/master/server/application/application.go).
+Current Application API source code shows manifests being concatenated across sources; exact observable behavior should be verified against your system version. [Application API manifest aggregation flow](https://github.com/argoproj/argo-cd/blob/master/server/application/application.go).
 
-Cách đọc có thể kiểm chứng:
+A verifiable reading procedure:
 
-1. Liệt kê tất cả document cùng group/kind/namespace/name.
-2. Xác định nguồn và revision sinh từng bản.
-3. Áp dụng quy tắc ưu tiên nguồn đã được tài liệu nêu.
-4. Đối chiếu resource target trong giao diện/so sánh và operation tương ứng.
-5. Chỉ sau đó so với live để biết điều gì đã được áp dụng.
+1. List all documents sharing the same group/kind/namespace/name.
+2. Identify the source and revision that produced each copy.
+3. Apply the documented source precedence rule.
+4. Cross-check the target resource in the UI/diff and corresponding operation.
+5. Only then compare against live to see what was applied.
 
-Nếu cần render riêng, tái hiện đúng source và override của nguồn đó. Với Helm/Kustomize, chỉ đọc file gốc hoặc build một checkout khác revision có thể cho kết luận sai.
+If you need to render separately, reproduce that source's exact revision and overrides. With Helm/Kustomize, reading only raw files or building a checkout at a different revision can lead to false conclusions.
 
-Manifest thực tế có thể chứa dữ liệu nội bộ hoặc Secret; lưu/chia sẻ theo quyền bảo vệ thích hợp trong quá trình điều tra.
+Actual manifests may contain internal data or Secrets; store and share them under appropriate access controls during investigation.
 
-## 8. Bài lab hai nguồn chỉ tạo ConfigMap trùng
+## 8. Two-source lab producing only a duplicate ConfigMap
 
-Chuẩn bị hai repository thử nghiệm được Argo CD đọc được.
+Prepare two test repositories readable by Argo CD.
 
-Repository catalog-base, file `manifests/settings.yaml` dùng ConfigMap nguồn 1 ở phần trước: mode passive và endpoint minh họa.
+In repository `catalog-base`, file `manifests/settings.yaml` uses the source 1 ConfigMap from earlier: `passive` mode and an illustrative endpoint.
 
-Repository catalog-custom, file `environments/lab/settings.yaml` dùng ConfigMap nguồn 2: cùng tên/namespace, mode active và không có endpoint.
+In repository `catalog-custom`, file `environments/lab/settings.yaml` uses the source 2 ConfigMap: same name/namespace, `active` mode, and no endpoint.
 
 Application:
 
@@ -192,79 +192,79 @@ spec:
     namespace: catalog-lab
 ```
 
-Thay URL example bằng repository thật. Project và namespace lab cần được chuẩn bị, quyền nguồn/đích phù hợp và không có Application khác quản lý ConfigMap này. Ví dụ không bật automated sync.
+Replace the example URLs with real repositories. The lab project and namespace must be prepared, source/destination permissions appropriate, and no other Application managing this ConfigMap. Automated sync is disabled in the example.
 
-Đưa cấu hình vào hệ thống theo quy trình lab rồi đọc warning/manifest. Bài có thể hoàn thành phần quan sát trước sync; không cần xóa hoặc thay resource production để học cơ chế.
+Apply the configuration per your lab workflow, then inspect warnings and manifests. You can complete the pre-sync observation portion without deleting or altering production resources to learn the mechanism.
 
-## 9. Quan sát và dự đoán trước khi đồng bộ
+## 9. Observe and predict before syncing
 
-Với thứ tự baseline rồi customization, hãy xác định:
+With the order `baseline` then `customization`, determine:
 
 ```text
-Định danh trùng: ConfigMap catalog-lab/catalog-settings
-Nguồn ưu tiên:  customization
-Target cần đọc: khai báo từ source customization
-Warning:       RepeatedResourceWarning theo tình huống trùng
+Duplicate identity: ConfigMap catalog-lab/catalog-settings
+Precedence source:  customization
+Target to inspect:  declaration from source customization
+Warning:            RepeatedResourceWarning for the duplicate case
 ```
 
-Không yêu cầu một chuỗi thông báo warning giống từng byte giữa mọi phiên bản. Điều cần kiểm chứng là định danh bị lặp và quy tắc nguồn nào có quyền quyết định nội dung target.
+Do not expect byte-for-byte identical warning text across every version. What needs verification is the repeated identity and the rule determining which source controls the target content.
 
-Nếu chỉ muốn thử tác động đảo thứ tự, chuẩn bị một bản preview/nhánh lab và review desired mới trước khi áp dụng. Không thay danh sách trên Application có automated sync chỉ để xem điều gì xảy ra.
+If you want to test the effect of reversing order, prepare a preview/lab branch and review the new desired state before applying. Do not reorder the list on an Application with automated sync just to see what happens.
 
-Sau khi đã hiểu và được phép sync trong lab, đọc operation rồi kiểm tra live bằng context thật:
+Once understood and permitted to sync in the lab, check the operation and inspect live using the real context:
 
 ```bash
 kubectl --context lab-cluster -n catalog-lab get configmap catalog-settings -o yaml
 ```
 
-Dữ liệu live giúp biết kết quả thực tế, nhưng phải xét cơ chế apply khi so các field còn lại. Đừng suy từ một field live rằng Argo CD đã thực hiện merge giữa hai nguồn.
+Live data shows the actual outcome, but you must account for the apply mechanism when comparing remaining fields. Do not infer from a lingering live field that Argo CD merged the two sources.
 
-## 10. Chọn cách sửa dựa trên ý định sở hữu
+## 10. Choose the fix based on ownership intent
 
-### Một resource chỉ nên có một nơi khai báo
+### A resource should have only one declaration site
 
-Nếu trùng do copy vô tình, giữ bản có thẩm quyền và bỏ bản dư khỏi nguồn sinh. Sau đó render lại tất cả nguồn để xác nhận resource vẫn có trong desired với nội dung đúng.
+If duplication came from accidental copying, keep the authoritative copy and remove the redundant copy from the generating source. Then re-render all sources to confirm the resource remains in desired state with the right content.
 
-### Muốn tùy biến một resource có sẵn
+### Wanting to customize an existing resource
 
-Nếu mục tiêu là chỉnh vài field của chart/base, trước hết xem khả năng values, patch hoặc overlay của công cụ đang dùng. Cách này thường giúp người review thấy rõ một resource được tạo từ nguồn và phép biến đổi nào.
+If the goal is to tweak a few fields of a chart/base resource, first check values, patch, or overlay capabilities of the tool in use. This usually makes it clear to reviewers which source and transformation produced the resource.
 
-### Cần override nguyên resource giữa nguồn
+### Needing to override an entire resource across sources
 
-Có thể dùng quy tắc ưu tiên có chủ đích, nhưng phải ghi lại resource được override, nguồn thắng, lý do, những field cần cung cấp và cách kiểm tra khi upstream đổi. Warning lúc đó vẫn cần được hiểu, không phải bằng chứng hệ thống đã tự xác minh override đúng.
+You can use the precedence rule intentionally, but document the overridden resource, the winning source, the rationale, required fields, and how to audit when upstream changes. The warning must still be understood, not treated as proof that the system validated the override as correct.
 
-### Thật sự là hai tài nguyên riêng
+### Genuinely two separate resources
 
-Chỉ đổi tên/namespace khi thiết kế cần hai đối tượng riêng. Kiểm tra consumer, selector/reference, quota, dữ liệu và phạm vi quyền. Đổi tên để làm mất warning có thể vô tình tạo workload thứ hai hoặc bỏ tài nguyên cũ khỏi desired.
+Rename or change namespace only when the design requires two distinct objects. Check consumers, selectors/references, quotas, data, and permission scope. Renaming purely to silence a warning can inadvertently create a second workload or drop the old resource from desired state.
 
-## 11. Override từ chart cần được review lại khi chart nâng cấp
+## 11. Chart overrides must be re-reviewed on chart upgrades
 
-Giả sử nguồn đầu là chart, nguồn sau khai báo lại Deployment cùng định danh. Khi chart mới thêm một field cần thiết, bản override nguyên resource ở nguồn sau có thể tiếp tục che mất thay đổi đó.
+Suppose the first source is a chart and the later source re-declares a Deployment with the same identity. When a newer chart adds a required field, the full-resource override in the later source can continue masking that change.
 
-Một quy trình review nên so:
+A review checklist should compare:
 
 ```text
-Resource chart cũ
-Resource chart mới
-Resource override hiện tại
-Target cuối của tổ hợp ứng viên
+Old chart resource
+New chart resource
+Current override resource
+Final target of the candidate combination
 ```
 
-Cần trả lời: override còn cần không, đã tương thích schema/API mới chưa, có bỏ sót quyền, probes, volume hoặc reference mới không?
+Answer: is the override still needed, is it compatible with the new schema/API, and does it omit new permissions, probes, volumes, or references?
 
-Không dùng `RepeatedResourceWarning` như cách patch một resource bằng một mảnh YAML không đủ ý nghĩa. Nó chỉ cho biết nguồn lặp và ưu tiên; validation/apply còn có điều kiện riêng.
+Do not use `RepeatedResourceWarning` as a way to patch a resource with an incomplete YAML fragment. It only indicates repeated sources and precedence; validation/apply have their own requirements.
 
-Với CRD, storage, hook hoặc migration, xem tác động vận hành ngoài bản diff của một object. Sync thành công không tự xác nhận dữ liệu hoặc chức năng ứng dụng được khôi phục đúng.
+For CRDs, storage, hooks, or migrations, consider operational impact beyond a single object's diff. A successful sync does not by itself verify that data or application functionality was restored properly.
 
-## 12. Phân biệt với shared resource giữa các Application
+## 12. Distinguish from shared resources across Applications
 
-| Tình huống | Ranh giới |
+| Situation | Boundary |
 | --- | --- |
-| RepeatedResourceWarning trong nhiều nguồn | Nhiều đầu ra trong một Application nhắm cùng định danh |
-| Resource bị Application khác quản lý | Nhiều Application tranh thẩm quyền quản lý một đối tượng |
-| Field conflict của apply | Những manager/cơ chế ghi field có xung đột riêng |
+| `RepeatedResourceWarning` in multiple sources | Multiple outputs within one Application target the same identity |
+| Resource managed by another Application | Multiple Applications contend for management authority over one object |
+| Apply field conflict | Field managers/writers have separate ownership conflicts |
 
-Argo CD có sync option:
+Argo CD provides a sync option:
 
 ```yaml
 syncPolicy:
@@ -272,69 +272,69 @@ syncPolicy:
     - FailOnSharedResource=true
 ```
 
-Tùy chọn này làm sync thất bại khi gặp resource đang được Application khác quản lý theo điều kiện hỗ trợ. Nó không thay thế quy trình loại trùng giữa các sources của cùng Application. [Fail On Shared Resource](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#fail-the-sync-if-a-shared-resource-is-found).
+This option fails the sync when encountering a resource managed by another Application under supported conditions. It does not replace deduplicating sources within the same Application. [Fail On Shared Resource](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#fail-the-sync-if-a-shared-resource-is-found).
 
-Tương tự, đổi nhãn hoặc annotation tracking không làm hai spec trùng trở thành một patch hợp lệ. Tracking giúp liên hệ resource với Application; việc chọn nguồn khai báo bên trong Application là lớp khác. [Resource Tracking](https://argo-cd.readthedocs.io/en/stable/user-guide/resource_tracking/).
+Similarly, changing tracking labels or annotations does not turn two duplicate specs into a valid patch. Tracking associates resources with an Application; choosing which source declaration wins inside an Application is a different layer. [Resource Tracking](https://argo-cd.readthedocs.io/en/stable/user-guide/resource_tracking/).
 
-## 13. Sau khi sửa nguồn phải kiểm tra cả tài nguyên bị loại và prune
+## 13. After fixing sources, check both removed resources and prune
 
-Có hai trường hợp khác nhau:
+There are two distinct cases:
 
 ```text
-Bỏ một bản trùng, vẫn còn bản cùng định danh
-→ Resource có thể vẫn nằm trong desired, nhưng nội dung được chọn có thể đổi.
+Remove one duplicate, another copy with the same identity remains
+→ Resource may stay in desired state, but selected content can change.
 
-Đổi tên hoặc bỏ mọi bản của định danh cũ
-→ Resource cũ có thể không còn trong desired.
+Rename or remove all copies of the old identity
+→ The old resource may no longer exist in desired state.
 ```
 
-Trường hợp thứ hai cần review policy prune, annotation vòng đời và consumer trước sync. Trường hợp thứ nhất cũng có thể thay đổi dữ liệu/spec mạnh dù không có thao tác xóa resource.
+The second case requires reviewing prune policy, lifecycle annotations, and consumers before syncing. The first case can also alter data/spec significantly even without any resource deletion.
 
-Không bật prune hoặc xóa thủ công để làm sạch warning. Warning nguồn trùng được sửa ở đầu vào; prune quyết định vòng đời resource live đã ngoài desired theo cấu hình. [Sync Options](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/).
+Do not enable prune or manually delete resources just to clear a warning. Duplicate-source warnings are fixed at the inputs; prune governs the lifecycle of live resources that fall out of desired state per configuration. [Sync Options](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/).
 
-Nếu chuyển quyền giữa hai Application, còn cần kế hoạch ownership riêng, tránh một bên prune đối tượng trong khi bên kia bắt đầu quản lý. Không gộp chuyển quyền và đổi định danh vào một thao tác không có diff/kiểm chứng.
+If transferring ownership between two Applications, plan ownership separately so one does not prune the object while the other starts managing it. Do not combine ownership transfer and identity renaming into a single unverified operation without diffs.
 
-## 14. Ghi nhận override có chủ đích bằng bằng chứng
+## 14. Document intentional overrides with evidence
 
-Một ghi nhận vận hành hữu ích gồm:
+A useful operational record includes:
 
-- Định danh đầy đủ của resource bị lặp.
-- Source URL/path/revision của mọi bản khai báo.
-- Thứ tự sources và nguồn được ưu tiên.
-- Lý do giữ override hoặc quyết định loại trùng.
-- Nội dung target cuối và tác động so với live.
-- Điều kiện review lại khi chart/base hoặc môi trường đổi.
-- Quy trình sync, quan sát và khôi phục phù hợp.
+- Full identity of the duplicated resource.
+- Source URL/path/revision of every declaration.
+- Order of `sources` and the prioritized source.
+- Reason for keeping the override or decision to deduplicate.
+- Final target content and impact compared to live.
+- Trigger conditions to re-review when chart/base or environment changes.
+- Appropriate sync, observation, and recovery procedures.
 
-Tổ hợp revision quan trọng vì các repository có thể thay đổi độc lập. Không ghi chung “đang dùng main” rồi xem đó là đủ để tái hiện sự cố.
+The revision combination matters because repositories can change independently. Do not simply record "currently using main" and assume that suffices to reproduce an incident.
 
-Nếu tài nguyên vốn là phần dùng chung cho nhiều ứng dụng, có thể cần tách một Application nền tảng quản lý nó và để consumer tham chiếu, thay vì để mọi Application khai báo lại. Thiết kế cần rõ vòng đời/quyền và tránh phụ thuộc ẩn.
+If a resource is genuinely shared across multiple applications, you may need a dedicated platform Application to manage it and have consumers reference it, rather than re-declaring it in every Application. Design clear lifecycles/permissions and avoid hidden dependencies.
 
-## 15. Những cách xử lý dễ gây hiểu sai
+## 15. Practices prone to misinterpretation
 
-| Cách làm | Vấn đề |
+| Practice | Problem |
 | --- | --- |
-| Đảo sources theo phỏng đoán | Có thể đổi target của nhiều resource trùng |
-| Đổi tên file YAML | Không đổi định danh tài nguyên |
-| Xóa live resource | Không sửa khai báo trùng còn trong nguồn |
-| Bỏ qua warning vì Synced | Không chứng minh nguồn thắng đúng ý định |
-| Bật FailOnSharedResource để sửa mọi duplicate | Nhầm xung đột nội bộ với quản lý giữa Application |
-| Thêm Force/Replace | Không tạo quy tắc merge hoặc chọn nguồn đúng |
-| Đổi namespace tùy ý | Có thể tạo đối tượng mới và phá reference/dữ liệu |
-| Chỉ đọc document đầu tiên | Có thể bỏ qua bản từ nguồn sau được ưu tiên |
+| Reordering `sources` by guesswork | Can change the target of multiple duplicate resources |
+| Renaming the YAML file | Does not change the resource identity |
+| Deleting the live resource | Does not fix the duplicate declaration still in sources |
+| Ignoring the warning because status is Synced | Does not prove the winning source matches intent |
+| Enabling `FailOnSharedResource` to fix all duplicates | Confuses internal duplication with cross-Application contention |
+| Adding `Force`/`Replace` | Does not create merge rules or select the right source |
+| Arbitrarily changing namespace | Can create a new object and break references/data |
+| Reading only the first document | Can miss the prioritized copy from a later source |
 
-Khi còn chưa chắc, thu hẹp câu hỏi: resource nào, hai nguồn nào, revision nào, target cuối khác ý định ở field nào? Một câu hỏi cụ thể giúp chọn đúng bằng chứng cần lấy.
+When unsure, narrow the question: which resource, which two sources, which revisions, and which fields in the final target differ from intent? A concrete question helps select the right evidence to gather.
 
-## 16. Tự kiểm tra
+## 16. Self-check
 
-Nguồn chart và nguồn Git cùng sinh Service `catalog` ở namespace prod. Git đứng sau, chỉ khai báo một phần spec mà người viết muốn thay. Application có RepeatedResourceWarning nhưng sync gần nhất thành công. Người vận hành muốn đổi tên file và bật FailOnSharedResource để sửa.
+A chart source and a Git source both emit Service `catalog` in the `prod` namespace. Git comes second and declares only the part of the spec the author wanted to change. The Application has `RepeatedResourceWarning`, yet the latest sync succeeded. An operator wants to rename the file and enable `FailOnSharedResource` to fix it.
 
-Hãy giải thích:
+Explain:
 
-1. Tên file có tham gia định danh đang trùng không?
-2. Nguồn nào được ưu tiên và vì sao đây không phải field merge?
-3. Sync thành công đã chứng minh những gì, còn điều gì cần kiểm tra?
-4. FailOnSharedResource áp dụng ranh giới quản lý nào?
-5. Nếu chọn đổi tên Service, phải review reference và prune thế nào?
+1. Does the filename participate in the duplicate identity?
+2. Which source takes precedence, and why is this not a field merge?
+3. What did the successful sync prove, and what still needs checking?
+4. Which management boundary does `FailOnSharedResource` apply to?
+5. If choosing to rename the Service, how must references and prune be reviewed?
 
-Hoàn thành bài khi bạn xác định được **resource trùng, nguồn có quyền quyết định target và phương án sửa phù hợp với ý định sở hữu**. Warning khi đó trở thành tín hiệu để làm rõ cấu hình, thay vì một trạng thái cần che đi bằng thao tác trên cluster.
+You complete this lesson when you can identify **the duplicated resource, the source with authority over the target, and the remediation aligned with ownership intent**. The warning then becomes a signal to clarify configuration rather than a state to hide with cluster-side actions.

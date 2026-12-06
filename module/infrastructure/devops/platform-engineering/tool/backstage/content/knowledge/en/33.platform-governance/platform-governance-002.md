@@ -1,559 +1,559 @@
-# Khảo sát nhu cầu và chọn hành trình người dùng ưu tiên
+# Surveying Needs and Selecting Priority User Journeys
 
-> **Chương:** Quản trị nền tảng. **Học phần:** DEVOPS_BACKSTAGE — xây dựng cổng thông tin lập trình viên với Backstage, kết hợp Software Catalog, metadata sở hữu, Software Templates và TechDocs thành trải nghiệm tự phục vụ; phát triển plugin, tích hợp công cụ DevOps, quản lý danh tính và triển khai portal an toàn. Bài học hướng dẫn khảo sát nhu cầu thực tế, lập bản đồ hành trình developer và chọn một hành trình có giá trị cao để triển khai trước.
+> **Chapter:** Platform Governance. **Module:** DEVOPS_BACKSTAGE — building a developer portal with Backstage, combining Software Catalog, ownership metadata, Software Templates, and TechDocs into a self-service experience; developing plugins, integrating DevOps tools, managing identity, and deploying the portal securely. This lesson guides you through surveying real needs, mapping developer journeys, and selecting a high-value journey to implement first.
 
-## 1. Vì sao phải khảo sát trước khi xây dựng portal?
+## 1. Why Survey Before Building the Portal?
 
-Backstage có nhiều khả năng: Software Catalog, Software Templates, TechDocs, Search, plugin và tích hợp với hệ thống DevOps. Nhưng việc cài đặt nhiều tính năng không tự động tạo ra trải nghiệm tốt. Một portal chỉ có giá trị khi giúp người dùng hoàn thành công việc cụ thể với ít bước chờ đợi, ít lỗi và ít phụ thuộc vào thao tác thủ công.
+Backstage offers many capabilities: Software Catalog, Software Templates, TechDocs, Search, plugins, and integrations with DevOps systems. However, installing numerous features does not automatically create a good experience. A portal is only valuable when it helps users complete specific tasks with fewer waiting steps, fewer errors, and less reliance on manual work.
 
-Các nhóm thường bắt đầu bằng danh sách tính năng mong muốn: tạo template, hiển thị dashboard CI/CD, mở trang tài liệu hoặc thêm plugin quan sát. Cách tiếp cận này có nguy cơ giải quyết triệu chứng riêng lẻ mà bỏ qua toàn bộ quy trình. Ví dụ, developer khó tạo service mới có thể do thiếu template, nhưng cũng có thể do quy trình cấp repository, quyền cloud, owner approval và secrets chưa được chuẩn hóa.
+Teams often start with a wishlist of features: creating templates, displaying CI/CD dashboards, opening documentation pages, or adding observability plugins. This approach risks addressing isolated symptoms while missing the end-to-end workflow. For example, developers struggling to create a new service might lack a template, or it might be due to unstandardized processes for repository provisioning, cloud permissions, owner approvals, and secrets.
 
-Khảo sát nhu cầu cần trả lời:
+A needs survey must answer:
 
-- Ai đang cố hoàn thành công việc nào?
-- Họ bắt đầu từ đâu và cần thông tin gì?
-- Các bước hiện tại diễn ra trong hệ thống nào?
-- Họ phải chờ ai, xin quyền ở đâu hoặc nhập lại dữ liệu bao nhiêu lần?
-- Bước nào thường thất bại và hậu quả là gì?
-- Công việc nào lặp lại thường xuyên và có thể chuẩn hóa?
-- Backstage có thể cải thiện phần nào, còn dependency nào phải xử lý ở hệ thống khác?
-- Làm thế nào đo được kết quả sau khi triển khai?
+- Who is trying to complete which job?
+- Where do they start, and what information do they need?
+- Which systems do the current steps take place in?
+- Who do they have to wait on, where do they request access, or how many times do they re-enter the same data?
+- Which step fails most often, and what is the consequence?
+- Which tasks are repetitive and can be standardized?
+- Which parts can Backstage improve, and which dependencies must be addressed in other systems?
+- How will outcomes be measured after deployment?
 
-Mục tiêu là chọn một hành trình người dùng có vấn đề rõ, có dữ liệu chứng minh, có khả năng cải thiện bằng portal và có phạm vi đủ nhỏ để thử nghiệm.
+The goal is to select a user journey with a clear problem, supporting data, improvement potential through the portal, and a scope small enough to pilot.
 
-## 2. Phân biệt người dùng, stakeholder và khách hàng nội bộ
+## 2. Distinguishing Users, Stakeholders, and Internal Customers
 
-Không chỉ platform team mới là người dùng của Backstage. Portal có thể phục vụ nhiều nhóm với mục tiêu khác nhau.
+The platform team is not the only user of Backstage. The portal can serve multiple groups with different goals.
 
-| Nhóm | Công việc thường gặp | Nhu cầu điển hình |
+| Group | Common tasks | Typical needs |
 |---|---|---|
-| Application developer | Tạo service, tìm owner, đọc tài liệu, deploy | Tự phục vụ, hướng dẫn rõ, ít chờ đợi |
-| Tech lead | Chuẩn hóa kiến trúc và chất lượng service | Template, golden path, policy và trạng thái tuân thủ |
-| SRE/Operations | Điều tra sự cố, tìm dependency và runbook | Catalog chính xác, ownership, observability và links |
-| Security engineer | Kiểm tra quyền, risk và security posture | Metadata tin cậy, audit, policy và evidence |
-| Platform engineer | Cung cấp năng lực dùng chung | Nhu cầu thực, adoption và khả năng vận hành |
-| Engineering manager | Theo dõi năng lực và bottleneck | Lead time, ownership coverage và developer experience |
-| Product owner/architect | Quản lý domain, system và API | Service relationships, lifecycle và discoverability |
-| Support/On-call | Xác định service và người chịu trách nhiệm | Tìm owner, escalation path và tài liệu vận hành |
+| Application developer | Create services, find owners, read docs, deploy | Self-service, clear guidance, minimal waiting |
+| Tech lead | Standardize architecture and service quality | Templates, golden paths, policies, and compliance status |
+| SRE/Operations | Investigate incidents, find dependencies and runbooks | Accurate catalog, ownership, observability, and links |
+| Security engineer | Verify permissions, risks, and security posture | Trustworthy metadata, audits, policies, and evidence |
+| Platform engineer | Provide shared capabilities | Real demand, adoption, and operability |
+| Engineering manager | Track capabilities and bottlenecks | Lead time, ownership coverage, and developer experience |
+| Product owner/architect | Manage domains, systems, and APIs | Service relationships, lifecycle, and discoverability |
+| Support/On-call | Identify services and accountable contacts | Find owners, escalation paths, and operational docs |
 
-Một người có thể vừa là user vừa là stakeholder. Developer sử dụng template là user trực tiếp; manager cấp thời gian và quyết định ưu tiên; security team đặt constraint; platform team chịu trách nhiệm vận hành. Phân biệt các vai trò giúp không nhầm người phê duyệt với người thực sự trải nghiệm vấn đề.
+One person can be both a user and a stakeholder. Developers using templates are direct users; managers allocate time and set priorities; security teams set constraints; the platform team is responsible for operations. Distinguishing these roles prevents confusing approvers with those who actually experience the problem.
 
-### 2.1. Ai cần được mời khảo sát?
+### 2.1. Who Should Be Invited to the Survey?
 
-Chọn người đại diện cho:
+Select representatives across:
 
-- Team có quy mô và maturity khác nhau.
-- Service mới và service đã vận hành lâu.
-- Các ngôn ngữ/runtime và môi trường triển khai khác nhau.
-- Developer mới onboard và developer đã làm lâu.
-- Người thường xuyên dùng golden path và người đang tránh dùng nó.
-- Người trực tiếp xử lý bước thủ công hoặc phê duyệt.
+- Teams of varying sizes and maturity levels.
+- New services and long-running legacy services.
+- Different languages/runtimes and deployment environments.
+- Newly onboarded developers and tenured developers.
+- Frequent golden-path users and those avoiding them.
+- People directly handling manual steps or approvals.
 
-Không chỉ phỏng vấn nhóm platform-friendly. Những team ít dùng portal có thể đang gặp vấn đề quan trọng nhất.
+Do not interview only platform-friendly groups. Teams that rarely use the portal may be encountering the most critical problems.
 
-## 3. Xác định mục tiêu nghiên cứu
+## 3. Defining Research Objectives
 
-Trước khi gửi survey hoặc đặt lịch phỏng vấn, viết research brief ngắn.
+Before sending out surveys or scheduling interviews, write a short research brief.
 
-Một brief tốt có:
+A good brief includes:
 
-| Thành phần | Nội dung cần xác định |
+| Component | Details to define |
 |---|---|
-| Business goal | Kết quả tổ chức muốn cải thiện, ví dụ giảm lead time tạo service |
-| Research question | Điều cần hiểu, ví dụ vì sao developer phải mở nhiều công cụ khi tạo service |
-| Target users | Nhóm người dùng và tiêu chí chọn mẫu |
-| Scope | Hành trình hoặc công việc được khảo sát |
-| Out of scope | Những vấn đề không nằm trong nghiên cứu hiện tại |
-| Method | Interview, survey, observation, analytics hoặc document review |
-| Evidence | Loại dữ liệu cần thu thập |
-| Decision | Quyết định sẽ được đưa ra sau nghiên cứu |
-| Owner/timeline | Người phụ trách và thời hạn |
+| Business goal | Organizational outcome to improve, e.g., reducing service creation lead time |
+| Research question | What needs to be understood, e.g., why developers must open multiple tools to create a service |
+| Target users | User groups and sampling criteria |
+| Scope | Journey or workflow being studied |
+| Out of scope | Issues excluded from the current study |
+| Method | Interviews, surveys, observation, analytics, or document review |
+| Evidence | Types of data to collect |
+| Decision | Decisions to be made after the research |
+| Owner/timeline | Accountable person and deadline |
 
-Ví dụ research question: “Developer cần thực hiện những bước nào từ lúc có ý tưởng service đến khi service được deploy lần đầu, và bước nào gây chờ đợi hoặc lỗi nhiều nhất?”
+Example research question: "What steps must a developer take from having a service idea to its first deployment, and which steps cause the most waiting or errors?"
 
-Câu hỏi này trung lập với giải pháp. Nó không giả định câu trả lời phải là “cần thêm Software Template”.
+This question is solution-neutral. It does not assume the answer must be "add more Software Templates."
 
-### 3.1. Giả thuyết không phải sự thật
+### 3.1. Hypotheses Are Not Facts
 
-Có thể ghi giả thuyết ban đầu:
+You can document initial hypotheses:
 
-- Developer mất nhiều thời gian tìm owner và repository.
-- Service mới thường phải tạo thủ công nhiều cấu hình giống nhau.
-- Tài liệu onboarding không khớp với quy trình hiện tại.
-- Quyền truy cập được cấp qua nhiều ticket riêng biệt.
+- Developers spend too much time finding owners and repositories.
+- New services require manually creating repetitive configurations.
+- Onboarding documentation does not match current workflows.
+- Access permissions are granted via multiple separate tickets.
 
-Mỗi giả thuyết cần được kiểm tra bằng phỏng vấn, quan sát, ticket hoặc dữ liệu hệ thống. Không dùng số người đồng ý trong một cuộc họp để kết luận vấn đề phổ biến.
+Each hypothesis must be tested through interviews, observations, tickets, or system data. Do not use the number of people agreeing in a meeting to conclude a problem is widespread.
 
-## 4. Chọn phương pháp khảo sát phù hợp
+## 4. Choosing Appropriate Survey Methods
 
-Kết hợp phương pháp định tính và định lượng để hiểu cả nguyên nhân lẫn quy mô.
+Combine qualitative and quantitative methods to understand both root causes and scale.
 
-| Phương pháp | Trả lời câu hỏi | Điểm mạnh | Hạn chế |
+| Method | Question answered | Strengths | Limitations |
 |---|---|---|---|
-| Interview | Vì sao người dùng gặp vấn đề? | Khám phá nguyên nhân, ngoại lệ và cảm xúc | Mẫu nhỏ, cần tổng hợp cẩn thận |
-| Contextual observation | Người dùng thực hiện công việc thực tế ra sao? | Phát hiện thao tác, workaround và chờ đợi | Tốn thời gian, cần đồng thuận |
-| Survey | Vấn đề phổ biến đến mức nào? | Thu thập nhiều phản hồi | Câu hỏi dẫn dắt tạo bias |
-| Analytics | Hành vi hiện tại có đặc điểm gì? | Có thể đo xu hướng và funnel | Không giải thích được nguyên nhân |
-| Support/ticket review | Lỗi và yêu cầu nào lặp lại? | Có evidence từ sự cố thực tế | Ticket có thể thiếu hoặc lệch về vấn đề nổi bật |
-| Workshop | Các nhóm có cách nhìn nào khác nhau? | Đồng bộ thuật ngữ và dependency | Người có tiếng nói lớn có thể chi phối |
-| Artifact review | Quy trình và policy hiện đang được mô tả thế nào? | Phát hiện khoảng cách giữa tài liệu và thực tế | Tài liệu có thể lỗi thời |
+| Interview | Why do users encounter problems? | Uncovers root causes, exceptions, and sentiment | Small sample, requires careful synthesis |
+| Contextual observation | How do users actually perform the work? | Reveals actions, workarounds, and wait times | Time-consuming, requires consent |
+| Survey | How widespread is the problem? | Collects broad feedback | Leading questions introduce bias |
+| Analytics | What characterizes current behavior? | Measures trends and funnels | Cannot explain why |
+| Support/ticket review | Which errors and requests recur? | Evidence from real incidents | Tickets may be incomplete or skewed toward loud issues |
+| Workshop | How do teams' perspectives differ? | Aligns terminology and dependencies | Vocal participants can dominate |
+| Artifact review | How are processes and policies currently documented? | Reveals gaps between docs and reality | Documentation may be outdated |
 
-Một nghiên cứu nhỏ có thể bắt đầu bằng 6–10 cuộc phỏng vấn đại diện, quan sát 2–4 hành trình và survey ngắn để xác nhận mức độ phổ biến. Đây là quy mô tham khảo, không phải ngưỡng thống kê áp dụng cho mọi tổ chức.
+A small study might start with 6–10 representative interviews, observe 2–4 journeys, and run a short survey to validate prevalence. This is a reference scale, not a statistical threshold for every organization.
 
-### 4.1. Phỏng vấn trước, survey sau
+### 4.1. Interviews First, Surveys Second
 
-Interview giúp tìm đúng ngôn ngữ người dùng và phát hiện vấn đề mà nhóm nghiên cứu chưa nghĩ tới. Sau đó dùng survey để kiểm tra vấn đề nào phổ biến hơn, nhóm nào bị ảnh hưởng và tần suất ra sao.
+Interviews help capture the users' exact language and uncover problems the research team had not considered. Afterward, use surveys to check which problems are most common, which teams are affected, and how frequently they occur.
 
-Nếu gửi survey quá sớm với danh sách tính năng do platform team tự nghĩ ra, câu trả lời dễ bị giới hạn trong những lựa chọn có sẵn.
+Sending a survey too early with a feature list invented by the platform team constrains answers to pre-selected options.
 
-### 4.2. Quan sát công việc thật
+### 4.2. Observing Real Work
 
-Đề nghị người tham gia thực hiện một nhiệm vụ gần đây hoặc walkthrough một trường hợp thực tế. Quan sát:
+Ask participants to perform a recent task or walk through a real case. Observe:
 
-- Họ bắt đầu ở đâu?
-- Họ tìm thông tin bằng cách nào?
-- Có chuyển qua nhiều tab/tool không?
-- Có copy/paste dữ liệu giữa hệ thống không?
-- Họ phải nhắn ai hoặc chờ approval nào?
-- Có lỗi hoặc bước không được ghi trong tài liệu không?
-- Họ dùng workaround nào?
+- Where do they start?
+- How do they search for information?
+- Do they switch across multiple tabs/tools?
+- Do they copy/paste data between systems?
+- Who do they have to message, or what approvals do they wait on?
+- Are there undocumented errors or steps?
+- What workarounds do they use?
 
-Không yêu cầu người tham gia tiết lộ secret, token, dữ liệu khách hàng hoặc nội dung production nhạy cảm.
+Never ask participants to expose secrets, tokens, customer data, or sensitive production content.
 
-## 5. Chuẩn bị bộ câu hỏi phỏng vấn
+## 5. Preparing the Interview Guide
 
-Câu hỏi nên tập trung vào hành vi gần đây và bằng chứng cụ thể thay vì ý kiến chung.
+Questions should focus on recent behavior and concrete evidence rather than general opinions.
 
-### 5.1. Câu hỏi mở đầu
+### 5.1. Opening Questions
 
-1. Hãy kể về lần gần nhất bạn tạo một service mới.
-2. Bạn bắt đầu từ yêu cầu nào và biết cần làm gì bằng cách nào?
-3. Những công cụ hoặc nhóm nào bạn phải làm việc cùng?
-4. Bước nào mất nhiều thời gian nhất?
-5. Bạn đã phải nhờ ai hỗ trợ và chờ bao lâu?
-6. Có bước nào bạn phải làm lại hoặc nhập cùng dữ liệu nhiều lần không?
-7. Lần gần nhất quy trình thất bại là khi nào? Điều gì xảy ra?
-8. Bạn dùng tài liệu hoặc checklist nào? Chỗ nào không còn đúng?
-9. Nếu không dùng quy trình chính thức, bạn đang dùng workaround nào?
-10. Điều gì sẽ giúp bạn biết service đã sẵn sàng vận hành?
+1. Tell me about the last time you created a new service.
+2. What request did you start from, and how did you know what to do?
+3. Which tools or teams did you have to work with?
+4. Which step took the most time?
+5. Who did you have to ask for help, and how long did you wait?
+6. Were there steps you had to repeat or data you entered multiple times?
+7. When was the last time the process failed? What happened?
+8. What documentation or checklists did you use? What parts were outdated?
+9. If you don't use the official process, what workarounds do you use?
+10. What tells you a service is ready for operation?
 
-### 5.2. Câu hỏi theo từng hành trình
+### 5.2. Journey-Specific Questions
 
-**Tìm service và owner**
+**Finding services and owners**
 
-- Khi cần sửa một service bạn chưa biết, bạn tìm repository và owner thế nào?
-- Bạn có tin metadata trong Catalog không? Vì sao?
-- Nếu owner hoặc dependency sai, bạn báo và sửa ở đâu?
+- When you need to modify an unfamiliar service, how do you find its repository and owner?
+- Do you trust the metadata in the Catalog? Why or why not?
+- If an owner or dependency is wrong, where do you report and fix it?
 
-**Tạo service mới**
+**Creating a new service**
 
-- Bạn phải tạo repository, pipeline, namespace, secret và dashboard theo thứ tự nào?
-- Những phần nào có thể dùng lại?
-- Approval nào là bắt buộc và approval nào chỉ là thói quen?
+- In what order do you have to create the repository, pipeline, namespace, secrets, and dashboards?
+- Which parts are reusable?
+- Which approvals are mandatory, and which are merely habitual?
 
-**Đọc tài liệu và vận hành**
+**Reading documentation and operations**
 
-- Khi có sự cố, bạn tìm runbook và dependency ở đâu?
-- Tài liệu nào thường bị thiếu hoặc lỗi thời?
-- Bạn xác định người on-call như thế nào?
+- During an incident, where do you look for runbooks and dependencies?
+- Which documentation is most often missing or outdated?
+- How do you identify the on-call person?
 
-**Tích hợp DevOps**
+**DevOps integrations**
 
-- Bạn kiểm tra build, deploy và security status ở những công cụ nào?
-- Có phải rời portal để hoàn thành tác vụ không?
-- Hành động nào cần permission hoặc audit riêng?
+- Which tools do you check for build, deploy, and security status?
+- Do you have to leave the portal to complete tasks?
+- Which actions require separate permissions or audits?
 
-### 5.3. Câu hỏi tránh dẫn dắt
+### 5.3. Avoiding Leading Questions
 
-| Câu hỏi dẫn dắt | Cách hỏi trung lập |
+| Leading question | Neutral phrasing |
 |---|---|
-| Bạn có muốn một Software Template để tạo service không? | Lần gần nhất tạo service, bạn đã thực hiện những bước nào? |
-| Catalog sẽ giúp bạn tìm owner nhanh hơn chứ? | Khi cần tìm owner, bạn làm thế nào và thường mất bao lâu? |
-| Bạn có thích dashboard deploy trong portal không? | Khi kiểm tra một lần deploy, bạn mở những công cụ nào và cần thông tin gì? |
-| Bạn có thấy tài liệu hiện tại khó dùng không? | Hãy kể lần gần nhất bạn cần tìm một hướng dẫn nhưng không tìm thấy ngay. |
+| Would you like a Software Template to create services? | Walk me through the steps you took the last time you created a service. |
+| Wouldn't the Catalog help you find owners faster? | When you need to find an owner, how do you do it and how long does it usually take? |
+| Would you like a deploy dashboard in the portal? | When checking a deployment, which tools do you open and what information do you need? |
+| Do you find the current documentation hard to use? | Tell me about the last time you needed a guide and couldn't find it right away. |
 
-Không hỏi người dùng đánh giá giải pháp trước khi hiểu vấn đề. Hãy hỏi về sự kiện đã xảy ra, tần suất, tác động và cách họ xử lý.
+Do not ask users to evaluate a solution before understanding the problem. Ask about past events, frequency, impact, and how they handled them.
 
-## 6. Thiết kế survey ngắn và có thể phân tích
+## 6. Designing Short, Analyzable Surveys
 
-Survey dùng để đo tần suất, phạm vi và mức độ ảnh hưởng. Giữ survey ngắn, giải thích mục đích và cho phép người tham gia bỏ qua câu không phù hợp.
+Surveys measure frequency, scope, and impact. Keep them short, explain their purpose, and allow participants to skip non-applicable questions.
 
-Ví dụ câu hỏi:
+Example questions:
 
-| Câu hỏi | Loại câu trả lời |
+| Question | Answer type |
 |---|---|
-| Trong 90 ngày qua, bạn đã tạo service mới bao nhiêu lần? | 0 / 1 / 2–5 / trên 5 |
-| Khi tạo service, bạn thường phải dùng bao nhiêu công cụ? | 1 / 2–3 / 4–5 / trên 5 |
-| Bước nào thường gây chờ đợi nhất? | Chọn tối đa 2 + Other |
-| Bạn thường mất bao lâu từ yêu cầu đến deploy đầu tiên? | Khoảng thời gian |
-| Bạn có biết owner của service mình phụ trách không? | Có / Không / Không chắc |
-| Bạn tin độ chính xác của Catalog ở mức nào? | Thang 1–5 |
-| Bạn đã dùng TechDocs trong tháng vừa qua chưa? | Có / Không |
-| Bạn muốn mô tả một workaround đang dùng? | Câu trả lời mở, không bắt buộc |
+| In the past 90 days, how many times did you create a new service? | 0 / 1 / 2–5 / more than 5 |
+| When creating a service, how many tools do you typically use? | 1 / 2–3 / 4–5 / more than 5 |
+| Which steps most often cause waiting? | Select up to 2 + Other |
+| How long does it usually take from request to first deploy? | Time range |
+| Do you know the owner of the services you maintain? | Yes / No / Unsure |
+| How much do you trust the accuracy of the Catalog? | 1–5 scale |
+| Have you used TechDocs in the past month? | Yes / No |
+| Would you like to describe a workaround you currently use? | Open-ended, optional |
 
-### 6.1. Cách chọn thang đo
+### 6.1. Choosing Scales
 
-- Dùng khoảng thời gian thay vì yêu cầu nhớ số phút chính xác nếu người dùng khó đo.
-- Có lựa chọn “Không áp dụng” và “Không biết”.
-- Không trộn hai khái niệm trong cùng một câu.
-- Đặt câu hỏi hành vi trước câu hỏi hài lòng.
-- Cho phép trả lời mở để phát hiện vấn đề ngoài danh sách.
+- Use time ranges instead of asking users to recall exact minutes if they are hard to measure.
+- Include "Not applicable" and "I don't know" options.
+- Avoid mixing two concepts in a single question.
+- Place behavioral questions before satisfaction questions.
+- Allow open-ended responses to uncover issues outside the predefined list.
 
-### 6.2. Tránh bias trong survey
+### 6.2. Avoiding Survey Bias
 
-- Không chỉ gửi survey tới người đã dùng Backstage.
-- Không gửi câu hỏi có sẵn câu trả lời mong muốn.
-- Không để manager theo dõi câu trả lời cá nhân nếu mục đích là nghiên cứu trải nghiệm.
-- Báo cáo response rate và nhóm chưa phản hồi.
-- Phân biệt “chưa từng dùng” với “không cần dùng”.
+- Do not send the survey only to existing Backstage users.
+- Do not phrase questions with a desired answer implied.
+- Do not let managers track individual responses when the goal is experience research.
+- Report the response rate and non-responding groups.
+- Distinguish "never used" from "no need to use."
 
-## 7. Xây dựng persona và Job To Be Done
+## 7. Building Personas and Jobs To Be Done
 
-Persona trong platform engineering nên dựa trên công việc, bối cảnh và trách nhiệm, không dựa trên mô tả nhân khẩu học không liên quan.
+Personas in platform engineering should be based on tasks, context, and responsibilities, not irrelevant demographic details.
 
-Ví dụ persona:
+Example personas:
 
-| Persona | Bối cảnh | Mục tiêu | Khó khăn |
+| Persona | Context | Goal | Pain points |
 |---|---|---|---|
-| New service developer | Vừa nhận yêu cầu tạo service | Có repo, pipeline và môi trường chạy được | Không biết chuẩn nội bộ và phải chờ nhiều nhóm |
-| Existing service maintainer | Sửa service do team khác tạo | Tìm owner, tài liệu và dependency | Metadata không đầy đủ hoặc stale |
-| On-call engineer | Điều tra alert | Xác định service, runbook và người xử lý | Thông tin nằm rải rác nhiều công cụ |
-| Platform operator | Hỗ trợ nhiều team | Cung cấp golden path dùng chung | Nhiều yêu cầu lặp lại, khó theo dõi adoption |
+| New service developer | Just received a request to create a service | Have a working repo, pipeline, and environment | Unfamiliar with internal standards and waits on multiple teams |
+| Existing service maintainer | Updating a service created by another team | Find owner, docs, and dependencies | Incomplete or stale metadata |
+| On-call engineer | Investigating an alert | Identify service, runbook, and responder | Information scattered across multiple tools |
+| Platform operator | Supporting multiple teams | Provide shared golden paths | Repetitive requests, hard to track adoption |
 
 ### 7.1. Job To Be Done
 
-Mô tả job theo cấu trúc:
+Describe a job using the structure:
 
-**Khi** [bối cảnh], **tôi muốn** [tiến bộ cần đạt], **để** [kết quả có ý nghĩa].
+**When** [context], **I want to** [desired progress], **so I can** [meaningful outcome].
 
-Ví dụ:
+Example:
 
-“Khi được giao xây dựng một API mới, tôi muốn khởi tạo service theo chuẩn của tổ chức và biết rõ các bước còn thiếu, để có thể deploy an toàn mà không phải hỏi nhiều nhóm về cấu hình nền tảng.”
+"When tasked with building a new API, I want to initialize the service according to organizational standards and clearly see what steps remain, so I can deploy safely without asking multiple teams about platform configuration."
 
-Job mô tả kết quả người dùng cần đạt, không gắn sẵn giải pháp. “Tôi muốn một template Backstage” là solution request, không phải job.
+A job describes the outcome the user needs to achieve, without prescribing a solution. "I want a Backstage template" is a solution request, not a job.
 
-### 7.2. Phân biệt persona với role permission
+### 7.2. Distinguishing Personas from Role Permissions
 
-Persona giúp hiểu nhu cầu; role/permission xác định hành động được phép. Không suy ra quyền production chỉ vì người dùng thuộc persona “developer”. Quyền phải theo identity, policy, resource và approval của tổ chức.
+Personas help clarify needs; roles/permissions define permitted actions. Do not infer production permissions solely because a user belongs to the "developer" persona. Permissions must follow organizational identity, policies, resources, and approvals.
 
-## 8. Lập bản đồ hành trình người dùng
+## 8. Mapping the User Journey
 
-Journey map mô tả toàn bộ quá trình từ trigger đến outcome. Mỗi bước nên ghi hành động, công cụ, thông tin, cảm xúc, thời gian, lỗi và dependency.
+A journey map describes the entire process from trigger to outcome. Each step should capture actions, tools, information, sentiment, duration, errors, and dependencies.
 
-Ví dụ hành trình tạo service mới:
+Example new service creation journey:
 
 ~~~mermaid
 journey
-    title Tạo service mới từ yêu cầu đến deploy đầu tiên
-    section Khởi tạo
-      Nhận yêu cầu và chuẩn nội bộ: 3: Developer
-      Tìm owner và system: 2: Developer
-    section Tạo tài nguyên
-      Tạo repository: 3: Developer
-      Xin quyền và secrets: 1: Developer
-      Tạo pipeline và môi trường: 2: Developer
-    section Kiểm chứng
-      Chạy build và security checks: 3: Developer
-      Đọc tài liệu vận hành: 2: Developer
-    section Phát hành
-      Deploy lần đầu: 3: Developer
-      Đăng ký owner và runbook: 2: Developer
+    title Create a new service from request to first deploy
+    section Initialization
+      Receive request and internal standards: 3: Developer
+      Find owner and system: 2: Developer
+    section Resource Creation
+      Create repository: 3: Developer
+      Request permissions and secrets: 1: Developer
+      Create pipeline and environment: 2: Developer
+    section Verification
+      Run build and security checks: 3: Developer
+      Read operational docs: 2: Developer
+    section Release
+      First deployment: 3: Developer
+      Register owner and runbook: 2: Developer
 ~~~
 
-Mức điểm trong sơ đồ chỉ minh họa cảm nhận; cần thay bằng evidence phỏng vấn/quan sát.
+Scores in the diagram only illustrate sentiment; replace them with evidence from interviews and observations.
 
-### 8.1. Các lane cần ghi
+### 8.1. Lanes to Record
 
-| Lane | Câu hỏi |
+| Lane | Question |
 |---|---|
-| Trigger | Điều gì khởi đầu hành trình? |
-| User action | Người dùng thực hiện thao tác nào? |
-| Touchpoint | Họ dùng portal, Git, CI/CD, ticket hay chat? |
-| Information | Họ cần input/output nào? |
-| Wait time | Họ chờ người hoặc hệ thống nào? |
-| Pain point | Điều gì gây lỗi, nhầm lẫn hoặc lặp lại? |
-| Emotion/confidence | Họ tự tin hay không chắc ở bước nào? |
-| Backend process | Hệ thống hoặc team nào xử lý phía sau? |
-| Policy/control | Approval, identity hoặc security gate nào áp dụng? |
-| Outcome | Bằng chứng nào cho biết bước đã hoàn tất? |
+| Trigger | What initiates the journey? |
+| User action | What actions does the user perform? |
+| Touchpoint | Do they use the portal, Git, CI/CD, tickets, or chat? |
+| Information | What inputs/outputs do they need? |
+| Wait time | Which person or system are they waiting on? |
+| Pain point | What causes errors, confusion, or repetition? |
+| Emotion/confidence | Where are they confident versus uncertain? |
+| Backend process | Which system or team handles processing behind the scenes? |
+| Policy/control | Which approvals, identity checks, or security gates apply? |
+| Outcome | What evidence proves the step is complete? |
 
-### 8.2. Phân biệt active time và wait time
+### 8.2. Distinguishing Active Time from Wait Time
 
-Một bước mất 30 phút không nhất thiết là 30 phút thao tác. Có thể người dùng chỉ làm 5 phút và chờ approval 25 phút. Phân biệt active time, wait time, rework time và failure recovery để tìm đúng bottleneck.
+A step taking 30 minutes does not necessarily mean 30 minutes of hands-on work. The user might work for 5 minutes and wait 25 minutes for approval. Separate active time, wait time, rework time, and failure recovery to pinpoint the true bottleneck.
 
-### 8.3. Hành trình hiện tại và hành trình mong muốn
+### 8.3. Current-State vs. Desired-State Journeys
 
-Vẽ hai bản đồ:
+Draw two maps:
 
-- **As-is:** quy trình thật đang diễn ra, kể cả workaround.
-- **To-be:** quy trình sau cải thiện, chỉ rõ phần Backstage xử lý và phần hệ thống khác vẫn chịu trách nhiệm.
+- **As-is:** the real current workflow, including workarounds.
+- **To-be:** the improved workflow, clearly showing what Backstage handles and what other systems remain responsible for.
 
-Không vẽ to-be như thể mọi approval, security control và dependency sẽ biến mất. Portal nên làm quy trình minh bạch và tự phục vụ hơn, không bỏ qua kiểm soát bắt buộc.
+Do not draw the to-be state as if all approvals, security controls, and dependencies vanish. The portal should make the workflow transparent and self-service, not bypass mandatory controls.
 
-## 9. Tìm pain point và nguyên nhân gốc
+## 9. Identifying Pain Points and Root Causes
 
-Mỗi pain point cần gắn với bằng chứng và tác động.
+Every pain point must be backed by evidence and tied to impact.
 
-Ví dụ:
+Example:
 
-| Pain point | Evidence cần có | Tác động |
+| Pain point | Required evidence | Impact |
 |---|---|---|
-| Không tìm thấy owner | Interview, ticket chuyển sai team, entity thiếu owner | Chậm sửa lỗi và escalations |
-| Tạo repo/pipeline thủ công | Quan sát, thời gian thao tác, lỗi cấu hình lặp | Lead time dài, drift |
-| Tài liệu onboarding stale | Search terms, feedback, lỗi thao tác | Onboarding lâu, hỏi support nhiều |
-| Không thấy trạng thái deploy | Số lần mở nhiều dashboard, thời gian tìm status | Context switching và chậm quyết định |
-| Quyền cấp thủ công | Ticket volume, approval wait time | Bottleneck và audit khó |
+| Cannot find owner | Interviews, misrouted tickets, entities missing owners | Slow bug fixes and escalations |
+| Manual repo/pipeline setup | Observations, execution time, recurring config errors | Long lead times, configuration drift |
+| Stale onboarding docs | Search terms, feedback, execution errors | Slow onboarding, high support volume |
+| Cannot see deploy status | Number of dashboards opened, time spent finding status | Context switching and slow decisions |
+| Manual access provisioning | Ticket volume, approval wait times | Bottlenecks and difficult auditing |
 
-### 9.1. Dùng Five Whys có kiểm chứng
+### 9.1. Evidence-Based Five Whys
 
-Ví dụ “developer phải chờ hai ngày để deploy”:
+Example: "Developers wait two days to deploy":
 
-1. Vì sao? Chờ quyền truy cập môi trường.
-2. Vì sao? Quyền phải được cấp thủ công.
-3. Vì sao? Không có mapping rõ giữa service owner và permission policy.
-4. Vì sao? Catalog thiếu metadata owner hoặc identity mapping.
-5. Vì sao? Quy trình onboarding không yêu cầu xác minh metadata.
+1. Why? Waiting for environment access permissions.
+2. Why? Permissions must be granted manually.
+3. Why? There is no clear mapping between service owners and permission policies.
+4. Why? The Catalog lacks owner metadata or identity mappings.
+5. Why? The onboarding process does not require metadata verification.
 
-Đây chỉ là giả thuyết nguyên nhân. Cần kiểm tra ticket, policy, IAM workflow và người thực hiện. Không dừng ở câu trả lời “cần thêm một plugin”.
+These are only root-cause hypotheses. Verify them against tickets, policies, IAM workflows, and practitioners. Do not stop at the answer "we need another plugin."
 
-### 9.2. Tách symptom, cause và solution
+### 9.2. Separating Symptom, Cause, and Solution
 
-- Symptom: developer không biết service thuộc team nào.
-- Possible cause: Catalog thiếu owner, dữ liệu không đồng bộ hoặc Group reference không resolve.
-- Candidate solution: cải thiện metadata ownership, provider sync và UI discoverability.
+- Symptom: developers do not know which team owns a service.
+- Possible cause: the Catalog lacks owners, data is out of sync, or Group references fail to resolve.
+- Candidate solution: improve ownership metadata, provider sync, and UI discoverability.
 
-Chọn giải pháp sau khi xác định nguyên nhân, không mặc định tất cả vấn đề đều cần plugin mới.
+Select a solution only after identifying the cause; do not assume every problem requires a new plugin.
 
-## 10. Chấm điểm và chọn hành trình ưu tiên
+## 10. Scoring and Selecting Priority Journeys
 
-Sau khi tổng hợp nghiên cứu, lập danh sách journey candidates. Chọn tiêu chí có thể giải thích và áp dụng nhất quán.
+After synthesizing research, compile a list of journey candidates. Choose explainable criteria and apply them consistently.
 
-Một mô hình scoring minh họa:
+An illustrative scoring model:
 
-| Tiêu chí | Trọng số | Câu hỏi |
+| Criterion | Weight | Question |
 |---|---:|---|
-| User impact | 25% | Vấn đề ảnh hưởng nghiêm trọng đến khả năng hoàn thành công việc không? |
-| Frequency/reach | 20% | Bao nhiêu người gặp và gặp thường xuyên thế nào? |
-| Time/cost reduction | 15% | Có thể giảm active time, wait time hoặc rework bao nhiêu? |
-| Strategic alignment | 15% | Có hỗ trợ mục tiêu platform/golden path không? |
-| Feasibility | 10% | Có thể triển khai với nguồn lực và dependency hiện có không? |
-| Evidence confidence | 10% | Mức độ tin cậy của dữ liệu nghiên cứu? |
-| Risk/manageability | 5% | Rủi ro bảo mật, quyền và vận hành có kiểm soát được không? |
+| User impact | 25% | Does the issue severely impact the ability to complete work? |
+| Frequency/reach | 20% | How many people encounter it and how often? |
+| Time/cost reduction | 15% | How much active time, wait time, or rework can be reduced? |
+| Strategic alignment | 15% | Does it support platform/golden-path goals? |
+| Feasibility | 10% | Can it be implemented with current resources and dependencies? |
+| Evidence confidence | 10% | How reliable is the research data? |
+| Risk/manageability | 5% | Are security, permission, and operational risks controllable? |
 
-Chấm từng tiêu chí theo thang 1–5. Với tiêu chí risk/manageability, điểm cao nghĩa là rủi ro thấp hơn hoặc có biện pháp quản lý tốt hơn. Có thể thay trọng số theo chiến lược tổ chức, nhưng phải chốt trước khi xếp hạng.
+Score each criterion on a 1–5 scale. For risk/manageability, a higher score means lower risk or better controls in place. Weights can be adjusted to fit organizational strategy, but must be locked before ranking.
 
-Công thức:
+Formula:
 
 \[
 Score = \sum_{i=1}^{n} Weight_i \times \frac{Rating_i}{5}
 \]
 
-Nếu trọng số nhập dưới dạng phần trăm, tổng trọng số phải bằng 100%. Điểm số giúp so sánh có cấu trúc; không thay thế quyết định của người chịu trách nhiệm.
+If weights are entered as percentages, their sum must equal 100%. Scores support structured comparison; they do not replace the accountable owner's judgment.
 
-### 10.1. Ví dụ scoring minh họa
+### 10.1. Illustrative Scoring Example
 
-Giả sử nghiên cứu phát hiện ba journey candidates:
+Suppose research identifies three journey candidates:
 
-| Hành trình | Impact | Reach | Time/cost | Alignment | Feasibility | Evidence | Risk | Điểm quy đổi |
+| Journey | Impact | Reach | Time/cost | Alignment | Feasibility | Evidence | Risk | Normalized score |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| Tạo service mới đến deploy đầu tiên | 5 | 4 | 5 | 5 | 3 | 4 | 3 | 88% |
-| Tìm owner và runbook khi có sự cố | 5 | 5 | 3 | 4 | 4 | 5 | 4 | 88% |
-| Tìm trạng thái build/deploy | 3 | 4 | 3 | 3 | 5 | 4 | 5 | 72% |
+| Create new service to first deploy | 5 | 4 | 5 | 5 | 3 | 4 | 3 | 88% |
+| Find owner and runbook during incident | 5 | 5 | 3 | 4 | 4 | 5 | 4 | 88% |
+| Check build/deploy status | 3 | 4 | 3 | 3 | 5 | 4 | 5 | 72% |
 
-Điểm trên chỉ là dữ liệu giả định để minh họa cách tính. Hai journey đầu bằng điểm nhưng có profile khác nhau. Cần xem dependency, criticality và khả năng pilot để chọn. Ví dụ, nếu Catalog ownership đang thiếu nghiêm trọng và ảnh hưởng incident response, journey tìm owner/runbook có thể được ưu tiên trước dù không tạo ra template mới.
+The scores above are hypothetical data to illustrate the calculation. The first two journeys tie in score but have different profiles. Examine dependencies, criticality, and pilot readiness to choose. For instance, if Catalog ownership is severely missing and impacts incident response, the find-owner/runbook journey might be prioritized first even though it does not create a new template.
 
-### 10.2. Hard constraint trước khi xếp hạng
+### 10.2. Hard Constraints Before Ranking
 
-Một journey không được chọn làm pilot nếu:
+A journey must not be selected as a pilot if:
 
-- Chưa có owner chịu trách nhiệm.
-- Phụ thuộc vào hệ thống chưa có quyền tích hợp hoặc chưa được phê duyệt.
-- Có nguy cơ cấp quyền vượt policy.
-- Không thể đo baseline hoặc outcome.
-- Chưa có cách rollback/disable an toàn.
-- Dữ liệu nguồn không đáng tin cậy và không có kế hoạch sửa.
+- There is no accountable owner.
+- It depends on a system lacking integration permissions or approval.
+- It risks granting permissions beyond policy.
+- Baselines or outcomes cannot be measured.
+- There is no safe rollback/disable mechanism.
+- Source data is unreliable and there is no remediation plan.
 
-Điểm tổng cao không bù được hard constraint chưa giải quyết.
+A high total score cannot offset an unresolved hard constraint.
 
-### 10.3. Phân biệt priority với dependency
+### 10.3. Distinguishing Priority from Dependencies
 
-Một journey có thể có giá trị cao nhưng cần nền tảng khác trước. Ví dụ tạo service tự động cần catalog ownership, template parameters, Git provider integration, permission model và CI/CD action. Lập dependency map và chọn một pilot có thể triển khai từng phần.
+A journey may offer high value yet require foundational capabilities first. For example, automated service creation requires catalog ownership, template parameters, Git provider integration, a permission model, and CI/CD actions. Build a dependency map and choose a pilot that can be rolled out incrementally.
 
-## 11. Từ journey ưu tiên đến Backstage capability
+## 11. From Priority Journey to Backstage Capabilities
 
-Sau khi chọn journey, ánh xạ pain point sang capability phù hợp. Không ép mọi bước vào Backstage nếu hệ thống khác là nơi thực thi chính.
+Once a journey is chosen, map pain points to appropriate capabilities. Do not force every step into Backstage when another system is the primary execution engine.
 
-| Nhu cầu người dùng | Capability có thể hỗ trợ | Dependency cần xác minh |
+| User need | Supporting capability | Dependencies to verify |
 |---|---|---|
-| Tìm service và owner | Software Catalog, Search, ownership relations | Metadata đầy đủ, Group/User sync |
-| Tạo service theo chuẩn | Software Templates / Scaffolder | SCM integration, permissions, actions, secrets |
-| Tìm tài liệu kỹ thuật | TechDocs, Search, entity links | Docs source, build/publish pipeline |
-| Xem trạng thái build/deploy | CI/CD plugin hoặc integration | API, identity, data freshness |
-| Tìm dependency và API | Catalog relations, API entities | Descriptor quality và schema |
-| Xin quyền môi trường | Portal workflow/plugin có thể điều phối | IAM/approval system và audit |
-| Theo dõi security posture | Plugin/integration hiển thị trạng thái | Scanner source, policy và access control |
-| Tìm runbook khi có incident | Catalog ownership, TechDocs, links | On-call metadata và tài liệu được duy trì |
+| Find services and owners | Software Catalog, Search, ownership relations | Complete metadata, Group/User sync |
+| Create standardized services | Software Templates / Scaffolder | SCM integration, permissions, actions, secrets |
+| Find technical documentation | TechDocs, Search, entity links | Docs source, build/publish pipeline |
+| View build/deploy status | CI/CD plugin or integration | APIs, identity, data freshness |
+| Find dependencies and APIs | Catalog relations, API entities | Descriptor quality and schema |
+| Request environment access | Portal workflow/plugin can orchestrate | IAM/approval system and auditing |
+| Track security posture | Plugin/integration displaying status | Scanner source, policy, and access control |
+| Find runbooks during incidents | Catalog ownership, TechDocs, links | Maintained on-call metadata and docs |
 
-Backstage thường đóng vai trò portal/orchestration và catalog context. Hệ thống CI/CD, SCM, IAM, cloud và observability vẫn thực hiện trách nhiệm chuyên biệt của chúng.
+Backstage typically acts as the portal/orchestration layer and catalog context. CI/CD, SCM, IAM, cloud, and observability systems continue performing their specialized responsibilities.
 
-### 11.1. Ví dụ mapping journey tạo service
+### 11.1. Example Mapping of the Service Creation Journey
 
-| Bước hiện tại | Pain point | Capability/pilot |
+| Current step | Pain point | Capability/pilot |
 |---|---|---|
-| Tìm chuẩn service | Tài liệu phân tán | TechDocs/guided documentation |
-| Tạo repository | Nhập cấu hình lặp | Software Template |
-| Khai báo owner/system | Dễ thiếu metadata | Template sinh catalog-info.yaml |
-| Tạo pipeline | Cấu hình thủ công | Scaffolder action gọi CI/CD workflow |
-| Cấp quyền | Chờ approval, khó truy vết | Integration với IAM approval workflow |
-| Deploy lần đầu | Không rõ bước tiếp theo | Link trạng thái pipeline và hướng dẫn deploy |
-| Bàn giao vận hành | Thiếu runbook | Template checklist và TechDocs |
+| Find service standards | Scattered documentation | TechDocs/guided documentation |
+| Create repository | Repetitive config entry | Software Template |
+| Declare owner/system | Metadata easily omitted | Template generates catalog-info.yaml |
+| Create pipeline | Manual configuration | Scaffolder action triggers CI/CD workflow |
+| Grant permissions | Approval delays, hard to trace | Integration with IAM approval workflow |
+| First deployment | Unclear next steps | Pipeline status link and deployment guide |
+| Operational handover | Missing runbook | Template checklist and TechDocs |
 
-Pilot có thể chỉ tự động hóa repository, catalog descriptor và pipeline skeleton trước. Quyền production vẫn theo approval riêng nếu policy yêu cầu.
+The pilot may start by automating only the repository, catalog descriptor, and pipeline skeleton. Production permissions can still follow separate approvals if policy requires.
 
-## 12. Thiết kế pilot và phạm vi MVP
+## 12. Designing the Pilot and MVP Scope
 
-Một journey ưu tiên nên được chuyển thành pilot có ranh giới rõ.
+A priority journey should be turned into a pilot with clear boundaries.
 
-MVP cần xác định:
+The MVP must define:
 
-- Persona và team tham gia.
-- Trigger và outcome cần đạt.
-- Các bước nằm trong portal.
-- Các bước vẫn do hệ thống/team khác xử lý.
-- Input/output của từng bước.
-- Owner của tích hợp.
-- Permission và approval.
-- Failure path và support path.
-- Baseline và success metrics.
-- Thời gian pilot và tiêu chí dừng.
+- Participating personas and teams.
+- Trigger and target outcome.
+- Steps handled inside the portal.
+- Steps still handled by other systems/teams.
+- Inputs/outputs for each step.
+- Integration owners.
+- Permissions and approvals.
+- Failure path and support path.
+- Baseline and success metrics.
+- Pilot duration and stop criteria.
 
-### 12.1. Chọn pilot group
+### 12.1. Selecting the Pilot Group
 
-Chọn một vài team có workload đại diện, có owner tham gia và có khả năng cung cấp feedback. Tránh chỉ chọn team có hạ tầng giống platform team; pilot cần kiểm tra khác biệt đủ thực tế.
+Pick a few teams with representative workloads, engaged owners, and the capacity to provide feedback. Avoid selecting only teams whose infrastructure mirrors the platform team's; the pilot must test realistic variations.
 
-### 12.2. Đặt guardrail
+### 12.2. Setting Guardrails
 
-Ví dụ:
+Examples:
 
-- Template không được ghi secret vào repository.
-- Service mới phải có owner hợp lệ.
-- Tạo repository phải tuân thủ naming convention.
-- Pipeline phải chạy security checks.
-- Action có quyền ghi phải được giới hạn và audit.
-- Nếu provisioning lỗi, người dùng biết trạng thái và cách retry an toàn.
-- Không tạo resource trùng khi action được retry.
+- Templates must not write secrets into repositories.
+- New services must have valid owners.
+- Repository creation must follow naming conventions.
+- Pipelines must run security checks.
+- Actions with write permissions must be scoped and audited.
+- If provisioning fails, users see the status and how to retry safely.
+- Retrying an action must not create duplicate resources.
 
-### 12.3. Failure path
+### 12.3. Failure Paths
 
-Mỗi bước tự phục vụ cần nêu:
+Every self-service step must specify:
 
-- Lỗi nào có thể retry?
-- Retry có idempotent không?
-- Có resource nào đã được tạo một phần không?
-- Ai có thể resume hoặc clean up?
-- Có thể hủy request không?
-- Người dùng xem trạng thái và correlation ID ở đâu?
+- Which errors are retryable?
+- Are retries idempotent?
+- Could any resources be partially created?
+- Who can resume or clean up?
+- Can the request be cancelled?
+- Where do users view status and correlation IDs?
 
-Một golden path không chỉ mô tả đường thành công; nó phải giúp người dùng phục hồi khi bước tự động thất bại.
+A golden path does not only describe the happy path; it must help users recover when an automated step fails.
 
-## 13. Đo kết quả trước và sau
+## 13. Measuring Before-and-After Results
 
-Không dùng số lượng plugin hoặc số lần mở portal làm thước đo duy nhất. Đo kết quả của journey.
+Do not rely solely on plugin count or portal visits. Measure journey outcomes.
 
-| Nhóm | Metric gợi ý | Cách hiểu |
+| Category | Suggested metric | Interpretation |
 |---|---|---|
-| Speed | Lead time từ yêu cầu đến deploy đầu tiên | Thời gian end-to-end |
-| Effort | Active time và số lần nhập dữ liệu lặp | Công sức thực tế |
-| Waiting | Approval/provisioning wait time | Bottleneck ngoài thao tác |
-| Quality | Template/pipeline success rate, rework | Mức ổn định |
-| Adoption | Tỷ lệ journey hoàn tất qua portal | Người dùng có dùng golden path không |
-| Discoverability | Thời gian tìm owner/runbook | Khả năng tìm thông tin |
-| Ownership | Tỷ lệ Component có owner hợp lệ | Chất lượng Catalog |
-| Support | Ticket/câu hỏi lặp lại trên mỗi journey | Chi phí hỗ trợ |
-| Security | Policy violation và quyền cấp sai | Guardrail có hiệu quả không |
-| Satisfaction | Feedback sau khi hoàn tất công việc | Cảm nhận và confidence |
+| Speed | Lead time from request to first deploy | End-to-end duration |
+| Effort | Active time and repeated data entries | Actual user effort |
+| Waiting | Approval/provisioning wait time | Bottlenecks outside user actions |
+| Quality | Template/pipeline success rate, rework | Workflow stability |
+| Adoption | Percentage of journeys completed via portal | Whether users adopt the golden path |
+| Discoverability | Time to find owner/runbook | Ease of finding information |
+| Ownership | Percentage of Components with valid owners | Catalog quality |
+| Support | Repeated tickets/questions per journey | Support cost |
+| Security | Policy violations and mis-scoped access grants | Effectiveness of guardrails |
+| Satisfaction | Post-completion feedback | User perception and confidence |
 
-### 13.1. Thiết lập baseline
+### 13.1. Establishing a Baseline
 
-Đo trước khi triển khai:
+Measure before rollout:
 
-- Số lần thực hiện journey mỗi tháng.
-- Median và p90 lead time.
-- Active time và wait time.
-- Tỷ lệ thất bại và rework.
-- Số lần phải hỏi platform team.
-- Tỷ lệ metadata owner hợp lệ.
-- Mức độ hài lòng và confidence.
+- Monthly frequency of the journey.
+- Median and p90 lead time.
+- Active time and wait time.
+- Failure and rework rates.
+- Frequency of asking the platform team for help.
+- Valid owner metadata coverage.
+- Satisfaction and confidence levels.
 
-Dùng cùng định nghĩa metric trước và sau. Nếu thay đổi quy trình đo, ghi rõ để không so sánh sai.
+Use the same metric definitions before and after. If measurement methods change, document it clearly to avoid invalid comparisons.
 
-### 13.2. Đo adoption có ngữ cảnh
+### 13.2. Measuring Adoption in Context
 
-Một template có nhiều lần chạy chưa chắc tạo ra service production thành công. Đo funnel từ bắt đầu, hoàn tất scaffold, build, deploy, đến service có owner/docs/runbook. Phân biệt người dùng quay lại vì quy trình tốt với người dùng retry vì lỗi.
+A template with many runs does not guarantee successful production services. Measure the funnel from start, scaffold completion, build, deploy, to a service having an owner/docs/runbook. Distinguish repeat users returning because the workflow works well from users retrying due to errors.
 
-### 13.3. Kết hợp định lượng và định tính
+### 13.3. Combining Quantitative and Qualitative Data
 
-Metric cho biết điều gì thay đổi; interview/follow-up giúp giải thích vì sao. Sau pilot, phỏng vấn cả người hoàn tất nhanh lẫn người bỏ dở để tìm failure mode và nhu cầu chưa được đáp ứng.
+Metrics reveal what changed; interviews and follow-ups explain why. After the pilot, interview both users who finished quickly and those who abandoned the flow to identify failure modes and unmet needs.
 
-## 14. Quản trị research và quyền riêng tư
+## 14. Research Governance and Privacy
 
-Khảo sát developer cần minh bạch mục đích và bảo vệ người tham gia.
+Developer surveys must be transparent in purpose and protect participants.
 
-- Nói rõ nghiên cứu dùng để cải thiện quy trình, không dùng để đánh giá hiệu suất cá nhân.
-- Chỉ thu thập thông tin cần thiết.
-- Không ghi secret, token, dữ liệu khách hàng hoặc nội dung nhạy cảm.
-- Ẩn danh/pseudonymize phản hồi khi báo cáo.
-- Giới hạn quyền truy cập bản ghi phỏng vấn.
-- Đặt thời hạn lưu và xóa dữ liệu nghiên cứu.
-- Xin đồng thuận trước khi ghi âm/ghi hình hoặc quan sát màn hình.
-- Không công bố trích dẫn có thể nhận diện cá nhân nếu chưa được phép.
-- Phân biệt feedback tự nguyện với telemetry vận hành.
+- State clearly that research is used to improve workflows, not to evaluate individual performance.
+- Collect only necessary data.
+- Never record secrets, tokens, customer data, or sensitive content.
+- Anonymize/pseudonymize feedback when reporting.
+- Restrict access to interview recordings/transcripts.
+- Set retention and deletion timelines for research data.
+- Obtain consent before recording audio/video or observing screens.
+- Do not publish identifiable quotes without permission.
+- Separate voluntary feedback from operational telemetry.
 
-Telemetry portal cần có notice, retention và access policy phù hợp. Không biến research analytics thành công cụ theo dõi năng suất cá nhân.
+Portal telemetry must have appropriate notices, retention, and access policies. Never turn research analytics into an individual productivity surveillance tool.
 
-### 14.1. Quyền truy cập và security review
+### 14.1. Access Control and Security Review
 
-Nếu journey liên quan đến tạo repository, cấp secret, triển khai hoặc truy cập cloud, mời security/IAM owner tham gia từ đầu. Xác định actor, scope, approval, audit event và cách revoke. Không để trải nghiệm self-service tạo đường vòng qua policy.
+If a journey involves creating repositories, provisioning secrets, deploying, or accessing cloud resources, involve security/IAM owners from the start. Define actors, scopes, approvals, audit events, and revocation mechanisms. Never let self-service experiences create a bypass around policy.
 
-## 15. Workshop chọn hành trình ưu tiên
+## 15. Priority Journey Selection Workshop
 
-Tổ chức workshop với developer đại diện, platform, SRE, security và engineering lead.
+Host a workshop with representative developers, platform engineers, SREs, security, and engineering leads.
 
-### Agenda tham khảo (90 phút)
+### Reference Agenda (90 Minutes)
 
-| Thời gian | Hoạt động | Đầu ra |
+| Duration | Activity | Output |
 |---:|---|---|
-| 0–10 phút | Mục tiêu và phạm vi | Research question thống nhất |
-| 10–25 phút | Chia sẻ evidence | Pain point đã xác minh |
-| 25–45 phút | Journey mapping | As-is journey |
-| 45–60 phút | Nguyên nhân và dependency | Root causes, blockers |
-| 60–75 phút | Scoring candidates | Bảng điểm và hard constraints |
-| 75–85 phút | Chọn pilot | Journey, persona, scope |
-| 85–90 phút | Owner và next step | Decision record |
+| 0–10 min | Objectives and scope | Agreed research questions |
+| 10–25 min | Share evidence | Verified pain points |
+| 25–45 min | Journey mapping | As-is journey |
+| 45–60 min | Root causes and dependencies | Root causes, blockers |
+| 60–75 min | Scoring candidates | Scoreboard and hard constraints |
+| 75–85 min | Select pilot | Journey, persona, scope |
+| 85–90 min | Owners and next steps | Decision record |
 
-### 15.1. Quy tắc workshop
+### 15.1. Workshop Rules
 
-- Mỗi pain point phải có evidence hoặc được đánh dấu hypothesis.
-- Tách problem statement khỏi solution idea.
-- Ghi ý kiến thiểu số và rủi ro chưa giải quyết.
-- Dùng silent scoring trước thảo luận để giảm ảnh hưởng người nói lớn.
-- Nếu điểm bằng nhau, so sánh dependency, risk và khả năng đo.
-- Ghi người ra quyết định và lý do chọn.
+- Every pain point must have evidence or be marked as a hypothesis.
+- Separate problem statements from solution ideas.
+- Record minority opinions and unresolved risks.
+- Use silent scoring before discussion to reduce dominance by vocal participants.
+- If scores tie, compare dependencies, risks, and measurability.
+- Record the decision maker and the rationale.
 
-### 15.2. Điều phối workshop multi-team
+### 15.2. Facilitating Multi-Team Workshops
 
-Các team có thể có quy trình, runtime và mức trưởng thành khác nhau. Không lấy workflow của team có nhiều người tham dự nhất làm chuẩn mặc định. Trước khi chốt journey:
+Teams may have different workflows, runtimes, and maturity levels. Do not adopt the workflow of the team with the most attendees as the default standard. Before finalizing the journey:
 
-- So sánh bước chung với bước chỉ xuất hiện ở một team.
-- Ghi ngoại lệ theo loại service, môi trường và policy.
-- Tách vấn đề do platform dùng chung khỏi vấn đề thuộc quy trình cục bộ.
-- Xác định dependency owner khi một bước cần SCM, IAM, cloud hoặc security team.
-- Chọn pilot có tính đại diện nhưng giới hạn đủ nhỏ để đo và hỗ trợ.
-- Ghi rõ trường hợp nào chưa được pilot bao phủ và cách xem xét ở vòng tiếp theo.
+- Compare shared steps with team-specific steps.
+- Record exceptions by service type, environment, and policy.
+- Separate shared platform issues from local workflow issues.
+- Identify dependency owners when a step involves SCM, IAM, cloud, or security teams.
+- Select a pilot that is representative yet narrow enough to measure and support.
+- Explicitly document cases excluded from the pilot and how they will be revisited in the next cycle.
 
-Nếu các team bất đồng về ưu tiên, quay lại evidence, tần suất, impact và hard constraints. Có thể chọn một journey chung làm nền tảng rồi giữ các bước đặc thù thành extension có owner rõ ràng.
+If teams disagree on priorities, return to evidence, frequency, impact, and hard constraints. You can select one shared journey as the foundation and keep specialized steps as extensions with clear owners.
 
-## 16. Mẫu research brief và decision record
+## 16. Sample Research Brief and Decision Record
 
 ~~~yaml
 research:
@@ -602,149 +602,149 @@ decision:
     - auditability
 ~~~
 
-Đây là mẫu tham khảo, không phải schema Backstage bắt buộc. Tổ chức có thể lưu decision record trong hệ thống quản lý công việc hoặc tài liệu platform governance.
+This is a reference template, not a mandatory Backstage schema. Organizations can store decision records in work tracking systems or platform governance documentation.
 
-## 17. Bài thực hành: khảo sát và chọn một journey cho Backstage portal
+## 17. Lab Exercise: Surveying and Selecting a Journey for the Backstage Portal
 
-### Mục tiêu
+### Objectives
 
-- Xác định các persona và stakeholder.
-- Thu thập evidence từ interview, survey và workflow observation.
-- Vẽ as-is journey và xác định pain point.
-- Chấm điểm nhiều journey candidates.
-- Chọn pilot phù hợp với capability của Backstage.
-- Xác định baseline, success metric và guardrail.
+- Identify personas and stakeholders.
+- Gather evidence from interviews, surveys, and workflow observations.
+- Map the as-is journey and pinpoint pain points.
+- Score multiple journey candidates.
+- Select a pilot suited to Backstage capabilities.
+- Define baselines, success metrics, and guardrails.
 
-### Điều kiện thực hành
+### Prerequisites
 
-- Nhóm 3–5 người gồm platform engineer và developer đại diện.
-- Có ít nhất hai nhóm service khác nhau để so sánh.
-- Một mẫu workflow tạo service hoặc xử lý incident gần đây.
-- Có thể xem ticket/lead time đã được phép sử dụng.
-- Không dùng secret, dữ liệu khách hàng hoặc thông tin cá nhân không cần thiết.
-- Có facilitator và người ghi nhận evidence.
+- A group of 3–5 people including platform engineers and representative developers.
+- At least two different service groups for comparison.
+- A recent service creation or incident handling workflow sample.
+- Authorized access to review tickets/lead times.
+- No secrets, customer data, or unnecessary personal information.
+- A facilitator and a note-taker to record evidence.
 
-### Thực hành A — Chuẩn bị nghiên cứu
+### Practice A — Prepare Research
 
-1. Chọn 2–3 journey candidates, ví dụ tìm owner, tạo service mới, tìm runbook.
-2. Viết research question cho từng journey.
-3. Xác định persona, participant criteria và phương pháp.
-4. Soạn bộ câu hỏi trung lập.
-5. Chốt cách lưu feedback và thời hạn retention.
+1. Select 2–3 journey candidates, such as finding an owner, creating a new service, or finding a runbook.
+2. Write research questions for each journey.
+3. Define personas, participant criteria, and methods.
+4. Draft a neutral question guide.
+5. Finalize feedback storage and retention timelines.
 
-### Thực hành B — Phỏng vấn và quan sát
+### Practice B — Interviews and Observation
 
-1. Phỏng vấn developer về lần gần nhất họ hoàn thành journey.
-2. Yêu cầu walkthrough thao tác thực tế hoặc artifact đã được redact.
-3. Ghi active time, wait time, tool switching và rework.
-4. Ghi pain point bằng câu nói/hành vi có bằng chứng.
-5. Đánh dấu giả thuyết chưa được xác minh.
-6. Phỏng vấn thêm stakeholder về policy/dependency.
+1. Interview developers about the last time they completed the journey.
+2. Ask for a walkthrough of real actions or redacted artifacts.
+3. Record active time, wait time, tool switching, and rework.
+4. Capture pain points using evidenced quotes/behaviors.
+5. Flag unverified hypotheses.
+6. Interview additional stakeholders on policies and dependencies.
 
-### Thực hành C — Lập journey map
+### Practice C — Build Journey Map
 
-1. Vẽ trigger và outcome.
-2. Liệt kê từng user action.
-3. Ghi touchpoint, system owner và backend process.
-4. Ghi wait time, failure, workaround và emotion.
-5. Tách as-is khỏi to-be.
-6. Xác định bước Backstage có thể hỗ trợ và bước cần tích hợp khác.
+1. Draw the trigger and outcome.
+2. List each user action.
+3. Record touchpoints, system owners, and backend processes.
+4. Record wait times, failures, workarounds, and emotions.
+5. Separate as-is from to-be.
+6. Identify steps Backstage can support and steps requiring other integrations.
 
-### Thực hành D — Ưu tiên
+### Practice D — Prioritize
 
-1. Chọn tiêu chí và trọng số trước khi chấm.
-2. Chấm từng journey theo impact, reach, time/cost, alignment, feasibility, evidence và risk.
-3. Đánh dấu hard constraints.
-4. Lập dependency map.
-5. Chọn một pilot journey và ghi lý do.
-6. Ghi rõ journey chưa chọn và điều kiện xem xét lại.
+1. Choose criteria and weights before scoring.
+2. Score each journey on impact, reach, time/cost, alignment, feasibility, evidence, and risk.
+3. Flag hard constraints.
+4. Build a dependency map.
+5. Select one pilot journey and document the rationale.
+6. Document unselected journeys and conditions for re-evaluation.
 
-### Thực hành E — Định nghĩa pilot
+### Practice E — Define Pilot
 
-1. Chọn team pilot và owner.
-2. Xác định capability Backstage hỗ trợ.
-3. Xác định hệ thống phụ thuộc.
-4. Định nghĩa success metric và baseline.
-5. Định nghĩa security/permission guardrail.
-6. Viết failure path, support path và rollback/disable plan.
-7. Đặt thời gian review sau pilot.
+1. Select the pilot team and owner.
+2. Identify supporting Backstage capabilities.
+3. Identify dependent systems.
+4. Define success metrics and baseline.
+5. Define security/permission guardrails.
+6. Write failure paths, support paths, and a rollback/disable plan.
+7. Set a post-pilot review date.
 
-### Nhật ký nghiên cứu
+### Research Log
 
-| Evidence | Nguồn | Quan sát | Mức tin cậy | Hành động |
+| Evidence | Source | Observation | Confidence level | Action |
 |---|---|---|---|---|
-| Active time | Walkthrough | Ghi số đo thực tế | Cao/trung bình/thấp | Kiểm chứng |
-| Wait time | Ticket/workflow | Ghi thời gian chờ | Cao/trung bình/thấp | Tìm dependency |
-| Rework | Interview/PR | Ghi bước phải làm lại | Cao/trung bình/thấp | Xác định nguyên nhân |
-| Ownership gap | Catalog sample | Ghi entity thiếu/sai owner | Cao/trung bình/thấp | Đánh giá metadata |
-| Documentation gap | Search/interview | Ghi nội dung không tìm thấy | Cao/trung bình/thấp | Xem TechDocs |
-| Tool switching | Observation | Ghi số công cụ chuyển qua | Cao/trung bình/thấp | Map integration |
+| Active time | Walkthrough | Record actual measurements | High/medium/low | Verify |
+| Wait time | Ticket/workflow | Record waiting duration | High/medium/low | Find dependency |
+| Rework | Interview/PR | Record repeated steps | High/medium/low | Identify root cause |
+| Ownership gap | Catalog sample | Record missing/wrong entity owners | High/medium/low | Assess metadata |
+| Documentation gap | Search/interview | Record unfindable content | High/medium/low | Review TechDocs |
+| Tool switching | Observation | Record number of tools switched across | High/medium/low | Map integration |
 
-Không điền số liệu giả. Ghi nguồn, ngày thu thập và phạm vi mẫu.
+Do not fabricate numbers. Record the source, collection date, and sample scope.
 
-## 18. Deliverables và tiêu chí nghiệm thu
+## 18. Deliverables and Acceptance Criteria
 
-| Deliverable | Tiêu chí nghiệm thu |
+| Deliverable | Acceptance criteria |
 |---|---|
-| Research brief | Có objective, scope, persona, method và decision |
-| Interview/survey guide | Câu hỏi trung lập, tập trung hành vi gần đây |
-| Evidence log | Có nguồn, timestamp, phạm vi và confidence |
-| Persona/JTBD | Dựa trên công việc và bối cảnh có bằng chứng |
-| As-is journey map | Có action, touchpoint, wait, pain point và backend dependency |
-| Root-cause analysis | Phân biệt symptom, cause và solution |
-| Prioritization matrix | Có trọng số, rating, hard constraint và rationale |
-| Selected journey | Có persona, trigger, outcome và owner |
-| Backstage capability map | Capability gắn với pain point và dependency cụ thể |
-| Pilot plan | Có scope, metric, baseline, guardrail và failure path |
-| Decision record | Ghi quyết định, người chịu trách nhiệm và lý do |
+| Research brief | Includes objective, scope, personas, methods, and decision |
+| Interview/survey guide | Neutral questions focusing on recent behavior |
+| Evidence log | Includes source, timestamp, scope, and confidence |
+| Persona/JTBD | Grounded in evidenced jobs and contexts |
+| As-is journey map | Includes actions, touchpoints, wait times, pain points, and backend dependencies |
+| Root-cause analysis | Separates symptoms, causes, and solutions |
+| Prioritization matrix | Includes weights, ratings, hard constraints, and rationale |
+| Selected journey | Includes persona, trigger, outcome, and owner |
+| Backstage capability map | Capabilities mapped to specific pain points and dependencies |
+| Pilot plan | Includes scope, metrics, baseline, guardrails, and failure paths |
+| Decision record | Records decision, accountable owner, and rationale |
 
-### 18.1. Điều kiện không được bỏ qua
+### 18.1. Non-Negotiable Conditions
 
-- Không chọn journey chỉ vì dễ demo hoặc đã có plugin.
-- Không dùng survey nhỏ để tuyên bố đại diện toàn tổ chức.
-- Không coi feature request là bằng chứng về root cause.
-- Không bỏ qua security/IAM approval.
-- Không triển khai pilot nếu không đo được baseline hoặc outcome.
-- Không coi số lần portal được mở là kết quả cuối cùng.
+- Do not choose a journey simply because it is easy to demo or a plugin already exists.
+- Do not use a small survey to claim organization-wide representation.
+- Do not treat a feature request as proof of a root cause.
+- Do not bypass security/IAM approvals.
+- Do not launch a pilot if baselines or outcomes cannot be measured.
+- Do not treat portal visit counts as the final outcome.
 
-## 19. Sai lầm thường gặp
+## 19. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 |---|---|---|
-| Bắt đầu từ danh sách plugin | Portal nhiều tính năng nhưng không giải quyết bottleneck | Bắt đầu từ job và journey |
-| Chỉ phỏng vấn người thích Backstage | Bỏ sót nhóm không dùng portal | Chọn mẫu đa dạng |
-| Hỏi “bạn có muốn template không?” | Dẫn dắt câu trả lời về solution | Hỏi lần gần nhất họ tạo service |
-| Chỉ đo active time | Bỏ qua approval và wait time | Đo active, wait, rework và recovery |
-| Vẽ to-be bỏ qua policy | Pilot không thể triển khai thật | Map approval/security dependency |
-| Scoring không có trọng số rõ | Xếp hạng theo cảm tính | Chốt rubric và weights trước |
-| Điểm cao lấn át hard risk | Chọn journey chưa đủ an toàn | Áp hard constraints trước scoring |
-| Chỉ đo portal adoption | Không biết outcome có tốt hơn không | Đo end-to-end success và lead time |
-| Chỉ dùng feedback định tính | Không biết mức độ phổ biến | Kết hợp survey/analytics/ticket |
-| Chỉ dùng analytics | Không hiểu nguyên nhân | Kết hợp interview/observation |
-| Thu thập PII/secret không cần thiết | Rủi ro privacy và trust | Data minimization, pseudonymization |
-| Pilot quá rộng | Khó cô lập nguyên nhân và rollback | Chọn một journey, một nhóm pilot |
-| Không ghi decision owner | Không ai chịu trách nhiệm thay đổi ưu tiên | Decision record và accountable owner |
+| Starting from a plugin list | Feature-rich portal that fails to fix bottlenecks | Start from jobs and journeys |
+| Interviewing only Backstage fans | Misses groups not using the portal | Select a diverse sample |
+| Asking "do you want a template?" | Leads answers toward a preset solution | Ask about their last service creation |
+| Measuring only active time | Overlooks approval and wait times | Measure active, wait, rework, and recovery |
+| Drawing to-be ignoring policy | Pilot cannot be deployed in reality | Map approval/security dependencies |
+| Scoring without clear weights | Ranking based on gut feel | Lock rubric and weights upfront |
+| High score overrides hard risks | Selects an unsafe journey | Apply hard constraints before scoring |
+| Measuring only portal adoption | Unknown whether outcomes improved | Measure end-to-end success and lead time |
+| Relying only on qualitative feedback | Unknown prevalence | Combine surveys, analytics, and tickets |
+| Relying only on analytics | Cannot understand why | Combine with interviews and observations |
+| Collecting unnecessary PII/secrets | Privacy and trust risks | Data minimization, pseudonymization |
+| Overly broad pilot | Hard to isolate causes and roll back | Pick one journey, one pilot group |
+| Missing decision owner | No one accountable to adjust priorities | Decision record and accountable owner |
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Check Questions
 
-1. Vì sao cần khảo sát nhu cầu trước khi chọn plugin hoặc Software Template?
-2. Phân biệt user, stakeholder và người phê duyệt.
-3. Interview, survey và contextual observation bổ trợ nhau như thế nào?
-4. Vì sao câu hỏi “bạn có muốn template không?” dễ dẫn dắt?
-5. Job To Be Done khác solution request ra sao?
-6. Journey map cần ghi những lane nào?
-7. Active time khác wait time và rework như thế nào?
-8. Làm thế nào xác minh root cause thay vì dừng ở symptom?
-9. Vì sao cần hard constraint trước khi scoring?
-10. Trọng số và thang điểm cần được chốt khi nào?
-11. Khi nào Software Catalog, Scaffolder và TechDocs phù hợp với pain point?
-12. Vì sao Backstage không nên thay thế IAM hoặc CI/CD policy?
-13. Metric nào chứng minh journey đã tốt hơn?
-14. Làm thế nào bảo vệ privacy của người tham gia research?
-15. Những evidence nào cần có trước khi nghiệm thu pilot?
+1. Why is it necessary to survey needs before choosing plugins or Software Templates?
+2. Distinguish between users, stakeholders, and approvers.
+3. How do interviews, surveys, and contextual observations complement one another?
+4. Why is the question "do you want a template?" leading?
+5. How does a Job To Be Done differ from a solution request?
+6. Which lanes should a journey map capture?
+7. How does active time differ from wait time and rework?
+8. How do you verify a root cause instead of stopping at a symptom?
+9. Why are hard constraints needed before scoring?
+10. When must weights and rating scales be finalized?
+11. When are Software Catalog, Scaffolder, and TechDocs appropriate for a pain point?
+12. Why should Backstage not replace IAM or CI/CD policies?
+13. Which metrics prove a journey has improved?
+14. How do you protect the privacy of research participants?
+15. What evidence is required before accepting a pilot?
 
-**Gợi ý đối chiếu:** (1) Để giải quyết công việc thực thay vì tối đa hóa số tính năng. (2) User thực hiện công việc; stakeholder ảnh hưởng/quan tâm kết quả; approver chịu trách nhiệm cho quyết định hoặc quyền. (3) Interview giải thích nguyên nhân, survey đo mức phổ biến, observation phát hiện hành vi/workaround. (4) Câu hỏi giả định giải pháp và giới hạn câu trả lời. (5) Job mô tả tiến bộ cần đạt; solution request đã chỉ định cách làm. (6) Trigger, action, touchpoint, information, wait, pain point, backend process, policy và outcome. (7) Active là thao tác; wait là thời gian chờ; rework là làm lại. (8) Dùng Five Whys cùng ticket, workflow, policy và observation. (9) Vì rủi ro/quyền không thể được bù bằng điểm lợi ích cao. (10) Trước khi chấm và xem kết quả. (11) Catalog cho discoverability/ownership, Scaffolder cho tạo service, TechDocs cho tài liệu gắn entity. (12) IAM/CI/CD vẫn chịu trách nhiệm cấp quyền và thực thi policy chuyên biệt. (13) Lead time, success rate, rework, wait time, ownership coverage và support demand. (14) Data minimization, consent, pseudonymization, access control và retention. (15) Research evidence, journey map, scoring, selected pilot, baseline, guardrails và decision record.
+**Reference answers:** (1) To solve real jobs rather than maximizing feature count. (2) Users perform the work; stakeholders influence or care about results; approvers hold authority over decisions or permissions. (3) Interviews explain why, surveys measure prevalence, observations uncover real behaviors/workarounds. (4) It assumes a solution and limits responses. (5) A job describes desired progress; a solution request specifies an implementation. (6) Trigger, action, touchpoint, information, wait, pain point, backend process, policy, and outcome. (7) Active is hands-on work; wait is waiting time; rework is redoing tasks. (8) Use Five Whys alongside tickets, workflows, policies, and observations. (9) Because risk/permission blockers cannot be offset by high benefit scores. (10) Before scoring and viewing results. (11) Catalog for discoverability/ownership, Scaffolder for service creation, TechDocs for entity-linked docs. (12) IAM/CI/CD remain responsible for granting permissions and enforcing specialized policies. (13) Lead time, success rate, rework, wait time, ownership coverage, and support demand. (14) Data minimization, consent, pseudonymization, access control, and retention. (15) Research evidence, journey map, scoring, selected pilot, baseline, guardrails, and decision record.
 
 ---
 
-**Nguyên tắc vận hành:** ưu tiên hành trình dựa trên công việc thật, bằng chứng và tác động đến developer. Bản đồ đầy đủ cả thao tác lẫn thời gian chờ; tách nguyên nhân khỏi giải pháp; áp hard constraints về security và ownership trước khi xếp hạng. Chỉ bắt đầu pilot khi có owner, baseline, outcome metric, dependency map và failure path rõ ràng.
+**Operating principle:** prioritize journeys based on real jobs, evidence, and developer impact. Map both actions and wait times; separate causes from solutions; apply security and ownership hard constraints before ranking. Only launch a pilot with a clear owner, baseline, outcome metrics, dependency map, and failure paths.

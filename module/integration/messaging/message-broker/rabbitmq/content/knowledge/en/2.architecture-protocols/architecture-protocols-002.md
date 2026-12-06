@@ -1,26 +1,26 @@
-# Mô hình AMQP 0-9-1 và phần mở rộng của RabbitMQ
+# The AMQP 0-9-1 Model and RabbitMQ Extensions
 
-> **Chương:** Kiến trúc và giao thức  
-> **Chủ đề:** Mô hình AMQP 0-9-1 và phần mở rộng của RabbitMQ  
-> **Bối cảnh học tập:** Xây dựng hệ thống nhắn tin bất đồng bộ với RabbitMQ, từ exchange, queue, binding và routing đến publisher confirm, consumer acknowledgement, retry, dead-letter, quorum queue, giới hạn tải và vận hành an toàn.
+> **Chapter:** Architecture and Protocols  
+> **Topic:** The AMQP 0-9-1 Model and RabbitMQ Extensions  
+> **Learning Context:** Building asynchronous messaging systems with RabbitMQ, from exchanges, queues, bindings, and routing to publisher confirms, consumer acknowledgements, retries, dead-lettering, quorum queues, load limits, and safe operations.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích luồng truyền thông `publisher → exchange → binding → queue → consumer`, vai trò của `connection`, `channel` và `virtual host` trong AMQP 0-9-1.
-2. Chọn đúng loại exchange (`direct`, `fanout`, `topic`, `headers`), viết routing key và binding key cho một tình huống thực tế.
-3. Phân biệt chức năng chuẩn của AMQP 0-9-1 với các phần mở rộng và đặc điểm triển khai của RabbitMQ.
-4. Phân biệt `publisher confirm`, `basic.return` và `consumer acknowledgement` để thiết kế truyền nhận đáng tin cậy.
-5. Đọc và giải thích một ví dụ Java AMQP client có khai báo topology, gửi message, xử lý lỗi và dead-letter.
+1. Explain the `publisher → exchange → binding → queue → consumer` communication flow and the roles of `connection`, `channel`, and `virtual host` in AMQP 0-9-1.
+2. Choose the right exchange type (`direct`, `fanout`, `topic`, `headers`) and write routing keys and binding keys for a real-world scenario.
+3. Distinguish standard AMQP 0-9-1 functionality from RabbitMQ extensions and implementation characteristics.
+4. Distinguish `publisher confirm`, `basic.return`, and `consumer acknowledgement` to design reliable message delivery and consumption.
+5. Read and explain a Java AMQP client example that declares topology, sends messages, handles errors, and uses dead-lettering.
 
-## 1. AMQP 0-9-1 định nghĩa điều gì?
+## 1. What Does AMQP 0-9-1 Define?
 
-**AMQP 0-9-1 (Advanced Message Queuing Protocol 0-9-1)** là giao thức nhắn tin nhị phân ở tầng ứng dụng. Với RabbitMQ, client giao tiếp với broker qua các lệnh của giao thức để khai báo exchange/queue, thiết lập binding, gửi thông điệp và tiêu thụ thông điệp. AMQP 0-9-1 còn định nghĩa định dạng khung truyền (frame), vòng đời kết nối và những thuộc tính của thông điệp.
+**AMQP 0-9-1 (Advanced Message Queuing Protocol 0-9-1)** is a binary application-layer messaging protocol. With RabbitMQ, clients communicate with the broker using protocol commands to declare exchanges and queues, establish bindings, publish messages, and consume messages. AMQP 0-9-1 also defines the wire frame format, connection lifecycle, and message properties.
 
-Đối tượng gửi thông điệp gọi là **publisher**; đối tượng nhận và xử lý thông điệp gọi là **consumer**. Publisher công bố thông điệp vào **exchange** kèm **routing key**; exchange dựa trên các **binding** để định tuyến vào một hoặc nhiều **queue**. Consumer nhận thông điệp từ queue.
+The sender of a message is called a **publisher**; the receiver that processes messages is called a **consumer**. A publisher publishes a message to an **exchange** with a **routing key**; the exchange uses **bindings** to route it into one or more **queues**. Consumers receive messages from queues.
 
-Khái niệm quan trọng: **publisher thông thường gửi đến exchange, không gửi trực tiếp vào queue**. Việc đặt routing key trùng tên queue khi dùng *default exchange* chỉ là một trường hợp định tuyến đặc biệt.
+Key concept: **publishers normally send to an exchange, not directly into a queue**. Setting the routing key to match a queue name when using the *default exchange* is just a special routing case.
 
 ```mermaid
 flowchart LR
@@ -33,97 +33,97 @@ flowchart LR
     C2 -.->|"basic.ack / basic.nack"| Q2
 ```
 
-*Ví dụ:* Dịch vụ đặt hàng phát sự kiện `orders.payment.requested` vào topic exchange `orders.events`. Queue thanh toán đăng ký binding `orders.payment.*` để nhận loại sự kiện liên quan; queue phân tích có thể đăng ký `orders.#` để nhận nhiều nhóm sự kiện. Mỗi queue có vòng đời thông điệp và nhóm consumer độc lập.
+*Example:* An order service emits an `orders.payment.requested` event to the `orders.events` topic exchange. The payment queue registers binding `orders.payment.*` to receive related events; the analytics queue can register `orders.#` to receive broader event groups. Each queue has an independent message lifecycle and consumer group.
 
-**Không nhầm AMQP 0-9-1 với AMQP 1.0:** đây là hai giao thức khác nhau về mô hình và wire protocol; phiên bản 1.0 không đơn thuần là bản nâng cấp tương thích ngược. Một client AMQP 0-9-1 không thể tự đổi cổng hay cấu hình để trở thành client AMQP 1.0. RabbitMQ có thể hỗ trợ cả hai nhưng cần chọn đúng thư viện và cách lập trình cho mỗi giao thức.
+**Do not confuse AMQP 0-9-1 with AMQP 1.0:** these are two different protocols in both model and wire protocol; version 1.0 is not simply a backward-compatible upgrade. An AMQP 0-9-1 client cannot simply change a port or configuration setting to become an AMQP 1.0 client. RabbitMQ can support both, but you must choose the right library and programming model for each protocol.
 
-## 2. Các thành phần của mô hình
+## 2. Components of the Model
 
-| Thành phần | Vai trò | Điểm dễ nhầm |
+| Component | Role | Common Pitfall |
 |---|---|---|
-| **Broker** | Máy chủ RabbitMQ tiếp nhận, định tuyến, lưu giữ và giao thông điệp. | Broker có thể gồm nhiều node trong cluster; AMQP không tự bảo đảm HA cho từng queue. |
-| **Virtual host (vhost)** | Không gian tên và ranh giới phân quyền cho exchange, queue, binding. | Hai queue trùng tên ở hai vhost là hai tài nguyên khác nhau. |
-| **Connection** | Kết nối mạng dài hạn của client tới broker, thường qua TCP/TLS. | Không nên tạo một TCP connection mới cho mỗi message. |
-| **Channel** | Phiên logic được ghép kênh trên một connection; hầu hết lệnh AMQP thực thi trên channel. | Delivery tag và publisher confirm sequence được đánh số trong phạm vi channel; không dùng chung một `Channel` Java giữa các luồng đồng thời. |
-| **Exchange** | Điểm nhận message để quyết định nơi định tuyến. | Exchange không phải kho chứa backlog như queue. |
-| **Queue** | Nơi message chờ consumer và giữ trạng thái delivery/ack. | Một queue có thể có nhiều consumer cạnh tranh nhận message, không phải mỗi consumer nhận một bản sao. |
-| **Binding** | Quy tắc nối exchange tới queue; có thể gắn binding key hoặc arguments. | Binding key không đồng nghĩa với routing key: chúng được so khớp theo loại exchange. |
-| **Routing key** | Chuỗi do publisher gửi cùng thông điệp. | Ý nghĩa phụ thuộc exchange type; fanout bỏ qua khóa này. |
-| **Message** | Payload dạng byte cùng properties/headers (ví dụ `content-type`, `message-id`, `delivery-mode`). | Broker không tự hiểu cấu trúc JSON hay business semantics của payload. |
-| **Consumer** | Subscription nhận delivery từ một queue và xử lý nó. | `basic.consume` đăng ký dòng delivery; `basic.get` chỉ lấy một lần và không nên dùng để polling liên tục. |
+| **Broker** | The RabbitMQ server that accepts, routes, stores, and delivers messages. | A broker may consist of multiple nodes in a cluster; AMQP does not automatically guarantee HA for individual queues. |
+| **Virtual host (vhost)** | A namespace and permission boundary for exchanges, queues, and bindings. | Two identically named queues in two vhosts are two distinct resources. |
+| **Connection** | A long-lived client network connection to the broker, usually over TCP/TLS. | Do not open a new TCP connection for every message. |
+| **Channel** | A logical session multiplexed over a connection; most AMQP commands execute on a channel. | Delivery tags and publisher confirm sequence numbers are scoped per channel; do not share a single Java `Channel` across concurrent threads. |
+| **Exchange** | The entry point receiving messages to decide routing destinations. | An exchange is not a backlog store like a queue. |
+| **Queue** | Where messages await consumers and delivery/ack state is tracked. | One queue can have multiple competing consumers; not every consumer receives a copy. |
+| **Binding** | A rule connecting an exchange to a queue; may include a binding key or arguments. | Binding key is not synonymous with routing key: they are matched according to exchange type. |
+| **Routing key** | A string sent by the publisher along with a message. | Its meaning depends on the exchange type; `fanout` ignores this key. |
+| **Message** | A byte payload plus properties/headers (e.g., `content-type`, `message-id`, `delivery-mode`). | The broker does not inherently interpret JSON structure or payload business semantics. |
+| **Consumer** | A subscription receiving deliveries from a queue and processing them. | `basic.consume` registers a delivery stream; `basic.get` fetches a single message and should not be used for continuous polling. |
 
-### 2.1 Connection, channel và các frame
+### 2.1 Connections, Channels, and Frames
 
-Client thường mở một connection, thực hiện bắt tay giao thức và xác thực, sau đó tạo một hoặc nhiều channel. Một connection có thể multiplex nhiều channel; mỗi channel có vòng đời và điều kiện lỗi riêng. Hành động khai báo một queue đã tồn tại nhưng có thuộc tính không tương thích có thể gây lỗi `PRECONDITION_FAILED` và broker đóng **channel** liên quan.
+A client typically opens one connection, performs protocol handshake and authentication, and then creates one or more channels. One connection can multiplex many channels; each channel has its own lifecycle and error conditions. Attempting to declare an already existing queue with incompatible attributes can raise `PRECONDITION_FAILED` and cause the broker to close the affected **channel**.
 
-Ở mức wire protocol, lệnh AMQP 0-9-1 được đóng vào các frame chính: **method frame** (thao tác như `basic.publish`, `queue.declare`), **content header frame** (properties, kích thước body), **content body frame** (các mảnh payload) và **heartbeat frame** (phát hiện kết nối không hoạt động). Một message lớn có thể dùng nhiều body frame; ứng dụng thường không cần tự ghép các frame này vì thư viện client đã làm.
+At the wire protocol level, AMQP 0-9-1 commands are packaged into main frame types: **method frames** (operations such as `basic.publish`, `queue.declare`), **content header frames** (properties, body size), **content body frames** (payload chunks), and **heartbeat frames** (detecting idle/dead connections). A large message may span multiple body frames; applications usually do not assemble these frames manually because the client library handles it.
 
-Lý do cần channel: tái sử dụng connection giúp giảm chi phí tạo TCP/TLS, đồng thời vẫn cô lập nhiều luồng giao tiếp logic. Trong Java client, nhiều thread có thể chia sẻ connection, nhưng **nên dùng channel riêng cho mỗi thread hoặc thành phần có thao tác đồng thời**.
+Why channels are needed: reusing a connection reduces TCP/TLS setup overhead while still isolating multiple logical communication streams. In the Java client, multiple threads may share a connection, but **each thread or concurrent component should use its own channel**.
 
-### 2.2 Chu trình gửi và nhận
+### 2.2 Send and Receive Cycle
 
-1. Ứng dụng khai báo exchange và queue bằng các lệnh `exchange.declare`, `queue.declare`; sau đó tạo binding qua `queue.bind`. Trong thực tế, topology có thể do ứng dụng hoặc hệ thống triển khai tạo trước.
-2. Publisher gửi message bằng `basic.publish`, chỉ định exchange, routing key, properties và body.
-3. Exchange duyệt các binding phù hợp để đưa message tới **0, 1 hoặc nhiều queue**. Một queue được định tuyến tới bởi nhiều binding phù hợp vẫn không vì thế nhận nhiều bản sao của cùng một lần publish.
-4. Broker giao message tới consumer bằng `basic.deliver` sau khi client đăng ký `basic.consume`. Consumer có thể xử lý thành công, từ chối hoặc yêu cầu phát lại.
-5. Khi bật manual acknowledgement, consumer gửi `basic.ack` sau khi xử lý thành công; nếu kết nối/channel mất trước khi ack, những delivery chưa ack có thể được giao lại.
+1. The application declares exchanges and queues using `exchange.declare` and `queue.declare`, then creates bindings via `queue.bind`. In practice, topology may be pre-provisioned by the application or deployment automation.
+2. The publisher sends a message using `basic.publish`, specifying the exchange, routing key, properties, and body.
+3. The exchange evaluates matching bindings to deliver the message to **0, 1, or many queues**. A queue matched by multiple bindings for the same publish still does not receive duplicate copies of that single publish.
+4. The broker delivers the message to a consumer with `basic.deliver` after the client registers via `basic.consume`. The consumer can process it successfully, reject it, or request redelivery.
+5. When manual acknowledgement is enabled, the consumer sends `basic.ack` after successful processing; if the connection or channel drops before acking, unacknowledged deliveries may be redelivered.
 
-Hai khái niệm **durable** và **persistent** cần xét riêng. `durable=true` ở queue/exchange nói về tài nguyên sau khi broker khởi động lại; `delivery_mode=2` đánh dấu message persistent trong AMQP 0-9-1. Để bảo vệ dữ liệu khi có lỗi, cần kết hợp cấu hình queue phù hợp với publisher confirm và xử lý ack/idempotency ở ứng dụng.
+The concepts **durable** and **persistent** should be considered separately. `durable=true` on a queue or exchange governs whether the resource definition survives a broker restart; `delivery_mode=2` marks a message as persistent in AMQP 0-9-1. To protect data on failures, combine appropriate queue configuration with publisher confirms and application-side acknowledgement/idempotency.
 
-## 3. Bốn loại exchange cơ bản
+## 3. The Four Basic Exchange Types
 
-| Exchange type | Quy tắc định tuyến | Tình huống điển hình |
+| Exchange Type | Routing Rule | Typical Use Case |
 |---|---|---|
-| `direct` | Routing key phải khớp **chính xác** binding key. | Định tuyến theo tác vụ hay sự kiện cụ thể: `invoice.created`. |
-| `fanout` | Gửi tới mọi queue được bind; không xét routing key. | Phát thông báo cùng lúc cho nhiều dịch vụ độc lập. |
-| `topic` | Ghép các phân đoạn ngăn bằng dấu chấm; `*` khớp đúng một phân đoạn, `#` khớp không hoặc nhiều phân đoạn. | Nhóm sự kiện: `orders.created`, `orders.payment.failed`. |
-| `headers` | So khớp headers theo arguments của binding, thường dùng `x-match=all` hoặc `x-match=any`. | Định tuyến theo metadata khi routing key không thuận tiện. |
+| `direct` | The routing key must **exactly** match the binding key. | Routing specific tasks or events: `invoice.created`. |
+| `fanout` | Sends to every bound queue; ignores the routing key. | Broadcasting notifications simultaneously to multiple independent services. |
+| `topic` | Matches dot-separated segments; `*` matches exactly one segment, `#` matches zero or more segments. | Event hierarchies: `orders.created`, `orders.payment.failed`. |
+| `headers` | Matches headers using binding arguments, typically `x-match=all` or `x-match=any`. | Metadata-based routing when a routing key is inconvenient. |
 
-Ví dụ với topic exchange `orders.events`:
+Example with topic exchange `orders.events`:
 
-| Binding key | `orders.created` | `orders.payment.requested` | `orders.payment.failed` |
+| Binding Key | `orders.created` | `orders.payment.requested` | `orders.payment.failed` |
 |---|:---:|:---:|:---:|
 | `orders.*` | ✓ | ✗ | ✗ |
 | `orders.payment.*` | ✗ | ✓ | ✓ |
 | `orders.#` | ✓ | ✓ | ✓ |
 | `orders.payment.#` | ✗ | ✓ | ✓ |
 
-`orders.*` không nhận `orders.payment.failed` vì thông điệp có ba phân đoạn; ký tự `*` chỉ khớp **một** phân đoạn. Dùng `#` khi thật sự cần nhận mọi mức con; binding quá rộng dễ tăng lưu lượng ngoài dự kiến.
+`orders.*` does not receive `orders.payment.failed` because the routing key has three segments, and `*` matches only **one** segment. Use `#` only when you genuinely need all sub-levels; overly broad bindings can cause unexpected traffic growth.
 
-### Default exchange
+### Default Exchange
 
-RabbitMQ có một exchange mặc định kiểu `direct` với **tên chuỗi rỗng** (`""`). Khi khai báo queue, queue được tự động bind với default exchange bằng chính tên queue làm routing key. Do đó:
+RabbitMQ provides a pre-declared `direct` default exchange with an **empty string name** (`""`). Whenever a queue is declared, it is automatically bound to the default exchange with its own queue name as the routing key. Therefore:
 
 ```java
 channel.basicPublish("", "orders.payment.q", null, payload);
 ```
 
-sẽ định tuyến tới queue tên `orders.payment.q` nếu queue đó tồn tại và việc publish được cho phép. Đây vẫn là **publish đến exchange**, dù mã có cảm giác như gửi trực tiếp tới queue. Ví dụ dùng default exchange thuận tiện cho tác vụ đơn giản; với kiến trúc sự kiện, exchange có tên riêng thường làm topology dễ mở rộng hơn.
+routes to the queue named `orders.payment.q` if that queue exists and publishing is permitted. This is still **publishing to an exchange**, even though the code looks like sending directly to a queue. Using the default exchange is convenient for simple tasks; in event-driven architectures, explicitly named exchanges usually make topology easier to evolve.
 
-### Khi không có binding phù hợp
+### When No Binding Matches
 
-- Nếu publisher bật cờ `mandatory=true`, RabbitMQ có thể gửi `basic.return` để báo message không được định tuyến tới queue nào. Ứng dụng phải đăng ký return callback để quan sát.
-- Nếu `mandatory=false` và không có cơ chế định tuyến thay thế, message không định tuyến được có thể bị loại bỏ.
-- Nếu exchange có **alternate exchange** (một phần mở rộng của RabbitMQ), message không khớp binding có thể được định tuyến tiếp sang exchange dự phòng.
-- **Publisher confirm ACK không chứng minh consumer đã xử lý message**. Một message không định tuyến được vẫn có thể được broker confirm sau khi broker xử lý việc định tuyến.
+- If the publisher sets `mandatory=true`, RabbitMQ can send `basic.return` to report that the message could not be routed to any queue. The application must register a return callback to observe this.
+- If `mandatory=false` and no fallback routing mechanism exists, an unroutable message may be dropped.
+- If the exchange has an **alternate exchange** (a RabbitMQ extension), messages matching no binding can be routed onward to the fallback exchange.
+- **A publisher confirm ACK does not prove a consumer processed the message.** Even an unroutable message can still be confirmed by the broker after the broker finishes routing evaluation.
 
-## 4. Các thao tác AMQP 0-9-1 cần nhớ
+## 4. Essential AMQP 0-9-1 Operations
 
-| Lệnh/khái niệm | Hướng | Công dụng |
+| Command/Concept | Direction | Purpose |
 |---|---|---|
-| `exchange.declare` / `queue.declare` / `queue.bind` | Client → broker | Khai báo topology và nối exchange với queue. |
-| `basic.publish` | Publisher → broker | Gửi message tới exchange cùng routing key. |
-| `basic.consume` | Client → broker | Đăng ký consumer để broker đẩy các delivery về. |
-| `basic.deliver` | Broker → consumer | Giao một message đã được queue chọn cho consumer. |
-| `basic.get` | Client ↔ broker | Lấy từng message theo yêu cầu; không phù hợp làm cơ chế tiêu thụ liên tục. |
-| `basic.qos` | Consumer client → broker | Giới hạn số delivery chưa ack được phép nhận (prefetch). |
-| `basic.ack` | Consumer → broker | Thừa nhận message đã xử lý; trong chế độ publisher confirm, broker cũng dùng tên method này để confirm phía publisher. |
-| `basic.reject` | Consumer → broker | Từ chối một delivery, có thể yêu cầu requeue. |
-| `basic.return` | Broker → publisher | Trả message không định tuyến được khi điều kiện `mandatory` tương ứng. |
+| `exchange.declare` / `queue.declare` / `queue.bind` | Client → broker | Declares topology and connects exchanges to queues. |
+| `basic.publish` | Publisher → broker | Sends a message to an exchange with a routing key. |
+| `basic.consume` | Client → broker | Registers a consumer so the broker pushes deliveries. |
+| `basic.deliver` | Broker → consumer | Delivers a message selected by a queue to a consumer. |
+| `basic.get` | Client ↔ broker | Fetches one message on demand; unsuitable as a continuous consumption mechanism. |
+| `basic.qos` | Consumer client → broker | Limits the number of unacknowledged deliveries allowed in flight (prefetch). |
+| `basic.ack` | Consumer → broker | Acknowledges a processed message; in publisher confirm mode, the broker also uses this method name to confirm publishes. |
+| `basic.reject` | Consumer → broker | Rejects a single delivery, optionally requesting requeue. |
+| `basic.return` | Broker → publisher | Returns an unroutable message when the corresponding `mandatory` condition applies. |
 
-**Ý nghĩa của một message không do AMQP áp đặt.** Ví dụ payload `{"orderId":"A123","event":"PaymentRequested"}` chỉ là bytes; ứng dụng quyết định cách serialize, schema, xử lý trùng và tính nhất quán với cơ sở dữ liệu.
+**Message semantics are not imposed by AMQP.** For example, a payload `{"orderId":"A123","event":"PaymentRequested"}` is just bytes; the application decides serialization, schema, deduplication, and database consistency.
 
-## 5. Ba tín hiệu dễ nhầm: confirm, return và ack
+## 5. Three Easily Confused Signals: Confirm, Return, and Ack
 
 ```mermaid
 sequenceDiagram
@@ -131,104 +131,104 @@ sequenceDiagram
     participant B as RabbitMQ
     participant C as Consumer
     P->>B: basic.publish(exchange, routingKey, mandatory=true)
-    Note over B: Kiểm tra binding; chuyển message vào queue
+    Note over B: Evaluate bindings; enqueue message
     B-->>P: Publisher confirm: basic.ack
     B->>C: basic.deliver(deliveryTag, body)
-    Note over C: Xử lý nghiệp vụ / lưu DB
+    Note over C: Business processing / DB commit
     C-->>B: Consumer basic.ack(deliveryTag)
 ```
 
-Trong ví dụ trên, **hai lệnh `basic.ack` không cùng ý nghĩa** dù trùng tên ở wire protocol:
+In the diagram above, **the two `basic.ack` commands do not share the same meaning** even though they share the same wire method name:
 
-- **Publisher confirm** trả lời câu hỏi: broker đã nhận trách nhiệm đối với lần publish này chưa? RabbitMQ mở chế độ confirm bằng `confirm.select` (phần mở rộng RabbitMQ so với AMQP 0-9-1 gốc); broker trả ACK/NACK theo số thứ tự publish trên channel. Xử lý publish không phải phép chờ consumer xử lý xong.
-- **Consumer acknowledgement** trả lời câu hỏi: consumer có xác nhận đã xử lý delivery không? Với `autoAck=false`, consumer phải gửi `basic.ack` sau bước xử lý thành công hoặc xử lý từ chối có kiểm soát.
-- **`basic.return`** trả lời câu hỏi khác: message có bị *unroutable* khi bật `mandatory` không? Với message được return, RabbitMQ gửi `basic.return` **trước** publisher confirm của publish đó. Một publisher cần theo dõi **cả return lẫn confirm** để biết kết quả gửi thực tế.
+- **Publisher confirm** answers: has the broker taken responsibility for this publish? RabbitMQ enables confirm mode via `confirm.select` (a RabbitMQ extension beyond base AMQP 0-9-1); the broker replies with ACK/NACK keyed by publish sequence number on the channel. Confirming a publish does not wait for a consumer to finish processing.
+- **Consumer acknowledgement** answers: has the consumer confirmed it processed the delivery? With `autoAck=false`, the consumer must send `basic.ack` after successful processing or handle rejection in a controlled manner.
+- **`basic.return`** answers a different question: was the message *unroutable* when `mandatory` was enabled? For a returned message, RabbitMQ sends `basic.return` **before** the publisher confirm for that publish. A publisher must watch **both returns and confirms** to know the actual send outcome.
 
-| Kịch bản | Tín hiệu | Hành động ứng dụng |
+| Scenario | Signal | Application Action |
 |---|---|---|
-| Publish đã được queue tiếp nhận | Publisher confirm ACK | Đánh dấu lần gửi đã được broker xử lý; chờ xử lý ở consumer theo quy trình riêng. |
-| Broker không thể chịu trách nhiệm publish | Publisher confirm NACK hoặc không có confirm do mất kết nối | Xác định trạng thái chưa biết, retry có kiểm soát; thiết kế chống trùng. |
-| Không queue nào nhận và `mandatory=true` | `basic.return`, rồi có thể là confirm ACK | Sửa routing/binding hoặc chuyển thông điệp tới nhánh xử lý lỗi. |
-| Consumer xử lý thành công | Consumer `basic.ack` | Broker giải phóng delivery tương ứng. |
-| Consumer lỗi tạm thời | `basic.nack`/`basic.reject`, tùy chiến lược | Có thể requeue hoặc chuyển sang retry path có backoff. |
-| Consumer không thể xử lý | `basic.reject(requeue=false)` / `basic.nack(requeue=false)` | Nếu queue có DLX, message được dead-letter; nếu không, có thể bị loại bỏ. |
+| Publish was accepted into a queue | Publisher confirm ACK | Mark the send as handled by the broker; track consumer processing separately. |
+| Broker cannot take responsibility for the publish | Publisher confirm NACK or missing confirm due to disconnect | Treat state as unknown, retry in a controlled way; design for deduplication. |
+| No queue matched and `mandatory=true` | `basic.return`, followed potentially by confirm ACK | Fix routing/bindings or send the message to an error-handling path. |
+| Consumer succeeded | Consumer `basic.ack` | Broker frees the corresponding delivery. |
+| Consumer hit a transient error | `basic.nack`/`basic.reject`, depending on strategy | May requeue or route to a retry path with backoff. |
+| Consumer cannot process the message | `basic.reject(requeue=false)` / `basic.nack(requeue=false)` | If the queue has a DLX, the message is dead-lettered; otherwise it may be discarded. |
 
-### Delivery tag và quy tắc ack
+### Delivery Tags and Ack Rules
 
-Mỗi delivery gửi tới consumer có `deliveryTag` tăng trong phạm vi **channel**. Phải ACK/NACK bằng **đúng channel đã nhận delivery**; ack tag từ channel khác là lỗi giao thức. Cờ `multiple=true` trên `basic.ack` có thể thừa nhận hàng loạt delivery chưa ack đến tag được chỉ định; chỉ dùng khi ứng dụng thực sự biết tất cả delivery trước đó đã hoàn tất.
+Each delivery sent to a consumer has a `deliveryTag` that increments within the **channel** scope. You must ACK/NACK on the **exact channel that received the delivery**; acking a tag from another channel is a protocol error. Setting `multiple=true` on `basic.ack` batch-acknowledges all unacknowledged deliveries up to the specified tag; only use it when the application is certain all prior deliveries are complete.
 
-`autoAck=true` giải phóng trách nhiệm giao hàng ngay khi broker giao message cho client, làm tăng rủi ro mất công việc khi process chết giữa lúc xử lý. `autoAck=false` cộng với ack đúng thời điểm giúp hệ thống tiến tới **at-least-once delivery**, đồng nghĩa consumer **có thể nhận trùng**. Vì vậy các thao tác quan trọng nên **idempotent**, ví dụ dùng `messageId`/`eventId` để ghi nhận đã xử lý trong transaction của ứng dụng.
+`autoAck=true` releases delivery responsibility the moment the broker sends the message to the client, increasing the risk of lost work if the process crashes mid-processing. `autoAck=false` paired with well-timed acks moves the system toward **at-least-once delivery**, meaning consumers **can receive duplicates**. Critical operations should therefore be **idempotent**, for example by recording processed `messageId`/`eventId` values inside the application's transaction.
 
-## 6. Phần mở rộng của RabbitMQ nằm ở đâu?
+## 6. Where Do RabbitMQ Extensions Live?
 
-AMQP 0-9-1 cung cấp *extension points* như arguments trong `queue.declare`, headers hoặc các method bổ sung. RabbitMQ dùng các cơ chế đó để cung cấp tính năng ngoài phần lõi của AMQP 0-9-1. Không phải mọi broker AMQP 0-9-1 đều hiểu những tính năng dưới đây.
+AMQP 0-9-1 provides *extension points* such as arguments in `queue.declare`, headers, and additional methods. RabbitMQ uses these mechanisms to provide capabilities beyond core AMQP 0-9-1. Not every AMQP 0-9-1 broker understands the features listed below.
 
-| Nhóm | Phần mở rộng hoặc hành vi RabbitMQ | Ý nghĩa thực tế |
+| Category | RabbitMQ Extension or Behavior | Practical Meaning |
 |---|---|---|
-| Tin cậy phía publisher | **Publisher confirms** (`confirm.select`) | ACK/NACK bất đồng bộ cho lần publish, thường hiệu quả hơn giao dịch AMQP khi truyền message. |
-| Điều khiển phía consumer | **Negative acknowledgements** (`basic.nack`) | Từ chối một hoặc nhiều delivery; `basic.reject` chuẩn chỉ xử lý một delivery. |
-| Điều khiển phía consumer | **Consumer cancellation notification** | Broker thông báo consumer bị hủy từ phía server; client hỗ trợ qua capability `consumer_cancel_notify`. |
-| Cân bằng tiêu thụ | **Consumer priorities**, **single active consumer** | Ưu tiên consumer hoặc giữ đúng một consumer đang nhận delivery tại mỗi thời điểm (tính năng, điều kiện phụ thuộc queue type). |
-| Điều khiển tải | **Consumer prefetch theo consumer** | RabbitMQ diễn giải `basic.qos(prefetchCount)` theo từng consumer mới trên channel, khác cách hiểu shared prefetch của AMQP 0-9-1 gốc. |
-| Điều khiển tài nguyên | **Connection blocked/unblocked notifications** | Broker báo connection bị chặn/tạm mở lại khi áp dụng cơ chế bảo vệ tài nguyên. |
-| Định tuyến | **Exchange-to-exchange bindings** | Bind exchange nguồn sang exchange đích để phân tầng định tuyến. |
-| Định tuyến | **Alternate exchange** | Chuyển tiếp message không định tuyến được ở exchange chính sang exchange dự phòng. |
-| Vòng đời message | **TTL, dead-letter exchange (DLX), queue length limit** | Hết hạn, từ chối hoặc vượt giới hạn có thể dẫn tới loại bỏ/dead-letter. |
-| Vòng đời message | **Message priority, queue types** | Cung cấp chính sách ưu tiên và các kiểu lưu giữ khác nhau tùy queue. |
-| RPC | **Direct Reply-To** | Nhận phản hồi RPC nhẹ mà không cần tự khai báo một reply queue tạm cho từng request. |
-| Hệ sinh thái | **Plugin exchange type** như delayed-message, consistent-hash | Thêm kiểu exchange nếu plugin tương ứng được cài và hỗ trợ; không mặc định thuộc lõi AMQP 0-9-1. |
+| Publisher reliability | **Publisher confirms** (`confirm.select`) | Asynchronous ACK/NACK for publishes, usually more efficient than AMQP transactions for message throughput. |
+| Consumer control | **Negative acknowledgements** (`basic.nack`) | Rejects one or multiple deliveries; standard `basic.reject` handles only one delivery. |
+| Consumer control | **Consumer cancellation notification** | Broker notifies a client when a consumer is cancelled server-side; enabled via `consumer_cancel_notify` capability. |
+| Consumption balancing | **Consumer priorities**, **single active consumer** | Prioritizes consumers or ensures only one consumer receives deliveries at a time (features and availability depend on queue type). |
+| Load control | **Per-consumer prefetch** | RabbitMQ interprets `basic.qos(prefetchCount)` per newly registered consumer on the channel, differing from base AMQP 0-9-1 shared prefetch. |
+| Resource control | **Connection blocked/unblocked notifications** | Broker notifies when a connection is blocked/unblocked under resource protection alarms. |
+| Routing | **Exchange-to-exchange bindings** | Binds a source exchange to a destination exchange to layer routing. |
+| Routing | **Alternate exchange** | Forwards unroutable messages from a primary exchange to a fallback exchange. |
+| Message lifecycle | **TTL, dead-letter exchange (DLX), queue length limits** | Expiration, rejection, or capacity overflow can trigger dropping or dead-lettering. |
+| Message lifecycle | **Message priority, queue types** | Provides priority policies and distinct storage/replication models by queue type. |
+| RPC | **Direct Reply-To** | Receives lightweight RPC replies without declaring a temporary reply queue per request. |
+| Ecosystem | **Plugin exchange types** such as delayed-message, consistent-hash | Adds exchange types when the corresponding plugin is installed and supported; not part of core AMQP 0-9-1 by default. |
 
-Khi bắt tay kết nối, RabbitMQ và một số client có thể trao đổi capability như `publisher_confirms`, `basic.nack`, `consumer_cancel_notify`, `exchange_exchange_bindings`. Thư viện RabbitMQ Java client thường che giấu phần lớn chi tiết này sau API. Không nên mặc định một tính năng phần mở rộng chạy tương tự trên mọi broker hỗ trợ AMQP 0-9-1.
+During connection handshake, RabbitMQ and some clients negotiate capabilities such as `publisher_confirms`, `basic.nack`, `consumer_cancel_notify`, and `exchange_exchange_bindings`. The RabbitMQ Java client library hides most of these details behind its API. Never assume an extension behaves identically on every AMQP 0-9-1 broker.
 
-### 6.1 Prefetch: khác biệt giao thức và triển khai
+### 6.1 Prefetch: Protocol vs. Implementation Differences
 
-Trong mô hình AMQP 0-9-1 gốc, `basic.qos` thường được hiểu là đặt prefetch chung cho các consumer trên channel. RabbitMQ với `global=false` áp giới hạn **riêng cho từng consumer** được đăng ký sau lời gọi tương ứng.
+In the original AMQP 0-9-1 model, `basic.qos` was commonly understood as setting a shared prefetch across consumers on a channel. In RabbitMQ with `global=false`, the limit applies **independently to each consumer** registered after the call.
 
 ```java
-channel.basicQos(20);                // RabbitMQ: tối đa 20 delivery chưa ack cho mỗi consumer
+channel.basicQos(20);                // RabbitMQ: at most 20 unacked deliveries per consumer
 channel.basicConsume("orders.payment.q", false, deliverCallback, cancelCallback);
 ```
 
-Giới hạn này giúp consumer không bị broker đẩy số message vượt xa khả năng xử lý. Đặt prefetch quá cao có thể làm tăng RAM, kéo dài thời gian giữ message chưa ack và khiến việc phân phối giữa consumer kém đều. **Global/channel prefetch** đã bị RabbitMQ loại khỏi đường khuyến nghị; trong các phiên bản RabbitMQ hiện hành, cấu hình này bị vô hiệu theo mặc định. Vì vậy ví dụ và hệ thống mới nên dùng prefetch theo consumer.
+This limit prevents the broker from pushing far more messages than a consumer can handle. Setting prefetch too high increases RAM usage, keeps messages unacknowledged longer, and skews load distribution across consumers. **Global/channel prefetch** has been deprecated from RabbitMQ's recommended path and is disabled by default in current RabbitMQ versions. New examples and systems should therefore use per-consumer prefetch.
 
-### 6.2 Dead-letter và retry: cơ chế khác nhau
+### 6.2 Dead-Lettering and Retries: Distinct Mechanisms
 
-**DLX là exchange thông thường** được gắn làm đích dead-letter của một queue. Khi có sự kiện như reject/nack với `requeue=false`, message hết TTL, queue vượt giới hạn độ dài hoặc một số điều kiện của quorum queue, broker có thể republish message qua DLX.
+**A DLX is an ordinary exchange** configured as the dead-letter target of a queue. On events such as reject/nack with `requeue=false`, message TTL expiration, queue length limit overflow, or certain quorum queue conditions, the broker can republish the message via the DLX.
 
 ```mermaid
 flowchart LR
     X["orders.events"] --> Q[("orders.payment.q")]
     Q --> C["Payment consumer"]
-    C -->|"ACK"| OK["Hoàn tất"]
+    C -->|"ACK"| OK["Done"]
     C -->|"Reject / NACK requeue=false"| D{"orders.dlx"}
     D --> DLQ[("orders.payment.dlq")]
-    DLQ --> OPS["Kiểm tra / xử lý lại có kiểm soát"]
+    DLQ --> OPS["Inspect / controlled reprocessing"]
 ```
 
-**Dead-letter không tự động đồng nghĩa với retry sau vài giây.** Muốn thử lại có backoff cần thiết kế một retry path (ví dụ queue TTL + DLX ngược về queue xử lý, scheduler, hoặc cơ chế trì hoãn được queue/plugin hỗ trợ), đếm số lần thử và có ngưỡng dừng. Requeue ngay liên tục có thể tạo vòng lặp gây nóng CPU và làm nghẽn queue.
+**Dead-lettering does not automatically mean retrying after a few seconds.** To retry with backoff, you must design a retry path (such as a TTL queue + DLX back to the processing queue, a scheduler, or a delay mechanism supported by a queue/plugin), count attempts, and enforce a stop threshold. Immediate continuous requeuing can create a hot loop that spikes CPU and stalls the queue.
 
-RabbitMQ khuyến nghị cấu hình DLX bằng **policy** thay vì hardcode các `x-arguments` khi triển khai lâu dài, vì policy có thể thay đổi mà không phải khai báo lại queue. Một số tham số mang tính cấu trúc (ví dụ queue type, single active consumer) vẫn phải đặt khi tạo queue.
+RabbitMQ recommends configuring DLX with **policies** rather than hardcoding `x-arguments` in long-lived deployments, because policies can be updated without redeclaring queues. Structural parameters (such as queue type or single active consumer) still must be set when creating the queue.
 
-### 6.3 Quorum queue, classic queue và stream
+### 6.3 Quorum Queues, Classic Queues, and Streams
 
-Ba cấu trúc phục vụ mục đích khác nhau:
+These three structures serve different purposes:
 
-- **Classic queue:** queue truyền thống, phù hợp workload thông thường với cấu hình độ bền và tính năng tương ứng; không coi một classic queue đơn lẻ là queue được nhân bản giữa các node.
-- **Quorum queue:** queue bền vững và được nhân bản theo đồng thuận **Raft**, thích hợp với các hàng đợi nghiệp vụ quan trọng cần HA. Có thể khai báo bằng `x-queue-type=quorum`. Publisher confirm chỉ được phát sau khi điều kiện chấp nhận của quorum được đáp ứng; cần cân nhắc chi phí lưu trữ và độ trễ.
-- **Stream:** log append-only dùng offset để đọc lại và phân phối dữ liệu theo mô hình stream; khác với semantics xóa công việc sau ack của queue thông thường. Có thể tích hợp với AMQP 0-9-1 cho một số thao tác, nhưng cần phân biệt giới hạn của giao thức này với **RabbitMQ Stream Protocol**.
+- **Classic queue:** the traditional queue suited to standard workloads with corresponding durability and feature settings; do not assume a standalone classic queue is replicated across nodes.
+- **Quorum queue:** a durable queue replicated via **Raft** consensus, suited for critical business queues needing HA. Declared with `x-queue-type=quorum`. Publisher confirms are emitted only after quorum acceptance conditions are met; factor in storage overhead and latency.
+- **Stream:** an append-only log using offsets for replay and stream-style consumption; differs from the work-deletion-on-ack semantics of normal queues. Can integrate with AMQP 0-9-1 for certain operations, but distinguish its limits from the **RabbitMQ Stream Protocol**.
 
-**Single active consumer** trên classic/quorum queue có thể bật bằng `x-single-active-consumer=true` khi khai báo queue, giúp chỉ một consumer nhận message tại một thời điểm và chuyển vai trò khi consumer đó mất. Với stream, tính năng tương đương có semantics khác và cần dùng client giao thức stream phù hợp; không áp cùng một `x-argument` AMQP 0-9-1 lên stream rồi kỳ vọng có SAC.
+**Single active consumer** on classic/quorum queues can be enabled with `x-single-active-consumer=true` at queue declaration so only one consumer receives messages at a time and leadership fails over when that consumer disconnects. For streams, the equivalent feature has different semantics and requires a compatible stream protocol client; do not apply the same AMQP 0-9-1 `x-argument` to a stream expecting SAC behavior.
 
-## 7. Ví dụ Java: khai báo topology và publish có confirm
+## 7. Java Example: Declaring Topology and Publishing with Confirms
 
-Giả sử hệ thống thanh toán có topology:
+Assume the payment system has this topology:
 
-- `orders.events`: durable topic exchange nhận sự kiện đơn hàng.
-- `orders.payment.q`: durable quorum queue bind bằng `orders.payment.*`.
-- `orders.dlx`: durable direct exchange tiếp nhận dead-letter.
-- `orders.payment.dlq`: durable queue lưu message không xử lý được, bind bằng `dead.payment`.
+- `orders.events`: durable topic exchange receiving order events.
+- `orders.payment.q`: durable quorum queue bound with `orders.payment.*`.
+- `orders.dlx`: durable direct exchange receiving dead-lettered messages.
+- `orders.payment.dlq`: durable queue storing unprocessable messages, bound with `dead.payment`.
 
-Sử dụng thư viện **RabbitMQ Java Client** (`com.rabbitmq:amqp-client`). Ví dụ dưới đây chạy với broker thử nghiệm tại `localhost:5672`; trong hệ thống thực, cấu hình host, credentials, TLS và vhost từ môi trường triển khai.
+Using the **RabbitMQ Java Client** library (`com.rabbitmq:amqp-client`), the example below runs against a test broker at `localhost:5672`; in real systems, configure host, credentials, TLS, and vhost from deployment settings.
 
 ```java
 import com.rabbitmq.client.AMQP;
@@ -249,7 +249,7 @@ public class PublishOrderEvent {
         try (Connection connection = factory.newConnection();
              Channel channel = connection.createChannel()) {
 
-            // Khai báo nguồn và đích của dead-letter trước.
+            // Declare dead-letter source and destination first.
             channel.exchangeDeclare("orders.events", BuiltinExchangeType.TOPIC, true);
             channel.exchangeDeclare("orders.dlx", BuiltinExchangeType.DIRECT, true);
             channel.queueDeclare("orders.payment.dlq", true, false, false, null);
@@ -263,10 +263,10 @@ public class PublishOrderEvent {
             channel.queueDeclare("orders.payment.q", true, false, false, queueArgs);
             channel.queueBind("orders.payment.q", "orders.events", "orders.payment.*");
 
-            // Confirm: RabbitMQ xác nhận việc tiếp nhận lần publish.
+            // Confirm: RabbitMQ confirms acceptance of the publish.
             channel.confirmSelect();
 
-            // Return: thông báo khi mandatory publish không tìm thấy queue đích.
+            // Return: notification when a mandatory publish finds no target queue.
             channel.addReturnListener(returned ->
                 System.err.println("Unroutable routingKey=" + returned.getRoutingKey())
             );
@@ -277,7 +277,7 @@ public class PublishOrderEvent {
             AMQP.BasicProperties properties = new AMQP.BasicProperties.Builder()
                 .contentType("application/json")
                 .deliveryMode(2)       // persistent message
-                .messageId("evt-001")  // consumer dùng để chống xử lý trùng
+                .messageId("evt-001")  // used by consumer for deduplication
                 .build();
 
             channel.basicPublish(
@@ -288,21 +288,21 @@ public class PublishOrderEvent {
                 body
             );
 
-            // Cách đơn giản để học; production thường dùng confirm bất đồng bộ.
+            // Simple approach for learning; production usually uses async confirms.
             channel.waitForConfirmsOrDie(5_000);
-            System.out.println("Broker đã confirm lần publish");
+            System.out.println("Broker confirmed the publish");
         }
     }
 }
 ```
 
-**Đọc kết quả:** message `orders.payment.requested` khớp binding `orders.payment.*` nên được định tuyến tới `orders.payment.q`. Khi consumer từ chối với `requeue=false`, RabbitMQ dùng DLX đã cấu hình để đưa message sang `orders.payment.dlq`.
+**Reading the outcome:** message `orders.payment.requested` matches binding `orders.payment.*`, so it is routed to `orders.payment.q`. When a consumer rejects with `requeue=false`, RabbitMQ uses the configured DLX to forward the message to `orders.payment.dlq`.
 
-Ví dụ hardcode `x-dead-letter-*` nhằm minh họa trực tiếp quan hệ giữa queue và DLX; khi vận hành nên ưu tiên policy. **Không khai báo lại queue hiện có với bộ arguments khác**: RabbitMQ có thể từ chối khai báo do sai tính tương đương thuộc tính và đóng channel. Với quy trình triển khai thực, topology nên do một thành phần quản lý nhất quán.
+Hardcoding `x-dead-letter-*` in the example directly illustrates the relationship between the queue and DLX; in production, prefer policies. **Do not redeclare an existing queue with different arguments**: RabbitMQ may reject the declaration due to attribute mismatch and close the channel. In real deployments, topology should be managed consistently by one component.
 
-### Consumer dùng manual acknowledgement
+### Consumer Using Manual Acknowledgement
 
-Đoạn sau giả định queue đã được tạo. Consumer giữ connection/channel trong suốt vòng đời nhận message; việc in payload chỉ đại diện cho khối xử lý nghiệp vụ, cần thay bằng thao tác thật có idempotency.
+The snippet below assumes the queue already exists. The consumer keeps its connection/channel open for the duration of message consumption; printing the payload represents business processing and should be replaced with real idempotent logic.
 
 ```java
 import com.rabbitmq.client.Channel;
@@ -327,7 +327,7 @@ public class ConsumePayment {
                     delivery.getBody(), StandardCharsets.UTF_8
                 );
 
-                // Demo: thay bằng xử lý nghiệp vụ + kiểm tra idempotency.
+                // Demo: replace with business processing + idempotency check.
                 if (payload.isBlank()) {
                     throw new IllegalArgumentException("Empty payload");
                 }
@@ -335,13 +335,13 @@ public class ConsumePayment {
                 channel.basicAck(tag, false);
 
             } catch (Exception e) {
-                // requeue=false: message đi tới DLX nếu queue được cấu hình.
+                // requeue=false: message goes to DLX if configured on the queue.
                 System.err.println("Processing failed: " + e.getMessage());
                 channel.basicNack(tag, false, false);
             }
         }, consumerTag -> System.out.println("Consumer cancelled: " + consumerTag));
 
-        System.out.println("Đang nhận message. Nhấn Enter để kết thúc.");
+        System.out.println("Receiving messages. Press Enter to exit.");
         System.in.read();
         channel.close();
         connection.close();
@@ -349,63 +349,62 @@ public class ConsumePayment {
 }
 ```
 
-**Vì sao phải ACK sau xử lý?** Nếu ACK trước khi lưu giao dịch và process chết, broker đã coi công việc hoàn tất. ACK sau khi xử lý làm hệ thống chịu được lỗi tốt hơn nhưng có tình huống giao dịch đã commit rồi kết nối mất trước ACK; broker có thể giao lại. Hãy dùng `eventId`/`messageId` để kiểm tra trùng trong cùng cơ chế nhất quán với nghiệp vụ.
+**Why ACK after processing?** If you ACK before persisting the transaction and the process crashes, the broker already considers the work complete. ACKing after processing makes the system more fault-tolerant, though there remains the case where a transaction commits and the connection drops before ACK; the broker may redeliver. Use `eventId`/`messageId` to deduplicate within the same consistency mechanism as your business logic.
 
-**Vì sao không retry bằng `basicNack(tag, false, true)` mãi mãi?** Việc này đưa message trở lại queue mà không có thời gian chờ, có thể lặp vô hạn với dữ liệu lỗi. Cần phân biệt lỗi vĩnh viễn (DLQ) và lỗi tạm thời (retry có backoff và giới hạn).
+**Why not retry forever with `basicNack(tag, false, true)`?** That puts the message right back into the queue with no delay, potentially creating an infinite loop on malformed data. Distinguish permanent errors (DLQ) from transient errors (retry with backoff and limits).
 
-## 8. Tình huống thiết kế: nhiều dịch vụ cùng quan tâm một sự kiện
+## 8. Design Scenario: Multiple Services Interested in One Event
 
-Yêu cầu: khi đơn hàng hoàn tất thanh toán, dịch vụ giao hàng và dịch vụ phân tích đều cần biết. Nhưng mỗi hệ thống có tốc độ xử lý và rủi ro lỗi khác nhau.
+Requirement: when an order completes payment, both the shipping service and the analytics service need to know. However, each system has different processing speeds and failure risks.
 
-**Thiết kế:** publisher đưa `orders.payment.completed` vào topic exchange `orders.events`. Tạo hai queue khác nhau:
+**Design:** the publisher sends `orders.payment.completed` to the `orders.events` topic exchange. Create two separate queues:
 
-| Queue | Binding | Consumer | Lợi ích |
+| Queue | Binding | Consumer | Benefit |
 |---|---|---|---|
-| `shipping.payment.q` | `orders.payment.completed` | Shipping service | Có thể retry/DLQ độc lập nếu gọi đơn vị vận chuyển lỗi. |
-| `analytics.orders.q` | `orders.#` | Analytics service | Nhận nhiều sự kiện đơn hàng để cập nhật thống kê; tải không làm mất delivery đang chờ ở Shipping. |
+| `shipping.payment.q` | `orders.payment.completed` | Shipping service | Can retry/DLQ independently if calling the carrier fails. |
+| `analytics.orders.q` | `orders.#` | Analytics service | Receives broad order events for metrics; its load does not stall deliveries waiting for Shipping. |
 
-Nếu thay hai queue bằng **một queue có hai consumer**, mỗi message thông thường chỉ đến **một trong hai** consumer (competing consumers), khiến Shipping hoặc Analytics thiếu dữ liệu. Với pub/sub, dùng **queue riêng cho mỗi nhóm nghiệp vụ**.
+If you replaced those two queues with **one queue and two consumers**, each message would normally go to **only one of the two** consumers (competing consumers), causing Shipping or Analytics to miss data. For pub/sub, use a **dedicated queue per business group**.
 
-Thêm một consumer thứ hai cho `shipping.payment.q` giúp phân phối tải giữa các worker vận chuyển; nó không tạo một bản sao sự kiện cho mỗi worker.
+Adding a second consumer to `shipping.payment.q` distributes load across shipping workers; it does not send a copy of each event to every worker.
 
-## 9. Các lỗi thiết kế thường gặp và cách phát hiện
+## 9. Common Design Mistakes and How to Detect Them
 
-| Dấu hiệu | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| Publisher được confirm nhưng consumer không thấy message | Không có binding phù hợp; message không được route; consumer đang đọc queue/vhost khác. | Bật `mandatory` và return callback; kiểm tra exchange, binding, queue, vhost. |
-| Message bị xử lý hai lần | Consumer đã commit nghiệp vụ nhưng ACK thất bại hoặc connection đứt. | Xử lý idempotent, dùng event ID/deduplication và transaction phù hợp. |
-| `messages_unacknowledged` tăng kéo dài | Consumer xử lý chậm, quên ACK hoặc prefetch quá cao. | Kiểm tra thời gian xử lý, lỗi trong callback, prefetch và số worker. |
-| Một message lỗi liên tục bị đưa lại | `requeue=true` không có backoff hoặc điều kiện dừng. | Retry có giới hạn, phân loại lỗi, DLQ và theo dõi số lần phát lại. |
-| Channel đột ngột đóng sau khi khởi động | Khai báo exchange/queue trùng tên nhưng khác type, durability hoặc arguments. | So sánh cấu hình hiện hữu, quản lý topology tập trung và migrate có chủ đích. |
-| Không gửi được khi broker thiếu tài nguyên | RabbitMQ áp dụng flow control/connection blocked do memory/disk alarm. | Theo dõi alarms, tồn đọng, tốc độ publish/consume; điều tiết publisher. |
-| Triển khai thêm node nhưng queue vẫn mất khả dụng | Nhầm cluster với replication của từng queue. | Chọn queue type và replication phù hợp, kiểm tra quorum/leader và kế hoạch lỗi node. |
+| Publisher receives confirm but consumer sees no message | No matching binding; message unroutable; consumer reading a different queue/vhost. | Enable `mandatory` and return callback; verify exchange, binding, queue, and vhost. |
+| Message processed twice | Consumer committed business work but ACK failed or connection dropped. | Make processing idempotent using event ID/deduplication and appropriate transactions. |
+| `messages_unacknowledged` grows persistently | Slow consumer processing, forgotten ACK, or prefetch set too high. | Inspect processing duration, callback errors, prefetch, and worker count. |
+| One failing message is redelivered repeatedly | `requeue=true` without backoff or stop condition. | Use bounded retries, classify errors, route to DLQ, and track redelivery counts. |
+| Channel closes unexpectedly on startup | Declaring an existing exchange/queue with a different type, durability, or arguments. | Compare against existing configuration, manage topology centrally, and migrate deliberately. |
+| Cannot publish when broker lacks resources | RabbitMQ applies flow control/connection blocked due to memory/disk alarms. | Monitor alarms, backlog, publish/consume rates; throttle publishers. |
+| Adding nodes still leaves a queue unavailable | Confusing clustering with per-queue replication. | Choose appropriate queue type and replication, check quorum/leader, and plan for node failures. |
 
-Trong vận hành, nên quan sát tốc độ publish/deliver/ack, `messages_ready`, `messages_unacknowledged`, redelivery, consumer count, channel/connection count, memory/disk alarms và trạng thái publisher confirms. Cấu hình **TLS**, tài khoản ứng dụng riêng và quyền `configure`/`write`/`read` theo vhost để tránh cho mọi dịch vụ quyền quản trị toàn bộ broker.
+In operations, monitor publish/deliver/ack rates, `messages_ready`, `messages_unacknowledged`, redeliveries, consumer count, channel/connection counts, memory/disk alarms, and publisher confirm status. Configure **TLS**, dedicated application accounts, and per-vhost `configure`/`write`/`read` permissions so every service does not receive full cluster admin privileges.
 
-## 10. Tự kiểm tra hiểu bài
+## 10. Knowledge Self-Check
 
-1. Vì sao `basic.publish("", "my-queue", ...)` vẫn là gửi tới exchange?
-2. Queue bind bằng `orders.*` có nhận `orders.payment.failed` không? Cần binding nào nếu muốn nhận mọi sự kiện con của `orders`?
-3. Publisher nhận confirm ACK nhưng không có consumer nào nhận được message: tình huống nào giải thích được?
-4. Khi xử lý database thành công nhưng ACK mất trên đường truyền, vì sao consumer có thể nhận cùng message lần nữa?
-5. `basic.nack(requeue=false)` khác gì với `basic.nack(requeue=true)` và DLX có vai trò gì?
-6. Hai consumer của hai hệ thống khác nhau có nên cùng `basic.consume` trên một queue nếu cả hai đều cần mọi sự kiện?
-7. Quorum queue khác gì classic queue trong bài toán chịu lỗi node, và vì sao vẫn cần publisher confirm?
+1. Why is `basic.publish("", "my-queue", ...)` still publishing to an exchange?
+2. Will a queue bound with `orders.*` receive `orders.payment.failed`? What binding is needed to receive all sub-events under `orders`?
+3. A publisher receives a confirm ACK, yet no consumer receives the message: what scenarios explain this?
+4. When database processing succeeds but the ACK is lost in transit, why can the consumer receive the same message again?
+5. How does `basic.nack(requeue=false)` differ from `basic.nack(requeue=true)`, and what role does a DLX play?
+6. Should two consumers from two different systems call `basic.consume` on the same queue if both need every event?
+7. How does a quorum queue differ from a classic queue for node fault tolerance, and why are publisher confirms still needed?
 
-**Gợi ý đáp án:** (1) Tên rỗng chỉ default direct exchange có binding theo tên queue. (2) Không; dùng `orders.#`. (3) Binding không khớp, sai vhost/queue, hoặc message bị định tuyến tới nơi khác; confirm không xác nhận consumer. (4) Redelivery trong semantics at-least-once, cần idempotency. (5) `false` dead-letter/loại bỏ, `true` requeue; DLX là exchange nhận message dead-letter. (6) Không, phải dùng queue riêng cho từng nhóm nghiệp vụ. (7) Quorum dùng Raft replication, nhưng publisher vẫn cần confirm để biết broker nhận trách nhiệm.
+**Answer hints:** (1) Empty string names the default direct exchange with queue-name bindings. (2) No; use `orders.#`. (3) Mismatched binding, wrong vhost/queue, or routed elsewhere; confirm does not confirm consumer execution. (4) Redelivery under at-least-once semantics, requiring idempotency. (5) `false` dead-letters/drops, `true` requeues; DLX is the exchange receiving dead-lettered messages. (6) No, use a dedicated queue per business group. (7) Quorum queues use Raft replication, but publishers still need confirms to know the broker accepted responsibility.
 
-## Tài liệu tham khảo
+## References
 
-Các tài liệu chính thức của RabbitMQ để đào sâu từng cơ chế:
+Official RabbitMQ documentation to explore each mechanism further:
 
-- [AMQP 0-9-1 Model Explained](https://www.rabbitmq.com/tutorials/amqp-concepts) — mô hình exchange, binding, queue, routing.
-- [AMQP 0-9-1 Protocol Extensions](https://www.rabbitmq.com/docs/extensions) — danh mục phần mở rộng của RabbitMQ.
-- [Compatibility and Conformance](https://www.rabbitmq.com/docs/specification) — phân biệt AMQP 0-9-1 và AMQP 1.0.
-- [Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms) — hai chiều xác nhận và điều kiện confirm.
-- [Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch) — semantics prefetch của RabbitMQ.
-- [Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx) — nguyên nhân dead-letter, cấu hình policy và arguments.
-- [Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues) — queue dựa trên Raft, lưu trữ và tính sẵn sàng.
-- [Consumers](https://www.rabbitmq.com/docs/consumers) — single active consumer và quản lý subscription.
+- [AMQP 0-9-1 Model Explained](https://www.rabbitmq.com/tutorials/amqp-concepts) — exchange, binding, queue, and routing model.
+- [AMQP 0-9-1 Protocol Extensions](https://www.rabbitmq.com/docs/extensions) — catalog of RabbitMQ extensions.
+- [Compatibility and Conformance](https://www.rabbitmq.com/docs/specification) — distinguishing AMQP 0-9-1 and AMQP 1.0.
+- [Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms) — two-way confirmations and confirm conditions.
+- [Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch) — RabbitMQ prefetch semantics.
+- [Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx) — dead-letter causes, policy configuration, and arguments.
+- [Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues) — Raft-based queues, storage, and availability.
+- [Consumers](https://www.rabbitmq.com/docs/consumers) — single active consumer and subscription management.
 
-> **Kết nối kiến thức:** AMQP 0-9-1 cung cấp ngôn ngữ giao tiếp giữa publisher, broker và consumer; RabbitMQ mở rộng ngôn ngữ đó và hiện thực các loại queue, chính sách định tuyến, cơ chế xác nhận và quản lý tài nguyên. Thiết kế đáng tin cậy đòi hỏi hiểu ranh giới trách nhiệm của cả **broker** lẫn **ứng dụng**.
-
+> **Connecting the Concepts:** AMQP 0-9-1 provides the communication language between publisher, broker, and consumer; RabbitMQ extends that language and implements queue types, routing policies, confirmation mechanisms, and resource management. Reliable design requires understanding the responsibility boundaries of both the **broker** and the **application**.

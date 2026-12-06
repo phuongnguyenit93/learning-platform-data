@@ -1,80 +1,80 @@
-# Lộ trình chuyển đổi, hỗ trợ và xác nhận kết thúc phiên bản
+# Transition Roadmap, Support Lifecycle, and Confirming Version End-of-Life
 
-## 1. Vì sao phát hành API v2 chưa có nghĩa đã chuyển đổi xong?
+## 1. Why Shipping API v2 Does Not Mean Transition Is Done
 
-Sau khi phát hành **/v2/orders**, đối tác vẫn gọi **/v1/orders** mỗi đêm, mobile cũ có thể offline nhiều tuần và cron job chỉ chạy cuối quý. Xóa v1 khi traffic gần 0 sẽ làm hỏng client hiếm hoạt động. Ngược lại, duy trì mã cũ mãi mãi tăng chi phí và rủi ro bảo mật. **Tiến hóa API cần lộ trình và bằng chứng hoàn tất**, không chỉ đổi version.
+After releasing **/v2/orders**, partners still call **/v1/orders** nightly, legacy mobile builds stay offline for weeks, and cron jobs run only at quarter-end. Deleting v1 as soon as traffic nears zero breaks infrequent callers. Conversely, maintaining legacy code forever drives up costs and security exposure. **API evolution requires a roadmap and proof of completion**, not just shipping a new version.
 
-Bài thuộc chương **Tiến hóa API**, module **INTEGRATION_API_REST**, kết nối resource/URI, phương thức và status HTTP, hợp đồng dữ liệu, pagination, cache, idempotency, OpenAPI, bảo mật và Java/Spring. Trọng tâm là **lộ trình chuyển đổi, hỗ trợ, ngừng phiên bản và xác nhận EOL**.
+This lesson belongs to the **API Evolution** chapter of module **INTEGRATION_API_REST**, connecting resources/URIs, HTTP methods and status codes, data contracts, pagination, caching, idempotency, OpenAPI, security, and Java/Spring. Its focus is **transition roadmaps, support tiers, version retirement, and EOL sign-off**.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **deprecated**, **supported**, **security-only**, **sunset**, **retired** và **archived**.
-- Lập kế hoạch có **mốc, người chịu trách nhiệm, điều kiện tiến/lùi và kênh truyền thông**.
-- Áp dụng đúng các HTTP header **Deprecation**, **Sunset** và **Link** để thông báo.
-- Thiết kế adapter v1/v2, chuyển đổi dữ liệu, bảo vệ quyền và rollback có giới hạn.
-- Dùng telemetry, consumer confirmation, contract tests và runbook để ra quyết định tắt v1.
-- Xác nhận kết thúc bằng **bằng chứng kỹ thuật + chấp thuận nghiệp vụ**, không chỉ dựa trên “không thấy traffic”.
+- Distinguish **deprecated**, **supported**, **security-only**, **sunset**, **retired**, and **archived**.
+- Build a plan with **milestones, owners, forward/rollback gates, and communication channels**.
+- Properly apply **Deprecation**, **Sunset**, and **Link** HTTP headers to announce transitions.
+- Design v1/v2 adapters, data migrations, permission parity, and bounded rollbacks.
+- Combine telemetry, consumer confirmation, contract tests, and runbooks to authorize shutting down v1.
+- Confirm end-of-life using **technical evidence + business sign-off**, rather than merely "seeing no traffic."
 
-## 2. Từ ngữ phải thống nhất trước khi thông báo
+## 2. Terminology Must Be Aligned Before Announcing
 
-| Trạng thái / mốc | Ý nghĩa thực hành | Hệ quả cho consumer |
+| State / Milestone | Practical meaning | Impact on consumers |
 | --- | --- | --- |
-| **Active / GA** | Phiên bản phát hành chính thức, có hỗ trợ và phát triển theo cam kết. | Có thể triển khai mới theo chính sách. |
-| **Deprecated** | Nhà cung cấp khuyến cáo **không dùng cho tích hợp mới**, đã công bố đường chuyển đổi. | Client hiện tại nên lên kế hoạch di chuyển; chưa mặc nhiên ngừng chạy. |
-| **Feature freeze** | Không nhận thêm tính năng ở bản cũ, có thể vẫn sửa lỗi/bảo mật. | Không kỳ vọng bổ sung chức năng mới trên v1. |
-| **Security-only support** | Chỉ xử lý lỗi bảo mật hoặc lỗi nghiêm trọng theo phạm vi đã công bố. | Cần có ngày kết thúc và kênh xử lý khẩn cấp. |
-| **Sunset date** | Thời điểm dự kiến phiên bản/tài nguyên **không còn đáp ứng theo dịch vụ cũ**. | Cần hoàn thành chuyển đổi trước mốc, có kế hoạch dự phòng. |
-| **Retired / disabled** | Định tuyến hoặc triển khai v1 đã bị ngừng; hành vi sau ngừng được xác định. | Request v1 không còn phục vụ nghiệp vụ. |
-| **End of support (EoS)** | Kết thúc nghĩa vụ hỗ trợ theo chính sách/hợp đồng. | Không kỳ vọng nhà cung cấp xử lý sự cố trên bản cũ. |
-| **Archived** | Giữ lại tài liệu, test/evidence hoặc dữ liệu theo thời hạn được phép. | Không đồng nghĩa endpoint còn hoạt động. |
+| **Active / GA** | Officially released version with full committed support and enhancements. | Open for new integrations per policy. |
+| **Deprecated** | Provider advises **against new integrations** and publishes a migration path. | Existing clients should plan migration; keeps running for now. |
+| **Feature freeze** | No new features added to the old version; bug/security fixes may continue. | Do not expect new capabilities on v1. |
+| **Security-only support** | Only security vulnerabilities or severe defects fixed within published scope. | Requires a clear end date and emergency channel. |
+| **Sunset date** | Planned timestamp when the version/resource **stops serving under legacy terms**. | Must complete migration ahead of date and prepare fallbacks. |
+| **Retired / disabled** | v1 routing or runtime is turned off; post-retirement responses are enforced. | v1 requests no longer execute business operations. |
+| **End of support (EoS)** | Contractual/policy support obligations terminate. | Do not expect provider troubleshooting on the old release. |
+| **Archived** | Docs, test evidence, or historical records retained per allowed retention rules. | Does not mean the endpoint remains live. |
 
-**Deprecated không phải retired**: endpoint vẫn có thể trả 200/201 đúng hợp đồng. **Sunset** báo dự kiến, **EoS** là kết thúc hỗ trợ và có thể khác ngày ngừng kỹ thuật. Thông báo phải có **phạm vi, ngày UTC, bản thay thế, guide, kênh hỗ trợ, hành vi sau mốc**.
+**Deprecated is not retired:** endpoints may continue returning 200/201 per contract. **Sunset** signals planned unavailability, while **EoS** ends support obligations and can occur on a different date from technical shutdown. Notices must specify **scope, UTC dates, replacement, guide, support channel, and post-milestone behavior**.
 
-## 3. Chốt phạm vi chuyển đổi và đường cơ sở
+## 3. Lock Down Transition Scope and Baseline
 
-Trước timeline, xác định:
+Prior to setting a timeline, establish:
 
-1. **Scope:** chỉ /v1/orders, toàn /v1 hay một media type?
-2. **Thay đổi:** methods, schema, errors, OAuth scopes, pagination, idempotency, cache, webhook?
-3. **Consumers:** B2B, mobile, batch/cron, tích hợp vô danh?
-4. **V2 readiness:** nghiệp vụ, security, SLO, data, quota, docs/SDK, recovery?
-5. **Ràng buộc:** hợp đồng, đối soát, retention, khả năng phục hồi và pháp lý?
+1. **Scope:** only `/v1/orders`, all of `/v1`, or a specific media type?
+2. **Changes:** methods, schemas, errors, OAuth scopes, pagination, idempotency, caching, webhooks?
+3. **Consumers:** B2B partners, mobile, batch/cron jobs, anonymous integrations?
+4. **v2 readiness:** business logic, security, SLOs, data, quotas, docs/SDKs, recovery?
+5. **Constraints:** contracts, reconciliation, data retention, resilience, and legal requirements?
 
-Breaking change còn có thể là đổi mặc định phân trang, 404 thành 200 rỗng, thay semantics idempotency, scope, Location hoặc timeout, dù JSON hầu như không đổi.
+Breaking changes also include shifting pagination defaults, turning 404 into an empty 200, or changing idempotency semantics, scopes, `Location`, or timeouts—even if JSON shapes look nearly unchanged.
 
-### 3.1. Hồ sơ phiên bản tối thiểu
+### 3.1. Minimum Version Profile
 
 ~~~text
 Version: Orders API v1
-Scope: /v1/orders/** (không bao gồm /v1/payments/**)
+Scope: /v1/orders/** (excluding /v1/payments/**)
 Replacement: Orders API v2 (/v2/orders/**)
 Owner: API Platform + Orders Domain
 Customer success: Partner Integrations
-Compatibility: v1 được duy trì tới mốc sunset theo chính sách
-Security: vá lỗi nghiêm trọng cho tới khi ngừng v1
-Support: ticket, incident channel, escalation và SLA đã thống nhất
+Compatibility: v1 maintained until sunset per policy
+Security: critical vulnerabilities patched until v1 shutdown
+Support: ticketing, incident channel, escalation, and agreed SLAs
 Migration guide: https://docs.example.com/migration/orders-v1-v2
 Rollback authority: Release lead + Security + Domain owner
 ~~~
 
-Tài liệu EOL phải chỉ rõ **ai quyết định, ai thông báo, ai duyệt rủi ro** và kênh hỗ trợ.
+EOL documentation must clearly assign **who decides, who communicates, who approves risk**, and support channels.
 
-## 4. Kiểm kê consumer dựa trên chứng cứ, không chỉ hỏi miệng
+## 4. Evidence-Based Consumer Inventory, Not Verbal Promises
 
-Danh sách consumer dễ bỏ sót script, credential dùng chung và job ít chạy; cần kết hợp nhiều nguồn:
+Manual lists easily miss scripts, shared credentials, and rare jobs; combine multiple data sources:
 
-| Nguồn | Thu được | Giới hạn |
+| Source | What it captures | Limitations |
 | --- | --- | --- |
-| **API gateway/access logs** | Version, route template, client credential/app ID, status, volume, last seen. | Có thể mất mẫu hoặc bị ẩn bởi NAT/proxy; user-agent không đáng tin. |
-| **OAuth client registry / API key registry** | Chủ sở hữu ứng dụng, scope, đối tác liên hệ. | Key dùng chung không chỉ ra từng chương trình. |
-| **Distributed tracing/metrics** | Độ trễ, lỗi, đường gọi v1 còn sống, job nền. | Sampling có thể bỏ qua traffic rất hiếm. |
-| **Hệ thống hợp đồng/CSM/support** | Cam kết hỗ trợ và ngày nâng cấp của đối tác. | Có thể lỗi thời, cần xác nhận lại. |
-| **Kho mã/CI và mobile release matrix** | Client/library dùng v1, lịch release. | Không nhìn thấy mọi binary đã phát hành. |
-| **Consumer sign-off** | Ai đã test/migrate, bằng chứng thành công. | Phải đối chiếu với telemetry thực tế. |
+| **API gateway/access logs** | Version, route template, client credential/app ID, status, volume, last seen. | Sampling or NAT/proxies can obscure callers; User-Agent is untrustworthy. |
+| **OAuth client registry / API key registry** | App owners, scopes, partner contacts. | Shared keys do not distinguish individual programs. |
+| **Distributed tracing/metrics** | Latency, errors, live v1 call paths, background jobs. | Sampling may miss very infrequent traffic. |
+| **Contract/CSM/support systems** | Support commitments and partner upgrade dates. | Can go stale; requires re-verification. |
+| **Repos/CI and mobile release matrix** | Clients/libraries calling v1, release schedules. | Cannot see every compiled binary in the wild. |
+| **Consumer sign-off** | Who tested/migrated, with success evidence. | Must be reconciled against live telemetry. |
 
-Lưu **owner, mức quan trọng, auth, chu kỳ dùng, version, deadline, test v2 và sign-off** cho mỗi consumer.
+Record **owner, criticality, auth, cadence, version, deadline, v2 test status, and sign-off** per consumer.
 
-Ví dụ record quản lý:
+Sample tracking record:
 
 ~~~yaml
 consumer: partner-shipping-app
@@ -88,62 +88,62 @@ productionCutover: scheduled
 signoff: pending
 ~~~
 
-**Một tuần không có request không chứng minh đã hết consumer**: batch quý, mobile offline và retry có thể xuất hiện sau đó. Cửa sổ quan sát cần theo **chu kỳ nghiệp vụ** và sign-off của client ít hoạt động.
+**One week with zero requests does not prove zero consumers**: quarterly batches, offline mobile apps, and retries can arrive later. Match observation windows to **business cycles** and obtain sign-offs from infrequent callers.
 
-### 4.1. Telemetry hữu ích mà không lộ dữ liệu cá nhân
+### 4.1. Useful Telemetry Without Leaking Personal Data
 
-Theo dõi các metric như:
+Track metrics such as:
 
 - **api_requests_total{version, route_template, method, status_family, client_class}**.
-- Số consumer còn active trên v1 theo **app/client ID được cấp**, không chỉ IP.
-- Tỷ lệ lỗi 4xx/5xx, p95 latency và request success trên cả v1 lẫn v2.
-- Các endpoint nguy hiểm: POST thanh toán, hủy đơn, webhook, export, command có tác dụng phụ.
-- Request thất bại do schema mới, auth scope, idempotency, timeout và retry.
+- Active consumers on v1 by **issued app/client ID**, not solely IP addresses.
+- 4xx/5xx error rates, p95 latency, and request success across both v1 and v2.
+- High-risk endpoints: payment POSTs, cancellations, webhooks, exports, side-effecting commands.
+- Failures caused by new schemas, auth scopes, idempotency, timeouts, and retries.
 
-Không đưa token, key, body hay order ID vào nhãn metric; audit chi tiết phải được phân quyền và redaction.
+Never embed tokens, keys, bodies, or order IDs in metric labels; detailed audit logs must enforce access controls and redaction.
 
-## 5. Một lộ trình mẫu có mốc và tiêu chí ra quyết định
+## 5. Sample Roadmap with Milestones and Decision Criteria
 
-Các ngày dưới đây là **ví dụ lập kế hoạch UTC trong năm 2027**, không phải lịch áp dụng cho một API thật.
+Dates below are **illustrative 2027 UTC planning examples**, not a schedule for any real API.
 
-| Ngày UTC | Mốc | Deliverable / tiêu chí hoàn thành |
+| UTC Date | Milestone | Deliverables / completion criteria |
 | --- | --- | --- |
-| **15/01/2027** | **v2 GA** | Contract, docs, SDK, mock, migration guide; SLO và security tests v2 đạt. |
-| **15/02/2027** | **Thông báo deprecation v1** | Email/portal/changelog, header Deprecation; danh sách consumer và owner. |
-| **15/04/2027** | **Đóng đăng ký tích hợp v1 mới** | New integrations dùng v2; ngoại lệ có người duyệt. |
-| **15/07/2027** | **v1 security-only support** | Không thêm tính năng; có on-call xử lý lỗ hổng, sự cố nghiêm trọng. |
-| **15/09/2027** | **Go/no-go review** | Consumer xác nhận, kiểm tra traffic hiếm, test EOL, rollback và pháp lý. |
-| **15/10/2027** | **Sunset/retirement v1** | Ngừng phục vụ nghiệp vụ v1 theo runbook; giám sát và hỗ trợ sau cutover. |
-| **15/11/2027** | **Xác nhận kết thúc** | Ký biên bản kỹ thuật/nghiệp vụ, đóng ngoại lệ, lưu evidence đúng chính sách. |
+| **2027-01-15** | **v2 GA** | Contracts, docs, SDKs, mocks, migration guide; v2 SLO and security tests pass. |
+| **2027-02-15** | **v1 Deprecation notice** | Email/portal/changelog, Deprecation headers; consumer and owner inventory. |
+| **2027-04-15** | **Close new v1 onboarding** | New integrations use v2; exceptions require formal approval. |
+| **2027-07-15** | **v1 security-only support** | Feature freeze; on-call covers security patches and severe incidents. |
+| **2027-09-15** | **Go/no-go review** | Consumer sign-offs, rare-traffic check, EOL test, rollback, and legal review. |
+| **2027-10-15** | **v1 Sunset/retirement** | Stop v1 business traffic per runbook; post-cutover monitoring and support. |
+| **2027-11-15** | **Confirm EOL completion** | Sign technical/business closeout, close exceptions, archive evidence per policy. |
 
-Từ **15/07 đến 15/10**, v1 vẫn cần có cách xử lý lỗi bảo mật nghiêm trọng trong phạm vi support đã hứa; không nên tạo khoảng trống “không vá nhưng vẫn phục vụ dữ liệu nhạy cảm”. Nếu điều khoản hỗ trợ khác lịch này, phải cập nhật timeline và thông báo.
+Between **July 15 and October 15**, v1 still needs a process to patch critical vulnerabilities within committed support scope—never create an "unpatched yet handling sensitive data" gap. If support terms differ from this sample, update the timeline and notify consumers.
 
-### 5.1. Giai đoạn 1 — Chuẩn bị
+### 5.1. Phase 1 — Preparation
 
-Chốt baseline v1, consumers, owner, khác biệt schema, thử SDK v2; định nghĩa **SLO và rollback threshold**.
+Lock down v1 baseline, consumers, owners, schema diffs, and v2 SDK trials; define **SLOs and rollback thresholds**.
 
-### 5.2. Giai đoạn 2 — Chạy song song và di chuyển
+### 5.2. Phase 2 — Parallel Run and Migration
 
-Giữ v1 đúng contract, cung cấp v2/adapter và guide; từng consumer test staging, xác minh quyền/dữ liệu rồi chuyển production có giám sát.
+Keep v1 faithful to its contract, provide v2/adapters and guides; each consumer tests in staging, verifies permissions and data, then shifts production traffic under monitoring.
 
-### 5.3. Giai đoạn 3 — Giảm hỗ trợ có kiểm soát
+### 5.3. Phase 3 — Controlled Support Wind-Down
 
-Đóng đăng ký v1 mới; duy trì vá lỗi nghiêm trọng, theo dõi **consumer còn hoạt động** và escalation khi chưa sign-off.
+Close new v1 registrations; maintain critical patching, track **still-active consumers**, and escalate missing sign-offs.
 
-### 5.4. Giai đoạn 4 — Quyết định và cutover
+### 5.4. Phase 4 — Decision and Cutover
 
-Thực hiện **go/no-go**. Gia hạn cần ngày mới, lý do, scope và owner; nếu bắt buộc tắt vì bảo mật/pháp lý, phải thông báo phương án thay thế.
+Conduct the **go/no-go** review. Extensions require a new date, rationale, scope, and owner; if forced to shut down early for security or legal reasons, publish alternative steps.
 
-### 5.5. Giai đoạn 5 — Xác nhận kết thúc
+### 5.5. Phase 5 — Confirming End-of-Life
 
-Sau tắt, quan sát traffic/lỗi, v2, ticket và dữ liệu; chỉ ký **EOL completed** khi đủ bằng chứng.
+Post-shutdown, monitor v1 traffic/errors, v2 health, support tickets, and data integrity; sign **EOL completed** only with sufficient evidence.
 
-## 6. Tín hiệu HTTP: Deprecation, Sunset và Link
+## 6. HTTP Signals: `Deprecation`, `Sunset`, and `Link`
 
-Đối với resource đã công bố lịch ngừng, có thể bổ sung metadata ngay trong response v1 để consumer và công cụ quan sát phát hiện. Hai trường chuẩn quan trọng:
+For resources with published retirement timelines, include metadata directly in v1 responses so consumers and monitoring tools detect it. Two key standards:
 
-- **Deprecation** theo **RFC 9745**: ngày resource được/đã đưa vào trạng thái deprecated, dùng kiểu **Structured Fields Date**, ví dụ **@1802649600** là ngày **15/02/2027 00:00:00 UTC**.
-- **Sunset** theo **RFC 8594**: thời điểm dự kiến resource không còn đáp ứng, dùng định dạng **HTTP-date**, ví dụ **Fri, 15 Oct 2027 00:00:00 GMT**.
+- **Deprecation** per **RFC 9745**: date the resource is/was deprecated, formatted as a **Structured Fields Date**, e.g., **@1802649600** for **2027-02-15 00:00:00 UTC**.
+- **Sunset** per **RFC 8594**: planned time the resource stops responding, formatted as an **HTTP-date**, e.g., **Fri, 15 Oct 2027 00:00:00 GMT**.
 
 ~~~http
 GET /v1/orders/11111111-1111-4111-8111-111111111111 HTTP/1.1
@@ -159,20 +159,20 @@ Link: <https://docs.example.com/policies/orders-v1-sunset>; rel="sunset"; type="
 {"id":"11111111-1111-4111-8111-111111111111","status":"CREATED"}
 ~~~
 
-**Lưu ý thiết kế:**
+**Design notes:**
 
-1. **Deprecation** và **Sunset** có **định dạng ngày khác nhau**; không dùng chuỗi HTTP-date cho Deprecation hoặc epoch @... cho Sunset. Sunset không được đặt **trước** ngày Deprecation.
-2. Header áp dụng cho **resource có trong response**. Nếu tuyên bố một phạm vi rộng hơn (cả /v1/orders/** hoặc toàn API v1), phải ghi phạm vi ấy rõ trong tài liệu. Đừng suy rằng header ở một endpoint mặc nhiên bao trùm mọi endpoint.
-3. **Link rel="deprecation"** dẫn tới thông tin/migration guide; **rel="sunset"** dẫn tới chính sách retirement. Link không phải lệnh chuyển hướng và không tự cấp quyền.
-4. **Sunset là tín hiệu dự kiến**, không phải cam kết client sẽ chắc chắn nhận 200 trước mốc hoặc 410 sau mốc. Kế hoạch chính thức phải được thông báo ngoài giao thức và cập nhật nếu thay đổi.
-5. Trong giai đoạn deprecated, **HTTP 200/201 hiện tại vẫn phải đúng hợp đồng v1**; không đổi mã trạng thái thành 299 hay tự chèn lỗi vào body chỉ để nhắc nâng cấp.
-6. Nếu frontend JavaScript cần đọc header cross-origin, cấu hình CORS **Access-Control-Expose-Headers: Deprecation, Sunset, Link** theo chính sách origin; không làm rộng quyền truy cập dữ liệu.
+1. **Deprecation** and **Sunset** use **different date formats**; never pass an HTTP-date to Deprecation or an `@epoch` to Sunset. Sunset must never be **earlier** than Deprecation.
+2. Headers apply to **the resource in the response**. If declaring a broader scope (all of `/v1/orders/**` or all of v1), document that scope explicitly. Never assume a header on one endpoint implies every endpoint.
+3. **Link rel="deprecation"** leads to deprecation/migration guidance; **rel="sunset"** leads to retirement policy. Links are not redirects and grant no permissions.
+4. **Sunset is an expected date**, not a guarantee clients will receive 200 before or 410 after. Official schedules must also be communicated out-of-band and updated if changed.
+5. During deprecation, **existing HTTP 200/201 responses must honor the v1 contract**; never invent status 299 or inject warning errors into JSON bodies just to nudge upgrades.
+6. If cross-origin browser JavaScript reads headers, configure CORS **Access-Control-Expose-Headers: Deprecation, Sunset, Link** per origin policy without broadening data access.
 
-Để tham khảo semantics chính xác: [RFC 9745 – Deprecation](https://www.rfc-editor.org/rfc/rfc9745.html), [RFC 8594 – Sunset](https://www.rfc-editor.org/rfc/rfc8594.html), [RFC 9110 – HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html).
+For exact semantics: [RFC 9745 – Deprecation](https://www.rfc-editor.org/rfc/rfc9745.html), [RFC 8594 – Sunset](https://www.rfc-editor.org/rfc/rfc8594.html), [RFC 9110 – HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html).
 
-### 6.1. 410 Gone có thể dùng sau khi retire không?
+### 6.1. Can `410 Gone` Be Used After Retirement?
 
-Có thể. Khi nhà cung cấp biết tài nguyên/endpoint cũ **không còn khả dụng lâu dài**, response **410 Gone** thể hiện khác biệt với **404 Not Found**, vốn có thể không chỉ rõ tính lâu dài. Nhưng việc dùng **410 hay 404** còn phụ thuộc thông tin server có và chính sách không tiết lộ resource. **410 không phải một phần bắt buộc của RFC Sunset**.
+Yes. When the provider knows a legacy resource/endpoint **is permanently unavailable**, **410 Gone** conveys permanence compared to **404 Not Found**, which may not indicate whether removal is permanent. Choosing **410 vs. 404** also depends on what state the server retains and resource non-disclosure policies. **410 is not mandated by the Sunset RFC.**
 
 ~~~http
 GET /v1/orders/11111111-1111-4111-8111-111111111111 HTTP/1.1
@@ -187,30 +187,30 @@ Link: <https://docs.example.com/migration/orders-v1-v2>; rel="deprecation"
   "type": "https://api.example.com/problems/api-version-retired",
   "title": "API version retired",
   "status": 410,
-  "detail": "Orders API v1 đã kết thúc; hãy chuyển sang v2.",
+  "detail": "Orders API v1 has ended; please migrate to v2.",
   "code": "API_VERSION_RETIRED"
 }
 ~~~
 
-**Cache-Control: no-store** ở đây là chính sách minh họa để tránh cache giữ response 410 nếu phải rollback; 410 có đặc tính cache riêng theo HTTP nên không được giả định mọi cache sẽ tự bỏ qua. Với caller chưa xác thực hoặc bị cấm, gateway/security có thể trả **401/403/404** trước, tránh lộ dữ liệu hoặc metadata ngoài quyền.
+**Cache-Control: no-store** here illustrates preventing caches from holding 410s in case of rollback; 410 has specific HTTP caching rules, so never assume caches bypass it automatically. For unauthenticated or forbidden callers, gateways/security may return **401/403/404** first to prevent leaking data or unauthorized metadata.
 
-**Không tự động dùng 301/308 để redirect tất cả request v1 sang v2 khi hợp đồng phá vỡ tương thích.** POST/PATCH có body hoặc idempotency khác có thể gây tác dụng phụ ngoài ý muốn nếu chuyển đích mù quáng; ngay cả GET cũng có thể đổi nghĩa query/response. Cần adapter hoặc consumer migration có kiểm chứng, không chỉ đổi URL.
+**Never automatically 301/308 redirect all v1 requests to v2 when contracts break compatibility.** Differing POST/PATCH bodies or idempotency rules can cause unintended side effects on blind redirects; even GETs can shift query or response meanings. Use adapters or verified consumer migrations rather than raw URL redirection.
 
-## 7. Bản đồ chuyển đổi: từ hợp đồng v1 sang v2
+## 7. Transition Mapping: From v1 Contract to v2
 
-Giả sử phiên bản mới chuẩn hóa giá trị tiền và trạng thái đơn hàng:
+Suppose the new version standardizes monetary values and order statuses:
 
-| Khía cạnh | v1 | v2 | Quy tắc chuyển đổi |
+| Aspect | v1 | v2 | Conversion rule |
 | --- | --- | --- | --- |
-| URL | **/v1/orders/{id}** | **/v2/orders/{id}** | Client cập nhật route và SDK. |
-| Tiền | **totalAmount** dạng số thập phân | **totalMinorUnit** dạng integer | Cần currency, scale và làm tròn **có kiểm soát**, không cast từ float. |
-| Trạng thái | **state: NEW** | **status: CREATED** | Định nghĩa bảng mapping có kiểm thử; không đoán bằng tên. |
-| ID | UUID dạng chuỗi | UUID dạng chuỗi | Không đổi định danh chỉ vì đổi version. |
-| Lỗi validation | Body legacy | **application/problem+json** | Client sửa parser/status handling. |
-| Phân trang | offset/page | cursor/nextCursor | Không dịch máy móc page=5 thành cursor nếu API không cung cấp cơ chế. |
-| Bảo mật | Legacy scope | Scope mới có tách quyền | Migrate token/consent và xác minh object-level authorization. |
+| URL | **/v1/orders/{id}** | **/v2/orders/{id}** | Clients update routes and SDKs. |
+| Money | Decimal **totalAmount** | Integer **totalMinorUnit** | Requires currency, scale, and **controlled** rounding—never cast from floats. |
+| Status | **state: NEW** | **status: CREATED** | Define a tested mapping table; never guess by name. |
+| ID | String UUID | String UUID | Never alter identifiers solely for a version bump. |
+| Validation errors | Legacy body | **application/problem+json** | Clients update parsers and status handling. |
+| Pagination | offset/page | cursor/nextCursor | Never mechanically translate `page=5` into a cursor if the API offers no mapping. |
+| Security | Legacy scope | Granular new scopes | Migrate tokens/consent and verify object-level authorization. |
 
-Ví dụ GET v1:
+Example v1 GET:
 
 ~~~http
 GET /v1/orders/11111111-1111-4111-8111-111111111111 HTTP/1.1
@@ -229,7 +229,7 @@ Sunset: Fri, 15 Oct 2027 00:00:00 GMT
 }
 ~~~
 
-GET v2 tương ứng:
+Corresponding v2 GET:
 
 ~~~http
 GET /v2/orders/11111111-1111-4111-8111-111111111111 HTTP/1.1
@@ -246,9 +246,9 @@ Content-Type: application/json
 }
 ~~~
 
-**1250.00 USD = 125000 cents** với USD có 2 chữ số phần lẻ theo chính sách ví dụ. Không áp dụng cố định nhân 100 cho mọi đơn vị tiền; có loại tiền dùng 0 hoặc 3 chữ số phần lẻ và sản phẩm có thể có quy tắc tiền tệ riêng. Với tài chính, phải kiểm tra overflow, rounding, ngữ nghĩa trường và kết quả đối soát trước khi đổi kiểu.
+**1250.00 USD = 125000 cents** for USD with 2 fractional digits in this example. Never hardcode multiplying by 100 across all currencies; currencies can have 0 or 3 decimal places, and products may apply custom rules. For financial values, verify overflow, rounding, field semantics, and reconciliation before switching types.
 
-### 7.1. Định nghĩa mapping như một hợp đồng có thể kiểm thử
+### 7.1. Define Mappings as Testable Contracts
 
 ~~~text
 V1 state NEW        <-> V2 status CREATED
@@ -257,58 +257,58 @@ V1 state CANCELLED  <-> V2 status CANCELLED
 V1 totalAmount USD  -> V2 totalMinorUnit = exact(amount * 100)
 ~~~
 
-Nếu v2 có trạng thái **PARTIALLY_REFUNDED** mà v1 không diễn tả được, phải quyết định rõ: bổ sung mapping được chấp thuận, giới hạn sử dụng v1, hay thông báo tính năng chỉ có ở v2. **Không tự ép trạng thái mới thành PAID** để làm vừa enum cũ khi có thể gây sai nghiệp vụ.
+If v2 introduces **PARTIALLY_REFUNDED** that v1 cannot express, decide explicitly: add an approved mapping, restrict v1 usage, or communicate that the capability is v2-only. **Never force a new state into `PAID`** just to satisfy an old enum when doing so misrepresents business reality.
 
-### 7.2. Tương thích schema không đủ
+### 7.2. Schema Compatibility Is Not Enough
 
-Một SDK v2 deserialize thành công vẫn có thể gặp lỗi khi backend đổi cách hiểu thời gian, giá trị null, tổng tiền, ETag, retry hoặc điều kiện bảo mật. **Bộ mapping phải có ca semantic parity**, so kết quả nghiệp vụ của cùng đơn giữa hai phiên bản trên dữ liệu được cấp quyền, không chỉ đối chiếu tên trường.
+A v2 SDK that deserializes cleanly can still fail if the backend shifts timestamp meanings, nulls, totals, ETags, retries, or security checks. **Mapping suites must include semantic parity cases**, comparing business outcomes for the same order across both versions on authorized data rather than just checking field names.
 
-Khi chuyển idempotency keys, phải quyết định phạm vi key theo consumer, operation và version. Nếu v1 và v2 cùng tác động một lệnh tạo đơn, việc hai route dùng key khác nhau có thể **tạo hai đơn** nếu server không quản lý deduplication ở tầng nghiệp vụ.
+When migrating idempotency keys, define scoping by consumer, operation, and version. If both v1 and v2 create orders, calls using distinct route-scoped keys could **create duplicate orders** unless the server deduplicates at the business layer.
 
-## 8. Chiến lược triển khai song song và chuyển traffic
+## 8. Parallel Deployment and Traffic Shifting Strategies
 
-### 8.1. Ưu tiên một lõi nghiệp vụ, hai lớp hợp đồng
+### 8.1. Prefer One Business Core, Two Contract Layers
 
 ~~~mermaid
 flowchart LR
-    C1["Client v1"] --> A1["Adapter /v1"]
-    C2["Client v2"] --> A2["Controller /v2"]
-    A1 --> S["Service nghiệp vụ chung"]
+    C1["v1 Client"] --> A1["/v1 Adapter"]
+    C2["v2 Client"] --> A2["/v2 Controller"]
+    A1 --> S["Shared business service"]
     A2 --> S
-    S --> DB[("Dữ liệu chuẩn")]
+    S --> DB[("Canonical data")]
 ~~~
 
-Mô hình này thường an toàn hơn việc chạy **hai business logic khác nhau và dual-write hai database** chỉ để duy trì hai phiên bản HTTP. Adapter v1 giữ JSON/status/headers theo hợp đồng cũ nhưng gọi cùng service có transaction, authorization, audit và quy tắc dữ liệu. Không vì muốn giữ v1 mà tạo một đường truy cập bỏ qua kiểm tra quyền mới.
+This architecture is generally safer than maintaining **two separate business implementations and dual-writing two databases** just to serve two HTTP versions. The v1 adapter preserves legacy JSON, status codes, and headers while delegating to the same service enforcing transactions, authorization, auditing, and data rules. Never keep v1 alive by opening an unauthenticated or weakly authorized bypass path.
 
-### 8.2. Các lựa chọn triển khai
+### 8.2. Deployment Options
 
-| Cách | Khi phù hợp | Cảnh báo |
+| Approach | When appropriate | Caveats |
 | --- | --- | --- |
-| **Expand–migrate–contract** | Có thể mở rộng schema/handler trước, rồi chuyển client và cuối cùng bỏ legacy. | Chỉ contract sau khi có bằng chứng consumer đã rời v1. |
-| **Adapter/anti-corruption layer** | v1 khác format, v2 dùng model mới. | Mapping phải chính xác, gồm lỗi, trạng thái và authorization. |
-| **Canary theo client ID** | Di chuyển nhóm người dùng/đối tác từng đợt. | Session, quota, token, idempotency và sticky behavior phải được xét. |
-| **Shadow read / response comparison** | So kết quả GET v1/v2 mà không đổi hành vi với client. | Không shadow các lệnh ghi có tác dụng phụ hoặc làm lộ dữ liệu. |
-| **Gateway route cutover** | V1/v2 cùng gateway, cần tắt đường legacy có kiểm soát. | Gateway không tự chuyển JSON/logic giữa hai hợp đồng khác nhau. |
+| **Expand–migrate–contract** | Schemas/handlers can expand first, clients migrate, and legacy contracts drop last. | Contract only with evidence consumers left v1. |
+| **Adapter/anti-corruption layer** | v1 format differs from the new v2 model. | Mappings must cover errors, states, and authorization accurately. |
+| **Client-ID canary** | Migrate user/partner cohorts incrementally. | Account for sessions, quotas, tokens, idempotency, and stickiness. |
+| **Shadow read / response comparison** | Compare v1/v2 GET outputs without affecting clients. | Never shadow side-effecting writes or expose private data. |
+| **Gateway route cutover** | v1/v2 share a gateway needing controlled legacy shutdown. | Gateways do not automatically translate JSON/logic across incompatible contracts. |
 
-Khi shadow read, kết quả phụ có thể truy cập dữ liệu nhạy cảm hoặc kích hoạt rate limit; cần phân quyền môi trường, redaction và sampling có kiểm soát. Với POST thanh toán hoặc hủy đơn, **không gửi song song hai lệnh thật để “so sánh”**.
+During shadow reads, secondary results can touch sensitive records or consume rate limits; isolate environments, redact data, and sample carefully. For payment or cancellation POSTs, **never execute two live commands in parallel just to "compare."**
 
-### 8.3. Kế hoạch quay lui phải có ranh giới
+### 8.3. Rollback Plans Must Have Clear Boundaries
 
-Rollback an toàn thường gồm:
+Safe rollbacks typically include:
 
-- Dừng rollout một nhóm consumer v2, chuyển lại client/SDK nếu dữ liệu chưa bị thay đổi bất tương thích.
-- Giữ adapter v1 trong thời gian chuyển tiếp, không xóa code/config trước go/no-go.
-- Có feature flag/route config có kiểm soát, rehearsal và owner được quyền bật/tắt.
-- Kiểm tra **schema expand** có cho phép v1 đọc dữ liệu v2 mới ghi không; nếu không, quay lui route không cứu được tính đúng.
-- Định nghĩa rõ điều kiện **không rollback**: lỗ hổng bảo mật nghiêm trọng, compliance hoặc dữ liệu đã không thể diễn dịch trên v1.
+- Halting v2 rollout for a cohort and reverting clients/SDKs if data has not diverged incompatibly.
+- Keeping the v1 adapter intact during transition; never delete code/configs before go/no-go.
+- Controlled, owner-operated feature flags or route configs that have been rehearsed.
+- Verifying **expand-phase schemas** let v1 read data newly written by v2; otherwise rolling back routes cannot restore correctness.
+- Explicit **no-rollback conditions**: critical vulnerabilities, compliance mandates, or data already unrepresentable in v1.
 
-Rollback **không** đồng nghĩa luôn có thể đảo ngược dữ liệu. Một migration có xóa trường, gộp trạng thái hoặc thay đổi side effect cần backup/restore, dual-read có kiểm soát hoặc phương án phục hồi khác được thử trước.
+Rollback **does not** imply all data changes are reversible. Migrations that drop fields, merge states, or trigger external side effects need tested backup/restore, controlled dual-read, or forward-recovery plans.
 
-## 9. Java/Spring: phục vụ v1 trong thời gian chuyển đổi
+## 9. Java/Spring: Serving v1 During Transition
 
-Ví dụ dùng **Spring Boot 3 / Spring MVC**. Mục tiêu là giữ **v1 contract** khi backend đã dùng model v2, và phát cảnh báo retirement đúng giao thức. Các lớp dưới đây minh họa, không phải dự án chạy nguyên trạng có đủ security/database.
+Example using **Spring Boot 3 / Spring MVC**. The goal is preserving the **v1 contract** atop the v2 domain model while emitting standards-compliant retirement warnings. Classes below are illustrative and omit full security/DB wiring.
 
-### 9.1. Adapter v1 đọc dữ liệu chuẩn
+### 9.1. v1 Adapter Reading Canonical Data
 
 ~~~java
 import java.math.BigDecimal;
@@ -337,7 +337,7 @@ class LegacyOrdersController {
 
     @GetMapping("/{id}")
     ResponseEntity<LegacyOrder> get(@PathVariable UUID id) {
-        // findAuthorized kiểm tra danh tính và tenant ở server.
+        // findAuthorized verifies identity and tenant server-side.
         CanonicalOrder order = orders.findAuthorized(id);
         int digits = Currency.getInstance(order.currency())
                 .getDefaultFractionDigits();
@@ -362,9 +362,9 @@ class LegacyOrdersController {
 }
 ~~~
 
-**Giới hạn:** đây chỉ là GET và mapping minh họa. Bản v1 thật phải bảo toàn status, cache, pagination, error body và mọi contract đã hứa. Currency minor units dùng ví dụ USD; có thể cần bảng quy tắc riêng theo nghiệp vụ. **Không dùng Double để đổi tiền**, và không bật trạng thái v2 mới khi v1 chưa có cách biểu diễn an toàn.
+**Limitations:** this covers only an illustrative GET and mapping. A real v1 surface must preserve statuses, caches, pagination, error bodies, and every committed contract detail. Currency minor units follow USD here; business rules may need custom tables. **Never use `Double` for money conversions**, and withhold v2-only statuses while v1 lacks safe representation.
 
-### 9.2. Gắn Deprecation/Sunset trên response v1
+### 9.2. Attaching `Deprecation`/`Sunset` to v1 Responses
 
 ~~~java
 import java.io.IOException;
@@ -399,44 +399,44 @@ class LegacyLifecycleFilter extends OncePerRequestFilter {
 }
 ~~~
 
-Filter chỉ minh họa cách phát header theo route. Production nên đưa ngày/URL vào **config được quản lý và review**, không hard-code mãi trong controller. Thứ tự Spring Security/gateway có thể khiến một số response được xử lý trước filter; **test thực tế trên gateway và cả 401/403/404**, thay vì giả định header sẽ có trên mọi lỗi. Mọi request vẫn phải kiểm tra quyền trước khi trả dữ liệu; lifecycle metadata không cấp phép truy cập.
+This filter merely illustrates route-scoped header emission. Production code should pull dates/URLs from **managed, reviewed configuration**, not hardcoded strings. Spring Security or gateway ordering can cause some responses to short-circuit before the filter; **test live behavior through the gateway including 401/403/404s**, rather than assuming every error carries headers. Every request still requires authorization prior to returning data; lifecycle headers never grant access.
 
-**Điểm cần tránh:** filter trên chỉ chọn **/v1/orders**; không được coi đó là thông báo tự động cho toàn bộ /v1 nếu chính sách thực tế chỉ áp dụng một nhóm route. Bản v2 không nên có các header thông báo v1 sắp ngừng.
+**Avoid:** this filter selects only `/v1/orders`; do not treat it as an automatic notice for all `/v1` routes if the policy covers only one resource group. v2 must not carry warnings about v1's retirement.
 
-### 9.3. Sau retirement: không tiếp tục gọi business service
+### 9.3. Post-Retirement: Never Invoke the Business Service
 
-Tại mốc cutover, gateway/controller v1 có thể dùng một **retirement handler** trả **410 + Problem Details + Link đến guide**, thay vì route request v1 vào service ghi. Security vẫn phải áp dụng theo chính sách. Với **POST/PATCH/DELETE**, không được gọi nghiệp vụ rồi mới quyết định trả 410; test cần xác minh **không có side effect**.
+At cutover, the v1 gateway/controller can attach a **retirement handler** returning **410 + Problem Details + Link to the guide** instead of routing v1 requests into write services. Security policies still apply. For **POST/PATCH/DELETE**, never execute business logic before deciding to return 410; tests must verify **zero side effects**.
 
-Một cấu hình an toàn là **giữ route tombstone ở gateway hoặc controller** có thời hạn, quan sát số client còn cố gọi v1 và đưa migration guide. Nếu loại bỏ route hoàn toàn, 404 là kết quả có thể xuất hiện nhưng mất khả năng hướng dẫn. Quyết định này phải nằm trong runbook và không để response 410 của endpoint đã retire bị hiểu là “đơn hàng cụ thể đã bị xóa”.
+A safe practice is maintaining a **time-boxed tombstone route at the gateway or controller**, counting remaining v1 attempts and serving migration links. Removing the route completely returns 404 without guidance. Document this choice in the runbook, and ensure a retired-endpoint 410 is never misinterpreted as "that specific order was deleted."
 
-## 10. Bảo mật và nghĩa vụ hỗ trợ suốt vòng đời
+## 10. Security and Support Obligations Throughout the Lifecycle
 
-Một bản v1 bị deprecate nhưng vẫn nhận dữ liệu thật là **một bề mặt tấn công còn sống**. Chính sách chuyển đổi cần xét:
+A deprecated v1 still handling real data remains **an active attack surface**. Transition governance must cover:
 
-- **Authentication/authorization parity:** JWT validation, OAuth scopes, tenant isolation và object-level authorization của v1 không được yếu hơn v2 chỉ vì giữ adapter.
-- **Thư viện và lỗ hổng:** bản v1 còn chạy phải có kế hoạch vá security. Nếu không thể vá, nâng mức rủi ro, rút mốc sunset có truyền thông và phương án cho consumer.
-- **Chống replay/tạo trùng:** client có thể retry giữa v1/v2; bảo vệ idempotency theo **thao tác nghiệp vụ**, không chỉ route.
-- **Logs/metrics:** không lưu access token, body nhạy cảm hay client secret; dashboard consumer đã được hạn chế quyền truy cập.
-- **Data migration:** backfill và đối soát theo tenant; không xóa dữ liệu/audit trail chỉ vì endpoint cũ ngừng.
-- **Docs/mocks/SDK:** đánh dấu rõ bản cũ, ngăn sinh tích hợp mới, không cung cấp khóa thử nghiệm thực trong ví dụ.
-- **Quyền truy cập sau EOL:** thu hồi credential/scope chỉ chuyên dùng v1 theo quy trình, tránh vô tình làm v2 ngừng hoạt động nếu hai bản dùng chung client credential.
+- **Authentication/authorization parity:** JWT validation, OAuth scopes, tenant isolation, and object-level checks on v1 must never be weaker than v2 just because it is an adapter.
+- **Libraries and vulnerabilities:** live v1 code needs a patching plan. If unpatchable, escalate risk, move up sunset with clear outreach, and offer consumer mitigations.
+- **Replay/duplicate prevention:** clients may retry across v1/v2; enforce idempotency by **business operation**, not route alone.
+- **Logs/metrics:** omit access tokens, sensitive bodies, and client secrets; restrict access to consumer dashboards.
+- **Data migration:** backfill and reconcile per tenant; never purge business data or audit trails solely because an endpoint stopped.
+- **Docs/mocks/SDKs:** mark legacy artifacts clearly, block new integrations, and never embed live credentials in examples.
+- **Post-EOL credentials:** revoke v1-only credentials/scopes per procedure without accidentally breaking v2 if both versions share a client credential.
 
-Nếu security-only support cho v1 tới 15/10/2027, cần có **owner, kênh báo cáo lỗ hổng, SLA khẩn cấp và bản vá triển khai được** cho toàn bộ thời gian ấy. Không được tuyên bố “unsupported” trong khi vẫn xử lý dữ liệu nhạy cảm mà không có quyết định chấp thuận rủi ro rõ ràng.
+If v1 carries security-only support through October 15, 2027, establish an **owner, vulnerability intake channel, emergency SLA, and deployable patch pipeline** for that entire window. Never claim "unsupported" while processing sensitive data without explicit risk acceptance.
 
-## 11. Kiểm thử chuyển đổi trước và sau khi tắt v1
+## 11. Transition Testing Before and After Turning Off v1
 
-| Test | Điều cần chứng minh |
+| Test | What to prove |
 | --- | --- |
-| **Hợp đồng v1** | Trong thời gian hỗ trợ, status, schema, header và lỗi cũ vẫn đúng. |
-| **Hợp đồng v2** | Client/SDK mới hoạt động với các request hợp lệ và lỗi. |
-| **Mapping dữ liệu** | Giá trị tiền, status, ID, null và thời gian giữ đúng ngữ nghĩa. |
-| **Security** | Không vượt quyền tenant; cả v1/v2 đều bảo vệ mọi thao tác. |
-| **Side effects** | Retry và chuyển route không tạo đơn/thanh toán trùng. |
-| **Metadata vòng đời** | Deprecation/Sunset/Link đúng route, ngày và URL hướng dẫn. |
-| **Retirement** | v1 trả 410/404 theo chính sách; không còn thao tác ghi. |
-| **Rollback** | Có thể khôi phục route được phép mà không làm sai dữ liệu. |
+| **v1 contract** | During support, legacy statuses, schemas, headers, and errors remain accurate. |
+| **v2 contract** | New clients/SDKs work across valid requests and errors. |
+| **Data mapping** | Monetary amounts, statuses, IDs, nulls, and timestamps preserve semantics. |
+| **Security** | Zero cross-tenant bypasses; both v1 and v2 protect all operations. |
+| **Side effects** | Retries and route switches never duplicate orders or payments. |
+| **Lifecycle metadata** | Deprecation/Sunset/Link match target routes, timestamps, and guide URLs. |
+| **Retirement** | v1 returns 410/404 per policy; zero writes execute. |
+| **Rollback** | Allowed routes restore cleanly without corrupting data. |
 
-Ví dụ **Spring MockMvc** kiểm tra metadata trong giai đoạn chuyển tiếp:
+Example **Spring MockMvc** check for transition metadata:
 
 ~~~java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -450,43 +450,43 @@ mockMvc.perform(get("/v1/orders/{id}", orderId))
     .andExpect(jsonPath("$.state").value("NEW"));
 ~~~
 
-Test cần mock principal/service hoặc security context phù hợp. Ở môi trường tích hợp, cần chạy **client v1 cũ** và **SDK v2** trên cùng dữ liệu test, gọi qua gateway, xác minh quyền và mapping; so request/response cùng ID nhưng không shadow các lệnh ghi gây tác dụng phụ.
+This snippet requires a configured principal/service mock or security context. In integration environments, run **legacy v1 clients** and **v2 SDKs** against identical test data through the gateway to verify permissions and mappings; compare GET outputs by ID, while never shadowing side-effecting writes.
 
-## 12. Go/no-go và hồ sơ xác nhận kết thúc
+## 12. Go/No-Go and End-of-Life Closeout Record
 
-**Không có traffic trong dashboard không đủ để tuyên bố EOL.** Trước ngày sunset, owner cần một bảng quyết định:
+**Zero dashboard traffic is not enough to declare EOL.** Before sunset day, the owner completes a decision gate:
 
-| Cổng quyết định | Bằng chứng đạt |
+| Decision gate | Passing evidence |
 | --- | --- |
-| Consumer coverage | Mọi consumer quan trọng đã migrate, hoặc ngoại lệ/rủi ro có người duyệt. |
-| Telemetry | V1 traffic được phân tích đủ chu kỳ daily/monthly/quarterly; unknown clients được điều tra. |
-| V2 readiness | Contract/security/performance tests đạt; SLO và on-call sẵn sàng. |
-| Cutover | Runbook, rollback boundary, kênh sự cố và thông báo đã diễn tập. |
-| Compliance | Hợp đồng, retention và quyền dữ liệu đã được kiểm tra. |
+| Consumer coverage | All critical consumers migrated, or remaining exceptions/risks formally approved. |
+| Telemetry | v1 traffic analyzed across daily/monthly/quarterly cycles; unknown clients investigated. |
+| v2 readiness | Contract/security/performance tests pass; SLOs and on-call staffed. |
+| Cutover | Runbook, rollback boundary, incident channel, and comms rehearsed. |
+| Compliance | Contracts, retention, and data access rights verified. |
 
-Sau khi triển khai retirement, thu thập **bằng chứng hoạt động**, không chỉ checklist: route/config đã thay, request v1 thử nghiệm trả mã dự kiến, lệnh ghi không còn tác dụng, số request v1 còn lại và ticket đã xử lý, v2 đạt ngưỡng chất lượng. Kiểm tra tại **D+0, D+7 và D+30**; các mốc này là lịch vận hành gợi ý.
+After executing retirement, gather **operational evidence**, not just checkboxes: route/config diffs applied, probe requests to v1 return expected status, write operations confirmed inactive, remaining v1 calls and tickets resolved, and v2 meets quality thresholds. Re-verify at **D+0, D+7, and D+30** as a suggested operational cadence.
 
-Biên bản kết thúc ghi: **version/scope, ngày thực tế, người phê duyệt, kết quả test, consumer sign-off, số ngoại lệ, vấn đề tồn đọng, nơi lưu log/tài liệu và chính sách xóa**. Chỉ sau đó mới dọn đường route, credential chỉ dành cho v1 và code legacy theo quy trình kiểm soát thay đổi.
+The closeout record captures: **version/scope, actual retirement date, approvers, test results, consumer sign-offs, open exceptions, residual issues, archive locations for logs/docs, and deletion policy**. Only afterward clean up legacy routes, v1-only credentials, and dead code via change control.
 
-Nếu consumer quan trọng vẫn chưa chuyển và không có ràng buộc buộc phải tắt, quyết định **no-go** cần một ngày mới, owner, biện pháp giảm rủi ro và thông báo lại. Không gia hạn âm thầm để mỗi nơi hiểu một lịch khác nhau.
+If a critical consumer has not migrated and no mandate forces shutdown, a **no-go** decision requires a revised date, owner, risk mitigations, and renewed notices. Never extend silently so different teams hold conflicting dates.
 
-## 13. Bài tập: kết thúc Orders API v1
+## 13. Exercise: Retiring Orders API v1
 
-Một đối tác dùng **POST /v1/orders** mỗi đêm; mobile cũ có thể offline 60 ngày; báo cáo tài chính chạy một lần/quý. Nhóm vận hành dự định tắt v1 sau khi dashboard thấy request giảm 99%. V2 đổi **totalAmount** thành **totalMinorUnit**, bảo vệ bằng scope OAuth2 khác và dùng cursor thay offset.
+A partner calls **POST /v1/orders** nightly; older mobile clients can stay offline for 60 days; financial reporting runs once per quarter. Operations plans to shut off v1 after dashboards show a 99% drop in requests. v2 renames **totalAmount** to **totalMinorUnit**, enforces a different OAuth2 scope, and replaces offset with cursor pagination.
 
-**Yêu cầu:** (1) Liệt kê consumer còn rủi ro và dữ liệu cần thu. (2) Đề xuất các mốc thông báo/hỗ trợ/sunset. (3) Viết header HTTP trên GET v1 trong giai đoạn deprecation. (4) Nêu ba phép kiểm thử chứng minh v2 giữ đúng nghiệp vụ và quyền. (5) Chọn bằng chứng cần có trước khi ký EOL.
+**Tasks:** (1) List at-risk consumers and data to gather. (2) Propose announcement/support/sunset milestones. (3) Write HTTP headers on v1 GET during deprecation. (4) Specify three tests proving v2 preserves business behavior and authorization. (5) Select evidence required before signing off EOL.
 
-**Gợi ý:** 99% giảm traffic chưa đủ, vì batch quý/mobile offline vẫn có thể dùng v1. Kết hợp registry, logs, sign-off và chu kỳ quan sát dài hơn. Dùng **Deprecation @date, Sunset HTTP-date và Link** tới guide; duy trì v1 đúng contract cho tới sunset. Test chuyển tiền chính xác, scope/tenant và idempotency; chỉ ký EOL sau khi kiểm tra route cũ không còn xử lý nghiệp vụ, consumer quan trọng đã xác nhận và có giám sát hậu cutover.
+**Hints:** a 99% traffic drop is insufficient because quarterly batches and offline mobile builds still hit v1. Combine registries, logs, sign-offs, and longer observation windows. Emit **Deprecation `@date`, Sunset HTTP-date, and Link** to the guide; keep v1 faithful to its contract until sunset. Test exact monetary conversion, scope/tenant isolation, and idempotency; sign EOL only after confirming legacy routes execute zero writes, key consumers signed off, and post-cutover monitoring is active.
 
-## 14. Checklist và kết luận
+## 14. Checklist and Conclusion
 
-- [ ] Xác định đúng **phạm vi phiên bản**, owner, deadline và hợp đồng hỗ trợ.
-- [ ] Có danh sách consumer với last-seen, chu kỳ sử dụng, rủi ro và sign-off.
-- [ ] V2 đủ chức năng/quyền; migration guide, docs, SDK, mock và test sẵn sàng.
-- [ ] Header Deprecation/Sunset đúng chuẩn, scope, ngày và Link hướng dẫn.
-- [ ] Chạy song song không làm thay đổi dữ liệu hay tạo tác dụng phụ trùng.
-- [ ] Có go/no-go, rollback rehearsal và kịch bản giao tiếp sự cố.
-- [ ] Sau sunset, v1 không còn thực hiện nghiệp vụ; 410/404 đúng chính sách.
-- [ ] Thu đủ evidence, theo dõi D+0/D+7/D+30 và lưu biên bản EOL.
+- [ ] Defined **version scope**, owner, deadlines, and support terms accurately.
+- [ ] Built consumer inventory with last-seen, cadence, risk, and sign-offs.
+- [ ] v2 passes functional/security checks; migration guide, docs, SDKs, mocks, and tests ready.
+- [ ] Deprecation/Sunset headers use valid standards, scopes, timestamps, and guide Links.
+- [ ] Parallel run neither corrupts data nor duplicates side effects.
+- [ ] Go/no-go gate, rollback rehearsal, and incident communications exist.
+- [ ] Post-sunset, v1 executes zero business writes; 410/404 follows policy.
+- [ ] Evidence collected, D+0/D+7/D+30 monitored, and EOL record archived.
 
-**Kết luận:** Tiến hóa API là **chương trình chuyển đổi có quản trị**, không chỉ phát hành v2. **Deprecation** thông báo cần di chuyển, **Sunset** chỉ mốc dự kiến, còn **kết thúc thực tế** phải được chứng minh bằng consumer readiness, kiểm thử, telemetry, an toàn bảo mật và xác nhận chính thức sau cutover.
+**Conclusion:** API evolution is a **governed transition program**, not merely shipping v2. **Deprecation** signals time to migrate, **Sunset** sets the expected target date, and **actual end-of-life** must be proven through consumer readiness, testing, telemetry, security parity, and formal post-cutover verification.

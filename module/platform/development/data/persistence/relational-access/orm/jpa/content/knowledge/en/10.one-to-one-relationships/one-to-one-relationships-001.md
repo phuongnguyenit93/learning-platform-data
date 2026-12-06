@@ -1,17 +1,17 @@
-# Ánh xạ quan hệ một-một với khóa ngoại duy nhất trong JPA
+# Mapping One-to-One Relationships with Unique Foreign Keys in JPA
 
-## 1. Quan hệ một-một có khóa ngoại duy nhất là gì?
+## 1. What Is a One-to-One Relationship with a Unique Foreign Key?
 
-Trong mô hình dữ liệu quan hệ, **quan hệ một-một** (*one-to-one*) biểu diễn rằng một bản ghi ở phía A liên kết với **tối đa một** bản ghi ở phía B, và mỗi bản ghi B cũng liên kết với **tối đa một** bản ghi A. Một cách triển khai phổ biến là đặt **khóa ngoại** (*foreign key, FK*) ở một bảng rồi ràng buộc cột FK đó là **duy nhất** (*UNIQUE*).
+In a relational data model, a **one-to-one** relationship expresses that a record on side A associates with **at most one** record on side B, and each record B also associates with **at most one** record A. A common implementation is placing a **foreign key (FK)** in one table and constraining that FK column to be **UNIQUE**.
 
-Ví dụ trong hệ thống tài khoản:
+For example, in an account system:
 
-- Bảng `accounts` lưu tài khoản đăng nhập.
-- Bảng `account_settings` lưu thiết lập riêng của tài khoản.
-- Mỗi `AccountSettings` thuộc **đúng một** `Account`.
-- Mỗi `Account` có thể có **không hoặc một** `AccountSettings`.
+- The `accounts` table stores login accounts.
+- The `account_settings` table stores account-specific settings.
+- Each `AccountSettings` belongs to **exactly one** `Account`.
+- Each `Account` can have **zero or one** `AccountSettings`.
 
-Có thể hình dung như sau:
+It can be visualized as follows:
 
 ```text
 accounts                                 account_settings
@@ -24,42 +24,42 @@ accounts                                 account_settings
                                          +----------------------------+
 
 account_settings.account_id:
-  -> FOREIGN KEY tham chiếu accounts.id
-  -> UNIQUE ngăn hai hàng settings thuộc cùng một account
-  -> NOT NULL yêu cầu mỗi hàng settings phải có account
+  -> FOREIGN KEY references accounts.id
+  -> UNIQUE prevents two settings rows from belonging to the same account
+  -> NOT NULL requires every settings row to have an account
 ```
 
-Điểm tạo nên **một-một ở phía database** là sự kết hợp của:
+What makes it **one-to-one on the database side** is the combination of:
 
-1. **FOREIGN KEY**: mỗi `account_settings.account_id` trỏ đến một tài khoản có thật.
-2. **UNIQUE**: không có hai hàng thiết lập cùng trỏ đến một tài khoản.
-3. **NOT NULL** nếu muốn mỗi thiết lập **bắt buộc** phải thuộc một tài khoản.
+1. **FOREIGN KEY**: every `account_settings.account_id` points to a real account.
+2. **UNIQUE**: no two settings rows point to the same account.
+3. **NOT NULL** if you want every settings record to **mandatorily** belong to an account.
 
-Bên cạnh đó, bảng `account_settings` vẫn có **khóa chính riêng** `id`. Đây là dấu hiệu khác biệt quan trọng so với kiểu một-một **dùng chung khóa chính** (*shared primary key*), trong đó cột FK đồng thời là PK của bảng phụ.
+In addition, the `account_settings` table still has its **own primary key** `id`. This is an important distinguishing sign compared to the **shared primary key** one-to-one style, where the FK column is simultaneously the PK of the child table.
 
-Trong **Jakarta Persistence (JPA)**, quan hệ này được ánh xạ chủ yếu bằng:
+In **Jakarta Persistence (JPA)**, this relationship is primarily mapped using:
 
-- `@OneToOne`: khai báo thuộc tính Java đại diện cho quan hệ một-một.
-- `@JoinColumn`: khai báo cột FK trên **phía sở hữu quan hệ**.
-- `unique = true` trên `@JoinColumn` hoặc ràng buộc UNIQUE trong DDL/migration: đảm bảo tính một-một ở cơ sở dữ liệu.
-- `mappedBy`: khai báo phía **nghịch đảo** (*inverse side*) nếu muốn truy cập quan hệ theo hai chiều.
+- `@OneToOne`: declares the Java property representing the one-to-one relationship.
+- `@JoinColumn`: declares the FK column on the **owning side of the relationship**.
+- `unique = true` on `@JoinColumn` or a UNIQUE constraint in DDL/migration: guarantees uniqueness at the database level.
+- `mappedBy`: declares the **inverse side** if you want to navigate the relationship bidirectionally.
 
-Bài này sử dụng gói API `jakarta.persistence`. Các dự án JPA cũ có thể dùng `javax.persistence`; phải giữ API/provider tương thích với nhau.
+This article uses the `jakarta.persistence` API package. Older JPA projects may use `javax.persistence`; keep the API and provider compatible with each other.
 
-## 2. Quan hệ Java và ràng buộc SQL cần đi cùng nhau
+## 2. Java Associations and SQL Constraints Must Go Together
 
-### 2.1. Một thuộc tính Java không tự đảm bảo dữ liệu là một-một
+### 2.1. A Java Property Alone Does Not Guarantee One-to-One Data
 
-Giả sử một entity có:
+Suppose an entity has:
 
 ```java
 @OneToOne
 private Account account;
 ```
 
-Về mặt object, thuộc tính `account` chỉ giữ **một tham chiếu `Account`**. Tuy nhiên, tính một-một trên **toàn bảng** còn yêu cầu: không được có hai `AccountSettings` khác nhau cùng giữ một `account_id`.
+At the object level, the `account` property only holds **one `Account` reference**. However, one-to-one across the **entire table** also requires that no two different `AccountSettings` hold the same `account_id`.
 
-Nếu database không có unique constraint và provider/schema không thêm nó, dữ liệu có thể trở thành:
+If the database lacks a unique constraint and the provider/schema does not add one, the data can become:
 
 ```text
 account_settings
@@ -70,36 +70,36 @@ account_settings
 | 12 | 1          | light   |
 +----+------------+---------+
 
-Cả hai hàng đều trỏ đến accounts.id = 1.
-=> Vi phạm ý nghĩa một-một.
+Both rows point to accounts.id = 1.
+=> Violates the one-to-one semantics.
 ```
 
-Vì vậy, annotation `@OneToOne` thể hiện **mô hình ánh xạ**, còn UNIQUE constraint của database bảo vệ tính duy nhất ngay cả khi có nhiều ứng dụng, script SQL hoặc transaction cạnh tranh cùng ghi dữ liệu.
+Therefore, the `@OneToOne` annotation expresses the **mapping model**, while the database UNIQUE constraint protects uniqueness even when multiple applications, SQL scripts, or concurrent transactions write data simultaneously.
 
-### 2.2. FK duy nhất không tự bắt buộc parent có child
+### 2.2. A Unique FK Does Not Automatically Force the Parent to Have a Child
 
-Một bảng phụ có `account_id NOT NULL UNIQUE` bảo đảm:
+A child table with `account_id NOT NULL UNIQUE` guarantees:
 
-- Mỗi **settings** phải trỏ đến một **account**.
-- Mỗi **account** được trỏ đến bởi **tối đa một settings**.
+- Every **settings** record must point to an **account**.
+- Every **account** is pointed to by **at most one settings** record.
 
-Nó **không tự bảo đảm** mỗi tài khoản phải có bản ghi settings. Một account mới có thể tồn tại mà chưa có hàng trong `account_settings`.
+It **does not automatically guarantee** that every account must have a settings record. A new account can exist without a row in `account_settings`.
 
-Đây là khác biệt giữa:
+This is the difference between:
 
-| Ràng buộc | Ý nghĩa |
+| Constraint | Meaning |
 |---|---|
-| `FOREIGN KEY` | ID tham chiếu phải tồn tại trong bảng được tham chiếu, trừ trường hợp FK cho phép NULL. |
-| `UNIQUE` trên FK | Không có hai bản ghi phía giữ FK dùng cùng một giá trị FK không-null. |
-| `NOT NULL` trên FK | Mỗi hàng phía giữ FK phải gắn với một parent. |
-| Logic tạo account + settings trong cùng transaction | Giúp quy trình nghiệp vụ luôn tạo đủ hai đối tượng khi thao tác thành công. |
-| Mỗi account bắt buộc phải có settings tại mọi thời điểm | Ràng buộc mạnh hơn; chỉ FK UNIQUE bên settings chưa đủ để database tự áp đặt. |
+| `FOREIGN KEY` | The referenced ID must exist in the referenced table, unless the FK allows NULL. |
+| `UNIQUE` on FK | No two records on the FK-holding side use the same non-null FK value. |
+| `NOT NULL` on FK | Every row on the FK-holding side must be linked to a parent. |
+| Logic creating account + settings in the same transaction | Helps the business flow always create both objects when the operation succeeds. |
+| Every account must have settings at all times | Stronger constraint; a UNIQUE FK on the settings side alone is not enough for the database to enforce automatically. |
 
-Nếu doanh nghiệp yêu cầu mỗi tài khoản luôn có settings, ứng dụng thường tạo cả hai bản ghi trong cùng transaction, có quy tắc khởi tạo và xử lý dữ liệu cũ thích hợp.
+If the business requires every account to always have settings, the application typically creates both records in the same transaction, with appropriate initialization rules and handling for legacy data.
 
-### 2.3. Một-một khác một-nhiều thế nào?
+### 2.3. How Does One-to-One Differ from One-to-Many?
 
-Trong quan hệ nhiều-một:
+In a many-to-one relationship:
 
 ```java
 @ManyToOne
@@ -107,13 +107,13 @@ Trong quan hệ nhiều-một:
 private Account account;
 ```
 
-Nhiều row phía có FK được phép dùng cùng `account_id`. Để thành quan hệ một-một ở database, FK cần được hạn chế UNIQUE. Annotation `@OneToOne` thể hiện rằng mỗi entity bên này chỉ tham chiếu một entity bên kia theo mô hình một-một; `UNIQUE` đảm bảo phía ngược lại không xuất hiện nhiều hàng cùng FK.
+Multiple rows on the FK-holding side are allowed to use the same `account_id`. To become a one-to-one relationship in the database, the FK needs a UNIQUE restriction. The `@OneToOne` annotation indicates that each entity on this side references only one entity on the other side under a one-to-one model; `UNIQUE` ensures the reverse side does not end up with multiple rows sharing the same FK.
 
-Không nên dùng `@ManyToOne` và chỉ dựa vào mã Java “không bao giờ tạo bản ghi trùng” nếu domain thực sự yêu cầu quan hệ một-một.
+You should not use `@ManyToOne` and rely solely on Java code "never creating duplicate records" if the domain truly requires a one-to-one relationship.
 
-## 3. Thiết kế database: hai bảng, hai khóa chính và một FK UNIQUE
+## 3. Database Design: Two Tables, Two Primary Keys, and One UNIQUE FK
 
-Một DDL minh họa:
+An illustrative DDL:
 
 ```sql
 CREATE TABLE accounts (
@@ -136,9 +136,9 @@ CREATE TABLE account_settings (
 );
 ```
 
-Cú pháp `IDENTITY` và kiểu SQL cụ thể thay đổi theo RDBMS; đoạn DDL minh họa ý tưởng dùng database có hỗ trợ cú pháp tương ứng.
+Specific `IDENTITY` syntax and SQL types vary by RDBMS; the DDL snippet illustrates the idea using a database that supports the corresponding syntax.
 
-Ví dụ dữ liệu hợp lệ:
+Example of valid data:
 
 ```text
 accounts
@@ -160,27 +160,27 @@ account_settings
 
 Account 10 -> settings 51.
 Account 20 -> settings 52.
-Account 30 -> chưa có settings; dữ liệu vẫn hợp lệ.
+Account 30 -> has no settings yet; data is still valid.
 ```
 
-Nếu chèn thêm:
+If you insert:
 
 ```sql
 INSERT INTO account_settings (account_id, locale, theme)
 VALUES (10, 'en-US', 'light');
 ```
 
-database sẽ từ chối do `account_id = 10` đã được một hàng settings khác sử dụng. Cách hệ quản trị báo lỗi, thứ tự kiểm tra constraint và nội dung thông báo có thể khác nhau.
+the database will reject it because `account_id = 10` is already used by another settings row. How the DBMS reports the error, the order of constraint checks, and the message content may vary.
 
-Nếu cố chèn `account_id = 999` trong khi không có `accounts.id = 999`, FOREIGN KEY sẽ từ chối. Nếu chèn `account_id = NULL`, NOT NULL sẽ từ chối.
+If you try to insert `account_id = 999` when there is no `accounts.id = 999`, the FOREIGN KEY will reject it. If you insert `account_id = NULL`, NOT NULL will reject it.
 
-**Vị trí đặt FK là một quyết định thiết kế.** Nếu FK nằm ở `account_settings`, thì bảng này đang giữ quan hệ. Có thể thiết kế ngược, để `accounts.settings_id` tham chiếu `account_settings.id` và UNIQUE trên `settings_id`. Điều quan trọng là chọn một nơi đặt FK rõ ràng và ánh xạ đúng phía sở hữu trong JPA.
+**Where to place the FK is a design decision.** If the FK resides in `account_settings`, then that table holds the relationship. It is possible to design it the other way around, having `accounts.settings_id` reference `account_settings.id` with UNIQUE on `settings_id`. The important thing is to choose one clear location for the FK and map the owning side properly in JPA.
 
-## 4. Ánh xạ một chiều: `@OneToOne` và `@JoinColumn(unique = true)`
+## 4. Unidirectional Mapping: `@OneToOne` and `@JoinColumn(unique = true)`
 
-Bắt đầu với trường hợp đơn giản: `AccountSettings` biết `Account` của mình, nhưng `Account` không có thuộc tính đi ngược tới `AccountSettings`.
+Start with the simple case: `AccountSettings` knows its `Account`, but `Account` has no property pointing back to `AccountSettings`.
 
-### 4.1. Entity `Account`
+### 4.1. The `Account` Entity
 
 ```java
 package com.example.account;
@@ -204,12 +204,12 @@ public class Account {
     private String username;
 
     protected Account() {
-        // Constructor không tham số cho JPA.
+        // No-arg constructor for JPA.
     }
 
     public Account(String username) {
         if (username == null || username.isBlank()) {
-            throw new IllegalArgumentException("Username không được trống");
+            throw new IllegalArgumentException("Username cannot be blank");
         }
         this.username = username;
     }
@@ -224,9 +224,9 @@ public class Account {
 }
 ```
 
-`Account` là một entity thông thường, có khóa `Long id`. Ở mô hình một chiều này, nó **không biết trực tiếp** settings nào đang tham chiếu mình.
+`Account` is a regular entity with a `Long id` key. In this unidirectional model, it **does not directly know** which settings record is referencing it.
 
-### 4.2. Entity `AccountSettings` giữ foreign key
+### 4.2. The `AccountSettings` Entity Holding the Foreign Key
 
 ```java
 package com.example.account;
@@ -268,7 +268,7 @@ public class AccountSettings {
     private String theme;
 
     protected AccountSettings() {
-        // Constructor không tham số cho JPA.
+        // No-arg constructor for JPA.
     }
 
     public AccountSettings(Account account, String locale, String theme) {
@@ -291,33 +291,33 @@ public class AccountSettings {
 
     public void changeLocale(String locale) {
         if (locale == null || locale.isBlank()) {
-            throw new IllegalArgumentException("Locale không hợp lệ");
+            throw new IllegalArgumentException("Invalid locale");
         }
         this.locale = locale;
     }
 }
 ```
 
-Trong mapping này, `AccountSettings.account` là **owning side** (*phía sở hữu*) vì nó chứa `@JoinColumn` quyết định giá trị FK `account_id`.
+In this mapping, `AccountSettings.account` is the **owning side** because it contains `@JoinColumn`, which determines the `account_id` FK value.
 
-Phân tích:
+Breakdown:
 
-| Cấu hình | Ý nghĩa |
+| Configuration | Meaning |
 |---|---|
-| `@OneToOne` | Ánh xạ quan hệ một-một tới entity `Account`. |
-| `fetch = FetchType.LAZY` | Đề nghị provider trì hoãn tải `Account` cho đến khi cần, nếu provider hỗ trợ. |
-| `optional = false` | Mối liên kết phải có giá trị theo mô hình JPA. |
-| `@JoinColumn(name = "account_id")` | Cột FK nằm trên bảng của `AccountSettings`. |
-| `referencedColumnName = "id"` | FK tham chiếu cột `id` ở bảng `accounts`. Có thể bỏ nếu dùng PK mặc định theo quy tắc JPA. |
-| `nullable = false` | Metadata sinh DDL cho cột FK `NOT NULL`. |
-| `unique = true` | Yêu cầu unique constraint trên FK khi provider sinh schema. |
-| `@ForeignKey(name = ...)` | Đặt tên ràng buộc FK trong DDL sinh ra, khi cơ chế sinh schema hỗ trợ. |
+| `@OneToOne` | Maps a one-to-one relationship to the `Account` entity. |
+| `fetch = FetchType.LAZY` | Suggests the provider defer loading `Account` until needed, if supported by the provider. |
+| `optional = false` | The association must have a value according to the JPA model. |
+| `@JoinColumn(name = "account_id")` | The FK column resides on the `AccountSettings` table. |
+| `referencedColumnName = "id"` | The FK references column `id` in the `accounts` table. Can be omitted when using the default PK per JPA rules. |
+| `nullable = false` | DDL generation metadata for a `NOT NULL` FK column. |
+| `unique = true` | Requests a unique constraint on the FK when the provider generates the schema. |
+| `@ForeignKey(name = ...)` | Names the FK constraint in generated DDL when schema generation supports it. |
 
-**`@OneToOne` không thay thế việc bảo đảm UNIQUE trên database production.** Nếu schema đã tồn tại và do migration quản lý, cần tạo ràng buộc SQL thực tế; annotation không tự di chuyển mọi schema hiện hữu.
+**`@OneToOne` does not replace ensuring UNIQUE on a production database.** If the schema already exists and is managed by migrations, you must create the actual SQL constraint; annotations do not automatically migrate all existing schemas.
 
-### 4.3. Lưu dữ liệu với quan hệ một chiều
+### 4.3. Persisting Data with a Unidirectional Relationship
 
-Giả sử ứng dụng Java SE đã có `EntityManagerFactory emf` cho persistence unit kiểu `RESOURCE_LOCAL`:
+Suppose a Java SE application already has an `EntityManagerFactory emf` for a `RESOURCE_LOCAL` persistence unit:
 
 ```java
 EntityManager em = emf.createEntityManager();
@@ -347,24 +347,24 @@ try {
 }
 ```
 
-Để lưu một `AccountSettings` có FK không-null, ứng dụng cần gắn một `Account` hợp lệ. Ví dụ trên persist parent trước, child sau trong một transaction. Provider sẽ cấp ID cho parent và dùng ID đó làm giá trị `account_id` khi ghi child, theo thứ tự SQL phù hợp.
+To save an `AccountSettings` with a non-null FK, the application needs to attach a valid `Account`. The example above persists the parent first and the child second within one transaction. The provider allocates an ID for the parent and uses that ID as the `account_id` value when writing the child, following the appropriate SQL order.
 
-Vì mapping này **không khai báo cascade**, gọi `em.persist(settings)` tự nó không có nghĩa parent mới cũng được persist. Nếu cần tự động persist parent từ child, phải đánh giá vòng đời nghiệp vụ rồi mới thêm `cascade`.
+Because this mapping **does not declare cascade**, calling `em.persist(settings)` on its own does not mean a new parent will also be persisted. If you need to automatically persist the parent from the child, you must evaluate the business lifecycle before adding `cascade`.
 
-Với **JTA/container-managed transaction**, phần `EntityTransaction` không được dùng trên entity manager JTA. Service sẽ nhận transaction do container hoặc framework điều phối.
+With **JTA/container-managed transactions**, `EntityTransaction` is not used on a JTA entity manager. The service participates in a transaction coordinated by the container or framework.
 
-## 5. Ánh xạ hai chiều: `mappedBy` và phía sở hữu
+## 5. Bidirectional Mapping: `mappedBy` and the Owning Side
 
-Trường hợp thường gặp hơn là:
+A more common case is:
 
-- `Account.getSettings()` trả về settings tương ứng.
-- `AccountSettings.getAccount()` trả về account sở hữu.
+- `Account.getSettings()` returns the corresponding settings.
+- `AccountSettings.getAccount()` returns the owning account.
 
-Đây là **một quan hệ một-một duy nhất có thể điều hướng hai chiều**, chứ không phải hai quan hệ độc lập.
+This is **a single one-to-one relationship navigable in both directions**, not two independent relationships.
 
-### 5.1. Bên giữ FK là owning side
+### 5.1. The FK-Holding Side Is the Owning Side
 
-Nếu database có `account_settings.account_id`, mapping bên settings là:
+If the database has `account_settings.account_id`, the mapping on the settings side is:
 
 ```java
 @OneToOne(fetch = FetchType.LAZY, optional = false)
@@ -372,16 +372,16 @@ Nếu database có `account_settings.account_id`, mapping bên settings là:
 private Account account;
 ```
 
-Bên account khai báo **inverse side**:
+The account side declares the **inverse side**:
 
 ```java
 @OneToOne(mappedBy = "account", fetch = FetchType.LAZY)
 private AccountSettings settings;
 ```
 
-`mappedBy = "account"` có nghĩa: thuộc tính `settings` của `Account` được ánh xạ bởi thuộc tính Java **`account`** trên `AccountSettings`. Giá trị `"account"` là **tên field/property Java**, không phải tên SQL `"account_id"`.
+`mappedBy = "account"` means: the `settings` property of `Account` is mapped by the Java property **`account`** on `AccountSettings`. The value `"account"` is the **Java field/property name**, not the SQL column name `"account_id"`.
 
-Một sơ đồ rõ về quyền sở hữu:
+A clear diagram of ownership:
 
 ```text
 Java:
@@ -394,11 +394,11 @@ accounts.id <------------------------- account_settings.account_id
                                         FOREIGN KEY + UNIQUE
 ```
 
-Ở phía inverse, không đặt `@JoinColumn(name = "account_id")` như thể cột đó thuộc bảng `accounts`. Nếu cả hai phía đều khai báo quan hệ sở hữu riêng, provider có thể diễn giải thành **hai FK/quan hệ khác nhau** và sinh schema sai thiết kế.
+On the inverse side, do not place `@JoinColumn(name = "account_id")` as if that column belonged to the `accounts` table. If both sides declare separate owning relationships, the provider may interpret them as **two different FKs/relationships** and generate a schema that violates the design.
 
-### 5.2. Entity hai chiều với helper đồng bộ
+### 5.2. Bidirectional Entities with Synchronization Helpers
 
-Trong ví dụ đầy đủ sau, `Account` có thể tạo kèm settings và cascade `PERSIST` đến settings. Phía settings vẫn giữ cột FK.
+In the following complete example, `Account` can be created along with settings and cascade `PERSIST` to settings. The settings side still holds the FK column.
 
 `Account.java`:
 
@@ -438,7 +438,7 @@ public class Account {
 
     public Account(String username) {
         if (username == null || username.isBlank()) {
-            throw new IllegalArgumentException("Username không hợp lệ");
+            throw new IllegalArgumentException("Invalid username");
         }
         this.username = username;
     }
@@ -460,11 +460,11 @@ public class Account {
 
         if (this.settings != null) {
             throw new IllegalStateException(
-                "Tài khoản đã có settings"
+                "Account already has settings"
             );
         }
 
-        // Cập nhật cả phía inverse và owning side.
+        // Update both the inverse side and the owning side.
         this.settings = newSettings;
         newSettings.attachAccount(this);
     }
@@ -509,22 +509,22 @@ public class AccountSettings {
 
     public AccountSettings(String locale, String theme) {
         if (locale == null || locale.isBlank()) {
-            throw new IllegalArgumentException("Locale không hợp lệ");
+            throw new IllegalArgumentException("Invalid locale");
         }
         if (theme == null || theme.isBlank()) {
-            throw new IllegalArgumentException("Theme không hợp lệ");
+            throw new IllegalArgumentException("Invalid theme");
         }
         this.locale = locale;
         this.theme = theme;
     }
 
-    // Package-private: chỉ service/aggregate quản lý liên kết.
+    // Package-private: only the service/aggregate manages the association.
     void attachAccount(Account account) {
         Objects.requireNonNull(account, "account");
 
         if (this.account != null && this.account != account) {
             throw new IllegalStateException(
-                "Settings đã thuộc một tài khoản khác"
+                "Settings already belong to another account"
             );
         }
 
@@ -549,24 +549,24 @@ public class AccountSettings {
 
     public void changeTheme(String theme) {
         if (theme == null || theme.isBlank()) {
-            throw new IllegalArgumentException("Theme không hợp lệ");
+            throw new IllegalArgumentException("Invalid theme");
         }
         this.theme = theme;
     }
 }
 ```
 
-Trong hai class này:
+In these two classes:
 
-- `AccountSettings.account` vẫn là **owning side**, có `@JoinColumn(unique = true)`.
-- `Account.settings` chỉ là **inverse side**, dùng `mappedBy = "account"`.
-- `Account.attachSettings()` bảo đảm cả hai tham chiếu Java nhất quán.
-- `cascade = CascadeType.PERSIST` giúp `em.persist(account)` persist settings mới được gắn; đây là lựa chọn phù hợp khi tạo aggregate. Nó **không đồng nghĩa** tự động merge hay remove settings trong các thao tác khác.
-- Không cần dùng `@GeneratedValue` cho `account_id`: nó chỉ là FK đến ID của Account; khóa chính riêng `AccountSettings.id` mới được sinh bằng IDENTITY.
+- `AccountSettings.account` remains the **owning side**, with `@JoinColumn(unique = true)`.
+- `Account.settings` is only the **inverse side**, using `mappedBy = "account"`.
+- `Account.attachSettings()` ensures both Java references stay consistent.
+- `cascade = CascadeType.PERSIST` allows `em.persist(account)` to persist newly attached settings; this is a suitable choice when creating the aggregate. It **does not imply** automatically merging or removing settings in other operations.
+- Do not use `@GeneratedValue` for `account_id`: it is only an FK to Account's ID; the separate primary key `AccountSettings.id` is what gets generated via IDENTITY.
 
-Helper trên được thiết kế chỉ để **gắn settings lần đầu**. Nếu nghiệp vụ cho phép chuyển settings giữa tài khoản, xóa hoặc thay thế, cần thêm phương thức được kiểm soát để xử lý cả phía owning, inverse và ràng buộc UNIQUE/NOT NULL một cách nhất quán.
+The helper above is designed solely to **attach settings initially**. If the business allows transferring settings between accounts, deleting them, or replacing them, controlled methods must be added to handle the owning side, inverse side, and UNIQUE/NOT NULL constraints consistently.
 
-### 5.3. Persist parent và cascade child
+### 5.3. Persisting the Parent and Cascading the Child
 
 ```java
 EntityManager em = emf.createEntityManager();
@@ -581,7 +581,7 @@ try {
 
     account.attachSettings(settings);
 
-    // CascadeType.PERSIST trên Account.settings.
+    // CascadeType.PERSIST on Account.settings.
     em.persist(account);
 
     tx.commit();
@@ -595,22 +595,22 @@ try {
 }
 ```
 
-Nếu transaction commit thành công, database có account và settings tương ứng. Một ví dụ SQL do provider có thể tạo theo trình tự:
+If the transaction commits successfully, the database contains the account and its corresponding settings. An illustrative SQL sequence a provider might generate:
 
 ```sql
 INSERT INTO accounts (username) VALUES ('minh');
 
--- Giả sử database cấp accounts.id = 15.
+-- Suppose the database assigns accounts.id = 15.
 
 INSERT INTO account_settings (account_id, locale, theme)
 VALUES (15, 'vi-VN', 'dark');
 ```
 
-Provider sử dụng bind parameters và có thể tạo SQL khác về cú pháp, thứ tự cột, thời điểm flush. Đoạn SQL chỉ giúp hình dung **FK được lấy từ Account.id**, không phải yêu cầu ứng dụng tự viết SQL.
+Providers use bind parameters and may generate SQL differing in syntax, column order, and flush timing. The SQL snippet only helps visualize **that the FK is taken from Account.id**, not that the application must write SQL manually.
 
-## 6. Phân biệt `optional`, `nullable` và `unique`
+## 6. Distinguishing `optional`, `nullable`, and `unique`
 
-Ba thuộc tính giải quyết ba vấn đề khác nhau:
+These three attributes address three different concerns:
 
 ```java
 @OneToOne(optional = false)
@@ -622,23 +622,23 @@ Ba thuộc tính giải quyết ba vấn đề khác nhau:
 private Account account;
 ```
 
-| Thuộc tính | Thuộc API | Quy định |
+| Attribute | Belongs to API | Specifies |
 |---|---|---|
-| `optional = false` | `@OneToOne` | Thuộc tính quan hệ bắt buộc có đối tượng tham chiếu theo mô hình persistence. |
-| `nullable = false` | `@JoinColumn` | Cột FK không nhận SQL NULL trong DDL được sinh. |
-| `unique = true` | `@JoinColumn` | Cột FK có ràng buộc UNIQUE trong DDL được sinh. |
+| `optional = false` | `@OneToOne` | The association property must have a referenced object in the persistence model. |
+| `nullable = false` | `@JoinColumn` | The FK column does not accept SQL NULL in generated DDL. |
+| `unique = true` | `@JoinColumn` | The FK column has a UNIQUE constraint in generated DDL. |
 
-Một số lưu ý:
+Some notes:
 
-- `optional = false` không tự diễn đạt tính **duy nhất**; vẫn cần UNIQUE thực tế ở schema.
-- `unique = true` không đồng nghĩa FK phải có giá trị; nếu muốn phía giữ FK bắt buộc có parent, kết hợp `nullable = false` và mô hình `optional = false`.
-- `nullable = false` trên `account_settings.account_id` không ép bảng `accounts` phải có settings.
-- Các metadata này giúp provider tạo DDL và hiểu mapping; **schema đã tồn tại** cần migration tương ứng.
-- `@NotNull` của Jakarta Bean Validation có thể bổ sung kiểm tra thuộc tính, nhưng phải có Bean Validation provider/integration; annotation đó không thay thế khóa ngoại/unique constraint của database.
+- `optional = false` does not express **uniqueness** on its own; an actual UNIQUE constraint in the schema is still required.
+- `unique = true` does not mean the FK must have a value; if you want the FK-holding side to require a parent, combine `nullable = false` and `optional = false` in the model.
+- `nullable = false` on `account_settings.account_id` does not force the `accounts` table to have settings.
+- These metadata attributes help the provider generate DDL and understand the mapping; **existing schemas** need corresponding migrations.
+- `@NotNull` from Jakarta Bean Validation can add property validation, but it requires a Bean Validation provider/integration; that annotation does not replace database foreign key or unique constraints.
 
-### 6.1. Nếu FK cho phép NULL
+### 6.1. If the FK Allows NULL
 
-Một quan hệ một-một có FK nullable vẫn hợp lệ trong một số domain:
+A one-to-one relationship with a nullable FK is still valid in certain domains:
 
 ```sql
 CREATE TABLE employees (
@@ -648,15 +648,15 @@ CREATE TABLE employees (
 );
 ```
 
-Khi đó nhân viên có thể chưa được cấp chỗ đỗ xe, nhưng một chỗ đỗ xe không thể đồng thời được gán cho hai nhân viên theo unique constraint.
+In this case, an employee might not yet be assigned a parking spot, while a parking spot cannot be simultaneously assigned to two employees due to the unique constraint.
 
-**NULL và UNIQUE có khác biệt theo RDBMS.** Nhiều hệ quản trị cho phép nhiều hàng có `NULL` trong một cột UNIQUE, vì NULL không được xem như một giá trị bằng nhau thông thường; một số hệ có quy tắc hoặc tùy chọn index/constraint khác. Khi dùng unique trên FK nullable, cần kiểm tra hành vi của database mục tiêu.
+**NULL and UNIQUE behave differently across RDBMSs.** Many DBMSs allow multiple rows with `NULL` in a UNIQUE column, because NULL is not considered equal to another value in the usual sense; some systems have different rules or index/constraint options. When using unique on a nullable FK, check the behavior of the target database.
 
-Đối với bài toán settings bắt buộc có account ở phía giữ FK, ví dụ dùng `nullable = false` để tránh sự khác biệt này.
+For the problem where settings must have an account on the FK-holding side, the example uses `nullable = false` to avoid this discrepancy.
 
-### 6.2. Unique constraint ở cấp bảng
+### 6.2. Table-Level Unique Constraint
 
-Có thể khai báo uniqueness rõ bằng `@Table`:
+Uniqueness can be declared explicitly via `@Table`:
 
 ```java
 @Entity
@@ -676,15 +676,15 @@ public class AccountSettings {
 }
 ```
 
-`@JoinColumn(unique = true)` là cách viết ngắn để biểu đạt uniqueness trên cột FK. `@Table(uniqueConstraints = ...)` hữu ích khi cần **tên constraint** hoặc nhiều cột phối hợp. Với một FK đơn, thường chỉ cần một trong hai cách cho mục đích DDL; không nên khai báo vô tình thành nhiều unique constraint trùng chức năng.
+`@JoinColumn(unique = true)` is a shorthand way to express uniqueness on the FK column. `@Table(uniqueConstraints = ...)` is useful when you need a **constraint name** or a composite constraint across multiple columns. For a single FK, usually only one of the two approaches is needed for DDL purposes; avoid inadvertently declaring multiple redundant unique constraints.
 
-Nếu schema production được quản lý bằng Flyway, Liquibase hoặc SQL migration, constraint UNIQUE cần thực sự tồn tại trong database, dù annotation dùng dạng nào.
+If the production schema is managed by Flyway, Liquibase, or SQL migrations, the UNIQUE constraint must actually exist in the database, regardless of which annotation form is used.
 
-## 7. Tìm kiếm và truy vấn theo quan hệ một-một
+## 7. Finding and Querying by One-to-One Relationships
 
-### 7.1. Truy vấn theo phía giữ FK
+### 7.1. Querying by the FK-Holding Side
 
-Với mô hình hai chiều:
+With a bidirectional model:
 
 ```java
 AccountSettings settings = em.createQuery(
@@ -701,13 +701,13 @@ AccountSettings settings = em.createQuery(
 .orElse(null);
 ```
 
-`s.account.id` là đường dẫn **thuộc tính entity** trong JPQL. Provider chuyển đổi thành SQL phù hợp, thường có thể lọc bằng FK `account_id`.
+`s.account.id` is an **entity property** path expression in JPQL. The provider translates it into appropriate SQL, typically filtering by the `account_id` FK.
 
-Vì mỗi account chỉ có tối đa một settings, `getSingleResult()` có thể được sử dụng khi chắc chắn tồn tại; nhưng nó ném exception nếu không có kết quả. Ví dụ dùng `getResultStream().findFirst()` để trả `null` nếu account chưa có settings.
+Because each account has at most one settings record, `getSingleResult()` can be used when existence is certain; however, it throws an exception if no result is found. The example uses `getResultStream().findFirst()` to return `null` if the account has no settings yet.
 
-### 7.2. Truy vấn từ inverse side
+### 7.2. Querying from the Inverse Side
 
-`Account` có thể truy cập:
+`Account` can access it directly:
 
 ```java
 Account account = em.find(Account.class, 15L);
@@ -720,11 +720,11 @@ if (account != null) {
 }
 ```
 
-Khi nào `getSettings()` kích hoạt truy vấn phụ phụ thuộc trạng thái persistence context, fetch type và provider. Đừng giả định chỉ một lệnh SQL vì `Account` đã được load.
+When `getSettings()` triggers an extra query depends on the persistence context state, fetch type, and provider. Do not assume only one SQL statement ran simply because `Account` was loaded.
 
-### 7.3. `LEFT JOIN FETCH` khi settings là optional
+### 7.3. `LEFT JOIN FETCH` When Settings Are Optional
 
-Nếu muốn lấy Account **cùng settings nếu có** trong cùng câu truy vấn:
+If you want to fetch an Account **along with its settings if present** in the same query:
 
 ```java
 Account account = em.createQuery(
@@ -742,9 +742,9 @@ Account account = em.createQuery(
 .orElse(null);
 ```
 
-Dùng `LEFT JOIN FETCH` vì Account có thể **không có settings**. Nếu dùng `INNER JOIN FETCH`, những tài khoản chưa có settings có thể bị loại khỏi kết quả.
+Use `LEFT JOIN FETCH` because an Account may **not have settings**. If you use `INNER JOIN FETCH`, accounts without settings may be excluded from the result.
 
-Với nhiều account:
+For multiple accounts:
 
 ```java
 List<Account> accounts = em.createQuery(
@@ -758,11 +758,11 @@ List<Account> accounts = em.createQuery(
 ).getResultList();
 ```
 
-Một-một không tạo phép nhân số bản ghi như một quan hệ một-nhiều, miễn dữ liệu đáp ứng UNIQUE. Tuy nhiên, fetch strategy còn liên quan tới số SQL, bộ nhớ và kế hoạch truy vấn. Cần chọn fetch theo nhu cầu của màn hình/API thay vì mặc định luôn tải toàn bộ object graph.
+One-to-one does not cause row multiplication like a one-to-many relationship, provided the data satisfies UNIQUE. However, fetch strategy still affects SQL count, memory, and query plans. Choose fetching based on the needs of the screen/API rather than defaulting to always loading the entire object graph.
 
 ### 7.4. Criteria API
 
-Có thể lọc AccountSettings theo Account ID bằng Criteria:
+You can filter AccountSettings by Account ID using Criteria:
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -781,42 +781,42 @@ List<AccountSettings> result =
         em.createQuery(query).getResultList();
 ```
 
-Trong dự án lớn, JPA static metamodel hoặc Criteria có kiểu rõ ràng giúp giảm lỗi do gõ sai tên thuộc tính chuỗi.
+In large projects, the JPA static metamodel or strongly typed Criteria helps reduce errors caused by mistyping string property names.
 
-## 8. Fetch strategy: `EAGER`, `LAZY` và vấn đề hiệu năng
+## 8. Fetch Strategy: `EAGER`, `LAZY`, and Performance Issues
 
-Mặc định theo JPA, `@OneToOne` sử dụng **`FetchType.EAGER`** nếu không chỉ rõ. Điều này thể hiện yêu cầu provider sẵn sàng cung cấp quan hệ khi entity được truy cập theo cách phù hợp.
+By default in JPA, `@OneToOne` uses **`FetchType.EAGER`** if not specified. This expresses a requirement for the provider to make the relationship available when the entity is accessed appropriately.
 
 ```java
 @OneToOne
-private Account account; // Mặc định EAGER.
+private Account account; // Defaults to EAGER.
 ```
 
-Nếu muốn ưu tiên tải trì hoãn:
+If you want to prefer deferred loading:
 
 ```java
 @OneToOne(fetch = FetchType.LAZY)
 private Account account;
 ```
 
-**`LAZY` là gợi ý** đối với provider; khả năng thực hiện lazy loading có thể khác nhau, nhất là với phía inverse của one-to-one. Một số provider cần bytecode enhancement hoặc cơ chế đặc biệt để biết một đối tượng ở phía inverse có quan hệ hay không mà không phải query bổ sung.
+**`LAZY` is a hint** to the provider; the ability to perform lazy loading can vary, especially on the inverse side of a one-to-one. Some providers need bytecode enhancement or special mechanisms to determine whether an inverse-side object has a relationship without issuing an extra query.
 
-### 8.1. Vì sao phía inverse đôi khi tải thêm SQL?
+### 8.1. Why Does the Inverse Side Sometimes Issue Extra SQL?
 
-Account giữ thuộc tính:
+Account holds the property:
 
 ```java
 @OneToOne(mappedBy = "account", fetch = FetchType.LAZY)
 private AccountSettings settings;
 ```
 
-Trong bảng `accounts` **không có FK `settings_id`**. Để biết một account có settings hay không, provider có thể phải tra bảng `account_settings` theo `account_id`. Vì thế ngay cả khi khai báo LAZY, provider có thể chạy truy vấn bổ sung trong một số tình huống.
+In the `accounts` table, **there is no `settings_id` FK**. To know whether an account has settings, the provider may need to look up the `account_settings` table by `account_id`. Thus, even when LAZY is declared, the provider may run an extra query in certain situations.
 
-Đây là tính chất của mô hình **FK nằm bên kia**, không phải lỗi khai báo `mappedBy`. Nếu đối tượng liên quan luôn cần được hiển thị, dùng truy vấn `LEFT JOIN FETCH` hoặc entity graph; nếu không cần, cần đo hành vi provider thực tế.
+This is a property of the **"FK resides on the other side"** model, not a `mappedBy` declaration error. If the related object always needs to be displayed, use a `LEFT JOIN FETCH` query or an entity graph; if not needed, measure the actual provider behavior.
 
-### 8.2. N+1 trên quan hệ một-một
+### 8.2. N+1 on One-to-One Relationships
 
-Giả sử lấy 100 tài khoản rồi gọi `getSettings()` cho từng tài khoản:
+Suppose you fetch 100 accounts and call `getSettings()` for each account:
 
 ```java
 List<Account> accounts = em.createQuery(
@@ -826,32 +826,32 @@ List<Account> accounts = em.createQuery(
 
 for (Account account : accounts) {
     AccountSettings settings = account.getSettings();
-    // Có thể phát sinh truy vấn phụ để tìm settings.
+    // May trigger an extra query to find settings.
 }
 ```
 
-Nếu provider phải truy vấn settings riêng cho mỗi account, kết quả có thể là **1 query lấy accounts + nhiều query lấy settings** (*N+1*). Cách khắc phục phụ thuộc nhu cầu truy vấn và provider: `JOIN FETCH`, entity graph, batch fetching hoặc projection DTO.
+If the provider must query settings separately for each account, the result can be **1 query to fetch accounts + many queries to fetch settings** (*N+1*). The fix depends on query needs and the provider: `JOIN FETCH`, entity graph, batch fetching, or DTO projection.
 
-Không nên coi `fetch = LAZY` là bảo đảm tự động loại N+1; đây chỉ là một phần của chiến lược truy cập dữ liệu.
+Do not treat `fetch = LAZY` as an automatic guarantee against N+1; it is only one part of a data access strategy.
 
-### 8.3. EntityManager đóng sớm
+### 8.3. Closing the EntityManager Early
 
-Nếu entity manager/persistence context đã đóng và quan hệ chưa tải, việc truy cập quan hệ lazy có thể thất bại theo hành vi provider. Đối với API trả JSON/DTO, nên lấy đủ dữ liệu cần thiết trong transaction hoặc persistence context thích hợp, rồi chuyển thành DTO. Không nên dựa vào việc serialization tự kích hoạt hàng loạt truy vấn sau khi service đã kết thúc.
+If the entity manager/persistence context is already closed and the relationship has not been loaded, accessing a lazy relationship can fail depending on provider behavior. For APIs returning JSON/DTOs, fetch all needed data within the appropriate transaction or persistence context, then map it to a DTO. Do not rely on serialization accidentally triggering a burst of queries after the service method has finished.
 
-## 9. Cascade: truyền thao tác giữa hai entity
+## 9. Cascade: Propagating Operations Between Two Entities
 
-`CascadeType` quy định các thao tác JPA có được lan truyền từ entity này sang entity kia hay không:
+`CascadeType` specifies whether JPA operations are propagated from one entity to another:
 
-| Cascade | Khi nào có tác dụng |
+| Cascade | When It Takes Effect |
 |---|---|
-| `PERSIST` | `persist(parent)` truyền sang entity liên quan được cấu hình. |
-| `MERGE` | `merge(parent)` thực hiện merge cho entity liên quan theo quan hệ được cascade. |
-| `REMOVE` | `remove(parent)` truyền thao tác xóa sang entity liên quan. |
-| `REFRESH` | Refresh state liên quan. |
-| `DETACH` | Detach entity liên quan khỏi persistence context. |
-| `ALL` | Bao gồm tất cả các loại cascade trên. |
+| `PERSIST` | `persist(parent)` propagates to the configured related entity. |
+| `MERGE` | `merge(parent)` performs merge for the cascaded related entity. |
+| `REMOVE` | `remove(parent)` propagates the delete operation to the related entity. |
+| `REFRESH` | Refreshes related state. |
+| `DETACH` | Detaches the related entity from the persistence context. |
+| `ALL` | Includes all of the cascade types above. |
 
-Trong ví dụ account và settings, nếu **settings là thành phần phụ thuộc vòng đời account**, có thể cân nhắc:
+In the account and settings example, if **settings are lifecycle-dependent on the account**, you might consider:
 
 ```java
 @OneToOne(
@@ -862,34 +862,34 @@ Trong ví dụ account và settings, nếu **settings là thành phần phụ th
 private AccountSettings settings;
 ```
 
-Lúc này:
+In this case:
 
-- Persist account có thể persist settings.
-- Merge account có thể merge settings.
-- Remove account có thể remove settings.
-- Nếu một settings managed bị loại khỏi quan hệ và `orphanRemoval = true` được áp dụng theo quy tắc JPA, provider sẽ xử lý xóa entity phụ thuộc.
+- Persisting account can persist settings.
+- Merging account can merge settings.
+- Removing account can remove settings.
+- If a managed settings instance is removed from the relationship and `orphanRemoval = true` is applied under JPA rules, the provider will handle deleting the dependent entity.
 
-Nhưng **đây là lựa chọn nghiệp vụ**, không phải yêu cầu bắt buộc của quan hệ một-một. Nếu entity liên quan có vòng đời độc lập, ví dụ `Person` và `Passport`, cascade `REMOVE` có thể gây mất dữ liệu không mong muốn.
+However, **this is a business choice**, not a mandatory requirement of a one-to-one relationship. If the related entity has an independent lifecycle, such as `Person` and `Passport`, `REMOVE` cascade can cause unintended data loss.
 
-### 9.1. Cascade không đồng nghĩa DB `ON DELETE CASCADE`
+### 9.1. Cascade Does Not Mean DB `ON DELETE CASCADE`
 
-`CascadeType.REMOVE` là cơ chế **JPA truyền lệnh remove trong persistence context**, còn `ON DELETE CASCADE` là quy tắc **foreign key ở database**. Chúng hoạt động ở những tầng khác nhau.
+`CascadeType.REMOVE` is a **JPA mechanism for propagating remove calls within the persistence context**, whereas `ON DELETE CASCADE` is a **foreign key rule in the database**. They operate at different layers.
 
 ```text
 JPA CascadeType.REMOVE
-  -> provider xử lý remove của entity liên quan
-  -> thực thi SQL tương ứng trong transaction
+  -> provider handles removal of related entity
+  -> executes corresponding SQL within the transaction
 
 SQL ON DELETE CASCADE
-  -> database tự xử lý hàng con khi hàng cha bị xóa
-     theo constraint đã cấu hình
+  -> database automatically handles child rows when parent row is deleted
+     according to the configured constraint
 ```
 
-Chỉ khai báo `cascade = REMOVE` không mặc nhiên tạo `ON DELETE CASCADE` trong mọi schema. Ngược lại, database tự cascade xóa bằng SQL ngoài JPA không tự cập nhật trạng thái mọi object managed đang nằm trong persistence context.
+Declaring `cascade = REMOVE` alone does not automatically create `ON DELETE CASCADE` in every schema. Conversely, database-level cascade deletes executed via SQL outside JPA do not automatically update the state of managed objects already in the persistence context.
 
-### 9.2. `orphanRemoval` khi xóa quan hệ
+### 9.2. `orphanRemoval` When Removing a Relationship
 
-Trong một mô hình account sở hữu settings, có thể bật:
+In a model where account owns settings, you can enable:
 
 ```java
 @OneToOne(
@@ -900,7 +900,7 @@ Trong một mô hình account sở hữu settings, có thể bật:
 private AccountSettings settings;
 ```
 
-Khi loại một settings khỏi quan hệ được quản lý, provider có thể xóa settings theo cơ chế orphan removal khi đồng bộ. Cần viết helper cập nhật **cả hai phía** quan hệ:
+When a settings instance is removed from the managed relationship, the provider can delete the settings via orphan removal upon synchronization. Write a helper that updates **both sides** of the relationship:
 
 ```java
 public void removeSettings() {
@@ -911,13 +911,13 @@ public void removeSettings() {
 }
 ```
 
-Mã trên là **phác thảo**; `detachFromAccount()` phải được triển khai phù hợp trong `AccountSettings`, và việc gỡ liên kết trên một entity còn tồn tại với FK `NOT NULL` sẽ không hợp lệ nếu không thực sự xóa entity phụ thuộc. Khi sử dụng `orphanRemoval`, cần để provider xử lý xóa trong transaction thích hợp; không dùng thao tác gỡ liên kết như thể muốn giữ settings không có account.
+The code above is a **sketch**; `detachFromAccount()` must be implemented appropriately in `AccountSettings`, and detaching an existing entity with a `NOT NULL` FK would be invalid if the dependent entity is not actually deleted. When using `orphanRemoval`, let the provider handle the deletion within an appropriate transaction; do not use unlinking as if you wanted to keep settings without an account.
 
-`orphanRemoval` phù hợp khi đối tượng con không còn ý nghĩa tồn tại độc lập sau khi bị tách khỏi parent. Nếu muốn **chuyển** settings sang account khác, orphan removal có thể không phải lựa chọn đúng.
+`orphanRemoval` is suitable when the child object has no independent meaning once detached from the parent. If you want to **transfer** settings to another account, orphan removal may not be the right choice.
 
-### 9.3. Xóa account khi không có cascade remove
+### 9.3. Deleting an Account Without Remove Cascade
 
-Trong mô hình hai chiều ở phần 5 chỉ có `CascadeType.PERSIST`. Nếu xóa account mà settings vẫn tham chiếu nó, database có thể báo vi phạm FK. Một service có thể xử lý bằng transaction:
+In the bidirectional model in Section 5, there is only `CascadeType.PERSIST`. If you delete an account while settings still reference it, the database may raise an FK violation. A service can handle this in a transaction:
 
 ```java
 Account account = em.find(Account.class, accountId);
@@ -933,11 +933,11 @@ if (account != null) {
 }
 ```
 
-Các thao tác phải chạy trong transaction; provider quản lý thứ tự SQL theo dependency. Nếu hệ thống có quan hệ khác tới account, chúng cũng cần được xử lý theo quy tắc riêng.
+Operations must run inside a transaction; the provider manages SQL ordering according to dependencies. If the system has other relationships pointing to account, those must also be handled per their own rules.
 
-## 10. Giữ hai phía quan hệ nhất quán trong bộ nhớ
+## 10. Keeping Both Sides Consistent in Memory
 
-Trong **bidirirectional one-to-one**, cần cập nhật object graph ở cả hai phía:
+In a **bidirectional one-to-one**, the object graph must be updated on both sides:
 
 ```java
 Account account = new Account("lan");
@@ -947,45 +947,45 @@ AccountSettings settings =
 account.attachSettings(settings);
 ```
 
-Sau đó:
+Then:
 
 ```java
 account.getSettings() == settings; // true
 settings.getAccount() == account;  // true
 ```
 
-Nếu chỉ gán inverse side nhưng quên owning side:
+If you only assign the inverse side and forget the owning side:
 
 ```java
-// Ví dụ một helper sai:
+// Example of a broken helper:
 this.settings = settings;
-// settings.account vẫn null.
+// settings.account is still null.
 ```
 
-thì provider nhìn thấy owning side `AccountSettings.account` không có giá trị. Vì FK ở bảng settings là NOT NULL, việc ghi có thể thất bại, ngay cả khi phía `Account.settings` trong bộ nhớ có tham chiếu.
+then the provider sees that the owning side `AccountSettings.account` has no value. Since the FK on the settings table is NOT NULL, writing can fail, even though `Account.settings` in memory holds a reference.
 
-Ngược lại, nếu chỉ gán `settings.account = account` nhưng không cập nhật `account.settings`, FK có thể được ghi đúng theo owning side, nhưng object graph hiện tại không phản ánh đúng quan hệ hai chiều cho tới khi reload/refresh.
+Conversely, if you only assign `settings.account = account` without updating `account.settings`, the FK may be written properly via the owning side, but the current object graph does not accurately reflect the bidirectional relationship until reloaded/refreshed.
 
-**Quy tắc thực hành:** tạo helper ở tầng domain để quản lý liên kết và tránh setter công khai độc lập ở cả hai phía. Đồng thời giữ UNIQUE constraint ở database để bảo vệ trường hợp hai transaction hoặc client cùng tạo settings cho một account.
+**Practical rule:** create domain-layer helpers to manage the link and avoid independent public setters on both sides. Also keep the UNIQUE constraint in the database to protect against two transactions or clients creating settings for the same account concurrently.
 
-## 11. Những tình huống cần kiểm soát đồng thời
+## 11. Scenarios Requiring Concurrency Control
 
-### 11.1. Hai transaction cùng tạo settings
+### 11.1. Two Transactions Creating Settings Simultaneously
 
-Giả sử account ID 10 chưa có settings:
+Suppose account ID 10 has no settings yet:
 
 ```text
 Transaction T1                     Transaction T2
 ---------------------------        ---------------------------
 SELECT settings account_id=10      SELECT settings account_id=10
-  -> chưa có                          -> chưa có
+  -> none yet                         -> none yet
 
 INSERT account_settings(...10)     INSERT account_settings(...10)
 
-COMMIT                              COMMIT / lỗi UNIQUE
+COMMIT                              COMMIT / UNIQUE error
 ```
 
-Cả hai transaction đều có thể thấy “chưa có” vì thời điểm và mức isolation. Không thể bảo đảm một-một chỉ bằng kiểm tra ứng dụng:
+Both transactions can see "none yet" depending on timing and isolation level. One-to-one cannot be guaranteed by application-level checks alone:
 
 ```java
 if (findSettings(accountId) == null) {
@@ -993,32 +993,32 @@ if (findSettings(accountId) == null) {
 }
 ```
 
-Ràng buộc `UNIQUE(account_id)` mới là lớp bảo vệ cuối cùng. Một transaction sẽ có thể thất bại khi INSERT/COMMIT vì trùng unique. Service cần xử lý exception phù hợp và quyết định có retry, trả lỗi nghiệp vụ hoặc tải lại settings hiện có hay không.
+The `UNIQUE(account_id)` constraint is the final line of defense. One transaction may fail on INSERT/COMMIT due to a unique violation. The service must handle the exception appropriately and decide whether to retry, return a business error, or reload the existing settings.
 
-Nếu yêu cầu cập nhật đồng thời phức tạp, có thể cân nhắc optimistic locking với `@Version` hoặc khóa pessimistic theo nhu cầu, nhưng **không thay thế UNIQUE constraint** bằng cơ chế khóa ứng dụng.
+If concurrent update requirements are complex, consider optimistic locking with `@Version` or pessimistic locking as needed, but **do not replace the UNIQUE constraint** with application locking mechanisms.
 
-### 11.2. Chuyển một settings từ account này sang account khác
+### 11.2. Moving Settings from One Account to Another
 
-Nếu có settings S đang thuộc account A, chuyển sang B có thể vi phạm quy tắc domain hoặc làm object graph không nhất quán. Unique constraint cũng có thể chặn nếu B đã có settings.
+If settings S currently belong to account A, moving them to B may violate domain rules or leave the object graph inconsistent. The unique constraint may also block it if B already has settings.
 
-Với entity có vòng đời phụ thuộc parent, thường **không cho phép chuyển owner tùy ý**. Nếu nghiệp vụ cần, phải thiết kế thao tác rõ ràng, cập nhật cả hai phía và xử lý trùng FK/unique trong transaction.
+For entities with a parent-dependent lifecycle, **arbitrary owner transfers are usually disallowed**. If the business needs it, design an explicit operation that updates both sides and handles FK/unique collisions within a transaction.
 
-### 11.3. Hoán đổi settings giữa hai account
+### 11.3. Swapping Settings Between Two Accounts
 
-Khi A có settings S1, B có settings S2, cập nhật S1 sang B và S2 sang A trong cùng transaction có thể va unique constraint ở các bước SQL trung gian, dù trạng thái cuối cùng trông hợp lệ. Transaction không bảo đảm một SQL engine sẽ trì hoãn kiểm tra UNIQUE đến commit, trừ khi database/constraint hỗ trợ điều đó.
+When A has settings S1 and B has settings S2, updating S1 to B and S2 to A in the same transaction can hit the unique constraint during intermediate SQL steps, even though the final state looks valid. A transaction does not guarantee a SQL engine will defer UNIQUE checks until commit unless the database/constraint supports it.
 
-Hệ thống nên tránh thao tác hoán đổi owner nếu không thực sự cần, hoặc thiết kế quy trình chuyển dữ liệu phù hợp ràng buộc và khả năng database.
+The system should avoid owner-swapping operations unless truly necessary, or design a data transfer flow compatible with the database's constraints and capabilities.
 
-## 12. One-to-one với khóa ngoại duy nhất và shared primary key
+## 12. One-to-One with Unique Foreign Key vs. Shared Primary Key
 
-Hai mô hình cùng diễn đạt quan hệ một-một nhưng **schema và định danh khác nhau**.
+Both models express a one-to-one relationship, but their **schema and identity differ**.
 
-### 12.1. Khóa ngoại duy nhất, khóa chính riêng
+### 12.1. Unique Foreign Key, Separate Primary Key
 
 ```text
 accounts                   account_settings
 id (PK)     <------------- account_id (FK, UNIQUE)
-                           id (PK riêng)
+                           id (separate PK)
 ```
 
 Mapping:
@@ -1033,22 +1033,22 @@ private Long id;
 private Account account;
 ```
 
-Đặc điểm:
+Characteristics:
 
-- `AccountSettings.id` độc lập với `Account.id`.
-- `account_id` là FK có UNIQUE; không phải PK.
-- Settings có thể giữ ID kỹ thuật ổn định khi yêu cầu nghiệp vụ thay đổi quan hệ, miễn việc chuyển liên kết được thiết kế và cho phép.
-- Sơ đồ database có hai khóa chính và một cột FK bổ sung.
+- `AccountSettings.id` is independent of `Account.id`.
+- `account_id` is a UNIQUE FK; it is not the PK.
+- Settings can retain a stable technical ID when business requirements change the relationship, provided link reassignment is designed and permitted.
+- The database schema has two primary keys and one additional FK column.
 
-### 12.2. Shared primary key bằng `@MapsId`
+### 12.2. Shared Primary Key with `@MapsId`
 
 ```text
 accounts                   account_settings
 id (PK)     <------------- account_id (PK, FK)
-                           không có PK riêng khác
+                           no other separate PK
 ```
 
-Mapping rút gọn:
+Concise mapping:
 
 ```java
 @Id
@@ -1061,22 +1061,22 @@ private Long id;
 private Account account;
 ```
 
-Ở mô hình này, `AccountSettings.id` bằng `Account.id`. Không cần cột `account_settings.id` riêng. `@MapsId` biểu diễn **định danh dẫn xuất**: khóa của settings đến từ account.
+In this model, `AccountSettings.id` equals `Account.id`. No separate `account_settings.id` column is needed. `@MapsId` expresses **derived identity**: the settings key comes from the account.
 
-| Tiêu chí | FK duy nhất + PK riêng | Shared primary key |
+| Criterion | Unique FK + Separate PK | Shared Primary Key |
 |---|---|---|
-| PK của bảng settings | `id` riêng | `account_id` đồng thời là PK |
-| FK | `account_id UNIQUE` | `account_id` vừa PK vừa FK |
-| Kỹ thuật JPA điển hình | `@OneToOne + @JoinColumn(unique=true)` | `@OneToOne + @MapsId` |
-| Định danh settings phụ thuộc ID của account? | Không, mặc dù quan hệ bắt buộc. | Có. |
-| Thay đổi account liên quan | Có thể về mặt schema nếu domain cho phép và UNIQUE còn hợp lệ. | Là thay đổi định danh của settings; thường không nên. |
-| Số cột khóa kỹ thuật | Hai khóa riêng trên hai bảng, thêm FK. | Ít cột dư hơn ở bảng dependent. |
+| PK of settings table | Separate `id` | `account_id` is simultaneously the PK |
+| FK | `account_id UNIQUE` | `account_id` is both PK and FK |
+| Typical JPA technique | `@OneToOne + @JoinColumn(unique=true)` | `@OneToOne + @MapsId` |
+| Does settings identity depend on account ID? | No, even if the relationship is mandatory. | Yes. |
+| Changing the related account | Possible at the schema level if the domain allows and UNIQUE remains valid. | Equivalent to changing the settings identity; generally inadvisable. |
+| Number of technical key columns | Two separate keys on two tables, plus an FK. | Fewer redundant columns on the dependent table. |
 
-Khi đề bài là **“Ánh xạ quan hệ một-một với khóa ngoại duy nhất”**, trọng tâm là mô hình **PK riêng + FK UNIQUE**. `@MapsId` là giải pháp khác cho trường hợp domain yêu cầu settings lấy chính định danh account làm định danh của mình.
+When the topic is **"Mapping One-to-One Relationships with Unique Foreign Keys"**, the focus is the **separate PK + UNIQUE FK** model. `@MapsId` is an alternative solution for cases where the domain requires settings to adopt the account's identity as its own.
 
-## 13. One-to-one một chiều với FK ở phía còn lại
+## 13. Unidirectional One-to-One with the FK on the Other Side
 
-Không phải lúc nào entity phụ trợ mới là phía giữ FK. Ví dụ mỗi nhân viên có tối đa một chỗ đỗ xe và mỗi chỗ chỉ gán một nhân viên:
+It is not always the auxiliary entity that holds the FK. For example, each employee has at most one parking spot and each spot is assigned to at most one employee:
 
 ```text
 parking_spots              employees
@@ -1087,9 +1087,9 @@ parking_spots              employees
                            +---------------------------+
 ```
 
-Nếu mỗi employee được phép không có chỗ đỗ, `parking_spot_id` có thể NULL.
+If an employee is allowed to have no parking spot, `parking_spot_id` can be NULL.
 
-Entity một chiều:
+Unidirectional entity:
 
 ```java
 @Entity
@@ -1119,15 +1119,15 @@ public class Employee {
 }
 ```
 
-Khóa chính `ParkingSpot.id` vẫn độc lập với `Employee.id`. UNIQUE trên `employees.parking_spot_id` ngăn một chỗ đỗ xe được gán cho nhiều nhân viên.
+The primary key `ParkingSpot.id` remains independent of `Employee.id`. UNIQUE on `employees.parking_spot_id` prevents a parking spot from being assigned to multiple employees.
 
-Qua ví dụ này có thể rút ra: **phía sở hữu trong JPA là phía giữ cột FK theo mapping**, không phải nhất thiết entity “cha” hoặc entity có vai trò quan trọng hơn trong nghiệp vụ.
+From this example we can conclude: **the owning side in JPA is the side that holds the FK column per the mapping**, not necessarily the "parent" entity or the entity with the more prominent business role.
 
-## 14. Lựa chọn giữa `@JoinColumn` và `@JoinTable`
+## 14. Choosing Between `@JoinColumn` and `@JoinTable`
 
-Quan hệ một-một cũng có thể được ánh xạ qua **bảng liên kết** (*join table*), nhưng mô hình FK UNIQUE ở một trong hai bảng thường đơn giản hơn nếu không cần lưu liên kết riêng.
+A one-to-one relationship can also be mapped through a **join table**, though a UNIQUE FK model on one of the two tables is usually simpler if links do not need to be stored separately.
 
-### 14.1. FK trực tiếp trong bảng settings
+### 14.1. Direct FK in the Settings Table
 
 ```text
 accounts
@@ -1138,13 +1138,13 @@ account_settings
   account_id  -- FK UNIQUE
 ```
 
-Ưu điểm:
+Advantages:
 
-- Ít bảng và ít join hơn trong nhiều truy vấn.
-- Dễ đọc ràng buộc: một settings thuộc đúng một account.
-- Thuận tiện nếu settings có vòng đời phụ thuộc account.
+- Fewer tables and fewer joins in many queries.
+- Easy to read the constraint: one settings record belongs to exactly one account.
+- Convenient if settings have a lifecycle dependent on the account.
 
-### 14.2. Join table riêng
+### 14.2. Separate Join Table
 
 ```text
 accounts
@@ -1158,33 +1158,33 @@ account_settings_links
   settings_id -- FK, UNIQUE
 ```
 
-Muốn đảm bảo một-một qua bảng liên kết, thường phải ràng buộc **duy nhất cả hai phía** (hoặc dùng khóa chính/unique tương đương), nếu không một account có thể liên kết nhiều settings hoặc một settings liên kết nhiều account.
+To guarantee one-to-one via a join table, you generally must constrain **both sides to be unique** (or use an equivalent primary key/unique constraint), otherwise one account could link to multiple settings or one settings record could link to multiple accounts.
 
-Cơ chế join table có thể phù hợp với một số schema legacy hoặc khi quan hệ được quản lý riêng, nhưng nếu không có yêu cầu đó, FK UNIQUE trực tiếp thường dễ triển khai và ít thành phần hơn.
+The join table mechanism may fit some legacy schemas or cases where links are managed separately, but without such requirements, a direct UNIQUE FK is usually easier to implement with fewer moving parts.
 
-## 15. Đặt unique constraint trong migration và xử lý dữ liệu hiện có
+## 15. Adding a Unique Constraint in Migrations and Handling Existing Data
 
-Một thay đổi phổ biến là chuyển quan hệ từ **nhiều-một** sang **một-một**. Giả sử bảng `account_settings` đã có cột `account_id` nhưng chưa UNIQUE.
+A common change is converting a relationship from **many-to-one** to **one-to-one**. Suppose the `account_settings` table already has an `account_id` column that is not yet UNIQUE.
 
-Không nên chỉ sửa Java:
+Do not change only the Java code:
 
 ```java
-// Trước:
+// Before:
 @ManyToOne
 @JoinColumn(name = "account_id")
 private Account account;
 
-// Sau:
+// After:
 @OneToOne
 @JoinColumn(name = "account_id", unique = true)
 private Account account;
 ```
 
-Nếu schema production không được provider cập nhật tự động, database vẫn có thể cho phép duplicate FK. Nếu thêm UNIQUE vào bảng đã có duplicate, migration có thể thất bại.
+If the production schema is not updated automatically by the provider, the database may still allow duplicate FKs. If you add UNIQUE to a table that already contains duplicates, the migration may fail.
 
-### 15.1. Kiểm tra dữ liệu trùng trước khi thêm UNIQUE
+### 15.1. Checking for Duplicate Data Before Adding UNIQUE
 
-Ví dụ SQL:
+Example SQL:
 
 ```sql
 SELECT account_id, COUNT(*) AS row_count
@@ -1194,14 +1194,14 @@ GROUP BY account_id
 HAVING COUNT(*) > 1;
 ```
 
-Nếu có kết quả, phải quyết định theo nghiệp vụ:
+If results are returned, a business decision is required:
 
-- Giữ hàng settings nào làm bản ghi chính?
-- Cần hợp nhất dữ liệu từ các hàng trùng không?
-- Những tham chiếu tới hàng bị xóa có cần cập nhật không?
-- Có cần lưu lịch sử hoặc audit trước khi xóa/hợp nhất không?
+- Which settings row should be kept as the primary record?
+- Should data from duplicate rows be merged?
+- Do references to deleted rows need to be updated?
+- Is history or auditing needed before deletion/merging?
 
-Sau khi giải quyết dữ liệu trùng, thêm constraint bằng cú pháp phù hợp hệ quản trị:
+After resolving duplicate data, add the constraint using syntax appropriate for the DBMS:
 
 ```sql
 ALTER TABLE account_settings
@@ -1209,71 +1209,71 @@ ADD CONSTRAINT uk_account_settings_account
 UNIQUE (account_id);
 ```
 
-Nếu cần FK bắt buộc, kiểm tra các hàng null và xử lý trước khi đặt `NOT NULL`. Trong môi trường có nhiều instance ứng dụng, nên bảo đảm các phiên bản đang chạy tuân thủ rule mới để không ghi thêm duplicate trong lúc migration.
+If a mandatory FK is needed, check for null rows and handle them before setting `NOT NULL`. In environments with multiple application instances, ensure running versions adhere to the new rule so duplicates are not written during migration.
 
-### 15.2. Tên constraint giúp vận hành
+### 15.2. Constraint Names Help Operations
 
-Tên như `uk_account_settings_account` và `fk_account_settings_account` giúp nhận diện lỗi trong log:
+Names like `uk_account_settings_account` and `fk_account_settings_account` help identify errors in logs:
 
 ```text
 Constraint violation:
   uk_account_settings_account
 ```
 
-Không nên phụ thuộc vào thông báo exception cụ thể để viết toàn bộ business logic, vì provider và database có thể bọc lỗi khác nhau; nhưng đặt tên constraint nhất quán có ích khi vận hành, chẩn đoán và viết migration.
+Do not rely on specific exception message text to drive all business logic, because providers and databases may wrap errors differently; however, consistent constraint naming helps with operations, diagnostics, and writing migrations.
 
-### 15.3. Đừng dùng `drop-and-create` cho dữ liệu thật
+### 15.3. Do Not Use `drop-and-create` on Real Data
 
-Trong bài thực hành, `jakarta.persistence.schema-generation.database.action=drop-and-create` có thể giúp provider tạo bảng và constraint từ annotation. Với database production, nó có thể **xóa dữ liệu**.
+In exercises, `jakarta.persistence.schema-generation.database.action=drop-and-create` can help the provider create tables and constraints from annotations. On a production database, it can **delete data**.
 
-Ứng dụng thật nên có chiến lược migration rõ ràng (Flyway, Liquibase hoặc SQL script được quản lý) để sửa bảng, kiểm tra dữ liệu cũ và khôi phục khi cần.
+Real applications should use a clear migration strategy (Flyway, Liquibase, or managed SQL scripts) to alter tables, inspect legacy data, and recover when necessary.
 
-## 16. Lỗi thường gặp với quan hệ một-một FK UNIQUE
+## 16. Common Pitfalls with UNIQUE FK One-to-One Relationships
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Hai settings cùng trỏ một account | Không có UNIQUE thực trên `account_id`, hoặc schema chưa được migration. | Tạo UNIQUE constraint ở DB; xử lý duplicate dữ liệu cũ. |
-| Mỗi entity tự sinh một FK khác nhau | Hai phía cùng dùng `@JoinColumn` mà thiếu `mappedBy`. | Chỉ định một owning side giữ FK và một inverse side dùng `mappedBy`. |
-| `mappedBy = "account_id"` báo lỗi | `mappedBy` cần **tên thuộc tính Java**, không phải SQL column. | Dùng `mappedBy = "account"` nếu bên kia có field `account`. |
-| FK null dù `Account.settings` đã gán | Chỉ cập nhật phía inverse, quên `AccountSettings.account`. | Dùng helper cập nhật hai phía; owning side phải đúng. |
-| Lỗi NOT NULL trên cột FK | Child chưa gắn parent hợp lệ hoặc quan hệ không được gán trước flush. | Gắn parent và persist theo transaction thích hợp. |
-| Dùng `optional = false` nhưng vẫn có hai child cho một parent | `optional` không bảo đảm uniqueness. | Giữ constraint UNIQUE; kiểm tra transaction đồng thời. |
-| `@OneToOne(fetch = LAZY)` vẫn thấy query phụ | LAZY chỉ là gợi ý và inverse one-to-one có thể cần query để xác định có child hay không. | Đo hành vi provider, dùng fetch join/entity graph khi cần. |
-| N+1 khi duyệt danh sách account | Truy cập settings của từng account làm phát sinh query riêng. | Chọn fetch strategy phù hợp với truy vấn cụ thể. |
-| Xóa account bị vi phạm FK | Settings còn tham chiếu account, chưa có cascade/remove phù hợp. | Xóa dependent trước hoặc thiết kế cascade/orphan removal đúng vòng đời. |
-| Xóa account lại xóa entity quan trọng khác | Cấu hình `CascadeType.REMOVE` hoặc `ALL` trên quan hệ có lifecycle độc lập. | Chỉ dùng remove cascade khi child thực sự phụ thuộc parent. |
-| Thay đổi account của settings gây trùng unique | Account mới đã có settings hoặc thao tác swap gây va UNIQUE. | Kiểm soát invariant và thứ tự thay đổi trong transaction. |
-| Chỉ thêm `@JoinColumn(unique=true)` nhưng DB production chưa có UNIQUE | Annotation không thay thế migration. | Đưa constraint vào DDL/migration và xác nhận schema thực tế. |
-| Có settings mới nhưng không được persist khi persist account | Không có cascade PERSIST từ account sang settings. | Persist settings riêng hoặc thêm cascade nếu phù hợp aggregate. |
-| Lỗi lazy access khi serialize ngoài persistence context | Quan hệ chưa tải trước khi EntityManager đóng. | Fetch dữ liệu cần thiết trong service và chuyển sang DTO. |
-| Nhầm FK duy nhất với shared PK | Child có `id` riêng nhưng lại cố dùng `@MapsId`. | Chọn rõ FK UNIQUE + PK riêng hoặc shared PK, ánh xạ nhất quán. |
-| Dữ liệu tùy chọn dùng UNIQUE nullable có hành vi khác môi trường | Quy tắc UNIQUE đối với NULL khác giữa các RDBMS. | Kiểm tra schema/dialect, cân nhắc ràng buộc hoặc index đặc thù. |
+| Two settings point to the same account | No actual UNIQUE constraint on `account_id`, or schema not migrated yet. | Create a UNIQUE constraint in the DB; clean up legacy duplicate data. |
+| Each entity generates a different FK | Both sides use `@JoinColumn` without `mappedBy`. | Designate one owning side holding the FK and one inverse side using `mappedBy`. |
+| `mappedBy = "account_id"` fails with an error | `mappedBy` requires the **Java property name**, not the SQL column. | Use `mappedBy = "account"` if the other side has field `account`. |
+| FK is null even though `Account.settings` was set | Only the inverse side was updated, forgetting `AccountSettings.account`. | Use a helper updating both sides; the owning side must be set properly. |
+| NOT NULL error on FK column | Child lacks a valid parent attached or relationship was not set before flush. | Attach the parent and persist in an appropriate transaction. |
+| Using `optional = false` still allows two children for one parent | `optional` does not enforce uniqueness. | Keep the UNIQUE constraint; check concurrent transactions. |
+| `@OneToOne(fetch = LAZY)` still issues extra queries | LAZY is only a hint and inverse one-to-one may need a query to check if child exists. | Measure provider behavior, use fetch join/entity graph when needed. |
+| N+1 when iterating a list of accounts | Accessing settings for each account triggers separate queries. | Choose an appropriate fetch strategy for the specific query. |
+| Deleting account causes FK violation | Settings still reference the account, lacking appropriate cascade/remove handling. | Delete the dependent first or design cascade/orphan removal matching lifecycle. |
+| Deleting account deletes another important entity | `CascadeType.REMOVE` or `ALL` configured on a relationship with independent lifecycles. | Only use remove cascade when the child truly depends on the parent. |
+| Changing a settings record's account causes unique collision | New account already has settings or swap hits UNIQUE. | Enforce invariants and update ordering within the transaction. |
+| Added `@JoinColumn(unique=true)` only, but production DB lacks UNIQUE | Annotations do not replace migrations. | Put the constraint in DDL/migrations and verify the actual schema. |
+| New settings exist but aren't persisted when persisting account | No PERSIST cascade from account to settings. | Persist settings separately or add cascade if it fits the aggregate. |
+| Lazy access failure when serializing outside persistence context | Relationship not loaded before EntityManager closed. | Fetch needed data in the service and map to a DTO. |
+| Confusing unique FK with shared PK | Child has its own `id` yet tries to use `@MapsId`. | Clearly choose either UNIQUE FK + separate PK or shared PK, and map consistently. |
+| Optional data using nullable UNIQUE behaves differently across environments | UNIQUE rules for NULL vary across RDBMSs. | Check schema/dialect, consider specific constraints or indexes. |
 
-### 16.1. Tại sao không đặt cả `@OneToOne` và `@ManyToOne` lên cùng field?
+### 16.1. Why Not Put Both `@OneToOne` and `@ManyToOne` on the Same Field?
 
-Đó là hai quan hệ cardinality khác nhau và không nên khai báo đồng thời để “tăng tính chắc chắn”. Hãy xác định cardinality của mô hình, chọn một annotation phù hợp, rồi đưa constraint tương ứng vào database.
+Those are two different relationship cardinalities and should not be declared simultaneously to "increase certainty." Determine the model's cardinality, pick one appropriate annotation, and put the corresponding constraint in the database.
 
-### 16.2. Tại sao `unique=true` chưa đủ để bảo đảm mọi account có settings?
+### 16.2. Why Isn't `unique=true` Enough to Guarantee Every Account Has Settings?
 
-Unique chỉ kiểm soát **không trùng** trong các giá trị được lưu. Nó không buộc phải tồn tại một hàng trong bảng settings cho mỗi account. Nếu business rule bắt buộc, hãy thiết kế quy trình tạo/xóa và transaction phù hợp, có thể cùng validation/application service.
+Unique only controls **non-duplication** among stored values. It does not require a row to exist in the settings table for every account. If the business rule mandates it, design appropriate creation/deletion flows and transactions, potentially with validation/application services.
 
-### 16.3. Đặt FK ở bảng nào thì tốt hơn?
+### 16.3. Which Table Is Better for Placing the FK?
 
-Không có quy tắc tuyệt đối. Xem xét:
+There is no absolute rule. Consider:
 
-- Đối tượng nào có vòng đời phụ thuộc đối tượng kia?
-- Phía nào bắt buộc có tham chiếu và có thể dùng `NOT NULL`?
-- Chiều truy vấn thường gặp từ service/API?
-- Cấu trúc schema đã tồn tại hay cần tương thích legacy?
-- Mong muốn xóa cascade, chuyển liên kết hoặc tách bảng?
+- Which object has a lifecycle dependent on the other?
+- Which side requires a reference and can use `NOT NULL`?
+- What is the common query direction from services/APIs?
+- Does an existing schema exist or is legacy compatibility needed?
+- Are cascade deletes, link reassignment, or table splitting desired?
 
-Với settings phụ thuộc account, FK ở `account_settings` thường tự nhiên. Nếu một entity chính chỉ có thể tham chiếu một đối tượng phụ nhưng đối tượng phụ có vòng đời riêng và liên kết tùy chọn, FK có thể đặt ở bảng chính. Cách chọn phải được phản ánh nhất quán ở `@JoinColumn` và `mappedBy`.
+With settings dependent on account, placing the FK on `account_settings` is usually natural. If a main entity can reference only one auxiliary object, while the auxiliary object has its own lifecycle and an optional link, the FK can go on the main table. The choice must be reflected consistently in `@JoinColumn` and `mappedBy`.
 
-## 17. Bài thực hành từ đầu đến cuối
+## 17. End-to-End Hands-On Exercise
 
-### 17.1. Thiết lập persistence unit Java SE
+### 17.1. Setting Up a Java SE Persistence Unit
 
-Dùng entity `Account` và `AccountSettings` của phần 5. Một file `src/main/resources/META-INF/persistence.xml` cho H2 trong bộ nhớ có thể là:
+Using the `Account` and `AccountSettings` entities from Section 5, a `src/main/resources/META-INF/persistence.xml` file for in-memory H2 could be:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -1302,9 +1302,9 @@ Dùng entity `Account` và `AccountSettings` của phần 5. Một file `src/mai
 </persistence>
 ```
 
-Để chạy cần **Jakarta Persistence API**, **một JPA provider** (chẳng hạn Hibernate ORM hoặc EclipseLink tương thích) và **H2 JDBC driver**. Cấu hình `drop-and-create` chỉ dành cho thực hành, không dùng với dữ liệu cần giữ.
+To run this, you need the **Jakarta Persistence API**, **a JPA provider** (such as a compatible Hibernate ORM or EclipseLink), and the **H2 JDBC driver**. The `drop-and-create` setting is for practice only; do not use it on data that needs to be kept.
 
-### 17.2. Lưu account và settings trong một transaction
+### 17.2. Saving Account and Settings in One Transaction
 
 ```java
 package com.example.account;
@@ -1343,13 +1343,13 @@ public class OneToOneUniqueFkDemo {
                 AccountSettings settings =
                         new AccountSettings("vi-VN", "dark");
 
-                // Helper duy trì cả hai phía.
+                // Helper maintains both sides.
                 account.attachSettings(settings);
 
-                // Cascade PERSIST sang settings.
+                // Cascade PERSIST to settings.
                 em.persist(account);
 
-                // Với IDENTITY, provider có thể phải INSERT để có id.
+                // With IDENTITY, the provider may have to INSERT to get the id.
                 em.flush();
                 Long id = account.getId();
 
@@ -1400,102 +1400,102 @@ public class OneToOneUniqueFkDemo {
 }
 ```
 
-Bài thực hành này sử dụng Java có hỗ trợ **text block** (`"""`), ví dụ Java 17. Khi dùng Java phiên bản cũ hơn, thay JPQL text block bằng chuỗi thông thường.
+This exercise uses a Java version supporting **text blocks** (`"""`), such as Java 17. When using an older Java version, replace the JPQL text block with a regular string.
 
-Kết quả mong đợi về mặt dữ liệu:
+Expected data outcome:
 
 ```text
 accounts:
   (id=<ID>, username="duy")
 
 account_settings:
-  (id=<ID_riêng>, account_id=<ID>,
+  (id=<separate_ID>, account_id=<ID>,
    locale="vi-VN", theme="dark")
 ```
 
-Ở đây, `AccountSettings.id` là một khóa chính **khác**, do database cấp riêng; `AccountSettings.account.id` và `account_settings.account_id` cùng trỏ đến `Account.id`. Đó chính là mô hình **một-một qua FK UNIQUE**.
+Here, `AccountSettings.id` is a **different** primary key generated separately by the database; `AccountSettings.account.id` and `account_settings.account_id` both point to `Account.id`. That is the **one-to-one via UNIQUE FK** model.
 
-### 17.3. Kiểm tra các tính chất của mô hình
+### 17.3. Verifying Model Properties
 
-Có thể tự thực hành theo các tình huống:
+You can practice with the following scenarios:
 
-1. Tạo hai account khác nhau, mỗi account một settings: cả hai đều được lưu.
-2. Tạo một account không gọi `attachSettings`: account vẫn được lưu nếu business rule cho phép.
-3. Cố gắng lưu **hai settings khác nhau cùng tham chiếu một account**: cơ sở dữ liệu phải từ chối bằng UNIQUE constraint khi SQL thực sự được thực thi.
-4. Cố gắng lưu settings có `account == null`: mô hình `optional = false` và `NOT NULL` không cho phép dữ liệu đó.
-5. Load account bằng `LEFT JOIN FETCH` khi chưa có settings: kết quả account vẫn có thể được trả về, `getSettings()` là `null`.
-6. Thử xóa account vẫn còn settings với chỉ cascade `PERSIST`: database có thể chặn xóa vì FK; thiết kế thao tác xóa dependent hoặc cascade phù hợp.
+1. Create two different accounts, each with one settings record: both are saved.
+2. Create an account without calling `attachSettings`: the account is still saved if business rules allow it.
+3. Attempt to save **two different settings referencing the same account**: the database must reject it via the UNIQUE constraint when SQL is actually executed.
+4. Attempt to save settings with `account == null`: the `optional = false` model and `NOT NULL` forbid that data.
+5. Load an account with `LEFT JOIN FETCH` when it has no settings yet: the account result can still be returned, with `getSettings()` being `null`.
+6. Try deleting an account that still has settings with only `PERSIST` cascade: the database may block the delete due to FK; design dependent deletion or appropriate cascade.
 
-Các tình huống này phân biệt **ràng buộc schema**, **metadata JPA**, **lifecycle trong persistence context** và **quy tắc nghiệp vụ** — bốn tầng liên quan nhưng không thay thế nhau.
+These scenarios distinguish **schema constraints**, **JPA metadata**, **persistence context lifecycle**, and **business rules** — four related layers that do not substitute for one another.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-**1. Cột nào nên có UNIQUE trong ví dụ Account–AccountSettings?**
+**1. Which column should have UNIQUE in the Account–AccountSettings example?**
 
-`account_settings.account_id`, bởi đây là khóa ngoại từ settings tới account. UNIQUE ngăn hai settings cùng tham chiếu một account.
+`account_settings.account_id`, because it is the foreign key from settings to account. UNIQUE prevents two settings from referencing the same account.
 
-**2. Vì sao chỉ có `@OneToOne` trên field Java chưa phải bảo đảm cuối cùng?**
+**2. Why is `@OneToOne` on a Java field alone not the final guarantee?**
 
-Vì dữ liệu có thể được ghi từ nhiều transaction, ứng dụng khác hoặc SQL trực tiếp. UNIQUE constraint trong database là lớp bảo vệ nhất quán cho toàn bảng.
+Because data can be written from multiple transactions, other applications, or direct SQL. A UNIQUE constraint in the database is the consistency layer across the entire table.
 
-**3. `@JoinColumn(unique = true)` và `@OneToOne(optional = false)` có cùng ý nghĩa không?**
+**3. Do `@JoinColumn(unique = true)` and `@OneToOne(optional = false)` mean the same thing?**
 
-Không. `unique = true` yêu cầu duy nhất giá trị FK; `optional = false` nói rằng quan hệ phải có giá trị theo mô hình entity.
+No. `unique = true` requires uniqueness of the FK value; `optional = false` states that the relationship must have a value according to the entity model.
 
-**4. Nếu có `account_id NOT NULL UNIQUE` thì mỗi account bắt buộc có settings không?**
+**4. If `account_id NOT NULL UNIQUE` is present, must every account have settings?**
 
-Không. Mỗi settings bắt buộc thuộc một account, và mỗi account có tối đa một settings. Account vẫn có thể chưa có settings.
+No. Every settings record must belong to an account, and every account has at most one settings record. An account can still exist without settings.
 
-**5. Trong mapping hai chiều, `mappedBy = "account"` trỏ tới đâu?**
+**5. In a bidirectional mapping, what does `mappedBy = "account"` point to?**
 
-Nó trỏ tới **tên thuộc tính Java `account` trong `AccountSettings`**, là phía sở hữu có `@JoinColumn`. Không trỏ tới SQL column `account_id`.
+It points to the **Java property name `account` in `AccountSettings`**, which is the owning side with `@JoinColumn`. It does not point to the SQL column `account_id`.
 
-**6. Vì sao cần helper như `Account.attachSettings()`?**
+**6. Why is a helper like `Account.attachSettings()` needed?**
 
-Helper gán cả `Account.settings` và `AccountSettings.account`, giúp hai phía trong object graph nhất quán. Phía owning mới quyết định FK được ghi.
+The helper assigns both `Account.settings` and `AccountSettings.account`, keeping both sides of the object graph consistent. The owning side determines the FK written.
 
-**7. `FetchType.LAZY` có bảo đảm provider không query settings khi load Account?**
+**7. Does `FetchType.LAZY` guarantee the provider will not query settings when loading Account?**
 
-Không. Với `@OneToOne`, LAZY là gợi ý; phía inverse có thể cần query để xác định child có tồn tại hay không. Kết quả phụ thuộc provider và cấu hình enhancement.
+No. With `@OneToOne`, LAZY is a hint; the inverse side may need a query to determine whether a child exists. The result depends on the provider and enhancement configuration.
 
-**8. `CascadeType.PERSIST` có tự động xóa settings khi xóa account không?**
+**8. Does `CascadeType.PERSIST` automatically delete settings when deleting an account?**
 
-Không. PERSIST chỉ áp dụng thao tác persist. Xóa cần thiết kế riêng bằng remove explicit, `CascadeType.REMOVE` hoặc cơ chế liên quan phù hợp.
+No. PERSIST applies only to the persist operation. Deletion needs to be designed separately via explicit remove, `CascadeType.REMOVE`, or an appropriate related mechanism.
 
-**9. FK UNIQUE khác shared primary key ở điểm nào?**
+**9. How does a UNIQUE FK differ from a shared primary key?**
 
-Với FK UNIQUE, settings có PK `id` riêng và cột `account_id` là FK UNIQUE. Với shared primary key, `account_id` vừa là FK vừa chính là PK của settings, thường ánh xạ bằng `@MapsId`.
+With a UNIQUE FK, settings have their own PK `id` and the `account_id` column is a UNIQUE FK. With a shared primary key, `account_id` is both the FK and the PK of settings, typically mapped with `@MapsId`.
 
-**10. Nếu hai transaction cùng thấy account chưa có settings rồi cùng INSERT thì sao?**
+**10. What happens if two transactions both see an account without settings and both INSERT?**
 
-Cả hai có thể cùng bắt đầu thao tác, nhưng UNIQUE constraint ngăn hai hàng có cùng `account_id` cùng tồn tại khi commit/ghi hoàn tất. Ứng dụng phải xử lý lỗi uniqueness theo quy tắc nghiệp vụ.
+Both can start the operation, but the UNIQUE constraint prevents two rows with the same `account_id` from coexisting when committing/completing the write. The application must handle uniqueness errors per business rules.
 
-## 19. Ghi nhớ trọng tâm
+## 19. Key Takeaways
 
-Để ánh xạ một quan hệ **một-một với khóa ngoại duy nhất** trong JPA, cần hiểu đồng thời ba lớp:
+To map a **one-to-one relationship with a unique foreign key** in JPA, you must understand three layers together:
 
-1. **Schema quan hệ:** một bảng giữ FK đến bảng kia và có **UNIQUE** trên FK; kết hợp `NOT NULL` khi liên kết là bắt buộc ở phía giữ FK.
-2. **Mapping JPA:** owning side khai báo `@OneToOne + @JoinColumn(name = "...", unique = true)`; nếu hai chiều, inverse side khai báo `@OneToOne(mappedBy = "tenThuocTinhOwner")`.
-3. **Vòng đời nghiệp vụ:** đồng bộ hai tham chiếu Java, chọn cascade phù hợp, đặt transaction đúng phạm vi, kiểm soát truy vấn/fetch và bảo vệ các tình huống ghi đồng thời bằng constraint database.
+1. **Relational schema:** one table holds the FK to the other table and has **UNIQUE** on the FK; combine with `NOT NULL` when the link is mandatory on the FK-holding side.
+2. **JPA mapping:** the owning side declares `@OneToOne + @JoinColumn(name = "...", unique = true)`; if bidirectional, the inverse side declares `@OneToOne(mappedBy = "owningPropertyName")`.
+3. **Business lifecycle:** synchronize both Java references, choose appropriate cascades, scope transactions properly, control queries/fetching, and protect concurrent writes with database constraints.
 
-Mẫu cơ bản:
+Core pattern:
 
 ```java
-// Owning side, bảng này giữ FK UNIQUE.
+// Owning side; this table holds the UNIQUE FK.
 @OneToOne(fetch = FetchType.LAZY, optional = false)
 @JoinColumn(name = "account_id", nullable = false, unique = true)
 private Account account;
 
-// Inverse side, trên entity Account:
+// Inverse side, on the Account entity:
 @OneToOne(mappedBy = "account", fetch = FetchType.LAZY)
 private AccountSettings settings;
 ```
 
-**`@OneToOne` mô tả cardinality của object model; UNIQUE trên FK bảo đảm cardinality đó trong dữ liệu quan hệ.** Khi kết hợp hai cơ chế đúng, ứng dụng có thể đọc và ghi hai entity qua JPA một cách nhất quán, đồng thời để database duy trì ràng buộc giữa mọi transaction.
+**`@OneToOne` describes the object model's cardinality; UNIQUE on the FK enforces that cardinality in relational data.** When both mechanisms are combined properly, the application can read and write both entities consistently through JPA while letting the database maintain constraints across all transactions.
 
-### Tài liệu tham khảo
+### References
 
-- [Jakarta Persistence — đặc tả chính thức](https://jakarta.ee/specifications/persistence/)
+- [Jakarta Persistence — Official Specification](https://jakarta.ee/specifications/persistence/)
 - [Jakarta Persistence API — `@OneToOne`](https://jakarta.ee/specifications/persistence/3.1/apidocs/jakarta.persistence/jakarta/persistence/onetoone)
 - [Jakarta Persistence API — `@JoinColumn`](https://jakarta.ee/specifications/persistence/3.1/apidocs/jakarta.persistence/jakarta/persistence/joincolumn)
 - [Jakarta Persistence API — `@Table`](https://jakarta.ee/specifications/persistence/3.1/apidocs/jakarta.persistence/jakarta/persistence/table)

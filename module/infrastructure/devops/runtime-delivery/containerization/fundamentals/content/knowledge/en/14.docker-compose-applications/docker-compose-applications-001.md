@@ -1,58 +1,58 @@
-# Vai trò của Compose và giới hạn điều phối trên một môi trường engine
+# Role of Compose and Orchestration Limits on a Single Engine Environment
 
-Một ứng dụng thường gồm nhiều thành phần cần chạy cùng nhau: API, giao diện web, database, cache, message broker và worker nền. Nếu tạo từng container bằng nhiều lệnh `docker run`, người vận hành phải tự ghi nhớ image, network, volume, biến môi trường, thứ tự khởi động và cách kết nối giữa chúng. Docker Compose gom mô tả các thành phần đó vào một tệp khai báo để có thể tạo, cập nhật, quan sát và dừng cả ứng dụng bằng một nhóm lệnh thống nhất.
+An application often consists of multiple components that need to run together: an API, a web interface, a database, a cache, a message broker, and background workers. If operators create each container using multiple `docker run` commands, they have to keep track of images, networks, volumes, environment variables, startup order, and how those components connect to one another. Docker Compose consolidates the descriptions of those components into a declarative file so the entire application can be created, updated, observed, and stopped with a unified set of commands.
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học thực hành xây dựng và chạy image, quản lý mạng, lưu trữ, cấu hình và vòng đời triển khai. Compose kết nối các kiến thức đó thành một ứng dụng nhiều container. Bài học này giải thích Compose quản lý những gì, cách vận hành một project và giới hạn của nó khi làm việc với một Docker Engine.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners practice building and running images, managing networking, storage, configuration, and the deployment lifecycle. Compose ties those concepts together into a multi-container application. This lesson explains what Compose manages, how to operate a project, and its limitations when working against a single Docker Engine.
 
-## 1. Docker Compose là gì?
+## 1. What Is Docker Compose?
 
-Docker Compose là công cụ mô tả và quản lý một ứng dụng gồm nhiều container bằng cấu hình khai báo. Tệp Compose thường có tên `compose.yaml` hoặc `docker-compose.yml`. Tệp mô tả các service, image hoặc build context, network, volume, cấu hình runtime và các phụ thuộc cần thiết.
+Docker Compose is a tool for describing and managing a multi-container application using declarative configuration. The Compose file is typically named `compose.yaml` or `docker-compose.yml`. It describes services, images or build contexts, networks, volumes, runtime configuration, and required dependencies.
 
-Với Compose, người vận hành mô tả trạng thái mong muốn rồi dùng CLI để yêu cầu Docker Engine tạo hoặc điều chỉnh tài nguyên tương ứng:
+With Compose, operators declare the desired state and then use the CLI to ask Docker Engine to create or reconcile the corresponding resources:
 
 ~~~mermaid
 flowchart TD
     A[compose.yaml] --> B[Docker Compose CLI]
-    B --> C[Docker Engine hiện tại]
-    C --> D[Container của các service]
-    C --> E[Network]
-    C --> F[Volume]
-    D --> G[Ứng dụng nhiều thành phần]
+    B --> C[Current Docker Engine]
+    C --> D[Service containers]
+    C --> E[Networks]
+    C --> F[Volumes]
+    D --> G[Multi-component application]
     E --> G
     F --> G
 ~~~
 
-Compose giúp:
+Compose helps you:
 
-- Khai báo nhiều service trong một cấu hình có thể lưu cùng source code.
-- Tạo network để các service giao tiếp bằng tên service.
-- Khai báo named volume và mount dữ liệu.
-- Truyền cấu hình qua environment, file cấu hình và secret.
-- Xây dựng image từ Dockerfile hoặc chạy image đã có.
-- Khởi động, dừng, cập nhật và xem log của cả project.
-- Chuẩn hóa môi trường phát triển, kiểm thử và một số triển khai đơn host.
+- Declare multiple services in a single configuration that can be stored alongside source code.
+- Create networks so services communicate using service names.
+- Declare named volumes and mount data.
+- Pass configuration via environment variables, config files, and secrets.
+- Build images from a Dockerfile or run prebuilt images.
+- Start, stop, update, and inspect logs for the entire project.
+- Standardize development, testing, and certain single-host deployments.
 
-Compose không thay thế Docker Engine. Compose CLI đọc cấu hình rồi gọi API của Engine đang được chọn trong Docker context. Container, network và volume vẫn được tạo và thực thi bởi Engine.
+Compose does not replace Docker Engine. The Compose CLI reads the configuration and calls the API of the Engine currently selected in the Docker context. Containers, networks, and volumes are still created and executed by the Engine.
 
-## 2. Các khái niệm chính trong Compose
+## 2. Core Concepts in Compose
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Example |
 |---|---|---|
-| Project | Nhóm tài nguyên thuộc cùng một ứng dụng Compose | `payments-dev` |
-| Service | Mẫu cấu hình cho một loại workload/container | `api`, `worker`, `db` |
-| Container | Instance thực tế được tạo từ service | `payments-dev-api-1` |
-| Image | Artifact dùng để tạo container | `example/payments-api:1.0` |
-| Network | Kết nối giữa các service | `backend`, `frontend` |
-| Volume | Lưu trữ dữ liệu ngoài writable layer | `db-data` |
-| Config | File cấu hình không nhạy cảm được cung cấp cho service | `app-config` |
-| Secret | Dữ liệu nhạy cảm được cung cấp cho service theo cơ chế hỗ trợ | `db-password` |
-| Profile | Nhóm service chỉ chạy khi được kích hoạt | `debug`, `test` |
+| Project | A group of resources belonging to the same Compose application | `payments-dev` |
+| Service | Configuration template for a workload/container type | `api`, `worker`, `db` |
+| Container | Actual instance created from a service | `payments-dev-api-1` |
+| Image | Artifact used to create a container | `example/payments-api:1.0` |
+| Network | Connectivity between services | `backend`, `frontend` |
+| Volume | Data storage outside the writable layer | `db-data` |
+| Config | Non-sensitive configuration file provided to a service | `app-config` |
+| Secret | Sensitive data provided to a service via a supported mechanism | `db-password` |
+| Profile | Group of services that only run when activated | `debug`, `test` |
 
-Một service mô tả cách chạy một loại workload. Service có thể tạo một hoặc nhiều container instance. Project là phạm vi nhóm tài nguyên của một lần triển khai Compose; Compose thường gắn project name vào tên container, network và volume do project quản lý để giảm xung đột giữa các project.
+A service describes how to run one type of workload. A service can create one or more container instances. A project is the resource-grouping scope for a single Compose deployment; Compose typically prefixes the project name to container, network, and volume names it manages to reduce conflicts between projects.
 
-## 3. Tệp Compose tối thiểu
+## 3. Minimal Compose File
 
-Ví dụ ứng dụng gồm API và PostgreSQL:
+Example of an application consisting of an API and PostgreSQL:
 
 ~~~yaml
 services:
@@ -101,72 +101,72 @@ secrets:
     file: ./secrets/db_password.txt
 ~~~
 
-Đây là cấu hình minh họa cho môi trường phát triển. Ứng dụng API phải hỗ trợ đọc password từ file `DB_PASSWORD_FILE`; PostgreSQL image cần nhận đúng biến `POSTGRES_PASSWORD_FILE`. File secret phải được tạo trước khi chạy Compose và được bảo vệ khỏi commit hoặc truy cập trái phép.
+This is an illustrative configuration for a development environment. The API application must support reading the password from the `DB_PASSWORD_FILE` file; the PostgreSQL image needs the corresponding `POSTGRES_PASSWORD_FILE` variable. The secret file must be created before running Compose and protected from being committed or accessed without authorization.
 
-Trong ví dụ, service API kết nối database qua hostname `db`, là tên service trên network Compose. Không cần hardcode địa chỉ IP container vì IP có thể thay đổi khi service được tạo lại.
+In this example, the API service connects to the database via the hostname `db`, which is the service name on the Compose network. There is no need to hardcode container IP addresses because IPs can change when a service is recreated.
 
-Compose Specification hiện đại không cần trường `version:` ở đầu file. Các tệp cũ có thể còn trường này; với Compose plugin hiện đại, trường `version` đã lỗi thời và chỉ còn mang tính thông tin.
+The modern Compose Specification does not require a `version:` field at the top of the file. Older files may still include this field; with modern Compose plugins, `version` is obsolete and kept for informational purposes only.
 
-## 4. Service và container instance
+## 4. Services and Container Instances
 
-Service là khai báo mong muốn, còn container là instance thực tế. Ví dụ:
+A service is the desired declaration, while a container is the actual instance. For example:
 
 ~~~bash
 docker compose up -d
 docker compose ps
 ~~~
 
-Lệnh đầu tạo hoặc cập nhật các container cần thiết theo cấu hình. Lệnh thứ hai liệt kê container thuộc project và trạng thái của chúng.
+The first command creates or updates the required containers according to the configuration. The second lists the containers belonging to the project and their status.
 
-Một service có thể chạy nhiều instance:
+A service can run multiple instances:
 
 ~~~bash
 docker compose up -d --scale worker=3
 ~~~
 
-Lệnh này yêu cầu Compose chạy ba container cho service `worker`. Không nên đặt `container_name` cố định cho service cần scale vì nhiều instance không thể cùng dùng một tên container.
+This command instructs Compose to run three containers for the `worker` service. You should not set a fixed `container_name` on a service that needs to scale, because multiple instances cannot share the same container name.
 
-Service name thường được dùng làm DNS name trên network chung. Container mới có thể nhận IP khác, vì vậy ứng dụng nên kết nối bằng tên service thay vì lưu IP cố định. Với nhiều instance, DNS có thể trả nhiều địa chỉ; cách client chọn địa chỉ và cân bằng request phụ thuộc resolver, thư viện và kiến trúc ứng dụng.
+The service name is typically used as a DNS name on a shared network. A new container may receive a different IP, so applications should connect by service name rather than storing a fixed IP. With multiple instances, DNS may return multiple addresses; how the client selects an address and balances requests depends on the resolver, library, and application architecture.
 
-## 5. Project name và cách cô lập nhiều môi trường
+## 5. Project Name and Isolating Multiple Environments
 
-Compose dùng project name để nhóm tài nguyên. Có thể đặt tên project qua:
+Compose uses the project name to group resources. You can set the project name via:
 
-- Tùy chọn CLI `-p`.
-- Biến môi trường `COMPOSE_PROJECT_NAME`.
-- Trường `name:` trong tệp Compose theo Compose Specification.
-- Tên thư mục project trong một số cách chạy mặc định.
+- The `-p` CLI option.
+- The `COMPOSE_PROJECT_NAME` environment variable.
+- The `name:` field in the Compose file under the Compose Specification.
+- The project directory name in some default invocations.
 
-Ví dụ chạy cùng một cấu hình thành hai project:
+Example of running the same configuration as two separate projects:
 
 ~~~bash
 docker compose -p payments-dev up -d
 docker compose -p payments-test up -d
 ~~~
 
-Hai project thường có container, network và volume riêng do Compose tạo. Đây là cách thuận tiện để chạy nhiều bản môi trường trên cùng Engine, nhưng chúng vẫn dùng chung CPU, RAM, disk, kernel và năng lực của Docker host.
+The two projects typically have separate containers, networks, and volumes created by Compose. This is a convenient way to run multiple environment instances on the same Engine, though they still share the Docker host's CPU, RAM, disk, kernel, and capacity.
 
-Nếu khai báo volume hoặc network là external với tên cố định, các project có thể cùng tham chiếu tài nguyên bên ngoài project. Khi làm vậy, cần chủ động quản lý quyền truy cập, dữ liệu, vòng đời và xung đột giữa các ứng dụng.
+If you declare a volume or network as external with a fixed name, multiple projects can reference that same resource outside the project. When doing so, you must actively manage permissions, data, lifecycle, and conflicts between applications.
 
-## 6. Vòng đời cơ bản của một Compose project
+## 6. Basic Lifecycle of a Compose Project
 
-Các lệnh thường dùng:
+Commonly used commands:
 
-| Lệnh | Chức năng |
+| Command | Function |
 |---|---|
-| `docker compose config` | Hợp nhất và kiểm tra cấu hình Compose sau interpolation |
-| `docker compose build` | Build image cho service có cấu hình build |
-| `docker compose pull` | Pull image được khai báo |
-| `docker compose up -d` | Tạo/cập nhật và chạy service ở chế độ nền |
-| `docker compose ps` | Xem trạng thái container thuộc project |
-| `docker compose logs -f` | Theo dõi log các service |
-| `docker compose exec api sh` | Mở lệnh trong container đang chạy |
-| `docker compose restart` | Restart container hiện có |
-| `docker compose stop` | Dừng container nhưng giữ tài nguyên |
-| `docker compose start` | Khởi động lại container đã dừng |
-| `docker compose down` | Dừng và xóa container cùng network do project tạo |
+| `docker compose config` | Merge and validate Compose configuration after interpolation |
+| `docker compose build` | Build images for services with a build configuration |
+| `docker compose pull` | Pull declared images |
+| `docker compose up -d` | Create/update and run services in detached mode |
+| `docker compose ps` | View the status of containers belonging to the project |
+| `docker compose logs -f` | Follow service logs |
+| `docker compose exec api sh` | Run a command inside a running container |
+| `docker compose restart` | Restart existing containers |
+| `docker compose stop` | Stop containers while keeping resources |
+| `docker compose start` | Start stopped containers again |
+| `docker compose down` | Stop and remove containers and networks created by the project |
 
-Một quy trình phát triển thường gặp:
+A typical development workflow:
 
 ~~~bash
 docker compose config
@@ -176,23 +176,23 @@ docker compose ps
 docker compose logs -f
 ~~~
 
-Khi thay đổi Dockerfile hoặc source code, build lại image và chạy `up` để áp dụng:
+When modifying a Dockerfile or source code, rebuild the image and run `up` to apply changes:
 
 ~~~bash
 docker compose up -d --build
 ~~~
 
-Compose so sánh cấu hình và image để xác định container nào cần tạo lại. Nếu cần buộc tạo lại container theo cấu hình hiện tại:
+Compose compares the configuration and image to determine which containers need to be recreated. To force recreation of containers with the current configuration:
 
 ~~~bash
 docker compose up -d --force-recreate
 ~~~
 
-Không dùng `docker compose down -v` một cách tùy tiện. Tùy chọn `-v` xóa named volume được khai báo trong project và anonymous volume gắn với container; dữ liệu có thể mất. Trước khi xóa volume, cần xác nhận dữ liệu đã được backup hoặc không còn cần thiết.
+Do not run `docker compose down -v` casually. The `-v` option deletes named volumes declared in the project and anonymous volumes attached to containers; data can be lost. Before deleting volumes, confirm that data is backed up or no longer needed.
 
-## 7. Network và service discovery
+## 7. Networks and Service Discovery
 
-Compose thường tạo một default network cho project nếu không khai báo network riêng. Các service kết nối vào network này có thể phân giải nhau bằng service name:
+Compose typically creates a default network for a project if no custom network is declared. Services connected to this network can resolve each other by service name:
 
 ~~~yaml
 services:
@@ -211,9 +211,9 @@ networks:
     driver: bridge
 ~~~
 
-Trong container API, hostname database là `db`. Compose DNS ánh xạ service name tới endpoint phù hợp trên network. Không nên cấu hình ứng dụng phụ thuộc IP container cố định.
+Inside the API container, the database hostname is `db`. Compose DNS maps the service name to the appropriate endpoint on the network. Do not configure applications to depend on fixed container IPs.
 
-Có thể tách network frontend và backend để giới hạn service nào nhìn thấy service nào:
+You can separate frontend and backend networks to restrict which services can see each other:
 
 ~~~yaml
 services:
@@ -241,11 +241,11 @@ networks:
     internal: true
 ~~~
 
-Trong ví dụ, database không tham gia network frontend. Thuộc tính `internal: true` tạo network cô lập theo hành vi của Docker; cần xác minh đường truy cập thực tế và không xem đây là thay thế cho firewall hoặc kiểm soát truy cập ở cấp ứng dụng.
+In this example, the database does not join the frontend network. The `internal: true` attribute creates an isolated network according to Docker's behavior; you should verify actual network reachability and not treat this as a replacement for a firewall or application-level access control.
 
-## 8. Volume và dữ liệu có vòng đời độc lập
+## 8. Volumes and Data with an Independent Lifecycle
 
-Database cần lưu dữ liệu ngoài writable layer của container:
+A database must store data outside the container's writable layer:
 
 ~~~yaml
 services:
@@ -258,15 +258,15 @@ volumes:
   db-data:
 ~~~
 
-Named volume tồn tại độc lập với vòng đời container. Khi Compose recreate service database, dữ liệu vẫn còn nếu volume không bị xóa. Điều này cho phép cập nhật image hoặc cấu hình mà không xóa dữ liệu database.
+A named volume exists independently of the container lifecycle. When Compose recreates the database service, data remains intact as long as the volume is not deleted. This makes it possible to update the image or configuration without erasing database data.
 
-Bind mount phù hợp khi cần ánh xạ thư mục/file cụ thể từ host, ví dụ source code trong môi trường phát triển. Named volume thường phù hợp với dữ liệu do container quản lý. Việc chọn loại mount cần xét backup, quyền UID/GID, hiệu năng và khả năng di chuyển.
+Bind mounts are suitable when mapping a specific host directory or file, such as source code in a development environment. Named volumes are typically suited for container-managed data. Choosing the mount type requires considering backups, UID/GID permissions, performance, and portability.
 
-Compose không tự biến local volume thành storage chia sẻ đa host. Nếu project được chạy trên một Engine khác, named volume local cùng tên có thể là một vùng dữ liệu hoàn toàn khác.
+Compose does not automatically turn a local volume into multi-host shared storage. If a project is run on a different Engine, a local named volume with the same name may point to a completely different data area.
 
-## 9. Cấu hình môi trường và interpolation
+## 9. Environment Configuration and Interpolation
 
-Compose hỗ trợ biến môi trường để tái sử dụng cùng cấu hình:
+Compose supports environment variables so the same configuration can be reused:
 
 ~~~yaml
 services:
@@ -279,24 +279,24 @@ services:
       - "${HOST_PORT:-8080}:8080"
 ~~~
 
-File `.env` ở project directory hoặc file truyền bằng `--env-file` có thể cung cấp giá trị cho quá trình interpolation. Kiểm tra cấu hình đã resolve:
+A `.env` file in the project directory or a file passed via `--env-file` can supply values for interpolation. Inspect the resolved configuration:
 
 ~~~bash
 docker compose --env-file config/staging.env config
 ~~~
 
-Cần phân biệt:
+Distinguish clearly between:
 
-- Interpolation thay thế biểu thức như `${HOST_PORT}` trong Compose file.
-- `environment:` truyền biến vào môi trường của container.
-- `env_file:` ở service đọc file và đưa các biến trong file vào container.
-- `--env-file` của lệnh Compose cung cấp biến cho interpolation; nó không tự động có cùng phạm vi với `env_file:` của service.
+- Interpolation substitutes expressions such as `${HOST_PORT}` within the Compose file.
+- `environment:` passes variables into the container's environment.
+- `env_file:` on a service reads a file and injects its variables into the container.
+- `--env-file` on the Compose command provides variables for interpolation; it does not automatically share the same scope as service-level `env_file:`.
 
-Giá trị environment có thể được xem qua metadata container bởi người có quyền Docker. Không dùng cơ chế interpolation hoặc environment để nhúng secret nhạy cảm vào image. Dùng secret mechanism phù hợp và giới hạn quyền đọc.
+Environment values can be inspected via container metadata by anyone with Docker privileges. Do not use interpolation or environment variables to bake sensitive secrets into an image. Use an appropriate secret mechanism and restrict read permissions.
 
-## 10. Secrets và configs
+## 10. Secrets and Configs
 
-Compose Specification cho phép khai báo configs và secrets rồi gắn chúng vào service. Ví dụ:
+The Compose Specification allows declaring configs and secrets and attaching them to services. For example:
 
 ~~~yaml
 services:
@@ -317,13 +317,13 @@ configs:
     file: ./config/app.yaml
 ~~~
 
-Ứng dụng có thể đọc secret dưới dạng file và config ở đường dẫn đã khai báo. Với Docker Compose chạy trên một Engine, file-backed secrets/configs không có cùng mô hình lưu trữ, mã hóa và phân phối như Docker Swarm secrets/configs. Cách triển khai cụ thể còn phụ thuộc hệ điều hành và implementation Compose.
+The application can read the secret as a file and the config at the declared path. With Docker Compose running on a single Engine, file-backed secrets/configs do not have the same storage, encryption, and distribution model as Docker Swarm secrets/configs. Exact implementation details also depend on the operating system and Compose implementation.
 
-Không commit file secret thật vào repository. Trong môi trường production, nên lấy secret từ hệ thống quản lý secret có kiểm soát, giới hạn quyền và có rotation. Compose không thay thế một secret manager tập trung.
+Do not commit real secret files to a repository. In production environments, retrieve secrets from a controlled secret management system with access restrictions and rotation. Compose does not replace a centralized secret manager.
 
-## 11. Thứ tự khởi động và health check
+## 11. Startup Order and Health Checks
 
-Compose có thể mô tả quan hệ phụ thuộc giữa service bằng `depends_on`. Cấu hình dạng ngắn đảm bảo thứ tự tạo/khởi động theo dependency, nhưng không mặc nhiên đợi dịch vụ phụ thuộc sẵn sàng xử lý request.
+Compose can describe dependencies between services using `depends_on`. The short syntax guarantees creation/startup order based on dependencies, but does not by default wait for the dependent service to be ready to serve requests.
 
 ~~~yaml
 services:
@@ -336,7 +336,7 @@ services:
     image: postgres:16
 ~~~
 
-Database container có thể đã chạy nhưng PostgreSQL chưa sẵn sàng nhận kết nối. Để đợi health check, khai báo healthcheck cho database và điều kiện `service_healthy`:
+The database container may already be running while PostgreSQL is not yet ready to accept connections. To wait for a health check, declare a healthcheck on the database and use the `service_healthy` condition:
 
 ~~~yaml
 services:
@@ -356,19 +356,19 @@ services:
       start_period: 10s
 ~~~
 
-Các điều kiện dependency có thể gồm:
+Dependency conditions can include:
 
-- `service_started`: service phụ thuộc đã được khởi động.
-- `service_healthy`: health check của service phụ thuộc báo healthy.
-- `service_completed_successfully`: service phụ thuộc đã chạy xong thành công, phù hợp với job khởi tạo/migration trong một số quy trình.
+- `service_started`: the dependent service has been started.
+- `service_healthy`: the dependent service's health check reports healthy.
+- `service_completed_successfully`: the dependent service has exited successfully, suited for initialization/migration jobs in certain workflows.
 
-`depends_on` chủ yếu điều phối thứ tự khởi động. Nó không bảo đảm dependency luôn khỏe trong toàn bộ vòng đời ứng dụng, cũng không thay thế retry, timeout, circuit breaker hoặc xử lý mất kết nối trong code. Nếu database trở nên unhealthy sau khi API đã chạy, Compose không tự động restart API chỉ vì trạng thái health của database thay đổi.
+`depends_on` primarily orchestrates startup order. It does not guarantee that a dependency stays healthy throughout the entire application lifecycle, nor does it replace retries, timeouts, circuit breakers, or connection-loss handling in application code. If the database becomes unhealthy after the API is already running, Compose does not automatically restart the API solely because the database health status changed.
 
-Health check báo trạng thái để quan sát và điều phối một số bước khởi động. Docker restart policy thường phản ứng với tiến trình container thoát theo điều kiện đã cấu hình; trạng thái `unhealthy` tự nó không đồng nghĩa Engine sẽ tự restart container.
+Health checks report status for observability and for coordinating certain startup steps. Docker restart policies generally react when the container process exits under configured conditions; an `unhealthy` status by itself does not mean the Engine will automatically restart the container.
 
-## 12. Restart policy và tự phục hồi trên một Engine
+## 12. Restart Policies and Self-Healing on a Single Engine
 
-Compose có thể khai báo restart policy:
+Compose can declare a restart policy:
 
 ~~~yaml
 services:
@@ -377,43 +377,43 @@ services:
     restart: unless-stopped
 ~~~
 
-Các giá trị thường gặp:
+Common values:
 
-| Policy | Hành vi |
+| Policy | Behavior |
 |---|---|
-| `no` | Không tự động restart; đây là mặc định |
-| `always` | Restart container khi tiến trình thoát; Engine áp dụng chính sách khi daemon khởi động lại |
-| `on-failure` | Restart khi container thoát với exit code khác 0, có thể giới hạn số lần |
-| `unless-stopped` | Restart trừ khi container đã được người vận hành chủ động dừng |
+| `no` | Do not restart automatically; this is the default |
+| `always` | Restart the container when the process exits; the Engine applies the policy when the daemon restarts |
+| `on-failure` | Restart when the container exits with a non-zero exit code, optionally with a retry limit |
+| `unless-stopped` | Restart unless the container was explicitly stopped by an operator |
 
-Restart policy giúp xử lý một số tình huống tiến trình thoát trên cùng Engine. Nó không phải bộ lập lịch phân tán: nếu host mất điện, disk hỏng hoặc Docker Engine không thể chạy, Compose không chuyển container sang host khác.
+A restart policy helps handle certain process-exit scenarios on the same Engine. It is not a distributed scheduler: if the host loses power, a disk fails, or Docker Engine cannot run, Compose does not move containers to another host.
 
-Restart policy cũng không sửa lỗi cấu hình, dependency hoặc dữ liệu. Một container lỗi lặp lại có thể tiếp tục restart; cần quan sát log, exit code, health và nguyên nhân gốc.
+A restart policy also does not fix configuration, dependency, or data errors. A container that fails repeatedly may keep restarting; you must inspect logs, exit codes, health status, and root causes.
 
-## 13. Scale service trên một Engine
+## 13. Scaling Services on a Single Engine
 
-Có thể tăng số container instance của một service:
+You can increase the number of container instances for a service:
 
 ~~~bash
 docker compose up -d --scale api=3
 ~~~
 
-Compose yêu cầu Engine tạo ba container cho service `api`. Tất cả instance vẫn nằm trên cùng Docker Engine và chia sẻ tài nguyên host. Compose không tự chia chúng sang nhiều máy.
+Compose instructs the Engine to create three containers for the `api` service. All instances still reside on the same Docker Engine and share host resources. Compose does not automatically distribute them across multiple machines.
 
-Khi scale, cần chú ý:
+When scaling, keep in mind:
 
-- Không đặt `container_name` cố định cho service cần nhiều instance.
-- Không gán cùng một host port cố định cho mọi replica.
-- Service phải stateless hoặc có cơ chế chia sẻ trạng thái an toàn.
-- Database connection pool, CPU, memory và file descriptor phải phù hợp tổng số replica.
-- Worker cần cơ chế claim/locking/queue để tránh xử lý trùng công việc.
-- Cần reverse proxy hoặc load balancer nếu muốn phân phối traffic ingress một cách rõ ràng.
+- Do not set a fixed `container_name` on a service that needs multiple instances.
+- Do not assign the same fixed host port to every replica.
+- The service must be stateless or have a safe shared-state mechanism.
+- Database connection pools, CPU, memory, and file descriptors must accommodate the total replica count.
+- Workers need claiming/locking/queueing mechanisms to avoid duplicate job processing.
+- A reverse proxy or load balancer is required if you want explicit ingress traffic distribution.
 
-Compose service discovery cung cấp tên service trên network; nó không tương đương một ingress controller hoặc một load balancer đa node. Việc phân phối request tới nhiều endpoint phụ thuộc DNS behavior và proxy mà bạn triển khai.
+Compose service discovery provides service names on the network; it is not equivalent to an ingress controller or a multi-node load balancer. How requests are distributed across multiple endpoints depends on DNS behavior and the proxy you deploy.
 
-## 14. Profiles cho service tùy chọn
+## 14. Profiles for Optional Services
 
-Profiles cho phép chỉ khởi động một số service khi cần:
+Profiles allow starting certain services only when needed:
 
 ~~~yaml
 services:
@@ -434,46 +434,46 @@ services:
       - test
 ~~~
 
-Chạy ứng dụng bình thường:
+Run the application normally:
 
 ~~~bash
 docker compose up -d
 ~~~
 
-Kích hoạt thêm công cụ debug:
+Also enable the debug tool:
 
 ~~~bash
 docker compose --profile debug up -d
 ~~~
 
-Profiles hữu ích để tránh chạy công cụ chỉ dùng khi debug hoặc test trong mọi lần khởi động. Profile không phải cơ chế phân quyền hay ranh giới bảo mật; vẫn cần kiểm soát port, network, secret và quyền truy cập của service tùy chọn.
+Profiles are useful for avoiding running debug-only or test-only tools on every startup. A profile is not an authorization mechanism or security boundary; you still need to control ports, networks, secrets, and access permissions for optional services.
 
-## 15. Giới hạn điều phối trên một Docker Engine
+## 15. Orchestration Limits on a Single Docker Engine
 
-Compose phù hợp để mô tả và vận hành ứng dụng nhiều container trên một môi trường Engine. Khi vượt quá phạm vi một Engine/host, cần hiểu rõ các giới hạn:
+Compose is well suited for describing and operating multi-container applications on a single Engine environment. When moving beyond the scope of one Engine/host, understand these limits:
 
-| Nhu cầu | Compose trên một Engine | Năng lực cần ở hệ thống đa node |
+| Requirement | Compose on a Single Engine | Capability Needed in a Multi-Node System |
 |---|---|---|
-| Tạo nhiều container | Có | Scheduler phân phối workload |
-| Scale replica | Có thể tăng instance trên Engine hiện tại | Placement và capacity-aware scheduling trên nhiều node |
-| Restart container thoát | Có thể dùng restart policy của Engine | Tự phục hồi và tái lập workload trên node khác |
-| Host hỏng hoặc mất kết nối | Không tự chuyển workload sang host khác | Cluster control plane và node failover |
-| Rolling update | Có thể recreate service/container theo quy trình trên host | Orchestrator quản lý rollout, availability và rollback theo cluster |
-| Service discovery | DNS/network trong phạm vi network của Engine | Service discovery xuyên node và endpoint lifecycle |
-| Load balancing ingress | Cần tự triển khai proxy/load balancer phù hợp | Ingress/load balancer tích hợp hoặc controller |
-| Storage đa host | Không tự cung cấp bằng local volume | Shared/distributed storage và chính sách attach |
-| Placement theo vùng/nhãn node | Không có scheduler cluster để chọn node | Placement constraints, affinity và topology |
-| Resource isolation | Có thể cấu hình giới hạn container trên host | Quản lý quota và capacity toàn cluster |
+| Creating multiple containers | Yes | Scheduler distributing workloads |
+| Scaling replicas | Can increase instances on the current Engine | Placement and capacity-aware scheduling across nodes |
+| Restarting exited containers | Can use Engine restart policies | Self-healing and rescheduling workloads onto other nodes |
+| Host failure or disconnection | Does not automatically move workloads to another host | Cluster control plane and node failover |
+| Rolling updates | Can recreate services/containers via host-level workflow | Orchestrator managing rollout, availability, and cluster-wide rollback |
+| Service discovery | DNS/networking within the Engine's networks | Cross-node service discovery and endpoint lifecycle |
+| Ingress load balancing | Must deploy a suitable proxy/load balancer yourself | Built-in ingress/load balancer or controller |
+| Multi-host storage | Not automatically provided by local volumes | Shared/distributed storage and attach policies |
+| Placement by zone/node label | No cluster scheduler to select nodes | Placement constraints, affinity, and topology |
+| Resource isolation | Can configure container limits on the host | Cluster-wide quota and capacity management |
 
-Compose không có control plane cluster để theo dõi nhiều node, chọn host đặt container, di chuyển workload khi node hỏng hoặc bảo đảm replica phân tán qua các vùng lỗi. Nếu Docker context trỏ đến một Docker Engine từ xa, Compose vẫn điều khiển Engine đó; việc Engine ở xa không biến Compose thành scheduler đa node.
+Compose has no cluster control plane to monitor multiple nodes, choose which host runs a container, migrate workloads on node failure, or ensure replicas are spread across failure domains. If the Docker context points to a remote Docker Engine, Compose still controls that single Engine; a remote Engine does not turn Compose into a multi-node scheduler.
 
-Một file Compose có thể được dùng làm đầu vào cho công cụ hoặc nền tảng khác, nhưng khả năng và ý nghĩa của các thuộc tính có thể thay đổi theo implementation. Không giả định một cấu hình Compose chạy local sẽ tự có cùng hành vi khi chuyển sang Swarm, Kubernetes hoặc nền tảng triển khai khác.
+A Compose file can serve as input to other tools or platforms, but feature support and attribute semantics may vary by implementation. Do not assume a Compose configuration running locally will automatically behave identically when moved to Swarm, Kubernetes, or another deployment platform.
 
-## 16. Trường deploy và khác biệt giữa implementation
+## 16. The `deploy` Field and Implementation Differences
 
-Compose Specification có trường `deploy` để mô tả một số thuộc tính triển khai như replicas, resource limits, placement và update policy. Mức hỗ trợ các thuộc tính này phụ thuộc implementation và môi trường chạy.
+The Compose Specification includes a `deploy` field to describe deployment attributes such as replicas, resource limits, placement, and update policies. Support for these attributes depends on the implementation and runtime environment.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 services:
@@ -488,34 +488,34 @@ services:
           memory: 128M
 ~~~
 
-Trước khi dựa vào `deploy`, hãy kiểm tra phiên bản Compose và tài liệu implementation đang sử dụng. Một số thuộc tính có ý nghĩa rõ trong Swarm hoặc nền tảng điều phối nhưng không được hỗ trợ giống nhau khi chạy Compose local. Với local Docker Compose, dùng các thuộc tính service được hỗ trợ như `cpus`, `mem_limit` hoặc cấu hình tương ứng theo phiên bản khi cần giới hạn tài nguyên trên host; xác minh cấu hình đã resolve bằng `docker compose config` và inspect container thực tế.
+Before relying on `deploy`, check the Compose version and the documentation for the implementation in use. Some attributes have clear semantics in Swarm or orchestration platforms, yet are not supported identically when running local Compose. For local Docker Compose, use supported service-level attributes such as `cpus`, `mem_limit`, or version-appropriate equivalents when limiting host resources; verify the resolved configuration with `docker compose config` and inspect actual containers.
 
-Không nên coi việc khai báo `deploy.replicas` hoặc `deploy.placement` trong YAML là bằng chứng rằng Compose local sẽ lập lịch workload trên nhiều host. Compose không có cluster scheduler để thực hiện placement đa node.
+Do not treat declaring `deploy.replicas` or `deploy.placement` in YAML as proof that local Compose will schedule workloads across multiple hosts. Compose lacks a cluster scheduler to perform multi-node placement.
 
-## 17. Compose và Docker Swarm/Kubernetes
+## 17. Compose vs. Docker Swarm and Kubernetes
 
-| Tiêu chí | Docker Compose | Docker Swarm | Kubernetes |
+| Criterion | Docker Compose | Docker Swarm | Kubernetes |
 |---|---|---|---|
-| Phạm vi điều khiển | Một Docker Engine cho mỗi lần triển khai | Cluster các Docker Engine | Cluster node |
-| Mục tiêu chính | Ứng dụng nhiều container, local/dev/test và đơn host | Orchestration container trên cluster Docker | Orchestration workload và hệ sinh thái mở rộng |
-| Scheduling đa node | Không | Có | Có |
-| Desired state cluster | Không | Có | Có |
-| Service discovery | Network/DNS trong Engine | Overlay network và service discovery của Swarm | Service và DNS cluster |
-| Rolling update | Tùy quy trình/implementation trên một host | Có cơ chế service update | Có Deployment/rollout |
-| Storage đa node | Phụ thuộc volume backend bên ngoài | Phụ thuộc volume driver/plugin | Phụ thuộc StorageClass/CSI |
-| Độ phức tạp vận hành | Thấp hơn cho một host | Cần quản lý cluster | Hệ sinh thái và mô hình vận hành rộng hơn |
+| Control scope | One Docker Engine per deployment | Cluster of Docker Engines | Cluster of nodes |
+| Primary goal | Multi-container apps, local/dev/test, and single-host | Container orchestration on a Docker cluster | Workload orchestration and extensible ecosystem |
+| Multi-node scheduling | No | Yes | Yes |
+| Cluster desired state | No | Yes | Yes |
+| Service discovery | Network/DNS within the Engine | Swarm overlay networks and service discovery | Cluster Services and DNS |
+| Rolling updates | Depends on single-host workflow/implementation | Built-in service update mechanism | Built-in Deployment/rollout |
+| Multi-node storage | Depends on external volume backend | Depends on volume drivers/plugins | Depends on StorageClass/CSI |
+| Operational complexity | Lower for a single host | Requires cluster management | Broader ecosystem and operational model |
 
-Chọn công cụ theo yêu cầu:
+Choose the tool according to requirements:
 
-- Dùng Compose khi cần mô tả một ứng dụng nhiều container trên máy phát triển, CI runner hoặc host đơn.
-- Cân nhắc Swarm nếu cần orchestration cluster với mô hình Docker service và overlay network.
-- Cân nhắc Kubernetes khi cần hệ sinh thái orchestration rộng, API declarative, scheduler, controller và tích hợp platform.
+- Use Compose when describing a multi-container application on a developer machine, CI runner, or single host.
+- Consider Swarm if you need cluster orchestration with Docker's service model and overlay networking.
+- Consider Kubernetes when you need a broad orchestration ecosystem, declarative APIs, schedulers, controllers, and platform integrations.
 
-Không phải ứng dụng nào cũng cần cluster. Một deployment đơn host có thể phù hợp nếu giới hạn downtime, capacity, backup và failure domain đã được chấp nhận. Khi yêu cầu high availability vượt quá một host, cần kiến trúc và nền tảng có khả năng phân phối workload qua nhiều node.
+Not every application needs a cluster. A single-host deployment can be appropriate if downtime, capacity, backup, and failure-domain limits are acceptable. When high-availability requirements exceed a single host, you need an architecture and platform capable of distributing workloads across multiple nodes.
 
-## 18. Quan sát và xử lý sự cố Compose
+## 18. Observing and Troubleshooting Compose
 
-Một số lệnh hữu ích:
+Useful commands:
 
 ~~~bash
 docker compose ps
@@ -526,7 +526,7 @@ docker compose config
 docker compose events
 ~~~
 
-Để xem container và tài nguyên thực tế:
+To inspect actual containers and resources:
 
 ~~~bash
 docker compose ps -q
@@ -534,30 +534,30 @@ docker stats
 docker inspect <container-id>
 ~~~
 
-Khi service không hoạt động, kiểm tra theo thứ tự:
+When a service is not working, check in order:
 
-1. Cấu hình có hợp lệ sau interpolation không?
-2. Image pull/build có thành công không?
-3. Container có thoát ngay không; exit code và log là gì?
-4. Network và DNS service name có đúng không?
-5. Volume có mount đúng đường dẫn và quyền UID/GID không?
-6. Dependency đã healthy chưa; ứng dụng có retry khi dependency chưa sẵn sàng không?
-7. Resource host có đủ CPU, RAM, disk và inode không?
-8. Port host có bị chiếm hoặc firewall chặn không?
+1. Is the configuration valid after interpolation?
+2. Did the image pull/build succeed?
+3. Did the container exit immediately; what are its exit code and logs?
+4. Are the network and DNS service names correct?
+5. Are volumes mounted at the right paths with proper UID/GID permissions?
+6. Are dependencies healthy; does the application retry when dependencies are not ready?
+7. Does the host have sufficient CPU, RAM, disk, and inodes?
+8. Is the host port already in use or blocked by a firewall?
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| API không kết nối được database | Sai service hostname, network hoặc credential | Kiểm tra Compose network, config và log |
-| API start trước khi DB sẵn sàng | Chỉ dùng dependency started, thiếu health condition hoặc retry | Thêm healthcheck và xử lý retry trong ứng dụng |
-| `docker compose up` tạo container mới ngoài dự kiến | Image/config/environment đã thay đổi | So sánh `docker compose config`, image và container inspect |
-| Scale service thất bại | `container_name` cố định hoặc host port xung đột | Bỏ tên cố định, thiết kế ingress/proxy |
-| Dữ liệu mất sau khi down | Dùng `down -v` hoặc dữ liệu nằm trong writable layer | Kiểm tra volume và quy trình backup |
-| Container unhealthy nhưng vẫn chạy | Health check chỉ báo trạng thái, không tự restart container | Xem health log và xử lý ứng dụng/dependency |
-| Compose không chuyển workload sang host khác | Compose điều khiển một Engine | Dùng nền tảng orchestration đa node nếu yêu cầu |
+| API cannot connect to database | Wrong service hostname, network, or credentials | Inspect Compose networks, config, and logs |
+| API starts before DB is ready | Only using started dependency, missing health condition or retry | Add a healthcheck and retry handling in the application |
+| `docker compose up` creates unexpected new containers | Image/config/environment changed | Compare `docker compose config`, image, and container inspect |
+| Service scaling fails | Fixed `container_name` or host port conflict | Remove fixed name, design ingress/proxy |
+| Data lost after `down` | Used `down -v` or data was stored in the writable layer | Check volumes and backup procedures |
+| Container is unhealthy yet still running | Health check only reports status and does not auto-restart containers | Inspect health logs and fix the application/dependency |
+| Compose does not move workloads to another host | Compose controls a single Engine | Use a multi-node orchestration platform if required |
 
-## 19. Thực hành: dựng và vận hành một project
+## 19. Hands-On: Standing Up and Operating a Project
 
-Tạo thư mục:
+Create the directory structure:
 
 ~~~text
 compose-lab/
@@ -566,73 +566,73 @@ compose-lab/
     └── db_password.txt
 ~~~
 
-Tạo file secret thử nghiệm không dùng trong môi trường thật, sau đó lưu `compose.yaml` theo ví dụ ở mục 3. Đảm bảo ứng dụng API có thể đọc `DB_PASSWORD_FILE` và database image hỗ trợ biến `POSTGRES_PASSWORD_FILE`.
+Create a test secret file not used in any real environment, then save `compose.yaml` following the example in section 3. Ensure the API application can read `DB_PASSWORD_FILE` and the database image supports the `POSTGRES_PASSWORD_FILE` variable.
 
-Kiểm tra cấu hình:
+Validate the configuration:
 
 ~~~bash
 docker compose config
 ~~~
 
-Build và chạy:
+Build and run:
 
 ~~~bash
 docker compose up -d --build
 ~~~
 
-Quan sát:
+Observe:
 
 ~~~bash
 docker compose ps
 docker compose logs -f
 ~~~
 
-Kiểm tra DNS từ API tới database bằng công cụ có sẵn trong image hoặc container chẩn đoán cùng network. Xác nhận API kết nối database và dữ liệu vẫn còn sau khi recreate container database trong lab.
+Test DNS resolution from the API to the database using a tool available in the image or a diagnostic container on the same network. Verify that the API connects to the database and that data persists after recreating the database container in the lab.
 
-Thử scale một service worker không publish host port:
+Try scaling a worker service that does not publish a host port:
 
 ~~~bash
 docker compose up -d --scale worker=2
 ~~~
 
-Quan sát số container và xác nhận chúng vẫn chạy trên cùng Docker Engine. Sau đó dừng project:
+Observe the container count and confirm they are all running on the same Docker Engine. Then stop the project:
 
 ~~~bash
 docker compose down
 ~~~
 
-Volume named `db-data` vẫn được giữ lại nếu không dùng `-v`. Xác nhận bằng:
+The named volume `db-data` is preserved if `-v` is not used. Verify with:
 
 ~~~bash
 docker volume ls
 ~~~
 
-## 20. Nguyên tắc sử dụng Compose hiệu quả
+## 20. Best Practices for Using Compose Effectively
 
-- Giữ cấu hình service khai báo trong `compose.yaml` và quản lý cùng source code.
-- Dùng project name riêng cho từng môi trường chạy trên cùng Engine.
-- Dùng service name cho kết nối nội bộ, không hardcode IP container.
-- Tách network theo ranh giới giao tiếp cần thiết.
-- Lưu dữ liệu bền vững trong named volume hoặc backend storage phù hợp.
-- Truyền cấu hình runtime qua environment/config; quản lý secret ngoài image.
-- Dùng healthcheck và retry ở ứng dụng; không dựa riêng vào thứ tự start.
-- Không scale service có host port cố định nếu chưa thiết kế ingress.
-- Theo dõi tài nguyên tổng thể vì mọi container dùng chung host.
-- Kiểm tra implementation trước khi dựa vào trường `deploy`.
-- Dùng Swarm/Kubernetes hoặc nền tảng phù hợp khi cần scheduling và phục hồi đa node.
+- Keep declarative service configuration in `compose.yaml` and manage it alongside source code.
+- Use a separate project name for each environment running on the same Engine.
+- Use service names for internal connections; do not hardcode container IPs.
+- Separate networks according to required communication boundaries.
+- Store persistent data in named volumes or appropriate storage backends.
+- Pass runtime configuration via environment/config; manage secrets outside images.
+- Use healthchecks and application-level retries; do not rely solely on startup order.
+- Do not scale services with fixed host ports unless ingress has been designed.
+- Monitor aggregate resource usage since all containers share the host.
+- Check implementation behavior before relying on the `deploy` field.
+- Use Swarm/Kubernetes or an appropriate platform when multi-node scheduling and recovery are required.
 
-## 21. Ghi nhớ
+## 21. Key Takeaways
 
-- Docker Compose mô tả và quản lý ứng dụng nhiều container bằng cấu hình khai báo.
-- Service là mẫu workload; container là instance; project nhóm tài nguyên của một lần triển khai.
-- Compose CLI điều khiển Docker Engine đang được chọn, còn Engine thực thi container, network và volume.
-- Compose hỗ trợ build, pull, up, down, logs, exec, profiles, scale và cấu hình runtime.
-- Network mặc định và DNS service name giúp các service giao tiếp mà không phụ thuộc IP container.
-- Named volume giữ dữ liệu qua vòng đời container; `down -v` có thể xóa dữ liệu.
-- `depends_on` hỗ trợ thứ tự và điều kiện khởi động; healthcheck không thay thế retry hoặc tự động restart khi dependency unhealthy.
-- Scale tạo thêm instance trên Engine hiện tại; cần thiết kế port, proxy, trạng thái và tài nguyên.
-- Compose không có cluster scheduler, placement đa node hoặc failover workload khi host hỏng.
-- Trường `deploy` có mức hỗ trợ tùy implementation; phải xác minh trên môi trường thực tế.
-- Chọn Compose cho workload đơn host; chọn nền tảng orchestration đa node khi cần HA và scheduling xuyên host.
+- Docker Compose describes and manages multi-container applications using declarative configuration.
+- A service is a workload template; a container is an instance; a project groups the resources of a deployment.
+- The Compose CLI controls the currently selected Docker Engine, while the Engine executes containers, networks, and volumes.
+- Compose supports build, pull, up, down, logs, exec, profiles, scale, and runtime configuration.
+- Default networks and service-name DNS enable services to communicate without depending on container IPs.
+- Named volumes retain data across container lifecycles; `down -v` can delete data.
+- `depends_on` assists with startup order and conditions; healthchecks do not replace retries or automatically restart services when a dependency becomes unhealthy.
+- Scaling creates additional instances on the current Engine; ports, proxies, state, and resources must be designed accordingly.
+- Compose has no cluster scheduler, multi-node placement, or workload failover upon host failure.
+- Support for the `deploy` field varies by implementation; always verify in the actual environment.
+- Choose Compose for single-host workloads; choose a multi-node orchestration platform when high availability and cross-host scheduling are needed.
 
-Compose làm cho ứng dụng nhiều container dễ mô tả, lặp lại và vận hành trên một Docker Engine. Khi hiểu rõ phạm vi một host và các trách nhiệm còn thuộc về ứng dụng hoặc nền tảng khác, nhóm vận hành có thể dùng Compose đúng mục đích và nhận ra thời điểm cần chuyển sang orchestration đa node.
+Compose makes multi-container applications easy to describe, reproduce, and operate on a single Docker Engine. By understanding the single-host scope and the responsibilities that still belong to the application or other platforms, operations teams can use Compose for its intended purpose and recognize when to transition to multi-node orchestration.

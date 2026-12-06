@@ -1,19 +1,19 @@
-# Kết hợp dictionary hoặc list có chủ đích thay vì dựa vào ghi đè ngầm trong Ansible
+# Intentionally Combining Dictionaries or Lists Instead of Relying on Implicit Overrides in Ansible
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích sự khác biệt giữa **độ ưu tiên của biến** (variable precedence) và **hợp nhất dữ liệu** (data merging) trong Ansible.
-- Nhận biết trường hợp một dictionary ở `group_vars` hoặc `host_vars` ghi đè toàn bộ dictionary cùng tên từ nơi khác, làm mất các khóa con quan trọng.
-- Dùng bộ lọc `ansible.builtin.combine` để kết hợp nhiều dictionary, chọn rõ `recursive=true` và cách xử lý list bằng `list_merge`.
-- Phân biệt hợp nhất list theo **phần tử bằng nhau** với hợp nhất list các object theo **khóa định danh**.
-- Thiết kế biến mặc định, biến môi trường và biến ngoại lệ của host thành các lớp riêng, dễ review và kiểm thử.
-- Xác minh kết quả cấu hình trước khi áp dụng playbook/role trên nhiều máy, hạn chế rò rỉ bí mật qua log và diff.
+- Explain the difference between **variable precedence** and **data merging** in Ansible.
+- Recognize when a dictionary in `group_vars` or `host_vars` overrides an entire same-named dictionary from another source, dropping important subkeys.
+- Use the `ansible.builtin.combine` filter to merge multiple dictionaries, explicitly choosing `recursive=true` and list behavior via `list_merge`.
+- Distinguish merging lists by **equal elements** from merging lists of objects by an **identifier key**.
+- Structure default variables, environment variables, and host exceptions into separate layers that are easy to review and test.
+- Verify final configuration results before applying a playbook or role across many hosts, while minimizing secret exposure in logs and diffs.
 
-## 1. Tình huống: thay một cổng làm mất cấu hình TLS
+## 1. Scenario: Changing One Port Drops TLS Configuration
 
-Một đội DevOps dùng Ansible để cấu hình dịch vụ trên các máy `web`. Trong tệp biến chung có dictionary:
+A DevOps team uses Ansible to configure services across `web` hosts. The shared variable file contains this dictionary:
 
 ```yaml
 # inventories/production/group_vars/all.yml
@@ -28,7 +28,7 @@ app_config:
     format: json
 ```
 
-Người vận hành muốn đổi cổng cho nhóm `web`, nên bổ sung:
+An operator wants to change the port for the `web` group, so they add:
 
 ```yaml
 # inventories/production/group_vars/web.yml
@@ -37,7 +37,7 @@ app_config:
     port: 8443
 ```
 
-Nếu dùng thiết lập mặc định `hash_behaviour=replace` của Ansible, biến `app_config` ở nguồn có độ ưu tiên cao hơn sẽ **ghi đè toàn bộ dictionary** cùng tên. Trên host thuộc nhóm `web`, dữ liệu cuối có thể chỉ còn:
+With Ansible's default setting `hash_behaviour=replace`, the `app_config` variable from the higher-precedence source **replaces the entire same-named dictionary**. On hosts in group `web`, the final data can end up containing only:
 
 ```yaml
 app_config:
@@ -45,67 +45,67 @@ app_config:
     port: 8443
 ```
 
-Các khóa `http.tls` và `logging` từ định nghĩa trước **không được tự động giữ lại**. Một template truy cập `app_config.http.tls.enabled` vì thế có thể thất bại với lỗi biến/thuộc tính không tồn tại; cũng có thể tạo cấu hình thiếu nếu template tự đặt giá trị dự phòng không phù hợp.
+The `http.tls` and `logging` keys from the earlier definition **are not automatically retained**. A template accessing `app_config.http.tls.enabled` may therefore fail with a missing variable/attribute error, or produce an incomplete configuration if the template applies an unintended fallback.
 
-Ví dụ giả định nhóm `web` thuộc `all` và không có nguồn biến khác đang ghi đè `app_config`. Trong dự án thật, các nguồn `vars`, `include_vars`, role variables hoặc extra vars cũng ảnh hưởng giá trị cuối. Điều cần học ở đây là **không được dựa vào suy đoán rằng mọi dictionary sẽ được ghép sâu**.
+This example assumes group `web` belongs to `all` and no other variable source overrides `app_config`. In real projects, `vars`, `include_vars`, role variables, or extra vars also influence the final value. The key lesson is **never assume dictionaries deep-merge automatically**.
 
-### 1.1. Hai phép toán khác nhau
+### 1.1. Two Distinct Operations
 
-| Vấn đề | Ý nghĩa | Cơ chế |
+| Concern | Meaning | Mechanism |
 | --- | --- | --- |
-| **Variable precedence** | Khi cùng tên biến được định nghĩa nhiều lần, nguồn nào quyết định giá trị đang nhìn thấy? | Quy tắc ưu tiên biến của Ansible |
-| **Dictionary merge** | Với hai dictionary riêng biệt, cần giữ, thay hay thêm từng khóa nào? | Bộ lọc `combine` và tham số `recursive` |
-| **List merge** | Khi hai dictionary có trường kiểu list, cần thay toàn bộ, nối, giữ hay xử lý phần tử trùng thế nào? | Tham số `list_merge` |
-| **Merge theo khóa định danh** | Với list các object có trường `name`/`id`, object cùng định danh được xử lý thế nào? | Cấu trúc dictionary theo khóa hoặc bộ lọc chuyên dụng |
+| **Variable precedence** | When the same variable name is defined multiple times, which source determines the active value? | Ansible's variable precedence rules |
+| **Dictionary merge** | Given two distinct dictionaries, which keys should be kept, replaced, or added? | The `combine` filter and `recursive` parameter |
+| **List merge** | When two dictionaries contain list fields, should the list be replaced, appended, kept, or deduplicated? | The `list_merge` parameter |
+| **Merge by identifier key** | For lists of objects with `name`/`id` fields, how should objects sharing an identifier be combined? | Keyed dictionary structures or dedicated filters |
 
-**Độ ưu tiên biến không phải một thuật toán deep merge.** Việc ghi đè cùng tên biến xảy ra trước khi bạn có thể dùng bộ lọc để ghép dữ liệu: nếu dictionary trước đó đã bị thay thế, bộ lọc không thể tự khôi phục những khóa đã mất.
+**Variable precedence is not a deep-merge algorithm.** Same-name replacement happens before any filter can merge data: once an earlier dictionary has been replaced, a filter cannot restore the lost keys.
 
-## 2. Hiểu variable precedence trước khi ghép dữ liệu
+## 2. Understanding Variable Precedence Before Merging Data
 
-Ansible có nhiều nguồn biến: role defaults, inventory, `group_vars`, `host_vars`, play vars, role vars, `set_fact`, `include_vars` và extra vars (được truyền qua `-e`). Nguồn có độ ưu tiên cao hơn có thể ghi đè giá trị của cùng tên biến từ nguồn thấp hơn.
+Ansible supports many variable sources: role defaults, inventory, `group_vars`, `host_vars`, play vars, role vars, `set_fact`, `include_vars`, and extra vars (passed via `-e`). A higher-precedence source can override the value of a same-named variable from a lower source.
 
-Một số quan hệ dễ gặp trong thực hành:
+Common relationships encountered in practice:
 
-| Nguồn | Đặc điểm sử dụng | Ghi chú |
+| Source | Typical Use | Notes |
 | --- | --- | --- |
-| `roles/<role>/defaults/main.yml` | Giá trị mặc định cho role, dễ ghi đè | Độ ưu tiên thấp, phù hợp public configuration |
-| `group_vars/all.yml` | Biến chung cho tất cả host thuộc inventory | Hợp lý cho giá trị chung theo môi trường |
-| `group_vars/<group>.yml` | Biến của nhóm host | Với cùng tên, biến nhóm cụ thể thường ưu tiên hơn nhóm `all` |
-| `host_vars/<host>.yml` | Ngoại lệ cho một host | Thường ưu tiên hơn group vars |
-| Play vars / role vars / `set_fact` | Biến trong quá trình thực thi | Có các mức ưu tiên riêng, không xem như một nhóm duy nhất |
-| `-e` / `--extra-vars` | Ghi đè tường minh từ lần chạy | Độ ưu tiên rất cao, cần kiểm soát trong CI |
+| `roles/<role>/defaults/main.yml` | Role default values, easy to override | Low precedence, suited for public configuration |
+| `group_vars/all.yml` | Variables shared across all inventory hosts | Suitable for shared environment-wide defaults |
+| `group_vars/<group>.yml` | Host group variables | For the same name, a specific group usually outranks `all` |
+| `host_vars/<host>.yml` | Exception for a single host | Usually outranks group vars |
+| Play vars / role vars / `set_fact` | Execution-time variables | Have distinct precedence levels; do not treat as one flat tier |
+| `-e` / `--extra-vars` | Explicit run-time overrides | Very high precedence; govern carefully in CI |
 
-Bảng trên **không phải toàn bộ thứ tự ưu tiên**; Ansible có nhiều lớp, kể cả nhóm cha/con, biến lấy từ inventory động, `include_vars` và fact cache. Khi có xung đột, cần kiểm tra tài liệu precedence ứng với phiên bản Ansible thực tế và đánh giá nguồn biến của host đó.
+This table **is not the full precedence order**; Ansible has many layers, including parent/child groups, dynamic inventory variables, `include_vars`, and fact caches. On conflicts, consult the precedence documentation for your exact Ansible version and inspect that host's variable sources.
 
-Nếu nhiều nhóm định nghĩa cùng một biến, không nên dựa vào thứ tự nạp ngầm như một “quy tắc kinh doanh”. Trong hạ tầng lớn, việc thêm nhóm máy mới có thể thay đổi giá trị cuối mà không làm ai sửa trực tiếp playbook. Hãy tách **các phần dữ liệu cần hợp nhất** ra thành những biến có tên riêng.
+If multiple groups define the same variable, do not rely on implicit load order as a "business rule." In large infrastructures, adding a new group can alter final values without anyone touching the playbook. Separate **data layers meant to be merged** into distinctly named variables.
 
-### 2.1. Vì sao không nên bật `hash_behaviour=merge` toàn cục?
+### 2.1. Why Should You Avoid Enabling Global `hash_behaviour=merge`?
 
-Có thể thấy cấu hình sau trong các dự án cũ:
+You may see this setting in legacy projects:
 
 ```ini
-# ansible.cfg — ví dụ để nhận biết, không khuyến khích áp dụng
+# ansible.cfg — shown for recognition, not recommended for adoption
 [defaults]
 hash_behaviour = merge
 ```
 
-Chế độ này thay đổi cách Ansible xử lý một số dictionary trùng tên ở nhiều nguồn. Tuy nhiên, không phải mọi nguồn hoặc cách nạp biến đều tuân theo hành vi merge giống nhau; nội dung trở nên khó tái sử dụng, khó dự đoán khi nâng cấp và khó debug. Tài liệu chính thức của Ansible khuyến nghị **tránh bật chế độ merge toàn cục trong dự án mới**.
+This mode changes how Ansible handles some same-named dictionaries across sources. However, not all sources or loading mechanisms follow identical merge behavior; roles become harder to reuse, harder to predict across upgrades, and harder to debug. Official Ansible documentation recommends **avoiding global merge mode in new projects**.
 
-Giữ hành vi mặc định `replace`, đặt tên dữ liệu rõ ràng và dùng `ansible.builtin.combine` tại vị trí muốn ghép sẽ cho biết chính xác **bên nào có quyền ghi đè**, **ghép đến mức nào** và **list được xử lý ra sao**.
+Keeping the default `replace` behavior, naming data layers explicitly, and applying `ansible.builtin.combine` where merging is desired makes clear **which layer overrides which**, **how deeply it merges**, and **how lists are handled**.
 
-## 3. Hợp nhất dictionary bằng `ansible.builtin.combine`
+## 3. Merging Dictionaries with `ansible.builtin.combine`
 
-`combine` là filter plugin thuộc `ansible-core`; cách gọi thường gặp:
+`combine` is a filter plugin built into `ansible-core`; common invocation:
 
 ```jinja2
 {{ base_config | ansible.builtin.combine(override_config) }}
 ```
 
-Filter nhận dictionary bên trái và một hoặc nhiều dictionary bên phải. Khi khóa trùng nhau, **dictionary nằm bên phải** được ưu tiên. Tên ngắn `combine` cũng được hỗ trợ, nhưng FQCN `ansible.builtin.combine` làm rõ nguồn filter.
+The filter takes a left-hand dictionary and one or more right-hand dictionaries. When keys collide, **the right-hand dictionary** wins. The short name `combine` also works, though the FQCN `ansible.builtin.combine` clarifies the filter's origin.
 
-### 3.1. Hợp nhất nông: `recursive=false` (mặc định)
+### 3.1. Shallow Merge: `recursive=false` (Default)
 
-Giả sử:
+Given:
 
 ```yaml
 base:
@@ -120,13 +120,13 @@ patch:
     port: 8443
 ```
 
-Dùng:
+Using:
 
 ```jinja2
 {{ base | ansible.builtin.combine(patch) }}
 ```
 
-Kết quả:
+Result:
 
 ```yaml
 server:
@@ -135,17 +135,17 @@ logging:
   level: info
 ```
 
-Khóa cấp cao `logging` không trùng nên được giữ; nhưng cả dictionary `server` bên trái bị thay bằng `server` bên phải, dẫn tới mất `server.tls`. Đây là **shallow merge**.
+Top-level key `logging` did not collide so it is preserved; however, the entire left-hand `server` dictionary was replaced by the right-hand `server`, losing `server.tls`. This is a **shallow merge**.
 
-### 3.2. Hợp nhất sâu: `recursive=true`
+### 3.2. Deep Merge: `recursive=true`
 
-Với đúng hai biến trên:
+With the exact same two variables:
 
 ```jinja2
 {{ base | ansible.builtin.combine(patch, recursive=true) }}
 ```
 
-Kết quả:
+Result:
 
 ```yaml
 server:
@@ -155,11 +155,11 @@ logging:
   level: info
 ```
 
-`recursive=true` giúp đi sâu qua các dictionary lồng nhau và chỉ thay những khóa đụng nhau. Nếu một bên cung cấp scalar còn bên kia cung cấp dictionary tại cùng khóa, cấu trúc không thể ghép kiểu dictionary với nhau; giá trị bên phải sẽ thay vị trí tương ứng. Vì vậy, **hợp nhất không tự động sửa lỗi thiết kế schema hoặc sai kiểu dữ liệu**.
+`recursive=true` descends into nested dictionaries and replaces only colliding keys. If one side supplies a scalar while the other supplies a dictionary at the same key, the structures cannot merge as dictionaries; the right-hand value replaces that key. Therefore, **merging does not automatically fix schema design bugs or type mismatches**.
 
-### 3.3. Ghép nhiều lớp theo thứ tự rõ ràng
+### 3.3. Layering Multiple Dictionaries in Explicit Order
 
-Khi cần áp dụng mặc định → môi trường → host:
+When applying defaults → environment → host:
 
 ```jinja2
 {{
@@ -173,13 +173,13 @@ Khi cần áp dụng mặc định → môi trường → host:
 }}
 ```
 
-Thứ tự ở đây có ý nghĩa: `app_host_overrides` là lớp cuối, thắng khi trùng khóa với môi trường; `app_environment_overrides` thắng phần tương ứng trong mặc định. Biểu thức thể hiện một **quy tắc cấu hình có chủ đích** có thể review bằng Git.
+Order matters here: `app_host_overrides` is last and wins when colliding with environment settings; `app_environment_overrides` wins over matching defaults. The expression expresses an **intentional configuration rule** reviewable in Git.
 
-Dạng nhiều đối số này không yêu cầu thay đổi `hash_behaviour`. Khi dùng cả đối số vị trí và keyword, đặt các dictionary cần ghép trước `recursive`/`list_merge`.
+This multi-argument form requires no changes to `hash_behaviour`. When mixing positional and keyword arguments, list all dictionaries to merge before `recursive`/`list_merge`.
 
-## 4. Xử lý list: chọn quy tắc thay vì kỳ vọng tự nối
+## 4. Handling Lists: Choose an Explicit Policy Instead of Expecting Auto-Append
 
-Khi dictionary chứa list, kết quả còn phụ thuộc `list_merge`. Xem ví dụ:
+When dictionaries contain lists, the outcome also depends on `list_merge`. Consider:
 
 ```yaml
 base:
@@ -193,30 +193,30 @@ patch:
     - https
 ```
 
-Áp dụng:
+Applying:
 
 ```jinja2
 {{ base | ansible.builtin.combine(patch, list_merge='replace') }}
 ```
 
-Từng giá trị `list_merge` cho kết quả khác nhau:
+Each `list_merge` value produces a different result:
 
-| `list_merge` | `listeners` sau hợp nhất | Ý nghĩa |
+| `list_merge` | Merged `listeners` | Meaning |
 | --- | --- | --- |
-| `replace` | `[metrics, https]` | List bên phải **thay toàn bộ** list bên trái; mặc định |
-| `keep` | `[http, metrics]` | Giữ list bên trái, bỏ list tương ứng bên phải |
-| `append` | `[http, metrics, metrics, https]` | Nối list bên phải vào cuối, có thể trùng |
-| `prepend` | `[metrics, https, http, metrics]` | Đưa list bên phải lên đầu, có thể trùng |
-| `append_rp` | `[http, metrics, https]` | Bỏ phần tử bên trái có mặt ở list bên phải rồi nối list mới |
-| `prepend_rp` | `[metrics, https, http]` | Bỏ phần tử bên trái có mặt ở list bên phải rồi đặt list mới lên đầu |
+| `replace` | `[metrics, https]` | Right-hand list **replaces the entire** left-hand list; default |
+| `keep` | `[http, metrics]` | Keep left-hand list, discard corresponding right-hand list |
+| `append` | `[http, metrics, metrics, https]` | Append right-hand list to end; duplicates possible |
+| `prepend` | `[metrics, https, http, metrics]` | Prepend right-hand list to start; duplicates possible |
+| `append_rp` | `[http, metrics, https]` | Remove elements from left list present in right list, then append right list |
+| `prepend_rp` | `[metrics, https, http]` | Remove elements from left list present in right list, then prepend right list |
 
-Hậu tố `_rp` là “remove present”. Nó **không** có nghĩa “loại mọi phần tử trùng trong toàn bộ kết quả” hay “merge object theo id”. Ví dụ nếu base là `[a, a, b]` và patch là `[b, c, c]`, `append_rp` vẫn có thể tạo `[a, a, b, c, c]`: các phần tử trùng chỉ xuất hiện riêng trong một phía vẫn có thể được giữ.
+The `_rp` suffix stands for "remove present." It does **not** mean "deduplicate all elements across the final list" or "merge objects by ID." For example, if base is `[a, a, b]` and patch is `[b, c, c]`, `append_rp` can still produce `[a, a, b, c, c]`: duplicates appearing within a single side may still remain.
 
-Đối với list cấu hình, **chọn `replace` nếu mỗi môi trường sở hữu trọn danh sách** thường dễ đọc và dễ kiểm soát hơn nối ngầm. Chỉ chọn `append`/`append_rp` khi định nghĩa nghiệp vụ nói rõ các lớp bổ sung phần tử, và đã kiểm tra thứ tự, trùng lặp cũng như tác dụng của việc đổi danh sách.
+For configuration lists, **choosing `replace` when each environment owns the full list** is usually cleaner and safer than implicit appending. Choose `append`/`append_rp` only when business requirements clearly specify additive layers and you have verified ordering, duplicates, and the impact of list mutations.
 
-### 4.1. Kết hợp `recursive` và `list_merge`
+### 4.1. Combining `recursive` and `list_merge`
 
-Hai tham số có thể dùng cùng nhau:
+Both parameters can be used together:
 
 ```yaml
 base:
@@ -239,7 +239,7 @@ patch:
 ) }}
 ```
 
-Kết quả:
+Result:
 
 ```yaml
 server:
@@ -249,11 +249,11 @@ server:
     - 192.168.0.0/16
 ```
 
-Lưu ý tính chất của dữ liệu: “thêm mạng được phép” có thể **mở rộng quyền truy cập**. Với cấu hình an ninh, cần xác định rõ liệu danh sách phải thay toàn bộ hay được phép kế thừa. Không nên tự dùng `append` chỉ vì muốn giữ tất cả giá trị cũ.
+Note the semantics of the data: "appending allowed networks" **expands access permissions**. For security settings, decide explicitly whether a list must be replaced completely or inherited. Do not blindly pick `append` just to keep all older values.
 
-### 4.2. List các dictionary: không tự ghép theo `name`
+### 4.2. Lists of Dictionaries: They Do Not Auto-Merge by `name`
 
-Xem một danh sách người dùng:
+Consider a user list:
 
 ```yaml
 users_default:
@@ -267,7 +267,7 @@ users_override:
     role: admin
 ```
 
-Nếu sử dụng:
+If you write:
 
 ```jinja2
 {{ {'users': users_default}
@@ -278,11 +278,11 @@ Nếu sử dụng:
 }}
 ```
 
-Phần tử `{name: deploy, role: reader}` và `{name: deploy, role: admin}` là **hai dictionary khác nhau**, nên không tự được hiểu là cùng một người dùng. Kết quả có thể chứa **hai bản ghi tên `deploy`**, dẫn tới cấu hình không hợp lệ hoặc khó dự đoán.
+The elements `{name: deploy, role: reader}` and `{name: deploy, role: admin}` are **two distinct dictionaries**, so they are not treated as the same user. The result can contain **two records named `deploy`**, yielding invalid or unpredictable configuration.
 
-Có hai hướng an toàn hơn:
+There are two safer approaches:
 
-**Hướng A — Biểu diễn dữ liệu bằng dictionary có khóa ổn định.**
+**Approach A — Represent data as a dictionary keyed by a stable identifier.**
 
 ```yaml
 users_default:
@@ -302,7 +302,7 @@ users_override:
 }}
 ```
 
-Kết quả:
+Result:
 
 ```yaml
 deploy:
@@ -311,9 +311,9 @@ audit:
   role: reader
 ```
 
-Khi mỗi người dùng có khóa duy nhất, việc ghép trở thành hợp nhất dictionary theo định danh. Nếu module đích cần list, có thể chuyển dữ liệu phù hợp trong template hoặc dùng filter chuyển đổi cấu trúc, đồng thời xác nhận định dạng mà module mong đợi.
+When each user has a unique key, merging becomes a dictionary merge by identifier. If the target module requires a list, transform the data appropriately in a template or with conversion filters, confirming the format the module expects.
 
-**Hướng B — Dùng filter chuyên ghép list các dictionary theo một thuộc tính.** Collection `community.general` cung cấp `community.general.lists_mergeby` để hợp nhất object theo khóa như `name`:
+**Approach B — Use a filter specialized for merging lists of dictionaries by an attribute.** The `community.general` collection provides `community.general.lists_mergeby` to merge objects by a key such as `name`:
 
 ```jinja2
 {{ users_default
@@ -321,19 +321,19 @@ Khi mỗi người dùng có khóa duy nhất, việc ghép trở thành hợp n
 }}
 ```
 
-Ví dụ hướng B dùng lại **cấu trúc list** của phần đầu. Nó cần collection `community.general` tương thích đã được cài trên control node; nên khai báo phiên bản trong `requirements.yml` và kiểm tra thứ tự/kết quả trả về. Không thể thay `lists_mergeby` bằng `list_merge='append_rp'` rồi mong có ý nghĩa “merge theo name”.
+Approach B reuses the **list structure** from the start of this section. It requires a compatible `community.general` collection installed on the control node; pin its version in `requirements.yml` and inspect ordering and output. You cannot substitute `list_merge='append_rp'` for `lists_mergeby` and expect "merge by name" semantics.
 
-## 5. Tổ chức cấu hình nhiều môi trường bằng các lớp biến riêng
+## 5. Organizing Multi-Environment Configuration into Separate Variable Layers
 
-Một mẫu áp dụng thực tế là tách ba nguồn dữ liệu:
+A practical pattern separates three data sources:
 
-1. **Base defaults:** toàn bộ schema và giá trị dự phòng dùng chung của role.
-2. **Environment overrides:** chỉ những khóa môi trường muốn điều chỉnh.
-3. **Host overrides:** những ngoại lệ thật sự của máy riêng lẻ.
+1. **Base defaults:** full schema and shared fallback values for the role.
+2. **Environment overrides:** only keys the environment needs to adjust.
+3. **Host overrides:** genuine exceptions for individual machines.
 
-Mỗi lớp có **tên biến khác nhau**. Chỉ tại một điểm rõ ràng trong role, Ansible mới tổng hợp chúng thành `app_effective_config`.
+Each layer has a **distinct variable name**. At one explicit point in the role, Ansible combines them into `app_effective_config`.
 
-### 5.1. Cấu trúc dự án minh họa
+### 5.1. Illustrative Project Layout
 
 ```text
 ansible-config-demo/
@@ -357,9 +357,9 @@ ansible-config-demo/
             └── config.yml.j2
 ```
 
-Ví dụ này ghi một tệp **cấu hình demo** tại `/etc/ansible-vars-demo/config.yml`, không tự khởi động dịch vụ ứng dụng thật. Mục đích là làm rõ đầu ra sau khi ghép biến và cách kiểm chứng trước khi vận hành nhiều máy.
+This example writes a **demo configuration** file at `/etc/ansible-vars-demo/config.yml` without starting an actual application service. Its purpose is to clarify the merged output and how to verify it before operating across multiple hosts.
 
-### 5.2. Inventory của máy đích
+### 5.2. Target Host Inventory
 
 `inventories/production/hosts.yml`:
 
@@ -377,9 +377,9 @@ all:
           ansible_user: deploy
 ```
 
-Hai IP thuộc dải địa chỉ tài liệu và phải thay bằng máy thử nghiệm được phép quản lý. Để chạy playbook thật, cần Ansible trên control node, kết nối SSH hợp lệ, Python tương thích trên host và quyền nâng cao cho các thao tác dưới `/etc`.
+Both IPs belong to the documentation range and must be replaced with authorized test machines. Running the actual playbook requires Ansible on the control node, working SSH connectivity, compatible Python on target hosts, and elevated privileges for operations under `/etc`.
 
-### 5.3. Role defaults: toàn bộ schema nền tảng
+### 5.3. Role Defaults: Full Base Schema
 
 `roles/app_config/defaults/main.yml`:
 
@@ -401,9 +401,9 @@ app_environment_overrides: {}
 app_host_overrides: {}
 ```
 
-Đây là nơi mô tả **schema đầy đủ**, kể cả khóa lồng nhau. Hai dictionary override rỗng giúp các task vẫn chạy được trên môi trường chưa cần tùy biến. Khi inventory bổ sung `app_environment_overrides` hoặc `app_host_overrides`, mục đích là thay từng **lớp override riêng**; chúng không phải các bản sao cùng tên `app_default_config`.
+This defines the **complete schema**, including nested keys. Two empty override dictionaries ensure tasks still run cleanly in environments needing no overrides. When inventory supplies `app_environment_overrides` or `app_host_overrides`, it replaces that specific **override layer**, rather than duplicating `app_default_config`.
 
-### 5.4. Group vars: lớp thay đổi theo môi trường
+### 5.4. Group Vars: Environment Override Layer
 
 `inventories/production/group_vars/web.yml`:
 
@@ -421,9 +421,9 @@ app_environment_overrides:
     - "10.20.0.0/16"
 ```
 
-`app_environment_overrides` chỉ chứa các giá trị production muốn thay. Nó không cần chép lại `logging.format` từ defaults vì `recursive=true` sẽ giữ khóa chưa bị đổi. Trường `allowed_cidrs` trong ví dụ thuộc loại danh sách cần **thay toàn bộ**, nên chọn `list_merge='replace'` rõ ràng.
+`app_environment_overrides` contains only the production values to change. It does not need to repeat `logging.format` from defaults because `recursive=true` retains unchanged keys. The `allowed_cidrs` field here is a list that should be **replaced completely**, so `list_merge='replace'` is chosen explicitly.
 
-### 5.5. Host vars: lớp ngoại lệ có lý do
+### 5.5. Host Vars: Justified Exception Layer
 
 `inventories/production/host_vars/web-prod-02.yml`:
 
@@ -435,15 +435,15 @@ app_host_overrides:
       certificate: /etc/app/certs/web-prod-02.crt
 ```
 
-Chỉ `web-prod-02` dùng đường dẫn chứng chỉ khác. Máy `web-prod-01` không có file `host_vars` nên dùng dictionary `app_host_overrides: {}` từ role defaults.
+Only `web-prod-02` uses a different certificate path. Host `web-prod-01` has no `host_vars` file, so it receives the empty dictionary `app_host_overrides: {}` from role defaults.
 
-### 5.6. Task: hợp nhất và kiểm tra kết quả
+### 5.6. Tasks: Merging and Validating the Result
 
 `roles/app_config/tasks/main.yml`:
 
 ```yaml
 ---
-- name: Hợp nhất cấu hình theo thứ tự base, environment, host
+- name: Merge configuration in order of base, environment, host
   ansible.builtin.set_fact:
     app_effective_config: >-
       {{
@@ -456,7 +456,7 @@ Chỉ `web-prod-02` dùng đường dẫn chứng chỉ khác. Máy `web-prod-01
           )
       }}
 
-- name: Kiểm tra các trường cấu hình tối thiểu
+- name: Validate minimum configuration fields
   ansible.builtin.assert:
     that:
       - app_effective_config.http.port is number
@@ -465,9 +465,9 @@ Chỉ `web-prod-02` dùng đường dẫn chứng chỉ khác. Máy `web-prod-01
       - app_effective_config.http.tls.enabled is boolean
       - app_effective_config.allowed_cidrs is sequence
       - app_effective_config.logging.level in ['debug', 'info', 'warning', 'error']
-    fail_msg: "Cấu hình hiệu lực không đáp ứng schema tối thiểu"
+    fail_msg: "Effective configuration does not meet minimum schema"
 
-- name: Tạo thư mục dành cho cấu hình demo
+- name: Create directory for demo configuration
   ansible.builtin.file:
     path: /etc/ansible-vars-demo
     state: directory
@@ -475,7 +475,7 @@ Chỉ `web-prod-02` dùng đường dẫn chứng chỉ khác. Máy `web-prod-01
     group: root
     mode: "0755"
 
-- name: Ghi cấu hình demo từ dictionary đã hợp nhất
+- name: Write demo configuration from merged dictionary
   ansible.builtin.template:
     src: config.yml.j2
     dest: /etc/ansible-vars-demo/config.yml
@@ -484,11 +484,11 @@ Chỉ `web-prod-02` dùng đường dẫn chứng chỉ khác. Máy `web-prod-01
     mode: "0644"
 ```
 
-`set_fact` tạo biến kết quả **mang tên khác**. Đừng viết `set_fact: app_default_config=...` rồi ghi đè lên chính dữ liệu đầu vào: nó khiến khó lần ngược nguồn và có thể gây bất ngờ về variable precedence trong những task sau.
+`set_fact` creates a **differently named** result variable. Never write `set_fact: app_default_config=...` to overwrite the input variable itself: that makes tracing sources difficult and can cause variable precedence surprises in later tasks.
 
-`assert` kiểm tra schema tối thiểu trước khi ghi file; các điều kiện có thể được mở rộng để kiểm tra kiểu list chi tiết, đường dẫn hoặc business rule. Với dữ liệu chứa bí mật, không debug nguyên dictionary và xem xét `no_log` để tránh lộ giá trị trong thông báo thất bại.
+`assert` validates the minimum schema before writing the file; conditions can be expanded to validate detailed list element types, paths, or business rules. For data containing secrets, do not debug the whole dictionary and consider `no_log` to avoid exposing values in failure output.
 
-### 5.7. Template và playbook
+### 5.7. Template and Playbook
 
 `roles/app_config/templates/config.yml.j2`:
 
@@ -497,13 +497,13 @@ Chỉ `web-prod-02` dùng đường dẫn chứng chỉ khác. Máy `web-prod-01
 {{ app_effective_config | to_nice_yaml(indent=2) }}
 ```
 
-`to_nice_yaml` kết xuất cấu trúc dữ liệu thành YAML có thể đọc được; đây là ví dụ tệp cấu hình thuần dữ liệu, không phụ thuộc cú pháp riêng của Nginx hay một ứng dụng cụ thể.
+`to_nice_yaml` serializes the data structure into readable YAML; this is a pure data config example, independent of Nginx-specific or application-specific syntax.
 
 `playbooks/site.yml`:
 
 ```yaml
 ---
-- name: Quản lý cấu hình demo trên các máy web
+- name: Manage demo configuration on web hosts
   hosts: web
   become: true
   gather_facts: false
@@ -511,18 +511,18 @@ Chỉ `web-prod-02` dùng đường dẫn chứng chỉ khác. Máy `web-prod-01
     - app_config
 ```
 
-`ansible.cfg` ở gốc dự án:
+`ansible.cfg` at project root:
 
 ```ini
 [defaults]
 roles_path = ./roles
 ```
 
-Chạy lệnh từ **thư mục gốc dự án** để Ansible tìm đúng role. Hệ thống có thể dùng cấu hình Ansible khác tùy môi trường và thứ tự tìm kiếm, nên trong CI cần cố định working directory hoặc thiết lập đường dẫn rõ ràng.
+Run commands from the **project root directory** so Ansible locates the role properly. Different environments and search orders may pick up other Ansible config files, so fix the working directory or set paths explicitly in CI.
 
-### 5.8. Kết quả mong đợi của hai máy
+### 5.8. Expected Output on Both Hosts
 
-Với `web-prod-01`, dictionary hiệu lực là:
+For `web-prod-01`, the effective dictionary is:
 
 ```yaml
 http:
@@ -537,7 +537,7 @@ allowed_cidrs:
   - "10.20.0.0/16"
 ```
 
-Với `web-prod-02`, toàn bộ nội dung trên giữ nguyên **ngoại trừ**:
+For `web-prod-02`, all of the above stays the same **except**:
 
 ```yaml
 http:
@@ -545,43 +545,43 @@ http:
     certificate: /etc/app/certs/web-prod-02.crt
 ```
 
-Đoạn thứ hai chỉ minh họa **khóa khác biệt**, không phải toàn bộ kết quả cuối của `web-prod-02`. Dù host override chỉ ghi một đường dẫn, `recursive=true` giữ lại cổng, cờ TLS, logging và allowed CIDRs từ hai lớp trước.
+The second snippet shows only the **differing key**, not the entire final output for `web-prod-02`. Even though the host override specifies only one path, `recursive=true` preserves the port, TLS flag, logging settings, and allowed CIDRs from the earlier two layers.
 
-Không có bước nào trong ví dụ kiểm tra tệp chứng chỉ được trỏ tới có tồn tại hoặc được ứng dụng thật sử dụng; đây là trách nhiệm của role triển khai ứng dụng ở bước tiếp theo.
+Nothing in this example checks whether the referenced certificate file actually exists or is consumed by a real application; that belongs to a subsequent application deployment role.
 
-## 6. Chọn chính sách hợp nhất list theo loại dữ liệu
+## 6. Choosing a List Merge Policy by Data Type
 
-Không có một giá trị `list_merge` tốt cho mọi trường hợp. Cần quyết định từ **ý nghĩa nghiệp vụ**:
+No single `list_merge` strategy fits every case. Decide based on **business semantics**:
 
-| Loại dữ liệu | Cách bắt đầu nên cân nhắc | Vì sao |
+| Data Type | Starting Option to Consider | Why |
 | --- | --- | --- |
-| Firewall allowlist, CIDR truy cập, quyền người dùng | `replace` | Mỗi môi trường xác định trọn danh sách, tránh vô tình giữ quyền cũ |
-| Danh sách cổng lắng nghe của một dịch vụ | Thường `replace` | Thứ tự và giá trị ảnh hưởng trực tiếp trạng thái mạng |
-| Danh sách plugin bổ sung độc lập | `append` hoặc `append_rp` nếu phù hợp | Cho phép môi trường bổ sung phần tử, cần kiểm tra trùng |
-| Dãy bước xử lý yêu cầu thứ tự cụ thể | `prepend`/`append` theo đặc tả | Thứ tự phần tử mang ý nghĩa; phải có phép kiểm thử |
-| List object có `name`/`id` duy nhất | Dictionary keyed by id hoặc `lists_mergeby` | Các chiến lược list của `combine` không ghép object theo định danh |
+| Firewall allowlists, access CIDRs, user permissions | `replace` | Each environment defines the complete list, avoiding lingering stale permissions |
+| Service listening port lists | Usually `replace` | Ordering and entries directly affect network state |
+| Lists of independent add-on plugins | `append` or `append_rp` where appropriate | Allows environments to add entries; check for duplicates |
+| Ordered processing pipelines | `prepend`/`append` per specification | Order carries meaning; must have tests |
+| Lists of objects with unique `name`/`id` | Dictionary keyed by ID or `lists_mergeby` | `combine` list strategies do not merge objects by identifier |
 
-Nếu bạn muốn **xóa** một phần tử mặc định, `append` không phải cơ chế xóa. `replace` thường dễ thể hiện một danh sách cuối cùng mới; nếu cần logic “thêm/bớt một số phần tử”, nên thiết kế biến `add_items`/`remove_items` riêng và xây dựng phép biến đổi có kiểm tra, thay vì trông chờ tự suy ra ý định.
+If you want to **remove** a default element, `append` is not a removal mechanism. `replace` is usually clearer for declaring a new final list; if you need "add/remove specific elements" logic, design dedicated `add_items`/`remove_items` variables and apply a validated transformation rather than hoping intent is inferred.
 
-**Lưu ý về `null` và dữ liệu thiếu:** một khóa có giá trị `null` ở dictionary ưu tiên cao hơn có thể ghi đè giá trị có ý nghĩa ở bên trái. `combine` không tự coi `null` là “bỏ qua”. Nếu ứng dụng không chấp nhận `null`, cần kiểm tra schema và quyết định rõ liệu người dùng muốn xóa giá trị hay lấy mặc định.
+**Note on `null` and missing data:** a key with value `null` in a higher-precedence dictionary can overwrite a meaningful value on the left. `combine` does not automatically treat `null` as "skip." If the application rejects `null`, validate the schema and clarify whether the user meant to clear the value or inherit the default.
 
-## 7. Cách kiểm tra trước khi áp dụng lên nhiều máy
+## 7. How to Verify Before Applying Across Many Hosts
 
-Bài học về kết hợp biến gắn trực tiếp với mục tiêu vận hành Ansible nhất quán: trước khi thay đổi file, service hay cấu hình hạ tầng, cần biết **giá trị hiệu lực trên từng host**.
+This lesson on combining variables connects directly to consistent Ansible operations: before modifying files, services, or infrastructure settings, you must know the **effective value on every host**.
 
-### 7.1. Kiểm tra inventory và playbook
+### 7.1. Checking Inventory and Playbook
 
-Từ thư mục gốc `ansible-config-demo/`:
+From the root of `ansible-config-demo/`:
 
 ```bash
-# Nhìn thấy nhóm web và danh sách host.
+# View web group and host list.
 ansible-inventory -i inventories/production/hosts.yml --graph
 
-# Kiểm tra cấu trúc playbook và các nội dung tĩnh liên quan.
+# Validate playbook syntax and static structure.
 ansible-playbook -i inventories/production/hosts.yml \
   playbooks/site.yml --syntax-check
 
-# Xác nhận host được chọn và task mà Ansible có thể liệt kê.
+# Verify targeted hosts and tasks Ansible lists.
 ansible-playbook -i inventories/production/hosts.yml \
   playbooks/site.yml --list-hosts
 
@@ -589,9 +589,9 @@ ansible-playbook -i inventories/production/hosts.yml \
   playbooks/site.yml --list-tasks
 ```
 
-`--syntax-check` không đánh giá toàn bộ dữ liệu runtime hoặc khẳng định schema cuối hợp lệ. `--list-hosts` không cho biết giá trị dictionary sau hợp nhất. Muốn biết kết quả, cần cho phần tính biến chạy với dữ liệu đúng trên host mục tiêu, chẳng hạn kiểm tra bằng task `assert`/`debug` trên staging.
+`--syntax-check` does not evaluate all runtime data or verify the final schema. `--list-hosts` does not reveal merged dictionary values. To verify the result, run the variable computation with real data on target hosts—for example, validating with `assert`/`debug` on staging.
 
-### 7.2. Xem trước thay đổi và giới hạn host
+### 7.2. Previewing Changes and Limiting Hosts
 
 ```bash
 ansible-playbook -i inventories/production/hosts.yml \
@@ -600,67 +600,67 @@ ansible-playbook -i inventories/production/hosts.yml \
   --check --diff
 ```
 
-`--check` đề nghị module mô phỏng thay đổi; `--diff` có thể cho thấy cấu hình đích khác như thế nào. Ở máy mới, nếu `/etc/ansible-vars-demo` chưa có thì task `file` trong check mode có thể chưa tạo thư mục thật, khiến task `template` sau đó không mô phỏng đầy đủ. Khi gặp trường hợp này, hãy thử trên máy staging có thể khôi phục và kiểm tra nguyên nhân thay vì mặc định kết quả check mode là bảo đảm của lần chạy thật.
+`--check` asks modules to simulate changes; `--diff` shows how target configurations would change. On a fresh host, if `/etc/ansible-vars-demo` does not yet exist, the `file` task in check mode will not actually create the directory, which may prevent the subsequent `template` task from fully simulating its diff. When this occurs, test on a disposable staging host and investigate the reason rather than treating check-mode output as a guarantee of live execution.
 
-Đối với biến nhạy cảm như mật khẩu và token, **không bật diff hoặc debug nguyên cấu hình**. Vault mã hóa biến khi lưu trữ nhưng không tự che dữ liệu nếu template, debug hay module in giá trị ra đầu ra. Cần quản lý khóa giải mã, quyền log và dùng `no_log: true` khi phù hợp.
+For sensitive variables such as passwords and tokens, **do not enable diff or debug the entire configuration**. Vault encrypts variables at rest, yet does not automatically mask data if templates, `debug`, or modules print it to output. Manage decryption keys, restrict log access, and apply `no_log: true` where needed.
 
-### 7.3. Xác minh giá trị cuối mà không đoán
+### 7.3. Verifying Final Values Without Guessing
 
-Trong môi trường thử nghiệm **không chứa bí mật**, có thể tạm bổ sung vào role một task debug sau `set_fact`:
+In a test environment **containing no secrets**, you can temporarily add a debug task to the role after `set_fact`:
 
 ```yaml
-- name: Quan sát cấu hình đã hợp nhất trong môi trường thử nghiệm
+- name: Inspect merged configuration in test environment
   ansible.builtin.debug:
     var: app_effective_config
 ```
 
-Đoạn này là **hướng dẫn bổ sung khi thử nghiệm**, không tự được thêm vào role ở ví dụ gốc. Khi triển khai thực tế, kiểm tra theo schema/hậu điều kiện thường phù hợp hơn việc lưu toàn bộ dữ liệu vào pipeline log. Có thể kiểm tra cổng, tên khóa hoặc fingerprint của bản cấu hình không nhạy cảm, và xác minh dịch vụ phản hồi đúng sau áp dụng.
+This snippet is **supplemental testing guidance**, not included in the original example role. In real deployments, validating against a schema and post-conditions is generally better than dumping full configs into pipeline logs. You can check ports, key names, or a fingerprint of non-sensitive configuration, and confirm the service responds properly afterward.
 
-### 7.4. Kiểm tra độ lặp lại
+### 7.4. Checking Idempotency
 
-Sau lần chạy thật thành công trên một máy thử nghiệm, chạy lại cùng cấu hình. Task `template` thường báo không đổi nếu file đã khớp nội dung và metadata. Nếu lần nào cũng báo `changed`, cần điều tra nguồn dữ liệu có không ổn định, thứ tự danh sách biến động, template kết xuất timestamp ngẫu nhiên hoặc file bị sửa ngoài Ansible. Đó là các nguyên nhân **configuration drift** hoặc build cấu hình thiếu tính xác định.
+After a successful real run on a test machine, run the exact same configuration again. The `template` task should normally report no changes once file content and metadata match. If it reports `changed` every time, investigate unstable data sources, shifting list ordering, random/timestamp rendering in templates, or external modifications outside Ansible. Those are classic causes of **configuration drift** or non-deterministic builds.
 
-## 8. Những lỗi thiết kế và cách khắc phục
+## 8. Design Mistakes and Fixes
 
-| Hiện tượng | Nguyên nhân có thể | Cách khắc phục |
+| Symptom | Possible Cause | Fix |
 | --- | --- | --- |
-| Override cổng làm mất khóa TLS hoặc logging | Cùng tên dictionary được ghi đè theo variable precedence | Tách tên `base`/`overrides` và dùng `combine(recursive=true)` |
-| Dùng `combine` nhưng mất khóa con | Quên `recursive=true` nên chỉ ghép nông | Bổ sung `recursive=true`, kiểm tra kiểu dữ liệu hai phía |
-| List được nối thêm dù chỉ muốn thay toàn bộ | Dùng `list_merge='append'`/`append_rp` | Chọn `replace` theo đặc tả và so sánh output |
-| List có hai user cùng `name` nhưng khác `role` | Tưởng `append_rp` hợp nhất object theo định danh | Chuyển sang dictionary keyed by `name` hoặc dùng filter chuyên dụng |
-| Đặt `hash_behaviour=merge` rồi hành vi khác giữa dự án | Phụ thuộc vào cơ chế merge toàn cục và cách nguồn biến được nạp | Trả về mặc định `replace`, ghép rõ tại một biểu thức |
-| Host có cấu hình khác dù cùng role | Có override ở `host_vars`, play vars, `set_fact` hoặc extra vars | Kiểm tra các nguồn biến của host, bỏ khai báo trùng/khó theo dõi |
-| Dictionary cuối chứa `null` hoặc sai kiểu list/scalar | Dữ liệu đầu vào không đúng schema; merge không tự sửa kiểu | Kiểm tra bằng `assert`, phân biệt thiếu dữ liệu với ý định xóa |
-| Template lúc nào cũng `changed` | Kết xuất không ổn định hoặc có nguồn dữ liệu thay đổi | So sánh diff có kiểm soát, bỏ giá trị ngẫu nhiên, chuẩn hóa thứ tự |
-| Task debug/diff làm lộ bí mật | In toàn bộ dictionary hoặc template nhạy cảm | Giới hạn log, dùng Vault/secret manager và `no_log` theo yêu cầu |
-| Chạy production nhưng thấy giá trị dev | Chọn nhầm inventory, biến môi trường hoặc extra vars | Xem `--list-hosts` và kiểm tra giá trị hiệu lực trên máy thử nghiệm |
+| Overriding port drops TLS or logging keys | Same dictionary name overridden by variable precedence | Split into `base`/`overrides` names and use `combine(recursive=true)` |
+| Used `combine` yet subkeys still disappear | Forgot `recursive=true`, performing only a shallow merge | Add `recursive=true` and verify types on both sides |
+| Lists get appended when full replacement was intended | Used `list_merge='append'`/`append_rp` | Choose `replace` per specification and compare output |
+| List contains two users with the same `name` but different `role` | Assumed `append_rp` merges objects by identifier | Switch to a dictionary keyed by `name` or use a dedicated filter |
+| Enabled `hash_behaviour=merge` and projects behave inconsistently | Relied on global merge mode and source load ordering | Return to default `replace` and merge explicitly in one expression |
+| Host has different configuration despite using the same role | Overridden in `host_vars`, play vars, `set_fact`, or extra vars | Inspect all host variable sources and remove ambiguous duplicates |
+| Final dictionary contains `null` or wrong list/scalar types | Inputs violate schema; merge does not fix types | Validate with `assert`; distinguish missing data from intent to clear |
+| Template always reports `changed` | Non-deterministic rendering or changing input data | Inspect controlled diffs, remove random values, normalize sorting |
+| Debug/diff task leaks secrets | Printed full dictionary or sensitive template | Restrict logs, use Vault/secret manager, and apply `no_log` as required |
+| Production run picks up dev values | Wrong inventory, environment variable, or extra vars | Check `--list-hosts` and verify effective values on a test host |
 
-Một biểu thức merge đúng về kỹ thuật vẫn có thể sai về **chính sách cấu hình**. Ví dụ, giữ lại subnet cũ trong allowlist khi chuyển môi trường là kết quả đúng của `append` nhưng có thể trái yêu cầu bảo mật. Vì thế đội ngũ nên ghi rõ tại nơi khai báo biến: loại list đó được phép **thay**, **nối** hay **ghép theo khóa định danh**.
+A technically valid merge expression can still violate **configuration policy**. For instance, keeping an older subnet in an allowlist across environments is faithful to `append` yet may violate security policy. Teams should document alongside variable declarations whether each list is meant to be **replaced**, **appended**, or **merged by identifier key**.
 
-## 9. Bài tập tự kiểm tra
+## 9. Self-Check Exercises
 
-**Bài 1 — Ghi đè ngầm.** Cho `group_vars/all.yml` khai báo `site_config: {server: {port: 80, tls: false}, log: info}` và `group_vars/web.yml` khai báo `site_config: {server: {port: 443}}`. Khi dùng hành vi mặc định, các khóa `tls` và `log` có được tự giữ lại không? Hãy giải thích cơ chế.
+**Exercise 1 — Implicit Override.** Given `group_vars/all.yml` declaring `site_config: {server: {port: 80, tls: false}, log: info}` and `group_vars/web.yml` declaring `site_config: {server: {port: 443}}`. Under default behavior, are `tls` and `log` kept automatically? Explain the mechanism.
 
-**Bài 2 — Shallow và deep merge.** Với `base = {'a': {'x': 1, 'y': 2}, 'b': 3}` và `patch = {'a': {'y': 9}}`, hãy viết kết quả của `base | combine(patch)` và `base | combine(patch, recursive=true)`.
+**Exercise 2 — Shallow vs. Deep Merge.** Given `base = {'a': {'x': 1, 'y': 2}, 'b': 3}` and `patch = {'a': {'y': 9}}`, write the results of `base | combine(patch)` and `base | combine(patch, recursive=true)`.
 
-**Bài 3 — Chọn chính sách list.** Có `base = [web, metrics]` và `patch = [metrics, admin]`. Tính kết quả theo `replace`, `append` và `append_rp`. Nếu danh sách là allowlist truy cập production, bạn ưu tiên chiến lược nào? Vì sao?
+**Exercise 3 — Choosing a List Policy.** Given `base = [web, metrics]` and `patch = [metrics, admin]`. Compute the results under `replace`, `append`, and `append_rp`. If the list is a production access allowlist, which strategy do you prefer, and why?
 
-**Bài 4 — List object theo ID.** Một list chứa `{name: deploy, role: reader}`; lớp override chứa `{name: deploy, role: admin}`. Vì sao `append_rp` không tự cập nhật role? Hãy đề xuất cấu trúc dữ liệu khác.
+**Exercise 4 — List of Objects by ID.** One list contains `{name: deploy, role: reader}`; the override layer contains `{name: deploy, role: admin}`. Why does `append_rp` not update the role in place? Propose an alternative data structure.
 
-**Bài 5 — Ghép ba lớp.** Sử dụng `app_default_config`, `app_environment_overrides` và `app_host_overrides` ở ví dụ. Hãy viết biểu thức cho ra cấu hình cuối, giải thích thứ tự ưu tiên và chỉ ra các trường của `web-prod-02`.
+**Exercise 5 — Merging Three Layers.** Using `app_default_config`, `app_environment_overrides`, and `app_host_overrides` from the example, write the expression producing the final config, explain the precedence order, and identify the fields on `web-prod-02`.
 
-**Bài 6 — Kiểm soát trước khi chạy.** Bạn chuẩn bị triển khai 50 host qua inventory động. Nêu cách xác nhận host đích, kiểm tra schema/giá trị hiệu lực, thử trên một host và tránh in secrets trong diff/log. Tại sao `--syntax-check` chưa đủ?
+**Exercise 6 — Pre-Run Controls.** You are preparing to deploy to 50 hosts via dynamic inventory. Describe how to verify target hosts, validate final schema/values, test on one host, and prevent secret leakage in diff/logs. Why is `--syntax-check` not enough?
 
-**Gợi ý đối chiếu:** (1) không, dictionary cùng tên bị thay toàn bộ bởi nguồn ưu tiên cao theo mặc định. (2) merge nông cho `a: {y: 9}` và `b: 3`; merge sâu giữ `a.x=1`, đổi `a.y=9`. (3) lần lượt `[metrics, admin]`, `[web, metrics, metrics, admin]`, `[web, metrics, admin]`; allowlist thường nên `replace` nếu muốn quyền được xác định trọn vẹn. (4) hai object khác nhau nên không loại bỏ nhau; dùng dictionary keyed by `name` hoặc `lists_mergeby`. (5) `base | combine(env, host, recursive=true, list_merge='replace')`; host `web-prod-02` khác ở đường dẫn certificate, các trường khác giữ đúng môi trường. (6) kiểm tra inventory, `--list-hosts`, dùng `assert` trên dữ liệu cuối, hạn chế `--limit`, chạy thử và bảo vệ secret; cú pháp không đánh giá đầy đủ trạng thái runtime.
+**Answer hints:** (1) No, the same-named dictionary is replaced wholesale by the higher-precedence source by default. (2) Shallow merge produces `a: {y: 9}` and `b: 3`; deep merge keeps `a.x=1` and updates `a.y=9`. (3) Respectively `[metrics, admin]`, `[web, metrics, metrics, admin]`, and `[web, metrics, admin]`; an allowlist should usually use `replace` so permissions are defined completely. (4) The two objects differ so neither eliminates the other; use a dictionary keyed by `name` or `lists_mergeby`. (5) `base | combine(env, host, recursive=true, list_merge='replace')`; `web-prod-02` differs only in certificate path while keeping environment values for other fields. (6) Inspect inventory, `--list-hosts`, run `assert` on final data, scope with `--limit`, test first, and protect secrets; syntax checks do not evaluate full runtime state.
 
-## Tài liệu tham khảo
+## References
 
-- [Ansible builtin combine filter](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/combine_filter.html): các tham số `recursive` và `list_merge`.
-- [Using filters to manipulate data](https://docs.ansible.com/projects/ansible-core/2.19/playbook_guide/playbooks_filters.html): ví dụ kết hợp dictionary và list.
-- [Ansible configuration: hash_behaviour](https://docs.ansible.com/projects/ansible/latest/reference_appendices/config.html): lý do nên tránh merge toàn cục trong dự án mới.
-- [community.general.lists_mergeby](https://docs.ansible.com/projects/ansible/latest/collections/community/general/lists_mergeby_filter.html): ghép list các dictionary theo khóa định danh.
-- [Ansible variable precedence](https://docs.ansible.com/projects/ansible/latest/reference_appendices/general_precedence.html): quy tắc ưu tiên cấu hình và biến.
+- [Ansible builtin combine filter](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/combine_filter.html): `recursive` and `list_merge` parameters.
+- [Using filters to manipulate data](https://docs.ansible.com/projects/ansible-core/2.19/playbook_guide/playbooks_filters.html): examples of combining dictionaries and lists.
+- [Ansible configuration: hash_behaviour](https://docs.ansible.com/projects/ansible/latest/reference_appendices/config.html): why global merging should be avoided in new projects.
+- [community.general.lists_mergeby](https://docs.ansible.com/projects/ansible/latest/collections/community/general/lists_mergeby_filter.html): merging lists of dictionaries by an identifier key.
+- [Ansible variable precedence](https://docs.ansible.com/projects/ansible/latest/reference_appendices/general_precedence.html): configuration and variable precedence rules.
 
-## Tổng kết
+## Summary
 
-Trong Ansible, **ghi đè biến** và **hợp nhất dữ liệu** là hai hành vi khác nhau. Mặc định, định nghĩa dictionary cùng tên từ nguồn có độ ưu tiên cao có thể làm mất cả những khóa con của định nghĩa trước. Để cấu hình nhiều môi trường nhất quán, hãy giữ **default**, **environment override** và **host override** ở các biến riêng, rồi ghép chúng tại một vị trí rõ ràng với `ansible.builtin.combine`. Chỉ định `recursive` và `list_merge` theo ý nghĩa của dữ liệu, đặc biệt với danh sách quyền truy cập và list các object. Kiểm tra cấu trúc dữ liệu cuối, giới hạn host, dùng check mode có hiểu biết và xác minh hậu điều kiện sẽ biến việc kết hợp biến thành thao tác có chủ đích, dễ review và an toàn hơn khi vận hành hạ tầng ở quy mô lớn.
+In Ansible, **variable overriding** and **data merging** are two separate mechanisms. By default, a same-named dictionary from a higher-precedence source drops subkeys from earlier definitions. To configure multiple environments consistently, keep **defaults**, **environment overrides**, and **host overrides** in separate variables, then merge them at one explicit place using `ansible.builtin.combine`. Specify `recursive` and `list_merge` according to data semantics—especially for access lists and lists of objects. Validating the final data structure, limiting hosts, using check mode thoughtfully, and verifying post-conditions turn variable composition into an explicit, reviewable, and safer operation at infrastructure scale.

@@ -1,47 +1,47 @@
-# Xử lý sự kiện lặp, đến trễ hoặc sai thứ tự
+# Handling Duplicate, Late, or Out-of-Order Events
 
-Trong pipeline **luồng sự kiện** (*event stream*), dữ liệu thường không được nhận đúng một lần và đúng thứ tự nghiệp vụ. Producer có thể gửi lại sau timeout, broker phát lại khi consumer khởi động từ checkpoint cũ, đường truyền khiến sự kiện xảy ra trước đến sau, và một bản cập nhật lịch sử có thể tới khi báo cáo cửa sổ đã được phát. Nếu xử lý mọi lượt nhận như sự kiện mới, `COUNT` hoặc `SUM` sẽ bị nhân đôi; nếu lấy “bản đến cuối là bản mới nhất”, trạng thái có thể bị ghi lùi; nếu đóng cửa sổ ngay khi đồng hồ máy đến mốc kết thúc, một sự kiện đến muộn hợp lệ có thể bị bỏ sót.
+In **event stream** pipelines, data rarely arrives exactly once and in strict business order. Producers may retry after timeouts, brokers replay when consumers restart from older checkpoints, network paths reorder earlier events behind later ones, and historical updates can arrive after window reports were already published. Treating every delivery as a brand-new event doubles `COUNT` or `SUM`; assuming "last arrived is newest" can regress state; closing windows the instant the wall clock hits the end time drops valid late arrivals.
 
-Trong chương **Luồng sự kiện** của module **DATA_PROCESSING**, bài này xây dựng cách nhận biết, phân loại và xử lý **sự kiện lặp, đến trễ và sai thứ tự** bằng hợp đồng dữ liệu rõ ràng, Java Collections/Stream API và các nguyên tắc xử lý streaming. Mục tiêu là giữ đúng phép chuẩn hóa, lọc, biến đổi, nhóm, join và tổng hợp; đồng thời thiết kế state, cửa sổ event-time, watermark, điều tiết tải, checkpoint, ghi kết quả và kiểm chứng đủ an toàn khi chạy batch, streaming hoặc phân tán.
+Within the **Event Streams** chapter of **DATA_PROCESSING**, this lesson establishes how to detect, classify, and handle **duplicate, late, and out-of-order events** using clear data contracts, Java Collections/Stream API, and streaming principles. The goal is to preserve accuracy across normalization, filtering, transformation, grouping, joins, and aggregation while designing state, event-time windows, watermarks, load regulation, checkpoints, sinks, and verification safe for batch, streaming, or distributed execution.
 
-> **Ba câu hỏi độc lập:** (1) Đây có phải **cùng một sự kiện** đã nhận trước đó không? (2) Sự kiện này **xảy ra vào lúc nào**, còn được cửa sổ chấp nhận không? (3) Nếu nó là **thay đổi trạng thái**, nó đứng ở phiên bản nào trong thứ tự cập nhật của thực thể? Không dùng một timestamp hoặc một bộ `distinct()` để thay thế cả ba câu trả lời.
+> **Three independent questions:** (1) Is this **the exact same event** seen earlier? (2) **When did this event occur**, and is it still accepted by its window? (3) If it represents a **state change**, what version is it in the entity's update sequence? Never use a single timestamp or one `distinct()` call to answer all three.
 
-## 1. Phân biệt ba hiện tượng trước khi sửa dữ liệu
+## 1. Distinguish the Three Phenomena Before Fixing Data
 
-| Hiện tượng | Định nghĩa | Ví dụ | Sai lầm thường gặp |
+| Phenomenon | Definition | Example | Common Mistake |
 |---|---|---|---|
-| **Sự kiện lặp / giao lại** (*duplicate delivery, redelivery*) | Nhiều lượt nhận đại diện cho **một event identity** | `evt-71` được gửi lại sau timeout | Cộng doanh thu hai lần |
-| **Đến trễ** (*late arrival*) | Sự kiện có `eventTime` cũ hơn tiến độ xử lý event-time đã ghi nhận | Event lúc 10:03 đến sau khi đã phát tổng 10:00–10:05 | Bỏ mất event hợp lệ hoặc sửa báo cáo sai |
-| **Sai thứ tự** (*out-of-order*) | Trình tự nhận không trùng trình tự sự kiện/thay đổi cần thiết | Nhận thay đổi revision 3 trước revision 2 | Ghi đè state mới bằng state cũ |
+| **Duplicate / redelivery** | Multiple receipts representing **one event identity** | `evt-71` redelivered after timeout | Counting revenue twice |
+| **Late arrival** | Event whose `eventTime` is older than recorded event-time progress | Event from 10:03 arrives after 10:00–10:05 totals emitted | Dropping valid events or corrupting reports |
+| **Out-of-order** | Receipt order differs from required event/change order | Receiving revision 3 before revision 2 | Overwriting newer state with older state |
 
-Ba hiện tượng **có thể cùng xuất hiện**. Một bản giao lại có event-time cũ và đến sau watermark; một bản sửa revision cũ có thể đến trước hoặc sau các sự kiện khác; hai sự kiện xảy ra cùng mili-giây **không mặc nhiên là cùng event**.
+All three **can occur together**. A redelivery can carry an old event time and arrive past the watermark; an older revision update can arrive before or after other events; two events occurring in the same millisecond **are not automatically the same event**.
 
-Phải phân biệt:
+Distinguish:
 
-- **Lượt nhận (*delivery attempt*)**: một lần transport đưa thông điệp cho consumer.
-- **Sự kiện nghiệp vụ (*business event*)**: một sự việc được nguồn phát hành với danh tính ổn định.
-- **Thay đổi trạng thái (*state change*)**: một event mang `UPSERT`, `DELETE`, patch hoặc delta, có thể tác động đến trạng thái hiện hành.
-- **Đóng góp vào cửa sổ (*window contribution*)**: giá trị mà một sự kiện hợp lệ tạo ra cho một khóa/cửa sổ.
+- **Delivery attempt:** one transport transmission delivering a message to a consumer.
+- **Business event:** an occurrence emitted by a source with a stable identity.
+- **State change:** an event carrying `UPSERT`, `DELETE`, patch, or delta affecting active state.
+- **Window contribution:** the value a valid event contributes to a key/window.
 
-Một lượt nhận có thể là bản sao của event cũ; một entity có thể phát nhiều event hợp lệ; một event có thể đóng góp vào nhiều cửa sổ trượt. **Grain của phép đếm** phải được công bố trước khi dùng `COUNT(*)`, `distinct()` hoặc `groupingBy`.
+One delivery attempt can duplicate an old event; one entity can emit many valid events; one event can contribute to multiple sliding windows. **Counting grain** must be declared before calling `COUNT(*)`, `distinct()`, or `groupingBy`.
 
-## 2. Hợp đồng event tối thiểu để phân loại chính xác
+## 2. Minimal Event Contract for Accurate Classification
 
-Không có đủ metadata, consumer không thể phân biệt chắc chắn giữa “hai sự kiện độc lập cùng nội dung” và “một sự kiện được gửi lại”.
+Without sufficient metadata, consumers cannot reliably separate "two independent events with identical values" from "one redelivered event."
 
-| Trường | Vai trò | Quy tắc nên cam kết |
+| Field | Role | Recommended Guarantee |
 |---|---|---|
-| `sourceId` / `tenantId` | Namespace của ID | Không gộp ID trùng giữa các nguồn/tenant nếu ID chỉ duy nhất trong phạm vi ấy |
-| `eventId` | Danh tính một sự kiện | Producer giữ nguyên qua retry/replay; không tái sử dụng |
-| `entityId` | Đối tượng bị tác động | Có thể có nhiều event cho cùng một entity |
-| `eventType` | Loại sự kiện | Phân biệt `CREATED`, `UPDATED`, `DELETED`, `PAYMENT_CAPTURED`... |
-| `eventTime` | Thời điểm sự kiện thực sự xảy ra | Parse/chuẩn hóa về `Instant`; định nghĩa độ tin cậy và cách sửa hồi tố |
-| `revision` / `sequence` | Thứ tự cập nhật của một entity | Có phạm vi, tính đơn điệu và chính sách gap rõ ràng |
-| `payload` | Nội dung nghiệp vụ | Có schema version, đơn vị, currency và quy tắc bất biến |
-| `receivedAt` / `attemptId` | Metadata truyền nhận | Có thể đổi khi retry, không dùng làm event identity |
-| `partition` / `offset` | Vị trí trong log | Dùng để checkpoint/replay trong phạm vi partition, không tự coi là event ID nghiệp vụ |
+| `sourceId` / `tenantId` | ID namespace | Never merge identical IDs across sources/tenants if uniqueness is scoped |
+| `eventId` | Single-event identity | Producer keeps constant across retries/replays; never reused |
+| `entityId` | Affected object | One entity can have many events |
+| `eventType` | Event category | Distinguish `CREATED`, `UPDATED`, `DELETED`, `PAYMENT_CAPTURED`, etc. |
+| `eventTime` | Actual business occurrence time | Parse/normalize to `Instant`; define reliability and backdating rules |
+| `revision` / `sequence` | Update sequence for an entity | Clear scope, monotonicity, and gap policy |
+| `payload` | Business content | Schema version, units, currency, and immutability rules |
+| `receivedAt` / `attemptId` | Transport metadata | May change on retry; never use as event identity |
+| `partition` / `offset` | Log position | Used for partition checkpoint/replay, never as business event ID |
 
-Ví dụ hai lượt nhận cùng sự kiện:
+Example of two deliveries for the same event:
 
 ```text
 source=GW, eventId=e1, amountCents=1000,
@@ -51,65 +51,65 @@ source=GW, eventId=e1, amountCents=1000,
 eventTime=2026-11-29T10:01:00Z, deliveryAttempt=2
 ```
 
-`deliveryAttempt` khác nhưng **identity và payload nghiệp vụ giống** nên lượt thứ hai là bản giao lại. Nếu producer phát một giao dịch mới với `eventId=e2` và cùng số tiền, ngày giờ, khách hàng, đó vẫn có thể là **giao dịch độc lập**. Không xóa nó chỉ vì fingerprint payload bằng `e1`.
+`deliveryAttempt` differs while **identity and business payload match**, making the second a redelivery. If the producer emits a new transaction with `eventId=e2` and the same amount, time, and customer, that can still be an **independent transaction**. Never delete it merely because its payload fingerprint equals `e1`.
 
-Nếu nguồn tạo ID mới trong mỗi lần retry của cùng một thao tác, consumer cần một **idempotency key/business operation ID** đáng tin từ nguồn. Tự ghép `(customerId,amount,eventTime)` thường không đủ: hai lần mua thật có thể cùng giá và cùng thời điểm.
+If a source mints a new ID on every retry of one operation, consumers need a reliable **idempotency key/business operation ID** from the source. Guessing via `(customerId,amount,eventTime)` usually fails: two real purchases can share price and timestamp.
 
-## 3. Bảo đảm vận chuyển không phải bảo đảm nghiệp vụ
+## 3. Transport Guarantees Are Not Business Guarantees
 
-Thông điệp có thể được giao lại vì nhiều lý do: producer không biết request trước đã được broker nhận hay chưa, consumer xử lý xong nhưng chưa commit offset, worker bị rebalance, sink timeout hoặc operator restore từ checkpoint. Một số cơ chế transport giảm trùng lặp trong **phạm vi giao thức riêng**, nhưng không thể thay thế việc định nghĩa khóa nghiệp vụ và ghi sink an toàn.
+Messages redeliver for many reasons: producer unsure whether the broker accepted the request, consumer finished processing before committing offset, worker rebalance, sink timeout, or operator checkpoint restore. Transport features reduce duplication within **their own protocol scope**, yet cannot replace business keys and safe sink writes.
 
-| Mô hình giao nhận | Điều có thể xảy ra | Hệ quả cho pipeline |
+| Delivery Model | What Can Happen | Pipeline Impact |
 |---|---|---|
-| **At-most-once** | Không retry một số thất bại; có thể mất thông điệp | Hạn chế duplicate nhưng không đủ cho nghiệp vụ cần không mất dữ liệu |
-| **At-least-once** | Retry/replay để hạn chế mất, có thể nhận nhiều lần | Cần dedup/idempotent effect |
-| **Exactly-once trong phạm vi runtime** | State/source/sink được phối hợp theo giao thức cụ thể | Phải xác định **phạm vi** bảo đảm, nhất là side effect bên ngoài |
+| **At-most-once** | Skips retries on some failures; messages can be lost | Limits duplicates, unsuitable when loss is unacceptable |
+| **At-least-once** | Retries/replays prevent loss; multiple deliveries possible | Needs dedup/idempotent effects |
+| **Runtime-scoped exactly-once** | State/source/sink coordinated under a specific protocol | Define **exact guarantee scope**, especially external side effects |
 
-Trong các log phân vùng như Kafka, thứ tự offset có ý nghĩa **trong từng partition**. Không tự suy ra một thứ tự toàn cục trên nhiều partition. Nếu mọi event của cùng `entityId` được route vào cùng partition, consumer có thể nhận thứ tự log ổn định trong phạm vi ấy; nhưng event-time vẫn có thể không tăng đều, producer có thể phát cập nhật trễ, và backfill có thể đưa dữ liệu cũ trở lại.
+In partitioned logs like Kafka, offset order applies **within each partition**. Never infer a global order across multiple partitions. Routing all events for an `entityId` to one partition gives stable log order in that scope, yet event times can still fluctuate, producers can publish late updates, and backfills can reintroduce old data.
 
-**Checkpoint offset** chỉ mô tả tiến độ tiêu thụ log, không chứng minh side effect đã thành công. Nếu commit offset trước khi ghi kết quả bền vững, crash có thể làm mất output; nếu sink commit trước offset, replay có thể ghi trùng. Cần idempotency/transaction tương ứng và quy tắc khi timeout không rõ kết quả commit.
+**Offset checkpoints** measure log consumption progress, not side-effect success. Committing offsets before durable writes risks data loss on crashes; committing sinks before offsets risks duplicate writes on replays. Pair with idempotency/transactions and rules for ambiguous commit timeouts.
 
-## 4. Bốn tình huống trên cùng một cửa sổ 5 phút
+## 4. Four Scenarios on One 5-Minute Window
 
-Giả sử pipeline tổng số tiền thanh toán theo `customerId`, cửa sổ event-time `[10:00,10:05)`, **allowed lateness = 2 phút**. Toàn bộ mốc thời gian dưới đây thuộc **29/11/2026 UTC**. Mỗi `eventId` là một thanh toán append-only với `amountCents > 0`; không xét hoàn tiền hay update ở ví dụ đầu.
+Suppose a pipeline sums payment amounts by `customerId`, event-time window `[10:00,10:05)`, **allowed lateness = 2 minutes**. All times below are **November 29, 2026 UTC**. Each `eventId` is an append-only payment with `amountCents > 0`; no refunds or updates in this first example.
 
-| Lượt nhận theo thứ tự xử lý | eventId | eventTime | Khách | Số cent | Diễn giải |
+| Receipt Order | eventId | eventTime | Customer | Cents | Interpretation |
 |---|---|---|---|---:|---|
-| 1 | e01 | 10:01 | KH01 | 1000 | Sự kiện mới |
-| 2 | e02 | 10:04 | KH01 | 2000 | Sự kiện mới |
-| 3 | e02 | 10:04 | KH01 | 2000 | **Giao lại cùng e02** |
-| 4 | e03 | 10:04 | KH01 | 2000 | **Khác eventId**, vẫn là thanh toán mới |
-| — | — | — | — | — | Watermark tiến tới **10:05**, phát tổng tạm |
-| 5 | e04 | **10:03** | KH01 | 3000 | **Đến trễ nhưng còn hạn**, cập nhật tổng |
-| — | — | — | — | — | Watermark tiến tới **10:07**, chốt cửa sổ |
-| 6 | e05 | **10:02** | KH01 | 4000 | **Quá hạn** theo chính sách minh họa |
+| 1 | e01 | 10:01 | KH01 | 1000 | New event |
+| 2 | e02 | 10:04 | KH01 | 2000 | New event |
+| 3 | e02 | 10:04 | KH01 | 2000 | **Redelivery of e02** |
+| 4 | e03 | 10:04 | KH01 | 2000 | **Different eventId**, still a new payment |
+| — | — | — | — | — | Watermark advances to **10:05**, emit provisional total |
+| 5 | e04 | **10:03** | KH01 | 3000 | **Late yet within grace**, update total |
+| — | — | — | — | — | Watermark advances to **10:07**, finalize window |
+| 6 | e05 | **10:02** | KH01 | 4000 | **Too late** under demo policy |
 
-Diễn giải đúng:
+Correct interpretation:
 
-- Trước watermark 10:05, có **3 sự kiện hợp lệ** e01, e02, e03; tổng là **5.000 cent**. Lần giao lại e02 không cộng thêm.
-- Sau khi đã phát kết quả tạm, e04 có `eventTime=10:03` vẫn thuộc cửa sổ và còn trong allowed lateness; tổng được cập nhật thành **8.000 cent** với **4 sự kiện**.
-- Khi watermark đạt mốc đóng cuối **10:07** theo quy tắc ví dụ, cửa sổ được chốt. e05 đến sau đó không được cộng vào kết quả thông thường; cần nhánh **too-late/reconciliation** thay vì im lặng bỏ dữ liệu.
+- Before watermark 10:05, **3 valid events** (e01, e02, e03) total **5,000 cents**. Replayed e02 adds nothing.
+- After emitting provisional results, e04 (`eventTime=10:03`) still belongs to the window and falls within allowed lateness; total updates to **8,000 cents** across **4 events**.
+- When watermark hits closing deadline **10:07** under demo rules, the window closes. Arriving afterward, e05 is excluded from normal outputs; route to **too-late/reconciliation** instead of silently dropping it.
 
-Đây là một **chính sách cụ thể dùng để học**, không phải quy tắc mặc định của mọi engine. Framework có thể khác ở điều kiện `>=`/`>` tại ranh giới, trigger, allowed lateness hoặc cách phát kết quả cuối. Khi dùng runtime thật, phải đối chiếu chính xác các điều kiện ấy.
+This is a **specific policy for learning**, not every engine's default rule. Frameworks differ on `>=`/`>` at boundaries, triggers, allowed lateness, and final emissions. Verify exact semantics when adopting a real runtime.
 
-## 5. Nhận diện giao lại: dùng danh tính, không dùng nội dung
+## 5. Detecting Redeliveries: Use Identity, Not Content
 
-Một bộ phân loại sự kiện thường giữ dấu các khóa `EventKey(sourceId,eventId)`:
+An event classifier typically records seen `EventKey(sourceId,eventId)` keys:
 
 ```text
-key chưa thấy
-    -> FIRST: validate, ghi state, phát đóng góp một lần
+key unseen
+    -> FIRST: validate, update state, emit contribution once
 
-key đã thấy + payload nghiệp vụ giống
-    -> REDELIVERY: không cộng lại
+key seen + identical business payload
+    -> REDELIVERY: do not add again
 
-key đã thấy + payload nghiệp vụ khác
-    -> IDENTITY_CONFLICT: không âm thầm lấy bản đầu/cuối
+key seen + different business payload
+    -> IDENTITY_CONFLICT: never silently pick first or last
 ```
 
-Chính sách **so payload** không nên bao gồm `receivedAt`, `deliveryAttempt` hoặc trace ID chỉ thuộc lần giao nhận. Ngược lại, các trường nghiệp vụ như amount, currency, event-time, event-type và schema version **có thể cần so** nếu hợp đồng cam kết chúng bất biến trong một event.
+**Payload comparison** should exclude `receivedAt`, `deliveryAttempt`, or per-delivery trace IDs. Conversely, business fields like amount, currency, event-time, event-type, and schema version **may require comparison** if the contract guarantees they are immutable per event.
 
-### Vì sao `Stream.distinct()` chưa đủ?
+### Why Is `Stream.distinct()` Insufficient?
 
 ```java
 record RawDelivery(
@@ -118,7 +118,7 @@ record RawDelivery(
     String deliveryAttempt
 ) {}
 
-// Hai record khác nhau vì deliveryAttempt khác.
+// Two distinct records because deliveryAttempt differs.
 var deliveries = java.util.List.of(
     new RawDelivery("e02", 2000L, "try-1"),
     new RawDelivery("e02", 2000L, "try-2")
@@ -126,63 +126,63 @@ var deliveries = java.util.List.of(
 
 long distinctFullRecords = deliveries.stream()
     .distinct()
-    .count(); // 2, không phải số event nghiệp vụ duy nhất
+    .count(); // 2, not the count of unique business events
 ```
 
-`distinct()` trên đối tượng dùng `equals/hashCode` của đối tượng; với Java `record`, những trường record tham gia so bằng. Để đếm event unique, chọn đúng bộ khóa và namespace; để phát hiện **cùng ID nhưng payload khác**, còn phải giữ thông tin đối chiếu, không chỉ một `Set<String>`.
+`distinct()` relies on `equals/hashCode`; for Java `record`s, all fields participate in equality. To count unique events, select proper key fields and namespaces; to catch **same ID with differing payloads**, also retain comparison metadata rather than only a `Set<String>`.
 
-### Hash/fingerprint chỉ là công cụ phụ
+### Hash/Fingerprint Is Only an Auxiliary Tool
 
-Hash payload đã chuẩn hóa có thể giúp kiểm nhanh dữ liệu lặp, nhưng hash có khả năng va chạm và **không tạo ra event identity**. Hai giao dịch độc lập cùng payload phải được giữ khi chúng có ID khác. Với dữ liệu quan trọng, cần khả năng đối chiếu payload chuẩn, version và nguồn gốc khi cùng ID nhưng dấu vân tay thay đổi.
+Hashing normalized payloads speeds up duplicate checks, yet hashes can collide and **never establish event identity**. Two separate transactions with identical payloads must remain distinct when their IDs differ. Critical pipelines should compare canonical payloads, versions, and origins whenever the same ID shows differing fingerprints.
 
-### Dedup có phạm vi lưu giữ
+### Dedup Has a Retention Scope
 
-Một `HashSet<EventKey>` trong JVM chỉ biết những event đã thấy **trong vòng đời map đó**. Khi restart, thay worker hoặc hết TTL, dấu vết có thể mất. Nếu producer có thể replay sau 30 ngày nhưng dedup state chỉ lưu 24 giờ, pipeline không được công bố “chống trùng vô hạn”. Có thể cần kho idempotency bền vững ở sink, checkpoint state hoặc lịch sử event theo thời hạn nghiệp vụ.
+An in-JVM `HashSet<EventKey>` knows only events seen **during that map's lifetime**. Restarts, worker swaps, or TTL expirations erase that trace. If producers can replay after 30 days while dedup retains 24 hours, the pipeline cannot advertise "infinite deduplication." Durable sink idempotency, checkpointed state, or business-aligned event history may be needed.
 
-## 6. Event time và watermark: phân biệt “đến muộn” với “quá muộn”
+## 6. Event Time and Watermarks: Distinguish "Late" from "Too Late"
 
-**Event time** do dữ liệu gắn với thời điểm nghiệp vụ xảy ra; **processing time** do operator đang chạy ghi nhận; **ingestion time** là lúc hệ nhận hoặc broker ghi thông điệp. Các mốc này có thể cách nhau nhiều phút, nhiều giờ hoặc nhiều ngày.
+**Event time** reflects business occurrence time in the payload; **processing time** reflects when the operator executes; **ingestion time** reflects when ingress/broker recorded the message. These can diverge by minutes, hours, or days.
 
-Với cửa sổ tumbling 5 phút:
+For 5-minute tumbling windows:
 
 \[
-W(t)=[\operatorname{floorWindow}(t), \operatorname{floorWindow}(t)+5\text{ phút}).
+W(t)=[\operatorname{floorWindow}(t), \operatorname{floorWindow}(t)+5\text{ minutes}).
 \]
 
-Sự kiện có event-time đúng 10:05:00 thuộc **cửa sổ tiếp theo**, không thuộc `[10:00,10:05)`. Quy ước khoảng **nửa mở `[start,end)`** tránh một sự kiện nằm ở hai cửa sổ tumbling liền nhau.
+An event at exactly 10:05:00 enters **the next window**, not `[10:00,10:05)`. Half-open intervals **`[start,end)`** prevent an event from landing in two adjacent tumbling windows.
 
-**Watermark** là tín hiệu tiến độ event-time mà runtime dùng để quyết định khi nào có thể trigger kết quả hoặc dọn state. Watermark **không phải thời điểm hiện tại trên đồng hồ** và **không bảo đảm tuyệt đối** không còn event cũ. Hệ thống thường cân bằng giữa thời gian đợi và mức độ chấp nhận dữ liệu đến muộn.
+A **watermark** is an event-time progress signal used by runtimes to decide when to trigger outputs or prune state. A watermark **is neither wall-clock now** nor an **absolute guarantee** that older events have stopped arriving. Systems balance wait latency against tolerance for late arrivals.
 
-| Trạng thái cửa sổ | Điều kiện minh họa | Hành vi |
+| Window State | Illustrative Condition | Behavior |
 |---|---|---|
-| **Đang mở** | Watermark chưa đạt `windowEnd` | Tích lũy sự kiện hợp lệ |
-| **Đã phát tạm** | Watermark đạt `windowEnd` nhưng chưa đạt `windowEnd+lateness` | Có thể phát bản đầu, giữ state để cập nhật khi event đến trễ |
-| **Đã đóng** | Watermark đạt `windowEnd+lateness` | Phát kết quả cuối, dọn window state theo chính sách |
-| **Event quá hạn** | Event mới thuộc cửa sổ đã đóng | Side output, quarantine, backfill hoặc loại có ghi nhận |
+| **Open** | Watermark has not reached `windowEnd` | Accumulates valid events |
+| **Provisionally emitted** | Watermark reached `windowEnd` but not `windowEnd+lateness` | May emit initial result; keeps state to update on late events |
+| **Closed** | Watermark reached `windowEnd+lateness` | Emits final result; cleans up window state per policy |
+| **Too-late event** | New event targeting a closed window | Side output, quarantine, backfill, or logged discard |
 
-Ví dụ này dùng điều kiện **watermark `>=` deadline là đóng**, do ta tự đặt trong code. Framework có thể sử dụng ngưỡng khác; cần kiểm thử đúng tại biên nếu chuyển sang engine cụ thể.
+This example closes on **watermark `>=` deadline**, chosen explicitly in code. Real frameworks may use different inequalities; test boundary behavior on the target engine.
 
-### Watermark ở nhiều partition
+### Watermarks Across Multiple Partitions
 
-Trong xử lý phân tán, một operator join/window cần xem xét **tiến độ các đầu vào liên quan**; nếu một partition còn dữ liệu cũ nhưng partition khác rất nhanh, lấy watermark lớn nhất có thể đóng cửa sổ quá sớm. Nhiều runtime chọn tiến độ bảo thủ dựa trên watermark của các partition đang hoạt động, có chính sách riêng cho partition **idle** để không chặn vô hạn. Không tự lấy `max(eventTimeSeen)` trên một worker làm “watermark toàn hệ thống” rồi loại mọi event cũ hơn nó.
+In distributed execution, join/window operators track **progress across all relevant inputs**; if one partition holds older data while another runs ahead, taking the maximum watermark closes windows too early. Runtimes commonly advance conservatively based on active partitions with dedicated **idle-partition** policies to avoid stalling forever. Never take one worker's `max(eventTimeSeen)` as a "system-wide watermark" and drop older arrivals.
 
-### Event rất muộn không nhất thiết sai nghiệp vụ
+### Very Late Events Are Not Necessarily Business Errors
 
-Một event đến sau allowed lateness vẫn có thể là giao dịch thật. **TOO_LATE** nghĩa là “không còn được xử lý theo đường cập nhật cửa sổ thông thường” theo hợp đồng hiện hành, **không có nghĩa event sai hoặc được phép xóa dữ liệu khỏi sổ nghiệp vụ**. Hệ thống kế toán có thể cần bút toán điều chỉnh, báo cáo chạy lại hoặc kho raw-event để đối soát riêng.
+An event arriving past allowed lateness can still be a real transaction. **TOO_LATE** means "excluded from normal window updates" under the active contract—**not "corrupt event safe to erase from business ledgers."** Accounting systems may require adjustment entries, recomputed reports, or raw-event stores for separate reconciliation.
 
-## 7. Java 17: mô phỏng cửa sổ event-time có dedup và late update
+## 7. Java 17: Simulating Event-Time Windows with Dedup and Late Updates
 
-Ví dụ sau là **bộ mô phỏng hữu hạn, đơn luồng**, cho phép caller đưa event và tiến watermark một cách tường minh. Nó dùng:
+The example below is a **finite, single-threaded simulator** letting callers feed events and advance watermarks explicitly. It uses:
 
-- `EventKey` để nhận diện cùng event và `BusinessPayload` để kiểm nội dung nghiệp vụ.
-- `WindowKey` để nhóm theo **khách + mốc đầu cửa sổ**.
-- `Math.addExact` để phát hiện overflow khi cộng tiền hoặc đếm.
-- `WindowEmission` để công bố kết quả **INITIAL, UPDATE, FINAL** với phiên bản đầu ra tăng dần.
-- `TOO_LATE` khi watermark đã đạt deadline dọn cửa sổ.
+- `EventKey` to identify events and `BusinessPayload` to verify business content.
+- `WindowKey` to group by **customer + window start**.
+- `Math.addExact` to catch overflow on money or counts.
+- `WindowEmission` to publish **INITIAL, UPDATE, FINAL** with incrementing output versions.
+- `TOO_LATE` once the watermark reaches the window cleanup deadline.
 
-Code này **không triển khai broker, checkpoint, distributed keyed state hay watermark thực**; nó cho thấy thuật toán và các ranh giới mà một runtime streaming phải cung cấp.
+This code **does not implement brokers, checkpoints, distributed keyed state, or real watermarks**; it demonstrates the algorithm and boundaries a streaming runtime must enforce.
 
-### 7.1. Kiểu dữ liệu và trạng thái
+### 7.1. Data Types and State
 
 ```java
 import java.time.Instant;
@@ -215,9 +215,9 @@ record WindowEmission(
 ) {}
 ```
 
-Ở ví dụ này, mỗi event là một khoản thanh toán **bất biến, append-only, bằng USD cent**. Mọi khoản tiền đều dương; một event không được đổi `eventTime` hay amount qua retry. Dữ liệu sửa đổi hoặc hoàn tiền phải được mô hình hóa thành event khác với cách tính bù trừ phù hợp, không ghi đè payload của cùng `eventId`.
+In this example, each event is an **immutable, append-only payment in USD cents**. Every amount is positive; retries cannot alter `eventTime` or amount. Corrections or refunds must be modeled as separate events with proper offsetting logic rather than mutating the payload of an existing `eventId`.
 
-### 7.2. Bộ tích lũy và quản lý watermark
+### 7.2. Accumulator and Watermark Management
 
 ```java
 import java.time.Duration;
@@ -265,7 +265,7 @@ final class EventTimePaymentWindows {
     }
 
     private static WindowKey windowFor(PaymentEvent event) {
-        // floorDiv đúng cho cả timestamp trước Unix epoch.
+        // floorDiv handles timestamps before the Unix epoch properly too.
         long epochSeconds = event.eventTime().getEpochSecond();
         long startSeconds = Math.floorDiv(
             epochSeconds, WINDOW_SECONDS
@@ -299,7 +299,7 @@ final class EventTimePaymentWindows {
         );
         BusinessPayload previous = seen.get(eventKey);
 
-        // Identity kiểm trước để cùng event được gửi lại không cộng lần nữa.
+        // Check identity first so redelivered events never double-add.
         if (previous != null) {
             return previous.equals(payload)
                 ? EventDecision.REDELIVERY
@@ -309,7 +309,7 @@ final class EventTimePaymentWindows {
         WindowKey key = windowFor(event);
         Instant deadline = endOf(key).plus(allowedLateness);
         if (!watermark.isBefore(deadline)) {
-            // Không nhận vào window state đã đóng.
+            // Do not accept into an already-closed window state.
             return EventDecision.TOO_LATE;
         }
 
@@ -318,7 +318,7 @@ final class EventTimePaymentWindows {
             a = new Accumulator();
         }
 
-        // Tính trước, chỉ đổi state khi các kiểm tra đều thành công.
+        // Compute first, mutate state only after all checks pass.
         long nextCount = Math.addExact(a.count, 1L);
         long nextTotal = Math.addExact(
             a.totalCents, event.amountCents()
@@ -328,12 +328,12 @@ final class EventTimePaymentWindows {
         windows.put(key, a);
         seen.put(eventKey, payload);
 
-        // Đã emit bản tạm? Sự kiện muộn hợp lệ tạo UPDATE.
+        // Initial already emitted? Valid late event triggers UPDATE.
         if (a.initialEmitted) {
             emit(key, a, EmissionKind.UPDATE);
         } else if (!watermark.isBefore(endOf(key))) {
-            // Khóa/cửa sổ mới xuất hiện SAU trigger ban đầu,
-            // nhưng còn trong allowed lateness: phát INITIAL ngay.
+            // Key/window first appeared AFTER initial trigger,
+            // yet still within allowed lateness: emit INITIAL immediately.
             emit(key, a, EmissionKind.INITIAL);
             a.initialEmitted = true;
         }
@@ -357,7 +357,7 @@ final class EventTimePaymentWindows {
             Instant close = end.plus(allowedLateness);
 
             if (!watermark.isBefore(close)) {
-                // Nếu nhảy watermark quá nhanh, chỉ phát FINAL.
+                // If watermark jumps past close, emit only FINAL.
                 emit(key, a, EmissionKind.FINAL);
                 it.remove();
             } else if (!watermark.isBefore(end) && !a.initialEmitted) {
@@ -373,16 +373,16 @@ final class EventTimePaymentWindows {
 }
 ```
 
-**Giải thích ranh giới quan trọng:**
+**Explanation of key boundaries:**
 
-1. `seen` được khóa bằng `(sourceId,eventId)`, không phải bằng amount hoặc customer. Bản gửi lại giống payload có quyết định `REDELIVERY`; cùng ID đổi nội dung là `IDENTITY_CONFLICT`.
-2. `windowFor` đặt một event vào cửa sổ 5 phút dựa trên **eventTime**, không theo thời điểm gọi `accept`. `Math.floorDiv` tránh lỗi với các timestamp trước Unix epoch.
-3. `watermark >= windowEnd + allowedLateness` được ví dụ coi là quá hạn. Bản mới đến sau đó không được tạo lại window vừa đóng.
-4. Một event hợp lệ đến sau `INITIAL` tạo một bản `UPDATE`, **không** có nghĩa sinh thêm doanh thu. Nếu **một khóa mới** chỉ xuất hiện sau watermark đã qua `windowEnd` nhưng vẫn trước deadline đóng, ví dụ phát `INITIAL` ngay cho khóa đó; nó không chờ watermark phải tăng thêm một lần nữa. Sink cần thay thế giá trị của cùng `WindowKey` bằng phiên bản đầu ra mới hơn.
-5. `FINAL` phát tổng chốt rồi xóa accumulator. `seen` **vẫn được giữ** trong mô phỏng để phân biệt replay sau khi cửa sổ đóng; production phải định nghĩa retention riêng.
-6. Nếu watermark nhảy từ trước `windowEnd` đến sau `close`, ví dụ chỉ phát `FINAL`, không tạo bản `INITIAL` vô ích.
+1. `seen` is keyed by `(sourceId,eventId)`, not amount or customer. Identical redeliveries return `REDELIVERY`; same ID with altered content returns `IDENTITY_CONFLICT`.
+2. `windowFor` assigns an event to its 5-minute window by **eventTime**, not `accept` call time. `Math.floorDiv` avoids errors on pre-Unix-epoch timestamps.
+3. `watermark >= windowEnd + allowedLateness` is treated as expired. Arrivals afterward cannot recreate the closed window.
+4. A valid event arriving after `INITIAL` triggers an `UPDATE`—it does **not** represent incremental revenue by itself. If **a new key** first appears after watermark passed `windowEnd` yet before close deadline, it immediately emits `INITIAL` without waiting for another watermark jump. Sinks must replace earlier values for that `WindowKey` using the higher output version.
+5. `FINAL` emits the finalized total and removes the accumulator. `seen` **is retained** in the simulation to recognize replays post-closure; production requires separate retention policies.
+6. If watermark jumps from before `windowEnd` past `close`, only `FINAL` emits, avoiding a pointless `INITIAL`.
 
-### 7.3. Chạy đúng bộ dữ liệu ở mục 4
+### 7.3. Running on the Section 4 Dataset
 
 ```java
 import java.time.Duration;
@@ -424,52 +424,52 @@ EventDecision d3 = processor.accept(e02Retry); // REDELIVERY
 EventDecision d4 = processor.accept(e03);      // ACCEPTED
 
 processor.advanceWatermark(t0.plusSeconds(300)); // 10:05 UTC
-// INITIAL: KH01, 3 events, 5000 cent, outputVersion=1
+// INITIAL: KH01, 3 events, 5000 cents, outputVersion=1
 
 EventDecision d5 = processor.accept(e04);      // ACCEPTED
-// UPDATE: KH01, 4 events, 8000 cent, outputVersion=2
+// UPDATE: KH01, 4 events, 8000 cents, outputVersion=2
 
 processor.advanceWatermark(t0.plusSeconds(420)); // 10:07 UTC
-// FINAL: KH01, 4 events, 8000 cent, outputVersion=3
+// FINAL: KH01, 4 events, 8000 cents, outputVersion=3
 
 EventDecision d6 = processor.accept(e05);      // TOO_LATE
 List<WindowEmission> published = processor.emissions();
 ```
 
-Danh sách kết quả:
+Output list:
 
-| outputVersion | Loại | Window | uniqueEvents | totalCents |
+| outputVersion | Kind | Window | uniqueEvents | totalCents |
 |---:|---|---|---:|---:|
 | 1 | INITIAL | KH01, 10:00–10:05 | 3 | 5000 |
 | 2 | UPDATE | KH01, 10:00–10:05 | 4 | 8000 |
 | 3 | FINAL | KH01, 10:00–10:05 | 4 | 8000 |
 
-**Không cộng 5000 + 8000 + 8000 để tính doanh thu.** Ba hàng là **ba phiên bản công bố của cùng một kết quả cửa sổ**; trạng thái chốt là 8000 cent. Nếu sink append cả ba mà consumer tính `SUM(totalCents)`, báo cáo sẽ bị nhân sai.
+**Never sum 5000 + 8000 + 8000 to compute revenue.** These three rows are **three published versions of the same window result**; the finalized value is 8000 cents. If a sink appends all three and consumers run `SUM(totalCents)`, reports inflate erroneously.
 
-### 7.4. Giới hạn của ví dụ
+### 7.4. Limitations of the Example
 
-Ví dụ cố ý đơn giản để quan sát chính sách:
+The example is deliberately simple to highlight policies:
 
-- `HashMap` và `ArrayList` chạy **một luồng, trong một JVM**, không durable; crash sẽ mất `seen`, window state và output chưa commit.
-- `seen` và `output` **tăng không giới hạn** theo số event/cửa sổ. Production cần state TTL, backend có checkpoint, quota và sink bền; không sao chép nguyên mẫu này cho luồng vô hạn.
-- Caller tự gọi `advanceWatermark`. Runtime thật phải xây watermark từ nhiều partition, xử lý partition idle, restore watermark/timer và chính sách lateness.
-- Không có chống trùng **giữa hai producer cấp ID khác nhau cho cùng một thao tác nghiệp vụ**.
-- Không có xử lý sai schema/amount ngoài việc từ chối input hoặc phát enum conflict; production cần kênh lỗi có lưu bền, metrics và quyền truy vết.
-- Không có versioned update/delete hay retraction tiền cũ; đây là nguồn **append-only payment capture**.
-- Không có giao dịch nguyên tử giữa state, offset và sink. Danh sách `emissions()` là output **trong RAM**; chưa chứng minh exactly-once end-to-end.
-- `emit`/`advanceWatermark` chưa cung cấp cơ chế rollback nếu ghi output thật thất bại; production cần commit protocol và replay/idempotency.
+- `HashMap` and `ArrayList` run **single-threaded in one JVM**, undurable; crashes lose `seen`, window state, and uncommitted outputs.
+- `seen` and `output` **grow unboundedly** with events/windows. Production needs state TTLs, checkpointed backends, quotas, and durable sinks; never copy this prototype verbatim into unbounded streams.
+- Callers invoke `advanceWatermark` manually. Real runtimes compute watermarks across partitions, handle idle partitions, restore watermark/timers, and enforce lateness policies.
+- No deduplication **across two producers issuing different IDs for one business action**.
+- No malformed schema/amount handling beyond rejecting inputs or returning conflict enums; production needs durable error channels, metrics, and traceability.
+- No versioned updates/deletes or old-contribution retractions; this source models **append-only payment captures**.
+- No atomic transactions tying state, offsets, and sink. `emissions()` lives **in RAM** and does not prove end-to-end exactly-once.
+- `emit`/`advanceWatermark` lack rollback if writing real outputs fails; production requires commit protocols and replay/idempotency.
 
-## 8. Sai thứ tự về thời gian khác sai thứ tự về phiên bản
+## 8. Out-of-Order in Time Differs from Out-of-Order in Version
 
-Đối với các event **append-only độc lập**, nếu phép cộng tiền dùng số nguyên chính xác và đã khử trùng, thứ tự nhận của những event hợp lệ **không đổi tổng cuối cùng** trong cùng một cửa sổ:
+For **independent append-only** events, using exact integer arithmetic and deduplication means receipt order of valid events **does not change the final total** within one window:
 
 \[
 1000+2000+3000=3000+1000+2000.
 \]
 
-Đây là tính giao hoán và kết hợp của phép cộng **trong miền không overflow**. Nhưng thứ tự vẫn ảnh hưởng **lúc nào phát output tạm**, **sự kiện có vượt allowed lateness không** và **khả năng sửa số liệu đã công bố**.
+This reflects commutativity and associativity of addition **within overflow-free bounds**. Still, order affects **when provisional outputs emit**, **whether events cross allowed lateness**, and **how published numbers are revised**.
 
-Đối với event **cập nhật trạng thái**, chỉ cộng mọi phiên bản lại thường sai. Ví dụ một đơn hàng:
+For **state-updating** events, summing all versions is usually wrong. Consider an order:
 
 ```text
 revision 1: UPSERT amount=1000
@@ -478,46 +478,46 @@ revision 3: UPSERT amount=2500
 revision 4: DELETE
 ```
 
-Nếu revision 3 đến trước revision 2, consumer phải biết payload có phải **full after-image** hay chỉ là delta:
+If revision 3 arrives before revision 2, consumers must know whether the payload is a **full after-image** or a delta:
 
-| Kiểu change | Hướng xử lý sai thứ tự | Không được làm |
+| Change Type | Out-of-Order Strategy | What Never to Do |
 |---|---|---|
-| **Full after-image** | Giữ phiên bản cao nhất theo `entityKey` và source revision; có thể bỏ stale update | Ghi đè revision 3 bằng revision 2 đến sau |
-| **Delta/patch theo chuỗi** | Buffer/replay phần thiếu; chỉ áp dụng khi bảo đảm đúng predecessor hoặc toán tử đã chứng minh an toàn | Bỏ revision giữa rồi vẫn cộng/trừ như đủ dữ liệu |
-| **DELETE có revision** | Giữ tombstone/fence để chặn UPSERT cũ hồi sinh | Xóa hết revision rồi nhận lại bản cũ như mới |
-| **Cùng revision khác payload** | Gắn `CONFLICT`, so nguồn/transaction metadata | Tùy ý lấy bản đến cuối theo `receivedAt` |
+| **Full after-image** | Keep highest version per `entityKey` and source revision; discard stale updates | Overwrite revision 3 with late revision 2 |
+| **Sequential delta/patch** | Buffer/replay missing links; apply only when predecessor holds or operator is proven safe | Skip middle revisions and blindly add/subtract anyway |
+| **Versioned DELETE** | Retain tombstone/fence to block old UPSERT resurrection | Wipe revision history and re-accept old versions as new |
+| **Same revision, differing payload** | Mark `CONFLICT`, inspect source/transaction metadata | Arbitrarily pick last arrived by `receivedAt` |
 
-**Tính chất đặc biệt:** phép cộng delta có tính giao hoán không làm nó **idempotent**. Nếu áp cùng `+100` hai lần vì replay, tổng vẫn tăng 200. Một chuỗi patch chứa `SET`, `MULTIPLY`, `DELETE` hoặc phép chuyển trạng thái khác thậm chí còn không giao hoán; phải có thứ tự source đáng tin.
+**Important property:** delta addition being commutative does not make it **idempotent**. Applying the same `+100` twice due to replay still increases totals by 200. Patch sequences mixing `SET`, `MULTIPLY`, `DELETE`, or state transitions are not even commutative; reliable source ordering is mandatory.
 
-### Version guard cho full after-image
+### Version Guard for Full After-Images
 
-Ý tưởng logic:
+Logical pattern:
 
 ```text
 key = (sourceId, entityId)
-previous = state[key]  // gồm lastRevision và after-image/tombstone
+previous = state[key]  // contains lastRevision and after-image/tombstone
 
 if revision > previous.revision:
     apply new after-image/tombstone atomically
 else if revision < previous.revision:
-    mark STALE; không ghi lùi state
+    mark STALE; do not regress state
 else if same changeId and same immutable payload:
     mark REDELIVERY
 else:
-    mark CONFLICT; không ghi đè im lặng
+    mark CONFLICT; never overwrite silently
 ```
 
-Trên nhiều worker, đoạn **đọc revision rồi ghi state** phải có ownership theo khóa hoặc thao tác so-sánh-và-ghi nguyên tử (CAS/conditional update). Hai worker đọc revision cũ rồi ghi `v3` và `v2` không đồng bộ có thể gây ghi lùi dù code có câu `if`.
+Across multiple workers, the **read-revision-then-write-state** sequence needs per-key ownership or atomic compare-and-set (CAS/conditional update). Two workers reading old revisions and concurrently writing `v3` and `v2` can regress state despite having the `if` check.
 
-### Đến trễ so với một báo cáo đã chốt
+### Late Relative to a Finalized Report
 
-Một revision mới của đơn hàng có thể **sửa amount hoặc eventTime của tuần trước**. Nó không phải “stale revision” chỉ vì thuộc cửa sổ cũ: có thể là **correction hồi tố hợp lệ**. Nếu cửa sổ đã đóng, cần luồng historical correction/backfill hoặc bút toán bù trừ theo hợp đồng báo cáo. Watermark **không thay thế** kiểm revision; revision **không thay thế** chính sách chốt cửa sổ.
+A new order revision may **modify the amount or eventTime of last week's order**. It is not a "stale revision" just for targeting an old window: it can be a **valid retroactive correction**. If the window is closed, use historical correction/backfill paths or adjustment entries per reporting contract. Watermarks **do not replace** revision checks; revisions **do not replace** window closure policies.
 
-## 9. Sửa tổng theo nhóm/cửa sổ khi nhận update hoặc delete
+## 9. Revising Group/Window Totals on Updates or Deletes
 
-Với dữ liệu biến đổi theo thực thể, một event `UPSERT` mới có thể thay thế contribution cũ. Nếu chỉ cộng after-image mới, tổng tăng sai.
+With mutable entities, a new `UPSERT` replaces an old contribution. Merely adding the new after-image inflates totals.
 
-Giả sử một order hiện có `amount=1000` cent trong cửa sổ A, phiên bản mới đổi `amount=1500` và `eventTime` chuyển sang cửa sổ B. Cần:
+Suppose an order currently holds `amount=1000` cents in window A, and a new revision sets `amount=1500` and moves `eventTime` to window B. You must:
 
 ```text
 Before: (order=O1, window=A, amount=1000)
@@ -528,72 +528,72 @@ aggregate[B] += 1500
 entityState[O1] = latest after-image + revision
 ```
 
-Nếu cả before và after đều ở cùng nhóm, delta là `+500`. Với DELETE, chỉ rút đóng góp cũ và lưu tombstone/version. Nếu một bản update đến trễ nhưng vẫn là revision mới, có thể phải cập nhật một cửa sổ đã phát; nếu vượt thời hạn sửa tự động, chuyển sang correction path theo policy.
+If both before and after sit in the same group, delta is `+500`. On DELETE, retract the old contribution and retain a tombstone/version. If an update arrives late yet carries a newer revision, update the emitted window; if past automatic revision bounds, route to a policy-defined correction path.
 
-Điều kiện để tính bù trừ đúng:
+Preconditions for accurate adjustments:
 
-1. Có **before-image** hoặc state đủ để suy ra giá trị, nhóm và cửa sổ cũ.
-2. Chỉ thực thi revision mới **một lần**, có kiểm conflict/replay.
-3. Cập nhật entity state và nhiều aggregate liên quan **nguyên tử**, hoặc dùng changelog/transaction/outbox cùng khả năng khôi phục.
-4. Sink có thể **UPSERT/retract** output theo `(groupKey,windowStart,windowEnd)` và version, không append các bản tổng thay thế nhau như giao dịch độc lập.
-5. Có đường tái tính/đối soát nếu state cũ bị evict hoặc phiên bản tham chiếu làm thay đổi cách phân nhóm.
+1. Have a **before-image** or enough state to determine old value, group, and window.
+2. Execute each new revision **once**, with conflict/replay checks.
+3. Update entity state and all affected aggregates **atomically**, or via recoverable changelogs/transactions/outboxes.
+4. Sinks support **UPSERT/retraction** by `(groupKey,windowStart,windowEnd)` and version, never appending replacement totals as independent rows.
+5. Support recomputation/reconciliation if old state was evicted or reference updates alter grouping.
 
-Không dùng `SUM(DISTINCT amount)` để chữa replay hoặc join fan-out: hai sự kiện độc lập có thể cùng amount. Cần phân biệt **event identity**, **entity version** và **grain của kết quả**.
+Never use `SUM(DISTINCT amount)` to mask replays or join fan-out: two independent events can share identical amounts. Separate **event identity**, **entity version**, and **result grain**.
 
-## 10. State retention: dedup và window cần thời hạn riêng
+## 10. State Retention: Dedup and Windows Need Separate Lifetimes
 
-State là chi phí lớn của hệ streaming. Tuy nhiên, một TTL không đủ cho mọi công đoạn:
+State is a major streaming cost. Yet a single TTL does not fit every stage:
 
-| Loại state | Giữ để làm gì? | Cơ sở quyết định thời hạn |
+| State Type | Purpose | Retention Basis |
 |---|---|---|
-| **Seen-event IDs** | Không tính lại bản gửi lại | Retention log, retry producer, outage, replay/backfill, sink idempotency |
-| **Window accumulator** | Tổng hợp và cập nhật late event | `windowEnd`, allowed lateness và chính sách watermark |
-| **Join pending** | Đợi match từ phía còn lại | Interval/window join, watermark cả hai phía, retention |
-| **Latest entity version/tombstone** | Ngăn cập nhật cũ ghi đè hoặc hồi sinh entity | Vòng đời entity, replay horizon, backfill và version fence |
-| **Sink output version** | Chặn append hoặc overwrite bằng kết quả cũ | Thời gian cần replay/correction và mức bền của sink |
+| **Seen-event IDs** | Avoid recomputing redeliveries | Log retention, producer retries, outages, replay/backfill, sink idempotency |
+| **Window accumulator** | Aggregate and apply late updates | `windowEnd`, allowed lateness, and watermark policy |
+| **Pending join state** | Wait for match from opposite stream | Join interval/window, dual watermarks, retention |
+| **Latest entity version/tombstone** | Prevent older overwrites or resurrections | Entity lifecycle, replay horizon, backfill, version fences |
+| **Sink output version** | Prevent appending or overwriting with stale results | Correction/replay duration and sink durability |
 
-**Logical expiration** có thể xảy ra trước **physical cleanup**. Một entry đã hết hạn không còn được dùng cho logic dù bytes còn trong backend đến kỳ compaction/sweep. Ngược lại, xóa marker dedup quá sớm có thể biến bản gửi lại thành sự kiện mới.
+**Logical expiration** can occur before **physical cleanup**. Expired entries are excluded from logic even before compaction/sweeps reclaim bytes. Conversely, pruning dedup markers too early turns redeliveries into brand-new events.
 
-### Sai lầm với TTL tính theo thời gian xử lý
+### Pitfall of Processing-Time TTLs
 
-Giữ `seen IDs` trong 10 phút từ lần đầu nhận không đồng nghĩa bảo vệ được cửa sổ event-time có allowed lateness 10 phút nếu nguồn có thể retry hoặc replay sau vài giờ. Một event lúc 10:01 đến lúc 10:20 có thể được giao lại lúc 11:00. Tùy nghiệp vụ, window đã đóng nhưng sink vẫn cần idempotency để bảo vệ tác động bền vững.
+Retaining `seen IDs` for 10 minutes from first receipt does not protect an event-time window with 10 minutes of allowed lateness if sources retry or replay hours later. An event from 10:01 arriving at 10:20 might redeliver at 11:00. Depending on business needs, even after the window closes, the sink still requires idempotency to guard durable effects.
 
-Đối với session window, sự kiện đến muộn có thể **nối hai session** trước đó, đòi cập nhật/retraction; với sliding window một event có thể thuộc **nhiều cửa sổ**; với interval join cần giữ cả hai phía đến khi chắc không còn match hợp lệ. Không lấy thời hạn session/cache đơn giản áp chung cho mọi state.
+For session windows, late events can **merge two prior sessions**, demanding updates/retractions; for sliding windows, one event spans **multiple windows**; for interval joins, both sides stay until no valid match remains. Never apply a naive cache TTL uniformly across all state.
 
-### Checkpoint và restore
+### Checkpoints and Recovery
 
-Khi restore, state window/dedup, source offsets, watermark/timers và output tiến độ phải tương thích trong phạm vi checkpoint. Nếu đã ghi sink nhưng chưa checkpoint, replay có thể phát lại INITIAL/UPDATE/FINAL; sink phải idempotent theo khóa window và output version hoặc giao thức transaction tương ứng. Nếu restore làm mất seen-key, một event cũ có thể được đếm lại.
+On restore, window/dedup state, source offsets, watermarks/timers, and output progress must align within checkpoint scope. If outputs wrote to the sink before checkpointing, replays may re-emit INITIAL/UPDATE/FINAL; sinks must be idempotent on window keys and output versions or use matching transactions. Losing seen-keys on restore causes old events to be counted again.
 
-**Checkpoint không tự tạo exactly-once end-to-end.** Phạm vi bảo đảm còn phụ thuộc sink, các side effect bên ngoài và cách xử lý commit outcome không rõ.
+**Checkpoints do not create end-to-end exactly-once on their own.** Guarantees depend on sinks, external side effects, and handling uncertain commit outcomes.
 
-## 11. Join luồng đến sai thứ tự và sự kiện không có đối tác
+## 11. Joining Out-of-Order Streams and Unmatched Events
 
-Một phép **stream–stream join** có thể giữ dữ liệu ở cả hai phía vì event bên phải đến trước event bên trái hoặc ngược lại.
+A **stream–stream join** retains records on both sides because right-side events can arrive before left-side events or vice versa.
 
 ```text
-Payment event: orderId=O7, eventTime=10:03, đến lúc 10:04
-Order event:   orderId=O7, eventTime=10:02, đến lúc 10:07
+Payment event: orderId=O7, eventTime=10:03, arrived at 10:04
+Order event:   orderId=O7, eventTime=10:02, arrived at 10:07
 ```
 
-Nếu cần join payment–order trong khoảng event-time cho phép, việc order tới lúc 10:07 **không có nghĩa** nó không thể ghép: quyết định phải dựa trên **event-time interval**, watermark, allowed lateness và state retention. Không dùng quy tắc “phía nào đến trước thì không match” trừ khi đó là hợp đồng nghiệp vụ.
+When joining payments and orders within a permitted event-time interval, the order arriving at 10:07 **does not preclude** matching: decisions rely on **event-time intervals**, watermarks, allowed lateness, and state retention. Never enforce "whichever arrives first won't match" unless specified by contract.
 
-Đối với **outer join**, một kết quả left với phần right `null` có thể là **kết quả tạm**, nếu phía right vẫn còn được phép đến. Khi match xuất hiện sau, downstream có thể cần **UPDATE/retraction** hoặc chỉ phát kết quả cuối khi hết hạn chờ. Việc công bố “unmatched” quá sớm có thể làm sai KPI.
+For **outer joins**, a left record paired with `null` right is a **provisional result** while valid right events can still arrive. Once a match arrives later, downstream needs **UPDATE/retraction**, or emission must wait until wait windows expire. Publishing "unmatched" too early skews KPIs.
 
-### Rủi ro fan-out
+### Fan-Out Risk
 
-Nếu một key có `L(k)` bản ghi trái và `R(k)` bản ghi phải, equality join không có giới hạn bổ sung có thể tạo `L(k)×R(k)` cặp. Replay ở một phía hoặc giữ nhiều phiên bản tham chiếu trong state có thể **nhân số dòng kết quả**. Cần:
+If a key has `L(k)` left records and `R(k)` right records, an unbounded equality join generates `L(k)×R(k)` pairs. Replays on one side or keeping multiple reference versions in state **multiplies output rows**. Safeguards:
 
-- Dedup theo identity trước join khi hợp đồng yêu cầu.
-- Định nghĩa join 1:1, N:1 hay N:M; không mặc định mỗi key chỉ có một match.
-- Nếu là temporal/as-of join, chọn **phiên bản có hiệu lực tại eventTime**, tránh join với mọi revision.
-- Giới hạn pending join, bytes và output in-flight; backpressure khi fan-out tăng.
-- Đối soát `matchedEvents`, `unmatchedEvents`, `multiMatchedEvents` và số output theo grain.
+- Deduplicate by identity pre-join when contracted.
+- Define 1:1, N:1, or N:M cardinality; never assume one match per key.
+- For temporal/as-of joins, select **the version valid at eventTime** instead of joining every revision.
+- Bound pending joins, bytes, and in-flight outputs; apply backpressure on high fan-out.
+- Reconcile `matchedEvents`, `unmatchedEvents`, `multiMatchedEvents`, and output counts by grain.
 
-**Watermark không bảo đảm uniqueness của bảng tham chiếu**; đó là một ràng buộc dữ liệu khác phải kiểm riêng.
+**Watermarks do not guarantee uniqueness of reference tables**; check data uniqueness independently.
 
-## 12. Tổ chức pipeline streaming để xử lý lỗi rõ ràng
+## 12. Structuring Streaming Pipelines for Explicit Error Handling
 
-Một sơ đồ logic:
+A logical diagram:
 
 ```text
 SOURCE / BROKER
@@ -623,29 +623,29 @@ SOURCE / BROKER
 [idempotent / transactional sink]
    |
    v
-[checkpoint state + source progress theo runtime]
+[checkpoint state + source progress per runtime]
 ```
 
-Sơ đồ là **thứ tự khái niệm**: runtime cụ thể có thể phối hợp snapshot, checkpoint và sink commit khác nhau. Không mặc định mọi event đều phải được dedup bằng một state global ở trước mọi stage; phạm vi identity có thể là theo partition, tenant hoặc loại event, và changelog có thể cần **version guard** thay vì loại mọi bản sau cùng `entityId`.
+This is a **conceptual sequence**: concrete runtimes coordinate snapshots, checkpoints, and sink commits differently. Never assume every pipeline must deduplicate globally up front; identity scope can be per-partition, tenant, or event type, and changelogs may need **version guards** instead of discarding subsequent events sharing `entityId`.
 
-### Kênh lỗi không phải nơi để âm thầm mất dữ liệu
+### Error Channels Are Not Places to Silently Lose Data
 
-| Nhánh | Thông tin tối thiểu nên ghi | Hành động |
+| Branch | Minimum Info to Record | Action |
 |---|---|---|
-| `INVALID_SCHEMA` | Source, vị trí, loại lỗi, schema version | Quarantine, kiểm producer; không retry vô hạn dữ liệu chắc chắn sai |
-| `REDELIVERY` | Event key và lần nhận (metric không lộ PII) | Không áp tác động lần nữa |
-| `IDENTITY_CONFLICT` | Event key, tham chiếu payload gốc/mới, checksum/version | Báo lỗi contract; không tự lấy bản cuối |
-| `TOO_LATE` | Event-time, window, watermark, lateness policy | Reconcile/backfill hoặc loại có ghi nhận theo hợp đồng |
-| `STALE_REVISION` | Entity key và revision cũ/mới | Không ghi đè state; audit nếu cần |
-| `MISSING_REVISION` | Gap được xác nhận theo contract | Buffer/replay/truy xuất snapshot phù hợp |
-| `CAPACITY_EXCEEDED` | Operator, quota, pending age/bytes | Backpressure, spill hoặc fail an toàn |
-| `SINK_UNKNOWN_COMMIT` | Stable output key, request/commit reference | Query trạng thái hoặc retry idempotent |
+| `INVALID_SCHEMA` | Source, position, error type, schema version | Quarantine, alert producer; never retry deterministically bad inputs forever |
+| `REDELIVERY` | Event key and delivery attempt (PII-safe metrics) | Do not reapply effect |
+| `IDENTITY_CONFLICT` | Event key, original/new payload refs, checksum/version | Report contract breach; never pick last blindly |
+| `TOO_LATE` | Event-time, window, watermark, lateness policy | Reconcile/backfill or logged discard per contract |
+| `STALE_REVISION` | Entity key and old/new revisions | Do not overwrite state; audit if needed |
+| `MISSING_REVISION` | Contract-confirmed gap | Buffer/replay/fetch appropriate snapshot |
+| `CAPACITY_EXCEEDED` | Operator, quota, pending age/bytes | Backpressure, spill, or safe failure |
+| `SINK_UNKNOWN_COMMIT` | Stable output key, request/commit reference | Query status or idempotent retry |
 
-Quarantine/dedup metrics phải được xử lý theo chính sách bảo mật; không đưa từng `eventId` hay `customerId` vào metric label có cardinality rất lớn, và không log toàn bộ payload nhạy cảm không cần thiết.
+Handle quarantine/dedup metrics under security policies: never place raw `eventId` or `customerId` into high-cardinality metric labels, and avoid logging sensitive full payloads unnecessarily.
 
-## 13. Output thay đổi theo thời gian: dùng khóa và phiên bản để UPSERT
+## 13. Time-Varying Outputs: Use Keys and Versions to UPSERT
 
-Trong ví dụ cửa sổ, ba bản công bố INITIAL, UPDATE, FINAL đều thuộc **một** `WindowKey`. Sink cần hiểu chúng là **các phiên bản của cùng giá trị**, không phải ba sự kiện thanh toán:
+In the window example, INITIAL, UPDATE, and FINAL all belong to **one** `WindowKey`. Sinks must treat them as **versions of the same value**, not three payment events:
 
 ```text
 sink key = (customerId, windowStart, windowEnd)
@@ -653,10 +653,10 @@ v1 INITIAL: count=3, total=5000
 v2 UPDATE:  count=4, total=8000
 v3 FINAL:   count=4, total=8000
 
-Consumer nên thấy trạng thái cuối: count=4, total=8000.
+Consumers should observe final state: count=4, total=8000.
 ```
 
-Với một kho có conditional upsert, nguyên tắc:
+With a conditional-upsert store, follow:
 
 ```text
 if incoming.outputVersion > stored.outputVersion:
@@ -669,75 +669,75 @@ else:
     ignore stale output
 ```
 
-**Version đầu ra phải ổn định qua replay/restore hoặc được cấp theo giao thức có thứ tự bền.** Trong bộ mô phỏng RAM, `outputVersion` tăng theo số lần emit; nếu crash rồi chạy lại từ state khác, dãy version có thể không đồng nhất. Production cần checkpoint emission sequence cùng state, hoặc dùng một ID/version phát kết quả ổn định từ runtime/sink. Không dùng `System.currentTimeMillis()` hay UUID ngẫu nhiên ở mỗi lần retry làm cách duy nhất để quyết định bản nào mới.
+**Output versions must stay stable across replays/restores or come from a durable ordered protocol.** In the in-memory simulator, `outputVersion` increments by emission count; crashing and restarting from different state can yield inconsistent version sequences. Production must checkpoint emission sequences with state, or derive deterministic output IDs/versions from runtime/sink. Never rely solely on `System.currentTimeMillis()` or random UUIDs generated per retry to decide which emission is newer.
 
-Đối với sink chỉ hỗ trợ **append**, có thể phát changelog với các thao tác `INSERT/UPDATE_BEFORE/UPDATE_AFTER/DELETE` hoặc correction events theo hợp đồng; consumer phải áp dụng chúng đúng cách. Nếu chỉ append giá trị tổng tạm mà không có dấu version/retraction, downstream `SUM` có nguy cơ nhân kết quả.
+For **append-only** sinks, emit changelogs with `INSERT/UPDATE_BEFORE/UPDATE_AFTER/DELETE` or contracted correction events; consumers must interpret them properly. Appending provisional sums without version/retraction tags causes downstream `SUM` to multiply numbers.
 
-### Khi nào được phát FINAL?
+### When Can FINAL Be Emitted?
 
-FINAL ở đây chỉ có nghĩa **đóng theo allowed-lateness policy của luồng thông thường**. Một correction được xác nhận sau hạn có thể vẫn đòi cập nhật báo cáo lịch sử hoặc phát một bút toán điều chỉnh riêng. Đừng gán “không bao giờ thay đổi nữa” nếu hợp đồng nguồn cho phép backfill hoặc sửa hồi tố.
+Here, FINAL only means **closed under normal stream allowed-lateness policy**. A correction confirmed after deadline may still require updating historical reports or posting an adjustment entry. Never promise "guaranteed immutable forever" if source contracts allow backfills or retroactive edits.
 
-## 14. Backpressure, state quota và xử lý phân tán
+## 14. Backpressure, State Quotas, and Distributed Processing
 
-Một giải pháp đúng trên vài sự kiện thử nghiệm vẫn có thể thất bại khi:
+A solution working on a handful of test events can fail in production when:
 
-- Sự kiện đến trễ dồn dập khiến nhiều cửa sổ phải giữ state lâu.
-- Một `customerId` nóng nhận hàng chục nghìn event/giây.
-- Một partition chậm làm tiến độ watermark toàn operator bị giữ lại.
-- Sink nhận không kịp các bản `UPDATE`/retraction.
-- Pending join hoặc buffer gap revision tăng vô hạn.
+- Bursts of late events keep many windows alive in state.
+- A hot `customerId` sends tens of thousands of events/second.
+- One slow partition stalls the operator's entire watermark.
+- Sinks cannot keep up with `UPDATE`/retraction writes.
+- Pending joins or revision-gap buffers grow unboundedly.
 
-Nên đặt quota theo **số khóa, số bản ghi, bytes, tuổi pending và số output đang bay**, đồng thời có backpressure. Không chọn xóa ngẫu nhiên seen-key hoặc window accumulator để giảm RAM nếu hành động đó làm sai tổng/dedup.
+Enforce quotas on **keys, records, bytes, pending age, and in-flight outputs**, paired with backpressure. Never evict seen-keys or window accumulators randomly to free RAM if doing so breaks totals or deduplication.
 
-### Các chiến lược theo mô hình xử lý
+### Strategies by Execution Model
 
-| Mô hình | Chiến lược phù hợp | Điều phải bảo vệ |
+| Model | Suitable Strategy | What to Protect |
 |---|---|---|
-| **Batch hữu hạn** | Sort theo event-time/revision, hash partition, external sort, group/merge | Snapshot cố định, dedup đúng identity, replay nhất quán |
-| **Streaming liên tục** | Keyed state, timers, watermark, allowed lateness, checkpoint | Late updates, source replay, TTL và sink idempotent |
-| **Phân tán** | Partition theo event/entity key, state ownership và rescale | Cùng key đến đúng owner, consistent version và không có race |
+| **Finite batch** | Sort by event-time/revision, hash partition, external sort, group/merge | Fixed snapshots, identity dedup, consistent replay |
+| **Continuous streaming** | Keyed state, timers, watermarks, allowed lateness, checkpoints | Late updates, source replays, TTLs, idempotent sinks |
+| **Distributed** | Partition by event/entity key, state ownership, rescaling | Same keys reach same owners, consistent versions, race-free updates |
 
-Sắp xếp toàn bộ dữ liệu bằng `stream.sorted(...)` trong một batch hữu hạn có thể giúp kiểm logic; nhưng **không phải giải pháp tổng quát cho luồng vô hạn** vì không có điểm kết thúc để biết đã đủ event. Trong streaming, phải xác định thứ tự **trong phạm vi khóa/cửa sổ** và mức trễ được hỗ trợ.
+Sorting all records via `stream.sorted(...)` works in finite batches to verify logic, yet **cannot generalize to unbounded streams** because no endpoint signals completeness. Streaming defines order **within key/window scopes** and bounded lateness.
 
-### Phân tán và thứ tự per-key
+### Distributed Execution and Per-Key Ordering
 
-Một nguyên tắc tốt là partition các change cùng `entityId` vào cùng keyed state owner, hoặc ghi qua kho có version compare-and-set nguyên tử. Tuy nhiên, nếu các event của cùng key đã nằm trên nhiều nguồn/partition độc lập, routing lại chỉ đảm bảo chúng **gặp cùng state**, không tự phục hồi thứ tự nghiệp vụ; vẫn cần `revision` hoặc log position đáng tin.
+Partitioning changes sharing `entityId` onto one keyed state owner—or writing through atomic versioned compare-and-set stores—is good practice. Yet if same-key events already span independent sources/partitions, re-routing merely ensures they **meet at the same state**, without restoring business order automatically; reliable `revision` or log positions remain necessary.
 
-Khi rescale 4 lên 8 worker, state `seen`, window accumulators, timers và positions phải chuyển theo mapping mới. Nếu chỉ khởi tạo map rỗng rồi xử lý tiếp, bản gửi lại có thể bị coi là sự kiện mới, và các cửa sổ đang mở có thể mất đóng góp. Checkpoint/restore cần gắn state, nguồn và phiên bản schema phù hợp.
+When rescaling from 4 to 8 workers, `seen` state, window accumulators, timers, and positions must migrate under the new mapping. Starting with empty maps treats redeliveries as new events and drops contributions from open windows. Checkpoints/restores must preserve aligned state, sources, and schema versions.
 
-### Tài nguyên và tính đúng
+### Resources and Correctness
 
-Giảm TTL để tiết kiệm bộ nhớ có thể dẫn tới duplicate hoặc late-event bị xử lý sai; kéo dài TTL quá mức có thể làm backend đầy và checkpoint chậm. Cần dự báo state theo cardinality/key/window và retention, đo thực tế memory/state bytes và có hành vi rõ ràng khi đạt quota: backpressure, spill, chuyển xử lý bền vững hoặc fail an toàn.
+Shortening TTLs to save memory risks misclassifying duplicates or late events; over-extending TTLs fills backends and slows checkpoints. Forecast state sizes from key/window cardinality and retention, measure actual memory/state bytes, and enforce deterministic quota actions: backpressure, spill, durable handoff, or fail-safe halt.
 
-## 15. Kiểm thử lỗi ở từng ranh giới
+## 15. Boundary Testing Across Failure Modes
 
-Kiểm thử ba hiện tượng phải **kết hợp**, không chỉ kiểm từng trường hợp đơn lẻ.
+Test the three phenomena **together**, not purely in isolation.
 
-| Ca kiểm thử | Đầu vào/điều kiện | Kết quả phải đúng |
+| Test Case | Input / Condition | Required Outcome |
 |---|---|---|
-| Gửi lại cùng event | Cùng `sourceId,eventId` và payload, khác attempt | Đóng góp một lần; lần sau `REDELIVERY` |
-| Nội dung giống, ID khác | Hai event cùng tiền và thời điểm, ID riêng | Cả hai được giữ |
-| Cùng ID, payload khác | Thay amount/eventTime nhưng giữ eventId | `IDENTITY_CONFLICT`, không âm thầm cộng/ghi đè |
-| Timestamp sai thứ tự | Event 10:04 đến trước event 10:01, còn hạn | Cùng tổng cuối cho phép cộng append-only |
-| Sát ranh giới cửa sổ | Event đúng 10:05:00 | Vào cửa sổ kế tiếp theo `[start,end)` |
-| Watermark chạm window end | Watermark = 10:05 | Phát INITIAL theo quy tắc ví dụ |
-| Late nhưng còn hạn | Event 10:03 sau watermark 10:05, trước 10:07 | Nhận và phát UPDATE |
-| Quá hạn | Event 10:02 sau watermark 10:07 | `TOO_LATE`; không tạo lại cửa sổ cũ |
-| Watermark nhảy xa | Từ trước end đến sau close | FINAL trực tiếp, không nhân output |
-| Watermark lùi | Gửi watermark nhỏ hơn watermark cũ | Bị từ chối |
-| Cùng source event ở partition khác | Replay sau repartition/rescale | Dedup state vẫn phân biệt theo identity |
-| UPSERT sai thứ tự | v3 tới trước v2 | Full after-image không bị v2 ghi lùi |
-| Delta thiếu phiên bản | Nhận v1 rồi v3 thiếu v2 | Buffer/reconcile, không áp patch tùy ý |
-| DELETE đến muộn | DELETE revision 4 sau UPSERT revision 5 | Không xóa nhầm entity mới hơn |
-| Sửa khóa nhóm/cửa sổ | Update amount/time/customer | Trừ đóng góp cũ, cộng mới; báo cáo được sửa |
-| Sink commit rồi crash | Output đã ghi, checkpoint chưa cập nhật | Replay không nhân tác động |
-| State TTL hết trước replay | Event cũ được gửi lại sau expiration | Hành vi theo phạm vi retention; sink vẫn có bảo vệ nếu cam kết |
-| Join nhiều bản tham chiếu | Một event ghép nhiều dòng | Kiểm fan-out, cardinality và grain |
-| Dữ liệu rất lớn | Nhiều key, watermark chậm, sink nghẽn | Backpressure/quota, không drop âm thầm |
+| Redeliver same event | Same `sourceId,eventId` and payload, new attempt | Contributes once; subsequent marked `REDELIVERY` |
+| Identical content, different ID | Two events sharing amount & timestamp, distinct IDs | Both retained |
+| Same ID, differing payload | Changed amount/eventTime with same eventId | `IDENTITY_CONFLICT`, never silently added/overwritten |
+| Out-of-order timestamps | Event 10:04 arrives before 10:01, within grace | Same final append-only sum |
+| Window boundary exact hit | Event at exactly 10:05:00 | Lands in next window per `[start,end)` |
+| Watermark hits window end | Watermark = 10:05 | Emits INITIAL per demo rules |
+| Late yet within grace | Event 10:03 after watermark 10:05, before 10:07 | Accepted and emits UPDATE |
+| Too late | Event 10:02 after watermark 10:07 | `TOO_LATE`; does not recreate closed window |
+| Large watermark jump | Jumps from before end past close | Direct FINAL, no duplicate emissions |
+| Watermark regression | Watermark earlier than previous | Rejected |
+| Same source event on another partition | Replay after repartition/rescale | Dedup state still recognizes identity |
+| Out-of-order UPSERT | v3 arrives before v2 | Full after-image is not overwritten by stale v2 |
+| Delta missing version | Receives v1 then v3 missing v2 | Buffers/reconciles; never applies patches blindly |
+| Late DELETE | DELETE revision 4 after UPSERT revision 5 | Never deletes newer entity |
+| Key/window change | Updates amount/time/customer | Retracts old group, adds new; report revised |
+| Crash after sink commit | Output persisted, checkpoint behind | Replay does not multiply effects |
+| State TTL expires pre-replay | Old event redelivered past TTL | Follows retention scope; sink protects if contracted |
+| Multi-row reference join | One event joins multiple rows | Verify fan-out, cardinality, and grain |
+| High scale | Many keys, lagging watermarks, slow sink | Backpressure/quotas engage; zero silent drops |
 
-### Kiểm tra trực tiếp bộ mô phỏng Java
+### Testing the Java Simulator Directly
 
-Sử dụng các biến ở mục 7.3:
+Using the variables from Section 7.3:
 
 ```java
 if (d1 != EventDecision.ACCEPTED
@@ -771,8 +771,8 @@ if (processor.accept(conflictingE02)
     throw new AssertionError("Same ID with changed payload must conflict");
 }
 
-// Một khách mới xuất hiện muộn sau trigger window end:
-// vẫn cần INITIAL ngay nếu chưa quá allowed lateness.
+// New customer arriving late after window-end trigger:
+// still emits INITIAL immediately if within allowed lateness.
 EventTimePaymentWindows lateFirst =
     new EventTimePaymentWindows(Duration.ofMinutes(2));
 lateFirst.advanceWatermark(t0.plusSeconds(300));
@@ -787,38 +787,38 @@ if (firstArrival != EventDecision.ACCEPTED
 }
 ```
 
-**Test này chỉ kiểm thuật toán trong một JVM.** Để kiểm production, cần thử stop/restart giữa sink commit và checkpoint, chuyển state khi rescale, partition chậm, thay đổi watermark tại biên, giới hạn TTL, kết quả quá muộn sang side output bền, và so snapshot cuối với một bản tính lại từ event log đã chốt.
+**These tests verify only single-JVM algorithm behavior.** Production testing must cover stop/restart between sink commit and checkpoint, state migration on rescale, lagging partitions, boundary watermarks, TTL limits, durable side outputs for too-late arrivals, and comparing final snapshots against recomputations from finalized event logs.
 
-### Kiểm thử thay đổi thứ tự arrival
+### Testing Arrival Order Permutations
 
-Với tập append-only hữu hạn không có late cutoff và không trùng identity, hoán vị thứ tự nhận phải cho **cùng kết quả cuối** sau khi chốt. Nhưng nếu chủ động thay **vị trí advanceWatermark** giữa các lần nhận, một event có thể chuyển từ ACCEPTED thành TOO_LATE theo hợp đồng runtime. Do đó:
+Over a finite append-only set with no late cutoff and unique identities, permuting arrival order must yield **identical finalized results**. Yet actively shifting **where `advanceWatermark` runs** relative to deliveries can move an event between ACCEPTED and TOO_LATE per runtime contract. Therefore:
 
-- Kiểm thử tính giao hoán của aggregate trên **cùng tập event hợp lệ**.
-- Kiểm thử riêng **chính sách lateness** trên tiến trình watermark/cửa sổ đã công bố.
-- Không đòi “mọi cách đảo arrival đều có cùng kết quả” khi cách đảo làm thay đổi thời điểm đóng nhận dữ liệu.
+- Test aggregate commutativity over **the same valid event set**.
+- Test **lateness policy** separately against published watermark/window progressions.
+- Never demand "every arrival permutation gives the same result" when permutations cross window closure boundaries.
 
-## 16. Metrics và đối soát để biết kết quả có đáng tin
+## 16. Metrics and Reconciliation to Trust Outputs
 
-Nên ghi metric theo stage, source và loại lỗi:
+Track metrics per stage, source, and error category:
 
-| Metric | Cách diễn giải |
+| Metric | Interpretation |
 |---|---|
-| `delivery_attempts` | Số lượt nhận, bao gồm retry/replay |
-| `first_seen_events` | Số event identity lần đầu được chấp nhận trong phạm vi state |
-| `redelivery_attempts` | Lượt nhận trùng ID/payload |
-| `identity_conflicts` | Cùng ID nhưng payload nghiệp vụ khác |
-| `too_late_events` | Event đến sau hạn cập nhật cửa sổ theo policy |
-| `invalid_events` | Lỗi schema, khóa, đơn vị, thời gian |
-| `watermark_lag` / `idle_partitions` | Tiến độ event-time và partition chặn tiến độ |
-| `window_open_count` / `window_finalized_count` | Vòng đời window state |
-| `late_update_emissions` | Số bản cập nhật output do dữ liệu muộn |
-| `dedup_state_entries` / `state_evictions` | Áp lực bộ nhớ và phạm vi bảo vệ replay |
-| `stale_revisions` / `revision_conflicts` | Sai thứ tự và xung đột changelog |
-| `sink_retries` / `unknown_commit_outcomes` | Rủi ro output trùng hoặc thiếu |
-| `checkpoint_duration` / `restore_failures` | Khả năng phục hồi pipeline |
-| `backpressure_time` / `pending_bytes` | Tài nguyên, nghẽn tải và nguy cơ overflow |
+| `delivery_attempts` | Total receipts including retries/replays |
+| `first_seen_events` | Distinct event identities accepted within state scope |
+| `redelivery_attempts` | Receipts matching prior ID/payload |
+| `identity_conflicts` | Same ID with differing business payload |
+| `too_late_events` | Events arriving past window update deadline per policy |
+| `invalid_events` | Schema, key, unit, or timestamp errors |
+| `watermark_lag` / `idle_partitions` | Event-time progress and stalled partitions |
+| `window_open_count` / `window_finalized_count` | Window state lifecycle |
+| `late_update_emissions` | Output updates triggered by late data |
+| `dedup_state_entries` / `state_evictions` | Memory pressure and replay protection horizon |
+| `stale_revisions` / `revision_conflicts` | Out-of-order and changelog conflicts |
+| `sink_retries` / `unknown_commit_outcomes` | Risk of duplicate or missing outputs |
+| `checkpoint_duration` / `restore_failures` | Pipeline recoverability |
+| `backpressure_time` / `pending_bytes` | Resource pressure, bottlenecks, overflow risk |
 
-Trong một tập đầu vào hữu hạn mà mọi lượt nhận được phân loại vào **đúng một nhánh**, có thể đối soát:
+In a finite input set where each receipt falls into **exactly one branch**, reconcile:
 
 \[
 \text{deliveryAttempts}=
@@ -829,28 +829,28 @@ Trong một tập đầu vào hữu hạn mà mọi lượt nhận được phâ
 \text{invalidAttempts}.
 \]
 
-Phương trình chỉ đúng khi các nhánh **rời nhau theo chính sách phân loại** và cùng phạm vi/cutoff. Trong code mẫu, identity được kiểm **trước** lateness nên một bản gửi lại đến sau deadline được ghi là `REDELIVERY`; nó không đồng thời được tính vào `TOO_LATE`. Nếu muốn đo số “bản gửi lại cũng đến quá hạn”, đó là **metric chồng lấn**, không cộng nó như một nhánh độc lập vào phương trình.
+This identity holds only when branches are **mutually exclusive under classification rules** and share scope/cutoff. In the sample code, identity is checked **before** lateness, so a redelivery arriving past deadline classifies as `REDELIVERY`, never double-counted into `TOO_LATE`. Measuring "redeliveries that were also past deadline" is an **overlapping metric**; never add it as an independent branch in that equation.
 
-### Cần phân biệt kết quả đã phát và giá trị cuối
+### Distinguish Emitted Messages from Final Values
 
-Nếu một cửa sổ phát INITIAL, UPDATE và FINAL, `output_messages=3` nhưng **số cửa sổ logic chỉ là 1**. Tính KPI dựa trên trạng thái mới nhất có version hoặc changelog đúng quy tắc; không cộng số thông điệp output thành số lần giao dịch. Có thể lưu `snapshotId`, watermark/cutoff, schema version và chính sách lateness để tái lập và đối soát.
+If one window emits INITIAL, UPDATE, and FINAL, `output_messages=3` yet **logical window count is 1**. Compute KPIs from the latest versioned state or properly folded changelogs; never sum output message counts as transaction counts. Persist `snapshotId`, watermark/cutoff, schema version, and lateness policy for reproducibility and reconciliation.
 
-## 17. Checklist thiết kế trước khi triển khai
+## 17. Pre-Implementation Design Checklist
 
-1. **Danh tính event** là gì? Khóa có bao gồm namespace/source/tenant không? Producer có giữ nguyên ID khi retry không?
-2. **Payload bất biến hay event cập nhật trạng thái?** Nếu có revision/DELETE, thứ tự nguồn và chính sách conflict đã rõ chưa?
-3. **Event time** được lấy từ đâu, timezone/độ phân giải thế nào, có thể sửa hồi tố không?
-4. **Watermark** được xác định theo partition nào? Có idle partition và điều kiện tiến độ đúng với nguồn không?
-5. **Window** dùng loại tumbling/sliding/session nào, khoảng `[start,end)` và allowed lateness cụ thể ra sao?
-6. **TOO_LATE** là không nhận vào cửa sổ thường hay không bao giờ được sửa báo cáo? Có side output/backfill/correction path không?
-7. **Dedup TTL** có đủ cho retry, restore, log retention và backfill không? Sink có idempotency bền nếu marker hết hạn không?
-8. **Mọi update/retraction** có khóa output và version ổn định để consumer không cộng nhiều lần các bản tổng không?
-9. **Change out-of-order** có full after-image hay delta/patch? Có thể bỏ gap hay phải buffer/reconcile?
-10. **Join** có yêu cầu state hai phía, temporal version, fan-out và thời hạn match rõ ràng không?
-11. **Checkpoint** có lưu state, offsets, timers/watermark và phối hợp sink theo mức bảo đảm đã công bố không?
-12. **Phân tán** có ownership theo key, rescale, conditional write/fencing và cùng schema/normalization trên mọi worker không?
-13. **Tài nguyên** có quota theo key/bytes/age/in-flight và cơ chế backpressure/retry có giới hạn không?
-14. **Đối soát** có cùng cutoff, event identity, đơn vị và các nhánh lỗi được ghi nhận không?
-15. **Kiểm thử** đã có replay, out-of-order, đúng biên window, late sau finalize, crash, rescale và xung đột payload/version chưa?
+1. **Event identity:** What is it? Do keys include namespace/source/tenant? Do producers preserve IDs across retries?
+2. **Immutable payload or state updates?** If revisions/DELETEs exist, are source ordering and conflict rules explicit?
+3. **Event time:** Where is it sourced, what timezone/resolution applies, and can it be backdated?
+4. **Watermarks:** Which partitions drive them? Are idle partitions and source progress rules accurate?
+5. **Windows:** Tumbling/sliding/session, exact `[start,end)` bounds, and allowed lateness?
+6. **TOO_LATE:** Excluded only from regular windows, or permanently ignored in reports? Is there a side-output/backfill/correction path?
+7. **Dedup TTL:** Long enough for retries, restores, log retention, and backfills? Does the sink have durable idempotency if markers expire?
+8. **Updates/retractions:** Do outputs have stable keys and versions so consumers never sum provisional snapshots?
+9. **Out-of-order changes:** Full after-images or deltas/patches? Can gaps be skipped, or must they buffer/reconcile?
+10. **Joins:** Dual-sided state, temporal versions, fan-out caps, and match horizons defined?
+11. **Checkpoints:** Do checkpoints align state, offsets, timers/watermarks, and sinks per stated guarantees?
+12. **Distribution:** Per-key ownership, rescaling, conditional writes/fencing, and identical schemas/normalization across workers?
+13. **Resources:** Quotas by key/bytes/age/in-flight plus bounded retries and backpressure?
+14. **Reconciliation:** Shared cutoffs, event identities, units, and explicit error-branch accounting?
+15. **Testing:** Replays, out-of-order arrivals, exact window boundaries, post-final late data, crashes, rescales, and payload/version conflicts covered?
 
-**Kết luận:** để xử lý sự kiện lặp, đến trễ hoặc sai thứ tự, pipeline cần **ba lớp quy tắc đồng thời**: khóa định danh và idempotency để không áp cùng sự kiện hai lần; event-time, watermark và allowed lateness để quyết định khi nào một đóng góp còn được nhận vào cửa sổ; revision và state transition để không ghi lùi các thay đổi nghiệp vụ. Khi kết hợp chúng với output versioned upsert, checkpoint, state retention, backpressure và kiểm thử tại các ranh giới, hệ thống DATA_PROCESSING có thể tổng hợp và làm giàu dữ liệu streaming mà vẫn truy vết, đối soát và phục hồi được sau lỗi.
+**Conclusion:** handling duplicate, late, or out-of-order events requires **three coordinated layers of rules**: identity keys and idempotency so events never apply twice; event time, watermarks, and allowed lateness to decide when contributions enter windows; and revisions plus state transitions so business state never regresses. Combined with versioned upsert outputs, checkpoints, state retention, backpressure, and boundary tests, DATA_PROCESSING pipelines can aggregate and enrich streaming data while staying traceable, reconcilable, and resilient to failures.

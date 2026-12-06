@@ -1,907 +1,907 @@
-# Phân biệt lỗi ứng dụng với lỗi mạng, lưu trữ và lớp điều phối
+# Distinguishing Application Errors from Network, Storage, and Orchestration Layer Failures
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After completing this lesson, learners will be able to:
 
-- Giải thích bốn nhóm nguyên nhân thường bị nhầm lẫn khi dịch vụ có lỗi: **ứng dụng (application)**, **mạng (network)**, **lưu trữ (storage/data path)** và **lớp điều phối (orchestration/control plane)**; nhận biết chúng có thể tác động lẫn nhau.
-- Phân biệt **triệu chứng quan sát**, **nguyên nhân gần**, **nguyên nhân hệ thống** và **giả thuyết chưa được xác minh**.
-- Truy vết đường đi của request từ người dùng đến DNS, load balancer, ingress, service, pod/VM, dependency và dữ liệu để chọn **phép kiểm tra phân biệt giả thuyết**.
-- Đọc đúng các tín hiệu như HTTP 5xx, timeout, DNS failure, TCP reset, TLS error, `CrashLoopBackOff`, `Pending`, `NotReady`, mount error, I/O latency và control-plane timeout.
-- Tổ chức triage an toàn với **Incident Command**, service owner, Platform/SRE, Network, Storage/Database và nhóm phụ thuộc; giữ một nguồn thông tin và quyết định có trách nhiệm.
-- Thực hiện những kiểm tra **chủ yếu chỉ đọc** bằng dashboard, tracing, Kubernetes và Linux; tránh xóa pod/node/PVC, restart hàng loạt hoặc thay routing khi chưa có bằng chứng và guardrail.
-- Chọn phương án giảm thiểu đúng tầng, xác minh hiệu quả bằng **SLI, hành trình người dùng, tính đúng của dữ liệu, backlog và năng lực dự phòng**.
-- Viết runbook, sơ đồ quyết định, diễn tập và postmortem không đổ lỗi nhằm giảm thời gian chẩn đoán sai và phòng ngừa lặp sự cố.
+- Explain the four cause categories commonly confused when a service fails: **application**, **network**, **storage/data path**, and **orchestration/control plane**; recognize how they interact.
+- Distinguish **observed symptoms**, **proximate causes**, **systemic causes**, and **unverified hypotheses**.
+- Trace a request path from the user through DNS, load balancer, ingress, service, pod/VM, dependencies, and data to select a **hypothesis-discriminating test**.
+- Interpret signals accurately, including HTTP 5xx, timeouts, DNS failures, TCP resets, TLS errors, `CrashLoopBackOff`, `Pending`, `NotReady`, mount errors, I/O latency, and control-plane timeouts.
+- Organize safe triage with **Incident Command**, service owners, Platform/SRE, Network, Storage/Database, and dependency teams; maintain a single source of truth and accountable decisions.
+- Execute **primarily read-only** checks via dashboards, tracing, Kubernetes, and Linux; avoid deleting pods/nodes/PVCs, mass restarts, or changing routing without evidence and guardrails.
+- Select mitigations at the right layer and verify effectiveness via **SLIs, user journeys, data correctness, backlog, and redundancy capacity**.
+- Author runbooks, decision trees, drills, and blameless postmortems to reduce misdiagnosis time and prevent repeat incidents.
 
-Bài học thuộc chương **Sự cố nền tảng** của module **DEVOPS_INCIDENT_MANAGEMENT**. Module hướng tới năng lực quản lý sự cố từ **phát hiện, phân cấp mức độ ảnh hưởng và Incident Command đến điều tra, giảm thiểu, xác nhận khôi phục**, đồng thời học **truyền thông trong khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập**. Trong một incident, việc phân biệt lỗi giữa các tầng không nhằm tranh luận “đội nào có lỗi”, mà giúp **chọn đúng hành động giảm tác động và tránh làm hỏng những thành phần đang khỏe**.
+This lesson belongs to the **Platform Incidents** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. The module builds service incident management capabilities from **detection, impact triage, and Incident Command to investigation, mitigation, and recovery verification**, while teaching **emergency communications, blameless postmortems, runbook improvements, and drills**. During an incident, distinguishing failures across layers is not about arguing "which team is at fault," but about **choosing the right action to reduce impact and avoiding breaking healthy components**.
 
-> **Nguyên tắc:** HTTP 503 không mặc nhiên là bug ứng dụng; node `NotReady` không mặc nhiên là máy chết; PVC `Bound` không chứng minh I/O hoạt động; và `Pod Running` không đồng nghĩa người dùng giao dịch được. Luôn hỏi: **tín hiệu đo ở đâu, thể hiện điều gì, không thể hiện điều gì, và phép kiểm tra kế tiếp nào có khả năng phân biệt các giả thuyết?**
+> **Principle:** HTTP 503 is not automatically an application bug; node `NotReady` does not automatically mean a dead machine; PVC `Bound` does not prove I/O works; and `Pod Running` does not mean users can transact. Always ask: **where is the signal measured, what does it show, what does it not show, and which next test best discriminates between hypotheses?**
 
-## 1. Bốn nhóm lỗi và ranh giới trách nhiệm kỹ thuật
+## 1. Four Failure Categories and Technical Responsibility Boundaries
 
-Một dịch vụ có thể trả cùng triệu chứng “request timeout” vì nhiều nguyên nhân. Vì vậy, tên nhóm lỗi là **mô hình phân tích**, không phải kết luận về đội chịu trách nhiệm.
+A service may return the exact same "request timeout" symptom for many reasons. Therefore, failure category names serve as an **analytical model**, not a verdict on which team is to blame.
 
-| Nhóm | Đối tượng thường liên quan | Dấu hiệu gợi ý | Điều không được suy ra |
+| Category | Typical Components Involved | Indicative Signals | What Must Not Be Inferred |
 | --- | --- | --- | --- |
-| **Ứng dụng** | Code, config, runtime, dependency client, thread/goroutine, connection pool | Exception, crash, deploy mới, saturation nội bộ, route sai | Có stack trace không chứng minh bug ứng dụng là nguyên nhân gốc |
-| **Mạng** | DNS, route, firewall, CNI, service mesh, TCP, TLS, LB, NAT, kết nối giữa zone | DNS lookup failure, packet loss, connect timeout, handshake error | Network timeout không luôn là lỗi hạ tầng mạng; backend quá tải cũng gây timeout |
-| **Lưu trữ / dữ liệu** | Block/file/object storage, filesystem, database disk, volume, replication | I/O timeout, read-only filesystem, mount/attach failure, latency ghi tăng | `PVC Bound` hoặc database process running không chứng minh dữ liệu ghi đúng |
-| **Điều phối** | Kubernetes scheduler/controllers, node agent, autoscaler, deployment, service discovery/controller, cloud API | Pod `Pending`, replica không đủ, rollout kẹt, scheduler không đặt workload | `kubectl` timeout không đồng nghĩa mọi ứng dụng đang ngừng phục vụ |
+| **Application** | Code, config, runtime, dependency clients, threads/goroutines, connection pools | Exceptions, crashes, recent deploy, internal saturation, wrong route | Having a stack trace does not prove an app bug is the root cause |
+| **Network** | DNS, routes, firewalls, CNI, service mesh, TCP, TLS, LB, NAT, inter-zone links | DNS lookup failure, packet loss, connect timeout, handshake error | A network timeout is not always a network infrastructure fault; overloaded backends also time out |
+| **Storage / data** | Block/file/object storage, filesystems, database disks, volumes, replication | I/O timeouts, read-only filesystem, mount/attach failures, rising write latency | `PVC Bound` or a running database process does not prove data is written correctly |
+| **Orchestration** | Kubernetes scheduler/controllers, node agents, autoscalers, deployments, service discovery/controllers, cloud API | Pod `Pending`, insufficient replicas, stuck rollout, scheduler unable to place workload | `kubectl` timing out does not mean every application has stopped serving |
 
-Có hai trục khác cần xét **song song**:
+Two additional axes must be considered **in parallel**:
 
-- **Data plane:** đường thực tế xử lý request/đọc ghi dữ liệu của người dùng.
-- **Control plane:** đường cấu hình, quan sát, điều phối, quản lý lịch triển khai hoặc tạo tài nguyên.
+- **Data plane:** the actual path handling user requests and data reads/writes.
+- **Control plane:** the path for configuration, observation, orchestration, deployment scheduling, or resource provisioning.
 
-Sự cố control plane có thể làm đội không scale/rollback được trong khi workload hiện tại vẫn phục vụ. Ngược lại, control plane xanh không bảo đảm data plane khỏe.
+A control-plane incident may prevent teams from scaling or rolling back while existing workloads continue serving. Conversely, a green control plane does not guarantee a healthy data plane.
 
-### 1.1. Ranh giới không cứng
+### 1.1. Boundaries Are Not Rigid
 
-Ví dụ:
+Examples:
 
-- Deploy ứng dụng mới có cấu hình sai địa chỉ database → DNS/TCP báo lỗi, nhưng thay đổi kích hoạt nằm ở **config ứng dụng**.
-- CNI không cấp được network cho pod → pod không phục vụ và rollout kẹt, vừa có triệu chứng **điều phối**, vừa có lỗi **network**.
-- Lưu trữ chậm khiến database query kéo dài → ứng dụng hết connection pool, HTTP 503, auto-scaler tăng pod nhưng không giúp.
-- Mất API server → scheduler không lập lịch được pod mới; data plane cũ vẫn chạy cho đến khi thiếu capacity.
-- Một lỗi chung của IAM/KMS → nhiều dịch vụ không đọc secret hoặc giải mã volume; không thuộc duy nhất một trong bốn nhóm.
+- Deploying a new application version with a wrong database address → DNS/TCP reports errors, yet the triggering change lies in **application config**.
+- CNI fails to allocate networking for pods → pods fail to serve and rollouts stall, exhibiting both **orchestration** symptoms and **network** errors.
+- Slow storage drags out database queries → the app exhausts its connection pool, returns HTTP 503, and the autoscaler adds pods without helping.
+- Loss of the API server → the scheduler cannot schedule new pods; the old data plane keeps running until capacity runs out.
+- A shared IAM/KMS failure → multiple services fail to read secrets or decrypt volumes; this belongs to no single one of the four categories alone.
 
-**Hãy tách “tầng phát triệu chứng” khỏi “tầng chứa điều kiện kích hoạt”**. Incident có thể mang nhiều nhãn kỹ thuật và nhiều workstream, nhưng chỉ cần một timeline/Incident Command thống nhất.
+**Separate the "symptom-emitting layer" from the "layer containing the trigger."** An incident may carry multiple technical labels and multiple workstreams while requiring a single unified timeline and Incident Command.
 
-## 2. Từ người dùng tới dữ liệu: vẽ đường đi request
+## 2. From User to Data: Mapping the Request Path
 
-Một request tới Payment API có thể đi qua nhiều thành phần. Không kiểm tra theo thứ tự sẽ khiến việc “restart pod” trở thành phản xạ thay vì chẩn đoán.
+A request to a Payment API passes through multiple components. Checking out of order turns "restart the pod" into a reflex instead of a diagnosis.
 
 ~~~mermaid
 flowchart LR
     U["Client / Synthetic"] --> D["DNS"]
     D --> E["Edge / LB / Ingress"]
     E --> S["Service discovery / route"]
-    S --> P["Pod / VM ứng dụng"]
-    P --> M["Service mesh / mạng nội bộ"]
+    S --> P["Application Pod / VM"]
+    P --> M["Service mesh / internal network"]
     M --> DB["Database / Queue / Storage"]
     P --> V["External provider"]
-    C["Scheduler / Controller / Cloud API"] -. "Tạo, đặt và cấu hình workload" .-> P
-    C -. "Cập nhật endpoint và tài nguyên" .-> S
+    C["Scheduler / Controller / Cloud API"] -. "Creates, places, and configures workloads" .-> P
+    C -. "Updates endpoints and resources" .-> S
 ~~~
 
-### 2.1. Phân biệt đoạn request bằng phép đo
+### 2.1. Distinguishing Request Hops Through Measurements
 
-| Chặng | Câu hỏi nên hỏi | Quan sát phù hợp |
+| Hop | Questions to Ask | Appropriate Observations |
 | --- | --- | --- |
-| **Client → DNS** | Tên phân giải đúng IP/record tại vantage point nào? | DNS query, TTL/cache, resolver logs |
-| **DNS → LB** | Có kết nối TCP/TLS được? LB có listener và certificate hợp lệ? | TCP connect time, TLS handshake, LB connection metrics |
-| **LB → target** | Health check và routing đang chọn backend nào? | Healthy targets, endpoint list, LB 502/503/504 |
-| **Service → pod/VM** | Có endpoint ready, pod đúng port/protocol, network policy cho phép? | EndpointSlice, readiness, route, CNI |
-| **Ứng dụng** | Request vào process chưa? Route/middleware/auth/config có lỗi? | Trace, request logs, exception, app latency |
-| **Ứng dụng → dependency** | Connect/pool/timeout/TLS tới DB, queue, vendor ra sao? | Dependency spans, errors, conn pool, DB metrics |
-| **Dữ liệu** | Đọc/ghi có thành công và đúng nghiệp vụ? | Storage I/O, transaction test, replication, backlog |
-| **Điều phối** | Replica, rollout, node placement và scaling có đúng? | Deployment conditions, scheduler events, node/volume state |
+| **Client → DNS** | Does the hostname resolve to the expected IP/record from which vantage point? | DNS queries, TTL/cache, resolver logs |
+| **DNS → LB** | Can TCP/TLS connect? Does the LB have valid listeners and certificates? | TCP connect time, TLS handshake, LB connection metrics |
+| **LB → target** | Which backends are health checks and routing selecting? | Healthy targets, endpoint lists, LB 502/503/504 |
+| **Service → pod/VM** | Are endpoints ready, ports/protocols right, and network policies permitting? | EndpointSlice, readiness, routes, CNI |
+| **Application** | Did requests reach the process? Are routes/middleware/auth/config failing? | Traces, request logs, exceptions, app latency |
+| **Application → dependency** | How are connect/pool/timeout/TLS behaving toward DB, queue, or vendors? | Dependency spans, errors, conn pools, DB metrics |
+| **Data** | Do reads/writes succeed and satisfy business logic? | Storage I/O, transaction tests, replication, backlog |
+| **Orchestration** | Are replicas, rollouts, node placement, and scaling working properly? | Deployment conditions, scheduler events, node/volume states |
 
-Một cách triage tốt là xác định **request đã đi được đến chặng nào**, rồi kiểm tra đầu tiên chặng bị đứt. Không thể rút ra điều đó từ một dashboard CPU tổng hợp.
+Good triage identifies **how far along the path the request actually reached**, then inspects the broken hop first. You cannot derive that from an aggregate CPU dashboard.
 
-### 2.2. Bốn câu hỏi về vị trí quan sát
+### 2.2. Four Questions About Observation Perspective
 
-1. **Ai đo?** Client ngoài hệ thống, LB, sidecar, ứng dụng, database hay control plane?
-2. **Đo từ đâu?** Region, AZ, node, namespace, VPC, thiết bị người dùng?
-3. **Đo gì?** Kết nối, giao thức, request thành công, dữ liệu được commit hay khả năng điều khiển?
-4. **Ở thời điểm nào?** Timestamp có timezone, cửa sổ quan sát, trước/sau deployment hoặc failover?
+1. **Who is measuring?** External client, LB, sidecar, application, database, or control plane?
+2. **Where is it measured from?** Region, AZ, node, namespace, VPC, user device?
+3. **What is being measured?** Connectivity, protocol, request success, committed data, or control capability?
+4. **At what time?** Timestamps with timezones, observation windows, before/after deployment or failover?
 
-Hai phép kiểm tra `curl` từ hai nơi có thể cho kết quả khác nhau **và cả hai đều đúng trong phạm vi của chúng**.
+Two `curl` checks from two different locations can produce different results **and both be accurate within their scope**.
 
-## 3. Triệu chứng, nguyên nhân gần và nguyên nhân hệ thống
+## 3. Symptoms, Proximate Causes, and Systemic Causes
 
-Không nên nhầm ba cấp:
+Do not confuse these three levels:
 
-- **Triệu chứng:** “Payment API 5xx tăng”.
-- **Nguyên nhân gần được xác minh:** “App request thất bại vì kết nối DB timeout”.
-- **Điều kiện hệ thống gây ra:** ví dụ “route đến DB qua AZ B bị lỗi sau thay đổi network” hoặc “DB quá tải do query mới”; phải kiểm tra bằng bằng chứng.
+- **Symptom:** "Payment API 5xx rising."
+- **Verified proximate cause:** "App requests fail because DB connections time out."
+- **Underlying systemic condition:** for example, "route to DB through AZ B broke after a network change" or "DB overloaded by a new query"; must be verified with evidence.
 
-### 3.1. Bảng “cùng triệu chứng, nhiều giả thuyết”
+### 3.1. "Same Symptom, Multiple Hypotheses" Table
 
-| Triệu chứng | Ứng dụng | Mạng | Lưu trữ/dữ liệu | Điều phối |
+| Symptom | Application | Network | Storage/Data | Orchestration |
 | --- | --- | --- | --- | --- |
-| **HTTP 503** | App tự trả do quá tải/pool hết | LB không đến được backend | DB không ghi được làm app fail fast | Service không có endpoint ready sau rollout |
-| **HTTP 504 / timeout** | Handler treo hoặc downstream call kéo dài | Packet loss, route, proxy timeout | I/O hoặc DB query chậm | Pod thiếu capacity, autoscaler không scale |
-| **Connection refused** | Process không listen port đúng | Port đích có TCP RST, chính sách proxy hoặc target sai | Thường gián tiếp | Service target tới pod cũ/port sai |
-| **DNS resolution error** | App dùng hostname sai | DNS resolver, CoreDNS, upstream lỗi | Không trực tiếp, trừ phụ thuộc DNS dùng chung | Cấu hình DNS pod/service/controller không đúng |
-| **Pod restart** | Crash, OOM, probe cấu hình không phù hợp | Probe không tới được endpoint | Startup chờ volume/DB; filesystem read-only | Node eviction/rollout hoặc kubelet quyết định restart |
-| **Pod Pending** | Resource requests quá cao trong manifest | CNI chỉ thường bộc lộ ở giai đoạn tạo sandbox sau schedule | PVC unbound/topology | Thiếu node, taint, affinity, quota hoặc scheduler lỗi |
-| **Giao dịch chậm** | Query/code không hiệu quả | RTT tăng, packet retransmit | DB/volume IOPS bão hòa | Placement lệch zone, replica thiếu |
-| **Node NotReady** | Không phải bằng chứng lỗi code ứng dụng | Node không liên lạc API | Disk pressure/I/O treo | Kubelet, node controller, API path lỗi |
+| **HTTP 503** | App returns 503 due to overload/exhausted pool | LB cannot reach backend | DB cannot write, causing app to fail fast | Service has no ready endpoints after rollout |
+| **HTTP 504 / timeout** | Handler hung or downstream call prolonged | Packet loss, route, proxy timeout | Slow I/O or slow DB queries | Pods lack capacity, autoscaler cannot scale |
+| **Connection refused** | Process not listening on right port | Destination port sends TCP RST, proxy policy, or wrong target | Usually indirect | Service targets old pod/wrong port |
+| **DNS resolution error** | App uses wrong hostname | DNS resolver, CoreDNS, or upstream fault | Indirect, unless sharing DNS dependency | Pod/service/controller DNS config incorrect |
+| **Pod restart** | Crash, OOM, misconfigured probes | Probe cannot reach endpoint | Startup waits on volume/DB; read-only filesystem | Node eviction/rollout or kubelet restart decision |
+| **Pod Pending** | Resource requests too high in manifest | CNI typically surfaces at sandbox creation after scheduling | Unbound PVC/topology mismatch | Missing nodes, taints, affinity, quota, or scheduler issue |
+| **Slow transactions** | Inefficient queries/code | Rising RTT, packet retransmits | Saturated DB/volume IOPS | Skewed zone placement, missing replicas |
+| **Node NotReady** | Not proof of app code bug | Node cannot reach API | Disk pressure/hung I/O | Kubelet, node controller, API path error |
 
-Bảng là **gợi ý hình thành giả thuyết**, không phải thuật toán quyết định nguyên nhân. Một lỗi có thể tạo nhiều hàng triệu chứng.
+This table **guides hypothesis generation**, not a deterministic root-cause algorithm. One fault can generate symptoms across multiple rows.
 
-### 3.2. Phân biệt tương quan và nhân quả
+### 3.2. Distinguishing Correlation from Causation
 
-“5xx bắt đầu sau deploy” là một tương quan đáng xem; chưa chứng minh deploy gây lỗi. Có thể đúng lúc đó provider DNS lỗi. Ngược lại, “tất cả pod lỗi đều ở AZ B” gợi ý failure domain, nhưng vẫn cần kiểm tra cấu hình ứng dụng riêng ở AZ B.
+"5xx started after deploy" is a correlation worth investigating; it does not prove the deploy caused the fault. Provider DNS might have failed at that exact moment. Conversely, "all failing pods are in AZ B" suggests a failure domain, yet still requires checking AZ B-specific application configuration.
 
-Hãy thu:
+Collect:
 
-- **Timeline sự kiện**: alert bắt đầu, deployment/change, route, node/VM/storage events.
-- **Cohort so sánh**: phiên bản cũ/mới, AZ A/B, pod khỏe/lỗi, request path.
-- **Sự khác biệt duy nhất** mà phép kiểm tra có thể cô lập.
-- **Bằng chứng phản bác**: có pod cùng phiên bản ở zone khỏe không? Có request cùng route không lỗi không?
+- **Event timeline**: alert onset, deployments/changes, routes, node/VM/storage events.
+- **Comparison cohorts**: old/new versions, AZ A/B, healthy/failing pods, request paths.
+- **The single differentiating factor** that a test can isolate.
+- **Disproving evidence**: are pods running the same version in a healthy zone unaffected? Are requests on the same route succeeding elsewhere?
 
-Đưa vào incident log cả **giả thuyết bị bác bỏ** để responder sau không lặp lại các phép thử nguy hiểm.
+Record **disproved hypotheses** in the incident log so subsequent responders do not repeat hazardous tests.
 
-## 4. Phân cấp tác động và tổ chức Incident Command
+## 4. Impact Triage and Organizing Incident Command
 
-Triage tầng lỗi không thay thế câu hỏi đầu tiên: **người dùng và dữ liệu đang bị ảnh hưởng ra sao?**
+Layer-level triage never replaces the first question: **how are users and data being impacted?**
 
-### 4.1. Dữ liệu xác định severity
+### 4.1. Data for Determining Severity
 
-- Hành trình người dùng nào lỗi: đăng nhập, đặt hàng, thanh toán, tra cứu?
-- Tỷ lệ thành công, latency, khối lượng request hợp lệ theo region/customer segment?
-- Có nguy cơ **mất, trùng, sai hoặc chậm dữ liệu**?
-- Một dependency trọng yếu bị hỏng có gây lỗi dây chuyền không?
-- Đang có workaround, lượng capacity dự phòng và thời điểm có thể cạn?
-- Lỗi ảnh hưởng production hay chỉ staging/test?
-- Có tác động về bảo mật, quyền truy cập hoặc nghĩa vụ truyền thông không?
+- Which user journeys are failing: login, checkout, payment, lookup?
+- What are success rate, latency, and valid request volume by region/customer segment?
+- Is there a risk of **data loss, duplication, corruption, or delay**?
+- Could failure of a critical dependency trigger cascading failures?
+- Is there a workaround, how much redundancy capacity remains, and when might it exhaust?
+- Does the error affect production or only staging/test?
+- Are there security, access-control, or communication obligations?
 
-Một `Pod Pending` trong môi trường test có thể chỉ là ticket. Một lỗi mạng khiến giao dịch thanh toán thất bại trên nhiều region có thể là Sev1 theo **severity policy của tổ chức**.
+A `Pod Pending` in a test environment may just be a ticket. A network fault failing payment transactions across multiple regions may be Sev1 under **the organization's severity policy**.
 
-### 4.2. Vai trò khi sự cố vượt nhiều tầng
+### 4.2. Roles When an Incident Spans Multiple Layers
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibilities |
 | --- | --- |
-| **Incident Commander (IC)** | Điều phối theo impact, phân vai, thống nhất nguồn sự thật, quyết định theo policy và nhịp cập nhật |
-| **Service/technical lead** | Chịu trách nhiệm tác động end-to-end của dịch vụ, tổng hợp giả thuyết và phương án giảm thiểu |
-| **Application owner** | Code/config/rollout, app logs, trace, runtime, retry/connection pool |
-| **Network SME** | DNS, route, TCP/TLS, CNI, ingress/LB, firewall, mesh |
-| **Storage/DB SME** | I/O, volume, quorum, replication, correctness, recovery và fencing |
-| **Platform/orchestration SME** | Kubernetes control plane, node, scheduler, controllers, autoscaler, rollout |
-| **Communications lead** | Cập nhật stakeholder/khách hàng dựa trên dữ liệu đã xác minh |
-| **Scribe** | Timeline, thử nghiệm, quyết định, operator, kết quả, open work |
-| **Provider liaison** | Support ticket, phạm vi hạ tầng nhà cung cấp, mốc cập nhật |
-| **Authority approver** | Quyết định rủi ro dữ liệu, chi phí/nguồn lực hoặc DR vượt quyền vận hành |
+| **Incident Commander (IC)** | Coordinate by impact, assign roles, unify source of truth, make policy-aligned decisions, and update cadence |
+| **Service/technical lead** | Own end-to-end service impact, synthesize hypotheses and mitigation options |
+| **Application owner** | Code/config/rollouts, app logs, traces, runtime, retries/connection pools |
+| **Network SME** | DNS, routes, TCP/TLS, CNI, ingress/LB, firewalls, mesh |
+| **Storage/DB SME** | I/O, volumes, quorum, replication, correctness, recovery, and fencing |
+| **Platform/orchestration SME** | Kubernetes control plane, nodes, scheduler, controllers, autoscaler, rollouts |
+| **Communications lead** | Update stakeholders/customers using verified data |
+| **Scribe** | Timeline, experiments, decisions, operators, outcomes, open work |
+| **Provider liaison** | Support tickets, provider infrastructure scope, update schedule |
+| **Authority approver** | Decisions on data risk, cost/resources, or DR exceeding operational authority |
 
-**Không cần biết nguyên nhân cuối cùng mới gọi IC** nếu tác động đáng kể. Ngược lại, IC không mặc nhiên có quyền thao tác DB, ép quorum hoặc phê duyệt chấp nhận mất dữ liệu.
+**Do not wait to know the final root cause before engaging an IC** if impact is substantial. Conversely, the IC does not automatically hold authority to manipulate DBs, force quorum, or approve data loss.
 
-### 4.3. Escalation theo loại
+### 4.3. Escalation by Type
 
-- **No-ACK:** responder được page không xác nhận → backup/tuyến cuối theo đồng hồ paging.
-- **Functional:** thiếu chuyên môn hoặc quyền → Network, Storage, Platform, Security, vendor SME.
-- **Management/authority:** cần nguồn lực, ưu tiên hoặc quyết định đánh đổi vượt quyền.
-- **Incident Command:** điều phối đồng thời nhiều workstream, không phải tuyến “đổ lỗi” cho đội nào.
+- **No-ACK:** paged responder fails to acknowledge → backup/last-resort per paging timer.
+- **Functional:** need deeper expertise or valid permissions → Network, Storage, Platform, Security, vendor SMEs.
+- **Management/authority:** need resources, prioritization, or trade-off decisions beyond operational authority.
+- **Incident Command:** coordinates multiple parallel workstreams, never a channel for "blaming" any team.
 
-## 5. Quy trình triage theo pha, tránh “restart trước, hỏi sau”
+## 5. Phased Triage Workflow: Avoiding "Restart First, Ask Questions Later"
 
-| Pha | Hành động | Kết quả tối thiểu |
+| Phase | Actions | Minimum Output |
 | --- | --- | --- |
-| **A. ACK và impact** | Xác nhận người nhận, đo SLI/user journey và dữ liệu | Incident ID, severity tạm, phạm vi |
-| **B. Xác định đường gãy** | Vẽ request path, xem điểm đo client/LB/app/dependency | Danh sách chặng lỗi và nguồn bằng chứng |
-| **C. So sánh cohort** | Theo AZ, version, node, pod, namespace, tenant, endpoint | Mẫu lỗi có thể phân biệt giả thuyết |
-| **D. Phân tầng** | App, network, storage, orchestration, shared services | Giả thuyết ưu tiên và điều chưa biết |
-| **E. Kiểm tra rủi ro** | Writer/quorum, volume, route, capacity, rollback, quyền | Điều không được làm và operator hợp lệ |
-| **F. Thử nhỏ có kiểm soát** | Phép đo chỉ đọc, canary/mitigation được duyệt | Dữ kiện hỗ trợ hoặc bác bỏ |
-| **G. Giảm thiểu** | Chọn tác động lớn nhất có thể giảm với rủi ro thấp | Change log, SLI trước/sau |
-| **H. Xác minh phục hồi** | Giao dịch thật, backlog/data, network, capacity, control plane | Mitigated/recovered và việc còn mở |
+| **A. ACK and impact** | Confirm owner, measure SLIs/user journeys and data | Incident ID, provisional severity, scope |
+| **B. Locate break point** | Map request path, inspect client/LB/app/dependency measurements | List of failing hops and evidence sources |
+| **C. Compare cohorts** | By AZ, version, node, pod, namespace, tenant, endpoint | Error pattern capable of separating hypotheses |
+| **D. Classify layers** | App, network, storage, orchestration, shared services | Prioritized hypotheses and unknowns |
+| **E. Risk check** | Writer/quorum, volumes, routes, capacity, rollback, permissions | Prohibited actions and authorized operators |
+| **F. Controlled small tests** | Read-only probes, approved canaries/mitigations | Data supporting or disproving hypotheses |
+| **G. Mitigation** | Pick highest impact reduction at lowest risk | Change log, before/after SLIs |
+| **H. Verify recovery** | Real transactions, backlog/data, network, capacity, control plane | Mitigated/recovered status and remaining open work |
 
-### 5.1. Câu hỏi triage đầu tiên
+### 5.1. Initial Triage Questions
 
-1. **Người dùng đang thấy gì, không phải dashboard nền tảng nói gì?**
-2. **Từ đâu vào đâu thất bại?** Có khác nhau giữa client ngoài, node nội bộ và pod không?
-3. **Điều gì thay đổi ngay trước đó?** Version, config, network policy, storage migration, node placement?
-4. **Một lỗi hay nhiều lỗi đồng thời?** Có dấu hiệu chung về AZ, pool, DNS, IAM, LB hoặc database?
-5. **Biện pháp nào giảm tác động mà không phá dữ liệu hoặc làm mất capacity?**
+1. **What are users seeing, not just what platform dashboards report?**
+2. **Where to where is failing?** Does it differ among external clients, internal nodes, and pods?
+3. **What changed right before?** Versions, configs, network policies, storage migrations, node placement?
+4. **Is this one fault or multiple simultaneous faults?** Are there common signs around AZs, pools, DNS, IAM, LB, or databases?
+5. **Which measure reduces impact without corrupting data or eliminating capacity?**
 
-### 5.2. Thứ tự xử lý không phải lúc nào cũng tuyến tính
+### 5.2. Execution Order Is Not Always Linear
 
-Khi Sev1 đang tác động mạnh, đội có thể **song song**:
+During a high-impact Sev1, teams can act **in parallel**:
 
-- Service owner đo tác động người dùng.
-- Network/Platform xác minh đường kết nối và endpoints.
-- Data team bảo vệ writer/quorum/transaction correctness.
-- IC chuẩn bị phương án giảm thiểu và truyền thông.
+- Service owner measures user impact.
+- Network/Platform verifies connectivity paths and endpoints.
+- Data team protects writer/quorum/transaction correctness.
+- IC prepares mitigation plans and communications.
 
-Không phải chờ hoàn tất mọi kiểm tra mới giảm tác động; nhưng **mỗi thay đổi trạng thái phải có operator, guardrail, điều kiện dừng và quyền rõ**.
+You do not need to finish every inspection before reducing impact; however, **every state-changing action must have an operator, guardrails, stop conditions, and clear authority**.
 
-## 6. Chẩn đoán lỗi ứng dụng: code, config và runtime
+## 6. Diagnosing Application Faults: Code, Config, and Runtime
 
-Lỗi ứng dụng thường được gợi ý khi **request đã đến đúng process**, rồi thất bại ở logic, config, runtime hoặc cách gọi dependency.
+Application errors are typically indicated when **requests reach the intended process** and then fail in logic, configuration, runtime, or dependency calls.
 
-### 6.1. Dấu hiệu ưu tiên
+### 6.1. Priority Indicators
 
-- Lỗi tập trung ở **một version/rollout** dù mạng/zone như nhau.
-- Stack trace hoặc error type chỉ rõ nhánh code; request/trace đi vào handler.
-- Endpoint mới lỗi trong khi endpoint cũ ổn, với dependency chung.
-- Memory leak, deadlock, thread/goroutine pool bão hòa, queue nội bộ đầy.
-- Connection pool không được giải phóng, timeout client đặt sai, retry gây amplification.
-- Feature flag, secret/config, schema/migration và backward compatibility.
-- Health endpoint đáp ứng nhưng **business endpoint** không thành công.
-- Lỗi phát sinh khi downstream khỏe nhưng app xử lý response sai.
+- Errors concentrate on **one version/rollout** despite identical networking/zones.
+- Stack traces or error types pinpoint a code branch; requests/traces enter the handler.
+- A new endpoint fails while older endpoints sharing the same dependencies remain stable.
+- Memory leaks, deadlocks, saturated thread/goroutine pools, full internal queues.
+- Leaked connection pools, misconfigured client timeouts, retry amplification.
+- Feature flags, secrets/configs, schema/migrations, and backward compatibility.
+- Health endpoints respond while **business endpoints** fail.
+- Errors arise when downstream systems are healthy yet the app mishandles responses.
 
-### 6.2. Phân biệt lỗi logic và lỗi dependency
+### 6.2. Separating Logic Errors from Dependency Errors
 
-Ví dụ Payment API trả 500 và logs có `database timeout`:
+For example, Payment API returns 500 and logs `database timeout`:
 
-- **Ứng dụng** có thể mở quá nhiều connection hoặc tạo query không hiệu quả.
-- **Mạng** tới DB có thể mất gói hoặc route sai.
-- **DB/storage** có thể chậm I/O, hết connection, thiếu quorum.
-- **Orchestration** có thể tạo quá nhiều pod làm pool DB bão hòa.
+- The **application** may be opening too many connections or issuing inefficient queries.
+- The **network** to the DB may be dropping packets or misrouting.
+- **DB/storage** may have slow I/O, exhausted connections, or lost quorum.
+- **Orchestration** may have scaled too many pods, saturating the DB pool.
 
-Do đó logs chỉ cho biết **điểm phát hiện lỗi**, không chứng minh tầng gây lỗi. Kiểm tra **DB-side metrics, network, thay đổi scale và query spans**.
+Thus logs only reveal **where the error was detected**, not which layer caused it. Inspect **DB-side metrics, networking, scale changes, and query spans**.
 
-### 6.3. Phân tích version/cohort
+### 6.3. Version/Cohort Analysis
 
-| So sánh | Gợi ý khi chỉ một cohort lỗi | Phép xác minh tiếp |
+| Comparison | Clues When Only One Cohort Fails | Next Verification Test |
 | --- | --- | --- |
-| Version mới vs cũ cùng zone | Code/config/flag tương ứng version | Logs, traces, deployment diff, canary |
-| Cùng version ở AZ A vs B | Zone/network/storage/dependency theo AZ | Network/volume/LB health theo AZ |
-| Endpoint thanh toán vs endpoint read-only | Write path, transaction, database hoặc logic cụ thể | Trace, DB query, data integrity |
-| Cùng request qua edge vs gọi nội bộ | Ingress/LB/TLS/network policy hoặc auth khác | So sánh đường đi và headers được phép |
-| Một tenant vs nhiều tenant | Dữ liệu/cấu hình/limit theo tenant hoặc sharding | Segment SLI, shard/DB metrics theo quyền |
+| New vs old version in same zone | Version-specific code/config/flags | Logs, traces, deployment diff, canary |
+| Same version in AZ A vs B | Per-AZ zone/network/storage/dependencies | Per-AZ network/volume/LB health |
+| Payment endpoint vs read-only endpoint | Write path, transactions, database, or specific logic | Traces, DB queries, data integrity |
+| Same request via edge vs internal call | Ingress/LB/TLS/network policy or different auth | Compare paths and permitted headers |
+| One tenant vs multiple tenants | Per-tenant data/config/limits or sharding | Segment SLIs, shard/DB metrics per permissions |
 
-**Không phục hồi bằng rollback ứng dụng chỉ vì “vừa deploy”** nếu có bằng chứng lỗi network/storage độc lập. Tuy nhiên rollback canary có kiểm soát có thể là phép giảm thiểu hữu ích nếu thay đổi ứng dụng là giả thuyết mạnh, có người duyệt và dữ liệu tương thích.
+**Do not rely on application rollback merely because "we just deployed"** when independent network/storage failure evidence exists. However, controlled canary rollback can be a useful mitigation if an application change is the strongest hypothesis, approved, and data-compatible.
 
-### 6.4. Runtime symptom có thể là hậu quả
+### 6.4. Runtime Symptoms Can Be Consequences
 
-`OOMKilled` có thể do memory leak nhưng cũng có thể do lượng request tăng đột biến khi một AZ chết. `CrashLoopBackOff` có thể do app startup crash, thiếu config, không kết nối DB hoặc volume không mount. Đừng tự xếp mọi restart vào nhóm “bug code”.
+`OOMKilled` can result from a memory leak, yet also from a sudden request spike when another AZ dies. `CrashLoopBackOff` can come from startup crashes, missing config, inability to reach the DB, or unmounted volumes. Do not reflexively file every restart under "code bug."
 
-## 7. Chẩn đoán lỗi mạng: DNS, TCP, TLS, proxy và load balancer
+## 7. Diagnosing Network Faults: DNS, TCP, TLS, Proxies, and Load Balancers
 
-**Mạng** bao gồm nhiều tầng; một lỗi `connection timeout` phải được chia nhỏ.
+**Networking** spans multiple layers; a `connection timeout` must be broken down.
 
-### 7.1. Chuỗi kiểm tra kết nối
+### 7.1. Connectivity Check Chain
 
-| Tầng | Quan sát | Giả thuyết cần tách |
+| Layer | Observation | Hypotheses to Separate |
 | --- | --- | --- |
-| **DNS** | Tra hostname → bản ghi | Tên sai, resolver lỗi, TTL/cache, split-horizon DNS |
-| **Định tuyến IP** | Có route tới đích, source/destination đúng | VPC/subnet/route table/overlay, network partition |
-| **TCP connect** | SYN có phản hồi hay timeout/refused | Firewall, listener, target chưa chạy, packet loss |
-| **TLS handshake** | Certificate, SNI, trust chain, phiên bản/protocol | Certificate expired, hostname mismatch, mesh cert, TLS policy |
-| **HTTP/gRPC** | Status code, headers, latency, retry | Ingress/LB/app route, auth, request-size, timeout |
-| **Backend endpoint** | LB/Service chọn target nào | Endpoint thiếu, health probe, port, selector |
+| **DNS** | Hostname lookup → record | Wrong name, resolver fault, TTL/cache, split-horizon DNS |
+| **IP routing** | Is there a route to destination, correct source/destination? | VPC/subnet/route table/overlay, network partition |
+| **TCP connect** | Does SYN get a reply, timeout, or refused? | Firewall, listener, target not running, packet loss |
+| **TLS handshake** | Certificate, SNI, trust chain, protocol version | Expired cert, hostname mismatch, mesh cert, TLS policy |
+| **HTTP/gRPC** | Status codes, headers, latency, retries | Ingress/LB/app route, auth, request size, timeouts |
+| **Backend endpoint** | Which target does LB/Service pick? | Missing endpoints, health probes, ports, selectors |
 | **East-west traffic** | Pod→pod, app→DB, service mesh | CNI/network policy, mTLS, DNS, proxy sidecar |
-| **Cross-zone/external** | AZ-to-AZ và vendor egress | NAT, firewall, DNS resolver, provider network |
+| **Cross-zone/external** | AZ-to-AZ and vendor egress | NAT, firewalls, DNS resolvers, provider network |
 
-### 7.2. Timeout và refused khác nhau
+### 7.2. Timeouts and Refused Connections Differ
 
-- **Connect timeout:** client không thiết lập được kết nối trong thời gian cho phép; có thể do packet loss, route/firewall, backend bão hòa hoặc đích không phản hồi.
-- **Connection refused:** thường có tín hiệu từ chối ở tầng TCP, chẳng hạn không có listener ở địa chỉ/port, hoặc thành phần trung gian chủ động reject; không chứng minh “mạng tốt toàn bộ”.
-- **TLS handshake failure:** TCP có thể thành công nhưng xác thực/chính sách giao thức sai.
-- **Read timeout:** TCP đã kết nối, server/proxy/dependency không trả dữ liệu kịp; nguyên nhân có thể ở app, DB/storage hoặc mạng.
-- **HTTP 502/503/504:** phải xem **thành phần nào phát mã**. Gateway 503 vì không có healthy backend khác với ứng dụng tự trả 503 vì quá tải.
+- **Connect timeout:** client cannot establish a connection within the allotted time; could be packet loss, route/firewall drops, saturated backend, or unresponsive destination.
+- **Connection refused:** typically an active TCP-level rejection, such as no listener on that IP/port or an intermediary actively rejecting; does not prove "networking is completely fine."
+- **TLS handshake failure:** TCP may have succeeded, yet authentication/protocol policy failed.
+- **Read timeout:** TCP connected, but server/proxy/dependency failed to return data in time; cause may lie in app, DB/storage, or network.
+- **HTTP 502/503/504:** identify **which component emitted the status code**. A gateway 503 due to zero healthy backends differs from an app returning 503 under overload.
 
-### 7.3. DNS không chỉ là một lệnh `nslookup`
+### 7.3. DNS Is More Than One `nslookup` Command
 
-Kết quả DNS có thể khác nhau theo:
+DNS results can vary by:
 
-- Resolver hệ điều hành vs resolver của pod.
-- Search domain và `ndots` trong Kubernetes.
-- Cache của ứng dụng, JVM, proxy hoặc node.
-- Split-horizon DNS giữa mạng nội bộ/ngoài.
-- TTL của record và tình trạng failover.
-- IPv4/IPv6 ưu tiên, NAT và route đến địa chỉ đã phân giải.
-- Vị trí truy vấn: zone A khỏe, zone B lỗi, mạng của người dùng bên ngoài.
+- OS resolver vs pod resolver.
+- Search domains and `ndots` in Kubernetes.
+- Application, JVM, proxy, or node caches.
+- Split-horizon DNS between internal/external networks.
+- Record TTLs and failover state.
+- IPv4/IPv6 preference, NAT, and routing to resolved addresses.
+- Query location: healthy zone A, broken zone B, external user networks.
 
-Một truy vấn thành công từ máy vận hành **không chứng minh pod lỗi có thể resolve**. So sánh cùng hostname từ **nhiều vantage point được phép**.
+A successful lookup from an operator laptop **does not prove failing pods can resolve**. Compare the same hostname from **multiple authorized vantage points**.
 
-### 7.4. Mạng dịch vụ và Service Mesh
+### 7.4. Service Networking and Service Mesh
 
-Với Kubernetes, một request có thể đi qua `Service`, `EndpointSlice`, kube-proxy hoặc implementation eBPF, CNI và proxy sidecar. Triệu chứng có thể đến từ:
+In Kubernetes, a request may traverse `Service`, `EndpointSlice`, kube-proxy or eBPF implementations, CNI, and proxy sidecars. Symptoms may stem from:
 
-- Service selector không chọn pod tương ứng.
-- Pod chưa Ready nên không xuất hiện trong endpoint đủ điều kiện.
-- Port/`targetPort` sai giữa Service và container.
-- NetworkPolicy deny traffic mới sau rollout.
-- Sidecar không kết nối control plane của mesh, mTLS certificate lỗi.
-- Ingress/Gateway route hoặc rewrite sai.
-- Load balancer target health probe không phản ánh endpoint nghiệp vụ.
+- Service selector not matching intended pods.
+- Pod not Ready, thus absent from eligible endpoints.
+- Wrong `port`/`targetPort` between Service and container.
+- NetworkPolicy denying new traffic after rollout.
+- Sidecars unable to reach the mesh control plane, invalid mTLS certificates.
+- Misconfigured Ingress/Gateway routes or rewrites.
+- Load balancer target health probes not reflecting business endpoints.
 
-Không mặc định mọi cluster dùng kube-proxy hoặc mọi mesh có sidecar; chi tiết phụ thuộc triển khai.
+Do not assume every cluster uses kube-proxy or that every mesh uses sidecars; details depend on deployment architecture.
 
-### 7.5. Bằng chứng trước khi sửa network
+### 7.5. Evidence Before Modifying Networking
 
-Ghi rõ **source/destination, protocol, port, AZ/namespace, hostname, timestamp, kết quả DNS, TCP, TLS và HTTP**. Khi sửa firewall, route hoặc mesh policy, cần đánh giá blast radius: thay đổi network toàn cluster có thể gây incident lớn hơn lỗi ban đầu.
+Record **source/destination, protocol, port, AZ/namespace, hostname, timestamp, and DNS, TCP, TLS, and HTTP results**. Before changing firewalls, routes, or mesh policies, assess blast radius: cluster-wide network edits can cause a larger incident than the original fault.
 
-## 8. Chẩn đoán lưu trữ và đường dữ liệu
+## 8. Diagnosing Storage and Data Path Failures
 
-Một hệ thống có CPU thấp vẫn có thể ngừng xử lý vì **đường đọc/ghi dữ liệu chậm hoặc không khả dụng**.
+A system with low CPU can still halt processing because **the data read/write path is slow or unavailable**.
 
-### 8.1. Ba kiểu storage cần phân biệt
+### 8.1. Storage Types to Distinguish
 
-| Kiểu | Ví dụ | Failure mode |
+| Type | Examples | Failure Modes |
 | --- | --- | --- |
-| **Block storage** | VM disk, PV dạng block | Attach/mount lỗi, disk I/O timeout, độ trễ/IOPS, volume theo AZ |
-| **File storage** | NFS/SMB/distributed file systems | Treo I/O, stale handle, network partition, permission, lock |
-| **Object storage** | S3-compatible/object API | API latency/5xx, auth/key, bucket policy, endpoint network, consistency theo sản phẩm |
-| **Database/queue** | DB engine trên storage, message broker | Quorum, replication, commit lag, WAL/fsync, backlog, transaction semantics |
+| **Block storage** | VM disks, block PVs | Attach/mount errors, disk I/O timeouts, latency/IOPS limits, per-AZ volumes |
+| **File storage** | NFS/SMB/distributed filesystems | Hung I/O, stale handles, network partitions, permissions, locks |
+| **Object storage** | S3-compatible/object APIs | API latency/5xx, auth/keys, bucket policies, endpoint network, product consistency |
+| **Database/queue** | DB engines on storage, message brokers | Quorum, replication, commit lag, WAL/fsync, backlog, transaction semantics |
 
-Database là **dịch vụ dữ liệu ở tầng cao hơn storage**; lỗi của nó có thể đến từ query, resource, network, quorum hoặc disk. Không gom mọi lỗi DB vào lỗi ổ đĩa.
+A database is a **data service layered above storage**; its failures can stem from queries, resources, networking, quorum, or disks. Do not lump every DB issue into disk failure.
 
-### 8.2. Triệu chứng thường gặp
+### 8.2. Common Symptoms
 
-- Filesystem chuyển sang chế độ **read-only** sau lỗi I/O.
-- Process đang chờ `fsync` hoặc disk I/O, request latency tăng đột ngột.
-- Pod `ContainerCreating` hoặc `Pending` vì PVC/volume chưa attach/mount.
-- Storage class, PV node affinity hoặc CSI controller/driver có vấn đề.
-- Database `read-only` do mất quorum/leader hoặc chế độ bảo vệ dữ liệu.
-- Replication lag và queue backlog tăng mặc dù HTTP endpoint còn trả thành công.
-- Một volume nằm ở AZ không còn khả dụng; pod ở AZ khác không mount được.
-- KMS/IAM lỗi khiến volume hoặc object không được giải mã/truy cập dù network kết nối.
+- Filesystem switches to **read-only** mode after I/O errors.
+- Processes stall on `fsync` or disk I/O; request latency spikes suddenly.
+- Pods stuck in `ContainerCreating` or `Pending` because PVCs/volumes have not attached/mounted.
+- Issues in StorageClass, PV node affinity, or CSI controller/driver.
+- Database goes `read-only` due to lost quorum/leader or data-protection mode.
+- Replication lag and queue backlog climb even while HTTP endpoints return success.
+- A volume resides in an unavailable AZ; pods in other AZs cannot mount it.
+- KMS/IAM failures prevent volumes or objects from being decrypted/accessed despite network connectivity.
 
-### 8.3. `PVC Bound` nghĩa là gì?
+### 8.3. What Does `PVC Bound` Mean?
 
-`PersistentVolumeClaim Bound` biểu thị PVC đã gắn với một PV theo cơ chế binding. Nó **không chứng minh** volume hiện mount thành công trong pod, không chứng minh database ghi/đọc được, không xác nhận dữ liệu đúng.
+`PersistentVolumeClaim Bound` indicates the PVC is bound to a PV under the binding mechanism. It **does not prove** the volume is currently mounted inside the pod, does not prove the database can read/write, and does not confirm data correctness.
 
-Phải kiểm tra thêm:
+Also verify:
 
-- Pod events về attach/mount.
-- Tình trạng CSI/cloud volume và topology/zone.
-- Node đang gắn volume có còn quyền ghi không.
-- Filesystem usage, read-only, I/O latency và lỗi kernel.
+- Pod events for attach/mount.
+- CSI/cloud volume status and topology/zone.
+- Whether the node holding the volume still holds write access.
+- Filesystem usage, read-only status, I/O latency, and kernel errors.
 - DB/queue transaction-level tests.
-- Replication/quorum và điểm commit.
+- Replication/quorum and commit points.
 
-### 8.4. Đặc biệt với stateful failover
+### 8.4. Special Caution for Stateful Failover
 
-Nếu node cũ không liên lạc nhưng vẫn có thể đang chạy, **force-delete pod hoặc force-detach volume** có thể tạo hai writer hoặc trạng thái dữ liệu phân kỳ. Cần cơ chế **fencing, consensus/lease, storage access control và runbook của sản phẩm**, với người có thẩm quyền rõ.
+If an old node is unreachable yet may still be running, **force-deleting pods or force-detaching volumes** can create two writers or divergent data states. Rely on **fencing, consensus/leases, storage access controls, and product runbooks**, with clear authority.
 
-Một hệ consensus đa số thường yêu cầu `floor(N/2)+1` voting members có thể giao tiếp để tạo đa số, nhưng **khả năng ghi thực tế còn phụ thuộc leader, replication và thiết kế sản phẩm**. Không tự tăng số member hoặc promote replica chỉ để thấy trạng thái xanh.
+A majority consensus system typically requires `floor(N/2)+1` voting members able to communicate to form a majority, yet **actual write capability still depends on leaders, replication, and product design**. Do not manually bump member counts or promote replicas just to make status green.
 
-### 8.5. Storage timeout và network timeout có thể giống nhau
+### 8.5. Storage Timeouts and Network Timeouts Can Look Alike
 
-NFS, object storage và distributed DB **dùng mạng để truyền dữ liệu**. Một mount bị treo có thể do:
+NFS, object storage, and distributed DBs **use the network to transfer data**. A hung mount can result from:
 
-- Network tới storage lỗi.
-- Storage server quá tải hoặc I/O backend lỗi.
-- Client driver, retry/timeout, auth hoặc mount config không đúng.
-- Storage quorum không còn hoặc lease bị chặn.
+- Impaired networking to storage.
+- Overloaded storage servers or backend I/O errors.
+- Misconfigured client drivers, retries/timeouts, auth, or mount options.
+- Lost storage quorum or blocked leases.
 
-Vì vậy phải so sánh **network path** và **service-side storage metrics**, không tranh luận “đây là lỗi network hay storage” bằng cảm tính. Điều quan trọng là **khôi phục đường dữ liệu an toàn**.
+Compare **network paths** and **service-side storage metrics** rather than debating "is this network or storage" on gut feeling. What matters is **safely restoring the data path**.
 
-## 9. Chẩn đoán lớp điều phối: Kubernetes và cloud control plane
+## 9. Diagnosing the Orchestration Layer: Kubernetes and Cloud Control Plane
 
-Lớp điều phối đảm bảo workload được **khai báo, tạo, đặt, cập nhật và theo dõi**, không đảm bảo mỗi request nghiệp vụ đều đúng.
+The orchestration layer ensures workloads are **declared, created, placed, updated, and tracked**—not that every business transaction succeeds.
 
-### 9.1. Những thành phần cần phân biệt
+### 9.1. Components to Distinguish
 
-| Thành phần | Vai trò | Khi lỗi có thể thấy |
+| Component | Role | Possible Symptoms on Failure |
 | --- | --- | --- |
-| **API server / etcd** | Lưu và cung cấp trạng thái điều khiển Kubernetes | `kubectl` lỗi, controller không cập nhật; data plane cũ có thể vẫn chạy |
-| **Scheduler** | Chọn node cho pod chưa được gán | Pod `Pending` vì không tìm được node phù hợp hoặc scheduler có vấn đề |
-| **Controller manager** | Reconcile Deployment/ReplicaSet/StatefulSet và tài nguyên khác | Desired vs actual diverge, thay thế pod chậm |
-| **Kubelet / container runtime** | Quản lý pod/container trên node | Node `NotReady`, container không khởi động, logs runtime |
-| **CNI / networking controller** | Cấp network cho pod và kết nối | Pod sandbox lỗi, pod-to-pod không đi được |
-| **CSI / storage controller** | Provision, attach/mount volume | PVC hoặc pod bị kẹt, lỗi volume |
-| **Autoscaler** | Tăng/giảm replica hoặc node theo tín hiệu/chính sách | Không scale khi tải tăng; cũng có thể bị quota chặn |
-| **Ingress/Gateway controller** | Đồng bộ cấu hình routing của edge | Route hoặc backend không cập nhật dù manifest đã đổi |
-| **Cloud management API** | Tạo VM/network/storage và cập nhật hạ tầng | Không scale/replace VM, dù VM hiện hữu còn phục vụ |
+| **API server / etcd** | Stores and serves Kubernetes control state | `kubectl` errors, controllers stop updating; existing data plane may keep running |
+| **Scheduler** | Selects nodes for unscheduled pods | Pods `Pending` due to no matching node or scheduler problems |
+| **Controller manager** | Reconciles Deployments/ReplicaSets/StatefulSets and other resources | Desired vs actual diverge, slow pod replacement |
+| **Kubelet / container runtime** | Manages pods/containers on nodes | Node `NotReady`, containers fail to start, runtime logs |
+| **CNI / networking controller** | Provisions pod networking and connectivity | Pod sandbox errors, pod-to-pod failures |
+| **CSI / storage controller** | Provisions, attaches/mounts volumes | Stuck PVCs or pods, volume errors |
+| **Autoscaler** | Scales replicas or nodes based on signals/policies | Fails to scale under load; may also be blocked by quota |
+| **Ingress/Gateway controller** | Syncs edge routing configuration | Routes or backends do not update despite manifest changes |
+| **Cloud management API** | Provisions VMs/networks/storage and updates infra | Unable to scale/replace VMs even while existing VMs serve |
 
-### 9.2. Phân biệt trạng thái và nguyên nhân
+### 9.2. Distinguishing States and Causes
 
-| Trạng thái | Ý nghĩa gần đúng | Câu hỏi cần hỏi |
+| State | Approximate Meaning | Questions to Ask |
 | --- | --- | --- |
-| `Pending` | Pod chưa hoàn tất giai đoạn được schedule/start | Scheduler event? PVC? quota? image? taint/affinity? |
-| `ContainerCreating` | Runtime đang chuẩn bị container/sandbox | CNI, image pull, volume mount, secret/config? |
-| `CrashLoopBackOff` | Container liên tục thoát và bị backoff khi khởi động lại | Exit reason, logs trước crash, dependency/config? |
-| `ImagePullBackOff` | Không lấy được image sau các lần thử | Registry auth/network/name/tag/policy? |
-| `Running` | Pod đã được bind vào node và ít nhất container phù hợp đang chạy | Ready? ứng dụng có phục vụ endpoint nghiệp vụ? |
-| `Ready=False` | Pod/Container không đạt readiness theo probe hoặc trạng thái liên quan | Probe đúng? dependency, listen port, app start? |
-| `Node NotReady/Unknown` | Control plane không coi node sẵn sàng hoặc không có thông tin mới | Guest/host thực trạng? kubelet/API/network/storage? |
-| `Deployment Available` | Đủ minimum available theo điều kiện controller | User-facing success, route và dữ liệu có thật sự khỏe? |
+| `Pending` | Pod has not completed scheduling/starting | Scheduler events? PVC? quota? image? taint/affinity? |
+| `ContainerCreating` | Runtime is preparing container/sandbox | CNI, image pull, volume mount, secret/config? |
+| `CrashLoopBackOff` | Container exits repeatedly with restart backoff | Exit reason, pre-crash logs, dependency/config? |
+| `ImagePullBackOff` | Cannot pull image after retries | Registry auth/network/name/tag/policy? |
+| `Running` | Pod bound to a node and at least appropriate containers running | Ready? Is the app serving business endpoints? |
+| `Ready=False` | Pod/container failing readiness per probe or related status | Right probe? Dependency, listen port, app startup? |
+| `Node NotReady/Unknown` | Control plane considers node unready or lacks fresh updates | Actual guest/host state? Kubelet/API/network/storage? |
+| `Deployment Available` | Meets minimum availability per controller conditions | Are user-facing success, routes, and data truly healthy? |
 
-Các chi tiết trạng thái có thể khác theo Kubernetes version, runtime, loại workload và controller. **Đọc event và nguồn telemetry** trước khi quyết định.
+State details can vary by Kubernetes version, runtime, workload kind, and controller. **Read events and telemetry sources** before acting.
 
-### 9.3. Readiness, liveness và startup probe
+### 9.3. Readiness, Liveness, and Startup Probes
 
-- **Readiness:** báo container sẵn sàng nhận traffic theo logic cấu hình. Nó không phải giao dịch nghiệp vụ hoàn chỉnh.
-- **Liveness:** báo có cần restart container theo probe. Probe cấu hình sai hoặc phụ thuộc ngoài không ổn định có thể tạo vòng restart.
-- **Startup:** giúp giai đoạn khởi động dài không bị liveness xử lý quá sớm.
+- **Readiness:** signals whether a container is ready to receive traffic per configured logic. It is not a full business transaction check.
+- **Liveness:** signals whether a container should be restarted per probe. Misconfigured probes or unstable external dependencies can trigger restart loops.
+- **Startup:** gives slow-starting apps enough time before liveness/readiness take over.
 
-Nếu một dependency chung suy giảm, readiness của tất cả pod cũng có thể đồng loạt fail và làm service **mất toàn bộ endpoints**, dù việc đợi dependency hồi phục an toàn hơn restart hàng loạt. Thiết kế probe phải phù hợp **semantics** của dịch vụ và retry path.
+If a shared dependency degrades, readiness across all pods can fail simultaneously and strip a service of **all endpoints**, even when waiting for the dependency to recover is safer than mass restarts. Probe design must match service **semantics** and retry paths.
 
-### 9.4. PDB và replica placement
+### 9.4. PDBs and Replica Placement
 
-`PodDisruptionBudget` chủ yếu bảo vệ một số thao tác **eviction tự nguyện** qua API, không ngăn node/hypervisor hỏng. Replica count cao nhưng tất cả cùng một node/AZ cũng không tạo khả năng chịu lỗi tương ứng. Cần kiểm tra:
+`PodDisruptionBudget` mainly protects against certain **voluntary evictions** via API, not node/hypervisor failures. High replica counts all sitting on one node/AZ likewise provide no AZ fault tolerance. Check:
 
-- `topologySpreadConstraints` và affinity/anti-affinity thực tế.
-- Autoscaling capacity, resource request/limit, priority, taint/toleration.
-- PDB áp dụng cho loại disruption đang xem.
-- Readiness và endpoints ở zone còn lại.
-- Storage locality với StatefulSet/volume.
-- Việc controller có quyền tạo workload mới khi API/etcd/cloud API lỗi.
+- Actual `topologySpreadConstraints` and affinity/anti-affinity.
+- Autoscaling capacity, resource requests/limits, priority, taints/tolerations.
+- Whether PDB applies to the type of disruption underway.
+- Readiness and endpoints in surviving zones.
+- Storage locality for StatefulSets/volumes.
+- Whether controllers can create new workloads if API/etcd/cloud API are impaired.
 
-## 10. Cookbook kiểm tra chủ yếu chỉ đọc
+## 10. Primarily Read-Only Verification Cookbook
 
-Các lệnh sau dành cho **môi trường được cấp quyền** và phục vụ quan sát. Một số câu lệnh tạo **kết nối thử** hoặc đọc logs có thể xuất hiện trong audit; không chạy tùy tiện vào hệ thống production không được ủy quyền. Các giá trị đặt trong dấu `<...>` chỉ là chỗ điền minh họa.
+The following commands are meant for **authorized environments** and observation. Some commands create **test connections** or read logs that may appear in audit trails; do not run carelessly on unauthorized production systems. Values inside `<...>` are illustrative placeholders.
 
-### 10.1. Xác định đúng cluster và tình trạng workload
+### 10.1. Confirming Cluster and Workload Status
 
 ~~~bash
-# Đọc context đang chọn, tránh quan sát nhầm cluster.
+# Check active context to avoid inspecting the wrong cluster.
 kubectl config current-context
 
-# Tổng quan nodes và zone (nếu cluster có nhãn topology).
+# Overview of nodes and zones (if cluster carries topology labels).
 kubectl get nodes -o wide
 kubectl get nodes -L topology.kubernetes.io/zone
 
-# Danh sách deployment/statefulset và tình trạng sẵn sàng.
+# List deployments/statefulsets and readiness status.
 kubectl get deployments,statefulsets -A -o wide
 
-# Workload trong namespace cần điều tra.
+# Workloads in the namespace under investigation.
 kubectl get pods -n <namespace> -o wide
 kubectl get events -n <namespace> --sort-by=.metadata.creationTimestamp
 
-# Chi tiết điều kiện và sự kiện của pod/node.
+# Detailed conditions and events for pod/node.
 kubectl describe pod <pod-name> -n <namespace>
 kubectl describe node <node-name>
 ~~~
 
-**Lưu ý:** `kubectl describe` có thể hiển thị annotation, env/config hoặc thông tin nhạy cảm tùy cách triển khai. Chỉ chia sẻ log và output trong kênh có quyền phù hợp; đừng dán nguyên văn secrets, tokens hoặc dữ liệu khách hàng vào ticket công khai.
+**Note:** `kubectl describe` may display annotations, env/configs, or sensitive metadata depending on deployment setup. Share logs and output only in channels with appropriate access; never paste raw secrets, tokens, or customer data into public tickets.
 
-### 10.2. Kiểm tra Service, endpoints và route
+### 10.2. Checking Services, Endpoints, and Routes
 
 ~~~bash
-# Danh sách Service và endpoint của namespace.
+# List Services and endpoints in the namespace.
 kubectl get services -n <namespace> -o wide
 kubectl get endpointslices -n <namespace>
 
-# Xem selector, ports và sự kiện liên quan tới Service.
+# Inspect selectors, ports, and events related to a Service.
 kubectl describe service <service-name> -n <namespace>
 
-# Xem route cấp ingress, nếu môi trường dùng Ingress.
+# Inspect ingress routes, if the environment uses Ingress.
 kubectl get ingress -n <namespace>
 kubectl describe ingress <ingress-name> -n <namespace>
 
-# Nếu có Gateway API, đối chiếu resources theo quyền/loại đã cài.
+# If using Gateway API, check resources per installed types/permissions.
 kubectl get httproutes -n <namespace>
 ~~~
 
-`EndpointSlice` phản ánh **thông tin discovery của Kubernetes**, không chứng minh mỗi target có thể xử lý giao dịch đúng. Với Gateway API, `HTTPRoute` chỉ tồn tại nếu CRD/resource được cài; lệnh có thể báo “resource type not found” mà không phải nguyên nhân outage.
+`EndpointSlice` reflects **Kubernetes discovery information**, not proof that each target handles transactions properly. For Gateway API, `HTTPRoute` exists only if the CRD/resource is installed; a "resource type not found" message is not the cause of an outage.
 
-### 10.3. Kiểm tra storage và scheduler
+### 10.3. Checking Storage and Scheduler
 
 ~~~bash
-# PVC, PV và StorageClass là dữ liệu quản trị.
+# PVCs, PVs, and StorageClasses represent administrative state.
 kubectl get pvc -n <namespace>
 kubectl get pv
 kubectl get storageclass
 
-# Tình trạng pod và các event liên quan tới scheduling/mount.
+# Pod state and scheduling/mount events.
 kubectl describe pod <pod-name> -n <namespace>
 
-# PDB và node capacity / metrics nếu API tương ứng có sẵn.
+# PDBs and node capacity / metrics if APIs are available.
 kubectl get pdb -n <namespace>
 kubectl top nodes
 kubectl top pods -n <namespace>
 ~~~
 
-`kubectl top` phụ thuộc Metrics API; lỗi truy vấn không chứng minh CPU/memory thực tế bằng 0 hoặc cluster không khỏe. Event có thể đã hết hạn giữ; cần kết hợp metrics/logs lịch sử và dữ liệu cloud/provider.
+`kubectl top` relies on the Metrics API; query errors do not prove actual CPU/memory usage is zero or that the cluster is unhealthy. Events may have expired; combine with historical metrics/logs and cloud/provider data.
 
-### 10.4. Kiểm tra mạng từ vantage point được phê duyệt
+### 10.4. Checking Networking from Approved Vantage Points
 
 ~~~bash
-# Từ máy hoặc container được cấp quyền, quan sát DNS.
+# From an authorized machine or container, inspect DNS.
 getent hosts <service-hostname>
 
-# Kiểm tra route, không thực hiện thay đổi cấu hình.
+# Check route without changing configuration.
 ip route get <destination-ip>
 
-# Quan sát socket TCP hiện hành theo hệ điều hành Linux.
+# Inspect current TCP sockets on Linux.
 ss -s
 
-# Thử endpoint riêng của dịch vụ bằng GET không làm biến đổi dữ liệu.
-# Chỉ dùng endpoint kiểm tra được thiết kế idempotent và đã được duyệt.
+# Probe a dedicated service endpoint using a non-mutating GET.
+# Only use an approved idempotent health-check endpoint.
 curl --max-time 5 -sS -o /dev/null \
   -w 'http=%{http_code} connect=%{time_connect} tls=%{time_appconnect} total=%{time_total}\n' \
   https://<service-hostname>/healthz
 ~~~
 
-Không dùng endpoint tạo thanh toán/đơn hàng để làm synthetic thử nghiệm **nếu chưa có môi trường, dữ liệu và cơ chế idempotency được duyệt**. Không đưa credential/API key vào command line hoặc chia sẻ output chứa dữ liệu nhạy cảm. Lệnh `getent`, `ip` và `ss` không có sẵn trong mọi container/OS; thay bằng công cụ quan sát phù hợp khi cần.
+Do not hit payment/order-creation endpoints as synthetic tests **without an approved environment, test data, and idempotency mechanism**. Never pass credentials/API keys on the command line or share outputs containing sensitive data. `getent`, `ip`, and `ss` are not installed in every container/OS; substitute appropriate inspection tools when needed.
 
-### 10.5. Kiểm tra OS/VM khi có quyền
+### 10.5. Checking OS/VM When Authorized
 
 ~~~bash
-# Các lệnh quan sát trên Linux, không thay đổi cấu hình.
+# Read-only Linux observation commands; do not alter config.
 date -Is
 uptime
 df -h
 free -h
 ip -brief address
 
-# Nếu dùng systemd và kubelet, quan sát tình trạng/log tương ứng.
+# If systemd and kubelet are used, inspect status/logs.
 systemctl status kubelet --no-pager
 journalctl -u kubelet --since "30 minutes ago" --no-pager
 
-# Thông tin kernel/I/O mới nhất, tùy quyền truy cập.
+# Recent kernel/I/O info, subject to access rights.
 journalctl -k --since "30 minutes ago" --no-pager
 ~~~
 
-Không SSH vào node bị nghi network partition để chạy restart/format/delete trước khi xác minh cơ chế bảo vệ stateful writer. Đọc log không thay thế quan sát **I/O throughput, storage backend, DB transaction và customer SLI**.
+Do not SSH into a node suspected of a network partition to run restarts/formats/deletes before verifying stateful writer protections. Reading logs does not replace observing **I/O throughput, storage backends, DB transactions, and customer SLIs**.
 
-## 11. Cây quyết định: lỗi ở tầng nào?
+## 11. Decision Tree: Which Layer Is Failing?
 
 ~~~mermaid
 flowchart TD
-    A["User-facing SLI suy giảm"] --> B{"DNS từ client phù hợp có trả kết quả?"}
-    B -- "Không" --> C["Kiểm tra resolver, record, TTL, tên gọi và shared DNS"]
-    B -- "Có" --> D{"TCP/TLS tới LB/ingress có thành công?"}
-    D -- "Không" --> E["Route, firewall, target, listener, TLS/cert và mạng"]
-    D -- "Có" --> F{"LB có healthy backend / Service endpoints?"}
-    F -- "Không" --> G["Readiness, selector, ports, pod placement, scheduler"]
-    F -- "Có" --> H{"Request vào app process và handler?"}
-    H -- "Không rõ/không" --> I["Ingress, mesh, CNI, network policy, route"]
-    H -- "Có" --> J{"App xử lý nội bộ hay gọi dependency lỗi?"}
-    J -- "Nội bộ" --> K["Code/config/runtime/version, resources, concurrency"]
-    J -- "Dependency" --> L{"DB/storage/queue I/O và data path khỏe?"}
-    L -- "Không" --> M["Quorum, volume, backend I/O, network tới storage"]
-    L -- "Có/không rõ" --> N["Trace, pool, timeout, TLS, egress, shared services"]
-    C --> O["So sánh bằng chứng theo zone/version/time"]
+    A["User-facing SLI degraded"] --> B{"Does DNS from an appropriate client resolve?"}
+    B -- "No" --> C["Check resolver, records, TTL, naming, and shared DNS"]
+    B -- "Yes" --> D{"Does TCP/TLS to LB/ingress succeed?"}
+    D -- "No" --> E["Routes, firewalls, targets, listeners, TLS/certs, and network"]
+    D -- "Yes" --> F{"Does LB have healthy backends / Service endpoints?"}
+    F -- "No" --> G["Readiness, selectors, ports, pod placement, scheduler"]
+    F -- "Yes" --> H{"Do requests reach app process and handler?"}
+    H -- "Unclear/no" --> I["Ingress, mesh, CNI, network policies, routes"]
+    H -- "Yes" --> J{"Internal app error or dependency call failure?"}
+    J -- "Internal" --> K["Code/config/runtime/version, resources, concurrency"]
+    J -- "Dependency" --> L{"Are DB/storage/queue I/O and data path healthy?"}
+    L -- "No" --> M["Quorum, volumes, backend I/O, network to storage"]
+    L -- "Yes/unclear" --> N["Traces, pools, timeouts, TLS, egress, shared services"]
+    C --> O["Compare evidence by zone/version/time"]
     E --> O
     G --> O
     I --> O
     K --> O
     M --> O
     N --> O
-    O --> P["IC chọn mitigation ít rủi ro, đo lại SLI và dữ liệu"]
+    O --> P["IC selects low-risk mitigation, re-measures SLIs and data"]
 ~~~
 
-Cây này là **heuristic**: không có thứ tự bắt buộc khi nhiều tầng cùng hỏng. Nếu DNS từ một client lỗi nhưng từ client khác khỏe, phải phân đoạn theo resolver/vantage point. Nếu service data plane đã khỏe nhưng `kubectl` timeout, hãy mở nhánh **control plane** riêng thay vì giả định app outage.
+This tree is a **heuristic**: there is no rigid order when multiple layers break simultaneously. If DNS fails from one client yet works from another, segment by resolver/vantage point. If the service data plane is healthy yet `kubectl` times out, open a separate **control plane** branch rather than assuming an app outage.
 
-### 11.1. Nhánh kiểm tra orchestration độc lập
+### 11.1. Independent Orchestration Check Branch
 
-Khi rollout/scaling thất bại, kể cả user-facing SLI chưa suy giảm:
+When rollouts/scaling fail, even before user-facing SLIs degrade:
 
-- API server/etcd có trả trạng thái đáng tin cậy?
-- Deployment desired/available/current replicas có chênh lệch?
-- Scheduler có event `FailedScheduling` không?
-- Node còn capacity, quota, taint/affinity và đúng topology?
-- CNI/CSI tạo sandbox/volume thành công?
-- Cloud provider API và autoscaler có tạo tài nguyên được?
-- Có PodDisruptionBudget hoặc admission/policy đang hạn chế thay đổi?
-- Existing data plane đang phục vụ ra sao và chịu được bao lâu nếu replica khác mất?
+- Are API server/etcd returning reliable state?
+- Do Deployment desired/available/current replicas diverge?
+- Does the scheduler report `FailedScheduling` events?
+- Do nodes have capacity, quota, compatible taints/affinity, and valid topology?
+- Are CNI/CSI creating sandboxes/volumes successfully?
+- Can the cloud provider API and autoscaler provision resources?
+- Are PodDisruptionBudgets or admission/policies restricting changes?
+- How is the existing data plane serving and how long can it survive if another replica fails?
 
-Đây là **rủi ro khả năng vận hành/khả năng chịu lỗi**; severity phụ thuộc cam kết và hậu quả dự kiến, không chỉ tình trạng API.
+This is an **operability/resilience risk**; severity depends on commitments and projected impact, not just API status.
 
-## 12. Đối chứng và phép thử phân biệt giả thuyết
+## 12. Controls and Hypothesis-Discriminating Tests
 
-### 12.1. Chọn phép thử có giá trị thông tin cao
+### 12.1. Choosing High-Information Tests
 
-Khi có nhiều giả thuyết, chọn phép thử **ít làm thay đổi production** nhưng có khả năng làm ít nhất một giả thuyết sai.
+When multiple hypotheses exist, pick tests that **minimally perturb production** while capable of falsifying at least one hypothesis.
 
-| Giả thuyết cạnh tranh | Phép đối chứng | Diễn giải có điều kiện |
+| Competing Hypotheses | Control Comparison | Conditional Interpretation |
 | --- | --- | --- |
-| Bug bản mới vs network AZ | So sánh version cũ/mới trong **cùng zone** và cùng request path | Chỉ version mới lỗi gợi ý app/change |
-| Network AZ vs storage AZ | So sánh TCP/TLS path và storage I/O từ node khỏe/lỗi | Network path tốt nhưng volume I/O lỗi nghi storage |
-| LB route sai vs app không xử lý | So sánh edge request với request từ vantage point nội bộ có phép | Nội bộ OK, edge lỗi gợi ý ingress/LB/TLS |
-| DB query chậm vs app CPU cao | Trace DB span, DB server metrics, app CPU/thread/pool | DB latency tăng trước app pool exhaustion nghi dependency |
-| Scheduler lỗi vs thiếu resource | `FailedScheduling` event, node resource/taint/affinity | Có scheduler event rõ và node không phù hợp thì không phải “scheduler chết” |
-| PVC bind vs mount lỗi | PV/PVC và pod events/CSI/OS mount evidence | Bound chỉ là binding; mount path mới là nơi lỗi |
-| API server lỗi vs data plane outage | External synthetic, LB targets, app metrics độc lập | API lỗi nhưng user requests OK cho thấy ảnh hưởng điều khiển |
-| DNS lỗi vs app wrong hostname | So sánh config hostname, resolver logs, kết quả nhiều vantage points | Tên sai ở bản deploy mới gợi config, không phải DNS global |
+| New release bug vs AZ network | Compare old/new versions in **the same zone** and request path | Only new version failing points to app/change |
+| AZ network vs AZ storage | Compare TCP/TLS path and storage I/O from healthy/failing nodes | Healthy network path with failing volume I/O implicates storage |
+| Wrong LB route vs app not handling | Compare edge requests vs internal requests from an approved vantage point | Internal OK, edge fails points to ingress/LB/TLS |
+| Slow DB query vs high app CPU | Trace DB spans, DB server metrics, app CPU/threads/pools | DB latency rising before app pool exhaustion points to dependency |
+| Scheduler failure vs resource shortage | `FailedScheduling` events, node resources/taints/affinity | Clear scheduler event showing unfit nodes means scheduler is working, not broken |
+| PVC binding vs mount error | PV/PVC and pod events/CSI/OS mount evidence | Bound is only binding; mount path is where failure happens |
+| API server error vs data-plane outage | External synthetics, LB targets, independent app metrics | API errors with healthy user requests indicate control-plane impact |
+| DNS fault vs wrong app hostname | Compare config hostnames, resolver logs, multiple vantage points | Wrong name in new deploy points to config, not global DNS |
 
-### 12.2. Thử nhỏ không phải thay đổi mù
+### 12.2. Small Tests Are Not Blind Changes
 
-**Đọc log, metrics và trace** là ưu tiên. Những thử nghiệm thay đổi trạng thái cần có:
+**Reading logs, metrics, and traces** comes first. Any state-changing experiment requires:
 
-- Người chịu trách nhiệm và quyền/approval theo policy.
-- Mục tiêu, giả thuyết, kết quả mong đợi.
-- Giới hạn phạm vi (canary, một subset traffic hoặc một replica khi phù hợp).
-- Stop condition, guardrail, rollback và cách xác minh.
-- Timeline ghi trước/sau để không mất dấu tác động.
-- Kiểm tra stateful/data trước khi đổi node/volume/leader.
+- An accountable owner and policy-compliant approval.
+- Clear goal, hypothesis, and expected outcome.
+- Scoped blast radius (canary, traffic subset, or single replica where appropriate).
+- Stop conditions, guardrails, rollback, and verification method.
+- Before/after timeline entries so effects are not lost.
+- Stateful/data checks before altering nodes/volumes/leaders.
 
-Không thử “xóa một StatefulSet pod xem có tự lên không” để phân biệt network với storage.
+Never "delete one StatefulSet pod to see if it comes back up" just to tell network apart from storage.
 
-### 12.3. Đừng bỏ qua đồng hồ và độ trễ quan sát
+### 12.3. Watch Clock Skew and Observation Latency
 
-Các nguồn log có thể:
+Log sources may:
 
-- Khác timezone hoặc đồng hồ lệch.
-- Có sampling, mất spans khi collector lỗi.
-- Ghi timestamp lúc nhận log chứ không phải lúc sự kiện xảy ra.
-- Có cache khiến màn hình quan sát trạng thái cũ.
+- Use different timezones or suffer clock skew.
+- Apply sampling, dropping spans when collectors are overloaded.
+- Stamp ingestion time rather than event occurrence time.
+- Cache dashboards showing stale states.
 
-Vì vậy, khi suy luận “A xảy ra trước B”, hãy ghi **nguồn timestamp, độ chắc chắn và độ phân giải dữ liệu**. Đừng đặt toàn bộ incident theory lên một event đã hết hạn lưu.
+Therefore, when inferring "A happened before B," record **timestamp source, certainty, and data resolution**. Never build an entire incident theory on an expired event.
 
-## 13. Shared dependency làm nhầm lẫn nhiều tầng
+## 13. Shared Dependencies Confusing Multiple Layers
 
-Một lỗi chung có thể khiến bốn nhóm đều phát tín hiệu đỏ.
+A single shared fault can turn all four categories red at once.
 
-### 13.1. Ví dụ thường gặp
+### 13.1. Common Examples
 
-- **DNS/CoreDNS:** app gọi dependency thất bại, LB health check chập chờn, pod startup fail.
-- **IAM/KMS/secret manager:** app không lấy credential, CSI không mount volume mã hóa, cloud API không tạo VM.
-- **Certificate/mTLS:** network handshake fail, app trả 503, sidecar đánh lỗi; nguyên nhân có thể ở cấp cert hoặc control plane cấp cert.
-- **Database shared service:** nhiều ứng dụng timeout, autoscaler scale tăng gây quá nhiều kết nối.
-- **Network partition:** node `Unknown`, storage client treo và leader election thay đổi.
-- **Registry:** image pull fail khiến rollout kẹt, dù pod hiện hữu vẫn phục vụ.
-- **Cloud control API:** không tạo node/volume/LB changes được, dịch vụ cũ có thể còn ổn.
-- **Observability backend:** metrics/logs biến mất trong khi hệ thống chưa chắc hỏng; đội cần synthetic check độc lập.
+- **DNS/CoreDNS:** app dependency calls fail, LB health checks flap, pod startups fail.
+- **IAM/KMS/secret manager:** apps cannot fetch credentials, CSI cannot mount encrypted volumes, cloud APIs cannot create VMs.
+- **Certificates/mTLS:** network handshakes fail, apps return 503, sidecars error; cause may lie in certificates or cert-issuing control plane.
+- **Shared database service:** multiple apps time out, autoscalers scale up and multiply connection pressure.
+- **Network partition:** nodes go `Unknown`, storage clients hang, and leader elections shift.
+- **Registry:** image pulls fail and stall rollouts while existing pods keep serving.
+- **Cloud control API:** cannot make node/volume/LB changes while existing services remain stable.
+- **Observability backend:** metrics/logs vanish even though the system may still be healthy; teams need independent synthetic checks.
 
-### 13.2. Dấu hiệu của common-mode failure
+### 13.2. Signs of Common-Mode Failure
 
-Nếu nhiều service **không liên quan code** đột nhiên lỗi cùng lúc:
+When multiple **code-unrelated services** fail simultaneously:
 
-1. Tìm phụ thuộc dùng chung theo network/identity/storage/control plane.
-2. So sánh các cohort không dùng dependency nghi ngờ.
-3. Xác định thay đổi tập trung gần thời điểm incident.
-4. Kiểm tra monitoring có nằm trong cùng failure domain.
-5. Huy động SME của dependency mà không đổ toàn bộ trách nhiệm sang đội ứng dụng.
-6. Giữ **impact theo từng service** và một incident chung khi có bằng chứng quan hệ.
+1. Look for shared dependencies across network/identity/storage/control plane.
+2. Compare cohorts that do not use the suspected dependency.
+3. Identify centralized changes near the incident timestamp.
+4. Check whether monitoring sits inside the same failure domain.
+5. Mobilize the dependency's SME without dumping full blame on application teams.
+6. Track **per-service impact** under one unified incident when evidence shows a causal link.
 
-Không gộp các incident chỉ vì chúng gần thời gian nhau; hai lỗi độc lập có thể xảy ra đồng thời.
+Do not merge incidents solely because they happened near the same time; two independent faults can occur concurrently.
 
-## 14. Phân biệt lỗi nền tảng với lỗi ứng dụng khi deploy
+## 14. Distinguishing Platform Errors from Application Errors During Deploys
 
-Deploy thường là điểm nghi ngờ đầu tiên. Để tránh rollback sai, kiểm tra những lớp thay đổi cụ thể:
+Deployments are usually the first suspect. To avoid mistaken rollbacks, check specific change layers:
 
-| Loại thay đổi | Triệu chứng có thể có | Hướng xác minh |
+| Change Type | Possible Symptoms | Verification Direction |
 | --- | --- | --- |
-| **App image/version** | 5xx, crash, memory/CPU, route | So sánh canary/old version, traces |
-| **Config/feature flag** | Lỗi chọn endpoint, TLS, secret, timeout | Diff config/flag theo quyền, phạm vi impact |
-| **Schema migration** | DB error, lock, query latency, data correctness | DB metrics, migration log, compatibility |
-| **Kubernetes manifest** | Pod Pending, readiness, port, selector, affinity | Describe, events, actual endpoints |
-| **Ingress/Gateway config** | LB 404/502/503/504, route đến sai service | Policy diff, target health, route |
-| **Network policy/CNI config** | Connect timeout ở east-west path | Source/destination policy, flow logs |
-| **StorageClass/PVC/CSI** | Mount failure, data path không phù hợp topology | PV/PVC, CSI events, zone and volume state |
-| **Node image/runtime** | Nhiều pod trên node crash/không khởi động | Node version, runtime/kubelet logs |
-| **Autoscaler policy** | Thiếu capacity hoặc scale bão hòa downstream | Desired/current, quotas, resource metrics |
+| **App image/version** | 5xx, crashes, memory/CPU, routes | Compare canary/old version, traces |
+| **Config/feature flag** | Wrong endpoint selection, TLS, secrets, timeouts | Config/flag diff per permissions, impact scope |
+| **Schema migration** | DB errors, locks, query latency, data correctness | DB metrics, migration logs, compatibility |
+| **Kubernetes manifest** | Pod Pending, readiness, ports, selectors, affinity | Describe, events, actual endpoints |
+| **Ingress/Gateway config** | LB 404/502/503/504, traffic routed to wrong service | Policy diff, target health, routes |
+| **Network policy/CNI config** | Connect timeouts on east-west paths | Source/destination policies, flow logs |
+| **StorageClass/PVC/CSI** | Mount failures, topology-mismatched data path | PV/PVC, CSI events, zone and volume states |
+| **Node image/runtime** | Multiple pods on node crash/fail to start | Node version, runtime/kubelet logs |
+| **Autoscaler policy** | Insufficient capacity or scaling saturates downstream | Desired/current, quotas, resource metrics |
 
-**Rollback một tầng có thể không giải quyết triệu chứng của tầng khác.** Ví dụ revert image ứng dụng không sửa route bị chặn bởi network policy, còn rollback schema khi database có transaction mới có thể gây mất dữ liệu. Mỗi rollback phải được đánh giá riêng.
+**Rolling back one layer may not fix symptoms at another layer.** For instance, reverting an app image will not fix a route blocked by a network policy, and rolling back a schema after new DB transactions can cause data loss. Evaluate each rollback separately.
 
-## 15. Giảm thiểu theo tầng: làm đủ ít nhưng đúng
+## 15. Layered Mitigation: Do Just Enough, Accurately
 
-### 15.1. Phương án ứng dụng
+### 15.1. Application Options
 
-- Rollback phiên bản hoặc feature flag theo chính sách khi có bằng chứng thay đổi làm lỗi.
-- Giảm tải công việc không cốt lõi, thiết kế timeout/retry/backoff và circuit breaker.
-- Điều chỉnh connection pool hoặc concurrency khi có số liệu, tránh đẩy gánh nặng sang DB.
-- Dừng một rollout gây lỗi và giữ bản đang phục vụ khỏe nếu các phiên bản tương thích.
-- Tăng instrumentation/runbook khi chỉ thấy triệu chứng mà chưa có dữ liệu đủ rõ.
+- Roll back version or feature flag per policy when evidence implicates the change.
+- Shed non-core work; enforce timeouts/retries/backoff and circuit breakers.
+- Tune connection pools or concurrency using data, avoiding shifting load onto DBs.
+- Pause a failing rollout and preserve healthy serving versions if versions are compatible.
+- Add instrumentation/runbooks when only symptoms exist without clear data.
 
-### 15.2. Phương án mạng
+### 15.2. Network Options
 
-- Loại backend lỗi khỏi LB/traffic có kiểm soát, sau khi xác minh capacity vùng lành.
-- Khắc phục route, DNS, firewall, NetworkPolicy hoặc mesh configuration có phạm vi nhỏ nhất.
-- Dùng fallback path đã thiết kế khi một zone/endpoint bị lỗi.
-- Kiểm tra TTL và resolver cache trước khi kỳ vọng DNS change có hiệu lực ngay.
-- Tránh thay firewall “allow all” hoặc tắt mTLS tùy tiện để chữa timeout.
+- Remove broken backends from LB/traffic in a controlled manner after verifying surviving zone capacity.
+- Apply the narrowest fix to routes, DNS, firewalls, NetworkPolicies, or mesh configurations.
+- Use pre-designed fallback paths when a zone/endpoint fails.
+- Account for TTLs and resolver caches before expecting DNS changes to take immediate effect.
+- Avoid opening firewalls to "allow all" or disabling mTLS arbitrarily to cure timeouts.
 
-### 15.3. Phương án lưu trữ
+### 15.3. Storage Options
 
-- Phục hồi đường đọc/ghi hoặc giảm tải I/O theo runbook của dịch vụ dữ liệu.
-- Chuyển leader/replica khi đã có cơ chế consensus/fencing và RPO phù hợp.
-- Phục hồi từ backup/snapshot chỉ sau khi đánh giá dữ liệu mới nhất, tính nhất quán, quyền chấp thuận.
-- Đối soát giao dịch/queue nếu request timeout có thể đã được commit.
-- Không xóa PVC/PV, reset quorum, force-detach storage hoặc cho hai writer cùng hoạt động để “thử”.
+- Restore read/write paths or reduce I/O load per the data service's runbook.
+- Fail over leaders/replicas when consensus/fencing and acceptable RPO exist.
+- Restore from backups/snapshots only after evaluating recent data, consistency, and approval authority.
+- Reconcile transactions/queues if timed-out requests may have committed.
+- Never delete PVCs/PVs, reset quorum, force-detach storage, or run two writers concurrently "just to test."
 
-### 15.4. Phương án điều phối
+### 15.4. Orchestration Options
 
-- Sửa selector/port/topology/taint/affinity sau khi đọc đúng trạng thái scheduler.
-- Khôi phục capacity/quota hợp lệ trước khi tăng replica hàng loạt.
-- Tạm dừng rollout hoặc dùng fallback triển khai nếu control plane bị ảnh hưởng.
-- Giữ data plane hiện tại khi API quản trị lỗi, tránh tạo thêm thay đổi thiếu quan sát.
-- Xem PDB là bảo vệ cho loại disruption phù hợp, không coi nó cứu được mọi node outage.
+- Fix selectors/ports/topology/taints/affinity after reading accurate scheduler state.
+- Restore valid capacity/quotas before scaling replicas in bulk.
+- Pause rollouts or use deployment fallbacks if the control plane is impaired.
+- Preserve the current data plane when management APIs fail, avoiding unobservable changes.
+- Treat PDBs as protection for applicable voluntary disruptions, not a cure for node outages.
 
-### 15.5. Ma trận rủi ro hành động
+### 15.5. Action Risk Matrix
 
-| Hành động | Khi có thể cân nhắc | Phải kiểm tra trước |
+| Action | When to Consider | Must Verify First |
 | --- | --- | --- |
-| **Rollback app** | Cohort bản mới lỗi, tương thích dữ liệu vẫn an toàn | Config/schema, traffic, cách kiểm chứng |
-| **Traffic shift** | LB/zone lỗi và có target khác | Headroom, DB downstream, dữ liệu, rollback |
-| **Scale pod/node** | Thiếu capacity đã chứng minh | Quota, budget, placement, dependency limit |
-| **Sửa NetworkPolicy** | Flow đúng đích bị rule deny có bằng chứng | Scope, review bảo mật, quan sát lại |
-| **Restart process/pod** | Có runbook và nguyên nhân hợp lý | Stateful role, số replica, PDB, thao tác đang chạy |
-| **Replace VM/node** | Host chết được xác minh và workload có thể tái tạo | Volume, storage writer, fencing, capacity |
-| **Storage failover** | Primary không còn đáp ứng và quy trình sản phẩm hỗ trợ | Quorum, lag, RPO, fencing và approver |
-| **Giữ nguyên và theo dõi** | Tác động thấp, auto-recovery an toàn | SLI, deadline, rủi ro lan rộng, người owner |
+| **App rollback** | New version cohort fails, data compatibility remains safe | Config/schema, traffic, verification method |
+| **Traffic shift** | LB/zone impaired and alternative targets exist | Headroom, downstream DB, data, rollback |
+| **Scale pods/nodes** | Proven capacity shortage | Quotas, budgets, placement, dependency limits |
+| **Edit NetworkPolicy** | Legitimate flow proven denied by a rule | Scope, security review, re-observation |
+| **Restart process/pod** | Valid runbook and plausible cause | Stateful role, replica count, PDB, in-flight operations |
+| **Replace VM/node** | Host confirmed dead and workload recreatable | Volumes, storage writers, fencing, capacity |
+| **Storage failover** | Primary unresponsive and product procedures support it | Quorum, lag, RPO, fencing, and approver |
+| **Hold and monitor** | Low impact, safe auto-recovery underway | SLIs, deadlines, spread risk, clear owner |
 
-**Không có biện pháp “restart tất cả” trong triage mặc định.** Mọi thay đổi cần một operator chính, log thực thi và điều kiện đảo hoặc dừng.
+**There is no "restart everything" option in default triage.** Every change needs one lead operator, an execution log, and stop or reversal conditions.
 
-## 16. Khi kết luận tầng lỗi chưa chắc chắn
+## 16. When the Failing Layer Remains Uncertain
 
-Trong incident thực, bằng chứng có thể mâu thuẫn:
+In real incidents, evidence can appear contradictory:
 
-- App logs timeout DB, nhưng DB team báo SQL query nhanh.
-- Cloud status page xanh, nhưng một AZ có packet loss.
-- Pod Ready, nhưng synthetic thanh toán lỗi.
-- PV Bound, nhưng storage logs báo I/O retry.
-- `kubectl` lỗi nhưng customer SLI vẫn bình thường.
+- App logs report DB timeouts, yet DB team reports fast SQL queries.
+- Cloud status page is green, yet one AZ suffers packet loss.
+- Pods are Ready, yet payment synthetics fail.
+- PV is Bound, yet storage logs report I/O retries.
+- `kubectl` fails, yet customer SLIs remain normal.
 
-Không bắt một đội “nhận lỗi” chỉ để được chuyển quyền điều phối. IC có thể giữ trạng thái:
+Do not force a team to "claim blame" just to assign coordination. The IC can hold an explicit interim status:
 
-> **Chẩn đoán tạm:** Path client→LB có kết nối tốt; request tới ứng dụng; 40% call từ app ở AZ B đến database timeout. Chưa xác minh root cause. Hai nhánh đang kiểm tra song song: network AZ B→DB và storage/DB backend latency. Chưa có bằng chứng bug code từ bản phát hành. Mitigation đề xuất: giảm traffic khỏi AZ B nếu A/C đủ capacity, do Network và App owner phối hợp. Sẽ cập nhật theo mốc đã công bố.
+> **Provisional diagnosis:** Client→LB path connects properly; requests reach the application; 40% of calls from app in AZ B to the database time out. Root cause unverified. Two tracks running in parallel: AZ B→DB network and storage/DB backend latency. No evidence of code bug in recent release. Proposed mitigation: reduce traffic from AZ B if A/C have capacity, coordinated by Network and App owners. Next update per announced cadence.
 
-### 16.1. Mức chắc chắn bằng ngôn ngữ rõ
+### 16.1. Explicit Certainty Language
 
-- **Đã xác minh:** có ít nhất một nguồn trực tiếp đáng tin và kiểm tra phù hợp.
-- **Có bằng chứng mạnh:** nhiều nguồn độc lập nhất quán nhưng chưa đủ để kết luận tuyệt đối.
-- **Giả thuyết đang kiểm tra:** có lý do nhưng cần phép phân biệt.
-- **Chưa biết:** dữ liệu thiếu, không tự lấp bằng suy đoán.
-- **Đã loại trừ trong phạm vi:** kết quả chỉ áp dụng cohort/vantage point đã thử, không tuyên bố toàn hệ thống.
+- **Verified:** backed by at least one reliable direct source and valid check.
+- **Strong evidence:** multiple independent sources align, though short of absolute proof.
+- **Hypothesis under test:** plausible, needing a discriminating check.
+- **Unknown:** data missing; do not fill gaps with speculation.
+- **Ruled out within scope:** applies only to tested cohorts/vantage points, not claimed system-wide.
 
-Thói quen này làm truyền thông tốt hơn và giảm việc đội mới lặp lại kết luận không có căn cứ.
+This habit improves communication and prevents incoming shifts from repeating ungrounded conclusions.
 
-## 17. Case study: cùng một HTTP 503 có bốn nguồn
+## 17. Case Study: One HTTP 503 with Four Different Origins
 
-**Bối cảnh giả định:** Payment API production chạy Kubernetes trên ba AZ. Một số request trả `503`. Đội có dashboard SLI, distributed tracing, LB metrics, cluster events và DB telemetry. Không có thông tin xác nhận nguyên nhân ban đầu.
+**Hypothetical scenario:** Production Payment API runs on Kubernetes across three AZs. Some requests return `503`. The team has SLI dashboards, distributed tracing, LB metrics, cluster events, and DB telemetry. No initial root cause is confirmed.
 
-### 17.1. Nhánh A – lỗi ứng dụng
+### 17.1. Branch A – Application Fault
 
-- Sau rollout `v2`, chỉ các pod `v2` trả 503 ở cả AZ A/B/C.
-- Trace cho thấy request đến handler rồi fail do cấu hình pool quá nhỏ hoặc logic xử lý lỗi ở `v2`.
-- Các pod `v1` cùng zone và dependency vẫn đáp ứng request tương đương.
-- Giả thuyết mạnh: thay đổi ứng dụng/config, không phải toàn bộ network.
-- Mitigation: dừng rollout, rollback/canary theo chính sách nếu tương thích, đo lại SLI.
+- After rolling out `v2`, only `v2` pods return 503 across AZ A/B/C.
+- Traces show requests reaching the handler and failing due to undersized pool configuration or error-handling logic in `v2`.
+- `v1` pods in the same zones and using the same dependencies succeed on equivalent requests.
+- Strong hypothesis: application/config change, not network-wide failure.
+- Mitigation: halt rollout, rollback/canary per policy if compatible, re-measure SLIs.
 
-**Bằng chứng cần tránh nhầm:** nếu version `v2` chỉ được đặt ở AZ B thì version và zone bị **confounded**; cần đối chứng đúng trước khi kết luận.
+**Pitfall to avoid:** if `v2` was placed solely in AZ B, version and zone are **confounded**; run proper control comparisons before concluding.
 
-### 17.2. Nhánh B – lỗi mạng/ingress
+### 17.2. Branch B – Network/Ingress Fault
 
-- LB tạo 503 nhưng app logs **không ghi các request tương ứng**.
-- EndpointSlice cho thấy target hoặc readiness đúng ở mức metadata, nhưng ingress route/NetworkPolicy/mesh không đưa được traffic tới pod.
-- Curl nội bộ từ vantage point được duyệt thành công, request qua edge thất bại.
-- Mitigation: sửa routing/endpoint hoặc chuyển target có kiểm soát, theo dõi SLI.
+- LB emits 503s while app logs **show no corresponding requests**.
+- EndpointSlices show valid targets and readiness in metadata, yet ingress routes/NetworkPolicies/mesh fail to deliver traffic to pods.
+- Internal `curl` from an approved vantage point succeeds; edge requests fail.
+- Mitigation: fix routing/endpoints or shift targets safely, monitor SLIs.
 
-**Giới hạn:** “không có logs” có thể do sampling hoặc logging backend lỗi; kết hợp LB trace/request ID trước khi kết luận request không đến app.
+**Caveat:** "no logs" could reflect sampling or a broken logging backend; check LB traces/request IDs before concluding requests never reached the app.
 
-### 17.3. Nhánh C – lỗi lưu trữ
+### 17.3. Branch C – Storage Fault
 
-- Request tới app, trace gắn 503 với database call timeout.
-- DB host còn running nhưng disk I/O latency/fsync cao; storage backend báo degraded.
-- App connection pool cạn là **hệ quả** của DB chậm, không nhất thiết là nguyên nhân gốc.
-- Mitigation: Data/Storage SME bảo vệ write path, giảm tải hợp lệ hoặc recovery theo runbook, kiểm tra dữ liệu và queue.
+- Requests reach the app; traces link 503s to database call timeouts.
+- DB host is running, yet disk I/O latency/`fsync` is high; storage backend reports degraded.
+- App connection pool exhaustion is a **consequence** of slow DB, not necessarily the root cause.
+- Mitigation: Data/Storage SME protects the write path, applies valid load shedding or follows runbook recovery, checks data and queues.
 
-**Giới hạn:** network tới DB lỗi cũng có thể làm query spans dài. Cần DB-side I/O và network evidence từ cùng thời điểm.
+**Caveat:** network faults to the DB can also lengthen query spans. Collect DB-side I/O and network evidence from the exact same timeframe.
 
-### 17.4. Nhánh D – lỗi điều phối
+### 17.4. Branch D – Orchestration Fault
 
-- Rollout mới có `desired=8` pod, nhưng chỉ `available=2`.
-- Nhiều pod `Pending` do thiếu resource/taint/volume placement, hoặc readiness làm endpoints còn rất ít.
-- LB quá ít target khỏe; 503 tăng khi peak traffic.
-- Mitigation: xử lý capacity, scheduler constraints hoặc tạm dừng rollout có kiểm soát; không restart hai pod đang phục vụ.
+- New rollout specifies `desired=8` pods, yet only `available=2`.
+- Multiple pods sit `Pending` due to resource shortages/taints/volume placement, or readiness leaves very few endpoints.
+- LB lacks healthy targets; 503s spike at peak traffic.
+- Mitigation: resolve capacity, scheduler constraints, or pause rollout safely; do not restart the two serving pods.
 
-**Giới hạn:** scheduler event chứng minh pod không đặt được, nhưng nguyên nhân có thể là quota, affinity hay mất AZ; không gọi chung “scheduler lỗi” khi scheduler vận hành đúng chính sách thiếu node.
+**Caveat:** scheduler events prove pods cannot be placed, yet the underlying cause may be quota, affinity, or AZ loss; do not label it a "scheduler bug" when the scheduler is accurately enforcing missing-node policies.
 
-### 17.5. Bảng đối chiếu bốn nhánh
+### 17.5. Four-Branch Comparison Table
 
-| Điểm đo | App issue | Network/ingress | Storage/data | Orchestration |
+| Measurement Point | App Issue | Network/Ingress | Storage/Data | Orchestration |
 | --- | --- | --- | --- | --- |
-| Request vào app? | Thường có | Có thể không | Thường có | Có thể ít/không có do endpoint |
-| App logs/trace | Logic/version exception | Thiếu request hoặc upstream error | Downstream I/O timeout | Request capacity/scheduling symptoms |
-| LB targets | Có thể khỏe | Route/probe có thể sai | Có thể khỏe lúc đầu | Healthy target count thiếu |
-| Pod/node status | Có thể healthy/crash | Có thể healthy | Có thể Ready dù dữ liệu lỗi | Pending/NotReady/rollout mismatch |
-| DB/storage metrics | Có thể khỏe | Có thể khỏe | I/O/quorum/lag bất thường | Có thể khỏe |
-| Phép phân biệt | Same-zone version comparison | Edge vs internal path | DB-side I/O vs network RTT | Scheduler/PVC/placement events |
-| Mitigation ví dụ | Rollback phiên bản | Sửa route | Recovery theo DB runbook | Scale/sửa placement |
+| Requests reach app? | Usually yes | Possibly no | Usually yes | Few/none due to endpoints |
+| App logs/traces | Logic/version exceptions | Missing requests or upstream errors | Downstream I/O timeouts | Request capacity/scheduling symptoms |
+| LB targets | May be healthy | Routes/probes may be wrong | May look healthy initially | Healthy target count short |
+| Pod/node status | Healthy or crashing | Usually healthy | May stay Ready despite data faults | Pending/NotReady/rollout mismatch |
+| DB/storage metrics | Usually healthy | Usually healthy | Abnormal I/O/quorum/lag | Usually healthy |
+| Discriminating test | Same-zone version comparison | Edge vs internal path | DB-side I/O vs network RTT | Scheduler/PVC/placement events |
+| Example mitigation | Version rollback | Fix route | Recover per DB runbook | Scale/fix placement |
 
-Mỗi nhánh là **tình huống độc lập được giả lập**, không phải bốn kết luận đồng thời cho cùng một incident.
+Each branch is an **independent simulated scenario**, not four simultaneous conclusions for one incident.
 
-## 18. Case study tổng hợp: timeout thanh toán sau node outage
+## 18. Synthesis Case Study: Payment Timeouts After Node Outage
 
-### 18.1. Bối cảnh
+### 18.1. Background
 
-Lúc **02:10 ICT**, một số node ở AZ B không đáp ứng heartbeat; Payment API error rate tăng và khách hàng gặp timeout. Các pod còn lại ở AZ A/C có thể phục vụ; database chạy ba voting members, mỗi AZ một thành viên. Provider chưa công bố sự cố. Đội trực nhận page Sev1 theo chính sách giả định.
+At **02:10 ICT**, several nodes in AZ B stop answering heartbeats; Payment API error rates rise and customers see timeouts. Remaining pods in AZ A/C can still serve; the database runs three voting members, one per AZ. The provider has not reported an incident. The on-call team receives a Sev1 page per hypothetical policy.
 
-### 18.2. Timeline minh họa
+### 18.2. Illustrative Timeline
 
-| Giờ ICT | Bằng chứng | Suy luận có điều kiện | Quyết định |
+| Time ICT | Evidence | Conditional Inference | Decision |
 | --- | --- | --- | --- |
-| **02:10** | Synthetic payment lỗi, SLI giảm | Tác động user-facing đã xác minh | ACK, mở incident/IC |
-| **02:13** | Nhiều node B `Unknown` | B có vấn đề, chưa chắc host chết | Network/Platform điều tra, không xóa node |
-| **02:16** | LB còn route một phần vào target B chập chờn | Có lỗi đường phục vụ theo zone | Kiểm tra healthy targets và headroom A/C |
-| **02:19** | App A/C vẫn xử lý; DB A/C có quorum theo cluster metrics | Có cơ sở duy trì write path, cần tiếp tục kiểm tra consistency | Data SME giữ theo dõi, không force-promote |
-| **02:22** | Network probes cho thấy B→DB mất kết nối, nhưng DNS ở A/C khỏe | Network failure domain có bằng chứng mạnh | Đề xuất traffic shift khỏi B |
-| **02:26** | A/C có khả năng chịu tải đã xác minh trong guardrail | Có thể giảm tác động bằng route có kiểm soát | IC xác nhận operator, chuyển dần traffic |
-| **02:31** | HTTP 5xx giảm, queue retry tăng | Đã mitigated một phần; data obligations chưa kết thúc | Tiếp tục theo dõi backlog/transactions |
-| **03:00** | Pod B vẫn `NotReady`, A/C user SLI ổn | Node màu đỏ không đồng nghĩa còn user outage | Kiểm tra recovery criteria và rủi ro redundancy |
-| **03:40** | Provider xác minh network AZ B có vấn đề và bắt đầu phục hồi | Nguyên nhân tầng mạng tăng độ chắc chắn | Không vội trả traffic về B |
-| **05:15** | Synthetic, DB correctness, queue đạt tiêu chí giả định | Có thể xem xét recovery theo policy | IC công bố trạng thái, open-work owner |
-| **Ca kế tiếp** | B được kiểm tra network, volume, workload, capacity | Failback là thay đổi riêng | Runbook, canary, rollback và người nhận |
+| **02:10** | Payment synthetics fail, SLI drops | User-facing impact verified | ACK, open incident/IC |
+| **02:13** | Several B nodes `Unknown` | B has issues, hosts not proven dead | Network/Platform investigate, do not delete nodes |
+| **02:16** | LB still routing partially to flapping B targets | Zone-scoped serving path fault | Check healthy targets and A/C headroom |
+| **02:19** | Apps in A/C still processing; DB A/C retain quorum per cluster metrics | Basis to keep write path, keep checking consistency | Data SME monitors, no force-promote |
+| **02:22** | Network probes show B→DB lost connectivity, DNS in A/C healthy | Strong evidence of network failure domain | Propose traffic shift off B |
+| **02:26** | A/C verified able to carry load within guardrails | Can reduce impact via controlled routing | IC confirms operator, shift traffic gradually |
+| **02:31** | HTTP 5xx drops, retry queue grows | Partially mitigated; data obligations remain | Continue monitoring backlog/transactions |
+| **03:00** | B pods still `NotReady`, A/C user SLIs stable | Red nodes do not equal ongoing user outage | Check recovery criteria and redundancy risk |
+| **03:40** | Provider confirms AZ B network issue and begins recovery | Network-layer cause gains certainty | Do not rush traffic back to B |
+| **05:15** | Synthetics, DB correctness, queues meet hypothetical criteria | Eligible for recovery review per policy | IC updates status, assigns open-work owners |
+| **Next shift** | B inspected for network, volumes, workloads, capacity | Failback is a separate change | Runbook, canary, rollback, and accountable owner |
 
-Các mốc là **số liệu hư cấu để đào tạo**, không xác định RTO hay SLA của một nhà cung cấp.
+Timestamps are **fictional training figures**, not defining any provider's RTO or SLA.
 
-### 18.3. Tại sao không kết luận “app bị lỗi”?
+### 18.3. Why Not Conclude "The App Is Broken"?
 
-App trả timeout là triệu chứng cuối đường; còn lỗi điều khiển node, mất kết nối B→DB và LB route sai cùng tồn tại. Nếu chỉ rollback app:
+App timeouts are the end-of-path symptom; node control loss, broken B→DB connectivity, and misrouted LB traffic coexist. Rolling back the app alone:
 
-- Có thể không sửa được network B.
-- Tăng số pod ở B có thể làm lỗi nhiều hơn.
-- Có nguy cơ người trực khác đang thay route, gây thay đổi chồng chéo.
-- Không xử lý backlog/giao dịch đã timeout nhưng có thể được commit.
+- Would not fix networking in B.
+- Adding pods in B might increase errors.
+- Risks colliding with other responders adjusting routes concurrently.
+- Leaves backlog and timed-out-but-committed transactions unreconciled.
 
-### 18.4. Tại sao không xóa mọi node B?
+### 18.4. Why Not Delete All Nodes in B?
 
-`Unknown` có thể do partition. Nếu một node còn chạy database writer hoặc gắn volume, thao tác cưỡng bức có thể tạo **dual writer**. Đội phải xác minh data quorum/fencing và sử dụng quy trình node/VM replacement riêng khi đã đủ bằng chứng.
+`Unknown` can result from a partition. If a node still runs a database writer or holds an attached volume, forced deletion can cause a **dual writer**. Verify data quorum/fencing and follow dedicated node/VM replacement procedures once evidence suffices.
 
-### 18.5. Bàn giao nếu kéo dài qua ca
+### 18.5. Handover If Spanning Shifts
 
-Tóm tắt ca sau cần có:
+The incoming shift needs:
 
-- User SLI và vùng ảnh hưởng, mốc cuối cập nhật.
-- Điều đã xác minh, giả thuyết chưa đủ chứng cứ.
-- Tình trạng LB/traffic shift, số target, capacity vùng lành.
-- Quorum/replication/volume và rủi ro transaction/queue.
-- Các thay đổi đã làm, operator, rollback và điều kiện dừng.
-- Incident ID, IC, technical lead, SMEs, provider ticket và mốc thông báo.
-- Việc mở, người nhận có ACK và thời điểm xác minh failback.
+- User SLIs, affected zones, and last update timestamp.
+- Verified facts and insufficiently proven hypotheses.
+- LB/traffic shift status, target counts, healthy-zone capacity.
+- Quorum/replication/volume status and transaction/queue risks.
+- Changes made, operators, rollbacks, and stop conditions.
+- Incident ID, IC, technical lead, SMEs, provider ticket, and update schedule.
+- Open items, acknowledged owners, and failback verification schedule.
 
-## 19. Những sai lầm thường gặp và cách tránh
+## 19. Common Mistakes and How to Avoid Them
 
-| Sai lầm | Vì sao nguy hiểm | Thực hành tốt hơn |
+| Mistake | Why It Is Dangerous | Better Practice |
 | --- | --- | --- |
-| **“503 = lỗi code”** | 503 có thể từ gateway, network target, pool hoặc storage | Xác định nơi phát status và request path |
-| **“Ping được = mạng tốt”** | ICMP khác TCP/TLS/HTTP, route/ACL khác nhau | Thử đúng protocol/port/vantage point |
-| **“Ping không được = máy chết”** | ICMP bị chặn hoặc network partition | Kết hợp guest/host/cloud/network telemetry |
-| **“Node NotReady = nên delete”** | Node có thể vẫn chạy, có stateful writer | Kiểm tra control/data plane và fencing |
-| **“Pod Running = dịch vụ khỏe”** | Readiness/endpoint/user transaction có thể lỗi | Synthetic và SLI end-to-end |
-| **“PVC Bound = data path tốt”** | Binding không phải mount hay transaction success | Pod/CSI/OS/DB evidence |
-| **“kubectl timeout = tất cả ứng dụng chết”** | Có thể chỉ API server/control-plane | External SLI và LB/data-plane telemetry |
-| **“Restart hết sẽ tự hết”** | Tạo outage thứ cấp, mất cache và state | Khoanh phạm vi và chọn hành động ít rủi ro |
-| **“Rollback deploy luôn đúng”** | Lỗi có thể là network/DB hoặc migration không đảo được | Kiểm tra cohort, dữ liệu và compatibility |
-| **“Có 3 replica là chịu lỗi AZ”** | Replica có thể cùng zone/node | Kiểm tra actual placement và capacity |
-| **“CPU thấp nên DB khỏe”** | I/O bottleneck, lock, quorum lỗi vẫn có thể xảy ra | Read/write transaction metrics và storage |
-| **“5xx giảm thì incident xong”** | Queue, transaction trùng/mất và redundancy có thể chưa phục hồi | Verify data, backlog, failure readiness |
-| **“Provider status xanh là không có outage”** | Status công bố trễ/phạm vi khác | Tương quan với bằng chứng của tenant/dịch vụ |
-| **“Thay nhiều thứ cho nhanh”** | Không thể quy kết kết quả, tăng rủi ro | Một operator/change, guardrail, timeline |
+| **"503 = code bug"** | 503 can come from gateways, network targets, pools, or storage | Identify status origin and request path |
+| **"Can ping = healthy network"** | ICMP differs from TCP/TLS/HTTP with different routes/ACLs | Test the actual protocol/port/vantage point |
+| **"Cannot ping = machine dead"** | ICMP blocked or network partition | Combine guest/host/cloud/network telemetry |
+| **"Node NotReady = should delete"** | Node may still run with stateful writers | Verify control/data planes and fencing |
+| **"Pod Running = healthy service"** | Readiness/endpoints/user transactions can still fail | Use end-to-end synthetics and SLIs |
+| **"PVC Bound = healthy data path"** | Binding does not mean mounted or succeeding transactions | Check Pod/CSI/OS/DB evidence |
+| **"`kubectl` timeout = all apps dead"** | May only affect API server/control plane | Check external SLIs and LB/data-plane telemetry |
+| **"Restarting everything fixes it"** | Causes secondary outages, clears caches and state | Scope fault and pick low-risk actions |
+| **"Deploy rollback is always right"** | Fault could be network/DB or irreversible migration | Check cohorts, data, and compatibility |
+| **"3 replicas = AZ fault-tolerant"** | All replicas may sit in the same zone/node | Verify actual placement and capacity |
+| **"Low CPU = healthy DB"** | I/O bottlenecks, locks, or lost quorum can still occur | Check read/write transaction metrics and storage |
+| **"5xx dropped = incident over"** | Queues, duplicate/lost transactions, and redundancy may remain broken | Verify data, backlog, and failure readiness |
+| **"Green provider status = no outage"** | Status posts lag or exclude tenant scope | Correlate with tenant/service evidence |
+| **"Change multiple things to go faster"** | Cannot attribute outcomes, increases blast radius | One operator/change, guardrails, timeline |
 
-## 20. Mẫu runbook chẩn đoán theo lớp
+## 20. Layered Diagnosis Runbook Template
 
-Mẫu sau là cấu trúc Markdown để đội điều chỉnh theo công cụ, quyền và kiến trúc thực tế. Không ghi token, PII hoặc credentials vào tài liệu chia sẻ rộng.
+Below is a Markdown structure teams can adapt to actual tooling, permissions, and architecture. Never place tokens, PII, or credentials in broadly shared documents.
 
 ~~~markdown
 # Layered incident triage — <service / environment>
 
-## 1. Thông tin sự cố
-- Incident ID, severity, thời điểm với timezone:
-- SLI/user journey và phạm vi tác động:
-- IC, technical lead, primary/backup và kênh liên lạc:
-- Snapshot lấy lúc, dashboard/traces/alerts:
+## 1. Incident Info
+- Incident ID, severity, timestamp with timezone:
+- SLIs/user journeys and impact scope:
+- IC, technical lead, primary/backup, and communication channels:
+- Snapshot time, dashboards/traces/alerts:
 
-## 2. Đường request
+## 2. Request Path
 - Client → DNS → LB/Ingress → Service/Pod/VM:
-- App → dependency → storage/database/queue/vendor:
-- Vantage points đã thử và kết quả:
-- Điều đã xác minh / điều chưa biết:
+- App → dependencies → storage/database/queue/vendors:
+- Vantage points tested and results:
+- Verified facts / unknowns:
 
-## 3. Bốn tầng phân tích
-| Tầng | Dấu hiệu | Bằng chứng | Giả thuyết | Phép phân biệt | Owner |
+## 3. Four-Layer Analysis
+| Layer | Signals | Evidence | Hypothesis | Discriminating Test | Owner |
 | --- | --- | --- | --- | --- | --- |
 | App | ... | ... | ... | ... | ... |
 | Network | ... | ... | ... | ... | ... |
 | Storage/Data | ... | ... | ... | ... | ... |
 | Orchestration | ... | ... | ... | ... | ... |
 
-## 4. Shared dependency và thay đổi gần đây
-- DNS/IAM/KMS/cert/registry/mesh/control plane:
-- Deploy/config/DB migration/network change:
+## 4. Shared Dependencies and Recent Changes
+- DNS/IAM/KMS/certs/registry/mesh/control plane:
+- Deploys/configs/DB migrations/network changes:
 - Zone/node/version/tenant/endpoint cohort comparison:
 
-## 5. Bảo vệ an toàn
-- Workload stateful, writer, quorum, volume locality, fencing:
-- Capacity/quota, LB target và khả năng rollback:
-- Quyền và approver cho các thay đổi rủi ro cao:
-- Điều không được thực hiện trước khi đủ bằng chứng:
+## 5. Safety Protections
+- Stateful workloads, writers, quorum, volume locality, fencing:
+- Capacity/quotas, LB targets, and rollback feasibility:
+- Permissions and approvers for high-risk changes:
+- Actions prohibited until sufficient evidence exists:
 
-## 6. Mitigation và quan sát
-- Phương án, giả thuyết và tiêu chí thành công:
-- Operator, approval, guardrail, stop condition:
-- Timeline thay đổi + SLI trước/sau:
-- Dependency, data correctness và backlog:
+## 6. Mitigation and Observation
+- Plan, hypothesis, and success criteria:
+- Operator, approval, guardrails, stop conditions:
+- Change timeline + before/after SLIs:
+- Dependencies, data correctness, and backlog:
 
-## 7. Phục hồi
-- Khi nào mitigated? Khi nào recovered?
-- Chỉ số end-to-end/DB/queue/network/control plane:
-- Rủi ro còn lại, failback và owner:
-- Nhịp truyền thông, stakeholder update:
-- Postmortem/action items và thời điểm review:
+## 7. Recovery
+- When mitigated? When recovered?
+- End-to-end/DB/queue/network/control plane metrics:
+- Remaining risks, failback, and owners:
+- Update cadence, stakeholder communications:
+- Postmortem/action items and review timing:
 ~~~
 
-### 20.1. Ví dụ ghi một giả thuyết tốt
+### 20.1. Example of Recording a Good Hypothesis
 
-> **H-NET-03:** 40% payment timeout chỉ xảy ra khi app ở AZ B gọi DB. Bằng chứng: request traces và network probe từ AZ B cùng timestamp; app version ở A/C không lỗi. Chưa biết DB server có I/O degradation riêng hay không. Phép kiểm tra tiếp theo: đối chiếu TCP connect/retransmit và DB-side latency từ vantage point được duyệt. Không force-replace node DB trước khi xem quorum/fencing. Owner Network SME; mốc cập nhật theo IC.
+> **H-NET-03:** 40% payment timeouts occur only when apps in AZ B call the DB. Evidence: request traces and network probes from AZ B at matching timestamps; same app version in A/C shows no errors. Unknown whether the DB server has separate I/O degradation. Next test: compare TCP connects/retransmits and DB-side latency from authorized vantage points. Do not force-replace DB nodes before checking quorum/fencing. Owner: Network SME; update checkpoint per IC.
 
-Tuyên bố này **phân biệt điều đã biết với điều chưa biết**, giúp đội khác tiếp tục điều tra dù người phụ trách đổi ca.
+This statement **separates knowns from unknowns**, enabling another team to continue investigating across shift handovers.
 
-## 21. Pseudo-policy định tuyến và giới hạn hành động
+## 21. Routing and Action-Limit Pseudo-Policy
 
-Đoạn sau **chỉ minh họa tư duy**, không phải cấu hình áp dụng trực tiếp vào Kubernetes, Alertmanager hoặc hệ thống cloud.
+The snippet below **only illustrates thinking**, not a ready-to-apply configuration for Kubernetes, Alertmanager, or cloud platforms.
 
 ~~~yaml
-# PSEUDO-POLICY — đào tạo, không dùng làm cấu hình production.
+# PSEUDO-POLICY — training only, do not use as production config.
 service_id: payment-api
 environment: production
 incident_module: DEVOPS_INCIDENT_MANAGEMENT
@@ -947,230 +947,230 @@ recovery:
   failback_separately_with_checks: true
 ~~~
 
-## 22. Ma trận diễn tập và kiểm tra phân tầng
+## 22. Layered Drill and Verification Matrix
 
-Các bài kiểm thử nên thực hiện bằng **tabletop, staging, sandbox hoặc failure injection đã phê duyệt**. Không gây outage production để “xem chuyện gì xảy ra” khi không có giới hạn tác động và phương án dừng.
+Tests should run via **tabletop exercises, staging, sandboxes, or approved failure injection**. Never cause a production outage "to see what happens" without blast-radius limits and stop controls.
 
-| ID | Tình huống | Kết quả cần đạt |
+| ID | Scenario | Expected Outcome |
 | --- | --- | --- |
-| **LY01** | App v2 lỗi chỉ một endpoint, v1 khỏe | Phân biệt app/version qua cohort cùng network |
-| **LY02** | HTTP 503 do LB không có healthy target | Không kết luận app 503 nếu request chưa vào app |
-| **LY03** | HTTP 503 do handler ứng dụng | Đọc logs/traces đúng chỗ phát code, xử lý app |
-| **LY04** | DNS query fail chỉ trong một namespace | Phân biệt DNS resolver/config/network policy |
-| **LY05** | DNS từ máy quản trị OK nhưng pod fail | Không dùng một vantage point khẳng định mọi nơi |
-| **LY06** | TCP connect được nhưng TLS handshake lỗi | Phân biệt certificate/SNI/trust với TCP route |
-| **LY07** | TCP connect timeout AZ B nhưng A khỏe | Khoanh network path theo zone; điều tra partition |
-| **LY08** | Read timeout do DB slow I/O | DB/storage evidence được xác minh, không chỉ app logs |
-| **LY09** | DB timeout do app connection pool | Phân biệt pool exhaustion và DB backend thực tế |
-| **LY10** | PVC Bound nhưng CSI mount lỗi | Không coi Bound là storage đã phục hồi |
-| **LY11** | Volume theo AZ không attach sang node mới | Phát hiện topology, tránh force-detach không an toàn |
-| **LY12** | Primary DB cũ chỉ mất kết nối control plane | Ngăn dual writer, kiểm tra fencing/quorum |
-| **LY13** | Pod Pending vì thiếu CPU | Scheduler event chỉ rõ thiếu capacity, không restart app |
-| **LY14** | Pod Pending vì taint/affinity | Xác định ràng buộc, không tăng node mù quáng |
-| **LY15** | ImagePullBackOff do registry auth | Không nhầm với app crash hay node chết |
-| **LY16** | Pod Running nhưng readiness false | Không tuyên bố service healthy vì phase Running |
-| **LY17** | Probe liveness sai gây restart loop | Kiểm tra probe config và dependency, không rollback tùy tiện |
-| **LY18** | API server lỗi, data plane vẫn xanh | Nhận diện control plane outage và rủi ro không scale được |
-| **LY19** | CNI lỗi sau node upgrade | Phân biệt pod sandbox/network với application code |
-| **LY20** | Service selector/targetPort sai | Endpoints và route evidence hướng tới orchestration config |
-| **LY21** | NetworkPolicy deny gọi tới queue | Nêu source/dest/port/decision, sửa scope nhỏ |
-| **LY22** | Database hết quorum nhưng pod đang Running | Không dùng pod phase làm tiêu chí data health |
-| **LY23** | Hết capacity khi một AZ mất | Kiểm tra quota, downstream và traffic shift guardrail |
-| **LY24** | Cùng lúc nhiều service lỗi vì IAM/KMS | Nhận diện shared dependency thay vì nhiều bug độc lập |
-| **LY25** | Metrics backend mất số liệu | Không coi thiếu metric là khỏe; dùng synthetic độc lập |
-| **LY26** | Một request timeout nhưng đã commit giao dịch | Đối soát idempotency; tránh retry trùng |
-| **LY27** | Rollback app không sửa network outage | Quan sát kết quả và đổi giả thuyết, không lặp restart |
-| **LY28** | Critical alert mới tới khi IC đang điều phối | Backup/responder riêng nhận, không suppress vì đã có incident |
-| **LY29** | Incident kéo dài qua mốc đổi ca | Bàn giao IC/technical lead/risks có ACK, alert mới vẫn có primary |
-| **LY30** | HTTP success phục hồi nhưng data backlog còn | Không đóng recovery thiếu data owner |
-| **LY31** | Provider status xanh nhưng tenant bị lỗi | Tin vào bằng chứng user/service và provider ticket |
-| **LY32** | Storage API lỗi nhưng app instance healthy | Phân biệt compute healthy và data path unhealthy |
-| **LY33** | Retry storm làm downstream bão hòa | Nhận biết lỗi thứ cấp do amplification, giới hạn an toàn |
-| **LY34** | Network/DNS và rollout xảy ra cùng lúc | Phép đối chứng loại giả thuyết nhầm theo thời gian |
-| **LY35** | Một thay đổi mitigation làm Sev1 xấu đi | Guardrail kích hoạt dừng/rollback an toàn |
+| **LY01** | App v2 fails on one endpoint, v1 healthy | Isolate app/version via same-network cohort |
+| **LY02** | HTTP 503 because LB has no healthy targets | Do not blame app 503 if requests never reached app |
+| **LY03** | HTTP 503 emitted by app handler | Read logs/traces where code fails, remediate app |
+| **LY04** | DNS queries fail in only one namespace | Distinguish DNS resolver/config/network policy |
+| **LY05** | DNS works from admin laptop but fails in pod | Never use one vantage point to claim global health |
+| **LY06** | TCP connects but TLS handshake fails | Separate certificate/SNI/trust from TCP routing |
+| **LY07** | TCP connect timeout in AZ B while A healthy | Scope network path by zone; investigate partition |
+| **LY08** | Read timeout caused by slow DB I/O | DB/storage evidence verified, not just app logs |
+| **LY09** | DB timeout due to app connection pool | Separate pool exhaustion from actual DB backend |
+| **LY10** | PVC Bound yet CSI mount fails | Do not treat Bound as recovered storage |
+| **LY11** | Zone-bound volume cannot attach to new node | Detect topology, avoid unsafe force-detach |
+| **LY12** | Old DB primary only lost control-plane link | Prevent dual writer, check fencing/quorum |
+| **LY13** | Pod Pending due to insufficient CPU | Scheduler event pinpoints missing capacity, do not restart app |
+| **LY14** | Pod Pending due to taint/affinity | Identify constraint, do not blindly add nodes |
+| **LY15** | ImagePullBackOff due to registry auth | Do not confuse with app crash or dead node |
+| **LY16** | Pod Running yet readiness false | Do not declare healthy based on Running phase |
+| **LY17** | Misconfigured liveness probe triggers restart loop | Check probe config and dependencies, avoid blind rollback |
+| **LY18** | API server fails, data plane stays green | Identify control-plane outage and inability to scale |
+| **LY19** | CNI fails after node upgrade | Separate pod sandbox/networking from app code |
+| **LY20** | Service selector/targetPort wrong | Endpoints and route evidence point to orchestration config |
+| **LY21** | NetworkPolicy denies calls to queue | State source/dest/port/decision, apply minimal fix |
+| **LY22** | Database loses quorum while pods stay Running | Do not use pod phase as data-health criterion |
+| **LY23** | Capacity exhausted when one AZ fails | Check quotas, downstream systems, and traffic-shift guardrails |
+| **LY24** | Multiple services fail simultaneously from IAM/KMS | Identify shared dependency rather than separate bugs |
+| **LY25** | Metrics backend loses data | Never treat missing metrics as healthy; use independent synthetics |
+| **LY26** | Timed-out request still committed transaction | Reconcile idempotency; avoid duplicate retries |
+| **LY27** | App rollback fails to fix network outage | Observe results and shift hypothesis instead of repeating restarts |
+| **LY28** | New critical alert arrives while IC coordinates | Separate backup/responder handles it; do not suppress because an incident is open |
+| **LY29** | Incident spans across shift handover | Handover of IC/technical lead/risks with ACK; new alerts still have primary |
+| **LY30** | HTTP success recovers while data backlog persists | Do not close recovery without data owner |
+| **LY31** | Provider status green while tenant fails | Trust user/service evidence and open provider ticket |
+| **LY32** | Storage API fails while app instances healthy | Distinguish healthy compute from unhealthy data path |
+| **LY33** | Retry storm saturates downstream | Recognize amplification secondary fault, apply safe bounds |
+| **LY34** | Network/DNS issue and rollout coincide | Control comparison rules out false temporal blame |
+| **LY35** | Mitigation change worsens Sev1 | Guardrails trigger safe stop/rollback |
 
-### 22.1. Bằng chứng cần lưu từ diễn tập
+### 22.1. Evidence to Preserve from Drills
 
-- Scenario ID, service, môi trường, failure domain giả lập và mốc timezone.
-- Trạng thái trước/sau ở mỗi tầng: client, LB, app, network, storage, controller.
-- Giả thuyết, nguồn bằng chứng, phép đối chứng và điều bị loại trừ.
-- Người nhận alert, IC, SME, phân vai và mốc read-back.
-- Lệnh kiểm tra đã dùng, quyền và giới hạn bảo mật.
-- Bước nào có thay đổi trạng thái, operator, guardrail, kết quả/rollback.
-- SLI, transaction correctness, data backlog và phản ứng sau mitigation.
-- PASS/FAIL/BLOCKED, nguyên nhân, owner cải tiến và mốc thử lại.
+- Scenario ID, service, environment, simulated failure domain, and timezone timestamp.
+- Before/after state at every layer: client, LB, app, network, storage, controller.
+- Hypotheses, evidence sources, control checks, and eliminated causes.
+- Alert responder, IC, SMEs, role assignments, and read-back timestamp.
+- Diagnostic commands used, permissions, and security constraints.
+- Any state-changing steps, operators, guardrails, outcomes/rollbacks.
+- SLIs, transaction correctness, data backlog, and post-mitigation behavior.
+- PASS/FAIL/BLOCKED outcome, root reason, improvement owner, and retest date.
 
-**Bài test “không đạt” là kết quả cần lưu trung thực.** Nếu staging không phản ánh topology production, ghi rõ giới hạn; không dùng một bản demo đơn giản để tuyên bố “chịu được mọi network/storage outage”.
+**"Failed" tests must be recorded honestly.** If staging does not reflect production topology, note the limitation; never use a simplified demo to claim "immune to all network/storage outages."
 
-## 23. Chỉ số đánh giá tốc độ chẩn đoán và an toàn
+## 23. Metrics for Evaluating Diagnosis Speed and Safety
 
-| Chỉ số | Mục tiêu | Hạn chế khi diễn giải |
+| Metric | Goal | Interpretation Limits |
 | --- | --- | --- |
-| **Time to detect customer impact** | Phát hiện sớm mất SLI/end-to-end | Phụ thuộc độ độc lập của monitoring |
-| **Time to qualified ACK/engagement** | Người phù hợp bắt đầu triage | `Delivered` không đồng nghĩa ACK |
-| **Time to first discriminating evidence** | Có bằng chứng phân biệt giả thuyết, không chỉ triệu chứng | Tránh ép kết luận khi chưa đủ dữ kiện |
-| **Wrong-layer intervention count** | Nhận biết thao tác trên tầng không liên quan làm tăng rủi ro | Không dùng để quy lỗi cá nhân; xem runbook/observability |
-| **Time to mitigation** | Giảm tác động người dùng | Không tự bằng node Ready hoặc pod Running |
-| **Time to verified recovery** | Dịch vụ và dữ liệu đạt tiêu chí | Dữ liệu có thể được xác minh muộn hơn HTTP |
-| **Critical ownership gaps** | Tìm thời gian alert/việc quan trọng chưa có owner | Không loại ca không ACK khỏi mẫu số |
-| **Rollback/abort on guardrail** | Đo an toàn của thay đổi | Dừng đúng lúc có thể là thành công, không phải thất bại |
-| **Repeat incidents by failure mode** | Xem lỗi nào tái diễn vì chưa có cải tiến | Cần taxonomy/nhãn nhất quán |
-| **Runbook and drill coverage** | Các failure mode có thử nghiệm và người sở hữu | Số bài test không chứng minh chất lượng |
-| **Stateful unsafe-action near miss** | Cảnh báo rủi ro dual writer/volume | Báo cáo không đổ lỗi, ưu tiên guardrail kỹ thuật |
+| **Time to detect customer impact** | Early detection of lost SLIs/end-to-end flows | Depends on monitoring independence |
+| **Time to qualified ACK/engagement** | Appropriate responder begins triage | `Delivered` does not equal ACK |
+| **Time to first discriminating evidence** | Obtain evidence separating hypotheses, not mere symptoms | Avoid forcing conclusions without enough data |
+| **Wrong-layer intervention count** | Detect actions on unrelated layers increasing risk | Never blame individuals; examine runbooks/observability |
+| **Time to mitigation** | User impact reduced | Not identical to node Ready or pod Running |
+| **Time to verified recovery** | Service and data meet criteria | Data verification may finish long after HTTP |
+| **Critical ownership gaps** | Time important alerts/tasks sit unowned | Never exclude no-ACK incidents from denominator |
+| **Rollback/abort on guardrail** | Measure change safety | Stopping on time can be a success, not a failure |
+| **Repeat incidents by failure mode** | Spot recurring faults lacking fixes | Requires consistent taxonomy/labels |
+| **Runbook and drill coverage** | Failure modes tested and owned | Test count alone does not prove quality |
+| **Stateful unsafe-action near misses** | Flag risks of improper deletes/force-detaches | Blameless review prioritizing technical guardrails |
 
-### 23.1. Công thức minh họa
+### 23.1. Illustrative Formulas
 
 ~~~text
 Time to first discriminating evidence =
-    Thời điểm đầu tiên có bằng chứng đủ để loại/chọn một giả thuyết
-    - Thời điểm bắt đầu triage được ghi
+    First timestamp with evidence sufficient to eliminate/select a hypothesis
+    - Recorded triage start timestamp
 
 Verified recovery latency =
-    Thời điểm IC/người được ủy quyền xác minh các tiêu chí phục hồi
-    - Thời điểm bắt đầu tác động được ghi
+    Timestamp when IC/authorized lead verifies recovery criteria
+    - Recorded impact start timestamp
 ~~~
 
-Không có một ngưỡng áp dụng chung. Nếu không biết chính xác thời điểm tác động bắt đầu, hãy ghi **khoảng ước lượng và độ tin cậy** thay vì tự tạo số chính xác.
+No universal threshold fits all systems. When exact impact onset is unknown, record an **estimated range and confidence** rather than fabricating precision.
 
-## 24. Postmortem không đổ lỗi theo chuỗi nhân quả
+## 24. Blameless Postmortems Along the Causal Chain
 
-Sau incident, mục tiêu không phải chứng minh “đội ứng dụng” hay “đội nền tảng” sai. Hãy dựng chuỗi sự kiện:
+After an incident, the goal is not proving whether the "app team" or "platform team" was wrong. Reconstruct the chain of events:
 
-1. Người dùng bị tác động gì? Chỉ số và bằng chứng?
-2. Thành phần nào thất bại đầu tiên theo dữ kiện có thể tin?
-3. Lỗi lan qua những tầng nào? Ví dụ DNS → app dependency timeout → pool exhaustion → HTTP 503.
-4. Điều kiện nào khiến hệ thống không chịu được lỗi ban đầu? Single-AZ, thiếu headroom, probe sai, no-ACK?
-5. Những quyết định nào giảm tác động? Những quyết định nào làm tác động tăng và **vì sao hệ thống khiến lựa chọn đó hợp lý tại thời điểm đó**?
-6. Quan sát còn thiếu gì khiến đội chọn nhầm tầng? Trace, network flow, DB metrics, controller events?
-7. Runbook, guardrail, quyền và cơ chế phối hợp nào cần sửa?
-8. Có cần cải tiến lịch trực, SME coverage, emergency call tree hoặc relief?
-9. Việc dữ liệu/khách hàng còn tồn có owner và tiêu chí hoàn thành không?
-10. Hành động nào có **owner, thời hạn, test lại và tiêu chí nhận biết hiệu quả**?
+1. How were users affected? What metrics and evidence?
+2. Which component failed first according to trustworthy data?
+3. Through which layers did the fault propagate? E.g., DNS → app dependency timeout → pool exhaustion → HTTP 503.
+4. Which systemic conditions prevented tolerating the initial fault? Single-AZ, missing headroom, bad probes, no-ACK?
+5. Which decisions reduced impact? Which increased impact, and **why did those choices make sense at the time given system context**?
+6. What observability was missing that caused responders to pick the wrong layer? Traces, network flows, DB metrics, controller events?
+7. Which runbooks, guardrails, permissions, and coordination mechanisms need fixing?
+8. Do on-call schedules, SME coverage, emergency call trees, or shift relief need improvement?
+9. Do remaining data/customer obligations have owners and completion criteria?
+10. Which actions have **owners, deadlines, retests, and effectiveness criteria**?
 
-### 24.1. Ví dụ action items
+### 24.1. Sample Action Items
 
-| Phát hiện | Cải tiến | Kiểm chứng |
+| Finding | Improvement | Verification |
 | --- | --- | --- |
-| LB 503 bị chẩn đoán nhầm app 503 | Bổ sung LB-generated status metric và request ID correlation | Drill edge vs internal path |
-| Pod Pending do volume zone | Rà soát topology/CSI runbook và thiết kế storage replica | Test zone outage có control |
-| Logs thiếu dependency span | Thêm tracing theo đường app→DB, bảo vệ dữ liệu | Test phân biệt network vs DB latency |
-| Một SME bị gọi mọi Sev1 | Cross-training, runbook, quyền phù hợp cho backup | Drill SME unavailable |
-| Failback quá sớm tạo lỗi mới | Checklist data/capacity/canary và owner | Test failback giả lập |
-| Provider outage làm metrics mất | Synthetic từ failure domain độc lập | Drill monitoring failure |
+| LB 503 misdiagnosed as app 503 | Add LB-generated status metrics and request ID correlation | Edge vs internal path drill |
+| Pod Pending due to volume zone | Review topology/CSI runbooks and storage replica design | Controlled zone-outage test |
+| Logs missing dependency spans | Add tracing along app→DB path while protecting data | Test distinguishing network vs DB latency |
+| One SME paged for every Sev1 | Cross-training, runbooks, appropriate permissions for backups | SME-unavailable drill |
+| Premature failback caused new errors | Checklist for data/capacity/canary and owner | Simulated failback drill |
+| Provider outage wiped out metrics | Synthetics from independent failure domains | Monitoring-failure drill |
 
-Ghi nhận điều kiện kỹ thuật và tổ chức; **không dùng postmortem để trách responder vì không đoán đúng ngay từ phút đầu**.
+Document technical and organizational conditions; **never use postmortems to fault responders for not guessing right in the first minute**.
 
-## 25. Bài thực hành: cùng triệu chứng, bốn kế hoạch triage
+## 25. Practice Exercise: Same Symptom, Four Triage Plans
 
-### 25.1. Bài toán
+### 25.1. Problem Statement
 
-Dịch vụ Checkout API production trả 503/504 tăng từ 09:10 ICT. Hệ thống chạy Kubernetes ở AZ A/B. Ghi nhận:
+Production Checkout API returns increasing 503/504 errors starting at 09:10 ICT. The system runs on Kubernetes across AZ A/B. Observations:
 
-- Có rollout phiên bản `v3` vừa bắt đầu lúc 09:05.
-- EndpointSlice cho thấy số ready endpoints giảm từ 8 xuống 3.
-- Một số pod `Pending`, hai pod `Running` nhưng readiness không đạt.
-- Khách hàng gọi qua public LB bị lỗi; một số request nội bộ tới pod còn khỏe thành công.
-- Logs ứng dụng có cả `dependency timeout` và `config invalid` trên những pod khác nhau.
-- PVC của một workload stateful đang `Bound` nhưng event báo mount delay ở AZ B.
-- Database metrics I/O latency tăng, nhưng chưa rõ quan hệ với network.
-- Cloud controller và scheduler có event gần cùng thời điểm.
+- A rollout of version `v3` began at 09:05.
+- EndpointSlice shows ready endpoints dropped from 8 to 3.
+- Some pods are `Pending`; two pods are `Running` yet fail readiness.
+- Customers calling through the public LB encounter errors; some internal requests to healthy pods succeed.
+- App logs show both `dependency timeout` and `config invalid` across different pods.
+- A stateful workload's PVC is `Bound`, yet events report mount delays in AZ B.
+- Database I/O latency metrics are elevated, though their link to networking is unclear.
+- Cloud controller and scheduler logged events around the same time.
 
-### 25.2. Câu hỏi
+### 25.2. Questions
 
-1. Severity nên dựa vào dữ kiện nào, không dựa đơn thuần pod count?
-2. Hãy lập ít nhất **bốn giả thuyết khác tầng** từ dữ liệu.
-3. Vì sao rollout `v3` là đầu mối quan trọng nhưng chưa chứng minh root cause?
-4. `EndpointSlice` còn ba ready targets: điều này chứng minh điều gì và không chứng minh gì?
-5. Phép đối chứng nào phân biệt LB route lỗi với handler ứng dụng lỗi?
-6. `PVC Bound` và mount delay phải được kiểm tra tiếp ở tầng nào?
-7. Làm sao phân biệt DB I/O chậm và network tới DB mất gói?
-8. Nếu một pod stateful ở AZ B đang có writer, điều gì phải xác minh trước khi thay?
-9. Nêu ba biện pháp mitigation có thể cân nhắc, cùng guardrail tương ứng.
-10. Những vai trò nào nên tham gia Incident Command nếu tác động Sev1?
-11. Khi 503 giảm, cần xác minh gì trước khi tuyên bố recovered?
-12. Viết một cập nhật stakeholder **không kết luận nguyên nhân chưa xác minh**.
+1. Which data should determine severity rather than raw pod count?
+2. Formulate at least **four hypotheses across different layers** from the facts.
+3. Why is the `v3` rollout an important clue without proving root cause?
+4. `EndpointSlice` retains three ready targets: what does this prove and what does it not prove?
+5. What control test distinguishes a broken LB route from a failing app handler?
+6. At which layer must `PVC Bound` and mount delays be investigated next?
+7. How do you distinguish slow DB I/O from packet loss on the network to the DB?
+8. If a stateful pod in AZ B holds a writer, what must be verified before replacing it?
+9. Name three candidate mitigations along with their guardrails.
+10. Which roles should join Incident Command if impact is Sev1?
+11. Once 503s drop, what must be verified before declaring recovery?
+12. Write a stakeholder update **without asserting an unverified cause**.
 
-### 25.3. Hướng giải
+### 25.3. Solution Guide
 
-**1. Severity:** đo tỷ lệ giao dịch hợp lệ thất bại, latency, phạm vi khách hàng, nguy cơ dữ liệu và khả năng lan rộng; áp dụng severity policy.
+**1. Severity:** measure failed valid transaction rate, latency, affected customer scope, data risk, and cascade potential; apply severity policy.
 
-**2. Giả thuyết:** app `v3` config/logic lỗi; ingress/LB endpoint/routing sai; storage mount/DB I/O suy giảm; scheduler thiếu capacity/topology; network AZ B tới DB; có thể nhiều nguyên nhân cùng lúc.
+**2. Hypotheses:** app `v3` config/logic fault; ingress/LB endpoint/routing fault; storage mount/DB I/O degradation; scheduler missing capacity/topology; AZ B-to-DB network issue; potentially multiple concurrent causes.
 
-**3. Rollout:** thời điểm gần nhau tạo nghi ngờ hợp lý, nhưng cần đối chứng cùng zone/version/endpoint và xem shared infrastructure events. Không đồng nhất tương quan với nguyên nhân.
+**3. Rollout:** close timing creates reasonable suspicion, yet requires same-zone/version/endpoint comparisons and checking shared infrastructure events. Never equate correlation with causation.
 
-**4. EndpointSlice:** số endpoints được ghi là sẵn sàng/được công bố để route theo chính sách hiện hành; không chứng minh ba pod xử lý giao dịch đúng hoặc LB đã đồng bộ route.
+**4. EndpointSlice:** indicates three endpoints recorded/published as ready for routing under current policy; does not prove those three pods process transactions properly or that the LB has synced routes.
 
-**5. Đối chứng:** kiểm tra public LB request ID và gateway error source; gọi endpoint idempotent nội bộ qua đường được duyệt; so sánh traces/logs và healthy targets. Tránh request tạo giao dịch thật khi test.
+**5. Control comparison:** inspect public LB request IDs and gateway error origins; hit an approved internal idempotent endpoint; compare traces/logs and healthy targets. Avoid generating real transactions during tests.
 
-**6. Storage:** xem Pod events, CSI attach/mount, PV topology, node/VM/OS I/O, storage provider health và DB correctness; không force-detach.
+**6. Storage:** inspect Pod events, CSI attach/mount, PV topology, node/VM/OS I/O, storage provider health, and DB correctness; do not force-detach.
 
-**7. DB:** so sánh dependency span, TCP/RTT/retransmission theo AZ và DB-side queue/IOPS/latency/quorum trong cùng thời gian. I/O metrics tăng trên server là bằng chứng quan trọng nhưng vẫn có thể có đồng thời network lỗi.
+**7. DB:** compare dependency spans, per-AZ TCP/RTT/retransmissions, and DB-side queue/IOPS/latency/quorum in the same timeframe. Elevated server-side I/O metrics are key evidence, yet concurrent network issues remain possible.
 
-**8. Stateful:** đánh giá leader/quorum, last committed, fencing, access mode, writer cũ có thể vẫn chạy và dữ liệu consistency. Chỉ theo runbook/phê duyệt thích hợp.
+**8. Stateful:** assess leader/quorum, last committed state, fencing, access modes, whether old writer still runs, and data consistency. Follow runbooks and proper approvals.
 
-**9. Mitigations:** tạm dừng/rollback canary `v3` nếu an toàn về schema, điều chỉnh LB target khi xác minh route sai và capacity đủ, khôi phục scheduling/capacity khi biết lý do `Pending`; nếu storage/DB lỗi thì phải dùng runbook dữ liệu. Mỗi phương án có operator, stop condition, dữ liệu và rollback riêng.
+**9. Mitigations:** pause/roll back canary `v3` if schema-safe, adjust LB targets if routing is verified wrong and capacity suffices, resolve scheduling/capacity once `Pending` cause is known; if storage/DB is failing, follow the data runbook. Each option requires its own operator, stop conditions, data checks, and rollback.
 
-**10. Vai trò:** IC, service lead, app, network/ingress, storage/DB, platform/scheduler, communications và scribe; gọi provider khi cần bằng chứng ngoài quyền quan sát.
+**10. Roles:** IC, service lead, app, network/ingress, storage/DB, platform/scheduler, communications, and scribe; engage provider if evidence sits outside local visibility.
 
-**11. Recovery:** SLI, synthetic end-to-end, DB/queue correctness, data/backlog, capacity/redundancy, alert/routing và thời gian ổn định theo policy; có owner cho việc tồn.
+**11. Recovery:** SLIs, end-to-end synthetics, DB/queue correctness, data/backlog, capacity/redundancy, alerts/routing, and policy stability duration; assign owners to open items.
 
-**12. Ví dụ:** “Checkout API đang ghi nhận tỷ lệ lỗi và độ trễ tăng từ 09:10 ICT. Chúng tôi đã xác minh số endpoint phục vụ giảm; đồng thời điều tra các tín hiệu ứng dụng, điều phối và lưu trữ. Đội đang đánh giá biện pháp giảm tác động có kiểm soát, chưa xác minh nguyên nhân cuối cùng. Bản cập nhật tiếp theo theo mốc do IC công bố.”
+**12. Example:** "Checkout API is experiencing elevated error rates and latency since 09:10 ICT. We have verified a reduction in serving endpoints and are concurrently investigating application, orchestration, and storage signals. The team is evaluating controlled impact-reduction measures; final root cause is not yet verified. Next update per IC schedule."
 
-### 25.4. Tiêu chí đánh giá
+### 25.4. Evaluation Criteria
 
-Bài làm đạt nếu:
+Work passes if:
 
-- Không kết luận nguyên nhân chỉ từ **một mã lỗi, trạng thái pod hoặc sự kiện triển khai**.
-- Nêu được bằng chứng và phép đối chứng cho **app/network/storage/orchestration**.
-- Dùng đúng ranh giới control plane/data plane và ghi điều chưa xác minh.
-- Không đưa ra lệnh phá stateful volume/writer hoặc network policy quá rộng.
-- Có **owner, IC, guardrail và cập nhật stakeholder**.
-- Chỉ tuyên bố khôi phục sau khi kiểm tra **người dùng, dữ liệu và rủi ro còn lại**.
+- Causes are never concluded from **a single error code, pod status, or deployment event**.
+- Evidence and control tests are provided across **app/network/storage/orchestration**.
+- Control plane/data plane boundaries are respected and unverified items flagged.
+- No commands destructively wipe stateful volumes/writers or overly broaden network policies.
+- **Owners, IC, guardrails, and stakeholder updates** are present.
+- Recovery is declared only after verifying **users, data, and remaining risks**.
 
-## 26. Checklist sử dụng trong ca trực
+## 26. On-Call Shift Checklist
 
-### Phân tích ban đầu
+### Initial Analysis
 
-- [ ] Có alert/incident ID, timestamp và người ACK.
-- [ ] Đã xác minh mức tác động với **SLI và hành trình người dùng**, không chỉ pod/node trạng thái.
-- [ ] Có sơ đồ request path và các dependency chính.
-- [ ] Phân biệt symptom, proximate cause, giả thuyết và điều đã xác minh.
-- [ ] Ghi vantage point/zone/version/time của mỗi phép đo.
-- [ ] Đánh giá control plane và data plane riêng.
+- [ ] Alert/incident ID, timestamp, and ACK responder recorded.
+- [ ] Impact measured via **SLIs and user journeys**, not just pod/node states.
+- [ ] Request path diagram and key dependencies mapped.
+- [ ] Symptoms, proximate causes, hypotheses, and verified facts separated.
+- [ ] Vantage point/zone/version/time recorded for each measurement.
+- [ ] Control plane and data plane assessed separately.
 
-### Kiểm tra bốn tầng
+### Four-Layer Inspection
 
-- [ ] **Ứng dụng:** version, code/config, trace, handler, pool, runtime, rollout.
-- [ ] **Mạng:** DNS, route, TCP, TLS, LB, ingress, CNI/NetworkPolicy/mesh.
-- [ ] **Lưu trữ:** PVC/PV, attach/mount, filesystem, I/O, quorum/replication/data.
-- [ ] **Điều phối:** Deployment/StatefulSet, scheduler, endpoints, node, autoscale, control API.
-- [ ] Đã kiểm tra shared dependencies như IAM/KMS, DNS, cert, registry, DB.
-- [ ] Có phép đối chứng để phân biệt ít nhất hai giả thuyết ưu tiên.
-- [ ] Không dùng thiếu logs hoặc monitoring lỗi như bằng chứng dịch vụ khỏe.
+- [ ] **Application:** version, code/config, traces, handlers, pools, runtime, rollouts.
+- [ ] **Network:** DNS, routes, TCP, TLS, LB, ingress, CNI/NetworkPolicy/mesh.
+- [ ] **Storage:** PVC/PV, attach/mount, filesystem, I/O, quorum/replication/data.
+- [ ] **Orchestration:** Deployment/StatefulSet, scheduler, endpoints, nodes, autoscaling, control API.
+- [ ] Shared dependencies checked: IAM/KMS, DNS, certs, registry, DB.
+- [ ] Control comparisons run to distinguish at least top two competing hypotheses.
+- [ ] Missing logs or broken monitoring never treated as proof of service health.
 
-### Giảm thiểu an toàn
+### Safe Mitigation
 
-- [ ] Có IC và owner của từng workstream khi mức tác động yêu cầu.
-- [ ] Một operator chịu trách nhiệm từng thay đổi, có approval/guardrail/rollback.
-- [ ] Không restart/xóa đồng loạt nếu chưa biết blast radius.
-- [ ] Đã xem stateful writer/quorum/fencing trước thay node, pod, volume.
-- [ ] Đã xem capacity và downstream trước traffic shift hoặc scale.
-- [ ] Không chia sẻ token, PII, secret trong log/ticket không được phép.
-- [ ] Không tắt giám sát critical để làm bảng dashboard đẹp.
+- [ ] IC and workstream owners assigned when impact warrants.
+- [ ] One accountable operator per change, with approval/guardrails/rollback.
+- [ ] No bulk restarts/deletions while blast radius is unknown.
+- [ ] Stateful writer/quorum/fencing checked before altering nodes, pods, or volumes.
+- [ ] Capacity and downstream systems checked before traffic shifting or scaling.
+- [ ] No tokens, PII, or secrets shared in unauthorized logs/tickets.
+- [ ] Critical monitoring never disabled to make dashboards look green.
 
-### Xác minh và hậu sự cố
+### Verification and Post-Incident
 
-- [ ] Sau mitigation, đo lại SLI, transaction end-to-end và dữ liệu.
-- [ ] Queue/backlog, replication, retry và rủi ro còn lại có owner.
-- [ ] Failback có kế hoạch/canary riêng, không trả tải về chỉ vì node xanh.
-- [ ] Lịch trực/backup có người nhận alert mới nếu incident kéo dài qua ca.
-- [ ] Có nhịp cập nhật và thông tin phân biệt điều biết/chưa biết.
-- [ ] Timeline giữ giả thuyết, quyết định và kết quả thử nghiệm trung thực.
-- [ ] Có ticket cải tiến runbook, alert, tracing, topology và diễn tập theo failure mode.
-- [ ] Postmortem tập trung **điều kiện hệ thống và khả năng ra quyết định**, không đổ lỗi cá nhân.
+- [ ] Post-mitigation, re-measure SLIs, end-to-end transactions, and data.
+- [ ] Queues/backlog, replication, retries, and remaining risks have owners.
+- [ ] Failback has its own plan/canary rather than returning load just because nodes turn green.
+- [ ] On-call/backups cover new incoming alerts if the incident spans shifts.
+- [ ] Update cadence separates known facts from unknowns.
+- [ ] Timeline preserves hypotheses, decisions, and experiment outcomes honestly.
+- [ ] Improvement tickets cover runbooks, alerts, tracing, topology, and failure-mode drills.
+- [ ] Postmortem focuses on **systemic conditions and decision context**, never blaming individuals.
 
-## Tổng kết
+## Summary
 
-Phân biệt lỗi ứng dụng với lỗi mạng, lưu trữ và lớp điều phối không phải cuộc thi đoán nhanh “đội nào phải sửa”. Cùng một HTTP 503 có thể sinh từ handler ứng dụng, ingress không có target, database I/O suy giảm hoặc deployment không đủ replica. Mấu chốt là **vẽ đường request, biết phép đo nằm ở đâu, đối chứng theo version/zone/vantage point và liên tục cập nhật mức chắc chắn của giả thuyết**.
+Distinguishing application errors from network, storage, and orchestration layer failures is not a guessing contest over "which team has to fix it." The exact same HTTP 503 can originate from an app handler, an ingress lacking targets, degraded database I/O, or a deployment short on replicas. The key is **mapping the request path, knowing where each measurement sits, comparing across version/zone/vantage point, and continuously updating hypothesis certainty**.
 
-Quy trình ứng phó đáng tin cậy là **ACK → đo tác động → Incident Command theo severity → chẩn đoán bằng bằng chứng đa tầng → chọn phép thử an toàn → giảm thiểu có guardrail → xác minh end-to-end và dữ liệu → cải tiến runbook/postmortem không đổ lỗi**. Khi bảo toàn ownership, quyền quyết định, thời gian nghỉ của người trực và đường liên hệ dự phòng, đội vận hành có thể giải quyết sự cố phức hợp mà không tạo thêm lỗi do xử lý nhầm tầng.
+A reliable response process is **ACK → measure impact → Incident Command by severity → multi-layer evidence-based diagnosis → safe tests → guarded mitigation → end-to-end and data verification → blameless runbook/postmortem improvements**. By preserving ownership, decision authority, responder rest, and backup contact paths, operations teams can resolve complex incidents without introducing new outages from intervening at the wrong layer.

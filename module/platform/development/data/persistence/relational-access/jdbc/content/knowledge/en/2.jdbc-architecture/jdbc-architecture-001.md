@@ -1,51 +1,51 @@
-# Vai trò của các gói `java.sql` và `javax.sql` trong kiến trúc JDBC
+# Role of the `java.sql` and `javax.sql` Packages in JDBC Architecture
 
-## 1. Bối cảnh: JDBC giải quyết vấn đề gì?
+## 1. Context: What Problem Does JDBC Solve?
 
-**JDBC (Java Database Connectivity)** là API chuẩn của Java để ứng dụng truy cập cơ sở dữ liệu quan hệ: mở kết nối, gửi câu lệnh SQL, truyền tham số, nhận kết quả, quản lý giao dịch và xử lý lỗi. JDBC cung cấp các interface và kiểu dữ liệu chung; JDBC driver của từng hệ quản trị cơ sở dữ liệu hiện thực việc trao đổi thực tế với PostgreSQL, MySQL, SQL Server, Oracle hoặc hệ quản trị khác.
+**JDBC (Java Database Connectivity)** is Java's standard API for applications to access relational databases: opening connections, sending SQL statements, passing parameters, receiving results, managing transactions, and handling errors. JDBC provides common interfaces and data types; each database management system's JDBC driver implements the actual communication with PostgreSQL, MySQL, SQL Server, Oracle, or another DBMS.
 
-Trong kiến trúc JDBC, hai gói quan trọng có vai trò bổ sung cho nhau:
+In JDBC architecture, two key packages play complementary roles:
 
-- **`java.sql`** cung cấp các thành phần cốt lõi để *làm việc trên một kết nối*: kết nối, thực thi SQL, đọc kết quả, transaction, metadata và ngoại lệ.
-- **`javax.sql`** bổ sung các hợp đồng để *cung cấp và quản lý kết nối*, hỗ trợ connection pooling, kết nối dùng trong giao dịch phân tán và mô hình `RowSet`.
+- **`java.sql`** provides the core components for *working on a connection*: connecting, executing SQL, reading results, transactions, metadata, and exceptions.
+- **`javax.sql`** adds contracts for *providing and managing connections*, supporting connection pooling, connections used in distributed transactions, and the `RowSet` model.
 
-Ứng dụng JDBC hiện đại thường lấy `Connection` từ một `DataSource` của `javax.sql`, sau đó dùng `Connection`, `PreparedStatement` và `ResultSet` của `java.sql` để thao tác dữ liệu. Vì vậy, hai gói không cạnh tranh hay thay thế nhau.
+Modern JDBC applications typically obtain a `Connection` from a `javax.sql` `DataSource`, then use `Connection`, `PreparedStatement`, and `ResultSet` from `java.sql` to manipulate data. Thus, the two packages do not compete with or replace each other.
 
-### Mục tiêu sau bài học
+### Learning Objectives
 
-Sau khi học, bạn có thể nhận diện lớp/interface nằm trong từng gói, phân biệt `DriverManager` với `DataSource`, hiểu luồng lấy kết nối → chạy SQL → đóng tài nguyên, và quyết định khi nào cần connection pool hoặc XA transaction.
+After this lesson, you will be able to identify which classes/interfaces belong to each package, distinguish `DriverManager` from `DataSource`, understand the flow of obtaining a connection → running SQL → closing resources, and decide when a connection pool or XA transaction is needed.
 
-## 2. Sơ đồ quan hệ giữa hai gói
+## 2. Relationship Diagram Between the Two Packages
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng Java"] --> B{"Lấy kết nối"}
+    A["Java application"] --> B{"Obtain connection"}
     B --> C["DataSource<br/>(javax.sql)"]
     B --> D["DriverManager<br/>(java.sql)"]
     C --> E["Connection<br/>(java.sql)"]
     D --> E
     E --> F["PreparedStatement / CallableStatement<br/>(java.sql)"]
-    F --> G[("Cơ sở dữ liệu quan hệ<br/>thông qua JDBC driver")]
+    F --> G[("Relational database<br/>via JDBC driver")]
     F --> H["ResultSet<br/>(java.sql)"]
-    I["Connection pool hoặc XA provider<br/>(triển khai javax.sql)"] -. "có thể đứng sau" .-> C
+    I["Connection pool or XA provider<br/>(implements javax.sql)"] -. "may back" .-> C
 ~~~
 
-`DataSource` là **interface**, không mặc nhiên đồng nghĩa với connection pool: một implementation có thể tạo kết nối trực tiếp hoặc sử dụng pool. `DriverManager` là điểm vào đơn giản do JDBC cung cấp, thường phù hợp với chương trình nhỏ và ví dụ học tập. Cả hai cuối cùng đều cung cấp đối tượng `java.sql.Connection` để ứng dụng sử dụng.
+`DataSource` is an **interface**, not inherently synonymous with a connection pool: an implementation may create connections directly or use a pool. `DriverManager` is a simple entry point provided by JDBC, usually suitable for small programs and learning examples. Both ultimately provide a `java.sql.Connection` object for the application to use.
 
-| Khía cạnh | `java.sql` | `javax.sql` |
+| Aspect | `java.sql` | `javax.sql` |
 |---|---|---|
-| Trọng tâm | Thực hiện thao tác SQL và quản lý trạng thái kết nối | Trừu tượng hóa nguồn kết nối, tích hợp hạ tầng và hỗ trợ `RowSet` |
-| Thành phần thường gặp | `DriverManager`, `Connection`, `Statement`, `PreparedStatement`, `ResultSet`, `SQLException` | `DataSource`, `ConnectionPoolDataSource`, `PooledConnection`, `XADataSource`, `XAConnection`, `RowSet` |
-| Ai sử dụng? | Hầu hết mã repository/DAO thực thi SQL | Tầng cấu hình, DI container, connection pool, transaction manager; đôi khi mã xử lý `RowSet` |
-| Công việc điển hình | Truy vấn, cập nhật, batch, commit/rollback, đọc metadata | Cấp phát kết nối, tái sử dụng kết nối vật lý, tích hợp giao dịch phân tán |
+| Focus | Executing SQL operations and managing connection state | Abstracting connection sources, infrastructure integration, and `RowSet` support |
+| Common components | `DriverManager`, `Connection`, `Statement`, `PreparedStatement`, `ResultSet`, `SQLException` | `DataSource`, `ConnectionPoolDataSource`, `PooledConnection`, `XADataSource`, `XAConnection`, `RowSet` |
+| Who uses it? | Most repository/DAO code executing SQL | Configuration layer, DI containers, connection pools, transaction managers; sometimes code handling `RowSet` |
+| Typical tasks | Querying, updating, batching, commit/rollback, reading metadata | Allocating connections, reusing physical connections, integrating distributed transactions |
 
-## 3. `java.sql`: các thành phần JDBC cốt lõi
+## 3. `java.sql`: Core JDBC Components
 
-### 3.1. Mở kết nối: `Driver` và `DriverManager`
+### 3.1. Opening a Connection: `Driver` and `DriverManager`
 
-`java.sql.Driver` là hợp đồng mà JDBC driver thực hiện để Java giao tiếp với một hệ quản trị cơ sở dữ liệu cụ thể. `DriverManager` quản lý các driver đã đăng ký và chọn driver phù hợp theo JDBC URL khi gọi `getConnection(...)`.
+`java.sql.Driver` is the contract that a JDBC driver implements so Java can communicate with a specific database management system. `DriverManager` manages registered drivers and selects a matching driver by JDBC URL when `getConnection(...)` is called.
 
-Ví dụ, với driver thích hợp đã nằm trên classpath/module path và cơ sở dữ liệu đã được cấu hình:
+For example, with the appropriate driver on the classpath/module path and the database configured:
 
 ~~~java
 import java.sql.Connection;
@@ -60,56 +60,56 @@ public class JdbcConnectExample {
 
         try (Connection connection =
                      DriverManager.getConnection(url, username, password)) {
-            System.out.println("Kết nối thành công: " + !connection.isClosed());
+            System.out.println("Connected successfully: " + !connection.isClosed());
         }
     }
 }
 ~~~
 
-JDBC URL có cú pháp phụ thuộc driver, chẳng hạn `jdbc:postgresql://localhost:5432/appdb`. Đây là ví dụ cấu trúc URL, không phải thông số bắt buộc. Với JDBC driver hiện đại hỗ trợ Java Service Provider, thường không cần gọi thủ công `Class.forName(...)` để nạp driver; tuy nhiên JAR driver phù hợp vẫn phải có mặt trong ứng dụng.
+A JDBC URL has a driver-dependent syntax, such as `jdbc:postgresql://localhost:5432/appdb`. This is an example URL structure, not a mandatory setting. With modern JDBC drivers supporting Java Service Provider, it is usually unnecessary to manually call `Class.forName(...)` to load the driver; however, the appropriate driver JAR must still be present in the application.
 
-**Giới hạn:** `DriverManager.getConnection(...)` tự nó không cung cấp cơ chế pooling tiêu chuẩn. Khi ứng dụng mở nhiều kết nối thường xuyên, cách tổ chức dựa trên `DataSource` sẽ linh hoạt hơn.
+**Limitation:** `DriverManager.getConnection(...)` itself does not provide a standard pooling mechanism. When an application opens many connections frequently, organizing around `DataSource` is more flexible.
 
-### 3.2. `Connection`: phiên làm việc và transaction
+### 3.2. `Connection`: Session and Transaction
 
-`Connection` đại diện cho một kết nối logic mà mã ứng dụng dùng để làm việc với cơ sở dữ liệu. Các thao tác chính:
+`Connection` represents a logical connection that application code uses to work with the database. Key operations:
 
-- `prepareStatement(sql)` tạo câu lệnh SQL có tham số; `createStatement()` tạo câu lệnh thông thường; `prepareCall(sql)` gọi stored procedure.
-- `setAutoCommit(false)`, `commit()`, `rollback()` điều khiển **giao dịch cục bộ** trên chính kết nối đó.
-- `setTransactionIsolation(...)`, `getMetaData()`, `setReadOnly(...)` và `setSavepoint()` quản lý đặc tính phiên hoặc transaction khi driver/database hỗ trợ.
-- `close()` giải phóng kết nối logic; nếu đến từ pool, lệnh này thông thường trả kết nối về pool để tái sử dụng.
+- `prepareStatement(sql)` creates a parameterized SQL statement; `createStatement()` creates a plain statement; `prepareCall(sql)` invokes a stored procedure.
+- `setAutoCommit(false)`, `commit()`, and `rollback()` control a **local transaction** on that connection itself.
+- `setTransactionIsolation(...)`, `getMetaData()`, `setReadOnly(...)`, and `setSavepoint()` manage session or transaction characteristics when supported by the driver/database.
+- `close()` releases the logical connection; if obtained from a pool, this command normally returns the connection to the pool for reuse.
 
-Mặc định, một `Connection` mới thường ở chế độ auto-commit: mỗi câu lệnh hoàn thành sẽ được commit theo quy tắc của JDBC. Muốn nhiều thao tác SQL có tính nguyên tử, hãy tắt auto-commit và tự `commit`/`rollback`, hoặc dùng transaction manager của framework.
+By default, a new `Connection` is usually in auto-commit mode: each completed statement is committed according to JDBC rules. To make multiple SQL operations atomic, disable auto-commit and manage `commit`/`rollback` yourself, or use a framework's transaction manager.
 
 ### 3.3. `Statement`, `PreparedStatement`, `CallableStatement`
 
-| Interface | Mục đích | Trường hợp phù hợp |
+| Interface | Purpose | Suitable Case |
 |---|---|---|
-| `Statement` | Thực thi chuỗi SQL không có tham số ràng buộc | SQL tĩnh, ví dụ công cụ quản trị |
-| `PreparedStatement` | SQL có dấu `?` và giá trị được bind theo kiểu | Truy vấn/cập nhật thông thường, nhất là dữ liệu do người dùng cung cấp |
-| `CallableStatement` | Gọi stored procedure; có thể nhận tham số OUT | Hệ thống dùng thủ tục lưu trữ |
+| `Statement` | Executes SQL strings without bound parameters | Static SQL, such as administrative tools |
+| `PreparedStatement` | SQL with `?` placeholders and typed bound values | Regular queries/updates, especially with user-supplied data |
+| `CallableStatement` | Calls stored procedures; can receive OUT parameters | Systems using stored procedures |
 
-`PreparedStatement` giúp truyền **giá trị** tách khỏi cú pháp SQL, làm giảm nguy cơ SQL injection so với ghép chuỗi trực tiếp. Dấu `?` chỉ thay cho giá trị, **không** dùng thay tên bảng, tên cột hay từ khóa SQL. Các định danh SQL động cần được kiểm soát bằng danh sách cho phép.
+`PreparedStatement` passes **values** separately from SQL syntax, reducing SQL injection risk compared to direct string concatenation. The `?` placeholder only substitutes for values, **not** table names, column names, or SQL keywords. Dynamic SQL identifiers must be controlled with an allowlist.
 
-Các phương thức quan trọng: `executeQuery()` trả về `ResultSet` cho truy vấn, `executeUpdate()` trả về số hàng bị tác động đối với DML (hoặc 0 với một số lệnh không trả số hàng), `execute()` dùng khi cần xử lý kiểu kết quả linh hoạt; `addBatch()` và `executeBatch()` hỗ trợ batch.
+Important methods: `executeQuery()` returns a `ResultSet` for queries, `executeUpdate()` returns the affected row count for DML (or 0 for some statements that do not return a row count), `execute()` is used when flexible result-type handling is needed; `addBatch()` and `executeBatch()` support batching.
 
-### 3.4. `ResultSet`, kiểu dữ liệu, metadata và lỗi
+### 3.4. `ResultSet`, Data Types, Metadata, and Errors
 
-`ResultSet` cho phép duyệt từng dòng kết quả bằng `next()` rồi đọc dữ liệu qua `getString(...)`, `getLong(...)`, `getBigDecimal(...)`, `getTimestamp(...)` và các getter thích hợp. Giá trị SQL `NULL` cần được xét đúng: getter đối tượng có thể trả `null`; với một số getter kiểu nguyên thủy, dùng `wasNull()` khi phải phân biệt `NULL` với giá trị mặc định.
+`ResultSet` lets you iterate row by row using `next()` and read data via `getString(...)`, `getLong(...)`, `getBigDecimal(...)`, `getTimestamp(...)`, and other appropriate getters. SQL `NULL` values must be handled properly: object getters can return `null`; for some primitive getters, use `wasNull()` when you must distinguish `NULL` from a default value.
 
-Những nhóm API khác của `java.sql` cũng quan trọng:
+Other API groups in `java.sql` are also important:
 
-- **Kiểu SQL/JDBC:** `Types`, `JDBCType`, `SQLType`; các kiểu dữ liệu phức tạp như `Blob`, `Clob`, `NClob`, `SQLXML`, `Array`, `Struct`.
-- **Metadata:** `DatabaseMetaData` mô tả khả năng của driver/database, bảng/cột; `ResultSetMetaData` mô tả cột của kết quả; `ParameterMetaData` mô tả tham số nếu được hỗ trợ.
-- **Lỗi và cảnh báo:** `SQLException` cung cấp thông điệp, `SQLState`, mã lỗi vendor và chuỗi lỗi tiếp theo; các subclass như `SQLTransientException` và `SQLIntegrityConstraintViolationException` giúp phân loại tình huống.
+- **SQL/JDBC types:** `Types`, `JDBCType`, `SQLType`; complex data types such as `Blob`, `Clob`, `NClob`, `SQLXML`, `Array`, `Struct`.
+- **Metadata:** `DatabaseMetaData` describes driver/database capabilities, tables/columns; `ResultSetMetaData` describes result columns; `ParameterMetaData` describes parameters when supported.
+- **Errors and warnings:** `SQLException` provides the message, `SQLState`, vendor error code, and chained exceptions; subclasses such as `SQLTransientException` and `SQLIntegrityConstraintViolationException` help categorize situations.
 
-Để tránh rò rỉ tài nguyên, dùng `try-with-resources` cho `Connection`, `Statement` và `ResultSet`. Thứ tự đóng là ngược với thứ tự khai báo tài nguyên.
+To avoid resource leaks, use `try-with-resources` for `Connection`, `Statement`, and `ResultSet`. The closing order is the reverse of the resource declaration order.
 
-## 4. `javax.sql`: nguồn kết nối và các tiện ích mở rộng
+## 4. `javax.sql`: Connection Sources and Extensions
 
-### 4.1. `DataSource`: điểm truy cập kết nối nên ưu tiên
+### 4.1. `DataSource`: Preferred Connection Entry Point
 
-`DataSource` là interface tiêu chuẩn chứa `getConnection()` và `getConnection(username, password)`. Implementation cụ thể thường đến từ JDBC driver, thư viện connection pool hoặc application server. Mã nghiệp vụ chỉ phụ thuộc vào interface này nên dễ thay đổi cấu hình kết nối và kiểm thử hơn.
+`DataSource` is the standard interface containing `getConnection()` and `getConnection(username, password)`. Concrete implementations typically come from a JDBC driver, connection pool library, or application server. Business code depends only on this interface, making connection configuration changes and testing easier.
 
 ~~~java
 import java.sql.Connection;
@@ -122,7 +122,7 @@ import javax.sql.DataSource;
 public final class UserRepository {
     private final DataSource dataSource;
 
-    // DataSource được cung cấp từ cấu hình ứng dụng, DI hoặc container.
+    // DataSource is provided by application configuration, DI, or container.
     public UserRepository(DataSource dataSource) {
         this.dataSource = dataSource;
     }
@@ -146,13 +146,13 @@ public final class UserRepository {
 }
 ~~~
 
-Ở ví dụ trên, **`DataSource` thuộc `javax.sql`**, nhưng **`Connection`, `PreparedStatement`, `ResultSet`, `SQLException` đều thuộc `java.sql`**. Mã truy vấn không cần biết kết nối do pool hay driver trực tiếp cung cấp. Bảng `users` và cột `id`, `email` là schema minh họa; cần thay bằng schema thực tế khi chạy.
+In the example above, **`DataSource` belongs to `javax.sql`**, whereas **`Connection`, `PreparedStatement`, `ResultSet`, and `SQLException` all belong to `java.sql`**. The query code does not need to know whether the connection is provided by a pool or directly by the driver. The `users` table and `id`, `email` columns are an illustrative schema; replace them with your actual schema when running.
 
-Lưu ý cấu hình cụ thể như URL, tên người dùng, mật khẩu, kích thước pool, timeout thường do thư viện, driver hoặc framework đảm nhận; không có một bộ setter cấu hình URL/pool chung cho mọi implementation `DataSource`.
+Note that specific configuration such as URL, username, password, pool size, and timeouts is usually handled by the library, driver, or framework; there is no single common set of URL/pool configuration setters across all `DataSource` implementations.
 
-### 4.2. Connection pooling: tái sử dụng kết nối vật lý
+### 4.2. Connection Pooling: Reusing Physical Connections
 
-Thiết lập kết nối đến database có chi phí đáng kể. Connection pool quản lý một tập kết nối vật lý đã mở hoặc có thể được mở theo nhu cầu; ứng dụng mượn kết nối logic và trả lại sau khi dùng.
+Establishing a database connection has significant cost. A connection pool manages a set of physical connections that are already open or can be opened on demand; the application borrows a logical connection and returns it after use.
 
 ~~~mermaid
 sequenceDiagram
@@ -161,66 +161,66 @@ sequenceDiagram
     participant Pool as Connection pool
     participant DB as Database
     App->>DS: getConnection()
-    DS->>Pool: Mượn kết nối khả dụng
-    Pool-->>App: Connection (logic handle)
-    App->>DB: SQL qua Connection
-    DB-->>App: Kết quả
+    DS->>Pool: Borrow available connection
+    Pool-->>App: Connection (logical handle)
+    App->>DB: SQL via Connection
+    DB-->>App: Results
     App->>Pool: connection.close()
-    Note over Pool: Hoàn trả cho pool; kết nối vật lý<br/>thường được giữ để tái sử dụng
+    Note over Pool: Returned to pool; physical connection<br/>is usually kept for reuse
 ~~~
 
-Các hợp đồng ở `javax.sql` liên quan đến pooling:
+Contracts in `javax.sql` related to pooling:
 
-- `DataSource`: API mà **ứng dụng** thường gọi để lấy kết nối.
-- `ConnectionPoolDataSource`: API để **pool manager** lấy `PooledConnection` từ nguồn kết nối phù hợp; mã DAO thường không gọi trực tiếp.
-- `PooledConnection`: đại diện cho nguồn kết nối vật lý và cung cấp các logical connection handle; hỗ trợ thông báo sự kiện đóng/lỗi thông qua `ConnectionEventListener`.
+- `DataSource`: the API that **applications** usually call to obtain a connection.
+- `ConnectionPoolDataSource`: the API for a **pool manager** to obtain a `PooledConnection` from a compatible connection source; DAO code does not usually call it directly.
+- `PooledConnection`: represents a physical connection source and provides logical connection handles; supports close/error event notifications via `ConnectionEventListener`.
 
-Một `DataSource` tích hợp pooling có thể được xây dựng bằng implementation riêng của thư viện pool; **không phải** mọi `DataSource` đều bắt buộc triển khai `ConnectionPoolDataSource`.
+A pooling-enabled `DataSource` can be built using a pool library's own implementation; **not** every `DataSource` is required to implement `ConnectionPoolDataSource`.
 
-**Quy tắc vận hành:** luôn gọi `close()` sau khi dùng, kể cả khi đã kích hoạt pool. Quên đóng kết nối sẽ làm cạn pool; đóng đúng cách thường *trả* kết nối logic về pool thay vì đóng socket vật lý. Không chia sẻ một `Connection` cho nhiều luồng cùng thao tác khi chưa có bảo đảm cụ thể từ driver.
+**Operational rule:** always call `close()` after use, even when pooling is enabled. Forgetting to close connections will exhaust the pool; closing properly usually *returns* the logical connection to the pool rather than closing the physical socket. Do not share a single `Connection` across multiple threads performing concurrent operations without explicit guarantees from the driver.
 
-### 4.3. Giao dịch phân tán: `XADataSource` và `XAConnection`
+### 4.3. Distributed Transactions: `XADataSource` and `XAConnection`
 
-`Connection.commit()` trong `java.sql` điều khiển **local transaction** trên một kết nối. Nếu một giao dịch phải phối hợp nhiều tài nguyên tham gia, ví dụ hai database khác nhau, một transaction manager có thể dùng giao thức XA/two-phase commit.
+`Connection.commit()` in `java.sql` controls a **local transaction** on a single connection. If a transaction must coordinate multiple participating resources, such as two different databases, a transaction manager can use the XA/two-phase commit protocol.
 
-- `XADataSource` cung cấp `XAConnection` cho môi trường có XA transaction manager.
-- `XAConnection` cho phép lấy JDBC `Connection` và `XAResource` (trong `javax.transaction.xa`) để transaction manager điều phối.
-- XA có chi phí cấu hình/vận hành cao hơn; không dùng chỉ vì ứng dụng có nhiều câu SQL trên **một** database.
+- `XADataSource` provides `XAConnection` for environments with an XA transaction manager.
+- `XAConnection` allows obtaining both a JDBC `Connection` and an `XAResource` (in `javax.transaction.xa`) for the transaction manager to coordinate.
+- XA has higher configuration/operational overhead; do not use it merely because an application runs multiple SQL statements on **one** database.
 
-Trong ứng dụng do framework/container quản lý transaction, tránh tự ý trộn `commit()` hoặc `rollback()` thủ công với transaction manager đang sở hữu cùng kết nối.
+In an application where a framework/container manages transactions, avoid manually mixing `commit()` or `rollback()` calls with the transaction manager owning the same connection.
 
-### 4.4. `RowSet` và các gói con
+### 4.4. `RowSet` and Subpackages
 
-`javax.sql.RowSet` mở rộng `ResultSet` và bổ sung mô hình JavaBeans, property và listener, giúp biểu diễn dữ liệu hàng theo cách thuận tiện hơn trong một số ứng dụng. `javax.sql.RowSetEvent` và `RowSetListener` hỗ trợ thông báo thay đổi.
+`javax.sql.RowSet` extends `ResultSet` and adds the JavaBeans model, properties, and listeners, making it more convenient to represent row data in some applications. `javax.sql.RowSetEvent` and `RowSetListener` support change notifications.
 
-Một số kiểu `RowSet` cụ thể nằm trong **gói khác là `javax.sql.rowset`**, không nằm trực tiếp trong `javax.sql`:
+Several concrete `RowSet` types reside in **a different package, `javax.sql.rowset`**, not directly inside `javax.sql`:
 
-| Kiểu | Vai trò |
+| Type | Role |
 |---|---|
-| `JdbcRowSet` | RowSet có kết nối, bọc thao tác trên JDBC ResultSet |
-| `CachedRowSet` | Có thể giữ dữ liệu đã lấy trong bộ nhớ để xử lý khi không còn kết nối |
-| `WebRowSet` | Mở rộng CachedRowSet, hỗ trợ biểu diễn dữ liệu dưới dạng XML |
-| `FilteredRowSet` | Cho phép lọc các hàng hiển thị theo predicate |
-| `JoinRowSet` | Kết hợp dữ liệu từ các RowSet phù hợp |
+| `JdbcRowSet` | Connected RowSet wrapping operations on a JDBC ResultSet |
+| `CachedRowSet` | Can hold fetched data in memory for processing when disconnected |
+| `WebRowSet` | Extends CachedRowSet, supporting XML representation of data |
+| `FilteredRowSet` | Allows filtering visible rows according to a predicate |
+| `JoinRowSet` | Combines data from compatible RowSets |
 
-RowSet hữu ích cho một số tác vụ dữ liệu tách kết nối, nhưng không phải lựa chọn mặc định cho mọi repository. Với ứng dụng web thông thường, `ResultSet` được đọc rồi ánh xạ sang DTO/domain object thường đơn giản và rõ ràng hơn.
+RowSet is useful for certain disconnected data tasks, but it is not the default choice for every repository. In typical web applications, reading a `ResultSet` and mapping it to DTO/domain objects is usually simpler and clearer.
 
-## 5. So sánh hai cách lấy kết nối
+## 5. Comparing the Two Ways to Obtain Connections
 
-| Tiêu chí | `DriverManager.getConnection(...)` | `DataSource.getConnection()` |
+| Criterion | `DriverManager.getConnection(...)` | `DataSource.getConnection()` |
 |---|---|---|
-| API tạo kết nối | `java.sql.DriverManager` | `javax.sql.DataSource` |
-| Cách cấu hình | Truyền URL và thông tin xác thực khi gọi | Chuẩn bị implementation qua cấu hình/DI/container |
-| Pooling | Không được `DriverManager` tự cung cấp | Có thể tích hợp pool tùy implementation |
-| Phù hợp | Ví dụ học, công cụ nhỏ, kiểm tra kết nối | Backend nhiều request, ứng dụng vận hành lâu dài |
-| Kết quả trả về | `java.sql.Connection` | `java.sql.Connection` |
-| Mã truy vấn phía sau | Dùng API `java.sql` | Vẫn dùng API `java.sql` |
+| Connection creation API | `java.sql.DriverManager` | `javax.sql.DataSource` |
+| How it is configured | Pass URL and credentials at call time | Prepare an implementation via configuration/DI/container |
+| Pooling | Not provided by `DriverManager` itself | Can integrate a pool depending on the implementation |
+| Suitable for | Learning examples, small tools, connection checks | High-request backends, long-running applications |
+| Return type | `java.sql.Connection` | `java.sql.Connection` |
+| Downstream query code | Uses `java.sql` API | Still uses `java.sql` API |
 
-Trong môi trường production nhiều request, cấu hình một `DataSource` chung rồi inject vào DAO/repository giúp tránh lặp thông số kết nối và tập trung quản lý pool, timeout và credential. Việc dùng `DataSource` **không** tự động bảo đảm hiệu năng tốt: cần chọn implementation và cấu hình pool hợp lý.
+In high-request production environments, configuring a shared `DataSource` and injecting it into DAOs/repositories avoids repeating connection parameters and centralizes pool, timeout, and credential management. Using `DataSource` does **not** automatically guarantee good performance: you must choose an appropriate implementation and configure the pool properly.
 
-## 6. Ví dụ transaction với `DataSource` và `java.sql.Connection`
+## 6. Transaction Example with `DataSource` and `java.sql.Connection`
 
-Tình huống chuyển tiền giữa hai tài khoản minh họa cách **`javax.sql` cung cấp kết nối** còn **`java.sql` thực thi hai thay đổi trong cùng local transaction**:
+The account transfer scenario illustrates how **`javax.sql` provides the connection** while **`java.sql` executes two changes within the same local transaction**:
 
 ~~~java
 import java.math.BigDecimal;
@@ -235,7 +235,7 @@ public final class AccountTransfer {
             throws SQLException {
 
         if (amount == null || amount.signum() <= 0 || fromId == toId) {
-            throw new IllegalArgumentException("Giao dịch chuyển tiền không hợp lệ");
+            throw new IllegalArgumentException("Invalid transfer transaction");
         }
 
         try (Connection connection = dataSource.getConnection()) {
@@ -251,7 +251,7 @@ public final class AccountTransfer {
                     debit.setLong(2, fromId);
                     debit.setBigDecimal(3, amount);
                     if (debit.executeUpdate() != 1) {
-                        throw new SQLException("Tài khoản nguồn không tồn tại hoặc thiếu số dư");
+                        throw new SQLException("Source account does not exist or has insufficient balance");
                     }
                 }
 
@@ -261,7 +261,7 @@ public final class AccountTransfer {
                     credit.setBigDecimal(1, amount);
                     credit.setLong(2, toId);
                     if (credit.executeUpdate() != 1) {
-                        throw new SQLException("Tài khoản đích không tồn tại");
+                        throw new SQLException("Destination account does not exist");
                     }
                 }
 
@@ -279,34 +279,34 @@ public final class AccountTransfer {
 }
 ~~~
 
-Ví dụ dùng Java 15+ (text block) và giả định bảng `accounts` có các cột `id`, `balance`, chạy trên database có transaction và mức cô lập phù hợp. Điều kiện `balance >= ?` ở câu `UPDATE` giảm nguy cơ ghi nợ vượt số dư khi giao dịch đồng thời; các bất biến khác vẫn cần ràng buộc và kiểm thử phù hợp với database thực tế.
+The example uses Java 15+ (text block) and assumes an `accounts` table with columns `id` and `balance`, running on a database with transactions and an appropriate isolation level. The `balance >= ?` condition in the `UPDATE` statement reduces the risk of overdrafting during concurrent transactions; other invariants still require constraints and testing appropriate for the actual database.
 
-Hai câu `UPDATE` sử dụng **cùng một `Connection`**. Nếu câu thứ hai thất bại, `rollback()` hoàn tác câu thứ nhất. Nếu cả hai thành công, `commit()` xác nhận giao dịch. `try-with-resources` luôn đóng logical connection sau khi kết thúc; connection pool, nếu có, chịu trách nhiệm xử lý việc hoàn trả và khôi phục trạng thái kết nối. Trong hệ thống dùng transaction manager của Spring/Jakarta EE, nên để framework quản lý ranh giới giao dịch thay cho thao tác thủ công kiểu này.
+Both `UPDATE` statements use **the same `Connection`**. If the second statement fails, `rollback()` undoes the first statement. If both succeed, `commit()` confirms the transaction. `try-with-resources` always closes the logical connection afterward; the connection pool, if present, is responsible for returning the connection and resetting connection state. In systems using a Spring/Jakarta EE transaction manager, let the framework manage transaction boundaries instead of manual handling like this.
 
-## 7. Các điểm dễ nhầm lẫn
+## 7. Common Points of Confusion
 
-1. **`javax.sql` có phải thư viện Java EE/Jakarta EE bên ngoài JDK?** Không. `javax.sql` là API JDBC chuẩn của **Java SE** và giữ namespace `javax.sql`. Đừng tự đổi import thành `jakarta.sql`.
-2. **Có bắt buộc dùng `javax.sql` mới chạy SQL được?** Không. `DriverManager` thuộc `java.sql` đủ cho luồng cơ bản. `DataSource` hữu ích khi cấu hình và quản lý kết nối cần linh hoạt.
-3. **Dùng `DataSource` là mặc nhiên có connection pool?** Không. Pool phụ thuộc implementation và cấu hình.
-4. **`ConnectionPoolDataSource` có phải thứ cần inject vào repository?** Thông thường không. Repository chỉ cần `DataSource`; pool manager sử dụng các API cấp thấp khi implementation hỗ trợ.
-5. **`ResultSet` có thuộc `javax.sql` vì `RowSet` ở đó?** Không. `ResultSet` thuộc `java.sql`; `RowSet` thuộc `javax.sql` và mở rộng `ResultSet`.
-6. **XA có cần cho transaction nhiều SQL?** Không. Một `Connection` với commit/rollback đã hỗ trợ local transaction; XA dành cho phối hợp nhiều tài nguyên.
-7. **`java.sql` và `javax.sql` nằm ở module nào từ Java 9?** Cả hai được xuất bởi module JDK `java.sql`. Khi khai báo `module-info.java`, có thể dùng `requires java.sql;`. Riêng các interface như `CachedRowSet` trong `javax.sql.rowset` thuộc module `java.sql.rowset` và cần `requires java.sql.rowset;` nếu sử dụng trong named module.
+1. **Is `javax.sql` an external Java EE/Jakarta EE library outside the JDK?** No. `javax.sql` is a standard **Java SE** JDBC API and keeps the `javax.sql` namespace. Do not change the import to `jakarta.sql`.
+2. **Do you have to use `javax.sql` to run SQL?** No. `DriverManager` from `java.sql` is enough for basic flows. `DataSource` is useful when connection configuration and management need flexibility.
+3. **Does using `DataSource` automatically mean there is a connection pool?** No. Pooling depends on the implementation and configuration.
+4. **Is `ConnectionPoolDataSource` what you inject into a repository?** Normally no. Repositories only need `DataSource`; the pool manager uses the lower-level APIs when supported by the implementation.
+5. **Does `ResultSet` belong to `javax.sql` because `RowSet` is there?** No. `ResultSet` belongs to `java.sql`; `RowSet` belongs to `javax.sql` and extends `ResultSet`.
+6. **Is XA needed for a transaction with multiple SQL statements?** No. A single `Connection` with commit/rollback already supports local transactions; XA is for coordinating multiple resources.
+7. **Which module do `java.sql` and `javax.sql` live in since Java 9?** Both are exported by the JDK module `java.sql`. In `module-info.java`, you can declare `requires java.sql;`. Meanwhile, interfaces like `CachedRowSet` in `javax.sql.rowset` belong to module `java.sql.rowset` and require `requires java.sql.rowset;` if used in a named module.
 
-## 8. Cách chọn API trong dự án JDBC
+## 8. Choosing APIs in a JDBC Project
 
-Khi bắt đầu một chức năng truy cập dữ liệu quan hệ:
+When starting a relational data access feature:
 
-1. Chuẩn bị JDBC driver đúng database; thống nhất URL, credential và timeout tại tầng cấu hình.
-2. Với ứng dụng có nhiều request hoặc cần DI, cung cấp `DataSource` cho repository/service; cân nhắc pool tùy tải thực tế.
-3. Mở `Connection` trong phạm vi thao tác; dùng `PreparedStatement` với parameter binding.
-4. Duyệt `ResultSet`, ánh xạ dữ liệu sang kiểu miền nghiệp vụ, xử lý SQL NULL và lỗi.
-5. Với nhiều cập nhật cần tính nguyên tử, dùng local transaction trên cùng kết nối hoặc transaction manager tương ứng.
-6. Đóng mọi tài nguyên bằng `try-with-resources`; theo dõi thời gian mượn kết nối và số kết nối đang sử dụng nếu có pool.
+1. Prepare the right JDBC driver for the database; centralize URL, credentials, and timeouts in the configuration layer.
+2. For applications with many requests or requiring DI, provide a `DataSource` to repositories/services; consider pooling depending on actual load.
+3. Open a `Connection` within the operation scope; use `PreparedStatement` with parameter binding.
+4. Iterate `ResultSet`, map data to domain types, and handle SQL NULL and errors.
+5. For multiple updates requiring atomicity, use a local transaction on the same connection or the corresponding transaction manager.
+6. Close all resources with `try-with-resources`; monitor borrow duration and active connection counts if a pool is used.
 
-**Ghi nhớ:** `javax.sql.DataSource` trả về `java.sql.Connection`; `Connection` tạo `java.sql.PreparedStatement`; câu truy vấn trả về `java.sql.ResultSet`. Đó là sự phân chia trách nhiệm quan trọng nhất giữa hai gói trong kiến trúc JDBC.
+**Takeaway:** `javax.sql.DataSource` returns `java.sql.Connection`; `Connection` creates `java.sql.PreparedStatement`; queries return `java.sql.ResultSet`. That is the most important division of responsibilities between the two packages in JDBC architecture.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
 - [Java SE 21 API — `java.sql`](https://docs.oracle.com/en/java/javase/21/docs/api/java.sql/java/sql/package-summary.html)
 - [Java SE 21 API — `javax.sql`](https://docs.oracle.com/en/java/javase/21/docs/api/java.sql/javax/sql/package-summary.html)

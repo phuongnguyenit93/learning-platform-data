@@ -1,22 +1,22 @@
-# Biến đổi địa chỉ WSDL sau reverse proxy và cấu hình đường dẫn bên ngoài
+# Transforming WSDL Locations Behind Reverse Proxies and External Path Configuration
 
-Một dịch vụ SOAP có thể hoạt động bình thường bên trong mạng nội bộ nhưng khiến đối tác không gọi được khi triển khai sau **reverse proxy**, **API gateway** hoặc **load balancer**. Triệu chứng điển hình: đối tác tải WSDL từ địa chỉ HTTPS công khai, nhưng phần `soap:address` trong WSDL vẫn trỏ đến `http://localhost:8080/ws` hoặc `http://soap-app:8080/ws`. Client sinh mã từ WSDL sau đó gửi request đến địa chỉ nội bộ, dẫn đến lỗi DNS, kết nối hoặc TLS.
+A SOAP service may work fine inside an internal network yet prevent partners from calling it when deployed behind a **reverse proxy**, **API gateway**, or **load balancer**. Typical symptom: partners download the WSDL from a public HTTPS address, yet `soap:address` inside the WSDL still points to `http://localhost:8080/ws` or `http://soap-app:8080/ws`. Clients generated from the WSDL then send requests to the internal address, causing DNS, connection, or TLS errors.
 
-Bài học thuộc chương **Đọc và công bố WSDL** của module **SPRING_WEB_SERVICES**, tập trung vào cách định danh URL mà client thực sự nhìn thấy, cơ chế biến đổi địa chỉ khi Spring Web Services (Spring-WS) công bố WSDL và những tình huống cần cấu hình reverse proxy. Kiến thức này gắn trực tiếp với quy trình **SOAP contract-first**: XSD/WSDL là hợp đồng tích hợp, JAXB dùng để ánh xạ payload, endpoint và SOAP client thực thi hợp đồng, còn SOAP Fault, interceptor, XML security, WS-Security và chứng chỉ cần hoạt động chính xác trên tuyến mạng bên ngoài.
+This lesson belongs to the **Reading and Publishing WSDL** chapter of module **SPRING_WEB_SERVICES**, focusing on identifying the URL clients actually see, how Spring Web Services (Spring-WS) transforms addresses when publishing WSDL, and scenarios requiring reverse proxy configuration. This knowledge ties directly into the **SOAP contract-first** workflow: XSD/WSDL is the integration contract, JAXB maps payloads, endpoints and SOAP clients execute the contract, and SOAP Faults, interceptors, XML security, WS-Security, and certificates must operate reliably over the external network path.
 
-## 1. Ba địa chỉ khác nhau phải được phân biệt
+## 1. Three Distinct Addresses That Must Be Distinguished
 
-Giả sử Spring-WS chạy trong container ở cổng 8080 và được công bố qua proxy TLS:
+Suppose Spring-WS runs in a container on port 8080 and is exposed through a TLS proxy:
 
-| Vai trò | Ví dụ URL | Ý nghĩa |
+| Role | Example URL | Meaning |
 | --- | --- | --- |
-| **WSDL nội bộ** | `http://soap-app:8080/ws/orders.wsdl` | Ứng dụng có thể phục vụ tài liệu tại địa chỉ phía backend |
-| **WSDL công khai** | `https://api.example.org/gateway/ws/orders.wsdl` | URL mà hệ thống đối tác được phép truy cập để đọc hợp đồng |
-| **SOAP endpoint công khai** | `https://api.example.org/gateway/ws` | URL mà client gửi SOAP request theo `soap:address` |
+| **Internal WSDL** | `http://soap-app:8080/ws/orders.wsdl` | Address where the application serves the document at the backend |
+| **Public WSDL** | `https://api.example.org/gateway/ws/orders.wsdl` | URL partner systems are permitted to access to read the contract |
+| **Public SOAP endpoint** | `https://api.example.org/gateway/ws` | URL clients send SOAP requests to per `soap:address` |
 
-WSDL là **tài liệu mô tả dịch vụ**; SOAP endpoint là **đích gửi thông điệp**. Trong ví dụ, hai URL công khai chỉ khác phần `/orders.wsdl` ở cuối, nhưng không nên suy ra quy tắc ghép chuỗi này cho mọi hệ thống: WSDL có thể được lưu ở địa chỉ khác với endpoint thực tế.
+WSDL is the **service description document**; the SOAP endpoint is the **message destination**. In the example, the two public URLs differ only by `/orders.wsdl` at the end, yet do not generalize that string rule to every system: a WSDL may be hosted at a different path than the live endpoint.
 
-Đoạn WSDL 1.1 quan trọng đối với client SOAP/HTTP:
+WSDL 1.1 fragment critical for SOAP/HTTP clients:
 
 ~~~xml
 <wsdl:service name="OrdersService"
@@ -28,51 +28,51 @@ WSDL là **tài liệu mô tả dịch vụ**; SOAP endpoint là **đích gửi 
 </wsdl:service>
 ~~~
 
-Đoạn trên là **trích đoạn minh họa**, giả định `tns` và binding đã được khai báo ở phần khác của tài liệu. `soap:address/@location` cho biết đích gọi của port; nó không phải URL để tải chính WSDL.
+The snippet above is an **illustrative excerpt**, assuming `tns` and the binding are declared elsewhere in the document. `soap:address/@location` states the port's call target; it is not the URL for downloading the WSDL itself.
 
-### Những giá trị dễ bị nhầm với URL dịch vụ
+### Values Easily Confused with the Service URL
 
-| Giá trị | Có nên tự động sửa thành host công khai? | Vì sao? |
+| Value | Should It Auto-Rewrite to the Public Host? | Why? |
 | --- | --- | --- |
-| `soap:address location` | **Có thể cần** | Đây là địa chỉ client gửi SOAP message |
-| URL tải `orders.wsdl` | **Phải định tuyến công khai được** | Client cần tải WSDL và các tài liệu phụ thuộc |
-| `schemaLocation` của XSD/WSDL import | **Cần truy cập được khi resolve** | Client code generation và schema validator cần schema |
-| `targetNamespace` của XSD/WSDL | **Không** | Đây là định danh QName của hợp đồng, không phải địa chỉ mạng |
-| `soapAction` trong SOAP 1.1 binding | **Không tự suy ra từ URL endpoint** | Là giá trị action do hợp đồng/binding xác định |
-| `wsdl:portType`, `wsdl:message` và `wsdl:binding` | **Không** | Mô tả giao diện/đóng gói, không phải tuyến proxy |
+| `soap:address location` | **May be needed** | This is the address clients send SOAP messages to |
+| URL to download `orders.wsdl` | **Must be publicly routable** | Clients need to download the WSDL and dependent documents |
+| `schemaLocation` of XSD/WSDL imports | **Must be reachable when resolving** | Client code generation and schema validators need the schemas |
+| `targetNamespace` of XSD/WSDL | **No** | This is the contract's QName identifier, not a network address |
+| `soapAction` in SOAP 1.1 binding | **Do not infer from endpoint URL** | Action value determined by contract/binding |
+| `wsdl:portType`, `wsdl:message`, and `wsdl:binding` | **No** | Describe interfaces/packaging, not proxy routes |
 
-**Lưu ý:** URI namespace có thể trông giống `https://...` nhưng vẫn chỉ là **định danh logic**. Không đổi namespace từ `http://example.org/orders/v1` sang `https://api.example.org/gateway/ws` để sửa một URL công bố sai. Hành động đó thay đổi QName và có thể phá vỡ hợp đồng JAXB, WSDL và endpoint mapping.
+**Note:** A namespace URI can look like `https://...` while still being only a **logical identifier**. Never change a namespace from `http://example.org/orders/v1` to `https://api.example.org/gateway/ws` to fix a wrong published URL. That alters QNames and can break JAXB, WSDL, and endpoint mapping contracts.
 
-## 2. Vì sao reverse proxy làm WSDL công bố địa chỉ sai?
+## 2. Why Do Reverse Proxies Cause WSDLs to Publish Wrong Addresses?
 
-Một reverse proxy thường làm ba việc:
+A reverse proxy typically performs three tasks:
 
-1. **Kết thúc TLS:** client kết nối `https://api.example.org`, proxy chuyển request tới backend bằng HTTP trong mạng riêng.
-2. **Chuyển host/port:** bên ngoài dùng `api.example.org:443`, bên trong dùng `soap-app:8080`.
-3. **Thêm hoặc bỏ prefix đường dẫn:** bên ngoài có `/gateway/ws`, bên trong handler được mount ở `/ws`.
+1. **TLS termination:** clients connect to `https://api.example.org`, and the proxy forwards requests to the backend over HTTP on a private network.
+2. **Host/port translation:** externally `api.example.org:443`, internally `soap-app:8080`.
+3. **Adding or stripping path prefixes:** externally `/gateway/ws`, internally handlers are mounted at `/ws`.
 
 ~~~mermaid
 flowchart LR
-    C["SOAP client<br/>https://api.example.org/gateway/ws"] -->|"HTTPS GET WSDL<br/>hoặc POST SOAP"| P["Reverse proxy<br/>TLS + path mapping"]
+    C["SOAP client<br/>https://api.example.org/gateway/ws"] -->|"HTTPS GET WSDL<br/>or POST SOAP"| P["Reverse proxy<br/>TLS + path mapping"]
     P -->|"HTTP /ws/*"| S["Spring-WS<br/>soap-app:8080"]
-    S -->|"WSDL với soap:address"| P
-    P -->|"WSDL được công bố"| C
+    S -->|"WSDL with soap:address"| P
+    P -->|"Published WSDL"| C
 ~~~
 
-Nếu ứng dụng chỉ thấy request backend `http://soap-app:8080/ws/orders.wsdl`, nó có thể dựng đường dẫn WSDL hoặc `soap:address` với scheme/host/port nội bộ. Tuy nhiên, client không có quyền truy cập `soap-app`, và TLS phía công khai có thể yêu cầu tên miền khác.
+If the application only sees the backend request `http://soap-app:8080/ws/orders.wsdl`, it may construct WSDL paths or `soap:address` with the internal scheme/host/port. However, clients have no access to `soap-app`, and external TLS may require a different domain name.
 
-**Hai phép biến đổi phải khớp nhau:**
+**Two transformations must align:**
 
-- **Proxy chuyển request vào:** `/gateway/ws/...` → `/ws/...`.
-- **WSDL trả ra địa chỉ client dùng được:** `http://soap-app:8080/ws` → `https://api.example.org/gateway/ws`.
+- **Proxy forwarding requests inward:** `/gateway/ws/...` → `/ws/...`.
+- **WSDL returning a client-usable address:** `http://soap-app:8080/ws` → `https://api.example.org/gateway/ws`.
 
-Chỉ cấu hình proxy chuyển tiếp thành công **không tự bảo đảm** WSDL chứa địa chỉ SOAP công khai chính xác. Ngược lại, đổi `soap:address` trong WSDL không tạo route tương ứng tại proxy.
+Configuring proxy forwarding alone **does not automatically guarantee** the WSDL contains the right public SOAP address. Conversely, editing `soap:address` in the WSDL does not create the corresponding route on the proxy.
 
-## 3. Cơ chế công bố WSDL của Spring-WS
+## 3. Spring-WS WSDL Publishing Mechanism
 
-Với cấu hình Spring-WS thông dụng, `MessageDispatcherServlet` công bố các bean `WsdlDefinition`, chẳng hạn `DefaultWsdl11Definition`, dưới tên `<bean-name>.wsdl` theo mapping của servlet. Ví dụ bean tên `orders` và servlet mapping `/ws/*` thường cho URL `/ws/orders.wsdl`.
+In standard Spring-WS setups, `MessageDispatcherServlet` publishes `WsdlDefinition` beans, such as `DefaultWsdl11Definition`, under `<bean-name>.wsdl` within the servlet's mapping. For example, a bean named `orders` and servlet mapping `/ws/*` normally yields `/ws/orders.wsdl`.
 
-Trong **Spring Boot** hoặc ứng dụng Servlet cấu hình bằng Java, một cấu hình minh họa:
+In **Spring Boot** or Java-configured Servlet apps, an illustrative configuration:
 
 ~~~java
 import org.springframework.boot.web.servlet.ServletRegistrationBean;
@@ -117,36 +117,36 @@ public class OrdersSoapConfig {
 }
 ~~~
 
-Giả định `orders.xsd` định nghĩa các phần tử request/response theo quy ước mà `DefaultWsdl11Definition` sử dụng để tạo operation. Mã trên **không phải ứng dụng hoàn chỉnh**: còn thiếu endpoint, lớp JAXB, nghiệp vụ, dependency và cấu hình bảo mật. Nếu Spring Boot của dự án **đã tự đăng ký servlet SOAP**, cần thống nhất một cơ chế đăng ký và đường dẫn để tránh hai servlet/mapping chồng nhau.
+Assuming `orders.xsd` defines request/response elements following the conventions `DefaultWsdl11Definition` uses to create operations. The code above is **not a complete application**: endpoints, JAXB classes, business logic, dependencies, and security config are omitted. If the project's Spring Boot setup **already auto-registers a SOAP servlet**, unify on one registration mechanism and path to avoid two overlapping servlets/mappings.
 
-Hai điểm cần chú ý:
+Two points to note:
 
-- `setLocationUri("/ws")` định nghĩa **địa chỉ dịch vụ** trong WSDL được tạo, theo đường dẫn nhìn từ ứng dụng backend; đây không phải URL của file `orders.wsdl`.
-- `setTransformWsdlLocations(true)` yêu cầu `MessageDispatcherServlet` **biến đổi các service location trong WSDL khi phục vụ tài liệu theo request đến**. Cơ chế này giúp công bố host/scheme/port của request hiệu dụng, nhưng để dựng **prefix bên ngoài**, ứng dụng còn phải hiểu thông tin proxy chuyển tiếp hoặc được cấu hình địa chỉ công khai thích hợp.
+- `setLocationUri("/ws")` defines the **service address** inside the generated WSDL as seen from the backend app; it is not the `orders.wsdl` file URL.
+- `setTransformWsdlLocations(true)` instructs `MessageDispatcherServlet` to **transform service locations in the WSDL when serving the document based on the incoming request**. This helps advertise the effective request's host/scheme/port, but to build an **external prefix**, the app must also understand proxy forwarding info or be configured with an appropriate public address.
 
-Đặc biệt, việc biến đổi WSDL diễn ra **khi cung cấp tài liệu**, không có nghĩa Spring-WS đã đổi mapping servlet từ `/ws/*` sang `/gateway/ws/*`, và cũng không tự tạo reverse proxy.
+Specifically, WSDL transformation happens **when serving the document**; it does not mean Spring-WS changed its servlet mapping from `/ws/*` to `/gateway/ws/*`, nor does it create a reverse proxy.
 
-### Khi nào WSDL được tạo động, khi nào là WSDL tĩnh?
+### When Is WSDL Dynamically Generated vs. Static?
 
-`DefaultWsdl11Definition` là cách tạo WSDL 1.1 từ XSD và cấu hình Java; phù hợp khi mô hình dịch vụ đơn giản và muốn dùng XSD làm nguồn cho payload. Ở những tích hợp yêu cầu WSDL đã được phê duyệt, operation/binding/fault/security policy cụ thể, có thể **công bố WSDL tĩnh** qua `SimpleWsdl11Definition` hoặc cơ chế tương ứng.
+`DefaultWsdl11Definition` builds WSDL 1.1 from XSD and Java config; it fits when the service model is simple and XSD drives payload definitions. In integrations requiring an approved WSDL with specific operations, bindings, faults, or security policies, you can **publish a static WSDL** via `SimpleWsdl11Definition` or an equivalent mechanism.
 
-Đừng giả định mọi cách phục vụ WSDL đều hỗ trợ biến đổi URL giống nhau. Việc biến đổi `soap:address` phụ thuộc **WSDL có được phục vụ qua adapter/servlet đã cấu hình hay không**. Nếu file WSDL được đặt ở một static resource server, object storage hoặc một gateway riêng, cờ của `MessageDispatcherServlet` **không tác động đến tài liệu mà servlet đó không phục vụ**.
+Do not assume every way of serving WSDL supports URL rewriting identically. Transforming `soap:address` depends on **whether the WSDL is served through the configured adapter/servlet**. If the WSDL file sits on a static resource server, object storage, or a separate gateway, `MessageDispatcherServlet`'s flag **has no effect on documents that servlet does not serve**.
 
-## 4. Chuyển thông tin địa chỉ công khai qua forwarded headers
+## 4. Passing Public Address Information via Forwarded Headers
 
-Request từ reverse proxy cần mang đủ thông tin để ứng dụng nhận ra **địa chỉ bên ngoài**. Các header thường gặp:
+Requests from a reverse proxy must carry enough information for the application to recognize the **external address**. Common headers:
 
-| Header | Ví dụ | Mục đích |
+| Header | Example | Purpose |
 | --- | --- | --- |
-| `Forwarded` (chuẩn RFC 7239) | `proto=https;host=api.example.org` | Mô tả scheme và host từ proxy tin cậy |
-| `X-Forwarded-Proto` | `https` | Scheme công khai |
-| `X-Forwarded-Host` | `api.example.org` | Host công khai |
-| `X-Forwarded-Port` | `443` | Port công khai nếu cần |
-| `X-Forwarded-Prefix` | `/gateway` | Phần prefix bên ngoài bị proxy tách khỏi URL backend |
+| `Forwarded` (RFC 7239 standard) | `proto=https;host=api.example.org` | Describes scheme and host from a trusted proxy |
+| `X-Forwarded-Proto` | `https` | Public scheme |
+| `X-Forwarded-Host` | `api.example.org` | Public host |
+| `X-Forwarded-Port` | `443` | Public port if needed |
+| `X-Forwarded-Prefix` | `/gateway` | External path prefix stripped by proxy from backend URL |
 
-`X-Forwarded-Prefix` là quy ước triển khai phổ biến, **không phải trường chuẩn trong RFC 7239**. Cần kiểm tra proxy và framework có hỗ trợ nó, và xem chính xác ứng dụng nhận `contextPath`/`requestURI` hiệu dụng thế nào.
+`X-Forwarded-Prefix` is a widespread deployment convention, **not a standard field in RFC 7239**. Verify that both proxy and framework support it, and inspect exactly how the application receives the effective `contextPath`/`requestURI`.
 
-Trong Spring Boot hỗ trợ cấu hình forwarded headers, một lựa chọn là:
+In Spring Boot setups supporting forwarded header configuration, one option is:
 
 ~~~yaml
 # application.yml
@@ -154,21 +154,21 @@ server:
   forward-headers-strategy: framework
 ~~~
 
-Chiến lược `framework` dùng cơ chế xử lý forwarded headers ở tầng Spring Servlet/Web, thường qua `ForwardedHeaderFilter` trong ứng dụng Servlet. Trong ứng dụng Spring thuần không dùng auto-configuration này, có thể **đăng ký `ForwardedHeaderFilter` trước servlet** theo cấu hình phù hợp.
+The `framework` strategy uses Spring Servlet/Web-layer forwarded header handling, typically via `ForwardedHeaderFilter` in Servlet apps. In plain Spring apps without this auto-configuration, you can **register `ForwardedHeaderFilter` ahead of the servlet** per appropriate configuration.
 
-Không đồng thời bật nhiều cơ chế xử lý forwarded headers một cách tùy tiện, vì có thể gây dựng URL sai hoặc cộng prefix hai lần. Chế độ `native` dựa vào servlet container (ví dụ Tomcat) có thể xử lý scheme/host/port, nhưng mức hỗ trợ `X-Forwarded-Prefix` phụ thuộc container và cấu hình. Nếu cần prefix URL, hãy **thử trên đúng phiên bản Spring Boot, Spring Framework và container triển khai**.
+Do not enable multiple forwarded-header handling mechanisms indiscriminately, as doing so can build wrong URLs or double-apply prefixes. `native` mode relies on the servlet container (e.g., Tomcat) to handle scheme/host/port, while `X-Forwarded-Prefix` support depends on container and configuration. When URL prefixes are needed, **test on your exact Spring Boot, Spring Framework, and servlet container versions**.
 
-### Cấu hình minh họa với Nginx
+### Illustrative Configuration with Nginx
 
-Giả định Nginx là **edge proxy trực tiếp nhận HTTPS công khai**, ứng dụng Spring-WS chạy ở `soap-app:8080`. Mục tiêu là bỏ `/gateway/` ở ngoài nhưng giữ phần `/ws/` tương ứng ở backend:
+Assume Nginx is the **edge proxy directly terminating public HTTPS**, with the Spring-WS app running at `soap-app:8080`. The goal is stripping `/gateway/` externally while keeping `/ws/` on the backend:
 
 ~~~nginx
 server {
     listen 443 ssl;
     server_name api.example.org;
 
-    # Cấu hình ssl_certificate / ssl_certificate_key
-    # và các chính sách TLS nằm trong cấu hình triển khai thực tế.
+    # ssl_certificate / ssl_certificate_key config
+    # and TLS policies live in production deployment config.
 
     location /gateway/ {
         proxy_pass http://soap-app:8080/;
@@ -181,11 +181,11 @@ server {
 }
 ~~~
 
-Với cặp `location /gateway/` và `proxy_pass .../`, request `/gateway/ws/orders.wsdl` được chuyển thành `/ws/orders.wsdl` ở backend. Tương tự, request POST `/gateway/ws` cần được chuyển tới `/ws`. Kiểm tra hành vi **trailing slash**, query string và route thực tế khi triển khai; cách khai báo `proxy_pass` có hoặc không có dấu `/` cuối làm thay đổi cách Nginx xử lý URI.
+With `location /gateway/` paired with `proxy_pass .../`, request `/gateway/ws/orders.wsdl` forwards to `/ws/orders.wsdl` on the backend. Likewise, POST `/gateway/ws` must forward to `/ws`. Test **trailing slash** behavior, query strings, and live routes during deployment; declaring `proxy_pass` with or without a trailing `/` changes how Nginx rewrites URIs.
 
-Trong cấu hình này `$scheme` bằng `https` và `$server_port` bằng `443` vì Nginx nhận TLS trực tiếp. Nếu có nhiều tầng proxy, tầng bên trong có thể thấy `http` hoặc port khác; khi đó phải thống nhất **nguồn thông tin công khai từ edge tin cậy**, không sao chép vô điều kiện header do client gửi.
+In this setup, `$scheme` is `https` and `$server_port` is `443` because Nginx terminates TLS directly. With multi-hop proxies, inner hops may see `http` or different ports; agree on **a trusted edge source for public metadata**, never blindly copying client-supplied headers.
 
-### Luồng request khi các tầng được cấu hình đúng
+### Request Flow When All Layers Are Configured Correctly
 
 ~~~mermaid
 sequenceDiagram
@@ -193,52 +193,52 @@ sequenceDiagram
     participant Proxy as Reverse proxy
     participant App as Spring-WS
     Client->>Proxy: GET https://api.example.org/gateway/ws/orders.wsdl
-    Proxy->>App: GET /ws/orders.wsdl + forwarded headers tin cậy
-    App-->>Proxy: WSDL được biến đổi service location
-    Proxy-->>Client: WSDL chứa soap:address URL công khai
+    Proxy->>App: GET /ws/orders.wsdl + trusted forwarded headers
+    App-->>Proxy: WSDL with transformed service location
+    Proxy-->>Client: WSDL containing public soap:address URL
     Client->>Proxy: POST https://api.example.org/gateway/ws (SOAP)
     Proxy->>App: POST /ws (SOAP)
-    App-->>Client: SOAP response / SOAP Fault qua proxy
+    App-->>Client: SOAP response / SOAP Fault via proxy
 ~~~
 
-Trong sơ đồ, trường hợp transform đã xử lý đúng cả scheme/host và prefix là **kết quả mong muốn cần xác minh**, không phải lời bảo đảm chỉ dựa vào tên một property. Nếu WSDL xuất ra thiếu `/gateway` hoặc có hai lần `/gateway`, hãy kiểm tra lại request URI hiệu dụng sau khi xử lý forwarded headers và quy tắc rewrite của proxy.
+In the diagram, having transform handle both scheme/host and prefix properly is the **desired outcome to verify**, not a guarantee from setting one property name. If the emitted WSDL lacks `/gateway` or duplicates `/gateway`, inspect the effective request URI after forwarded-header processing and proxy rewrite rules.
 
-## 5. Cấu hình đường dẫn bên ngoài khi proxy thay đổi prefix
+## 5. Configuring External Paths When the Proxy Changes Prefixes
 
-Đây thường là phần khó nhất vì nhiều giá trị “path” cùng tồn tại:
+This is often the trickiest part because multiple "path" values coexist:
 
-| Cấu hình/giá trị | Ví dụ | Tác dụng |
+| Setting/Value | Example | Effect |
 | --- | --- | --- |
-| Context path của ứng dụng | `/` (mặc định) | Base path mà Servlet container sử dụng |
-| Servlet mapping Spring-WS | `/ws/*` | Điểm vào bên backend |
-| `DefaultWsdl11Definition.locationUri` | `/ws` | Địa chỉ SOAP dịch vụ được mô tả ban đầu |
-| Prefix do proxy thêm | `/gateway` | Phần đường dẫn công khai không tồn tại trực tiếp trên backend |
-| Đường dẫn WSDL công khai | `/gateway/ws/orders.wsdl` | Nơi client tải WSDL |
-| Đường dẫn SOAP công khai | `/gateway/ws` | Nơi client POST SOAP |
+| Application context path | `/` (default) | Base path used by the Servlet container |
+| Spring-WS servlet mapping | `/ws/*` | Entry point on the backend |
+| `DefaultWsdl11Definition.locationUri` | `/ws` | Initial SOAP service address described |
+| Prefix added by proxy | `/gateway` | Public path segment not directly present on backend |
+| Public WSDL path | `/gateway/ws/orders.wsdl` | Where clients download WSDL |
+| Public SOAP path | `/gateway/ws` | Where clients POST SOAP |
 
-Có hai cách tổ chức phổ biến:
+Two common ways to organize this:
 
-**Cách A — Proxy thêm một prefix, backend giữ nguyên mapping.** Như ví dụ Nginx, backend vẫn sử dụng `/ws/*`. Forwarded prefix cần được xử lý đúng khi Spring dựng địa chỉ công khai. Ưu điểm là mã ứng dụng không cần biết tên gateway riêng của từng môi trường; nhưng phải test kỹ khi nhiều ingress/proxy chồng tầng.
+**Approach A — Proxy adds a prefix, backend keeps its mapping.** As in the Nginx example, the backend still uses `/ws/*`. Forwarded prefix must be processed properly when Spring builds the public address. Advantage: application code does not need to know each environment's gateway path; however, test thoroughly when multiple ingresses/proxies stack.
 
-**Cách B — Ứng dụng công bố địa chỉ bên ngoài cố định theo môi trường.** Nếu dịch vụ chỉ có một hostname/endpoint được phê duyệt, có thể cấu hình WSDL/service address hoặc tài liệu WSDL tĩnh với URL cụ thể `https://api.example.org/gateway/ws`. Cách này giảm phụ thuộc vào biến đổi động, nhưng yêu cầu quản lý cấu hình riêng giữa dev, staging, production và bảo đảm không còn một cơ chế rewrite khác ghi đè URL cố định.
+**Approach B — Application publishes a fixed per-environment external address.** If the service has a single approved hostname/endpoint, configure the WSDL/service address or static WSDL document with the concrete URL `https://api.example.org/gateway/ws`. This reduces reliance on dynamic rewriting, though it requires per-environment config across dev, staging, and production and ensuring no other rewriter overrides the fixed URL.
 
-**Không chỉ thay `server.servlet.context-path` bằng `/gateway` khi proxy đã bỏ prefix.** Nếu backend đồng thời có context path `/gateway` nhưng Nginx lại chuyển `/gateway/ws` thành `/ws`, servlet có thể trả 404. Ngược lại, nếu cả proxy và backend cùng giữ `/gateway`, WSDL có thể chứa prefix lặp. Cần chọn **một quy tắc nhất quán** cho route công khai, route nội bộ và location trong WSDL.
+**Do not simply set `server.servlet.context-path` to `/gateway` when the proxy already strips the prefix.** If the backend uses context path `/gateway` while Nginx rewrites `/gateway/ws` to `/ws`, the servlet may return 404. Conversely, if both proxy and backend keep `/gateway`, the WSDL may emit a duplicated prefix. Pick **one consistent rule** across public routes, internal routes, and WSDL location.
 
-### Nếu Spring-WS không nhận được X-Forwarded-Prefix
+### If Spring-WS Does Not Receive `X-Forwarded-Prefix`
 
-Không có một cách sửa đường dẫn áp dụng chung cho mọi proxy. Hãy lần lượt xác minh:
+There is no single path fix that works for every proxy. Verify step by step:
 
-1. Proxy thực sự gửi `X-Forwarded-Prefix: /gateway` đến ứng dụng, và đã **ghi đè** các bản header không đáng tin cậy từ client.
-2. Cơ chế xử lý forwarded headers của Spring/Servlet container đã bật và có hiệu lực **trước** khi WSDL được xây dựng.
-3. `locationUri` của `DefaultWsdl11Definition` mô tả đúng backend endpoint, không nhập nhằng giữa đường dẫn SOAP và tên file WSDL.
-4. Không có thêm ingress, API gateway, servlet context path hoặc rewrite rule đang thêm/bỏ prefix lần thứ hai.
-5. Nếu môi trường không hỗ trợ biến đổi đúng như yêu cầu, chuyển sang **công bố WSDL đã được điều chỉnh địa chỉ theo môi trường** và kiểm tra kết quả bằng client thật.
+1. The proxy actually sends `X-Forwarded-Prefix: /gateway` to the app, and **overwrites** untrusted client headers.
+2. Spring/Servlet container forwarded-header handling is enabled and runs **before** the WSDL is constructed.
+3. `DefaultWsdl11Definition`'s `locationUri` accurately describes the backend endpoint, without confusing the SOAP path with the WSDL filename.
+4. No extra ingress, API gateway, servlet context path, or rewrite rule is adding or stripping the prefix a second time.
+5. If the environment does not support transforming as needed, switch to **publishing WSDLs adjusted per environment** and test with real clients.
 
-Thử nghiệm thực tế có giá trị hơn suy luận rằng cờ `transformWsdlLocations=true` sẽ tự giải quyết tất cả các kiểu reverse proxy.
+Live testing beats assuming `transformWsdlLocations=true` handles every reverse proxy topology on its own.
 
-## 6. WSDL location khác schemaLocation: phải kiểm tra cả dependency
+## 6. WSDL Location Differs from `schemaLocation`: Check Dependencies Too
 
-Một WSDL có `soap:address` công khai đúng vẫn có thể **không dùng được để sinh client** nếu các XSD phụ thuộc không truy cập được. Ví dụ đoạn trong WSDL:
+A WSDL with a right public `soap:address` can still be **unusable for client generation** if dependent XSDs are unreachable. Example snippet inside WSDL:
 
 ~~~xml
 <wsdl:types
@@ -251,26 +251,26 @@ Một WSDL có `soap:address` công khai đúng vẫn có thể **không dùng �
 </wsdl:types>
 ~~~
 
-Nếu tài liệu được tải từ `https://api.example.org/gateway/ws/orders.wsdl`, tham chiếu tương đối `orders.xsd` sẽ được giải dựa trên URL gốc thành `https://api.example.org/gateway/ws/orders.xsd`. **Địa chỉ đó thực sự phải tồn tại**, hoặc WSDL phải được thiết kế theo cách phân giải dependency khác phù hợp với client.
+If the document is downloaded from `https://api.example.org/gateway/ws/orders.wsdl`, the relative reference `orders.xsd` resolves against the base URL to `https://api.example.org/gateway/ws/orders.xsd`. **That address must actually exist**, or the WSDL must be structured to resolve dependencies in another client-compatible way.
 
-Với `xs:include` và `xs:import` nằm trong các XSD phụ thuộc, client tiếp tục cần resolve những đường dẫn đó. Tình huống thường gặp:
+For `xs:include` and `xs:import` inside dependent XSDs, clients must resolve those paths as well. Common scenarios:
 
-- WSDL công khai chứa `schemaLocation="http://soap-app:8080/ws/common.xsd"`: client ngoài mạng không tải được XSD.
-- WSDL trỏ đúng `orders.xsd`, nhưng XSD đó include `types/common.xsd` và gateway không chuyển tiếp `/gateway/ws/types/common.xsd`.
-- Proxy rewrite host/scheme đúng nhưng làm rơi path prefix ở một URL import.
-- WSDL/XSD được nén, cached hoặc phục vụ qua CDN với URL base khác, khiến các đường dẫn tương đối resolve sai.
+- Public WSDL contains `schemaLocation="http://soap-app:8080/ws/common.xsd"`: external clients fail to download the XSD.
+- WSDL points properly to `orders.xsd`, yet that XSD includes `types/common.xsd` and the gateway fails to forward `/gateway/ws/types/common.xsd`.
+- Proxy rewrites host/scheme properly yet drops the path prefix on an import URL.
+- WSDL/XSD is compressed, cached, or served via a CDN with a different base URL, breaking relative path resolution.
 
-Phải phân biệt:
+Distinguish clearly:
 
-- **`soap:address`**: URL để gửi SOAP request; cơ chế `transformWsdlLocations` hướng đến địa chỉ service này.
-- **`schemaLocation`**: gợi ý vị trí để công cụ đọc XSD. Nó không nhất thiết được sửa bởi cùng một tùy chọn; cần xem cách WSDL/schema được xuất và cơ chế transform schema locations mà phiên bản Spring-WS hỗ trợ.
-- **`targetNamespace`**: định danh hợp đồng; tuyệt đối không đổi chỉ để sửa lỗi tải schema.
+- **`soap:address`**: URL for sending SOAP requests; `transformWsdlLocations` targets this service address.
+- **`schemaLocation`**: location hint for tools reading XSD. It is not necessarily rewritten by the same option; inspect how the WSDL/schemas are emitted and what schema-location transform mechanisms your Spring-WS version supports.
+- **`targetNamespace`**: contract identifier; never alter it merely to fix a schema download error.
 
-Trong một số phiên bản Spring-WS có cơ chế hỗ trợ biến đổi **schema locations** riêng. Hãy kiểm tra API và hành vi của chính phiên bản đang dùng trước khi bật cơ chế đó; dù cấu hình nào, vẫn phải xác nhận mọi URL import/include bằng client bên ngoài. Một giải pháp có thể dự đoán hơn là **công bố trọn bộ WSDL/XSD đã được kiểm tra**, cho phép client tải từ cùng một đường dẫn public hoặc resolver/catalog được thống nhất.
+Some Spring-WS versions provide dedicated mechanisms for transforming **schema locations**. Check the API and behavior of your exact version before enabling it; regardless of config, verify every import/include URL with an external client. A more predictable solution is **publishing a complete verified WSDL/XSD bundle** fetchable from the same public path or using an agreed resolver/catalog.
 
-## 7. Kiểm tra bằng request thực, không chỉ nhìn vào cấu hình
+## 7. Verify with Live Requests, Not Just Configuration
 
-Với ví dụ công khai, trước tiên tải WSDL **qua chính hostname bên ngoài**, không chỉ gọi backend:
+In the public example, first download the WSDL **through the external hostname**, not just by hitting the backend:
 
 ~~~bash
 curl --fail --silent --show-error \
@@ -278,29 +278,29 @@ curl --fail --silent --show-error \
   -o orders.wsdl
 ~~~
 
-Sau đó mở XML hoặc parse bằng công cụ XML để kiểm tra:
+Then inspect the XML or parse it with an XML tool to check:
 
 ~~~xml
-<!-- Kết quả mong muốn trong WSDL được công bố bên ngoài -->
+<!-- Expected result in the externally published WSDL -->
 <soap:address location="https://api.example.org/gateway/ws"/>
 ~~~
 
-Đừng chỉ kiểm tra trạng thái HTTP 200. Một response có thể là trang HTML đăng nhập của gateway, redirect loop, trang 404 được reverse proxy trả theo dạng 200 hoặc WSDL chứa URL nội bộ.
+Do not rely solely on HTTP 200. A 200 response can be a gateway login HTML page, redirect loop, a 404 page returned as 200 by a reverse proxy, or a WSDL containing internal URLs.
 
-### Checklist cho một WSDL có thể tiêu thụ
+### Checklist for a Consumable WSDL
 
-1. **GET WSDL:** tải được qua HTTPS public, content là XML/WSDL đúng, không chuyển hướng về địa chỉ nội bộ.
-2. **Service location:** mỗi `soap:address/@location` của port dự kiến trỏ đến địa chỉ bên ngoài mà đối tác có quyền truy cập, gồm đúng scheme, hostname, port và prefix.
-3. **Schema dependency:** mọi XSD `schemaLocation`, WSDL import và include có thể resolve; không lộ `localhost`, tên container hay cổng mạng riêng.
-4. **SOAP POST:** gửi request thực đến địa chỉ ghi trong `soap:address`, đi qua proxy và được `MessageDispatcherServlet` nhận đúng mapping.
-5. **SOAP binding:** request gửi đúng SOAP 1.1/1.2 và `Content-Type`/`SOAPAction` theo binding, không bị gateway tự chuyển thành REST/JSON.
-6. **TLS:** hostname khớp chứng chỉ công khai, chuỗi tin cậy hợp lệ và chính sách mTLS (nếu có) được áp dụng đúng tầng.
-7. **Fault:** lỗi SOAP trả về đúng Envelope/Fault theo contract, không bị proxy thay thế bằng HTML error page khi ứng dụng đã gửi Fault hợp lệ.
-8. **Tương thích:** công cụ đối tác (Java, .NET, ESB…) sinh client từ **WSDL công khai** được và gọi operation thực tế thành công.
+1. **GET WSDL:** downloads via public HTTPS, body is valid XML/WSDL, no redirect to internal addresses.
+2. **Service location:** each expected port's `soap:address/@location` points to an external address accessible by partners, with the right scheme, hostname, port, and prefix.
+3. **Schema dependencies:** every XSD `schemaLocation`, WSDL import, and include resolves; no `localhost`, container names, or internal ports exposed.
+4. **SOAP POST:** send a live request to the `soap:address`, traversing the proxy and hitting the right `MessageDispatcherServlet` mapping.
+5. **SOAP binding:** requests use the right SOAP 1.1/1.2 and `Content-Type`/`SOAPAction` per binding, without the gateway converting them to REST/JSON.
+6. **TLS:** hostname matches the public certificate, trust chain is valid, and mTLS policies (if any) are enforced at the right layer.
+7. **Fault:** SOAP errors return proper Envelope/Faults per contract, not replaced by proxy HTML error pages when the app emitted a valid Fault.
+8. **Compatibility:** partner tools (Java, .NET, ESB, etc.) generate clients from the **public WSDL** and invoke live operations cleanly.
 
-### Thử cả hai luồng thành công và lỗi
+### Test Both Success and Error Flows
 
-Với một request ví dụ:
+With a sample request:
 
 ~~~xml
 <soapenv:Envelope
@@ -314,24 +314,24 @@ Với một request ví dụ:
 </soapenv:Envelope>
 ~~~
 
-SOAP client phải POST tới `https://api.example.org/gateway/ws` với header đúng hợp đồng. Để kiểm thử lỗi, cố ý gửi request sai schema hoặc thiếu xác thực: nếu ứng dụng sinh SOAP Fault thì proxy phải chuyển tiếp hợp lý. Không kỳ vọng mọi lỗi HTTP của proxy sẽ biến thành SOAP Fault: lỗi gateway (ví dụ 502 do backend chết) có thể là HTTP error **không chứa SOAP Envelope**.
+The SOAP client must POST to `https://api.example.org/gateway/ws` with contract-compliant headers. For error testing, intentionally send a schema-invalid or unauthenticated request: if the app emits a SOAP Fault, the proxy must forward it cleanly. Do not expect every proxy HTTP error to become a SOAP Fault: gateway errors (e.g., 502 when the backend is down) can be HTTP errors **with no SOAP Envelope**.
 
-### Kiểm thử nhiều góc nhìn mạng
+### Test from Multiple Network Perspectives
 
-| Nguồn gọi | Đích kiểm tra | Điều có thể phát hiện |
+| Caller Origin | Target Checked | What It Can Reveal |
 | --- | --- | --- |
-| Máy phát triển | `http://localhost:8080/ws/orders.wsdl` | Backend servlet/WSDL hoạt động nhưng chưa nói lên trạng thái public |
-| Container cùng mạng | `http://soap-app:8080/ws/orders.wsdl` | DNS/service nội bộ, mapping backend |
-| Client ngoài mạng | `https://api.example.org/gateway/ws/orders.wsdl` | TLS, proxy headers, prefix và location công khai |
-| Client SOAP độc lập | POST tới `soap:address` thực tế | Binding, SOAPAction, JAXB/schema, security và routing |
+| Dev machine | `http://localhost:8080/ws/orders.wsdl` | Backend servlet/WSDL works, says nothing about public status |
+| Same-network container | `http://soap-app:8080/ws/orders.wsdl` | Internal DNS/service, backend mapping |
+| External network client | `https://api.example.org/gateway/ws/orders.wsdl` | TLS, proxy headers, public prefix and location |
+| Independent SOAP client | POST to actual `soap:address` | Binding, SOAPAction, JAXB/schema, security, and routing |
 
-Nếu chỉ test qua `localhost`, bạn sẽ không phát hiện vấn đề mà đối tác thực sự gặp phải khi lấy WSDL bên ngoài.
+If you only test against `localhost`, you will miss issues partners actually encounter when fetching the WSDL externally.
 
-## 8. Bảo mật forwarded headers và thông tin công bố
+## 8. Securing Forwarded Headers and Published Information
 
-Các header `Forwarded` và `X-Forwarded-*` **không tự chứng minh** chúng được gửi bởi proxy đáng tin cậy. Nếu backend nhận trực tiếp header do Internet client tự đặt, người tấn công có thể cố khiến ứng dụng tạo WSDL chứa hostname do họ chọn.
+`Forwarded` and `X-Forwarded-*` headers **do not prove by themselves** they came from a trusted proxy. If the backend directly accepts headers supplied by Internet clients, an attacker can try to make the app generate a WSDL containing an attacker-chosen hostname.
 
-Ví dụ rủi ro:
+Risk example:
 
 ~~~http
 GET /ws/orders.wsdl HTTP/1.1
@@ -340,96 +340,96 @@ X-Forwarded-Host: attacker.example.net
 X-Forwarded-Proto: https
 ~~~
 
-Nếu backend tin header trên, WSDL có thể trả:
+If the backend trusts those headers, the WSDL might return:
 
 ~~~xml
 <soap:address location="https://attacker.example.net/gateway/ws"/>
 ~~~
 
-Đây là một dạng **host/header poisoning**, có thể làm client sinh mã với endpoint sai hoặc khiến hệ thống lưu nhầm địa chỉ trong cache. Do đó:
+This is a form of **host/header poisoning** that can cause clients to generate code with the wrong endpoint or poison caches with bad addresses. Therefore:
 
-- Chỉ cho phép backend nhận lưu lượng từ **reverse proxy tin cậy** (network policy/firewall/ingress ACL).
-- Tại proxy biên, **loại bỏ hoặc ghi đè** forwarded headers do client tự gửi; chỉ chuyển thông tin canonical của host/proto/port/prefix đã kiểm soát.
-- Giới hạn **allowed hosts** và thông tin địa chỉ public mà ứng dụng được phép công bố. Với hệ thống chỉ có một endpoint cố định, cân nhắc cấu hình địa chỉ public tĩnh thay vì tin mọi hostname từ request.
-- Nếu có nhiều proxy, thống nhất proxy nào có quyền thiết lập header và cách xử lý danh sách nhiều giá trị; không lấy giá trị bất kỳ từ chuỗi do client điều khiển.
-- Tránh cache WSDL biến đổi theo request host/proto ở một shared cache nếu cache không phân biệt chính xác host/path/headers; cân nhắc không cache hoặc dùng cache key và chính sách cụ thể.
+- Only allow the backend to accept traffic from **trusted reverse proxies** (network policy/firewall/ingress ACL).
+- At the edge proxy, **strip or overwrite** client-supplied forwarded headers; pass only canonical values for controlled host/proto/port/prefix.
+- Restrict **allowed hosts** and public address metadata the app is permitted to publish. For systems with a single fixed endpoint, consider static public address config rather than trusting arbitrary request hostnames.
+- Across multi-proxy hops, standardize which proxy is authoritative to set headers and how multi-valued lists are handled; never pick arbitrary values from client-controlled strings.
+- Avoid caching host/proto-transformed WSDLs in a shared cache unless the cache keys accurately on host/path/headers; consider disabling caching or using explicit cache keys and policies.
 
-### TLS/mTLS và WS-Security qua reverse proxy
+### TLS/mTLS and WS-Security Through a Reverse Proxy
 
-Trong tích hợp doanh nghiệp, **TLS** bảo vệ đường truyền client–proxy; nếu proxy kết thúc TLS rồi chuyển HTTP vào backend, đây là **hai chặng kết nối khác nhau**. Đánh giá chính sách an toàn của chặng proxy–backend và việc chuyển tiếp danh tính client nếu hệ thống yêu cầu mTLS.
+In enterprise integrations, **TLS** protects the client–proxy leg; if the proxy terminates TLS and forwards HTTP to the backend, those are **two distinct connection hops**. Assess security policies on the proxy–backend leg and client identity forwarding if mTLS is required.
 
-**WS-Security** hoạt động ở tầng SOAP message: ký/mã hóa body/header, sử dụng token, timestamp hoặc chứng chỉ theo hợp đồng. Việc proxy đổi WSDL URL **không tự biến đổi chữ ký SOAP đã được tạo**, nhưng nếu proxy hoặc adapter sửa **SOAP Body/Header đã ký**, việc xác minh chữ ký có thể thất bại. Các interceptor dựa trên WSS4J trong Spring-WS vẫn cần chính sách và truststore phù hợp.
+**WS-Security** operates at the SOAP message layer: signing/encrypting body/headers and using tokens, timestamps, or certificates per contract. Having a proxy rewrite WSDL URLs **does not alter existing SOAP signatures**, yet if a proxy or adapter modifies a **signed SOAP Body/Header**, signature verification can fail. WSS4J-based interceptors in Spring-WS still need matching policies and truststores.
 
-Thông điệp SOAP Fault, header `SOAPAction` và namespace của payload cũng phải được giữ nguyên theo hợp đồng, trừ khi gateway là một thành phần SOAP-aware được thiết kế chủ đích. Tránh giải pháp “sửa chuỗi SOAP XML trên proxy” để bù cho việc WSDL công bố sai địa chỉ.
+SOAP Fault messages, `SOAPAction` headers, and payload namespaces must also remain intact per contract unless the gateway is intentionally designed as a SOAP-aware mediator. Avoid "rewriting SOAP XML strings on the proxy" as a band-aid for a mis-published WSDL address.
 
-## 9. Chẩn đoán các lỗi hay gặp
+## 9. Diagnosing Common Errors
 
-| Hiện tượng | Nguyên nhân có thể | Nơi cần kiểm tra |
+| Symptom | Possible Cause | Where to Check |
 | --- | --- | --- |
-| Tải WSDL qua HTTPS được, nhưng `soap:address` là `http://soap-app:8080/ws` | WSDL transform chưa bật hoặc forwarded headers chưa được xử lý | `setTransformWsdlLocations`, strategy, request hiệu dụng |
-| `soap:address` có host đúng nhưng thiếu `/gateway` | Prefix bị proxy bỏ mà framework không nhận biết | `X-Forwarded-Prefix`, filter/container và rewrite rule |
-| `soap:address` có `/gateway/gateway/ws` | Cộng prefix ở cả proxy và ứng dụng/WSDL | Context path, `locationUri`, filter và ingress |
-| WSDL có `https` nhưng port `8080` | Port công khai sai hoặc truyền headers không nhất quán | `Forwarded`, `X-Forwarded-Port`, TLS termination |
-| WSDL trả đúng trên máy dev nhưng sai qua gateway | Chỉ test backend hoặc cấu hình môi trường lệch nhau | So sánh cùng một WSDL qua URL nội bộ/public |
-| Client sinh mã lỗi “schema not found” | `schemaLocation` trỏ vào nội bộ hoặc URL import bị 404 | WSDL/XSD import graph, public routing |
-| WSDL đúng nhưng SOAP POST 404 | Gateway route GET hoạt động, POST vào URL khác hoặc servlet mapping sai | `soap:address`, method/route/path, trailing slash |
-| SOAP request đến được nhưng bị từ chối | Sai SOAP version, QName, JAXB, xác thực hoặc chữ ký | SOAP Envelope, interceptor, log server có kiểm soát |
-| SOAP client báo lỗi TLS certificate | Hostname/trust chain/mTLS sai ở public endpoint | Chứng chỉ edge, SNI và client truststore |
-| WSDL thay đổi ngẫu nhiên theo Host/header | Tin header từ client hoặc cache sai | Proxy header sanitization và caching |
-| SOAP Fault biến thành trang HTML gateway | Proxy xử lý status/body thay ứng dụng | Cấu hình proxy error interception, timeout, body forwarding |
+| WSDL loads over HTTPS, yet `soap:address` is `http://soap-app:8080/ws` | WSDL transform disabled or forwarded headers unprocessed | `setTransformWsdlLocations`, strategy, effective request |
+| `soap:address` has right host but lacks `/gateway` | Prefix stripped by proxy without framework awareness | `X-Forwarded-Prefix`, filter/container, and rewrite rules |
+| `soap:address` has `/gateway/gateway/ws` | Prefix applied by both proxy and app/WSDL | Context path, `locationUri`, filter, and ingress |
+| WSDL shows `https` yet port `8080` | Wrong public port or inconsistent header forwarding | `Forwarded`, `X-Forwarded-Port`, TLS termination |
+| WSDL works on dev machine yet fails through gateway | Only backend tested or environment configs differ | Compare the same WSDL via internal/public URLs |
+| Client codegen reports "schema not found" | `schemaLocation` points internally or import URL returns 404 | WSDL/XSD import graph, public routing |
+| WSDL is right yet SOAP POST returns 404 | Gateway routes GET properly, POST goes to wrong URL or servlet mapping | `soap:address`, method/route/path, trailing slash |
+| SOAP request arrives yet is rejected | Wrong SOAP version, QName, JAXB, auth, or signature | SOAP Envelope, interceptors, controlled server logs |
+| SOAP client reports TLS certificate error | Wrong hostname/trust chain/mTLS on public endpoint | Edge certificate, SNI, and client truststore |
+| WSDL changes randomly with Host/header | Trusting client headers or bad caching | Proxy header sanitization and caching |
+| SOAP Fault turns into gateway HTML page | Proxy intercepts status/body instead of passing through | Proxy error interception, timeouts, body forwarding |
 
-### Chẩn đoán theo thứ tự để tìm đúng tầng lỗi
+### Diagnosing in Order to Pinpoint the Failing Layer
 
 ~~~mermaid
 flowchart TD
-    A["GET WSDL qua URL công khai"] --> B{"Đọc được WSDL?"}
-    B -->|Không| C["Sửa DNS, TLS, route GET, proxy"]
-    B -->|Có| D{"soap:address đúng URL public?"}
-    D -->|Không| E["Kiểm tra locationUri,<br/>transformWsdlLocations,<br/>forwarded headers/prefix"]
-    D -->|Có| F{"Resolve được WSDL/XSD imports?"}
-    F -->|Không| G["Sửa schemaLocation,<br/>đường dẫn publish, resolver"]
-    F -->|Có| H{"SOAP POST đến endpoint hoạt động?"}
-    H -->|Không| I["Kiểm tra route POST,<br/>mapping, SOAP binding"]
-    H -->|Có| J["Kiểm tra QName, JAXB,<br/>Fault, WS-Security và nghiệp vụ"]
+    A["GET WSDL via public URL"] --> B{"Can read WSDL?"}
+    B -->|No| C["Fix DNS, TLS, GET route, proxy"]
+    B -->|Yes| D{"soap:address matches public URL?"}
+    D -->|No| E["Check locationUri,<br/>transformWsdlLocations,<br/>forwarded headers/prefix"]
+    D -->|Yes| F{"WSDL/XSD imports resolve?"}
+    F -->|No| G["Fix schemaLocation,<br/>published paths, resolver"]
+    F -->|Yes| H{"SOAP POST to endpoint works?"}
+    H -->|No| I["Check POST route,<br/>mapping, SOAP binding"]
+    H -->|Yes| J["Check QName, JAXB,<br/>Fault, WS-Security, and business logic"]
 ~~~
 
-Sơ đồ giúp tránh sửa XSD/WSDL namespace hoặc code JAXB khi nguyên nhân thực sự là proxy rewrite và forwarded headers.
+This diagram prevents modifying XSD/WSDL namespaces or JAXB code when the real root cause is proxy rewriting and forwarded headers.
 
-## 10. Chọn cách công bố địa chỉ cho từng kiểu môi trường
+## 10. Choosing Address Publication Strategy by Environment Type
 
-| Bối cảnh | Cách tiếp cận nên cân nhắc | Điểm phải kiểm tra |
+| Context | Approach to Consider | What Must Be Checked |
 | --- | --- | --- |
-| Local development không qua proxy | WSDL/endpoint ở `localhost` và mapping `/ws/*` | Không dùng kết quả local để khẳng định public đã đúng |
-| Một reverse proxy, một domain public | Biến đổi WSDL theo request + forwarded headers đã tin cậy | Scheme/host/port/prefix thực tế |
-| Nhiều proxy/ngõ vào khác nhau | Quy ước forwarded headers nhất quán hoặc endpoint public cố định | Host allowlist, multi-hop headers, cache |
-| Đối tác yêu cầu hợp đồng cố định, phát hành có kiểm soát | WSDL tĩnh/versioned với service address được quản lý theo môi trường | Artifact và URL công bố ổn định, imports đi cùng |
-| Dịch vụ nhiều tenant/hostname | Có thể công bố WSDL động theo hostname được phép | Không tin hostname tùy ý, tránh cache nhầm tenant |
-| WSDL nhiều import, XSD nhiều namespace | Công bố toàn bộ dependency qua public URL/resolver | Schema graph có thể đọc từ bên ngoài |
+| Local development without proxy | WSDL/endpoint at `localhost` and `/ws/*` mapping | Never use local results to claim public setup works |
+| Single reverse proxy, single public domain | Transform WSDL per request + trusted forwarded headers | Actual scheme/host/port/prefix |
+| Multiple proxies/different entry points | Consistent forwarded-header convention or fixed public endpoint | Host allowlist, multi-hop headers, cache |
+| Partners require fixed contract, controlled releases | Static/versioned WSDL with per-environment managed service address | Stable artifacts and URLs, accompanying imports |
+| Multi-tenant/multi-hostname service | Dynamic WSDL per allowed hostname | Never trust arbitrary hostnames; prevent cross-tenant cache poisoning |
+| WSDL with multiple imports, multi-namespace XSD | Publish all dependencies via public URLs/resolver | External readability of schema graph |
 
-Việc chọn WSDL động hay tĩnh phụ thuộc quản trị hợp đồng, hạ tầng và công cụ client. **Contract-first** có thể dùng cả hai: trọng tâm là **WSDL/XSD công bố có thể tiêu thụ độc lập**, dữ liệu và operation thống nhất với runtime.
+Choosing dynamic or static WSDL depends on contract governance, infrastructure, and client tooling. **Contract-first** works with both: the priority is that **published WSDLs/XSDs are independently consumable**, with data and operations aligned to runtime.
 
-## 11. Một kịch bản triển khai từ đầu đến cuối
+## 11. End-to-End Deployment Walkthrough
 
-Tóm lại trong ví dụ `OrdersService`, hãy đối chiếu năm thành phần sau:
+To summarize the `OrdersService` example, verify these five components:
 
-1. **Backend:** Spring-WS phục vụ `/ws/orders.wsdl` và SOAP endpoint `/ws`.
-2. **WSDL definition:** `DefaultWsdl11Definition` có `locationUri="/ws"`, schema và namespace hợp lệ.
-3. **Servlet:** `MessageDispatcherServlet` có `transformWsdlLocations=true` để có thể biến đổi service location khi công bố.
-4. **Proxy và forwarded headers:** HTTPS public `/gateway/ws/*` được chuyển đúng sang backend `/ws/*`; scheme, host, port và prefix bên ngoài đến được Spring theo cơ chế trusted.
-5. **Xác minh từ client ngoài:** tải `https://api.example.org/gateway/ws/orders.wsdl`, thấy `soap:address location="https://api.example.org/gateway/ws"`, resolve mọi XSD, sinh SOAP client và gửi request thành công.
+1. **Backend:** Spring-WS serves `/ws/orders.wsdl` and SOAP endpoint `/ws`.
+2. **WSDL definition:** `DefaultWsdl11Definition` has `locationUri="/ws"`, valid schema, and namespace.
+3. **Servlet:** `MessageDispatcherServlet` has `transformWsdlLocations=true` so service locations can be rewritten on publication.
+4. **Proxy and forwarded headers:** public HTTPS `/gateway/ws/*` forwards cleanly to backend `/ws/*`; external scheme, host, port, and prefix reach Spring via a trusted mechanism.
+5. **Verification from external client:** fetch `https://api.example.org/gateway/ws/orders.wsdl`, see `soap:address location="https://api.example.org/gateway/ws"`, resolve all XSDs, generate a SOAP client, and send a successful request.
 
-Nếu WSDL đã đúng mà SOAP client vẫn lỗi, **đừng sửa URL mù quáng**. Tiếp tục chẩn đoán SOAP binding, QName/XSD, JAXB, Fault, interceptor, WS-Security, chứng chỉ và logic nghiệp vụ theo từng lớp.
+If the WSDL is already right yet the SOAP client still fails, **do not tweak URLs blindly**. Continue diagnosing SOAP binding, QName/XSD, JAXB, Faults, interceptors, WS-Security, certificates, and business logic layer by layer.
 
-## 12. Bài thực hành tự kiểm tra
+## 12. Self-Check Practice Exercise
 
-**Tình huống:** Một dịch vụ Spring-WS ban đầu hoạt động tại `http://orders:8080/ws/orders.wsdl` và được công bố qua gateway ở `https://services.example.com/ext/soap/orders.wsdl`. Gateway chuyển `/ext/soap/*` vào backend `/ws/*`. Sau khi triển khai, client tải được WSDL nhưng bên trong `soap:address` vẫn là `http://orders:8080/ws`.
+**Scenario:** A Spring-WS service initially runs at `http://orders:8080/ws/orders.wsdl` and is exposed through a gateway at `https://services.example.com/ext/soap/orders.wsdl`. The gateway forwards `/ext/soap/*` to backend `/ws/*`. After deployment, clients download the WSDL, yet `soap:address` inside still says `http://orders:8080/ws`.
 
-1. Viết lại **URL WSDL công khai**, **URL SOAP endpoint công khai**, **URL SOAP backend** và chỉ ra chỗ không khớp của WSDL.
-2. Đề xuất cấu hình `setTransformWsdlLocations` và forwarded headers; giải thích vì sao chỉ sửa `Host` có thể chưa đủ nếu vẫn thiếu `/ext/soap`.
-3. Thiết kế quy tắc rewrite ở proxy sao cho GET `/ext/soap/orders.wsdl` và POST `/ext/soap` đều tới backend chính xác.
-4. Nếu WSDL import `common.xsd`, dự đoán client sẽ cố tải schema từ URL nào khi import là **đường dẫn tương đối**. Cần công bố tài nguyên nào ở gateway?
-5. Tạo một trường hợp sai với `X-Forwarded-Host: untrusted.example` và mô tả cách proxy/ứng dụng phải ngăn việc WSDL bị biến đổi theo header đó.
-6. Giả sử client đã gửi đúng URL SOAP nhưng nhận lỗi xác minh chữ ký WS-Security, nêu vì sao đổi `soap:address` không phải lời giải và cần kiểm tra tầng nào.
-7. Kiểm tra WSDL ở staging và production: liệt kê những giá trị nên khác nhau (scheme/host/path/port) và những định danh hợp đồng **không nên thay đổi ngẫu nhiên** (QName, target namespace, operation, binding).
+1. Write down the **public WSDL URL**, **public SOAP endpoint URL**, **backend SOAP URL**, and identify the mismatch in the WSDL.
+2. Propose configuration for `setTransformWsdlLocations` and forwarded headers; explain why fixing `Host` alone may still be insufficient if `/ext/soap` is missing.
+3. Design proxy rewrite rules so both `GET /ext/soap/orders.wsdl` and `POST /ext/soap` reach the backend accurately.
+4. If the WSDL imports `common.xsd`, predict which URL clients will try to download the schema from when the import uses a **relative path**. Which resource must be exposed on the gateway?
+5. Construct a spoofed case with `X-Forwarded-Host: untrusted.example` and describe how the proxy/application must prevent the WSDL from transforming to that header.
+6. Suppose the client already sends to the right SOAP URL yet receives a WS-Security signature verification error; explain why changing `soap:address` is not the solution and which layer to inspect.
+7. Compare WSDLs across staging and production: list which values should differ (scheme/host/path/port) and which contract identifiers **must not change casually** (QName, target namespace, operation, binding).
 
-**Kết luận:** Địa chỉ được công bố trong WSDL phải phản ánh **đường đi mà SOAP client thực sự truy cập được**, còn proxy phải đưa GET WSDL, GET XSD và POST SOAP tới đúng backend. Với Spring-WS, `transformWsdlLocations` kết hợp forwarded headers đáng tin cậy có thể giải quyết việc biến đổi service address; các trường hợp thêm/bỏ path prefix hoặc phát hành WSDL tĩnh cần kiểm tra riêng. Chỉ khi URL WSDL, `soap:address`, schema dependencies, SOAP binding và chính sách bảo mật cùng nhất quán thì hợp đồng contract-first mới thực sự sử dụng được trong môi trường doanh nghiệp.
+**Conclusion:** The address published in WSDL must reflect **the path SOAP clients can actually reach**, while the proxy must route WSDL GETs, XSD GETs, and SOAP POSTs to the right backend. In Spring-WS, `transformWsdlLocations` paired with trusted forwarded headers can handle service address rewriting; cases adding/stripping path prefixes or publishing static WSDLs require explicit verification. Only when WSDL URL, `soap:address`, schema dependencies, SOAP binding, and security policies all align is a contract-first interface truly usable in enterprise production.

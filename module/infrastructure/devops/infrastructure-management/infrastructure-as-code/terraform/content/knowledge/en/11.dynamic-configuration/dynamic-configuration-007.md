@@ -1,25 +1,25 @@
-# Dùng dynamic block cho các nested block lặp lại
+# Using Dynamic Blocks for Repeated Nested Blocks
 
-Trong Terraform, một resource đôi khi có nhiều nested block cùng loại. Ví dụ, security group có nhiều quy tắc ingress, listener có nhiều hành động, hoặc một cấu hình dịch vụ có nhiều mục con. Nếu viết từng block thủ công, cấu hình sẽ dài và khó mở rộng khi số lượng phần tử thay đổi.
+In Terraform, a resource sometimes has multiple nested blocks of the same type. For example, a security group has multiple ingress rules, a listener has multiple actions, or a service configuration has multiple sub-entries. Writing each block manually makes the configuration long and hard to scale when the number of elements changes.
 
-**dynamic block** cho phép Terraform sinh các nested block từ một collection như list, map hoặc set. Bạn mô tả cấu trúc block một lần trong phần **content**, rồi dùng **for_each** để tạo số lượng block tương ứng với dữ liệu đầu vào. Cách này giúp cấu hình HCL ngắn gọn, nhất quán và phù hợp với module cần hỗ trợ nhiều biến thể hạ tầng.
+A **dynamic block** allows Terraform to generate nested blocks from a collection such as a list, map, or set. You describe the block structure once inside the **content** block and use **for_each** to generate the number of blocks matching the input data. This keeps HCL configurations concise, consistent, and well suited for modules supporting multiple infrastructure variants.
 
-Bài học tập trung vào cách khai báo dynamic block, cách dùng iterator và content, cách sinh block tùy chọn hoặc lồng nhau, và cách chọn giữa dynamic block với **for_each** trên resource. Ví dụ chính sử dụng AWS security group để tạo nhiều quy tắc ingress từ một map đầu vào.
+This lesson focuses on how to declare a dynamic block, how to use iterators and content, how to generate optional or nested blocks, and how to choose between a dynamic block and resource-level **for_each**. The primary example uses an AWS security group to generate multiple ingress rules from an input map.
 
-## 1. Nested block và dynamic block
+## 1. Nested Blocks and Dynamic Blocks
 
-Một số resource có các nested block được lặp lại bên trong. Chúng là một phần schema của resource do provider định nghĩa.
+Some resources contain repeatable nested blocks inside them. These are part of the resource schema defined by the provider.
 
-Ví dụ, resource security group có thể chứa nhiều block **ingress**:
+For example, a security group resource can contain multiple **ingress** blocks:
 
 ~~~hcl
 resource "aws_security_group" "application" {
   name        = "application-sg"
-  description = "Security group cho ứng dụng"
+  description = "Security group for application"
   vpc_id      = var.vpc_id
 
   ingress {
-    description = "HTTP từ mạng nội bộ"
+    description = "HTTP from internal network"
     from_port   = 80
     to_port     = 80
     protocol    = "tcp"
@@ -27,7 +27,7 @@ resource "aws_security_group" "application" {
   }
 
   ingress {
-    description = "HTTPS từ mạng nội bộ"
+    description = "HTTPS from internal network"
     from_port   = 443
     to_port     = 443
     protocol    = "tcp"
@@ -36,9 +36,9 @@ resource "aws_security_group" "application" {
 }
 ~~~
 
-Hai block **ingress** có cùng cấu trúc nhưng khác giá trị. Khi số quy tắc tăng, việc lặp thủ công dễ gây sai lệch hoặc bỏ sót thuộc tính.
+Both **ingress** blocks share the same structure but have different values. As the number of rules grows, manual repetition easily causes inconsistencies or omitted attributes.
 
-Dynamic block thay phần lặp thủ công bằng một collection:
+A dynamic block replaces manual repetition with a collection:
 
 ~~~hcl
 dynamic "ingress" {
@@ -52,13 +52,13 @@ dynamic "ingress" {
 }
 ~~~
 
-Terraform duyệt từng phần tử trong **var.ingress_rules** và sinh một block **ingress** cho mỗi phần tử. Tên trong **dynamic "ingress"** phải là loại nested block mà resource cha hỗ trợ.
+Terraform iterates over each element in **var.ingress_rules** and generates one **ingress** block per element. The name in **dynamic "ingress"** must be a nested block type supported by the parent resource.
 
-Dynamic block không tạo một resource độc lập. Những block được sinh ra thuộc cấu hình của resource cha và được provider xử lý theo schema của resource đó.
+A dynamic block does not create an independent resource. The generated blocks belong to the parent resource's configuration and are processed by the provider according to that resource's schema.
 
-## 2. Cấu trúc và các thành phần của dynamic block
+## 2. Structure and Components of a Dynamic Block
 
-Cú pháp tổng quát:
+General syntax:
 
 ~~~hcl
 dynamic "BLOCK_TYPE" {
@@ -67,28 +67,28 @@ dynamic "BLOCK_TYPE" {
   labels   = LABEL_EXPRESSIONS
 
   content {
-    # Các arguments và nested block của BLOCK_TYPE
+    # Arguments and nested blocks of BLOCK_TYPE
   }
 }
 ~~~
 
-Trong đó:
+Where:
 
-- **BLOCK_TYPE** là tên nested block được provider hỗ trợ.
-- **for_each** là collection mà Terraform duyệt để sinh block.
-- **iterator** đặt tên cho đối tượng đại diện phần tử đang được xử lý.
-- **labels** cung cấp nhãn cho block nếu schema của nested block yêu cầu.
-- **content** mô tả nội dung của mỗi block được sinh.
+- **BLOCK_TYPE** is the nested block name supported by the provider.
+- **for_each** is the collection Terraform iterates over to generate blocks.
+- **iterator** names the object representing the element currently being processed.
+- **labels** supplies labels for the block if the nested block schema requires them.
+- **content** describes the body of each generated block.
 
-Trong nhiều trường hợp, chỉ cần **for_each** và **content**. **iterator** và **labels** được dùng khi cần làm rõ phạm vi hoặc đáp ứng schema có nhãn.
+In many cases, only **for_each** and **content** are needed. **iterator** and **labels** are used when scope clarity is needed or when satisfying a schema that requires labels.
 
-### 2.1. for_each xác định số lượng block
+### 2.1. for_each Determines the Number of Blocks
 
-**for_each** có thể nhận list, tuple, set, map hoặc object tương thích. Mỗi phần tử tạo một block.
+**for_each** can accept a list, tuple, set, map, or compatible object. Each element produces one block.
 
-Ví dụ với list:
+Example with a list:
 
-Các ví dụ dưới đây đặt dynamic block trong **aws_security_group**, resource có schema hỗ trợ block **ingress**.
+The examples below place the dynamic block inside **aws_security_group**, a resource whose schema supports **ingress** blocks.
 
 ~~~hcl
 variable "vpc_id" {
@@ -117,9 +117,9 @@ resource "aws_security_group" "example" {
 }
 ~~~
 
-Với ba phần tử trong list, Terraform sinh ba block **ingress**. Ở đây mỗi phần tử là một số nên có thể dùng trực tiếp **ingress.value**.
+With three elements in the list, Terraform generates three **ingress** blocks. Here each element is a number, so **ingress.value** can be used directly.
 
-Ví dụ với map:
+Example with a map:
 
 ~~~hcl
 variable "vpc_id" {
@@ -153,22 +153,22 @@ resource "aws_security_group" "example" {
 }
 ~~~
 
-Map cho phép sử dụng **ingress.key** làm tên hoặc mô tả quy tắc, còn **ingress.value** chứa số cổng.
+A map lets you use **ingress.key** as the rule name or description, while **ingress.value** holds the port number.
 
-### 2.2. Iterator mặc định
+### 2.2. Default Iterator
 
-Nếu không khai báo **iterator**, Terraform dùng tên của dynamic block làm tên iterator. Với **dynamic "ingress"**, có thể truy cập:
+If **iterator** is not declared, Terraform uses the dynamic block's name as the iterator name. With **dynamic "ingress"**, you can access:
 
-- **ingress.key**: khóa hoặc chỉ số của phần tử.
-- **ingress.value**: giá trị của phần tử.
+- **ingress.key**: the key or index of the element.
+- **ingress.value**: the value of the element.
 
-Khi collection là map, **key** là khóa. Khi là list hoặc tuple, **key** là chỉ số. Với set, **key** và **value** có cùng giá trị.
+When the collection is a map, **key** is the map key. When it is a list or tuple, **key** is the index. With a set, **key** and **value** have the same value.
 
-Nên dùng iterator tường minh khi block phức tạp hoặc có nhiều dynamic block lồng nhau. Điều này giúp phân biệt rõ phần tử hiện tại ở từng cấp.
+Use an explicit iterator when blocks are complex or when multiple dynamic blocks are nested. This helps clearly distinguish the current element at each level.
 
-### 2.3. Đặt tên iterator bằng iterator
+### 2.3. Naming the Iterator with iterator
 
-Ví dụ đổi tên iterator thành **rule**:
+Example renaming the iterator to **rule**:
 
 ~~~hcl
 dynamic "ingress" {
@@ -183,13 +183,13 @@ dynamic "ingress" {
 }
 ~~~
 
-Tên iterator chỉ có hiệu lực trong dynamic block tương ứng và phần **content** của nó. Có thể chọn tên gần với ý nghĩa dữ liệu như **rule**, **listener**, **volume** hoặc **environment_variable**.
+The iterator name is valid only within the corresponding dynamic block and its **content** block. Choose names close to the data's meaning such as **rule**, **listener**, **volume**, or **environment_variable**.
 
-### 2.4. content mô tả từng block được sinh
+### 2.4. content Describes Each Generated Block
 
-Khối **content** chứa các arguments và nested block hợp lệ của loại block đang sinh. Nội dung được đánh giá cho từng phần tử trong collection.
+The **content** block contains valid arguments and nested blocks for the block type being generated. Its content is evaluated for each element in the collection.
 
-Ví dụ:
+Example:
 
 ~~~hcl
 dynamic "ingress" {
@@ -206,26 +206,26 @@ dynamic "ingress" {
 }
 ~~~
 
-Nếu map có hai phần tử, Terraform đánh giá phần **content** hai lần, mỗi lần với **rule.value** khác nhau. Các thuộc tính trong content vẫn phải tuân thủ kiểu và quy tắc mà provider định nghĩa cho nested block.
+If the map has two elements, Terraform evaluates **content** twice, each time with a different **rule.value**. Attributes inside content must still follow the types and rules defined by the provider for the nested block.
 
-Dynamic block không cho phép viết tùy ý một schema mới. Nếu provider không hỗ trợ block hoặc argument được khai báo trong **content**, Terraform sẽ báo lỗi khi validate hoặc plan.
+Dynamic blocks do not allow inventing an arbitrary schema. If the provider does not support a block or argument declared inside **content**, Terraform will report an error during validate or plan.
 
-## 3. Ví dụ thực tế: sinh nhiều quy tắc ingress
+## 3. Practical Example: Generating Multiple Ingress Rules
 
-Giả sử ứng dụng có các endpoint HTTP, HTTPS và cổng quản trị nội bộ. Thay vì viết nhiều block ingress, ta định nghĩa một map chứa cấu hình từng quy tắc.
+Suppose an application has HTTP, HTTPS, and internal management endpoints. Instead of writing multiple ingress blocks, we define a map containing the configuration for each rule.
 
-### 3.1. Khai báo biến đầu vào
+### 3.1. Declaring Input Variables
 
-Tệp **variables.tf**:
+File **variables.tf**:
 
 ~~~hcl
 variable "vpc_id" {
-  description = "VPC ID chứa security group"
+  description = "VPC ID containing the security group"
   type        = string
 }
 
 variable "ingress_rules" {
-  description = "Các quy tắc ingress theo tên"
+  description = "Ingress rules keyed by name"
   type = map(object({
     description = string
     from_port   = number
@@ -236,7 +236,7 @@ variable "ingress_rules" {
 
   default = {
     http = {
-      description = "HTTP từ mạng ứng dụng"
+      description = "HTTP from application network"
       from_port   = 80
       to_port     = 80
       protocol    = "tcp"
@@ -244,7 +244,7 @@ variable "ingress_rules" {
     }
 
     https = {
-      description = "HTTPS từ mạng ứng dụng"
+      description = "HTTPS from application network"
       from_port   = 443
       to_port     = 443
       protocol    = "tcp"
@@ -252,7 +252,7 @@ variable "ingress_rules" {
     }
 
     admin = {
-      description = "SSH từ subnet quản trị"
+      description = "SSH from management subnet"
       from_port   = 22
       to_port     = 22
       protocol    = "tcp"
@@ -262,18 +262,18 @@ variable "ingress_rules" {
 }
 ~~~
 
-Mỗi khóa map là tên logic của quy tắc. Object tương ứng cung cấp mô tả, cổng bắt đầu, cổng kết thúc, giao thức và dải CIDR được phép.
+Each map key is the rule's logical name. The corresponding object provides the description, starting port, ending port, protocol, and allowed CIDR ranges.
 
-Dùng **map(object(...))** giúp Terraform kiểm tra cấu trúc đầu vào. Nếu một quy tắc thiếu thuộc tính bắt buộc hoặc có kiểu không phù hợp, lỗi sẽ xuất hiện trước khi provider thực hiện thay đổi hạ tầng.
+Using **map(object(...))** allows Terraform to check the input structure. If a rule is missing a required attribute or has an invalid type, an error appears before the provider makes infrastructure changes.
 
-### 3.2. Sinh nested block bằng dynamic
+### 3.2. Generating Nested Blocks with dynamic
 
-Tệp **main.tf**:
+File **main.tf**:
 
 ~~~hcl
 resource "aws_security_group" "application" {
   name        = "application-sg"
-  description = "Security group cho ứng dụng"
+  description = "Security group for application"
   vpc_id      = var.vpc_id
 
   dynamic "ingress" {
@@ -296,22 +296,22 @@ resource "aws_security_group" "application" {
 }
 ~~~
 
-Terraform sinh ba block ingress tương ứng với các khóa **http**, **https** và **admin**. Các block này là thành phần bên trong **aws_security_group.application**.
+Terraform generates three ingress blocks corresponding to keys **http**, **https**, and **admin**. These blocks are internal components of **aws_security_group.application**.
 
-Số lượng quy tắc thay đổi theo dữ liệu đầu vào. Khi thêm một khóa vào **ingress_rules**, cấu hình sinh thêm một nested block; khi xóa khóa, block tương ứng không còn trong cấu hình mong muốn và plan sẽ phản ánh thay đổi đối với security group.
+The number of rules changes with the input data. Adding a key to **ingress_rules** generates an extra nested block; removing a key removes the corresponding block from the desired configuration and the plan reflects the change to the security group.
 
-Ví dụ này minh họa cách khai báo inline ingress block trong AWS security group. Trong dự án thực tế, cần chọn một mô hình quản lý quy tắc security group nhất quán theo tài liệu phiên bản AWS provider đang dùng; tránh quản lý cùng một quy tắc đồng thời bằng inline block và resource rule độc lập.
+This example illustrates declaring inline ingress blocks in an AWS security group. In real projects, choose one consistent security group rule management model according to the documentation of the AWS provider version in use; avoid managing the same rules simultaneously with inline blocks and standalone rule resources.
 
-### 3.3. Truyền dữ liệu từ tệp tfvars
+### 3.3. Passing Data from a tfvars File
 
-Tệp **terraform.tfvars** có thể ghi đè map mặc định:
+A **terraform.tfvars** file can override the default map:
 
 ~~~hcl
 vpc_id = "vpc-0123456789abcdef0"
 
 ingress_rules = {
   web = {
-    description = "HTTP từ load balancer subnet"
+    description = "HTTP from load balancer subnet"
     from_port   = 80
     to_port     = 80
     protocol    = "tcp"
@@ -319,7 +319,7 @@ ingress_rules = {
   }
 
   tls = {
-    description = "HTTPS từ mạng đối tác"
+    description = "HTTPS from partner network"
     from_port   = 443
     to_port     = 443
     protocol    = "tcp"
@@ -328,13 +328,13 @@ ingress_rules = {
 }
 ~~~
 
-Terraform chỉ sinh hai nested block từ map mới này. Dữ liệu minh họa cần được thay bằng VPC ID và CIDR phù hợp với môi trường triển khai thực tế.
+Terraform generates only two nested blocks from this new map. Illustrative data must be replaced with VPC IDs and CIDRs appropriate for the actual deployment environment.
 
-## 4. Lọc phần tử trước khi sinh block
+## 4. Filtering Elements Before Generating Blocks
 
-Không phải mọi phần tử đầu vào đều cần sinh nested block. Có thể thêm điều kiện **if** trong biểu thức **for** để lọc collection trước khi truyền cho **for_each**.
+Not every input element needs to generate a nested block. You can add an **if** condition inside a **for** expression to filter the collection before passing it to **for_each**.
 
-Ví dụ biến đầu vào có trường **enabled**:
+Example of an input variable with an **enabled** field:
 
 ~~~hcl
 variable "ingress_rules" {
@@ -359,7 +359,7 @@ variable "ingress_rules" {
 
     debug = {
       enabled     = false
-      description = "Cổng debug"
+      description = "Debug port"
       from_port   = 9000
       to_port     = 9000
       protocol    = "tcp"
@@ -369,7 +369,7 @@ variable "ingress_rules" {
 }
 ~~~
 
-Có thể lọc các quy tắc đã bật:
+You can filter enabled rules:
 
 ~~~hcl
 dynamic "ingress" {
@@ -391,19 +391,19 @@ dynamic "ingress" {
 }
 ~~~
 
-Biểu thức **for** tạo map mới chỉ chứa phần tử có **enabled = true**. Dynamic block chỉ sinh nested block cho những phần tử còn lại.
+The **for** expression creates a new map containing only elements with **enabled = true**. The dynamic block generates nested blocks only for the remaining elements.
 
-Cách lọc này hữu ích khi một module hỗ trợ nhiều cấu hình nhưng một môi trường chỉ bật một phần. Điều kiện nên đơn giản và có tên thuộc tính rõ ràng để người review dễ xác định block nào sẽ được tạo.
+This filtering approach is useful when a module supports multiple configurations while an environment enables only a subset. Conditions should be simple and have clear attribute names so reviewers can easily determine which blocks will be created.
 
-## 5. Sinh block tùy chọn: không có hoặc có một block
+## 5. Generating Optional Blocks: Zero or One Block
 
-Một số resource có nested block tùy chọn. Có thể dùng dynamic block với collection rỗng hoặc list một phần tử để điều khiển việc sinh block.
+Some resources have optional nested blocks. You can use a dynamic block with an empty collection or a single-element list to control block generation.
 
-Ví dụ biến **health_check** có thể là null hoặc một object:
+Example where the **health_check** variable may be null or an object:
 
 ~~~hcl
 variable "health_check" {
-  description = "Cấu hình health check tùy chọn"
+  description = "Optional health check configuration"
   type = object({
     path                = string
     healthy_threshold   = number
@@ -415,9 +415,9 @@ variable "health_check" {
 }
 ~~~
 
-Dùng dynamic block để sinh 0 hoặc 1 nested block:
+Using a dynamic block to generate 0 or 1 nested block:
 
-Đặt đoạn dynamic block này bên trong resource có schema định nghĩa nested block **health_check**.
+Place this dynamic block inside a resource whose schema defines the **health_check** nested block.
 
 ~~~hcl
 dynamic "health_check" {
@@ -434,17 +434,17 @@ dynamic "health_check" {
 }
 ~~~
 
-Nếu **var.health_check** là **null**, biểu thức trả về list rỗng và không có block nào được sinh. Nếu có object, biểu thức trả về list một phần tử và dynamic block sinh một block **health_check**.
+If **var.health_check** is **null**, the expression returns an empty list and no block is generated. If an object is present, the expression returns a single-element list and the dynamic block generates one **health_check** block.
 
-Mẫu này có thể áp dụng cho các nested block tùy chọn như cấu hình health check, encryption, logging hoặc một nhóm tham số phụ thuộc schema của provider.
+This pattern can be applied to optional nested blocks such as health check, encryption, logging, or a group of parameters depending on the provider schema.
 
-Không truyền **null** trực tiếp vào **for_each**. Hãy chuẩn hóa thành collection rỗng khi không có phần tử, hoặc dùng list một phần tử khi có cấu hình.
+Do not pass **null** directly to **for_each**. Normalize it to an empty collection when absent, or use a single-element list when configured.
 
-## 6. Dynamic block lồng nhau
+## 6. Nested Dynamic Blocks
 
-Một nested block có thể chứa một nested block khác cũng được lặp lại. Khi đó có thể đặt một dynamic block bên trong **content** của dynamic block bên ngoài.
+A nested block may contain another repeatable nested block. In that case, you can place a dynamic block inside the **content** of the outer dynamic block.
 
-Ví dụ khái quát dưới đây minh họa cấu trúc cho một resource provider có block **listener** chứa các block **target**. Tên block và arguments phải được điều chỉnh theo schema của resource thực tế:
+The general example below illustrates the structure for a provider resource with **listener** blocks containing **target** blocks. Block names and arguments must be adjusted to match the actual resource schema:
 
 ~~~hcl
 dynamic "listener" {
@@ -468,16 +468,16 @@ dynamic "listener" {
 }
 ~~~
 
-Có hai phạm vi iterator:
+There are two iterator scopes:
 
-- **listener.value** là object listener đang được xử lý.
-- **target.value** là target hiện tại thuộc listener đó.
+- **listener.value** is the listener object currently being processed.
+- **target.value** is the current target belonging to that listener.
 
-Iterator bên trong không thay thế iterator bên ngoài. Có thể tiếp tục truy cập **listener.value** trong block con để lấy dữ liệu từ phần tử cha.
+The inner iterator does not replace the outer iterator. You can continue accessing **listener.value** inside the inner block to read data from the parent element.
 
-### 6.1. Khai báo dữ liệu lồng nhau
+### 6.1. Declaring Nested Data
 
-Một biến có thể mô tả cấu trúc tương ứng:
+A variable can describe the corresponding structure:
 
 ~~~hcl
 variable "listeners" {
@@ -493,7 +493,7 @@ variable "listeners" {
 }
 ~~~
 
-Dữ liệu ví dụ:
+Example data:
 
 ~~~hcl
 listeners = {
@@ -515,15 +515,15 @@ listeners = {
 }
 ~~~
 
-Một listener được sinh ra, bên trong có hai target. Việc lồng dynamic block giúp biểu diễn cấu hình có nhiều cấp dữ liệu, nhưng cũng làm HCL phức tạp hơn.
+One listener is generated, containing two targets. Nesting dynamic blocks allows representing multi-level data configurations, but it also makes HCL more complex.
 
-Chỉ dùng dynamic block lồng nhau khi schema của provider thực sự có các nested block tương ứng và số lượng phần tử cần thay đổi theo input. Nếu cấu trúc quá sâu, cân nhắc tách module hoặc chuẩn hóa dữ liệu đầu vào thành các phần nhỏ có tên rõ ràng.
+Use nested dynamic blocks only when the provider schema genuinely has the corresponding nested blocks and the number of elements must vary by input. If the structure gets too deep, consider splitting into modules or normalizing input data into smaller, clearly named parts.
 
-## 7. Dùng labels khi nested block có nhãn
+## 7. Using labels When a Nested Block Takes Labels
 
-Một số nested block trong HCL sử dụng nhãn (labels) bên cạnh tên block. Khi schema yêu cầu nhãn, dynamic block có thể đặt giá trị bằng thuộc tính **labels**.
+Some nested blocks in HCL use labels in addition to the block name. When the schema requires labels, a dynamic block can set values using the **labels** attribute.
 
-Cấu trúc:
+Structure:
 
 ~~~hcl
 dynamic "BLOCK_TYPE" {
@@ -532,29 +532,29 @@ dynamic "BLOCK_TYPE" {
   labels   = [item.key]
 
   content {
-    # Arguments của block
+    # Block arguments
   }
 }
 ~~~
 
-Ví dụ trên chỉ minh họa cú pháp. Block type thực tế phải được provider định nghĩa là block có số lượng nhãn phù hợp. Nếu schema không yêu cầu nhãn, không cần khai báo **labels**.
+The example above illustrates syntax only. The actual block type must be defined by the provider as a block with the corresponding number of labels. If the schema does not require labels, do not declare **labels**.
 
-Biểu thức **labels** được đánh giá cho từng phần tử. Có thể sử dụng iterator để lấy khóa hoặc giá trị làm nhãn. Nhãn phải có kiểu string và số lượng phải khớp với schema của block.
+The **labels** expression is evaluated per element. You can use the iterator to supply keys or values as labels. Labels must be strings and their count must match the block's schema.
 
-## 8. Khác biệt giữa dynamic block và for_each trên resource
+## 8. Differences Between dynamic Blocks and for_each on Resources
 
-Cả dynamic block và **for_each** trên resource đều duyệt collection, nhưng tạo ra những kết quả khác nhau.
+Both a dynamic block and **for_each** on a resource iterate over a collection, but they produce different results.
 
-| Tiêu chí | dynamic block | for_each trên resource |
+| Criterion | dynamic block | for_each on a resource |
 |---|---|---|
-| Mục tiêu | Sinh nested block bên trong resource hoặc data block | Tạo nhiều resource instance độc lập |
-| Địa chỉ Terraform | Không tạo resource address riêng cho từng nested block | Mỗi instance có địa chỉ riêng chứa khóa |
-| State | Là một phần trạng thái của resource cha theo schema provider | Mỗi resource instance được theo dõi theo địa chỉ riêng |
-| Lifecycle | Tuân theo vòng đời resource cha và schema provider | Có thể quản lý từng instance resource theo địa chỉ |
-| Dữ liệu lặp | Cấu hình block con như ingress, setting, action | Các đối tượng như EC2, bucket, subnet |
-| Thay đổi một phần tử | Terraform cập nhật cấu hình của resource cha theo schema | Terraform có thể tạo, cập nhật hoặc xóa instance tương ứng |
+| Purpose | Generates nested blocks inside a resource or data block | Creates multiple independent resource instances |
+| Terraform address | Does not create separate resource addresses for each nested block | Each instance has its own address containing its key |
+| State | Part of the parent resource's state per provider schema | Each resource instance is tracked by its own address |
+| Lifecycle | Follows the parent resource lifecycle and provider schema | Each resource instance can be managed by address |
+| Repeated data | Sub-block configs such as ingress, setting, action | Objects such as EC2 instances, buckets, subnets |
+| Changing one element | Terraform updates the parent resource configuration per schema | Terraform can create, update, or delete the corresponding instance |
 
-Ví dụ **for_each** trên resource:
+Example of **for_each** on a resource:
 
 ~~~hcl
 resource "aws_s3_bucket" "logs" {
@@ -568,9 +568,9 @@ resource "aws_s3_bucket" "logs" {
 }
 ~~~
 
-Mỗi bucket có địa chỉ riêng như **aws_s3_bucket.logs["application"]**. Đây là các resource độc lập.
+Each bucket has its own address such as **aws_s3_bucket.logs["application"]**. These are independent resources.
 
-Ngược lại, dynamic block:
+By contrast, a dynamic block:
 
 ~~~hcl
 resource "aws_security_group" "application" {
@@ -590,19 +590,19 @@ resource "aws_security_group" "application" {
 }
 ~~~
 
-Các ingress rule không có địa chỉ resource độc lập. Chúng là nested block của **aws_security_group.application**.
+The ingress rules do not have independent resource addresses. They are nested blocks of **aws_security_group.application**.
 
-Hãy chọn dynamic block khi provider định nghĩa một nested block có thể lặp. Chọn **for_each** trên resource khi mỗi phần tử là một đối tượng hạ tầng cần được quản lý độc lập.
+Choose a dynamic block when the provider defines a repeatable nested block. Choose **for_each** on a resource when each element is an infrastructure object that needs independent management.
 
-## 9. Giới hạn của dynamic block
+## 9. Limitations of Dynamic Blocks
 
-Dynamic block hữu ích nhưng không thể thay thế mọi cấu trúc HCL.
+Dynamic blocks are useful, but they cannot replace every HCL construct.
 
-### 9.1. Chỉ sinh nested block được provider hỗ trợ
+### 9.1. Generates Only Provider-Supported Nested Blocks
 
-Dynamic block phải có tên khớp với một nested block trong schema của resource, data source hoặc provider block. Không thể dùng dynamic block để tạo một argument tùy ý.
+A dynamic block must have a name matching a nested block in the schema of the resource, data source, or provider block. You cannot use a dynamic block to generate an arbitrary argument.
 
-Nếu provider định nghĩa **ingress** là nested block, có thể sinh **dynamic "ingress"**. Nếu provider chỉ định nghĩa **tags** là một map argument, cần gán map trực tiếp:
+If the provider defines **ingress** as a nested block, you can generate **dynamic "ingress"**. If the provider defines **tags** simply as a map argument, assign the map directly:
 
 ~~~hcl
 tags = {
@@ -611,13 +611,13 @@ tags = {
 }
 ~~~
 
-Không dùng dynamic block để tạo các khóa map trong **tags**.
+Do not use a dynamic block to create map keys inside **tags**.
 
-### 9.2. Không sinh meta-argument như lifecycle hoặc depends_on
+### 9.2. Cannot Generate Meta-Arguments Such as lifecycle or depends_on
 
-Terraform phải xử lý một số meta-argument trước khi có thể mở rộng dynamic block. Vì vậy, dynamic block không thể được dùng để sinh các cấu trúc như **lifecycle**, **provisioner** hoặc **depends_on**.
+Terraform must process certain meta-arguments before expanding dynamic blocks. Therefore, dynamic blocks cannot be used to generate constructs such as **lifecycle**, **provisioner**, or **depends_on**.
 
-Ví dụ, không thể tạo nhiều lifecycle block theo từng phần tử bằng cách viết:
+For example, you cannot create per-element lifecycle blocks by writing:
 
 ~~~hcl
 dynamic "lifecycle" {
@@ -629,39 +629,39 @@ dynamic "lifecycle" {
 }
 ~~~
 
-Cấu trúc này không hợp lệ vì **lifecycle** là meta-argument được Terraform xử lý đặc biệt, không phải nested block thông thường mà dynamic block có thể sinh.
+This construct is invalid because **lifecycle** is a meta-argument handled specially by Terraform, not an ordinary nested block that a dynamic block can generate.
 
-### 9.3. Không tạo resource address riêng
+### 9.3. Does Not Create Separate Resource Addresses
 
-Một block được sinh không thể được quản lý bằng lệnh như **terraform state show** với địa chỉ độc lập của từng phần tử. Nếu cần import, di chuyển, thay thế hoặc áp dụng lifecycle riêng cho từng phần tử, hãy cân nhắc chuyển chúng thành resource độc lập nếu provider hỗ trợ.
+A generated block cannot be managed with commands like **terraform state show** using an independent per-element address. If you need to import, move, replace, or apply an independent lifecycle per element, consider converting them into standalone resources if the provider supports it.
 
-### 9.4. Collection cần có cấu trúc phù hợp
+### 9.4. Collections Need an Appropriate Structure
 
-Dữ liệu đầu vào nên có kiểu rõ ràng và phù hợp schema. Nếu một phần tử thiếu thuộc tính bắt buộc hoặc truyền sai kiểu, Terraform sẽ báo lỗi khi đánh giá cấu hình hoặc provider kiểm tra block.
+Input data should have clear types matching the schema. If an element is missing a required attribute or passes the wrong type, Terraform will report an error when evaluating the configuration or when the provider validates the block.
 
-Nên dùng **map(object(...))** hoặc **list(object(...))** thay cho dữ liệu không có cấu trúc rõ ràng. Kiểu dữ liệu cụ thể giúp phát hiện lỗi sớm và làm giao diện module dễ sử dụng.
+Use **map(object(...))** or **list(object(...))** instead of loosely structured data. Concrete types catch errors early and make module interfaces easier to use.
 
-### 9.5. Giữ collection xác định được khi lập plan
+### 9.5. Keep Collections Determinable During Plan
 
-Số lượng và cấu trúc block cần được xác định đủ để Terraform lập kế hoạch. Nếu collection phụ thuộc vào dữ liệu chỉ biết sau apply, Terraform có thể không mở rộng được cấu trúc như mong muốn hoặc phải trì hoãn các thao tác liên quan.
+The number and structure of blocks must be sufficiently determined for Terraform to build a plan. If the collection depends on data only known after apply, Terraform may be unable to expand the structure as desired or may have to defer related operations.
 
-Ưu tiên lấy tập phần tử từ biến đầu vào, local value hoặc dữ liệu đã có ở plan. Giá trị của từng thuộc tính bên trong block vẫn có thể phụ thuộc vào resource khác, nhưng tập block và nhãn cần rõ ràng để Terraform lập kế hoạch.
+Prefer deriving the element set from input variables, local values, or data already available at plan time. Individual attribute values inside the block can still depend on other resources, but the set of blocks and labels should be clear so Terraform can plan.
 
-## 10. Thứ tự phần tử và tính ổn định của cấu hình
+## 10. Element Order and Configuration Stability
 
-Dynamic block duyệt collection để sinh block. Cách collection được định nghĩa ảnh hưởng tới thứ tự:
+A dynamic block iterates over a collection to generate blocks. How the collection is defined affects ordering:
 
-- List và tuple có thứ tự phần tử.
-- Map có khóa và Terraform sử dụng thứ tự khóa xác định khi duyệt.
-- Set không cam kết thứ tự nghiệp vụ; không nên dựa vào vị trí của phần tử trong set.
+- Lists and tuples have element order.
+- Maps have keys, and Terraform uses deterministic key ordering when iterating.
+- Sets do not guarantee business order; do not rely on element position in a set.
 
-Nếu thứ tự nested block có ý nghĩa với provider, dùng list để biểu diễn thứ tự đó. Nếu phần tử được định danh bằng tên và thứ tự không quan trọng, map thường dễ đọc hơn.
+If nested block order matters to the provider, use a list to represent that order. If elements are identified by name and order does not matter, a map is usually easier to read.
 
-Không dùng index của list như định danh bền vững nếu phần tử có thể thêm hoặc xóa ở giữa. Dynamic block không tạo resource address riêng, nhưng việc thay đổi danh sách vẫn có thể làm provider cập nhật cấu hình resource cha.
+Do not use a list index as a durable identifier if elements may be added or removed in the middle. While dynamic blocks do not create separate resource addresses, changing the list can still cause the provider to update the parent resource's configuration.
 
-## 11. Kiểm tra dữ liệu trước khi sinh block
+## 11. Validating Data Before Generating Blocks
 
-Nên xác thực input trước khi đưa vào dynamic block. Ví dụ kiểm tra port nằm trong khoảng hợp lệ:
+Validate inputs before passing them into a dynamic block. For example, check that ports fall within a valid range:
 
 ~~~hcl
 variable "ingress_rules" {
@@ -681,14 +681,14 @@ variable "ingress_rules" {
       rule.to_port <= 65535
     ])
 
-    error_message = "Mỗi quy tắc ingress phải có cổng từ 0 đến 65535 và to_port không nhỏ hơn from_port."
+    error_message = "Each ingress rule must have ports from 0 to 65535 and to_port not less than from_port."
   }
 }
 ~~~
 
-Validation kiểm tra các quy tắc có thể xác định từ dữ liệu đầu vào. Provider và nền tảng vẫn có thể áp dụng thêm giới hạn riêng, ví dụ giao thức hoặc CIDR được phép.
+Validation checks rules that can be verified from input data. Providers and platforms may still enforce additional constraints of their own, such as allowed protocols or CIDRs.
 
-Có thể kiểm tra chuỗi giao thức và map rỗng bằng validation riêng:
+You can validate protocol strings and empty maps with separate validation rules:
 
 ~~~hcl
 variable "ingress_rules" {
@@ -705,66 +705,66 @@ variable "ingress_rules" {
       contains(["tcp", "udp", "icmp"], rule.protocol)
     ])
 
-    error_message = "protocol phải là tcp, udp hoặc icmp trong module này."
+    error_message = "protocol must be tcp, udp, or icmp in this module."
   }
 }
 ~~~
 
-Danh sách giao thức hợp lệ phụ thuộc mục tiêu cấu hình và provider. Hãy chọn tập giá trị theo yêu cầu thực tế thay vì sao chép một danh sách chung cho mọi môi trường.
+The list of valid protocols depends on the configuration goal and provider. Choose the allowed value set according to actual requirements rather than copying one generic list across all environments.
 
-## 12. Lỗi thường gặp khi dùng dynamic block
+## 12. Common Errors When Using Dynamic Blocks
 
-### Dùng sai tên nested block
+### Using the Wrong Nested Block Name
 
-Tên sau **dynamic** phải khớp schema provider. Nếu resource không hỗ trợ block **ingress**, Terraform không thể sinh block đó dù HCL đúng cú pháp.
+The name after **dynamic** must match the provider schema. If the resource does not support an **ingress** block, Terraform cannot generate that block even if the HCL syntax is valid.
 
-### Tham chiếu nhầm iterator
+### Referencing the Wrong Iterator
 
-Nếu khai báo **iterator = rule** nhưng trong content lại dùng **ingress.value**, biểu thức không trỏ tới iterator đã định nghĩa. Dùng một tên nhất quán trong toàn bộ content.
+If you declare **iterator = rule** but use **ingress.value** inside content, the expression does not point to the defined iterator. Use one consistent name throughout content.
 
-### Bỏ qua khác biệt giữa key và value
+### Overlooking the Difference Between key and value
 
-Với map, **key** là khóa và **value** là object hoặc giá trị. Với list, **key** là chỉ số. Xác định đúng cấu trúc đầu vào trước khi dùng iterator.
+With a map, **key** is the map key and **value** is the object or value. With a list, **key** is the index. Identify the exact input structure before using the iterator.
 
-### Truyền null vào for_each
+### Passing null to for_each
 
-Collection null không phải tập block rỗng. Dùng biểu thức điều kiện để chuyển null thành **[]** hoặc map rỗng trước khi lặp.
+A null collection is not an empty block set. Use a conditional expression to turn null into **[]** or an empty map before iterating.
 
-### Dùng dynamic block để tạo resource độc lập
+### Using Dynamic Blocks to Create Independent Resources
 
-Dynamic block chỉ sinh nested block. Nếu mỗi phần tử cần địa chỉ, lifecycle hoặc import riêng, hãy dùng resource block với **for_each**.
+Dynamic blocks only generate nested blocks. If each element needs its own address, lifecycle, or import, use a resource block with **for_each**.
 
-### Sinh quá nhiều block không cần thiết
+### Generating Too Many Unnecessary Blocks
 
-Một dynamic block với nhiều điều kiện lồng nhau có thể khó đọc. Tách dữ liệu thành local value hoặc module con, đặt tên trường rõ ràng và giữ logic lọc đơn giản.
+A dynamic block with deeply nested conditions can be hard to read. Extract data into local values or child modules, give fields clear names, and keep filtering logic simple.
 
-### Bỏ qua schema và phiên bản provider
+### Ignoring Provider Schema and Version
 
-Nested block có thể thay đổi theo phiên bản provider. Luôn kiểm tra tài liệu đúng phiên bản đã khóa trong **.terraform.lock.hcl** và chạy **terraform validate**.
+Nested blocks can change across provider versions. Always check the documentation for the exact version locked in **.terraform.lock.hcl** and run **terraform validate**.
 
-### Dùng dynamic block cho argument dạng collection
+### Using Dynamic Blocks for Collection Arguments
 
-Nếu schema yêu cầu list, set hoặc map argument, gán trực tiếp collection. Dynamic block chỉ dành cho nested block, không phải cú pháp thay thế cho mọi cấu trúc lặp.
+If the schema expects a list, set, or map argument, assign the collection directly. Dynamic blocks are strictly for nested blocks, not a replacement syntax for every repetitive construct.
 
-## 13. Quy trình triển khai dynamic block
+## 13. Workflow for Implementing Dynamic Blocks
 
-Khi cần chuyển cấu hình lặp thủ công sang dynamic block, thực hiện theo trình tự:
+When converting manually repeated configuration into a dynamic block, follow this sequence:
 
-1. Xác định nested block trong schema của resource hoặc data source.
-2. Xác định phần dữ liệu nào thay đổi giữa các block.
-3. Thiết kế biến đầu vào thành list, map hoặc object có kiểu cụ thể.
-4. Chọn iterator có tên rõ ràng.
-5. Viết một **content** đại diện cho một nested block hợp lệ.
-6. Dùng biểu thức lọc hoặc collection rỗng nếu cần block tùy chọn.
-7. Kiểm tra các block lồng nhau và nhãn nếu schema yêu cầu.
-8. Chạy **terraform fmt** và **terraform validate**.
-9. Chạy **terraform plan** để kiểm tra số block và giá trị provider nhận được.
-10. Review thay đổi trên resource cha trước khi apply.
+1. Identify the nested block in the resource or data source schema.
+2. Identify which parts of the data vary across blocks.
+3. Design the input variable as a list, map, or object with a concrete type.
+4. Choose a clearly named iterator.
+5. Write a **content** block representing one valid nested block.
+6. Use a filter expression or empty collection if optional blocks are needed.
+7. Check nested blocks and labels if required by the schema.
+8. Run **terraform fmt** and **terraform validate**.
+9. Run **terraform plan** to verify the block count and values received by the provider.
+10. Review changes on the parent resource before applying.
 
-Trong review, cần kiểm tra cả trường hợp collection rỗng, chỉ có một phần tử và nhiều phần tử. Điều này giúp phát hiện lỗi khi module được sử dụng ở các môi trường khác nhau.
+During review, test empty collections, single-element collections, and multi-element collections. This helps catch errors when the module is used across different environments.
 
-## 14. Ghi nhớ
+## 14. Takeaways
 
-Dynamic block sinh nested block theo một collection. **for_each** xác định số phần tử, **iterator** đại diện phần tử hiện tại và **content** mô tả block được sinh. Có thể dùng **labels** khi schema yêu cầu, lọc phần tử bằng biểu thức **for**, tạo block tùy chọn từ list rỗng hoặc một phần tử, và lồng dynamic block khi provider có nested schema nhiều cấp.
+A dynamic block generates nested blocks from a collection. **for_each** determines the number of elements, **iterator** represents the current element, and **content** describes each generated block. You can use **labels** when the schema requires them, filter elements with a **for** expression, generate optional blocks from an empty or single-element list, and nest dynamic blocks when a provider has multi-level nested schemas.
 
-Dynamic block khác **for_each** trên resource: nó không tạo resource address riêng và không cung cấp lifecycle độc lập cho từng block. Chỉ dùng nó cho nested block mà provider hỗ trợ; với đối tượng hạ tầng độc lập, hãy khai báo resource riêng. Kiểu dữ liệu đầu vào rõ ràng, iterator dễ hiểu và plan được review cẩn thận sẽ giúp cấu hình động dễ bảo trì hơn.
+A dynamic block differs from **for_each** on a resource: it does not create separate resource addresses and does not provide independent lifecycles per block. Use it only for provider-supported nested blocks; for independent infrastructure objects, declare separate resources. Clear input data types, readable iterators, and carefully reviewed plans keep dynamic configurations maintainable.

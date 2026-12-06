@@ -1,39 +1,39 @@
-# Cấu hình cache, tải lười và phạm vi cache cục bộ
+# Configuring Cache, Lazy Loading, and Local Cache Scope
 
-## 1. Ba cơ chế cần được nhìn riêng
+## 1. Three Mechanisms to View Separately
 
-Một lời gọi Mapper không nhất thiết tạo một lần truy vấn mới xuống cơ sở dữ liệu. MyBatis có thể lấy kết quả từ cache, và một thuộc tính của object trả về có thể chỉ được truy vấn khi ứng dụng truy cập vào nó.
+A Mapper call does not always trigger a new query to the database. MyBatis can serve results from cache, and a property on a returned object might only be queried when the application accesses it.
 
-Trong chương **Cấu hình** của module **MYBATIS**, cần phân biệt ba cơ chế:
+In the **Configuration** chapter of the **MYBATIS** module, distinguish three mechanisms:
 
-- **Local cache:** lưu kết quả phục vụ executor/phiên hiện tại, còn gọi là cache cấp một.
-- **Cache cấp hai:** chia sẻ kết quả qua các phiên theo namespace hoặc cache được tham chiếu khi có khai báo phù hợp.
-- **Tải lười:** trì hoãn việc nạp một quan hệ cho tới khi cần truy cập; cơ chế này có thể phát sinh SQL bổ sung.
+- **Local cache:** caches results for the current executor/session, also known as the first-level cache.
+- **Second-level cache:** shares results across sessions per namespace or referenced cache when configured accordingly.
+- **Lazy loading:** defers loading a relationship until accessed; this mechanism can issue additional SQL queries.
 
-MyBatis cho phép ứng dụng Java chủ động viết SQL và ánh xạ kết quả về đối tượng. Cấu hình ba cơ chế trên ảnh hưởng thời điểm SQL chạy, độ mới của dữ liệu, số truy vấn và vòng đời tài nguyên. Vì thế, không thể chọn cấu hình chỉ dựa vào mong muốn “ít SQL hơn”.
+MyBatis lets Java applications write SQL explicitly and map results to objects. Configuring these three mechanisms affects when SQL executes, data freshness, query counts, and resource lifecycles. Therefore, settings cannot be chosen solely from a desire for "fewer SQL queries."
 
-## 2. Bảng đối chiếu các thiết lập chính
+## 2. Comparison Table of Key Settings
 
-| Thiết lập hoặc khai báo | Chức năng | Giá trị/đặc điểm thường gặp trong MyBatis 3 hiện đại |
+| Setting or Declaration | Function | Common Value / Characteristic in Modern MyBatis 3 |
 | --- | --- | --- |
-| `cacheEnabled` | Cho phép sử dụng cache cấp hai đã cấu hình | Mặc định `true`; không tự tạo cache cho mọi Mapper |
-| `localCacheScope` | Phạm vi duy trì local cache | Mặc định `SESSION`; có thể chọn `STATEMENT` |
-| `<cache/>` | Khai báo cache cho namespace Mapper | Không tự có chỉ vì bật `cacheEnabled` |
-| `<cache-ref/>` | Dùng cache của namespace khác | Tạo phạm vi chia sẻ và vô hiệu hóa liên quan |
-| `useCache` của statement | Quyết định statement có dùng cache cấp hai hay không | Select thông thường mặc định `true` |
-| `flushCache` của statement | Yêu cầu làm sạch cache theo cơ chế thực thi | Select thông thường mặc định `false`; insert/update/delete mặc định `true` |
-| `lazyLoadingEnabled` | Mặc định toàn cục cho tải lười của quan hệ hỗ trợ | Mặc định `false` |
-| `aggressiveLazyLoading` | Có nạp mọi thuộc tính lazy khi gọi phương thức trên proxy hay không | Mặc định `false` trong MyBatis 3 hiện đại |
-| `lazyLoadTriggerMethods` | Nhóm tên phương thức có thể kích hoạt nạp các thuộc tính lazy | Mặc định gồm `equals`, `clone`, `hashCode`, `toString` |
-| `fetchType` trên association/collection | Chọn `lazy` hoặc `eager` cho quan hệ cụ thể | Có thể thay lựa chọn toàn cục cho quan hệ đó |
+| `cacheEnabled` | Permits use of configured second-level caches | Default `true`; does not create caches for Mappers automatically |
+| `localCacheScope` | Retention scope of local cache | Default `SESSION`; can select `STATEMENT` |
+| `<cache/>` | Declares cache for a Mapper namespace | Not created automatically just because `cacheEnabled` is true |
+| `<cache-ref/>` | Uses another namespace's cache | Establishes shared scope and related invalidation |
+| Statement `useCache` | Controls whether statement uses second-level cache | Standard selects default to `true` |
+| Statement `flushCache` | Requests cache clearing on execution | Standard selects default to `false`; insert/update/delete default to `true` |
+| `lazyLoadingEnabled` | Global default for lazy loading on supported relationships | Default `false` |
+| `aggressiveLazyLoading` | Whether calling any method on proxy loads all lazy properties | Default `false` in modern MyBatis 3 |
+| `lazyLoadTriggerMethods` | Method names that can trigger loading lazy properties | Defaults include `equals`, `clone`, `hashCode`, `toString` |
+| `fetchType` on association/collection | Chooses `lazy` or `eager` for a specific relationship | Can override global default for that relationship |
 
-Với dự án dùng phiên bản cũ, cần kiểm tra giá trị mặc định theo phiên bản đang chạy, đặc biệt các lựa chọn về lazy loading. Cấu hình tường minh các quyết định quan trọng giúp giảm phụ thuộc vào mặc định không được người đọc nhận biết.
+For projects on older versions, verify defaults for your running version, especially lazy loading options. Declaring key decisions explicitly reduces reliance on defaults readers may overlook.
 
-## 3. Local cache: một phiên có thể không truy vấn lại
+## 3. Local Cache: One Session May Not Re-Query
 
-### 3.1. Phạm vi SESSION
+### 3.1. SESSION Scope
 
-Với cấu hình:
+With configuration:
 
 ```xml
 <settings>
@@ -41,7 +41,7 @@ Với cấu hình:
 </settings>
 ```
 
-Hai lời gọi có cùng thông tin tạo khóa cache trong một phiên có thể dùng lại kết quả:
+Two calls sharing identical cache-key inputs within one session can reuse the result:
 
 ```java
 try (SqlSession session = factory.openSession()) {
@@ -51,41 +51,41 @@ try (SqlSession session = factory.openSession()) {
 }
 ```
 
-Nếu không có thao tác làm sạch cache xen giữa và đường thực thi phù hợp, lần gọi thứ hai có thể không gửi SQL mới xuống JDBC.
+With no cache-clearing operation in between and on an eligible execution path, the second call may not send new SQL down to JDBC.
 
-Khóa cache không chỉ là tên phương thức. Trong truy vấn thông thường, MyBatis sử dụng các thông tin như statement ID, SQL đã tạo, tham số, giới hạn hàng và định danh môi trường liên quan. Vì vậy, lời gọi cùng phương thức với `id=1` và `id=2` không được xem là cùng một kết quả chỉ vì tên phương thức giống nhau.
+The cache key is not just the method name. In standard queries, MyBatis includes information such as statement ID, generated SQL, parameters, row bounds, and relevant environment identifier. Thus, calling the same method with `id=1` and `id=2` does not collide just because the method name matches.
 
-Local cache thuộc executor của phiên, không phải một map dùng chung cho mọi `SqlSession` của factory.
+Local cache belongs to the session's executor, not a shared map across all `SqlSession` instances of the factory.
 
-### 3.2. Kết quả mutable có thể được dùng lại
+### 3.2. Mutable Results Can Be Reused
 
-Trong phạm vi SESSION, kết quả được dùng lại có thể chứa cùng object Java:
+Within `SESSION` scope, reused results can return the same Java object reference:
 
 ```java
 Product first = mapper.findById(1L);
-first.setName("Tên chỉ sửa trong bộ nhớ");
+first.setName("Modified only in memory");
 Product second = mapper.findById(1L);
 ```
 
-Ứng dụng không nên giả định `second` luôn là bản dữ liệu vừa được đọc mới từ cơ sở dữ liệu. Sự thay đổi object trong bộ nhớ có thể ảnh hưởng kết quả được quan sát trong cùng phiên.
+Applications should not assume `second` is always a fresh read from the database. Mutating objects in memory can affect results observed later in the same session.
 
-Thay thuộc tính Java cũng không tự tạo câu UPDATE. MyBatis không tự theo dõi và đồng bộ mọi thay đổi object theo mô hình dirty checking của một số ORM.
+Modifying Java properties also does not generate an UPDATE statement. MyBatis does not track and sync object mutations like the dirty-checking model of some ORMs.
 
-Giữ phiên ngắn hạn và không sửa tùy tiện các object kết quả đang được tái sử dụng giúp phạm vi ảnh hưởng dễ kiểm soát hơn.
+Keeping sessions short-lived and avoiding arbitrary mutation of reused result objects keeps the blast radius easy to manage.
 
-### 3.3. Những thời điểm làm sạch local cache
+### 3.3. When Local Cache Is Cleared
 
-Trong luồng MyBatis thông thường, thao tác ghi có cơ chế làm sạch local cache; commit, rollback và đóng phiên cũng xử lý trạng thái cache theo vòng đời tương ứng. Có thể chủ động gọi:
+In standard MyBatis flows, write operations clear local cache; commit, rollback, and closing the session also handle cache state per lifecycle. You can explicitly call:
 
 ```java
 session.clearCache();
 ```
 
-Lời gọi này xóa local cache của phiên. Nó không có nghĩa mọi cache cấp hai hoặc cache của hệ thống bên ngoài đều bị xóa.
+This call clears the session's local cache. It does not clear second-level caches or external caching systems.
 
-Đối với truy vấn, thuộc tính `flushCache="true"` cũng có thể yêu cầu làm sạch cache theo quy tắc thực thi của statement.
+On select queries, `flushCache="true"` can also request cache clearing according to statement execution rules.
 
-## 4. Phạm vi STATEMENT và giới hạn của nó
+## 4. STATEMENT Scope and Its Limits
 
 ```xml
 <settings>
@@ -93,51 +93,51 @@ Lời gọi này xóa local cache của phiên. Nó không có nghĩa mọi cach
 </settings>
 ```
 
-Với STATEMENT, MyBatis không giữ local cache để chia sẻ kết quả qua các lời gọi statement độc lập theo cách SESSION làm. Cơ chế cache vẫn có thể phục vụ nội bộ quá trình xử lý một truy vấn, chẳng hạn phối hợp các truy vấn lồng nhau; không nên diễn giải STATEMENT thành “bên trong engine không còn bất kỳ cấu trúc cache nào”.
+With `STATEMENT`, MyBatis does not retain local cache across independent statement calls the way `SESSION` does. Caching structures may still operate internally while processing a single query, such as coordinating nested queries; do not interpret `STATEMENT` as "zero cache structures exist inside the engine."
 
-### Khi nào cân nhắc STATEMENT?
+### When Should You Consider STATEMENT?
 
-- Một đơn vị công việc thực sự cần tránh dùng lại local result giữa các truy vấn độc lập.
-- Muốn giảm tác động của object mutable được trả lại nhiều lần trong cùng phiên.
-- Cần quan sát rõ số truy vấn thực tế trong một bài kiểm tra cấu hình.
+- A unit of work genuinely must avoid sharing local results between independent queries.
+- You want to limit the impact of mutable objects returned repeatedly within one session.
+- You need to observe actual query counts clearly in a configuration test.
 
-Đổi phạm vi này có thể làm tăng số lần truy cập cơ sở dữ liệu. Không dùng nó như cách thay thế cho việc sửa một phiên bị giữ quá lâu hoặc một thiết kế truy vấn chưa rõ ràng.
+Changing this scope can increase database round-trips. Do not use it as a substitute for fixing overly long-lived sessions or unclear query design.
 
-### STATEMENT không bảo đảm dữ liệu mới nhất
+### STATEMENT Does Not Guarantee the Freshest Data
 
-Hai lớp khác vẫn có thể ảnh hưởng dữ liệu đọc:
+Two other layers still affect what data is read:
 
-1. Cache cấp hai nếu statement được phục vụ từ cache đó.
-2. Mức isolation hoặc snapshot của giao dịch cơ sở dữ liệu.
+1. Second-level cache if the statement is served from that cache.
+2. Transaction isolation level or database snapshot.
 
-Ngay cả khi SQL thực sự được gửi lại, giao dịch có snapshot ổn định vẫn có thể đọc trạng thái theo snapshot ấy. Phạm vi local cache không đổi mức cô lập và không tạo giao dịch mới.
+Even when SQL is genuinely re-sent, a transaction with a repeatable snapshot still reads state from that snapshot. Local cache scope does not alter isolation levels or start a new transaction.
 
-## 5. Cache cấp hai cần khai báo theo namespace
+## 5. Second-Level Cache Must Be Declared per Namespace
 
-### 5.1. Bật toàn cục và khai báo cache là hai việc
+### 5.1. Enabling Globally and Declaring a Cache Are Two Steps
 
-Thiết lập:
+The setting:
 
 ```xml
 <setting name="cacheEnabled" value="true"/>
 ```
 
-cho phép MyBatis sử dụng cache cấp hai đã được cấu hình. Để một Mapper có cache, có thể khai báo:
+permits MyBatis to use configured second-level caches. To give a Mapper its own cache, declare:
 
 ```xml
 <mapper namespace="com.example.persistence.ProductMapper">
   <cache/>
-  <!-- Các resultMap và statement. -->
+  <!-- resultMaps and statements. -->
 </mapper>
 ```
 
-Ngược lại, `cacheEnabled=false` vô hiệu hóa việc sử dụng cache cấp hai trong cấu hình đó, nhưng không tắt local cache của phiên.
+Conversely, `cacheEnabled=false` disables second-level cache usage across that configuration, yet does not disable the session's local cache.
 
-Cùng một factory có thể có Mapper có cache và Mapper không có cache. Không suy ra “cấp hai đã bật cho cả ứng dụng” chỉ vì thấy một setting toàn cục.
+A single factory can have Mappers with caches and Mappers without caches. Never assume "second-level cache is active across the entire app" simply from seeing the global setting.
 
-### 5.2. Các thuộc tính thường dùng của cache
+### 5.2. Common Cache Attributes
 
-Ví dụ có lựa chọn tường minh:
+Example with explicit choices:
 
 ```xml
 <cache eviction="LRU"
@@ -146,28 +146,28 @@ Ví dụ có lựa chọn tường minh:
        readOnly="false"/>
 ```
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 | --- | --- |
-| `eviction="LRU"` | Chọn chiến lược loại bỏ theo mức độ sử dụng gần đây |
-| `size="256"` | Giới hạn số entry theo cơ chế cache, không phải 256 byte hoặc 256 hàng SQL |
-| `flushInterval="60000"` | Khoảng thời gian làm mới tính bằng mili giây |
-| `readOnly="false"` | Chế độ đọc/ghi của cache mặc định có cơ chế sao chép qua tuần tự hóa |
+| `eviction="LRU"` | Selects least-recently-used eviction policy |
+| `size="256"` | Limits entry count per cache mechanism, not 256 bytes or 256 SQL rows |
+| `flushInterval="60000"` | Refresh interval in milliseconds |
+| `readOnly="false"` | Default read/write cache mode using serialization-based copying |
 
-Khai báo `<cache/>` mặc định sử dụng các lựa chọn như LRU, kích thước 1024 entry và chế độ read/write; không tự có một khoảng hết hạn định kỳ khi không khai báo `flushInterval`.
+`<cache/>` by default uses options such as LRU, 1024 entries, and read/write mode; it does not have periodic expiration unless `flushInterval` is specified.
 
-`flushInterval` không nên được hiểu là một scheduler đảm bảo dữ liệu được làm mới chính xác ở từng thời điểm bất kể có truy cập hay không. Cơ chế cache kiểm tra thời gian theo đường hoạt động của nó; đây không phải cam kết về độ trễ cập nhật của toàn hệ thống.
+`flushInterval` should not be mistaken for a background scheduler guaranteeing data refreshes at exact intervals regardless of access. The cache checks elapsed time along its operational path; it is not a system-wide staleness SLA.
 
-### 5.3. readOnly nói về cache, không nói về giao dịch
+### 5.3. readOnly Describes Cache Usage, Not Transactions
 
-Với cache mặc định có `readOnly=false`, các kết quả được lưu cần phù hợp cơ chế tuần tự hóa; các lớp kết quả và đồ thị đối tượng liên quan cần đáp ứng yêu cầu đó.
+With the default `readOnly=false`, cached results must support serialization; result classes and related object graphs must satisfy that requirement.
 
-Với `readOnly=true`, cache có thể trả lại cùng các tham chiếu kết quả. Ứng dụng phải coi dữ liệu trả về là dữ liệu chỉ đọc phù hợp, không sửa object hoặc cấu trúc dùng chung.
+With `readOnly=true`, the cache may return shared references to the same cached objects. Applications must treat returned objects as read-only and never mutate shared objects or structures.
 
-Tùy chọn này không cấm Mapper chạy UPDATE và không biến kết nối thành giao dịch read-only. “Read-only” ở đây mô tả cách sử dụng dữ liệu cache.
+This option does not forbid a Mapper from running UPDATEs and does not turn the connection into a read-only transaction. "Read-only" here describes how cached objects are consumed.
 
-## 6. Ví dụ cache cấp hai cho dữ liệu sản phẩm
+## 6. Second-Level Cache Example for Product Data
 
-### 6.1. Đối tượng kết quả có thể tuần tự hóa
+### 6.1. Serializable Result Object
 
 ```java
 package com.example.domain;
@@ -198,7 +198,7 @@ public class Product implements Serializable {
 }
 ```
 
-Đây là object phẳng gồm các trường có thể tuần tự hóa, thuận tiện cho việc quan sát cache mà chưa trộn quan hệ lazy vào cùng ví dụ.
+This is a flat object with serializable fields, convenient for observing caching without mixing lazy relationships into the same example.
 
 Mapper:
 
@@ -244,7 +244,7 @@ public interface ProductMapper {
 </mapper>
 ```
 
-Schema và dữ liệu minh họa:
+Illustrative schema and data:
 
 ```sql
 CREATE TABLE product (
@@ -252,12 +252,12 @@ CREATE TABLE product (
     name VARCHAR(100) NOT NULL
 );
 
-INSERT INTO product (id, name) VALUES (1, 'Bàn phím');
+INSERT INTO product (id, name) VALUES (1, 'Keyboard');
 ```
 
-`rename` yêu cầu flush cache và thay đổi dữ liệu trong namespace này. Việc thay đổi cache cấp hai còn được phối hợp với vòng đời giao dịch của MyBatis, không phải cứ gọi phương thức ghi là mọi phiên đang chạy lập tức chuyển sang cùng một trạng thái mới.
+`rename` requests cache flushing and modifies data in this namespace. Second-level cache changes also coordinate with MyBatis's transaction lifecycle—calling a write method does not instantly switch every active session onto the new state.
 
-### 6.3. Quan sát qua hai phiên liên tiếp
+### 6.3. Observing Across Two Consecutive Sessions
 
 ```java
 try (SqlSession firstSession = factory.openSession()) {
@@ -266,7 +266,7 @@ try (SqlSession firstSession = factory.openSession()) {
         .findById(1L);
 
     if (first == null) {
-        throw new IllegalStateException("Thiếu dữ liệu mẫu");
+        throw new IllegalStateException("Missing sample data");
     }
     firstSession.commit();
 }
@@ -280,71 +280,71 @@ try (SqlSession secondSession = factory.openSession()) {
 }
 ```
 
-Commit ở phiên đầu tạo một điểm kết thúc rõ ràng để quan sát cache trong ví dụ MyBatis thuần. Với điều kiện phù hợp, phiên thứ hai có thể nhận kết quả từ cache cấp hai mà không gửi lại SQL.
+Committing the first session creates a clear completion point to observe caching in the plain MyBatis example. Under matching conditions, the second session can receive the result from the second-level cache without re-sending SQL.
 
-Trong cơ chế MyBatis, trạng thái cache cấp hai có tính phối hợp theo giao dịch: kết quả hoặc yêu cầu xóa cache được xử lý theo các mốc commit/rollback và đóng phiên thích hợp. Không coi một truy vấn còn ở trong phiên ghi chưa hoàn tất là dữ liệu chắc chắn đã được công bố an toàn cho phiên khác.
+In MyBatis, second-level cache state is transaction-coordinated: cached entries or flush requests are applied at appropriate commit/rollback and session-close boundaries. Never treat a query inside an unfinished write session as safely published to other sessions.
 
-Trong Spring, để lớp tích hợp thực hiện vòng đời phiên/giao dịch; không sao chép các lời gọi commit thủ công trên `SqlSessionTemplate`.
+In Spring, let the integration layer manage session/transaction lifecycle; do not copy manual commit calls onto `SqlSessionTemplate`.
 
-## 7. useCache, flushCache và clearCache không đồng nghĩa
+## 7. useCache, flushCache, and clearCache Are Not Synonyms
 
-| Lựa chọn | Tác dụng chính | Điều không được suy ra |
+| Option | Primary Effect | What Must Not Be Inferred |
 | --- | --- | --- |
-| `useCache="false"` trên select | Không dùng cache cấp hai cho truy vấn đó | Local cache tự bị tắt |
-| `flushCache="true"` | Yêu cầu làm sạch cache liên quan theo luồng thực thi | Mọi cache của ứng dụng hoặc mọi namespace đều bị xóa |
-| `session.clearCache()` | Xóa local cache của phiên | Cache cấp hai bị xóa hoặc giao dịch đổi snapshot |
-| `cacheEnabled=false` | Vô hiệu hóa sử dụng cache cấp hai trong cấu hình | Phiên không còn local cache |
-| `localCacheScope=STATEMENT` | Không giữ local cache qua các statement độc lập như SESSION | Cache cấp hai tự bị tắt |
+| `useCache="false"` on select | Skips second-level cache for that query | That local cache is disabled |
+| `flushCache="true"` | Requests clearing related caches per execution flow | That all application caches or all namespaces are cleared |
+| `session.clearCache()` | Clears the session's local cache | That second-level cache is cleared or transaction snapshot changes |
+| `cacheEnabled=false` | Disables second-level cache usage across configuration | That sessions no longer have local cache |
+| `localCacheScope=STATEMENT` | Avoids retaining local cache across independent statements like SESSION | That second-level cache is disabled |
 
-Nếu muốn kiểm tra một lần đọc thực sự tới JDBC, cần xem đồng thời local cache, cache cấp hai và log SQL. Chỉ đặt `useCache=false` rồi gọi lại hai lần trong cùng phiên SESSION có thể chưa tạo bằng chứng mong muốn.
+To verify whether a read genuinely reaches JDBC, inspect local cache, second-level cache, and SQL logs together. Simply setting `useCache=false` and calling twice inside one `SESSION`-scoped session may not yield the evidence you expect.
 
-Không dùng các cờ cache để giải quyết truy vấn khóa một cách máy móc. Với `SELECT ... FOR UPDATE`, việc lấy một kết quả cache không thay thế được tác dụng khóa hàng ở cơ sở dữ liệu; loại truy vấn này cần cấu hình và vòng đời riêng để bảo đảm SQL được thực thi theo yêu cầu.
+Never use cache flags mechanically for locking queries. With `SELECT ... FOR UPDATE`, serving a cached result cannot replace database row locking; such queries need dedicated settings and lifecycles ensuring SQL executes as required.
 
-## 8. Namespace không tự theo dõi mọi bảng liên quan
+## 8. Namespaces Do Not Automatically Track All Related Tables
 
-Giả sử `ProductMapper` và `AdminProductMapper` cùng truy cập bảng `product`, nhưng mỗi namespace có một cache riêng. Một UPDATE trong `AdminProductMapper` không tự làm MyBatis phân tích mọi câu SELECT của namespace khác để xóa tất cả cache chứa dữ liệu bảng đó.
+Suppose `ProductMapper` and `AdminProductMapper` both query table `product`, each with its own namespace cache. An UPDATE in `AdminProductMapper` does not cause MyBatis to parse every SELECT across other namespaces to invalidate caches referencing that table.
 
-Một lựa chọn khi thực sự muốn cùng phạm vi cache là:
+One option when you truly want a shared cache scope is:
 
 ```xml
 <mapper namespace="com.example.persistence.AdminProductMapper">
   <cache-ref namespace="com.example.persistence.ProductMapper"/>
-  <!-- Statement của Mapper quản trị. -->
+  <!-- Admin Mapper statements. -->
 </mapper>
 ```
 
-Cache-ref khiến các statement liên quan sử dụng cùng cache được tham chiếu, từ đó có chung phạm vi vô hiệu hóa thích hợp. Đây vẫn là quyết định kiến trúc: chia sẻ quá rộng có thể làm cache bị xóa thường xuyên.
+`cache-ref` makes related statements share the referenced cache, thereby sharing invalidation scope appropriately. This remains an architectural decision: overly broad sharing causes frequent cache invalidation.
 
-Các thay đổi từ ứng dụng khác, thao tác SQL trực tiếp hoặc một service riêng cũng không tự gửi thông báo vô hiệu hóa tới cache MyBatis trong mọi JVM. Cache mặc định trong một ứng dụng không biến thành cache phân tán chỉ vì nhiều instance dùng chung cơ sở dữ liệu.
+Changes from other applications, direct SQL tools, or separate services also do not automatically send invalidation notices to MyBatis caches across JVMs. Default in-process caching does not become a distributed cache simply because multiple instances share one database.
 
-Chọn cache cho dữ liệu đọc nhiều, có chính sách cập nhật rõ ràng và chấp nhận được độ trễ theo thiết kế. Với dữ liệu cần tính mới chặt chẽ, cần đánh giá riêng thay vì mặc định bật cache cho tất cả Mapper.
+Choose caching for read-heavy data with clear update policies and acceptable staleness by design. For data requiring strict freshness, evaluate individually instead of enabling caches across all Mappers by default.
 
-## 9. Tải lười là trì hoãn truy vấn quan hệ
+## 9. Lazy Loading Means Deferring Relationship Queries
 
-Lazy loading thường xuất hiện khi một `association` hoặc `collection` được ánh xạ bằng nested select. MyBatis có thể trả object gốc trước, rồi truy vấn quan hệ khi getter hoặc phương thức kích hoạt được gọi.
+Lazy loading typically appears when an `association` or `collection` is mapped using a nested select. MyBatis can return the parent object first, then query the related object when its getter or a trigger method is invoked.
 
-Ví dụ một khách hàng có địa chỉ. Truy vấn khách hàng trả `id`, `name`, `address_id`; quan hệ `address` được nạp qua một statement khác.
+For example, a customer has an address. The customer query returns `id`, `name`, and `address_id`; the `address` relationship loads via a separate statement.
 
 ```mermaid
 sequenceDiagram
-    participant A as Ứng dụng
+    participant A as Application
     participant M as MyBatis
-    participant D as Cơ sở dữ liệu
+    participant D as Database
     A->>M: findCustomerById(10)
-    M->>D: SELECT khách hàng và address_id
-    D-->>M: Hàng khách hàng
-    M-->>A: Customer có khả năng tải lười
+    M->>D: SELECT customer and address_id
+    D-->>M: Customer row
+    M-->>A: Lazy-capable Customer
     A->>M: customer.getAddress()
-    M->>D: SELECT địa chỉ khi chưa được nạp hoặc phục vụ từ cache
-    D-->>M: Hàng địa chỉ
+    M->>D: SELECT address if unloaded or served from cache
+    D-->>M: Address row
     M-->>A: Address
 ```
 
-Lazy loading không chia một cột bất kỳ của cùng câu SELECT thành tải riêng. Nếu câu SELECT gốc đã chọn cột đó, dữ liệu cột đã được trả về theo truy vấn ấy. Cơ chế cần một ánh xạ quan hệ và một cách nạp bổ sung phù hợp.
+Lazy loading does not split an arbitrary column of the same SELECT into a separate load. If the root SELECT already selects that column, its value was already returned by that query. The mechanism requires a relationship mapping and a supplemental loading statement.
 
-## 10. Ví dụ association tải lười
+## 10. Lazy Association Example
 
-### 10.1. Các lớp JavaBean
+### 10.1. JavaBean Classes
 
 ```java
 package com.example.domain;
@@ -377,7 +377,7 @@ public class Customer {
 }
 ```
 
-Các lớp của ví dụ không được khai báo final và có cấu trúc JavaBean thuận tiện cho cơ chế proxy tải lười. Môi trường chạy cũng cần đáp ứng yêu cầu thư viện proxy của phiên bản MyBatis đang dùng.
+The example classes are non-final and follow JavaBean conventions suited to lazy-loading proxies. The runtime must also provide the proxy library required by your MyBatis version.
 
 Mapper:
 
@@ -394,7 +394,7 @@ public interface CustomerMapper {
 }
 ```
 
-### 10.2. Mapper XML không khai báo cache cấp hai
+### 10.2. Mapper XML Without Second-Level Cache
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -431,7 +431,7 @@ public interface CustomerMapper {
 </mapper>
 ```
 
-Schema minh họa:
+Illustrative schema:
 
 ```sql
 CREATE TABLE address (
@@ -446,24 +446,24 @@ CREATE TABLE customer (
 );
 
 INSERT INTO address (id, address_line)
-VALUES (100, 'Quận 1, Thành phố Hồ Chí Minh');
+VALUES (100, 'District 1, Ho Chi Minh City');
 
 INSERT INTO customer (id, name, address_id)
 VALUES (10, 'Lan', 100);
 ```
 
-`column="address_id"` lấy giá trị từ hàng khách hàng để truyền cho nested select. `fetchType="lazy"` chọn tải lười cho quan hệ này kể cả khi thiết lập toàn cục đang là không tải lười.
+`column="address_id"` takes the value from the customer row and passes it to the nested select. `fetchType="lazy"` selects lazy loading for this relationship even when the global setting disables lazy loading.
 
-Không khai báo cache cấp hai cho Mapper ví dụ giúp quan sát thời điểm truy vấn địa chỉ mà chưa trộn vấn đề tuần tự hóa proxy và đồ thị lazy vào cùng bài thực nghiệm.
+Omitting second-level cache on the example Mapper lets us observe when the address query runs without mixing proxy serialization and lazy graphs into the same experiment.
 
-### 10.3. Quan sát trong phiên còn hoạt động
+### 10.3. Observing Within an Active Session
 
 ```java
 try (SqlSession session = factory.openSession()) {
     CustomerMapper mapper = session.getMapper(CustomerMapper.class);
     Customer customer = mapper.findCustomerById(10L);
     if (customer == null) {
-        throw new IllegalStateException("Thiếu khách hàng mẫu");
+        throw new IllegalStateException("Missing sample customer");
     }
 
     System.out.println(customer.getName());
@@ -472,13 +472,13 @@ try (SqlSession session = factory.openSession()) {
 }
 ```
 
-Với `aggressiveLazyLoading=false` và không có thao tác kích hoạt khác xen vào, lấy `name` không phải mục đích nạp quan hệ `address`; truy cập `getAddress()` mới yêu cầu nạp quan hệ đó.
+With `aggressiveLazyLoading=false` and no intervening trigger call, reading `name` does not intend to load `address`; accessing `getAddress()` triggers loading that relationship.
 
-Bài mẫu giữ việc đọc quan hệ trong phạm vi phiên để ranh giới rõ ràng. Nếu để object lazy thoát khỏi phiên, không nên giả định truy vấn phát sinh sau đó vẫn tham gia giao dịch gốc. Một số đường lazy loading của MyBatis có thể tạo thực thi mới khi phiên ban đầu không còn dùng được; đó không phải sự tiếp nối nguyên vẹn của cùng snapshot hoặc giao dịch.
+The sample keeps relationship reads within the session scope so boundaries stay clear. If a lazy object escapes the session, do not assume subsequent queries still participate in the original transaction. Some MyBatis lazy-loading paths can open a fresh execution when the initial session is gone; that is not a seamless continuation of the original snapshot or transaction.
 
-## 11. Cấu hình toàn cục và hành vi kích hoạt lazy
+## 11. Global Settings and Lazy-Trigger Behavior
 
-Một nhóm thiết lập tường minh:
+An explicit group of settings:
 
 ```xml
 <settings>
@@ -491,110 +491,110 @@ Một nhóm thiết lập tường minh:
 </settings>
 ```
 
-Các setting này đặt trong `mybatis-config.xml` trước các nhóm như `environments` và `mappers`. Đăng ký các tài nguyên ProductMapper và CustomerMapper theo cấu trúc classpath của ứng dụng; khởi tạo factory và dữ liệu mẫu theo môi trường kiểm tra đang dùng.
+Place these settings in `mybatis-config.xml` before sections like `environments` and `mappers`. Register `ProductMapper` and `CustomerMapper` resources per your application's classpath layout; initialize the factory and seed data for your test environment.
 
-Trong ví dụ, chỉ quan hệ có `fetchType="lazy"` được chọn riêng để tải lười. Nếu đặt `lazyLoadingEnabled=true`, các quan hệ nested select không chỉ định lựa chọn khác sẽ dùng mặc định toàn cục tương ứng. `fetchType="eager"` cho phép yêu cầu nạp sớm một quan hệ cụ thể.
+In the example, only the relationship with `fetchType="lazy"` is opted into lazy loading. If `lazyLoadingEnabled=true` is set, nested selects without an explicit choice inherit that global default. `fetchType="eager"` lets you request eager loading for a specific relationship.
 
 ### aggressiveLazyLoading
 
-Khi bật aggressive lazy loading, việc gọi phương thức trên proxy có thể khiến mọi thuộc tính lazy của object được nạp. Vì vậy, không kiểm chứng được hành vi “chỉ truy vấn địa chỉ khi getter địa chỉ được gọi” nếu đồng thời dùng một chế độ khiến các phương thức khác cũng kích hoạt nạp toàn bộ.
+When aggressive lazy loading is enabled, calling any method on the proxy can load every lazy property on the object. Thus, you cannot verify "address is only queried when the address getter is called" while running a mode where unrelated method calls trigger loading everything.
 
 ### lazyLoadTriggerMethods
 
-Ngay cả khi aggressive lazy loading tắt, các phương thức trong danh sách trigger vẫn có thể yêu cầu nạp các thuộc tính lazy. Một ví dụ dễ gặp là:
+Even when aggressive lazy loading is off, methods in the trigger list can still trigger loading lazy properties. A common example is:
 
 ```java
 System.out.println(customer);
 ```
 
-Việc in object có thể gọi `toString`, làm thay đổi thời điểm truy vấn trước khi người kiểm tra gọi `getAddress()`.
+Printing the object may invoke `toString`, shifting query timing before the tester explicitly calls `getAddress()`.
 
-Debugger, trình log và bộ tuần tự hóa JSON cũng có thể truy cập phương thức hoặc getter. Khi đếm SQL, cần quan sát cả các công cụ đang tự đọc object, không chỉ các dòng nghiệp vụ mà người viết chú ý.
+Debuggers, loggers, and JSON serializers can also invoke methods or getters. When counting SQL statements, account for tools inspecting the object, not just business lines you focus on.
 
-Thay danh sách trigger không loại bỏ mọi truy cập getter từ serializer và không tự giải quyết N+1. Thiết kế dữ liệu trả ra vẫn phải chỉ rõ những quan hệ thực sự cần nạp.
+Changing the trigger list does not stop serializer getter access and does not solve N+1. Returned data structures must still reflect which relationships truly need loading.
 
-## 12. Lazy loading, cache và vấn đề N+1
+## 12. Lazy Loading, Cache, and the N+1 Problem
 
-Giả sử truy vấn danh sách trả về 50 khách hàng rồi mã hiển thị đọc địa chỉ của từng người. Nested select có thể tạo một truy vấn danh sách và nhiều truy vấn địa chỉ tiếp theo.
+Suppose a list query returns 50 customers and rendering code reads each customer's address. A nested select can issue one list query followed by many individual address queries.
 
-Local cache có thể giảm số truy vấn nếu nhiều khách hàng trỏ cùng địa chỉ và các thông tin tạo khóa cache trùng nhau trong cùng phạm vi. Cache cấp hai cũng có thể ảnh hưởng nếu có khai báo. Nhưng không được coi những tình huống hit cache là bằng chứng thiết kế luôn tránh N+1.
+Local cache can reduce queries if many customers share the same address and cache-key inputs match within scope. Second-level cache can also help when configured. Yet cache hits must never be taken as proof that a design avoids N+1 generally.
 
-Các hướng thiết kế cần cân nhắc gồm:
+Design options to consider include:
 
-- Dùng join và resultMap thích hợp khi cần đồng thời dữ liệu gốc và quan hệ.
-- Truy vấn một nhóm khóa liên quan rồi ghép kết quả có kiểm soát.
-- Dùng DTO chỉ chứa dữ liệu cần cho màn hình hoặc API.
-- Giữ lazy cho quan hệ thật sự ít được truy cập, sau khi đo số truy vấn thực tế.
+- Use joins and suitable `resultMap` when parent and related data are needed together.
+- Query a batch of related keys and stitch results in a controlled manner.
+- Use DTOs containing only the data required by the screen or API.
+- Keep lazy loading for relationships rarely accessed, verified by measuring actual query counts.
 
-Đổi `fetchType` từ lazy sang eager của một nested select không tự biến nhiều câu SQL thành một join. Nó chủ yếu đổi thời điểm nạp; hình dạng truy vấn cần được thiết kế riêng.
+Switching a nested select's `fetchType` from lazy to eager does not magically collapse multiple SQL queries into one join. It mainly shifts when loading occurs; query shape must be designed explicitly.
 
-## 13. Cách kiểm chứng từng cơ chế mà không bị cơ chế khác che khuất
+## 13. How to Verify Each Mechanism Without Interference from Others
 
-| Mục tiêu | Cách tổ chức quan sát | Điều dễ làm sai kết luận |
+| Objective | How to Structure Observation | What Easily Skews Conclusions |
 | --- | --- | --- |
-| Local cache SESSION | Cùng phiên, cùng đầu vào, không có flush xen giữa | Cache cấp hai đã có dữ liệu hoặc log chưa bật đúng mức |
-| Local cache STATEMENT | Cấu hình ngay khi bootstrap; gọi statement độc lập lặp lại | Vẫn nhận kết quả từ cache cấp hai |
-| Cache cấp hai | Phiên đầu hoàn tất thích hợp, phiên sau đọc cùng dữ liệu | Phiên đầu chưa công bố cache hoặc namespace chưa có cache |
-| Vô hiệu hóa sau cập nhật | Commit thao tác ghi, dùng phạm vi đọc mới để kiểm tra | Đọc từ local cache của một phiên dài hạn hoặc snapshot cũ |
-| Lazy loading | Không in/serialize object trước mốc kiểm tra, truy cập getter trong phiên | `toString`, debugger hoặc aggressive loading kích hoạt sớm |
-| N+1 | Đếm truy vấn cho tập dữ liệu có nhiều khóa quan hệ khác nhau | Fixture quá nhỏ hoặc các khóa đều trùng nhau nên cache che số truy vấn |
+| Local cache `SESSION` | Same session, identical inputs, no flush in between | Second-level cache already populated or wrong log level |
+| Local cache `STATEMENT` | Configured at bootstrap; repeat independent statement calls | Still receiving results from second-level cache |
+| Second-level cache | First session finishes properly, second session reads same data | First session didn't commit/publish cache or namespace lacks `<cache/>` |
+| Invalidation after update | Commit write operation, verify from fresh read scope | Reading from long-lived session's local cache or stale snapshot |
+| Lazy loading | Avoid printing/serializing before checkpoint, call getter inside session | `toString`, debugger, or aggressive loading triggering early |
+| N+1 | Count queries across a dataset with distinct foreign keys | Fixture too small or duplicate keys let cache mask query count |
 
-Để phân lập một bài thực nghiệm local cache, có thể dùng một cấu hình kiểm tra với cache cấp hai tắt từ đầu hoặc một Mapper không có cache. Không đổi setter cấu hình dùng chung qua lại giữa các request đang chạy để mô phỏng từng chế độ.
+To isolate a local cache experiment, use a test configuration with second-level cache disabled upfront or a Mapper without `<cache/>`. Never flip settings on a shared configuration between live requests to simulate different modes.
 
-Để kiểm tra rollback, tạo thay đổi chưa commit rồi hủy và xác minh từ một phạm vi độc lập. Chỉ thấy cache miss hoặc một log UPDATE không chứng minh dữ liệu cuối cùng đã được chấp nhận.
+To test rollback, perform an uncommitted write, roll back, and verify from an independent scope. Seeing a cache miss or an UPDATE log line alone does not prove changes were committed.
 
-Với tích hợp Spring Boot, phạm vi phiên còn liên quan giao dịch do framework quản lý. Xác nhận transaction boundary, factory và Mapper thực tế trước khi so sánh số truy vấn với ví dụ MyBatis thuần.
+In Spring Boot integration, session scope is tied to framework-managed transactions. Verify the actual transaction boundary, factory, and Mapper before comparing query counts against plain MyBatis examples.
 
-## 14. Những nhầm lẫn cần loại bỏ
+## 14. Misconceptions to Eliminate
 
-| Nhận định | Cách hiểu đúng |
+| Claim | Accurate Understanding |
 | --- | --- |
-| “cacheEnabled=false tắt toàn bộ cache.” | Nó không tắt local cache của phiên. |
-| “useCache=false làm mọi lần gọi đều tới database.” | Local cache và các lớp khác vẫn cần được xét. |
-| “STATEMENT bảo đảm luôn thấy dữ liệu mới nhất.” | Cache cấp hai và isolation có thể ảnh hưởng kết quả. |
-| “Hai namespace cùng đọc một bảng nên tự xóa cache cho nhau.” | MyBatis không tự suy luận mọi phụ thuộc bảng để invalidation liên namespace. |
-| “readOnly=true cấm UPDATE.” | Nó mô tả cách sử dụng dữ liệu cache, không phải quyền ghi của kết nối. |
-| “Lazy loading luôn chỉ chạy khi gọi đúng getter quan hệ.” | Trigger method, aggressive loading và công cụ truy cập object có thể kích hoạt sớm. |
-| “Eager nested select tự sửa được N+1.” | Thời điểm nạp thay đổi nhưng số câu SQL có thể vẫn lớn. |
-| “Đóng phiên rồi đọc lazy vẫn là giao dịch cũ.” | Thực thi bổ sung, nếu xảy ra, không được giả định giữ nguyên giao dịch/snapshot gốc. |
-| “Cache mặc định dùng chung giữa mọi instance ứng dụng.” | Cần một cơ chế phân tán và tích hợp riêng nếu muốn chia sẻ qua nhiều tiến trình. |
+| "cacheEnabled=false disables all caching." | It does not disable session local cache. |
+| "useCache=false guarantees every call hits the database." | Local cache and other layers still apply. |
+| "STATEMENT guarantees always reading the latest data." | Second-level cache and isolation levels can still affect results. |
+| "Two namespaces reading the same table automatically flush each other." | MyBatis does not infer table dependencies for cross-namespace invalidation. |
+| "readOnly=true forbids UPDATE." | It describes how cached data is used, not connection write permissions. |
+| "Lazy loading always runs only on the exact relationship getter." | Trigger methods, aggressive loading, and object-inspection tools can trigger early. |
+| "Eager nested select fixes N+1." | Loading timing changes, yet SQL query count can remain high. |
+| "Closing a session and reading lazily stays in the old transaction." | Supplemental execution, if it happens, cannot be assumed to preserve the original transaction/snapshot. |
+| "Default cache is shared across all application instances." | Multi-process sharing requires a distributed cache and dedicated integration. |
 
-## 15. Bài tập củng cố
+## 15. Reinforcement Exercises
 
-### Bài tập 1: Phân biệt hai cấp cache
+### Exercise 1: Distinguishing Two Cache Levels
 
-Một Mapper không có `<cache>` nhưng gọi cùng truy vấn hai lần trong một phiên chỉ thấy một SQL. Có thể kết luận cache cấp hai đang hoạt động không?
+A Mapper has no `<cache>`, yet calling the same query twice in one session logs only one SQL statement. Can you conclude second-level cache is active?
 
-**Gợi ý:** không. Local cache SESSION có thể giải thích hiện tượng; phải kiểm tra phạm vi và khai báo trước khi kết luận.
+**Hint:** no. `SESSION`-scoped local cache explains this; check scope and cache declarations before concluding.
 
-### Bài tập 2: Kiểm tra tính mới
+### Exercise 2: Checking Data Freshness
 
-Đổi sang STATEMENT rồi vẫn đọc dữ liệu cũ trong một giao dịch có snapshot ổn định. Nên kết luận setting không có tác dụng ngay không?
+Switching to `STATEMENT` still returns old data inside a transaction with a stable snapshot. Should you immediately conclude the setting has no effect?
 
-**Gợi ý:** chưa. Xác định SQL có thực sự được gửi không, cache cấp hai có tham gia không và cơ sở dữ liệu đang áp dụng isolation nào.
+**Hint:** not yet. Check whether SQL was actually sent, whether second-level cache participated, and which isolation level the database is enforcing.
 
-### Bài tập 3: Tìm truy vấn phát sinh sớm
+### Exercise 3: Finding an Early Query Trigger
 
-Đã tắt aggressive loading nhưng thêm dòng in `customer` thì truy vấn địa chỉ xuất hiện trước getter mong đợi. Hãy giải thích.
+Aggressive loading is off, yet adding a print line on `customer` causes the address query to run before the expected getter. Explain why.
 
-**Gợi ý:** `toString` thuộc nhóm trigger mặc định. Việc in object có thể kích hoạt tải quan hệ lazy.
+**Hint:** `toString` is in the default trigger list. Printing the object can trigger loading lazy relationships.
 
-### Bài tập 4: Đánh giá invalidation liên namespace
+### Exercise 4: Evaluating Cross-Namespace Invalidation
 
-Một Mapper quản trị đổi tên sản phẩm; Mapper phục vụ tra cứu có cache riêng vẫn trả tên cũ. Vì sao cùng đọc bảng product chưa đủ để cache tự đồng bộ?
+An admin Mapper renames a product; a lookup Mapper with its own cache still returns the old name. Why is reading the same `product` table insufficient to synchronize caches automatically?
 
-**Gợi ý:** phạm vi cache tổ chức theo namespace/cache tham chiếu, không theo một đồ thị phụ thuộc bảng được MyBatis tự phân tích. Cần thiết kế lại phạm vi hoặc chính sách cache phù hợp.
+**Hint:** caches are scoped per namespace/cache reference, not by a MyBatis-inferred table dependency graph. Redesign cache scope or policy appropriately.
 
-### Bài tập 5: Phân biệt sửa object và sửa cơ sở dữ liệu
+### Exercise 5: Distinguishing Object Mutation from Database Update
 
-Đọc một Product, gọi `setName`, rồi đọc lại trong cùng phiên và thấy tên mới. Có thể khẳng định database đã được cập nhật không?
+Read a `Product`, call `setName`, read again in the same session, and see the new name. Can you claim the database was updated?
 
-**Gợi ý:** không. Có thể đang quan sát cùng object từ local cache. Phải có câu ghi thích hợp, hoàn tất giao dịch và xác minh từ phạm vi phù hợp.
+**Hint:** no. You may simply be observing the same object instance from local cache. Run an appropriate write statement, finalize the transaction, and verify from an isolated scope.
 
-## 16. Những nguyên tắc cấu hình cần giữ
+## 16. Configuration Principles to Keep
 
-Chọn phạm vi local cache theo đơn vị công việc; chỉ bật cache cấp hai cho những namespace có chính sách độ mới và vô hiệu hóa rõ ràng. Phân biệt cờ cấu hình cache với dữ liệu cache đang tồn tại.
+Choose local cache scope according to unit-of-work needs; enable second-level cache only on namespaces with clear freshness and invalidation policies. Distinguish cache config flags from actual cached state.
 
-Chọn lazy hoặc eager theo nhu cầu sử dụng quan hệ và hình dạng SQL. Quan sát cả các truy cập do log, debugger và serializer tạo ra, đồng thời đo số truy vấn trên dữ liệu có khả năng bộc lộ N+1.
+Choose lazy or eager loading based on relationship usage and SQL query shape. Account for accesses made by loggers, debuggers, and serializers, and count queries on datasets capable of exposing N+1.
 
-Cache và tải lười không thay thế thiết kế giao dịch. Vòng đời phiên, thời điểm commit/rollback và isolation của cơ sở dữ liệu vẫn quyết định phần quan trọng của dữ liệu mà ứng dụng thực sự nhìn thấy.
+Caching and lazy loading do not replace transaction design. Session lifecycle, commit/rollback timing, and database isolation still govern much of the data an application actually sees.

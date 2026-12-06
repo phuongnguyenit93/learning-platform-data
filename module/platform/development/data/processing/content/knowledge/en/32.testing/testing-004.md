@@ -1,57 +1,57 @@
-# Kiểm thử tổng hợp với dữ liệu nhỏ có kết quả tính tay
+# Testing Aggregations with Small Hand-Calculated Datasets
 
-## 1. Vì sao cần một bộ dữ liệu nhỏ có đáp án độc lập?
+## 1. Why Do We Need a Small Dataset with an Independent Answer?
 
-Trong module **DATA_PROCESSING**, một pipeline có thể đọc dữ liệu, chuẩn hóa, lọc, biến đổi, join, gom nhóm và tổng hợp bằng Java Collections, Stream API hoặc hệ thống batch/streaming. Kết quả cuối thường chỉ còn vài con số như tổng doanh thu, số đơn hàng hay tỷ lệ lỗi. Một phép join làm nhân bản hàng hoặc một điều kiện lọc bị đặt sai chỗ vẫn có thể trả về dữ liệu *trông hợp lý*, dù tổng bị sai.
+In the **DATA_PROCESSING** module, a pipeline may read data, normalize, filter, transform, join, group, and aggregate using Java Collections, the Stream API, or batch/streaming systems. The final output often shrinks to just a few numbers such as total revenue, order count, or error rate. A join that duplicates rows or a filter placed at the wrong step can still return *plausible-looking* numbers while the totals are wrong.
 
-**Kiểm thử tổng hợp với dữ liệu nhỏ có kết quả tính tay** là cách xác minh toàn bộ đường đi từ đầu vào đến phép tổng hợp bằng một tập bản ghi đủ nhỏ để người đọc tự tính kết quả, nhưng đủ phong phú để phơi bày các lỗi thật. “Tổng hợp” trong bài này là **aggregation**: `sum`, `count`, `count distinct`, `average`, `groupingBy` và các phép tính theo nhóm/cửa sổ.
+**Testing aggregations with small hand-calculated datasets** is a way to verify the entire path from input to aggregation using a record set small enough for a human to calculate by hand, yet rich enough to expose real bugs. “Aggregation” in this lesson covers `sum`, `count`, `count distinct`, `average`, `groupingBy`, and group/window computations.
 
-Bộ kiểm thử tốt có hai phần tách biệt:
+A good test suite has two separate parts:
 
-1. **Đáp án chuẩn (test oracle):** phép tính thủ công và quy tắc nghiệp vụ được chốt *trước khi* chạy code.
-2. **Kết quả chương trình (actual):** đầu ra pipeline được so với đáp án chuẩn bằng các assertion rõ ràng, bao gồm khóa nhóm, số nhóm, tổng và trường hợp biên.
+1. **Test oracle:** manual calculations and business rules locked down *before* running the code.
+2. **Actual program output:** pipeline output compared against the oracle with explicit assertions covering group keys, group counts, totals, and edge cases.
 
-Không nên tạo “expected” bằng cách chạy lại chính đoạn code cần kiểm thử: nếu hai đoạn dùng chung giả định sai, test vẫn có thể báo đạt.
+Never generate “expected” values by running the very code under test: if both share the same flawed assumption, the test will still pass.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Thiết kế fixture nhỏ nhưng bao phủ lọc, join, group, sum, count distinct và tính tỷ lệ.
-- Lập bảng kết quả tính tay cho từng bản ghi và từng nhóm.
-- Viết kiểm thử Java cho pipeline Collections/Stream API và phân biệt lỗi phép toán với lỗi ngữ nghĩa.
-- Mở rộng oracle cho batch, streaming, dữ liệu đến muộn, trùng lặp và tổng hợp phân tán.
-- Nhận biết giới hạn của bộ dữ liệu nhỏ và bổ sung các phép kiểm tra phù hợp.
+- Design small fixtures covering filtering, joining, grouping, sums, count distinct, and ratios.
+- Build hand-calculated result tables at both the record and group levels.
+- Write Java tests for Collections/Stream API pipelines and distinguish arithmetic bugs from semantic bugs.
+- Extend the oracle to batch, streaming, late data, duplicates, and distributed aggregation.
+- Recognize the limits of small datasets and add complementary checks.
 
-## 2. Chốt hợp đồng nghiệp vụ trước khi tính
+## 2. Lock Down the Business Contract Before Calculating
 
-Xét hệ thống thương mại điện tử báo cáo doanh thu **đơn hàng đã thanh toán** theo **ngày nghiệp vụ**. Có hai nguồn dữ liệu:
+Consider an e-commerce system reporting **paid order** revenue by **business day**. There are two data sources:
 
-- `orders`: mỗi hàng là một đơn hàng, khóa `order_id` duy nhất, chứa `customer_id`, `business_day` và `status`.
-- `order_lines`: mỗi hàng là một dòng sản phẩm, khóa `line_id` duy nhất; một đơn hàng có thể có nhiều dòng.
+- `orders`: each row is an order, unique key `order_id`, containing `customer_id`, `business_day`, and `status`.
+- `order_lines`: each row is a product line, unique key `line_id`; one order can have multiple lines.
 
-Giả sử ngày nghiệp vụ đã được xác định nhất quán theo múi giờ mà hệ thống quy định. Mọi số tiền trong ví dụ là **VND nguyên**, không có thuế/phí vận chuyển; giá bán là giá của **một sản phẩm**, giảm giá ghi trực tiếp trên **dòng hàng**. Không có hoàn tiền, trả hàng hay hủy một phần.
+Assume `business_day` has already been consistently resolved under the system's designated timezone. All monetary values in this example are **integer VND**, with no tax or shipping fees; unit price is the price of **one item**, and discounts are recorded directly on the **order line**. There are no refunds, returns, or partial cancellations.
 
-| Chỉ tiêu | Định nghĩa chính xác |
+| Metric | Exact Definition |
 |---|---|
-| Đơn hàng hợp lệ | Chỉ lấy `orders.status = PAID` |
-| Doanh thu gộp mỗi dòng | `quantity × unit_price_vnd` |
-| Giảm giá mỗi dòng | `line_discount_vnd` |
-| Doanh thu thuần mỗi dòng | `gross_vnd − line_discount_vnd` |
-| Tổng số lượng | Cộng `quantity` của các dòng thuộc đơn hàng `PAID` |
-| Tổng doanh thu thuần | Cộng `net_vnd` của các dòng thuộc đơn hàng `PAID` |
-| Số đơn hàng | Đếm `order_id` **duy nhất** trong các đơn `PAID` |
-| Nhóm theo ngày | Dùng `business_day` của đơn hàng |
-| Nhóm theo SKU | Dùng `sku` của dòng hàng |
-| Tỷ lệ giảm giá | `SUM(line_discount_vnd) / SUM(gross_vnd)`, nếu mẫu số > 0 |
+| Valid order | Take only `orders.status = PAID` |
+| Line gross revenue | `quantity × unit_price_vnd` |
+| Line discount | `line_discount_vnd` |
+| Line net revenue | `gross_vnd − line_discount_vnd` |
+| Total quantity | Sum `quantity` across lines belonging to `PAID` orders |
+| Total net revenue | Sum `net_vnd` across lines belonging to `PAID` orders |
+| Order count | Count **distinct** `order_id` among `PAID` orders |
+| Group by day | Use the order's `business_day` |
+| Group by SKU | Use the line's `sku` |
+| Discount rate | `SUM(line_discount_vnd) / SUM(gross_vnd)`, if denominator > 0 |
 
-**Grain (độ hạt)** cần được ghi rõ: một hàng trong `orders` là **một đơn**, một hàng trong `order_lines` là **một dòng**, còn hàng sau join `orders × order_lines` là **một dòng hàng gắn thông tin đơn**. Sau join, `count(*)` là đếm *dòng hàng*, không phải đếm *đơn hàng*.
+**Grain** must be stated explicitly: one row in `orders` is **one order**, one row in `order_lines` is **one line**, and a row after joining `orders × order_lines` is **one line enriched with order information**. After joining, `count(*)` counts *order lines*, not *orders*.
 
-Việc định nghĩa hạt dữ liệu trước khi viết test giúp phát hiện lỗi thường gặp nhất của aggregation: cộng/đếm ở sai cấp thực thể.
+Defining data grain before writing tests catches the most frequent aggregation bug: summing or counting at the wrong entity level.
 
-## 3. Fixture nhỏ, đủ tình huống để phát hiện lỗi
+## 3. A Small Fixture Rich Enough to Expose Bugs
 
-### 3.1. Bảng đơn hàng
+### 3.1. Orders Table
 
 | `order_id` | `customer_id` | `business_day` | `status` |
 |---|---|---|---|
@@ -60,7 +60,7 @@ Việc định nghĩa hạt dữ liệu trước khi viết test giúp phát hi�
 | O3 | C2 | 2026-05-01 | CANCELLED |
 | O4 | C2 | 2026-05-02 | PAID |
 
-### 3.2. Bảng dòng hàng
+### 3.2. Order Lines Table
 
 | `line_id` | `order_id` | `sku` | `quantity` | `unit_price_vnd` | `line_discount_vnd` |
 |---|---|---|---:|---:|---:|
@@ -70,76 +70,76 @@ Việc định nghĩa hạt dữ liệu trước khi viết test giúp phát hi�
 | L4 | O3 | Q | 4 | 5.000 | 0 |
 | L5 | O4 | Q | 3 | 5.000 | 3.000 |
 
-Bộ dữ liệu chỉ có 4 đơn, 5 dòng hàng, 2 ngày và 2 SKU, nhưng đã cố ý chứa:
+This dataset has only 4 orders, 5 lines, 2 days, and 2 SKUs, yet intentionally includes:
 
-- **Một đơn nhiều dòng (O1)** để phát hiện lỗi `count(*)` sau join và nhân bản metric cấp đơn.
-- **Hai đơn trong cùng ngày (O1, O2)** để kiểm tra gom nhóm.
-- **Một đơn bị hủy nhưng có dòng hàng (O3)** để kiểm tra điều kiện lọc.
-- **Hai SKU** để kiểm tra khóa nhóm thay vì chỉ kiểm tra một tổng chung.
-- **Giảm giá ở mức dòng (L2, L5)** để kiểm tra phép trừ và phép tính tỷ lệ.
-- **Hai ngày khác nhau** để phát hiện group key, ranh giới ngày hoặc thứ tự xử lý sai.
+- **One order with multiple lines (O1)** to catch post-join `count(*)` errors and duplicated order-level metrics.
+- **Two orders on the same day (O1, O2)** to test grouping.
+- **A cancelled order that has lines (O3)** to verify the filter condition.
+- **Two SKUs** to test grouping keys rather than checking only one grand total.
+- **Line-level discounts (L2, L5)** to test subtraction and ratio calculations.
+- **Two different days** to catch wrong group keys, day boundaries, or ordering bugs.
 
-Dùng những giá trị vừa có thể tính nhẩm, vừa có khả năng làm lộ lỗi. Bộ dữ liệu “toàn số 1” hoặc “mỗi đơn chỉ một dòng” thường không phân biệt được nhiều cách triển khai đúng/sai.
+Choose values that are easy to compute mentally yet capable of exposing bugs. Datasets with “all 1s” or “one line per order” often fail to distinguish between right and wrong implementations.
 
-## 4. Tính tay từng dòng: tạo nguồn chân lý cho test
+## 4. Hand-Calculate Every Row: Creating the Source of Truth
 
-Tính `gross = quantity × unit_price` và `net = gross − discount` **trước khi viết code**:
+Compute `gross = quantity × unit_price` and `net = gross − discount` **before writing code**:
 
-| Dòng | Trạng thái đơn | Phép tính gross | Giảm giá | Net | Có đưa vào tổng? |
+| Line | Order Status | Gross Calculation | Discount | Net | Included in Totals? |
 |---|---|---|---:|---:|---|
-| L1 | PAID | `2 × 10.000 = 20.000` | 0 | 20.000 | Có |
-| L2 | PAID | `1 × 5.000 = 5.000` | 1.000 | 4.000 | Có |
-| L3 | PAID | `1 × 10.000 = 10.000` | 0 | 10.000 | Có |
-| L4 | CANCELLED | `4 × 5.000 = 20.000` | 0 | 20.000 | **Không** |
-| L5 | PAID | `3 × 5.000 = 15.000` | 3.000 | 12.000 | Có |
+| L1 | PAID | `2 × 10.000 = 20.000` | 0 | 20.000 | Yes |
+| L2 | PAID | `1 × 5.000 = 5.000` | 1.000 | 4.000 | Yes |
+| L3 | PAID | `1 × 10.000 = 10.000` | 0 | 10.000 | Yes |
+| L4 | CANCELLED | `4 × 5.000 = 20.000` | 0 | 20.000 | **No** |
+| L5 | PAID | `3 × 5.000 = 15.000` | 3.000 | 12.000 | Yes |
 
-Từ đây, chỉ các dòng `L1, L2, L3, L5` đi vào tổng hợp.
+Hence, only lines `L1, L2, L3, L5` enter aggregation.
 
-### 4.1. Kết quả tính tay theo ngày
+### 4.1. Hand-Calculated Results by Day
 
-| Ngày nghiệp vụ | Đơn PAID duy nhất | Dòng PAID | Số lượng | Gross VND | Discount VND | Net VND |
+| Business Day | Distinct PAID Orders | PAID Lines | Quantity | Gross VND | Discount VND | Net VND |
 |---|---:|---:|---:|---:|---:|---:|
 | 2026-05-01 | 2 | 3 | 4 | 35.000 | 1.000 | **34.000** |
 | 2026-05-02 | 1 | 1 | 3 | 15.000 | 3.000 | **12.000** |
-| **Toàn bộ** | **3** | **4** | **7** | **50.000** | **4.000** | **46.000** |
+| **Overall** | **3** | **4** | **7** | **50.000** | **4.000** | **46.000** |
 
-Kiểm tra chi tiết ngày đầu:
+Checking Day 1 in detail:
 
-- Đơn hợp lệ: `O1` và `O2`, tức **2 đơn**, dù có **3 dòng**.
-- Số lượng: `2 + 1 + 1 = 4`.
+- Valid orders: `O1` and `O2`, i.e., **2 orders**, even though there are **3 lines**.
+- Quantity: `2 + 1 + 1 = 4`.
 - Gross: `20.000 + 5.000 + 10.000 = 35.000`.
 - Discount: `0 + 1.000 + 0 = 1.000`.
 - Net: `35.000 − 1.000 = 34.000`.
 
-Ngày thứ hai chỉ có `O4`: `3 × 5.000 − 3.000 = 12.000 VND`.
+Day 2 has only `O4`: `3 × 5.000 − 3.000 = 12.000 VND`.
 
-### 4.2. Kết quả tính tay theo SKU
+### 4.2. Hand-Calculated Results by SKU
 
-| SKU | Dòng hợp lệ | Số lượng | Gross VND | Discount VND | Net VND |
+| SKU | Valid Lines | Quantity | Gross VND | Discount VND | Net VND |
 |---|---|---:|---:|---:|---:|
 | P | L1, L3 | 3 | 30.000 | 0 | **30.000** |
 | Q | L2, L5 | 4 | 20.000 | 4.000 | **16.000** |
-| **Toàn bộ** | 4 dòng | **7** | **50.000** | **4.000** | **46.000** |
+| **Overall** | 4 lines | **7** | **50.000** | **4.000** | **46.000** |
 
-Hai phép group theo ngày và SKU tạo ra các bảng kết quả khác nhau nhưng tổng cuối phải **đối soát bằng nhau**. Nếu một phía thiếu `L5` hoặc cộng `L4`, đối soát sẽ không đạt.
+Grouping by day and by SKU produce different breakdown tables, yet their grand totals must **reconcile equally**. If either side misses `L5` or includes `L4`, reconciliation fails.
 
-### 4.3. Số đếm, trung bình và tỷ lệ cần có mẫu số đúng
+### 4.3. Counts, Averages, and Ratios Need the Right Denominator
 
-- `count(order_lines) = 4` với các đơn PAID, còn `count(distinct order_id) = 3`.
-- **Giá trị đơn hàng trung bình toàn bộ (AOV)**: `46.000 / 3 ≈ 15.333,33 VND/đơn`.
-- **AOV ngày 01-05**: `34.000 / 2 = 17.000 VND/đơn`.
-- **AOV ngày 02-05**: `12.000 / 1 = 12.000 VND/đơn`.
-- **Tỷ lệ giảm giá toàn bộ**: `4.000 / 50.000 = 0,08 = 8%`.
+- `count(order_lines) = 4` for PAID orders, whereas `count(distinct order_id) = 3`.
+- **Overall Average Order Value (AOV)**: `46.000 / 3 ≈ 15.333,33 VND/order`.
+- **AOV on May 01**: `34.000 / 2 = 17.000 VND/order`.
+- **AOV on May 02**: `12.000 / 1 = 12.000 VND/order`.
+- **Overall discount rate**: `4.000 / 50.000 = 0,08 = 8%`.
 
-Không lấy trung bình cộng hai AOV theo ngày: `(17.000 + 12.000) / 2 = 14.500`, khác AOV toàn bộ `15.333,33` vì số đơn mỗi ngày không bằng nhau. Tương tự, không lấy trung bình tỷ lệ giảm giá ngày đầu (`1.000 / 35.000 ≈ 2,86%`) và ngày sau (`3.000 / 15.000 = 20%`) để suy ra tỷ lệ toàn bộ; cần tổng tử số chia tổng mẫu số.
+Do not average the two daily AOVs: `(17.000 + 12.000) / 2 = 14.500`, which differs from the overall AOV `15.333,33` because each day has a different order count. Likewise, do not average Day 1's discount rate (`1.000 / 35.000 ≈ 2,86%`) and Day 2's (`3.000 / 15.000 = 20%`) to derive the overall rate; divide total numerator by total denominator.
 
-**Oracle chính:** các số **34.000, 12.000, 46.000, 30.000, 16.000, 3 đơn, 4 dòng, 7 sản phẩm, 8%** đều được tính độc lập với code.
+**Primary oracle:** the numbers **34.000, 12.000, 46.000, 30.000, 16.000, 3 orders, 4 lines, 7 items, 8%** were all computed independently of the code.
 
-## 5. Xây pipeline Java 17 để đối chiếu đáp án
+## 5. Building a Java 17 Pipeline to Verify Against the Oracle
 
-Đoạn mã sau tự chứa, dùng Java Collections/Stream API, `record` và assertion chủ động. Không cần JUnit để chạy ví dụ, nhưng trong dự án thực tế có thể chuyển mỗi `require(...)` thành `assertEquals(...)` hoặc `assertThrows(...)` trong JUnit 5.
+The snippet below is self-contained, using Java Collections/Stream API, `record`, and explicit assertions. It requires no JUnit to run, though in a real project each `require(...)` can be replaced with JUnit 5's `assertEquals(...)` or `assertThrows(...)`.
 
-Để bài tập dễ kiểm chứng, tiền VND được lưu bằng `long` vì fixture chỉ có số nguyên. Nếu nghiệp vụ cho phép đơn vị tiền lẻ hoặc quy đổi ngoại tệ, cần hợp đồng `BigDecimal`, thang đo và cách làm tròn riêng.
+To keep the exercise easy to verify, VND amounts use `long` because the fixture contains integers only. If business allows fractional currency or currency conversion, a separate contract for `BigDecimal`, scale, and rounding is required.
 
 ```java
 import java.time.LocalDate;
@@ -217,12 +217,12 @@ public class HandCalculatedAggregationTest {
                 new OrderLine("L4", "O3", "Q", 4, 5_000, 0),
                 new OrderLine("L5", "O4", "Q", 3, 5_000, 3_000));
 
-        // 1) Join bằng khóa order_id. toMap từ chối order_id trùng.
+        // 1) Join on order_id. toMap rejects duplicate order_ids.
         Map<String, Order> ordersById = orders.stream()
                 .collect(Collectors.toMap(
                         Order::orderId, Function.identity()));
 
-        // 2) Kiểm tra tham chiếu và miền giá trị trước khi lọc.
+        // 2) Validate references and value ranges before filtering.
         for (OrderLine line : inputLines) {
             require(ordersById.containsKey(line.orderId()),
                     "Orphan order line: " + line.lineId());
@@ -235,7 +235,7 @@ public class HandCalculatedAggregationTest {
                     "Invalid discount: " + line.lineId());
         }
 
-        // 3) Chỉ nhận đơn PAID, join và tạo dòng có số đo tường minh.
+        // 3) Keep only PAID orders, join, and create lines with explicit measures.
         List<PaidLine> paidLines = inputLines.stream()
                 .filter(line ->
                         ordersById.get(line.orderId()).status() == Status.PAID)
@@ -251,17 +251,17 @@ public class HandCalculatedAggregationTest {
                 })
                 .toList();
 
-        // 4) Tổng theo ngày và SKU tính độc lập.
+        // 4) Totals by day and by SKU computed independently.
         Map<LocalDate, Totals> byDay = totalsByDay(paidLines);
         Map<String, Totals> bySku = totalsBySku(paidLines);
 
-        // 5) Đếm đơn PAID ở grain đơn hàng, không đếm dòng join.
+        // 5) Count PAID orders at the order grain, not the joined-line grain.
         Map<LocalDate, Long> paidOrderCounts = orders.stream()
                 .filter(order -> order.status() == Status.PAID)
                 .collect(Collectors.groupingBy(
                         Order::businessDay, Collectors.counting()));
 
-        // 6) Đáp án được nhập tường minh từ bảng tính tay.
+        // 6) Expected values entered explicitly from the hand-calculated table.
         Map<LocalDate, Totals> expectedByDay = Map.of(
                 d1, new Totals(4, 35_000, 1_000, 34_000),
                 d2, new Totals(3, 15_000, 3_000, 12_000));
@@ -288,7 +288,7 @@ public class HandCalculatedAggregationTest {
         require(allDays.equals(expectedAll), "Grand total mismatch");
         require(allSkus.equals(expectedAll), "Reconciliation mismatch");
 
-        // 8% tổng giảm giá: đối chiếu bằng số nguyên, không qua double.
+        // 8% overall discount rate: verify via integers, avoiding double.
         require(Math.multiplyExact(allDays.discount(), 100)
                         == Math.multiplyExact(allDays.gross(), 8),
                 "Discount rate is not 8%");
@@ -298,92 +298,92 @@ public class HandCalculatedAggregationTest {
 }
 ```
 
-### Giải thích các điểm dễ sai
+### Explaining Common Pitfalls
 
-- `Map<orderId, Order>` mô phỏng join một-nhiều: lookup thông tin đơn cho từng dòng. Nếu duplicate `order_id`, `Collectors.toMap` mặc định phát sinh lỗi, giúp phát hiện vi phạm uniqueness.
-- Kiểm tra tham chiếu dòng hàng trước khi lọc; nếu có `order_id` không tồn tại, không được âm thầm bỏ mất dòng rồi coi tổng là đúng.
-- Chỉ các dòng thuộc đơn `PAID` đi vào `paidLines`, nhưng dòng `L4` vẫn nằm trong fixture để chắc chắn bộ lọc có hiệu lực.
-- `totalsByDay` và `totalsBySku` cộng một đối tượng `Totals` gồm đủ số lượng, gross, discount và net. Điều này cho phép assert cả **các thành phần trung gian**, tránh trường hợp hai lỗi triệt tiêu nhau trên net.
-- Đếm đơn trực tiếp từ `orders` để không nhầm bốn dòng hàng thành bốn đơn. Nếu cần `countDistinct` trên tập đã join, phải dùng `order_id` phân biệt, không dùng `count(*)`.
-- `Math.addExact` và `Math.multiplyExact` làm phép toán thất bại khi `long` tràn số, thay vì silently wrap thành số âm/dương không đúng.
-- So sánh `Map` bằng `equals` kiểm tra **cả tập khóa nhóm và giá trị**, không phụ thuộc thứ tự duyệt của hash map. Assertion chỉ kiểm tra tổng `46.000` sẽ không phát hiện việc vô tình chuyển doanh thu từ ngày này sang ngày khác.
+- `Map<orderId, Order>` models a many-to-one lookup from lines to orders. If `order_id` is duplicated, `Collectors.toMap` fails by default, catching uniqueness violations.
+- Validate line references before filtering; if an `order_id` does not exist, you must not silently drop the line and treat the sum as right.
+- Only lines from `PAID` orders enter `paidLines`, yet `L4` remains in the fixture to confirm the filter actually works.
+- `totalsByDay` and `totalsBySku` sum a `Totals` record containing quantity, gross, discount, and net. This allows asserting **intermediate components**, avoiding cases where two bugs cancel each other out in net.
+- Count orders directly from `orders` so four order lines are not mistaken for four orders. If you must run `countDistinct` on the joined set, count distinct `order_id`, not `count(*)`.
+- `Math.addExact` and `Math.multiplyExact` fail on `long` overflow rather than silently wrapping to incorrect negative or positive numbers.
+- Comparing `Map`s via `equals` verifies **both the group key set and values**, independent of hash map iteration order. An assertion checking only the `46.000` grand total would miss revenue accidentally shifting from one day to another.
 
-**Lưu ý về phạm vi fixture:** có ba đơn `PAID` đều có ít nhất một dòng hàng. Trong hệ thống thực, đơn `PAID` không có dòng vẫn phải được kiểm tra và xử lý theo hợp đồng nghiệp vụ; nếu chọn inner join, đơn không có dòng có thể biến mất khỏi phép đếm theo join.
+**Fixture scope note:** all three `PAID` orders have at least one line. In real systems, a `PAID` order with zero lines must also be tested and handled per business contract; with an inner join, line-less orders could disappear from join-based counts.
 
-## 6. Thiết kế test sao cho lỗi không thể “ẩn” trong tổng cuối
+## 6. Designing Tests So Bugs Cannot “Hide” in the Grand Total
 
-### 6.1. Đặt assertion ở nhiều cấp
+### 6.1. Place Assertions at Multiple Levels
 
-Một test hữu ích nên kiểm tra từ nhỏ đến lớn:
+A useful test checks from small to large:
 
-| Cấp | Assertion | Lỗi bắt được |
+| Level | Assertion | Bug Caught |
 |---|---|---|
-| Dòng đã transform | L2: `gross=5.000`, `discount=1.000`, `net=4.000` | Công thức giảm giá sai |
-| Điều kiện lọc | L4 của O3 không xuất hiện | Không loại đơn hủy |
-| Số dòng sau join | Chính xác 4 dòng hợp lệ | Thiếu hàng hoặc nhân bản hàng |
-| Đếm thực thể | Tổng 3 đơn PAID khác 4 dòng PAID | Đếm sai grain |
-| Group theo ngày | `{01-05: 34.000, 02-05: 12.000}` | Khóa nhóm hoặc thời điểm sai |
-| Group theo SKU | `{P: 30.000, Q: 16.000}` | Ánh xạ SKU hoặc lọc sai |
-| Tổng toàn cục | `46.000` | Bỏ sót/cộng thừa tổng |
-| Đối soát hai cách nhóm | `SUM(byDay)=SUM(bySku)` | Mất nhất quán giữa hai nhánh |
+| Transformed line | L2: `gross=5.000`, `discount=1.000`, `net=4.000` | Wrong discount formula |
+| Filter condition | L4 of O3 does not appear | Cancelled orders not excluded |
+| Post-join row count | Exactly 4 valid lines | Missing rows or duplicated rows |
+| Entity count | Total 3 PAID orders vs. 4 PAID lines | Wrong counting grain |
+| Grouped by day | `{05-01: 34.000, 05-02: 12.000}` | Wrong group key or timestamp |
+| Grouped by SKU | `{P: 30.000, Q: 16.000}` | Wrong SKU mapping or filter |
+| Grand total | `46.000` | Dropped or overcounted total |
+| Cross-grouping check | `SUM(byDay)=SUM(bySku)` | Inconsistency between two branches |
 
-Ví dụ một bug cộng thừa `L4` và bỏ sót một dòng khác có `net=20.000` có thể giữ nguyên tổng toàn cục. Kiểm tra per-group, row count và trung gian giúp phát hiện loại sai số bù trừ này.
+For example, a bug that mistakenly includes `L4` while dropping another row with `net=20.000` could leave the grand total unchanged. Checking per-group values, row counts, and intermediates catches such offsetting errors.
 
-### 6.2. Đánh đúng điểm ranh giới
+### 6.2. Hit Exact Boundary Points
 
-Bổ sung các fixture nhỏ bên cạnh fixture chính, mỗi fixture chỉ kiểm tra một giả thuyết:
+Add small targeted fixtures alongside the main fixture, each testing one hypothesis:
 
-| Trường hợp | Đầu vào kiểm thử | Kỳ vọng |
+| Scenario | Test Input | Expected |
 |---|---|---|
-| Không có đơn PAID | Một đơn `CANCELLED` với một dòng | Tổng rỗng hoặc 0 theo contract |
-| Ngày không có dữ liệu | Không có giao dịch ngày `2026-05-03` | Không tự sinh nhóm hoặc sinh nhóm 0 theo contract |
-| Nhóm chỉ có một dòng | Một đơn PAID, một dòng | Tổng đúng bằng giá trị dòng |
-| Giảm giá bằng 0 | `gross=10.000, discount=0` | `net=10.000` |
-| Giảm giá bằng gross | `gross=10.000, discount=10.000` | `net=0` |
-| Giảm giá lớn hơn gross | `gross=10.000, discount=11.000` | Từ chối dữ liệu |
-| Thiếu khóa join | `order_id=OX` không có trong `orders` | Báo lỗi/cách ly; không âm thầm bỏ |
-| Trùng khóa đơn | Hai `orders` cùng `order_id=O1` | Phát hiện vi phạm uniqueness |
-| Dòng trùng ID | Hai event/dòng cùng `line_id` | Xử lý theo chính sách idempotency |
-| Số âm, overflow | Quantity âm hoặc giá trị nhân vượt `long` | Không trả tổng đã wrap |
-| Chia cho 0 | `SUM(gross)=0` | Tỷ lệ null/không xác định theo contract, không Infinity/NaN |
-| Lệch ngày nghiệp vụ | Sự kiện gần nửa đêm khi đổi múi giờ | Vào đúng ngày được quy định |
+| No PAID orders | One `CANCELLED` order with one line | Empty sum or 0 per contract |
+| Day with no data | No transactions on `2026-05-03` | No auto-generated group, or 0-group per contract |
+| Single-line group | One PAID order, one line | Sum equals the line value |
+| Zero discount | `gross=10.000, discount=0` | `net=10.000` |
+| Discount equals gross | `gross=10.000, discount=10.000` | `net=0` |
+| Discount exceeds gross | `gross=10.000, discount=11.000` | Reject data |
+| Missing join key | `order_id=OX` absent from `orders` | Error/quarantine; do not drop silently |
+| Duplicate order key | Two `orders` with `order_id=O1` | Uniqueness violation detected |
+| Duplicate line ID | Two events/lines with the same `line_id` | Handled per idempotency policy |
+| Negative numbers, overflow | Negative quantity or product exceeding `long` | Must not return wrapped-around sums |
+| Division by zero | `SUM(gross)=0` | Null/undefined ratio per contract, not Infinity/NaN |
+| Business day shift | Event near midnight across timezone change | Assigned to the specified day |
 
-Test “không có dữ liệu” cần xác định rõ kết quả mong muốn: `Map.empty` và một nhóm có tổng `0` không nhất thiết tương đương về nghĩa. Tương tự, “không tính được tỷ lệ vì mẫu số 0” không giống tỷ lệ bằng `0%`.
+Tests for “no data” must specify the exact expected outcome: `Map.empty` and a group summing to `0` do not necessarily carry the same meaning. Similarly, “ratio undefined due to zero denominator” is not the same as a `0%` rate.
 
-## 7. Kiểm thử phép join khi tổng hợp
+## 7. Testing Joins During Aggregation
 
-Đây là nơi nhiều test số học đơn giản bị thiếu.
+This is where many simple arithmetic tests fall short.
 
-Giả sử một bảng `order_promotions` lưu **một mức giảm giá ở cấp đơn**, và O1 có `order_discount_vnd=2.000`. Nếu join `orders` với `order_lines` rồi cộng `order_discount_vnd` trên từng dòng, O1 xuất hiện hai lần và giảm giá cấp đơn bị đếm thành `4.000`.
+Suppose an `order_promotions` table stores **an order-level discount**, and O1 has `order_discount_vnd=2.000`. If you join `orders` with `order_lines` and sum `order_discount_vnd` across every joined row, O1 appears twice and the order-level discount gets counted as `4.000`.
 
-**Cách phòng tránh:**
+**How to prevent this:**
 
-1. Nêu rõ `order_discount_vnd` thuộc grain **đơn**, còn `line_discount_vnd` thuộc grain **dòng**.
-2. Tính metric cấp đơn trước/sau join tại đúng grain; không cộng một thuộc tính cấp đơn qua các hàng dòng đã bị nhân lên.
-3. Viết test có một đơn hai dòng như O1, vì nếu mỗi đơn chỉ có một dòng, bug này không lộ ra.
-4. Khi join bảng danh mục hoặc thuộc tính người dùng, kiểm tra phía lookup có duy nhất theo khóa và **ngày hiệu lực** nếu dùng dữ liệu lịch sử (SCD/type-2 hoặc lookup thời gian).
-5. Đối soát số dòng trước và sau join dựa vào cardinality kỳ vọng: join nhiều-nhiều ngoài dự kiến thường làm tổng tăng bất thường.
+1. State explicitly that `order_discount_vnd` belongs to the **order** grain, while `line_discount_vnd` belongs to the **line** grain.
+2. Compute order-level metrics before or after joining at the right grain; never sum an order-level attribute across multiplied line rows.
+3. Write a test with an order having two lines like O1, because if every order has only one line, this bug stays hidden.
+4. When joining catalog or user attribute tables, verify the lookup side is unique by key and **effective date** if using historical data (SCD Type 2 or point-in-time lookup).
+5. Reconcile pre- and post-join row counts against expected cardinality: unexpected many-to-many joins usually cause totals to jump abnormally.
 
-Một test nên ghi rõ số bản ghi của từng giai đoạn: `orders=4`, `order_lines=5`, `paid orders=3`, `paid joined lines=4`. Con số này hoạt động như “đèn báo” cho phép join và filter.
+A test should record row counts at each stage: `orders=4`, `order_lines=5`, `paid orders=3`, `paid joined lines=4`. These numbers act as “indicator lights” for joins and filters.
 
-## 8. Property test và kiểm thử biến đổi dữ liệu
+## 8. Property Tests and Metamorphic Testing
 
-Bảng tính tay là oracle cụ thể. Ta có thể kiểm tra thêm **tính chất tổng quát** (property) mà không cần tính tay hàng trăm bộ dữ liệu:
+Hand-calculated tables serve as concrete oracles. You can also check **general properties** without hand-calculating hundreds of datasets:
 
-### 8.1. Bất biến của phép tổng hợp
+### 8.1. Aggregation Invariants
 
-- **Bất biến hoán vị:** xáo thứ tự dòng đầu vào nhưng giữ nguyên tập record thì kết quả nhóm và tổng phải giống nhau đối với `sum/count` được định nghĩa độc lập thứ tự.
-- **Đối soát các lát cắt:** tổng net theo ngày = tổng net theo SKU = tổng net toàn bộ nếu chúng cùng lọc cùng tập dòng.
-- **Phép cộng theo phân hoạch:** chia các dòng hợp lệ thành hai tập không giao nhau, tính tổng riêng rồi cộng kết quả phải bằng tổng khi xử lý chung (với phép cộng số nguyên không overflow).
-- **Loại trừ dữ liệu không liên quan:** thêm một đơn `CANCELLED` không được đổi tổng doanh thu `PAID`.
-- **Khóa nhóm:** thêm một dòng PAID ngày 02-05 phải chỉ làm thay đổi nhóm ngày 02-05 và các tổng có liên quan.
-- **Tính lặp lại:** cùng đầu vào, cùng hợp đồng và cùng phiên bản code phải cho đầu ra tương đương khi chạy lại.
+- **Permutation invariance:** shuffling input row order while keeping the same record set must produce the same group keys and sums for order-independent `sum/count`.
+- **Slice reconciliation:** total net by day = total net by SKU = overall total net when they filter the same line set.
+- **Partitioned summation:** splitting valid lines into two disjoint subsets, computing separate totals, and adding the results must equal processing the whole set (for non-overflowing integer addition).
+- **Irrelevant data exclusion:** adding a `CANCELLED` order must not alter `PAID` revenue totals.
+- **Group key isolation:** adding a `PAID` line on May 02 must affect only the May 02 group and overall totals.
+- **Repeatability:** identical input, contract, and code version must yield equivalent output on reruns.
 
-Một ví dụ kiểm tra bất biến hoán vị trong Java:
+An example checking permutation invariance in Java:
 
 ```java
-// Giả sử paidLines là List<PaidLine> của ví dụ trước.
-// List.copyOf(...) giữ nguyên tập dữ liệu, đổi thứ tự duyệt.
+// Assume paidLines is List<PaidLine> from the previous example.
+// List.copyOf(...) preserves the dataset while changing iteration order.
 List<PaidLine> reversed = new java.util.ArrayList<>(paidLines);
 java.util.Collections.reverse(reversed);
 
@@ -393,71 +393,70 @@ require(
 );
 ```
 
-Lưu ý: các phép **floating-point sum** có thể có khác biệt làm tròn khi đổi thứ tự; vì vậy bất biến “bằng tuyệt đối” phải được điều chỉnh theo kiểu số và độ sai số cho phép. Dùng `long` (có kiểm tra overflow) hoặc `BigDecimal` phù hợp giúp đơn giản hóa kiểm chứng.
+Note: **floating-point sums** can differ in rounding when summation order changes; thus, “exact equality” invariants must be adjusted to numeric types and allowed tolerances. Using `long` (with overflow checks) or appropriate `BigDecimal` simplifies verification.
 
-### 8.2. Không nhân đôi khi phát lại sự kiện
+### 8.2. No Duplication on Event Replay
 
-Trong streaming, cùng một event có thể được gửi lại khi retry hoặc replay. Nếu logic yêu cầu **mỗi `line_id` chỉ được tính một lần**, một test nên phát lại L2:
+In streaming, the same event can be redelivered during retries or replays. If business logic requires **each `line_id` to be counted only once**, a test should replay L2:
 
-- Lần đầu L2 đóng góp `net=4.000`.
-- Lần phát lại cùng `line_id=L2` không được tăng tổng thêm `4.000`.
-- Nếu có event sửa giá trị của L2, kết quả phụ thuộc contract: cập nhật bằng hiệu số/retraction, hoặc lưu phiên bản mới và loại bản cũ.
+- Initially L2 contributes `net=4.000`.
+- Replaying the same `line_id=L2` must not add another `4.000` to the total.
+- If an event amends L2's value, the outcome depends on the contract: update via delta/retraction, or retain the new version and retire the old one.
 
-Điều này cần state/deduplication thật sự hoặc sink idempotent có khóa và chính sách rõ ràng; một phép `sum()` thuần trên danh sách có hai bản sao L2 sẽ **đúng theo multiset đầu vào** nhưng **không đúng với nghiệp vụ đếm event duy nhất**.
+This requires real state/deduplication or a keyed idempotent sink with clear policies; a pure `sum()` over a list containing two copies of L2 is **accurate for the input multiset** yet **wrong for counting unique events**.
 
-## 9. Áp dụng với batch, streaming và xử lý phân tán
+## 9. Applying to Batch, Streaming, and Distributed Processing
 
-Cùng một bảng oracle có thể dùng để kiểm tra nhiều chế độ thực thi; điểm khác nằm ở cách dữ liệu đến và khi nào được coi là hoàn chỉnh.
+The same oracle table can test multiple execution modes; the difference lies in how data arrives and when results are considered complete.
 
-| Hình thức | Cách kiểm thử bằng fixture nhỏ | Điểm cần lưu ý |
-|---|---|---|
-| Batch | Đưa 4 orders + 5 lines vào một lần chạy; so sánh bảng by-day và by-SKU | Tránh join trùng, lọc sai, sort phụ thuộc input |
-| Micro-batch | Chia `L1,L2` và `L3,L4,L5` thành hai đợt; cộng kết quả đúng grain | Không để cùng `order_id` bị đếm hai lần khi merge |
-| Streaming | Phát từng event với thời gian sự kiện đã biết; nhận output theo cửa sổ | Watermark, late data, replay, state lifecycle |
-| Distributed | Phân vùng dòng sang hai worker rồi merge subtotal | Hàm merge phải kết hợp đúng, không nhân đôi, chịu được đổi thứ tự |
-| Pipeline có backpressure | Gửi nhanh hơn tốc độ xử lý trong thời gian ngắn | Không được mất sự kiện hoặc tạo thêm sự kiện trong các chế độ bảo đảm tương ứng |
+| Mode | How to Test with Small Fixture | Things to Watch |
+| --- | --- | --- |
+| Batch | Feed 4 orders + 5 lines in one run; compare by-day and by-SKU tables | Avoid duplicate joins, wrong filters, input-order-dependent sorts |
+| Micro-batch | Split into `L1,L2` and `L3,L4,L5` across two batches; merge at right grain | Do not count the same `order_id` twice during merge |
+| Streaming | Emit each event with known event time; observe windowed outputs | Watermarks, late data, replays, state lifecycle |
+| Distributed | Partition lines across two workers and merge subtotals | Merge function must be associative, avoid double counting, tolerate reordering |
+| Pipeline with backpressure | Emit faster than processing rate briefly | Must not drop or fabricate events under the respective delivery guarantees |
 
-### 9.1. Kiểm thử cửa sổ thời gian nhỏ
+### 9.1. Testing Small Time Windows
 
-Nếu nhóm theo *ngày sự kiện*, cần fixture với timestamp có timezone rõ ràng. Ví dụ, theo múi giờ `Asia/Ho_Chi_Minh`:
+If grouping by *event day*, include a fixture with explicit timezone timestamps. For example, in timezone `Asia/Ho_Chi_Minh`:
 
-| Event time (UTC) | Ngày địa phương UTC+7 |
+| Event time (UTC) | Local Date UTC+7 |
 |---|---|
 | `2026-04-30T16:59:59Z` | 2026-04-30 |
 | `2026-04-30T17:00:00Z` | **2026-05-01** |
 | `2026-05-01T16:59:59Z` | 2026-05-01 |
 | `2026-05-01T17:00:00Z` | **2026-05-02** |
 
-Hai event cách nhau một giây tại ranh giới ngày phải nằm ở hai nhóm ngày khác nhau. Nếu có cửa sổ `[start, end)`, test event đúng `start`, ngay trước `end` và đúng `end` để bảo vệ quy tắc bao hàm ranh giới.
+Two events one second apart across a day boundary must land in different day groups. For `[start, end)` windows, test events exactly at `start`, just before `end`, and exactly at `end` to guard boundary-inclusion rules.
 
-Với dữ liệu đến muộn, không nên đòi “một kết quả cuối cùng” trước khi cửa sổ được đóng theo watermark/chính sách cho phép trễ. Kiểm thử cần phát một chuỗi event và quy định rõ đầu ra nào là bản cập nhật tạm, bản cập nhật lại hoặc bản cuối.
+With late-arriving data, do not demand “one final result” before the window closes according to watermark/allowed lateness policies. Tests should emit a sequence of events and specify which outputs are interim updates, retractions/corrections, or final results.
 
-### 9.2. Kiểm thử phép merge theo phân vùng
+### 9.2. Testing Partitioned Merges
 
-Dữ liệu hợp lệ có thể chia theo dòng:
+Valid data can be partitioned by line:
 
-- Worker A nhận `L1 + L5`: net `20.000 + 12.000 = 32.000`.
-- Worker B nhận `L2 + L3`: net `4.000 + 10.000 = 14.000`.
-- Merge hai subtotal: `32.000 + 14.000 = 46.000`.
+- Worker A gets `L1 + L5`: net `20.000 + 12.000 = 32.000`.
+- Worker B gets `L2 + L3`: net `4.000 + 10.000 = 14.000`.
+- Merge the two subtotals: `32.000 + 14.000 = 46.000`.
 
-Để kiểm tra **số đơn hàng duy nhất**, không cộng các `countDistinct` cục bộ một cách máy móc: O1 có L1 ở worker A và L2 ở worker B. Nếu mỗi worker thấy 2 đơn duy nhất, cộng hai con số sẽ thành 4 thay vì kết quả đúng 3. Cần phân vùng theo `order_id`, merge tập ID, hoặc sử dụng thuật toán/giải pháp đếm distinct phù hợp (có xác định tính chính xác hay xấp xỉ).
+To check **distinct order counts**, never mechanically sum local `countDistinct` values: O1 has L1 on Worker A and L2 on Worker B. If each worker sees 2 distinct orders, summing them gives 4 instead of the right answer 3. Partition by `order_id`, merge ID sets, or use an appropriate distinct-counting algorithm/solution (explicitly deciding exact vs. approximate).
 
-Phép cộng amount là phép tổng hợp **có thể merge theo nhóm** khi dữ liệu không trùng và số học an toàn; phép tính AOV là **metric suy diễn**: merge tổng doanh thu và số đơn đúng grain rồi mới chia, không trung bình cộng AOV cục bộ.
+Summing amounts is an aggregation **mergeable across groups** when data is non-duplicated and arithmetic is safe; AOV is a **derived metric**: merge revenue sums and order counts at the right grain first, then divide—never average local AOVs.
 
-## 10. Checklist để một bài kiểm thử thực sự đáng tin
+## 10. Checklist for a Truly Trustworthy Test
 
-- [ ] Hợp đồng chỉ tiêu nêu rõ đơn vị, trạng thái được phép, cách tính, grain và khóa group.
-- [ ] Fixture đủ nhỏ để tính tay; có cả ca bình thường và ca dễ lỗi (một-nhiều, hủy, discount, hai nhóm).
-- [ ] Kết quả kỳ vọng được lập **độc lập** và ghi rõ công thức cho từng dòng, từng nhóm.
-- [ ] Assert đủ khóa nhóm và đủ chỉ tiêu, không chỉ một tổng cuối.
-- [ ] Kiểm tra `count`, `count distinct` và tập dòng sau join/filter.
-- [ ] Đối soát các hướng tổng hợp (ngày, SKU, toàn bộ) cùng tập dữ liệu.
-- [ ] Có test riêng cho đầu vào rỗng, khóa thiếu, trùng khóa, chia cho 0, giá trị ngoài miền và overflow.
-- [ ] Khi có thời gian, test đúng ranh giới múi giờ và cửa sổ; với streaming kiểm tra late/replay/duplicate.
-- [ ] Khi có phân tán, kiểm tra merge subtotal và grain trước khi đếm distinct.
-- [ ] Test thất bại phải nêu **nhóm nào, expected bao nhiêu, actual bao nhiêu**, để khoanh vùng nhanh.
+- [ ] Metric contracts state units, allowed statuses, formulas, grain, and group keys clearly.
+- [ ] Fixture is small enough to calculate by hand; covers normal and bug-prone cases (one-to-many, cancellations, discounts, two groups).
+- [ ] Expected results are built **independently** with explicit formulas per line and per group.
+- [ ] Assert all group keys and all metrics, not just a single grand total.
+- [ ] Verify `count`, `count distinct`, and post-join/post-filter line sets.
+- [ ] Reconcile across aggregation axes (day, SKU, overall) on the same dataset.
+- [ ] Separate tests exist for empty input, missing keys, duplicate keys, division by zero, out-of-range values, and overflow.
+- [ ] When time is involved, test timezone and window boundaries; in streaming, test late/replay/duplicate events.
+- [ ] When distributed, test subtotal merges and grain before distinct counts.
+- [ ] Failed tests report **which group, expected value, and actual value** for fast root-cause isolation.
 
-**Bài tập tự làm:** sửa fixture bằng cách thêm một đơn `O5`, `PAID` ngày 2026-05-02, có hai dòng: `2 × 7.000` giảm `1.000` và `1 × 3.000` không giảm. Hãy tính tay lại `byDay`, tổng toàn bộ, số đơn duy nhất và AOV, rồi cập nhật **giá trị expected** trong test trước khi chạy. Đáp số đối chiếu: O5 net `16.000`; ngày 02-05 net `28.000`; toàn bộ net `62.000`; số đơn PAID `4`; AOV `15.500 VND/đơn`. Tổng gross toàn bộ `67.000`, discount `5.000`.
+**Self-practice exercise:** modify the fixture by adding an order `O5`, `PAID` on `2026-05-02`, with two lines: `2 × 7.000` with `1.000` discount and `1 × 3.000` with no discount. Hand-calculate `byDay`, overall totals, distinct order count, and AOV, then update the **expected values** in the test before running it. Reference answers: O5 net `16.000`; May 02 net `28.000`; overall net `62.000`; PAID orders `4`; AOV `15.500 VND/order`. Overall gross `67.000`, discount `5.000`.
 
-**Ghi nhớ:** độ tin cậy của kiểm thử tổng hợp đến từ **định nghĩa chỉ tiêu rõ ràng, fixture có dụng ý, phép tính tay độc lập và assertion theo đúng grain**. Khi tập dữ liệu nhỏ đã bóc tách được filter, join và aggregate, ta có nền tảng để kiểm thử pipeline lớn hơn với các vấn đề state, cửa sổ, tải, lỗi và tính đúng khi chạy phân tán.
-
+**Takeaway:** reliability in aggregation testing comes from **clear metric definitions, purposeful fixtures, independent hand calculations, and grain-accurate assertions**. Once small datasets isolate filtering, joining, and aggregation, you have a solid foundation to test larger pipelines with state, windows, load, faults, and distributed correctness.

@@ -1,92 +1,92 @@
-# Chia dữ liệu thành các nhóm xử lý theo điều kiện
+# Splitting Data into Processing Groups by Conditions
 
-> **Chương:** Lọc và định tuyến  
-> **Module:** DATA_PROCESSING — Thiết kế pipeline xử lý dữ liệu qua chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp, kết hợp Java Collections và Stream API. Người học phân biệt batch, streaming và xử lý phân tán, đồng thời giải quyết trạng thái, cửa sổ thời gian, điều tiết tải, lỗi và kiểm chứng kết quả.
+> **Chapter:** Filtering and Routing  
+> **Module:** DATA_PROCESSING — Designing data processing pipelines through normalization, filtering, transformation, grouping, joining, and aggregation, combining Java Collections and the Stream API. Learners distinguish batch, streaming, and distributed processing while handling state, time windows, backpressure, errors, and result verification.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **phân nhánh theo điều kiện** (conditional routing) và phân biệt nó với **lọc bản ghi**, **gom nhóm để tổng hợp** và **phân vùng để xử lý song song**.
-2. Thiết kế tập quy tắc để bản ghi đi tới **đúng một nhánh** (exclusive routing) hoặc **nhiều nhánh đồng thời** (multicast/fan-out), kèm điều kiện ưu tiên và nhánh mặc định.
-3. Xác định điều kiện dựa trên **hợp đồng dữ liệu**: loại sự kiện, trạng thái, giá trị, định danh, đơn vị, thời gian, phiên bản và dữ liệu tham chiếu.
-4. Xử lý rõ ràng các bản ghi **không hợp lệ, không khớp quy tắc, khớp nhiều quy tắc, trùng lặp, đến muộn hoặc gặp lỗi ở nhánh đích**.
-5. Thực hiện ví dụ phân nhánh bằng **Java 17, Collections và Stream API**; đo số bản ghi vào/ra từng nhánh và kiểm chứng tính đúng đắn.
-6. Hiểu khi nào phải dùng **state, checkpoint, backpressure, phân vùng theo khóa và giao dịch/idempotency** trong micro-batch, streaming hoặc xử lý phân tán.
+1. Explain **conditional routing** and distinguish it from **record filtering**, **grouping for aggregation**, and **partitioning for parallel processing**.
+2. Design rule sets so records go to **exactly one branch** (exclusive routing) or **multiple branches concurrently** (multicast/fan-out), with priority order and a default branch.
+3. Define conditions based on a **data contract**: event type, status, values, identifiers, units, time, version, and reference data.
+4. Handle **invalid, unmatched, multi-matched, duplicate, late-arriving records, or destination-branch errors** explicitly.
+5. Implement routing examples using **Java 17, Collections, and the Stream API**; measure input/output counts per branch and verify correctness.
+6. Understand when **state, checkpoints, backpressure, key partitioning, and transactions/idempotency** are required in micro-batch, streaming, or distributed processing.
 
-## 2. Bài toán thực tế: một luồng sự kiện, nhiều công việc
+## 2. Real-World Problem: One Event Stream, Multiple Jobs
 
-Giả sử hệ thống thanh toán cung cấp sự kiện có các trường:
+Suppose a payment system emits events with the following fields:
 
-| Thuộc tính | Ý nghĩa | Ví dụ |
+| Attribute | Meaning | Example |
 | --- | --- | --- |
-| `eventId` | Định danh ổn định của một sự kiện, dùng nhận diện lần gửi lại | EVT-101 |
-| `eventType` | Loại sự kiện nghiệp vụ | CAPTURED, FAILED |
-| `accountId` | Tài khoản liên quan | A01 |
-| `eventTime` | Thời điểm sự kiện xảy ra, định dạng UTC | 2026-11-29T10:00:05Z |
-| `amountVnd` | Số tiền VND của giao dịch/số tiền thử thanh toán theo hợp đồng | 100000 |
-| `currency` | Mã đơn vị tiền | VND |
+| `eventId` | Stable identifier of an event, used to recognize retries | EVT-101 |
+| `eventType` | Business event type | CAPTURED, FAILED |
+| `accountId` | Associated account | A01 |
+| `eventTime` | Time the event occurred, in UTC | 2026-11-29T10:00:05Z |
+| `amountVnd` | Transaction amount or attempted payment amount in VND per contract | 100000 |
+| `currency` | Currency unit code | VND |
 
-Hệ thống cần thực hiện các nhiệm vụ khác nhau:
+The system needs to perform distinct tasks:
 
-- **AGGREGATE:** đưa sự kiện đã thu tiền (`CAPTURED`) vào pipeline tính tổng tiền theo tài khoản/phút.
-- **RISK_REVIEW:** gửi thêm sự kiện `CAPTURED` có số tiền **từ 10.000.000 VND trở lên** tới bước rà soát rủi ro.
-- **FAILURE_MONITOR:** theo dõi sự kiện thanh toán thất bại (`FAILED`); không cộng tiền thử thanh toán vào doanh số đã thu.
-- **AUDIT:** ghi dấu các sự kiện hợp lệ phục vụ truy vết và đối soát, theo quy định quyền truy cập.
-- **QUARANTINE:** cách ly sự kiện thiếu trường bắt buộc, sai schema, sai kiểu hoặc ngoài phạm vi đơn vị tiền được hỗ trợ.
+- **AGGREGATE:** send captured payment events (`CAPTURED`) into the pipeline summing totals per account/minute.
+- **RISK_REVIEW:** additionally send `CAPTURED` events with amount **10,000,000 VND or higher** to risk review.
+- **FAILURE_MONITOR:** track failed payment events (`FAILED`); do not add attempted payment amounts to captured revenue.
+- **AUDIT:** record all valid events for traceability and reconciliation, subject to access controls.
+- **QUARANTINE:** isolate events missing required fields, failing schema, having wrong types, or using unsupported currency units.
 
-Bốn sự kiện minh họa:
+Four illustrative events:
 
-| Sự kiện | Loại | Số tiền | Hợp lệ? | Nhánh được nhận |
+| Event | Type | Amount | Valid? | Receiving Branches |
 | --- | --- | ---: | --- | --- |
-| EVT-101 | CAPTURED | 100.000 VND | Có | AGGREGATE, AUDIT |
-| EVT-102 | CAPTURED | 12.000.000 VND | Có | AGGREGATE, RISK_REVIEW, AUDIT |
-| EVT-103 | FAILED | 50.000 VND | Có | FAILURE_MONITOR, AUDIT |
-| EVT-104 | CAPTURED | 80.000 **USD** | Không, ngoài phạm vi ví dụ | QUARANTINE |
+| EVT-101 | CAPTURED | 100,000 VND | Yes | AGGREGATE, AUDIT |
+| EVT-102 | CAPTURED | 12,000,000 VND | Yes | AGGREGATE, RISK_REVIEW, AUDIT |
+| EVT-103 | FAILED | 50,000 VND | Yes | FAILURE_MONITOR, AUDIT |
+| EVT-104 | CAPTURED | 80,000 **USD** | No, outside example scope | QUARANTINE |
 
-Ở đây **EVT-102 được chuyển đến ba đích có chủ đích**. Số bản ghi nhận ở các nhánh có thể lớn hơn số sự kiện nguồn, vì đó là **fan-out hợp lệ**, không tự động có nghĩa dữ liệu trùng lặp.
+Here **EVT-102 is intentionally routed to three destinations**. Total deliveries received across branches can exceed the number of source events because that is **valid fan-out**, not automatically duplicate data.
 
-Hình dung đường đi:
+Visualizing the paths:
 
 ~~~mermaid
 flowchart LR
-    S["Nguồn sự kiện"] --> V["Parse, validate, normalize"]
-    V -->|"Hợp lệ"| R["Bộ định tuyến theo quy tắc"]
-    V -->|"Không hợp lệ"| Q["QUARANTINE"]
+    S["Event source"] --> V["Parse, validate, normalize"]
+    V -->|"Valid"| R["Rule-based router"]
+    V -->|"Invalid"| Q["QUARANTINE"]
     R -->|"CAPTURED"| A["AGGREGATE"]
-    R -->|"CAPTURED và giá trị >= ngưỡng"| H["RISK_REVIEW"]
+    R -->|"CAPTURED and amount >= threshold"| H["RISK_REVIEW"]
     R -->|"FAILED"| F["FAILURE_MONITOR"]
-    R -->|"Mọi sự kiện hợp lệ"| U["AUDIT"]
+    R -->|"All valid events"| U["AUDIT"]
 ~~~
 
-**Ràng buộc nghiệp vụ rất quan trọng:** sự kiện đã thu tiền có giá trị lớn vẫn phải vào nhánh tổng hợp, ngoài nhánh rà soát. Nếu dùng một chuỗi `if/else if` sai thứ tự khiến giao dịch lớn **chỉ** vào RISK_REVIEW, báo cáo tiền đã thu sẽ thiếu giao dịch đó.
+**Critical business constraint:** high-value captured events must still enter the aggregation branch in addition to the review branch. Using a misordered `if/else if` chain so high-value transactions go **only** to RISK_REVIEW would leave the captured-revenue report missing those transactions.
 
-## 3. Phân biệt lọc, định tuyến, gom nhóm và phân vùng
+## 3. Distinguishing Filtering, Routing, Grouping, and Partitioning
 
-Bốn thao tác thường dùng điều kiện hoặc khóa nhưng có **đích đến và ngữ nghĩa khác nhau**.
+Four operations commonly use conditions or keys yet have **different targets and semantics**.
 
-| Thao tác | Câu hỏi giải quyết | Kết quả đặc trưng |
+| Operation | Question Answered | Typical Result |
 | --- | --- | --- |
-| **Filter** | Bản ghi này có được tiếp tục đi qua pipeline không? | Giữ hoặc loại bản ghi |
-| **Conditional routing** | Bản ghi này đi tới nhánh xử lý nào? | Một hoặc nhiều đích xử lý |
-| **Group-by / aggregation** | Các bản ghi nào cùng khóa để tính chung? | Các nhóm, bộ cộng dồn hoặc kết quả tổng hợp |
-| **Partitioning** | Worker/phân vùng nào nhận khóa này? | Phân phối tải và đồng vị trí trạng thái |
-| **Join** | Bản ghi này kết hợp với bản ghi nào ở nguồn khác? | Bản ghi kết hợp; có thể tăng số hàng |
+| **Filter** | May this record continue down the pipeline? | Keep or drop record |
+| **Conditional routing** | Which processing branch(es) does this record go to? | One or more processing destinations |
+| **Group-by / aggregation** | Which records share a key to compute together? | Groups, accumulators, or aggregated results |
+| **Partitioning** | Which worker/partition receives this key? | Load distribution and state colocation |
+| **Join** | Which record in another source does this record combine with? | Combined records; may increase row count |
 
-Ví dụ cùng một sự kiện `CAPTURED`:
+Example with the same `CAPTURED` event:
 
-1. `filter` chọn các sự kiện đã thu tiền.
-2. `route` đưa nó tới **AGGREGATE**, có thể đồng thời gửi **RISK_REVIEW**.
-3. `groupBy(accountId, minuteWindow)` trong nhánh AGGREGATE tính tổng.
-4. `partitionBy(accountId)` đưa các sự kiện của cùng tài khoản vào cùng phân vùng xử lý trạng thái, nếu hạ tầng dùng quy tắc đó.
+1. `filter` selects captured events.
+2. `route` sends it to **AGGREGATE**, and possibly also **RISK_REVIEW**.
+3. `groupBy(accountId, minuteWindow)` inside the AGGREGATE branch computes totals.
+4. `partitionBy(accountId)` sends events for the same account to the same stateful partition, if the infrastructure uses that rule.
 
-**Định tuyến** là việc chọn **đường xử lý**. Nó không có nghĩa tự động tổng hợp bản ghi, cũng không nhất thiết tạo một phân vùng vật lý riêng. Một nhánh có thể được xử lý trong cùng JVM, bằng một hàng đợi riêng, một topic, một bảng kết quả hoặc một dịch vụ khác.
+**Routing** means selecting **processing paths**. It does not automatically aggregate records, nor does it necessarily create a dedicated physical partition. A branch might execute in the same JVM, via a dedicated queue, a topic, an output table, or another service.
 
-## 4. Hai kiểu phân nhánh: độc quyền và đa đích
+## 4. Two Branching Styles: Exclusive and Multi-Target
 
-### 4.1. Định tuyến độc quyền (exclusive routing)
+### 4.1. Exclusive Routing
 
-**Mỗi bản ghi thuộc đúng một nhánh** trong một bộ quy tắc. Thường dùng với lựa chọn trạng thái cuối cùng:
+**Each record belongs to exactly one branch** within a rule set. Commonly used when assigning a single final status:
 
 ~~~text
 if record invalid       -> QUARANTINE
@@ -95,9 +95,9 @@ else if event FAILED    -> FAILURE_MONITOR
 else                    -> UNSUPPORTED_EVENT
 ~~~
 
-Lúc này cần quyết định **thứ tự ưu tiên**. Ví dụ, kiểm tra dữ liệu hợp lệ phải xảy ra trước phép so ngưỡng số tiền. Nếu điều kiện chồng lấn, một bản ghi phải có cách chọn **duy nhất, có thể dự đoán**.
+Here you must decide **priority order**. For example, data-validity checks must happen before amount-threshold comparisons. If conditions overlap, a record must have a **unique, predictable** selection rule.
 
-Ví dụ phân chia điểm ưu tiên:
+Priority-score bucket example:
 
 ~~~text
 score >= 90           -> PRIORITY_HIGH
@@ -106,103 +106,103 @@ score < 70            -> PRIORITY_LOW
 score null/invalid    -> QUARANTINE
 ~~~
 
-Các khoảng **không chồng lấn**. Điểm đúng 90 đi nhánh HIGH, điểm đúng 70 đi nhánh MEDIUM; phải kiểm thử giá trị tại **ranh giới**.
+Intervals are **non-overlapping**. A score of exactly 90 goes to HIGH, exactly 70 goes to MEDIUM; **boundary** values must be tested.
 
-### 4.2. Định tuyến đa đích (fan-out/multicast)
+### 4.2. Multi-Target Routing (Fan-Out / Multicast)
 
-**Một bản ghi có thể đi tới nhiều nhánh** vì các nhiệm vụ độc lập cùng cần sử dụng nó.
+**One record can travel to multiple branches** because independent tasks all need it.
 
-Ví dụ các quy tắc:
+Example rules:
 
 ~~~text
-Nếu hợp lệ                            -> AUDIT
-Nếu CAPTURED                          -> AGGREGATE
-Nếu CAPTURED và amountVnd >= 10000000 -> RISK_REVIEW
-Nếu FAILED                            -> FAILURE_MONITOR
-Nếu sai dữ liệu                       -> QUARANTINE (chỉ nhánh lỗi)
+If valid                              -> AUDIT
+If CAPTURED                           -> AGGREGATE
+If CAPTURED and amountVnd >= 10000000 -> RISK_REVIEW
+If FAILED                             -> FAILURE_MONITOR
+If invalid data                       -> QUARANTINE (error branch only)
 ~~~
 
-Các điều kiện được đánh giá **độc lập**, tạo tập đích. Khi cần gửi cùng một đích theo nhiều quy tắc, nên hợp nhất đích bằng **set** hoặc cơ chế tương đương, để không tự phát ra hai bản sao không mong muốn trong **cùng một lượt quyết định**.
+Conditions are evaluated **independently**, producing a set of destinations. When multiple rules map to the same destination, deduplicate destinations using a **set** or equivalent mechanism so you do not emit two unwanted copies within **the same decision pass**.
 
-Fan-out không đồng nghĩa phải sao chép payload đầy đủ tới mọi nơi. Có thể gửi **sự kiện tham chiếu với khóa ổn định** hoặc payload rút gọn theo hợp đồng riêng cho từng consumer. Ví dụ hệ thống cảnh báo có thể chỉ cần `eventId`, `accountId`, `amountVnd` và `eventTime`; không tự động được phép nhận mọi trường nhạy cảm của sự kiện gốc.
+Fan-out does not mean copying the full payload everywhere. You can send a **reference event with a stable key** or a trimmed projection per each consumer's contract. For instance, an alerting service may only need `eventId`, `accountId`, `amountVnd`, and `eventTime`, rather than automatically receiving all sensitive fields from the original event.
 
-### 4.3. So sánh nhanh
+### 4.3. Quick Comparison
 
-| Tiêu chí | Exclusive | Fan-out |
+| Criterion | Exclusive | Fan-Out |
 | --- | --- | --- |
-| Số đích mỗi record hợp lệ | Đúng một trong phạm vi phân loại | Một hoặc nhiều, có thể là zero nếu hợp đồng cho phép |
-| Kiểm tra tính đầy đủ | Tổng số record của các nhánh bằng số input đã phân loại | Số bản sao gửi đi có thể vượt input |
-| Quy tắc chồng lấn | Cần ưu tiên hoặc làm điều kiện loại trừ nhau | Có thể cố ý chồng lấn |
-| Ví dụ | Phân loại trạng thái đơn: hợp lệ / lỗi / không hỗ trợ | Vừa cập nhật báo cáo, vừa audit và cảnh báo |
-| Rủi ro | Nhánh trước nuốt mất bản ghi của nhánh sau | Ghi trùng ở cùng đích, chậm một nhánh ảnh hưởng toàn luồng |
+| Destinations per valid record | Exactly one within the classification scope | One or more; possibly zero if contract permits |
+| Completeness check | Sum of branch counts equals classified input count | Emitted copies may exceed input count |
+| Overlapping rules | Requires priorities or mutually exclusive conditions | May intentionally overlap |
+| Example | Order status classification: valid / invalid / unsupported | Updating report, auditing, and alerting simultaneously |
+| Risks | Earlier branch swallows records meant for later branches | Duplicate writes at same destination; one slow branch stalls the whole stream |
 
-Không trộn hai kiểu một cách tùy tiện: trước tiên có thể **exclusive** để chia **hợp lệ / không hợp lệ**, rồi **fan-out** các sự kiện hợp lệ tới những nhánh nghiệp vụ.
+Do not mix both styles arbitrarily: first use **exclusive** routing to split **valid / invalid**, then **fan-out** valid events to business branches.
 
-## 5. Viết điều kiện từ hợp đồng dữ liệu
+## 5. Writing Conditions from a Data Contract
 
-### 5.1. Từ yêu cầu nghiệp vụ đến predicate
+### 5.1. From Business Requirement to Predicate
 
-**Predicate** là hàm trả lời một điều kiện đúng hay sai đối với một bản ghi đã được chuẩn hóa.
+A **predicate** is a function returning true or false for a normalized record.
 
-Ví dụ:
+Example:
 
 ~~~text
-isCaptured(e) = e.eventType == CAPTURED
-isFailed(e)   = e.eventType == FAILED
-isHighValue(e)= e.eventType == CAPTURED
-                AND e.currency == VND
-                AND e.amountVnd >= 10000000
+isCaptured(e)  = e.eventType == CAPTURED
+isFailed(e)    = e.eventType == FAILED
+isHighValue(e) = e.eventType == CAPTURED
+                 AND e.currency == VND
+                 AND e.amountVnd >= 10000000
 ~~~
 
-Điều kiện `amountVnd >= 10000000` **chỉ có nghĩa** khi số tiền có đơn vị VND và là **số nguyên hợp lệ**. Nếu nhập từ nguồn có `amountInCents` hoặc `currency=USD`, một phép so sánh số học trực tiếp sẽ dẫn đến phân loại sai.
+The condition `amountVnd >= 10000000` **only makes sense** when the amount is in VND and is a **valid integer**. If an input source carries `amountInCents` or `currency=USD`, a direct numeric comparison misclassifies records.
 
-Quy tắc định tuyến phải quy định:
+Routing rules must specify:
 
-| Thành phần | Câu hỏi cần xác nhận |
+| Component | Questions to Confirm |
 | --- | --- |
-| **Nguồn dữ liệu** | Trường do hệ thống nào xác nhận? Đã qua schema validation chưa? |
-| **Kiểu và nullability** | Trường có thể null/missing/sai kiểu không? Nếu có, nhánh nào xử lý? |
-| **Ngữ nghĩa** | `FAILED` là thanh toán thất bại hay một loại lỗi truyền dữ liệu? |
-| **Đơn vị và miền giá trị** | VND hay loại tiền khác? Ngưỡng tính cả giá trị bằng ngưỡng? |
-| **Phiên bản hợp đồng** | Producer có thay tên/kiểu/ý nghĩa trường không? |
-| **Thứ tự ưu tiên** | Có quy tắc bao phủ nhau? Có nhánh mặc định? |
-| **Số đích mong đợi** | Exclusive hay fan-out? Có được phép không có đích? |
-| **Phân biệt thời gian** | Điều kiện dùng event time, ingestion time hay processing time? |
-| **Tính lặp lại an toàn** | Kết quả có ổn định khi replay cùng sự kiện không? |
+| **Data source** | Which system verified the fields? Have they passed schema validation? |
+| **Types and nullability** | Can fields be null/missing/wrong-type? If so, which branch handles them? |
+| **Semantics** | Does `FAILED` mean failed payment or a data-transmission failure? |
+| **Units and domain** | VND or another currency? Does threshold include equality? |
+| **Contract version** | Did the producer change field names, types, or meanings? |
+| **Priority order** | Do rules overlap? Is there a default branch? |
+| **Expected destinations** | Exclusive or fan-out? Is zero destinations allowed? |
+| **Time basis** | Do conditions use event time, ingestion time, or processing time? |
+| **Replay safety** | Are results stable when replaying the same event? |
 
-### 5.2. Bản ghi sai không được ép thành điều kiện “false” một cách mù quáng
+### 5.2. Invalid Records Must Not Be Blindly Coerced to "False"
 
-Giả sử sự kiện thiếu `amountVnd`. Nếu code viết:
+Suppose an event is missing `amountVnd`. If code writes:
 
 ~~~java
-// Dễ làm sai hợp đồng nếu null được hiểu là 0.
+// Risk breaking the contract if null is interpreted as 0.
 long amount = rawAmount == null ? 0L : rawAmount;
 boolean highValue = amount >= 10_000_000L;
 ~~~
 
-Bản ghi thiếu số tiền sẽ bị phân loại là “không giá trị cao” thay vì **không đủ dữ liệu để quyết định**. Với khoản thu, thiếu số tiền còn khiến việc tính tổng sai. Vì vậy:
+The record missing an amount gets classified as "not high value" instead of **insufficient data to decide**. For revenue, a missing amount also corrupts sums. Therefore:
 
-- **Dữ liệu hợp lệ nhưng không khớp quy tắc**: chuyển nhánh mặc định hoặc bỏ qua có thống kê, theo hợp đồng.
-- **Dữ liệu không hợp lệ**: đưa vào quarantine/reject hoặc dừng xử lý, theo chính sách.
-- **Hệ thống đích tạm thời lỗi**: retry hoặc điều tiết tải; không nên xem như dữ liệu nguồn sai.
+- **Valid data not matching a rule**: send to a default branch or skip with counters, per contract.
+- **Invalid data**: route to quarantine/reject or halt processing, per policy.
+- **Temporary destination-system failure**: retry or apply backpressure; do not treat it as bad source data.
 
-Các nhóm lỗi có cách khắc phục khác nhau. Việc gửi tất cả lỗi vào cùng một “nhánh bỏ qua” khiến khó đối soát và có thể mất dữ liệu.
+Error categories have different remediation paths. Dumping all failures into one "skip branch" hampers reconciliation and risks data loss.
 
-### 5.3. Nhánh mặc định và khả năng bao phủ
+### 5.3. Default Branches and Completeness
 
-Với exclusive routing, mọi trạng thái hợp lệ phải khớp **một nhánh hoặc một nhánh mặc định đã định nghĩa rõ**. Ví dụ nếu nguồn bất ngờ thêm `REFUNDED`:
+With exclusive routing, every valid state must match **a branch or a well-defined default branch**. For instance, if the source unexpectedly adds `REFUNDED`:
 
-- Nếu pipeline **chưa hỗ trợ loại sự kiện đó**, chuyển `UNSUPPORTED_EVENT` hoặc quarantine tùy hợp đồng.
-- Nếu pipeline cho phép bỏ qua theo phạm vi KPI, ghi rõ `REFUNDED` là ngoài phạm vi, **đếm số bị lọc**.
-- Nếu sự kiện mới làm thay đổi ý nghĩa chỉ tiêu, phải cập nhật quy tắc và phiên bản hợp đồng; không tự gộp vào `FAILED`.
+- If the pipeline **does not yet support that event type**, route to `UNSUPPORTED_EVENT` or quarantine per contract.
+- If the pipeline permits ignoring it per KPI scope, explicitly mark `REFUNDED` as out of scope and **count filtered records**.
+- If the new event alters metric definitions, update rules and contract version; never silently lump it into `FAILED`.
 
-Với fan-out, cần quy định trường hợp **không có nhánh nào nhận**. Trong ví dụ này, mọi bản ghi hợp lệ luôn vào **AUDIT**, nên tập đích của bản ghi hợp lệ không rỗng. Đây là một bất biến dễ kiểm chứng.
+With fan-out, define the **zero-destination** case. In this example, every valid record always goes to **AUDIT**, so the destination set for valid records is non-empty. That is an easily testable invariant.
 
-## 6. Java 17: bộ định tuyến đa đích có validation
+## 6. Java 17: Multi-Target Router with Validation
 
-Ví dụ sau là một chương trình **tự chứa** mô phỏng tập sự kiện nhỏ. Nó dùng **record**, **enum**, **EnumSet**, **Stream API** và **Collectors** để minh họa phân nhánh độc lập. Mọi sự kiện được kiểm tra trước; bản lỗi chỉ đi QUARANTINE, bản hợp lệ có thể đi một hoặc nhiều nhánh.
+The following example is a **self-contained** program simulating a small set of events. It uses **records**, **enums**, **EnumSet**, the **Stream API**, and **Collectors** to illustrate independent branching. Every event is validated first; invalid ones go only to QUARANTINE, while valid ones can go to one or multiple branches.
 
-Đối với ví dụ này, giả định `eventId` đại diện cho một sự kiện duy nhất, số tiền là số nguyên VND, sự kiện `CAPTURED` có số tiền dương và `FAILED` có thể mang giá trị thử thanh toán không âm. Chương trình **chưa xử lý dedup** qua các lần chạy hoặc ghi tới hệ thống ngoài.
+For this example, assume `eventId` represents a unique event, amounts are whole VND, `CAPTURED` events have positive amounts, and `FAILED` events may carry non-negative attempted amounts. The program **does not yet handle cross-run deduplication** or writing to external systems.
 
 ~~~java
 import java.time.Instant;
@@ -308,7 +308,7 @@ public class ConditionalRoutingExample {
     }
 
     static Set<Destination> routesFor(PaymentEvent event) {
-        // Áp dụng nhiều điều kiện độc lập (fan-out).
+        // Apply multiple independent conditions (fan-out).
         EnumSet<Destination> routes =
             EnumSet.of(Destination.AUDIT);
 
@@ -332,8 +332,8 @@ public class ConditionalRoutingExample {
                 event.eventId(), event, routesFor(event), null
             );
         } catch (IllegalArgumentException ex) {
-            // Chỉ xuất ID và mã lỗi; dữ liệu gốc phải được
-            // cách ly theo cơ chế bảo vệ riêng của nguồn.
+            // Output only ID and error code; raw data must be
+            // quarantined via the source's dedicated protection mechanism.
             return new RoutingDecision(
                 raw.eventId(),
                 null,
@@ -398,7 +398,7 @@ public class ConditionalRoutingExample {
 }
 ~~~
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
 EVT-101 -> [AGGREGATE, AUDIT]
@@ -409,28 +409,28 @@ Counts: {AGGREGATE=2, RISK_REVIEW=1, FAILURE_MONITOR=1, AUDIT=3, QUARANTINE=1}
 Captured total: 12100000
 ~~~
 
-### 6.1. Phân tích các quyết định
+### 6.1. Analyzing the Design Choices
 
-- **`validate`** kiểm tra ID, account, loại sự kiện, đơn vị, số tiền và event time trước khi định tuyến. `USD` trong ví dụ không thuộc hợp đồng nên đến QUARANTINE.
-- **`routesFor`** chỉ nhận một `PaymentEvent` đã hợp lệ, trả **tập đích**; đây là hàm thuần (pure function), có thể kiểm thử độc lập và tái hiện kết quả.
-- **`EnumSet`** ngăn trùng tên đích trong cùng một quyết định. `Set.copyOf` cung cấp tập không sửa được cho consumer; thứ tự hiển thị được sắp xếp bằng `sorted()`.
-- **AUDIT** được thêm cho mọi sự kiện hợp lệ, kể cả `FAILED`. **QUARANTINE** là nhánh độc quyền cho lỗi validation, không đồng thời đi AGGREGATE.
-- **`flatMap`** mở rộng các quyết định đa đích thành các đích riêng để **đếm số thông điệp logic** cần gửi. Số lượt gửi có thể lớn hơn số event.
-- **Captured total** chỉ lấy nhánh AGGREGATE. `FAILED` không phải khoản thu đã thành công; `EVT-102` được cộng **một lần** dù xuất hiện ở ba đích khác nhau.
-- Ví dụ `toList()` chỉ phù hợp bộ dữ liệu nhỏ; nó **giữ toàn bộ quyết định trong bộ nhớ**. Với nguồn lớn, cần xử lý từng quyết định và ghi vào sink hoặc dùng buffer có giới hạn.
+- **`validate`** checks ID, account, event type, currency, amount, and event time before routing. `USD` in this example violates the contract and goes to QUARANTINE.
+- **`routesFor`** accepts only a validated `PaymentEvent` and returns a **destination set**; it is a pure function, independently testable and reproducible.
+- **`EnumSet`** prevents duplicate destination names within the same decision. `Set.copyOf` supplies an unmodifiable set to consumers; display order is sorted via `sorted()`.
+- **AUDIT** is added for every valid event, including `FAILED`. **QUARANTINE** is an exclusive branch for validation errors and never co-occurs with AGGREGATE.
+- **`flatMap`** expands multi-target decisions into individual destinations to **count logical deliveries** to send. Delivery count can exceed event count.
+- **Captured total** includes only the AGGREGATE branch. `FAILED` is not a captured amount; `EVT-102` is added **once** despite appearing at three different destinations.
+- Calling `toList()` only fits small datasets; it **holds all decisions in memory**. For large sources, process one decision at a time and write to sinks or use bounded buffers.
 
-**Giới hạn của ví dụ:** không sử dụng broker, cơ sở dữ liệu hoặc checkpoint; không có schema registry, cơ chế dedup bền vững hay tác vụ gửi đa đích thật. Nếu một `eventId` xuất hiện hai lần trong input, code hiện tại sẽ tạo **hai RoutingDecision** tương ứng. Việc chống trùng khi phát lại là trách nhiệm cần bổ sung vào pipeline thực tế, không thể được giải quyết chỉ bằng `Set<Destination>`.
+**Example limitations:** uses no broker, database, or checkpoints; has no schema registry, durable deduplication, or real multi-target delivery jobs. If the same `eventId` appears twice in input, current code produces **two corresponding RoutingDecisions**. Deduplicating replays is a responsibility that must be added in a production pipeline and cannot be solved solely by `Set<Destination>`.
 
-### 6.2. Nếu muốn chia nhánh độc quyền
+### 6.2. If You Need Exclusive Branching
 
-Một pipeline khác có thể chỉ cần **một** nhánh theo mức ưu tiên:
+Another pipeline might need **only one** branch by priority level:
 
 ~~~java
 enum PriorityBucket {
     HIGH, NORMAL, INVALID
 }
 
-// Sau validation; ví dụ cho sự kiện CAPTURED:
+// Post-validation; example for CAPTURED events:
 static PriorityBucket classifyCaptured(Long amountVnd) {
     if (amountVnd == null || amountVnd < 0) {
         return PriorityBucket.INVALID;
@@ -442,13 +442,13 @@ static PriorityBucket classifyCaptured(Long amountVnd) {
 }
 ~~~
 
-Đây là đoạn mã minh họa độc lập, không đưa thêm định nghĩa `enum` vào chương trình đầy đủ ở mục 6. Nó làm rõ **thứ tự kiểm tra** và điểm ranh giới. `10.000.000` vào HIGH; `9.999.999` vào NORMAL; null/âm vào INVALID. Với nghiệp vụ thu tiền trong ví dụ trước, còn cần điều kiện `CAPTURED > 0` trước khi áp dụng phân loại này.
+This is a standalone illustrative snippet, not an added `enum` definition inside section 6's complete program. It highlights **check ordering** and boundary points. `10,000,000` goes to HIGH; `9,999,999` goes to NORMAL; null/negative goes to INVALID. For the payment-capture business logic in the prior example, you also need `CAPTURED > 0` before applying this classification.
 
-## 7. SQL và Java Streams: diễn đạt điều kiện
+## 7. SQL and Java Streams: Expressing Conditions
 
-### 7.1. `CASE WHEN` thường tạo một nhãn độc quyền
+### 7.1. `CASE WHEN` Typically Produces an Exclusive Label
 
-Ví dụ bảng đã được validate có các trường `event_type`, `amount_vnd` và `currency`:
+Suppose a validated table has `event_type`, `amount_vnd`, and `currency`:
 
 ~~~sql
 SELECT
@@ -467,32 +467,32 @@ FROM validated_payment_events
 WHERE currency = 'VND';
 ~~~
 
-`CASE` chọn **nhánh khớp đầu tiên** trong thứ tự điều kiện. Điều kiện giá trị cao phải đặt trước điều kiện tổng quát `CAPTURED`; nếu đảo lại, giao dịch giá trị cao đều có nhãn NORMAL_CAPTURED.
+`CASE` picks the **first matching branch** in condition order. The high-value condition must precede the general `CAPTURED` condition; reversing them would label all high-value transactions as NORMAL_CAPTURED.
 
-Đoạn SQL trên là ví dụ **gắn một nhãn route** cho bản ghi; nó **chưa thực hiện gửi** bản ghi tới nhiều bảng hay topic, và `WHERE currency='VND'` chỉ lọc dữ liệu. Nếu giá trị tiền sai hoặc thiếu, phải thực hiện validation/quarantine theo hợp đồng thay vì âm thầm để `CASE` rơi vào nhánh ELSE.
+This SQL snippet only illustrates **assigning a single route label** to a record; it **does not yet dispatch** records to multiple tables or topics, and `WHERE currency='VND'` merely filters rows. If amounts are invalid or missing, perform validation/quarantine per contract instead of letting `CASE` quietly fall into ELSE.
 
-### 7.2. Fan-out có thể biểu diễn bằng nhiều nhánh truy vấn
+### 7.2. Fan-Out Can Be Expressed with Multiple Query Branches
 
-Nếu một giao dịch CAPTURED có giá trị lớn cần được đưa vào **hai đầu ra**, có thể thiết kế hai phép chọn độc lập từ cùng dữ liệu đã validate:
+If a high-value CAPTURED transaction must go to **two outputs**, you can define two independent selections over the same validated dataset:
 
 ~~~sql
--- Nhánh tổng hợp: tất cả khoản đã thu.
+-- Aggregation branch: all captured payments.
 SELECT event_id, account_id, occurred_at, amount_vnd
 FROM validated_payment_events
 WHERE event_type = 'CAPTURED';
 
--- Nhánh rà soát: tập con của các khoản đã thu.
+-- Review branch: subset of captured payments.
 SELECT event_id, account_id, occurred_at, amount_vnd
 FROM validated_payment_events
 WHERE event_type = 'CAPTURED'
   AND amount_vnd >= 10000000;
 ~~~
 
-Bản ghi xuất hiện ở **cả hai result set** là chủ ý nghiệp vụ. Nếu ghi hai kết quả vào **cùng một bảng mà không có khóa phân biệt loại đích**, sẽ có nguy cơ trùng dữ liệu; cần tách sink hoặc giữ `routeName`/khóa xuất bản thích hợp.
+Records appearing in **both result sets** is intentional by business design. Writing both outputs into **the same table without a destination-distinguishing key** risks duplicate records; separate sinks or keep `routeName`/an appropriate publication key.
 
-### 7.3. Predicate trong Stream API
+### 7.3. Predicates in the Stream API
 
-Với `List<PaymentEvent>` đã chuẩn hóa, biểu thức sau có thể tạo một tập con:
+Given a normalized `List<PaymentEvent>`, this expression creates a subset:
 
 ~~~java
 List<PaymentEvent> captured = events.stream()
@@ -500,264 +500,264 @@ List<PaymentEvent> captured = events.stream()
     .toList();
 ~~~
 
-Đây chỉ là ví dụ **dùng các kiểu đã định nghĩa ở mục 6 trong cùng lớp/phạm vi**, không phải chương trình độc lập. Nếu cần mọi nhánh, có thể tạo **RoutingDecision** một lần cho mỗi record và mở rộng `destinations` bằng `flatMap` như ở mục 6. Tránh chạy lại validation và gọi API ngoài nhiều lần trong các predicate vì chúng có thể gây chênh lệch giữa các nhánh.
+This snippet simply **uses the types defined in section 6 within the same class/scope**, not as a standalone program. When all branches are needed, create a **RoutingDecision** once per record and expand `destinations` with `flatMap` as in section 6. Avoid re-running validation or calling external APIs repeatedly inside multiple predicates, which can introduce discrepancies across branches.
 
-## 8. Ranh giới trách nhiệm và cách xử lý lỗi
+## 8. Responsibility Boundaries and Error Handling
 
-Một nhánh định tuyến nên có **hợp đồng đầu vào/đầu ra riêng**. Ví dụ:
+Each routing branch should have its own **input/output contract**. For example:
 
-| Nhánh | Điều kiện nhận | Output / sink | Lỗi đặc trưng |
+| Branch | Admission Condition | Output / Sink | Typical Errors |
 | --- | --- | --- | --- |
-| AGGREGATE | CAPTURED hợp lệ | Dữ liệu đầu vào cho tổng theo tài khoản/phút | Lỗi state/window, sink không ghi được |
-| RISK_REVIEW | CAPTURED hợp lệ, từ ngưỡng rủi ro | Hàng đợi rà soát với ID/metadata vừa đủ | Consumer chậm, gửi cảnh báo lặp |
-| FAILURE_MONITOR | FAILED hợp lệ | Hàng đợi thống kê thất bại | Không có độ trễ mong muốn, lỗi phân loại |
-| AUDIT | Mọi sự kiện hợp lệ | Sổ truy vết có quyền truy cập | Ghi thiếu, rò rỉ trường không được phép |
-| QUARANTINE | Bản ghi không hợp lệ/không hỗ trợ | Kho cách ly và mã lỗi, thời gian, ID nguồn | Dữ liệu độc hại, lưu vô hạn, không xử lý lại |
+| AGGREGATE | Valid CAPTURED | Input data for per-account/minute totals | State/window errors, sink write failures |
+| RISK_REVIEW | Valid CAPTURED, ≥ risk threshold | Review queue with just enough ID/metadata | Slow consumer, duplicate alerts |
+| FAILURE_MONITOR | Valid FAILED | Failure-tracking queue | Missing expected latency, misclassification |
+| AUDIT | All valid events | Access-controlled audit ledger | Missing writes, unauthorized field leakage |
+| QUARANTINE | Invalid/unsupported records | Quarantine store with error code, time, source ID | Poison records, unbounded storage, no reprocessing |
 
-### 8.1. Ba nhóm lỗi không nên gộp làm một
+### 8.1. Three Error Categories That Must Not Be Merged
 
-1. **Lỗi nội dung (data error):** sai schema, thiếu trường bắt buộc, đơn vị tiền không hỗ trợ. Có thể cách ly để điều tra hoặc sửa nguồn.
-2. **Lỗi tạm thời của hệ thống (transient error):** mạng lỗi, broker hoặc sink quá tải. Cần retry có giới hạn, backoff, điều tiết hoặc phát lại từ offset.
-3. **Lỗi quy tắc nghiệp vụ (rule conflict/drift):** thay đổi định nghĩa trạng thái, thêm loại event mới, hai quy tắc exclusive cùng khớp nhưng chưa công bố ưu tiên. Cần giám sát, cập nhật contract và xác nhận owner.
+1. **Data error:** schema mismatch, missing required field, unsupported currency. Can be quarantined for investigation or source remediation.
+2. **Transient system error:** network glitch, overloaded broker or sink. Requires bounded retries, backoff, throttling, or offset replay.
+3. **Business rule error (rule conflict/drift):** changed status definitions, new event type added, two exclusive rules matching without published priority. Requires monitoring, contract updates, and owner confirmation.
 
-Nếu gửi lại liên tục một record sai cố định, có thể tạo **poison message** khiến một partition không tiến triển. Nếu bỏ toàn bộ lỗi ghi sink vào QUARANTINE và coi offset đã hoàn thành, có thể làm mất dữ liệu hợp lệ. Đường lỗi phải phản ánh **nguyên nhân và khả năng khôi phục**.
+Retrying a permanently malformed record endlessly creates a **poison message** stalling a partition. Dumping all sink write failures into QUARANTINE while marking the offset complete drops valid data. Error paths must reflect **root cause and recoverability**.
 
-### 8.2. Dữ liệu nhạy cảm và phân quyền
+### 8.2. Sensitive Data and Access Control
 
-Các nhánh khác nhau có nhu cầu dữ liệu khác nhau. Ví dụ nhánh RISK_REVIEW cần số tiền và một định danh tham chiếu, còn nhánh AGGREGATE chỉ cần trường để tổng hợp. Không nên gửi toàn bộ thông tin khách hàng nhạy cảm tới mọi consumer chỉ vì có fan-out.
+Different branches have different data needs. For instance, RISK_REVIEW needs the amount and a reference identifier, whereas AGGREGATE only needs fields for summing. Never broadcast full sensitive customer details to every consumer simply because fan-out exists.
 
-Áp dụng **projection theo allowlist** ở ranh giới từng đích, giới hạn quyền truy cập và lưu vết. Log lỗi nên chứa mã lỗi, `eventId`, version và vị trí nguồn thay cho việc in nguyên payload; kho QUARANTINE nếu giữ raw phải có bảo vệ và thời hạn lưu phù hợp.
+Apply **allowlist projection** at each destination boundary, restrict access permissions, and maintain audit trails. Error logs should contain error code, `eventId`, version, and source position rather than printing entire payloads; if QUARANTINE stores raw payloads, protect them and enforce retention limits.
 
-## 9. Đảm bảo không bỏ sót hoặc cộng trùng khi chạy lại
+## 9. Ensuring No Dropped or Double-Counted Records on Re-Runs
 
-### 9.1. Duy trì quyết định định tuyến ổn định
+### 9.1. Keeping Routing Decisions Stable
 
-Một quyết định định tuyến nên phụ thuộc vào **các thuộc tính đã xác thực và phiên bản quy tắc rõ ràng**. Ví dụ, nếu ngưỡng RISK_REVIEW đổi từ 10 triệu lên 5 triệu VND:
+A routing decision should depend on **validated attributes and an explicit rule version**. For example, if the RISK_REVIEW threshold changes from 10M to 5M VND:
 
-- Sự kiện cũ chạy lại với **ruleVersion cũ** cần cho cùng quyết định như trước, nếu mục tiêu là tái dựng lịch sử.
-- Nếu mục tiêu là **tính lại theo quy tắc mới**, phải công bố phạm vi backfill và xử lý idempotency/output version để không gửi cảnh báo sai hoặc nhân bản kết quả.
-- Quy tắc dùng **giờ hệ thống hiện tại** có thể làm kết quả khác nhau giữa lần xử lý và replay; cần quy định rõ thời gian nào được dùng.
+- Old events re-run with the **old `ruleVersion`** must yield the same decisions as before when the goal is historical reproduction.
+- If the goal is **recomputing under the new rule**, announce the backfill scope and handle idempotency/output versioning so you do not fire false alerts or duplicate results.
+- Rules reading **current system clock** can yield different outputs between initial run and replay; specify which clock is used.
 
-Có thể biểu diễn khóa quyết định như `(eventId, ruleVersion)`. Điều này giúp kiểm tra phiên bản chính sách, nhưng **không tự giải quyết tính đúng một lần ở nhiều sink**.
+You can represent a decision key such as `(eventId, ruleVersion)`. That helps track policy versions, though it **does not by itself solve exactly-once across multiple sinks**.
 
-### 9.2. At-least-once và fan-out
+### 9.2. At-Least-Once and Fan-Out
 
-Giả sử EVT-102 cần gửi tới AGGREGATE, RISK_REVIEW và AUDIT. Hệ thống ghi thành công AGGREGATE và AUDIT nhưng **chết trước khi xác nhận RISK_REVIEW**.
+Suppose EVT-102 must go to AGGREGATE, RISK_REVIEW, and AUDIT. The system writes AGGREGATE and AUDIT successfully yet **crashes before confirming RISK_REVIEW**.
 
-Khi phát lại, có thể xảy ra:
+On replay, the following can happen:
 
-- AGGREGATE nhận EVT-102 lần nữa và **cộng đôi** nếu sink chỉ thực hiện “cộng thêm”.
-- AUDIT ghi hai dòng cho cùng event nếu thiếu khóa idempotency.
-- RISK_REVIEW nhận bản đầu tiên hoặc bản gửi lại, có thể phát cảnh báo lặp.
+- AGGREGATE receives EVT-102 again and **double-counts** if the sink merely performs an additive increment.
+- AUDIT writes two rows for the same event if an idempotency key is missing.
+- RISK_REVIEW receives the first or re-sent copy, potentially triggering duplicate alerts.
 
-Một thiết kế an toàn có thể sử dụng:
+A safe design can use:
 
-1. **Khóa sự kiện ổn định:** `eventId` hoặc khóa nghiệp vụ kèm revision khi dữ liệu có cập nhật.
-2. **Khóa bản giao có đích:** ví dụ `(eventId, destination, ruleVersion)` nếu phù hợp với cách quản lý kết quả và replay.
-3. **Outbox/transactional publish** trong phạm vi hạ tầng cho phép để không mất quyết định sau khi cập nhật trạng thái nguồn.
-4. **Mỗi consumer idempotent:** sink dùng upsert/unique key, trạng thái đã xử lý hoặc cơ chế giao dịch/checkpoint nhất quán.
-5. **Quan sát và đối soát từng nhánh:** trạng thái đã nhận, thành công, lỗi retry và DLQ theo đích.
+1. **Stable event keys:** `eventId` or business key with revision when records update.
+2. **Per-destination delivery keys:** e.g., `(eventId, destination, ruleVersion)` when suited to result management and replays.
+3. **Outbox/transactional publish** where infrastructure supports it so decisions are not lost after updating source progress.
+4. **Every consumer is idempotent:** sinks use upserts/unique keys, processed-ID state, or consistent transactions/checkpoints.
+5. **Per-branch observability and reconciliation:** received, succeeded, retrying, and DLQ states per destination.
 
-**Exactly-once end-to-end** không tự xuất hiện chỉ vì bộ định tuyến tạo một `RoutingDecision` cho mỗi bản ghi hoặc framework hỗ trợ checkpoint nội bộ. Phải xác nhận tính nhất quán qua **nguồn, trạng thái, đường gửi và từng sink**.
+**End-to-end exactly-once** does not appear automatically just because the router creates one `RoutingDecision` per record or a framework supports internal checkpoints. Consistency must be verified across **source, state, delivery paths, and every sink**.
 
-### 9.3. Fan-out không phải dữ liệu bị trùng
+### 9.3. Fan-Out Is Not Duplicate Data
 
-Với bốn sự kiện mẫu:
-
-~~~text
-Nguồn:                   4 sự kiện
-  Hợp lệ:                3 sự kiện
-  Không hợp lệ:          1 sự kiện
-
-Số lượt giao tới nhánh:
-  AGGREGATE:             2
-  RISK_REVIEW:           1
-  FAILURE_MONITOR:       1
-  AUDIT:                 3
-  QUARANTINE:            1
-  Tổng lượt giao logic:  8
-~~~
-
-**Không có mâu thuẫn giữa 4 sự kiện nguồn và 8 lượt giao logic.** Một sự kiện hợp lệ có thể thuộc nhiều nhánh; khi đối soát cần phân biệt **số sự kiện duy nhất** với **số lần gửi tới từng đích**.
-
-Các bất biến quan trọng:
-
-- Mỗi sự kiện nguồn qua validation được phân loại **hợp lệ hoặc không hợp lệ**, không đồng thời cả hai.
-- Mọi sự kiện hợp lệ trong ví dụ có **AUDIT**; mọi sự kiện không hợp lệ chỉ đi **QUARANTINE**.
-- Mọi `CAPTURED` hợp lệ có **AGGREGATE**; mọi `FAILED` hợp lệ có **FAILURE_MONITOR** và không có AGGREGATE.
-- Mọi `CAPTURED` hợp lệ có `amountVnd >= 10_000_000` có **RISK_REVIEW**; dưới ngưỡng thì không.
-- Trong một quyết định, **mỗi đích chỉ xuất hiện một lần**, dù có nhiều điều kiện dẫn đến cùng đích.
-
-## 10. Event time, cửa sổ và điều kiện phụ thuộc trạng thái
-
-Các ví dụ đến đây dùng điều kiện **trên một bản ghi**, có thể tính độc lập. Một số quy tắc cần **trạng thái qua nhiều sự kiện**, ví dụ “tài khoản có từ ba giao dịch thất bại trở lên trong năm phút” hoặc “tổng giao dịch vượt 50 triệu VND trong một cửa sổ”.
-
-### 10.1. Quy tắc theo cửa sổ là một phép tổng hợp trước khi định tuyến
+With the four sample events:
 
 ~~~text
-Dòng sự kiện FAILED
-    -> nhóm theo accountId
-    -> cửa sổ event time 5 phút
-    -> đếm số thất bại hợp lệ
-    -> nếu count >= 3 -> ALERT
-       ngược lại     -> chỉ cập nhật state
+Source:                      4 events
+  Valid:                     3 events
+  Invalid:                   1 event
+
+Deliveries per branch:
+  AGGREGATE:                 2
+  RISK_REVIEW:               1
+  FAILURE_MONITOR:           1
+  AUDIT:                     3
+  QUARANTINE:                1
+  Total logical deliveries:  8
 ~~~
 
-Đây không còn là predicate `filter` thuần túy trên một sự kiện. Cần định nghĩa **khóa trạng thái, cửa sổ, sự kiện đến muộn, chính sách đóng cửa sổ và cách xử lý cập nhật kết quả**.
+**There is no contradiction between 4 source events and 8 logical deliveries.** A single valid event can belong to multiple branches; when reconciling, distinguish **unique events** from **per-destination deliveries**.
 
-Không nên dùng `List.stream().filter(...)` với biến đếm toàn cục chia sẻ giữa nhiều luồng mà không có thiết kế đồng bộ; kết quả có thể phụ thuộc thứ tự và concurrency. Trong hệ thống phân tán, trạng thái theo `accountId` phải được phân vùng/đồng bộ nhất quán.
+Key invariants:
 
-### 10.2. Event time khác processing time
+- Each source event passing through validation is classified as **valid or invalid**, never both.
+- Every valid event in the example has **AUDIT**; every invalid event goes only to **QUARANTINE**.
+- Every valid `CAPTURED` has **AGGREGATE**; every valid `FAILED` has **FAILURE_MONITOR** and not AGGREGATE.
+- Every valid `CAPTURED` with `amountVnd >= 10_000_000` has **RISK_REVIEW**; below threshold does not.
+- Within a single decision, **each destination appears at most once**, even if multiple conditions point to the same destination.
 
-Giả sử giao dịch xảy ra lúc 10:00:55 UTC nhưng đến bộ xử lý lúc 10:02:20 UTC. Nếu quy tắc “đếm thất bại trong phút giao dịch”, phải dùng **event time** từ nguồn đã được xác thực. Nhóm theo giờ nhận sẽ đặt sự kiện vào phút 10:02, thay đổi kết quả cảnh báo.
+## 10. Event Time, Windows, and Stateful Conditions
 
-Với streaming, watermark thường hỗ trợ quyết định thời điểm phát/chốt cửa sổ dựa trên tiến triển thời gian sự kiện; **nó không chứng minh tất cả dữ liệu cũ đã đến**. Khi sự kiện đến muộn sau khi đã gửi cảnh báo, phải có chính sách **cập nhật/rút cảnh báo, phát bổ sung, cách ly hoặc backfill**. Ngưỡng và phiên bản quy tắc phải được lưu để giải thích vì sao cảnh báo được phát.
+The examples so far use **single-record** conditions that can be evaluated independently. Some rules require **state across multiple events**, such as "account has three or more failed transactions within five minutes" or "total transactions exceed 50M VND in a window".
 
-### 10.3. Khi dùng dữ liệu tham chiếu để định tuyến
+### 10.1. Windowed Rules Are Aggregations Before Routing
 
-Ví dụ “khách thuộc nhóm VIP đi nhánh ưu tiên” cần **join** với dữ liệu nhóm khách hàng. Phải xác định nhóm VIP theo:
+~~~text
+FAILED event stream
+    -> group by accountId
+    -> 5-minute event-time window
+    -> count valid failures
+    -> if count >= 3 -> ALERT
+       else          -> update state only
+~~~
 
-- **Trạng thái hiện tại** của khách khi xử lý sự kiện.
-- **Trạng thái có hiệu lực tại event time** của giao dịch (temporal/as-of join).
-- **Snapshot đã chốt** theo ngày/phiên báo cáo.
+This is no longer a pure single-event `filter` predicate. You must define **state key, window, late events, window-closing policy, and how updated results are handled**.
 
-Ba lựa chọn có thể cho các đích khác nhau khi nhóm khách hàng thay đổi. Nếu không tìm được khóa join hoặc có hai bản ghi tham chiếu cùng hiệu lực, bộ định tuyến cần quy tắc chờ, nhánh lỗi hoặc ưu tiên đã phê duyệt; không tự đoán nhóm.
+Avoid using `List.stream().filter(...)` with a shared global counter across threads without synchronization design; outcomes can depend on ordering and concurrency. In distributed systems, per-`accountId` state must be consistently partitioned/synchronized.
 
-## 11. Chạy trên batch, micro-batch và hệ thống phân tán
+### 10.2. Event Time Differs from Processing Time
+
+Suppose a transaction occurs at 10:00:55 UTC but reaches the processor at 10:02:20 UTC. If the rule says "count failures in the transaction's minute", you must use validated source **event time**. Grouping by arrival time puts the event into minute 10:02, changing alert outcomes.
+
+In streaming, watermarks typically assist in deciding when to emit/close windows based on event-time progress; **they do not prove all older data has arrived**. When late events arrive after an alert was emitted, define a policy to **update/retract alerts, emit supplements, quarantine, or backfill**. Thresholds and rule versions must be persisted to explain why an alert fired.
+
+### 10.3. Using Reference Data for Routing
+
+For example, "VIP customers go to the priority lane" requires **joining** with customer-tier data. Define VIP membership by:
+
+- Customer's **current state** when processing the event.
+- State **effective at the transaction's event time** (temporal/as-of join).
+- **Finalized snapshot** per reporting day/run.
+
+All three choices can yield different destinations when a customer's tier changes. If the join key is missing or two reference rows are simultaneously effective, the router needs a waiting rule, error branch, or approved precedence—never guess a tier.
+
+## 11. Running on Batch, Micro-Batch, and Distributed Systems
 
 ### 11.1. Batch
 
-Với batch, có thể đọc tập dữ liệu trong phạm vi cố định, validate và tách thành các tệp/bảng theo nhánh. Cần quản lý:
+In batch, you can read a fixed-scope dataset, validate, and split into files/tables per branch. Manage:
 
-- **Manifest nguồn và phiên bản quy tắc** để chạy lại được.
-- **Ghi kết quả xác định**: overwrite/upsert theo phạm vi hoặc khóa, tránh append nhân đôi khi rerun.
-- **Đối soát** số sự kiện duy nhất và số lượt giao ở từng nhánh.
-- **Publish an toàn**: không công bố tệp kết quả đang ghi dở là hoàn tất.
+- **Source manifest and rule version** for reproducibility.
+- **Deterministic output writes**: overwrite/upsert by scope or key, avoiding duplicate appends on re-runs.
+- **Reconciliation** of unique event counts and per-branch delivery counts.
+- **Safe publishing**: never expose a partially written output file as complete.
 
-Nếu một job chứa 100 triệu bản ghi, không nên dùng `groupingBy(route, toList())` để giữ mọi bản ghi trong heap. Có thể route từng record, ghi buffer nhỏ ra từng sink hoặc tạo các phân vùng trung gian.
+If a job contains 100 million records, do not use `groupingBy(route, toList())` to hold all records on the heap. Route record by record, buffer small batches per sink, or write intermediate partitions.
 
-### 11.2. Micro-batch
+### 11.2. Micro-Batch
 
-Micro-batch xử lý các sự kiện theo những lô nhỏ liên tiếp. Nhánh đích có thể nhận nhiều lô có cùng khóa/cửa sổ; các quy tắc phải nhất quán giữa các lô hoặc được gắn phiên bản cụ thể.
+Micro-batch processes events in consecutive small batches. Destination branches may receive multiple batches sharing the same key/window; rules must remain consistent across batches or be explicitly versioned.
 
-**Batch size** chỉ giới hạn kích thước một lượt thực thi, không tự bảo đảm tổng bộ nhớ thấp nếu nhiều lô được giữ chờ ghi. Cần giới hạn số lô chạy đồng thời, số bản ghi đang đợi, khả năng retry và bộ nhớ trạng thái của phép join/window sau định tuyến.
+**Batch size** only bounds a single execution slice and does not guarantee low total memory if multiple batches wait to be written. Limit concurrent batches, queued records, retries, and post-routing join/window state memory.
 
-### 11.3. Streaming và phân tán
+### 11.3. Streaming and Distributed Processing
 
-Khi sự kiện đến liên tục, bộ định tuyến thường làm việc trên mỗi bản ghi và phân phối qua nhiều sink/topic. Các câu hỏi thiết kế chính:
+When events arrive continuously, routers typically operate per record and dispatch across multiple sinks/topics. Key design decisions:
 
-| Câu hỏi | Quyết định cần đưa ra |
+| Question | Decision Required |
 | --- | --- |
-| **Ordering** | Có cần giữ thứ tự theo `accountId`, `paymentId` hay chỉ theo partition? |
-| **Partition key** | Sự kiện của cùng một khóa có được gửi tới cùng worker để dùng state không? |
-| **Fan-out** | Các nhánh gửi đồng bộ hay bất đồng bộ? Có nhánh nào bắt buộc thành công trước khi commit? |
-| **Retry** | Lỗi tạm thời ở một nhánh có buộc phát lại cả sự kiện cho các nhánh khác không? |
-| **Backpressure** | Consumer chậm có làm toàn bộ pipeline đứng lại hay được cách ly bằng buffer bền vững? |
-| **Checkpoint** | Trạng thái định tuyến và tiến trình ghi từng nhánh được khôi phục thế nào? |
-| **Rule deployment** | Các worker dùng cùng phiên bản quy tắc hay có giai đoạn chồng phiên bản được quản lý? |
+| **Ordering** | Must ordering be preserved per `accountId`, `paymentId`, or only per partition? |
+| **Partition key** | Are events with the same key routed to the same worker for state? |
+| **Fan-out** | Are branches sent synchronously or asynchronously? Must any branch succeed before commit? |
+| **Retry** | Does a transient failure in one branch force replaying the event to all other branches? |
+| **Backpressure** | Does a slow consumer stall the entire pipeline or get isolated by durable buffers? |
+| **Checkpoint** | How are routing state and per-branch write progress recovered? |
+| **Rule deployment** | Do all workers run the same rule version or is there a managed version-overlap phase? |
 
-Ví dụ nếu AGGREGATE xử lý ổn định 10.000 sự kiện/giây nhưng RISK_REVIEW chỉ xử lý được 200 sự kiện/giây, không thể đơn giản tạo **queue vô hạn trong RAM** cho nhánh rủi ro. Có thể dùng hàng đợi bền vững, giới hạn số thông điệp đang bay, consumer scale-out hoặc tạm dừng nguồn theo chính sách. Nếu sự kiện rủi ro không chiếm toàn bộ đầu vào, cần đo **tốc độ thực của từng nhánh**, không lấy tổng tốc độ nguồn làm tốc độ mọi đích.
+For example, if AGGREGATE sustains 10,000 events/sec while RISK_REVIEW handles only 200 events/sec, you cannot simply create an **unbounded in-RAM queue** for the risk branch. Use durable queues, cap in-flight messages, scale out consumers, or pause ingestion per policy. If risk events are only a fraction of inputs, measure **actual per-branch rates** rather than assuming total source rate applies to every destination.
 
-Một nhánh chậm có ảnh hưởng tới các nhánh khác hay không phụ thuộc cách triển khai (fan-out đồng bộ, queue chung, broker riêng, checkpoint chung, v.v.). Phải mô tả rõ hành vi khi **một sink thất bại còn các sink khác đã thành công**.
+Whether one slow branch affects other branches depends on implementation (synchronous fan-out, shared queue, separate brokers, shared checkpoints, etc.). Explicitly document behavior when **one sink fails while other sinks have succeeded**.
 
-### 11.4. Phân vùng theo khóa khác với nhóm điều kiện
+### 11.4. Key Partitioning Differs from Condition Grouping
 
-Giả sử RISK_REVIEW được chia thành 8 partition theo `accountId`. Việc **route vào RISK_REVIEW** trả lời “có cần rà soát hay không”; việc **hash accountId ra partition** trả lời “worker nào xử lý trạng thái của tài khoản”.
+Suppose RISK_REVIEW is split into 8 partitions by `accountId`. **Routing to RISK_REVIEW** answers "does this need review?"; **hashing `accountId` to a partition** answers "which worker handles this account's state?".
 
-Nếu đổi hàm hash hoặc số partition, cần cân nhắc thứ tự, phân phối trạng thái và khả năng replay. Đặc biệt, một tài khoản nóng có thể tạo lệch tải; chia luồng ở mức route không tự giải quyết skew bên trong từng nhánh.
+If changing the hash function or partition count, consider ordering, state redistribution, and replay behavior. In particular, a hot account can create load skew; splitting streams at the routing level does not automatically solve skew inside a branch.
 
-## 12. Kiểm thử và quan sát pipeline phân nhánh
+## 12. Testing and Observing Branched Pipelines
 
-### 12.1. Ma trận kiểm thử quy tắc
+### 12.1. Rule Test Matrix
 
-| Tình huống | Kỳ vọng | Lỗi cần phát hiện |
+| Scenario | Expected | Bug to Catch |
 | --- | --- | --- |
-| CAPTURED 100.000 VND | AGGREGATE, AUDIT | Nhầm thành sự kiện giá trị cao |
-| CAPTURED 9.999.999 VND | AGGREGATE, AUDIT | Dùng sai phép so sánh `>`/`>=` |
-| CAPTURED **10.000.000 VND** | AGGREGATE, RISK_REVIEW, AUDIT | Bỏ sót tại biên ngưỡng |
-| CAPTURED 12.000.000 VND | AGGREGATE, RISK_REVIEW, AUDIT | Chỉ đi RISK_REVIEW rồi bỏ AGGREGATE |
-| FAILED 50.000 VND | FAILURE_MONITOR, AUDIT | Cộng tiền thất bại vào tổng đã thu |
-| Thiếu `eventId` | Chỉ QUARANTINE | Tự sinh ID rồi làm mất khả năng dedup |
-| Sai số tiền hoặc sai thời gian | Chỉ QUARANTINE | Mặc định thành 0 hoặc giờ hiện tại |
-| `currency=USD` ngoài hợp đồng | Chỉ QUARANTINE | So ngưỡng VND với USD |
-| Event type mới chưa hỗ trợ | Nhánh không hỗ trợ/lỗi theo contract | Tự gộp vào FAILED hoặc CAPTURED |
-| Cùng `eventId` được gửi lại | Định tuyến cùng đích; sink không gây hiệu ứng trùng | Alert/tổng ghi trùng sau replay |
-| Một nhánh sink tạm thời lỗi | Retry/khôi phục theo chính sách từng đích | Mất một nhánh nhưng vẫn commit “thành công” |
-| Đổi phiên bản ngưỡng | Replay/backfill có phiên bản và giải thích được | Cùng event sinh đích khác không kiểm soát |
-| Cửa sổ nhận sự kiện muộn | Áp dụng correction/late-event policy | Gán sai cửa sổ hoặc bỏ sự kiện hợp lệ |
-| Input tăng mạnh, một nhánh chậm | Queue/buffer giới hạn và số liệu lag | Heap tăng vô hạn do hàng đợi |
+| CAPTURED 100,000 VND | AGGREGATE, AUDIT | Misclassified as high-value event |
+| CAPTURED 9,999,999 VND | AGGREGATE, AUDIT | Wrong comparison operator `>` vs `>=` |
+| CAPTURED **10,000,000 VND** | AGGREGATE, RISK_REVIEW, AUDIT | Missed right at threshold boundary |
+| CAPTURED 12,000,000 VND | AGGREGATE, RISK_REVIEW, AUDIT | Sent only to RISK_REVIEW, missing AGGREGATE |
+| FAILED 50,000 VND | FAILURE_MONITOR, AUDIT | Added failed amount to captured total |
+| Missing `eventId` | QUARANTINE only | Auto-generated ID breaking deduplication |
+| Invalid amount or time | QUARANTINE only | Defaulted to 0 or current time |
+| Out-of-contract `currency=USD` | QUARANTINE only | Compared VND threshold against USD |
+| New unsupported event type | Unsupported/error branch per contract | Coerced into FAILED or CAPTURED |
+| Same `eventId` re-sent | Routed to same targets; sinks avoid duplicate effects | Duplicate alerts/totals after replay |
+| One sink branch transiently fails | Retry/recovery per destination policy | Missing one branch while still committing "success" |
+| Threshold version change | Versioned and explainable replay/backfill | Same event emitting different destinations uncontrolled |
+| Window receives late event | Applies correction/late-event policy | Assigned to wrong window or dropped valid event |
+| Input surge with one slow branch | Bounded queues/buffers and lag metrics | Unbounded heap growth from queuing |
 
-### 12.2. Đo lường phải phân biệt record với lượt gửi
+### 12.2. Instrumentation Must Distinguish Records from Deliveries
 
-Nên đo ít nhất:
+Measure at least:
 
-- **Input count:** số bản ghi vật lý đã nhận, phân biệt số sự kiện duy nhất nếu có khóa ổn định.
-- **Validation count:** hợp lệ, không hợp lệ và lý do lỗi.
-- **Decision count:** số bản ghi đã được quyết định, số bản ghi khớp mỗi quy tắc.
-- **Output count theo đích:** số quyết định gửi, số đã được xác nhận, số đang retry và số bị DLQ.
-- **Fan-out factor:** tổng lượt gửi logic chia số bản ghi nguồn, có giải thích theo quy tắc.
-- **Lag/backpressure:** độ trễ nguồn đến từng đích, queue depth, số lần pause, lỗi publish, retry age.
-- **State/window:** số khóa/cửa sổ đang mở, dữ liệu muộn, kích thước checkpoint, thời gian phục hồi.
-- **Rule drift:** các loại event hoặc schema version chưa hỗ trợ và thay đổi tỷ lệ phân nhánh bất thường.
+- **Input count:** physical records received, separated from unique event counts when keys are stable.
+- **Validation count:** valid, invalid, and error reasons.
+- **Decision count:** records decided, records matching each rule.
+- **Output count per destination:** decisions dispatched, confirmed, retrying, and sent to DLQ.
+- **Fan-out factor:** total logical deliveries divided by source records, explainable by rules.
+- **Lag/backpressure:** lag from source to each destination, queue depth, pause counts, publish errors, retry age.
+- **State/window:** open keys/windows, late data, checkpoint size, recovery time.
+- **Rule drift:** unsupported event types or schema versions and unusual shifts in branch ratios.
 
-Không kết luận “mất dữ liệu” chỉ vì tổng lượt gửi ở các nhánh lớn hơn input; cũng không kết luận “đầy đủ” chỉ vì một nhánh có số record lớn, trong khi nhánh khác có thể bị thiếu.
+Do not conclude "data loss" just because total branch deliveries exceed inputs; nor conclude "completeness" just because one branch has high record counts while another branch may be missing records.
 
-### 12.3. Đối soát tập ví dụ
+### 12.3. Reconciling the Example Set
 
-Với bốn sự kiện ở mục 2:
+For the four events in section 2:
 
 ~~~text
-Số sự kiện nguồn:                   4
-  Hợp lệ:                           3
-  Không hợp lệ:                     1
+Source events:                       4
+  Valid:                             3
+  Invalid:                           1
 
-Số lượt nhận theo nhánh:
-  AGGREGATE:                        2
-  RISK_REVIEW:                      1
-  FAILURE_MONITOR:                  1
-  AUDIT:                            3
-  QUARANTINE:                       1
-  Tổng lượt gửi logic:              8
+Deliveries per branch:
+  AGGREGATE:                         2
+  RISK_REVIEW:                       1
+  FAILURE_MONITOR:                   1
+  AUDIT:                             3
+  QUARANTINE:                        1
+  Total logical deliveries:          8
 
-Tổng tiền CAPTURED hợp lệ:
+Total valid CAPTURED amount:
   EVT-101 + EVT-102 = 100000 + 12000000
                     = 12100000 VND
 ~~~
 
-Nếu một yêu cầu khác cần **tổng số lần thanh toán thất bại**, hãy dùng nhánh FAILURE_MONITOR; số tiền **thử thanh toán** ở nhánh này không được cộng chung với `CAPTURED` trừ khi hợp đồng chỉ tiêu yêu cầu.
+If another requirement asks for **total failed payment attempts**, use the FAILURE_MONITOR branch; **attempted** amounts in that branch must never be summed with `CAPTURED` unless the metric contract specifically requires it.
 
-Các bất biến cần kiểm tra bằng **dữ liệu thực và hành vi sink**, không chỉ bằng kết quả `routesFor` trên danh sách nhỏ.
+Invariants must be tested against **real data and sink behavior**, not merely `routesFor` output on a small list.
 
-## 13. Bài tập vận dụng
+## 13. Practice Exercises
 
-**Bài 1 — Nhận diện fan-out.** Một giao dịch `CAPTURED` giá 15 triệu VND cần vừa cập nhật báo cáo, vừa ghi audit và rà soát rủi ro. Dùng `if/else if` theo thứ tự “rủi ro trước, báo cáo sau” có đúng không?
+**Exercise 1 — Identifying fan-out.** A `CAPTURED` transaction of 15M VND must update reporting, write audit, and undergo risk review. Is using `if/else if` ordered "risk first, report second" correct?
 
-**Gợi ý đáp án:** Không. `else if` sẽ bỏ qua nhánh báo cáo sau khi đã khớp rủi ro. Dùng các điều kiện độc lập để tạo tập đích, hoặc thiết kế fan-out rõ ràng.
+**Suggested answer:** No. `else if` skips the report branch once risk matches. Use independent conditions to build a destination set, or design explicit fan-out.
 
-**Bài 2 — Phân biệt filter và route.** Một pipeline bỏ tất cả sự kiện `FAILED`, pipeline khác chuyển `FAILED` sang FAILURE_MONITOR. Hai pipeline khác nhau thế nào?
+**Exercise 2 — Distinguishing filter and route.** One pipeline drops all `FAILED` events; another routes `FAILED` to FAILURE_MONITOR. How do the two pipelines differ?
 
-**Gợi ý đáp án:** Pipeline đầu **lọc bỏ** sự kiện khỏi luồng đó; pipeline sau **định tuyến** để một nhánh riêng tiếp tục xử lý. Chọn cách nào phải theo hợp đồng nghiệp vụ và yêu cầu đối soát.
+**Suggested answer:** The first pipeline **filters out** events from that stream; the second **routes** them to a dedicated branch for continued handling. Which to choose depends on business contracts and reconciliation requirements.
 
-**Bài 3 — Ranh giới điều kiện.** Quy tắc HIGH là `amountVnd >= 10_000_000`. Các giá trị 9.999.999, 10.000.000, 10.000.001 đi đâu?
+**Exercise 3 — Condition boundaries.** The HIGH rule is `amountVnd >= 10_000_000`. Where do 9,999,999, 10,000,000, and 10,000,001 go?
 
-**Đáp án:** 9.999.999 không vào HIGH; 10.000.000 và 10.000.001 vào HIGH. Nếu là CAPTURED hợp lệ trong fan-out của bài, cả ba vẫn vào AGGREGATE và AUDIT.
+**Answer:** 9,999,999 does not enter HIGH; 10,000,000 and 10,000,001 enter HIGH. If valid CAPTURED under this lesson's fan-out, all three still go to AGGREGATE and AUDIT.
 
-**Bài 4 — Dữ liệu bất thường.** Một record có `amountVnd=null` và `eventType=CAPTURED`. Có được mặc định 0 rồi đưa về nhánh NORMAL không?
+**Exercise 4 — Anomalous data.** A record has `amountVnd=null` and `eventType=CAPTURED`. May it default to 0 and go to the NORMAL branch?
 
-**Gợi ý đáp án:** Không. Giá trị bắt buộc thiếu khiến record không đủ điều kiện phân loại. Đưa vào quarantine hoặc chính sách lỗi đã phê duyệt, thay vì tự tạo dữ kiện nghiệp vụ.
+**Suggested answer:** No. A missing required field renders the record ineligible for classification. Send it to quarantine or an approved error policy rather than fabricating business values.
 
-**Bài 5 — Lặp sau lỗi.** Bộ định tuyến đã gửi EVT-102 tới AGGREGATE rồi mất kết nối trước khi gửi tới AUDIT. Sau restart nguồn phát lại EVT-102. Làm sao tránh cộng đôi hoặc mất audit?
+**Exercise 5 — Replay after failure.** The router sent EVT-102 to AGGREGATE and lost connection before sending to AUDIT. After restart, the source replays EVT-102. How do you prevent double counting or missing audit?
 
-**Gợi ý đáp án:** Duy trì khóa `eventId` và trạng thái/đường gửi có khả năng replay; mỗi sink cần idempotency hoặc giao dịch/checkpoint nhất quán. Có thể dùng outbox và theo dõi xác nhận từng đích; chính xác end-to-end phải kiểm tra toàn chuỗi.
+**Suggested answer:** Maintain `eventId` keys and replay-capable state/delivery paths; each sink needs idempotency or consistent transactions/checkpoints. You can use an outbox and track per-destination acknowledgments; end-to-end accuracy must be verified across the entire chain.
 
-**Bài 6 — Điều kiện dựa trên thời gian.** Một cảnh báo yêu cầu “ít nhất 3 thất bại trong 5 phút theo event time”. Đây có phải predicate thuần túy trên một record không?
+**Exercise 6 — Time-based conditions.** An alert requires "at least 3 failures in 5 minutes by event time". Is this a pure single-record predicate?
 
-**Đáp án:** Không. Cần **group-by account**, **cửa sổ event time**, trạng thái đếm và chính sách dữ liệu muộn trước khi định tuyến quyết định cảnh báo.
+**Answer:** No. It requires **group-by account**, **event-time windows**, counting state, and late-data policies before routing an alert decision.
 
-**Bài 7 — Phân tán.** Một hệ thống tách bản ghi vào RISK_REVIEW rồi dùng `hash(accountId)` để chia 16 partition. Hai phép chia này có cùng ý nghĩa không?
+**Exercise 7 — Distributed processing.** A system routes records to RISK_REVIEW and then uses `hash(accountId)` to split across 16 partitions. Do these two splits have the same meaning?
 
-**Đáp án:** Không. Định tuyến xác định **loại xử lý**; phân vùng xác định **nơi xử lý/đặt trạng thái** trong nhánh đó. Cần chọn khóa và giới hạn tải phù hợp.
+**Answer:** No. Routing determines **processing type**; partitioning determines **where processing/state lives** within that branch. Choose keys and load limits appropriately.
 
 ---
 
-**Ghi nhớ:** Chia dữ liệu thành nhóm xử lý theo điều kiện bắt đầu từ **hợp đồng dữ liệu và mục đích của từng đích**. Cần quyết định rõ **exclusive hay fan-out**, thứ tự/độ ưu tiên của quy tắc, nhánh mặc định, xử lý lỗi, khóa chống trùng và cách đối soát. Trên Java Collections/Stream API có thể minh họa bằng `filter`, `switch`, `EnumSet` và `flatMap`; khi triển khai batch, streaming hoặc phân tán phải bổ sung **backpressure, trạng thái, checkpoint và ghi đích idempotent** để giữ kết quả chính xác qua lỗi và phát lại.
+**Key takeaway:** Splitting data into processing groups by conditions starts with the **data contract and the purpose of each destination**. Decide explicitly between **exclusive and fan-out**, rule order/priority, default branches, error handling, deduplication keys, and reconciliation. With Java Collections and the Stream API, you can model this using `filter`, `switch`, `EnumSet`, and `flatMap`; when deploying to batch, streaming, or distributed processing, add **backpressure, state, checkpoints, and idempotent destination writes** to preserve accuracy across failures and replays.

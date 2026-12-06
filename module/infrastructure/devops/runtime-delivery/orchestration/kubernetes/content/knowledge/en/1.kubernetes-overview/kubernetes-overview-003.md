@@ -1,80 +1,80 @@
-# Mối quan hệ giữa container image, container, Pod, node và cluster
+# Relationship Between Container Image, Container, Pod, Node, and Cluster
 
-> **Bối cảnh:** Đây là bài nền tảng của mô-đun **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES** về điều phối workload trên Kubernetes. Hiểu đúng năm khái niệm này giúp bạn đọc manifest, theo dõi quá trình triển khai, cập nhật, giám sát và tìm nguyên nhân sự cố trước khi đi sâu vào Deployment, Service, networking, lưu trữ, scheduling, RBAC và autoscaling.
+> **Context:** This is a foundational lesson of the **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES** module on orchestrating workloads on Kubernetes. Understanding these five concepts accurately helps you read manifests, follow deployments, perform updates, monitor workloads, and find root causes before diving deeper into Deployments, Services, networking, storage, scheduling, RBAC, and autoscaling.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **container image** (gói phần mềm), **container** (lần chạy), **Pod** (đơn vị triển khai), **node** (máy thực thi) và **cluster** (hệ thống điều phối).
-- Giải thích quan hệ **một–nhiều** giữa image, container, Pod và node; biết thành phần nào được Kubernetes lên lịch.
-- Mô tả đường đi từ khai báo workload đến lúc container chạy và ứng dụng nhận lưu lượng.
-- Đọc một manifest Deployment/Service, dùng `kubectl` kiểm tra Pod nằm trên node nào và xử lý lỗi ở đúng lớp.
-- Nhận ra hệ quả của Pod bị thay thế, node gặp sự cố, image thay đổi hoặc ứng dụng cần lưu dữ liệu lâu dài.
+- Distinguish a **container image** (software package), **container** (running instance), **Pod** (deployment unit), **node** (execution machine), and **cluster** (orchestration system).
+- Explain the **one-to-many** relationships among images, containers, Pods, and nodes, and know which component Kubernetes schedules.
+- Describe the path from workload declaration to running containers and receiving application traffic.
+- Read a Deployment/Service manifest, use `kubectl` to inspect which node a Pod runs on, and troubleshoot at the right layer.
+- Recognize the consequences of Pod replacement, node failures, image updates, or persistent data requirements.
 
-## 1. Bức tranh tổng thể
+## 1. The Big Picture
 
-Hãy hình dung bạn có một ứng dụng web. Bạn đóng gói ứng dụng thành **container image**, chạy image thành **container**, đặt container trong **Pod**, Kubernetes xếp Pod lên một **node** có đủ điều kiện, và nhiều node được quản lý trong một **cluster**.
+Imagine you have a web application. You package the application into a **container image**, run the image as a **container**, place the container inside a **Pod**, Kubernetes schedules the Pod onto an eligible **node**, and multiple nodes are managed within a **cluster**.
 
 ~~~text
 Container image
-    │ dùng để tạo một hoặc nhiều lần chạy
+    │ used to create one or more runtime instances
     ▼
-Container (tiến trình ứng dụng đang chạy)
-    │ là thành phần của
+Container (running application process)
+    │ is a member of
     ▼
-Pod (đơn vị Kubernetes triển khai và lên lịch)
-    │ được gán cho đúng một node tại một thời điểm
+Pod (unit Kubernetes deploys and schedules)
+    │ is assigned to exactly one node at a time
     ▼
-Node (máy vật lý hoặc máy ảo chạy Pod)
-    │ thuộc về
+Node (physical or virtual machine running Pods)
+    │ belongs to
     ▼
-Cluster (control plane + các node cùng được quản lý)
+Cluster (control plane + managed nodes)
 ~~~
 
-Đây là chuỗi **quan hệ**, không phải năm lớp bao bọc có kích thước bằng nhau: image là **hiện vật phần mềm** có thể nằm trong registry ngoài cluster; container là **lần thực thi**; Pod là **đối tượng API của Kubernetes**; node là **tài nguyên tính toán**; cluster là **phạm vi điều phối**. Trong thực tế, một image có thể tạo hàng trăm container, một Pod có thể chứa nhiều container, một node chứa nhiều Pod và cluster có nhiều node.
+This is a chain of **relationships**, not five concentric wrappers of equal size: an image is a **software artifact** that can live in an external registry; a container is an **execution instance**; a Pod is a **Kubernetes API object**; a node is **compute capacity**; a cluster is the **orchestration boundary**. In practice, one image can spawn hundreds of containers, a Pod can hold multiple containers, a node runs many Pods, and a cluster contains many nodes.
 
-Ví dụ, khi chạy ứng dụng với ba bản sao (replica), ta có thể có **một phiên bản image → ba container ứng dụng → ba Pod → phân bố trên một hoặc nhiều node → cùng một cluster**. Kubernetes *có thể* đặt cả ba Pod trên một node nếu đủ tài nguyên và không có quy tắc phân tán; số replica không tự động đồng nghĩa với số node.
+For instance, when running an application with three replicas, you may have **one image version → three application containers → three Pods → distributed across one or more nodes → within the same cluster**. Kubernetes *can* place all three Pods on a single node if resources suffice and no spread rules exist; replica count does not automatically equal node count.
 
-## 2. Năm khái niệm ở đúng cấp độ
+## 2. Five Concepts at the Right Abstraction Level
 
-| Thành phần | Bản chất | Ai tạo/quản lý chính? | Quan hệ với thành phần khác |
+| Component | Nature | Primary creator/manager | Relationship to other components |
 | --- | --- | --- | --- |
-| **Container image** | Gói chỉ đọc gồm các lớp filesystem, mã ứng dụng, thư viện, metadata và cấu hình khởi chạy | Quy trình build/CI, registry; container runtime tải image | Một image có thể dùng cho nhiều container; image không tự chạy |
-| **Container** | Một lần thực thi tiến trình được tạo từ image, với môi trường và giới hạn tài nguyên | Container runtime (thường là containerd hoặc CRI-O) theo yêu cầu của kubelet | Mỗi container trong Pod có image riêng; container chạy trên node |
-| **Pod** | Đơn vị triển khai/lên lịch nhỏ nhất của Kubernetes, gom một hoặc nhiều container phối hợp | Kubernetes API và các controller; kubelet duy trì trên node | Các container trong cùng Pod cùng node, chia sẻ không gian mạng và có thể dùng chung volume |
-| **Node** | Máy vật lý hoặc máy ảo có CPU, bộ nhớ, đĩa và hệ điều hành để chạy Pod | Hệ điều hành, kubelet, runtime; control plane giám sát | Một node chạy nhiều Pod tùy năng lực và chính sách |
-| **Cluster** | Tập hợp control plane và các node được điều phối thống nhất | Kubernetes control plane và nền tảng hạ tầng | Quản lý trạng thái mong muốn, scheduling, networking và vòng đời workload |
+| **Container image** | Read-only package of filesystem layers, app code, libraries, metadata, and startup config | Build/CI pipeline, registry; pulled by container runtime | One image can back many containers; an image does not run by itself |
+| **Container** | A running process execution created from an image, with its own environment and resource limits | Container runtime (typically containerd or CRI-O) at kubelet's request | Each container in a Pod has its own image; containers execute on a node |
+| **Pod** | Smallest deployable/schedulable unit in Kubernetes, grouping one or more cooperating containers | Kubernetes API and controllers; maintained on the node by kubelet | Containers in the same Pod share a node, network namespace, and can share volumes |
+| **Node** | Physical or virtual machine with CPU, memory, disk, and OS to run Pods | Operating system, kubelet, runtime; monitored by control plane | One node runs multiple Pods depending on capacity and policies |
+| **Cluster** | Collection of control plane and nodes orchestrated together | Kubernetes control plane and underlying infrastructure | Manages desired state, scheduling, networking, and workload lifecycles |
 
-**Điểm mấu chốt:** Kubernetes **lên lịch Pod lên node**, chứ không lên lịch từng container của Pod một cách độc lập. Bạn thường khai báo image trong phần mô tả container của Pod, nhưng khi nói "triển khai hai bản sao ứng dụng", đối tượng được tạo và phân bố là **hai Pod**, mỗi Pod có container theo cùng một mẫu.
+**Key point:** Kubernetes **schedules Pods onto nodes**, rather than scheduling individual containers inside a Pod independently. You declare images inside the Pod's container specification, yet when we say “deploy two replicas of the app,” the objects created and placed are **two Pods**, each containing containers built from the same template.
 
-## 3. Container image → container: từ bản đóng gói đến lần chạy
+## 3. Container Image → Container: From Package to Execution
 
-### 3.1. Image là gì?
+### 3.1. What is an image?
 
-Container image được tạo khi build ứng dụng, chẳng hạn từ `Dockerfile`. Image có thể chứa hệ điều hành tối giản, runtime, thư viện, tệp ứng dụng, lệnh khởi động và các lớp filesystem. Image thường được lưu tại **container registry** như Docker Hub, một registry riêng của doanh nghiệp hoặc registry của nhà cung cấp đám mây.
+A container image is built during application packaging, for instance from a `Dockerfile`. An image can contain a minimal OS layer, runtime, libraries, application files, startup commands, and filesystem layers. Images are typically stored in a **container registry** such as Docker Hub, a private corporate registry, or a cloud provider registry.
 
-Một image thường được tham chiếu bằng:
+An image is commonly referenced as:
 
 ~~~text
 nginx:stable-alpine
-│     └─ tag: nhãn phiên bản hoặc kênh phát hành
-└─────── tên repository
+│     └─ tag: version label or release channel
+└─────── repository name
 
 registry.example.com/team/web@sha256:<digest-hex>
 └───────────────────────┘ └────────────────┘
-       repository          digest nội dung
+       repository          content digest
 ~~~
 
-- **Tag** như `stable-alpine` rất dễ đọc nhưng có thể được gán lại cho image khác theo thời gian.
-- **Digest** `sha256:...` xác định nội dung image cụ thể; dùng digest trong môi trường cần tái lập và kiểm soát phiên bản chặt chẽ.
-- Image **không phải** Pod và không có IP mạng hay trạng thái Running. Nó chỉ trở thành workload khi runtime tạo container từ image.
+- **Tags** like `stable-alpine` are easy to read but can be reassigned to different image contents over time.
+- **Digests** (`sha256:...`) uniquely identify exact image content; use digests in environments requiring reproducibility and strict version control.
+- An image **is not** a Pod and has no network IP or `Running` status. It becomes an active workload only when the runtime creates a container from it.
 
-### 3.2. Container là gì?
+### 3.2. What is a container?
 
-Container là môi trường thực thi một hoặc nhiều tiến trình ứng dụng từ image. Container có tiến trình riêng, vùng filesystem có thể ghi trong thời gian chạy và cơ chế cô lập/tài nguyên do hệ điều hành cung cấp (ví dụ namespace và cgroup trên Linux).
+A container is an execution environment for one or more application processes instantiated from an image. A container has its own processes, a writable filesystem layer during runtime, and OS-provided isolation/resource controls (such as Linux namespaces and cgroups).
 
-Cùng một image có thể sinh ra nhiều container **độc lập về vòng đời**:
+The same image can spawn multiple containers with **independent lifecycles**:
 
 ~~~text
 Image web:v1
@@ -83,69 +83,69 @@ Image web:v1
   └── Container web (Pod web-3)
 ~~~
 
-Các container có thể dùng chung các lớp image đã được lưu đệm trên node, nhưng **không dùng chung tiến trình hay phần filesystem ghi tạm** của nhau. Thay đổi dữ liệu trong một container không tự truyền sang các container còn lại. Khi container bị tạo lại, phần ghi tạm trong filesystem của container thường mất; dữ liệu cần bền vững phải đặt vào volume thích hợp.
+Containers can share read-only image layers cached on the node, but they **do not share processes or ephemeral writable layers**. Writing data inside one container does not automatically propagate to the others. When a container is recreated, ephemeral writes to its container filesystem are typically lost; durable data must reside in an appropriate volume.
 
-**Kubernetes không tự build ứng dụng thành image.** Thông thường CI build và đẩy image lên registry; khi Pod được khởi chạy, kubelet yêu cầu runtime lấy image (hoặc dùng bản đã có nếu phù hợp chính sách kéo image) rồi tạo container.
+**Kubernetes does not build applications into images.** Typically CI builds and pushes images to a registry; when a Pod starts, kubelet instructs the runtime to pull the image (or use a cached copy depending on the pull policy) and create the container.
 
-## 4. Container → Pod: vì sao Kubernetes cần Pod?
+## 4. Container → Pod: Why Does Kubernetes Need Pods?
 
-Nếu container là một lần chạy, **Pod là đơn vị Kubernetes theo dõi, cấp mạng và lên lịch**. Pod chứa một hoặc nhiều container có quan hệ chặt, cần được triển khai cùng nhau.
+If a container is a single runtime instance, a **Pod is the unit Kubernetes tracks, assigns networking to, and schedules**. A Pod holds one or more tightly coupled containers that must be deployed together.
 
-### 4.1. Một Pod thường có những gì?
+### 4.1. What does a Pod typically contain?
 
-Một Pod có các thành phần chính:
+Key elements of a Pod:
 
-- **Container ứng dụng**: ví dụ container chạy nginx hoặc API.
-- **Container hỗ trợ (nếu có)**: ví dụ sidecar thu thập log hoặc proxy, cùng hoạt động với ứng dụng.
-- **Init container (nếu có)**: hoàn tất công việc khởi tạo trước khi các container ứng dụng khởi chạy; cách dùng sidecar kiểu init có quy tắc vòng đời riêng.
-- **Pod network**: thường là một địa chỉ IP cho Pod; trong cluster dual-stack, Pod có thể có cả IPv4 và IPv6.
-- **Volume (nếu khai báo)**: nơi các container trong Pod có thể cùng gắn kết để trao đổi dữ liệu hoặc lưu trữ.
+- **Application container(s):** for example, a container running nginx or an API.
+- **Supporting container(s) (optional):** for example, a log-collecting sidecar or proxy operating alongside the app.
+- **Init container(s) (optional):** complete initialization tasks before application containers start; init-style sidecars follow distinct lifecycle rules.
+- **Pod network:** typically one IP address per Pod; in dual-stack clusters, a Pod may receive both IPv4 and IPv6 addresses.
+- **Volumes (if declared):** storage locations that containers inside the Pod can mount to exchange data or persist files.
 
-Một Pod **có thể** chứa nhiều container nhưng không có nghĩa lúc nào cũng nên gộp nhiều dịch vụ vào một Pod. Các thành phần trong cùng Pod phải có lý do để **chia sẻ vòng đời, vị trí và tài nguyên mạng**. Hai dịch vụ cần triển khai hay mở rộng độc lập thường nên ở **hai Pod riêng**.
+A Pod **can** contain multiple containers, but that does not mean unrelated services should always be combined into one Pod. Components in the same Pod must have a reason to **share lifecycle, placement, and network resources**. Two services that need independent deployment or scaling usually belong in **two separate Pods**.
 
-### 4.2. Những gì container trong một Pod chia sẻ?
+### 4.2. What do containers inside a Pod share?
 
-Giả sử Pod có container `api` lắng nghe cổng 8080 và container `proxy` lắng nghe cổng 15000:
+Suppose a Pod has container `api` listening on port 8080 and container `proxy` listening on port 15000:
 
 ~~~text
 Pod orders-abc (Pod IP: 10.244.1.42)
 ├── Container api   (port 8080)
 ├── Container proxy (port 15000)
-└── Volume shared-data (chỉ container nào mount mới truy cập được)
+└── Volume shared-data (accessible only to containers that mount it)
 ~~~
 
-Container `proxy` có thể gọi `http://localhost:8080` để đến `api` vì các container trong một Pod dùng chung **network namespace**. Hệ quả là chúng cũng chia sẻ tập cổng TCP/UDP của Pod: hai container không thể cùng bind một địa chỉ/cổng theo cách xung đột.
+Container `proxy` can call `http://localhost:8080` to reach `api` because containers within a Pod share a **network namespace**. Consequently, they also share the Pod's TCP/UDP port space: two containers cannot bind the same address/port in conflict.
 
-Các container trong Pod có thể dùng chung **volume nếu cùng khai báo mount volume đó**. Tuy nhiên, chúng **không mặc nhiên dùng chung** filesystem gốc, toàn bộ tiến trình, hay bộ nhớ ứng dụng; việc chia sẻ process namespace là cấu hình riêng. Mỗi container vẫn có image, lệnh chạy, resource limits, health check và trạng thái riêng.
+Containers in a Pod can share a **volume if both declare a mount for that volume**. However, they **do not by default share** a root filesystem, all processes, or application memory; sharing the process namespace requires explicit configuration. Each container retains its own image, command, resource limits, health checks, and status.
 
-### 4.3. Vòng đời Pod khác vòng đời container
+### 4.3. Pod lifecycle differs from container lifecycle
 
-Pod được lập lịch lên node và có UID riêng. Trong một Pod đang tồn tại, kubelet có thể **khởi động lại container** khi nó thoát tùy `restartPolicy`; điều này không nhất thiết tạo Pod mới. Trái lại, nếu Pod bị xóa hoặc được controller thay thế, Kubernetes tạo **Pod mới với UID mới**, có thể có tên/IP khác và được xếp lên node khác.
+A Pod is scheduled onto a node and receives its own UID. Within an existing Pod, kubelet can **restart a container** when it exits depending on `restartPolicy`; this does not necessarily create a new Pod. Conversely, if a Pod is deleted or replaced by a controller, Kubernetes creates a **new Pod with a new UID**, potentially with a different name/IP and on a different node.
 
-Các trạng thái thường gặp cần phân biệt:
+Common states to distinguish:
 
-| Quan sát | Ý nghĩa thực tế |
+| Observation | Practical meaning |
 | --- | --- |
-| Pod phase `Pending` | Pod chưa thể hoàn tất quá trình chuẩn bị/chạy; có thể đang chờ scheduler, kéo image hoặc khởi tạo |
-| Pod phase `Running` | Pod đã gắn node, các container đã được tạo và ít nhất một container đang chạy hoặc đang khởi động/khởi động lại; **chưa chắc Ready** |
-| Điều kiện `Ready=True` | Pod đáp ứng điều kiện sẵn sàng nhận lưu lượng theo cấu hình và readiness của container |
-| `CrashLoopBackOff` | Trạng thái chờ thử lại của một container bị thoát liên tiếp; **không phải** một Pod phase |
-| `ImagePullBackOff` | Container chưa được tạo thành công vì việc lấy image gặp lỗi và runtime đang chờ thử lại |
+| Pod phase `Pending` | The Pod has not completed preparation/startup; it may be waiting on the scheduler, image pulls, or initialization |
+| Pod phase `Running` | The Pod is bound to a node, containers have been created, and at least one container is running or starting/restarting; **not necessarily Ready** |
+| Condition `Ready=True` | The Pod meets readiness requirements to accept traffic based on container readiness configuration |
+| `CrashLoopBackOff` | Waiting/backoff state of a container exiting repeatedly; **not** a Pod phase |
+| `ImagePullBackOff` | Container could not be created because image pulling failed and the runtime is backing off before retrying |
 
-**Đừng đánh đồng "Pod Running" với "ứng dụng phục vụ bình thường".** Khi có readiness probe, Kubernetes chỉ coi Pod sẵn sàng sau khi kiểm tra đạt; Service thông thường chọn những endpoint sẵn sàng để gửi lưu lượng.
+**Do not equate “Pod Running” with “application serving normally.”** When a readiness probe is configured, Kubernetes marks the Pod ready only after the probe succeeds; Services generally route traffic only to ready endpoints.
 
-## 5. Pod → node: Kubernetes đặt workload vào máy nào?
+## 5. Pod → Node: Which Machine Does Kubernetes Place the Workload On?
 
-**Node** là máy tính tham gia cluster, có thể là máy vật lý hoặc VM. Node thường chạy:
+A **Node** is a machine participating in the cluster—physical or virtual. A node typically runs:
 
-- **kubelet**: agent nhận thông tin Pod được giao cho node và yêu cầu container runtime duy trì trạng thái cần có.
-- **Container runtime**: triển khai container qua giao diện CRI, ví dụ containerd hoặc CRI-O.
-- **Thành phần mạng node**: CNI plugin và các thành phần dataplane cần thiết tùy cách triển khai cluster.
-- Các tiến trình hệ thống và có thể có các Pod hệ thống như thành phần giám sát/mạng.
+- **kubelet**: the agent receiving Pod specs assigned to the node and instructing the container runtime to maintain required state.
+- **Container runtime**: runs containers via the CRI interface, such as containerd or CRI-O.
+- **Node networking components**: CNI plugin and required dataplane components depending on the cluster setup.
+- System processes and possibly system Pods such as monitoring/networking agents.
 
-**Scheduler** thuộc control plane chọn một node phù hợp cho từng **Pod chưa được gán node**. Quyết định dựa trên yêu cầu tài nguyên, selector, affinity/anti-affinity, taints/tolerations, topology spread và các ràng buộc khác. Sau khi được gán, kubelet ở node đó chịu trách nhiệm làm Pod chạy.
+The **Scheduler** in the control plane selects an appropriate node for each **unassigned Pod**. Decisions are based on resource requests, selectors, affinity/anti-affinity, taints/tolerations, topology spread, and other constraints. Once assigned, kubelet on that node is responsible for running the Pod.
 
-Ví dụ cluster có hai worker node:
+Example cluster with two worker nodes:
 
 ~~~text
 Cluster demo
@@ -155,60 +155,60 @@ Cluster demo
 │   └── Pod api-1 → container api
 └── Worker node B (2 CPU, 4 GiB RAM)
     ├── Pod web-2 → container web
-    └── Pod worker-1 → container xử lý hàng đợi
+    └── Pod worker-1 → queue worker container
 ~~~
 
-Các số CPU/RAM ở đây chỉ là ví dụ. Pod `web-1` không chia một container sang node A và container còn lại sang node B: **mọi container của cùng một Pod luôn nằm trên cùng node**. Khi scheduler cân nhắc tài nguyên, nó tính nhu cầu tài nguyên của **cả Pod** (bao gồm quy tắc đặc biệt với init container), chứ không xếp riêng từng container sang các node khác nhau.
+The CPU/RAM figures above are illustrative. Pod `web-1` cannot place one container on node A and another on node B: **all containers in the same Pod always run on the same node**. When evaluating capacity, the scheduler sums resource demands across the **entire Pod** (including special rules for init containers), rather than placing individual containers on separate nodes.
 
-Một Pod được tạo rồi **không "di chuyển trực tiếp" sang node khác**. Nếu node mất kết nối nghiêm trọng, các cơ chế điều khiển có thể thay thế Pod bằng một Pod mới ở node khả dụng, tùy loại workload, thời gian phát hiện lỗi và điều kiện cluster. Dữ liệu chỉ ghi trong filesystem tạm hoặc `emptyDir` của Pod cũ không đi theo Pod mới.
+Once created, a Pod **does not “live-migrate” directly to another node**. If a node loses connectivity severely, control mechanisms can replace the Pod with a new Pod on an available node, depending on workload type, failure detection timeouts, and cluster state. Data written only to ephemeral container filesystems or `emptyDir` on the old Pod does not move to the new Pod.
 
-## 6. Node → cluster: ai điều phối toàn bộ?
+## 6. Node → Cluster: Who Orchestrates Everything?
 
-Một **Kubernetes cluster** gồm control plane và các node thực thi. Không phải mọi cụm đều có cách bố trí giống nhau: với Kubernetes được quản lý, nhà cung cấp có thể vận hành control plane thay người dùng.
+A **Kubernetes cluster** comprises the control plane and execution nodes. Not every cluster is laid out identically: in managed Kubernetes, the provider may operate the control plane on the user's behalf.
 
-| Thành phần | Trách nhiệm chính |
+| Component | Primary responsibility |
 | --- | --- |
-| **API server** | Cổng tiếp nhận và xác thực các khai báo/quan sát trạng thái tài nguyên Kubernetes |
-| **etcd** | Kho lưu trạng thái cấu hình/đối tượng cluster của control plane |
-| **Scheduler** | Chọn node thích hợp cho Pod chưa được xếp |
-| **Controller manager** | Chạy các vòng điều khiển đối chiếu trạng thái hiện tại với trạng thái mong muốn |
-| **kubelet trên node** | Duy trì các container của Pod đã được giao cho node |
-| **Container runtime trên node** | Kéo image, tạo, khởi chạy và dừng container |
+| **API server** | Entry point accepting and validating Kubernetes resource declarations and state queries |
+| **etcd** | Control plane store persisting cluster configuration and object state |
+| **Scheduler** | Picks an appropriate node for unscheduled Pods |
+| **Controller manager** | Runs control loops reconciling current state against desired state |
+| **kubelet on nodes** | Maintains containers for Pods assigned to that node |
+| **Container runtime on nodes** | Pulls images, creates, starts, and stops containers |
 
-Ý tưởng cốt lõi của Kubernetes là **trạng thái mong muốn (desired state)**. Bạn khai báo muốn có *hai Pod của ứng dụng web* thông qua Deployment. Các controller quan sát cluster và tìm cách duy trì hai replica. Khi một Pod bị xóa, controller có thể tạo Pod thay thế. Khi cập nhật image của Deployment, controller triển khai bản mới theo chiến lược rollout thay vì yêu cầu bạn tự vào từng node chạy container.
+Kubernetes' core idea is **desired state**. You declare that you want *two Pods of a web application* via a Deployment. Controllers observe the cluster and work to maintain two replicas. If one Pod is deleted, the controller can create a replacement Pod. When you update the Deployment's image, the controller rolls out the new version according to its rollout strategy instead of requiring you to log into every node to run containers.
 
 ~~~mermaid
 flowchart TD
-    M["Khai báo Deployment: replicas = 2"] --> API["API server lưu trạng thái mong muốn"]
-    API --> C["Deployment/ReplicaSet controller tạo Pod cần thiết"]
-    C --> S["Scheduler chọn node cho từng Pod"]
-    S --> KA["Kubelet ở node A"]
-    S --> KB["Kubelet ở node B"]
+    M["Declare Deployment: replicas = 2"] --> API["API server stores desired state"]
+    API --> C["Deployment/ReplicaSet controller creates needed Pods"]
+    C --> S["Scheduler picks a node for each Pod"]
+    S --> KA["Kubelet on node A"]
+    S --> KB["Kubelet on node B"]
     R["Image registry"] --> KA
     R --> KB
     KA --> PA["Pod web-1: container web"]
     KB --> PB["Pod web-2: container web"]
 ~~~
 
-Sơ đồ minh họa tình huống hai Pod được phân tán trên hai node; đây **không phải cam kết phân bố** của Deployment mặc định. Việc phân tán theo vùng/node cần ràng buộc phù hợp và đủ năng lực hạ tầng.
+This diagram illustrates a scenario where two Pods are spread across two nodes; this **is not a placement guarantee** of a default Deployment. Spreading across zones/nodes requires appropriate constraints and sufficient infrastructure capacity.
 
-## 7. Khi triển khai ứng dụng, năm lớp liên kết ra sao?
+## 7. How Do the Five Layers Connect During Application Deployment?
 
-Xét quy trình triển khai một ứng dụng web thực tế:
+Consider the workflow for deploying a real web application:
 
-1. **Build image.** CI đóng gói source code và dependency thành image, gắn tag/digest rồi đẩy vào registry. Image là đầu vào đã đóng gói cho bước chạy.
-2. **Khai báo workload.** Bạn gửi manifest Deployment đến API server, trong đó nêu số replica và `spec.template.spec.containers[].image`.
-3. **Controller tạo Pod.** Deployment quản lý ReplicaSet, ReplicaSet tạo đúng số Pod cần thiết theo Pod template.
-4. **Scheduler gán node.** Mỗi Pod được chọn một node đáp ứng ràng buộc; có thể nhiều Pod cùng node.
-5. **Kubelet thực thi.** Kubelet trên node phối hợp runtime để kéo image nếu cần và tạo container; hệ thống mạng thiết lập kết nối cho Pod, volume được chuẩn bị theo cấu hình.
-6. **Pod trở nên sẵn sàng.** Ứng dụng khởi động; readiness probe đạt thì Pod có thể nhận traffic qua Service phù hợp.
-7. **Vận hành liên tục.** Controller điều chỉnh khi replica thiếu, triển khai phiên bản mới hoặc thay thế Pod hỏng; kubelet theo dõi và khởi động lại container theo chính sách.
+1. **Build the image.** CI packages source code and dependencies into an image, tags/digests it, and pushes it to a registry. The image is the packaged input for execution.
+2. **Declare the workload.** You submit a Deployment manifest to the API server specifying the replica count and `spec.template.spec.containers[].image`.
+3. **Controllers create Pods.** The Deployment manages a ReplicaSet, and the ReplicaSet creates the required number of Pods from the Pod template.
+4. **Scheduler assigns nodes.** Each Pod is assigned a node meeting constraints; multiple Pods may land on the same node.
+5. **Kubelet executes.** Kubelet on the node coordinates with the runtime to pull the image if needed and create containers; networking sets up Pod connectivity and volumes are prepared per config.
+6. **Pods become ready.** The application starts; once the readiness probe succeeds, the Pod can receive traffic via an appropriate Service.
+7. **Continuous operation.** Controllers intervene when replicas drop, roll out new versions, or replace failed Pods; kubelet monitors and restarts containers according to policy.
 
-Như vậy, **image mô tả cái gì sẽ chạy**, **container là lần chạy**, **Pod mô tả nhóm container cần chạy cùng nhau**, **node xác định chạy ở đâu**, còn **cluster điều phối để trạng thái thực gần với trạng thái mong muốn**.
+Thus, **the image describes what will run**, **the container is the execution instance**, **the Pod groups containers that must run together**, **the node determines where it runs**, and **the cluster orchestrates actual state toward desired state**.
 
-## 8. Ví dụ manifest: một image tạo hai Pod trên cluster
+## 8. Example Manifest: One Image Creating Two Pods on a Cluster
 
-Manifest dưới đây mô tả ứng dụng nginx đơn giản. Giả sử cluster đã có Kubernetes hoạt động và bạn có quyền tạo tài nguyên trong namespace đang dùng.
+The manifest below describes a simple nginx application. Assume the cluster is running Kubernetes and you have permission to create resources in your active namespace.
 
 ~~~yaml
 # web.yaml
@@ -260,154 +260,154 @@ spec:
       protocol: TCP
 ~~~
 
-### 8.1. Đọc manifest theo đúng quan hệ
+### 8.1. Reading the manifest by layer relationship
 
-| Dòng cấu hình | Thuộc lớp nào? | Tác dụng |
+| Config line | Layer | Effect |
 | --- | --- | --- |
-| `kind: Deployment` | Workload controller | Duy trì số Pod và điều phối cập nhật mẫu Pod |
-| `replicas: 2` | Deployment → Pod | Mong muốn có hai bản sao Pod |
-| `template.metadata.labels` | Pod | Gắn nhãn `app: web` cho từng Pod |
-| `containers[].name: nginx` | Container | Tên container bên trong mỗi Pod |
-| `containers[].image` | Image | Image runtime dùng để tạo container |
-| `requests` / `limits` | Container/Pod → node | Công bố nhu cầu tài nguyên cho scheduler và giới hạn khi chạy |
-| `readinessProbe` | Container → Pod readiness | Kiểm tra khả năng phục vụ trước khi coi container sẵn sàng |
-| `kind: Service` với `selector` | Mạng trong cluster | Tạo điểm truy cập ổn định để tìm các Pod mang nhãn `app: web` |
+| `kind: Deployment` | Workload controller | Maintains Pod count and orchestrates Pod template updates |
+| `replicas: 2` | Deployment → Pod | Desires two Pod replicas |
+| `template.metadata.labels` | Pod | Attaches label `app: web` to each Pod |
+| `containers[].name: nginx` | Container | Container name inside each Pod |
+| `containers[].image` | Image | Image the runtime uses to create the container |
+| `requests` / `limits` | Container/Pod → node | Declares resource needs for scheduling and runtime caps |
+| `readinessProbe` | Container → Pod readiness | Checks serving health before marking the container ready |
+| `kind: Service` with `selector` | In-cluster networking | Creates a stable access point finding Pods labeled `app: web` |
 
-Sau khi Deployment đạt hai replica, bạn có **hai Pod** với tên khác nhau; trong mỗi Pod có **một container nginx** dùng image `nginx:stable-alpine`. Node nào chạy từng Pod phụ thuộc vào scheduler và điều kiện thực tế. Service `web` tạo điểm truy cập DNS/VIP ổn định **trong cluster**, chuyển kết nối đến các endpoint Pod phù hợp và sẵn sàng; Service không phải container, Pod hay node.
+Once the Deployment reaches two replicas, you have **two Pods** with distinct names; inside each Pod is **one nginx container** built from `nginx:stable-alpine`. Which node runs each Pod depends on the scheduler and current conditions. Service `web` provides a stable DNS/VIP endpoint **inside the cluster**, forwarding connections to matching, ready Pod endpoints; a Service is not a container, Pod, or node.
 
-**Lưu ý về image:** `nginx:stable-alpine` thích hợp để minh họa nhưng là **tag có thể thay đổi**. Với bản phát hành production, nên xác định phiên bản và ưu tiên pin **digest thật**, kiểm tra image và áp dụng quy trình rollout. Việc cập nhật nội dung sau một tag không có nghĩa mọi container đang chạy tự động dùng bản mới.
+**Note on images:** `nginx:stable-alpine` works well for illustration, but it is a **mutable tag**. For production releases, specify exact versions and prefer pinning an **immutable digest**, scanning images, and following controlled rollout processes. Updating the image behind a tag does not cause already running containers to automatically switch to the new build.
 
-### 8.2. Áp dụng và quan sát
+### 8.2. Apply and inspect
 
 ~~~bash
 kubectl apply -f web.yaml
 
-# Xem số replica theo Deployment
+# View replica count via Deployment
 kubectl get deployment web
 
-# Xem từng Pod và NODE đang chạy
+# View each Pod and its assigned NODE
 kubectl get pods -l app=web -o wide
 
-# Xem các node trong cluster
+# View nodes in the cluster
 kubectl get nodes -o wide
 
-# Kiểm tra Service và endpoint của nó
+# Inspect the Service and its endpoints
 kubectl get service web
 kubectl get endpointslices -l kubernetes.io/service-name=web
 
-# Xem thông tin, sự kiện và logs
+# Inspect details, events, and logs
 kubectl describe pod TEN_POD
 kubectl logs deployment/web -c nginx
 ~~~
 
-Trong lệnh `kubectl describe pod TEN_POD`, hãy thay `TEN_POD` bằng tên Pod từ lệnh `kubectl get pods`. Đầu ra `-o wide` cho biết cột **NODE** và **IP** của Pod; bạn sẽ thấy **image không phải node** và **tên Pod không phải tên container**.
+In `kubectl describe pod TEN_POD`, replace `TEN_POD` with a Pod name from `kubectl get pods`. The `-o wide` output shows the **NODE** and **IP** columns for Pods; you will see that **the image is not the node** and **the Pod name is not the container name**.
 
-Để truy cập Service từ máy cục bộ khi không có đường truy cập ngoài cluster:
+To access the Service from your local machine when no external cluster ingress is configured:
 
 ~~~bash
-# Terminal 1: giữ lệnh này chạy
+# Terminal 1: keep this command running
 kubectl port-forward service/web 8080:80
 
-# Terminal 2: gửi HTTP request
+# Terminal 2: send an HTTP request
 curl http://localhost:8080/
 ~~~
 
-`ClusterIP` chỉ có phạm vi truy cập mặc định **bên trong cluster**. Lệnh `port-forward` tạo đường truy cập tạm qua Kubernetes API đến một Pod được Service chọn; nó là cách kiểm tra chức năng, **không phải** cơ chế public dịch vụ production. Để nhận traffic bên ngoài cluster, thường cần Ingress/Gateway hoặc Service kiểu khác theo kiến trúc.
+`ClusterIP` has default reachability **inside the cluster only**. `port-forward` opens a temporary path through the Kubernetes API to a Pod selected by the Service; it is a functional check, **not** a production service exposure mechanism. Receiving external cluster traffic typically requires Ingress/Gateway or another Service type depending on your architecture.
 
-### 8.3. Thử thay đổi số bản sao
+### 8.3. Try scaling replicas
 
 ~~~bash
 kubectl scale deployment/web --replicas=3
 kubectl get pods -l app=web -o wide
 ~~~
 
-Kubernetes sẽ cố tạo thêm Pod để đạt ba bản sao. Cùng một image có thể tạo thêm container trên node hiện có hoặc node khác. Nếu tài nguyên node không đủ hoặc vướng ràng buộc scheduling, Pod mới có thể ở `Pending`; việc tăng replica **không tự tạo node mới** trừ khi cluster có giải pháp autoscaling node được cấu hình.
+Kubernetes will attempt to create another Pod to reach three replicas. The same image can instantiate an additional container on an existing node or another node. If node capacity is insufficient or scheduling constraints block placement, the new Pod may remain `Pending`; increasing replicas **does not automatically create new nodes** unless the cluster has node autoscaling configured.
 
-Nếu muốn trả lại trạng thái ban đầu theo manifest, đặt `replicas` lại bằng `2` khi khai báo và áp dụng; lưu ý một số công cụ quản trị/triển khai có thể ghi đè số replica theo cơ chế riêng, chẳng hạn HPA.
+To return to the original manifest state, set `replicas` back to `2` in the declaration and apply; note that some management/deployment tools may override replica counts via their own controllers, such as HPA.
 
-## 9. Ba loại địa chỉ cần tránh nhầm lẫn
+## 9. Three Address Types to Avoid Confusing
 
-Khi ứng dụng giao tiếp qua mạng, năm lớp này dẫn đến các khái niệm IP khác nhau:
+When applications communicate over the network, these five layers give rise to distinct IP concepts:
 
-| Địa chỉ/đích | Gắn với | Tính ổn định và cách sử dụng |
+| Address/target | Attached to | Stability and usage |
 | --- | --- | --- |
-| **Node IP** | Máy node | Dùng để quản trị/liên lạc với node; không thay thế tên Service của workload |
-| **Pod IP** | Môi trường mạng của Pod | Có thể đổi khi Pod bị thay thế; các container trong Pod thường dùng chung IP này |
-| **Service ClusterIP + DNS** | Đối tượng Service trong cluster | Cấp điểm truy cập logic ổn định tới tập Pod được chọn; DNS thường có dạng `web.<namespace>.svc.cluster.local` |
+| **Node IP** | Node machine | Used for administration/communicating with the node; does not replace workload Service names |
+| **Pod IP** | Pod network environment | Can change when the Pod is replaced; containers inside the Pod normally share this IP |
+| **Service ClusterIP + DNS** | Service object in the cluster | Provides a stable logical access point to selected Pods; DNS typically takes the form `web.<namespace>.svc.cluster.local` |
 
-Ví dụ: hai Pod của ứng dụng web có IP khác nhau và có thể nằm trên hai node. Một Pod khác trong cùng namespace có thể gọi `http://web` qua Service thay vì giữ danh sách Pod IP. Cơ chế networking thực tế phụ thuộc CNI, kube-proxy hoặc giải pháp dataplane thay thế; các Pod endpoint được cập nhật khi Pod trở nên sẵn sàng hoặc bị thay thế.
+For example: two web application Pods have different IPs and may reside on two nodes. Another Pod in the same namespace can call `http://web` via the Service rather than keeping a list of Pod IPs. Actual networking behavior depends on the CNI, kube-proxy, or alternative dataplane implementation; Pod endpoints are updated as Pods become ready or get replaced.
 
-**`localhost` chỉ dùng để kết nối các tiến trình/container trong cùng network namespace của một Pod.** Từ Pod A, `localhost:8080` không tự trỏ tới container trong Pod B, dù hai Pod dùng cùng image hoặc cùng node.
+**`localhost` only connects processes/containers within the same Pod's network namespace.** From Pod A, `localhost:8080` never points to a container in Pod B, even if both Pods use the same image or run on the same node.
 
-## 10. Thay đổi và sự cố: lớp nào chịu trách nhiệm?
+## 10. Changes and Failures: Which Layer Is Responsible?
 
-| Tình huống | Điều đang diễn ra | Hướng kiểm tra/ứng xử |
+| Situation | What is happening | How to investigate/respond |
 | --- | --- | --- |
-| Sửa code rồi chỉ chạy lại manifest cũ | Container vẫn dùng image được chỉ định; code trong máy phát triển không tự đi vào image | Build/push image mới; cập nhật tham chiếu image/rollout của Deployment |
-| `ErrImagePull` / `ImagePullBackOff` | Node không kéo được image, có thể do tên/tag, quyền registry hoặc kết nối | Xem `kubectl describe pod`, phần Events, image name và `imagePullSecrets` |
-| Container `CrashLoopBackOff` | Container khởi động rồi lỗi lặp lại, trong khi Pod có thể vẫn tồn tại | Xem `kubectl logs POD -c CONTAINER --previous`, command, env, probes, tài nguyên |
-| Pod `Pending` | Pod chưa hoàn tất bước chuẩn bị; thường do thiếu CPU/RAM, ràng buộc scheduler hoặc vấn đề tạo container | Xem `kubectl describe pod` và Events; đối chiếu requests, node selector, taints, PVC |
-| Node `NotReady` | Node không đáp ứng điều kiện sẵn sàng, các Pod trên node có thể mất khả năng phục vụ | Kiểm tra trạng thái node, kubelet/runtime, tài nguyên; theo dõi controller thay thế Pod |
-| Pod mới có tên/IP khác | Controller tạo Pod thay thế, **không chuyển nguyên Pod cũ** | Dùng Service/DNS để truy cập; giữ state bền vững trong hệ thống/volume phù hợp |
-| Pod `Running` nhưng Service không có endpoint sẵn sàng | Label selector, readiness hoặc cổng ứng dụng có thể không khớp | Kiểm tra nhãn Pod, selector Service, readiness probe và EndpointSlice |
-| Ứng dụng mất dữ liệu sau khi Pod bị thay thế | Dữ liệu nằm ở filesystem tạm hoặc `emptyDir` | Xem lại thiết kế lưu trữ; dùng PVC/PersistentVolume hoặc dịch vụ lưu trữ bên ngoài khi cần |
+| Edited code and reapplied the old manifest | Containers still run the specified image; local dev code does not automatically enter the image | Build/push a new image; update the image reference/roll out the Deployment |
+| `ErrImagePull` / `ImagePullBackOff` | The node cannot pull the image, possibly due to name/tag, registry credentials, or network connectivity | Check `kubectl describe pod`, Events section, image name, and `imagePullSecrets` |
+| Container `CrashLoopBackOff` | Container starts and fails repeatedly while the Pod object may still exist | Check `kubectl logs POD -c CONTAINER --previous`, command, env, probes, resources |
+| Pod `Pending` | Pod has not finished preparation; often due to insufficient CPU/RAM, scheduler constraints, or container setup issues | Check `kubectl describe pod` and Events; review requests, node selector, taints, PVC |
+| Node `NotReady` | Node fails readiness conditions; Pods on the node may lose serving capability | Inspect node status, kubelet/runtime, resources; watch controllers replace Pods |
+| New Pod has a different name/IP | Controller created a replacement Pod, **did not migrate the old Pod** | Use Service/DNS for access; keep durable state in an appropriate external store/volume |
+| Pod `Running` but Service has no ready endpoints | Label selector, readiness, or application port may be mismatched | Inspect Pod labels, Service selector, readiness probe, and EndpointSlice |
+| App loses data after Pod replacement | Data resided on the ephemeral filesystem or `emptyDir` | Review storage design; use PVC/PersistentVolume or external storage service when needed |
 
-Khi điều tra, nên đi theo thứ tự **trạng thái khai báo → Pod và sự kiện → node được gán → trạng thái container/image → readiness và mạng Service → lưu trữ**. Cách nhìn này tránh lỗi phổ biến là xử lý nhầm lớp: ví dụ image pull thất bại không khắc phục được bằng cách thay đổi Service; Pod không xếp được node không khắc phục được chỉ bằng restart container.
+When investigating, follow the order **declared state → Pod and events → assigned node → container/image status → readiness and Service networking → storage**. This avoids the common mistake of intervening at the wrong layer: for instance, an image pull failure cannot be fixed by modifying a Service; a Pod failing to schedule onto a node cannot be fixed by restarting containers.
 
-### 10.1. Node hỏng có làm ứng dụng ngừng không?
+### 10.1. Does a node failure take down the application?
 
-Điều đó phụ thuộc số replica, vị trí Pod, readiness, khả năng thay thế Pod và năng lực hạ tầng. Nếu hai Pod cùng nằm trên node hỏng, cả hai có thể gián đoạn. Nếu chúng nằm trên các node khác nhau, replica còn khỏe có thể tiếp tục phục vụ trong khi hệ thống khôi phục. Để tăng khả năng chịu lỗi, ngoài số replica cần cân nhắc **topology spread constraints**, **pod anti-affinity**, **PodDisruptionBudget** và dung lượng node phù hợp. Không nên mặc định "có hai replica thì luôn chịu được lỗi một node".
+That depends on replica count, Pod placement, readiness, replacement capability, and infrastructure capacity. If two Pods both run on the failed node, both may go down. If they run on different nodes, healthy replicas can continue serving while the system recovers. To improve fault tolerance, beyond replica counts, consider **topology spread constraints**, **pod anti-affinity**, **PodDisruptionBudget**, and adequate node capacity. Never assume “having two replicas always survives losing one node.”
 
-### 10.2. HPA và cluster autoscaling tác động ở lớp nào?
+### 10.2. Which layer do HPA and cluster autoscaling act on?
 
-**Horizontal Pod Autoscaler (HPA)** thường điều chỉnh **số replica Pod** của workload theo metric và cấu hình. HPA không trực tiếp sửa image hoặc tăng CPU của một container. **Node autoscaler**, nếu được triển khai, có thể thay đổi số node để đáp ứng nhu cầu Pod chưa xếp được. Hai cơ chế hoạt động ở **hai cấp khác nhau** và không phải cluster nào cũng cấu hình cả hai.
+**Horizontal Pod Autoscaler (HPA)** normally adjusts a workload's **Pod replica count** based on metrics and configuration. HPA does not directly fix images or add CPU to a single container. A **Node autoscaler**, if deployed, can adjust the number of nodes to satisfy unscheduled Pod demand. These two mechanisms operate at **two different levels**, and not every cluster configures both.
 
-### 10.3. Quyền truy cập nằm ở đâu?
+### 10.3. Where does access control live?
 
-**RBAC** chủ yếu quyết định ai hoặc thành phần nào được thao tác trên Kubernetes API. Nó không biến Pod thành node hay giới hạn trực tiếp mọi kết nối mạng. Ứng dụng cần gọi Kubernetes API nên sử dụng **ServiceAccount** và quyền tối thiểu; giao tiếp mạng giữa Pod thường cần NetworkPolicy nếu muốn kiểm soát. Cấu hình bảo mật container và image là một lớp kiểm soát bổ sung.
+**RBAC** primarily governs which user or component can perform operations on the Kubernetes API. It does not turn a Pod into a node or directly filter all network connections. Applications needing to call the Kubernetes API should use a **ServiceAccount** with least privilege; network traffic between Pods typically requires NetworkPolicy if filtering is desired. Container and image security settings act as an additional control layer.
 
-## 11. Các ngộ nhận thường gặp
+## 11. Common Misconceptions
 
-**"Image là container đang chạy."** Sai. Image là nội dung được đóng gói; container là phiên bản thực thi được tạo từ image. Một image có thể dùng cho rất nhiều container, và image ở registry không có trạng thái Running.
+**“An image is a running container.”** False. An image is a packaged artifact; a container is a running instance instantiated from an image. One image can serve many containers, and an image sitting in a registry has no `Running` state.
 
-**"Pod luôn chỉ có một container."** Sai. Một container ứng dụng là trường hợp phổ biến; Pod còn có thể có nhiều container phối hợp, init container và các volume dùng chung theo khai báo.
+**“A Pod always contains only one container.”** False. One application container is common; a Pod can also contain multiple cooperating containers, init containers, and declared shared volumes.
 
-**"Một Pod có thể rải container lên nhiều node."** Sai. Pod là đơn vị scheduling; tất cả container của nó được thực thi trên **một node**.
+**“One Pod can spread its containers across multiple nodes.”** False. The Pod is the scheduling unit; all of its containers execute on **a single node**.
 
-**"Ba replica nghĩa là ba node."** Sai. Replica biểu thị số Pod mong muốn. Scheduler có thể xếp nhiều Pod trên cùng node nếu đáp ứng chính sách/tài nguyên.
+**“Three replicas means three nodes.”** False. Replicas specify the desired Pod count. The scheduler may pack multiple Pods onto the same node if policies and resources allow.
 
-**"Đổi tag image trong registry sẽ tự cập nhật mọi container."** Sai. Container đang chạy không tự biến thành phiên bản khác. Muốn rollout đáng tin cậy, cần phát hành image bất biến và cập nhật Pod template/Deployment để tạo Pod mới theo phiên bản đó.
+**“Changing an image tag in the registry automatically updates all containers.”** False. Running containers do not transform into a different version on their own. For reliable rollouts, publish immutable images and update the Pod template/Deployment to create new Pods with that version.
 
-**"Pod IP là địa chỉ ứng dụng cố định."** Sai. Pod thường là tài nguyên có thể thay thế; địa chỉ IP có thể đổi. Service/DNS là cách truy cập ổn định hơn cho workload nhiều replica.
+**“A Pod IP is a permanent application address.”** False. Pods are typically replaceable resources; IP addresses can change. Service/DNS provides a much more stable access layer for multi-replica workloads.
 
-**"Pod Running thì chắc chắn nhận được traffic."** Sai. Readiness, Service selector, port và mạng vẫn phải đúng; một Pod có thể Running mà chưa Ready.
+**“A Running Pod definitely receives traffic.”** False. Readiness, Service selectors, ports, and networking must all align; a Pod can be `Running` without being `Ready`.
 
-**"Node chết thì Kubernetes chuyển nguyên container sang máy khác."** Sai. Thông thường controller/kubelet sẽ xử lý và có thể **tạo Pod mới** ở node khác; trạng thái tạm tại node/Pod cũ không tự được chuyển theo.
+**“If a node dies, Kubernetes moves the exact container to another machine.”** False. Normally controllers/kubelet handle it and may **create a new Pod** on another node; ephemeral state from the old node/Pod does not automatically move over.
 
-## 12. Tự kiểm tra kiến thức
+## 12. Knowledge Check
 
-**Bài tập 1 — Đếm đúng đối tượng.** Một Deployment có `replicas: 4`, mỗi Pod template chứa hai container (`api` và `sidecar`) dùng hai image khác nhau. Giả sử đủ tài nguyên và cả bốn Pod đã chạy, có bao nhiêu Pod và container? Có bắt buộc bốn node không?
+**Exercise 1 — Count objects accurately.** A Deployment has `replicas: 4`, and each Pod template contains two containers (`api` and `sidecar`) using two different images. Assuming sufficient resources and all four Pods are running, how many Pods and containers exist? Are four nodes required?
 
-**Gợi ý đáp án:** Có **4 Pod** và **8 container** ứng dụng/sidecar đang chạy; chỉ cần **một hoặc nhiều node phù hợp**, không bắt buộc bốn node. Mỗi Pod có hai container cùng node, cùng môi trường mạng Pod.
+**Suggested answer:** There are **4 Pods** and **8 application/sidecar containers** running; only **one or more eligible nodes** are needed, not strictly four nodes. Each Pod hosts both of its containers on the same node and within the same Pod network environment.
 
-**Bài tập 2 — Phân tích lỗi.** `kubectl get pods -o wide` cho thấy một Pod `Pending`, cột NODE trống. Đây là lỗi image, container, Pod hay node? Bạn sẽ chạy lệnh nào trước?
+**Exercise 2 — Error analysis.** `kubectl get pods -o wide` shows a Pod in `Pending` with an empty NODE column. Is this an image, container, Pod, or node issue? Which command would you run first?
 
-**Gợi ý đáp án:** Đây là vấn đề ở bước **Pod chưa được gán node** hoặc đang chờ chuẩn bị; bắt đầu với `kubectl describe pod TEN_POD`, đặc biệt xem Events về scheduling và tài nguyên. Khi NODE chưa có, không nên kết luận container khởi động lỗi.
+**Suggested answer:** This is an issue at the **Pod unassigned to a node** or preparation stage; start with `kubectl describe pod TEN_POD`, especially examining Events regarding scheduling and resources. When NODE is empty, do not conclude the container failed to start.
 
-**Bài tập 3 — Thiết kế truy cập.** Một Deployment có ba Pod, mỗi Pod có IP riêng và Pod có thể bị thay thế. Một dịch vụ khác cần gọi API này lâu dài. Nên lưu danh sách Pod IP trong cấu hình hay truy cập Service theo DNS?
+**Exercise 3 — Access design.** A Deployment has three Pods, each with its own IP, and Pods can be replaced. Another service needs to call this API long term. Should you store the list of Pod IPs in configuration or access the Service via DNS?
 
-**Gợi ý đáp án:** Dùng **Service/DNS** phù hợp, vì endpoint của Service được cập nhật khi Pod thay đổi. Việc truy cập còn phụ thuộc Pod Ready, nhãn selector và chính sách mạng.
+**Suggested answer:** Use an appropriate **Service/DNS**, because Service endpoints update as Pods change. Connectivity still relies on Pod readiness, label selectors, and network policies.
 
-## 13. Ghi nhớ để học các phần tiếp theo
+## 13. Key Takeaways for Upcoming Lessons
 
-Điểm nối giữa năm lớp có thể nhớ bằng một câu: **"Đóng gói bằng image, thực thi bằng container, triển khai theo Pod, chạy trên node, điều phối trong cluster."**
+The link among the five layers can be summarized in one sentence: **“Package with an image, execute with a container, deploy by Pod, run on a node, orchestrate in a cluster.”**
 
-Khi mở rộng sang các chủ đề khác của Kubernetes, hãy luôn quay lại mô hình này:
+As you expand into other Kubernetes topics, keep returning to this model:
 
-- **Deployment** thay đổi và duy trì tập **Pod** theo trạng thái mong muốn.
-- **Service/networking** giúp những **Pod** thay đổi địa chỉ vẫn được tìm thấy qua endpoint ổn định.
-- **Storage** quyết định dữ liệu nào sống lâu hơn vòng đời **container/Pod**.
-- **Scheduling** chọn **node** cho từng **Pod** dựa trên tài nguyên và ràng buộc.
-- **RBAC** kiểm soát thao tác với API của **cluster**; **autoscaling** có thể tăng **Pod** và, nếu được cấu hình, tăng **node**.
+- **Deployment** modifies and maintains a set of **Pods** according to desired state.
+- **Service/networking** ensures **Pods** whose addresses change remain reachable through stable endpoints.
+- **Storage** determines what data outlives **container/Pod** lifecycles.
+- **Scheduling** selects a **node** for each **Pod** based on resources and constraints.
+- **RBAC** governs actions against the **cluster** API; **autoscaling** can scale **Pods** and, when configured, scale **nodes**.
 
-Nắm được các ranh giới này giúp bạn giải thích chính xác **cái gì được build, cái gì đang chạy, cái gì được Kubernetes quản lý, lỗi xuất hiện ở đâu** và tại sao vận hành an toàn phải dựa vào trạng thái mong muốn thay vì thao tác thủ công trên từng container.
+Grasping these boundaries enables you to explain accurately **what gets built, what is running, what Kubernetes manages, where failures occur**, and why safe operations rely on desired state rather than manual container manipulation.

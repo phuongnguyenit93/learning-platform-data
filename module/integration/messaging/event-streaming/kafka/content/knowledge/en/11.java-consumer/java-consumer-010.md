@@ -1,103 +1,103 @@
-# pause, resume và điều tiết tốc độ xử lý
+# `pause`, `resume`, and Processing Rate Throttling
 
-Kafka consumer có thể tạm dừng việc nhận record từ một hoặc nhiều partition bằng `pause()` và tiếp tục nhận bằng `resume()`. Hai API này giúp ứng dụng điều tiết tốc độ xử lý khi downstream chậm, hàng đợi nội bộ gần đầy hoặc consumer cần tuân thủ giới hạn throughput. Trong thời gian partition bị pause, ứng dụng vẫn phải gọi `poll()` định kỳ để duy trì hoạt động của consumer group và xử lý rebalance.
+A Kafka consumer can temporarily stop receiving records from one or more partitions using `pause()` and resume receiving with `resume()`. These two APIs help applications throttle processing speed when downstream systems are slow, internal queues are nearly full, or the consumer must obey a throughput limit. While partitions are paused, the application must still call `poll()` periodically to keep the consumer group active and handle rebalances.
 
-Điểm cốt lõi là `pause()` điều khiển việc consumer lấy record từ partition; nó không dừng producer, không xóa dữ liệu và không tự commit offset. Dữ liệu mới vẫn được Kafka lưu theo retention, còn consumer lag có thể tăng trong thời gian tạm dừng. Khi resume, consumer tiếp tục đọc từ vị trí hiện tại theo offset và chính sách commit của ứng dụng.
+The core point is that `pause()` controls the consumer fetching records from partitions; it does not stop producers, delete data, or automatically commit offsets. New data continues to be stored by Kafka according to retention, while consumer lag may grow during the pause. Upon resuming, the consumer continues reading from its current position according to its offsets and commit policy.
 
-Bài này trình bày cách dùng `KafkaConsumer.pause()`/`resume()` trong đúng consumer thread, kết hợp token bucket để giới hạn số record mỗi giây, xử lý heartbeat và rebalance, kiểm soát backlog bằng high/low watermark, rồi mở rộng sang Spring Kafka listener container. Đây là kỹ thuật quan trọng khi xây dựng hệ thống KAFKA với Java/Spring Kafka, nơi tốc độ đọc cần cân bằng với khả năng xử lý database, HTTP service hoặc hệ thống downstream.
+This lesson covers how to use `KafkaConsumer.pause()`/`resume()` on the proper consumer thread, combine a token bucket to cap records per second, handle heartbeats and rebalances, control backpressure with high/low watermarks, and extend to Spring Kafka listener containers. This is an essential technique when building KAFKA systems with Java/Spring Kafka, where reading speed must match the capacity of databases, HTTP services, or downstream systems.
 
-## 1. pause và resume hoạt động như thế nào?
+## 1. How Do `pause` and `resume` Work?
 
-Kafka consumer đọc dữ liệu từ các partition đang được gán cho nó. `assignment()` trả về tập partition hiện tại; ứng dụng có thể tạm dừng tất cả hoặc chỉ một phần partition:
+A Kafka consumer reads data from its currently assigned partitions. `assignment()` returns the current partition set; the application can pause all or only a subset of partitions:
 
 ```java
 Set<TopicPartition> assigned = consumer.assignment();
 consumer.pause(assigned);
 
-// Khi hệ thống sẵn sàng nhận dữ liệu trở lại:
+// When the system is ready to receive data again:
 consumer.resume(assigned);
 ```
 
-Các API liên quan:
+Related APIs:
 
-| API | Tác dụng |
+| API | Effect |
 |---|---|
-| `assignment()` | Trả về các partition đang được gán cho consumer |
-| `pause(Collection<TopicPartition>)` | Tạm dừng fetch/return record từ các partition chỉ định |
-| `resume(Collection<TopicPartition>)` | Tiếp tục fetch/return record từ các partition đã pause |
-| `paused()` | Trả về tập partition hiện đang ở trạng thái pause |
-| `poll(Duration)` | Lấy record mới và thực hiện các hoạt động nền của consumer, kể cả khi partition đang pause |
+| `assignment()` | Returns partitions currently assigned to the consumer |
+| `pause(Collection<TopicPartition>)` | Pauses fetching/returning records from the specified partitions |
+| `resume(Collection<TopicPartition>)` | Resumes fetching/returning records from paused partitions |
+| `paused()` | Returns the set of partitions currently in the paused state |
+| `poll(Duration)` | Fetches new records and executes background consumer activities, even while partitions are paused |
 
-`pause()` không làm mất assignment, không thay đổi committed offset và không tạo rebalance chỉ vì ứng dụng gọi pause. Partition vẫn thuộc consumer hiện tại cho đến khi group coordinator thay đổi assignment vì một sự kiện khác.
+`pause()` does not drop assignments, alter committed offsets, or trigger a rebalance just because the application called pause. Partitions remain owned by the current consumer until the group coordinator changes assignments due to another event.
 
-Pause chỉ có hiệu lực với các lần poll tiếp theo. Những record đã được trả về trong `ConsumerRecords` của lần poll hiện tại vẫn thuộc trách nhiệm của ứng dụng; nếu queue downstream gần đầy, cần tính cả batch đang nằm trong bộ nhớ và đặt `max.poll.records`/queue capacity phù hợp.
+Pausing takes effect only on subsequent polls. Records already returned in `ConsumerRecords` from the current poll remain the application's responsibility; if downstream queues are nearly full, account for the in-memory batch and set `max.poll.records`/queue capacity appropriately.
 
 ```mermaid
 flowchart TD
-    A[Consumer poll] --> B{Downstream còn khả năng xử lý?}
-    B -- Có --> C[Đọc và xử lý record]
-    C --> D[Commit offset sau xử lý]
+    A[Consumer poll] --> B{Downstream has capacity?}
+    B -- Yes --> C[Read and process records]
+    C --> D[Commit offset after processing]
     D --> A
-    B -- Không --> E[Pause partition được gán]
-    E --> F[Tiếp tục poll định kỳ]
-    F --> G{Backlog giảm / có permit?}
-    G -- Chưa --> F
-    G -- Có --> H[Resume partition]
+    B -- No --> E[Pause assigned partitions]
+    E --> F[Continue polling periodically]
+    F --> G{Backlog dropped / permit available?}
+    G -- Not yet --> F
+    G -- Yes --> H[Resume partitions]
     H --> A
 ```
 
-Consumer chỉ ngừng nhận record từ các partition đã pause. Các partition khác vẫn có thể tiếp tục được poll. Đây là ưu điểm khi một partition có downstream chậm nhưng những partition khác vẫn xử lý bình thường.
+The consumer only stops receiving records from paused partitions. Other partitions can still continue being polled. This is an advantage when one partition has a slow downstream dependency while other partitions can continue processing normally.
 
-## 2. Vì sao vẫn phải poll khi đã pause?
+## 2. Why Must You Still Poll While Paused?
 
-`KafkaConsumer` thực hiện nhiều công việc trong `poll()`: lấy dữ liệu, gửi heartbeat hoặc phối hợp heartbeat theo phiên bản client, tham gia group coordination và xử lý rebalance callback. Vì vậy, không nên gọi `pause()` rồi `Thread.sleep()` trong thời gian dài mà không poll.
+`KafkaConsumer` performs multiple tasks inside `poll()`: fetching data, sending or coordinating heartbeats depending on client version, participating in group coordination, and invoking rebalance callbacks. Therefore, do not call `pause()` followed by a long `Thread.sleep()` without polling.
 
-Hai timeout cần phân biệt:
+Two timeouts to distinguish:
 
-| Cấu hình | Ý nghĩa | Hệ quả khi vượt ngưỡng |
+| Configuration | Meaning | Consequence When Exceeded |
 |---|---|---|
-| `session.timeout.ms` | Khoảng thời gian coordinator chờ heartbeat hợp lệ trước khi xem consumer là mất kết nối | Consumer có thể bị loại khỏi group nếu heartbeat không đến |
-| `max.poll.interval.ms` | Thời gian tối đa giữa hai lần gọi `poll()` khi dùng group management | Consumer xử lý quá lâu mà không poll có thể bị xem là không còn tiến triển và bị rebalance |
+| `session.timeout.ms` | Time the coordinator waits for a valid heartbeat before considering the consumer disconnected | Consumer may be removed from the group if heartbeats do not arrive |
+| `max.poll.interval.ms` | Maximum time between two `poll()` calls when using group management | Consumer processing too long without polling may be considered not making progress and trigger a rebalance |
 
-Khi pause, vòng lặp vẫn nên gọi `poll()` với timeout ngắn, ví dụ 100 ms. Các partition đã pause sẽ không trả record trong những lần poll tiếp theo, nhưng consumer vẫn có thể duy trì group membership và xử lý thay đổi assignment.
+While paused, the loop should still call `poll()` with a short timeout, such as 100 ms. Paused partitions will not return records in subsequent polls, yet the consumer can still maintain group membership and handle assignment changes.
 
-Không nên dùng đoạn sau trong consumer thread:
+Do not use the following in the consumer thread:
 
 ```java
 consumer.pause(consumer.assignment());
-Thread.sleep(60_000); // Không poll trong một phút
+Thread.sleep(60_000); // Not polling for one minute
 consumer.resume(consumer.paused());
 ```
 
-Nếu thời gian ngủ vượt `max.poll.interval.ms`, group có thể rebalance và partition có thể được giao cho consumer khác. Hãy thay khoảng chờ bằng vòng lặp `poll()` định kỳ trong khi partition đang pause.
+If the sleep duration exceeds `max.poll.interval.ms`, the group may rebalance and partitions may be reassigned to another consumer. Replace sleep waits with a periodic `poll()` loop while partitions are paused.
 
-## 3. Những tình huống nên pause/resume
+## 3. Situations Where `pause`/`resume` Should Be Used
 
-| Tình huống | Điều kiện pause | Điều kiện resume |
+| Situation | Pause Condition | Resume Condition |
 |---|---|---|
-| Database chậm hoặc connection pool gần cạn | Số tác vụ chờ hoặc thời gian truy vấn vượt ngưỡng | Database phục hồi, backlog giảm |
-| Hàng đợi nội bộ gần đầy | Queue đạt high watermark | Queue giảm xuống low watermark |
-| API downstream giới hạn request | Đã dùng hết token/request quota | Có token mới hoặc quota được cấp lại |
-| Bảo trì downstream | Hệ thống đích tạm ngừng nhận request | Health check xác nhận downstream hoạt động |
-| Điều tiết throughput | Hết permit trong token bucket | Token được refill |
-| Một partition có dữ liệu lỗi cần cô lập | Chỉ partition đó cần tạm dừng để điều tra | Lỗi đã được xử lý hoặc chuyển sang quy trình phục hồi |
+| Slow database or nearly exhausted connection pool | Pending tasks or query latency exceeds threshold | Database recovers, backlog drops |
+| Internal queue nearly full | Queue hits high watermark | Queue drains down to low watermark |
+| Downstream API rate-limiting requests | Token/request quota exhausted | New tokens available or quota replenished |
+| Downstream maintenance | Target system temporarily stops accepting requests | Health check confirms downstream is operational |
+| Throughput throttling | No permits left in token bucket | Tokens refilled |
+| One partition has poisoned data to isolate | Pause only that partition for investigation | Error handled or routed to recovery workflow |
 
-Pause/resume là một dạng backpressure ở phía consumer. Producer vẫn tiếp tục ghi vào Kafka; broker vẫn lưu record theo retention. Vì thế, cần theo dõi disk usage và consumer lag nếu pause kéo dài.
+`pause`/`resume` is a consumer-side form of backpressure. Producers keep writing to Kafka; brokers keep storing records according to retention. Therefore, monitor disk usage and consumer lag if pauses last a long time.
 
-## 4. Điều tiết tốc độ bằng token bucket
+## 4. Rate Throttling with a Token Bucket
 
-Token bucket là thuật toán giới hạn tốc độ phổ biến. Một bucket chứa tối đa `capacity` token. Theo thời gian, token được bổ sung với tốc độ `refillRatePerSecond`. Mỗi record cần lấy một token trước khi xử lý.
+Token bucket is a popular rate-limiting algorithm. A bucket holds up to `capacity` tokens. Over time, tokens are replenished at `refillRatePerSecond`. Each record must acquire one token before processing.
 
-Ví dụ bucket có sức chứa 10 token và refill 10 token/giây:
+For example, a bucket with a capacity of 10 tokens refilling at 10 tokens/second:
 
-- Khi bắt đầu, ứng dụng có thể xử lý tối đa 10 record ngay lập tức.
-- Sau đó token được bổ sung trung bình 10 token mỗi giây.
-- Nếu consumer xử lý nhanh hơn giới hạn, bucket cạn và consumer pause partition cho đến khi có token.
-- Nếu consumer xử lý chậm hơn giới hạn, token có thể tích lũy đến tối đa 10, tạo khả năng burst khi có dữ liệu mới.
+- At startup, the application can process up to 10 records immediately.
+- Thereafter, tokens are replenished at an average rate of 10 tokens per second.
+- If the consumer processes faster than the limit, the bucket empties and the consumer pauses partitions until tokens become available.
+- If the consumer processes slower than the limit, tokens can accumulate up to 10, allowing short bursts when new data arrives.
 
-Nếu muốn tốc độ đều hơn và burst nhỏ, đặt `capacity=1`. Nếu downstream cho phép burst ngắn, có thể đặt capacity lớn hơn nhưng giữ refill rate theo quota thực tế.
+If you want a steadier rate and minimal bursts, set `capacity=1`. If downstream allows short bursts, you can set a larger capacity while keeping the refill rate aligned with the actual quota.
 
-### 4.1. Cài đặt TokenBucket
+### 4.1. `TokenBucket` Implementation
 
 ```java
 package com.example.kafkaconsumer.rate;
@@ -139,15 +139,15 @@ public final class TokenBucket {
 }
 ```
 
-`System.nanoTime()` phù hợp để đo khoảng thời gian vì nó là đồng hồ monotonic, không bị thay đổi khi đồng hồ hệ thống được đồng bộ hoặc chỉnh giờ. Lớp mẫu không cần `synchronized` vì chỉ được gọi từ consumer thread. Nếu chia sẻ limiter giữa nhiều thread, cần bảo vệ trạng thái hoặc dùng một implementation thread-safe.
+`System.nanoTime()` is suitable for measuring elapsed durations because it is a monotonic clock, unaffected by system clock synchronization or adjustments. The sample class does not need `synchronized` because it is called solely from the consumer thread. If sharing a limiter across multiple threads, guard state or use a thread-safe implementation.
 
-Token bucket trong ví dụ là giới hạn cục bộ của một consumer instance. Nếu chạy bốn instance, mỗi instance có capacity 10 và refill 10 token/giây, tổng tốc độ có thể đạt khoảng 40 record/giây sau giai đoạn burst. Nếu nghiệp vụ yêu cầu một quota chung cho toàn bộ consumer group hoặc toàn hệ thống, cần chia quota giữa các instance hoặc dùng một rate limiter phân tán/dịch vụ quota chung. Kafka broker quota là cơ chế khác, thường dùng để giới hạn tài nguyên theo client ID hoặc user ở phía broker.
+The token bucket in this example is a local limit for one consumer instance. If running four instances, each with capacity 10 and refill 10 tokens/second, total throughput can reach roughly 40 records/second after the initial burst. If business requirements demand a shared quota across the entire consumer group or system, split the quota among instances or use a distributed rate limiter/shared quota service. Kafka broker quotas are a separate mechanism typically used to limit resources per client ID or user on the broker side.
 
-## 5. Consumer Java pause/resume theo token bucket
+## 5. Java Consumer `pause`/`resume` Using a Token Bucket
 
-Ví dụ sau dùng `max.poll.records=1` để mỗi lần poll trả tối đa một record. Nhờ vậy một permit tương ứng với tối đa một record. Producer có thể tiếp tục ghi trong khi consumer pause; record mới vẫn nằm trong topic.
+The example below uses `max.poll.records=1` so each poll returns at most one record. Thus one permit corresponds to at most one record. Producers can continue writing while the consumer is paused; new records remain in the topic.
 
-Các cấu hình chính:
+Key configurations:
 
 ```java
 Properties properties = new Properties();
@@ -166,7 +166,7 @@ properties.put(ConsumerConfig.MAX_POLL_INTERVAL_MS_CONFIG, "300000");
 properties.put(ConsumerConfig.SESSION_TIMEOUT_MS_CONFIG, "45000");
 ```
 
-Vòng lặp consumer:
+Consumer loop:
 
 ```java
 package com.example.kafkaconsumer;
@@ -285,76 +285,76 @@ public class RateLimitedConsumer {
 }
 ```
 
-Trong ví dụ, consumer lấy permit trước mỗi lần poll. Nếu bucket hết token, consumer pause các partition hiện được gán và tiếp tục poll mỗi 100 ms cho đến khi có token. `onPartitionsAssigned` pause cả partition mới được giao trong thời gian throttling, vì trạng thái pause không nên được giả định tự động áp dụng cho assignment mới.
+In this example, the consumer acquires a permit before each poll. If the bucket is empty, the consumer pauses all currently assigned partitions and continues polling every 100 ms until a token becomes available. `onPartitionsAssigned` also pauses newly assigned partitions during throttling, since pause state should not be assumed to apply automatically to new assignments.
 
-Một permit có thể bị tiêu thụ dù poll không trả record. Đây là lựa chọn bảo thủ giúp bảo đảm tốc độ xử lý không vượt giới hạn; khi topic có dữ liệu liên tục, số record được xử lý sẽ bám gần refill rate sau burst ban đầu. `max.poll.records=1` làm ví dụ dễ kiểm soát nhưng có overhead poll cao; khi tối ưu throughput, có thể dùng batch lớn hơn và cấp token cho từng record trong batch, đồng thời quản lý buffer và offset cẩn thận.
+A permit can be consumed even if a poll returns no records. This is a conservative choice ensuring processing rate never exceeds the limit; when the topic has steady data, the processed record rate will stay close to the refill rate after the initial burst. `max.poll.records=1` makes the example easy to control, but incurs high poll overhead; when optimizing throughput, you can use larger batches and allocate tokens per record in the batch while carefully managing buffers and offsets.
 
-`process(record)` phải hoàn tất trong khoảng thời gian phù hợp với `max.poll.interval.ms`. Nếu xử lý nghiệp vụ có thể kéo dài nhiều phút, nên thiết kế worker pool có giới hạn, pause khi queue đầy và chỉ commit offset của các record đã hoàn tất theo thứ tự an toàn.
+`process(record)` must complete within a time compatible with `max.poll.interval.ms`. If business processing can take several minutes, design a bounded worker pool, pause when the queue fills, and commit offsets only for records completed in a safe order.
 
-## 6. Commit offset khi có pause và rate limit
+## 6. Committing Offsets with Pause and Rate Limiting
 
-Ví dụ tắt auto commit và gọi `commitSync()` sau khi xử lý từng record. Điều này tạo semantics at-least-once:
+The example disables auto commit and calls `commitSync()` after processing each record. This provides at-least-once semantics:
 
-- Nếu xử lý thành công và commit thành công, group tiếp tục từ offset kế tiếp.
-- Nếu ứng dụng dừng sau khi xử lý nhưng trước commit, record có thể được đọc lại.
-- Nếu xử lý thất bại, không commit offset của record đó; ứng dụng cần quyết định retry, dừng consumer hoặc chuyển record sang dead-letter topic theo chính sách.
+- If processing succeeds and commit succeeds, the group continues from the next offset.
+- If the application stops after processing but before committing, the record may be read again.
+- If processing fails, do not commit that record's offset; the application must decide to retry, stop the consumer, or route the record to a dead-letter topic per policy.
 
-Vì vậy, hàm xử lý nên idempotent, chẳng hạn lưu `eventId` đã xử lý hoặc dùng khóa nghiệp vụ có ràng buộc duy nhất trong database. Pause/resume không tự commit và cũng không làm offset quay lại.
+Therefore, the handler function should be idempotent, such as recording processed `eventId`s or using a business key with a unique constraint in the database. `pause`/`resume` neither commits offsets automatically nor rewinds offsets.
 
-Trong production, commit sau từng record có thể tốn nhiều request. Có thể gom offset theo partition và commit theo batch, nhưng chỉ commit đến offset liên tục cao nhất mà mọi record trước đó trong partition đã xử lý thành công. Không commit offset của record đang xử lý hoặc record bị bỏ qua vì retry; nếu không, consumer có thể bỏ mất dữ liệu khi khởi động lại.
+In production, committing after every record can generate many requests. You can accumulate offsets per partition and commit in batches, committing only up to the highest contiguous offset where every prior record in that partition has succeeded. Do not commit the offset of an in-flight record or one skipped for retry; otherwise the consumer could lose data on restart.
 
-## 7. Điều tiết bằng high/low watermark
+## 7. Throttling with High/Low Watermarks
 
-Khi consumer đưa record vào một queue nội bộ để worker xử lý bất đồng bộ, có thể dùng hai ngưỡng:
+When a consumer places records into an internal queue for asynchronous worker processing, two thresholds can be used:
 
-- **High watermark:** queue đạt mức cao, ví dụ 80% dung lượng; pause các partition để ngăn nhận thêm dữ liệu.
-- **Low watermark:** queue giảm xuống mức thấp, ví dụ 30%; resume partition để tiếp tục đọc.
+- **High watermark:** queue reaches a high level, e.g., 80% capacity; pause partitions to stop receiving more data.
+- **Low watermark:** queue drops to a low level, e.g., 30%; resume partitions to continue reading.
 
-Không nên dùng một ngưỡng duy nhất cho cả pause và resume. Nếu pause ở 80% và resume ngay khi queue xuống 79%, consumer có thể liên tục pause/resume khi queue dao động quanh ngưỡng. Hai ngưỡng tách biệt tạo hysteresis và giảm trạng thái bật/tắt liên tục.
+Do not use a single threshold for both pause and resume. Pausing at 80% and resuming immediately at 79% can cause the consumer to flap between paused and resumed around the threshold. Separating the two thresholds introduces hysteresis and reduces rapid state toggling.
 
 ```mermaid
 flowchart TD
-    A[Đo queue depth] --> B{Queue >= High watermark?}
-    B -- Có --> C[Pause partition]
-    C --> D[Poll để duy trì group]
+    A[Measure queue depth] --> B{Queue >= High watermark?}
+    B -- Yes --> C[Pause partitions]
+    C --> D[Poll to maintain group]
     D --> E{Queue <= Low watermark?}
-    E -- Chưa --> D
-    E -- Có --> F[Resume partition]
+    E -- Not yet --> D
+    E -- Yes --> F[Resume partitions]
     F --> A
-    B -- Không --> G[Tiếp tục nhận và xử lý]
+    B -- No --> G[Continue receiving and processing]
     G --> A
 ```
 
-Ví dụ chính sách với queue có 1.000 phần tử:
+Example policy with a 1,000-element queue:
 
-| Ngưỡng | Giá trị | Hành động |
+| Threshold | Value | Action |
 |---|---:|---|
-| High watermark | 800 | Pause partition khi queue đạt từ 800 phần tử |
-| Low watermark | 300 | Resume khi queue giảm còn 300 phần tử hoặc ít hơn |
-| Hard limit | 1.000 | Không cho phép queue vượt sức chứa; đây là hàng rào bảo vệ cuối cùng |
+| High watermark | 800 | Pause partitions when queue reaches 800 elements or more |
+| Low watermark | 300 | Resume when queue drops to 300 elements or fewer |
+| Hard limit | 1,000 | Never allow queue to exceed capacity; final safety guard |
 
-Khi dùng worker pool, consumer thread là nơi duy nhất gọi `poll`, `pause`, `resume`, `seek` và commit. Worker thread chỉ báo queue depth hoặc kết quả xử lý qua thread-safe queue/atomic state. Consumer thread đọc trạng thái đó ở vòng poll kế tiếp rồi thực hiện pause/resume.
+When using a worker pool, the consumer thread is the sole place calling `poll`, `pause`, `resume`, `seek`, and commits. Worker threads only report queue depth or processing results via a thread-safe queue/atomic state. The consumer thread reads that state on the next poll iteration and executes `pause`/`resume`.
 
-## 8. Thread safety và điều phối consumer
+## 8. Thread Safety and Consumer Coordination
 
-`KafkaConsumer` không thread-safe. Không gọi trực tiếp `pause()`, `resume()`, `poll()`, `commitSync()` hoặc `seek()` từ một scheduler/worker thread trong khi consumer thread đang chạy.
+`KafkaConsumer` is not thread-safe. Never call `pause()`, `resume()`, `poll()`, `commitSync()`, or `seek()` directly from a scheduler/worker thread while the consumer thread is running.
 
-Một cách tổ chức an toàn:
+A safe organization:
 
-1. Consumer thread sở hữu `KafkaConsumer` và thực hiện toàn bộ API call.
-2. Worker thread xử lý nghiệp vụ, cập nhật queue hoặc gửi tín hiệu điều khiển.
-3. Consumer thread đọc tín hiệu, kiểm tra high/low watermark và gọi pause/resume.
-4. Nếu cần đánh thức consumer đang chờ poll, dùng `consumer.wakeup()` từ thread khác; bắt `WakeupException` trong consumer thread và xử lý shutdown có kiểm soát.
+1. The consumer thread owns `KafkaConsumer` and performs all API calls.
+2. Worker threads execute business logic, update queues, or send control signals.
+3. The consumer thread reads signals, checks high/low watermarks, and invokes `pause`/`resume`.
+4. If you need to wake a consumer blocked in `poll`, call `consumer.wakeup()` from another thread; catch `WakeupException` in the consumer thread and perform a controlled shutdown.
 
-Ví dụ tín hiệu điều khiển đơn giản:
+Simple control signal example:
 
 ```java
 AtomicBoolean downstreamBusy = new AtomicBoolean(false);
 
-// Worker thread chỉ cập nhật trạng thái:
+// Worker thread only updates state:
 downstreamBusy.set(true);
 
-// Consumer thread kiểm tra trong vòng lặp poll:
+// Consumer thread checks in the poll loop:
 if (downstreamBusy.get()) {
     consumer.pause(consumer.assignment());
 } else {
@@ -362,13 +362,13 @@ if (downstreamBusy.get()) {
 }
 ```
 
-Đoạn mã minh họa quyền sở hữu API. Trong ứng dụng có nhiều lý do pause cùng lúc, không dùng một boolean chung để resume toàn bộ partition. Ví dụ partition có thể đang pause vì rate limit nhưng đồng thời downstream đang bảo trì. Hãy quản lý nguyên nhân pause riêng và chỉ resume khi tất cả điều kiện pause đã được gỡ bỏ.
+This snippet illustrates API ownership. In applications with multiple concurrent pause reasons, do not use a single shared boolean to resume all partitions. For example, a partition might be paused due to rate limiting while downstream is simultaneously under maintenance. Track pause reasons independently and resume only when all pause conditions are cleared.
 
-## 9. Pause/resume với Spring Kafka
+## 9. `pause`/`resume` with Spring Kafka
 
-Spring Kafka cung cấp pause/resume ở cấp listener container. Đây là cách thuận tiện khi ứng dụng dùng `@KafkaListener` và để framework quản lý consumer thread, polling, rebalance và lifecycle.
+Spring Kafka provides `pause`/`resume` at the listener container level. This is convenient when using `@KafkaListener` and letting the framework manage consumer threads, polling, rebalances, and lifecycle.
 
-Khai báo listener có ID:
+Declaring a listener with an ID:
 
 ```java
 import com.example.kafkaconsumer.event.OrderCreatedEvent;
@@ -383,12 +383,12 @@ public class OrderListener {
             topics = "orders.created",
             groupId = "order-service")
     public void onMessage(OrderCreatedEvent event) {
-        // Xử lý nghiệp vụ.
+        // Execute business logic.
     }
 }
 ```
 
-Điều khiển container bằng `KafkaListenerEndpointRegistry`:
+Controlling the container using `KafkaListenerEndpointRegistry`:
 
 ```java
 import org.springframework.kafka.config.KafkaListenerEndpointRegistry;
@@ -421,94 +421,94 @@ public class OrderConsumerFlowControl {
 }
 ```
 
-Container `pause()` là yêu cầu tạm dừng; việc pause consumer được thực hiện ở nhịp poll phù hợp của container. Spring Kafka tiếp tục poll để duy trì group membership. `resume()` yêu cầu tiếp tục đọc. Có thể kiểm tra trạng thái bằng các API trạng thái pause của container theo phiên bản Spring Kafka đang dùng.
+Container `pause()` is a pause request; pausing the consumer actually occurs at the container's appropriate poll cycle. Spring Kafka continues polling to preserve group membership. `resume()` requests resuming reading. You can check status using the container's pause-state APIs according to your Spring Kafka version.
 
-Các phương thức `pause()` và `resume()` của listener container được thiết kế để ứng dụng có thể yêu cầu điều khiển từ thread khác; container áp dụng trạng thái ở consumer thread. Đây là điểm khác với KafkaConsumer trực tiếp, nơi ứng dụng phải tự bảo đảm mọi API call được thực hiện trên thread sở hữu consumer.
+`MessageListenerContainer`'s `pause()` and `resume()` methods are designed so the application can request control from another thread; the container applies the state on the consumer thread. This differs from direct `KafkaConsumer`, where the application itself must ensure all API calls occur on the consumer-owning thread.
 
-Nếu chỉ muốn tạm dừng một số partition, `MessageListenerContainer` hỗ trợ các thao tác `pausePartition()` và `resumePartition()` ở các phiên bản Spring Kafka có API này. Điều đó hữu ích khi một partition có downstream chậm nhưng các partition khác vẫn có thể xử lý.
+If you only want to pause specific partitions, `MessageListenerContainer` supports `pausePartition()` and `resumePartition()` operations in Spring Kafka versions providing those APIs. That helps when one partition has a slow downstream while other partitions can still proceed.
 
-Không dùng `Thread.sleep()` trong listener để điều tiết tốc độ. Listener chạy trên consumer thread; ngủ lâu có thể làm trễ poll, kéo dài thời gian xử lý batch và vượt `max.poll.interval.ms`. Hãy điều khiển container pause/resume và để container tiếp tục poll theo cơ chế của framework.
+Do not use `Thread.sleep()` inside a listener to throttle speed. Listeners run on the consumer thread; sleeping too long delays polling, extends batch processing time, and risks exceeding `max.poll.interval.ms`. Control container `pause`/`resume` and let the container continue polling via the framework's mechanism.
 
-## 10. Cấu hình liên quan đến tốc độ tiêu thụ
+## 10. Configurations Related to Consumption Rate
 
-Pause/resume nên được phối hợp với các cấu hình consumer:
+`pause`/`resume` should be coordinated with consumer settings:
 
-| Cấu hình | Vai trò | Lưu ý |
+| Configuration | Role | Notes |
 |---|---|---|
-| `max.poll.records` | Giới hạn số record trả về trong một lần poll | Không phải giới hạn record/giây |
-| `max.poll.interval.ms` | Giới hạn thời gian giữa các lần poll | Tăng nếu xử lý batch lâu, nhưng cần xem lại rebalance và thời gian phục hồi |
-| `session.timeout.ms` | Thời gian coordinator chờ heartbeat | Không thay thế `max.poll.interval.ms` |
-| `fetch.min.bytes` | Lượng dữ liệu tối thiểu broker cố gắng gom trước khi trả fetch | Có thể tăng throughput nhưng làm tăng latency khi lưu lượng thấp |
-| `fetch.max.wait.ms` | Thời gian broker chờ để đáp ứng `fetch.min.bytes` | Điều khiển thời gian chờ fetch, không phải thời gian xử lý nghiệp vụ |
-| `max.partition.fetch.bytes` | Giới hạn dữ liệu fetch tối đa cho mỗi partition trong một request | Ảnh hưởng bộ nhớ và kích thước dữ liệu fetch |
+| `max.poll.records` | Limits the number of records returned in one poll | Not a records/second rate limit |
+| `max.poll.interval.ms` | Limits the time between polls | Increase if batch processing is slow, while reviewing rebalance and recovery times |
+| `session.timeout.ms` | Time coordinator waits for heartbeats | Does not replace `max.poll.interval.ms` |
+| `fetch.min.bytes` | Minimum data broker tries to accumulate before returning fetch | Can increase throughput while increasing latency under low traffic |
+| `fetch.max.wait.ms` | Time broker waits to satisfy `fetch.min.bytes` | Controls fetch wait time, not business processing time |
+| `max.partition.fetch.bytes` | Limits maximum fetch data per partition in one request | Affects memory and fetched data size |
 
-`max.poll.records` là giới hạn batch, không đảm bảo một tốc độ cố định. Ví dụ đặt 100 chỉ có nghĩa một poll trả tối đa 100 record; nếu ứng dụng poll 20 lần mỗi giây, tốc độ tiềm năng vẫn có thể lên đến hàng nghìn record/giây. Muốn giới hạn rate, cần token bucket, fixed window hoặc cơ chế quota phù hợp.
+`max.poll.records` is a batch limit, not a fixed rate guarantee. For example, setting 100 only means one poll returns at most 100 records; if the application polls 20 times per second, potential speed can still reach thousands of records/second. To limit rate, you need a token bucket, fixed window, or appropriate quota mechanism.
 
-## 11. Theo dõi hiệu quả pause/resume
+## 11. Monitoring the Effectiveness of `pause`/`resume`
 
-Theo dõi các chỉ số sau để biết việc điều tiết có hiệu quả:
+Track the following metrics to verify throttling effectiveness:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Records consumed/sec | Tốc độ record consumer thực sự xử lý |
-| Consumer lag | Khoảng cách giữa vị trí consumer và log end offset |
-| Pause duration | Tổng thời gian partition ở trạng thái pause |
-| Pause/resume count | Số lần chuyển trạng thái; tăng bất thường có thể do watermark quá sát |
-| Processing latency | Thời gian xử lý một record hoặc batch |
-| Queue depth | Số tác vụ đang chờ downstream |
-| Commit latency/error | Thời gian và tỷ lệ lỗi khi commit offset |
-| Rebalance count | Tần suất group phải phân phối lại partition |
-| Poll interval | Thời gian giữa các lần gọi poll |
+| Records consumed/sec | Actual rate of records processed by the consumer |
+| Consumer lag | Distance between consumer position and log end offset |
+| Pause duration | Total time partitions stay in paused state |
+| Pause/resume count | Number of state transitions; abnormal spikes may indicate watermarks are too close |
+| Processing latency | Time to process a record or batch |
+| Queue depth | Number of tasks waiting on downstream |
+| Commit latency/error | Latency and error rate of offset commits |
+| Rebalance count | Frequency with which the group must redistribute partitions |
+| Poll interval | Time between `poll` calls |
 
-Nếu pause duration tăng nhưng consumer lag vẫn tăng nhanh, producer đang ghi nhanh hơn năng lực xử lý được cấp. Khi đó cần xem lại throughput downstream, số consumer/partition, quota rate và retention. Nếu pause/resume count quá cao, hãy tách high/low watermark xa hơn hoặc dùng thời gian cooldown.
+If pause duration rises yet consumer lag also grows rapidly, the producer is writing faster than the provisioned processing capacity. Revisit downstream throughput, consumer/partition counts, quota rates, and retention. If `pause`/`resume` counts are too high, widen the gap between high and low watermarks or add a cooldown period.
 
-## 12. Lỗi thường gặp và cách xử lý
+## 12. Common Errors and How to Fix Them
 
-| Hiện tượng | Nguyên nhân có thể có | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Consumer bị rebalance khi đang pause | Ứng dụng không gọi poll định kỳ hoặc xử lý nghiệp vụ quá lâu | Tiếp tục poll trong lúc pause; điều chỉnh `max.poll.interval.ms` dựa trên thời gian xử lý thực tế |
-| Gọi resume nhưng consumer vẫn không đọc | Partition không còn thuộc assignment, hoặc một cơ chế khác vẫn đang pause | Kiểm tra `assignment()`, `paused()` và các nguyên nhân pause |
-| Consumer lag tăng liên tục | Rate limit thấp hơn tốc độ producer hoặc downstream không phục hồi | Đo tốc độ ghi/đọc, queue và năng lực downstream; điều chỉnh quota có kiểm soát |
-| Pause/resume liên tục | Chỉ dùng một watermark hoặc queue dao động quanh ngưỡng | Dùng high/low watermark và cooldown |
-| Queue nội bộ vẫn tràn | Pause áp dụng sau khi đã fetch một batch; queue không có hard limit | Giới hạn `max.poll.records`, queue capacity và pause sớm khi gần high watermark |
-| Offset bị nhảy qua record chưa xử lý | Commit offset cao hơn record đã hoàn tất | Chỉ commit offset liên tục cao nhất đã xử lý thành công theo từng partition |
-| Duplicate sau khi resume hoặc restart | Xử lý xong nhưng dừng trước commit | Dùng consumer idempotent theo `eventId`; giữ commit sau xử lý |
-| Gọi `pause()` từ worker thread gây lỗi/không ổn định | `KafkaConsumer` không thread-safe | Gửi tín hiệu cho consumer thread để gọi API |
-| Một partition không resume dù queue đã giảm | Partition mới được assign trong lúc throttling hoặc trạng thái pause không được quản lý | Pause partition mới trong rebalance callback và đồng bộ trạng thái theo assignment |
+| Consumer rebalances while paused | Application stopped polling periodically or business processing took too long | Continue polling while paused; adjust `max.poll.interval.ms` based on actual processing time |
+| Called `resume` yet consumer still does not read | Partition is no longer assigned, or another mechanism is still keeping it paused | Check `assignment()`, `paused()`, and all pause reasons |
+| Consumer lag increases continuously | Rate limit is lower than producer rate or downstream has not recovered | Measure write/read speeds, queues, and downstream capacity; tune quotas carefully |
+| Rapid `pause`/`resume` flapping | Only one watermark used or queue oscillates around threshold | Use separate high/low watermarks and cooldown |
+| Internal queue still overflows | Pause took effect only after fetching a batch; queue lacked a hard limit | Cap `max.poll.records`, enforce queue capacity, and pause early near high watermark |
+| Offset jumped over unprocessed records | Committed an offset higher than completed records | Commit only the highest contiguously completed offset per partition |
+| Duplicates after resume or restart | Processed successfully but stopped before commit | Use an idempotent consumer keyed by `eventId`; commit after processing |
+| Calling `pause()` from worker thread causes errors/instability | `KafkaConsumer` is not thread-safe | Signal the consumer thread to invoke the API |
+| A partition stays paused even after queue drops | New partition assigned during throttling or pause state not tracked | Pause newly assigned partitions in rebalance callback and sync state with assignment |
 
-## 13. Bài tập thực hành
+## 13. Practice Exercises
 
-1. Tạo consumer group `orders-rate-limited-consumer` và đặt token bucket 10 token, refill 10 token/giây.
-2. Gửi 100 record liên tục; đo records/second trước và sau khi bật rate limiter.
-3. Đặt capacity bằng 1 để giảm burst; so sánh latency và throughput với capacity bằng 10.
-4. Pause tất cả partition trong 10 giây nhưng vẫn gọi poll mỗi 100 ms; quan sát group không bị loại chỉ vì pause.
-5. Tạo queue xử lý bất đồng bộ, pause khi queue đạt 80% và resume khi queue xuống 30%.
-6. Dừng một consumer khác trong group khi consumer hiện tại đang pause; quan sát rebalance và xác nhận partition mới được pause theo chính sách.
-7. Tắt auto commit, xử lý record rồi commit thủ công; dừng ứng dụng giữa xử lý và commit để quan sát record được đọc lại.
-8. Thử pause một partition thay vì toàn bộ assignment; xác nhận các partition khác vẫn tiếp tục được đọc.
+1. Create consumer group `orders-rate-limited-consumer` and configure a token bucket with 10 tokens, refilling at 10 tokens/second.
+2. Send 100 records continuously; measure records/second before and after enabling the rate limiter.
+3. Set capacity to 1 to reduce bursts; compare latency and throughput with capacity 10.
+4. Pause all partitions for 10 seconds while continuing to call `poll` every 100 ms; verify the group does not evict the consumer solely because it is paused.
+5. Build an async processing queue, pause when the queue reaches 80%, and resume when the queue drops to 30%.
+6. Stop another consumer in the group while the current consumer is paused; observe the rebalance and verify newly assigned partitions are paused per policy.
+7. Disable auto commit, process records, and commit manually; stop the application between processing and commit to observe records being read again.
+8. Try pausing a single partition instead of the entire assignment; verify other partitions continue being read.
 
-## 14. Tiêu chí hoàn thành
+## 14. Completion Criteria
 
-- Giải thích được sự khác nhau giữa `pause`, `resume` và `poll`.
-- Gọi các API `KafkaConsumer` trên consumer thread.
-- Duy trì poll định kỳ trong thời gian partition pause.
-- Dùng token bucket hoặc watermark để điều tiết tốc độ.
-- Xử lý assignment mới trong rebalance khi consumer đang throttling.
-- Commit offset sau khi xử lý thành công và hiểu semantics at-least-once.
-- Theo dõi consumer lag, pause duration, queue depth và rebalance.
-- Biết cách điều khiển `MessageListenerContainer` trong Spring Kafka.
+- Explain the difference between `pause`, `resume`, and `poll`.
+- Call `KafkaConsumer` APIs on the consumer thread.
+- Maintain periodic polling while partitions are paused.
+- Use a token bucket or watermarks to throttle processing speed.
+- Handle new assignments during rebalance while the consumer is throttling.
+- Commit offsets after successful processing and understand at-least-once semantics.
+- Monitor consumer lag, pause duration, queue depth, and rebalances.
+- Know how to control `MessageListenerContainer` in Spring Kafka.
 
-## 15. Ghi nhớ
+## 15. Summary
 
-| Khái niệm | Vai trò |
+| Concept | Role |
 |---|---|
-| `pause()` | Tạm dừng nhận record từ partition được chọn |
-| `resume()` | Tiếp tục nhận record từ partition đã pause |
-| `poll()` | Duy trì hoạt động consumer và lấy record khi partition được phép đọc |
-| Token bucket | Giới hạn tốc độ trung bình và cho phép burst có kiểm soát |
-| High/low watermark | Tạo backpressure dựa trên độ sâu queue |
-| `max.poll.records` | Giới hạn số record mỗi poll, không phải rate limit |
-| Manual commit | Chỉ xác nhận offset sau khi xử lý thành công |
-| Spring listener container | Quản lý pause/resume và poll lifecycle cho `@KafkaListener` |
+| `pause()` | Pauses receiving records from selected partitions |
+| `resume()` | Resumes receiving records from paused partitions |
+| `poll()` | Maintains consumer activity and fetches records when partitions are allowed to read |
+| Token bucket | Caps average rate while allowing controlled bursts |
+| High/low watermark | Provides backpressure based on queue depth |
+| `max.poll.records` | Caps records per poll, not a rate limit |
+| Manual commit | Confirms offsets only after successful processing |
+| Spring listener container | Manages `pause`/`resume` and poll lifecycle for `@KafkaListener` |
 
-Pause/resume giúp consumer thích ứng với tốc độ xử lý thực tế của downstream. Hãy gọi API trên đúng consumer thread, tiếp tục poll khi pause, phối hợp rate limiter với offset commit và xử lý rebalance. Khi được thiết kế đúng, consumer có thể kiểm soát throughput và backlog mà vẫn duy trì group membership, ordering trong partition và khả năng đọc lại dữ liệu sau sự cố.
+`pause`/`resume` allows consumers to adapt to the real processing speed of downstream dependencies. Call the APIs on the proper consumer thread, keep polling while paused, coordinate rate limiters with offset commits, and handle rebalances. When designed properly, consumers can control throughput and backlogs while maintaining group membership, per-partition ordering, and safe recovery after failures.

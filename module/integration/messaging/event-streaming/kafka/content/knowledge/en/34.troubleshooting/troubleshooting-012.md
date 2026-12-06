@@ -1,261 +1,261 @@
-# Connect task lỗi hoặc Streams phục hồi trạng thái quá lâu
+# Connect task failures or slow Streams state restoration
 
-## Khoanh vùng lỗi connector và tình trạng state restoration
+## Isolating connector failures and state restoration status
 
-Kafka Connect và Kafka Streams đều có thể ngừng tạo tiến độ dù broker vẫn khỏe. Connect có thể hiển thị connector RUNNING nhưng một task đã FAILED; Streams có thể đã kết nối cluster và tham gia group nhưng chưa xử lý được vì state store đang phục hồi từ changelog.
+Both Kafka Connect and Kafka Streams can stop making progress even while brokers are healthy. Connect may display a `RUNNING` connector while a task has `FAILED`; Streams may connect to the cluster and join the group yet process no input because its state stores are restoring from changelog topics.
 
-Hai triệu chứng này cần được chẩn đoán theo hai đường khác nhau:
+These two symptoms follow distinct diagnostic paths:
 
-- **Connect task lỗi:** xác định connector hay task nào thất bại, worker đang chạy task, exception đầu tiên, giai đoạn xử lý record và offset cuối cùng đã hoàn tất.
-- **Streams phục hồi lâu:** xác định task/store nào đang restore, còn bao nhiêu changelog lag, restore rate có tiến triển không, local state có còn hay phải dựng lại toàn bộ, và task có đang chờ warmup/probing rebalance hay không.
+- **Connect task failure:** identify which connector or task failed, which worker runs it, the first exception, the failing record stage, and the last completed offset.
+- **Slow Streams restoration:** identify which tasks/stores are restoring, remaining changelog lag, whether restore rate is progressing, whether local state survived or must rebuild from scratch, and whether tasks are waiting on warmup/probing rebalances.
 
-Không nên restart liên tục hoặc xóa internal topic ngay khi thấy trạng thái bất thường. Những thao tác đó có thể che mất nguyên nhân, tạo thêm rebalance, làm mất offset hoặc buộc Streams restore lại từ đầu.
+Never restart repeatedly or delete internal topics immediately upon seeing abnormal state. Those actions can erase evidence, trigger extra rebalances, lose offsets, or force Streams to restore from the beginning.
 
-## 1. Phân biệt triệu chứng trước khi xử lý
+## 1. Distinguishing symptoms before acting
 
-### 1.1 Kafka Connect: connector và task là hai trạng thái riêng
+### 1.1 Kafka Connect: connector and task are separate states
 
-Connector là thành phần điều phối việc tạo task; task thực hiện công việc đọc nguồn hoặc ghi đích. Một connector có thể ở trạng thái RUNNING trong khi một hoặc nhiều task đã FAILED.
+The connector coordinates task creation; tasks perform the actual work of reading sources or writing sinks. A connector can be `RUNNING` while one or more tasks are `FAILED`.
 
-Các trạng thái thường gặp:
+Common states:
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| RUNNING | Connector/task đang chạy |
-| FAILED | Connector/task đã thất bại; REST status thường có thông tin lỗi |
-| UNASSIGNED | Chưa được gán worker |
-| RESTARTING | Đang hoặc sắp được restart |
-| PAUSED | Đã tạm dừng theo yêu cầu quản trị |
-| STOPPED | Connector đã dừng và task đã được shutdown; trạng thái này không áp dụng cho task đã bị loại khỏi status |
+| `RUNNING` | Connector/task is running |
+| `FAILED` | Connector/task failed; REST status typically contains error details |
+| `UNASSIGNED` | Not yet assigned to a worker |
+| `RESTARTING` | Currently restarting or scheduled to restart |
+| `PAUSED` | Paused by administrative request |
+| `STOPPED` | Connector stopped and tasks shut down; this state does not apply to tasks removed from status |
 
-Trạng thái connector và task có thể khác nhau trong thời gian ngắn. Connect phân phối trạng thái qua status.storage.topic, nên REST API có thể phản ánh thay đổi trễ một khoảng ngắn. Đọc lại status sau khi rebalance hoặc restart hoàn tất trước khi kết luận worker bị kẹt.
+Connector and task states can differ briefly. Connect propagates status via `status.storage.topic`, so the REST API may reflect updates with a short delay. Re-read status after rebalances or restarts finish before concluding a worker is stuck.
 
-Connect không tự động restart một task đã ở trạng thái FAILED. Sau khi xác định và sửa nguyên nhân, operator cần restart task hoặc các task lỗi bằng REST API.
+Connect does not automatically restart a task in `FAILED` state. After identifying and fixing the root cause, an operator must restart the failed task or tasks via the REST API.
 
-### 1.2 Kafka Streams: phục hồi state không đồng nghĩa với xử lý record
+### 1.2 Kafka Streams: state restoration does not equal record processing
 
-Stateful task dùng local state store và changelog topic để khôi phục dữ liệu. Khi instance nhận task:
+Stateful tasks use local state stores and changelog topics to recover state. When an instance receives a task:
 
-1. Streams kiểm tra local state store và checkpoint.
-2. Nếu local state còn hợp lệ, chỉ replay changelog từ checkpoint gần nhất.
-3. Nếu local state không tồn tại, Streams có thể phải replay changelog từ đầu đến vị trí hiện tại.
-4. Khi state đạt điều kiện sẵn sàng, task mới có thể hoạt động bình thường.
+1. Streams checks the local state store and checkpoint.
+2. If local state is valid, it replays the changelog only from the latest checkpoint.
+3. If local state does not exist, Streams may have to replay the changelog from the beginning up to the current offset.
+4. Only when state reaches readiness can the task process normally.
 
-Một instance có thể đã join group nhưng vẫn chưa xử lý input cho task đang restore. Cần đo tiến độ restore và lag thay vì chỉ nhìn process hoặc thread có sống hay không.
+An instance can join the group yet process zero input for tasks still restoring. Measure restore progress and lag instead of checking only whether the process or thread is alive.
 
-### 1.3 Cây quyết định nhanh
+### 1.3 Quick decision tree
 
 ```mermaid
 flowchart TD
-    A[Pipeline không tạo tiến độ] --> B{Kafka Connect hay Streams?}
-    B -->|Connect| C[GET connector status và task status]
+    A[Pipeline makes no progress] --> B{Kafka Connect or Streams?}
+    B -->|Connect| C[GET connector status and task status]
     C --> D{Task FAILED?}
-    D -->|Có| E[Đọc error_trace, worker log, connector config]
-    D -->|Không| F[Kiểm tra task RUNNING nhưng không có progress]
-    E --> G[Sửa nguyên nhân rồi restart đúng task]
-    F --> H[Kiểm tra source/sink, offset, external system, rebalance]
-    B -->|Streams| I[Kiểm tra app state, StateRestoreListener và restore metrics]
-    I --> J{Restore có tăng offset/record?}
-    J -->|Có, nhưng chậm| K[Đo changelog lag, disk, network, CPU và warmup]
-    J -->|Không| L[Kiểm tra changelog, broker errors, state.dir và exception]
-    K --> M[Tối ưu capacity hoặc standby/warmup]
-    L --> N[Sửa lỗi gốc, khôi phục từ changelog]
+    D -->|Yes| E[Read error_trace, worker logs, connector config]
+    D -->|No| F[Check RUNNING task with no progress]
+    E --> G[Fix root cause then restart exact task]
+    F --> H[Check source/sink, offsets, external system, rebalance]
+    B -->|Streams| I[Check app state, StateRestoreListener, and restore metrics]
+    I --> J{Restore advancing offset/records?}
+    J -->|Yes, but slow| K[Measure changelog lag, disk, network, CPU, and warmup]
+    J -->|No| L[Check changelog, broker errors, state.dir, and exceptions]
+    K --> M[Optimize capacity or standby/warmup]
+    L --> N[Fix root error, restore from changelog]
 ```
 
-## 2. Chẩn đoán Kafka Connect task bị lỗi
+## 2. Diagnosing failed Kafka Connect tasks
 
-### 2.1 Kiểm tra status qua REST API
+### 2.1 Checking status via REST API
 
-Trong distributed mode, REST API là điểm bắt đầu nhanh nhất:
+In distributed mode, the REST API is the fastest starting point:
 
 ```bash
-# Danh sách connector
+# List connectors
 curl -sS http://connect-1:8083/connectors
 
-# Trạng thái connector và tất cả task
+# Connector and all tasks status
 curl -sS http://connect-1:8083/connectors/orders-sink/status
 
-# Cấu hình connector
+# Connector configuration
 curl -sS http://connect-1:8083/connectors/orders-sink/config
 
-# Danh sách task và task config
+# List tasks and task configs
 curl -sS http://connect-1:8083/connectors/orders-sink/tasks
 
-# Trạng thái chi tiết một task
+# Detailed status for a single task
 curl -sS http://connect-1:8083/connectors/orders-sink/tasks/0/status
 
-# Plugin đang được worker này nhận diện
+# Plugins recognized by this worker
 curl -sS http://connect-1:8083/connector-plugins
 ```
 
-Thay host, port, connector name theo môi trường. Nếu REST bật TLS hoặc authentication, dùng cấu hình xác thực được quản lý an toàn; không ghi password/token vào shell history hoặc evidence pack.
+Substitute host, port, and connector name for your environment. If REST enforces TLS or auth, supply securely managed credentials; never save passwords/tokens in shell history or evidence packs.
 
-Trong response status, tập trung vào:
+In the status response, focus on:
 
-- connector.state và tasks[].state.
-- worker_id: worker đang sở hữu connector/task.
-- trace hoặc error_trace: exception và stack trace.
-- Task ID nào lỗi, task nào vẫn chạy.
-- Thời điểm status được cập nhật và trạng thái rebalance của worker cluster.
+- `connector.state` and `tasks[].state`.
+- `worker_id`: the worker owning the connector/task.
+- `trace` or `error_trace`: exception and stack trace.
+- Which task IDs failed and which are still running.
+- When status was last updated and worker cluster rebalance state.
 
-Không chỉ nhìn connector.state. Một connector RUNNING với task FAILED vẫn có thể làm pipeline thiếu dữ liệu.
+Do not inspect `connector.state` alone. A `RUNNING` connector with a `FAILED` task can still drop or stall pipeline data.
 
-### 2.2 Xác định task lỗi nằm trên worker nào
+### 2.2 Locating which worker runs the failed task
 
-Khi đã có worker_id:
+Once you have `worker_id`:
 
-1. Mở log của đúng worker.
-2. Tìm connector name, task ID và timestamp từ REST response.
-3. Tìm exception đầu tiên, không chỉ exception cuối cùng sau nhiều lần retry.
-4. Đối chiếu cùng thời điểm với Kafka broker log, external system log và Connect rebalance log.
+1. Open logs on that exact worker.
+2. Search by connector name, task ID, and timestamp from the REST response.
+3. Find the first exception, not just the last exception after repeated retries.
+4. Correlate timestamps with Kafka broker logs, external system logs, and Connect rebalance logs.
 
-Nếu task chuyển worker liên tục, kiểm tra worker restart, network, group rebalance và plugin/config consistency trên toàn bộ worker.
+If the task hops across workers continuously, inspect worker restarts, networking, group rebalances, and plugin/config consistency across all workers.
 
-### 2.3 Phân biệt FAILED với RUNNING nhưng không có tiến độ
+### 2.3 Distinguishing FAILED from RUNNING with no progress
 
-| Quan sát | Khả năng cần kiểm tra |
+| Observation | What to inspect |
 |---|---|
-| Connector RUNNING, task FAILED | Task exception; đọc task error_trace |
-| Connector và task RUNNING, source không có record | Source system, query/filter, source offset, polling interval |
-| Connector và task RUNNING, sink không ghi | Consumer lag, converter/SMT, sink API/database, retry hoặc quota |
-| Task UNASSIGNED lâu | Worker group, rebalance, internal topics, worker availability |
-| Task RESTARTING kéo dài | Restart loop, plugin load, external dependency hoặc worker crash |
-| REST status không đổi ngay sau thao tác | Status topic propagation delay; đọc lại sau một khoảng ngắn |
-| REST restart trả HTTP 409 | Connect cluster đang rebalance; chờ rebalance kết thúc rồi kiểm tra lại |
+| Connector `RUNNING`, task `FAILED` | Task exception; read task `error_trace` |
+| Connector and task `RUNNING`, source yields no records | Source system, query/filter, source offsets, polling interval |
+| Connector and task `RUNNING`, sink does not write | Consumer lag, converter/SMT, sink API/database, retries, or quotas |
+| Task `UNASSIGNED` for long time | Worker group, rebalances, internal topics, worker availability |
+| Prolonged `RESTARTING` task | Restart loop, plugin loading, external dependency, or worker crashes |
+| REST status lags behind action | Status topic propagation delay; re-read shortly afterward |
+| REST restart returns HTTP 409 | Connect cluster is rebalancing; wait for rebalance to finish and re-check |
 
-Một task RUNNING chỉ chứng minh task chưa báo lỗi. Cần kiểm tra record rate, offset progress, external side effect và connector-specific metrics để chứng minh nó đang làm việc.
+A `RUNNING` task proves only that the task has not crashed. Inspect record rates, offset progress, external side effects, and connector-specific metrics to confirm real work is happening.
 
-## 3. Phân loại nguyên nhân Connect task lỗi
+## 3. Classifying causes of Connect task failures
 
-### 3.1 Plugin không được cài trên tất cả worker
+### 3.1 Plugin not installed on all workers
 
-Triệu chứng:
+Symptoms:
 
-- ClassNotFoundException, NoClassDefFoundError hoặc không tìm thấy connector.class.
-- Connector tạo được trên một worker nhưng task fail khi chuyển sang worker khác.
-- /connector-plugins trả danh sách khác nhau giữa các worker.
-- Lỗi dependency/JAR hoặc xung đột classloader.
+- `ClassNotFoundException`, `NoClassDefFoundError`, or `connector.class` not found.
+- Connector creates fine on one worker yet tasks fail when assigned to another worker.
+- `/connector-plugins` returns different lists across workers.
+- Dependency/JAR errors or classloader conflicts.
 
-Kiểm tra:
+Check:
 
-1. plugin.path của tất cả worker có cùng thư mục plugin cần thiết không.
-2. Mỗi worker có cùng connector version và dependency JAR không.
-3. Có hai phiên bản thư viện trùng tên nhưng khác binary compatibility không.
-4. Plugin có được cài trong plugin isolation layout đúng không.
-5. Worker đã được restart sau khi thay plugin chưa.
+1. Does `plugin.path` on every worker include the required plugin directory?
+2. Does every worker have identical connector versions and dependency JARs?
+3. Are there two versions of the same library colliding with incompatible binaries?
+4. Is the plugin installed following proper plugin isolation layout?
+5. Were workers restarted after plugin changes?
 
-plugin.path là cấu hình worker, không phải cấu hình connector. Distributed workers phải có plugin tương thích; chỉ cài plugin trên worker đang nhận REST request là chưa đủ.
+`plugin.path` is a worker config, not a connector config. All distributed workers must have compatible plugins; installing a plugin only on the worker receiving REST requests is insufficient.
 
-Ví dụ cấu hình:
+Example configuration:
 
 ```properties
 plugin.path=/opt/kafka/plugins,/opt/company/connectors
 ```
 
-Sau khi triển khai plugin:
+After deploying plugins:
 
-- Đồng bộ artifact và version tới mọi worker.
-- Kiểm tra plugin list trên từng worker.
-- Restart worker theo kế hoạch để plugin scanner nạp lại.
-- Chạy lại connector validation và task test.
+- Sync artifacts and versions to every worker.
+- Verify plugin lists on each worker.
+- Perform a planned worker restart so the plugin scanner reloads.
+- Re-run connector validation and task tests.
 
-Không copy JAR tùy tiện vào classpath đang chạy hoặc thay dependency riêng trên một worker trong cluster.
+Never drop arbitrary JARs onto a running classpath or swap dependencies on a single worker in the cluster.
 
-### 3.2 Connector config sai hoặc thiếu
+### 3.2 Wrong or missing connector configuration
 
-Các lỗi thường gặp:
+Common mistakes:
 
-- Sai tên bảng, schema, database, bucket hoặc endpoint.
-- Sai kiểu dữ liệu hoặc giá trị config.
-- Thiếu quyền truy cập tài nguyên.
-- tasks.max cao hơn năng lực connector có thể tạo.
-- Source query/filter không trả dữ liệu như mong đợi.
-- Sink topic/table mapping không đúng.
+- Wrong table, schema, database, bucket, or endpoint name.
+- Wrong data type or config value.
+- Missing resource access permissions.
+- `tasks.max` higher than the parallelism the connector can spawn.
+- Source query/filter returns no expected rows.
+- Incorrect sink topic/table mapping.
 
-tasks.max chỉ là giới hạn tối đa. Connector có thể tạo ít task hơn vì số partition, shard, table hoặc khả năng song song của chính connector.
+`tasks.max` is only an upper bound. A connector may spawn fewer tasks based on partition, shard, table count, or the connector's own concurrency model.
 
-Kiểm tra cấu hình qua REST, đối chiếu với tài liệu connector đúng version và xác minh từng giá trị đã được config provider resolve. Không in secret đã resolve vào log để debug.
+Inspect config via REST, cross-check against docs for the exact connector version, and verify each setting resolved properly via config providers. Never print resolved secrets into logs for debugging.
 
-### 3.3 Converter, schema và serialization
+### 3.3 Converters, schemas, and serialization
 
-Triệu chứng:
+Symptoms:
 
-- SerializationException, DataException, schema lookup failure.
-- Task fail khi gặp một record cụ thể.
-- Chỉ một topic/partition hoặc một loại event gây lỗi.
-- Sink không deserialize được key/value hoặc schema version.
+- `SerializationException`, `DataException`, schema lookup failures.
+- Task fails upon hitting a specific record.
+- Only one topic/partition or event type errors.
+- Sink fails to deserialize key/value or schema version.
 
-Kiểm tra:
+Check:
 
-- key.converter và value.converter hiệu lực.
-- Schema Registry URL, TLS, authentication và compatibility policy.
-- Schema ID/version của record lỗi.
-- SMT có đổi kiểu hoặc xóa field mà sink cần không.
-- Topic có trộn nhiều format hoặc schema ngoài dự kiến không.
-- Record cụ thể có payload/header bất thường không.
+- Effective `key.converter` and `value.converter`.
+- Schema Registry URL, TLS, authentication, and compatibility policy.
+- Schema ID/version of the failing record.
+- Whether an SMT changed types or dropped a field required by the sink.
+- Whether the topic mixes unexpected formats or schemas.
+- Whether a specific record has an abnormal payload or headers.
 
-Tìm topic, partition và offset trong error context để tái hiện record lỗi ở môi trường cô lập. Không bật log payload toàn phần trên production nếu record có dữ liệu nhạy cảm.
+Use topic, partition, and offset from the error context to reproduce with the failing record in an isolated environment. Never enable full payload logging in production if records hold sensitive data.
 
-### 3.4 External system không khả dụng hoặc bị giới hạn
+### 3.4 External system unavailable or throttled
 
-Đối với source connector, kiểm tra:
+For source connectors, check:
 
-- Database/API/object storage có reachable không.
-- Credential, certificate và quyền đọc còn hợp lệ không.
-- Query timeout, cursor, snapshot hoặc transaction phía nguồn.
-- Rate limit, quota và connection pool.
-- Source offset có bị lỗi hoặc trỏ tới vị trí không còn tồn tại không.
+- Is the database/API/object storage reachable?
+- Are credentials, certificates, and read permissions still valid?
+- Query timeouts, cursors, snapshots, or source-side transactions.
+- Rate limits, quotas, and connection pools.
+- Whether source offsets are corrupted or point to expired positions.
 
-Đối với sink connector, kiểm tra:
+For sink connectors, check:
 
-- Database/API đích có nhận write không.
-- Authentication, authorization và TLS.
-- Connection pool, transaction timeout, batch size và quota.
-- Schema/table mapping, unique constraint và duplicate handling.
-- Sink consumer lag và thời gian xử lý mỗi batch.
+- Is the target database/API accepting writes?
+- Authentication, authorization, and TLS.
+- Connection pools, transaction timeouts, batch sizes, and quotas.
+- Schema/table mappings, unique constraints, and duplicate handling.
+- Sink consumer lag and per-batch processing duration.
 
-Phân biệt lỗi tạm thời (timeout, throttling, service restart) với lỗi dữ liệu/cấu hình (table không tồn tại, schema sai, permission bị từ chối). Retry vô hạn không sửa được lỗi cấu hình cố định.
+Distinguish transient failures (timeouts, throttling, service restarts) from permanent data/config failures (missing tables, bad schemas, denied permissions). Infinite retries cannot fix static config bugs.
 
-### 3.5 Connect worker rebalance hoặc internal topic lỗi
+### 3.5 Connect worker rebalances or internal topic errors
 
-Distributed Connect lưu trạng thái cluster trong Kafka:
+Distributed Connect stores cluster state inside Kafka:
 
-- config.storage.topic: cấu hình connector.
-- offset.storage.topic: source offsets.
-- status.storage.topic: connector/task status.
+- `config.storage.topic`: connector configurations.
+- `offset.storage.topic`: source offsets.
+- `status.storage.topic`: connector/task status.
 
-Các topic này cần được tạo/cấu hình theo hướng dẫn Connect: config topic có một partition và compact; offset/status topics cũng cần compaction và replication factor phù hợp với độ bền của cluster.
+These topics must be created/configured per Connect guidelines: config topic with 1 partition and compacted cleanup; offset/status topics compacted with replication factors matching cluster durability needs.
 
-Kiểm tra:
+Check:
 
-- Worker có cùng group.id, bootstrap/security config và internal topic names không.
-- Internal topics có tồn tại, đủ replication và còn leader không.
-- Topic config có bị thay đổi sang cleanup.policy=delete không.
-- Broker có lỗi produce/fetch hoặc ACL với internal topics không.
-- Worker có restart loop hoặc network flap gây rebalance liên tục không.
+- Do workers share `group.id`, bootstrap/security configs, and internal topic names?
+- Do internal topics exist with sufficient replication and active leaders?
+- Was any topic config accidentally changed to `cleanup.policy=delete`?
+- Do brokers report produce/fetch or ACL errors on internal topics?
+- Are workers crash-looping or flapping network connections, causing continuous rebalances?
 
-Không xóa hoặc tạo lại config.storage.topic, offset.storage.topic hay status.storage.topic để chữa một task lỗi. Đây là metadata/offset của Connect cluster; thao tác đó có thể làm mất cấu hình hoặc tiến độ source connector.
+Never delete or recreate `config.storage.topic`, `offset.storage.topic`, or `status.storage.topic` to fix a failing task. Those hold Connect cluster metadata and offsets; deleting them loses connector configs or source connector progress.
 
-### 3.6 Task lỗi do record không hợp lệ
+### 3.6 Task failing on invalid records
 
-Nếu cùng một task luôn fail tại cùng topic/partition/offset, nghi ngờ poison record hoặc lỗi chuyển đổi dữ liệu.
+If the same task consistently fails at the exact same topic/partition/offset, suspect a poison record or data conversion bug.
 
-Quy trình:
+Workflow:
 
-1. Ghi lại topic, partition, offset và exception.
-2. Xác định lỗi xảy ra ở converter, SMT hay sink connector.
-3. Tái hiện với record đã redacted trong môi trường test.
-4. Sửa schema/SMT/sink mapping hoặc quyết định cách xử lý record lỗi.
-5. Chỉ bật tolerance/DLQ nếu nghiệp vụ chấp nhận việc record lỗi được tách khỏi luồng chính.
-6. Lưu lại offset và kiểm tra cách replay record sau khi sửa.
+1. Record topic, partition, offset, and exception.
+2. Pinpoint whether the error occurs in converter, SMT, or sink connector.
+3. Reproduce using a redacted record in a test environment.
+4. Fix the schema/SMT/sink mapping or decide how to handle invalid records.
+5. Enable error tolerance/DLQ only if the business accepts isolating failing records off the main path.
+6. Record the offset and verify how to replay records after fixing.
 
-Không tăng tasks.max hoặc restart task lặp lại khi một record cố định luôn làm task fail.
+Never bump `tasks.max` or repeatedly restart tasks when a deterministic record always crashes the task.
 
-## 4. Retry, error tolerance và Dead Letter Queue của Connect
+## 4. Connect retries, error tolerance, and Dead Letter Queues
 
-### 4.1 Mặc định là fail-fast
+### 4.1 Fail-fast by default
 
-Kafka Connect mặc định dừng task khi gặp lỗi trong conversion hoặc transformation. Các cấu hình mặc định quan trọng trong Kafka 4.2:
+Kafka Connect stops tasks by default upon hitting conversion or transformation errors. Key defaults in Kafka 4.2:
 
 ```properties
 errors.retry.timeout=0
@@ -265,11 +265,11 @@ errors.log.include.messages=false
 errors.tolerance=none
 ```
 
-errors.retry.timeout=0 nghĩa là framework không retry các operation thuộc error handling framework. Connector vẫn có thể có retry logic riêng cho external system; phải đọc tài liệu plugin để biết behavior thực tế.
+`errors.retry.timeout=0` means the framework does not retry operations covered by the Connect error handling framework. Connectors may still implement their own external-system retry logic; read plugin docs for actual behavior.
 
-### 4.2 Ví dụ cấu hình retry và DLQ
+### 4.2 Example retry and DLQ configuration
 
-Ví dụ cho sink connector cần tách record lỗi khỏi luồng chính sau khi đã đánh giá tác động:
+Example for a sink connector that needs to isolate bad records off the main path after assessing impact:
 
 ```properties
 errors.retry.timeout=600000
@@ -281,111 +281,111 @@ errors.deadletterqueue.context.headers.enable=true
 errors.tolerance=all
 ```
 
-Ý nghĩa:
+Meaning:
 
-- Retry tối đa trong 10 phút cho các operation được error framework hỗ trợ.
-- Delay giữa các lần retry tăng dần đến mức tối đa đã cấu hình.
-- Ghi error context vào Connect log.
-- Gửi record lỗi cùng context vào DLQ.
-- errors.tolerance=all cho phép bỏ qua record lỗi thay vì làm task fail.
+- Retry up to 10 minutes for operations supported by the error framework.
+- Backoff delay between retries increases up to the configured cap.
+- Log error context into Connect logs.
+- Send failed records with context headers to the DLQ.
+- `errors.tolerance=all` skips bad records instead of failing the task.
 
-### 4.3 DLQ không phải cách sửa mọi task failure
+### 4.3 DLQ does not fix every task failure
 
-DLQ hữu ích cho lỗi record ở converter, SMT và sink processing trong phạm vi Connect error reporter hỗ trợ. Nó không tự giải quyết:
+DLQs help for record-level failures in converters, SMTs, and sink processing within Connect error-reporter scope. They do not solve:
 
-- Source database/API không truy cập được trước khi source record được tạo.
-- Plugin không load được.
-- Connector config sai.
-- Worker mất kết nối Kafka hoặc internal topics.
-- Task chết do OOM hoặc fatal exception ngoài phạm vi error reporter.
+- Unreachable source databases/APIs before source records are produced.
+- Missing or unloadable plugins.
+- Misconfigured connectors.
+- Workers losing connectivity to Kafka or internal topics.
+- Tasks dying from OOM or fatal exceptions outside error-reporter scope.
 
-Source connector cần retry/offset/error handling theo khả năng riêng của plugin. Không giả định mọi exception phía source đều có thể ghi vào DLQ vì record có thể chưa tồn tại trong Kafka.
+Source connectors rely on plugin-specific retry/offset/error handling. Never assume source exceptions automatically land in a DLQ because the record may not exist in Kafka yet.
 
-### 4.4 Rủi ro của errors.tolerance=all
+### 4.4 Risks of errors.tolerance=all
 
-errors.tolerance=all có thể khiến pipeline tiếp tục nhưng bỏ qua record lỗi. Nếu không theo dõi DLQ, ứng dụng có thể âm thầm mất một phần dữ liệu.
+`errors.tolerance=all` keeps pipelines running while skipping failing records. Without DLQ monitoring, an application can silently lose subsets of data.
 
-Trước khi bật:
+Before enabling:
 
-- Có chủ sở hữu DLQ và quy trình xử lý/replay.
-- Có alert theo DLQ rate và số record.
-- Bảo đảm topic DLQ có retention, RF và ACL phù hợp.
-- Xác định record nào được phép bỏ qua.
-- Kiểm tra downstream có chấp nhận thứ tự xử lý khi record lỗi được tách ra không.
+- Assign a DLQ owner and establish a processing/replay runbook.
+- Alert on DLQ rates and record counts.
+- Ensure the DLQ topic has proper retention, RF, and ACLs.
+- Clarify which records are acceptable to skip.
+- Verify whether downstream tolerates out-of-order effects when bad records are routed away.
 
-errors.log.include.messages=true có thể ghi key/value/header vào log. Chỉ bật trong môi trường cô lập hoặc khi đã đánh giá dữ liệu nhạy cảm và quyền truy cập log.
+`errors.log.include.messages=true` can print keys/values/headers into logs. Enable it only in isolated environments or after reviewing sensitive data and log access controls.
 
-## 5. Restart Connect task an toàn
+## 5. Safely restarting Connect tasks
 
-### 5.1 Sửa nguyên nhân trước
+### 5.1 Fix the root cause first
 
-Trước khi restart:
+Before restarting:
 
-1. Lưu status và error_trace.
-2. Xác định worker và task ID.
-3. Sửa plugin/config/credential/network/schema hoặc poison record.
-4. Xác nhận dependency đã ổn định.
-5. Kiểm tra Connect cluster không đang rebalance.
+1. Save status and `error_trace`.
+2. Identify worker and task ID.
+3. Fix the plugin, config, credentials, network, schema, or poison record.
+4. Confirm dependencies are healthy.
+5. Verify the Connect cluster is not currently rebalancing.
 
-### 5.2 Restart đúng phạm vi
+### 5.2 Restart with narrow scope
 
-Restart một task:
+Restart a single task:
 
 ```bash
 curl -X POST \
   http://connect-1:8083/connectors/orders-sink/tasks/0/restart
 ```
 
-Restart connector và chỉ các task đang FAILED:
+Restart the connector and only `FAILED` tasks:
 
 ```bash
 curl -X POST \
   'http://connect-1:8083/connectors/orders-sink/restart?includeTasks=true&onlyFailed=true'
 ```
 
-Tên endpoint và query parameters cần đối chiếu với version Connect đang chạy. Nếu REST trả HTTP 409 trong lúc rebalance, chờ rebalance kết thúc, đọc lại status rồi mới thử lại.
+Verify exact endpoint paths and query parameters against your Connect version. If REST returns HTTP 409 during a rebalance, wait for rebalancing to finish, re-read status, then retry.
 
-### 5.3 Xác minh sau restart
+### 5.3 Post-restart verification
 
-- Connector và task chuyển về RUNNING.
-- Worker ID ổn định, không chuyển qua lại liên tục.
-- Source offset hoặc sink consumer progress tiếp tục.
-- Record rate tăng và external side effect được ghi nhận.
-- DLQ/error rate không tăng bất thường.
-- Không có duplicate hoặc missing record ngoài semantics của connector.
+- Connector and tasks transition to `RUNNING`.
+- Worker ID remains stable without rapid hopping.
+- Source offsets or sink consumer progress advance.
+- Record throughput rises and external side effects are observed.
+- DLQ/error rates stay normal.
+- No unexpected duplicates or missing records beyond connector semantics.
 
-Không restart toàn bộ worker cluster chỉ để chữa một task lỗi nếu worker và internal topics vẫn khỏe.
+Never restart the entire worker cluster just to fix one failed task if workers and internal topics are healthy.
 
-## 6. Chẩn đoán Kafka Streams phục hồi state quá lâu
+## 6. Diagnosing slow Kafka Streams state restoration
 
-### 6.1 State store được khôi phục như thế nào?
+### 6.1 How are state stores restored?
 
-Kafka Streams lưu state local trên mỗi instance và ghi changelog topic để state có thể được tái tạo. Khi task khởi động hoặc chuyển sang instance khác:
+Kafka Streams maintains local state on each instance and writes changelog topics so state can be rebuilt. When a task starts or moves to another instance:
 
-- Nếu local state store còn và checkpoint hợp lệ, Streams replay phần changelog kể từ checkpoint.
-- Nếu local state không tồn tại, Streams replay từ đầu changelog đến vị trí mới nhất.
-- Nếu có standby replica, instance có thể nhận task đã có local state được cập nhật gần với active task.
-- Nếu task được chuyển sang instance mới, warmup replica có thể restore ở nền trước khi được promote thành active.
+- If the local state store and checkpoint remain valid, Streams replays the changelog from the checkpoint onward.
+- If local state does not exist, Streams may replay from the start of the changelog up to the latest offset.
+- With standby replicas, an instance may host a task whose local state is already caught up close to the active task.
+- When moving a task to a new instance, a warmup replica can restore in the background before being promoted to active.
 
-Vì vậy, mất local state directory, dùng filesystem tạm hoặc liên tục thay pod có thể khiến ứng dụng restore lại lượng dữ liệu rất lớn sau mỗi lần restart.
+Thus, losing local state directories, using ephemeral filesystems, or continuously replacing pods forces massive changelog replays after every restart.
 
-### 6.2 Phân biệt restore đang tiến triển với restore bị kẹt
+### 6.2 Distinguishing progressing restoration from stalled restoration
 
-Ghi lại cho từng state store/task:
+Capture for each state store/task:
 
-- Topic-partition của changelog.
-- Starting offset và ending offset khi restore bắt đầu.
-- Batch end offset gần nhất.
-- Tổng record đã restore.
-- Restore rate và restore latency.
-- Changelog lag còn lại.
-- Disk I/O, network throughput, CPU và GC.
+- Changelog topic-partition.
+- Starting offset and ending offset when restoration begins.
+- Most recent batch end offset.
+- Total records restored.
+- Restore rate and restore latency.
+- Remaining changelog lag.
+- Disk I/O, network throughput, CPU, and GC.
 
-Nếu batch end offset tiếp tục tăng và lag giảm, restore đang tiến triển dù chậm. Nếu offset không đổi trong thời gian dài, cần tìm lỗi broker, fetch, disk, exception hoặc task migration lặp lại.
+If batch end offset keeps climbing and lag drops, restoration is progressing even if slow. If offsets stay frozen for a long time, check broker errors, fetches, disks, exceptions, or repeated task migrations.
 
-### 6.3 Ghi nhận tiến độ bằng StateRestoreListener
+### 6.3 Tracking progress with StateRestoreListener
 
-StateRestoreListener cung cấp callback khi restore bắt đầu, sau mỗi batch và khi hoàn tất. Ví dụ:
+`StateRestoreListener` provides callbacks when restoration begins, after each batch, and on completion. Example:
 
 ```java
 streams.setGlobalStateRestoreListener(new StateRestoreListener() {
@@ -430,13 +430,13 @@ streams.setGlobalStateRestoreListener(new StateRestoreListener() {
 });
 ```
 
-Đây là ví dụ rút gọn; bổ sung imports và metrics exporter theo ứng dụng. Không ghi log một dòng cho từng record hoặc thực hiện I/O đồng bộ trong callback vì chính instrumentation có thể làm restore chậm hơn.
+This is an abbreviated example; add imports and metrics exporters for your application. Never log once per record or perform synchronous I/O inside callbacks, as instrumentation itself can slow restoration.
 
-Có thể đăng ký KafkaStreams.StateListener để theo dõi các chuyển trạng thái như REBALANCING, RUNNING và ERROR. Không giả định KafkaStreams có một state enum riêng tên RESTORING; dùng StateRestoreListener để quan sát tiến độ restore của state store.
+You can also register `KafkaStreams.StateListener` to observe state transitions such as `REBALANCING`, `RUNNING`, and `ERROR`. Do not assume `KafkaStreams` exposes a dedicated `RESTORING` state enum; use `StateRestoreListener` to observe state store restoration progress.
 
-StateRestoreListener chỉ theo dõi active task đang restore; nó không theo dõi standby/warmup task đang cập nhật state liên tục. Nếu cần đo tiến độ standby hoặc warmup, đăng ký StandbyUpdateListener và theo dõi các callback onUpdateStart, onBatchLoaded, onUpdateSuspended. Điều này giúp phân biệt task đã catch up nhưng đang chờ promote với task thực sự không có tiến độ.
+`StateRestoreListener` tracks only active tasks restoring state; it does not track standby/warmup tasks continuously updating state. To measure standby or warmup progress, register `StandbyUpdateListener` and observe `onUpdateStart`, `onBatchLoaded`, and `onUpdateSuspended`. This distinguishes a task that has caught up and awaits promotion from one making no progress.
 
-Ví dụ theo dõi standby update:
+Example tracking standby updates:
 
 ```java
 streams.setStandbyUpdateListener(new StandbyUpdateListener() {
@@ -473,206 +473,206 @@ streams.setStandbyUpdateListener(new StandbyUpdateListener() {
 });
 ```
 
-Các listener được chia sẻ giữa các thread của Streams client; implementation cần thread-safe. Callback batch phải nhẹ, không gọi dịch vụ ngoài hoặc ghi log quá dày.
+Listeners are shared across Streams client threads; implementations must be thread-safe. Batch callbacks must stay lightweight without external service calls or excessive logging.
 
-Đăng ký StateRestoreListener, StandbyUpdateListener và StateListener trước khi gọi streams.start(). KafkaStreams không cho thay listener sau khi instance đã start.
+Register `StateRestoreListener`, `StandbyUpdateListener`, and `StateListener` before calling `streams.start()`. `KafkaStreams` does not permit changing listeners after the instance has started.
 
-### 6.4 Streams metrics cần quan sát
+### 6.4 Streams metrics to observe
 
-Kafka Streams có metric ở nhiều cấp: client, thread, task, processor node và state store. Các metric restore hữu ích trong Kafka 4.2 gồm:
+Kafka Streams exposes metrics at multiple levels: client, thread, task, processor node, and state store. Useful restoration metrics in Kafka 4.2 include:
 
-| Metric | Cấp | Ý nghĩa |
+| Metric | Level | Meaning |
 |---|---|---|
-| record-rate / record-total | Task | Tốc độ/tổng record được restore |
-| restore-rate | State store | Tốc độ thao tác restore của store |
-| restore-latency-avg / restore-latency-max | State store | Thời gian thao tác restore |
-| process-rate / process-total | Task | Tiến độ xử lý record sau khi task hoạt động |
-| commit-latency-avg / commit-latency-max | Thread | Thời gian commit |
-| poll-latency-avg / poll-latency-max | Thread | Thời gian consumer poll |
-| record-e2e-latency-avg / max | Processor node | Độ trễ end-to-end của record |
+| `record-rate` / `record-total` | Task | Rate/total of restored records |
+| `restore-rate` | State store | Store restore operation rate |
+| `restore-latency-avg` / `restore-latency-max` | State store | Store restore operation latency |
+| `process-rate` / `process-total` | Task | Record processing progress once task is active |
+| `commit-latency-avg` / `commit-latency-max` | Thread | Commit duration |
+| `poll-latency-avg` / `poll-latency-max` | Thread | Consumer poll duration |
+| `record-e2e-latency-avg` / `max` | Processor node | End-to-end record latency |
 
-State-store metrics chi tiết thường cần metrics.recording.level=DEBUG; mức mặc định INFO không xuất tất cả metric debug. Bật DEBUG có chọn lọc và theo dõi overhead.
+Detailed state-store metrics often require `metrics.recording.level=DEBUG`; the default `INFO` level omits certain debug metrics. Enable `DEBUG` selectively and monitor overhead.
 
-Ví dụ:
+Example:
 
 ```properties
 metrics.recording.level=DEBUG
 ```
 
-Đừng chỉ nhìn process-rate: task chưa hoàn tất restore có thể chưa xử lý input. Kết hợp restore rate, batch offset, changelog lag, task state và broker metrics.
+Do not look solely at `process-rate`: tasks still restoring may not process input yet. Combine restore rate, batch offsets, changelog lag, task state, and broker metrics.
 
-## 7. Nguyên nhân phổ biến khiến Streams restore chậm
+## 7. Common causes of slow Streams restoration
 
-### 7.1 Local state store bị mất sau mỗi lần restart
+### 7.1 Local state store lost on every restart
 
-Triệu chứng:
+Symptoms:
 
-- Mỗi lần pod/VM restart đều có restore duration dài gần như nhau.
-- Restore start offset thường quay về đầu changelog.
-- Local directory không tồn tại sau khi container bị thay.
-- state.dir trỏ vào thư mục tạm hoặc volume không được mount.
+- Every pod/VM restart experiences nearly identical long restore durations.
+- Restore start offset repeatedly resets to the beginning of the changelog.
+- Local directory vanishes after container replacement.
+- `state.dir` points to a temp directory or unmounted volume.
 
-Kiểm tra:
+Check:
 
-- Giá trị state.dir hiệu lực.
-- Disk mount và quyền owner/permission.
-- Pod có dùng ephemeral filesystem hay không.
-- Có nhiều instance dùng chung một state directory không.
-- Deployment có xóa thư mục state trong startup/cleanup script không.
+- Effective `state.dir` value.
+- Disk mounts and ownership/permissions.
+- Whether pods use ephemeral filesystems.
+- Whether multiple instances share one state directory.
+- Whether deployment startup/cleanup scripts wipe the state directory.
 
-Kafka 4.2 mặc định tính state.dir từ java.io.tmpdir. Đường dẫn này không bảo đảm tồn tại qua container replacement. Mỗi Streams instance dùng chung filesystem phải có path riêng.
+Kafka 4.2 derives default `state.dir` from `java.io.tmpdir`. That path is not guaranteed to survive container replacement. Every Streams instance sharing a host filesystem must have its own dedicated path.
 
-Ví dụ cấu hình:
+Example config:
 
 ```properties
 state.dir=/var/lib/kafka-streams/instance-01
 ```
 
-Trong môi trường nhiều replica, cấp một thư mục/volume riêng cho mỗi instance. Local state là cache có thể dựng lại từ changelog, nhưng giữ được state local hợp lệ giúp tránh replay toàn bộ changelog mỗi lần restart.
+In multi-replica setups, allocate a separate directory/volume per instance. Local state is a rebuildable cache backed by changelogs, yet preserving valid local state avoids replaying entire changelogs on every restart.
 
-### 7.2 Changelog lớn hoặc lag quá cao
+### 7.2 Oversized changelogs or excessive lag
 
-Nguyên nhân:
+Causes:
 
-- State store chứa nhiều key hoặc window history lớn.
-- Changelog có lượng record lớn do retention/compaction policy.
-- Instance mới không có local checkpoint.
-- Standby không theo kịp active task.
-- Tốc độ restore thấp hơn tốc độ record mới tiếp tục được ghi vào changelog.
+- State stores hold high key cardinality or large window histories.
+- Changelogs contain huge record volumes due to retention/compaction policies.
+- Fresh instances lack local checkpoints.
+- Standbys cannot keep up with active tasks.
+- Restore speed is lower than the rate new records keep arriving in the changelog.
 
-Đo:
+Measure:
 
-- Changelog log end offset và restore batch end offset.
-- Lag theo từng changelog partition.
-- Restore records/second và byte/second.
-- Tỷ lệ restore rate so với changelog arrival rate.
-- Kích thước state store trên disk.
+- Changelog log end offset and restore batch end offset.
+- Lag per changelog partition.
+- Restore records/second and bytes/second.
+- Ratio of restore rate to changelog arrival rate.
+- State store size on disk.
 
-Nếu restore capacity không lớn hơn tốc độ changelog mới đến, task có thể không bắt kịp. Tính thời gian catch-up bằng lag và tốc độ drain ròng, không chỉ dựa vào tổng kích thước changelog.
+If restore capacity cannot exceed new changelog arrival rate, the task may never catch up. Calculate catch-up time using lag and net drain rate, not just total changelog size.
 
-### 7.3 Broker, network hoặc disk bị giới hạn
+### 7.3 Broker, network, or disk bottlenecks
 
-Kiểm tra:
+Check:
 
-- Changelog partition có leader/ISR khỏe không.
-- Broker disk read latency và request queue.
-- Network giữa Streams instance và broker.
-- Fetch request latency, bytes consumed và throttling/quota.
-- Local disk throughput, IOPS và filesystem space.
-- CPU, GC pause, heap pressure và RocksDB compaction.
+- Do changelog partitions have healthy leaders/ISRs?
+- Broker disk read latency and request queues.
+- Network between Streams instances and brokers.
+- Fetch request latency, bytes consumed, and throttling/quotas.
+- Local disk throughput, IOPS, and free filesystem space.
+- CPU, GC pauses, heap pressure, and RocksDB compaction.
 
-Restore chậm có thể là vấn đề broker hoặc storage chứ không phải Streams thread. Tăng num.stream.threads trong khi disk đã bão hòa thường không giúp.
+Slow restoration can be a broker or storage issue rather than a Streams threading issue. Adding `num.stream.threads` when disks are saturated usually fails to help.
 
-### 7.4 Rebalance hoặc task migration lặp lại
+### 7.4 Repeated rebalances or task migrations
 
-Nếu instance liên tục restart, scale up/down hoặc mất heartbeat, task có thể bị chuyển đi trước khi restore xong. Instance mới lại bắt đầu warmup, tạo thêm network/disk load và kéo dài thời gian sẵn sàng.
+If instances restart repeatedly, scale up/down, or lose heartbeats, tasks can migrate away before finishing restoration. New instances restart warmup from behind, compounding network/disk load and delaying readiness.
 
-Kiểm tra:
+Check:
 
-- KafkaStreams state transitions.
-- Consumer group rebalance count và thời gian.
-- Pod restart/OOMKilled và deployment rollout.
-- Task assignment thay đổi liên tục.
-- application.id, instance count và num.stream.threads.
-- Network disconnect tới group coordinator.
+- `KafkaStreams` state transitions.
+- Consumer group rebalance counts and durations.
+- Pod restarts/OOMKilled events and deployment rollouts.
+- Continuous task assignment churn.
+- `application.id`, instance count, and `num.stream.threads`.
+- Network disconnects to the group coordinator.
 
-Ổn định số instance và xử lý nguyên nhân restart/rebalance trước khi tuning restore.
+Stabilize instance counts and fix restart/rebalance causes before tuning restore settings.
 
-### 7.5 Warmup replica đã restore nhưng chưa được promote
+### 7.5 Warmup replica finished restoring yet awaits promotion
 
-Trong cơ chế warmup, task có thể được restore trên instance đích trong nền trong khi active task vẫn chạy ở instance cũ. Khi warmup đủ gần trạng thái mới nhất, Streams cần probing rebalance để kiểm tra và promote task.
+In warmup mechanics, a task restores in the background on a target instance while the active task still runs on the old instance. Once warmup catches up closely enough, Streams needs a probing rebalance to check and promote the task.
 
-Do đó, có thể thấy:
+Thus, you may observe:
 
-- Restore rate đã đạt gần 0 vì warmup đã bắt kịp.
-- Task vẫn chưa active trên instance đích.
-- Chờ tới lần probing rebalance tiếp theo.
+- Restore rate drops near zero because warmup caught up.
+- Task is not active on the target instance yet.
+- Waiting for the next probing rebalance.
 
-Kiểm tra acceptable.recovery.lag, max.warmup.replicas và probing.rebalance.interval.ms nếu ứng dụng dùng Classic Streams assignment protocol. Kafka 4.2 mặc định probing.rebalance.interval.ms là 10 phút; giá trị thực tế phụ thuộc cấu hình và protocol.
+Inspect `acceptable.recovery.lag`, `max.warmup.replicas`, and `probing.rebalance.interval.ms` if using the Classic Streams assignment protocol. Kafka 4.2 defaults `probing.rebalance.interval.ms` to 10 minutes; actual behavior depends on config and protocol.
 
-### 7.6 Changelog topic hoặc internal resource gặp lỗi
+### 7.6 Changelog topic or internal resource errors
 
-Triệu chứng:
+Symptoms:
 
-- Restore consumer nhận lỗi authorization, unknown topic/partition hoặc fetch error.
-- Changelog topic thiếu partition, không có leader hoặc ISR không đạt policy.
-- Internal topic bị xóa, thay đổi cleanup policy hoặc thay đổi partition count ngoài kế hoạch.
-- Schema/serdes của state store thay đổi không tương thích.
+- Restore consumers receive authorization, unknown topic/partition, or fetch errors.
+- Changelog topics lack partitions, lack leaders, or violate ISR policy.
+- Internal topics were deleted, switched cleanup policy, or had partition counts altered unexpectedly.
+- Incompatible state store schemas/serdes changes.
 
-Kiểm tra:
+Check:
 
-1. Topic changelog của đúng application.id và store.
-2. Partition count, leader, replicas và ISR.
-3. cleanup.policy và cấu hình retention/compaction.
-4. ACL cho Streams application principal.
-5. Broker log và restore consumer error.
-6. Thay đổi topology/state store giữa các phiên bản ứng dụng.
+1. Changelog topics matching the exact `application.id` and store.
+2. Partition count, leader, replicas, and ISR.
+3. `cleanup.policy` and retention/compaction settings.
+4. ACLs for the Streams application principal.
+5. Broker logs and restore consumer errors.
+6. Topology/state store changes across app versions.
 
-Không xóa changelog/repartition topic hoặc thay partition count để “reset” restore. Đây là dữ liệu cần để khôi phục state.
+Never delete changelog/repartition topics or alter partition counts to "reset" restoration. They contain the data needed to reconstruct state.
 
-### 7.7 Dùng sai application.id hoặc thay topology không tương thích
+### 7.7 Wrong application.id or incompatible topology changes
 
-application.id xác định consumer group và tên các internal topic của Streams. Đổi ID có thể tạo một ứng dụng logic mới, không tự động dùng lại state store/changelog của ID cũ.
+`application.id` defines the Streams consumer group and internal topic names. Changing the ID creates a new logical application that will not automatically reuse state stores/changelogs from the old ID.
 
-Nếu thay đổi:
+If changing it:
 
-- Ghi rõ lý do đổi ID.
-- Xác định input offset reset policy.
-- Xác định internal topic cũ/mới và quy trình migration.
-- Kiểm tra state có thể rebuild từ input topic còn retention hay không.
-- Không dùng đổi ID như cách chữa restore chậm nếu chưa có kế hoạch replay.
+- Document the exact reason for changing the ID.
+- Define the input offset reset policy.
+- Identify old/new internal topics and migration steps.
+- Verify whether state can rebuild from input topics within retention.
+- Never change the ID as a quick fix for slow restoration without a replay plan.
 
-Thay tên store, topology, serdes hoặc repartition có thể ảnh hưởng state/changelog compatibility. Đọc upgrade/migration guide của Kafka Streams version và kiểm thử trên bản sao dữ liệu.
+Renaming stores, changing topology, serdes, or repartitions can break state/changelog compatibility. Consult your Kafka Streams version's upgrade/migration guide and test against copied data.
 
-## 8. Tối ưu khả năng phục hồi state của Kafka Streams
+## 8. Optimizing Kafka Streams state restoration
 
-### 8.1 Giữ local state ổn định
+### 8.1 Keep local state persistent
 
-- Đặt state.dir trên local disk hoặc volume phù hợp với deployment.
-- Bảo đảm mỗi instance có path riêng trên cùng filesystem.
-- Không xóa state directory khi ứng dụng restart bình thường.
-- Theo dõi disk capacity, IOPS, latency và RocksDB compaction.
-- Chỉ xóa local state của một instance đã dừng khi đã xác nhận changelog còn đủ để rebuild.
+- Place `state.dir` on persistent local disks or volumes suited for the deployment.
+- Give every instance a unique path on shared filesystems.
+- Do not delete state directories during routine application restarts.
+- Monitor disk capacity, IOPS, latency, and RocksDB compaction.
+- Wipe local state of a stopped instance only after verifying changelogs retain enough data to rebuild.
 
-Local state không phải bản backup độc lập; changelog vẫn là nguồn khôi phục chính. Giữ local state giúp giảm thời gian phục hồi nhưng không thay thế replication/backup của Kafka.
+Local state is not an independent backup; changelogs remain the source of truth for recovery. Keeping local state shortens recovery yet does not replace Kafka replication/backups.
 
-### 8.2 Dùng standby replicas
+### 8.2 Use standby replicas
 
-num.standby.replicas tạo shadow copy của local state store trên các instance khác và cập nhật chúng từ changelog. Khi active task fail, Streams ưu tiên instance có standby state để giảm lượng phải restore.
+`num.standby.replicas` maintains shadow copies of local state stores on other instances, kept updated from changelogs. When an active task fails, Streams prefers an instance holding warm standby state to cut restoration time.
 
-Trong Kafka 4.2, mặc định là 0. Ví dụ:
+In Kafka 4.2, the default is `0`. Example:
 
 ```properties
 num.standby.replicas=1
 ```
 
-Với một standby cho mỗi task, cần đủ instance để phân bố active và standby; tài liệu Kafka khuyến nghị có ít nhất n+1 Streams instances khi cấu hình n standby. Standby tăng storage, network và broker traffic; đo chi phí trước khi bật rộng.
+With one standby per task, you need enough instances to spread active and standby tasks; Kafka docs recommend at least `n + 1` Streams instances when configuring `n` standbys. Standbys increase storage, network, and broker traffic; measure cost before enabling broadly.
 
-### 8.3 Warmup replicas và probing rebalance
+### 8.3 Warmup replicas and probing rebalances
 
-Với Classic Streams rebalance protocol, các cấu hình liên quan:
+With the Classic Streams rebalance protocol, relevant settings include:
 
-| Config | Tác dụng |
+| Config | Effect |
 |---|---|
-| acceptable.recovery.lag | Lag tối đa để instance được xem là đủ bắt kịp cho active assignment |
-| max.warmup.replicas | Số warmup task bổ sung tối đa có thể chạy đồng thời |
-| probing.rebalance.interval.ms | Khoảng chờ tối đa trước khi rebalance kiểm tra warmup task đã bắt kịp |
+| `acceptable.recovery.lag` | Max lag for an instance to count as caught up for active assignment |
+| `max.warmup.replicas` | Max extra warmup tasks permitted concurrently |
+| `probing.rebalance.interval.ms` | Max wait before a rebalance checks whether warmup tasks caught up |
 
-Trong Kafka 4.2:
+In Kafka 4.2:
 
-- acceptable.recovery.lag mặc định 10.000 offset.
-- max.warmup.replicas mặc định 2.
-- probing.rebalance.interval.ms mặc định 600.000 ms (10 phút), và giá trị phải ít nhất một phút.
+- `acceptable.recovery.lag` defaults to 10,000 offsets.
+- `max.warmup.replicas` defaults to 2.
+- `probing.rebalance.interval.ms` defaults to 600,000 ms (10 minutes), with a minimum of one minute.
 
-Đây là giá trị mặc định, không phải target phù hợp cho mọi workload. Chọn acceptable.recovery.lag dựa trên thời gian xử lý thực tế của workload; lag nhỏ hơn không tự động có nghĩa task đã hoàn toàn restore, vì task vẫn có thể replay phần changelog còn lại sau khi được assign.
+These are defaults, not universal targets. Choose `acceptable.recovery.lag` based on real workload throughput; smaller lag does not mean zero remaining work, as the task still replays remaining changelog entries once assigned.
 
-Tăng max.warmup.replicas có thể cho phép nhiều task warmup song song hơn nhưng tăng broker traffic, disk và network usage. Giảm probing interval có thể làm task được promote sớm hơn sau khi đã bắt kịp, nhưng cũng tăng tần suất rebalance.
+Raising `max.warmup.replicas` allows more concurrent warmups at the cost of higher broker traffic, disk, and network usage. Lowering the probing interval promotes caught-up tasks sooner at the cost of more frequent rebalances.
 
-### 8.4 Lưu ý khi dùng Streams Rebalance Protocol
+### 8.4 Notes on the Streams Rebalance Protocol
 
-Kafka 4.2 có Streams rebalance protocol tùy chọn với group.protocol=streams. Khi bật protocol này, num.standby.replicas được cấu hình ở group level bằng streams.num.standby.replicas; các cấu hình Classic như acceptable.recovery.lag, max.warmup.replicas và probing.rebalance.interval.ms bị bỏ qua. task.assignor.class cũng không còn điều khiển assignment; protocol mới dùng group.streams.assignors và streams.assignor.name.
+Kafka 4.2 offers an optional Streams rebalance protocol via `group.protocol=streams`. When enabled, standby count is configured at the group level via `streams.num.standby.replicas`; Classic settings like `acceptable.recovery.lag`, `max.warmup.replicas`, and `probing.rebalance.interval.ms` are ignored. `task.assignor.class` also no longer governs assignment; the new protocol uses `group.streams.assignors` and `streams.assignor.name`.
 
-Với Streams protocol, kiểm tra group-level config như streams.num.standby.replicas bằng kafka-configs.sh theo tài liệu đúng version:
+With the Streams protocol, inspect/set group-level configs like `streams.num.standby.replicas` via `kafka-configs.sh` per your version's docs:
 
 ```bash
 kafka-configs.sh --bootstrap-server kafka-1:9092 \
@@ -680,186 +680,186 @@ kafka-configs.sh --bootstrap-server kafka-1:9092 \
   --add-config streams.num.standby.replicas=1
 ```
 
-Không thay client property rồi chờ hiệu lực nếu protocol đang dùng yêu cầu cấu hình ở group level.
+Do not edit client properties and expect them to take effect if the active protocol requires group-level configuration.
 
-### 8.5 Tối ưu restore capacity theo bottleneck
+### 8.5 Tuning restore capacity by bottleneck
 
-Nếu restore rate thấp:
+If restore rate is low:
 
-- Broker/network bottleneck: kiểm tra replica placement, broker read latency, network throughput và quota.
-- Disk bottleneck: kiểm tra local disk, IOPS, filesystem, page cache và RocksDB compaction.
-- CPU/GC bottleneck: profile deserialize, state update, compression và heap pressure.
-- Too many warmups: điều chỉnh số warmup replica đồng thời theo capacity broker.
-- Changelog lớn: rà soát state retention, window retention, key cardinality và topology.
-- Rebalance loop: ổn định instance, deployment và coordinator connectivity.
+- Broker/network bottleneck: check replica placement, broker read latency, network throughput, and quotas.
+- Disk bottleneck: check local disk, IOPS, filesystem, page cache, and RocksDB compaction.
+- CPU/GC bottleneck: profile deserialization, state updates, compression, and heap pressure.
+- Too many warmups: cap concurrent warmup replicas to fit broker capacity.
+- Huge changelogs: review state retention, window retention, key cardinality, and topology.
+- Rebalance loops: stabilize instances, deployments, and coordinator connectivity.
 
-Không tăng đồng thời mọi tham số. Thay một nhóm cấu hình, chạy lại cùng workload và so sánh restore rate, lag, task availability và resource.
+Never raise all parameters simultaneously. Change one group of settings, run the same workload, and compare restore rate, lag, task availability, and resource usage.
 
-## 9. Exception handler trong Kafka Streams
+## 9. Exception handlers in Kafka Streams
 
-Không phải mọi task dừng đều là state restore chậm. Streams có các lớp exception khác nhau:
+Not every stopped task is caused by slow state restoration. Streams separates exception classes:
 
-| Lớp lỗi | Nơi xảy ra | Cần kiểm tra |
+| Error layer | Where it happens | What to check |
 |---|---|---|
-| Deserialization | Đọc key/value từ source topic | Deserialization exception handler, schema/serde |
-| Processing | Processor/DSL logic xử lý record | Processing exception handler và application log |
-| Production | Ghi output/changelog/repartition | Production exception handler, broker/ACL/quota |
-| State restore | Đọc changelog và cập nhật store | StateRestoreListener, restore consumer và changelog |
-| Uncaught thread exception | Stream thread gặp lỗi không xử lý | Streams uncaught exception handler và thread state |
+| Deserialization | Reading key/value from source topic | Deserialization exception handler, schemas/serdes |
+| Processing | Processor/DSL record handling logic | Processing exception handler and app logs |
+| Production | Writing output/changelog/repartition | Production exception handler, brokers/ACLs/quotas |
+| State restore | Reading changelog and updating store | `StateRestoreListener`, restore consumer, and changelog |
+| Uncaught thread exception | Stream thread hits unhandled error | Streams uncaught exception handler and thread state |
 
-Không dùng CONTINUE để che lỗi dữ liệu nếu chưa biết record nào sẽ bị bỏ qua. Nếu chọn bỏ qua record lỗi, cần DLQ/audit hoặc corrective process tương ứng; nếu không, state store có thể lệch so với input history.
+Never use `CONTINUE` to mask data errors without knowing which records are dropped. If skipping bad records is intended, pair it with a DLQ/audit or corrective workflow; otherwise, state stores diverge from input history.
 
-## 10. Bảng chẩn đoán nhanh
+## 10. Quick diagnostic table
 
-| Triệu chứng | Nguyên nhân có khả năng | Bằng chứng cần xem | Hướng xử lý |
+| Symptom | Likely cause | Evidence to inspect | Resolution |
 |---|---|---|---|
-| Connect connector RUNNING, một task FAILED | Task exception | REST task status, error_trace | Sửa lỗi gốc rồi restart task |
-| Connect task fail khi chuyển worker | Plugin/JAR không đồng nhất | /connector-plugins, plugin.path, worker log | Đồng bộ plugin và restart worker theo kế hoạch |
-| Connect fail ở cùng offset | Poison record/schema/SMT | Topic-partition-offset, converter/SMT log | Sửa mapping hoặc xử lý record theo DLQ policy |
-| Connect task RUNNING nhưng không ghi sink | Sink/downstream chậm hoặc consumer không có data | Lag, sink metrics, DB/API latency | Khôi phục downstream hoặc sửa topic/offset/config |
-| Connect REST restart trả 409 | Connect rebalance đang diễn ra | Worker log, group rebalance | Chờ ổn định rồi đọc status lại |
-| Streams restore luôn chạy lại từ đầu | state.dir mất hoặc checkpoint không còn | Restore start offset, filesystem/pod volume | Giữ local state bền vững và ổn định instance |
-| Streams restore rate thấp | Broker/network/disk/CPU bottleneck | restore-rate, disk I/O, fetch latency | Sửa bottleneck đo được |
-| Streams restore có tiến độ nhưng task chưa active | Warmup/probing chờ promotion | warmup lag, probing interval, assignment | Kiểm tra recovery lag và probing schedule |
-| Streams restore offset đứng yên | Changelog fetch/auth/topic lỗi | Restore consumer log, topic leader/ISR, ACL | Khôi phục changelog access và broker path |
-| Streams liên tục restore lại | Rebalance/restart loop | State transitions, pod restart, task assignment | Ổn định deployment và group membership |
-| Streams task ERROR ngay sau restore | Processing/production exception | Thread exception, handler log | Sửa lỗi xử lý/produce, không xóa state tùy tiện |
-| Streams state bị rebuild sau đổi app ID | Internal topic/group identity mới | application.id, changelog topic names | Quay lại ID hoặc thực hiện migration có kế hoạch |
+| Connect connector `RUNNING`, one task `FAILED` | Task exception | REST task status, `error_trace` | Fix root error then restart task |
+| Connect task fails when moving workers | Mismatched plugins/JARs | `/connector-plugins`, `plugin.path`, worker logs | Sync plugins and restart workers cleanly |
+| Connect fails at same offset | Poison record/schema/SMT | Topic-partition-offset, converter/SMT logs | Fix mapping or handle record per DLQ policy |
+| Connect task `RUNNING` yet writes no sink data | Slow sink/downstream or empty consumer | Lag, sink metrics, DB/API latency | Recover downstream or fix topic/offset/config |
+| Connect REST restart returns 409 | Connect rebalance in progress | Worker logs, group rebalance | Wait for stability then re-check status |
+| Streams restoration always restarts from zero | Lost `state.dir` or missing checkpoints | Restore start offset, filesystem/pod volumes | Persist local state and stabilize instances |
+| Streams restore rate is low | Broker/network/disk/CPU bottleneck | `restore-rate`, disk I/O, fetch latency | Fix measured bottleneck |
+| Streams restore progresses yet task stays inactive | Warmup/probing awaiting promotion | Warmup lag, probing interval, assignment | Check recovery lag and probing schedule |
+| Streams restore offsets freeze | Changelog fetch/auth/topic failure | Restore consumer logs, topic leader/ISR, ACLs | Restore changelog access and broker path |
+| Streams repeatedly restarts restoration | Rebalance/restart loop | State transitions, pod restarts, task assignment | Stabilize deployment and group membership |
+| Streams task hits `ERROR` right after restore | Processing/production exception | Thread exception, handler logs | Fix processing/produce bug; never wipe state blindly |
+| Streams state rebuilds after app ID change | New internal topic/group identity | `application.id`, changelog topic names | Revert ID or execute planned migration |
 
-## 11. Runbook xử lý Connect task FAILED
+## 11. Runbook for Connect task FAILED
 
-### Bước 1 — Bảo toàn bằng chứng
+### Step 1 — Preserve evidence
 
-- Lấy connector status, task status và config đã redacted.
-- Ghi task ID, worker ID, error trace, timestamp.
-- Ghi source offset hoặc sink topic/partition/offset cuối cùng.
-- Thu worker log và external system log cùng thời điểm.
+- Capture connector status, task status, and redacted config.
+- Record task ID, worker ID, error trace, and timestamp.
+- Record last source offset or sink topic/partition/offset.
+- Collect worker logs and external system logs for the same timeframe.
 
-### Bước 2 — Khoanh vùng
+### Step 2 — Isolate cause
 
 - Plugin/classloader.
-- Connector config/tasks.max.
+- Connector config/`tasks.max`.
 - Converter/schema/SMT/poison record.
-- Source hoặc sink external system.
-- Connect internal topics, ACL và rebalance.
-- Worker OOM/restart/network.
+- Source or sink external system.
+- Connect internal topics, ACLs, and rebalances.
+- Worker OOM/restarts/network.
 
-### Bước 3 — Sửa nguyên nhân
+### Step 3 — Fix root cause
 
-- Đồng bộ plugin/config trên toàn worker.
-- Sửa credential, schema, endpoint hoặc permission.
-- Khôi phục external system.
-- Quyết định retry/DLQ cho record lỗi.
-- Khôi phục internal topic/ACL nếu có sự cố.
+- Sync plugins/configs across all workers.
+- Fix credentials, schemas, endpoints, or permissions.
+- Restore external systems.
+- Decide retry/DLQ handling for bad records.
+- Restore internal topics/ACLs if impacted.
 
-### Bước 4 — Restart có chọn lọc
+### Step 4 — Selective restart
 
-- Restart task lỗi hoặc các task FAILED của connector.
-- Nếu REST trả 409, đợi rebalance kết thúc.
-- Không restart tất cả worker nếu chưa có lý do.
+- Restart only the failing task or `FAILED` tasks of the connector.
+- If REST returns 409, wait for rebalancing to complete.
+- Never restart all workers without cause.
 
-### Bước 5 — Xác minh
+### Step 5 — Verify
 
-- Task chuyển RUNNING và không restart loop.
-- Offset/record rate tiếp tục tăng.
-- Sink/source side effect đúng.
-- DLQ/error rate trong ngưỡng.
-- Không có dữ liệu bị bỏ qua ngoài quyết định đã phê duyệt.
+- Task returns to `RUNNING` without a restart loop.
+- Offsets/record rates resume climbing.
+- Sink/source side effects are accurate.
+- DLQ/error rates stay within bounds.
+- No data skipped outside approved policies.
 
-## 12. Runbook xử lý Streams restore quá lâu
+## 12. Runbook for slow Streams restoration
 
-### Bước 1 — Xác định task/store đang restore
+### Step 1 — Identify restoring tasks/stores
 
-- Ghi application ID, instance ID, thread ID và task ID.
-- Thu StateRestoreListener start/batch/end.
-- Xác định changelog topic-partition và offset range.
-- Đọc restore rate, restore latency và remaining lag.
+- Record application ID, instance ID, thread ID, and task ID.
+- Capture `StateRestoreListener` start/batch/end events.
+- Identify changelog topic-partitions and offset ranges.
+- Inspect restore rate, restore latency, and remaining lag.
 
-### Bước 2 — Xác định restore có tiến triển không
+### Step 2 — Determine whether restoration is progressing
 
-- Batch end offset tăng: restore đang tiến triển.
-- Restore rate > 0 nhưng lag không giảm: arrival rate có thể gần hoặc cao hơn restore capacity.
-- Restore rate = 0 và offset đứng: kiểm tra fetch, ACL, leader, exception và task migration.
-- Restore hoàn tất nhưng task chưa active: kiểm tra warmup promotion/probing rebalance.
+- Batch end offset rising: restoration is progressing.
+- Restore rate > 0 yet lag fails to shrink: arrival rate may equal or exceed restore capacity.
+- Restore rate = 0 and offsets frozen: check fetches, ACLs, leaders, exceptions, and task migrations.
+- Restore finished yet task inactive: check warmup promotion/probing rebalances.
 
-### Bước 3 — Kiểm tra local state và resource
+### Step 3 — Check local state and resources
 
-- state.dir có đúng path, persistent và unique không.
-- Local state/checkpoint có bị xóa khi pod restart không.
-- Disk còn dung lượng, IOPS và latency có đạt không.
-- Broker/network có đang throttling hoặc quá tải không.
-- CPU/GC/RocksDB có bottleneck không.
+- Verify `state.dir` path is valid, persistent, and unique.
+- Confirm local state/checkpoints are not wiped on pod restarts.
+- Verify disk free space, IOPS, and latency meet targets.
+- Check whether brokers/network are throttling or overloaded.
+- Check for CPU/GC/RocksDB bottlenecks.
 
-### Bước 4 — Kiểm tra assignment và standby
+### Step 4 — Check assignment and standbys
 
-- Có rebalance liên tục không.
-- Có standby task và instance đủ để giữ standby không.
-- acceptable.recovery.lag, warmup replicas và probing interval có đúng protocol không.
-- Nếu dùng Streams protocol, các group-level configs đã được đặt đúng chưa.
+- Are rebalances occurring continuously?
+- Are standby tasks configured with enough instances to host them?
+- Do `acceptable.recovery.lag`, warmup replicas, and probing interval match the active protocol?
+- If using Streams protocol, are group-level configs set properly?
 
-### Bước 5 — Khôi phục và xác minh
+### Step 5 — Recover and verify
 
-- Sửa broker/changelog/ACL/network hoặc storage bottleneck.
-- Ổn định deployment và tránh restart liên tục.
-- Chờ restore lag về ngưỡng và task chuyển RUNNING.
-- Xác nhận output, state store và business invariant.
-- Ghi thời gian restore thực tế và cập nhật capacity target.
+- Fix broker/changelog/ACL/network or storage bottlenecks.
+- Stabilize deployments and avoid continuous restarts.
+- Wait for restore lag to drop within threshold and tasks to enter `RUNNING`.
+- Verify outputs, state stores, and business invariants.
+- Record actual restoration time and update capacity targets.
 
-Không xóa changelog topic hoặc reset toàn bộ application offsets chỉ để làm task chạy lại. Nếu local state buộc phải xóa, dừng instance, xác minh changelog đủ dữ liệu và làm theo runbook rebuild state đã được kiểm thử.
+Never delete changelog topics or reset all application offsets merely to force tasks to run again. If local state must be wiped, stop the instance, confirm changelogs hold enough data to rebuild, and follow a tested state-rebuild runbook.
 
-## 13. Những thao tác cần tránh
+## 13. Actions to avoid
 
-| Thao tác | Rủi ro |
+| Action | Risk |
 |---|---|
-| Restart task liên tục khi chưa đọc error_trace | Tạo restart loop và mất bằng chứng lỗi gốc |
-| Bật errors.tolerance=all để mọi task tiếp tục | Có thể âm thầm bỏ record |
-| Bật log payload toàn phần trên production | Lộ dữ liệu nhạy cảm |
-| Xóa Connect internal topics | Mất connector config, source offsets hoặc status |
-| Xóa Streams changelog topic | Không còn nguồn để dựng state |
-| Đổi application.id để né lỗi restore | Tạo group/internal topics mới và có thể replay input |
-| Xóa state.dir khi instance vẫn chạy | Corrupt state hoặc gây restore lặp |
-| Dùng chung state.dir cho nhiều instance | Xung đột local state |
-| Tăng num.stream.threads khi disk/network đã bão hòa | Tăng cạnh tranh tài nguyên mà không tăng restore throughput |
-| Giảm acceptable.recovery.lag hoặc probing interval mà không đo | Tăng rebalance hoặc thay đổi task availability ngoài dự kiến |
-| Tăng warmup/standby vô hạn | Tăng broker traffic, disk và cluster state |
-| Reset offsets/internal topics bằng tay | Có thể replay sai phạm vi hoặc mất state |
+| Repeatedly restarting tasks without reading `error_trace` | Triggers restart loops and loses root error evidence |
+| Setting `errors.tolerance=all` so every task continues | Can silently drop records |
+| Enabling full payload logging in production | Exposes sensitive data |
+| Deleting Connect internal topics | Loses connector configs, source offsets, or status |
+| Deleting Streams changelog topics | Destroys the source required to rebuild state |
+| Changing `application.id` to dodge restore errors | Spawns new group/internal topics and may replay inputs |
+| Deleting `state.dir` while the instance runs | Corrupts state or causes repeated restores |
+| Sharing `state.dir` across multiple instances | Corrupts local state via contention |
+| Raising `num.stream.threads` when disk/network is saturated | Increases resource contention without improving restore throughput |
+| Lowering `acceptable.recovery.lag` or probing interval unmeasured | Increases rebalances or unexpectedly shifts task availability |
+| Scaling warmup/standby replicas indefinitely | Inflates broker traffic, disk, and cluster state |
+| Manually resetting offsets/internal topics | Risks replaying wrong ranges or losing state |
 
-## 14. Checklist production
+## 14. Production checklist
 
 **Kafka Connect**
 
-- [ ] Có endpoint REST và log truy cập được cho từng worker.
-- [ ] Theo dõi connector state và từng task state riêng.
-- [ ] Log có connector name, task ID, worker ID và error trace.
-- [ ] Plugin và dependency version đồng nhất trên tất cả worker.
-- [ ] plugin.path đúng và được kiểm tra sau deploy.
-- [ ] Connect config/offset/status topics có compaction, partition và RF phù hợp.
-- [ ] Có retry/DLQ policy theo từng loại lỗi và chủ sở hữu DLQ.
-- [ ] Không bật log payload nhạy cảm không cần thiết.
-- [ ] Có alert cho FAILED task, task restart loop, offset stagnation và DLQ growth.
+- [ ] REST endpoints and logs accessible for every worker.
+- [ ] Connector state and individual task states monitored separately.
+- [ ] Logs include connector name, task ID, worker ID, and error trace.
+- [ ] Plugin and dependency versions consistent across all workers.
+- [ ] `plugin.path` accurate and verified after deployments.
+- [ ] Connect config/offset/status topics configured with compaction, partitions, and proper RF.
+- [ ] Retry/DLQ policies defined per error category with assigned DLQ owner.
+- [ ] Sensitive payload logging disabled unless necessary.
+- [ ] Alerts configured for `FAILED` tasks, restart loops, stalled offsets, and DLQ growth.
 
 **Kafka Streams**
 
-- [ ] application.id ổn định và được quản lý như một định danh stateful app.
-- [ ] state.dir unique, có disk capacity và persistence phù hợp.
-- [ ] Changelog/repartition topics có leader, ISR, ACL và cleanup policy đúng.
-- [ ] Có StateRestoreListener hoặc metric để đo restore progress.
-- [ ] Thu thập task/store restore rate và latency khi điều tra.
-- [ ] Theo dõi rebalance, pod restart, OOM và task migration.
-- [ ] Đánh giá standby replicas theo RTO và storage/network budget.
-- [ ] Chọn warmup/probing/recovery lag theo protocol và version.
-- [ ] Không xóa internal topic/state store nếu chưa có rebuild plan.
-- [ ] Có test restore state và xác minh business invariant sau failover.
+- [ ] `application.id` stable and managed as a stateful application identity.
+- [ ] `state.dir` unique with appropriate disk capacity and persistence.
+- [ ] Changelog/repartition topics have healthy leaders, ISR, ACLs, and cleanup policies.
+- [ ] `StateRestoreListener` or metrics track restoration progress.
+- [ ] Task/store restore rates and latencies captured during investigations.
+- [ ] Rebalances, pod restarts, OOMs, and task migrations monitored.
+- [ ] Standby replicas sized against RTO and storage/network budgets.
+- [ ] Warmup/probing/recovery lag aligned with active protocol and version.
+- [ ] Internal topics/state stores never deleted without a rebuild plan.
+- [ ] State restoration and business invariants tested after failover.
 
-## Kết luận
+## Conclusion
 
-Connect task failure cần bắt đầu từ REST status của connector và từng task, sau đó lần theo worker ID, error trace, plugin/config, converter/SMT và external system. Sửa nguyên nhân trước rồi restart đúng phạm vi. Retry và DLQ phải gắn với chính sách dữ liệu; errors.tolerance=all có thể bỏ record và không phải cách sửa lỗi plugin, worker hay source system.
+Troubleshooting Connect task failures starts from the REST status of the connector and individual tasks, then traces worker IDs, error traces, plugins/configs, converters/SMTs, and external systems. Fix root causes before scoping restarts. Retries and DLQs must align with data policies; `errors.tolerance=all` can drop records and never fixes broken plugins, workers, or source systems.
 
-Streams restoration chậm cần được đo theo từng state store và changelog partition. Phân biệt restore có tiến triển với restore bị kẹt, kiểm tra local state.dir, disk/network/broker, changelog health và task rebalance. Standby và warmup replicas có thể giảm thời gian failover, nhưng tăng chi phí tài nguyên và có các cấu hình khác nhau tùy Streams rebalance protocol.
+Slow Streams restoration must be measured per state store and changelog partition. Separate progressing restores from stalled restores by checking local `state.dir`, disk/network/brokers, changelog health, and task rebalances. Standby and warmup replicas shorten failover windows at higher resource cost and use distinct configs depending on the active Streams rebalance protocol.
 
-Chỉ kết thúc xử lý khi Connect task tạo lại tiến độ, Streams task chuyển sang hoạt động, offset/lag giảm, output đúng và business state được xác minh. Không xóa internal topics hoặc reset offsets để che triệu chứng.
+Conclude incident resolution only when Connect tasks advance again, Streams tasks actively process, offsets/lag shrink, outputs are accurate, and business state is verified. Never delete internal topics or reset offsets to mask symptoms.
 
-## Tài liệu tham khảo
+## References
 
 - Apache Kafka 4.2 — Kafka Connect User Guide: https://kafka.apache.org/42/kafka-connect/user-guide/
 - Apache Kafka 4.2 — Kafka Connect Administration: https://kafka.apache.org/42/kafka-connect/administration/

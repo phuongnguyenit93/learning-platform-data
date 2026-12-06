@@ -1,48 +1,48 @@
-# Áp dụng resource exclusions hoặc inclusions theo nhu cầu theo dõi
+# Applying Resource Exclusions or Inclusions Based on Monitoring Needs
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể chọn phạm vi tài nguyên Argo CD cần khám phá/theo dõi, đọc đúng cấu hình resource exclusions và inclusions, rồi đánh giá ảnh hưởng tới sync và quan sát. Bạn cũng sẽ phân biệt bộ lọc loại tài nguyên với ignore field, quyền truy cập và chính sách xóa.
+After this lesson, you will be able to select the scope of resources Argo CD should discover and monitor, read `resource.exclusions` and `resource.inclusions` accurately, and evaluate impacts on sync and observability. You will also distinguish resource-type filters from field ignores, access permissions, and deletion policies.
 
-Bài thuộc chương **Đối chiếu và sai lệch** của module `DEVOPS_ARGO_CD`. Các cấu hình trong bài là ví dụ thiết kế ở cấp một cài đặt Argo CD; cần kiểm tra phạm vi thực tế trước khi đưa vào hệ thống dùng chung.
+This lesson belongs to the **Reconciliation and Drift** chapter of the `DEVOPS_ARGO_CD` module. Configurations in this lesson are design examples at the Argo CD installation level; verify actual scope before applying them to a shared system.
 
-## 1. Theo dõi tài nguyên có phạm vi và chi phí
+## 1. Resource Tracking Has Scope and Cost
 
-Để đối soát ứng dụng, Argo CD cần biết những loại tài nguyên Kubernetes liên quan và quan sát trạng thái live. Một cluster có thể có nhiều đối tượng do controller/operator sinh ra, trong đó một số loại có số lượng lớn hoặc thay đổi thường xuyên.
+To reconcile applications, Argo CD needs to discover relevant Kubernetes resource types and observe live state. A cluster may contain many objects created by controllers/operators, some of which exist in large numbers or change frequently.
 
 ```mermaid
 flowchart TD
-    A[Kubernetes API: các loại tài nguyên] --> F[Bộ lọc inclusion/exclusion]
-    F --> C[Phạm vi Argo CD khám phá và theo dõi]
-    C --> R[Đối soát và sync theo cấu hình]
-    O[Những loại ngoài phạm vi] --> X[Cần cơ chế quản lý/quan sát khác phù hợp]
+    A[Kubernetes API: resource types] --> F[Inclusion/exclusion filters]
+    F --> C[Argo CD discovery and monitoring scope]
+    C --> R[Reconciliation and sync per configuration]
+    O[Out-of-scope types] --> X[Require separate management/observation mechanisms]
 ```
 
-Nếu một loại tài nguyên không cần Argo CD quản lý, loại nó khỏi phạm vi có thể giảm tải theo dõi và độ nhiễu. Nhưng đổi phạm vi cũng làm giảm những gì hệ thống có thể quan sát/quản lý; đây là một quyết định vận hành.
+If a resource type does not need Argo CD management, excluding it from scope can reduce tracking load and noise. However, changing scope also reduces what the system can observe and manage; this is an operational trade-off.
 
-Tài liệu Argo CD mô tả exclusions/inclusions tác động tới discovery và sync, không chỉ ẩn một dòng trong giao diện. [Resource Exclusion/Inclusion](https://argo-cd.readthedocs.io/en/stable/operator-manual/declarative-setup/#resource-exclusioninclusion).
+Argo CD documentation notes that exclusions/inclusions affect discovery and sync, not merely hiding a line in the UI. [Resource Exclusion/Inclusion](https://argo-cd.readthedocs.io/en/stable/operator-manual/declarative-setup/#resource-exclusioninclusion).
 
-## 2. Chọn đúng cơ chế cho câu hỏi đang cần giải quyết
+## 2. Choose the Right Mechanism for the Question at Hand
 
-| Nhu cầu | Cơ chế cần đánh giá |
+| Need | Mechanism to Evaluate |
 | --- | --- |
-| Một field do HPA/webhook/controller khác quản lý | ignoreDifferences có phạm vi hẹp |
-| Một loại tài nguyên không cần Argo CD khám phá/sync | resource.exclusions |
-| Cài đặt Argo CD chỉ quản lý một tập loại tài nguyên được xác định | resource.inclusions |
-| Giảm reconcile do một số update thường xuyên | Cấu hình tối ưu reconcile phù hợp |
-| Hạn chế identity được đọc/ghi gì | Kubernetes RBAC và cấu hình quyền liên quan |
-| Hạn chế Application được triển khai loại tài nguyên nào | AppProject cùng quyền cluster |
-| Giữ hoặc xóa tài nguyên ngoài desired | Chính sách prune/deletion và ownership |
+| A field managed by HPA/webhook/other controller | Narrowly scoped `ignoreDifferences` |
+| A resource type Argo CD does not need to discover/sync | `resource.exclusions` |
+| Argo CD installation managing only a defined set of resource types | `resource.inclusions` |
+| Reduce reconciles from frequent updates | Appropriate reconcile optimization settings |
+| Restrict what an identity can read/write | Kubernetes RBAC and related permission configs |
+| Restrict which resource types an Application can deploy | AppProject along with cluster permissions |
+| Keep or delete resources outside desired state | Prune/deletion policies and ownership |
 
-Ví dụ, một Deployment có replicas do HPA điều khiển nhưng image vẫn cần GitOps quản lý. Loại toàn bộ Deployment khỏi discovery/sync để tránh diff replicas sẽ rộng hơn ý định rất nhiều.
+For example, a Deployment has `replicas` controlled by HPA while its image still requires GitOps management. Excluding all Deployments from discovery/sync just to avoid a replicas diff would be far broader than intended.
 
-Ngược lại, ignore một field của hàng nghìn đối tượng không nhất thiết làm giảm chi phí list/watch cả loại tài nguyên đó. Cần chọn cơ chế theo mục tiêu đã đo và phạm vi cần quản lý.
+Conversely, ignoring one field across thousands of objects does not necessarily reduce the cost of listing/watching that entire resource type. Choose the mechanism based on measured goals and required management scope.
 
-## 3. resource.exclusions nằm trong cấu hình hệ thống
+## 3. resource.exclusions Lives in System Configuration
 
-Các rule được khai báo trong `data` của ConfigMap cấu hình Argo CD, thường là argocd-cm ở namespace cài đặt.
+Rules are declared in the `data` section of Argo CD's configuration ConfigMap, typically `argocd-cm` in the installation namespace.
 
-Ví dụ minh họa một loại bản ghi tạm do controller CI quản lý:
+Example illustrating a temporary record type managed by a CI controller:
 
 ```yaml
 apiVersion: v1
@@ -62,32 +62,32 @@ data:
         - https://lab-api.example.com:6443
 ```
 
-`ci.example.com/RunRecord` và URL là giả định để học cách match, không phải CRD hoặc cluster đã tồn tại. Rule chỉ có tác động phù hợp khi tên group, kind và địa chỉ cluster thật khớp.
+`ci.example.com/RunRecord` and the URL are hypothetical examples to learn matching rules, not existing CRDs or clusters. A rule takes effect properly only when the real group, kind, and cluster address match.
 
-Đây là phần cấu hình cần hợp nhất vào nguồn sở hữu argocd-cm. Không áp dụng nguyên ConfigMap tối thiểu lên một cài đặt có nhiều key/rule đang vận hành. Nếu Helm, Operator hoặc Git quản lý cấu hình, sửa tại nơi sở hữu đúng thay vì thay live rồi để lần đối soát sau ghi lại.
+This configuration must be merged into the authoritative source of `argocd-cm`. Do not apply a minimal ConfigMap verbatim over an active installation with existing keys and rules. If Helm, an Operator, or Git manages the configuration, update the authoritative source rather than editing live and letting the next reconcile overwrite it.
 
-## 4. Mỗi rule match API group, kind và cluster URL
+## 4. Each Rule Matches API Group, Kind, and Cluster URL
 
-| Field | Dữ liệu dùng để match | Ví dụ |
+| Field | Data Used for Matching | Examples |
 | --- | --- | --- |
-| apiGroups | API group, không gồm version | apps, batch, ci.example.com |
-| kinds | Kind của đối tượng | Deployment, Job, RunRecord |
-| clusters | URL cluster mà Argo CD sử dụng | https://lab-api.example.com:6443 |
+| `apiGroups` | API group, excluding version | `apps`, `batch`, `ci.example.com` |
+| `kinds` | Object kind | `Deployment`, `Job`, `RunRecord` |
+| `clusters` | Cluster URL used by Argo CD | `https://lab-api.example.com:6443` |
 
-Ba chiều cùng khớp thì rule áp dụng. Các danh sách chứa những pattern được chấp nhận; nhiều rule mở rộng các trường hợp có thể match. Cấu hình hỗ trợ glob, chẳng hạn `"*"`.
+When all three dimensions match, the rule applies. Lists contain accepted patterns; multiple rules expand matchable cases. Configuration supports globs such as `"*"`.
 
-Những điểm dễ nhầm:
+Common pitfalls:
 
-- Group apps không phải apiVersion apps/v1.
-- Kind Deployment khác tên resource số nhiều deployments trong một số lệnh kubectl.
-- clusters match URL, không tự match kubeconfig context, tên Application hoặc tên cluster hiển thị.
-- Exclusions/inclusions ở đây không có điều kiện name hoặc namespace để chọn riêng một đối tượng.
+- Group `apps` is not `apiVersion` `apps/v1`.
+- Kind `Deployment` differs from the plural resource name `deployments` used in some `kubectl` commands.
+- `clusters` matches the URL, not automatically the kubeconfig context, Application name, or cluster display name.
+- Exclusions/inclusions here do not have `name` or `namespace` conditions to target a single object.
 
-Tài liệu ví dụ argocd-cm nêu bỏ một chiều group/kind/cluster có thể làm chiều đó match mọi giá trị. Vì vậy, khai báo đầy đủ các chiều khi cần phạm vi hẹp và review kỹ mọi wildcard. [argocd-cm configuration](https://argo-cd.readthedocs.io/en/stable/operator-manual/argocd-cm-yaml/).
+The `argocd-cm` reference notes that omitting one of the group/kind/cluster dimensions can cause that dimension to match all values. Therefore, specify all dimensions when narrow scope is needed and carefully review any wildcards. [argocd-cm configuration](https://argo-cd.readthedocs.io/en/stable/operator-manual/argocd-cm-yaml/).
 
-## 5. Core API group và glob phải được viết đúng YAML
+## 5. Core API Group and Globs Must Use Valid YAML
 
-Với ConfigMap, Secret hoặc Pod ở core API group, group được biểu diễn bằng chuỗi rỗng:
+For ConfigMap, Secret, or Pod in the core API group, the group is represented as an empty string:
 
 ```yaml
 - apiGroups:
@@ -98,7 +98,7 @@ Với ConfigMap, Secret hoặc Pod ở core API group, group được biểu di�
     - https://lab-api.example.com:6443
 ```
 
-Với wildcard, quote dấu sao:
+For wildcards, quote the asterisk:
 
 ```yaml
 - apiGroups:
@@ -109,17 +109,17 @@ Với wildcard, quote dấu sao:
     - https://lab-api.example.com:6443
 ```
 
-Ví dụ thứ hai rộng hơn: nó chọn mọi kind thuộc group CI ở cluster đó. Đừng dùng `"*"` khi chỉ một kind gây vấn đề mà chưa xem những loại khác trong group.
+The second example is broader: it matches every kind in the CI group on that cluster. Do not use `"*"` when only one kind causes issues without reviewing other types in that group.
 
-ConfigMap data chứa một chuỗi YAML qua block `|`. Có hai lớp cần đúng: YAML của ConfigMap và YAML danh sách rule bên trong chuỗi. Một file YAML ngoài hợp lệ chưa tự chứng minh controller đọc được cấu trúc rule bên trong.
+ConfigMap `data` holds a YAML string inside a `|` block. Two layers must be valid: the ConfigMap's YAML and the rule list YAML inside the string. A valid outer YAML file does not guarantee the controller can parse the inner rule structure.
 
-Tên URL cũng cần khớp địa chỉ thật đã đăng ký. Sự khác nhau về endpoint, scheme hoặc port có thể làm một rule không match như người viết dự định.
+Cluster URLs must also match the exact registered address. Differences in endpoint, scheme, or port can prevent a rule from matching as intended.
 
-## 6. resource.inclusions là allow-list cho phạm vi của cài đặt
+## 6. resource.inclusions Is an Allow-List for Installation Scope
 
-Khi không giới hạn bằng inclusions, các group/kind thường nằm trong phạm vi bao gồm theo mặc định, sau khi xét những exclusions có hiệu lực. Khi chủ động khai báo inclusions, bạn đang xác định tập được chọn.
+When not restricted by inclusions, groups/kinds are generally included by default after applying effective exclusions. When you explicitly declare inclusions, you define the selected set.
 
-Ví dụ một cài đặt lab chỉ cần một số loại trên một cluster:
+Example of a lab installation needing only a few types on one cluster:
 
 ```yaml
 data:
@@ -141,81 +141,81 @@ data:
         - https://lab-api.example.com:6443
 ```
 
-Ví dụ chưa phải một allow-list hoàn chỉnh cho mọi ứng dụng. Nó không gồm Namespace, Secret, PVC, StatefulSet, Job, RBAC hoặc custom resource. Nếu các Application cần những loại đó, chúng sẽ cần được đánh giá và bổ sung phù hợp.
+This example is not a complete allow-list for all applications. It omits Namespace, Secret, PVC, StatefulSet, Job, RBAC, and custom resources. If Applications require those types, they must be evaluated and added accordingly.
 
-Đặc biệt, các cluster không khớp bất kỳ inclusion nào cũng không tự giữ phạm vi cũ. Một rule chỉ nói tới lab trong một Argo CD quản lý nhiều cluster có thể ảnh hưởng cả những cluster không được nhắc tên.
+Crucially, clusters that do not match any inclusion do not automatically retain their previous scope. A rule mentioning only `lab` in a multi-cluster Argo CD instance can affect clusters not named at all.
 
-Do đó, inclusions là lựa chọn phù hợp khi có danh mục được quản lý rõ, không phải cách thêm một ngoại lệ nhỏ mà bỏ qua các loại/cluster còn lại.
+Hence, inclusions fit environments with a well-defined managed catalog, rather than acting as a way to add one small exception while overlooking remaining types and clusters.
 
-## 7. Exclusions được trừ khỏi tập inclusions
+## 7. Exclusions Are Subtracted from the Inclusions Set
 
-Có thể hình dung logic cấu hình:
+You can think of the configuration logic as:
 
 ```text
-Tập được chọn bởi inclusions
-       − các loại match exclusions
-       = phạm vi còn được cấu hình để theo dõi/quản lý
+Set selected by inclusions
+       − types matching exclusions
+       = remaining scope configured for monitoring/management
 ```
 
-Quy tắc này vẫn chịu các điều kiện hệ thống như discovery API, quyền và những loại bị loại theo mặc định/phiên bản. Inclusion không ép Argo CD đọc hoặc sync thứ nó không có quyền hay không hỗ trợ. [Quan hệ inclusions và exclusions](https://argo-cd.readthedocs.io/en/stable/operator-manual/declarative-setup/#resource-exclusioninclusion).
+This rule remains subject to system conditions such as API discovery, permissions, and version/default exclusions. Inclusion does not force Argo CD to read or sync types it lacks permissions for or does not support. [Inclusions and exclusions relationship](https://argo-cd.readthedocs.io/en/stable/operator-manual/declarative-setup/#resource-exclusioninclusion).
 
-Một bảng kiểm tra giả định:
+A hypothetical verification table:
 
-| Resource ở cluster lab | Inclusion match | Exclusion match | Kết quả theo hai danh sách |
+| Resource in Lab Cluster | Inclusion Match | Exclusion Match | Outcome Under Both Lists |
 | --- | --- | --- | --- |
-| apps/Deployment | Có | Không | Còn trong phạm vi |
-| core/ConfigMap | Có | Có | Bị loại |
-| batch/Job | Không | Không | Không được chọn |
-| ci.example.com/RunRecord | Có | Có | Bị loại |
+| `apps/Deployment` | Yes | No | Remains in scope |
+| `core/ConfigMap` | Yes | Yes | Excluded |
+| `batch/Job` | No | No | Not selected |
+| `ci.example.com/RunRecord` | Yes | Yes | Excluded |
 
-Không dùng một inclusion mới để khẳng định đã bật lại loại vẫn còn match exclusion. Khi có nhiều pattern, liệt kê những rule cùng match để hiểu kết quả thay vì chỉ đọc dòng cuối file.
+Do not claim that adding a new inclusion re-enables a type still matched by an exclusion. When multiple patterns exist, list all matching rules to understand the result rather than reading only the last lines of the file.
 
-## 8. Phân biệt bộ lọc theo loại với quyền truy cập
+## 8. Distinguish Type Filters from Access Permissions
 
-Exclusion không tự thu hồi quyền Kubernetes của identity Argo CD. Nếu credential vẫn được cấp quyền đọc/ghi, đổi bộ lọc trong cấu hình không thay Role/ClusterRole hoặc binding tương ứng.
+An exclusion does not revoke Kubernetes permissions from Argo CD's identity. If the credential still has read/write access, changing configuration filters does not alter Roles, ClusterRoles, or bindings.
 
-Inclusion cũng không tự cấp quyền. Một loại nằm trong danh sách nhưng identity không có list/watch/apply cần thiết vẫn có thể gặp giới hạn theo cơ chế hệ thống.
+Inclusion also does not grant permissions. A type listed in inclusions whose identity lacks required `list`/`watch`/`apply` permissions will still face system access limits.
 
-Khi mục tiêu là giới hạn quyền, cấu hình RBAC thực tế và phạm vi cluster/project phải là phần thiết kế. Argo CD có thêm khả năng respectRBAC để điều chỉnh hành vi theo quyền discovery trong những phiên bản/cấu hình hỗ trợ; nó cần được đánh giá riêng, không suy từ một rule exclusion. [Cluster RBAC](https://argo-cd.readthedocs.io/en/stable/operator-manual/security/#cluster-rbac).
+When the goal is restricting access, actual Kubernetes RBAC and cluster/project scope must be part of the design. Argo CD also provides `respectRBAC` to adjust behavior based on discovery permissions in supported versions/configs; evaluate that separately rather than inferring it from an exclusion rule. [Cluster RBAC](https://argo-cd.readthedocs.io/en/stable/operator-manual/security/#cluster-rbac).
 
-Tương tự, AppProject giới hạn ý định triển khai của Application không thay thế quyền API server. Một nhóm tài nguyên có thể được project cho phép nhưng bị bộ lọc hệ thống loại, hoặc được discovery nhưng project không cho Application triển khai.
+Similarly, AppProject restrictions on Application deployment intent do not replace API server permissions. A resource group may be allowed by a project yet excluded by system filters, or discovered yet blocked by the project from Application deployment.
 
-## 9. Loại khỏi theo dõi không phải xóa hoặc bàn giao tự động
+## 9. Excluding from Tracking Is Not Deleting or Auto-Handing Over
 
-Khi thêm exclusion cho một loại đã có live resource, đối tượng Kubernetes không tự biến mất chỉ vì Argo CD không còn theo dõi nó. Cũng không có một controller khác tự nhận trách nhiệm chỉ nhờ rule đó.
+When adding an exclusion for a type with existing live resources, Kubernetes objects do not disappear just because Argo CD stops tracking them. Nor does another controller automatically assume ownership because of that rule.
 
-Cần trả lời trước khi thay phạm vi:
+Before changing scope, answer:
 
-- Ai quản lý các đối tượng sau khi bị loại?
-- Argo CD còn nguồn manifest muốn tạo loại đó không?
-- Lỗi/warning excluded resource sẽ được quan sát ra sao?
-- Ai kiểm tra health, dung lượng, retention và sự cố của loại bị loại?
-- Nếu bỏ exclusion sau này, desired hiện tại sẽ tác động thế nào?
+- Who manages existing objects after they are excluded?
+- Does Argo CD still have manifest sources trying to create that type?
+- How will excluded-resource errors or warnings be observed?
+- Who monitors health, capacity, retention, and incidents for the excluded type?
+- If the exclusion is removed later, how will current desired state react?
 
-Không dùng exclusion làm bảo đảm giữ tài nguyên khỏi mọi thao tác xóa. Đây không phải cam kết retention trước việc xóa namespace, controller khác, công cụ ngoài hoặc thay đổi cấu hình tương lai.
+Do not use exclusion as a guarantee protecting resources from every delete operation. It is not a retention guarantee against namespace deletion, other controllers, external tools, or future configuration changes.
 
-Nếu mục tiêu chỉ là không prune một resource được quản lý, đánh giá policy vòng đời đúng lớp. Nếu mục tiêu giao hoàn toàn một loại cho operator, cần phân công và kiểm chứng operator đó hoạt động.
+If the goal is simply not to prune a managed resource, evaluate lifecycle policies at the right layer. If the goal is delegating a type completely to an operator, assign ownership and verify that the operator works.
 
-## 10. Nguồn render và phạm vi quản lý là hai lớp khác nhau
+## 10. Rendered Sources and Management Scope Are Two Separate Layers
 
-Một Helm chart hoặc Kustomization có thể vẫn sinh resource bị exclusion. Thêm rule không tự chỉnh chart, xóa template hay thay nội dung artifact trong Git.
+A Helm chart or Kustomization may still emit an excluded resource. Adding a rule does not edit charts, delete templates, or alter artifact contents in Git.
 
 ```text
-Chart/Kustomize sinh RunRecord
-        → manifest nguồn có đối tượng
-        → bộ lọc quản lý loại RunRecord
-        → đối tượng bị loại khỏi discovery/sync theo cấu hình
+Chart/Kustomize emits RunRecord
+        → source manifests contain object
+        → type-management filter excludes RunRecord
+        → object is excluded from discovery/sync per configuration
 ```
 
-Do đó, xem manifest có resource chưa chứng minh Argo CD sẽ quản lý/sync nó. Ngược lại, không thấy resource trong cây ứng dụng chưa chứng minh API server không có đối tượng đó.
+Thus, seeing a resource in rendered manifests does not prove Argo CD will manage/sync it. Conversely, not seeing a resource in the application tree does not prove the API server lacks that object.
 
-Nếu một Application cần loại resource để vận hành nhưng cấu hình hệ thống loại nó, phải sửa thiết kế nguồn/phạm vi phù hợp. Đừng chấp nhận một warning excluded rồi báo triển khai đầy đủ chỉ vì những tài nguyên khác đã sync.
+If an Application needs a resource type to operate yet system config excludes it, fix the source/scope design appropriately. Do not accept an excluded warning and report a complete deployment just because other resources synced.
 
-Tài nguyên do workload/operator sinh động cũng khác với tài nguyên được khai báo trực tiếp trong source. Phân loại vai trò trước khi quyết định loại cả kind khỏi hệ thống.
+Resources dynamically created by workloads/operators also differ from resources declared directly in source. Classify roles before deciding to exclude an entire kind system-wide.
 
-## 11. Đọc cấu hình và API inventory trước khi viết rule
+## 11. Inspect Configuration and API Inventory Before Writing Rules
 
-Các lệnh đọc minh họa, thay context và namespace theo môi trường thật:
+Illustrative read commands—adjust context and namespace for your environment:
 
 ```bash
 kubectl --context management-cluster -n argocd get configmap argocd-cm -o yaml
@@ -223,99 +223,99 @@ argocd cluster list
 kubectl --context lab-cluster api-resources
 ```
 
-Dùng cấu hình cluster thực tế để xác nhận URL Argo CD sử dụng; không lấy tên kubeconfig context làm pattern clusters. `api-resources` giúp nhận biết group, kind và phạm vi namespaced, nhưng không tự đo số lượng hoặc chi phí list/watch của loại đó.
+Use actual cluster config to confirm the URL Argo CD uses; do not use kubeconfig context names as `clusters` patterns. `api-resources` helps identify group, kind, and namespaced scope, but does not measure object counts or list/watch overhead for that type.
 
-Để đánh giá một loại có nhiều đối tượng, thu thập số lượng, tốc độ thay đổi và tác động controller/API server bằng công cụ quan sát được cấp quyền. Không loại một API group lớn chỉ dựa vào vài lần thấy UI tải chậm.
+To evaluate a high-volume type, gather counts, churn rates, and controller/API server impact using authorized observability tools. Do not exclude a broad API group based solely on occasional UI slowness.
 
-Đọc cả rule đang có và nguồn cài đặt/phiên bản. Một số loại được loại theo mặc định hoặc qua cấu hình bundled; ghi một chuỗi resource.exclusions mới có thể thay toàn bộ giá trị cũ nếu không hợp nhất đúng.
+Read existing rules alongside installation defaults and version behavior. Some types are excluded by default or via bundled config; writing a new `resource.exclusions` string can wipe out previous entries if not merged carefully.
 
-## 12. Chuẩn bị thay đổi cấu hình có thể review
+## 12. Prepare Reviewable Configuration Changes
 
-Một phương án cụ thể nên chứa:
+A concrete proposal should contain:
 
 ```text
-Loại tài nguyên và cluster URL cần chọn/loại
-Lý do và dữ liệu quan sát trước thay đổi
-Những Application/source có liên quan
-Danh sách rule trước và sau, giữ rõ các mặc định cần giữ
-Bên tiếp tục quản lý/quan sát tài nguyên bị loại
-Tiêu chí kiểm tra và cách khôi phục phạm vi
+Resource types and cluster URLs to include/exclude
+Rationale and pre-change observational data
+Affected Applications/sources
+Before/after rule lists, clearly preserving necessary defaults
+Party continuing to manage/observe excluded resources
+Verification criteria and rollback plan for scope
 ```
 
-Sửa ở nơi sở hữu argocd-cm, như values của chart cài Argo CD, tài nguyên do Operator quản lý hoặc repository self-management. Review kết quả render của cấu hình cài đặt để biết giá trị cuối cùng, không chỉ đoạn values vừa thêm.
+Edit the authoritative source of `argocd-cm`, such as Argo CD installation chart values, Operator resources, or a self-management repository. Review the rendered installation config to check the final effective value, not just the added values snippet.
 
-Không có một bước restart bắt buộc chung cho mọi phiên bản/cách cài trong bài này. Đối chiếu cơ chế nạp cấu hình, cache và yêu cầu rollout của hệ thống thực tế, rồi kiểm tra bằng trạng thái/log. Không coi việc ConfigMap đã ghi thành công là bằng chứng controller đã dùng đúng phạm vi mới.
+There is no single universal restart step across all versions and installation methods in this lesson. Check your installation's config-reload mechanism, caches, and rollout requirements, then verify via status and logs. Do not treat a successful ConfigMap write as proof the controller is already using the new scope.
 
-Đặc biệt, nếu Argo CD tự quản lý cấu hình của nó, không loại nhầm ConfigMap hoặc loại tài nguyên cần cho chính vòng self-management mà chưa có kế hoạch riêng.
+Specifically, if Argo CD self-manages its own configuration, avoid accidentally excluding ConfigMaps or resource types needed by that self-management loop without a separate plan.
 
-## 13. Bài thực hành lập bảng match mà chưa đổi hệ thống dùng chung
+## 13. Exercise: Building a Match Table Without Changing Shared Systems
 
-Giả định một cài đặt thử nghiệm chỉ quản lý cluster lab và có các nhu cầu:
+Assume a test installation manages only the lab cluster and has these requirements:
 
-| Loại | Nguồn tạo | Argo CD có cần quản lý? |
+| Type | Creator | Does Argo CD Need to Manage It? |
 | --- | --- | --- |
-| apps/Deployment | Git của ứng dụng | Có |
-| core/Service | Git của ứng dụng | Có |
-| core/ConfigMap | Git của ứng dụng | Có |
-| ci.example.com/RunRecord | Controller CI tạo tạm | Không trong thiết kế giả định |
-| ci.example.com/Pipeline | Git của nền tảng | Có |
+| `apps/Deployment` | Application Git | Yes |
+| `core/Service` | Application Git | Yes |
+| `core/ConfigMap` | Application Git | Yes |
+| `ci.example.com/RunRecord` | Ephemeral CI controller | No, in this hypothetical design |
+| `ci.example.com/Pipeline` | Platform Git | Yes |
 
-Đề xuất exclusion chỉ cho RunRecord tại URL lab. Dùng rule ở phần 3, thay URL/group/kind theo inventory thật nếu thực hành trên hệ thống có API tương ứng.
+Propose an exclusion only for `RunRecord` at the lab URL. Use the rule from Section 3, substituting URL/group/kind from real inventory if practicing against a system with matching APIs.
 
-Hãy chứng minh bằng bảng match rằng Pipeline cùng group không bị loại, Deployment vẫn nằm trong phạm vi và rule không áp dụng cho URL cluster khác.
+Demonstrate via a match table that `Pipeline` in the same group is not excluded, `Deployment` stays in scope, and the rule does not apply to other cluster URLs.
 
-Tiếp theo, thử thay kinds thành `"*"` trong bản nháp và dự đoán: Pipeline cũng bị chọn bởi exclusion. Không cần áp dụng thay đổi rộng đó để thấy lỗi thiết kế.
+Next, test changing `kinds` to `"*"` in your draft and predict the outcome: `Pipeline` also gets matched by the exclusion. You do not need to apply that broad change to see the design flaw.
 
-Bài không yêu cầu cài CRD giả hoặc loại ConfigMap khỏi một Argo CD dùng chung. Mục tiêu trước tiên là kiểm tra logic match và phạm vi thay đổi cụ thể.
+This lesson does not require installing fake CRDs or excluding ConfigMaps from a shared Argo CD instance. The primary goal is verifying match logic and exact change scope.
 
-## 14. Kiểm chứng khi áp dụng trong môi trường thử nghiệm được chuẩn bị
+## 14. Verifying Changes Applied in a Prepared Test Environment
 
-Nếu có một instance/cluster thử nghiệm phù hợp và quyết định cấu hình đã được chấp thuận theo quy trình, áp dụng qua nguồn sở hữu rồi kiểm tra:
+If an appropriate test instance/cluster is available and the configuration change is approved through your process, apply via the authoritative source and verify:
 
-1. Giá trị argocd-cm cuối cùng chứa đúng rule, cấu trúc YAML hợp lệ và không làm mất rule cần giữ.
-2. Controller đã nạp cấu hình theo cơ chế phiên bản đang dùng, không có lỗi parsing/cache liên quan.
-3. Loại cần loại không còn nằm trong hành vi discovery/sync mong đợi của Argo CD.
-4. Loại kiểm soát như Deployment/Service hoặc Pipeline vẫn được quan sát và quản lý đúng.
-5. Đối tượng bị loại vẫn được kiểm tra qua API/cơ chế quản lý khác thích hợp.
-6. Số liệu theo dõi liên quan đáp ứng mục tiêu, không chỉ giao diện bớt tài nguyên.
+1. Final `argocd-cm` contains the exact rule, valid YAML structure, and preserves existing rules that must remain.
+2. Controllers reloaded configuration per your version's mechanism with no parsing/cache errors.
+3. The excluded type is no longer part of Argo CD's expected discovery/sync behavior.
+4. Control types such as Deployment/Service or Pipeline continue to be observed and managed properly.
+5. Excluded objects remain inspected through the appropriate API or management mechanism.
+6. Relevant tracking metrics meet targets, not merely a less cluttered UI.
 
-Ví dụ quan sát đối tượng thật ngoài cây Argo CD, nếu API giả định đã có trong lab:
+Example inspecting real objects outside the Argo CD tree, if the hypothetical API exists in the lab:
 
 ```bash
 kubectl --context lab-cluster get runrecords.ci.example.com -A
 ```
 
-Chỉ dùng lệnh khi group/resource thực tế tồn tại và quyền cho phép; tên resource số nhiều cần đối chiếu inventory. Không có RunRecord trong API sẽ là điều kiện khác với RunRecord có thật nhưng bị Argo CD loại.
+Run the command only when the group/resource actually exists and permissions allow; check plural resource names against inventory. Having no `RunRecord` in the API differs from having real `RunRecord` objects that Argo CD excludes.
 
-Khi khôi phục rule cũ, xem xét cả desired và automated policy trước khi đưa loại trở lại phạm vi. Những thay đổi tích lũy trong thời gian bị loại có thể tạo diff cần review.
+When restoring old rules, review both desired state and automated policies before bringing a type back into scope. Changes accumulated while excluded can create diffs needing review.
 
-## 15. Giới hạn bộ lọc và cách chẩn đoán
+## 15. Filter Limitations and Troubleshooting
 
-| Dấu hiệu/nhu cầu | Kiểm tra hoặc lựa chọn phù hợp |
+| Symptom / Need | Appropriate Check or Option |
 | --- | --- |
-| Rule không match | API group không gồm version, kind chính xác và cluster URL |
-| Nhiều Application mất loại resource | Phạm vi hệ thống, wildcard và inclusion còn thiếu |
-| Chỉ muốn bỏ một namespace/name | Exclusions/inclusions theo loại không diễn đạt phạm vi đó |
-| Muốn bỏ một field controller quản lý | ignoreDifferences hẹp và policy sync thích hợp |
-| Muốn giảm sự kiện reconcile của status | Cơ chế ignore resource updates theo mục tiêu |
-| Resource bị loại vẫn tồn tại | Đó không phải thao tác xóa hoặc chuyển quyền tự động |
-| Inclusion không bật lại resource | Kiểm tra exclusions, quyền, mặc định và API discovery |
-| Nguồn sinh resource nhưng không sync | Xem warning/filter hệ thống và thiết kế phạm vi |
+| Rule does not match | API group without version, exact kind, and cluster URL |
+| Many Applications lose a resource type | System-wide scope, wildcards, and missing inclusions |
+| Want to exclude only one namespace/name | Type-based exclusions/inclusions do not express that scope |
+| Want to ignore one controller-managed field | Narrow `ignoreDifferences` and proper sync policy |
+| Want to reduce status reconcile events | Targeted ignore-resource-updates mechanism |
+| Excluded resource still exists | Exclusion is not deletion or automatic ownership transfer |
+| Inclusion does not re-enable resource | Check exclusions, permissions, defaults, and API discovery |
+| Source emits resource but it does not sync | Check warnings/system filters and scope design |
 
-Ở phiên bản hỗ trợ, resource.selectors có thể lọc những đối tượng được list/watch theo label selector; đây là cơ chế riêng với những điều kiện/giới hạn cần đọc trước khi áp dụng. Không thêm field namespace hoặc name tự nghĩ ra vào exclusions rồi giả định controller hiểu. [Filtering resources with a label selector](https://argo-cd.readthedocs.io/en/stable/operator-manual/declarative-setup/#filtering-resources-with-a-label-selector).
+In supported versions, `resource.selectors` can filter listed/watched objects by label selector; this is a separate mechanism with conditions and limits to review before use. Do not invent `namespace` or `name` fields inside exclusions assuming the controller understands them. [Filtering resources with a label selector](https://argo-cd.readthedocs.io/en/stable/operator-manual/declarative-setup/#filtering-resources-with-a-label-selector).
 
-Cũng phân biệt bỏ một số resource updates để tối ưu reconcile với loại cả group/kind. Hai cách có tác động quan sát và quản lý khác nhau. [Reconcile Optimization](https://argo-cd.readthedocs.io/en/stable/operator-manual/reconcile/).
+Also distinguish skipping certain resource updates for reconcile optimization from excluding an entire group/kind. Both have distinct effects on observation and management. [Reconcile Optimization](https://argo-cd.readthedocs.io/en/stable/operator-manual/reconcile/).
 
-## 16. Tự kiểm tra
+## 16. Self-Check
 
-Một Argo CD quản lý lab và production. Để giảm nhiễu từ bản ghi CI, người vận hành định đặt inclusions chỉ có Deployment của URL lab, rồi exclusions mọi kind trong group CI. Trong group CI còn có Pipeline do Git quản lý. Họ cho rằng resource biến mất khỏi UI nghĩa là đã được xóa và quyền đọc cũng bị thu hồi.
+An Argo CD instance manages both lab and production. To reduce noise from CI records, an operator plans to set inclusions to only `Deployment` for the lab URL, and exclusions to all kinds in the CI group. The CI group also contains `Pipeline` managed by Git. They assume a resource vanishing from the UI means it was deleted and read permissions were revoked.
 
-Hãy sửa thiết kế:
+Fix the design:
 
-1. Inclusion trên ảnh hưởng các loại và cluster không khớp như thế nào?
-2. Exclusion nên giới hạn kind/cluster ra sao để giữ Pipeline cần quản lý?
-3. Vì sao UI không hiển thị không chứng minh resource đã bị xóa?
-4. Cần cấu hình gì riêng để thay quyền Kubernetes?
-5. Cần kiểm chứng loại được loại và loại kiểm soát nào trước/sau thay đổi?
+1. How does the inclusion above affect unmatched resource types and clusters?
+2. How should the exclusion limit kind/cluster to preserve Git-managed `Pipeline`?
+3. Why does disappearance from the UI not prove the resource was deleted?
+4. What must be configured separately to change Kubernetes permissions?
+5. Which excluded and control types must be verified before and after the change?
 
-Hoàn thành bài khi bạn giải thích được **loại tài nguyên nào ở cluster nào được theo dõi, vì sao chọn phạm vi đó và ai chịu trách nhiệm cho phần bị loại**. Bộ lọc khi đó phục vụ thiết kế quản lý và hiệu năng có bằng chứng, thay vì chỉ che một phần trạng thái hệ thống.
+This lesson is complete when you can explain **which resource types on which clusters are tracked, why that scope was chosen, and who is responsible for excluded types**. Filters then serve evidence-backed management and performance design rather than masking part of the system state.

@@ -1,196 +1,196 @@
-# Thử lại tại chỗ và ảnh hưởng đến poll, thứ tự, consumer lag
+# In-Place Retries and Their Impact on Polling, Ordering, and Consumer Lag
 
-Consumer Kafka thường xử lý record trong vòng lặp gọi `poll()`. Khi một record gặp lỗi tạm thời, ứng dụng có thể thử xử lý lại ngay tại consumer thread trước khi chuyển sang record tiếp theo. Cách này được gọi là retry tại chỗ (in-place retry) hoặc blocking retry.
+Kafka consumers typically process records inside a loop calling `poll()`. When a record hits a transient error, the application may reprocess it directly on the consumer thread before moving to the next record. This approach is called in-place retry or blocking retry.
 
-Retry tại chỗ dễ hiểu và có thể giữ thứ tự xử lý trong partition, nhưng thời gian chờ và xử lý lại làm consumer thread bận. Nếu tổng thời gian giữa hai lần `poll()` vượt `max.poll.interval.ms`, consumer có thể mất membership và kích hoạt rebalance. Trong lúc đó, các record phía sau bị chặn, offset chưa được commit và consumer lag có thể tăng.
+In-place retries are straightforward and can preserve per-partition processing order, but waiting and reprocessing keep the consumer thread busy. If the total elapsed time between two `poll()` calls exceeds `max.poll.interval.ms`, the consumer may lose membership and trigger a rebalance. Meanwhile, subsequent records are blocked, offsets remain uncommitted, and consumer lag can grow.
 
-Bài này phân tích tác động của retry tại chỗ đến poll loop, thứ tự, offset và lag; sau đó so sánh với pause/resume, retry topic và dead-letter topic để chọn cách phù hợp.
+This lesson analyzes the impact of in-place retries on the poll loop, ordering, offsets, and lag, then compares them with pause/resume, retry topics, and dead-letter topics to help choose the right approach.
 
-## 1. Retry tại chỗ diễn ra ở đâu?
+## 1. Where Do In-Place Retries Occur?
 
-Với consumer Java thông thường, một thread sở hữu `KafkaConsumer` và thực hiện các thao tác `poll()`, xử lý record, commit offset và điều khiển partition. Retry tại chỗ thường chạy ngay trong thread này:
+In a standard Java consumer, a single thread owns `KafkaConsumer` and performs `poll()`, record processing, offset commits, and partition control. In-place retries typically run directly on this thread:
 
-1. Consumer gọi `poll()` và nhận một batch.
-2. Ứng dụng xử lý record đầu tiên.
-3. Nếu handler gặp lỗi tạm thời, ứng dụng chờ backoff rồi gọi handler lại.
-4. Chỉ khi record thành công hoặc được xử lý theo chính sách lỗi đã định, ứng dụng mới chuyển sang record tiếp theo.
-5. Sau khi hoàn tất batch, ứng dụng commit offset rồi gọi `poll()` tiếp.
+1. The consumer calls `poll()` and receives a batch.
+2. The application processes the first record.
+3. If the handler hits a transient error, the application waits for backoff and invokes the handler again.
+4. Only after the record succeeds or is resolved per the error policy does the application move to the next record.
+5. After finishing the batch, the application commits offsets and calls `poll()` again.
 
 ~~~mermaid
 flowchart TD
-    A["poll() nhận batch"] --> B["Xử lý record hiện tại"]
-    B --> C{"Xử lý thành công?"}
-    C -->|Có| D["Chuyển record tiếp theo"]
-    C -->|Không| E{"Còn lượt retry?"}
-    E -->|Có| F["Backoff tại consumer thread"]
+    A["poll() receives batch"] --> B["Process current record"]
+    B --> C{"Processing succeeded?"}
+    C -->|Yes| D["Move to next record"]
+    C -->|No| E{"Retries remaining?"}
+    E -->|Yes| F["Backoff on consumer thread"]
     F --> B
-    E -->|Không| G["Dừng batch / DLT / xử lý lỗi"]
-    D --> H{"Còn record trong batch?"}
-    H -->|Có| B
-    H -->|Không| I["Commit offset đã xử lý"]
-    I --> J["poll() tiếp"]
+    E -->|No| G["Stop batch / DLT / error handling"]
+    D --> H{"More records in batch?"}
+    H -->|Yes| B
+    H -->|No| I["Commit processed offsets"]
+    I --> J["Next poll()"]
 ~~~
 
-Điểm đặc trưng là consumer không lấy batch tiếp theo trong lúc đang chờ retry. `poll()` tiếp theo chỉ diễn ra sau khi phần xử lý hiện tại kết thúc.
+The defining characteristic is that the consumer does not fetch the next batch while waiting to retry. The next `poll()` occurs only after current processing finishes.
 
-## 2. Vì sao retry tại chỗ có thể ảnh hưởng max.poll.interval.ms?
+## 2. Why Can In-Place Retries Affect `max.poll.interval.ms`?
 
-`max.poll.interval.ms` giới hạn thời gian tối đa giữa hai lần gọi `poll()`. Đây là cơ chế phát hiện consumer không tiếp tục tiến triển xử lý, khác với heartbeat/session timeout.
+`max.poll.interval.ms` caps the maximum time between two `poll()` calls. It detects consumers that are no longer making processing progress, distinct from heartbeat/session timeouts.
 
-Với một batch, thời gian giữa hai lần poll có thể gồm:
+For a batch, the interval between polls may consist of:
 
 `T_poll_gap = T_process_batch + T_retry_backoff + T_commit + T_application_overhead`
 
-Trong đó:
+Where:
 
-- `T_process_batch`: tổng thời gian xử lý record trong batch.
-- `T_retry_backoff`: tổng thời gian chờ giữa các lần retry.
-- `T_commit`: thời gian commit offset hoặc hoàn tất transaction.
-- `T_application_overhead`: serialize, logging, GC và công việc phụ khác.
+- `T_process_batch`: total time spent processing records in the batch.
+- `T_retry_backoff`: total wait time between retry attempts.
+- `T_commit`: time to commit offsets or complete transactions.
+- `T_application_overhead`: serialization, logging, GC, and auxiliary work.
 
-Giả sử:
+Suppose:
 
-| Thành phần | Thời gian |
+| Component | Duration |
 |---|---:|
-| Xử lý các record bình thường | 18 giây |
-| Một record lỗi, retry và backoff | 75 giây |
-| Commit offset | 2 giây |
-| Tổng khoảng giữa hai lần poll | 95 giây |
+| Processing normal records | 18 seconds |
+| One failing record, retries, and backoff | 75 seconds |
+| Offset commit | 2 seconds |
+| Total gap between polls | 95 seconds |
 
-Nếu `max.poll.interval.ms=60000`, khoảng 95 giây vượt giới hạn. Consumer có thể bị xem là không còn tiến triển và rời group. Khi đó partition có thể được giao cho consumer khác, trong khi thread cũ vẫn đang chạy handler hoặc retry.
+If `max.poll.interval.ms=60000`, the 95-second gap exceeds the limit. The consumer may be considered stalled and leave the group. Partitions can then be reassigned to another consumer while the old thread is still executing the handler or retrying.
 
-### 2.1. Heartbeat không thay thế poll progress
+### 2.1. Heartbeats Do Not Substitute for Poll Progress
 
-Kafka consumer có cơ chế heartbeat để coordinator biết member còn tham gia group. Với classic protocol, heartbeat thường được gửi bởi thread nền của client. Tuy nhiên, việc heartbeat còn hoạt động không có nghĩa consumer được phép không gọi `poll()` vô thời hạn.
+Kafka consumers use heartbeats so the coordinator knows members remain active in the group. Under the classic protocol, heartbeats are normally sent by a background client thread. However, active heartbeats do not allow a consumer to skip `poll()` indefinitely.
 
-`max.poll.interval.ms` theo dõi tiến độ gọi poll. Nếu ứng dụng giữ thread trong retry quá lâu, consumer có thể mất membership dù heartbeat đã từng hoạt động bình thường.
+`max.poll.interval.ms` tracks poll loop progress. If the application holds the thread in retries for too long, the consumer can lose membership even though heartbeats were previously healthy.
 
-Với static membership (`group.instance.id`), khi vượt max poll interval, client ngừng heartbeat; việc thu hồi partition có thể chờ đến session timeout. Điều này có thể làm partition bị giữ lâu hơn khi instance thực sự đã treo. Chi tiết phụ thuộc protocol và phiên bản client/broker.
+With static membership (`group.instance.id`), exceeding the max poll interval causes the client to stop sending heartbeats; partition revocation may wait until the session timeout. This can keep partitions held longer if an instance has genuinely hung. Exact details depend on the protocol and client/broker versions.
 
-### 2.2. Chọn max.poll.records cùng max.poll.interval.ms
+### 2.2. Tuning `max.poll.records` Alongside `max.poll.interval.ms`
 
-`max.poll.records` giới hạn số record trả về trong một lần poll. Giảm giá trị này có thể giảm thời gian xử lý batch và giảm số record phải xử lý lại khi có lỗi. Tuy nhiên, giảm quá thấp có thể làm giảm throughput do tăng overhead poll/request.
+`max.poll.records` limits how many records a single poll returns. Lowering this value reduces batch processing time and the number of records reprocessed on failure. However, setting it too low can hurt throughput by increasing poll/request overhead.
 
-Không chỉ tính thời gian xử lý trung bình. Hãy dùng thời gian p95/p99 và trường hợp retry xấu nhất để đặt giới hạn có khoảng an toàn.
+Do not rely solely on average processing times. Use p95/p99 latencies and worst-case retry scenarios to set limits with a safety margin.
 
-## 3. Retry tại chỗ ảnh hưởng thứ tự như thế nào?
+## 3. How Do In-Place Retries Affect Ordering?
 
-Retry tại chỗ có một ưu điểm quan trọng: nếu consumer chỉ chuyển sang record tiếp theo sau khi record hiện tại thành công, thứ tự xử lý trong partition được giữ.
+In-place retries provide a major benefit: if the consumer only advances after the current record succeeds, per-partition processing order is preserved.
 
-Ví dụ partition `orders-0` có các record:
+For example, partition `orders-0` contains these records:
 
-| Offset | Event | Kết quả |
+| Offset | Event | Outcome |
 |---:|---|---|
-| 100 | OrderCreated | Thành công |
-| 101 | PaymentAuthorized | Lỗi tạm thời, retry |
-| 102 | OrderPacked | Chưa xử lý |
-| 103 | OrderShipped | Chưa xử lý |
+| 100 | OrderCreated | Succeeded |
+| 101 | PaymentAuthorized | Transient error, retrying |
+| 102 | OrderPacked | Pending |
+| 103 | OrderShipped | Pending |
 
-Consumer retry offset 101 trước. Khi offset 101 thành công, nó mới xử lý 102 rồi 103. Như vậy, các event sau của cùng partition không vượt qua event đang lỗi.
+The consumer retries offset 101 first. Once offset 101 succeeds, it processes 102 and then 103. Thus, later events in the same partition never overtake the failing event.
 
-### 3.1. Head-of-line blocking
+### 3.1. Head-of-Line Blocking
 
-Giữ thứ tự có giá phải trả: một record lỗi có thể chặn mọi record phía sau trong cùng partition. Đây là hiện tượng head-of-line blocking.
+Preserving order comes with a cost: one failing record can block all subsequent records in the same partition. This is known as head-of-line blocking.
 
-Nếu consumer thread xử lý tuần tự nhiều partition, retry đồng bộ có thể chặn cả các partition khác được giao cho cùng consumer, dù chỉ một partition có record lỗi.
+If a single consumer thread processes multiple partitions sequentially, synchronous retries can also stall other partitions assigned to that consumer, even when only one partition has a failing record.
 
-Ví dụ consumer sở hữu ba partition:
+Suppose a consumer owns three partitions:
 
 ~~~text
-orders-0: offset 100 lỗi và đang retry
-orders-1: offset 220 sẵn sàng xử lý
-orders-2: offset 310 sẵn sàng xử lý
+orders-0: offset 100 failed and retrying
+orders-1: offset 220 ready to process
+orders-2: offset 310 ready to process
 ~~~
 
-Nếu handler retry offset 100 bằng cách sleep trong consumer thread, offset 220 và 310 cũng phải chờ. Đây là khác biệt giữa blocking toàn consumer thread và chỉ tạm dừng một partition.
+If the handler retries offset 100 by sleeping on the consumer thread, offsets 220 and 310 must wait too. This is the difference between blocking the entire consumer thread and pausing only a single partition.
 
-### 3.2. Nếu bỏ qua record lỗi rồi xử lý record sau
+### 3.2. Skipping the Failing Record and Processing Later Ones
 
-Nếu ứng dụng hết retry nhưng vẫn tiếp tục xử lý offset 102 và 103, thứ tự nghiệp vụ có thể bị phá vỡ. Ví dụ `OrderShipped` được xử lý trước khi `PaymentAuthorized` thành công.
+If the application exhausts retries yet proceeds to process offsets 102 and 103, business ordering can break. For example, `OrderShipped` might be processed before `PaymentAuthorized` succeeds.
 
-Nếu commit offset 104 sau khi đã xử lý 102 và 103, consumer có thể bỏ qua offset 101 ở lần chạy tiếp theo. Vì vậy, không được commit vượt qua record chưa hoàn tất nếu yêu cầu thứ tự và không mất dữ liệu.
+If offset 104 is committed after processing 102 and 103, the consumer will skip offset 101 on restart. Therefore, never commit past an unresolved record if ordering and zero data loss are required.
 
-Khi hết retry, cần chọn rõ một trong các chính sách:
+When retries are exhausted, explicitly choose one policy:
 
-- Dừng xử lý partition và để record được đọc lại.
-- Đưa record vào DLT thành công rồi xem nó là đã được xử lý theo chính sách nghiệp vụ.
-- Chuyển record sang retry workflow riêng, đồng thời bảo vệ thứ tự nếu nghiệp vụ yêu cầu.
-- Ghi nhận lỗi vĩnh viễn và commit chỉ khi nghiệp vụ cho phép bỏ qua event đó.
+- Stop partition processing so the record can be re-read.
+- Publish the record to a DLT successfully and treat it as resolved under business policy.
+- Move the record to a dedicated retry workflow while protecting ordering if required.
+- Record a permanent error and commit only when business rules allow skipping that event.
 
-Không nên chỉ log lỗi rồi tiếp tục như thể record đã thành công.
+Never merely log an error and continue as if the record succeeded.
 
-## 4. Retry tại chỗ ảnh hưởng consumer lag ra sao?
+## 4. How Do In-Place Retries Impact Consumer Lag?
 
-Consumer lag thường được theo dõi bằng khoảng cách giữa log end offset và committed offset của group theo từng partition. Khi consumer retry tại chỗ:
+Consumer lag is typically tracked as the gap between the log end offset and the group's committed offset per partition. During in-place retries:
 
-- Producer vẫn có thể tiếp tục ghi record mới.
-- Consumer chưa xử lý record hiện tại và các record sau.
-- Offset commit thường chưa tiến lên.
-- Khoảng cách giữa end offset và committed offset tăng.
+- Producers may continue appending new records.
+- The consumer has not processed the current or subsequent records.
+- Offset commits usually stop advancing.
+- The gap between end offset and committed offset widens.
 
-Ví dụ:
+Example:
 
-| Thời điểm | Log end offset | Committed offset | Lag theo offset |
+| Time | Log End Offset | Committed Offset | Offset Lag |
 |---|---:|---:|---:|
-| Trước lỗi | 1000 | 950 | 50 |
-| Sau 30 giây retry | 1120 | 950 | 170 |
-| Retry thành công và xử lý tiếp | 1150 | 1080 | 70 |
+| Before failure | 1000 | 950 | 50 |
+| After 30s of retries | 1120 | 950 | 170 |
+| Retry succeeds and resumes | 1150 | 1080 | 70 |
 
-Lag tăng không nhất thiết có nghĩa consumer đã chết. Nó có thể đang chờ retry, xử lý một record chậm hoặc chờ commit batch.
+Rising lag does not necessarily mean a consumer has died. It may be waiting on retries, processing a slow record, or awaiting a batch commit.
 
-Offset lag cũng không phải lúc nào bằng chính xác số record có thể đọc: compaction, transaction và offset gap có thể làm khoảng offset khác số lượng record thực tế. Nên theo dõi thêm record lag, thời gian tuổi của record cũ nhất, processing duration và commit latency.
+Offset lag also does not always equal the exact count of readable records: log compaction, transactions, and offset gaps can make offset distance differ from actual record counts. Track record lag, oldest unprocessed record age, processing duration, and commit latency as well.
 
-### 4.1. Phân biệt các loại độ trễ
+### 4.1. Distinguishing Types of Delay
 
-| Chỉ số | Cho biết điều gì? |
+| Metric | What Does It Indicate? |
 |---|---|
-| Consumer lag | Khoảng cách tiến độ consumer so với log end |
-| Processing duration | Thời gian handler xử lý record/batch |
-| Retry count/rate | Tần suất record phải thử lại |
-| Oldest unprocessed record age | Record chưa xử lý lâu nhất đã chờ bao lâu |
-| Commit latency | Thời gian commit offset hoàn tất |
-| Poll interval | Khoảng thời gian giữa các lần poll |
+| Consumer lag | Consumer progress relative to log end |
+| Processing duration | Time taken by handler to process a record/batch |
+| Retry count/rate | How often records require retries |
+| Oldest unprocessed record age | How long the oldest pending record has waited |
+| Commit latency | Time for offset commit to complete |
+| Poll interval | Elapsed time between polls |
 
-Kết hợp các chỉ số giúp phân biệt lag do retry, do throughput thấp, do broker chậm hoặc do downstream quá tải.
+Combining these metrics distinguishes lag caused by retries from low throughput, slow brokers, or overloaded downstreams.
 
-## 5. Thiết kế retry tại chỗ có giới hạn
+## 5. Designing Bounded In-Place Retries
 
-Retry tại chỗ phù hợp với lỗi tạm thời có khả năng phục hồi nhanh, chẳng hạn:
+In-place retries suit fast-recovering transient failures, such as:
 
-- Database connection bị reset trong thời gian ngắn.
-- API downstream trả lỗi 503 tạm thời.
-- Rate limit yêu cầu chờ một khoảng ngắn.
-- Lock contention có thể được giải phóng nhanh.
+- Brief database connection resets.
+- Downstream API returning transient 503 errors.
+- Rate limits requiring a short wait.
+- Lock contention likely to clear quickly.
 
-Không nên retry tại chỗ vô hạn với lỗi dữ liệu hoặc lỗi cấu hình như schema không hợp lệ, thiếu quyền, event không thỏa điều kiện nghiệp vụ. Các lỗi đó thường không tự hết khi chờ.
+Do not retry in-place endlessly for data or configuration errors such as invalid schemas, missing permissions, or unmet business preconditions. Those errors usually do not resolve by waiting.
 
-Một chính sách retry nên có:
+A retry policy should include:
 
-1. Phân loại lỗi retryable và non-retryable.
-2. Giới hạn tổng số lần thử.
-3. Exponential backoff có trần.
-4. Jitter để tránh nhiều consumer cùng retry tại một thời điểm.
-5. Timeout cho từng lần gọi downstream.
-6. Metric và log cho từng lần retry.
-7. Hành động rõ ràng khi hết retry: DLT, pause, dừng consumer hoặc xử lý thủ công.
+1. Classification of retryable vs. non-retryable errors.
+2. Cap on total attempts.
+3. Capped exponential backoff.
+4. Jitter to prevent multiple consumers from retrying simultaneously.
+5. Timeouts for each downstream call.
+6. Metrics and logs for each retry attempt.
+7. Explicit terminal action upon exhaustion: DLT, pause, stop consumer, or manual handling.
 
-Ví dụ backoff:
+Example backoff schedule:
 
-| Lần thử | Khoảng chờ cơ sở |
+| Attempt | Base Wait Interval |
 |---:|---:|
 | 1 | 250 ms |
 | 2 | 500 ms |
-| 3 | 1 giây |
-| 4 | 2 giây |
-| 5 | 4 giây |
+| 3 | 1 second |
+| 4 | 2 seconds |
+| 5 | 4 seconds |
 
-Jitter thêm một độ lệch ngẫu nhiên trong khoảng đã chọn. Giới hạn thời gian chờ tối đa để retry không kéo dài vô hạn.
+Jitter adds random variation within the selected interval. Cap the maximum wait time so retries cannot grow indefinitely.
 
-Tổng thời gian retry phải được tính vào ngân sách giữa hai lần poll. Ví dụ trên chỉ là minh họa; lựa chọn thực tế cần theo SLA downstream và `max.poll.interval.ms`.
+Total retry time must fit within the budget between polls. The schedule above is illustrative; actual values must align with downstream SLAs and `max.poll.interval.ms`.
 
-## 6. Ví dụ Java: retry đồng bộ trong consumer thread
+## 6. Java Example: Synchronous Retry on the Consumer Thread
 
-Ví dụ sau xử lý record tuần tự và retry một số lỗi tạm thời. Nếu hết retry, batch không được commit; ứng dụng dừng để record chưa hoàn tất có thể được đọc lại sau khi service phục hồi.
+The following example processes records sequentially and retries certain transient failures. When retries are exhausted, the batch is not committed; the application stops so unresolved records can be re-read after the service recovers.
 
 ~~~java
 import java.time.Duration;
@@ -242,13 +242,13 @@ public class InPlaceRetryConsumer {
                     }
 
                     if (!records.isEmpty()) {
-                        // Commit sau khi toàn bộ batch đã xử lý thành công.
+                        // Commit after the entire batch succeeds.
                         consumer.commitSync();
                     }
 
                 } catch (RetryExhaustedException exception) {
-                    // Không commit batch chứa record chưa xử lý thành công.
-                    // Dừng để supervisor có thể khởi động lại consumer.
+                    // Do not commit a batch containing unresolved records.
+                    // Stop so a supervisor can restart the consumer.
                     throw exception;
                 }
             }
@@ -299,8 +299,8 @@ public class InPlaceRetryConsumer {
     }
 
     private static void processOrder(String key, String value) {
-        // Gọi nghiệp vụ; chỉ ném RetryableProcessingException
-        // cho lỗi tạm thời đã được xác định.
+        // Invoke business logic; throw RetryableProcessingException
+        // only for identified transient errors.
     }
 
     static class RetryableProcessingException extends RuntimeException {
@@ -323,124 +323,124 @@ public class InPlaceRetryConsumer {
 }
 ~~~
 
-Ví dụ tập trung vào semantics, không phải một consumer production hoàn chỉnh. Cần bổ sung shutdown có kiểm soát, logging, metric, xử lý DLT và chính sách restart. `Thread.sleep()` ở đây cố ý minh họa blocking retry: trong lúc sleep, thread không gọi `poll()`.
+This example focuses on semantics rather than a complete production consumer. Add graceful shutdown, logging, metrics, DLT handling, and a restart policy. `Thread.sleep()` intentionally illustrates blocking retry here: while sleeping, the thread does not call `poll()`.
 
-Nếu một record trong batch đã được xử lý thành công nhưng record sau hết retry, toàn bộ batch có thể được đọc lại vì offset chưa commit. Handler cần idempotent để các record thành công trước đó không tạo side effect lặp.
+If earlier records in the batch succeeded before a later record exhausted retries, the entire batch may be re-read because the offset was not committed. Handlers must be idempotent so previously successful records do not repeat side effects.
 
-### 6.1. Tính ngân sách poll
+### 6.1. Calculating the Poll Budget
 
-Với cấu hình ví dụ `max.poll.interval.ms=120000`, cần bảo đảm tổng thời gian xử lý batch, retry và commit thấp hơn 120 giây với khoảng dự phòng.
+With the example setting `max.poll.interval.ms=120000`, ensure total batch processing, retry, and commit times stay well below 120 seconds with headroom.
 
-Không chỉ tính bốn lần retry của một record. Một batch có thể chứa nhiều record đều lỗi và mỗi record đều tiêu thụ thời gian retry. Có thể giảm `max.poll.records`, giới hạn số retry hoặc chuyển sang một cơ chế không chặn poll thread.
+Do not count only four retries of a single record. A batch may contain multiple failing records, each consuming retry time. You can reduce `max.poll.records`, limit retry counts, or switch to a mechanism that does not block the poll thread.
 
-## 7. Giữ thứ tự và quản lý offset khi có lỗi
+## 7. Preserving Order and Managing Offsets on Error
 
-Kafka bảo đảm thứ tự trong một partition log. Ứng dụng phải tránh commit offset vượt qua record chưa xử lý.
+Kafka guarantees ordering within a partition log. Applications must avoid committing offsets past unresolved records.
 
-Giả sử consumer poll nhận:
+Suppose a consumer poll receives:
 
-| Partition | Offset | Trạng thái |
+| Partition | Offset | Status |
 |---|---:|---|
-| orders-0 | 100 | Thành công |
-| orders-0 | 101 | Đang retry |
-| orders-0 | 102 | Chưa xử lý |
-| orders-1 | 220 | Thành công |
+| orders-0 | 100 | Succeeded |
+| orders-0 | 101 | Retrying |
+| orders-0 | 102 | Unprocessed |
+| orders-1 | 220 | Succeeded |
 
-Nếu offset 101 chưa hoàn tất, không được commit offset 103 cho partition orders-0. Nếu commit, consumer có thể bỏ qua offset 101 và 102 khi khởi động lại.
+If offset 101 is unresolved, do not commit offset 103 for partition `orders-0`. Doing so could cause the consumer to skip offsets 101 and 102 upon restart.
 
-Với nhiều partition, có thể commit tiến độ riêng cho từng partition nếu đã xử lý liên tục đến một offset cụ thể. Ví dụ có thể commit orders-1 đến 221 trong khi chưa commit orders-0 vượt quá 101, nhưng cần xây dựng map offset chính xác và bảo đảm không có record trước đó chưa hoàn tất trong partition tương ứng.
+With multiple partitions, progress can be committed per partition once records are processed contiguously up to a given offset. For instance, `orders-1` can be committed at 221 while `orders-0` does not advance beyond 101, provided you build an accurate offset map and ensure no prior record remains incomplete in that partition.
 
-Nếu xử lý tuần tự toàn batch và chỉ gọi `commitSync()` sau khi tất cả record thành công, logic đơn giản hơn nhưng một record lỗi có thể khiến các record khác trong batch được xử lý lại. Đây là trade-off giữa đơn giản và khả năng tiến triển độc lập theo partition.
+Processing an entire batch sequentially and calling `commitSync()` only after all records succeed is simpler, though one failing record forces other records in the batch to be reprocessed. This is a trade-off between simplicity and independent per-partition progress.
 
-## 8. Khi nào nên dùng pause/resume thay vì sleep?
+## 8. When to Use `pause`/`resume` Instead of `sleep`?
 
-Nếu chỉ một partition có record lỗi, có thể muốn tạm dừng partition đó trong khi tiếp tục poll các partition khác. KafkaConsumer cung cấp `pause()` và `resume()`.
+If only one partition has a failing record, you may want to pause that partition while continuing to poll others. `KafkaConsumer` provides `pause()` and `resume()`.
 
-Mô hình tổng quát:
+General pattern:
 
-1. Consumer thread phát hiện record lỗi thuộc partition P.
-2. Ghi nhận record và thời điểm retry tiếp theo.
-3. Gọi `pause(P)` để ngăn poll trả thêm record từ partition đó.
-4. Tiếp tục gọi `poll()` định kỳ để duy trì tiến độ group và xử lý partition khác.
-5. Khi đến hạn retry, xử lý lại record đang chờ.
-6. Chỉ sau khi record đó thành công hoặc được xử lý theo chính sách lỗi, mới resume partition P.
+1. The consumer thread detects a failing record in partition P.
+2. Record the failing record and its next retry timestamp.
+3. Call `pause(P)` to stop `poll()` from returning more records from that partition.
+4. Keep calling `poll()` periodically to maintain group membership and process other partitions.
+5. When retry is due, reprocess the pending record.
+6. Only after the record succeeds or is handled per error policy, resume partition P.
 
-Ưu điểm:
+Advantages:
 
-- Một partition bị lỗi không nhất thiết chặn các partition khác.
-- Consumer tiếp tục poll nên giảm nguy cơ vượt `max.poll.interval.ms`.
-- Có thể điều tiết từng partition khi downstream gặp sự cố.
+- A failing partition does not necessarily stall other partitions.
+- The consumer keeps polling, reducing the risk of exceeding `max.poll.interval.ms`.
+- Individual partitions can be throttled when a downstream fails.
 
-Đánh đổi:
+Trade-offs:
 
-- Cần quản lý retry state theo partition.
-- Phải bảo đảm record phía sau của partition đang pause không vượt qua record lỗi.
-- Cần tính offset commit liên tục cho từng partition.
-- Mọi thao tác KafkaConsumer vẫn phải chạy trên thread sở hữu consumer.
-- Nếu retry state chỉ nằm trong RAM, process restart có thể làm mất lịch retry; offset chưa commit sẽ giúp đọc lại record nhưng ứng dụng cần phục hồi đúng trạng thái.
+- Must manage retry state per partition.
+- Must ensure subsequent records on the paused partition do not overtake the failing record.
+- Must compute contiguous commit offsets per partition.
+- All `KafkaConsumer` operations must still execute on the owning consumer thread.
+- If retry state lives only in memory, process restarts lose the retry schedule; uncommitted offsets enable re-reading, but the application must restore state properly.
 
-Không gọi `pause()`, `resume()`, `poll()` hoặc commit từ worker thread nếu thread đó không sở hữu KafkaConsumer. Worker có thể gửi kết quả về consumer thread qua queue; owner thread mới thực hiện thao tác Kafka.
+Never call `pause()`, `resume()`, `poll()`, or commit from a worker thread that does not own the `KafkaConsumer`. Workers can send results back to the consumer thread via a queue; the owner thread performs Kafka operations.
 
-## 9. Retry topic và dead-letter topic
+## 9. Retry Topics and Dead-Letter Topics
 
-Retry topic chuyển record lỗi sang topic khác để xử lý lại sau một khoảng chờ. Dead-letter topic (DLT) lưu record đã hết retry hoặc lỗi không thể xử lý tự động.
+Retry topics move failing records to another topic to be retried after a wait period. Dead-letter topics (DLTs) store records that have exhausted retries or encountered non-automatically-recoverable errors.
 
-Ví dụ:
+Example:
 
 ~~~mermaid
 flowchart LR
     A["orders"] --> B["Consumer"]
-    B -->|Thành công| C["Output / Database"]
-    B -->|Lỗi tạm thời| D["orders-retry"]
+    B -->|Success| C["Output / Database"]
+    B -->|Transient error| D["orders-retry"]
     D --> E["Retry consumer"]
-    E -->|Thành công| C
-    E -->|Hết retry| F["orders.DLT"]
+    E -->|Success| C
+    E -->|Retries exhausted| F["orders.DLT"]
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Consumer chính không phải sleep lâu.
-- Có thể thiết lập delay khác nhau theo số lần retry.
-- Có thể tách năng lực xử lý retry khỏi luồng chính.
-- DLT giúp cô lập poison message để điều tra.
+- The main consumer avoids long sleeps.
+- Different delays can be configured per retry count.
+- Retry processing capacity can be scaled separately from the main flow.
+- DLTs isolate poison messages for investigation.
 
-Nhược điểm quan trọng là retry topic có thể làm thay đổi thứ tự. Khi event offset 101 được chuyển sang retry topic, consumer chính có thể tiếp tục offset 102 và 103. Nếu retry event 101 quay lại sau, event sau đã được xử lý trước.
+A major drawback is that retry topics can alter ordering. When offset 101 is routed to a retry topic, the main consumer can proceed with offsets 102 and 103. When retried event 101 returns later, the later events have already been processed.
 
-Nếu thứ tự theo aggregate là bắt buộc, cần cơ chế bảo vệ như pause partition, sequence/version check, hoặc thiết kế retry theo partition/key để không cho event sau vượt qua. Chỉ dùng cùng Kafka key trên retry topic không tự bảo đảm thứ tự xuyên qua nhiều topic.
+If per-aggregate ordering is mandatory, use safeguards such as pausing the partition, sequence/version checks, or per-partition/per-key retry coordination so later events do not overtake earlier ones. Simply using the same Kafka key on a retry topic does not enforce ordering across separate topics.
 
-### 9.1. Gửi DLT và commit offset phải đáng tin cậy
+### 9.1. DLT Publishing and Offset Commits Must Be Reliable
 
-Nếu ứng dụng gửi record sang DLT rồi commit offset input bằng hai thao tác riêng, process có thể crash sau khi DLT publish nhưng trước offset commit. Khi đó record đầu vào được đọc lại và có thể tạo DLT duplicate.
+If an application publishes a record to a DLT and then commits the input offset as two separate operations, the process may crash after the DLT publish but before the offset commit. Upon restart, the input record is re-read and can create a duplicate DLT entry.
 
-Các cách giảm rủi ro:
+Ways to mitigate this risk:
 
-- Giữ event ID gốc để DLT consumer có thể deduplicate.
-- Dùng Kafka transaction để ghi DLT/output và commit input offset nguyên tử khi cả hai đều thuộc Kafka.
-- Nếu DLT đích là hệ thống ngoài Kafka, dùng outbox/inbox hoặc idempotency tương ứng.
+- Retain the original event ID so DLT consumers can deduplicate.
+- Use Kafka transactions to write to DLT/output and commit input offsets atomically when both reside in Kafka.
+- If the DLT target is external to Kafka, use an outbox/inbox or matching idempotency mechanism.
 
-DLT không nên âm thầm làm mất event. Cần metadata lỗi, số lần thử, thời điểm, consumer group và nguồn topic/partition/offset.
+DLTs must not silently drop events. Include error metadata, attempt count, timestamp, consumer group, and source topic/partition/offset.
 
-## 10. So sánh các chiến lược retry
+## 10. Comparing Retry Strategies
 
-| Chiến lược | Poll thread | Thứ tự trong partition | Consumer lag | Độ phức tạp |
+| Strategy | Poll Thread | Partition Ordering | Consumer Lag | Complexity |
 |---|---|---|---|---|
-| Retry tại chỗ bằng sleep | Bị chặn trong thời gian retry | Giữ được nếu không xử lý record sau | Có thể tăng nhanh | Thấp |
-| Pause một partition và tiếp tục poll | Vẫn poll các partition khác | Giữ được nếu partition bị lỗi không được tiến tiếp | Lag tập trung ở partition bị pause | Trung bình/cao |
-| Retry topic | Consumer chính tiếp tục xử lý | Có thể đảo thứ tự khi event sau vượt qua | Lag main topic giảm, retry lag tăng | Trung bình |
-| DLT sau khi hết retry | Consumer chính có thể tiếp tục sau khi chuyển DLT | Có thể bỏ qua event lỗi theo chính sách | Giảm lag của luồng chính | Trung bình |
-| Dừng consumer và đọc lại sau restart | Consumer dừng hoặc rebalance | Không bỏ qua record chưa commit | Lag tăng trong thời gian dừng | Thấp đến trung bình |
+| In-place retry with sleep | Blocked during retry | Preserved if later records are not processed | Can spike quickly | Low |
+| Pause one partition and keep polling | Continues polling other partitions | Preserved if failing partition does not advance | Lag concentrates on paused partition | Medium/High |
+| Retry topic | Main consumer continues | May reorder when later events bypass | Main topic lag drops; retry lag rises | Medium |
+| DLT after retry exhaustion | Main consumer continues after DLT handoff | May skip failing event per policy | Reduces main flow lag | Medium |
+| Stop consumer and re-read on restart | Consumer stops or rebalances | Never skips uncommitted records | Lag grows while stopped | Low to Medium |
 
-Không có một chiến lược phù hợp cho mọi hệ thống. Chọn dựa trên yêu cầu ordering, SLA, loại lỗi, thời gian phục hồi và khả năng chịu lag.
+No single strategy fits every system. Choose based on ordering requirements, SLAs, failure modes, recovery times, and lag tolerance.
 
-## 11. Spring Kafka: blocking retry và non-blocking retry
+## 11. Spring Kafka: Blocking Retry vs. Non-Blocking Retry
 
-Spring Kafka cung cấp các cơ chế xử lý lỗi ở listener container. Tùy phiên bản, các lựa chọn thường gặp gồm:
+Spring Kafka provides error-handling mechanisms at the listener container level. Depending on version, common choices include:
 
-- `DefaultErrorHandler` với `BackOff` để retry blocking, sau đó recover hoặc chuyển DLT.
-- `@RetryableTopic` để tạo retry topic và luồng non-blocking retry.
-- `DeadLetterPublishingRecoverer` để publish record không xử lý được sang DLT.
+- `DefaultErrorHandler` with `BackOff` for blocking retries, followed by recovery or DLT routing.
+- `@RetryableTopic` to set up retry topics and non-blocking retry flows.
+- `DeadLetterPublishingRecoverer` to publish unprocessable records to a DLT.
 
-Ví dụ cấu hình khái niệm cho blocking retry:
+Conceptual blocking retry configuration example:
 
 ~~~java
 @Bean
@@ -456,9 +456,9 @@ DefaultErrorHandler errorHandler(
 }
 ~~~
 
-Ví dụ này cho phép retry với khoảng chờ cố định trước khi gọi recoverer. Cần cấu hình serializer, DLT destination, acknowledgement mode và transaction semantics tương ứng với ứng dụng. API và cách container thực hiện backoff có thể khác theo phiên bản Spring Kafka.
+This example retries with a fixed delay before invoking the recoverer. Configure matching serializers, DLT destinations, acknowledgment modes, and transaction semantics for your application. Exact APIs and how containers execute backoff can differ across Spring Kafka versions.
 
-Ví dụ non-blocking retry:
+Non-blocking retry example:
 
 ~~~java
 @RetryableTopic(
@@ -477,82 +477,82 @@ public void onOrder(OrderEvent event) {
 }
 ~~~
 
-Non-blocking retry đưa record qua các retry topic theo lịch. Nó giúp consumer chính tiếp tục xử lý record khác, nhưng có thể làm thay đổi thứ tự. Không dùng cách này cho luồng cần giữ thứ tự tuyệt đối nếu chưa có sequence guard hoặc cơ chế điều phối phù hợp.
+Non-blocking retry routes records through scheduled retry topics. It lets the main consumer keep processing other records, though it can alter ordering. Do not use it for flows requiring strict ordering without sequence guards or proper coordination.
 
-Với Spring Kafka, hãy kiểm tra đúng phiên bản để biết retry handler, container pausing backoff, transaction và DLT behavior. Không trộn cấu hình từ các phiên bản khác nhau.
+With Spring Kafka, verify the exact version to understand retry handlers, container pausing backoff, transactions, and DLT behavior. Do not mix settings from different versions.
 
-## 12. Phân loại lỗi trước khi retry
+## 12. Classify Errors Before Retrying
 
-Không phải lỗi nào cũng có thể tự hết khi thử lại.
+Not every error resolves by trying again.
 
-| Loại lỗi | Ví dụ | Hướng xử lý |
+| Error Type | Examples | Handling Approach |
 |---|---|---|
-| Tạm thời | Timeout ngắn, HTTP 503, connection reset | Retry có giới hạn và backoff |
-| Rate limit | HTTP 429 | Tôn trọng Retry-After nếu có, thêm jitter |
-| Lỗi dữ liệu | JSON sai, schema không hợp lệ | Không retry vô hạn; DLT hoặc sửa dữ liệu |
-| Lỗi cấu hình/quyền | Authorization failure, topic không tồn tại do cấu hình | Sửa cấu hình hoặc quyền |
-| Lỗi nghiệp vụ vĩnh viễn | Đơn hàng không đủ điều kiện | Ghi nhận kết quả nghiệp vụ hoặc DLT theo chính sách |
-| Lỗi không xác định | Timeout sau khi downstream có thể đã thực hiện side effect | Retry chỉ khi handler idempotent hoặc có idempotency key |
+| Transient | Short timeout, HTTP 503, connection reset | Bounded retry with backoff |
+| Rate limit | HTTP 429 | Honor `Retry-After` if available, add jitter |
+| Data error | Malformed JSON, invalid schema | Do not retry endlessly; DLT or fix data |
+| Config/permission error | Authorization failure, missing topic due to misconfiguration | Fix configuration or permissions |
+| Permanent business error | Ineligible order | Record business outcome or DLT per policy |
+| Ambiguous error | Timeout after downstream may have applied side effect | Retry only if handler is idempotent or uses an idempotency key |
 
-Nếu downstream đã thực hiện side effect nhưng response bị mất, lần retry có thể thực hiện side effect lần nữa. Dùng event ID ổn định, unique constraint hoặc idempotency key để bảo vệ.
+If downstream already applied the side effect but the response was lost, a retry could repeat the side effect. Protect with stable event IDs, unique constraints, or idempotency keys.
 
-## 13. Theo dõi retry và consumer lag
+## 13. Monitoring Retries and Consumer Lag
 
-Các metric hữu ích:
+Useful metrics:
 
-- Retry attempts theo topic, partition và exception type.
+- Retry attempts by topic, partition, and exception type.
 - Retry exhausted count.
-- Consumer lag theo partition.
+- Per-partition consumer lag.
 - Oldest unprocessed record age.
-- Poll interval và thời gian xử lý batch.
+- Poll interval and batch processing duration.
 - Processing duration p95/p99.
 - Commit latency.
-- Pause duration và số partition đang paused.
-- Retry topic lag và DLT ingress rate.
-- Số lần rebalance và lý do member rời group.
+- Pause duration and number of paused partitions.
+- Retry topic lag and DLT ingress rate.
+- Rebalance count and member departure reasons.
 
-Một số cách diễn giải:
+Some diagnostic interpretations:
 
-| Quan sát | Khả năng |
+| Observation | Likely Cause |
 |---|---|
-| Lag tăng đồng thời retry count tăng | Downstream hoặc một loại event đang lỗi |
-| Lag tăng nhưng retry thấp, processing duration cao | Handler chậm hoặc batch quá lớn |
-| Rebalance tăng sau mỗi đợt retry | Poll gap có thể vượt max.poll.interval |
-| Main topic lag giảm nhưng retry topic lag tăng | Công việc đã được chuyển sang luồng retry |
-| DLT tăng đột biến | Có lỗi dữ liệu, lỗi cấu hình hoặc downstream không phục hồi |
-| Một partition lag cao hơn hẳn | Hot key, poison message hoặc partition-specific bottleneck |
+| Lag rises while retry count rises | Downstream or a specific event type is failing |
+| Lag rises with low retries and high processing duration | Slow handler or oversized batches |
+| Rebalances increase after retry bursts | Poll gap may exceed `max.poll.interval.ms` |
+| Main topic lag drops while retry topic lag grows | Work shifted to the retry pipeline |
+| DLT spikes suddenly | Data errors, config errors, or unrecovered downstream outage |
+| One partition lags far more than others | Hot key, poison message, or partition-specific bottleneck |
 
-Không chỉ cảnh báo theo lag tuyệt đối. Nên kết hợp tốc độ tăng lag, tuổi record cũ nhất và SLA xử lý của nghiệp vụ.
+Do not alert on absolute lag alone. Combine lag growth rate, oldest record age, and business processing SLAs.
 
-## 14. Quy trình lựa chọn retry strategy
+## 14. Process for Selecting a Retry Strategy
 
-Có thể dùng quy trình sau:
+Follow this decision process:
 
-1. Xác định lỗi có retryable không.
-2. Đo thời gian phục hồi dự kiến của downstream.
-3. Xác định yêu cầu ordering theo partition/key.
-4. Tính thời gian xử lý batch và retry so với `max.poll.interval.ms`.
-5. Nếu lỗi ngắn và thứ tự quan trọng, cân nhắc retry tại chỗ có giới hạn.
-6. Nếu chỉ một partition lỗi nhưng các partition khác cần tiếp tục, cân nhắc pause partition và tiếp tục poll.
-7. Nếu cần delay dài và chấp nhận xử lý không theo thứ tự toàn cục, cân nhắc retry topic.
-8. Khi hết retry, chuyển DLT hoặc quy trình xử lý thủ công; không âm thầm bỏ record.
-9. Bảo đảm handler idempotent và offset chỉ tiến sau khi record được xử lý hoặc recover thành công.
-10. Kiểm thử crash, rebalance, downstream outage và replay trước khi triển khai.
+1. Determine whether the error is retryable.
+2. Estimate expected downstream recovery duration.
+3. Define ordering requirements per partition/key.
+4. Compare batch processing plus retry time against `max.poll.interval.ms`.
+5. If errors are brief and ordering is critical, consider bounded in-place retries.
+6. If only one partition fails while others must continue, consider pausing that partition and continuing to poll.
+7. If long delays are needed and global ordering loss is acceptable, consider retry topics.
+8. Upon retry exhaustion, route to a DLT or manual handling; never silently drop records.
+9. Ensure handlers are idempotent and offsets advance only after successful processing or recovery.
+10. Test crashes, rebalances, downstream outages, and replays before deploying.
 
-## 15. Checklist vận hành retry tại chỗ
+## 15. In-Place Retry Operational Checklist
 
-- [ ] Chỉ retry lỗi tạm thời; lỗi dữ liệu/configuration có policy riêng.
-- [ ] Số lần retry có giới hạn.
-- [ ] Backoff có trần và jitter khi có nhiều consumer.
-- [ ] Timeout của downstream nhỏ hơn ngân sách thời gian poll.
-- [ ] Tính tổng thời gian xử lý batch cộng retry và commit.
-- [ ] `max.poll.interval.ms` có khoảng dự phòng so với p95/p99.
-- [ ] `max.poll.records` phù hợp thời gian xử lý thực tế.
-- [ ] Không xử lý record sau khi bỏ qua record trước nếu cần ordering.
-- [ ] Không commit offset vượt qua record chưa hoàn tất.
-- [ ] Handler idempotent để chịu được batch bị đọc lại.
-- [ ] Có chính sách rõ ràng khi hết retry: pause, DLT hoặc dừng.
-- [ ] Theo dõi retry count, poll interval, lag và oldest record age.
-- [ ] Đã kiểm thử downstream outage và rebalance trong lúc retry.
+- [ ] Retry only transient errors; data/configuration errors have separate policies.
+- [ ] Retry count is bounded.
+- [ ] Backoff is capped and uses jitter when multiple consumers exist.
+- [ ] Downstream timeouts fit inside the poll time budget.
+- [ ] Total batch processing time plus retries and commits is accounted for.
+- [ ] `max.poll.interval.ms` includes headroom over p95/p99.
+- [ ] `max.poll.records` matches actual processing times.
+- [ ] Later records are not processed past an unresolved earlier record if ordering is needed.
+- [ ] Offsets are never committed past unresolved records.
+- [ ] Handlers are idempotent to tolerate batch re-reads.
+- [ ] Clear exhaustion policy exists: pause, DLT, or stop.
+- [ ] Retry counts, poll intervals, lag, and oldest record age are monitored.
+- [ ] Downstream outages and rebalances during retries have been tested.
 
-Retry tại chỗ giữ record lỗi trong luồng xử lý hiện tại, nên có thể bảo toàn thứ tự trong partition khi consumer không tiến qua record đó. Đổi lại, thời gian retry chiếm poll thread, làm chậm các partition khác cùng consumer, tăng lag và có thể vượt `max.poll.interval.ms`. Hãy dùng retry có giới hạn cho lỗi phục hồi nhanh; với thời gian chờ dài hoặc chỉ một partition bị nghẽn, cân nhắc pause/resume hoặc retry topic, đồng thời bảo vệ offset, ordering và side effect bằng thiết kế idempotent.
+In-place retries keep a failing record within the current processing thread, preserving per-partition order as long as the consumer does not advance past it. In return, retry wait times occupy the poll thread, slow down other partitions on the same consumer, increase lag, and risk exceeding `max.poll.interval.ms`. Use bounded in-place retries for fast-recovering failures; for long waits or single-partition stalls, consider `pause`/`resume` or retry topics while protecting offsets, ordering, and side effects through idempotent design.

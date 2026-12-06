@@ -1,25 +1,25 @@
-# Image bất biến khác với lớp ghi của container
+# Immutable Images vs. Container Writable Layers
 
-Bạn tạo hai container từ cùng một Docker image. Trong container thứ nhất, bạn sửa tệp cấu hình và tạo một tệp mới. Khi mở container thứ hai, những thay đổi đó không xuất hiện. Sau đó, bạn dừng và khởi động lại container thứ nhất: các thay đổi vẫn còn. Nhưng nếu xóa container thứ nhất rồi tạo một container khác từ image cũ, những thay đổi ấy biến mất.
+You create two containers from the same Docker image. In the first container, you edit a configuration file and create a new file. When you open the second container, those changes do not appear. Then, you stop and restart the first container: the changes are still there. However, if you remove the first container and create another container from the old image, those changes disappear.
 
-Đây là hành vi cốt lõi của Docker: **các lớp nội dung của image là bất biến**, trong khi mỗi container thông thường có một **lớp ghi riêng** (*writable container layer*) nằm phía trên các lớp image. Docker trình bày chúng như một filesystem thống nhất cho tiến trình bên trong container. Việc phân biệt những lớp này giúp giải thích cách Docker tiết kiệm dung lượng, dùng lại image, build bằng Dockerfile/BuildKit và bảo quản dữ liệu với volume khi triển khai ứng dụng.
+This is the core behavior of Docker: **an image's content layers are immutable**, whereas each regular container has its own **writable container layer** sitting on top of the image layers. Docker presents them as a unified filesystem to processes inside the container. Distinguishing between these layers explains how Docker saves disk space, reuses images, builds with Dockerfile/BuildKit, and preserves data with volumes when deploying applications.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **image**, **image layer**, **container**, **writable layer** và **volume** theo chức năng và vòng đời.
-- Mô tả cách một filesystem hợp nhất hiển thị các file từ lớp chỉ đọc và lớp có thể ghi, cũng như nguyên tắc *copy-on-write*.
-- Giải thích vì sao sửa hoặc xóa file bên trong một container không làm thay đổi image gốc và không ảnh hưởng trực tiếp đến container khác.
-- Dự đoán dữ liệu nào được giữ sau `docker stop`, `docker start`, `docker restart`, `docker rm` và việc tái tạo container bằng Compose.
-- Kiểm chứng thay đổi bằng `docker diff`, `docker image history`, `docker inspect` và các lệnh thử nghiệm đơn giản.
-- Chọn writable layer, named volume hoặc bind mount đúng mục đích; nhận biết ảnh hưởng về hiệu năng, kích thước image và bảo mật.
+- Distinguish **image**, **image layer**, **container**, **writable layer**, and **volume** by function and lifecycle.
+- Describe how a union filesystem displays files from read-only layers and the writable layer, as well as the *copy-on-write* principle.
+- Explain why modifying or deleting files inside a container does not alter the underlying image and does not directly affect other containers.
+- Predict which data is preserved after `docker stop`, `docker start`, `docker restart`, `docker rm`, and recreating containers with Compose.
+- Verify changes using `docker diff`, `docker image history`, `docker inspect`, and simple experimental commands.
+- Choose a writable layer, named volume, or bind mount for the right purpose; recognize impacts on performance, image size, and security.
 
-## 1. Docker image chứa các lớp nội dung bất biến
+## 1. Docker Images Contain Immutable Content Layers
 
-**Image** là hiện vật được dùng để tạo container. Ngoài cấu hình như lệnh khởi chạy, biến môi trường mặc định và thư mục làm việc, image thường tham chiếu đến nhiều **filesystem layer** chứa những thay đổi được tạo ra trong quá trình build.
+An **image** is the artifact used to create containers. In addition to configuration such as the startup command, default environment variables, and working directory, an image typically references multiple **filesystem layers** containing changes created during the build process.
 
-Ví dụ:
+Example:
 
 ```dockerfile
 FROM alpine:3.21
@@ -28,165 +28,165 @@ COPY app.sh /usr/local/bin/app.sh
 CMD ["/bin/sh", "/usr/local/bin/app.sh"]
 ```
 
-Diễn giải ở mức khái niệm:
+Conceptual interpretation:
 
-1. `FROM` chọn các lớp filesystem của base image Alpine.
-2. `RUN apk add ...` tạo thay đổi filesystem chứa gói được cài.
-3. `COPY app.sh ...` bổ sung nội dung ứng dụng.
-4. `CMD` ghi metadata lệnh mặc định; **không phải mọi dòng Dockerfile đều tạo một filesystem layer mới**.
+1. `FROM` selects the filesystem layers of the Alpine base image.
+2. `RUN apk add ...` creates filesystem changes containing the installed package.
+3. `COPY app.sh ...` adds application content.
+4. `CMD` records default command metadata; **not every Dockerfile instruction creates a new filesystem layer**.
 
-Khi một image đã được build, **các lớp nội dung của image không bị sửa tại chỗ** bởi việc chạy container. Một lần build mới có thể dùng lại các lớp có nội dung không đổi và tạo những lớp mới cho phần đã thay đổi. Image mới có thể chia sẻ nhiều lớp với image trước đó.
+Once an image has been built, **the image's content layers are not modified in place** by running containers. A new build can reuse layers whose content has not changed and create new layers for changed parts. The new image can share many layers with the previous image.
 
-Cấu trúc có thể hình dung như sau:
+The structure can be visualized as follows:
 
 ```text
                  Image: app:1.0
        +-----------------------------+
        | Layer C: /usr/local/bin/app |
        +-----------------------------+
-       | Layer B: thư viện / package |
+       | Layer B: libraries / packages |
        +-----------------------------+
-       | Layer A: base image Alpine  |
+       | Layer A: Alpine base image  |
        +-----------------------------+
-          Các lớp image chỉ đọc
+           Read-only image layers
 ```
 
-Mỗi lớp biểu diễn một tập thay đổi filesystem, không nhất thiết là một bản sao đầy đủ của toàn bộ filesystem bên dưới. Các lớp được định danh và kiểm chứng theo nội dung trong định dạng phân phối image. Docker có thể chia sẻ dữ liệu lớp giữa nhiều image/container sử dụng cùng nội dung thay vì nhân bản toàn bộ image cho từng lần chạy.
+Each layer represents a set of filesystem changes, not necessarily a full copy of the entire underlying filesystem. Layers are identified and verified by content in the image distribution format. Docker can share layer data across multiple images/containers using the same content rather than duplicating the entire image for each run.
 
-### “Bất biến” cần hiểu chính xác
+### Understanding "Immutable" Accurately
 
-- Nội dung của **một layer cụ thể** được xác định theo dữ liệu của nó; tạo container không sửa layer đó.
-- Một **image đã xác định bằng digest** đại diện cho nội dung hiện vật tương ứng. Có thể dùng digest để triển khai đúng hiện vật đã phát hành.
-- Một **tag** như `app:latest` hoặc `app:1.0` chỉ là tên tham chiếu và **có thể được gán lại** sang image khác. Tag thay đổi không có nghĩa lớp cũ bị chỉnh sửa tại chỗ.
-- Cấu hình mặc định của image có thể bị ghi đè bằng tham số chạy container mà không làm thay đổi image.
+- The content of **a specific layer** is determined by its data; creating a container does not modify that layer.
+- An **image identified by digest** represents the corresponding artifact content. Digests can be used to deploy the exact released artifact.
+- A **tag** such as `app:latest` or `app:1.0` is only a reference name and **can be reassigned** to another image. A tag change does not mean old layers were edited in place.
+- An image's default configuration can be overridden with container runtime parameters without changing the image.
 
-Vì vậy câu “image bất biến” nói về **nội dung image/layer đã tạo**, chứ không nói rằng một tên tag luôn trỏ đến đúng nội dung ấy mãi mãi.
+Therefore, the statement "images are immutable" refers to **the built image/layer content**, not that a tag name always points to that exact same content forever.
 
-## 2. Mỗi container có một lớp ghi riêng nằm trên image
+## 2. Each Container Has Its Own Writable Layer on Top of the Image
 
-Khi tạo một Linux container từ image, Docker sử dụng hệ thống lưu trữ phù hợp để đưa các lớp image chỉ đọc cùng một lớp ghi riêng vào một **góc nhìn filesystem hợp nhất**. Tiến trình ứng dụng nhìn thấy một thư mục gốc `/` có thể đọc các file từ image và, theo mặc định, có thể tạo/sửa/xóa file trong những vị trí được phép.
+When creating a Linux container from an image, Docker uses an appropriate storage system to present the read-only image layers together with a separate writable layer as a **unified filesystem view**. The application process sees a root directory `/` from which it can read files from the image and, by default, create/modify/delete files in permitted locations.
 
 ```mermaid
 flowchart TB
-    I["Image bất biến: các lớp A → B → C"]
+    I["Immutable image: layers A → B → C"]
     I --> X["Container X"]
     I --> Y["Container Y"]
     X --> WX["Writable layer X"]
     Y --> WY["Writable layer Y"]
-    WX --> VX["Filesystem mà tiến trình X nhìn thấy"]
-    WY --> VY["Filesystem mà tiến trình Y nhìn thấy"]
+    WX --> VX["Filesystem seen by process X"]
+    WY --> VY["Filesystem seen by process Y"]
 ```
 
-Hai container **cùng đọc** các lớp image gốc nhưng có vùng ghi riêng:
+Two containers **read the same** underlying image layers but have separate writable areas:
 
-| Thao tác | Container X | Container Y | Image gốc |
+| Operation | Container X | Container Y | Original Image |
 | --- | --- | --- | --- |
-| Đọc file có sẵn từ image | Thấy nội dung gốc nếu chưa ghi đè | Thấy nội dung gốc nếu chưa ghi đè | Không đổi |
-| Tạo `/tmp/x.txt` | File mới xuất hiện trong lớp ghi X | Không tự xuất hiện | Không đổi |
-| Sửa `/etc/example.conf` có sẵn | X thấy phiên bản đã sửa | Y vẫn thấy phiên bản gốc | Không đổi |
-| Xóa file có sẵn từ image | X không còn nhìn thấy file | Y vẫn thấy file | File vẫn có trong image |
-| Xóa container X | Lớp ghi X bị xóa theo container | Không ảnh hưởng Y | Không đổi |
+| Read an existing file from the image | Sees original content if not overwritten | Sees original content if not overwritten | Unchanged |
+| Create `/tmp/x.txt` | New file appears in writable layer X | Does not appear automatically | Unchanged |
+| Modify existing `/etc/example.conf` | X sees the modified version | Y still sees the original version | Unchanged |
+| Delete an existing file from the image | X no longer sees the file | Y still sees the file | File remains in the image |
+| Remove container X | Writable layer X is removed with the container | Does not affect Y | Unchanged |
 
-**Điểm quan trọng:** “lớp ghi” là lớp của **một container cụ thể**, không phải một layer mới tự động gắn vào image gốc. Container có thể tạo nhiều file thay đổi trong lớp ghi nhưng image mà nó khởi chạy vẫn giữ nguyên.
+**Key point:** the "writable layer" belongs to **a specific container**, not a new layer automatically appended to the base image. A container can create many modified files in its writable layer, yet the image it launched from remains unchanged.
 
-### Một tiến trình có được phép ghi vào mọi vị trí không?
+### Is a Process Allowed to Write Everywhere?
 
-Không. Root filesystem của container thông thường được ghép với lớp ghi, nhưng quyền Unix, tài khoản đang chạy, thuộc tính filesystem, mount chỉ đọc và chính sách bảo mật vẫn quyết định thao tác có thành công không.
+No. A regular container's root filesystem is combined with a writable layer, but Unix permissions, the running user account, filesystem attributes, read-only mounts, and security policies still determine whether an operation succeeds.
 
-Chẳng hạn `USER 10001` trong Dockerfile không tự có quyền sửa `/etc` hoặc các thư mục do root sở hữu. Việc container có lớp ghi **không đồng nghĩa** mọi đường dẫn đều có quyền ghi đối với mọi user.
+For example, `USER 10001` in a Dockerfile does not automatically have permission to modify `/etc` or root-owned directories. The fact that a container has a writable layer **does not mean** every path is writable for every user.
 
-## 3. Copy-on-write: chỉ ghi phần cần thay đổi
+## 3. Copy-on-Write: Writing Only What Needs to Change
 
-Với nhiều môi trường Linux sử dụng cơ chế lưu trữ dựa trên **OverlayFS/overlay2**, các lớp image là những *lower layers* chỉ đọc, còn phần ghi của container là *upper layer*. Hệ thống hiển thị một *merged view* cho tiến trình trong container.
+In many Linux environments using storage mechanisms based on **OverlayFS/overlay2**, image layers are read-only *lower layers*, and the container's writable part is the *upper layer*. The system exposes a *merged view* to processes inside the container.
 
 ```text
-             Tiến trình trong container
+             Process inside container
                        |
                        v
            +-------------------------+
-           | Merged filesystem /     |  <- Góc nhìn thống nhất
+           | Merged filesystem /     |  <- Unified view
            +-------------------------+
-           | Upper: writable layer   |  <- Thay đổi riêng container
+           | Upper: writable layer   |  <- Container-specific changes
            +-------------------------+
            | Lower C: app files      |
-           | Lower B: dependencies   |  <- Các lớp image chỉ đọc
+           | Lower B: dependencies   |  <- Read-only image layers
            | Lower A: base image     |
            +-------------------------+
 ```
 
-Khi đọc file chưa thay đổi, hệ thống có thể lấy nội dung trực tiếp từ lower layers. Khi cần sửa một file vốn chỉ nằm trong lower layer, hệ thống có thể **copy-up** file đó vào upper layer trước khi áp dụng thay đổi. Sau đó container nhìn thấy bản trong upper layer; các container khác tiếp tục dùng bản của image.
+When reading an unmodified file, the system can retrieve its content directly from the lower layers. When a file that only resides in a lower layer needs to be modified, the system can **copy-up** that file into the upper layer before applying the changes. Afterward, the container sees the version in the upper layer; other containers continue using the image's version.
 
-Cơ chế này thường được gọi là **copy-on-write (CoW)**: chia sẻ nội dung sẵn có cho đến khi có ghi, rồi lưu khác biệt ở nơi được phép ghi.
+This mechanism is commonly called **copy-on-write (CoW)**: sharing existing content until a write occurs, then storing differences in a writable location.
 
-### Tạo file mới
+### Creating a New File
 
-Ứng dụng chạy:
+The application runs:
 
 ```bash
 echo "request completed" > /var/tmp/result.txt
 ```
 
-File mới được lưu trong lớp ghi container (trừ khi đường dẫn thuộc một mount khác). Image và các container cùng image không có file mới này.
+The new file is stored in the container's writable layer (unless the path belongs to another mount). The image and other containers sharing the image do not have this new file.
 
-### Sửa file đã có trong image
+### Modifying a File Already in the Image
 
-Giả sử image chứa `/app/config.txt` với nội dung `mode=default`. Container chạy:
+Suppose the image contains `/app/config.txt` with content `mode=default`. The container runs:
 
 ```bash
 printf 'mode=debug\n' > /app/config.txt
 ```
 
-Nếu file thuộc lower layer, lần sửa có thể kích hoạt copy-up vào writable layer; phiên bản mới che phiên bản cũ trong góc nhìn của container. Image vẫn chứa bản `mode=default`.
+If the file belongs to a lower layer, the modification may trigger a copy-up to the writable layer; the new version obscures the old version in the container's view. The image still contains the `mode=default` version.
 
-Tùy storage driver, chi phí thao tác có thể lớn hơn lượng byte thực sự sửa: **lần copy-up đầu có thể sao chép cả file**. Vì vậy cơ sở dữ liệu ghi lại các file lớn thường không nên đặt dữ liệu trên writable layer nếu cần hiệu năng và độ bền dữ liệu ổn định.
+Depending on the storage driver, the operation's cost may exceed the actual bytes modified: **the first copy-up may copy the entire file**. Therefore, databases that rewrite large files should generally not place data on the writable layer if consistent performance and durability are required.
 
-### Xóa file đã có trong image
+### Deleting a File Already in the Image
 
-Giả sử có file `/app/old.txt` bên dưới. Container chạy:
+Suppose `/app/old.txt` exists underneath. The container runs:
 
 ```bash
 rm /app/old.txt
 ```
 
-Với OverlayFS, thao tác có thể được biểu diễn bằng *whiteout* trong upper layer để **ẩn** file ở lower layer. File đó biến mất khỏi góc nhìn container nhưng **byte thuộc image layer cũ chưa bị thu hồi**.
+With OverlayFS, the operation may be represented by a *whiteout* in the upper layer to **hide** the file in the lower layer. The file disappears from the container's view, but **the bytes belonging to the old image layer are not reclaimed**.
 
-Đây là lý do một Dockerfile có các bước như:
+This is why a Dockerfile with steps such as:
 
 ```dockerfile
 RUN curl -o /tmp/big-package.tar.gz https://example.invalid/big-package.tar.gz
 RUN rm /tmp/big-package.tar.gz
 ```
 
-vẫn có thể tạo image lớn: file được thêm ở layer trước rồi bị ẩn ở layer sau. Hai dòng này chỉ dùng để minh họa, URL không phải endpoint có thể tải. Khi thực sự xây dựng image, hãy tải/xử lý/xóa tệp tạm trong **cùng một bước `RUN`** (khi phù hợp) hoặc dùng multi-stage build để chỉ đưa kết quả cần thiết sang image cuối.
+can still produce a large image: the file is added in an earlier layer and then hidden in a later layer. These two lines are for illustration only; the URL is not a downloadable endpoint. When actually building images, download/process/remove temporary files within **the same `RUN` step** (when appropriate) or use multi-stage builds to copy only the necessary result into the final image.
 
-> **Giới hạn của mô hình:** các khái niệm lower/upper/whiteout nêu trên mô tả cách hoạt động quen thuộc của OverlayFS trên Linux. Docker còn có các storage driver và snapshotter khác; đường dẫn nội bộ và cơ chế thực thi có thể khác. Nguyên lý người học cần nắm là **các lớp image chia sẻ được và thay đổi runtime thuộc về container hoặc mount dữ liệu của nó**.
+> **Scope of the model:** the lower/upper/whiteout concepts above describe how OverlayFS commonly works on Linux. Docker also has other storage drivers and snapshotters; internal paths and execution mechanics may vary. The principle learners need to grasp is that **image layers are shareable, and runtime changes belong to the container or its data mounts**.
 
-## 4. Vòng đời dữ liệu: dừng, khởi động lại, xóa và tạo lại
+## 4. Data Lifecycle: Stopping, Restarting, Removing, and Recreating
 
-Có một khác biệt quan trọng giữa **restart chính container đã có** và **xóa rồi tạo container mới từ image**.
+There is an important difference between **restarting an existing container** and **removing and creating a new container from an image**.
 
-| Hành động | Writable layer của container | Image gốc |
+| Action | Container's Writable Layer | Original Image |
 | --- | --- | --- |
-| `docker stop demo` | Vẫn còn, vì container chưa bị xóa | Không đổi |
-| `docker start demo` | Được dùng lại; file đã ghi có thể còn | Không đổi |
-| `docker restart demo` | Dừng rồi khởi động lại **cùng container**; lớp ghi được giữ | Không đổi |
-| `docker rm demo` | Bị loại bỏ cùng container | Không đổi |
-| `docker run --rm ...` | Được xóa tự động khi container kết thúc | Không đổi |
-| `docker run IMAGE` lần nữa | Container mới nhận writable layer mới | Vẫn cùng image nếu tham chiếu không đổi |
-| `docker compose up --force-recreate` | Thay container bằng container mới; lớp ghi cũ không còn | Image không nhất thiết đổi |
-| `docker compose down` | Xóa container của dự án; lớp ghi của chúng mất | Image vẫn tồn tại |
+| `docker stop demo` | Still remains, because the container has not been removed | Unchanged |
+| `docker start demo` | Reused; written files may still remain | Unchanged |
+| `docker restart demo` | Stops and restarts **the same container**; writable layer is preserved | Unchanged |
+| `docker rm demo` | Discarded along with the container | Unchanged |
+| `docker run --rm ...` | Automatically removed when the container exits | Unchanged |
+| `docker run IMAGE` again | The new container receives a new writable layer | Still the same image if the reference has not changed |
+| `docker compose up --force-recreate` | Replaces the container with a new one; the old writable layer is gone | The image does not necessarily change |
+| `docker compose down` | Removes project containers; their writable layers are lost | The image still exists |
 
-Docker có thể giữ container đã dừng cùng dữ liệu trong writable layer. Tuy nhiên, **đây không phải cơ chế lưu trữ bền vững có thể dựa vào cho production**: một thao tác recreate, xóa container hoặc thay instance trong hạ tầng có thể làm mất dữ liệu đó.
+Docker can retain a stopped container along with data in its writable layer. However, **this is not a durable storage mechanism that can be relied upon for production**: a recreate operation, container removal, or instance replacement in infrastructure can lose that data.
 
-Điều này giải thích câu hỏi: “Tôi đã ghi dữ liệu vào `/app/data` khi chạy thử, sao deploy lại mất?”. Nếu `/app/data` chỉ nằm trên lớp ghi của container cũ thì việc tạo container mới từ image không tự mang theo dữ liệu đã ghi.
+This explains the question: "I wrote data to `/app/data` during testing, why did it disappear on deploy?" If `/app/data` only lived on the old container's writable layer, creating a new container from the image does not automatically carry over the written data.
 
-## 5. Thực hành: hai container chung image nhưng khác dữ liệu ghi
+## 5. Hands-On: Two Containers Sharing an Image with Different Written Data
 
-Phần này dùng Linux container và các lệnh Docker chuẩn. Cần Docker Engine hoặc Docker Desktop hoạt động, có thể tải image `alpine:3.21` lần đầu. Các lệnh minh họa dùng cú pháp Bash/WSL; trong PowerShell có thể nhập lệnh một dòng.
+This section uses Linux containers and standard Docker commands. You need a working Docker Engine or Docker Desktop able to pull `alpine:3.21` on first use. Example commands use Bash/WSL syntax; in PowerShell you can enter single-line commands.
 
-### Bước 1. Tạo image có một file mặc định
+### Step 1. Create an Image with a Default File
 
-Tạo một thư mục thí nghiệm và file `Dockerfile`:
+Create a lab directory and a `Dockerfile`:
 
 ```dockerfile
 FROM alpine:3.21
@@ -194,16 +194,16 @@ RUN mkdir -p /work && printf 'mode=default\n' > /work/config.txt
 CMD ["sleep", "3600"]
 ```
 
-Build image:
+Build the image:
 
 ```bash
 docker build -t layer-lab:1.0 .
 docker image history layer-lab:1.0
 ```
 
-`docker image history` hiển thị các mục lịch sử build kèm kích thước ước lượng, hữu ích để xem dòng nào tạo nội dung. Lưu ý lịch sử không phải danh sách từng file trong image và một số mục có thể thuộc metadata.
+`docker image history` displays build history entries along with estimated sizes, useful for seeing which lines created content. Note that history is not a per-file listing of the image, and some entries may be metadata-only.
 
-### Bước 2. Tạo hai container từ cùng image
+### Step 2. Create Two Containers from the Same Image
 
 ```bash
 docker run -d --name layer-a layer-lab:1.0
@@ -213,15 +213,15 @@ docker exec layer-a cat /work/config.txt
 docker exec layer-b cat /work/config.txt
 ```
 
-Ban đầu cả hai container đều in:
+Initially both containers print:
 
 ```text
 mode=default
 ```
 
-Chúng dùng cùng các lớp image nhưng Docker đã tạo hai writable layer tách biệt.
+They use the same image layers, but Docker has created two separate writable layers.
 
-### Bước 3. Sửa file và tạo file mới trong một container
+### Step 3. Modify a File and Create a New File in One Container
 
 ```bash
 docker exec layer-a sh -c \
@@ -232,28 +232,28 @@ docker exec layer-a cat /work/extra.txt
 docker exec layer-b cat /work/config.txt
 ```
 
-Kết quả kỳ vọng:
+Expected results:
 
-- `layer-a` đọc `mode=custom-a` và có thêm `/work/extra.txt`.
-- `layer-b` vẫn đọc `mode=default` và không có `/work/extra.txt`.
-- Image `layer-lab:1.0` vẫn chứa `mode=default`.
+- `layer-a` reads `mode=custom-a` and also has `/work/extra.txt`.
+- `layer-b` still reads `mode=default` and does not have `/work/extra.txt`.
+- Image `layer-lab:1.0` still contains `mode=default`.
 
-Đọc lại trực tiếp từ một container mới để kiểm chứng:
+Read directly from a new container to verify:
 
 ```bash
 docker run --rm layer-lab:1.0 cat /work/config.txt
 ```
 
-Lệnh vẫn trả `mode=default`. Đây là bằng chứng trực tiếp rằng thay đổi tại runtime không sửa image.
+The command still returns `mode=default`. This is direct proof that runtime changes do not modify the image.
 
-### Bước 4. Xem chênh lệch filesystem bằng `docker diff`
+### Step 4. Inspect Filesystem Differences with `docker diff`
 
 ```bash
 docker diff layer-a
 docker diff layer-b
 ```
 
-`docker diff` liệt kê những đường dẫn filesystem đã **A** (added), **C** (changed) hoặc **D** (deleted) so với filesystem gốc của container theo khả năng của storage driver. Với `layer-a` bạn có thể thấy các dòng kiểu:
+`docker diff` lists filesystem paths that have been **A** (added), **C** (changed), or **D** (deleted) relative to the container's original filesystem, depending on storage driver capabilities. For `layer-a`, you may see lines like:
 
 ```text
 C /work
@@ -261,11 +261,11 @@ C /work/config.txt
 A /work/extra.txt
 ```
 
-Đầu ra thực tế có thể khác về thứ tự hoặc chi tiết. Nếu `layer-b` chưa có thay đổi ở lớp ghi, kết quả có thể trống.
+Actual output may differ in order or detail. If `layer-b` has no changes in its writable layer yet, the output may be empty.
 
-`docker diff` **không thay thế** các công cụ kiểm tra volume và bind mount; thay đổi bên trong vùng được mount có thể thuộc về nguồn dữ liệu bên ngoài writable layer và không được biểu diễn như thay đổi của container layer.
+`docker diff` **does not replace** tools for inspecting volumes and bind mounts; changes inside mounted areas may belong to a data source outside the writable layer and are not represented as container layer changes.
 
-### Bước 5. Stop/start vẫn giữ writable layer
+### Step 5. Stop/Start Preserves the Writable Layer
 
 ```bash
 docker stop layer-a
@@ -273,20 +273,20 @@ docker start layer-a
 docker exec layer-a cat /work/config.txt
 ```
 
-Kết quả vẫn là `mode=custom-a`: bạn đã khởi động lại **cùng container**, nên lớp ghi của nó vẫn tồn tại.
+The result is still `mode=custom-a`: you restarted **the same container**, so its writable layer still exists.
 
-### Bước 6. Xóa container rồi tạo mới
+### Step 6. Remove Containers and Create a New One
 
-Sau khi ghi nhận kết quả, dọn đúng hai container của lab:
+After recording the results, clean up exactly the two lab containers:
 
 ```bash
 docker rm -f layer-a layer-b
 docker run --rm layer-lab:1.0 cat /work/config.txt
 ```
 
-Container mới lại in `mode=default`. Lớp ghi cũ của `layer-a` và `layer-b` đã bị xóa cùng container; image gốc không đổi.
+The new container prints `mode=default` again. The old writable layers of `layer-a` and `layer-b` were removed with the containers; the original image is unchanged.
 
-Nếu muốn quan sát việc *xóa file không xóa file khỏi image*, có thể chạy thử riêng:
+If you want to observe that *deleting a file does not delete the file from the image*, you can run a separate test:
 
 ```bash
 docker run -d --name layer-delete layer-lab:1.0
@@ -296,28 +296,28 @@ docker rm -f layer-delete
 docker run --rm layer-lab:1.0 cat /work/config.txt
 ```
 
-`docker diff` có thể hiển thị `D /work/config.txt` cho container đã xóa file, nhưng container mới vẫn thấy nội dung mặc định.
+`docker diff` may display `D /work/config.txt` for the container that deleted the file, yet the new container still sees the default content.
 
-> **Giới hạn thực hành:** những lệnh trên tạo, xóa và build image/container trong môi trường Docker hiện tại. Chỉ chạy trên môi trường thực hành và dùng đúng tên `layer-a`, `layer-b`, `layer-delete` để tránh thao tác lên container cần giữ.
+> **Lab boundary:** the commands above create, remove, and build images/containers in your current Docker environment. Only run them in a lab environment and use the exact names `layer-a`, `layer-b`, `layer-delete` to avoid affecting containers you need to keep.
 
-## 6. Volume và bind mount: dữ liệu nằm ngoài lớp ghi container
+## 6. Volumes and Bind Mounts: Data Outside the Container Writable Layer
 
-Writable layer phù hợp cho trạng thái tạm của container, chẳng hạn tệp được tạo trong quá trình xử lý có thể mất khi container bị thay thế. Dữ liệu cần giữ qua lần triển khai, như database, file người dùng hoặc dữ liệu stateful khác, thường cần được đặt ở **volume hoặc nguồn lưu trữ bên ngoài**.
+The writable layer is suitable for temporary container state, such as files generated during processing that can be lost when the container is replaced. Data that must persist across deployments—such as databases, user files, or other stateful data—typically needs to be placed in **volumes or external storage**.
 
-Ba cách lưu dữ liệu phổ biến:
+Common ways to store data:
 
-| Cách lưu | Dữ liệu nằm ở đâu? | Còn sau `docker rm`? | Trường hợp phù hợp |
+| Storage Method | Where Does Data Live? | Persists After `docker rm`? | Appropriate Use Case |
 | --- | --- | --- | --- |
-| Writable layer | Storage của một container cụ thể | **Không** | File tạm, thay đổi runtime không cần lưu |
-| Named volume | Vùng dữ liệu do Docker quản lý, tách khỏi container | **Thường có**, cho đến khi xóa volume | Database files, state cần sống qua recreate |
-| Bind mount | Một đường dẫn trên máy chạy daemon được gắn vào container | **Có**, dữ liệu theo đường dẫn host | Mã nguồn khi phát triển, file cấu hình/dữ liệu do host quản lý |
-| tmpfs mount | Bộ nhớ của môi trường chạy, không lưu trên image layer | **Không**, mất khi unmount/dừng container | Dữ liệu tạm nhạy cảm hoặc có vòng đời ngắn |
+| Writable layer | Storage of a specific container | **No** | Temporary files, runtime changes not needing persistence |
+| Named volume | Data area managed by Docker, separate from the container | **Usually yes**, until the volume is removed | Database files, state that must survive recreation |
+| Bind mount | A path on the machine running the daemon mounted into the container | **Yes**, data follows the host path | Source code during development, host-managed config/data files |
+| tmpfs mount | Runtime memory, not stored on image layers | **No**, lost when unmounted/container stops | Sensitive temporary data or short-lived data |
 
-Với Docker Desktop, đường dẫn bind mount có thể được chia sẻ/chuyển tiếp từ host vào Linux VM. Với daemon từ xa, đường dẫn bind mount thuộc máy **chạy daemon**, không tự thuộc laptop đang gõ Docker CLI.
+With Docker Desktop, bind mount paths may be shared/forwarded from the host into the Linux VM. With a remote daemon, the bind mount path belongs to the machine **running the daemon**, not automatically to the laptop running the Docker CLI.
 
-### Một bài thử volume độc lập
+### An Independent Volume Experiment
 
-Tạo volume mới, ghi dữ liệu bằng container đầu tiên rồi đọc lại từ container thứ hai:
+Create a new volume, write data using the first container, and read it back from a second container:
 
 ```bash
 docker volume create lab-persist
@@ -329,43 +329,43 @@ docker run --rm -v lab-persist:/persist alpine:3.21 \
   cat /persist/note.txt
 ```
 
-Dù cả hai container dùng `--rm` và đều đã bị xóa, lần đọc thứ hai vẫn thấy `saved-in-volume` vì dữ liệu nằm trong **named volume**, không nằm trong writable layer của container đầu tiên.
+Even though both containers used `--rm` and were both removed, the second read still sees `saved-in-volume` because the data lives in a **named volume**, not in the first container's writable layer.
 
-Xem volume:
+Inspect the volume:
 
 ```bash
 docker volume inspect lab-persist
 ```
 
-Dọn volume thí nghiệm khi đã chắc chắn không cần nội dung:
+Clean up the lab volume once you are sure you no longer need its contents:
 
 ```bash
 docker volume rm lab-persist
 ```
 
-Lưu ý rằng `docker rm` không đồng nghĩa `docker volume rm`. Named volume thường được quản lý riêng; khi thao tác với Compose, `docker compose down -v` có thể xóa các volume được dự án khai báo và làm mất dữ liệu. **Chỉ sử dụng `-v` khi có chủ đích xóa dữ liệu tương ứng.**
+Note that `docker rm` does not mean `docker volume rm`. Named volumes are usually managed separately; when working with Compose, `docker compose down -v` can remove volumes declared by the project and cause data loss. **Only use `-v` when you intentionally want to delete the corresponding data.**
 
-### Mount có thể che nội dung sẵn trong image
+### Mounts Can Obscure Existing Image Content
 
-Khi gắn một bind mount vào `/app/data`, filesystem được mount sẽ được nhìn thấy tại đường dẫn đó; các file có sẵn trong image phía dưới có thể bị **che khuất** chừng nào mount còn hiện diện. Với named volume rỗng, Docker có cơ chế sao chép nội dung sẵn từ đường dẫn image sang volume khi tạo mount trong những trường hợp mặc định; hành vi phụ thuộc loại mount và cấu hình.
+When mounting a bind mount at `/app/data`, the mounted filesystem becomes visible at that path; existing files in the image underneath may be **obscured** while the mount is present. For an empty named volume, Docker has a mechanism to copy existing content from the image path into the volume upon mount creation under default conditions; exact behavior depends on mount type and configuration.
 
-Do đó, “container không thấy file có trong image” đôi khi là vấn đề **mount che đường dẫn**, không phải image đã bị thay đổi hay mất layer.
+Therefore, "the container cannot see files that are in the image" is sometimes a matter of **a mount obscuring the path**, rather than the image being altered or missing a layer.
 
-## 7. Các lệnh quan sát image và writable layer
+## 7. Commands for Observing Images and Writable Layers
 
-Docker có các công cụ ở nhiều mức quan sát:
+Docker provides tools at multiple levels of observation:
 
-| Lệnh | Bạn nhìn thấy gì? | Giới hạn |
+| Command | What Do You See? | Limitations |
 | --- | --- | --- |
-| `docker image ls` | Các image tham chiếu bằng repository/tag, image ID và kích thước tổng quan | Không cho biết dữ liệu riêng từng container |
-| `docker image inspect IMAGE` | Metadata image, cấu hình, ID và một số thông tin lớp | Không phải bản liệt kê toàn bộ file |
-| `docker image history IMAGE` | Lịch sử chỉ dẫn build và kích thước ước lượng | Không luôn tương ứng một-một với filesystem layer |
-| `docker container inspect CONTAINER` | Metadata container, image gốc, mount, storage driver và cấu hình | Đường dẫn nội bộ khác theo nền tảng |
-| `docker diff CONTAINER` | Các đường dẫn được thêm/sửa/xóa trong container filesystem | Không phải bản sao nội dung file; không theo dõi thay đổi trong mounts như lớp ghi |
-| `docker ps --size` | Kích thước writable layer (SIZE) và kích thước ảo nếu được báo cáo | Không bằng mức sử dụng đĩa vật lý tuyệt đối |
-| `docker system df -v` | Dung lượng Docker đang dùng cho image, container, local volumes và build cache | Dữ liệu có thể được chia sẻ; số cộng dồn đơn giản dễ đếm lặp |
+| `docker image ls` | Images referenced by repository/tag, image ID, and overall size | Does not show per-container private data |
+| `docker image inspect IMAGE` | Image metadata, configuration, ID, and some layer info | Not a listing of all files |
+| `docker image history IMAGE` | History of build instructions and estimated sizes | Does not always map one-to-one with filesystem layers |
+| `docker container inspect CONTAINER` | Container metadata, base image, mounts, storage driver, and config | Internal paths vary by platform |
+| `docker diff CONTAINER` | Paths added/changed/deleted in the container filesystem | Not a copy of file contents; does not track changes inside mounts as writable layer changes |
+| `docker ps --size` | Writable layer size (`SIZE`) and virtual size if reported | Does not equal absolute physical disk usage |
+| `docker system df -v` | Disk space Docker uses for images, containers, local volumes, and build cache | Data can be shared; simply summing numbers easily double-counts |
 
-Ví dụ quan sát trong lúc `layer-a` còn tồn tại:
+Observation example while `layer-a` still exists:
 
 ```bash
 docker image inspect --format '{{.Id}}' layer-lab:1.0
@@ -375,23 +375,23 @@ docker ps --size
 docker system df -v
 ```
 
-`.GraphDriver.Name` có thể cho thấy `overlay2` trên một host Linux tương ứng, nhưng một hệ thống khác có thể dùng storage driver/snapshotter khác. Không nên lấy các đường dẫn nội bộ được trả về từ `docker inspect` làm API ổn định để ứng dụng tự thao tác.
+`.GraphDriver.Name` may show `overlay2` on a corresponding Linux host, while another system may use a different storage driver/snapshotter. Do not treat internal paths returned by `docker inspect` as a stable API for applications to manipulate directly.
 
-Ngoài ra, Docker có thể lưu image layers dưới dạng dữ liệu dùng chung giữa nhiều container. Vì thế, kích thước image hiển thị trong `docker image ls` hoặc cột `virtual size` không có nghĩa từng container đã chiếm thêm từng ấy byte trên đĩa.
+In addition, Docker can store image layers as data shared among multiple containers. Hence, the image size shown in `docker image ls` or the `virtual size` column does not mean each container occupies that many extra bytes on disk.
 
-## 8. Vì sao lớp ghi không nên là nơi lưu dữ liệu production?
+## 8. Why Should the Writable Layer Not Store Production Data?
 
-Có bốn nhóm rủi ro chính:
+There are four main risk categories:
 
-**Vòng đời:** writable layer phụ thuộc container; việc xóa, recreate hoặc thay container trong deploy xóa phần dữ liệu đó. Với mô hình tự động scale, replace instance hay rolling update, không thể dựa vào việc một container mãi tồn tại.
+**Lifecycle:** the writable layer depends on the container; removing, recreating, or replacing the container during deployment deletes that data. With autoscaling, instance replacement, or rolling updates, you cannot rely on a single container existing forever.
 
-**Hiệu năng:** tùy storage driver và kiểu workload, copy-up, nhiều lần ghi và thao tác metadata có thể gây overhead. Một database ghi nhiều vào file lớn hoặc có tần suất I/O cao thường phù hợp volume hoặc dịch vụ lưu trữ chuyên dụng hơn.
+**Performance:** depending on the storage driver and workload type, copy-up, frequent writes, and metadata operations can introduce overhead. A database writing heavily to large files or performing high-frequency I/O is usually better suited for a volume or dedicated storage service.
 
-**Khả năng phục hồi:** backup lớp ghi container không phải quy trình dữ liệu được khuyến nghị. Volume hoặc hệ thống lưu trữ ngoài có thể được quản trị với chính sách backup, snapshot, restore, phân quyền và di chuyển rõ ràng.
+**Recoverability:** backing up a container's writable layer is not a recommended data procedure. Volumes or external storage systems can be administered with clear backup, snapshot, restore, permission, and migration policies.
 
-**Khả năng chia sẻ:** hai container không tự nhìn thấy thay đổi trong writable layer của nhau. Nếu cần dùng chung dữ liệu, phải thiết kế volume/network/service phù hợp và quản lý đồng thời truy cập dữ liệu, thay vì trông chờ image tự đồng bộ.
+**Shareability:** two containers do not automatically see changes in each other's writable layers. If data needs to be shared, you must design an appropriate volume/network/service and manage concurrent data access, rather than expecting the image to sync automatically.
 
-Một ví dụ trong Compose:
+An example in Compose:
 
 ```yaml
 services:
@@ -406,13 +406,13 @@ volumes:
   pg-data:
 ```
 
-Đây là cấu hình **minh họa cho môi trường học**, không dùng mật khẩu ví dụ trên cho production; hãy truyền secret qua cơ chế phù hợp. Dữ liệu database được ghi vào volume `pg-data`, tách khỏi writable layer. Khi container được thay thế, volume có thể được gắn lại để dùng dữ liệu cũ, với điều kiện định dạng dữ liệu và phiên bản database tương thích.
+This is an **illustrative configuration for learning environments**—do not use the example password above in production; pass secrets through an appropriate mechanism. Database data is written to the `pg-data` volume, separate from the writable layer. When the container is replaced, the volume can be reattached to use the old data, provided the data format and database version are compatible.
 
-## 9. Image bất biến liên quan gì đến BuildKit, cache và bảo mật?
+## 9. How Do Immutable Images Relate to BuildKit, Cache, and Security?
 
-### 9.1. Cache layer giúp build nhanh hơn
+### 9.1. Layer Caching Speeds Up Builds
 
-BuildKit và cơ chế build image sử dụng lại kết quả bước build khi các đầu vào tương ứng không đổi. Ví dụ:
+BuildKit and image build mechanisms reuse the results of build steps when the corresponding inputs have not changed. Example:
 
 ```dockerfile
 FROM node:22-alpine
@@ -423,13 +423,13 @@ COPY . .
 CMD ["node", "server.js"]
 ```
 
-Sao chép manifest trước rồi mới đến mã nguồn giúp bước cài dependency có thể được cache khi chỉ sửa mã ứng dụng. Thay đổi ở một bước có thể làm những bước phụ thuộc phía sau phải build lại.
+Copying manifests before source code allows the dependency installation step to be cached when only application code changes. A change at one step can cause subsequent dependent steps to rebuild.
 
-**Cache build và writable layer runtime là hai khái niệm khác nhau:** cache giúp tạo image; writable layer chứa thay đổi của container sau khi đã được tạo. `docker build` không đi tìm thay đổi trong các container đang chạy để cập nhật image gốc.
+**Build cache and runtime writable layers are two different concepts:** cache helps create images; the writable layer holds container changes after creation. `docker build` does not look for changes inside running containers to update the original image.
 
-### 9.2. “Xóa secret ở layer sau” không làm secret biến mất khỏi image
+### 9.2. "Deleting Secrets in a Later Layer" Does Not Remove Secrets from the Image
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ```dockerfile
 FROM alpine:3.21
@@ -437,47 +437,47 @@ COPY secret.txt /tmp/secret.txt
 RUN rm /tmp/secret.txt
 ```
 
-File bị xóa khỏi filesystem cuối cùng được container nhìn thấy, nhưng **nội dung có thể vẫn nằm trong layer trước của image** và có thể được khôi phục từ image. Vì vậy, không đưa secret vào Docker build context/image, kể cả khi dự định xóa ngay sau đó.
+The file is deleted from the final filesystem seen by the container, but **its content can still remain in an earlier layer of the image** and can be recovered from the image. Therefore, do not put secrets into the Docker build context/image, even if you intend to delete them immediately afterward.
 
-Nên dùng `.dockerignore` để loại tệp nhạy cảm khỏi build context khi phù hợp, và dùng cơ chế **BuildKit secret mount** khi một lệnh build thực sự cần truy cập secret. Secret runtime nên được cấp qua cơ chế quản lý secret và quyền truy cập phù hợp, không hardcode trong Dockerfile.
+Use `.dockerignore` to exclude sensitive files from the build context where appropriate, and use **BuildKit secret mounts** when a build command genuinely needs access to a secret. Runtime secrets should be provided through proper secret management and access controls, not hardcoded in the Dockerfile.
 
-### 9.3. Bản dựng mới không sửa image cũ
+### 9.3. New Builds Do Not Modify Old Images
 
-Khi cập nhật base image hoặc mã ứng dụng rồi build lại, bạn thu được image có nội dung mới. Trong quy trình phát hành, nên ghi nhận image digest đã kiểm thử và triển khai cùng digest trên staging/production, bởi tag có thể bị gắn lại.
+When you update a base image or application code and rebuild, you obtain an image with new content. In a release workflow, record the tested image digest and deploy the exact same digest across staging/production, because tags can be reassigned.
 
-Sự bất biến này hỗ trợ truy vết và rollback **mã ứng dụng**. Tuy nhiên, rollback image **không tự rollback dữ liệu** đã ghi trong volume hoặc database. Schema migration và dữ liệu cần chiến lược tương thích/khôi phục riêng.
+This immutability supports traceability and rollback of **application code**. However, rolling back an image **does not automatically roll back data** written in volumes or databases. Schema migrations and data require separate compatibility/recovery strategies.
 
-### 9.4. `docker commit` có “thay đổi image” không?
+### 9.4. Does `docker commit` "Modify an Image"?
 
-`docker commit` tạo **image mới** từ trạng thái thay đổi của filesystem container cùng metadata phù hợp; lệnh này **không sửa layer gốc** và thông thường không đưa dữ liệu trong các volume được mount vào image mới.
+`docker commit` creates a **new image** from the changed state of a container's filesystem along with appropriate metadata; this command **does not modify the original layers** and normally does not include data inside mounted volumes in the new image.
 
-Đây có thể là công cụ hữu ích để lưu trạng thái phục vụ điều tra hoặc thí nghiệm. Với quy trình production, Dockerfile cùng dependency được khóa và bản dựng CI/BuildKit kiểm soát được thường dễ tái lập, kiểm tra và audit hơn so với thay đổi container thủ công rồi `commit`.
+This can be a useful tool to save state for investigation or experimentation. For production workflows, a Dockerfile with locked dependencies and a controlled CI/BuildKit build are generally easier to reproduce, inspect, and audit than manually modifying a container and running `commit`.
 
-## 10. Có thể vô hiệu hóa lớp ghi root filesystem không?
+## 10. Can the Root Filesystem Writable Layer Be Disabled?
 
-Docker hỗ trợ chạy root filesystem của container ở chế độ **read-only**. Điều này làm giảm khả năng một tiến trình vô tình sửa file hệ thống hoặc ghi dữ liệu ngoài ý muốn vào container layer.
+Docker supports running a container's root filesystem in **read-only** mode. This reduces the chance of a process accidentally modifying system files or writing unintended data into the container layer.
 
-Ví dụ với image đã build trong phần thực hành:
+Example using the image built in the hands-on section:
 
 ```bash
 docker run --rm --read-only layer-lab:1.0 cat /work/config.txt
 ```
 
-Lệnh đọc file vẫn hoạt động. Ngược lại, lệnh dưới đây được kỳ vọng **thất bại** vì cố tạo file trong root filesystem chỉ đọc:
+Reading the file still works. Conversely, the command below is expected to **fail** because it tries to create a file in a read-only root filesystem:
 
 ```bash
 docker run --rm --read-only layer-lab:1.0 \
   sh -c 'echo new > /work/new.txt'
 ```
 
-Nếu ứng dụng cần một thư mục tạm có thể ghi, bạn có thể cấp `tmpfs` riêng:
+If the application needs a writable temporary directory, you can provide a dedicated `tmpfs`:
 
 ```bash
 docker run --rm --read-only --tmpfs /tmp layer-lab:1.0 \
   sh -c 'echo temporary > /tmp/note.txt; cat /tmp/note.txt'
 ```
 
-Khi dừng container, dữ liệu tmpfs không được giữ như dữ liệu volume. Với Compose có thể khai báo:
+When the container stops, `tmpfs` data is not persisted like volume data. In Compose this can be declared as:
 
 ```yaml
 services:
@@ -488,45 +488,45 @@ services:
       - /tmp
 ```
 
-Đây là một lớp hardening hữu ích, nhưng **không đồng nghĩa container hoàn toàn bất biến hoặc không thể thay đổi dữ liệu**: writable volume/bind mount vẫn có thể tồn tại, và ứng dụng còn có thể thay đổi dữ liệu qua network. Cần kết hợp quyền user tối thiểu, kiểm soát mount, capabilities, network và secret.
+This is a useful hardening layer, but it **does not mean the container is completely immutable or incapable of changing data**: writable volumes/bind mounts can still exist, and the application can still mutate data over the network. Combine this with least-privilege user permissions, mount controls, capabilities, networking, and secret management.
 
-## 11. Các hiểu nhầm thường gặp
+## 11. Common Misconceptions
 
-| Nhận định | Đúng hay sai? | Giải thích |
+| Statement | True or False? | Explanation |
 | --- | --- | --- |
-| “Container ghi file thì image bị sửa.” | **Sai** | Mặc định thay đổi thuộc writable layer của container hoặc một mount |
-| “Hai container cùng image luôn có cùng dữ liệu runtime.” | **Sai** | Mỗi container có writable layer riêng; chỉ cùng trạng thái image ban đầu |
-| “Dừng rồi khởi động lại cùng container sẽ xóa mọi file vừa tạo.” | **Sai** | Writable layer thường được giữ qua `stop/start` của cùng container |
-| “Xóa rồi tạo lại container từ image sẽ giữ file trong writable layer cũ.” | **Sai** | Container mới có writable layer mới |
-| “Xóa một file ở layer sau làm image nhỏ lại đúng bằng kích thước file.” | **Sai** | File ở lower layer có thể chỉ bị ẩn; byte của layer cũ vẫn tồn tại |
-| “Volume chính là một lớp của image.” | **Sai** | Volume là vùng lưu trữ riêng được mount vào container |
-| “Chạy với `--read-only` thì không thể ghi dữ liệu ở đâu cả.” | **Sai** | Vẫn có thể ghi vào volume hoặc tmpfs có quyền phù hợp |
-| “Tag `latest` xác định mãi cùng một image.” | **Sai** | Tag có thể đổi đích; digest giúp xác định đúng hiện vật |
-| “`docker commit` sửa image gốc.” | **Sai** | Nó tạo image mới từ thay đổi filesystem container |
-| “Container đã bị xóa nhưng log/file vẫn chắc chắn khôi phục từ image.” | **Sai** | Image không chứa dữ liệu runtime của container đã xóa |
+| "When a container writes a file, the image is modified." | **False** | By default, changes belong to the container's writable layer or a mount |
+| "Two containers from the same image always have the same runtime data." | **False** | Each container has its own writable layer; only the initial image state is shared |
+| "Stopping and restarting the same container deletes all newly created files." | **False** | The writable layer is typically preserved across `stop/start` of the same container |
+| "Removing and recreating a container from the image keeps files in the old writable layer." | **False** | The new container gets a new writable layer |
+| "Deleting a file in a later layer shrinks the image by the exact size of the file." | **False** | The file in the lower layer may only be hidden; bytes in the old layer still exist |
+| "A volume is a layer of the image." | **False** | A volume is a separate storage area mounted into the container |
+| "Running with `--read-only` means data cannot be written anywhere." | **False** | Data can still be written to volumes or `tmpfs` with appropriate permissions |
+| "The `latest` tag permanently identifies the same image." | **False** | A tag can change targets; digests identify the exact artifact |
+| "`docker commit` modifies the original image." | **False** | It creates a new image from the container's filesystem changes |
+| "Even if a container is removed, its logs/files can definitely be recovered from the image." | **False** | The image does not contain runtime data from a removed container |
 
-## 12. Bài tập tự kiểm tra và tình huống vận hành
+## 12. Self-Check Exercises and Operational Scenarios
 
-**Tình huống A.** Hai container `api-a` và `api-b` được tạo từ cùng image digest. `api-a` ghi file `/app/cache.json`, `api-b` không thấy file. Bạn sẽ giải thích điều này bằng writable layer như thế nào? Nếu cần cache chia sẻ, nên thiết kế lại theo hướng nào?
+**Scenario A.** Two containers `api-a` and `api-b` are created from the same image digest. `api-a` writes `/app/cache.json`, and `api-b` does not see the file. How would you explain this in terms of writable layers? If a shared cache is needed, how should it be redesigned?
 
-**Tình huống B.** Một container được `docker restart` và file `/work/user.txt` còn nguyên. Sau khi `docker compose up --force-recreate`, file mất. Hãy xác định điểm khác nhau về vòng đời container và nơi dữ liệu được lưu.
+**Scenario B.** A container undergoes `docker restart` and `/work/user.txt` remains intact. After `docker compose up --force-recreate`, the file is lost. Identify the difference in container lifecycle and where data is stored.
 
-**Tình huống C.** Dockerfile tải một gói 200 MB ở bước `RUN` đầu, rồi xóa gói đó bằng `RUN rm` ở bước kế tiếp. Vì sao image vẫn có thể lớn? Có thể tổ chức lại build hoặc dùng multi-stage build như thế nào?
+**Scenario C.** A Dockerfile downloads a 200 MB package in the first `RUN` step, then deletes it with `RUN rm` in the next step. Why can the image still be large? How can the build be reorganized or use a multi-stage build?
 
-**Tình huống D.** Một nhóm muốn đưa mật khẩu vào Dockerfile, sử dụng trong `RUN` rồi xóa ở dòng `RUN` sau. Vấn đề nằm ở đâu? Hãy nêu giải pháp sử dụng BuildKit secret mount và kiểm soát build context.
+**Scenario D.** A team wants to put a password into a Dockerfile, use it in `RUN`, and delete it on the next `RUN` line. Where is the problem? Describe a solution using BuildKit secret mounts and build context controls.
 
-**Tình huống E.** Một ứng dụng được cập nhật từ image A sang image B. Hệ thống cần giữ dữ liệu database trong khi cho phép rollback ứng dụng. Bạn sẽ phân biệt việc quản lý image digest với việc quản lý schema và volume thế nào?
+**Scenario E.** An application is updated from image A to image B. The system must preserve database data while allowing application rollback. How would you distinguish managing image digests from managing schemas and volumes?
 
-### Đáp án định hướng
+### Guided Answers
 
-1. **A:** File runtime của `api-a` nằm trong writable layer riêng; để chia sẻ dữ liệu, cần volume dùng đúng cách hoặc dịch vụ cache lưu trữ được thiết kế cho nhiều client.
-2. **B:** `restart` giữ cùng container và lớp ghi; `force-recreate` thay instance nên lớp ghi cũ không được mang theo. Dữ liệu cần bền vững phải đặt ngoài lớp ghi.
-3. **C:** Xóa ở layer sau chỉ ẩn file ở layer trước; nên gom các thao tác tạm trong cùng một bước hoặc chỉ copy artifact cuối từ build stage.
-4. **D:** Secret có thể tồn tại trong layer trước, cache hoặc metadata/log build; tránh đưa vào image, dùng BuildKit secrets và chính sách quản lý credential.
-5. **E:** Image digest xác định phiên bản mã và phụ thuộc; volume/database có vòng đời dữ liệu riêng và phải được backup, migration, kiểm tra tương thích trước khi rollback.
+1. **A:** `api-a`'s runtime file resides in its own writable layer; to share data, a properly configured volume or a cache/storage service designed for multiple clients is needed.
+2. **B:** `restart` keeps the same container and writable layer; `force-recreate` replaces the instance so the old writable layer is not carried over. Data needing persistence must be placed outside the writable layer.
+3. **C:** Deleting in a later layer only hides files from earlier layers; group temporary operations in a single step or copy only final artifacts from a build stage.
+4. **D:** Secrets can persist in earlier layers, cache, or build metadata/logs; avoid putting them in the image, use BuildKit secrets and credential management policies.
+5. **E:** The image digest identifies the code and dependency version; volumes/databases have their own data lifecycle and must be backed up, migrated, and checked for compatibility before rolling back.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Image là nền tảng nội dung bất biến để tạo nhiều container; writable layer là phần thay đổi riêng của từng container trong lúc chạy.** Copy-on-write cho phép chia sẻ dữ liệu image mà không cần nhân bản toàn bộ filesystem ở mỗi container. Stop/start giữ lại lớp ghi của **cùng container**, trong khi xóa/recreate container làm mất các thay đổi chỉ nằm trong lớp đó.
+**An image is an immutable content foundation for creating multiple containers; the writable layer is each container's individual runtime changes.** Copy-on-write allows image data to be shared without duplicating the entire filesystem for each container. Stop/start preserves the writable layer of **the same container**, whereas removing/recreating a container loses changes that lived only in that layer.
 
-Khi build và vận hành ứng dụng, hãy dùng Dockerfile/BuildKit để tạo image có thể tái lập, dùng digest để xác định hiện vật phát hành, đặt dữ liệu cần giữ vào volume hoặc hệ thống lưu trữ phù hợp, và kiểm tra hệ quả của mỗi mount. Những nguyên tắc này giúp tối ưu dung lượng, nâng tính an toàn chuỗi cung ứng và tránh mất dữ liệu khi triển khai hoặc khắc phục sự cố.
+When building and operating applications, use Dockerfile/BuildKit to produce reproducible images, use digests to identify release artifacts, place data that must persist into volumes or appropriate storage systems, and check the effects of every mount. These principles help optimize disk usage, improve supply chain safety, and prevent data loss during deployment or troubleshooting.

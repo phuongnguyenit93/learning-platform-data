@@ -1,37 +1,37 @@
-# Cấu hình một lần trước khi dùng chung trong ứng dụng
+# Configuring Once Before Sharing Across the Application
 
-`ObjectMapper` là điểm vào chính của Jackson Databind. Ứng dụng dùng nó để chuyển đối tượng Java thành JSON và đọc JSON thành kiểu Java. Trong một ứng dụng Spring Boot hoặc một ứng dụng Java có nhiều luồng xử lý request, cùng một mapper thường được nhiều thành phần sử dụng. Vì vậy, cách tạo và cấu hình `ObjectMapper` ảnh hưởng trực tiếp đến tính nhất quán, hiệu năng và độ an toàn khi chạy đồng thời.
+`ObjectMapper` is the primary entry point of Jackson Databind. Applications use it to convert Java objects into JSON and read JSON into Java types. In a Spring Boot application or a multi-threaded Java application handling concurrent requests, the same mapper is typically used by many components. Therefore, how `ObjectMapper` is created and configured directly affects consistency, performance, and concurrency safety.
 
-Nguyên tắc quan trọng là **hoàn tất cấu hình `ObjectMapper` trước khi thực hiện lần đọc hoặc ghi đầu tiên, sau đó dùng chung mapper đã cấu hình**. `ObjectMapper` được thiết kế để dùng đồng thời khi cấu hình của nó không còn bị thay đổi. Nếu cần một biến thể quy tắc cho một thao tác riêng, hãy dùng `ObjectReader` hoặc `ObjectWriter` thay vì thay đổi mapper dùng chung.
+The key principle is to **finish configuring `ObjectMapper` before performing the first read or write, then share the configured mapper**. `ObjectMapper` is designed for concurrent use once its configuration is no longer modified. If a rule variation is needed for a specific operation, use `ObjectReader` or `ObjectWriter` instead of modifying the shared mapper.
 
-## 1. Vì sao nên cấu hình một lần?
+## 1. Why Configure Once?
 
-Một `ObjectMapper` không chỉ là hàm chuyển đổi JSON. Nó giữ các cấu hình và thành phần hỗ trợ ánh xạ như:
+An `ObjectMapper` is more than a JSON conversion function. It holds configuration and mapping-support components such as:
 
-- Quy tắc nhận diện thuộc tính Java, tên field JSON và cách truy cập field/getter/setter.
-- Các feature quyết định cách ghi hoặc đọc giá trị.
-- Các module mở rộng cho kiểu dữ liệu như ngày giờ Java.
-- Serializer và deserializer tùy chỉnh.
-- Các bộ đệm và cache phục vụ việc tìm, xây dựng và tái sử dụng serializer/deserializer.
+- Rules for recognizing Java properties, JSON field names, and field/getter/setter access.
+- Features governing how values are written or read.
+- Extension modules for data types like Java dates and times.
+- Custom serializers and deserializers.
+- Buffers and caches used to look up, construct, and reuse serializers/deserializers.
 
-Khi mapper được dùng lần đầu, Jackson có thể xây dựng và cache các thành phần ánh xạ dựa trên cấu hình hiện tại. Nếu ứng dụng tiếp tục thay đổi cấu hình trong lúc các luồng khác đang sử dụng mapper, các thao tác có thể quan sát những chính sách khác nhau hoặc tạo ra hành vi khó dự đoán.
+When the mapper is used for the first time, Jackson may construct and cache mapping components based on the current configuration. If the application continues modifying configuration while other threads are using the mapper, operations may observe inconsistent policies or produce unpredictable behavior.
 
-Ví dụ về vòng đời nên áp dụng:
+Example of the recommended lifecycle:
 
 ```mermaid
 flowchart TD
-    A[Tạo ObjectMapper] --> B[Đăng ký module]
-    B --> C[Cấu hình feature và quy tắc thuộc tính]
-    C --> D[Hoàn tất cấu hình]
-    D --> E[Đưa mapper vào ứng dụng]
-    E --> F[Nhiều luồng cùng đọc và ghi]
+    A[Create ObjectMapper] --> B[Register modules]
+    B --> C[Configure features and property rules]
+    C --> D[Finalize configuration]
+    D --> E[Expose mapper to application]
+    E --> F[Multiple threads read and write concurrently]
 ```
 
-`ObjectMapper` an toàn khi dùng đồng thời nếu toàn bộ cấu hình được thực hiện trước khi bắt đầu các thao tác đọc/ghi. Sau thời điểm đó, hãy xem mapper như một thành phần cấu hình bất biến trong vòng đời ứng dụng.
+`ObjectMapper` is thread-safe if all configuration is completed before read/write operations begin. After that point, treat the mapper as an immutable configuration component for the remainder of the application's lifecycle.
 
-## 2. Cấu hình `ObjectMapper` trong ứng dụng Java thuần
+## 2. Configuring `ObjectMapper` in Plain Java Applications
 
-Với Jackson 2, có thể tạo mapper, đăng ký module và thiết lập các feature trước khi trả mapper cho phần còn lại của ứng dụng.
+With Jackson 2, you can create the mapper, register modules, and configure features before returning the mapper to the rest of the application.
 
 ```java
 import com.fasterxml.jackson.annotation.JsonInclude;
@@ -48,14 +48,14 @@ public final class JacksonConfiguration {
     public static ObjectMapper createMapper() {
         ObjectMapper mapper = new ObjectMapper();
 
-        // Đăng ký module trước khi mapper được sử dụng.
+        // Register modules before the mapper is used.
         mapper.registerModule(new JavaTimeModule());
 
-        // Quy tắc đặt tên và đưa thuộc tính vào JSON.
+        // Naming and property inclusion rules.
         mapper.setPropertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE);
         mapper.setSerializationInclusion(JsonInclude.Include.NON_NULL);
 
-        // Quy tắc ghi/đọc JSON.
+        // JSON read/write rules.
         mapper.disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
         mapper.disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
 
@@ -64,23 +64,23 @@ public final class JacksonConfiguration {
 }
 ```
 
-Ví dụ trên cần dependency `jackson-datatype-jsr310` tương thích với phiên bản Jackson đang dùng để có `JavaTimeModule`. Các dependency Jackson nên được quản lý cùng một phiên bản, thường thông qua BOM của Jackson hoặc dependency management của Spring Boot.
+The example above requires the `jackson-datatype-jsr310` dependency matching the Jackson version in use to provide `JavaTimeModule`. Jackson dependencies should be managed at the same version, typically via the Jackson BOM or Spring Boot's dependency management.
 
-Các cấu hình trong ví dụ có ý nghĩa như sau:
+The configurations in the example have the following effects:
 
-| Cấu hình | Tác dụng |
+| Configuration | Effect |
 |---|---|
-| `registerModule(new JavaTimeModule())` | Bổ sung hỗ trợ cho các kiểu ngày giờ thuộc Java Time API như `LocalDate`, `LocalDateTime` và `Instant`. |
-| `SNAKE_CASE` | Ánh xạ tên thuộc tính Java như `createdAt` thành tên JSON `created_at`. |
-| `NON_NULL` | Không ghi các thuộc tính có giá trị `null` trong quá trình tuần tự hóa thông thường. |
-| Tắt `WRITE_DATES_AS_TIMESTAMPS` | Ghi ngày giờ theo dạng chuỗi phù hợp với serializer của module thay vì dạng timestamp/array. |
-| Tắt `FAIL_ON_UNKNOWN_PROPERTIES` | Bỏ qua thuộc tính JSON không có thuộc tính tương ứng trong kiểu đích, thay vì báo lỗi. |
+| `registerModule(new JavaTimeModule())` | Adds support for Java Time API date/time types such as `LocalDate`, `LocalDateTime`, and `Instant`. |
+| `SNAKE_CASE` | Maps Java property names like `createdAt` to JSON names like `created_at`. |
+| `NON_NULL` | Excludes properties with `null` values during normal serialization. |
+| Disable `WRITE_DATES_AS_TIMESTAMPS` | Writes date/time as strings according to the module's serializer instead of numeric timestamps/arrays. |
+| Disable `FAIL_ON_UNKNOWN_PROPERTIES` | Ignores JSON properties that have no matching property in the target type, rather than throwing an error. |
 
-Đây là một chính sách minh họa, không phải bộ cấu hình bắt buộc cho mọi ứng dụng. Ví dụ, một API có hợp đồng chặt chẽ có thể muốn giữ `FAIL_ON_UNKNOWN_PROPERTIES` để phát hiện sớm dữ liệu sai phiên bản. Một hệ thống cần phân biệt rõ `null` với thuộc tính bị bỏ qua cũng cần chọn inclusion phù hợp.
+This is an illustrative policy, not a mandatory configuration set for every application. For example, an API with a strict contract might keep `FAIL_ON_UNKNOWN_PROPERTIES` enabled to detect mismatched payload versions early. A system that needs to distinguish `null` from omitted properties must also choose an appropriate inclusion rule.
 
-### 2.1. Dùng mapper đã cấu hình
+### 2.1. Using the Configured Mapper
 
-Sau khi tạo xong, mapper có thể được lưu trong một đối tượng cấu hình hoặc thành phần dùng chung:
+Once created, the mapper can be stored in a configuration object or shared component:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -102,13 +102,13 @@ public final class UserJsonService {
 }
 ```
 
-`UserJsonService` không tạo mapper trong từng phương thức. Nó nhận mapper đã được cấu hình từ bên ngoài, nhờ đó toàn ứng dụng sử dụng cùng một chính sách ánh xạ.
+`UserJsonService` does not create a mapper inside each method. It receives an externally configured mapper, ensuring the entire application uses the same mapping policy.
 
-## 3. Dùng chung `ObjectMapper` trong nhiều luồng
+## 3. Sharing `ObjectMapper` Across Multiple Threads
 
-Trong một server, nhiều request có thể được xử lý đồng thời. Nếu mỗi request đều tạo `ObjectMapper` mới, ứng dụng sẽ lặp lại việc xây dựng cấu hình và các thành phần ánh xạ. Điều này tiêu tốn thêm bộ nhớ và thời gian khởi tạo, đồng thời làm các quy tắc JSON dễ bị phân tán giữa nhiều nơi.
+In a server, many requests may be processed concurrently. If each request creates a new `ObjectMapper`, the application repeatedly rebuilds configuration and mapping components. This consumes extra memory and initialization time, while making JSON rules prone to scattering across the codebase.
 
-Thông thường, một mapper được cấu hình hoàn chỉnh có thể được chia sẻ như một singleton:
+Typically, a fully configured mapper can be shared as a singleton:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -126,28 +126,28 @@ public final class ApplicationJson {
 }
 ```
 
-Các luồng có thể đồng thời gọi `writeValueAsString()` hoặc `readValue()` trên cùng mapper. Điều kiện là không có luồng nào tiếp tục thay đổi cấu hình mapper sau khi nó đã được đưa vào sử dụng.
+Threads can concurrently call `writeValueAsString()` or `readValue()` on the same mapper, provided no thread continues modifying the mapper configuration after it has been put into service.
 
-### 3.1. Phân biệt thread-safe với immutable
+### 3.1. Distinguishing Thread-Safe from Immutable
 
-Hai khái niệm này có liên quan nhưng không giống nhau:
+These two concepts are related but not identical:
 
-- **Thread-safe:** nhiều luồng có thể gọi các thao tác được hỗ trợ đồng thời mà không làm hỏng trạng thái nội bộ.
-- **Immutable:** trạng thái không thể thay đổi sau khi tạo.
+- **Thread-safe:** multiple threads can invoke supported operations concurrently without corrupting internal state.
+- **Immutable:** state cannot be changed after creation.
 
-`ObjectMapper` có API cấu hình có thể thay đổi, nên bản thân nó không phải một đối tượng bất biến tuyệt đối. Jackson bảo đảm việc dùng chung an toàn khi cấu hình hoàn tất trước lần đọc/ghi đầu tiên. Vì vậy, cách sử dụng phù hợp là cấu hình mapper ở giai đoạn khởi tạo, sau đó không thay đổi nó trong thời gian xử lý request.
+`ObjectMapper` exposes mutable configuration APIs, so it is not strictly an immutable object. Jackson guarantees safe concurrent sharing when configuration is completed prior to the first read/write. Thus, the proper usage pattern is to configure the mapper during initialization and never mutate it during request processing.
 
-Một điểm khác cần lưu ý là serializer/deserializer tùy chỉnh thường được Jackson cache và tái sử dụng. Nếu chúng có trạng thái mutable dùng riêng cho từng request, nhiều luồng có thể ghi đè dữ liệu của nhau. Hãy thiết kế chúng không giữ trạng thái theo request; dữ liệu phụ thuộc thao tác nên được truyền qua tham số hoặc context phù hợp.
+Another point to note is that custom serializers/deserializers are typically cached and reused by Jackson. If they hold mutable per-request state, multiple threads can overwrite each other's data. Design them without per-request state; operation-dependent data should be passed through appropriate parameters or context.
 
-## 4. Dùng `ObjectReader` và `ObjectWriter` cho cấu hình theo thao tác
+## 4. Using `ObjectReader` and `ObjectWriter` for Per-Operation Configuration
 
-Đôi khi ứng dụng cần một biến thể đọc/ghi mà không muốn thay đổi chính sách chung. Ví dụ:
+Sometimes an application needs a read/write variation without altering the global policy. For example:
 
-- Một endpoint cần format JSON dễ đọc để tải xuống.
-- Một luồng nhập dữ liệu cần bỏ qua field không xác định, trong khi API chính vẫn từ chối field lạ.
-- Một thao tác cần cố định kiểu đích hoặc kiểu đầu ra.
+- An endpoint needs human-readable JSON formatting for downloads.
+- A data import pipeline needs to ignore unknown fields, while the main API still rejects unknown fields.
+- An operation needs to fix a specific target or output type.
 
-Jackson cung cấp `ObjectReader` và `ObjectWriter` cho các trường hợp này. Chúng là các đối tượng cấu hình bất biến; phương thức `with()` hoặc `without()` trả về một reader/writer mới với cấu hình tương ứng. Chúng có thể được tái sử dụng và chia sẻ an toàn.
+Jackson provides `ObjectReader` and `ObjectWriter` for these cases. They are immutable configuration objects; `with()` or `without()` returns a new reader/writer with the corresponding configuration. They can be safely reused and shared.
 
 ```java
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -194,9 +194,9 @@ public final class UserJsonService {
 }
 ```
 
-Trong ví dụ, `mapper` vẫn giữ cấu hình chung. `strictUserReader` và `tolerantUserReader` là hai chính sách đọc khác nhau, còn hai writer tạo JSON compact hoặc pretty. Không có thao tác nào sửa cấu hình toàn cục của mapper.
+In the example, `mapper` retains the global configuration. `strictUserReader` and `tolerantUserReader` represent two distinct reading policies, while the two writers produce compact or pretty JSON. None of the operations mutate the mapper's global configuration.
 
-Đối với kiểu generic, có thể tạo reader bằng `TypeReference`:
+For generic types, you can create a reader using `TypeReference`:
 
 ```java
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -210,15 +210,15 @@ ObjectReader usersReader = mapper.readerFor(
 List<User> users = usersReader.readValue(json);
 ```
 
-`ObjectReader` và `ObjectWriter` phù hợp cho các biến thể có thể xác định trước. Nếu mỗi request cần dữ liệu khác nhau, không nên lưu dữ liệu request vào field của reader/writer hoặc serializer dùng chung.
+`ObjectReader` and `ObjectWriter` are well-suited for predetermined variations. If each request requires different data, do not store request-specific data in fields of shared readers/writers or serializers.
 
-## 5. Cấu hình mapper trong Spring Boot
+## 5. Configuring the Mapper in Spring Boot
 
-Spring Boot thường tự cấu hình Jackson khi có các dependency phù hợp. Ứng dụng nên tận dụng `ObjectMapper` do Spring Boot quản lý để các HTTP message converter và các thành phần được inject sử dụng cùng chính sách.
+Spring Boot typically auto-configures Jackson when appropriate dependencies are present. Applications should leverage the Spring Boot-managed `ObjectMapper` so HTTP message converters and injected components share the same policy.
 
-### 5.1. Cấu hình bằng `application.yml`
+### 5.1. Configuring via `application.yml`
 
-Với các tùy chọn phổ biến, có thể khai báo trong cấu hình ứng dụng:
+For common options, you can declare them in application configuration:
 
 ```yaml
 spring:
@@ -231,11 +231,11 @@ spring:
       write-dates-as-timestamps: false
 ```
 
-Spring Boot áp dụng các thuộc tính này khi tạo mapper tự động. Các module Jackson có trên classpath, chẳng hạn module hỗ trợ Java Time, cũng được builder của Boot xử lý theo cơ chế auto-configuration tương ứng.
+Spring Boot applies these properties when automatically creating the mapper. Jackson modules on the classpath, such as the Java Time support module, are also handled by Boot's builder according to its auto-configuration mechanism.
 
-### 5.2. Tùy chỉnh bằng `Jackson2ObjectMapperBuilderCustomizer`
+### 5.2. Customizing via `Jackson2ObjectMapperBuilderCustomizer`
 
-Khi cần cấu hình bằng Java, có thể thêm customizer cho builder do Spring Boot sử dụng:
+When Java configuration is needed, you can add a customizer for the builder used by Spring Boot:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonInclude;
@@ -261,7 +261,7 @@ public class JacksonConfig {
 }
 ```
 
-Customizer được áp dụng trong giai đoạn tạo mapper. Khi cần dùng mapper trong service, hãy inject bean `ObjectMapper`:
+The customizer is applied during mapper creation. When using the mapper in a service, inject the `ObjectMapper` bean:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -281,71 +281,71 @@ public class ExportService {
 }
 ```
 
-Không cần khai báo một `new ObjectMapper()` trong mỗi service. Nếu tự khai báo bean `ObjectMapper` mới, cần hiểu rõ việc đó có thay thế hoặc làm thay đổi mapper mà auto-configuration của Spring Boot cung cấp hay không. Chỉ tạo mapper riêng khi thực sự có một hợp đồng dữ liệu độc lập cần chính sách khác.
+There is no need to instantiate `new ObjectMapper()` in each service. If you declare a new `ObjectMapper` bean yourself, make sure you understand whether it replaces or alters the mapper provided by Spring Boot auto-configuration. Create a separate mapper only when an independent data contract genuinely requires a different policy.
 
-## 6. Những cấu hình cần quyết định trước khi chia sẻ
+## 6. Configurations to Decide Before Sharing
 
-Không có một bộ feature đúng cho mọi hệ thống. Trước khi đưa mapper vào sử dụng, cần xác định hợp đồng JSON của ứng dụng.
+No single set of features fits every system. Before putting a mapper into service, define the application's JSON contract.
 
-### 6.1. Tên thuộc tính
+### 6.1. Property Naming
 
-`PropertyNamingStrategies` xác định cách chuyển tên thuộc tính Java sang tên JSON và ngược lại.
+`PropertyNamingStrategies` determines how Java property names map to JSON names and vice versa.
 
 ```java
 mapper.setPropertyNamingStrategy(PropertyNamingStrategies.SNAKE_CASE);
 ```
 
-Ví dụ, `createdAt` được ánh xạ thành `created_at`. Hãy chọn chiến lược phù hợp với API hoặc hệ thống lưu trữ mà ứng dụng giao tiếp. Nếu chỉ một thuộc tính có tên đặc biệt, `@JsonProperty` thường rõ ràng hơn việc thay đổi chiến lược cho toàn mapper.
+For example, `createdAt` maps to `created_at`. Choose a strategy matching the API or storage system the application communicates with. If only one property has a special name, `@JsonProperty` is usually clearer than changing the strategy for the entire mapper.
 
-### 6.2. Chính sách thuộc tính null
+### 6.2. Null Property Policy
 
 ```java
 mapper.setSerializationInclusion(JsonInclude.Include.NON_NULL);
 ```
 
-`NON_NULL` bỏ qua thuộc tính có giá trị null khi ghi JSON. Các lựa chọn khác như `NON_EMPTY` có thể loại bỏ thêm chuỗi rỗng, collection rỗng hoặc map rỗng tùy quy tắc Jackson. Cần cân nhắc hợp đồng API: một số client phân biệt rõ field bị thiếu với field có giá trị `null`.
+`NON_NULL` omits properties with null values when writing JSON. Other options like `NON_EMPTY` can also omit empty strings, collections, or maps depending on Jackson's rules. Consider the API contract: some clients explicitly distinguish between a missing field and a field with a `null` value.
 
-### 6.3. Field không xác định khi đọc
+### 6.3. Unknown Fields on Read
 
 ```java
 mapper.disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
 ```
 
-Tắt feature này khiến Jackson bỏ qua field không có trong kiểu Java đích. Điều đó có thể giúp client cũ tiếp nhận JSON được mở rộng, nhưng cũng có thể che giấu lỗi sai tên field hoặc sai phiên bản hợp đồng. Nếu cần phát hiện dữ liệu không mong đợi, giữ chế độ strict và xử lý ngoại lệ ở ranh giới API.
+Disabling this feature makes Jackson ignore fields absent from the target Java type. That can help older clients accept extended JSON, but it can also mask typos in field names or contract version mismatches. If unexpected data must be caught, keep strict mode enabled and handle exceptions at the API boundary.
 
-### 6.4. Ngày giờ và timezone
+### 6.4. Date/Time and Timezone
 
-Đối với Java Time API, đăng ký `JavaTimeModule` và thống nhất cách biểu diễn ngày giờ:
+For the Java Time API, register `JavaTimeModule` and standardize date/time representation:
 
 ```java
 mapper.registerModule(new JavaTimeModule());
 mapper.disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
 ```
 
-Ví dụ, `LocalDate` có thể được ghi thành chuỗi dạng `2026-11-12`; `Instant` biểu diễn một thời điểm theo UTC. Cần phân biệt `LocalDateTime` không mang timezone/offset với `OffsetDateTime` hoặc `Instant`. Đừng tự thêm timezone vào một giá trị không chứa thông tin đó nếu hợp đồng dữ liệu không quy định.
+For example, `LocalDate` can be written as a string like `2026-11-12`; `Instant` represents a point in time in UTC. Distinguish `LocalDateTime`, which carries no timezone/offset, from `OffsetDateTime` or `Instant`. Do not artificially attach a timezone to a value lacking that information unless specified by the data contract.
 
-### 6.5. Pretty printing
+### 6.5. Pretty Printing
 
-`SerializationFeature.INDENT_OUTPUT` tạo JSON có thụt dòng, dễ đọc khi ghi tệp hoặc debug. Với response API thông thường, JSON compact thường tiết kiệm băng thông hơn. Có thể giữ mapper mặc định compact và chỉ dùng `ObjectWriter.withDefaultPrettyPrinter()` cho thao tác xuất tệp.
+`SerializationFeature.INDENT_OUTPUT` produces indented JSON that is easy to read when writing files or debugging. For typical API responses, compact JSON saves bandwidth. You can keep the default mapper compact and use `ObjectWriter.withDefaultPrettyPrinter()` only for file export operations.
 
-## 7. Vì sao không nên thay đổi cấu hình sau khi mapper đã được sử dụng?
+## 7. Why Avoid Changing Configuration After the Mapper Is in Use?
 
-Giả sử một service thực hiện tuần tự hóa bằng mapper dùng chung, rồi một service khác gọi `setPropertyNamingStrategy()` để đổi sang `SNAKE_CASE` trong lúc xử lý request. Những thao tác khác có thể đồng thời đang sử dụng serializer đã được Jackson cache theo cấu hình trước đó. Kết quả là chính sách ánh xạ của ứng dụng không còn rõ ràng theo từng request.
+Suppose one service serializes with a shared mapper, and another service calls `setPropertyNamingStrategy()` to switch to `SNAKE_CASE` during request handling. Other concurrent operations might already be using serializers cached by Jackson under the previous configuration. As a result, the application's mapping policy becomes inconsistent across requests.
 
-Một số phương thức cấu hình của `ObjectMapper` vẫn có thể được gọi sau khi tạo mapper, nhưng điều đó không có nghĩa thay đổi cấu hình giữa lúc dùng chung là an toàn. Tài liệu Jackson khuyến nghị cấu hình mapper hoàn chỉnh trước khi thực hiện thao tác đọc/ghi đầu tiên.
+Some `ObjectMapper` configuration methods can still be called after creation, but that does not mean mutating configuration during shared use is safe. Jackson documentation recommends completing mapper configuration before the first read/write operation.
 
-Nếu cần thay đổi chính sách:
+If a policy change is needed:
 
-1. Xác định xem đó là quy tắc riêng của một thao tác hay một hợp đồng JSON độc lập.
-2. Nếu chỉ khác cách đọc/ghi ở một thao tác, tạo `ObjectReader` hoặc `ObjectWriter` từ mapper hiện tại.
-3. Nếu cần bộ cấu hình độc lập hoàn toàn, tạo mapper riêng và cấu hình xong trước khi sử dụng.
-4. Không sửa mapper singleton đang được các luồng khác sử dụng.
+1. Determine whether it is a per-operation rule or an independent JSON contract.
+2. If only read/write behavior differs for one operation, create an `ObjectReader` or `ObjectWriter` from the current mapper.
+3. If a completely independent configuration set is required, create a separate mapper and finish configuring it before use.
+4. Do not mutate a singleton mapper being used by other threads.
 
-`ObjectMapper.copy()` có thể tạo mapper mới dựa trên cấu hình hiện tại. Tuy nhiên, việc sao chép mapper tốn chi phí gần với việc tạo mapper mới; không nên gọi `copy()` theo từng request. Hãy tạo bản sao ở giai đoạn khởi tạo nếu thực sự cần một chính sách độc lập.
+`ObjectMapper.copy()` can create a new mapper based on the current configuration. However, copying a mapper costs nearly as much as creating a new one; do not call `copy()` per request. Create the copy during initialization if an independent policy is genuinely needed.
 
-## 8. Những lỗi thiết kế thường gặp
+## 8. Common Design Mistakes
 
-### 8.1. Tạo mapper ở mỗi lần gọi
+### 8.1. Creating a Mapper on Every Call
 
 ```java
 public String toJson(User user) throws Exception {
@@ -354,33 +354,33 @@ public String toJson(User user) throws Exception {
 }
 ```
 
-Cách này lặp lại khởi tạo và bỏ qua các module/cấu hình đã thống nhất của ứng dụng. Hãy inject mapper dùng chung hoặc nhận mapper qua constructor.
+This repeats initialization and bypasses the application's unified modules/configuration. Inject the shared mapper or accept it via constructor.
 
-### 8.2. Đăng ký module sau khi đã xử lý dữ liệu
+### 8.2. Registering Modules After Processing Data
 
-Đăng ký module, serializer hoặc deserializer tùy chỉnh sau khi mapper đã được đưa vào sử dụng làm vòng đời cấu hình khó kiểm soát. Hãy hoàn tất các đăng ký này trong bước khởi tạo.
+Registering modules or custom serializers/deserializers after the mapper has already been put into use makes the configuration lifecycle hard to control. Complete all registrations during initialization.
 
-### 8.3. Dùng một mapper cho hai hợp đồng JSON không tương thích
+### 8.3. Using One Mapper for Two Incompatible JSON Contracts
 
-Một hệ thống có thể trao đổi dữ liệu với đối tác bên ngoài và đồng thời lưu snapshot nội bộ. Hai hợp đồng có thể khác nhau về tên field, inclusion, định dạng ngày giờ hoặc chính sách field lạ. Khi đó, nên có hai mapper được cấu hình riêng, có tên và phạm vi sử dụng rõ ràng. Mỗi mapper vẫn cần được cấu hình xong trước khi chia sẻ.
+A system might exchange data with an external partner while also storing internal snapshots. The two contracts can differ in field names, inclusion rules, date/time formats, or unknown field policies. In such cases, use two separately configured mappers with clear names and scopes. Each mapper still must finish configuration before being shared.
 
-### 8.4. Serializer tùy chỉnh giữ trạng thái theo request
+### 8.4. Custom Serializers Holding Per-Request State
 
-Serializer/deserializer có thể được Jackson cache và tái sử dụng giữa nhiều thao tác. Không đặt dữ liệu tạm như user hiện tại, request id hoặc giá trị đang xử lý vào field mutable của serializer/deserializer dùng chung. Nếu quy tắc phụ thuộc vào thuộc tính, hãy xem xét contextual serializer/deserializer; nếu phụ thuộc vào thao tác, truyền thông tin qua context hoặc API đọc/ghi phù hợp.
+Serializers/deserializers can be cached and reused by Jackson across many operations. Do not store temporary data like the current user, request ID, or active value in mutable fields of a shared serializer/deserializer. If rules depend on properties, consider contextual serializers/deserializers; if they depend on the operation, pass data through appropriate context or read/write APIs.
 
-### 8.5. Bật default typing không kiểm soát
+### 8.5. Enabling Default Typing Unsafely
 
-Không bật default typing một cách rộng rãi cho JSON đến từ nguồn không tin cậy. Cơ chế này có thể đưa metadata kiểu vào JSON và ảnh hưởng đến kiểu được khởi tạo khi đọc. Nếu cần hỗ trợ đa hình, hãy khai báo subtype và chính sách type information có giới hạn rõ ràng, đồng thời kiểm tra cấu hình an toàn theo phiên bản Jackson đang dùng.
+Do not broadly enable default typing for JSON from untrusted sources. This mechanism can embed type metadata in JSON and affect which types get instantiated during deserialization. If polymorphism is needed, declare subtypes and type information policies with clear limits, and verify security configuration for your Jackson version.
 
-## 9. Lựa chọn cách tổ chức cấu hình
+## 9. Choosing How to Organize Configuration
 
-| Tình huống | Cách tổ chức phù hợp |
+| Scenario | Suitable Organization |
 |---|---|
-| Ứng dụng Java thuần, một chính sách JSON | Một factory/configuration class tạo mapper một lần; inject hoặc chia sẻ mapper sau khi cấu hình |
-| Spring Boot dùng JSON cho REST API | Tùy chỉnh mapper auto-configured bằng `spring.jackson.*` hoặc `Jackson2ObjectMapperBuilderCustomizer` |
-| Một thao tác cần format hoặc feature khác | Dùng `ObjectReader` / `ObjectWriter` |
-| Hai tích hợp có hợp đồng JSON khác nhau | Hai mapper riêng, mỗi mapper cấu hình trước khi dùng |
-| Cần serializer/deserializer tùy chỉnh | Đăng ký module hoặc annotation trong giai đoạn khởi tạo |
-| Nhiều luồng cùng đọc/ghi | Dùng mapper đã cấu hình hoàn chỉnh; không thay đổi cấu hình trong thời gian xử lý |
+| Plain Java application, single JSON policy | One factory/configuration class creating the mapper once; inject or share the mapper after configuration |
+| Spring Boot using JSON for REST APIs | Customize the auto-configured mapper via `spring.jackson.*` or `Jackson2ObjectMapperBuilderCustomizer` |
+| One operation needs different formatting or features | Use `ObjectReader` / `ObjectWriter` |
+| Two integrations with different JSON contracts | Two separate mappers, each configured before use |
+| Need custom serializer/deserializer | Register module or annotations during initialization |
+| Multiple threads reading/writing concurrently | Use a fully configured mapper; do not mutate configuration during processing |
 
-Việc cấu hình `ObjectMapper` một lần tạo ra một chính sách chuyển đổi ổn định cho toàn ứng dụng. Mapper dùng chung giúp tái sử dụng cache và tránh khởi tạo lặp lại; `ObjectReader` và `ObjectWriter` cung cấp biến thể bất biến cho từng thao tác; còn Spring Boot có thể quản lý vòng đời mapper tập trung qua auto-configuration. Khi cần nhiều hợp đồng dữ liệu, hãy phân tách mapper ngay từ đầu và đặt rõ phạm vi sử dụng của từng mapper.
+Configuring `ObjectMapper` once establishes a stable conversion policy across the application. A shared mapper reuses caches and avoids repeated initialization; `ObjectReader` and `ObjectWriter` provide immutable per-operation variants; and Spring Boot can manage mapper lifecycles centrally via auto-configuration. When multiple data contracts are needed, separate mappers upfront and define clear usage boundaries for each.

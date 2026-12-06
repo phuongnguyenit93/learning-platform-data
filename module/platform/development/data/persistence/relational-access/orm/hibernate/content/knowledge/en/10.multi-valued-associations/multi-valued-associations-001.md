@@ -1,35 +1,35 @@
-# @OneToMany hai chiều và vai trò khóa ngoại ở phía nhiều trong Hibernate
+# Bidirectional @OneToMany and the Role of the Foreign Key on the Many Side in Hibernate
 
-Trong các ứng dụng dùng Hibernate ORM, quan hệ **một–nhiều** xuất hiện ở rất nhiều nơi: một đơn hàng có nhiều dòng hàng, một phòng ban có nhiều nhân viên, một bài viết có nhiều bình luận, hoặc một khách hàng có nhiều địa chỉ. Khi thiết kế quan hệ **hai chiều (bidirectional)**, Java cho phép đi từ cha đến các con và đi ngược từ một con đến cha. Tuy nhiên, **hai hướng tham chiếu trong Java không đồng nghĩa có hai quan hệ khóa ngoại trong database**.
+In applications using Hibernate ORM, **one-to-many** associations appear in many places: an order has many order lines, a department has many employees, an article has many comments, or a customer has many addresses. When designing a **bidirectional** association, Java allows navigating from the parent to the children and back from a child to the parent. However, **having two navigation directions in Java does not mean there are two foreign-key relationships in the database**.
 
-Đối với ánh xạ phổ biến `@OneToMany(mappedBy = "...")` kết hợp `@ManyToOne`, **khóa ngoại (foreign key, FK) nằm ở bảng phía nhiều**. Trong Hibernate/JPA, **phía nhiều, tức thuộc tính `@ManyToOne`, là owning side** của quan hệ: nó quyết định cột FK sẽ chứa giá trị nào. Danh sách `@OneToMany(mappedBy = "...")` ở phía một là **inverse side**, dùng để điều hướng quan hệ và biểu diễn tập các phần tử liên quan.
+For the common `@OneToMany(mappedBy = "...")` combined with `@ManyToOne` mapping, **the foreign key (FK) resides in the many-side table**. In Hibernate/JPA, **the many side—specifically the `@ManyToOne` property—is the owning side** of the relationship: it determines which value the FK column will hold. The `@OneToMany(mappedBy = "...")` collection on the one side is the **inverse side**, used for navigating the relationship and representing the set of related elements.
 
-Hiểu đúng điểm này giúp tránh các lỗi thường gặp: thêm con vào collection của cha nhưng FK vẫn `NULL`; gọi `setParent()` mà collection cha hiển thị dữ liệu cũ; Hibernate sinh thêm câu `UPDATE` không mong muốn; xóa phần tử khỏi collection nhưng bản ghi con vẫn tồn tại; hoặc cascade xóa hàng loạt bản ghi mà nghiệp vụ không định xóa.
+Understanding this point correctly helps avoid common bugs: adding a child to the parent's collection while the FK remains `NULL`; calling `setParent()` while the parent's collection shows stale data; Hibernate issuing extra unexpected `UPDATE` statements; removing an element from the collection while the child record still exists; or cascading deletes across a batch of records that the business logic did not intend to delete.
 
-> **Phạm vi:** Ví dụ dùng Jakarta Persistence (`jakarta.persistence`) và Hibernate ORM 6.x, theo mô hình relational database thông thường. Hibernate 5 sử dụng `javax.persistence` và có một số khác biệt triển khai. SQL dưới đây là ví dụ giải thích cơ chế; thứ tự/cột/thời điểm chính xác còn phụ thuộc chiến lược cấp ID, flush, schema, mapping, dialect và phiên bản Hibernate.
+> **Scope:** Examples use Jakarta Persistence (`jakarta.persistence`) and Hibernate ORM 6.x, following a conventional relational database model. Hibernate 5 uses `javax.persistence` and has some implementation differences. The SQL below serves as illustrative examples to explain the mechanism; exact ordering/columns/timing also depend on the ID generation strategy, flush, schema, mapping, dialect, and Hibernate version.
 
-## 1. Quan hệ một–nhiều hai chiều là gì?
+## 1. What is a bidirectional one-to-many association?
 
-Giả sử nghiệp vụ quản lý đơn hàng có hai thực thể:
+Suppose an order management domain has two entities:
 
-- `PurchaseOrder` đại diện **một đơn hàng**.
-- `OrderLine` đại diện **một dòng hàng** trong đơn.
+- `PurchaseOrder` represents **an order**.
+- `OrderLine` represents **a line item** in an order.
 
-Một đơn có thể chứa nhiều dòng hàng; mỗi dòng thuộc về đúng một đơn hàng. Code cần truy cập được cả hai chiều:
+One order can contain many line items; each line item belongs to exactly one order. The code needs to access both directions:
 
 ~~~java
 PurchaseOrder order = ...;
-List<OrderLine> lines = order.getLines(); // cha -> nhiều con
+List<OrderLine> lines = order.getLines(); // parent -> many children
 
 OrderLine line = ...;
-PurchaseOrder parent = line.getOrder();  // con -> một cha
+PurchaseOrder parent = line.getOrder();  // child -> one parent
 ~~~
 
-Sơ đồ ý tưởng:
+Conceptual diagram:
 
 ~~~mermaid
 erDiagram
-    PURCHASE_ORDER ||--o{ ORDER_LINE : "chứa"
+    PURCHASE_ORDER ||--o{ ORDER_LINE : "contains"
     PURCHASE_ORDER {
         bigint id PK
         varchar order_code UK
@@ -43,7 +43,7 @@ erDiagram
     }
 ~~~
 
-Ở database:
+In the database:
 
 ~~~text
 purchase_order
@@ -64,43 +64,43 @@ order_line
 +------+----------+---------+----------+
 ~~~
 
-Hai dòng `1001` và `1002` thuộc về đơn `101` do **`order_line.order_id = 101`**. Trong bảng `purchase_order` không có một cột chứa danh sách ID con. Quan hệ được lưu bằng **một cột FK ở phía nhiều**, còn Hibernate tập hợp các dòng con thành collection khi ứng dụng truy cập `order.getLines()`.
+Rows `1001` and `1002` belong to order `101` because **`order_line.order_id = 101`**. There is no column in the `purchase_order` table holding a list of child IDs. The relationship is stored via **a single FK column on the many side**, and Hibernate gathers the child rows into a collection when the application accesses `order.getLines()`.
 
-### “Hai chiều” có ý nghĩa ở lớp Java
+### What “bidirectional” means at the Java layer
 
-Với cùng hai bảng và một FK, ta có thể ánh xạ một chiều từ con đến cha, hoặc thêm chiều từ cha đến con. Chiều Java bổ sung giúp thao tác trên object model thuận tiện, nhưng không tạo thêm một FK nếu mapping `mappedBy` được khai báo đúng.
+With the same two tables and one FK, you can map the relationship unidirectionally from child to parent, or add the direction from parent to children. The additional Java direction makes manipulating the object model convenient, but it does not create another FK if the `mappedBy` mapping is declared properly.
 
-## 2. Owning side và inverse side: quyết định ai ghi khóa ngoại
+## 2. Owning side and inverse side: deciding who writes the foreign key
 
-Trong JPA, mỗi quan hệ hai chiều có một phía **owning** và một phía **inverse**:
+In JPA, every bidirectional association has an **owning** side and an **inverse** side:
 
-| Phía Java | Annotation | Vai trò | Tác động trực tiếp đến FK |
+| Java side | Annotation | Role | Direct impact on FK |
 |---|---|---|---|
-| `OrderLine.order` | `@ManyToOne` + `@JoinColumn(name = "order_id")` | **Owning side** | Thuộc tính này quyết định giá trị cột `order_line.order_id`. |
-| `PurchaseOrder.lines` | `@OneToMany(mappedBy = "order")` | **Inverse side** | Phản ánh các dòng thuộc đơn; tự thay đổi collection mà không đồng bộ owning side không đủ để cập nhật FK đúng. |
+| `OrderLine.order` | `@ManyToOne` + `@JoinColumn(name = "order_id")` | **Owning side** | This property determines the value of the `order_line.order_id` column. |
+| `PurchaseOrder.lines` | `@OneToMany(mappedBy = "order")` | **Inverse side** | Reflects the lines belonging to the order; mutating the collection alone without synchronizing the owning side is not enough to update the FK properly. |
 
-`mappedBy = "order"` nói rằng: “Quan hệ này đã được ánh xạ/sở hữu bởi thuộc tính Java có tên `order` bên entity `OrderLine`.” Nó **không phải** tên bảng, tên cột FK hay tên khóa chính:
+`mappedBy = "order"` states: “This relationship is already mapped/owned by the Java property named `order` on the `OrderLine` entity.” It is **not** a table name, FK column name, or primary key name:
 
 ~~~java
-// Ở entity cha:
+// On the parent entity:
 @OneToMany(mappedBy = "order")
 private List<OrderLine> lines;
 
-// Ở entity con:
+// On the child entity:
 @ManyToOne
 @JoinColumn(name = "order_id")
 private PurchaseOrder order;
 ~~~
 
-Cặp trên diễn tả cùng một quan hệ; không nên thêm `@JoinColumn(name = "order_id")` lên collection đã có `mappedBy` rồi mong cả hai phía đồng thời làm chủ. Với quan hệ hai chiều này, **`OrderLine.order` là nơi duy nhất Hibernate đọc giá trị association để quyết định FK**.
+The pair above describes the same relationship; you should not add `@JoinColumn(name = "order_id")` onto a collection that already has `mappedBy` and expect both sides to own it simultaneously. With this bidirectional association, **`OrderLine.order` is the single place from which Hibernate reads the association value to determine the FK**.
 
-### Đừng nhầm owning side với “thực thể quan trọng hơn”
+### Do not confuse the owning side with the “more important entity”
 
-Về nghiệp vụ, `PurchaseOrder` có thể là aggregate root và kiểm soát việc tạo/xóa các `OrderLine`. Tuy vậy, trong **mapping quan hệ**, `OrderLine` vẫn là owning side vì nó giữ cột FK. “Aggregate ownership” của thiết kế domain và “relationship ownership” của JPA là hai khái niệm có mục đích khác nhau.
+From a business perspective, `PurchaseOrder` may be the aggregate root and control creating/deleting `OrderLine`s. However, in **relationship mapping**, `OrderLine` is still the owning side because it holds the FK column. “Aggregate ownership” in domain design and “relationship ownership” in JPA are two concepts with different purposes.
 
-## 3. Schema SQL thể hiện FK ở phía nhiều
+## 3. SQL schema representing the FK on the many side
 
-Ví dụ DDL PostgreSQL:
+PostgreSQL DDL example:
 
 ~~~sql
 CREATE SEQUENCE purchase_order_seq START WITH 1 INCREMENT BY 1;
@@ -128,25 +128,25 @@ CREATE TABLE order_line (
 CREATE INDEX ix_order_line_order_id ON order_line(order_id);
 ~~~
 
-Cột `order_id` phải tham chiếu một ID đang tồn tại ở `purchase_order`. Điều kiện `NOT NULL` thể hiện quy tắc “mọi dòng hàng phải thuộc một đơn hàng”. Foreign key đảm bảo không có dòng tham chiếu đơn hàng không tồn tại; index ở `order_id` có thể hỗ trợ truy vấn các dòng của một đơn và thao tác kiểm tra FK, tùy database và execution plan.
+The `order_id` column must reference an existing ID in `purchase_order`. The `NOT NULL` constraint expresses the rule “every order line must belong to an order”. The foreign key ensures no row references a nonexistent order; an index on `order_id` can help queries fetching an order's lines and FK check operations, depending on the database and execution plan.
 
-**Điều kiện quan hệ không được diễn đạt chỉ bằng annotation Java.** Nếu migration tạo `order_id` nullable nhưng entity khai báo `nullable = false`, có sự không nhất quán giữa ứng dụng và schema. Ngược lại, nếu DB áp dụng `NOT NULL`, Hibernate không thể ghi một dòng con có `order = null` thành công, bất kể trong Java đang có danh sách `order.lines` chứa đối tượng đó.
+**Relationship constraints must not be expressed solely through Java annotations.** If a migration creates `order_id` as nullable while the entity declares `nullable = false`, there is an inconsistency between the application and the schema. Conversely, if the DB enforces `NOT NULL`, Hibernate cannot successfully insert a child row with `order = null`, regardless of whether the `order.lines` list in Java contains that object.
 
-### Nếu quan hệ là tùy chọn
+### If the relationship is optional
 
-Một mô hình khác có thể cho phép nhân viên chưa thuộc phòng ban:
+Another model might allow an employee not yet assigned to a department:
 
 ~~~sql
 employee.department_id BIGINT NULL
 ~~~
 
-Khi đó `@ManyToOne(optional = true)` và `@JoinColumn(nullable = true)` có thể phù hợp. Ví dụ đơn hàng ở bài này cố ý dùng **bắt buộc** để làm rõ invariant và hành vi xóa.
+In that case, `@ManyToOne(optional = true)` and `@JoinColumn(nullable = true)` may be appropriate. The order example in this lesson intentionally uses **required** to clarify invariants and deletion behavior.
 
-## 4. Mapping hai chiều đầy đủ bằng Jakarta Persistence
+## 4. Complete bidirectional mapping with Jakarta Persistence
 
-Tạo hai file entity Java trong cùng package. Ví dụ dùng hai sequence để làm rõ thời điểm lấy khóa; có thể đổi chiến lược ID nếu schema của dự án yêu cầu.
+Create two Java entity files in the same package. The example uses two sequences to make key retrieval timing clear; you can change the ID strategy if your project's schema requires it.
 
-### 4.1. Entity cha: `PurchaseOrder`
+### 4.1. Parent entity: `PurchaseOrder`
 
 ~~~java
 import jakarta.persistence.CascadeType;
@@ -194,7 +194,7 @@ public class PurchaseOrder {
     )
     private List<OrderLine> lines = new ArrayList<>();
 
-    protected PurchaseOrder() {} // JPA yêu cầu constructor không tham số
+    protected PurchaseOrder() {} // JPA requires a no-argument constructor
 
     public PurchaseOrder(String orderCode) {
         this.orderCode = Objects.requireNonNull(orderCode);
@@ -222,18 +222,18 @@ public class PurchaseOrder {
         if (!lines.contains(line)) {
             lines.add(line);
         }
-        line.attachTo(this); // đồng bộ owning side
+        line.attachTo(this); // synchronize the owning side
     }
 
     public void removeLine(OrderLine line) {
         if (lines.remove(line)) {
-            line.attachTo(null); // orphanRemoval: con bị bỏ khỏi quan hệ
+            line.attachTo(null); // orphanRemoval: child removed from the relationship
         }
     }
 }
 ~~~
 
-### 4.2. Entity con: `OrderLine`
+### 4.2. Child entity: `OrderLine`
 
 ~~~java
 import jakarta.persistence.Column;
@@ -271,7 +271,7 @@ public class OrderLine {
         nullable = false,
         foreignKey = @ForeignKey(name = "fk_order_line_order")
     )
-    private PurchaseOrder order; // owning side của quan hệ
+    private PurchaseOrder order; // owning side of the relationship
 
     @Column(nullable = false, length = 100)
     private String sku;
@@ -305,74 +305,74 @@ public class OrderLine {
         return quantity;
     }
 
-    // Package-private: chỉ aggregate helper nên thay đổi quan hệ.
+    // Package-private: only aggregate helpers should change the relationship.
     void attachTo(PurchaseOrder order) {
         this.order = order;
     }
 }
 ~~~
 
-Hai class phải nằm trong cùng package nếu `attachTo()` giữ quyền package-private. Trong ví dụ, `PurchaseOrder.addLine()/removeLine()` là API công khai duy nhất để thay đổi membership. Điều này giúp đảm bảo cả **collection ở phía một** và **reference ở phía nhiều** luôn trỏ đến nhau.
+Both classes must be in the same package if `attachTo()` remains package-private. In this example, `PurchaseOrder.addLine()/removeLine()` is the only public API for changing membership. This helps ensure that both **the collection on the one side** and **the reference on the many side** always point to each other.
 
-### Ý nghĩa của bốn lựa chọn mapping quan trọng
+### Meaning of the four key mapping choices
 
-| Khai báo | Ý nghĩa |
+| Declaration | Meaning |
 |---|---|
-| `mappedBy = "order"` | `PurchaseOrder.lines` là phía inverse; field `OrderLine.order` sở hữu FK. |
-| `@ManyToOne(fetch = LAZY)` | Khi tải dòng hàng, Hibernate không nhất thiết tải toàn bộ đơn ngay; điều kiện lazy còn phụ thuộc runtime/proxy và transaction. |
-| `cascade = ALL` | Các thao tác vòng đời từ cha có thể lan sang con: persist, merge, remove, refresh, detach theo semantics JPA. |
-| `orphanRemoval = true` | Một con bị loại khỏi quan hệ cha–con sẽ được lên lịch xóa khi đồng bộ theo mapping thích hợp. |
+| `mappedBy = "order"` | `PurchaseOrder.lines` is the inverse side; the `OrderLine.order` field owns the FK. |
+| `@ManyToOne(fetch = LAZY)` | When loading a line item, Hibernate does not necessarily load the whole order immediately; lazy behavior also depends on runtime/proxy and transaction. |
+| `cascade = ALL` | Lifecycle operations from the parent can propagate to children: persist, merge, remove, refresh, detach according to JPA semantics. |
+| `orphanRemoval = true` | A child removed from the parent–child relationship is scheduled for deletion upon synchronization according to the appropriate mapping. |
 
-`CascadeType.ALL` và `orphanRemoval = true` là **quyết định nghiệp vụ** của ví dụ: một dòng hàng thuộc riêng một đơn, bị bỏ khỏi đơn thì không còn tồn tại. Không nên copy hai cấu hình này vào quan hệ chia sẻ con giữa nhiều cha, hoặc quan hệ mà con cần sống độc lập.
+`CascadeType.ALL` and `orphanRemoval = true` are **business decisions** of this example: a line item belongs exclusively to one order, and once removed from the order it ceases to exist. Do not copy these two settings into relationships where children are shared among multiple parents, or relationships where children need to live independently.
 
-## 5. Vì sao phải đồng bộ cả hai phía trong Java?
+## 5. Why must both sides be synchronized in Java?
 
-Giả sử lập trình viên chỉ thay đổi collection:
+Suppose a developer only mutates the collection:
 
 ~~~java
 PurchaseOrder order = new PurchaseOrder("PO-001");
 OrderLine line = new OrderLine("BOOK-01", 2);
 
-order.getLines().add(line); // ví dụ này còn bị chặn bởi unmodifiableList
-// line.getOrder() vẫn là null nếu collection cho phép sửa trực tiếp.
+order.getLines().add(line); // this example also blocks it via unmodifiableList
+// line.getOrder() remains null if the collection allows direct mutation.
 ~~~
 
-Nếu một class khác cho phép `lines.add(line)` trực tiếp mà không gán `line.order`, Hibernate nhìn thấy **owning side vẫn là null**. Với `order_line.order_id NOT NULL`, kết quả có thể là lỗi not-null constraint hoặc Hibernate từ chối nullability ở flush. Với FK nullable, hàng con có thể bị lưu mà không liên kết đến cha như mong đợi.
+If another class allowed `lines.add(line)` directly without assigning `line.order`, Hibernate sees that **the owning side is still null**. With `order_line.order_id NOT NULL`, the result can be a not-null constraint violation or Hibernate rejecting nullability at flush. With a nullable FK, the child row might be saved without linking to the parent as expected.
 
-Ngược lại, chỉ sửa owning side:
+Conversely, mutating only the owning side:
 
 ~~~java
 line.attachTo(order);
 // line.getOrder() == order
-// Nhưng order.getLines() có thể chưa chứa line.
+// But order.getLines() may not contain line yet.
 ~~~
 
-FK của bản ghi con có thể được ghi đúng theo `line.order`, nhưng object graph trong Java **không nhất quán**: nơi khác đọc `order.getLines()` trong cùng persistence context có thể không thấy con vừa gán. Hibernate không mặc định tự sửa mọi collection inverse mỗi khi bạn thay một reference sở hữu.
+The child record's FK may be written correctly according to `line.order`, but the Java object graph is **inconsistent**: another place reading `order.getLines()` within the same persistence context might not see the newly assigned child. Hibernate does not by default automatically update every inverse collection whenever you change an owning reference.
 
-Vì thế, helper:
+Therefore, the helper:
 
 ~~~java
 order.addLine(line);
 ~~~
 
-cần duy trì cùng lúc:
+must maintain simultaneously:
 
 ~~~java
 order.getLines().contains(line) == true
 line.getOrder() == order
 ~~~
 
-**Nguyên tắc:** owning side quyết định giá trị FK được lưu, nhưng code domain nên cập nhật **cả hai hướng** để object graph nhất quán ngay trong bộ nhớ.
+**Rule:** the owning side determines the stored FK value, but domain code should update **both directions** so the object graph is consistent immediately in memory.
 
-### Vì sao getter trả về unmodifiable list?
+### Why does the getter return an unmodifiable list?
 
-Nếu trả collection mutable trực tiếp, code bên ngoài có thể gọi `order.getLines().clear()` mà không cập nhật `OrderLine.order`. Getter read-only buộc người dùng thao tác qua `addLine()/removeLine()`. Đây là một cách thiết kế domain, không phải yêu cầu bắt buộc của JPA.
+If it returned a mutable collection directly, external code could call `order.getLines().clear()` without updating `OrderLine.order`. A read-only getter forces callers to go through `addLine()/removeLine()`. This is a domain design choice, not a mandatory JPA requirement.
 
-Hibernate vẫn cần truy cập được collection field để thực hiện dirty checking và lazy initialization; trong ví dụ access type là **field access** vì `@Id` được đặt trên field. Không thay collection instance bằng `List.of(...)` hoặc một collection immutable sau khi entity đã managed nếu mapping cần Hibernate quản lý nó.
+Hibernate still needs access to the collection field to perform dirty checking and lazy initialization; in this example the access type is **field access** because `@Id` is placed on the field. Do not replace the collection instance with `List.of(...)` or an immutable collection after the entity is already managed if the mapping requires Hibernate to manage it.
 
-## 6. Insert: từ hai đối tượng Java đến một FK ở bảng con
+## 6. Insert: from two Java objects to one FK on the child table
 
-Với mô hình đã định nghĩa:
+With the defined model:
 
 ~~~java
 EntityTransaction tx = entityManager.getTransaction();
@@ -385,17 +385,17 @@ OrderLine pen = new OrderLine("PEN-02", 5);
 order.addLine(book);
 order.addLine(pen);
 
-entityManager.persist(order); // cascade PERSIST sang hai dòng
+entityManager.persist(order); // cascades PERSIST to both lines
 tx.commit();
 ~~~
 
-Khi `persist(order)`, Hibernate quản lý `order` rồi nhờ `cascade = ALL` mà cũng quản lý `book` và `pen`. Với `SEQUENCE`, Hibernate có thể lấy ID cho các entity trước khi tạo `INSERT`. Đến flush/commit, SQL có thể có dạng:
+Upon `persist(order)`, Hibernate manages `order` and, due to `cascade = ALL`, also manages `book` and `pen`. With `SEQUENCE`, Hibernate may obtain IDs for the entities before generating `INSERT`s. At flush/commit, the SQL may look like:
 
 ~~~sql
--- Cấp ID bằng sequence, số lần/cách lấy tùy generator:
-SELECT nextval('purchase_order_seq'); -- ví dụ 101
-SELECT nextval('order_line_seq');      -- ví dụ 1001
-SELECT nextval('order_line_seq');      -- ví dụ 1002
+-- ID allocation via sequence; call count/mechanism depends on generator:
+SELECT nextval('purchase_order_seq'); -- e.g. 101
+SELECT nextval('order_line_seq');      -- e.g. 1001
+SELECT nextval('order_line_seq');      -- e.g. 1002
 
 INSERT INTO purchase_order (order_code, version, id)
 VALUES ('PO-001', 0, 101);
@@ -407,22 +407,22 @@ INSERT INTO order_line (order_id, sku, quantity, id)
 VALUES (101, 'PEN-02', 5, 1002);
 ~~~
 
-SQL thực tế thông thường dùng placeholders `?` và JDBC bind parameters, không ghép trực tiếp literal như đoạn minh họa. Điều quan trọng là **`order_id` được lấy từ owning side `OrderLine.order`**. Không cần bảng nối `purchase_order_order_line` cho mapping hai chiều `mappedBy` + `@ManyToOne @JoinColumn` này.
+Real SQL typically uses `?` placeholders and JDBC bind parameters rather than concatenating literals directly as in the illustration. What matters is that **`order_id` is taken from the owning side `OrderLine.order`**. No join table `purchase_order_order_line` is needed for this bidirectional `mappedBy` + `@ManyToOne @JoinColumn` mapping.
 
-### Tại sao thường chèn cha trước?
+### Why is the parent usually inserted first?
 
-DB có FK từ `order_line.order_id` đến `purchase_order.id`. Nếu không có ràng buộc trì hoãn đặc biệt, hàng cha cần tồn tại trong transaction trước khi hàng con tham chiếu đến nó. Hibernate lập lịch thao tác theo mapping và dependency để tạo các bản ghi tương thích constraint.
+The DB has an FK from `order_line.order_id` to `purchase_order.id`. Without special deferred constraints, the parent row must exist in the transaction before a child row references it. Hibernate schedules operations according to the mapping and dependencies to create records compatible with constraints.
 
-Không nên suy luận “chèn cha trước” chỉ từ thứ tự code `order.addLine()`; thứ tự SQL thực tế do flush/ActionQueue/generator/database quyết định. Với `GenerationType.IDENTITY`, Hibernate thường phải insert cha sớm để nhận khóa sinh bởi DB, rồi sử dụng ID đó cho con.
+Do not infer “parent inserted first” solely from the order of `order.addLine()` calls; actual SQL ordering is decided by flush/ActionQueue/generator/database. With `GenerationType.IDENTITY`, Hibernate typically must insert the parent early to obtain the DB-generated key, then use that ID for the children.
 
-### Nếu không có cascade PERSIST?
+### What if cascade PERSIST is absent?
 
 ~~~java
-@OneToMany(mappedBy = "order") // không cascade
+@OneToMany(mappedBy = "order") // no cascade
 private List<OrderLine> lines = new ArrayList<>();
 ~~~
 
-Khi ấy `entityManager.persist(order)` chỉ đăng ký cha; các con mới chưa nhất thiết được persist. Với `OrderLine.order` bắt buộc, cần persist con riêng trong cùng transaction:
+In that case `entityManager.persist(order)` only registers the parent; new children are not necessarily persisted. With a required `OrderLine.order`, you need to persist the children separately in the same transaction:
 
 ~~~java
 entityManager.persist(order);
@@ -430,20 +430,20 @@ entityManager.persist(book);
 entityManager.persist(pen);
 ~~~
 
-Không dựa vào việc Hibernate “nhìn thấy list” và tự động persist mọi entity transient nếu mapping không bật cascade.
+Do not rely on Hibernate “seeing the list” and automatically persisting every transient entity if cascade is not enabled in the mapping.
 
-## 7. Update: thay đổi field thường so với thay đổi FK
+## 7. Update: changing regular fields versus changing the FK
 
-Có hai loại thay đổi cần phân biệt:
+There are two kinds of changes to distinguish:
 
-**A. Sửa nội dung của con:** ví dụ tăng `quantity` của một dòng hàng.
+**A. Editing a child's content:** for example increasing the `quantity` of a line item.
 
 ~~~java
 OrderLine line = entityManager.find(OrderLine.class, lineId);
-line.changeQuantity(4); // giả định domain method đổi field quantity
+line.changeQuantity(4); // assuming a domain method changing the quantity field
 ~~~
 
-Hibernate có thể phát sinh:
+Hibernate may emit:
 
 ~~~sql
 UPDATE order_line
@@ -451,13 +451,13 @@ SET quantity = ?
 WHERE id = ?;
 ~~~
 
-**B. Thay đổi cha mà con đang tham chiếu:** ví dụ chuyển một nhân viên sang phòng ban khác (trong mô hình cho phép reparent).
+**B. Changing the parent a child references:** for example moving an employee to another department (in a model that allows reparenting).
 
 ~~~java
-employee.setDepartment(newDepartment); // owning side thay đổi
+employee.setDepartment(newDepartment); // owning side changes
 ~~~
 
-Hibernate có thể phát sinh:
+Hibernate may emit:
 
 ~~~sql
 UPDATE employee
@@ -465,57 +465,57 @@ SET department_id = ?
 WHERE id = ?;
 ~~~
 
-Trong cả hai trường hợp, không có lý do bắt buộc phải tạo bảng join trung gian nếu FK nằm ở bảng con. Với quan hệ một-nhiều hai chiều, thay đổi association được thể hiện thông qua **cột FK trên một hàng phía nhiều**.
+In both cases, there is no mandatory reason to create an intermediate join table if the FK resides on the child table. For a bidirectional one-to-many association, changing the association is expressed via **the FK column on a row on the many side**.
 
-> Ví dụ `PurchaseOrder` ở phần trước có `orphanRemoval = true` và helper chủ động từ chối gán một `OrderLine` cho cha khác. Quy tắc đó phản ánh nghiệp vụ “dòng hàng thuộc riêng một đơn”. Chuyển con sang cha mới cần một mô hình cho phép di chuyển, cùng helper đồng bộ hai phía; không áp dụng nguyên xi ví dụ reparent vào aggregate đang bật orphan removal.
+> The `PurchaseOrder` example earlier had `orphanRemoval = true` and a helper that actively rejected assigning an `OrderLine` to another parent. That rule reflects the domain rule “a line item belongs exclusively to one order”. Moving a child to a new parent requires a model that permits moving, along with a bidirectional sync helper; do not apply the reparenting example verbatim to an aggregate with orphan removal enabled.
 
-### Cập nhật managed entity không cần gọi update()
+### Updating a managed entity does not require calling update()
 
-Khi `OrderLine` đang managed, Hibernate theo dõi dirty state và tạo SQL lúc flush nếu cần. `session.update()` là một API lịch sử của Hibernate cho tình huống khác; không cần gọi nó sau mỗi setter. Với entity detached, chỉ sửa field không làm database cập nhật tự động; phải thực hiện nghiệp vụ trong persistence context phù hợp hoặc dùng `merge()` theo ngữ nghĩa của JPA.
+When `OrderLine` is managed, Hibernate tracks dirty state and generates SQL at flush if needed. `session.update()` is a historical Hibernate API for a different situation; there is no need to call it after every setter. For a detached entity, merely mutating fields does not update the database automatically; the operation must run in an appropriate persistence context or use `merge()` according to JPA semantics.
 
-## 8. Xóa một con: khác biệt giữa bỏ khỏi collection và xóa row
+## 8. Deleting a child: difference between removing from a collection and deleting a row
 
-Tác động của thao tác:
+The effect of:
 
 ~~~java
 order.removeLine(line);
 ~~~
 
-phụ thuộc mapping và schema.
+depends on the mapping and schema.
 
-### Với `orphanRemoval = true`
+### With `orphanRemoval = true`
 
-Trong ví dụ ở trên, khi `OrderLine` bị loại khỏi quan hệ cha–con, Hibernate có thể lập lịch **`DELETE`**:
+In the example above, when an `OrderLine` is removed from the parent–child relationship, Hibernate can schedule a **`DELETE`**:
 
 ~~~sql
 DELETE FROM order_line WHERE id = ?;
 ~~~
 
-Việc `line.attachTo(null)` giúp đồng bộ object graph trong Java; do orphan removal, ý định nghiệp vụ là **xóa hẳn dòng hàng**, thay vì giữ nó tồn tại với FK null. Trường hợp `order_id NOT NULL` phù hợp với chính sách dòng hàng không được sống ngoài đơn.
+Calling `line.attachTo(null)` keeps the Java object graph synchronized; because of orphan removal, the business intent is to **permanently delete the line item**, rather than keeping it alive with a null FK. The `order_id NOT NULL` case aligns with the policy that a line item cannot live outside an order.
 
-### Nếu `orphanRemoval = false`
+### If `orphanRemoval = false`
 
-Nếu bạn bỏ phần tử khỏi list nhưng **không thay đổi owning side**, Hibernate không có lý do đủ để thay đổi FK. Nếu helper đồng thời gán `line.order = null`, Hibernate có thể phát sinh:
+If you remove an element from the list **without changing the owning side**, Hibernate has no sufficient reason to change the FK. If the helper also sets `line.order = null`, Hibernate may emit:
 
 ~~~sql
 UPDATE order_line SET order_id = NULL WHERE id = ?;
 ~~~
 
-Trong schema `order_id NOT NULL`, lệnh này sẽ thất bại. Nếu nghiệp vụ muốn “tháo liên kết nhưng vẫn giữ con”, phải cho phép nullable FK (`optional = true` và schema phù hợp) hoặc chuyển con sang một cha khác theo logic nghiệp vụ rõ ràng.
+In an `order_id NOT NULL` schema, this statement will fail. If the business rule wants to “unlink while keeping the child”, you must allow a nullable FK (`optional = true` and a matching schema) or move the child to another parent according to explicit business logic.
 
-### So sánh cascade REMOVE và orphanRemoval
+### Comparing cascade REMOVE and orphanRemoval
 
-| Cơ chế | Khi nào có ý nghĩa | Tác động thường thấy |
+| Mechanism | When it applies | Typical effect |
 |---|---|---|
-| `CascadeType.REMOVE` | Khi xóa **entity cha** bằng `remove(parent)`. | Truyền thao tác remove sang con theo mapping. |
-| `orphanRemoval = true` | Khi một con bị loại khỏi quan hệ cha–con; ngoài ra JPA áp dụng semantics xóa con khi cha bị remove. | Xóa hàng con không còn thuộc cha, ngay cả khi cha vẫn sống. |
-| `ON DELETE CASCADE` ở DB | Khi DB nhận `DELETE` hàng cha có FK cascade. | Database tự xóa hàng phụ thuộc; ORM phải phối hợp tránh stale context. |
+| `CascadeType.REMOVE` | When deleting the **parent entity** via `remove(parent)`. | Propagates the remove operation to children according to the mapping. |
+| `orphanRemoval = true` | When a child is removed from the parent–child relationship; additionally JPA applies child-deletion semantics when the parent is removed. | Deletes child rows that no longer belong to the parent, even while the parent stays alive. |
+| `ON DELETE CASCADE` in DB | When the DB receives a `DELETE` on a parent row with a cascading FK. | The database automatically deletes dependent rows; the ORM must coordinate to avoid a stale context. |
 
-`CascadeType.REMOVE` **không thay thế** `orphanRemoval` để xử lý `order.getLines().remove(line)`. Ngược lại, `orphanRemoval` không có nghĩa một child vừa bị thêm vào collection rồi bị bỏ ra trước khi trở thành managed/persisted phải luôn sinh một câu SQL delete; các quy tắc ORM và trạng thái entity vẫn áp dụng.
+`CascadeType.REMOVE` **does not replace** `orphanRemoval` for handling `order.getLines().remove(line)`. Conversely, `orphanRemoval` does not mean a child that was just added to a collection and then removed before becoming managed/persisted must always emit a SQL delete; ORM rules and entity states still apply.
 
-## 9. Xóa cha: bảo toàn khóa ngoại
+## 9. Deleting the parent: preserving foreign keys
 
-Trong mô hình đơn hàng sở hữu toàn bộ dòng hàng:
+In the model where an order owns all its line items:
 
 ~~~java
 tx.begin();
@@ -524,7 +524,7 @@ entityManager.remove(order);
 tx.commit();
 ~~~
 
-Với `cascade = ALL` và `orphanRemoval = true`, Hibernate phải xử lý việc xóa các dòng hàng trước khi xóa hàng cha, hoặc dùng một cơ chế phù hợp constraint. Một chuỗi SQL minh họa:
+With `cascade = ALL` and `orphanRemoval = true`, Hibernate must handle deleting the line items before deleting the parent row, or use a mechanism compatible with constraints. An illustrative SQL sequence:
 
 ~~~sql
 DELETE FROM order_line WHERE id = 1001;
@@ -532,25 +532,25 @@ DELETE FROM order_line WHERE id = 1002;
 DELETE FROM purchase_order WHERE id = 101 AND version = 0;
 ~~~
 
-Số statement và thứ tự thực thi chính xác tùy Hibernate, action queue, batching, cascade và ràng buộc DB. Nếu không bật cascade remove và FK mặc định không có `ON DELETE CASCADE`, database thường chặn xóa cha đang có con bằng foreign-key violation.
+The exact number of statements and execution order depend on Hibernate, the action queue, batching, cascade, and DB constraints. Without cascade remove enabled and with a default FK lacking `ON DELETE CASCADE`, the database typically blocks deleting a parent that still has children with a foreign-key violation.
 
-### Không tự động xóa con nếu con có vòng đời độc lập
+### Do not automatically delete children if children have independent lifecycles
 
-Với ví dụ `Department` – `Employee`, xóa phòng ban không nhất thiết được xóa tất cả nhân viên. Khi đó nên cân nhắc:
+In a `Department` – `Employee` example, deleting a department should not necessarily delete all employees. In that case consider:
 
-- từ chối xóa phòng nếu còn nhân viên;
-- chuyển nhân viên sang phòng khác trong transaction trước;
-- cho phép `department_id = NULL` nếu nghiệp vụ cho phép chưa phân phòng.
+- rejecting department deletion if employees still remain;
+- moving employees to another department within the transaction beforehand;
+- allowing `department_id = NULL` if the domain allows unassigned employees.
 
-Không bật `CascadeType.REMOVE` chỉ vì muốn tiện cleanup, nếu thực thể phía nhiều có ý nghĩa và đời sống độc lập.
+Do not enable `CascadeType.REMOVE` merely for cleanup convenience if the many-side entity has independent meaning and lifecycle.
 
-### Database cascade và Hibernate cascade không phải cùng một thứ
+### Database cascade and Hibernate cascade are not the same thing
 
-`@OnDelete(action = OnDeleteAction.CASCADE)` là mở rộng của Hibernate có thể hỗ trợ DDL foreign key `ON DELETE CASCADE` trong các trường hợp phù hợp. Còn `CascadeType.REMOVE` là chính sách truyền thao tác entity ở lớp ORM. Sử dụng DB cascade có thể giảm số SQL, nhưng ORM caches, persistence context và callbacks/lifecycle cần được tính đến. Không mặc định hai cơ chế có tác dụng thay thế hoàn toàn nhau.
+`@OnDelete(action = OnDeleteAction.CASCADE)` is a Hibernate extension that can support `ON DELETE CASCADE` foreign-key DDL in appropriate cases. Meanwhile `CascadeType.REMOVE` is an entity operation propagation policy at the ORM layer. Using DB cascade can reduce the number of SQL statements, but ORM caches, persistence context, and callbacks/lifecycle must be accounted for. Do not assume the two mechanisms are completely interchangeable.
 
-## 10. Di chuyển con sang cha khác: ví dụ cần thận trọng
+## 10. Moving a child to another parent: an example requiring care
 
-Trong một hệ thống quản lý nhân viên, có thể chuyển nhân viên từ phòng ban A sang B. Khác với dòng đơn hàng, nhân viên cần tiếp tục tồn tại khi đổi phòng. Mapping thường là:
+In an employee management system, an employee may be transferred from department A to B. Unlike an order line, an employee needs to continue existing when changing departments. The mapping is typically:
 
 ~~~java
 @Entity
@@ -573,7 +573,7 @@ class Employee {
 }
 ~~~
 
-Giả sử cả hai department và employee đang managed trong một transaction, code phải đồng bộ:
+Assuming both departments and the employee are managed in a transaction, the code must synchronize:
 
 ~~~java
 Department oldDepartment = employee.department;
@@ -587,7 +587,7 @@ employee.department = newDepartment;             // owning side
 newDepartment.employees.add(employee);           // inverse side
 ~~~
 
-Ví dụ minh họa thao tác từ trong cùng package hoặc qua domain methods tương ứng. SQL thường là:
+The example illustrates manipulating them from within the same package or through corresponding domain methods. The SQL is typically:
 
 ~~~sql
 UPDATE employee
@@ -595,18 +595,18 @@ SET department_id = :newDepartmentId
 WHERE id = :employeeId;
 ~~~
 
-Không nên làm hai bước “đặt FK null rồi gán FK mới” nếu FK `NOT NULL` và có thể cập nhật trực tiếp. Tương tự, **đừng chuyển một child đã managed giữa hai collection đang bật orphanRemoval** rồi mong chắc chắn ORM hiểu đó chỉ là chuyển FK: việc remove khỏi cha cũ có thể khiến con bị xem là orphan và lên lịch xóa. Với domain cho phép reparent thường không bật orphan removal, hoặc thiết kế thao tác chuyển một cách rõ ràng phù hợp mapping/phiên bản.
+Do not perform a two-step “set FK to null then assign new FK” if the FK is `NOT NULL` and can be updated directly. Likewise, **do not move an already-managed child between two collections that have orphanRemoval enabled** expecting the ORM to definitely interpret it merely as an FK transfer: removing from the old parent may cause the child to be treated as an orphan and scheduled for deletion. Domains that allow reparenting typically do not enable orphan removal, or they design the transfer operation explicitly to match the mapping and version.
 
-## 11. FetchType: lúc nào Hibernate tải collection và cha?
+## 11. FetchType: when does Hibernate load the collection and the parent?
 
-JPA quy định mặc định khác nhau cho hai annotation:
+JPA specifies different defaults for the two annotations:
 
-| Quan hệ | Default JPA | Hành vi |
+| Relationship | JPA default | Behavior |
 |---|---|---|
-| `@OneToMany` | `FetchType.LAZY` | Collection phía cha thường được tải khi truy cập, nếu chưa initialize. |
-| `@ManyToOne` | `FetchType.EAGER` | Quan hệ tới cha mặc định yêu cầu tải eager theo semantics JPA; có thể là join hoặc select bổ sung. |
+| `@OneToMany` | `FetchType.LAZY` | The collection on the parent is usually loaded on access, if not yet initialized. |
+| `@ManyToOne` | `FetchType.EAGER` | The relationship to the parent defaults to requesting eager loading per JPA semantics; may be a join or an additional select. |
 
-Vì thế, trong các ứng dụng thực tế thường khai báo tường minh:
+Therefore, real applications commonly declare them explicitly:
 
 ~~~java
 @OneToMany(mappedBy = "order", fetch = FetchType.LAZY)
@@ -617,9 +617,9 @@ private List<OrderLine> lines = new ArrayList<>();
 private PurchaseOrder order;
 ~~~
 
-`LAZY` là chiến lược tải, **không thay đổi ownership hay vị trí FK**. Kể cả collection chưa tải, FK vẫn nằm ở bảng con. Khi gọi `order.getLines().size()`, Hibernate có thể cần chạy SQL để tải collection hoặc dùng cơ chế tối ưu phù hợp.
+`LAZY` is a loading strategy; **it does not change ownership or the location of the FK**. Even when the collection has not been loaded, the FK still lives in the child table. When calling `order.getLines().size()`, Hibernate may need to run SQL to load the collection or use an appropriate optimization mechanism.
 
-### Lazy loading và vòng đời Session
+### Lazy loading and Session lifecycle
 
 ~~~java
 PurchaseOrder order;
@@ -627,20 +627,20 @@ try (Session session = sessionFactory.openSession()) {
     order = session.find(PurchaseOrder.class, orderId);
 }
 
-// Session đã đóng; collection chưa khởi tạo có thể lỗi:
+// Session is closed; an uninitialized collection can fail:
 int count = order.getLines().size();
 // org.hibernate.LazyInitializationException
 ~~~
 
-Để tránh lỗi, lấy dữ liệu cần thiết khi persistence context còn hoạt động, hoặc dùng query projection/DTO. Không giải quyết vấn đề bằng cách bật EAGER trên mọi association; nhiều EAGER relationship có thể gây truy vấn nặng hoặc N+1.
+To avoid this error, fetch the needed data while the persistence context is still active, or use a query projection/DTO. Do not solve the issue by turning on EAGER on every association; many EAGER relationships can cause heavy queries or N+1 issues.
 
-### Có cần mở transaction khi đọc?
+### Should you open a transaction when reading?
 
-Một service nên sử dụng transaction phù hợp, kể cả chỉ đọc, để đảm bảo ranh giới tài nguyên và isolation nhất quán. Với Spring, `@Transactional(readOnly = true)` có thể đặt ở service. Nếu framework quản lý transaction/session, không tự đóng EntityManager/Session do nó cấp.
+A service should use an appropriate transaction, even for read-only operations, to ensure consistent resource boundaries and isolation. In Spring, `@Transactional(readOnly = true)` can be placed on the service. If the framework manages the transaction/session, do not manually close the EntityManager/Session it provides.
 
-## 12. N+1 query và các chiến lược tải nhiều con
+## 12. N+1 queries and strategies for loading many children
 
-Một query lấy 100 đơn hàng:
+A query fetching 100 orders:
 
 ~~~java
 List<PurchaseOrder> orders = entityManager.createQuery(
@@ -653,18 +653,18 @@ for (PurchaseOrder order : orders) {
 }
 ~~~
 
-Nếu collection được tải lazy riêng cho từng đơn hàng, Hibernate có thể chạy:
+If the collection is lazily loaded separately for each order, Hibernate may execute:
 
 ~~~sql
-SELECT ... FROM purchase_order;             -- 1 query lấy 100 đơn
-SELECT ... FROM order_line WHERE order_id=?; -- cho đơn thứ nhất
-SELECT ... FROM order_line WHERE order_id=?; -- cho đơn thứ hai
--- ... có thể thêm 98 query
+SELECT ... FROM purchase_order;             -- 1 query fetching 100 orders
+SELECT ... FROM order_line WHERE order_id=?; -- for the first order
+SELECT ... FROM order_line WHERE order_id=?; -- for the second order
+-- ... potentially 98 more queries
 ~~~
 
-Đây là **N+1 query problem**: một query ban đầu cộng thêm N query phụ. Vị trí FK không phải nguyên nhân duy nhất; N+1 xuất hiện vì fetch plan và cách truy cập collection.
+This is the **N+1 query problem**: one initial query plus N extra queries. The FK location is not the sole cause; N+1 happens because of the fetch plan and how the collection is accessed.
 
-### 12.1. Fetch join khi thực sự cần đầy đủ collection
+### 12.1. Fetch join when the full collection is truly needed
 
 ~~~java
 List<PurchaseOrder> orders = entityManager.createQuery(
@@ -679,13 +679,13 @@ List<PurchaseOrder> orders = entityManager.createQuery(
  .getResultList();
 ~~~
 
-SQL conceptually JOIN `purchase_order.id = order_line.order_id`, tải cùng các dòng con. Vì mỗi đơn có nhiều dòng, kết quả SQL có thể lặp phần cột của đơn; Hibernate hợp nhất các entity trong persistence context. Với Hibernate 6, duplicate entity results của join fetch được xử lý theo cơ chế de-duplication của phiên bản, còn `distinct` trong HQL/JPQL và SQL có ngữ nghĩa riêng; dùng khi phù hợp.
+The SQL conceptually JOINs `purchase_order.id = order_line.order_id`, loading the child rows alongside. Because each order has multiple lines, the SQL result may repeat the order's columns; Hibernate merges the entities in the persistence context. In Hibernate 6, duplicate entity results from join fetch are handled by the version's de-duplication mechanism, while `distinct` in HQL/JPQL and SQL has its own semantics; use it when appropriate.
 
-**Lưu ý pagination:** Kết hợp collection fetch join với `setFirstResult()/setMaxResults()` có thể dẫn đến in-memory pagination hoặc cảnh báo/lỗi tùy cấu hình Hibernate. Nếu cần phân trang đơn hàng, một cách thiết kế là query trước các ID của cha theo page, sau đó tải collection cần thiết cho nhóm ID đó.
+**Pagination note:** Combining a collection fetch join with `setFirstResult()/setMaxResults()` can lead to in-memory pagination or warnings/errors depending on Hibernate configuration. If you need to paginate orders, one design approach is to query the parent IDs for the page first, then load the needed collections for that group of IDs.
 
 ### 12.2. Batch fetching
 
-Hibernate có `@BatchSize` hoặc thuộc tính `hibernate.default_batch_fetch_size` để tải nhiều lazy collections/entities trong những nhóm, giảm số query so với từng collection một.
+Hibernate provides `@BatchSize` or the `hibernate.default_batch_fetch_size` property to load multiple lazy collections/entities in batches, reducing the number of queries compared to loading one collection at a time.
 
 ~~~java
 @org.hibernate.annotations.BatchSize(size = 20)
@@ -693,15 +693,15 @@ Hibernate có `@BatchSize` hoặc thuộc tính `hibernate.default_batch_fetch_s
 private List<OrderLine> lines = new ArrayList<>();
 ~~~
 
-Hibernate có thể tải các collection chưa khởi tạo cho nhiều parent ID bằng một SQL chứa nhiều giá trị `IN` hoặc chiến lược tương đương phù hợp dialect.
+Hibernate can load uninitialized collections for multiple parent IDs using a single SQL statement with multiple `IN` values or an equivalent dialect-appropriate strategy.
 
 ### 12.3. Subselect fetching
 
-`@Fetch(FetchMode.SUBSELECT)` là cơ chế riêng của Hibernate có thể tải collection của nhiều entity cha dựa trên subselect chứa truy vấn cha ban đầu. Nó có thể hữu ích cho một số workload, nhưng không mặc định phù hợp mọi truy vấn.
+`@Fetch(FetchMode.SUBSELECT)` is a Hibernate-specific mechanism that can load collections of multiple parent entities based on a subselect containing the original parent query. It can be useful for certain workloads, but is not suited by default for every query.
 
-### 12.4. Projection thay vì load full graph
+### 12.4. Projection instead of loading the full graph
 
-Nếu API chỉ cần số lượng dòng của mỗi đơn, query aggregate có thể phù hợp hơn:
+If the API only needs the line count of each order, an aggregate query may be more appropriate:
 
 ~~~java
 List<Object[]> counts = entityManager.createQuery(
@@ -715,14 +715,14 @@ List<Object[]> counts = entityManager.createQuery(
 ).getResultList();
 ~~~
 
-Truy vấn không nhất thiết phải khởi tạo toàn bộ `List<OrderLine>`. Chọn fetch plan theo dữ liệu endpoint cần, không theo mong muốn tránh mọi lazy exception bằng cách tải tất cả.
+The query does not need to initialize the entire `List<OrderLine>`. Choose the fetch plan based on the data the endpoint needs, not out of a desire to avoid every lazy exception by loading everything.
 
-## 13. JPQL JOIN nhìn thấy owning side như thế nào?
+## 13. How does JPQL JOIN see the owning side?
 
-JPQL/HQL dùng **tên entity và thuộc tính**, không dùng trực tiếp tên cột FK:
+JPQL/HQL uses **entity and property names**, not FK column names directly:
 
 ~~~java
-// Tìm các dòng hàng theo mã đơn:
+// Find line items by order code:
 List<OrderLine> lines = entityManager.createQuery(
     """
     select l
@@ -734,7 +734,7 @@ List<OrderLine> lines = entityManager.createQuery(
  .getResultList();
 ~~~
 
-Hibernate hiểu `l.order` là `@ManyToOne`, từ đó có thể join bảng `purchase_order` hoặc tối ưu theo mapping. Ở chiều ngược lại:
+Hibernate understands `l.order` is a `@ManyToOne`, from which it can join the `purchase_order` table or optimize according to the mapping. In the opposite direction:
 
 ~~~java
 List<PurchaseOrder> orders = entityManager.createQuery(
@@ -749,26 +749,26 @@ List<PurchaseOrder> orders = entityManager.createQuery(
  .getResultList();
 ~~~
 
-`join o.lines` đi qua collection inverse nhưng vẫn là quan hệ được xác định bởi `order_line.order_id` ở database. `mappedBy` không hề cấm query JOIN từ phía cha; nó chỉ nói phía nào ghi FK khi đồng bộ state.
+`join o.lines` traverses the inverse collection yet still represents the relationship defined by `order_line.order_id` in the database. `mappedBy` never forbids JOIN queries from the parent side; it only states which side writes the FK when synchronizing state.
 
-### JOIN và JOIN FETCH khác nhau
+### JOIN and JOIN FETCH are different
 
-- `join o.lines l` phục vụ điều kiện truy vấn, select/filter/order; nó không mặc định ép Hibernate initialize toàn bộ collection.
-- `join fetch o.lines` yêu cầu fetch association như một phần kết quả, giảm lazy select sau đó nhưng có thể nhân bản row SQL.
+- `join o.lines l` serves query conditions, select/filter/order; it does not by default force Hibernate to initialize the entire collection.
+- `join fetch o.lines` requests fetching the association as part of the result, reducing subsequent lazy selects at the cost of potentially multiplying SQL rows.
 
-Cả hai đều dùng cùng metadata quan hệ. Đừng dùng fetch join trong mọi query chỉ vì có thể viết được.
+Both use the same relationship metadata. Do not use fetch join in every query just because you can write it.
 
-## 14. `List`, `Set` và ý nghĩa của thứ tự
+## 14. `List`, `Set`, and the meaning of order
 
-`@OneToMany` có thể dùng `List<OrderLine>`, `Set<OrderLine>` hoặc collection khác được JPA hỗ trợ. Chọn kiểu collection vì semantics nghiệp vụ:
+`@OneToMany` can use `List<OrderLine>`, `Set<OrderLine>`, or another JPA-supported collection. Choose the collection type for business semantics:
 
-| Kiểu | Điểm nổi bật | Lưu ý |
+| Type | Key characteristic | Caveat |
 |---|---|---|
-| `List<OrderLine>` | Có thứ tự phần tử trong Java. | Thứ tự query sau reload không tự đảm bảo nếu không có `@OrderBy`/`@OrderColumn`. |
-| `Set<OrderLine>` | Không muốn phần tử trùng theo `equals()/hashCode()`. | Equality/hash code của entity có ID sinh tự động cần thiết kế cẩn thận. |
-| `Collection<OrderLine>` | Mô tả tập phần tử khi không cần API theo index. | Provider vẫn có lựa chọn concrete collection; không nên tùy ý thay collection managed. |
+| `List<OrderLine>` | Elements have an order in Java. | Query order after reload is not automatically guaranteed without `@OrderBy`/`@OrderColumn`. |
+| `Set<OrderLine>` | Disallows duplicate elements according to `equals()/hashCode()`. | Equality/hash code of entities with generated IDs must be designed carefully. |
+| `Collection<OrderLine>` | Describes a collection of elements when index-based API is not needed. | The provider still chooses the concrete collection; do not arbitrarily replace a managed collection. |
 
-### `@OrderBy`: sắp xếp theo thuộc tính khi đọc
+### `@OrderBy`: sorting by property on read
 
 ~~~java
 @OneToMany(mappedBy = "order")
@@ -776,9 +776,9 @@ Cả hai đều dùng cùng metadata quan hệ. Đừng dùng fetch join trong m
 private List<OrderLine> lines = new ArrayList<>();
 ~~~
 
-Hibernate sử dụng ordering trong SQL hoặc kế hoạch load phù hợp, nhưng `@OrderBy` không tự tạo cột vị trí phần tử.
+Hibernate uses ordering in SQL or an appropriate load plan, but `@OrderBy` does not create an element position column itself.
 
-### `@OrderColumn`: lưu vị trí của phần tử
+### `@OrderColumn`: storing element positions
 
 ~~~java
 @OneToMany(mappedBy = "order")
@@ -786,15 +786,15 @@ Hibernate sử dụng ordering trong SQL hoặc kế hoạch load phù hợp, nh
 private List<OrderLine> lines = new ArrayList<>();
 ~~~
 
-`@OrderColumn` yêu cầu cột vị trí trong schema và phát sinh thao tác ghi để đồng bộ thứ tự. Khi reorder/insert giữa danh sách, Hibernate có thể phải update nhiều giá trị `line_position`. Với quan hệ hai chiều, mapping vị trí list cần được thiết kế đúng theo schema, owning/inverse semantics và khả năng provider; **không xem `@OrderColumn` chỉ là annotation đổi cách sort**.
+`@OrderColumn` requires a position column in the schema and generates write operations to synchronize order. When reordering or inserting in the middle of the list, Hibernate may have to update many `line_position` values. For bidirectional associations, list position mapping must be designed to match the schema, owning/inverse semantics, and provider capabilities; **do not treat `@OrderColumn` as merely an annotation that changes sort order**.
 
-### `Set` và ID sinh tự động
+### `Set` and auto-generated IDs
 
-Nếu `hashCode()` của một entity được tính hoàn toàn từ `id` và `id` thay đổi từ null sang số khi persist, phần tử trong `HashSet` có thể không còn được tìm thấy đúng bucket. Cách viết equality phải tính đến transient/managed/detached lifecycle, immutable business key hoặc chiến lược ổn định thích hợp. Dùng `List` không có nghĩa có thể bỏ qua việc tránh thêm trùng một object trong helper.
+If an entity's `hashCode()` is computed solely from `id` and `id` changes from null to a number upon persist, an element inside a `HashSet` may no longer be found in the right bucket. Equality implementations must account for the transient/managed/detached lifecycle, immutable business keys, or an appropriate stable strategy. Using `List` does not mean you can skip preventing duplicate additions of the same object in helpers.
 
-## 15. Cascades: truyền thao tác vòng đời, không truyền quyền sở hữu FK
+## 15. Cascades: propagating lifecycle operations, not FK ownership
 
-`cascade = CascadeType.ALL` thường khiến người mới học tưởng rằng phía cha trở thành owning side. Thực tế:
+`cascade = CascadeType.ALL` often leads beginners to think the parent side becomes the owning side. In reality:
 
 ~~~java
 @OneToMany(
@@ -805,30 +805,30 @@ Nếu `hashCode()` của một entity được tính hoàn toàn từ `id` và `
 private List<OrderLine> lines;
 ~~~
 
-**Cascade** quyết định thao tác `persist/merge/remove/refresh/detach` nào trên cha có thể lan đến con. **mappedBy/owning side** quyết định nơi FK được ánh xạ. Hai cơ chế giải quyết hai vấn đề khác nhau.
+**Cascade** decides which `persist/merge/remove/refresh/detach` operations on the parent can propagate to children. **mappedBy/owning side** decides where the FK is mapped. The two mechanisms solve two different problems.
 
-| CascadeType | Ý nghĩa khái quát | Trường hợp thường dùng |
+| CascadeType | General meaning | Common use case |
 |---|---|---|
-| `PERSIST` | Persist cha lan sang con mới. | Tạo đơn cùng các dòng hàng. |
-| `MERGE` | Merge cha lan sang trạng thái con theo semantics JPA. | Đồng bộ aggregate detached có chủ đích. |
-| `REMOVE` | Xóa cha lan sang xóa con. | Con thuộc trọn vòng đời cha. |
-| `REFRESH` | Refresh cha lan sang con nếu cấu hình. | Đọc lại graph khi thật sự cần. |
-| `DETACH` | Detach cha lan sang con. | Tách aggregate khỏi persistence context. |
-| `ALL` | Bao gồm các cascade trên. | Aggregate mà cha chịu trách nhiệm toàn bộ vòng đời con. |
+| `PERSIST` | Persisting parent propagates to new children. | Creating an order together with its line items. |
+| `MERGE` | Merging parent propagates to child state per JPA semantics. | Deliberately synchronizing a detached aggregate. |
+| `REMOVE` | Deleting parent propagates to deleting children. | Children belong wholly to the parent's lifecycle. |
+| `REFRESH` | Refreshing parent propagates to children if configured. | Re-reading the graph when genuinely needed. |
+| `DETACH` | Detaching parent propagates to children. | Detaching an aggregate from the persistence context. |
+| `ALL` | Includes all cascades above. | Aggregates where the parent is responsible for the entire child lifecycle. |
 
-Không bật `REMOVE` hoặc `ALL` tùy tiện trên `@ManyToOne`:
+Do not arbitrarily enable `REMOVE` or `ALL` on `@ManyToOne`:
 
 ~~~java
-// Nguy hiểm về nghiệp vụ nếu xóa một line lại xóa cả order:
+// Dangerous for business logic if deleting one line deletes the whole order:
 @ManyToOne(cascade = CascadeType.REMOVE)
 private PurchaseOrder order;
 ~~~
 
-Trong mô hình nhiều con cùng tham chiếu một cha, cascade REMOVE **từ con lên cha** có thể làm xóa cha khi chỉ muốn xóa một con, hoặc vi phạm FK với những con khác. Thường xuyên cần cascade từ aggregate root xuống owned children, chứ không cascade xóa từ từng child lên shared parent.
+In a model where multiple children reference one parent, cascading REMOVE **from child up to parent** can delete the parent when you only wanted to delete one child, or cause FK violations with the other children. You usually want cascade from the aggregate root down to owned children, not cascading deletes from each child up to a shared parent.
 
-## 16. Nullable FK, `optional` và giá trị `null`
+## 16. Nullable FK, `optional`, and `null` values
 
-Hai annotation thường gặp trên phía nhiều:
+Two annotations commonly seen on the many side:
 
 ~~~java
 @ManyToOne(optional = false, fetch = FetchType.LAZY)
@@ -836,13 +836,13 @@ Hai annotation thường gặp trên phía nhiều:
 private PurchaseOrder order;
 ~~~
 
-- `optional = false` biểu diễn association bắt buộc ở mức mapping JPA.
-- `@JoinColumn(nullable = false)` mô tả nullability cột FK trong schema/mapping.
-- `order_line.order_id NOT NULL` là constraint thực tế của database.
+- `optional = false` expresses a required association at the JPA mapping level.
+- `@JoinColumn(nullable = false)` describes FK column nullability in the schema/mapping.
+- `order_line.order_id NOT NULL` is the actual database constraint.
 
-Ba lớp này nên nhất quán. Một annotation không thay thế hoàn toàn constraint ở DB. Nếu ứng dụng gọi setter làm `order = null`, Hibernate hoặc database có thể từ chối khi flush; việc collection ở cha vẫn chứa con không cứu được owning side `null`.
+These three layers should be consistent. An annotation alone does not completely replace a DB constraint. If the application calls a setter making `order = null`, Hibernate or the database may reject it at flush; having the parent's collection still contain the child will not save a `null` owning side.
 
-Với association tùy chọn:
+With an optional association:
 
 ~~~java
 @ManyToOne(fetch = FetchType.LAZY, optional = true)
@@ -850,18 +850,18 @@ Với association tùy chọn:
 private Department department;
 ~~~
 
-Trong schema cho phép FK null, việc detach từ phòng ban có thể được biểu diễn bằng `UPDATE employee SET department_id = NULL`. Hành vi có phải là “xóa employee” hay không vẫn phụ thuộc `orphanRemoval` và nghiệp vụ.
+In a schema allowing a null FK, detaching from a department can be expressed as `UPDATE employee SET department_id = NULL`. Whether the behavior means “delete employee” still depends on `orphanRemoval` and business rules.
 
-## 17. `mappedBy` phải là tên field/property ở entity con
+## 17. `mappedBy` must be the field/property name on the child entity
 
-Đây là lỗi cấu hình phổ biến:
+This is a common configuration mistake:
 
 ~~~java
-@OneToMany(mappedBy = "order_id") // SAI: đây là tên cột SQL
+@OneToMany(mappedBy = "order_id") // WRONG: this is the SQL column name
 private List<OrderLine> lines;
 ~~~
 
-Nếu entity con là:
+If the child entity has:
 
 ~~~java
 @ManyToOne
@@ -869,27 +869,27 @@ Nếu entity con là:
 private PurchaseOrder purchaseOrder;
 ~~~
 
-thì `mappedBy` phải là `"purchaseOrder"`:
+then `mappedBy` must be `"purchaseOrder"`:
 
 ~~~java
 @OneToMany(mappedBy = "purchaseOrder")
 private List<OrderLine> lines;
 ~~~
 
-Hibernate/JPA kiểm tra mapping khi khởi động; tên `mappedBy` sai hoặc tham chiếu thuộc tính không biểu diễn quan hệ tương ứng thường gây mapping exception. Không cần tạo field `orderId` trong entity con chỉ để `mappedBy` trỏ đến nó; Hibernate có thể quản lý FK qua object association `PurchaseOrder order`.
+Hibernate/JPA validates mappings at startup; a wrong `mappedBy` name or one referencing a property that does not represent the corresponding relationship usually causes a mapping exception. You do not need to create an `orderId` field in the child entity just for `mappedBy` to point to it; Hibernate can manage the FK through the `PurchaseOrder order` object association.
 
-### Nếu muốn đọc ID cha mà không initialize association?
+### What if you want to read the parent ID without initializing the association?
 
-Thông thường có thể truy cập `line.getOrder().getId()` với proxy và identifier known mà không cần tải toàn bộ cha trong nhiều cấu hình Hibernate, nhưng không xem đó là bảo đảm tuyệt đối cho mọi access type/provider/runtime. Một lựa chọn là projection lấy ID theo query. Nếu thêm một field `orderId` ánh xạ cùng cột `order_id`, cần tránh mapping hai nguồn cùng ghi cột:
+Normally you can access `line.getOrder().getId()` with a proxy and known identifier without loading the entire parent in many Hibernate configurations, though do not treat that as an absolute guarantee across every access type/provider/runtime. Another option is a query projection fetching the ID. If you add an `orderId` field mapped to the same `order_id` column, avoid mapping two sources writing to the same column:
 
 ~~~java
 @Column(name = "order_id", insertable = false, updatable = false)
 private Long orderId;
 ~~~
 
-Field chỉ đọc như trên có thể hữu ích trong trường hợp thật sự cần, nhưng trạng thái `orderId` trong cùng entity có thể không được cập nhật tức thời khi đổi `line.order` cho đến khi Hibernate đồng bộ/refresh. Không mặc định nhân đôi mapping nếu không có nhu cầu thực tế.
+A read-only field like this can be useful when genuinely needed, but the `orderId` state within the same entity may not update immediately when `line.order` changes until Hibernate synchronizes/refreshes. Do not duplicate mappings by default without an actual need.
 
-## 18. Sơ đồ flush: ai tạo SQL cho quan hệ?
+## 18. Flush sequence: who generates the SQL for the relationship?
 
 ~~~mermaid
 sequenceDiagram
@@ -902,86 +902,86 @@ sequenceDiagram
     App->>P: addLine(line)
     P->>P: lines.add(line)
     P->>L: attachTo(this)
-    Note over L: order reference là owning side
+    Note over L: order reference is the owning side
     App->>H: persist(order)
-    H->>H: cascade persist tới line
+    H->>H: cascade persist to line
     App->>H: flush() / commit()
     H->>DB: INSERT purchase_order(...)
     DB-->>H: parent row exists
     H->>DB: INSERT order_line(order_id, ...)
-    DB-->>H: FK hợp lệ
-    H-->>App: flush kết thúc
+    DB-->>H: valid FK
+    H-->>App: flush completes
 ~~~
 
-Sơ đồ diễn tả bản chất, không phải trình tự lời gọi nội bộ cố định. Hibernate có persistence context, ActionQueue, entity insert/update/delete actions, SQL generation và JDBC coordinator; ID generator có thể lấy sequence trước các bước insert. Với entity đã managed và association đổi, owning side dirty checking giúp Hibernate tạo `UPDATE` FK thích hợp khi flush.
+The diagram illustrates the essence, not a fixed internal call sequence. Hibernate has a persistence context, ActionQueue, entity insert/update/delete actions, SQL generation, and a JDBC coordinator; ID generators may fetch sequences before the insert steps. For already-managed entities whose association changes, owning-side dirty checking lets Hibernate generate the appropriate FK `UPDATE` at flush.
 
-### Khi nào SQL chạy?
+### When does the SQL run?
 
-Gọi `order.addLine(line)` chỉ cập nhật Java references. Khi session/context đang quản lý các entity liên quan, Hibernate sẽ phát hiện các thay đổi cần ghi và đồng bộ ở flush. Flush có thể xảy ra khi gọi tường minh `entityManager.flush()`, trước commit, hoặc trước một số query theo flush mode và query spaces.
+Calling `order.addLine(line)` only updates Java references. When the session/context manages the related entities, Hibernate detects the changes to write and synchronizes at flush. Flush can occur when explicitly calling `entityManager.flush()`, before commit, or before certain queries depending on flush mode and query spaces.
 
-**Flush không phải commit.** Sau flush thành công, transaction vẫn có thể rollback; khi đó cả row cha và row con mới insert đều bị hủy nếu chúng thuộc cùng transaction database.
+**Flush is not commit.** Even after a successful flush, the transaction can still roll back; in that case both the newly inserted parent row and child rows are rolled back if they belong to the same database transaction.
 
-## 19. Trường hợp entity con đã tồn tại hoặc detached
+## 19. Cases where the child entity already exists or is detached
 
-Không phải mọi `OrderLine` đưa vào list đều là entity mới:
+Not every `OrderLine` added to a list is a brand-new entity:
 
-| Trạng thái con | Ý nghĩa | Điều cần chú ý |
+| Child state | Meaning | What to watch out for |
 |---|---|---|
-| **Transient** | Object mới chưa được quản lý; chưa có hàng DB. | Cần persist con hoặc cascade PERSIST từ cha. |
-| **Managed** | Đang được persistence context quản lý. | Đổi `line.order` có thể được dirty checked và ghi FK ở flush. |
-| **Detached** | Object từng managed nhưng đã tách khỏi context. | Thay field không tự ghi; `persist()` có thể không hợp lệ, merge có ngữ nghĩa khác. |
-| **Removed** | Entity đã được đánh dấu xóa. | Không nên “cứu” bằng cách thêm lại vào collection và mong ORM bỏ lệnh DELETE trong mọi tình huống. |
+| **Transient** | New object not yet managed; no DB row yet. | Needs explicit persist on child or cascade PERSIST from parent. |
+| **Managed** | Currently managed by the persistence context. | Changing `line.order` can be dirty-checked and have its FK written at flush. |
+| **Detached** | Object previously managed but detached from the context. | Changing fields does not auto-write; `persist()` may be invalid, merge has different semantics. |
+| **Removed** | Entity already marked for deletion. | Do not “rescue” it by re-adding it to the collection and expecting the ORM to cancel the DELETE in all cases. |
 
-### Vì sao `merge()` cần thận trọng?
+### Why should `merge()` be used carefully?
 
 ~~~java
 PurchaseOrder managed = entityManager.merge(detachedOrder);
 ~~~
 
-`merge()` sao chép trạng thái của detached graph vào **managed instance được trả về**; nó không biến object `detachedOrder` ban đầu thành managed. Với `cascade = MERGE`, Hibernate còn duyệt các association liên quan. Nếu detached graph có collection thiếu con vì API client gửi danh sách không đầy đủ, việc merge cùng `orphanRemoval` có thể dẫn đến những thay đổi ngoài ý định.
+`merge()` copies the state of the detached graph into **the returned managed instance**; it does not turn the original `detachedOrder` object into a managed one. With `cascade = MERGE`, Hibernate also traverses related associations. If the detached graph has a collection missing children because an API client sent an incomplete list, merging with `orphanRemoval` can cause unintended changes.
 
-Đối với API cập nhật đơn hàng, thường dễ kiểm soát hơn khi:
+For order-update APIs, it is usually easier to control when you:
 
-1. Tải entity managed hiện tại trong transaction.
-2. Kiểm tra quyền và điều kiện nghiệp vụ.
-3. Gọi domain methods để thêm/sửa/xóa từng dòng có chủ đích.
-4. Commit transaction.
+1. Load the current managed entity inside a transaction.
+2. Check permissions and business conditions.
+3. Call domain methods to add/edit/remove each line deliberately.
+4. Commit the transaction.
 
-Không coi request DTO chứa một danh sách ID là toàn bộ trạng thái quan hệ rồi gọi merge một cách máy móc, đặc biệt với aggregate có orphan removal.
+Do not treat a request DTO containing a list of IDs as the complete relationship state and call merge mechanically, especially on aggregates with orphan removal.
 
-## 20. Optimistic locking và xung đột khi sửa danh sách
+## 20. Optimistic locking and conflicts when editing the list
 
-Ví dụ `PurchaseOrder` đã có `@Version`:
+For instance, `PurchaseOrder` already has `@Version`:
 
 ~~~java
 @Version
 private long version;
 ~~~
 
-Version giúp Hibernate phát hiện các cập nhật cạnh tranh theo mapping và optimistic-locking semantics. Tuy nhiên, thay đổi một **inverse collection** `@OneToMany(mappedBy = "order")` không nên bị coi là luôn chắc chắn tăng version của cha ở mọi provider/configuration. Cột FK do phía con sở hữu; versioning đối với thay đổi collection/phía inverse phụ thuộc phạm vi optimistic locking và chi tiết mapping Hibernate.
+Version helps Hibernate detect concurrent updates according to mapping and optimistic-locking semantics. However, modifying an **inverse collection** `@OneToMany(mappedBy = "order")` should not be assumed to always guarantee incrementing the parent's version in every provider/configuration. The FK column is owned by the child side; versioning for collection/inverse-side changes depends on the optimistic locking scope and Hibernate mapping details.
 
-Ví dụ hai người cùng thêm dòng vào một đơn:
+For example, two users add lines to an order concurrently:
 
 ~~~text
-Transaction A: đọc order 101, thêm line A
-Transaction B: đọc order 101, thêm line B
+Transaction A: read order 101, add line A
+Transaction B: read order 101, add line B
 Transaction A: commit
 Transaction B: commit
 ~~~
 
-Trong nhiều mô hình DB, cả hai dòng mới có thể được insert thành công nếu không vi phạm ràng buộc riêng; điều này chưa chắc là lỗi. Nhưng nếu nghiệp vụ yêu cầu “mỗi đơn chỉ tối đa N dòng” hoặc “không cho hai dòng cùng SKU”, transaction phải phối hợp concurrency control:
+In many DB models, both new lines can be inserted successfully if no separate constraint is violated; this is not necessarily a bug. However, if the business rule requires “at most N lines per order” or “no two lines with the same SKU”, transactions must coordinate concurrency control:
 
-- Constraint UNIQUE phù hợp, ví dụ `UNIQUE(order_id, sku)` nếu nghiệp vụ thực sự cấm trùng SKU.
-- Optimistic/pessimistic locking tại aggregate hoặc bản ghi phù hợp.
-- Atomic update hoặc transaction isolation phù hợp khi kiểm tra điều kiện đếm.
+- Appropriate UNIQUE constraints, e.g., `UNIQUE(order_id, sku)` if the business truly forbids duplicate SKUs.
+- Optimistic/pessimistic locking on the aggregate or relevant record.
+- Atomic updates or appropriate transaction isolation when checking count conditions.
 
-**Chỉ có `@Version` trên cha không tự bảo vệ tất cả invariant ở bảng con** nếu thay đổi FK/collection không dẫn đến kiểm tra version theo cách ứng dụng tưởng. Nên thiết kế và kiểm chứng một đường ghi duy nhất phù hợp quy tắc nghiệp vụ.
+**Having `@Version` on the parent alone does not automatically protect all invariants in the child table** if FK/collection changes do not trigger a version check the way the application assumes. Design and verify a single write path suited to the business rules.
 
-## 21. Khi collection lớn: không cần tải tất cả con để biết số lượng
+## 21. When collections are large: no need to load all children to get the count
 
-Một `PurchaseOrder` có hàng nghìn `OrderLine` sẽ tạo collection lớn trong persistence context nếu bạn gọi `getLines()` để tải hết. Các thao tác như `contains()`/`size()` trên collection lazy có thể kích hoạt SQL hoặc initialization tùy Hibernate và collection implementation.
+A `PurchaseOrder` with thousands of `OrderLine`s will create a huge collection in the persistence context if you call `getLines()` to load them all. Operations like `contains()`/`size()` on a lazy collection may trigger SQL or initialization depending on Hibernate and the collection implementation.
 
-Nếu UI chỉ cần số dòng:
+If the UI only needs the line count:
 
 ~~~java
 Long count = entityManager.createQuery(
@@ -995,30 +995,30 @@ Long count = entityManager.createQuery(
  .getSingleResult();
 ~~~
 
-Nếu chỉ muốn xóa một con đã biết ID, có thể tải con trong transaction, xác minh nó thuộc cha dự kiến, rồi xóa qua domain method/`remove()` phù hợp. Đừng bắt buộc load toàn bộ collection trong mọi endpoint nếu không cần.
+If you only want to delete a child whose ID is already known, you can load the child in the transaction, verify it belongs to the expected parent, and then delete it via the appropriate domain method/`remove()`. Do not force loading the entire collection on every endpoint when unnecessary.
 
-### Xử lý batch
+### Batch processing
 
-Khi thêm hàng nghìn con, batching có thể hữu ích:
+When inserting thousands of children, batching can be helpful:
 
 ~~~properties
 hibernate.jdbc.batch_size=50
 hibernate.order_inserts=true
 ~~~
 
-Generator ID kiểu `SEQUENCE` và các lệnh insert cùng shape giúp cơ hội JDBC batching cao hơn. Với `IDENTITY`, insert batching entity thường bị hạn chế vì DB sinh khóa khi insert. Khả năng batching còn phụ thuộc mapping, driver và flush boundaries. `@OneToMany(mappedBy)` tự nó không đảm bảo mọi insert được gom batch.
+A `SEQUENCE` ID generator and insert statements of the same shape increase the likelihood of JDBC batching. With `IDENTITY`, entity insert batching is typically limited because the DB generates keys on insert. Batchability also depends on mapping, driver, and flush boundaries. `@OneToMany(mappedBy)` by itself does not guarantee every insert will be batched.
 
-Khi xử lý batch lớn, cân nhắc `flush()`/`clear()` theo lô và việc tách entity khỏi persistence context. Với graph cha–con, clear giữa chừng có thể tách parent mà phần code sau vẫn cần cascade; phải tổ chức transaction và object state cẩn thận, không áp dụng một vòng lặp flush/clear máy móc.
+When processing large batches, consider periodic `flush()`/`clear()` in chunks and detaching entities from the persistence context. With parent–child graphs, clearing mid-way can detach the parent while later code still needs cascade; organize transactions and object state carefully rather than applying a flush/clear loop mechanically.
 
-## 22. Serialization API và vòng tham chiếu hai chiều
+## 22. API serialization and bidirectional reference cycles
 
-Nếu trả thẳng entity cho JSON serializer, quan hệ hai chiều có thể tạo một chuỗi đệ quy:
+If you return an entity directly to a JSON serializer, bidirectional associations can create a recursive loop:
 
 ~~~text
 Order -> lines[0] -> order -> lines[0] -> order -> ...
 ~~~
 
-Ngoài vấn đề vòng tham chiếu, serializer có thể kích hoạt lazy loading sau khi session đã đóng. Do đó với API nên cân nhắc chuyển sang DTO:
+Beyond reference cycles, the serializer can trigger lazy loading after the session has closed. Therefore, for APIs consider converting to DTOs:
 
 ~~~java
 public record OrderLineView(Long id, String sku, int quantity) {}
@@ -1030,7 +1030,7 @@ public record OrderView(
 ) {}
 ~~~
 
-Tạo DTO khi còn trong transaction:
+Build the DTO while still inside the transaction:
 
 ~~~java
 OrderView view = new OrderView(
@@ -1044,11 +1044,11 @@ OrderView view = new OrderView(
 );
 ~~~
 
-Có thể cấu hình Jackson với các annotation xử lý back-reference hoặc identity, nhưng chúng liên quan đến serialization, **không thay đổi owning side/FK của JPA**. DTO còn giúp giới hạn dữ liệu API, tránh lộ thông tin nhạy cảm và kiểm soát truy vấn được thực hiện ở service layer.
+Jackson can be configured with annotations handling back-references or identity, but those concern serialization and **do not change JPA's owning side/FK**. DTOs also help bound API payloads, avoid exposing sensitive data, and keep queries controlled in the service layer.
 
-## 23. Test quan hệ hai chiều như thế nào?
+## 23. How to test a bidirectional association?
 
-Trong một integration test dùng database thật hoặc test database tương thích, hãy tạo một cha và hai con, flush, clear, rồi đọc lại để xác minh **cả dữ liệu database và object graph**:
+In an integration test using a real database or compatible test database, create one parent and two children, flush, clear, and then reload to verify **both database data and the object graph**:
 
 ~~~java
 EntityTransaction tx = entityManager.getTransaction();
@@ -1065,7 +1065,7 @@ entityManager.persist(order);
 entityManager.flush();
 Long orderId = order.getId();
 
-entityManager.clear(); // lần đọc tiếp không dùng object managed cũ
+entityManager.clear(); // next read does not reuse old managed objects
 
 PurchaseOrder reloaded =
     entityManager.find(PurchaseOrder.class, orderId);
@@ -1079,9 +1079,9 @@ for (OrderLine line : reloaded.getLines()) {
 tx.commit();
 ~~~
 
-Nếu môi trường tắt Java assertions, cần dùng assertion API của JUnit/AssertJ để kết quả test không phụ thuộc cờ `-ea`. Đoạn mã trên minh họa trình tự và invariant, không thay thế một test class/framework hoàn chỉnh.
+If the environment disables Java assertions, use JUnit/AssertJ assertion APIs so test outcomes do not depend on the `-ea` flag. The snippet above illustrates the sequence and invariants, not a replacement for a complete test class/framework.
 
-### Xác minh cột FK trực tiếp
+### Verify the FK column directly
 
 ~~~sql
 SELECT l.id, l.order_id, l.sku
@@ -1090,62 +1090,62 @@ WHERE l.order_id = :order_id
 ORDER BY l.id;
 ~~~
 
-Kết quả phải có hai dòng cùng `order_id` trùng khóa cha. Đây là bằng chứng rõ ràng rằng FK được lưu ở **bảng nhiều**. Nếu chỉ nhìn collection trong bộ nhớ, bạn có thể bỏ sót trường hợp hai phía Java chưa đồng bộ.
+The result must show two rows with `order_id` matching the parent's key. This is clear proof that the FK is stored in **the many-side table**. Looking only at the in-memory collection can miss cases where the two Java sides were not synchronized.
 
-### Test remove/orphanRemoval
+### Testing remove/orphanRemoval
 
-Trong transaction mới, tải đơn và collection, gọi `removeLine(first)` trên một phần tử managed, flush, clear và query lại:
+In a new transaction, load the order and collection, call `removeLine(first)` on a managed element, flush, clear, and re-query:
 
-- Collection cha giảm một phần tử.
-- Với `orphanRemoval = true`, row con bị xóa khỏi `order_line`.
-- Hàng cha vẫn tồn tại.
-- Không có dòng con nào tham chiếu FK sai.
+- The parent collection shrinks by one element.
+- With `orphanRemoval = true`, the child row is deleted from `order_line`.
+- The parent row still exists.
+- No child row references an invalid FK.
 
-### Test constraint
+### Testing constraints
 
-Thử persist `OrderLine` có `order = null` trong schema `order_id NOT NULL`. Dự kiến Hibernate hoặc DB từ chối khi flush. Sau lỗi, rollback và kết thúc persistence context; không tiếp tục dùng một session/transaction vừa gặp lỗi constraint.
+Attempt to persist an `OrderLine` with `order = null` in an `order_id NOT NULL` schema. Expect Hibernate or the DB to reject it at flush. After the error, roll back and close the persistence context; do not keep using a session/transaction that has just encountered a constraint error.
 
-## 24. Các lỗi mapping và cách xác định nguyên nhân
+## 24. Mapping mistakes and how to diagnose their causes
 
-| Hiện tượng | Nguyên nhân thường gặp | Hướng kiểm tra |
+| Symptom | Common cause | What to check |
 |---|---|---|
-| Thêm child vào list nhưng DB ghi `order_id = NULL` | Chỉ sửa inverse collection, không gán `child.order` | Dùng helper cập nhật cả hai phía; kiểm tra owning side trước flush. |
-| Hibernate báo lỗi `mappedBy` | Tên trong `mappedBy` không đúng property ở child | Dùng tên field Java của `@ManyToOne`, không dùng tên cột SQL. |
-| Có bảng nối ngoài dự kiến | Ánh xạ one-to-many một chiều hoặc cấu hình không khai báo đúng `mappedBy`/`JoinColumn` | Kiểm tra mapping cả hai entity và schema generation. |
-| Xóa khỏi list nhưng row vẫn còn | `orphanRemoval = false` hoặc owning side không đổi | Xác định nghiệp vụ detach hay delete; mapping/schema nullability phải khớp. |
-| Xóa child làm lỗi FK hoặc xóa nhầm cha | Cascade REMOVE đặt từ child lên parent hoặc phụ thuộc khác | Kiểm tra chiều cascade, delete constraints và graph liên quan. |
-| Query 100 cha phát sinh hơn 100 câu SQL | N+1 lazy collections | Dùng fetch join/batch fetching/projection phù hợp. |
-| `LazyInitializationException` ở controller | Collection chưa tải sau khi session đóng | Load dữ liệu/DTO trong transaction. |
-| JSON serialize đệ quy vô hạn | Hai chiều parent -> children -> parent | Dùng DTO hoặc cấu hình serializer có chủ đích. |
-| Vừa chuyển child sang cha mới đã bị xóa | `orphanRemoval` ở cha cũ làm child thành orphan | Dùng mô hình không orphan removal nếu cho phép reparent, hoặc thiết kế chuyển khác. |
-| `ConstraintViolationException` khi persist child | FK chưa có parent, FK null, schema constraint không khớp | Kiểm tra `child.order`, thứ tự flush và cascade persist/ID strategy. |
-| Collection trong Java khác DB mặc dù FK đúng | Chỉ sửa owning side mà không cập nhật inverse collection đang loaded | Dùng domain helper và refresh/reload khi cần. |
+| Adding child to list writes `order_id = NULL` in DB | Only mutated inverse collection without setting `child.order` | Use helpers updating both sides; inspect owning side before flush. |
+| Hibernate reports a `mappedBy` error | Name in `mappedBy` does not match property on child | Use the Java field name of `@ManyToOne`, not the SQL column name. |
+| Unexpected join table exists | Unidirectional one-to-many mapping or configuration not properly declaring `mappedBy`/`JoinColumn` | Check mappings on both entities and schema generation. |
+| Removing from list leaves row in DB | `orphanRemoval = false` or owning side unchanged | Decide whether business rule is detach or delete; mapping/schema nullability must match. |
+| Deleting child causes FK error or accidentally deletes parent | Cascade REMOVE placed from child to parent or other dependencies | Check cascade direction, delete constraints, and related graph. |
+| Querying 100 parents produces over 100 SQL statements | N+1 lazy collections | Use fetch join/batch fetching/projection as appropriate. |
+| `LazyInitializationException` in controller | Collection unloaded after session closes | Load data/DTO inside transaction. |
+| JSON serialization recurses infinitely | Bidirectional parent -> children -> parent | Use DTOs or configure serializer deliberately. |
+| Moving child to new parent deletes it | `orphanRemoval` on old parent turns child into orphan | Use a model without orphan removal if reparenting is allowed, or design transfer differently. |
+| `ConstraintViolationException` on child persist | Parent not yet persisted, null FK, schema constraint mismatch | Check `child.order`, flush order, and cascade persist/ID strategy. |
+| Java collection differs from DB even though FK is right | Only mutated owning side without updating loaded inverse collection | Use domain helpers and refresh/reload when needed. |
 
-### Sai lầm: đặt `@JoinColumn` trên phía inverse
+### Mistake: placing `@JoinColumn` on the inverse side
 
 ~~~java
 @OneToMany(mappedBy = "order")
-@JoinColumn(name = "order_id") // Cấu hình chồng lấn ownership
+@JoinColumn(name = "order_id") // Overlapping ownership configuration
 private List<OrderLine> lines;
 ~~~
 
-Đây không phải cách chuẩn để mô hình hóa quan hệ hai chiều một FK. `mappedBy` nói rằng collection không sở hữu association; `@JoinColumn` thường dùng tại owning side. Hãy đặt `@JoinColumn(name = "order_id")` ở field `OrderLine.order` và để collection phía cha chỉ dùng `mappedBy = "order"`.
+This is not the standard way to model a single-FK bidirectional association. `mappedBy` states the collection does not own the association; `@JoinColumn` is normally placed on the owning side. Place `@JoinColumn(name = "order_id")` on `OrderLine.order` and keep only `mappedBy = "order"` on the parent collection.
 
-### Sai lầm: nhầm `mappedBy` với cascade
+### Mistake: confusing `mappedBy` with cascade
 
-`mappedBy` là metadata **quan hệ**. Nó không tự bật cascade persist/remove, không tự xóa orphan và không tự điều khiển fetch mode. Các hành vi này cần được quyết định bằng annotation riêng.
+`mappedBy` is **relationship** metadata. It does not automatically enable cascade persist/remove, does not automatically delete orphans, and does not automatically control fetch mode. These behaviors must be decided using their own annotations.
 
-## 25. So sánh ba cách biểu diễn one-to-many
+## 25. Comparing three ways to represent one-to-many
 
-| Mô hình | Mapping | FK/Join table | Điểm đáng chú ý |
+| Model | Mapping | FK/Join table | Notable points |
 |---|---|---|---|
-| Chỉ một chiều từ con | `@ManyToOne @JoinColumn` ở con | FK ở bảng con | Đơn giản nếu không cần `parent.getChildren()`. |
-| Hai chiều | `@OneToMany(mappedBy)` ở cha + `@ManyToOne @JoinColumn` ở con | FK ở bảng con | Điều hướng hai chiều; owning side là con; phải đồng bộ Java references. |
-| Một chiều từ cha | `@OneToMany` ở cha, không có `mappedBy` | Có thể dùng join table mặc định hoặc FK nếu chỉ rõ `@JoinColumn` | SQL/lifecycle/chi phí có thể khác; cha là phía sở hữu theo mapping cụ thể. |
+| Unidirectional from child only | `@ManyToOne @JoinColumn` on child | FK in child table | Simple if `parent.getChildren()` is not needed. |
+| Bidirectional | `@OneToMany(mappedBy)` on parent + `@ManyToOne @JoinColumn` on child | FK in child table | Bidirectional navigation; owning side is child; must sync Java references. |
+| Unidirectional from parent | `@OneToMany` on parent, no `mappedBy` | May use default join table or FK if `@JoinColumn` is specified | SQL/lifecycle/cost can differ; parent is the owning side per specific mapping. |
 
-### Khi chỉ cần truy vấn từ cha, có nhất thiết phải khai báo collection?
+### When you only need to query from the parent, must you declare a collection?
 
-Không. Có thể giữ quan hệ chỉ ở phía con:
+No. You can keep the association only on the child side:
 
 ~~~java
 @ManyToOne(fetch = FetchType.LAZY)
@@ -1153,7 +1153,7 @@ Không. Có thể giữ quan hệ chỉ ở phía con:
 private PurchaseOrder order;
 ~~~
 
-Khi cần các dòng của đơn:
+When you need an order's lines:
 
 ~~~java
 List<OrderLine> lines = entityManager.createQuery(
@@ -1163,31 +1163,31 @@ List<OrderLine> lines = entityManager.createQuery(
  .getResultList();
 ~~~
 
-Cách này bỏ bớt việc quản lý collection inverse trong Java. Chỉ thêm `@OneToMany(mappedBy)` khi object graph cần truy cập/điều khiển collection một cách thực chất, không chỉ vì database có FK.
+This eliminates managing the inverse collection in Java. Only add `@OneToMany(mappedBy)` when the object graph genuinely needs to access or control the collection, not merely because the database has an FK.
 
-## 26. Quy trình thiết kế quan hệ một–nhiều hai chiều
+## 26. Design workflow for a bidirectional one-to-many relationship
 
-Trước khi viết annotation, xác định:
+Before writing annotations, determine:
 
-1. **Mối quan hệ trong domain:** Một cha có bao nhiêu con? Mỗi con có bắt buộc có cha? Có được di chuyển con giữa các cha không?
-2. **Schema:** FK nằm ở bảng con, có `NOT NULL` không, có cần index/unique/check constraint không?
-3. **Owning side:** Field `@ManyToOne` trên con, `@JoinColumn` chỉ đúng cột FK.
-4. **Inverse side:** `@OneToMany(mappedBy = "tênFieldChaTrongCon")` trên cha.
-5. **Đồng bộ references:** Domain methods cập nhật cả list và field `child.parent`; hạn chế public mutation ở hai nơi khác nhau.
-6. **Lifecycle:** Con sống độc lập hay thuộc hoàn toàn cha? Chọn cascade và orphanRemoval theo nghiệp vụ.
-7. **Fetch plan:** Mặc định lazy ở phía collection, chủ động fetch cha hoặc con khi cần, tránh N+1 và lazy loading ngoài transaction.
-8. **Transaction và concurrency:** Persist/update/delete trong transaction; kiểm tra optimistic locking, FK, unique constraint và các invariant có đồng thời.
-9. **Kiểm chứng:** Flush, clear, load lại, đối chiếu SQL/DB và kiểm tra cả hai hướng Java sau mỗi thao tác tạo, đổi cha và xóa.
+1. **Relationship in the domain:** How many children can one parent have? Must every child have a parent? Can a child move between parents?
+2. **Schema:** FK resides in the child table; is it `NOT NULL`, and are index/unique/check constraints needed?
+3. **Owning side:** `@ManyToOne` field on the child, `@JoinColumn` pointing to the exact FK column.
+4. **Inverse side:** `@OneToMany(mappedBy = "parentFieldNameInChild")` on the parent.
+5. **Reference synchronization:** Domain methods update both the list and `child.parent`; restrict public mutation in two different places.
+6. **Lifecycle:** Do children live independently or belong wholly to the parent? Choose cascade and orphanRemoval based on business rules.
+7. **Fetch plan:** Default lazy on the collection side, deliberately fetch parent or children when needed, avoiding N+1 and lazy loading outside transactions.
+8. **Transactions and concurrency:** Persist/update/delete inside transactions; verify optimistic locking, FKs, unique constraints, and concurrent invariants.
+9. **Verification:** Flush, clear, reload, inspect SQL/DB, and verify both Java directions after every create, reparent, and delete operation.
 
-### Mô hình ghi nhớ
+### Mental model
 
 ~~~text
-Java phía một                    Java phía nhiều
+Java one side                    Java many side
 PurchaseOrder.lines              OrderLine.order
 @OneToMany(mappedBy="order")     @ManyToOne
         |                         @JoinColumn(name="order_id")
         |                                  |
-        +------ cùng một association ------+
+        +------ same association ----------+
                                            |
                                            v
                                 Database: order_line.order_id
@@ -1197,4 +1197,4 @@ PurchaseOrder.lines              OrderLine.order
                                 purchase_order.id
 ~~~
 
-**Hai chiều** có nghĩa cả cha và con đều có đường tham chiếu trong Java. **Một owning side** có nghĩa Hibernate dùng phía `@ManyToOne` để xác định giá trị FK ở database. Khi cả hai phía Java được đồng bộ, cascade/orphanRemoval được chọn theo vòng đời nghiệp vụ và transaction bảo vệ thao tác ghi, `@OneToMany(mappedBy)` trở thành một ánh xạ rõ ràng, dễ kiểm soát và hiệu quả cho quan hệ một–nhiều trong Hibernate.
+**Bidirectional** means both parent and child have reference paths in Java. **One owning side** means Hibernate uses the `@ManyToOne` side to determine the FK value in the database. When both Java sides are synchronized, cascade/orphanRemoval are chosen according to business lifecycle, and transactions protect write operations, `@OneToMany(mappedBy)` becomes a clear, controllable, and effective mapping for one-to-many associations in Hibernate.

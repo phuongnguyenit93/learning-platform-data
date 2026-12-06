@@ -1,64 +1,64 @@
-# Phân biệt non-root trong container với Docker rootless
+# Distinguishing Non-Root Inside a Container from Rootless Docker
 
-Một Dockerfile kết thúc bằng `USER 10001:10001` và lệnh `docker run --user 10001:10001` có thể khiến ứng dụng chạy như người dùng không đặc quyền **bên trong container**. Nhưng Docker daemon (`dockerd`) trên Linux host vẫn có thể chạy với quyền **root** và cho phép người có quyền truy cập Docker socket tạo container với những mount/đặc quyền nguy hiểm. Ngược lại, **Docker Rootless mode** chạy chính daemon và container runtime dưới một tài khoản host không phải root, sử dụng **Linux user namespaces**. Trong rootless mode, tiến trình bên trong container **vẫn có thể hiện `uid=0(root)`**, dù không có đặc quyền root của host.
+A Dockerfile ending with `USER 10001:10001` and a command `docker run --user 10001:10001` can make an application run as an unprivileged user **inside the container**. Yet the Docker daemon (`dockerd`) on the Linux host can still be running as **root**, allowing anyone with access to the Docker socket to create containers with dangerous mounts/privileges. Conversely, **Docker Rootless mode** runs the daemon and container runtime under a non-root host account using **Linux user namespaces**. In rootless mode, a process inside the container **can still display `uid=0(root)`**, even though it lacks host root privileges.
 
-Hai câu nói “container chạy non-root” và “Docker chạy rootless” vì vậy **không đồng nghĩa**, không thay thế và không loại trừ nhau. Có thể áp dụng **cả hai** để bảo vệ theo nhiều lớp.
+The two statements “the container runs non-root” and “Docker runs rootless” are therefore **not synonymous**—they neither replace nor exclude each other. **Both** can be applied together for defense in depth.
 
-Bài thuộc chương **Bảo mật container** của mô-đun Docker. Bạn sẽ phân tích ranh giới đặc quyền ở từng tầng: **ứng dụng → container user/UID/GID → Linux user namespace → Docker daemon/socket → host kernel/filesystem**. Nội dung có bảng so sánh bốn tổ hợp non-root/rootless, phân biệt thêm `userns-remap`, ví dụ Dockerfile/Compose, các phép kiểm tra an toàn bằng `id`, `docker inspect`, `docker info`, `/proc/self/uid_map` và những lab tự kiểm chứng trên host được phép.
+This lesson belongs to the **Container Security** chapter of the Docker module. You will analyze privilege boundaries across each layer: **application → container user/UID/GID → Linux user namespace → Docker daemon/socket → host kernel/filesystem**. The material includes a comparison matrix of the four non-root/rootless combinations, further differentiates `userns-remap`, provides Dockerfile/Compose examples, safe verification checks using `id`, `docker inspect`, `docker info`, `/proc/self/uid_map`, and self-verifying labs on authorized hosts.
 
-**Mục tiêu đầu ra:** phân biệt được ai thực sự chạy với quyền gì, giải thích vì sao chạy `docker` không cần `sudo` **không chứng minh** Rootless, nhận ra giới hạn của `USER` và Rootless, xử lý lỗi quyền trên bind mount/named volume, chọn chính sách runtime phù hợp và thu bằng chứng thay vì suy luận chỉ từ tên user.
+**Target outcomes:** distinguish who actually runs with what privileges, explain why running `docker` without `sudo` **does not prove** Rootless mode, recognize the limits of `USER` and Rootless, troubleshoot permission errors on bind mounts/named volumes, select appropriate runtime policies, and gather evidence instead of inferring from usernames alone.
 
-**Phạm vi:** Linux containers trên Docker Engine, đặc biệt host Linux native. Docker Desktop Windows/macOS chạy Docker Engine trong Linux VM/backend: “người dùng trên Windows/macOS không phải Administrator” **không tự chứng minh** daemon Linux rootless; cần phân biệt thêm Enhanced Container Isolation (ECI) và Docker Desktop VM. Các hướng dẫn về kernel, UID map và cgroups có thể thay đổi theo phiên bản, distro, rootless implementation và Docker context.
+**Scope:** Linux containers on Docker Engine, especially native Linux hosts. Docker Desktop on Windows/macOS runs Docker Engine inside a Linux VM/backend: “the Windows/macOS user is not an Administrator” **does not prove** the Linux daemon is rootless; Enhanced Container Isolation (ECI) and the Docker Desktop VM must also be distinguished. Guidance on kernels, UID maps, and cgroups may vary by version, distro, rootless implementation, and Docker context.
 
-## 1. Phân biệt ba chữ “root” ở ba tầng
+## 1. Distinguishing Three Meanings of “Root” Across Three Layers
 
-Trong Docker, “root” không chỉ là một nhãn người dùng. Muốn trả lời có quyền cao tới đâu, cần biết **trong namespace nào và đối với tài nguyên nào**:
+In Docker, “root” is not just a single user label. To determine how much privilege exists, you must know **in which namespace and over which resources**:
 
-| Tầng | Câu hỏi đúng | Bằng chứng |
+| Layer | Right Question | Evidence |
 | --- | --- | --- |
-| **Tiến trình trong container** | Process web chạy UID/GID nào? | `id`, `/proc/self/status`, Dockerfile `USER`, `docker inspect .Config.User` |
-| **Ánh xạ user namespace** | UID 0/10001 bên trong tương ứng UID nào bên ngoài namespace? | `cat /proc/self/uid_map`, `gid_map`, Docker/security configuration |
-| **Docker daemon/host** | `dockerd` và các runtime components có chạy dưới quyền host root không? Ai điều khiển socket? | `docker info`, Docker context/socket, host process/systemd nếu có quyền |
+| **Process inside container** | Which UID/GID does the web process run with? | `id`, `/proc/self/status`, Dockerfile `USER`, `docker inspect .Config.User` |
+| **User namespace mapping** | Which UID outside the namespace does internal UID 0/10001 correspond to? | `cat /proc/self/uid_map`, `gid_map`, Docker/security configuration |
+| **Docker daemon/host** | Do `dockerd` and runtime components run as host root? Who controls the socket? | `docker info`, Docker context/socket, host processes/systemd if authorized |
 
 ```mermaid
 flowchart TB
     USER["Developer / CI<br/>docker CLI"] --> SOCKET["Docker API socket/context"]
-    SOCKET --> DAEMON["dockerd: rootful hay rootless?"]
+    SOCKET --> DAEMON["dockerd: rootful or rootless?"]
     DAEMON --> RUNTIME["containerd / runtime"]
     RUNTIME --> NS["User namespace mapping<br/>container UID → host UID"]
-    NS --> PROCESS["Process ứng dụng<br/>USER 0 hoặc 10001"]
+    NS --> PROCESS["Application process<br/>USER 0 or 10001"]
     PROCESS --> DATA["Filesystem, network, volumes, kernel"]
     POLICY["Linux capabilities, seccomp, LSM,<br/>mount & cgroup permissions"] -.-> PROCESS
     POLICY -.-> DATA
 ```
 
-**Một câu hỏi bảo mật có ít nhất hai đáp án:** “UID trong container là gì?” và “UID đó có quyền gì đối với host?”. Chỉ nhìn `whoami`, hoặc chỉ nhìn người gọi CLI có dùng `sudo` hay không, đều chưa đủ.
+**A security question has at least two answers:** “What is the UID inside the container?” and “What privileges does that UID hold on the host?” Checking only `whoami`, or checking whether the CLI caller uses `sudo`, is insufficient.
 
-### Ví dụ của hai trường hợp tưởng giống nhau
+### Examples of Two Deceptively Similar Cases
 
-**Trường hợp A — non-root container với daemon rootful:**
-
-```text
-Host: dockerd thường chạy UID 0 (root)
-Container: Python chạy UID 10001
-Docker API socket: quyền điều khiển daemon vẫn rất mạnh
-```
-
-**Trường hợp B — rootless daemon với process root trong container:**
+**Case A — non-root container with a rootful daemon:**
 
 ```text
-Host: dockerd thuộc UID 1000 (người dùng thường; ví dụ)
-User namespace: container UID 0 ánh xạ tới host UID 1000
-Container: lệnh id có thể in uid=0(root)
+Host: dockerd typically runs as UID 0 (root)
+Container: Python runs as UID 10001
+Docker API socket: daemon control privileges remain very high
 ```
 
-Trong A, việc đặt `USER 10001` **không hạ đặc quyền của daemon**. Trong B, `id -u = 0` trong container **không đồng nghĩa root của host**. Hai kết luận quan trọng này phải được kiểm chứng qua context, daemon và UID mapping thực.
+**Case B — rootless daemon with a root process inside the container:**
 
-## 2. Non-root trong container là gì?
+```text
+Host: dockerd belongs to UID 1000 (regular user; example)
+User namespace: container UID 0 maps to host UID 1000
+Container: id command may print uid=0(root)
+```
 
-**Non-root container** trong ngữ cảnh ứng dụng nghĩa là tiến trình phục vụ nghiệp vụ chạy dưới một **UID khác 0 trong user namespace của container**, thường là UID cố định như 10001, có ít quyền filesystem và capabilities hơn root trong cùng namespace.
+In A, setting `USER 10001` **does not lower the daemon's privileges**. In B, `id -u = 0` inside the container **does not mean host root**. Both conclusions must be verified against the actual context, daemon, and UID mapping.
 
-Thiết lập phổ biến:
+## 2. What Is Non-Root Inside a Container?
+
+**Non-root container** in an application context means the business-workload process runs under a **non-zero UID inside the container's user namespace**, typically a fixed UID like 10001, holding fewer filesystem permissions and capabilities than root in that same namespace.
+
+Common setup:
 
 ```dockerfile
 FROM python:3.13-alpine
@@ -73,13 +73,13 @@ USER 10001:10001
 CMD ["python", "-u", "/app/server.py"]
 ```
 
-Hoặc ghi đè user tại runtime:
+Or overriding the user at runtime:
 
 ```bash
 docker run --rm --user 10001:10001 alpine:3.23 id
 ```
 
-Hoặc Compose:
+Or in Compose:
 
 ```yaml
 services:
@@ -89,157 +89,157 @@ services:
     command: ["id"]
 ```
 
-Đây là **đổi UID/GID của process bên trong container**, **không phải bật Docker Rootless mode**.
+This **changes the UID/GID of the process inside the container**, **not enabling Docker Rootless mode**.
 
-### 2.1. `USER`, `--user` và `user:` khác vị trí cấu hình
+### 2.1. `USER`, `--user`, and `user:` Differ in Configuration Layer
 
-| Cách cấu hình | Tầng | Hành vi |
+| Configuration Method | Layer | Behavior |
 | --- | --- | --- |
-| `USER app` hoặc `USER 10001:10001` trong Dockerfile | Image metadata | Đặt user mặc định cho lệnh `RUN` ở những bước build tiếp theo và cho process container khi chạy image |
-| `docker run --user 10001:10001` | Container runtime | Ghi đè user mặc định của image cho container đó |
-| `services.app.user: "10001:10001"` | Compose runtime | Chuyển thành user của service container qua Engine |
-| `docker exec --user 0 CONTAINER sh` | Tiến trình debug mới | Có thể chạy **một process exec khác** với UID 0; không chứng minh server gốc đang chạy root |
-| `docker run --userns=host` | User namespace (tầng khác) | Thay đổi cách cô lập UID theo cấu hình daemon, **không đồng nghĩa chọn user ứng dụng** |
+| `USER app` or `USER 10001:10001` in Dockerfile | Image metadata | Sets default user for subsequent `RUN` build steps and for container processes running the image |
+| `docker run --user 10001:10001` | Container runtime | Overrides the image's default user for that container |
+| `services.app.user: "10001:10001"` | Compose runtime | Passes the service container user to the Engine |
+| `docker exec --user 0 CONTAINER sh` | New debug process | Can run **a different exec process** with UID 0; does not prove the main server runs as root |
+| `docker run --userns=host` | User namespace (different layer) | Changes UID isolation per daemon configuration; **not equivalent to choosing an app user** |
 
-**Lưu ý:** nếu image đặt `USER app` nhưng người chạy có quyền với Docker daemon, họ vẫn có thể tạo một container khác từ image với `--user 0`, hoặc sửa Compose config. Không dùng Dockerfile `USER` như một ranh giới phân quyền đối với người đã kiểm soát Docker Engine.
+**Note:** if an image sets `USER app` but the runner has access to the Docker daemon, they can still start another container from that image with `--user 0` or edit Compose config. Never treat Dockerfile `USER` as a security boundary against someone who already controls Docker Engine.
 
-### 2.2. Tại sao chạy non-root có ích?
+### 2.2. Why Is Running Non-Root Useful?
 
-- Một process bị khai thác sẽ không mặc nhiên có quyền UID 0 trong namespace của nó.
-- Giảm khả năng ghi vào đường dẫn root-owned của image và các mount không cấp quyền.
-- Giảm phạm vi tác động của lỗi “ghi nhầm vào filesystem” hay thao tác với file thuộc user khác.
-- Tạo điều kiện cho chính sách least privilege, read-only filesystem, drop capabilities, network/mount restrictions.
+- An exploited process does not automatically hold UID 0 privileges in its namespace.
+- Reduces the chance of writing to root-owned image paths and ungranted mounts.
+- Reduces blast radius from “accidental filesystem write” bugs or tampering with another user's files.
+- Enables least-privilege policies, read-only filesystems, dropped capabilities, and network/mount restrictions.
 
-Nhưng **non-root không phải sandbox tuyệt đối**. Process vẫn có thể đọc bí mật mà chính user của nó được cấp, kết nối mạng được phép, ghi volume có quyền, khai thác lỗ hổng kernel/runtime hoặc lợi dụng Docker socket nếu được mount/cấp quyền.
+Yet **non-root is not an absolute sandbox**. The process can still read secrets accessible to its own user, reach permitted networks, write to permitted volumes, exploit kernel/runtime bugs, or abuse a mounted/accessible Docker socket.
 
-### 2.3. Không đồng nhất “không root” với “không thể làm điều nguy hiểm”
+### 2.3. Do Not Equate “Not Root” with “Cannot Do Harm”
 
-Một non-root app vẫn có thể:
+A non-root app can still:
 
-- Xóa toàn bộ file trong volume mà UID của nó sở hữu.
-- Gửi dữ liệu nhạy cảm ra mạng nếu egress không được hạn chế.
-- Kết nối database bằng credential của app và thay đổi bảng/dữ liệu.
-- Tạo quá nhiều processes/threads hoặc dùng hết tài nguyên nếu thiếu giới hạn.
-- Thực thi code tùy ý bằng quyền ứng dụng nếu tồn tại lỗ hổng.
+- Delete every file in a volume owned by its UID.
+- Exfiltrate sensitive data over the network if egress is unrestricted.
+- Connect to databases with app credentials and alter tables/data.
+- Spawn excessive processes/threads or exhaust resources if limits are missing.
+- Execute arbitrary code with app privileges if a vulnerability exists.
 
-Do đó, **ít quyền filesystem không thay thế** kiểm soát secrets, network segmentation, read-only mounts, cgroup limits và bản vá ứng dụng.
+Therefore, **low filesystem privilege does not replace** secrets control, network segmentation, read-only mounts, cgroup limits, and application patches.
 
-## 3. Docker Rootless mode là gì?
+## 3. What Is Docker Rootless Mode?
 
-**Docker Rootless mode** là chế độ chạy **Docker daemon và các container trong một user namespace dưới danh tính host không phải root** nhằm giảm tác động khi có lỗ hổng ở daemon/container runtime.
+**Docker Rootless mode** runs the **Docker daemon and containers inside a user namespace under a non-root host identity** to reduce impact if a vulnerability occurs in the daemon or container runtime.
 
-Trong mô hình Linux rootful thông thường:
+In a standard rootful Linux setup:
 
 ```text
 Docker CLI -> /var/run/docker.sock -> dockerd (host root)
                                     -> containers/runtime
 ```
 
-Trong rootless mode phổ biến:
+In a typical rootless setup:
 
 ```text
 Docker CLI -> /run/user/<UID>/docker.sock
-             -> dockerd (host user không phải root)
-             -> runtime + containers trong user namespace
+             -> dockerd (non-root host user)
+             -> runtime + containers inside user namespace
 ```
 
-Docker Rootless dựa vào **Linux user namespace** và thường cần cơ chế phụ như `rootlesskit`, network stack người dùng và ánh xạ subordinate UIDs/GIDs. Người dùng có thể điều khiển Docker daemon của **chính tài khoản đó** mà không cần daemon host root.
+Docker Rootless relies on **Linux user namespaces** and typically requires helpers like `rootlesskit`, a user-space network stack, and subordinate UID/GID mappings. Users can manage the Docker daemon of **their own account** without a host-root daemon.
 
-### 3.1. Những gì thay đổi ở Rootless
+### 3.1. What Changes in Rootless Mode
 
-- Daemon không chạy với quyền host root theo cơ chế rootless bình thường.
-- Container processes được cô lập theo user namespaces; root trong container không tự có quyền host root.
-- Docker socket thường nằm dưới `$XDG_RUNTIME_DIR/docker.sock` (ví dụ `/run/user/1000/docker.sock`).
-- Docker data root mặc định thường nằm ở `~/.local/share/docker`; daemon config tại `~/.config/docker`, **khác** client config `~/.docker`.
-- Network/port publishing, cgroups, storage drivers và bind mounts có thể có **giới hạn hoặc khác biệt** so với rootful daemon.
+- The daemon does not run with host root privileges under normal rootless operation.
+- Container processes are isolated via user namespaces; root inside the container does not automatically grant host root.
+- The Docker socket typically resides under `$XDG_RUNTIME_DIR/docker.sock` (e.g., `/run/user/1000/docker.sock`).
+- Default Docker data-root typically resides in `~/.local/share/docker`; daemon config at `~/.config/docker`, **distinct** from client config `~/.docker`.
+- Networking/port publishing, cgroups, storage drivers, and bind mounts may have **limitations or differences** compared to a rootful daemon.
 
-**Không nhầm:** Rootless không có nghĩa mọi process container đều chạy UID khác 0. Rootless làm **dịch chuyển ranh giới đặc quyền ra khỏi host root**; vẫn nên chạy ứng dụng bằng user non-root để giảm đặc quyền **bên trong namespace**.
+**Do not confuse them:** Rootless does not mean every container process runs with a non-zero UID. Rootless **shifts the privilege boundary away from host root**; applications should still run as a non-root user to reduce privileges **inside the namespace**.
 
-### 3.2. Tiền đề của Rootless trên Linux
+### 3.2. Prerequisites for Rootless on Linux
 
-Theo tài liệu Docker Engine, việc cài rootless mode thường cần:
+Per Docker Engine documentation, installing rootless mode typically requires:
 
-- Kernel/distro cho phép tạo user namespaces theo chính sách hiện hành.
-- `newuidmap` và `newgidmap`, và dải subordinate UIDs/GIDs phù hợp trong `/etc/subuid`, `/etc/subgid`.
-- Runtime/daemon cùng helper và cấu hình network/overlay filesystem phù hợp.
-- Với resource constraints qua cgroup, cần **cgroup v2 + systemd/delegation** theo hỗ trợ của môi trường.
+- Kernel/distro allowing user namespace creation per current policy.
+- `newuidmap` and `newgidmap`, plus appropriate subordinate UID/GID ranges in `/etc/subuid` and `/etc/subgid`.
+- Compatible runtime/daemon, helpers, and network/overlay filesystem configuration.
+- For cgroup-based resource constraints, **cgroup v2 + systemd/delegation** as supported by the environment.
 
-**Không tự thay đổi sysctl, user namespace policies, `/etc/subuid`, Docker system daemon hoặc firewall trên máy dùng chung** chỉ để hoàn thành bài. Lab sẽ ưu tiên kiểm tra trạng thái sẵn có; phần cài đặt Rootless được mô tả như một quy trình do quản trị viên phê duyệt.
+**Do not modify sysctl, user namespace policies, `/etc/subuid`, the system Docker daemon, or firewalls on shared machines** just to complete this lesson. Labs prioritize checking existing status; Rootless installation is described as an administrator-approved process.
 
-### 3.3. Rootless vẫn không phải VM
+### 3.3. Rootless Is Still Not a VM
 
-Rootless hạn chế đặc quyền theo user namespaces, nhưng containers vẫn phụ thuộc kernel Linux và các cơ chế cô lập khác. Nó **không thay thế hypervisor/VM**, seccomp, AppArmor/SELinux, cập nhật kernel, kiểm soát supply chain hay chính sách truy cập Docker API.
+Rootless constrains privileges via user namespaces, yet containers still depend on the Linux kernel and other isolation layers. It **does not replace hypervisors/VMs**, seccomp, AppArmor/SELinux, kernel patching, supply-chain controls, or Docker API access policies.
 
-## 4. So sánh bốn tổ hợp ứng dụng và daemon
+## 4. Comparing the Four Application and Daemon Combinations
 
-Bạn có thể áp dụng non-root trong container **có hoặc không có** Rootless Docker. Ma trận:
+You can run non-root inside a container **with or without** Rootless Docker. Matrix:
 
-| Docker daemon | User của process bên trong container | Trạng thái | Đánh giá |
+| Docker Daemon | Container Process User | State | Assessment |
 | --- | --- | --- | --- |
-| **Rootful** (dockerd host root) | **root / UID 0** | Cấu hình phổ biến trong nhiều image cũ | Cần hardening mạnh, rủi ro cao hơn nếu container/daemon bị xâm nhập |
-| **Rootful** | **non-root / UID 10001** | Chạy app least privilege | **Giảm đặc quyền ứng dụng**, nhưng Docker daemon vẫn host root |
-| **Rootless** (dockerd host user) | **root / UID 0** | Root trong container **được map**, không phải host root | Giảm rủi ro đặc quyền daemon/host; app vẫn root trong namespace |
-| **Rootless** | **non-root / UID 10001** | Hai lớp hạn chế phối hợp | Lựa chọn tốt khi host/runtime/workload hỗ trợ, vẫn cần hardening khác |
+| **Rootful** (host root dockerd) | **root / UID 0** | Common in many legacy images | Needs strong hardening; higher risk if container/daemon is compromised |
+| **Rootful** | **non-root / UID 10001** | Least-privilege app execution | **Reduces app privileges**, yet Docker daemon remains host root |
+| **Rootless** (host user dockerd) | **root / UID 0** | Container root is **mapped**, not host root | Reduces daemon/host privilege risk; app remains root within namespace |
+| **Rootless** | **non-root / UID 10001** | Two complementary restriction layers | Strong option when host/runtime/workload support it; still needs other hardening |
 
-Hãy phân biệt **rootful/rootless của daemon** (quyền quản trị Docker ở host) với **root/non-root của container process** (quyền tiến trình bên trong namespace).
+Separate **daemon rootful/rootless** (Docker admin privilege on the host) from **container process root/non-root** (process privilege inside the namespace).
 
-### Một phép kiểm tra không đủ
+### An Insufficient Test
 
 ```bash
-# Ví dụ cùng xuất uid=10001 cả trên daemon rootful và rootless:
+# Prints uid=10001 identically on both rootful and rootless daemons:
 docker run --rm --user 10001:10001 alpine:3.23 id
 ```
 
-Lệnh này **không cho biết dockerd có rootless hay không**. Phải đọc Docker context/daemon security options và ánh xạ namespace riêng. Tương tự:
+This command **does not tell you whether `dockerd` is rootless**. You must inspect the Docker context/daemon security options and namespace mapping separately. Likewise:
 
 ```bash
-# Có thể in uid=0 ngay cả khi daemon rootless:
+# Can print uid=0 even when the daemon is rootless:
 docker run --rm alpine:3.23 id
 ```
 
-`uid=0(root)` không tự chứng minh tiến trình có **quyền host root**.
+`uid=0(root)` does not prove the process holds **host root privileges**.
 
-## 5. Sự khác biệt giữa Rootless mode và `userns-remap`
+## 5. Differences Between Rootless Mode and `userns-remap`
 
-Docker Engine có một chế độ khác tên **`userns-remap`**. Nó cũng dùng Linux user namespaces để **map UID root bên trong container sang UID không đặc quyền ở host**, nhưng **Docker daemon vẫn chạy bằng host root**.
+Docker Engine has another mode called **`userns-remap`**. It also uses Linux user namespaces to **map root UID inside containers to an unprivileged UID on the host**, yet **the Docker daemon still runs as host root**.
 
-| Khía cạnh | Không user namespace remap | `userns-remap` | Rootless Docker |
+| Aspect | No User Namespace Remap | `userns-remap` | Rootless Docker |
 | --- | --- | --- | --- |
-| UID daemon trên Linux host | root (thông thường) | **root** | **User không phải root** |
-| Root trong container có UID host nào? | Thường là UID 0 nếu không có mapping | Subordinate UID được cấp cho remap user | UID của tài khoản host chạy rootless daemon |
-| Container UID khác 0 | Cùng UID số ở host nếu không remap | Mapping vào subordinate range | Mapping vào subordinate range theo quy tắc rootless |
-| Phạm vi bảo vệ tăng lên | Namespaces/capabilities khác | Cô lập UID container khỏi host UID 0 | Cô lập **cả daemon lẫn containers** khỏi host root |
-| Docker API socket | Thường do rootful daemon quản lý | Vẫn là rootful daemon API | Socket riêng của user theo rootless config |
-| Cấu hình triển khai | Docker rootful mặc định | `userns-remap` trong daemon config | Rootless daemon/user service riêng |
-| Rủi ro còn lại | Daemon host-root; app có thể root | **Daemon vẫn host-root** | App/namespace và kernel vẫn cần hardening |
+| Daemon UID on Linux host | root (typically) | **root** | **Non-root user** |
+| Host UID of container root | Typically UID 0 if unmapped | Subordinate UID assigned to remap user | UID of the host account running the rootless daemon |
+| Non-zero container UID | Same numeric UID on host if unmapped | Mapped into subordinate range | Mapped into subordinate range per rootless rules |
+| Increased protection scope | Other namespaces/capabilities | Isolates container UIDs from host UID 0 | Isolates **both daemon and containers** from host root |
+| Docker API socket | Typically managed by rootful daemon | Still a rootful daemon API | Per-user socket per rootless config |
+| Deployment configuration | Default rootful Docker | `userns-remap` in daemon config | Separate rootless daemon/user service |
+| Remaining risk | Host-root daemon; app may be root | **Daemon remains host-root** | App/namespace and kernel still need hardening |
 
-**Không gọi `userns-remap` là Rootless.** Đó là hai mô hình threat boundary khác nhau, dù cùng dựa vào user namespace.
+**Never call `userns-remap` Rootless.** They represent different threat boundaries even though both rely on user namespaces.
 
-### 5.1. User namespace ánh xạ UID như thế nào?
+### 5.1. How Does a User Namespace Map UIDs?
 
-Ví dụ **minh họa** với host user UID 1000 và subordinate range bắt đầu ở 231072:
+**Illustrative** example with host user UID 1000 and a subordinate range starting at 231072:
 
-| UID trong container | Rootful không userns | `userns-remap` | Docker Rootless |
+| UID Inside Container | Rootful Without userns | `userns-remap` | Docker Rootless |
 | --- | --- | --- | --- |
 | 0 | Host UID 0 | Host UID 231072 | Host UID **1000** |
 | 1 | Host UID 1 | Host UID 231073 | Host UID **231072** |
 | 10001 | Host UID 10001 | Host UID 241073 | Host UID **241072** |
 
-Đây là mô hình theo quy tắc ánh xạ hiện hành khi dùng **một contiguous subordinate range phù hợp**; máy thật có thể có ranges khác. Docker Rootless thường map **container UID 0 → host UID của người chạy daemon**, còn các UID 1 trở lên → subordinate range; `userns-remap` map **container UID 0 → subordinate UID đầu dải**. GIDs tương tự qua `/etc/subgid`.
+This models current mapping rules using **a single suitable contiguous subordinate range**; real machines may have different ranges. Docker Rootless typically maps **container UID 0 → host UID of the user running the daemon**, and UID 1 onward → the subordinate range; `userns-remap` maps **container UID 0 → the first subordinate UID**. GIDs follow analogously via `/etc/subgid`.
 
-**Hệ quả thực tế:** một host directory thuộc sở hữu user UID 1000 có thể được nhìn thấy là **root (UID 0) bên trong rootless container**. Nếu process trong container lại chạy `USER 10001`, nó không tự nhiên có quyền ghi vào directory đó. Đây là vấn đề *identity mapping + filesystem permissions*, không phải dấu hiệu Rootless bị hỏng.
+**Practical consequence:** a host directory owned by user UID 1000 may appear as **root (UID 0) inside a rootless container**. If the container process runs as `USER 10001`, it will not automatically have write permission to that directory. This is an *identity mapping + filesystem permissions* issue, not a sign that Rootless is broken.
 
-### 5.2. User namespace có cấp root host không?
+### 5.2. Does a User Namespace Grant Host Root?
 
-Không. UID 0 **trong user namespace** có thể thực hiện những thao tác được kernel cho phép trong namespace đó, nhưng không tự có các capabilities tương ứng trong **initial user namespace của host**. Những hành động như sửa tùy tiện host network, mount device, load kernel modules hoặc thay chính sách global có thể thất bại dù `id` trong container hiển thị root.
+No. UID 0 **inside a user namespace** can perform operations permitted by the kernel within that namespace, but does not automatically hold equivalent capabilities in the **host's initial user namespace**. Actions such as arbitrarily altering host networking, mounting devices, loading kernel modules, or modifying global policies fail even though `id` inside the container prints root.
 
-**Lưu ý đặc biệt:** user namespace và `--privileged`/`--userns=host` có các hạn chế/tương tác phức tạp tùy Rootless, `userns-remap`, Docker Desktop ECI và runtime. **Không dùng `--privileged` hoặc `--userns=host` để chữa lỗi permission một cách máy móc**.
+**Special note:** user namespaces and `--privileged`/`--userns=host` have complex restrictions/interactions depending on Rootless, `userns-remap`, Docker Desktop ECI, and runtime. **Never use `--privileged` or `--userns=host` mechanically to fix permission errors.**
 
-## 6. Kiểm chứng đúng daemon: Docker context, socket và Security Options
+## 6. Verifying the Right Daemon: Docker Context, Socket, and Security Options
 
-Trước khi đánh giá một container, xác định CLI đang kết nối **Docker Engine nào**. Cùng một laptop có thể có rootful Linux daemon, một rootless daemon của user, Docker Desktop backend hoặc remote server.
+Before evaluating a container, identify **which Docker Engine** the CLI is talking to. A single laptop can have a rootful Linux daemon, a user rootless daemon, a Docker Desktop backend, or a remote server.
 
-### 6.1. Các lệnh read-only nên thực hiện đầu tiên
+### 6.1. Read-Only Commands to Run First
 
 ```bash
 docker context ls
@@ -250,77 +250,77 @@ docker info --format '{{json .SecurityOptions}}'
 docker info --format 'cgroup_version={{.CgroupVersion}} cgroup_driver={{.CgroupDriver}}'
 ```
 
-Trong kết quả `docker info`, **Security Options có mục `rootless`** là bằng chứng quan trọng khi bạn đang kết nối một Docker rootless daemon hỗ trợ reporting như tài liệu. Không có mục đó không tự chứng minh mọi container chạy host-root, vì còn mô hình `userns-remap` và Docker Desktop isolation; hãy đối chiếu thêm daemon config/namespace.
+In `docker info`, seeing **`rootless` in Security Options** is key evidence that you are connected to a Docker rootless daemon supporting documented reporting. Its absence does not prove all containers run as host-root, since `userns-remap` and Docker Desktop isolation exist; cross-check daemon config/namespaces.
 
-**`docker context show` = `rootless` chỉ là một gợi ý, không phải chứng cứ duy nhất.** Context có thể được người dùng tự đặt tên tùy ý, ví dụ `lab`, `prod` hay `rootless-test`. Xác định endpoint và server thực:
+**`docker context show` = `rootless` is only a hint, not sole proof.** Contexts can be named arbitrarily by users—such as `lab`, `prod`, or `rootless-test`. Verify the actual endpoint and server:
 
 ```bash
 docker context inspect "$(docker context show)"
 ```
 
-Context metadata có thể chứa endpoint/socket/hostname; **không chia sẻ URI, certificate paths hoặc thông tin máy chủ nhạy cảm** lên issue công khai mà không kiểm tra trước.
+Context metadata can contain endpoints/sockets/hostnames; **do not share URIs, certificate paths, or sensitive server info** in public issues without checking first.
 
-### 6.2. Rootless socket và data-root
+### 6.2. Rootless Socket and Data-Root
 
-Một cấu hình rootless Linux phổ biến:
+A typical Linux rootless layout:
 
 ```text
-Daemon user:       host UID 1000 (ví dụ)
+Daemon user:       host UID 1000 (example)
 Docker socket:     /run/user/1000/docker.sock
 Docker data-root:  /home/<user>/.local/share/docker
 Daemon config:     /home/<user>/.config/docker/daemon.json
 Client config:     /home/<user>/.docker/config.json
 ```
 
-Các đường dẫn là **defaults thường gặp**, không cố định cho mọi distro/systemd/user. So sánh với rootful daemon, thường có socket `/var/run/docker.sock` và data-root `/var/lib/docker` trên Linux. Không dùng đường dẫn để tự suy đoán chế độ nếu admin đã customize.
+These paths are **common defaults**, not fixed across every distro/systemd/user setup. Contrast with a rootful daemon, typically using socket `/var/run/docker.sock` and data-root `/var/lib/docker` on Linux. Do not deduce daemon mode solely from paths if an administrator customized them.
 
-### 6.3. Tại sao `docker ps` chạy được không cần `sudo` chưa đủ?
+### 6.3. Why Running `docker ps` Without `sudo` Is Not Enough?
 
-Với rootful Docker, người dùng thuộc **group `docker`** có thể truy cập socket của daemon chạy với quyền root. Docker cảnh báo quyền nhóm `docker` **tương đương mức đặc quyền root trên host** vì daemon có thể được yêu cầu tạo container và mount tài nguyên host nhạy cảm. Người dùng không cần gõ `sudo docker` **không có nghĩa daemon đã trở thành rootless**.
+With rootful Docker, users in the **`docker` group** can access the socket of a daemon running as root. Docker warns that membership in the `docker` group **grants privileges equivalent to host root** because the daemon can be instructed to create containers and mount sensitive host resources. Not needing to type `sudo docker` **does not mean the daemon has become rootless**.
 
 ```bash
-# Trên Linux host, chỉ đọc; không sửa group hoặc socket permission:
+# On Linux host, read-only; do not change group or socket permissions:
 id
 ls -l /var/run/docker.sock
 
-# Tiếp tục xem Docker Engine nào được kết nối:
+# Continue inspecting which Docker Engine is connected:
 docker context show
 docker info --format '{{json .SecurityOptions}}'
 ```
 
-Trên Docker Desktop và môi trường không dùng Unix socket đó, file `/var/run/docker.sock` trên shell host có thể không tồn tại hoặc không phản ánh backend Engine; hãy dựa vào context/daemon đang được sử dụng.
+On Docker Desktop and environments not using that Unix socket, `/var/run/docker.sock` on the host shell may not exist or reflect the backend Engine; rely on the active context/daemon.
 
-### 6.4. Vì sao không được mở Docker socket cho mọi người?
+### 6.4. Why Should the Docker Socket Not Be Opened to Everyone?
 
-**Không dùng `chmod 666 /var/run/docker.sock`, không bind Docker socket vào service Internet-facing, không expose Docker API TCP không TLS** để sửa lỗi `permission denied`. Những cách này có thể cho phép người khác điều khiển daemon và tạo container có mount nhạy cảm.
+**Never run `chmod 666 /var/run/docker.sock`, bind the Docker socket into an Internet-facing service, or expose a Docker TCP API without TLS** to fix `permission denied`. These allow others to control the daemon and launch containers with sensitive mounts.
 
-Với rootless daemon, socket thường chỉ có quyền của user chủ sở hữu. Điều khiển rootless daemon **vẫn là quyền mạnh đối với dữ liệu mà user đó được phép truy cập**, dù nó không mặc nhiên là host root. Phân tách người dùng và hạn chế truy cập socket vẫn rất cần thiết.
+With a rootless daemon, the socket normally grants access only to the owning user. Controlling a rootless daemon **is still powerful over all data that user is allowed to access**, even though it is not automatically host root. User separation and socket access restrictions remain essential.
 
-## 7. Lab 1 — Chứng minh `USER` non-root không đổi daemon
+## 7. Lab 1 — Proving Non-Root `USER` Does Not Change the Daemon
 
-**Mục tiêu:** cùng một Docker context/daemon, chạy hai container từ cùng image nhưng dùng UID ứng dụng khác nhau. Thay đổi `--user` chỉ tác động **tiến trình container**, còn `docker info` ở bên ngoài không đổi.
+**Objective:** on the exact same Docker context/daemon, run two containers from the same image with different application UIDs. Changing `--user` affects only the **container process**, while `docker info` outside remains unchanged.
 
-**Điều kiện:** quyền tải `alpine:3.23`, Docker Engine/Compose hoạt động, container thử nghiệm chỉ chạy một lệnh rồi thoát. Các lệnh **không thay cấu hình host** và không cần `--privileged`.
+**Prerequisites:** ability to pull `alpine:3.23`, functioning Docker Engine/Compose, test containers run one command and exit. Commands **do not alter host configuration** and do not require `--privileged`.
 
-### Bước 1. Ghi nhận daemon hiện tại
+### Step 1. Record Current Daemon State
 
 ```bash
 docker context show
 docker info --format '{{json .SecurityOptions}}'
 ```
 
-Lưu giá trị để đối chiếu trước/sau. Nếu đang ở remote daemon hoặc host dùng chung, xác nhận bạn được phép tạo container thử nghiệm.
+Save values for before/after comparison. If on a remote daemon or shared host, confirm permission to create test containers.
 
-### Bước 2. Chạy image với user mặc định
+### Step 2. Run the Image with Its Default User
 
 ```bash
 docker run --rm alpine:3.23 id
 docker run --rm alpine:3.23 sh -c 'id -u; id -g; cat /proc/self/uid_map'
 ```
 
-Image Alpine thông thường dùng root mặc định, nên có thể hiện `uid=0(root)`. Nhưng kết quả `/proc/self/uid_map` phụ thuộc rootful/rootless/userns-remap/ECI đang áp dụng; **không tự suy ra host root chỉ từ `uid=0`**.
+Standard Alpine images default to root, so `uid=0(root)` may print. Yet `/proc/self/uid_map` depends on active rootful/rootless/userns-remap/ECI settings; **never infer host root solely from `uid=0`**.
 
-### Bước 3. Ghi đè bằng non-root UID/GID
+### Step 3. Override with a Non-Root UID/GID
 
 ```bash
 docker run --rm --user 10001:10001 alpine:3.23 id
@@ -328,28 +328,28 @@ docker run --rm --user 10001:10001 alpine:3.23 \
   sh -c 'id -u; id -g; cat /proc/self/uid_map'
 ```
 
-Đầu ra `id` phải cho biết UID/GID 10001, dù Alpine có thể không có tên tương ứng trong `/etc/passwd`. Khi sử dụng **UID số chưa có username**, một số ứng dụng cố tìm home directory/username qua `getpwuid` sẽ không chạy đúng; do đó image production nên tạo user/group rõ ràng.
+`id` should report UID/GID 10001, even though Alpine may lack a corresponding name in `/etc/passwd`. When using a **numeric UID without a username**, apps that query home directories/usernames via `getpwuid` may malfunction; production images should therefore create explicit users/groups.
 
-### Bước 4. Xem lại daemon
+### Step 4. Re-check the Daemon
 
 ```bash
 docker info --format '{{json .SecurityOptions}}'
 ```
 
-Giá trị daemon security options về cơ bản **không bị thay đổi bởi `docker run --user`**. Dù thử cả UID 0 và 10001, bạn vẫn đang dùng **cùng daemon**.
+Daemon security options are essentially **unchanged by `docker run --user`**. Whether testing UID 0 or 10001, you are still talking to **the same daemon**.
 
-### Rút ra từ Lab 1
+### Takeaways from Lab 1
 
-- `--user 10001` chứng minh process trong container dùng UID 10001, **không chứng minh daemon rootless**.
-- `--user` không cấu hình lại subordinate UIDs/GIDs, Docker socket hay data-root.
-- UID trong container và UID host là hai giá trị cần xét qua namespace.
-- `docker run --rm` xóa container thử nghiệm sau khi command kết thúc, không xóa image.
+- `--user 10001` proves the container process uses UID 10001; **it does not prove a rootless daemon**.
+- `--user` does not reconfigure subordinate UIDs/GIDs, the Docker socket, or data-root.
+- Container UID and host UID are two values linked through namespaces.
+- `docker run --rm` removes the test container after the command exits, leaving the image intact.
 
-## 8. Lab 2 — Dựng ứng dụng non-root thực sự, không chỉ in `id`
+## 8. Lab 2 — Building a Real Non-Root App, Not Just Printing `id`
 
-Lab này mô phỏng một web app với **UID/GID cố định 10001**, cổng cao `8080`, root filesystem read-only và một named volume được cấp quyền ghi cho app. Nó chạy được trên **rootful hoặc rootless daemon phù hợp**, bởi user trong image là độc lập với chế độ daemon.
+This lab models a web app with **fixed UID/GID 10001**, high port `8080`, a read-only root filesystem, and a named volume granted write access for the app. It runs on **either a suitable rootful or rootless daemon**, because image user configuration is independent of daemon mode.
 
-Thư mục:
+Directory layout:
 
 ```text
 sec003-nonroot-lab/
@@ -417,15 +417,15 @@ if __name__ == "__main__":
     server.serve_forever()
 ```
 
-`/identity` cố tình trả UID maps **để học**. Trong môi trường thật, **không nên công khai route debug** tiết lộ thông tin namespace, runtime, tên file hoặc internal metadata cho Internet. Lab chỉ publish trên host loopback và không có token/secret.
+`/identity` intentionally returns UID maps **for learning**. In real environments, **never expose debug routes publicly** that disclose namespace, runtime, filename, or internal metadata to the Internet. The lab publishes only on host loopback and holds no tokens/secrets.
 
 ### 8.2. File `app/Dockerfile`
 
 ```dockerfile
 FROM python:3.13-alpine
 
-# Tạo user/group cố định. Lệnh này chạy khi build image, không chứng minh
-# daemon khi chạy image là rootless.
+# Create fixed user/group. This runs during image build, not proving
+# the daemon running the image is rootless.
 RUN addgroup -S -g 10001 app \
     && adduser -S -D -H -u 10001 -G app app \
     && mkdir -p /app /data \
@@ -442,13 +442,13 @@ EXPOSE 8080
 CMD ["python", "-u", "/app/server.py"]
 ```
 
-**Giải thích các bước:**
+**Step-by-step explanation:**
 
-- `RUN addgroup/adduser` trong **build stage** chuẩn bị danh tính non-root. Nó không làm rootless daemon xuất hiện.
-- `COPY` tạo file source trong image, thường root-owned nếu không chỉ định `--chown`; user 10001 vẫn **đọc** được file có quyền đọc phù hợp.
-- `/app` thường root-owned và không có quyền ghi cho user 10001, còn `/data` được `chown` cho app.
-- `USER 10001:10001` chọn user mặc định của process **tại runtime**.
-- `EXPOSE 8080` chỉ là metadata; cổng được publish từ Compose bên dưới.
+- `RUN addgroup/adduser` in the **build stage** prepares the non-root identity. It does not create a rootless daemon.
+- `COPY` places source files in the image, typically root-owned if `--chown` is omitted; user 10001 can still **read** files with appropriate read permissions.
+- `/app` is typically root-owned without write access for user 10001, while `/data` is `chown`ed to app.
+- `USER 10001:10001` sets the process's default user **at runtime**.
+- `EXPOSE 8080` is metadata only; the port is published by Compose below.
 
 ### 8.3. File `compose.yaml`
 
@@ -461,7 +461,7 @@ services:
       context: ./app
     image: sec003-nonroot-app:lab
 
-    # Cấu hình runtime tương ứng với USER trong Dockerfile.
+    # Runtime configuration matching Dockerfile USER.
     user: "10001:10001"
     read_only: true
     cap_drop:
@@ -487,22 +487,22 @@ volumes:
   app-data:
 ```
 
-**Các lớp bảo vệ được ghép:**
+**Combined protection layers:**
 
-| Lớp | Cấu hình | Tác dụng |
+| Layer | Configuration | Effect |
 | --- | --- | --- |
-| App user | `USER` + `user: "10001:10001"` | Process không chạy UID 0 |
-| Root filesystem | `read_only: true` | Không ghi writable layer của root filesystem |
-| Writable data path | Named volume `/data` | Chỉ rõ nơi app được phép ghi theo ownership |
-| Temporary path | `tmpfs: /tmp` | Cho file tạm, không giữ lâu dài |
-| Linux capabilities | `cap_drop: [ALL]` | Loại bỏ capabilities mặc định không cần cho HTTP server cổng cao |
-| Privilege escalation | `no-new-privileges:true` | Chặn tăng đặc quyền qua `execve` theo cơ chế kernel |
-| Network publish | `127.0.0.1:18083:8080` | Chỉ publish host loopback trong lab |
-| Resource bounds | `pids_limit` và `mem_limit` | Bảo vệ tài nguyên khi host/controller hỗ trợ |
+| App user | `USER` + `user: "10001:10001"` | Process does not run as UID 0 |
+| Root filesystem | `read_only: true` | Disallows writing to root filesystem's writable layer |
+| Writable data path | Named volume `/data` | Explicitly defines where the app may write per ownership |
+| Temporary path | `tmpfs: /tmp` | For ephemeral temp files, not persisted |
+| Linux capabilities | `cap_drop: [ALL]` | Removes default capabilities unnecessary for a high-port HTTP server |
+| Privilege escalation | `no-new-privileges:true` | Blocks privilege gain via `execve` per kernel mechanics |
+| Network publish | `127.0.0.1:18083:8080` | Publishes only on host loopback in lab |
+| Resource bounds | `pids_limit` and `mem_limit` | Protects resources when supported by host/controller |
 
-**Không phải cấu hình nào cũng chạy giống nhau trên mọi host/rootless backend.** Nếu resource flags/capability/mount fail, điều tra feature support trước khi kết luận Docker non-root không hoạt động; không tự thêm `privileged: true` để ép lab chạy.
+**Not every configuration behaves identically across every host/rootless backend.** If resource flags/capabilities/mounts fail, investigate feature support rather than concluding non-root Docker fails; never add `privileged: true` to force the lab to run.
 
-### 8.4. Chạy ứng dụng
+### 8.4. Run the Application
 
 ```bash
 docker context show
@@ -513,14 +513,14 @@ docker compose ps
 docker compose logs --tail 25 app
 ```
 
-Với terminal hỗ trợ `curl`:
+From a terminal supporting `curl`:
 
 ```bash
 curl -i http://127.0.0.1:18083/healthz
 curl -i http://127.0.0.1:18083/identity
 ```
 
-Kết quả minh họa về mặt **process UID**:
+Illustrative output for **process UID**:
 
 ```json
 {
@@ -533,9 +533,9 @@ Kết quả minh họa về mặt **process UID**:
 }
 ```
 
-**Chú ý:** JSON này chỉ minh họa **daemon Linux rootful không bật userns mapping**. Với Rootless, `userns-remap` hoặc Docker Desktop ECI, `uid_map` và `gid_map` **khác hoàn toàn**. PID có thể khác nếu thêm init/entrypoint. Đừng kỳ vọng mọi máy có cùng một chuỗi.
+**Note:** This JSON illustrates a **rootful Linux daemon without userns mapping**. With Rootless, `userns-remap`, or Docker Desktop ECI, `uid_map` and `gid_map` look **completely different**. PID may also differ if an init/entrypoint is added. Do not expect every machine to output the same string.
 
-### 8.5. Xác nhận image user và container user
+### 8.5. Confirm Image User and Container User
 
 ```bash
 docker image inspect sec003-nonroot-app:lab \
@@ -551,43 +551,43 @@ docker compose exec app sh -c \
   'cat /proc/self/uid_map; cat /proc/self/gid_map; grep "^Uid:" /proc/1/status'
 ```
 
-Kiểm tra này phân biệt **cấu hình mong muốn của image**, **cấu hình Engine áp dụng**, và **process đang chạy thật**. Lệnh `docker compose exec app id` tạo một process debug mới nhưng thường dùng user mặc định của container; muốn kiểm tra PID 1, xem `/proc/1/status` và application log.
+This check separates **intended image config**, **Engine-applied config**, and **actually running process**. `docker compose exec app id` spawns a new debug process, typically inheriting the container's default user; to verify PID 1, inspect `/proc/1/status` and application logs.
 
-### 8.6. Thử quyền ghi mà không đụng dữ liệu host
+### 8.6. Test Write Permissions Without Touching Host Data
 
 ```bash
-# Kỳ vọng thành công: đường dẫn /data được cấp quyền ghi cho app.
+# Expected to succeed: /data is provisioned writable for the app.
 docker compose exec app sh -c \
   'printf "ok\n" > /data/permission-lab.txt; cat /data/permission-lab.txt'
 
-# Kỳ vọng THẤT BẠI: root filesystem read-only và /app không được cấp quyền ghi.
+# Expected to FAIL: read-only root filesystem and /app not granted write access.
 docker compose exec app sh -c \
   'printf "should-not-work\n" > /app/deny-me.txt'
 ```
 
-Nếu lệnh thứ hai trả `Read-only file system` hoặc `Permission denied`, đó là hành vi mong muốn của lab, **không phải lỗi cần sửa bằng root user**. Với `read_only: true`, kể cả app vô tình có quyền sở hữu file trong image cũng chưa được phép ghi root filesystem, trừ các mount writable cụ thể.
+If the second command returns `Read-only file system` or `Permission denied`, that is the intended lab behavior—**not a bug to fix with root**. With `read_only: true`, even if the app owns files in the image, it still cannot write to the root filesystem outside specific writable mounts.
 
-### 8.7. Dọn project lab
+### 8.7. Clean Up the Lab Project
 
 ```bash
 docker compose ps
 docker compose down
 ```
 
-Lệnh này giữ named volume `app-data`. Nếu muốn xóa **toàn bộ dữ liệu lab** sau khi xác minh không còn cần:
+This keeps the `app-data` named volume. If you want to delete **all lab data** after confirming it is no longer needed:
 
 ```bash
-# XÓA dữ liệu trong named volume của project lab:
+# DELETES data inside the lab project's named volume:
 # docker compose down --volumes
 ```
 
-Không dùng `down -v` để “reset” project có dữ liệu thật. **Lab này không yêu cầu bạn thay daemon sang rootless; toàn bộ non-root hardening có thể kiểm tra trên daemon hiện có.**
+Never use `down -v` to “reset” a project holding real data. **This lab does not require switching your daemon to rootless; all non-root hardening can be verified on your existing daemon.**
 
-## 9. Lab 3 — So sánh với một Rootless Docker daemon đã có
+## 9. Lab 3 — Comparing Against an Existing Rootless Docker Daemon
 
-Lab này **chỉ thực hiện nếu rootless Docker Engine đã được cấu hình hợp lệ và bạn được phép dùng nó**. Không tự vô hiệu hóa daemon system-wide, thay `/etc/subuid`, `/etc/subgid`, sysctl hay Docker Desktop settings chỉ để so sánh.
+Run this lab **only if a rootless Docker Engine is already validly configured and you are authorized to use it**. Do not disable a system-wide daemon, edit `/etc/subuid`, `/etc/subgid`, sysctl, or Docker Desktop settings solely for comparison.
 
-### 9.1. Kiểm kê context và daemon hiện tại
+### 9.1. Inventory Current Contexts and Daemon
 
 ```bash
 docker context ls
@@ -595,11 +595,11 @@ docker context show
 docker info --format '{{json .SecurityOptions}}'
 ```
 
-Một máy Linux có thể có context `default` và `rootless`, nhưng **tên `rootless` không bắt buộc**. Context là nhãn do người dùng đặt; dùng `docker context inspect` và `docker info` để xác định daemon thực.
+A Linux machine might have both `default` and `rootless` contexts, though **the name `rootless` is not mandatory**. Context names are user-chosen labels; use `docker context inspect` and `docker info` to identify the real daemon.
 
-### 9.2. Chỉ rõ một rootless context đã tồn tại
+### 9.2. Explicitly Target an Existing Rootless Context
 
-Các lệnh sau giả định context `rootless` đã có và trỏ đến **rootless daemon thật**:
+The following commands assume a `rootless` context exists and points to a **real rootless daemon**:
 
 ```bash
 docker --context rootless info \
@@ -616,29 +616,29 @@ docker --context rootless run --rm \
   sh -c 'id; cat /proc/self/uid_map'
 ```
 
-**Chỉ sau khi `docker info` xác nhận rootless trong Security Options** và endpoint phù hợp mới kết luận daemon đang rootless. Lệnh đầu có thể in `uid=0` trong container nhưng `uid_map` cho thấy ánh xạ khác host root.
+**Only after `docker info` confirms `rootless` in Security Options** and a matching endpoint should you conclude the daemon is rootless. The first `run` command can print `uid=0` inside the container, while `uid_map` reveals mapping away from host root.
 
-### 9.3. Nếu có rootful context thử nghiệm
+### 9.3. If a Test Rootful Context Is Available
 
-Trên daemon rootful **được phép dùng để học**, có thể thực hiện phép đối chiếu tương tự, nhưng không tự thử trên production/remote server:
+On a rootful daemon **authorized for learning**, you can perform a parallel comparison—never run tests arbitrarily on production/remote servers:
 
 ```bash
-# ROOTFUL_CONTEXT là placeholder cho context thử nghiệm đã xác minh.
+# ROOTFUL_CONTEXT is a placeholder for a verified test context.
 docker --context ROOTFUL_CONTEXT info \
   --format '{{json .SecurityOptions}}'
 docker --context ROOTFUL_CONTEXT run --rm alpine:3.23 \
   sh -c 'id; cat /proc/self/uid_map'
 ```
 
-Ghi nhận **context, daemon security options, UID trong container, UID/GID maps và Engine version**. Hai container cùng hiển thị `uid=0` không có nghĩa host privileges giống nhau.
+Record **context, daemon security options, container UID, UID/GID maps, and Engine version**. Two containers both showing `uid=0` do not imply identical host privileges.
 
-**Kết luận:** `id` trả lời process UID bên trong; `uid_map` trả lời ánh xạ namespace; `docker info` và daemon endpoint trả lời chế độ Engine. `--user 10001` **không cài Rootless**.
+**Conclusion:** `id` answers the internal process UID; `uid_map` answers the namespace mapping; `docker info` and the daemon endpoint answer the Engine mode. `--user 10001` **does not install Rootless**.
 
-## 10. Lab 4 — Ownership khi bind mount trên Rootful và Rootless
+## 10. Lab 4 — Ownership on Bind Mounts in Rootful vs. Rootless
 
-Khi mount một thư mục host vào container, **UID số trong container không nhất thiết là UID số đó ở host**.
+When mounting a host directory into a container, **the numeric UID inside the container is not necessarily that same numeric UID on the host**.
 
-### 10.1. Trường hợp rootful không dùng user namespace
+### 10.1. Rootful Without User Namespace Case
 
 ```text
 Host directory owner: UID 1000, mode 0700
@@ -646,21 +646,21 @@ Container process:    UID 10001
 Bind mount target:    /workspace/data
 ```
 
-Container UID 10001 thường không có quyền ghi vào thư mục host chỉ cho UID 1000 quyền ghi. Tăng process lên UID 0 trong rootful container có thể làm truy cập host files trở nên nguy hiểm; **đừng dùng `--user 0` như cách sửa chung**.
+Container UID 10001 typically cannot write to a host directory restricted to UID 1000. Elevating the process to UID 0 in a rootful container makes host file access dangerous; **never use `--user 0` as a blanket fix**.
 
-### 10.2. Trường hợp rootless
+### 10.2. Rootless Case
 
 ```text
-Host owner:                UID 1000 (user rootless daemon)
+Host owner:                UID 1000 (rootless daemon user)
 Container root UID 0:      mapped -> host UID 1000
 Container app UID 10001:   mapped -> subordinate host UID
 ```
 
-Host directory owner UID 1000 có thể hiển thị là root trong rootless container. Process `USER 10001` lại không tự có quyền ghi vì UID mapped khác. Cần giải quyết theo **uid_map/gid_map, POSIX mode, ACL và volume driver**, không chỉ nhìn `ls -l` hoặc username.
+A host directory owned by UID 1000 can appear as root inside a rootless container. Meanwhile, a `USER 10001` process lacks automatic write access because its mapped UID differs. Resolve this using **`uid_map`/`gid_map`, POSIX modes, ACLs, and volume drivers**, not just glancing at `ls -l` or usernames.
 
-### 10.3. Kiểm tra an toàn với bind mount read-only
+### 10.3. Safe Check with a Read-Only Bind Mount
 
-Nếu bạn đang trên Linux local, làm việc trong thư mục cá nhân được phép mount:
+If you are on local Linux working inside an authorized personal folder:
 
 ```bash
 mkdir -p sec003-bind-test
@@ -672,58 +672,58 @@ docker run --rm --user 10001:10001 \
   'id; ls -ld /input; cat /input/host-note.txt'
 ```
 
-Nếu phép đọc bị `Permission denied`, đó có thể do directory mode/traverse permissions hoặc mapped UID không có quyền. **Không chmod 777** hoặc chown đệ quy thư mục home để ép lab chạy. Khi chỉ cần đọc config, dùng mount `readonly` và thiết kế quyền host tương ứng.
+If reading fails with `Permission denied`, it may stem from directory mode/traverse permissions or the mapped UID lacking access. **Never `chmod 777`** or recursively `chown` your home directory to force the lab to pass. When only reading configs, use `readonly` mounts and design host permissions accordingly.
 
-### 10.4. Quy tắc xử lý quyền khi chọn loại mount
+### 10.4. Permission Rules When Selecting Mount Types
 
-| Nhu cầu | Phương án | Cần tránh |
+| Need | Approach | What to Avoid |
 | --- | --- | --- |
-| App ghi state lâu dài | Named volume, owner/group của path phù hợp | Ghi vào writable layer ngẫu nhiên |
-| Bind host directory có owner cụ thể | UID/GID mapping, group/ACL, quyền host có phạm vi | `chmod -R 777` và chạy root |
-| Image có UID 10001 nhưng volume root-owned | Cấu hình ownership image path/volume và migration hợp lệ | Cấp `--privileged` |
-| Rootless app 10001 không ghi bind của host user | Đọc mapping rồi xử lý ownership tại host một cách có kiểm soát | Giả định UID container 10001 = host 10001 |
-| Đưa source build vào image | `COPY --chown=10001:10001` nếu cần | Mount host nhạy cảm vào runtime |
-| Chỉ cần đọc secrets/config | Read-only mounts hoặc secret facilities thích hợp | Gắn cả thư mục home writable |
+| App persists state long-term | Named volume with suitable path owner/group | Writing to random writable layers |
+| Bind host directory with specific owner | UID/GID mapping, group/ACLs, scoped host permissions | `chmod -R 777` and running as root |
+| Image has UID 10001 but volume is root-owned | Configure image path/volume ownership and valid migration | Granting `--privileged` |
+| Rootless app 10001 cannot write host user's bind | Inspect mapping and adjust host ownership in a controlled way | Assuming container UID 10001 = host 10001 |
+| Bake build source into image | `COPY --chown=10001:10001` if needed | Mounting sensitive host paths at runtime |
+| Only reading secrets/configs | Read-only mounts or proper secret facilities | Mounting an entire home directory writable |
 
-**Named volume cũng có ownership.** Rootless không tự làm mọi path writable cho mọi UID. Volume mới có thể nhận quyền từ path trong image khi populate, còn volume cũ có metadata sở hữu khác không tự đổi chỉ vì rebuild Dockerfile. Lab 2 chuẩn bị `/data` thuộc user 10001 để giải thích một đường ghi cụ thể.
+**Named volumes also have ownership.** Rootless mode does not automatically make every path writable for every UID. New volumes may inherit permissions from the image path on population, whereas existing volumes hold different ownership metadata that does not update merely from rebuilding a Dockerfile. Lab 2 prepares `/data` owned by user 10001 to illustrate an explicit write path.
 
-## 11. Rootless: networking, port publishing và filesystem khác rootful
+## 11. Rootless: Networking, Port Publishing, and Filesystem Differences from Rootful
 
-Rootless Docker thường dùng RootlessKit và network stack không yêu cầu host root, chẳng hạn `slirp4netns` hoặc `pasta` tùy phiên bản và cấu hình. Điều này tạo ra các khác biệt quan sát được.
+Rootless Docker typically uses RootlessKit and a network stack not requiring host root—such as `slirp4netns` or `pasta` depending on version and configuration. This produces observable differences.
 
-### 11.1. Host ports dưới 1024
+### 11.1. Host Ports Below 1024
 
-Trên nhiều Linux host, để bind **host port dưới 1024** cần quyền/cấu hình tương ứng (`CAP_NET_BIND_SERVICE`, `net.ipv4.ip_unprivileged_port_start`). Rootless daemon **không mặc nhiên có quyền bind host port 80/443** chỉ vì process container có UID 0.
+On many Linux hosts, binding **host ports below 1024** requires appropriate privileges/settings (`CAP_NET_BIND_SERVICE`, `net.ipv4.ip_unprivileged_port_start`). A rootless daemon **does not automatically have permission to bind host port 80/443** merely because a container process has UID 0.
 
-Đối với lab, dùng **host port cao**:
+For labs, use **high host ports**:
 
 ```bash
-# Dùng ứng dụng thật ở Lab 2, Python listen container port 8080.
+# Using the real app from Lab 2; Python listens on container port 8080.
 docker compose port app 8080
 curl -i http://127.0.0.1:18083/healthz
 ```
 
-**Đừng thay sysctl host hoặc gán file capability cho rootlesskit trên máy dùng chung** để chữa lỗi bind 80/443. Nếu production cần public 80/443, đánh giá reverse proxy/ingress, firewall, quyền và mô hình TLS phù hợp.
+**Do not change host sysctl or assign file capabilities to rootlesskit on shared machines** to resolve port 80/443 bind errors. If production must expose 80/443, evaluate reverse proxies/ingress, firewalls, permissions, and an appropriate TLS model.
 
-### 11.2. IP container có thể không route trực tiếp từ host
+### 11.2. Container IPs May Not Be Directly Routable from the Host
 
-RootlessKit sử dụng network namespace khác: địa chỉ IP container hiển thị bởi `docker inspect` có thể **không truy cập trực tiếp được từ Linux host**. Truy cập qua published port là đường thử phù hợp. Docker Desktop cũng có lớp VM/forwarding riêng nên không nên ping IP container từ laptop rồi kết luận service không hoạt động.
+RootlessKit uses a separate network namespace: the container IP shown by `docker inspect` may **not be directly reachable from the Linux host**. Accessing via published ports is the proper test path. Docker Desktop also uses a VM/forwarding layer, so do not ping a container IP from your laptop and conclude the service is down.
 
-### 11.3. `--network host` phụ thuộc phiên bản
+### 11.3. `--network host` Depends on Version
 
-Hành vi host networking trong Rootless đã thay đổi theo phiên bản Docker Engine. Một số bản cũ chỉ chia sẻ namespace của RootlessKit chứ không phải host thật; các bản mới hơn có hỗ trợ thay đổi. **Không khẳng định tất cả rootless Engines có cùng semantics**. Thử đúng bản của bạn, và không dùng `--network host` như lối tắt để sửa port mapping.
+Host networking behavior in Rootless has evolved across Docker Engine releases. Older versions only shared RootlessKit's namespace rather than the real host's; newer releases have changed support. **Do not claim all rootless Engines share identical semantics.** Test your exact version, and never use `--network host` as a shortcut to fix port mapping.
 
-### 11.4. Storage driver và data-root
+### 11.4. Storage Driver and Data-Root
 
-Rootless có hỗ trợ storage drivers tùy kernel/distro và rootless setup (`overlay2`, `fuse-overlayfs` hoặc phương án khác). Docker data-root thường nằm trong home của user, không phải `/var/lib/docker` của daemon rootful. **Chuyển Docker context có thể khiến images/volumes/container nhìn như “biến mất”** dù chúng vẫn nằm ở daemon trước.
+Rootless supports storage drivers depending on kernel/distro and rootless setup (`overlay2`, `fuse-overlayfs`, or alternatives). Docker data-root typically resides in the user's home directory rather than the rootful daemon's `/var/lib/docker`. **Switching Docker contexts can make images/volumes/containers appear to “vanish”** even though they still exist in the previous daemon.
 
-Không tự di chuyển/xóa storage directory hoặc dùng `docker system prune` trên daemon không đúng context. Rootless giảm đặc quyền host, **không thay thế backup và kiểm soát dung lượng**.
+Do not manually move/delete storage directories or run `docker system prune` against the wrong context. Rootless reduces host privileges; **it does not replace backups and disk capacity management**.
 
-## 12. Rootless và resource constraints: kiểm tra cgroup thực tế
+## 12. Rootless and Resource Constraints: Verify Actual Cgroups
 
-Docker Docs lưu ý rootless resource limits thường cần **cgroup v2 và systemd delegation**. Dù Compose khai báo `mem_limit`/`cpus`, một host rootless thiếu controller có thể không enforce như mong muốn.
+Docker Docs note that rootless resource limits generally require **cgroup v2 and systemd delegation**. Even if Compose declares `mem_limit`/`cpus`, a rootless host lacking delegated controllers may not enforce them as intended.
 
-### 12.1. Kiểm tra read-only
+### 12.1. Read-Only Checks
 
 ```bash
 docker info --format \
@@ -731,11 +731,11 @@ docker info --format \
 docker info --format '{{json .SecurityOptions}}'
 ```
 
-Với rootless daemon, nếu `CgroupDriver=none`, các tùy chọn cgroup-related có thể **không được áp**. Với `systemd`, còn phải kiểm tra controller CPU/memory/PIDs thực được delegate cho user service. Không tự chỉnh `systemd` delegate config trên host dùng chung.
+With a rootless daemon, if `CgroupDriver=none`, cgroup-related flags may **not be applied**. With `systemd`, also verify that CPU/memory/PIDs controllers are actually delegated to the user service. Do not edit `systemd` delegation configs on shared hosts.
 
-### 12.2. Xem ba lớp: cấu hình, cgroup, số đo
+### 12.2. Inspect Three Layers: Config, Cgroups, and Metrics
 
-Nếu đang chạy Lab 2:
+If Lab 2 is running:
 
 ```bash
 APP_ID="$(docker compose ps -q app)"
@@ -755,15 +755,15 @@ docker compose exec app sh -c '
 '
 ```
 
-Cgroup v2 thường dùng `memory.max`, `cpu.max` và `pids.max`. Nếu file không tồn tại hoặc field là `max`, cần xét parent limits, cgroup version và delegation chứ không kết luận từ YAML hoặc `docker stats` một mình.
+Cgroup v2 typically uses `memory.max`, `cpu.max`, and `pids.max`. If the files are absent or show `max`, check parent limits, cgroup version, and delegation rather than trusting YAML or `docker stats` alone.
 
-### 12.3. Non-root/Rootless không giải quyết mọi DoS
+### 12.3. Non-Root/Rootless Does Not Solve All DoS
 
-Process vẫn có thể làm đầy log/volume, sử dụng hết tài nguyên được cấp, phát nhiều network requests hoặc làm cạn file descriptors. Kết hợp **memory/PIDs/CPU limits**, quotas, log rotation, application rate limits và monitoring. Rootless là một **lớp giảm rủi ro đặc quyền**, không phải giải pháp availability hoàn chỉnh.
+Processes can still fill logs/volumes, consume granted resources, generate high network traffic, or exhaust file descriptors. Combine **memory/PIDs/CPU limits**, quotas, log rotation, application rate limits, and monitoring. Rootless is a **privilege-reduction layer**, not a complete availability solution.
 
-## 13. Docker socket: điểm mù lớn khi chỉ kiểm tra `USER`
+## 13. Docker Socket: A Major Blind Spot When Checking Only `USER`
 
-Giả sử một ứng dụng có:
+Consider an application with:
 
 ```yaml
 services:
@@ -774,29 +774,29 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
 ```
 
-**Đây là ví dụ KHÔNG NÊN áp dụng**, minh họa cấu hình nguy hiểm. Container process là non-root, nhưng nếu process đó **truy cập được Docker API socket** (do quyền file/group/ACL hoặc proxy) thì nó có thể yêu cầu daemon tạo/mount/xóa resources **trong phạm vi quyền của daemon**.
+**This is an example NOT to apply**, illustrating a dangerous setup. The container process is non-root, yet if that process **can access the Docker API socket** (via file/group/ACL permissions or a proxy), it can ask the daemon to create/mount/delete resources **within the daemon's privilege scope**.
 
-Với **rootful daemon**, Docker API có khả năng cao đối với host: có thể tạo một container mới với mount host nhạy cảm hoặc cấu hình quyền khác. Việc app hiện tại dùng UID 10001 **không giới hạn những yêu cầu Docker API mà daemon sẽ thực hiện thay app** nếu app có quyền gọi API.
+With a **rootful daemon**, the Docker API holds high host authority: it can create a new container with sensitive host mounts or different privileges. The fact that the current app uses UID 10001 **does not restrict which Docker API requests the daemon will execute on its behalf** if the app can call the API.
 
-Với **rootless daemon**, quyền qua socket không tự trở thành host root, nhưng người điều khiển daemon có thể thao tác containers, images, volumes và các host paths **mà user chạy daemon được phép truy cập**. Nó vẫn đủ để làm mất dữ liệu, đọc secrets của user đó hoặc phá hủy services.
+With a **rootless daemon**, socket access does not magically grant host root, yet anyone controlling the daemon can manipulate containers, images, volumes, and host paths **accessible to the user running the daemon**. That is still enough to destroy data, read that user's secrets, or disrupt services.
 
-### 13.1. Quyền của docker group không phải Rootless
+### 13.1. `docker` Group Membership Is Not Rootless
 
 ```text
-Người gọi docker CLI không dùng sudo
+User invokes docker CLI without sudo
             |
             v
-   Docker socket thuộc group docker
+   Docker socket owned by group docker
             |
             v
-   dockerd trên Linux host vẫn là root
+   dockerd on Linux host is still root
 ```
 
-Đây là trường hợp điển hình. **Không thêm user vào `docker` group chỉ vì muốn Rootless**; đó có thể là cấp quyền quản trị Docker rootful ở mức host.
+This is a classic confusion. **Never add a user to the `docker` group expecting Rootless**; that often grants host-level rootful Docker administrative privileges.
 
-### 13.2. Không kiểm tra bằng cách cố khai thác Docker socket
+### 13.2. Do Not Verify by Attempting to Exploit the Docker Socket
 
-Để xác minh tính an toàn, ưu tiên **đọc cấu hình/metadata**:
+To verify security, prioritize **reading configuration/metadata**:
 
 ```bash
 docker compose config
@@ -805,161 +805,161 @@ docker context show
 docker info --format '{{json .SecurityOptions}}'
 ```
 
-Không chạy các ví dụ leo thang đặc quyền, host-root mount hoặc thử “phá sandbox” trên máy người khác. Trong production, chỉ xem `docker compose config` và `docker inspect` khi có quyền, vì output có thể chứa **secret, đường dẫn nội bộ và cấu hình nhạy cảm**.
+Never run privilege-escalation demos, host-root mounts, or “sandbox breakouts” on shared machines. In production, view `docker compose config` and `docker inspect` only when authorized, because outputs can contain **secrets, internal paths, and sensitive configurations**.
 
-### 13.3. Giải pháp phù hợp khi app cần quản lý containers
+### 13.3. Proper Alternatives When an App Needs Container Management
 
-- Tách chức năng provisioning vào một **service/bộ điều khiển đáng tin cậy** có API được xác thực, chỉ cấp quyền cần thiết.
-- Nếu bắt buộc dùng Engine API, kiểm soát identity, TLS/socket access, authorization, audit và scope theo hạ tầng.
-- Không gắn trực tiếp socket host vào web app hoặc CI job không đáng tin.
-- Không cấp group/ACL rộng cho `docker.sock`, không dùng `chmod 666`.
-- Với Docker Desktop ECI hoặc managed environments, tuân theo chính sách ngoại lệ socket nếu được quản trị viên phê duyệt; đừng vô hiệu hóa cơ chế cô lập chỉ vì app yêu cầu truy cập socket.
+- Offload provisioning into a **trusted service/controller** with an authenticated API granting only necessary operations.
+- If Engine API access is unavoidable, govern identity, TLS/socket access, authorization, auditing, and infrastructure scope.
+- Never mount the host socket directly into web apps or untrusted CI jobs.
+- Never grant broad group/ACL access on `docker.sock`, and never run `chmod 666`.
+- With Docker Desktop ECI or managed environments, follow administrator-approved socket exception policies; never disable isolation just because an app asks for socket access.
 
-## 14. Rootless và non-root chưa đủ: capabilities, seccomp, LSM, mounts
+## 14. Rootless and Non-Root Alone Are Not Enough: Capabilities, Seccomp, LSM, Mounts
 
-**Least privilege** cần được xét theo nhiều quyền khác nhau, không chỉ UID:
+**Least privilege** must be evaluated across multiple axes, not UID alone:
 
-| Lớp bảo vệ | Kiểm soát | Câu hỏi thực tế |
+| Protection Layer | Control | Practical Question |
 | --- | --- | --- |
-| `USER` / `user:` | UID/GID của process | App có cần UID 0 không? |
-| Rootless Docker | Đặc quyền daemon + user namespaces | Daemon có thật sự chạy không cần host root? |
-| `userns-remap` | UID mapping cho containers | UID 0 trong container có bị ánh xạ khỏi host root chưa? |
-| Linux capabilities | `cap_drop`, `cap_add` | App có cần capability nào ngoài mặc định? |
-| Seccomp | System call filtering | Những syscall nguy hiểm có bị giới hạn? |
-| AppArmor/SELinux | Mandatory access control theo host | Quy tắc host có giới hạn file/process/network phù hợp? |
-| `no-new-privileges` | Chặn tăng quyền qua exec | Có thể ngăn setuid/file capability elevation không? |
-| Read-only rootfs | `read_only: true` | App có thật cần ghi vào image filesystem? |
-| Read-only mounts | Mount `read_only: true` | Secret/config có được giảm quyền ghi? |
-| Networks | Segmentation/egress policy | App có kết nối được những nơi không cần thiết? |
-| Resource limits | CPU/RAM/PIDs/IO/ulimits | App có thể gây quá tải host/daemon không? |
-| Image supply chain | Scan, digest, provenance, signing | Có biết mình đang chạy artifact nào không? |
+| `USER` / `user:` | Process UID/GID | Does the app truly need UID 0? |
+| Rootless Docker | Daemon privileges + user namespaces | Does the daemon genuinely run without host root? |
+| `userns-remap` | UID mapping for containers | Is container UID 0 mapped away from host root? |
+| Linux capabilities | `cap_drop`, `cap_add` | Does the app need any capability beyond none/minimal? |
+| Seccomp | System call filtering | Are dangerous syscalls restricted? |
+| AppArmor/SELinux | Host Mandatory Access Control | Do host rules constrain files/processes/networking? |
+| `no-new-privileges` | Blocks privilege gain via exec | Can setuid/file capability elevation be prevented? |
+| Read-only rootfs | `read_only: true` | Does the app really need to write to the image filesystem? |
+| Read-only mounts | `read_only: true` mount | Are secrets/configs restricted from writes? |
+| Networks | Segmentation/egress policy | Can the app connect to unneeded destinations? |
+| Resource limits | CPU/RAM/PIDs/IO/ulimits | Can the app overload the host/daemon? |
+| Image supply chain | Scanning, digests, provenance, signing | Do you know exactly which artifact you are running? |
 
-### 14.1. `--privileged` có làm Rootless vô nghĩa?
+### 14.1. Does `--privileged` Render Rootless Meaningless?
 
-Một privileged container trên **rootful Docker** có rủi ro cao do có thể nhận nhiều capabilities, devices và nới các lớp cách ly. Trong **rootless daemon**, `--privileged` vẫn không tự cấp những đặc quyền thuộc **initial user namespace** của host mà user chạy daemon không có. Nhưng nó vẫn có thể nới quyền **trong phạm vi rootless environment** và làm tăng rủi ro.
+A privileged container on **rootful Docker** carries severe risk by granting broad capabilities, devices, and relaxing isolation layers. On a **rootless daemon**, `--privileged` still cannot grant host privileges in the **initial user namespace** that the daemon user lacks. However, it still expands permissions **within the rootless environment** and increases risk.
 
-**Không vì daemon Rootless mà cho phép `--privileged` mặc định.** Giảm quyền cả ở daemon và từng service.
+**Never allow `--privileged` by default just because the daemon is Rootless.** Minimize privileges at both the daemon and individual service layers.
 
-### 14.2. `--cap-drop ALL` không phải lúc nào cũng đủ
+### 14.2. `--cap-drop ALL` Is Not Always Sufficient
 
-Drop capabilities không tự động:
+Dropping capabilities does not automatically:
 
-- Xóa mọi quyền truy cập filesystem cấp qua user/group/mount.
-- Chặn application logic truy cập database bằng credential đúng của nó.
-- Vô hiệu hóa network egress.
-- Chặn mọi syscall hoặc mọi loại DoS.
+- Remove all filesystem access granted via user/group/mounts.
+- Stop application logic from accessing a database with valid credentials.
+- Disable network egress.
+- Block every dangerous syscall or every form of DoS.
 
-Trong Lab 2, HTTP server ở cổng `8080` không cần Linux capability đặc biệt trong điều kiện thông thường, nên `cap_drop: [ALL]` là một lựa chọn dạy học hợp lý. Với workload khác, phải kiểm chứng capability cần thiết theo threat model, không copy một cấu hình rồi bỏ qua test.
+In Lab 2, the HTTP server on port `8080` needs no special Linux capabilities under normal conditions, making `cap_drop: [ALL]` an appropriate teaching choice. For other workloads, verify required capabilities against your threat model—never copy a config blindly and skip testing.
 
-### 14.3. `no-new-privileges` và setuid
+### 14.3. `no-new-privileges` and Setuid
 
-`no-new-privileges` là cơ chế kernel ngăn tiến trình có thêm đặc quyền qua những lần `execve` về sau; nó không có nghĩa process hiện tại được xóa hết quyền đã có, và cũng không làm Docker daemon rootless. Nó bổ trợ `USER`, capabilities và các security policies khác.
+`no-new-privileges` is a kernel mechanism preventing a process from gaining additional privileges across subsequent `execve` calls; it does not strip currently held privileges from the process, nor does it make the Docker daemon rootless. It complements `USER`, capabilities, and other security policies.
 
-### 14.4. Read-only filesystem không phải read-only dữ liệu
+### 14.4. Read-Only Filesystem Is Not Read-Only Data
 
-`read_only: true` chủ yếu áp dụng root filesystem; mounted named volumes/bind mounts có chính sách riêng. App vẫn có thể ghi hoặc xóa dữ liệu ở `/data` nếu mount đó writable. Vì vậy cần đánh giá **từng mount**, không kết luận “container read-only” từ một flag.
+`read_only: true` primarily applies to the root filesystem; mounted named volumes/bind mounts have their own policies. The app can still write or delete data in `/data` if that mount is writable. Therefore evaluate **each mount**, never concluding “the container is read-only” from a single flag.
 
-## 15. Trên Docker Desktop, root của Linux VM và host OS khác nhau
+## 15. On Docker Desktop, Linux VM Root and Host OS Root Differ
 
-Docker Desktop chạy Linux containers trong một Linux backend/VM (tùy OS/engine mode). Điều này tạo **thêm ranh giới** so với Linux native host:
+Docker Desktop runs Linux containers inside a Linux backend/VM (depending on OS/engine mode). This adds **another boundary** compared to a native Linux host:
 
-- Process UID 0 trong container không có nghĩa là Windows Administrator hoặc macOS root.
-- Docker Engine có thể chạy với đặc quyền trong Linux VM, nhưng user Windows/macOS tương tác qua Desktop integration và file sharing.
-- Một mount thư mục host được chia sẻ có thể cho phép container thay đổi dữ liệu của user trên host theo chính sách file sharing, ngay cả khi user trong container không phải root.
-- `docker info`/`uid_map` phải được hiểu theo **Linux backend**, không suy từ Windows Task Manager hoặc macOS Activity Monitor.
+- Container process UID 0 does not mean Windows Administrator or macOS root.
+- Docker Engine may run privileged inside the Linux VM while Windows/macOS users interact via Desktop integration and file sharing.
+- A shared host directory bind mount can allow the container to alter the host user's files per file-sharing policies, even when the container user is non-root.
+- `docker info`/`uid_map` must be interpreted relative to the **Linux backend**, not inferred from Windows Task Manager or macOS Activity Monitor.
 
-### Enhanced Container Isolation (ECI) khác Rootless Docker Engine
+### Enhanced Container Isolation (ECI) Differs from Rootless Docker Engine
 
-Docker Desktop có tùy chọn **Enhanced Container Isolation** trong một số gói/phiên bản, sử dụng user namespaces và các giới hạn để tăng cô lập containers trong Desktop VM. Nó **không đồng nghĩa** người dùng đã cài **Rootless Docker Engine native trên Linux**. Tài liệu Docker Desktop mô tả cách kiểm tra UID mapping và runtime khi ECI được bật, nhưng điều kiện hỗ trợ, policy và phạm vi bảo vệ phụ thuộc phiên bản/gói.
+Docker Desktop offers **Enhanced Container Isolation** on certain plans/versions, leveraging user namespaces and restrictions to strengthen container isolation inside the Desktop VM. It **is not synonymous** with having installed **native Rootless Docker Engine on Linux**. Docker Desktop documentation describes how to verify UID mapping and runtime state when ECI is enabled, though support, policies, and scope vary by version/plan.
 
-Nếu làm việc trên Docker Desktop, hãy ghi rõ:
+When working on Docker Desktop, record:
 
-1. Docker Desktop version, backend (ví dụ WSL 2 hoặc Linux VM khác).
-2. Docker context được chọn và daemon `SecurityOptions`.
-3. ECI có được cấu hình không (nếu tính năng khả dụng).
-4. User namespace mapping của container cụ thể.
-5. Những host directories nào được chia sẻ và với quyền gì.
+1. Docker Desktop version, backend (e.g., WSL 2 or another Linux VM).
+2. Selected Docker context and daemon `SecurityOptions`.
+3. Whether ECI is configured (if available).
+4. User namespace mapping of the specific container.
+5. Which host directories are shared and with what permissions.
 
-**Không mặc định “Desktop có VM nên gắn Docker socket thoải mái”, hoặc “ECI bật rồi nên không cần USER non-root”.** Mỗi lớp giải quyết một nhóm rủi ro khác nhau.
+**Never assume “Desktop uses a VM so mounting the Docker socket is fine,” or “ECI is enabled so non-root USER is unnecessary.”** Each layer addresses a distinct class of risks.
 
-## 16. Chọn giải pháp theo threat model, không theo tên tính năng
+## 16. Choose Solutions by Threat Model, Not Feature Name
 
-### Trường hợp A — Web API nội bộ, Docker Engine rootful
+### Case A — Internal Web API on Rootful Docker Engine
 
-Mục tiêu: giảm tác động khi attacker khai thác lỗi RCE trong web app.
+Goal: limit impact if an attacker exploits an RCE flaw in the web app.
 
-**Nên làm:**
+**Recommended:**
 
-- Dockerfile `USER 10001:10001`, runtime user xác thực qua `inspect`/`id`.
-- Image tối giản, root filesystem read-only, data path hữu hạn, secrets chỉ đủ dùng.
+- Dockerfile `USER 10001:10001`, runtime user verified via `inspect`/`id`.
+- Minimal image, read-only root filesystem, bounded data paths, strictly scoped secrets.
 - `cap_drop`/`no-new-privileges`, security profiles, CPU/memory/PIDs limits.
-- Không gắn Docker socket, không gắn host root directory, không chạy `--privileged`.
-- Chỉ publish cổng cần thiết, giới hạn network và theo dõi logs/events.
+- No Docker socket, no host root directory mounts, no `--privileged`.
+- Publish only required ports, segment networks, monitor logs/events.
 
-**Điều chưa đạt:** daemon rootful vẫn có quyền host root. Nếu service/CI có thể gọi Docker API hoặc có lỗ hổng daemon/runtime/kernel, `USER 10001` không tự giải quyết rủi ro đó.
+**Remaining gap:** the rootful daemon still holds host-root privileges. If a service/CI can call the Docker API or a daemon/runtime/kernel vulnerability occurs, `USER 10001` alone does not address that risk.
 
-### Trường hợp B — Developer Linux không muốn host-root daemon
+### Case B — Linux Developer Avoiding a Host-Root Daemon
 
-Mục tiêu: giảm quyền cần thiết cho daemon chạy workloads cá nhân, đặc biệt với images không hoàn toàn tin cậy.
+Goal: reduce required privileges for a daemon running personal workloads, especially less-trusted images.
 
-**Nên cân nhắc Rootless Engine**, nếu distro hỗ trợ user namespaces, subordinate IDs, cgroups, storage/network phù hợp. Nhưng vẫn cấu hình ứng dụng non-root bên trong, không expose socket cho người khác, giới hạn cổng và bảo vệ thư mục user.
+**Consider Rootless Engine**, if the distro supports user namespaces, subordinate IDs, cgroups, and suitable storage/networking. Still configure applications as non-root internally, avoid exposing the socket to others, limit ports, and protect user directories.
 
-**Đánh đổi:** rootless networking có khác biệt, host ports thấp có thể hạn chế, resource flags cần delegation, storage driver/volumes có khác biệt, một số feature không tương thích.
+**Trade-offs:** rootless networking behaves differently, low host ports may be restricted, resource flags require delegation, storage drivers/volumes differ, and some features may be incompatible.
 
-### Trường hợp C — Docker Engine rootful nhưng có `userns-remap`
+### Case C — Rootful Docker Engine with `userns-remap`
 
-Mục tiêu: giảm hậu quả khi process UID 0 bên trong container truy cập tài nguyên host. `userns-remap` giúp chuyển container UID vào subordinate IDs.
+Goal: reduce impact when a container UID 0 process touches host resources. `userns-remap` maps container UIDs into subordinate IDs.
 
-**Cần nhớ:** daemon **vẫn rootful** và Docker API socket vẫn có quyền cao. Với bind mounts/volume drivers, UID mapping làm ownership phức tạp; cần thiết kế quyền trước khi triển khai.
+**Remember:** the daemon **remains rootful** and the Docker API socket remains highly privileged. For bind mounts/volume drivers, UID mapping complicates ownership; design permissions before deployment.
 
-### Trường hợp D — CI runner dùng Docker để build/test
+### Case D — CI Runner Using Docker for Build/Test
 
-Không để pipeline không đáng tin điều khiển Docker socket có đặc quyền rộng. Có thể chọn runner/cấu trúc isolation phù hợp, rootless builder/daemon khi supported, ephemeral VM, build service riêng, chính sách image registry/secret. **Rootless không tự tách biệt các CI jobs có chung user hoặc chung rootless Docker socket**; ai điều khiển cùng daemon vẫn có thể tác động tài nguyên của những jobs đó.
+Never let untrusted pipelines control a broadly privileged Docker socket. Choose appropriate runner/isolation architectures, rootless builders/daemons where supported, ephemeral VMs, dedicated build services, and image registry/secret policies. **Rootless does not isolate CI jobs sharing the same user or the same rootless Docker socket**; anyone controlling that same daemon can still affect those jobs' resources.
 
-### Trường hợp E — Kubernetes Pods
+### Case E — Kubernetes Pods
 
-Kubernetes có `runAsNonRoot`, `runAsUser`, `runAsGroup`, `allowPrivilegeEscalation` và Pod security context. Đây là **cấu hình danh tính/quyền của process trong container**, không có nghĩa Docker Engine của node chạy Rootless. Kubernetes có thể dùng containerd hoặc runtime khác, và cluster security model riêng; đừng gộp các khái niệm “pod chạy non-root” và “daemon rootless”.
+Kubernetes provides `runAsNonRoot`, `runAsUser`, `runAsGroup`, `allowPrivilegeEscalation`, and Pod security contexts. These configure **process identity/privileges inside containers**, and do not mean the node's container engine runs Rootless. Kubernetes may use containerd or another runtime with its own cluster security model; never conflate “pod runs non-root” with “daemon runs rootless.”
 
-### Ma trận quyết định ngắn
+### Quick Decision Matrix
 
-| Yêu cầu chính | Cơ chế ưu tiên | Bổ sung |
+| Primary Requirement | Preferred Mechanism | Complement |
 | --- | --- | --- |
-| Không cho app đọc/ghi file root-owned | Non-root process + filesystem permissions | Read-only mount/rootfs, ACL |
-| Giảm đặc quyền daemon trước lỗ hổng runtime | Docker Rootless khi khả thi | User namespaces, host policies, monitoring |
-| Map container root khỏi UID 0 host nhưng vẫn dùng rootful daemon | `userns-remap` | Bảo vệ Docker API và mounts |
-| Hạn chế tác động từ shell compromise trong app | Non-root + cap drop + seccomp/LSM | Secrets/network constraints |
-| Cấm user không đáng tin điều khiển daemon | Socket authorization/isolation | Per-user daemons/runner isolation, policy |
-| Ngăn mất dữ liệu trong volume | Permissions, backup, least privilege | Không chia sẻ volume ngoài ý muốn |
-| Hạn chế CPU/memory/PIDs của rootless workload | Cgroup v2 + delegation khi supported | Giám sát áp dụng limits, app quotas |
+| Prevent app from reading/writing root-owned files | Non-root process + filesystem permissions | Read-only mount/rootfs, ACLs |
+| Reduce daemon privileges against runtime bugs | Docker Rootless where feasible | User namespaces, host policies, monitoring |
+| Map container root off host UID 0 on rootful daemon | `userns-remap` | Protect Docker API and mounts |
+| Limit blast radius from app shell compromise | Non-root + cap drop + seccomp/LSM | Secrets/network constraints |
+| Prevent untrusted users from controlling daemon | Socket authorization/isolation | Per-user daemons/runner isolation, policy |
+| Prevent volume data loss | Permissions, backups, least privilege | Avoid unintended volume sharing |
+| Cap CPU/memory/PIDs on rootless workloads | Cgroup v2 + delegation where supported | Verify limit enforcement, app quotas |
 
-## 17. Các lỗi thực tế khi đổi sang non-root hoặc Rootless
+## 17. Practical Errors When Switching to Non-Root or Rootless
 
-Thay user có thể khiến một ứng dụng trước đây chạy được bằng root bắt đầu gặp lỗi; đó thường là **một quyền ngầm mà app đã phụ thuộc**, không có nghĩa nên quay lại root ngay lập tức.
+Changing users may cause an app that previously worked as root to fail; this usually uncovers **an implicit privilege the app relied on**, not a reason to immediately revert to root.
 
-| Triệu chứng | Khả năng | Bằng chứng nên kiểm tra | Hướng giải quyết ít tăng quyền |
+| Symptom | Likely Cause | Evidence to Inspect | Low-Privilege Resolution |
 | --- | --- | --- | --- |
-| `Permission denied` khi tạo file ở `/app` | App non-root, directory root-owned hoặc read-only rootfs | `id`, `ls -ld /app`, `inspect ReadonlyRootfs` | Chỉ cấp writable path cần thiết; dùng `/data`/tmpfs |
-| Ghi named volume thất bại | UID/GID của volume không hợp với process | `.Mounts`, `ls -ln`, `uid_map` | Chỉnh ownership/ACL có kiểm soát hoặc mount volume phù hợp |
-| Rootless bind mount từ home bị denied | Container UID map sang subordinate UID; host directory private | `uid_map/gid_map`, `ls -ld` trên host | Thiết kế quyền read-only/group/ACL, không chmod 777 |
-| User trong image không có home | Chỉ ghi `USER 10001` nhưng không tạo entry passwd/home | `id`, `getent passwd` nếu có, app logs | Tạo user/group và writable home khi app cần |
-| `Cannot bind address 0.0.0.0:80` | Non-root app thiếu quyền container port thấp ở runtime đó | Socket bind log, container sysctl/capabilities | App listen 8080; dùng proxy hoặc capability tối thiểu được duyệt |
-| Rootless `-p 80:8080` thất bại | Host port thấp cần quyền RootlessKit/host policy | CLI stderr, daemon/rootless docs | Publish host port cao hoặc dùng ingress được cấp phép |
-| `docker ps` được nhưng `docker info` không báo rootless | Docker group cho quyền gọi daemon rootful | `docker context inspect`, `docker info`, socket ownership | Không nhầm CLI non-sudo với rootless |
-| `docker context use rootless` nhưng container vẫn có mapping lạ | Context có thể trỏ endpoint khác hoặc userns/ECI | `docker info SecurityOptions`, `uid_map` | Đối chiếu server thực, không tin context name |
-| CLI rootless `Cannot connect to daemon` | User service/socket chưa chạy, `XDG_RUNTIME_DIR` sai | `systemctl --user status docker` nếu dùng systemd, context inspect | Sửa service/session bởi owner/admin, không cấp socket toàn hệ thống |
-| Rootless không cài được | Không đủ subuids/subgids, user namespaces bị policy chặn | `/etc/subuid`, `/etc/subgid`, distro/AppArmor errors | Admin chuẩn bị prerequisites theo distro, không tắt security tùy ý |
-| Rootless `docker info` có `CgroupDriver=none` | Chưa có cgroup v2/systemd delegation phù hợp | Docker info, cgroup controllers | Xem lại host support và policy, không tin resource limit từ YAML |
-| `--memory=128m` trong inspect nhưng không có hard cap | Controller không thực sự enforce/parent rules | `memory.max`, cgroup mount | Sửa cgroup delegation bởi admin, xác minh workload |
-| `docker inspect` thấy IP nhưng host không gọi được | RootlessKit namespace hoặc Docker Desktop VM | `docker port`, daemon network backend | Dùng published port, không hardcode container IP |
-| Image có `USER app` nhưng container chạy root | Compose `user: "0"` hoặc `docker run --user 0` ghi đè | `docker image inspect` vs `container inspect` vs `id` | Sửa runtime override, kiểm tra CI/YAML |
-| `docker compose exec id` ra UID khác app logs | Process exec có `-u` override hoặc app hạ quyền sau khởi động | `/proc/1/status`, process tree, Dockerfile entrypoint | Kiểm tra **process xử lý request thật** |
-| Rootless image/persistent volume không thấy sau chuyển context | Daemon/data-root khác | Docker context, `docker volume ls`, data-root | Di chuyển dữ liệu bằng backup/restore có kiểm soát |
-| `--cap-add` vẫn `Operation not permitted` | Capability chỉ có hiệu lực trong namespace, host resource vẫn cấm | Namespace mapping, capabilities, kernel policy | Chọn thiết kế không cần host capability; không escalate mù |
-| Docker Desktop app non-root nhưng bind mount bị denied | File sharing/ACL/UID mapping khác Linux native | Desktop backend, host path permissions | Cấu hình file sharing và quyền cụ thể |
-| Container có UID 10001 nhưng đọc được secret nhạy cảm | Secret được mount/readable cho chính UID đó | Mounts, file mode, app credential scopes | Thu hẹp quyền và rotation, không dựa vào UID |
-| `docker run --privileged` làm “hết lỗi” | Đã bypass nhiều lớp bảo vệ | Docker config/security review | Quay lại, xác định capability/path/feature tối thiểu cần |
+| `Permission denied` creating files in `/app` | Non-root app, root-owned directory or read-only rootfs | `id`, `ls -ld /app`, `inspect ReadonlyRootfs` | Provision only needed writable paths; use `/data`/tmpfs |
+| Writing to named volume fails | Volume UID/GID mismatches process | `.Mounts`, `ls -ln`, `uid_map` | Adjust ownership/ACLs cleanly or mount proper volume |
+| Rootless bind mount from home denied | Container UID maps to subordinate UID; private host dir | `uid_map/gid_map`, host `ls -ld` | Configure read-only/group/ACL permissions; never `chmod 777` |
+| Image user lacks home directory | Wrote `USER 10001` without passwd/home entry | `id`, `getent passwd` if available, app logs | Create user/group and writable home if app requires |
+| `Cannot bind address 0.0.0.0:80` | Non-root app lacks low container-port rights in runtime | Socket bind logs, container sysctl/capabilities | Listen on 8080; use proxy or approved minimal capability |
+| Rootless `-p 80:8080` fails | Low host port restricted by RootlessKit/host policy | CLI stderr, daemon/rootless docs | Publish high host port or use authorized ingress |
+| `docker ps` works yet `docker info` omits rootless | `docker` group grants rootful daemon access | `docker context inspect`, `docker info`, socket ownership | Do not confuse sudo-less CLI with rootless |
+| `docker context use rootless` shows unexpected mapping | Context may point to another endpoint or userns/ECI | `docker info SecurityOptions`, `uid_map` | Verify actual server; never trust context name alone |
+| Rootless CLI `Cannot connect to daemon` | User service/socket down, wrong `XDG_RUNTIME_DIR` | `systemctl --user status docker` if systemd, context inspect | Fix service/session by owner/admin; never open socket system-wide |
+| Rootless fails to install | Insufficient subuids/subgids, user namespaces blocked by policy | `/etc/subuid`, `/etc/subgid`, distro/AppArmor errors | Admin prepares distro prerequisites; do not disable security arbitrarily |
+| Rootless `docker info` shows `CgroupDriver=none` | Lacking cgroup v2/systemd delegation | Docker info, cgroup controllers | Review host support and policy; do not trust YAML resource limits blindly |
+| `--memory=128m` in inspect yet no hard cap | Controller not actually enforcing/parent rules | `memory.max`, cgroup mount | Admin fixes cgroup delegation; verify workload |
+| `docker inspect` shows IP yet host cannot reach it | RootlessKit namespace or Docker Desktop VM | `docker port`, daemon network backend | Use published ports; never hardcode container IPs |
+| Image has `USER app` yet container runs root | Compose `user: "0"` or `docker run --user 0` override | `docker image inspect` vs `container inspect` vs `id` | Fix runtime override; check CI/YAML |
+| `docker compose exec id` differs from app logs | Exec used `-u` override or app dropped privileges after startup | `/proc/1/status`, process tree, Dockerfile entrypoint | Check the **actual request-handling process** |
+| Rootless images/volumes missing after context switch | Different daemon/data-root | Docker context, `docker volume ls`, data-root | Migrate data via controlled backup/restore |
+| `--cap-add` still returns `Operation not permitted` | Capability only applies within namespace; host resource still barred | Namespace mapping, capabilities, kernel policy | Redesign without host capability; do not escalate blindly |
+| Docker Desktop non-root app denied on bind mount | File sharing/ACL/UID mapping differs from native Linux | Desktop backend, host path permissions | Configure file sharing and specific permissions |
+| Container has UID 10001 yet reads sensitive secret | Secret mounted/readable by that exact UID | Mounts, file modes, app credential scopes | Narrow permissions and rotate; do not rely solely on UID |
+| `docker run --privileged` “fixes the error” | Bypassed multiple protection layers | Docker config/security review | Roll back, find minimal required capability/path/feature |
 
-### Chuỗi kiểm tra gọn khi app không chạy sau hardening
+### Concise Diagnostic Sequence When an App Fails After Hardening
 
 ```bash
 docker context show
@@ -974,15 +974,15 @@ docker inspect --format \
 docker inspect --format '{{json .Mounts}}' "$APP_ID"
 ```
 
-Đây là chuỗi dành cho **lab hoặc dự án app có quyền xem**; container `app` phải tồn tại, nếu không `APP_ID` rỗng và cần xử lý lỗi start/create trước. `inspect` đầy đủ có thể chứa environment/mount sources nhạy cảm; chỉ trích field cần thiết. Sau khi đã có container chạy, kiểm tra `id`, `uid_map` và path permission từ bên trong bằng các lệnh đọc-only.
+This sequence is for **labs or authorized application projects**; container `app` must exist, otherwise `APP_ID` is empty and start/create errors must be handled first. Full `inspect` output may contain sensitive environment/mount sources; extract only needed fields. Once running, check `id`, `uid_map`, and path permissions internally with read-only commands.
 
-## 18. Có nên cài Docker Rootless ngay cho mọi môi trường?
+## 18. Should Docker Rootless Be Installed Everywhere Immediately?
 
-Rootless giảm đặc quyền daemon, nhưng quyết định triển khai cần tính **khả năng tương thích và đường di chuyển dữ liệu**.
+Rootless lowers daemon privileges, yet adoption decisions must account for **compatibility and data migration paths**.
 
-### Checklist tiền đề cài đặt Rootless (không thay host)
+### Rootless Installation Prerequisites Checklist (Without Modifying the Host)
 
-Trên **Linux host riêng được phép quản trị**, có thể thu thập chỉ số:
+On a **dedicated Linux host you are authorized to administer**, you can gather indicators:
 
 ```bash
 id -u
@@ -995,36 +995,36 @@ command -v newuidmap
 command -v newgidmap
 ```
 
-Nếu một điều kiện không có, lệnh có thể trả exit status khác 0; đó là bằng chứng cần ghi vào kế hoạch triển khai. **Không tự sửa /etc/subuid/subgid hoặc AppArmor/sysctl** trên host chưa được phê duyệt.
+If a prerequisite is absent, commands may exit non-zero; record that evidence in the deployment plan. **Do not modify `/etc/subuid`/`subgid` or AppArmor/sysctl** on unapproved hosts.
 
-### Quy trình triển khai ở mức kiến trúc
+### Architectural Rollout Workflow
 
-1. **Đánh giá workload:** bind mounts, privileged ports, network drivers, cgroups, storage drivers, service discovery, Docker API clients và build cache.
-2. **Chọn user host riêng:** giới hạn quyền trên filesystem, socket và thông tin nhạy cảm; tránh dùng user chung với mọi dịch vụ không đáng tin.
-3. **Chuẩn bị prerequisites** bởi quản trị viên theo tài liệu Docker/distro; kiểm tra subordinate IDs không trùng nhau.
-4. **Cài user daemon có kiểm soát:** công cụ `dockerd-rootless-setuptool.sh`/systemd user service phù hợp theo hướng dẫn chính thức và policy host; không vô hiệu hóa daemon rootful production để “thử”.
-5. **Xác minh endpoint mới:** `docker info SecurityOptions` và `uid_map` phải tương ứng rootless daemon.
-6. **Di chuyển image/volume bằng quy trình hợp lệ:** rootful và rootless thường có image store/data-root riêng; không copy directory `/var/lib/docker` bằng lệnh tùy tiện.
-7. **Kiểm tra ứng dụng:** permission binds, named volumes, published ports, resource limits, startup/health và rollback.
-8. **Áp dụng policy vận hành:** systemd user service, log retention, backup, socket permissions, monitoring, update/patching.
+1. **Assess workloads:** bind mounts, privileged ports, network drivers, cgroups, storage drivers, service discovery, Docker API clients, and build caches.
+2. **Select a dedicated host user:** restrict permissions on filesystems, sockets, and sensitive data; avoid sharing one user across untrusted services.
+3. **Prepare prerequisites** via administrators per Docker/distro documentation; verify non-overlapping subordinate IDs.
+4. **Install the user daemon cleanly:** use `dockerd-rootless-setuptool.sh`/systemd user service per official guides and host policy; never disable a production rootful daemon “to test.”
+5. **Verify the new endpoint:** `docker info SecurityOptions` and `uid_map` must match a rootless daemon.
+6. **Migrate images/volumes via valid procedures:** rootful and rootless normally maintain separate image stores/data-roots; never arbitrarily copy `/var/lib/docker`.
+7. **Test applications:** bind permissions, named volumes, published ports, resource limits, startup/health, and rollback.
+8. **Apply operational policies:** systemd user service, log retention, backups, socket permissions, monitoring, updates/patching.
 
-Nếu user service cần sống sau khi logout, systemd có các cơ chế như **lingering** nhưng chúng làm thay đổi vòng đời service; chỉ admin/owner có thẩm quyền mới cấu hình. Bài này không yêu cầu chạy các lệnh thay đổi systemd.
+If a user service must persist after logout, systemd provides mechanisms such as **lingering** that alter service lifecycle; only authorized admins/owners should configure them. This lesson does not require running systemd-modifying commands.
 
-### Rootful và Rootless có thể cùng tồn tại, nhưng phải tránh nhầm context
+### Rootful and Rootless Can Coexist, But Avoid Context Confusion
 
-Trên một host, rootful system daemon và rootless user daemon có thể có **container/image/volume sets khác nhau**, trừ những kiến trúc chia sẻ có chủ đích. Chuyển `docker context` có thể làm `docker ps` rỗng mà không phải container cũ đã bị xóa. Điều này quan trọng khi CI/deploy script chạy từ tài khoản/service khác.
+On one host, a rootful system daemon and a rootless user daemon maintain **separate container/image/volume sets**, unless intentionally shared architectures exist. Switching `docker context` can make `docker ps` appear empty without old containers having been deleted. This matters when CI/deploy scripts run under different accounts/services.
 
-**Không chạy `docker system prune` để “dọn những container bị mất” khi chưa xác minh daemon hiện tại.** Có thể bạn đang gọi một daemon khác hoàn toàn.
+**Never run `docker system prune` to “clean up missing containers” before verifying the current daemon.** You may be targeting a completely different daemon.
 
-## 19. Kiểm chứng theo bằng chứng: ba câu hỏi trước khi báo đạt
+## 19. Evidence-Based Verification: Three Questions Before Reporting Pass
 
-Một báo cáo “dịch vụ chạy non-root và rootless” cần xác định cả **application, container và daemon**, không dùng một screenshot `id`.
+A report claiming “the service runs non-root and rootless” must verify **application, container, and daemon**, never just one `id` screenshot.
 
-### Câu hỏi 1 — Application process có thật sự non-root?
+### Question 1 — Is the Application Process Truly Non-Root?
 
-Thu thập:
+Collect:
 
-Các lệnh bên dưới giả định **Lab 2 đang chạy và terminal ở đúng thư mục `sec003-nonroot-lab`**. Nếu bạn đã gọi `docker compose down`, hãy chạy `docker compose up -d` trong thư mục lab sau khi kiểm tra đúng project/context; không dùng lệnh trên project khác.
+The commands below assume **Lab 2 is running and your terminal is in `sec003-nonroot-lab`**. If you ran `docker compose down`, run `docker compose up -d` in the lab folder after checking project/context; never run these on unrelated projects.
 
 ```bash
 docker image inspect sec003-nonroot-app:lab \
@@ -1036,18 +1036,18 @@ docker compose exec app sh -c \
   'id; grep "^Uid:" /proc/1/status; grep "^Gid:" /proc/1/status'
 ```
 
-Image/runtime config và **PID 1** nên cùng giải thích user model. Với web server fork worker processes, cần kiểm tra **worker nhận request**, không suy từ PID 1 nếu PID 1 là root-owned master.
+Image/runtime config and **PID 1** should agree on the user model. For web servers forking worker processes, inspect **the request-handling workers**, not just PID 1 if PID 1 is a root-owned master.
 
-### Câu hỏi 2 — UID/GID map ra host như thế nào?
+### Question 2 — How Do UID/GID Map to the Host?
 
 ```bash
 docker compose exec app sh -c \
   'cat /proc/self/uid_map; cat /proc/self/gid_map'
 ```
 
-Đọc các trường mapping tương ứng (inside UID, outside UID, length). **Nếu thấy identity mapping không có nghĩa mọi Docker Desktop host resources có cùng UID**; nó phản ánh mapping theo user namespace Linux backend.
+Read the corresponding mapping fields (inside UID, outside UID, length). **Seeing identity mapping does not mean all Docker Desktop host resources share those UIDs**; it reflects mapping within the Linux backend user namespace.
 
-### Câu hỏi 3 — Daemon có rootless không?
+### Question 3 — Is the Daemon Rootless?
 
 ```bash
 docker context show
@@ -1055,119 +1055,115 @@ docker info --format '{{json .SecurityOptions}}'
 docker context inspect "$(docker context show)"
 ```
 
-Xác nhận rootless báo trong daemon security options và endpoint hợp lệ; nếu là host native có quyền quan sát systemd/process, có thể bổ sung UID của `dockerd`. Chỉ được gọi báo cáo đạt khi ba phép kiểm chứng **cùng một Docker daemon/context, cùng container instance và cùng thời điểm**.
+Confirm `rootless` appears in daemon security options alongside a valid endpoint; on native hosts where systemd/process inspection is permitted, verify the UID of `dockerd`. Report PASS only when all three checks apply to **the exact same Docker daemon/context, same container instance, and same point in time**.
 
-### Mẫu bảng evidence
+### Sample Evidence Table
 
-| Hạng mục | Giá trị ghi nhận | Đánh giá |
+| Item | Recorded Value | Assessment |
 | --- | --- | --- |
-| Date/time, Docker Engine version, context | Từ CLI/log | Giúp tránh ghép sai daemon/phiên bản |
-| Image digest, `Config.User` | `image inspect` | Cấu hình build |
-| Container ID, `HostConfig`, `Config.User` | `docker inspect` | Cấu hình runtime thực |
-| UID/GID PID 1 và workers | `/proc/.../status`, app logs | Danh tính process |
+| Date/time, Docker Engine version, context | From CLI/logs | Prevents mixing up daemons/versions |
+| Image digest, `Config.User` | `image inspect` | Build configuration |
+| Container ID, `HostConfig`, `Config.User` | `docker inspect` | Actual runtime config |
+| PID 1 and workers UID/GID | `/proc/.../status`, app logs | Process identity |
 | UID/GID mappings | `/proc/.../uid_map`, `gid_map` | User namespace boundary |
-| Daemon Security Options | `docker info` | Rootful/rootless và một số security features |
-| Docker API socket access | Context/socket/policy | Ai có thể điều khiển daemon |
-| Mount sources/permissions | `Mounts`, file owner/mode | Có quyền ghi/đọc host/data không |
-| Capabilities, seccomp/LSM, read-only rootfs | Runtime config và host policy | Hardening bổ sung |
-| Cgroup constraints thực áp | Cgroup files, stats/events | Host/resource protection |
+| Daemon Security Options | `docker info` | Rootful/rootless and security features |
+| Docker API socket access | Context/socket/policy | Who can control the daemon |
+| Mount sources/permissions | `Mounts`, file owner/mode | Host/data read/write rights |
+| Capabilities, seccomp/LSM, read-only rootfs | Runtime config and host policy | Additional hardening |
+| Effective cgroup constraints | Cgroup files, stats/events | Host/resource protection |
 
-## 20. Câu hỏi và bài tập tự kiểm tra
+## 20. Self-Check Questions and Exercises
 
-**Câu 1.** Dockerfile có `USER 10001:10001`. Có thể suy ra Docker daemon chạy rootless không? Vì sao?
+**Question 1.** A Dockerfile sets `USER 10001:10001`. Can you infer the Docker daemon runs rootless? Why?
 
-**Câu 2.** `docker run --rm alpine id` trả `uid=0(root)`. Có đủ bằng chứng rằng process có quyền root đối với host không?
+**Question 2.** `docker run --rm alpine id` returns `uid=0(root)`. Is that sufficient proof the process holds root privileges against the host?
 
-**Câu 3.** Tại sao chạy `docker ps` không cần `sudo` trên Linux chưa chứng minh Rootless Docker?
+**Question 3.** Why does running `docker ps` without `sudo` on Linux not prove Rootless Docker?
 
-**Câu 4.** Nêu ba tầng mà bạn phải kiểm tra khi hỏi một container dùng “root” theo nghĩa nào.
+**Question 4.** Name the three layers you must inspect when asking in what sense a container uses “root.”
 
-**Câu 5.** Phân biệt `USER` trong Dockerfile, `docker run --user` và `docker compose user:`.
+**Question 5.** Distinguish `USER` in a Dockerfile, `docker run --user`, and `docker compose user:`.
 
-**Câu 6.** Một người kiểm soát rootful Docker socket có thể bỏ qua `USER non-root` của image bằng cách nào? Tại sao đây là rủi ro?
+**Question 6.** How can someone controlling a rootful Docker socket bypass an image's non-root `USER`? Why is this a risk?
 
-**Câu 7.** Phân biệt Docker Rootless mode và `userns-remap` theo đặc quyền của daemon.
+**Question 7.** Distinguish Docker Rootless mode from `userns-remap` in terms of daemon privileges.
 
-**Câu 8.** Với rootless user host UID 1000, container UID 0 thường map tới host UID nào?
+**Question 8.** For a rootless host user with UID 1000, which host UID does container UID 0 typically map to?
 
-**Câu 9.** Với `userns-remap` subordinate range từ 231072, container UID 0 thường map tới UID host nào?
+**Question 9.** With a `userns-remap` subordinate range starting at 231072, which host UID does container UID 0 typically map to?
 
-**Câu 10.** Trong Rootless, container UID 10001 có nhất thiết bằng host UID 10001 không?
+**Question 10.** In Rootless mode, does container UID 10001 necessarily equal host UID 10001?
 
-**Câu 11.** Vì sao bind mount thư mục host owner UID 1000 có thể không writable đối với process UID 10001 trong rootless container?
+**Question 11.** Why might a bind-mounted host directory owned by UID 1000 not be writable by a UID 10001 process inside a rootless container?
 
-**Câu 12.** `docker info` cần hiển thị điều gì để xác nhận daemon Rootless? Tên context có đủ không?
+**Question 12.** What must `docker info` display to confirm a Rootless daemon? Is the context name sufficient?
 
-**Câu 13.** Vì sao `docker exec --user 0` có thể gây hiểu nhầm khi người học muốn biết PID 1 của web app có non-root không?
+**Question 13.** Why can `docker exec --user 0` mislead learners trying to see whether a web app's PID 1 is non-root?
 
-**Câu 14.** `read_only: true` có chặn mọi thao tác ghi vào named volume `/data` không?
+**Question 14.** Does `read_only: true` block all writes to a `/data` named volume?
 
-**Câu 15.** Nếu container chạy non-root nhưng được gắn Docker socket của rootful daemon và có quyền gọi API, rủi ro là gì?
+**Question 15.** If a container runs non-root yet mounts a rootful daemon's Docker socket with API access, what is the risk?
 
-**Câu 16.** Rootless mode có tự cấm tất cả container privileged hoặc cấp quyền host root qua `--privileged` không?
+**Question 16.** Does Rootless mode forbid `--privileged` containers or grant host root via `--privileged`?
 
-**Câu 17.** Rootless daemon không publish được host port 80. Có nên tự sửa sysctl global hoặc bật `--network host` trên máy dùng chung không? Phương án khác?
+**Question 17.** A rootless daemon cannot publish host port 80. Should you alter global sysctls or enable `--network host` on a shared machine? What are the alternatives?
 
-**Câu 18.** Trên rootless daemon, Docker Compose nhận `mem_limit` nhưng `docker info` báo `CgroupDriver=none`. Bạn có thể tin hard limit đã áp không?
+**Question 18.** On a rootless daemon, Docker Compose accepts `mem_limit` yet `docker info` reports `CgroupDriver=none`. Can you trust the hard limit is enforced?
 
-**Câu 19.** Docker Desktop Linux container chạy UID 0 có đồng nghĩa user Windows đang là Administrator hoặc host macOS root không?
+**Question 19.** Does a Docker Desktop Linux container running as UID 0 mean the Windows user is Administrator or the macOS host is root?
 
-**Câu 20.** Docker Desktop ECI và Docker Rootless Linux Engine có phải cùng một tính năng không?
+**Question 20.** Are Docker Desktop ECI and Docker Rootless Linux Engine the same feature?
 
-**Câu 21.** Sau khi chuyển context sang rootless, `docker ps` không còn thấy container cũ. Có nên chạy prune hoặc coi container đã bị xóa không?
+**Question 21.** After switching context to rootless, `docker ps` no longer lists old containers. Should you run prune or assume old containers were deleted?
 
-**Câu 22.** App cần ghi một thư mục nhưng `read_only: true` khiến lỗi. Cách khắc phục nào tôn trọng least privilege?
+**Question 22.** An app needs to write a directory yet `read_only: true` causes an error. Which fix respects least privilege?
 
-**Câu 23.** Vì sao `cap_drop: [ALL]` và `USER 10001` vẫn không thay thế network segmentation, secrets protection và resource limits?
+**Question 23.** Why do `cap_drop: [ALL]` and `USER 10001` still not replace network segmentation, secrets protection, and resource limits?
 
-**Câu 24.** Nêu chuỗi bằng chứng cần có trước khi kết luận “ứng dụng non-root **và** Docker daemon rootless”.
+**Question 24.** State the evidence chain required before concluding “both the application is non-root **and** the Docker daemon is rootless.”
 
-### Gợi ý đáp án
+### Answer Key
 
-1. **Không.** `USER` chỉ chọn user cho process/image; daemon có thể vẫn rootful.
-2. Không. UID 0 trong user namespace có thể map sang UID không đặc quyền ở host.
-3. User có thể thuộc `docker` group để điều khiển daemon **rootful**, vẫn không cần `sudo`.
-4. User của process, mapping của user namespace và quyền của Docker daemon/host.
-5. Dockerfile `USER` là mặc định của image; `--user` và Compose `user:` ghi đè tại runtime.
-6. Tạo container mới với `--user 0` hoặc cấu hình khác; quyền daemon không bị giới hạn bởi user mặc định image.
-7. Rootless chạy **daemon + containers** dưới host user không phải root; `userns-remap` chỉ remap container UIDs, daemon vẫn root.
-8. Thường là UID 1000, theo quy tắc mapping rootless và cấu hình host thực tế.
-9. UID 231072 nếu đó là subordinate range được chọn cho remap user.
-10. Không; UID container được dịch qua `uid_map` sang host UID tương ứng.
-11. Process container UID 10001 có thể map sang subordinate UID, không phải host UID 1000 đang sở hữu directory.
-12. `SecurityOptions` có `rootless` cùng endpoint hợp lệ; context name chỉ là gợi ý.
-13. `docker exec` tạo **process mới** có thể override user, không phải process worker/server đã chạy.
-14. Không. Rootfs read-only nhưng mounted volumes có chính sách `read_only`/ownership riêng và có thể writable.
-15. App có thể yêu cầu rootful daemon thao tác host/containers/mounts với đặc quyền cao nếu có quyền socket.
-16. Rootless không tự cấp host root qua privileged; vẫn tránh `--privileged` vì nó có thể nới quyền trong namespace và tăng rủi ro.
-17. Không. Dùng host port cao hoặc reverse proxy/ingress được quản trị viên cấu hình phù hợp, kiểm tra docs/version.
-18. Không. Thiếu cgroup delegation/driver có thể khiến limit bị bỏ qua; phải xác minh cgroup thực tế.
-19. Không. Docker Desktop có Linux VM/backend; quyền host OS là tầng khác, nhưng bind mounts/VM vẫn có rủi ro.
-20. Không. ECI tăng cô lập container trong Docker Desktop, không đồng nghĩa rootless Linux Engine native.
-21. Không. Có thể đang nhìn daemon/data-root khác; kiểm tra context và volumes/containers trước.
-22. Gắn writable volume hoặc tmpfs vào **đúng path** cần ghi, cấp ownership tối thiểu; giữ phần khác read-only.
-23. App vẫn có quyền với mount, dữ liệu, network, credentials và khả năng tiêu thụ tài nguyên được cấp.
-24. Kiểm tra image/runtime user, UID của PID/worker, `uid_map/gid_map`, `docker info SecurityOptions`, context/daemon endpoint và runtime security settings cho đúng container.
+1. **No.** `USER` only sets the process/image user; the daemon can still be rootful.
+2. No. UID 0 inside a user namespace can map to an unprivileged host UID.
+3. The user may belong to the `docker` group to call a **rootful** daemon without `sudo`.
+4. Process user, user namespace mapping, and Docker daemon/host privileges.
+5. Dockerfile `USER` is the image default; `--user` and Compose `user:` override at runtime.
+6. By launching a new container with `--user 0` or another config; daemon privileges are not bounded by image defaults.
+7. Rootless runs **daemon + containers** as a non-root host user; `userns-remap` remaps container UIDs while keeping the daemon root.
+8. Typically UID 1000, per rootless mapping rules and actual host config.
+9. UID 231072 if that is the start of the subordinate range assigned to the remap user.
+10. No; container UIDs translate through `uid_map` to corresponding host UIDs.
+11. Container UID 10001 may map to a subordinate UID, not host UID 1000 owning the directory.
+12. `SecurityOptions` containing `rootless` plus a valid endpoint; context name is only a hint.
+13. `docker exec` spawns a **new process** that can override user, not the already-running server/worker process.
+14. No. Rootfs is read-only, while mounted volumes have independent `read_only`/ownership policies and may be writable.
+15. The app can ask the rootful daemon to manipulate host/containers/mounts with high privileges if it has socket access.
+16. Rootless does not grant host root via privileged; still avoid `--privileged` as it expands privileges inside the namespace and raises risk.
+17. No. Use high host ports or an admin-configured reverse proxy/ingress; check docs/version.
+18. No. Missing cgroup delegation/driver can silently skip limits; inspect actual cgroups.
+19. No. Docker Desktop uses a Linux VM/backend; host OS rights are a separate layer, though bind mounts/VM still carry risks.
+20. No. ECI strengthens container isolation inside Docker Desktop, distinct from native rootless Linux Engine.
+21. No. You may simply be viewing a different daemon/data-root; inspect context and volumes/containers first.
+22. Mount a writable volume or tmpfs at the **exact required path** with minimal ownership; keep everything else read-only.
+23. The app still holds access to permitted mounts, data, networking, credentials, and allocated resource consumption.
+24. Inspect image/runtime user, PID/worker UID, `uid_map/gid_map`, `docker info SecurityOptions`, context/daemon endpoint, and runtime security settings for that exact container.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Docker Docs — Rootless mode](https://docs.docker.com/engine/security/rootless/): định nghĩa rootless daemon/containers và prerequisites.
-- [Docker Docs — Rootless UID/GID mapping](https://docs.docker.com/engine/security/rootless/uid-gid-mapping/): so sánh mapping giữa Rootless và userns-remap.
+- [Docker Docs — Rootless mode](https://docs.docker.com/engine/security/rootless/): definition of rootless daemon/containers and prerequisites.
+- [Docker Docs — Rootless UID/GID mapping](https://docs.docker.com/engine/security/rootless/uid-gid-mapping/): comparing mapping between Rootless and `userns-remap`.
 - [Docker Docs — Rootless tips](https://docs.docker.com/engine/security/rootless/tips/): socket/data-root, systemd, privileged ports, cgroups.
-- [Docker Docs — Rootless troubleshooting](https://docs.docker.com/engine/security/rootless/troubleshoot/): kernel/distro limitations, storage/network và chẩn đoán.
-- [Docker Docs — Isolate containers with userns-remap](https://docs.docker.com/engine/security/userns-remap/): daemon vẫn rootful, UID mapping, bind mounts và limitations.
-- [Docker Docs — Docker Engine security](https://docs.docker.com/engine/security/): daemon attack surface, namespaces và security architecture.
-- [Docker Docs — Linux post-installation steps](https://docs.docker.com/engine/install/linux-postinstall/): docker group cấp quyền mạnh, khác rootless.
-- [Docker Docs — Building best practices](https://docs.docker.com/build/building/best-practices/): dùng Dockerfile `USER` và explicit UID/GID.
+- [Docker Docs — Rootless troubleshooting](https://docs.docker.com/engine/security/rootless/troubleshoot/): kernel/distro limitations, storage/network, and diagnostics.
+- [Docker Docs — Isolate containers with userns-remap](https://docs.docker.com/engine/security/userns-remap/): daemon remains rootful, UID mapping, bind mounts, and limitations.
+- [Docker Docs — Docker Engine security](https://docs.docker.com/engine/security/): daemon attack surface, namespaces, and security architecture.
+- [Docker Docs — Linux post-installation steps](https://docs.docker.com/engine/install/linux-postinstall/): `docker` group grants broad power, distinct from rootless.
+- [Docker Docs — Building best practices](https://docs.docker.com/build/building/best-practices/): using Dockerfile `USER` and explicit UID/GID.
 - [Docker Docs — Docker container run](https://docs.docker.com/engine/containers/run/): `--user`, capabilities, security options.
 - [Docker Docs — Compose service reference](https://docs.docker.com/reference/compose-file/services/): `user`, `cap_drop`, `security_opt`, `read_only`, mounts.
-- [Docker Docs — Docker contexts](https://docs.docker.com/engine/manage-resources/contexts/): chọn đúng daemon và endpoint.
-- [Docker Docs — Enhanced Container Isolation](https://docs.docker.com/desktop/enterprise/hardened-desktop/enhanced-container-isolation/): ECI trong Docker Desktop không đồng nghĩa rootless Linux Engine.
-- [Linux manual — user_namespaces(7)](https://man7.org/linux/man-pages/man7/user_namespaces.7.html): user namespace, UID/GID mapping và capabilities theo namespace.
-- [Linux kernel — cgroup v2](https://docs.kernel.org/admin-guide/cgroup-v2.html): resource controllers và delegation.
+- [Docker Docs — Docker contexts](https://docs.docker.com/engine/manage-resources/contexts/): targeting the right daemon and endpoint.
+- [Docker Docs — Enhanced Container Isolation](https://docs.docker.com/desktop/enterprise/hardened-desktop/enhanced-container-isolation/): ECI inside Docker Desktop is distinct from native rootless Linux Engine.
+- [Linux manual — user_namespaces(7)](https://man7.org/linux/man-pages/man7/user_namespaces.7.html): user namespaces, UID/GID mapping, and namespace-scoped capabilities.
+- [Linux kernel — cgroup v2](https://docs.kernel.org/admin-guide/cgroup-v2.html): resource controllers and delegation.
 
-**Kết luận:** **non-root trong container** là chọn danh tính hạn chế cho **tiến trình ứng dụng** bằng `USER`/`--user`/Compose `user:`. **Docker Rootless** là chạy **Docker daemon cùng runtime/containers không cần host root** bằng user namespaces; còn **`userns-remap` giữ daemon rootful** dù remap UID trong container. Cùng một giá trị `id -u` có thể mang ý nghĩa host khác nhau tùy `uid_map` và daemon mode. Để bảo vệ nhiều lớp, ưu tiên ứng dụng non-root, chỉ cấp mount/capability/network/secret cần thiết, tránh Docker socket và `--privileged` không cần thiết, đồng thời cân nhắc Rootless cho daemon khi host/workload hỗ trợ. **Luôn xác minh cả process UID, UID map và daemon Security Options thay vì tin vào tên user hoặc Docker context.**
-
-
-
-
+**Conclusion:** **Non-root inside a container** means picking a restricted identity for the **application process** via `USER`/`--user`/Compose `user:`. **Docker Rootless** means running the **Docker daemon and runtime/containers without host root** via user namespaces; meanwhile, **`userns-remap` keeps the daemon rootful** even though it remaps container UIDs. The same `id -u` value can carry entirely different host implications depending on `uid_map` and daemon mode. For defense in depth, run applications non-root, grant only needed mounts/capabilities/networks/secrets, avoid unnecessary Docker sockets and `--privileged`, and consider Rootless for the daemon where host/workloads support it. **Always verify process UID, UID maps, and daemon Security Options rather than trusting usernames or Docker context names.**

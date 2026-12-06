@@ -1,22 +1,22 @@
-# URI chuẩn và nhiều đường dẫn cùng tham chiếu tài nguyên
+# Canonical URIs and Multiple Paths Referencing the Same Resource
 
-Trong một REST API, một đơn hàng có thể xuất hiện ở nhiều nơi: danh sách đơn hàng toàn hệ thống, danh sách đơn hàng của khách hàng, kết quả tìm kiếm theo mã nghiệp vụ hoặc liên kết từ một hóa đơn. Những cách tìm đến đó không nhất thiết tạo ra nhiều đơn hàng khác nhau. Chúng có thể cùng dẫn đến một tài nguyên có cùng định danh.
+In a REST API, an order can appear in multiple places: the system-wide orders list, a customer's orders list, search results by business code, or a link from an invoice. Those different ways of reaching it do not necessarily create different orders. They can all lead to a single resource with the same identity.
 
-Vấn đề thiết kế là làm cho client nhận biết được sự đồng nhất ấy, đồng thời giữ đúng ý nghĩa của từng đường dẫn. Nếu không có quy ước rõ ràng, client dễ lưu trùng dữ liệu, cache bị phân mảnh, liên kết thay đổi theo màn hình và quyền truy cập khác nhau giữa các endpoint.
+The design problem is helping clients recognize that identity while preserving the exact meaning of each path. Without clear conventions, clients easily store duplicate data, caches become fragmented, links vary by screen, and access control diverges across endpoints.
 
-Trong chương **Thiết kế URI** của module `INTEGRATION_API_REST`, bài này tập trung vào cách chọn URI chuẩn, công bố các đường dẫn thay thế và giữ nhất quán hợp đồng HTTP. Các ví dụ dùng một API quản lý đơn hàng và có phần triển khai minh họa bằng Java/Spring.
+In the **URI Design** chapter of the `INTEGRATION_API_REST` module, this lesson focuses on choosing a canonical URI, publishing alternative paths, and keeping HTTP contracts consistent. Examples use an order management API and include illustrative Java/Spring implementations.
 
-## 1. Phân biệt tài nguyên, URI và biểu diễn
+## 1. Distinguish Resource, URI, and Representation
 
-Ba khái niệm cần được tách rõ:
+Three concepts must be separated clearly:
 
-- **Tài nguyên** là đối tượng hoặc khái niệm mà API quản lý, chẳng hạn đơn hàng có định danh `ord_42`.
-- **URI** là địa chỉ mà client dùng để tham chiếu hoặc tương tác với tài nguyên.
-- **Biểu diễn** là dữ liệu được gửi qua HTTP, chẳng hạn JSON chứa mã đơn hàng, trạng thái và các liên kết.
+- **Resource** is the object or concept managed by the API, such as the order identified by `ord_42`.
+- **URI** is the address a client uses to reference or interact with the resource.
+- **Representation** is the data sent over HTTP, such as JSON containing the order code, status, and links.
 
-Một tài nguyên có thể có nhiều URI. Ngược lại, không thể chỉ nhìn hai chuỗi URI gần giống nhau để kết luận chúng có cùng ngữ nghĩa.
+One resource can have multiple URIs. Conversely, you cannot simply look at two similar-looking URI strings and conclude they share the same semantics.
 
-Ví dụ:
+Examples:
 
 ```text
 /api/orders/ord_42
@@ -24,129 +24,129 @@ Ví dụ:
 /api/orders/by-number/SO-2026-0042
 ```
 
-API có thể định nghĩa cả ba đường dẫn cùng dẫn đến đơn hàng `ord_42`:
+An API can define all three paths as leading to order `ord_42`:
 
-1. Đường dẫn thứ nhất tra cứu trực tiếp theo định danh kỹ thuật.
-2. Đường dẫn thứ hai tra cứu trong phạm vi khách hàng `cus_7`.
-3. Đường dẫn thứ ba phân giải từ mã nghiệp vụ.
+1. The first path looks up directly by technical identifier.
+2. The second path looks up within customer `cus_7`'s scope.
+3. The third path resolves from a business code.
 
-Điều đó phải là một phần của hợp đồng API. Hai endpoint đọc cùng một dòng trong cơ sở dữ liệu vẫn có thể đại diện cho các tài nguyên khác nhau nếu chúng có vòng đời, quyền hoặc ý nghĩa nghiệp vụ khác nhau. Chẳng hạn `/orders/ord_42` và `/invoices/inv_19` có thể dùng chung dữ liệu tiền hàng nhưng vẫn là đơn hàng và hóa đơn riêng biệt.
+That must be part of the API contract. Two endpoints reading the same database row can still represent different resources if they have different lifecycles, permissions, or business meanings. For instance, `/orders/ord_42` and `/invoices/inv_19` may share amount data yet remain distinct order and invoice resources.
 
-**URI chuẩn**, hay canonical URI trong bài này, là URI mà API chọn làm địa chỉ tham chiếu ưu tiên cho một tài nguyên trong một phạm vi hợp đồng xác định. Đây là một quyết định thiết kế; HTTP không tự chọn URI chuẩn thay cho ứng dụng và cũng không bắt buộc mỗi tài nguyên chỉ được có đúng một URI.
+A **canonical URI** in this lesson is the URI the API selects as the preferred reference address for a resource within a defined contract scope. This is a design decision; HTTP does not automatically choose a canonical URI for your application, nor does it require every resource to have exactly one URI.
 
-## 2. Chọn URI chuẩn dựa trên định danh ổn định
+## 2. Choose a Canonical URI Based on a Stable Identifier
 
-Giả sử API chọn:
+Suppose the API chooses:
 
 ```text
 /api/orders/ord_42
 ```
 
-làm URI chuẩn của đơn hàng. Client có thể dùng URI này để lưu liên kết, mở lại đơn hàng hoặc ghép các kết quả thu được từ nhiều truy vấn.
+as the order's canonical URI. Clients can use this URI to store links, reopen the order, or deduplicate results gathered from multiple queries.
 
-Một URI chuẩn tốt thường đáp ứng các tiêu chí sau:
+A good canonical URI generally satisfies these criteria:
 
-| Tiêu chí | Ý nghĩa thực tế |
+| Criterion | Practical meaning |
 | --- | --- |
-| Định danh ổn định | Đổi tên hiển thị hoặc trạng thái đơn hàng không làm thay địa chỉ. |
-| Phạm vi rõ ràng | Định danh được diễn giải trong đúng tenant hoặc không gian tài nguyên. |
-| Ít phụ thuộc cấu trúc nội bộ | Đổi bảng dữ liệu, service hoặc phân vùng lưu trữ không buộc client đổi liên kết. |
-| Được công bố nhất quán | Các response, liên kết và tài liệu dùng chung quy tắc tạo URI. |
-| Có chính sách tương thích | Khi phải đổi địa chỉ, API quy định cách hỗ trợ URI cũ. |
+| Stable identifier | Changing display names or order status does not alter the address. |
+| Clear scope | The identifier is interpreted within the proper tenant or resource space. |
+| Low coupling to internal structure | Changing database tables, services, or storage partitions does not force clients to change links. |
+| Published consistently | Responses, links, and documentation follow the same URI generation rule. |
+| Compatibility policy | When an address must change, the API defines how old URIs are supported. |
 
-Một mã như `ord_42` chỉ minh họa định danh kỹ thuật. Định danh chuẩn có thể là UUID hoặc một mã nghiệp vụ nếu mã đó thực sự duy nhất và ổn định trong phạm vi đã cam kết. Không cần thay mọi định danh nghiệp vụ bằng UUID; cần đánh giá khả năng đổi tên, tái sử dụng và va chạm của mã.
+An identifier like `ord_42` only illustrates a technical identifier. A canonical identifier can be a UUID or a business code if that code is genuinely unique and stable within the committed scope. You do not need to replace every business identifier with a UUID; evaluate its mutability, reuse, and collision potential.
 
-### Đưa tài nguyên cha vào URI khi nó thuộc phạm vi định danh
+### Include the Parent Resource in the URI When It Belongs to the Identification Scope
 
-Nếu số đơn hàng chỉ duy nhất trong từng tenant, URI chuẩn có thể là:
+If order numbers are unique only within each tenant, the canonical URI can be:
 
 ```text
 /api/tenants/ten_a/orders/42
 ```
 
-Khi đó `ten_a` là một phần của phạm vi định danh. Bỏ nó đi thành `/api/orders/42` có thể làm địa chỉ mơ hồ.
+Here, `ten_a` is part of the identification scope. Dropping it to `/api/orders/42` can make the address ambiguous.
 
-Ngược lại, nếu `ord_42` duy nhất toàn hệ thống và khách hàng chỉ là một quan hệ có thể thay đổi, việc chọn `/api/customers/cus_7/orders/ord_42` làm URI chuẩn sẽ gắn địa chỉ đơn hàng với quan hệ đó. Khi quan hệ thay đổi, API phải xử lý các liên kết cũ.
+Conversely, if `ord_42` is globally unique and the customer is merely a mutable relationship, picking `/api/customers/cus_7/orders/ord_42` as the canonical URI ties the order's address to that relationship. If the relationship changes, the API must handle old links.
 
-Độ ngắn của URI không quyết định tính đúng. Hãy chọn cấu trúc thể hiện phạm vi định danh và vòng đời tài nguyên.
+URI brevity does not determine correctness. Choose a structure that reflects identification scope and resource lifecycle.
 
-## 3. Không phải mọi đường dẫn liên quan đều là alias
+## 3. Not Every Related Path Is an Alias
 
-**Alias** là một địa chỉ thay thế được API chủ động định nghĩa để tham chiếu cùng tài nguyên. Cần phân biệt alias với tập hợp, truy vấn, tài nguyên con và địa chỉ phụ thuộc ngữ cảnh.
+An **alias** is an alternative address intentionally defined by the API to reference the same resource. Distinguish aliases from collections, queries, child resources, and context-dependent addresses.
 
-| URI | Cách hiểu hợp lý | Có tự động là alias của đơn hàng không? |
+| URI | Reasonable interpretation | Automatically an alias for the order? |
 | --- | --- | --- |
-| `/api/orders/ord_42` | Đơn hàng theo định danh | Đây là URI chuẩn trong ví dụ. |
-| `/api/customers/cus_7/orders/ord_42` | Đơn hàng trong phạm vi một khách hàng | Chỉ khi API định nghĩa như vậy và kiểm tra đúng quan hệ. |
-| `/api/orders/by-number/SO-2026-0042` | Phân giải mã nghiệp vụ sang đơn hàng | Có thể là alias hoặc endpoint tra cứu, tùy hợp đồng. |
-| `/api/customers/cus_7/orders` | Tập hợp đơn hàng của khách hàng | Không; đây là tập hợp. |
-| `/api/orders?customerId=cus_7` | Kết quả truy vấn đơn hàng | Không; đây là kết quả truy vấn. |
-| `/api/orders/ord_42/items` | Tập hợp dòng hàng của đơn hàng | Không; có ngữ nghĩa riêng. |
-| `/api/orders/ord_42?fields=id,status` | Một phép chiếu dữ liệu đơn hàng | Không được mặc định thay thế bằng biểu diễn đầy đủ. |
-| `/api/me` | Hồ sơ của người đang xác thực | Đích phụ thuộc danh tính người gọi. |
-| `/api/reports/latest` | Báo cáo được coi là mới nhất tại thời điểm truy cập | Đích có thể thay đổi theo thời gian. |
+| `/api/orders/ord_42` | Order by identifier | This is the canonical URI in the example. |
+| `/api/customers/cus_7/orders/ord_42` | Order within a customer's scope | Only if the API defines it that way and verifies the relationship. |
+| `/api/orders/by-number/SO-2026-0042` | Resolve business code to order | Can be an alias or a lookup endpoint, depending on the contract. |
+| `/api/customers/cus_7/orders` | Collection of the customer's orders | No; this is a collection. |
+| `/api/orders?customerId=cus_7` | Order query results | No; this is a query result. |
+| `/api/orders/ord_42/items` | Collection of the order's line items | No; it has its own semantics. |
+| `/api/orders/ord_42?fields=id,status` | A data projection of the order | Must not be assumed interchangeable with the full representation. |
+| `/api/me` | Profile of the authenticated caller | Target depends on the caller's identity. |
+| `/api/reports/latest` | Report considered latest at access time | Target can change over time. |
 
-### Đường dẫn lồng nhau mang theo một điều kiện
+### Nested Paths Carry a Condition
 
-Với:
+For:
 
 ```text
 /api/customers/cus_7/orders/ord_42
 ```
 
-API phải xác định `ord_42` có thuộc `cus_7` hay không. Nếu bỏ qua `cus_7` và chỉ tìm theo `ord_42`, một đường dẫn sai vẫn trả dữ liệu thành công. Client có thể hiểu nhầm rằng quan hệ giữa khách hàng và đơn hàng đã được xác nhận.
+the API must verify whether `ord_42` belongs to `cus_7`. If it ignores `cus_7` and looks up solely by `ord_42`, an incorrect path still succeeds. Clients may mistakenly assume the relationship between customer and order was verified.
 
-Một hợp đồng rõ ràng có thể quy định:
+A clear contract may specify:
 
-- Đơn hàng tồn tại, người gọi có quyền và quan hệ đúng: trả dữ liệu hoặc redirect theo chính sách.
-- Đơn hàng không thuộc khách hàng được nêu trong đường dẫn: trả `404 Not Found` cho địa chỉ trong phạm vi đó.
-- Người gọi không có quyền: áp dụng chính sách `403` hoặc che giấu sự tồn tại bằng `404` một cách nhất quán.
+- Order exists, caller is authorized, and relationship matches: return data or redirect per policy.
+- Order does not belong to the customer named in the path: return `404 Not Found` for that scoped address.
+- Caller lacks permission: apply `403` or hide existence with `404` consistently.
 
-Không tự động bỏ phần tài nguyên cha chỉ vì định danh tài nguyên con đủ để truy vấn cơ sở dữ liệu.
+Never automatically drop the parent resource check simply because the child identifier alone is enough to query the database.
 
-## 4. Hai lớp chuẩn hóa khác nhau
+## 4. Two Distinct Layers of Normalization
 
-### 4.1. Chuẩn hóa cách viết URI
+### 4.1. URI Syntax Normalization
 
-Đây là việc giải quyết các khác biệt về cú pháp hoặc quy ước tuyến đường, chẳng hạn API chỉ công bố một dạng dấu gạch chéo cuối:
+This resolves syntactic or routing-convention differences, such as an API publishing only one trailing-slash form:
 
 ```text
 /api/orders/ord_42
 /api/orders/ord_42/
 ```
 
-API có thể hỗ trợ cả hai nhưng chọn một dạng chuẩn, hoặc chỉ chấp nhận một dạng. Cần thống nhất giữa gateway, router và phần tạo liên kết.
+The API can support both while choosing one canonical form, or accept only one form. Keep behavior consistent across the gateway, router, and link generation.
 
-Một số giới hạn cần nhớ:
+Some limits to remember:
 
-- Tên host không phân biệt chữ hoa và chữ thường, nhưng không thể suy ra rằng mọi thành phần URI đều như vậy.
-- Không mặc định `/Orders/ord_42` tương đương `/orders/ord_42`; cách xử lý path phụ thuộc hợp đồng và hạ tầng.
-- Không tùy tiện giải mã ký tự dành riêng rồi dùng kết quả như một path mới. Ví dụ `%2F` có thể làm thay đổi ranh giới giữa các đoạn đường dẫn nếu bị xử lý sai.
-- Không tự ý bỏ query parameter hoặc sắp xếp lại mọi query parameter. Tham số lặp, bộ lọc và chữ ký có thể phụ thuộc cách biểu diễn đã quy định.
-- Không coi `42` và `042` là cùng một định danh nếu API chưa định nghĩa điều đó.
+- Hostnames are case-insensitive, but you cannot infer that all URI components behave the same way.
+- Never assume `/Orders/ord_42` equals `/orders/ord_42`; path handling depends on the contract and infrastructure.
+- Never arbitrarily decode reserved characters and use the result as a new path. For example, `%2F` can alter segment boundaries if mishandled.
+- Never arbitrarily drop query parameters or reorder all query parameters. Repeated parameters, filters, and request signatures may depend on the specified representation.
+- Never treat `42` and `042` as the same identifier unless the API defines that rule.
 
-Chuẩn hóa phải là quy tắc có chủ đích và được dùng nhất quán ở các lớp xử lý request, cache và kiểm tra chữ ký.
+Normalization must be an intentional rule applied consistently across request handling, caching, and signature verification.
 
-### 4.2. Chuẩn hóa tham chiếu theo ngữ nghĩa nghiệp vụ
+### 4.2. Business-Semantic Reference Normalization
 
-Đây là việc nhận biết những URI khác hình thức nhưng cùng tham chiếu một tài nguyên:
+This means recognizing URIs with different forms that refer to the same resource:
 
 ```text
 /api/orders/ord_42
 /api/orders/by-number/SO-2026-0042
 ```
 
-Không có thao tác chỉnh chuỗi tổng quát nào chứng minh được sự tương đương này. Ứng dụng cần phân giải mã nghiệp vụ, kiểm tra phạm vi và xác định tài nguyên đích.
+No generic string manipulation can prove this equivalence. The application must resolve the business code, check scope, and identify the target resource.
 
-Vì vậy, một bộ lọc tự xóa dấu gạch chéo hoặc đổi chữ thường không thay thế được chính sách URI chuẩn ở tầng nghiệp vụ.
+Therefore, a filter that merely strips slashes or lowercases strings cannot replace a canonical URI policy at the business layer.
 
-## 5. Chọn cách xử lý địa chỉ thay thế
+## 5. Choosing How to Handle Alternative Addresses
 
-Không phải alias nào cũng cần redirect. Có ba lựa chọn phổ biến:
+Not every alias needs a redirect. There are three common options:
 
-### 5.1. Trả `200 OK` cùng liên kết về URI chuẩn
+### 5.1. Return `200 OK` with a Link to the Canonical URI
 
-Ví dụ:
+Example:
 
 ```http
 GET /api/customers/cus_7/orders/ord_42 HTTP/1.1
@@ -169,15 +169,15 @@ Cache-Control: private, no-cache
 }
 ```
 
-Ưu điểm là client nhận dữ liệu trong một lượt request. Đổi lại, API cần duy trì nhất quán serializer, phân quyền và cache ở mọi đường dẫn trả dữ liệu.
+The advantage is that the client gets data in a single round trip. In return, the API must keep serializers, authorization, and caching consistent across every path that returns the data.
 
-Trong hợp đồng JSON minh họa này, `links.self` được quy định là liên kết chuẩn của tài nguyên. Cấu trúc này là lựa chọn của API, không phải trường bắt buộc của mọi JSON REST API. Nếu dùng một định dạng hypermedia có quy tắc riêng, hãy tuân theo quy tắc của định dạng đó thay vì tự gán lại ý nghĩa của `self`.
+In this illustrative JSON contract, `links.self` is defined as the resource's canonical link. This structure is an API choice, not a mandatory field for every JSON REST API. If using a hypermedia format with its own rules, follow that format's rules instead of redefining `self`.
 
-Nếu query tạo một biểu diễn thu gọn hoặc một view riêng, cần mô tả liên kết đến view hiện tại và liên kết đến tài nguyên theo cách không gây hiểu nhầm. Không gắn nhãn mọi view là cùng một biểu diễn chỉ vì chúng có cùng `id`.
+If a query produces a compact representation or a dedicated view, describe links to the current view and links to the resource clearly to avoid confusion. Do not label every view as the exact same representation just because they share the same `id`.
 
-### 5.2. Redirect đến URI chuẩn
+### 5.2. Redirect to the Canonical URI
 
-Ví dụ một đường dẫn cũ có quan hệ ổn định lâu dài với đường dẫn mới:
+Example of a legacy path with a stable long-term relationship to the new path:
 
 ```http
 GET /api/order/ord_42 HTTP/1.1
@@ -189,15 +189,15 @@ HTTP/1.1 308 Permanent Redirect
 Location: /api/orders/ord_42
 ```
 
-Client theo redirect rồi lấy dữ liệu ở URI chuẩn. Cách này tập trung endpoint trả biểu diễn nhưng thêm một lượt trao đổi và đòi hỏi client hỗ trợ redirect phù hợp.
+The client follows the redirect and retrieves the data at the canonical URI. This centralizes the representation-serving endpoint, but adds a round trip and requires appropriate redirect support in clients.
 
-Không trả `308` chỉ vì đã tìm ra đích ở thời điểm hiện tại. Với alias mà đích có thể thay đổi, như mã có thể cấp lại hoặc đường dẫn `/latest`, redirect vĩnh viễn dễ khiến client tiếp tục sử dụng đích cũ.
+Do not return `308` merely because a target was found right now. For aliases whose target can change—such as reassignable codes or `/latest` paths—a permanent redirect can cause clients to keep using a stale target.
 
-### 5.3. Chỉ hỗ trợ một URI
+### 5.3. Support Only One URI
 
-API mới có thể chỉ công bố URI chuẩn, các đường dẫn khác trả `404`. Lựa chọn này giảm số tuyến đường phải duy trì, nhưng cần phù hợp nhu cầu điều hướng của client.
+A new API may publish only the canonical URI and return `404` for other paths. This reduces the number of routes to maintain, provided it fits client navigation needs.
 
-Một endpoint tìm kiếm vẫn có thể trả liên kết đến tài nguyên mà không cần trở thành alias của tài nguyên đó:
+A search endpoint can still return links to a resource without becoming an alias for that resource:
 
 ```http
 GET /api/orders?number=SO-2026-0042 HTTP/1.1
@@ -218,19 +218,19 @@ Host: api.example.com
 }
 ```
 
-Response trên là kết quả truy vấn có danh sách `items`, kể cả khi chỉ khớp một đơn hàng. Client không nên biến URI truy vấn thành địa chỉ chuẩn của phần tử.
+The response above is a query result with an `items` list, even when only one order matches. Clients should not treat the query URI as the item's canonical address.
 
-## 6. Chọn mã redirect theo tính ổn định và phương thức
+## 6. Choosing Redirect Codes by Stability and HTTP Method
 
-| Mã | Ý nghĩa cần nhớ khi thiết kế alias |
+| Code | Meaning to remember when designing aliases |
 | --- | --- |
-| `301 Moved Permanently` | Chuyển vĩnh viễn; với POST, một số hành vi chuyển sang GET được HTTP cho phép vì tương thích lịch sử. |
-| `302 Found` | Chuyển tạm thời; cũng có vấn đề thay đổi POST thành GET ở client. |
-| `303 See Other` | Hướng client đến tài nguyên khác để truy xuất bằng GET hoặc HEAD; thường dùng sau một thao tác. |
-| `307 Temporary Redirect` | Chuyển tạm thời và yêu cầu giữ nguyên phương thức khi client tự động chuyển tiếp. |
-| `308 Permanent Redirect` | Chuyển vĩnh viễn và yêu cầu giữ nguyên phương thức khi client tự động chuyển tiếp. |
+| `301 Moved Permanently` | Permanent move; for POST, changing to GET is allowed by HTTP for historical compatibility. |
+| `302 Found` | Temporary move; also suffers from clients changing POST to GET. |
+| `303 See Other` | Directs the client to another resource to retrieve via GET or HEAD; commonly used after an action. |
+| `307 Temporary Redirect` | Temporary move requiring the method to be preserved when clients automatically follow. |
+| `308 Permanent Redirect` | Permanent move requiring the method to be preserved when clients automatically follow. |
 
-Với alias đọc dữ liệu, `307` hoặc `308` giúp thể hiện rõ chính sách bảo toàn phương thức. Với request ghi, sự khác biệt quan trọng hơn:
+For read aliases, `307` or `308` expresses method-preservation policy clearly. For write requests, the difference matters even more:
 
 ```text
 PATCH /api/legacy-orders/ord_42
@@ -240,17 +240,17 @@ PATCH /api/legacy-orders/ord_42
 PATCH /api/orders/ord_42
 ```
 
-Client tuân thủ `308` phải bảo toàn phương thức khi tự động redirect, nhưng điều đó không có nghĩa mọi SDK đều sẽ tự theo redirect hoặc đều có thể gửi lại body. Một số client giới hạn redirect cho thao tác ghi, body dạng stream có thể không phát lại được và thông tin xác thực có thể không được chuyển sang origin khác.
+A client conforming to `308` must preserve the method when automatically following redirects, but that does not mean every SDK will auto-follow or can replay the body. Some clients restrict redirects on writes, streaming bodies may not be replayable, and credentials may not be forwarded to another origin.
 
-Do đó, chỉ công bố redirect cho thao tác ghi sau khi đã xác định hành vi client và chính sách retry. Một API có thể chọn chỉ hỗ trợ alias cho `GET`/`HEAD`, còn thao tác ghi chỉ được thực hiện ở URI chuẩn. Nếu một phương thức đã biết nhưng không được phép tại địa chỉ đó, response `405 Method Not Allowed` cần có `Allow` phù hợp.
+Therefore, publish redirects for write operations only after verifying client behavior and retry policies. An API may choose to support aliases only for `GET`/`HEAD`, while allowing writes only at the canonical URI. If a known method is not allowed at an address, a `405 Method Not Allowed` response must include an appropriate `Allow` header.
 
-`303` không phải cách thay thế chung cho alias cần giữ nguyên thao tác. Ví dụ, trả `303` sau khi tạo một báo cáo có thể hướng client đến trang kết quả; nó không yêu cầu client lặp lại POST ở URI mới.
+`303` is not a general substitute for aliases that must preserve the original operation. For example, returning `303` after creating a report directs the client to the result resource; it does not ask the client to repeat the POST at the new URI.
 
-## 7. Công bố URI chuẩn bằng đúng cơ chế
+## 7. Publishing Canonical URIs with the Right Mechanism
 
-### 7.1. Liên kết trong biểu diễn
+### 7.1. Links in Representations
 
-Một API có thể công bố URI chuẩn theo cấu trúc đã tài liệu hóa:
+An API can publish canonical URIs using a documented structure:
 
 ```json
 {
@@ -264,13 +264,13 @@ Một API có thể công bố URI chuẩn theo cấu trúc đã tài liệu hó
 }
 ```
 
-Định danh và liên kết phục vụ những mục đích khác nhau. `id` giúp đối chiếu định danh trong phạm vi ứng dụng; liên kết giúp client biết địa chỉ tương tác mà không tự ghép chuỗi theo cấu trúc router.
+Identifiers and links serve different purposes. `id` lets applications correlate identity; links tell clients which addresses to interact with without string-building router structures.
 
-Nếu mỗi tenant có thể dùng cùng một `id`, client cần khóa nhận diện có chứa phạm vi tenant, hoặc một định danh ổn định khác đã được API cam kết. Chỉ dùng chuỗi `id` cục bộ để gộp dữ liệu giữa các tenant có thể gây trộn tài nguyên.
+If each tenant can use the same `id`, clients need a recognition key that includes tenant scope, or another stable identifier guaranteed by the API. Merging data across tenants using only a local `id` string can mix resources.
 
-### 7.2. `Location` khi tạo mới
+### 7.2. `Location` on Creation
 
-Giả sử client tạo đơn hàng qua tập hợp của khách hàng:
+Suppose a client creates an order through the customer's collection:
 
 ```http
 POST /api/customers/cus_7/orders HTTP/1.1
@@ -284,7 +284,7 @@ Content-Type: application/json
 }
 ```
 
-API có thể trả:
+The API can return:
 
 ```http
 HTTP/1.1 201 Created
@@ -301,112 +301,112 @@ Content-Type: application/json
 }
 ```
 
-Địa chỉ nhận POST là tập hợp nơi thực hiện tạo mới; `Location` chỉ đến tài nguyên chính vừa được tạo. Hai địa chỉ không cần có cùng cấu trúc tiền tố. Chọn `Location` theo quy ước URI chuẩn giúp các client lưu cùng một địa chỉ tham chiếu.
+The address receiving POST is the collection where creation happens; `Location` points to the primary newly created resource. The two addresses do not need the same path prefix structure. Choosing `Location` per the canonical URI convention ensures clients store the same reference address.
 
-Không dùng `201` nếu request chỉ phân giải một alias hoặc đọc tài nguyên đã tồn tại mà không tạo gì mới.
+Never use `201` if the request only resolves an alias or reads an existing resource without creating anything new.
 
-### 7.3. Phân biệt `Location` và `Content-Location`
+### 7.3. Distinguish `Location` and `Content-Location`
 
-| Cơ chế | Vai trò |
+| Mechanism | Role |
 | --- | --- |
-| `Location` trong response 3xx | Xác định địa chỉ đích của redirect. |
-| `Location` trong response 201 | Xác định tài nguyên chính được tạo bởi request. |
-| `Content-Location` | Xác định URI tương ứng với biểu diễn được gửi trong nội dung response. |
-| Liên kết trong body theo hợp đồng API | Giúp client điều hướng và nhận biết các tài nguyên liên quan. |
+| `Location` in a 3xx response | Identifies the redirect target address. |
+| `Location` in a 201 response | Identifies the primary resource created by the request. |
+| `Content-Location` | Identifies the URI corresponding to the representation sent in the response payload. |
+| Links in the body per API contract | Help clients navigate and recognize related resources. |
 
-`Content-Location` không làm phát sinh redirect. Header này cũng không tự buộc mọi HTTP cache phải hợp nhất các khóa của những URI khác nhau.
+`Content-Location` does not trigger a redirect. Nor does it automatically force HTTP caches to merge keys across different URIs.
 
-Ví dụ, nếu một response `200` ở alias thực sự gửi biểu diễn của tài nguyên tại URI chuẩn, API có thể dùng:
+For example, if a `200` response at an alias genuinely sends the representation of the resource at the canonical URI, the API can use:
 
 ```http
 Content-Location: /api/orders/ord_42
 ```
 
-Tuy nhiên, nếu body là kết quả tìm kiếm, bản tổng hợp hoặc biểu diễn riêng của một view, không nên gán URI của một đơn hàng làm `Content-Location` một cách máy móc. URI được công bố phải phù hợp với biểu diễn thực tế.
+However, if the body is a search result, an aggregation, or a view-specific representation, do not mechanically attach a single order's URI as `Content-Location`. The advertised URI must match the actual representation.
 
-## 8. Nhiều URI ảnh hưởng đến cache như thế nào?
+## 8. How Do Multiple URIs Affect Caching?
 
-HTTP cache thường phân biệt các request dựa trên phương thức và URI đích, đồng thời xét những chiều biểu diễn liên quan như các header được nêu trong `Vary`. Vì vậy:
+HTTP caches typically distinguish requests based on the method and target URI, along with relevant representation dimensions such as headers listed in `Vary`. Therefore:
 
 ```text
 GET /api/orders/ord_42
 GET /api/customers/cus_7/orders/ord_42
 ```
 
-có thể tạo ra hai mục cache riêng, ngay cả khi body JSON giống nhau.
+can create two separate cache entries, even when the JSON bodies are identical.
 
-Khi cập nhật đơn hàng qua URI chuẩn, không thể giả định các cache ở mọi alias, mọi danh sách và mọi trang tìm kiếm đều được vô hiệu hóa. Chúng có khóa khác nhau và có thể nằm ở các lớp hạ tầng khác nhau.
+When an order is updated through the canonical URI, you cannot assume caches for all aliases, lists, and search pages are invalidated. They have different keys and may live in different infrastructure layers.
 
-### Các lựa chọn kiểm soát
+### Control Options
 
-- Redirect các alias phù hợp để client lấy biểu diễn ở URI chuẩn.
-- Quy định thời gian sống và cơ chế xác thực lại cho biểu diễn tại từng URI.
-- Nếu cache nhiều view, thiết kế cơ chế vô hiệu hóa theo định danh tài nguyên hoặc nhóm phụ thuộc ở tầng ứng dụng/hạ tầng.
-- Với dữ liệu cá nhân hóa, chọn chính sách cache theo quyền và ngữ cảnh; không dùng chung cache công khai chỉ vì đường dẫn giống nhau.
+- Redirect appropriate aliases so clients fetch the representation at the canonical URI.
+- Specify lifetimes and revalidation mechanisms for representations at each URI.
+- If caching multiple views, design invalidation by resource identifier or dependency groups at the application/infrastructure layer.
+- For personalized data, choose cache policies aligned with permissions and context; never share a public cache simply because paths match.
 
-Trong ví dụ trước, `Cache-Control: private, no-cache` cho phép cache riêng lưu response nhưng yêu cầu xác thực lại trước khi tái sử dụng. `no-cache` không có nghĩa là cấm lưu. Nếu muốn yêu cầu cache không lưu response, dùng `no-store` theo chính sách phù hợp.
+In the earlier example, `Cache-Control: private, no-cache` allows private caches to store the response while requiring revalidation before reuse. `no-cache` does not forbid storage. If you want to instruct caches not to store a response, use `no-store` per the appropriate policy.
 
-### `ETag` không phải mã định danh toàn cục
+### `ETag` Is Not a Global Identifier
 
-Có thể dùng `ETag` để xác thực lại biểu diễn, nhưng không được coi nó là khóa nhận diện tài nguyên trên toàn API. Hai URI có cùng chuỗi `ETag` không tự động được HTTP coi là cùng tài nguyên.
+`ETag` can be used to revalidate a representation, but must not be treated as a resource identification key across the entire API. Two URIs sharing the same `ETag` string are not automatically treated by HTTP as the same resource.
 
-Nếu hai endpoint trả cùng biểu diễn và API dùng chung cách sinh validator, chúng có thể dùng cùng giá trị `ETag`. Khi biểu diễn khác nhau, đặc biệt với strong ETag, không được dùng một giá trị chung chỉ vì chúng đọc cùng bản ghi. Biểu diễn thu gọn, dữ liệu theo ngôn ngữ hoặc dữ liệu đã lọc theo quyền cần chính sách validator tương ứng.
+If two endpoints return the exact same representation and share validator generation, they may emit the same `ETag` value. When representations differ—especially for strong ETags—never reuse a single value merely because both read the same record. Compact representations, localized data, or permission-filtered data need corresponding validator policies.
 
-Client cũng không nên tự mang `ETag` lấy ở một alias sang URI khác để ghi có điều kiện nếu API chưa cam kết rõ ngữ nghĩa đó.
+Clients should also not take an `ETag` obtained from an alias and send it to another URI for conditional writes unless the API explicitly guarantees those semantics.
 
-## 9. Alias phải đi qua cùng quy tắc bảo mật
+## 9. Aliases Must Pass the Same Security Rules
 
-Một lỗi thường gặp là endpoint chuẩn kiểm tra quyền đầy đủ, còn endpoint lồng nhau chỉ kiểm tra quyền xem tài nguyên cha. Quyền xem khách hàng không nhất thiết đồng nghĩa với quyền xem toàn bộ thông tin của từng đơn hàng.
+A common bug is enforcing full permission checks on the canonical endpoint while the nested endpoint checks only permission to view the parent resource. Permission to view a customer does not necessarily imply permission to view all details of every order.
 
-Luồng xử lý alias nên bao gồm:
+Alias processing should follow:
 
-1. Xác thực người gọi theo chính sách của API.
-2. Xác định tenant hoặc phạm vi truy cập.
-3. Tìm tài nguyên trong phạm vi được phép.
-4. Kiểm tra quan hệ được nêu trên đường dẫn, nếu có.
-5. Kiểm tra quyền thực hiện phương thức và quyền xem dữ liệu.
-6. Sau đó mới trả biểu diễn hoặc phát redirect có chứa địa chỉ đích.
+1. Authenticate the caller per API policy.
+2. Determine the tenant or access scope.
+3. Locate the resource within the permitted scope.
+4. Verify the relationship stated in the path, if any.
+5. Verify permission to perform the method and view the data.
+6. Only then return the representation or issue a redirect containing the target address.
 
-Nếu redirect trước khi kiểm tra quyền, header `Location` có thể tiết lộ định danh tài nguyên mà người gọi không được biết. Response `404` để che giấu sự tồn tại phải nhất quán giữa URI chuẩn và alias theo chính sách đã chọn.
+Redirecting before checking permissions can leak the identifier of a resource in `Location` that the caller is not allowed to know about. Returning `404` to hide existence must be consistent between the canonical URI and aliases per the chosen policy.
 
-Với `/api/me`, đích phụ thuộc người gọi. Không dùng redirect vĩnh viễn công khai có thể được tái sử dụng cho tài khoản khác. Có thể trả trực tiếp hồ sơ kèm liên kết chuẩn, hoặc dùng redirect tạm thời với chính sách cache phù hợp dữ liệu xác thực; `no-store` là một lựa chọn khi API muốn tránh lưu response phân giải này.
+For `/api/me`, the target depends on the caller. Never use a public permanent redirect that could be reused for another account. Either return the profile directly with canonical links, or use a temporary redirect with a cache policy suited to authenticated data; `no-store` is an option when the API wants to avoid caching that resolution response.
 
-Nếu tạo URI tuyệt đối ở sau reverse proxy, hãy lấy public base URL từ cấu hình đáng tin cậy hoặc cơ chế forwarded header đã giới hạn proxy tin cậy. Không phản chiếu tùy ý `Host` hay một header do client kiểm soát vào `Location`. Một URI chuẩn do client khác cung cấp cũng không tự động là địa chỉ đáng tin để redirect.
+When building absolute URIs behind a reverse proxy, derive the public base URL from trusted configuration or forwarded headers restricted to trusted proxies. Never blindly reflect `Host` or client-controlled headers into `Location`. A canonical URI supplied by another client is also not automatically a trusted redirect target.
 
-## 10. Thao tác ghi và idempotency qua nhiều đường dẫn
+## 10. Write Operations and Idempotency Across Multiple Paths
 
-Nếu API cho phép sửa cùng một đơn hàng qua hai URI, tất cả các đường dẫn đó phải áp dụng cùng:
+If an API allows modifying the same order via two URIs, all such paths must enforce the same:
 
-- Quy tắc phân quyền và tenant.
-- Kiểm tra dữ liệu đầu vào.
-- Quy tắc chuyển trạng thái nghiệp vụ.
-- Kiểm soát phiên bản hoặc ghi có điều kiện.
-- Cơ chế chống xử lý lặp nếu thao tác cần cơ chế này.
+- Authorization and tenant rules.
+- Input validation.
+- Business state transition rules.
+- Version control or conditional writes.
+- Deduplication mechanism if the operation requires one.
 
-Ví dụ một ứng dụng gửi lệnh xác nhận đơn hàng qua alias, bị mất response, rồi thử lại qua URI chuẩn. Nếu kho chống lặp chỉ dùng raw path làm phạm vi khóa, hai request có thể bị xử lý như hai thao tác độc lập.
+For example, suppose an application sends an order-confirmation command via an alias, loses the response, and retries via the canonical URI. If the deduplication store scopes keys by raw path, the two requests could be processed as two independent operations.
 
-Một thiết kế khóa chống lặp cho lệnh tác động đến tài nguyên đã tồn tại có thể gồm:
+An idempotency key design for commands targeting an existing resource could look like:
 
 ```text
 (tenant, caller-scope, operation, canonical-resource-id, idempotency-key)
 ```
 
-Đây là gợi ý thiết kế ứng dụng, không phải cấu trúc khóa bắt buộc của HTTP. API vẫn cần quy định thời hạn lưu khóa, cách xử lý request đang chạy, cách so sánh payload và response khi cùng khóa được dùng với nội dung khác.
+This is an application design suggestion, not a mandatory HTTP key structure. The API must still specify key retention duration, handling of in-flight requests, and payload comparison and response behavior when the same key is reused with different content.
 
-Với request tạo mới, chưa có định danh tài nguyên mới để đưa vào khóa. Có thể dùng phạm vi tập hợp hoặc đối tượng cha đã chuẩn hóa cùng loại thao tác và danh tính người gọi. Không áp dụng công thức cho tài nguyên đã tồn tại một cách máy móc.
+For creation requests, there is no new resource identifier yet to include in the key. You can use the normalized collection or parent scope along with operation type and caller identity. Do not apply the existing-resource formula mechanically.
 
-Điều đặc biệt cần tránh là thực hiện thao tác ghi tại alias rồi trả `307`/`308` để client thực hiện lại cùng thao tác ở URI chuẩn. Redirect để chuyển tiếp thao tác phải xảy ra trước khi thực thi tác động nghiệp vụ; nếu thao tác đã hoàn tất, hãy trả response thể hiện kết quả theo hợp đồng của thao tác đó.
+What must especially be avoided is executing the write operation at an alias and then returning `307`/`308` so the client replays the same operation at the canonical URI. Redirects to forward operations must happen before executing business side effects; if the operation has already completed, return the response representing that operation's outcome per its contract.
 
-## 11. Minh họa Java/Spring: đọc chuẩn và phân giải đường dẫn lồng nhau
+## 11. Java/Spring Illustration: Canonical Read and Nested Path Resolution
 
-Ví dụ dưới đây chọn hai hành vi:
+The example below chooses two behaviors:
 
-- URI chuẩn trả biểu diễn đơn hàng.
-- URI trong phạm vi khách hàng kiểm tra quyền và quan hệ rồi trả `307` kèm `no-store`.
+- The canonical URI returns the order representation.
+- The customer-scoped URI verifies permissions and relationship, then returns `307` with `no-store`.
 
-Lựa chọn tạm thời ở đây phù hợp khi API không cam kết quan hệ khách hàng–đơn hàng là bất biến suốt vòng đời. Nếu quan hệ thực sự bất biến và API cam kết alias tồn tại lâu dài, có thể cân nhắc `308` với chính sách cache tương ứng.
+A temporary redirect fits here when the API does not guarantee that the customer–order relationship is immutable over its entire lifecycle. If the relationship truly is immutable and the API commits to long-term alias support, `308` with a matching cache policy can be considered.
 
-Đoạn mã minh họa lớp HTTP; `OrderService` là service nghiệp vụ của ứng dụng, không phải lớp có sẵn trong Spring.
+The code illustrates the HTTP layer; `OrderService` is an application business service, not a built-in Spring class.
 
 ```java
 import java.net.URI;
@@ -496,16 +496,16 @@ public class OrderController {
 }
 ```
 
-Các điểm cần xác định khi tích hợp vào ứng dụng:
+Points to finalize when integrating into an application:
 
-1. Cấu hình xác thực phải bảo đảm request được bảo vệ trước khi controller xử lý. `Principal` ở chữ ký phương thức không tự cấu hình bảo mật.
-2. `requireVisible` kiểm tra tenant và quyền xem đơn hàng; `requireVisibleUnderCustomer` cần thêm kiểm tra quan hệ với `customerId`.
-3. Lỗi từ service phải được ánh xạ sang `404`/`403` và cấu trúc lỗi thống nhất của API. Đoạn minh họa không định nghĩa hệ thống ánh xạ lỗi đó.
-4. Cách tạo URI dùng builder và biến path, đồng thời ứng dụng vẫn cần xác thực định dạng định danh. Không nối trực tiếp dữ liệu đầu vào vào một URL tùy ý.
-5. Ví dụ dùng đường dẫn bắt đầu từ gốc. Nếu public API có tiền tố do gateway thêm vào, phần tạo liên kết phải dùng đúng public base path đã cấu hình; không mặc định `/api` đúng ở mọi môi trường.
-6. `no-store` được chọn để làm rõ chính sách của ví dụ. Khi đưa cache vào sản phẩm, cần quyết định lại dựa trên độ nhạy cảm và yêu cầu hiệu năng.
+1. Security configuration must ensure requests are authenticated before reaching the controller. `Principal` in a method signature does not configure security by itself.
+2. `requireVisible` verifies tenant and order-read permissions; `requireVisibleUnderCustomer` must also check the relationship with `customerId`.
+3. Service exceptions must map to `404`/`403` and the API's consistent error format. The snippet does not define that error-mapping setup.
+4. URI generation uses a builder and path variable, and the application must still validate identifier syntax. Never concatenate input directly into an arbitrary URL.
+5. The example uses root-relative paths. If the public API has a gateway-added prefix, link generation must use the configured public base path; never assume `/api` is right in every environment.
+6. `no-store` is chosen to make the example's policy explicit. When introducing caching in production, re-evaluate based on sensitivity and performance requirements.
 
-Có thể quan sát riêng response redirect bằng công cụ HTTP không tự theo redirect:
+You can inspect the redirect response alone using an HTTP tool configured not to follow redirects automatically:
 
 ```bash
 curl -i \
@@ -513,29 +513,29 @@ curl -i \
   https://api.example.com/api/customers/cus_7/orders/ord_42
 ```
 
-Với người gọi có quyền và quan hệ hợp lệ, response mong đợi của ví dụ là `307` với `Location: /api/orders/ord_42`. Khi gọi URI đích, client vẫn phải gửi thông tin xác thực phù hợp; redirect không thay thế bước phân quyền ở đích.
+For an authorized caller with a valid relationship, the expected response in the example is `307` with `Location: /api/orders/ord_42`. When calling the target URI, the client must still send appropriate credentials; a redirect does not replace authorization checks at the target.
 
-## 12. Giữ hợp đồng nhất quán trong OpenAPI và client
+## 12. Keeping Contracts Consistent in OpenAPI and Clients
 
-Nếu công bố một alias, hãy mô tả nó như một phần hợp đồng, gồm:
+If you publish an alias, document it as part of the contract, including:
 
-- Phương thức được hỗ trợ.
-- Điều kiện alias hợp lệ và cách kiểm tra tài nguyên cha.
-- Response `200` hay redirect, tính tạm thời hoặc vĩnh viễn.
-- Header `Location` nếu trả redirect.
-- Cơ chế xác thực, quyền truy cập và response lỗi.
-- Chính sách cache và thời gian hỗ trợ nếu alias đang được ngừng dùng.
+- Supported HTTP methods.
+- Conditions for the alias to be valid and how parent resources are checked.
+- Whether it returns `200` or a redirect, and whether the redirect is temporary or permanent.
+- The `Location` header if redirecting.
+- Authentication scheme, access permissions, and error responses.
+- Cache policy and support timeline if the alias is being deprecated.
 
-Một phần mô tả OpenAPI minh họa cho alias đọc dữ liệu:
+An illustrative OpenAPI snippet for a read alias:
 
 ```yaml
 paths:
   /api/customers/{customerId}/orders/{orderId}:
     get:
-      summary: Phân giải đơn hàng trong phạm vi khách hàng
+      summary: Resolve an order within a customer's scope
       description: >-
-        Kiểm tra quyền và quan hệ khách hàng trước khi chuyển tạm thời
-        đến URI chuẩn của đơn hàng.
+        Verifies permissions and customer relationship before temporarily redirecting
+        to the order's canonical URI.
       parameters:
         - name: customerId
           in: path
@@ -549,75 +549,75 @@ paths:
             type: string
       responses:
         '307':
-          description: URI chuẩn để truy cập đơn hàng
+          description: Canonical URI for accessing the order
           headers:
             Location:
-              description: Đường dẫn đến đơn hàng theo định danh chuẩn
+              description: Path to the order by canonical identifier
               schema:
                 type: string
         '401':
-          description: Chưa xác thực hoặc thông tin xác thực không hợp lệ
+          description: Unauthenticated or invalid credentials
         '404':
-          description: Không tìm thấy trong phạm vi được phép
+          description: Not found within permitted visibility scope
 ```
 
-Đây chỉ là phần mô tả đường dẫn. Tài liệu hoàn chỉnh còn cần khai báo bảo mật và schema lỗi theo hợp đồng chung; riêng bảng response không tự bảo vệ endpoint.
+This is only a path description. A complete specification still requires security declarations and error schemas per the shared contract; a response table alone does not secure an endpoint.
 
-Không giả định SDK sinh từ OpenAPI tự động cung cấp mọi hành vi redirect mong muốn. Cần xác định client có trả response 3xx cho ứng dụng xử lý, tự theo redirect hay từ chối trong một số tình huống. Những khác biệt đó ảnh hưởng trực tiếp đến việc chọn trả `200` hay redirect ở alias.
+Do not assume SDKs generated from OpenAPI automatically provide every desired redirect behavior. Verify whether the client surfaces 3xx responses to application code, follows them automatically, or rejects them in certain scenarios. Those differences directly affect whether to return `200` or a redirect on an alias.
 
-## 13. Đổi URI chuẩn mà vẫn hỗ trợ client cũ
+## 13. Changing a Canonical URI While Supporting Legacy Clients
 
-Ví dụ một API cũ dùng:
+For example, an old API uses:
 
 ```text
 /api/order/ord_42
 ```
 
-và muốn chuyển sang:
+and wants to move to:
 
 ```text
 /api/orders/ord_42
 ```
 
-Có thể triển khai theo trình tự:
+You can roll this out in sequence:
 
-1. Bổ sung URI mới và xác nhận ngữ nghĩa, quyền truy cập, biểu diễn tương đương trong phạm vi cần chuyển đổi.
-2. Cho các response mới công bố liên kết chuẩn mới; các response tạo mới dùng `Location` mới.
-3. Duy trì URI cũ theo hợp đồng tương thích: trả cùng dữ liệu hoặc redirect phù hợp với phương thức và client.
-4. Theo dõi lượng sử dụng URI cũ để biết client nào còn phụ thuộc.
-5. Công bố thời điểm và điều kiện ngừng hỗ trợ; chỉ loại bỏ alias theo chính sách phiên bản đã cam kết.
+1. Add the new URI and confirm equivalent semantics, access control, and representations within the migration scope.
+2. Have new responses emit the new canonical links; creation responses emit the new `Location`.
+3. Maintain the old URI under a compatibility contract: return the same data or redirect appropriately for the method and clients.
+4. Monitor usage of the old URI to see which clients still depend on it.
+5. Announce the retirement date and conditions; remove the alias only according to the committed versioning policy.
 
-Tránh chuỗi redirect:
+Avoid redirect chains:
 
 ```text
-địa chỉ cũ -> địa chỉ trung gian -> địa chỉ chuẩn hiện tại
+old address -> intermediate address -> current canonical address
 ```
 
-Khi có thể, các alias nên dẫn trực tiếp đến URI chuẩn hiện tại. Chuỗi dài làm tăng độ trễ, khó chẩn đoán và dễ vượt giới hạn redirect của client. Quy tắc chuyển hướng phải tránh vòng lặp giữa gateway và ứng dụng, đặc biệt khi chúng không thống nhất scheme, host hoặc dấu gạch chéo cuối.
+Whenever possible, aliases should point directly to the current canonical URI. Long chains add latency, complicate debugging, and risk hitting client redirect limits. Redirect rules must avoid loops between the gateway and the application, especially when they disagree on scheme, host, or trailing slashes.
 
-Không coi `/v1/orders/ord_42` và `/v2/orders/ord_42` là alias chỉ vì cùng chứa một định danh đơn hàng. Hai phiên bản có thể khác schema, quyền, enum hoặc ngữ nghĩa thao tác. Redirect giữa phiên bản chỉ phù hợp khi đã bảo đảm tương thích cho hành vi được chuyển và công bố rõ hợp đồng đó.
+Do not treat `/v1/orders/ord_42` and `/v2/orders/ord_42` as aliases solely because both contain an order identifier. Two versions may differ in schema, permissions, enums, or operation semantics. Redirecting across versions is only appropriate when compatibility is guaranteed for the redirected behavior and that contract is explicitly published.
 
-## 14. Các sai sót thường gặp và tiêu chí hoàn tất thiết kế
+## 14. Common Mistakes and Design Completion Criteria
 
-| Sai sót | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Mỗi endpoint tự ghép một dạng liên kết | Cùng đơn hàng có nhiều địa chỉ được xem là chuẩn | Dùng một quy tắc tạo URI chuẩn cho response và `Location`. |
-| Bỏ qua tài nguyên cha trên path | Trả thành công cho quan hệ không tồn tại | Kiểm tra quan hệ cùng với tenant và quyền. |
-| Redirect vĩnh viễn cho đích thay đổi | Client tiếp tục truy cập đích cũ | Chọn response trực tiếp hoặc redirect tạm thời và cache phù hợp. |
-| Cho rằng `Content-Location` gộp cache | Alias vẫn trả dữ liệu cũ sau cập nhật | Thiết kế cache/invalidation cho từng URI hoặc chuyển về URI chuẩn. |
-| Dùng `301`/`302` cho mọi thao tác ghi | Có thể thay đổi POST thành GET tại client | Chọn chính sách theo phương thức; đánh giá `307`/`308` và khả năng gửi lại body. |
-| Thực hiện lệnh rồi redirect để gửi lại lệnh | Tác động nghiệp vụ có thể bị lặp | Redirect trước khi thực thi, hoặc trả kết quả của thao tác đã hoàn tất. |
-| Phân giải alias trước khi phân quyền | Tiết lộ định danh hoặc địa chỉ tài nguyên | Chỉ công bố đích sau các kiểm tra cần thiết. |
-| Đồng nhất collection, view và tài nguyên | Client hiểu sai loại response | Mô tả riêng từng hợp đồng và liên kết đến tài nguyên thích hợp. |
+| Each endpoint builds links its own way | The same order appears to have multiple canonical addresses | Use one canonical URI builder for responses and `Location`. |
+| Ignoring parent resources in the path | Succeeds for nonexistent relationships | Verify the relationship alongside tenant and permissions. |
+| Permanent redirect for a mutable target | Clients keep hitting stale targets | Use a direct response or temporary redirect with proper caching. |
+| Assuming `Content-Location` merges caches | Aliases still serve stale data after updates | Design per-URI caching/invalidation or redirect to the canonical URI. |
+| Using `301`/`302` for all write operations | Clients may turn POST into GET | Pick policy per method; evaluate `307`/`308` and body replayability. |
+| Executing the command then redirecting to replay it | Business side effects can be duplicated | Redirect before execution, or return the completed operation's result. |
+| Resolving aliases before authorization | Leaks resource identifiers or addresses | Publish target addresses only after required checks. |
+| Conflating collections, views, and resources | Clients misunderstand response types | Document each contract separately and link to appropriate resources. |
 
-Trước khi chốt thiết kế cho một nhóm URI, cần trả lời được các điểm sau:
+Before finalizing a URI group design, verify that you can answer:
 
-- Tài nguyên được nhận diện bằng gì, trong phạm vi tenant nào?
-- URI nào được API công bố làm tham chiếu chuẩn, và vì sao nó ổn định?
-- Mỗi đường dẫn khác là alias, tập hợp, truy vấn hay tài nguyên có ngữ nghĩa riêng?
-- Quan hệ trên đường dẫn lồng nhau được kiểm tra ở đâu?
-- Alias hỗ trợ phương thức nào, trả trực tiếp hay redirect, và đích ổn định đến mức nào?
-- `Location`, liên kết trong body và `Content-Location` có được dùng đúng vai trò?
-- Cache, validator và quyền truy cập có nhất quán ở các đường dẫn liên quan?
-- Nếu cho phép ghi qua nhiều URI, cơ chế kiểm soát xung đột và chống lặp có cùng nhận diện thao tác?
-- Client có biết cách xử lý response và có đường chuyển đổi khi URI cũ ngừng được hỗ trợ?
+- How is the resource identified, and within what tenant scope?
+- Which URI is published as the canonical reference, and why is it stable?
+- Is each alternative path an alias, a collection, a query, or a resource with distinct semantics?
+- Where are nested-path relationships verified?
+- Which methods does an alias support, does it serve directly or redirect, and how stable is the target?
+- Are `Location`, body links, and `Content-Location` each used in their proper roles?
+- Are caching, validators, and access permissions consistent across related paths?
+- If writes are permitted across multiple URIs, do conflict control and deduplication identify the operation identically?
+- Do clients know how to handle the response, and is there a migration path when legacy URIs retire?

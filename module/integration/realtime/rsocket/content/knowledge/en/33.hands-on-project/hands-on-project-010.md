@@ -1,71 +1,71 @@
-# Hoàn thiện sơ đồ luồng, hợp đồng dữ liệu và tiêu chí nghiệm thu hệ thống
+# Finalizing Flow Diagrams, Data Contracts, and System Acceptance Criteria
 
-Trong bài thực hành tổng hợp này, bạn sẽ hoàn thiện thiết kế cho một hệ thống giám sát và điều khiển máy móc nhà máy theo thời gian thực. Thiết kế phải cho thấy dữ liệu đi từ thiết bị tới dịch vụ và dashboard như thế nào, mỗi tương tác RSocket dùng contract nào, dữ liệu được xác thực/lưu trữ/phát lại ra sao, và nhóm phát triển chứng minh hệ thống đạt yêu cầu bằng những phép kiểm thử nào.
+In this capstone lab, you finalize the design for a real-time factory equipment monitoring and control system. The design must show how data flows from devices to backend services and dashboards, which contract each RSocket interaction uses, how data is authenticated, persisted, and replayed, and which tests prove the system meets requirements.
 
-Đầu ra không chỉ là một sơ đồ kiến trúc. Một thiết kế có thể triển khai cần nối được bốn phần: **luồng dữ liệu**, **hợp đồng request/response/event**, **quy tắc vận hành khi lỗi**, và **tiêu chí nghiệm thu đo được**. Mỗi mũi tên trong sơ đồ phải có producer, consumer, route, schema, semantics giao nhận và cách quan sát.
+The deliverable is more than an architecture diagram. An implementable design must connect four pillars: **data flows**, **request/response/event contracts**, **operational failure rules**, and **measurable acceptance criteria**. Every arrow in a diagram must specify its producer, consumer, route, schema, delivery semantics, and observability.
 
-## 1. Bối cảnh dự án: Factory Live Monitor
+## 1. Project Context: Factory Live Monitor
 
-Một nhà máy có nhiều máy CNC, băng chuyền và robot. Mỗi thiết bị phát telemetry như nhiệt độ, tốc độ, rung động và trạng thái vận hành. Nhân viên vận hành theo dõi dashboard realtime, gửi lệnh điều khiển có xác nhận, và cần xem lại sự kiện đã xảy ra trong lúc thiết bị hoặc trình duyệt offline.
+A factory operates CNC machines, conveyors, and robots. Each machine emits telemetry such as temperature, speed, vibration, and operating state. Operators monitor real-time dashboards, issue confirmed control commands, and review events that occurred while a device or browser was offline.
 
-Hệ thống sử dụng Java, Spring Boot và RSocket qua TCP hoặc WebSocket. Dự án phải thể hiện đủ bốn interaction model:
+The system uses Java, Spring Boot, and RSocket over TCP or WebSocket. The project must demonstrate all four interaction models:
 
-- **Request-response** để đăng ký thiết bị, gửi lệnh và nhận kết quả tiếp nhận rõ ràng.
-- **Fire-and-forget** cho heartbeat hoặc tín hiệu best-effort có thể mất mà không gây sai lệch nghiệp vụ.
-- **Request-stream** để dashboard nhận trạng thái và sự kiện máy theo thời gian thực.
-- **Request-channel** để thiết bị gửi batch telemetry lên đồng thời nhận ACK và lệnh từ server.
+- **Request-response** for device registration, sending commands, and receiving explicit acceptance outcomes.
+- **Fire-and-forget** for heartbeats or best-effort signals that can be lost without corrupting business state.
+- **Request-stream** for dashboards receiving machine status and events in real time.
+- **Request-channel** for devices sending telemetry batches upstream while receiving ACKs and commands from the server.
 
-Hệ thống cần tiếp tục hoạt động khi một client reconnect, consumer xử lý chậm hoặc dịch vụ phụ thuộc tạm thời lỗi. Những dữ liệu cần phát lại phải được lưu bền vững; một RSocket connection không được xem như message queue.
+The system must remain operational when a client reconnects, a consumer processes slowly, or a downstream dependency fails temporarily. Data needing replay must be durably stored; an RSocket connection must never be treated as a message queue.
 
-### 1.1 Vai trò và nhu cầu
+### 1.1 Roles and Needs
 
-| Vai trò | Nhu cầu | Điều không được xảy ra |
+| Role | Need | Must Never Happen |
 |---|---|---|
-| Device Agent | Gửi telemetry, heartbeat; nhận lệnh và gửi kết quả thực thi | Gửi trùng làm nhân đôi dữ liệu hoặc lệnh |
-| Operator Dashboard | Xem trạng thái mới nhất, lịch sử và cảnh báo; gửi lệnh | Mất sự kiện trong lúc reconnect mà không phát hiện |
-| Device Gateway | Quản lý phiên thiết bị, xác thực, điều tiết và nhận batch | Một thiết bị lỗi làm cạn tài nguyên của gateway |
-| Dashboard Gateway | Phục vụ browser qua WebSocket, phân quyền theo máy/nhà máy | Người dùng đọc hoặc điều khiển thiết bị ngoài phạm vi |
-| Domain Services | Quản lý trạng thái máy, lệnh, sự kiện và quy tắc nghiệp vụ | ACK trước khi ghi dữ liệu theo semantics đã cam kết |
-| Operations Team | Quan sát kết nối, độ trễ, backlog, lỗi và tài nguyên | Không xác định được tầng lỗi hoặc không có runbook |
+| Device Agent | Send telemetry and heartbeats; receive commands and report execution results | Retries duplicating telemetry records or commands |
+| Operator Dashboard | View latest status, history, and alerts; send commands | Silent event loss during reconnects |
+| Device Gateway | Manage device sessions, authenticate, throttle, and ingest batches | One faulty device exhausting gateway resources |
+| Dashboard Gateway | Serve browsers via WebSocket, authorize per machine/factory | Users reading or controlling out-of-scope machines |
+| Domain Services | Manage machine states, commands, events, and business rules | Sending ACK before persisting per committed semantics |
+| Operations Team | Monitor connections, latency, backlogs, errors, and resources | Inability to pinpoint failing layer or missing runbooks |
 
-### 1.2 Phạm vi và giả định thiết kế
+### 1.2 Scope and Design Assumptions
 
-Để có thể nghiệm thu, thống nhất các giả định mẫu sau. Khi áp dụng cho môi trường khác, hãy ghi rõ giá trị thay thế và lý do.
+To make acceptance testable, agree on the following baseline assumptions. When adapting to another environment, record substitute values and rationales.
 
-| Thuộc tính | Giả định của bài thực hành |
+| Attribute | Lab Assumption |
 |---|---|
-| Số thiết bị hoạt động | 100 thiết bị mô phỏng đồng thời |
-| Tần suất telemetry | Trung bình 10 mẫu/giây/thiết bị |
-| Dashboard | 20 phiên operator đồng thời |
-| Batch telemetry | Tối đa 50 event hoặc 200 ms, điều kiện nào tới trước |
-| Payload batch | Tối đa 256 KiB sau encode |
-| Lịch sử cần xem | 24 giờ gần nhất trong kho sự kiện của bài thực hành |
-| Độ trễ telemetry tới dashboard | p95 không quá 1 giây trong tải mục tiêu |
-| Thời gian trả ACK tiếp nhận lệnh | p95 không quá 300 ms, không bao gồm thời gian máy thực thi |
-| Khả năng phục hồi | Client reconnect và tiếp tục từ cursor/sequence đã xác nhận |
+| Active devices | 100 simulated devices concurrently |
+| Telemetry rate | Average 10 samples/sec/device |
+| Dashboards | 20 concurrent operator sessions |
+| Telemetry batch | Up to 50 events or 200 ms, whichever comes first |
+| Batch payload | Up to 256 KiB after encoding |
+| Retained history | Last 24 hours in the lab event store |
+| Telemetry-to-dashboard latency | p95 ≤ 1 second under target load |
+| Command acceptance ACK time | p95 ≤ 300 ms, excluding physical machine execution |
+| Recoverability | Clients reconnect and resume from committed cursor/sequence |
 
-Các con số này là **mục tiêu nghiệm thu mẫu**, không phải giới hạn mặc định của RSocket hay Spring Boot. Ghi cấu hình phần cứng, số instance, phiên bản JVM, transport và dữ liệu thử nghiệm trong báo cáo kết quả.
+These figures are **sample acceptance targets**, not default limits of RSocket or Spring Boot. Record hardware specs, instance counts, JVM versions, transports, and test datasets in the results report.
 
-## 2. Đầu ra phải hoàn thiện
+## 2. Deliverables to Complete
 
-Nhóm cần nộp một bộ thiết kế nhất quán. Không để sơ đồ, route và DTO mô tả ba hệ thống khác nhau.
+The team must submit a consistent design package. Do not let diagrams, routes, and DTOs describe three contradictory systems.
 
-| Mã | Đầu ra | Nội dung tối thiểu |
+| Code | Deliverable | Minimum Contents |
 |---|---|---|
-| D1 | Sơ đồ kiến trúc | Client, hai endpoint transport, service, database, outbox, broker và consumer |
-| D2 | Sơ đồ luồng/sequence | Đăng ký, telemetry, heartbeat, command, dashboard stream và reconnect |
-| D3 | Route catalog | Tên route, interaction model, requester/responder, auth và response semantics |
-| D4 | Data contract | Envelope, DTO, field, kiểu dữ liệu, đơn vị, version và ví dụ payload |
-| D5 | Error contract | Lỗi nghiệp vụ, lỗi protocol, retryability, idempotency và status lookup |
-| D6 | Security/flow-control design | TLS, principal, metadata, quyền, giới hạn payload, demand và concurrency |
-| D7 | Acceptance matrix | Điều kiện trước, hành động, kết quả mong đợi và bằng chứng đo được |
-| D8 | Test/operations plan | Unit, integration, contract, load, fault injection, metrics và runbook |
+| D1 | Architecture diagram | Clients, both transport endpoints, services, database, outbox, broker, and consumers |
+| D2 | Flow/sequence diagrams | Registration, telemetry, heartbeat, commands, dashboard streams, and reconnects |
+| D3 | Route catalog | Route names, interaction models, requester/responder, auth, and response semantics |
+| D4 | Data contract | Envelope, DTOs, fields, types, units, versions, and sample payloads |
+| D5 | Error contract | Business errors, protocol errors, retryability, idempotency, and status lookup |
+| D6 | Security/flow-control design | TLS, principals, metadata, permissions, payload limits, demand, and concurrency |
+| D7 | Acceptance matrix | Preconditions, actions, expected outcomes, and measurable evidence |
+| D8 | Test/operations plan | Unit, integration, contract, load, fault injection, metrics, and runbooks |
 
-Mỗi đầu ra phải có owner và liên kết tới tiêu chí nghiệm thu tương ứng. Ví dụ D4 phải được kiểm tra bởi contract test, không chỉ được review bằng mắt.
+Each deliverable must have an owner and trace to corresponding acceptance criteria. For example, D4 must be verified by automated contract tests rather than manual inspection alone.
 
-## 3. Sơ đồ kiến trúc tham chiếu
+## 3. Reference Architecture Diagram
 
-Thiết kế mẫu tách endpoint TCP của thiết bị và endpoint WebSocket của browser thành hai tiến trình Spring Boot/gateway riêng. Cách này làm rõ transport, cổng và cấu hình TLS của từng phía; không giả định một cấu hình auto-configuration RSocket server duy nhất đồng thời mở cả TCP và WebSocket.
+The sample design separates the device TCP endpoint and browser WebSocket endpoint into two dedicated Spring Boot gateway processes. This clarifies transports, ports, and TLS settings for each side; do not assume a single auto-configured RSocket server can simultaneously bind both TCP and WebSocket.
 
 ```mermaid
 flowchart LR
@@ -84,34 +84,34 @@ flowchart LR
     PROJ --> DB
 ```
 
-Hai gateway dùng chung domain contract và application service, có thể triển khai từ cùng codebase nhưng chạy với cấu hình transport riêng. Nếu muốn gộp vào một process, nhóm phải chứng minh cách bind hai transport và lifecycle của từng server bằng cấu hình custom; không chỉ khai báo hai giá trị `transport` trong cùng một property.
+Both gateways share domain contracts and application services, and can deploy from the same codebase with distinct transport configs. If consolidating into one process, the team must demonstrate custom server binding and lifecycle management for both transports rather than listing two `transport` values under one property.
 
-### 3.1 Trách nhiệm từng thành phần
+### 3.1 Component Responsibilities
 
-| Thành phần | Trách nhiệm | Dữ liệu sở hữu |
+| Component | Responsibility | Owned Data |
 |---|---|---|
-| Device Agent | Kết nối TCP/TLS, gửi batch, nhận command, retry có idempotency | Sequence cục bộ, event chưa ACK, device credential |
-| Device Gateway | Xác thực thiết bị, quản lý request-channel, giới hạn tải, kiểm tra sequence | Trạng thái phiên ngắn hạn, không phải lịch sử duy nhất |
-| Dashboard Gateway | WebSocket/TLS, xác thực operator, phân quyền route và stream | Subscription theo phiên browser |
-| Domain Services | Kiểm tra quyền, lưu telemetry, cập nhật machine state, quản lý command | Quy tắc nghiệp vụ và trạng thái chuẩn |
-| PostgreSQL | Lưu trạng thái máy, event, idempotency/inbox, command và outbox | Nguồn dữ liệu bền vững của ứng dụng |
-| Outbox Relay | Phát event đã commit sang broker, retry publish | Trạng thái giao event ra broker |
-| Broker | Retention/queue, fan-out và consumer độc lập | Message theo retention và cấu hình broker |
-| Consumers | Phân tích, thông báo và cập nhật read model | Projection theo consumer |
+| Device Agent | Connects over TCP/TLS, sends batches, receives commands, retries idempotently | Local sequences, un-ACKed events, device credentials |
+| Device Gateway | Authenticates devices, manages request-channels, enforces limits, validates sequences | Ephemeral session state, not canonical history |
+| Dashboard Gateway | WebSocket/TLS, authenticates operators, authorizes routes and streams | Per-browser-session subscriptions |
+| Domain Services | Checks permissions, persists telemetry, updates machine state, manages commands | Business rules and canonical state |
+| PostgreSQL | Stores machine state, events, idempotency/inbox, commands, and outbox | Application's durable source of truth |
+| Outbox Relay | Publishes committed events to the broker, retries publishing | Broker delivery status |
+| Broker | Retention/queues, fan-out, and independent consumer support | Messages within configured retention |
+| Consumers | Analytics, alerting, and read-model projections | Consumer-specific projections |
 
-Không để gateway giữ lịch sử duy nhất trong bộ nhớ. Khi process restart, state cần thiết phải được tái tạo từ database, broker hoặc thiết bị reconnect.
+Never let gateways hold the sole copy of event history in memory. Across process restarts, required state must rebuild from the database, broker, or reconnecting devices.
 
-Khi chạy nhiều replica, phải thiết kế fan-out và định tuyến session rõ ràng. Mỗi Dashboard Gateway instance có browser session riêng nên cần nhận được event cho các browser đang kết nối tới instance đó; một consumer group kiểu competing consumers duy nhất có thể chỉ giao event cho một gateway và làm browser ở instance khác không thấy cập nhật. Dùng pub/sub hoặc một consumer group/subscription riêng cho từng gateway instance, rồi lọc theo subscription đang hoạt động. Với device command, duy trì registry `deviceId -> gatewayInstance` có TTL/lease; broker đánh tuyến theo device, gateway đang sở hữu session chuyển command xuống channel. Nếu device offline, command giữ trạng thái `PENDING` trong database và được gateway nạp lại khi thiết bị reconnect, không phụ thuộc một notification broker đã hết hạn.
+When running multiple replicas, design fan-out and session routing explicitly. Each Dashboard Gateway instance holds distinct browser sessions and must receive events for browsers connected to that instance; a single competing-consumers group may deliver an event to only one gateway, leaving browsers on other replicas without updates. Use pub/sub or a dedicated subscription/group per gateway instance, filtering locally by active subscriptions. For device commands, maintain a `deviceId -> gatewayInstance` registry with TTL/lease; the broker routes per device, and the gateway owning the live session forwards commands down the channel. If a device is offline, commands remain `PENDING` in the database and are loaded by the gateway upon reconnect instead of relying on expiring broker notifications.
 
-### 3.2 Chọn transport và endpoint
+### 3.2 Transport and Endpoint Selection
 
-| Client | Transport | Endpoint mẫu | Mục đích |
+| Client | Transport | Sample Endpoint | Purpose |
 |---|---|---|---|
-| Device Agent trong mạng nhà máy | RSocket TCP/TLS | `device-gateway.internal:7000` | Kết nối lâu dài, telemetry và downlink command |
-| Browser operator | RSocket WebSocket/TLS | `https://live.example.com:8443/rsocket` | Chạy trong môi trường browser qua HTTPS/WebSocket |
-| Outbox Relay/consumer | Broker client protocol | Endpoint broker nội bộ | Lưu, phân phối và replay event |
+| Device Agent on factory network | RSocket TCP/TLS | `device-gateway.internal:7000` | Long-lived link for telemetry and downlink commands |
+| Operator Browser | RSocket WebSocket/TLS | `https://live.example.com:8443/rsocket` | Runs inside browsers via HTTPS/WebSocket |
+| Outbox Relay/consumers | Broker client protocol | Internal broker endpoint | Event storage, distribution, and replay |
 
-Ví dụ cấu hình riêng cho Device Gateway:
+Example Device Gateway configuration:
 
 ```yaml
 spring:
@@ -126,7 +126,7 @@ spring:
         key-store-password: ${DEVICE_GATEWAY_KEYSTORE_PASSWORD}
 ```
 
-Ví dụ cấu hình Dashboard Gateway dùng WebFlux WebSocket trên HTTPS:
+Example Dashboard Gateway configuration using WebFlux WebSocket over HTTPS:
 
 ```yaml
 server:
@@ -144,11 +144,11 @@ spring:
       mapping-path: /rsocket
 ```
 
-Trong ví dụ này, `server.ssl.*` bảo vệ WebFlux HTTP/WebSocket endpoint; `spring.rsocket.server.ssl.*` bảo vệ TCP RSocket server độc lập. Client browser dùng HTTPS/WebSocket; device client phải tin CA ký certificate của TCP gateway và xác minh hostname/SAN. Không tắt hostname verification để vượt qua lỗi TLS.
+Here, `server.ssl.*` secures the WebFlux HTTP/WebSocket endpoint, while `spring.rsocket.server.ssl.*` secures the standalone TCP RSocket server. Browser clients use HTTPS/WebSocket; device clients must trust the CA signing the TCP gateway certificate and verify hostname/SAN. Never disable hostname verification to bypass TLS errors.
 
-## 4. Sơ đồ luồng nghiệp vụ
+## 4. Business Flow Diagrams
 
-### 4.1 Luồng telemetry từ thiết bị tới dashboard
+### 4.1 Telemetry Flow from Device to Dashboard
 
 ```mermaid
 sequenceDiagram
@@ -175,9 +175,9 @@ sequenceDiagram
     W-->>B: request-stream event
 ```
 
-ACK `PERSISTED` chỉ được gửi sau khi transaction ghi event/inbox và trạng thái cần thiết đã commit. Outbox relay phát event sau commit; nếu relay gửi lại, consumer dedup theo `eventId`.
+The `PERSISTED` ACK is sent only after the transaction writing events/inbox and required state commits. The outbox relay publishes events post-commit; if the relay redelivers, consumers deduplicate by `eventId`.
 
-### 4.2 Luồng gửi lệnh điều khiển
+### 4.2 Control Command Flow
 
 ```mermaid
 sequenceDiagram
@@ -206,9 +206,9 @@ sequenceDiagram
     W-->>B: request-stream status update
 ```
 
-`ACCEPTED` nghĩa là server đã lưu lệnh và nhận trách nhiệm điều phối theo workflow. Nó chưa có nghĩa máy đã thực thi. Dashboard phải hiển thị các trạng thái riêng như `ACCEPTED`, `DISPATCHED`, `SUCCEEDED`, `FAILED`, `EXPIRED`.
+`ACCEPTED` means the server has persisted the command and taken responsibility for workflow orchestration. It does not mean the machine has executed it. The dashboard must display distinct states such as `ACCEPTED`, `DISPATCHED`, `SUCCEEDED`, `FAILED`, and `EXPIRED`.
 
-### 4.3 Luồng reconnect và phát lại
+### 4.3 Reconnect and Replay Flow
 
 ```mermaid
 sequenceDiagram
@@ -217,35 +217,35 @@ sequenceDiagram
     participant DB as Durable Event Store
     participant B as Broker / Live Feed
     D-xG: Transport lost
-    Note over D: Giữ event chưa được ACK và sequence cuối
+    Note over D: Retain un-ACKed events and last sequence
     D->>G: Reconnect + SETUP
-    D->>G: Resume session hoặc gửi lại từ lastAckSequence + 1
-    G->>DB: Deduplicate eventId, kiểm tra sequence
+    D->>G: Resume session or resend from lastAckSequence + 1
+    G->>DB: Deduplicate eventId, verify sequence
     DB-->>G: Existing/new events + nextExpectedSequence
     G-->>D: BatchAck + gap/duplicate status
-    Note over B: Dashboard reconnect với lastSeenSequence
+    Note over B: Dashboard reconnects with lastSeenSequence
     B->>DB: Read durable events after cursor
-    DB-->>B: Replay rồi chuyển sang live feed không tạo gap
+    DB-->>B: Replay then transition to live feed without gaps
 ```
 
-RSocket Resumption có thể phục hồi một session trong phạm vi resume state còn tồn tại. Phát lại nghiệp vụ sau thời gian offline dài phải dựa trên event store/broker cursor và sequence. Client giữ event chưa ACK ở nguồn bền vững hoặc spool có giới hạn; không chỉ giữ trong RAM nếu yêu cầu không mất dữ liệu.
+RSocket Resumption can recover a session while resume state remains available. Business replay across longer outages must rely on the event store/broker cursor and sequence. Clients keep un-ACKed events in durable storage or a bounded spool rather than only in RAM if zero loss is required.
 
-## 5. Route catalog và interaction contract
+## 5. Route Catalog and Interaction Contracts
 
-Mỗi route phải có một interaction model rõ ràng. Không chọn FNF chỉ vì nó ít overhead nếu client cần biết server đã persist hay chưa.
+Every route must define an explicit interaction model. Never choose FNF purely for lower overhead if the client needs to know whether the server persisted the data.
 
-| Route | Interaction | Requester → Responder | Mục đích | Kết quả/ACK |
+| Route | Interaction | Requester → Responder | Purpose | Result/ACK |
 |---|---|---|---|---|
-| `devices.register` | Request-response | Device → Device Gateway | Đăng ký/đồng bộ phiên bản thiết bị | `DeviceRegistrationResult` |
-| `devices.heartbeat` | Fire-and-forget | Device → Device Gateway | Cập nhật tín hiệu sống best-effort | Không có response nghiệp vụ |
-| `devices.session` | Request-channel | Device ↔ Device Gateway | Uplink batch telemetry và downlink ACK/command | `DeviceSessionMessage` |
-| `machines.{machineId}.watch` | Request-stream | Browser → Dashboard Gateway | Snapshot và event liên tục từ cursor | `MachineStreamMessage` stream |
-| `machines.command` | Request-response | Browser → Dashboard Gateway | Tạo lệnh điều khiển có idempotency | `CommandAccepted` |
-| `machines.command-status` | Request-response | Browser → Dashboard Gateway | Tra cứu trạng thái lệnh sau timeout/reconnect | `CommandStatus` |
+| `devices.register` | Request-response | Device → Device Gateway | Register/sync device version | `DeviceRegistrationResult` |
+| `devices.heartbeat` | Fire-and-forget | Device → Device Gateway | Best-effort liveness update | No business response |
+| `devices.session` | Request-channel | Device ↔ Device Gateway | Uplink telemetry batches and downlink ACKs/commands | `DeviceSessionMessage` |
+| `machines.{machineId}.watch` | Request-stream | Browser → Dashboard Gateway | Snapshot and continuous events from cursor | `MachineStreamMessage` stream |
+| `machines.command` | Request-response | Browser → Dashboard Gateway | Create idempotent control command | `CommandAccepted` |
+| `machines.command-status` | Request-response | Browser → Dashboard Gateway | Query command status after timeout/reconnect | `CommandStatus` |
 
-### 5.1 Phác thảo handler Spring
+### 5.1 Spring Handler Sketch
 
-Các method dưới đây thể hiện shape của contract. Service bên trong phải thực hiện xác thực, transaction, dedup và kiểm soát tài nguyên như các phần sau quy định.
+The methods below illustrate contract shapes. Underlying services must implement authentication, transactions, deduplication, and resource controls as specified in subsequent sections.
 
 ```java
 @Controller
@@ -295,11 +295,11 @@ class DeviceRSocketController {
 }
 ```
 
-`Mono<Void>` ở route heartbeat không tạo response payload nghiệp vụ. `devices.session` nhận một publisher từ device và trả một publisher về device; output có thể chứa ACK và command. Mỗi output message phải có discriminator/schema rõ ràng để client phân biệt `BATCH_ACK`, `COMMAND` và `SESSION_NOTICE`.
+`Mono<Void>` on the heartbeat route produces no business response payload. `devices.session` takes an input publisher from the device and returns an output publisher to the device; outputs may carry ACKs and commands. Each output message needs a clear discriminator/schema so clients distinguish `BATCH_ACK`, `COMMAND`, and `SESSION_NOTICE`.
 
-`persistBatch(...)` phải chỉ phát kết quả ACK `PERSISTED` sau khi transaction commit. Một cách triển khai là hoàn tất transaction trước rồi mới tạo ACK ở publisher bên ngoài transaction; không phát ACK từ một callback trước khi commit hoàn tất. `concatMap` giữ thứ tự xử lý batch của một device. Nếu thay bằng concurrency lớn hơn, sequence và ack contract phải cho phép kết quả hoàn thành không theo thứ tự.
+`persistBatch(...)` must emit `PERSISTED` ACKs only after the transaction commits. One pattern is completing the transaction first and constructing the ACK in a publisher outside the transaction; never emit ACKs from an in-transaction callback prior to commit. `concatMap` preserves batch processing order for a device. If replaced with higher concurrency, sequence and ACK contracts must tolerate out-of-order completions.
 
-Dashboard Gateway có route stream và command riêng:
+The Dashboard Gateway defines its own stream and command routes:
 
 ```java
 @Controller
@@ -336,11 +336,11 @@ class DashboardRSocketController {
 }
 ```
 
-`watchAuthorized(...)` phải kiểm tra quyền trước khi trả stream. Không chỉ xác thực lúc SETUP rồi cho phép client thay `machineId` trong route để đọc máy khác.
+`watchAuthorized(...)` must enforce permissions before returning a stream. Never authenticate only at SETUP and let clients swap `machineId` in routes to read other machines.
 
-### 5.2 Phác thảo client RSocket
+### 5.2 RSocket Client Sketch
 
-Device client gửi batch qua request-channel và nhận ACK/command trên cùng stream:
+Device clients send batches over request-channel and receive ACKs/commands on the same stream:
 
 ```java
 Flux<DeviceSessionMessage> sessionMessages = deviceRequester
@@ -349,7 +349,7 @@ Flux<DeviceSessionMessage> sessionMessages = deviceRequester
     .retrieveFlux(DeviceSessionMessage.class);
 ```
 
-Heartbeat FNF:
+FNF Heartbeat:
 
 ```java
 Mono<Void> heartbeatSent = deviceRequester
@@ -358,7 +358,7 @@ Mono<Void> heartbeatSent = deviceRequester
     .send();
 ```
 
-Browser mở stream từ cursor cuối đã hiển thị:
+Browsers open streams from the last displayed cursor:
 
 ```java
 Flux<MachineStreamMessage> liveEvents = dashboardRequester
@@ -367,7 +367,7 @@ Flux<MachineStreamMessage> liveEvents = dashboardRequester
     .retrieveFlux(MachineStreamMessage.class);
 ```
 
-Gửi command và nhận ACK tiếp nhận:
+Sending a command and receiving acceptance ACK:
 
 ```java
 Mono<CommandAccepted> accepted = dashboardRequester
@@ -376,78 +376,78 @@ Mono<CommandAccepted> accepted = dashboardRequester
     .retrieveMono(CommandAccepted.class);
 ```
 
-Các đoạn code giả định `RSocketRequester` đã được tạo với đúng transport và authentication metadata. Mỗi publisher chỉ thực thi khi được subscribe; kiểm thử phải subscribe và xác minh terminal/result, không chỉ tạo biến `Mono` hoặc `Flux`.
+These snippets assume `RSocketRequester` was configured with the right transport and authentication metadata. Publishers execute only when subscribed; tests must subscribe and assert terminal/result signals rather than merely constructing `Mono` or `Flux` variables.
 
-### 5.3 Contract cho từng interaction
+### 5.3 Per-Interaction Contracts
 
 **Request-response — `devices.register`**
 
-- Request chứa `deviceModel`, `firmwareVersion`, `capabilities` và `registrationNonce`.
-- Device identity lấy từ principal/mTLS/JWT đã xác thực, không tin `deviceId` do payload tự khai báo.
-- Response trả `REGISTERED` hoặc `ALREADY_REGISTERED`, `serverTime`, `nextExpectedSequence` và `policyVersion`.
+- Request includes `deviceModel`, `firmwareVersion`, `capabilities`, and `registrationNonce`.
+- Device identity comes from the authenticated principal/mTLS/JWT; never trust a self-declared `deviceId` in the payload.
+- Response returns `REGISTERED` or `ALREADY_REGISTERED`, `serverTime`, `nextExpectedSequence`, and `policyVersion`.
 
 **Fire-and-forget — `devices.heartbeat`**
 
-- Payload tối thiểu gồm `sentAt`, `bootId` và `sequence`.
-- Server cập nhật last-seen theo principal đã xác thực.
-- Heartbeat có thể mất; trạng thái online dựa trên TTL và nhiều tín hiệu, không dựa vào một message đơn lẻ.
-- Không dùng FNF cho command, payment hoặc telemetry cần xác nhận lưu bền vững.
+- Minimal payload contains `sentAt`, `bootId`, and `sequence`.
+- Server updates last-seen keyed by authenticated principal.
+- Heartbeats may drop; online status relies on TTL and multiple signals rather than a single message.
+- Never use FNF for commands, payments, or telemetry requiring durable persistence confirmation.
 
 **Request-channel — `devices.session`**
 
-- Device gửi `DeviceSessionInput` trong input stream; discriminator `type` phân biệt `TELEMETRY_BATCH` và `COMMAND_RESULT`.
-- Server trả `BatchAck`, `CommandDelivery` hoặc `SessionNotice` trong output stream.
-- Mỗi event có ID/sequence; mỗi command có `commandId` và `operationId`.
-- Server kiểm tra batch size, sequence, quyền và quota trước khi persist.
-- ACK `PERSISTED` chỉ phát sau commit; command downlink có `expiresAt` để thiết bị bỏ qua lệnh quá hạn.
+- Device sends `DeviceSessionInput` on the input stream; discriminator `type` distinguishes `TELEMETRY_BATCH` and `COMMAND_RESULT`.
+- Server returns `BatchAck`, `CommandDelivery`, or `SessionNotice` on the output stream.
+- Each event has an ID/sequence; each command has `commandId` and `operationId`.
+- Server validates batch size, sequence, permissions, and quotas before persisting.
+- `PERSISTED` ACKs emit only after commit; downlink commands carry `expiresAt` so devices ignore expired commands.
 
 **Request-stream — `machines.{machineId}.watch`**
 
-- Request chứa `afterSequence`, `includeSnapshot` và bộ lọc được cho phép.
-- Server xác thực operator có quyền đọc machine thuộc tenant/site đó.
-- Response stream phát `MachineStreamMessage` gồm snapshot/version ban đầu rồi các event có sequence lớn hơn cursor.
-- Khi client reconnect, client gửi `lastSeenSequence`; server replay phần còn thiếu rồi chuyển sang live feed không tạo gap.
+- Request carries `afterSequence`, `includeSnapshot`, and allowed filters.
+- Server verifies the operator is authorized to read that machine within its tenant/site.
+- Response stream emits `MachineStreamMessage` containing an initial snapshot/version followed by events with sequences greater than the cursor.
+- On reconnect, the client sends `lastSeenSequence`; the server replays missing events and transitions seamlessly to the live feed without gaps.
 
 **Command request-response — `machines.command`**
 
-- Request có `idempotencyKey`, `machineId`, `commandType`, `parameters` và `expiresAt`.
-- Server kiểm tra role, phạm vi site/machine, trạng thái machine và schema command.
-- Response `ACCEPTED` kèm `operationId`; kết quả thực thi đến sau qua event/status stream.
-- Cùng key và cùng request hash trả lại kết quả đã lưu; cùng key nhưng nội dung khác trả conflict.
+- Request contains `idempotencyKey`, `machineId`, `commandType`, `parameters`, and `expiresAt`.
+- Server validates role, site/machine scope, machine state, and command schema.
+- Response returns `ACCEPTED` with `operationId`; execution outcomes arrive later via the event/status stream.
+- Same key and same request hash return the stored result; same key with different contents returns a conflict.
 
-## 6. Hợp đồng dữ liệu chung
+## 6. Shared Data Contracts
 
-### 6.1 Quy tắc envelope
+### 6.1 Envelope Rules
 
-Các event cần lưu hoặc dedup dùng envelope thống nhất:
+Events requiring storage or deduplication share a consistent envelope:
 
-| Field | Kiểu | Bắt buộc | Quy tắc |
+| Field | Type | Required | Rule |
 |---|---|---:|---|
-| `schemaVersion` | string | Có | Version contract, ví dụ `1.0` |
-| `eventId` | UUID/string | Có | Duy nhất cho một event logic, giữ nguyên khi retry |
-| `machineId` | string | Có | ID thiết bị; server đối chiếu với principal |
-| `sequence` | integer | Có | Tăng đơn điệu theo device/boot epoch |
-| `occurredAt` | RFC 3339 UTC | Có | Thời điểm thiết bị tạo event |
-| `sentAt` | RFC 3339 UTC | Có | Thời điểm thiết bị gửi batch |
-| `eventType` | string | Có | Tập giá trị hữu hạn, có version |
-| `payload` | object | Có | Schema theo eventType |
-| `traceId` | string | Không | Dùng log/tracing, không dùng làm idempotency key |
+| `schemaVersion` | string | Yes | Contract version, e.g., `1.0` |
+| `eventId` | UUID/string | Yes | Unique per logical event, preserved across retries |
+| `machineId` | string | Yes | Device ID; server cross-checks against principal |
+| `sequence` | integer | Yes | Monotonically increasing per device/boot epoch |
+| `occurredAt` | RFC 3339 UTC | Yes | Timestamp when the device generated the event |
+| `sentAt` | RFC 3339 UTC | Yes | Timestamp when the device sent the batch |
+| `eventType` | string | Yes | Bounded, versioned event taxonomy |
+| `payload` | object | Yes | Schema defined per `eventType` |
+| `traceId` | string | No | Used for logs/tracing, never as an idempotency key |
 
-`tenantId` và `principalId` được suy ra từ security context đã xác thực. Nếu payload có gửi các trường này để debug, server phải đối chiếu và không dùng chúng làm nguồn quyết định quyền.
+`tenantId` and `principalId` derive from the authenticated security context. If payloads carry these fields for debugging, the server must cross-check them and never use them as authorization sources.
 
-Timestamp dùng UTC có timezone. Giá trị đo phải có đơn vị tường minh; ví dụ nhiệt độ `celsius`, tốc độ `rpm`, rung động `mm_per_s`. Không đổi đơn vị mà không tăng version hoặc thay contract.
+Timestamps use UTC with explicit timezone. Measurements must carry explicit units—such as temperature in `celsius`, speed in `rpm`, vibration in `mm_per_s`. Never change units without bumping versions or updating contracts.
 
-### 6.1.1 Quy tắc version và tương thích
+### 6.1.1 Versioning and Compatibility Rules
 
-- Tăng minor version khi thêm field tùy chọn mà consumer cũ có thể bỏ qua.
-- Tăng major version hoặc tạo route/schema mới khi đổi ý nghĩa field, kiểu dữ liệu, đơn vị hoặc yêu cầu một field bắt buộc mới.
-- Trong giai đoạn rollout, server hỗ trợ phiên bản hiện tại và phiên bản liền trước theo thời hạn đã thống nhất.
-- Consumer phải có chính sách cho event type/enum mới: bỏ qua có ghi metric với event không quan trọng, hoặc từ chối rõ ràng với command không hiểu.
-- Lưu schema fixture trong contract test; kiểm tra producer mới với consumer cũ trước khi triển khai.
+- Bump minor version when adding optional fields that older consumers can ignore.
+- Bump major version or introduce a new route/schema when altering field semantics, data types, units, or adding new required fields.
+- During rollouts, servers support the current version and immediately preceding version for an agreed deprecation window.
+- Consumers must define behavior for unknown event types/enums: ignore with a metric for non-critical events, or reject explicitly for unrecognized commands.
+- Store schema fixtures in contract tests; test new producers against old consumers before deploying.
 
-### 6.2 Telemetry event và batch
+### 6.2 Telemetry Events and Batches
 
-Ví dụ một batch JSON:
+Example JSON batch:
 
 ```json
 {
@@ -483,15 +483,15 @@ Ví dụ một batch JSON:
 }
 ```
 
-Quy tắc:
+Rules:
 
-- `batchId` định danh batch; `eventId` định danh từng event. Retry batch giữ nguyên cả hai ID.
-- `firstSequence`/`lastSequence` phải khớp dãy device sequence bên trong; server kiểm tra gap và duplicate trong cùng `bootId`.
-- Một batch chỉ chứa event của một machine và một boot epoch.
-- Nếu batch chứa event trùng đã persist và event mới, server dedup event cũ, lưu event mới và ACK rõ số lượng.
-- Giới hạn số event và tổng byte sau encode; không chỉ giới hạn số phần tử.
+- `batchId` identifies the batch; `eventId` identifies each event. Retrying a batch preserves both IDs.
+- `firstSequence`/`lastSequence` must match the contiguous device sequences inside; the server detects gaps and duplicates within the same `bootId`.
+- One batch contains events from only one machine and one boot epoch.
+- If a batch mixes already-persisted duplicate events and new events, the server deduplicates old ones, saves new ones, and ACKs exact counts.
+- Cap both event count and total encoded byte size; do not limit element count alone.
 
-Trên `devices.session`, mỗi payload đầu vào được bọc trong `DeviceSessionInput` để phân biệt batch telemetry và kết quả command. Payload batch ở trên là phần `payload` của variant `TELEMETRY_BATCH`:
+On `devices.session`, each input payload is wrapped in `DeviceSessionInput` to distinguish telemetry batches from command results. The batch above forms the `payload` of the `TELEMETRY_BATCH` variant:
 
 ```json
 {
@@ -516,7 +516,7 @@ Trên `devices.session`, mỗi payload đầu vào được bọc trong `DeviceS
 }
 ```
 
-`DeviceSessionInput` có `type` là enum `TELEMETRY_BATCH` hoặc `COMMAND_RESULT`; `payload` là DTO tương ứng. Variant `COMMAND_RESULT` dùng cùng envelope `type`/`payload`, trong đó payload là DTO kết quả command đã định nghĩa. Decoder phải từ chối trường hợp `type` không biết hoặc payload không khớp variant; không âm thầm bỏ qua message lạ.
+`DeviceSessionInput` uses enum `type` (`TELEMETRY_BATCH` or `COMMAND_RESULT`) with `payload` holding the matching DTO. The `COMMAND_RESULT` variant uses the same `type`/`payload` envelope containing the defined command result DTO. Decoders must reject unknown `type` values or mismatched variant payloads rather than silently ignoring unrecognized messages.
 
 ### 6.3 Heartbeat
 
@@ -530,9 +530,9 @@ Trên `devices.session`, mỗi payload đầu vào được bọc trong `DeviceS
 }
 ```
 
-Identity thiết bị lấy từ principal của connection. Heartbeat không chứa credential mới và không được dùng làm bằng chứng thiết bị đã xử lý command.
+Device identity is derived from the connection principal. Heartbeats carry no new credentials and must never serve as proof that a device executed a command.
 
-### 6.4 Batch acknowledgement
+### 6.4 Batch Acknowledgement
 
 ```json
 {
@@ -546,9 +546,9 @@ Identity thiết bị lấy từ principal của connection. Heartbeat không ch
 }
 ```
 
-Các trạng thái cần định nghĩa tối thiểu: `PERSISTED`, `DUPLICATE`, `GAP_DETECTED`, `REJECTED` và `RETRY_LATER`. `RETRY_LATER` chỉ dùng cho lỗi tạm thời; thiết bị giữ batch và retry cùng ID sau backoff. `GAP_DETECTED` phải trả `nextExpectedSequence` để client biết cách đồng bộ.
+Minimum statuses to define: `PERSISTED`, `DUPLICATE`, `GAP_DETECTED`, `REJECTED`, and `RETRY_LATER`. `RETRY_LATER` applies only to transient failures; devices retain the batch and retry with the same ID after backoff. `GAP_DETECTED` must return `nextExpectedSequence` so the client knows how to resynchronize.
 
-### 6.5 Command request và accepted response
+### 6.5 Command Request and Accepted Response
 
 Request:
 
@@ -575,11 +575,11 @@ Response:
 }
 ```
 
-`idempotencyKey` scope theo principal và route/operation. Server lưu request hash. Cùng key/cùng hash trả lại response đã lưu; cùng key/hash khác trả `IDEMPOTENCY_KEY_CONFLICT`. Không tin `operatorId` hoặc `tenantId` trong payload để xác định người gửi.
+`idempotencyKey` is scoped per principal and route/operation. The server stores the request hash. Same key and same hash return the saved response; same key with a different hash returns `IDEMPOTENCY_KEY_CONFLICT`. Never trust `operatorId` or `tenantId` inside payloads to identify the sender.
 
-### 6.6 Command delivery và kết quả thiết bị
+### 6.6 Command Delivery and Device Result
 
-Command delivery qua output của request-channel:
+Command delivery via request-channel output:
 
 ```json
 {
@@ -593,7 +593,7 @@ Command delivery qua output của request-channel:
 }
 ```
 
-Kết quả:
+Result:
 
 ```json
 {
@@ -606,11 +606,11 @@ Kết quả:
 }
 ```
 
-Thiết bị phải dedup `commandId` để command delivery lặp không thực thi side effect lần hai. Nếu command hết hạn, thiết bị trả `EXPIRED` hoặc bỏ qua theo contract; server cập nhật operation state và phát event trạng thái.
+The device must deduplicate `commandId` so redelivered commands do not execute side effects twice. If a command expires, the device reports `EXPIRED` or discards it per contract; the server updates operation state and emits a status event.
 
-Output channel dùng `DeviceSessionMessage` với discriminator `type` như `BATCH_ACK`, `COMMAND`, `COMMAND_RESULT_ACK` hoặc `SESSION_NOTICE`; trường `payload` chứa đúng DTO tương ứng. Cả hai phía phải xử lý message type chưa biết theo chính sách versioning, không cast mọi output thành ACK.
+Channel output uses `DeviceSessionMessage` with discriminator `type` (`BATCH_ACK`, `COMMAND`, `COMMAND_RESULT_ACK`, or `SESSION_NOTICE`), where `payload` carries the corresponding DTO. Both sides must handle unknown message types per versioning policy rather than casting every output to an ACK.
 
-Ví dụ output ACK:
+Example output ACK:
 
 ```json
 {
@@ -626,7 +626,7 @@ Ví dụ output ACK:
 }
 ```
 
-### 6.7 Machine event cho dashboard
+### 6.7 Machine Event for Dashboards
 
 ```json
 {
@@ -644,9 +644,9 @@ Ví dụ output ACK:
 }
 ```
 
-Trong `MachineStreamMessage`, `sequence` là `machineEventSequence` do server cấp, tăng đơn điệu cho toàn bộ event của một machine (telemetry, alarm và command status). `sourceSequence` tùy chọn giữ lại sequence từ thiết bị để truy vết. Cursor dashboard dùng `machineEventSequence`, không dùng device sequence vì hai bộ đếm có phạm vi khác nhau. `eventId` dùng dedup; `traceId` dùng quan sát. Không dùng timestamp làm cursor duy nhất vì clock thiết bị có thể lệch và nhiều event có cùng timestamp.
+In `MachineStreamMessage`, `sequence` is the server-assigned `machineEventSequence`, monotonically increasing across all events for a machine (telemetry, alarms, and command statuses). Optional `sourceSequence` retains the device sequence for traceability. Dashboard cursors use `machineEventSequence` rather than device sequence because the two counters have different scopes. `eventId` is for deduplication; `traceId` is for observability. Never use timestamps as the sole cursor because device clocks can drift and multiple events can share a timestamp.
 
-Vì stream cần gửi cả snapshot lẫn event, `MachineStreamMessage` bọc một trong hai variant:
+Because the stream delivers both snapshots and events, `MachineStreamMessage` wraps one of two variants:
 
 ```json
 {
@@ -678,260 +678,260 @@ Vì stream cần gửi cả snapshot lẫn event, `MachineStreamMessage` bọc m
 }
 ```
 
-Client cập nhật cursor sau khi áp dụng thành công event/snapshot tương ứng. Nếu client chỉ lưu cursor trước khi cập nhật UI/state bền vững, crash giữa hai bước có thể làm bỏ qua event khi reconnect.
+Clients advance their cursor only after successfully applying the corresponding event/snapshot. If a client persists the cursor before updating its UI or durable state, a crash in between could cause missed events upon reconnect.
 
-## 7. Error contract và quy tắc idempotency
+## 7. Error Contract and Idempotency Rules
 
-Phân biệt lỗi protocol với kết quả nghiệp vụ:
+Distinguish protocol errors from business outcomes:
 
-| Nhóm | Ví dụ | Cách biểu diễn | Client xử lý |
+| Category | Examples | Representation | Client Handling |
 |---|---|---|---|
-| Validation | `INVALID_COMMAND`, field sai | Application error hoặc result `REJECTED` theo contract | Sửa request; không retry |
-| Authorization | `FORBIDDEN_MACHINE`, sai tenant | Lỗi bảo mật theo policy | Không retry; ghi audit |
-| Conflict | `MACHINE_BUSY`, `IDEMPOTENCY_KEY_CONFLICT` | Domain result/error ổn định | Đọc trạng thái hoặc yêu cầu quyết định mới |
-| Temporary overload | `RETRY_LATER` | Result/REJECTED có reason và retry hint | Backoff + jitter, giữ nguyên event/key |
-| Persistence failure | Database unavailable | Application error tạm thời | Retry có giới hạn và dedup |
-| Connection lost | TCP reset/WebSocket close | Session/transport failure | Reconnect; tra cứu operation và replay từ cursor |
-| Protocol invalid | MIME/schema/frame không hợp lệ | RSocket protocol error | Sửa client/server contract; không retry mù |
+| Validation | `INVALID_COMMAND`, malformed fields | Application error or `REJECTED` result per contract | Fix request; do not retry |
+| Authorization | `FORBIDDEN_MACHINE`, wrong tenant | Security error per policy | Do not retry; log audit |
+| Conflict | `MACHINE_BUSY`, `IDEMPOTENCY_KEY_CONFLICT` | Stable domain result/error | Query state or request new decision |
+| Temporary overload | `RETRY_LATER` | Result/`REJECTED` with reason and retry hint | Backoff + jitter, keep same event/key |
+| Persistence failure | Database unavailable | Transient application error | Bounded retries with deduplication |
+| Connection lost | TCP reset/WebSocket close | Session/transport failure | Reconnect; query operation and replay from cursor |
+| Protocol invalid | Invalid MIME/schema/frame | RSocket protocol error | Fix client/server contract; do not retry blindly |
 
-### 7.1 Inbound event dedup
+### 7.1 Inbound Event Deduplication
 
-Tạo unique constraint trên `(authenticated_device_id, event_id)` hoặc khóa tương đương. Inbox claim và ghi event/state cần nằm trong transaction phù hợp. Khi nhận event trùng, không áp dụng lại side effect; trả ACK chỉ ra duplicate hoặc kết quả đã lưu.
+Define a unique constraint on `(authenticated_device_id, event_id)` or an equivalent key. Inbox claims and event/state writes should occur inside the proper transaction. On duplicate events, skip re-applying side effects and return an ACK indicating the duplicate or stored outcome.
 
-### 7.2 Command idempotency
+### 7.2 Command Idempotency
 
-Tạo unique constraint trên `(principal_id, operation, idempotency_key)`. Lưu request hash, trạng thái và response. Retry dùng lại key cũ. Nếu request cùng key nhưng khác hash, trả conflict. Key retention phải dài hơn cửa sổ retry/replay đã cam kết.
+Define a unique constraint on `(principal_id, operation, idempotency_key)`. Store request hash, status, and response. Retries reuse the existing key. If the same key arrives with a different hash, return a conflict. Key retention must exceed the committed retry/replay window.
 
-### 7.3 Outbox và phát lại
+### 7.3 Outbox and Replay
 
-Ghi machine state/event và outbox record trong cùng transaction. Relay có thể publish lại nếu crash sau publish trước khi đánh dấu sent; consumer dedup bằng `eventId`. Replay dùng cursor/sequence bền vững, không dựa vào RSocket Resumption như kho lịch sử.
+Persist machine state/events and outbox rows in the same transaction. The relay may republish if it crashes after publishing but before marking sent; consumers deduplicate via `eventId`. Replay uses durable cursors/sequences rather than relying on RSocket Resumption as a history store.
 
-## 8. Metadata, xác thực và phân quyền
+## 8. Metadata, Authentication, and Authorization
 
-Thiết kế metadata cần ghi rõ phần nào ở SETUP, phần nào theo từng request:
+Metadata specifications must clarify what lives in SETUP versus per-request metadata:
 
-| Metadata | Phạm vi | Mục đích | Quy tắc |
+| Metadata | Scope | Purpose | Rule |
 |---|---|---|---|
-| Authentication | SETUP hoặc cơ chế xác thực được chọn | Xác thực device/operator | Token ngắn hạn hoặc mTLS; không log credential |
-| Routing | Mỗi request | Chọn route `devices.session`, `machines.command`... | Route được allowlist và kiểm tra quyền |
-| Trace/correlation | Theo request | Liên kết log/tracing | Giới hạn độ dài, không dùng làm danh tính |
-| Content type | SETUP/metadata theo contract | Chọn codec/schema | Chỉ nhận MIME type hỗ trợ |
+| Authentication | SETUP or chosen auth mechanism | Authenticate device/operator | Short-lived token or mTLS; never log credentials |
+| Routing | Per request | Select route (`devices.session`, `machines.command`, ...) | Routes allowlisted and authorized |
+| Trace/correlation | Per request | Correlate logs/traces | Length-bounded, never used as identity |
+| Content type | SETUP/metadata per contract | Select codec/schema | Accept supported MIME types only |
 
-Với composite metadata, ghi MIME type và entry cụ thể trong contract; ví dụ routing metadata `message/x.rsocket.routing.v0`, authentication metadata theo cơ chế Spring Security/RSocket đã chọn. Không đặt bearer token vào data payload thông thường.
+For composite metadata, specify exact MIME types and entries in the contract—for example routing metadata `message/x.rsocket.routing.v0` and authentication metadata matching the chosen Spring Security/RSocket setup. Never embed bearer tokens in standard data payloads.
 
-Quy tắc bảo mật:
+Security rules:
 
-- Device identity lấy từ certificate/JWT principal; đối chiếu machine được phép.
-- Operator chỉ đọc/điều khiển machine trong tenant/site được cấp.
-- Authorization được kiểm tra ở từng route và từng machine, không chỉ ở lúc SETUP.
-- TLS bắt buộc trên network không tin cậy; quản lý certificate rotation và truststore.
-- Giới hạn kích thước metadata/payload, số stream, request rate và session.
-- Không tin `tenantId`, `deviceId` hoặc `operatorId` tự khai báo trong payload.
-- Audit command gồm principal, machine, operationId, commandType, thời điểm và kết quả; không ghi secret.
+- Derive device identity from certificates/JWT principals; cross-check authorized machines.
+- Operators can read/control only machines within assigned tenants/sites.
+- Enforce authorization on every route and machine, not just at SETUP.
+- Require TLS on untrusted networks; manage certificate rotation and truststores.
+- Bound metadata/payload sizes, stream counts, request rates, and sessions.
+- Never trust self-declared `tenantId`, `deviceId`, or `operatorId` in payloads.
+- Audit commands including principal, machine, `operationId`, `commandType`, timestamp, and outcome; omit secrets.
 
-## 9. Flow control, batching và quota
+## 9. Flow Control, Batching, and Quotas
 
-Các giới hạn mẫu cho project:
+Sample limits for the project:
 
-| Tài nguyên | Giới hạn mẫu | Hành vi khi vượt |
+| Resource | Sample Limit | Behavior When Exceeded |
 |---|---:|---|
-| Event trong một batch | 50 | Chia batch ở client hoặc reject batch |
-| Payload batch sau encode | 256 KiB | Reject và ghi metric |
-| Flush batch | 200 ms | Flush phần đang có khi hết thời gian |
-| Batch chưa ACK/device | 4 | Dừng gửi batch mới hoặc chờ demand |
-| Concurrent command/device | 2 | Queue hữu hạn hoặc `RETRY_LATER` |
-| Dashboard stream/operator | Theo quota role/site | Từ chối có kiểm soát khi hết quota |
-| Server inbound queue | Có giới hạn theo instance | Load shed khi đầy, không buffer vô hạn |
+| Events per batch | 50 | Split batch on client or reject batch |
+| Encoded batch payload | 256 KiB | Reject and record metric |
+| Batch flush interval | 200 ms | Flush buffered events on timeout |
+| Un-ACKed batches/device | 4 | Pause new batch sends or await demand |
+| Concurrent commands/device | 2 | Bounded queue or `RETRY_LATER` |
+| Dashboard streams/operator | By role/site quota | Controlled rejection when quota exceeded |
+| Server inbound queue | Bounded per instance | Load shed when full, never buffer unboundedly |
 
-`REQUEST_N` là credit theo số payload RSocket, không phải số event bên trong batch. Nếu một payload chứa 50 event, nó vẫn tiêu thụ một đơn vị demand. Vì vậy phải giới hạn cả số batch in-flight, event count và tổng byte.
+`REQUEST_N` counts RSocket payload frames, not events inside a batch. A payload carrying 50 events consumes only one unit of demand. Therefore, you must bound in-flight batch counts, event counts per batch, and total bytes.
 
-Với request-channel, server phải xử lý input theo demand và giới hạn concurrency. Nếu dùng `concatMap`, thứ tự được giữ nhưng throughput thấp hơn; nếu dùng `flatMap` có concurrency hữu hạn, phải chấp nhận completion có thể không theo thứ tự và dùng sequence để tái sắp xếp/cập nhật an toàn.
+For request-channel, the server must process inputs according to demand and bounded concurrency. `concatMap` preserves order at lower throughput; bounded `flatMap` tolerates out-of-order completions and relies on sequences for safe reordering/updates.
 
-`LEASE` có thể dùng để giới hạn số request mới được khởi tạo trong một khoảng thời gian nếu hai peer hỗ trợ và cấu hình đúng. LEASE không thay thế `REQUEST_N`, rate limiter nghiệp vụ hoặc giới hạn payload.
+`LEASE` can throttle how many new requests a peer may initiate within a time window if both peers support and configure it properly. `LEASE` does not replace `REQUEST_N`, business rate limiters, or payload limits.
 
-## 10. Contract reconnect và resumption
+## 10. Reconnect and Resumption Contract
 
-Thiết bị giữ `bootId`, `lastAckSequence` và danh sách event chưa ACK. Khi mất kết nối:
+Devices maintain `bootId`, `lastAckSequence`, and un-ACKed events. On disconnect:
 
-1. Client reconnect với exponential backoff và jitter.
-2. Thiết lập lại authentication/SETUP; nếu bật RSocket Resumption, thử resume theo chính sách session.
-3. Nếu resume không thành công hoặc session state đã hết, mở session mới.
-4. Gửi lại event từ `lastAckSequence + 1` với eventId/batchId cũ.
-5. Server dedup event đã persist, phát hiện gap và trả `nextExpectedSequence`.
-6. Client chỉ xóa event khỏi spool sau ACK `PERSISTED` hoặc trạng thái đã được xác nhận theo contract.
+1. Client reconnects with exponential backoff and jitter.
+2. Re-establishes authentication/SETUP; if RSocket Resumption is enabled, attempts resume per session policy.
+3. If resume fails or session state expired, opens a new session.
+4. Resends events from `lastAckSequence + 1` with original `eventId`/`batchId`.
+5. Server deduplicates persisted events, detects gaps, and returns `nextExpectedSequence`.
+6. Client removes events from its spool only after `PERSISTED` ACK or confirmed status per contract.
 
-Device giữ `lastAckSequence` theo `bootId`; dashboard giữ `lastSeenMachineEventSequence` theo machine. Khi dashboard reconnect, gửi cursor machine đó; server đọc lịch sử còn retention rồi chuyển sang live stream. Handoff giữa replay và live phải tránh gap: dùng broker offset/cursor liên tục hoặc subscribe live trước, chụp high-watermark, đọc phần lịch sử tới watermark rồi dedup các event live trùng.
+Devices track `lastAckSequence` per `bootId`; dashboards track `lastSeenMachineEventSequence` per machine. When a dashboard reconnects, it sends that machine cursor; the server reads retained history and transitions to the live stream. The replay-to-live handoff must avoid gaps: use contiguous broker offsets/cursors, or subscribe live first, capture a high-watermark, read history up to that watermark, and deduplicate overlapping live events.
 
-Resumption khôi phục session/frame trong giới hạn buffer; cursor/event store khôi phục lịch sử nghiệp vụ. Hai cơ chế bổ sung cho nhau, không thay thế nhau.
+Resumption restores session/frame state within buffer limits; cursors/event stores restore business history. The two mechanisms complement rather than replace each other.
 
-## 11. Tiêu chí nghiệm thu chức năng
+## 11. Functional Acceptance Criteria
 
-Mỗi tiêu chí có ID để liên kết với test case và bằng chứng. Nhóm có thể thay đổi ngưỡng theo yêu cầu nhưng phải chốt trước khi chạy nghiệm thu.
+Each criterion has an ID linking to test cases and evidence. Teams may adjust thresholds per requirements, but must lock them before acceptance testing.
 
-| ID | Tiêu chí | Cách kiểm tra | Kết quả đạt |
+| ID | Criterion | How to Test | Passing Result |
 |---|---|---|---|
-| AC-01 | Thiết bị đăng ký thành công | Request-response `devices.register` với credential hợp lệ | Trả `REGISTERED`/`ALREADY_REGISTERED`, principal gắn đúng machine |
-| AC-02 | Heartbeat best-effort | Gửi FNF `devices.heartbeat`, kiểm tra last-seen | Server cập nhật last-seen; client không chờ ACK nghiệp vụ |
-| AC-03 | Nhận batch telemetry | Gửi batch hợp lệ qua `devices.session` | ACK `PERSISTED` chỉ sau DB commit |
-| AC-04 | Chống event trùng | Gửi lại cùng eventId/batchId | Không nhân đôi event/state; ACK duplicate rõ ràng |
-| AC-05 | Phát hiện sequence gap | Bỏ qua một sequence rồi gửi sequence tiếp | Server trả `GAP_DETECTED` và `nextExpectedSequence` |
-| AC-06 | Dashboard realtime | Subscribe `machines.{machineId}.watch` | Event mới hiển thị trong p95 ≤ 1 giây ở tải mục tiêu |
-| AC-07 | Dashboard replay | Ngắt browser, phát sinh event, reconnect từ cursor | Nhận đủ event còn retention, không gap và không áp dụng trùng |
-| AC-08 | Gửi command | Request-response `machines.command` | Trả `ACCEPTED` + operationId trong p95 ≤ 300 ms |
-| AC-09 | Command result | Thiết bị nhận lệnh và gửi kết quả | Trạng thái chuyển đúng `DISPATCHED` rồi `SUCCEEDED`/`FAILED` |
-| AC-10 | Command idempotency | Gửi cùng key/hash nhiều lần | Chỉ tạo một operation; response sau trả lại kết quả đã lưu |
-| AC-11 | Key conflict | Cùng key nhưng request hash khác | Từ chối `IDEMPOTENCY_KEY_CONFLICT`, không tạo operation thứ hai |
-| AC-12 | Phân quyền tenant/site | Operator/device truy cập machine ngoài phạm vi | Từ chối; không rò dữ liệu và có audit event |
-| AC-13 | Payload quá lớn | Gửi batch vượt 256 KiB | Reject có kiểm soát; không làm tăng buffer vô hạn |
-| AC-14 | Slow consumer | Giảm demand dashboard/device consumer | Backpressure hoặc chính sách drop/reject đã định nghĩa; memory ổn định |
-| AC-15 | Connection loss | Ngắt TCP/WebSocket khi có stream | Client reconnect; các request đang chạy có trạng thái xác định/tra cứu được |
-| AC-16 | Outbox publish retry | Dừng relay sau publish trước khi mark sent | Event có thể publish lại nhưng consumer dedup đúng |
-| AC-17 | Quan sát hệ thống | Tạo lỗi, rejection, disconnect và tăng tải | Có metric/log/trace theo route và instance, không có label cardinality cao |
+| AC-01 | Device registers successfully | Request-response `devices.register` with valid credentials | Returns `REGISTERED`/`ALREADY_REGISTERED`; principal matches machine |
+| AC-02 | Best-effort heartbeat | Send FNF `devices.heartbeat`, check last-seen | Server updates last-seen; client does not await business ACK |
+| AC-03 | Telemetry batch ingestion | Send valid batch via `devices.session` | `PERSISTED` ACK emitted only after DB commit |
+| AC-04 | Duplicate event protection | Resend identical `eventId`/`batchId` | Zero duplicate events/states; duplicate ACK reported explicitly |
+| AC-05 | Sequence gap detection | Skip a sequence then send the next | Server returns `GAP_DETECTED` and `nextExpectedSequence` |
+| AC-06 | Real-time dashboard | Subscribe `machines.{machineId}.watch` | New events render within p95 ≤ 1s at target load |
+| AC-07 | Dashboard replay | Disconnect browser, emit events, reconnect from cursor | Receives all retained events without gaps or duplicate application |
+| AC-08 | Command submission | Request-response `machines.command` | Returns `ACCEPTED` + `operationId` within p95 ≤ 300 ms |
+| AC-09 | Command result | Device receives command and reports result | Status transitions properly from `DISPATCHED` to `SUCCEEDED`/`FAILED` |
+| AC-10 | Command idempotency | Resend same key/hash multiple times | Creates only one operation; subsequent replies return stored result |
+| AC-11 | Key conflict | Same key with different request hash | Rejects with `IDEMPOTENCY_KEY_CONFLICT`; creates no second operation |
+| AC-12 | Tenant/site authorization | Operator/device accesses out-of-scope machine | Denied; zero data leakage and audit event recorded |
+| AC-13 | Oversized payload | Send batch exceeding 256 KiB | Controlled rejection; no unbounded buffer growth |
+| AC-14 | Slow consumer | Lower demand on dashboard/device consumer | Defined backpressure or drop/reject policy; memory stays stable |
+| AC-15 | Connection loss | Sever TCP/WebSocket while streaming | Client reconnects; in-flight requests have deterministic/queryable state |
+| AC-16 | Outbox publish retry | Stop relay after publish before marking sent | Event may republish but consumers deduplicate cleanly |
+| AC-17 | System observability | Inject errors, rejections, disconnects, and load spikes | Metrics/logs/traces tagged by route and instance without high-cardinality labels |
 
-## 12. Tiêu chí nghiệm thu phi chức năng
+## 12. Non-Functional Acceptance Criteria
 
-Các ngưỡng dưới đây là baseline cho môi trường kiểm thử mẫu 100 device × 10 event/giây và 20 dashboard clients:
+The thresholds below establish a baseline for a test environment of 100 devices × 10 events/sec and 20 dashboard clients:
 
-| ID | Chỉ tiêu | Mục tiêu mẫu | Bằng chứng |
+| ID | Metric | Sample Target | Evidence |
 |---|---|---|---|
-| NFR-01 | Throughput telemetry | Duy trì 1.000 event/giây trong 15 phút | Load-test report và counter persisted |
-| NFR-02 | Ingest-to-dashboard latency | p95 ≤ 1 giây, p99 ≤ 2 giây | Histogram từ occurred/received/published/displayed timestamp |
-| NFR-03 | Command acceptance | p95 ≤ 300 ms | Timer `machines.command`, không tính thời gian máy thực thi |
-| NFR-04 | Duplicate side effect | 0 duplicate command execution trong retry test | Device command ledger và DB unique constraint |
-| NFR-05 | Event recovery | Reconnect trong 30 giây và replay đủ event còn retention | Sequence audit, số event missing/duplicate bằng 0 |
-| NFR-06 | Resource stability | Heap/direct memory/thread/FD không tăng liên tục trong soak test 2 giờ | Dashboard và baseline đầu/cuối soak |
-| NFR-07 | Backpressure | Queue/buffer luôn trong giới hạn đã cấu hình | Queue depth, in-flight batch và memory metrics |
-| NFR-08 | Security | Không có truy cập cross-tenant; TLS verify pass | Integration/security test report |
-| NFR-09 | Availability probe | Probe kết nối và gọi route health thành công theo SLO nhóm chọn | Synthetic monitoring report |
+| NFR-01 | Telemetry throughput | Sustain 1,000 events/sec for 15 minutes | Load-test report and persisted counter |
+| NFR-02 | Ingest-to-dashboard latency | p95 ≤ 1 second, p99 ≤ 2 seconds | Histogram across occurred/received/published/displayed timestamps |
+| NFR-03 | Command acceptance | p95 ≤ 300 ms | `machines.command` timer excluding machine execution |
+| NFR-04 | Duplicate side effects | 0 duplicate command executions in retry tests | Device command ledger and DB unique constraints |
+| NFR-05 | Event recovery | Reconnect within 30s and replay all retained events | Sequence audit showing 0 missing and 0 duplicate events |
+| NFR-06 | Resource stability | No continuous growth in heap/direct memory/threads/FDs over 2h soak | Dashboards and start/end soak baselines |
+| NFR-07 | Backpressure | Queues/buffers stay within configured bounds | Queue depth, in-flight batches, and memory metrics |
+| NFR-08 | Security | Zero cross-tenant access; TLS verification passes | Integration/security test report |
+| NFR-09 | Availability probe | Connection and health route probes succeed per team SLO | Synthetic monitoring report |
 
-Khi đo latency, đồng bộ clock giữa các thành phần hoặc dùng timestamp do server ghi tại các mốc. Không lấy timestamp thiết bị làm phép đo tuyệt đối nếu clock thiết bị chưa đồng bộ; có thể đo server receive-to-publish và ghi thêm clock skew.
+When measuring latency, synchronize clocks across components or use server-recorded timestamps at checkpoints. Do not rely on device timestamps as absolute measurements if device clocks are unsynchronized; measure server receive-to-publish and note clock skew separately.
 
-## 13. Ma trận kiểm thử và bằng chứng
+## 13. Test Matrix and Evidence
 
-| Nhóm test | Kịch bản tối thiểu | Công cụ/cách thực hiện | Bằng chứng cần lưu |
+| Test Suite | Minimum Scenarios | Tools/Approach | Required Evidence |
 |---|---|---|---|
-| Unit | Validation, sequence, dedup, command state machine | JUnit, Mockito | Test report và branch coverage trọng yếu |
-| Reactor | Demand, cancellation, timeout, retry, overflow | StepVerifier, TestPublisher, virtual time | Assertion terminal signal và cleanup |
-| Contract | JSON/schema version, required field, enum, units | JSON Schema/contract test hoặc serializer test | Contract fixture và compatibility report |
-| RSocket integration | Bốn interaction model, route, metadata, auth | RSocketRequester, Spring Boot test | Test report và server logs |
-| Transport | TCP/TLS, WebSocket/TLS, wrong port/path/cert | Integration test và probe | Kết quả handshake/SETUP |
-| Recovery | Drop connection, duplicate batch, gap, replay | Fault injection có kiểm soát | Sequence reconciliation và duplicate count |
-| Persistence | Crash giữa DB commit/outbox publish/ACK | Testcontainers hoặc môi trường tích hợp | DB rows, outbox state, consumer dedup |
-| Load | 1.000 event/s, 20 dashboard clients | Gatling/JMeter/custom device simulator | Throughput, p95/p99, rejection, memory |
-| Soak | Duy trì tải ổn định 2 giờ | Load test dài hạn | Heap/direct memory/thread/FD trend |
-| Security | Sai token, hết hạn, sai tenant, metadata lớn | Negative integration tests | Audit result và không có data leak |
+| Unit | Validation, sequences, dedup, command state machine | JUnit, Mockito | Test reports and critical branch coverage |
+| Reactor | Demand, cancellation, timeouts, retries, overflow | `StepVerifier`, `TestPublisher`, virtual time | Terminal signal and cleanup assertions |
+| Contract | JSON/schema versions, required fields, enums, units | JSON Schema/contract tests or serializer tests | Contract fixtures and compatibility reports |
+| RSocket integration | Four interaction models, routes, metadata, auth | `RSocketRequester`, Spring Boot test | Test reports and server logs |
+| Transport | TCP/TLS, WebSocket/TLS, wrong port/path/cert | Integration tests and probes | Handshake/SETUP outcomes |
+| Recovery | Dropped connections, duplicate batches, gaps, replay | Controlled fault injection | Sequence reconciliation and duplicate counts |
+| Persistence | Crash between DB commit/outbox publish/ACK | Testcontainers or integration environment | DB rows, outbox state, consumer dedup |
+| Load | 1,000 events/s, 20 dashboard clients | Gatling/JMeter/custom device simulator | Throughput, p95/p99, rejections, memory |
+| Soak | Sustained load for 2 hours | Long-running load test | Heap/direct memory/thread/FD trends |
+| Security | Invalid/expired tokens, wrong tenant, oversized metadata | Negative integration tests | Audit logs and zero data leakage |
 
-### 13.1 Các fault scenario bắt buộc
+### 13.1 Mandatory Fault Scenarios
 
-1. Device mất TCP giữa lúc gửi batch nhưng trước khi nhận ACK.
-2. Server commit batch rồi connection đóng trước khi ACK tới device.
-3. Device gửi lại batch đã persist.
-4. Sequence bị thiếu hoặc lặp sau khi reboot và đổi `bootId`.
-5. Dashboard reconnect với cursor cũ hơn retention window.
-6. Outbox relay publish thành công rồi crash trước khi cập nhật trạng thái sent.
-7. Consumer nhận lại cùng event sau khi restart.
-8. Operator gửi command timeout nhưng server đã lưu operation.
-9. Device nhận command lặp hoặc command đã hết hạn.
-10. Slow consumer giữ demand thấp trong khi producer tăng tốc.
-11. Token hết hạn khi connection đang mở; xác minh policy re-auth/close.
-12. Một operator cố xem/điều khiển machine của tenant khác.
+1. Device loses TCP mid-batch before receiving ACK.
+2. Server commits batch and connection drops before ACK reaches device.
+3. Device resends an already-persisted batch.
+4. Sequence gap or duplicate occurs after reboot and `bootId` change.
+5. Dashboard reconnects with a cursor older than the retention window.
+6. Outbox relay publishes successfully and crashes before marking sent.
+7. Consumer receives the same event again after restarting.
+8. Operator submits a command that times out despite server saving the operation.
+9. Device receives a duplicate or expired command.
+10. Slow consumer keeps demand low while producer accelerates.
+11. Token expires while connection is open; verify re-auth/close policy.
+12. Operator attempts to view/control another tenant's machine.
 
-## 14. Observability và runbook tối thiểu
+## 14. Minimum Observability and Runbook
 
-Các metric cần có:
+Required metrics:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| `rsocket_connections_active` | Số connection đang hoạt động theo transport/gateway |
-| `rsocket_setup_failures_total` | SETUP thất bại theo reason hữu hạn |
-| `rsocket_requests_total` | Request theo route, interaction và outcome |
+| `rsocket_connections_active` | Active connections by transport/gateway |
+| `rsocket_setup_failures_total` | SETUP failures by bounded reason |
+| `rsocket_requests_total` | Requests by route, interaction, and outcome |
 | `rsocket_request_duration_seconds` | Latency histogram |
-| `telemetry_events_persisted_total` | Event đã commit |
-| `telemetry_events_duplicate_total` | Event dedup |
-| `telemetry_sequence_gaps_total` | Gap được phát hiện |
-| `telemetry_batch_bytes` | Payload batch size |
-| `rsocket_streams_active` | Stream đang hoạt động |
+| `telemetry_events_persisted_total` | Committed events |
+| `telemetry_events_duplicate_total` | Deduplicated events |
+| `telemetry_sequence_gaps_total` | Detected sequence gaps |
+| `telemetry_batch_bytes` | Batch payload sizes |
+| `rsocket_streams_active` | Active streams |
 | `outbox_pending_records` | Outbox backlog |
 | `broker_consumer_lag` | Consumer lag |
-| `device_command_duration_seconds` | Thời gian từ accepted tới result |
-| `jvm_buffer_memory_used_bytes` | Heap/direct buffer pool theo binder |
+| `device_command_duration_seconds` | Duration from accepted to result |
+| `jvm_buffer_memory_used_bytes` | Heap/direct buffer pools per binder |
 
-Metric label dùng route template, transport, outcome và instance. Không dùng `deviceId`, `eventId`, `commandId`, `streamId` làm label. ID cụ thể chỉ đưa vào log/trace có sampling và quyền truy cập.
+Use route templates, transport, outcome, and instance as metric labels. Never use `deviceId`, `eventId`, `commandId`, or `streamId` as metric labels. Specific IDs belong in sampled, access-controlled logs and traces.
 
-Runbook cần trả lời:
+The runbook must answer:
 
-- **Không kết nối được**: kiểm tra DNS, port, TCP/TLS, WebSocket path/Upgrade, SETUP và authentication.
-- **Telemetry trễ hoặc bị reject**: kiểm tra batch size, demand, in-flight, queue, database và consumer lag.
-- **Dashboard thiếu event**: so sánh cursor/sequence, event store retention, outbox và live-feed handoff.
-- **Command treo**: tra cứu operationId, command expiry, session thiết bị và command delivery ACK.
-- **Tài nguyên tăng**: kiểm tra active streams, cancellation, direct memory, thread, FD và queue.
+- **Cannot connect**: check DNS, port, TCP/TLS, WebSocket path/Upgrade, SETUP, and authentication.
+- **Telemetry delayed or rejected**: check batch size, demand, in-flight counts, queues, database, and consumer lag.
+- **Dashboard missing events**: compare cursors/sequences, event store retention, outbox, and live-feed handoff.
+- **Command stuck**: look up `operationId`, command expiry, device session, and command delivery ACK.
+- **Resource growth**: inspect active streams, cancellations, direct memory, threads, FDs, and queues.
 
-## 15. Các bước thực hiện dự án
+## 15. Project Execution Steps
 
-Thực hiện theo thứ tự để mỗi quyết định có thể kiểm tra được:
+Proceed in order so every decision remains verifiable:
 
-1. **Chốt bối cảnh và SLO**: ghi số thiết bị, tốc độ event, số dashboard, retention và mục tiêu latency.
-2. **Vẽ sơ đồ context/container**: chỉ rõ actor, gateway, transport, domain service, database, outbox, broker và consumer.
-3. **Vẽ sequence diagram**: ít nhất telemetry, command và reconnect/replay.
-4. **Chốt route catalog**: mỗi route có interaction model, requester/responder và ACK semantics.
-5. **Định nghĩa DTO/schema**: field, type, unit, required/optional, version, ID và sample payload.
-6. **Định nghĩa error/retry**: error code, retryability, idempotency, sequence gap và status lookup.
-7. **Chốt security/flow-control**: TLS, metadata, principal, authorization, size, concurrency, `REQUEST_N` và quota.
-8. **Lập acceptance matrix**: mỗi tiêu chí có ID, cách kiểm tra và bằng chứng đạt.
-9. **Lập test plan**: unit, protocol, integration, failure, load và soak.
-10. **Review traceability**: mỗi mũi tên trong sơ đồ phải có route/schema/test; mỗi SLO phải có metric và alert.
+1. **Lock context and SLOs**: specify device count, event rate, dashboard count, retention, and latency targets.
+2. **Draw context/container diagrams**: depict actors, gateways, transports, domain services, database, outbox, broker, and consumers.
+3. **Draw sequence diagrams**: cover at least telemetry, commands, and reconnect/replay.
+4. **Finalize route catalog**: give each route an interaction model, requester/responder, and ACK semantics.
+5. **Define DTOs/schemas**: specify fields, types, units, required/optional flags, versions, IDs, and sample payloads.
+6. **Define errors/retries**: specify error codes, retryability, idempotency, sequence gaps, and status lookup.
+7. **Lock security/flow-control**: specify TLS, metadata, principals, authorization, size limits, concurrency, `REQUEST_N`, and quotas.
+8. **Build acceptance matrix**: give every criterion an ID, test method, and passing evidence.
+9. **Create test plan**: cover unit, protocol, integration, failure, load, and soak testing.
+10. **Review traceability**: every diagram arrow must map to a route/schema/test; every SLO must have a metric and alert.
 
-## 16. Mẫu bảng traceability để nhóm hoàn thiện
+## 16. Traceability Matrix Template to Complete
 
-Sử dụng bảng sau trong báo cáo cuối; không để tiêu chí nghiệm thu không có test hoặc route không có schema:
+Include this table in the final report; leave no acceptance criterion untested and no route without a schema:
 
-| Flow ID | Producer → Consumer | Route/interaction | Contract | Persistence/ACK | Acceptance ID | Test ID |
+| Flow ID | Producer → Consumer | Route/Interaction | Contract | Persistence/ACK | Acceptance ID | Test ID |
 |---|---|---|---|---|---|---|
-| F-01 Register | Device → Device Gateway | `devices.register` / RR | `DeviceRegistrationRequest` | Response sau xác thực | AC-01 | IT-REG-01 |
+| F-01 Register | Device → Device Gateway | `devices.register` / RR | `DeviceRegistrationRequest` | Response after auth | AC-01 | IT-REG-01 |
 | F-02 Heartbeat | Device → Device Gateway | `devices.heartbeat` / FNF | `Heartbeat` | Best-effort, TTL | AC-02 | IT-HB-01 |
-| F-03 Telemetry | Device ↔ Device Gateway | `devices.session` / Channel | `TelemetryBatch`, `BatchAck` | ACK sau commit | AC-03–05 | IT-TEL-01–04 |
-| F-04 Live view | Dashboard ← Gateway | `machines.{id}.watch` / Stream | `MachineEvent`, cursor | Replay từ event store | AC-06–07 | IT-WATCH-01–03 |
+| F-03 Telemetry | Device ↔ Device Gateway | `devices.session` / Channel | `TelemetryBatch`, `BatchAck` | ACK after commit | AC-03–05 | IT-TEL-01–04 |
+| F-04 Live view | Dashboard ← Gateway | `machines.{id}.watch` / Stream | `MachineEvent`, cursor | Replay from event store | AC-06–07 | IT-WATCH-01–03 |
 | F-05 Command | Dashboard → Gateway → Device | `machines.command` / RR + channel downlink | `CommandRequest`, `CommandResult` | Idempotency + status | AC-08–11 | IT-CMD-01–04 |
 | F-06 Fan-out | Outbox → Broker → Consumers | Broker topic/queue | `MachineEvent` | Outbox/inbox | AC-16 | IT-OUTBOX-01 |
 
-Nếu thay route hoặc DTO, cập nhật flow ID, acceptance ID và test ID liên quan. Contract version mới cần compatibility rule và migration plan.
+When changing a route or DTO, update its linked flow ID, acceptance ID, and test ID. New contract versions require compatibility rules and a migration plan.
 
 ## 17. Definition of Done
 
-Chỉ coi phần thiết kế hoàn tất khi tất cả điều kiện sau được đáp ứng:
+Consider the design complete only when every condition below is satisfied:
 
-- [ ] Sơ đồ có đủ actor, gateway, transport, application service, persistence và broker; không có mũi tên vô danh.
-- [ ] Có sequence diagram cho telemetry, command và reconnect/replay.
-- [ ] Mỗi route có interaction model, request/response DTO, auth và semantics ACK.
-- [ ] DTO có schema version, ID, sequence/cursor, timestamp và đơn vị đo rõ ràng.
-- [ ] Có quy tắc dedup, idempotency, sequence gap, retention và replay.
-- [ ] Có phân biệt RSocket Resumption với replay từ kho dữ liệu bền vững.
-- [ ] Có giới hạn batch count/bytes, in-flight, concurrency và queue.
-- [ ] Có mô tả `REQUEST_N` và chính sách slow consumer.
-- [ ] Có TLS, principal, route authorization và tenant isolation.
-- [ ] Mọi tiêu chí AC/NFR có cách đo, test ID và bằng chứng.
-- [ ] Có fault test cho lỗi sau commit trước ACK, reconnect, duplicate và outbox replay.
-- [ ] Có dashboard metric, alert và runbook cho connection, overload, lag và resource leak.
-- [ ] Tất cả giả định và ngưỡng nghiệm thu được nhóm, người hướng dẫn và vận hành thống nhất.
+- [ ] Diagrams include all actors, gateways, transports, application services, persistence, and broker; zero unlabeled arrows.
+- [ ] Sequence diagrams cover telemetry, commands, and reconnect/replay.
+- [ ] Every route specifies interaction model, request/response DTOs, auth, and ACK semantics.
+- [ ] DTOs clearly specify schema version, IDs, sequence/cursor, timestamps, and units.
+- [ ] Rules cover deduplication, idempotency, sequence gaps, retention, and replay.
+- [ ] RSocket Resumption is clearly distinguished from durable event-store replay.
+- [ ] Limits are defined for batch count/bytes, in-flight requests, concurrency, and queues.
+- [ ] `REQUEST_N` and slow-consumer policies are documented.
+- [ ] TLS, principals, route authorization, and tenant isolation are specified.
+- [ ] Every AC/NFR criterion has a measurement method, test ID, and evidence.
+- [ ] Fault tests cover post-commit/pre-ACK failures, reconnects, duplicates, and outbox replay.
+- [ ] Dashboards, metrics, alerts, and runbooks cover connections, overload, lag, and resource leaks.
+- [ ] All assumptions and acceptance thresholds are agreed upon by the team, instructor, and operations.
 
-## 18. Câu hỏi review thiết kế
+## 18. Design Review Questions
 
-Trước khi nghiệm thu, nhóm phải giải thích được:
+Before sign-off, the team must be able to explain:
 
-1. Vì sao heartbeat dùng FNF nhưng telemetry cần ACK sau persist?
-2. Nếu server commit batch rồi mất kết nối trước ACK, thiết bị gửi lại thế nào mà không nhân đôi dữ liệu?
-3. Vì sao browser dùng WebSocket còn device dùng TCP? Cổng và TLS được cấu hình ở thành phần nào?
-4. Dashboard reconnect bằng cursor nào? Làm sao chứng minh replay/live handoff không có gap?
-5. Nếu cùng command được gửi hai lần do timeout, server và device ngăn thực thi lặp bằng cách nào?
-6. `REQUEST_N` đếm payload hay event trong batch? Giới hạn byte được đặt ở đâu?
-7. Khi một device gửi quá nhanh, hệ thống buffer, throttle, reject hay drop theo chính sách nào?
-8. ACK `ACCEPTED` khác `SUCCEEDED` ở điểm nào?
-9. Nếu broker giao event hai lần, consumer bảo vệ projection ra sao?
-10. Metric nào cho biết lỗi thuộc một stream hay toàn connection?
+1. Why do heartbeats use FNF while telemetry requires an ACK after persistence?
+2. If the server commits a batch and loses the connection before ACKing, how does the device resend without duplicating data?
+3. Why do browsers use WebSocket while devices use TCP? Which components configure ports and TLS?
+4. Which cursor does the dashboard use to reconnect? How do you prove the replay/live handoff has no gaps?
+5. If the same command is sent twice due to a timeout, how do the server and device prevent duplicate execution?
+6. Does `REQUEST_N` count payloads or events inside a batch? Where are byte limits enforced?
+7. When a device sends too fast, does the system buffer, throttle, reject, or drop per policy?
+8. How does `ACCEPTED` ACK differ from `SUCCEEDED`?
+9. If the broker delivers an event twice, how does the consumer protect its projection?
+10. Which metric reveals whether an error affects a single stream or the entire connection?
 
-Nếu chưa trả lời được bằng một contract, một sơ đồ và một test có thể chạy, thiết kế chưa đủ cụ thể để bàn giao cho nhóm triển khai.
+If a question cannot be answered with a concrete contract, diagram, and runnable test, the design is not yet specific enough to hand off for implementation.
 
-## Tài liệu tham khảo
+## References
 
 - [RSocket Protocol — Interaction Models, Flow Control and Resumption](https://rsocket.io/about/protocol/)
 - [Spring Framework — RSocket Messaging](https://docs.spring.io/spring-framework/reference/rsocket.html)

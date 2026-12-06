@@ -1,59 +1,59 @@
-# Phương thức an toàn (safe): ý nghĩa đối với thay đổi trạng thái dự kiến
+# Safe methods: meaning regarding intended state changes
 
-Trong HTTP, một phương thức được gọi là **an toàn (*safe*)** khi ngữ nghĩa của nó về cơ bản chỉ yêu cầu **đọc, quan sát hoặc truy xuất thông tin**, không yêu cầu origin server thực hiện **thay đổi trạng thái có ý nghĩa nghiệp vụ do client chủ đích đề nghị**. Từ khóa cần nhớ là **thay đổi được yêu cầu (*requested*)**, không phải “server tuyệt đối không ghi bất kỳ byte dữ liệu nào”.
+In HTTP, a method is called **safe** when its semantics essentially only request **reading, observing, or retrieving information**, without asking the origin server to perform a **business-meaningful state change intentionally requested by the client**. The key phrase to remember is **requested change**, not "the server writes absolutely zero bytes of data."
 
-Chẳng hạn, `GET /products/42` yêu cầu lấy biểu diễn hiện tại của một sản phẩm; server có thể ghi access log, tăng bộ đếm đo lường, điền dữ liệu vào cache hoặc tính toán tạm thời để phục vụ request. Các tác dụng phụ này **không tự làm GET mất ngữ nghĩa safe**, vì client không yêu cầu cập nhật thông tin sản phẩm. Ngược lại, nếu `GET /orders/42/cancel` thực sự hủy đơn, server đã đặt một **thao tác thay đổi nghiệp vụ** sau phương thức có ngữ nghĩa đọc: đó là **thiết kế vi phạm tính an toàn của GET**, dù request vẫn dùng tên method GET.
+For instance, `GET /products/42` asks to retrieve the current representation of a product; the server may write access logs, increment telemetry counters, populate a cache, or perform temporary computations to serve the request. Those side effects **do not strip GET of its safe semantics**, because the client did not ask to update product details. Conversely, if `GET /orders/42/cancel` actually cancels an order, the server placed a **business state-changing operation** behind a method with read semantics: that is a **design violating GET's safety**, even though the request still uses the method name GET.
 
-Bài thuộc chương **Phương thức HTTP** của module `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS`. Để giao tiếp client–server đúng ngữ nghĩa, ta sẽ nối thuộc tính *safe* với URL, method, status code, request/response header, body, phiên bản giao thức và kết nối; đồng thời khảo sát cache, redirect, content negotiation và lỗi truyền tải. Những tình huống như trình duyệt tự mở link, bot thu thập trang hoặc client thử lại request khi mạng chập chờn làm cho thuộc tính này đặc biệt quan trọng.
+This lesson belongs to the **HTTP Methods** chapter of the `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS` module. For semantically sound client–server communication, we connect the *safe* property to URL, method, status codes, request/response headers, body, protocol versions, and connections; while examining caching, redirects, content negotiation, and transport failures. Scenarios such as browsers preloading links, bots crawling pages, or clients retrying requests on flaky networks make this property especially vital.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Định nghĩa đúng **safe theo RFC 9110**, phân biệt tác động **được client yêu cầu** với tác dụng phụ của server.
-- Nhận diện **GET, HEAD, OPTIONS, TRACE** là những phương thức được HTTP định nghĩa là safe.
-- Giải thích sự khác biệt giữa **safe**, **idempotent** và **cacheable** mà không đánh đồng ba thuộc tính.
-- Nhận ra API thiết kế sai khi để GET/HEAD/OPTIONS/TRACE kích hoạt hành động nghiệp vụ như xóa, xác nhận, thanh toán hoặc gửi email.
-- Thiết kế hành trình đọc tài nguyên và hành động thay đổi trạng thái với method phù hợp, kể cả trong trình duyệt, ứng dụng Java và hệ thống có proxy/cache.
-- Chẩn đoán kết quả từ status code, header, redirect và lỗi kết nối mà không suy diễn rằng “response thành công” tự chứng minh handler là safe.
+- Define **safe accurately per RFC 9110**, distinguishing **client-requested effects** from server operational side effects.
+- Identify **GET, HEAD, OPTIONS, and TRACE** as the methods defined by HTTP as safe.
+- Explain the differences between **safe**, **idempotent**, and **cacheable** without equating the three properties.
+- Spot flawed API designs that let GET/HEAD/OPTIONS/TRACE trigger business actions such as deleting, confirming, paying, or sending emails.
+- Design resource-reading and state-changing journeys with appropriate methods across browsers, Java apps, and proxy/cache setups.
+- Diagnose outcomes from status codes, headers, redirects, and connection errors without assuming a "successful response" proves a handler is safe.
 
-## 1. Định nghĩa chuẩn: “client không yêu cầu thay đổi trạng thái”
+## 1. Standard definition: "the client does not request a state change"
 
-Theo [RFC 9110, mục 9.2.1](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.1), phương thức được coi là **safe** nếu ngữ nghĩa đã định nghĩa của nó về cơ bản là **read-only**: client **không yêu cầu** và **không kỳ vọng** server thay đổi trạng thái khi áp dụng phương thức ấy lên tài nguyên đích. Khái niệm này dùng để phân biệt hành động đọc có thể thực hiện tự động với hành động có thể gây hậu quả mà người dùng cần chủ ý lựa chọn.
+Under [RFC 9110, Section 9.2.1](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.1), a request method is considered **safe** if its defined semantics are essentially **read-only**: the client **does not request**, and **does not expect**, any state change on the origin server as a result of applying that method to a target resource. This concept separates read actions that can be executed automatically from actions with consequences that users must deliberately choose.
 
-Hai tình huống khác nhau:
+Two distinct situations:
 
 ```text
 GET /products/42
-  Client yêu cầu: "Hãy cho tôi xem sản phẩm 42"
-  Server có thể: đọc DB, dựng JSON, ghi access log, cập nhật cache
-  Client KHÔNG yêu cầu: thay đổi giá, tồn kho, trạng thái sản phẩm
+  Client requests: "Show me product 42"
+  Server may: read DB, build JSON, write access log, update cache
+  Client DOES NOT request: changing price, stock, or product status
 
 POST /orders/42/cancellation
-  Client yêu cầu: "Hãy xử lý yêu cầu hủy đơn 42"
-  Server có thể: kiểm tra quyền, ràng buộc, cập nhật trạng thái và gửi kết quả
-  Client CÓ yêu cầu: tác động nghiệp vụ lên đơn hàng
+  Client requests: "Process the cancellation request for order 42"
+  Server may: check permissions, constraints, update state, return result
+  Client DOES request: a business effect on the order
 ```
 
-**Điểm quyết định là ngữ nghĩa của lời yêu cầu**, không phải một bảng liệt kê “có SQL INSERT/UPDATE hay không”. Server luôn có thể cần ghi thông tin phục vụ vận hành. Ngược lại, nếu API dùng GET để thực hiện lệnh “chuyển tiền”, việc không trả response body cũng **không làm hành động ấy trở thành safe**.
+**The deciding factor is the semantics of the request**, not a checklist of "whether SQL INSERT/UPDATE runs." A server may always need to record operational telemetry. Conversely, if an API uses GET to execute a "transfer funds" command, omitting a response body **does not make that action safe**.
 
-### 1.1. Safe không có nghĩa không có tác dụng phụ vật lý
+### 1.1. Safe does not mean zero physical side effects
 
-Các hành vi có thể xuất hiện khi xử lý GET mà không bị coi là thay đổi do client yêu cầu:
+Behaviors that may occur when handling GET without counting as a client-requested change:
 
-| Hiện tượng trên server | Có tự làm GET trở thành unsafe không? | Lý do |
+| Server behavior | Automatically makes GET unsafe? | Reason |
 |---|---|---|
-| Ghi access log | Không | Client yêu cầu đọc, không yêu cầu ghi log |
-| Tăng bộ đếm lưu lượng/metrics | Không | Hệ thống đo đạc hoạt động phục vụ |
-| Tạo cache tạm thời, làm nóng cache | Không | Tác vụ hạ tầng để trả kết quả |
-| Cập nhật thống kê hiệu năng | Không | Phần quan sát vận hành |
-| Tính toán báo cáo trong bộ nhớ | Không | Phục vụ xây representation |
-| Tăng số lần tải xuống để phân tích | Không, nếu chỉ là thống kê ngoài ý định nghiệp vụ | Không phải thao tác được client yêu cầu |
-| Xác nhận đơn hàng | **Có vấn đề** | Đây là thay đổi trạng thái nghiệp vụ có chủ đích |
-| Xóa tài khoản hoặc bài viết | **Có vấn đề** | Client đã thực sự kích hoạt một thao tác ghi |
-| Chuyển tiền hoặc gửi email giao dịch | **Có vấn đề** | Gây tác động nghiệp vụ do request đọc kích hoạt |
+| Writing access logs | No | Client requested a read, not logging |
+| Incrementing traffic/metrics counters | No | System measuring service activity |
+| Creating temporary cache entries, warming cache | No | Infrastructure work to serve the result |
+| Updating performance statistics | No | Operational observability |
+| Computing reports in memory | No | Supporting representation construction |
+| Incrementing download count for analytics | No, if purely non-business-intent telemetry | Not an operation requested by the client |
+| Confirming an order | **Problematic** | Intentional business state change |
+| Deleting an account or article | **Problematic** | Client actually triggered a write operation |
+| Transferring money or sending transactional emails | **Problematic** | Produces business impact triggered by a read request |
 
-RFC 9110 thừa nhận có thể có tác dụng phụ như logging hoặc các cơ chế đo đạc mà client không yêu cầu. **Safe không hứa server tuyệt đối vô trạng thái**, nhưng server phải chịu trách nhiệm tách tác dụng phụ nội bộ khỏi chức năng mà người dùng vô tình có thể kích hoạt chỉ bằng một request đọc.
+RFC 9110 acknowledges that side effects such as logging or instrumentation not requested by the client may occur. **Safe does not promise the server is strictly stateless**, yet the server bears responsibility for separating internal operational side effects from functionality a user could accidentally trigger via a mere read request.
 
-### 1.2. Đừng suy thuộc tính safe từ mã trạng thái
+### 1.2. Do not infer safety from status codes
 
 ```http
 GET /products/42 HTTP/1.1
@@ -66,31 +66,31 @@ Content-Type: application/json
 {"id":42,"name":"Bàn phím","available":true}
 ```
 
-`200 OK` báo request đã được xử lý thành công, **không xác nhận server không thay đổi trạng thái**. Thuộc tính safe được xác định bởi **ngữ nghĩa của method** và việc server tuân thủ ngữ nghĩa ấy, không phải bởi `200`, `204`, `304` hay một status riêng biệt.
+`200 OK` reports that the request was processed successfully; **it does not verify the server left state unchanged**. Safety is determined by **method semantics** and server adherence to those semantics, not by `200`, `204`, `304`, or any single status code.
 
-Tương tự, lỗi `404` hoặc `500` không khiến một method safe trở thành unsafe. Nhưng nếu handler GET có tác động ghi nghiệp vụ rồi trả lỗi, việc trả lỗi **không xóa bỏ hành vi sai** đã xảy ra.
+Similarly, a `404` or `500` error does not make a safe method unsafe. However, if a GET handler performed a business write and then errored, returning an error **does not undo the improper behavior** that occurred.
 
-## 2. Những phương thức HTTP nào được định nghĩa là safe?
+## 2. Which HTTP methods are defined as safe?
 
-RFC 9110 định nghĩa rõ **GET, HEAD, OPTIONS và TRACE** là safe. Các phương thức này không được dùng để yêu cầu thay đổi trạng thái nghiệp vụ của tài nguyên đích.
+RFC 9110 explicitly defines **GET, HEAD, OPTIONS, and TRACE** as safe. These methods must not be used to request business state changes on the target resource.
 
-| Method | Safe? | Ý định mà client yêu cầu | Có thể có response body? |
+| Method | Safe? | Intent requested by client | May have a response body? |
 |---|---|---|---|
-| **GET** | **Có** | Lấy representation hiện tại của tài nguyên | Thường có, tùy status |
-| **HEAD** | **Có** | Lấy metadata tương ứng GET, không nhận content | Không có |
-| **OPTIONS** | **Có** | Hỏi về các lựa chọn giao tiếp với resource/server | Có thể có, nhưng thường chỉ metadata |
-| **TRACE** | **Có** | Yêu cầu phản chiếu thông điệp HTTP đã nhận để chẩn đoán | Có thể có nếu server hỗ trợ |
-| **POST** | Không | Yêu cầu resource đích xử lý nội dung theo ngữ nghĩa riêng | Có thể có |
-| **PUT** | Không | Tạo/thay thế trạng thái tại URI đích | Có thể có |
-| **PATCH** | Không | Áp dụng một tập thay đổi lên resource | Có thể có |
-| **DELETE** | Không | Yêu cầu loại bỏ quan hệ của resource với chức năng hiện tại | Có thể có |
-| **CONNECT** | Không | Yêu cầu proxy thiết lập tunnel | Response `2xx` chuyển sang tunnel |
+| **GET** | **Yes** | Retrieve the resource's current representation | Typically yes, depending on status |
+| **HEAD** | **Yes** | Retrieve metadata matching GET, without receiving content | None |
+| **OPTIONS** | **Yes** | Query communication options for resource/server | Possible, though usually metadata only |
+| **TRACE** | **Yes** | Request echoing back the received HTTP message for diagnostics | Possible if server supports it |
+| **POST** | No | Ask target resource to process content per its own semantics | Possible |
+| **PUT** | No | Create/replace state at target URI | Possible |
+| **PATCH** | No | Apply a set of changes to the resource | Possible |
+| **DELETE** | No | Request removing resource association with current functionality | Possible |
+| **CONNECT** | No | Ask proxy to establish a tunnel | `2xx` response switches to tunnel |
 
-Một API có thể triển khai `POST /search` chỉ để tìm kiếm và trả kết quả, không sửa database. Tuy nhiên **POST không được HTTP xếp vào nhóm safe**, nên client, cache hoặc crawler không thể suy luận tính an toàn của mọi POST như cách chúng có thể suy từ GET. Nếu tìm kiếm có thể biểu diễn rõ bằng URI và không làm thay đổi trạng thái, GET thường giúp khai thác đúng ngữ nghĩa đọc; POST có thể được chọn theo hợp đồng khi payload tìm kiếm phức tạp hoặc có lý do riêng.
+An API might implement `POST /search` purely to search and return results without modifying the database. However, **HTTP does not classify POST as safe**, so clients, caches, and crawlers cannot assume every POST is safe the way they can with GET. If a search can be expressed cleanly in the URI without state changes, GET leverages read semantics well; POST may be chosen per contract when search payloads are complex or for other reasons.
 
-### 2.1. GET: lấy representation, không kích hoạt lệnh
+### 2.1. GET: retrieve a representation, do not trigger commands
 
-Ví dụ safe:
+Safe example:
 
 ```http
 GET /catalog/products?category=keyboard&sort=price HTTP/1.1
@@ -99,9 +99,9 @@ Accept: application/json
 
 ```
 
-Client hỏi danh sách sản phẩm. Query parameter chỉ mô tả điều kiện đọc, không yêu cầu hành động ghi.
+The client asks for a product list. Query parameters describe read criteria, not a write action.
 
-Ví dụ **không nên thiết kế**:
+Example **not to design**:
 
 ```http
 GET /orders/42?do=cancel HTTP/1.1
@@ -109,9 +109,9 @@ Host: shop.example.com
 
 ```
 
-Nếu server thực sự hủy đơn khi thấy `do=cancel`, **server vi phạm ngữ nghĩa safe của GET**. Tên `do` hay `action` trong query không thay đổi thuộc tính của method: hành động ghi phải được tách khỏi GET hoặc bị từ chối khi nhận method safe.
+If the server actually cancels the order upon seeing `do=cancel`, **the server violates GET's safe semantics**. Naming a query parameter `do` or `action` does not change the method's properties: write actions must be separated from GET or rejected when invoked with a safe method.
 
-### 2.2. HEAD: cùng ngữ nghĩa đọc của GET, không nhận content
+### 2.2. HEAD: same read semantics as GET, without receiving content
 
 ```http
 HEAD /documents/manual.pdf HTTP/1.1
@@ -124,9 +124,9 @@ ETag: "manual-v5"
 
 ```
 
-`Content-Length`, nếu có, có thể mô tả kích thước body của GET tương ứng. **HEAD không gửi response content**, kể cả khi `Content-Length` lớn hơn 0. Vì HEAD cũng safe, việc hỏi metadata không được tự kích hoạt thay đổi nghiệp vụ như “đánh dấu tài liệu đã được duyệt”.
+`Content-Length`, if present, may describe the body size of the corresponding GET. **HEAD sends no response content**, even when `Content-Length` is greater than 0. Because HEAD is also safe, querying metadata must never trigger business changes such as "marking the document approved."
 
-### 2.3. OPTIONS: hỏi khả năng giao tiếp
+### 2.3. OPTIONS: querying communication capabilities
 
 ```http
 OPTIONS /profiles/u42 HTTP/1.1
@@ -137,120 +137,120 @@ Allow: GET, HEAD, OPTIONS, PATCH
 
 ```
 
-OPTIONS có thể cho biết resource hỗ trợ những method nào. **`Allow: PATCH` không có nghĩa OPTIONS đã cập nhật hồ sơ**, cũng không có nghĩa client hiện tại có quyền PATCH. Quyền và body hợp lệ được kiểm tra khi request thực tế tới resource.
+OPTIONS can reveal which methods a resource supports. **`Allow: PATCH` does not mean OPTIONS updated the profile**, nor does it mean the current client has permission to PATCH. Permissions and body validity are checked when an actual request reaches the resource.
 
-CORS preflight của trình duyệt cũng dùng OPTIONS để hỏi về khả năng cross-origin; nó **không** được dùng để tạo giao dịch trong backend.
+Browser CORS preflight also uses OPTIONS to ask about cross-origin capabilities; it **must not** be used to create transactions in the backend.
 
-### 2.4. TRACE: chẩn đoán thông điệp, không phải giao dịch
+### 2.4. TRACE: message diagnostics, not a transaction
 
-TRACE được định nghĩa safe vì chỉ yêu cầu loop-back thông điệp nhận được. Tuy nhiên nó có thể làm lộ header nếu server cấu hình sai, nên nhiều hệ thống **vô hiệu hóa hoặc giới hạn TRACE**. Client không được gửi request content hoặc header chứa dữ liệu nhạy cảm qua TRACE theo HTTP Semantics.
+TRACE is defined as safe because it merely requests a loop-back of the received message. However, it can expose headers if misconfigured, so many systems **disable or restrict TRACE**. Clients must not send request content or headers carrying sensitive data via TRACE under HTTP Semantics.
 
-**Safe không đồng nghĩa bảo mật hoặc vô hại.** GET/HEAD có thể tiết lộ dữ liệu nếu phân quyền sai; OPTIONS có thể lộ metadata; TRACE có rủi ro phản chiếu header. “Safe” chỉ nói về **tác động trạng thái mà client yêu cầu**.
+**Safe does not mean secure or harmless.** GET/HEAD can leak data if authorization is broken; OPTIONS can expose metadata; TRACE risks echoing headers. "Safe" strictly describes **the state effect requested by the client**.
 
-## 3. Safe, idempotent và cacheable: ba thuộc tính độc lập về ý nghĩa
+## 3. Safe, idempotent, and cacheable: three semantically independent properties
 
-Ba thuật ngữ thường được nhắc cùng nhau nhưng trả lời **ba câu hỏi khác nhau**:
+These three terms are often mentioned together yet answer **three distinct questions**:
 
-- **Safe:** Client có **định yêu cầu thay đổi trạng thái nghiệp vụ** không?
-- **Idempotent:** Lặp lại **cùng request** có tác động được yêu cầu như thực hiện một lần không?
-- **Cacheable:** Response có thể được **lưu và tái sử dụng** theo quy tắc HTTP cache không?
+- **Safe:** Is the client **intending to request a business state change**?
+- **Idempotent:** Does repeating **the same request** have the same requested effect as executing it once?
+- **Cacheable:** Can the response be **stored and reused** per HTTP caching rules?
 
-### 3.1. Bảng phân biệt các method thường gặp
+### 3.1. Comparison table of common methods
 
 | Method | Safe | Idempotent | Response cacheable? |
 |---|---|---|---|
-| GET | Có | Có | **Có thể**, theo điều kiện cache |
-| HEAD | Có | Có | **Có thể**, theo điều kiện cache |
-| OPTIONS | Có | Có | Không theo HTTP Semantics |
-| TRACE | Có | Có | Không theo HTTP Semantics |
-| POST | Không | Không mặc định | Có thể trong điều kiện giới hạn |
-| PUT | Không | Có | Không |
-| PATCH | Không | Không mặc định | Có thể trong điều kiện RFC 5789 |
-| DELETE | Không | Có | Không |
-| CONNECT | Không | Không mặc định | Không |
+| GET | Yes | Yes | **Possible**, per caching rules |
+| HEAD | Yes | Yes | **Possible**, per caching rules |
+| OPTIONS | Yes | Yes | No under HTTP Semantics |
+| TRACE | Yes | Yes | No under HTTP Semantics |
+| POST | No | Not by default | Possible under limited conditions |
+| PUT | No | Yes | No |
+| PATCH | No | Not by default | Possible under RFC 5789 conditions |
+| DELETE | No | Yes | No |
+| CONNECT | No | Not by default | No |
 
-**Mọi method safe chuẩn đều idempotent**, nhưng chiều ngược lại không đúng: **PUT và DELETE idempotent mà không safe**. Bởi chúng có thể yêu cầu thay đổi trạng thái, client không được tự kích hoạt chúng như một request đọc.
+**All standard safe methods are idempotent**, yet the converse does not hold: **PUT and DELETE are idempotent without being safe**. Because they can request state changes, clients must never issue them automatically like a read request.
 
-Ví dụ:
+Examples:
 
 ```text
 GET /profiles/u42
-  Lặp lại: đọc cùng URI; không yêu cầu thay đổi trạng thái → safe và idempotent
+  Repeated: reads same URI; requests no state change → safe and idempotent
 
-PUT /profiles/u42 với trạng thái đầy đủ S
-  Lặp lại: yêu cầu thiết lập trạng thái S nhiều lần → idempotent, KHÔNG safe
+PUT /profiles/u42 with full state S
+  Repeated: requests setting state S repeatedly → idempotent, NOT safe
 
 DELETE /documents/guide-v2
-  Lặp lại: yêu cầu gỡ liên kết ở URI đã gỡ → idempotent, KHÔNG safe
+  Repeated: requests removing association at already-removed URI → idempotent, NOT safe
 
 POST /orders
-  Lặp lại: có thể tạo hai đơn hàng → không safe, không idempotent mặc định
+  Repeated: can create two orders → not safe, not idempotent by default
 ```
 
-### 3.2. Idempotent không hứa status giống nhau
+### 3.2. Idempotent does not promise identical statuses
 
-DELETE lần đầu có thể trả `204 No Content`, lần sau `404 Not Found` vì resource không còn. Dù status khác, **tác động được yêu cầu** lên tài nguyên vẫn phù hợp idempotency. GET hai lần có thể trả representation khác nhau nếu có một tác nhân khác đã thay đổi dữ liệu ở giữa; GET vẫn safe và idempotent.
+The first DELETE may return `204 No Content`, and the second `404 Not Found` because the resource is gone. Even though the statuses differ, the **intended effect** on the resource still aligns with idempotency. Two GET calls may return different representations if another actor modified data in between; GET remains safe and idempotent.
 
-Tương tự, retry của một GET không được hiểu là “kết quả luôn y hệt”. Client nên đọc ETag, `Last-Modified` và các điều kiện cache khi cần tính nhất quán về phiên bản.
+Likewise, retrying a GET must not be taken to mean "the output is always identical." Clients should read `ETag`, `Last-Modified`, and cache preconditions when version consistency is required.
 
-### 3.3. Safe không hứa response được cache
+### 3.3. Safe does not promise a response is cacheable
 
-OPTIONS và TRACE là safe nhưng **response không cacheable theo HTTP Semantics**. GET và HEAD có thể cache được, nhưng phải tuân thủ status, `Cache-Control`, `Vary`, thông tin xác thực và các quy tắc cache liên quan.
+OPTIONS and TRACE are safe, yet **their responses are not cacheable under HTTP Semantics**. GET and HEAD can be cached, subject to status, `Cache-Control`, `Vary`, authentication, and related caching rules.
 
-POST không safe vẫn có những trường hợp response cache được với điều kiện rõ ràng trong RFC 9110; vì thế **không có quy tắc “chỉ safe mới cache được”**. Nếu response có `Cache-Control: no-store`, không dùng lại như một representation được lưu chỉ vì method là GET.
+Unsafe POST still has cases where responses can be cached under explicit conditions in RFC 9110; hence **there is no rule saying "only safe methods are cacheable."** If a response carries `Cache-Control: no-store`, do not reuse it as a stored representation merely because the method is GET.
 
-### 3.4. Sơ đồ chọn phương thức ở mức ý định
+### 3.4. Intent-level method selection diagram
 
 ```mermaid
 flowchart TD
-    A[Client muốn làm gì?] --> B{Có chủ ý thay đổi trạng thái nghiệp vụ?}
-    B -->|Không| C{Chỉ muốn metadata hay representation?}
+    A[What does the client want to do?] --> B{Intend to change business state?}
+    B -->|No| C{Want metadata or representation?}
     C -->|Representation| D[GET]
-    C -->|Metadata của GET| E[HEAD]
-    C -->|Hỏi method/khả năng giao tiếp| F[OPTIONS]
-    C -->|Chẩn đoán thông điệp được phép| G[TRACE trong môi trường kiểm soát]
-    B -->|Có| H{Hợp đồng thao tác là gì?}
-    H -->|Xử lý lệnh/nộp dữ liệu| I[POST]
-    H -->|Thiết lập toàn bộ trạng thái URI| J[PUT]
-    H -->|Áp dụng thay đổi từng phần| K[PATCH]
-    H -->|Gỡ liên kết với resource| L[DELETE]
+    C -->|GET metadata| E[HEAD]
+    C -->|Query methods/capabilities| F[OPTIONS]
+    C -->|Authorized message diagnostics| G[TRACE in controlled environment]
+    B -->|Yes| H{What is the operation contract?}
+    H -->|Process command/submit data| I[POST]
+    H -->|Set entire URI state| J[PUT]
+    H -->|Apply partial changes| K[PATCH]
+    H -->|Remove resource association| L[DELETE]
 ```
 
-Đây là **hướng dẫn lựa chọn theo ngữ nghĩa**, không thay thế API contract. Có trường hợp POST xử lý truy vấn phức tạp nhưng không ghi trạng thái; phương thức vẫn là POST và không được HTTP tự đánh dấu safe.
+This is a **semantic selection guide**, not a replacement for the API contract. Sometimes POST processes a complex query without writing state; the method remains POST and is not automatically marked safe by HTTP.
 
-## 4. Vì sao tính an toàn quan trọng với trình duyệt, crawler và tự động hóa?
+## 4. Why does safety matter for browsers, crawlers, and automation?
 
-HTTP được dùng bởi nhiều tác nhân ngoài người dùng đang chủ động nhấn nút. Trình duyệt có thể tải ảnh, preview, prefetch hoặc mở lại trang; bot có thể crawl link; proxy có thể kiểm tra metadata; client có thể thử lại sau lỗi mạng. **Nếu một URI GET thực hiện hành động ghi**, những hoạt động tưởng vô hại có thể gây hậu quả thật.
+HTTP is used by many agents beyond a human deliberately clicking a button. Browsers load images, preview links, prefetch pages, or reopen tabs; bots crawl links; proxies check metadata; clients retry after network errors. **If a GET URI performs a write action**, seemingly harmless activities can cause real consequences.
 
 ```mermaid
 sequenceDiagram
-    participant B as Browser hoặc link scanner
+    participant B as Browser or link scanner
     participant S as Server
-    Note over B: Quét link để preview trang
+    Note over B: Scans link to generate page preview
     B->>S: GET /orders/42?do=cancel
-    Note over S: Thiết kế sai: dùng GET để hủy đơn
+    Note over S: Flawed design: cancels order on GET
     S-->>B: 200 OK
-    Note over S: Đơn đã bị hủy dù người dùng không hề xác nhận
+    Note over S: Order cancelled even though user never confirmed
 ```
 
-Ví dụ `GET /orders/42?do=cancel` sai không vì dấu hỏi `?` mà vì **ngữ nghĩa của request đang yêu cầu thay đổi trạng thái**. Tính safe cho phép ứng dụng tin rằng request dạng đọc không phải một nút lệnh có thể gây hậu quả.
+`GET /orders/42?do=cancel` is wrong not because of the `?`, but because **the request semantics are asking for a state change**. Safety lets applications trust that read-style requests are not command buttons with side effects.
 
-### 4.1. Những nguồn phát GET/HEAD ngoài ý định nghiệp vụ
+### 4.1. Sources of GET/HEAD beyond explicit business clicks
 
-- **Trình duyệt:** tải link, ảnh, tài nguyên CSS/JS, preview, refresh, prefetch hoặc phục hồi tab.
-- **Bot tìm kiếm:** khám phá và lập chỉ mục các URL.
-- **Link checker hoặc unfurling:** công cụ kiểm tra URL, trích tiêu đề khi người dùng dán link trong chat.
-- **Monitoring/health check:** kiểm tra một endpoint đọc được và phản hồi đúng.
-- **Proxy/CDN:** tái xác thực cache, thay đổi mô hình truy cập theo chính sách.
-- **HTTP client:** retry phương thức idempotent sau một số lỗi kết nối, nếu chính sách cho phép.
+- **Browsers:** loading links, images, CSS/JS assets, link previews, refreshes, prefetching, or restoring tabs.
+- **Search bots:** discovering and indexing URLs.
+- **Link checkers or unfurling:** tools validating URLs or extracting titles when a user pastes a link in chat.
+- **Monitoring/health checks:** verifying a readable endpoint responds properly.
+- **Proxies/CDNs:** revalidating caches or altering access patterns per policy.
+- **HTTP clients:** retrying idempotent methods after certain connection failures if policy permits.
 
-Không phải thành phần nào cũng phát tất cả method, và hành vi thực tế khác nhau theo triển khai. Tuy vậy, **thiết kế API đúng không được phụ thuộc vào giả định rằng GET chỉ xảy ra khi người dùng vừa bấm một nút có chủ ý**.
+Not every component issues every method, and real behavior varies by implementation. Nonetheless, **sound API design must never rely on assuming GET only happens when a user intentionally clicks a button**.
 
-### 4.2. “Hành động ẩn trong query” là trách nhiệm của server
+### 4.2. "Actions hidden in query parameters" are the server's responsibility
 
-Theo RFC 9110, khi tham số trong URI chọn một **hành động** có tác động trạng thái (ví dụ `?do=delete`), **resource owner phải bảo đảm hành động đó bị vô hiệu hóa hoặc không được phép khi truy cập bằng phương thức safe**.
+Under RFC 9110, when a URI parameter selects a state-changing **action** (such as `?do=delete`), **the resource owner must ensure that action is disabled or disallowed when accessed via a safe method**.
 
-Ví dụ thiết kế sai:
+Flawed design example:
 
 ```http
 GET /accounts/42?action=close HTTP/1.1
@@ -258,7 +258,7 @@ Host: api.example.com
 
 ```
 
-Cách thiết kế lại hợp lý có thể là:
+A more reasonable redesign could be:
 
 ```http
 POST /accounts/42/closure-requests HTTP/1.1
@@ -268,54 +268,54 @@ Content-Type: application/json
 {"reason":"requested-by-owner"}
 ```
 
-hoặc một lệnh khác được hợp đồng API xác định. Khi đó, người dùng/ứng dụng phải **chủ động gửi request unsafe** và server kiểm tra quyền, validation, chống CSRF nếu cần.
+or another command defined by the API contract. Then the user/application must **intentionally send an unsafe request**, and the server enforces permissions, validation, and CSRF protection where needed.
 
-Không chỉ đổi method trong client rồi giữ server chấp nhận hành động ghi bằng GET. Server phải **thực sự không thực thi hành động ghi** khi nhận request safe.
+Do not merely change the method in the client while leaving the server accepting writes on GET. The server must **actually refuse to execute writes** when receiving a safe method.
 
-## 5. Safety là thuộc tính của ngữ nghĩa method, không phải kết luận từ implementation
+## 5. Safety is a property of method semantics, not a conclusion from implementation
 
-Hai phát biểu sau có vẻ gần nhau nhưng khác nhau:
+These two statements sound similar yet differ fundamentally:
 
-1. **“GET là safe theo HTTP.”** Đúng theo ngữ nghĩa chuẩn.
-2. **“Mọi handler GET ngoài đời đều không gây tác động nghiệp vụ.”** Không có gì bảo đảm.
+1. **"GET is safe in HTTP."** True under standard semantics.
+2. **"No GET handler in the wild causes business side effects."** No guarantee whatsoever.
 
-Một handler có thể được viết sai:
+A handler can be written incorrectly:
 
 ```java
-// Minh họa phản ví dụ: không xây API như sau.
+// Counterexample illustration: do not build APIs like this.
 @GetMapping("/orders/{id}/approve")
 public String approve(@PathVariable String id) {
-    orderService.approveOrder(id); // Thao tác ghi nghiệp vụ sau GET!
+    orderService.approveOrder(id); // Business write behind GET!
     return "approved";
 }
 ```
 
-Đường dẫn có từ `approve` không làm method GET biến thành lệnh phê duyệt hợp lệ. Server đang vi phạm kỳ vọng của client và hệ sinh thái HTTP. Cách sửa là tạo **request unsafe có ý định rõ ràng**, ví dụ POST tới tài nguyên phê duyệt, kèm xác thực, phân quyền và kiểm soát gửi trùng.
+Having the word `approve` in the path does not turn GET into a valid approval command. The server is violating client and HTTP ecosystem expectations. The fix is to create an **explicit unsafe request**, such as POST to an approval resource, with authentication, authorization, and deduplication.
 
-### 5.1. Không dùng method safe để “giấu” thao tác thay đổi trạng thái
+### 5.1. Never use safe methods to "hide" state-changing operations
 
-Các phản ví dụ:
+Counterexamples:
 
-| API sai | Tác động xảy ra khi GET | Vì sao nguy hiểm? |
+| Flawed API | Effect occurring on GET | Why is it dangerous? |
 |---|---|---|
-| `GET /orders/42/cancel` | Hủy đơn | Bot hoặc preview có thể kích hoạt |
-| `GET /users/42/delete` | Xóa tài khoản | Click vào link/scan link gây thay đổi |
-| `GET /emails/send?to=...` | Gửi email | Retry/crawl có thể gửi nhiều email |
-| `GET /payments/42/confirm` | Xác nhận thanh toán | Nhầm đọc với giao dịch tài chính |
-| `HEAD /files/42/archive` | Đưa tệp vào lưu trữ | Health check HEAD có thể kích hoạt |
-| `OPTIONS /jobs/42/restart` | Khởi động lại tác vụ | CORS preflight/khám phá method có thể gây hậu quả |
+| `GET /orders/42/cancel` | Cancels order | Bots or previews can trigger it |
+| `GET /users/42/delete` | Deletes account | Clicking/scanning links mutates data |
+| `GET /emails/send?to=...` | Sends email | Retries/crawlers can send multiple emails |
+| `GET /payments/42/confirm` | Confirms payment | Confuses reading with financial transaction |
+| `HEAD /files/42/archive` | Archives file | HEAD health checks can trigger it |
+| `OPTIONS /jobs/42/restart` | Restarts job | CORS preflight/method discovery can cause harm |
 
-Ví dụ minh họa dùng tên endpoint giả định; tiêu chí đánh giá là **hành động được server thực thi**. Một URI chứa từ `delete` nhưng **chỉ trả tài liệu hướng dẫn xóa** thì vẫn có thể được đọc bằng GET mà không vi phạm safety.
+The examples use hypothetical endpoint names; the criterion is **what action the server executes**. A URI containing the word `delete` that **only returns deletion documentation** can be read with GET without violating safety.
 
-### 5.2. Không giả định POST “đã safe” vì handler chỉ đọc
+### 5.2. Do not assume POST is "already safe" because a handler only reads
 
-Ví dụ `POST /reports/search` nhận một bộ lọc phức tạp và chỉ trả kết quả. Hành vi hiện tại có thể **không làm thay đổi trạng thái**. Tuy vậy, method POST không nằm trong tập safe của HTTP; các hệ thống trung gian không thể tự dựa vào method này để cho phép prefetch tự động như với GET.
+For instance, `POST /search` takes a complex filter and only returns results. Current behavior may **leave state unchanged**. Still, POST is not in HTTP's safe set; intermediaries cannot rely on the method to permit automatic prefetching as they do for GET.
 
-Khi thiết kế, cân nhắc: thông tin yêu cầu có thể biểu diễn bằng URI/query được không, độ dài có hợp lý không, có dữ liệu nhạy cảm không, hợp đồng có cần nội dung request phức tạp không? Nếu chọn POST, ghi rõ đó là API truy vấn và xử lý theo policy riêng; **không sửa định nghĩa chuẩn của safe**.
+When designing, weigh: can the query criteria fit cleanly in a URI/query, is the length reasonable, is there sensitive data, and does the contract require complex request content? If choosing POST, document it as a query API and handle it under an explicit policy; **do not redefine the standard meaning of safe**.
 
-## 6. Request và response của GET: an toàn nằm ở ý định, không nằm trong body
+## 6. GET request and response: safety lies in intent, not in the body
 
-Một ví dụ request đọc:
+Example read request:
 
 ```http
 GET /products/42?view=details HTTP/1.1
@@ -326,7 +326,7 @@ If-None-Match: "product-v8"
 
 ```
 
-Nếu representation không thay đổi theo điều kiện cache:
+If the representation has not changed per cache conditions:
 
 ```http
 HTTP/1.1 304 Not Modified
@@ -335,7 +335,7 @@ Cache-Control: private, max-age=120
 
 ```
 
-Nếu representation đã thay đổi:
+If the representation has changed:
 
 ```http
 HTTP/1.1 200 OK
@@ -348,44 +348,44 @@ Vary: Accept-Language
 {"id":42,"name":"Bàn phím","available":true}
 ```
 
-Các trường có ý nghĩa:
+Significant fields:
 
-1. **`GET`** nói client muốn đọc một representation, không yêu cầu cập nhật tài nguyên.
-2. **URI** chọn sản phẩm `42` và biến thể/kiểu nhìn theo hợp đồng.
-3. **`Accept`**, **`Accept-Language`** thể hiện khả năng hoặc ưu tiên của client đối với representation.
-4. **`If-None-Match`** gửi validator của bản đã có để server quyết định trả `304` hay representation mới.
-5. **`304 Not Modified`** không có response content; nó hỗ trợ tái sử dụng representation đã lưu theo quy tắc cache.
-6. **`Cache-Control`** hướng dẫn cách cache lưu/tái sử dụng dữ liệu, không biến một GET trở thành lệnh ghi.
-7. **`Vary`** chỉ ra request header ảnh hưởng đến lựa chọn representation; cache phải so khớp biến thể khi áp dụng.
+1. **`GET`** states the client wants to read a representation, not asking to update the resource.
+2. **URI** selects product `42` and view/variant per contract.
+3. **`Accept`**, **`Accept-Language`** express client capabilities or preferences for the representation.
+4. **`If-None-Match`** sends the cached copy's validator so the server decides between `304` and a new representation.
+5. **`304 Not Modified`** carries no response content; it helps reuse the stored representation per cache rules.
+6. **`Cache-Control`** guides how caches store/reuse data without turning GET into a write command.
+7. **`Vary`** indicates which request headers influenced representation selection; caches must match variants accordingly.
 
-**Một conditional GET vẫn safe.** Việc gửi `If-None-Match` không yêu cầu server cập nhật giá, số lượng hoặc trạng thái sản phẩm. Nó chỉ yêu cầu xử lý điều kiện để giảm truyền dữ liệu.
+**A conditional GET remains safe.** Sending `If-None-Match` does not ask the server to update product price, stock, or status. It only requests conditional evaluation to save data transfer.
 
-### 6.1. GET có request body không?
+### 6.1. Does GET have a request body?
 
-HTTP không định nghĩa ngữ nghĩa chung cho nội dung trong **GET request**. Không nên gửi body chỉ để gọi “hành động ẩn” dưới method GET; một số client, proxy hoặc server có thể từ chối hoặc diễn giải khác nhau. Với truy vấn đọc thông thường, dùng path/query và request header theo hợp đồng; với đầu vào phức tạp cần body, có thể định nghĩa API POST phù hợp.
+HTTP defines no general semantics for content in a **GET request**. Never send a body merely to invoke a "hidden action" under GET; some clients, proxies, or servers may reject it or interpret it inconsistently. For normal read queries, use path/query and request headers per contract; for complex inputs needing a body, define an appropriate POST API.
 
-**GET có response body không?** Thường có với `200 OK`, nhưng một số status như `204` và `304` vốn không có content. Không suy rằng “GET safe” nghĩa là response body luôn có, hoặc “không có body” nghĩa là request không được thực hiện.
+**Does GET have a response body?** Typically yes on `200 OK`, yet statuses like `204` and `304` inherently carry no content. Never assume "GET is safe" implies a response body is always present, or "no body" implies the request wasn't executed.
 
-### 6.2. Đọc query string mà không suy ra tác động
+### 6.2. Reading query strings without assuming side effects
 
 ```text
 GET /products?sort=price&page=2
-→ Query mô tả cách lấy dữ liệu; thông thường safe.
+→ Query describes how to fetch data; normally safe.
 
 GET /transactions?export=true
-→ Có thể safe nếu chỉ trả representation được tạo tạm thời.
-→ Có thể sai ngữ nghĩa nếu thật sự khởi tạo một job xuất dữ liệu
-   rồi gửi email/ghi trạng thái nghiệp vụ.
+→ May be safe if returning an on-the-fly generated representation.
+→ Semantically flawed if it actually starts a persistent export job
+   and sends emails/records business state.
 
 GET /users/42?delete=true
-→ Nếu server xóa user, vi phạm safety của GET.
+→ If the server deletes the user, it violates GET safety.
 ```
 
-Tên `export`, `delete`, `action` hay `confirm` **không tự quyết định**. Cần đọc hợp đồng endpoint và **tác động mà client yêu cầu**.
+Names like `export`, `delete`, `action`, or `confirm` **are not self-deciding**. Read the endpoint contract and **the effect requested by the client**.
 
-## 7. Chuyển hướng (redirect) không được âm thầm tạo tác dụng phụ
+## 7. Redirects must not silently create side effects
 
-Một GET đọc tài nguyên có thể gặp redirect:
+A GET reading a resource may encounter a redirect:
 
 ```http
 GET /catalog/latest HTTP/1.1
@@ -396,58 +396,58 @@ Location: /catalog/2026
 
 ```
 
-Client thường có thể theo `Location` bằng GET để đọc URI mới. Việc chuyển hướng không trao cho server quyền dùng GET để kích hoạt thao tác xóa, thanh toán hoặc xác nhận.
+The client can normally follow `Location` with GET to read the new URI. Redirecting never grants the server license to use GET to trigger deletion, payment, or confirmation.
 
-### 7.1. Các mã redirect cần nhận diện
+### 7.1. Redirect codes to recognize
 
-| Status | Ý nghĩa chính | Quan hệ với safety |
+| Status | Primary meaning | Relation to safety |
 |---|---|---|
-| `301 Moved Permanently` | URI mới có tính lâu dài | Theo redirect tới URI mới để đọc, không làm GET thành thao tác ghi |
-| `302 Found` | Redirect tạm thời | Client vẫn cần đọc đúng resource và tuân thủ redirect policy |
-| `303 See Other` | Hướng client dùng GET để truy xuất kết quả ở URI khác | Hay dùng sau POST để hiển thị kết quả an toàn |
-| `307 Temporary Redirect` | Redirect tạm, giữ nguyên method | GET vẫn là GET; với method ghi, không tự đổi thành GET |
-| `308 Permanent Redirect` | Redirect lâu dài, giữ nguyên method | Method giữ nguyên, đích mới phải đáng tin cậy |
+| `301 Moved Permanently` | New URI is permanent | Follow redirect to read new URI; does not turn GET into a write |
+| `302 Found` | Temporary redirect | Client must still read the right resource and obey redirect policy |
+| `303 See Other` | Directs client to use GET to retrieve outcome at another URI | Common after POST to display results safely |
+| `307 Temporary Redirect` | Temporary redirect, preserve method | GET stays GET; for write methods, do not switch to GET |
+| `308 Permanent Redirect` | Permanent redirect, preserve method | Method preserved; new target must be trusted |
 
-### 7.2. Mẫu POST/Redirect/GET (PRG)
+### 7.2. POST/Redirect/GET (PRG) pattern
 
-Sau thao tác ghi thực sự, server có thể trả `303 See Other` để trình duyệt đọc trang kết quả bằng GET:
+After an actual write operation, the server can return `303 See Other` so the browser reads the result page with GET:
 
 ```mermaid
 sequenceDiagram
     participant C as Browser
     participant S as Server
-    C->>S: POST /orders (tạo đơn)
+    C->>S: POST /orders (create order)
     S-->>C: 303 See Other + Location: /orders/123
     C->>S: GET /orders/123
-    S-->>C: 200 OK + trang xác nhận
-    Note over C: Refresh trang xác nhận chỉ gửi GET
+    S-->>C: 200 OK + confirmation page
+    Note over C: Refreshing confirmation page only sends GET
 ```
 
-PRG phân tách **hành động ghi bằng POST** khỏi **đọc kết quả bằng GET**. Nó không bảo đảm chống gửi trùng POST trong mọi điều kiện; các giao dịch quan trọng vẫn cần thiết kế idempotency/đối soát phù hợp. Nhưng PRG minh họa rõ nguyên tắc: **đọc trang xác nhận không phải là lệnh tạo thêm đơn hàng**.
+PRG separates **writing via POST** from **reading the outcome via GET**. It does not guarantee protection against duplicate POST submissions in every scenario; critical transactions still require idempotency/reconciliation designs. Yet PRG cleanly illustrates the principle: **reading a confirmation page is not a command to create another order**.
 
-### 7.3. Redirect đến nguồn ngoài cần kiểm tra
+### 7.3. Redirects to external sources require checks
 
-GET safe không đồng nghĩa tự động follow mọi redirect là vô hại về quyền riêng tư hoặc bảo mật. Chuyển hướng sang host khác có thể làm lộ URL trong log đích hoặc thay đổi nơi gửi request. HTTP client nên có chính sách giới hạn redirect, chuyển tiếp credentials an toàn và tránh vòng lặp; việc đọc dữ liệu nhạy cảm vẫn cần kiểm tra quyền.
+Safe GET does not mean auto-following every redirect is harmless to privacy or security. Redirecting to another host can leak the URL in destination logs or alter where requests go. HTTP clients should enforce redirect limits, safe credential forwarding, and loop prevention; reading sensitive data still requires permission checks.
 
-## 8. Cache, validator và content negotiation không làm thay đổi thuộc tính safe
+## 8. Caching, validators, and content negotiation do not alter safety
 
-Một hệ thống thường có nhiều biểu diễn cho cùng URI: tiếng Việt/tiếng Anh, JSON/HTML, nội dung nén/không nén hoặc dữ liệu theo quyền người dùng. GET và HEAD vẫn safe khi chọn các biểu diễn khác nhau theo request header.
+A system often serves multiple representations at the same URI: Vietnamese/English, JSON/HTML, compressed/uncompressed, or user-scoped data. GET and HEAD remain safe when selecting different representations based on request headers.
 
-| Request/response header | Ví dụ | Vai trò |
+| Request/response header | Example | Role |
 |---|---|---|
-| `Accept` | `application/json` | Client ưu tiên kiểu response |
-| `Accept-Language` | `vi, en;q=0.8` | Client ưu tiên ngôn ngữ |
-| `Accept-Encoding` | `gzip, br` | Client chấp nhận content coding |
-| `Content-Type` | `application/json` | Kiểu response body server thực sự gửi |
-| `Content-Language` | `vi` | Ngôn ngữ của representation |
-| `Content-Encoding` | `gzip` | Cách representation được mã hóa/nén |
-| `ETag` | `"product-vi-v9"` | Validator của representation được chọn |
-| `Cache-Control` | `private, max-age=120` | Chính sách lưu/tái sử dụng response |
-| `Vary` | `Accept-Language` | Header tham gia chọn biến thể |
+| `Accept` | `application/json` | Client prefers response media type |
+| `Accept-Language` | `vi, en;q=0.8` | Client prefers language |
+| `Accept-Encoding` | `gzip, br` | Client accepts content coding |
+| `Content-Type` | `application/json` | Actual response body type sent by server |
+| `Content-Language` | `vi` | Language of representation |
+| `Content-Encoding` | `gzip` | How representation is encoded/compressed |
+| `ETag` | `"product-vi-v9"` | Validator of selected representation |
+| `Cache-Control` | `private, max-age=120` | Policy for storing/reusing response |
+| `Vary` | `Accept-Language` | Headers participating in variant selection |
 
-Ví dụ, người dùng A có thể nhận dữ liệu cá nhân bằng GET và người dùng B không được nhận. **Method GET vẫn safe**, nhưng **cache và authorization phải được thiết kế đúng** để không rò rỉ representation của người khác. Safety không thay thế `private`/`no-store`, `Vary` hay xác thực quyền.
+For example, User A can read personal data via GET while User B is denied. **GET remains safe**, yet **caching and authorization must be designed properly** so one user's representation never leaks to another. Safety does not replace `private`/`no-store`, `Vary`, or access checks.
 
-### 8.1. Cache hit có thể làm ít request hơn, không đổi ý định
+### 8.1. Cache hits reduce origin requests without changing intent
 
 ```mermaid
 sequenceDiagram
@@ -459,13 +459,13 @@ sequenceDiagram
     S-->>K: 200 + ETag + Cache-Control
     K-->>C: 200 + representation
     C->>K: GET /catalog/items
-    K-->>C: 200 + bản còn fresh
-    Note over S: Origin có thể không nhận GET thứ hai
+    K-->>C: 200 + fresh stored copy
+    Note over S: Origin may never receive the second GET
 ```
 
-Dù origin không nhận lần GET thứ hai, **client vẫn đưa ra một yêu cầu đọc safe**. Điều này cũng giải thích vì sao không thiết kế tác dụng nghiệp vụ trên mỗi GET: cache, proxy hoặc browser có thể phục vụ lại response mà không đi qua handler.
+Even though the origin does not receive the second GET, **the client still issued a safe read request**. This also explains why business side effects must never depend on every GET hitting the backend: caches, proxies, or browsers can serve cached responses without invoking the handler.
 
-### 8.2. HEAD hỗ trợ metadata nhưng không thực thi hành động
+### 8.2. HEAD provides metadata without executing actions
 
 ```http
 HEAD /catalog/items HTTP/1.1
@@ -477,86 +477,86 @@ Cache-Control: public, max-age=60
 
 ```
 
-HEAD có thể được dùng để quan sát validator/metadata, hỗ trợ cache hoặc kiểm tra tài nguyên mà không nhận nội dung. Nếu server dùng HEAD để cập nhật một “đơn hàng đã xác nhận”, endpoint vi phạm kỳ vọng safety giống như GET.
+HEAD can be used to inspect validators/metadata, assist caching, or check a resource without receiving content. If a server uses HEAD to update an "order confirmed" flag, the endpoint violates safety expectations just like GET.
 
-## 9. Safe và retry khi có lỗi kết nối
+## 9. Safety and retries on connection errors
 
-Đặc tính safe/idempotent có ích khi client không biết một request đã đến server hay chưa. Giả sử client gửi GET, server hoàn tất xử lý nhưng response bị mất:
+Safe/idempotent properties help when the client does not know whether a request reached the server. Suppose a client sends GET, the server completes processing, and the response is lost:
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant S as Server
     C->>S: GET /products/42
-    Note over S: Xử lý đọc và ghi access log
-    S--xC: Response bị mất trên đường về
-    Note over C: Không nhận HTTP status, có thể retry GET
-    C->>S: GET /products/42 lần nữa
+    Note over S: Process read and write access log
+    S--xC: Response lost in transit
+    Note over C: No HTTP status received, can retry GET
+    C->>S: GET /products/42 again
     S-->>C: 200 OK + representation
 ```
 
-Vì GET safe và idempotent, **gửi lại request đọc** thường ít gây rủi ro nghiệp vụ hơn so với retry một POST tạo thanh toán. Nhưng không có nghĩa retry luôn cần thiết hoặc vô hạn:
+Because GET is safe and idempotent, **resending a read request** carries far less business risk than retrying a payment POST. Still, that does not mean retries are always necessary or unlimited:
 
-- **Có thể tốn CPU, IO, tiền dịch vụ hoặc quota**, dù server không bị yêu cầu thay đổi trạng thái nghiệp vụ.
-- **Rate limit** có thể trả `429 Too Many Requests`; cần giảm nhịp và tôn trọng `Retry-After` nếu có.
-- **Response có thể thay đổi** giữa hai request vì một tác nhân khác cập nhật tài nguyên; safe không bảo đảm snapshot không đổi.
-- **Server có thể triển khai sai GET** và ghi dữ liệu nghiệp vụ; retry sẽ làm lộ lỗi thiết kế đó, nhưng không khiến GET hợp chuẩn.
-- Với dữ liệu riêng tư, **retry cùng URI** vẫn cần đúng xác thực và tránh chuyển credentials sang origin khác.
-- Nếu ứng dụng cần phiên bản cụ thể, dùng ETag/conditional request hoặc cơ chế consistency được hợp đồng hỗ trợ.
+- **Consumes CPU, I/O, service cost, or quota**, even though the server was not asked to change business state.
+- **Rate limits** may return `429 Too Many Requests`; slow down and honor `Retry-After` if present.
+- **Responses can change** between requests if another actor updated the resource; safety does not guarantee an unchanging snapshot.
+- **A server might improperly implement GET** with business writes; retrying exposes that design bug without making GET compliant.
+- With private data, **retrying the same URI** still requires valid auth and avoiding forwarding credentials to other origins.
+- If the application requires a specific version, use ETag/conditional requests or contract-supported consistency mechanisms.
 
-**Nếu chưa có HTTP response** do DNS, TLS, timeout hoặc kết nối đứt, đừng tự gọi lỗi là `HTTP 500`. Một status `500` chỉ tồn tại khi client thực sự nhận được HTTP response chứa mã ấy.
+**If no HTTP response was received** due to DNS, TLS, timeout, or dropped connection, never call the error `HTTP 500`. A `500` status only exists when the client actually received an HTTP response carrying that code.
 
-### 9.1. Nhận diện loại lỗi
+### 9.1. Recognizing error types
 
-| Hiện tượng | Có HTTP status? | Diễn giải đúng |
+| Symptom | Has HTTP status? | Accurate interpretation |
 |---|---|---|
-| GET trả `404 Not Found` | Có | Không tìm thấy/không tiết lộ tài nguyên tại URI, request vẫn safe |
-| HEAD trả `405 Method Not Allowed` | Có | Tài nguyên không hỗ trợ HEAD; không chứng minh request ghi |
-| GET trả `429 Too Many Requests` | Có | Cần giảm tốc, không tự bỏ rate limit |
-| GET trả `500 Internal Server Error` | Có | Lỗi server, chưa đủ kết luận handler đã ghi gì |
-| Client bị timeout trước response | Không nhất thiết | Kết quả truyền tải chưa rõ, chưa nhận status hợp lệ |
-| TLS certificate error | Không, nếu chưa thiết lập HTTP | Lỗi bảo mật kết nối, không phải status của GET |
+| GET returns `404 Not Found` | Yes | Resource not found/not disclosed at URI; request remains safe |
+| HEAD returns `405 Method Not Allowed` | Yes | Resource does not support HEAD; does not prove a write request |
+| GET returns `429 Too Many Requests` | Yes | Slow down, do not bypass rate limits |
+| GET returns `500 Internal Server Error` | Yes | Server error; insufficient alone to know if handler wrote anything |
+| Client times out before response | Not necessarily | Transport outcome unknown, no valid status received |
+| TLS certificate error | No, if HTTP was not established | Connection security failure, not a GET status |
 
-## 10. Safety và bảo mật: hai bài toán khác nhau
+## 10. Safety and security: two separate problems
 
-Một request GET safe vẫn có thể đọc dữ liệu nhạy cảm. Nếu API trả hồ sơ riêng tư cho người không được phép, đó là **lỗi phân quyền**, dù method vẫn safe. Ngược lại, một POST xác nhận đơn hàng được xác thực đúng vẫn **không safe** vì chính client đã yêu cầu thay đổi trạng thái.
+A safe GET request can still read sensitive data. If an API returns a private profile to an unauthorized caller, that is an **authorization bug**, even though the method is safe. Conversely, a properly authenticated POST confirming an order remains **unsafe** because the client explicitly requested a state change.
 
-Những nguyên tắc cần đặt cạnh thuộc tính safe:
+Principles to place alongside safety:
 
-1. **Authentication:** xác định ai đang truy cập tài nguyên.
-2. **Authorization:** kiểm tra người gọi có quyền đọc hoặc thay đổi đúng resource không.
-3. **HTTPS/TLS:** bảo vệ đường truyền; GET không tự mã hóa dữ liệu.
-4. **CORS:** kiểm soát cách JavaScript cross-origin truy cập response theo chính sách trình duyệt; CORS không thay thế phân quyền server.
-5. **CSRF:** đặc biệt nguy hiểm nếu backend đặt thao tác ghi sau GET. Browser có thể gửi cross-site request dù script không đọc được response; server phải giữ safe method không gây thay đổi và bảo vệ các unsafe operations.
-6. **Caching:** response cá nhân cần `Cache-Control` và cache key phù hợp; safe GET không đồng nghĩa dữ liệu được phép chia sẻ.
-7. **URL privacy:** query của GET thường xuất hiện trong history, log, analytics và nơi chia sẻ link; tránh đưa password, token hoặc dữ liệu quá nhạy cảm vào URL.
-8. **Observability:** có thể ghi metrics/log mà không biến GET thành unsafe, nhưng kiểm soát dữ liệu được ghi và quyền xem log.
+1. **Authentication:** identify who is accessing the resource.
+2. **Authorization:** verify the caller has permission to read or modify the specific resource.
+3. **HTTPS/TLS:** protect traffic in transit; GET does not encrypt data.
+4. **CORS:** controls how cross-origin JavaScript accesses responses per browser policy; CORS does not replace server authorization.
+5. **CSRF:** especially dangerous if the backend places writes behind GET. Browsers can dispatch cross-site requests even when scripts cannot read responses; servers must keep safe methods side-effect-free and protect unsafe operations.
+6. **Caching:** personal responses require appropriate `Cache-Control` and cache keys; safe GET does not mean data may be shared.
+7. **URL privacy:** GET queries frequently appear in history, logs, analytics, and shared links; avoid putting passwords, tokens, or overly sensitive data in URLs.
+8. **Observability:** metrics/logs can be recorded without making GET unsafe, yet control what data is logged and who can view logs.
 
-### 10.1. GET không phải cách thay thế cơ chế chống CSRF
+### 10.1. GET is no substitute for CSRF protection
 
-Nếu backend cho phép `GET /users/me/delete` xóa tài khoản, một thẻ HTML hoặc link do bên thứ ba tạo có thể làm trình duyệt gửi GET mà không có ý định xóa của người dùng. **Việc phương thức được chuẩn định nghĩa là safe không tự bảo vệ handler sai chuẩn khỏi CSRF**.
+If a backend lets `GET /users/me/delete` delete an account, a third-party HTML tag or link can cause the browser to send GET without the user intending to delete. **Being defined as safe in the standard does not protect a non-compliant handler from CSRF.**
 
-Cách xử lý đúng: server **không** thực hiện xóa qua GET; thao tác xóa được đưa sang method unsafe, kiểm tra xác thực/quyền và triển khai kiểm soát CSRF phù hợp với mô hình cookie/browser. CORS không phải biện pháp duy nhất chống CSRF.
+Proper fix: the server must **never** delete via GET; move deletion to an unsafe method, enforce authentication/authorization, and deploy CSRF protections suited to your cookie/browser model. CORS alone is not a complete CSRF defense.
 
-### 10.2. Sự cố thông tin riêng tư với HEAD
+### 10.2. Privacy concerns with HEAD
 
-HEAD không gửi response content nhưng có thể trả `Content-Length`, `Content-Type`, `ETag` hoặc `Last-Modified`. Những metadata này có thể tiết lộ sự tồn tại, kích thước hay phiên bản của tài nguyên. Server vẫn phải áp dụng authorization phù hợp. **Safe không có nghĩa “ai cũng được gọi”**.
+HEAD sends no response content yet can return `Content-Length`, `Content-Type`, `ETag`, or `Last-Modified`. Such metadata can disclose a resource's existence, size, or version. Servers must still enforce appropriate authorization. **Safe does not mean "publicly callable by anyone."**
 
-### 10.3. TRACE safe về method nhưng có thể bị vô hiệu hóa
+### 10.3. TRACE is method-safe yet often disabled
 
-TRACE được coi safe theo ngữ nghĩa HTTP, song có nguy cơ phản chiếu thông tin header nhạy cảm; nhiều server chủ động từ chối method này. Không dùng TRACE để thử đưa token, cookie hoặc dữ liệu riêng tư vào echo response. Việc một method safe bị từ chối bằng `403`/`405` không có nghĩa chuẩn HTTP không coi method đó là safe.
+TRACE is considered safe under HTTP semantics, yet risks echoing sensitive header info; many servers proactively refuse this method. Never use TRACE to probe tokens, cookies, or private data in echoed responses. Rejecting a safe method with `403`/`405` does not mean the HTTP standard stops classifying it as safe.
 
-## 11. Hành trình HTTP/1.1, HTTP/2, HTTP/3 không đổi ngữ nghĩa safe
+## 11. HTTP/1.1, HTTP/2, and HTTP/3 preserve safe semantics
 
-Một phương thức HTTP có **ngữ nghĩa thống nhất giữa các phiên bản giao thức**, dù cách định dạng request khác nhau.
+An HTTP method maintains **consistent semantics across protocol versions**, even though request formatting differs.
 
-| Phiên bản | Cách biểu diễn method | Ví dụ |
+| Version | Method representation | Example |
 |---|---|---|
-| HTTP/1.1 | Request line bằng văn bản | `GET /products/42 HTTP/1.1` |
-| HTTP/2 | Pseudo-header `:method` và các frame/stream trên TCP | `:method = GET` |
-| HTTP/3 | Method/URI qua HTTP streams trên QUIC | `:method = GET` |
+| HTTP/1.1 | Text-based request line | `GET /products/42 HTTP/1.1` |
+| HTTP/2 | Pseudo-header `:method` and frames/streams over TCP | `:method = GET` |
+| HTTP/3 | Method/URI via HTTP streams over QUIC | `:method = GET` |
 
-Ví dụ ý nghĩa metadata HTTP/2/HTTP/3:
+Example HTTP/2/HTTP/3 metadata meaning:
 
 ```text
 :method = GET
@@ -566,72 +566,72 @@ Ví dụ ý nghĩa metadata HTTP/2/HTTP/3:
 accept = application/json
 ```
 
-Trong HTTP/1.1, một request GET có thể được gửi và response nhận về trên một TCP connection được tái sử dụng; HTTP/2 cho phép nhiều stream cùng kết nối TCP; HTTP/3 dùng QUIC. **Không giao thức nào biến GET thành lệnh ghi chỉ vì nó chạy trên TCP hay QUIC**.
+In HTTP/1.1, a GET request and response can share a reused TCP connection; HTTP/2 multiplexes streams on one TCP connection; HTTP/3 runs over QUIC. **No transport protocol turns GET into a write command merely by running over TCP or QUIC.**
 
-Khi phân tích lỗi, phải tách tầng:
+When analyzing failures, separate the layers:
 
 ```text
-DNS/Connection/TLS hoặc QUIC lỗi
-  → có thể chưa có HTTP response nào
+DNS/Connection/TLS or QUIC error
+  → likely no HTTP response yet
 
 HTTP status 301/302/304/404/429/500
-  → đã có response HTTP, đọc status và headers
+  → HTTP response received, read status and headers
 
-Ứng dụng xử lý GET nhưng ghi nghiệp vụ
-  → lỗi thiết kế/triển khai ngữ nghĩa method
+Application handles GET by writing business state
+  → method semantics design/implementation bug
 ```
 
-**Chú ý:** Một lỗi kết nối không nói client đã/không đã làm thay đổi dữ liệu; với request safe được triển khai đúng, thay đổi trạng thái nghiệp vụ không phải tác động được yêu cầu ngay từ đầu. Nếu hệ thống vẫn thay đổi dữ liệu do GET, cần sửa thiết kế, không che lỗi bằng retry policy.
+**Note:** A connection failure does not say whether the client changed data; for properly implemented safe requests, business state change was never requested in the first place. If a system still mutates data on GET, fix the server design rather than masking the bug with retry policies.
 
-## 12. Ví dụ thực hành với cURL
+## 12. Hands-on examples with cURL
 
-Các host `example.com` và `api.example.com` trong ví dụ chỉ mang tính minh họa; không khẳng định endpoint đang tồn tại. Thực hành trên tài nguyên test hoặc API do nhóm kiểm soát.
+The `example.com` and `api.example.com` hosts in examples are illustrative only; live endpoints are not implied. Practice against test resources or APIs controlled by your team.
 
-### 12.1. GET đọc representation
+### 12.1. GET reading a representation
 
 ```bash
-# -i hiện status, headers và body
+# -i prints status, headers, and body
 curl -i 'https://api.example.com/products/42'
 
-# Chỉ yêu cầu JSON
+# Request JSON specifically
 curl -i -H 'Accept: application/json' \
   'https://api.example.com/products/42'
 ```
 
-GET không cần `-X GET`. Khi đọc kết quả, kiểm tra `Content-Type`, status và `Cache-Control`; **không suy tính safe từ status**.
+GET does not require `-X GET`. When reading results, inspect `Content-Type`, status, and `Cache-Control`; **do not infer safety from the status code**.
 
-### 12.2. HEAD kiểm tra metadata mà không nhận body
+### 12.2. HEAD checking metadata without receiving a body
 
 ```bash
-# -I (hay --head) gửi HEAD thật
+# -I (or --head) actually sends HEAD
 curl -I 'https://api.example.com/products/42'
 ```
 
-`curl -I` khác `curl -i`: `-I` gửi HEAD, `-i` chỉ yêu cầu hiển thị response headers và mặc định vẫn gửi GET. Nếu HEAD trả `Content-Length` khác 0, client vẫn **không tải body theo ngữ nghĩa HEAD**.
+`curl -I` differs from `curl -i`: `-I` sends HEAD, while `-i` only asks to print response headers and defaults to GET. Even if HEAD returns a non-zero `Content-Length`, the client **downloads no body per HEAD semantics**.
 
-### 12.3. OPTIONS hỏi khả năng giao tiếp
+### 12.3. OPTIONS querying communication capabilities
 
 ```bash
 curl -i -X OPTIONS \
   'https://api.example.com/products/42'
 ```
 
-Ví dụ response có thể công bố `Allow: GET, HEAD, OPTIONS`. Nhưng `Allow` không cấp quyền cho client thực hiện các method khác; chỉ cho biết tập method mà resource hỗ trợ.
+A response may advertise `Allow: GET, HEAD, OPTIONS`. Yet `Allow` does not grant the client permission to invoke other methods; it only reports which methods the resource supports.
 
-### 12.4. Thử conditional GET và redirect
+### 12.4. Testing conditional GET and redirects
 
 ```bash
-# Chỉ gửi ETag nếu đã lấy được từ response trước
+# Send ETag only if obtained from an earlier response
 curl -i -H 'If-None-Match: "product-v8"' \
   'https://api.example.com/products/42'
 
-# Xem redirect nhưng không tự động thực hiện request tiếp theo
+# Inspect redirect without automatically issuing the follow-up request
 curl -i -v 'https://api.example.com/catalog/latest'
 ```
 
-Với conditional GET, `304` có thể cho biết representation trong cache còn hợp lệ. Nó không phải một thao tác thay đổi trạng thái. Dùng `curl -L` khi đã xác định chính sách redirect và muốn theo đích; khi debug, quan sát từng status/`Location`.
+With conditional GET, `304` indicates the cached representation remains valid. It is not a state-modifying operation. Use `curl -L` once redirect policy is confirmed and you intend to follow the target; when debugging, inspect each status/`Location`.
 
-### 12.5. Phản ví dụ thao tác không safe: không thực thi bằng GET
+### 12.5. Counterexample of an unsafe operation: never execute via GET
 
 ```http
 GET /orders/42?do=cancel HTTP/1.1
@@ -639,13 +639,13 @@ Host: api.example.com
 
 ```
 
-Đây là **ví dụ về điều KHÔNG nên triển khai**. Không gửi request này vào hệ thống thật để “kiểm tra có safe không”. Nếu API lỡ có handler hủy đơn bằng GET, cần sửa server để từ chối/không thực thi hành động qua method safe và chuyển sang hợp đồng unsafe có xác thực, phân quyền và biện pháp chống gửi trùng.
+This is an **example of what NOT to implement**. Never send this request to a live system just to "test whether it is safe." If an API mistakenly cancels orders on GET, fix the server to reject/disable write actions on safe methods and migrate to an unsafe contract with authentication, authorization, and deduplication.
 
-Trong Windows PowerShell 5.1, dùng `curl.exe` nếu cần gọi cURL thật thay vì alias `curl`. Ký tự `\` để nối dòng trong ví dụ phù hợp shell Unix; trên PowerShell có thể viết lệnh trên một dòng.
+In Windows PowerShell 5.1, use `curl.exe` to invoke real cURL instead of the `curl` alias. `\` line continuations suit Unix shells; in PowerShell, commands can be written on one line.
 
-## 13. Ví dụ Java HttpClient (Java 11+) cho các method safe
+## 13. Java HttpClient (Java 11+) examples for safe methods
 
-Java `java.net.http.HttpClient` có API hỗ trợ GET trực tiếp, HEAD/OPTIONS qua phương thức tùy chỉnh không có request body:
+Java `java.net.http.HttpClient` supports GET directly, and HEAD/OPTIONS via custom method calls with no request body:
 
 ```java
 import java.net.URI;
@@ -705,125 +705,113 @@ public class SafeMethodExample {
 }
 ```
 
-**Những điểm cần phân tích:**
+**Points to analyze:**
 
-1. `GET()` đặt method GET; theo chuẩn, client không yêu cầu thay đổi trạng thái tài nguyên.
-2. `method("HEAD", noBody())` tạo HEAD không có request body và không mong response content.
-3. `method("OPTIONS", noBody())` hỏi metadata giao tiếp; response không bắt buộc có `Allow` trừ các trường hợp đặc thù như `405`.
-4. `BodyHandlers.discarding()` giúp xử lý response HEAD/OPTIONS khi chương trình chỉ quan tâm status và headers. Nếu OPTIONS trả một representation cần đọc, có thể dùng `BodyHandlers.ofString()` theo `Content-Type`.
-5. `Redirect.NEVER` hữu ích khi cần quan sát `3xx` trước khi client quyết định theo `Location`.
-6. `send(...)` có thể ném `IOException` hoặc `InterruptedException` trước khi có HTTP response. Khi đó **không có status code hợp lệ** để đọc từ `HttpResponse`.
+1. `.GET()` selects the GET method; per standard, the client requests no resource state change.
+2. `method("HEAD", noBody())` creates HEAD with no request body and expects no response content.
+3. `method("OPTIONS", noBody())` queries communication metadata; responses need not include `Allow` except in specific cases like `405`.
+4. `BodyHandlers.discarding()` handles HEAD/OPTIONS responses when the program only cares about status and headers. If OPTIONS returns a representation to read, use `BodyHandlers.ofString()` per `Content-Type`.
+5. `Redirect.NEVER` helps observe `3xx` before the client decides whether to follow `Location`.
+6. `send(...)` can throw `IOException` or `InterruptedException` before an HTTP response arrives. In that event, **no valid status code exists** on `HttpResponse`.
 
-**Lưu ý:** Ví dụ chỉ minh họa cách gửi method safe; URI giả định không bảo đảm kết nối thật. “Ứng dụng chỉ gửi GET/HEAD/OPTIONS” **không chứng minh server đã thiết kế đúng**, vì handler vẫn có thể thực hiện một hành động ghi trái ngữ nghĩa chuẩn.
+**Note:** This example only illustrates sending safe methods; the hypothetical URI does not guarantee a live connection. "The application only sends GET/HEAD/OPTIONS" **does not prove the server was designed properly**, since a handler could still execute a write action violating standard semantics.
 
-## 14. Bảng chẩn đoán các hiểu lầm về safety
+## 14. Diagnostic table of misconceptions about safety
 
-| Hiện tượng hoặc phát biểu | Vấn đề chính | Cách xử lý đúng |
+| Symptom or statement | Core issue | Right approach |
 |---|---|---|
-| “GET có ghi access log, vậy GET không safe.” | Nhầm tác dụng phụ vận hành với thay đổi do client yêu cầu | GET vẫn safe nếu chỉ yêu cầu đọc |
-| “API xóa đơn bằng GET nhưng trả 200 nên hợp lệ.” | Nhầm status thành công với thuộc tính method | Chuyển hành động xóa/hủy sang method unsafe |
-| “HEAD không trả body nên có thể dùng để xác nhận giao dịch.” | Nhầm không có body với không có tác động | HEAD phải giữ ngữ nghĩa đọc tương ứng GET |
-| “OPTIONS có Allow: DELETE nên tôi được phép xóa.” | Nhầm capability với authorization | Server kiểm tra quyền cho DELETE thực tế |
-| “TRACE là safe nên không cần kiểm soát bảo mật.” | Safe không đồng nghĩa bí mật/an toàn dữ liệu | Hạn chế TRACE và không echo header nhạy cảm |
-| “POST /search chỉ đọc nên HTTP coi POST là safe.” | Nhầm implementation với thuộc tính chuẩn của method | POST không được phân loại safe |
-| “PUT idempotent nghĩa là safe.” | Idempotency khác safety | PUT có thể thay đổi tài nguyên; không tự phát |
-| “GET safe nên response luôn cacheable.” | Nhầm safety với cacheability | Xem `Cache-Control`, `Vary`, xác thực và status |
-| “GET sau redirect có thể thực hiện thanh toán vì đã đến URI mới.” | Redirect không thay đổi ngữ nghĩa GET | Không cho safe method thực hiện giao dịch |
-| “Retry GET không bao giờ tốn tài nguyên.” | Safe không có nghĩa miễn phí | Đặt timeout, backoff, rate limit |
-| “GET có `304` tức server đã sửa tài nguyên.” | Nhầm xác thực cache với cập nhật trạng thái | `304` báo điều kiện cache, không có response content |
-| “GET lỗi TLS là HTTP 500.” | Nhầm tầng transport với HTTP | Phân biệt lỗi kết nối và response status |
-| “GET có `?action=delete` thì action nằm trong URL nên hợp lệ.” | Query không thay đổi method semantics | Server phải chặn hành động unsafe dưới GET |
-| “CORS ngăn JavaScript đọc response, vậy GET không chạy.” | CORS và hành động server là hai cơ chế khác nhau | Không đặt thao tác ghi sau GET; kiểm tra server logs |
+| "GET writes access logs, so GET isn't safe." | Confusing operational side effects with client-requested changes | GET remains safe if it only requests a read |
+| "API deletes orders on GET yet returns 200, so it's valid." | Confusing success status with method properties | Move delete/cancel actions to an unsafe method |
+| "HEAD returns no body so it can confirm a transaction." | Confusing absence of body with absence of effect | HEAD must keep GET's read semantics |
+| "OPTIONS returned Allow: DELETE so I'm allowed to delete." | Confusing capability with authorization | Server checks authorization on the actual DELETE |
+| "TRACE is safe so no security controls are needed." | Safe does not mean confidential/harmless | Restrict TRACE and strip sensitive headers |
+| "POST /search only reads so HTTP treats POST as safe." | Confusing implementation with standard method property | POST is not classified as safe |
+| "PUT is idempotent so it is safe." | Idempotency differs from safety | PUT can mutate resources; do not auto-trigger |
+| "GET is safe so responses are always cacheable." | Confusing safety with cacheability | Check `Cache-Control`, `Vary`, auth, and status |
+| "GET after redirect can charge payment at the new URI." | Redirect does not change GET semantics | Never let safe methods execute transactions |
+| "Retrying GET never consumes resources." | Safe does not mean free | Enforce timeouts, backoff, and rate limits |
+| "GET returned 304 meaning the server modified the resource." | Confusing cache revalidation with state update | `304` confirms cache precondition, carries no content |
+| "TLS error on GET is HTTP 500." | Confusing transport layer with HTTP | Separate connection failures from response statuses |
+| "GET has `?action=delete` so the action is in the URL and valid." | Query string does not alter method semantics | Server must block unsafe actions under GET |
+| "CORS blocked JS from reading the response, so GET didn't run." | CORS and server execution are separate mechanisms | Never put writes behind GET; check server logs |
 
-### 14.1. Quy trình review một API có vẻ “không safe”
+### 14.1. Review checklist for an API that seems "unsafe"
 
-1. **Đọc method và URI:** endpoint có dùng GET/HEAD/OPTIONS/TRACE không?
-2. **Đọc hợp đồng:** client đang yêu cầu xem, tra cứu, lấy metadata hay đang chủ ý hủy, ghi, gửi, xác nhận?
-3. **Xem tác động nghiệp vụ:** có thay đổi tài nguyên, phát giao dịch hoặc gửi tác động sang hệ thống khác không?
-4. **Tách tác dụng phụ vận hành:** access log, cache warming và metrics không tự biến một GET thành phương thức unsafe.
-5. **Kiểm tra môi trường tự động:** nếu bot/link checker/prefetch vô tình gọi URL thì có thay đổi dữ liệu không?
-6. **Kiểm tra response/status:** `200`, `304` hoặc `500` không đủ kết luận thuộc tính safe.
-7. **Kiểm tra cache/redirect:** endpoint có hành vi lạ khi request được phục vụ từ cache hoặc tự động follow redirect không?
-8. **Kiểm tra quyền và CSRF:** unsafe operation có được bảo vệ bằng method, authentication, authorization và chống CSRF phù hợp không?
-9. **Sửa hợp đồng server:** không chỉ đổi method ở frontend; handler GET/HEAD phải **không thực hiện thao tác ghi được yêu cầu**.
-10. **Kiểm tra lại trong test:** dùng tài nguyên thử nghiệm, test idempotence/safety theo tác động nghiệp vụ, không chạy thao tác phá hủy trên production.
+1. **Read method and URI:** Does the endpoint use GET/HEAD/OPTIONS/TRACE?
+2. **Read contract:** Is the client asking to view, look up, or fetch metadata, or deliberately asking to cancel, write, send, or confirm?
+3. **Check business effect:** Does it alter resources, trigger transactions, or propagate mutations to other systems?
+4. **Separate operational side effects:** Access logs, cache warming, and metrics do not turn GET into an unsafe method.
+5. **Check automated agents:** If a bot, link checker, or prefetch accidentally hits the URL, does data change?
+6. **Inspect response/status:** `200`, `304`, or `500` alone are insufficient to verify safety.
+7. **Check cache/redirects:** Does the endpoint behave strangely when served from cache or following redirects automatically?
+8. **Check permissions and CSRF:** Are unsafe operations protected by proper methods, authentication, authorization, and CSRF defenses?
+9. **Fix server contract:** Do not merely switch the method in the frontend; GET/HEAD handlers must **never execute requested writes**.
+10. **Verify in tests:** Use test resources, testing idempotence/safety on business effects without running destructive operations in production.
 
-## 15. Tình huống tự kiểm tra
+## 15. Self-check scenarios
 
-**Câu 1.** Server ghi access log và metrics mỗi lần nhận `GET /catalog`. Phương thức GET có mất thuộc tính safe không?
+**Question 1.** A server writes access logs and metrics on every `GET /catalog`. Does GET lose its safe property?
 
-*Đáp án:* Không. Client chỉ yêu cầu đọc. Ghi log/metrics là tác dụng phụ nội bộ mà client không yêu cầu.
+*Answer:* No. The client only requested a read. Logging/metrics are internal side effects not requested by the client.
 
-**Câu 2.** `GET /orders/42?do=cancel` hủy đơn khi được gọi. Đây có phải một GET safe vì method ghi trên wire là GET không?
+**Question 2.** `GET /orders/42?do=cancel` cancels the order when called. Is this a safe GET because the wire method is GET?
 
-*Đáp án:* GET được **định nghĩa** là safe, nhưng handler đã **vi phạm** ngữ nghĩa ấy. Server phải vô hiệu hóa hành động ghi khi method safe được dùng.
+*Answer:* GET is **defined** as safe, yet the handler **violates** those semantics. The server must disable write actions when a safe method is used.
 
-**Câu 3.** Vì PUT là idempotent, có thể coi PUT safe và để crawler tự động gọi không?
+**Question 3.** Because PUT is idempotent, can it be treated as safe and automatically invoked by crawlers?
 
-*Đáp án:* Không. PUT có thể thay đổi trạng thái tài nguyên dù lặp lại có tác động được yêu cầu như một lần.
+*Answer:* No. PUT can alter resource state even though repeating it has the same requested effect as once.
 
-**Câu 4.** `POST /search` chỉ đọc database và trả kết quả. HTTP có xếp POST vào nhóm safe không?
+**Question 4.** `POST /search` only reads the database and returns results. Does HTTP classify POST as safe?
 
-*Đáp án:* Không. POST không thuộc những method được chuẩn định nghĩa là safe, dù một endpoint cụ thể có thể chỉ đọc.
+*Answer:* No. POST is not among the methods standardized as safe, even if a specific endpoint only performs reads.
 
-**Câu 5.** Client gửi HEAD và thấy `Content-Length: 5242880` nhưng không nhận 5 MiB body. Có phải server xử lý sai hoặc method đã gây cập nhật?
+**Question 5.** A client sends HEAD and sees `Content-Length: 5242880` yet receives no 5 MiB body. Did the server handle it wrongly or trigger an update?
 
-*Đáp án:* Không. HEAD trả metadata của GET tương ứng, nhưng không gửi response content. `Content-Length` có thể mô tả độ dài body GET tương ứng.
+*Answer:* No. HEAD returns the metadata of the corresponding GET without sending response content. `Content-Length` may describe the corresponding GET body length.
 
-**Câu 6.** OPTIONS trả `Allow: GET, PATCH, DELETE`. Caller không có quyền xóa vẫn bị `403` khi DELETE. Có mâu thuẫn không?
+**Question 6.** OPTIONS returns `Allow: GET, PATCH, DELETE`. A caller lacking delete permission still receives `403` on DELETE. Is there a contradiction?
 
-*Đáp án:* Không. Allow công bố method resource hỗ trợ, không cấp quyền nghiệp vụ cho caller.
+*Answer:* No. `Allow` advertises methods the resource supports; it does not grant business permissions to the caller.
 
-**Câu 7.** GET safe có phải luôn trả cùng dữ liệu sau hai lần gọi không?
+**Question 7.** Must a safe GET always return identical data across two calls?
 
-*Đáp án:* Không. Tài nguyên có thể được cập nhật bởi request khác giữa hai lượt. Safety không hứa snapshot bất biến.
+*Answer:* No. The resource may be updated by another request between calls. Safety does not promise an immutable snapshot.
 
-**Câu 8.** GET dùng `If-None-Match` và nhận `304 Not Modified`. Đây có phải “ghi lại cache” như hành động nghiệp vụ mà client yêu cầu không?
+**Question 8.** GET uses `If-None-Match` and receives `304 Not Modified`. Is this "writing cache" as a business action requested by the client?
 
-*Đáp án:* Không. Conditional GET phục vụ kiểm tra phiên bản và tái sử dụng representation theo cơ chế cache; method vẫn mang ngữ nghĩa đọc.
+*Answer:* No. Conditional GET supports version checks and representation reuse in caching; the method retains read semantics.
 
-**Câu 9.** Một trình preview link gọi GET để lấy tiêu đề. Server tự động gửi email xác nhận đăng ký từ GET đó. Ai chịu trách nhiệm sửa?
+**Question 9.** A link previewer calls GET to fetch a title. The server automatically sends a signup confirmation email from that GET. Who is responsible for fixing this?
 
-*Đáp án:* Chủ sở hữu resource/server phải bảo đảm request safe không kích hoạt hành động gửi email được client chủ ý yêu cầu. Không thể đổ trách nhiệm cho công cụ preview chỉ vì nó gửi GET.
+*Answer:* The resource/server owner must ensure safe requests do not trigger email-sending actions intended to be deliberately requested by the client. You cannot blame a preview tool for sending GET.
 
-**Câu 10.** TRACE safe nhưng server trả `405`. Có phải chuẩn yêu cầu mọi API phải bật TRACE?
+**Question 10.** TRACE is safe, yet the server returns `405`. Does the standard require every API to enable TRACE?
 
-*Đáp án:* Không. Safe không đồng nghĩa method bắt buộc được hỗ trợ. TRACE thường bị hạn chế do rủi ro phản chiếu header nhạy cảm.
+*Answer:* No. Safe does not mean a method is mandatory to support. TRACE is frequently restricted due to sensitive header reflection risks.
 
-**Câu 11.** GET safe nên client có thể retry hàng nghìn lần không giới hạn khi timeout?
+**Question 11.** GET is safe, so can a client retry thousands of times without limit on timeout?
 
-*Đáp án:* Không. Retry vẫn có chi phí và giới hạn tài nguyên/quota; cần timeout, backoff và tôn trọng rate limit. Safe không bảo đảm response bất biến.
+*Answer:* No. Retries still cost resources and quota; enforce timeouts, backoff, and respect rate limits. Safety does not guarantee invariant responses.
 
-**Câu 12.** GET có cookie xác thực và đọc dữ liệu bí mật. Nó vẫn safe nhưng có thể bị rò rỉ không?
+**Question 12.** A GET carries authentication cookies and reads confidential data. Is it still safe, yet vulnerable to leakage?
 
-*Đáp án:* Có. Safety chỉ nói về tác động client yêu cầu, không thay thế TLS, authentication, authorization, CORS hay chính sách cache.
+*Answer:* Yes. Safety only addresses the state effect requested by the client; it does not replace TLS, authentication, authorization, CORS, or cache policies.
 
-**Câu 13.** Sau POST tạo đơn hàng, server `303 See Other` đến `GET /orders/123`. Refresh trang GET có nên tạo thêm đơn hàng không?
+## 16. Key takeaways
 
-*Đáp án:* Không. GET chỉ đọc đơn hàng đã tạo. Đây là tinh thần của mẫu POST/Redirect/GET.
+**Safe = method semantics do not request a business state change on the server.** It does not mean zero access logs, metrics, cache warming, or internal computation. Under RFC 9110, **GET, HEAD, OPTIONS, and TRACE** are defined as safe. **PUT/DELETE are idempotent yet not safe**; **POST/PATCH are not idempotent by default**. **Safe and cacheable are not synonymous either.**
 
-**Câu 14.** Một GET thất bại vì DNS. Có thể báo người dùng “server trả 500” không?
+This property preserves predictability across the entire HTTP ecosystem: browsers, crawlers, link previewers, proxies, caches, monitors, and client retries can perform read actions without accidentally firing business operations. **If a URI uses a query like `?do=delete`, the server is responsible for blocking the write when a safe method is used**, rather than relying on the assumption that "users won't click it by mistake."
 
-*Đáp án:* Không. Nếu chưa có HTTP response thì không có status code HTTP. DNS failure là lỗi tầng kết nối.
+When building and testing APIs, start from **request intent and target resource**, then inspect method, status, headers, body, cache/redirects, and network errors. A `200` status does not prove a handler enforces safety; HTTP clients and intermediaries can only rely on safe semantics when servers uphold the standard contract.
 
-**Câu 15.** GET trả `200` nhưng âm thầm tăng số dư tài khoản mỗi lần gọi. Có thể coi đó là “tác dụng phụ vận hành” không?
+### Standards for further reference
 
-*Đáp án:* Không nếu đây là biến đổi trạng thái tài khoản/tiền mang ý nghĩa nghiệp vụ mà request GET kích hoạt. Server đang vi phạm ngữ nghĩa safe của GET.
-
-## 16. Ghi nhớ để áp dụng
-
-**Safe = ngữ nghĩa method không yêu cầu thay đổi trạng thái nghiệp vụ trên server.** Nó không có nghĩa không có access log, metric, cache warming hay tính toán nội bộ. Theo RFC 9110, **GET, HEAD, OPTIONS và TRACE** được định nghĩa safe. **PUT/DELETE idempotent nhưng không safe**; **POST/PATCH không mặc định idempotent**. **Safe và cacheable cũng không đồng nghĩa.**
-
-Thuộc tính này bảo vệ tính dự đoán được của toàn bộ hệ sinh thái HTTP: trình duyệt, crawler, link preview, proxy, cache, monitoring và client retry có thể thực hiện các hành động đọc mà không vô tình kích hoạt thao tác nghiệp vụ. **Nếu một URI dùng query như `?do=delete`, server chịu trách nhiệm chặn thao tác ghi khi method safe được sử dụng**, không thể chỉ dựa vào quy ước rằng “người dùng sẽ không nhấn nhầm”.
-
-Khi xây và kiểm tra API, hãy bắt đầu từ **mục đích request và tài nguyên đích**, rồi xem method, status, headers, body, cache/redirect và lỗi mạng. Kết quả `200` không chứng minh một handler thực thi đúng safety; HTTP client và các thành phần trung gian chỉ có thể khai thác ngữ nghĩa safe đáng tin cậy khi server tuân thủ hợp đồng chuẩn.
-
-### Tài liệu chuẩn để tra cứu
-
-- [RFC 9110 — HTTP Semantics, mục 9.2.1 Safe Methods](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.1): định nghĩa safe, tác dụng phụ và trách nhiệm không đặt hành động unsafe sau method safe.
-- [RFC 9110 — mục 9.2.2 Idempotent Methods](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.2): so sánh safety và idempotence.
-- [RFC 9110 — mục 9.2.3 Methods and Caching](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.3): khả năng cache của các phương thức.
-- [RFC 9110 — mục 9.3 Method Definitions](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3): GET, HEAD, POST, PUT, DELETE, CONNECT, OPTIONS và TRACE.
-- [RFC 9110 — mục 15 Status Codes](https://www.rfc-editor.org/rfc/rfc9110.html#section-15): cách đọc status code trong hành trình request-response.
-- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html): freshness, validation, `Cache-Control`, `Vary` và quy tắc caching.
-- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113.html) và [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114.html): cùng ngữ nghĩa HTTP trên các phiên bản giao thức.
+- [RFC 9110 — HTTP Semantics, Section 9.2.1 Safe Methods](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.1): definition of safe, side effects, and responsibility not to place unsafe actions behind safe methods.
+- [RFC 9110 — Section 9.2.2 Idempotent Methods](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.2): comparing safety and idempotence.
+- [RFC 9110 — Section 9.2.3 Methods and Caching](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.3): cacheability of methods.
+- [RFC 9110 — Section 9.3 Method Definitions](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3): GET, HEAD, POST, PUT, DELETE, CONNECT, OPTIONS, and TRACE.
+- [RFC 9110 — Section 15 Status Codes](https://www.rfc-editor.org/rfc/rfc9110.html#section-15): interpreting status codes in the request-response journey.
+- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html): freshness, validation, `Cache-Control`, `Vary`, and caching rules.
+- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113.html) and [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114.html): identical HTTP semantics across protocol versions.

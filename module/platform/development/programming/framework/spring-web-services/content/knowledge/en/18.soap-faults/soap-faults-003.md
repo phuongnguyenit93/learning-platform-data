@@ -1,65 +1,65 @@
-# Fault code, reason, detail, actor, role và subcode
+# Fault Code, Reason, Detail, Actor, Role, and Subcode
 
-Trong dịch vụ **Spring Web Services (Spring-WS)** theo hướng **contract-first**, một lỗi SOAP không chỉ là một exception Java hay HTTP status. Lỗi được biểu diễn bằng **SOAP Fault** — phần tử XML thuộc SOAP Envelope, có cấu trúc riêng để client nhận biết loại lỗi, đọc thông tin dành cho người vận hành và, nếu hợp đồng cho phép, giải mã chi tiết nghiệp vụ có kiểu dữ liệu xác định.
+In a **contract-first** **Spring Web Services (Spring-WS)** service, a SOAP error is more than a Java exception or an HTTP status. Errors are represented by a **SOAP Fault**—an XML element inside the SOAP Envelope with a specific structure so the client can identify the error category, read operator-facing text, and, when permitted by the contract, decode strongly typed business error details.
 
-Sự khác nhau giữa **SOAP 1.1** và **SOAP 1.2** rất quan trọng. SOAP 1.1 dùng `faultcode`, `faultstring`, `faultactor` và `detail`. SOAP 1.2 dùng `Code`, `Reason`, `Node`, `Role` và `Detail`, đồng thời hỗ trợ **chuỗi `Subcode` lồng nhau**. Không thể đổi tên tag theo cảm tính hoặc sử dụng cùng XML Fault cho hai phiên bản.
+The differences between **SOAP 1.1** and **SOAP 1.2** are significant. SOAP 1.1 uses `faultcode`, `faultstring`, `faultactor`, and `detail`. SOAP 1.2 uses `Code`, `Reason`, `Node`, `Role`, and `Detail`, and also supports **nested `Subcode` chains**. You cannot rename tags casually or reuse the exact same Fault XML across both versions.
 
-Bài thuộc chương **SOAP Fault** của module `SPRING_WEB_SERVICES`. Ta nối cấu trúc Fault với XSD/WSDL, JAXB/OXM, `@Endpoint`, `EndpointExceptionResolver`, SOAP client, interceptor, XML security, WS-Security, chứng chỉ và kiểm thử tương thích. Một nguyên tắc xuyên suốt: **fault code là phân loại giao thức, fault reason là giải thích cho con người, detail là dữ liệu lỗi có hợp đồng; actor/node/role mô tả ngữ cảnh của nút SOAP; subcode tinh chỉnh phân loại trong SOAP 1.2.**
+This lesson belongs to the **SOAP Fault** chapter of the `SPRING_WEB_SERVICES` module. We connect Fault structure with XSD/WSDL, JAXB/OXM, `@Endpoint`, `EndpointExceptionResolver`, SOAP clients, interceptors, XML security, WS-Security, certificates, and interoperability testing. One guiding principle runs throughout: **fault code is the protocol classification, fault reason is the human-readable explanation, detail is the contracted error data; actor/node/role describe the SOAP node context; subcode refines classification in SOAP 1.2.**
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Đọc một SOAP Fault và phân biệt fault code, reason/string, detail, actor, node, role và subcode.
-2. Nêu những phần tử bắt buộc, tùy chọn và thứ tự của SOAP Fault 1.1 so với SOAP Fault 1.2.
-3. Giải thích QName trong fault code/subcode và vì sao không nên so chuỗi XML prefix.
-4. Phân biệt **nguồn tạo lỗi** (actor/node) với **vai trò đang xử lý** (role).
-5. Chọn đúng phân loại `Client/Sender`, `Server/Receiver`, `VersionMismatch` và `MustUnderstand` trong ngữ cảnh phù hợp.
-6. Tạo/đọc SOAP Fault bằng `SoapBody`, `SoapFault`, `Soap12Fault` và `SoapFaultDetail` của Spring-WS.
-7. Thiết kế fault detail có XSD/WSDL, ánh xạ lỗi nghiệp vụ và kiểm soát những gì được công bố ra client.
-8. Kiểm thử cả SOAP 1.1/1.2, fault code/subcode, đa ngôn ngữ, WS-Security và chính sách retry.
+1. Read a SOAP Fault and distinguish fault code, reason/string, detail, actor, node, role, and subcode.
+2. State the required elements, optional elements, and ordering of a SOAP 1.1 Fault versus a SOAP 1.2 Fault.
+3. Explain QNames in fault codes/subcodes and why you should not compare XML prefix strings.
+4. Distinguish the **originating source** (actor/node) from the **active processing role** (role).
+5. Choose the right classification among `Client/Sender`, `Server/Receiver`, `VersionMismatch`, and `MustUnderstand` in the right context.
+6. Create and read SOAP Faults using Spring-WS `SoapBody`, `SoapFault`, `Soap12Fault`, and `SoapFaultDetail`.
+7. Design fault details with XSD/WSDL, map business errors, and control what is disclosed to clients.
+8. Test both SOAP 1.1/1.2, fault codes/subcodes, multilingual reasons, WS-Security, and retry policies.
 
-## 1. Bối cảnh: SubmitOrder không thể hoàn thành
+## 1. Context: `SubmitOrder` Cannot Complete
 
-Hợp đồng SOAP có thao tác `SubmitOrder` với payload root:
+The SOAP contract defines a `SubmitOrder` operation with root payload:
 
 ~~~text
 {urn:example:orders:v1}SubmitOrderRequest
 ~~~
 
-Một yêu cầu có thể thất bại theo nhiều cách:
+A request can fail in several ways:
 
-- `quantity=0` dù XSD yêu cầu số nguyên dương → lỗi **schema/request**.
-- `requestId` đã dùng với nội dung khác → lỗi **business/idempotency conflict**.
-- Database tạm thời không kết nối được → lỗi **server/infrastructure**.
-- Header `mustUnderstand` hướng tới node nhưng node không hiểu → lỗi **SOAP protocol**.
-- Chữ ký WS-Security không hợp lệ → lỗi **security**, có thể được security interceptor chuyển thành fault.
+- `quantity=0` even though XSD requires a positive integer → **schema/request** error.
+- `requestId` already used with different content → **business/idempotency conflict** error.
+- Database temporarily unreachable → **server/infrastructure** error.
+- `mustUnderstand` Header targeted at the node is not understood → **SOAP protocol** error.
+- Invalid WS-Security signature → **security** error, which may be converted into a fault by a security interceptor.
 
-Phía client cần ít nhất hai mức thông tin: lỗi này **có liên quan tới bên gửi hay bên nhận**, và mã nghiệp vụ nào giúp quyết định **sửa dữ liệu, xác thực lại, retry an toàn hay liên hệ hỗ trợ**. SOAP Fault hỗ trợ chuyển tải các mức thông tin đó, nhưng mỗi phiên bản SOAP có hình dạng khác nhau.
+The client needs at least two levels of information: whether the error **relates to the sender or receiver**, and which business code helps decide whether to **fix data, re-authenticate, retry safely, or contact support**. SOAP Faults carry those levels of information, though each SOAP version shapes them differently.
 
-### 1.1. SOAP Fault không phải response nghiệp vụ bình thường
+### 1.1. A SOAP Fault Is Not a Normal Business Response
 
 ~~~mermaid
 flowchart TD
-    A["SOAP request SubmitOrderRequest"] --> B{"Có thể xử lý?"}
-    B -- "Có" --> C["SOAP Body: SubmitOrderResponse"]
-    B -- "Không" --> D["SOAP Body: Fault"]
+    A["SOAP request SubmitOrderRequest"] --> B{"Can it be processed?"}
+    B -- "Yes" --> C["SOAP Body: SubmitOrderResponse"]
+    B -- "No" --> D["SOAP Body: Fault"]
     D --> E["SOAP fault code + reason"]
-    D --> F["Fault detail: public error model nếu phù hợp"]
-    D --> G["Actor/Node/Role + Subcode theo SOAP version"]
+    D --> F["Fault detail: public error model if applicable"]
+    D --> G["Actor/Node/Role + Subcode per SOAP version"]
 ~~~
 
-Trong SOAP 1.2, `Fault` là **phần tử con duy nhất** của `Body` khi mang lỗi SOAP. Vì vậy không gửi một `SubmitOrderResponse` thành công **cùng cấp** với `Fault`. Với SOAP 1.1, Fault là một body entry được tiêu chuẩn định nghĩa; thiết kế ứng dụng cũng nên phát một Fault rõ ràng thay vì trộn payload thành công với lỗi.
+In SOAP 1.2, `Fault` is the **sole child element** of `Body` when carrying a SOAP error. Therefore, never emit a successful `SubmitOrderResponse` **alongside** a `Fault`. In SOAP 1.1, Fault is a standard-defined body entry; application designs should likewise emit a clear Fault rather than mixing success payloads with errors.
 
-## 2. Cấu trúc SOAP 1.1: faultcode, faultstring, faultactor, detail
+## 2. SOAP 1.1 Structure: `faultcode`, `faultstring`, `faultactor`, `detail`
 
-Namespace của SOAP 1.1 Envelope:
+SOAP 1.1 Envelope namespace:
 
 ~~~text
 http://schemas.xmlsoap.org/soap/envelope/
 ~~~
 
-Ví dụ server gặp lỗi nghiệp vụ khi nhận request:
+Example where the server encounters a business validation error:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -69,12 +69,12 @@ Ví dụ server gặp lỗi nghiệp vụ khi nhận request:
   <env:Body>
     <env:Fault>
       <faultcode>env:Client</faultcode>
-      <faultstring>Yêu cầu đặt hàng không hợp lệ</faultstring>
+      <faultstring>Invalid order request</faultstring>
       <faultactor>urn:example:orders:gateway</faultactor>
       <detail>
         <ord:OrderFault>
           <ord:code>INVALID_QUANTITY</ord:code>
-          <ord:message>Số lượng phải lớn hơn 0</ord:message>
+          <ord:message>Quantity must be greater than 0</ord:message>
           <ord:correlationId>corr-1052</ord:correlationId>
         </ord:OrderFault>
       </detail>
@@ -83,43 +83,43 @@ Ví dụ server gặp lỗi nghiệp vụ khi nhận request:
 </env:Envelope>
 ~~~
 
-Đây là ví dụ **một nút gateway đã tạo Fault** và tự nhận diện bằng URI `urn:example:orders:gateway`. Nếu backend là ultimate destination phát lỗi, `faultactor` có thể được bỏ qua. Giá trị URI ở đây là **định danh nút SOAP trong message path**, không tự động là URL gọi endpoint hay người dùng gây lỗi.
+This example depicts **a gateway node generating the Fault** and identifying itself with the URI `urn:example:orders:gateway`. If the backend is the ultimate destination raising the fault, `faultactor` may be omitted. The URI value here is **a SOAP node identifier along the message path**, not automatically a callable endpoint URL or the user who caused the error.
 
-Một chi tiết XML dễ bỏ sót: trong SOAP 1.1, các phần tử con `faultcode`, `faultstring`, `faultactor`, `detail` ở mẫu trên **không mang prefix `env`**; chúng không giống `env:Code`/`env:Reason` của SOAP 1.2. Mẫu của tiêu chuẩn dùng các tên phần tử này theo cấu trúc SOAP 1.1, không sao chép hình thức SOAP 1.2.
+An easily missed XML detail: in SOAP 1.1, the child elements `faultcode`, `faultstring`, `faultactor`, and `detail` above **do not carry the `env` prefix**; they are unlike SOAP 1.2's `env:Code`/`env:Reason`. Standard templates use these element names per the SOAP 1.1 specification rather than copying SOAP 1.2's form.
 
-### 2.1. Bảng ý nghĩa bốn thành phần
+### 2.1. Meaning of the Four Components
 
-| Thành phần SOAP 1.1 | Bắt buộc? | Ý nghĩa | Không nên dùng để |
+| SOAP 1.1 Component | Required? | Meaning | Should NOT be used to |
 | --- | --- | --- | --- |
-| `faultcode` | **Có** | QName phân loại lỗi; phục vụ chương trình | Đặt raw Java exception name |
-| `faultstring` | **Có** | Chuỗi giải thích cho con người | Quyết định luồng nghiệp vụ bằng so text |
-| `faultactor` | Tùy trường hợp | URI của SOAP node phát lỗi; trung gian không phải đích cuối **phải có** | Thay bằng tên user hoặc trace ID |
-| `detail` | Có điều kiện | Chi tiết ứng dụng liên quan **SOAP Body**; theo SOAP 1.1, phải có khi nội dung Body không được xử lý thành công | Chứa lỗi của **Header** hoặc stack trace |
+| `faultcode` | **Yes** | QName classifying the error; for programmatic use | Put raw Java exception names |
+| `faultstring` | **Yes** | Human-readable explanation string | Drive business flow via text matching |
+| `faultactor` | Situational | URI of the faulting SOAP node; intermediaries other than the ultimate destination **must** provide it | Substitute a username or trace ID |
+| `detail` | Conditional | Application details related to **SOAP Body** processing; per SOAP 1.1, must be present when Body content failed processing | Hold **Header** errors or stack traces |
 
-Theo SOAP 1.1, `detail` **không dùng để chứa lỗi thuộc các Header entries**; thông tin lỗi chi tiết của Header phải được biểu diễn theo quy tắc Header. **Vắng `detail`** mang ý nghĩa lỗi không liên quan đến việc xử lý Body. Đây là điểm đặc thù SOAP 1.1, **không được áp cùng diễn giải cho `Detail` của SOAP 1.2**.
+Per SOAP 1.1, `detail` **must not be used to carry errors pertaining to Header entries**; detailed Header error information must follow Header rules. **Absence of `detail`** means the error is unrelated to Body processing. This is specific to SOAP 1.1 and **must not be applied as the same interpretation for SOAP 1.2's `Detail`**.
 
-### 2.2. Bốn mã chuẩn của SOAP 1.1
+### 2.2. Four Standard Codes of SOAP 1.1
 
-| Fault code chuẩn | Ý nghĩa khái quát | Ví dụ |
+| Standard fault code | General meaning | Example |
 | --- | --- | --- |
-| `env:VersionMismatch` | Envelope không đúng phiên bản SOAP mà node hỗ trợ | SOAP namespace sai |
-| `env:MustUnderstand` | Node không hiểu Header được đánh dấu bắt buộc cho nó | Header extension mới không được hỗ trợ |
-| `env:Client` | Message/request không đủ điều kiện để xử lý | XML không hợp XSD, thiếu thông tin yêu cầu |
-| `env:Server` | Lỗi xử lý không do nội dung thông điệp đơn thuần | Hạ tầng database/backend unavailable |
+| `env:VersionMismatch` | Envelope does not match a SOAP version supported by the node | Wrong SOAP namespace |
+| `env:MustUnderstand` | Node did not understand a Header marked mandatory for it | Unsupported new header extension |
+| `env:Client` | Message/request does not meet conditions for processing | XSD-invalid XML, missing required information |
+| `env:Server` | Processing failure not solely caused by message content | Database/backend infrastructure unavailable |
 
-QName của `faultcode` gồm namespace và local name. `env:Client` không phải chuỗi magic gồm bốn ký tự `env:`: prefix `env` được bind tới namespace SOAP 1.1. Khi client parse XML, kiểm tra **QName đầy đủ**, không chỉ so `"env:Client"`.
+The QName of `faultcode` consists of namespace and local name. `env:Client` is not a magic literal string starting with `env:`: the `env` prefix is bound to the SOAP 1.1 namespace. When a client parses XML, check the **full QName**, not just `"env:Client"`.
 
-SOAP 1.1 có thể sử dụng mã mở rộng theo quy tắc của hệ sinh thái, nhưng nó **không có cấu trúc `Code/Subcode` phân cấp chuẩn như SOAP 1.2**. Trong ứng dụng contract-first, thường ổn định hơn nếu giữ mã SOAP cấp cao và đặt business error code có namespace vào `detail`; nếu dùng custom fault codes, phải thống nhất kỹ với đối tác.
+SOAP 1.1 can use extended codes per ecosystem conventions, yet it **lacks SOAP 1.2's standard hierarchical `Code/Subcode` structure**. In contract-first applications, it is usually more stable to keep top-level standard SOAP codes and place namespaced business error codes inside `detail`; if custom fault codes are used, align carefully with partners.
 
-## 3. Cấu trúc SOAP 1.2: Code, Reason, Node, Role, Detail
+## 3. SOAP 1.2 Structure: `Code`, `Reason`, `Node`, `Role`, `Detail`
 
-Namespace của SOAP 1.2 Envelope:
+SOAP 1.2 Envelope namespace:
 
 ~~~text
 http://www.w3.org/2003/05/soap-envelope
 ~~~
 
-Ví dụ cùng lỗi `INVALID_QUANTITY`, lần này có **Subcode**, **Reason đa ngôn ngữ**, **Node** và **Role**:
+Example of the same `INVALID_QUANTITY` error, now with **Subcode**, **multilingual Reason**, **Node**, and **Role**:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -146,7 +146,7 @@ Ví dụ cùng lỗi `INVALID_QUANTITY`, lần này có **Subcode**, **Reason đ
       <env:Detail>
         <ord:OrderFault>
           <ord:code>INVALID_QUANTITY</ord:code>
-          <ord:message>Số lượng phải lớn hơn 0</ord:message>
+          <ord:message>Quantity must be greater than 0</ord:message>
           <ord:correlationId>corr-1052</ord:correlationId>
         </ord:OrderFault>
       </env:Detail>
@@ -155,94 +155,94 @@ Ví dụ cùng lỗi `INVALID_QUANTITY`, lần này có **Subcode**, **Reason đ
 </env:Envelope>
 ~~~
 
-Giả định nút gateway trong ví dụ thực sự xử lý thông điệp ở SOAP role `next`; `Role` **phải** là một role mà node đó đảm nhiệm tại thời điểm lỗi. Nếu không có lý do nghiệp vụ/protocol rõ để xác định role, đừng tự tạo URI tùy ý cho `Role`. `Node` và `Role` là **tùy chọn** đối với ultimate receiver theo các quy tắc tiêu chuẩn; node trung gian tạo fault phải khai báo `Node`.
+Assume the gateway node in this example actually processed the message in the SOAP `next` role; `Role` **must** be a role that the node was acting in at the time of the fault. Without a clear business/protocol reason to specify a role, do not invent arbitrary URIs for `Role`. `Node` and `Role` are **optional** for an ultimate receiver under standard rules; an intermediary node generating a fault must declare `Node`.
 
-### 3.1. Thứ tự và tính bắt buộc của các phần tử
+### 3.1. Element Order and Requiredness
 
-SOAP 1.2 quy định các child trực tiếp của `env:Fault` **theo thứ tự**:
+SOAP 1.2 specifies the direct children of `env:Fault` **in exact order**:
 
-1. `env:Code` — **bắt buộc**, chứa `env:Value` và `env:Subcode` tùy chọn.
-2. `env:Reason` — **bắt buộc**, có ít nhất một `env:Text` với `xml:lang`.
-3. `env:Node` — **tùy chọn**, URI của SOAP node **đã tạo lỗi**; node không phải đích cuối phải nêu `Node`.
-4. `env:Role` — **tùy chọn**, URI vai trò node đang thực hiện tại thời điểm lỗi.
-5. `env:Detail` — **tùy chọn**, chứa chi tiết ứng dụng nếu phù hợp.
+1. `env:Code` — **required**, contains `env:Value` and optional `env:Subcode`.
+2. `env:Reason` — **required**, has at least one `env:Text` with `xml:lang`.
+3. `env:Node` — **optional**, URI of the SOAP node **that generated the fault**; non-ultimate nodes must state `Node`.
+4. `env:Role` — **optional**, URI of the role the node was performing when the fault occurred.
+5. `env:Detail` — **optional**, contains application details if applicable.
 
-Thứ tự này thuộc **SOAP 1.2 message construct**, không phải cách đặt tên tự do của serializer. `Code` và `Reason` thuộc namespace Envelope; các detail entries ứng dụng thường thuộc namespace của hợp đồng nghiệp vụ.
+This order comes from the **SOAP 1.2 message construct**, not arbitrary serializer naming. `Code` and `Reason` belong to the Envelope namespace; application detail entries typically belong to the business contract's namespace.
 
-### 3.2. Các SOAP 1.2 fault codes chuẩn
+### 3.2. Standard SOAP 1.2 Fault Codes
 
-| `env:Code/env:Value` | Diễn giải | Tình huống |
+| `env:Code/env:Value` | Interpretation | Scenario |
 | --- | --- | --- |
-| `env:VersionMismatch` | Phiên bản Envelope không tương thích | Sender gửi SOAP 1.1 vào node chỉ hỗ trợ 1.2 |
-| `env:MustUnderstand` | Header bắt buộc không được hiểu/xử lý | Node nhận header mới với mustUnderstand |
-| `env:DataEncodingUnknown` | Node không nhận biết encoding được chỉ định | Nội dung dùng encodingStyle không hỗ trợ |
-| `env:Sender` | Request/message chứa lỗi hoặc thiếu thông tin cần thiết | Invalid XML, auth/request issue |
-| `env:Receiver` | Node xử lý thất bại do tình trạng bên nhận/hạ tầng | Backend unavailable |
+| `env:VersionMismatch` | Incompatible Envelope version | Sender sends SOAP 1.1 to a 1.2-only node |
+| `env:MustUnderstand` | Mandatory Header not understood/processed | Node receives an unknown header with `mustUnderstand` |
+| `env:DataEncodingUnknown` | Node does not recognize specified encoding | Content uses an unsupported `encodingStyle` |
+| `env:Sender` | Request/message contains an error or lacks required info | Invalid XML, auth/request issue |
+| `env:Receiver` | Node failed due to receiver/infrastructure condition | Backend unavailable |
 
-`Sender` không đồng nghĩa HTTP 400 trong mọi môi trường; `Receiver` không hứa retry sẽ thành công. Client cần kết hợp **fault detail đã định nghĩa, tính idempotent của thao tác, timeout và trạng thái nghiệp vụ**, không chỉ nhìn một QName lỗi.
+`Sender` is not synonymous with HTTP 400 in every environment; `Receiver` does not promise a retry will succeed. Clients must combine **defined fault detail, operation idempotency, timeouts, and business state**, rather than looking at a single fault QName.
 
-### 3.3. QName là danh tính cho Code/Subcode
+### 3.3. QName Is the Identity for Code/Subcode
 
-`env:Code/env:Value` dùng QName của **nhóm lỗi SOAP chuẩn**. Các `env:Subcode/env:Value` dùng `xs:QName` cho phân loại chi tiết, thường thuộc namespace tính năng/ứng dụng. Hai giá trị:
+`env:Code/env:Value` uses a QName from the **standard SOAP fault group**. `env:Subcode/env:Value` uses `xs:QName` for detailed classification, usually within a feature/application namespace. These two values:
 
 ~~~xml
 <env:Value xmlns:a="urn:example:orders:fault:v1">a:InvalidQuantity</env:Value>
 ~~~
 
-và
+and
 
 ~~~xml
 <env:Value xmlns:b="urn:example:orders:fault:v1">b:InvalidQuantity</env:Value>
 ~~~
 
-là **cùng QName**, dù prefix `a` và `b` khác nhau. Ngược lại, cùng local name `InvalidQuantity` trong namespace v1 và v2 là hai mã khác nhau.
+are **the same QName**, even though prefixes `a` and `b` differ. Conversely, the same local name `InvalidQuantity` in namespace v1 vs v2 represents two distinct codes.
 
-## 4. Actor, Node và Role: ba thông tin dễ bị nhầm
+## 4. Actor, Node, and Role: Three Easily Confused Concepts
 
-### 4.1. Fault actor trong SOAP 1.1
+### 4.1. `faultactor` in SOAP 1.1
 
-`faultactor` định danh bằng URI **SOAP node đã tạo lỗi** trong message path. Một SOAP intermediary như gateway có thể thực hiện nhiệm vụ chuyển tiếp, xử lý header hoặc ghi log, và có thể là nguồn phát fault. Trong SOAP 1.1, node trung gian **không phải ultimate destination** phải cung cấp `faultactor` khi tạo Fault. Ultimate destination **có thể** cung cấp nhưng không bắt buộc.
+`faultactor` identifies by URI the **SOAP node that generated the fault** along the message path. A SOAP intermediary such as a gateway may forward messages, process headers, or log traffic, and can be the fault source. In SOAP 1.1, an intermediary node **other than the ultimate destination** must supply `faultactor` when generating a Fault. The ultimate destination **may** supply it, though it is not required.
 
-`faultactor` **không phải**:
+`faultactor` **is not**:
 
-- Người dùng, actor trong UML hay tên business role.
-- Một `correlationId` hoặc `requestId`.
-- Tên method `@Endpoint`.
-- Giá trị SOAPAction.
-- Đương nhiên là URL công khai của server.
+- A user, a UML actor, or a business role name.
+- A `correlationId` or `requestId`.
+- An `@Endpoint` method name.
+- A `SOAPAction` value.
+- Necessarily the server's public URL.
 
-Giá trị chỉ nên được công bố nếu định danh URI phù hợp với kiến trúc và chính sách tiết lộ topology của hệ thống.
+Its value should only be published if the URI identifier aligns with the system's architecture and topology disclosure policy.
 
-### 4.2. SOAP 1.2 chia thành Node và Role
+### 4.2. SOAP 1.2 Splits into `Node` and `Role`
 
-SOAP 1.2 làm rõ hai khái niệm:
+SOAP 1.2 clarifies two distinct concepts:
 
-| Trường | Câu hỏi trả lời | Điều kiện |
+| Field | Question it answers | Condition |
 | --- | --- | --- |
-| `env:Node` | **Nút SOAP nào** tạo Fault? | URI của SOAP node; bắt buộc với node không phải ultimate receiver |
-| `env:Role` | Nút đó đang hành động với **SOAP role nào** khi lỗi xảy ra? | URI role thuộc tập vai trò node đã nhận |
-| `env:Code` | Lỗi thuộc **nhóm nào**? | QName chuẩn `Sender`/`Receiver`/... |
-| `env:Subcode` | Lỗi thuộc **phân nhóm nào** trong bối cảnh Code? | QName phân cấp, tùy chọn |
-| `env:Detail` | Có **dữ liệu lỗi ứng dụng** nào phù hợp để client sử dụng? | Contract/public disclosure policy |
+| `env:Node` | **Which SOAP node** generated the Fault? | URI of the SOAP node; required for non-ultimate receivers |
+| `env:Role` | Which **SOAP role** was that node acting in when the fault occurred? | Role URI from the set of roles the node assumed |
+| `env:Code` | Which **category** does the error belong to? | Standard QName `Sender`/`Receiver`/... |
+| `env:Subcode` | Which **subcategory** under Code? | Hierarchical QName, optional |
+| `env:Detail` | What **application error data** is appropriate for the client? | Contract/public disclosure policy |
 
-`Role` có quan hệ với quy tắc nhắm đích SOAP Header qua role URI, nhưng **không phải thuộc tính `env:role` trên Header**: đây là **một phần tử con của Fault** mô tả role của node lúc lỗi phát sinh. `Node` và `Role` cũng **không tự xác thực danh tính** hoặc chứng chỉ của node; chúng là thông tin do phía gửi Fault công bố và chỉ đáng tin trong phạm vi các cơ chế bảo mật tương ứng.
+`Role` relates to SOAP Header targeting rules via role URIs, yet it **is not the `env:role` attribute on a Header**: it is **a child element of Fault** describing the role the node held when the fault arose. `Node` and `Role` also **do not authenticate identity** or certificates on their own; they are claims emitted by the Fault sender and are only trustworthy within the bounds of the corresponding security mechanisms.
 
-### 4.3. Một ví dụ với gateway và backend
+### 4.3. Example with Gateway and Backend
 
 ~~~mermaid
 flowchart LR
     A["SOAP Client"] --> B["SOAP Gateway<br/>Node A"]
     B --> C["Orders Backend<br/>Node B"]
-    B -. "Header không hiểu<br/>MustUnderstand Fault" .-> A
-    C -. "Business rule Fault<br/>hoặc Receiver Fault" .-> B
-    B -. "Chuyển Fault theo hợp đồng" .-> A
+    B -. "Unrecognized Header<br/>MustUnderstand Fault" .-> A
+    C -. "Business rule Fault<br/>or Receiver Fault" .-> B
+    B -. "Forwards Fault per contract" .-> A
 ~~~
 
-Nếu **gateway** tạo Fault do không hiểu Header bắt buộc, URI nguồn nên chỉ đến gateway (theo policy). Nếu **backend** tạo Fault sau khi xử lý Body, backend có thể là Node phát lỗi; gateway không nên sửa nguồn phát một cách gây nhầm. Nếu gateway tự tạo một Fault mới từ lỗi backend, đó lại là một quyết định thiết kế có thể thay đổi Node/Role và Detail, phải được review.
+If the **gateway** raises a Fault because it does not understand a mandatory Header, the source URI should point to the gateway (per policy). If the **backend** raises a Fault after processing the Body, the backend may be the faulting Node; the gateway should not rewrite the source in a misleading way. If the gateway synthesizes a brand-new Fault from a backend error, that is a design decision affecting Node/Role and Detail and must be reviewed.
 
-## 5. Subcode: phân cấp lỗi trong SOAP 1.2
+## 5. Subcode: Error Hierarchy in SOAP 1.2
 
-SOAP 1.2 cho phép `Code` chứa một `Subcode`; mỗi `Subcode` lại có thể chứa `Subcode` khác. Các giá trị sâu hơn **làm rõ** mã ở tầng trước.
+SOAP 1.2 allows `Code` to contain a `Subcode`; each `Subcode` can contain another `Subcode`. Deeper values **refine** the preceding code.
 
 ~~~text
 env:Sender                         ← top-level Code
@@ -250,7 +250,7 @@ env:Sender                         ← top-level Code
         └── ord:InvalidQuantity   ← Subcode #2
 ~~~
 
-XML tương ứng:
+Corresponding XML:
 
 ~~~xml
 <env:Code xmlns:env="http://www.w3.org/2003/05/soap-envelope"
@@ -265,44 +265,44 @@ XML tương ứng:
 </env:Code>
 ~~~
 
-### 5.1. Khi nào nên dùng subcode?
+### 5.1. When Should Subcode Be Used?
 
-Phù hợp khi nhiều bên cùng dùng SOAP 1.2 và muốn mô tả **phân loại lỗi có namespace, phân cấp**:
+Suitable when all parties use SOAP 1.2 and want a **namespaced, hierarchical error taxonomy**:
 
 - `Sender → InvalidOrder → InvalidQuantity`.
-- `Sender → SecurityPolicy → TokenExpired`, nếu security profile cho phép công bố.
-- `Receiver → DependencyUnavailable`, nếu muốn client nhận một nhóm lỗi hạ tầng có nghĩa.
+- `Sender → SecurityPolicy → TokenExpired`, if the security profile permits disclosing it.
+- `Receiver → DependencyUnavailable`, if you want clients to receive a meaningful infrastructure error group.
 
-Không phải lúc nào cũng nên đưa toàn bộ lỗi nội bộ vào subcode. Subcode là **thông tin trên đường truyền**: client/gateway có thể dùng để quyết định luồng xử lý và nó có thể làm lộ cấu trúc hệ thống. Chỉ công bố các mã đã được duyệt, có chính sách versioning.
+Not every internal error should be pushed into a subcode. Subcode is **on-the-wire information**: clients/gateways may branch on it, and it can expose system structure. Only publish approved codes with a versioning policy.
 
-### 5.2. Vì sao subcode không thay cho detail?
+### 5.2. Why Subcode Does Not Replace Detail
 
-| Mục tiêu | Subcode | Detail |
+| Goal | Subcode | Detail |
 | --- | --- | --- |
-| Xác định phân loại lỗi | Rất phù hợp | Có thể chứa thêm mã |
-| Truyền ID/correlation ID | Không phù hợp | Có thể chứa trường đã schema hóa |
-| Truyền nhiều field violations | Không phù hợp | Phù hợp với mô hình lỗi có cấu trúc |
-| Client làm branching theo mã | Có thể dùng QName subcode | Có thể dùng `code` trong detail |
-| Chứa dữ liệu nghiệp vụ nhiều trường | Không | Có |
-| Có trong SOAP 1.1? | **Không có cấu trúc Subcode chuẩn** | Có `detail` |
+| Identify error classification | Very suitable | Can also hold a code |
+| Convey IDs/correlation ID | Unsuitable | Can carry schema-defined fields |
+| Convey multiple field violations | Unsuitable | Fits a structured error model |
+| Client branching by code | Can use Subcode QName | Can use `code` inside detail |
+| Carry multi-field business data | No | Yes |
+| Available in SOAP 1.1? | **No standard Subcode structure** | Has `detail` |
 
-Trong hệ thống phải hỗ trợ **cả SOAP 1.1 và 1.2**, thường hợp lý khi **public business error code vẫn nằm trong `detail`/`Detail`**, và dùng SOAP 1.2 Subcode như một lớp phân loại bổ sung. Như vậy client 1.1 không bị thiếu mã ứng dụng quan trọng.
+In systems that must support **both SOAP 1.1 and 1.2**, it is usually sensible to **keep the public business error code inside `detail`/`Detail`**, and use SOAP 1.2 Subcode as an additional classification layer. That way, SOAP 1.1 clients do not miss critical application codes.
 
-### 5.3. Lưu ý về tính tương thích
+### 5.3. Compatibility Considerations
 
-Khi một client chưa biết `ord:InvalidQuantity`, nó vẫn có thể hiểu nhóm `env:Sender` nếu xử lý theo contract đã thống nhất. Tuy nhiên, SOAP 1.2 quy định một node phải hiểu các fault codes trong chuỗi trước khi diễn giải `Detail` đúng bối cảnh. Vì vậy:
+When a client does not recognize `ord:InvalidQuantity`, it can still understand `env:Sender` if handled under an agreed contract. However, SOAP 1.2 specifies that a node must understand the fault codes in the chain to interpret `Detail` in the right context. Therefore:
 
-- Công bố danh sách subcodes mà client cần hiểu.
-- Có chính sách xử lý subcode mới/không nhận diện, thay vì âm thầm coi mọi lỗi giống nhau.
-- Không thêm subcode bắt buộc mới vào hợp đồng đang chạy nếu chưa kiểm thử client cũ.
-- Giữ top-level `Code` đúng nhóm lỗi.
-- Dùng QName-aware XML handling, không so chữ `ord:InvalidQuantity`.
+- Publish the list of subcodes clients are expected to understand.
+- Define a policy for handling new/unrecognized subcodes instead of silently treating all errors identically.
+- Do not introduce new mandatory subcodes into a live contract without testing older clients.
+- Keep the top-level `Code` in the accurate fault category.
+- Use QName-aware XML handling, never matching the literal string `ord:InvalidQuantity`.
 
-## 6. Reason và faultstring không phải mã máy đọc được
+## 6. `Reason` and `faultstring` Are Not Machine-Readable Codes
 
-Trong SOAP 1.1, `faultstring` là một chuỗi giải thích bắt buộc. Trong SOAP 1.2, `Reason` chứa **ít nhất một** `Text`, mỗi `Text` có thuộc tính `xml:lang` bắt buộc; nhiều `Text` có thể cung cấp các ngôn ngữ khác nhau.
+In SOAP 1.1, `faultstring` is a single required explanation string. In SOAP 1.2, `Reason` contains **at least one** `Text` element, each with a required `xml:lang` attribute; multiple `Text` elements can supply different languages.
 
-Ví dụ SOAP 1.2:
+SOAP 1.2 example:
 
 ~~~xml
 <env:Reason xmlns:env="http://www.w3.org/2003/05/soap-envelope">
@@ -311,49 +311,49 @@ Ví dụ SOAP 1.2:
 </env:Reason>
 ~~~
 
-`Reason`/**`faultstring`** dành cho người đọc, **không dành cho việc phân nhánh thuật toán**. Không nên viết client:
+`Reason`/**`faultstring`** is meant for human readers, **not for algorithmic branching**. Never write client code like:
 
 ~~~java
-// KHÔNG NÊN: thay ngôn ngữ hoặc câu chữ là logic hỏng.
-if (fault.getFaultStringOrReason().contains("không hợp lệ")) {
+// DO NOT DO THIS: changing language or wording breaks logic.
+if (fault.getFaultStringOrReason().contains("invalid")) {
     retryWithDifferentData();
 }
 ~~~
 
-Thay vào đó, dùng fault `Code`/`Subcode` hoặc mã ứng dụng trong detail, theo mức cam kết của hợp đồng.
+Instead, use the fault `Code`/`Subcode` or the application code in `detail`, according to the level guaranteed by the contract.
 
-### 6.1. Quy tắc viết thông điệp có thể công bố
+### 6.1. Rules for Writing Publishable Messages
 
-Một reason tốt:
+A good reason is:
 
-- Ngắn, đủ để người vận hành nhận biết **nhóm lỗi**.
-- Không chứa stack trace, SQL, địa chỉ nội bộ, private key, token hoặc PII.
-- Không echo raw XML validation messages chưa qua duyệt.
-- Có chính sách localization; client **không** dựa trên wording.
+- Concise, sufficient for an operator to identify the **error category**.
+- Free of stack traces, SQL, internal addresses, private keys, tokens, or PII.
+- Does not echo unvetted raw XML validation messages.
+- Follows a localization policy; clients **never** depend on wording.
 
-Một reason an toàn cho lỗi server có thể là “Dịch vụ tạm thời không thể xử lý yêu cầu”. Log nội bộ (được phân quyền) giữ diagnostic chi tiết và correlation ID để truy vết, không phải public Fault.
+A safe reason for a server fault might be "Service is temporarily unable to process the request". Internal logs (access-controlled) store detailed diagnostics and correlation IDs for tracing—not the public Fault.
 
-### 6.2. SOAP 1.1 và ngôn ngữ
+### 6.2. SOAP 1.1 and Languages
 
-SOAP 1.1 `faultstring` không có cấu trúc `Reason/Text` đa ngôn ngữ như SOAP 1.2. Ứng dụng có thể dùng convention về ngôn ngữ hoặc attribute tùy lựa chọn interoperable, nhưng **không mặc định** client 1.1 hiểu cách SOAP 1.2 cung cấp nhiều translations. Nếu yêu cầu đa ngôn ngữ nghiêm ngặt, hãy định nghĩa cách chọn ngôn ngữ trong contract và test client thật.
+SOAP 1.1 `faultstring` does not have SOAP 1.2's multilingual `Reason/Text` structure. Applications may adopt language conventions or interoperable attribute choices, yet **must not assume** SOAP 1.1 clients understand SOAP 1.2's multi-translation layout. If strict multilingual support is required, define language selection in the contract and test with real clients.
 
-## 7. Detail: thông tin lỗi nghiệp vụ có cấu trúc
+## 7. `Detail`: Structured Business Error Information
 
-`detail` trong SOAP 1.1 và `env:Detail` trong SOAP 1.2 là nơi đặt **các phần tử lỗi thuộc hợp đồng ứng dụng**, ví dụ mã lỗi, trường không hợp lệ và correlation ID. Nếu đã định nghĩa trong XSD/WSDL, client có thể giải mã chi tiết lỗi bằng JAXB hoặc một SOAP stack khác, thay vì so text của `faultstring` hay `Reason`.
+`detail` in SOAP 1.1 and `env:Detail` in SOAP 1.2 hold **contracted application error elements**, such as error codes, invalid fields, and correlation IDs. Once defined in XSD/WSDL, clients can decode error details via JAXB or another SOAP stack instead of parsing text from `faultstring` or `Reason`.
 
-### 7.1. XSD minh họa cho fault detail
+### 7.1. Illustrative XSD for Fault Detail
 
-Một dịch vụ Orders có thể thống nhất một global element:
+An Orders service can agree on a global element:
 
 ~~~xml
 <ord:OrderFault xmlns:ord="urn:example:orders:fault:v1">
   <ord:code>INVALID_QUANTITY</ord:code>
-  <ord:message>Số lượng phải lớn hơn 0</ord:message>
+  <ord:message>Quantity must be greater than 0</ord:message>
   <ord:correlationId>corr-1052</ord:correlationId>
 </ord:OrderFault>
 ~~~
 
-Trong SOAP 1.1, element nằm bên trong `<detail>`; trong SOAP 1.2, nằm bên trong `<env:Detail>`. **QName của `OrderFault` không đổi** giữa hai phiên bản. XSD cho fragment này:
+In SOAP 1.1, the element sits inside `<detail>`; in SOAP 1.2, inside `<env:Detail>`. **The QName of `OrderFault` does not change** between the two versions. XSD for this fragment:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -386,31 +386,31 @@ Trong SOAP 1.1, element nằm bên trong `<detail>`; trong SOAP 1.2, nằm bên 
 </xs:schema>
 ~~~
 
-Trong production, hãy giới hạn độ dài `message`/`correlationId`, kiểm soát những mã được phép xuất bản và có chính sách mở rộng enum tương thích. Ví dụ mô tả **public fault model**, không phải nơi lưu toàn bộ dữ liệu nội bộ để debug.
+In production, bound the length of `message`/`correlationId`, control which codes are permitted for publication, and maintain a backward-compatible enum extension policy. This example shows a **public fault model**, not a place to store full internal debug dumps.
 
-### 7.2. Detail không phải “dump exception”
+### 7.2. Detail Is Not an "Exception Dump"
 
-Một exception nội bộ có thể chứa:
+An internal exception might contain:
 
 ~~~text
 org.hibernate.exception.ConstraintViolationException:
 unique index orders_buyer_request failed at db-internal-03
 ~~~
 
-Không nên marshal chuỗi đó vào SOAP Fault. Nếu lỗi có ý nghĩa nghiệp vụ đã xác định, hãy ánh xạ thành `REQUEST_ID_CONFLICT` và một thông điệp công khai đã duyệt. Nếu lỗi chưa phân loại, dùng mã chung như `UNEXPECTED_ERROR`, lưu diagnostic (đã che dữ liệu) vào telemetry bảo vệ và cung cấp correlation ID.
+Do not marshal that string into a SOAP Fault. If the error has a defined business meaning, map it to `REQUEST_ID_CONFLICT` with an approved public message. If unclassified, use a generic code such as `UNEXPECTED_ERROR`, store (masked) diagnostics in protected telemetry, and return a correlation ID.
 
-**Điểm khác biệt quan trọng:** SOAP 1.1 có quy tắc `detail` liên quan việc xử lý Body; theo tiêu chuẩn, `detail` phải có khi nội dung Body không xử lý thành công và không dùng cho lỗi thuộc Header. Trong SOAP 1.2, `Detail` là tùy chọn và **sự có mặt hoặc vắng mặt không nói được những phần nào của message đã được xử lý**. Không suy diễn trạng thái transaction từ việc có `Detail`.
+**Key distinction:** SOAP 1.1 ties `detail` rules to Body processing; per spec, `detail` must be present when Body contents failed processing and must not be used for Header errors. In SOAP 1.2, `Detail` is optional and **its presence or absence says nothing about which parts of the message were processed**. Never infer transaction status from the presence of `Detail`.
 
-### 7.3. Detail so với Header
+### 7.3. Detail vs. Header
 
-SOAP Header có thể mang `wsse:Security`, `wsa:Action` hoặc `CorrelationId`, còn `Detail` nằm dưới SOAP Fault trong **Body**. Với lỗi WS-Security, không được công bố raw token, certificate private material hoặc thông điệp parser chỉ để “giải thích detail”. Hãy tôn trọng policy bảo mật và quy tắc xử lý Header của phiên bản SOAP đang dùng.
+A SOAP Header can carry `wsse:Security`, `wsa:Action`, or `CorrelationId`, while `Detail` resides under SOAP Fault inside the **Body**. For WS-Security errors, never publish raw tokens, certificate private material, or parser diagnostics just to "explain the detail". Respect the security policy and Header processing rules of the active SOAP version.
 
-## 8. Công bố WSDL fault khi dùng contract-first
+## 8. Publishing WSDL Faults in Contract-First Design
 
-XSD có `OrderFault` **không tự khiến server phát lỗi theo element này**. Nếu đối tác cần typed fault, WSDL 1.1 có thể khai báo:
+Having `OrderFault` in XSD **does not automatically make the server emit faults using that element**. If partners need typed faults, WSDL 1.1 can declare:
 
 ~~~xml
-<!-- Fragment: wsdl, soap, tns, ord đã được khai báo đúng namespace. -->
+<!-- Fragment: wsdl, soap, tns, ord have proper namespaces declared. -->
 <wsdl:message name="OrderFaultMessage">
   <wsdl:part name="fault" element="ord:OrderFault"/>
 </wsdl:message>
@@ -425,7 +425,7 @@ XSD có `OrderFault` **không tự khiến server phát lỗi theo element này*
 </wsdl:portType>
 
 <wsdl:binding name="OrdersSoap11Binding" type="tns:OrdersPortType">
-  <!-- Đã lược soap:binding và input/output binding. -->
+  <!-- soap:binding and input/output bindings omitted. -->
   <wsdl:operation name="SubmitOrder">
     <wsdl:fault name="OrderFault">
       <soap:fault name="OrderFault" use="literal"/>
@@ -434,53 +434,53 @@ XSD có `OrderFault` **không tự khiến server phát lỗi theo element này*
 </wsdl:binding>
 ~~~
 
-Đây là fragment **không phải WSDL hoàn chỉnh**. Khi triển khai, phải có `wsdl:definitions`, `wsdl:types`/`xs:import` cho fault namespace, request/response messages, SOAP binding và service port tương ứng.
+This is a fragment, **not a complete WSDL**. When deploying, you must include `wsdl:definitions`, `wsdl:types`/`xs:import` for the fault namespace, request/response messages, SOAP binding, and the corresponding service port.
 
-| Thành phần | Công việc | Không tự thực hiện |
+| Component | Job | Does NOT automatically |
 | --- | --- | --- |
-| XSD `OrderFault` | Mô tả QName và kiểu XML trong Detail | Không bắt exception Java |
-| `wsdl:fault` / `soap:fault` | Công bố lỗi trong interface/binding | Không tạo Fault ở runtime |
-| `InvalidOrderException` | Biểu diễn lỗi ở application layer | Không quyết định SOAP code |
-| `EndpointExceptionResolver` | Ánh xạ exception thành SOAP Fault | Cần customization để tạo typed Detail |
-| `SoapFaultDetail` + JAXB | Viết XML detail theo schema | Không tự quyết định retry/security policy |
+| XSD `OrderFault` | Describes QName and XML type in Detail | Catch Java exceptions |
+| `wsdl:fault` / `soap:fault` | Publishes the fault in interface/binding | Generate Faults at runtime |
+| `InvalidOrderException` | Represents error at the application layer | Decide the SOAP code |
+| `EndpointExceptionResolver` | Maps exceptions to SOAP Faults | Needs customization to produce typed Detail |
+| `SoapFaultDetail` + JAXB | Writes schema-compliant XML detail | Decide retry/security policies |
 
-Với SOAP 1.2 trong WSDL 1.1, extension binding dùng `soap12:binding`/`soap12:fault` của SOAP 1.2, không copy nguyên SOAP 1.1 binding rồi chỉ đổi Envelope ở runtime.
+For SOAP 1.2 in WSDL 1.1, binding extensions use SOAP 1.2's `soap12:binding`/`soap12:fault` rather than copying a SOAP 1.1 binding verbatim and merely swapping the Envelope at runtime.
 
-### 8.1. WSDL tĩnh và WSDL sinh động
+### 8.1. Static WSDL vs. Dynamically Generated WSDL
 
-`DefaultWsdl11Definition` có thể suy ra operation dựa trên các global elements có hậu tố `Request`/`Response`. Việc thêm `OrderFault` vào XSD **không bảo đảm** framework tự tạo mọi `wsdl:fault` và `soap:fault` theo chính sách exception nghiệp vụ của bạn. Nếu hợp đồng đã được đối tác duyệt, cân nhắc WSDL tĩnh hoặc kiểm thử tự động nội dung WSDL sinh động để phát hiện thay đổi khi nâng phiên bản.
+`DefaultWsdl11Definition` can infer operations from global elements ending in `Request`/`Response`. Adding `OrderFault` to XSD **does not guarantee** the framework generates every `wsdl:fault` and `soap:fault` according to your business exception policy. Once a contract is approved by partners, consider a static WSDL or automated tests on generated WSDL output to catch unexpected changes across upgrades.
 
-### 8.2. Versioning fault contract
+### 8.2. Versioning the Fault Contract
 
-Các thay đổi có thể phá vỡ client cũ: đổi namespace hoặc local name của `OrderFault`, đổi mã public `INVALID_QUANTITY`, biến field tùy chọn thành bắt buộc, đổi SOAP fault classification hoặc thêm `Subcode` mà client chưa hỗ trợ. Hãy kiểm thử **client cũ → server mới** và client mới → server cũ theo chính sách khả năng tương thích.
+Changes that can break existing clients: changing the namespace or local name of `OrderFault`, renaming public code `INVALID_QUANTITY`, making an optional field required, changing SOAP fault classification, or adding a `Subcode` that clients do not yet support. Test **old client → new server** and new client → old server per your compatibility policy.
 
-## 9. Spring-WS API: tạo và đọc Fault theo SOAP version
+## 9. Spring-WS API: Creating and Reading Faults by SOAP Version
 
-Spring-WS cung cấp các abstraction:
+Spring-WS provides these abstractions:
 
-| API | Trách nhiệm |
+| API | Responsibility |
 | --- | --- |
-| `SoapMessage.getSoapBody()` | Lấy SOAP Body |
-| `SoapBody.hasFault()` / `getFault()` | Kiểm tra/lấy Fault hiện có |
-| `SoapBody.addClientOrSenderFault(reason, locale)` | Tạo `Client` (1.1) hoặc `Sender` (1.2) |
-| `SoapBody.addServerOrReceiverFault(reason, locale)` | Tạo `Server` (1.1) hoặc `Receiver` (1.2) |
-| `SoapBody.addMustUnderstandFault(...)` | Tạo lỗi `MustUnderstand` |
-| `SoapBody.addVersionMismatchFault(...)` | Tạo lỗi `VersionMismatch` |
-| `SoapFault.getFaultCode()` | QName fault code cấp trên |
-| `SoapFault.getFaultStringOrReason()` | Chuỗi 1.1 hoặc reason mặc định 1.2 |
-| `SoapFault.getFaultActorOrRole()` | Actor 1.1 hoặc Role 1.2 |
-| `SoapFault.setFaultActorOrRole(uri)` | Gán Actor hoặc Role theo phiên bản |
-| `SoapFault.getFaultDetail()` / `addFaultDetail()` | Đọc/tạo Detail |
-| `Soap12Fault.addFaultSubcode(QName)` | Thêm một Subcode SOAP 1.2 |
-| `Soap12Fault.getFaultSubcodes()` | Các Subcode theo thứ tự từ trên xuống |
-| `Soap12Fault.setFaultNode(uri)` | Đặt Node SOAP 1.2 |
-| `Soap12Fault.setFaultReasonText(locale, text)` | Thêm/sửa một Reason/Text theo ngôn ngữ |
+| `SoapMessage.getSoapBody()` | Retrieve SOAP Body |
+| `SoapBody.hasFault()` / `getFault()` | Check/retrieve existing Fault |
+| `SoapBody.addClientOrSenderFault(reason, locale)` | Create `Client` (1.1) or `Sender` (1.2) |
+| `SoapBody.addServerOrReceiverFault(reason, locale)` | Create `Server` (1.1) or `Receiver` (1.2) |
+| `SoapBody.addMustUnderstandFault(...)` | Create `MustUnderstand` fault |
+| `SoapBody.addVersionMismatchFault(...)` | Create `VersionMismatch` fault |
+| `SoapFault.getFaultCode()` | Top-level fault code QName |
+| `SoapFault.getFaultStringOrReason()` | 1.1 string or default 1.2 reason |
+| `SoapFault.getFaultActorOrRole()` | 1.1 Actor or 1.2 Role |
+| `SoapFault.setFaultActorOrRole(uri)` | Set Actor or Role per version |
+| `SoapFault.getFaultDetail()` / `addFaultDetail()` | Read/create Detail |
+| `Soap12Fault.addFaultSubcode(QName)` | Add a SOAP 1.2 Subcode |
+| `Soap12Fault.getFaultSubcodes()` | Subcodes in top-down order |
+| `Soap12Fault.setFaultNode(uri)` | Set SOAP 1.2 Node |
+| `Soap12Fault.setFaultReasonText(locale, text)` | Add/update a Reason/Text for a locale |
 
-`Soap12Fault` kế thừa `SoapFault` nhưng mở rộng API cho Node và Subcode. `Soap11Fault` không có các trường SOAP 1.2 này. Trong Java, `QName` vẫn nằm ở `javax.xml.namespace.QName` kể cả khi JAXB API của Spring Boot 3+ là `jakarta.xml.bind`.
+`Soap12Fault` extends `SoapFault` with APIs for Node and Subcode. `Soap11Fault` does not have those SOAP 1.2 fields. In Java, `QName` remains in `javax.xml.namespace.QName` even when Spring Boot 3+ uses `jakarta.xml.bind` for JAXB APIs.
 
-### 9.1. Ví dụ tạo Fault bằng `SoapBody`
+### 9.1. Example: Creating a Fault with `SoapBody`
 
-Giả sử `response` là một `SoapMessage` chưa có payload thành công:
+Assuming `response` is a `SoapMessage` without a success payload yet:
 
 ~~~java
 import java.util.Locale;
@@ -517,7 +517,7 @@ public final class OrderFaultWriter {
             soap12.setFaultReasonText(
                 Locale.ENGLISH, "Invalid order request");
 
-            // Chỉ đặt khi biết đúng node URI và SOAP role.
+            // Set only when the node URI and SOAP role are known accurately.
             // soap12.setFaultNode("urn:example:orders:gateway");
             // soap12.setFaultActorOrRole(
             //   "http://www.w3.org/2003/05/soap-envelope/role/next");
@@ -527,13 +527,13 @@ public final class OrderFaultWriter {
 }
 ~~~
 
-`addClientOrSenderFault` chọn fault code chuẩn cho phiên bản SOAP hiện tại. Việc gọi `addFaultSubcode` hai lần chỉ áp dụng khi đối tượng thực là `Soap12Fault`, giúp biểu diễn phân cấp lỗi; kiểm tra XML thực tế vì provider có thể dùng prefix khác nhau.
+`addClientOrSenderFault` picks the standard fault code for the active SOAP version. Calling `addFaultSubcode` twice applies only when the actual instance is `Soap12Fault`, expressing a fault hierarchy; inspect the actual XML since providers may choose different prefixes.
 
-Ví dụ này minh họa **API tạo fault trực tiếp**, không khuyến nghị endpoint nghiệp vụ nào cũng tự dựng Fault. Trong `@Endpoint` contract-first, thường để endpoint trả JAXB response hoặc ném exception, và tầng exception resolver/interceptor xử lý fault.
+This example illustrates **the direct fault-creation API**, not a recommendation for every business endpoint to build Faults manually. In contract-first `@Endpoint`s, endpoints normally return a JAXB response or throw an exception, letting the exception resolver/interceptor layer build the fault.
 
-### 9.2. Viết Detail bằng JAXB/OXM
+### 9.2. Writing Detail with JAXB/OXM
 
-Giả sử `OrderFault` là JAXB root class (hoặc `JAXBElement<OrderFaultType>`), đúng XSD mục 7:
+Assuming `OrderFault` is a JAXB root class (or `JAXBElement<OrderFaultType>`) matching the XSD in section 7:
 
 ~~~java
 import org.springframework.oxm.jaxb.Jaxb2Marshaller;
@@ -548,14 +548,14 @@ public void writeDetail(
     SoapFaultDetail detail = fault.addFaultDetail();
 
     // Marshal root {urn:example:orders:fault:v1}OrderFault
-    // vào nội dung của SOAP 1.1 detail / SOAP 1.2 Detail.
+    // into SOAP 1.1 detail / SOAP 1.2 Detail content.
     marshaller.marshal(orderFaultRoot, detail.getResult());
 }
 ~~~
 
-`orderFaultRoot` phải được JAXB context nhận diện và có QName đúng schema. Không marshal SOAP Envelope vào `Detail`. Một cách khác là `SoapFaultDetail.addFaultDetailElement(QName)` và viết nội dung vào `SoapFaultDetailElement`. **Chọn một cách sinh root**: tránh tạo `OrderFault` trước rồi marshal thêm một `OrderFault` lồng trong nó.
+`orderFaultRoot` must be known to the JAXB context and have the schema-matching QName. Never marshal a SOAP Envelope into `Detail`. Another option is `SoapFaultDetail.addFaultDetailElement(QName)` and writing content into `SoapFaultDetailElement`. **Choose a single way to create the root element**: avoid creating `OrderFault` first and then marshalling another `OrderFault` nested inside it.
 
-### 9.3. Đọc Fault qua API chung
+### 9.3. Reading a Fault via the Common API
 
 ~~~java
 import java.util.Iterator;
@@ -586,7 +586,7 @@ public void inspectFault(SoapMessage message) {
         Iterator<QName> subcodes = soap12.getFaultSubcodes();
         while (subcodes.hasNext()) {
             QName subcode = subcodes.next();
-            // So QName theo URI + localPart, không so prefix.
+            // Compare QName by URI + localPart, not prefix.
         }
     }
 
@@ -598,19 +598,19 @@ public void inspectFault(SoapMessage message) {
         while (entries.hasNext()) {
             SoapFaultDetailElement entry = entries.next();
             QName detailRoot = entry.getName();
-            // Unmarshal entry.getSource() khi QName đúng contract.
+            // Unmarshal entry.getSource() when QName matches contract.
         }
     }
 
-    // mainCode, reason, actorOrRole phục vụ error policy/trace.
+    // mainCode, reason, actorOrRole support error policy/tracing.
 }
 ~~~
 
-`getFaultCode()` ở SOAP 1.2 trả **top-level `Code/Value`**, còn các Subcodes cần đọc qua `getFaultSubcodes()`. `getFaultStringOrReason()` của SOAP 1.2 lấy reason theo locale mặc định; dùng `getFaultReasonText(Locale)` để truy cập bản dịch cụ thể.
+In SOAP 1.2, `getFaultCode()` returns the **top-level `Code/Value`**, while Subcodes are read via `getFaultSubcodes()`. In SOAP 1.2, `getFaultStringOrReason()` returns the reason for the default locale; use `getFaultReasonText(Locale)` to access a specific translation.
 
-### 9.4. Dùng `SoapFaultMappingExceptionResolver`
+### 9.4. Using `SoapFaultMappingExceptionResolver`
 
-Thay vì tạo Fault thủ công trong handler, có thể ánh xạ exception nghiệp vụ:
+Instead of building Faults manually in handlers, business exceptions can be mapped:
 
 ~~~java
 import java.util.Properties;
@@ -631,13 +631,13 @@ public class FaultResolutionConfiguration {
         Properties mappings = new Properties();
         mappings.setProperty(
             InvalidOrderException.class.getName(),
-            "CLIENT,Yêu cầu đặt hàng không hợp lệ");
+            "CLIENT,Invalid order request");
         resolver.setExceptionMappings(mappings);
 
         SoapFaultDefinition fallback = new SoapFaultDefinition();
         fallback.setFaultCode(SoapFaultDefinition.SERVER);
         fallback.setFaultStringOrReason(
-            "Dịch vụ tạm thời không thể xử lý yêu cầu");
+            "Service is temporarily unable to process the request");
         resolver.setDefaultFault(fallback);
 
         return resolver;
@@ -645,14 +645,14 @@ public class FaultResolutionConfiguration {
 }
 ~~~
 
-`InvalidOrderException` là custom exception của ứng dụng. Mã `CLIENT`/`SERVER` trong mapping sẽ được biểu diễn phù hợp SOAP version; hãy xác minh fault XML sau serializer. Resolver này chưa tự thêm `OrderFault` vào `Detail`. Khi cần thêm detail, subcode hoặc Node/Role theo policy, subclass resolver và override `customizeFault(Object endpoint, Exception ex, SoapFault fault)` của `AbstractSoapFaultDefinitionExceptionResolver`.
+`InvalidOrderException` is an application custom exception. `CLIENT`/`SERVER` in the mapping will be rendered according to the SOAP version; verify the serialized fault XML. This resolver does not automatically add `OrderFault` to `Detail`. When you need to add detail, subcodes, or Node/Role per policy, subclass the resolver and override `customizeFault(Object endpoint, Exception ex, SoapFault fault)` from `AbstractSoapFaultDefinitionExceptionResolver`.
 
-Một hệ thống có thể có **nhiều nguồn tạo Fault**: `PayloadValidatingInterceptor` tự phát fault với request sai XSD, `Wss4jSecurityInterceptor` phát lỗi security, `EndpointExceptionResolver` xử lý exception nghiệp vụ, hoặc gateway từ chối request trước khi Spring-WS endpoint mapping. **Không phải mọi lỗi đều đi qua cùng resolver**. Hãy định nghĩa fault policy cho từng nhánh và tránh công bố raw parser/WS-Security diagnostics.
+A system can have **multiple Fault sources**: `PayloadValidatingInterceptor` emits faults for XSD-invalid requests, `Wss4jSecurityInterceptor` emits security faults, `EndpointExceptionResolver` handles business exceptions, or a gateway rejects requests before Spring-WS endpoint mapping. **Not every error passes through the same resolver.** Define a fault policy for each branch and avoid exposing raw parser/WS-Security diagnostics.
 
 
-## 10. SOAP client: nhận Fault khác nhận response thành công
+## 10. SOAP Client: Receiving a Fault Differs from Receiving a Success Response
 
-Một SOAP client dùng `WebServiceTemplate` thường mong unmarshal `SubmitOrderResponse` với lời gọi thành công. Khi server trả SOAP Fault, đường xử lý **khác** và theo cấu hình thường có thể ném `SoapFaultClientException`.
+A SOAP client using `WebServiceTemplate` normally expects to unmarshal `SubmitOrderResponse` on success. When the server returns a SOAP Fault, the execution path **diverges** and, depending on configuration, typically throws `SoapFaultClientException`.
 
 ~~~java
 import javax.xml.namespace.QName;
@@ -668,232 +668,232 @@ public SubmitOrderResult submitSafely(SubmitOrderRequest request) {
         QName code = ex.getFaultCode();
         String reason = ex.getFaultStringOrReason();
 
-        // Đọc ex.getSoapFault().getFaultDetail() nếu có,
-        // xác định QName {urn:example:orders:fault:v1}OrderFault
-        // rồi dùng JAXB unmarshal theo schema/binding tương ứng.
+        // Inspect ex.getSoapFault().getFaultDetail() if present,
+        // verify QName {urn:example:orders:fault:v1}OrderFault,
+        // then unmarshal with JAXB per schema/binding.
         throw mapToIntegrationException(code, reason, ex);
     }
 }
 ~~~
 
-`SubmitOrderResult`, `mapSuccessfulResponse` và `mapToIntegrationException` là application types/methods cần tự hiện thực; đoạn code là khung tích hợp, không phải ví dụ có thể biên dịch độc lập. Nếu XJC sinh `JAXBElement<T>` thay vì `@XmlRootElement`, điều chỉnh request/response wrapper phù hợp.
+`SubmitOrderResult`, `mapSuccessfulResponse`, and `mapToIntegrationException` are application types/methods to implement yourself; the snippet is an integration skeleton, not a standalone compilable example. If XJC generates `JAXBElement<T>` rather than `@XmlRootElement`, adjust the request/response wrapper accordingly.
 
-**Không** ép SOAP Fault thành `SubmitOrderResponse(status="ERROR")` nếu XSD/WSDL quy định Fault là luồng lỗi độc lập. Cũng không phân nhánh dựa trên `reason.contains("Invalid")` vì ngôn ngữ và câu chữ có thể thay đổi.
+**Do not** coerce a SOAP Fault into `SubmitOrderResponse(status="ERROR")` if XSD/WSDL defines Fault as a separate error flow. Also never branch on `reason.contains("Invalid")` because language and phrasing can change.
 
-### 10.1. Lỗi SOAP và lỗi mạng cần chính sách khác nhau
+### 10.1. SOAP Errors and Network Errors Need Different Policies
 
-| Client quan sát được | Thông tin thường có | Điều cần làm |
+| Client observation | Typical information present | Action to take |
 | --- | --- | --- |
-| `Client`/`Sender` Fault | Nhóm lỗi phía message/client | Sửa request/chính sách gọi; xem public fault code |
-| `Server`/`Receiver` Fault | Nhóm lỗi xử lý phía nhận | Retry có kiểm soát nếu operation an toàn |
-| Business `OrderFault.code` | Mã ứng dụng có hợp đồng | Hành động theo error catalog |
-| SOAP 1.2 `Subcode` | Phân loại chi tiết theo QName | Chỉ dựa vào mã đã được định nghĩa |
-| Timeout/connection reset | **Không có kết quả SOAP đáng tin** | Tra cứu trạng thái, retry theo idempotency |
-| TLS/certificate handshake failure | Lỗi transport/trust | Sửa certificate/trust policy, không chờ SOAP Fault |
+| `Client`/`Sender` Fault | Message/client-side fault category | Fix request/call policy; inspect public fault code |
+| `Server`/`Receiver` Fault | Receiver-side processing fault category | Controlled retry if operation is safe |
+| Business `OrderFault.code` | Contracted application code | Act according to error catalog |
+| SOAP 1.2 `Subcode` | QName-based detailed classification | Rely only on defined codes |
+| Timeout/connection reset | **No trustworthy SOAP outcome** | Query status, retry using idempotency |
+| TLS/certificate handshake failure | Transport/trust failure | Fix certificate/trust policy; do not expect a SOAP Fault |
 
-`Receiver` không chứng minh DB đã rollback. Một `SubmitOrder` có thể commit, sau đó gặp lỗi marshalling hoặc đường truyền khiến client chỉ thấy Fault hoặc timeout. Đối với command có tác dụng phụ, phải có `requestId`/idempotency key và operation tra cứu trạng thái theo hợp đồng. **Không tạo requestId mới chỉ vì timeout**.
+`Receiver` does not prove the DB rolled back. A `SubmitOrder` call might commit and then hit a marshalling or network failure, leaving the client with only a Fault or timeout. For commands with side effects, provide a `requestId`/idempotency key and a contracted status lookup operation. **Never generate a new `requestId` simply because of a timeout.**
 
-### 10.2. Client xử lý subcodes không biết trước
+### 10.2. Client Handling Unrecognized Subcodes
 
-Một client SOAP 1.2 nhận `Sender → InvalidOrder → NewBusinessRule` mà chỉ biết `InvalidOrder` cần có chính sách rõ:
+A SOAP 1.2 client receiving `Sender → InvalidOrder → NewBusinessRule` that only knows `InvalidOrder` needs a clear policy:
 
-- Nếu `NewBusinessRule` là mã bắt buộc phải hiểu để xử lý detail, cần nâng client hoặc báo unsupported subcode theo hợp đồng.
-- Nếu hợp đồng cho phép fallback theo nhóm lỗi đã biết, xử lý **không tự động retry nguy hiểm**, và ghi trace để hỗ trợ.
-- Đừng bỏ qua namespace: `InvalidOrder` trong v1 và v2 có thể khác nghĩa.
+- If `NewBusinessRule` is a code that must be understood to interpret the detail, upgrade the client or report an unsupported subcode per contract.
+- If the contract permits falling back to the known error category, handle it **without dangerous automatic retries**, and log a trace for support.
+- Do not ignore namespaces: `InvalidOrder` in v1 and v2 may carry different meanings.
 
-Việc thêm subcode là thay đổi **wire contract**; hãy test backward compatibility trước khi phát hành.
+Adding a subcode is a **wire contract** change; test backward compatibility before releasing.
 
-## 11. Fault, bảo mật XML và WS-Security
+## 11. Faults, XML Security, and WS-Security
 
-SOAP Fault có thể trở thành kênh lộ thông tin nếu ứng dụng copy thẳng Java exception, XML parser diagnostics hoặc dữ liệu xác thực ra client. Cần review **mọi trường**:
+SOAP Faults can become an information-leak channel if the application copies raw Java exceptions, XML parser diagnostics, or authentication details back to clients. Review **every field**:
 
-| Vị trí Fault | Nên công bố | Tránh |
+| Fault location | Safe to publish | Avoid |
 | --- | --- | --- |
-| Top-level fault code | Mã SOAP chuẩn đúng version | Lỗi mơ hồ hoặc custom code không có contract |
-| `Subcode` | QName phân loại đã công bố/version hóa | Internal Java package/class name |
-| `faultstring`/`Reason` | Thông báo chung, không nhạy cảm | `exception.getMessage()`, SQL, stack trace |
-| `detail`/`Detail` | Public code, field được whitelist, correlation ID | Token, dữ liệu thanh toán, PII, raw SOAP |
-| `faultactor`/`Node` | URI định danh nút theo policy | Hostname/IP nội bộ không cần thiết |
-| `Role` | SOAP role URI thực sự đang thực hiện | “admin”, “buyer” hoặc quyền ứng dụng |
-| Telemetry nội bộ | Diagnostic đã che dữ liệu, phân quyền, retention | Raw private keys hoặc credentials |
+| Top-level fault code | Version-accurate standard SOAP code | Ambiguous errors or uncontracted custom codes |
+| `Subcode` | Published/versioned classification QName | Internal Java package/class names |
+| `faultstring`/`Reason` | Generic, non-sensitive message | `exception.getMessage()`, SQL, stack trace |
+| `detail`/`Detail` | Public code, whitelisted fields, correlation ID | Tokens, payment data, PII, raw SOAP |
+| `faultactor`/`Node` | Policy-approved node identifier URI | Unnecessary internal hostnames/IPs |
+| `Role` | Actual SOAP role URI being performed | "admin", "buyer", or app privileges |
+| Internal telemetry | Masked diagnostics, access-controlled, retention-managed | Raw private keys or credentials |
 
-### 11.1. XSD validation không phải xác thực
+### 11.1. XSD Validation Is Not Authentication
 
-Một SOAP Body đúng XSD vẫn có thể mang chữ ký giả mạo, timestamp hết hạn hoặc token sai. `Wss4jSecurityInterceptor` và các thành phần WS-Security phải xác minh signature, token, timestamp và chính sách mã hóa; không coi việc nhìn thấy `wsse:Security` hoặc `Signature` trong XML là đã xác thực.
+An XSD-valid SOAP Body can still carry a forged signature, expired timestamp, or invalid token. `Wss4jSecurityInterceptor` and WS-Security components must verify signatures, tokens, timestamps, and encryption policies; never assume seeing `wsse:Security` or `Signature` in XML means the request is authenticated.
 
-Nếu XML Signature được sử dụng, **node đã được xác minh chữ ký phải là node được JAXB/endpoint xử lý**. Tránh các XPath quá rộng như `//*[local-name()='SubmitOrderRequest']` làm tăng rủi ro signature wrapping và nhầm namespace.
+When XML Signature is used, **the node whose signature was verified must be the exact node processed by JAXB/endpoint**. Avoid overly broad XPaths like `//*[local-name()='SubmitOrderRequest']` that increase signature wrapping risks and namespace confusion.
 
-### 11.2. Không lộ raw validation diagnostics
+### 11.2. Do Not Leak Raw Validation Diagnostics
 
-`PayloadValidatingInterceptor` có thể thêm validation error detail với thông báo từ parser tùy cấu hình. Với API SOAP công bố cho đối tác, cân nhắc `setAddValidationErrorDetail(false)` để không phát raw `SAXParseException` messages. Nếu client cần field-level violations, hãy tạo các lỗi được whitelist, giới hạn số lượng và độ dài, rồi serialize thành fault detail theo XSD.
+`PayloadValidatingInterceptor` can attach validation error details with parser messages depending on configuration. For partner-facing SOAP APIs, consider `setAddValidationErrorDetail(false)` so raw `SAXParseException` messages are not emitted. If clients need field-level violations, produce whitelisted errors bounded in count and length, and serialize them into a schema-defined fault detail.
 
-Với SOAP 1.1 nhớ `detail` có quy tắc gắn với lỗi xử lý Body; với SOAP 1.2 `Detail` tùy chọn và không chứng minh phần Body đã được xử lý hay chưa.
+For SOAP 1.1 remember `detail` has rules tying it to Body processing errors; for SOAP 1.2 `Detail` is optional and does not prove whether the Body was processed.
 
-### 11.3. TLS/mTLS, parser và lỗi trước endpoint
+### 11.3. TLS/mTLS, Parser, and Pre-Endpoint Errors
 
-- **TLS/mTLS:** chain chứng chỉ, hostname, client certificate, truststore và rotation thuộc transport. TLS handshake thất bại có thể xảy ra **trước khi có SOAP message**, nên không có SOAP Fault.
-- **XML parser:** tắt DTD/external entities theo provider, chống XXE, giới hạn size/depth/time để tránh DoS trước validation.
-- **SOAP Header `mustUnderstand`:** SOAP infrastructure có thể tạo protocol fault trước khi vào business endpoint; với SOAP 1.1 không nhét Header-specific diagnostics vào Body `detail`.
-- **Authorization:** dùng principal đã xác thực và resource policy, không dựa trên SOAP `Role`, `Node` hoặc business field caller tự khai.
+- **TLS/mTLS:** certificate chains, hostnames, client certificates, truststores, and rotation belong to transport. TLS handshake failures can occur **before any SOAP message exists**, leaving no SOAP Fault.
+- **XML parser:** disable DTDs/external entities per provider, prevent XXE, and bound size/depth/time to avoid DoS before validation.
+- **SOAP Header `mustUnderstand`:** SOAP infrastructure can raise protocol faults before entering the business endpoint; in SOAP 1.1 do not stuff Header-specific diagnostics into Body `detail`.
+- **Authorization:** rely on the authenticated principal and resource policy, never on SOAP `Role`, `Node`, or caller-asserted business fields.
 
-`EndpointInterceptor` thường chạy **sau khi endpoint mapping tìm được endpoint**. Request sai transport/parse hoặc không có mapping có thể không đi qua interceptor hay business exception resolver. Hãy cấu hình gateway/filter/transport độc lập và kiểm tra từng nhánh fault.
+`EndpointInterceptor` typically runs **after endpoint mapping resolves an endpoint**. Requests failing transport/parsing or lacking a mapping may bypass interceptors and business exception resolvers entirely. Configure gateways/filters/transport independently and test every fault branch.
 
-## 12. Kiểm thử SOAP Fault và khả năng tương thích
+## 12. Testing SOAP Faults and Interoperability
 
-### 12.1. Ma trận kiểm thử
+### 12.1. Test Matrix
 
-| Tình huống | SOAP 1.1 | SOAP 1.2 | Điều cần kiểm tra |
+| Scenario | SOAP 1.1 | SOAP 1.2 | What to verify |
 | --- | --- | --- | --- |
-| XSD request sai | `Client` | `Sender` | Không vào business service |
-| Backend unavailable | `Server` | `Receiver` | Reason chung, không lộ SQL |
-| Header bắt buộc không hiểu | `MustUnderstand` | `MustUnderstand` | SOAP protocol fault |
-| SOAP Envelope phiên bản sai | `VersionMismatch` nếu tạo được Fault | `VersionMismatch` nếu tạo được Fault | Không nhầm với lỗi XSD |
-| Business `INVALID_QUANTITY` | `detail/OrderFault` | `Detail/OrderFault` | QName detail theo XSD |
-| Subcode `InvalidOrder` | Không có Subcode kiểu 1.2 | `Subcode/Value` | Không giả vờ hỗ trợ trong 1.1 |
-| Subcode nested `InvalidQuantity` | Không áp dụng | `Subcode/Subcode/Value` | Thứ tự phân cấp |
-| Reason tiếng Việt/Anh | `faultstring` theo policy | `Text xml:lang` | Locale/encoding |
-| Gateway phát Fault | `faultactor` theo policy | `Node` và `Role` nếu phù hợp | Nguồn và vai trò |
-| Ultimate receiver phát Fault | Actor có thể vắng | Node/Role có thể vắng | Tính tùy chọn |
-| Detail rò token, SQL, nội bộ | Không được có | Không được có | Disclosure/security |
-| Đổi XML prefix, giữ QName | Vẫn đọc đúng | Vẫn đọc đúng | Namespace-aware |
-| Client dùng sai SOAP binding | Fault/transport theo thực tế | Fault/transport theo thực tế | Interoperability |
-| DB commit nhưng response thất lạc | Client có thể timeout | Tương tự | Retry idempotent |
-| Java và .NET client từ WSDL | Đọc business detail | Đọc theo binding 1.2 nếu hỗ trợ | Contract consistency |
+| XSD-invalid request | `Client` | `Sender` | Business service not invoked |
+| Backend unavailable | `Server` | `Receiver` | Generic reason, no SQL leaked |
+| Mandatory header not understood | `MustUnderstand` | `MustUnderstand` | SOAP protocol fault |
+| Wrong SOAP Envelope version | `VersionMismatch` if Fault creatable | `VersionMismatch` if Fault creatable | Not confused with XSD error |
+| Business `INVALID_QUANTITY` | `detail/OrderFault` | `Detail/OrderFault` | Detail QName matches XSD |
+| Subcode `InvalidOrder` | No 1.2-style Subcode | `Subcode/Value` | Do not pretend 1.1 supports it |
+| Nested Subcode `InvalidQuantity` | Not applicable | `Subcode/Subcode/Value` | Hierarchy ordering |
+| Vietnamese/English Reason | `faultstring` per policy | `Text xml:lang` | Locale/encoding |
+| Gateway raises Fault | `faultactor` per policy | `Node` and `Role` if applicable | Source and role |
+| Ultimate receiver raises Fault | Actor may be absent | Node/Role may be absent | Optionality |
+| Detail leaks token, SQL, internals | Must not occur | Must not occur | Disclosure/security |
+| Change XML prefix, keep QName | Still parsed properly | Still parsed properly | Namespace-aware |
+| Client uses wrong SOAP binding | Fault/transport per runtime | Fault/transport per runtime | Interoperability |
+| DB commits but response lost | Client may time out | Same | Idempotent retry |
+| Java and .NET clients from WSDL | Reads business detail | Reads per 1.2 binding if supported | Contract consistency |
 
-### 12.2. Mock server dispatch bằng `MockWebServiceClient`
+### 12.2. Mocking Server Dispatch with `MockWebServiceClient`
 
-Spring-WS Test có response matchers `clientOrSenderFault(...)` và `serverOrReceiverFault(...)` để kiểm tra fault group không cần hardcode SOAP 1.1 hay 1.2:
+Spring-WS Test provides `clientOrSenderFault(...)` and `serverOrReceiverFault(...)` response matchers to verify fault categories without hardcoding SOAP 1.1 or 1.2:
 
 ~~~java
-// Khung test: static imports/JUnit/Spring-WS Test được lược bớt.
+// Test skeleton: static imports/JUnit/Spring-WS Test omitted.
 MockWebServiceClient client =
     MockWebServiceClient.createClient(applicationContext);
 
 client.sendRequest(
         withPayload(new StringSource(invalidSubmitOrderPayload)))
       .andExpect(
-        clientOrSenderFault("Yêu cầu đặt hàng không hợp lệ"));
+        clientOrSenderFault("Invalid order request"));
 ~~~
 
-`invalidSubmitOrderPayload` là **XML payload root**, không phải cả SOAP Envelope khi dùng `withPayload`. Cần cấu hình endpoint mapping, validator/resolver và message factory trong test context. Matcher này **không đủ** để kiểm tra `Subcode`, `Role`, `Node`, `Reason` đa ngôn ngữ hoặc `Detail`; thêm kiểm tra SOAP-aware trên message trả về.
+`invalidSubmitOrderPayload` is the **XML payload root**, not the full SOAP Envelope when using `withPayload`. Endpoint mapping, validators/resolvers, and the message factory must be configured in the test context. This matcher is **insufficient** to verify `Subcode`, `Role`, `Node`, multilingual `Reason`, or `Detail`; add SOAP-aware assertions on the returned message.
 
-### 12.3. So QName, không so prefix trong raw text
+### 12.3. Compare QNames, Not Prefixes in Raw Text
 
-Đừng làm:
+Avoid:
 
 ~~~java
-// Dễ lỗi giả nếu serializer đổi prefix ord thành ns2.
+// Fragile if the serializer changes prefix ord to ns2.
 assertTrue(xml.contains("<env:Value>ord:InvalidQuantity</env:Value>"));
 ~~~
 
-Hãy parse XML bằng parser an toàn, dùng namespace-aware DOM/XPath và xác nhận:
+Parse XML with a hardened parser, use namespace-aware DOM/XPath, and assert:
 
-1. `Fault` nằm trong **đúng SOAP Body**; SOAP 1.2 không có response success body entry cùng cấp.
-2. `faultcode` hoặc `Code/Value` được giải thành QName đúng SOAP namespace.
-3. SOAP 1.2 `Subcode/Value` có QName đúng và thứ tự nested parent/child đúng.
-4. `Reason/Text` có `xml:lang` khi dùng SOAP 1.2.
-5. `Node`/`Role` chỉ xuất hiện khi policy yêu cầu, là URI đúng ý nghĩa.
-6. `Detail/OrderFault` có đúng global element QName, dữ liệu theo XSD.
-7. Không có Java stack, database hostname, password, token, private key hoặc raw XML chứa PII.
+1. `Fault` is inside **the proper SOAP Body**; SOAP 1.2 has no sibling success response body entry.
+2. `faultcode` or `Code/Value` resolves to a QName in the right SOAP namespace.
+3. SOAP 1.2 `Subcode/Value` has the exact QName and proper parent/child nesting order.
+4. `Reason/Text` carries `xml:lang` when using SOAP 1.2.
+5. `Node`/`Role` appear only when policy dictates, with meaningful URIs.
+6. `Detail/OrderFault` has the exact global element QName and XSD-compliant data.
+7. No Java stack traces, database hostnames, passwords, tokens, private keys, or raw XML containing PII appear.
 
-### 12.4. Kiểm thử client với `MockWebServiceServer`
+### 12.4. Testing Clients with `MockWebServiceServer`
 
-Mock SOAP server cho `WebServiceTemplate` các ca:
+Mock the SOAP server for `WebServiceTemplate` across these cases:
 
-- SOAP 1.1 Client/Server fault và SOAP 1.2 Sender/Receiver fault theo message factory.
-- Fault có/không có Detail; client không được crash khi detail optional vắng.
-- SOAP 1.2 có Subcode lồng và hai ngôn ngữ Reason.
-- Detail có mã lỗi chưa biết trước, client fallback theo policy.
-- Transport timeout không có SOAP Fault.
-- Lệnh có idempotency key bị gửi lại sau response thất lạc.
+- SOAP 1.1 Client/Server faults and SOAP 1.2 Sender/Receiver faults matching the message factory.
+- Faults with and without Detail; the client must not crash when optional detail is absent.
+- SOAP 1.2 with nested Subcode and two Reason languages.
+- Detail carrying an unrecognized error code; client falls back per policy.
+- Transport timeout without a SOAP Fault.
+- Command with an idempotency key resent after a lost response.
 
-Client phải đọc `SoapFaultClientException`/fault handler riêng, không cố JAXB-unmarshal thành success response.
+The client must handle `SoapFaultClientException`/its fault handler separately instead of attempting to JAXB-unmarshal a Fault into a success response.
 
-### 12.5. Thử với công cụ khác nền tảng
+### 12.5. Cross-Platform Tooling Tests
 
-Tải WSDL từ URL công bố thực tế, kiểm tra `wsdl:fault`/`wsdl:message`/`soap:fault` hoặc `soap12:fault`, rồi sinh client Java và .NET. Với cùng một business fault, so sánh **wire XML** chứ không chỉ exception type nội bộ.
+Fetch the WSDL from the actual published URL, inspect `wsdl:fault`/`wsdl:message`/`soap:fault` or `soap12:fault`, and generate both Java and .NET clients. For the same business fault, compare **wire XML**, not just internal exception types.
 
-Không phải mọi client generator đều biểu diễn SOAP 1.2 Subcodes thành cùng cấu trúc Java/.NET. Nếu Subcode là điều kiện bắt buộc để client hoạt động, phải kiểm tra đúng client stack/phiên bản đang sử dụng.
+Not every client generator maps SOAP 1.2 Subcodes into the same Java/.NET structures. If Subcode is required for client behavior, verify against the exact client stack and version in use.
 
-## 13. Những sai lầm phổ biến
+## 13. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách tránh |
+| Mistake | Consequence | How to avoid |
 | --- | --- | --- |
-| Copy Fault SOAP 1.1 sang Envelope 1.2 | Sai cấu trúc/namespace | Dùng Code/Reason/Node/Role/Detail đúng version |
-| Coi `faultactor` = `Role` | Nhầm node tạo lỗi với vai trò xử lý | SOAP 1.2 phân biệt Node và Role |
-| Đặt `Role` bằng business user role | Sai nghĩa SOAP | SOAP role URI node thực sự đảm nhiệm |
-| Client parse `faultstring` để retry | Vỡ vì text/locale thay đổi | Dùng public error code/QName |
-| Dùng Subcode SOAP 1.2 trong SOAP 1.1 | Không có cấu trúc chuẩn tương ứng | Dùng public code trong detail |
-| So prefix `ord`/`env` cứng | Kết quả sai khi prefix thay | So QName mở rộng |
-| Đưa `exception.getMessage()` ra Fault | Có thể lộ SQL/stack/PII | Public error catalog + redaction |
-| Sinh detail root hai lần bằng JAXB | XML bị lồng sai | Một chủ sở hữu root element |
-| Tưởng XSD `OrderFault` tự sinh Fault | WSDL/runtime lệch nhau | Resolver + serializer + test |
-| Coi `Receiver` nghĩa DB rollback | Có thể lỗi sau commit | Idempotency/tra trạng thái |
-| Không kiểm `getFaultDetail()==null` | Null pointer phía client | Xử lý detail tùy chọn |
-| Chỉ thấy `wsse:Security` là coi xác thực | Có thể giả mạo | WSS4J/WS-Security policy |
-| Xuất internal node hostname | Lộ topology | URI công bố an toàn |
-| Chỉ test Java exception class | Bỏ qua binding/wire semantics | SOAP-aware + interoperability tests |
+| Copying SOAP 1.1 Fault into a 1.2 Envelope | Broken structure/namespaces | Use version-accurate Code/Reason/Node/Role/Detail |
+| Treating `faultactor` = `Role` | Confuses faulting node with processing role | SOAP 1.2 separates Node and Role |
+| Setting `Role` to a business user role | Violates SOAP semantics | Use the SOAP role URI the node actually holds |
+| Client parses `faultstring` to retry | Breaks when text/locale changes | Use public error codes/QNames |
+| Using SOAP 1.2 Subcodes in SOAP 1.1 | No standard equivalent structure | Use public codes inside `detail` |
+| Hardcoding `ord`/`env` prefixes | False failures when prefixes vary | Compare expanded QNames |
+| Exposing `exception.getMessage()` in Faults | Can leak SQL/stacks/PII | Public error catalog + redaction |
+| Generating detail root twice via JAXB | Malformed nested XML | Single owner of the root element |
+| Assuming XSD `OrderFault` auto-generates Faults | WSDL/runtime drift | Resolver + serializer + tests |
+| Assuming `Receiver` means DB rolled back | Failure may occur after commit | Idempotency/status lookup |
+| Not checking `getFaultDetail()==null` | Client-side NullPointerException | Handle optional detail safely |
+| Assuming `wsse:Security` presence means authenticated | Can be forged | WSS4J/WS-Security policy verification |
+| Exposing internal node hostnames | Leaks topology | Safe published URIs |
+| Testing only Java exception classes | Misses binding/wire semantics | SOAP-aware + interoperability tests |
 
-## 14. Checklist thiết kế một SOAP Fault
+## 14. Checklist for Designing a SOAP Fault
 
 ~~~mermaid
 flowchart TD
-    A["Liệt kê failure modes"] --> B["Phân loại Sender/Client hoặc Receiver/Server"]
-    B --> C["Chọn binding SOAP 1.1 hoặc 1.2"]
-    C --> D["Định nghĩa Reason và mã lỗi công khai"]
-    D --> E{"Cần typed fault detail?"}
-    E -- "Có" --> F["XSD OrderFault + WSDL fault"]
-    E -- "Không" --> G["Thông điệp an toàn, tối thiểu"]
+    A["Enumerate failure modes"] --> B["Classify Sender/Client or Receiver/Server"]
+    B --> C["Choose SOAP 1.1 or 1.2 binding"]
+    C --> D["Define Reason and public error codes"]
+    D --> E{"Need typed fault detail?"}
+    E -- "Yes" --> F["XSD OrderFault + WSDL fault"]
+    E -- "No" --> G["Safe, minimal message"]
     F --> H["Exception resolver / security / validator policy"]
     G --> H
-    H --> I["SOAP 1.2 Subcode, Node, Role khi phù hợp"]
+    H --> I["SOAP 1.2 Subcode, Node, Role when appropriate"]
     I --> J["Security disclosure review"]
     J --> K["Wire tests, client compatibility, retry rules"]
 ~~~
 
-Trước khi phát hành, trả lời đủ các câu hỏi:
+Before releasing, answer every question:
 
-1. SOAP binding của mỗi endpoint là 1.1 hay 1.2? Có hai binding riêng không?
-2. Các lỗi có top-level code đúng nhóm và đúng phiên bản không?
-3. `faultstring`/`Reason` có an toàn để công bố cho toàn bộ nhóm caller không?
-4. Client cần mã nghiệp vụ nào trong `OrderFault` detail?
-5. Subcode SOAP 1.2 nào cần được hiểu để xử lý detail đúng bối cảnh?
-6. Node/Role/faultactor có thực sự cần không? URI có làm lộ topology không?
-7. WS-Security/validation/transport có thể tạo Fault ngoài exception resolver không?
-8. WSDL có mô tả typed fault và schema import đúng namespace không?
-9. Hệ thống có kiểm tra absence của detail, đa ngôn ngữ, QName và SOAP version không?
-10. Client có idempotency strategy khi commit thành công nhưng response thất lạc không?
+1. Is each endpoint's SOAP binding 1.1 or 1.2? Are there two separate bindings?
+2. Do errors emit top-level codes in the right category and right version?
+3. Is `faultstring`/`Reason` safe to disclose to every caller group?
+4. Which business codes does the client need inside `OrderFault` detail?
+5. Which SOAP 1.2 Subcodes must be understood to interpret detail in context?
+6. Are Node/Role/faultactor genuinely needed? Do their URIs leak topology?
+7. Can WS-Security/validation/transport produce Faults outside the exception resolver?
+8. Does the WSDL declare the typed fault and import schemas with accurate namespaces?
+9. Do tests verify absent details, multiple languages, QNames, and SOAP versions?
+10. Does the client have an idempotency strategy when a commit succeeds but the response is lost?
 
-### Bài tập tự kiểm tra
+### Self-Check Exercises
 
-**Bài 1.** `faultactor` của SOAP 1.1 biểu thị điều gì? Vì sao không được dùng `buyerId` thay nó?
+**Exercise 1.** What does SOAP 1.1's `faultactor` represent? Why must you never put `buyerId` in its place?
 
-**Bài 2.** Trong SOAP 1.2, `Node` và `Role` khác gì nhau? Có phải mọi server đều được tự đặt `Role=role/next` không?
+**Exercise 2.** In SOAP 1.2, how do `Node` and `Role` differ? Can every server unconditionally set `Role=role/next`?
 
-**Bài 3.** Vì sao `Code` và `Reason` bắt buộc? Nếu SOAP 1.2 `Detail` vắng, có kết luận Body chưa được xử lý không?
+**Exercise 3.** Why are `Code` and `Reason` required? If SOAP 1.2 `Detail` is absent, can you conclude the Body was never processed?
 
-**Bài 4.** Viết XML `Sender → InvalidOrder → InvalidQuantity`. Tại sao `Subcode` lồng nhau mà không đặt hai siblings cạnh `Code`?
+**Exercise 4.** Write XML for `Sender → InvalidOrder → InvalidQuantity`. Why is `Subcode` nested instead of placing two siblings next to `Code`?
 
-**Bài 5.** Một SOAP 1.1 client muốn biết `INVALID_QUANTITY`, nhưng server đang dùng SOAP 1.2 Subcode. Bạn thiết kế fault detail thế nào để hỗ trợ cả hai?
+**Exercise 5.** A SOAP 1.1 client wants to know `INVALID_QUANTITY`, while the server uses SOAP 1.2 Subcodes. How do you design fault details to support both?
 
-**Bài 6.** Vì sao không dùng `Reason/Text` để branch retry, và vì sao `getFaultCode()` chưa trả toàn bộ Subcodes?
+**Exercise 6.** Why should you not use `Reason/Text` to branch retries, and why does `getFaultCode()` not return all Subcodes?
 
-**Bài 7.** Response chứa `QName {urn:example:orders:fault:v1}InvalidOrder` với prefix `a` thay vì `ord`. Mã lỗi có thay đổi không?
+**Exercise 7.** A response contains `QName {urn:example:orders:fault:v1}InvalidOrder` with prefix `a` instead of `ord`. Did the error code change?
 
-**Bài 8.** Nếu `SQLException.getMessage()` có internal hostname, làm sao công bố lỗi an toàn và vẫn cho hỗ trợ truy vết?
+**Exercise 8.** If `SQLException.getMessage()` contains an internal hostname, how do you publish a safe error while still supporting troubleshooting?
 
-**Bài 9.** Request `SubmitOrder` đã commit nhưng client chỉ thấy timeout. Có được retry bằng requestId mới để tránh Fault không?
+**Exercise 9.** A `SubmitOrder` request committed, yet the client only saw a timeout. Should it retry with a new `requestId` to avoid a Fault?
 
-**Bài 10.** Nêu test để bảo đảm `Role` thật sự là SOAP role, `Node` đúng URI nguồn phát và Detail khớp XSD.
+**Exercise 10.** Describe tests to verify that `Role` is an actual SOAP role, `Node` holds the right source URI, and `Detail` conforms to XSD.
 
-## Tài liệu tham khảo
+## References
 
-- [W3C — SOAP 1.1, mục 4.4 SOAP Fault](https://www.w3.org/TR/soap11/): faultcode, faultstring, faultactor, detail và mã chuẩn.
-- [W3C — SOAP 1.2 Part 1, mục 5.4 SOAP Fault](https://www.w3.org/TR/soap12/): Code, Reason, Node, Role, Detail, Subcode và QName.
-- [Spring-WS API — SoapFault](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/soap/SoapFault.html): fault code, reason, actor/role và detail.
-- [Spring-WS API — Soap12Fault](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/soap/soap12/Soap12Fault.html): Subcode, Node và Reason theo Locale.
-- [Spring-WS API — SoapBody](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/soap/SoapBody.html): tạo Client/Sender, Server/Receiver, VersionMismatch và MustUnderstand faults.
-- [Spring-WS API — SoapFaultDetail](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/soap/SoapFaultDetail.html): detail entries và Result để marshal.
-- [Spring Web Services Reference 4.1.4](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/): exception resolver, interceptor và test web services.
+- [W3C — SOAP 1.1, Section 4.4 SOAP Fault](https://www.w3.org/TR/soap11/): faultcode, faultstring, faultactor, detail, and standard codes.
+- [W3C — SOAP 1.2 Part 1, Section 5.4 SOAP Fault](https://www.w3.org/TR/soap12/): Code, Reason, Node, Role, Detail, Subcode, and QNames.
+- [Spring-WS API — SoapFault](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/soap/SoapFault.html): fault code, reason, actor/role, and detail.
+- [Spring-WS API — Soap12Fault](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/soap/soap12/Soap12Fault.html): Subcode, Node, and localized Reason.
+- [Spring-WS API — SoapBody](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/soap/SoapBody.html): creating Client/Sender, Server/Receiver, VersionMismatch, and MustUnderstand faults.
+- [Spring-WS API — SoapFaultDetail](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/soap/SoapFaultDetail.html): detail entries and Result for marshalling.
+- [Spring Web Services Reference 4.1.4](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/): exception resolvers, interceptors, and web service testing.
 
-**Ghi nhớ:** **SOAP Fault là thông điệp protocol có cấu trúc, không phải chuỗi Java exception.** SOAP 1.1 dùng `faultcode/faultstring/faultactor/detail`, còn SOAP 1.2 dùng `Code/Reason/Node/Role/Detail` và `Subcode` phân cấp. Trong Spring-WS, dùng đúng API theo SOAP version, giữ Detail phù hợp XSD/WSDL, đọc QName thay vì prefix, không lộ thông tin nội bộ và kiểm thử cả lỗi SOAP lẫn lỗi transport.
+**Takeaway:** **A SOAP Fault is a structured protocol message, not a Java exception string.** SOAP 1.1 uses `faultcode/faultstring/faultactor/detail`, whereas SOAP 1.2 uses `Code/Reason/Node/Role/Detail` and hierarchical `Subcode`s. In Spring-WS, use the version-appropriate APIs, keep `Detail` aligned with XSD/WSDL, match QNames rather than prefixes, leak zero internal data, and test both SOAP faults and transport failures.

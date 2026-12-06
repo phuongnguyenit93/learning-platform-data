@@ -1,18 +1,18 @@
-# Ánh xạ liên kết không theo khóa chính với điều kiện duy nhất rõ ràng trong Hibernate
+# Mapping Non-Primary-Key Associations with Explicit Uniqueness Constraints in Hibernate
 
-Trong mô hình quan hệ, một hàng thường được tham chiếu qua **khóa chính** (`PRIMARY KEY`). Tuy nhiên, dữ liệu nghiệp vụ đôi khi đã có một cột hoặc một nhóm cột khác **duy nhất và có ý nghĩa ổn định**, chẳng hạn `customer_code`, `external_ref` hay cặp `(tenant_id, warehouse_code)`. Hibernate có thể ánh xạ một quan hệ đơn trị đến **khóa thay thế duy nhất** (*alternate unique key*) này thay vì đến cột primary key của entity đích.
+In a relational model, a row is typically referenced via its **primary key** (`PRIMARY KEY`). However, business data sometimes already has another column or group of columns that is **unique and stably meaningful**, such as `customer_code`, `external_ref`, or the pair `(tenant_id, warehouse_code)`. Hibernate can map a single-valued association to this **alternate unique key** instead of the target entity's primary key column.
 
-Bài học tập trung vào ba câu hỏi:
+This lesson focuses on three questions:
 
-1. Làm thế nào dùng `@JoinColumn(referencedColumnName = ...)` và `@JoinColumns` để chỉ rõ các cột được tham chiếu?
-2. Làm thế nào bảo đảm các cột đó **thực sự xác định duy nhất một hàng**, chứ không chỉ “thường có giá trị khác nhau”?
-3. Những đánh đổi nào xuất hiện khi khóa nghiệp vụ thay đổi, khi nhiều phiên bản ứng dụng chạy đồng thời, hoặc khi chuyển schema giữa các DBMS?
+1. How to use `@JoinColumn(referencedColumnName = ...)` and `@JoinColumns` to specify the referenced columns?
+2. How to ensure those columns **truly identify a unique row**, rather than merely "usually having distinct values"?
+3. What trade-offs arise when a business key changes, when multiple application versions run concurrently, or when migrating schemas across DBMSs?
 
-**Nguyên tắc bao trùm:** một liên kết nhiều-một hoặc một-một phải trỏ tới một đích **được định danh duy nhất**. Tên cột trong annotation không tự tạo tính duy nhất. Cần một **ràng buộc `UNIQUE`/`PRIMARY KEY` phù hợp trong database** và một chính sách quản lý giá trị khóa ổn định trong ứng dụng.
+**Overarching principle:** a many-to-one or one-to-one association must point to a **uniquely identified target**. A column name in an annotation does not create uniqueness on its own. You need an appropriate **`UNIQUE`/`PRIMARY KEY` constraint in the database** and a policy for keeping key values stable in the application.
 
-## 1. Phân biệt primary key, natural key và alternate unique key
+## 1. Distinguishing Primary Key, Natural Key, and Alternate Unique Key
 
-Giả sử bảng `customer` có:
+Suppose the `customer` table has:
 
 ```sql
 CREATE TABLE customer (
@@ -22,21 +22,21 @@ CREATE TABLE customer (
 );
 ```
 
-Hai cột có vai trò khác nhau:
+The columns play different roles:
 
-- `id` là **khóa chính**; Hibernate dùng nó làm entity identifier thông thường nếu field Java gắn `@Id`.
-- `customer_code` là một **khóa nghiệp vụ duy nhất**, nhưng **không phải `@Id`**. Nó có thể được dùng để tìm khách hàng và làm đích cho foreign key khác, nếu DBMS hỗ trợ ràng buộc đó.
-- `display_name` không bảo đảm duy nhất và có thể đổi theo nhu cầu. Không phù hợp làm đích xác định một khách hàng.
+- `id` is the **primary key**; Hibernate uses it as the regular entity identifier when the Java field is annotated with `@Id`.
+- `customer_code` is a **unique business key**, yet **not `@Id`**. It can be used to look up customers and serve as the target of another foreign key if the DBMS supports that constraint.
+- `display_name` is not guaranteed unique and may change on demand. It is unsuitable as a target identifying a customer.
 
-Ví dụ dữ liệu:
+Example data:
 
 | `id` | `customer_code` | `display_name` |
 |---:|---|---|
-| 501 | `CUS-HN-001` | Công ty An |
-| 502 | `CUS-HCM-001` | Công ty Bình |
-| 503 | `CUS-HCM-002` | Công ty Cường |
+| 501 | `CUS-HN-001` | An Company |
+| 502 | `CUS-HCM-001` | Binh Company |
+| 503 | `CUS-HCM-002` | Cuong Company |
 
-Một đơn hàng có thể lưu mã khách hàng:
+A purchase order can store the customer code:
 
 ```sql
 CREATE TABLE purchase_order (
@@ -49,7 +49,7 @@ CREATE TABLE purchase_order (
 );
 ```
 
-Đây là foreign key tham chiếu `customer.customer_code`, không tham chiếu `customer.id`.
+This is a foreign key referencing `customer.customer_code`, not `customer.id`.
 
 ```mermaid
 flowchart LR
@@ -58,21 +58,21 @@ flowchart LR
     U --> C["Customer entity<br/>@Id: id = 501"]
 ```
 
-Điều quan trọng là **Hibernate vẫn nhận diện entity `Customer` bằng `id`**, trong khi association đến entity đó có thể dùng `customer_code` để xác định bản ghi liên quan. Hai khái niệm “entity identifier” và “cột được foreign key tham chiếu” không nhất thiết trùng nhau.
+Importantly, **Hibernate still identifies the `Customer` entity by `id`**, while the association to that entity uses `customer_code` to locate the related record. The concepts "entity identifier" and "column referenced by a foreign key" do not have to be identical.
 
-### 1.1. “Natural key” và “alternate key” có hoàn toàn giống nhau?
+### 1.1. Are "Natural Key" and "Alternate Key" Identical?
 
-Trong cách gọi thực hành:
+In practical usage:
 
-- **Natural key / business key** là giá trị có ý nghĩa nghiệp vụ, ví dụ mã khách hàng do một hệ thống cấp.
-- **Alternate key** là một bộ cột duy nhất khác với primary key, có thể dùng để định danh hàng.
-- **Unique constraint** là biện pháp bảo vệ tính duy nhất ở database.
+- **Natural key / business key** is a value with business meaning, such as a customer code issued by a system.
+- **Alternate key** is a unique set of columns different from the primary key that can identify a row.
+- **Unique constraint** is the database-level enforcement protecting uniqueness.
 
-Một natural key không tự động là alternate key hợp lệ nếu dữ liệu còn trùng, nullable hoặc thiếu constraint. Ngược lại, một alternate key có thể là mã kỹ thuật ổn định, không nhất thiết mang ý nghĩa dễ đọc cho người dùng.
+A natural key is not automatically a valid alternate key if data contains duplicates, is nullable, or lacks a constraint. Conversely, an alternate key can be a stable technical code without necessarily being human-readable.
 
-## 2. Mặc định quan hệ entity thường trỏ đến khóa chính
+## 2. By Default, Entity Associations Point to the Primary Key
 
-Với JPA/Hibernate, mapping thông dụng nhất là:
+In JPA/Hibernate, the most common mapping is:
 
 ```java
 @Entity
@@ -88,13 +88,13 @@ public class PurchaseOrder {
 }
 ```
 
-Giả sử `Customer` có `@Id Long id`, Hibernate suy ra quan hệ:
+Assuming `Customer` has `@Id Long id`, Hibernate infers the relationship:
 
 ```text
 purchase_order.customer_id  ->  customer.id
 ```
 
-Khi muốn tham chiếu mã khách hàng, ta phải chỉ rõ cột đích:
+When referencing the customer code, you must specify the target column explicitly:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY)
@@ -105,18 +105,18 @@ Khi muốn tham chiếu mã khách hàng, ta phải chỉ rõ cột đích:
 private Customer customer;
 ```
 
-`name` và `referencedColumnName` thuộc **hai phía khác nhau**:
+`name` and `referencedColumnName` belong to **opposite sides**:
 
-| Thuộc tính annotation | Vai trò | Giá trị ví dụ |
+| Annotation Attribute | Role | Example Value |
 |---|---|---|
-| `name` | Cột foreign key ở bảng chứa association | `purchase_order.customer_code` |
-| `referencedColumnName` | Cột được tham chiếu ở bảng entity đích | `customer.customer_code` |
+| `name` | Foreign key column on the table holding the association | `purchase_order.customer_code` |
+| `referencedColumnName` | Referenced column on the target entity's table | `customer.customer_code` |
 
-Nếu bỏ `referencedColumnName`, Hibernate thường hiểu association tham chiếu khóa chính. Chỉ đổi `name = "customer_code"` **không đủ** để diễn đạt rằng cột đích cũng là `customer_code`.
+If `referencedColumnName` is omitted, Hibernate generally assumes the association references the primary key. Changing only `name = "customer_code"` **is not enough** to express that the target column is also `customer_code`.
 
-## 3. Ví dụ đầy đủ: `@ManyToOne` trỏ tới cột duy nhất không phải `@Id`
+## 3. Complete Example: `@ManyToOne` Pointing to a Non-`@Id` Unique Column
 
-### 3.1. Entity đích có primary key và business key riêng
+### 3.1. Target Entity with Separate Primary Key and Business Key
 
 ```java
 import jakarta.persistence.Column;
@@ -168,17 +168,17 @@ public class Customer {
 }
 ```
 
-Ở đây:
+Here:
 
-- `@Id` vẫn gắn trên `id`.
-- `@NaturalId` là annotation riêng của Hibernate, biểu thị `customerCode` là một phần natural identifier.
-- `@Column(unique = true)` mô tả ràng buộc đơn cột cho cơ chế sinh schema; **migration/database phải thực sự có `UNIQUE`**.
-- `updatable = false` và việc không công khai setter giúp giữ mã ổn định sau khi tạo entity.
-- `nullable = false` tránh một natural key “không biết giá trị”, khó dùng làm đích của association.
+- `@Id` remains on `id`.
+- `@NaturalId` is a Hibernate-specific annotation indicating `customerCode` is part of the natural identifier.
+- `@Column(unique = true)` describes the single-column constraint for schema generation; **migrations/database must actually have `UNIQUE`**.
+- `updatable = false` and omitting a public setter help keep the code stable after entity creation.
+- `nullable = false` avoids an "unknown" natural key that is hard to use as an association target.
 
-**`@NaturalId` không thay thế `@Id`** và cũng không tự thay thế foreign key/unique constraint trong database. Nó cung cấp thêm metadata và API tìm kiếm theo natural identifier của Hibernate.
+**`@NaturalId` does not replace `@Id`**, nor does it replace foreign key or unique constraints in the database. It provides extra metadata and Hibernate's natural-identifier lookup API.
 
-### 3.2. Entity nguồn dùng `referencedColumnName`
+### 3.2. Source Entity Using `referencedColumnName`
 
 ```java
 import jakarta.persistence.Column;
@@ -236,18 +236,18 @@ public class PurchaseOrder {
 }
 ```
 
-Khi ghi `PurchaseOrder` trỏ tới `Customer` có `customerCode = "CUS-HN-001"`, giá trị được lưu ở bảng đơn hàng là mã khách hàng:
+When persisting a `PurchaseOrder` pointing to a `Customer` with `customerCode = "CUS-HN-001"`, the value stored in the orders table is the customer code:
 
 ```sql
 INSERT INTO purchase_order (id, customer_code, order_total)
 VALUES (9001, 'CUS-HN-001', 125000.00);
 ```
 
-Không có `customer_id` trong bảng `purchase_order` ở ví dụ này. Vì vậy không nên nghĩ rằng mọi association entity của Hibernate phải dùng khóa `@Id` làm foreign key vật lý.
+There is no `customer_id` column in `purchase_order` in this example. Thus, you should not assume every Hibernate entity association must use the `@Id` key as its physical foreign key.
 
-### 3.3. Truy vấn qua association
+### 3.3. Querying Through the Association
 
-JPQL/HQL thao tác trên thuộc tính Java:
+JPQL/HQL operates on Java properties:
 
 ```java
 List<PurchaseOrder> orders = entityManager.createQuery(
@@ -259,7 +259,7 @@ List<PurchaseOrder> orders = entityManager.createQuery(
 .getResultList();
 ```
 
-Trong SQL, phép nối có thể tương đương:
+In SQL, the join may be equivalent to:
 
 ```sql
 SELECT o.id, o.order_total
@@ -268,11 +268,11 @@ JOIN customer c ON o.customer_code = c.customer_code
 WHERE c.customer_code = 'CUS-HN-001';
 ```
 
-Một số truy vấn có thể được tối ưu thành điều kiện trực tiếp trên foreign key, hoặc Hibernate có thể phát ra SQL khác. Điều cố định về ngữ nghĩa là liên kết dựa trên `customer_code`, không dựa trên `customer.id`.
+Some queries may be optimized into a direct filter on the foreign key, or Hibernate may emit different SQL. What remains semantically fixed is that the link is based on `customer_code`, not `customer.id`.
 
-### 3.4. Tìm theo natural ID khác với định nghĩa association
+### 3.4. Finding by Natural ID Differs from Defining the Association
 
-Hibernate có API tìm entity bằng natural identifier:
+Hibernate provides an API to look up entities by natural identifier:
 
 ```java
 import org.hibernate.Session;
@@ -284,26 +284,26 @@ Customer customer = session.byNaturalId(Customer.class)
     .load();
 ```
 
-Đây là cách **tìm `Customer` theo natural ID**, không phải câu lệnh định nghĩa phép nối cho `PurchaseOrder.customer`.
+This is a way to **find `Customer` by natural ID**, not the declaration defining the join for `PurchaseOrder.customer`.
 
-- `@NaturalId` cung cấp metadata cho khả năng tìm kiếm và quản lý natural identifier.
-- `@JoinColumn(referencedColumnName = "customer_code")` cho biết association dùng cột nào của bảng đích.
-- Ràng buộc `UNIQUE(customer_code)` và foreign key vật lý là phần đảm bảo tính toàn vẹn ở database.
+- `@NaturalId` supplies metadata for natural-identifier lookup and management.
+- `@JoinColumn(referencedColumnName = "customer_code")` tells the association which target table column to use.
+- The `UNIQUE(customer_code)` constraint and physical foreign key enforce integrity in the database.
 
-Không dùng `@NaturalId` thay `@JoinColumn`, cũng không coi `@Column(unique = true)` là đủ để framework biết phải join đến cột non-PK.
+Do not use `@NaturalId` instead of `@JoinColumn`, and do not assume `@Column(unique = true)` alone tells the framework to join to a non-PK column.
 
-## 4. Tính duy nhất là điều kiện dữ liệu bắt buộc, không chỉ là lựa chọn tên
+## 4. Uniqueness Is a Mandatory Data Condition, Not Just a Naming Choice
 
-Nếu bảng `customer` chứa hai hàng trùng `customer_code`, một dòng `purchase_order` có mã đó sẽ không còn xác định một khách hàng duy nhất.
+If the `customer` table contains two rows with duplicate `customer_code`, a `purchase_order` row with that code no longer identifies a unique customer.
 
-Ví dụ dữ liệu không hợp lệ:
+Invalid data example:
 
 | `customer.id` | `customer_code` |
 |---:|---|
 | 501 | `CUS-001` |
 | 502 | `CUS-001` |
 
-Nếu `purchase_order.customer_code = 'CUS-001'`, phép join có thể trả **hai hàng**:
+If `purchase_order.customer_code = 'CUS-001'`, the join can return **two rows**:
 
 ```sql
 SELECT o.id, c.id AS customer_id
@@ -313,20 +313,20 @@ JOIN customer c
 WHERE o.id = 9001;
 ```
 
-Với một thuộc tính Java `@ManyToOne Customer customer`, Hibernate không thể coi hai customer khác nhau là một association đơn trị chính xác.
+With a Java property `@ManyToOne Customer customer`, Hibernate cannot treat two distinct customers as a valid single-valued association.
 
-Vì vậy:
+Therefore:
 
-1. **Dữ liệu hiện hữu phải không trùng** theo cùng quy tắc so sánh mà database sử dụng.
-2. **Database phải duy trì tính duy nhất** bằng `UNIQUE` hoặc khóa tương đương.
-3. **Ứng dụng phải thống nhất quy tắc cấp và thay đổi mã** với các hệ thống cùng ghi dữ liệu.
-4. **Foreign key phải tham chiếu đúng bộ cột được bảo vệ là duy nhất**.
+1. **Existing data must have no duplicates** under the same comparison rules the database uses.
+2. **The database must enforce uniqueness** with `UNIQUE` or an equivalent key.
+3. **The application must align key-issuing and modification rules** with any other systems writing data.
+4. **The foreign key must reference the exact column set protected as unique**.
 
-Chỉ kiểm tra bằng câu `SELECT` trước khi insert không đủ để bảo vệ concurrency: hai transaction có thể đồng thời thấy mã chưa tồn tại rồi cùng insert. Unique constraint của database mới chặn được race này.
+Running a `SELECT` check before inserting is not enough under concurrency: two transactions can concurrently see the code is absent and both insert. A database unique constraint prevents this race.
 
-### 4.1. Đích cần duy nhất; nguồn không nhất thiết duy nhất
+### 4.1. Target Must Be Unique; Source Does Not Have to Be Unique
 
-Với `@ManyToOne`, **nhiều** đơn hàng được phép tham chiếu **một** khách hàng:
+With `@ManyToOne`, **many** orders are allowed to reference **one** customer:
 
 ```text
 purchase_order.customer_code = CUS-001
@@ -334,22 +334,22 @@ purchase_order.customer_code = CUS-001
 purchase_order.customer_code = CUS-001
                            |
                            v
-                  customer.customer_code = CUS-001 (duy nhất)
+                  customer.customer_code = CUS-001 (unique)
 ```
 
-Không được thêm `unique = true` vào `@JoinColumn` ở bảng đơn hàng nếu nghiệp vụ là many-to-one, vì như vậy có thể buộc mỗi mã khách hàng chỉ xuất hiện trong một đơn hàng.
+Do not add `unique = true` to `@JoinColumn` on the orders table if the relationship is many-to-one, because doing so would force each customer code to appear in at most one order.
 
-**`UNIQUE` ở bảng đích** và **`UNIQUE` ở cột foreign key của bảng nguồn** là hai ràng buộc với ý nghĩa khác nhau.
+**`UNIQUE` on the target table** and **`UNIQUE` on the source table's foreign key column** are two constraints with different meanings.
 
-| Ràng buộc | Bảng | Ý nghĩa |
+| Constraint | Table | Meaning |
 |---|---|---|
-| `UNIQUE(customer_code)` | `customer` | Mỗi mã xác định tối đa một khách hàng |
-| `FOREIGN KEY(customer_code)` | `purchase_order` | Mỗi mã đơn hàng trỏ đến một mã khách hàng hợp lệ |
-| `UNIQUE(customer_code)` | `purchase_order` | Mỗi khách hàng có tối đa một đơn hàng — thường **sai** với `@ManyToOne` |
+| `UNIQUE(customer_code)` | `customer` | Each code identifies at most one customer |
+| `FOREIGN KEY(customer_code)` | `purchase_order` | Each order code points to a valid customer code |
+| `UNIQUE(customer_code)` | `purchase_order` | Each customer has at most one order — usually **wrong** for `@ManyToOne` |
 
-## 5. `@OneToOne` tham chiếu cột không phải primary key
+## 5. `@OneToOne` Referencing a Non-Primary-Key Column
 
-Giả sử một khách hàng có tối đa một cấu hình ưu tiên liên hệ, lưu trong bảng `customer_preference`. Bảng này dùng khóa chính riêng, nhưng liên kết qua `customer_code`:
+Suppose a customer has at most one contact preference record stored in `customer_preference`. That table uses its own primary key, yet links via `customer_code`:
 
 ```sql
 CREATE TABLE customer_preference (
@@ -362,7 +362,7 @@ CREATE TABLE customer_preference (
 );
 ```
 
-Mapping phía preference:
+Mapping on the preference side:
 
 ```java
 @Entity
@@ -386,20 +386,20 @@ public class CustomerPreference {
 }
 ```
 
-Ở đây có **hai tính duy nhất** cần phân biệt:
+Here there are **two distinct uniqueness properties** to distinguish:
 
-- `customer.customer_code` phải duy nhất để xác định khách hàng ở **bảng đích**.
-- `customer_preference.customer_code` phải duy nhất để bảo đảm **tối đa một preference trên mỗi khách hàng**.
+- `customer.customer_code` must be unique to identify the customer in the **target table**.
+- `customer_preference.customer_code` must be unique to guarantee **at most one preference per customer**.
 
-Nếu bỏ unique constraint ở bảng `customer_preference`, database có thể cho nhiều dòng preference trỏ đến cùng một customer, trái với semantics one-to-one mà Java đang khai báo.
+If the unique constraint on `customer_preference` is omitted, the database could allow multiple preference rows pointing to the same customer, violating the one-to-one semantics declared in Java.
 
-Một quan hệ hai chiều có thể khai báo `@OneToOne(mappedBy = "customer")` ở `Customer`, nhưng phía inverse không nên tự khai báo thêm `@JoinColumn` cho cùng mối quan hệ. Phía sở hữu là entity chứa cột FK.
+A bidirectional relationship can declare `@OneToOne(mappedBy = "customer")` on `Customer`, but the inverse side should not redeclare `@JoinColumn` for the same association. The owning side is the entity containing the FK column.
 
-## 6. Tham chiếu một nhóm cột UNIQUE thay vì một cột
+## 6. Referencing a Composite `UNIQUE` Column Group Instead of One Column
 
-Trong hệ thống nhiều đơn vị thuê, mã kho `warehouse_code` có thể chỉ duy nhất **trong từng tenant**. Một mình `warehouse_code` không xác định kho toàn cục.
+In a multi-tenant system, `warehouse_code` may be unique only **within each tenant**. `warehouse_code` alone does not identify a warehouse globally.
 
-Ví dụ:
+For example:
 
 | `warehouse.id` | `tenant_id` | `warehouse_code` |
 |---:|---:|---|
@@ -407,7 +407,7 @@ Ví dụ:
 | 102 | 20 | `WH-01` |
 | 103 | 10 | `WH-02` |
 
-Dữ liệu hợp lệ vì cặp `(tenant_id, warehouse_code)` là duy nhất.
+This data is valid because the pair `(tenant_id, warehouse_code)` is unique.
 
 DDL:
 
@@ -432,9 +432,9 @@ CREATE TABLE stock_movement (
 );
 ```
 
-Ở bảng `warehouse`, primary key vẫn chỉ là `id`. Foreign key của `stock_movement` tham chiếu **khóa thay thế ghép**, không tham chiếu khóa primary key ghép.
+In `warehouse`, the primary key is still just `id`. The foreign key on `stock_movement` references a **composite alternate key**, not a composite primary key.
 
-### 6.1. Khai báo unique constraint ghép tại entity đích
+### 6.1. Declaring the Composite Unique Constraint on the Target Entity
 
 ```java
 import jakarta.persistence.Column;
@@ -478,11 +478,11 @@ public class Warehouse {
 }
 ```
 
-`@Table(uniqueConstraints = ...)` mô tả **tính duy nhất của cặp cột**. Không đặt `@Column(unique = true)` cho `tenantId` hoặc `warehouseCode` riêng rẽ, vì hai cột đó **không duy nhất khi xét độc lập**.
+`@Table(uniqueConstraints = ...)` describes **uniqueness of the column pair**. Do not put `@Column(unique = true)` on `tenantId` or `warehouseCode` individually, because neither column is unique by itself.
 
-Nếu ứng dụng cần API tìm theo cặp natural ID của Hibernate, có thể khai báo `@NaturalId` trên từng thuộc tính thành phần để tạo một natural ID nhiều thuộc tính; đây là metadata bổ sung, không thay cho unique constraint ghép vật lý.
+If the application needs Hibernate's composite natural-ID lookup API, you can annotate each component property with `@NaturalId` to form a multi-attribute natural ID; this is supplementary metadata and does not replace the physical composite unique constraint.
 
-### 6.2. Khai báo `@JoinColumns` ở entity nguồn
+### 6.2. Declaring `@JoinColumns` on the Source Entity
 
 ```java
 import jakarta.persistence.Entity;
@@ -523,14 +523,14 @@ public class StockMovement {
 }
 ```
 
-Mỗi `@JoinColumn` là một **cặp**:
+Each `@JoinColumn` defines a **pair**:
 
-| Cột ở `stock_movement` | Cột ở `warehouse` |
+| Column in `stock_movement` | Column in `warehouse` |
 |---|---|
 | `tenant_id` | `tenant_id` |
 | `warehouse_code` | `warehouse_code` |
 
-Hibernate cần thực hiện phép nối theo **đồng thời hai điều kiện**:
+Hibernate must join on **both conditions simultaneously**:
 
 ```sql
 SELECT m.id, w.id AS warehouse_id, w.display_name
@@ -540,68 +540,68 @@ JOIN warehouse w
  AND m.warehouse_code = w.warehouse_code;
 ```
 
-Nếu chỉ join theo `warehouse_code`, movement của tenant 10 có thể tìm nhầm warehouse thuộc tenant 20. Nếu chỉ join theo `tenant_id`, một movement có thể khớp nhiều warehouse của cùng tenant.
+Joining only on `warehouse_code` could match a tenant 10 movement to tenant 20's warehouse. Joining only on `tenant_id` could match multiple warehouses of the same tenant.
 
-### 6.3. Một unique constraint ghép khác hai unique constraint đơn
+### 6.3. One Composite Unique Constraint Differs from Two Single Unique Constraints
 
-| Quy tắc | Có cho phép tenant 10 và tenant 20 cùng có `WH-01`? | Có cho phép tenant 10 có `WH-01` và `WH-02`? |
+| Rule | Allows tenant 10 and tenant 20 to both have `WH-01`? | Allows tenant 10 to have `WH-01` and `WH-02`? |
 |---|---|---|
-| `UNIQUE(tenant_id, warehouse_code)` | Có | Có |
-| `UNIQUE(tenant_id)` và `UNIQUE(warehouse_code)` riêng | Không | Không |
-| Không có UNIQUE | Có, nhưng có thể còn duplicate cả cặp | Có |
+| `UNIQUE(tenant_id, warehouse_code)` | Yes | Yes |
+| Separate `UNIQUE(tenant_id)` and `UNIQUE(warehouse_code)` | No | No |
+| No UNIQUE | Yes, but allows duplicate pairs | Yes |
 
-Vì vậy, khi tham chiếu business key ghép, phải bảo vệ **tổ hợp**, không áp đặt sai tính duy nhất từng thành phần.
+Therefore, when referencing a composite business key, protect **the combination**, rather than wrongly enforcing uniqueness on each component separately.
 
-### 6.4. Tính di động của liên kết tới composite alternate key
+### 6.4. Portability of Associations to Composite Alternate Keys
 
-`@JoinColumns` là annotation JPA cho association đa cột, nhưng **tham chiếu tới bộ cột không phải primary key** có thể được provider/JPA version hỗ trợ khác nhau. Hibernate có các khả năng mapping đến unique property hoặc natural identifier, song các trường hợp non-PK phức tạp cần kiểm tra với đúng Hibernate version, dialect và schema triển khai.
+`@JoinColumns` is a JPA annotation for multi-column associations, but **referencing non-primary-key column sets** may have varying support across providers and JPA versions. Hibernate supports several forms of associations to unique properties or natural identifiers, yet complex non-PK cases must be tested with your exact Hibernate version, dialect, and deployment schema.
 
-Nếu ứng dụng cần tính di động JPA cao hoặc phải hỗ trợ nhiều provider, **foreign key tham chiếu primary key** vẫn là thiết kế ít phụ thuộc implementation hơn. Việc có unique constraint ghép ở database là điều kiện cần về tính toàn vẹn; nó không tự bảo đảm mọi provider ORM chấp nhận mọi dạng mapping non-PK.
+If your application requires high JPA portability or must support multiple providers, **foreign keys referencing primary keys** remain less implementation-dependent. Having a composite unique constraint in the database is necessary for integrity; it does not guarantee every ORM provider accepts every form of non-PK mapping.
 
-## 7. Cột duy nhất không nhất thiết là khóa ổn định
+## 7. A Unique Column Is Not Necessarily a Stable Key
 
-Một giá trị có thể duy nhất hôm nay nhưng vẫn là **khóa tham chiếu kém** nếu dễ thay đổi.
+A value can be unique today and still be a **poor reference key** if it changes easily.
 
-Ví dụ email của khách hàng:
+For example, a customer's email:
 
 ```text
 customer.email = "old@example.com"
 purchase_order.customer_email = "old@example.com"
 ```
 
-Nếu khách hàng đổi email thành `"new@example.com"`, tất cả hàng nguồn tham chiếu email cũ trở thành vấn đề cần xử lý. Tùy ràng buộc DBMS và chính sách cập nhật, database có thể:
+If the customer changes their email to `"new@example.com"`, all source rows referencing the old email become a problem to handle. Depending on DBMS constraints and update policies, the database may:
 
-- Từ chối thay đổi vì còn foreign key đang tham chiếu.
-- Cho phép thay đổi nếu cấu hình `ON UPDATE CASCADE` phù hợp.
-- Để ứng dụng thực hiện migration/đồng bộ có kiểm soát theo giao dịch.
+- Reject the change because a foreign key still references it.
+- Allow the change if `ON UPDATE CASCADE` is configured.
+- Require the application to perform controlled transactional migration/synchronization.
 
-Ngay cả khi database hỗ trợ cascade, **persistence context của Hibernate đang giữ các entity và association cũ không tự được làm mới chỉ vì database cập nhật cột bằng cascade**. Cần tính đến cache, transaction đang chạy, dữ liệu ngoại vi và các hệ thống tích hợp.
+Even when the database supports cascading updates, **Hibernate's persistence context holding old entities and associations does not automatically refresh merely because the database cascaded a column update**. You must account for caches, active transactions, external data, and integrated systems.
 
-### 7.1. Nên ưu tiên mã không đổi sau khi cấp
+### 7.1. Prefer Immutable Codes Once Issued
 
-Khóa nghiệp vụ phù hợp để được tham chiếu thường có các thuộc tính:
+A business key suitable as a reference target typically has these properties:
 
-- Có tính duy nhất được database bảo đảm.
-- Không `NULL` đối với bản ghi được tham chiếu.
-- Không dễ sửa do nhu cầu hiển thị, pháp lý hoặc thao tác của người dùng.
-- Được cấp một lần rồi giữ ổn định; không tái sử dụng mã cũ cho đối tượng khác.
-- Có kiểu dữ liệu, chuẩn hóa và quy tắc so sánh nhất quán giữa nguồn và đích.
+- Uniqueness enforced by the database.
+- Non-`NULL` for referenced records.
+- Not prone to edits for display, legal, or user-facing reasons.
+- Assigned once and kept stable; old codes are never reassigned to other objects.
+- Consistent data types, normalization, and comparison rules between source and target.
 
-Một `customer_code` bất biến thường phù hợp hơn `email`, `display_name` hoặc số điện thoại — các thông tin vốn có thể thay đổi trong vòng đời khách hàng.
+An immutable `customer_code` is usually far better than `email`, `display_name`, or phone number—fields that naturally change over a customer's lifecycle.
 
-### 7.2. `@NaturalId(mutable = true)` không làm foreign key an toàn hơn
+### 7.2. `@NaturalId(mutable = true)` Does Not Make Foreign Keys Safer
 
-Hibernate có metadata `@NaturalId(mutable = true)` cho trường hợp natural ID thay đổi được. Tuy nhiên, **tính mutable trong ORM không tự giải quyết các ràng buộc tham chiếu vật lý**.
+Hibernate provides `@NaturalId(mutable = true)` metadata for mutable natural IDs. However, **ORM-level mutability does not solve physical referential constraints**.
 
-Nếu khóa được nhiều bảng dùng làm foreign key, việc cho phép đổi nó yêu cầu kế hoạch cập nhật đầy đủ, phù hợp constraint, transaction, cache và cách Hibernate nhận biết thay đổi. Trong đa số thiết kế, dùng primary key ổn định để tham chiếu vẫn đơn giản hơn nếu business key phải đổi thường xuyên.
+If a key is used as a foreign key by many tables, allowing it to change requires a thorough update plan aligned with constraints, transactions, caches, and Hibernate change tracking. In most designs, referencing a stable primary key remains simpler when business keys change frequently.
 
-## 8. `NULL`, UNIQUE và tính hợp lệ của foreign key
+## 8. `NULL`, `UNIQUE`, and Foreign Key Validity
 
-### 8.1. `UNIQUE` không tự động đồng nghĩa với `NOT NULL`
+### 8.1. `UNIQUE` Does Not Automatically Imply `NOT NULL`
 
-Nhiều DBMS cho phép nhiều giá trị `NULL` trong một cột có unique constraint (chi tiết phụ thuộc DBMS và kiểu constraint). Nếu cột alternate key có thể null, khó dùng nó để xác định một entity đơn trị.
+Many DBMSs permit multiple `NULL` values in a column with a unique constraint (details vary by DBMS and constraint type). If an alternate key column can be null, it cannot reliably identify a single entity.
 
-Ví dụ:
+For example:
 
 ```sql
 CREATE TABLE customer (
@@ -610,15 +610,15 @@ CREATE TABLE customer (
 );
 ```
 
-Không nên giả định rằng constraint này bảo đảm mọi khách hàng đều có một mã để được tham chiếu. Thiết kế phù hợp hơn khi mã là khóa tham chiếu:
+Do not assume this constraint guarantees every customer has a code to reference. A better design when the code serves as a reference key:
 
 ```sql
 customer_code VARCHAR(40) NOT NULL UNIQUE
 ```
 
-### 8.2. Foreign key tùy chọn có thể `NULL` ở bảng nguồn
+### 8.2. Optional Foreign Keys Can Be `NULL` on the Source Table
 
-Với association tùy chọn:
+For an optional association:
 
 ```java
 @ManyToOne(optional = true)
@@ -630,15 +630,15 @@ Với association tùy chọn:
 private Customer customer;
 ```
 
-`purchase_order.customer_code = NULL` có thể biểu thị chưa gắn khách hàng. Điều này **không yêu cầu** `customer.customer_code` cũng phải nullable. Trái lại, đích vẫn nên dùng `NOT NULL UNIQUE` để mọi mã cụ thể định danh rõ ràng.
+`purchase_order.customer_code = NULL` can represent an order not yet linked to a customer. This **does not require** `customer.customer_code` to also be nullable. On the contrary, the target should remain `NOT NULL UNIQUE` so every concrete code identifies a clear target.
 
-### 8.3. Composite alternate key có nhiều thành phần null
+### 8.3. Composite Alternate Keys with Nullable Components
 
-Với `UNIQUE(tenant_id, warehouse_code)`, một số DBMS cho phép các cặp chứa `NULL` trùng theo semantics của chúng. Khi hai cột cùng tham gia identity nghiệp vụ và foreign key, nên khai báo chúng `NOT NULL` ở bảng đích.
+With `UNIQUE(tenant_id, warehouse_code)`, some DBMSs allow duplicate pairs containing `NULL` depending on their null semantics. When both columns participate in business identity and foreign keys, declare them `NOT NULL` on the target table.
 
-Ở bảng nguồn, nếu association tùy chọn, hai cột có thể cùng nullable. Nhưng một foreign key ghép thường không tự chặn trường hợp một phần `NULL` theo quy tắc `MATCH SIMPLE` thông dụng.
+On the source table, if the association is optional, both columns may be nullable. However, a composite foreign key typically does not prevent partially `NULL` pairs under common `MATCH SIMPLE` rules.
 
-Có thể thêm check constraint:
+You can add a check constraint:
 
 ```sql
 ALTER TABLE stock_movement
@@ -650,34 +650,34 @@ CHECK (
 );
 ```
 
-Nếu `tenant_id` là khóa định danh tenant bắt buộc của chính movement, việc cho nó `NULL` có thể không hợp lệ ngay cả khi warehouse tùy chọn. Khi đó nên **thiết kế lại cột tham chiếu hoặc chính sách nullable** để không làm mơ hồ tenant identity; ví dụ có hai cột riêng cho scope tenant và mã warehouse tùy chọn, hoặc dùng warehouse primary key.
+If `tenant_id` is a mandatory tenant identifier for the movement itself, allowing it to be `NULL` is likely invalid even when the warehouse is optional. In that case, **redesign the referenced columns or nullability policy** so tenant identity never becomes ambiguous—for example, keeping separate columns for tenant scope and optional warehouse code, or referencing the warehouse primary key.
 
-## 9. Tên cột, kiểu dữ liệu và quy tắc so sánh phải tương thích
+## 9. Column Names, Data Types, and Comparison Rules Must Match
 
-Hibernate xác định phép nối từ metadata, còn DBMS thi hành constraint theo **kiểu SQL và quy tắc so sánh thực tế**.
+Hibernate determines joins from metadata, while the DBMS enforces constraints using **actual SQL types and comparison rules**.
 
-Với mã khách hàng:
+For customer code:
 
 ```text
 customer.customer_code       VARCHAR(40)
 purchase_order.customer_code VARCHAR(40)
 ```
 
-Nên thống nhất:
+Align the following:
 
-1. **Kiểu dữ liệu:** `VARCHAR` với `VARCHAR`, độ dài đủ cho mã nghiệp vụ.
-2. **Collation/case sensitivity:** `CUS-001` và `cus-001` có được coi là trùng nhau không?
-3. **Chuẩn hóa:** có cho phép khoảng trắng thừa, chữ hoa/chữ thường lẫn lộn hoặc ký tự Unicode tương đương không?
-4. **Encoding và DBMS:** các môi trường kiểm thử và sản xuất có cùng semantics không?
-5. **Index và constraint:** cột đích có unique index/constraint đúng dạng mà foreign key có thể tham chiếu không?
+1. **Data type:** `VARCHAR` with `VARCHAR`, with sufficient length for business codes.
+2. **Collation / case sensitivity:** are `CUS-001` and `cus-001` considered duplicates?
+3. **Normalization:** are extra whitespace, mixed casing, or Unicode equivalents allowed?
+4. **Encoding and DBMS:** do test and production environments share identical semantics?
+5. **Indexes and constraints:** does the target column have the exact unique index/constraint form that a foreign key can reference?
 
-Ví dụ nếu Java so sánh hai chuỗi theo phân biệt hoa/thường nhưng database dùng collation không phân biệt, ứng dụng và DB có thể không đồng ý liệu hai mã là khác nhau. Cần thống nhất quy tắc chuẩn hóa mã **trước khi lưu**.
+For instance, if Java compares strings case-sensitively while the database uses a case-insensitive collation, the application and DB may disagree on whether two codes are distinct. Standardize normalization rules **before persisting**.
 
-**Không phải mọi unique index dạng expression đều là một đích foreign key hợp lệ.** Chẳng hạn index duy nhất trên `lower(email)` không đồng nghĩa có thể khai báo `FOREIGN KEY(email) REFERENCES customer(lower(email))` như một FK chuẩn. Nếu cần join theo giá trị đã chuẩn hóa, có thể lưu **một cột mã chuẩn hóa vật lý** với unique constraint rõ ràng và tham chiếu cột đó.
+**Not every expression-based unique index is a valid foreign key target.** For example, a unique index on `lower(email)` does not mean you can declare `FOREIGN KEY(email) REFERENCES customer(lower(email))` as a standard FK. If you need to join on a normalized value, store **a physical normalized code column** with an explicit unique constraint and reference that column.
 
-### 9.1. Kiểm tra quy tắc duy nhất bằng SQL
+### 9.1. Checking Uniqueness with SQL
 
-Trước khi tạo unique constraint cho dữ liệu hiện hữu:
+Before creating a unique constraint on existing data:
 
 ```sql
 SELECT customer_code, COUNT(*) AS occurrences
@@ -686,7 +686,7 @@ GROUP BY customer_code
 HAVING COUNT(*) > 1;
 ```
 
-Nếu mã bắt buộc:
+If the code is mandatory:
 
 ```sql
 SELECT COUNT(*) AS missing_codes
@@ -694,11 +694,11 @@ FROM customer
 WHERE customer_code IS NULL;
 ```
 
-Cần đánh giá việc `GROUP BY` so sánh chuỗi theo collation của database. Nếu ứng dụng sẽ chuẩn hóa mã bằng cách trim/uppercase, phải rà soát trùng lặp **theo cùng quy tắc chuẩn hóa dự định**, không chỉ theo biểu diễn cũ.
+Evaluate how `GROUP BY` compares strings under the database's collation. If the application will normalize codes by trimming/uppercasing, check duplicates **under the intended normalized form**, not solely the old raw values.
 
-## 10. Vòng đời lưu entity và vai trò của cascade
+## 10. Entity Persistence Lifecycle and the Role of Cascades
 
-Khi dùng association non-PK:
+When using a non-PK association:
 
 ```java
 Customer customer = entityManager.find(Customer.class, 501L);
@@ -712,81 +712,81 @@ PurchaseOrder order = new PurchaseOrder(
 entityManager.persist(order);
 ```
 
-Hibernate sử dụng thông tin association để ghi mã khách hàng phù hợp vào `purchase_order.customer_code`. Trong ví dụ này, `customer` là entity đã tồn tại và có `customerCode` hợp lệ.
+Hibernate uses the association metadata to write the matching customer code into `purchase_order.customer_code`. In this example, `customer` is an existing entity with a valid `customerCode`.
 
-Điểm cần nhớ:
+Key reminders:
 
-- `@ManyToOne` **không mặc định cascade persist** entity cha.
-- `CascadeType.PERSIST` không nên được bật tùy tiện ở quan hệ nhiều đơn hàng đến cùng một khách hàng, vì đơn hàng thường không sở hữu vòng đời tạo khách hàng.
-- Association dựa trên business key phải bảo đảm **giá trị đích đã được cấp hợp lệ** trước khi ghi foreign key.
-- Database foreign key mới là ràng buộc cuối cùng ngăn việc ghi mã không tồn tại ở bảng đích.
+- `@ManyToOne` **does not cascade persist by default** to the parent entity.
+- `CascadeType.PERSIST` should not be enabled carelessly on a many-orders-to-one-customer relation, because an order normally does not own customer creation lifecycle.
+- Business-key associations must guarantee **the target value is already validly assigned** before writing the foreign key.
+- The database foreign key is the final constraint preventing writes of codes missing from the target table.
 
-Nếu ứng dụng tự tạo `Customer` mới rồi ghi `PurchaseOrder` trong cùng transaction, thứ tự thao tác và cơ chế sinh identifier/cascade phải hợp lệ. Không thể dùng foreign key trỏ đến một mã chưa được lưu mà kỳ vọng database tự suy ra hàng đích.
+If the application creates a new `Customer` and persists a `PurchaseOrder` in the same transaction, operation ordering and identifier generation/cascading must be valid. You cannot use a foreign key pointing to an unsaved code expecting the database to infer the target row.
 
-### 10.1. Không gán bừa một proxy chỉ có `@Id` rồi kỳ vọng business key luôn sẵn có
+### 10.1. Do Not Blindly Assign an ID-Only Proxy Expecting the Business Key to Always Be Available
 
-Với association tham chiếu primary key, nhiều trường hợp `EntityManager.getReference` giúp tạo tham chiếu bằng ID mà không tải đầy đủ entity. Với association tham chiếu **non-PK unique key**, Hibernate có thể cần biết giá trị mã thực tế của entity đích để ghi FK. Việc chỉ có `id` Java không phải lúc nào cũng đủ để tạo `customer_code` trong câu `INSERT` mà không truy cập dữ liệu bổ sung.
+For primary-key associations, `EntityManager.getReference` often creates a reference by ID without loading the full entity. For **non-PK unique-key associations**, Hibernate may need the actual code value of the target entity to populate the FK. Having only the Java `id` is not always enough to supply `customer_code` in an `INSERT` without additional data access.
 
-Nếu use case đầu vào chỉ có customer code, một hướng rõ ràng là truy vấn customer theo code trong unit of work phù hợp, kiểm tra tồn tại rồi gán association. Việc chọn API tối ưu cần dựa trên Hibernate version và mapping thực tế; không coi non-PK association có đúng tất cả đặc điểm tối ưu như association trỏ PK.
+If an input use case starts with only the customer code, a clean approach is querying the customer by code in the appropriate unit of work, verifying existence, and assigning the association. Choosing the optimal API depends on your Hibernate version and actual mapping; do not assume non-PK associations share every optimization characteristic of PK-targeted associations.
 
-## 11. Tính di động giữa JPA và Hibernate
+## 11. Portability Between JPA and Hibernate
 
-`@JoinColumn` và `@JoinColumns` là annotation chuẩn Jakarta Persistence. Tuy nhiên, việc dùng `referencedColumnName` để chỉ đến **cột không phải primary key**, nhất là alternate key ghép, là khu vực cần lưu ý **tính di động**.
+`@JoinColumn` and `@JoinColumns` are standard Jakarta Persistence annotations. However, using `referencedColumnName` to target **non-primary-key columns**, especially composite alternate keys, is an area requiring **portability attention**.
 
-Hibernate hỗ trợ nhiều dạng association đến unique key/natural key mà một số provider JPA khác có thể hỗ trợ hạn chế hoặc hành xử khác. Tính phù hợp còn phụ thuộc:
+Hibernate supports several forms of associations to unique keys/natural keys that other JPA providers may support only partially or handle differently. Compatibility also depends on:
 
-- Phiên bản Hibernate và Jakarta Persistence được sử dụng.
-- Cách mapping column, column override và identifier.
-- Kiểu quan hệ (`@ManyToOne`, `@OneToOne`, join table).
-- Hibernate Dialect, JDBC metadata và DDL/constraint của DBMS.
-- Các tính năng như natural-id cache, mutable natural ID hoặc khóa ghép.
+- Hibernate and Jakarta Persistence versions in use.
+- Column mappings, column overrides, and identifier mappings.
+- Relationship kind (`@ManyToOne`, `@OneToOne`, join tables).
+- Hibernate Dialect, JDBC metadata, and DBMS DDL/constraints.
+- Features like natural-id caching, mutable natural IDs, or composite keys.
 
-**Không suy luận “annotation đúng cú pháp” là “mọi JPA provider đều diễn giải giống nhau”.** Với hệ thống cần độc lập provider, chọn FK trỏ đến `@Id` vẫn là phương án an toàn và phổ biến.
+**Do not deduce "syntactically valid annotation" means "every JPA provider interprets it identically."** For systems requiring provider independence, pointing FKs to `@Id` remains the safest, most universal approach.
 
-Đối với một hệ thống Hibernate cố định, non-PK mapping có thể là lựa chọn hợp lý khi schema legacy hoặc hợp đồng dữ liệu yêu cầu tham chiếu bằng mã. Khi đó cần tài liệu hóa sự phụ thuộc này và kiểm tra đúng database/mapping được triển khai.
+For a committed Hibernate system, non-PK mapping can be a sensible choice when legacy schemas or data contracts demand referencing by code. In that case, document the dependency and verify against the exact target database and mapping.
 
-## 12. Tối ưu truy vấn và cache khi dùng business key
+## 12. Query and Cache Optimization When Using Business Keys
 
-### 12.1. Index ở cả hai phía
+### 12.1. Indexes on Both Sides
 
-Unique constraint trên `customer.customer_code` thường được DBMS hỗ trợ bằng index hoặc cấu trúc tương ứng. Tuy vậy, **index ở bảng nguồn** `purchase_order.customer_code` có thể vẫn cần thiết để truy vấn tất cả đơn hàng của một khách.
+A unique constraint on `customer.customer_code` is usually backed by an index or equivalent structure in the DBMS. Nevertheless, **an index on the source table** `purchase_order.customer_code` may still be needed to query all orders for a customer.
 
-Ví dụ:
+For example:
 
 ```sql
 CREATE INDEX idx_order_customer_code
 ON purchase_order(customer_code);
 ```
 
-Không phải DBMS nào cũng tự tạo index cho foreign key ở bảng nguồn. Khi order tăng nhanh, việc lọc hoặc join theo `customer_code` cần được kiểm tra bằng execution plan.
+Not every DBMS automatically indexes foreign key columns on the source table. As orders grow rapidly, filtering or joining on `customer_code` should be verified via execution plans.
 
-Với unique key ghép `(tenant_id, warehouse_code)`, thứ tự cột của index có thể ảnh hưởng đến truy vấn chỉ lọc theo `tenant_id`. Thiết kế index theo predicate thực tế, không chỉ theo mapping Java.
+With a composite unique key `(tenant_id, warehouse_code)`, index column order can affect queries filtering solely on `tenant_id`. Design indexes around actual query predicates, not just Java mappings.
 
-### 12.2. Natural-id cache không thay thế tính duy nhất
+### 12.2. Natural-ID Cache Does Not Replace Uniqueness
 
-Hibernate có cơ chế cache natural ID trong những cấu hình phù hợp, chẳng hạn `@NaturalIdCache` cùng second-level cache đã được bật và cấu hình.
+Hibernate offers natural-ID caching in suitable configurations, such as `@NaturalIdCache` alongside an enabled and configured second-level cache.
 
-Cache có thể tăng tốc một số lần tìm từ natural ID sang entity identifier. Nhưng nó **không**:
+Caching can accelerate lookups from natural ID to entity identifier. However, it **does not**:
 
-- Tạo ràng buộc `UNIQUE` trong database thay cho migration.
-- Biến mã mutable thành bất biến.
-- Bảo đảm ứng dụng khác không ghi dữ liệu trùng.
-- Thay thế foreign key constraint.
-- Tự động sửa dữ liệu khi mã nghiệp vụ đổi ở hệ thống bên ngoài.
+- Create a `UNIQUE` constraint in the database in place of a migration.
+- Turn a mutable code into an immutable one.
+- Prevent other applications from writing duplicate data.
+- Replace foreign key constraints.
+- Automatically fix data when business codes change in external systems.
 
-Hãy phân biệt tối ưu lookup với tính đúng đắn của relationship. Tính duy nhất và tính toàn vẹn là quy tắc dữ liệu, không phải một tính năng cache.
+Separate lookup optimization from relationship correctness. Uniqueness and referential integrity are data rules, not caching features.
 
-### 12.3. Fetch plan vẫn là vấn đề riêng
+### 12.3. Fetch Plans Remain a Separate Concern
 
-Một `@ManyToOne` tới business key có thể được cấu hình `LAZY`, nhưng các truy vấn thực tế, proxy, thời điểm lấy natural key và phiên bản Hibernate có thể tạo SQL bổ sung. Khi có yêu cầu hiệu năng, đo số query và kế hoạch thực thi thay vì chỉ nhìn `fetch = FetchType.LAZY`.
+A `@ManyToOne` targeting a business key can be configured as `LAZY`, yet actual queries, proxies, natural-key resolution timing, and Hibernate version may trigger extra SQL. When performance matters, measure query counts and execution plans rather than relying solely on `fetch = FetchType.LAZY`.
 
-Nếu endpoint chỉ cần mã khách hàng từ bảng order, projection chọn cột FK hoặc DTO có thể phù hợp hơn việc tải đầy đủ `Customer` entity.
+If an endpoint only needs the customer code from the orders table, a projection selecting the FK column or a DTO may be better than loading full `Customer` entities.
 
-## 13. Khi schema đã có foreign key đến primary key nhưng muốn dùng business key
+## 13. When the Schema Already Uses a PK Foreign Key but You Want Business-Key Lookups
 
-Không phải cứ ứng dụng thường truy vấn bằng `customer_code` là phải đổi physical foreign key từ `customer_id` sang mã đó.
+Simply querying frequently by `customer_code` does not mean you must switch the physical foreign key from `customer_id` to the code.
 
-Một mô hình phổ biến:
+A common model:
 
 ```sql
 CREATE TABLE customer (
@@ -801,7 +801,7 @@ CREATE TABLE purchase_order (
 );
 ```
 
-Mapping giữ FK theo ID:
+Mapping keeps the ID-based FK:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY)
@@ -809,7 +809,7 @@ Mapping giữ FK theo ID:
 private Customer customer;
 ```
 
-Ứng dụng vẫn có thể lọc đơn hàng theo natural key:
+The application can still filter orders by natural key:
 
 ```java
 List<PurchaseOrder> orders = entityManager.createQuery(
@@ -821,33 +821,33 @@ List<PurchaseOrder> orders = entityManager.createQuery(
 .getResultList();
 ```
 
-Hibernate sẽ sinh phép join/thao tác phù hợp mà không cần chuyển foreign key vật lý sang `customer_code`.
+Hibernate generates the appropriate join/query without migrating the physical foreign key to `customer_code`.
 
-Đây thường là phương án **ít phụ thuộc vào độ ổn định của mã nghiệp vụ** hơn:
+This is usually **less coupled to business-key stability**:
 
-- Database có khóa `id` bất biến để liên kết.
-- `customer_code` có thể được dùng để tìm kiếm, validate input hoặc tích hợp.
-- Nếu mã thay đổi, foreign key ở order không cần đổi.
+- The database links via an immutable `id` key.
+- `customer_code` can still be used for lookups, input validation, or integrations.
+- If a code ever changes, order foreign keys do not have to change.
 
-**Chỉ chọn non-PK association khi có lý do thực tế:** schema legacy đã dùng business key, yêu cầu tương thích với hệ thống ngoài, quy tắc định danh thực sự ổn định, hoặc cần giữ cấu trúc quan hệ đặc thù.
+**Choose a non-PK association only with concrete justification:** legacy schemas already using business keys, external system compatibility requirements, genuinely immutable identifier rules, or specific relational constraints.
 
-## 14. Migration từ foreign key theo ID sang foreign key theo mã
+## 14. Migrating from an ID Foreign Key to a Code Foreign Key
 
-Giả sử hiện tại `purchase_order.customer_id` tham chiếu `customer.id`, nhưng hệ thống legacy bắt buộc chuyển sang `purchase_order.customer_code`.
+Suppose `purchase_order.customer_id` currently references `customer.id`, but a legacy integration requires switching to `purchase_order.customer_code`.
 
-Không nên đổi annotation và xóa cột `customer_id` ngay lập tức. Quy trình có thể cần các giai đoạn sau.
+Do not change annotations and drop `customer_id` immediately. The migration typically needs staged steps.
 
-### 14.1. Chuẩn hóa và bảo vệ mã đích
+### 14.1. Normalize and Protect the Target Code
 
-Trước tiên:
+First:
 
-- Xác nhận mọi `customer` được tham chiếu đều có `customer_code`.
-- Tìm các mã trùng hoặc chỉ khác nhau ở cách viết nếu hệ thống yêu cầu chuẩn hóa.
-- Làm sạch dữ liệu bất thường.
-- Tạo `NOT NULL`/`UNIQUE` phù hợp trên `customer.customer_code`.
-- Quyết định chính sách mã có được đổi sau khi cấp hay không.
+- Verify every referenced `customer` has a `customer_code`.
+- Locate duplicate codes or casing-only differences if normalization is required.
+- Clean anomalous data.
+- Add appropriate `NOT NULL`/`UNIQUE` on `customer.customer_code`.
+- Decide whether codes may change after issuance.
 
-Ví dụ kiểm tra:
+Verification query:
 
 ```sql
 SELECT customer_code, COUNT(*)
@@ -856,7 +856,7 @@ GROUP BY customer_code
 HAVING COUNT(*) > 1;
 ```
 
-### 14.2. Bổ sung cột nguồn và backfill
+### 14.2. Add Source Column and Backfill
 
 ```sql
 ALTER TABLE purchase_order
@@ -870,9 +870,9 @@ SET customer_code = (
 );
 ```
 
-Câu SQL backfill dùng correlated subquery chỉ minh họa. Trên bảng lớn, nên dùng phương án phù hợp DBMS, chia đợt và kiểm soát thời gian khóa.
+The correlated-subquery backfill SQL is illustrative only. On large tables, use a DBMS-appropriate batched strategy and control lock duration.
 
-Kiểm tra cột còn thiếu:
+Check for missing values:
 
 ```sql
 SELECT COUNT(*) AS missing_codes
@@ -880,9 +880,9 @@ FROM purchase_order
 WHERE customer_code IS NULL;
 ```
 
-### 14.3. Thêm ràng buộc và cập nhật ứng dụng theo từng giai đoạn
+### 14.3. Add Constraints and Roll Out Application Changes in Stages
 
-Khi backfill đã đúng, tạo foreign key mới:
+Once backfill succeeds, add the new foreign key:
 
 ```sql
 ALTER TABLE purchase_order
@@ -891,53 +891,53 @@ FOREIGN KEY (customer_code)
 REFERENCES customer(customer_code);
 ```
 
-Nếu mã là bắt buộc và mọi hàng đều đã có giá trị, có thể đặt `NOT NULL` theo kế hoạch migration thích hợp.
+If the code is mandatory and all rows are populated, add `NOT NULL` per your migration plan.
 
-Trong rolling deployment, một số bản ứng dụng cũ có thể còn ghi `customer_id` trong khi bản mới đọc `customer_code`. Cần thiết kế **giai đoạn ghi tương thích** hoặc cơ chế chuyển đổi phù hợp, tránh tạo hàng mới chỉ có một trong hai cột.
+During rolling deployments, older application instances may still write `customer_id` while newer ones read `customer_code`. Design a **dual-write/compatible phase** or transition mechanism so new rows never populate only one of the two columns.
 
-Chỉ sau khi:
+Only after:
 
-- Tất cả luồng đọc/ghi đã sử dụng cột mới.
-- Dữ liệu hiện hữu và dữ liệu phát sinh trong quá trình chuyển đổi đã được đồng bộ.
-- Các báo cáo, job và hệ thống tích hợp không còn cần cột cũ.
-- Có kế hoạch rollback rõ ràng.
+- All read/write paths use the new column.
+- Existing and in-flight transition data are synchronized.
+- Reports, jobs, and integrated systems no longer need the old column.
+- A clear rollback plan is ready.
 
-... mới cân nhắc bỏ `customer_id` và foreign key cũ. Các thao tác DDL nên do migration tool quản lý theo khả năng và chính sách của dự án.
+... should you consider dropping `customer_id` and the old foreign key. DDL operations should be managed by migration tools per project policy.
 
-### 14.4. Chuyển theo chiều ngược lại
+### 14.4. Migrating in the Reverse Direction
 
-Nếu đang dùng business-key FK nhưng muốn về PK FK, có thể:
+If moving from a business-key FK back to a PK FK:
 
-1. Thêm cột `customer_id` ở bảng nguồn.
-2. Backfill bằng join từ mã đang tham chiếu sang `customer.id`.
-3. Phát hiện mã không khớp và bản ghi orphan trước khi thêm constraint.
-4. Tạo FK đến `customer(id)`.
-5. Chuyển mapping/ứng dụng qua cột ID.
-6. Bỏ mã FK cũ khi mọi đường sử dụng đã đổi.
+1. Add `customer_id` on the source table.
+2. Backfill by joining the referenced code to `customer.id`.
+3. Detect unmatched codes and orphan rows before adding constraints.
+4. Create the FK to `customer(id)`.
+5. Switch mappings/application code to the ID column.
+6. Drop the old code FK once all consumers have switched.
 
-Chiều chuyển này thường giúp tách “identity liên kết” khỏi mã hiển thị có thể thay đổi.
+This direction separates "relational link identity" from display codes that may change.
 
-## 15. Xử lý lỗi và kiểm tra dữ liệu khi tham chiếu non-PK
+## 15. Troubleshooting and Data Checks for Non-PK References
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng kiểm tra |
+| Symptom | Likely Cause | What to Check |
 |---|---|---|
-| Hibernate báo không tìm thấy cột được tham chiếu | `referencedColumnName` dùng tên property Java thay vì tên SQL | Đối chiếu `@Column` và naming strategy |
-| Mapping khởi động nhưng association trỏ sai | Có mã trùng hoặc join thiếu thành phần composite key | Kiểm tra unique constraint và điều kiện join đầy đủ |
-| Database từ chối tạo foreign key | Cột đích không có ràng buộc unique phù hợp, kiểu/collation không tương thích, dữ liệu orphan | Xem DDL và diagnostic của DBMS |
-| Ghi order mới bị foreign key violation | Mã customer chưa tồn tại, bị đổi hoặc viết sai | Truy vấn bảng đích theo mã thực tế |
-| `@OneToOne` trả dữ liệu bất thường | Bảng nguồn thiếu unique constraint trên FK | Thêm constraint bảo vệ cardinality đúng |
-| Nhiều dòng nguồn trỏ cùng customer nhưng không ghi được | Lỡ đặt `unique = true` trên FK nguồn trong `@ManyToOne` | Bỏ unique constraint sai ở nguồn; giữ UNIQUE ở đích |
-| Hibernate báo repeated column mapping | Field scalar mã và association cùng muốn ghi một cột | Chọn một mapping ghi, mapping kia read-only nếu cần |
-| Đổi mã khách hàng làm update lỗi | Mã đang được bảng khác tham chiếu | Giữ mã bất biến hoặc thiết kế migration/cascade phù hợp |
-| App chạy đúng ở một DBMS, lỗi ở DBMS khác | Khác nhau về collation, unique nullable, khả năng FK đến alternate key | Kiểm tra schema và Hibernate Dialect của môi trường đích |
-| JPQL truy vấn không thấy dữ liệu | Nhầm tên entity/property với tên cột SQL | Viết đường dẫn Java đúng; quan sát SQL Hibernate sinh |
+| Hibernate reports referenced column not found | `referencedColumnName` uses a Java property name instead of the SQL column name | Cross-check `@Column` and naming strategy |
+| Mapping starts up, but association points to wrong row | Duplicate codes or missing composite-key component in join | Verify unique constraints and complete join conditions |
+| Database refuses to create foreign key | Target column lacks suitable unique constraint, incompatible type/collation, or orphan data | Inspect DDL and DBMS diagnostics |
+| Saving new order fails with foreign key violation | Customer code does not exist, changed, or mistyped | Query target table for the actual code |
+| `@OneToOne` returns unexpected results | Source table lacks unique constraint on FK | Add constraint enforcing proper cardinality |
+| Multiple source rows cannot point to the same customer | Accidentally set `unique = true` on source FK in `@ManyToOne` | Remove wrong unique constraint on source; keep UNIQUE on target |
+| Hibernate reports repeated column mapping | Both scalar code field and association map the same writable column | Keep one writable mapping and mark the other read-only if needed |
+| Changing customer code breaks updates | Code is referenced by other tables | Keep codes immutable or design controlled migrations/cascades |
+| App works on one DBMS, fails on another | Differences in collation, nullable uniques, or alternate-key FK support | Verify schema and Hibernate Dialect on target environment |
+| JPQL query finds no data | Confused entity/property names with SQL column names | Use proper Java paths; inspect Hibernate-generated SQL |
 
-### 15.1. Chẩn đoán association sai bằng SQL
+### 15.1. Diagnosing Broken Associations with SQL
 
-Với ví dụ đơn hàng và khách hàng:
+For the order and customer example:
 
 ```sql
--- Tìm mã ở nguồn không khớp mã ở đích.
+-- Find source codes not matching any target code.
 SELECT o.id, o.customer_code
 FROM purchase_order o
 LEFT JOIN customer c
@@ -945,16 +945,16 @@ LEFT JOIN customer c
 WHERE o.customer_code IS NOT NULL
   AND c.id IS NULL;
 
--- Tìm mã đích bị trùng.
+-- Find duplicate target codes.
 SELECT customer_code, COUNT(*) AS cnt
 FROM customer
 GROUP BY customer_code
 HAVING COUNT(*) > 1;
 ```
 
-Nếu database đã có foreign key và unique constraint hợp lệ, dữ liệu vi phạm như vậy không được phép phát sinh qua các thao tác SQL thông thường. Chúng đặc biệt hữu ích để **kiểm tra trước migration** hoặc tìm sai lệch trong schema legacy chưa có ràng buộc.
+If the database already enforces valid foreign keys and unique constraints, such violations cannot occur via normal SQL operations. These checks are especially valuable **before migrations** or when auditing unconstrained legacy schemas.
 
-Với alternate key ghép:
+For a composite alternate key:
 
 ```sql
 SELECT m.id, m.tenant_id, m.warehouse_code
@@ -965,41 +965,41 @@ LEFT JOIN warehouse w
 WHERE w.id IS NULL;
 ```
 
-Nếu relation tùy chọn, cần loại trừ những hàng có cặp FK cùng `NULL` theo đúng quy tắc nghiệp vụ. Query trên chỉ mang tính chẩn đoán tổng quát, không phân loại mọi trường hợp null.
+If the relation is optional, exclude rows where the FK pair is `NULL` per business rules. The query above is a general diagnostic and does not classify every null combination.
 
-## 16. Những anti-pattern cần tránh
+## 16. Anti-Patterns to Avoid
 
-### 16.1. “Dữ liệu hiện giờ chưa trùng nên khỏi cần UNIQUE”
+### 16.1. "The data has no duplicates right now, so we don't need UNIQUE"
 
-Không đủ. Dữ liệu có thể trùng sau một insert mới, race giữa hai transaction, job nhập dữ liệu hoặc lỗi tích hợp. **Unique constraint là phần của hợp đồng dữ liệu**, không phải bước tối ưu tùy chọn.
+Insufficient. Duplicates can appear on the next insert, race between two transactions, import job, or integration bug. **A unique constraint is part of the data contract**, not an optional optimization.
 
-### 16.2. “`@JoinColumn(unique = true)` sẽ làm cột đích duy nhất”
+### 16.2. "`@JoinColumn(unique = true)` makes the target column unique"
 
-Không đúng. `unique = true` trên `@JoinColumn` thường mô tả ràng buộc trên **cột join ở bảng nguồn**, có thể thay đổi cardinality. Unique constraint của cột đích cần khai báo ở bảng đích và tồn tại vật lý trong database.
+Incorrect. `unique = true` on `@JoinColumn` describes a constraint on the **join column in the source table**, altering relationship cardinality. Target uniqueness must be declared on the target table and exist physically in the database.
 
-### 16.3. “Đã có `@NaturalId` thì không cần `referencedColumnName`”
+### 16.3. "Having `@NaturalId` means we don't need `referencedColumnName`"
 
-Không đúng. Khi association phải trỏ tới cột khác PK, cần nêu rõ cột đích trong metadata join phù hợp. `@NaturalId` và `referencedColumnName` giải quyết hai trách nhiệm khác nhau.
+Incorrect. When an association must point to a non-PK column, specify the target column explicitly in join metadata. `@NaturalId` and `referencedColumnName` serve two different responsibilities.
 
-### 16.4. “Tạo unique constraint cho từng cột của khóa ghép”
+### 16.4. "Put individual unique constraints on each column of a composite key"
 
-Nếu `(tenant_id, warehouse_code)` là khóa duy nhất **theo cặp**, đặt `UNIQUE` riêng trên `tenant_id` và `warehouse_code` sẽ chặn dữ liệu hợp lệ. Phải bảo vệ **cả cặp** và join đủ cả hai.
+If `(tenant_id, warehouse_code)` is unique **as a pair**, putting separate `UNIQUE` constraints on `tenant_id` and `warehouse_code` blocks valid data. Protect **the pair together** and join on both columns.
 
-### 16.5. “Email có UNIQUE thì an toàn để dùng làm FK”
+### 16.5. "Email has UNIQUE, so it's safe as an FK"
 
-Không nhất thiết. Email thường đổi, có thể được chuẩn hóa khác nhau và có ý nghĩa bảo mật/riêng tư. Nếu dùng email làm FK, việc đổi email sẽ lan đến nhiều bảng và giao dịch. Khóa surrogate `id` thường bền vững hơn.
+Not necessarily. Emails often change, can be normalized inconsistently, and carry privacy/security implications. Using email as an FK spreads email changes across many tables and transactions. A surrogate `id` is usually far more durable.
 
-### 16.6. “Hibernate sẽ tự sửa toàn bộ schema theo annotation”
+### 16.6. "Hibernate will automatically fix the schema to match annotations"
 
-Không đúng. Khi dùng `ddl-auto=validate` hoặc schema được quản lý bằng migration, Hibernate không tự tạo `UNIQUE`/FK còn thiếu. Ngay cả khi bật cơ chế tự tạo schema, các giới hạn DBMS và version vẫn áp dụng.
+Incorrect. With `ddl-auto=validate` or migration-managed schemas, Hibernate does not create missing `UNIQUE`/FK constraints. Even with schema auto-generation enabled, DBMS and version limits apply.
 
-### 16.7. “Unique constraint ở DB là đủ cho mọi Hibernate provider”
+### 16.7. "A DB unique constraint is enough for every JPA/Hibernate provider"
 
-Ràng buộc database đảm bảo **tính toàn vẹn**, nhưng không chứng minh mọi provider JPA hỗ trợ mọi loại mapping non-PK. Cần xác định phiên bản Hibernate và kiểm tra hành vi chính xác với schema của ứng dụng.
+Database constraints ensure **integrity**, not that every JPA provider supports all non-PK mapping variations. Verify your Hibernate version and test exact behavior against your application's schema.
 
-## 17. Bài thực hành: ánh xạ thiết bị theo mã duy nhất trong từng nhà máy
+## 17. Practice Exercise: Mapping Devices by Plant-Scoped Unique Code
 
-Một nhà máy có nhiều thiết bị; mã `device_code` chỉ duy nhất **trong phạm vi nhà máy**. Mỗi lần đo thông số của thiết bị được ghi ở bảng `measurement`.
+A plant has many devices; `device_code` is unique only **within a plant**. Each device measurement is recorded in `measurement`.
 
 DDL:
 
@@ -1024,7 +1024,7 @@ CREATE TABLE measurement (
 );
 ```
 
-Entity đích `Device` vẫn dùng khóa chính đơn:
+Target entity `Device` still uses a single primary key:
 
 ```java
 @Entity
@@ -1050,15 +1050,15 @@ public class Device {
 }
 ```
 
-### 17.1. Yêu cầu
+### 17.1. Requirements
 
-1. Khai báo `Measurement.device` là `@ManyToOne` tham chiếu đến cặp mã thay vì `device.id`.
-2. Giải thích vì sao dùng duy nhất `device_code` để join có thể sai.
-3. Giải thích vì sao unique constraint phải nằm trên **cặp** `(plant_code, device_code)`.
-4. Nếu muốn mỗi device chỉ có tối đa một measurement, cần đổi quan hệ và thêm ràng buộc gì ở bảng nguồn?
-5. Nếu mã thiết bị có thể được người vận hành thay đổi, có nên tiếp tục dùng nó làm foreign key không?
+1. Declare `Measurement.device` as a `@ManyToOne` referencing the code pair instead of `device.id`.
+2. Explain why joining solely on `device_code` can be wrong.
+3. Explain why the unique constraint must cover the **pair** `(plant_code, device_code)`.
+4. If each device could have at most one measurement, how would the relation and source-table constraint change?
+5. If operators can rename device codes, should the code still be used as a foreign key?
 
-### 17.2. Đáp án và mapping tham khảo
+### 17.2. Reference Answer and Mapping
 
 ```java
 @Entity
@@ -1088,17 +1088,17 @@ public class Measurement {
 }
 ```
 
-Đoạn này cần các import Jakarta Persistence và `java.math.BigDecimal` như các ví dụ trước.
+This snippet requires Jakarta Persistence and `java.math.BigDecimal` imports as in prior examples.
 
-- `@JoinColumns` ghép `measurement.plant_code → device.plant_code` và `measurement.device_code → device.device_code`.
-- Chỉ dùng `device_code` sẽ nhầm thiết bị cùng mã ở hai nhà máy khác nhau.
-- `UNIQUE(plant_code, device_code)` là ràng buộc đúng; không yêu cầu từng cột duy nhất độc lập.
-- Nếu là one-to-one, đổi thành `@OneToOne` và đặt `UNIQUE(plant_code, device_code)` **ở bảng `measurement`** nữa để mỗi device có tối đa một measurement; kiểm tra xem đó có thực sự đúng nghiệp vụ lưu nhiều lần đo hay không.
-- Nếu mã thiết bị dễ đổi, nên cân nhắc lưu `measurement.device_id` tham chiếu `device.id`, trong khi vẫn giữ unique constraint trên `(plant_code, device_code)` để tìm và kiểm tra mã nghiệp vụ.
+- `@JoinColumns` pairs `measurement.plant_code → device.plant_code` and `measurement.device_code → device.device_code`.
+- Using only `device_code` confuses devices sharing the same code across different plants.
+- `UNIQUE(plant_code, device_code)` is the correct constraint; neither column should be unique independently.
+- For one-to-one, switch to `@OneToOne` and also place `UNIQUE(plant_code, device_code)` **on the `measurement` table** so each device has at most one measurement; verify whether that truly fits recording multiple readings over time.
+- If device codes change easily, consider storing `measurement.device_id` referencing `device.id`, while retaining the unique constraint on `(plant_code, device_code)` for business-code lookup and validation.
 
-### 17.3. Truy vấn kiểm tra
+### 17.3. Verification Query
 
-JPQL sử dụng tên property:
+JPQL using property names:
 
 ```java
 List<Measurement> measurements = entityManager.createQuery(
@@ -1112,19 +1112,19 @@ List<Measurement> measurements = entityManager.createQuery(
 .getResultList();
 ```
 
-Ở lớp Java, `plantCode` và `deviceCode` là thuộc tính của `Device`. Ở SQL, phép nối dựa trên hai cặp cột `plant_code`/`device_code` mà mapping đã định nghĩa.
+In Java, `plantCode` and `deviceCode` are properties of `Device`. In SQL, the join uses the two column pairs `plant_code`/`device_code` defined by the mapping.
 
-## 18. Nguyên tắc ghi nhớ
+## 18. Key Principles to Remember
 
-- **`@Id` của entity đích không bắt buộc là cột vật lý mà mọi foreign key phải tham chiếu**, nhưng tham chiếu non-PK cần được thiết kế có chủ đích và kiểm tra khả năng hỗ trợ của Hibernate/provider.
-- **`@JoinColumn(name = ..., referencedColumnName = ...)`** xác định rõ cột nguồn và cột đích khi join đến alternate unique key.
-- **`@JoinColumns`** xác định nhiều cặp cột cho khóa duy nhất ghép; phải bao gồm đầy đủ thành phần làm nên tính duy nhất.
-- **`@NaturalId`** là metadata/khả năng lookup của Hibernate; nó không thay thế `@Id`, `@JoinColumn` hoặc unique constraint thực tế.
-- **Tính duy nhất cần được database bảo vệ**, đặc biệt khi có nhiều transaction, ứng dụng hoặc job cùng ghi.
-- **Unique ở bảng đích và unique ở bảng nguồn có ý nghĩa khác nhau**: `@ManyToOne` không cần unique FK nguồn, `@OneToOne` thường cần.
-- **Khóa nghiệp vụ nên ổn định, không null và có quy tắc so sánh thống nhất**; một giá trị chỉ “đang không trùng” chưa đủ.
-- **Khóa thay thế ghép cần constraint theo cả bộ cột**, không đặt unique riêng lẻ một cách sai lệch.
-- **Đổi mã đã được tham chiếu là một thay đổi dữ liệu**, không chỉ refactor tên thuộc tính Java.
-- **Migration và tương thích phiên bản** cần được lên kế hoạch khi đổi FK từ PK sang non-PK hoặc ngược lại.
+- **The target entity's `@Id` does not have to be the physical column every foreign key references**, but non-PK references must be designed deliberately and verified against Hibernate/provider support.
+- **`@JoinColumn(name = ..., referencedColumnName = ...)`** explicitly identifies source and target columns when joining to an alternate unique key.
+- **`@JoinColumns`** specifies multiple column pairs for composite unique keys; it must include every component establishing uniqueness.
+- **`@NaturalId`** is Hibernate metadata/lookup capability; it does not replace `@Id`, `@JoinColumn`, or actual unique constraints.
+- **Uniqueness must be enforced by the database**, especially under concurrent transactions, multiple applications, or batch writers.
+- **Unique on the target table and unique on the source table mean different things**: `@ManyToOne` does not want unique on the source FK, whereas `@OneToOne` generally does.
+- **Business keys should be stable, non-null, and consistently compared**; merely "currently having no duplicates" is not enough.
+- **Composite alternate keys need a constraint over the full column group**, not misplaced individual unique constraints.
+- **Changing a referenced code is a data change**, not just refactoring a Java property name.
+- **Migrations and version compatibility** must be planned when moving FKs from PK to non-PK or vice versa.
 
-Khi cân nhắc một association Hibernate đến cột không phải primary key, hãy kiểm tra tuần tự: **cột đích có thật sự xác định một hàng duy nhất hay không → database có ràng buộc tương ứng hay không → giá trị có ổn định và không null hay không → mapping `@JoinColumn(s)` có mô tả đúng tất cả cột hay không → Hibernate và DBMS đang dùng có hỗ trợ cách ánh xạ ấy hay không**. Chuỗi kiểm tra này giúp tận dụng khóa nghiệp vụ mà không đánh đổi tính toàn vẹn tham chiếu hoặc tính nhất quán của entity graph.
+When considering a Hibernate association to a non-primary-key column, verify in order: **does the target column genuinely identify one unique row → does the database enforce the constraint → is the value stable and non-null → does `@JoinColumn(s)` map all columns accurately → do your Hibernate version and DBMS support that mapping**. Following this checklist lets you leverage business keys without sacrificing referential integrity or entity-graph consistency.

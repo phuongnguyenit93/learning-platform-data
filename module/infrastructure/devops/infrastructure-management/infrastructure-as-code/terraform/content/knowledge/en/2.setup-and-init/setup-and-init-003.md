@@ -1,46 +1,46 @@
-# Lựa chọn provider thực hành và chuẩn bị thông tin xác thực cần thiết
+# Choosing a Practice Provider and Preparing Required Credentials
 
-Khi làm việc với Terraform, provider là thành phần kết nối Terraform với API của một nền tảng hoặc dịch vụ. Provider cung cấp các resource để tạo và quản lý đối tượng, cùng các data source để đọc thông tin đang tồn tại. Chọn đúng provider và chuẩn bị đúng danh tính truy cập giúp cấu hình có thể khởi tạo, lập kế hoạch và triển khai trong một môi trường xác định.
+When working with Terraform, a provider is the component that connects Terraform to the API of a platform or service. A provider offers resources to create and manage objects, along with data sources to read existing information. Choosing the right provider and preparing the right access identity allow the configuration to initialize, plan, and deploy within a well-defined environment.
 
-Trong phạm vi quản lý hạ tầng bằng Terraform, cần phân biệt provider với backend. Provider thao tác với tài nguyên đích như mạng, máy ảo, DNS hoặc dịch vụ lưu trữ. Backend quyết định nơi Terraform lưu state và cách các lần chạy cùng truy cập state đó. Một dự án có thể dùng AWS provider nhưng lưu state ở một backend từ xa; hai cấu hình này giải quyết hai nhiệm vụ khác nhau.
+Within the scope of infrastructure management with Terraform, providers must be distinguished from backends. A provider interacts with target resources such as networks, virtual machines, DNS, or storage services. A backend determines where Terraform stores state and how runs access that state. A project can use the AWS provider while storing state in a remote backend; these two configurations address two separate responsibilities.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Chọn provider dựa trên nền tảng thực hành, khả năng truy cập, tài liệu và yêu cầu phiên bản.
-- Khai báo nguồn provider và ràng buộc phiên bản trong cấu hình Terraform.
-- Chuẩn bị thông tin xác thực phù hợp cho môi trường cá nhân hoặc CI/CD.
-- Xác minh danh tính và phạm vi tài khoản trước khi chạy `terraform plan`.
-- Bảo vệ thông tin xác thực và state trong quá trình làm việc.
+- Choose a provider based on the practice platform, accessibility, documentation, and version requirements.
+- Declare the provider source and version constraints in a Terraform configuration.
+- Prepare appropriate credentials for personal environments or CI/CD.
+- Verify identity and account scope before running `terraform plan`.
+- Protect credentials and state while working.
 
-## 1. Xác định provider phù hợp
+## 1. Identifying the right provider
 
-Mỗi provider có địa chỉ nguồn, nhà phát hành, tài liệu và tập resource/data source riêng. Ví dụ, provider AWS có địa chỉ `hashicorp/aws`; provider Azure Resource Manager có địa chỉ `hashicorp/azurerm`; provider Google Cloud có địa chỉ `hashicorp/google`. Địa chỉ nguồn đầy đủ thường có dạng `namespace/type` và giúp Terraform xác định plugin cần tải.
+Each provider has its own source address, publisher, documentation, and set of resources/data sources. For example, the AWS provider has the address `hashicorp/aws`; the Azure Resource Manager provider has the address `hashicorp/azurerm`; the Google Cloud provider has the address `hashicorp/google`. The full source address typically takes the form `namespace/type` and tells Terraform which plugin to download.
 
-Trước khi chọn, hãy kiểm tra các yếu tố sau:
+Before choosing, check the following factors:
 
-| Tiêu chí | Điều cần xác minh |
+| Criterion | What to Verify |
 | --- | --- |
-| Mục tiêu bài thực hành | Provider có quản lý được loại tài nguyên cần học hay không? |
-| Môi trường | Người học có tài khoản, subscription hoặc project thử nghiệm và quyền truy cập phù hợp không? |
-| Tài liệu | Có tài liệu chính thức cho cấu hình provider, resource, data source và xác thực không? |
-| Nguồn phát hành | Namespace và nhà phát hành có đáng tin cậy, đúng với nền tảng dự định dùng không? |
-| Phiên bản | Provider có tương thích với phiên bản Terraform và các module đang sử dụng không? |
-| Chi phí và giới hạn | Tài nguyên thử nghiệm có thể phát sinh phí, quota hoặc giới hạn vùng nào? |
-| Tính lặp lại | Có thể khóa phiên bản và tái tạo cùng môi trường trên máy khác hoặc trong CI không? |
+| Lab objective | Does the provider manage the types of resources you need to learn? |
+| Environment | Does the learner have a test account, subscription, or project with appropriate access permissions? |
+| Documentation | Is there official documentation for provider configuration, resources, data sources, and authentication? |
+| Publisher source | Are the namespace and publisher trustworthy and aligned with the intended platform? |
+| Version | Is the provider compatible with the Terraform version and modules being used? |
+| Cost and limits | What charges, quotas, or regional limits might test resources incur? |
+| Repeatability | Can versions be locked and the same environment reproduced on another machine or in CI? |
 
-Ưu tiên provider được nhà cung cấp nền tảng hoặc tổ chức có uy tín duy trì. Đọc trang tài liệu của đúng provider và đúng phiên bản trước khi sử dụng resource. Tên resource đôi khi giống nhau nhưng thuộc tính, hành vi thay thế tài nguyên và cách xác thực có thể khác nhau giữa các provider.
+Prefer providers maintained by the platform vendor or a reputable organization. Read the documentation page for the exact provider and exact version before using a resource. Resource names can sometimes look similar, yet attributes, resource replacement behavior, and authentication methods can differ across providers.
 
-Nếu mục tiêu chỉ là luyện cú pháp hoặc kiểm tra một thay đổi nhỏ trên máy cá nhân, có thể chọn provider làm việc với tài nguyên cục bộ hoặc dữ liệu giả lập. Cách này tránh phải tạo tài khoản cloud và hạn chế chi phí, nhưng không thay thế được bài thực hành về quyền IAM, mạng hoặc vòng đời tài nguyên trên cloud. Khi học triển khai hạ tầng thực tế, hãy chọn nền tảng mà nhóm hoặc khóa học đang sử dụng và dùng một tài khoản thử nghiệm riêng.
+If the goal is solely to practice syntax or test a small change on a personal machine, you can choose a provider that works with local resources or mock data. This avoids creating a cloud account and limits costs, though it does not replace hands-on practice with IAM permissions, networking, or resource lifecycles on the cloud. When learning real-world infrastructure deployment, choose the platform your team or course uses and use a dedicated sandbox account.
 
-Trong ví dụ tiếp theo, AWS được dùng để minh họa. Với Azure hoặc Google Cloud, quy trình vẫn tương tự: chọn provider chính xác, cố định phiên bản, chuẩn bị danh tính có quyền phù hợp, xác minh tài khoản đích rồi mới lập kế hoạch.
+In the following examples, AWS is used for illustration. With Azure or Google Cloud, the workflow remains similar: choose the exact provider, pin the version, prepare an identity with appropriate permissions, verify the target account, and only then plan changes.
 
-## 2. Khai báo provider và khóa phiên bản
+## 2. Declaring the provider and locking versions
 
-Terraform khai báo provider cần thiết trong khối `terraform`, bên trong `required_providers`. Khối `provider` cấu hình cách provider kết nối tới nền tảng, chẳng hạn vùng triển khai hoặc profile xác thực.
+Terraform declares required providers inside the `terraform` block, within `required_providers`. The `provider` block configures how the provider connects to the platform, such as the deployment region or authentication profile.
 
-Ví dụ cấu hình AWS:
+Example AWS configuration:
 
 ```hcl
 terraform {
@@ -55,13 +55,13 @@ terraform {
 }
 
 variable "aws_region" {
-  description = "Vùng AWS dùng cho môi trường thực hành"
+  description = "AWS region used for the practice environment"
   type        = string
   default     = "ap-southeast-1"
 }
 
 variable "aws_profile" {
-  description = "Tên profile AWS CLI đã được xác thực"
+  description = "Authenticated AWS CLI profile name"
   type        = string
   default     = "terraform-lab"
 }
@@ -72,27 +72,27 @@ provider "aws" {
 }
 ```
 
-Trong ví dụ, `source` xác định provider cần tải. Ràng buộc `~> 6.0` cho phép các bản phát hành tương thích trong nhánh 6.x, đồng thời tránh tự động chuyển sang major version 7.x. Hãy chọn ràng buộc phù hợp với phiên bản được nhóm kiểm thử và tài liệu provider hỗ trợ; không sao chép máy móc con số phiên bản từ một dự án khác.
+In the example, `source` specifies the provider to download. The constraint `~> 6.0` allows compatible releases in the 6.x branch while avoiding automatic upgrades to major version 7.x. Choose constraints matching the versions tested by your team and supported in provider documentation; do not blindly copy version numbers from another project.
 
-Khi chạy `terraform init`, Terraform tải provider thỏa mãn ràng buộc và tạo hoặc cập nhật `.terraform.lock.hcl` để ghi lại phiên bản đã chọn cùng thông tin kiểm tra gói. Nên đưa `.terraform.lock.hcl` vào hệ thống quản lý phiên bản để các máy và pipeline sử dụng cùng lựa chọn provider. Chỉ dùng `terraform init -upgrade` khi chủ động muốn cập nhật provider và đã sẵn sàng xem xét thay đổi do phiên bản mới tạo ra.
+When running `terraform init`, Terraform downloads the provider matching the constraint and creates or updates `.terraform.lock.hcl` to record the selected version along with package verification hashes. Commit `.terraform.lock.hcl` to version control so machines and pipelines use the same provider selection. Only use `terraform init -upgrade` when intentionally updating providers and ready to review changes introduced by the new version.
 
-Các giá trị như vùng và tên profile không phải bí mật, nên có thể đặt trong biến cấu hình hoặc file biến phù hợp. Thông tin xác thực phải được cung cấp qua cơ chế xác thực của nền tảng hoặc kho bí mật, không ghi trực tiếp vào khối `provider`.
+Values such as region and profile name are not secrets, so they can be placed in configuration variables or appropriate variable files. Credentials must be supplied through the platform's authentication mechanism or a secret store, never written directly into the `provider` block.
 
-## 3. Chuẩn bị danh tính và quyền truy cập
+## 3. Preparing identity and access permissions
 
-Terraform thực hiện thao tác bằng danh tính mà provider sử dụng. Vì vậy, trước khi khởi tạo hoặc lập kế hoạch, hãy xác định rõ:
+Terraform executes actions using the identity configured for the provider. Therefore, before initializing or planning, clearly determine:
 
-1. **Tài khoản đích:** account, subscription hoặc project nào sẽ nhận tài nguyên.
-2. **Danh tính thực thi:** người dùng, role, service principal hoặc service account nào sẽ chạy Terraform.
-3. **Quyền cần thiết:** danh tính có đủ quyền đọc trạng thái hiện tại và thực hiện các thao tác dự kiến hay không.
-4. **Thời hạn thông tin xác thực:** thông tin có hết hạn không và cách làm mới là gì.
-5. **Môi trường sử dụng:** máy cá nhân, máy chạy CI hay workload trên cloud cần cơ chế xác thực nào.
+1. **Target account:** which account, subscription, or project will receive the resources.
+2. **Execution identity:** which user, role, service principal, or service account will run Terraform.
+3. **Required permissions:** whether the identity has sufficient permissions to read the current state and perform the planned operations.
+4. **Credential lifetime:** whether credentials expire and how they are refreshed.
+5. **Execution environment:** whether a personal machine, CI runner, or cloud workload needs a specific authentication mechanism.
 
-Áp dụng nguyên tắc quyền tối thiểu: chỉ cấp các quyền cần cho phạm vi bài thực hành, giới hạn trong tài khoản hoặc project thử nghiệm và tránh dùng tài khoản quản trị toàn quyền. Tách danh tính thực hành khỏi danh tính quản trị cá nhân để dễ kiểm soát và thu hồi quyền.
+Apply the principle of least privilege: grant only the permissions required for the lab's scope, restrict them to a sandbox account or project, and avoid using full administrator accounts. Separate practice identities from personal administrative identities for easier control and revocation.
 
 ### AWS
 
-Với máy cá nhân, AWS IAM Identity Center (SSO) thường thuận tiện hơn việc tạo access key dài hạn. Cấu hình một profile dành riêng cho bài thực hành:
+On a personal machine, AWS IAM Identity Center (SSO) is usually more convenient than creating long-lived access keys. Configure a dedicated profile for the lab:
 
 ```bash
 aws configure sso --profile terraform-lab
@@ -100,13 +100,13 @@ aws sso login --profile terraform-lab
 aws sts get-caller-identity --profile terraform-lab
 ```
 
-Lệnh cuối trả về account và ARN của danh tính đang được dùng. Hãy kiểm tra kết quả đúng tài khoản thử nghiệm và đúng role trước khi chạy Terraform. Khối `provider "aws"` ở phần trước sử dụng profile `terraform-lab`; AWS SDK sẽ lấy thông tin phiên đăng nhập từ cấu hình AWS CLI.
+The last command returns the account and ARN of the active identity. Verify that the output matches the sandbox account and intended role before running Terraform. The `provider "aws"` block above uses the `terraform-lab` profile; the AWS SDK retrieves the login session from the AWS CLI configuration.
 
-Nếu môi trường đã thiết lập profile mặc định, có thể bỏ thuộc tính `profile` và dùng cơ chế phân giải thông tin xác thực tiêu chuẩn của AWS. Trong pipeline, ưu tiên danh tính ngắn hạn thông qua OIDC hoặc role được gán cho workload. Khi buộc phải dùng access key, lưu chúng trong secret store của hệ thống CI và cấp quyền tối thiểu; không đưa giá trị key vào mã nguồn.
+If the environment already sets a default profile, you can omit the `profile` attribute and rely on the standard AWS credential resolution chain. In pipelines, prefer short-lived identities through OIDC or a role assigned to the workload. When access keys are unavoidable, store them in the CI system's secret store with least-privilege permissions; never put key values in source code.
 
 ### Azure
 
-Trên máy cá nhân, có thể đăng nhập bằng Azure CLI và chọn đúng subscription:
+On a personal machine, you can log in with the Azure CLI and select the right subscription:
 
 ```bash
 az login
@@ -114,7 +114,7 @@ az account set --subscription "<subscription-id>"
 az account show --output table
 ```
 
-Đọc kết quả `az account show` để xác nhận tenant và subscription. Provider `azurerm` có thể sử dụng phiên đăng nhập Azure CLI cho môi trường phát triển cục bộ. Với AzureRM 4.x, cần xác định subscription đích bằng thuộc tính `subscription_id` hoặc biến môi trường `ARM_SUBSCRIPTION_ID`; ví dụ:
+Inspect the output of `az account show` to confirm the tenant and subscription. The `azurerm` provider can use the Azure CLI login session for local development. With AzureRM 4.x, the target subscription must be specified using the `subscription_id` attribute or the `ARM_SUBSCRIPTION_ID` environment variable; for example:
 
 ```hcl
 provider "azurerm" {
@@ -123,11 +123,11 @@ provider "azurerm" {
 }
 ```
 
-Subscription ID không phải secret, nhưng vẫn cần kiểm tra để tránh thao tác nhầm môi trường. Với pipeline, ưu tiên workload identity federation hoặc danh tính được quản lý khi nền tảng chạy hỗ trợ. Nếu phải dùng service principal với secret, truyền các giá trị cần thiết qua biến môi trường được bảo vệ hoặc secret store; không lưu secret trong file HCL hay kho mã nguồn.
+A Subscription ID is not a secret, yet it still needs verification to avoid modifying the wrong environment. In pipelines, prefer workload identity federation or managed identities when supported by the runner platform. If a service principal with a secret must be used, pass the required values via protected environment variables or a secret store; never store secrets in HCL files or the source repository.
 
 ### Google Cloud
 
-Trên máy cá nhân, có thể thiết lập Application Default Credentials (ADC) và project làm việc:
+On a personal machine, you can set up Application Default Credentials (ADC) and the working project:
 
 ```bash
 gcloud auth application-default login
@@ -135,7 +135,7 @@ gcloud config set project "<project-id>"
 gcloud config get-value project
 ```
 
-Xác minh project trả về đúng môi trường thử nghiệm. Provider Google có thể sử dụng ADC để tìm thông tin xác thực. Khai báo project và region rõ ràng trong provider để cấu hình thể hiện trực tiếp đích triển khai:
+Verify that the returned project matches the sandbox environment. The Google provider can use ADC to locate credentials. Declare the project and region explicitly in the provider so the configuration directly shows the deployment target:
 
 ```hcl
 provider "google" {
@@ -144,24 +144,24 @@ provider "google" {
 }
 ```
 
-Trong CI/CD, ưu tiên Workload Identity Federation hoặc cơ chế impersonation service account. Tránh tạo và tải xuống khóa JSON dài hạn nếu có thể dùng danh tính liên kết.
+In CI/CD, prefer Workload Identity Federation or service account impersonation. Avoid creating and downloading long-lived JSON keys when federated identity can be used.
 
-Tên biến môi trường, thuộc tính provider và quy trình đăng nhập có thể thay đổi theo phiên bản provider hoặc môi trường chạy. Khi cấu hình khác với ví dụ, hãy đối chiếu tài liệu xác thực của đúng provider và phiên bản đang khóa trong dự án.
+Environment variable names, provider attributes, and login workflows can change depending on the provider version or runtime environment. When your configuration differs from the examples, consult the authentication documentation for the exact provider and version locked in your project.
 
-## 4. Bảo vệ thông tin xác thực và state
+## 4. Protecting credentials and state
 
-Thông tin xác thực cho phép thực hiện hành động trên tài khoản cloud. Một lần lộ access key, client secret hoặc khóa service account có thể dẫn tới việc tạo tài nguyên trái phép, đọc dữ liệu hoặc phát sinh chi phí. Hãy áp dụng các nguyên tắc sau:
+Credentials authorize actions on a cloud account. A single leaked access key, client secret, or service account key can lead to unauthorized resource creation, data exposure, or unexpected charges. Follow these principles:
 
-- Không viết secret trực tiếp trong file `.tf`, file biến được commit hoặc ví dụ mã nguồn.
-- Không đưa secret vào tham số dòng lệnh nếu shell history, log hoặc danh sách tiến trình có thể lưu lại giá trị đó.
-- Dùng thông tin xác thực ngắn hạn, SSO, OIDC hoặc workload identity khi nền tảng hỗ trợ.
-- Lưu secret cần thiết trong secret manager hoặc kho bí mật của CI/CD; giới hạn người và job có thể đọc.
-- Thu hồi hoặc xoay vòng thông tin xác thực khi nghi ngờ bị lộ hoặc khi không còn cần sử dụng.
-- Bảo vệ state vì state có thể chứa giá trị nhạy cảm của tài nguyên và output.
+- Never write secrets directly in `.tf` files, committed variable files, or code examples.
+- Never pass secrets in command-line arguments where shell history, logs, or process lists can capture those values.
+- Use short-lived credentials, SSO, OIDC, or workload identity whenever supported by the platform.
+- Store necessary secrets in a secret manager or CI/CD secret store; restrict which people and jobs can read them.
+- Revoke or rotate credentials if exposure is suspected or when they are no longer needed.
+- Protect state because state can contain sensitive resource attributes and output values.
 
-Thuộc tính `sensitive = true` giúp Terraform che giá trị trong một số đầu ra của CLI, nhưng không mã hóa hoặc loại bỏ giá trị khỏi state. Vì vậy, cần phân quyền truy cập state, bật mã hóa tại nơi lưu trữ và dùng cơ chế khóa state phù hợp khi nhiều người hoặc pipeline cùng thao tác.
+The `sensitive = true` attribute instructs Terraform to mask values in certain CLI outputs, but it does not encrypt or remove those values from state. Therefore, enforce state access permissions, enable encryption at rest, and use appropriate state locking when multiple people or pipelines operate concurrently.
 
-Ví dụ `.gitignore` tối thiểu cho một thư mục thực hành:
+Minimal `.gitignore` example for a practice directory:
 
 ```gitignore
 .terraform/
@@ -171,19 +171,19 @@ Ví dụ `.gitignore` tối thiểu cho một thư mục thực hành:
 *.tfplan
 ```
 
-Không bỏ qua `.terraform.lock.hcl`: file này giúp tái lập phiên bản provider. Nếu cần chia sẻ cấu trúc biến, có thể commit file mẫu như `terraform.tfvars.example` với giá trị minh họa không nhạy cảm, nhưng không commit file biến chứa thông tin xác thực thật.
+Do not ignore `.terraform.lock.hcl`: this file enables reproducible provider versions. If you need to share variable structure, you can commit a template file such as `terraform.tfvars.example` with non-sensitive illustrative values, but never commit variable files containing real credentials.
 
-## 5. Kiểm tra trước khi lập kế hoạch
+## 5. Checks before planning
 
-Thực hiện các bước sau trong thư mục root module:
+Perform the following steps in the root module directory:
 
-1. Đăng nhập bằng danh tính đã chọn và kiểm tra account, subscription hoặc project đích bằng CLI của nền tảng.
-2. Kiểm tra profile hoặc cơ chế xác thực mà provider sẽ sử dụng. Đảm bảo phiên đăng nhập còn hiệu lực.
-3. Chạy `terraform init` để tải provider và thiết lập thư mục làm việc.
-4. Chạy `terraform fmt -check` và `terraform validate` để phát hiện lỗi định dạng hoặc cấu hình.
-5. Chạy `terraform plan` và đọc kỹ các thao tác Terraform dự kiến thực hiện.
+1. Log in using the chosen identity and verify the target account, subscription, or project using the platform CLI.
+2. Check the profile or authentication mechanism the provider will use. Ensure the login session is still valid.
+3. Run `terraform init` to download providers and set up the working directory.
+4. Run `terraform fmt -check` and `terraform validate` to detect formatting or configuration errors.
+5. Run `terraform plan` and carefully review the actions Terraform proposes.
 
-Với AWS, có thể kiểm tra danh tính ngay trước khi lập kế hoạch bằng:
+With AWS, you can verify identity right before planning using:
 
 ```bash
 aws sts get-caller-identity --profile terraform-lab
@@ -193,37 +193,37 @@ terraform validate
 terraform plan
 ```
 
-Nếu dùng Azure hoặc Google Cloud, thay bước xác minh danh tính bằng lệnh CLI tương ứng. Không tiếp tục chỉ vì lệnh đăng nhập trả về thành công: cần xác nhận đúng tài khoản và đúng phạm vi quyền. Khi plan hiển thị thao tác xóa, thay thế hoặc thay đổi ngoài dự kiến, hãy dừng lại để kiểm tra cấu hình, workspace, biến đầu vào và danh tính đang dùng. Chỉ apply sau khi kế hoạch đã được xem xét và được chấp thuận theo quy trình của môi trường.
+If using Azure or Google Cloud, replace the identity verification step with the corresponding CLI command. Do not proceed simply because login succeeded: confirm both the right account and the right permission scope. When a plan shows unexpected deletions, replacements, or modifications, stop to inspect the configuration, workspace, input variables, and active identity. Only apply after the plan has been reviewed and approved according to the environment's workflow.
 
-## 6. Nhận biết lỗi xác thực thường gặp
+## 6. Recognizing common authentication errors
 
-| Biểu hiện | Nguyên nhân có thể | Cách kiểm tra và xử lý |
+| Symptom | Possible Cause | How to Check and Resolve |
 | --- | --- | --- |
-| Không tìm thấy credentials | Chưa đăng nhập, profile sai hoặc provider không đọc được nguồn xác thực | Kiểm tra tên profile, đăng nhập lại và xác minh bằng CLI của nền tảng. |
-| Phiên đăng nhập hết hạn | SSO hoặc token ngắn hạn đã hết hiệu lực | Làm mới phiên đăng nhập, sau đó chạy lại lệnh xác minh danh tính. |
-| Access denied hoặc permission denied | Danh tính đã xác thực nhưng thiếu quyền cho thao tác cần thiết | Xác nhận role và chính sách quyền; chỉ bổ sung quyền cần thiết cho bài thực hành. |
-| Tài nguyên xuất hiện ở sai vùng hoặc sai tài khoản | Profile, vùng, subscription hoặc project đang chọn không đúng | Kiểm tra lại danh tính, biến đầu vào và cấu hình provider trước khi chạy plan. |
-| Không tải được provider | Sai địa chỉ nguồn, ràng buộc phiên bản hoặc kết nối tới registry bị hạn chế | Kiểm tra `required_providers`, lock file, proxy và quyền truy cập registry. |
+| Credentials not found | Not logged in, wrong profile, or provider cannot read the credential source | Check the profile name, log in again, and verify with the platform CLI. |
+| Login session expired | SSO or short-lived token has expired | Refresh the login session, then re-run the identity verification command. |
+| Access denied or permission denied | Identity is authenticated but lacks permissions for the required action | Verify the role and permission policies; add only the permissions needed for the lab. |
+| Resources appear in the wrong region or wrong account | Selected profile, region, subscription, or project is incorrect | Re-check the identity, input variables, and provider configuration before running plan. |
+| Failed to download provider | Invalid source address, version constraint, or restricted connectivity to the registry | Check `required_providers`, lock file, proxy settings, and registry access. |
 
-Không xử lý lỗi bằng cách tùy tiện nâng quyền lên administrator hoặc xóa lock file. Trước tiên hãy xác định lỗi thuộc về danh tính, quyền, cấu hình provider hay quá trình tải plugin; sau đó sửa đúng nguyên nhân và chạy lại các bước kiểm tra.
+Do not resolve errors by arbitrarily escalating permissions to administrator or deleting the lock file. First determine whether the error belongs to identity, permissions, provider configuration, or plugin download; then fix the root cause and re-run the checks.
 
-## 7. Bài thực hành
+## 7. Practice exercise
 
-Giả sử bạn được giao chuẩn bị một môi trường AWS thử nghiệm tại vùng Singapore (`ap-southeast-1`). Hãy hoàn thành các yêu cầu sau:
+Suppose you are tasked with preparing an AWS sandbox environment in the Singapore region (`ap-southeast-1`). Complete the following requirements:
 
-1. Xác nhận tài khoản AWS thử nghiệm và role được cấp cho bài học.
-2. Tạo profile `terraform-lab` bằng AWS IAM Identity Center, đăng nhập và xác minh bằng `aws sts get-caller-identity`.
-3. Khai báo provider `hashicorp/aws`, đặt ràng buộc phiên bản và cấu hình vùng `ap-southeast-1`.
-4. Chạy `terraform init`, kiểm tra `.terraform.lock.hcl` và bảo đảm file này được quản lý bằng Git.
-5. Chạy `terraform fmt -check`, `terraform validate` và `terraform plan`.
-6. Ghi lại account, role, vùng, phiên bản provider và kết quả plan; không ghi token hoặc secret vào báo cáo.
+1. Confirm the AWS sandbox account and role assigned for this lesson.
+2. Create a `terraform-lab` profile using AWS IAM Identity Center, log in, and verify with `aws sts get-caller-identity`.
+3. Declare the `hashicorp/aws` provider, set a version constraint, and configure the `ap-southeast-1` region.
+4. Run `terraform init`, inspect `.terraform.lock.hcl`, and ensure this file is tracked by Git.
+5. Run `terraform fmt -check`, `terraform validate`, and `terraform plan`.
+6. Record the account, role, region, provider version, and plan output; do not include tokens or secrets in the report.
 
-Nếu không có tài khoản AWS thử nghiệm, hãy thực hiện phần khai báo provider bằng nền tảng mà bạn được cấp quyền, hoặc dùng provider cục bộ để luyện quy trình `init` và `validate`. Ghi rõ giới hạn của môi trường để người khác không nhầm kết quả kiểm tra cú pháp với việc xác minh quyền truy cập cloud.
+If you do not have an AWS sandbox account, complete the provider declaration using a platform you have access to, or use a local provider to practice the `init` and `validate` workflow. Explicitly note your environment's limitations so others do not mistake syntax validation results for cloud access verification.
 
-## Tự kiểm tra
+## Self-check
 
-- Provider và backend khác nhau ở nhiệm vụ nào?
-- Vì sao cần khai báo `source` và ràng buộc phiên bản trong `required_providers`?
-- `.terraform.lock.hcl` có vai trò gì khi nhiều máy cùng chạy một dự án?
-- Trước khi chạy `terraform plan`, cần xác minh những thông tin nào về danh tính và tài khoản đích?
-- Vì sao `sensitive = true` không đủ để bảo vệ secret và state?
+- How do a provider and a backend differ in responsibility?
+- Why is it necessary to declare `source` and a version constraint inside `required_providers`?
+- What role does `.terraform.lock.hcl` play when multiple machines run the same project?
+- Before running `terraform plan`, what information about identity and target account must be verified?
+- Why is `sensitive = true` insufficient to protect secrets and state?

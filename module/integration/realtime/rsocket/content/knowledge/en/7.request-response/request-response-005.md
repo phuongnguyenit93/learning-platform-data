@@ -1,44 +1,44 @@
-# Thời hạn chờ phản hồi và hủy yêu cầu
+# Response Timeouts and Request Cancellation
 
-Trong giao tiếp realtime, một yêu cầu không nên chờ vô hạn. Dịch vụ đích có thể xử lý chậm, mất kết nối hoặc không phát phản hồi. Nếu client tiếp tục giữ request, stream và tài nguyên liên quan, số lượng yêu cầu đang chờ có thể tăng lên và làm hệ thống quá tải.
+In realtime communication, a request should not wait indefinitely. The target service may be slow, lose connectivity, or fail to emit a response. If the client keeps holding requests, streams, and related resources, the number of pending requests can grow and overload the system.
 
-RSocket hỗ trợ hủy một tương tác đang hoạt động bằng frame **CANCEL**. Trong ứng dụng Java dùng Reactor, thao tác hủy thường bắt đầu khi subscriber hủy subscription hoặc một operator như **timeout** kết thúc việc chờ và hủy nguồn upstream. Để sử dụng đúng cơ chế này, cần thiết kế thời hạn chờ ở cả client và server, hiểu cách cancellation lan truyền, đồng thời biết rằng hủy giao tiếp không đồng nghĩa với rollback nghiệp vụ.
+RSocket supports cancelling an active interaction using a **CANCEL** frame. In Java applications using Reactor, cancellation typically starts when a subscriber cancels its subscription or an operator such as **timeout** stops waiting and cancels the upstream source. To use this mechanism properly, you need to design timeouts on both the client and server, understand how cancellation propagates, and recognize that cancelling communication does not equate to business rollback.
 
-## 1. Vì sao cần giới hạn thời gian chờ?
+## 1. Why bound wait times?
 
-Một request-response thường đi qua nhiều bước: client gửi request, server nhận và giải mã payload, xác thực, gọi service hoặc database, tạo response rồi gửi về client. Bất kỳ bước nào cũng có thể kéo dài hơn dự kiến.
+A request-response typically passes through multiple steps: the client sends the request, the server receives and decodes the payload, authenticates, calls a service or database, builds the response, and sends it back to the client. Any step can take longer than expected.
 
-Nếu client không có timeout, request có thể giữ tài nguyên trong thời gian rất lâu:
+If the client has no timeout, a request can hold resources for a very long time:
 
-- Subscription và trạng thái stream vẫn còn tồn tại.
-- Bộ nhớ được giữ bởi request, response hoặc các closure liên quan.
-- Kết nối tới database hoặc dịch vụ downstream có thể bị chiếm dụng.
-- Người dùng phải chờ mà không biết thao tác còn tiến triển hay đã bị treo.
-- Khi tải tăng, số request đang chờ có thể làm cạn thread, connection pool hoặc bộ nhớ.
+- The subscription and stream state remain alive.
+- Memory is held by the request, response, or associated closures.
+- Database connections or downstream service connections can stay occupied.
+- Users must wait without knowing whether the operation is still progressing or hung.
+- Under increased load, pending requests can exhaust threads, connection pools, or memory.
 
-Timeout đặt ra giới hạn thời gian mà một bên sẵn sàng chờ. Khi hết thời hạn, bên đó dừng chờ và có thể yêu cầu hủy tương tác đang hoạt động.
+A timeout sets a limit on how long one side is willing to wait. When the time limit expires, that side stops waiting and can request cancellation of the active interaction.
 
-## 2. Phân biệt timeout, deadline và cancellation
+## 2. Distinguishing timeout, deadline, and cancellation
 
-Ba khái niệm có liên quan nhưng không giống nhau:
+These three concepts are related, not identical:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Timeout | Khoảng thời gian tối đa một thao tác được phép chờ | Chờ response tối đa 2 giây |
-| Deadline | Thời điểm tuyệt đối mà thao tác phải hoàn tất | Request phải xong trước 10:30:05 UTC |
-| Cancellation | Tín hiệu dừng một công việc hoặc tương tác đang hoạt động | Client không còn cần response và gửi CANCEL |
+| Timeout | Maximum duration an operation is allowed to wait | Wait at most 2 seconds for a response |
+| Deadline | Absolute point in time by which an operation must complete | Request must finish before 10:30:05 UTC |
+| Cancellation | Signal to stop an active task or interaction | Client no longer needs the response and sends CANCEL |
 
-Timeout thường được tính từ lúc bắt đầu subscribe hoặc gửi request. Deadline thể hiện ngân sách thời gian còn lại của toàn bộ nghiệp vụ, có thể bao gồm nhiều lần gọi dịch vụ.
+A timeout is usually measured from when subscribing or sending the request starts. A deadline represents the remaining time budget for the entire business operation, which may span multiple service calls.
 
-Ví dụ, một API gateway có tổng ngân sách 3 giây. Nó đã dùng 1 giây để xác thực và xử lý bước đầu, nên request RSocket downstream chỉ còn khoảng 2 giây. Nếu mỗi tầng tự đặt timeout 3 giây, tổng thời gian có thể vượt quá ngân sách ban đầu.
+For example, an API gateway has a total budget of 3 seconds. It has already spent 1 second on authentication and initial processing, leaving about 2 seconds for the downstream RSocket request. If each layer independently sets a 3-second timeout, the total elapsed time can exceed the original budget.
 
-RSocket cung cấp cơ chế hủy stream, nhưng deadline nghiệp vụ xuyên nhiều dịch vụ cần được ứng dụng quy ước và truyền đi, chẳng hạn qua metadata. Không nên giả định một giá trị timeout tùy ý trong metadata là trường deadline chuẩn mà mọi RSocket peer tự động hiểu.
+RSocket provides stream cancellation, but cross-service business deadlines must be agreed upon and propagated by the application, such as via metadata. Do not assume an arbitrary timeout value in metadata is a standard deadline field that every RSocket peer automatically understands.
 
-## 3. Timeout ở phía client với Reactor
+## 3. Client-side timeout with Reactor
 
-Với Mono, operator **timeout(Duration)** phát lỗi TimeoutException nếu nguồn không phát tín hiệu trong thời hạn đã đặt. Khi timeout xảy ra, operator hủy subscription của nguồn upstream.
+With `Mono`, the **timeout(Duration)** operator emits a `TimeoutException` if the source does not emit a signal within the configured duration. When a timeout occurs, the operator cancels the upstream source's subscription.
 
-Ví dụ client gọi một route request-response:
+Example of a client calling a request-response route:
 
 ~~~java
 import java.time.Duration;
@@ -53,9 +53,9 @@ public Mono<OrderDetails> findOrder(String orderId) {
 }
 ~~~
 
-Trong ví dụ này, client chờ tối đa 2 giây. Nếu response đến trước thời hạn, Mono phát kết quả bình thường. Nếu không, client nhận TimeoutException và Reactor hủy nguồn upstream.
+In this example, the client waits at most 2 seconds. If the response arrives before the deadline, the `Mono` emits the result normally. Otherwise, the client receives a `TimeoutException` and Reactor cancels the upstream source.
 
-Có thể ghi nhận việc nguồn bị hủy để quan sát hành vi:
+You can log when the source is cancelled to observe this behavior:
 
 ~~~java
 public Mono<OrderDetails> findOrder(String orderId) {
@@ -69,11 +69,11 @@ public Mono<OrderDetails> findOrder(String orderId) {
 }
 ~~~
 
-Khi timeout, operator timeout hủy subscription của retrieveMono; doOnCancel đặt ở upstream sẽ quan sát được tín hiệu hủy. Trong tích hợp RSocket, việc hủy subscription của một request đang hoạt động được chuyển thành cơ chế hủy stream của giao thức.
+On timeout, the `timeout` operator cancels the subscription of `retrieveMono`; `doOnCancel` placed upstream observes the cancellation signal. In RSocket integration, cancelling the subscription of an active request is translated into the protocol's stream cancellation mechanism.
 
-### Trả về fallback khi timeout
+### Returning a fallback on timeout
 
-Một số nghiệp vụ có thể dùng dữ liệu cache nếu dịch vụ chính phản hồi quá chậm:
+Some business flows can use cached data if the primary service responds too slowly:
 
 ~~~java
 public Mono<OrderDetails> findOrder(String orderId) {
@@ -89,11 +89,11 @@ public Mono<OrderDetails> findOrder(String orderId) {
 }
 ~~~
 
-Khi timeout, Reactor hủy nguồn remote và chuyển sang publisher fallback. Fallback cũng cần có giới hạn thời gian và xử lý lỗi riêng. Không nên dùng cache cho dữ liệu cần tính nhất quán tức thời nếu nghiệp vụ không cho phép kết quả cũ.
+On timeout, Reactor cancels the remote source and switches to the fallback publisher. The fallback also needs its own time limit and error handling. Do not use a cache for data requiring immediate consistency if the business does not allow stale results.
 
-### Xử lý riêng lỗi timeout
+### Handling timeout errors specifically
 
-Có thể phân biệt timeout với lỗi khác để trả thông điệp phù hợp:
+You can distinguish timeouts from other errors to return an appropriate message:
 
 ~~~java
 return requester
@@ -107,11 +107,11 @@ return requester
     );
 ~~~
 
-Không nên biến mọi lỗi thành timeout hoặc trả stack trace nội bộ cho client. Timeout, lỗi ứng dụng từ server, lỗi kết nối và lỗi giải mã có ý nghĩa khác nhau; giữ chúng riêng giúp retry và giám sát chính xác hơn.
+Do not turn all errors into timeouts or return internal stack traces to the client. Timeouts, server application errors, connection errors, and decoding errors carry different meanings; keeping them separate makes retries and monitoring more accurate.
 
-## 4. Timeout cho stream khác timeout cho một response đơn
+## 4. Stream timeouts differ from single-response timeouts
 
-Với Flux, cách hiểu timeout cần được chú ý. Operator **timeout(Duration)** theo dõi thời gian chờ tín hiệu tiếp theo: nếu không có phần tử mới trong khoảng thời gian đó, stream phát TimeoutException và hủy upstream.
+With `Flux`, timeout semantics require attention. The **timeout(Duration)** operator monitors the wait time for the next signal: if no new element arrives within that duration, the stream emits a `TimeoutException` and cancels upstream.
 
 ~~~java
 Flux<PriceUpdate> prices = requester
@@ -121,11 +121,11 @@ Flux<PriceUpdate> prices = requester
     .timeout(Duration.ofSeconds(5));
 ~~~
 
-Ví dụ này đặt giới hạn 5 giây cho khoảng im lặng giữa các tín hiệu. Nếu thị trường không có cập nhật trong hơn 5 giây, stream sẽ timeout, dù kết nối vẫn hoạt động.
+This example sets a 5-second limit on the silence interval between signals. If the market produces no updates for more than 5 seconds, the stream times out even though the connection is still active.
 
-Đây không phải giới hạn tổng thời lượng stream. Nếu stream có dữ liệu đều đặn mỗi 2 giây, nó có thể chạy hàng giờ mà không timeout.
+This is not a total stream duration limit. If the stream receives data steadily every 2 seconds, it can run for hours without timing out.
 
-Nếu muốn giới hạn tổng thời gian theo dõi, có thể dùng **take(Duration)**:
+If you want to limit the total observation time, use **take(Duration)**:
 
 ~~~java
 Flux<PriceUpdate> firstMinute = requester
@@ -135,20 +135,20 @@ Flux<PriceUpdate> firstMinute = requester
     .take(Duration.ofMinutes(1));
 ~~~
 
-take(Duration) kết thúc stream sau một phút và hủy upstream. Nó hoàn tất bình thường theo ngữ nghĩa của Reactor, trong khi timeout(Duration) phát lỗi timeout nếu không có tín hiệu đúng hạn.
+`take(Duration)` ends the stream after one minute and cancels upstream. It completes normally in Reactor semantics, whereas `timeout(Duration)` emits a timeout error if no signal arrives on time.
 
-Cần chọn theo nghiệp vụ:
+Choose based on the business need:
 
-- Request-response: timeout thường là tổng thời gian chờ một response.
-- Request-stream: timeout có thể là thời gian tối đa chờ giữa hai phần tử hoặc deadline tổng của phiên.
-- Request-channel: cần cân nhắc thời hạn cho từng hướng, thời hạn tổng và cách đóng một phía.
-- Heartbeat/keepalive: kiểm tra sức khỏe kết nối, không thay thế timeout nghiệp vụ cho từng request.
+- Request-response: timeout is usually the total time spent waiting for one response.
+- Request-stream: timeout can be the maximum wait between two elements or the overall session deadline.
+- Request-channel: consider limits for each direction, the overall deadline, and how one side closes.
+- Heartbeat/keepalive: checks connection health, does not replace per-request business timeouts.
 
-## 5. Hủy yêu cầu hoạt động thế nào trong RSocket?
+## 5. How does request cancellation work in RSocket?
 
-Mỗi tương tác RSocket có Stream ID. Khi một peer không còn cần tương tác đang chạy, nó có thể gửi frame **CANCEL** với Stream ID tương ứng. Peer còn lại nhận được tín hiệu và nên dừng công việc liên quan đến stream đó.
+Each RSocket interaction has a Stream ID. When a peer no longer needs an active interaction, it can send a **CANCEL** frame with the corresponding Stream ID. The other peer receives the signal and should stop work associated with that stream.
 
-Một request-stream có thể diễn ra như sau:
+A request-stream might unfold as follows:
 
 ~~~mermaid
 sequenceDiagram
@@ -157,26 +157,26 @@ sequenceDiagram
     C->>S: REQUEST_STREAM
     S-->>C: PAYLOAD 1
     S-->>C: PAYLOAD 2
-    Note over C: Timeout hoặc người dùng dừng theo dõi
+    Note over C: Timeout or user stops watching
     C->>S: CANCEL (Stream ID)
-    Note over S: Hủy publisher và giải phóng tài nguyên
+    Note over S: Cancel publisher and release resources
 ~~~
 
-Trong ứng dụng Reactor, Subscription.cancel() là tín hiệu ở tầng Reactive Streams. Thư viện RSocket kết nối tín hiệu đó với frame CANCEL của stream đang hoạt động.
+In a Reactor application, `Subscription.cancel()` is a signal at the Reactive Streams layer. The RSocket library bridges that signal to the `CANCEL` frame of the active stream.
 
-Cancellation có thể xảy ra khi:
+Cancellation can occur when:
 
-- Client gọi dispose() hoặc hủy subscription.
-- Operator timeout hết thời hạn.
-- Operator take đã nhận đủ số phần tử hoặc hết thời gian.
-- Người dùng đóng màn hình hoặc dừng một thao tác.
-- Một bước xử lý downstream không còn quan tâm tới kết quả.
+- The client calls `dispose()` or cancels the subscription.
+- The `timeout` operator expires.
+- The `take` operator receives enough elements or expires.
+- The user closes a screen or aborts an operation.
+- A downstream processing step is no longer interested in the result.
 
-CANCEL kết thúc tương tác tương ứng. Nó không đóng toàn bộ kết nối RSocket; các stream khác trên cùng phiên vẫn có thể tiếp tục.
+`CANCEL` terminates the corresponding interaction. It does not close the entire RSocket connection; other streams on the same session can still continue.
 
-## 6. Server cần phản ứng với cancellation
+## 6. The server must react to cancellation
 
-Server nên xây dựng publisher có khả năng dừng khi subscription bị hủy. Với Reactor, có thể quan sát cancellation bằng doOnCancel hoặc mọi tín hiệu kết thúc bằng doFinally.
+The server should build publishers capable of stopping when the subscription is cancelled. With Reactor, you can observe cancellation with `doOnCancel` or all terminal signals with `doFinally`.
 
 ~~~java
 @MessageMapping("reports.stream")
@@ -189,28 +189,28 @@ public Flux<ReportRow> streamReport(ReportQuery query) {
 }
 ~~~
 
-Khi client gửi CANCEL, subscription phía server được hủy. Một publisher reactive hợp tác sẽ dừng phát phần tử mới và giải phóng tài nguyên mà nó sở hữu.
+When the client sends `CANCEL`, the server-side subscription is cancelled. A cooperative reactive publisher stops emitting new elements and releases resources it owns.
 
-### Cancellation không tự dừng mọi công việc
+### Cancellation does not automatically stop all work
 
-Nếu handler đã gọi một API blocking, khởi chạy một tác vụ ngoài Reactor hoặc gửi lệnh đến một hệ thống không hỗ trợ hủy, cancellation có thể không dừng được công việc đó.
+If the handler has called a blocking API, launched a task outside Reactor, or sent a command to a system that does not support cancellation, cancellation may not stop that work.
 
-Ví dụ, nếu một thread đang thực thi truy vấn blocking và thư viện database không hỗ trợ hủy, việc client gửi CANCEL không đảm bảo truy vấn dừng ngay. Tương tự, một email đã gửi hoặc một giao dịch đã commit không tự được thu hồi chỉ vì requester không còn chờ response.
+For example, if a thread is executing a blocking query and the database driver does not support cancellation, the client sending `CANCEL` does not guarantee the query stops immediately. Similarly, an email already sent or a transaction already committed is not automatically revoked simply because the requester is no longer waiting for the response.
 
-Để cancellation có hiệu quả:
+To make cancellation effective:
 
-- Ưu tiên API non-blocking và publisher hỗ trợ cancellation.
-- Truyền tín hiệu hủy tới client database hoặc HTTP downstream nếu thư viện hỗ trợ.
-- Dừng vòng lặp phát dữ liệu khi nhận cancellation.
-- Giải phóng cursor, file handle, buffer và tài nguyên tạm.
-- Không bắt và bỏ qua cancellation như một lỗi nghiệp vụ thông thường.
-- Với tác vụ dài hạn không thể hủy ngay, kiểm tra cờ hủy tại các điểm an toàn.
+- Prefer non-blocking APIs and publishers that support cancellation.
+- Propagate cancellation signals to downstream database or HTTP clients if the library supports it.
+- Stop data-emission loops upon receiving cancellation.
+- Release cursors, file handles, buffers, and temporary resources.
+- Do not catch and ignore cancellation as a normal business error.
+- For long-running tasks that cannot cancel immediately, check cancellation flags at safe points.
 
-## 7. Timeout ở phía server
+## 7. Server-side timeouts
 
-Client timeout bảo vệ thời gian chờ của người gọi. Server cũng cần giới hạn thời gian cho công việc nội bộ, vì một client có thể không đặt timeout hoặc kết nối bị mất mà không được phát hiện ngay.
+Client timeouts protect the caller's wait time. The server also needs to bound the time spent on internal work, because a client might not set a timeout or a connection loss might not be detected immediately.
 
-Ví dụ, server giới hạn thời gian truy vấn:
+For example, the server limits query duration:
 
 ~~~java
 @MessageMapping("orders.find")
@@ -222,68 +222,68 @@ public Mono<OrderDetails> findOrder(String orderId) {
 }
 ~~~
 
-Nếu service không phát tín hiệu trong 3 giây, publisher server-side phát lỗi timeout. Framework sẽ ánh xạ lỗi đó thành lỗi tương tác RSocket theo cơ chế xử lý lỗi đã cấu hình. Cần chuẩn hóa mã lỗi và thông điệp trả về để không làm lộ chi tiết nội bộ.
+If the service emits no signal within 3 seconds, the server-side publisher emits a timeout error. The framework maps that error to an RSocket interaction error according to the configured error-handling mechanism. Standardize returned error codes and messages so internal details are not exposed.
 
-Timeout server không thay thế timeout client. Hai phía có mục tiêu khác nhau:
+Server timeouts do not replace client timeouts. The two sides serve different purposes:
 
-- Client giới hạn thời gian người gọi chờ.
-- Server giới hạn thời gian tài nguyên được dùng để xử lý request.
-- Downstream database hoặc HTTP client cần timeout riêng phù hợp với ngân sách còn lại.
+- The client limits how long the caller waits.
+- The server limits how long resources are held to process a request.
+- Downstream databases or HTTP clients need their own timeouts aligned with the remaining budget.
 
-## 8. Truyền deadline qua nhiều dịch vụ
+## 8. Propagating deadlines across multiple services
 
-Một request có thể đi qua gateway, service A, service B và database. Nếu mỗi tầng bắt đầu một timeout mới mà không tính thời gian đã dùng, tổng thời gian có thể vượt quá mức người dùng chấp nhận.
+A request may traverse a gateway, service A, service B, and a database. If each layer starts a fresh timeout without accounting for elapsed time, the total time can exceed what the user accepts.
 
-Có thể dùng deadline tuyệt đối hoặc thời gian còn lại trong metadata ứng dụng. Ví dụ:
+You can pass an absolute deadline or remaining time in application metadata. For example:
 
-1. Gateway tạo deadline 5 giây kể từ lúc nhận request.
-2. Sau 1 giây, gateway gọi service A và truyền thời gian còn lại là 4 giây.
-3. Service A dùng 1,5 giây, còn 2,5 giây trước khi gọi service B.
-4. Service B không được tự cấp lại toàn bộ 5 giây; nó phải tôn trọng ngân sách còn lại.
+1. The gateway creates a 5-second deadline upon receiving the request.
+2. After 1 second, the gateway calls service A and passes the remaining time of 4 seconds.
+3. Service A uses 1.5 seconds, leaving 2.5 seconds before calling service B.
+4. Service B must not grant itself another full 5 seconds; it must respect the remaining budget.
 
-Nếu truyền deadline tuyệt đối, các máy cần đồng bộ đồng hồ đủ tốt. Nếu truyền thời gian còn lại, cần trừ thời gian đã tiêu thụ ở mỗi hop và tránh kéo dài ngân sách do sai lệch đồng hồ hoặc xử lý metadata không nhất quán.
+If passing an absolute deadline, machines must have sufficiently synchronized clocks. If passing remaining time, subtract elapsed time at each hop and avoid inflating the budget due to clock skew or inconsistent metadata handling.
 
-Metadata deadline là hợp đồng ở cấp ứng dụng. Hãy quy định đơn vị, định dạng, giá trị tối đa, cách xử lý giá trị thiếu hoặc không hợp lệ và không tin dữ liệu deadline từ peer chưa được phép gọi route.
+Deadline metadata is an application-level contract. Specify the unit, format, maximum value, handling of missing or invalid values, and never trust deadline data from a peer not authorized to invoke the route.
 
-## 9. Phân biệt timeout, CANCEL, COMPLETE và ERROR
+## 9. Distinguishing timeout, CANCEL, COMPLETE, and ERROR
 
-Các tín hiệu này biểu đạt trạng thái khác nhau:
+These signals express different states:
 
-| Tín hiệu | Ý nghĩa | Hành động thường thấy |
+| Signal | Meaning | Typical action |
 |---|---|---|
-| Timeout phía client | Client đã chờ quá lâu | Báo timeout cục bộ và hủy request upstream |
-| CANCEL | Một peer yêu cầu dừng stream đang hoạt động | Peer kia hủy publisher và dọn tài nguyên |
-| COMPLETE | Một hướng stream hoàn tất bình thường | Đóng hướng phát dữ liệu đó |
-| ERROR | Tương tác kết thúc do lỗi | Chuyển lỗi cho subscriber và dọn tài nguyên |
+| Client-side timeout | The client waited too long | Report local timeout and cancel upstream request |
+| CANCEL | A peer asks to stop an active stream | The other peer cancels its publisher and cleans up resources |
+| COMPLETE | One direction of a stream completed normally | Close that data-emission direction |
+| ERROR | The interaction ended due to an error | Deliver the error to the subscriber and clean up resources |
 
-Timeout không phải là một frame RSocket độc lập. Nó là chính sách thời gian ở tầng ứng dụng hoặc thư viện. Khi timeout khiến subscription bị hủy, RSocket có thể truyền việc hủy đó bằng CANCEL.
+A timeout is not a standalone RSocket frame. It is a timing policy at the application or library layer. When a timeout causes subscription cancellation, RSocket can propagate that cancellation using `CANCEL`.
 
-CANCEL không đồng nghĩa với ERROR: bên hủy chỉ nói rằng nó không còn cần stream. COMPLETE biểu thị hoàn tất bình thường. ERROR biểu thị kết thúc do lỗi.
+`CANCEL` does not equal `ERROR`: the cancelling side is only stating it no longer needs the stream. `COMPLETE` denotes normal completion. `ERROR` denotes termination due to failure.
 
-Trong request-channel, COMPLETE từ một phía có thể chỉ kết thúc hướng gửi của phía đó; hướng còn lại vẫn có thể hoạt động. CANCEL hủy tương tác theo Stream ID, nên cần phân biệt việc một phía hoàn tất gửi với việc toàn bộ tương tác bị hủy.
+In request-channel, `COMPLETE` from one side may close only that side's sending direction; the other direction can remain active. `CANCEL` cancels the interaction by Stream ID, so distinguish between one side finishing sending and the entire interaction being cancelled.
 
-## 10. Retry sau timeout và tính idempotent
+## 10. Retrying after timeout and idempotency
 
-Một timeout không cho biết chắc chắn server đã thực hiện nghiệp vụ hay chưa. Có thể server chưa nhận request, đang xử lý, đã commit thay đổi nhưng response bị trễ, hoặc response đã gửi nhưng client không nhận được.
+A timeout does not confirm whether the server executed the business logic or not. The server may never have received the request, may still be processing it, may have committed the change with a delayed response, or may have sent a response the client never received.
 
-Vì vậy, retry một lệnh ghi có thể tạo tác dụng phụ lặp lại. Ví dụ, client tạo thanh toán, hết timeout rồi gửi lại; nếu server đã ghi nhận lần đầu, lần thứ hai có thể tạo giao dịch trùng.
+Therefore, retrying a write command can create duplicate side effects. For instance, the client creates a payment, hits a timeout, and resends; if the server already recorded the first attempt, the second attempt could create a duplicate transaction.
 
-Với thao tác có tác dụng phụ:
+For operations with side effects:
 
-- Dùng idempotency key hoặc request ID duy nhất.
-- Lưu kết quả xử lý gắn với key để request lặp có thể nhận lại kết quả cũ.
-- Phân biệt lỗi có thể retry với lỗi validation hoặc authorization.
-- Dùng exponential backoff và jitter để tránh nhiều client retry đồng thời.
-- Đặt tổng deadline cho cả chuỗi retry.
-- Chỉ retry tự động khi nghiệp vụ cho phép.
+- Use a unique idempotency key or request ID.
+- Persist the processing result keyed by that ID so duplicate requests can receive the original result.
+- Distinguish retryable errors from validation or authorization errors.
+- Use exponential backoff and jitter to avoid many clients retrying simultaneously.
+- Set a total deadline for the entire retry sequence.
+- Only retry automatically when the business allows it.
 
-Cancellation cũng không rollback một giao dịch đã commit. Nếu cần hủy một thao tác đã bắt đầu, hãy thiết kế một lệnh nghiệp vụ riêng, có kiểm tra trạng thái và quy tắc bù trừ.
+Cancellation likewise does not roll back a committed transaction. If you need to undo an operation that has already started, design a separate business command with state checks and compensation rules.
 
-## 11. Kiểm thử timeout và cancellation
+## 11. Testing timeouts and cancellation
 
-Có thể dùng Reactor Test để xác nhận timeout và cancellation mà không phải chờ thời gian thực.
+You can use Reactor Test to verify timeouts and cancellation without waiting in real time.
 
-### Kiểm thử timeout
+### Testing timeout
 
 ~~~java
 StepVerifier.withVirtualTime(() ->
@@ -294,9 +294,9 @@ StepVerifier.withVirtualTime(() ->
     .verify();
 ~~~
 
-Virtual time giúp kiểm tra operator timeout nhanh và ổn định. Bài test xác nhận nguồn không phát tín hiệu trong thời hạn sẽ tạo lỗi timeout.
+Virtual time makes testing the `timeout` operator fast and deterministic. The test verifies that a source emitting no signal within the limit produces a timeout error.
 
-### Kiểm thử cancellation
+### Testing cancellation
 
 ~~~java
 AtomicBoolean cancelled = new AtomicBoolean();
@@ -311,37 +311,36 @@ StepVerifier.create(source)
 assertThat(cancelled).isTrue();
 ~~~
 
-Bài test này xác nhận subscriber hủy thì publisher quan sát được cancellation.
+This test verifies that when the subscriber cancels, the publisher observes cancellation.
 
-### Kiểm thử tích hợp RSocket
+### RSocket integration testing
 
-Ở mức tích hợp client/server, nên kiểm tra thêm:
+At the client/server integration level, also test:
 
-1. Client gọi request-response và nhận response trước timeout.
-2. Server không phản hồi; client timeout và server quan sát cancellation nếu stream còn hoạt động.
-3. Client hủy request-stream sau một số phần tử; server dừng phát.
-4. Server timeout ở một downstream call; client nhận lỗi đã chuẩn hóa.
-5. Kết nối bị đóng khi request đang chạy; tài nguyên được dọn dẹp.
-6. Một thao tác đã commit trước khi timeout; retry với cùng idempotency key không tạo tác dụng phụ lần hai.
-7. Nhiều request cùng timeout; hệ thống không giữ lại subscription, buffer hoặc connection không cần thiết.
+1. The client calls request-response and receives the response before timeout.
+2. The server does not respond; the client times out and the server observes cancellation while the stream is active.
+3. The client cancels a request-stream after several elements; the server stops emitting.
+4. The server times out on a downstream call; the client receives a standardized error.
+5. The connection closes while a request is in flight; resources are cleaned up.
+6. An operation commits before timeout; retrying with the same idempotency key does not create a second side effect.
+7. Multiple requests time out simultaneously; the system does not retain unnecessary subscriptions, buffers, or connections.
 
-## 12. Checklist thiết kế thời hạn chờ
+## 12. Timeout design checklist
 
-Trước khi đưa route vào production, hãy xác định:
+Before deploying a route to production, determine:
 
-- Timeout mặc định và timeout tối đa của route.
-- Deadline tổng của nghiệp vụ và cách truyền ngân sách qua metadata.
-- Timeout riêng cho database và dịch vụ downstream.
-- Hành vi khi timeout: trả lỗi, dùng cache hay fallback.
-- Publisher nào có thể quan sát và thực hiện cancellation.
-- Tài nguyên nào phải giải phóng khi client hủy hoặc disconnect.
-- Những thao tác nào cần idempotency key trước khi retry.
-- Metrics cho timeout, cancellation, request đang chạy và thời gian xử lý.
-- Log có correlation ID nhưng không chứa dữ liệu nhạy cảm.
+- Default timeout and maximum timeout for the route.
+- Overall business deadline and how remaining budget is passed in metadata.
+- Separate timeouts for databases and downstream services.
+- Behavior on timeout: return an error, use cache, or fallback.
+- Which publishers can observe and execute cancellation.
+- Which resources must be freed when the client cancels or disconnects.
+- Which operations require an idempotency key before retrying.
+- Metrics for timeouts, cancellations, in-flight requests, and processing duration.
+- Logs containing correlation IDs without sensitive data.
 
-## 13. Kết luận
+## 13. Conclusion
 
-Timeout giới hạn thời gian chờ; deadline quản lý ngân sách thời gian xuyên suốt nghiệp vụ; cancellation yêu cầu dừng một tương tác đang hoạt động. Trong RSocket, CANCEL kết thúc stream theo Stream ID. Trong Reactor, timeout, take, dispose hoặc việc hủy subscription có thể kích hoạt tín hiệu cancellation và truyền xuống publisher RSocket.
+Timeout limits wait duration; deadline manages the time budget end-to-end across a business flow; cancellation requests stopping an active interaction. In RSocket, `CANCEL` terminates a stream by Stream ID. In Reactor, `timeout`, `take`, `dispose`, or cancelling a subscription can trigger a cancellation signal and propagate it down to the RSocket publisher.
 
-Để hệ thống realtime ổn định, hãy đặt timeout phù hợp ở client, server và các dịch vụ downstream; thiết kế publisher có khả năng hủy; giải phóng tài nguyên đúng lúc; và dùng idempotency cho các thao tác có tác dụng phụ. Luôn nhớ rằng client ngừng chờ không chứng minh server chưa thực hiện nghiệp vụ, nên timeout, cancellation và retry phải được thiết kế cùng nhau.
-
+For a stable realtime system, set appropriate timeouts on the client, server, and downstream services; design cancellable publishers; release resources promptly; and use idempotency for operations with side effects. Always remember that the client stopping waiting does not prove the server has not executed the business logic, so timeouts, cancellation, and retries must be designed together.

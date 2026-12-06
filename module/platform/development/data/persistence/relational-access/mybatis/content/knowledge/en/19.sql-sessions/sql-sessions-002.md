@@ -1,14 +1,14 @@
-# Mở phiên từ DataSource hoặc Connection được cung cấp
+# Opening a Session from a DataSource or a Provided Connection
 
-`SqlSession` là phạm vi làm việc của MyBatis: nó cung cấp mapper, thực thi statement, giữ local cache và phối hợp với transaction. Phiên phải được tạo từ một `SqlSessionFactory` đã có cấu hình phù hợp.
+`SqlSession` is MyBatis's working scope: it provides mappers, executes statements, holds the local cache, and coordinates with transactions. A session must be created from a properly configured `SqlSessionFactory`.
 
-Có hai đường thường gặp trong MyBatis thuần: để phiên lấy connection từ `DataSource` trong `Environment`, hoặc truyền một JDBC `Connection` đã có vào `openSession`. Hai đường này khác nhau về nguồn connection và cách xác định trạng thái giao dịch, nhưng không được suy ra đơn giản rằng connection do caller truyền vào thì MyBatis sẽ không đóng.
+There are two common paths in plain MyBatis: letting the session acquire a connection from the `DataSource` in `Environment`, or passing an existing JDBC `Connection` into `openSession`. These two paths differ in the connection source and how transaction state is determined, but you must not simply conclude that MyBatis will not close a caller-provided connection.
 
-Bài học tập trung vào việc mở phiên, phạm vi tài nguyên và quyền sở hữu giao dịch. Các ví dụ sử dụng `JdbcTransactionFactory` của MyBatis thuần; phần tích hợp Spring được phân biệt riêng.
+This lesson focuses on opening a session, resource scope, and transaction ownership. The examples use plain MyBatis's `JdbcTransactionFactory`; Spring integration is distinguished separately.
 
-## 1. DataSource được cấu hình ở factory, không truyền trực tiếp cho openSession
+## 1. DataSource is configured on the factory, not passed directly to openSession
 
-API thông thường không có một overload `openSession(DataSource)`. `DataSource` nằm trong `Environment` của `Configuration`, sau đó factory dùng cấu hình đó để tạo phiên.
+The standard API does not have an `openSession(DataSource)` overload. `DataSource` resides in the `Configuration`'s `Environment`, and the factory then uses that configuration to create sessions.
 
 ```mermaid
 flowchart LR
@@ -17,10 +17,10 @@ flowchart LR
     B --> D[Configuration]
     D --> E[SqlSessionFactory]
     E --> F[SqlSession]
-    F --> G[Connection khi cần thực thi]
+    F --> G[Connection when execution needs it]
 ```
 
-Ví dụ tạo factory bằng Java:
+Example of creating a factory in Java:
 
 ```java
 import javax.sql.DataSource;
@@ -47,27 +47,27 @@ public final class MyBatisFactory {
 }
 ```
 
-`DataSource` ở đây đã được ứng dụng cấu hình, có thể là pool hoặc một implementation không dùng pool. Factory thường được tạo một lần cho một cấu hình ứng dụng và được dùng lại để mở nhiều phiên ngắn hạn.
+Here, `DataSource` is already configured by the application—it may be a pool or an unpooled implementation. The factory is usually created once per application configuration and reused to open many short-lived sessions.
 
-Không tạo một connection pool mới mỗi lần xử lý nghiệp vụ. Vòng đời pool thuộc ứng dụng hoặc framework quản lý nó; đóng một phiên không đồng nghĩa đóng cả pool.
+Do not create a new connection pool for every business operation. The pool lifecycle belongs to the application or the framework managing it; closing a session does not mean closing the entire pool.
 
-## 2. TransactionFactory quyết định hành vi quan trọng
+## 2. TransactionFactory determines critical behavior
 
-`Environment` không chỉ chứa nguồn connection mà còn chứa `TransactionFactory`. Chính thành phần này tạo transaction mà executor của phiên sẽ sử dụng.
+`Environment` contains not only the connection source but also the `TransactionFactory`. This component creates the transaction that the session's executor will use.
 
-| Cấu hình | Cách hiểu khái quát |
+| Configuration | General interpretation |
 | --- | --- |
-| `JdbcTransactionFactory` | MyBatis quản lý commit, rollback và đóng connection theo cơ chế JDBC |
-| `ManagedTransactionFactory` | Commit và rollback được giao cho cơ chế bên ngoài; hành vi đóng connection có cấu hình riêng |
-| Tích hợp MyBatis-Spring | Có transaction factory và session management phù hợp với Spring |
+| `JdbcTransactionFactory` | MyBatis manages commit, rollback, and closing the connection via JDBC |
+| `ManagedTransactionFactory` | Commit and rollback are delegated to an external mechanism; connection closing behavior has its own configuration |
+| MyBatis-Spring integration | Has a transaction factory and session management suitable for Spring |
 
-Các ví dụ dưới đây giả định `JdbcTransactionFactory`. Nếu thay transaction factory, phải đánh giá lại các kết luận về commit, rollback và close; không chỉ đổi một lớp để làm biến mất một triệu chứng tài nguyên.
+The examples below assume `JdbcTransactionFactory`. If you change the transaction factory, you must re-evaluate conclusions about commit, rollback, and close; do not swap a class merely to make a resource symptom disappear.
 
-Đặc biệt, `ManagedTransactionFactory` mặc định vẫn có chính sách đóng connection và có thuộc tính `closeConnection` để điều chỉnh. Dùng nó không tự có nghĩa mọi connection được giữ mở mãi. Nó cũng không thực hiện commit hoặc rollback JDBC thay coordinator bên ngoài.
+In particular, `ManagedTransactionFactory` still has a connection closing policy by default and has a `closeConnection` property to adjust it. Using it does not automatically mean every connection is kept open forever. Nor does it perform JDBC commit or rollback on behalf of an external coordinator.
 
-## 3. Một Mapper nhỏ để quan sát đơn vị công việc
+## 3. A small Mapper to observe a unit of work
 
-Giả sử có bảng `app_account(id, display_name)`:
+Assume there is a table `app_account(id, display_name)`:
 
 ```java
 import org.apache.ibatis.annotations.Param;
@@ -89,13 +89,13 @@ public interface AccountMapper {
 }
 ```
 
-Phương thức ghi trả số hàng tác động. Tầng gọi quyết định có chấp nhận kết quả đó và có commit đơn vị công việc hay không.
+Write methods return the affected row count. The calling layer decides whether to accept that result and whether to commit the unit of work.
 
-`AccountMapper` phải được đăng ký trong factory, như ví dụ cấu hình ở phần 1. Mapper lấy từ một phiên thuộc về phiên đó; nó không phải object tự quản lý connection độc lập.
+`AccountMapper` must be registered in the factory, as in the configuration example in section 1. A mapper obtained from a session belongs to that session; it is not an independent object that manages connections on its own.
 
-## 4. Mở phiên để lấy connection từ DataSource
+## 4. Opening a session to acquire a connection from DataSource
 
-### 4.1. Tự điều khiển commit
+### 4.1. Controlling commit explicitly
 
 ```java
 import org.apache.ibatis.session.SqlSession;
@@ -115,11 +115,11 @@ try (SqlSession session = sqlSessionFactory.openSession(false)) {
 }
 ```
 
-Trong MyBatis thuần với `JdbcTransactionFactory`, `openSession(false)` yêu cầu không auto-commit. Các câu ghi được giữ trong giao dịch cho tới khi commit hoặc rollback.
+In plain MyBatis with `JdbcTransactionFactory`, `openSession(false)` requests non-auto-commit. Write statements are held in the transaction until commit or rollback.
 
-`try-with-resources` bảo đảm đóng phiên. Nếu `DataSource` là pool, thao tác đóng connection handle thông thường trả tài nguyên về pool theo hợp đồng của pool, không nhất thiết đóng socket vật lý.
+`try-with-resources` ensures the session is closed. If `DataSource` is a pool, closing the connection handle normally returns the resource to the pool per the pool's contract, without necessarily closing the physical socket.
 
-`openSession()` không tham số thường tạo phiên không auto-commit với executor mặc định. Ghi rõ `false` có thể giúp người đọc nhận ra ranh giới commit trong ví dụ.
+Parameterless `openSession()` normally creates a non-auto-commit session with the default executor. Writing `false` explicitly can help readers recognize the commit boundary in the example.
 
 ### 4.2. Auto-commit
 
@@ -130,29 +130,29 @@ try (SqlSession session = sqlSessionFactory.openSession(true)) {
 }
 ```
 
-Với auto-commit, statement JDBC được commit theo chế độ của connection. Không dùng cách này cho một nghiệp vụ gồm nhiều thao tác phải thành công hoặc thất bại cùng nhau.
+With auto-commit, the JDBC statement is committed according to the connection's mode. Do not use this approach for an operation composed of multiple actions that must succeed or fail together.
 
-Nếu thao tác thứ hai lỗi, `session.rollback()` không thể khôi phục một statement đã được auto-commit trước đó. Auto-commit là lựa chọn về ranh giới giao dịch, không phải chỉ là cách tránh viết một lời gọi `commit()`.
+If the second action fails, `session.rollback()` cannot restore an earlier auto-committed statement. Auto-commit is a choice about transaction boundaries, not just a way to avoid writing a `commit()` call.
 
-### 4.3. Mở phiên không nhất thiết đã mượn connection ngay
+### 4.3. Opening a session does not necessarily borrow a connection immediately
 
-Ở đường lấy connection từ DataSource, MyBatis có thể trì hoãn việc lấy connection cho tới khi transaction hoặc statement cần nó. Vì vậy, số object `SqlSession` được tạo không nhất thiết bằng số lần pool đã cho mượn connection tại cùng thời điểm.
+On the path that acquires a connection from `DataSource`, MyBatis can defer borrowing the connection until the transaction or statement needs it. Therefore, the number of `SqlSession` objects created does not necessarily equal the number of connections currently checked out from the pool at the same moment.
 
-`session.getConnection()` là thao tác yêu cầu truy cập connection của phiên và có thể khiến connection được lấy sớm. Không gọi nó chỉ để kiểm tra trạng thái nếu không có nhu cầu thực tế.
+`session.getConnection()` is an operation that requests access to the session's connection and may cause the connection to be acquired early. Do not call it just to check state if there is no actual need.
 
-## 5. Truyền một Connection có sẵn
+## 5. Passing an existing Connection
 
-Overload tương ứng:
+Corresponding overload:
 
 ```java
 SqlSession session = sqlSessionFactory.openSession(connection);
 ```
 
-Ở đường này, connection được cung cấp cho transaction của phiên. Với cấu hình JDBC thông thường, phiên dùng handle đó thay vì tự mượn một connection khác từ DataSource cho chính các statement của phiên.
+On this path, the connection is supplied to the session's transaction. With a standard JDBC configuration, the session uses that handle instead of borrowing another connection from `DataSource` for the session's own statements.
 
-Trạng thái auto-commit của phiên được xác định từ connection được truyền vào. Không có một overload thông thường `openSession(connection, false)` để ghi đè theo cách đó. Nếu caller được quyền cấu hình connection, cần thiết lập trạng thái phù hợp trước khi mở phiên.
+The session's auto-commit state is determined from the passed-in connection. There is no standard `openSession(connection, false)` overload to override it that way. If the caller is allowed to configure the connection, set the appropriate state before opening the session.
 
-Ví dụ MyBatis thuần:
+Plain MyBatis example:
 
 ```java
 try (java.sql.Connection connection = dataSource.getConnection()) {
@@ -174,120 +174,120 @@ try (java.sql.Connection connection = dataSource.getConnection()) {
 }
 ```
 
-Phương thức chứa ví dụ cần xử lý hoặc khai báo `SQLException` từ việc lấy và cấu hình connection. Các lỗi statement qua mapper thường được MyBatis bọc trong hệ thống exception tương ứng.
+The method containing the example must handle or declare `SQLException` from obtaining and configuring the connection. Statement errors through the mapper are usually wrapped by MyBatis in its corresponding exception hierarchy.
 
-Khối resource ngoài bảo đảm connection được đóng ngay cả nếu cấu hình hoặc mở phiên thất bại. Trong đường JDBC thông thường, session ở khối trong đã có thể đóng handle đó trước; JDBC quy định đóng lại một connection đã đóng là thao tác không có hiệu lực thêm.
+The outer resource block ensures the connection is closed even if configuring or opening the session fails. On the standard JDBC path, the inner session may already have closed that handle; JDBC specifies that closing an already closed connection is a no-op.
 
-Ví dụ không trao quyền sử dụng connection sau khi session kết thúc. Nó coi phạm vi connection và phiên cùng kết thúc trong đơn vị công việc này.
+The example does not grant permission to use the connection after the session ends. It treats the connection scope and session scope as ending together within this unit of work.
 
-## 6. Connection do caller cung cấp vẫn có thể bị session đóng
+## 6. A caller-provided Connection can still be closed by the session
 
-Đây là điểm cần nhớ nhất khi dùng `openSession(connection)`.
+This is the most important point to remember when using `openSession(connection)`.
 
-Với `JdbcTransactionFactory`, transaction sử dụng connection được cung cấp và có cơ chế đóng connection khi phiên đóng. Không có quy tắc chung rằng “MyBatis chỉ đóng connection mà nó tự lấy”.
+With `JdbcTransactionFactory`, the transaction uses the provided connection and has a mechanism to close the connection when the session closes. There is no general rule that "MyBatis only closes connections it acquires itself."
 
 ```java
 Connection connection = dataSource.getConnection();
 SqlSession session = sqlSessionFactory.openSession(connection);
 session.close();
 
-// Không mặc định connection vẫn dùng được ở đây.
+// Do not assume the connection is still usable here.
 ```
 
-Hành vi chi tiết còn phụ thuộc transaction factory và wrapper connection. Một connection proxy có thể diễn giải `close()` theo cơ chế riêng, nhưng code không nên dựa vào việc nó tình cờ bỏ qua close.
+Detailed behavior also depends on the transaction factory and connection wrapper. A connection proxy might interpret `close()` according to its own mechanism, but code should not rely on it accidentally ignoring close.
 
-Nếu một thành phần khác còn cần dùng cùng connection sau đó, phải thiết kế quyền sở hữu trước:
+If another component still needs to use the same connection afterward, design ownership upfront:
 
-1. Ai mở hoặc lấy connection?
-2. Ai quyết định commit và rollback?
-3. Ai kết thúc phạm vi sử dụng?
-4. Ai được phép thay auto-commit hoặc isolation?
-5. Transaction factory và proxy nào thực thi các quyền đó?
+1. Who opens or acquires the connection?
+2. Who decides commit and rollback?
+3. Who ends the usage scope?
+4. Who is allowed to change auto-commit or isolation?
+5. Which transaction factory and proxy enforce those permissions?
 
-Chỉ giải quyết câu hỏi “ai gọi close” là chưa đủ. Thay đổi cơ chế đóng mà để hai thành phần cùng commit vẫn có thể phá ranh giới giao dịch.
+Addressing only "who calls close" is not enough. Changing the close mechanism while letting two components both commit can still break transaction boundaries.
 
-## 7. So sánh hai đường mở phiên
+## 7. Comparing the two ways of opening a session
 
-| Khía cạnh | Từ DataSource trong Environment | Từ Connection được truyền vào |
+| Aspect | From DataSource in Environment | From a passed-in Connection |
 | --- | --- | --- |
-| Nguồn handle | Transaction lấy từ DataSource khi cần | Caller đã có handle |
-| Cấu hình nguồn | Nằm trong factory | Caller chọn connection, factory vẫn cung cấp mapper và transaction factory |
-| Auto-commit | Chọn qua overload mở phiên ở đường JDBC thông thường | Theo trạng thái connection khi mở phiên |
-| Isolation | Có overload mở phiên phù hợp | Cần quản lý theo hợp đồng của connection bên ngoài |
-| Đóng connection | Theo transaction factory và DataSource/pool | Vẫn theo transaction factory và wrapper; không tự được miễn đóng |
-| Trách nhiệm caller | Đóng phiên và hoàn thành giao dịch | Làm rõ cả quyền sở hữu connection lẫn quyền sở hữu phiên |
+| Handle source | Transaction acquires from DataSource when needed | Caller already holds the handle |
+| Source configuration | Resides in the factory | Caller chooses the connection; factory still provides mappers and transaction factory |
+| Auto-commit | Chosen via session-open overload on the standard JDBC path | Follows the connection state when opening the session |
+| Isolation | Has suitable session-open overloads | Must be managed per the external connection's contract |
+| Closing connection | Per transaction factory and DataSource/pool | Still per transaction factory and wrapper; not automatically exempt from close |
+| Caller responsibility | Close the session and complete the transaction | Clarify both connection ownership and session ownership |
 
-Với cả hai đường, không chia sẻ một `SqlSession` giữa nhiều luồng. Phiên chứa trạng thái giao dịch, local cache và executor của đơn vị công việc hiện tại.
+With both paths, do not share a `SqlSession` across multiple threads. The session holds transaction state, local cache, and executor for the current unit of work.
 
-Factory được dùng lại để tạo nhiều phiên; session nên có phạm vi ngắn phù hợp với công việc. Không lưu mapper lấy từ một session đã đóng để sử dụng ở request sau.
+The factory is reused to create many sessions; sessions should be short-lived to match the work. Do not store a mapper obtained from a closed session for use in a later request.
 
-## 8. Isolation và executor cũng thuộc lựa chọn mở phiên
+## 8. Isolation and executor are also session-open options
 
-MyBatis có overload cho isolation, ví dụ:
+MyBatis has overloads for isolation, for example:
 
 ```java
 try (SqlSession session = sqlSessionFactory.openSession(
         TransactionIsolationLevel.READ_COMMITTED)) {
-    // Thực hiện đơn vị công việc và hoàn thành giao dịch.
+    // Perform unit of work and complete the transaction.
 }
 ```
 
-`TransactionIsolationLevel` thuộc `org.apache.ibatis.session`. Mức cô lập phải được cơ sở dữ liệu và driver hỗ trợ, đồng thời phù hợp yêu cầu nghiệp vụ.
+`TransactionIsolationLevel` belongs to `org.apache.ibatis.session`. The isolation level must be supported by the database and driver, and match business requirements.
 
-Có thể chọn executor:
+An executor can be selected:
 
 ```java
 try (SqlSession session = sqlSessionFactory.openSession(
         ExecutorType.BATCH, false)) {
-    // Gọi các statement ghi, flush/commit theo thiết kế batch.
+    // Call write statements, flush/commit per batch design.
 }
 ```
 
-Khi truyền connection có sẵn, có overload:
+When passing an existing connection, there is an overload:
 
 ```java
 SqlSession session = sqlSessionFactory.openSession(
         ExecutorType.SIMPLE, connection);
 ```
 
-Executor type không thay thế auto-commit, không tạo ownership mới cho connection và không tự quyết định transaction isolation.
+Executor type does not replace auto-commit, does not create new connection ownership, and does not decide transaction isolation on its own.
 
-Với batch, lời gọi mapper có thể chỉ đưa statement vào hàng chờ. Lỗi và update counts có thể xuất hiện khi flush hoặc commit, nên việc mở phiên phải đi cùng một hợp đồng xử lý batch rõ ràng.
+With batch, mapper calls may only queue statements. Errors and update counts may surface at flush or commit time, so opening the session must go together with a clear batch processing contract.
 
-## 9. Không để hai bên cùng điều khiển transaction
+## 9. Do not let two parties control the transaction simultaneously
 
-Một cách dùng dễ gây lỗi là vừa gọi `session.commit()`, vừa gọi `connection.commit()` ở một thành phần khác nhưng không có quy ước phối hợp.
+An error-prone pattern is calling `session.commit()` while also calling `connection.commit()` in another component without a coordination convention.
 
-Hậu quả có thể là:
+Consequences can include:
 
-- Một phần nghiệp vụ được commit trước khi phần còn lại hoàn tất.
-- Connection bị đóng khi thành phần khác còn đang dùng.
-- Trạng thái cache và executor không đi cùng các thao tác JDBC bên ngoài.
-- Caller tưởng rollback còn có thể khôi phục phần đã commit.
+- Part of the operation is committed before the rest finishes.
+- The connection is closed while another component is still using it.
+- Cache and executor state do not stay aligned with external JDBC operations.
+- The caller assumes rollback can still recover the already committed part.
 
-Trong MyBatis thuần dùng JDBC transaction, để phiên điều phối commit và rollback cho các statement của nó là cách dễ theo dõi. Khi có coordinator bên ngoài, hãy dùng cơ chế tích hợp phù hợp thay vì chắp thêm lời gọi commit thủ công.
+In plain MyBatis using JDBC transactions, letting the session coordinate commit and rollback for its statements is easiest to follow. When there is an external coordinator, use the proper integration mechanism instead of patching in manual commit calls.
 
-### Trộn raw JDBC cần hiểu trạng thái dirty
+### Mixing raw JDBC requires understanding dirty state
 
-MyBatis theo dõi những thao tác của nó để quyết định một số hành vi commit hoặc rollback. Nếu code trực tiếp sửa dữ liệu bằng JDBC trên connection mà MyBatis không quan sát được, không nên mặc định `session.commit()` hoặc `session.rollback()` không tham số luôn nhận biết mọi thay đổi bên ngoài.
+MyBatis tracks its own operations to decide certain commit or rollback behaviors. If code modifies data directly with JDBC on the connection in ways MyBatis cannot observe, do not assume parameterless `session.commit()` or `session.rollback()` always recognizes all external changes.
 
-API có các biến thể `commit(true)` và `rollback(true)` để yêu cầu thực hiện theo cơ chế force của phiên khi phù hợp. Tuy nhiên, chúng không biến hai chủ sở hữu transaction thành một thiết kế đúng. Trước tiên cần có một nơi chịu trách nhiệm điều phối và kiểm thử các thay đổi raw JDBC cùng MyBatis trong cùng đơn vị công việc.
+The API has `commit(true)` and `rollback(true)` variants to request forced execution through the session mechanism when appropriate. However, they do not turn two transaction owners into a sound design. First establish a single place responsible for coordinating and testing raw JDBC changes alongside MyBatis within the same unit of work.
 
-Nếu dùng cơ chế Spring quản lý, không gọi các phương thức commit thủ công này trên session do Spring quản lý.
+If using a Spring-managed mechanism, do not call these manual commit methods on a Spring-managed session.
 
-## 10. Khi Connection thuộc một framework hoặc coordinator bên ngoài
+## 10. When the Connection belongs to an external framework or coordinator
 
-Một connection được lấy từ ứng dụng không có nghĩa ứng dụng được quyền tùy ý thay đổi auto-commit, commit hoặc đóng nó. Ví dụ connection có thể gắn với transaction do container hoặc Spring quản lý.
+Having a connection obtained by the application does not mean the application has the right to arbitrarily change its auto-commit, commit, or close it. For example, the connection may be bound to a container- or Spring-managed transaction.
 
-Nếu dùng `ManagedTransactionFactory`, commit và rollback được để cho bên ngoài. Tùy cấu hình, transaction vẫn có thể đóng connection; `closeConnection=false` là một phần tùy chọn khi coordinator yêu cầu giữ quyền đó. Đây là một hợp đồng cần được thiết lập đầy đủ, không phải công thức thay thế chung cho `JdbcTransactionFactory`.
+If using `ManagedTransactionFactory`, commit and rollback are left to the external party. Depending on configuration, the transaction can still close the connection; `closeConnection=false` is a partial option when the coordinator requires retaining that control. This is a contract that must be established completely, not a generic replacement recipe for `JdbcTransactionFactory`.
 
-Thay transaction factory cũng ảnh hưởng cách flush và kết thúc đơn vị công việc. Không đánh dấu thử nghiệm thành công chỉ vì connection không bị đóng nữa; phải chứng minh commit, rollback, cache và lỗi đều đi cùng coordinator.
+Changing the transaction factory also affects how flushing and ending a unit of work behave. Do not mark a test successful just because the connection is no longer closed; you must prove commit, rollback, cache, and errors all align with the coordinator.
 
-Khi framework đã có tích hợp MyBatis được hỗ trợ, nên dùng đường tích hợp đó để session và connection cùng tham gia đúng transaction.
+When a framework already has supported MyBatis integration, use that integration path so the session and connection participate properly in the same transaction.
 
-## 11. Phân biệt với MyBatis-Spring và Spring Boot
+## 11. Distinguishing from MyBatis-Spring and Spring Boot
 
-Trong ứng dụng dùng MyBatis-Spring, mapper được inject hoặc `SqlSessionTemplate` phối hợp với session và giao dịch do Spring quản lý. Một service thường đặt ranh giới nghiệp vụ bằng `@Transactional` và gọi mapper bình thường.
+In an application using MyBatis-Spring, mappers are injected or `SqlSessionTemplate` coordinates with Spring-managed sessions and transactions. A service typically defines the business boundary with `@Transactional` and calls mappers normally.
 
 ```java
 @Service
@@ -307,55 +307,55 @@ public class AccountService {
 }
 ```
 
-`@Service` và `@Transactional` ở đây thuộc Spring. Mapper, transaction manager và SqlSessionFactory phải được cấu hình với nguồn dữ liệu phù hợp.
+`@Service` and `@Transactional` here belong to Spring. The mapper, transaction manager, and `SqlSessionFactory` must be configured with the appropriate data source.
 
-Trong đường này:
+On this path:
 
-- Không tự đóng mapper được inject.
-- Không tự gọi `commit()` hoặc `rollback()` để thay Spring quyết định giao dịch.
-- Không tự mở một raw `SqlSession` rồi mặc định nó tham gia transaction hiện tại chỉ vì dùng cùng factory hoặc cùng DataSource.
-- Không chia sẻ session thủ công giữa các request để tiết kiệm connection.
+- Do not manually close injected mappers.
+- Do not manually call `commit()` or `rollback()` to decide transactions in place of Spring.
+- Do not manually open a raw `SqlSession` and assume it participates in the current transaction merely because it uses the same factory or same `DataSource`.
+- Do not share a manual session across requests to save connections.
 
-Nếu có yêu cầu legacy phải truy cập connection do Spring quản lý, cần theo đúng API và hợp đồng tích hợp của Spring/MyBatis-Spring. Chỉ truyền một handle vào `openSession(connection)` không tự tạo ra đầy đủ semantics của session do Spring quản lý.
+If a legacy requirement needs access to a Spring-managed connection, follow the proper Spring/MyBatis-Spring API and integration contract. Simply passing a handle into `openSession(connection)` does not automatically reproduce the full semantics of a Spring-managed session.
 
-## 12. Lưu ý khi connection đến từ một cơ sở dữ liệu khác
+## 12. Notes when a connection comes from a different database
 
-Mapper, result map, SQL dialect và cache thuộc cấu hình factory. Truyền một connection khác không tự điều chỉnh chúng theo schema hoặc hệ quản trị của connection đó.
+Mappers, result maps, SQL dialects, and caches belong to the factory configuration. Passing a different connection does not automatically adapt them to that connection's schema or DBMS.
 
-Cần xác nhận:
+Verify:
 
-| Khía cạnh | Rủi ro khi thay connection tùy ý |
+| Aspect | Risk when swapping connections arbitrarily |
 | --- | --- |
-| Schema | Cùng tên bảng nhưng khác cột hoặc kiểu |
-| Dialect | Statement được cấu hình cho hệ quản trị khác |
-| TypeHandler | Chuyển đổi không phù hợp driver hoặc dữ liệu |
-| Cache | Cấu hình cache không tự dùng định danh vật lý của connection làm mọi ranh giới cách ly dữ liệu |
-| Giao dịch | Caller và session có thể không cùng hợp đồng quản lý |
+| Schema | Same table name but different columns or types |
+| Dialect | Statements configured for a different DBMS |
+| TypeHandler | Conversions incompatible with the driver or data |
+| Cache | Cache configuration does not automatically use the connection's physical identity as every data isolation boundary |
+| Transaction | Caller and session may not share the same management contract |
 
-Nếu phục vụ nhiều nguồn dữ liệu hoặc nhiều phạm vi dữ liệu, hãy thiết kế factory, routing và cache một cách chủ đích. Không dùng `openSession(connection)` như một cơ chế tự động chuyển toàn bộ metadata của ứng dụng sang nguồn dữ liệu mới.
+If serving multiple data sources or multiple data scopes, design factories, routing, and caches purposefully. Do not use `openSession(connection)` as a mechanism to automatically switch all application metadata to a new data source.
 
-## 13. Kiểm thử quyền sở hữu tài nguyên và giao dịch
+## 13. Testing resource and transaction ownership
 
-Các ca kiểm thử có ý nghĩa gồm:
+Meaningful test cases include:
 
-| Trường hợp | Điều cần xác nhận |
+| Case | What to verify |
 | --- | --- |
-| Mở từ DataSource, ghi và commit | Kết nối khác thấy dữ liệu đã commit |
-| Mở từ DataSource, ghi và rollback | Dữ liệu không được giữ lại |
-| Lỗi trong đơn vị công việc | Phiên và handle được giải phóng, không lưu một phần ngoài hợp đồng |
-| Mở từ Connection auto-commit false | Phiên sử dụng trạng thái giao dịch đúng thiết kế |
-| Mở từ Connection auto-commit true | Không giả định rollback khôi phục statement đã commit |
-| Đóng phiên JDBC với connection cung cấp | Hành vi close của handle đúng với transaction factory và proxy thực tế |
-| Dùng pool | Số connection được mượn và trả cân bằng ở cả nhánh lỗi |
-| Framework quản lý transaction | Mapper tham gia cùng transaction và rollback đúng khi nghiệp vụ thất bại |
-| Batch | Lỗi tại flush/commit vẫn được xử lý và giải phóng tài nguyên |
+| Open from DataSource, write and commit | Another connection sees the committed data |
+| Open from DataSource, write and rollback | Data is not retained |
+| Error in the unit of work | Session and handle are released, no partial save outside the contract |
+| Open from Connection with auto-commit false | Session uses the designed transaction state |
+| Open from Connection with auto-commit true | Do not assume rollback restores an already committed statement |
+| Close JDBC session with provided connection | Handle close behavior matches the actual transaction factory and proxy |
+| Using a pool | Borrowed and returned connection counts balance on error branches as well |
+| Framework-managed transaction | Mapper participates in the same transaction and rolls back properly when the business logic fails |
+| Batch | Errors at flush/commit are still handled and resources released |
 
-Để kiểm tra commit hoặc rollback, cần quan sát từ kết nối hoặc giao dịch có phạm vi phù hợp. Đọc lại bằng chính session đang có thay đổi chưa commit chưa chứng minh dữ liệu đã được công bố cho một kết nối khác.
+To test commit or rollback, observe from an appropriately scoped connection or transaction. Re-reading through the same session holding uncommitted changes does not prove the data has been published to another connection.
 
-Với pool, phân biệt đóng handle logic và đóng connection vật lý. Một phép đo chỉ dựa vào số socket còn mở không đủ kết luận session bị rò rỉ; pool có thể chủ đích giữ kết nối vật lý để tái sử dụng.
+With pools, distinguish closing a logical handle from closing a physical connection. Measuring only the count of open sockets is not enough to conclude a session leak; a pool may intentionally keep physical connections open for reuse.
 
-## 14. Những điểm cần nhớ
+## 14. Key takeaways
 
-DataSource thuộc `Environment` của factory; Connection có sẵn có thể được truyền trực tiếp khi mở phiên. Cả hai đường vẫn chịu hành vi của `TransactionFactory`.
+`DataSource` belongs to the factory's `Environment`; an existing `Connection` can be passed directly when opening a session. Both paths remain subject to the `TransactionFactory`'s behavior.
 
-Với `JdbcTransactionFactory`, session có thể commit, rollback và đóng cả connection do caller truyền vào. Hãy thiết kế rõ ai sở hữu tài nguyên và giao dịch, giữ session trong phạm vi đơn vị công việc, và dùng cơ chế MyBatis-Spring khi Spring là bên điều phối transaction. Những ranh giới đó quan trọng hơn bản thân việc chọn một overload của `openSession`.
+With `JdbcTransactionFactory`, the session can commit, rollback, and even close a caller-provided connection. Design clearly who owns resources and transactions, keep sessions scoped to the unit of work, and use MyBatis-Spring mechanisms when Spring coordinates transactions. Those boundaries matter more than merely choosing an `openSession` overload.

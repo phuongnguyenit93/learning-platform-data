@@ -1,95 +1,95 @@
-# Chữ ký image và kiểm chứng nguồn phát hành trước khi chạy
+# Image Signing and Verifying Publishing Origin Before Execution
 
-Trong chương **An toàn image và nền tảng chuỗi cung ứng phần mềm**, image container là artifact được tạo, lưu trữ, chuyển giao và chạy qua nhiều hệ thống. Một image có tên và tag hợp lệ chưa đủ chứng minh nội dung bên trong đáng tin cậy. Tag có thể được di chuyển sang digest khác, registry có thể lưu image do nhiều publisher đẩy lên, và một image có thể bị thay thế sau khi pipeline kiểm thử hoàn tất. Chữ ký số cùng thông tin provenance giúp xác minh artifact đang dùng đúng với nội dung đã được publisher ký và được tạo từ quy trình phát hành được chấp thuận.
+In the **Image Security and Software Supply Chain Fundamentals** chapter, a container image is an artifact created, stored, transferred, and executed across multiple systems. Having a valid image name and tag is not enough to prove the contents inside are trustworthy. Tags can be moved to a different digest, registries can hold images pushed by many publishers, and an image can be swapped after a testing pipeline finishes. Digital signatures combined with provenance verify that the artifact in use matches what the publisher signed and originated from an approved release pipeline.
 
-Với module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học cần hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups; đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Bài học tập trung vào chữ ký image, digest, identity của người phát hành, attestation và quy trình kiểm chứng nguồn gốc trước khi triển khai container.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners need to understand how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, while practicing building, distributing, and running images, managing networking, storage, resources, security, and the deployment lifecycle. This lesson focuses on image signatures, digests, publisher identities, attestations, and pre-execution origin verification workflows.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt image tag, image digest, chữ ký và provenance.
-- Giải thích chữ ký số chứng minh điều gì và không chứng minh điều gì.
-- Ký image bằng khóa hoặc cơ chế keyless.
-- Xác minh chữ ký gắn với đúng digest trước khi chạy.
-- Kiểm tra identity của signer và OIDC issuer trong quy trình keyless.
-- Đọc và xác minh attestation như SLSA provenance hoặc SBOM.
-- Thiết lập policy gate để từ chối image không đáp ứng yêu cầu.
-- Lưu bằng chứng kiểm chứng và xử lý các trường hợp chữ ký sai, thiếu hoặc không đáng tin.
+- Distinguish between image tags, image digests, signatures, and provenance.
+- Explain what digital signatures prove and what they do not prove.
+- Sign images using keys or keyless mechanisms.
+- Verify signatures bound to the exact digest before running.
+- Check signer identity and OIDC issuer in keyless workflows.
+- Read and verify attestations such as SLSA provenance or SBOMs.
+- Establish policy gates to reject non-compliant images.
+- Store verification evidence and handle invalid, missing, or untrusted signatures.
 
-## 1. Vì sao cần xác minh image trước khi chạy?
+## 1. Why Verify an Image Before Running It?
 
-Một container runtime thường lấy image từ local image store hoặc registry rồi tạo container. Nếu chỉ kiểm tra tên image, người vận hành có thể không biết chính xác nội dung nào sẽ được chạy.
+A container runtime typically fetches an image from a local image store or registry and creates a container. Checking only the image name leaves operators unaware of the exact content about to run.
 
-Ví dụ, một manifest có thể được tham chiếu bằng:
+For example, a manifest can be referenced as:
 
 ~~~text
 registry.example.com/team/api:1.4.2
 ~~~
 
-Tag 1.4.2 là nhãn dễ đọc, nhưng registry có thể cho phép tag được cập nhật. Sau một lần push mới, cùng tag có thể trỏ tới digest khác. Vì vậy, hai máy triển khai ở hai thời điểm có thể tải nội dung khác nhau dù cùng dùng một tag.
+Tag `1.4.2` is a human-readable label, yet a registry can allow tags to be overwritten. After a new push, the same tag can point to a different digest. Thus, two machines deploying at different times can download different content despite using the same tag.
 
-Image digest định danh nội dung manifest bằng hàm băm mật mã. Ví dụ:
+An image digest identifies manifest content via a cryptographic hash. Example:
 
 ~~~text
 registry.example.com/team/api@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 ~~~
 
-Digest giúp xác định artifact cụ thể. Tuy nhiên, digest chỉ cho biết nội dung đang tham chiếu; nó không tự chứng minh ai đã tạo image, source code nào được dùng hoặc quy trình build có đáng tin hay không.
+A digest pinpoints a specific artifact. However, a digest reveals only the referenced content; it does not prove who built the image, which source code was used, or whether the build pipeline was trustworthy.
 
-Chữ ký và attestation bổ sung bằng chứng:
+Signatures and attestations add evidence:
 
-- **Digest:** xác định chính xác nội dung image.
-- **Chữ ký:** chứng minh một identity hoặc chủ thể giữ khóa đã ký digest đó.
-- **Certificate/identity:** cung cấp thông tin để xác minh signer và nguồn cấp chứng thư.
-- **Provenance:** mô tả nguồn source, builder, quy trình và tham số tạo artifact.
-- **SBOM attestation:** mô tả các thành phần phần mềm có trong artifact.
-- **Policy:** quyết định bằng chứng nào đủ điều kiện để image được triển khai.
+- **Digest:** specifies the exact image content.
+- **Signature:** proves an identity or key holder signed that digest.
+- **Certificate/identity:** provides details to verify the signer and certificate issuer.
+- **Provenance:** describes the source, builder, process, and parameters that produced the artifact.
+- **SBOM attestation:** describes the software components inside the artifact.
+- **Policy:** determines which evidence qualifies an image for deployment.
 
-## 2. Chuỗi kiểm chứng trước khi chạy
+## 2. Pre-Execution Verification Chain
 
-Một quy trình kiểm chứng image có thể được tổ chức như sau:
+An image verification workflow can be structured as follows:
 
 ~~~mermaid
 flowchart TD
-    REF["Image reference từ release manifest"] --> DIGEST["Resolve và khóa digest"]
-    DIGEST --> SIG["Xác minh chữ ký"]
-    SIG --> ID{"Signer đúng identity được phép?"}
-    ID -->|Không| DENY["Từ chối triển khai"]
-    ID -->|Có| ATT["Xác minh provenance / attestation"]
-    ATT --> SOURCE{"Source, builder, workflow đạt policy?"}
-    SOURCE -->|Không| DENY
-    SOURCE -->|Có| POLICY{"Policy gate cho phép?"}
-    POLICY -->|Không| DENY
-    POLICY -->|Có| RUN["Cho phép pull và chạy image theo digest"]
+    REF["Image reference from release manifest"] --> DIGEST["Resolve and lock digest"]
+    DIGEST --> SIG["Verify signature"]
+    SIG --> ID{"Does signer match an allowed identity?"}
+    ID -->|No| DENY["Reject deployment"]
+    ID -->|Yes| ATT["Verify provenance / attestation"]
+    ATT --> SOURCE{"Do source, builder, and workflow meet policy?"}
+    SOURCE -->|No| DENY
+    SOURCE -->|Yes| POLICY{"Does policy gate allow?"}
+    POLICY -->|No| DENY
+    POLICY -->|Yes| RUN["Allow pulling and running image by digest"]
 ~~~
 
-Thứ tự quan trọng:
+Order matters:
 
-1. Xác định digest của artifact sẽ triển khai.
-2. Xác minh chữ ký gắn với digest đó.
-3. Xác minh signer là publisher hoặc workload identity được tổ chức tin cậy.
-4. Kiểm tra provenance, source repository, commit, builder và workflow.
-5. Kiểm tra các attestation bổ sung như SBOM hoặc kết quả kiểm thử.
-6. Đánh giá toàn bộ bằng chứng theo policy.
-7. Chỉ chạy image theo digest đã được kiểm chứng.
+1. Identify the digest of the artifact to be deployed.
+2. Verify the signature bound to that exact digest.
+3. Verify the signer is a publisher or workload identity trusted by the organization.
+4. Inspect provenance, source repository, commit, builder, and workflow.
+5. Inspect additional attestations such as SBOMs or test results.
+6. Evaluate all evidence against policy.
+7. Run only images matching the verified digest.
 
-Không dùng kết quả xác minh của một tag để suy ra mọi digest từng được tag đó trỏ tới đều đáng tin.
+Never infer from verifying a tag once that every digest that tag ever points to is trustworthy.
 
-## 3. Digest, tag và chữ ký khác nhau như thế nào?
+## 3. How Do Digests, Tags, and Signatures Differ?
 
-| Thành phần | Ví dụ | Vai trò |
+| Component | Example | Role |
 |---|---|---|
-| Repository | registry.example.com/team/api | Vị trí lưu trữ artifact |
-| Tag | 1.4.2 | Nhãn có thể thay đổi để người dùng tham chiếu |
-| Digest | sha256:... | Định danh nội dung manifest |
-| Signature | Chữ ký trên digest | Bằng chứng signer đã ký artifact |
-| Certificate | Chứng thư gắn với identity | Cơ sở kiểm tra khóa và danh tính signer |
-| Attestation | Provenance hoặc SBOM | Tuyên bố có cấu trúc về artifact |
+| Repository | `registry.example.com/team/api` | Storage location for the artifact |
+| Tag | `1.4.2` | Mutable label for user reference |
+| Digest | `sha256:...` | Content identifier of the manifest |
+| Signature | Signature over the digest | Evidence the signer endorsed the artifact |
+| Certificate | Certificate bound to an identity | Basis for validating key and signer identity |
+| Attestation | Provenance or SBOM | Structured statement about the artifact |
 
-Một image có thể có nhiều tag trỏ tới cùng digest. Một tag cũng có thể trỏ tới digest mới theo thời gian. Chữ ký phải được xác minh với digest thực tế sẽ chạy.
+One image can have multiple tags pointing to the same digest. Conversely, one tag can move to new digests over time. Signatures must be verified against the exact digest that will run.
 
-### Dùng digest khi phát hành
+### Using Digests at Release Time
 
-Sau khi build và push image, lấy digest do registry trả về hoặc inspect manifest:
+After building and pushing an image, retrieve the registry-returned digest or inspect the manifest:
 
 ~~~bash
 docker build -t registry.example.com/team/api:1.4.2 ./api
@@ -97,51 +97,51 @@ docker push registry.example.com/team/api:1.4.2
 docker buildx imagetools inspect registry.example.com/team/api:1.4.2
 ~~~
 
-Ghi nhận digest chính xác trong release metadata. Khi triển khai, dùng reference theo digest:
+Record the exact digest in release metadata. At deployment time, reference by digest:
 
 ~~~bash
 docker pull registry.example.com/team/api@sha256:<DIGEST>
 docker run --rm registry.example.com/team/api@sha256:<DIGEST>
 ~~~
 
-Thay <DIGEST> bằng digest đầy đủ do registry cung cấp. Không tự tạo hoặc cắt ngắn digest trong release manifest.
+Replace `<DIGEST>` with the full digest supplied by the registry. Never invent or truncate digests in release manifests.
 
-## 4. Chữ ký số chứng minh điều gì?
+## 4. What Does a Digital Signature Prove?
 
-Chữ ký số được tạo bằng private key và xác minh bằng public key hoặc certificate tương ứng. Trong quy trình ký image, signer thường ký một payload liên kết với digest của image.
+A digital signature is created with a private key and verified with a corresponding public key or certificate. In image signing workflows, the signer typically signs a payload linked to the image's digest.
 
-Nếu chữ ký hợp lệ:
+If the signature is valid:
 
-- Nội dung được ký chưa bị thay đổi so với payload mà chữ ký bao phủ.
-- Chữ ký được tạo bởi chủ thể giữ private key tương ứng hoặc identity được chứng minh qua certificate.
-- Có thể xác minh artifact đã được một signer cụ thể chấp thuận, nếu trust policy xác định signer đó đáng tin.
+- The signed content has not been altered relative to the payload covered by the signature.
+- The signature was produced by the entity holding the corresponding private key or the identity attested by the certificate.
+- The artifact can be verified as approved by a specific signer, provided the trust policy recognizes that signer as trusted.
 
-Chữ ký hợp lệ không tự chứng minh:
+A valid signature does not automatically prove:
 
-- Source code không có lỗ hổng.
-- Builder không bị xâm nhập.
-- Dependency đều an toàn.
-- Image đã được kiểm thử đầy đủ.
-- Signer có quyền phát hành cho repository đó nếu policy chưa ràng buộc quyền.
-- Image phù hợp với môi trường triển khai.
+- The source code has no vulnerabilities.
+- The builder was not compromised.
+- All dependencies are safe.
+- The image was adequately tested.
+- The signer is authorized to publish to that repository unless policy binds that authorization.
+- The image suits the target deployment environment.
 
-Do đó, chữ ký là một phần của chuỗi tin cậy. Cần kết hợp xác minh identity, provenance, scan, SBOM và policy.
+Therefore, signatures are one piece of the trust chain. Combine identity verification, provenance, scanning, SBOMs, and policy.
 
-## 5. Ký image bằng khóa với Cosign
+## 5. Signing Images with Keys Using Cosign
 
-Cosign thuộc hệ sinh thái Sigstore và hỗ trợ ký, xác minh image container cùng các artifact liên quan. Có thể dùng khóa riêng hoặc keyless signing.
+Cosign belongs to the Sigstore ecosystem and supports signing and verifying container images and related artifacts. It supports either private keys or keyless signing.
 
-Ví dụ tạo cặp khóa:
+Example generating a key pair:
 
 ~~~bash
 cosign generate-key-pair
 ~~~
 
-Lệnh tạo private key và public key theo cơ chế của Cosign. Private key phải được bảo vệ trong secret manager hoặc hệ thống quản lý khóa; không commit private key vào source repository.
+This generates a private key and public key per Cosign's mechanism. Private keys must be protected in a secret manager or key management system; never commit private keys to source repositories.
 
-### Ký image theo digest
+### Signing an Image by Digest
 
-Trước tiên xác định digest của image đã push:
+First determine the digest of the pushed image:
 
 ~~~bash
 docker build -t registry.example.com/team/api:1.4.2 ./api
@@ -149,15 +149,15 @@ docker push registry.example.com/team/api:1.4.2
 docker buildx imagetools inspect registry.example.com/team/api:1.4.2
 ~~~
 
-Sau đó ký reference digest:
+Then sign the digest reference:
 
 ~~~bash
 cosign sign --key cosign.key registry.example.com/team/api@sha256:<DIGEST>
 ~~~
 
-Thao tác ký có thể yêu cầu registry hỗ trợ lưu trữ chữ ký/artifact liên quan và thông tin xác thực registry phù hợp.
+Signing may require a registry that supports storing signatures/associated artifacts along with appropriate registry authentication.
 
-### Xác minh chữ ký
+### Verifying a Signature
 
 ~~~bash
 cosign verify \
@@ -165,45 +165,45 @@ cosign verify \
   registry.example.com/team/api@sha256:<DIGEST>
 ~~~
 
-Kết quả thành công cho biết chữ ký khớp với image reference theo public key được cung cấp. Nếu xác minh thất bại, không tiếp tục chạy image cho tới khi hiểu nguyên nhân.
+Success indicates the signature matches the image reference under the supplied public key. If verification fails, do not proceed with running the image until the cause is understood.
 
-### Quản lý khóa
+### Key Management
 
-Private key cần được:
+Private keys must be:
 
-- Lưu trong secret manager, HSM hoặc hệ thống quản lý khóa được tổ chức phê duyệt.
-- Cấp quyền truy cập tối thiểu cho release workflow.
-- Không đặt trong image, build context hoặc log.
-- Luân chuyển theo quy trình khi nghi ngờ bị lộ.
-- Thu hồi hoặc loại bỏ khỏi trust policy khi không còn được phép ký.
+- Stored in a secret manager, HSM, or organization-approved KMS.
+- Scoped with least-privilege access to release workflows.
+- Excluded from images, build contexts, and logs.
+- Rotated per procedure if compromise is suspected.
+- Revoked or removed from trust policies when no longer authorized to sign.
 
-Public key có thể được phân phối cho hệ thống xác minh, nhưng phải có kênh tin cậy để người triển khai biết đó là public key chính thức của publisher.
+Public keys may be distributed to verification systems, yet deployers must have a trusted channel confirming they belong to the official publisher.
 
-## 6. Keyless signing và identity của publisher
+## 6. Keyless Signing and Publisher Identity
 
-Keyless signing cho phép workflow sử dụng danh tính workload được xác thực qua OIDC thay vì quản lý một private key dài hạn cho từng pipeline. Trong mô hình Sigstore, signer lấy certificate ngắn hạn gắn với identity đã được nhà cung cấp OIDC xác thực.
+Keyless signing lets workflows leverage OIDC-authenticated workload identities instead of managing long-lived private keys per pipeline. In the Sigstore model, the signer obtains a short-lived certificate bound to an identity verified by an OIDC provider.
 
-Một quy trình keyless điển hình:
+A typical keyless flow:
 
-1. CI workflow được cấp OIDC identity.
-2. Cosign yêu cầu certificate ngắn hạn từ Fulcio.
-3. Artifact được ký bằng khóa tạm thời tương ứng.
-4. Chữ ký và certificate được lưu cùng artifact.
-5. Transparency log như Rekor ghi nhận sự kiện ký theo cấu hình hệ sinh thái.
-6. Bên triển khai xác minh chữ ký, certificate identity, issuer và bằng chứng transparency tương ứng.
+1. The CI workflow receives an OIDC identity.
+2. Cosign requests a short-lived certificate from Fulcio.
+3. The artifact is signed with the corresponding ephemeral key.
+4. The signature and certificate are stored alongside the artifact.
+5. A transparency log such as Rekor records the signing event per ecosystem configuration.
+6. Deployers verify the signature, certificate identity, issuer, and corresponding transparency evidence.
 
-Ưu điểm:
+Benefits:
 
-- Giảm nhu cầu lưu private key dài hạn trong CI.
-- Có thể ràng buộc signer với repository, workflow hoặc service identity.
-- Certificate ngắn hạn làm giảm thời gian hữu dụng nếu credential tạm thời bị lộ.
-- Có thể kiểm tra nguồn identity theo OIDC issuer.
+- Reduces the need to store long-lived private keys in CI.
+- Binds signers strictly to a repository, workflow, or service identity.
+- Short-lived certificates limit the window of utility if an ephemeral credential leaks.
+- Identity origin can be verified by OIDC issuer.
 
-Keyless không có nghĩa là không cần trust policy. Người xác minh vẫn phải kiểm tra identity chính xác và issuer được phép.
+Keyless does not mean zero trust policy. Verifiers must still validate exact identities and permitted issuers.
 
-## 7. Xác minh keyless theo certificate identity
+## 7. Verifying Keyless Signatures by Certificate Identity
 
-Ví dụ xác minh image được ký bởi một GitHub Actions workflow cụ thể:
+Example verifying an image signed by a specific GitHub Actions workflow:
 
 ~~~bash
 cosign verify \
@@ -212,52 +212,52 @@ cosign verify \
   registry.example.com/team/api@sha256:<DIGEST>
 ~~~
 
-Các giá trị ví dụ phải được thay bằng identity và issuer thực tế của tổ chức. Không dùng một biểu thức identity quá rộng nếu policy yêu cầu một repository hoặc workflow cụ thể.
+Example values must be replaced with your organization's real identities and issuers. Do not use an overly permissive identity pattern when policy demands a specific repository or workflow.
 
-Kiểm tra:
+Verify:
 
-- Certificate identity có đúng organization/repository không?
-- Workflow path có phải workflow phát hành được phê duyệt không?
-- Ref/branch/tag có thuộc phạm vi release hợp lệ không?
-- OIDC issuer có đúng nhà cung cấp CI đã được tin cậy không?
-- Digest trong chữ ký có trùng digest sẽ chạy không?
+- Does the certificate identity match the right organization/repository?
+- Is the workflow path an approved release workflow?
+- Does the ref/branch/tag fall within valid release scope?
+- Does the OIDC issuer match the trusted CI provider?
+- Does the signed digest match the digest about to run?
 
-Nếu identity chỉ chứng minh một workflow thuộc repository, cần kiểm tra thêm quyền sửa workflow và quy trình bảo vệ branch/tag. Một workflow bị sửa trái phép có thể trở thành nguồn phát hành không đáng tin.
+If an identity proves only a workflow inside a repository, also check workflow modification permissions and branch/tag protection rules. An unauthorized edit to a workflow can become an untrusted release vector.
 
-## 8. Transparency log và khả năng kiểm toán
+## 8. Transparency Logs and Auditability
 
-Transparency log ghi nhận các sự kiện ký để người khác có thể kiểm tra tính công khai và khả năng phát hiện sự kiện bất thường. Trong hệ sinh thái Sigstore, Rekor là transparency log thường được dùng cùng keyless signing.
+Transparency logs record signing events so others can publicly audit entries and spot anomalous signings. In Sigstore, Rekor is the transparency log commonly paired with keyless signing.
 
-Transparency log hỗ trợ:
+Transparency logs support:
 
-- Kiểm tra chữ ký/certificate đã được ghi nhận.
-- Tăng khả năng phát hiện việc ký artifact không minh bạch.
-- Lưu bằng chứng có thể tham chiếu trong kiểm toán.
-- Hỗ trợ điều tra khi có nhiều signer hoặc artifact cùng tên.
+- Confirming signatures/certificates were publicly logged.
+- Increasing detection of unauthorized artifact signings.
+- Retaining auditable evidence for later reference.
+- Supporting investigations when multiple signers or same-named artifacts exist.
 
-Transparency log không tự quyết định image có an toàn hay không. Một chữ ký có thể được ghi nhận công khai nhưng vẫn đến từ identity không được tổ chức cho phép.
+A transparency log does not decide whether an image is safe. A signature can be publicly logged yet originate from an identity your organization does not permit.
 
-Trong môi trường yêu cầu riêng tư hoặc offline, cần lựa chọn cách lưu trữ và xác minh bằng chứng phù hợp với chính sách tổ chức; không giả định mọi hệ thống đều có thể truy cập dịch vụ transparency log công cộng.
+In private or offline environments, select evidence storage and verification approaches aligned with organizational policy; never assume every environment can reach public transparency log services.
 
-## 9. Xác minh provenance trước khi chạy
+## 9. Verifying Provenance Before Execution
 
-Provenance là attestation mô tả cách artifact được tạo. Một provenance statement có thể ghi:
+Provenance is an attestation describing how an artifact was created. A provenance statement can record:
 
 - Source repository.
-- Commit hoặc revision.
+- Commit or revision.
 - Builder identity.
 - Build workflow.
-- Tham số và dependency đầu vào.
-- Thời điểm build.
-- Subject digest của artifact đầu ra.
+- Input parameters and dependencies.
+- Build timestamp.
+- Output artifact subject digest.
 
-Provenance giúp trả lời: image này được tạo từ source nào, bởi builder nào, qua workflow nào và artifact đầu ra có digest nào?
+Provenance helps answer: which source built this image, by which builder, through which workflow, and with which output digest?
 
-Một provenance hợp lệ về chữ ký vẫn cần được đánh giá nội dung. Ví dụ, provenance có thể được ký bởi một builder hợp lệ nhưng source repository hoặc workflow không nằm trong danh sách được chấp thuận.
+A cryptographically valid provenance still requires content inspection. For instance, provenance could be signed by a valid builder while referencing an unapproved source repository or workflow.
 
-### Xác minh SLSA provenance với Cosign
+### Verifying SLSA Provenance with Cosign
 
-Nếu image có SLSA provenance attestation phù hợp, có thể xác minh:
+If an image carries a compatible SLSA provenance attestation, verify it with:
 
 ~~~bash
 cosign verify-attestation \
@@ -266,7 +266,7 @@ cosign verify-attestation \
   registry.example.com/team/api@sha256:<DIGEST>
 ~~~
 
-Với keyless, dùng certificate identity và OIDC issuer tương ứng:
+With keyless signing, pass the expected certificate identity and OIDC issuer:
 
 ~~~bash
 cosign verify-attestation \
@@ -276,23 +276,23 @@ cosign verify-attestation \
   registry.example.com/team/api@sha256:<DIGEST>
 ~~~
 
-Tên loại predicate và cú pháp xác minh cần phù hợp với phiên bản Cosign và định dạng attestation được phát hành. Đọc nội dung statement sau khi xác minh chữ ký; xác minh cryptographic không thay thế việc đánh giá các trường provenance.
+Predicate type names and verification flags must match your Cosign version and published attestation format. Inspect the statement contents after verifying the signature; cryptographic checks do not replace evaluating provenance fields.
 
-## 10. SBOM và các attestation khác
+## 10. SBOMs and Other Attestations
 
-SBOM (Software Bill of Materials) liệt kê thành phần phần mềm có trong image, chẳng hạn package hệ điều hành, thư viện ứng dụng và phiên bản dependency.
+An SBOM (Software Bill of Materials) inventories software components inside an image, such as OS packages, application libraries, and dependency versions.
 
-SBOM giúp:
+SBOMs help:
 
-- Tra cứu image có chứa package bị ảnh hưởng bởi một CVE hay không.
-- So sánh thành phần giữa các release.
-- Hỗ trợ kiểm toán giấy phép.
-- Theo dõi dependency trực tiếp và gián tiếp.
-- Hỗ trợ phản ứng khi có lỗ hổng mới được công bố.
+- Query whether an image contains packages affected by a CVE.
+- Compare components across releases.
+- Support license audits.
+- Track direct and transitive dependencies.
+- Speed up response when new vulnerabilities are disclosed.
 
-SBOM có thể được đính kèm image dưới dạng attestation. Cần xác minh chữ ký của attestation và kiểm tra subject digest để chắc chắn SBOM mô tả đúng image đang chạy.
+SBOMs can be attached to images as attestations. Verify the attestation signature and check the subject digest to confirm the SBOM describes the exact image being run.
 
-Ví dụ xác minh attestation có predicate type SBOM theo cấu hình phát hành:
+Example verifying an SBOM attestation with its published predicate type:
 
 ~~~bash
 cosign verify-attestation \
@@ -301,53 +301,53 @@ cosign verify-attestation \
   registry.example.com/team/api@sha256:<DIGEST>
 ~~~
 
-Loại predicate cụ thể phụ thuộc định dạng được pipeline phát hành. Một số hệ thống dùng SPDX, CycloneDX hoặc predicate tùy chỉnh.
+The exact predicate type depends on the format published by the pipeline. Systems may use SPDX, CycloneDX, or custom predicates.
 
-Ngoài SBOM và provenance, tổ chức có thể phát hành attestation về:
+Beyond SBOMs and provenance, organizations can publish attestations for:
 
-- Kết quả vulnerability scan.
-- Kết quả kiểm thử.
-- Tuân thủ license.
-- Chính sách build.
-- Kiểm tra cấu hình image.
+- Vulnerability scan results.
+- Test outcomes.
+- License compliance.
+- Build policies.
+- Image configuration checks.
 
-Không chấp nhận một attestation chỉ vì nó có tên phù hợp. Cần xác minh signer, subject digest, predicate type, nội dung và thời điểm.
+Never accept an attestation solely because its type name looks right. Verify signer, subject digest, predicate type, contents, and timestamps.
 
-## 11. Kiểm tra subject digest trong attestation
+## 11. Checking Subject Digest Inside Attestations
 
-Một attestation phải mô tả đúng subject artifact mà policy đang xét. Nếu image có digest A nhưng attestation lại tham chiếu digest B, không được dùng attestation đó để chứng minh image A.
+An attestation must describe the exact subject artifact under policy evaluation. If an image has digest A while the attestation references digest B, that attestation cannot vouch for image A.
 
-Khi đọc statement, kiểm tra:
+When reading a statement, check:
 
-- Subject name và digest.
+- Subject name and digest.
 - Predicate type.
 - Builder identity.
-- Source repository và revision.
-- Build invocation hoặc workflow.
-- Thời điểm và các tham số có ý nghĩa với policy.
+- Source repository and revision.
+- Build invocation or workflow.
+- Timestamps and policy-relevant parameters.
 
-Không lấy provenance của một image khác cùng tag hoặc cùng repository để thay thế. Digest là liên kết quan trọng giữa chữ ký, attestation và artifact.
+Never substitute provenance from another image sharing the same tag or repository. The digest is the essential link tying signatures, attestations, and artifacts together.
 
-## 12. Nguồn phát hành đáng tin cậy là gì?
+## 12. What Is a Trusted Publishing Origin?
 
-Nguồn phát hành (publisher/source) là danh tính hoặc quy trình có thẩm quyền tạo và ký artifact. Tổ chức cần định nghĩa rõ nguồn nào được phép phát hành từng image.
+A publishing origin (publisher/source) is the identity or process authorized to produce and sign artifacts. Organizations must explicitly define which origins are allowed to publish each image.
 
-Ví dụ policy có thể yêu cầu:
+Policy examples may require:
 
-- Repository thuộc organization đã được phê duyệt.
-- Workflow nằm trong đường dẫn release workflow được kiểm soát.
-- Source revision là commit đã được review.
-- Builder identity thuộc CI runner được quản lý.
-- Release được tạo từ tag đã ký hoặc branch được bảo vệ.
-- Image được ký bằng key hoặc workload identity được tin cậy.
-- Provenance có subject digest trùng với image triển khai.
-- SBOM và kết quả scan đáp ứng ngưỡng rủi ro của tổ chức.
+- Repository belongs to an approved organization.
+- Workflow lives at a controlled release workflow path.
+- Source revision is a reviewed commit.
+- Builder identity belongs to managed CI runners.
+- Release stems from a signed tag or protected branch.
+- Image is signed by a trusted key or workload identity.
+- Provenance subject digest matches the deployed image.
+- SBOM and scan results satisfy organizational risk thresholds.
 
-Tên repository hoặc namespace registry không đủ chứng minh publisher. Bất kỳ ai có quyền push vào registry có thể đẩy image vào một namespace nếu ACL cho phép; chữ ký và identity policy giúp phân biệt nguồn phát hành.
+Repository names or registry namespaces alone do not prove the publisher. Anyone granted push rights by registry ACLs can push into a namespace; signatures and identity policies distinguish legitimate publishers.
 
-## 13. Tạo release manifest khóa image theo digest
+## 13. Creating Release Manifests Locking Images by Digest
 
-Một release manifest có thể ghi lại image và digest đã được kiểm chứng:
+A release manifest can record verified images and digests:
 
 ~~~yaml
 release:
@@ -359,67 +359,67 @@ release:
       signer_identity: "release-workflow"
 ~~~
 
-Manifest trên là ví dụ mô tả. Trong quy trình thực tế, digest phải lấy từ kết quả push/build và được kiểm chứng; không nhập thủ công một digest giả.
+The manifest above is an illustrative example. In real workflows, digests must come from verified push/build outputs; never hand-enter dummy digests.
 
-Khi cập nhật release:
+When updating a release:
 
-1. Build image từ source revision đã được phê duyệt.
-2. Push image lên registry.
-3. Lấy digest từ registry.
-4. Ký digest.
-5. Phát hành provenance và SBOM attestation.
-6. Xác minh chữ ký và attestation.
-7. Ghi digest vào release manifest.
-8. Triển khai theo digest thay vì tag di động.
+1. Build the image from an approved source revision.
+2. Push the image to the registry.
+3. Capture the digest from the registry.
+4. Sign the digest.
+5. Publish provenance and SBOM attestations.
+6. Verify the signature and attestations.
+7. Write the digest into the release manifest.
+8. Deploy by digest rather than by mutable tag.
 
-Nếu tag được di chuyển sau khi manifest được tạo, triển khai theo digest vẫn giữ tham chiếu đến artifact đã chọn.
+If a tag moves after the manifest is created, digest-based deployment stays locked onto the selected artifact.
 
-## 14. Kiểm tra image bằng policy trước khi chạy
+## 14. Enforcing Pre-Run Policies on Images
 
-Xác minh chữ ký thủ công hữu ích khi học hoặc điều tra. Trong môi trường nhiều service, nên tự động hóa thành policy gate ở pipeline hoặc admission controller.
+Manual signature checks are useful for learning or investigations. In multi-service environments, automate checks into policy gates inside pipelines or admission controllers.
 
-Policy có thể yêu cầu:
+Policies may mandate:
 
-| Điều kiện | Kết quả khi không đạt |
+| Condition | Outcome on Failure |
 |---|---|
-| Image reference phải có digest | Từ chối tag không khóa nội dung |
-| Chữ ký hợp lệ | Từ chối image không có chữ ký hoặc chữ ký sai |
-| Signer identity nằm trong allowlist | Từ chối signer không được phê duyệt |
-| OIDC issuer đúng | Từ chối certificate từ issuer không tin cậy |
-| Provenance subject khớp digest | Từ chối attestation không mô tả image |
-| Source repository/workflow hợp lệ | Từ chối artifact từ pipeline không được phép |
-| SBOM hoặc scan đạt yêu cầu | Từ chối artifact vi phạm ngưỡng policy |
+| Image reference must include a digest | Reject unpinned tags |
+| Valid signature | Reject unsigned or tampered images |
+| Signer identity on allowlist | Reject unapproved signers |
+| Exact OIDC issuer | Reject certificates from untrusted issuers |
+| Provenance subject matches digest | Reject attestations not describing the image |
+| Valid source repository/workflow | Reject artifacts from unauthorized pipelines |
+| SBOM or scan meets criteria | Reject artifacts violating policy thresholds |
 
-Một số cách triển khai:
+Implementation patterns:
 
-- CI pipeline chạy Cosign verify trước khi publish release.
-- Admission controller xác minh image trước khi workload được tạo trong Kubernetes.
-- Policy engine như Kyverno hoặc Gatekeeper áp dụng quy tắc về image registry, digest và attestation.
-- Runtime/deployment platform tích hợp verifier để chặn image không đáp ứng policy.
+- CI pipelines running `cosign verify` before promoting a release.
+- Admission controllers verifying images before workloads spawn in Kubernetes.
+- Policy engines such as Kyverno or Gatekeeper enforcing registry, digest, and attestation rules.
+- Runtime/deployment platforms integrating verifiers to block non-compliant images.
 
-Docker Engine không tự động thực thi mọi policy chữ ký và provenance chỉ vì image đã được ký. Cần có bước xác minh hoặc admission/policy component thực sự chạy trước khi container được tạo.
+Docker Engine does not automatically enforce every signature and provenance policy simply because an image was signed. An active verification step or admission/policy component must actually execute before creating containers.
 
-## 15. Kiểm chứng trước khi chạy với Docker CLI
+## 15. Pre-Run Verification with the Docker CLI
 
-Một quy trình thủ công có thể gồm:
+A manual verification workflow can look like:
 
-### Bước 1: Chọn digest
+### Step 1: Select the Digest
 
 ~~~bash
 IMAGE=registry.example.com/team/api@sha256:<DIGEST>
 ~~~
 
-Trong pipeline, lấy giá trị này từ release metadata đã được xác thực. Không lấy từ một tag có thể bị thay đổi giữa bước verify và bước run.
+In pipelines, retrieve this value from validated release metadata. Never read it from a tag that could change between verification and execution.
 
-### Bước 2: Xác minh chữ ký
+### Step 2: Verify the Signature
 
-Với public key:
+With a public key:
 
 ~~~bash
 cosign verify --key cosign.pub "$IMAGE"
 ~~~
 
-Với keyless:
+With keyless signing:
 
 ~~~bash
 cosign verify \
@@ -428,7 +428,7 @@ cosign verify \
   "$IMAGE"
 ~~~
 
-### Bước 3: Xác minh provenance
+### Step 3: Verify Provenance
 
 ~~~bash
 cosign verify-attestation \
@@ -437,26 +437,26 @@ cosign verify-attestation \
   "$IMAGE"
 ~~~
 
-Sau đó kiểm tra nội dung statement theo policy: source repository, revision, builder và subject digest.
+Then inspect statement contents against policy: source repository, revision, builder, and subject digest.
 
-### Bước 4: Pull theo digest và kiểm tra
+### Step 4: Pull by Digest and Inspect
 
 ~~~bash
 docker pull "$IMAGE"
 docker image inspect "$IMAGE"
 ~~~
 
-### Bước 5: Chạy đúng reference đã xác minh
+### Step 5: Run the Verified Reference
 
 ~~~bash
 docker run --rm "$IMAGE"
 ~~~
 
-Không thay biến IMAGE bằng tag khác giữa bước verify và run. Nếu hệ thống triển khai dùng manifest hoặc cấu hình Compose, phải bảo đảm service image reference trùng digest đã được xác minh.
+Never swap the `IMAGE` variable for another tag between verification and running. If deployment uses manifests or Compose configs, ensure the service image reference matches the verified digest.
 
-## 16. Kết hợp xác minh với Docker Compose
+## 16. Combining Verification with Docker Compose
 
-Compose có thể khai báo image theo digest:
+Compose supports declaring images by digest:
 
 ~~~yaml
 services:
@@ -465,9 +465,9 @@ services:
     restart: unless-stopped
 ~~~
 
-Compose dùng đúng digest khi pull hoặc tạo container. Tuy nhiên, bản thân cấu hình này không chứng minh chữ ký hợp lệ.
+Compose uses the exact digest when pulling or creating containers. However, this configuration by itself does not prove the signature is valid.
 
-Có thể thêm bước xác minh trước lệnh triển khai:
+Add verification steps prior to deployment commands:
 
 ~~~bash
 IMAGE=registry.example.com/team/api@sha256:<DIGEST>
@@ -487,75 +487,75 @@ docker compose pull
 docker compose up -d
 ~~~
 
-Trong pipeline thật, phải bảo đảm Compose file đang dùng đúng reference trong biến IMAGE đã xác minh. Có thể tạo Compose override hoặc release file từ manifest đã kiểm chứng. Không chỉ xác minh biến IMAGE nhưng lại chạy một tag khác trong Compose file.
+In real pipelines, guarantee that the Compose file uses the exact verified `IMAGE` reference. Generate a Compose override or release file from the verified manifest. Never verify the `IMAGE` variable while running a different tag inside the Compose file.
 
-## 17. Phân biệt chữ ký image với image scanning
+## 17. Distinguishing Image Signing from Image Scanning
 
-Chữ ký và vulnerability scan trả lời các câu hỏi khác nhau:
+Signatures and vulnerability scans answer different questions:
 
-| Cơ chế | Câu hỏi |
+| Mechanism | Question |
 |---|---|
-| Digest | Artifact cụ thể là nội dung nào? |
-| Signature | Ai đã ký artifact này và chữ ký có hợp lệ không? |
-| Provenance | Artifact được tạo từ source và quy trình nào? |
-| SBOM | Artifact chứa những thành phần nào? |
-| Vulnerability scan | Thành phần có lỗ hổng đã biết nào? |
-| Policy | Artifact có đủ điều kiện triển khai không? |
+| Digest | What exact content is this artifact? |
+| Signature | Who signed this artifact and is the signature valid? |
+| Provenance | Which source and process built this artifact? |
+| SBOM | Which components does this artifact contain? |
+| Vulnerability scan | Which known vulnerabilities affect those components? |
+| Policy | Does this artifact qualify for deployment? |
 
-Image có chữ ký hợp lệ vẫn có thể chứa package có CVE nghiêm trọng. Image scan sạch ở thời điểm build vẫn có thể bị ảnh hưởng bởi CVE được công bố sau đó. Vì vậy, policy cần kết hợp bằng chứng nguồn gốc với đánh giá rủi ro bảo mật cập nhật.
+An image with a valid signature can still contain packages with critical CVEs. An image scanning clean at build time can later be affected by newly disclosed CVEs. Policies must combine origin evidence with up-to-date security risk assessments.
 
-## 18. Xử lý khi xác minh thất bại
+## 18. Handling Verification Failures
 
-Không chạy image nếu chữ ký hoặc attestation không đạt policy. Điều tra theo nhóm nguyên nhân:
+Never run an image if signatures or attestations fail policy. Investigate by cause category:
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Không tìm thấy chữ ký | Publisher chưa ký, registry không lưu artifact hoặc sai reference | Kiểm tra digest, registry và bước sign |
-| Chữ ký không hợp lệ | Nội dung, payload hoặc signature không khớp | Lấy lại artifact và kiểm tra chuỗi phát hành |
-| Public key không khớp | Dùng nhầm key hoặc key đã luân chuyển | Lấy key từ kênh trust chính thức và kiểm tra rotation |
-| Identity không khớp | Workflow/repository/ref khác policy | Kiểm tra certificate identity và release workflow |
-| OIDC issuer không khớp | Certificate đến từ issuer khác | Xác minh issuer được phê duyệt |
-| Attestation thiếu | Pipeline chưa phát hành predicate cần thiết | Bổ sung bước tạo attestation |
-| Subject digest khác | Attestation mô tả image khác | Từ chối và tạo lại bằng chứng cho đúng digest |
-| Provenance sai source | Build từ repository hoặc commit không được phép | Kiểm tra source revision và builder workflow |
-| Registry không trả artifact | Registry hoặc client chưa hỗ trợ cách lưu trữ đang dùng | Kiểm tra compatibility, referrers và phiên bản tool |
+| Signature not found | Publisher did not sign, registry dropped artifacts, or wrong reference | Check digest, registry, and signing step |
+| Invalid signature | Content, payload, or signature mismatch | Re-fetch artifact and inspect release chain |
+| Public key mismatch | Wrong key used or key rotated | Fetch key from official trust channel and check rotation |
+| Identity mismatch | Workflow/repository/ref violates policy | Check certificate identity and release workflow |
+| OIDC issuer mismatch | Certificate issued by a different issuer | Verify approved issuer |
+| Missing attestation | Pipeline did not publish required predicate | Add attestation generation step |
+| Subject digest mismatch | Attestation describes a different image | Reject and regenerate evidence for the exact digest |
+| Provenance shows wrong source | Built from unauthorized repository or commit | Check source revision and builder workflow |
+| Registry does not return artifact | Registry or client lacks storage support for used format | Check compatibility, referrers support, and tool versions |
 
-Không sửa policy để cho qua một lỗi xác minh mà chưa có phê duyệt. Nếu publisher hợp lệ vừa luân chuyển khóa hoặc thay workflow, cập nhật trust policy qua quy trình quản trị.
+Never relax policy to wave through a verification failure without formal approval. If a legitimate publisher rotated keys or updated workflows, update the trust policy through governance.
 
-## 19. Luân chuyển khóa và thu hồi niềm tin
+## 19. Key Rotation and Trust Revocation
 
-Chữ ký chỉ hữu ích khi trust anchor được quản lý tốt. Khi private key bị lộ hoặc signer không còn được phép phát hành:
+Signatures are effective only when trust anchors are properly managed. When a private key leaks or a signer loses publishing authorization:
 
-1. Dừng sử dụng credential bị ảnh hưởng.
-2. Xác định khoảng thời gian và artifact đã được ký bằng key/identity đó.
-3. Thu hồi hoặc loại key/identity khỏi policy tin cậy.
-4. Tạo key mới hoặc cập nhật workload identity.
-5. Ký lại artifact cần tiếp tục phát hành theo quy trình.
-6. Xem xét lại release manifest và workload đang chạy.
-7. Lưu bằng chứng điều tra và thay đổi policy.
+1. Stop using the affected credential.
+2. Determine the timeframe and artifacts signed with that key/identity.
+3. Revoke or remove the key/identity from trust policies.
+4. Generate a new key or update the workload identity.
+5. Re-sign artifacts approved for continued distribution per workflow.
+6. Audit release manifests and running workloads.
+7. Retain investigation evidence and policy change records.
 
-Với keyless, cần quản lý trust policy về OIDC issuer, repository, workflow và ref. Nếu workflow identity bị xâm nhập, certificate ngắn hạn không tự loại bỏ rủi ro phát hành trái phép trong thời gian credential bị kiểm soát.
+With keyless signing, govern trust policies covering OIDC issuer, repository, workflow, and ref. If a workflow identity is compromised, short-lived certificates do not stop unauthorized releases during the window the credential is controlled.
 
-## 20. Legacy signing và Docker Content Trust
+## 20. Legacy Signing and Docker Content Trust
 
-Một số hệ thống cũ dùng Docker Content Trust/Notary v1 để ký và xác minh tag. Khi duy trì hệ thống legacy, cần hiểu trust metadata, key management và cách client xác minh tag trước khi pull/run.
+Some older systems use Docker Content Trust/Notary v1 to sign and verify tags. When maintaining legacy setups, understand trust metadata, key management, and how clients verify tags before pull/run.
 
-Với hệ thống mới, cần chọn cơ chế ký và xác minh đang được registry, CI và runtime hỗ trợ, chẳng hạn Sigstore Cosign cùng OCI artifacts/attestations. Không trộn lẫn khái niệm chữ ký tag của hệ thống legacy với chữ ký digest theo workflow mới nếu chưa xác định rõ trust model.
+For new systems, choose signing and verification mechanisms actively supported by your registry, CI, and runtime, such as Sigstore Cosign paired with OCI artifacts/attestations. Do not mix legacy tag-signing concepts with modern digest-signing workflows without clearly defining the trust model.
 
-Khi di chuyển:
+During migration:
 
-- Liệt kê publisher, key và repository đang được tin cậy.
-- Xác định artifact nào có metadata chữ ký legacy.
-- Chọn định dạng chữ ký/attestation mới và cách lưu trong registry.
-- Chuyển pipeline ký và pipeline xác minh theo từng giai đoạn.
-- Chạy song song kiểm chứng nếu cần trong thời gian chuyển đổi.
-- Chỉ bỏ cơ chế cũ sau khi consumer đã dùng được trust policy mới.
+- Inventory currently trusted publishers, keys, and repositories.
+- Identify which artifacts carry legacy signature metadata.
+- Select the new signature/attestation format and registry storage model.
+- Transition signing and verification pipelines in stages.
+- Run parallel verification during the transition if needed.
+- Deprecate the legacy mechanism only after consumers adopt the new trust policy.
 
-## 21. Thực hành tổng hợp: ký và xác minh một image
+## 21. End-to-End Lab: Signing and Verifying an Image
 
-Giả sử nhóm phát triển phát hành API image lên registry. Mục tiêu là chỉ triển khai image có digest đã khóa, chữ ký từ release workflow được phê duyệt và provenance chỉ tới source repository đúng.
+Suppose a development team publishes an API image to a registry. The goal is to deploy only images with a locked digest, a signature from an approved release workflow, and provenance pointing to the right source repository.
 
-### Bước 1: Build và push
+### Step 1: Build and Push
 
 ~~~bash
 docker build -t registry.example.com/team/api:1.4.2 ./api
@@ -563,27 +563,27 @@ docker push registry.example.com/team/api:1.4.2
 docker buildx imagetools inspect registry.example.com/team/api:1.4.2
 ~~~
 
-Ghi nhận digest đầy đủ từ registry.
+Record the full digest returned by the registry.
 
-### Bước 2: Ký image
+### Step 2: Sign the Image
 
-Với key pair:
+With a key pair:
 
 ~~~bash
 cosign sign --key cosign.key registry.example.com/team/api@sha256:<DIGEST>
 ~~~
 
-Hoặc dùng keyless trong CI có OIDC identity được phê duyệt:
+Or keyless inside CI with an approved OIDC identity:
 
 ~~~bash
 cosign sign registry.example.com/team/api@sha256:<DIGEST>
 ~~~
 
-### Bước 3: Phát hành provenance và SBOM
+### Step 3: Publish Provenance and SBOM
 
-Pipeline build tạo provenance và SBOM cho đúng digest. Attestation phải được ký bởi identity được policy tin cậy.
+The build pipeline generates provenance and SBOMs for the exact digest. Attestations must be signed by an identity trusted under policy.
 
-### Bước 4: Xác minh chữ ký
+### Step 4: Verify the Signature
 
 ~~~bash
 cosign verify \
@@ -592,7 +592,7 @@ cosign verify \
   registry.example.com/team/api@sha256:<DIGEST>
 ~~~
 
-### Bước 5: Xác minh provenance
+### Step 5: Verify Provenance
 
 ~~~bash
 cosign verify-attestation \
@@ -602,9 +602,9 @@ cosign verify-attestation \
   registry.example.com/team/api@sha256:<DIGEST>
 ~~~
 
-Kiểm tra subject digest, source repository, commit và builder identity trong statement.
+Inspect subject digest, source repository, commit, and builder identity inside the statement.
 
-### Bước 6: Đưa digest vào cấu hình triển khai
+### Step 6: Put the Digest in Deployment Configuration
 
 ~~~yaml
 services:
@@ -612,47 +612,47 @@ services:
     image: registry.example.com/team/api@sha256:<DIGEST>
 ~~~
 
-Release pipeline tạo file cấu hình từ digest đã xác minh. Bước triển khai phải chạy đúng reference đó.
+The release pipeline generates the configuration file from the verified digest. Deployment must run that exact reference.
 
-### Bước 7: Kiểm tra policy gate
+### Step 7: Test the Policy Gate
 
-Thử các trường hợp:
+Test these cases:
 
-- Chữ ký hợp lệ từ release workflow được phép: chấp nhận.
-- Chữ ký hợp lệ nhưng identity từ fork hoặc workflow không được phép: từ chối.
-- Không có chữ ký: từ chối.
-- Provenance có subject digest khác image: từ chối.
-- Provenance trỏ tới source commit không được phê duyệt: từ chối.
-- Image có chữ ký đúng nhưng scan vượt ngưỡng policy: từ chối hoặc yêu cầu phê duyệt ngoại lệ.
+- Valid signature from the authorized release workflow: allow.
+- Valid signature yet identity from a fork or unapproved workflow: reject.
+- Missing signature: reject.
+- Provenance with a different image subject digest: reject.
+- Provenance pointing to an unapproved source commit: reject.
+- Validly signed image whose scan exceeds policy thresholds: reject or require exception approval.
 
-Ghi nhận digest, signer identity, kết quả xác minh và quyết định policy vào log phát hành để có thể kiểm toán sau này.
+Log digest, signer identity, verification results, and policy decisions in release logs for future auditing.
 
-## 22. Kiểm tra mức độ hiểu bài
+## 22. Check Your Understanding
 
-Hãy giải thích hoặc thực hiện các tình huống sau:
+Explain or perform the following scenarios:
 
-1. Vì sao triển khai theo tag có thể dẫn tới chạy image khác với image đã kiểm thử?
-2. Digest chứng minh điều gì và không chứng minh điều gì?
-3. Chữ ký hợp lệ có đủ để kết luận image không có lỗ hổng không?
-4. Vì sao phải xác minh signer identity và OIDC issuer thay vì chỉ kiểm tra certificate có hợp lệ?
-5. Keyless signing giảm nhu cầu quản lý private key dài hạn như thế nào?
-6. Provenance giúp kiểm tra source repository, commit và builder ra sao?
-7. Vì sao attestation có chữ ký hợp lệ nhưng subject digest sai vẫn phải bị từ chối?
-8. Phân biệt SBOM với vulnerability scan.
-9. Vì sao Docker không tự động áp dụng mọi policy chữ ký chỉ vì image đã được ký?
-10. Khi registry không lưu hoặc trả về chữ ký, cần kiểm tra những thành phần nào của hệ thống?
-11. Làm thế nào bảo đảm Compose chạy đúng digest đã được xác minh ở bước trước?
-12. Khi private key bị lộ hoặc workflow identity bị xâm nhập, cần cập nhật trust policy như thế nào?
+1. Why can deploying by tag result in running a different image than the one tested?
+2. What does a digest prove and what does it not prove?
+3. Is a valid signature sufficient to conclude an image has no vulnerabilities?
+4. Why must signer identity and OIDC issuer be verified rather than just checking certificate validity?
+5. How does keyless signing reduce long-term private key management overhead?
+6. How does provenance help verify the source repository, commit, and builder?
+7. Why must an attestation with a valid signature but wrong subject digest still be rejected?
+8. Distinguish between an SBOM and a vulnerability scan.
+9. Why does Docker not automatically enforce all signature policies simply because an image was signed?
+10. When a registry fails to store or return signatures, which system components should you inspect?
+11. How do you ensure Compose runs the exact digest verified in the prior step?
+12. When a private key leaks or a workflow identity is compromised, how must trust policies be updated?
 
-## 23. Ghi nhớ
+## 23. Key Takeaways
 
-- Tag là nhãn có thể thay đổi; digest xác định nội dung image cụ thể.
-- Chữ ký liên kết signer với digest nhưng không tự chứng minh source an toàn hoặc image không có lỗ hổng.
-- Xác minh chữ ký cần kiểm tra đúng digest và identity/key được tổ chức tin cậy.
-- Keyless signing dùng workload identity và certificate ngắn hạn; trust policy vẫn phải ràng buộc OIDC issuer, repository và workflow.
-- Provenance mô tả source, builder và quy trình tạo artifact; subject digest phải khớp image triển khai.
-- SBOM liệt kê thành phần phần mềm; vulnerability scan đánh giá lỗ hổng đã biết.
-- Docker default runtime không tự thực thi toàn bộ policy chữ ký/provenance; cần policy gate hoặc admission verifier.
-- Triển khai theo digest đã xác minh để tránh tag thay đổi giữa bước kiểm chứng và bước chạy.
-- Quản lý private key, certificate identity, transparency log và quy trình luân chuyển niềm tin.
-- Từ chối image khi chữ ký, identity, provenance hoặc policy không đạt; không bỏ qua lỗi xác minh để tiếp tục phát hành.
+- Tags are mutable labels; digests specify exact image content.
+- Signatures bind a signer to a digest, yet do not prove source safety or zero vulnerabilities.
+- Signature verification must validate the exact digest and an organization-trusted identity/key.
+- Keyless signing leverages workload identities and short-lived certificates; trust policies must still constrain OIDC issuer, repository, and workflow.
+- Provenance describes source, builder, and artifact creation; subject digests must match the deployed image.
+- SBOMs inventory software components; vulnerability scans assess known vulnerabilities.
+- Default Docker runtimes do not enforce full signature/provenance policies; policy gates or admission verifiers are required.
+- Deploy by verified digest to prevent tags from changing between verification and execution.
+- Manage private keys, certificate identities, transparency logs, and trust rotation workflows.
+- Reject images failing signature, identity, provenance, or policy checks; never bypass verification failures to proceed with release.

@@ -1,10 +1,10 @@
-# Binding tham số, ánh xạ kiểu và quản lý câu lệnh chuẩn bị
+# Parameter Binding, Type Mapping, and Managing Prepared Statements
 
-## 1. Vì sao binding và prepared statement là nền tảng của Java Cassandra?
+## 1. Why Are Binding and Prepared Statements Foundational to Java Cassandra?
 
-Trong module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, Java truy cập nhiều mô hình NoSQL: MongoDB cho document, Redis cho key-value, Cassandra cho wide-column và Neo4j cho graph. Ở chương **Java và Cassandra**, chủ đề này tập trung vào **binding tham số, ánh xạ kiểu và quản lý câu lệnh chuẩn bị** khi ứng dụng dùng Apache Cassandra Java Driver.
+In the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module, Java accesses multiple NoSQL models: MongoDB for documents, Redis for key-value, Cassandra for wide-column, and Neo4j for graphs. In the **Java and Cassandra** chapter, this topic focuses on **parameter binding, type mapping, and managing prepared statements** when an application uses the Apache Cassandra Java Driver.
 
-Giả sử Order Service nhận một sự kiện:
+Suppose the Order Service receives an event:
 
 ~~~text
 tenantId   = tenant-a
@@ -16,58 +16,58 @@ eventType  = ORDER_CREATED
 orderId    = ord-102
 ~~~
 
-Ứng dụng cần ghi sự kiện vào Cassandra rồi lấy 30 sự kiện mới nhất của khách trong tháng. Nếu mã Java nối các giá trị thành chuỗi CQL, nó dễ sai dấu nháy, sai kiểu UUID/timestamp, gây injection hoặc làm tăng lượng công việc prepare/parse. Nếu mỗi request tạo một <code>CqlSession</code> hay prepare statement mới vô tội vạ, kết nối và metadata có thể gây áp lực không cần thiết lên driver/server.
+The application needs to write the event to Cassandra and then retrieve the customer's 30 most recent events for the month. If Java code concatenates values into a CQL string, it risks quoting bugs, UUID/timestamp type errors, CQL injection, or increased prepare/parse overhead. If every request creates a new <code>CqlSession</code> or indiscriminately prepares new statements, connections and metadata can put unnecessary pressure on both driver and server.
 
-Hướng đúng là:
+The right approach is:
 
-1. Thiết kế bảng theo **partition key và clustering key** phù hợp truy vấn.
-2. Dùng một <code>CqlSession</code> có vòng đời do ứng dụng quản lý.
-3. **Prepare** câu CQL có bind markers, thông thường ở bước khởi tạo/repository initialization.
-4. Mỗi request tạo một **BoundStatement** mới với dữ liệu được kiểm tra và đúng kiểu.
-5. Thực thi theo consistency level, timeout và idempotence policy đã chọn.
-6. Đọc <code>Row</code> với getter đúng kiểu; xử lý null, timeout, paging và retry.
-7. Tái sử dụng <code>PreparedStatement</code>, không dùng chung state mutable của builder giữa các thread.
+1. Design tables with **partition keys and clustering keys** matching queries.
+2. Use a single <code>CqlSession</code> whose lifecycle is managed by the application.
+3. **Prepare** CQL statements with bind markers, typically during startup/repository initialization.
+4. On each request, create a new **BoundStatement** with validated and properly typed data.
+5. Execute according to the chosen consistency level, timeout, and idempotence policy.
+6. Read <code>Row</code> values with typed getters; handle nulls, timeouts, paging, and retries.
+7. Reuse <code>PreparedStatement</code> instances; do not share mutable builder state across threads.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt <code>SimpleStatement</code>, <code>PreparedStatement</code>, <code>BoundStatement</code> và <code>BoundStatementBuilder</code>.
-- Dùng bind markers **theo vị trí** và **theo tên** với những giới hạn của CQL.
-- Ánh xạ đúng <code>text</code>, <code>int</code>, <code>bigint</code>, <code>timestamp</code>, <code>date</code>, <code>time</code>, <code>uuid</code>, <code>timeuuid</code>, <code>decimal</code>, <code>varint</code>, <code>blob</code>, collections, UDT và tuple.
-- Giải thích <code>null</code>, <code>UNSET</code> và giá trị thực đối với INSERT/UPDATE.
-- Đảm bảo bind đầy đủ partition key để driver có thể tính routing key.
-- Quản lý cache/reprepare prepared statements và thay đổi schema.
-- Sử dụng đúng <code>CqlSession</code> và prepared statements trong Spring singleton.
-- Tránh replay không an toàn với counter, TTL, list operations và timeout không xác định.
-- Kiểm thử Cassandra thật để xác minh data type, schema, routing và concurrency.
+- Distinguish <code>SimpleStatement</code>, <code>PreparedStatement</code>, <code>BoundStatement</code>, and <code>BoundStatementBuilder</code>.
+- Use **positional** and **named** bind markers within CQL's constraints.
+- Correctly map <code>text</code>, <code>int</code>, <code>bigint</code>, <code>timestamp</code>, <code>date</code>, <code>time</code>, <code>uuid</code>, <code>timeuuid</code>, <code>decimal</code>, <code>varint</code>, <code>blob</code>, collections, UDTs, and tuples.
+- Explain <code>null</code>, <code>UNSET</code>, and actual values for INSERT/UPDATE.
+- Ensure complete partition keys are bound so the driver can compute the routing key.
+- Manage prepared statement caching/re-preparing and schema changes.
+- Properly use <code>CqlSession</code> and prepared statements inside Spring singletons.
+- Avoid unsafe replays with counters, TTLs, list operations, and unknown timeouts.
+- Test against real Cassandra to verify data types, schema, routing, and concurrency.
 
-## 2. Các tầng trong một truy vấn Cassandra từ Java
+## 2. Layers in a Cassandra Query from Java
 
 ~~~mermaid
 flowchart LR
-    A["Application command / event"] --> B["Validate dữ liệu"]
-    B --> C["PreparedStatement dùng lại"]
+    A["Application command / event"] --> B["Validate data"]
+    B --> C["Reused PreparedStatement"]
     C --> D["Bind values → BoundStatement"]
     D --> E["CqlSession"]
     E --> F["Driver codec + routing"]
     F --> G["Coordinator / Cassandra replicas"]
     G --> H["ResultSet / Row"]
-    H --> I["Map sang domain DTO"]
+    H --> I["Map to domain DTO"]
 ~~~
 
-Bốn đối tượng cốt lõi:
+Four core objects:
 
-| Đối tượng | Ý nghĩa | Khi tạo / dùng |
+| Object | Meaning | When Created / Used |
 |---|---|---|
-| <code>CqlSession</code> | Quản lý kết nối, metadata, topology, execution | Một instance có vòng đời dài, thường Spring bean |
-| <code>PreparedStatement</code> | CQL đã chuẩn bị, metadata bind variables và result columns | Tạo cho mỗi query shape, tái sử dụng |
-| <code>BoundStatement</code> | Prepared query gắn giá trị cụ thể và execution options | Tạo mỗi lần gọi |
-| <code>BoundStatementBuilder</code> | Builder sửa giá trị/options trước khi build | Dùng cục bộ trong một request/thread |
+| <code>CqlSession</code> | Manages connections, metadata, topology, execution | One long-lived instance, typically a Spring bean |
+| <code>PreparedStatement</code> | Prepared CQL, metadata for bind variables and result columns | Created once per query shape, reused |
+| <code>BoundStatement</code> | Prepared query attached to concrete values and execution options | Created per invocation |
+| <code>BoundStatementBuilder</code> | Builder mutating values/options before building | Used locally within a single request/thread |
 
-Một <code>PreparedStatement</code> **không chứa sẵn dữ liệu của từng request**. Nó mô tả statement và metadata từ server; bound statement mới mang dữ liệu của một lần thực thi. Tính chất này giúp tránh trộn ID của request A vào request B khi service nhiều thread.
+A <code>PreparedStatement</code> **does not hold per-request data**. It describes the statement and server metadata; the bound statement carries the data of a single execution. This property prevents mixing request A's IDs into request B in a multithreaded service.
 
-### 2.1. Prepare khác execute
+### 2.1. Prepare vs. Execute
 
 ~~~mermaid
 sequenceDiagram
@@ -75,11 +75,11 @@ sequenceDiagram
     participant Driver as CqlSession/Driver
     participant Cass as Cassandra
 
-    Repo->>Driver: prepare(CQL có bind markers)
-    Driver->>Cass: PREPARE nếu cần
+    Repo->>Driver: prepare(CQL with bind markers)
+    Driver->>Cass: PREPARE if needed
     Cass-->>Driver: prepared ID + metadata
     Driver-->>Repo: PreparedStatement
-    loop Mỗi request
+    loop Each request
         Repo->>Driver: bind(values)
         Repo->>Driver: execute(BoundStatement)
         Driver->>Cass: EXECUTE prepared ID + encoded values
@@ -88,15 +88,15 @@ sequenceDiagram
     end
 ~~~
 
-Sơ đồ giản lược: driver có cache và có thể prepare trên những node cần thiết, đồng thời có cơ chế reprepare nếu server quên statement. Không khẳng định mỗi lần khởi tạo <code>PreparedStatement</code> luôn đi qua đúng một network round trip, hay prepared statement vĩnh viễn có hiệu lực trên mọi node.
+Simplified diagram: the driver maintains a cache and can prepare on required nodes, while also re-preparing if a server forgets a statement. Never assert that every <code>PreparedStatement</code> initialization always performs exactly one network round trip, or that a prepared statement remains valid forever on every node.
 
-### 2.2. Prepared không sửa được truy vấn sai mô hình dữ liệu
+### 2.2. Preparing Does Not Fix a Poorly Modeled Query
 
-Một query <code>WHERE event_type = ?</code> thiếu partition key trên bảng partitioned theo tenant/customer/month vẫn có thể bị Cassandra từ chối hoặc kém hiệu quả. Bind markers tránh trộn values vào cú pháp CQL, **không biến full scan thành partition-local lookup**. Thiết kế access pattern vẫn là điều kiện tiên quyết.
+A <code>WHERE event_type = ?</code> query missing the partition key on a table partitioned by tenant/customer/month can still be rejected by Cassandra or perform poorly. Bind markers keep values separate from CQL syntax; **they do not turn a full scan into a partition-local lookup**. Access-pattern design remains a prerequisite.
 
-## 3. Schema ví dụ dùng xuyên suốt
+## 3. Sample Schema Used Throughout
 
-Một keyspace minh họa có replication theo datacenter:
+An illustrative keyspace with datacenter-aware replication:
 
 ~~~sql
 CREATE KEYSPACE IF NOT EXISTS activity_app
@@ -107,9 +107,9 @@ WITH replication = {
 AND durable_writes = true;
 ~~~
 
-Đây là **schema minh họa cho DC tên dc1 có RF=3**. Không chạy trên cluster một node rồi mong CL <code>LOCAL_QUORUM</code> có tính khả dụng tương đương production. Nếu tên DC khác, phải thay bằng tên thật từ cluster; số replica và topology phải khớp môi trường.
+This is an **illustrative schema for a DC named dc1 with RF=3**. Do not run it on a single-node cluster and expect <code>LOCAL_QUORUM</code> to provide production-equivalent availability. If the DC name differs, replace it with the actual cluster name; replica counts and topology must match the environment.
 
-Bảng lịch sử:
+History table:
 
 ~~~sql
 CREATE TABLE IF NOT EXISTS activity_app.activities_by_customer_month (
@@ -133,14 +133,14 @@ CREATE TABLE IF NOT EXISTS activity_app.activities_by_customer_month (
 );
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- <code>(tenant_id,customer_id,bucket_yyyymm)</code> là composite partition key, phải bind đúng các thành phần để truy vấn một partition hiệu quả.
-- <code>occurred_at</code> và <code>event_id</code> là clustering columns, xác định identity và thứ tự row trong partition.
-- Các field còn lại là regular columns; chúng không trở thành key query tự động.
-- Một INSERT cùng toàn bộ primary key có ngữ nghĩa upsert/ghi đè cells theo timestamp conflict rules; không có hai row độc lập cùng primary key.
+- <code>(tenant_id,customer_id,bucket_yyyymm)</code> is the composite partition key; all components must be bound to query a partition efficiently.
+- <code>occurred_at</code> and <code>event_id</code> are clustering columns, defining row identity and ordering within the partition.
+- Remaining fields are regular columns; they do not automatically become query keys.
+- An INSERT with the full primary key has upsert/cell-overwrite semantics under timestamp conflict rules; there cannot be two independent rows with the same primary key.
 
-### 3.1. Các câu CQL sẽ prepare
+### 3.1. CQL Statements to Prepare
 
 INSERT:
 
@@ -163,7 +163,7 @@ WHERE tenant_id = ?
 LIMIT ?;
 ~~~
 
-UPDATE một field:
+Single-field UPDATE:
 
 ~~~sql
 UPDATE activity_app.activities_by_customer_month
@@ -175,17 +175,17 @@ WHERE tenant_id = ?
   AND event_id = ?;
 ~~~
 
-Nhìn cả ba statement: **cú pháp CQL ổn định, giá trị thay đổi qua binding**, không qua việc nối string.
+Look at all three statements: **the CQL syntax is static while values vary via binding**, never via string concatenation.
 
-### 3.2. Hai điều dễ nhầm từ PRIMARY KEY
+### 3.2. Two Easy Mistakes with PRIMARY KEY
 
-Ví dụ <code>PRIMARY KEY (tenant_id, customer_id, occurred_at)</code> có partition key là **tenant_id duy nhất**. Muốn partition key gồm tenant và customer phải viết <code>PRIMARY KEY ((tenant_id, customer_id), occurred_at)</code>. Dấu ngoặc thay đổi placement, không chỉ thay hình thức cú pháp.
+For example, <code>PRIMARY KEY (tenant_id, customer_id, occurred_at)</code> has **only tenant_id** as the partition key. To make the partition key consist of both tenant and customer, you must write <code>PRIMARY KEY ((tenant_id, customer_id), occurred_at)</code>. Parentheses change data placement, not just syntax formatting.
 
-Một event xảy ra cùng timestamp với event khác vẫn cần <code>event_id</code> phân biệt hai row. <code>timestamp</code> có độ chính xác mili giây và dữ liệu thực có thể trùng thời gian; không dùng timestamp như định danh duy nhất nếu nguồn không bảo đảm.
+An event occurring at the same timestamp as another still needs <code>event_id</code> to distinguish the two rows. <code>timestamp</code> has millisecond precision and real data can collide in time; do not rely on timestamp as a unique key unless the source guarantees uniqueness.
 
-## 4. Khởi tạo CqlSession và lifecycle
+## 4. CqlSession Initialization and Lifecycle
 
-Java Driver 4.x có các API thuộc namespace <code>com.datastax.oss.driver.api</code>. Artifact Maven minh họa:
+Java Driver 4.x exposes APIs under the <code>com.datastax.oss.driver.api</code> namespace. Illustrative Maven artifact:
 
 ~~~xml
 <dependency>
@@ -195,9 +195,9 @@ Java Driver 4.x có các API thuộc namespace <code>com.datastax.oss.driver.api
 </dependency>
 ~~~
 
-Phiên bản **chỉ minh họa nhánh Driver 4.x**, không xác nhận là mới nhất hay phù hợp mọi deployment. Kiểm tra compatibility với Cassandra server, JDK, SSL/auth và dependency management của dự án.
+This version **only illustrates the Driver 4.x line**, without asserting it is the latest or suitable for every deployment. Verify compatibility with your Cassandra server, JDK, SSL/auth, and project dependency management.
 
-### 4.1. Session dùng cho ứng dụng đồng bộ
+### 4.1. Session for a Synchronous Application
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -219,11 +219,11 @@ public class CassandraBootstrap {
 }
 ~~~
 
-<code>CqlSession</code> có thể được dùng chung từ nhiều thread theo thiết kế Driver 4.x. Nó nắm connection pools/topology và metadata; tạo một session mỗi HTTP request làm tăng kết nối, handshake và chi phí không cần thiết.
+<code>CqlSession</code> can be shared across multiple threads by Driver 4.x design. It owns connection pools/topology and metadata; creating a session per HTTP request adds unnecessary connections, handshakes, and overhead.
 
-Trong production, externalize contact points, local DC, SSL, auth provider và settings. Dùng <code>withLocalDatacenter</code> đúng tên DC Cassandra; sai DC có thể dẫn tới driver không có node đủ điều kiện để gửi request.
+In production, externalize contact points, local DC, SSL, auth provider, and settings. Pass the exact Cassandra DC name to <code>withLocalDatacenter</code>; a wrong DC can leave the driver with no eligible nodes to send requests to.
 
-### 4.2. Spring bean để quản lý đóng tài nguyên
+### 4.2. Spring Bean to Manage Resource Closing
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -246,13 +246,13 @@ public class CassandraClientConfig {
 }
 ~~~
 
-Host và port chỉ dành cho demo. Nếu dùng Spring Boot/Spring Data Cassandra auto-configuration, cân nhắc dùng **session do framework tạo**, tránh cấu hình thêm session thứ hai không chủ đích. Repository không đóng session sau mỗi <code>execute</code>; Spring gọi <code>close</code> khi application context dừng.
+Host and port are for demo purposes only. When using Spring Boot/Spring Data Cassandra auto-configuration, consider using the **framework-created session** and avoid unintentionally configuring a second session. Repositories do not close the session after each <code>execute</code>; Spring invokes <code>close</code> when the application context stops.
 
-### 4.3. Spring singleton không có nghĩa mọi builder đều thread-safe
+### 4.3. A Spring Singleton Does Not Make Every Builder Thread-Safe
 
-Bean repository có thể chứa các trường <code>final PreparedStatement</code>. Mỗi request lấy từ chúng một <code>BoundStatement</code> riêng. Nhưng không nên giữ **một <code>BoundStatementBuilder</code> mutable** ở field rồi cho các request cùng thay bind values.
+A repository bean can hold <code>final PreparedStatement</code> fields. Each request obtains its own <code>BoundStatement</code> from them. However, you must never hold **a single mutable <code>BoundStatementBuilder</code>** in a field and let requests mutate its bind values concurrently.
 
-## 5. Prepare câu CQL một lần, bind nhiều lần
+## 5. Prepare CQL Once, Bind Many Times
 
 ~~~java
 import com.datastax.oss.driver.api.core.cql.PreparedStatement;
@@ -264,32 +264,32 @@ PreparedStatement insertActivity = session.prepare(
     "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
 ~~~
 
-<code>prepare()</code> làm server/driver biết statement và thông tin bind markers. Điều đó cho phép driver encode values đúng CQL types và tính routing key khi có đầy đủ thông tin cần thiết.
+<code>prepare()</code> informs the server/driver of the statement and bind marker definitions. That allows the driver to encode values into proper CQL types and compute routing keys when sufficient information is present.
 
-### 5.1. Vì sao không nối string?
+### 5.1. Why Not Concatenate Strings?
 
-Sai:
+Wrong:
 
 ~~~java
-// ANTI-PATTERN: không làm vậy với dữ liệu người dùng.
+// ANTI-PATTERN: never do this with user data.
 String cql = "SELECT * FROM activity_app.activities_by_customer_month "
         + "WHERE customer_id = '" + userSuppliedCustomerId + "'";
 session.execute(cql);
 ~~~
 
-Các vấn đề:
+Problems:
 
-- Dữ liệu người dùng làm thay đổi cú pháp CQL: lỗi escaping/injection.
-- Query còn thiếu tenant và bucket để định vị partition.
-- UUID/timestamp/string có kiểu và định dạng khác nhau.
-- Query text thay đổi theo input, giảm khả năng tái sử dụng prepared metadata.
-- Khó phân loại/hạn chế query shape và gắn metrics.
+- User input alters CQL syntax: escaping/injection bugs.
+- The query also omits tenant and bucket to locate the partition.
+- UUID/timestamp/string have distinct types and formatting rules.
+- Query text varies by input, reducing reuse of prepared metadata.
+- Hard to classify/bound query shapes and attach metrics.
 
-Đúng: dùng statement có <code>?</code> hoặc named markers, bind giá trị đúng type và giữ tên bảng/cột cố định trong code.
+Right: use statements with <code>?</code> or named markers, bind typed values, and keep table/column names fixed in code.
 
-### 5.2. Prepare theo *query shape*, không theo mỗi parameter value
+### 5.2. Prepare per *Query Shape*, Not per Parameter Value
 
-Các request khác nhau:
+Different requests:
 
 ~~~text
 tenant-a / cust-01 / 202611
@@ -297,9 +297,9 @@ tenant-a / cust-02 / 202611
 tenant-b / cust-01 / 202610
 ~~~
 
-đều có thể dùng **cùng PreparedStatement** nếu CQL text và metadata tương ứng giống nhau, chỉ khác BoundStatement values.
+can all use the **same PreparedStatement** as long as the CQL text and corresponding metadata are identical, differing only in BoundStatement values.
 
-Một cách phổ biến:
+A common pattern:
 
 ~~~java
 final class ActivityStatements {
@@ -322,15 +322,15 @@ final class ActivityStatements {
 }
 ~~~
 
-Trong Spring có thể tạo lớp này như bean singleton, xây sau khi <code>CqlSession</code> sẵn sàng. Việc prepare có thể fail nếu schema chưa tồn tại, thiếu quyền, node unavailable hoặc CQL không hợp lệ; startup/migration cần chiến lược phù hợp.
+In Spring, this class can be a singleton bean constructed after <code>CqlSession</code> is ready. Preparing can fail if the schema does not exist yet, permissions are missing, nodes are unavailable, or CQL is invalid; startup/migration needs a suitable strategy.
 
-### 5.3. Prepared metadata có thể thay đổi theo schema
+### 5.3. Prepared Metadata Can Change with Schema
 
-Sau ALTER TABLE, thay đổi keyspace/table hoặc kiểu cột, metadata của một prepared statement có thể không còn hợp lệ. Driver có cơ chế xử lý prepared trên node và reprepare khi cần, nhưng không có nghĩa ứng dụng được **đổi một cột từ text sang uuid** mà vẫn bind String như cũ và hy vọng hoàn toàn tự sửa. Cần migration có kiểm soát, compatibility tests và deploy strategy.
+After an ALTER TABLE, keyspace/table change, or column type change, metadata of a prepared statement may become invalid. The driver handles node-level prepared state and re-preparing when needed, yet you cannot **change a column from text to uuid**, keep binding String as before, and expect it to fix itself automatically. Controlled migrations, compatibility tests, and a deployment strategy are required.
 
-## 6. Binding theo vị trí: dùng đúng thứ tự và kiểu
+## 6. Positional Binding: Exact Order and Types
 
-Với INSERT chín markers ở phần trước:
+For the nine-marker INSERT from earlier:
 
 ~~~java
 import com.datastax.oss.driver.api.core.cql.BoundStatement;
@@ -354,34 +354,34 @@ BoundStatement write = insertActivity.bind(
 session.execute(write);
 ~~~
 
-Giá trị được cung cấp theo **vị trí của bind markers trong CQL**, không theo vị trí của cột trong schema. Nếu đảo <code>tenant_id</code> và <code>customer_id</code> vì cả hai đều là String, driver có thể không phát hiện lỗi kiểu, nhưng dữ liệu bị ghi vào logical partition sai.
+Values are supplied in the **order of bind markers in the CQL**, not the order of columns in the schema. If <code>tenant_id</code> and <code>customer_id</code> are swapped because both are Strings, the driver may not catch any type error, yet data gets written to the wrong logical partition.
 
-### 6.1. Sự nguy hiểm của hai parameter cùng kiểu
+### 6.1. The Danger of Two Parameters with the Same Type
 
 ~~~java
-// Sai logic: cả hai là String nên có thể không phát hiện bởi codec.
+// Logic bug: both are String, so the codec may not catch it.
 insertActivity.bind(customerId, tenantId, bucket, ...);
 ~~~
 
-Điều này có thể gây leak tenant và làm dữ liệu bị phân mảnh theo key sai. Các biện pháp:
+This can cause tenant leakage and fragment data under the wrong keys. Safeguards:
 
-- Đặt parameter names rõ.
-- Dùng domain value objects/validator trước binding.
-- Dùng named markers khi query dài để giảm nguy cơ hoán vị.
-- Tạo integration test xem row trong đúng partition bằng SELECT đủ key.
-- Không chỉ test “execute thành công”.
+- Use clear parameter names.
+- Use domain value objects/validators before binding.
+- Use named markers on long queries to lower permutation risk.
+- Write integration tests checking rows in the right partition with a full-key SELECT.
+- Do not just test that "execute succeeded".
 
-### 6.2. Bind dữ liệu không đảm bảo đủ partition-key fields
+### 6.2. Binding Values Does Not Guarantee Complete Partition-Key Fields
 
-Một statement thiếu WHERE đúng partition key dù có prepared markers vẫn không trở thành token-aware query hiệu quả. Phải thiết kế CQL đúng từ đầu; driver có thể tạo routing key khi statement có đủ bind values cho các thành phần partition key và metadata cần thiết.
+A statement missing a proper partition-key WHERE clause still does not become an efficient token-aware query just by having prepared markers. CQL must be designed properly from the start; the driver can build a routing key when the statement has full bind values for the partition key components and required metadata.
 
-### 6.3. Có phải dùng bind cho tất cả giá trị động?
+### 6.3. Should Every Dynamic Value Use Binding?
 
-Với giá trị điều kiện, khóa, timestamp, LIMIT tương thích, **nên dùng bind marker**. Nhưng không thể bind marker thay cho **tên table, tên cột hoặc keyword CQL** theo cách giá trị bình thường. Nếu ứng dụng hỗ trợ chọn table/cột động, whitelist các identifier được cho phép, không nối dữ liệu tùy ý.
+For condition values, keys, timestamps, and compatible LIMITs, **always use bind markers**. However, you cannot bind a marker in place of **table names, column names, or CQL keywords** like regular values. If the application supports dynamic table/column selection, allowlist permitted identifiers instead of concatenating arbitrary input.
 
-## 7. Binding theo tên: giảm hoán vị tham số
+## 7. Named Binding: Reducing Parameter Swaps
 
-CQL prepared statement hỗ trợ **named bind markers** với cú pháp phù hợp:
+CQL prepared statements support **named bind markers** with the appropriate syntax:
 
 ~~~sql
 INSERT INTO activity_app.activities_by_customer_month
@@ -395,7 +395,7 @@ VALUES (
 );
 ~~~
 
-Tạo prepared statement:
+Creating the prepared statement:
 
 ~~~java
 PreparedStatement namedInsert = session.prepare(
@@ -406,7 +406,7 @@ PreparedStatement namedInsert = session.prepare(
   + ":event_id, :type, :order_id, :payload, :total)");
 ~~~
 
-Binding qua builder:
+Binding via builder:
 
 ~~~java
 import com.datastax.oss.driver.api.core.cql.BoundStatementBuilder;
@@ -433,21 +433,21 @@ BoundStatement namedWrite = builder
 session.execute(namedWrite);
 ~~~
 
-Named markers có lợi khi statement dài và nhiều values cùng type. Tuy nhiên:
+Named markers help when statements are long and have multiple values of the same type. However:
 
-- Tên marker là **tên placeholder**, không phải luôn là tên field CQL. Trong ví dụ <code>:tenant</code> biểu diễn field <code>tenant_id</code>.
-- Marker name cần tuân quy tắc định danh CQL và API, bao gồm trường hợp trùng hoặc quoted identifiers.
-- Không đặt tên marker tùy ý từ input người dùng.
-- Có những giới hạn/ambiguity khi một marker name xuất hiện nhiều lần; hãy dùng tên duy nhất và test metadata.
-- Một statement mới dùng named markers vẫn là query shape riêng; không generate tên marker khác cho mỗi request.
+- Marker names are **placeholder names**, not necessarily CQL field names. In the example, <code>:tenant</code> represents <code>tenant_id</code>.
+- Marker names must follow CQL and API identifier rules, including duplicates or quoted identifiers.
+- Never derive marker names dynamically from user input.
+- There are limits/ambiguities when the same marker name appears multiple times; use unique names and test metadata.
+- A new statement using named markers is still a distinct query shape; never generate different marker names per request.
 
-### 7.1. Khi nào dùng positional thay vì named?
+### 7.1. When to Use Positional Instead of Named?
 
-Positional <code>bind(...)</code> ngắn gọn cho statement có ít markers, có cấu trúc dễ kiểm tra; named builder phù hợp với nhiều fields hoặc update phức tạp. Cả hai được server/driver xử lý theo CQL prepared statement, không có bảo đảm “named luôn nhanh hơn” hoặc “positional luôn ít chi phí”.
+Positional <code>bind(...)</code> is concise for statements with few markers and easily verified structure; named builders fit many fields or complex updates. Both are handled as CQL prepared statements by server/driver; there is no guarantee that "named is always faster" or "positional always has lower overhead".
 
-### 7.2. Bind theo index với getter/setter rõ type
+### 7.2. Index Binding with Explicitly Typed Getters/Setters
 
-Nếu không muốn dùng <code>bind(varargs)</code>, builder hỗ trợ setter theo vị trí:
+If you want to avoid <code>bind(varargs)</code>, the builder supports positional typed setters:
 
 ~~~java
 BoundStatement select = recentPrepared.boundStatementBuilder()
@@ -458,42 +458,42 @@ BoundStatement select = recentPrepared.boundStatementBuilder()
         .build();
 ~~~
 
-Cách này giảm rủi ro codec không được nhận diện từ <code>Object...</code> trong những trường hợp phức tạp, nhưng vẫn có rủi ro **đảo index**. Dùng enum/constants cho index hoặc named markers để dễ review hơn.
+This reduces the risk of codecs failing to infer types from <code>Object...</code> in complex cases, yet retains the risk of **swapping indexes**. Use enums/constants for indexes or named markers for easier code review.
 
-## 8. Bảng ánh xạ CQL ↔ Java trong Driver 4.x
+## 8. CQL ↔ Java Mapping Table in Driver 4.x
 
-Các getter/setter và codec thực tế phụ thuộc built-in codec registry, phiên bản driver, kiểu cột và tùy biến codec. Bảng dưới mô tả các mapping thông dụng:
+Actual getters/setters and codecs depend on the built-in codec registry, driver version, column type, and custom codecs. The table below describes common mappings:
 
-| CQL type | Java type tiêu biểu | API / chú ý |
+| CQL Type | Typical Java Type | API / Notes |
 |---|---|---|
 | <code>ascii</code>, <code>text</code>, <code>varchar</code> | <code>String</code> | <code>setString</code>, <code>getString</code> |
-| <code>boolean</code> | <code>Boolean</code>/<code>boolean</code> | <code>setBoolean</code>, <code>getBoolean</code>; kiểm tra null |
+| <code>boolean</code> | <code>Boolean</code>/<code>boolean</code> | <code>setBoolean</code>, <code>getBoolean</code>; check null |
 | <code>tinyint</code> | <code>Byte</code>/<code>byte</code> | <code>setByte</code>, <code>getByte</code> |
 | <code>smallint</code> | <code>Short</code>/<code>short</code> | <code>setShort</code>, <code>getShort</code> |
 | <code>int</code> | <code>Integer</code>/<code>int</code> | <code>setInt</code>, <code>getInt</code> |
 | <code>bigint</code> | <code>Long</code>/<code>long</code> | <code>setLong</code>, <code>getLong</code> |
-| <code>counter</code> | <code>Long</code>/<code>long</code> | Lệnh UPDATE counter có semantics riêng |
-| <code>float</code> | <code>Float</code>/<code>float</code> | Số thực có sai số |
-| <code>double</code> | <code>Double</code>/<code>double</code> | Không thích hợp tiền tệ chính xác |
+| <code>counter</code> | <code>Long</code>/<code>long</code> | Counter UPDATE statements have special semantics |
+| <code>float</code> | <code>Float</code>/<code>float</code> | Floating-point precision loss |
+| <code>double</code> | <code>Double</code>/<code>double</code> | Unsuitable for exact currency |
 | <code>decimal</code> | <code>BigDecimal</code> | <code>setBigDecimal</code>, <code>getBigDecimal</code> |
 | <code>varint</code> | <code>BigInteger</code> | <code>setBigInteger</code>, <code>getBigInteger</code> |
-| <code>timestamp</code> | <code>Instant</code> | <code>setInstant</code>, <code>getInstant</code>; precision mili giây |
+| <code>timestamp</code> | <code>Instant</code> | <code>setInstant</code>, <code>getInstant</code>; millisecond precision |
 | <code>date</code> | <code>LocalDate</code> | <code>setLocalDate</code>, <code>getLocalDate</code> |
 | <code>time</code> | <code>LocalTime</code> | <code>setLocalTime</code>, <code>getLocalTime</code> |
 | <code>uuid</code> | <code>UUID</code> | <code>setUuid</code>, <code>getUuid</code> |
-| <code>timeuuid</code> | UUID theo version/time semantics hợp lệ | Không truyền UUID v4 cho cột timeuuid |
+| <code>timeuuid</code> | UUID with valid version/time semantics | Do not pass UUID v4 to a timeuuid column |
 | <code>blob</code> | <code>ByteBuffer</code> | <code>setByteBuffer</code>, <code>getByteBuffer</code> |
 | <code>inet</code> | <code>InetAddress</code> | <code>setInetAddress</code>, <code>getInetAddress</code> |
-| <code>duration</code> | <code>CqlDuration</code> | Không tương đương <code>java.time.Duration</code> mọi trường hợp |
-| <code>list&lt;T&gt;</code> | <code>List&lt;T&gt;</code> | Codec element type, <code>setList/getList</code> |
-| <code>set&lt;T&gt;</code> | <code>Set&lt;T&gt;</code> | Codec element type, <code>setSet/getSet</code> |
+| <code>duration</code> | <code>CqlDuration</code> | Not equivalent to <code>java.time.Duration</code> in all cases |
+| <code>list&lt;T&gt;</code> | <code>List&lt;T&gt;</code> | Element type codec, <code>setList/getList</code> |
+| <code>set&lt;T&gt;</code> | <code>Set&lt;T&gt;</code> | Element type codec, <code>setSet/getSet</code> |
 | <code>map&lt;K,V&gt;</code> | <code>Map&lt;K,V&gt;</code> | <code>setMap/getMap</code> |
-| UDT | <code>UdtValue</code> | CQL user-defined type schema phải có |
-| Tuple | <code>TupleValue</code> | CQL tuple elements theo thứ tự |
+| UDT | <code>UdtValue</code> | CQL user-defined type schema must exist |
+| Tuple | <code>TupleValue</code> | CQL tuple elements by position |
 
-### 8.1. Độ chính xác của thời gian
+### 8.1. Time Precision
 
-Ví dụ:
+Example:
 
 ~~~java
 Instant instant =
@@ -501,17 +501,17 @@ Instant instant =
 
 BoundStatement b = namedInsert.boundStatementBuilder()
         .setInstant("time", instant)
-        // Các bind marker khác cũng phải được điền.
+        // Other bind markers must also be populated.
         .build();
 ~~~
 
-CQL <code>timestamp</code> lưu thời điểm đến **mili giây**; phần nano còn lại không được bảo toàn đầy đủ trong round-trip. Nếu use case cần thứ tự tuyệt đối giữa các event cùng mili giây, thêm stable event ID hoặc timeuuid phù hợp vào clustering key, đừng mong timestamp nano là khóa duy nhất.
+CQL <code>timestamp</code> stores instants to **millisecond** precision; sub-millisecond nanoseconds are not fully preserved on round-trip. If a use case requires strict ordering among events within the same millisecond, add a stable event ID or appropriate timeuuid to the clustering key rather than relying on nanosecond timestamps as unique keys.
 
-<code>date</code> là ngày lịch không có giờ, còn <code>time</code> biểu diễn thời gian trong ngày; không tự gán zone offset. Nếu nghiệp vụ phân bucket theo timezone địa phương, tính ranh giới với <code>ZoneId</code> rõ ràng trước khi bind.
+<code>date</code> is a calendar date without time of day, and <code>time</code> represents time of day; neither attaches a zone offset automatically. If business rules bucket by local timezone, compute boundaries with an explicit <code>ZoneId</code> before binding.
 
-### 8.2. Money: bigint cents hay decimal?
+### 8.2. Money: bigint Cents or decimal?
 
-Ví dụ bảng hoạt động dùng <code>total_cents bigint</code>:
+The activity table example uses <code>total_cents bigint</code>:
 
 ~~~java
 long totalCents = 259_000L;
@@ -519,35 +519,35 @@ long totalCents = 259_000L;
 BoundStatement statement = namedInsert
         .boundStatementBuilder()
         .setLong("total", totalCents)
-        // ... các marker khác ...
+        // ... other markers ...
         .build();
 ~~~
 
-Nếu nghiệp vụ cần số thập phân tùy độ chính xác, chọn CQL <code>decimal</code> với <code>BigDecimal</code> và định nghĩa scale/rounding. Không bind <code>double</code> vào cột decimal rồi kỳ vọng phép cộng tiền có độ chính xác tuyệt đối.
+If the business requires arbitrary decimal precision, choose CQL <code>decimal</code> with <code>BigDecimal</code> and define scale/rounding. Do not bind <code>double</code> to a decimal column expecting exact monetary arithmetic.
 
-### 8.3. Blob và ByteBuffer
+### 8.3. Blob and ByteBuffer
 
 ~~~java
 import java.nio.ByteBuffer;
 
 ByteBuffer value = ByteBuffer.wrap(new byte[] {1, 2, 3});
-// Với cột blob và prepared statement phù hợp:
+// With a blob column and matching prepared statement:
 // builder.setByteBuffer("payload_blob", value);
 ~~~
 
-<code>ByteBuffer</code> có position/limit và có thể chia sẻ vùng nhớ bên dưới. Không mutate/reuse backing array trước khi driver đã xử lý an toàn trong async operation, và tránh copy các blob khổng lồ nếu không cần. Cassandra không phải object storage để chứa file lớn tùy ý trong mỗi row.
+<code>ByteBuffer</code> maintains position/limit and may share backing memory. Do not mutate/reuse the backing array before the driver has safely processed it in an async operation, and avoid copying huge blobs needlessly. Cassandra is not object storage for arbitrary large files inside every row.
 
-## 9. NULL, UNSET và field không được cập nhật
+## 9. NULL, UNSET, and Unmodified Fields
 
-Một trong các lỗi khó chẩn đoán nhất khi dùng prepared statements là nhầm **NULL** với **UNSET**.
+One of the hardest bugs to diagnose with prepared statements is confusing **NULL** with **UNSET**.
 
-Trong ngữ nghĩa CQL ghi thông dụng:
+In standard CQL write semantics:
 
-- **Giá trị thực:** ghi/cập nhật cell với giá trị được bind.
-- **NULL:** trong INSERT/UPDATE, có thể mang ý nghĩa xóa cell/tạo tombstone theo semantics Cassandra, không tương đương “bỏ qua field”.
-- **UNSET:** bỏ qua bind marker được chỉ định trong phép ghi phù hợp, để cột tương ứng không bị cập nhật; không tạo tombstone chỉ vì có marker không được gán.
+- **Concrete value:** writes/updates the cell with the bound value.
+- **NULL:** in INSERT/UPDATE, can mean deleting the cell/creating a tombstone per Cassandra semantics, not "skip this field".
+- **UNSET:** skips the specified bind marker in supported writes so the corresponding column is not modified; does not create a tombstone merely because a marker was left unassigned.
 
-Ví dụ bảng:
+Table example:
 
 ~~~sql
 CREATE TABLE IF NOT EXISTS activity_app.customer_profiles (
@@ -568,7 +568,7 @@ SET display_name = ?, phone = ?
 WHERE tenant_id = ? AND customer_id = ?;
 ~~~
 
-### 9.1. Chỉ đổi tên, giữ nguyên phone
+### 9.1. Changing Only the Name, Keeping Phone Untouched
 
 ~~~java
 PreparedStatement patchProfile = session.prepare(
@@ -580,30 +580,30 @@ BoundStatementBuilder builder =
         patchProfile.boundStatementBuilder();
 
 builder.setString(0, "Nguyen A");
-builder.unset(1);           // Bỏ qua cập nhật phone
+builder.unset(1);           // Skip updating phone
 builder.setString(2, "tenant-a");
 builder.setString(3, "cust-01");
 
 session.execute(builder.build());
 ~~~
 
-Điều kiện này khác với:
+Compare this with:
 
 ~~~java
-builder.setToNull(1);  // Có thể xóa giá trị phone (tombstone)
+builder.setToNull(1);  // May delete phone value (tombstone)
 ~~~
 
-Để đọc dữ liệu đúng, các câu UPDATE nên có policy rõ: field omitted trong JSON PATCH có nghĩa “giữ nguyên”, explicit null có nghĩa “xóa” hay “từ chối”? Mapping DTO cần phân biệt **không cung cấp field** với **cung cấp null** nếu API hỗ trợ partial updates.
+To handle data accurately, UPDATEs need a clear policy: does an omitted field in JSON PATCH mean "keep unchanged", and does explicit null mean "delete" or "reject"? DTO mapping must distinguish **field omitted** from **explicitly null** when the API supports partial updates.
 
-### 9.2. UNSET không hợp lệ cho mọi vị trí
+### 9.2. UNSET Is Not Valid Everywhere
 
-Không coi <code>unset</code> là cách bỏ qua partition key/primary key hoặc WHERE conditions. Những marker phục vụ khóa bắt buộc phải có giá trị hợp lệ. UNSET cũng có ràng buộc theo phiên bản server/statement và một số expression/operator; test trên Cassandra thật khi dùng.
+Do not treat <code>unset</code> as a way to omit a partition key/primary key or WHERE conditions. Markers serving required keys must have valid values. UNSET also has constraints depending on server/statement version and certain expressions/operators; test against real Cassandra when using it.
 
-### 9.3. Không suy rằng builder tự đặt mọi marker thành NULL
+### 9.3. Do Not Assume the Builder Initializes Every Marker to NULL
 
-Một builder mới có trạng thái khởi tạo riêng cho các variables chưa set; với Driver 4.x, thường có ngữ nghĩa UNSET cho những giá trị chưa được gán, nhưng không nên phụ thuộc vào điều đó mà không test. Với INSERT yêu cầu đầy đủ khóa và domain fields, **explicitly bind tất cả marker bắt buộc**, tránh silent omissions.
+A fresh builder has its own initial state for unset variables; in Driver 4.x, unassigned values typically behave as UNSET, yet you should not rely on that without testing. For INSERTs requiring all keys and domain fields, **explicitly bind every required marker** to avoid silent omissions.
 
-### 9.4. Null khi đọc Row
+### 9.4. Nulls When Reading a Row
 
 ~~~java
 Row row = session.execute(readStatement).one();
@@ -619,15 +619,15 @@ if (row != null) {
 }
 ~~~
 
-Các getter primitive như <code>getLong()</code> không thể biểu diễn null bằng primitive <code>long</code>. Hãy dùng <code>isNull()</code> trước khi đọc nếu cột có thể thiếu, thay vì biến null thành 0 và làm sai báo cáo.
+Primitive getters like <code>getLong()</code> cannot represent null as a primitive <code>long</code>. Check <code>isNull()</code> before reading if a column can be absent, rather than turning null into 0 and corrupting reports.
 
-**Tóm tắt:** <code>NULL</code> là dữ liệu/đánh dấu xóa theo semantics Cassandra; <code>UNSET</code> là không cung cấp giá trị để sửa field trong những thao tác hỗ trợ; còn validation của partition key là vấn đề bắt buộc và độc lập.
+**Summary:** <code>NULL</code> is a value/deletion marker per Cassandra semantics; <code>UNSET</code> omits supplying a value for a field in supported operations; and partition-key validation is mandatory and independent.
 
-## 10. Đọc kết quả Row và ánh xạ sang domain model
+## 10. Reading Row Results and Mapping to Domain Models
 
-Driver 4.x cung cấp <code>Row</code> với các getter có kiểu. Tầng repository nên map sang DTO/domain object, không phát tán <code>Row</code> ra business layer nếu không có lý do đặc biệt.
+Driver 4.x provides <code>Row</code> with typed getters. The repository layer should map to DTOs/domain objects rather than leaking <code>Row</code> into the business layer without strong justification.
 
-Một DTO bất biến:
+An immutable DTO:
 
 ~~~java
 import java.time.Instant;
@@ -641,7 +641,7 @@ public record ActivityView(
         Long totalCents) {}
 ~~~
 
-Hàm chuyển đổi:
+Conversion function:
 
 ~~~java
 import com.datastax.oss.driver.api.core.cql.Row;
@@ -663,11 +663,11 @@ static ActivityView toView(Row row) {
 }
 ~~~
 
-Nếu <code>occurred_at</code> hoặc <code>event_id</code> là required key, chúng không được null trong row hợp lệ. Nhưng nếu gặp dữ liệu không hợp schema/codec lỗi, repository nên báo lỗi có phân loại thay vì trả dữ liệu thiếu lặng lẽ.
+If <code>occurred_at</code> or <code>event_id</code> are required keys, they must not be null in a valid row. If schema mismatch or codec corruption occurs, the repository should report a classified error instead of silently returning incomplete data.
 
-### 10.1. Column name và alias
+### 10.1. Column Names and Aliases
 
-Nếu CQL dùng:
+If CQL uses:
 
 ~~~sql
 SELECT event_type AS type, occurred_at AS at
@@ -677,23 +677,23 @@ WHERE tenant_id = ?
   AND bucket_yyyymm = ?;
 ~~~
 
-thì getter theo name phải phù hợp **tên cột trong result metadata**. Đừng copy mapper dùng <code>getString("event_type")</code> cho query chỉ xuất alias <code>type</code>. Nếu cần nhiều DTO với projection khác nhau, tạo mapper riêng hoặc alias thống nhất, tránh phụ thuộc vào thứ tự cột ngầm.
+then named getters must match **the column name in the result metadata**. Do not copy a mapper calling <code>getString("event_type")</code> for a query that only projects alias <code>type</code>. If multiple DTOs require different projections, write separate mappers or consistent aliases instead of relying on implicit column positions.
 
-### 10.2. Nullable primitives và ý nghĩa số 0
+### 10.2. Nullable Primitives and the Meaning of Zero
 
-Ví dụ <code>total_cents bigint</code> có thể là 0 thật hoặc null do sự kiện chưa có giá trị. Một phép ép <code>null → 0L</code> vô điều kiện sẽ khiến báo cáo kế toán khác ngữ nghĩa. Chọn <code>Long</code>, <code>OptionalLong</code> hoặc DTO có trạng thái rõ. Với <code>boolean</code>, không gộp “chưa có dữ liệu” với false nếu business rule phân biệt.
+For instance, <code>total_cents bigint</code> might be an actual 0 or null because the event lacked an amount. An unconditional <code>null → 0L</code> coercion alters accounting semantics. Choose <code>Long</code>, <code>OptionalLong</code>, or a DTO with explicit states. For <code>boolean</code>, do not merge "missing data" with false if business rules distinguish them.
 
-### 10.3. Không map mọi field thành String
+### 10.3. Do Not Map Every Field to String
 
-<code>timestamp</code> cần <code>Instant</code>, <code>uuid</code> cần <code>UUID</code>, <code>bigint</code> cần <code>Long</code> và <code>decimal</code> cần <code>BigDecimal</code>. Việc chuyển tất cả thành string khiến so sánh, serialization và domain validation yếu đi. Một JSON API có thể serialize DTO sang string sau cùng; repository nên giữ kiểu mạnh trong logic.
+<code>timestamp</code> needs <code>Instant</code>, <code>uuid</code> needs <code>UUID</code>, <code>bigint</code> needs <code>Long</code>, and <code>decimal</code> needs <code>BigDecimal</code>. Converting everything to strings weakens comparisons, serialization, and domain validation. A JSON API can serialize the DTO to strings at the edge; repositories should preserve strong types in logic.
 
-## 11. Collections, UDT, tuple và tùy biến codec
+## 11. Collections, UDTs, Tuples, and Custom Codecs
 
-Không phải mọi column CQL đều là scalar. Cassandra có list, set, map, tuple và user-defined types (UDT). Driver dùng codec registry để encode/decode giữa kiểu CQL và Java.
+Not every CQL column is scalar. Cassandra supports lists, sets, maps, tuples, and user-defined types (UDTs). The driver uses a codec registry to encode/decode between CQL and Java types.
 
-### 11.1. List, Set và Map
+### 11.1. List, Set, and Map
 
-Schema phụ minh họa:
+Illustrative secondary schema:
 
 ~~~sql
 CREATE TABLE IF NOT EXISTS activity_app.customer_preferences (
@@ -706,7 +706,7 @@ CREATE TABLE IF NOT EXISTS activity_app.customer_preferences (
 );
 ~~~
 
-Ví dụ bind theo tên:
+Named binding example:
 
 ~~~java
 import java.util.List;
@@ -732,7 +732,7 @@ BoundStatement bound = ps.boundStatementBuilder()
 session.execute(bound);
 ~~~
 
-Getter:
+Getters:
 
 ~~~java
 Set<String> tags = row.getSet("tags", String.class);
@@ -742,7 +742,7 @@ Map<String, Boolean> flags = row.getMap(
         "notification_flags", String.class, Boolean.class);
 ~~~
 
-Khi set/list/map có thể null, kiểm tra <code>row.isNull()</code> hoặc xử lý nullable collection theo domain. Không mặc định null collection = empty collection. Các collection lớn tăng không giới hạn có thể gây write amplification/tombstone và row/partition overhead; nếu cần phân trang từng sự kiện, thường nên dùng clustering rows thay vì một list khổng lồ.
+When a set/list/map can be null, check <code>row.isNull()</code> or handle nullable collections per domain rules. Do not assume null collection == empty collection. Unbounded growing collections can trigger write amplification/tombstones and row/partition overhead; if you need to paginate events, usually use clustering rows instead of one massive list.
 
 ### 11.2. UDT
 
@@ -762,7 +762,7 @@ CREATE TABLE IF NOT EXISTS activity_app.customer_contacts (
 );
 ~~~
 
-Một hướng làm việc với UDT:
+One way to work with UDTs:
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlIdentifier;
@@ -781,36 +781,36 @@ UdtValue address = addressType.newValue()
         .setString("city", "Ha Noi")
         .setString("country_code", "VN");
 
-// Với PreparedStatement chứa một marker address:
+// With a PreparedStatement containing an address marker:
 // BoundStatement b = prepared.boundStatementBuilder()
 //     .setUdtValue("address", address).build();
 ~~~
 
-Cần xét namespace, schema agreement, frozen/non-frozen restrictions và phiên bản driver. UDT không phải POJO Java tự động nếu không cấu hình mapper/codec tương ứng. Nếu dùng <code>UdtValue</code> trực tiếp, phải đảm bảo schema và field names đúng metadata.
+Consider namespaces, schema agreement, frozen/non-frozen restrictions, and driver version. A UDT does not automatically become a Java POJO without configuring a mapper/codec. When using <code>UdtValue</code> directly, ensure schema and field names match metadata.
 
 ### 11.3. Tuple
 
-CQL <code>tuple&lt;text,int&gt;</code> ánh xạ theo thứ tự thành các tuple elements trong driver. Khác UDT, tuple thường không có tên field; đảo thứ tự hai phần tử cùng kiểu có thể làm sai logic mà codec không phát hiện. Nếu domain đòi semantically named fields và migration dễ đọc, cân nhắc UDT.
+CQL <code>tuple&lt;text,int&gt;</code> maps positionally to tuple elements in the driver. Unlike UDTs, tuples typically lack field names; swapping two elements of the same type can break logic silently. If the domain needs semantically named fields and readable migrations, consider a UDT.
 
-### 11.4. Custom codec là quyết định schema
+### 11.4. Custom Codecs Are Schema Decisions
 
-Ví dụ Java có <code>Money</code>, <code>CustomerId</code>, <code>EventType</code> hoặc <code>YearMonth</code>. Có thể:
+Suppose Java has <code>Money</code>, <code>CustomerId</code>, <code>EventType</code>, or <code>YearMonth</code>. You can:
 
-- Chuyển rõ ở repository sang CQL <code>bigint/text/int</code>.
-- Dùng driver <code>TypeCodec</code> tùy biến khi lợi ích đủ lớn.
-- Dùng DataStax Object Mapper/Spring Data Cassandra mapping nếu dự án đã chọn.
+- Convert explicitly in the repository to CQL <code>bigint/text/int</code>.
+- Register a custom driver <code>TypeCodec</code> when the benefit justifies it.
+- Use DataStax Object Mapper/Spring Data Cassandra mapping if the project already adopts it.
 
-Custom codec phải bảo đảm encoding/decoding đối xứng, phiên bản tương thích và không gây conflict với codec khác. Không cho rằng thêm codec sẽ tạo index, validate uniqueness hay thay đổi semantics partition key ở server.
+Custom codecs must preserve symmetric encoding/decoding, version compatibility, and avoid conflicts with other codecs. Do not assume adding a codec creates an index, validates uniqueness, or changes server partition-key semantics.
 
-### 11.5. Decimal và scale
+### 11.5. Decimal and Scale
 
-<code>BigDecimal</code> có scale và precision. Với tiền tệ có fixed currency scale, xác định rounding policy trước khi bind; ví dụ <code>BigDecimal("1.00")</code> có thể mang thông tin scale khác <code>BigDecimal("1")</code> trong một số ngữ cảnh xử lý dù giá trị số bằng nhau. Nếu chỉ cần đơn vị nhỏ nhất của tiền, bigint cents thường đơn giản hơn và ổn định với phép so sánh/range.
+<code>BigDecimal</code> carries scale and precision. For currencies with fixed scale, define a rounding policy before binding; for instance, <code>BigDecimal("1.00")</code> can carry different scale metadata than <code>BigDecimal("1")</code> in some processing contexts even though their numeric value is equal. When only the minor unit of money is needed, `bigint` cents is often simpler and cleaner for comparisons/ranges.
 
-## 12. Routing key: binding partition key liên quan hiệu năng
+## 12. Routing Key: Partition-Key Binding and Performance
 
-Khi query chứa đầy đủ partition-key values và driver biết metadata của table, driver có thể tính routing key/token. **Token-aware routing** giúp chọn coordinator theo replicas phù hợp khi topology/load-balancing cho phép, thường giảm đường trung gian.
+When a query provides complete partition-key values and the driver knows table metadata, it can compute the routing key/token. **Token-aware routing** helps choose a coordinator aligned with suitable replicas when topology/load-balancing permits, often reducing extra network hops.
 
-Ví dụ statement:
+Statement example:
 
 ~~~sql
 SELECT occurred_at, event_id, event_type
@@ -833,11 +833,11 @@ BoundStatement recentBound = recentPrepared
         .build();
 ~~~
 
-Trong trường hợp này, các thành phần partition key đã có và metadata phù hợp nên driver có thể tính routing key. Nếu một giá trị partition key thiếu/UNSET hoặc statement không có key restriction, token routing không thể được suy đúng theo cách đó.
+Here all partition key components are present and metadata matches, so the driver can compute the routing key. If a partition key value is missing/UNSET or the statement lacks key restrictions, token routing cannot be inferred that way.
 
-### 12.1. Partition-local truy vấn vs tìm theo regular column
+### 12.1. Partition-Local Queries vs. Filtering by Regular Columns
 
-Một query như:
+A query like:
 
 ~~~sql
 SELECT event_type
@@ -845,26 +845,26 @@ FROM activity_app.activities_by_customer_month
 WHERE event_type = ?;
 ~~~
 
-không có partition key dù marker được bind đúng. Nó vẫn không đáp ứng query pattern của bảng. Cassandra có thể từ chối hoặc yêu cầu chiến lược index/lọc riêng; prepared statement không sửa được mô hình dữ liệu.
+lacks the partition key even though the marker is validly bound. It still does not match the table's query pattern. Cassandra may reject it or require a separate index/filtering strategy; prepared statements do not fix the data model.
 
-### 12.2. Bind marker là giá trị; cột khóa là thiết kế
+### 12.2. Bind Markers Are Values; Key Columns Are Design
 
-Dùng prepared statement tránh injection và giúp routing, nhưng chỉ khi CQL đã cung cấp đúng câu WHERE. Nếu query cần “sự kiện PAYMENT_OK mới nhất của cả tenant”, cân nhắc tạo bảng <code>activities_by_type_day</code> với partition key tenant/type/day, rồi chuẩn bị statement riêng. Không dùng một bảng tổng quát và <code>ALLOW FILTERING</code> làm giải pháp mặc định.
+Prepared statements prevent injection and aid routing, yet only when CQL provides the proper WHERE clause. If a query needs "latest PAYMENT_OK events across the whole tenant", consider creating an <code>activities_by_type_day</code> table with a tenant/type/day partition key and preparing a separate statement. Do not rely on one generic table with <code>ALLOW FILTERING</code> by default.
 
-### 12.3. Bảng đã có partition lớn thì prepared cũng không cứu được
+### 12.3. Large Partitions Cannot Be Rescued by Preparing
 
-Nếu một partition có hàng triệu row, SELECT đầy đủ partition key vẫn có thể gây latency/tombstone scan nếu đọc không giới hạn. Kết hợp:
+If a single partition has millions of rows, a `SELECT` with the full partition key can still incur high latency/tombstone scans if read unboundedly. Combine:
 
-- CQL <code>LIMIT</code> có ý nghĩa.
-- Range trên clustering columns khi phù hợp.
-- Chọn cột cần trả.
-- Bucket theo thời gian và/hoặc deterministic shard.
-- Giới hạn fan-out và paging.
-- Đo p95/p99 cùng partition sizes và replicas load.
+- Meaningful CQL <code>LIMIT</code>.
+- Ranges on clustering columns when appropriate.
+- Selecting only needed columns.
+- Time bucketing and/or deterministic sharding.
+- Bounded fan-out and paging.
+- Measuring p95/p99 alongside partition sizes and replica load.
 
-## 13. Quản lý PreparedStatement: cache, lifecycle và reprepare
+## 13. Managing PreparedStatements: Caching, Lifecycle, and Re-Preparing
 
-Một dịch vụ có thể có hàng chục query shapes cố định và hàng triệu lần thực thi. Chiến lược tốt là **prepare khi khởi tạo repository** rồi giữ reference để tái sử dụng.
+A service may have dozens of fixed query shapes and millions of executions. A sound strategy is to **prepare during repository initialization** and hold references for reuse.
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -909,28 +909,28 @@ public final class ActivityQueryStatements {
 }
 ~~~
 
-Không cần tạo một class như vậy nếu hệ thống chỉ có một statement, nhưng một tập statement có owner rõ giảm copy-paste CQL và giúp theo dõi schema migration.
+You do not need a separate wrapper class if the system only has one statement, yet a statement holder with clear ownership reduces CQL copy-paste and simplifies tracking schema migrations.
 
-### 13.1. Driver cache không thay thế application ownership
+### 13.1. Driver Cache Does Not Replace Application Ownership
 
-Driver 4.x có cơ chế lưu/cache prepared metadata để tránh lặp công việc khi statement tương đương đã được chuẩn bị, cùng cơ chế xử lý statement chưa được prepare trên một node mới/restarted. Tuy vậy, việc gọi <code>session.prepare(...)</code> ở mọi request vẫn:
+Driver 4.x caches prepared metadata to avoid duplicate work when an equivalent statement was already prepared, along with handling statements not yet prepared on a new/restarted node. Even so, calling <code>session.prepare(...)</code> on every request still:
 
-- Tạo thêm thao tác Java và phụ thuộc metadata/cache path.
-- Gây khó đặt query lifecycle hoặc xử lý lỗi chuẩn bị.
-- Có thể làm tăng memory/cardinality nếu mỗi request sinh CQL text khác nhau.
-- Khó đo số query shapes thật sự của service.
+- Adds Java work and metadata/cache-path dependency.
+- Makes query lifecycle and prepare error handling awkward.
+- Can inflate memory/cardinality if each request generates different CQL text.
+- Obscures the true count of query shapes in the service.
 
-Do đó, prepare **theo query shape ổn định**, không theo mỗi request. Không tự xây một global cache không giới hạn cho CQL tạo động theo field từ người dùng.
+Therefore, prepare **per stable query shape**, not per request. Do not build an unbounded global cache for dynamically generated CQL shaped by user fields.
 
-### 13.2. Reprepare sau restart hoặc node mới
+### 13.2. Re-Preparing After Restarts or New Nodes
 
-Prepared metadata trên Cassandra node không nhất thiết tồn tại vĩnh viễn qua restart. Driver có thể tự reprepare khi node trả mã <code>UNPREPARED</code> hoặc trong cơ chế đồng bộ prepared metadata phù hợp. Đây là behavior của **driver và topology**, không có nghĩa application phải gửi PREPARE lại thủ công trên mọi execute.
+Prepared metadata on a Cassandra node does not necessarily survive restarts forever. The driver can automatically re-prepare when a node returns <code>UNPREPARED</code> or via appropriate prepared-metadata synchronization. This is **driver and topology** behavior, meaning the application does not need to manually resend PREPARE before every execute.
 
-Nhưng nếu schema table/cột bị đổi hoặc keyspace bị xóa, reprepare không thể sửa query không còn hợp lệ. Lỗi schema/auth/codec phải được xử lý rõ, không retry vô hạn.
+However, if a table/column schema changed or the keyspace was dropped, re-preparing cannot fix an invalid query. Schema/auth/codec errors must be surfaced clearly, never retried indefinitely.
 
-### 13.3. Cùng CQL text nhưng khác keyspace
+### 13.3. Same CQL Text Under Different Keyspaces
 
-Ví dụ query không có prefix <code>activity_app.</code>:
+Example query without the <code>activity_app.</code> prefix:
 
 ~~~sql
 SELECT event_type FROM activities_by_customer_month
@@ -938,60 +938,60 @@ WHERE tenant_id = ? AND customer_id = ? AND bucket_yyyymm = ?
 LIMIT ?;
 ~~~
 
-Nếu session/default keyspace thay đổi, text này có thể trỏ tới bảng khác. Production nên chọn chiến lược nhất quán: CQL **fully qualified** khi cần rõ ownership, hoặc session fixed keyspace có config test rõ. Không dùng một prepared reference được khởi tạo cho keyspace A rồi giả định nó tự đổi sang keyspace B khi tenant đổi.
+If the session/default keyspace changes, this text could target a different table. Production should pick a consistent strategy: **fully qualified** CQL when ownership must be explicit, or a fixed session keyspace with clear config tests. Do not take a prepared reference created for keyspace A and expect it to switch automatically to keyspace B when tenants change.
 
-### 13.4. Prepare failure là lỗi startup hay lỗi request?
+### 13.4. Is a Prepare Failure a Startup Error or a Request Error?
 
-Nếu repository chuẩn bị statement khi khởi tạo, một lỗi table missing, unauthorized, thiếu node hay CQL sai có thể khiến Spring startup thất bại. Với dependency bắt buộc, fail startup có thể hợp lý; với ứng dụng cho phép degrade, cần một lifecycle/readiness policy riêng, không đơn giản nuốt exception và bắt đầu nhận traffic dù repository không dùng được.
+If a repository prepares statements during initialization, a missing table, unauthorized user, missing node, or bad CQL can fail Spring startup. For mandatory dependencies, failing startup can be right; for apps allowed to degrade, you need a dedicated lifecycle/readiness policy rather than swallowing the exception and serving traffic with a broken repository.
 
-Không thực hiện DDL trên mỗi pod như cách sửa tự động “table chưa có”: migration schema phải được quản lý bởi owner và pipeline triển khai.
+Do not run DDL on every pod as an automated "table missing" fix: schema migrations must be governed by an owner and deployment pipeline.
 
-## 14. Schema migrations và vòng đời câu lệnh chuẩn bị
+## 14. Schema Migrations and Prepared Statement Lifecycles
 
-Một prepared statement gắn với query shape, CQL column types và table metadata. Khi schema thay đổi, hãy xem các dạng:
+A prepared statement is tied to its query shape, CQL column types, and table metadata. When schema changes, inspect each category:
 
-| Thay đổi | Nguy cơ | Biện pháp |
+| Change | Risk | Mitigation |
 |---|---|---|
-| Thêm regular column không dùng ở query | Thường ít ảnh hưởng query cũ; still verify | Integration test và schema agreement |
-| Rename/drop column được SELECT | Query prepare/execute có thể fail | Deploy theo expand/contract |
-| Đổi type của field được bind | Codec mismatch và dữ liệu legacy | Bảng mới/migration đúng semantics |
-| Thay partition key | Không phải ALTER nhỏ | Tạo bảng mới/backfill, chuyển traffic |
-| Đổi keyspace/default keyspace | Statement có thể trỏ sai bảng | Fully qualified CQL hoặc fixed session keyspace |
-| Thay result projection/alias | Row mapper không còn khớp | Version mapper và test schema |
-| Node restart | Server quên prepared ID | Cho driver reprepare theo cơ chế hỗ trợ |
+| Add regular column unused by query | Usually low impact on old query; still verify | Integration tests and schema agreement |
+| Rename/drop a SELECTed column | Prepare/execute may fail | Expand/contract rollout |
+| Change type of a bound field | Codec mismatch and legacy data issues | New table/migration with proper semantics |
+| Change partition key | Not a minor ALTER | New table/backfill, shift traffic |
+| Change keyspace/default keyspace | Statement may target wrong table | Fully qualified CQL or fixed session keyspace |
+| Change result projection/aliases | Row mapper breaks | Version mappers and test schema |
+| Node restart | Server forgets prepared ID | Let driver re-prepare via supported mechanisms |
 
-### 14.1. Quy trình expand–migrate–contract
+### 14.1. Expand–Migrate–Contract Process
 
-1. Thêm schema mới tương thích mà không phá query cũ.
-2. Chuẩn bị/readback schema metadata và query shape mới trong staging.
-3. Deploy code có thể đọc/ghi theo contract mới.
-4. Backfill dữ liệu với checkpoint, bounded concurrency và stable IDs.
-5. Chuyển traffic có canary, quan sát codec/UNPREPARED/timeouts.
-6. Sau khi không còn người đọc schema cũ, mới retire cột/bảng cũ.
-7. Có rollback path dựa trên dữ liệu vẫn còn hợp lệ và các read models được rebuild.
+1. Add compatible new schema without breaking old queries.
+2. Prepare/read back new schema metadata and query shapes in staging.
+3. Deploy code able to read/write under the new contract.
+4. Backfill data with checkpoints, bounded concurrency, and stable IDs.
+5. Shift traffic via canary while watching codecs/`UNPREPARED`/timeouts.
+6. Only retire old columns/tables once no reader depends on the old schema.
+7. Maintain a rollback path grounded in still-valid data and rebuildable read models.
 
-Không giả định driver reprepare sẽ tự di chuyển dữ liệu giữa hai partition schemas. Reprepare là **vấn đề câu lệnh trên server**, còn migration partition key là **thay đổi cách dữ liệu được lưu và định tuyến**.
+Do not assume driver re-preparing automatically migrates data between two partition schemas. Re-preparing is a **server-side statement concern**, whereas partition-key migration changes **how data is stored and routed**.
 
-### 14.2. Prepared và schema agreement
+### 14.2. Prepared Statements and Schema Agreement
 
-Khi một node biết schema mới nhưng node khác chưa nhận đầy đủ, queries có thể gặp schema agreement/metadata transition. Khi chạy DDL, chờ và xác minh cluster đã thấy schema phù hợp trước khi bắt đầu workloads dựa trên nó, theo công cụ và phiên bản Cassandra đang dùng.
+When one node sees the new schema while another has not yet converged, queries can encounter schema agreement/metadata transitions. After running DDL, wait for and verify cluster schema agreement before starting dependent workloads, according to your Cassandra tooling and version.
 
-### 14.3. Nguy cơ số lượng prepared statements tăng vô hạn
+### 14.3. Risk of Unbounded Growth in Prepared Statements
 
-Nếu application tạo CQL có số literal, tên bảng hoặc số markers thay đổi không kiểm soát, driver/server có thể tích lũy prepared statement metadata/caches. Một API tìm kiếm cho người dùng chọn 100 kiểu tổ hợp filter cần giải pháp access pattern hoặc whitelist query templates, không phải tự generate hàng trăm nghìn prepared statement shapes.
+If an application builds CQL with varying literals, table names, or marker counts, driver/server caches can accumulate prepared statement metadata. A search API allowing 100 filter combinations needs an access-pattern design or an allowlisted set of query templates, not hundreds of thousands of dynamically generated prepared shapes.
 
-## 15. Thread safety và tính bất biến của statements
+## 15. Thread Safety and Statement Immutability
 
-Phân biệt bốn cấp:
+Distinguish four levels:
 
-| Tài nguyên | Có thể chia sẻ giữa request? | Quy tắc |
+| Resource | Shareable Across Requests? | Rule |
 |---|---|---|
-| <code>CqlSession</code> | Có | Dùng singleton, đóng ở application shutdown |
-| <code>PreparedStatement</code> | Có | Reference dùng lại cho nhiều request |
-| <code>BoundStatement</code> | Có thể chia sẻ một object immutable đã hoàn chỉnh nếu thực sự cần, nhưng thường tạo cho mỗi request | Không mang values của request khác |
-| <code>BoundStatementBuilder</code> | **Không dùng chung mutable builder** | Tạo cục bộ trong method/thread rồi build |
+| <code>CqlSession</code> | Yes | Singleton; closed at application shutdown |
+| <code>PreparedStatement</code> | Yes | Reference reused across requests |
+| <code>BoundStatement</code> | Immutable completed object can be shared if truly needed, but normally created per request | Must not carry values from another request |
+| <code>BoundStatementBuilder</code> | **Never share a mutable builder** | Create locally in method/thread and build |
 
-Một anti-pattern:
+An anti-pattern:
 
 ~~~java
 final class UnsafeActivityRepo {
@@ -1001,7 +1001,7 @@ final class UnsafeActivityRepo {
         this.sharedBuilder = prepared.boundStatementBuilder();
     }
 
-    // Nếu nhiều thread cùng gọi, dữ liệu có thể trộn:
+    // If multiple threads call this concurrently, data can interleave:
     BoundStatement make(String tenant, String customer) {
         return sharedBuilder
                 .setString(0, tenant)
@@ -1011,7 +1011,7 @@ final class UnsafeActivityRepo {
 }
 ~~~
 
-Cách đúng:
+Correct approach:
 
 ~~~java
 final class SafeActivityRepo {
@@ -1032,13 +1032,13 @@ final class SafeActivityRepo {
 }
 ~~~
 
-Ở ví dụ này prepared statement cho SELECT có bốn bind markers. Nếu các method dùng khác CQL shape, không tái sử dụng sai một prepared statement cho query khác.
+In this example, the prepared statement for SELECT has four bind markers. If methods use different CQL shapes, never wrongly reuse one prepared statement for a different query.
 
-### 15.1. BoundStatement và options kiểu immutable
+### 15.1. BoundStatement and Immutable Options
 
-Driver 4.x dùng statement objects với các setter kiểu trả về statement mới cho các thao tác thường gặp. Khi thay consistency/timeout/page size, cần sử dụng **giá trị trả về**, không giả định một setter trên BoundStatement luôn mutate object hiện tại. Builder lại được thiết kế để thay đổi rồi build.
+Driver 4.x statement objects provide setters that return a new statement for standard operations. When changing consistency/timeout/page size, capture **the return value**, rather than assuming a setter on `BoundStatement` mutates the current object in place. The builder, by contrast, is designed for mutation followed by `build()`.
 
-Ví dụ:
+Example:
 
 ~~~java
 BoundStatement base = prepared.bind(
@@ -1048,19 +1048,19 @@ BoundStatement withConsistency =
         base.setConsistencyLevel(
                 DefaultConsistencyLevel.LOCAL_QUORUM);
 
-// Thực thi object có option đã gắn.
+// Execute the object carrying the attached option.
 session.execute(withConsistency);
 ~~~
 
-Không thực thi <code>base</code> rồi tưởng dòng <code>base.setConsistencyLevel(...)</code> trước đó đã sửa chính <code>base</code> nếu bạn không giữ giá trị trả về.
+Do not execute <code>base</code> thinking the prior <code>base.setConsistencyLevel(...)</code> call modified <code>base</code> itself if you ignored the return value.
 
-### 15.2. Repository singleton và state per-request
+### 15.2. Singleton Repository and Per-Request State
 
-Giữ state per-request ở biến local: tenantId, customerId, statement builder, deadline, correlation ID. Không lưu <code>currentTenantId</code> hoặc builder dùng chung trong repository bean singleton. Phần mapping/validation cũng nên là hàm thuần hoặc không có state mutable dùng chung.
+Keep per-request state in local variables: `tenantId`, `customerId`, statement builder, deadline, correlation ID. Never store <code>currentTenantId</code> or a shared builder in a singleton repository bean. Mapping/validation helpers should also be pure functions or free of shared mutable state.
 
-## 16. Execution options: consistency, timeout, page size và idempotence
+## 16. Execution Options: Consistency, Timeout, Page Size, and Idempotence
 
-Prepared statement mô tả **CQL cố định**; từng BoundStatement có thể điều chỉnh policy thực thi theo use case.
+A prepared statement describes **static CQL**; each `BoundStatement` can adjust execution policy per use case.
 
 ~~~java
 import com.datastax.oss.driver.api.core.DefaultConsistencyLevel;
@@ -1080,33 +1080,33 @@ BoundStatement read = recentPrepared
         .build();
 ~~~
 
-Các option trên là **mẫu minh họa**, không phải ngưỡng được khuyến nghị cho mọi ứng dụng. Phải kiểm tra execution profile, server topology, số node/RF và latency budget thực.
+These options are **illustrative samples**, not recommended thresholds for every application. Verify execution profiles, server topology, node counts/RF, and actual latency budgets.
 
-### 16.1. Consistency level: RF khác CL
+### 16.1. Consistency Level: RF Differs from CL
 
-Nếu RF=3 trong local DC, <code>LOCAL_QUORUM</code> thường cần hai replicas ở DC đó theo quy tắc quorum, trong khi <code>LOCAL_ONE</code> chỉ cần một local replica phù hợp. CL chọn điều kiện ACK, không tự là bảo đảm fsync vào disk trên từng replica.
+With RF=3 in a local DC, <code>LOCAL_QUORUM</code> typically requires two replicas in that DC per quorum rules, whereas <code>LOCAL_ONE</code> requires only one eligible local replica. CL specifies acknowledgment conditions, not an automatic guarantee of fsync to disk on every replica.
 
-Nếu data source-of-truth ở MongoDB và Cassandra là projection rebuildable, một CL nhẹ hơn có thể phù hợp khi sản phẩm chấp nhận stale. Nếu Cassandra là dữ liệu gốc, safety/availability policy có thể khác. Không hard-code LOCAL_QUORUM vào mọi query vì một ví dụ giáo trình.
+If the source of truth is in MongoDB and Cassandra is a rebuildable projection, a lighter CL may fit when the product tolerates staleness. If Cassandra holds authoritative data, safety/availability policies differ. Do not hardcode `LOCAL_QUORUM` into every query simply from a textbook example.
 
-### 16.2. Page size không đồng nghĩa LIMIT
+### 16.2. Page Size Is Not LIMIT
 
-<code>LIMIT 30</code> giới hạn số row trả tổng thể cho query cụ thể. <code>setPageSize(30)</code> điều khiển kích thước trang fetch từ server. Nếu LIMIT=100 và pageSize=25, việc duyệt hết kết quả có thể làm thêm nhiều round trips.
+<code>LIMIT 30</code> caps total rows returned for that specific query. <code>setPageSize(30)</code> controls the network fetch page size from the server. If `LIMIT=100` and `pageSize=25`, traversing all results incurs multiple round trips.
 
-Trong HTTP API, không cố materialize hàng triệu row bằng <code>ResultSet.all()</code> chỉ vì page size nhỏ. Driver fetch từng page nhưng nếu ứng dụng gom tất cả thành List, memory vẫn tăng theo tổng dữ liệu.
+In an HTTP API, avoid materializing millions of rows via <code>ResultSet.all()</code> just because page size is small. The driver fetches page by page, yet if the app collects everything into a List, memory still grows with total data.
 
-### 16.3. Timeout là ngân sách từ đầu đến cuối
+### 16.3. Timeout Is an End-to-End Budget
 
-Timeout trên driver command phải nằm trong request deadline/transaction workflow tổng, kèm giới hạn retry. Một timeout ở Java **không chứng minh** Cassandra chưa thực hiện INSERT/UPDATE. Nếu retry write không idempotent, có nguy cơ thực hiện nhiều lần.
+Driver command timeouts must sit inside the overall request deadline/transaction workflow, paired with retry bounds. A timeout in Java **does not prove** Cassandra failed to execute the INSERT/UPDATE. Retrying a non-idempotent write risks applying it multiple times.
 
-### 16.4. setIdempotent là nhãn quyết định retry/speculative execution
+### 16.4. setIdempotent Is the Decision Flag for Retries/Speculative Execution
 
-Driver có thể dựa trên <code>isIdempotent()</code> để quyết định chính sách retry/speculative execution. Nếu đánh dấu <code>true</code> cho lệnh <code>counter += 1</code> hoặc một write có side effect không idempotent, có thể gây kết quả sai khi lệnh lặp.
+The driver can rely on <code>isIdempotent()</code> to decide retry/speculative execution policies. Marking <code>true</code> on <code>counter += 1</code> or a write with non-idempotent side effects can corrupt state on replay.
 
-**Idempotent** phải được quyết định bởi semantics của **toàn bộ command và workflow**, không bởi việc “INSERT là CQL ghi” hay “driver chắc sẽ không retry”.
+**Idempotence** must be determined by the semantics of **the entire command and workflow**, not because "INSERT is a write CQL" or "the driver probably won't retry".
 
-## 17. Async execute và hoàn thành xử lý
+## 17. Async Execution and Completion Handling
 
-CQL Driver 4.x hỗ trợ async:
+CQL Driver 4.x supports async execution:
 
 ~~~java
 import java.util.concurrent.CompletionStage;
@@ -1116,9 +1116,9 @@ CompletionStage<AsyncResultSet> future =
         session.executeAsync(read);
 ~~~
 
-Async giúp không block thread gọi trong lúc đợi network, nhưng không tự làm Cassandra nhanh hơn. Nếu application gửi 100.000 requests đồng thời tới cùng partition nóng, đó vẫn là hotspot dù Java code dùng future.
+Async avoids blocking the calling thread while waiting on the network, yet does not make Cassandra faster. Sending 100,000 concurrent requests to the same hot partition still creates a hotspot even though Java code uses futures.
 
-### 17.1. Map một trang async
+### 17.1. Mapping an Async Page
 
 ~~~java
 CompletionStage<List<ActivityView>> onePage =
@@ -1132,19 +1132,19 @@ CompletionStage<List<ActivityView>> onePage =
                 });
 ~~~
 
-Ví dụ chỉ xử lý **trang đầu**. Nếu muốn toàn bộ kết quả, cần dùng <code>AsyncResultSet.hasMorePages()</code>/<code>fetchNextPage()</code> và compose nhiều future đúng cách. Không vô tình trả “đã đọc hết” khi vẫn còn pages.
+This example handles only **the first page**. For complete results, use <code>AsyncResultSet.hasMorePages()</code>/<code>fetchNextPage()</code> and compose futures properly. Do not accidentally report "all read" while more pages remain.
 
-### 17.2. Không block event loop driver
+### 17.2. Do Not Block the Driver Event Loop
 
-Callback mapping nên nhẹ; không làm CPU-heavy parse hoặc gọi HTTP blocking trong driver I/O/event-loop thread. Có thể chuyển xử lý nặng sang executor phù hợp và giới hạn concurrency. Nếu sử dụng Spring WebFlux, tránh đổi async Cassandra future thành blocking <code>join()</code>/<code>get()</code> ngay trên event loop.
+Mapping callbacks should be lightweight; never perform CPU-heavy parsing or blocking HTTP calls on the driver I/O/event-loop thread. Offload heavy work to an appropriate bounded executor. When using Spring WebFlux, avoid turning async Cassandra futures into blocking <code>join()</code>/<code>get()</code> directly on the event loop.
 
-### 17.3. Deadline, cancel và partial failures
+### 17.3. Deadlines, Cancellation, and Partial Failures
 
-Khi một Java request bị hủy, việc hủy future không nhất thiết hoàn tác lệnh đã được Cassandra xử lý. Với lệnh ghi, **unknown outcome** vẫn cần đối soát. Với fan-out nhiều partitions, xử lý partial results theo hợp đồng; không trả danh sách đầy đủ nếu một bucket lỗi mà không có dấu hiệu incomplete.
+When a Java request is cancelled, cancelling the future does not necessarily undo a command Cassandra has already processed. For writes, **unknown outcomes** still require reconciliation. For multi-partition fan-outs, handle partial results per contract; do not return a seemingly complete list when one bucket fails without signaling incompleteness.
 
-## 18. Pagination và paging state với prepared statement
+## 18. Pagination and Paging State with Prepared Statements
 
-Cassandra paging state cho phép tiếp tục đọc kết quả truy vấn theo cơ chế driver/server tương ứng. Một pattern:
+Cassandra paging state allows resuming query reads under the corresponding driver/server mechanism. A pattern:
 
 ~~~java
 BoundStatement query = recentPrepared
@@ -1160,59 +1160,59 @@ AsyncResultSet page = session.executeAsync(query)
         .toCompletableFuture()
         .join();
 
-// page.currentPage() là trang hiện tại;
-// nếu page.hasMorePages(), dùng fetchNextPage().
+// page.currentPage() is the current page;
+// if page.hasMorePages(), use fetchNextPage().
 ~~~
 
-Lệnh <code>join()</code> chỉ minh họa việc thu kết quả trong luồng test/CLI, **không** nên block event-loop của ứng dụng reactive.
+Calling <code>join()</code> only illustrates collecting results in a test/CLI flow; **never** block a reactive application's event loop.
 
-### 18.1. Paging state gắn với cùng query shape và bind values
+### 18.1. Paging State Is Tied to the Same Query Shape and Bind Values
 
-Không lấy paging state từ query tenant A rồi áp vào query tenant B hoặc một prepared statement khác. Cần gắn token với statement, các bind values, page size/consistency policy phù hợp, và bảo vệ integrity của token nếu đưa qua HTTP client.
+Do not take paging state from tenant A's query and apply it to tenant B's query or a different prepared statement. Tie the token to the statement, bind values, page size/consistency policy, and protect token integrity when exposed to HTTP clients.
 
-Paging token không phải tên file hoặc session ID; không tự suy có thể dùng mãi qua schema/topology changes. Các API xử lý <code>PagingState</code> và serialization có khác biệt theo driver version, nên xây wrapper/test đúng phiên bản.
+A paging token is not a filename or session ID; do not assume it stays valid forever across schema/topology changes. APIs handling <code>PagingState</code> and serialization differ slightly across driver versions, so wrap and test against your exact version.
 
-### 18.2. Paging không có snapshot bất biến
+### 18.2. Paging Does Not Provide an Immutable Snapshot
 
-Nếu row mới được ghi hoặc row cũ bị xóa giữa các lần fetch, các trang có thể thay đổi theo consistency/timestamp model. Không tuyên bố cursor bảo đảm đọc đúng một snapshot toàn lịch sử. Khi tính đúng đắn yêu cầu nhất quán cao, cần watermark, phiên bản read model hoặc reconciliation.
+If new rows are inserted or old rows deleted between fetches, pages may shift according to the consistency/timestamp model. Do not claim cursors guarantee reading an exact historical snapshot. When high consistency is required, use watermarks, read-model versions, or reconciliation.
 
-### 18.3. Multi-bucket không tự chung paging state
+### 18.3. Multi-Bucket Queries Do Not Automatically Share One Paging State
 
-Nếu partition key có tháng, một API đọc xuyên ba tháng có **ba logical partition reads**. Driver paging state cho một query không tự tạo continuation token cho lịch trình fan-out/merge nhiều query. Application phải lưu bucket hiện tại, cursor/position từng luồng, sort tiebreakers và giới hạn số bucket đọc.
+If the partition key includes month, an API reading across three months performs **three logical partition reads**. A single query's driver paging state does not automatically form a continuation token for a multi-query fan-out/merge schedule. The application must track the active bucket, per-stream cursors/positions, sort tiebreakers, and bucket read limits.
 
-## 19. Idempotency, retry và kết quả ghi chưa xác định
+## 19. Idempotency, Retries, and Unknown Write Outcomes
 
-Một command CQL có thể được server áp dụng nhưng response không đến Java do timeout/network failure. Khi đó kết quả là **unknown outcome**; client không được mặc định ghi đã thất bại.
+A CQL command can be applied by the server while its response fails to reach Java due to timeout/network failure. That produces an **unknown outcome**; the client must not assume the write failed.
 
-### 19.1. Một timeline nguy hiểm
+### 19.1. A Dangerous Timeline
 
 ~~~text
-T0: Consumer nhận OrderCreated event-101
-T1: Java gửi INSERT tới Cassandra
-T2: Cassandra đã ghi row
-T3: Mất kết nối trước khi ACK tới Java
-T4: Java nhận timeout
-T5: Consumer retry command
+T0: Consumer receives OrderCreated event-101
+T1: Java sends INSERT to Cassandra
+T2: Cassandra writes the row
+T3: Connection drops before ACK reaches Java
+T4: Java receives timeout
+T5: Consumer retries the command
 ~~~
 
-Nếu hai lần dùng **cùng primary key** và cùng payload, một regular write có thể đạt trạng thái cuối mong muốn theo điều kiện timestamp/TTL và quy tắc upsert. Nhưng nếu retry sinh <code>event_id = UUID.randomUUID()</code> mới hoặc tính bucket theo processing time hiện tại, nó có thể tạo **hai row khác nhau**.
+If both attempts use **the same primary key** and payload, a regular write can reach the intended final state subject to timestamp/TTL conditions and upsert rules. However, if the retry generates a new <code>event_id = UUID.randomUUID()</code> or computes the bucket from current processing time, it can create **two distinct rows**.
 
-### 19.2. Phân loại operations
+### 19.2. Operation Classification
 
-| Operation | Có thể idempotent không? | Lưu ý |
+| Operation | Can It Be Idempotent? | Notes |
 |---|---|---|
-| SELECT theo partition key | Thường có | Mức consistency có thể làm kết quả thay đổi theo thời gian |
-| INSERT cùng stable primary key, cùng giá trị không TTL | Có thể idempotent theo trạng thái cuối | Concurrent writer/timestamp và side effects cần xét |
-| UPDATE SET cùng giá trị | Có thể idempotent trong điều kiện phù hợp | Write timestamp/tombstone và event ordering có thể quan trọng |
-| UPDATE với TTL | Cần xem xét | Retry có thể làm mới thời gian hết hạn |
-| Counter <code>counter = counter + 1</code> | Không idempotent | Retry có thể tăng hai lần |
-| List append/prepend | Có thể không idempotent | Có thể thêm phần tử lặp |
-| LWT <code>IF NOT EXISTS</code> | Có guard nhưng cần phân loại outcome | Timeout không bảo đảm applied=false |
-| Ghi Cassandra rồi gửi event bên ngoài | Không tự atomic | Cần outbox/idempotency và đối soát |
+| SELECT by partition key | Usually yes | Consistency level may cause results to vary over time |
+| INSERT with stable primary key, same values, no TTL | Potentially idempotent in final state | Concurrent writers/timestamps and side effects must be evaluated |
+| UPDATE SET same value | Potentially idempotent under suitable conditions | Write timestamps/tombstones and event ordering can matter |
+| UPDATE with TTL | Needs review | Retries may refresh expiration time |
+| Counter <code>counter = counter + 1</code> | Not idempotent | Retries can increment twice |
+| List append/prepend | Potentially non-idempotent | Can append duplicate elements |
+| LWT <code>IF NOT EXISTS</code> | Guarded yet outcome needs classification | Timeout does not guarantee applied=false |
+| Write Cassandra then emit external event | Not automatically atomic | Needs outbox/idempotency and reconciliation |
 
-Dù command idempotent ở mức row Cassandra, workflow “ghi Cassandra rồi cập nhật Redis hoặc gửi Kafka event” có thể không idempotent nếu side effect ngoài Cassandra không có dedupe.
+Even when a command is idempotent at the Cassandra row level, a workflow like "write Cassandra then update Redis or publish Kafka event" can still be non-idempotent if external side effects lack deduplication.
 
-### 19.3. Giữ event ID, bucket và toàn bộ key ổn định
+### 19.3. Keep Event ID, Bucket, and All Keys Stable
 
 ~~~java
 record ActivityEvent(
@@ -1232,24 +1232,24 @@ static int toMonthBucket(Instant occurredAt) {
 }
 ~~~
 
-Trong retry, <code>eventId</code>, <code>occurredAt</code>, <code>customerId</code> và tenant phải lấy từ **event gốc đã xác thực**, không tái tạo từ thời điểm consumer chạy. Nếu replay message đến chậm sang tháng sau, vẫn phải ghi vào partition tháng của sự kiện.
+Across retries, <code>eventId</code>, <code>occurredAt</code>, <code>customerId</code>, and tenant must come from the **verified original event**, never regenerated from consumer execution time. If a replayed message arrives late in the following month, it must still write into the event's original month partition.
 
-### 19.4. Không bật retry/speculative execution mù quáng
+### 19.4. Do Not Enable Retries/Speculative Execution Blindly
 
-Driver retry policy và speculative execution có thể gửi lại/nhân command theo những điều kiện cấu hình phù hợp. Đánh dấu <code>setIdempotent(true)</code> cho mọi write để “tăng độ tin cậy” là sai khi command không idempotent. Thay vào đó:
+Driver retry policies and speculative execution can resend/multiply commands under configured conditions. Marking <code>setIdempotent(true)</code> on every write to "improve reliability" is wrong when commands are non-idempotent. Instead:
 
-1. Xác định semantics của command.
-2. Dùng stable key/operation ID khi cần.
-3. Quyết định retryable error class.
-4. Có deadline và bounded attempts với backoff/jitter.
-5. Đối soát sau timeout nếu kết quả không xác định.
-6. Ghi metric retry, duplicate/late events và reconciliation outcome.
+1. Determine command semantics.
+2. Use stable keys/operation IDs when needed.
+3. Classify retryable error classes.
+4. Enforce deadlines and bounded attempts with backoff/jitter.
+5. Reconcile after timeouts when outcomes are unknown.
+6. Emit metrics for retries, duplicate/late events, and reconciliation outcomes.
 
-### 19.5. Đồng thời và last-write-wins
+### 19.5. Concurrency and Last-Write-Wins
 
-Cassandra normal writes dùng timestamp-based reconciliation theo semantics của engine, không tự có compare-and-set cho mỗi field. Hai writer cùng primary key nhưng nội dung khác nhau có thể tạo kết quả theo write timestamps, không đơn giản “request nào trả lời sau thì thắng”. Nếu nghiệp vụ cần trạng thái chuyển từ PENDING sang APPROVED chỉ một lần, cân nhắc **LWT IF** trên row/partition phù hợp hoặc đặt invariant tại nguồn dữ liệu transaction.
+Normal Cassandra writes use timestamp-based reconciliation per engine semantics rather than per-field compare-and-set. Two writers targeting the same primary key with different content resolve via write timestamps, not simply "whichever HTTP response reached Java last wins". When business rules demand transitioning `PENDING` to `APPROVED` exactly once, consider **LWT `IF`** on the appropriate row/partition or place the invariant in the transactional source of truth.
 
-## 20. Binding cho LWT, batch và counter phải hiểu semantics riêng
+## 20. Binding for LWT, Batches, and Counters Requires Understanding Their Semantics
 
 ### 20.1. LWT IF NOT EXISTS
 
@@ -1276,13 +1276,13 @@ boolean applied =
         session.execute(attempted).wasApplied();
 ~~~
 
-<code>wasApplied()</code> giúp phân biệt điều kiện có được áp dụng theo kết quả server; <code>false</code> không phải lỗi mạng. Nếu timeout, ứng dụng không thể biết chắc kết quả ngay chỉ từ exception; cần đọc/đối soát theo key và payload.
+<code>wasApplied()</code> distinguishes whether the condition was applied per server result; <code>false</code> is not a network error. On timeout, the application cannot know the outcome from the exception alone; it must read/reconcile by key and payload.
 
-LWT có chi phí coordination lớn hơn normal write và dùng khi thật sự cần CAS/conditional uniqueness. Một uniqueness theo event ID ở bảng <code>events_by_id</code> **không tự bảo vệ** rằng mọi bảng read model khác không có duplicate hoặc mismatch.
+LWT incurs higher coordination cost than normal writes and is used when CAS/conditional uniqueness is genuinely needed. Uniqueness by event ID in <code>events_by_id</code> **does not automatically protect** other read-model tables from duplicates or mismatches.
 
 ### 20.2. Counter
 
-Ví dụ schema counter riêng:
+Illustrative dedicated counter schema:
 
 ~~~sql
 CREATE TABLE IF NOT EXISTS activity_app.event_counts (
@@ -1310,26 +1310,26 @@ BoundStatement updateCount = increment.bind(
 session.execute(updateCount);
 ~~~
 
-Counter update có semantics đặc thù và **không idempotent**. Đừng tin rằng Cassandra counter kết hợp retry của event consumer sẽ luôn tạo exact count. Nếu cần đếm sự kiện chính xác theo nguồn gốc, cân nhắc event IDs, deduplication, reconciliation hoặc tổng hợp lại từ dữ liệu có thể truy vết.
+Counter updates have specialized semantics and are **not idempotent**. Do not trust Cassandra counters paired with event consumer retries to always produce exact counts. When exact event counts matching source truth are needed, consider event IDs, deduplication, reconciliation, or aggregating from traceable data.
 
-### 20.3. BatchStatement và prepared bindings
+### 20.3. BatchStatement and Prepared Bindings
 
-Khi cần một batch CQL, Java Driver có <code>BatchStatement</code> và các statement đã bound. Nhưng batch:
+When a CQL batch is needed, Java Driver provides <code>BatchStatement</code> and bound statements. However, batches:
 
-- Không biến nhiều partition writes thành SQL transaction với full isolation.
-- Logged batch nhiều partition có chi phí coordination và không nên dùng làm bulk insert optimization mặc định.
-- Không giúp giữ nguyên hợp đồng transaction với MongoDB, Redis hoặc Neo4j.
-- Phải cân nhắc retry/idempotency của từng lệnh trong batch.
+- Do not turn multi-partition writes into SQL transactions with full isolation.
+- Multi-partition logged batches carry coordination overhead and should not be used as a default bulk-insert optimization.
+- Do not preserve transactional contracts across MongoDB, Redis, or Neo4j.
+- Require considering retry/idempotency of each statement inside the batch.
 
-Với nhiều writes độc lập, prepared statements + bounded async concurrency thường là hướng đo lường hợp lý hơn là một batch cực lớn.
+For many independent writes, prepared statements + bounded async concurrency is usually a more measurable path than one giant batch.
 
-### 20.4. Cassandra TTL và prepared values
+### 20.4. Cassandra TTL and Prepared Values
 
-Khi INSERT/UPDATE có TTL, retry có thể ảnh hưởng **thời điểm hết hạn** tùy cú pháp, timestamp và cách server áp TTL. Nếu muốn lifetime gắn với event time cố định, cần thiết kế retention rõ, không dùng câu “TTL 7 ngày” mà không xét sự kiện được replay sau 6 ngày. Không đánh dấu tất cả lệnh có TTL là idempotent.
+When INSERT/UPDATE includes TTL, retries can affect **expiration times** depending on syntax, timestamps, and how the server applies TTL. If lifetime must be anchored to a fixed event time, design retention explicitly rather than writing "TTL 7 days" without accounting for events replayed 6 days later. Do not mark all TTL statements as idempotent.
 
-## 21. Repository mẫu: một CqlSession, nhiều PreparedStatements
+## 21. Sample Repository: One CqlSession, Multiple PreparedStatements
 
-Đoạn sau minh họa một repository Java sử dụng **CqlSession do Spring quản lý**, hai prepared statements ổn định và bound statement riêng cho mỗi operation. Các class <code>ActivityEvent</code>/<code>ActivityView</code> ở các phần trước có thể được đặt trong file Java phù hợp khi triển khai thật.
+The following illustrates a Java repository using a **Spring-managed CqlSession**, two stable prepared statements, and a separate bound statement per operation. The <code>ActivityEvent</code>/<code>ActivityView</code> types from earlier sections should be placed in appropriate Java files in a real implementation.
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -1474,47 +1474,47 @@ public final class CassandraActivityRepository {
 }
 ~~~
 
-Đoạn code là mẫu học tập; môi trường thực cần:
+This snippet is a learning sample; production environments require:
 
-- Chọn CL phù hợp RF/DC và vai trò dữ liệu, không hard-code theo ví dụ.
-- Kiểm tra giá trị <code>yearMonth</code> là tháng hợp lệ và trong khoảng truy vấn được phép.
-- Có timeout/deadline ở driver hoặc execution profile.
-- Giới hạn JSON payload, mã hóa/ẩn dữ liệu nhạy cảm và validate schema.
-- Phân biệt lỗi server unavailable, timeout, write conflicts, codec mismatch.
-- Dùng logger/metrics theo operation name, không in toàn bộ event.
-- Đặt câu lệnh chuẩn bị vào bootstrap đã được kiểm soát, không chạy DDL trong constructor.
-- Nếu trường <code>total_cents</code> là tùy chọn, phải dùng <code>setToNull</code>/<code>unset</code> theo contract thay vì <code>setLong</code> với null.
-- Không đặt <code>session.close()</code> trong repository; Spring sở hữu session.
+- Choosing CL suitable for RF/DC and data role instead of hardcoding from an example.
+- Validating that <code>yearMonth</code> is a valid month within allowed query bounds.
+- Setting timeouts/deadlines on the driver or execution profile.
+- Bounding JSON payloads, encrypting/masking sensitive fields, and validating schemas.
+- Distinguishing server unavailable, timeout, write conflict, and codec mismatch errors.
+- Logging/emitting metrics by operation name rather than printing entire events.
+- Placing statement preparation in controlled bootstrap instead of running DDL in constructors.
+- If <code>total_cents</code> is optional, using <code>setToNull</code>/<code>unset</code> per contract rather than passing null to <code>setLong</code>.
+- Never calling <code>session.close()</code> inside the repository; Spring owns the session.
 
-### 21.1. Tại sao method append không tạo UUID mới?
+### 21.1. Why Doesn't `append` Generate a New UUID?
 
-Event ID phải được tạo ổn định **trước khi** ghi Cassandra, tốt nhất từ nguồn sự kiện. Nếu repository tự gọi <code>UUID.randomUUID()</code> trong mọi retry, cùng một logical event sẽ có hai primary keys và không còn idempotent.
+The event ID must be stably generated **before** writing to Cassandra, ideally at the event source. If the repository calls <code>UUID.randomUUID()</code> on every retry, the same logical event gets two primary keys and ceases to be idempotent.
 
-### 21.2. Tại sao method latest không đọc cả lịch sử?
+### 21.2. Why Doesn't `latest` Read the Entire History?
 
-Nó đọc một partition <code>(tenant, customer, bucket)</code>, dùng limit và projection. Nếu API muốn đọc xuyên tháng, service ở tầng cao cần quy tắc chọn bucket, fan-out có giới hạn và merge/cursor phù hợp, thay vì gửi một query thiếu partition key.
+It reads a single partition <code>(tenant, customer, bucket)</code>, using a limit and explicit projection. If the API needs to read across months, a higher service layer must define bucket selection rules, bounded fan-out, and merging/cursors instead of issuing a query missing the partition key.
 
-### 21.3. Ký tự đặc biệt trong JSON payload
+### 21.3. Special Characters in JSON Payloads
 
-Khi dùng prepared statements, JSON là **giá trị kiểu text**, không phải một phần của cú pháp CQL. Không cần tự escape dấu nháy thành CQL syntax ở tầng business. Tất nhiên, nội dung JSON cần được serialize từ object bằng thư viện an toàn và validate giới hạn payload, không nối chuỗi JSON tùy ý.
+With prepared statements, JSON is a **text value**, not part of CQL syntax. There is no need to manually escape quotes for CQL syntax in the business layer. Of course, JSON content must be serialized from objects with a safe library and validated for payload size rather than concatenated arbitrarily.
 
-## 22. Kiểm thử tích hợp với Cassandra thật
+## 22. Integration Testing Against Real Cassandra
 
-Mock <code>CqlSession</code> chỉ kiểm tra rằng mã Java gọi <code>prepare</code>, <code>bind</code>, <code>execute</code> theo dự định. Nó không chứng minh:
+Mocking <code>CqlSession</code> only verifies that Java code calls <code>prepare</code>, <code>bind</code>, and <code>execute</code> as expected. It does not prove:
 
-- CQL đúng với schema và kiểu cột.
-- Named bind markers được nhận diện đúng.
-- <code>Instant</code> round-trip đúng độ chính xác.
-- Null/UNSET hoạt động như mong muốn.
-- Query có đủ partition key/không bị Cassandra từ chối.
-- Prepared reprepare/schema migration được xử lý phù hợp.
-- LWT, counter, paging và consistency có semantics đúng.
+- CQL matches the schema and column types.
+- Named bind markers are recognized properly.
+- <code>Instant</code> round-trips at the expected precision.
+- Null/UNSET behaves as intended.
+- Queries provide full partition keys and are accepted by Cassandra.
+- Prepared re-prepare/schema migrations are handled appropriately.
+- LWTs, counters, paging, and consistency exhibit proper semantics.
 
-Dùng test instance Cassandra thật, chẳng hạn **Testcontainers** hoặc môi trường cluster cô lập. Test một node chỉ chứng minh mapping/statement semantics cơ bản, **không** thay được thử nghiệm RF3/LOCAL_QUORUM/failover đa node.
+Use a real Cassandra test instance, such as **Testcontainers** or an isolated test cluster. Single-node tests prove basic mapping/statement semantics, **not** RF3/`LOCAL_QUORUM`/multi-node failover.
 
-### 22.1. Mẫu JUnit 5 + Cassandra Testcontainers
+### 22.1. JUnit 5 + Cassandra Testcontainers Template
 
-Ví dụ thử schema một node cô lập và PreparedStatement cơ bản:
+Example testing an isolated single-node schema and basic `PreparedStatement`:
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -1607,153 +1607,153 @@ class PreparedBindingIntegrationTest {
 }
 ~~~
 
-Image tag và dependency là **ví dụ**, cần pin theo chính sách CI và compatibility. Một số phiên bản image/container có tên datacenter khác; test nên lấy/xác minh DC thực và dùng cấu hình driver tương ứng. Keyspace <code>SimpleStrategy, RF1</code> chỉ dùng demo **một node**, không phải khuyến nghị production. Testcontainers yêu cầu Docker runtime.
+Image tag and dependencies are **examples** and should be pinned per CI policy and compatibility. Some container/image versions use a different datacenter name; tests should detect/verify the actual DC and configure the driver accordingly. A `SimpleStrategy, RF1` keyspace is strictly for **single-node** demos, not production. Testcontainers requires a Docker runtime.
 
-### 22.2. Test named bindings không đảo tham số
+### 22.2. Testing That Named Bindings Do Not Swap Parameters
 
 ~~~text
 Input:
   tenant=tenant-a
   customer=cust-01
   bucket=202611
-  event_id=UUID ổn định
+  event_id=stable UUID
 
-Kết quả cần assert:
-  - SELECT theo đúng tenant/customer/bucket tìm được row
-  - SELECT theo tenant khác không tìm thấy row
-  - event_type và order_id đúng cột
-  - Row timestamp đọc ra đúng đến mili giây
+Assertions required:
+  - SELECT with matching tenant/customer/bucket finds the row
+  - SELECT with a different tenant finds no row
+  - event_type and order_id map to the right columns
+  - Row timestamp reads back accurately to millisecond precision
 ~~~
 
-Một test chỉ assert “INSERT không ném exception” không phát hiện lỗi đảo <code>tenantId</code> và <code>customerId</code> vì cả hai là String.
+A test asserting only that "INSERT does not throw" fails to catch swapped <code>tenantId</code> and <code>customerId</code> because both are Strings.
 
-### 22.3. Test NULL và UNSET
+### 22.3. Testing NULL and UNSET
 
-1. Insert một profile có <code>display_name="Old"</code> và <code>phone="123"</code>.
-2. Bind update đổi display_name, dùng <code>unset</code> cho phone.
-3. Assert phone vẫn là 123.
-4. Bind update khác dùng <code>setToNull</code> cho phone.
-5. Assert phone trở thành null/không có value theo CQL read semantics.
-6. Dùng test database cô lập và không tùy tiện giảm <code>gc_grace_seconds</code> để xóa tombstone.
+1. Insert a profile with <code>display_name="Old"</code> and <code>phone="123"</code>.
+2. Bind an update changing `display_name` while calling <code>unset</code> on `phone`.
+3. Assert `phone` remains `123`.
+4. Bind another update calling <code>setToNull</code> on `phone`.
+5. Assert `phone` becomes null/unset per CQL read semantics.
+6. Use an isolated test database and do not arbitrarily lower <code>gc_grace_seconds</code> just to purge tombstones.
 
-### 22.4. Test invalid datatype và missing key
+### 22.4. Testing Invalid Datatypes and Missing Keys
 
-Tạo test cố bind String vào cột <code>timestamp</code>/<code>uuid</code> qua typed setter không tương thích và xác minh lỗi được phân loại. Truy vấn thiếu partition-key component cần được Cassandra từ chối hoặc chứng minh cần chiến lược khác, không được xem query trả rỗng là thành công.
+Write a test attempting to bind a String to a <code>timestamp</code>/<code>uuid</code> column via an incompatible typed setter and verify the error is classified. A query missing a partition-key component must be rejected by Cassandra or proven to require a different strategy; never treat an empty query result as success.
 
-### 22.5. Test retry với stable ID
+### 22.5. Testing Retries with Stable IDs
 
-Hai lần bind cùng logical event ID, timestamp, tenant/customer/bucket và payload; assert row cuối chỉ có một primary key và đúng trạng thái mong muốn. Sau đó thử cố ý sinh UUID mới ở retry, quan sát tạo thêm row trong môi trường test để giải thích vì sao stable ID là bắt buộc.
+Bind the same logical event ID, timestamp, tenant/customer/bucket, and payload twice; assert the resulting row has only one primary key and the desired state. Then deliberately test generating a new UUID on retry to observe the extra row created in the test environment and understand why stable IDs are mandatory.
 
-### 22.6. Test kết quả ghi chưa xác định
+### 22.6. Testing Unknown Write Outcomes
 
-Trong môi trường fault-injection, làm đứt network sau khi gửi write, trước khi nhận ACK, rồi đọc lại theo primary key/CL phù hợp để đối soát. Không chạy tình huống phá kết nối trên Cassandra production. Test một node không chứng minh độ bền/quorum khi mất cả replica/DC.
+In a fault-injection environment, drop the network connection after sending the write and before receiving the ACK, then read back by primary key/CL to reconcile. Never run connection-breaking chaos on production Cassandra. Single-node tests do not prove durability/quorum when replicas or DCs fail.
 
-## 23. Lỗi thường gặp khi prepare và bind
+## 23. Common Errors When Preparing and Binding
 
-| Biểu hiện / exception | Nguyên nhân có thể | Hướng điều tra |
+| Symptom / Exception | Possible Cause | Investigation Path |
 |---|---|---|
-| CQL syntax error lúc prepare | Sai cú pháp, tên bảng/cột, keyword | Kiểm tra CQL và keyspace đúng |
-| InvalidQueryException thiếu partition key | WHERE không theo key schema | Thiết kế query/bảng phù hợp |
-| Codec not found / conversion error | Java value không có codec đúng CQL type | Kiểm tra schema, type, codec registry |
-| IllegalArgumentException với marker name | Bind marker không tồn tại hoặc sai tên | Xem prepared variable definitions |
-| Invalid number of bound values | Số markers và số values khác nhau | Dùng named builder hoặc review indexes |
-| Timeout lúc prepare | Cassandra unavailable/overloaded | Kiểm tra contact points, DC, deadline |
-| UNPREPARED từ node | Node chưa có/đã quên statement ID | Quan sát driver reprepare, reconnect |
-| Schema đổi sau deploy | Metadata/type mismatch | Expand-contract migration, rolling deploy |
-| Bound statement dùng lại sai values | Mutable builder chia sẻ hoặc sai reference | Tạo builder trong method |
-| Null key/UNSET WHERE key | Primary key không hợp lệ | Validate required fields |
-| Timeout sau INSERT | Unknown outcome | Stable key và readback/reconciliation |
-| Counter tăng hai lần | Retry lệnh không idempotent | Deduplication/đổi thiết kế counter |
-| Hàng loạt query timeout một tenant | Hot partition/large partition | Kiểm tra partition sizing/TTL/tombstones |
-| Rất nhiều prepared IDs | CQL text shape sinh động, không reuse | Whitelist query templates/caching policy |
-| Query đúng nhưng nhiều round trips | Page size/fan-out, nhiều bucket | Limit, paging, batching có giới hạn |
-| CL không khả dụng | RF, replicas/down DC không đáp ứng | Xác minh topology và CL |
+| CQL syntax error during prepare | Bad syntax, table/column name, keyword | Verify CQL and target keyspace |
+| InvalidQueryException missing partition key | WHERE does not match key schema | Redesign query/table |
+| Codec not found / conversion error | Java value lacks a codec matching the CQL type | Check schema, type, codec registry |
+| IllegalArgumentException on marker name | Bind marker does not exist or misspelled | Inspect prepared variable definitions |
+| Invalid number of bound values | Marker count differs from bound value count | Use named builder or review indexes |
+| Timeout during prepare | Cassandra unavailable/overloaded | Check contact points, DC, deadline |
+| UNPREPARED from node | Node lacks/forgot statement ID | Observe driver re-prepare and reconnects |
+| Schema changed after deploy | Metadata/type mismatch | Expand-contract migration, rolling deploy |
+| Bound statement reuses wrong values | Shared mutable builder or wrong reference | Create builder inside method |
+| Null key / UNSET WHERE key | Invalid primary key | Validate required fields |
+| Timeout after INSERT | Unknown outcome | Stable key and readback/reconciliation |
+| Counter incremented twice | Non-idempotent retry | Deduplication / redesign counter |
+| Batch of queries timing out for one tenant | Hot partition / large partition | Check partition sizing/TTL/tombstones |
+| Excessive prepared IDs | Dynamically generated CQL shapes without reuse | Allowlist query templates/caching policy |
+| Valid query yet many round trips | Page size/fan-out, many buckets | Bound limits, paging, and batching |
+| CL unavailable | RF, down replicas/DC cannot satisfy | Verify topology and CL |
 
-### 23.1. Những câu hỏi debug phải trả lời
+### 23.1. Debugging Questions to Answer
 
-1. CQL text nào được prepare? Có fully qualified keyspace không?
-2. Prepared marker definitions có bao nhiêu, tên/type gì?
-3. Mỗi bind value Java thực sự có type nào?
-4. Có trường nào là NULL/UNSET không? Có phải primary key không?
-5. Query có đủ partition key cho routing không?
-6. Contact points và local DC có đúng với deployment không?
-7. Request dùng consistency/timeout/idempotence gì?
-8. Có retry hay speculative execution nào không?
-9. Nếu schema vừa migration, các node có schema agreement chưa?
-10. Kết quả thất bại là network failure, syntax error, codec issue hay key mismatch?
+1. Exact CQL text prepared? Does it have a fully qualified keyspace?
+2. How many prepared marker definitions exist, with what names/types?
+3. What Java type does each bound value actually have?
+4. Are any fields NULL/UNSET? Are any part of the primary key?
+5. Does the query supply the full partition key for routing?
+6. Do contact points and local DC match deployment?
+7. What consistency/timeout/idempotence did the request use?
+8. Were any retries or speculative executions triggered?
+9. If schema was just migrated, have all nodes reached schema agreement?
+10. Is the failure a network issue, syntax error, codec issue, or key mismatch?
 
-### 23.2. Truy vết không tiết lộ dữ liệu nhạy cảm
+### 23.2. Tracing Without Exposing Sensitive Data
 
-Theo dõi operation names như <code>activity.insert</code>, <code>activity.recent</code>, loại exception, thời gian chờ, số lần retry, CL và host/coordinator khi phù hợp. **Không** log nguyên CQL có literal secrets, toàn bộ payload JSON, tokens, password, số điện thoại hoặc ID người dùng vào metric labels. Prepared statements giảm việc nhúng values vào CQL string, nhưng application vẫn phải kiểm soát tracing và log binding values.
+Track operation names like <code>activity.insert</code>, <code>activity.recent</code>, exception types, latency, retry counts, CL, and host/coordinator where appropriate. **Never** log raw CQL containing literal secrets, full JSON payloads, tokens, passwords, phone numbers, or user IDs in metric labels. Prepared statements avoid embedding values into CQL strings, yet applications must still govern tracing and binding logs.
 
-## 24. Quan sát prepared cache, latency và hiệu quả định tuyến
+## 24. Observing Prepared Cache, Latency, and Routing Efficiency
 
-Một danh sách metric tối thiểu:
+A minimal metrics checklist:
 
-| Tầng | Dữ liệu cần quan sát |
+| Layer | Data to Observe |
 |---|---|
-| Java application | Request p50/p95/p99, error ratio, timeout, retry rate |
-| Driver | In-flight requests, pool connections, coordinator latency, reconnect, prepared/reprepare events |
+| Java application | Request p50/p95/p99, error ratio, timeouts, retry rate |
+| Driver | In-flight requests, pool connections, coordinator latency, reconnects, prepared/re-prepare events |
 | Cassandra server | Read/write latency, pending tasks, dropped messages, CPU/GC/disk |
-| Partition | Hot keys, partition size, tombstone scans, số bucket truy cập |
+| Partition | Hot keys, partition size, tombstone scans, buckets accessed |
 | CQL | Prepared query shape count, consistency level, paging/fan-out |
 | Data correctness | Event replay counts, duplicate key attempts, projection lag/mismatch |
 | Schema migration | Schema agreement, failed prepares, old/new model reconciliation |
 
-Prepared metadata giúp driver hiểu bind variables, nhưng không có một SQL-style <code>EXPLAIN</code> chung giống mọi RDBMS để đảm bảo query tối ưu. Có thể dùng Cassandra tracing/driver metrics/system tables/nodetool tùy phiên bản, kết hợp phân tích partition-key restrictions và benchmark trên dữ liệu đại diện.
+Prepared metadata helps the driver understand bind variables, yet there is no universal SQL-style <code>EXPLAIN</code> guaranteeing optimal queries as in RDBMSs. Use Cassandra tracing/driver metrics/system tables/nodetool as supported by your version, combined with partition-key restriction analysis and benchmarks on representative data.
 
-### 24.1. Benchmark nên đo gì?
+### 24.1. What Should Benchmarks Measure?
 
-Thí nghiệm với 10.000 khách × 20 event/ngày và một khách nóng có 300.000 event/ngày. So sánh:
+Experiment with 10,000 customers × 20 events/day plus a hot customer with 300,000 events/day. Compare:
 
-- Prepare một lần, bind nhiều lần **vs** prepare trong mỗi request.
-- Statement có đủ partition key **vs** query shape không hợp key (không chạy full scan trên production).
-- Named markers **vs** positional markers về độ dễ bảo trì; không mặc định hiệu năng khác lớn.
-- <code>SELECT</code> chỉ các cột cần vs trả payload lớn.
-- Page size 20/100 và fan-out 1/12 bucket.
-- RF/CL và topology đại diện production khi đánh giá failover.
+- Prepare once, bind many times **vs.** prepare per request.
+- Statement with full partition key **vs.** unkeyed query shape (never run full scans in production).
+- Named markers **vs.** positional markers for maintainability; do not assume large performance differences.
+- <code>SELECT</code> only needed columns vs. returning large payloads.
+- Page size 20/100 and fan-out of 1/12 buckets.
+- Production-representative RF/CL and topology when evaluating failover.
 
-Kết quả cần có p95/p99, throughput, server load, số kết nối, số reprepare, số bytes và sai lệch dữ liệu. Không dùng một latency đơn lẻ để kết luận một cách bind luôn tốt hơn cách khác.
+Results should capture p95/p99, throughput, server load, connection counts, re-prepare counts, bytes transferred, and data discrepancies. Never rely on a single latency number to claim one binding style is always faster.
 
-### 24.2. Hot partition không được sửa bằng cache prepared
+### 24.2. Hot Partitions Cannot Be Fixed by Prepared Caching
 
-Nếu toàn bộ tenant/customer có một partition với hàng triệu row, <code>PreparedStatement</code> chỉ giảm chi phí prepare; hotspot vẫn tồn tại. Hãy tính partition sizing/time buckets và workload distribution trước, rồi mới tối ưu pool/query overhead.
+If an entire tenant/customer lives in a single partition with millions of rows, <code>PreparedStatement</code> only reduces prepare cost; the hotspot remains. Size partitions/time buckets and workload distribution first, before micro-optimizing pools or query overhead.
 
-## 25. Ma trận anti-pattern và phương án thay thế
+## 25. Anti-Pattern and Alternative Matrix
 
-| Anti-pattern | Hệ quả | Cách đúng |
+| Anti-Pattern | Consequence | Right Approach |
 |---|---|---|
-| Nối user input vào CQL | Injection, escaping/type errors | Bind markers |
-| Prepare query chứa literal ID mỗi request | Nhiều query shapes, overhead | CQL ổn định, prepare/reuse |
-| Tạo CqlSession mỗi HTTP request | Pool/handshake/metadata overhead | Singleton session |
-| Đóng session sau execute | Các request khác lỗi | Spring/lifecycle owner đóng khi shutdown |
-| Chia sẻ BoundStatementBuilder mutable | Values trộn giữa requests | Builder mới mỗi call |
-| Bind nhầm tenant và customer | Ghi/query sai partition, leak data | Named markers/validation/test |
-| Dùng String cho mọi timestamp/UUID | Codec mismatch, logic sai | Instant/UUID đúng schema |
-| Dùng Double cho tiền tệ chính xác | Sai số | BigDecimal hoặc bigint cents |
-| Dùng NULL khi muốn giữ nguyên field | Tombstone/xóa dữ liệu | UNSET theo contract |
-| UNSET hoặc null ở partition key | Query/write không hợp lệ | Validate mọi key field |
-| Bỏ partition key trong SELECT | CQL bị từ chối hoặc scan | Read model/partition-local query |
-| Tin rằng prepared tự tạo index | Query vẫn kém | Thiết kế partition/clustering |
-| Auto retry counter | Tăng lặp | Idempotency/deduplication |
-| Sinh event UUID mới khi retry | Duplicate logical events | Stable source event ID |
-| Tính bucket từ lúc consumer xử lý | Replay sang partition khác | Bucket từ event occurredAt |
-| Coi timeout = chưa ghi | Retry tạo hiệu ứng lặp | Unknown outcome và reconciliation |
-| Coi reprepare tự sửa migration | Schema/type vẫn sai | Expand-contract/backfill |
-| Lấy toàn ResultSet thành List không giới hạn | JVM memory tăng | Limit/paging/stream |
-| Gộp batch hàng triệu writes | Coordinator/batch overhead | Bounded async concurrency |
-| Mark idempotent(true) cho mọi write | Speculative/retry không an toàn | Phân loại command |
-| Giữ CQL không prefix keyspace nhiều môi trường | Prepare/execute sai bảng | Fully qualified hoặc fixed keyspace |
-| Chỉ mock driver khi test | Không xác nhận codec, schema | Testcontainers/integration |
-| Ghi JSON/PII vào log bind parameters | Lộ dữ liệu | Log metadata/operation names có kiểm soát |
+| Concatenating user input into CQL | Injection, escaping/type errors | Bind markers |
+| Preparing queries containing literal IDs every request | Exploding query shapes, overhead | Static CQL, prepare/reuse |
+| Creating `CqlSession` on every HTTP request | Pool/handshake/metadata overhead | Singleton session |
+| Closing session after execute | Other requests fail | Spring/lifecycle owner closes on shutdown |
+| Sharing mutable `BoundStatementBuilder` | Values mix across requests | Fresh builder per call |
+| Swapping tenant and customer bindings | Writes/queries wrong partition, data leak | Named markers/validation/tests |
+| Using String for all timestamps/UUIDs | Codec mismatch, broken logic | `Instant`/`UUID` matching schema |
+| Using Double for exact currency | Rounding errors | `BigDecimal` or `bigint` cents |
+| Using NULL when intending to keep field untouched | Tombstones/data deletion | `UNSET` per contract |
+| UNSET or null on partition key | Invalid query/write | Validate all key fields |
+| Omitting partition key in SELECT | CQL rejected or full scan | Read model / partition-local query |
+| Believing prepare creates indexes automatically | Query stays slow | Design partition/clustering keys |
+| Auto-retrying counters | Double increments | Idempotency/deduplication |
+| Generating new event UUID on retry | Duplicate logical events | Stable source event ID |
+| Computing bucket from consumer processing time | Replay lands in wrong partition | Bucket from event `occurredAt` |
+| Treating timeout as unapplied write | Retries duplicate effects | Unknown outcome and reconciliation |
+| Treating re-prepare as schema migration | Schema/types stay mismatched | Expand-contract/backfill |
+| Materializing entire ResultSet into unbounded List | JVM memory spikes | Limits/paging/streaming |
+| Batching millions of writes together | Coordinator/batch overhead | Bounded async concurrency |
+| Marking `idempotent(true)` on every write | Unsafe speculative execution/retries | Classify each command |
+| Keeping unqualified CQL across environments | Prepares/executes wrong table | Fully qualified or fixed keyspace |
+| Mocking only the driver in tests | Unverified codecs and schema | Testcontainers/integration tests |
+| Logging JSON/PII inside bind parameter logs | Data exposure | Controlled metadata/operation logs |
 
-## 26. Bài thực hành: Java ActivityStore dùng prepared statements
+## 26. Hands-On Lab: Java ActivityStore Using Prepared Statements
 
-**Bối cảnh:** ứng dụng Java nhận OrderCreated/PaymentCompleted events. MongoDB lưu Order và event source, Cassandra lưu danh sách hoạt động theo khách/tháng; Redis làm cache, Neo4j làm graph quan hệ. Cassandra được dùng như **read model có thể dựng lại**.
+**Context:** A Java application receives `OrderCreated`/`PaymentCompleted` events. MongoDB stores Orders and the event source, Cassandra stores customer/month activity lists; Redis acts as cache, and Neo4j acts as the relationship graph. Cassandra serves as a **rebuildable read model**.
 
-### Phần A — Thiết kế schema và query shape
+### Part A — Designing Schema and Query Shapes
 
-Định nghĩa:
+Definition:
 
 ~~~text
 activity_app.activities_by_customer_month
@@ -1765,16 +1765,16 @@ activity_app.activities_by_customer_month
     event_type + order_id + payload_json + total_cents
 ~~~
 
-Viết:
+Write:
 
-1. CQL <code>CREATE KEYSPACE</code> cho test một node và production theo DC/RF thực tế.
+1. CQL <code>CREATE KEYSPACE</code> for single-node tests and production matching real DC/RF.
 2. CQL <code>CREATE TABLE</code>.
-3. Prepared INSERT với đủ chín bind markers.
-4. Prepared SELECT với tenant/customer/bucket và LIMIT.
-5. Prepared UPDATE chỉ đổi một optional field.
-6. SELECT đọc một event cụ thể trong một partition.
+3. Prepared INSERT with all nine bind markers.
+4. Prepared SELECT by tenant/customer/bucket with LIMIT.
+5. Prepared UPDATE changing only one optional field.
+6. SELECT reading one specific event within a partition.
 
-### Phần B — Java port và repository
+### Part B — Java Port and Repository
 
 ~~~java
 interface ActivityStore {
@@ -1795,101 +1795,101 @@ interface ActivityStore {
 }
 ~~~
 
-Yêu cầu:
+Requirements:
 
-- Chỉ một <code>CqlSession</code> theo lifecycle Spring.
-- <code>PreparedStatement</code> được khởi tạo một lần/reuse.
-- Mỗi call tạo <code>BoundStatement</code> độc lập.
-- Có cả ví dụ positional và named binding.
-- Bound values đúng Java↔CQL types và partition key.
-- <code>limit</code> được validate, đọc đúng projection.
-- Sự kiện được retry giữ cùng event ID, event time, tenant/customer và bucket.
-- Chọn CL theo RF/số node và RPO/latency của read model.
+- Single <code>CqlSession</code> bound to Spring lifecycle.
+- <code>PreparedStatement</code> initialized once and reused.
+- Every call builds an independent <code>BoundStatement</code>.
+- Include both positional and named binding examples.
+- Bound values match Java↔CQL types and partition keys.
+- <code>limit</code> is validated and reads the projection accurately.
+- Retried events retain the exact same event ID, event time, tenant/customer, and bucket.
+- Choose CL based on RF/node count and read-model RPO/latency.
 
-### Phần C — Ma trận kiểu và dữ liệu thiếu
+### Part C — Type and Missing-Data Matrix
 
-| Tình huống | Kết quả cần chứng minh |
+| Scenario | Outcome to Prove |
 |---|---|
-| UUID v4 vào cột uuid | Bind/round-trip đúng |
-| String vào cột uuid bằng setter không phù hợp | Codec/type error rõ |
-| Instant có nano không chia hết cho mili giây | Giải thích precision khi round-trip |
-| BigDecimal/Long trong cột tương ứng | Không mất độ chính xác ngoài contract |
-| UNSET optional phone | Giữ giá trị cũ |
-| NULL optional phone | Xóa giá trị theo CQL semantics |
-| NULL/UNSET partition-key field | Không được ghi/query hợp lệ |
-| List/Set/Map | Element codec và order/duplicate semantics đúng |
-| Hai String tenant/customer bị đảo | Test phát hiện sai partition |
-| Query thiếu bucket | CQL từ chối hoặc không phải đường đọc hợp lệ |
+| UUID v4 into `uuid` column | Accurate bind/round-trip |
+| String into `uuid` column via wrong typed setter | Clear codec/type error |
+| `Instant` with sub-millisecond nanoseconds | Explain round-trip precision |
+| `BigDecimal`/`Long` in matching columns | No unexpected precision loss |
+| UNSET optional phone | Preserves old value |
+| NULL optional phone | Clears value per CQL semantics |
+| NULL/UNSET partition-key field | Rejected as invalid write/query |
+| List/Set/Map | Element codecs and order/duplicate semantics hold |
+| Two Strings tenant/customer swapped | Test detects wrong partition |
+| Query missing bucket | Rejected by CQL or invalid read path |
 
-### Phần D — Concurrent clients và failover
+### Part D — Concurrent Clients and Failover
 
-1. Gửi 1000 request đồng thời dùng cùng CqlSession/PreparedStatement.
-2. Đảm bảo không dùng chung mutable BoundStatementBuilder.
-3. Thử timeout sau INSERT và đối soát theo stable primary key.
-4. Thử counter update lặp hai lần để thấy tại sao không idempotent.
-5. Restart một node trong môi trường test phù hợp, quan sát prepared reprepare.
-6. Thay schema trong staging, ghi lại ảnh hưởng tới prepared metadata và mapper.
-7. Tạo hot partition, đo read latency/partition size so với schema có bucket.
+1. Send 1,000 concurrent requests sharing the same `CqlSession`/`PreparedStatement`.
+2. Ensure no mutable `BoundStatementBuilder` is shared.
+3. Simulate a timeout after INSERT and reconcile by stable primary key.
+4. Execute a counter update twice to observe why it is not idempotent.
+5. Restart a node in a suitable test cluster and observe prepared re-prepare.
+6. Alter schema in staging and record effects on prepared metadata and mappers.
+7. Create a hot partition and measure read latency/partition size vs. bucketed schema.
 
-### Phần E — Report
+### Part E — Report
 
-| Nội dung | Bằng chứng |
+| Topic | Evidence |
 |---|---|
-| Query shapes | CQL có bind markers và partition key rõ |
-| Binding | Positional/named, thứ tự/type, validation |
+| Query shapes | CQL with clear bind markers and partition keys |
+| Binding | Positional/named, order/types, validation |
 | Mapping | Java↔CQL table, nullable fields, round-trip |
-| Resources | CqlSession/PreparedStatement lifecycle |
-| Concurrency | Singleton session, new BoundStatement per operation |
-| Schema | Compatibility và migration/reprepare |
-| Correctness | Stable IDs, time bucket, idempotency, LWT khi cần |
-| Resilience | Timeout, retry, unknown outcome |
+| Resources | `CqlSession`/`PreparedStatement` lifecycle |
+| Concurrency | Singleton session, new `BoundStatement` per operation |
+| Schema | Compatibility and migration/re-prepare |
+| Correctness | Stable IDs, time buckets, idempotency, LWT where needed |
+| Resilience | Timeouts, retries, unknown outcomes |
 | Performance | Prepared reuse, routing, paging, p95/p99 |
-| Security | Không nối CQL input, không log secrets |
-| Testing | Cassandra Testcontainers và fault-injection có kiểm soát |
+| Security | No CQL input concatenation, no secret logging |
+| Testing | Cassandra Testcontainers and controlled fault-injection |
 
-**Tiêu chí đạt:** đọc/ghi đúng partition với prepared values hợp kiểu, không bị đảo tenant/customer, phân biệt null/UNSET, reuse statements an toàn giữa các thread, retry không tự tạo duplicate logical event và có test Cassandra thật chứng minh kết quả.
+**Passing criteria:** reads/writes hit the right partition with properly typed prepared values, no tenant/customer swaps, clear distinction between null/UNSET, thread-safe statement reuse, retries do not create duplicate logical events, and real Cassandra tests verify the outcomes.
 
-## 27. Câu hỏi tự đánh giá
+## 27. Self-Assessment Questions
 
-1. SimpleStatement, PreparedStatement và BoundStatement khác nhau như thế nào?
-2. Khi gọi <code>session.prepare</code>, câu lệnh đã ghi dữ liệu chưa?
-3. Vì sao một PreparedStatement có thể dùng lại với nhiều tenant/customer khác nhau?
-4. Bind markers theo vị trí khác named markers ở lỗi nào dễ mắc nhất?
-5. Nếu hai field đều là String nhưng bị đảo, driver có nhất thiết ném exception không?
-6. Làm sao kiểm tra một BoundStatement có đủ composite partition key?
-7. Prepared metadata giúp token-aware routing ra sao?
-8. Vì sao query thiếu partition key không được cứu chỉ bằng prepare?
-9. Vì sao giữ một BoundStatementBuilder mutable trong Spring singleton là nguy hiểm?
-10. CqlSession nên tồn tại theo request hay lifecycle ứng dụng?
-11. Tại sao không nên đóng CqlSession ở cuối repository method?
-12. Với CQL timestamp, Instant có bảo toàn nano precision không?
-13. CQL date, time và timestamp khác nhau như thế nào?
-14. UUID v4 và timeuuid có thể dùng thay nhau không?
-15. Khi nào dùng bigint cents thay vì decimal?
-16. Blob tương ứng Java type nào và ByteBuffer có rủi ro lifecycle gì?
-17. CQL list/set/map được ánh xạ bằng collection types nào?
-18. UDT và tuple khác nhau về name/order của fields?
-19. Custom codec có tự tạo constraint hoặc index không?
-20. NULL và UNSET khác nhau thế nào khi UPDATE?
-21. Vì sao UNSET không thể được dùng thay thế một partition key hợp lệ?
-22. Khi row có bigint null, vì sao cần kiểm tra isNull trước getLong?
-23. Row mapper cần xử lý CQL alias và projection như thế nào?
-24. Vì sao prepare trong mỗi HTTP request vẫn không phải pattern tốt dù driver có cache?
-25. Khi node restart, UNPREPARED và reprepare liên quan gì?
-26. Vì sao reprepare không tự sửa schema migration đổi partition key?
-27. Tại sao CQL text không fully qualified có nguy cơ trỏ sai keyspace?
-28. Page size khác CQL LIMIT như thế nào?
-29. Paging state có bảo đảm snapshot khi dữ liệu đang thay đổi không?
-30. Trong query đa bucket, vì sao một paging state không đủ biểu diễn cursor tổng?
-31. Driver executeAsync có tự giảm tải cho một hot partition không?
-32. Vì sao một write timeout vẫn có thể đã áp dụng?
-33. Khi retry cùng event, những field nào phải giữ bất biến để không đổi primary key?
-34. Vì sao không nên đánh dấu counter increment là idempotent?
-35. Set/INSERT có TTL có luôn idempotent dưới retry không?
-36. LWT IF NOT EXISTS có chi phí/bảo đảm khác normal INSERT như thế nào?
-37. Logged batch có thay thế transaction MongoDB hoặc Redis không?
-38. Consistency level khác replication factor và fsync ra sao?
-39. Test mock CqlSession không xác minh được những ngữ nghĩa nào?
-40. Một query prepared chạy chậm do partition lớn thì cần tối ưu những gì ngoài prepare?
+1. How do `SimpleStatement`, `PreparedStatement`, and `BoundStatement` differ?
+2. When calling <code>session.prepare</code>, has the statement written any data yet?
+3. Why can a single `PreparedStatement` be reused across multiple tenants/customers?
+4. What mistake is easiest to make with positional bind markers compared to named markers?
+5. If two fields are both Strings and get swapped, will the driver necessarily throw an exception?
+6. How do you verify a `BoundStatement` has a complete composite partition key?
+7. How does prepared metadata assist token-aware routing?
+8. Why is a query missing a partition key not rescued merely by preparing it?
+9. Why is keeping a mutable `BoundStatementBuilder` inside a Spring singleton dangerous?
+10. Should `CqlSession` live per request or for the application lifecycle?
+11. Why should you not close `CqlSession` at the end of a repository method?
+12. With CQL `timestamp`, does `Instant` preserve nanosecond precision?
+13. How do CQL `date`, `time`, and `timestamp` differ?
+14. Can `UUID` v4 and `timeuuid` be used interchangeably?
+15. When should you use `bigint` cents instead of `decimal`?
+16. Which Java type corresponds to `blob`, and what lifecycle risks does `ByteBuffer` carry?
+17. Which collection types map to CQL `list`/`set`/`map`?
+18. How do UDTs and tuples differ regarding field names and ordering?
+19. Does a custom codec automatically create constraints or indexes?
+20. How do `NULL` and `UNSET` differ in an `UPDATE`?
+21. Why can `UNSET` not be used as a substitute for a valid partition key?
+22. When a row has a null `bigint`, why must you check `isNull` before calling `getLong`?
+23. How should a row mapper handle CQL aliases and projections?
+24. Why is preparing on every HTTP request still a bad pattern even though the driver caches?
+25. When a node restarts, how do `UNPREPARED` and re-preparing relate?
+26. Why does re-preparing not automatically fix a schema migration that changes the partition key?
+27. Why does unqualified CQL text risk targeting the wrong keyspace?
+28. How does page size differ from CQL `LIMIT`?
+29. Does paging state guarantee a snapshot while data is changing?
+30. In multi-bucket queries, why is a single paging state insufficient to represent the overall cursor?
+31. Does driver `executeAsync` automatically reduce load on a hot partition?
+32. Why can a write timeout still mean the write was applied?
+33. When retrying the same event, which fields must remain immutable to keep the primary key unchanged?
+34. Why should counter increments not be marked idempotent?
+35. Are `Set`/`INSERT` operations with TTL always idempotent under retries?
+36. How do LWT `IF NOT EXISTS` costs and guarantees differ from a normal `INSERT`?
+37. Does a logged batch replace MongoDB or Redis transactions?
+38. How does consistency level differ from replication factor and fsync?
+39. Which semantics can a mocked `CqlSession` test not verify?
+40. When a prepared query runs slowly due to a large partition, what needs tuning besides preparing?
 
-**Kết luận:** Trong Java Cassandra, **PreparedStatement** mô tả query shape và metadata được tái sử dụng; **BoundStatement** mang các giá trị của từng lần thực thi; **CqlSession** quản lý kết nối/topology theo vòng đời ứng dụng. Binding theo vị trí hoặc tên giúp tách dữ liệu khỏi cú pháp CQL, giảm lỗi injection và hỗ trợ encode đúng kiểu, nhưng yêu cầu thiết kế **partition key** vẫn không thay đổi. Ánh xạ Java–CQL phải tôn trọng kiểu số, UUID, thời gian, collections, nullable fields và khác biệt giữa **NULL** với **UNSET**. Dùng prepared statements có quản lý, validation trước bind, timeout/idempotency phù hợp và kiểm thử Cassandra thật là nền tảng để truy cập wide-column an toàn, có thể quan sát và vận hành cùng các kho NoSQL khác.
+**Conclusion:** In Java Cassandra, **`PreparedStatement`** represents a reusable query shape and metadata; **`BoundStatement`** carries the values of an individual execution; **`CqlSession`** manages connections and topology for the application lifecycle. Positional or named binding separates data from CQL syntax, prevents injection bugs, and ensures type-safe encoding, yet the requirement to design **partition keys** properly remains unchanged. Java–CQL mapping must respect numeric types, UUIDs, temporal precision, collections, nullable fields, and the distinction between **NULL** and **UNSET**. Managed prepared statements, pre-bind validation, suitable timeouts/idempotency, and real Cassandra testing form the foundation for safe, observable wide-column access alongside other NoSQL stores.

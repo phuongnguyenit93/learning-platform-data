@@ -1,25 +1,25 @@
-# Sử dụng thư mục hoặc root module riêng cho các môi trường
+# Using Separate Directories or Root Modules for Environments
 
-Một hệ thống thường có nhiều môi trường như development, staging và production. Mỗi môi trường có thể dùng tài khoản cloud, region, kích thước tài nguyên, network, quyền truy cập và vòng đời triển khai khác nhau. Khi dùng Terraform, một cách tổ chức rõ ràng là tạo thư mục hoặc root module riêng cho từng môi trường, đồng thời tái sử dụng các child module dùng chung.
+A system typically has multiple environments such as development, staging, and production. Each environment may use different cloud accounts, regions, resource sizes, networks, access permissions, and deployment lifecycles. When using Terraform, a clear organizational pattern is to create a separate directory or root module for each environment while reusing shared child modules.
 
-Mỗi root module là một điểm bắt đầu độc lập cho một lần chạy Terraform. Cách tổ chức này giúp tách cấu hình, backend, state, biến đầu vào và quyền triển khai giữa các môi trường. Nhóm có thể giữ cùng một cách triển khai ở module dùng chung, nhưng kiểm soát riêng giá trị và phạm vi tài nguyên của từng môi trường.
+Each root module is an independent entry point for a Terraform run. This organization separates configuration, backend, state, input variables, and deployment permissions across environments. Teams can keep the same deployment pattern in shared modules while independently controlling values and resource scope for each environment.
 
-Sau bài học này, người học có thể:
+After this lesson, learners can:
 
-- Giải thích root module và cách Terraform xác định thư mục cấu hình đang chạy.
-- Tổ chức repository theo thư mục hoặc root module riêng cho từng môi trường.
-- Tái sử dụng child module mà không chia sẻ state giữa các môi trường.
-- Cấu hình backend và state key riêng cho development, staging và production.
-- Quản lý biến, provider configuration, credential và version module theo môi trường.
-- Thiết kế quy trình promote cùng một phiên bản module qua nhiều môi trường.
-- Nhận biết rủi ro khi chạy nhầm thư mục, backend, workspace hoặc bộ biến.
-- Tạo pipeline CI/CD có phạm vi và quyền thực thi được kiểm soát.
+- Explain what a root module is and how Terraform determines the active configuration directory.
+- Organize a repository with separate directories or root modules for each environment.
+- Reuse child modules without sharing state across environments.
+- Configure separate backends and state keys for development, staging, and production.
+- Manage variables, provider configurations, credentials, and module versions per environment.
+- Design a workflow to promote the same module version across multiple environments.
+- Recognize the risks of running in the wrong directory, backend, workspace, or variable set.
+- Build CI/CD pipelines with controlled execution scope and permissions.
 
-## 1. Root module và môi trường Terraform
+## 1. Root Modules and Terraform Environments
 
-Root module là tập hợp các file cấu hình Terraform trong thư mục làm việc mà lệnh Terraform đang chạy. Các file `.tf` trong cùng thư mục được xử lý như một cấu hình root module. Khi root module gọi một module khác bằng khối `module`, module được gọi là child module.
+A root module is the set of Terraform configuration files in the working directory where the Terraform command is executed. `.tf` files in the same directory are processed as a single root module configuration. When a root module invokes another module via a `module` block, the invoked module is a child module.
 
-Ví dụ:
+Example:
 
 ```text
 terraform-live/
@@ -33,7 +33,7 @@ terraform-live/
     └── production/
 ```
 
-Trong cấu trúc này, mỗi thư mục môi trường là một root module độc lập. Các thư mục `modules/` chứa child module được nhiều root module gọi lại.
+In this structure, each environment directory is an independent root module. The directories under `modules/` contain child modules called by multiple root modules.
 
 ```mermaid
 flowchart TD
@@ -49,26 +49,26 @@ flowchart TD
     P --> PS[State: production]
 ```
 
-Ba root module có thể dùng cùng module source, nhưng mỗi root module có backend/state riêng và tập biến riêng. Vì vậy, việc sửa module dùng chung có thể ảnh hưởng đến nhiều môi trường ở lần plan tiếp theo, nhưng state của các môi trường không bị gộp thành một state duy nhất.
+The three root modules can reference the same module sources, while each root module has its own backend/state and its own set of variables. Thus, modifying a shared module can affect multiple environments on the next plan, while the environments' states are never merged into a single state.
 
-## 2. Vì sao nên dùng thư mục riêng cho từng môi trường?
+## 2. Why Use Separate Directories for Each Environment?
 
-Thư mục riêng giúp thể hiện sự khác biệt môi trường ngay trong cấu trúc repository. Người vận hành nhìn thấy rõ root module nào đang đại diện cho dev, staging hoặc production.
+Separate directories make environment boundaries visible directly in the repository layout. Operators can immediately see which root module represents dev, staging, or production.
 
-Các lợi ích chính:
+Key benefits:
 
-- **Tách biệt cấu hình:** mỗi môi trường có thể có backend, provider, biến và module version phù hợp.
-- **Tách biệt state:** mỗi root module có state riêng, giảm nguy cơ một lần apply ảnh hưởng nhầm môi trường khác.
-- **Phân quyền:** pipeline production có thể dùng credential riêng và yêu cầu approval cao hơn.
-- **Review rõ ràng:** pull request có thể chỉ ra thư mục và môi trường bị ảnh hưởng.
-- **Triển khai theo giai đoạn:** cùng một module version có thể được kiểm tra ở dev, staging rồi mới promote lên production.
-- **Giảm nhầm lẫn khi vận hành:** lệnh Terraform được chạy trong thư mục đã xác định, với file biến và backend tương ứng.
+- **Configuration separation:** each environment can have appropriate backend, provider, variable, and module versions.
+- **State separation:** each root module has its own state, reducing the chance of one apply accidentally impacting another environment.
+- **Permission separation:** the production pipeline can use separate credentials and require stricter approvals.
+- **Clearer reviews:** pull requests clearly indicate which directories and environments are affected.
+- **Phased rollouts:** the same module version can be validated in dev and staging before being promoted to production.
+- **Reduced operational confusion:** Terraform commands run inside a designated directory with matching variable files and backend.
 
-Tuy nhiên, thư mục riêng không tự động bảo đảm an toàn. Nếu hai thư mục cùng trỏ đến một state key, dùng chung credential rộng hoặc cùng quản lý một remote resource, ranh giới môi trường vẫn có thể bị phá vỡ. Backend, provider và quyền truy cập phải được thiết kế cùng cấu trúc thư mục.
+However, separate directories do not guarantee safety automatically. If two directories point to the same state key, share overly broad credentials, or manage the same remote resource, environment boundaries can still be violated. Backends, providers, and access permissions must be designed alongside the directory layout.
 
-## 3. Thiết kế cấu trúc repository
+## 3. Designing the Repository Structure
 
-Một cấu trúc thường dùng là đặt module tái sử dụng ở một vùng riêng và root module ở vùng môi trường:
+A common pattern places reusable modules in one area and environment root modules in another:
 
 ```text
 infrastructure/
@@ -107,13 +107,13 @@ infrastructure/
 └── README.md
 ```
 
-`README.md` trong sơ đồ chỉ là một phần minh họa cấu trúc repository. Mỗi thư mục môi trường là root module riêng; các file `.tf` trong thư mục đó cùng tạo thành một cấu hình.
+`README.md` in the diagram is just an illustrative part of the repository layout. Each environment directory is a separate root module; the `.tf` files inside that directory together form one configuration.
 
-### Shared module và environment root module
+### Shared modules and environment root modules
 
-Shared module chứa logic triển khai có thể tái sử dụng. Root module môi trường chịu trách nhiệm cung cấp giá trị cụ thể và kết nối các module.
+Shared modules contain reusable deployment logic. Environment root modules are responsible for supplying concrete values and wiring modules together.
 
-Ví dụ `environments/dev/main.tf`:
+Example `environments/dev/main.tf`:
 
 ```hcl
 module "network" {
@@ -134,27 +134,27 @@ module "application" {
 }
 ```
 
-`environments/staging/main.tf` và `environments/production/main.tf` có thể gọi cùng module source nhưng truyền giá trị khác. Khi các root module cần cùng một logic, hãy đặt logic đó trong child module thay vì sao chép toàn bộ resource block sang từng môi trường.
+`environments/staging/main.tf` and `environments/production/main.tf` can invoke the same module sources while passing different values. When root modules need the same logic, place that logic in a child module instead of copying entire resource blocks into each environment.
 
-### Tránh sao chép cấu hình giữa các môi trường
+### Avoiding configuration duplication across environments
 
-Sao chép nhiều file `main.tf` giống nhau vào dev, staging và production làm tăng nguy cơ lệch cấu hình. Một môi trường có thể nhận bản sửa lỗi nhưng môi trường khác bị bỏ sót.
+Copying identical `main.tf` files into dev, staging, and production increases the risk of configuration drift. One environment may receive a bug fix while another is missed.
 
-Ưu tiên:
+Prefer:
 
-- Đặt logic resource dùng chung trong child module.
-- Đưa giá trị thay đổi theo môi trường vào input variables.
-- Giữ các khác biệt có chủ đích trong root module hoặc tệp biến riêng.
-- Dùng version constraint hoặc commit reference để kiểm soát module source.
-- Review thay đổi module như một thay đổi có thể ảnh hưởng nhiều consumer.
+- Placing shared resource logic in child modules.
+- Moving environment-varying values into input variables.
+- Keeping intentional differences in the root module or separate variable files.
+- Using version constraints or commit references to control module sources.
+- Reviewing module changes as changes that can affect multiple consumers.
 
-Không nên trừu tượng hóa mọi khác biệt thành hàng chục biến chỉ để ba root module giống hệt nhau. Nếu một môi trường có kiến trúc hoặc yêu cầu bảo mật khác biệt thực sự, hãy thể hiện khác biệt đó rõ ràng trong cấu hình.
+Do not over-abstract every difference into dozens of variables just to make three root modules look identical. If an environment genuinely has a different architecture or security requirement, express that difference clearly in configuration.
 
-## 4. Backend và state riêng cho từng môi trường
+## 4. Separate Backends and State per Environment
 
-Tách root module nhưng dùng chung một state sẽ làm mất mục tiêu cô lập. Mỗi môi trường cần có state location riêng, ví dụ backend key hoặc workspace phù hợp với thiết kế.
+Separating root modules while sharing one state defeats the goal of isolation. Each environment needs its own state location, such as an appropriate backend key or workspace for the design.
 
-Ví dụ S3 backend trong `environments/dev/backend.tf`:
+Example S3 backend in `environments/dev/backend.tf`:
 
 ```hcl
 terraform {
@@ -168,7 +168,7 @@ terraform {
 }
 ```
 
-Trong `environments/staging/backend.tf`, key có thể là:
+In `environments/staging/backend.tf`, the key can be:
 
 ```hcl
 terraform {
@@ -182,7 +182,7 @@ terraform {
 }
 ```
 
-Trong `environments/production/backend.tf`, key có thể là:
+In `environments/production/backend.tf`, the key can be:
 
 ```hcl
 terraform {
@@ -196,38 +196,38 @@ terraform {
 }
 ```
 
-Các ví dụ dùng AWS S3 backend với native lock file, được hỗ trợ từ Terraform 1.10 trở lên. Cần xác minh phiên bản Terraform và cơ chế locking của backend thực tế; backend khác có cấu hình riêng.
+These examples use the AWS S3 backend with a native lock file, supported starting in Terraform 1.10. Verify the actual Terraform version and locking mechanism of your backend; other backends have their own configurations.
 
-### State key phải khác nhau
+### State keys must differ
 
-Nếu dev và production cùng dùng key `platform/terraform.tfstate`, cả hai root module có thể đọc/ghi cùng một state. Đây là cấu hình nguy hiểm vì một lần apply từ dev có thể tác động đến mapping của production.
+If dev and production both use the key `platform/terraform.tfstate`, both root modules can read and write the same state. This is dangerous because an apply from dev could overwrite production mappings.
 
-Hãy xác định state identity dựa trên backend, key/path và workspace. Mỗi môi trường phải có state riêng, quyền đọc/ghi riêng theo nhu cầu và state locking phù hợp.
+Define state identity based on backend, key/path, and workspace. Every environment must have its own state, appropriate read/write permissions, and proper state locking.
 
-| Môi trường | Ví dụ state key | Mục tiêu |
+| Environment | Example state key | Goal |
 | --- | --- | --- |
-| Dev | `platform/dev/terraform.tfstate` | Thử nghiệm và phát triển. |
-| Staging | `platform/staging/terraform.tfstate` | Kiểm tra trước production. |
-| Production | `platform/production/terraform.tfstate` | Quản lý hạ tầng production với quyền hạn chế. |
+| Dev | `platform/dev/terraform.tfstate` | Experimentation and development. |
+| Staging | `platform/staging/terraform.tfstate` | Pre-production verification. |
+| Production | `platform/production/terraform.tfstate` | Managing production infrastructure with restricted permissions. |
 
-### Bảo vệ state theo môi trường
+### Protecting state per environment
 
-State có thể chứa dữ liệu nhạy cảm. Ngoài việc tách key, cần:
+State can contain sensitive data. Beyond separating keys, you should:
 
-- Bật mã hóa khi lưu và TLS khi truyền.
-- Phân quyền backend theo môi trường hoặc vai trò.
-- Bật locking để ngăn các thao tác đồng thời trên cùng state.
-- Bật versioning hoặc backup theo chính sách phục hồi.
-- Ghi audit log truy cập và thay đổi state khi dịch vụ hỗ trợ.
-- Hạn chế quyền đọc raw state và plan artifact.
+- Enable encryption at rest and TLS in transit.
+- Restrict backend permissions by environment or role.
+- Enable locking to prevent concurrent operations on the same state.
+- Enable versioning or backups according to recovery policy.
+- Enable audit logging for state access and changes where supported by the service.
+- Restrict read access to raw state and plan artifacts.
 
-Không coi việc dùng chung một bucket là sai trong mọi trường hợp. Có thể dùng cùng storage service nhưng phải tách key, quyền, policy và quy trình rõ ràng. Với môi trường có yêu cầu cách ly cao, cân nhắc tài khoản hoặc backend riêng.
+Sharing a single bucket is not wrong in every case. The same storage service can be used provided keys, permissions, policies, and workflows are clearly separated. For environments with high isolation requirements, consider separate accounts or backends.
 
-## 5. Provider configuration và credential riêng
+## 5. Separate Provider Configurations and Credentials
 
-Các môi trường có thể nằm ở cloud account hoặc project khác nhau. Root module nên cấu hình provider target rõ ràng và để credential được cấp từ môi trường chạy thay vì hard-code vào HCL.
+Environments may live in different cloud accounts or projects. Root modules should configure provider targets explicitly and obtain credentials from the runtime environment instead of hardcoding them in HCL.
 
-Ví dụ `providers.tf`:
+Example `providers.tf`:
 
 ```hcl
 terraform {
@@ -251,23 +251,23 @@ provider "aws" {
 }
 ```
 
-Credential được cấp qua môi trường chạy, ví dụ workload identity/OIDC hoặc role của runner. Không ghi access key hoặc secret key trực tiếp trong `provider` block hay tệp `.tfvars` được commit.
+Credentials are supplied via the execution environment, such as workload identity/OIDC or runner roles. Never write access keys or secret keys directly in a `provider` block or committed `.tfvars` files.
 
-### Tách account hoặc project theo môi trường
+### Separating accounts or projects per environment
 
-Một mô hình thường dùng:
+A common model:
 
-| Môi trường | Cloud account/project | Quyền của pipeline |
+| Environment | Cloud account/project | Pipeline permissions |
 | --- | --- | --- |
-| Dev | Account/project phát triển | Có thể cấp quyền tạo và xóa tài nguyên thử nghiệm trong phạm vi giới hạn. |
-| Staging | Account/project tiền production | Quyền thay đổi theo phê duyệt và policy kiểm thử. |
-| Production | Account/project production | Executor riêng, quyền tối thiểu và approval gate. |
+| Dev | Development account/project | Can be granted permission to create and delete test resources within bounded scope. |
+| Staging | Pre-production account/project | Change permissions subject to approval and testing policies. |
+| Production | Production account/project | Dedicated executor, least-privilege permissions, and approval gate. |
 
-Nếu tổ chức dùng chung account, cần ít nhất phân tách role, network, naming, tag, quota và quyền backend. Tách account thường tạo ranh giới mạnh hơn cho credential và tài nguyên.
+If an organization shares an account, it must at minimum separate roles, networks, naming, tags, quotas, and backend permissions. Separating accounts generally provides a stronger boundary for credentials and resources.
 
-### Provider alias cho nhiều account
+### Provider aliases for multiple accounts
 
-Một root module đôi khi cần truy cập nhiều account, ví dụ tạo tài nguyên trong account ứng dụng và đọc thông tin từ account mạng trung tâm. Có thể dùng provider alias:
+A root module occasionally needs to access multiple accounts—for instance, creating resources in an application account and reading information from a central network account. Provider aliases can be used:
 
 ```hcl
 provider "aws" {
@@ -285,32 +285,32 @@ data "aws_vpc" "shared" {
 }
 ```
 
-Chỉ dùng alias khi root module thực sự cần nhiều provider configuration. Hãy đặt tên alias theo vai trò, truyền provider vào child module một cách rõ ràng và xác nhận mỗi data source/resource dùng đúng account. Không dựa vào tên thư mục để suy ra provider target.
+Only use aliases when a root module genuinely requires multiple provider configurations. Name aliases by role, pass providers explicitly into child modules, and verify each data source/resource targets the right account. Do not infer provider targets from directory names.
 
-## 6. Biến và khác biệt cấu hình theo môi trường
+## 6. Environment Variables and Configuration Differences
 
-Root module có thể dùng cùng tên input variable nhưng nhận giá trị khác nhau qua tệp `.tfvars` riêng.
+Root modules can use the same input variable names while receiving different values through separate `.tfvars` files.
 
 `variables.tf`:
 
 ```hcl
 variable "environment" {
-  description = "Tên môi trường triển khai"
+  description = "Deployment environment name"
   type        = string
 }
 
 variable "aws_region" {
-  description = "AWS region cho môi trường"
+  description = "AWS region for the environment"
   type        = string
 }
 
 variable "vpc_cidr" {
-  description = "CIDR block của VPC"
+  description = "VPC CIDR block"
   type        = string
 }
 
 variable "instance_type" {
-  description = "Loại EC2 instance cho workload"
+  description = "EC2 instance type for the workload"
   type        = string
 }
 ```
@@ -342,15 +342,15 @@ vpc_cidr      = "10.30.0.0/16"
 instance_type = "m7i.large"
 ```
 
-Các giá trị trên là minh họa. CIDR, instance type và region phải phù hợp kiến trúc thực tế, quota và yêu cầu dịch vụ. Tệp biến production nên được review kỹ vì có thể làm thay đổi đáng kể chi phí và năng lực hệ thống.
+The values above are illustrative. CIDRs, instance types, and regions must fit actual architecture, quotas, and service requirements. Production variable files should be carefully reviewed since they can substantially change system cost and capacity.
 
-### Tệp biến không phải nơi lưu secret mặc định
+### Variable files are not a default place to store secrets
 
-Các tệp `.tfvars` có thể được commit nếu chỉ chứa cấu hình không nhạy cảm và được review. Nếu có secret, không commit file đó. Dùng secret manager, workload identity hoặc biến môi trường được bảo vệ. `sensitive = true` che hiển thị trong một số đầu ra Terraform nhưng không loại giá trị khỏi state hoặc saved plan.
+`.tfvars` files can be committed if they contain only non-sensitive configuration and are reviewed. If secrets are involved, do not commit those files. Use a secret manager, workload identity, or protected environment variables. `sensitive = true` masks display in some Terraform outputs, but it does not strip values from state or saved plans.
 
-### Không để default che giấu môi trường
+### Do not let defaults mask the environment
 
-Các giá trị quan trọng như `environment`, account ID, region hoặc state key không nên có default dễ làm người chạy vô tình triển khai nhầm. Có thể yêu cầu truyền rõ input hoặc kiểm tra bằng validation:
+Critical values such as `environment`, account ID, region, or state key should not have defaults that make it easy for operators to deploy to the wrong target unintentionally. Require explicit inputs or enforce checks with validation:
 
 ```hcl
 variable "environment" {
@@ -358,16 +358,16 @@ variable "environment" {
 
   validation {
     condition     = contains(["dev", "staging", "production"], var.environment)
-    error_message = "environment phải là dev, staging hoặc production."
+    error_message = "environment must be dev, staging, or production."
   }
 }
 ```
 
-Validation kiểm tra giá trị đầu vào, nhưng không xác minh credential đang trỏ đúng account. Pipeline cần kiểm tra identity thực tế trước khi plan/apply.
+Validation checks input values, but it does not verify that credentials point to the right account. Pipelines must verify the actual identity before plan/apply.
 
-## 7. Gọi cùng module từ các root module khác nhau
+## 7. Calling the Same Module from Different Root Modules
 
-Root module có thể gọi shared module bằng đường dẫn tương đối:
+Root modules can call a shared module using a relative path:
 
 ```hcl
 module "network" {
@@ -379,11 +379,11 @@ module "network" {
 }
 ```
 
-Khi cấu trúc thư mục thay đổi, cần kiểm tra lại đường dẫn `source`. Terraform giải quyết local module source dựa trên vị trí cấu hình root module. Không giả định đường dẫn được tính từ thư mục repository hoặc thư mục shell bất kỳ.
+When directory structures change, recheck `source` paths. Terraform resolves local module sources relative to the root module's configuration location. Do not assume paths are resolved from the repository root or an arbitrary shell directory.
 
-### Dùng module version được kiểm soát
+### Using controlled module versions
 
-Khi module được phát hành qua Registry hoặc Git, root module có thể ghim version hoặc ref:
+When modules are published via a Registry or Git, root modules can pin a version or ref:
 
 ```hcl
 module "network" {
@@ -395,48 +395,48 @@ module "network" {
 }
 ```
 
-Với local module dùng chung trong cùng repository, thay đổi source code có thể ảnh hưởng đến tất cả root module sử dụng đường dẫn đó ở lần init/plan kế tiếp. Nếu muốn promote từng phiên bản module qua dev, staging và production, có thể phát hành module có version, tag hoặc commit SHA bất biến và cập nhật từng root module theo lộ trình.
+With local shared modules in the same repository, source changes can affect all root modules referencing that path on the next init/plan. To promote specific module versions sequentially through dev, staging, and production, publish modules with immutable versions, tags, or commit SHAs and update each root module along a promotion path.
 
-Không nên để production tự động nhận mọi thay đổi trên nhánh module đang phát triển. Hãy xác định revision được kiểm thử và dùng cùng revision đó khi promote.
+Do not allow production to automatically pick up every change on an active development module branch. Identify a tested revision and promote that same revision.
 
-## 8. Thư mục riêng và Terraform workspaces khác nhau thế nào?
+## 8. How Do Separate Directories Differ from Terraform Workspaces?
 
-Terraform CLI workspace cho phép một cấu hình root module sử dụng nhiều state độc lập trong cùng backend hỗ trợ workspace. Đây là một cơ chế khác với việc tạo thư mục/root module riêng.
+Terraform CLI workspaces let a single root module configuration use multiple independent states in a backend that supports workspaces. This is a different mechanism from creating separate directories/root modules.
 
-| Tiêu chí | Thư mục/root module riêng | CLI workspace |
+| Criterion | Separate directories/root modules | CLI workspaces |
 | --- | --- | --- |
-| Cấu hình HCL | Có thể có cấu hình riêng theo môi trường | Thường dùng cùng một cấu hình root module |
-| State | Tách theo backend key/location và cấu hình của từng root | Tách theo workspace trong cùng backend |
-| Khác biệt môi trường lớn | Thể hiện rõ trong file và cấu hình | Có thể cần nhiều điều kiện/biến theo workspace |
-| Provider/account | Có thể cấu hình riêng theo root module | Có thể thay đổi theo biến, nhưng cần kiểm soát chặt |
-| Quyền triển khai | Dễ gắn pipeline và credential riêng cho từng root | Cần ánh xạ workspace với quyền và approval tương ứng |
-| Rủi ro chạy nhầm | Chạy nhầm thư mục hoặc backend | Chọn nhầm workspace |
+| HCL configuration | Can have per-environment configuration | Typically shares a single root module configuration |
+| State | Separated by each root's backend key/location and config | Separated by workspace within the same backend |
+| Large environment differences | Expressed clearly in files and configurations | May require many workspace-based conditionals/variables |
+| Provider/account | Can be configured separately per root module | Can vary by variable, requiring tight controls |
+| Deployment permissions | Easy to bind separate pipelines and credentials per root | Must map workspaces to corresponding permissions and approvals |
+| Risk of mis-execution | Running in the wrong directory or backend | Selecting the wrong workspace |
 
-### Khi nào nên chọn thư mục riêng?
+### When to choose separate directories?
 
-Ưu tiên root module riêng khi môi trường có một hoặc nhiều khác biệt lớn:
+Prefer separate root modules when environments have one or more major differences:
 
-- Cloud account hoặc project khác nhau.
-- Backend/state location hoặc quyền truy cập khác nhau.
-- Kiến trúc, resource set hoặc provider configuration khác nhau.
-- Quy trình approval, release và executor khác nhau.
-- Production cần ranh giới review và vận hành rõ ràng.
+- Different cloud accounts or projects.
+- Different backend/state locations or access permissions.
+- Different architectures, resource sets, or provider configurations.
+- Different approval, release, and executor workflows.
+- Production requires clear review and operational boundaries.
 
-### Khi nào workspace có thể phù hợp?
+### When can workspaces be suitable?
 
-CLI workspace có thể phù hợp khi các môi trường là những bản triển khai tương tự của cùng một cấu hình, chỉ khác một số biến và có cùng mô hình backend/quyền vận hành. Ví dụ tạo các bản môi trường thử nghiệm ngắn hạn từ một root module.
+CLI workspaces can work well when environments are similar deployments of the same configuration, differing only in a few variables and sharing the same backend/operational permission model—for example, creating short-lived test environments from a single root module.
 
-Workspace không phải cơ chế cách ly bảo mật. Người có quyền truy cập backend và provider vẫn có thể thao tác nhiều workspace. Không dùng workspace như ranh giới thay thế cho cloud account, IAM hoặc chính sách approval.
+Workspaces are not a security isolation mechanism. Anyone with backend and provider access can operate across workspaces. Never use workspaces as a substitute boundary for cloud accounts, IAM, or approval policies.
 
-### Có thể kết hợp cả hai
+### Both can be combined
 
-Một repository có thể dùng thư mục riêng cho dev, staging và production, trong khi mỗi thư mục có workspace `default` riêng. Hoặc một root module cho môi trường thử nghiệm có thể dùng nhiều workspace tạm thời. Điều quan trọng là state identity và quyền truy cập phải được hiểu rõ, tránh dùng nhiều lớp state selection khiến người vận hành khó xác định đích triển khai.
+A repository can use separate directories for dev, staging, and production, where each directory has its own `default` workspace. Or a test environment root module can use multiple temporary workspaces. What matters is that state identity and access permissions are clearly understood, avoiding layered state selection that makes it hard for operators to identify the deployment target.
 
-## 9. Chạy Terraform đúng thư mục và đúng môi trường
+## 9. Running Terraform in the Right Directory and Environment
 
-Với cấu trúc thư mục riêng, người vận hành cần chuyển vào đúng root module trước khi chạy Terraform.
+With a separate-directory structure, operators must change into the right root module before running Terraform.
 
-Ví dụ cho dev:
+Example for dev:
 
 ```bash
 cd environments/dev
@@ -445,7 +445,7 @@ terraform workspace show
 terraform plan -var-file="dev.tfvars"
 ```
 
-Ví dụ cho staging:
+Example for staging:
 
 ```bash
 cd environments/staging
@@ -454,7 +454,7 @@ terraform workspace show
 terraform plan -var-file="staging.tfvars"
 ```
 
-Ví dụ cho production:
+Example for production:
 
 ```bash
 cd environments/production
@@ -463,11 +463,11 @@ terraform workspace show
 terraform plan -var-file="production.tfvars"
 ```
 
-Các lệnh trên chỉ minh họa luồng thao tác. Trước khi apply, hãy kiểm tra backend, workspace, account/project, region, biến và plan. Không dùng cùng một saved plan cho nhiều môi trường; plan gắn với state và ngữ cảnh đã tạo ra nó.
+These commands only illustrate the operational flow. Before applying, inspect the backend, workspace, account/project, region, variables, and plan. Never reuse the same saved plan across multiple environments; a plan is bound to the state and context that produced it.
 
-### Kiểm tra trước khi plan/apply
+### Checks before plan/apply
 
-Một bước xác nhận ngữ cảnh có thể gồm:
+A context verification step can include:
 
 ```bash
 terraform version
@@ -475,61 +475,61 @@ terraform workspace show
 terraform providers
 ```
 
-Đồng thời xác minh cloud identity bằng công cụ chính thức của provider. Ví dụ với AWS, kiểm tra account ID và role hiện tại trước khi thực hiện plan hoặc apply production. Không suy luận account chỉ từ tên thư mục `production`.
+Also verify the cloud identity using the provider's official tooling. For AWS, for example, check the current account ID and role before running a production plan or apply. Do not infer the account solely from a directory named `production`.
 
-### Không chia sẻ working directory giữa các job không được phối hợp
+### Do not share working directories between uncoordinated jobs
 
-Mỗi job CI nên có workspace filesystem riêng hoặc cơ chế checkout an toàn. Không để hai job ghi đè file `.terraform`, saved plan hoặc file biến tạm trong cùng một thư mục làm việc. State locking bảo vệ backend state, không bảo vệ các file local bị hai job cùng sửa.
+Each CI job should have its own filesystem workspace or safe checkout mechanism. Never let two jobs overwrite `.terraform` files, saved plans, or temporary variable files in the same working directory. State locking protects backend state, not local files modified concurrently by two jobs.
 
-## 10. Quy trình promote từ dev qua staging đến production
+## 10. Promotion Flow from Dev Through Staging to Production
 
-Tách root module giúp nhóm triển khai cùng một phiên bản module qua các môi trường theo thứ tự có kiểm soát.
+Separating root modules helps teams roll out the same module version across environments in a controlled order.
 
 ```mermaid
 flowchart TD
-    A[Thay đổi module hoặc root configuration] --> B[Plan và kiểm tra ở dev]
-    B --> C{Dev đạt yêu cầu?}
-    C -- Không --> A
-    C -- Có --> D[Promote cùng revision sang staging]
-    D --> E[Plan, kiểm thử tích hợp và review staging]
-    E --> F{Staging đạt yêu cầu?}
-    F -- Không --> A
-    F -- Có --> G[Approval production]
-    G --> H[Plan production với state và biến production]
-    H --> I[Review tác động production]
-    I --> J[Executor apply saved plan]
+    A[Change module or root configuration] --> B[Plan and test in dev]
+    B --> C{Dev passes?}
+    C -- No --> A
+    C -- Yes --> D[Promote same revision to staging]
+    D --> E[Plan, integration test, and review staging]
+    E --> F{Staging passes?}
+    F -- No --> A
+    F -- Yes --> G[Production approval]
+    G --> H[Plan production with prod state and vars]
+    H --> I[Review production impact]
+    I --> J[Executor applies saved plan]
     J --> K[Post-deployment checks]
 ```
 
-Promote cùng revision không có nghĩa dùng chung plan file. Mỗi môi trường có state, biến và provider target riêng, nên phải tạo plan riêng cho từng môi trường.
+Promoting the same revision does not mean sharing a plan file. Each environment has its own state, variables, and provider target, so a separate plan must be generated for each environment.
 
-### Cùng module version, khác environment inputs
+### Same module version, different environment inputs
 
-Một quy trình tốt cố gắng dùng cùng module version ở cả ba môi trường. Khác biệt về kích thước instance, số replica, CIDR hoặc feature flag được truyền qua input đã kiểm soát.
+A sound process aims to run the same module version across all three environments. Differences in instance sizes, replica counts, CIDRs, or feature flags are passed through controlled inputs.
 
-Ví dụ:
+Example:
 
-| Thuộc tính | Dev | Staging | Production |
+| Attribute | Dev | Staging | Production |
 | --- | --- | --- | --- |
 | Module version | `2.4.1` | `2.4.1` | `2.4.1` |
 | Instance type | `t3.small` | `t3.medium` | `m7i.large` |
 | Replicas | 1 | 2 | 4 |
-| Approval | Nhẹ hoặc tự động | Review nhóm | Approval production |
+| Approval | Lightweight or automated | Team review | Production approval |
 | Executor | Dev identity | Staging identity | Production identity |
 
-Giá trị chỉ minh họa. Nếu production cần hotfix riêng, cần ghi nhận revision đó và đồng bộ trở lại các nhánh hoặc phiên bản chung theo quy trình release.
+Values are illustrative. If production requires an emergency hotfix, record that revision and sync it back to shared branches or versions through the release process.
 
-### Plan phải được tạo riêng cho mỗi môi trường
+### Plans must be generated separately per environment
 
-Không tạo saved plan ở dev rồi apply lên staging hoặc production. Plan bao gồm thông tin state, provider và biến của môi trường đã tạo nó. Pipeline cần tạo saved plan mới trong root module tương ứng, lưu artifact với quyền phù hợp và gắn approval với đúng environment.
+Never generate a saved plan in dev and apply it to staging or production. A plan embeds state, provider, and variable details of the environment where it was created. The pipeline must generate a fresh saved plan in the corresponding root module, store the artifact with proper permissions, and bind approval to the right environment.
 
-## 11. CI/CD cho nhiều root module
+## 11. CI/CD for Multiple Root Modules
 
-Pipeline nên xác định root module dựa trên thay đổi trong repository và policy của dự án. Khi module dùng chung thay đổi, có thể cần chạy plan cho tất cả môi trường sử dụng module đó. Khi chỉ thay đổi `environments/dev`, không nhất thiết phải plan production nếu không có dependency hoặc policy yêu cầu.
+Pipelines should determine target root modules based on repository changes and project policy. When a shared module changes, plans may need to run for all environments consuming that module. When only `environments/dev` changes, planning production is not necessarily required unless dependencies or policies demand it.
 
-### Pipeline theo môi trường
+### Environment-scoped pipelines
 
-Một job có thể nhận environment rõ ràng và chạy trong thư mục tương ứng:
+A job can take an explicit environment and run inside the corresponding directory:
 
 ```yaml
 jobs:
@@ -545,120 +545,120 @@ jobs:
       - run: terraform plan -input=false -var-file=dev.tfvars -out=dev.tfplan
 ```
 
-Job staging và production cần working directory, biến, credential, backend và approval tương ứng. Ví dụ chỉ minh họa cách chọn root module; pipeline thật cần bảo vệ artifact và approval, đồng thời không in state hoặc JSON plan có dữ liệu nhạy cảm ra log.
+Staging and production jobs require matching working directories, variables, credentials, backends, and approvals. This example only illustrates selecting a root module; real pipelines must protect artifacts and approvals and avoid printing state or JSON plans containing sensitive data to logs.
 
-### Phân quyền theo môi trường
+### Environment-based permissions
 
-- Dev có thể dùng role cho phép tạo/xóa tài nguyên thử nghiệm trong account riêng.
-- Staging dùng role có quyền gần production nhưng phạm vi account/project staging.
-- Production chỉ dùng executor identity được bảo vệ bởi approval gate và quyền tối thiểu.
+- Dev can use a role allowed to create/delete test resources in a dedicated account.
+- Staging uses a role with production-like permissions scoped to the staging account/project.
+- Production only uses an executor identity protected by approval gates and least privilege.
 
-Nếu cùng một role có quyền quản trị tất cả account, việc tách thư mục không mang lại ranh giới bảo mật tương ứng. Credential và quyền backend phải được phân tách thực chất.
+If a single role has administrative rights across all accounts, separating directories provides no matching security boundary. Credentials and backend permissions must be genuinely separated.
 
-### Concurrency theo state
+### Concurrency per state
 
-Mỗi root module/state cần concurrency group ổn định. Ví dụ hai workflow cùng apply `environments/production` phải dùng chung group, dù chúng có tên workflow khác nhau. Backend locking vẫn phải bật vì người dùng có thể chạy Terraform từ máy cá nhân hoặc một pipeline khác.
+Each root module/state needs a stable concurrency group. For example, two workflows applying `environments/production` must share the same group even if their workflow names differ. Backend locking must remain enabled because someone could run Terraform from a local machine or another pipeline.
 
-Nếu hai root module có state riêng nhưng cùng quản lý một remote resource, state lock và concurrency group riêng không ngăn xung đột. Hãy xác định một state owner cho mỗi resource và dùng output hoặc data source để chia sẻ thông tin.
+If two root modules have separate states yet manage the same remote resource, separate state locks and concurrency groups will not prevent conflicts. Assign a single state owner for each resource and use outputs or data sources to share information.
 
-## 12. Drift và khác biệt ngoài dự kiến giữa các môi trường
+## 12. Drift and Unexpected Differences Across Environments
 
-Dev, staging và production có thể lệch nhau theo thời gian vì thay đổi thủ công, hotfix, khác biệt provider version hoặc module revision. Cần theo dõi drift riêng cho từng state.
+Dev, staging, and production can diverge over time due to manual changes, hotfixes, provider version differences, or module revisions. Track drift separately for each state.
 
-Một lần plan ở dev không cho biết production có drift hay không. Hãy chạy plan với backend, workspace, provider và biến đúng cho từng môi trường. Nếu production có thay đổi ngoài Terraform, xác định nguyên nhân trước khi apply để tránh ghi đè hotfix hợp lệ.
+A plan in dev does not tell you whether production has drift. Run plans with the right backend, workspace, provider, and variables for each environment. If production has out-of-band changes outside Terraform, investigate the cause before applying so you do not overwrite a valid hotfix.
 
-### Giữ module version đồng nhất
+### Keeping module versions aligned
 
-Ghi nhận module version hoặc Git commit được sử dụng ở mỗi môi trường. Nếu dev dùng phiên bản mới nhưng production vẫn ở phiên bản cũ, sự khác biệt đó có thể là chủ đích trong giai đoạn promote. Tuy nhiên, cần có release record và lộ trình rõ ràng để tránh môi trường bị lệch không kiểm soát.
+Record the module version or Git commit used in each environment. If dev runs a newer version while production stays on an older one, that difference may be intentional during promotion. Still, maintain release records and a clear promotion path to avoid uncontrolled environment divergence.
 
-### So sánh môi trường mà không trộn state
+### Comparing environments without mixing states
 
-Có thể so sánh cấu hình, module version, input và plan summary giữa các môi trường. Không nên lấy state raw của môi trường này để thay thế hoặc chỉnh state của môi trường khác. Mỗi state là nguồn dữ liệu riêng, có lineage và vòng đời riêng.
+Configurations, module versions, inputs, and plan summaries can be compared across environments. Never take raw state from one environment to replace or edit another environment's state. Each state is an independent data source with its own lineage and lifecycle.
 
-## 13. Di chuyển từ một root module dùng nhiều workspace sang thư mục riêng
+## 13. Migrating from One Multi-Workspace Root Module to Separate Directories
 
-Một nhóm có thể bắt đầu với một root module và các CLI workspace `dev`, `staging`, `production`, rồi sau đó muốn tách thành thư mục riêng. Đây là thay đổi cấu trúc có ảnh hưởng đến backend và state; không chỉ đơn giản sao chép file `.tf`.
+A team may start with one root module and CLI workspaces `dev`, `staging`, and `production`, and later want to split into separate directories. This is a structural change affecting backends and states; it is not simply copying `.tf` files.
 
-Quy trình migration cần:
+A migration process requires:
 
-1. Lập inventory các resource trong từng workspace.
-2. Ghi lại backend, workspace, provider configuration và input hiện tại.
-3. Tạo thư mục root module mới cho từng môi trường.
-4. Tái cấu trúc HCL và chuyển các khác biệt thành input rõ ràng.
-5. Giữ nguyên resource address hoặc chuẩn bị `moved` block khi địa chỉ thay đổi.
-6. Xác định state location đích cho từng root module.
-7. Sao lưu state trước khi migration.
-8. Thực hiện chuyển state theo quy trình backend/Terraform phù hợp, không để hai root module cùng quản lý một remote resource.
-9. Chạy plan ở từng root module mới và kiểm tra không có replacement hoặc destroy ngoài ý muốn.
-10. Chỉ mở lại pipeline sau khi xác nhận ownership, backend và workspace.
+1. Inventorying resources in each workspace.
+2. Documenting current backends, workspaces, provider configurations, and inputs.
+3. Creating new root module directories for each environment.
+4. Refactoring HCL and turning differences into explicit inputs.
+5. Preserving resource addresses or preparing `moved` blocks where addresses change.
+6. Determining the target state location for each root module.
+7. Backing up state before migration.
+8. Transferring state using an appropriate backend/Terraform procedure without allowing two root modules to manage the same remote resource.
+9. Running plans in each new root module and verifying there are no unintended replacements or destroys.
+10. Re-enabling pipelines only after confirming ownership, backend, and workspace.
 
-Không chạy apply từ thư mục mới với state rỗng trước khi mapping được chuyển hoặc import đúng. Terraform có thể đề xuất tạo lại toàn bộ hạ tầng đang tồn tại.
+Never run apply from a new directory against an empty state before mappings have been moved or properly imported. Terraform may propose recreating the entire existing infrastructure.
 
-### Địa chỉ resource thay đổi khi chuyển root module
+### Resource addresses changing when moving root modules
 
-Resource address trong state có thể bao gồm module path. Nếu resource chuyển từ root module cũ sang module con hoặc root module mới, địa chỉ có thể khác. Cần dùng state move/import hoặc quy trình migration đã kiểm thử để giữ mapping. `moved` block hữu ích cho việc đổi địa chỉ trong phạm vi cấu hình/state mà Terraform hỗ trợ; nó không tự chuyển resource giữa hai backend state độc lập trong mọi trường hợp.
+Resource addresses in state can include module paths. If a resource moves from an old root module into a child module or a new root module, its address may change. Use state move/import or a tested migration procedure to preserve mappings. `moved` blocks are useful for address changes within the configuration/state scope Terraform supports; they do not automatically move resources between two independent backend states in every case.
 
-## 14. Lỗi thường gặp và cách xử lý
+## 14. Common Issues and Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
-| --- | --- | --- |
-| Plan ở production đề xuất tạo lại toàn bộ resource | Đang dùng state rỗng, sai backend/key hoặc sai workspace. | Dừng apply; xác minh backend, workspace và state mapping. |
-| Dev và staging ghi đè state của nhau | Hai root module dùng chung state key. | Tách state identity và kiểm tra lại backend configuration. |
-| Chạy lệnh trong sai môi trường | Working directory hoặc `-var-file` không đúng. | In/kiểm tra root path, workspace, biến và provider identity trong pipeline. |
-| Module local thay đổi làm production đổi theo ngay | Root module dùng chung source path đang thay đổi. | Ghim revision hoặc phát hành module version để promote có kiểm soát. |
-| Staging và production lệch cấu hình không rõ lý do | Tệp biến, module version hoặc hotfix không được ghi nhận. | So sánh release record, input và plan theo từng môi trường. |
-| Credential dev có thể thay đổi production | Dùng chung role có quyền quá rộng. | Tách service identity và quyền backend/provider theo môi trường. |
-| Saved plan dev được dùng ở production | Pipeline không gắn artifact với environment. | Tạo plan riêng theo state, biến và provider của từng môi trường. |
-| Hai pipeline cùng thay đổi một state | Thiếu concurrency group hoặc backend locking. | Dùng chung concurrency key theo state và bật backend lock. |
-| Tách thư mục làm resource bị replacement | Resource address hoặc state mapping thay đổi. | Sao lưu state, lập kế hoạch migration và review plan trước apply. |
+| Symptom | Possible cause | Resolution |
+|---|---|---|
+| Production plan proposes recreating all resources | Using an empty state, wrong backend/key, or wrong workspace. | Stop apply; verify backend, workspace, and state mapping. |
+| Dev and staging overwrite each other's state | Two root modules share the same state key. | Separate state identities and recheck backend configuration. |
+| Running commands in the wrong environment | Wrong working directory or `-var-file`. | Print/verify root path, workspace, variables, and provider identity in the pipeline. |
+| Changing a local module immediately alters production | Root modules share a mutable local source path. | Pin revisions or publish module versions for controlled promotion. |
+| Staging and production diverge unexpectedly | Variable files, module versions, or hotfixes were not recorded. | Compare release records, inputs, and plans per environment. |
+| Dev credentials can modify production | Shared role with overly broad permissions. | Separate service identities and backend/provider permissions by environment. |
+| Dev saved plan used in production | Pipeline does not bind artifacts to environments. | Generate separate plans per environment's state, variables, and providers. |
+| Two pipelines modify one state concurrently | Missing concurrency group or backend locking. | Share a concurrency key per state and enable backend locking. |
+| Splitting directories triggers resource replacement | Resource address or state mapping changed. | Back up state, plan migration, and review plan before apply. |
 
-## 15. Quy trình vận hành theo môi trường
+## 15. Environment Operations Workflow
 
-1. **Chọn root module:** xác định thư mục đúng với môi trường cần triển khai.
-2. **Kiểm tra backend:** xác nhận state key/location và locking.
-3. **Kiểm tra workspace:** xác nhận workspace trong root module nếu có sử dụng.
-4. **Kiểm tra provider identity:** xác minh account/project, region và role thực tế.
-5. **Nạp biến:** sử dụng tệp biến đúng môi trường và secret store được bảo vệ.
-6. **Khởi tạo:** chạy `terraform init` với lock file theo quy trình dự án.
-7. **Kiểm tra cấu hình:** chạy fmt/validate và các kiểm tra tự động.
-8. **Tạo plan riêng:** lưu plan theo environment và commit cụ thể.
-9. **Review:** kiểm tra resource actions, drift, replacement, quota và bảo mật.
-10. **Approval:** yêu cầu mức phê duyệt phù hợp với môi trường.
-11. **Apply:** executor dùng đúng saved plan và credential riêng.
-12. **Xác minh:** kiểm tra state, output, health check và metric.
-13. **Ghi nhận:** lưu module version, commit, plan artifact, approval và kết quả triển khai.
+1. **Select root module:** identify the directory matching the target environment.
+2. **Verify backend:** confirm the state key/location and locking.
+3. **Verify workspace:** confirm the workspace in the root module if workspaces are used.
+4. **Verify provider identity:** verify the actual account/project, region, and role.
+5. **Load variables:** use the right environment variable file and protected secret store.
+6. **Initialize:** run `terraform init` with the lock file per project procedure.
+7. **Validate configuration:** run fmt/validate and automated checks.
+8. **Generate separate plan:** save the plan per environment and specific commit.
+9. **Review:** inspect resource actions, drift, replacements, quotas, and security.
+10. **Approval:** require an approval level matching the environment.
+11. **Apply:** executor uses the exact saved plan and dedicated credentials.
+12. **Verify:** check state, outputs, health checks, and metrics.
+13. **Record:** log module version, commit, plan artifact, approval, and deployment result.
 
-## 16. Checklist thiết kế thư mục và root module
+## 16. Directory and Root Module Design Checklist
 
-**Cấu trúc**
+**Structure**
 
-- Mỗi môi trường có root module rõ ràng chưa?
-- Logic dùng chung có được đóng gói thành child module không?
-- Có sao chép HCL quá nhiều giữa các môi trường không?
-- Các khác biệt có chủ đích được biểu diễn bằng input hoặc cấu hình riêng không?
+- Does each environment have a clear root module?
+- Is shared logic encapsulated in child modules?
+- Is there excessive HCL duplication across environments?
+- Are intentional differences expressed via inputs or dedicated configuration?
 
-**State và backend**
+**State and backend**
 
-- Mỗi môi trường có state identity riêng không?
-- Backend key/path và workspace có rõ ràng không?
-- State locking, encryption, backup và quyền truy cập đã được cấu hình chưa?
-- Có remote resource nào bị quản lý từ nhiều state không?
+- Does each environment have a distinct state identity?
+- Are backend keys/paths and workspaces clear?
+- Are state locking, encryption, backups, and access controls configured?
+- Is any remote resource managed by multiple states?
 
-**Provider và biến**
+**Providers and variables**
 
-- Provider target đúng account/project và region không?
-- Credential có được tách theo môi trường và least privilege không?
-- Tệp biến có đúng root module và không chứa secret được commit không?
-- Các giá trị quan trọng có được xác nhận trước plan/apply không?
+- Does the provider target the right account/project and region?
+- Are credentials separated by environment and least privilege?
+- Do variable files match the root module and contain no committed secrets?
+- Are critical values verified before plan/apply?
 
-**Release và CI/CD**
+**Release and CI/CD**
 
-- Module version/revision có được ghi nhận và promote có kiểm soát không?
-- Saved plan có được tạo riêng cho từng môi trường không?
-- Approval gate và executor identity có khác nhau theo mức rủi ro không?
-- Concurrency group có dựa trên state identity không?
-- Có post-deployment check và audit record không?
+- Are module versions/revisions tracked and promoted in a controlled manner?
+- Are saved plans generated separately for each environment?
+- Do approval gates and executor identities vary by risk level?
+- Are concurrency groups keyed by state identity?
+- Are post-deployment checks and audit records in place?
 
-## Kết luận
+## Conclusion
 
-Thư mục hoặc root module riêng giúp thể hiện ranh giới giữa dev, staging và production trong cấu hình Terraform. Khi kết hợp shared modules, backend/state riêng, provider identity và biến theo môi trường, nhóm có thể tái sử dụng logic mà vẫn kiểm soát độc lập việc triển khai. Cần giữ state identity rõ ràng, promote cùng module revision qua từng môi trường, tạo plan riêng cho mỗi state và bảo vệ quyền apply. Cấu trúc thư mục chỉ có ý nghĩa khi backend, credential, ownership và pipeline cũng được tách đúng phạm vi.
+Separate directories or root modules make the boundaries between dev, staging, and production explicit in Terraform configurations. By combining shared modules, separate backends/states, provider identities, and per-environment variables, teams can reuse logic while independently controlling deployments. Keep state identities clear, promote the same module revision across environments, generate separate plans for each state, and protect apply permissions. Directory structure is only meaningful when backends, credentials, ownership, and pipelines are likewise separated along the right scope.

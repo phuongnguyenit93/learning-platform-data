@@ -1,165 +1,165 @@
-# Xử lý tiến trình dừng, hệ điều hành dừng và thiết bị lỗi
+# Handling Process Crashes, OS Halts, and Device Failures
 
-Ứng dụng Java có thể ghi dữ liệu thành công rồi gặp sự cố ngay sau đó: tiến trình Java bị dừng, tiến trình cơ sở dữ liệu bị crash, hệ điều hành mất điện, hoặc ổ lưu trữ hỏng hoàn toàn. Các tình huống nghe giống nhau nhưng đòi hỏi **những cơ chế phục hồi khác nhau**. Một transaction đã **COMMIT** có thể sống sót qua việc khởi động lại DBMS nhờ nhật ký ghi trước; tuy nhiên, nhật ký nằm trên thiết bị đã hỏng cũng không tự cứu được dữ liệu nếu không có bản sao hoặc bản sao lưu ở nơi khác.
+A Java application can write data successfully and encounter a failure right afterward: the Java process stops, the database process crashes, the operating system loses power, or the storage drive fails completely. These scenarios sound alike yet require **different recovery mechanisms**. A `COMMIT`ted transaction can survive a DBMS restart thanks to write-ahead logs; however, logs sitting on a failed device cannot rescue data on their own without replicas or backups elsewhere.
 
-Đây là bài học thuộc chương **Độ bền dữ liệu** của mô-đun **DATA_PERSISTENCE_FUNDAMENTALS**. Trong ranh giới persistence của Java, độ bền liên quan trực tiếp đến giao dịch, xác nhận commit, lỗi kết nối, cách xử lý request lặp, backup, khôi phục và lựa chọn cấu hình hiệu năng. Các ví dụ kỹ thuật dưới đây dùng **PostgreSQL** khi cần minh họa rõ cơ chế; một số nguyên tắc tương tự tồn tại trong MySQL/InnoDB hoặc DBMS khác nhưng tên cấu hình và bảo đảm có thể khác.
+This lesson belongs to the **Data Durability** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module. Within Java’s persistence boundary, durability ties directly to transactions, commit acknowledgements, connection errors, duplicate request handling, backups, recovery, and performance configuration choices. Technical examples below use **PostgreSQL** when illustrating concrete mechanics; similar principles exist in MySQL/InnoDB or other DBMSs, though parameter names and guarantees may differ.
 
-## 1. Độ bền (durability) thực sự cam kết điều gì?
+## 1. What Does Durability Actually Promise?
 
-**Durability** là chữ **D** trong **ACID**: khi DBMS xác nhận một transaction đã commit theo cấu hình độ bền đã chọn, các thay đổi được ghi nhận phải tồn tại qua những loại lỗi mà cơ chế lưu trữ của hệ thống được thiết kế để chịu đựng.
+**Durability** is the **D** in **ACID**: when a DBMS acknowledges a transaction as committed under the chosen durability settings, recorded changes must survive the failure classes that the system’s storage architecture is designed to withstand.
 
-Câu hỏi quan trọng là **“tồn tại qua lỗi nào?”**, vì mức bảo đảm phụ thuộc:
+The crucial question is **"survive which failures?"**, because the guarantee level depends on:
 
-- DBMS có ghi nhật ký và xác nhận commit theo chế độ đồng bộ hay không.
-- Hệ điều hành và phần cứng lưu trữ có thực sự bảo đảm các lần yêu cầu ghi/flush hay không.
-- Lỗi chỉ làm mất bộ nhớ của một tiến trình, làm mất RAM của toàn máy, hay làm mất **cả phương tiện chứa dữ liệu**.
-- Dữ liệu có replica hoặc backup thuộc miền lỗi (failure domain) khác hay không.
-- Có sẵn nhật ký hoặc backup đủ mới, toàn vẹn và có thể khôi phục hay không.
+- Whether the DBMS logs and acknowledges commits synchronously.
+- Whether the operating system and storage hardware genuinely honor write/flush requests.
+- Whether the failure wipes only one process’s memory, the entire machine’s RAM, or **the storage media itself**.
+- Whether replicas or backups exist in an independent failure domain.
+- Whether sufficiently recent, intact, restorable logs or backups are available.
 
-Ví dụ: PostgreSQL với cơ chế flush WAL thông thường có thể phục hồi những transaction đã commit sau khi tiến trình database bị crash hoặc máy mất điện, **với giả định thiết bị ghi bền vững theo đúng các yêu cầu flush**. Nhưng một ổ đĩa vật lý hỏng không đọc được, chứa cả data file lẫn WAL, có thể khiến bản ghi trên ổ ấy mất; muốn khôi phục phải dùng bản sao/backup độc lập.
+For example, PostgreSQL with standard WAL flushing can recover committed transactions after a database process crash or machine power loss, **assuming devices persist durably according to flush commands**. Yet an unreadable physical drive holding both data files and WAL can lose records on that drive; recovery requires independent replicas or backups.
 
-**Durability khác availability:** sau khi crash, hệ thống có thể cần thời gian khởi động lại để đọc WAL và phục hồi trước khi truy vấn được. Dữ liệu có thể không mất, trong khi dịch vụ vẫn tạm thời gián đoạn.
+**Durability differs from availability:** after a crash, the system may take time on restart to read WAL and recover before serving queries. Zero data may be lost while service remains temporarily disrupted.
 
-## 2. Phân loại ba tầng sự cố
+## 2. Classifying Three Failure Tiers
 
-| Sự cố | Phần nào biến mất hoặc dừng? | Cơ chế xử lý chính | Điều không được tự suy ra |
+| Failure | What vanishes or stops? | Primary handling mechanism | What must not be assumed automatically |
 |---|---|---|---|
-| **Tiến trình ứng dụng Java dừng** | RAM của tiến trình, thread, connection phía client | DBMS giữ transaction đã commit; session chưa commit sẽ được kết thúc và rollback khi DB phát hiện ngắt kết nối | Không suy ra request đã thất bại nếu client chết ngay sau COMMIT |
-| **Tiến trình DBMS dừng bất ngờ** | Bộ nhớ riêng của DBMS; OS có thể vẫn chạy, dữ liệu đĩa còn | DBMS khởi động lại, kiểm tra trạng thái và **crash recovery bằng WAL/redo** | Không suy ra mọi giao dịch đang chạy đều đã commit |
-| **Hệ điều hành dừng/mất điện** | RAM và các bộ đệm chưa ghi bền vững của máy có thể mất | Khởi động máy, cơ chế WAL, fsync/flush và recovery của DBMS | Không suy ra mọi dữ liệu từng được ghi vào page cache đều sống sót |
-| **Thiết bị lưu trữ lỗi hoặc mất** | Một phần hoặc toàn bộ data file, WAL, filesystem có thể không đọc được | Chuyển sang bản sao còn tin cậy, khôi phục **backup + WAL archive/PITR**, thay phần cứng | WAL trên chính thiết bị đã mất không phải một bản backup |
+| **Java application process stops** | Process RAM, threads, client-side connections | DBMS preserves committed transactions; uncommitted sessions are terminated and rolled back when DB detects disconnect | Do not assume request failed if client died right after `COMMIT` |
+| **DBMS process stops unexpectedly** | DBMS private memory; OS may remain up, disk data remains | DBMS restarts, checks state, and runs **crash recovery via WAL/redo** | Do not assume all in-flight transactions committed |
+| **OS halts / power loss** | RAM and unsynced machine caches may be lost | Machine boots, DBMS WAL, `fsync`/flush, and recovery mechanisms | Do not assume all data written to page cache survived |
+| **Storage device fails or is lost** | Part or all of data files, WAL, filesystem may be unreadable | Switch to trusted replica, restore **backup + WAL archive/PITR**, replace hardware | WAL on the lost device itself is not a backup |
 
-Ba mức được nêu trong tiêu đề bài học là **tiến trình dừng, hệ điều hành dừng và thiết bị lỗi**. Trong mức “tiến trình”, cần phân biệt **tiến trình Java** với **tiến trình DBMS**: chỉ DBMS bị crash mới kích hoạt crash recovery của chính DBMS.
+The three tiers named in the lesson title are **process stops, OS halts, and device failures**. Within the "process" tier, distinguish the **Java process** from the **DBMS process**: only a DBMS crash triggers the DBMS’s own crash recovery.
 
-### 2.1. Khi ứng dụng Java bị dừng
+### 2.1. When the Java Application Stops
 
-Giả sử Java service gọi:
+Suppose a Java service executes:
 
 ~~~text
-BEGIN -> INSERT order -> COMMIT -> gửi HTTP response
+BEGIN -> INSERT order -> COMMIT -> send HTTP response
 ~~~
 
-Có bốn thời điểm khác nhau:
+There are four distinct moments:
 
-1. Java chết **trước khi gửi COMMIT**: transaction chưa xác nhận sẽ không được ghi nhận; phía DB cần kết thúc/rollback phiên chưa commit khi nhận ra kết nối đã mất.
-2. Java gửi COMMIT nhưng chết **trước khi nhận phản hồi**: DB có thể đã commit thành công hoặc chưa; phía ứng dụng **không biết kết quả chỉ từ sự cố tiến trình**.
-3. Java **đã nhận COMMIT thành công** rồi chết trước khi trả HTTP response: dữ liệu có thể đã commit, dù người dùng thấy lỗi/timeout.
-4. Java trả response thành công rồi chết: response không phải cơ chế lưu trữ; phải dựa vào bảo đảm commit đã được sử dụng trước đó.
+1. Java dies **before sending `COMMIT`**: the unconfirmed transaction is not persisted; the DB must terminate/roll back the uncommitted session once it detects the lost connection.
+2. Java sends `COMMIT` and dies **before receiving the reply**: the DB may or may not have committed; the application **cannot know the outcome from the process crash alone**.
+3. Java **already received `COMMIT` success** and dies before returning the HTTP response: data may already be committed even though the user sees an error/timeout.
+4. Java returns a successful response and dies: the response is not a storage mechanism; rely on the commit guarantee established beforehand.
 
-Vì vậy, **“request HTTP không nhận 200” không có nghĩa “transaction không được commit”**. Đây là một nguồn gây tạo đơn hàng hai lần nếu retry không có idempotency key.
+Thus, **"HTTP request did not receive 200" does not mean "transaction did not commit."** This is a classic source of duplicate orders when retrying without an idempotency key.
 
-### 2.2. Khi tiến trình DBMS bị crash
+### 2.2. When the DBMS Process Crashes
 
-DBMS có thể đã thay đổi trang dữ liệu trong **buffer pool**, nhưng chưa ghi tất cả trang đó vào data file trên ổ đĩa. Sau khi restart, DBMS đọc trạng thái checkpoint và nhật ký WAL để tái lập các thay đổi cần thiết, bảo đảm database trở lại trạng thái nhất quán.
+The DBMS may have modified data pages in its **buffer pool** without yet writing all of them to data files on disk. After restart, the DBMS reads checkpoint metadata and WAL logs to restore required changes, bringing the database back to a consistent state.
 
-Một số transaction đã commit được **redo** nếu dữ liệu trong trang chưa phản ánh đủ, còn transaction chưa được xác nhận commit không được trở thành thay đổi đã commit. Cách đánh dấu commit, quản lý rollback và phục hồi cụ thể khác nhau theo DBMS.
+Committed transactions are **redone** if data pages do not yet reflect them, while uncommitted transactions must not become committed changes. Exact commit marking, rollback management, and recovery details vary by DBMS.
 
-Trong mô hình PostgreSQL, cơ chế MVCC và WAL cho phép khôi phục trạng thái nhất quán mà không bắt buộc mọi dirty page đã được ghi xuống data file tại thời điểm COMMIT.
+In PostgreSQL’s model, MVCC and WAL allow restoring a consistent state without forcing every dirty page into data files at `COMMIT` time.
 
-### 2.3. Khi hệ điều hành hoặc toàn máy dừng
+### 2.3. When the Operating System or Whole Machine Halts
 
-Crash của OS, kernel panic hoặc mất điện nghiêm trọng hơn process crash vì **page cache của hệ điều hành và những dữ liệu chỉ còn trong RAM có thể biến mất**. Một lời gọi **write() thành công** thường chỉ chứng minh dữ liệu đã được chấp nhận vào các tầng bộ đệm thích hợp, không đủ để khẳng định dữ liệu tồn tại sau mất điện.
+An OS crash, kernel panic, or power loss is more severe than a process crash because **OS page cache and RAM-only data can vanish**. A **successful `write()`** normally proves only that data entered suitable buffer layers—insufficient to claim survival across power loss.
 
-DBMS dùng cơ chế flush/sync và bảo đảm thứ tự ghi để buộc nhật ký cần thiết đến lớp lưu trữ được coi là bền vững trước khi xác nhận commit, theo cấu hình độ bền đã chọn. Bảo đảm ấy còn phụ thuộc ổ đĩa, controller, hệ thống tệp, máy ảo và phần cứng **thực thi đúng yêu cầu flush**.
+DBMSs rely on flush/sync mechanisms and write-ordering guarantees to force required logs onto storage regarded as durable before acknowledging commit per chosen settings. That guarantee also depends on drives, controllers, filesystems, VMs, and hardware **faithfully executing flush requests**.
 
-### 2.4. Khi thiết bị lỗi
+### 2.4. When a Device Fails
 
-Tình huống này khác hẳn crash thông thường: hệ thống có thể không còn đọc được những byte cần thiết để phục hồi. Một ổ chứa cả WAL và data file bị hỏng có thể làm mất cả dữ liệu gốc lẫn nhật ký dùng để redo.
+This scenario differs fundamentally from ordinary crashes: the system may no longer be able to read the bytes needed to recover. A failed drive holding both WAL and data files can destroy both source data and the logs needed for redo.
 
-Khi đó cần **bản sao ở failure domain độc lập**, backup có thể restore, hoặc cơ chế replication/hạ tầng lưu trữ chịu lỗi được thiết kế phù hợp. Replication giảm thời gian gián đoạn và mất dữ liệu trong một số sự cố nhưng **không thay thế backup**, vì thao tác DELETE nhầm hoặc corruption logic có thể được sao chép sang replica.
+This requires **copies in an independent fault domain**, restorable backups, or properly engineered replication/fault-tolerant storage. Replication reduces downtime and data loss for certain failures, yet **does not replace backups**, since accidental `DELETE`s or logical corruption replicate too.
 
-## 3. Đường đi của một thay đổi: từ Java đến thiết bị
+## 3. Path of a Change: From Java to Device
 
-Một câu lệnh SQL không đi thẳng từ Java vào một ô “ổ cứng đã bền vững”. Có nhiều lớp:
+An SQL statement does not teleport from Java into a "durable hard drive cell." Multiple layers sit in between:
 
 ~~~text
 Java application
     |
     | JDBC PreparedStatement / transaction
     v
-DBMS: thực thi SQL, kiểm tra ràng buộc, sửa buffer trong RAM
+DBMS: execute SQL, check constraints, modify RAM buffers
     |
-    +--> WAL buffer (nhật ký các thay đổi cần thiết)
+    +--> WAL buffer (log of required changes)
     |         |
     |         +--> WAL file / OS cache
     |                   |
-    |                   +--> flush/sync đến tầng lưu trữ bền vững
+    |                   +--> flush/sync to durable storage layer
     |
     +--> Data buffer (dirty pages)
               |
-              +--> data files, thường ghi xuống sau qua background writer/checkpoint
+              +--> data files, usually written later via background writer/checkpoint
 
-COMMIT được xác nhận theo chế độ durability và điều kiện flush của DBMS.
+COMMIT is acknowledged per durability mode and DBMS flush conditions.
 ~~~
 
-**Write-Ahead Logging (WAL)** là nguyên tắc: thông tin nhật ký cần thiết để phục hồi một thay đổi phải được bảo đảm ghi trước khi trang dữ liệu liên quan được coi là ghi bền vững. Nó cho phép DBMS xác nhận commit mà không phải ngay lập tức ghi mọi trang dữ liệu bị thay đổi xuống data file.
+**Write-Ahead Logging (WAL)** is the rule: log records needed to recover a change must be ensured written before the corresponding data page is treated as durably saved. It lets the DBMS acknowledge commit without immediately writing every modified data page to data files.
 
-Để hiểu sức mạnh của WAL, cần tách ba trạng thái:
+To appreciate WAL’s role, separate three states:
 
-- **Đã thực thi trong bộ nhớ DB:** câu UPDATE đã thay đổi một trang trong buffer; mất RAM trước khi log đủ bền vững có thể khiến thay đổi ấy không tồn tại sau restart.
-- **WAL phục hồi cần thiết đã được flush:** DBMS có căn cứ để khôi phục sau crash theo cấu hình.
-- **Data page đã ghi ra file:** không bắt buộc phải xảy ra ngay tại COMMIT; checkpoint và background writer thực hiện dần.
+- **Executed in DB memory:** an `UPDATE` modified a page in the buffer; losing RAM before the log is durable can lose that change on restart.
+- **Required recovery WAL flushed:** the DBMS has the basis to recover after a crash per configuration.
+- **Data page written to file:** does not have to occur right at `COMMIT`; checkpoints and background writers handle it gradually.
 
-Đừng nhầm **WAL** với một hệ thống sao lưu độc lập. WAL là một phần của cơ chế đảm bảo nhất quán và phục hồi; nếu WAL cùng data bị mất, cần nguồn phục hồi ngoài thiết bị đó.
+Do not confuse **WAL** with an independent backup system. WAL is part of consistency and crash recovery; if both WAL and data are lost, recovery sources outside that device are required.
 
-## 4. Crash recovery: WAL, checkpoint và redo
+## 4. Crash Recovery: WAL, Checkpoints, and Redo
 
-Giả sử transaction T1 ghi dữ liệu và commit lúc 10:00:00. Trước lúc dirty page được ghi xuống data file, tiến trình DBMS chết lúc 10:00:01.
+Suppose transaction T1 writes data and commits at 10:00:00. Before its dirty page is written to the data file, the DBMS process dies at 10:00:01.
 
 ~~~text
-Trước crash:
-  WAL:      [ghi thay đổi T1][commit T1] ---- flush bền vững
-  Data file:          [trang còn phiên bản cũ]
-                             |
-                          DB crash
-                             |
-Khởi động lại:
-  Đọc checkpoint + WAL cần thiết
-  REDO các thay đổi đã có nhật ký hợp lệ
-  Thiết lập trạng thái transaction đúng
-  Database trở lại trạng thái nhất quán
+Before crash:
+  WAL:       [write T1 changes][commit T1] ---- durably flushed
+  Data file:            [page still holds old version]
+                               |
+                            DB crash
+                               |
+Restart:
+  Read checkpoint + required WAL
+  REDO changes with valid log records
+  Establish proper transaction statuses
+  Database returns to consistent state
 ~~~
 
-### 4.1. Checkpoint là gì?
+### 4.1. What Is a Checkpoint?
 
-**Checkpoint** giúp DBMS có một mốc phục hồi và giảm lượng WAL phải đọc lại khi restart. Nó đưa các trang dữ liệu phù hợp ra hệ thống lưu trữ và ghi nhận thông tin cần thiết để xác định điểm bắt đầu recovery.
+**Checkpoints** give the DBMS a recovery anchor and reduce how much WAL must be read on restart. They flush suitable data pages to storage and record info identifying where recovery begins.
 
-Checkpoint **không thay thế WAL** và không có nghĩa “mọi transaction chỉ bền vững khi checkpoint chạy”. Trong một cấu hình WAL đồng bộ đúng, transaction đã commit có thể được khôi phục nhờ WAL dù data page chưa kịp được checkpoint.
+Checkpoints **do not replace WAL** and do not mean "transactions become durable only when a checkpoint runs." Under a proper synchronous WAL setup, committed transactions recover from WAL even if dirty data pages have not yet been checkpointed.
 
-Đổi lại, checkpoint quá dồn dập có thể gây I/O tăng đột ngột; checkpoint thưa hơn có thể kéo dài lượng WAL cần replay và thời gian recovery. Cấu hình phải dựa trên tải thực tế và mục tiêu phục hồi.
+In return, overly frequent checkpoints can cause I/O spikes, while sparser checkpoints increase WAL replay volume and recovery duration. Tune based on real workload and recovery targets.
 
-### 4.2. Redo khác rollback khi xử lý crash
+### 4.2. Redo Differs from Rollback During Crash Recovery
 
-- **Redo:** tái áp dụng các thay đổi đã được WAL ghi nhận cần thiết để database nhất quán và phản ánh commit đã bền vững.
-- **Rollback/loại bỏ transaction chưa commit:** đảm bảo công việc dang dở không bị coi như đã commit.
+- **Redo:** re-apply changes recorded in WAL needed for database consistency and reflecting durable commits.
+- **Rollback / discarding uncommitted transactions:** ensure unfinished work is never treated as committed.
 
-Không nên hiểu một cách cơ học rằng DBMS luôn chạy một câu lệnh SQL **ROLLBACK** cho từng transaction trước crash. Cách xử lý phụ thuộc kiến trúc phục hồi, MVCC và metadata transaction. Đối với PostgreSQL, tính hiển thị theo trạng thái commit và phục hồi WAL cùng đảm bảo transaction chưa commit không hiển thị như dữ liệu đã xác nhận.
+Do not assume mechanically that a DBMS runs an SQL `ROLLBACK` statement for every pre-crash transaction. Handling depends on recovery architecture, MVCC, and transaction metadata. In PostgreSQL, commit-status visibility and WAL recovery together ensure uncommitted transactions never appear as confirmed data.
 
-### 4.3. Vì sao có “torn page”?
+### 4.3. Why Do “Torn Pages” Happen?
 
-Trang dữ liệu DB thường lớn hơn đơn vị ghi nguyên tử thực tế của phần cứng. Nếu mất điện khi đang ghi một trang, một phần trang có thể là dữ liệu mới, phần còn lại là dữ liệu cũ (**torn page**). Đây không đơn thuần là “thiếu một transaction” mà có thể làm trang mất tính toàn vẹn.
+A DB data page is often larger than the hardware’s actual atomic write unit. If power fails while writing a page, part of the page may contain new data and the rest old data (**torn page**). This is not simply "missing one transaction," as it can break page integrity.
 
-PostgreSQL có cơ chế **full_page_writes**: trong những điều kiện nhất định, WAL chứa ảnh trang đầy đủ để giúp khôi phục khi có nguy cơ ghi trang không trọn vẹn. Điều đó bổ trợ WAL và giả định I/O đáng tin, chứ không bảo vệ trước việc toàn bộ thiết bị chứa WAL/data bị mất.
+PostgreSQL uses **`full_page_writes`**: under specific conditions, WAL carries full-page images to enable recovery when partial page writes risk corruption. This complements WAL and assumes reliable I/O; it does not protect against losing the entire device storing WAL and data.
 
-## 5. Sự khác biệt giữa write, flush, fsync và COMMIT
+## 5. Differences Among `write`, `flush`, `fsync`, and `COMMIT`
 
-Một hiểu lầm thường gặp: **lệnh INSERT trả thành công** đồng nghĩa dữ liệu đã bền vững sau mất điện.
+A common misconception: **an `INSERT` statement returning success** means data survives power loss.
 
-| Khái niệm | Điều có thể hiểu | Giới hạn |
+| Concept | What can be understood | Limitations |
 |---|---|---|
-| **SQL INSERT/UPDATE thành công** | DBMS đã xử lý câu lệnh trong transaction hiện tại | Nếu transaction chưa COMMIT, có thể bị rollback |
-| **write vào file/OS cache** | Hệ điều hành đã nhận dữ liệu ở lớp đệm | Dữ liệu có thể chưa đến thiết bị bền vững |
-| **fsync/fdatasync/flush theo hệ quản trị** | Yêu cầu hệ lưu trữ làm bền vững dữ liệu cần thiết | Phụ thuộc OS/driver/controller/thiết bị thực hiện đúng cam kết |
-| **COMMIT trả thành công** | Transaction được DBMS xác nhận theo cấu hình commit hiện hành | Một số chế độ ưu tiên hiệu năng có thể chấp nhận mất giao dịch mới commit khi crash |
-| **Backup đã hoàn tất và kiểm tra restore** | Có nguồn phục hồi độc lập tại điểm backup | Không nhất thiết chứa mọi transaction sau thời điểm backup |
+| **SQL `INSERT`/`UPDATE` succeeds** | DBMS processed the statement in the current transaction | If transaction has not `COMMIT`ted, it can still roll back |
+| **`write` to file/OS cache** | OS accepted data into a buffer layer | Data may not have reached durable devices yet |
+| **`fsync`/`fdatasync`/DBMS flush** | Requests the storage stack to persist required data | Depends on OS/driver/controller/device honoring guarantees |
+| **`COMMIT` returns success** | Transaction acknowledged by DBMS per active commit settings | Performance-oriented modes may risk losing recent commits on crash |
+| **Backup completed and restore-tested** | Independent recovery source exists at backup time | Does not necessarily hold transactions after the backup point |
 
-Khi dùng PostgreSQL với **fsync=on** và **synchronous_commit=on** trong cấu hình local bình thường, backend đợi WAL commit cần thiết được flush theo cơ chế bền vững trước khi trả COMMIT thành công. Điều này bảo vệ các transaction đã xác nhận trước nhiều loại process/OS crash **nếu phần cứng và tầng lưu trữ tuân thủ các yêu cầu ghi bền vững**.
+When using PostgreSQL with **`fsync=on`** and **`synchronous_commit=on`** in normal local configurations, the backend waits for required commit WAL to flush durably before returning `COMMIT` success. This protects acknowledged transactions across many process/OS crashes **provided hardware and storage layers honor durable write requests**.
 
-Nếu bật chế độ ghi không đồng bộ, cần chấp nhận một cửa sổ mất các transaction mới được báo commit khi hệ thống crash. Đó là một đánh đổi có chủ đích giữa độ trễ ghi và độ bền, không phải một chi tiết “DB sẽ tự lo”.
+If asynchronous commit modes are enabled, you must accept a window where recently acknowledged commits can disappear on crash. That is a deliberate latency-versus-durability trade-off, not a detail the "DB handles automatically."
 
-## 6. Những cấu hình PostgreSQL liên quan
+## 6. Related PostgreSQL Settings
 
-Có thể đọc cấu hình hiện tại bằng các câu lệnh chỉ đọc:
+Current configuration can be inspected with read-only commands:
 
 ~~~sql
 SHOW fsync;
@@ -169,52 +169,52 @@ SHOW wal_level;
 SHOW archive_mode;
 ~~~
 
-### 6.1. fsync
+### 6.1. `fsync`
 
-Với **fsync=on**, PostgreSQL yêu cầu hệ điều hành flush dữ liệu và WAL tại các điểm cần thiết để bảo vệ tính bền vững và nhất quán sau crash. Đây là cấu hình cơ bản của hệ thống production sử dụng lưu trữ có bảo đảm.
+With **`fsync=on`**, PostgreSQL instructs the OS to flush data and WAL at required points to protect post-crash durability and consistency. This is the baseline configuration for production systems using reliable storage.
 
-**Tắt fsync** có thể làm tăng hiệu năng benchmark nhưng trong trường hợp OS crash hoặc mất điện có thể gây **mất hoặc hỏng dữ liệu ở mức không phục hồi được chỉ bằng WAL hiện có**. Vì vậy, không dùng **fsync=off** như một mẹo tăng tốc cho dữ liệu production quan trọng.
+**Disabling `fsync`** can boost benchmark numbers yet during an OS crash or power loss can cause **data loss or corruption unrecoverable using existing WAL alone**. Never use **`fsync=off`** as a speedup trick for critical production data.
 
-### 6.2. synchronous_commit
+### 6.2. `synchronous_commit`
 
-**synchronous_commit** điều khiển mức đợi của COMMIT đối với việc ghi WAL; các chế độ cụ thể còn tương tác với cấu hình replication đồng bộ.
+**`synchronous_commit`** controls how long `COMMIT` waits on WAL writing; specific modes also interact with synchronous replication configuration.
 
-- Với cấu hình thông thường **on**, local WAL liên quan transaction được flush theo mức đảm bảo của DBMS trước khi xác nhận commit.
-- Với **off**, PostgreSQL có thể trả commit trước khi WAL được flush bền vững. Nếu server/OS crash trong cửa sổ đó, một số transaction đã được báo commit có thể **biến mất sau recovery**, dù PostgreSQL vẫn thiết kế để không làm hỏng cấu trúc database khi fsync còn được bật.
-- Khi dùng **synchronous replication**, các chế độ như **remote_write**, **remote_apply** và **on** có ý nghĩa xác nhận khác nhau trên standby. Không suy luận chỉ từ tên “on” rằng mọi replica đã apply và hiển thị dữ liệu.
+- In standard **`on`** mode, local transaction WAL is flushed per DBMS guarantees before acknowledging commit.
+- With **`off`**, PostgreSQL can return commit before WAL is durably flushed. If server/OS crashes during that window, recently reported commits may **vanish after recovery**, even though PostgreSQL still aims to preserve structural database consistency while `fsync` remains enabled.
+- With **synchronous replication**, modes like **`remote_write`**, **`remote_apply`**, and **`on`** carry different standby confirmation semantics. Never infer solely from the name `on` that every replica has applied and made the data visible.
 
-Không nên tự ý hạ synchronous_commit cho dữ liệu thanh toán, số dư hoặc nghiệp vụ không chấp nhận mất transaction đã xác nhận. Một số thao tác tạm thời có thể chấp nhận rủi ro, nhưng cần ghi rõ RPO và chính sách nghiệp vụ.
+Do not arbitrarily lower `synchronous_commit` for payments, balances, or workflows where losing acknowledged transactions is unacceptable. Temporary/regenerable operations may accept that risk, provided RPO and business policies explicitly document it.
 
-### 6.3. full_page_writes
+### 6.3. `full_page_writes`
 
-**full_page_writes=on** giúp PostgreSQL phục hồi trong tình huống ghi trang bị xé sau crash. Tắt cấu hình này chỉ vì muốn ít WAL hơn có thể gia tăng nguy cơ mất tính nhất quán khi thiết bị không bảo đảm ghi trang nguyên tử.
+**`full_page_writes=on`** helps PostgreSQL recover when pages are torn after a crash. Disabling it merely for smaller WAL increases consistency risks when storage does not guarantee atomic page writes.
 
-Cấu hình đúng không khắc phục ổ lưu trữ **báo đã flush nhưng thực tế vẫn giữ dữ liệu trong cache dễ mất điện**. Cần xem hệ thống tệp, RAID/controller, ổ đĩa, SAN/cloud volume và cơ chế bảo vệ điện năng.
+Proper DB settings cannot fix storage that **reports flushed while keeping data in volatile cache**. Audit the filesystem, RAID/controller, drives, SAN/cloud volumes, and power protection.
 
-### 6.4. WAL archive và wal_level
+### 6.4. WAL Archiving and `wal_level`
 
-**wal_level**, **archive_mode** và cấu hình archive liên quan đến việc cung cấp WAL cho phục hồi/replication. **archive_mode=on** một mình **chưa đủ** để có PITR: phải có cơ chế archive hoạt động, lưu WAL an toàn, kết hợp base backup phù hợp và phải kiểm thử quy trình restore.
+**`wal_level`**, **`archive_mode`**, and archive settings govern supplying WAL for recovery/replication. **`archive_mode=on`** alone **is insufficient** for PITR: a working archiving mechanism, safe WAL retention, matching base backups, and tested restore procedures are all required.
 
-Cũng cần phân biệt **crash recovery sau restart** với **point-in-time recovery (PITR)**: crash recovery dùng WAL cục bộ để đưa một database đang có trở lại trạng thái nhất quán; PITR thường phục hồi từ base backup rồi replay WAL đã lưu để quay tới thời điểm hoặc LSN mong muốn.
+Also distinguish **crash recovery on restart** from **point-in-time recovery (PITR)**: crash recovery uses local WAL to bring an existing database back to consistency; PITR typically restores from a base backup and replays archived WAL up to a target time or LSN.
 
-## 7. Mất thiết bị: vì sao WAL và RAID chưa đủ?
+## 7. Device Failure: Why WAL and RAID Are Not Enough
 
-Giả sử data file, WAL và các bản backup đều nằm trên **cùng một ổ**. Ổ hỏng hoàn toàn. Không còn byte để đọc WAL, không còn dữ liệu gốc để áp dụng WAL, cũng không còn backup để restore.
+Suppose data files, WAL, and backups all sit on **the same drive**. That drive fails completely. No bytes remain to read WAL, no base data remains to apply WAL onto, and no backup remains to restore.
 
 ~~~text
-Cấu hình có điểm lỗi chung:
+Configuration with single point of failure:
 
-  [Ổ X]
+  [Drive X]
     ├── Database data files
     ├── Local WAL
-    └── Backup cùng ổ
+    └── Backups on same drive
                |
-          Ổ X hỏng
+          Drive X fails
                |
-      Mất cả dữ liệu và nguồn phục hồi
+      Both data and recovery sources lost
 ~~~
 
-Một thiết kế có nhiều lớp giảm rủi ro:
+A layered risk-reduction design:
 
 ~~~text
              PostgreSQL Primary
@@ -222,47 +222,47 @@ Một thiết kế có nhiều lớp giảm rủi ro:
           +---------+----------+
           |                    |
    Standby/replica       Base backups
-  miền lỗi độc lập       nơi lưu độc lập
-                               |
+  independent fault      independent storage
+      domain                   |
                         Archived WAL
-                       kèm retention
+                       with retention
                                |
-                       Restore/PITR test
+                       Restore/PITR tests
 ~~~
 
-**Replica**: giữ bản sao tương đối mới, có thể giảm thời gian chuyển dịch vụ sang máy khác khi primary lỗi. Nhưng replica có thể bị chậm, mất kết nối hoặc nhận DELETE nhầm từ primary. Cơ chế replication đồng bộ có thể giảm cửa sổ mất dữ liệu, song failover và bảo đảm RPO cụ thể còn phụ thuộc kiến trúc.
+**Replicas:** hold a relatively recent copy, shortening failover downtime when the primary fails. Yet replicas can lag, disconnect, or receive accidental `DELETE`s from the primary. Synchronous replication narrows the data-loss window, while exact failover behavior and RPO still depend on architecture.
 
-**RAID**: có thể chịu được một số lỗi ổ đĩa và tăng availability. RAID **không** thay thế backup: không chống được xóa nhầm, lỗi phần mềm hoặc nhiều ổ bị mất ngoài ngưỡng chịu lỗi.
+**RAID:** tolerates certain drive failures and improves availability. RAID **does not** replace backups: it cannot undo accidental deletions, software bugs, or multi-drive failures beyond its tolerance threshold.
 
-**Backup độc lập**: giúp phục hồi sau mất thiết bị, sai thao tác, lỗi phần mềm hoặc hỏng dữ liệu. Backup cần tách failure domain, chính sách lưu giữ, phân quyền, kiểm tra tính toàn vẹn và **diễn tập restore**.
+**Independent backups:** enable recovery after device loss, operator error, software bugs, or data corruption. Backups need separate fault domains, retention policies, access isolation, integrity checks, and **restore drills**.
 
-**Bảo vệ trước ransomware/lỗi quản trị:** nếu cùng tài khoản có thể xóa cả DB và backup, một sự cố hoặc sai thao tác có thể phá tất cả bản sao. Cân nhắc storage bất biến/không cho sửa và tài khoản backup riêng theo mức độ quan trọng của hệ thống.
+**Protecting against ransomware/admin mistakes:** if one account can delete both DB and backups, an incident or mistake can wipe all copies. Consider immutable storage and isolated backup credentials matching system criticality.
 
-## 8. Khái niệm RPO và RTO khi phục hồi
+## 8. RPO and RTO in Recovery
 
-Hai mục tiêu cần được thống nhất với nghiệp vụ trước khi chọn kiến trúc:
+Two targets must be agreed upon with stakeholders before choosing an architecture:
 
-- **RPO — Recovery Point Objective:** lượng dữ liệu hoặc khoảng thời gian mất dữ liệu tối đa có thể chấp nhận khi phục hồi.
-- **RTO — Recovery Time Objective:** thời gian tối đa nghiệp vụ chấp nhận để phục hồi dịch vụ.
+- **RPO — Recovery Point Objective:** maximum acceptable data loss (amount or time span) upon recovery.
+- **RTO — Recovery Time Objective:** maximum acceptable duration to restore service.
 
-Ví dụ:
+Examples:
 
-| Mô hình vận hành | RPO có thể đạt | RTO có thể đạt | Ràng buộc |
+| Operational model | Achievable RPO | Achievable RTO | Constraints |
 |---|---|---|---|
-| Chỉ một máy DB, WAL local | Có thể bảo vệ commit qua crash của máy theo cấu hình, nhưng mất thiết bị có thể mất tất cả | Tùy restart/recovery; khi hỏng máy có thể kéo dài | Không có bản sao độc lập |
-| Backup mỗi đêm, chưa lưu liên tục WAL archive | Có thể mất thay đổi từ lần backup cuối đến lúc lỗi | Tải bản backup + restore có thể tốn thời gian | Cần kiểm thử khả năng phục hồi và kiểm tra backup hợp lệ |
-| Base backup + WAL archive liên tục cho PITR | Có thể phục hồi gần thời điểm mong muốn trong giới hạn WAL đã archive | Tùy dung lượng backup và lượng WAL replay | WAL chưa kịp archive có thể mất; archive phải toàn vẹn |
-| Replica ở failure domain khác | RPO/RTO phụ thuộc replication lag, kiểu đồng bộ và quy trình failover | Có thể rút ngắn so với restore lớn | Không thay thế backup hoặc bảo vệ lỗi logic |
+| Single DB host, local WAL | Protects commits across host crashes per config, yet device loss can lose everything | Depends on restart/recovery; hardware loss can take long | No independent copy |
+| Nightly backups, no continuous WAL archiving | May lose changes since last backup until failure | Downloading backup + restoring can be slow | Must test recoverability and verify valid backups |
+| Base backup + continuous WAL archive for PITR | Can restore close to target time within archived WAL bounds | Depends on backup size and WAL replay volume | Unarchived WAL may be lost; archive must be intact |
+| Replica in another fault domain | RPO/RTO depend on lag, sync mode, and failover workflow | Can be shorter than large restores | Does not replace backups or guard against logic bugs |
 
-Các dòng trên là **mô tả định tính**, không phải SLA tự động. Không thể hứa “RPO=0” chỉ vì có một standby hoặc chỉ vì đặt **synchronous_commit=on** trên primary. Cần mô tả chính xác commit được xác nhận ở đâu, replication đồng bộ tới mức nào và failover xử lý các trường hợp mất liên lạc ra sao.
+These rows are **qualitative descriptions**, not automatic SLAs. Never promise "RPO=0" simply because a standby exists or `synchronous_commit=on` is set on the primary. State precisely where commits are acknowledged, how far replication is synchronous, and how failover handles network partitions.
 
-Nếu nghiệp vụ yêu cầu **RPO nhỏ hơn 5 phút**, chỉ backup mỗi đêm có thể không đáp ứng. Nếu yêu cầu **RTO dưới 10 phút**, phải kiểm tra quy trình failover và startup thay vì giả định restore bản backup lớn sẽ đủ nhanh.
+If the business demands **RPO under 5 minutes**, nightly backups alone fail to qualify. If **RTO under 10 minutes** is required, test failover and startup times rather than assuming restoring a huge backup will finish fast enough.
 
-## 9. Kịch bản ứng dụng Java: COMMIT thành công nhưng client bị dừng
+## 9. Java Application Scenario: `COMMIT` Succeeds but Client Crashes
 
-Một API tạo đơn hàng nhận **request_id** từ client. Đơn được chèn vào DB, ứng dụng gọi **commit()**, nhưng JVM bị dừng trước khi trả HTTP response. Khi client gửi lại, cần tránh tạo đơn thứ hai.
+An order-creation API receives **`request_id`** from the client. The order is inserted into the DB and the app calls **`commit()`**, yet the JVM stops before sending the HTTP response. When the client retries, creating a second order must be avoided.
 
-### 9.1. Thiết kế schema hỗ trợ idempotency
+### 9.1. Schema Design Supporting Idempotency
 
 ~~~sql
 CREATE TABLE order_requests (
@@ -274,9 +274,9 @@ CREATE TABLE order_requests (
 );
 ~~~
 
-**request_id** là khóa duy nhất của một yêu cầu nghiệp vụ; client dùng **cùng request_id** khi gửi lại cùng yêu cầu, không tạo mã mới mỗi lần gặp timeout. Dữ liệu ở hàng phải bao gồm đủ thông tin để đối chiếu các tham số nghiệp vụ; không được coi cùng một mã mà khác customer/amount là cùng một yêu cầu hợp lệ.
+**`request_id`** is the unique key of a business request; the client reuses the **same `request_id`** when retrying the same request instead of minting a new ID on every timeout. The row stores enough details to validate business parameters; never treat the same key with a different customer or amount as the same valid request.
 
-Ví dụ truy vấn đối soát:
+Example reconciliation query:
 
 ~~~sql
 SELECT customer_id, amount, status, created_at
@@ -284,11 +284,11 @@ FROM order_requests
 WHERE request_id = ?;
 ~~~
 
-Ký hiệu **?** là placeholder của JDBC, không phải cú pháp thực thi trực tiếp trong trình SQL console.
+The **`?`** symbol is a JDBC parameter placeholder, not literal SQL console syntax.
 
-### 9.2. Mẫu JDBC: nhận biết kết quả commit không rõ
+### 9.2. JDBC Pattern: Detecting Ambiguous Commit Outcomes
 
-Đoạn Java sau minh họa tách lỗi xảy ra **trước** lúc gửi COMMIT và lỗi xảy ra **trong** lúc gọi COMMIT. Mã giả định service sở hữu một Connection mới do DataSource cấp và dùng PostgreSQL/JDBC 4.x.
+The Java snippet below separates failures **before** calling `COMMIT` from failures **during** `COMMIT`. It assumes the service acquires a fresh `Connection` from a `DataSource` and targets PostgreSQL/JDBC 4.x.
 
 ~~~java
 import java.math.BigDecimal;
@@ -310,12 +310,12 @@ public final class DurableOrderService {
         if (requestId == null || requestId.isBlank()
                 || customerId <= 0 || amount == null
                 || amount.signum() <= 0) {
-            throw new IllegalArgumentException("Thông tin đơn hàng không hợp lệ");
+            throw new IllegalArgumentException("Invalid order information");
         }
 
         try (Connection connection = dataSource.getConnection()) {
             if (!connection.getAutoCommit()) {
-                throw new SQLException("Connection đã ở trong transaction khác");
+                throw new SQLException("Connection already in another transaction");
             }
             connection.setAutoCommit(false);
 
@@ -330,7 +330,7 @@ public final class DurableOrderService {
                     insert.setLong(2, customerId);
                     insert.setBigDecimal(3, amount);
                     if (insert.executeUpdate() != 1) {
-                        throw new SQLException("Không lưu được đơn hàng");
+                        throw new SQLException("Failed to save order");
                     }
                 }
 
@@ -339,11 +339,11 @@ public final class DurableOrderService {
                 transactionEnded = true;
             } catch (SQLException failure) {
                 if (commitAttempted) {
-                    // COMMIT đã được gọi; có thể DB đã commit rồi mất phản hồi.
-                    // Không tự kết luận rollback sẽ hủy được giao dịch.
-                    // Tầng gọi cần đối soát bằng requestId trên connection mới.
+                    // COMMIT was called; DB may have committed and lost the reply.
+                    // Do not assume rollback can cancel the transaction.
+                    // Caller must reconcile via requestId on a fresh connection.
                     throw new CommitOutcomeUnknownException(
-                            "Không xác định kết quả COMMIT của " + requestId,
+                            "Unknown COMMIT outcome for " + requestId,
                             failure);
                 }
 
@@ -358,8 +358,8 @@ public final class DurableOrderService {
                 if (transactionEnded) {
                     connection.setAutoCommit(true);
                 }
-                // Nếu commit/rollback chưa rõ trạng thái, KHÔNG tự ý bật
-                // autoCommit. Pool/driver phải dọn hoặc loại connection này.
+                // If commit/rollback state is unclear, do NOT reset
+                // autoCommit. Pool/driver must clean or evict this connection.
             }
         }
     }
@@ -373,13 +373,13 @@ public final class DurableOrderService {
 }
 ~~~
 
-**Diễn giải:** một lỗi ngay trong **executeUpdate()** được xử lý bằng rollback. Nếu lỗi phát sinh **trong connection.commit()**, mã chuyển sang trạng thái **không xác định**, vì có thể commit đã hoàn tất ở server nhưng phản hồi bị mất. Đóng connection là việc dọn tài nguyên; ứng dụng vẫn phải cấu hình connection pool/driver để rollback hoặc loại bỏ connection có transaction chưa rõ trạng thái. Nếu bước đóng/khôi phục cấu hình gặp lỗi thì cần giữ log/nguyên nhân và coi kết nối không an toàn để tái sử dụng.
+**Explanation:** an error inside **`executeUpdate()`** is handled by rollback. If an error occurs **inside `connection.commit()`**, the code enters an **ambiguous** state because commit may have finished on the server while the response was lost. Closing the connection handles resource cleanup; the application must still configure its connection pool/driver to roll back or evict connections with indeterminate transaction state. If closing or restoring settings fails, preserve logs/causes and treat the connection as unsafe to reuse.
 
-Ví dụ không giải quyết mọi nhánh retry và UNIQUE conflict; phần đó thuộc giao thức idempotency của toàn hệ thống. Nếu client gửi lại cùng requestId và gặp **unique violation**, có thể tra hàng đã commit để xác minh customer_id, amount, status và trả lại kết quả cũ nếu khớp; nếu dữ liệu khác nhau thì báo xung đột nghiệp vụ. Không retry bằng **requestId mới** để “né” ràng buộc duy nhất.
+This example does not solve every retry and UNIQUE-conflict branch; that belongs to the system-wide idempotency protocol. If a client retries the same `requestId` and hits a **unique violation**, inspect the committed row to confirm `customer_id`, `amount`, and `status`, returning the prior outcome if matching or reporting a business conflict if mismatched. Never retry with a **new `requestId`** to "dodge" the unique constraint.
 
-### 9.3. Hai truy vấn đối soát
+### 9.3. Two Reconciliation Queries
 
-Một service có thể dùng connection mới để kiểm tra:
+A service can use a new connection to check:
 
 ~~~sql
 SELECT customer_id, amount, status
@@ -387,17 +387,17 @@ FROM order_requests
 WHERE request_id = ?;
 ~~~
 
-- **Có hàng và dữ liệu khớp:** DB có bằng chứng transaction đã commit; có thể trả kết quả tương ứng.
-- **Có hàng nhưng dữ liệu khác:** khóa đã được sử dụng cho yêu cầu khác; trả lỗi xung đột.
-- **Chưa thấy hàng:** chưa đủ để khẳng định chắc chắn yêu cầu cũ không thể commit nếu có transaction đang tiến hành hoặc replica còn trễ; cần phối hợp với trạng thái server, ràng buộc UNIQUE trên primary, timeout và chính sách đối soát đã thiết kế.
+- **Row exists and matches:** DB has proof the transaction committed; return the corresponding outcome.
+- **Row exists with different data:** key was reused for a different request; return conflict error.
+- **No row seen yet:** insufficient to prove the earlier request can never commit if a transaction is still running or a replica lags; coordinate with server status, primary UNIQUE constraints, timeouts, and reconciliation policies.
 
-Khi đối soát, nên ưu tiên đọc **nguồn có thẩm quyền** (primary hoặc chế độ đọc có bảo đảm phù hợp); nếu đọc replica bất đồng bộ, có thể chưa nhìn thấy transaction mới commit.
+When reconciling, read from the **authoritative source** (primary or a guaranteed zero-lag read path); reading a lagging asynchronous replica can miss recently committed transactions.
 
-## 10. Kiểm tra sức khỏe và quan sát PostgreSQL
+## 10. Health Checks and Observing PostgreSQL
 
-Các câu lệnh sau có tính chất **đọc trạng thái**, phục vụ người vận hành có quyền phù hợp.
+The following commands are **read-only status queries** for operators with appropriate permissions.
 
-Kiểm tra cấu hình durability cơ bản:
+Check baseline durability settings:
 
 ~~~sql
 SHOW fsync;
@@ -406,13 +406,13 @@ SHOW full_page_writes;
 SHOW archive_mode;
 ~~~
 
-Kiểm tra PostgreSQL đang ở vai trò primary hay standby phục hồi:
+Check whether PostgreSQL is acting as primary or standby in recovery:
 
 ~~~sql
 SELECT pg_is_in_recovery() AS is_in_recovery;
 ~~~
 
-Theo dõi số giao dịch commit/rollback ở mức database:
+Monitor database-level transaction commits/rollbacks:
 
 ~~~sql
 SELECT datname, xact_commit, xact_rollback, deadlocks
@@ -420,9 +420,9 @@ FROM pg_stat_database
 WHERE datname = current_database();
 ~~~
 
-**xact_commit** là một chỉ số thống kê về transaction commit, không phải phép kiểm tra tất cả commit đã bền vững trên mọi thiết bị. Nó cũng không thay thế thử nghiệm failover hoặc khôi phục.
+**`xact_commit`** is a statistic of committed transactions, not verification that all commits are durable across all hardware. Nor does it replace failover or restore testing.
 
-Kiểm tra trạng thái archive WAL tổng quát (khi hệ thống dùng WAL archiving):
+Check overall WAL archiving status (when WAL archiving is enabled):
 
 ~~~sql
 SELECT archived_count,
@@ -434,94 +434,94 @@ SELECT archived_count,
 FROM pg_stat_archiver;
 ~~~
 
-Nếu **failed_count** tăng, hoặc **last_archived_time** không theo kịp lưu lượng WAL khi hệ thống có transaction ghi thường xuyên, cần chẩn đoán pipeline lưu trữ WAL. Nhưng sự vắng mặt của WAL archive mới **không tự chứng minh lỗi** nếu database không tạo segment mới hoặc archive đang được tắt. Phải quan sát cùng tốc độ tạo WAL và cấu hình archive.
+If **`failed_count`** increases, or **`last_archived_time`** lags behind WAL traffic during active writes, diagnose the WAL archiving pipeline. Conversely, the absence of newly archived WAL **does not prove failure** if the database generated no new segments or archiving is off. Always correlate with WAL generation rates and archive config.
 
-### 10.1. Những dấu hiệu cần cảnh báo
+### 10.1. Warning Signals
 
-- Đĩa gần hết dung lượng, đặc biệt vùng lưu WAL.
-- I/O latency tăng cao, flush/fsync mất thời gian bất thường.
-- Process DB thường xuyên restart hoặc thông báo crash recovery kéo dài.
-- WAL archive lỗi lặp lại, khoảng trống backup hoặc retention không đáp ứng PITR.
-- Replica lag tăng hoặc standby không thể theo kịp primary.
-- Backup không chạy, backup lỗi, hoặc lâu không có **restore test** thành công.
-- Số request Java trả lỗi sau COMMIT tăng, tạo nhiều tình huống phải đối soát.
+- Disk nearly full, especially volumes holding WAL.
+- Rising I/O latency, unusually slow flush/`fsync` durations.
+- Frequent DB process restarts or lengthy crash recovery logs.
+- Repeated WAL archive failures, backup gaps, or retention failing PITR needs.
+- Growing replica lag or standbys unable to keep up with the primary.
+- Missed/failing backups, or long periods without a successful **restore test**.
+- Rising Java errors right after `COMMIT`, generating many reconciliation cases.
 
-Hệ thống quan sát cần thu thập metric, log DB và log ứng dụng với **correlation_id/request_id**. Tránh ghi mật khẩu, token, thông tin thanh toán nhạy cảm hay payload cá nhân không cần thiết.
+Observability should collect metrics, DB logs, and application logs tagged with **`correlation_id`/`request_id`**. Avoid logging passwords, tokens, sensitive payment info, or unnecessary personal payloads.
 
-## 11. Quy trình phục hồi theo từng kiểu lỗi
+## 11. Recovery Procedures per Failure Type
 
-### 11.1. Tiến trình Java dừng
+### 11.1. Java Process Stops
 
-1. Kiểm tra service còn instance khác hay không, restart ứng dụng bằng quy trình bình thường.
-2. Xác định các request có phản hồi bị gián đoạn, đặc biệt quanh COMMIT.
-3. Đối soát theo **request_id/operation_id** trên DB; tránh gửi lại không có idempotency.
-4. Kiểm tra trạng thái pool, connection và transaction đang mở; DB sẽ xử lý phiên bị ngắt khi phát hiện connection kết thúc.
-5. Đảm bảo outbox/event liên quan được gửi dựa trên dữ liệu đã commit, tránh phát hai lần.
+1. Check if other service instances remain healthy; restart the application via normal procedures.
+2. Identify requests with interrupted responses, especially around `COMMIT`.
+3. Reconcile via **`request_id`/`operation_id`** against the DB; avoid non-idempotent retries.
+4. Check pool, connection, and open-transaction status; the DB cleans up broken sessions once disconnect is detected.
+5. Ensure related outbox/events dispatch from committed state without duplicate publishing.
 
-### 11.2. Tiến trình DBMS dừng hoặc OS crash
+### 11.2. DBMS Process Stops or OS Crashes
 
-1. Kiểm tra thiết bị và filesystem còn hoạt động an toàn, không có dấu hiệu hỏng phần cứng.
-2. Khởi động DBMS theo quy trình vận hành; theo dõi **recovery log**, WAL replay và trạng thái sẵn sàng.
-3. Không bỏ qua cảnh báo thiếu WAL hoặc yêu cầu phục hồi đặc biệt; một khởi động lại thành công không thay thế việc kiểm tra tính toàn vẹn.
-4. Chạy truy vấn kiểm tra nghiệp vụ sau recovery: số dư, đơn hàng, ràng buộc khóa chính, dữ liệu quan trọng.
-5. Ứng dụng xử lý lỗi kết nối theo policy; giao dịch trước crash chưa được xác nhận cần đối soát, nhất là nếu COMMIT outcome không rõ.
-6. Ghi nhận thời gian khôi phục thực tế để so với RTO đã đặt ra.
+1. Verify storage devices and filesystems operate cleanly with no hardware fault indicators.
+2. Start the DBMS per operational runbooks; inspect **recovery logs**, WAL replay, and readiness.
+3. Never ignore missing-WAL warnings or special recovery prompts; starting up cleanly does not replace integrity verification.
+4. Run post-recovery business sanity checks: balances, orders, primary keys, critical invariants.
+5. Handle application connection errors per policy; transactions unconfirmed prior to crash require reconciliation, especially when `COMMIT` outcomes are unclear.
+6. Record actual recovery time to compare against RTO targets.
 
-### 11.3. Thiết bị lưu trữ lỗi hoặc database không thể đọc dữ liệu
+### 11.3. Storage Device Failure or Database Cannot Read Data
 
-1. **Khoanh vùng sự cố:** xác định đĩa/volume nào mất, dữ liệu và WAL còn ở đâu, replica/backup nào độc lập.
-2. **Tránh làm hỏng nguồn phục hồi:** không tự ý ghi đè file dữ liệu lỗi hoặc thao tác khiến các bản backup còn tốt bị xóa.
-3. Chọn phương án phù hợp với RPO/RTO: failover sang standby tin cậy hoặc **restore backup và WAL/PITR**.
-4. Kiểm tra độ toàn vẹn của backup, WAL liên tục, thứ tự replay và điểm phục hồi mục tiêu; ghi nhận transaction có thể bị mất.
-5. Kiểm chứng nghiệp vụ sau khi hệ thống phục vụ trở lại, đối soát những thao tác ở cửa sổ gián đoạn với hệ thống bên ngoài.
-6. Sau sự cố, khắc phục nguyên nhân phần cứng, storage và cập nhật quy trình backup, monitoring, cảnh báo.
+1. **Isolate the incident:** determine which disks/volumes were lost, where data and WAL remain, and which replicas/backups are independent.
+2. **Protect recovery sources:** never overwrite damaged data files impulsively or run actions that wipe surviving backups.
+3. Select the path matching RPO/RTO: fail over to a trusted standby or **restore backup + WAL/PITR**.
+4. Verify backup integrity, continuous WAL chain, replay ordering, and target recovery point; document potentially lost transactions.
+5. Verify business invariants once service resumes, reconciling gap-window operations with external systems.
+6. Afterward, remediate hardware/storage root causes and update backup, monitoring, and alerting processes.
 
-**Không phát lệnh “reset WAL” hoặc xóa file nhật ký để ép DB khởi động chỉ vì startup thất bại**. Các thao tác cứu dữ liệu ở cấp storage cần chuyên gia vận hành đánh giá trên bản sao được bảo vệ; bỏ WAL có thể làm database không nhất quán và mất cơ hội khôi phục đúng.
+**Never issue "reset WAL" or delete log files to force a DB to start just because startup failed.** Storage-level data salvage needs specialist evaluation on protected copies; discarding WAL can leave the database inconsistent and destroy clean recovery paths.
 
-## 12. Backup, WAL archive và diễn tập restore
+## 12. Backups, WAL Archives, and Restore Drills
 
-Một backup chưa được restore thành công **chưa chứng minh** có thể cứu dữ liệu khi hỏng thiết bị. Kế hoạch phục hồi nên nêu:
+An untested backup **has not proven** it can rescue data when a device fails. Recovery plans should specify:
 
-- **Base backup toàn vẹn:** thu thập data theo công cụ phù hợp, có metadata/thời điểm và kiểm tra tính hợp lệ.
-- **WAL cần thiết cho khôi phục:** lưu liên tục và bảo đảm không thiếu các segment cần để replay tới điểm mục tiêu.
-- **Vị trí độc lập:** không đặt tất cả backup trên cùng ổ, cùng máy hoặc cùng quyền quản trị dễ bị xóa đồng loạt.
-- **Retention:** giữ bản backup và WAL đủ dài theo yêu cầu RPO, yêu cầu pháp lý và kế hoạch phục hồi.
-- **Mã hóa và phân quyền:** backup cũng chứa dữ liệu thật; cần bảo vệ truy cập và khóa mã hóa.
-- **Tài liệu restore:** nêu máy đích, thứ tự bước, credentials, cấu hình cần thiết và cách kiểm thử.
-- **Restore drill định kỳ:** phục hồi vào môi trường riêng, xác nhận database mở được, chạy kiểm tra dữ liệu và đo RTO/RPO thực tế.
+- **Consistent base backups:** collected with suitable tools, carrying metadata/timestamps and validity checks.
+- **WAL needed for recovery:** archived continuously, ensuring no gaps exist to replay to the target point.
+- **Independent location:** never keep all backups on the same drive, host, or under the same administrative credentials vulnerable to simultaneous deletion.
+- **Retention:** retain backups and WAL long enough for RPO, legal requirements, and recovery plans.
+- **Encryption and access control:** backups hold real data; protect access and encryption keys.
+- **Restore runbook:** specify target hosts, step order, credentials, needed configs, and validation checks.
+- **Periodic restore drills:** restore into an isolated environment, verify DB startup, run data validations, and measure actual RTO/RPO.
 
-### 12.1. PITR làm được và không làm được gì?
+### 12.1. What Can and Cannot PITR Do?
 
-**Point-in-Time Recovery (PITR)** có thể khôi phục database từ một base backup hợp lệ, sau đó replay chuỗi WAL đủ liên tục tới một mốc trước lỗi logic, ví dụ trước khi ai đó xóa nhầm hàng.
+**Point-in-Time Recovery (PITR)** restores a database from a valid base backup and replays a continuous WAL chain up to a point prior to a logical error, such as before an accidental deletion.
 
-Tuy nhiên:
+However:
 
-- PITR chỉ tới được mốc mà backup và WAL sẵn có cho phép.
-- WAL archive bị trễ hoặc thiếu segment có thể giới hạn thời điểm phục hồi.
-- Phục hồi toàn database về quá khứ có thể làm mất những transaction hợp lệ sau mốc đó; cần kế hoạch đối soát hoặc khôi phục riêng đối tượng tùy nghiệp vụ.
-- PITR không tự phục hồi những hiệu ứng đã xảy ra **ngoài DB**, như thanh toán đã thực hiện hoặc email đã gửi.
+- PITR can reach only points supported by available backups and WAL.
+- Lagging WAL archives or missing segments restrict recoverable timestamps.
+- Rolling back an entire database to the past loses valid transactions after that point; plan reconciliation or selective object recovery depending on business needs.
+- PITR does not automatically revert side effects **outside the DB**, such as captured payments or sent emails.
 
-Vì vậy, cùng với WAL và backup, hệ thống nghiệp vụ cần có **mã yêu cầu**, log kiểm toán phù hợp và cơ chế đối chiếu với hệ thống ngoài.
+Therefore, alongside WAL and backups, business systems need **request IDs**, proper audit logs, and external reconciliation mechanisms.
 
-## 13. Kiểm thử sự cố một cách có kiểm soát
+## 13. Controlled Failure Testing
 
-Không nên đợi mất điện hoặc hỏng ổ thật để lần đầu biết ứng dụng có phục hồi được không. Một kế hoạch kiểm thử có thể dùng môi trường **staging tách biệt, dữ liệu giả và backup được bảo vệ**.
+Never wait for real power loss or disk death to discover whether your application recovers. A test plan can use an **isolated staging environment, synthetic data, and protected backups**.
 
-| Kịch bản | Điều muốn kiểm tra | Bằng chứng đạt |
+| Scenario | What to verify | Passing evidence |
 |---|---|---|
-| Dừng tiến trình Java trước COMMIT | Request chưa commit không thành dữ liệu đã hoàn tất | Không xuất hiện bản ghi đã commit không hợp lệ |
-| Dừng Java ngay sau khi gửi COMMIT | Client không tạo nghiệp vụ trùng khi gửi lại | Đối soát idempotency key trả đúng một tác dụng |
-| Dừng DBMS đột ngột trên staging | DB khởi động lại bằng crash recovery | Dữ liệu đã commit hợp lệ còn; dữ liệu chưa commit không hiển thị |
-| Mô phỏng OS/power loss bằng hạ tầng test được thiết kế | Xác minh flush và recovery trên nền tảng thực tế | Startup và kiểm tra dữ liệu đạt, không hứa chắc nếu storage không hỗ trợ mô phỏng |
-| Mất volume/ổ dữ liệu thử nghiệm | Phục hồi từ replica/backup độc lập | DB phục hồi trên môi trường mới, có đo RPO/RTO |
-| Mất một đoạn WAL archive giả lập | Xác định giới hạn của PITR và cảnh báo | Quy trình nhận ra gap và không báo restore thành công sai |
-| Restore backup gần nhất | Kiểm tra backup đọc được và thao tác phục hồi đầy đủ | DB mở được, kiểm tra ràng buộc/ứng dụng thành công |
+| Kill Java process before `COMMIT` | Uncommitted request does not persist as completed data | No invalid committed records appear |
+| Kill Java right after sending `COMMIT` | Client retry does not produce duplicate business actions | Idempotency key reconciliation yields exactly one effect |
+| Abruptly kill DBMS in staging | DB starts via crash recovery | Valid committed data remains; uncommitted data stays invisible |
+| Simulate OS/power loss using purpose-built test infra | Verify flush and recovery on realistic stack | Clean startup and data checks; make no guarantees if storage cannot simulate it |
+| Destroy test data volume/drive | Restore from independent replica/backup | DB recovers in new environment, with RPO/RTO measured |
+| Simulate missing WAL archive segment | Determine PITR limits and alerting | Workflow detects gap and refuses to falsely report restore success |
+| Restore latest backup | Verify readability and full restore workflow | DB opens, constraint/app checks succeed |
 
-**Nguyên tắc an toàn:** không chạy thử kill DB hay mô phỏng phá storage trên production. Nếu thử nghiệm liên quan I/O nguy hiểm, phải cô lập môi trường và xác nhận có đường phục hồi cho chính môi trường test.
+**Safety rule:** never test killing DBs or breaking storage in production. For risky I/O experiments, isolate the environment and confirm recoverability for the test environment itself.
 
-### 13.1. Bài thử nhỏ về durability logic
+### 13.1. Small Lab Test on Durability Logic
 
-Trong staging, có thể tạo bảng ghi nhận request_id và trạng thái đã commit:
+In staging, create a table tracking `request_id` and committed status:
 
 ~~~sql
 CREATE TABLE durability_probe (
@@ -536,7 +536,7 @@ VALUES ('probe-001', 'committed sample');
 COMMIT;
 ~~~
 
-Sau khi staging database được restart theo quy trình test, kiểm tra:
+After restarting the staging database per test procedure, query:
 
 ~~~sql
 SELECT request_id, note
@@ -544,77 +544,77 @@ FROM durability_probe
 WHERE request_id = 'probe-001';
 ~~~
 
-Việc bản ghi xuất hiện sau **một lần restart bình thường** chỉ chứng minh một kịch bản cụ thể; không chứng minh khả năng chống mọi lỗi thiết bị hoặc lỗi phần cứng. Cần kết hợp fault injection được kiểm soát và diễn tập restore để đánh giá mục tiêu thực tế.
+Seeing the row after **one normal restart** proves only that single scenario; it does not prove immunity to all device or hardware failures. Combine controlled fault injection and restore drills to evaluate real targets.
 
-## 14. Sai lầm thường gặp
+## 14. Common Mistakes
 
-| Hiểu nhầm | Giải thích chính xác |
+| Misconception | Accurate explanation |
 |---|---|
-| “SQL INSERT thành công nghĩa là tồn tại qua mất điện.” | Nếu chưa commit hoặc chế độ WAL/flush chưa đáp ứng, không có bảo đảm đó. |
-| “COMMIT trả thành công chứng minh mọi replica đã có dữ liệu.” | Phụ thuộc cấu hình đồng bộ và mức xác nhận của replication. |
-| “Java timeout là database rollback.” | Kết quả COMMIT có thể đã xảy ra; cần idempotency và đối soát. |
-| “WAL chính là backup.” | WAL cục bộ phục vụ recovery; mất cùng thiết bị thì có thể mất cả WAL. |
-| “Có RAID thì không cần backup.” | RAID không chống xóa nhầm, lỗi logic hoặc mất nhiều thiết bị. |
-| “Checkpoint chạy mới làm transaction bền vững.” | WAL được flush đúng cách cho phép redo commit trước khi dirty page được checkpoint. |
-| “fsync chỉ ảnh hưởng tốc độ, tắt cũng không sao.” | Tắt fsync có thể khiến dữ liệu mất/hỏng không thể recovery sau OS crash. |
-| “Replica sẽ chống được xóa dữ liệu nhầm.” | DELETE hợp lệ hoặc lỗi ứng dụng thường được nhân bản sang replica. |
-| “Backup hiện trạng tốt vì job trả success.” | Phải kiểm thử restore và xác thực dữ liệu. |
-| “Data file còn thì WAL hỏng không ảnh hưởng.” | DB có thể không khôi phục được trạng thái nhất quán; phải đánh giá recovery. |
-| “Restart DBMS thành công nghĩa là API không cần xử lý request lặp.” | Client có thể chưa biết transaction đã commit; phải xử lý retry an toàn. |
-| “RPO bằng 0 và RTO gần 0 chỉ cần một máy DB.” | Không thể suy ra mục tiêu đó từ một máy; cần kiến trúc và kiểm thử đáp ứng rõ ràng. |
+| “SQL `INSERT` succeeded means it survives power loss.” | Without commit and compliant WAL/flush modes, no such guarantee holds. |
+| “`COMMIT` returned success proves every replica has the data.” | Depends on sync configuration and replication acknowledgement level. |
+| “Java timeout means the database rolled back.” | `COMMIT` may already have executed; idempotency and reconciliation are required. |
+| “WAL is a backup.” | Local WAL serves crash recovery; losing the device can wipe the WAL too. |
+| “With RAID, backups are unnecessary.” | RAID does not guard against accidental deletion, logic bugs, or multi-drive loss beyond limits. |
+| “Transactions only become durable when a checkpoint runs.” | Properly flushed WAL enables redo of commits before dirty pages checkpoint. |
+| “`fsync` only affects speed, safe to turn off.” | Disabling `fsync` risks unrecoverable loss or corruption after OS crash. |
+| “Replicas prevent accidental data deletion.” | Legitimate `DELETE`s or app bugs normally replicate to replicas. |
+| “Backups are good because the job returned success.” | Must run restore tests and validate data. |
+| “If data files survive, corrupted WAL does not matter.” | DB may fail to recover consistency; assess recovery explicitly. |
+| “Successful DBMS restart means the API doesn’t need retry handling.” | Clients may not know whether transactions committed; handle retries safely. |
+| “RPO=0 and near-zero RTO need only one DB server.” | Such targets cannot be claimed from a single host; require explicit architecture and testing. |
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-Check Exercises
 
-### Bài 1 — Tiến trình Java bị dừng
+### Exercise 1 — Java Process Stopped
 
-API gọi **commit()** cho đơn hàng 1001. JVM chết trước khi trả response. Client gửi lại cùng yêu cầu. Tại sao không được chèn một đơn mới với request_id mới ngay lập tức?
+The API calls **`commit()`** for order 1001. The JVM dies before sending the response. The client resends the same request. Why must a new order not be inserted immediately under a new `request_id`?
 
-**Gợi ý:** giao dịch đầu có thể đã commit. Dùng request_id ổn định để tra trạng thái và áp dụng giao thức idempotent nhằm tránh ghi kép.
+**Hint:** the first transaction may have committed. Use a stable `request_id` to look up state and apply an idempotent protocol to avoid double writes.
 
-### Bài 2 — Process crash với dirty page
+### Exercise 2 — Process Crash with Dirty Pages
 
-Một transaction đã commit, WAL cần thiết được flush an toàn nhưng dirty page chưa được ghi vào data file. Tiến trình DBMS crash. Cơ chế nào có thể phục hồi thay đổi?
+A transaction committed, required WAL flushed safely, yet dirty pages were not yet written to data files. The DBMS process crashes. Which mechanism recovers the changes?
 
-**Gợi ý:** crash recovery dùng WAL đã bền vững và checkpoint để redo, nên commit không cần đợi ghi mọi dirty page xuống data file.
+**Hint:** crash recovery uses durable WAL and checkpoints to redo, so commit need not wait for every dirty page to hit data files.
 
-### Bài 3 — OS crash và dữ liệu trong cache
+### Exercise 3 — OS Crash and Cached Data
 
-DBMS đã gọi write vào file WAL nhưng chưa hoàn tất flush theo bảo đảm bền vững. Máy mất điện. Có thể khẳng định transaction ấy tồn tại sau restart không?
+The DBMS called `write` on the WAL file without completing durable sync flushes. The machine loses power. Can we assert that transaction survives restart?
 
-**Gợi ý:** không. Dữ liệu có thể chỉ nằm trong RAM/OS cache. Cần cấu hình fsync/flush phù hợp và storage thật sự tuân thủ.
+**Hint:** no. Data may remain solely in RAM/OS cache. Proper `fsync`/flush settings and compliant storage are required.
 
-### Bài 4 — Mất thiết bị
+### Exercise 4 — Device Failure
 
-Ổ duy nhất chứa data, WAL và backup bị hỏng. WAL có thể tự phục hồi dữ liệu không?
+The single drive storing data, WAL, and backups fails. Can WAL recover the data on its own?
 
-**Gợi ý:** không có nguồn WAL/data để đọc. Cần backup hoặc replica ở failure domain độc lập; mọi nguồn phục hồi trên cùng ổ đều có thể mất.
+**Hint:** no WAL/data source remains readable. Backups or replicas in an independent failure domain are required; every recovery source on the same drive can be lost together.
 
-### Bài 5 — Thiết kế RPO/RTO
+### Exercise 5 — Designing RPO/RTO
 
-Hệ thống có yêu cầu **RPO tối đa 5 phút** và **RTO tối đa 15 phút**, nhưng chỉ chạy backup mỗi 24 giờ. Thiết kế này có đủ không?
+A system requires **maximum RPO of 5 minutes** and **maximum RTO of 15 minutes**, yet runs backups only once every 24 hours. Is this design sufficient?
 
-**Gợi ý:** không đủ để bảo đảm RPO; cần cơ chế ghi nhận dữ liệu ngoài đĩa hỏng, như WAL archive/replica có cấu hình đáp ứng. RTO phải đo qua restore/failover thực nghiệm.
+**Hint:** insufficient to meet RPO; off-disk capture like properly configured WAL archiving/replicas is required. RTO must be measured via real restore/failover drills.
 
-### Bài 6 — synchronous_commit
+### Exercise 6 — `synchronous_commit`
 
-Một bảng dữ liệu tạm chấp nhận mất vài transaction mới nhất, nhưng hệ thống thanh toán không chấp nhận mất giao dịch được xác nhận. Có nên bật synchronous_commit=off cho toàn database?
+A scratch table tolerates losing a few latest transactions, while a payment system tolerates zero loss of acknowledged transactions. Should `synchronous_commit=off` be enabled database-wide?
 
-**Gợi ý:** không nên áp dụng chung khi nghiệp vụ có yêu cầu độ bền khác nhau. Phải chọn chính sách theo nghiệp vụ và hiểu mất dữ liệu đã báo commit là rủi ro có thật với chế độ off.
+**Hint:** do not apply uniformly when business workloads differ in durability needs. Select policies per workload and recognize losing reported commits is a real risk under `off`.
 
-### Bài 7 — Backup và replica
+### Exercise 7 — Backups and Replicas
 
-Sau khi một lệnh DELETE nhầm được commit, replica cũng đã nhận DELETE. Có thể chỉ failover sang replica để lấy lại hàng đã xóa không?
+After a mistaken `DELETE` commits, the replica has also received the `DELETE`. Can simply failing over to the replica bring back the deleted rows?
 
-**Gợi ý:** thông thường không, vì replica đã sao chép thay đổi. Cần backup/PITR hoặc cơ chế lịch sử phù hợp, rồi đối soát những thay đổi hợp lệ sau thời điểm phục hồi.
+**Hint:** normally no, because the replica replicated the change. Backups/PITR or historical recovery mechanisms are needed, followed by reconciling valid post-recovery-point changes.
 
-### Bài 8 — Kết quả COMMIT không rõ
+### Exercise 8 — Ambiguous `COMMIT` Outcome
 
-Ứng dụng Java bắt SQLException đúng lúc commit, sau đó gọi rollback thành công. Có được kết luận giao dịch chắc chắn chưa commit không?
+A Java app catches `SQLException` right at commit and then calls `rollback` successfully. Can it conclude the transaction definitely did not commit?
 
-**Gợi ý:** không. Nếu DB đã commit trước khi phản hồi bị mất, rollback sau đó không thể hoàn tác commit đã xảy ra; phải đối soát trên nguồn dữ liệu có thẩm quyền.
+**Hint:** no. If the DB committed before the reply was lost, a subsequent rollback cannot undo an already committed transaction; reconcile against the authoritative data source.
 
-## 16. Ghi nhớ và áp dụng
+## 16. Takeaways and Application
 
-**Tiến trình dừng** thường đòi hỏi khởi động lại và đối soát transaction chưa rõ kết quả. **Hệ điều hành dừng hoặc mất điện** đòi hỏi WAL, flush/fsync, checkpoint và recovery hoạt động đúng, cùng phần cứng lưu trữ tuân thủ bảo đảm ghi. **Thiết bị lỗi hoặc mất** đòi hỏi nguồn phục hồi ở failure domain độc lập như replica phù hợp hoặc backup có thể restore, có thể kết hợp WAL archive/PITR.
+**Process stops** typically require restarts and reconciling ambiguous transactions. **OS halts or power loss** require properly functioning WAL, flush/`fsync`, checkpoints, and recovery, alongside storage hardware honoring write guarantees. **Device failures or losses** require recovery sources in independent failure domains such as suitable replicas or restorable backups, potentially paired with WAL archives/PITR.
 
-Trong Java, lớp persistence phải coi COMMIT là ranh giới dữ liệu và **không suy ra thành bại chỉ từ HTTP timeout hoặc mất kết nối**. Thiết kế request_id/idempotency, quản lý transaction rõ ràng, quan sát lỗi recovery và đối soát nghiệp vụ khi kết quả chưa xác định. Về vận hành, hãy quy đổi yêu cầu độ bền thành **RPO/RTO**, theo dõi backup/WAL/replica, và diễn tập khôi phục để xác nhận hệ thống thật sự có thể quay lại trạng thái đúng sau sự cố.
+In Java, the persistence layer must treat `COMMIT` as a data boundary and **never infer success or failure solely from HTTP timeouts or broken connections**. Design `request_id`/idempotency, manage transactions explicitly, monitor recovery errors, and reconcile ambiguous outcomes. Operationally, translate durability needs into **RPO/RTO**, monitor backups/WAL/replicas, and run recovery drills to prove the system truly restores to a valid state after failure.

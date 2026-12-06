@@ -1,18 +1,18 @@
-# Thay đổi không gian tên javax.persistence sang jakarta.persistence trong mã cũ
+# Migrating Legacy Code from javax.persistence to jakarta.persistence
 
-Khi nâng cấp một ứng dụng Hibernate/JPA cũ lên nền tảng Jakarta, thay đổi dễ thấy nhất là package của Persistence API chuyển từ `javax.persistence` sang `jakarta.persistence`. Ví dụ, annotation `@Entity` trước đây được import từ `javax.persistence.Entity`; với Jakarta Persistence, nó đến từ `jakarta.persistence.Entity`.
+When upgrading a legacy Hibernate/JPA application to the Jakarta platform, the most visible change is that the Persistence API package moves from `javax.persistence` to `jakarta.persistence`. For example, the `@Entity` annotation was previously imported from `javax.persistence.Entity`; with Jakarta Persistence, it comes from `jakarta.persistence.Entity`.
 
-Đây không chỉ là đổi tên cho đẹp. Hai package tạo ra **hai tập kiểu Java khác nhau**. Một entity được biên dịch với `javax.persistence.Entity` không trở thành Jakarta entity chỉ vì runtime có Hibernate mới. Provider Jakarta tìm annotation `jakarta.persistence.Entity`, trong khi bytecode cũ vẫn tham chiếu `javax.persistence.Entity`.
+This is not merely a cosmetic rename. The two packages define **two different sets of Java types**. An entity compiled against `javax.persistence.Entity` does not become a Jakarta entity just because a newer Hibernate is present at runtime. A Jakarta provider looks for the `jakarta.persistence.Entity` annotation, while old bytecode still references `javax.persistence.Entity`.
 
-Vì vậy, migration cần đồng bộ source imports, dependency graph, XML descriptors, property names và các thư viện tích hợp. Cũng cần phân biệt các package Java vẫn thuộc Java SE, chẳng hạn `javax.sql` hoặc `javax.naming`, để không thay thế hàng loạt một cách máy móc.
+Therefore, migration requires synchronizing source imports, the dependency graph, XML descriptors, property names, and integration libraries. You must also distinguish Java packages that remain part of Java SE, such as `javax.sql` or `javax.naming`, so you do not replace everything blindly.
 
-Bài thuộc chương **Nâng cấp và tương thích** của module *Data Persistence Relational Access ORM Hibernate*. Trọng tâm là di chuyển mã cũ từ Java EE/JPA namespace sang Jakarta Persistence khi nâng cấp Hibernate và framework liên quan.
+This lesson belongs to the **Upgrade and Compatibility** chapter of the *Data Persistence Relational Access ORM Hibernate* module. The focus is on migrating legacy code from the Java EE/JPA namespace to Jakarta Persistence when upgrading Hibernate and related frameworks.
 
-## 1. Vì sao namespace thay đổi?
+## 1. Why Did the Namespace Change?
 
-Trong các phiên bản Java EE trước đây, nhiều specification APIs dùng package bắt đầu bằng `javax.*`. Sau quá trình chuyển Java EE sang Eclipse Foundation, nền tảng được đổi tên thành Jakarta EE.
+In earlier Java EE releases, many specification APIs used packages starting with `javax.*`. After transferring Java EE to the Eclipse Foundation, the platform was renamed Jakarta EE.
 
-Từ **Jakarta EE 9**, các API thuộc Jakarta EE được chuyển sang namespace `jakarta.*`. Jakarta Persistence là một trong các specification thực hiện thay đổi này:
+Starting with **Jakarta EE 9**, Jakarta EE APIs moved to the `jakarta.*` namespace. Jakarta Persistence is one of the specifications that made this change:
 
 ~~~text
 Java EE / JPA 2.x:
@@ -26,62 +26,62 @@ Jakarta EE / Jakarta Persistence 3.x:
   jakarta.persistence.Persistence
 ~~~
 
-Tên class/interface thường được giữ nguyên, nhưng package thay đổi. Trong Java, package là một phần của binary name. Vì thế:
+Class/interface names generally remained the same, while the package changed. In Java, the package is part of the binary name. Thus:
 
 ~~~text
 javax.persistence.Entity
 jakarta.persistence.Entity
 ~~~
 
-là hai kiểu khác nhau, không phải alias của nhau.
+are two distinct types, not aliases of each other.
 
-### Tác động đến ứng dụng
+### Impact on the Application
 
-- Source code cũ cần cập nhật imports.
-- Bytecode cũ cần được biên dịch lại với Jakarta API.
-- Dependencies phải cung cấp đúng Jakarta API version.
-- Hibernate/JPA provider phải hỗ trợ namespace mới.
-- XML descriptors phải dùng schema/namespace phù hợp.
-- Các integration libraries và annotation processors phải tương thích.
-- Một số JPA property names có prefix mới.
+- Legacy source code needs updated imports.
+- Legacy bytecode must be recompiled against the Jakarta API.
+- Dependencies must provide the right Jakarta API version.
+- The Hibernate/JPA provider must support the new namespace.
+- XML descriptors must use the matching schema/namespace.
+- Integration libraries and annotation processors must be compatible.
+- Some JPA property names have a new prefix.
 
-**Chỉ đổi imports mà giữ nguyên Hibernate 5/JPA 2 dependencies sẽ không tạo ra migration hoàn chỉnh.**
+**Changing only imports while keeping Hibernate 5/JPA 2 dependencies will not produce a complete migration.**
 
-## 2. Mốc phiên bản cần hiểu
+## 2. Version Milestones to Understand
 
-| Stack cũ | Stack Jakarta |
+| Legacy stack | Jakarta stack |
 | --- | --- |
-| Java EE 8 | Jakarta EE 8 vẫn giữ namespace javax |
-| JPA 2.2 | Jakarta Persistence 3.0 trở lên |
+| Java EE 8 | Jakarta EE 8 still keeps the `javax` namespace |
+| JPA 2.2 | Jakarta Persistence 3.0 and later |
 | `javax.persistence.*` | `jakarta.persistence.*` |
 | Hibernate ORM 5.x | Hibernate ORM 6.x/7.x |
-| Spring Framework 5 / Spring Boot 2 | Spring Framework 6 / Spring Boot 3 trở lên |
+| Spring Framework 5 / Spring Boot 2 | Spring Framework 6 / Spring Boot 3 and later |
 | Java EE-era integrations | Jakarta-compatible integrations |
 
-Điểm dễ nhầm: **Jakarta EE 8 vẫn dùng namespace javax**. Việc chuyển package bắt đầu với Jakarta EE 9. Vì vậy, tên “Jakarta EE” không tự động có nghĩa ứng dụng đã dùng `jakarta.*`.
+A common point of confusion: **Jakarta EE 8 still uses the `javax` namespace**. The package move started with Jakarta EE 9. Thus, the name "Jakarta EE" does not automatically mean the application already uses `jakarta.*`.
 
-Hibernate ORM 6 là bước chuyển quan trọng sang Jakarta Persistence. Hibernate 5.6 vẫn thuộc thế hệ JPA 2.2/`javax.persistence`. Các minor versions của Hibernate 6/7 có thể hỗ trợ những phiên bản Jakarta Persistence khác nhau; hãy đối chiếu compatibility matrix và BOM của target stack.
+Hibernate ORM 6 is a major step to Jakarta Persistence. Hibernate 5.6 still belongs to the JPA 2.2/`javax.persistence` generation. Minor versions of Hibernate 6/7 may support different Jakarta Persistence versions; check the compatibility matrix and BOM of the target stack.
 
-### Không nâng cấp chỉ một thư viện
+### Do Not Upgrade Only One Library
 
-Một ứng dụng thường có cả:
+An application typically includes all of:
 
 - JDK.
-- Spring Boot/Spring Framework hoặc Jakarta EE application server.
+- Spring Boot/Spring Framework or Jakarta EE application server.
 - Hibernate ORM.
 - Jakarta Persistence API.
 - JTA/transaction manager.
 - Bean Validation/Hibernate Validator.
-- Servlet/JAX-RS/CDI nếu có.
+- Servlet/JAX-RS/CDI if applicable.
 - JDBC driver.
 - JPA metamodel generator.
-- QueryDSL, Envers, Search, auditing và các integration libraries.
+- QueryDSL, Envers, Search, auditing, and integration libraries.
 
-Những thành phần này cần cùng một hệ namespace. Nâng Hibernate nhưng để validation hoặc transaction integration cũ có thể tạo compile errors hoặc runtime linkage errors.
+These components must share the same namespace ecosystem. Upgrading Hibernate while leaving validation or transaction integration on legacy versions can cause compile errors or runtime linkage errors.
 
-## 3. Namespace migration là binary-incompatible
+## 3. Namespace Migration Is Binary-Incompatible
 
-Xét entity cũ:
+Consider a legacy entity:
 
 ~~~java
 import javax.persistence.Entity;
@@ -95,33 +95,33 @@ public class Customer {
 }
 ~~~
 
-Sau khi biên dịch, bytecode có annotation descriptor tham chiếu đến:
+After compilation, the bytecode contains annotation descriptors referencing:
 
 ~~~text
 Ljavax/persistence/Entity;
 Ljavax/persistence/Id;
 ~~~
 
-Hibernate Jakarta tìm:
+Jakarta Hibernate looks for:
 
 ~~~text
 Ljakarta/persistence/Entity;
 Ljakarta/persistence/Id;
 ~~~
 
-Tên class giống nhau nhưng descriptor khác nhau. Provider không tự xem annotation cũ là annotation mới.
+The class names are identical, but the descriptors differ. The provider does not automatically treat the old annotation as the new one.
 
-Điều đó có nghĩa:
+This means:
 
-1. Không thể chỉ thay dependency ở runtime rồi mong bytecode cũ hoạt động.
-2. Cần biên dịch lại source với Jakarta imports.
-3. Các module nội bộ chứa entity cũng phải được build lại.
-4. JAR bên thứ ba được biên dịch chỉ với javax API cần bản Jakarta-compatible hoặc phải được thay thế/migrate.
-5. Cần tránh đưa cả hai API vào một classloader với kỳ vọng chúng tương thích.
+1. You cannot simply swap dependencies at runtime and expect old bytecode to work.
+2. Source code must be recompiled with Jakarta imports.
+3. Internal modules containing entities must also be rebuilt.
+4. Third-party JARs compiled only against the `javax` API need a Jakarta-compatible release or must be replaced/migrated.
+5. Avoid placing both APIs in the same classloader expecting them to be compatible.
 
-## 4. Bảng thay đổi imports JPA phổ biến
+## 4. Common JPA Import Mapping Table
 
-| Namespace cũ | Namespace mới |
+| Old namespace | New namespace |
 | --- | --- |
 | `javax.persistence.Entity` | `jakarta.persistence.Entity` |
 | `javax.persistence.Table` | `jakarta.persistence.Table` |
@@ -160,11 +160,11 @@ Tên class giống nhau nhưng descriptor khác nhau. Provider không tự xem a
 | `javax.persistence.PersistenceContext` | `jakarta.persistence.PersistenceContext` |
 | `javax.persistence.PersistenceUnit` | `jakarta.persistence.PersistenceUnit` |
 
-Phần lớn type names và method names giữ nguyên. Thay đổi chủ yếu là package; nhưng behavior khác giữa JPA 2.2 và Jakarta Persistence 3.x vẫn cần được kiểm tra theo specification/version.
+Most type names and method names stay unchanged. The change is primarily the package; however, behavioral differences between JPA 2.2 and Jakarta Persistence 3.x still need to be checked against the specification/version.
 
-## 5. Ví dụ entity trước và sau migration
+## 5. Entity Example Before and After Migration
 
-### Trước: JPA 2.2
+### Before: JPA 2.2
 
 ~~~java
 package com.example.store.domain;
@@ -199,7 +199,7 @@ public class Product {
 }
 ~~~
 
-### Sau: Jakarta Persistence
+### After: Jakarta Persistence
 
 ~~~java
 package com.example.store.domain;
@@ -234,11 +234,11 @@ public class Product {
 }
 ~~~
 
-Tên entity, bảng, cột, identifier strategy và field không cần đổi chỉ vì namespace. Database schema không tự thay đổi do import đổi package.
+Entity names, tables, columns, identifier strategies, and fields do not need to change solely because of the namespace. The database schema does not automatically change due to package import changes.
 
-### Entity inheritance và embedded types
+### Entity Inheritance and Embedded Types
 
-Phải chuyển imports ở tất cả entity types, không chỉ root entity:
+Imports must be migrated across all entity types, not only root entities:
 
 ~~~java
 import jakarta.persistence.Embeddable;
@@ -249,11 +249,11 @@ import jakarta.persistence.Inheritance;
 import jakarta.persistence.InheritanceType;
 ~~~
 
-Một embedded object hoặc mapped superclass vẫn có thể bị provider bỏ qua nếu annotation của nó đến từ namespace cũ.
+An embedded object or mapped superclass can still be ignored by the provider if its annotations come from the legacy namespace.
 
-## 6. Đổi dependencies Maven
+## 6. Updating Maven Dependencies
 
-Với JPA 2.2 và Hibernate 5.x, dự án cũ thường có dependencies dạng:
+With JPA 2.2 and Hibernate 5.x, legacy projects often have dependencies like:
 
 ~~~xml
 <dependency>
@@ -269,7 +269,7 @@ Với JPA 2.2 và Hibernate 5.x, dự án cũ thường có dependencies dạng:
 </dependency>
 ~~~
 
-Khi chuyển sang Hibernate ORM 6.x, coordinates thường là:
+When moving to Hibernate ORM 6.x, coordinates are typically:
 
 ~~~xml
 <dependency>
@@ -285,11 +285,11 @@ Khi chuyển sang Hibernate ORM 6.x, coordinates thường là:
 </dependency>
 ~~~
 
-Các version ở đây minh họa thế hệ artifact, không phải khuyến nghị pin một patch cụ thể. Với Spring Boot nên để BOM quản lý version thay vì tự đặt một bộ version không tương thích.
+The versions here illustrate the artifact generation, not a recommendation to pin a specific patch. With Spring Boot, let the BOM manage versions rather than manually specifying an incompatible set of versions.
 
-### Nếu dùng Spring Boot
+### When Using Spring Boot
 
-Thông thường giữ starter:
+Typically keep the starter:
 
 ~~~xml
 <dependency>
@@ -298,13 +298,13 @@ Thông thường giữ starter:
 </dependency>
 ~~~
 
-Thay parent/BOM sang Spring Boot 3 phù hợp để framework quản lý Hibernate/Jakarta dependencies.
+Update the parent/BOM to a suitable Spring Boot 3 version so the framework manages Hibernate/Jakarta dependencies.
 
-**Không thêm một phiên bản Jakarta Persistence tùy ý để ghi đè BOM** trừ khi đã kiểm tra compatibility matrix.
+**Do not add an arbitrary Jakarta Persistence version to override the BOM** unless you have verified the compatibility matrix.
 
-### Loại bỏ API cũ
+### Remove the Legacy API
 
-Sau migration, không nên còn dependency compile/runtime vào:
+After migration, there should be no compile/runtime dependency on:
 
 ~~~xml
 <dependency>
@@ -313,26 +313,26 @@ Sau migration, không nên còn dependency compile/runtime vào:
 </dependency>
 ~~~
 
-Nếu một thư viện khác kéo API này transitively, hãy tìm dependency gây ra và nâng cấp/thay thế nó. Không chỉ exclude mù quáng nếu thư viện vẫn được compile với javax types.
+If another library pulls this API transitively, find the offending dependency and upgrade/replace it. Do not simply exclude it blindly if the library is still compiled against `javax` types.
 
-## 7. Dependency coordinates không phải tất cả đều đổi cùng quy tắc
+## 7. Not All Dependency Coordinates Change by the Same Rule
 
-| Mục đích | Cũ | Mới |
+| Purpose | Old | New |
 | --- | --- | --- |
 | JPA API | `javax.persistence:javax.persistence-api` | `jakarta.persistence:jakarta.persistence-api` |
-| Hibernate ORM core | `org.hibernate:hibernate-core` ở Hibernate 5.x | `org.hibernate.orm:hibernate-core` ở Hibernate 6+ |
+| Hibernate ORM core | `org.hibernate:hibernate-core` in Hibernate 5.x | `org.hibernate.orm:hibernate-core` in Hibernate 6+ |
 | Bean Validation API | `javax.validation:validation-api` | `jakarta.validation:jakarta.validation-api` |
-| Hibernate Validator | Thế hệ 6.x dùng javax | Thế hệ 7+ dùng Jakarta |
+| Hibernate Validator | 6.x generation uses javax | 7+ generation uses Jakarta |
 | JTA API | `javax.transaction:javax.transaction-api` | `jakarta.transaction:jakarta.transaction-api` |
 | Servlet API | `javax.servlet:javax.servlet-api` | `jakarta.servlet:jakarta.servlet-api` |
 
-Coordinates và phiên bản cụ thể phụ thuộc target platform. Application server có thể cung cấp APIs ở runtime; scope/dependency declarations cần theo hướng dẫn của server.
+Exact coordinates and versions depend on the target platform. An application server may provide APIs at runtime; scope/dependency declarations should follow server guidance.
 
-Không suy luận rằng mọi artifact có chữ `javax` trong tên đều phải đổi, hoặc mọi artifact `jakarta` đều tương thích với mọi Hibernate version.
+Do not assume every artifact with `javax` in its name must change, or that every `jakarta` artifact is compatible with every Hibernate version.
 
-## 8. Gradle dependencies
+## 8. Gradle Dependencies
 
-Dự án Gradle cũ có thể khai báo:
+A legacy Gradle project might declare:
 
 ~~~groovy
 dependencies {
@@ -341,7 +341,7 @@ dependencies {
 }
 ~~~
 
-Ví dụ Jakarta với Hibernate 6.x, nếu tự quản version:
+Example Jakarta setup with Hibernate 6.x, if managing versions manually:
 
 ~~~groovy
 dependencies {
@@ -350,7 +350,7 @@ dependencies {
 }
 ~~~
 
-Đây là minh họa coordinates; hãy dùng release versions đã được xác nhận tương thích. Với Spring Boot Gradle plugin/BOM, ưu tiên:
+These illustrate coordinates; use release versions confirmed to be compatible. With the Spring Boot Gradle plugin/BOM, prefer:
 
 ~~~groovy
 dependencies {
@@ -358,7 +358,7 @@ dependencies {
 }
 ~~~
 
-### Kiểm tra dependency graph
+### Inspect the Dependency Graph
 
 Maven:
 
@@ -376,46 +376,46 @@ Gradle:
 ./gradlew dependencyInsight --dependency jakarta.persistence-api --configuration runtimeClasspath
 ~~~
 
-Mục tiêu là hiểu **ai đang kéo API cũ**, chứ không chỉ nhìn file build trực tiếp. Một dependency cũ có thể kéo JPA 2.2 transitive vào classpath dù source code đã đổi imports.
+The goal is to understand **what is pulling in the old API**, rather than only looking at the direct build file. An old dependency can transitively pull JPA 2.2 onto the classpath even after source code imports have changed.
 
-## 9. Không thay thế hàng loạt mọi javax
+## 9. Do Not Blindly Replace All javax References
 
-Đây là một trong những lỗi migration phổ biến nhất.
+This is one of the most common migration mistakes.
 
-Jakarta EE chuyển các specification packages của mình sang `jakarta.*`, nhưng nhiều package `javax.*` vẫn là Java SE APIs hoặc APIs không thuộc phần namespace migration đó.
+Jakarta EE moved its specification packages to `jakarta.*`, but many `javax.*` packages remain Java SE APIs or APIs outside that namespace migration.
 
-| Package | Hướng xử lý |
+| Package | Action |
 | --- | --- |
-| `javax.persistence` | Đổi sang `jakarta.persistence` |
-| `javax.transaction` (JTA) | Đổi sang `jakarta.transaction` khi chuyển JTA API |
-| `javax.validation` | Đổi sang `jakarta.validation` |
-| `javax.servlet` | Đổi sang `jakarta.servlet` khi chuyển Servlet API |
-| `javax.inject` | Dùng `jakarta.inject` nếu chuyển sang Jakarta Inject |
-| `javax.enterprise` | Dùng `jakarta.enterprise` nếu chuyển CDI |
-| `javax.ws.rs` | Dùng `jakarta.ws.rs` nếu chuyển Jakarta REST |
-| `javax.xml.bind` | Dùng `jakarta.xml.bind` khi chuyển JAXB |
-| `javax.annotation` (Common Annotations) | Kiểm tra API tương ứng; thường chuyển sang `jakarta.annotation` |
-| `javax.sql` | Giữ nguyên; Java SE |
-| `javax.naming` | Giữ nguyên; Java SE |
-| `javax.crypto` | Giữ nguyên; Java SE |
-| `javax.net.ssl` | Giữ nguyên; Java SE |
-| `javax.xml.parsers` | Giữ nguyên; Java SE |
-| `javax.annotation.processing` | Giữ nguyên; Java compiler API |
-| `javax.transaction.xa` | Giữ nguyên; Java SE XA API |
+| `javax.persistence` | Change to `jakarta.persistence` |
+| `javax.transaction` (JTA) | Change to `jakarta.transaction` when migrating JTA API |
+| `javax.validation` | Change to `jakarta.validation` |
+| `javax.servlet` | Change to `jakarta.servlet` when migrating Servlet API |
+| `javax.inject` | Use `jakarta.inject` if migrating to Jakarta Inject |
+| `javax.enterprise` | Use `jakarta.enterprise` if migrating CDI |
+| `javax.ws.rs` | Use `jakarta.ws.rs` if migrating Jakarta REST |
+| `javax.xml.bind` | Use `jakarta.xml.bind` when migrating JAXB |
+| `javax.annotation` (Common Annotations) | Check the corresponding API; usually moves to `jakarta.annotation` |
+| `javax.sql` | Keep; Java SE |
+| `javax.naming` | Keep; Java SE |
+| `javax.crypto` | Keep; Java SE |
+| `javax.net.ssl` | Keep; Java SE |
+| `javax.xml.parsers` | Keep; Java SE |
+| `javax.annotation.processing` | Keep; Java compiler API |
+| `javax.transaction.xa` | Keep; Java SE XA API |
 
-Danh sách là những trường hợp phổ biến, không thay thế việc kiểm tra từng type. Ví dụ, `javax.transaction` (JTA) và `javax.transaction.xa` không cùng được migrate theo một cách: XA package thuộc Java SE và vẫn dùng namespace `javax`.
+This list covers common cases and does not replace checking individual types. For example, `javax.transaction` (JTA) and `javax.transaction.xa` do not migrate the same way: the XA package belongs to Java SE and retains the `javax` namespace.
 
-### Ví dụ quan trọng: DataSource
+### Important Example: DataSource
 
-Code này vẫn đúng sau migration:
+This code remains valid after migration:
 
 ~~~java
 import javax.sql.DataSource;
 ~~~
 
-Không đổi thành `jakarta.sql.DataSource` vì package đó không phải Jakarta Persistence API.
+Do not change it to `jakarta.sql.DataSource` because that package is not part of the Jakarta Persistence API.
 
-Tương tự:
+Similarly:
 
 ~~~java
 import javax.naming.InitialContext;
@@ -423,15 +423,15 @@ import javax.crypto.Cipher;
 import javax.net.ssl.SSLContext;
 ~~~
 
-vẫn là Java SE packages.
+remain Java SE packages.
 
-### Quy tắc an toàn
+### Safe Rule
 
-Không dùng search-and-replace toàn repository cho chuỗi `javax.`. Thay theo danh sách package/specification đã xác định, sau đó compile và review imports.
+Do not run repository-wide search-and-replace for the string `javax.`. Replace according to the identified package/specification list, then compile and review imports.
 
-## 10. JTA transaction API
+## 10. JTA Transaction API
 
-Nếu code cũ dùng JTA:
+If legacy code uses JTA:
 
 ~~~java
 import javax.transaction.Transactional;
@@ -439,7 +439,7 @@ import javax.transaction.UserTransaction;
 import javax.transaction.TransactionManager;
 ~~~
 
-Trong Jakarta stack, API tương ứng thường là:
+In a Jakarta stack, the corresponding API is typically:
 
 ~~~java
 import jakarta.transaction.Transactional;
@@ -447,38 +447,38 @@ import jakarta.transaction.UserTransaction;
 import jakarta.transaction.TransactionManager;
 ~~~
 
-Nhưng nếu dùng Spring transaction annotation:
+However, if using the Spring transaction annotation:
 
 ~~~java
 import org.springframework.transaction.annotation.Transactional;
 ~~~
 
-thì **giữ nguyên** import này. Đây là annotation của Spring, không phải JTA annotation.
+then **keep** this import. This is a Spring annotation, not a JTA annotation.
 
-| Annotation | Thuộc về |
+| Annotation | Belongs to |
 | --- | --- |
 | `jakarta.transaction.Transactional` | Jakarta Transactions |
 | `org.springframework.transaction.annotation.Transactional` | Spring transaction abstraction |
 
-Một method có thể chạy dưới Spring transaction manager hoặc JTA transaction manager tùy cấu hình. Chọn đúng annotation và transaction integration; đổi namespace không tự cấu hình transaction manager.
+A method may run under a Spring transaction manager or a JTA transaction manager depending on configuration. Choose the right annotation and transaction integration; changing the namespace does not configure the transaction manager by itself.
 
-## 11. Bean Validation API liên quan tới entity
+## 11. Bean Validation API Related to Entities
 
-Ứng dụng JPA thường đặt validation annotations trên entity:
+JPA applications often place validation annotations on entities:
 
 ~~~java
 import javax.validation.constraints.NotBlank;
 import javax.validation.constraints.Size;
 ~~~
 
-Khi chuyển sang Jakarta Validation:
+When migrating to Jakarta Validation:
 
 ~~~java
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 @Entity
@@ -493,27 +493,27 @@ public class Customer {
 }
 ~~~
 
-Phải nâng cấp Bean Validation provider tương thích Jakarta, chẳng hạn Hibernate Validator thuộc thế hệ Jakarta phù hợp. Nếu giữ Validator cũ dùng `javax.validation`, provider mới có thể không nhận ra constraints.
+You must upgrade to a Jakarta-compatible Bean Validation provider, such as Hibernate Validator from the appropriate Jakarta generation. If you keep an old Validator using `javax.validation`, the new provider may not recognize the constraints.
 
-Cũng cần kiểm tra validation dependency có được quản lý bởi Spring Boot BOM hay application server hay không.
+Also check whether the validation dependency is managed by the Spring Boot BOM or the application server.
 
-## 12. Common Annotations và lifecycle hooks
+## 12. Common Annotations and Lifecycle Hooks
 
-Code cũ có thể dùng:
+Legacy code may use:
 
 ~~~java
 import javax.annotation.PostConstruct;
 import javax.annotation.PreDestroy;
 ~~~
 
-Trong Jakarta Common Annotations, package tương ứng là:
+In Jakarta Common Annotations, the corresponding package is:
 
 ~~~java
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 ~~~
 
-Đây không phải JPA lifecycle callbacks. JPA callbacks vẫn nằm trong:
+These are not JPA lifecycle callbacks. JPA callbacks remain in:
 
 ~~~java
 import jakarta.persistence.PrePersist;
@@ -521,18 +521,18 @@ import jakarta.persistence.PostLoad;
 import jakarta.persistence.PreUpdate;
 ~~~
 
-| Annotation | Ý nghĩa |
+| Annotation | Meaning |
 | --- | --- |
 | `jakarta.annotation.PostConstruct` | Container/framework lifecycle callback |
-| `jakarta.persistence.PostLoad` | Entity lifecycle callback sau load |
-| `jakarta.persistence.PrePersist` | Entity callback trước persist |
-| `jakarta.persistence.PreUpdate` | Entity callback trước update |
+| `jakarta.persistence.PostLoad` | Entity lifecycle callback after load |
+| `jakarta.persistence.PrePersist` | Entity callback before persist |
+| `jakarta.persistence.PreUpdate` | Entity callback before update |
 
-Ngoài ra, `javax.annotation.processing` thuộc Java compiler API và vẫn giữ nguyên namespace. Không đổi tất cả imports bắt đầu bằng `javax.annotation` mà không xác định type cụ thể.
+Additionally, `javax.annotation.processing` belongs to the Java compiler API and keeps its namespace. Do not change all imports starting with `javax.annotation` without checking the specific type.
 
-## 13. Cập nhật persistence.xml
+## 13. Updating persistence.xml
 
-Ứng dụng cũ có thể có `META-INF/persistence.xml`:
+Legacy applications may have `META-INF/persistence.xml`:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -545,7 +545,7 @@ Ngoài ra, `javax.annotation.processing` thuộc Java compiler API và vẫn gi�
 </persistence>
 ~~~
 
-Với Jakarta Persistence 3.0, namespace/schema được chuyển sang Jakarta XML namespace:
+With Jakarta Persistence 3.0, the namespace/schema moves to the Jakarta XML namespace:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -563,24 +563,24 @@ Với Jakarta Persistence 3.0, namespace/schema được chuyển sang Jakarta X
 </persistence>
 ~~~
 
-Nếu target Jakarta Persistence 3.1/3.2, dùng version/schema tương ứng được specification và provider hỗ trợ. Không copy version 3.0 vào mọi target stack.
+If targeting Jakarta Persistence 3.1/3.2, use the corresponding version/schema supported by the specification and provider. Do not copy version 3.0 blindly for every target stack.
 
-### Những gì thường giữ nguyên?
+### What Usually Stays the Same?
 
-- Tên persistence unit, ví dụ `storePU`.
-- Provider class name của Hibernate, nếu version vẫn dùng class đó.
+- Persistence unit name, e.g., `storePU`.
+- Hibernate provider class name, if that version still uses that class.
 - Entity class names.
 - Table/column mappings.
 - JDBC URL/user/password values.
-- Hibernate-specific properties, trừ khi có breaking changes riêng.
+- Hibernate-specific properties, unless there are separate breaking changes.
 
-Nhưng phải kiểm tra toàn bộ descriptor và schema version; XML namespace cũ có thể khiến validation/bootstrap không đúng.
+Still, inspect the entire descriptor and schema version; an old XML namespace can cause incorrect validation/bootstrap.
 
-## 14. Cập nhật orm.xml
+## 14. Updating orm.xml
 
-Nếu dùng XML mapping thay annotations, descriptor cũng cần namespace/schema Jakarta phù hợp.
+If using XML mapping instead of annotations, the descriptor also needs the matching Jakarta namespace/schema.
 
-Ví dụ khung Jakarta ORM XML:
+Example Jakarta ORM XML skeleton:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -598,15 +598,15 @@ Ví dụ khung Jakarta ORM XML:
 </entity-mappings>
 ~~~
 
-Đây là ví dụ cho ORM XML 3.0; hãy dùng schema version tương ứng với Jakarta Persistence target.
+This example is for ORM XML 3.0; use the schema version matching your Jakarta Persistence target.
 
-Nếu dự án dùng `hibernate.cfg.xml` hoặc Hibernate-specific `hbm.xml`, đó là Hibernate configuration/mapping formats, không phải tất cả đều dùng persistence XML namespace. Không thay schema/DOCTYPE của các file Hibernate-specific theo quy tắc JPA XML.
+If the project uses `hibernate.cfg.xml` or Hibernate-specific `hbm.xml`, those are Hibernate configuration/mapping formats, not all of which use the persistence XML namespace. Do not change the schema/DOCTYPE of Hibernate-specific files using JPA XML rules.
 
-## 15. JPA property names và prefix
+## 15. JPA Property Names and Prefixes
 
-Một số standard JPA property names cũ bắt đầu bằng `javax.persistence.*`. Trong Jakarta Persistence, prefix tương ứng chuyển sang `jakarta.persistence.*`.
+Some legacy standard JPA property names began with `javax.persistence.*`. In Jakarta Persistence, the corresponding prefix moves to `jakarta.persistence.*`.
 
-| Cũ | Jakarta |
+| Old | Jakarta |
 | --- | --- |
 | `javax.persistence.jdbc.driver` | `jakarta.persistence.jdbc.driver` |
 | `javax.persistence.jdbc.url` | `jakarta.persistence.jdbc.url` |
@@ -615,7 +615,7 @@ Một số standard JPA property names cũ bắt đầu bằng `javax.persistenc
 | `javax.persistence.schema-generation.database.action` | `jakarta.persistence.schema-generation.database.action` |
 | `javax.persistence.validation.mode` | `jakarta.persistence.validation.mode` |
 
-Ví dụ property map:
+Example property map:
 
 ~~~java
 Map<String, Object> properties = new HashMap<>();
@@ -631,13 +631,13 @@ properties.put(
 );
 ~~~
 
-Các property của Hibernate như `hibernate.show_sql`, `hibernate.format_sql` hoặc `hibernate.jdbc.batch_size` vẫn mang prefix `hibernate.*`. Không thay mọi string bắt đầu bằng `javax.` một cách máy móc.
+Hibernate properties such as `hibernate.show_sql`, `hibernate.format_sql`, or `hibernate.jdbc.batch_size` still carry the `hibernate.*` prefix. Do not mechanically replace every string starting with `javax.`.
 
-Nếu Spring Boot cấu hình datasource qua `spring.datasource.*`, các keys đó thuộc Spring Boot và không đổi thành `jakarta.persistence.*`.
+If Spring Boot configures the datasource via `spring.datasource.*`, those keys belong to Spring Boot and do not change to `jakarta.persistence.*`.
 
-## 16. JPQL, HQL và database schema có phải đổi không?
+## 16. Do JPQL, HQL, and Database Schema Have to Change?
 
-Chỉ namespace migration **không bắt buộc** đổi JPQL entity names hoặc table/column names.
+Namespace migration alone **does not require** changing JPQL entity names or table/column names.
 
 ~~~java
 List<Product> products = entityManager.createQuery(
@@ -646,21 +646,21 @@ List<Product> products = entityManager.createQuery(
 ).getResultList();
 ~~~
 
-Câu JPQL không chứa package `javax.persistence` nên không cần đổi chỉ vì namespace.
+The JPQL query does not contain the `javax.persistence` package, so it does not need to change solely for the namespace.
 
-Tương tự:
+Similarly:
 
-- `@Table(name = "products")` giữ nguyên.
-- `@Column(name = "created_at")` giữ nguyên.
-- Tên persistence unit giữ nguyên.
-- SQL table/column names không tự đổi.
-- Database data không tự chuyển đổi.
+- `@Table(name = "products")` stays the same.
+- `@Column(name = "created_at")` stays the same.
+- Persistence unit names stay the same.
+- SQL table/column names do not change automatically.
+- Database data is not automatically converted.
 
-Tuy nhiên, nếu đồng thời nâng Hibernate 5 lên 6/7, có thể có thay đổi HQL parser, type system, SQL generation, dialect, identifier handling và schema tooling. Phải tách namespace migration khỏi provider upgrade để tìm đúng nguyên nhân khi test thất bại.
+However, if upgrading Hibernate 5 to 6/7 at the same time, there may be changes in the HQL parser, type system, SQL generation, dialect, identifier handling, and schema tooling. Separate the namespace migration from the provider upgrade so you can pinpoint the cause when tests fail.
 
-## 17. JPA Criteria API và Metamodel
+## 17. JPA Criteria API and Metamodel
 
-Các Criteria imports cũng đổi package:
+Criteria imports also change packages:
 
 ~~~java
 import javax.persistence.criteria.CriteriaBuilder;
@@ -668,7 +668,7 @@ import javax.persistence.criteria.CriteriaQuery;
 import javax.persistence.criteria.Root;
 ~~~
 
-thành:
+becomes:
 
 ~~~java
 import jakarta.persistence.criteria.CriteriaBuilder;
@@ -676,13 +676,13 @@ import jakarta.persistence.criteria.CriteriaQuery;
 import jakarta.persistence.criteria.Root;
 ~~~
 
-Static metamodel types cũng chuyển:
+Static metamodel types also move:
 
 ~~~java
 import jakarta.persistence.metamodel.SingularAttribute;
 ~~~
 
-Nếu dùng generated metamodel:
+If using a generated metamodel:
 
 ~~~java
 criteria.where(
@@ -690,24 +690,24 @@ criteria.where(
 );
 ~~~
 
-thì annotation processor phải tương thích Jakarta Persistence. Nếu processor cũ tạo source dựa trên `javax.persistence.metamodel`, build có thể lỗi hoặc generated sources không phù hợp.
+the annotation processor must be compatible with Jakarta Persistence. If an old processor generates source based on `javax.persistence.metamodel`, the build may fail or generate incompatible sources.
 
-Kiểm tra:
+Check:
 
 - Hibernate metamodel generator version.
-- QueryDSL JPA artifacts/classifier tương thích Jakarta.
+- Jakarta-compatible QueryDSL JPA artifacts/classifiers.
 - Annotation processor path.
 - Generated source directories.
 - Incremental build cache.
 - IDE annotation processing settings.
 
-Sau khi thay processor, dùng clean build chuẩn của dự án để tránh source cũ còn sót. Không chỉnh tay generated classes.
+After replacing the processor, run the project's standard clean build so no stale generated sources remain. Do not edit generated classes manually.
 
-## 18. QueryDSL và thư viện tích hợp
+## 18. QueryDSL and Integration Libraries
 
-Không chỉ entity source mới cần chuyển. Các thư viện có APIs nhận/return JPA types cũng cần bản Jakarta-compatible.
+Not only entity sources need migrating. Libraries whose APIs accept/return JPA types also need Jakarta-compatible releases.
 
-Ví dụ cần rà soát:
+Examples to audit:
 
 - QueryDSL JPA.
 - Hibernate Envers.
@@ -716,29 +716,29 @@ Ví dụ cần rà soát:
 - Auditing libraries.
 - Repository extensions.
 - JPA metamodel generators.
-- Migration/test libraries có dùng EntityManager.
-- Custom framework modules chứa annotations hoặc metamodel types.
+- Migration/test libraries that use `EntityManager`.
+- Custom framework modules containing annotations or metamodel types.
 
-Một thư viện có thể compile được vì có cả hai APIs trên classpath nhưng vẫn không tương tác với provider Jakarta nếu nó dùng `javax.persistence.EntityManager`.
+A library might compile because both APIs are on the classpath yet still fail to interoperate with the Jakarta provider if it uses `javax.persistence.EntityManager`.
 
-Kiểm tra release notes và artifact variant của từng integration. Đừng chỉ dựa vào tên package của library.
+Check the release notes and artifact variant of each integration. Do not rely solely on the library's package name.
 
-## 19. Spring Boot 2 sang Spring Boot 3
+## 19. Spring Boot 2 to Spring Boot 3
 
-Nếu ứng dụng dùng Spring Boot 2, việc chuyển JPA namespace thường đi cùng một đợt nâng cấp lớn:
+If the application uses Spring Boot 2, migrating the JPA namespace typically accompanies a major upgrade:
 
 | Spring Boot 2.x | Spring Boot 3.x |
 | --- | --- |
-| Java 8/11 tùy release | Java 17 baseline |
+| Java 8/11 depending on release | Java 17 baseline |
 | Spring Framework 5 | Spring Framework 6 |
-| Hibernate 5.x thường được quản lý | Hibernate 6.x theo BOM |
-| JPA 2.2 / javax | Jakarta Persistence |
-| Servlet javax trong stack cũ | Jakarta Servlet |
-| Bean Validation javax | Jakarta Validation |
+| Hibernate 5.x typically managed | Hibernate 6.x per BOM |
+| JPA 2.2 / `javax` | Jakarta Persistence |
+| Servlet `javax` in legacy stack | Jakarta Servlet |
+| Bean Validation `javax` | Jakarta Validation |
 
-Bảng là hướng tổng quát; kiểm tra yêu cầu Java và dependency versions của đúng Spring Boot release.
+The table provides general guidance; check the Java requirements and dependency versions of the exact Spring Boot release.
 
-Trong Spring Boot, thường giữ starter:
+In Spring Boot, you typically keep the starter:
 
 ~~~xml
 <dependency>
@@ -747,21 +747,21 @@ Trong Spring Boot, thường giữ starter:
 </dependency>
 ~~~
 
-Thay parent/BOM sang Spring Boot 3 phù hợp để framework quản lý Hibernate/Jakarta dependencies. Không giữ Spring Framework 5 với Hibernate/Jakarta stack mới mà không có compatibility plan. Spring Data JPA và transaction integration phải thuộc release train phù hợp.
+Change the parent/BOM to the appropriate Spring Boot 3 version so the framework manages Hibernate/Jakarta dependencies. Do not keep Spring Framework 5 with a new Hibernate/Jakarta stack without a compatibility plan. Spring Data JPA and transaction integration must belong to the matching release train.
 
-## 20. Java version là một phần của migration plan
+## 20. Java Version Is Part of the Migration Plan
 
-Namespace Jakarta và JDK baseline là hai thay đổi liên quan nhưng không đồng nhất.
+The Jakarta namespace and the JDK baseline are two related but distinct changes.
 
-Ví dụ Spring Boot 3 yêu cầu Java 17. Một dự án có thể cần nâng:
+For example, Spring Boot 3 requires Java 17. A project may need to upgrade:
 
-- Compiler source/target hoặc `--release`.
+- Compiler source/target or `--release`.
 - Maven/Gradle toolchain.
 - CI JDK image.
 - Runtime container image.
 - Test JDK.
 - Application server/Jakarta runtime.
-- Build plugins và annotation processors.
+- Build plugins and annotation processors.
 
 Maven compiler:
 
@@ -781,25 +781,25 @@ java {
 }
 ~~~
 
-Các ví dụ chỉ phù hợp nếu target stack yêu cầu Java 17; Hibernate/Spring release khác có thể có baseline khác. Dùng release documentation của framework làm nguồn quyết định.
+These examples only apply if the target stack requires Java 17; other Hibernate/Spring releases may have a different baseline. Use the framework's release documentation as the authoritative source.
 
-## 21. Application server và provided APIs
+## 21. Application Servers and Provided APIs
 
-Nếu triển khai lên Jakarta EE application server, server có thể cung cấp Persistence API, transaction manager, validation provider và các services khác.
+If deploying to a Jakarta EE application server, the server may provide the Persistence API, transaction manager, validation provider, and other services.
 
-Trong trường hợp đó:
+In that case:
 
-- Dùng namespace/version mà server hỗ trợ.
-- Tránh bundle thêm API jar xung đột với server.
-- Đánh dấu dependencies theo hướng dẫn deployment (ví dụ provided scope khi phù hợp).
-- Không mang Hibernate version không tương thích nếu server quản lý Hibernate.
-- Kiểm tra classloader isolation và server module policy.
+- Use the namespace/version supported by the server.
+- Avoid bundling extra API JARs that conflict with the server.
+- Mark dependencies according to deployment guidance (e.g., `provided` scope where appropriate).
+- Do not bring an incompatible Hibernate version if the server manages Hibernate.
+- Check classloader isolation and server module policy.
 
-Một ứng dụng chạy trên server Java EE 8/Jakarta EE 8 vẫn có thể cần `javax.persistence`. Không đổi package chỉ vì server mang tên Jakarta EE 8.
+An application running on a Java EE 8/Jakarta EE 8 server may still require `javax.persistence`. Do not change packages solely because the server is named Jakarta EE 8.
 
-## 22. Tại sao không để cả javax và jakarta API cùng tồn tại?
+## 22. Why Not Leave Both javax and jakarta APIs Together?
 
-Trong quá trình chuyển tiếp, classpath có thể vô tình chứa:
+During a transition, the classpath can accidentally contain:
 
 ~~~text
 javax.persistence-api-2.2.jar
@@ -808,22 +808,22 @@ hibernate-core-5.x.jar
 hibernate-core-6.x.jar
 ~~~
 
-Đây là dấu hiệu dependency graph chưa được thống nhất.
+This is a sign that the dependency graph is not yet unified.
 
-Các hậu quả:
+Consequences:
 
-- Source imports compile nhầm API.
-- Library cũ trả về `javax.persistence.EntityManager` trong khi code mới cần `jakarta.persistence.EntityManager`.
-- Provider không nhận annotation của namespace kia.
-- ClassCastException hoặc NoClassDefFoundError ở runtime.
-- Container classloader chọn class khác với class mong đợi.
-- Có nhiều providers cạnh tranh khi bootstrap.
+- Source imports compile against the wrong API.
+- An old library returns `javax.persistence.EntityManager` while new code expects `jakarta.persistence.EntityManager`.
+- The provider does not recognize annotations from the other namespace.
+- `ClassCastException` or `NoClassDefFoundError` at runtime.
+- The container classloader picks a different class than expected.
+- Multiple providers compete during bootstrap.
 
-Hai APIs có thể cùng tồn tại trong một số bridge scenarios được thiết kế có chủ đích, nhưng **không tự tương thích**. Không giữ cả hai chỉ để dập compile errors.
+The two APIs may coexist in certain deliberately designed bridge scenarios, but they are **not automatically compatible**. Do not keep both just to silence compile errors.
 
-## 23. Tìm imports cũ trong source
+## 23. Finding Old Imports in Source
 
-Tìm toàn repository các package cần migration:
+Search the entire repository for packages needing migration:
 
 ~~~bash
 rg -n "javax\\.persistence" src
@@ -832,58 +832,58 @@ rg -n "javax\\.validation" src
 rg -n "javax\\.annotation" src
 ~~~
 
-Trong multi-module project, tìm cả module con, test sources, generated sources và shared libraries. Điều chỉnh path theo cấu trúc repo.
+In a multi-module project, search submodules, test sources, generated sources, and shared libraries as well. Adjust paths to match the repository layout.
 
-Không thay thế mọi kết quả `javax.annotation`: phân biệt Common Annotations với Java compiler APIs như `javax.annotation.processing`.
+Do not replace every `javax.annotation` match: distinguish Common Annotations from Java compiler APIs such as `javax.annotation.processing`.
 
-Search toàn project có chọn lọc:
+Selective repository-wide search:
 
 ~~~bash
 rg -n "javax\\.(persistence|transaction|validation|servlet|inject|enterprise|ws\\.rs|xml\\.bind)" .
 ~~~
 
-Kết quả là danh sách ứng viên cần review. Không chạy replace tự động trước khi phân loại từng package.
+The output is a list of candidates for review. Do not run automated replacement before classifying each package.
 
-## 24. Thứ tự migration đề xuất
+## 24. Recommended Migration Order
 
 ~~~text
-1. Chụp baseline và xác nhận tests hiện có
+1. Capture baseline and confirm existing tests
           |
           v
-2. Inventory JDK, framework, provider và integrations
+2. Inventory JDK, framework, provider, and integrations
           |
           v
-3. Chọn target Jakarta/Hibernate/Spring versions
+3. Choose target Jakarta/Hibernate/Spring versions
           |
           v
-4. Cập nhật BOM và dependency graph
+4. Update BOM and dependency graph
           |
           v
-5. Chuyển imports và APIs liên quan
+5. Migrate imports and related APIs
           |
           v
-6. Cập nhật XML descriptors / property keys
+6. Update XML descriptors / property keys
           |
           v
-7. Nâng annotation processors và integrations
+7. Upgrade annotation processors and integrations
           |
           v
-8. Clean compile và unit tests
+8. Clean compile and unit tests
           |
           v
-9. Integration tests với DB thật/test container
+9. Integration tests with real DB / test container
           |
           v
-10. Smoke test deployment, transactions và runtime
+10. Smoke test deployment, transactions, and runtime
 ~~~
 
-Giữ mỗi nhóm thay đổi trong một commit hoặc patch logic để khi có lỗi có thể xác định tầng gây ra.
+Keep each group of changes in its own commit or logical patch so that if an error occurs, you can identify which layer caused it.
 
-## 25. Bước 1: lập inventory trước khi sửa
+## 25. Step 1: Inventory Before Editing
 
-Tạo bảng:
+Create a table:
 
-| Thành phần | Phiên bản hiện tại | Phiên bản đích | Nguồn quản lý |
+| Component | Current version | Target version | Management source |
 | --- | --- | --- | --- |
 | JDK | | | Toolchain/CI |
 | Spring Boot | | | Parent/BOM |
@@ -896,26 +896,26 @@ Tạo bảng:
 | QueryDSL/Envers | | | BOM/integration |
 | JDBC driver | | | App/platform |
 
-Xác định ai quản lý version: Spring Boot BOM, Hibernate BOM, Jakarta EE platform BOM hoặc app tự pin. Tránh để nhiều BOM ghi đè nhau mà không biết thứ tự precedence.
+Identify who manages each version: Spring Boot BOM, Hibernate BOM, Jakarta EE platform BOM, or app-pinned. Avoid having multiple BOMs override each other without knowing the precedence order.
 
-## 26. Bước 2: nâng dependency graph
+## 26. Step 2: Upgrade the Dependency Graph
 
-Sau khi chọn target stack:
+After selecting the target stack:
 
-- Thay Hibernate 5 coordinates bằng Hibernate 6/7 coordinates nếu tự quản provider.
-- Dùng Jakarta Persistence API phù hợp.
-- Bỏ `javax.persistence-api`.
-- Cập nhật JTA/Validation/Servlet dependencies nếu framework yêu cầu.
-- Cập nhật integration libraries.
-- Kiểm tra test scope và annotation processor path.
-- Kiểm tra runtime container có cung cấp API nào.
-- Xem dependency tree để tìm javax transitive dependencies.
+- Replace Hibernate 5 coordinates with Hibernate 6/7 coordinates if managing the provider directly.
+- Use the appropriate Jakarta Persistence API.
+- Remove `javax.persistence-api`.
+- Update JTA/Validation/Servlet dependencies if required by the framework.
+- Update integration libraries.
+- Check test scope and annotation processor path.
+- Check which APIs the runtime container provides.
+- Inspect the dependency tree for `javax` transitive dependencies.
 
-Nếu dùng Spring Boot, ưu tiên starter/BOM để giữ bộ dependencies tương thích.
+If using Spring Boot, prefer the starter/BOM to keep a compatible dependency set.
 
-## 27. Bước 3: thay imports theo package
+## 27. Step 3: Replace Imports by Package
 
-Ví dụ:
+Example:
 
 ~~~diff
 -import javax.persistence.Entity;
@@ -926,7 +926,7 @@ Ví dụ:
 +import jakarta.persistence.Table;
 ~~~
 
-Làm tương tự cho:
+Do the same for:
 
 - Main sources.
 - Test sources.
@@ -938,55 +938,55 @@ Làm tương tự cho:
 - Test fixtures.
 - Integration modules.
 
-Không sửa package Java SE giữ nguyên namespace.
+Do not modify Java SE packages that keep their namespace.
 
-### Annotation không cần đổi tên
+### Annotations Do Not Need Renaming
 
-`@Entity` vẫn là `@Entity`, `@Id` vẫn là `@Id`, `@ManyToOne` vẫn là `@ManyToOne`. Điều đổi là package chứa annotation.
+`@Entity` is still `@Entity`, `@Id` is still `@Id`, and `@ManyToOne` is still `@ManyToOne`. What changes is the package containing the annotation.
 
-## 28. Bước 4: cập nhật JPA XML và property keys
+## 28. Step 4: Update JPA XML and Property Keys
 
-Rà soát:
+Review:
 
 - `META-INF/persistence.xml`.
 - `META-INF/orm.xml`.
 - XML mapping files.
 - JPA schema-generation property names.
 - JPA JDBC property names.
-- Configuration Map được tạo bằng strings.
-- Environment variables/properties mapping sang JPA keys.
+- Configuration Maps built with string keys.
+- Environment variables/properties mapped to JPA keys.
 
-Hibernate-specific `hibernate.*` settings thường vẫn giữ tên; đọc migration guide cho các settings/provider behavior đã thay đổi độc lập.
+Hibernate-specific `hibernate.*` settings usually keep their names; read the migration guide for settings/provider behaviors that changed independently.
 
-## 29. Bước 5: annotation processors và generated code
+## 29. Step 5: Annotation Processors and Generated Code
 
-Nếu dùng static metamodel, đảm bảo processor tương thích Jakarta. Sau khi thay version:
+If using static metamodels, ensure the processor is Jakarta-compatible. After updating the version:
 
-1. Kiểm tra annotation processor dependency.
-2. Kiểm tra Gradle/Maven processor path.
-3. Clean generated source output.
-4. Rebuild toàn bộ modules.
-5. Xác nhận generated types import `jakarta.persistence.metamodel`.
-6. Chạy tests dùng Criteria API/metamodel.
+1. Check the annotation processor dependency.
+2. Check the Gradle/Maven processor path.
+3. Clean generated source outputs.
+4. Rebuild all modules.
+5. Confirm generated types import `jakarta.persistence.metamodel`.
+6. Run tests using Criteria API/metamodel.
 
-Không sửa file generated source bằng tay; thay generator hoặc cấu hình để source được tạo đúng.
+Do not hand-edit generated source files; update the generator or configuration so sources are generated properly.
 
-## 30. Bước 6: kiểm tra transaction/validation phụ trợ
+## 30. Step 6: Check Supporting Transaction/Validation Integrations
 
-Một ứng dụng JPA có thể compile entity tốt nhưng lỗi ở transaction/validation vì một integration vẫn dùng javax.
+A JPA application may compile entities cleanly yet fail on transactions/validation because an integration still uses `javax`.
 
-Rà soát:
+Review:
 
-- `javax.transaction.*` (JTA) so với `jakarta.transaction.*`.
-- `javax.validation.*` so với `jakarta.validation.*`.
-- `javax.annotation.PostConstruct` so với `jakarta.annotation.PostConstruct`.
-- `javax.inject.*` so với `jakarta.inject.*`.
-- Servlet APIs nếu web layer cũng được nâng.
+- `javax.transaction.*` (JTA) vs `jakarta.transaction.*`.
+- `javax.validation.*` vs `jakarta.validation.*`.
+- `javax.annotation.PostConstruct` vs `jakarta.annotation.PostConstruct`.
+- `javax.inject.*` vs `jakarta.inject.*`.
+- Servlet APIs if the web layer is also upgraded.
 - Container-provided transaction/validation services.
 
-Nếu dùng Spring annotation, giữ `org.springframework.transaction.annotation.Transactional` và các Spring APIs tương ứng.
+If using Spring annotations, keep `org.springframework.transaction.annotation.Transactional` and the corresponding Spring APIs.
 
-## 31. Bước 7: clean build và test theo tầng
+## 31. Step 7: Clean Build and Layered Testing
 
 Maven:
 
@@ -1002,98 +1002,98 @@ Gradle:
 ./gradlew check
 ~~~
 
-Dùng task phù hợp dự án; chạy sau khi dependency/config đã cập nhật.
+Use the task appropriate for your project; run after dependencies and configuration are updated.
 
-Phân tầng lỗi:
+Layer failures:
 
-1. Compile imports: còn type javax hay thiếu Jakarta artifact?
-2. Annotation processing: metamodel/generated sources có đúng namespace?
-3. Unit tests: business code/DTO logic có đổi không?
-4. JPA bootstrap: persistence unit/provider/descriptor có nhận đúng không?
-5. Mapping: entities/associations/converters/listeners có được nhận diện không?
-6. Transactions: JTA/Spring transaction integration có hoạt động không?
-7. Database integration: SQL/schema behavior có thay đổi do Hibernate upgrade không?
-8. Deployment: runtime server/classloader có conflict không?
+1. Compile imports: are there remaining `javax` types or missing Jakarta artifacts?
+2. Annotation processing: do metamodels/generated sources have the right namespace?
+3. Unit tests: has business code/DTO logic changed?
+4. JPA bootstrap: are the persistence unit/provider/descriptor recognized properly?
+5. Mapping: are entities/associations/converters/listeners detected?
+6. Transactions: does JTA/Spring transaction integration work?
+7. Database integration: did SQL/schema behavior change due to the Hibernate upgrade?
+8. Deployment: are there runtime server/classloader conflicts?
 
-## 32. Kiểm tra entity có được Hibernate nhận diện
+## 32. Verify Entities Are Recognized by Hibernate
 
-Một lỗi phổ biến sau migration là entity không còn được phát hiện. Dấu hiệu có thể là:
+A common post-migration error is entities no longer being detected. Symptoms may include:
 
 - `Not a managed type`.
 - Unknown entity.
 - Missing entity mapping.
 - Persistence unit bootstrap failure.
 
-Kiểm tra:
+Check:
 
-- Entity imports là `jakarta.persistence.*`.
-- Đúng EntityManagerFactory/SessionFactory đang được dùng.
-- Entity package nằm trong scan configuration.
-- XML mapping references đúng class.
-- Không còn module entity compile với javax.
-- Runtime provider đúng version.
-- Có một API/provider stack nhất quán trong classloader.
+- Entity imports are `jakarta.persistence.*`.
+- The right `EntityManagerFactory`/`SessionFactory` is being used.
+- Entity packages are included in the scan configuration.
+- XML mapping references the right classes.
+- No entity module was left compiled against `javax`.
+- The runtime provider is the right version.
+- There is a consistent API/provider stack in the classloader.
 
-Một entity có annotation `javax.persistence.Entity` không được coi như có `jakarta.persistence.Entity`.
+An entity annotated with `javax.persistence.Entity` is not treated as having `jakarta.persistence.Entity`.
 
-## 33. Lỗi compile thường gặp
+## 33. Common Compile Errors
 
-| Lỗi | Nguyên nhân có thể | Cách xử lý |
+| Error | Possible cause | Resolution |
 | --- | --- | --- |
-| `package javax.persistence does not exist` | Đã bỏ API cũ nhưng source chưa đổi | Đổi imports sang Jakarta |
-| `package jakarta.persistence does not exist` | Thiếu Jakarta API hoặc BOM cũ | Cập nhật dependencies |
-| `cannot access javax.persistence.EntityManager` | Library cũ được compile với JPA 2.2 | Nâng/thay library Jakarta-compatible |
-| `incompatible types: jakarta... cannot be converted to javax...` | Hai namespace cùng tồn tại ở API boundary | Chuẩn hóa method signatures/dependencies |
-| Metamodel generated source compile fail | Processor cũ | Nâng Jakarta-compatible processor |
-| `NoClassDefFoundError: javax/persistence/...` | Runtime library vẫn tham chiếu javax | Tìm dependency cũ và nâng cấp |
-| `ClassNotFoundException: jakarta.persistence...` | Runtime thiếu Jakarta API | Sửa runtime packaging/server |
-| Annotation không được nhận | Entity bytecode còn javax annotation | Recompile toàn bộ entity modules |
+| `package javax.persistence does not exist` | Old API removed, source not updated | Migrate imports to Jakarta |
+| `package jakarta.persistence does not exist` | Missing Jakarta API or old BOM | Update dependencies |
+| `cannot access javax.persistence.EntityManager` | Old library compiled against JPA 2.2 | Upgrade/replace with Jakarta-compatible library |
+| `incompatible types: jakarta... cannot be converted to javax...` | Both namespaces coexist at API boundary | Standardize method signatures/dependencies |
+| Metamodel generated source compile fail | Old processor | Upgrade to Jakarta-compatible processor |
+| `NoClassDefFoundError: javax/persistence/...` | Runtime library still references `javax` | Find legacy dependency and upgrade |
+| `ClassNotFoundException: jakarta.persistence...` | Runtime lacks Jakarta API | Fix runtime packaging/server |
+| Annotation not recognized | Entity bytecode still has `javax` annotation | Recompile all entity modules |
 
-Không giải quyết lỗi bằng cách thêm cả hai APIs nếu mục tiêu là một Jakarta runtime thống nhất.
+Do not solve errors by adding both APIs if the goal is a unified Jakarta runtime.
 
-## 34. Lỗi runtime/bootstrap thường gặp
+## 34. Common Runtime/Bootstrap Errors
 
-| Triệu chứng | Kiểm tra |
+| Symptom | Check |
 | --- | --- |
-| No Persistence provider for persistence unit | Provider dependency, persistence.xml, classloader |
+| No Persistence provider for persistence unit | Provider dependency, `persistence.xml`, classloader |
 | Not a managed type | Entity scan, namespace imports, EMF |
-| Unknown entity | Mapping/registration và module JAR |
+| Unknown entity | Mapping/registration and module JARs |
 | Persistence unit schema invalid | XML namespace/schema version |
-| JTA transaction integration error | javax/jakarta JTA mismatch và transaction manager |
-| Validation annotations không chạy | Jakarta Validation provider/dependencies |
-| LinkageError/NoSuchMethodError | Version conflict hoặc binary incompatible library |
+| JTA transaction integration error | `javax`/`jakarta` JTA mismatch and transaction manager |
+| Validation annotations not running | Jakarta Validation provider/dependencies |
+| `LinkageError`/`NoSuchMethodError` | Version conflict or binary-incompatible library |
 | Multiple persistence providers | Dependency graph/service loader |
-| App server deployment error | API version và server-provided modules |
+| App server deployment error | API version and server-provided modules |
 
-Đọc nguyên nhân gốc trong stack trace. Dòng lỗi đầu tiên thường chỉ là symptom; `Caused by` sâu hơn có thể chỉ rõ API class thiếu hoặc method không tương thích.
+Read the root cause in the stack trace. The first error line is often only a symptom; a deeper `Caused by` may pinpoint the missing API class or incompatible method.
 
-## 35. Database schema có cần migrate không?
+## 35. Does the Database Schema Need Migration?
 
-**Namespace đổi từ javax sang jakarta tự nó không đổi database schema.**
+**Changing the namespace from `javax` to `jakarta` does not by itself change the database schema.**
 
-Nếu chỉ thay imports và API artifacts mà giữ mapping/provider behavior tương đương:
+If you only update imports and API artifacts while keeping equivalent mapping/provider behavior:
 
-- Table names giữ nguyên.
-- Column names giữ nguyên.
-- Foreign keys giữ nguyên.
-- Data giữ nguyên.
-- Sequence names giữ nguyên trừ khi cấu hình thay đổi.
-- SQL migrations không cần chỉ vì namespace.
+- Table names stay the same.
+- Column names stay the same.
+- Foreign keys stay the same.
+- Data stays the same.
+- Sequence names stay the same unless configuration changes.
+- SQL migrations are not needed solely for the namespace.
 
-Tuy nhiên, nếu cùng lúc nâng Hibernate 5 lên 6/7, schema generation, type mappings, dialects, identifier handling hoặc SQL generation có thể thay đổi. Đây là migration của provider, không phải hệ quả trực tiếp của package rename.
+However, if upgrading Hibernate 5 to 6/7 at the same time, schema generation, type mappings, dialects, identifier handling, or SQL generation may change. That is a provider migration effect, not a direct consequence of the package rename.
 
-Nên:
+You should:
 
-1. Dùng schema migrations có version control.
-2. So sánh generated DDL trước/sau trên cùng mappings.
-3. Kiểm tra numeric/temporal/enum/UUID types.
-4. Kiểm tra sequences/identity columns.
-5. Không chạy auto schema update trực tiếp trên production chỉ để thử upgrade.
-6. Test migrations trên bản sao database hoặc staging.
+1. Use version-controlled schema migrations.
+2. Compare generated DDL before/after on the same mappings.
+3. Check numeric/temporal/enum/UUID types.
+4. Check sequences/identity columns.
+5. Do not run auto schema updates directly in production just to test an upgrade.
+6. Test migrations on a database copy or staging.
 
-## 36. JPQL/HQL và native SQL
+## 36. JPQL/HQL and Native SQL
 
-Namespace migration không bắt buộc sửa JPQL:
+Namespace migration does not require editing JPQL:
 
 ~~~java
 entityManager.createQuery(
@@ -1102,18 +1102,18 @@ entityManager.createQuery(
 );
 ~~~
 
-Nhưng Hibernate 5 -> 6/7 có thể thay đổi HQL parsing, query type inference, SQL rendering và APIs. Nếu query fail sau upgrade, tách:
+However, Hibernate 5 -> 6/7 can change HQL parsing, query type inference, SQL rendering, and APIs. If a query fails after upgrading, separate:
 
-- Lỗi compile do namespace.
-- Lỗi JPA specification behavior.
-- Lỗi Hibernate-specific HQL/SQL behavior.
-- Lỗi dialect/database.
+- Compile errors due to namespace.
+- JPA specification behavior errors.
+- Hibernate-specific HQL/SQL behavior errors.
+- Dialect/database errors.
 
-Native SQL thường không chứa JPA package names, nhưng code tạo query và result mappings có thể phụ thuộc API types.
+Native SQL usually does not contain JPA package names, though the code constructing queries and result mappings may depend on API types.
 
-## 37. Entity listeners, converters và callbacks
+## 37. Entity Listeners, Converters, and Callbacks
 
-Ví dụ converter cũ:
+Legacy converter example:
 
 ~~~java
 import javax.persistence.AttributeConverter;
@@ -1126,7 +1126,7 @@ public class CurrencyConverter
 }
 ~~~
 
-Sau migration:
+After migration:
 
 ~~~java
 import jakarta.persistence.AttributeConverter;
@@ -1139,55 +1139,55 @@ public class CurrencyConverter
 }
 ~~~
 
-Cũng kiểm tra `@EntityListeners`, `@PrePersist`, `@PostPersist`, `@PreUpdate`, `@PostUpdate`, `@PostLoad`, `@Embeddable`, `@Embedded`, `@Converter` và custom repository interfaces nhận `EntityManager`.
+Also check `@EntityListeners`, `@PrePersist`, `@PostPersist`, `@PreUpdate`, `@PostUpdate`, `@PostLoad`, `@Embeddable`, `@Embedded`, `@Converter`, and custom repository interfaces accepting `EntityManager`.
 
-Các class listener/converter trong shared module cũng phải biên dịch với cùng API namespace.
+Listener/converter classes in shared modules must also be compiled against the same API namespace.
 
-## 38. Envers và Hibernate extensions
+## 38. Envers and Hibernate Extensions
 
-Hibernate Envers là extension của Hibernate, không phải annotation thuộc Jakarta Persistence. Tuy vậy, version Envers phải tương thích với Hibernate ORM core cùng release line.
+Hibernate Envers is a Hibernate extension, not a Jakarta Persistence annotation. Even so, the Envers version must be compatible with Hibernate ORM core on the same release line.
 
-- Đổi Hibernate core nhưng giữ Envers version cũ có thể tạo linkage errors.
-- Custom Envers listeners có thể dùng JPA types và cần đổi imports.
-- Audit entities cũng phải dùng Jakarta annotations.
-- Schema audit tables cần được kiểm tra nếu đồng thời thay Hibernate version.
+- Changing Hibernate core while keeping an old Envers version can cause linkage errors.
+- Custom Envers listeners may use JPA types and need import updates.
+- Audit entities must also use Jakarta annotations.
+- Audit table schemas must be checked if changing the Hibernate version at the same time.
 
-Cùng nguyên tắc áp dụng với Hibernate Search, Spatial và các extension khác: chọn version compatible với Hibernate ORM và Jakarta stack.
+The same principle applies to Hibernate Search, Spatial, and other extensions: pick a version compatible with Hibernate ORM and the Jakarta stack.
 
-## 39. Test strategy trước khi deploy
+## 39. Pre-Deployment Test Strategy
 
-Một bộ test migration nên có các lớp:
+A migration test suite should cover these layers:
 
-### Compile and dependency checks
+### Compile and Dependency Checks
 
-- Không còn imports javax thuộc Jakarta APIs đã migrate.
-- Không có JPA 2.2 API transitive ngoài dự kiến.
-- Không có Hibernate core major versions cùng classpath.
-- Annotation processor tạo Jakarta metamodel.
-- Các modules domain/shared được build lại.
+- No remaining `javax` imports belonging to migrated Jakarta APIs.
+- No unexpected transitive JPA 2.2 APIs.
+- No multiple Hibernate core major versions on the same classpath.
+- Annotation processor generates Jakarta metamodels.
+- Domain/shared modules are rebuilt.
 
-### Persistence integration
+### Persistence Integration
 
-- Persistence unit/EntityManagerFactory khởi động.
-- Persist và load một entity.
-- Entity relationships và cascade hoạt động.
-- Attribute converters hoạt động.
-- Entity listeners/callbacks hoạt động.
-- JPQL, Criteria và native query hoạt động.
-- Optimistic/pessimistic locks hoạt động theo expectation.
-- Transaction commit/rollback hoạt động.
+- Persistence unit/`EntityManagerFactory` boots.
+- Persisting and loading an entity works.
+- Entity relationships and cascades work.
+- Attribute converters work.
+- Entity listeners/callbacks work.
+- JPQL, Criteria, and native queries work.
+- Optimistic/pessimistic locks behave as expected.
+- Transaction commit/rollback works.
 
-### Schema/deployment
+### Schema/Deployment
 
-- DDL diff được review.
-- Flyway/Liquibase migrations chạy trên database test.
-- Connection pool hoạt động.
-- App server/container load đúng provider/API.
-- Không có duplicate provider/service-loader issue.
+- DDL diff is reviewed.
+- Flyway/Liquibase migrations run on the test database.
+- Connection pool works.
+- App server/container loads the right provider/API.
+- No duplicate provider/service-loader issues.
 
-## 40. Ví dụ integration test đơn giản
+## 40. Simple Integration Test Example
 
-Với Spring Boot test:
+With a Spring Boot test:
 
 ~~~java
 @DataJpaTest
@@ -1210,11 +1210,11 @@ class ProductRepositoryTest {
 }
 ~~~
 
-Các imports JPA trong entity/repository và test configuration phải dùng namespace phù hợp. `@DataJpaTest` là Spring Boot annotation nên không chuyển sang Jakarta package.
+JPA imports in the entity/repository and test configuration must use the matching namespace. `@DataJpaTest` is a Spring Boot annotation, so it does not move to a Jakarta package.
 
-Test này chỉ là smoke test. Cần thêm tests cho mappings, converters, transactions, native SQL, schema migrations và query behavior của ứng dụng thật.
+This test is only a smoke test. Add tests for mappings, converters, transactions, native SQL, schema migrations, and real application query behavior.
 
-## 41. Kiểm tra package còn sót bằng build tools
+## 41. Checking for Remaining Packages with Build Tools
 
 Maven:
 
@@ -1239,25 +1239,25 @@ rg -n "javax\\.transaction" .
 rg -n "javax\\.validation" .
 ~~~
 
-Sau migration, kết quả search cần được review theo package cụ thể. Có thể còn reference trong tài liệu, compatibility modules hoặc code không chạy; không kết luận lỗi chỉ từ một match trong README.
+After migration, search results must be reviewed by specific package. Matches may remain in documentation, compatibility modules, or inactive code; do not conclude there is a bug solely from a match in a README.
 
-## 42. Không tự động rewrite dependency của thư viện bên thứ ba
+## 42. Do Not Automatically Rewrite Third-Party Library Dependencies
 
-Nếu thư viện vendor chỉ phát hành bản javax:
+If a vendor library only releases a `javax` build:
 
-- Tìm release Jakarta-compatible.
-- Kiểm tra vendor support matrix.
-- Thay bằng thư viện tương đương nếu cần.
-- Cô lập integration cũ trong service/module riêng nếu kiến trúc cho phép.
-- Chỉ dùng bytecode transformation tool khi nền tảng và vendor khuyến nghị, có test và có kế hoạch vận hành rõ.
+- Look for a Jakarta-compatible release.
+- Check the vendor support matrix.
+- Replace with an equivalent library if needed.
+- Isolate the legacy integration in a separate service/module if architecture allows.
+- Only use a bytecode transformation tool when recommended by the platform and vendor, with tests and a clear operational plan.
 
-Một transformer có thể đổi class references trong bytecode nhưng không bảo đảm semantics, reflection strings, XML resources, service descriptors và external APIs đều đúng.
+A transformer can rewrite class references in bytecode, but it does not guarantee semantics, reflection strings, XML resources, service descriptors, and external APIs are all correct.
 
-Không dùng transformer như cách mặc định để trộn một ecosystem javax và một ecosystem Jakarta trong cùng persistence unit.
+Do not use a transformer as the default way to mix a `javax` ecosystem and a Jakarta ecosystem inside the same persistence unit.
 
-## 43. Có nên migrate từng module không?
+## 43. Should You Migrate Module by Module?
 
-Trong monolith multi-module, có thể chia migration theo dependency boundaries, nhưng một persistence unit không nên nhận entities từ hai namespace và kỳ vọng provider tự hiểu cả hai.
+In a multi-module monolith, migration can be staged along dependency boundaries, but a single persistence unit should not receive entities from both namespaces expecting the provider to understand both.
 
 ~~~text
 legacy-domain.jar
@@ -1267,101 +1267,101 @@ new-api.jar
   jakarta.persistence annotations
 
 Hibernate 6 SessionFactory
-  -> không coi javax entities là Jakarta entities
+  -> does not treat javax entities as Jakarta entities
 ~~~
 
-Có thể giữ một nhánh release cũ và một nhánh release Jakarta trong giai đoạn chuyển đổi, hoặc tách deployments/services có boundary rõ. Nhưng không nên trộn entity classes javax và jakarta trong cùng một Hibernate 6 persistence unit.
+You can maintain an old release branch and a Jakarta release branch during the transition, or separate deployments/services with clear boundaries. However, do not mix `javax` and `jakarta` entity classes within the same Hibernate 6 persistence unit.
 
-Shared DTOs không chứa persistence annotations có thể dễ di chuyển hơn; domain/entity modules cần được migrate đồng bộ.
+Shared DTOs without persistence annotations are easier to move; domain/entity modules must be migrated synchronously.
 
-## 44. Rollback và triển khai theo giai đoạn
+## 44. Rollback and Phased Deployment
 
-Trước production:
+Before production:
 
-- Giữ artifact/build cũ có thể redeploy.
-- Lưu dependency lock/BOM versions.
-- Chạy migration scripts trên staging copy.
-- Kiểm tra schema compatibility và backward/forward deployment requirements.
-- Xác định có thể rollback app mà không rollback database không.
-- Nếu schema DDL thay đổi, chuẩn bị migration tương thích cả hai app versions khi cần.
-- Theo dõi bootstrap errors, transaction failures, query latency và connection pool metrics sau deploy.
+- Keep the old build/artifact ready to redeploy.
+- Save dependency lock/BOM versions.
+- Run migration scripts on a staging copy.
+- Check schema compatibility and backward/forward deployment requirements.
+- Determine whether the app can be rolled back without rolling back the database.
+- If schema DDL changes, prepare migrations compatible with both app versions when necessary.
+- Monitor bootstrap errors, transaction failures, query latency, and connection pool metrics after deploy.
 
-Namespace migration thuần túy thường không cần data migration, nhưng Hibernate major upgrade có thể kéo theo schema/query behavior changes. Đừng gộp hai quyết định mà không có rollback plan.
+Pure namespace migration usually does not require data migration, whereas a Hibernate major upgrade may introduce schema/query behavior changes. Do not bundle both decisions without a rollback plan.
 
-## 45. Các lỗi do search-and-replace quá rộng
+## 45. Mistakes from Overly Broad Search-and-Replace
 
-| Thay thế sai | Vì sao sai | Cách đúng |
+| Wrong replacement | Why it is wrong | Right approach |
 | --- | --- | --- |
-| `javax.sql.DataSource` → `jakarta.sql.DataSource` | Java SE package, không có Jakarta replacement | Giữ `javax.sql.DataSource` |
-| `javax.naming.InitialContext` → `jakarta.naming.InitialContext` | Java SE JNDI | Giữ `javax.naming` |
-| `javax.crypto.Cipher` → `jakarta.crypto.Cipher` | Java SE cryptography | Giữ `javax.crypto` |
-| `javax.annotation.processing.Processor` → jakarta | Java compiler API | Giữ `javax.annotation.processing` |
-| `javax.transaction.xa.XAResource` → jakarta | Java SE XA package | Giữ `javax.transaction.xa` |
-| `org.springframework.transaction.annotation.Transactional` → jakarta | Spring package, không phải JTA | Giữ Spring import |
-| Tất cả string bắt đầu `javax.` → `jakarta.` | Có nhiều Java SE packages | Chuyển theo specification/package cụ thể |
+| `javax.sql.DataSource` → `jakarta.sql.DataSource` | Java SE package, no Jakarta replacement | Keep `javax.sql.DataSource` |
+| `javax.naming.InitialContext` → `jakarta.naming.InitialContext` | Java SE JNDI | Keep `javax.naming` |
+| `javax.crypto.Cipher` → `jakarta.crypto.Cipher` | Java SE cryptography | Keep `javax.crypto` |
+| `javax.annotation.processing.Processor` → `jakarta` | Java compiler API | Keep `javax.annotation.processing` |
+| `javax.transaction.xa.XAResource` → `jakarta` | Java SE XA package | Keep `javax.transaction.xa` |
+| `org.springframework.transaction.annotation.Transactional` → `jakarta` | Spring package, not JTA | Keep Spring import |
+| All strings starting with `javax.` → `jakarta.` | Many Java SE packages exist | Migrate per specific specification/package |
 
-## 46. Checklist migration thực tế
+## 46. Practical Migration Checklist
 
-**Platform và dependencies**
+**Platform and dependencies**
 
-- Xác định Jakarta EE/Jakarta Persistence version mục tiêu.
-- Chọn Hibernate ORM release tương thích.
-- Chọn Spring Boot/Spring Framework release tương thích nếu dùng Spring.
-- Xác nhận JDK baseline và CI/runtime toolchain.
-- Dùng BOM nhất quán.
-- Loại bỏ JPA 2.2 API khỏi Jakarta runtime.
-- Cập nhật Validator, JTA, Servlet và integration libraries nếu cần.
-- Không bundle API mà application server đã cung cấp theo hướng dẫn.
+- Identify the target Jakarta EE/Jakarta Persistence version.
+- Choose a compatible Hibernate ORM release.
+- Choose a compatible Spring Boot/Spring Framework release if using Spring.
+- Confirm JDK baseline and CI/runtime toolchains.
+- Use a consistent BOM.
+- Remove the JPA 2.2 API from the Jakarta runtime.
+- Update Validator, JTA, Servlet, and integration libraries if needed.
+- Do not bundle APIs already provided by the application server per its guidelines.
 
 **Source code**
 
-- Đổi `javax.persistence` sang `jakarta.persistence`.
-- Đổi package Jakarta liên quan sau khi phân loại.
-- Giữ Java SE `javax.*` packages.
-- Cập nhật entity, converter, listener, repositories, Criteria và tests.
-- Cập nhật generated metamodel/annotation processors.
-- Biên dịch lại toàn bộ modules chứa entities.
+- Change `javax.persistence` to `jakarta.persistence`.
+- Change related Jakarta packages after classification.
+- Keep Java SE `javax.*` packages.
+- Update entities, converters, listeners, repositories, Criteria, and tests.
+- Update generated metamodels/annotation processors.
+- Recompile all modules containing entities.
 
 **Configuration**
 
-- Cập nhật `persistence.xml` namespace/schema/version.
-- Cập nhật `orm.xml` namespace/schema/version.
-- Cập nhật JPA property prefixes.
-- Giữ Hibernate `hibernate.*` properties trừ breaking changes riêng.
-- Kiểm tra provider/persistence unit registration.
-- Kiểm tra server classloader và service provider discovery.
+- Update `persistence.xml` namespace/schema/version.
+- Update `orm.xml` namespace/schema/version.
+- Update JPA property prefixes.
+- Keep Hibernate `hibernate.*` properties except for specific breaking changes.
+- Verify provider/persistence unit registration.
+- Check server classloader and service provider discovery.
 
 **Validation**
 
-- Dependency tree không có API/provider cũ ngoài dự kiến.
-- Clean compile và test thành công.
-- EntityManagerFactory bootstrap.
-- Persist/load/relationship/converter/callback tests.
-- JPQL/Criteria/native query tests.
-- Transaction/locking tests.
-- Schema migration diff được review.
-- Deployment smoke test và rollback plan.
+- Dependency tree has no unexpected legacy APIs/providers.
+- Clean compile and tests succeed.
+- `EntityManagerFactory` bootstraps.
+- Persist/load/relationship/converter/callback tests pass.
+- JPQL/Criteria/native query tests pass.
+- Transaction/locking tests pass.
+- Schema migration diff reviewed.
+- Deployment smoke test and rollback plan verified.
 
-## 47. Tổng kết
+## 47. Summary
 
-Chuyển từ `javax.persistence` sang `jakarta.persistence` là một **migration namespace có tính binary-incompatible**, không phải một alias đơn giản.
+Migrating from `javax.persistence` to `jakarta.persistence` is a **binary-incompatible namespace migration**, not a simple alias.
 
-Các nguyên tắc quan trọng:
+Key principles:
 
-1. Jakarta EE 9 bắt đầu chuyển namespace các APIs từ `javax.*` sang `jakarta.*`; Jakarta EE 8 vẫn dùng javax.
-2. Hibernate ORM 6 chuyển sang Jakarta Persistence; Hibernate 5.6 thuộc thế hệ JPA 2.2/namespace cũ.
-3. `javax.persistence.Entity` và `jakarta.persistence.Entity` là hai kiểu khác nhau; phải recompile entity modules.
-4. Đổi imports, dependencies, BOM, XML descriptors và JPA property keys cùng nhau.
-5. Cập nhật JTA, Bean Validation, Common Annotations và các integration libraries khi chúng thuộc Jakarta APIs.
-6. Không thay mọi `javax.`: `javax.sql`, `javax.naming`, `javax.crypto`, `javax.annotation.processing` và `javax.transaction.xa` vẫn là các package cần giữ.
-7. Dùng Spring Boot BOM hoặc Jakarta platform BOM để tránh version drift.
-8. Annotation processors, metamodel generators và thư viện bên thứ ba cũng phải hỗ trợ Jakarta.
-9. Namespace migration tự nó không đổi table/column/data; Hibernate major upgrade có thể có thay đổi schema/query riêng.
-10. Test bootstrap, mappings, transactions, queries, schema và deployment classloader trước production.
+1. Jakarta EE 9 started migrating API namespaces from `javax.*` to `jakarta.*`; Jakarta EE 8 still uses `javax`.
+2. Hibernate ORM 6 moves to Jakarta Persistence; Hibernate 5.6 belongs to the JPA 2.2/legacy namespace generation.
+3. `javax.persistence.Entity` and `jakarta.persistence.Entity` are two distinct types; entity modules must be recompiled.
+4. Update imports, dependencies, BOM, XML descriptors, and JPA property keys together.
+5. Update JTA, Bean Validation, Common Annotations, and integration libraries when they belong to Jakarta APIs.
+6. Do not replace all `javax.`: `javax.sql`, `javax.naming`, `javax.crypto`, `javax.annotation.processing`, and `javax.transaction.xa` are packages to keep.
+7. Use the Spring Boot BOM or Jakarta platform BOM to prevent version drift.
+8. Annotation processors, metamodel generators, and third-party libraries must also support Jakarta.
+9. Namespace migration by itself does not alter tables/columns/data; a Hibernate major upgrade may have separate schema/query changes.
+10. Test bootstrap, mappings, transactions, queries, schema, and deployment classloaders before production.
 
-Một migration tốt giữ cho toàn bộ persistence stack sử dụng **một hệ API thống nhất**, giúp Hibernate nhận đúng annotations, application gọi đúng contracts và runtime không trộn các kiểu javax/jakarta không tương thích.
+A good migration keeps the entire persistence stack on **a single unified API ecosystem**, ensuring Hibernate recognizes annotations properly, the application calls the right contracts, and the runtime does not mix incompatible `javax`/`jakarta` types.
 
-## Tài liệu tham khảo
+## References
 
 - [Jakarta EE 9 — Release and namespace changes](https://jakarta.ee/specifications/platform/9/)
 - [Jakarta Persistence 3.0 Specification](https://jakarta.ee/specifications/persistence/3.0/)

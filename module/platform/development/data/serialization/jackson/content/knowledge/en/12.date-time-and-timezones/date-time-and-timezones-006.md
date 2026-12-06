@@ -1,22 +1,22 @@
-# Cấu hình mẫu, locale và múi giờ bằng JsonFormat
+# Configuring Patterns, Locale, and Timezone with JsonFormat
 
-Ngày giờ là một trong những loại dữ liệu dễ gây sai lệch khi trao đổi giữa các hệ thống. Cùng một thời điểm có thể được hiển thị theo nhiều múi giờ; tên tháng và ngày trong tuần phụ thuộc locale; chuỗi ngày giờ có thể dùng nhiều mẫu định dạng khác nhau. Nếu hai phía không thống nhất các quy tắc này, dữ liệu có thể đọc được về cú pháp nhưng mang ý nghĩa khác nhau.
+Dates and times are among the data types most prone to distortion when exchanged between systems. The same point in time can be displayed in multiple timezones; month and day-of-week names depend on locale; and date-time strings can use many different format patterns. If two sides do not agree on these rules, data can be syntactically readable yet carry different meanings.
 
-Jackson cung cấp annotation @JsonFormat để mô tả cách một thuộc tính hoặc kiểu Java được biểu diễn trong JSON. Annotation này có thể khai báo mẫu định dạng (pattern), locale, timezone và hình dạng JSON (shape). Với các kiểu ngày giờ, @JsonFormat giúp quy định chuỗi đầu vào cần được phân tích như thế nào và giá trị Java được ghi ra JSON theo định dạng nào.
+Jackson provides the @JsonFormat annotation to describe how a Java property or type is represented in JSON. This annotation can declare a format pattern, locale, timezone, and JSON shape. For date-time types, @JsonFormat specifies how input strings must be parsed and in what format Java values are written to JSON.
 
-Ba thuộc tính pattern, locale và timezone giải quyết ba vấn đề khác nhau:
+The three attributes pattern, locale, and timezone solve three different problems:
 
-- **pattern** quy định cấu trúc văn bản, chẳng hạn ngày/tháng/năm hay năm-tháng-ngày.
-- **locale** quy định ngôn ngữ và quy ước văn hóa dùng cho tên tháng, ngày trong tuần, AM/PM và một số ký hiệu định dạng.
-- **timezone** quy định múi giờ dùng khi diễn giải hoặc hiển thị thời điểm có thông tin thời gian.
+- **pattern** specifies the text structure, such as day/month/year or year-month-day.
+- **locale** specifies the language and cultural conventions used for month names, day-of-week names, AM/PM, and certain formatting symbols.
+- **timezone** specifies the timezone used when interpreting or displaying a point in time that has time-of-day information.
 
-Không nên xem ba thuộc tính này là một thiết lập duy nhất. Pattern đúng nhưng locale sai có thể làm tên tháng không được phân tích; timezone đúng nhưng kiểu Java không biểu diễn múi giờ thì không thể tự tạo ra một thời điểm tuyệt đối.
+These three attributes should not be treated as a single setting. A right pattern with the wrong locale can prevent month names from being parsed; a right timezone on a Java type that does not represent a timezone cannot invent an absolute point in time on its own.
 
-## 1. Vai trò của @JsonFormat
+## 1. Role of @JsonFormat
 
-@JsonFormat thuộc gói com.fasterxml.jackson.annotation. Nó cho Jackson metadata bổ sung về cách serialize và deserialize một thuộc tính hoặc kiểu dữ liệu.
+@JsonFormat belongs to the com.fasterxml.jackson.annotation package. It gives Jackson additional metadata on how to serialize and deserialize a property or data type.
 
-Ví dụ, API yêu cầu ngày sinh được truyền dưới dạng ngày/tháng/năm:
+For example, an API requires birth dates to be transmitted in day/month/year format:
 
 ~~~java
 import com.fasterxml.jackson.annotation.JsonFormat;
@@ -47,27 +47,27 @@ JSON:
 }
 ~~~
 
-Khi đọc, Jackson dùng mẫu dd/MM/uuuu để tạo LocalDate. Khi ghi, Jackson dùng cùng mẫu để xuất ngày thành chuỗi tương ứng.
+When reading, Jackson uses the dd/MM/uuuu pattern to build a LocalDate. When writing, Jackson uses the same pattern to output the date as the corresponding string.
 
-Annotation có thể được đặt trên field, getter, setter, tham số creator hoặc ở cấp lớp tùy trường hợp. Đặt trực tiếp trên thuộc tính thường dễ thấy phạm vi áp dụng nhất, đặc biệt khi các trường ngày giờ trong cùng một DTO có định dạng khác nhau.
+The annotation can be placed on a field, getter, setter, creator parameter, or at the class level depending on the case. Placing it directly on the property usually makes its scope clearest, especially when date-time fields in the same DTO have different formats.
 
-## 2. Các thuộc tính chính của JsonFormat
+## 2. Main Attributes of JsonFormat
 
-Các thuộc tính thường gặp:
+Common attributes:
 
-| Thuộc tính | Mục đích |
+| Attribute | Purpose |
 |---|---|
-| pattern | Mẫu định dạng dùng để đọc hoặc ghi giá trị |
-| locale | Locale dùng khi phân tích hoặc tạo các thành phần văn bản theo ngôn ngữ |
-| timezone | Múi giờ dùng cho kiểu dữ liệu có ngữ nghĩa thời điểm |
-| shape | Hình dạng JSON, ví dụ STRING, NUMBER hoặc cấu trúc khác mà kiểu hỗ trợ |
-| with | Bật một hoặc nhiều JsonFormat.Feature |
-| without | Tắt một hoặc nhiều JsonFormat.Feature |
-| lenient | Điều khiển mức độ linh hoạt khi phân tích dữ liệu ở các deserializer hỗ trợ |
+| pattern | Format pattern used to read or write the value |
+| locale | Locale used when parsing or generating language-dependent text components |
+| timezone | Timezone used for data types with point-in-time semantics |
+| shape | JSON shape, such as STRING, NUMBER, or another structure supported by the type |
+| with | Enables one or more JsonFormat.Feature flags |
+| without | Disables one or more JsonFormat.Feature flags |
+| lenient | Controls leniency when parsing data in supporting deserializers |
 
-Với bài toán ngày giờ, pattern, locale, timezone và shape là những thuộc tính quan trọng nhất. Các feature bổ sung chỉ nên bật khi hợp đồng dữ liệu cần hành vi tương ứng và kiểu serializer/deserializer hỗ trợ chúng.
+For date-time use cases, pattern, locale, timezone, and shape are the most important attributes. Additional features should only be enabled when the data contract requires the corresponding behavior and the serializer/deserializer type supports them.
 
-Ví dụ cấu hình đầy đủ:
+Full configuration example:
 
 ~~~java
 @JsonFormat(
@@ -79,60 +79,60 @@ Ví dụ cấu hình đầy đủ:
 private Date displayDate;
 ~~~
 
-Ví dụ này mô tả ngày theo chuỗi có tên tháng theo locale Việt Nam và timezone Việt Nam. Tác dụng cụ thể của timezone còn phụ thuộc kiểu Java: Date biểu diễn một thời điểm tuyệt đối, còn LocalDate chỉ biểu diễn ngày lịch.
+This example describes a date as a string containing a month name in the Vietnamese locale and Vietnam timezone. The exact effect of timezone also depends on the Java type: Date represents an absolute point in time, whereas LocalDate represents only a calendar date.
 
-## 3. Pattern là gì?
+## 3. What Is a Pattern?
 
-Pattern là chuỗi ký hiệu chỉ ra vị trí và cách hiển thị từng thành phần ngày giờ. Ký hiệu pattern phụ thuộc API định dạng mà Jackson sử dụng cho kiểu Java đích.
+A pattern is a sequence of symbols indicating the position and display style of each date-time component. Pattern symbols depend on the formatting API Jackson uses for the target Java type.
 
-Đây là điểm cần chú ý:
+Here is a key point to notice:
 
-- Với kiểu ngày giờ cũ như java.util.Date, Jackson thường dùng DateFormat, phổ biến là SimpleDateFormat. Pattern tuân theo quy tắc SimpleDateFormat.
-- Với các kiểu java.time như LocalDate, LocalDateTime, Instant và OffsetDateTime khi dùng JavaTimeModule, pattern được xử lý theo quy tắc DateTimeFormatter.
+- For legacy date-time types like java.util.Date, Jackson typically uses DateFormat, commonly SimpleDateFormat. Patterns follow SimpleDateFormat rules.
+- For java.time types such as LocalDate, LocalDateTime, Instant, and OffsetDateTime when using JavaTimeModule, patterns are processed according to DateTimeFormatter rules.
 
-Hai hệ pattern có nhiều ký hiệu giống nhau nhưng không hoàn toàn tương đương. Không nên sao chép pattern từ SimpleDateFormat sang DateTimeFormatter mà không kiểm tra ý nghĩa từng ký hiệu.
+The two pattern systems share many similar symbols, but they are not completely equivalent. Do not copy patterns from SimpleDateFormat to DateTimeFormatter without verifying each symbol's meaning.
 
-### Các ký hiệu thường gặp trong DateTimeFormatter
+### Common Symbols in DateTimeFormatter
 
-| Ký hiệu | Ý nghĩa | Ví dụ |
+| Symbol | Meaning | Example |
 |---|---|---|
-| uuuu | Năm theo lịch (proleptic year) | 2026 |
-| yyyy | Năm trong kỷ nguyên | 2026 |
-| MM | Tháng dạng số có hai chữ số | 06 |
-| MMM | Tên tháng dạng rút gọn theo locale | Jun |
-| MMMM | Tên tháng đầy đủ theo locale | June |
-| dd | Ngày trong tháng | 17 |
-| EEE | Tên ngày trong tuần dạng rút gọn | Wed |
-| EEEE | Tên ngày trong tuần đầy đủ | Wednesday |
-| HH | Giờ theo hệ 24 giờ | 16 |
-| hh | Giờ theo hệ 12 giờ | 04 |
-| mm | Phút | 32 |
-| ss | Giây | 08 |
-| SSS | Phần mili giây | 125 |
-| XXX | Offset UTC dạng ISO | +07:00 |
-| VV | Mã vùng timezone | Asia/Ho_Chi_Minh |
-| a | Ký hiệu AM/PM theo locale | PM |
+| uuuu | Calendar year (proleptic year) | 2026 |
+| yyyy | Year-of-era | 2026 |
+| MM | Two-digit numeric month | 06 |
+| MMM | Abbreviated month name by locale | Jun |
+| MMMM | Full month name by locale | June |
+| dd | Day of month | 17 |
+| EEE | Abbreviated day-of-week name | Wed |
+| EEEE | Full day-of-week name | Wednesday |
+| HH | Hour in 24-hour clock | 16 |
+| hh | Hour in 12-hour clock | 04 |
+| mm | Minute | 32 |
+| ss | Second | 08 |
+| SSS | Millisecond fraction | 125 |
+| XXX | ISO-formatted UTC offset | +07:00 |
+| VV | Timezone region ID | Asia/Ho_Chi_Minh |
+| a | AM/PM marker by locale | PM |
 
-Chữ hoa và chữ thường có ý nghĩa khác nhau. MM là tháng, mm là phút. HH là giờ 00–23, còn hh là giờ 01–12. Nhầm các ký hiệu này có thể khiến dữ liệu được ghi ra có vẻ hợp lệ nhưng mang giá trị sai.
+Uppercase and lowercase letters have different meanings. MM is month, mm is minute. HH is hours 00–23, whereas hh is hours 01–12. Confusing these symbols can cause output data to look valid while carrying the wrong value.
 
-Ký tự cố định cần được đặt trong dấu nháy đơn. Ví dụ:
+Fixed literal characters must be enclosed in single quotes. For example:
 
 ~~~java
 @JsonFormat(pattern = "uuuu-MM-dd'T'HH:mm:ssXXX")
 private OffsetDateTime createdAt;
 ~~~
 
-Ký tự T trong chuỗi ISO-8601 là ký tự phân cách cố định, không phải trường dữ liệu. Dấu nháy đơn cho DateTimeFormatter biết đây là literal.
+The T character in an ISO-8601 string is a fixed separator, not a data field. Single quotes tell DateTimeFormatter that it is a literal.
 
-### Vì sao thường nên dùng uuuu cho java.time?
+### Why Usually Prefer uuuu for java.time?
 
-Trong DateTimeFormatter, yyyy biểu diễn year-of-era, còn uuuu biểu diễn proleptic year. Với dữ liệu ngày lịch thông thường trong kỷ nguyên hiện tại, hai mẫu thường cho kết quả giống nhau. Tuy nhiên, uuuu tránh một số tình huống phân tích strict mà year-of-era thiếu thông tin era.
+In DateTimeFormatter, yyyy represents year-of-era, whereas uuuu represents proleptic year. For ordinary calendar dates in the current era, both patterns usually yield the same result. However, uuuu avoids certain strict parsing situations where year-of-era lacks era information.
 
-Đối với java.util.Date và SimpleDateFormat, dùng yyyy để biểu diễn năm; ý nghĩa ký hiệu u trong SimpleDateFormat khác với DateTimeFormatter. Vì vậy, ví dụ pattern phải được chọn theo kiểu Java thực tế.
+For java.util.Date and SimpleDateFormat, use yyyy to represent the year; the meaning of symbol u in SimpleDateFormat differs from DateTimeFormatter. Therefore, pattern examples must be chosen according to the actual Java type.
 
-## 4. Định dạng LocalDate
+## 4. Formatting LocalDate
 
-LocalDate biểu diễn ngày lịch, không chứa giờ, offset hoặc timezone. Ví dụ ngày sinh, ngày phát hành hóa đơn hoặc ngày nghỉ thường phù hợp với LocalDate.
+LocalDate represents a calendar date, containing no time, offset, or timezone. Examples such as birth dates, invoice issue dates, or holidays are usually suited to LocalDate.
 
 ~~~java
 public class EmployeeRequest {
@@ -160,22 +160,22 @@ JSON:
 }
 ~~~
 
-LocalDate không đại diện cho một thời điểm trên dòng thời gian. Đặt timezone = "Asia/Ho_Chi_Minh" trên LocalDate không biến ngày đó thành một instant theo múi giờ Việt Nam. Nếu hợp đồng chỉ truyền ngày lịch, không cần thêm timezone.
+LocalDate does not represent a point on the timeline. Setting timezone = "Asia/Ho_Chi_Minh" on LocalDate does not turn that date into an instant in Vietnam time. If the contract transmits only a calendar date, there is no need to add a timezone.
 
-Nếu một API truyền ngày theo dạng ISO chuẩn yyyy-MM-dd, có thể khai báo:
+If an API transmits dates in standard ISO format yyyy-MM-dd, you can declare:
 
 ~~~java
 @JsonFormat(shape = JsonFormat.Shape.STRING, pattern = "uuuu-MM-dd")
 private LocalDate dueDate;
 ~~~
 
-Với các API công khai, định dạng ISO yyyy-MM-dd thường dễ trao đổi và ít phụ thuộc locale hơn định dạng có dấu phân cách hoặc tên tháng.
+For public APIs, the ISO format yyyy-MM-dd is usually easier to exchange and less locale-dependent than formats with slashes or month names.
 
-## 5. Định dạng LocalTime và LocalDateTime
+## 5. Formatting LocalTime and LocalDateTime
 
-LocalTime biểu diễn giờ trong ngày, không có ngày và timezone. LocalDateTime kết hợp ngày với giờ địa phương nhưng vẫn không xác định một thời điểm tuyệt đối.
+LocalTime represents time of day, with no date or timezone. LocalDateTime combines a date with a local time but still does not identify an absolute point in time.
 
-Ví dụ LocalTime:
+LocalTime example:
 
 ~~~java
 public class OpeningHours {
@@ -185,7 +185,7 @@ public class OpeningHours {
     @JsonFormat(pattern = "HH:mm:ss", shape = JsonFormat.Shape.STRING)
     private LocalTime closesAt;
 
-    // Getter và setter
+    // Getters and setters
 }
 ~~~
 
@@ -198,7 +198,7 @@ JSON:
 }
 ~~~
 
-Ví dụ LocalDateTime:
+LocalDateTime example:
 
 ~~~java
 public class Appointment {
@@ -208,7 +208,7 @@ public class Appointment {
     )
     private LocalDateTime scheduledAt;
 
-    // Getter và setter
+    // Getters and setters
 }
 ~~~
 
@@ -220,15 +220,15 @@ JSON:
 }
 ~~~
 
-LocalDateTime không chứa offset hoặc vùng timezone. Chuỗi 09:30 có thể là 09:30 tại Hà Nội, Paris hoặc một địa điểm khác. Nếu thông điệp cần xác định một thời điểm tuyệt đối, hãy dùng Instant hoặc OffsetDateTime và đưa offset/timezone vào hợp đồng.
+LocalDateTime contains no offset or timezone region. The string 09:30 could be 09:30 in Hanoi, Paris, or another location. If a message needs to identify an absolute point in time, use Instant or OffsetDateTime and include the offset/timezone in the contract.
 
-Không nên dùng timezone trong @JsonFormat như cách gắn múi giờ vào LocalDateTime. Khi cần chuyển LocalDateTime sang thời điểm thực, ứng dụng phải biết vùng thời gian nghiệp vụ và thực hiện chuyển đổi rõ ràng bằng ZoneId.
+Do not use timezone in @JsonFormat as a way of attaching a timezone to LocalDateTime. When converting LocalDateTime to a real point in time, the application must know the business timezone and perform an explicit conversion using ZoneId.
 
-## 6. Định dạng Instant và OffsetDateTime
+## 6. Formatting Instant and OffsetDateTime
 
-Instant biểu diễn một thời điểm trên dòng thời gian UTC. OffsetDateTime biểu diễn ngày giờ cùng offset UTC, chẳng hạn +07:00.
+Instant represents a point on the UTC timeline. OffsetDateTime represents a date and time along with a UTC offset, such as +07:00.
 
-Với Instant, có thể định dạng theo chuỗi ISO có offset:
+For Instant, you can format as an ISO string with an offset:
 
 ~~~java
 public record AuditEvent(
@@ -241,7 +241,7 @@ public record AuditEvent(
 ) {}
 ~~~
 
-JSON có thể là:
+JSON can be:
 
 ~~~json
 {
@@ -249,9 +249,9 @@ JSON có thể là:
 }
 ~~~
 
-Instant không lưu timezone gốc của người gửi; nó chỉ lưu thời điểm tuyệt đối. Khi hiển thị cùng Instant theo một timezone khác, phần giờ và offset thay đổi nhưng thời điểm không đổi.
+Instant does not store the sender's original timezone; it stores only the absolute point in time. When displaying the same Instant in another timezone, the hour and offset change while the point in time does not.
 
-Với OffsetDateTime:
+For OffsetDateTime:
 
 ~~~java
 public record Meeting(
@@ -271,9 +271,9 @@ JSON:
 }
 ~~~
 
-OffsetDateTime giữ offset cụ thể trong giá trị Java. Tuy nhiên, cấu hình Jackson có thể điều chỉnh giá trị ngày giờ theo timezone context khi deserialize. Nếu ứng dụng cần giữ offset từ JSON, cần kiểm tra DeserializationFeature.ADJUST_DATES_TO_CONTEXT_TIME_ZONE và cấu hình phù hợp cho phiên bản Jackson đang dùng.
+OffsetDateTime retains the specific offset in the Java value. However, Jackson configuration can adjust date-time values to the context timezone during deserialization. If the application needs to keep the offset from JSON, check DeserializationFeature.ADJUST_DATES_TO_CONTEXT_TIME_ZONE and configure it appropriately for the Jackson version in use.
 
-Ví dụ tắt điều chỉnh theo timezone context ở mapper:
+Example disabling context timezone adjustment on the mapper:
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -282,11 +282,11 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ~~~
 
-Khi tắt tính năng này, Jackson không điều chỉnh các giá trị hỗ trợ theo timezone context trong quá trình đọc. Hãy kiểm tra riêng với kiểu dữ liệu và phiên bản Jackson của dự án; Instant vẫn luôn biểu diễn cùng một thời điểm, còn offset chỉ có ý nghĩa với kiểu lưu giữ offset như OffsetDateTime.
+When this feature is disabled, Jackson does not adjust supported values to the context timezone while reading. Verify separately with your project's data types and Jackson version; Instant always represents the same point in time, while offset matters only for types that retain an offset like OffsetDateTime.
 
-## 7. Múi giờ trong JsonFormat
+## 7. Timezone in JsonFormat
 
-Thuộc tính timezone nhận tên timezone hoặc mã phù hợp với Java TimeZone. Nên dùng tên vùng theo cơ sở dữ liệu timezone IANA:
+The timezone attribute accepts a timezone name or identifier compatible with Java TimeZone. Prefer region names from the IANA timezone database:
 
 - UTC
 - Asia/Ho_Chi_Minh
@@ -294,7 +294,7 @@ Thuộc tính timezone nhận tên timezone hoặc mã phù hợp với Java Tim
 - Europe/Paris
 - America/New_York
 
-Ví dụ:
+Example:
 
 ~~~java
 public class LegacyEvent {
@@ -305,27 +305,27 @@ public class LegacyEvent {
     )
     private Date happenedAt;
 
-    // Getter và setter
+    // Getters and setters
 }
 ~~~
 
-Với java.util.Date, giá trị là một instant. Khi ghi, Jackson chuyển instant sang giờ địa phương theo timezone rồi định dạng chuỗi. Khi đọc, chuỗi ngày giờ được diễn giải theo timezone đã khai báo để tạo lại instant.
+For java.util.Date, the value is an instant. When writing, Jackson converts the instant to local time in the timezone and formats the string. When reading, the date-time string is interpreted in the declared timezone to recreate the instant.
 
-Ví dụ, cùng một instant có thể hiển thị:
+For example, the same instant can be displayed as:
 
-| Timezone | Chuỗi giờ địa phương |
+| Timezone | Local Time String |
 |---|---|
 | UTC | 2026-11-12 09:00:00 |
 | Asia/Ho_Chi_Minh | 2026-11-12 16:00:00 |
 | Asia/Tokyo | 2026-11-12 18:00:00 |
 
-Các chuỗi khác nhau nhưng biểu diễn cùng một thời điểm. Nếu bỏ timezone khỏi hợp đồng và chỉ truyền chuỗi giờ địa phương, bên nhận có thể hiểu sai instant.
+The strings differ, yet they represent the same point in time. If timezone is omitted from the contract and only a local time string is transmitted, the receiver may interpret the instant incorrectly.
 
-Không nên dùng các chữ viết tắt mơ hồ như CST, IST hoặc PST khi có thể dùng tên vùng đầy đủ. Một chữ viết tắt có thể đại diện cho nhiều vùng hoặc nhiều offset khác nhau. Tên vùng IANA thể hiện quy tắc lịch sử và quy tắc DST của địa điểm.
+Avoid ambiguous abbreviations such as CST, IST, or PST when full region names can be used. One abbreviation can stand for multiple regions or multiple offsets. IANA region names capture a location's historical and DST rules.
 
-## 8. Timezone mặc định của ObjectMapper và timezone trong JsonFormat
+## 8. ObjectMapper Default Timezone vs. Timezone in JsonFormat
 
-Nếu annotation không chỉ định timezone, Jackson có thể dùng timezone mặc định trong cấu hình mapper hoặc ngữ cảnh. Có thể thiết lập timezone mặc định khi tạo mapper:
+If an annotation does not specify a timezone, Jackson may use the default timezone in the mapper configuration or context. You can set the default timezone when building the mapper:
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -335,22 +335,22 @@ ObjectMapper mapper = JsonMapper.builder()
 mapper.setTimeZone(TimeZone.getTimeZone("Asia/Ho_Chi_Minh"));
 ~~~
 
-Với các kiểu cũ như Date, timezone mặc định của mapper ảnh hưởng đến cách diễn giải/hiển thị khi không có timezone cụ thể hơn. Với java.time, hành vi còn phụ thuộc loại temporal và serializer/deserializer.
+For legacy types like Date, the mapper's default timezone affects how values are interpreted/displayed when no more specific timezone is given. For java.time, behavior also depends on the temporal type and serializer/deserializer.
 
-Khi thuộc tính có @JsonFormat(timezone = "UTC"), cấu hình tại thuộc tính mô tả timezone riêng cho thuộc tính đó. Nó có thể khác timezone mặc định của mapper.
+When a property has @JsonFormat(timezone = "UTC"), the property-level configuration specifies a dedicated timezone for that property. It can differ from the mapper's default timezone.
 
-Nên tổ chức chính sách như sau:
+Organize your policy as follows:
 
-- Đặt timezone mặc định của mapper theo quy ước chung của ứng dụng nếu thật sự cần.
-- Dùng timezone trong @JsonFormat khi một trường có hợp đồng khác biệt.
-- Với thời điểm trao đổi giữa các hệ thống, ưu tiên Instant hoặc OffsetDateTime và biểu diễn rõ UTC/offset.
-- Không dựa vào timezone mặc định của máy chạy ứng dụng, vì môi trường phát triển, máy chủ và container có thể khác nhau.
+- Set the mapper's default timezone to the application's general convention if truly needed.
+- Use timezone in @JsonFormat when a field has a distinct contract.
+- For points in time exchanged between systems, prefer Instant or OffsetDateTime and express UTC/offset explicitly.
+- Do not rely on the default timezone of the host machine running the application, since development machines, servers, and containers can differ.
 
-## 9. Locale trong JsonFormat
+## 9. Locale in JsonFormat
 
-Locale quy định ngôn ngữ và quy ước định dạng văn bản. Nó đặc biệt quan trọng khi pattern chứa tên tháng hoặc tên ngày trong tuần.
+Locale governs the language and text formatting conventions. It is especially important when the pattern contains month names or day-of-week names.
 
-Ví dụ:
+Example:
 
 ~~~java
 public class ReportRequest {
@@ -361,13 +361,13 @@ public class ReportRequest {
     )
     private LocalDate reportDate;
 
-    // Getter và setter
+    // Getters and setters
 }
 ~~~
 
-Với locale Việt Nam, tên tháng được định dạng theo quy tắc ngôn ngữ Việt Nam mà provider locale của JDK hỗ trợ. Nếu dùng locale en-US, cùng pattern có thể tạo tên tháng tiếng Anh.
+With the Vietnamese locale, month names are formatted according to Vietnamese language rules supported by the JDK locale provider. With the en-US locale, the same pattern produces English month names.
 
-Ví dụ khai báo locale tiếng Anh:
+Example declaring an English locale:
 
 ~~~java
 @JsonFormat(
@@ -378,13 +378,13 @@ Ví dụ khai báo locale tiếng Anh:
 private LocalDate reportDate;
 ~~~
 
-Locale không phải timezone. Thay locale không làm thay đổi instant hoặc offset. Nó chỉ thay đổi cách thể hiện những thành phần có tính ngôn ngữ/văn hóa.
+Locale is not a timezone. Changing locale does not alter the instant or offset. It only changes how linguistic/cultural components are rendered.
 
-Đối với hợp đồng API cần ổn định giữa nhiều môi trường, nên ưu tiên định dạng số ISO như uuuu-MM-dd. Nếu bắt buộc dùng tên tháng, hãy khai báo locale rõ ràng thay vì dựa vào locale mặc định của máy.
+For API contracts that must stay stable across environments, prefer numeric ISO formats like uuuu-MM-dd. If month names are mandatory, declare the locale explicitly instead of relying on the machine's default locale.
 
-## 10. Pattern có tên tháng và ngày trong tuần
+## 10. Patterns with Month Names and Day-of-Week Names
 
-Khi dùng MMM hoặc MMMM, Jackson cần locale phù hợp để phân tích hoặc tạo tên tháng:
+When using MMM or MMMM, Jackson needs an appropriate locale to parse or generate month names:
 
 ~~~java
 public class LocalizedDate {
@@ -395,24 +395,24 @@ public class LocalizedDate {
     )
     private LocalDate date;
 
-    // Getter và setter
+    // Getters and setters
 }
 ~~~
 
-Pattern có:
+The pattern contains:
 
-- EEEE: tên ngày trong tuần đầy đủ.
-- dd: ngày trong tháng.
-- MMMM: tên tháng đầy đủ.
-- uuuu: năm.
+- EEEE: full day-of-week name.
+- dd: day of month.
+- MMMM: full month name.
+- uuuu: year.
 
-Nếu locale là en-US, kết quả sẽ dùng tên ngày/tháng theo tiếng Anh. Nếu locale là vi-VN, kết quả dùng dữ liệu locale tiếng Việt của JDK.
+If locale is en-US, the output uses English day/month names. If locale is vi-VN, the output uses the JDK's Vietnamese locale data.
 
-Locale được hỗ trợ và cách viết tên tháng có thể phụ thuộc phiên bản JDK và locale data provider. Vì vậy, nếu chuỗi văn bản là hợp đồng trao đổi với đối tác, nên có fixture kiểm tra output trên môi trường triển khai.
+Supported locales and the exact spelling of month names can depend on the JDK version and locale data provider. Therefore, if text strings form an exchange contract with a partner, maintain fixtures testing the output on the deployment runtime.
 
-## 11. Kết hợp pattern, locale và timezone
+## 11. Combining Pattern, Locale, and Timezone
 
-Ba thuộc tính có thể được dùng cùng lúc:
+All three attributes can be used together:
 
 ~~~java
 public class LegacyReport {
@@ -424,13 +424,13 @@ public class LegacyReport {
     )
     private Date generatedAt;
 
-    // Getter và setter
+    // Getters and setters
 }
 ~~~
 
-Với Date, Jackson có một instant và có thể chuyển instant đó sang giờ Việt Nam trước khi định dạng. Locale Việt Nam điều khiển tên thứ/tháng. Pattern quyết định thứ tự và cách hiển thị các thành phần.
+For Date, Jackson has an instant and can convert that instant to Vietnam time before formatting. The Vietnamese locale controls weekday/month names. The pattern determines the order and display style of the components.
 
-JSON minh họa:
+Illustrative JSON:
 
 ~~~json
 {
@@ -438,27 +438,27 @@ JSON minh họa:
 }
 ~~~
 
-Chuỗi thực tế có thể phụ thuộc locale data của JDK. Đừng dựa vào ví dụ minh họa để giả định chính xác dấu câu hoặc cách viết tên tháng; hãy kiểm tra output trên runtime thực tế.
+Actual strings can depend on JDK locale data. Do not rely on illustrative examples to assume exact punctuation or month name spelling; verify output on the actual runtime.
 
-Với LocalDateTime, timezone không thể tự chuyển đổi một instant vì kiểu này không có timezone. Locale và pattern vẫn có thể dùng cho định dạng, nhưng cần tránh hiểu rằng chỉ thêm timezone vào annotation là đã xác định được thời điểm toàn cầu.
+For LocalDateTime, timezone cannot automatically convert an instant because the type has no timezone. Locale and pattern can still be used for formatting, but avoid assuming that merely adding timezone to the annotation establishes a global point in time.
 
-## 12. Shape điều khiển hình dạng JSON
+## 12. Shape Controls JSON Structure
 
-JsonFormat.Shape mô tả hình dạng JSON mong muốn. Một số giá trị:
+JsonFormat.Shape describes the desired JSON shape. Some values:
 
-| Shape | Ý nghĩa |
+| Shape | Meaning |
 |---|---|
-| ANY | Để Jackson chọn hình dạng mặc định |
-| NATURAL | Dùng biểu diễn tự nhiên của kiểu nếu được hỗ trợ |
-| SCALAR | Biểu diễn dạng scalar |
-| STRING | Biểu diễn dưới dạng JSON string |
-| NUMBER | Biểu diễn dưới dạng JSON number |
-| NUMBER_INT | Biểu diễn dưới dạng số nguyên |
-| NUMBER_FLOAT | Biểu diễn dưới dạng số thực |
-| ARRAY | Biểu diễn dưới dạng JSON array nếu kiểu hỗ trợ |
-| OBJECT | Biểu diễn dưới dạng JSON object nếu kiểu hỗ trợ |
+| ANY | Let Jackson choose the default shape |
+| NATURAL | Use the type's natural representation if supported |
+| SCALAR | Represent as a scalar |
+| STRING | Represent as a JSON string |
+| NUMBER | Represent as a JSON number |
+| NUMBER_INT | Represent as an integer |
+| NUMBER_FLOAT | Represent as a floating-point number |
+| ARRAY | Represent as a JSON array if supported by the type |
+| OBJECT | Represent as a JSON object if supported by the type |
 
-Với các trường ngày giờ trao đổi qua API, STRING thường dễ đọc và ít phụ thuộc cấu hình timestamp hơn:
+For date-time fields exchanged over an API, STRING is usually easier to read and less dependent on timestamp settings:
 
 ~~~java
 @JsonFormat(
@@ -468,15 +468,15 @@ Với các trường ngày giờ trao đổi qua API, STRING thường dễ đ�
 private LocalDate date;
 ~~~
 
-Nếu dùng NUMBER cho ngày giờ, hợp đồng phải xác định đơn vị timestamp và mốc thời gian. Một số cấu hình Jackson dùng milliseconds, một số kiểu java.time có thể dùng giây và phần nano tùy feature. Không nên dùng NUMBER chỉ vì nó ngắn hơn.
+If using NUMBER for dates and times, the contract must define the timestamp unit and reference point. Some Jackson configurations use milliseconds, while some java.time types may use seconds and nanoseconds depending on features. Do not use NUMBER merely because it is shorter.
 
-Shape không thay thế pattern. Pattern định dạng nội dung chuỗi; shape xác định JSON chứa chuỗi, số hay hình dạng khác.
+Shape does not replace pattern. Pattern formats string content; shape determines whether JSON contains a string, number, or another structure.
 
-## 13. Định dạng java.util.Date và SimpleDateFormat
+## 13. Formatting java.util.Date and SimpleDateFormat
 
-Các hệ thống cũ có thể đang sử dụng java.util.Date hoặc Calendar. Jackson xử lý các kiểu này theo DateFormat, thường là SimpleDateFormat khi dùng pattern.
+Legacy systems may still use java.util.Date or Calendar. Jackson handles these types using DateFormat, typically SimpleDateFormat when a pattern is used.
 
-Ví dụ:
+Example:
 
 ~~~java
 public class LegacyInvoice {
@@ -488,32 +488,32 @@ public class LegacyInvoice {
     )
     private Date issuedAt;
 
-    // Getter và setter
+    // Getters and setters
 }
 ~~~
 
-Pattern SimpleDateFormat thường dùng:
+Common SimpleDateFormat pattern symbols:
 
-| Ký hiệu | Ý nghĩa |
+| Symbol | Meaning |
 |---|---|
-| yyyy | Năm |
-| MM | Tháng |
-| dd | Ngày |
-| HH | Giờ 00–23 |
-| hh | Giờ 01–12 |
-| mm | Phút |
-| ss | Giây |
-| SSS | Mili giây |
-| XXX | Offset ISO 8601 |
-| z | Tên hoặc dạng viết tắt timezone theo formatter |
+| yyyy | Year |
+| MM | Month |
+| dd | Day |
+| HH | Hour 00–23 |
+| hh | Hour 01–12 |
+| mm | Minute |
+| ss | Second |
+| SSS | Millisecond |
+| XXX | ISO 8601 offset |
+| z | Timezone name or abbreviation per formatter |
 
-Như với DateTimeFormatter, MM là tháng và mm là phút. Pattern SimpleDateFormat không hoàn toàn giống DateTimeFormatter; ví dụ ký hiệu u trong SimpleDateFormat biểu diễn day number of week, không phải proleptic year.
+As with DateTimeFormatter, MM is month and mm is minute. SimpleDateFormat patterns are not completely identical to DateTimeFormatter; for instance, symbol u in SimpleDateFormat represents day number of week, not proleptic year.
 
-Với hệ thống mới, nếu mô hình phù hợp, nên cân nhắc java.time. Các kiểu như Instant, LocalDate, LocalDateTime và OffsetDateTime diễn tả ý nghĩa ngày giờ rõ ràng hơn Date vốn chỉ lưu một số mili giây từ epoch.
+For new systems, if the model fits, consider java.time. Types such as Instant, LocalDate, LocalDateTime, and OffsetDateTime express date-time semantics much more clearly than Date, which stores only milliseconds since epoch.
 
-## 14. Đăng ký JavaTimeModule
+## 14. Registering JavaTimeModule
 
-Các kiểu java.time cần module hỗ trợ trong Jackson Databind. Có thể đăng ký JavaTimeModule:
+The java.time types require a support module in Jackson Databind. You can register JavaTimeModule:
 
 ~~~java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -527,11 +527,11 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ~~~
 
-Tắt WRITE_DATES_AS_TIMESTAMPS thường hướng các kiểu ngày giờ Java Time đến biểu diễn chuỗi thay vì timestamp hoặc cấu trúc số/array mặc định. Nếu một thuộc tính có @JsonFormat(shape = STRING), annotation thể hiện rõ yêu cầu chuỗi cho thuộc tính đó.
+Disabling WRITE_DATES_AS_TIMESTAMPS generally directs Java Time types toward string representations instead of default numeric or array structures. If a property has @JsonFormat(shape = STRING), the annotation explicitly requires a string for that property.
 
-Đảm bảo dependency jackson-datatype-jsr310 cùng phiên bản với Jackson Databind đang dùng. Không nên trộn các phiên bản khác nhau của các module Jackson trong cùng ứng dụng.
+Ensure the jackson-datatype-jsr310 dependency matches the version of Jackson Databind in use. Do not mix different versions of Jackson modules within the same application.
 
-Ví dụ model:
+Model example:
 
 ~~~java
 public record Booking(
@@ -549,13 +549,13 @@ public record Booking(
 ) {}
 ~~~
 
-Ba thuộc tính có ba ngữ nghĩa riêng: ngày lịch, giờ địa phương và thời điểm tuyệt đối. Định dạng cũng được chỉ định riêng theo từng kiểu.
+The three properties carry three distinct meanings: calendar date, local time, and absolute point in time. Formatting is also specified individually per type.
 
-## 15. Cấu hình toàn cục và cấu hình tại thuộc tính
+## 15. Global Configuration vs. Property-Level Configuration
 
-@JsonFormat thường được dùng khi một thuộc tính cần định dạng riêng. Nếu toàn bộ ứng dụng có quy ước chung, có thể cấu hình ở cấp ObjectMapper.
+@JsonFormat is typically used when a property needs a specific format. If the entire application shares a common convention, you can configure at the ObjectMapper level.
 
-Ví dụ với Date:
+Example with Date:
 
 ~~~java
 ObjectMapper mapper = new ObjectMapper();
@@ -565,7 +565,7 @@ mapper.setDateFormat(
 );
 ~~~
 
-Đối với java.time, đăng ký JavaTimeModule và cấu hình các feature liên quan:
+For java.time, register JavaTimeModule and configure the relevant features:
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -574,35 +574,35 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ~~~
 
-Khi thuộc tính có @JsonFormat, metadata tại thuộc tính có thể cung cấp pattern, locale hoặc timezone cụ thể hơn cấu hình mặc định. Hành vi chính xác còn phụ thuộc serializer/deserializer của kiểu đó và phiên bản Jackson.
+When a property has @JsonFormat, the property-level metadata can supply a more specific pattern, locale, or timezone than the default configuration. Exact behavior also depends on that type's serializer/deserializer and the Jackson version.
 
-Nên dùng cấu hình toàn cục cho quy ước chung, còn @JsonFormat cho ngoại lệ rõ ràng theo thuộc tính. Không nên đặt một pattern toàn cục nếu các API khác nhau có hợp đồng ngày giờ khác nhau.
+Use global configuration for shared conventions, and @JsonFormat for explicit property-level exceptions. Avoid setting a single global pattern if different APIs have different date-time contracts.
 
-## 16. Locale mặc định của mapper
+## 16. Mapper Default Locale
 
-Jackson có thể dùng locale mặc định trong cấu hình mapper khi annotation không chỉ định locale. Có thể đặt locale của mapper:
+Jackson can use a default locale configured on the mapper when an annotation does not specify one. You can set the mapper's locale:
 
 ~~~java
 ObjectMapper mapper = new ObjectMapper();
 mapper.setLocale(Locale.forLanguageTag("vi-VN"));
 ~~~
 
-Locale này là mặc định cho các thao tác cần locale trong mapper. Một thuộc tính có @JsonFormat(locale = "en-US") có thể chỉ định locale riêng cho trường đó.
+This locale serves as the default for operations on the mapper that require a locale. A property with @JsonFormat(locale = "en-US") can specify a dedicated locale for that field.
 
-Không nên dựa vào Locale.getDefault() của máy chủ nếu hợp đồng cần ổn định. Locale mặc định có thể khác giữa máy phát triển, máy CI, container hoặc server. Hãy khai báo locale trong annotation hoặc cấu hình mapper.
+Do not rely on the host machine's Locale.getDefault() if the contract needs to be stable. The default locale can differ across developer machines, CI runners, containers, or servers. Declare the locale in annotations or mapper configuration.
 
-## 17. Múi giờ mặc định của mapper
+## 17. Mapper Default Timezone
 
-Có thể đặt timezone mặc định bằng setTimeZone:
+You can set the default timezone using setTimeZone:
 
 ~~~java
 ObjectMapper mapper = new ObjectMapper();
 mapper.setTimeZone(TimeZone.getTimeZone("UTC"));
 ~~~
 
-Với kiểu Date, timezone mặc định ảnh hưởng đến cách Jackson định dạng hoặc diễn giải ngày giờ khi thuộc tính không khai báo timezone riêng.
+For types like Date, the default timezone affects how Jackson formats or interprets dates and times when the property does not declare its own timezone.
 
-Nếu muốn sử dụng múi giờ Việt Nam:
+If you want to use Vietnam's timezone:
 
 ~~~java
 mapper.setTimeZone(
@@ -610,39 +610,39 @@ mapper.setTimeZone(
 );
 ~~~
 
-Trong ứng dụng phân tán, UTC thường là lựa chọn thuận tiện cho việc lưu trữ và trao đổi thời điểm. Ở tầng hiển thị, ứng dụng có thể chuyển instant sang timezone người dùng. Nếu hợp đồng API quy định offset hoặc timezone khác, hãy biểu diễn rõ trong JSON.
+In distributed applications, UTC is usually a convenient choice for storing and exchanging points in time. At the presentation layer, the application can convert instants to the user's timezone. If the API contract specifies a different offset or timezone, represent it explicitly in JSON.
 
-Không nên thay timezone mặc định của mapper theo từng request. ObjectMapper nên được cấu hình hoàn chỉnh trước khi chia sẻ giữa nhiều luồng. Nếu cần chính sách riêng theo thao tác, dùng mapper riêng hoặc cấu hình đọc/ghi phù hợp mà không thay đổi mapper dùng chung trong lúc xử lý.
+Do not change the mapper's default timezone on a per-request basis. ObjectMapper should be completely configured before being shared across multiple threads. If an operation requires a distinct policy, use a separate mapper or appropriate read/write configuration without mutating the shared mapper at runtime.
 
-## 18. Múi giờ và ngữ nghĩa của từng kiểu Java
+## 18. Timezone and the Semantics of Each Java Type
 
-Không phải mọi kiểu ngày giờ đều sử dụng timezone theo cùng cách:
+Not all date-time types use timezones in the same way:
 
-| Kiểu Java | Có chứa timezone/offset? | Ý nghĩa |
+| Java Type | Contains timezone/offset? | Meaning |
 |---|---|---|
-| LocalDate | Không | Ngày lịch |
-| LocalTime | Không | Giờ địa phương |
-| LocalDateTime | Không | Ngày và giờ địa phương |
-| OffsetTime | Có offset | Giờ trong ngày kèm offset |
-| OffsetDateTime | Có offset | Ngày giờ kèm offset |
-| ZonedDateTime | Có ZoneId | Ngày giờ trong vùng timezone |
-| Instant | Không lưu timezone, biểu diễn thời điểm UTC | Một điểm tuyệt đối trên timeline |
-| java.util.Date | Không lưu timezone, biểu diễn thời điểm | Một instant theo epoch milliseconds |
+| LocalDate | No | Calendar date |
+| LocalTime | No | Local time |
+| LocalDateTime | No | Local date and time |
+| OffsetTime | Has offset | Time of day with offset |
+| OffsetDateTime | Has offset | Date and time with offset |
+| ZonedDateTime | Has ZoneId | Date and time in a timezone region |
+| Instant | Stores no timezone, represents UTC point in time | An absolute point on the timeline |
+| java.util.Date | Stores no timezone, represents point in time | An instant in epoch milliseconds |
 
-Timezone có ý nghĩa trực tiếp khi chuyển một instant thành giờ địa phương hoặc diễn giải giờ địa phương thành instant. Với LocalDate và LocalTime, không tồn tại thông tin đủ để làm phép chuyển đổi đó.
+Timezone is directly meaningful when converting an instant to local time or interpreting a local time as an instant. For LocalDate and LocalTime, there is insufficient information to perform that conversion.
 
-Ví dụ, 2026-11-12T09:00:00Z và 2026-11-12T16:00:00+07:00 là cùng một thời điểm. Nhưng LocalDateTime 2026-11-12T16:00:00 tự nó không cho biết đó là giờ ở đâu.
+For example, 2026-11-12T09:00:00Z and 2026-11-12T16:00:00+07:00 are the same point in time. However, LocalDateTime 2026-11-12T16:00:00 by itself does not reveal where that time applies.
 
-## 19. Daylight Saving Time và giờ địa phương mơ hồ
+## 19. Daylight Saving Time and Ambiguous Local Times
 
-Một số vùng timezone có quy tắc daylight saving time (DST). Khi đồng hồ chuyển sang giờ mùa hè, có thể xuất hiện:
+Some timezone regions have daylight saving time (DST) rules. When clocks transition to summer time, the following can happen:
 
-- Khoảng thời gian địa phương không tồn tại khi đồng hồ nhảy về phía trước.
-- Một khoảng thời gian địa phương xuất hiện hai lần khi đồng hồ lùi về phía sau.
+- A local time interval does not exist when the clock jumps forward.
+- A local time interval occurs twice when the clock falls back.
 
-LocalDateTime không lưu ZoneId hoặc offset nên không thể tự phân biệt các trường hợp này. Khi xử lý lịch hẹn tại một địa điểm có DST, nên kết hợp LocalDateTime với ZoneId và xác định quy tắc xử lý giờ không tồn tại hoặc bị lặp.
+LocalDateTime does not store a ZoneId or offset, so it cannot distinguish these cases on its own. When handling appointments in a location with DST, combine LocalDateTime with ZoneId and define rules for handling non-existent or repeated times.
 
-Ví dụ Java:
+Java example:
 
 ~~~java
 LocalDateTime local = LocalDateTime.of(2026, 10, 25, 2, 30);
@@ -651,36 +651,36 @@ ZoneId zone = ZoneId.of("Europe/Paris");
 List<ZoneOffset> validOffsets = zone.getRules().getValidOffsets(local);
 ~~~
 
-Danh sách offset hợp lệ có thể có:
+The list of valid offsets can have:
 
-- Không có phần tử: giờ địa phương không tồn tại do DST.
-- Một phần tử: giờ địa phương xác định một offset.
-- Hai phần tử: giờ địa phương xuất hiện hai lần khi chuyển DST.
+- Zero elements: the local time does not exist due to DST.
+- One element: the local time uniquely determines an offset.
+- Two elements: the local time occurs twice during a DST transition.
 
-Khi hợp đồng cần xác định một thời điểm chính xác, truyền Instant hoặc OffsetDateTime thường rõ ràng hơn chỉ truyền LocalDateTime. Nếu nghiệp vụ cần lịch địa phương, hãy truyền thêm timezone ID như Europe/Paris.
+When the contract needs to identify an exact point in time, sending Instant or OffsetDateTime is usually clearer than sending only LocalDateTime. If business logic needs a local schedule, also send the timezone ID such as Europe/Paris.
 
-## 20. Phân biệt timezone và offset
+## 20. Distinguishing Timezone and Offset
 
-Offset là chênh lệch cố định so với UTC tại một thời điểm, ví dụ +07:00. ZoneId là định danh vùng thời gian có bộ quy tắc lịch sử và có thể thay đổi theo thời điểm, ví dụ Europe/Paris.
+An offset is a fixed difference from UTC at one point in time, e.g., +07:00. A ZoneId is a region identifier with historical rules that can change over time, e.g., Europe/Paris.
 
-| Giá trị | Loại | Đặc điểm |
+| Value | Kind | Characteristics |
 |---|---|---|
-| +07:00 | Offset | Chỉ biểu diễn độ lệch UTC |
-| Z | Offset UTC | Offset bằng 0 |
-| Asia/Ho_Chi_Minh | ZoneId | Quy tắc timezone của một vùng |
-| Europe/Paris | ZoneId | Quy tắc timezone có thể thay đổi theo lịch DST |
+| +07:00 | Offset | Represents only UTC difference |
+| Z | UTC offset | Offset equal to 0 |
+| Asia/Ho_Chi_Minh | ZoneId | Timezone rules of a region |
+| Europe/Paris | ZoneId | Timezone rules that may change with DST schedule |
 
-OffsetDateTime giữ offset nhưng không giữ toàn bộ danh tính vùng. ZonedDateTime giữ ZoneId. Nếu ứng dụng cần tái hiện quy tắc lịch sử của địa điểm, ZoneId quan trọng hơn offset đơn lẻ.
+OffsetDateTime retains the offset but not the full region identity. ZonedDateTime retains the ZoneId. If the application needs to reproduce a location's historical rules, ZoneId matters more than a standalone offset.
 
-Trong JSON, pattern XXX có thể ghi offset. Pattern VV có thể ghi ZoneId với DateTimeFormatter. Không phải serializer nào cũng hỗ trợ mọi pattern giống nhau; hãy kiểm tra kiểu temporal cụ thể.
+In JSON, pattern XXX can write an offset. Pattern VV can write a ZoneId with DateTimeFormatter. Not every serializer supports every pattern identically; test the specific temporal type.
 
-## 21. Ảnh hưởng của ADJUST_DATES_TO_CONTEXT_TIME_ZONE
+## 21. Effect of ADJUST_DATES_TO_CONTEXT_TIME_ZONE
 
-DeserializationFeature.ADJUST_DATES_TO_CONTEXT_TIME_ZONE điều khiển việc một số kiểu ngày giờ có timezone/offset được điều chỉnh theo timezone của context khi đọc.
+DeserializationFeature.ADJUST_DATES_TO_CONTEXT_TIME_ZONE controls whether certain date-time types with a timezone/offset are adjusted to the context timezone when reading.
 
-Điều này đáng chú ý với OffsetDateTime và ZonedDateTime. Nếu ứng dụng muốn giữ offset hoặc zone nhận từ JSON, cần kiểm tra feature này và chính sách timezone mặc định của mapper.
+This is noteworthy for OffsetDateTime and ZonedDateTime. If the application wants to preserve the offset or zone received from JSON, inspect this feature and the mapper's default timezone policy.
 
-Ví dụ:
+Example:
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -689,15 +689,15 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ~~~
 
-Nếu ứng dụng muốn chuẩn hóa tất cả thời điểm về UTC, có thể chủ động chuyển đổi sang Instant trong tầng nghiệp vụ. Không nên vô tình làm mất offset chỉ vì mapper có timezone mặc định khác với offset trong JSON.
+If the application wants to normalize all points in time to UTC, you can intentionally convert to Instant in the business layer. Avoid accidentally losing the offset just because the mapper has a default timezone different from the offset in JSON.
 
-Feature này không làm cho LocalDateTime tự có timezone. Nó chỉ có ý nghĩa với các kiểu và deserializer có hỗ trợ việc điều chỉnh context timezone.
+This feature does not give LocalDateTime a timezone. It is meaningful only for types and deserializers that support context timezone adjustment.
 
-## 22. Một thuộc tính đọc và ghi theo mẫu khác nhau
+## 22. Reading and Writing the Same Property with Different Patterns
 
-@JsonFormat thường mô tả cùng một định dạng cho cả hai chiều. Nếu hợp đồng yêu cầu mẫu đọc và ghi khác nhau, có thể dùng custom serializer/deserializer hoặc tách DTO đầu vào và đầu ra.
+@JsonFormat normally describes the same format for both directions. If the contract requires different read and write patterns, you can use custom serializers/deserializers or split input and output DTOs.
 
-Ví dụ API chấp nhận ngày dạng dd/MM/uuuu nhưng luôn trả về ISO uuuu-MM-dd. Có thể tạo hai DTO:
+For example, an API accepts dates formatted as dd/MM/uuuu but always returns ISO uuuu-MM-dd. You can create two DTOs:
 
 ~~~java
 public record DateRequest(
@@ -711,7 +711,7 @@ public record DateResponse(
 ) {}
 ~~~
 
-Cách này làm rõ hợp đồng riêng của request và response. Nếu dùng cùng một kiểu cho cả hai chiều và cần parser/serializer khác nhau, custom serializer và deserializer có thể cung cấp hành vi riêng:
+This clarifies the separate contracts of request and response. If using the same type for both directions and requiring different parser/serializer logic, custom serializers and deserializers can provide distinct behavior:
 
 ~~~java
 @JsonDeserialize(using = CustomDateDeserializer.class)
@@ -719,34 +719,34 @@ Cách này làm rõ hợp đồng riêng của request và response. Nếu dùng
 private LocalDate date;
 ~~~
 
-Custom deserializer chịu trách nhiệm phân tích input; custom serializer chịu trách nhiệm ghi output. Khi dùng custom handler, không nên giả định mọi metadata @JsonFormat sẽ tự động được áp dụng giống serializer mặc định; handler cần đọc hoặc triển khai cấu hình mong muốn.
+The custom deserializer is responsible for parsing input; the custom serializer is responsible for writing output. When using custom handlers, do not assume all @JsonFormat metadata will be applied automatically like the default serializer; the handler must read or implement the desired configuration itself.
 
-## 23. JsonFormat với enum có giá trị văn bản phụ thuộc locale
+## 23. JsonFormat with Enums Having Locale-Dependent Text Values
 
-JsonFormat không chỉ dành cho ngày giờ. Nó còn có thể điều chỉnh cách một số kiểu khác được biểu diễn, tùy serializer. Với enum, shape có thể ảnh hưởng đến việc biểu diễn như chuỗi hoặc số trong những trường hợp được hỗ trợ.
+JsonFormat is not exclusively for dates and times. It can also adjust how certain other types are represented, depending on the serializer. For enums, shape can affect whether they are represented as strings or numbers in supported cases.
 
-Tuy nhiên, không nên dùng locale để dịch mã enum trao đổi một cách ngầm định. Mã enum trong API nên ổn định, ví dụ PENDING, PAID hoặc CANCELLED, hoặc một wire value rõ ràng được định nghĩa bằng @JsonValue/@JsonCreator.
+However, do not use locale to implicitly translate exchanged enum codes. Enum codes in an API should be stable, such as PENDING, PAID, or CANCELLED, or an explicit wire value defined using @JsonValue/@JsonCreator.
 
-Locale phù hợp với cách hiển thị cho người dùng. Wire value phù hợp với giao tiếp giữa các hệ thống. Trộn hai mục đích có thể làm cùng một trạng thái có nhiều cách viết theo ngôn ngữ và phá vỡ khả năng tương thích.
+Locale is appropriate for user-facing display. Wire values are appropriate for inter-system communication. Mixing both purposes can give the same status multiple spellings across languages and break compatibility.
 
-## 24. Những lỗi thường gặp khi cấu hình JsonFormat
+## 24. Common Errors When Configuring JsonFormat
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Parse ngày thất bại | Pattern không khớp chuỗi đầu vào | So sánh chính xác mẫu và JSON thực tế |
-| Tháng và phút bị đảo | Dùng mm thay cho MM hoặc ngược lại | MM là tháng, mm là phút |
-| Giờ bị lệch nhiều giờ | Timezone mặc định hoặc timezone annotation không đúng | Dùng timezone ID rõ ràng và kiểm tra kiểu Java |
-| LocalDateTime bị hiểu như instant | Dùng kiểu không chứa timezone cho dữ liệu cần thời điểm tuyệt đối | Dùng Instant hoặc OffsetDateTime |
-| Tên tháng không đúng ngôn ngữ | Locale mặc định khác mong đợi | Khai báo locale rõ ràng |
-| Offset đầu vào bị thay đổi | Mapper điều chỉnh theo context timezone | Kiểm tra ADJUST_DATES_TO_CONTEXT_TIME_ZONE |
-| Ngày được ghi thành số | Shape hoặc feature timestamp | Dùng Shape.STRING và cấu hình module phù hợp |
-| Pattern hoạt động với Date nhưng lỗi với LocalDate | Khác biệt giữa SimpleDateFormat và DateTimeFormatter | Chọn pattern đúng API định dạng |
-| Môi trường CI ghi tên tháng khác máy cá nhân | Locale data/JDK khác nhau | Cố định locale và kiểm tra trên runtime triển khai |
-| Thời điểm bị hiểu khác nhau giữa hai hệ thống | Chuỗi thiếu offset/timezone | Đưa UTC/offset hoặc ZoneId vào hợp đồng |
+| Date parsing fails | Pattern does not match input string | Compare pattern and actual JSON strictly |
+| Month and minute are swapped | Used mm instead of MM or vice versa | MM is month, mm is minute |
+| Hours are off by several hours | Incorrect default timezone or annotation timezone | Use explicit timezone ID and check Java type |
+| LocalDateTime treated as an instant | Used a non-zoned type for data needing an absolute point in time | Use Instant or OffsetDateTime |
+| Month names are in the wrong language | Default locale differs from expected | Declare locale explicitly |
+| Input offset gets altered | Mapper adjusts to context timezone | Check ADJUST_DATES_TO_CONTEXT_TIME_ZONE |
+| Date is written as a number | Shape or timestamp feature | Use Shape.STRING and configure appropriate module |
+| Pattern works for Date but fails for LocalDate | Differences between SimpleDateFormat and DateTimeFormatter | Choose pattern matching the formatting API |
+| CI outputs different month names than local machine | Different locale data/JDK | Pin locale and test on deployment runtime |
+| Point in time interpreted differently by two systems | String lacks offset/timezone | Include UTC/offset or ZoneId in the contract |
 
-## 25. Ví dụ tổng hợp với nhiều kiểu ngày giờ
+## 25. Comprehensive Example with Multiple Date-Time Types
 
-Một DTO có thể chứa nhiều loại ngày giờ với ý nghĩa khác nhau:
+A DTO can contain multiple date-time types with different meanings:
 
 ~~~java
 import com.fasterxml.jackson.annotation.JsonFormat;
@@ -791,7 +791,7 @@ public record ScheduleResponse(
 ) {}
 ~~~
 
-Cấu hình mapper:
+Mapper configuration:
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -801,7 +801,7 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ~~~
 
-JSON minh họa:
+Illustrative JSON:
 
 ~~~json
 {
@@ -813,19 +813,19 @@ JSON minh họa:
 }
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- serviceDate là ngày lịch, không có timezone.
-- localStartTime là giờ địa phương, không có ngày hoặc timezone.
-- localScheduledAt là ngày giờ địa phương; nếu cần xác định instant, hợp đồng phải cung cấp thêm vùng thời gian.
-- confirmedAt là thời điểm kèm offset +07:00.
-- createdAt là instant được biểu diễn theo UTC.
+- serviceDate is a calendar date, with no timezone.
+- localStartTime is a local time, with no date or timezone.
+- localScheduledAt is a local date and time; if an instant must be determined, the contract must also supply the timezone region.
+- confirmedAt is a point in time with offset +07:00.
+- createdAt is an instant represented in UTC.
 
-Đặt tên thuộc tính và chọn kiểu Java đúng ngữ nghĩa quan trọng hơn việc chỉ chọn pattern. Pattern giúp biểu diễn giá trị; kiểu Java cho biết dữ liệu đó là ngày lịch, giờ địa phương hay một thời điểm tuyệt đối.
+Naming properties and choosing semantically accurate Java types is more important than merely picking a pattern. Patterns shape how values are presented; Java types express whether the data is a calendar date, a local time, or an absolute point in time.
 
-## 26. Kiểm tra serialize và deserialize
+## 26. Testing Serialization and Deserialization
 
-Khi thêm @JsonFormat, nên kiểm tra cả hai chiều. Ví dụ:
+When adding @JsonFormat, test both directions. Example:
 
 ~~~java
 class DateFormatTest {
@@ -854,7 +854,7 @@ class DateFormatTest {
 }
 ~~~
 
-Với timezone, nên kiểm tra giá trị instant thay vì chỉ so sánh chuỗi:
+With timezones, test the instant value rather than just comparing strings:
 
 ~~~java
 Instant expected = Instant.parse("2026-11-12T09:00:00Z");
@@ -866,47 +866,47 @@ LegacyEvent restored = mapper.readValue(json, LegacyEvent.class);
 assertEquals(value.toInstant(), restored.getHappenedAt().toInstant());
 ~~~
 
-Ví dụ kiểm tra này giả định LegacyEvent dùng Date và @JsonFormat pattern/timezone như các phần trước. Nếu pattern chỉ có giờ địa phương và không có offset, timezone trong annotation là thành phần quan trọng để đọc lại cùng instant.
+This test example assumes LegacyEvent uses Date and the @JsonFormat pattern/timezone from earlier sections. If the pattern has only local time and no offset, the timezone in the annotation is crucial for reading back the same instant.
 
-Nên có các test cho:
+Include tests for:
 
-- Ngày hợp lệ và ngày không tồn tại như 31/02.
-- Năm nhuận.
-- Chuỗi có tên tháng theo locale.
-- Giờ có offset khác UTC.
-- Offset bị giữ nguyên hoặc được chuẩn hóa theo chính sách đã chọn.
-- Giá trị thiếu, null và chuỗi rỗng.
-- Thời điểm nằm gần ranh giới DST ở vùng có DST.
-- JSON được ghi ra và đọc lại trên phiên bản JDK/Jackson dùng khi triển khai.
+- Valid dates and non-existent dates such as 31/02.
+- Leap years.
+- Strings with locale-specific month names.
+- Times with offsets different from UTC.
+- Offsets preserved or normalized according to the chosen policy.
+- Missing values, null, and empty strings.
+- Points in time near DST boundaries in DST-observing regions.
+- JSON written and read back on the JDK/Jackson versions used in deployment.
 
-## 27. Nguyên tắc thiết kế hợp đồng ngày giờ
+## 27. Date-Time Contract Design Principles
 
-Khi thiết kế trường ngày giờ cho API, nên quyết định theo thứ tự:
+When designing a date-time field for an API, decide in order:
 
-1. Xác định ý nghĩa: ngày lịch, giờ địa phương, ngày giờ địa phương hay thời điểm tuyệt đối.
-2. Chọn kiểu Java phản ánh ý nghĩa: LocalDate, LocalTime, LocalDateTime, OffsetDateTime, ZonedDateTime hoặc Instant.
-3. Chọn biểu diễn JSON: chuỗi ISO, mẫu riêng, offset hoặc timezone ID.
-4. Chọn pattern phù hợp với formatter mà kiểu Java sử dụng.
-5. Khai báo locale nếu pattern chứa tên tháng/ngày hoặc ký hiệu phụ thuộc ngôn ngữ.
-6. Khai báo timezone nếu dữ liệu biểu diễn một thời điểm cần diễn giải/hiển thị theo vùng cụ thể.
-7. Cấu hình JavaTimeModule và các feature toàn cục cần thiết.
-8. Kiểm tra cả hai chiều và dùng dữ liệu mẫu từ hợp đồng thực tế.
+1. Identify the meaning: calendar date, local time, local date-time, or absolute point in time.
+2. Choose the Java type reflecting that meaning: LocalDate, LocalTime, LocalDateTime, OffsetDateTime, ZonedDateTime, or Instant.
+3. Choose the JSON representation: ISO string, custom pattern, offset, or timezone ID.
+4. Choose a pattern matching the formatter used by the Java type.
+5. Declare locale if the pattern contains month/day names or language-dependent symbols.
+6. Declare timezone if the data represents a point in time that needs interpretation/display in a specific region.
+7. Configure JavaTimeModule and required global features.
+8. Test both directions using sample data from the real contract.
 
-Một số quy tắc thực hành:
+Some practical rules:
 
-- Ưu tiên ISO-8601 cho API giữa các hệ thống.
-- Dùng UTC hoặc offset tường minh cho thời điểm tuyệt đối.
-- Dùng LocalDate cho ngày lịch như sinh nhật, ngày hiệu lực hoặc ngày thanh toán.
-- Không gắn timezone giả tạo cho LocalDateTime.
-- Dùng locale cố định nếu bắt buộc truyền tên tháng/ngày bằng chữ.
-- Dùng timezone ID IANA thay cho chữ viết tắt mơ hồ.
-- Không thay đổi cấu hình timezone/locale của ObjectMapper dùng chung theo từng request.
-- Đừng giả định pattern của SimpleDateFormat và DateTimeFormatter giống nhau.
+- Prefer ISO-8601 for inter-system APIs.
+- Use UTC or explicit offsets for absolute points in time.
+- Use LocalDate for calendar dates such as birthdays, effective dates, or billing dates.
+- Do not attach artificial timezones to LocalDateTime.
+- Use a fixed locale if textual month/day names are mandatory.
+- Use IANA timezone IDs instead of ambiguous abbreviations.
+- Do not change timezone/locale settings on a shared ObjectMapper per request.
+- Do not assume SimpleDateFormat and DateTimeFormatter patterns are identical.
 
-## 28. Tổng kết
+## 28. Summary
 
-@JsonFormat giúp mô tả cách một giá trị Java được đọc và ghi thành JSON. Pattern định hình chuỗi, locale điều khiển các thành phần văn bản theo ngôn ngữ, timezone điều khiển việc diễn giải hoặc hiển thị thời điểm, còn shape xác định dạng JSON ở cấp cấu trúc.
+@JsonFormat helps describe how a Java value is read from and written to JSON. Pattern shapes the string, locale controls language-dependent textual components, timezone controls interpretation or display of points in time, and shape determines the structural JSON form.
 
-Để cấu hình đúng, cần hiểu kiểu Java đang dùng. LocalDate và LocalTime không có timezone; LocalDateTime là giờ địa phương chưa xác định instant; OffsetDateTime có offset; Instant là thời điểm tuyệt đối. Cùng một pattern không thể thay thế sự khác biệt về ngữ nghĩa này.
+To configure correctly, understand the Java type in use. LocalDate and LocalTime have no timezone; LocalDateTime is a local time with no resolved instant; OffsetDateTime has an offset; Instant is an absolute point in time. No single pattern can substitute for these semantic differences.
 
-Khi hợp đồng ngày giờ được xác định rõ và Jackson được cấu hình phù hợp, dữ liệu có thể được trao đổi nhất quán giữa các hệ thống, bất kể locale hoặc timezone mặc định của môi trường chạy.
+When the date-time contract is clearly defined and Jackson is configured accordingly, data can be exchanged consistently across systems regardless of the runtime environment's default locale or timezone.

@@ -1,62 +1,62 @@
-# Tính phân vị hoặc thống kê xấp xỉ với sai số được công bố
+# Computing Quantiles or Approximate Statistics with Disclosed Error
 
-> **Chương:** Nhóm và tổng hợp  
+> **Chapter:** Grouping and Aggregation  
 > **Module:** DATA_PROCESSING  
-> **Trọng tâm:** Tính phân vị theo nhóm/cửa sổ, lựa chọn giữa kết quả chính xác và xấp xỉ, xác định rõ loại sai số có thể bảo đảm, cùng điều kiện làm cho bảo đảm đó còn hiệu lực.
+> **Focus:** Computing quantiles by group/window, choosing between exact and approximate results, clearly specifying the type of error guaranteed, and the conditions under which that guarantee holds.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **trung bình, trung vị (p50), p90, p95, p99** và giải thích vì sao phân vị phù hợp để quan sát phần đuôi của phân bố.
-2. Nêu rõ **định nghĩa phân vị chính xác** đang dùng, đặc biệt sự khác nhau giữa **nearest-rank** và **nội suy tuyến tính**.
-3. So sánh **sort chính xác**, **histogram có bucket cố định**, **quantile sketch** và **lấy mẫu** theo độ chính xác, bộ nhớ, khả năng hợp nhất và giới hạn sử dụng.
-4. Phân biệt **sai số giá trị**, **sai số hạng (rank error)**, **sai số tương đối** và **mức tin cậy xác suất**; không đánh đồng các bảo đảm.
-5. Viết chương trình **Java 17 với Collections và Stream API** tính p50/p95/p99 chính xác, đồng thời xấp xỉ bằng histogram và kiểm tra sai số đã công bố.
-6. Thiết kế cách áp dụng cho **batch, streaming và xử lý phân tán**, có quy tắc dữ liệu đến muộn, window, trạng thái, backpressure, khôi phục và đối soát.
+1. Distinguish **mean, median (p50), p90, p95, and p99**, and explain why quantiles are suited for observing the tail of a distribution.
+2. State the **exact quantile definition** in use, especially the difference between **nearest-rank** and **linear interpolation**.
+3. Compare **exact sorting**, **fixed-bucket histograms**, **quantile sketches**, and **sampling** in terms of accuracy, memory, mergeability, and usage limits.
+4. Distinguish **value error**, **rank error**, **relative error**, and **probabilistic confidence**; never conflate these guarantees.
+5. Write **Java 17 programs with Collections and the Stream API** computing exact p50/p95/p99 alongside histogram approximations and verifying the disclosed error bound.
+6. Design approaches for **batch, streaming, and distributed processing** with rules for late data, windows, state, backpressure, recovery, and reconciliation.
 
-## 1. Khi nào cần phân vị thay vì chỉ tính trung bình?
+## 1. When Are Quantiles Needed Instead of Only Averages?
 
-Giả sử một dịch vụ xử lý đơn hàng có 20 lần gọi. Phần lớn yêu cầu hoàn thành rất nhanh, nhưng một số yêu cầu có thời gian chờ cao. Nếu chỉ báo **trung bình**, người vận hành khó nhận ra trải nghiệm của các yêu cầu chậm nhất.
+Suppose an order-processing service handles 20 calls. Most requests complete quickly, while a few suffer high wait times. Reporting only the **average** obscures the experience of the slowest requests.
 
-Các chỉ số thường dùng:
+Common metrics:
 
-| Chỉ số | Ý nghĩa | Khi hữu ích |
+| Metric | Meaning | When useful |
 | --- | --- | --- |
-| `count` | Số quan sát hợp lệ | Đánh giá độ lớn tập dữ liệu và tính đầy đủ |
-| `sum` | Tổng giá trị | Cộng doanh thu, lưu lượng, thời gian xử lý tích lũy |
-| `mean` | Trung bình cộng | Quan sát mức độ tổng thể; nhạy với ngoại lệ |
-| `min`/`max` | Giá trị nhỏ nhất/lớn nhất | Phát hiện biên cực đoan và lỗi dữ liệu |
-| `p50` | Mốc giữa của phân bố theo quy tắc phân vị đã chọn | Độ trễ điển hình |
-| `p90`/`p95` | Mốc mà khoảng 90%/95% quan sát không vượt quá | Đánh giá phần đuôi |
-| `p99` | Mốc mà khoảng 99% quan sát không vượt quá | Theo dõi yêu cầu rất chậm |
-| `distinct count` | Số khóa khác nhau | Biết số người dùng/thiết bị/đơn hàng duy nhất |
+| `count` | Number of valid observations | Gauging dataset size and completeness |
+| `sum` | Sum of values | Summing revenue, traffic, cumulative processing time |
+| `mean` | Arithmetic average | Tracking overall level; sensitive to outliers |
+| `min`/`max` | Minimum/maximum value | Detecting extreme boundaries and data bugs |
+| `p50` | Midpoint of the distribution per chosen quantile rule | Typical latency |
+| `p90`/`p95` | Threshold not exceeded by roughly 90%/95% of observations | Evaluating the tail |
+| `p99` | Threshold not exceeded by roughly 99% of observations | Monitoring very slow requests |
+| `distinct count` | Number of unique keys | Knowing unique users, devices, or orders |
 
-**p95 không có nghĩa là mọi yêu cầu đều nhanh hơn p95.** Với định nghĩa nearest-rank, ít nhất 95% quan sát trong **tập đã đo** có giá trị không vượt mốc được chọn. Đối với tập nhỏ hoặc có nhiều giá trị trùng, tỷ lệ thực tế có thể lớn hơn 95%. p95 cũng không phải xác suất một yêu cầu trong tương lai chắc chắn hoàn thành dưới mốc đó.
+**p95 does not mean every request is faster than p95.** Under the nearest-rank definition, at least 95% of observations in the **measured dataset** do not exceed the chosen threshold. On small sets or sets with many ties, the actual fraction can exceed 95%. Nor does p95 guarantee the probability that a future request completes below that mark.
 
-Trong **DATA_PROCESSING**, tính phân vị là một công đoạn **gom nhóm và tổng hợp** sau các bước đọc, chuẩn hóa, kiểm tra hợp đồng, lọc nghiệp vụ và xử lý dữ liệu trùng. Nếu các bước trước sai, việc dùng thuật toán phân vị chính xác nhất cũng không cứu được ý nghĩa kết quả.
+In **DATA_PROCESSING**, quantile computation is a **grouping and aggregation** step following reading, normalization, contract validation, business filtering, and deduplication. If upstream steps fail, the most accurate quantile algorithm cannot rescue the meaning of the result.
 
-## 2. Phân vị “chính xác” cũng cần một định nghĩa rõ ràng
+## 2. Even “Exact” Quantiles Require an Explicit Definition
 
-Có nhiều quy ước tính phân vị hợp lệ. Hai hệ thống có thể dùng cùng dữ liệu nhưng trả giá trị khác nhau nếu một bên dùng **nearest-rank**, bên kia dùng **nội suy tuyến tính**.
+Multiple valid quantile conventions exist. Two systems fed identical data can return different numbers if one uses **nearest-rank** while the other uses **linear interpolation**.
 
-### 2.1. Nearest-rank trên tập hữu hạn
+### 2.1. Nearest-Rank on a Finite Set
 
-Cho \(n>0\) quan sát đã sắp xếp không giảm:
+Given \(n>0\) observations sorted in non-decreasing order:
 
 \[
 x_{(1)} \le x_{(2)} \le \cdots \le x_{(n)}
 \]
 
-Với \(0<p\le 1\), phân vị theo **nearest-rank** là:
+For \(0<p\le 1\), the **nearest-rank** quantile is:
 
 \[
 Q_{\mathrm{NR}}(p)=x_{(\lceil pn\rceil)}
 \]
 
-Nếu cho phép \(p=0\), ta quy ước riêng \(Q_{\mathrm{NR}}(0)=x_{(1)}\). Khi \(p=1\), kết quả là phần tử lớn nhất.
+If \(p=0\) is allowed, we define \(Q_{\mathrm{NR}}(0)=x_{(1)}\). When \(p=1\), the result is the maximum element.
 
-Ví dụ 20 quan sát thời gian hoàn tất yêu cầu, đơn vị **mili giây (ms)**:
+Example with 20 request completion times in **milliseconds (ms)**:
 
 ~~~text
 45, 60, 70, 85, 95,
@@ -65,18 +65,18 @@ Ví dụ 20 quan sát thời gian hoàn tất yêu cầu, đơn vị **mili giâ
 300, 350, 420, 650, 900
 ~~~
 
-| Phân vị | Hạng \(\lceil pn\rceil\) | Quan sát ở hạng đó |
+| Quantile | Rank \(\lceil pn\rceil\) | Observation at that rank |
 | --- | ---: | ---: |
-| p50 | \(\lceil 0{,}5 \times 20\rceil=10\) | **160 ms** |
-| p90 | \(\lceil 0{,}9 \times 20\rceil=18\) | **420 ms** |
-| p95 | \(\lceil 0{,}95 \times 20\rceil=19\) | **650 ms** |
-| p99 | \(\lceil 0{,}99 \times 20\rceil=20\) | **900 ms** |
+| p50 | \(\lceil 0.5 \times 20\rceil=10\) | **160 ms** |
+| p90 | \(\lceil 0.9 \times 20\rceil=18\) | **420 ms** |
+| p95 | \(\lceil 0.95 \times 20\rceil=19\) | **650 ms** |
+| p99 | \(\lceil 0.99 \times 20\rceil=20\) | **900 ms** |
 
-Với 20 quan sát, p99 nearest-rank bằng giá trị **lớn nhất**, nên rất dễ thay đổi khi xuất hiện một yêu cầu cực chậm. Không nên suy từ p99 của 20 sự kiện rằng đã đo chính xác phần đuôi 1% của một tổng thể lớn.
+With 20 observations, nearest-rank p99 equals the **maximum** value, making it very volatile when one ultra-slow request arrives. Never infer from p99 on 20 events that you have accurately measured the top 1% tail of a large population.
 
-### 2.2. Nội suy tuyến tính
+### 2.2. Linear Interpolation
 
-Một quy ước phổ biến khác (thường gọi là phương pháp **linear interpolation**, tương ứng một cách định nghĩa phân vị mẫu) dùng vị trí **zero-based**:
+Another common convention (often called **linear interpolation**, matching one standard sample-quantile definition) uses a **zero-based** position:
 
 \[
 h=p(n-1),\qquad j=\lfloor h\rfloor,\qquad f=h-j
@@ -87,41 +87,41 @@ Q_{\mathrm{linear}}(p)=(1-f)x_{(j+1)}+
 f x_{(\min(j+2,n))}
 \]
 
-Với cùng 20 số:
+On the same 20 numbers:
 
-- **p50 nội suy:** vị trí 9,5 giữa phần tử thứ 10 là 160 và phần tử thứ 11 là 175, nên **167,5 ms**.
-- **p90 nội suy:** vị trí 17,1 giữa 420 và 650, nên **443 ms**.
-- **p95 nội suy:** vị trí 18,05 giữa 650 và 900, nên **662,5 ms**.
+- **Interpolated p50:** position 9.5 between the 10th element 160 and 11th element 175, giving **167.5 ms**.
+- **Interpolated p90:** position 17.1 between 420 and 650, giving **443 ms**.
+- **Interpolated p95:** position 18.05 between 650 and 900, giving **662.5 ms**.
 
-Các kết quả này **không sai** so với nearest-rank; chúng trả lời câu hỏi theo **quy ước khác**. Trước khi công bố một SLO p95/p99 hoặc so kết quả giữa Java, SQL và dashboard, cần ghi rõ **thuật toán, cách xử lý giá trị trùng, giá trị biên và dữ liệu rỗng**.
+These results are **not wrong** relative to nearest-rank; they answer the question under a **different convention**. Before publishing a p95/p99 SLO or comparing Java, SQL, and dashboards, document the **algorithm, tie handling, boundary values, and empty-data behavior**.
 
-### 2.3. Không có phân vị từ một nhóm rỗng
+### 2.3. No Quantile Exists for an Empty Group
 
-Với `count = 0`, không có phần tử để trả về. Hợp đồng nên chọn:
+When `count = 0`, there are no elements to return. Contracts should pick:
 
-- Không ghi bản ghi phân vị cho nhóm rỗng.
-- Trả `null`/`Optional`/trạng thái `NO_DATA`.
-- Kèm `count=0` và không hiển thị số 0 như một độ trễ có thật.
+- Omit quantile records for empty groups.
+- Return `null`/`Optional`/status `NO_DATA`.
+- Include `count=0` and never display 0 as a real latency.
 
-**Không tự coi p95 của nhóm không có dữ liệu là 0 ms.** Điều đó biến thiếu quan sát thành kết quả hiệu năng có vẻ rất tốt.
+**Never treat p95 of an empty group as 0 ms.** Doing so turns missing observations into seemingly great performance.
 
-## 3. Từ từng bản ghi đến phân vị theo nhóm
+## 3. From Individual Records to Grouped Quantiles
 
-Một báo cáo vận hành thường muốn phân vị theo `service`, `region`, `endpoint`, `status` hoặc `time window`.
+Operational reports typically want quantiles by `service`, `region`, `endpoint`, `status`, or `time window`.
 
 ~~~mermaid
 flowchart LR
-    A["Nguồn sự kiện"] --> B["Decode / normalize"]
-    B --> C{"Hợp lệ và thuộc phạm vi?"}
-    C -->|Không| X["Quarantine / out-of-scope"]
-    C -->|Có| D["Dedup theo requestId"]
-    D --> E["Group theo service + window"]
-    E --> F["Exact sort hoặc sketch / histogram"]
+    A["Event source"] --> B["Decode / normalize"]
+    B --> C{"Valid and in scope?"}
+    C -->|No| X["Quarantine / out-of-scope"]
+    C -->|Yes| D["Dedup by requestId"]
+    D --> E["Group by service + window"]
+    E --> F["Exact sort or sketch / histogram"]
     F --> G["p50/p95/p99 + count + error metadata"]
     G --> H["Sink / dashboard"]
 ~~~
 
-Ví dụ một sự kiện độ trễ:
+Example latency event:
 
 ~~~text
 requestId=R-118
@@ -131,131 +131,131 @@ eventTime=2026-11-01T10:04:35Z
 receivedAt=2026-11-01T10:04:37Z
 ~~~
 
-### 3.1. Hợp đồng dữ liệu cần nêu
+### 3.1. Data Contract Points to Specify
 
-| Vấn đề | Câu hỏi thiết kế |
+| Concern | Design question |
 | --- | --- |
-| **Đơn vị đo** | Mili giây, micro giây hay nano giây? Có thể đổi đơn vị ở đâu? |
-| **Tập quan sát** | Tính tất cả request, chỉ request thành công hay cả lỗi/timeouts? |
-| **Khóa loại trùng** | Cùng `requestId` được gửi lại có tính thêm một lần không? |
-| **Thời gian** | Group theo event time hay processing time? Kỳ nào? |
-| **Nhóm** | Group theo endpoint, service, kênh hay status? |
-| **Số mẫu tối thiểu** | Nhóm có 1–5 quan sát có được công bố p99 không? |
-| **Giá trị bất thường** | `latencyMs < 0`, không hữu hạn, cực lớn hoặc thiếu trường xử lý ra sao? |
-| **Công thức phân vị** | Nearest-rank, nội suy, hay cách khác? |
-| **Độ chính xác** | Sai số hạng, sai số giá trị hay độ tin cậy nào? |
+| **Measurement unit** | Milliseconds, microseconds, or nanoseconds? Where does unit conversion occur? |
+| **Observation set** | Include all requests, only successful ones, or errors/timeouts too? |
+| **Deduplication key** | Does replaying the same `requestId` add another observation? |
+| **Time** | Group by event time or processing time? Which period? |
+| **Grouping** | Group by endpoint, service, channel, or status? |
+| **Minimum sample count** | Should a group with 1–5 observations publish p99? |
+| **Anomalous values** | How are `latencyMs < 0`, non-finite, huge values, or missing fields handled? |
+| **Quantile formula** | Nearest-rank, interpolation, or another rule? |
+| **Accuracy** | Rank error, value error, or what confidence level? |
 
-Trong môi trường thực, nên báo **`count` cùng mỗi phân vị**. So p99 từ nhóm có 20 quan sát với p99 của nhóm có 2.000.000 quan sát mà không xét số mẫu rất dễ dẫn tới kết luận sai.
+In production, always publish **`count` alongside every quantile**. Comparing p99 from a 20-observation group against p99 from a 2,000,000-observation group without checking sample size invites wrong conclusions.
 
-### 3.2. Không lấy trung bình của các p95
+### 3.2. Do Not Average p95 Values
 
-Giả sử nhánh A có p95 = 100 ms và nhánh B có p95 = 900 ms. Không thể tính p95 toàn hệ thống bằng `(100+900)/2`, bởi:
+Suppose branch A has p95 = 100 ms and branch B has p95 = 900 ms. You cannot compute system-wide p95 as `(100+900)/2`, because:
 
-- Hai nhánh có thể có **số quan sát khác nhau**.
-- Phân vị không có tính cộng tuyến như `sum` và `count`.
-- Hình dạng phân bố (đặc biệt phần đuôi) không được khôi phục từ một giá trị p95 đơn lẻ.
+- The two branches may have **different observation counts**.
+- Quantiles are not linearly additive like `sum` and `count`.
+- Distribution shape (especially the tail) cannot be reconstructed from a single p95 number.
 
-Muốn tính phân vị chung, phải **hợp nhất dữ liệu gốc hoặc trạng thái tổng hợp có thể merge đúng nghĩa**, ví dụ histogram cùng biên bucket hoặc sketch có phép merge được hỗ trợ. Với trung bình, gộp cặp `(sum,count)` rồi chia; với phân vị, gộp `p95_A` và `p95_B` bằng trung bình là **không đúng**.
+To compute an overall quantile, **merge raw observations or properly mergeable summary state**, such as histograms with matching bucket boundaries or library-supported mergeable sketches. For averages, merge `(sum,count)` then divide; for quantiles, averaging `p95_A` and `p95_B` is **wrong**.
 
-## 4. Những lựa chọn tính phân vị
+## 4. Options for Computing Quantiles
 
-| Cách | Trạng thái/bộ nhớ | Độ chính xác | Khả năng hợp nhất | Phù hợp khi |
+| Method | State / memory | Accuracy | Mergeability | Best suited when |
 | --- | --- | --- | --- | --- |
-| **Sort toàn bộ** | \(O(n)\) để giữ giá trị; sort thường \(O(n\log n)\) | Chính xác theo định nghĩa đã chọn | Ghép dữ liệu hoặc external merge | Batch nhỏ/vừa, báo cáo cần giá trị chính xác |
-| **Selection cho một hạng** | Có thể làm việc trên tập hữu hạn, độ phức tạp tùy thuật toán | Chính xác theo định nghĩa hạng | Không có bản tóm tắt nhỏ để merge trực tiếp | Chỉ cần ít phân vị trong batch |
-| **Histogram bucket cố định** | \(O(B)\) số đếm với \(B\) bucket | Có thể bảo đảm **khoảng giá trị** theo độ rộng bucket | Cộng số đếm từng bucket khi cùng cấu hình | Dữ liệu có miền/đơn vị đã biết |
-| **GK summary** | Trạng thái gọn hơn tập nguồn, phụ thuộc \(\varepsilon\) và \(n\) | Có bảo đảm sai số **hạng** theo thuật toán | Phép merge cần thiết kế/implementation phù hợp | Streaming cần rank bound có cơ sở |
-| **KLL sketch** | Trạng thái gọn, điều chỉnh theo cấu hình | Sai số **hạng theo xác suất** | Nhiều thư viện hỗ trợ merge với điều kiện tương thích | Streaming và phân tán quy mô lớn |
-| **t-digest** | Trạng thái các centroid, phụ thuộc cấu hình | Thường cho độ chính xác tốt ở đuôi, nhưng bảo đảm phụ thuộc thư viện/thuật toán | Có hỗ trợ merge trong các implementation | p95/p99 với nhu cầu thực nghiệm hiệu năng |
-| **DDSketch/log histogram** | Phụ thuộc miền và độ chính xác tương đối | Thiết kế cho sai số **giá trị tương đối**, theo cấu hình và miền hỗ trợ | Merge khi cùng mapping/config | Thước đo dương có nhiều bậc độ lớn |
-| **Lấy mẫu dữ liệu** | \(O(k)\) khi giữ mẫu cỡ \(k\) | Có **sai số thống kê**, phụ thuộc cách lấy mẫu | Phải hợp nhất mẫu có phương pháp | Khảo sát/ước lượng khi không giữ toàn bộ |
+| **Full sort** | \(O(n)\) to store values; sort usually \(O(n\log n)\) | Exact per chosen definition | Combine raw data or external merge | Small/medium batches needing exact values |
+| **Single-rank selection** | Works on bounded sets; complexity varies by algorithm | Exact per rank definition | No compact summary for direct merging | Only a few quantiles needed in batch |
+| **Fixed-bucket histogram** | \(O(B)\) counters for \(B\) buckets | Can bound **value interval** by bucket width | Add matching bucket counters under same config | Data has known domain/units |
+| **GK summary** | Compact relative to raw set, depends on \(\varepsilon\) and \(n\) | Bounded **rank** error per algorithm | Merging requires careful design/implementation | Streaming needing principled rank bounds |
+| **KLL sketch** | Compact state, tunable by config | **Probabilistic rank** error | Many libraries support merging when compatible | Large-scale streaming and distributed systems |
+| **t-digest** | Centroid state, config-dependent | Often strong tail accuracy; guarantees depend on library/algorithm | Merging supported across implementations | p95/p99 with practical performance needs |
+| **DDSketch / log histogram** | Depends on range and relative accuracy | Designed for **relative value** error within supported range | Merges when mapping/config match | Positive metrics spanning orders of magnitude |
+| **Sampling** | \(O(k)\) for sample size \(k\) | Carries **statistical error** depending on sampling method | Must merge samples methodically | Exploration/estimation without keeping all data |
 
-Đây là **bảng định hướng**. Mức sai số, chi phí nhớ, đặc tính merge và bảo đảm chính thức của sketch phải được kiểm tra ở **phiên bản thư viện cụ thể**. Tên một thuật toán không tự xác nhận rằng mọi cách cài đặt đều có cùng sai số.
+This is a **directional guide**. Exact error bounds, memory footprint, merge behavior, and formal guarantees of any sketch must be checked against the **specific library version**. Algorithm names alone do not guarantee identical bounds across every implementation.
 
-### 4.1. Vì sao không có một thuật toán luôn tốt nhất?
+### 4.1. Why No Single Algorithm Fits Everything?
 
-- Khi số bản ghi nhỏ và cần đúng tuyệt đối, sort có thể đơn giản, dễ giải thích và dễ kiểm chứng nhất.
-- Khi dữ liệu có miền giá trị **được giới hạn đáng tin cậy** và chấp nhận sai số tuyệt đối, histogram có biên cố định cho phép công bố một **khoảng sai số rõ ràng**.
-- Khi miền rất rộng, không biết trước hoặc cần rất nhiều nhóm/window, việc giữ histogram tuyến tính với miền có thể không phù hợp; cần bucket log hoặc quantile sketch.
-- Khi người dùng quan tâm đến p99, một sketch có sai số hạng tốt chưa chắc có **sai số giá trị nhỏ** nếu phân bố có một bước nhảy lớn ở đuôi.
-- Khi cần số lượng phần tử khác nhau, bài toán là **distinct count**, có thể dùng HyperLogLog hoặc cấu trúc khác; không nên gọi đó là phép tính phân vị.
+- When records are few and exactness is required, sorting is simplest, clearest, and easiest to audit.
+- When values fall within a **reliably bounded domain** and absolute error is acceptable, fixed-boundary histograms let you publish an **explicit error interval**.
+- When the domain is very wide, unknown upfront, or many groups/windows exist, linear-width histograms do not scale; use logarithmic buckets or quantile sketches.
+- When users care about p99, a sketch with tight rank error may still suffer **large value error** if the tail jumps steeply between adjacent ranks.
+- When needing unique entity counts, that is a **distinct count** problem—use HyperLogLog or similar structures, not quantile algorithms.
 
-## 5. Sai số phải được công bố theo **đúng đại lượng**
+## 5. Error Must Be Disclosed on the **Right Quantity**
 
-Câu “p95 chỉ sai 1%” **chưa đủ nghĩa**. Một phần trăm của cái gì?
+Saying “p95 is accurate within 1%” **is ambiguous**. One percent of what?
 
-### 5.1. Sai số thứ hạng (rank error)
+### 5.1. Rank Error
 
-Nếu yêu cầu p95, hạng lý tưởng nằm quanh \(0{,}95n\). Một sketch có thể cam kết (theo định nghĩa và điều kiện của thuật toán) rằng:
+For p95, the ideal rank is around \(0.95n\). A sketch may guarantee (per its definition and preconditions) that:
 
 \[
 \left|\operatorname{rank}(\widehat{Q}_{0.95})
-       - \lceil 0{,}95n\rceil\right|
+       - \lceil 0.95n\rceil\right|
 \le \varepsilon n
 \]
 
-Ví dụ \(n=100000\), \(\varepsilon=0{,}01\): dung sai hạng xấp xỉ **1.000 vị trí**. Kết quả có thể tương ứng một hạng quanh 94%–96%, tùy cách xác định rank và xử lý giá trị trùng.
+For example, \(n=100000\), \(\varepsilon=0.01\): rank tolerance is roughly **1,000 positions**. The returned value may correspond to a rank between 94% and 96%, depending on rank definitions and ties.
 
-**Điểm then chốt:** Sai số hạng 1% **không có nghĩa** p95 200 ms được bảo đảm chỉ lệch 2 ms. Nếu các hạng liền kề vùng đuôi nhảy từ 200 lên 2.000 ms, sai số hạng nhỏ vẫn có thể gây **sai số giá trị rất lớn**.
+**Key insight:** a 1% rank error **does not mean** a 200 ms p95 is guaranteed within 2 ms. If adjacent ranks in the tail jump from 200 to 2,000 ms, a tiny rank error can still yield a **huge value error**.
 
-### 5.2. Sai số giá trị tuyệt đối
+### 5.2. Absolute Value Error
 
-Với giá trị đích \(Q\) và ước lượng \(\widehat{Q}\):
+Given true target \(Q\) and estimate \(\widehat{Q}\):
 
 \[
 E_{\mathrm{abs}}=|\widehat{Q}-Q|
 \]
 
-Ví dụ phân vị chính xác nearest-rank 650 ms và ước lượng 649,5 ms thì sai số tuyệt đối **0,5 ms**.
+For instance, exact nearest-rank quantile 650 ms vs. estimate 649.5 ms gives an absolute error of **0.5 ms**.
 
-Khi nghiệp vụ nói “p95 phải chính xác trong khoảng ±50 ms”, đây là **ràng buộc sai số giá trị**, không phải sai số hạng.
+When business says “p95 must be accurate within ±50 ms”, that is a **value error constraint**, not a rank error constraint.
 
-### 5.3. Sai số giá trị tương đối
+### 5.3. Relative Value Error
 
-Với \(Q\ne0\):
+For \(Q\ne0\):
 
 \[
 E_{\mathrm{rel}}=\frac{|\widehat{Q}-Q|}{|Q|}
 \]
 
-Sai số tương đối chỉ có ý nghĩa nếu **miền giá trị và quy tắc xử lý số 0/âm** đã được định nghĩa. Với latency dương thay đổi từ micro giây tới hàng phút, bucket logarithmic hoặc DDSketch có thể phù hợp hơn bucket tuyến tính, nhưng phải kiểm tra chính xác **cấu hình và bảo đảm của implementation**.
+Relative error makes sense only once **value domain and zero/negative handling** are defined. For positive latencies spanning microseconds to minutes, logarithmic buckets or DDSketch can outperform linear buckets, provided you verify the **implementation's exact configuration and guarantees**.
 
-### 5.4. Bảo đảm xác định hay xác suất?
+### 5.4. Deterministic vs. Probabilistic Guarantees
 
-| Dạng công bố | Ví dụ diễn đạt | Phải ghi thêm |
+| Disclosure form | Example phrasing | Must also state |
 | --- | --- | --- |
-| **Xác định theo bucket** | “Giá trị nearest-rank thật của dataset nằm trong bucket công bố” | Miền dữ liệu, biên bucket, cách trả estimate |
-| **Hạng xác định** | “Sai số hạng không vượt \(\varepsilon n\)” | Thuật toán, giả định, định nghĩa rank và xử lý ties |
-| **Hạng theo xác suất** | “Sai số hạng không vượt \(\varepsilon n\) với xác suất ít nhất \(1-\delta\)” | Mức tin cậy và cấu hình sketch |
-| **Giá trị tương đối** | “Sai số giá trị tối đa \(\alpha\) trên miền hỗ trợ” | Miền dương, mapping, xử lý overflow/zero |
-| **Sai số lấy mẫu** | “Khoảng tin cậy theo phương pháp lấy mẫu cụ thể” | Cách rút mẫu, giả định độc lập, độ lớn mẫu |
+| **Deterministic bucket** | “True nearest-rank value of the dataset lies inside the published bucket” | Data domain, bucket bounds, estimate convention |
+| **Deterministic rank** | “Rank error does not exceed \(\varepsilon n\)” | Algorithm, assumptions, rank & tie rules |
+| **Probabilistic rank** | “Rank error ≤ \(\varepsilon n\) with probability at least \(1-\delta\)” | Confidence level and sketch configuration |
+| **Relative value** | “Max value error \(\alpha\) over supported domain” | Positive domain, mapping, overflow/zero handling |
+| **Sampling error** | “Confidence interval per specific sampling design” | Sampling mechanism, independence assumptions, sample size |
 
-Không được chuyển “**rank error ±1%**” thành “**latency error ±1%**” trong tài liệu cho người sử dụng kết quả.
+Never translate “**±1% rank error**” into “**±1% latency error**” in user-facing documentation.
 
-## 6. Histogram cố định: có thể công bố khoảng giá trị thật
+## 6. Fixed Histograms Can Publish a True Value Interval
 
-Giả sử tất cả độ trễ hợp lệ là **số nguyên ms từ 0 đến 999**. Ta chia thành **10 bucket**, mỗi bucket rộng 100 ms:
+Suppose all valid latencies are **integer ms from 0 to 999**. Divide into **10 buckets**, each 100 ms wide:
 
 ~~~text
 [0,99], [100,199], [200,299], ... , [900,999]
 ~~~
 
-Mỗi lần nhận một số đo hợp lệ, chỉ tăng bộ đếm của bucket tương ứng. Để trả phân vị nearest-rank, tìm bucket đầu tiên có **tổng đếm tích lũy** đạt hạng \(\lceil pn\rceil\).
+On each valid measurement, simply increment the matching bucket's counter. To query a nearest-rank quantile, locate the first bucket whose **cumulative count** reaches rank \(\lceil pn\rceil\).
 
 ~~~mermaid
 flowchart TD
-    A["Latency nguyên trong [0,1000)"] --> B["Bucket = latency / 100"]
-    B --> C["Tăng count của bucket"]
-    C --> D["Tích lũy count theo bucket tăng dần"]
-    D --> E["Tìm bucket chứa hạng ceil(p*n)"]
-    E --> F["Trả interval + midpoint + count"]
+    A["Integer latency in [0,1000)"] --> B["Bucket = latency / 100"]
+    B --> C["Increment bucket count"]
+    C --> D["Accumulate counts in ascending bucket order"]
+    D --> E["Find bucket containing rank ceil(p*n)"]
+    E --> F["Return interval + midpoint + count"]
 ~~~
 
-### 6.1. Đếm bucket trên 20 quan sát
+### 6.1. Bucket Counts on the 20 Observations
 
-Với tập CHECKOUT ở phần 2:
+Using the CHECKOUT set from Section 2:
 
-| Bucket (ms) | Số quan sát | Tích lũy |
+| Bucket (ms) | Observations | Cumulative |
 | --- | ---: | ---: |
 | 0–99 | 5 | 5 |
 | 100–199 | 7 | 12 |
@@ -267,60 +267,60 @@ Với tập CHECKOUT ở phần 2:
 | 700–799 | 0 | 19 |
 | 800–899 | 0 | 19 |
 | 900–999 | 1 | 20 |
-| **Tổng** | **20** | **20** |
+| **Total** | **20** | **20** |
 
-Kết quả:
+Results:
 
-| Phân vị | Hạng | Bucket chứa kết quả | Nearest-rank chính xác | Trung điểm bucket |
+| Quantile | Rank | Bucket containing result | Exact nearest-rank | Bucket midpoint |
 | --- | ---: | --- | ---: | ---: |
-| p50 | 10 | [100,199] | 160 ms | 149,5 ms |
-| p90 | 18 | [400,499] | 420 ms | 449,5 ms |
-| p95 | 19 | [600,699] | 650 ms | 649,5 ms |
-| p99 | 20 | [900,999] | 900 ms | 949,5 ms |
+| p50 | 10 | [100,199] | 160 ms | 149.5 ms |
+| p90 | 18 | [400,499] | 420 ms | 449.5 ms |
+| p95 | 19 | [600,699] | 650 ms | 649.5 ms |
+| p99 | 20 | [900,999] | 900 ms | 949.5 ms |
 
-### 6.2. Chứng minh bảo đảm của histogram
+### 6.2. Proving the Histogram Guarantee
 
-Vì bucket có biên tăng dần và tất cả quan sát đều được đếm đúng một lần, phần tử ở hạng nearest-rank **chắc chắn nằm trong bucket tìm thấy**.
+Because buckets have ascending boundaries and every observation is counted once, the element at the nearest-rank position **must lie inside the located bucket**.
 
-Với quan sát là **số nguyên**, bucket từ \(a\) tới \(a+99\) (bao gồm cả hai đầu) và ước lượng là trung điểm:
-
-\[
-\widehat{Q}=\frac{a+(a+99)}{2}=a+49{,}5
-\]
-
-Vì \(Q \in [a,a+99]\), nên:
+For **integer** observations, a bucket from \(a\) to \(a+99\) (inclusive) using the midpoint estimate:
 
 \[
-|\widehat{Q}-Q| \le 49{,}5\text{ ms}
+\widehat{Q}=\frac{a+(a+99)}{2}=a+49.5
 \]
 
-Đây là một **bảo đảm xác định về giá trị** cho **nearest-rank của chính dataset được đếm**, không cần giả định phân bố hay kích thước mẫu tối thiểu. Nó **không bảo đảm** phân vị thực của một quần thể nguồn chưa được quan sát, không bảo đảm phân vị nội suy tuyến tính đúng trong cùng bucket và không khắc phục dữ liệu bị thiếu, trùng hoặc sai đơn vị.
+Since \(Q \in [a,a+99]\), we have:
 
-**Ranh giới quan trọng:** Nếu một quan sát âm hoặc \(\ge1000\) ms bị âm thầm ép vào bucket cuối, bảo đảm trên không còn đúng đối với dữ liệu gốc. Phải **từ chối/cách ly**, mở rộng miền và tăng version, hoặc quy định riêng bucket overflow (khi ấy không còn chặn sai số tuyệt đối nếu không biết cận trên).
+\[
+|\widehat{Q}-Q| \le 49.5\text{ ms}
+\]
 
-### 6.3. Chi phí trạng thái và khả năng hợp nhất
+This is a **deterministic value guarantee** for the **nearest-rank quantile of the counted dataset itself**, requiring no distributional assumptions or minimum sample size. It **does not guarantee** the true quantile of an unobserved population, does not guarantee linearly interpolated quantiles fall in the same bucket, and cannot fix missing, duplicate, or wrong-unit inputs.
 
-Histogram 10 bucket giữ **10 bộ đếm**, không cần giữ tất cả 20 hoặc 20 triệu số đo:
+**Critical boundary:** if negative observations or values \(\ge1000\) ms are silently clamped into edge buckets, this guarantee breaks for the original data. You must **reject/quarantine**, widen the domain with a version bump, or define an explicit overflow bucket (in which case absolute error is unbounded unless an upper bound is known).
 
-- Chi phí cập nhật một quan sát: \(O(1)\) sau khi tính chỉ số bucket.
-- Bộ nhớ bộ đếm: \(O(B)\), với \(B\) là số bucket; còn metadata, keys, window và backend chưa tính.
-- Tìm một phân vị bằng quét đếm tích lũy: \(O(B)\).
-- Hợp nhất hai histogram có **cùng biên bucket và hợp đồng**: cộng các bộ đếm tương ứng, \(O(B)\).
+### 6.3. State Cost and Mergeability
 
-**Không thể merge hai histogram có biên khác nhau bằng cách cộng trực tiếp bucket số 0 của histogram này với bucket số 0 của histogram kia.** Nếu thay đổi độ rộng hoặc gốc bucket phải chuyển đổi có kiểm soát, tái tính từ dữ liệu gốc hoặc coi là phiên bản thống kê khác.
+A 10-bucket histogram holds **10 counters** rather than 20 or 20 million measurements:
 
-## 7. Java 17: phân vị chính xác và histogram có sai số được công bố
+- Update cost per observation: \(O(1)\) after computing bucket index.
+- Counter memory: \(O(B)\) for \(B\) buckets, excluding metadata, keys, windows, and backend overhead.
+- Querying one quantile via cumulative scan: \(O(B)\).
+- Merging two histograms with **identical bucket boundaries and contracts**: sum matching counters, \(O(B)\).
 
-Ví dụ dùng hai nhóm dịch vụ:
+**Never merge two histograms with different bucket boundaries by blindly adding bucket 0 of one to bucket 0 of the other.** Changing bucket widths or origins requires controlled remapping, recomputing from raw data, or treating them as distinct metric versions.
 
-- `CHECKOUT`: 20 quan sát ở phần 2.
-- `SEARCH`: 5 quan sát: `20, 35, 40, 75, 100` ms.
+## 7. Java 17: Exact Quantiles and Histogram with Disclosed Error
 
-Mã dùng **Collections** để sort, **Stream API** để grouping, và hai histogram đại diện hai partition để minh họa **merge đúng**. Một số kiểm tra cuối chương trình xác nhận rằng phân vị chính xác nearest-rank nằm trong interval xấp xỉ.
+Example using two service groups:
 
-### 7.1. Chương trình hoàn chỉnh
+- `CHECKOUT`: the 20 observations from Section 2.
+- `SEARCH`: 5 observations: `20, 35, 40, 75, 100` ms.
 
-Lưu mã thành **QuantileErrorDemo.java**, chạy với **Java 17 trở lên**:
+The code uses **Collections** for sorting, **Stream API** for grouping, and two histograms representing two partitions to demonstrate **proper merging**. Final checks verify that exact nearest-rank quantiles fall within the approximate intervals.
+
+### 7.1. Complete Program
+
+Save as **QuantileErrorDemo.java** and run on **Java 17 or newer**:
 
 ~~~java
 import java.math.BigDecimal;
@@ -338,8 +338,8 @@ public class QuantileErrorDemo {
         double midpointMs
     ) {}
 
-    // p trong [0,1]; p=0 quy uoc tra phan tu nho nhat.
-    // BigDecimal giup tranh loi lam tron cua p*n khi n rat lon.
+    // p in [0,1]; p=0 returns the smallest element by convention.
+    // BigDecimal avoids rounding errors in p*n when n is very large.
     static long targetRank(long n, double p) {
         if (n <= 0) {
             throw new IllegalArgumentException("NO_DATA");
@@ -354,7 +354,7 @@ public class QuantileErrorDemo {
             .longValueExact();
     }
 
-    // Phan vi chinh xac theo nearest-rank cua cung tap gia tri.
+    // Exact nearest-rank quantile over the same value set.
     static long exactNearestRank(List<Long> values, double p) {
         List<Long> sorted = new ArrayList<>(values);
         Collections.sort(sorted);
@@ -362,7 +362,7 @@ public class QuantileErrorDemo {
         return sorted.get(index);
     }
 
-    // Binh do duoc ho tro: so nguyen ms tu 0 den 999.
+    // Supported domain: integer ms from 0 to 999.
     static final class Histogram {
         static final long MIN = 0;
         static final long MAX_EXCLUSIVE = 1_000;
@@ -380,7 +380,7 @@ public class QuantileErrorDemo {
             total = Math.addExact(total, 1L);
         }
 
-        // Merge voi histogram cung version / cung bien bucket.
+        // Merge with a histogram sharing the same version and bucket bounds.
         void mergeFrom(Histogram other) {
             Objects.requireNonNull(other);
             if (other == this) {
@@ -422,7 +422,7 @@ public class QuantileErrorDemo {
             20L, 35L, 40L, 75L, 100L
         );
 
-        // Group theo service; stage kiem tra nguon va dedup da hoan tat.
+        // Group by service; source validation and dedup assumed complete.
         List<Measurement> input = Stream.concat(
             checkout.stream().map(v ->
                 new Measurement("CHECKOUT", v)),
@@ -446,7 +446,7 @@ public class QuantileErrorDemo {
             String service = entry.getKey();
             List<Long> values = entry.getValue();
 
-            // Mo phong 2 partition cung schema va bucket.
+            // Simulate 2 partitions sharing schema and bucket config.
             Histogram partitionA = new Histogram();
             Histogram partitionB = new Histogram();
             for (int i = 0; i < values.size(); i++) {
@@ -484,14 +484,14 @@ public class QuantileErrorDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac QuantileErrorDemo.java
 java QuantileErrorDemo
 ~~~
 
-Đầu ra kỳ vọng (theo định nghĩa nearest-rank, sắp nhóm theo tên):
+Expected output (under nearest-rank definition, groups sorted by name):
 
 ~~~text
 CHECKOUT count=20
@@ -504,180 +504,180 @@ p95 exact=100ms bucket=[100,199]ms midpoint=149.5ms maxError=49.5ms
 p99 exact=100ms bucket=[100,199]ms midpoint=149.5ms maxError=49.5ms
 ~~~
 
-### 7.2. Đọc hiểu từng công đoạn
+### 7.2. Understanding Each Stage
 
-| Thành phần | Vai trò | Bảo đảm/phạm vi |
+| Component | Role | Guarantee / scope |
 | --- | --- | --- |
-| `targetRank` | Chuyển \(p\) thành hạng nearest-rank | Từ chối nhóm rỗng và \(p\) không hợp lệ |
-| `exactNearestRank` | Sort để lấy phân vị chính xác | Theo quy ước nearest-rank của dataset đã nhận |
-| `Histogram.add` | Kiểm tra miền và tăng bucket | Không âm thầm bỏ số ngoài [0,1000) |
-| `Histogram.quantile` | Tìm bucket chứa hạng mục tiêu | Trả interval và trung điểm bucket |
-| `mergeFrom` | Cộng hai bộ đếm bucket tương ứng | Đúng khi cùng schema/bucket và hai phần dữ liệu không trùng |
-| `groupingBy` | Chia quan sát theo service | Mỗi service có histogram và count riêng |
-| Kiểm tra `ERROR_BOUND_FAILED` | So kết quả exact với interval/bound | Minh họa kiểm chứng bảo đảm ±49,5 ms |
+| `targetRank` | Converts \(p\) to nearest-rank position | Rejects empty groups and invalid \(p\) |
+| `exactNearestRank` | Sorts to retrieve exact quantile | Follows nearest-rank over received dataset |
+| `Histogram.add` | Checks domain and increments bucket | Never silently clamps values outside `[0,1000)` |
+| `Histogram.quantile` | Locates bucket holding target rank | Returns interval and bucket midpoint |
+| `mergeFrom` | Sums matching bucket counters | Valid when schema/buckets match and parts are disjoint |
+| `groupingBy` | Splits observations by service | Separate histogram and count per service |
+| `ERROR_BOUND_FAILED` check | Compares exact value with interval/bound | Demonstrates verifying the ±49.5 ms guarantee |
 
-**Lưu ý:** `Math.addExact` phát hiện tràn số đếm; mã ví dụ không cố gắng tiếp tục với tổng bị sai. Trong production, cần cơ chế kiểm soát lỗi và công bố trạng thái thất bại thay vì xuất biểu đồ thiếu dữ liệu.
+**Note:** `Math.addExact` detects counter overflow; the sample code refuses to continue with a corrupted count. In production, enforce error handling and publish failure statuses rather than emitting charts with incomplete data.
 
-### 7.3. Điều gì ví dụ **không** bảo đảm?
+### 7.3. What Does the Example **Not** Guarantee?
 
-- Không đo được độ chính xác của p95 đối với **mọi request thực của tương lai**: chỉ so trong tập đã nhận.
-- Không bảo đảm p95 theo **linear interpolation** nằm trong một bucket; bằng chứng bucket áp dụng cho **nearest-rank**.
-- Không thể suy “đúng ±49,5 ms” nếu nguồn có độ trễ âm, từ 1.000 ms trở lên hoặc dữ liệu bị đưa sai đơn vị.
-- Không giải quyết lỗi duplicate, late event hoặc missing records: ví dụ giả định những việc đó đã có hợp đồng và công đoạn riêng.
-- Không thể merge hai histogram khi một bên dùng bucket 100 ms, một bên bucket 50 ms mà không tái ánh xạ và đánh giá lại sai số.
-- Không thay thế kiểm thử hiệu năng thực tế khi có hàng triệu nhóm, nhiều cửa sổ hoặc checkpoint lớn.
+- It does not measure p95 accuracy for **all future live requests**: it compares within the received set only.
+- It does not guarantee **linearly interpolated** p95 lies in the same bucket; the bucket proof applies to **nearest-rank**.
+- You cannot claim “within ±49.5 ms” if sources supply negative latencies, ≥ 1,000 ms, or wrong units.
+- It does not resolve duplicates, late events, or missing records: the example assumes dedicated contracts and stages handle those.
+- You cannot merge two histograms if one uses 100 ms buckets and the other uses 50 ms buckets without controlled remapping and re-evaluating error bounds.
+- It does not replace real load testing across millions of groups, multiple windows, or large checkpoints.
 
-## 8. Lấy mẫu để ước lượng phân vị: cần công bố thêm tính bất định
+## 8. Sampling to Estimate Quantiles: Disclose Added Uncertainty
 
-Một lựa chọn khác là giữ **mẫu ngẫu nhiên** cỡ \(k\) từ tập lớn rồi tính phân vị của mẫu. Khi đó lỗi không chỉ phụ thuộc cách tính phân vị, mà còn phụ thuộc **mẫu có đại diện và được lấy đúng quy tắc hay không**.
+Another option keeps a **random sample** of size \(k\) from a large dataset and computes quantiles on the sample. Errors then stem not only from the quantile calculation, but also from **whether the sample is representative and drawn properly**.
 
-### 8.1. Ví dụ về khoảng tin cậy theo sai số hạng
+### 8.1. Example Rank-Error Confidence Interval
 
-Với \(n\) quan sát **độc lập, cùng phân phối (i.i.d.)** được lấy từ một phân phối ổn định, bất đẳng thức **Dvoretzky–Kiefer–Wolfowitz (DKW)** cho hàm phân phối thực \(F\) và hàm phân phối kinh nghiệm \(F_n\):
+With \(n\) **independent, identically distributed (i.i.d.)** observations from a stable distribution, the **Dvoretzky–Kiefer–Wolfowitz (DKW)** inequality relates true CDF \(F\) and empirical CDF \(F_n\):
 
 \[
 P\left(\sup_x |F_n(x)-F(x)| > \varepsilon\right)
 \le 2e^{-2n\varepsilon^2}
 \]
 
-Với mức tin cậy ít nhất \(1-\alpha\), có thể chọn:
+At confidence level at least \(1-\alpha\), choose:
 
 \[
 \varepsilon=\sqrt{\frac{\ln(2/\alpha)}{2n}}
 \]
 
-Giả sử \(n=1000\), \(\alpha=0{,}05\):
+Suppose \(n=1000\), \(\alpha=0.05\):
 
 \[
 \varepsilon\approx
-\sqrt{\frac{\ln 40}{2000}}\approx 0{,}043
+\sqrt{\frac{\ln 40}{2000}}\approx 0.043
 \]
 
-Điều đó cho một sai số **theo giá trị CDF/xác suất tích lũy** khoảng **4,3 điểm phần trăm** ở mức 95% tin cậy dưới các giả định đã nêu. Nó có thể được dùng để lập khoảng cho phân vị tổng thể theo **hạng/xác suất**, nhưng **không tự cho ra khoảng ±x mili giây** nếu không biết hình dạng phân phối.
+That yields a **CDF / cumulative probability** error bound around **4.3 percentage points** at 95% confidence under the stated assumptions. It can construct intervals for population quantiles in **rank/probability space**, yet **does not yield ±x milliseconds** without knowing distribution shape.
 
-**Không áp dụng công thức này một cách máy móc** cho log bị lấy theo thứ tự có hệ thống, dữ liệu phụ thuộc mạnh, mẫu ưu tiên request chậm, hoặc reservoir lấy mẫu không hoàn lại từ một quần thể hữu hạn mà không xét thiết kế lấy mẫu. Những trường hợp đó cần công cụ giới hạn sai số phù hợp với cơ chế rút mẫu và cấu trúc dữ liệu.
+**Do not apply this formula mechanically** to systematically ordered logs, strongly correlated data, slow-request-biased samples, or without-replacement reservoir samples from finite populations without accounting for the sampling design. Those cases require bounds tailored to the sampling mechanism and data structure.
 
-### 8.2. Sai lệch hệ thống không biến mất khi tăng số lượng mẫu
+### 8.2. Systematic Bias Does Not Vanish with Larger Samples
 
-Ví dụ chỉ thu thập latency của request **thành công**, bỏ toàn bộ timeout. Khi đó p99 của “thành công” có thể rất thấp trong khi người dùng đang gặp nhiều yêu cầu thất bại. Tăng mẫu từ 1.000 lên 1.000.000 vẫn không sửa được **thiên lệch từ khung quan sát**.
+Suppose you log latency only for **successful** requests, omitting timeouts. Then “success” p99 looks very low while users actually face frequent failures. Raising sample size from 1,000 to 1,000,000 will never cure **observation-frame bias**.
 
-Vì vậy cần phân biệt:
+Always distinguish:
 
-1. **Sai số xấp xỉ thuật toán** so với phân vị của tập đã nhận.
-2. **Sai số lấy mẫu** khi chỉ quan sát một phần tập mục tiêu.
-3. **Thiên lệch dữ liệu nguồn** do thiếu bản ghi, bỏ timeout, lỗi đồng hồ hoặc trùng.
-4. **Thay đổi phân bố theo thời gian** khiến mẫu lịch sử không còn đại diện.
+1. **Algorithmic approximation error** relative to the received dataset's true quantile.
+2. **Sampling error** from observing only a subset of the target population.
+3. **Source data bias** from dropped records, excluded timeouts, clock skew, or duplicates.
+4. **Distribution drift over time** rendering historical samples unrepresentative.
 
-Một báo cáo trung thực nên nêu phần nào được giới hạn bằng toán học, phần nào chỉ được đánh giá bằng đo kiểm và phần nào còn là rủi ro.
+An honest report distinguishes what is mathematically bounded, what is empirically measured, and what remains a risk.
 
-## 9. Kiến trúc batch, streaming và xử lý phân tán
+## 9. Batch, Streaming, and Distributed Architectures
 
-### 9.1. Batch: chính xác khi đủ tài nguyên
+### 9.1. Batch: Exact When Resources Permit
 
-Với batch hữu hạn:
+For bounded batches:
 
-1. Xác định snapshot dữ liệu, schema, cửa sổ thời gian và tập quan sát.
-2. Chuẩn hóa đơn vị, kiểm tra giá trị và dedup theo đúng khóa.
-3. Group theo service/endpoint hoặc khóa nghiệp vụ.
-4. Dùng sort/select nếu cần phân vị chính xác và dữ liệu cho phép.
-5. Nếu thiếu RAM, cân nhắc **external sort**, histogram hoặc sketch có error contract phù hợp.
-6. Công bố count, phương pháp và phiên bản, cùng lý do các bản ghi bị loại.
+1. Lock down the data snapshot, schema, time window, and observation set.
+2. Normalize units, validate values, and deduplicate by key.
+3. Group by service/endpoint or business key.
+4. Use sorting/selection if exact quantiles are needed and resources allow.
+5. When RAM is tight, consider **external sort**, histograms, or sketches with suitable error contracts.
+6. Publish count, method, and version alongside reasons for dropped records.
 
-Ví dụ dữ liệu có 10 triệu quan sát cho mỗi nhóm, giữ mọi `long` cần ít nhất hàng chục MB dữ liệu thô **chưa kể** overhead của `List<Long>`, sort, metadata, group keys và JVM. Nếu có hàng nghìn nhóm, tổng trạng thái có thể vượt ngân sách bộ nhớ. Histogram cố định 10 bucket chỉ cần 10 bộ đếm mỗi nhóm, nhưng bị giới hạn miền và độ phân giải.
+For instance, with 10 million observations per group, storing raw `long`s needs tens of MB per group **before** counting `List<Long>`, sort buffers, metadata, group keys, and JVM overhead. Across thousands of groups, state can exceed memory budgets. A 10-bucket fixed histogram needs only 10 counters per group, at the cost of bounded range and resolution.
 
-### 9.2. Streaming: window, watermark và trạng thái
+### 9.2. Streaming: Windows, Watermarks, and State
 
-Trong streaming, dữ liệu có thể đến liên tục nên không thể đợi “toàn bộ luồng đã kết thúc” để tính phân vị rồi công bố. Một thiết kế thường sử dụng:
+In streaming, data arrives continuously, so you cannot wait for “the entire stream to end” before computing quantiles. A typical design uses:
 
 ~~~mermaid
 flowchart LR
-    A["Sự kiện độ trễ"] --> B["Validate + dedup"]
-    B --> C["Gán event-time window"]
-    C --> D["Group theo service + window"]
-    D --> E["Cập nhật histogram / sketch state"]
-    E --> F["Phát bản tạm / bản cuối theo watermark"]
-    F --> G["Sink có windowId + version"]
-    B -->|Sai hợp đồng| Q["Quarantine + count"]
+    A["Latency events"] --> B["Validate + dedup"]
+    B --> C["Assign event-time window"]
+    C --> D["Group by service + window"]
+    D --> E["Update histogram / sketch state"]
+    E --> F["Emit provisional / final by watermark"]
+    F --> G["Sink with windowId + version"]
+    B -->|Contract violation| Q["Quarantine + count"]
 ~~~
 
-Những câu hỏi phải trả lời:
+Questions to answer:
 
-| Vấn đề | Hợp đồng cần ghi |
+| Concern | Contract item to document |
 | --- | --- |
-| **Event time** | Lấy từ timestamp đáng tin nào? Múi giờ và độ lệch đồng hồ? |
-| **Window** | Tumbling 5 phút, sliding 1 phút hay session? Biên `[start,end)`? |
-| **Watermark** | Quy tắc ước tính mức hoàn tất event time; xử lý partition im lặng? |
-| **Allowed lateness** | Sự kiện muộn được chấp nhận thêm bao lâu? |
-| **Revision** | Cập nhật/upsert phân vị cũ hay chỉ công bố bản cuối? |
-| **Dedup** | Nếu cùng request phát lại, có đếm hai lần vào histogram không? |
-| **State retention** | Giữ sketch/histogram bao lâu, khi nào xóa? |
-| **Backpressure** | Khi sink hoặc checkpoint chậm, nguồn/queue được điều tiết thế nào? |
-| **Recovery** | State, offset, window và sink cùng khôi phục nhất quán ra sao? |
+| **Event time** | Which trusted timestamp is used? Timezone and clock skew? |
+| **Window** | 5-minute tumbling, 1-minute sliding, or session? Bounds `[start,end)`? |
+| **Watermark** | Rule estimating event-time completeness; handling idle partitions? |
+| **Allowed lateness** | How long after watermark are late events accepted? |
+| **Revision** | Update/upsert past quantiles or emit only final values? |
+| **Dedup** | If the same request replays, is it excluded from double-counting in the histogram? |
+| **State retention** | How long are sketches/histograms retained before eviction? |
+| **Backpressure** | When sink or checkpointing lags, how are sources/queues throttled? |
+| **Recovery** | How do state, offsets, windows, and sinks recover consistently? |
 
-**Watermark không bảo đảm tuyệt đối mọi sự kiện cũ đã đến.** Một request xảy ra trong cửa sổ 10:00–10:05 nhưng đến lúc 10:08 vẫn thuộc cửa sổ đó nếu hợp đồng dùng event time; phải có chính sách cho kết quả đã công bố và trạng thái bị đóng.
+**Watermarks do not strictly guarantee all old events have arrived.** A request from window 10:00–10:05 arriving at 10:08 still belongs to that window if the contract uses event time; define policies for already-published results and closed state.
 
-### 9.3. Xử lý phân tán: hợp nhất trạng thái, không hợp nhất p95
+### 9.3. Distributed Processing: Merge State, Never Merge p95
 
-Giả sử hai worker xử lý hai tập request **không chồng lấn** của cùng service/window:
+Suppose two workers process **non-overlapping** request sets for the same service/window:
 
 ~~~text
 Worker A: histogram [count bucket0, bucket1, ..., bucket9]
 Worker B: histogram [count bucket0, bucket1, ..., bucket9]
-Fan-in:    histogram tổng = A.counts + B.counts
-          p95 = truy vấn histogram tổng
+Fan-in:   merged histogram = A.counts + B.counts
+          p95 = query merged histogram
 ~~~
 
-Không thực hiện:
+Never do:
 
 ~~~text
-p95_total = (p95_workerA + p95_workerB) / 2    // SAI
+p95_total = (p95_workerA + p95_workerB) / 2    // WRONG
 ~~~
 
-Để merge an toàn cần:
+Safe merging requires:
 
-- Cùng **đơn vị, bucket boundaries, schema, rule version, window definition**.
-- Trạng thái từng partition đại diện các quan sát **không bị đếm trùng**.
-- Cộng các số đếm không overflow và không cộng lặp khi retry.
-- Nếu sketch có khả năng merge, dùng **phép merge được thư viện định nghĩa**; không suy ra từ việc hai sketch cùng tên.
-- Khi có worker chậm, quyết định có xuất **INCOMPLETE/PROVISIONAL** hay chờ hoàn tất.
+- Identical **units, bucket boundaries, schemas, rule versions, and window definitions**.
+- Per-partition states representing **non-overlapping** observations without duplicates.
+- Overflow-free counter addition and no duplicate merges on retry.
+- For mergeable sketches, use the **library-defined merge operator**; never assume compatibility solely from algorithm names.
+- When a worker lags, decide whether to emit `INCOMPLETE/PROVISIONAL` or wait for completion.
 
-### 9.4. Quan hệ với độ trễ, thông lượng và tài nguyên
+### 9.4. Trade-Offs Among Latency, Throughput, and Resources
 
-| Phương án | Lợi ích | Chi phí/rủi ro |
+| Option | Benefit | Cost / risk |
 | --- | --- | --- |
-| Sort chính xác | Kết quả kiểm chứng trực tiếp | RAM, I/O, thời gian sort và chi phí shuffle |
-| Histogram | O(1) cập nhật, merge đơn giản | Giới hạn miền; bucket thô gây sai số giá trị |
-| Sketch hạng | Bộ nhớ gọn, xử lý tập lớn | Cấu hình sai số, kiểm thử merge và recovery |
-| Lấy mẫu | Giảm số quan sát cần lưu | Sai số thống kê, thiên lệch chọn mẫu |
-| Bucket nhỏ hơn | Giảm khoảng sai số giá trị | Tăng số bucket và state theo số nhóm/window |
-| Thêm partition | Tăng thông lượng khi nhóm phân bổ đều | Shuffle, checkpoint, state migration và fan-in |
+| Exact sort | Directly verifiable result | RAM, I/O, sort time, and shuffle cost |
+| Histogram | O(1) updates, trivial merge | Bounded range; coarse buckets increase value error |
+| Rank sketch | Compact memory, handles huge sets | Error tuning, merge testing, recovery setup |
+| Sampling | Reduces stored observations | Statistical error, sampling bias |
+| Narrower buckets | Tighter value error bound | More buckets and larger state across groups/windows |
+| More partitions | Higher throughput when keys distribute evenly | Shuffle, checkpoints, state migration, fan-in overhead |
 
-Với các hệ thống cần **p95 sớm** và **p95 cuối chính xác hơn**, có thể công bố bản tạm từ histogram/sketch rồi tính lại từ dữ liệu gốc khi batch hoàn tất. Khi đó hai bản cần gắn **version và accuracy metadata** khác nhau, tránh dashboard âm thầm thay đổi định nghĩa thống kê.
+For systems needing both **early p95** and **more accurate final p95**, you can emit provisional results from histograms/sketches and recompute exactly from raw data on batch completion. Attach distinct **version and accuracy metadata** so dashboards never silently shift statistical definitions.
 
-## 10. Mẫu hợp đồng công bố phân vị xấp xỉ
+## 10. Disclosure Contract Template for Approximate Quantiles
 
-Khi dùng một kết quả xấp xỉ để đưa ra quyết định vận hành, cần một hợp đồng có thể kiểm chứng:
+When operational decisions rely on approximate quantiles, provide a verifiable contract:
 
-| Trường | Giá trị minh họa | Ý nghĩa |
+| Field | Illustrative value | Meaning |
 | --- | --- | --- |
-| `metricName` | `checkout_latency_ms` | Đại lượng đo |
-| `groupKey` | `service=CHECKOUT` | Phạm vi nhóm |
-| `window` | `[10:00,10:05) UTC` | Khoảng thời gian sự kiện |
-| `aggregationVersion` | `nearest-rank-hist-v1` | Quy ước phân vị và thuật toán |
-| `inputCount` | `20` | Số quan sát đã đóng góp |
-| `dedupKey` | `requestId` | Tránh tính request nhiều lần |
-| `acceptedDomain` | Số nguyên `[0,1000)` ms | Miền dữ liệu cho bảo đảm |
-| `bucketWidth` | `100 ms` | Độ phân giải |
-| `quantile` | `0.95` | Phân vị mục tiêu |
-| `approximation` | `649.5 ms` | Trung điểm bucket |
-| `guaranteedInterval` | `[600,699] ms` | Khoảng chứa nearest-rank thật của tập đã đếm |
-| `valueErrorBound` | `<= 49.5 ms` | Sai số tuyệt đối có thể bảo đảm |
-| `confidence` | `deterministic-for-observed-data` | Không phải khoảng tin cậy lấy mẫu |
-| `status` | `PROVISIONAL` hoặc `FINAL` | Trạng thái cửa sổ |
-| `invalidCount` | Đếm riêng | Dữ liệu bị từ chối theo hợp đồng |
-| `watermark` | Khi có streaming | Mức tiến độ event time |
+| `metricName` | `checkout_latency_ms` | Measured quantity |
+| `groupKey` | `service=CHECKOUT` | Group scope |
+| `window` | `[10:00,10:05) UTC` | Event time interval |
+| `aggregationVersion` | `nearest-rank-hist-v1` | Quantile rule and algorithm |
+| `inputCount` | `20` | Contributing observations |
+| `dedupKey` | `requestId` | Prevents counting a request twice |
+| `acceptedDomain` | Integer `[0,1000)` ms | Domain covered by guarantee |
+| `bucketWidth` | `100 ms` | Resolution |
+| `quantile` | `0.95` | Target quantile |
+| `approximation` | `649.5 ms` | Bucket midpoint |
+| `guaranteedInterval` | `[600,699] ms` | Interval containing true nearest-rank of counted data |
+| `valueErrorBound` | `<= 49.5 ms` | Guaranteed absolute error bound |
+| `confidence` | `deterministic-for-observed-data` | Not a sampling confidence interval |
+| `status` | `PROVISIONAL` or `FINAL` | Window status |
+| `invalidCount` | Tracked separately | Contract-rejected records |
+| `watermark` | When streaming | Event-time progress marker |
 
-Ví dụ một bản kết quả dùng để truyền tới downstream:
+Example payload passed downstream:
 
 ~~~json
 {
@@ -696,123 +696,123 @@ Ví dụ một bản kết quả dùng để truyền tới downstream:
 }
 ~~~
 
-Đây là **định dạng minh họa**, không phải yêu cầu chuẩn của một framework. Nếu sự kiện đến muộn làm count thay đổi hoặc một partition chưa hoàn tất, phải gắn lại trạng thái/phiên bản và phát cập nhật có chủ đích.
+This is an **illustrative format**, not a mandatory framework schema. Whenever late events change `count` or a partition remains incomplete, update status/version and emit revisions intentionally.
 
-### 10.1. Sai số xấp xỉ khác tiêu chuẩn SLO
+### 10.1. Approximation Error vs. SLO Thresholds
 
-Giả sử SLO của dịch vụ yêu cầu **p95 không vượt 700 ms**. Histogram trả interval **[600,699]** cho p95 nearest-rank của **dataset đã nhận**, nên với dữ liệu trong phạm vi cam kết, có thể kết luận p95 mẫu **dưới 700 ms**.
+Suppose a service SLO requires **p95 ≤ 700 ms**. If the histogram returns interval **[600,699]** for nearest-rank p95 on the **received dataset**, then within the committed data scope, sample p95 is **below 700 ms**.
 
-Nếu histogram trả interval **[650,749]**, **không thể kết luận chắc chắn** p95 mẫu đạt hay vi phạm ngưỡng 700 chỉ từ interval đó. Cần một bucket nhỏ hơn, truy vấn exact, hoặc báo trạng thái **UNCERTAIN**. Không nên dùng duy nhất trung điểm để quyết định một ngưỡng có ý nghĩa kiểm toán nếu khoảng sai số vượt qua ngưỡng.
+If the histogram returns **[650,749]**, **you cannot determine conclusively** whether sample p95 meets or breaches 700 ms from that interval alone. You need narrower buckets, an exact query, or an **UNCERTAIN** status. Never rely solely on the midpoint to judge an auditable threshold when the error interval straddles it.
 
-Thêm nữa, đạt SLO trên **dataset đã nhận** không tự chứng minh đã bao phủ mọi request nếu có logging mất dữ liệu hoặc timeout bị loại.
+Moreover, meeting an SLO on the **received dataset** does not prove all requests passed if logging dropped records or timeouts were excluded.
 
-## 11. Kiểm thử và đo lường
+## 11. Testing and Measurement
 
-### 11.1. Các trường hợp nên kiểm thử
+### 11.1. Scenarios to Test
 
-| Tình huống | Kết quả cần bảo đảm |
+| Scenario | Required outcome |
 | --- | --- |
-| Nhóm rỗng | `NO_DATA`, không tự gán p95 = 0 |
-| Nhóm có một phần tử | Mọi nearest-rank p trong [0,1] đều là giá trị ấy |
-| Tất cả số bằng nhau | Nearest-rank bằng số đó; bucket chứa số |
-| Giá trị đúng biên 99 và 100 ms | Đi vào hai bucket khác nhau đúng quy tắc |
-| Giá trị 0 ms | Thuộc bucket `[0,99]` |
-| Giá trị 999 ms | Thuộc bucket `[900,999]` |
-| Giá trị -1 hoặc 1000 ms | Báo `LATENCY_OUT_OF_SUPPORTED_RANGE` |
-| p=0 hoặc p=1 | Min/max theo quy ước |
-| p âm, p>1 hoặc NaN | Báo `INVALID_QUANTILE` |
-| Histogram chia 2 partition và merge | Giống histogram build trực tiếp từ toàn tập |
-| Partition có dữ liệu trùng | Dedup trước khi merge, không cộng hai lần |
-| Hai histogram khác cấu hình | Không merge trực tiếp |
-| Một request gửi lại | `count` không đổi sau dedup |
-| Late event cùng window | Cập nhật count/version theo hợp đồng lateness |
-| Sink timeout sau khi ghi | Retry idempotent, không nhân đôi count |
-| Tổng số đếm vượt kiểu nguyên | Báo overflow, không tạo phân vị sai |
-| Đổi bucket width | Mọi kết quả mang `aggregationVersion` mới |
+| Empty group | `NO_DATA`, never default p95 = 0 |
+| Single-element group | Every nearest-rank p in [0,1] equals that value |
+| All identical numbers | Nearest-rank equals that number; bucket contains it |
+| Boundary values 99 and 100 ms | Land in two adjacent buckets per rule |
+| Value 0 ms | Lands in `[0,99]` bucket |
+| Value 999 ms | Lands in `[900,999]` bucket |
+| Value -1 or 1000 ms | Reports `LATENCY_OUT_OF_SUPPORTED_RANGE` |
+| p=0 or p=1 | Min/max per convention |
+| Negative p, p>1, or NaN | Reports `INVALID_QUANTILE` |
+| Histogram split into 2 partitions and merged | Identical to histogram built from full set |
+| Partitions with duplicate data | Deduplicate before merging; never double-count |
+| Two histograms with differing configs | Refuse direct merge |
+| Replayed request | `count` unchanged after deduplication |
+| Late event in same window | Updates count/version per lateness contract |
+| Sink timeout after write | Idempotent retry, never double-counts |
+| Count exceeds integer limit | Reports overflow instead of corrupting quantiles |
+| Bucket width changed | Results carry new `aggregationVersion` |
 
-### 11.2. Kiểm tra sai số bằng dữ liệu chuẩn
+### 11.2. Validating Error Bounds Against Ground Truth
 
-Với dataset nhỏ, có thể lưu cả kết quả sort chính xác để làm **oracle**:
+On small datasets, compute exact sorted results as an **oracle**:
 
-1. Tính nearest-rank từ mảng đã sắp xếp.
-2. Tính interval histogram trên đúng **cùng tập**.
-3. Xác minh `lower <= exact <= upper`.
-4. Xác minh `|midpoint - exact| <= 49.5 ms`.
-5. Thử nhiều phân bố: đồng đều, lệch phải, hai đỉnh, nhiều số trùng và một giá trị cực đoan.
+1. Compute nearest-rank from the sorted array.
+2. Compute the histogram interval on the **exact same set**.
+3. Assert `lower <= exact <= upper`.
+4. Assert `|midpoint - exact| <= 49.5 ms`.
+5. Test diverse distributions: uniform, right-skewed, bimodal, heavy ties, and single outliers.
 
-**Kiểm chứng một vài bộ dữ liệu không thay thế chứng minh toán học** của histogram, nhưng giúp phát hiện lỗi biên, lỗi bucket, lỗi merge hoặc sai quy tắc nearest-rank.
+**Testing several datasets does not replace the mathematical proof** of a histogram, yet it catches boundary bugs, bucket indexing errors, merge bugs, and nearest-rank mismatches.
 
-### 11.3. Chỉ số quan sát trong production
+### 11.3. Production Observability Metrics
 
-| Chỉ số | Vì sao cần |
+| Metric | Why it matters |
 | --- | --- |
-| `metric_input_count`, `valid_count`, `invalid_count` | Đối soát lượng dữ liệu quan sát |
-| `duplicate_count` | Ngăn request replay làm phân vị lệch |
-| `per_group_sample_count` | Biết nhóm có đủ dữ liệu để giải thích p99 không |
-| `quantile_algorithm_version`, `bucket_width` | Tránh so sánh hai kết quả khác phương pháp |
-| `histogram_out_of_range_count` | Phát hiện vi phạm miền hỗ trợ |
-| `sketch_size_bytes`, `state_size_bytes` | Theo dõi ngân sách nhớ |
-| `window_pending`, `watermark_lag` | Nhận biết cửa sổ chưa hoàn tất |
-| `merge_conflict_count`, `reconciliation_mismatch_count` | Phát hiện thiếu/trùng partition |
-| `p95_processing_latency`, `backpressure_events` | Đánh giá chi phí thuật toán lên pipeline |
-| `late_event_count`, `revision_count` | Hiểu vì sao phân vị đã công bố đổi |
+| `metric_input_count`, `valid_count`, `invalid_count` | Reconcile observed data volume |
+| `duplicate_count` | Prevent request replays from skewing quantiles |
+| `per_group_sample_count` | Know whether a group has enough samples to interpret p99 |
+| `quantile_algorithm_version`, `bucket_width` | Prevent comparing outputs across differing methods |
+| `histogram_out_of_range_count` | Detect domain violations |
+| `sketch_size_bytes`, `state_size_bytes` | Track memory budgets |
+| `window_pending`, `watermark_lag` | Spot incomplete windows |
+| `merge_conflict_count`, `reconciliation_mismatch_count` | Catch missing/duplicate partitions |
+| `p95_processing_latency`, `backpressure_events` | Assess algorithmic overhead on the pipeline |
+| `late_event_count`, `revision_count` | Explain why published quantiles changed |
 
-## 12. Những hiểu nhầm thường gặp
+## 12. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “p95 luôn có một định nghĩa duy nhất.” | Nearest-rank và nội suy tuyến tính có thể cho giá trị khác. |
-| “p99 trên 20 request là ước lượng phần đuôi rất chính xác.” | Với nearest-rank, đó là max; độ ổn định thống kê thấp. |
-| “Sai số rank 1% nghĩa là sai số thời gian 1%.” | Rank và giá trị là hai đại lượng khác nhau. |
-| “Histogram có bucket 100 ms sẽ sai đúng 100 ms.” | Nếu dùng midpoint và miền nguyên, bound ở đây là **49,5 ms** đối với nearest-rank cùng dataset. |
-| “Một số lớn hơn 999 có thể ép về 999 mà bound vẫn đúng.” | Clipping làm mất dữ liệu gốc và phá điều kiện bảo đảm. |
-| “Lấy trung bình p95 của hai node ra p95 tổng.” | Phải merge dữ liệu hoặc trạng thái thống kê phù hợp. |
-| “Sketch cùng tên là chắc chắn có cùng error guarantee.” | Cần phiên bản, cấu hình, thuật toán và tài liệu thư viện cụ thể. |
-| “p95 sample nằm trong bucket nên p95 thực của mọi request cũng vậy.” | Bound histogram chỉ áp dụng cho dữ liệu đã đếm; sampling/missing events là vấn đề khác. |
-| “Không có dữ liệu nghĩa là latency bằng 0.” | Nhóm rỗng phải có trạng thái `NO_DATA`. |
-| “Watermark đảm bảo không còn late event.” | Là cơ chế tiến độ thời gian, không phải bằng chứng tuyệt đối. |
-| “Java Stream API cung cấp streaming state và checkpoint.” | Stream API xử lý dữ liệu trong Java; quản lý nguồn vô hạn cần kiến trúc riêng. |
-| “Giảm state luôn cải thiện cả độ trễ và độ chính xác.” | Thường có đánh đổi giữa bộ nhớ, chi phí merge, độ chính xác và tài nguyên. |
+| “p95 has one universal definition.” | Nearest-rank and linear interpolation can yield different values. |
+| “p99 on 20 requests is a solid tail estimate.” | Under nearest-rank, it is simply the max; statistical stability is low. |
+| “1% rank error means 1% latency error.” | Rank and value are different quantities. |
+| “A 100 ms bucket histogram has an error of 100 ms.” | Using midpoint on integers, the bound here is **49.5 ms** for nearest-rank on the same dataset. |
+| “Values over 999 can be clamped to 999 with the same bound.” | Clipping alters original data and breaks the guarantee preconditions. |
+| “Average two nodes' p95s to get global p95.” | You must merge raw data or compatible statistical state. |
+| “Sketches with the same name share identical error guarantees.” | Depends on library version, configuration, algorithm, and documentation. |
+| “Sample p95 is in the bucket, so all-request true p95 is too.” | Histogram bounds cover only counted data; sampling/dropped events are separate. |
+| “No data means latency equals 0.” | Empty groups must carry `NO_DATA` status. |
+| “Watermarks guarantee no more late events.” | Watermarks track time progress, not absolute completeness. |
+| “Java Stream API provides streaming state and checkpoints.” | Stream API processes Java collections/streams; unbounded streams need dedicated architecture. |
+| “Shrinking state always improves both latency and accuracy.” | There are typically trade-offs among memory, merge cost, accuracy, and resources. |
 
-## 13. Tự kiểm tra
+## 13. Self-Check
 
-### Câu hỏi
+### Questions
 
-1. Với 20 quan sát ở phần 2, p95 theo nearest-rank là bao nhiêu? p95 theo nội suy tuyến tính là bao nhiêu?
-2. Với 5 quan sát đã sort `[20,35,40,75,100]`, p50 và p95 nearest-rank là gì?
-3. Histogram có bucket nguyên `[200,299]` và trả midpoint. Sai số giá trị tuyệt đối tối đa với nearest-rank trong bucket này là bao nhiêu?
-4. Một sketch công bố sai số hạng ±1% trên 100.000 quan sát. Điều đó có bảo đảm sai số thời gian ±1% không?
-5. Hai worker tính p95 lần lượt 100 ms và 900 ms, có được lấy trung bình 500 ms làm p95 tổng không?
-6. Nếu dữ liệu chứa latency 1.200 ms nhưng histogram chỉ hỗ trợ 0–999, nên làm gì? Vì sao không nên tự ép 1.200 thành 999?
-7. Một histogram của 10:00–10:05 đã công bố, sau đó sự kiện với event time 10:04 đến lúc 10:08. Điều khoản nào quyết định việc cập nhật lại?
-8. Vì sao có thể công bố sai số tuyệt đối xác định của histogram mà không cần giả định phân bố chuẩn?
-9. Lấy mẫu 1.000 request i.i.d. từ nguồn ổn định, DKW ở mức 95% cho sai số CDF khoảng bao nhiêu? Có được dịch thẳng sang ±ms không?
-10. Báo cáo p95 của request thành công rất thấp trong khi timeout nhiều. Sai số ở đây thuộc thuật toán phân vị, lấy mẫu hay phạm vi quan sát?
-11. Tại sao hai histogram có bucket 100 ms và 50 ms không được cộng bộ đếm trực tiếp theo chỉ số?
-12. Một hệ thống chỉ lưu p95 cục bộ của mỗi partition. Thông tin còn thiếu để tính chính xác p95 toàn hệ thống là gì?
+1. For the 20 observations in Section 2, what is p95 by nearest-rank? What is p95 by linear interpolation?
+2. For 5 sorted observations `[20,35,40,75,100]`, what are nearest-rank p50 and p95?
+3. A histogram has integer bucket `[200,299]` and returns its midpoint. What is the maximum absolute value error for nearest-rank within this bucket?
+4. A sketch guarantees ±1% rank error across 100,000 observations. Does that guarantee ±1% time error?
+5. Two workers report p95 values of 100 ms and 900 ms; can you average them to 500 ms for the global p95?
+6. If data contains a 1,200 ms latency yet the histogram supports only 0–999, what should you do? Why shouldn't you clamp 1,200 to 999?
+7. A 10:00–10:05 histogram is published, and later an event with event time 10:04 arrives at 10:08. Which contract items govern updating it?
+8. Why can you guarantee a histogram's deterministic absolute error without assuming a normal distribution?
+9. Sampling 1,000 i.i.d. requests from a stable source, roughly what CDF error does DKW give at 95% confidence? Can it translate directly to ±ms?
+10. Reported p95 of successful requests looks great while timeouts are spiking. Is the issue quantile algorithm error, sampling error, or observation scope?
+11. Why cannot two histograms with 100 ms and 50 ms buckets have their counters summed directly by index?
+12. A system stores only each partition's local p95. What information is missing to compute the exact global p95?
 
-### Gợi ý trả lời
+### Answer Hints
 
-1. **650 ms** theo nearest-rank (hạng 19), **662,5 ms** theo nội suy tuyến tính.
-2. **p50 = 40 ms**, **p95 = 100 ms** theo nearest-rank.
-3. **49,5 ms** với quan sát nguyên, vì trung điểm là 249,5 ms và giá trị thật nằm trong `[200,299]`.
-4. **Không.** 1% hạng là khoảng 1.000 vị trí, không phải 1% của giá trị mili giây.
-5. **Không.** Phải merge dữ liệu gốc hoặc histogram/sketch tương thích, rồi truy vấn p95 trên trạng thái gộp.
-6. **Từ chối/cách ly hoặc mở rộng miền và version cấu hình**. Clipping phá ranh giới giá trị thật và bảo đảm sai số.
-7. **Event time, watermark, allowed lateness, trạng thái window và chính sách upsert/revision/final**.
-8. Vì bucket tìm được dựa trên **hạng đếm chính xác** của cùng dataset; hạng đó phải nằm trong biên bucket, không cần mô hình xác suất của phân bố.
-9. Khoảng **0,043 (4,3 điểm phần trăm)** theo giá trị CDF dưới giả định đã nêu; **không** suy thẳng thành ±ms.
-10. Chủ yếu là **thiên lệch/phạm vi quan sát**, không được thuật toán phân vị tự sửa.
-11. Vì bucket cùng chỉ số không biểu diễn cùng khoảng giá trị. Cần cấu hình chung hoặc tái ánh xạ/tái tính có kiểm soát.
-12. Cần **phân bố/quan sát hoặc trạng thái mergeable** (cùng định nghĩa và cấu hình) cùng count, phạm vi window, dedup và đủ dữ liệu theo hợp đồng.
+1. **650 ms** by nearest-rank (rank 19), **662.5 ms** by linear interpolation.
+2. **p50 = 40 ms**, **p95 = 100 ms** by nearest-rank.
+3. **49.5 ms** for integers, since midpoint is 249.5 ms and the true value lies in `[200,299]`.
+4. **No.** 1% rank error is ~1,000 rank positions, not 1% of millisecond values.
+5. **No.** Merge raw observations or compatible histograms/sketches, then query p95 on the merged state.
+6. **Reject/quarantine or widen the domain and version the config.** Clamping corrupts real boundaries and invalidates error guarantees.
+7. **Event time, watermark, allowed lateness, window status, and upsert/revision/final policy.**
+8. Because the bucket is selected via **exact rank counting** on the same dataset; that rank must lie inside the bucket bounds without any distributional probability model.
+9. Around **0.043 (4.3 percentage points)** in CDF value under the stated assumptions; **cannot** translate directly into ±ms.
+10. Primarily **observation bias/scope**, which no quantile algorithm can fix automatically.
+11. Because same-indexed buckets cover different value intervals. You need matching configs or controlled remapping/recomputation.
+12. You need **distributions/observations or mergeable state** (matching definition and config) plus counts, window scope, dedup, and complete data per contract.
 
-## Ghi nhớ
+## Remember
 
-- **Phân vị là thống kê theo thứ tự quan sát**, phải nói rõ định nghĩa nearest-rank hay nội suy, count và phạm vi.
-- **Approximation có nhiều loại sai số:** hạng, giá trị tuyệt đối, giá trị tương đối, hoặc tin cậy xác suất. Không được đổi tên một loại thành loại khác.
-- **Histogram bucket cố định** có thể cho **khoảng chứa giá trị phân vị nearest-rank thật của tập đã đếm**, và sai số giá trị tối đa tính từ độ rộng bucket khi các giả định đúng.
-- **Sketch và lấy mẫu** phù hợp dữ liệu lớn nhưng phải có hợp đồng lỗi, cấu hình và kiểm chứng riêng; khả năng merge không mặc nhiên có ở mọi cách cài đặt.
-- **Không tính phân vị tổng bằng cách lấy trung bình phân vị từng worker.** Hãy merge dữ liệu hoặc trạng thái thống kê đúng phép toán.
-- Trong **batch, streaming và xử lý phân tán**, trạng thái, cửa sổ, watermark, backpressure, retry, checkpoint, dedup và khả năng đối soát quyết định liệu kết quả xấp xỉ có đáng tin cậy không.
+- **Quantiles are order statistics** requiring explicit nearest-rank or interpolation definitions, counts, and scopes.
+- **Approximations have distinct error types:** rank, absolute value, relative value, or probabilistic confidence. Never rename one type as another.
+- **Fixed-bucket histograms** provide an **interval containing the true nearest-rank quantile of the counted dataset**, with maximum value error bounded by bucket width when assumptions hold.
+- **Sketches and sampling** scale to massive datasets yet require explicit error contracts, configs, and verification; mergeability is not automatic across implementations.
+- **Never compute global quantiles by averaging per-worker quantiles.** Merge raw data or compatible statistical state instead.
+- Across **batch, streaming, and distributed processing**, state, windows, watermarks, backpressure, retries, checkpoints, dedup, and reconciliation determine whether approximate results stay trustworthy.
 
-Trong **DATA_PROCESSING**, chọn cách tính phân vị không chỉ là tối ưu CPU hoặc RAM cho bước **grouping/aggregation**. Bất kỳ kết quả nào dùng để đánh giá chất lượng xử lý cũng cần trả lời rõ: **“Đang đo dữ liệu nào?”, “Theo định nghĩa phân vị nào?”, “Sai số được bảo đảm trên đại lượng nào?” và “Điều kiện nào có thể làm bảo đảm ấy không còn đúng?”**.
+In **DATA_PROCESSING**, choosing how to compute quantiles is not merely CPU or RAM optimization for **grouping/aggregation**. Any metric used to evaluate processing quality must answer clearly: **“Which data is being measured?”, “Under which quantile definition?”, “Which quantity carries the error guarantee?”, and “Which conditions could invalidate that guarantee?”**

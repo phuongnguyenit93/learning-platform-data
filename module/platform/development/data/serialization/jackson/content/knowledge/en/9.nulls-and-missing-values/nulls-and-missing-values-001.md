@@ -1,8 +1,8 @@
-# Phân biệt thuộc tính vắng mặt, null và giá trị rỗng
+# Distinguishing Missing Properties, Nulls, and Empty Values
 
-Trong JSON, một thuộc tính có thể không xuất hiện, xuất hiện với giá trị null, hoặc xuất hiện với một giá trị rỗng như chuỗi rỗng, mảng rỗng hay object rỗng. Những trạng thái này nhìn qua có vẻ gần nhau, nhưng chúng mang ý nghĩa khác nhau đối với hợp đồng API và cách Jackson tạo object Java.
+In JSON, a property can be absent, present with a `null` value, or present with an empty value such as an empty string, an empty array, or an empty object. These states look similar at a glance, but they carry different meanings for the API contract and for how Jackson constructs Java objects.
 
-Ví dụ, ba payload sau không tương đương:
+For example, the following three payloads are not equivalent:
 
 ~~~json
 {}
@@ -16,36 +16,36 @@ Ví dụ, ba payload sau không tương đương:
 { "nickname": "" }
 ~~~
 
-- Payload thứ nhất không gửi thuộc tính nickname.
-- Payload thứ hai gửi thuộc tính nickname và giá trị của nó là null.
-- Payload thứ ba gửi một chuỗi có độ dài bằng không.
+- The first payload does not send the `nickname` property.
+- The second payload sends the `nickname` property, and its value is `null`.
+- The third payload sends a zero-length string.
 
-Nếu ứng dụng dùng cả ba trạng thái để quyết định cập nhật dữ liệu, việc phân biệt chúng là bắt buộc. Nếu ứng dụng chỉ cần biết nickname có nội dung hay không, có thể chuẩn hóa nhiều trạng thái về cùng một kết quả, nhưng đó phải là quyết định có chủ đích.
+If the application uses all three states to decide how to update data, distinguishing them is mandatory. If the application only needs to know whether `nickname` has content, multiple states can be normalized to the same result, but that must be a deliberate decision.
 
-Jackson ánh xạ các trạng thái JSON này vào kiểu Java dựa trên kiểu đích, constructor, giá trị khởi tạo, annotation và cấu hình. Hiểu rõ từng lớp giúp tránh vô tình biến dữ liệu bị thiếu thành giá trị mặc định hoặc làm mất ý nghĩa của thao tác cập nhật từng phần.
+Jackson maps these JSON states to Java types based on the target type, constructors, initializers, annotations, and configuration. Understanding each layer helps avoid accidentally turning missing data into default values or losing the meaning of partial updates.
 
-## 1. Những trạng thái thường bị nhầm lẫn
+## 1. Frequently Confused States
 
-Xét thuộc tính tags của một request:
+Consider the `tags` property of a request:
 
-| JSON | Ý nghĩa ở cấp dữ liệu |
+| JSON | Data-level meaning |
 |---|---|
-| Không có thuộc tính tags | Producer không cung cấp thông tin tags. |
-| "tags": null | Producer cung cấp tags nhưng giá trị được xác định là null. |
-| "tags": "" | Một chuỗi tồn tại nhưng không có ký tự. |
-| "tags": [] | Một danh sách tồn tại nhưng không có phần tử. |
-| "tags": {} | Một object tồn tại nhưng không có thuộc tính con. |
-| "tags": ["java"] | Một danh sách có một phần tử. |
+| Missing `tags` property | The producer did not provide `tags` information. |
+| "tags": null | The producer provided `tags`, but the value is explicitly specified as `null`. |
+| "tags": "" | A string exists, but has no characters. |
+| "tags": [] | A list exists, but has no elements. |
+| "tags": {} | An object exists, but has no child properties. |
+| "tags": ["java"] | A list with one element. |
 
-Các giá trị khác cũng cần được phân biệt:
+Other values also need to be distinguished:
 
-- 0 là một số hợp lệ, không phải giá trị bị thiếu.
-- false là một giá trị boolean hợp lệ, không phải giá trị bị thiếu.
-- Chuỗi chỉ chứa khoảng trắng không giống chuỗi rỗng.
-- Mảng có phần tử null không giống mảng rỗng.
-- Object có một thuộc tính mang null không giống object rỗng.
+- `0` is a valid number, not a missing value.
+- `false` is a valid boolean value, not a missing value.
+- A string containing only whitespace is not the same as an empty string.
+- An array with a `null` element is not the same as an empty array.
+- An object with a property whose value is `null` is not the same as an empty object.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -58,28 +58,28 @@ Ví dụ:
 }
 ~~~
 
-Tất cả thuộc tính trên đều có mặt. Nếu code chỉ kiểm tra truthy/falsy hoặc chỉ kiểm tra giá trị khác null, có thể vô tình loại bỏ dữ liệu hợp lệ như false và 0.
+All of the properties above are present. If code only checks truthy/falsy or only checks for non-null values, it can accidentally discard valid data such as `false` and `0`.
 
-## 2. JSON có ít kiểu dữ liệu hơn Java
+## 2. JSON Has Fewer Data Types Than Java
 
-JSON phân biệt object, array, string, number, boolean và null. JSON không có một kiểu riêng để biểu diễn trạng thái "không gửi thuộc tính"; sự vắng mặt được thể hiện bằng việc không có cặp tên/giá trị trong object.
+JSON distinguishes object, array, string, number, boolean, and null. JSON does not have a separate type to represent the "property not sent" state; absence is represented by omitting the name/value pair from the object.
 
-Java có thêm kiểu nguyên thủy, kiểu tham chiếu, collection, Optional và các kiểu miền dữ liệu. Khi Jackson deserialize, trạng thái vắng mặt không tự động trở thành một đối tượng Java đặc biệt. Kết quả phụ thuộc vào kiểu đích và cách tạo object.
+Java additionally has primitive types, reference types, collections, `Optional`, and domain types. When Jackson deserializes, an absent state does not automatically become a special Java object. The result depends on the target type and how the object is constructed.
 
-| Kiểu Java | Khi thuộc tính bị thiếu | Khi JSON gửi null |
+| Java Type | When property is missing | When JSON sends null |
 |---|---|---|
-| String | Thường là null nếu không có giá trị khởi tạo khác. | Thường là null. |
-| Integer, Long, Boolean | Thường là null nếu không có giá trị khởi tạo khác. | Thường là null. |
-| int, long, boolean | Giá trị mặc định của kiểu nguyên thủy nếu không có creator/default khác: 0 hoặc false. | Có thể được chuyển thành giá trị mặc định tùy cấu hình; có thể từ chối bằng feature phù hợp. |
-| List, Map | Thường là null nếu không có giá trị khởi tạo khác. | Thường là null. |
-| String với giá trị khởi tạo trong field | Giá trị khởi tạo có thể được giữ nếu property không được gán. | Có thể bị ghi đè thành null khi setter/property được xử lý. |
-| Optional<T> | Với module hỗ trợ Optional, thường trở thành Optional.empty(). | Thường cũng trở thành Optional.empty(); không giữ được khác biệt chỉ bằng Optional thông thường. |
+| String | Usually `null` if there is no other initializer. | Usually `null`. |
+| Integer, Long, Boolean | Usually `null` if there is no other initializer. | Usually `null`. |
+| int, long, boolean | Default value of the primitive type if there is no other creator/default: `0` or `false`. | May be converted to the default value depending on configuration; can be rejected with the appropriate feature. |
+| List, Map | Usually `null` if there is no other initializer. | Usually `null`. |
+| String with a field initializer | The initial value may be retained if the property is not assigned. | May be overwritten with `null` when the setter/property is processed. |
+| Optional<T> | With a module supporting `Optional`, usually becomes `Optional.empty()`. | Usually also becomes `Optional.empty()`; the distinction cannot be preserved using plain `Optional` alone. |
 
-Bảng này mô tả hành vi phổ biến với bean binding. Constructor-based binding, creator properties, custom deserializer và cấu hình Jackson có thể thay đổi kết quả. Khi trạng thái thiếu và null có ý nghĩa nghiệp vụ khác nhau, không nên suy đoán từ bảng mặc định; hãy định nghĩa rõ cách binding và kiểm thử.
+This table describes common behavior with bean binding. Constructor-based binding, creator properties, custom deserializers, and Jackson configuration can change the result. When missing and null states have different business meanings, do not guess from the default table; explicitly define the binding approach and test it.
 
-## 3. Thuộc tính bị thiếu khi deserialize POJO
+## 3. Missing Properties When Deserializing a POJO
 
-Với Java bean có constructor không tham số và setter, Jackson thường chỉ gọi setter cho những thuộc tính có trong JSON.
+With a Java bean that has a no-arg constructor and setters, Jackson typically only calls setters for the properties present in the JSON.
 
 ~~~java
 public class ProfileRequest {
@@ -107,30 +107,30 @@ public class ProfileRequest {
 }
 ~~~
 
-Khi đọc:
+When reading:
 
 ~~~json
 {}
 ~~~
 
-Jackson tạo object bằng constructor không tham số. Vì JSON không có nickname và age, các setter tương ứng không được gọi. Giá trị khởi tạo trong field có thể được giữ: nickname là guest và age là 18.
+Jackson creates the object using the no-arg constructor. Because the JSON does not contain `nickname` and `age`, the corresponding setters are not called. The field initializers may be retained: `nickname` is `"guest"` and `age` is `18`.
 
-Đây là hành vi hữu ích khi ứng dụng muốn cung cấp default cho property không được gửi. Nhưng nó cũng có thể che giấu việc producer quên gửi một trường bắt buộc.
+This is useful behavior when the application wants to provide defaults for omitted properties. However, it can also hide the fact that the producer forgot to send a required field.
 
-Nếu field không có giá trị khởi tạo:
+If the fields do not have initializers:
 
 ~~~java
 private String nickname;
 private int age;
 ~~~
 
-thì trạng thái sau khi đọc object rỗng thường là nickname bằng null và age bằng 0.
+then the state after reading an empty object is usually `nickname` equal to `null` and `age` equal to `0`.
 
-Vì vậy, giá trị của một thuộc tính bị thiếu không chỉ do JSON quyết định. Nó còn phụ thuộc vào cách class khởi tạo state.
+Therefore, the value of a missing property is not determined solely by JSON. It also depends on how the class initializes its state.
 
-## 4. Thuộc tính có mặt với null
+## 4. Present Properties with Null
 
-Với cùng bean ở trên, payload:
+With the same bean above, the payload:
 
 ~~~json
 {
@@ -139,11 +139,11 @@ Với cùng bean ở trên, payload:
 }
 ~~~
 
-khác với object rỗng. Jackson nhìn thấy hai thuộc tính và xử lý giá trị null cho chúng.
+differs from an empty object. Jackson sees the two properties and handles the `null` values for them.
 
-Đối với nickname kiểu String, giá trị thường được gán thành null, ghi đè giá trị khởi tạo guest. Đối với age kiểu int, Java không thể lưu null. Jackson có thể chuyển null thành giá trị mặc định của kiểu nguyên thủy trong cấu hình mặc định, hoặc từ chối nếu bật feature phù hợp.
+For `nickname` of type `String`, the value is usually assigned as `null`, overwriting the initial value `"guest"`. For `age` of type `int`, Java cannot store `null`. Jackson can convert `null` to the primitive type's default value under the default configuration, or reject it if the appropriate feature is enabled.
 
-Có thể yêu cầu từ chối null cho kiểu nguyên thủy:
+You can require rejecting `null` for primitive types:
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -151,55 +151,55 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ~~~
 
-Khi feature này được bật, JSON gửi null vào thuộc tính int hoặc boolean sẽ gây lỗi deserialize thay vì âm thầm chuyển thành 0 hoặc false.
+When this feature is enabled, JSON sending `null` to an `int` or `boolean` property will cause a deserialization error instead of silently converting to `0` or `false`.
 
-Feature trên xử lý null vào primitive. Nó không có nghĩa mọi primitive bị thiếu đều bị từ chối. Muốn kiểm soát thuộc tính bị thiếu, cần xem xét creator binding, validation hoặc cơ chế riêng.
+The feature above handles `null` into primitives. It does not mean every missing primitive will be rejected. To control missing properties, you need to consider creator binding, validation, or a dedicated mechanism.
 
-## 5. Phân biệt null với giá trị rỗng
+## 5. Distinguishing Null from Empty Values
 
-Một chuỗi rỗng vẫn là một giá trị String:
+An empty string is still a `String` value:
 
 ~~~json
 { "nickname": "" }
 ~~~
 
-Một danh sách rỗng vẫn là một List:
+An empty list is still a `List`:
 
 ~~~json
 { "tags": [] }
 ~~~
 
-Một object rỗng vẫn là một object:
+An empty object is still an object:
 
 ~~~json
 { "preferences": {} }
 ~~~
 
-Những giá trị này thường deserialize thành String rỗng, collection rỗng hoặc object có các property không được cung cấp. Chúng không tự chuyển thành null.
+These values usually deserialize into an empty `String`, an empty collection, or an object whose properties were not provided. They do not automatically turn into `null`.
 
-Quy tắc nghiệp vụ có thể phân biệt:
+Business rules may distinguish:
 
-- nickname null: người dùng chưa xác định nickname hoặc yêu cầu xóa nickname.
-- nickname rỗng: người dùng gửi một chuỗi nhưng không nhập ký tự.
-- nickname chỉ có khoảng trắng: có ký tự nhưng không có nội dung hữu ích.
-- tags rỗng: người dùng muốn danh sách tag hiện tại trở thành danh sách không có phần tử.
-- tags null: người dùng không cung cấp giá trị có thể sử dụng hoặc muốn xóa danh sách, tùy hợp đồng.
+- `nickname` `null`: the user has not specified a nickname or requests to clear the nickname.
+- empty `nickname`: the user sent a string without entering any characters.
+- whitespace-only `nickname`: contains characters, but no meaningful content.
+- empty `tags`: the user wants the current tag list to become a list with no elements.
+- `tags` `null`: the user did not provide a usable value or wants to clear the list, depending on the contract.
 
-Không có một ý nghĩa chung cho null hoặc empty trong mọi API. Hợp đồng phải quy định ý nghĩa của chúng.
+There is no single universal meaning for null or empty across all APIs. The contract must specify their meanings.
 
-## 6. Điều khiển null bằng @JsonSetter
+## 6. Controlling Null with @JsonSetter
 
-Jackson có annotation @JsonSetter để xác định cách xử lý giá trị null khi gán một property. Thuộc tính nulls cho phép chọn chính sách:
+Jackson provides the `@JsonSetter` annotation to specify how `null` values are handled when assigning a property. The `nulls` attribute lets you choose a policy:
 
-| Nulls | Hành vi |
+| Nulls | Behavior |
 |---|---|
-| SET | Gán null theo hành vi thông thường. |
-| SKIP | Bỏ qua việc gán khi input là null. |
-| FAIL | Ném lỗi khi input là null. |
-| AS_EMPTY | Dùng empty value do deserializer của kiểu đó cung cấp. |
-| DEFAULT | Dùng chính sách mặc định của cấu hình. |
+| SET | Assigns `null` following normal behavior. |
+| SKIP | Skips the assignment when the input is `null`. |
+| FAIL | Throws an error when the input is `null`. |
+| AS_EMPTY | Uses the empty value provided by that type's deserializer. |
+| DEFAULT | Uses the configuration's default policy. |
 
-Ví dụ, nếu null có nghĩa là giữ nguyên giá trị khởi tạo, có thể dùng SKIP trên setter:
+For example, if `null` means keeping the initial value, you can use `SKIP` on the setter:
 
 ~~~java
 public class ProfileRequest {
@@ -216,15 +216,15 @@ public class ProfileRequest {
 }
 ~~~
 
-Với payload:
+With the payload:
 
 ~~~json
 { "nickname": null }
 ~~~
 
-setter bị bỏ qua theo chính sách SKIP, vì vậy nickname vẫn giữ giá trị khởi tạo guest.
+the setter is skipped according to the `SKIP` policy, so `nickname` retains its initial value `"guest"`.
 
-Nếu null phải bị từ chối:
+If `null` must be rejected:
 
 ~~~java
 @JsonSetter(value = "nickname", nulls = Nulls.FAIL)
@@ -233,7 +233,7 @@ public void setNickname(String nickname) {
 }
 ~~~
 
-Nếu null của collection cần được chuyển thành empty collection, có thể dùng AS_EMPTY:
+If a `null` collection needs to be converted into an empty collection, you can use `AS_EMPTY`:
 
 ~~~java
 public class SearchRequest {
@@ -250,15 +250,15 @@ public class SearchRequest {
 }
 ~~~
 
-Hành vi AS_EMPTY phụ thuộc empty value do deserializer cung cấp. Với các collection phổ biến, kết quả thường là collection rỗng. Hãy kiểm tra kiểu cụ thể đang dùng nếu empty value có ý nghĩa đặc biệt.
+`AS_EMPTY` behavior depends on the empty value provided by the deserializer. For common collections, the result is usually an empty collection. Check the specific type being used if the empty value has special semantics.
 
-Lưu ý SKIP trên setter/field là cách hữu ích cho mutable bean. Với constructor creator, tham số được thu thập trước khi constructor được gọi; đừng giả định SKIP sẽ giữ nguyên giá trị field initializer như trường hợp setter. Với creator property, hãy dùng các feature kiểm soát missing/null creator và test trực tiếp.
+Note that `SKIP` on a setter/field is a useful approach for mutable beans. With a constructor creator, parameters are collected before the constructor is called; do not assume `SKIP` will preserve field initializer values the way it does with setters. For creator properties, use the features that control missing/null creators and test directly.
 
-## 7. Null của collection và null bên trong collection
+## 7. Collection Null and Null Inside a Collection
 
-Jackson phân biệt null của cả container với null của từng phần tử.
+Jackson distinguishes a `null` for the entire container from a `null` for individual elements.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -267,15 +267,15 @@ Ví dụ:
 }
 ~~~
 
-- tags là null: toàn bộ property collection có giá trị null.
-- aliases là một array có ba phần tử, trong đó phần tử thứ hai là null.
+- `tags` is `null`: the entire collection property has the value `null`.
+- `aliases` is an array with three elements, in which the second element is `null`.
 
-@JsonSetter hỗ trợ hai thuộc tính:
+`@JsonSetter` supports two attributes:
 
-- nulls: xử lý null của chính property.
-- contentNulls: xử lý null của từng phần tử bên trong collection, map hoặc container phù hợp.
+- `nulls`: handles `null` for the property itself.
+- `contentNulls`: handles `null` for individual elements inside a collection, map, or applicable container.
 
-Ví dụ:
+Example:
 
 ~~~java
 public class ProfileRequest {
@@ -296,15 +296,15 @@ public class ProfileRequest {
 }
 ~~~
 
-Với cấu hình này, tags null có thể được chuyển thành empty collection, nhưng một phần tử null trong array bị từ chối.
+With this configuration, a `null` `tags` can be converted into an empty collection, while a `null` element inside the array is rejected.
 
-Nếu nghiệp vụ cho phép null element, không bật FAIL một cách máy móc. Ví dụ, một danh sách có phần tử null có thể là dữ liệu hợp lệ trong một hợp đồng cũ, dù thiết kế API mới thường nên tránh kiểu dữ liệu khó xử lý này.
+If the business logic allows `null` elements, do not enable `FAIL` mechanically. For example, a list containing `null` elements may be valid data in a legacy contract, even though new API designs should generally avoid this hard-to-handle data shape.
 
-## 8. Kiểm soát thuộc tính bắt buộc trong constructor
+## 8. Controlling Required Properties in Constructors
 
-Với constructor-based binding, Jackson phải thu thập các giá trị trước khi gọi constructor. Trường bị thiếu và trường null cần được kiểm soát riêng.
+With constructor-based binding, Jackson must collect values before invoking the constructor. Missing fields and `null` fields need to be controlled separately.
 
-Có thể đánh dấu creator property bắt buộc:
+You can mark creator properties as required:
 
 ~~~java
 public record CreateUserRequest(
@@ -315,7 +315,7 @@ public record CreateUserRequest(
 ) {}
 ~~~
 
-Cấu hình FAIL_ON_MISSING_CREATOR_PROPERTIES yêu cầu creator property không được thiếu:
+The `FAIL_ON_MISSING_CREATOR_PROPERTIES` configuration requires that creator properties not be missing:
 
 ~~~java
 ObjectMapper strictMapper = JsonMapper.builder()
@@ -323,7 +323,7 @@ ObjectMapper strictMapper = JsonMapper.builder()
     .build();
 ~~~
 
-Để từ chối creator property có giá trị null, có thể bật:
+To reject creator properties with a `null` value, you can enable:
 
 ~~~java
 ObjectMapper strictMapper = JsonMapper.builder()
@@ -332,18 +332,18 @@ ObjectMapper strictMapper = JsonMapper.builder()
     .build();
 ~~~
 
-Hai feature có ý nghĩa khác nhau:
+The two features have different meanings:
 
-- FAIL_ON_MISSING_CREATOR_PROPERTIES từ chối creator property không xuất hiện.
-- FAIL_ON_NULL_CREATOR_PROPERTIES từ chối creator property được cung cấp với giá trị null.
+- `FAIL_ON_MISSING_CREATOR_PROPERTIES` rejects creator properties that are absent.
+- `FAIL_ON_NULL_CREATOR_PROPERTIES` rejects creator properties that are provided with a `null` value.
 
-Khi chỉ cần kiểm soát một tham số hoặc một kiểu, có thể tạo ObjectReader với feature riêng thay vì bật toàn cục. Sau khi deserialize, vẫn cần validation nghiệp vụ cho username, email và các điều kiện khác.
+When you only need to control one parameter or one type, you can create an `ObjectReader` with dedicated features instead of enabling them globally. After deserialization, business validation is still needed for `username`, `email`, and other conditions.
 
-Không nên coi @JsonProperty(required = true) là cơ chế validation tổng quát cho mọi field của mutable bean. Thuộc tính required chủ yếu có ý nghĩa đối với creator properties; với bean có setter, hãy dùng validation hoặc chính sách deserialization phù hợp.
+You should not treat `@JsonProperty(required = true)` as a general-purpose validation mechanism for every field of a mutable bean. The `required` attribute is primarily meaningful for creator properties; for beans with setters, use validation or appropriate deserialization policies.
 
-## 9. Kiểm tra trạng thái bằng JsonNode
+## 9. Checking State with JsonNode
 
-Khi cần phân biệt chính xác một property không tồn tại với property có giá trị null, tree model của Jackson rất hữu ích.
+When you need to accurately distinguish a non-existent property from a property with a `null` value, Jackson's tree model is very useful.
 
 ~~~java
 JsonNode root = mapper.readTree(json);
@@ -351,49 +351,49 @@ JsonNode root = mapper.readTree(json);
 JsonNode nickname = root.get("nickname");
 
 if (nickname == null) {
-    // Property không tồn tại.
+    // Property does not exist.
 } else if (nickname.isNull()) {
-    // Property có mặt với JSON null.
+    // Property is present with JSON null.
 } else if (nickname.isTextual() && nickname.asText().isEmpty()) {
-    // Property có mặt với chuỗi rỗng.
+    // Property is present with an empty string.
 }
 ~~~
 
-Có thể dùng path:
+You can use `path`:
 
 ~~~java
 JsonNode nickname = root.path("nickname");
 
 if (nickname.isMissingNode()) {
-    // Không có property.
+    // Property is missing.
 } else if (nickname.isNull()) {
-    // Property tồn tại và có giá trị null.
+    // Property exists and has a null value.
 }
 ~~~
 
-Hai API có khác biệt:
+The two APIs have a difference:
 
-- get("nickname") trả về null của Java khi property không tồn tại; nếu property có mặt với JSON null thì trả về NullNode.
-- path("nickname") trả về MissingNode khi property không tồn tại; nếu property có mặt với JSON null thì trả về NullNode.
+- `get("nickname")` returns Java `null` when the property does not exist; if the property is present with JSON `null`, it returns `NullNode`.
+- `path("nickname")` returns `MissingNode` when the property does not exist; if the property is present with JSON `null`, it returns `NullNode`.
 
-Các hàm tiện ích:
+Utility methods:
 
-| API | Ý nghĩa |
+| API | Meaning |
 |---|---|
-| has("nickname") | true nếu property tồn tại, kể cả khi giá trị là JSON null. |
-| hasNonNull("nickname") | true nếu property tồn tại và không phải JSON null. |
-| get("nickname") | Trả node hoặc Java null nếu property không tồn tại. |
-| path("nickname") | Trả node hoặc MissingNode nếu property không tồn tại. |
-| isMissingNode() | Kiểm tra node đại diện cho property không tồn tại. |
-| isNull() | Kiểm tra node JSON null. |
+| has("nickname") | `true` if the property exists, even when the value is JSON `null`. |
+| hasNonNull("nickname") | `true` if the property exists and is not JSON `null`. |
+| get("nickname") | Returns the node or Java `null` if the property does not exist. |
+| path("nickname") | Returns the node or `MissingNode` if the property does not exist. |
+| isMissingNode() | Checks whether the node represents a non-existent property. |
+| isNull() | Checks whether the node is JSON `null`. |
 
-Không nên dùng asText() một mình để phân biệt các trạng thái. Một số cách chuyển đổi node sang String có thể trả về chuỗi rỗng hoặc giá trị fallback cho node thiếu/null, khiến thông tin trạng thái ban đầu bị mất.
+You should not use `asText()` alone to distinguish states. Some node-to-String conversions can return an empty string or fallback value for missing/null nodes, causing the original state information to be lost.
 
-## 10. Phân biệt thiếu và null trong API cập nhật từng phần
+## 10. Distinguishing Missing and Null in Partial Update APIs
 
-Sự khác biệt có ý nghĩa lớn nhất thường xuất hiện ở API PATCH hoặc các thao tác cập nhật từng phần.
+The most significant difference usually appears in `PATCH` APIs or partial update operations.
 
-Giả sử profile hiện tại là:
+Suppose the current profile is:
 
 ~~~json
 {
@@ -402,7 +402,7 @@ Giả sử profile hiện tại là:
 }
 ~~~
 
-Client gửi:
+The client sends:
 
 ~~~json
 {
@@ -410,9 +410,9 @@ Client gửi:
 }
 ~~~
 
-Nếu hợp đồng quy định property bị thiếu có nghĩa là không thay đổi, nickname phải giữ nguyên.
+If the contract specifies that a missing property means no change, `nickname` must remain unchanged.
 
-Nếu client gửi:
+If the client sends:
 
 ~~~json
 {
@@ -420,9 +420,9 @@ Nếu client gửi:
 }
 ~~~
 
-hợp đồng có thể quy định xóa nickname.
+the contract may specify clearing `nickname`.
 
-Nếu client gửi:
+If the client sends:
 
 ~~~json
 {
@@ -430,15 +430,15 @@ Nếu client gửi:
 }
 ~~~
 
-hợp đồng có thể quy định đặt nickname thành chuỗi rỗng, hoặc từ chối vì không hợp lệ. Không thể tự suy ra ý nghĩa chỉ từ JSON.
+the contract may specify setting `nickname` to an empty string, or rejecting it as invalid. The meaning cannot be inferred from JSON alone.
 
-Vấn đề là một DTO Java thông thường với field nullable thường không giữ được sự khác biệt giữa property bị thiếu và property explicit null sau khi deserialize. Cả hai có thể trở thành null.
+The problem is that a regular Java DTO with nullable fields typically does not preserve the distinction between a missing property and an explicit `null` property after deserialization. Both can become `null`.
 
-Có một số cách mô hình hóa:
+There are several ways to model this:
 
-### Dùng tree model để kiểm tra presence
+### Using the tree model to check presence
 
-Với request PATCH có số lượng trường nhỏ hoặc cần logic đặc biệt, có thể đọc thành JsonNode, kiểm tra has/hasNonNull rồi áp dụng thay đổi có chủ đích.
+For `PATCH` requests with a small number of fields or needing special logic, you can read into a `JsonNode`, check `has`/`hasNonNull`, and then apply changes intentionally.
 
 ~~~java
 JsonNode patch = mapper.readTree(requestBody);
@@ -454,17 +454,17 @@ if (patch.has("nickname")) {
 }
 ~~~
 
-Đoạn code phân biệt property không tồn tại với property có mặt. Nếu value là object hoặc array thay vì string, cần kiểm tra node type trước khi gọi asText và trả lỗi validation phù hợp.
+This snippet distinguishes a non-existent property from a present property. If `value` is an object or array instead of a string, you need to check the node type before calling `asText` and return an appropriate validation error.
 
-### Dùng wrapper biểu diễn ba trạng thái
+### Using a three-state wrapper
 
-Thư viện jackson-databind-nullable của OpenAPI cung cấp JsonNullable để phân biệt undefined với explicit null và một giá trị cụ thể. Mô hình khái niệm:
+OpenAPI's `jackson-databind-nullable` library provides `JsonNullable` to distinguish `undefined` from explicit `null` and a concrete value. Conceptual model:
 
-- JsonNullable.undefined(): property không xuất hiện.
-- JsonNullable.of(null): property có mặt với null.
-- JsonNullable.of(value): property có mặt với giá trị.
+- `JsonNullable.undefined()`: the property is absent.
+- `JsonNullable.of(null)`: the property is present with `null`.
+- `JsonNullable.of(value)`: the property is present with a value.
 
-Ví dụ sử dụng cần thêm dependency tương ứng và đăng ký JsonNullableModule theo tài liệu của phiên bản thư viện:
+Usage requires adding the corresponding dependency and registering `JsonNullableModule` according to the library version's documentation:
 
 ~~~java
 public class ProfilePatchRequest {
@@ -480,19 +480,19 @@ public class ProfilePatchRequest {
 }
 ~~~
 
-Khi áp dụng, kiểm tra kỹ cách module xử lý property thiếu, null và serialization. Không nên chỉ thay String bằng Optional<String> rồi kỳ vọng có ba trạng thái; Optional thông thường chỉ có empty hoặc present và thường gộp thiếu với null khi deserialize.
+When applying this, carefully verify how the module handles missing properties, `null`, and serialization. Do not simply replace `String` with `Optional<String>` and expect three states; plain `Optional` only has empty or present and usually merges missing and `null` during deserialization.
 
-### Dùng quy ước JSON Merge Patch hoặc JSON Patch
+### Using JSON Merge Patch or JSON Patch conventions
 
-Nếu API áp dụng JSON Merge Patch, null trong object patch mang ý nghĩa xóa thuộc tính theo quy tắc của định dạng đó. Điều này khác với một DTO JSON thông thường nơi null chỉ là một giá trị. Nếu API cần biểu diễn rõ thao tác xóa, thay thế và thêm, có thể dùng JSON Patch hoặc một hợp đồng command riêng.
+If the API adopts JSON Merge Patch, `null` in a patch object means deleting the property according to that format's rules. This differs from a regular JSON DTO where `null` is just a value. If the API needs to explicitly represent delete, replace, and add operations, JSON Patch or a dedicated command contract can be used.
 
-Đừng trộn ngữ nghĩa PATCH vào mọi request DTO. POST/PUT/PATCH có thể có quy tắc presence khác nhau; hãy ghi rõ trong hợp đồng và kiểm tra từng thao tác.
+Do not mix `PATCH` semantics into every request DTO. `POST`/`PUT`/`PATCH` may have different presence rules; document them clearly in the contract and test each operation.
 
-## 11. Điều khiển dữ liệu null và rỗng khi serialize
+## 11. Controlling Null and Empty Data During Serialization
 
-Các trạng thái cũng cần được xem xét ở chiều ghi JSON.
+These states also need to be considered on the JSON output side.
 
-Jackson có @JsonInclude để quyết định property nào được đưa vào output:
+Jackson provides `@JsonInclude` to decide which properties are included in the output:
 
 ~~~java
 @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -502,7 +502,7 @@ public record ProfileResponse(
 ) {}
 ~~~
 
-Với NON_NULL, property có giá trị null bị bỏ qua khi serialize. Ví dụ object Java có nickname null có thể được ghi thành:
+With `NON_NULL`, properties with a `null` value are omitted during serialization. For example, a Java object with a `null` `nickname` can be written as:
 
 ~~~json
 {
@@ -510,7 +510,7 @@ Với NON_NULL, property có giá trị null bị bỏ qua khi serialize. Ví d�
 }
 ~~~
 
-Để loại cả các giá trị rỗng phổ biến, có thể dùng NON_EMPTY:
+To exclude common empty values as well, you can use `NON_EMPTY`:
 
 ~~~java
 @JsonInclude(JsonInclude.Include.NON_EMPTY)
@@ -521,27 +521,27 @@ public record ProfileResponse(
 ) {}
 ~~~
 
-NON_EMPTY có thể loại bỏ chuỗi rỗng, collection rỗng, map rỗng và các giá trị empty theo định nghĩa của kiểu. Vì vậy, nó có phạm vi rộng hơn NON_NULL.
+`NON_EMPTY` can omit empty strings, empty collections, empty maps, and empty values as defined by the type. Thus, it has a broader scope than `NON_NULL`.
 
-Một số lựa chọn thường gặp:
+Some common options:
 
-| Include | Hành vi khái quát |
+| Include | General behavior |
 |---|---|
-| ALWAYS | Luôn đưa property vào, kể cả null. |
-| NON_NULL | Bỏ property có giá trị null. |
-| NON_ABSENT | Bỏ giá trị null và giá trị absent của các kiểu hỗ trợ khái niệm absent như Optional. |
-| NON_EMPTY | Bỏ null và các giá trị rỗng theo quy tắc của Jackson. |
-| NON_DEFAULT | Bỏ các giá trị được xem là mặc định theo ngữ cảnh cấu hình. |
+| ALWAYS | Always includes the property, even when `null`. |
+| NON_NULL | Omits properties with a `null` value. |
+| NON_ABSENT | Omits `null` values and absent values of types supporting the absent concept, such as `Optional`. |
+| NON_EMPTY | Omits `null` and empty values according to Jackson's rules. |
+| NON_DEFAULT | Omits values considered default according to the configuration context. |
 
-Cần nhớ rằng @JsonInclude chỉ điều khiển serialize. Nó không làm cho property bắt buộc khi deserialize và cũng không giữ lại trạng thái presence đã mất trong quá trình đọc.
+Remember that `@JsonInclude` only controls serialization. It does not make a property required during deserialization, nor does it preserve presence state lost during reading.
 
-Nếu hợp đồng yêu cầu luôn phát ra tags dưới dạng array rỗng khi không có phần tử, không nên dùng NON_EMPTY cho property đó. Ngược lại, nếu null và empty đều có nghĩa là không có nội dung, NON_EMPTY có thể phù hợp.
+If the contract requires always emitting `tags` as an empty array when there are no elements, do not use `NON_EMPTY` for that property. Conversely, if `null` and empty both mean there is no content, `NON_EMPTY` may be appropriate.
 
-## 12. Validation nên được thực hiện sau khi hiểu rõ presence
+## 12. Validation Should Run After Understanding Presence
 
-Jackson chịu trách nhiệm parse và bind. Bean Validation hoặc logic nghiệp vụ chịu trách nhiệm đánh giá giá trị có hợp lệ hay không.
+Jackson is responsible for parsing and binding. Bean Validation or business logic is responsible for evaluating whether values are valid.
 
-Ví dụ:
+Example:
 
 ~~~java
 public record CreateProfileRequest(
@@ -550,33 +550,32 @@ public record CreateProfileRequest(
 ) {}
 ~~~
 
-- @NotNull kiểm tra giá trị không phải null.
-- @NotBlank kiểm tra chuỗi không null, không rỗng và có ký tự không phải whitespace.
-- Với collection, có thể dùng @NotEmpty nếu yêu cầu collection phải có ít nhất một phần tử.
-- Constraint trên phần tử collection kiểm tra từng phần tử, không chỉ container.
+- `@NotNull` checks that the value is not `null`.
+- `@NotBlank` checks that the string is not `null`, not empty, and has non-whitespace characters.
+- For collections, `@NotEmpty` can be used if the collection is required to have at least one element.
+- Constraints on collection elements validate each element, not just the container.
 
-Tuy nhiên, nếu field có giá trị khởi tạo, property bị thiếu có thể giữ giá trị đó và vượt qua validation. Nếu hợp đồng yêu cầu client phải gửi field, cần kiểm tra presence ở creator binding hoặc tree/wrapper model, không chỉ dựa vào @NotNull.
+However, if a field has an initializer, a missing property can retain that value and pass validation. If the contract requires the client to send the field, presence must be checked in creator binding or a tree/wrapper model, rather than relying solely on `@NotNull`.
 
-Với constructor creator, có thể dùng required property và FAIL_ON_MISSING_CREATOR_PROPERTIES. Với explicit null, dùng FAIL_ON_NULL_CREATOR_PROPERTIES hoặc chính sách null phù hợp. Sau đó chạy Bean Validation cho các ràng buộc như độ dài, định dạng và miền giá trị.
+With a constructor creator, you can use required properties and `FAIL_ON_MISSING_CREATOR_PROPERTIES`. For explicit `null`, use `FAIL_ON_NULL_CREATOR_PROPERTIES` or an appropriate null policy. Then run Bean Validation for constraints such as length, format, and value range.
 
-## 13. Checklist thiết kế hợp đồng cho từng property
+## 13. Contract Design Checklist per Property
 
-Khi thêm một property vào request hoặc response, hãy xác định rõ:
+When adding a property to a request or response, clearly determine:
 
-1. Property có bắt buộc xuất hiện không?
-2. Nếu xuất hiện, có cho phép null không?
-3. Chuỗi rỗng có hợp lệ không?
-4. Collection rỗng có khác với null không?
-5. Property bị thiếu mang nghĩa default, không thay đổi hay lỗi?
-6. Explicit null mang nghĩa không có giá trị, xóa giá trị hay lỗi?
-7. Khi serialize, null và empty có được đưa vào output không?
-8. Có cần phân biệt presence để hỗ trợ PATCH hoặc cập nhật từng phần không?
+1. Is the property required to be present?
+2. If present, is `null` allowed?
+3. Is an empty string valid?
+4. Is an empty collection different from `null`?
+5. Does a missing property mean default, no change, or an error?
+6. Does an explicit `null` mean no value, clear value, or an error?
+7. During serialization, should `null` and empty values be included in the output?
+8. Is it necessary to distinguish presence to support `PATCH` or partial updates?
 
-Các câu trả lời này phải nhất quán giữa producer, consumer, DTO, Jackson configuration và validation. Một annotation đơn lẻ không thể định nghĩa toàn bộ hợp đồng.
+These answers must be consistent across producer, consumer, DTO, Jackson configuration, and validation. A single annotation cannot define the entire contract.
 
-## Kết luận
+## Conclusion
 
-Thuộc tính vắng mặt, null và giá trị rỗng là ba trạng thái khác nhau ở cấp JSON. Jackson có thể ánh xạ chúng thành các kết quả Java khác nhau tùy kiểu đích, field initializer, creator, annotation và feature cấu hình.
+Missing properties, `null`, and empty values are three distinct states at the JSON level. Jackson can map them to different Java results depending on the target type, field initializer, creator, annotations, and configuration features.
 
-Hãy quy định rõ ý nghĩa của từng trạng thái trong hợp đồng. Dùng @JsonSetter để kiểm soát explicit null, creator features để kiểm soát property bắt buộc, JsonNode hoặc wrapper ba trạng thái khi cần giữ presence cho PATCH, và @JsonInclude để quyết định cách ghi null/empty ra JSON. Kiểm thử riêng trường hợp thiếu, null, rỗng, 0 và false để tránh làm mất dữ liệu hoặc vô tình thay đổi ý nghĩa thao tác.
-
+Define the meaning of each state clearly in the contract. Use `@JsonSetter` to control explicit `null`, creator features to control required properties, `JsonNode` or a three-state wrapper when presence needs to be preserved for `PATCH`, and `@JsonInclude` to decide how `null`/empty values are written to JSON. Test missing, `null`, empty, `0`, and `false` cases separately to avoid data loss or unintentionally changing operation semantics.

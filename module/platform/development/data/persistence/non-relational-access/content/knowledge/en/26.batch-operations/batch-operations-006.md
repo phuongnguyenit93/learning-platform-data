@@ -1,49 +1,49 @@
-# Lưu điểm tiếp tục và chạy lại sau khi tiến trình bị dừng
+# Checkpointing and Resuming After Process Termination
 
-## 1. Vì sao một batch cần checkpoint bền?
+## 1. Why Does a Batch Need a Durable Checkpoint?
 
-Một dịch vụ Java phải chuyển hàng triệu sự kiện vận đơn từ MongoDB sang một kho phân tích, đọc lịch sử Cassandra, cập nhật Redis và dựng projection Neo4j. Công việc có thể kéo dài nhiều giờ. Worker có thể bị dừng do deployment, `SIGKILL`, node lỗi, network timeout, quá tải bộ nhớ hoặc record hỏng.
+A Java service must transfer millions of shipment events from MongoDB to an analytics store, read Cassandra history, update Redis, and build Neo4j projections. The job can run for hours. Workers can be terminated by deployments, `SIGKILL`, node failures, network timeouts, memory exhaustion, or poison records.
 
-Giả sử batch xử lý lần lượt các event `E001..E1000`. Đích đã ghi `E450` nhưng tiến trình chết trước khi lưu tiến độ. Khi khởi động lại, phải trả lời chính xác:
+Suppose the batch processes events `E001..E1000` sequentially. The target wrote `E450`, yet the process dies before saving progress. Upon restart, it must answer accurately:
 
-- Tiếp tục từ `E450` hay `E451`?
-- Nếu `E450` được ghi hai lần, kết quả có thay đổi không?
-- Nếu worker nhận timeout, có chắc write đã thất bại?
-- Nếu hai workers cùng nhận job, ai được quyền cập nhật điểm tiếp tục?
-- Nếu dữ liệu nguồn đã thay đổi, con trỏ cũ có còn chỉ đúng vị trí?
-- Khi nào có đủ bằng chứng để đánh dấu job hoàn tất?
+- Resume from `E450` or `E451`?
+- If `E450` is written twice, does the outcome change?
+- If the worker timed out, is the write guaranteed to have failed?
+- If two workers pick up the job concurrently, who is allowed to update the checkpoint?
+- If source data changed, does the old pointer still point to the right position?
+- When is there enough proof to mark the job completed?
 
-Bài **“Lưu điểm tiếp tục và chạy lại sau khi tiến trình bị dừng”** thuộc chương **Thao tác hàng loạt**, module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**. Module khảo sát truy cập NoSQL kiểu document, key-value, wide-column và graph với MongoDB, Redis, Cassandra, Neo4j; từ driver, chỉ mục, nhất quán, transaction đến lỗi và mở rộng. Bài này tập trung vào **khả năng phục hồi batch một cách đúng dữ liệu**, không chỉ việc lưu một biến `offset`.
+The lesson **"Checkpointing and resuming after process termination"** belongs to the **Batch Operations** chapter of module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**. The module explores NoSQL document, key-value, wide-column, and graph access with MongoDB, Redis, Cassandra, and Neo4j—covering drivers, indexes, consistency, transactions, failures, and scaling. This lesson focuses on **data-correct batch recoverability**, not merely saving an `offset` variable.
 
-**Mục tiêu học tập:** phân biệt các loại token/vị trí, thiết kế checkpoint sau sink ACK, hiểu at-least-once và idempotency, xây thứ tự keyset/high-watermark, lease/fencing, Java worker, phân trang từng loại NoSQL và fault-injection tests.
+**Learning objectives:** distinguish position/token types, design post-sink-ACK checkpoints, understand at-least-once and idempotency, build keyset/high-watermark ordering, leases/fencing, Java workers, per-NoSQL-store pagination, and fault-injection tests.
 
-**Quy tắc quan trọng nhất:** checkpoint phải biểu diễn **phần việc đã được xác nhận xử lý an toàn**, không phải bản ghi cuối cùng được fetch từ nguồn.
+**Most important rule:** a checkpoint must represent **work confirmed safely processed**, never the last record merely fetched from the source.
 
-## 2. Phân biệt cursor, paging state, resume token, watermark và checkpoint
+## 2. Distinguishing Cursors, Paging States, Resume Tokens, Watermarks, and Checkpoints
 
-| Khái niệm | Mục đích | Có tự là business checkpoint? |
+| Concept | Purpose | Is it automatically a business checkpoint? |
 | --- | --- | --- |
-| Cursor DB | Giữ trạng thái đọc trong một phiên/truy vấn | Không; có thể hết hạn hoặc gắn kết nối |
-| Page token / paging state | Chỉ trang tiếp theo của một câu truy vấn | Không; thường ràng buộc query/params/version |
-| Offset / row count | Số rows đã bỏ qua | Không đáng tin khi tập dữ liệu biến đổi |
-| Keyset position | Khóa cuối đã xử lý trong một thứ tự duy nhất | Có thể làm checkpoint nếu đáp ứng invariant |
-| MongoDB change-stream resume token | Vị trí trong dòng thay đổi | Có thể lưu bền, chỉ dùng được khi còn history và cùng pipeline |
-| Redis Streams ID / consumer group PEL | Vị trí/ownership của message trong stream | Hỗ trợ recovery, vẫn cần xác nhận effects trước `XACK` |
-| High watermark / upper bound | Biên trên của **tập công việc được giao** | Không; khác tiến độ đã hoàn thành |
-| Durable checkpoint | Tiến độ đã xác nhận cho job/partition/version cụ thể | Có, nếu lưu bền và có concurrency guard |
-| Lease/owner | Ai đang có quyền chạy partition | Không thay vị trí xử lý |
-| Fencing epoch | Lần sở hữu nào mới hơn | Chống worker cũ ghi ngược trạng thái |
-| Idempotency receipt | Một thao tác ở đích đã áp dụng chưa | Chống lặp effects, không tự cấp nguồn dữ liệu tiếp |
+| DB cursor | Maintains read state within one session/query | No; may expire or stay bound to a connection |
+| Page token / paging state | Points to the next page of a query | No; typically tied to query/params/version |
+| Offset / row count | Number of rows skipped | Unreliable when datasets mutate |
+| Keyset position | Last processed key in a unique ordering | Can serve as checkpoint if invariants hold |
+| MongoDB change-stream resume token | Position in the change stream | Can be stored durably; valid only while history exists and pipeline matches |
+| Redis Streams ID / consumer group PEL | Message position/ownership in stream | Aids recovery; effects still need confirmation before `XACK` |
+| High watermark / upper bound | Upper boundary of **assigned work** | No; differs from completed progress |
+| Durable checkpoint | Confirmed progress for a specific job/partition/version | Yes, if durably stored with concurrency guards |
+| Lease/owner | Who currently holds execution rights for a partition | Does not replace processing position |
+| Fencing epoch | Which ownership generation is newer | Prevents stale workers from overwriting state backward |
+| Idempotency receipt | Whether a target operation already applied | Prevents duplicate effects; does not fetch subsequent data |
 
-Nếu `lastKey=E450`, cần biết ý nghĩa là `read`, `validated`, `sentToSink`, `sinkAcknowledged` hay `committedCheckpoint`. Cùng một key nhưng mức bảo đảm khác nhau hoàn toàn.
+If `lastKey=E450`, clarify whether it means `read`, `validated`, `sentToSink`, `sinkAcknowledged`, or `committedCheckpoint`. Same key, completely different guarantees.
 
-### 2.1. Danh tính của job phải được cố định
+### 2.1. Job Identity Must Be Fixed
 
-Một job có metadata như `jobId`, `tenantId`, `source`, `target`, `pipelineVersion`, `queryFingerprint`, `partitionId`, `upperBound` và `checkpointSchemaVersion`. Không tái dùng checkpoint nếu thay filter, tenant, sorting key, schema mapper hoặc target mà không migration có kiểm chứng.
+A job carries metadata such as `jobId`, `tenantId`, `source`, `target`, `pipelineVersion`, `queryFingerprint`, `partitionId`, `upperBound`, and `checkpointSchemaVersion`. Never reuse a checkpoint after changing filters, tenants, sort keys, schema mappers, or targets without a verified migration.
 
-Ví dụ một checkpoint của job xuất `PAID` sang Elasticsearch **không** dùng cho job xóa dữ liệu hay xuất `CANCELLED`, dù cùng collection MongoDB.
+For example, a checkpoint from a job exporting `PAID` orders to Elasticsearch **must not** be used for a deletion job or exporting `CANCELLED` orders, even on the same MongoDB collection.
 
-## 3. Cửa sổ crash: lưu checkpoint trước hay sau khi ghi đích?
+## 3. Crash Window: Save Checkpoint Before or After Writing the Target?
 
 ```mermaid
 sequenceDiagram
@@ -59,13 +59,13 @@ sequenceDiagram
     C-->>W: Checkpoint ACK
 ```
 
-| Thời điểm bị kill | Sink | Checkpoint | Phục hồi |
+| Moment killed | Sink | Checkpoint | Recovery |
 | --- | --- | --- | --- |
-| Trước sink write | Chưa áp dụng E450 | E449 | Đọc lại E450 |
-| **Sau sink commit, trước checkpoint ACK** | E450 đã áp dụng | E449 | Đọc lại E450; cần idempotent |
-| Sau checkpoint durable ACK | E450 đã áp dụng | E450 | Tiếp tục sau E450 |
+| Before sink write | E450 not applied | E449 | Re-read E450 |
+| **After sink commit, before checkpoint ACK** | E450 applied | E449 | Re-read E450; requires idempotency |
+| After durable checkpoint ACK | E450 applied | E450 | Continue after E450 |
 
-### 3.1. Checkpoint trước sink có thể mất dữ liệu
+### 3.1. Checkpointing Before the Sink Risks Data Loss
 
 ```text
 read E450
@@ -75,9 +75,9 @@ sink never receives E450
 restart after E450 -> E450 permanently skipped
 ```
 
-Đây là một dạng **at-most-once** không phù hợp cho migration/ETL có yêu cầu đầy đủ. Ghi vị trí ngay sau `fetch` là sai nếu chưa có một hàng đợi bền khác sở hữu phần việc tiếp theo.
+This yields **at-most-once** behavior unsuitable for complete migrations/ETLs. Recording position immediately after `fetch` is wrong unless another durable queue owns the remaining work.
 
-### 3.2. Sink trước checkpoint dẫn đến reprocessing có kiểm soát
+### 3.2. Sink Before Checkpoint Yields Controlled Reprocessing
 
 ```text
 read E450
@@ -88,9 +88,9 @@ sink upsert(destinationId=E450) -> same logical effect
 checkpoint advances E450
 ```
 
-Thiết kế thường thực tế là **at-least-once processing + idempotent effect**. Chạy callback hai lần không sao nếu cả hai lần cùng tạo **một trạng thái đúng ở đích**. Nhưng `INCR`, gửi email, charging tiền và append log không có unique operation ID thường **không idempotent**.
+The practical design is **at-least-once processing + idempotent effects**. Running the callback twice is harmless if both runs produce **the same single correct state at the target**. Yet `INCR`, sending emails, charging money, and appending logs without unique operation IDs are generally **not idempotent**.
 
-### 3.3. Timeout sau khi gửi lệnh không chứng minh lệnh thất bại
+### 3.3. A Timeout After Sending Does Not Prove the Command Failed
 
 ```text
 worker sends write(E450)
@@ -99,37 +99,37 @@ network loses ACK
 worker times out
 ```
 
-Worker không biết target đã commit hay chưa. Retry phải giữ **cùng operation identity** hoặc đối soát receipt, không tự tạo một thao tác nghiệp vụ mới. Không advance checkpoint chỉ vì “đã gửi”; cũng không tự rollback một write mà database có thể đã hoàn tất.
+The worker does not know whether the target committed. Retries must preserve **the same operation identity** or reconcile receipts rather than minting a new business operation. Never advance the checkpoint just because "it was sent"; nor assume the database rolled back a write it may have completed.
 
-## 4. Các mức bảo đảm phải gọi đúng tên
+## 4. Guarantees Must Be Named Accurately
 
-| Mô hình | Kỹ thuật | Giới hạn |
+| Model | Technique | Limitation |
 | --- | --- | --- |
-| At-most-once | Có thể advance sớm và không retry | Nguy cơ bỏ sót |
-| At-least-once | Sink ACK trước checkpoint; replay khi nghi ngờ | Có thể xử lý lại cùng event |
-| Exactly-once observable effect | At-least-once + idempotent/transactional sink | Phụ thuộc key, version, transaction boundary |
-| Atomic sink + checkpoint | Một transaction chứa cả effect và vị trí | Không mặc định khả thi xuyên hai kho khác nhau |
-| Source exactly-once delivery | Protocol stream có hợp đồng riêng | Không tự bảo đảm downstream effect chỉ áp một lần |
+| At-most-once | May advance early without retrying | Risk of silent data loss |
+| At-least-once | Sink ACK before checkpoint; replay on doubt | Same event may process again |
+| Exactly-once observable effect | At-least-once + idempotent/transactional sink | Depends on key, version, transaction boundaries |
+| Atomic sink + checkpoint | Single transaction covering both effect and position | Not natively feasible across two distinct stores |
+| Source exactly-once delivery | Stream protocol has its own delivery contract | Does not automatically apply downstream effects once |
 
-### 4.1. Idempotency không chỉ là cùng primary key
+### 4.1. Idempotency Is More Than Just the Same Primary Key
 
-Một lệnh `UPSERT` cùng ID thường có thể lặp, **nhưng** nếu replay phiên bản cũ sau bản mới, nó có thể ghi đè dữ liệu mới hơn. Phải lưu `sourceVersion` và dùng compare-and-set/conditional update hoặc ngăn writer cũ.
+An `UPSERT` with the same ID can usually repeat, **yet** replaying an older version after a newer one overwrites newer data. Store `sourceVersion` and enforce compare-and-set/conditional updates or fence stale writers.
 
-- MongoDB: `replaceOne(..., upsert=true)` dùng deterministic ID, thêm version predicate nếu có concurrent updates.
-- Redis: `SET key value` có thể lặp cùng giá trị, nhưng `INCR` thì không; Lua/transaction cần receipt atomic khi dùng increment.
-- Cassandra: insert cùng primary key/value thường có khả năng hội tụ, nhưng TTL/timestamp/counter và conflict semantics cần kiểm tra.
-- Neo4j: `MERGE` dựa trên khóa nghiệp vụ có thể chống tạo trùng relationship/node nếu constraint phù hợp; `SET x.count = x.count+1` không idempotent.
-- Side effect ngoài DB: payment API, notification hoặc file exports cần idempotency key/receipt riêng.
+- MongoDB: `replaceOne(..., upsert=true)` with deterministic ID, adding a version predicate under concurrent updates.
+- Redis: `SET key value` repeats cleanly with the same value, whereas `INCR` does not; Lua/transactions need an atomic receipt for increments.
+- Cassandra: inserts with the same primary key/values usually converge, yet TTL/timestamp/counter and conflict semantics must be checked.
+- Neo4j: `MERGE` on a business key prevents duplicate nodes/relationships given proper constraints; `SET x.count = x.count+1` is not idempotent.
+- External side effects: payment APIs, notifications, or file exports need separate idempotency keys/receipts.
 
-Nếu sink và checkpoint cùng một MongoDB transaction hợp lệ, có thể commit chúng chung. Nếu checkpoint trong MongoDB còn sink là Neo4j, **MongoDB transaction không bao phủ Neo4j**; cần idempotency/outbox/reconciliation.
+If sink and checkpoint share one valid MongoDB transaction, they can commit together. If the checkpoint is in MongoDB while the sink is Neo4j, **the MongoDB transaction does not cover Neo4j**; you need idempotency/outbox/reconciliation.
 
-## 5. Thứ tự ổn định: chọn keyset thay vì offset sâu
+## 5. Stable Ordering: Choose Keyset Pagination Over Deep Offsets
 
-Offset pagination như `skip(500000).limit(500)` hoặc `SKIP 500000 LIMIT 500` thường kém phù hợp để resume. Khi có insert/delete, vị trí offset thay đổi; replay có thể lặp hoặc mất item. Offset sâu cũng bắt engine phải bỏ qua nhiều rows.
+Offset pagination like `skip(500000).limit(500)` or `SKIP 500000 LIMIT 500` is poorly suited for resuming. Inserts/deletes shift offsets, causing replays to duplicate or skip items. Deep offsets also force the engine to scan and discard huge numbers of rows.
 
-### 5.1. Khóa sắp xếp phải duy nhất, bất biến
+### 5.1. Sort Keys Must Be Unique and Immutable
 
-Ví dụ một tenant có các event sắp theo `(createdAt, eventId)`:
+For a tenant's events sorted by `(createdAt, eventId)`:
 
 ```text
 ORDER BY createdAt ASC, eventId ASC
@@ -141,11 +141,11 @@ ORDER BY createdAt, eventId
 LIMIT 500
 ```
 
-Nếu chỉ dùng `createdAt > lastTime`, những events cùng một timestamp bị bỏ sót. Nếu `createdAt` được sửa sau khi checkpoint, thứ tự cũng không còn ổn định. Cần primary/tie-breaker duy nhất, collation/type xác định và index phù hợp.
+Using `createdAt > lastTime` alone drops events sharing a timestamp. If `createdAt` can change after checkpointing, ordering becomes unstable too. Require a unique primary/tie-breaker key, deterministic collation/types, and matching indexes.
 
-### 5.2. High watermark đóng phạm vi, nhưng không tạo snapshot
+### 5.2. High Watermarks Bound Scope Without Creating a Snapshot
 
-Một job có thể đóng phạm vi:
+A job can cap its range:
 
 ```text
 lowerExclusive = (09:00, E000)
@@ -155,25 +155,24 @@ lastCompleted  = (09:10, E450)
 Resume keys in (lastCompleted, upperInclusive]
 ```
 
-**Cảnh báo:** `upperBound` lấy tại thời điểm khởi chạy không đảm bảo toàn bộ dữ liệu lúc ấy là tập bất biến. Một writer có thể tạo document `createdAt=08:00` sau khi worker đã đi qua vị trí đó; job có thể bỏ sót.
+**Warning:** capturing `upperBound` at launch does not freeze the entire dataset as immutable. A writer can insert a document with `createdAt=08:00` after the worker has passed that position, causing the job to miss it.
 
-Muốn chứng minh completeness, cần **một trong những điều kiện**:
-- Nguồn là manifest/snapshot cố định các keys.
-- Dữ liệu append-only với key monotonic theo **thứ tự commit** và không có backdated insert vào đoạn đã duyệt.
-- Phương thức snapshot/export được nguồn hỗ trợ, với lifecycle phù hợp.
-- Source change stream/log kết nối an toàn quá trình backfill với tailing, có cutover token và đối soát.
-- Quét bổ sung/reconciliation khi chấp nhận tính nhất quán cuối cùng.
+To prove completeness, require **one of these conditions**:
+- Source is a fixed key manifest/snapshot.
+- Data is append-only with monotonic keys in **commit order** and no backdated inserts into scanned ranges.
+- Source-supported snapshot/export mechanism with proper lifecycle.
+- Source change stream/log safely bridging backfill to tailing via a cutover token and reconciliation.
+- Supplemental sweep/reconciliation when eventual consistency is acceptable.
 
-Một cursor MongoDB chạy nhiều giờ, Cassandra paging state hay Neo4j bookmark **không mặc nhiên đóng băng toàn bộ tập dữ liệu nguồn**.
+A multi-hour MongoDB cursor, Cassandra paging state, or Neo4j bookmark **does not automatically freeze the entire source dataset**.
 
-### 5.3. Đừng dùng event timestamp làm commit order nếu có late data
+### 5.3. Never Use Event Timestamp as Commit Order When Late Data Exists
 
-`eventTime` từ sensor có thể cách thời điểm ingest nhiều ngày. Một event mới đến lúc 12:00 nhưng chứa `eventTime=09:00`; checkpoint đã qua 09:00 không nhìn thấy nó khi chỉ quét `eventTime > last`. Chọn **ingest-sequence/snapshot input manifest** hoặc quy trình late-event reconciliation theo nghiệp vụ, không đổi ngầm nghĩa của timestamp.
+Sensor `eventTime` can lag days behind ingestion time. An event arriving at 12:00 carrying `eventTime=09:00` is invisible to a checkpoint already past 09:00 if scanning `eventTime > last`. Choose **ingest-sequence/snapshot input manifests** or domain-appropriate late-event reconciliation instead of overloading timestamp semantics.
 
+## 6. Durable Checkpoints Must Capture Job Identity and Validity
 
-## 6. Checkpoint bền phải chứa cả danh tính job và tính hợp lệ
-
-Ví dụ một checkpoint cho một partition:
+Example checkpoint for one partition:
 
 ```json
 {
@@ -204,26 +203,26 @@ Ví dụ một checkpoint cho một partition:
 }
 ```
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `jobId`, `partitionId` | Vị trí tiến độ thuộc một phần việc cố định |
-| `tenantId` | Ngăn khôi phục chéo tenant |
-| `pipelineVersion`, `checkpointSchemaVersion` | Chống dùng tiến độ với schema/logic khác |
-| `queryFingerprint` | Ràng buộc query/filter/sort/params |
-| `inputManifestId`, `upperBound` | Tập input được giao và điều kiện kết thúc |
-| `lastCompleted` | Khóa cuối của **prefix liên tiếp** có effect đã xác nhận |
-| `processedCount` | Metric/đối soát; không phải nguồn cursor |
-| `state` | PENDING/RUNNING/RETRY/PAUSED/FAILED/COMPLETED |
-| `ownerId`, `leaseEpoch`, `leaseUntil` | Sở hữu job |
-| `checkpointVersion` | Compare-and-set chống lost update |
+| `jobId`, `partitionId` | Progress position for a fixed slice of work |
+| `tenantId` | Prevents cross-tenant recovery |
+| `pipelineVersion`, `checkpointSchemaVersion` | Blocks reusing progress across different schemas/logic |
+| `queryFingerprint` | Binds query/filter/sort/params |
+| `inputManifestId`, `upperBound` | Assigned input set and termination bound |
+| `lastCompleted` | Last key of the **contiguous prefix** with confirmed effects |
+| `processedCount` | Metric/reconciliation aid; not a cursor source |
+| `state` | `PENDING`/`RUNNING`/`RETRY`/`PAUSED`/`FAILED`/`COMPLETED` |
+| `ownerId`, `leaseEpoch`, `leaseUntil` | Job ownership |
+| `checkpointVersion` | Compare-and-set preventing lost updates |
 
-Dữ liệu checkpoint cần được ghi vào **kho durable theo RPO**: write acknowledgement/replication, backup/restore, quyền truy cập, retention và mã hóa phù hợp. Nếu chỉ có trong RAM thì mất khi process chết. Nếu lưu duy nhất trong Redis có eviction/TTL hoặc RDB/AOF không đáp ứng durability, failover có thể làm mất điểm tiếp tục.
+Checkpoints must be written to a **durable store aligned with RPO**: proper write acknowledgment/replication, backup/restore, access control, retention, and encryption. Keeping them only in RAM loses them on process death. Storing them solely in Redis with eviction/TTL or insufficient RDB/AOF durability can lose resume positions on failover.
 
-Khi `checkpointSchemaVersion` hoặc `queryFingerprint` không khớp, worker phải báo **INVALID_CHECKPOINT/NEEDS_RECONCILIATION**, không tự đặt lastKey về đầu rồi chạy lại với side effect không được bảo vệ.
+When `checkpointSchemaVersion` or `queryFingerprint` mismatches, the worker must report **INVALID_CHECKPOINT/NEEDS_RECONCILIATION**, never silently reset `lastKey` to the start and rerun unprotected side effects.
 
-## 7. Lease, fencing token và compare-and-set
+## 7. Leases, Fencing Tokens, and Compare-and-Set
 
-Worker A đang xử lý nhưng bị stall lâu hơn lease; worker B nhận job và tiến tới E480. A tỉnh dậy và cố ghi checkpoint E460:
+Worker A stalls longer than its lease; worker B claims the job and advances to E480. Worker A wakes up and attempts to write checkpoint E460:
 
 ```text
 t0 A claims epoch=12
@@ -233,15 +232,15 @@ t3 B saves lastCompleted=E480
 t4 A tries to save E460   <-- must be rejected
 ```
 
-Mọi update checkpoint cần một điều kiện nguyên tử:
-1. `ownerId` đúng worker đang giữ quyền.
-2. `leaseEpoch` trùng lần claim hiện tại.
-3. Lease còn hiệu lực theo clock/lease policy đáng tin.
-4. `checkpointVersion` đúng lần đọc gần nhất.
-5. New lastKey tăng đơn điệu theo comparator cùng job/partition.
-6. Job definition/manifest không đổi.
+Every checkpoint update needs an atomic condition checking:
+1. `ownerId` matches the worker holding ownership.
+2. `leaseEpoch` matches the current claim generation.
+3. Lease is still valid per trusted clock/lease policy.
+4. `checkpointVersion` matches the latest read.
+5. New `lastKey` increases monotonically per the job/partition comparator.
+6. Job definition/manifest has not changed.
 
-Minh họa CAS MongoDB:
+MongoDB CAS illustration:
 
 ```javascript
 const result = db.job_checkpoints.updateOne(
@@ -263,25 +262,25 @@ if (result.matchedCount !== 1) {
 }
 ```
 
-Logic kiểm tra lastKey lớn hơn phải nằm trong một thao tác CAS hoặc được kiểm soát đáng tin khi đọc và cạnh tranh; không tin raw `nextKey` gửi từ một worker lỗi. Nếu command update checkpoint timeout, phải **đọc lại phiên bản đã commit** thay vì tự tăng version đoán.
+Checking that `nextKey` is greater must happen atomically inside the CAS or under strict read/contention control—never blindly trust a raw `nextKey` from a buggy worker. If the checkpoint update times out, **re-read the committed version** instead of guessing an incremented version.
 
-**Fencing trên checkpoint chưa bảo vệ sink khác:** A có thể vẫn gửi Redis `SET` hoặc Neo4j `MERGE` sau khi lease hết hạn. Đích cần kiểm tra event version/fencing hoặc update idempotent không thể làm lùi trạng thái. Một lease ở MongoDB không atomically khóa Redis/Cassandra/Neo4j.
+**Fencing checkpoints does not protect other sinks:** A might still send a Redis `SET` or Neo4j `MERGE` after its lease expires. Target stores need event version/fencing checks or idempotent updates that cannot regress state. A MongoDB lease does not atomically lock Redis/Cassandra/Neo4j.
 
-### 7.1. Heartbeat và graceful shutdown
+### 7.1. Heartbeats and Graceful Shutdown
 
-- Định kỳ renew lease khi còn epoch và quyền.
-- Nếu renew thất bại, dừng nhận chunk mới và tránh tiếp tục phát side effect.
-- `SIGTERM`: dừng nhận việc, hoàn thành phần đang xử lý khi đủ thời gian, chỉ checkpoint hiệu ứng đã ACK rồi đóng sessions.
-- `SIGKILL`/kernel crash: không có shutdown hook, nên recovery chỉ dựa vào trạng thái bền trước đó.
-- Lease hết hạn cho phép worker khác reclaim nhưng không là bằng chứng write cũ đã rollback.
+- Periodically renew the lease while still holding epoch and ownership.
+- If renewal fails, stop taking new chunks and avoid emitting further side effects.
+- `SIGTERM`: stop accepting work, finish in-flight items if time permits, checkpoint only ACKed effects, and close sessions.
+- `SIGKILL`/kernel crash: no shutdown hook runs, so recovery relies strictly on previously persisted durable state.
+- Lease expiration lets another worker reclaim ownership, yet never proves prior in-flight writes rolled back.
 
-## 8. Chunking và prefix liên tiếp khi chạy song song
+## 8. Chunking and Contiguous Prefixes Under Concurrency
 
-Có thể checkpoint từng item, từng subchunk (20 records) hoặc toàn page (500 records). Granularity càng lớn càng ít writes checkpoint nhưng replay sau crash càng nhiều.
+Checkpointing can occur per item, per subchunk (20 records), or per page (500 records). Coarser granularity means fewer checkpoint writes yet larger replays after crashes.
 
-**Batch size không đồng nghĩa atomicity:** MongoDB `bulkWrite`, Redis pipelining, Cassandra `BATCH` và nhiều câu lệnh Cypher có semantics partial failure khác nhau. Khi một batch có lỗi từng item, không đánh dấu tất cả là thành công chỉ vì nhận được một response.
+**Batch size does not equal atomicity:** MongoDB `bulkWrite`, Redis pipelining, Cassandra `BATCH`, and multiple Cypher statements have distinct partial-failure semantics. When a batch returns per-item errors, never mark all items succeeded just because a response arrived.
 
-### 8.1. Không bỏ qua lỗ hổng khi concurrency lớn hơn một
+### 8.1. Never Skip Gaps When Concurrency Exceeds One
 
 ```text
 E451 DONE
@@ -294,21 +293,21 @@ Safe checkpoint: E452
 Unsafe checkpoint: E455
 ```
 
-Nếu lưu E455, restart sẽ bỏ qua E453. Chỉ advance **contiguous completed prefix**, hoặc chia source thành partitions có owner/checkpoint riêng. Có thể lưu bitmap/receipts cho các items hoàn tất out-of-order để giảm replay, nhưng không dùng lastKey lớn nhất của thread nhanh nhất.
+Saving E455 would skip E453 on restart. Advance only the **contiguous completed prefix**, or shard the source into partitions with separate owners/checkpoints. You can store a bitmap/receipts for out-of-order completions to trim replays, never the highest key finished by the fastest thread.
 
-### 8.2. Chọn batch size theo thực nghiệm
+### 8.2. Choosing Batch Size Empirically
 
-Giới hạn bằng:
-- Driver page size và request/response bytes.
-- Transaction timeout/row budget.
-- In-flight requests, connection pool và heap/GC.
-- Khả năng xác định failed items.
-- Chi phí replay khi crash.
-- Tỷ lệ throttling, timeouts và p95/p99 latency.
+Bound by:
+- Driver page size and request/response bytes.
+- Transaction timeout/row budgets.
+- In-flight requests, connection pool, and heap/GC.
+- Ability to identify failed items.
+- Replay cost upon crash.
+- Throttling rates, timeouts, and p95/p99 latency.
 
-Một batch 100.000 items có thể gây timeout, khó xác định phần đã commit, thậm chí tốn nhiều round trips khi phải retry. Tăng size không phải cách duy nhất để tăng throughput.
+A 100,000-item batch can trigger timeouts, obscure committed items, and waste round trips on retries. Raising size is not the only path to higher throughput.
 
-## 9. Chuỗi xử lý chuẩn: fetch → apply → confirm → checkpoint
+## 9. Standard Processing Loop: Fetch → Apply → Confirm → Checkpoint
 
 ```mermaid
 flowchart TD
@@ -328,21 +327,20 @@ flowchart TD
     M -->|No| G
 ```
 
-Nếu sink là một durable queue, `ACK enqueue` chỉ đủ khi job được định nghĩa là **bàn giao đến queue**; nó không chứng minh consumer cuối đã hoàn thành.
+If the sink is a durable queue, `ACK enqueue` suffices only when the job is defined as **handing off to that queue**; it does not prove downstream consumers completed.
 
-### 9.1. Xử lý partial failure và poison records
+### 9.1. Handling Partial Failures and Poison Records
 
-- **Retryable:** timeout, connection reset, throttling; retry có backoff, jitter, deadline.
-- **Invalid/poison:** payload lỗi schema hoặc vi phạm rule không thể tự sửa; gửi DLQ/audit record bền và dừng partition hoặc skip **chỉ khi nghiệp vụ cho phép**.
-- **Unknown effect:** ACK mất sau khi write đã được gửi; đối soát/idempotency trước retry.
-- **Authorization/permanent:** sửa config/IAM/quyền hoặc dữ liệu, không chạy retry vô hạn.
+- **Retryable:** timeouts, connection resets, throttling; retry with backoff, jitter, and deadlines.
+- **Invalid/poison:** malformed schemas or unfixable rule violations; emit a durable DLQ/audit record and pause the partition, or skip **only when business policy permits**.
+- **Unknown effect:** ACK lost after sending write; reconcile/enforce idempotency before retrying.
+- **Authorization/permanent:** fix config/IAM/permissions or data; never retry endlessly.
 
-Khi sink báo một số successes và một số failures, checkpoint chỉ tới khóa cuối của **prefix không có lỗ hổng**. Không dùng số record đã fetch/đã submit hoặc progress bar làm checkpoint. Với poison được phép skip, phải lưu durable skip receipt chứa lý do và version để job vẫn có thể kiểm toán.
+When a sink reports mixed successes and failures, advance the checkpoint only up to the last key of the **gap-free prefix**. Never use fetched/submitted record counts or progress bars as checkpoints. For skippable poison items, store a durable skip receipt with reason and version for auditability.
 
+## 10. Java 17: A Resumable Per-Item Checkpointing Worker
 
-## 10. Java 17: một worker checkpoint theo từng item có thể chạy lại
-
-Mẫu sau tách nguồn, sink và checkpoint qua interfaces để không phụ thuộc một SDK cụ thể. Giả định input thuộc **manifest bất biến**, đã có upper bound ổn định và mỗi event có khóa thứ tự duy nhất.
+The following pattern decouples source, sink, and checkpoints via interfaces without tying to one SDK. It assumes inputs belong to an **immutable manifest**, have a stable upper bound, and each event has a unique sort key.
 
 ```java
 import java.time.Instant;
@@ -532,36 +530,36 @@ final class ResumableBatchWorker {
 }
 ```
 
-**Điều đoạn code bảo đảm ở ranh giới interface:** không advance trước `sink.apply`; phát hiện sai tenant/thứ tự; checkpoint được CAS; dừng an toàn giữa các items; khi không có trang nữa chỉ mark complete nếu nguồn đã xác minh input manifest.
+**What this code guarantees at the interface boundary:** never advances before `sink.apply`; detects tenant/ordering violations; CAS-updates checkpoints; stops safely between items; marks complete on empty pages only if the source verified the input manifest.
 
-**Điều code chưa tự bảo đảm:** các interfaces phải có implementation thực sự durable/atomic; `coverageVerified` cần bằng chứng nguồn đã đóng, không thể chỉ trả `true` từ một flag cấu hình; `renew` cần lease semantics đáng tin; sink phải idempotent và chống stale writes; driver timeout, backoff, retry budget và resource lifecycle cần triển khai ở adapters.
+**What the code does not guarantee on its own:** interfaces need truly durable/atomic implementations; `coverageVerified` requires real proof the source closed rather than returning `true` from a config flag; `renew` needs reliable lease semantics; the sink must be idempotent and block stale writes; driver timeouts, backoff, retry budgets, and resource lifecycles belong in the adapters.
 
-### 10.1. Vì sao checkpoint theo item trong ví dụ này?
+### 10.1. Why Checkpoint Per Item in This Example?
 
-Với `PAGE_SIZE=100`, `Source.fetch` không có nghĩa có 100 writes atomic. Worker tiến checkpoint mỗi item, nên replay tối đa quanh những effects chưa được checkpoint trước crash. Nếu checkpoint writes quá đắt, có thể thay bằng subchunk commit nhưng phải xác minh **toàn bộ subchunk** trước khi nhảy tới khóa cuối, kể cả khi có partial failure.
+Even with `PAGE_SIZE=100`, `Source.fetch` does not imply 100 atomic writes. Advancing the checkpoint per item limits replay to roughly the uncheckpointed effect right before a crash. If checkpoint writes are too expensive, switch to subchunk commits while verifying **the entire subchunk** before jumping to its last key, even under partial failure.
 
-### 10.2. Lỗi trong `advance` phải làm dừng
+### 10.2. Errors in `advance` Must Halt Progress
 
-`checkpoints.advance` có thể trả `CAS conflict`, lease expired hoặc timeout sau khi DB đã lưu. Khi đó không được bắt exception rồi tiếp tục gửi thêm events với checkpoint version đoán. Cần đọc lại checkpoint từ kho durable và reclaim đúng owner/epoch, hoặc để orchestrator khởi động lại job theo recovery policy.
+`checkpoints.advance` may throw `CAS conflict`, lease expired, or timeout after the DB already saved. Never catch the exception and keep sending more events with a guessed checkpoint version. Re-read the checkpoint from the durable store and reclaim valid ownership/epoch, or let the orchestrator restart the job per recovery policy.
 
-### 10.3. Graceful shutdown không phụ thuộc cuối vòng lặp
+### 10.3. Graceful Shutdown Does Not Rely Only on Loop Boundaries
 
-`requestStop()` giúp dừng nhận thêm item giữa pages, nhưng không thay việc cấu hình:
-- HTTP/DB client timeout để sink không block vô hạn.
-- Lease heartbeat cho thao tác dài.
-- Transaction/session close khi có exception.
-- Deadline graceful shutdown của container.
-- Replay/idempotency khi process bị kill không có cơ hội chạy cleanup.
+`requestStop()` stops picking up new items between pages, yet does not replace configuring:
+- HTTP/DB client timeouts so the sink never blocks indefinitely.
+- Lease heartbeats for long operations.
+- Session/transaction cleanup on exceptions.
+- Container graceful shutdown deadlines.
+- Replay/idempotency when processes get killed without running cleanup.
 
-## 11. MongoDB: keyset query cùng index và checkpoint CAS
+## 11. MongoDB: Indexed Keyset Queries and Checkpoint CAS
 
-Giả định source collection có các documents bất biến với:
+Assume a source collection with immutable documents containing:
 - `tenantId` string.
-- `manifestId` string xác định tập input đã đóng.
-- `createdAt` BSON date không thay đổi.
-- `eventId` string duy nhất trong tập và có collation thống nhất.
+- `manifestId` string identifying the closed input set.
+- Immutable `createdAt` BSON date.
+- `eventId` string unique within the set with consistent collation.
 
-Index phù hợp:
+Matching index:
 
 ```javascript
 db.shipment_events.createIndex({
@@ -572,7 +570,7 @@ db.shipment_events.createIndex({
 });
 ```
 
-Query kế tiếp so sánh **cặp khóa**, không chỉ timestamp:
+Subsequent queries compare the **key pair**, not timestamp alone:
 
 ```javascript
 db.shipment_events.find({
@@ -601,9 +599,9 @@ db.shipment_events.find({
 }).sort({ createdAt: 1, eventId: 1 }).limit(100);
 ```
 
-Với trang đầu chưa có `lastCompleted`, bỏ điều kiện lower bound, không dùng một timestamp `0` giả nếu dữ liệu có giá trị cũ hơn. Nếu input gồm cùng timestamp, tie-breaker `eventId` bảo vệ không bỏ items tại ranh giới.
+For the first page without `lastCompleted`, omit the lower-bound predicate instead of faking a `0` timestamp if older data might exist. When multiple records share a timestamp, the `eventId` tie-breaker prevents skipping items at page boundaries.
 
-### 11.1. Java MongoDB synchronous driver tạo keyset filter
+### 11.1. Java MongoDB Synchronous Driver Building the Keyset Filter
 
 ```java
 import java.time.Instant;
@@ -668,18 +666,18 @@ final class MongoKeysetSource {
 }
 ```
 
-Trong code này, `EventKey` được định nghĩa ở phần 10. MongoDB lưu `Date` ở độ chính xác millisecond; phải xác định định dạng timestamp/precision ở nguồn cho khớp `Instant` Java, không làm tròn bất nhất. Cần bảo đảm collation `eventId` trùng với comparator của Java; nếu dùng collation khác mặc định, so sánh chuỗi Java có thể không cùng thứ tự. Không dùng `Date` làm ID duy nhất khi có nhiều events cùng millisecond.
+Here `EventKey` is defined in Section 10. MongoDB stores `Date` at millisecond precision; align source timestamp precision with Java `Instant` without inconsistent rounding. Ensure `eventId` collation matches Java's comparator; custom collations can sort strings differently from Java. Never use `Date` as a unique ID when multiple events share the same millisecond.
 
-### 11.2. MongoDB checkpoint CAS và durability
+### 11.2. MongoDB Checkpoint CAS and Durability
 
-Một cập nhật checkpoint theo filter `_id`, `ownerId`, `leaseEpoch`, `checkpointVersion` và hạn lease, kết hợp `$set:lastCompleted` cùng `$inc:checkpointVersion`, phải kiểm tra `matchedCount=1`. Cần write concern và read concern phù hợp với mong muốn bền khi failover; nếu ACK mất, đọc lại state trước quyết định retry.
+A checkpoint update filtering on `_id`, `ownerId`, `leaseEpoch`, `checkpointVersion`, and lease expiry—combined with `$set:lastCompleted` and `$inc:checkpointVersion`—must verify `matchedCount=1`. Use write and read concerns matching failover durability requirements; if an ACK is lost, re-read state before deciding to retry.
 
-**Không dựa vào write concern một cách máy móc:** trường hợp primary failover hoặc timeout có thể tạo outcome chưa rõ. Dùng checkpoint version và sink idempotency để phục hồi, không tự advance lạc quan.
+**Do not rely blindly on write concern:** primary failovers or timeouts can still leave outcomes uncertain. Use checkpoint versions and sink idempotency to recover rather than advancing optimistically.
 
-### 11.3. Dùng MongoDB `bulkWrite` sao cho có thể replay
+### 11.3. Using MongoDB `bulkWrite` in a Replayable Way
 
 ```javascript
-// Ý tưởng, không phải nguồn tạo id ngẫu nhiên cho lần retry:
+// Idea: use a deterministic ID, never a random ID generated on retry:
 {
   updateOne: {
     filter: { _id: "job-123:E450", sourceVersion: 5 },
@@ -689,11 +687,11 @@ Một cập nhật checkpoint theo filter `_id`, `ownerId`, `leaseEpoch`, `check
 }
 ```
 
-Một `upsert` theo deterministic ID/sourceVersion có thể dễ đối soát. Nhưng nếu có unique key chỉ gồm event ID và một version mới đã ghi ở đích, replay bản cũ phải bị chặn bởi version/conditional logic. Khi unordered bulk có partial errors, cần thu thập từng outcome và checkpoint **chỉ prefix hoàn thành**, không dựa vào tổng số matched/modified.
+An `upsert` keyed by deterministic ID/`sourceVersion` reconciles cleanly. Yet if a unique key covers only event ID and a newer version already exists at the target, replaying an older version must be blocked by version/conditional logic. When an unordered bulk hits partial errors, collect per-item outcomes and checkpoint **only the completed prefix**, never relying on aggregate matched/modified counts.
 
-## 12. MongoDB Change Streams: lưu resume token sau khi effect hoàn tất
+## 12. MongoDB Change Streams: Save the Resume Token After the Effect Completes
 
-Một batch theo **stream thay đổi** khác với một lần quét tài liệu. MongoDB change stream phát event mang `resume token` opaque. Có thể mở lại stream bằng `resumeAfter` hoặc `startAfter` khi đáp ứng điều kiện.
+A **change-stream** batch differs from a document scan. MongoDB change streams emit events carrying an opaque `resume token`. Streams can reopen via `resumeAfter` or `startAfter` when conditions hold.
 
 ```text
 change event E450 with resume token T450
@@ -703,29 +701,29 @@ change event E450 with resume token T450
  -> next startup watch().resumeAfter(T450)
 ```
 
-Điểm phải nhớ:
-- `resumeAfter` tiếp tục **sau** event tương ứng token. Lưu token trước khi xử lý E450 sẽ làm E450 bị bỏ qua.
-- `startAfter` có thể dùng để tiếp tục sau `invalidate` event trong những điều kiện được MongoDB hỗ trợ; `resumeAfter` không dùng sau `invalidate`.
-- Token chỉ có thể dùng khi **oplog vẫn giữ đủ history** để định vị lại; pause quá lâu có thể dẫn tới `ChangeStreamHistoryLost` hoặc lỗi tương tự.
-- Giữ **cùng pipeline/options và namespace semantics**; thay filter có thể làm token không còn dùng như mong đợi.
-- Resume token không phải số thứ tự để tự giải mã rồi cộng 1; coi là opaque.
-- Driver có thể tự retry/resume một số lỗi; durable business checkpoint vẫn là token **đã xử lý**, không phải token driver vừa fetch trước sink success.
+Key points:
+- `resumeAfter` resumes **after** the event matching the token. Persisting the token before processing E450 skips E450 on crash.
+- `startAfter` can resume after an `invalidate` event under MongoDB-supported conditions; `resumeAfter` cannot be used after `invalidate`.
+- Tokens only work while the **oplog retains enough history** to reposition; pausing too long triggers `ChangeStreamHistoryLost` or similar errors.
+- Keep the **same pipeline/options and namespace semantics**; altering filters can prevent the token from matching as expected.
+- Resume tokens are not sequence numbers to decode and add 1 to; treat them as opaque.
+- The driver may automatically retry/resume certain errors; the durable business checkpoint remains the **processed** token, not the token just fetched prior to sink success.
 
-Nếu token hết hiệu lực, không “resume từ bây giờ” rồi tuyên bố không mất event. Cần backfill/reconciliation từ nguồn bền/snapshot mới, đánh dấu gap và xử lý theo SLA.
+If a token expires, never "resume from now" and claim zero events were lost. Backfill/reconcile from a durable source/fresh snapshot, flag the gap, and handle per SLA.
 
-### 12.1. Kết hợp initial snapshot với tailing tránh khoảng trống
+### 12.1. Combining Initial Snapshot with Tailing Without Gaps
 
-Một thiết kế khởi tạo projection thường phải:
-1. Chốt source change-stream position/cutover boundary theo protocol an toàn.
-2. Quét snapshot hoặc manifest của dữ liệu hiện hữu.
-3. Áp các changes kể từ boundary, idempotent theo key/version.
-4. Kiểm tra gap/lag và công bố projection-ready watermark.
+Initializing a projection typically requires:
+1. Pinning the source change-stream position/cutover boundary under a safe protocol.
+2. Scanning the snapshot or manifest of existing data.
+3. Applying changes from that boundary idempotently by key/version.
+4. Checking gap/lag and publishing the projection-ready watermark.
 
-Không mặc định “quét xong rồi mới mở `watch()`” vì các ghi trong khoảng hai bước có thể bị bỏ sót. Muốn correctness phải dùng cutover/snapshot protocol được chứng minh hoặc chấp nhận reconciliation.
+Never assume "scan first, then open `watch()`" because writes occurring between the two steps are lost. Correctness requires a proven cutover/snapshot protocol or accepted reconciliation.
 
-## 13. Redis `SCAN`: cursor giúp duyệt nhưng không bảo đảm snapshot
+## 13. Redis `SCAN`: Cursor Aids Iteration Yet Guarantees No Snapshot
 
-Redis `SCAN` là lệnh cursor-based để duyệt keys; `HSCAN`/`SSCAN`/`ZSCAN` có nguyên lý tương tự.
+Redis `SCAN` is a cursor-based command for iterating keys; `HSCAN`/`SSCAN`/`ZSCAN` share the same principles.
 
 ```text
 SCAN 0 MATCH tracking:* COUNT 100
@@ -736,26 +734,26 @@ SCAN 301 MATCH tracking:* COUNT 100
 SCAN 0 (cursor returned as 0) -> full iteration ended
 ```
 
-Cảnh báo quan trọng:
-- Cursor có thể trả **cùng key nhiều lần**: sink/processor phải idempotent.
-- Mỗi call có thể trả **0 keys dù cursor chưa bằng 0**.
-- `COUNT` là hint, không hứa số phần tử đúng bằng `COUNT`.
-- Khi keyspace thay đổi, key thêm/xóa trong quá trình duyệt có thể xuất hiện hoặc không theo contract; đây **không phải snapshot**.
-- Cursor Redis không chứa business success state của sink; nếu chỉ lưu cursor mới sau `SCAN` nhưng chưa xử lý đủ keys đã trả, restart có thể bỏ sót keys.
+Critical warnings:
+- The cursor may return **the same key multiple times**: sinks/processors must be idempotent.
+- A call may return **0 keys even while the cursor is non-zero**.
+- `COUNT` is a hint, not a guarantee of returning `COUNT` items.
+- When the keyspace mutates, keys added/deleted during iteration may or may not appear per contract; this is **not a snapshot**.
+- A Redis cursor carries no sink business-success state; saving the new cursor right after `SCAN` before finishing all returned keys risks skipping keys on restart.
 
-Nếu yêu cầu “xuất tất cả keys có tại một thời điểm”, hãy thiết kế **snapshot/manifest** hoặc lưu key IDs vào tập bền trước khi xử lý; `SCAN` trên keyspace thay đổi không chứng minh completeness tuyệt đối.
+If you need "export all keys existing at one point in time," design a **snapshot/manifest** or persist key IDs to a durable set beforehand; `SCAN` over a mutating keyspace cannot prove absolute completeness.
 
-### 13.1. Lưu cursor chỉ sau khi xử lý đầy đủ response batch
+### 13.1. Save the Cursor Only After Fully Processing the Response Batch
 
-Nếu `SCAN cursor=301` trả 200 keys và `nextCursor=791`, chỉ checkpoint `791` sau khi **200 keys đã được xử lý an toàn** hoặc đã được bàn giao vào queue bền với receipt. Nếu crash sau 199 keys, giữ cursor 301 để chạy lại batch và dedup 199 keys đã làm.
+If `SCAN cursor=301` returns 200 keys and `nextCursor=791`, checkpoint `791` only after **all 200 keys are safely processed** or durably handed off to a queue with receipts. On crash after 199 keys, keep cursor 301 to rerun the batch and deduplicate the 199 already done.
 
-Không thể lấy `SCAN` cursor làm checkpoint vô hạn có snapshot assurance; state có thể trở nên không còn hữu ích sau thay đổi lớn về keyspace hoặc lifecycle.
+Never treat a `SCAN` cursor as an eternal snapshot checkpoint; state loses validity across major keyspace changes or lifecycle events.
 
-## 14. Redis Streams: consumer group, pending entries và reclaim
+## 14. Redis Streams: Consumer Groups, Pending Entries, and Reclaiming
 
-Khác `SCAN`, Redis Streams cung cấp stream IDs và cơ chế consumer groups có `pending entries list (PEL)` cho messages đã giao nhưng chưa `XACK`.
+Unlike `SCAN`, Redis Streams provide stream IDs and consumer groups with a `pending entries list (PEL)` for messages delivered yet not `XACK`ed.
 
-Một vòng xử lý:
+One processing cycle:
 
 ```text
 XREADGROUP GROUP export-group worker-A
@@ -767,40 +765,39 @@ Process message ID 1700000000000-0
   -> XACK shipment-events export-group 1700000000000-0
 ```
 
-Khi worker A crash trước `XACK`, message còn pending (trừ khi stream bị trim/delete hoặc policy làm mất nguồn). Worker B có thể xem pending với `XPENDING` và reclaim idle messages bằng `XAUTOCLAIM` theo điều kiện version/policy, thay vì chỉ đọc những messages mới với `>`.
+If worker A crashes before `XACK`, the message stays pending (unless stream trimming/deletion or policy removes it). Worker B can inspect pending entries via `XPENDING` and reclaim idle messages via `XAUTOCLAIM` per version/policy rules, instead of only reading new messages with `>`.
 
-### 14.1. `XACK` cũng là một commit barrier
+### 14.1. `XACK` Is Also a Commit Barrier
 
-- **ACK trước sink:** crash sau ACK làm mất khả năng worker khác nhận lại message → có thể bỏ sót.
-- **Sink trước ACK:** crash làm message pending, worker mới reclaim → có thể xử lý lại; cần idempotent.
-- ACK bị timeout: cần xem PEL/stream status, không tự suy command thành công hay thất bại.
+- **ACK before sink:** crashing after ACK prevents other workers from reclaiming the message → risk of data loss.
+- **Sink before ACK:** crashing leaves the message pending, so a new worker reclaims it → may reprocess; requires idempotency.
+- ACK timeout: inspect PEL/stream state rather than assuming the command succeeded or failed.
 
-Không gộp “message đã giao từ Redis” với “effect đã commit ở MongoDB/Neo4j”. Nhận message chưa đủ để `XACK`.
+Never conflate "message delivered from Redis" with "effect committed in MongoDB/Neo4j." Receiving a message is not enough to `XACK`.
 
-### 14.2. Retention và trimming có thể phá recovery
+### 14.2. Retention and Trimming Can Break Recovery
 
-Nếu stream được `XTRIM` hoặc `DEL` quá sớm, một pending ID có thể không còn payload để replay. Cần quy định:
+If a stream is `XTRIM`med or `DEL`eted too early, a pending ID may lose its payload for replay. Define:
 - Max processing delay.
-- Stream retention lớn hơn tối đa lag/retry/recovery.
-- PEL reclaim policy, idle threshold và owner naming.
-- DLQ/dead-letter với audit khi payload thiếu.
-- Idempotency TTL đủ dài hơn thời gian message có thể replay.
+- Stream retention longer than max lag/retry/recovery.
+- PEL reclaim policy, idle threshold, and owner naming.
+- Audited DLQ/dead-letter handling when payloads go missing.
+- Idempotency TTL exceeding the maximum message replay window.
 
-`XREADGROUP ... >` thường lấy messages **chưa được giao** cho group, không tự thu hồi pending từ worker đã chết. Một consumer group cần cả luồng xử lý **new** lẫn **stale pending** và checkpoint/receipt ở sink.
+`XREADGROUP ... >` fetches messages **never yet delivered** to the group, never reclaiming pending entries from dead workers. A consumer group needs flows for both **new** and **stale pending** entries plus sink checkpoints/receipts.
 
+## 15. Cassandra: Paging State Differs from Business Checkpoints
 
-## 15. Cassandra: paging state khác checkpoint nghiệp vụ
+The Apache Cassandra Java Driver supports:
+- Synchronous `ResultSet`, automatically fetching the next page as the iterator needs rows.
+- Asynchronous `AsyncResultSet` with `currentPage()`/`hasMorePages()`/`fetchNextPage()`.
+- `PagingState` to resume the same statement when processing spans pauses.
 
-Apache Cassandra Java Driver hỗ trợ:
-- `ResultSet` đồng bộ, có thể tự fetch trang kế khi iterator cần thêm rows.
-- `AsyncResultSet` bất đồng bộ, `currentPage()`/`hasMorePages()`/`fetchNextPage()`.
-- `PagingState` để tiếp tục query cùng statement khi xử lý có ngắt quãng.
+**Critical contract:** paging state must be used with the **exact same query string and parameters**. It is an opaque driver/protocol token, not a business ID. Safe paging-state wrappers detect mismatches early; never edit bytes or reuse a token across tenants/partitions.
 
-**Hợp đồng quan trọng:** paging state phải được sử dụng với **cùng query string và cùng parameters**. Đây là token opaque của driver/protocol, không phải business ID. Safe paging-state wrapper có thể phát hiện mismatch sớm; không sửa bytes, không dùng token thuộc tenant/partition khác.
+### 15.1. Paging State Usually Points to the **Next Page**
 
-### 15.1. Paging state thường trỏ tới **trang tiếp theo**
-
-Với một query page 100 rows:
+For a 100-row query page:
 
 ```text
 Fetch page P1: E001..E100
@@ -812,13 +809,13 @@ CRASH
 If persisted PS2 already: resume from E101 -> E076..E100 are LOST.
 ```
 
-Vì vậy **không checkpoint paging state của trang tiếp theo trước khi đã xử lý toàn bộ trang hiện tại**. Nếu muốn checkpoint ngay giữa trang, lưu **business key cuối đã xử lý** hoặc một receipt cho những rows đã xong; khi resume có thể đọc lại từ đầu trang và idempotent replay.
+Therefore **never checkpoint the next page's paging state before finishing the entire current page**. To checkpoint mid-page, store the **last processed business key** or per-row receipts; on resume, re-read from the start of the page and replay idempotently.
 
-Các method `getAvailableWithoutFetching()` và `getExecutionInfo().getSafePagingState()` trong synchronous driver giúp xác định page hiện tại và state cho trang kế. Cần tiêu thụ đủ page trước khi dùng token mới làm checkpoint. Với `AsyncResultSet.currentPage()`, chỉ fetch trang sau khi hoàn tất processing theo semantics đã chọn.
+`getAvailableWithoutFetching()` and `getExecutionInfo().getSafePagingState()` in the synchronous driver help isolate the current page and next-page token. Fully consume the page before checkpointing the next token. With `AsyncResultSet.currentPage()`, fetch the next page only after finishing processing per your chosen semantics.
 
-### 15.2. Query theo partition và clustering key có thể ổn định hơn opaque paging state
+### 15.2. Partition + Clustering-Key Queries Can Be More Stable Than Opaque Paging State
 
-Giả sử một partition chứa events đã được chốt với một `seq_no` duy nhất và bất biến:
+Suppose a partition holds finalized events with a unique, immutable `seq_no`:
 
 ```sql
 CREATE TABLE event_history_by_shipment (
@@ -831,7 +828,7 @@ CREATE TABLE event_history_by_shipment (
 ) WITH CLUSTERING ORDER BY (seq_no ASC);
 ```
 
-Một job cho shipment cụ thể có thể đọc:
+A job for a specific shipment can read:
 
 ```sql
 SELECT seq_no, event_id, payload
@@ -844,28 +841,28 @@ ORDER BY seq_no ASC
 LIMIT ?;
 ```
 
-`lastCompletedSeq` là một checkpoint nghiệp vụ dễ xác minh hơn paging state opaque, **nếu** tất cả `seq_no` đã phân phối thật sự thuộc một input set cố định và có thứ tự phù hợp. Không suy rằng giá trị số tăng = thứ tự commit khi việc cấp số và ghi event diễn ra ở những thao tác độc lập; có thể có gaps do write chưa commit hoặc late arrival.
+`lastCompletedSeq` is a far more verifiable business checkpoint than opaque paging state, **provided** all assigned `seq_no` values belong to a fixed input set in matching order. Never assume increasing sequence numbers equal commit order if sequence allocation and event writes happen separately; gaps can appear from uncommitted writes or late arrivals.
 
-### 15.3. Paging state không tạo snapshot
+### 15.3. Paging State Does Not Create a Snapshot
 
-Một query Cassandra được chia trang không tự bảo đảm table không thay đổi giữa requests. Tombstone, TTL, writes mới và consistency level có thể ảnh hưởng kết quả. Đặc biệt, một partition quá lớn có thể làm paging và reprocessing tốn tài nguyên ngay cả khi driver có state. Cần:
-- Source read model phân vùng đúng access pattern.
-- TTL/retention lớn hơn recovery window.
-- Consistency level theo yêu cầu dữ liệu.
-- Không quét cluster bằng `ALLOW FILTERING` vô tội vạ hoặc toàn table trong critical batch.
-- Keyset/manifest hoặc reconciliation khi cần exact input membership.
+A paged Cassandra query does not prevent the table from mutating between requests. Tombstones, TTLs, new writes, and consistency levels affect results. Moreover, an oversized partition makes paging and reprocessing expensive even when the driver tracks state. Require:
+- Source read models partitioned around access patterns.
+- TTL/retention longer than the recovery window.
+- Consistency level matching data requirements.
+- No reckless cluster scans with `ALLOW FILTERING` or full-table scans in critical batches.
+- Keyset/manifests or reconciliation when exact input membership is required.
 
-### 15.4. Scan nhiều partitions phải checkpoint riêng
+### 15.4. Scanning Multiple Partitions Requires Separate Checkpoints
 
-Cassandra tối ưu truy vấn theo partition key. Nếu job cần xử lý tất cả shipments của tenant, phải có **manifest các shipment IDs/partition ranges** được tạo/đóng theo quy trình tin cậy, rồi cấp riêng checkpoint cho từng partition; không chạy một query toàn keyspace và coi `pagingState` là vị trí nghiệp vụ duy nhất.
+Cassandra optimizes queries by partition key. If a job must process all shipments for a tenant, generate/close a reliable **manifest of shipment IDs/partition ranges** and maintain a separate checkpoint per partition—never run a keyspace-wide query relying on a single `pagingState` as business position.
 
-Token-range scans dùng cho một số quy trình backup/migration có thể cần API riêng; Cassandra token không phải thứ tự business event và topology changes làm công việc phức tạp. Thử nghiệm trên dataset/driver thật, không coi một sample partition nhỏ đại diện cho cả cluster.
+Token-range scans used for some backup/migration workflows need dedicated APIs; Cassandra tokens do not represent business event order, and topology changes complicate them. Test on realistic datasets/drivers instead of treating one small sample partition as representative of the cluster.
 
-## 16. Neo4j: resume theo khóa node, không dùng bookmark như page cursor
+## 16. Neo4j: Resume by Node Key, Never Use Bookmarks as Page Cursors
 
-Neo4j `Session` và `Result`/`ReactiveResult` có vòng đời theo session/transaction. Một cursor `Result` đang streaming **không phải đối tượng có thể serialize tùy ý** để mở lại sau khi process bị kill.
+Neo4j `Session` and `Result`/`ReactiveResult` are scoped to sessions/transactions. A streaming `Result` cursor **is not an object you can arbitrarily serialize** and reopen after process termination.
 
-Với một collection node bất biến dùng để export, chọn keyset:
+For an immutable export node collection, use a keyset:
 
 ```cypher
 CREATE CONSTRAINT export_event_key IF NOT EXISTS
@@ -886,9 +883,9 @@ ORDER BY eventId ASC
 LIMIT $pageSize;
 ```
 
-Ví dụ giả định `eventId` cùng một collation/ordering và không thay đổi, `manifestId` đã đóng. Trang đầu xử lý riêng khi chưa có `lastCompletedId`, không truyền null vào predicate rồi hy vọng các comparisons với null trở thành true.
+This assumes `eventId` shares one collation/ordering and is immutable, and `manifestId` is closed. Handle the first page explicitly when `lastCompletedId` is absent—never pass `null` into the predicate hoping comparisons with `null` evaluate true.
 
-### 16.1. Java Neo4j Driver: session per unit, map trong transaction
+### 16.1. Java Neo4j Driver: Session Per Unit, Map Inside Transaction
 
 ```java
 import java.util.List;
@@ -956,23 +953,23 @@ final class Neo4jKeysetReader {
 }
 ```
 
-Đây là cách đọc **một trang nhỏ** và đóng session sau khi mapping xong. Với `executeRead`, callback có thể được retry khi lỗi transient; giữ callback **chỉ đọc**, không gửi side effects sang Redis hay Cassandra bên trong callback.
+This reads **one small page** and closes the session once mapped. With `executeRead`, the callback can retry on transient errors; keep it **read-only**, never emitting side effects to Redis or Cassandra inside the callback.
 
-`Neo4j bookmarks` phục vụ causal visibility/read-your-writes trong các tình huống cluster phù hợp, **không đại diện tới node cuối đã export**. Bookmarks không thay business checkpoint và không biến nhiều trang thành một snapshot bất biến.
+`Neo4j bookmarks` ensure causal visibility/read-your-writes in cluster setups; they **do not represent the last exported node**. Bookmarks do not replace business checkpoints and do not turn multiple pages into an immutable snapshot.
 
-### 16.2. Không paginate path enumeration như export nodes
+### 16.2. Never Paginate Path Enumeration Like Node Exports
 
-Một truy vấn graph `MATCH p=(a)-[:NEXT_HOP*1..10]->(b) RETURN p SKIP ...` có thể nở theo số paths và chu trình. Nếu mục tiêu là export **các nodes**, duyệt node IDs ổn định theo manifest/index. Nếu mục tiêu là toàn bộ paths, phải định nghĩa độ sâu, ordering, đường đi được phép, duplicate policy và ngân sách riêng; `LIMIT` cuối không tự hạn chế traversal work.
+A graph query like `MATCH p=(a)-[:NEXT_HOP*1..10]->(b) RETURN p SKIP ...` can explode in path counts and cycles. If the goal is exporting **nodes**, scan stable node IDs by manifest/index. If the goal is full paths, bound depth, ordering, allowed paths, duplicate policies, and dedicated budgets; a trailing `LIMIT` does not automatically bound traversal work.
 
-Một `MERGE` ở sink cũng phải có constraint phù hợp để chống tạo node/relationship lặp; nếu property `revision` đã mới hơn, replay bản cũ không được ghi lùi.
+A sink `MERGE` also requires matching constraints to avoid duplicate nodes/relationships; if `revision` is already newer, replaying an older record must not regress it.
 
-## 17. Job phân vùng: mỗi shard có lease và checkpoint riêng
+## 17. Partitioned Jobs: Each Shard Needs Its Own Lease and Checkpoint
 
-Một job lớn có thể chia thành các partitions:
-- Theo tenant và shipment IDs đã manifest.
-- Theo khoảng khóa bất biến.
-- Theo business date buckets đã closed.
-- Theo source shard/range hợp lệ với database.
+Large jobs can be partitioned:
+- By tenant and manifested shipment IDs.
+- By immutable key ranges.
+- By closed business date buckets.
+- By database-aligned source shards/ranges.
 
 ```text
 job shipment-export-2026-11
@@ -982,197 +979,196 @@ job shipment-export-2026-11
   partition 03: keys O..Z  -> pending
 ```
 
-Mỗi partition phải có **phạm vi không chồng lấn** theo ordering/manifest, owner/leaseEpoch, `lastCompleted` và trạng thái riêng. Một scalar checkpoint tổng cho cả job **không** thể chứng minh mọi partitions đã hoàn tất.
+Each partition must have **non-overlapping ranges** per ordering/manifest, its own owner/`leaseEpoch`, `lastCompleted`, and state. One scalar job-level checkpoint **cannot** prove all partitions completed.
 
-### 17.1. Điều kiện hoàn tất toàn job
+### 17.1. Job-Wide Completion Conditions
 
-Chỉ đánh dấu `job=COMPLETED` khi:
-1. Mọi partition trong input manifest đã `COMPLETED`.
-2. Không có partition bị `FAILED/PAUSED` hoặc poison chưa được xử lý theo policy.
-3. Sink effects/receipts được xác nhận đầy đủ, không chỉ `fetchedCount`.
-4. Đã đối soát counts/checksum/version trong giới hạn áp dụng.
-5. Không còn unowned input ranges/gaps giữa các boundaries.
-6. Nếu có downstream projection, “đã ghi vào queue” không được nhầm với “đã tới cuối pipeline”.
+Mark `job=COMPLETED` only when:
+1. All partitions in the input manifest are `COMPLETED`.
+2. Zero partitions are `FAILED/PAUSED` or have unhandled poison items per policy.
+3. Sink effects/receipts are fully confirmed, not merely `fetchedCount`.
+4. Counts/checksums/versions reconcile within applicable bounds.
+5. No unowned input ranges/gaps remain between boundaries.
+6. With downstream projections, "written to queue" is never confused with "reached end of pipeline."
 
-Một `processedCount=1000000` có thể sai do duplicates; cần so manifest keys, distinct IDs, summaries và invariants thay vì chỉ cộng các counters.
+`processedCount=1000000` can be skewed by duplicates; verify manifest keys, distinct IDs, summaries, and invariants rather than summing counters alone.
 
-### 17.2. Parallel completion barrier
+### 17.2. Parallel Completion Barrier
 
-Với một partition xử lý bằng 8 tasks đồng thời, chỉ có thể advance lastKey tới **prefix có thứ tự đã hoàn thành**. Một partition coordinator có thể lưu bitmap các keys đã xong bên phải lỗ hổng; khi E453 hoàn tất, nó lập tức có thể advance qua E455 nếu các receipts tương ứng đã bền. Nhưng tránh tạo một completion bitmap vô hạn trong RAM nếu item bị lỗi dài hạn trong khi các task sau vẫn chạy.
+When a partition runs 8 concurrent tasks, `lastKey` can advance only along the **completed ordered prefix**. A partition coordinator can track a bitmap of completed keys beyond a gap; once E453 finishes, it immediately advances past E455 if the corresponding receipts are durable. Avoid growing an unbounded completion bitmap in RAM if one item stalls long-term while later tasks keep running.
 
-## 18. Retry, DLQ và lỗi có thể chạy lại
+## 18. Retries, DLQs, and Resumable Failures
 
-| Lỗi | Đã biết effect? | Phản ứng |
+| Error | Effect known? | Response |
 | --- | --- | --- |
-| Mất kết nối trước khi gửi command | Chưa gửi, nếu driver xác nhận như vậy | Retry có giới hạn |
-| Timeout sau khi gửi write | **Không xác định** | Cùng operation ID + receipt/reconciliation |
-| Source read timeout | Chưa có page đáng tin | Fetch lại từ lastCompleted |
-| Sink validation error | Thất bại theo schema | Quarantine/DLQ, dừng hoặc skip có audit |
-| MongoDB duplicate key | Có thể effect đã tồn tại | So payload/version/receipt, không coi mọi duplicate là thành công |
-| Redis `XACK` timeout | ACK chưa rõ | Kiểm tra pending/claim state, sink vẫn idempotent |
-| Cassandra write timeout | Có thể đã áp một phần | Không retry counter non-idempotent mù quáng |
-| Neo4j managed transaction retry | Callback có thể được gọi lại | Không đặt external effects không idempotent trong callback |
-| Lease CAS conflict | Worker mất quyền | Dừng và để owner mới xử lý |
-| Checkpoint parse/version mismatch | Không thể tin vị trí | Dừng, migration/reconciliation |
-| Paging token expired/incompatible | Không thể tiếp tục bằng token | Quay lại business key/manifest với replay an toàn |
-| Snapshot/manifest data đã bị TTL xóa | Có gap thật | Restore nguồn, mở incident, không mark complete |
-| Target partial success | Chỉ một phần có ACK | Replay có idempotency, chỉ advance prefix |
-| Permission error | Không được phép | Sửa auth/ACL, không dùng tài khoản đặc quyền fallback |
+| Disconnect before sending command | Unsent, if driver confirms | Bounded retry |
+| Timeout after sending write | **Unknown** | Same operation ID + receipt/reconciliation |
+| Source read timeout | No reliable page | Re-fetch from `lastCompleted` |
+| Sink validation error | Failed schema | Quarantine/DLQ; pause or skip with audit |
+| MongoDB duplicate key | Effect may already exist | Compare payload/version/receipt; never treat all duplicates as success |
+| Redis `XACK` timeout | ACK unknown | Inspect pending/claim state; sink remains idempotent |
+| Cassandra write timeout | May have partially applied | Never blindly retry non-idempotent counters |
+| Neo4j managed tx retry | Callback may re-run | Keep non-idempotent external effects out of callback |
+| Lease CAS conflict | Worker lost ownership | Stop and let the new owner proceed |
+| Checkpoint parse/version mismatch | Position untrusted | Stop, migrate/reconcile |
+| Paging token expired/incompatible | Cannot resume by token | Fall back to business key/manifest with safe replay |
+| Snapshot/manifest data TTL-deleted | Real data gap | Restore source, open incident, never mark complete |
+| Target partial success | Only a subset ACKed | Idempotent replay; advance prefix only |
+| Permission error | Unauthorized | Fix auth/ACL; never fall back to privileged accounts |
 
-### 18.1. Retry phải có ngân sách đầu-cuối
+### 18.1. Retries Need an End-to-End Budget
 
-Nếu mỗi item retry 10 lần và một chunk có 500 items, thời gian batch có thể kéo dài ngoài lease/HTTP deadline. Áp dụng:
-- Exponential backoff và jitter.
+If every item retries 10 times in a 500-item chunk, batch duration can exceed leases/HTTP deadlines. Apply:
+- Exponential backoff and jitter.
 - Max attempts / max elapsed time.
-- Circuit breaker/bulkhead khi backend quá tải.
-- Dead-letter hoặc pause khi lỗi lâu dài.
-- Ghi error code và correlation ID có hạn chế PII.
-- Renew lease đúng policy trong giai đoạn backoff.
+- Circuit breakers/bulkheads when backends saturate.
+- Dead-lettering or pausing on prolonged errors.
+- Logging error codes and correlation IDs with PII redaction.
+- Renewing leases properly during backoff periods.
 
-Không đổi `maxRetries=∞` chỉ vì job có thể chạy nhiều ngày. Một job bị treo trên record E453 trong khi source TTL xóa dần là **một sự cố dữ liệu**, không phải progress bình thường.
+Never set `maxRetries=∞` just because a job runs for days. A job wedged on E453 while source TTL slowly deletes data is **a data incident**, not normal progress.
 
-## 19. Phục hồi khi hỏng token, mất checkpoint hoặc thay đổi pipeline
+## 19. Recovering from Corrupted Tokens, Lost Checkpoints, or Pipeline Changes
 
-### 19.1. Token không hợp lệ
+### 19.1. Invalid Tokens
 
-- MongoDB change stream resume token quá cũ: xem nguồn oplog/history và cần backfill/reconciliation.
-- Cassandra paging state thuộc query khác: lỗi hoặc kết quả không đáng tin, chọn lại same-statement safe token hoặc quay lại keyset.
-- Redis SCAN cursor qua keyspace mutable: không chứng minh snapshot, cần rerun/dedup hoặc input manifest.
-- Neo4j driver result đã đóng session: không thể serialize rồi mở lại; query theo business key.
+- MongoDB change-stream resume token too old: check oplog/history and run backfill/reconciliation.
+- Cassandra paging state from a different query: error or untrusted result; fetch a same-statement safe token or fall back to keyset.
+- Redis `SCAN` cursor over a mutating keyspace: proves no snapshot; rerun/dedupe or use an input manifest.
+- Neo4j driver result after session close: cannot serialize and reopen; query by business key.
 
-**Không** bỏ qua lỗi và set `COMPLETED`. Phải có trạng thái `NEEDS_REBUILD/NEEDS_RECONCILIATION` được operator nhận biết.
+**Never** ignore errors and set `COMPLETED`. Expose `NEEDS_REBUILD/NEEDS_RECONCILIATION` for operators.
 
-### 19.2. Pipeline/schema version thay đổi
+### 19.2. Pipeline/Schema Version Changes
 
-Một batch đang chạy `mapperVersion=3` nhưng deployment mới dùng mapper v4. Nếu tiếp tục cùng job, một nửa đích có thể theo schema v3, nửa còn lại theo v4. Các chiến lược:
-1. Pin job vào implementation/version v3 đến hết.
-2. Pause rồi migration/rebuild có audit và checkpoint compatible test.
-3. Tạo job v4 mới trên manifest riêng, ghi vào namespace mới và cutover sau reconciliation.
-4. Dual-write/versioned read model nếu nghiệp vụ chấp nhận.
+A running batch uses `mapperVersion=3` while a new deployment rolls out mapper v4. Continuing the same job could leave half the target in v3 and half in v4. Strategies:
+1. Pin the running job to v3 implementation/version until finished.
+2. Pause, then run an audited migration/rebuild with checkpoint compatibility tests.
+3. Launch a new v4 job on a fresh manifest writing to a new namespace, cutting over after reconciliation.
+4. Dual-write/versioned read models if business rules accept it.
 
-Không chỉ tăng giá trị field `pipelineVersion` trên checkpoint cũ để làm lỗi biến mất.
+Never bump `pipelineVersion` on an old checkpoint just to silence the error.
 
-### 19.3. Mất hẳn checkpoint
+### 19.3. Complete Loss of Checkpoints
 
-Nếu checkpoint không còn nhưng sink có idempotency receipts, có thể dựng lại tiến độ bằng:
-- Manifest nguồn, quét/tái xử lý có bound và dedup.
-- Sink receipts theo operationId để xác minh prefix.
-- Cross-check counts/digests và source watermark.
-- Một checkpoint backup đã xác thực với version/epoch phù hợp.
+If the checkpoint is lost while the sink retains idempotency receipts, rebuild progress via:
+- Source manifest, bounded rescanning/reprocessing with deduplication.
+- Sink receipts by `operationId` to verify the completed prefix.
+- Cross-checking counts/digests and source watermarks.
+- A verified checkpoint backup with valid version/epoch.
 
-Nếu không còn nguồn cũng không có receipts, **không thể cam kết không mất hoặc không lặp dữ liệu**. Phải báo giới hạn, mở incident và xác định mức phục hồi theo RPO/RTO.
+If both source history and receipts are gone, **you cannot guarantee zero data loss or zero duplicates**. Report the limitation, open an incident, and determine recovery per RPO/RTO.
 
-## 20. Vận hành: theo dõi tiến độ thật, không chỉ số rows đã đọc
+## 20. Operations: Track Real Progress, Not Just Rows Read
 
-| Chỉ số | Câu hỏi |
+| Metric | Question |
 | --- | --- |
-| `source_records_fetched_total` | Đã đọc bao nhiêu records? |
-| `sink_effects_acked_total` | Bao nhiêu effects đã được xác nhận bền? |
-| `checkpoint_commits_total` | Bao nhiêu lần ghi tiến độ thành công? |
-| `checkpoint_lag_seconds/keys` | Còn cách biên job bao xa? |
-| `replayed_records_total` | Bao nhiêu events chạy lại sau restart? |
-| `idempotency_conflicts_total` | Bao nhiêu operations bị nhận diện trùng? |
-| `checkpoint_cas_conflicts_total` | Có owner/lease/version tranh chấp không? |
-| `lease_renewal_failures_total` | Workers có bị mất quyền? |
-| `inflight_items/chunks` | Có tích lũy work chưa được checkpoint không? |
-| `dead_letter_records_total` | Có poison records chưa được xử lý? |
-| `source_retention_headroom` | Nguồn sẽ hết hạn trước khi job bắt kịp không? |
-| `job_restart_count` | Crash/failover xảy ra bao nhiêu lần? |
-| `sink_latency_p95/p99` | Đích đang chậm đến mức nào? |
-| `source_query_duration_p95/p99` | Page/read pattern có phù hợp index/partition? |
-| `job_partitions_completed/total` | Toàn job đã hoàn thành thật bao nhiêu phần? |
-| `reconciliation_mismatches` | Có sai khác count/checksum/projection version? |
+| `source_records_fetched_total` | How many records were read? |
+| `sink_effects_acked_total` | How many effects were durably confirmed? |
+| `checkpoint_commits_total` | How many progress commits succeeded? |
+| `checkpoint_lag_seconds/keys` | How far remains to the job boundary? |
+| `replayed_records_total` | How many events replayed after restarts? |
+| `idempotency_conflicts_total` | How many operations were detected as duplicates? |
+| `checkpoint_cas_conflicts_total` | Are there owner/lease/version races? |
+| `lease_renewal_failures_total` | Are workers losing ownership? |
+| `inflight_items/chunks` | Is uncheckpointed work piling up? |
+| `dead_letter_records_total` | Are poison records awaiting attention? |
+| `source_retention_headroom` | Will source data expire before the job catches up? |
+| `job_restart_count` | How often do crashes/failovers occur? |
+| `sink_latency_p95/p99` | How slow is the target getting? |
+| `source_query_duration_p95/p99` | Do page/read patterns fit indexes/partitions? |
+| `job_partitions_completed/total` | How much of the whole job actually finished? |
+| `reconciliation_mismatches` | Are there count/checksum/projection version mismatches? |
 
-Một progress bar nên phân biệt `fetched`, `applied`, `checkpointed`, `verified` và `published`. Nếu chỉ hiển thị 99% theo fetch count, có thể đánh lừa operator khi sink bị lỗi từ lâu.
+A progress bar should distinguish `fetched`, `applied`, `checkpointed`, `verified`, and `published`. Showing 99% based on fetch count misleads operators when the sink has been failing for hours.
 
-### 20.1. Log theo operation/correlation, không phát tán dữ liệu nhạy cảm
+### 20.1. Log by Operation/Correlation Without Exposing Sensitive Data
 
-Ghi `jobId`, `partitionId`, epoch, checkpoint version, error code, elapsed time và correlation ID theo chính sách. Không log raw payload, credentials, tokens (Mongo change stream, Cassandra paging state, Redis session) hoặc PII tùy tiện. Token checkpoint có thể mở đường đọc dữ liệu khác nếu bị lộ; phải mã hóa và hạn chế quyền.
+Log `jobId`, `partitionId`, epoch, checkpoint version, error code, elapsed time, and correlation IDs per policy. Never log raw payloads, credentials, tokens (Mongo change stream, Cassandra paging state, Redis sessions), or arbitrary PII. Exposed checkpoint tokens can grant unauthorized read positions; encrypt and restrict access.
 
-### 20.2. Runbook phục hồi sau crash
+### 20.2. Post-Crash Recovery Runbook
 
-1. Xác định job/partition nào đang RUNNING/STALE và owner/epoch cuối.
-2. Kiểm tra lease đã hết hạn hay worker cũ còn hợp lệ.
-3. Claim với epoch mới bằng CAS, không overwrite người đang chạy.
-4. Validate checkpoint schema, query fingerprint, manifest, upper bound.
-5. Xác minh nguồn còn đủ dữ liệu/stream history.
-6. Khởi động đọc sau **lastCompleted**, không phải sau lastFetched.
-7. Replay idempotent những effects trong crash window.
-8. Theo dõi CAS conflicts, source gap, partial sink errors, DLQ.
-9. Đối soát trước khi mark partition/job completed.
-10. Đóng incident với bằng chứng input/output/retention và các hành động cải thiện.
+1. Identify which job/partition is `RUNNING`/`STALE` and its last owner/epoch.
+2. Verify whether the lease expired or the old worker is still valid.
+3. Claim a new epoch via CAS without overwriting an active runner.
+4. Validate checkpoint schema, query fingerprint, manifest, and upper bound.
+5. Verify source data/stream history is still intact.
+6. Resume reading after **`lastCompleted`**, never after `lastFetched`.
+7. Idempotently replay effects within the crash window.
+8. Monitor CAS conflicts, source gaps, partial sink errors, and DLQ.
+9. Reconcile before marking partition/job completed.
+10. Close the incident with input/output/retention evidence and remediation items.
 
-Một runbook tốt phải mô tả cả **trường hợp không thể resume** do input quá cũ, token mất hiệu lực hoặc schema thay đổi; lúc ấy giải pháp là backfill/rebuild, không nhấn nút “resume” vô hạn.
+A good runbook also covers **unresumable cases** where input expired, tokens invalidated, or schemas changed; there the fix is backfill/rebuild rather than hitting "resume" endlessly.
 
+## 21. Fault-Injection Matrix: Test Crashes Between Steps
 
-## 21. Ma trận fault injection: phải thử crash đúng giữa các bước
+Tests require **intentional stop points** inside the worker/adapter, a fixed source, and a receipt-tracking sink. Run in test environments—never kill production databases to verify known protocol behavior.
 
-Các test cần có **điểm dừng có chủ đích** trong worker/adapter, nguồn cố định và sink có receipts. Chạy trong môi trường test, không kill production database để chứng minh điều đã biết về protocol.
-
-| ID | Tình huống | Kết quả phải xác minh |
+| ID | Scenario | Outcome to verify |
 | --- | --- | --- |
-| C01 | Kill trước khi fetch E450 | Resume từ lastCompleted cũ, không mất E450 |
-| C02 | Kill sau fetch, trước sink | Không advance; đọc lại E450 |
-| C03 | **Kill sau sink commit, trước checkpoint** | E450 replay, đích chỉ có một logical effect |
-| C04 | Kill sau checkpoint ACK | Resume sau E450, không cần xử lý lại |
-| C05 | Sink commit nhưng response mất | Retry cùng operationId hoặc đối soát, không double effect |
-| C06 | Checkpoint update commit nhưng ACK mất | Readback checkpoint version/epoch, không đoán |
-| C07 | Worker A stall hết lease | Worker B claim epoch mới |
-| C08 | A tỉnh và ghi checkpoint lùi | CAS/fencing từ chối |
-| C09 | A gửi effect tới sink sau mất lease | Sink idempotent/version guard chặn stale overwrite |
-| C10 | Graceful shutdown giữa page | Chỉ những rows đã ACK được checkpoint |
-| C11 | SIGKILL, không chạy shutdown hook | Phục hồi từ durable checkpoint |
-| C12 | Checkpoint chỉ có `lastFetched` | Test phát hiện nguy cơ skip (không dùng làm lastCompleted) |
-| C13 | Hai events cùng `createdAt` | Keyset tie-breaker `eventId` không bỏ sót |
-| C14 | Event mới có `eventTime` cũ được ingest sau | Reconciliation/manifest bắt được, không hứa snapshot sai |
-| C15 | Key sort bị sửa trong lúc job chạy | Job fail invariant hoặc snapshot giữ cố định |
-| C16 | Source xóa item trước khi xử lý | Coverage mismatch, không hoàn tất giả |
-| C17 | Offset pagination khi insert/delete | Test cho thấy repeat/skip, chọn keyset |
-| C18 | UpperBound thay trong khi resume | Query fingerprint/job definition validation chặn |
-| C19 | ManifestId bị đổi | Không dùng checkpoint cũ trên input set mới |
-| C20 | Worker v4 đọc checkpoint schema v3 | Migration có kiểm chứng hoặc reject |
-| C21 | Partial bulk: E451,E452 ACK; E453 fail; E454 ACK | Checkpoint tối đa E452 |
-| C22 | Xử lý song song completions out of order | Chỉ advance contiguous prefix |
-| C23 | Poison event không parse được | DLQ/audit bền, pause/skip theo policy |
-| C24 | DLQ write timeout | Không coi poison đã xử lý nếu chưa có receipt |
-| C25 | Source read timeout | Fetch lại sau lastCompleted, không nhảy page |
-| C26 | Redis SCAN trả trùng key | Sink idempotent, không nhân đôi tác dụng |
-| C27 | Redis SCAN trả 0 keys nhưng cursor chưa 0 | Tiếp tục iteration |
-| C28 | Redis SCAN giữa keyspace mutating | Không tuyên bố snapshot |
-| C29 | Redis Streams ACK trước sink rồi crash | Test chứng minh nguy cơ mất message, thiết kế cấm |
-| C30 | Redis Streams sink success, crash trước XACK | PEL/reclaim xử lý lại an toàn |
-| C31 | Consumer chết còn pending messages | `XPENDING`/`XAUTOCLAIM` khôi phục đúng |
-| C32 | XREADGROUP chỉ đọc `>` sau crash | Không bỏ quên pending entries |
-| C33 | Stream bị trim trước replay | Phát hiện missing payload, cảnh báo retention gap |
-| C34 | Mongo change stream token hợp lệ | `resumeAfter` không bỏ/thừa event chưa xử lý |
-| C35 | Token từ pipeline khác | Reject/migration, không tái dùng tùy ý |
-| C36 | Mongo change stream history mất | Rebuild/backfill, không resume từ hiện tại im lặng |
-| C37 | Invalidate event | Đánh giá `startAfter` đúng giới hạn |
-| C38 | Snapshot scan rồi mở stream quá muộn | Test race/missing event, dùng cutover an toàn |
-| C39 | Cassandra paging state lưu giữa page | Không làm mất rows chưa xử lý |
-| C40 | Cassandra paging state khác query/params | Safe wrapper phát hiện mismatch |
-| C41 | Cassandra data TTL/tombstones giữa các trang | Không hứa snapshot/coverage sai |
-| C42 | Quét nhiều Cassandra partitions | Mỗi partition có checkpoint/owner riêng |
-| C43 | Neo4j result sau khi session đóng | Không serialize live cursor làm checkpoint |
-| C44 | Neo4j bookmark bị nhầm lastKey | Phân biệt causal visibility với job progress |
-| C45 | Neo4j `SKIP` sâu với graph thay đổi | Keyset/manifest tránh skip/duplicate |
-| C46 | Neo4j managed read callback retry | Không nhân đôi external side effect |
-| C47 | Target Redis `INCR` chạy lại | Test phát hiện double increment, thay idempotent effect |
-| C48 | Sink version 8 đã ghi, replay version 7 | Conditional update ngăn ghi lùi |
-| C49 | Input manifest gồm partition thiếu owner | Job chưa thể COMPLETED |
-| C50 | FetchedCount = expected nhưng sink ACK thiếu | Không hoàn tất chỉ dựa vào fetched count |
-| C51 | Idempotency receipt TTL ngắn hơn replay window | Phát hiện nguy cơ double effect, tăng retention |
-| C52 | Worker không renew lease trong retry backoff dài | Có mất quyền và dừng an toàn |
-| C53 | Throttling liên tiếp | Retry có jitter/budget, không tạo storm |
-| C54 | Checkpoint store failover mất acknowledged write | Durability/RPO test và đối soát |
-| C55 | Khôi phục từ backup checkpoint cũ | Replay với receipts, không ghi đè version mới |
-| C56 | Tenant A dùng checkpoint/cursor tenant B | Scope/ACL chặn đọc chéo |
-| C57 | QueryFingerprint bị giả mạo | Integrity check không cho resume query khác |
-| C58 | Log chứa raw resume token/PII | Logging policy redacts sensitive data |
-| C59 | Partition completed nhưng downstream projection chưa theo | Watermark tách biệt, không publish sớm |
-| C60 | Schema mapper đổi trong deployment | Pin version/migrate/rebuild, không resume nửa vời |
+| C01 | Kill before fetching E450 | Resumes from old `lastCompleted`, E450 not lost |
+| C02 | Kill after fetch, before sink | Does not advance; re-reads E450 |
+| C03 | **Kill after sink commit, before checkpoint** | E450 replays; target holds one logical effect |
+| C04 | Kill after checkpoint ACK | Resumes after E450 without reprocessing |
+| C05 | Sink commits yet response lost | Retries same `operationId` or reconciles; no double effect |
+| C06 | Checkpoint update commits yet ACK lost | Reads back checkpoint version/epoch rather than guessing |
+| C07 | Worker A stalls past lease | Worker B claims new epoch |
+| C08 | A wakes and writes backward checkpoint | CAS/fencing rejects it |
+| C09 | A sends sink effect after losing lease | Sink idempotency/version guard blocks stale overwrite |
+| C10 | Graceful shutdown mid-page | Only ACKed rows are checkpointed |
+| C11 | `SIGKILL`, no shutdown hook runs | Recovers from durable checkpoint |
+| C12 | Checkpoint tracks only `lastFetched` | Test catches skip risk (do not use as `lastCompleted`) |
+| C13 | Two events share `createdAt` | Keyset tie-breaker `eventId` skips neither |
+| C14 | New event with older `eventTime` arrives later | Reconciliation/manifest catches it; no false snapshot claim |
+| C15 | Sort key mutates mid-job | Job fails invariant or snapshot stays fixed |
+| C16 | Source deletes item before processing | Coverage mismatch; no false completion |
+| C17 | Offset pagination during inserts/deletes | Test shows repeats/skips; prefer keyset |
+| C18 | `UpperBound` alters during resume | Query fingerprint/job definition check blocks |
+| C19 | `ManifestId` changes | Old checkpoint refused on new input set |
+| C20 | Worker v4 reads checkpoint schema v3 | Verified migration or rejection |
+| C21 | Partial bulk: E451,E452 ACK; E453 fail; E454 ACK | Checkpoint at most E452 |
+| C22 | Parallel completions arrive out of order | Only contiguous prefix advances |
+| C23 | Unparseable poison event | Durable DLQ/audit; pause or skip per policy |
+| C24 | DLQ write timeout | Do not treat poison as handled without receipt |
+| C25 | Source read timeout | Re-fetch after `lastCompleted`; never skip page |
+| C26 | Redis `SCAN` returns duplicate key | Sink idempotent; no double side effect |
+| C27 | Redis `SCAN` returns 0 keys with non-zero cursor | Continues iteration |
+| C28 | Redis `SCAN` over mutating keyspace | Makes no snapshot claim |
+| C29 | Redis Streams ACK before sink then crash | Test exposes message loss; forbidden by design |
+| C30 | Redis Streams sink succeeds, crash before `XACK` | PEL/reclaim reprocesses safely |
+| C31 | Dead consumer leaves pending messages | `XPENDING`/`XAUTOCLAIM` recovers cleanly |
+| C32 | `XREADGROUP` reads only `>` after crash | Must not abandon pending entries |
+| C33 | Stream trimmed before replay | Detects missing payload; alerts retention gap |
+| C34 | Valid Mongo change-stream token | `resumeAfter` neither drops nor duplicates unprocessed event |
+| C35 | Token from different pipeline | Reject/migrate; never reuse arbitrarily |
+| C36 | Mongo change-stream history lost | Rebuild/backfill; never silently resume from now |
+| C37 | `Invalidate` event | Evaluates `startAfter` within supported bounds |
+| C38 | Snapshot scan then stream opened too late | Test catches race/missed event; use safe cutover |
+| C39 | Cassandra paging state saved mid-page | Does not drop remaining rows in page |
+| C40 | Cassandra paging state from wrong query/params | Safe wrapper detects mismatch |
+| C41 | Cassandra TTL/tombstones between pages | Makes no false snapshot/coverage claim |
+| C42 | Scanning multiple Cassandra partitions | Separate checkpoint/owner per partition |
+| C43 | Neo4j result after session closed | Never serialize live cursor as checkpoint |
+| C44 | Neo4j bookmark confused with `lastKey` | Separates causal visibility from job progress |
+| C45 | Deep Neo4j `SKIP` on mutating graph | Keyset/manifest avoids skips/duplicates |
+| C46 | Neo4j managed read callback retries | No duplicate external side effects |
+| C47 | Target Redis `INCR` re-executed | Test detects double increment; swap for idempotent effect |
+| C48 | Sink version 8 written; replay version 7 | Conditional update blocks backward write |
+| C49 | Input manifest has unowned partition | Job cannot reach `COMPLETED` |
+| C50 | `FetchedCount` = expected yet sink ACKs missing | Never complete solely on fetched count |
+| C51 | Idempotency receipt TTL shorter than replay window | Detects double-effect risk; extend retention |
+| C52 | Worker fails to renew lease during long retry backoff | Loses ownership and stops safely |
+| C53 | Sustained throttling | Retries apply jitter/budget; no retry storm |
+| C54 | Checkpoint store failover drops acknowledged write | Durability/RPO test and reconciliation |
+| C55 | Restore from older checkpoint backup | Idempotent replay; newer data version not overwritten |
+| C56 | Tenant A accesses tenant B's checkpoint/cursor | Scope/ACL blocks cross-tenant access |
+| C57 | Tampered `QueryFingerprint` | Integrity check blocks resuming different query |
+| C58 | Logs contain raw resume tokens/PII | Logging policy redacts sensitive data |
+| C59 | Partition completed while downstream projection lags | Separate watermarks; do not publish prematurely |
+| C60 | Schema mapper changes mid-deployment | Pin version/migrate/rebuild; never resume halfway |
 
-### 21.1. Unit test kiểm tra sắp thứ tự khi trùng timestamp
+### 21.1. Unit Test Verifying Ordering on Matching Timestamps
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1194,9 +1190,9 @@ final class EventKeyTest {
 }
 ```
 
-Test này chỉ chứng minh **Java comparator**, chưa chứng minh MongoDB collation/Cassandra clustering sort trùng comparator. Cần integration tests với dữ liệu và schema thật.
+This tests only the **Java comparator**, not whether MongoDB collation or Cassandra clustering sorts identically. Integration tests with real data and schemas are still required.
 
-### 21.2. Unit test về idempotent sink (mô hình nhỏ)
+### 21.2. Small-Model Unit Test for an Idempotent Sink
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1224,113 +1220,113 @@ final class ReplayEffectTest {
 }
 ```
 
-Đây là **mô hình logic**, không phải chứng cứ hai replicas hoặc hai writers cùng lúc dùng `putIfAbsent` của Java là transaction của database. Đích thật cần unique constraint/conditional write/transaction đáp ứng atomicity và durability.
+This is a **logic model**, not proof that two replicas or two concurrent writers calling Java `putIfAbsent` form a database transaction. Real targets need unique constraints/conditional writes/transactions providing atomicity and durability.
 
-### 21.3. Kịch bản kiểm thử tích hợp bắt buộc
+### 21.3. Mandatory Integration Test Scenarios
 
-Một bài kiểm thử recovery thực tế nên:
-1. Tạo 1.000 events trong manifest bất biến, có cùng timestamp và duplicate event IDs cần xử lý theo policy.
-2. Chạy worker tới E450; tiêm crash ngay **sau sink ACK, trước checkpoint write**.
-3. Khởi động worker mới với owner/epoch mới.
-4. Đo replay count, kiểm tra 1.000 distinct operation IDs tại sink, không missing/duplicates.
-5. Dùng failpoint làm checkpoint write timeout sau commit; đọc lại version, không mất progress.
-6. Cho worker cũ tỉnh sau khi lease hết; thử ghi effect/checkpoint cũ, chặn stale owner.
-7. Tạo partial bulk E453 failure trong khi E454 đã ACK; không advance qua E453.
-8. Thay query fingerprint/manifest; worker phải từ chối resume.
-9. Rút ngắn source retention để token mất history; kích hoạt `NEEDS_REBUILD`.
-10. Đối soát counts/checksums và trạng thái từng partition trước khi mark complete.
+A realistic recovery test suite should:
+1. Generate 1,000 events in an immutable manifest, including matching timestamps and duplicate event IDs handled per policy.
+2. Run the worker up to E450; inject a crash right **after sink ACK, before checkpoint write**.
+3. Start a new worker with a fresh owner/epoch.
+4. Measure replay count and verify 1,000 distinct operation IDs at the sink with zero missing/duplicates.
+5. Use a failpoint to time out a checkpoint write after commit; re-read version with zero lost progress.
+6. Wake the old worker after lease expiry to attempt an old effect/checkpoint write; verify the stale owner is blocked.
+7. Trigger a partial bulk failure at E453 while E454 ACKs; verify progress never advances past E453.
+8. Alter query fingerprint/manifest; verify the worker refuses to resume.
+9. Shorten source retention so a token loses history; verify `NEEDS_REBUILD` triggers.
+10. Reconcile counts/checksums and per-partition statuses before marking complete.
 
-Không chỉ test mock `CheckpointRepository`: cần test server thật cho MongoDB write concern, Redis PEL reclaim, Cassandra paging state và Neo4j session/transaction retry trong những đường xử lý thực sự dùng.
+Never test only a mocked `CheckpointRepository`: test real servers for MongoDB write concern, Redis PEL reclaim, Cassandra paging state, and Neo4j session/transaction retries along actual production paths.
 
-## 22. Bài thực hành: xây một batch chuyển lịch sử vận đơn có thể resume
+## 22. Capstone Lab: Building a Resumable Shipment-History Migration Batch
 
-Một công ty giao hàng muốn chuyển dữ liệu lịch sử từ MongoDB sang kho phân tích. Java worker đọc **1 triệu events** theo tenant và khoảng khóa, mỗi event có `eventId`, `createdAt`, `sourceVersion`, payload. Redis dùng thông báo tiến độ, Cassandra lưu một số lịch sử scan theo partition, Neo4j nhận projection quan hệ nếu nghiệp vụ cần.
+A logistics company wants to migrate historical data from MongoDB to an analytics store. A Java worker reads **1 million events** by tenant and key range; each event has `eventId`, `createdAt`, `sourceVersion`, and payload. Redis receives progress notifications, Cassandra stores partitioned scan history, and Neo4j receives relationship projections where business requires.
 
-**Yêu cầu sản phẩm:**
-- Job có `jobId`, `tenantId`, `pipelineVersion` và input manifest bất biến.
-- Mỗi partition có `lastCompleted`, `upperBound`, lease và checkpoint CAS bền.
-- Page size tối đa 500; concurrency tối đa 8 workers/partition theo cấu hình.
-- Một event không được tạo hai logical effects ở đích khi replay.
-- Có deadline, retry có jitter và DLQ cho record lỗi.
-- Dừng/khởi động lại không làm mất sự kiện hay ghi lùi version.
-- Chỉ đánh dấu hoàn tất sau khi mọi partitions verified và không có gap.
+**Product requirements:**
+- Job has `jobId`, `tenantId`, `pipelineVersion`, and an immutable input manifest.
+- Each partition has `lastCompleted`, `upperBound`, lease, and durable CAS checkpoints.
+- Max page size 500; configurable max concurrency of 8 workers/partition.
+- An event must never create two logical effects at the target on replay.
+- Enforces deadlines, jittered retries, and DLQ for bad records.
+- Stopping/restarting never loses events or regresses versions.
+- Marks completed only after all partitions verify with zero gaps.
 
-### 22.1. Các nhiệm vụ
+### 22.1. Tasks
 
-1. Vẽ timeline crash trước fetch, sau fetch, sau sink ACK, trước/sau checkpoint ACK.
-2. Viết giải thích vì sao checkpoint-before-sink có thể mất event, checkpoint-after-sink có thể replay nhưng an toàn khi idempotent.
-3. Chọn khóa `(createdAt,eventId)` có index và định nghĩa rõ khi nào tập input trở nên bất biến.
-4. Chốt input manifest/snapshot hoặc kế hoạch backfill+change-stream cutover không có gap.
-5. Thiết kế YAML/JSON checkpoint có job/partition/query fingerprint, lastCompleted, upperBound, leaseEpoch, checkpointVersion.
-6. Implement `claim`, `renew`, `advance`, `markCompleted` bằng CAS và trường owner/epoch đúng.
-7. Viết Java `BatchSource` trả sorted pages, validate boundaries và tenant.
-8. Viết `IdempotentSink` dùng deterministic `operationId` + version check.
-9. Thử `SIGKILL` sau sink ACK trước checkpoint; xác minh effect không bị nhân đôi.
-10. Thử mất ACK của checkpoint update; đọc lại state/epoch rồi quyết định retry.
-11. Làm worker A hết lease và worker B nhận epoch mới; chứng minh A không thể ghi checkpoint lùi.
-12. Tạo một partial batch với E453 lỗi nhưng E454/E455 thành công; chứng minh lastCompleted không vượt E452.
-13. Cho input nhận event có eventTime cũ sau khi job đã quét thời gian đó; thiết kế reconciliation.
-14. So sánh MongoDB keyset với change-stream resume token, và nêu window khi token không còn history.
-15. Duyệt Redis SCAN với duplicate/empty pages; tại sao cursor không chứng minh snapshot?
-16. Dùng Redis Streams consumer group và PEL reclaim; ACK sau khi effect thành công.
-17. Dùng Cassandra `AsyncResultSet` và paging state; thử lưu token quá sớm làm mất rows trong page.
-18. Dùng Neo4j keyset để export nodes có ID ổn định, không dùng bookmark như cursor.
-19. Chia job 1 triệu events thành nhiều partitions, xác định nguồn manifest và completion criteria.
-20. Có monitoring về checkpoint lag, replay count, ownership conflicts, dead-letter, retention headroom.
-21. Viết ít nhất 15 tests của ma trận C01..C60, trong đó có 5 crash/fault injection tests trên backend thật.
-22. Chuẩn bị runbook khi input history đã bị TTL xóa và không thể resume trực tiếp.
-23. Thử deployment mapper version mới trong lúc job đang dở; thiết kế policy pin/migrate/rebuild.
-24. Đề xuất idempotency receipt retention đủ dài hơn vòng đời retry/recovery và thời gian nguồn còn replay được.
+1. Draw timelines for crashes before fetch, after fetch, after sink ACK, and before/after checkpoint ACK.
+2. Explain why checkpoint-before-sink risks losing events while checkpoint-after-sink allows safe replay when idempotent.
+3. Choose an indexed `(createdAt,eventId)` key and define exactly when the input set becomes immutable.
+4. Lock down an input manifest/snapshot or a gap-free backfill + change-stream cutover plan.
+5. Design a YAML/JSON checkpoint containing job/partition/query fingerprint, `lastCompleted`, `upperBound`, `leaseEpoch`, and `checkpointVersion`.
+6. Implement `claim`, `renew`, `advance`, and `markCompleted` via CAS with proper owner/epoch fields.
+7. Write a Java `BatchSource` returning sorted pages while validating boundaries and tenants.
+8. Write an `IdempotentSink` using deterministic `operationId` + version checks.
+9. Test `SIGKILL` after sink ACK before checkpoint; verify effects do not duplicate.
+10. Simulate losing the ACK of a checkpoint update; re-read state/epoch before retrying.
+11. Let worker A expire its lease and worker B claim a new epoch; prove A cannot regress the checkpoint.
+12. Create a partial batch where E453 fails while E454/E455 succeed; prove `lastCompleted` does not pass E452.
+13. Inject an event carrying an older `eventTime` after the job scanned past that time; design reconciliation.
+14. Compare MongoDB keyset against change-stream resume tokens and specify the window when history expires.
+15. Iterate Redis `SCAN` with duplicate/empty pages; explain why the cursor proves no snapshot.
+16. Use Redis Streams consumer groups and PEL reclaiming; ACK only after the effect succeeds.
+17. Use Cassandra `AsyncResultSet` and paging state; demonstrate how saving the token early drops rows in the page.
+18. Use Neo4j keyset pagination to export nodes with stable IDs, never using bookmarks as cursors.
+19. Partition the 1-million-event job across shards, defining manifest source and completion criteria.
+20. Add monitoring for checkpoint lag, replay count, ownership conflicts, dead-letters, and retention headroom.
+21. Write at least 15 tests from matrix C01..C60, including 5 crash/fault-injection tests against real backends.
+22. Prepare a runbook for when input history is TTL-deleted and direct resume is impossible.
+23. Deploy a new mapper version mid-job; design pin/migrate/rebuild policies.
+24. Propose idempotency receipt retention exceeding both retry/recovery lifecycles and source replay windows.
 
-**Tiêu chí đạt:** phần việc đã fetch **không** bị coi như đã xử lý, kết quả ở đích có thể kiểm chứng sau replay, checkpoint tiến đơn điệu theo ownership/version, batch không vượt qua lỗ hổng và `COMPLETED` chỉ được công bố khi phạm vi input đã được xác minh.
+**Passing criteria:** fetched work is **never** treated as processed, target state verifies cleanly after replay, checkpoints advance monotonically under ownership/version checks, batches never skip holes, and `COMPLETED` is published only once the input range is verified.
 
-## 23. Checklist trước khi đưa batch resumable vào production
+## 23. Pre-Production Checklist for Resumable Batches
 
-1. **Định nghĩa tiến độ:** `lastCompleted` là hiệu ứng đã ACK, không phải lastFetched.
-2. **Input set rõ:** manifest/snapshot/high watermark kèm invariant về late inserts.
-3. **Khóa thứ tự duy nhất:** có tie-breaker, không đổi sau khi quét.
-4. **Không dùng OFFSET sâu làm checkpoint:** ưu tiên keyset/partition-specific token đúng contract.
-5. **Checkpoint durable:** write concern/RPO/backup/restore/retention được kiểm thử.
-6. **Checkpoint có metadata:** jobId, partitionId, tenant, pipelineVersion, schemaVersion, queryFingerprint.
-7. **Có upperBound:** job có điều kiện kết thúc, không đuổi mãi các writes mới.
-8. **Có CAS/lease/fencing:** worker cũ không được lùi checkpoint.
-9. **Sink idempotent:** có stable operation ID và version guard.
-10. **Unknown outcome rõ ràng:** timeout sau write không phải confirmed failure.
-11. **Checkpoint sau sink ACK:** không commit vị trí khi chưa có durable effect.
-12. **Partial batch đúng:** chỉ tiến qua contiguous completed prefix.
-13. **Retry bounded:** có backoff, jitter, deadline, không retry storm.
-14. **Poison record rõ:** DLQ/receipt bền và skip policy được phê duyệt.
-15. **Không nhầm batch với transaction:** Mongo bulk/Redis pipeline/Cassandra BATCH/Neo4j writes khác semantics.
-16. **Nguồn có retention headroom:** token/chunk chưa xử lý không bị xóa trước recovery.
-17. **MongoDB keyset:** compound index, stable key và collation đúng.
-18. **MongoDB change streams:** token sau ACK, cùng pipeline, oplog còn history.
-19. **Redis SCAN:** duplicate và empty pages hợp lệ, không là snapshot.
-20. **Redis Streams:** XACK sau effect, reclaim pending và retention đúng.
-21. **Cassandra paging:** chỉ checkpoint next-page token sau khi xử lý đủ current page.
-22. **Cassandra partition model:** batch lớn theo manifest và checkpoint từng partition.
-23. **Neo4j:** bookmarks không là business cursor, sessions/resources đóng đúng vòng đời.
-24. **Chia shards không chồng lấn:** có manifest và owner cho từng phần.
-25. **Completion có đối soát:** không chỉ dùng fetchedCount hoặc progress bar.
-26. **Shutdown và crash có test:** SIGTERM graceful và SIGKILL không chạy hook.
-27. **Khôi phục từ backup cũ:** replay idempotent, không ghi lùi data version.
-28. **Token/PII được bảo vệ:** encryption/ACL, không log raw cursor secrets.
-29. **Thay đổi pipeline có policy:** pin version, migrate có audit hoặc rebuild.
-30. **Giám sát đủ tín hiệu:** lag, replays, CAS conflicts, DLQ, pool saturation, retention headroom.
-31. **Không lạm dụng exactly-once:** phát biểu đúng ranh giới hiệu ứng.
-32. **Có runbook không thể resume:** rebuild/backfill/reconcile thay vì ngụy tạo thành công.
+1. **Progress definition:** `lastCompleted` reflects ACKed effects, not `lastFetched`.
+2. **Clear input set:** manifest/snapshot/high watermark plus invariants covering late inserts.
+3. **Unique sort key:** includes tie-breaker, immutable after scanning begins.
+4. **No deep `OFFSET` checkpoints:** prefer keyset or contract-aligned partition tokens.
+5. **Durable checkpoint:** write concern/RPO/backup/restore/retention tested.
+6. **Checkpoint metadata:** includes `jobId`, `partitionId`, tenant, `pipelineVersion`, `schemaVersion`, `queryFingerprint`.
+7. **Upper bound present:** job has a termination boundary rather than chasing live writes forever.
+8. **CAS/lease/fencing:** stale workers cannot regress checkpoints.
+9. **Idempotent sink:** stable operation ID and version guards.
+10. **Explicit unknown outcomes:** post-write timeouts are not treated as confirmed failures.
+11. **Checkpoint after sink ACK:** never commit position without durable effect.
+12. **Proper partial batching:** advance only along the contiguous completed prefix.
+13. **Bounded retries:** backoff, jitter, deadlines, no retry storms.
+14. **Explicit poison handling:** durable DLQ/receipts and approved skip policy.
+15. **Never confuse batching with transactions:** Mongo bulk/Redis pipeline/Cassandra BATCH/Neo4j writes have distinct semantics.
+16. **Source retention headroom:** unprocessed tokens/chunks do not expire before recovery.
+17. **MongoDB keyset:** compound index, stable keys, and matching collation.
+18. **MongoDB change streams:** token saved post-ACK, identical pipeline, oplog retains history.
+19. **Redis `SCAN`:** tolerates duplicate and empty pages; never treated as a snapshot.
+20. **Redis Streams:** `XACK` post-effect, pending reclaim, and adequate retention.
+21. **Cassandra paging:** checkpoint next-page token only after completing the current page.
+22. **Cassandra partition model:** large batches follow manifests and per-partition checkpoints.
+23. **Neo4j:** bookmarks are not business cursors; sessions/resources close cleanly.
+24. **Non-overlapping shards:** manifest and owner per slice.
+25. **Verified completion:** reconciled beyond `fetchedCount` or progress bars.
+26. **Shutdown and crash tested:** graceful `SIGTERM` and hookless `SIGKILL`.
+27. **Old backup restore:** idempotent replay never regresses data versions.
+28. **Token/PII protection:** encryption/ACLs; never log raw cursor secrets.
+29. **Pipeline change policy:** pin versions, run audited migrations, or rebuild.
+30. **Complete monitoring:** lag, replays, CAS conflicts, DLQ, pool saturation, retention headroom.
+31. **Honest exactly-once claims:** state exact effect boundaries accurately.
+32. **Unresumable runbook:** rebuild/backfill/reconcile instead of faking success.
 
-## 24. Tài liệu kỹ thuật và những điều cần kiểm tra theo phiên bản
+## 24. Technical References and Version-Specific Checks
 
-- [MongoDB Change Streams](https://www.mongodb.com/docs/manual/changestreams/): `resumeAfter`, `startAfter`, `invalidate`, resume tokens và yêu cầu oplog history.
-- [MongoDB Java Sync Driver](https://www.mongodb.com/docs/drivers/java/sync/current/): `find`, sorting, pagination, bulk writes, write concern và transactions.
-- [Redis `SCAN`](https://redis.io/docs/latest/commands/scan/): trùng keys, empty pages, `COUNT` hint và giới hạn snapshot.
+- [MongoDB Change Streams](https://www.mongodb.com/docs/manual/changestreams/): `resumeAfter`, `startAfter`, `invalidate`, resume tokens, and oplog history requirements.
+- [MongoDB Java Sync Driver](https://www.mongodb.com/docs/drivers/java/sync/current/): `find`, sorting, pagination, bulk writes, write concern, and transactions.
+- [Redis `SCAN`](https://redis.io/docs/latest/commands/scan/): duplicate keys, empty pages, `COUNT` hint, and snapshot limitations.
 - [Redis `XREADGROUP`](https://redis.io/docs/latest/commands/xreadgroup/), [`XPENDING`](https://redis.io/docs/latest/commands/xpending/), [`XAUTOCLAIM`](https://redis.io/docs/latest/commands/xautoclaim/), [`XACK`](https://redis.io/docs/latest/commands/xack/): consumer groups, pending/reclaim/ack.
-- [Apache Cassandra Java Driver Paging](https://apache.github.io/cassandra-java-driver/4.18.0/core/paging/): `ResultSet`, `AsyncResultSet`, safe paging state và giới hạn same-statement.
-- [Apache Cassandra Java Driver Non-blocking](https://apache.github.io/cassandra-java-driver/4.18.0/core/non_blocking/): async pages và resource lifecycle.
-- [Neo4j Java Driver Manual](https://neo4j.com/docs/java-manual/current/): sessions, managed transactions, bookmarks và query patterns.
+- [Apache Cassandra Java Driver Paging](https://apache.github.io/cassandra-java-driver/4.18.0/core/paging/): `ResultSet`, `AsyncResultSet`, safe paging state, and same-statement limits.
+- [Apache Cassandra Java Driver Non-blocking](https://apache.github.io/cassandra-java-driver/4.18.0/core/non_blocking/): async pages and resource lifecycles.
+- [Neo4j Java Driver Manual](https://neo4j.com/docs/java-manual/current/): sessions, managed transactions, bookmarks, and query patterns.
 - [Neo4j Cypher Manual](https://neo4j.com/docs/cypher-manual/current/): `ORDER BY`, keyset, indexes, transaction semantics.
-- [Java `ExecutorService` và concurrency APIs](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/package-summary.html): cancellation, thread interruption và lifecycle.
+- [Java `ExecutorService` and Concurrency APIs](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/package-summary.html): cancellation, thread interruption, and lifecycle.
 
-**Giới hạn phiên bản:** token formats và driver APIs có thể thay đổi. Không deserialize Cassandra paging state hoặc Mongo resume token theo cấu trúc tự đoán; không dùng cùng cursor khác query/tenant; không coi Redis SCAN có snapshot nếu keyspace thay đổi. Đối chiếu release đang chạy và kiểm thử trên topology thực, đặc biệt các tình huống failover/TTL.
+**Version limitations:** token formats and driver APIs can change. Never deserialize Cassandra paging states or Mongo resume tokens using guessed structures; never reuse cursors across different queries/tenants; never treat Redis `SCAN` as a snapshot over mutating keyspaces. Verify against your running release and test on real topologies, especially failover/TTL scenarios.
 
-**Kết luận:** batch chạy lại an toàn là thiết kế **giao thức hoàn tất công việc**, không phải chỉ lưu một số `offset`. Cần chọn tập nguồn và thứ tự ổn định, lưu checkpoint bền **sau khi sink xác nhận**, chấp nhận replay trong crash window nhưng chống hiệu ứng lặp, quản lý lease/CAS/fencing, và chỉ hoàn tất khi mọi partition được đối soát. Với MongoDB, Redis, Cassandra và Neo4j, cursor hoặc paging token giúp tiếp tục truy vấn theo điều kiện nhất định, nhưng **business checkpoint phải chứng minh phần việc nào đã được xử lý an toàn**.
+**Conclusion:** safe resumable batching is a **work-completion protocol**, not merely saving an `offset` number. Choose a stable source set and ordering, persist durable checkpoints **after sink confirmation**, tolerate crash-window replays while blocking duplicate effects, enforce lease/CAS/fencing, and declare completion only after all partitions reconcile. Across MongoDB, Redis, Cassandra, and Neo4j, cursors or paging tokens resume queries under defined conditions, yet **the business checkpoint must prove which work was safely processed**.

@@ -1,46 +1,46 @@
-# Kiểm tra tài nguyên XML và bean Mapper khi đóng gói ứng dụng
+# Verifying XML Resources and Mapper Beans When Packaging an Application
 
-Một ứng dụng MyBatis có thể chạy trong IDE nhưng lỗi khi khởi động từ JAR. Nguyên nhân thường nằm ở tài nguyên không được đưa vào artifact, đường dẫn classpath sai, mapper không được quét trong cấu hình runtime hoặc mapper được gắn với một factory khác.
+A MyBatis application may run in an IDE yet fail when launched from a JAR. Common causes are resources omitted from the artifact, wrong classpath paths, mappers not scanned under runtime configuration, or mappers bound to a different factory.
 
-Cần kiểm tra riêng ba lớp: file XML có trong bản đóng gói, cấu hình MyBatis đã nạp statement và Spring đã đăng ký mapper proxy đúng. Sau đó mới dùng truy vấn thực tế để xác nhận đường tới cơ sở dữ liệu. Chỉ thấy file XML trong source hoặc thấy một bài kiểm thử chạy xanh chưa đủ chứng minh artifact triển khai có đủ những thành phần này.
+Check three layers separately: XML files exist in the packaged artifact, MyBatis configuration has loaded the statements, and Spring has registered the mapper proxies properly. Only then use a real query to confirm the database path. Seeing XML files in source code or seeing a unit test pass is not enough to prove the deployable artifact contains all of these pieces.
 
-## 1. Phân biệt các lỗi trước khi sửa
+## 1. Distinguish Errors Before Fixing
 
-| Biểu hiện | Lớp cần kiểm tra trước |
+| Symptom | Layer to inspect first |
 |---|---|
-| Không tìm thấy bean mapper để tiêm | Mapper scan và cấu hình Spring |
-| Có mapper bean nhưng `Invalid bound statement (not found)` | Statement XML/annotation, namespace, ID và factory |
-| Không tìm thấy tài nguyên cấu hình | Đường dẫn resource và nội dung artifact |
-| XML parse lỗi lúc khởi tạo factory | Nội dung XML, định nghĩa trùng hoặc tài nguyên không đúng loại |
-| Không tìm thấy bảng/cột khi gọi mapper | SQL đã được gọi; kiểm tra database, schema và migration |
-| SQL chạy được nhưng dữ liệu từ nguồn sai | Liên kết mapper với factory/datasource |
+| Mapper bean not found for injection | Mapper scan and Spring configuration |
+| Mapper bean exists, but `Invalid bound statement (not found)` | XML/annotation statement, namespace, ID, and factory |
+| Configuration resource not found | Resource path and artifact contents |
+| XML parse error at factory startup | XML contents, duplicate definitions, or wrong resource type |
+| Table/column not found when calling mapper | SQL was invoked; check database, schema, and migrations |
+| SQL runs, but data comes from the wrong source | Mapper linkage to factory/datasource |
 
-Một bean mapper có thể tồn tại dù một phương thức chưa có mapped statement. Ngược lại, XML có thể được nạp vào cấu hình MyBatis nhưng Spring chưa tạo bean mapper để service tiêm.
+A mapper bean can exist even when a method lacks a mapped statement. Conversely, XML can be loaded into MyBatis configuration while Spring has not created the mapper bean for services to inject.
 
 ```text
-Source có XML
+Source has XML
       |
       v
-Build đưa XML vào artifact
+Build includes XML in artifact
       |
       v
-Classloader/resource resolver tìm được XML
+Classloader/resource resolver locates XML
       |
       v
-Factory parse XML và có mapped statement
+Factory parses XML and holds mapped statements
       |
       v
-Mapper bean dùng đúng factory
+Mapper bean uses the right factory
       |
       v
-Truy vấn thực tế chạy đúng
+Real query executes properly
 ```
 
-Mỗi mũi tên là một bước có thể sai và cần bằng chứng tương ứng.
+Each arrow is a step that can fail and requires corresponding evidence.
 
-## 2. Bố trí tài nguyên dễ đóng gói
+## 2. Packaging-Friendly Resource Layout
 
-Một cách tổ chức rõ ràng:
+A clear layout:
 
 ```text
 src/main/java/
@@ -59,7 +59,7 @@ mybatis:
   mapper-locations: classpath*:mybatis/mapper/**/*.xml
 ```
 
-Lớp ứng dụng:
+Application class:
 
 ```java
 package com.example.shop;
@@ -106,47 +106,47 @@ Mapper XML:
 </mapper>
 ```
 
-Namespace là tên đầy đủ của interface. ID statement là tên phương thức. Đường dẫn XML không bắt buộc trùng đường dẫn package khi `mapper-locations` đã nạp đúng tài nguyên đó.
+`namespace` is the fully qualified interface name. The statement ID is the method name. The XML path does not have to match the package path once `mapper-locations` loads that resource properly.
 
-`src/main/resources` là vị trí thuận tiện vì công cụ build Java thông thường đưa tài nguyên ở đó vào classpath của artifact.
+`src/main/resources` is convenient because standard Java build tools automatically include resources placed there on the artifact's classpath.
 
-## 3. Vì sao để XML trong src/main/java dễ gây lỗi?
+## 3. Why Placing XML in src/main/java Often Causes Failures
 
-Ví dụ:
+Example:
 
 ```text
 src/main/java/com/example/shop/persistence/mapper/CustomerMapper.java
 src/main/java/com/example/shop/persistence/mapper/CustomerMapper.xml
 ```
 
-Một số cấu hình IDE có thể làm XML xuất hiện trên classpath khi chạy phát triển. Tuy nhiên, `src/main/java` chủ yếu là nguồn biên dịch Java, và build mặc định không nhất thiết sao chép XML nằm ở đó vào artifact.
+Some IDE setups make XML appear on the classpath during development runs. However, `src/main/java` is primarily for Java compilation sources, and default builds do not necessarily copy XML files sitting there into the artifact.
 
-Có hai lựa chọn:
+There are two options:
 
-- Chuyển XML sang `src/main/resources` với cấu trúc phù hợp.
-- Chủ động cấu hình build sao chép đúng các tài nguyên XML cần thiết.
+- Move XML files to `src/main/resources` with an appropriate structure.
+- Explicitly configure the build to copy the required XML resources.
 
-Ưu tiên một quy ước tài nguyên thống nhất. Không thêm một pattern classpath rộng hơn để sửa lỗi file chưa được đóng gói: resource resolver không thể tìm một tài nguyên vốn không nằm trong bản chạy.
+Prefer a consistent resource convention. Do not add a broader classpath pattern to fix an unpackaged file: the resource resolver cannot find a resource absent from the runtime build.
 
-### 3.1. Nếu cần giữ cấu trúc package song song
+### 3.1. If You Need a Parallel Package Structure
 
-Có thể đặt:
+You can place:
 
 ```text
 src/main/resources/com/example/shop/persistence/mapper/CustomerMapper.xml
 ```
 
-Cách này vẫn đưa XML vào đúng đường dẫn package trên classpath. MyBatis có quy ước tìm XML tương ứng với interface trong một số đường đăng ký; hoặc ứng dụng có thể nạp tường minh bằng pattern phù hợp.
+This still places the XML at the exact package path on the classpath. MyBatis has a convention for locating XML matching the interface in some registration paths, or the application can load it explicitly with a matching pattern.
 
-Điều cần nhất quán là đường dẫn thực trong artifact và đường dẫn mà cơ chế nạp mong đợi, không phải việc hai file có nằm cạnh nhau trong cây source hay không.
+What must stay consistent is the actual path inside the artifact and the path expected by the loading mechanism, not whether the two files sit side by side in the source tree.
 
-## 4. Kiểm tra bước xử lý resources của build
+## 4. Inspecting the Build's Resource Processing Step
 
 ### 4.1. Maven
 
-Với bố trí chuẩn, Maven xử lý `src/main/resources` theo cấu hình resources của dự án. Nếu dự án đã sửa `<resources>`, cần xem có vô tình bỏ thư mục mặc định hoặc loại các file XML không.
+With the standard layout, Maven processes `src/main/resources` per the project's resources configuration. If the project customized `<resources>`, verify it did not accidentally drop the default folder or exclude XML files.
 
-Nếu buộc phải lấy XML từ `src/main/java`, có thể khai báo bổ sung:
+If XML must be taken from `src/main/java`, declare an additional resource entry:
 
 ```xml
 <build>
@@ -166,13 +166,13 @@ Nếu buộc phải lấy XML từ `src/main/java`, có thể khai báo bổ sun
 </build>
 ```
 
-Ví dụ giữ cả thư mục tài nguyên chính. Không chỉ thêm resource thứ hai rồi vô tình loại `application.yml` và các tài nguyên khác mà ứng dụng cần.
+The example preserves the main resources directory. Do not add only the second resource entry and accidentally exclude `application.yml` and other resources the application needs.
 
-Sau bước xử lý resources/compile, có thể kiểm tra thư mục build như `target/classes` để xem XML đã được sao chép chưa. Đây là bằng chứng trung gian; vẫn phải kiểm tra JAR cuối cùng.
+After resource processing/compilation, inspect build directories like `target/classes` to confirm XML files were copied. This is intermediate evidence; you must still inspect the final JAR.
 
 ### 4.2. Gradle
 
-Với Gradle Groovy DSL, nếu cần sao chép XML từ cây Java, có thể bổ sung vào `processResources`:
+With Gradle Groovy DSL, if XML must be copied from the Java tree, add it to `processResources`:
 
 ```groovy
 tasks.named('processResources') {
@@ -182,19 +182,19 @@ tasks.named('processResources') {
 }
 ```
 
-Khối `include` ở đây chỉ áp dụng cho nguồn bổ sung. Tránh đặt một bộ lọc chỉ nhận XML lên toàn bộ resources rồi làm mất YAML, properties hoặc các tài nguyên khác.
+The `include` block here applies only to the additional source. Avoid putting an XML-only filter on all resources and losing YAML, properties, or other resources.
 
-Cần kiểm tra có XML cùng đường dẫn được lấy từ hai nguồn không; tài nguyên trùng có thể gây lỗi build hoặc tạo bản nội dung ngoài dự kiến theo cách xử lý trùng của dự án.
+Check whether duplicate XMLs at the same path exist across both sources; duplicate resources can fail builds or produce unexpected contents depending on the project's duplicate strategy.
 
-### 4.3. Chú ý resource filtering
+### 4.3. Watch Out for Resource Filtering
 
-Mapper XML có thể chứa `${...}` phục vụ thay thế thuộc tính của MyBatis. Nếu áp dụng filtering hoặc `expand` của công cụ build lên toàn bộ XML, placeholder có thể bị thay đổi tại thời điểm build.
+Mapper XMLs can contain `${...}` for MyBatis property substitution. If build-tool filtering or `expand` runs across all XMLs, placeholders may be altered at build time.
 
-Hãy xác định placeholder thuộc tầng nào và chỉ áp dụng filtering có chủ đích. Với mapper XML không cần thay biến ở build, giữ nguyên nội dung thường dễ kiểm soát hơn.
+Know which layer owns each placeholder and apply filtering intentionally. For mapper XMLs that do not need build-time substitution, leaving contents untouched is usually easier to control.
 
-## 5. Xây sạch rồi kiểm tra đúng artifact
+## 5. Clean Build, Then Inspect the Right Artifact
 
-Các lệnh minh họa, chạy tại dự án tương ứng:
+Illustrative commands run in the corresponding project:
 
 Maven:
 
@@ -202,35 +202,35 @@ Maven:
 mvn clean package
 ```
 
-Gradle, khi dự án dùng Spring Boot plugin và wrapper:
+Gradle, when using the Spring Boot plugin and wrapper:
 
 ```text
 ./gradlew clean bootJar
 ```
 
-Trên Windows có thể dùng wrapper `gradlew.bat` theo cách thiết lập của dự án.
+On Windows, use the `gradlew.bat` wrapper as configured by the project.
 
-Build sạch giúp loại ảnh hưởng của file cũ còn nằm trong thư mục output. Một mapper XML đã từng được sao chép thủ công có thể làm lần chạy phát triển thành công dù cấu hình build hiện tại không còn đưa nó vào artifact mới.
+A clean build eliminates stale files lingering in output directories. A mapper XML copied manually earlier might make a development run succeed even though current build configuration no longer packages it into fresh artifacts.
 
-Nếu thư mục output có cả JAR thường và JAR thực thi Spring Boot, kiểm tra và triển khai đúng file. Một file thường được gắn hậu tố như `plain` có thể không mang cùng cấu trúc và cách chạy với executable JAR.
+If the output directory holds both a plain JAR and a Spring Boot executable JAR, inspect and deploy the right file. A file suffixed `plain` may not carry the same structure or launch behavior as the executable JAR.
 
-Tên file dưới đây chỉ minh họa; dùng tên artifact thật của dự án.
+Filenames below are illustrative; use your project's actual artifact name.
 
-## 6. Xem nội dung JAR bằng công cụ jar
+## 6. Inspecting JAR Contents with the jar Tool
 
-Ví dụ Maven:
+Maven example:
 
 ```text
 jar --list --file target/shop.jar
 ```
 
-Ví dụ Gradle:
+Gradle example:
 
 ```text
 jar --list --file build/libs/shop.jar
 ```
 
-Với executable JAR theo cấu trúc Spring Boot thông thường, tài nguyên của ứng dụng nằm ở các entry như:
+In a standard Spring Boot executable JAR, application resources appear in entries like:
 
 ```text
 BOOT-INF/classes/application.yml
@@ -239,79 +239,79 @@ BOOT-INF/classes/com/example/shop/persistence/mapper/CustomerMapper.class
 BOOT-INF/lib/...
 ```
 
-Với JAR thông thường, tài nguyên có thể nằm trực tiếp ở gốc classpath của JAR, không có tiền tố `BOOT-INF/classes`.
+In a plain JAR, resources can sit directly at the JAR's classpath root without the `BOOT-INF/classes` prefix.
 
-Cần xác nhận cả class mapper và XML tương ứng khi ứng dụng dùng XML. Class có mặt nhưng XML thiếu sẽ không được sửa bằng cách thêm `@Mapper` vào interface.
+Verify both mapper classes and matching XMLs when using XML. A present class with a missing XML will not be fixed by adding `@Mapper` to the interface.
 
-### 6.1. Không đưa BOOT-INF vào mapper-locations
+### 6.1. Do Not Put BOOT-INF into mapper-locations
 
-Đường dẫn runtime vẫn là:
+The runtime path remains:
 
 ```yaml
 mybatis:
   mapper-locations: classpath*:mybatis/mapper/**/*.xml
 ```
 
-Không đổi thành:
+Do not change it to:
 
 ```yaml
-# Không phải cách biểu đạt đường dẫn classpath của ứng dụng.
+# Not how to express application classpath paths.
 mybatis:
   mapper-locations: classpath*:BOOT-INF/classes/mybatis/mapper/**/*.xml
 ```
 
-`BOOT-INF/classes` là cấu trúc đóng gói được launcher/classloader xử lý, không phải một phần package resource mà ứng dụng phải thêm vào mọi đường dẫn classpath.
+`BOOT-INF/classes` is packaging structure handled by the launcher/classloader, not a resource package prefix for the application to add to classpath paths.
 
-### 6.2. XML trong module phụ thuộc
+### 6.2. XML in Dependency Modules
 
-Nếu mapper nằm trong một module thư viện, tài nguyên có thể nằm trong JAR phụ thuộc dưới `BOOT-INF/lib`. Danh sách entry của JAR ngoài không tự liệt kê toàn bộ entry bên trong từng JAR lồng.
+If mappers reside in a library module, resources may sit inside a dependency JAR under `BOOT-INF/lib`. Listing entries of the outer JAR does not list all entries inside each nested JAR.
 
-Cần xác nhận dependency đó có trong runtime artifact, rồi kiểm tra nội dung JAR thư viện tương ứng. Dependency chỉ ở phạm vi test hoặc bị loại khỏi đóng gói sẽ không xuất hiện chỉ vì IDE từng tải được class.
+Confirm that the dependency is present in the runtime artifact, then inspect that library JAR's contents. A dependency scoped to `test` or excluded from packaging will not appear just because an IDE loaded its classes.
 
-## 7. Phân biệt classpath:, classpath*: và đường dẫn file
+## 7. Distinguishing classpath:, classpath*:, and File Paths
 
-| Dạng | Mục đích thường gặp |
+| Form | Common purpose |
 |---|---|
-| `classpath:mybatis/mybatis-config.xml` | Một tài nguyên cấu hình cụ thể trên classpath |
-| `classpath*:mybatis/mapper/**/*.xml` | Tìm tài nguyên mapper phù hợp trên nhiều vị trí classpath |
-| `file:...` | Tài nguyên nằm ngoài artifact trên hệ thống file |
+| `classpath:mybatis/mybatis-config.xml` | One specific config resource on the classpath |
+| `classpath*:mybatis/mapper/**/*.xml` | Search matching mapper resources across multiple classpath locations |
+| `file:...` | Resource outside the artifact on the filesystem |
 
-`classpath*:` hữu ích khi tài nguyên đến từ nhiều module/JAR, nhưng không phải nút sửa mọi vấn đề. Pattern sai, file thiếu, tên khác hoa thường hoặc module chưa được đóng gói vẫn gây lỗi.
+`classpath*:` helps when resources come from multiple modules/JARs, yet it is not a universal fix. Wrong patterns, missing files, case mismatches, or unpackaged modules still fail.
 
-Không dùng đường dẫn nguồn như `src/main/resources/mybatis/mapper` làm giả định runtime của bản triển khai. Thư mục đó có thể chỉ tồn tại trên máy phát triển.
+Do not assume source paths like `src/main/resources/mybatis/mapper` exist at runtime in deployment. That folder may exist only on developer machines.
 
-Nếu cố ý dùng XML bên ngoài, cấu hình phải trỏ đúng file/thư mục bên ngoài và quy trình triển khai phải cung cấp nó. Khi đó kiểm tra artifact đơn lẻ là chưa đủ; phải kiểm tra cả tài nguyên runtime ngoài artifact.
+If intentionally using external XMLs, configuration must point to the exact external file/folder and deployment must provision it. In that case, checking the artifact alone is insufficient; verify external runtime resources too.
 
-## 8. Kiểm tra hoa thường và tên tài nguyên
+## 8. Checking Case Sensitivity and Resource Names
 
-Một khác biệt như:
+A difference such as:
 
 ```text
 Pattern:  mybatis/mapper/**/*.xml
 Artifact: MyBatis/Mapper/CustomerMapper.xml
 ```
 
-có thể bị che khuất trong một số thao tác trên hệ thống file không phân biệt hoa thường. Entry trong JAR và việc tra cứu resource cần tên chính xác; môi trường Linux cũng thường làm sai lệch này lộ rõ hơn.
+may be masked by some operations on case-insensitive filesystems. JAR entries and resource lookups require exact names; Linux environments also tend to expose these mismatches more readily.
 
-Tương tự, kiểm tra phần mở rộng `.xml`, tên thư mục sau refactor và đường dẫn namespace. Tránh dùng việc chạy được trên máy cá nhân làm bằng chứng duy nhất cho tính đúng của đường dẫn đóng gói.
+Similarly, check `.xml` extensions, folder names after refactoring, and namespace paths. Avoid treating "it runs on my personal machine" as sole proof that packaging paths are correct.
 
-## 9. Xác nhận mapper scan trong môi trường runtime
+## 9. Verifying Mapper Scan in the Runtime Environment
 
-Cần biết scanner nào chịu trách nhiệm tạo bean mapper:
+Know which scanner creates mapper beans:
 
-- Quét mặc định của starter theo `@Mapper` và phạm vi phù hợp.
-- `@MapperScan` tường minh.
-- `MapperFactoryBean` được khai báo trực tiếp.
+- Starter default scan by `@Mapper` and eligible scope.
+- Explicit `@MapperScan`.
+- Directly declared `MapperFactoryBean`.
 
-Nếu dùng `@MapperScan`, package phải tồn tại trong artifact và lớp cấu hình chứa annotation phải được Spring nạp. Một cấu hình chỉ nằm trong `src/test/java` sẽ không tự có trong bản triển khai.
+If using `@MapperScan`, the package must exist in the artifact and the configuration class carrying the annotation must be loaded by Spring. Configuration sitting only in `src/test/java` will not be in the deployable build.
 
-Profile cũng có thể thay đổi việc nạp cấu hình. Mapper được đăng ký trong profile phát triển nhưng không có trong profile triển khai sẽ gây thiếu bean dù XML vẫn đầy đủ.
+Profiles can also alter configuration loading. A mapper registered only in a dev profile will be missing in a deployment profile even when all XMLs are present.
 
-Với nhiều factory, mỗi nhóm mapper phải dùng đúng template/factory và mỗi factory phải nạp XML đúng nhóm. Lỗi liên kết này có thể chỉ xuất hiện khi một profile runtime tạo thêm datasource hoặc thay bean mặc định.
+With multiple factories, each mapper group must use the right template/factory and each factory must load its group's XML. This wiring mistake may surface only when a runtime profile adds another datasource or replaces default beans.
 
-## 10. Kiểm tra resource và statement ngay khi smoke test
+## 10. Checking Resources and Statements During Smoke Tests
 
-Có thể thêm một kiểm tra khởi động được bật riêng cho môi trường xác minh:
+You can add a startup check enabled specifically in verification environments:
 
 ```java
 package com.example.shop.config;
@@ -343,7 +343,7 @@ public class MyBatisPackagingVerificationConfig {
             Resource[] resources = context.getResources(
                     "classpath*:mybatis/mapper/**/*.xml");
             if (resources.length == 0) {
-                throw new IllegalStateException("Không tìm thấy mapper XML runtime");
+                throw new IllegalStateException("No runtime mapper XML found");
             }
 
             context.getBean(CustomerMapper.class);
@@ -353,11 +353,11 @@ public class MyBatisPackagingVerificationConfig {
                     + ".findDisplayNameById";
 
             if (!sqlSessionFactory.getConfiguration().hasStatement(statementId)) {
-                throw new IllegalStateException("Thiếu statement: " + statementId);
+                throw new IllegalStateException("Missing statement: " + statementId);
             }
 
             LOGGER.info(
-                    "Đã xác minh MyBatis: mapperXmlCount={}, statement={}",
+                    "Verified MyBatis: mapperXmlCount={}, statement={}",
                     resources.length,
                     statementId);
         };
@@ -365,42 +365,42 @@ public class MyBatisPackagingVerificationConfig {
 }
 ```
 
-Ví dụ áp dụng cho ứng dụng có XML và một factory. Với nhiều factory, chọn đúng factory bằng qualifier và xác minh từng nhóm. Với mapper hoàn toàn bằng annotation, không dùng điều kiện bắt buộc phải tìm thấy XML.
+This example applies to an application with XML and one factory. With multiple factories, select each factory via qualifier and verify each group. For purely annotation-based mappers, do not enforce finding XML files.
 
-Ba phép kiểm tra ở đây xác nhận:
+These three checks confirm:
 
-1. Resource resolver runtime tìm thấy XML theo pattern.
-2. Spring cung cấp được mapper bean.
-3. Factory có statement yêu cầu.
+1. Runtime resource resolver finds XMLs matching the pattern.
+2. Spring supplies the mapper bean.
+3. The factory holds the required statement.
 
-Kiểm tra có ít nhất một XML chưa chứng minh mọi XML cần thiết đều được tìm thấy. Với module quan trọng, nên xác nhận danh sách statement bắt buộc hoặc một tập truy vấn đại diện theo phạm vi ứng dụng.
+Finding at least one XML does not prove every required XML was found. For critical modules, verify the list of mandatory statements or a representative set of queries for the application's scope.
 
-## 11. Chạy smoke test từ JAR thật
+## 11. Running a Smoke Test from the Real JAR
 
-Ví dụ:
+Example:
 
 ```text
 java -jar target/shop.jar --spring.profiles.active=smoke --app.mybatis.verify-on-startup=true
 ```
 
-Môi trường smoke cần datasource thử nghiệm và schema đại diện. Nếu ứng dụng web tiếp tục chạy sau khởi động, pipeline phải có cách chờ kết quả kiểm tra/độ sẵn sàng và kết thúc tiến trình thử nghiệm theo cơ chế của môi trường.
+The smoke environment needs a test datasource and representative schema. If the web app keeps running after startup, the pipeline must wait for readiness/verification and terminate the test process per environment rules.
 
-Không chỉ chạy bằng lệnh của IDE hoặc một task dùng classpath thư mục build rồi kết luận JAR đã đúng. Điểm cần kiểm tra là launcher, classloader, tài nguyên đóng gói và cấu hình thực tế của chính artifact sẽ triển khai.
+Do not merely launch via the IDE or a task using build-directory classpaths and conclude the JAR is fine. What needs checking is the launcher, classloader, packaged resources, and actual configuration of the deployable artifact itself.
 
-Một smoke test truy vấn đọc với dữ liệu đã chuẩn bị sẽ kiểm tra thêm:
+A read-query smoke test on prepared data further verifies:
 
-- SQL được parse và gọi đúng.
-- Database/schema đúng.
-- Driver và kiểu dữ liệu tương thích.
-- Kết quả ánh xạ như mong đợi.
+- SQL parses and executes properly.
+- Database/schema is right.
+- Driver and data types are compatible.
+- Results map as expected.
 
-Startup check không có truy vấn chỉ xác nhận metadata. Nó không phát hiện một câu SQL tham chiếu cột chưa có trong schema.
+Startup checks without a query only validate metadata. They do not catch a SQL query referencing a column missing from the schema.
 
-## 12. Factory thủ công và SpringBootVFS
+## 12. Manual Factories and SpringBootVFS
 
-Starter thường thiết lập hạ tầng phù hợp để MyBatis hoạt động trong cấu trúc executable JAR. Nếu tự tạo factory, cần kiểm tra những thiết lập từng được auto-configuration cung cấp.
+The starter normally configures infrastructure so MyBatis works inside executable JAR structures. If creating factories manually, check settings that auto-configuration previously provided.
 
-Một điểm liên quan tới quét class cho alias/handler trong môi trường Spring Boot là `SpringBootVFS`:
+One detail related to class scanning for aliases/handlers in Spring Boot is `SpringBootVFS`:
 
 ```java
 SqlSessionFactoryBean factoryBean = new SqlSessionFactoryBean();
@@ -408,66 +408,66 @@ factoryBean.setDataSource(dataSource);
 factoryBean.setVfs(SpringBootVFS.class);
 ```
 
-`SpringBootVFS` thuộc `org.mybatis.spring.boot.autoconfigure`. Đoạn này là một phần cấu hình khi chủ động tạo factory, không phải yêu cầu thêm vào mọi ứng dụng đã dùng auto-configuration đúng.
+`SpringBootVFS` belongs to `org.mybatis.spring.boot.autoconfigure`. This snippet applies when manually creating a factory, not as an extra requirement for apps already using auto-configuration properly.
 
-VFS không thay thế việc đóng gói XML, không tự sửa `mapper-locations` và không đăng ký một mapper bean bị bỏ sót. Nó giải quyết một lớp vấn đề khác trong việc truy cập/quét tài nguyên của môi trường đóng gói.
+VFS does not replace packaging XML, does not fix `mapper-locations`, and does not register an omitted mapper bean. It addresses a different class of issues around resource/class scanning in packaged environments.
 
-Nếu chỉ thiếu một XML, hãy chứng minh file có trong artifact và pattern tìm được nó trước khi thay đổi nhiều cấu hình VFS không liên quan.
+If an XML is simply missing, prove the file exists inside the artifact and the pattern matches it before altering unrelated VFS settings.
 
-## 13. Kiểm thử hiện có có thể bỏ sót điều gì?
+## 13. What Existing Tests Might Miss
 
-| Kiểu kiểm tra | Điều có thể xác nhận | Điều chưa mặc định xác nhận |
+| Test type | What it can confirm | What it does not confirm by default |
 |---|---|---|
-| Unit test dùng mock mapper | Logic service với dữ liệu giả | Mapper bean, XML và artifact |
-| Test gọi mapper trong JVM test | SQL/ánh xạ trên classpath test | Cấu trúc executable JAR cuối cùng |
-| Spring context test | Bean và cấu hình trong môi trường test | Profile/resource của bản triển khai |
-| Liệt kê entry JAR | Class/XML có trong artifact | Resource đã được nạp và statement chạy được |
-| Chạy artifact và truy vấn thật | Đường tích hợp runtime đại diện | Mọi statement hoặc mọi điều kiện tải |
+| Unit test with mocked mapper | Service logic with fake data | Mapper beans, XML, and artifact |
+| Test invoking mapper in test JVM | SQL/mapping on test classpath | Final executable JAR structure |
+| Spring context test | Beans and config in test env | Deployment profile/resources |
+| JAR entry listing | Classes/XML exist in artifact | Resources loaded and statements runnable |
+| Running artifact with real query | Representative runtime integration path | Every statement or all load conditions |
 
-Tài nguyên trong `src/test/resources` có thể làm test vượt qua dù bản triển khai thiếu tài nguyên tương ứng. Tương tự, classpath test có thể chứa module mà runtime artifact không đóng gói.
+Resources in `src/test/resources` can make tests pass even when the deployable build lacks the matching resources. Likewise, test classpaths can include modules omitted from the runtime artifact.
 
-Vì vậy, nên giữ kiểm thử mapper để kiểm tra hành vi, đồng thời có kiểm tra artifact/smoke nhỏ để xác nhận đường đóng gói. Không cần lặp lại toàn bộ bộ kiểm thử nghiệp vụ chỉ để kiểm tra có file XML hay không.
+Therefore, keep mapper tests for behavior while maintaining a small artifact/smoke check to confirm packaging. You do not need to duplicate the entire business test suite just to verify XML files exist.
 
-## 14. Trình tự chẩn đoán lỗi sau đóng gói
+## 14. Post-Packaging Troubleshooting Sequence
 
-### Bước 1: xác nhận đúng file đang chạy
+### Step 1: Confirm the exact file running
 
-Kiểm tra artifact, phiên bản build và profile runtime. Tránh điều tra source mới trong khi môi trường vẫn chạy một JAR cũ hoặc một JAR thường khác file đã kiểm tra.
+Check artifact, build version, and runtime profile. Avoid debugging new source code while the environment runs an old JAR or a plain JAR instead of the tested file.
 
-### Bước 2: kiểm tra nội dung artifact
+### Step 2: Inspect artifact contents
 
-Tìm mapper class, XML và file cấu hình liên quan. Nếu thiếu, sửa bước resources/dependency/đóng gói, chưa cần thay mapper scan.
+Look for mapper classes, XMLs, and related config files. If missing, fix resources/dependencies/packaging before changing mapper scan.
 
-### Bước 3: kiểm tra resource resolution
+### Step 3: Check resource resolution
 
-Dùng cùng pattern runtime để liệt kê hoặc kiểm tra tài nguyên tìm được. Nếu file có trong JAR nhưng không tìm thấy, xem đường dẫn, hoa thường, prefix và classloader/định dạng đóng gói.
+Use the runtime pattern to list or verify matched resources. If the file is inside the JAR yet unresolved, check path, case sensitivity, prefix, and classloader/packaging format.
 
-### Bước 4: kiểm tra bean mapper
+### Step 4: Check mapper beans
 
-Xác nhận lớp cấu hình scanner được nạp, package đúng, bộ lọc phù hợp và không bị profile bỏ qua. Xem có đăng ký trùng hoặc thiếu hạ tầng factory/template không.
+Confirm scanner config class is loaded, package is right, filters match, and no profile excludes it. Check for duplicate registration or missing factory/template infrastructure.
 
-### Bước 5: kiểm tra statement trên đúng factory
+### Step 5: Check statements on the right factory
 
-Kiểm tra ID đầy đủ `namespace.method`, XML đã parse và mapper được liên kết với factory đó. Có bean không thay thế phép kiểm tra statement.
+Check full `namespace.method` ID, verify XML parsed, and confirm the mapper links to that factory. Having the bean does not replace checking the statement.
 
-### Bước 6: gọi truy vấn đại diện
+### Step 6: Run a representative query
 
-Nếu metadata đã đúng, kiểm tra datasource thực tế, schema, SQL và ánh xạ. Từ đây mới kết luận lỗi nằm ở dữ liệu hoặc cơ sở dữ liệu thay vì packaging.
+Once metadata is right, inspect the real datasource, schema, SQL, and mappings. Only from here conclude the fault lies in data or the database rather than packaging.
 
-## 15. Những cách sửa dễ tạo thêm vấn đề
+## 15. Fixes That Easily Create More Problems
 
-- Mở rộng `@MapperScan` ra toàn bộ package ứng dụng để xử lý XML bị thiếu.
-- Thêm cùng XML vào nhiều pattern hoặc nhiều nguồn đăng ký mà không kiểm tra nạp trùng.
-- Bật ghi đè bean để bỏ qua xung đột scanner.
-- Thêm `BOOT-INF/classes` vào đường dẫn classpath cấu hình.
-- Sao chép XML thủ công vào thư mục output rồi không sửa build.
-- Đặt tài nguyên chỉ trong `src/test/resources` để test chạy được.
-- Cho mọi factory nạp mọi XML để che lỗi liên kết mapper với nguồn dữ liệu.
+- Widening `@MapperScan` to the entire application package to fix missing XML.
+- Adding the same XML across multiple patterns or registration sources without checking duplicate loading.
+- Enabling bean overriding to bypass scanner conflicts.
+- Adding `BOOT-INF/classes` to configured classpath paths.
+- Copying XML manually into output directories without fixing the build.
+- Putting resources only in `src/test/resources` so tests pass.
+- Letting every factory load every XML to mask mapper-to-datasource wiring errors.
 
-Một thay đổi đúng cần sửa lớp đã có bằng chứng lỗi. Sau khi sửa, build sạch, kiểm tra entry và chạy lại artifact để xác nhận thay đổi nằm trong kết quả triển khai.
+A proper fix repairs the layer with proven failure. After fixing, run a clean build, inspect entries, and re-run the artifact to confirm the fix made it into deployment output.
 
-## 16. Tiêu chí hoàn tất kiểm tra đóng gói
+## 16. Packaging Verification Completion Criteria
 
-Với một ứng dụng dùng mapper XML, cần xác nhận các tài nguyên bắt buộc đã có trong artifact hoặc nguồn runtime được chủ động cung cấp; mapper proxy tồn tại; statement được nạp vào đúng factory; và ít nhất một truy vấn đại diện chạy trên môi trường smoke với dữ liệu kiểm chứng được.
+For an application using XML mappers, verify that required resources are inside the artifact or intentionally provisioned runtime sources; mapper proxies exist; statements are loaded into the right factory; and at least one representative query runs in a smoke environment against verifiable data.
 
-Quy trình này tách rõ lỗi tài nguyên, lỗi đăng ký bean, lỗi mapping và lỗi cơ sở dữ liệu. Nhờ vậy, việc ứng dụng chạy được trong IDE sẽ được nối tiếp bằng bằng chứng rằng chính bản đóng gói cũng có thể hoạt động đúng trong môi trường triển khai.
+This process cleanly separates resource errors, bean registration errors, mapping errors, and database errors. That way, an application running in the IDE is backed by evidence that the packaged artifact itself works properly in deployment.

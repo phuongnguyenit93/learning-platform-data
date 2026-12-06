@@ -1,55 +1,55 @@
-# Kiểm tra dữ liệu hỏng bằng độ dài, định dạng và checksum
+# Detecting Data Corruption with Length, Format, and Checksums
 
-Một dịch vụ Java nhận tệp đơn hàng có tên `orders.csv`, lưu vào kho đối tượng rồi đánh dấu “đã nhập”. Một ngày sau, dữ liệu đối soát bị thiếu 250 dòng. Hệ thống vẫn tải được tệp, dấu phẩy và xuống dòng vẫn có vẻ hợp lệ. Có thể tệp đã bị cắt ngắn trong lúc chuyển, bộ mã hóa ký tự bị thay đổi, một đoạn dữ liệu bị sửa nhưng giữ nguyên kích thước, hoặc tệp hoàn toàn nguyên vẹn nhưng chứa giá trị nghiệp vụ sai.
+A Java service receives an order file named `orders.csv`, saves it to object storage, and marks it "imported." A day later, reconciliation finds 250 rows missing. The file still downloads cleanly, and commas and newlines look fine. Perhaps the file was truncated in transit, its character encoding was altered, a section of bytes was modified without changing size, or the file is completely intact byte-wise yet holds invalid business values.
 
-**Không có một phép kiểm tra duy nhất nào phát hiện được tất cả những tình huống này.** Độ dài, định dạng và checksum giải quyết những lớp vấn đề khác nhau. Muốn kết luận dữ liệu có thể đưa vào persistence một cách đáng tin cậy, ứng dụng phải kết hợp chúng với kiểm tra ngữ nghĩa, nguồn gốc và quy trình khôi phục.
+**No single check detects all of these failure modes.** Length, format, and checksums solve different classes of problems. To reliably admit data into persistence, an application must combine them with semantic validation, provenance checks, and recovery procedures.
 
-Bài học thuộc chương **Biểu diễn dữ liệu** của module **DATA_PERSISTENCE_FUNDAMENTALS**. Trong phạm vi nền tảng lưu trữ dữ liệu bền vững cho Java — từ mô hình dữ liệu, schema, truy vấn, chỉ mục tới giao dịch, cô lập, kiểm soát đồng thời, lỗi kết nối, tiến hóa schema, bảo mật, sao lưu và hiệu năng — bài này tập trung vào **phát hiện dữ liệu hỏng ở các ranh giới nhận, chuyển đổi, lưu trữ, đọc lại và khôi phục**.
+This lesson belongs to the **Data Representation** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module. Within the scope of durable persistence fundamentals for Java—from data models, schemas, queries, and indexes to transactions, isolation, concurrency control, connection failures, schema evolution, security, backups, and performance—this lesson focuses on **detecting corrupted data at ingestion, transformation, storage, read-back, and recovery boundaries**.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **độ dài byte**, **số ký tự**, **định dạng**, **giá trị nghiệp vụ** và **checksum/hash**.
-- Chọn đúng cơ chế kiểm tra cho lỗi cắt ngắn, lỗi mã hóa, sai schema, thay đổi nội dung và dữ liệu cố ý bị làm giả.
-- Thiết kế một đường nhận tệp theo luồng (streaming), giới hạn tài nguyên, kiểm tra SHA-256 và chỉ công bố dữ liệu sau khi xác minh.
-- Lưu metadata đủ để xác minh lại dữ liệu, phát hiện lỗi âm thầm và diễn tập khôi phục.
-- Viết bộ ca thử cho dữ liệu bị hỏng mà vẫn có độ dài hoặc cấu trúc bề ngoài hợp lệ.
+- Distinguish **byte length**, **character counts**, **format**, **business values**, and **checksums/hashes**.
+- Choose the right checks for truncation, encoding corruption, invalid schemas, altered bytes, and intentional tampering.
+- Design a streaming ingestion path with resource bounds, SHA-256 verification, and publish-after-verify semantics.
+- Persist enough metadata to re-verify data, detect silent corruption, and rehearse recovery.
+- Build a fault-injection test matrix for corrupted payloads whose surface length or syntax appears valid.
 
-## 1. Đầu tiên phải định nghĩa “dữ liệu hỏng”
+## 1. First Define "Data Corruption"
 
-Dữ liệu hỏng (*corruption*) là dữ liệu khác với trạng thái hoặc biểu diễn mà hệ thống có trách nhiệm lưu giữ. Nhưng có nhiều mức “khác”:
+**Corruption** is data that differs from the state or representation the system is responsible for preserving. Yet there are multiple kinds of differences:
 
-| Tình huống | Ví dụ | Dấu hiệu có thể phát hiện |
+| Failure Mode | Example | Detectable Signal |
 | --- | --- | --- |
-| **Cắt ngắn (truncation)** | Tệp 10 MiB chỉ còn 8 MiB | Độ dài so với manifest hoặc cấu trúc kết thúc tệp |
-| **Thừa byte** | Gói truyền có thêm dữ liệu ngoài payload mong đợi | Độ dài, cấu trúc, hash |
-| **Thay đổi một hay nhiều byte** | Một bit trong tệp bị đổi; kích thước không đổi | Checksum/hash khi có giá trị kỳ vọng độc lập |
-| **Mã hóa sai** | UTF-8 hợp lệ bị đọc như bảng mã khác, hoặc byte UTF-8 không hợp lệ | Kiểm tra giải mã nghiêm ngặt, quy tắc charset |
-| **Sai định dạng** | Tệp giả PNG chỉ có phần header, phần còn lại không giải mã được | Parser đầy đủ, quy tắc cấu trúc của định dạng |
-| **Sai schema** | JSON hợp lệ nhưng thiếu `orderId` hoặc `amount` là chuỗi sai quy tắc | Schema validator và kiểm tra phiên bản |
-| **Sai ngữ nghĩa** | Đơn hàng có tổng tiền khác tổng các dòng | Bất biến nghiệp vụ, đối soát |
-| **Bản cũ thay cho bản mới** | Một bản backup/replica chứa dữ liệu hợp lệ nhưng quá cũ | Version, sequence, timestamp đáng tin cậy, checkpoint |
-| **Bị thay thế có chủ ý** | Kẻ tấn công sửa cả tệp lẫn checksum đặt cạnh nó | HMAC/chữ ký số và kiểm soát nguồn tin cậy |
+| **Truncation** | A 10 MiB file shrinks to 8 MiB | Length mismatch vs. manifest or end-of-file structure |
+| **Trailing garbage** | Transmission appends extra bytes past payload | Length, structure, hash |
+| **Bit/byte flip** | One bit flips; file size stays identical | Checksum/hash against an independent expected value |
+| **Misencoding** | Valid UTF-8 read as another code page, or invalid UTF-8 bytes | Strict decoding checks, charset rules |
+| **Malformed format** | Fake PNG has only a header; rest is undecodable | Full structural parser and format rules |
+| **Invalid schema** | Valid JSON missing `orderId` or malformed `amount` string | Schema validator and version checks |
+| **Semantic error** | Order total differs from sum of order lines | Business invariants, reconciliation |
+| **Stale copy** | Backup or replica holds valid yet outdated data | Versions, sequences, reliable timestamps, checkpoints |
+| **Intentional tampering** | Attacker modifies both file and adjacent checksum | HMAC/digital signature and trusted source controls |
 
-Một tệp có thể **đủ số byte, đúng cú pháp, đúng checksum do chính nó tự công bố nhưng vẫn sai nghiệp vụ**. Nếu ứng dụng không biết loại lỗi cần phát hiện, việc thêm “checksum” có thể tạo cảm giác an toàn không có căn cứ.
+A file can have the **exact byte count, valid syntax, and matching self-declared checksum yet still be wrong for the business**. Without knowing which failure modes to guard against, adding a "checksum" can create false confidence.
 
-### Ba trục kiểm tra
+### Three Verification Axes
 
-1. **Độ dài:** dữ liệu có đúng số byte, số bản ghi hay giới hạn kích thước mà hợp đồng yêu cầu?
-2. **Định dạng:** bytes có thể được giải mã và diễn giải theo loại nội dung, phiên bản schema cùng giới hạn cho phép?
-3. **Checksum/hash:** chuỗi bytes có khớp một giá trị kiểm tra được tính từ nguồn hoặc mốc đã tin cậy?
+1. **Length:** does the data match expected byte counts, record counts, or contracted size bounds?
+2. **Format:** can the bytes be decoded and parsed according to content type, schema version, and bounds?
+3. **Checksum/hash:** does the byte sequence match a verification digest computed from a trusted source or checkpoint?
 
-Bên trên ba trục này còn có **xác thực nguồn gốc** và **kiểm tra nghiệp vụ**. Cần xác định rõ ranh giới trách nhiệm của từng lớp.
+Above these three axes sit **origin authentication** and **business validation**. Define clear responsibility boundaries for each layer.
 
-## 2. Độ dài: phải ghi rõ đang đếm đơn vị nào
+## 2. Length: Always Specify Which Unit Is Being Counted
 
-Trong Java, một chuỗi có nhiều cách đo kích thước:
+In Java, a string has several ways to measure size:
 
-- `String.length()` đếm **đơn vị mã UTF-16** (*code units*), không phải số ký tự mà người dùng nhìn thấy.
-- `codePointCount(...)` đếm **Unicode code points**, vẫn không luôn tương đương số grapheme/ký tự hiển thị.
-- `text.getBytes(StandardCharsets.UTF_8).length` đếm **số byte sau khi mã hóa UTF-8**.
-- `Files.size(path)` trả về **kích thước tệp theo byte** của tệp hiện tại, không mặc định chứng minh nội dung là đúng.
+- `String.length()` counts **UTF-16 code units**, not user-perceived characters.
+- `codePointCount(...)` counts **Unicode code points**, still not always matching grapheme clusters/display characters.
+- `text.getBytes(StandardCharsets.UTF_8).length` counts **bytes after UTF-8 encoding**.
+- `Files.size(path)` returns **current file byte size**, which does not prove content is valid.
 
-Ví dụ:
+Example:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -57,8 +57,8 @@ import java.nio.charset.StandardCharsets;
 public class LengthExample {
     public static void main(String[] args) {
         String plain = "A";
-        String accented = "\u00E1";           // á: một code point
-        String emoji = "\uD83D\uDE0A";         // 😊: một code point, hai UTF-16 units
+        String accented = "\u00E1";           // á: one code point
+        String emoji = "\uD83D\uDE0A";         // 😊: one code point, two UTF-16 units
 
         System.out.println(plain.length());   // 1
         System.out.println(accented.length()); // 1
@@ -71,51 +71,51 @@ public class LengthExample {
 }
 ```
 
-Hai chuỗi hiển thị gần như giống nhau cũng có thể có biểu diễn Unicode khác nhau:
+Two visually indistinguishable strings can also have different Unicode byte sequences:
 
-- `"\u00E9"`: ký tự `é` dạng dựng sẵn; **2 byte** trong UTF-8.
-- `"e\u0301"`: chữ `e` và dấu sắc kết hợp; **3 byte** trong UTF-8.
+- `"\u00E9"`: precomposed `é`; **2 bytes** in UTF-8.
+- `"e\u0301"`: letter `e` + combining acute accent; **3 bytes** in UTF-8.
 
-Cả hai có thể trông giống nhau trong giao diện nhưng tạo checksum khác nhau. Nếu bài toán yêu cầu so khớp **byte gốc**, tuyệt đối không tự chuẩn hóa Unicode hoặc thay đổi xuống dòng trước khi tính hash. Nếu bài toán cần kiểm tra **giá trị văn bản đã chuẩn hóa**, hợp đồng phải nêu rõ thuật toán chuẩn hóa, phiên bản quy tắc và thời điểm áp dụng.
+Both may look identical in the UI yet produce different checksums. If the problem requires matching **raw original bytes**, never normalize Unicode or alter line endings before hashing. If the problem checks **normalized text values**, the contract must specify the exact normalization algorithm, rule version, and when it runs.
 
-### Độ dài khai báo không phải nguồn chân lý duy nhất
+### Declared Length Is Not the Sole Source of Truth
 
-HTTP `Content-Length`, trường `size` trong manifest hoặc metadata của object storage đều có thể hữu ích, nhưng:
+HTTP `Content-Length`, a manifest `size` field, or object storage metadata are useful, yet:
 
-- Header có thể bị thiếu, sai, hoặc đại diện kích thước **trên đường truyền** thay vì kích thước sau khi giải nén/chuyển đổi.
-- Một bên gửi không đáng tin cậy có thể khai báo kích thước tùy ý.
-- Kích thước tệp hoặc object đúng **không chứng minh từng byte đều đúng**.
-- Độ dài sau giải nén có thể lớn hơn nhiều lần độ dài dữ liệu nén.
+- Headers may be omitted, wrong, or reflect **wire-transfer compressed size** rather than post-decompression size.
+- Untrusted senders can declare arbitrary sizes.
+- Exact byte count **does not prove every byte is intact**.
+- Decompressed length can be orders of magnitude larger than compressed length.
 
-Khi nhận dữ liệu, hãy đo **số byte thực nhận** ngay tại ranh giới đã định, từ chối vượt giới hạn sớm và so với kỳ vọng nếu có. Khi parse, còn cần giới hạn **độ dài của trường**, **số bản ghi**, **độ sâu lồng nhau**, **số phần tử** và **kích thước sau giải nén**.
+When receiving data, measure **actual bytes read** right at the boundary, fail fast when limits are exceeded, and compare against expected sizes when available. While parsing, also bound **field lengths**, **record counts**, **nesting depth**, **element counts**, and **decompressed size**.
 
-Ví dụ, 5 MiB JSON có thể có hàng triệu phần tử nhỏ hoặc độ sâu lồng nhau rất lớn; giới hạn tổng byte chỉ kiểm soát một phần chi phí xử lý.
+For instance, 5 MiB of JSON can hold millions of tiny elements or extreme nesting; capping total bytes controls only part of processing cost.
 
-### Khi nào độ dài là bằng chứng mạnh?
+### When Is Length Strong Evidence?
 
-Nếu manifest đáng tin cậy nói object phải có đúng 1.024.000 byte, bản tải về chỉ có 1.000.000 byte thì đã đủ kết luận **không đúng bản mong đợi**. Nhưng nếu bản tải về cũng có 1.024.000 byte, vẫn cần hash/format để phát hiện thay đổi giữ nguyên kích thước. Độ dài là lớp kiểm tra **rẻ và hữu ích**, không phải bằng chứng toàn vẹn trọn vẹn.
+If a trusted manifest says an object must be exactly 1,024,000 bytes and a download returns 1,000,000 bytes, that alone proves **it is not the expected artifact**. Yet if the download also measures 1,024,000 bytes, hashes and format checks are still needed to catch same-size modifications. Length is a **cheap, useful first filter**, never complete proof of integrity.
 
-## 3. Định dạng: đúng phần mở đầu chưa chắc đúng toàn bộ
+## 3. Format: A Valid Header Does Not Mean a Valid Whole
 
-Định dạng mô tả quy tắc diễn giải một chuỗi byte thành dữ liệu có cấu trúc. Kiểm tra định dạng thường gồm nhiều tầng:
+A format defines rules for interpreting bytes into structured data. Format verification typically has multiple layers:
 
-| Tầng | Ví dụ | Giới hạn |
+| Layer | Example | Limitation |
 | --- | --- | --- |
-| **Tên tệp/MIME được khai báo** | `photo.png`, `Content-Type: image/png` | Dễ bị khai báo sai; không chứng minh bytes là PNG |
-| **Magic bytes / signature** | PNG bắt đầu bằng 8 byte đặc trưng | Chỉ xác nhận dấu hiệu nhận diện; phần còn lại có thể hỏng |
-| **Cú pháp cấu trúc** | JSON parse thành công; PNG có chunk theo quy tắc | Không chứng minh schema hoặc nội dung đúng nghiệp vụ |
-| **Schema và phiên bản** | JSON có `orderId`, `items` đúng kiểu; CSV đúng số cột | Không chứng minh tổng tiền, quan hệ hay quyền truy cập hợp lệ |
-| **Bất biến nghiệp vụ** | Số tiền không âm; tổng dòng bằng tổng đơn | Không chứng minh đây là dữ liệu do đúng người gửi hoặc là phiên bản mới nhất |
+| **Declared filename / MIME** | `photo.png`, `Content-Type: image/png` | Easily spoofed; does not prove bytes are PNG |
+| **Magic bytes / signature** | PNG starts with 8 signature bytes | Only checks leading identifier; remainder can be corrupt |
+| **Structural syntax** | JSON parses; PNG chunks obey format rules | Does not prove schema or business correctness |
+| **Schema and version** | JSON has typed `orderId`, `items`; CSV has expected columns | Does not prove totals, relationships, or permissions |
+| **Business invariants** | Non-negative money; line sum equals order total | Does not prove trusted sender or latest version |
 
-### Ví dụ với PNG
+### PNG Example
 
-PNG có một **signature 8 byte** ở đầu tệp. Nhưng tệp chỉ chứa signature đó **không phải ảnh PNG hợp lệ**. Một bộ kiểm tra nghiêm túc phải dùng parser/decoder có khả năng xác minh cấu trúc chunk, kích thước, CRC nội bộ và dữ liệu ảnh theo định dạng; đồng thời giới hạn số pixel, bộ nhớ và thời gian xử lý. CRC của từng chunk PNG là một cơ chế kiểm tra lỗi định dạng, không phải xác thực người gửi.
+PNG carries an **8-byte signature** at the start of the file. A file holding only that signature **is not a valid PNG image**. Serious validation uses a parser/decoder verifying chunk layout, lengths, internal CRCs, and pixel data per format rules—while bounding pixel dimensions, memory, and processing time. PNG per-chunk CRCs detect format-level corruption, not sender authenticity.
 
-Tệp tải lên tự xưng là JPEG, PNG hoặc ZIP phải được kiểm tra bằng **nội dung thực tế** và **các quy tắc định dạng cụ thể**, ngoài tên và MIME. Định dạng được parse thành công cũng không có nghĩa nội dung an toàn để đưa vào quy trình nghiệp vụ khác.
+Uploads claiming to be JPEG, PNG, or ZIP must be validated by **actual content** and **format-specific rules**, beyond filenames and MIME headers. Successful parsing also does not imply content is safe for downstream business flows.
 
-### Ví dụ với JSON
+### JSON Example
 
-Đây là JSON hợp lệ về cú pháp:
+This is syntactically valid JSON:
 
 ```json
 {
@@ -125,100 +125,100 @@ Tệp tải lên tự xưng là JPEG, PNG hoặc ZIP phải được kiểm tra 
 }
 ```
 
-Parser JSON sẽ chấp nhận chuỗi này. Nhưng schema có thể yêu cầu `amount` là số thập phân không âm, và nghiệp vụ có thể yêu cầu đơn phải có ít nhất một dòng hàng. Chỉ kiểm tra mở/đóng ngoặc hoặc “parse không lỗi” sẽ bỏ sót.
+A JSON parser accepts it. Yet the schema may demand a non-negative decimal `amount`, and business rules may require at least one item. Checking balanced braces or "parses without syntax error" misses those bugs.
 
-Với JSON, xác định:
+For JSON, enforce:
 
-1. Bộ mã (thường UTF-8), chính sách xử lý byte không hợp lệ và giới hạn kích thước.
-2. Parser chuẩn có kiểm soát **độ sâu**, **số phần tử** và **kiểu dữ liệu**; không coi regex là JSON parser.
-3. Schema version, trường bắt buộc/tùy chọn, cách xử lý field lạ, giá trị `null` và số nguyên lớn.
-4. Bất biến giữa các field, quyền truy cập và tham chiếu tới những đối tượng đang tồn tại.
-5. Quy tắc serialization/canonicalization nếu cần ký hoặc so sánh hash của **biểu diễn logic** thay vì raw bytes.
+1. Encoding (typically UTF-8), strict invalid-byte handling, and byte limits.
+2. A standard parser with bounded **depth**, **element counts**, and **types**; never use regex as a JSON parser.
+3. Schema version, required/optional fields, unknown-field rules, `null` handling, and large integers.
+4. Cross-field invariants, access rights, and existence of referenced entities.
+5. Serialization/canonicalization rules if signing or hashing **logical content** instead of raw bytes.
 
-### Ví dụ với CSV và dữ liệu văn bản
+### CSV and Text Data Examples
 
-Đếm ký tự dấu phẩy trên mỗi dòng là cách kiểm tra sai: giá trị CSV có thể chứa dấu phẩy hoặc xuống dòng bên trong field được đặt trong dấu nháy. Cần dùng CSV parser đúng dialect, ghi rõ dấu phân tách, quote/escape, newline, charset, thứ tự header, số cột, định dạng ngày/giờ và số thập phân theo locale.
+Counting commas per line is a broken check: CSV values can contain commas or newlines inside quoted fields. Use a CSV parser configured with an explicit dialect specifying delimiter, quote/escape characters, newlines, charset, header order, column count, date/time formats, and locale-independent decimals.
 
-Với văn bản UTF-8, có thể dùng decoder được cấu hình **báo lỗi** khi gặp chuỗi byte sai. Một decoder thay ký tự lỗi bằng `�` có thể làm mất dấu vết hỏng trước khi kiểm tra checksum của *văn bản đã chuyển đổi*.
+For UTF-8 text, configure decoders to **report errors** on invalid byte sequences. Decoders that silently substitute `` can erase evidence of corruption before any downstream text checksum runs.
 
-### Định dạng nén và tài nguyên
+### Compressed Formats and Resources
 
-Một tệp ZIP nhỏ có thể giải nén ra lượng dữ liệu rất lớn; tên entry có thể chứa đường dẫn không hợp lệ để ghi ra ngoài thư mục đích. Vì vậy parser phải giới hạn **tổng byte giải nén, số entry, độ sâu lồng nhau** và kiểm tra đường dẫn. Kiểm tra hash đúng của tệp nén chỉ chứng minh bytes khớp, không chứng minh rằng tệp an toàn để xử lý.
+A tiny ZIP archive can decompress into huge output; entry names can carry path traversal sequences escaping the target folder. Parsers must bound **total decompressed bytes, entry counts, and nesting depth**, and validate entry paths. A valid hash on a compressed archive proves only matching bytes—not that the archive is safe to extract.
 
-## 4. Checksum, hash, MAC và chữ ký số khác nhau thế nào?
+## 4. Checksums, Hashes, MACs, and Digital Signatures
 
-**Checksum** là giá trị được tính từ nội dung để giúp kiểm tra thay đổi. Tên “checksum” đôi khi được dùng rộng cho CRC hoặc hash; khi ghi hợp đồng kỹ thuật, cần nêu **thuật toán cụ thể**.
+A **checksum** is a value computed from content to help detect changes. While "checksum" is sometimes used loosely for CRCs or hashes, technical contracts must state **the exact algorithm**.
 
-| Cơ chế | Mục tiêu chủ yếu | Đặc tính và giới hạn |
+| Mechanism | Primary Goal | Properties and Limits |
 | --- | --- | --- |
-| **CRC32/CRC32C** | Phát hiện lỗi truyền/lưu trữ ngẫu nhiên nhanh | Kích thước nhỏ, tính nhanh; có va chạm và **không** chống kẻ tấn công sửa dữ liệu có chủ đích |
-| **SHA-256** | Dấu vân tay mạnh của chuỗi byte, đối chiếu nội dung giữa các nơi | Xác suất va chạm cực thấp với dữ liệu thông thường; **không tự xác thực người gửi** nếu attacker sửa được cả hash |
-| **HMAC-SHA-256** | Kiểm tra tính toàn vẹn và nguồn gốc dưới một bí mật chung | Chỉ có ý nghĩa nếu khóa bí mật an toàn và phía xác minh tin cậy; cần quản lý/luân chuyển khóa |
-| **Chữ ký số** | Xác thực nội dung theo khóa riêng và kiểm tra bằng khóa công khai | Cần quản lý khóa, danh tính, thuật toán, phạm vi chữ ký và chính sách tin cậy |
-| **Checksum nội bộ của database/filesystem** | Phát hiện hỏng trang dữ liệu/block theo cơ chế engine | Không thay thế checksum ứng dụng, đối soát logic, backup và khôi phục |
+| **CRC32 / CRC32C** | Fast detection of accidental transit/storage bit errors | Small, very fast; collisions occur and **does not** stop intentional tampering |
+| **SHA-256** | Strong byte fingerprint for cross-checking content | Extremely low collision risk for normal data; **does not authenticate sender** if attacker can update the hash |
+| **HMAC-SHA-256** | Verifies integrity and origin under a shared secret key | Useful only if secret key stays safe and verifier trusts it; needs key rotation |
+| **Digital signature** | Authenticates content via private key, verified by public key | Requires key management, identity trust, algorithm/scope rules |
+| **DB / filesystem internal checksums** | Engine-level detection of page/block corruption | Does not replace app checksums, logic reconciliation, backups, or restores |
 
-Về mặt phát hiện lỗi không chủ ý, SHA-256 thường phù hợp để kiểm tra tệp lớn hoặc gói dữ liệu trao đổi. CRC32C có ích khi hệ thống đã có giao thức hoặc storage sử dụng nó để phát hiện hỏng khối nhanh. Không đánh đồng việc CRC không trùng với bằng chứng có ai đó cố ý sửa dữ liệu.
+For catching accidental corruption, SHA-256 suits large files and transferred packages well. CRC32C helps where storage or wire protocols use it for fast block checks. Never equate a matching CRC with proof that nobody tampered with data.
 
-### Cần một “giá trị kỳ vọng” đáng tin cậy
+### You Need a Trusted "Expected Value"
 
-Giả sử tệp đã hỏng và hệ thống **tính SHA-256 trên tệp hỏng**, rồi lưu kết quả cạnh tệp đó. Lần sau hash vẫn khớp. Điều này chỉ xác nhận **tệp không thay đổi kể từ khi giá trị hash mới được ghi**, không chứng minh tệp đúng với nguồn ban đầu.
+Suppose a file corrupts and the system **computes SHA-256 on the corrupted file**, storing that digest next to it. Next time, the hash still matches. That proves only that **the file has not changed since that new hash was written**, not that it matches the original source.
 
-Để phát hiện hỏng trong đường đi, cần so kết quả với giá trị được tính từ **bản nguồn đã xác minh** hoặc manifest có thể tin cậy, được truyền/lưu theo quy trình quản lý nguồn độc lập thích hợp.
+To detect transit or storage corruption, compare against a digest computed from a **verified source** or a trusted manifest transmitted/stored under independent integrity controls.
 
-Trường hợp kẻ tấn công có thể sửa **cả payload và hash**: SHA-256 không ngăn họ tự tính một hash mới. Hãy dùng HMAC, chữ ký số hoặc một kênh/phân quyền bảo vệ manifest tương ứng với mô hình đe dọa.
+Where an attacker can alter **both payload and hash**, SHA-256 will not stop them from computing a matching hash. Use HMAC, digital signatures, or separate authorization protecting the manifest per your threat model.
 
-### Checksum có phạm vi rõ ràng
+### Checksums Have Explicit Scopes
 
-Các hệ thống có thể tính hash trên:
+Systems may hash:
 
-- **Byte gốc trước nén** hay **byte đã nén**.
-- **Plaintext trước mã hóa** hay **ciphertext sau mã hóa**.
-- **Một chunk** hay **toàn bộ object**.
-- **Một thông điệp JSON với đúng thứ tự byte** hay **dữ liệu logic được canonicalize**.
+- **Original uncompressed bytes** vs. **compressed bytes**.
+- **Plaintext before encryption** vs. **ciphertext after encryption**.
+- **Individual chunks** vs. **whole object**.
+- **Raw JSON bytes with fixed spacing** vs. **canonicalized logical data**.
 
-Những giá trị này thường **khác nhau dù thông tin hiển thị tương tự**. Manifest nên ghi rõ thuật toán, phạm vi bytes, encoding, compression, phiên bản và quy tắc ghép chunk. Không so SHA-256 của plaintext với SHA-256 ciphertext để rồi kết luận dữ liệu hỏng.
+These hashes **differ even when displayed info looks identical**. Manifests must specify algorithm, byte scope, encoding, compression, version, and chunk assembly rules. Never compare plaintext SHA-256 against ciphertext SHA-256 and conclude the file is corrupted.
 
-Đặc biệt, **ETag của object storage không phải lúc nào cũng là MD5**, nhất là với multipart upload, mã hóa hoặc những cách tạo object đặc thù. Nếu cần kiểm chứng SHA-256 đầu cuối, sử dụng metadata checksum có ngữ nghĩa đã được nhà cung cấp xác nhận hoặc tự lưu giá trị SHA-256 rõ ràng.
+Specifically, **object storage ETag is not always MD5**, especially for multipart uploads, server-side encryption, or custom object creation. For end-to-end SHA-256 verification, use provider checksum metadata with documented semantics or store explicit SHA-256 yourself.
 
-## 5. Thiết kế kiểm tra đầu cuối tại các ranh giới dữ liệu
+## 5. Designing End-to-End Checks at Data Boundaries
 
-Một luồng nhận và lưu dữ liệu có thể gồm:
+An ingestion pipeline can follow this flow:
 
 ```mermaid
 flowchart TD
-    A["Nguồn cung cấp payload và manifest"] --> B["Giới hạn tổng byte khi nhận"]
-    B --> C["Ghi vào vùng staging theo luồng"]
-    C --> D{"Đủ byte và khớp checksum?"}
-    D -->|Không| X["Từ chối, xóa staging, ghi nhận lý do"]
-    D -->|Có| E["Kiểm tra magic, parse định dạng đầy đủ"]
-    E --> F{"Schema và bất biến hợp lệ?"}
-    F -->|Không| X
-    F -->|Có| G["Công bố object và metadata phiên bản"]
-    G --> H["Đọc lại / đối soát / backup verification"]
+    A["Source provides payload and manifest"] --> B["Cap total bytes while reading"]
+    B --> C["Stream into staging area"]
+    C --> D{"Exact byte count and checksum match?"}
+    D -->|No| X["Reject, clean staging, record reason"]
+    D -->|Yes| E["Check magic bytes, parse full format"]
+    E --> F{"Valid schema and invariants?"}
+    F -->|No| X
+    F -->|Yes| G["Publish object and versioned metadata"]
+    G --> H["Read back / reconcile / verify backups"]
 ```
 
-**Trình tự có ý nghĩa:**
+**Why order matters:**
 
-1. **Xác định hợp đồng đầu vào:** ID, schema version, định dạng, số byte kỳ vọng, thuật toán hash, nguồn của manifest và chính sách kích thước.
-2. **Nhận theo stream:** kiểm soát kích thước *trong khi đọc*; không đợi đến lúc chất đầy RAM hoặc ổ đĩa mới phát hiện vượt giới hạn.
-3. **Ghi staging:** chưa cho nghiệp vụ khác đọc tệp chưa qua xác minh.
-4. **Đối chiếu bytes đã lưu ở staging:** độ dài và checksum phải khớp đúng phạm vi đã thỏa thuận.
-5. **Xác minh định dạng:** kiểm tra signature rồi parse cấu trúc đầy đủ dưới giới hạn tài nguyên; với JSON/CSV tiếp tục kiểm tra schema và nghiệp vụ.
-6. **Công bố dữ liệu và metadata:** dùng chiến lược publication phù hợp với kho lưu trữ; chống đua tranh phiên bản, tránh người đọc thấy bản ghi “đã sẵn sàng” khi object còn dở.
-7. **Đọc lại và kiểm toán định kỳ:** xác minh theo hash kỳ vọng đã lưu, checksum của backup, đối soát và cảnh báo sai lệch.
+1. **Establish input contract:** ID, schema version, format, expected bytes, hash algorithm, manifest provenance, size bounds.
+2. **Stream on ingest:** enforce bounds *while reading*; never wait until RAM or disk fills up to notice oversize payloads.
+3. **Stage first:** keep unverified files invisible to business consumers.
+4. **Verify staged bytes:** length and checksum must match across the exact agreed scope.
+5. **Verify format:** check signatures then run full structural parsing under resource bounds; for JSON/CSV, validate schema and business rules.
+6. **Publish data and metadata:** use store-appropriate publication strategies; guard against version races and never mark a record "available" while the object is incomplete.
+7. **Read back and audit periodically:** verify against stored expected digests, backup checksums, reconciliation, and mismatch alerts.
 
-Nếu metadata nằm trong SQL database còn payload ở object storage, hai hệ thống **không tự động có transaction ACID chung**. Một thiết kế thường là trạng thái `UPLOADING → VERIFIED → AVAILABLE`, kết hợp staging, retry và dọn các object bị bỏ lại. Không đánh dấu `AVAILABLE` trước khi object đã kiểm tra và truy cập được theo hợp đồng.
+When metadata lives in SQL and payloads live in object storage, the two systems **do not automatically share an ACID transaction**. A common pattern is states `UPLOADING → VERIFIED → AVAILABLE`, paired with staging, retries, and cleanup of abandoned objects. Never transition to `AVAILABLE` before the object passes verification and is readable per contract.
 
-## 6. Ví dụ Java: nhận tệp có giới hạn, so SHA-256 và kiểm tra dấu PNG
+## 6. Java Example: Bounded Receive, SHA-256 Verification, and PNG Signature Check
 
-Ví dụ dưới đây dùng Java 17 và thư viện chuẩn để thể hiện **khâu nhận bytes**, kiểm tra độ dài, checksum và signature; phần xác minh cấu trúc PNG đầy đủ phải thực hiện thêm bằng decoder phù hợp trước khi công bố trong ứng dụng thật.
+This Java 17 standard-library example illustrates **byte reception**, length checking, checksum verification, and signature inspection; full PNG structural decoding under resource bounds must still follow before publishing in production.
 
-Giả định:
+Assumptions:
 
-- `storageDir` là thư mục **tin cậy, đã tồn tại**, ứng dụng kiểm soát quyền ghi và không để người dùng tùy ý thay đổi đường dẫn.
-- `expectedBytes` và `expectedSha256` đến từ manifest đã được xác thực hoặc một quy trình có định nghĩa nguồn kỳ vọng.
-- Mỗi bản ghi dùng tên tệp do hệ thống sinh ra, không lấy trực tiếp filename do người dùng gửi.
-- Ví dụ từ chối khi filesystem không hỗ trợ `ATOMIC_MOVE`; không tự suy ra đổi tên nguyên tử đồng nghĩa đã `fsync` bền vững trước mất điện.
+- `storageDir` is a **trusted, pre-existing directory** whose write permissions are controlled by the application, never altered by users.
+- `expectedBytes` and `expectedSha256` come from an authenticated manifest or verified source process.
+- Each stored file uses a server-generated filename, never raw user-supplied filenames.
+- The snippet rejects if the filesystem lacks `ATOMIC_MOVE`; do not assume atomic rename equals `fsync` durability across power loss.
 
 ```java
 import java.io.IOException;
@@ -258,7 +258,7 @@ public final class VerifiedPngReceiver {
         Path staged = Files.createTempFile(storageDir, "incoming-", ".part");
 
         try {
-            // Nhận theo luồng và kiểm soát giới hạn trước mỗi lần ghi.
+            // Stream in and enforce limits before every write.
             long received = 0;
             try (OutputStream sink = Files.newOutputStream(staged)) {
                 byte[] buffer = new byte[8192];
@@ -280,8 +280,8 @@ public final class VerifiedPngReceiver {
                 throw new IOException("Unexpected byte length");
             }
 
-            // Hash lại các byte trong tệp staging, tránh phụ thuộc vào
-            // hash đã tính trên luồng đầu vào trước khi ghi.
+            // Re-hash staged file bytes rather than relying solely on
+            // a hash computed on the incoming stream before disk write.
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
             byte[] prefix = new byte[PNG_SIGNATURE.length];
             int prefixCount = 0;
@@ -308,8 +308,8 @@ public final class VerifiedPngReceiver {
                 throw new IOException("SHA-256 mismatch");
             }
 
-            // Bắt buộc thêm bước parse PNG đầy đủ, giới hạn tài nguyên,
-            // kiểm tra schema/metadata nghiệp vụ trước khi publish thực tế.
+            // Must still run full PNG parsing, resource bounds,
+            // and schema/business metadata checks before actual publication.
             Path target = storageDir.resolve(UUID.randomUUID() + ".png");
             return Files.move(staged, target, StandardCopyOption.ATOMIC_MOVE);
         } finally {
@@ -319,43 +319,43 @@ public final class VerifiedPngReceiver {
 }
 ```
 
-**Giới hạn quan trọng của mã minh họa:**
+**Important limitations of this snippet:**
 
-- `source` là stream do tầng gọi sở hữu, ví dụ servlet xử lý việc đóng kết nối. Không dùng ví dụ này để cho phép upload không xác thực hoặc đường dẫn do client chỉ định.
-- Kết quả SHA-256 chỉ kiểm chứng nội dung so với `expectedSha256`. Nếu phía gửi không đáng tin cung cấp cả tệp lẫn hash, việc khớp hash **không xác thực nguồn gốc hay độ đúng nghiệp vụ**.
-- Kiểm tra signature PNG chỉ nhận diện phần đầu; cần một decoder kiểm tra nội dung và giới hạn pixel/chi phí trước khi coi là ảnh hợp lệ.
-- `ATOMIC_MOVE` chỉ liên quan tính nguyên tử của thao tác chuyển tên theo filesystem. Bảo đảm sau mất điện còn liên quan flush/fsync, metadata thư mục, volume và cơ chế lưu trữ.
-- Đối với storage directory có quyền ghi chung với tiến trình không tin cậy, có thêm rủi ro thay thế tệp giữa lúc kiểm tra và công bố (TOCTOU). Thiết kế production phải kiểm soát quyền và đường đi tới đối tượng đã kiểm chứng.
-- Nếu cần upload **rất lớn**, dùng một protocol đa phần với checksum cho từng phần và cho toàn bộ object; cần xác minh thứ tự, độ dài tổng và cách ghép, không chỉ cộng hay nối các checksum con.
+- `source` ownership belongs to the caller (e.g., servlet manages closing connections). Do not expose this directly to unauthenticated uploads or user-chosen paths.
+- SHA-256 matches content against `expectedSha256`. If an untrusted sender supplies both file and hash, a match **does not authenticate origin or business validity**.
+- Checking PNG signature only verifies leading bytes; a full decoder bounding pixel counts and cost is needed before treating the file as a valid image.
+- `ATOMIC_MOVE` only governs filesystem rename atomicity. Power-loss durability also involves flush/fsync, directory metadata, volume behavior, and storage guarantees.
+- If untrusted processes share write access to the storage directory, a TOCTOU swap risk exists between checking and publishing. Production designs must isolate permissions along the verified path.
+- For **very large** uploads, use a multipart protocol with per-part and whole-object checksums, verifying ordering, total size, and assembly—never simply adding or concatenating part checksums unless using a documented compound/Merkle scheme.
 
-Mã trên chủ yếu minh họa **đường nhận dữ liệu có ràng buộc**. Logic nghiệp vụ phải có trạng thái đối tượng chưa công bố, parser nội dung hoàn chỉnh, xử lý retry và transaction metadata phù hợp.
+This code primarily demonstrates a **bounded ingestion path**. Business logic still needs unpublished staging states, full content parsing, retry handling, and metadata transactions.
 
-## 7. Checksum theo chunk, file lớn và đồng bộ nhiều lần
+## 7. Per-Chunk Checksums, Large Files, and Multi-Pass Sync
 
-Với object lớn, gửi một lần có thể thất bại giữa chừng. Truyền theo chunk hỗ trợ retry từng phần, nhưng cần kiểm tra:
+For large objects, single-shot transfers fail midway. Chunked transfer supports per-part retries, provided checks cover:
 
-| Trường trong manifest | Vai trò |
+| Manifest Field | Role |
 | --- | --- |
-| `objectId`, `version` | Xác định chính xác object và phiên bản cần lắp |
-| `totalBytes` | Kiểm tra độ dài toàn bộ sau khi ghép |
-| `chunkIndex`, `chunkOffset` | Kiểm tra thứ tự và vị trí byte của từng phần |
-| `chunkLength` | Chống cắt ngắn/thừa byte ở một chunk |
-| `chunkChecksum` | Phát hiện nội dung chunk bị thay đổi |
-| `wholeObjectSha256` | Kiểm tra bytes sau khi ghép **toàn bộ object** |
-| `algorithm` và `hashScope` | Nêu thuật toán và đối tượng được hash |
-| `schemaVersion` | Giải thích cách parse dữ liệu sau khi ghép |
+| `objectId`, `version` | Pinpoints exact object and version being assembled |
+| `totalBytes` | Verifies final assembled length |
+| `chunkIndex`, `chunkOffset` | Verifies part ordering and byte placement |
+| `chunkLength` | Catches truncation or extra bytes in any chunk |
+| `chunkChecksum` | Detects byte corruption inside a chunk |
+| `wholeObjectSha256` | Verifies assembled bytes across **the entire object** |
+| `algorithm` and `hashScope` | States exact hash algorithm and byte scope |
+| `schemaVersion` | Explains how to parse the assembled payload |
 
-Cần tránh ba ngộ nhận:
+Avoid three common pitfalls:
 
-1. **Các chunk đều đúng không chứng minh object đúng thứ tự.** Phải kiểm tra offset, index, số chunk và đủ toàn bộ khoảng byte, không trùng/thiếu phần.
-2. **Nối các chuỗi checksum chunk không bằng SHA-256 của object.** Để kiểm tra SHA-256 toàn bộ, phải hash đúng toàn bộ byte sau khi ghép (trừ khi giao thức công bố một thuật toán Merkle/compound checksum riêng với quy tắc xác minh rõ ràng).
-3. **Upload thành công không có nghĩa đã bền vững sau thảm họa.** Cần kiểm tra quy tắc commit/object visibility, replication, backup và khả năng restore của kho lưu trữ cụ thể.
+1. **Every chunk passing does not prove the object is in the right order.** Verify offsets, indexes, chunk count, and complete gap-free byte coverage.
+2. **Concatenating chunk checksums does not equal whole-object SHA-256.** Compute whole-object SHA-256 over the full assembled bytes (unless the protocol specifies a documented Merkle/compound verification algorithm).
+3. **Upload success does not equal disaster durability.** Verify storage commit/visibility semantics, replication, backups, and restore capability.
 
-Nếu cache/CDN, replica hoặc object storage có nhiều phiên bản, ghi lại `objectVersion`/`ETag` theo ngữ nghĩa của nhà cung cấp và đối chiếu **đúng phiên bản**. Hai bản có cùng nội dung nhưng metadata khác nhau không nhất thiết là lỗi; một bản cũ có hash hợp lệ lại vẫn có thể là **stale data** so với yêu cầu đọc hiện tại.
+When caches/CDNs, replicas, or versioned object stores exist, record provider `objectVersion`/`ETag` and verify **the exact version**. Two copies with intact bytes can differ in version; an older copy with a valid hash can still be **stale data** relative to current read requirements.
 
-## 8. Lưu metadata kiểm tra trong database như thế nào?
+## 8. Storing Verification Metadata in the Database
 
-Có thể lưu payload ở object storage và manifest trong database quan hệ. Ví dụ PostgreSQL:
+You can store payloads in object storage and manifests in a relational database. PostgreSQL example:
 
 ```sql
 CREATE TABLE stored_object_manifest (
@@ -373,27 +373,27 @@ CREATE TABLE stored_object_manifest (
 );
 ```
 
-Bảng này chỉ giới hạn **cấu trúc metadata**:
+This table constrains only **metadata structure**:
 
-- `CHECK (sha256_hex ~ ...)` xác nhận hash được viết thành 64 ký tự hex thường hợp lệ, **không tự tính SHA-256 trên payload**.
-- `size_bytes` là kích thước được **ghi nhận**, không tự chứng minh object thật có bấy nhiêu byte.
-- `state` cần được thay đổi theo quy trình có kiểm tra, tránh đánh dấu `AVAILABLE` trước khi object có thể đọc đúng phiên bản.
-- Nếu object storage và database không chia sẻ transaction, phải có cơ chế xử lý trường hợp object đã lưu nhưng transaction metadata thất bại, hoặc metadata tồn tại nhưng object bị thiếu.
+- `CHECK (sha256_hex ~ ...)` checks 64 lowercase hex digits, **it does not compute SHA-256 over the payload**.
+- `size_bytes` is the **recorded** size, not automatic proof of actual object size.
+- `state` transitions must follow verified workflows, never marking `AVAILABLE` before the exact object version is readable.
+- When object storage and the database lack shared transactions, handle cases where the object wrote while metadata failed, or metadata exists while the object is missing.
 
-Nếu lưu payload trực tiếp trong cột `BYTEA`, DB có thể kiểm tra độ dài bằng `octet_length(payload)` và có thể lưu hash do ứng dụng tính. Tuy nhiên, hash do ứng dụng tính trong cùng lần ghi chỉ phát hiện thay đổi **sau khi tạo mốc hash**; không xác nhận bản ghi ban đầu đã đúng nghĩa vụ nghiệp vụ. Cơ chế checksum trang của DB, nếu có và được bật, cũng bảo vệ tầng lưu trữ riêng, không thay thế kiểm tra toàn vẹn cấp ứng dụng.
+If storing payloads directly in `BYTEA`, the DB can check `octet_length(payload)` and store app-computed hashes. However, a hash computed at write time only catches changes **after that hash was recorded**; it does not prove initial business validity. Database page checksums, when enabled, protect storage blocks at the engine level and do not replace app-level integrity, logic reconciliation, backups, or restores.
 
-### Chọn nơi giữ giá trị kỳ vọng
+### Where to Keep Expected Digests
 
-- Đối với **truyền một tệp**, dùng manifest từ nguồn đã xác thực hoặc được bảo vệ riêng; kiểm tra ngay sau khi nhận.
-- Đối với **lưu lâu dài**, giữ hash và version gắn với bản dữ liệu đã xác minh; kiểm tra lại khi đọc và qua các chu kỳ scrub/backup.
-- Đối với **threat model có người sửa dữ liệu**, bảo vệ manifest bằng quyền độc lập hoặc xác thực bằng HMAC/chữ ký số; hash đặt cạnh object dưới cùng quyền sửa có giới hạn giá trị.
-- Đối với **backup**, lưu dấu kiểm tra và kết quả restore, nhưng vẫn cần kiểm tra tính mở được, dữ liệu nghiệp vụ và quan hệ giữa các kho.
+- For **single-file transfers**, read manifests from authenticated or independently protected channels and verify immediately upon receipt.
+- For **long-term storage**, bind hashes and versions to verified data and re-verify on reads and during scrub/backup cycles.
+- Under **tampering threat models**, protect manifests with separate privileges or HMAC/signatures; hashes stored alongside objects under the same write privilege offer limited protection.
+- For **backups**, record verification digests and restore outcomes, while still testing openability, business records, and cross-store consistency.
 
-Hash có thể dùng như một khóa nhận diện **nội dung byte** trong hệ thống content-addressed storage, nhưng phải tách khỏi danh tính đối tượng nghiệp vụ: hai ảnh giống từng byte có cùng hash nhưng vẫn có thể thuộc hai bản ghi, hai chủ sở hữu hoặc hai phiên bản khác nhau.
+Hashes can serve as keys for **raw byte identity** in content-addressed storage, yet must stay distinct from business entity identity: two byte-identical images share a hash while still belonging to separate records, owners, or versions.
 
-## 9. Kiểm tra trong suốt vòng đời dữ liệu
+## 9. Verification Across the Entire Data Lifecycle
 
-Việc kiểm tra chỉ ở API upload là chưa đủ. Dữ liệu có thể đi qua nhiều bước:
+Checking only at the upload endpoint is insufficient. Data passes through many stages:
 
 ```text
 Upload (raw bytes)
@@ -407,17 +407,17 @@ Upload (raw bytes)
     → replay / import
 ```
 
-Mỗi bước có thể **biến đổi có chủ đích** hoặc làm hỏng dữ liệu. Do đó cần xác định **đối tượng nào đang được so sánh**.
+Each stage can **intentionally transform** or accidentally corrupt data. Always define **which artifact is being compared**.
 
-### Dữ liệu đã biến đổi thì hash phải được tính lại theo hợp đồng
+### Transformed Data Needs Recomputed Hashes Under Contract
 
-Ví dụ, ứng dụng nhận JSON:
+For example, an app receives JSON:
 
 ```json
 {"amount":"19.90","currency":"USD"}
 ```
 
-Một serializer khác có thể xuất:
+Another serializer emits:
 
 ```json
 {
@@ -426,69 +426,69 @@ Một serializer khác có thể xuất:
 }
 ```
 
-Hai biểu diễn có thể tương đương về một số trường nghiệp vụ nhưng **SHA-256 của raw bytes khác nhau**. Nếu muốn đối chiếu payload thô, dùng hash của bản gốc. Nếu muốn đối chiếu **nội dung logic**, phải có bộ quy tắc canonicalization được định nghĩa trước: encoding, Unicode normalization, thứ tự khóa, cách biểu diễn số, xử lý `null`, ký tự xuống dòng và phiên bản schema. Không tự giả định “parse rồi serialize lại” giữ nguyên hash.
+Both represent equivalent business fields, yet **their raw-byte SHA-256 hashes differ**. To verify raw payloads, hash original bytes. To compare **logical content**, define a strict canonicalization specification covering encoding, Unicode normalization, key ordering, number formatting, `null` handling, newlines, and schema version. Never assume "parse and re-serialize" preserves raw hashes.
 
-Khi nén/mã hóa cũng vậy: lưu lại `sha256Plaintext` và/hoặc `sha256Ciphertext` cùng mô tả thuật toán và phạm vi. Chỉ giải mã và xác minh ở những nơi có quyền; không ghi plaintext hoặc khóa bí mật vào log.
+The same holds for compression and encryption: record `sha256Plaintext` and/or `sha256Ciphertext` with explicit algorithm and scope descriptions. Decrypt and verify only where authorized; never log plaintext or secret keys.
 
-### Xác minh sau backup và restore
+### Post-Backup and Post-Restore Verification
 
-- **Backup job thành công** chỉ nói công cụ đã hoàn tất thao tác theo kết quả của nó. Không chứng minh có đủ mọi object, cấu trúc và mốc dữ liệu cần phục hồi.
-- Kiểm tra checksum từng backup/object giúp tìm lỗi truyền hoặc lưu, nhưng vẫn cần **restore thử** và kiểm tra parser/schema/bất biến nghiệp vụ.
-- Khi phát hiện hash không khớp, không tự “sửa” bằng cách ghi hash mới từ dữ liệu nghi hỏng. Cần xác định nguồn có thẩm quyền, phục hồi từ bản tốt và ghi nguyên nhân.
-- Dùng version và checkpoint để phân biệt **bản hợp lệ nhưng cũ** với **bản bị sửa sai**.
+- **Backup job succeeded** only reports that the backup tool finished without failing its own checks. It does not prove every object, structure, and recovery point is usable.
+- Backup/object checksums catch transit or storage corruption, yet **test restores** plus parser/schema/business invariant checks remain essential.
+- On hash mismatch, never "fix" it by recomputing the hash from suspect bytes. Identify the authoritative source, restore from a verified copy, and record root cause.
+- Use versions and checkpoints to distinguish **valid-but-stale copies** from **corrupted copies**.
 
-Ví dụ một object được khôi phục đúng 100% byte của phiên bản `v4` nhưng hệ thống cần `v6`: checksum v4 khớp không đồng nghĩa đã đáp ứng mục tiêu RPO hay hợp đồng read-after-write.
+For instance, an object restored 100% byte-identical to version `v4` when the system needed `v6` has a matching v4 checksum yet fails RPO or read-after-write guarantees.
 
-### Quan sát và điều tra
+### Observability and Investigation
 
-Log và metric nên ghi:
+Logs and metrics should capture:
 
-- `objectId`, `version`, `schemaVersion` và nguồn nhận.
-- Kích thước kỳ vọng/thực nhận, thuật toán và phạm vi hash.
-- Loại lỗi: `LENGTH_MISMATCH`, `INVALID_ENCODING`, `FORMAT_INVALID`, `SCHEMA_INVALID`, `DIGEST_MISMATCH`, `STALE_VERSION`.
-- Mốc kiểm tra, thời gian xử lý, số lần retry, số object trong staging/quarantine, tuổi object chưa hoàn tất.
-- Kết quả khôi phục/đối soát và nguồn bản sao dùng để sửa.
+- `objectId`, `version`, `schemaVersion`, and ingestion source.
+- Expected vs. actual sizes, hash algorithm, and hash scope.
+- Error categories: `LENGTH_MISMATCH`, `INVALID_ENCODING`, `FORMAT_INVALID`, `SCHEMA_INVALID`, `DIGEST_MISMATCH`, `STALE_VERSION`.
+- Verification timestamps, processing duration, retry counts, quarantine/staging counts, and age of incomplete objects.
+- Restore/reconciliation outcomes and source copy used for recovery.
 
-Không ghi toàn bộ payload, mã xác thực, khóa bí mật, dữ liệu cá nhân hoặc thông tin thanh toán vào log chỉ để gỡ lỗi checksum. Hash của nội dung cũng có thể tiết lộ thông tin về dữ liệu có không gian đoán nhỏ; cần cân nhắc khi công khai.
+Never dump entire payloads, auth tokens, secret keys, personal data, or payment credentials into logs just to debug checksums. Content hashes can also leak information about low-entropy inputs; handle exposure carefully.
 
-## 10. Bảng lựa chọn kiểm tra theo tình huống
+## 10. Verification Selection Guide by Scenario
 
-| Dữ liệu | Kiểm tra độ dài | Kiểm tra định dạng | Kiểm tra checksum/hash | Kiểm tra bổ sung |
+| Data Type | Length Check | Format Check | Checksum / Hash Check | Additional Checks |
 | --- | --- | --- | --- | --- |
-| Ảnh PNG tải lên | Giới hạn byte và tổng pixel sau giải mã | Signature + decoder/chunk validation | SHA-256 so với manifest khi có nguồn kỳ vọng | Quyền tải lên, xử lý metadata, chống tải tài nguyên quá mức |
-| JSON đơn hàng | Giới hạn byte, độ sâu và số mục | UTF-8 nghiêm ngặt, JSON parser, schema version | Hash nếu cần phát hiện thay đổi trên đường truyền/lưu trữ | Tổng tiền, khóa định danh, uniqueness, quyền |
-| CSV nhập kho | Kích thước tệp, số dòng/giá trị giới hạn | CSV parser theo dialect, charset, số cột | SHA-256 cho tệp nguồn | Kiểm tra tổng số, mã SKU, đối soát trước commit |
-| Object lớn upload đa phần | Tổng byte và từng phần | Loại nội dung/parser phù hợp | Checksum từng chunk **và** toàn object | Thứ tự, offset, version, retry idempotent |
-| Database backup | Kích thước bản backup và log chain | Đúng loại backup/phiên bản engine | Checksum backup theo hợp đồng công cụ | Restore thử, constraint, dữ liệu nghiệp vụ, RPO/RTO |
-| Tệp cấu hình quan trọng | Giới hạn byte và số mục | Parser, schema, version | Hash hoặc chữ ký theo mô hình tin cậy | Bảo vệ quyền, kiểm tra giá trị và rollback |
-| Bản sao dữ liệu trên replica | Số lượng/chunk và watermark | Schema/serialization | Hash/CRC cho phát hiện thay đổi không mong đợi | Kiểm tra version, độ trễ replication và đối soát |
+| Uploaded PNG image | Byte cap and post-decode total pixels | Signature + full decoder/chunk validation | SHA-256 against manifest when expected source exists | Upload permissions, metadata stripping, resource caps |
+| Order JSON | Byte limit, depth, and element count | Strict UTF-8, JSON parser, schema version | Hash if transit/storage tamper detection is needed | Totals, entity IDs, uniqueness, authorization |
+| Warehouse CSV import | File size, row/field limits | Dialect CSV parser, charset, column count | SHA-256 for source file | Sum checks, SKUs, pre-commit reconciliation |
+| Multipart large object | Total bytes and per-part lengths | Format parser appropriate to content | Per-chunk **and** whole-object checksums | Part order, offsets, version, idempotent retries |
+| Database backup | Backup size and log chain | Engine type/version match | Tool-contracted backup checksum | Test restore, constraints, business rows, RPO/RTO |
+| Critical config file | Byte and entry limits | Parser, schema, version | Hash or signature per trust model | Access control, value validation, rollback |
+| Replica data copy | Row/chunk counts and watermarks | Schema/serialization | Hash/CRC to detect unexpected drift | Version check, replication lag, reconciliation |
 
-Không phải tình huống nào cũng cần cả SHA-256 và CRC32C nếu chúng kiểm tra cùng một phạm vi không mang lại ích lợi bổ sung đáng kể. Chọn thuật toán dựa vào mục tiêu, chuẩn đang dùng, chi phí tính toán, khả năng đối chiếu độc lập và mô hình lỗi.
+You do not always need both SHA-256 and CRC32C if they cover the exact same scope without meaningful added benefit. Choose algorithms based on goals, existing standards, CPU cost, independent verifiability, and failure models.
 
-## 11. Kiểm thử lỗi theo ma trận thay vì chỉ dùng dữ liệu hợp lệ
+## 11. Matrix-Based Fault Testing Instead of Happy-Path Only
 
-Với một pipeline nhận object, có thể lập bộ kiểm thử sau:
+For an object ingestion pipeline, build a test matrix like:
 
-| Ca kiểm thử | Thao tác gây lỗi có kiểm soát | Kết quả mong đợi |
+| Test Case | Controlled Fault Injection | Expected Outcome |
 | --- | --- | --- |
-| **Payload hợp lệ** | Gửi đúng tệp, độ dài, hash, schema | `AVAILABLE` chỉ sau khi kiểm tra đủ |
-| **Thiếu byte** | Cắt phần cuối tệp | Từ chối do length/hash/format; không công bố |
-| **Thừa byte** | Thêm vài byte cuối | Từ chối theo length hoặc format |
-| **Đổi byte, giữ nguyên size** | Lật một byte và giữ độ dài | SHA-256 mismatch; length có thể vẫn khớp |
-| **Đổi cả tệp và hash trong yêu cầu không tin cậy** | Gửi payload khác với digest mới tính | Không coi hash khớp là xác thực; cần kiểm tra nguồn gốc và nghiệp vụ |
-| **Sai signature** | Đổi 8 byte đầu PNG | Format/signature invalid |
-| **Đúng signature nhưng tệp hỏng** | Chỉ giữ header PNG hoặc làm hỏng chunk | Parser đầy đủ phải từ chối dù signature đúng |
-| **Sai UTF-8** | Đưa byte UTF-8 không hợp lệ | Decoder strict trả lỗi, không âm thầm thay ký tự |
-| **JSON đúng cú pháp, sai schema** | Đổi `amount` từ số thập phân hợp lệ sang object | Schema validation thất bại |
-| **Cạn tài nguyên** | Dữ liệu nén nhỏ nhưng giải nén rất lớn | Dừng theo giới hạn output/pixel/độ sâu |
-| **Chunk đảo thứ tự** | Gửi các chunk đủ số byte nhưng sai offset | Từ chối thứ tự/offset hoặc SHA-256 toàn object không khớp |
-| **Retry upload** | Gửi lại cùng object version sau timeout | Không tạo hai bản ghi công bố hoặc ghi đè phiên bản mới |
-| **Bản sao cũ** | Tải một object có hash hợp lệ nhưng version cũ | Nhận biết stale version, không đánh đồng với corruption |
-| **Restore từ bản tốt** | Đổi byte ở bản chính, phục hồi từ backup đã xác minh | Hash/version và dữ liệu nghiệp vụ khớp sau restore |
+| **Valid payload** | Exact file, length, hash, schema | `AVAILABLE` only after all checks pass |
+| **Missing bytes** | Truncate tail of file | Rejected by length/hash/format; never published |
+| **Extra bytes** | Append trailing bytes | Rejected by length or format |
+| **Bit flip, same size** | Flip one byte preserving length | SHA-256 mismatch; length check may still pass |
+| **Untrusted file + matching self-hash** | Send altered payload with recomputed digest | Matching hash does not authenticate; origin/business checks apply |
+| **Invalid signature** | Corrupt first 8 PNG bytes | Format/signature error |
+| **Valid signature, corrupt body** | Keep PNG header only or corrupt chunks | Full parser rejects despite valid signature |
+| **Invalid UTF-8** | Inject malformed UTF-8 bytes | Strict decoder fails; no silent character substitution |
+| **Valid JSON syntax, bad schema** | Change `amount` from valid decimal to object | Schema validation fails |
+| **Resource exhaustion** | Small compressed payload expanding huge | Aborts at output/pixel/depth bounds |
+| **Out-of-order chunks** | Send chunks totaling right bytes at wrong offsets | Rejects order/offset or whole-object SHA-256 mismatch |
+| **Upload retry** | Resend same object version after timeout | No duplicate published records or clobbered newer versions |
+| **Stale copy** | Download valid-hash older version | Detected as stale version, not conflated with corruption |
+| **Restore from good copy** | Corrupt primary bytes, restore from verified backup | Post-restore hash/version and business data match |
 
-**Tiêu chí đạt** không nên chỉ là “mã kiểm tra đã chạy và không ném exception”. Cần xác minh dữ liệu bị lỗi **không được chuyển vào trạng thái sử dụng**, lỗi có mã chẩn đoán phù hợp, tệp staging được xử lý, có thể retry hoặc phục hồi, và bản hợp lệ vẫn đọc lại đúng byte.
+**Acceptance criteria** should never be merely "validation ran without crashing." Verify faulty data **never enters active use**, produces clear diagnostic codes, cleans up staging, supports retry or recovery, and leaves valid data byte-exact on read-back.
 
-### Ví dụ một hợp đồng kiểm tra
+### Sample Verification Contract
 
 ```yaml
 dataset: product-import
@@ -519,36 +519,36 @@ recovery:
   - reconciliation_by_record_id
 ```
 
-Những thông số chỉ là ví dụ. Giá trị thật phải phù hợp với nguồn dữ liệu, mô hình truy cập và giới hạn tài nguyên. Nếu dữ liệu qua bước chuẩn hóa, cần bổ sung hash/phương thức xác minh cho **biểu diễn sau chuyển đổi** ở một trường riêng, không ghi đè dấu vân tay của raw bytes.
+These parameters are illustrative. Real values must match data sources, access models, and resource bounds. If data undergoes normalization, record hashes/checks for the **post-transformation representation** in a separate field without overwriting the raw-byte fingerprint.
 
-## 12. Bài tập suy luận và thực hành
+## 12. Reasoning and Practice Exercises
 
-**Bài tập 1 — byte hay ký tự?** Một API giới hạn tên hiển thị 100 ký tự và đồng thời giới hạn tối đa 256 byte UTF-8 khi lưu. Tại sao `String.length() <= 100` chưa đủ để quyết định độ dài byte? Tại sao chỉ giới hạn byte cũng chưa mô tả đầy đủ độ dài hiển thị?
+**Exercise 1 — Bytes vs. characters?** An API limits display names to 100 characters and also caps storage at 256 UTF-8 bytes. Why is `String.length() <= 100` insufficient to bound byte length? Why does bounding bytes alone fail to describe display length?
 
-*Gợi ý:* `String.length()` đếm UTF-16 code units; Unicode code point và grapheme có thể khác. Tính số byte trên chuỗi **đã chọn quy tắc chuẩn hóa/mã hóa** và xác định rõ độ dài hiển thị muốn giới hạn.
+*Hint:* `String.length()` counts UTF-16 code units; Unicode code points and graphemes can differ. Measure bytes after applying **chosen normalization/encoding rules**, and explicitly define which display unit is capped.
 
-**Bài tập 2 — đổi một byte.** Manifest đáng tin cậy có `size=1048576` và SHA-256 của object. Một bit trong payload bị lật, không có byte nào thêm/bớt. Kiểm tra độ dài có phát hiện không? SHA-256 có ý nghĩa gì ở đây?
+**Exercise 2 — Single-byte flip.** A trusted manifest states `size=1048576` and object SHA-256. One bit flips inside the payload with zero bytes added or removed. Will length checks catch it? What does SHA-256 tell you here?
 
-*Gợi ý:* Size vẫn khớp, nhưng SHA-256 của bytes đã thay đổi gần như chắc chắn khác với digest kỳ vọng; phải so với digest của bản nguồn đã tin cậy.
+*Hint:* Length still matches, while SHA-256 changes and almost certainly mismatches the expected digest; compare against the digest from a trusted source.
 
-**Bài tập 3 — đúng signature chưa đủ.** Tệp upload có 8 byte signature PNG chính xác, nhưng thiếu phần lớn các chunk nội dung. Chỉ xác minh signature rồi đánh dấu ảnh hợp lệ có đúng không?
+**Exercise 3 — Header signature is not enough.** An upload has the exact 8-byte PNG signature yet is missing most content chunks. Is verifying the signature and marking the image valid acceptable?
 
-*Gợi ý:* Không. Signature nhận diện loại; phải dùng parser/decoder kiểm tra cấu trúc và giới hạn tài nguyên. Checksum độc lập từ nguồn cũng có thể phát hiện cắt ngắn nếu manifest đáng tin cậy.
+*Hint:* No. Signatures identify type; run a parser/decoder checking structure and resource limits. Independent source checksums also catch truncation when manifests are trusted.
 
-**Bài tập 4 — JSON cùng ý nghĩa khác bytes.** Hai JSON có các cặp khóa–giá trị giống nhau nhưng thứ tự khóa và khoảng trắng khác. Có nên kỳ vọng SHA-256 raw bytes bằng nhau không? Nếu muốn so nội dung logic, cần thay đổi hợp đồng thế nào?
+**Exercise 4 — Same JSON meaning, different bytes.** Two JSON payloads share key-value pairs with different key orders and whitespace. Should raw-byte SHA-256 match? To compare logical content, how must the contract change?
 
-*Gợi ý:* Hash raw bytes khác. Cần chọn phép chuẩn hóa/canonicalization rõ ràng và tính hash trên biểu diễn chuẩn đã thống nhất, hoặc so dữ liệu đã parse theo schema.
+*Hint:* Raw-byte hashes differ. Define a strict canonicalization step before hashing, or compare schema-parsed logical values.
 
-**Bài tập 5 — hash không phải chữ ký.** Một người gửi có thể sửa cả tệp và giá trị `sha256` trong request. Việc ứng dụng tính lại và thấy hash khớp chứng minh điều gì? Làm thế nào để xác thực nguồn?
+**Exercise 5 — A hash is not a signature.** A sender can modify both the file and the `sha256` field in a request. What does recomputing and seeing a match prove? How do you authenticate the source?
 
-*Gợi ý:* Chứng minh khớp với giá trị **do cùng người gửi khai báo**, chưa chứng minh người gửi được phép hay tệp không bị giả mạo. Sử dụng manifest đã xác thực, HMAC/chữ ký số hoặc cơ chế tin cậy khác theo mô hình đe dọa.
+*Hint:* It proves consistency with the digest **the same sender claimed**, not authorization or lack of tampering. Use authenticated manifests, HMACs/digital signatures, or appropriate trust controls per threat model.
 
-**Bài tập 6 — backup và dữ liệu cũ.** Restore hoàn chỉnh bản backup v5, checksum hợp lệ, nhưng API đã xác nhận dữ liệu v6 trước thảm họa. Đủ căn cứ khẳng định đã đáp ứng yêu cầu khôi phục chưa?
+**Exercise 6 — Backups and stale data.** You restore a complete v5 backup with valid checksums, yet the API had acknowledged v6 data prior to the disaster. Is recovery complete?
 
-*Gợi ý:* Chưa. Phải kiểm tra mốc phiên bản, RPO, tính toàn vẹn nghiệp vụ và các hệ thống liên quan; hash đúng cho v5 không thay thế được v6.
+*Hint:* No. Check version milestones, RPO, business integrity, and related systems; a valid v5 hash does not replace v6.
 
-**Thực hành có kiểm soát:** Tạo một tệp PNG hoặc CSV hợp lệ trong môi trường thử nghiệm; ghi lại raw byte length và SHA-256 từ bản nguồn. Thử các thay đổi: cắt cuối tệp, thêm byte, đảo một byte, đổi charset, giữ header nhưng làm hỏng phần nội dung, gửi lại cùng version. Lập bảng chứa **kích thước trước/sau, kết quả parse, hash trước/sau, bước phát hiện, hành động từ chối hoặc phục hồi**. Sau đó lưu một bản tốt vào kho có backup và xác minh lại SHA-256 sau restore.
+**Controlled Lab:** Create a valid PNG or CSV file in a test environment; record its raw byte length and source SHA-256. Inject faults: truncate the tail, append bytes, flip one byte, switch charset, keep the header while corrupting the body, and replay an older version. Build a table showing **pre/post byte size, parse outcome, pre/post hash, detection stage, and rejection or recovery action**. Then store a clean copy in a backed-up store and re-verify SHA-256 after restore.
 
-## Ghi nhớ
+## Remember
 
-**Độ dài phát hiện thiếu/thừa byte; định dạng giải thích bytes có hợp lệ theo cấu trúc hay không; checksum/hash đối chiếu xem bytes có còn giống mốc kỳ vọng.** Không phép nào trong ba phép tự chứng minh đầy đủ tính đúng nghiệp vụ hoặc danh tính người gửi. Để lưu trữ dữ liệu đáng tin cậy trong ứng dụng Java, hãy kiểm tra tại các ranh giới nhận–ghi–đọc–khôi phục, xử lý theo luồng dưới giới hạn tài nguyên, lưu rõ thuật toán và phạm vi hash, bảo vệ nguồn checksum kỳ vọng, cùng kiểm tra schema, version, transaction và đối soát thực tế.
+**Length detects missing/extra bytes; format explains whether bytes obey structural rules; checksums/hashes compare bytes against an expected checkpoint.** None of the three alone proves business correctness or sender identity. For reliable persistence in Java applications, verify at ingest–write–read–restore boundaries, stream within resource limits, record explicit hash algorithms and scopes, protect expected checksums, and pair with schema, versioning, transactions, and real reconciliation.

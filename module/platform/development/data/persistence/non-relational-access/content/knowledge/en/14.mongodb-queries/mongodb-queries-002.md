@@ -1,25 +1,25 @@
-# Truy vấn trường lồng nhau và phần tử mảng
+# Querying Nested Fields and Array Elements
 
-## 1. Mục tiêu: tìm đúng dữ liệu trong document có cấu trúc
+## 1. Goal: Finding the Right Data in Structured Documents
 
-MongoDB lưu dữ liệu dưới dạng BSON document. Một đơn hàng có thể chứa document lồng nhau cho địa chỉ giao hàng, danh sách `items` cho từng dòng sản phẩm và mảng `tags` cho các đặc tính. Trong Java, việc tìm đơn theo `tenantId` hoặc `status` khá trực tiếp; phần dễ sai là **truy vấn một trường nằm trong document lồng nhau hoặc xác định các điều kiện phải đúng trên cùng một phần tử mảng**.
+MongoDB stores data as BSON documents. An order can contain a nested document for the shipping address, an `items` list for individual product lines, and a `tags` array for attributes. In Java, finding orders by `tenantId` or `status` is straightforward; the error-prone part is **querying a field inside a nested document or specifying conditions that must hold on the same array element**.
 
-Ví dụ nghiệp vụ: “Tìm các đơn của cửa hàng `shop-vn` có ít nhất **một dòng hàng** mang SKU `BOOK-02` và số lượng từ 3 trở lên.” Nếu viết hai điều kiện theo dot notation mà không hiểu cách MongoDB xử lý mảng, truy vấn có thể trả **đơn sai**, vì SKU và số lượng nằm ở hai dòng hàng khác nhau.
+Business example: "Find orders for store `shop-vn` that have at least **one order line** with SKU `BOOK-02` and quantity 3 or more." If you write two conditions with dot notation without understanding how MongoDB handles arrays, the query can return **wrong orders**, because the SKU and the quantity reside in two different line items.
 
-Bài thuộc chương **Truy vấn MongoDB** của module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**: thực hành cách ứng dụng Java truy cập kho NoSQL qua driver và lựa chọn thiết kế truy vấn, chỉ mục, độ nhất quán và xử lý lỗi. Trọng tâm của bài này là **dot notation, toán tử truy vấn mảng, `$elemMatch`, projection, aggregation và multikey index** trong MongoDB; các công nghệ Redis, Cassandra và Neo4j chỉ là bối cảnh so sánh, không phải cú pháp thay thế cho MongoDB.
+This lesson belongs to the **MongoDB Queries** chapter of the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module: practicing how Java applications access NoSQL stores through drivers and make design choices around queries, indexes, consistency, and error handling. The focus here is **dot notation, array query operators, `$elemMatch`, projections, aggregation, and multikey indexes** in MongoDB; Redis, Cassandra, and Neo4j serve only as comparative context, not as substitute syntax for MongoDB.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Viết truy vấn tới trường lồng nhau và giải thích chính xác cách so khớp khi gặp mảng.
-2. Phân biệt **điều kiện trên các phần tử bất kỳ** với **nhiều điều kiện trên cùng một phần tử**.
-3. Dùng `$elemMatch`, `$in`, `$all`, `$size`, `$exists` và các toán tử phù hợp mà không đổi sai ý nghĩa nghiệp vụ.
-4. Trả về trường cần thiết bằng projection và chỉ lấy các phần tử mảng khớp khi đó là yêu cầu thật.
-5. Viết các truy vấn tương ứng bằng MongoDB Java synchronous driver với BSON filters, projections, indexes.
-6. Thiết kế và kiểm tra multikey index, phân tích `explain("executionStats")`, phân trang và kiểm thử document biên.
+1. Write queries against nested fields and explain accurately how matching behaves when arrays are encountered.
+2. Distinguish **conditions across any elements** from **multiple conditions on the same element**.
+3. Use `$elemMatch`, `$in`, `$all`, `$size`, `$exists`, and related operators without inadvertently altering business meaning.
+4. Return needed fields via projections and return only matching array elements when genuinely required.
+5. Write the corresponding queries using the MongoDB Java synchronous driver with BSON filters, projections, and indexes.
+6. Design and inspect multikey indexes, analyze `explain("executionStats")`, paginate, and test edge-case documents.
 
-## 2. Dữ liệu mẫu và quy tắc ánh xạ
+## 2. Sample Data and Mapping Rules
 
-Một collection `orders` có document như sau (dùng MongoDB Shell; `ISODate` là giá trị kiểu Date, không phải chuỗi thông thường):
+An `orders` collection contains documents as follows (using MongoDB Shell; `ISODate` is a Date-typed value, not a plain string):
 
 ```javascript
 db.orders.insertMany([
@@ -92,9 +92,9 @@ db.orders.insertMany([
 ]);
 ```
 
-Các document không bắt buộc có cùng trường. `ORD-1003` không có `customer`; trường `items` là một mảng document, `tags` là mảng scalar. Việc thiếu trường là một trường hợp cần kiểm thử, không nên tự coi là lỗi driver.
+Documents are not required to have the exact same fields. `ORD-1003` has no `customer`; `items` is an array of documents, and `tags` is an array of scalars. Missing fields are a case to test for, not something to assume is a driver bug.
 
-Để so sánh kết quả của các truy vấn, có thể chạy:
+To compare query results, you can run:
 
 ```javascript
 db.orders.find(
@@ -103,23 +103,23 @@ db.orders.find(
 );
 ```
 
-Projection trên chỉ chọn các trường; nó **không làm mỗi phần tử trong `items` phải thỏa bộ lọc nào**. Chúng ta sẽ phân biệt rõ việc **lọc document** với việc **lọc phần tử của mảng được trả về**.
+This projection only selects fields; it **does not require every element in `items` to satisfy a filter**. We will clearly distinguish **filtering documents** from **filtering returned array elements**.
 
-### 2.1. Các loại giá trị trong BSON
+### 2.1. Value Types in BSON
 
-MongoDB phân biệt các kiểu BSON, ví dụ chuỗi `"4"` khác số `4`, giá trị `Date` khác chuỗi ISO và ObjectId khác chuỗi ký tự biểu diễn của ObjectId. Truy vấn từ Java nên truyền đúng kiểu BSON cho dữ liệu được lưu:
+MongoDB distinguishes BSON types—for example, the string `"4"` differs from the number `4`, a `Date` value differs from an ISO string, and an `ObjectId` differs from the string representation of an ObjectId. Queries from Java should pass the exact BSON type of the stored data:
 
-- `new Date(...)` hoặc codec được cấu hình nếu trường là BSON Date.
-- Số lượng nên lưu và so sánh bằng kiểu số nhất quán.
-- ID cần dùng đúng kiểu `String`, `ObjectId` hoặc UUID mapping đã lựa chọn.
-- Trường ngày/timezone cần có quy ước chuyển từ `Instant` của Java.
-- Không tự coi một path bị thiếu và một path có `null` là hoàn toàn tương đương.
+- `new Date(...)` or a configured codec if the field is a BSON Date.
+- Quantities should be stored and compared using a consistent numeric type.
+- IDs must use the exact chosen `String`, `ObjectId`, or UUID mapping.
+- Date/timezone fields need a convention for converting from Java `Instant`.
+- Do not assume a missing path and a `null` path are completely equivalent.
 
-Kiểu dữ liệu không nhất quán sẽ làm kết quả truy vấn và khả năng sử dụng chỉ mục khó dự đoán, dù cú pháp trông giống nhau.
+Inconsistent data types make query results and index usage unpredictable, even when the syntax looks right.
 
-## 3. Dot notation: đi qua document lồng nhau bằng đường dẫn
+## 3. Dot Notation: Traversing Nested Documents by Path
 
-Khi document có trường:
+When a document has the field:
 
 ```javascript
 {
@@ -132,7 +132,7 @@ Khi document có trường:
 }
 ```
 
-truy vấn đúng trên trường lồng nhau là:
+the right query on the nested field is:
 
 ```javascript
 db.orders.find({
@@ -141,11 +141,11 @@ db.orders.find({
 });
 ```
 
-Kết quả trên dữ liệu mẫu là `ORD-1001` và `ORD-1003`. Dấu chấm `.` chỉ đường dẫn vào cấp lồng nhau; tên trường có dấu chấm phải đặt trong dấu nháy trong JavaScript object literal.
+On the sample dataset, this returns `ORD-1001` and `ORD-1003`. The dot `.` navigates into nested levels; field names containing dots must be quoted in JavaScript object literals.
 
-### 3.1. So khớp trường con khác so khớp cả embedded document
+### 3.1. Matching Subfields vs. Matching an Entire Embedded Document
 
-Câu sau yêu cầu trường `shipping.address` có một document phù hợp với giá trị được chỉ định:
+The following asks for `shipping.address` to have a document matching the specified value:
 
 ```javascript
 db.orders.find({
@@ -156,7 +156,7 @@ db.orders.find({
 });
 ```
 
-Với phép equality trực tiếp trên embedded document, **hình dạng và thứ tự trường** của document có thể ảnh hưởng đến việc so khớp; các trường phụ, thiếu trường hoặc khác thứ tự có thể khiến truy vấn không match. Vì vậy, nếu nghiệp vụ chỉ cần điều kiện về hai trường con, cách rõ ràng hơn là:
+With direct equality on an embedded document, **shape and field order** of the document can affect matching; extra fields, missing fields, or different field ordering can prevent a match. Therefore, if business logic only requires conditions on two subfields, a clearer approach is:
 
 ```javascript
 db.orders.find({
@@ -165,11 +165,11 @@ db.orders.find({
 });
 ```
 
-Đối tượng `shipping.address` có thể còn các trường khác như `postalCode` mà truy vấn vẫn match. Tuy nhiên, nếu các giá trị nằm trong **một mảng embedded documents** thay vì một document đơn lẻ, nhiều điều kiện dot notation có quy tắc khác; phần sau sẽ xử lý.
+The `shipping.address` object can still contain other fields like `postalCode` and the query will still match. However, if the values reside inside **an array of embedded documents** rather than a single document, multiple dot-notation conditions follow different rules; the next section covers this.
 
-### 3.2. Kết hợp toán tử so sánh và logic
+### 3.2. Combining Comparison and Logical Operators
 
-Tìm đơn đã thanh toán, giao tới Hà Nội, tạo sau một mốc thời gian:
+Find paid orders shipping to Hà Nội created after a given timestamp:
 
 ```javascript
 db.orders.find({
@@ -180,7 +180,7 @@ db.orders.find({
 });
 ```
 
-Các điều kiện cấp cao trong object query mặc định có ý nghĩa AND. Nếu muốn điều kiện OR, dùng `$or` với từng nhánh:
+Top-level conditions in a query object imply AND by default. If you want an OR condition, use `$or` with individual branches:
 
 ```javascript
 db.orders.find({
@@ -192,11 +192,11 @@ db.orders.find({
 });
 ```
 
-Dù query có chỉ mục tốt, vẫn phải giữ điều kiện phân quyền như `tenantId` hoặc khóa chủ sở hữu ở **mọi nhánh truy vấn có thể thực thi**. Không được coi bộ lọc đến từ HTTP request là đã đáng tin nếu chưa đối chiếu với principal được xác thực.
+Even with a good index, authorization conditions like `tenantId` or an owner key must be kept in **every executable query branch**. Never treat filters arriving from an HTTP request as trustworthy without verifying against the authenticated principal.
 
-## 4. Dot notation trên mảng: một điều kiện có thể match bất kỳ phần tử nào
+## 4. Dot Notation on Arrays: A Single Condition Can Match Any Element
 
-Trường `items` không phải document đơn mà là một **mảng document**:
+`items` is not a single document but an **array of documents**:
 
 ```javascript
 items: [
@@ -205,7 +205,7 @@ items: [
 ]
 ```
 
-MongoDB cho phép:
+MongoDB allows:
 
 ```javascript
 db.orders.find({
@@ -213,9 +213,9 @@ db.orders.find({
 });
 ```
 
-Điều kiện này match document nếu **có ít nhất một phần tử phù hợp** trong mảng `items` chứa trường con `sku = "BOOK-02"`. Trên bộ mẫu, cả bốn đơn có một dòng hàng `BOOK-02`; muốn giới hạn tenant, thêm `tenantId: "shop-vn"`.
+This condition matches a document if **at least one qualifying element** in the `items` array has the subfield `sku = "BOOK-02"`. In the sample dataset, all four orders have a `BOOK-02` line; to restrict by tenant, add `tenantId: "shop-vn"`.
 
-Tương tự:
+Similarly:
 
 ```javascript
 db.orders.find({
@@ -223,11 +223,11 @@ db.orders.find({
 });
 ```
 
-Một đơn match nếu có ít nhất một phần tử mảng có `quantity >= 3`. Trong bộ mẫu, `ORD-1001`, `ORD-1002` và `ORD-1004` match.
+An order matches if at least one array element has `quantity >= 3`. In the sample dataset, `ORD-1001`, `ORD-1002`, and `ORD-1004` match.
 
-### 4.1. Cạm bẫy lớn: hai điều kiện có thể match hai phần tử khác nhau
+### 4.1. The Major Pitfall: Two Conditions Can Match Two Different Elements
 
-Xét truy vấn:
+Consider the query:
 
 ```javascript
 db.orders.find({
@@ -237,24 +237,24 @@ db.orders.find({
 });
 ```
 
-Nó có vẻ hỏi “đơn nào có BOOK-02 với số lượng ít nhất 3?”. Nhưng đây **không phải ý nghĩa được bảo đảm**. MongoDB có thể tìm:
+It looks like it is asking "which orders have BOOK-02 with quantity at least 3?" But that is **not the guaranteed meaning**. MongoDB can match:
 
-- Một phần tử bất kỳ có `sku = "BOOK-02"`.
-- Một phần tử **khác** có `quantity >= 3`.
+- Any element with `sku = "BOOK-02"`.
+- A **different** element with `quantity >= 3`.
 
-Trong `ORD-1001`, `BOOK-02` có số lượng 1, còn `PEN-01` có số lượng 5. Truy vấn trên **vẫn match ORD-1001**. Nó cũng match `ORD-1002` vì BOOK-02 có quantity 4. Trong khi đó, nghiệp vụ chỉ muốn `ORD-1002`.
+In `ORD-1001`, `BOOK-02` has quantity 1, while `PEN-01` has quantity 5. The query above **still matches ORD-1001**. It also matches `ORD-1002` because BOOK-02 has quantity 4. Meanwhile, the business requirement only wants `ORD-1002`.
 
-Đây là khác biệt cơ bản giữa:
+This is the fundamental difference between:
 
-> “Có phần tử đáp ứng A, và có phần tử đáp ứng B”  
-> với  
-> “Có **cùng một phần tử** đáp ứng cả A và B”.
+> "There exists an element satisfying A, and there exists an element satisfying B"  
+> versus  
+> "There exists **the same element** satisfying both A and B".
 
-Nếu chuyển nhầm từ một điều kiện thành hai điều kiện độc lập, ứng dụng có thể đưa ra quyết định sai về tồn kho, chiết khấu, phí vận chuyển hoặc kiểm tra đơn hàng.
+Mistakenly turning one per-element condition into two independent conditions can cause the application to make wrong decisions on inventory, discounts, shipping fees, or order audits.
 
-## 5. `$elemMatch`: buộc các điều kiện thuộc cùng phần tử mảng
+## 5. `$elemMatch`: Binding Conditions to the Same Array Element
 
-Dùng `$elemMatch` khi cần ít nhất một phần tử mảng thỏa **tập điều kiện cùng lúc**:
+Use `$elemMatch` when at least one array element must satisfy **a set of conditions simultaneously**:
 
 ```javascript
 db.orders.find({
@@ -268,28 +268,28 @@ db.orders.find({
 });
 ```
 
-Trên dữ liệu mẫu, chỉ `ORD-1002` match. MongoDB yêu cầu tồn tại một phần tử của `items` mà cả `sku` và `quantity` đều đúng.
+On the sample data, only `ORD-1002` matches. MongoDB requires the existence of a single element in `items` where both `sku` and `quantity` hold.
 
-### 5.1. Bảng sự khác biệt trên dữ liệu mẫu
+### 5.1. Comparison Table on Sample Data
 
-| Đơn | Nội dung `items` liên quan | Dot notation độc lập | `$elemMatch` cùng phần tử |
+| Order | Relevant `items` contents | Independent dot notation | Same-element `$elemMatch` |
 | --- | --- | --- | --- |
-| `ORD-1001` | BOOK-02 ×1, PEN-01 ×5 | Match | **Không match** |
-| `ORD-1002` | BOOK-02 ×4 | Match | Match |
-| `ORD-1003` | BOOK-02 ×2, BOOK-02 ×2 | Không match | Không match |
-| `ORD-1004` | BOOK-02 ×8 | Match nhưng khác tenant | Match nếu bỏ lọc tenant |
+| `ORD-1001` | BOOK-02 ×1, PEN-01 ×5 | Matches | **Does not match** |
+| `ORD-1002` | BOOK-02 ×4 | Matches | Matches |
+| `ORD-1003` | BOOK-02 ×2, BOOK-02 ×2 | Does not match | Does not match |
+| `ORD-1004` | BOOK-02 ×8 | Matches (different tenant) | Matches if tenant filter omitted |
 
-Bảng dùng điều kiện SKU BOOK-02, quantity từ 3 trở lên. `ORD-1003` có **hai** dòng BOOK-02 mỗi dòng 2; `elemMatch` không tự **cộng** thành 4. Nếu nghiệp vụ cần tổng số lượng theo SKU, hãy dùng aggregation hoặc duy trì trường tổng đã tính có quy tắc cập nhật đúng; không dùng `$elemMatch` cho phép tính tổng.
+The table uses the condition SKU BOOK-02, quantity 3 or more. `ORD-1003` has **two** BOOK-02 lines of 2 each; `elemMatch` does not **sum** them to 4. If business rules require total quantity per SKU, use aggregation or maintain a precomputed total field with proper update rules; do not use `$elemMatch` for summation.
 
-### 5.2. Một điều kiện hay nhiều điều kiện?
+### 5.2. One Condition or Multiple Conditions?
 
-Với một điều kiện đơn:
+For a single condition:
 
 ```javascript
 db.orders.find({ "items.sku": "BOOK-02" });
 ```
 
-có thể đủ để kiểm tra tồn tại một phần tử mảng có SKU đó. Nhưng khi yêu cầu đồng thời **SKU, số lượng, giá, màu hoặc thuộc tính khác của cùng dòng**, hãy gom tất cả vào một `$elemMatch`:
+it may suffice to check whether an array element with that SKU exists. But when requiring **SKU, quantity, price, color, or other attributes on the same line** simultaneously, group them all into one `$elemMatch`:
 
 ```javascript
 db.orders.find({
@@ -303,11 +303,11 @@ db.orders.find({
 });
 ```
 
-`attributes.color` là trường lồng nhau **bên trong mỗi phần tử** của `items`. `ORD-1002` thỏa các điều kiện trên.
+`attributes.color` is a nested field **inside each element** of `items`. `ORD-1002` satisfies these conditions.
 
-Không phải cứ dùng `$elemMatch` là kết quả projection tự chỉ chứa phần tử khớp; `$elemMatch` trong **filter** quyết định document nào được chọn. Muốn lọc cả nội dung mảng trả về, xem phần projection và aggregation phía dưới.
+Using `$elemMatch` does not automatically cause the projection output to contain only the matching element; `$elemMatch` in the **filter** determines which documents are selected. To filter returned array contents as well, see the projection and aggregation sections below.
 
-### 5.3. Hai `$elemMatch` khác nhau vẫn có thể match hai phần tử
+### 5.3. Two Separate `$elemMatch` Clauses Can Still Match Two Different Elements
 
 ```javascript
 db.orders.find({
@@ -318,11 +318,11 @@ db.orders.find({
 });
 ```
 
-Ở đây mỗi `$elemMatch` có thể được thỏa bởi **phần tử khác nhau**. Muốn cả SKU và quantity nằm trên cùng dòng hàng, phải dùng **một** `$elemMatch` chứa cả hai điều kiện.
+Here each `$elemMatch` can be satisfied by a **different element**. To require both SKU and quantity on the same order line, you must use **a single** `$elemMatch` containing both conditions.
 
-### 5.4. Mảng scalar cũng dùng được `$elemMatch`
+### 5.4. Scalar Arrays Also Support `$elemMatch`
 
-Ví dụ một document lưu `scores: [65, 82, 94]`. Nghiệp vụ cần **có một điểm** nằm trong khoảng `[80, 90)`:
+For example, a document stores `scores: [65, 82, 94]`. Business logic requires **a score** within `[80, 90)`:
 
 ```javascript
 db.assessments.find({
@@ -332,7 +332,7 @@ db.assessments.find({
 });
 ```
 
-Nếu dùng:
+If you write:
 
 ```javascript
 db.assessments.find({
@@ -340,13 +340,13 @@ db.assessments.find({
 });
 ```
 
-các điều kiện trên mảng có thể được thỏa bởi các phần tử khác nhau; một mảng như `[70, 95]` có thể thỏa cả hai điều kiện tổng thể nhưng không có phần tử nào thuộc khoảng yêu cầu. `$elemMatch` diễn đạt “cùng một điểm”.
+the conditions on the array can be satisfied by different elements; an array like `[70, 95]` can satisfy both bounds overall without having any element inside the requested interval. `$elemMatch` expresses "the same score".
 
-Lưu ý: `$elemMatch` yêu cầu trường được match là **mảng**. Nếu schema đôi lúc lưu `scores` là số đơn, việc dùng dot/range query có thể cho kết quả khác truy vấn `$elemMatch`; dữ liệu không thống nhất kiểu cần được kiểm tra hoặc di chuyển trước.
+Note: `$elemMatch` requires the matched field to be an **array**. If the schema sometimes stores `scores` as a single scalar number, dot/range queries can behave differently from `$elemMatch` queries; type-inconsistent data should be audited or migrated first.
 
-## 6. Các toán tử thường dùng trên mảng
+## 6. Common Array Operators
 
-### 6.1. So khớp một giá trị nằm trong mảng
+### 6.1. Matching a Value Inside an Array
 
 ```javascript
 db.orders.find({
@@ -355,9 +355,9 @@ db.orders.find({
 });
 ```
 
-Câu này match document nếu trường `tags` là mảng chứa phần tử `"express"`; trên mẫu là `ORD-1001`. Với trường scalar cùng giá trị, phép equality cũng có thể match. Nếu cần chắc chắn trường là mảng, bổ sung kiểm tra schema/type phù hợp.
+This matches documents if `tags` is an array containing the element `"express"`; in the sample, `ORD-1001`. For a scalar field with the same value, equality also matches. If you need to ensure the field is an array, add an appropriate schema/type check.
 
-### 6.2. `$in`: có ít nhất một giá trị thuộc tập cho phép
+### 6.2. `$in`: Contains at Least One Value from an Allowed Set
 
 ```javascript
 db.orders.find({
@@ -365,11 +365,11 @@ db.orders.find({
 });
 ```
 
-Match nếu trường phù hợp với một trong các giá trị được chỉ định; khi trường là mảng, có thể match nếu ít nhất một phần tử phù hợp. `$in` không đòi **tất cả** giá trị của danh sách phải có mặt.
+Matches if the field matches one of the specified values; when the field is an array, it matches if at least one element matches. `$in` does not require **all** values in the list to be present.
 
-Với hàng trăm/hàng nghìn giá trị trong `$in`, chi phí query và kế hoạch index có thể thay đổi đáng kể. Hãy giới hạn đầu vào, dùng index phù hợp và đo hiệu năng; không nhồi vô hạn SKU từ HTTP request vào một query.
+With hundreds or thousands of values in `$in`, query cost and index plans can change markedly. Bound inputs, use suitable indexes, and measure performance; never stuff unbounded SKUs from an HTTP request into a single query.
 
-### 6.3. `$all`: chứa tất cả các giá trị đã cho
+### 6.3. `$all`: Contains All Given Values
 
 ```javascript
 db.orders.find({
@@ -377,11 +377,11 @@ db.orders.find({
 });
 ```
 
-Điều kiện này yêu cầu mảng chứa cả hai tag, không đòi chúng ở thứ tự bất kỳ cố định; `ORD-1001` match. `$all` không có nghĩa mảng chỉ chứa đúng hai giá trị; những tag khác vẫn có thể hiện diện.
+This requires the array to contain both tags, in any order; `ORD-1001` matches. `$all` does not mean the array contains *only* those two values; other tags may still be present.
 
-Đối với **mảng embedded documents**, cần cẩn trọng: dùng `$all` với nhiều điều kiện `$elemMatch` có thể mô tả rằng tồn tại **các phần tử** đáp ứng từng điều kiện khác nhau; nó không tự chứng minh tất cả các điều kiện nằm trên **một** phần tử. Đặt đúng cấu trúc query theo yêu cầu nghiệp vụ.
+For **arrays of embedded documents**, be careful: using `$all` with multiple `$elemMatch` conditions can express that there exist **elements** meeting each condition separately; it does not automatically prove all conditions sit on **one** element. Structure the query strictly according to the business requirement.
 
-### 6.4. So khớp nguyên mảng khác với membership
+### 6.4. Exact Array Match vs. Membership
 
 ```javascript
 db.orders.find({
@@ -389,11 +389,11 @@ db.orders.find({
 });
 ```
 
-Phép equality với một array value thường yêu cầu cấu trúc mảng so khớp đầy đủ, bao gồm thứ tự phần tử. Nó khác hoàn toàn `tags: "express"` (kiểm tra membership) và `tags: { $all: ["express", "gift"] }` (kiểm tra có cả hai tag, không buộc chỉ có chúng).
+Equality against an array value usually requires matching the full array structure, including element order. It is completely different from `tags: "express"` (membership test) and `tags: { $all: ["express", "gift"] }` (checks both tags are present without forbidding extras).
 
-Không dùng phép equality nguyên mảng khi người dùng chỉ muốn lọc một tag.
+Do not use whole-array equality when the user only wants to filter by one tag.
 
-### 6.5. `$size`: kích thước chính xác của mảng
+### 6.5. `$size`: Exact Array Length
 
 ```javascript
 db.orders.find({
@@ -401,33 +401,33 @@ db.orders.find({
 });
 ```
 
-Trong dữ liệu mẫu, `ORD-1001` và `ORD-1003` có 2 phần tử. Đây là **số dòng hàng**, không phải tổng số lượng sản phẩm. `$size` dùng giá trị nguyên cụ thể; nó không trực tiếp hỗ trợ điều kiện kiểu `$gte: 2` theo cách thông thường.
+In the sample data, `ORD-1001` and `ORD-1003` have 2 elements. This is the **number of order lines**, not the total product quantity. `$size` takes a specific integer value; it does not directly support range conditions like `$gte: 2` in the usual way.
 
-MongoDB không thể dùng index để tối ưu **phần điều kiện `$size`** theo cách giống equality/range đơn giản trên giá trị được lưu sẵn. Nếu nghiệp vụ thường xuyên lọc “đơn có từ 10 dòng hàng”, có thể duy trì trường `itemCount` và index trường đó, nhưng phải cập nhật `itemCount` cùng với `items` theo ranh giới nguyên tử thích hợp để tránh sai lệch.
+MongoDB cannot use an index to optimize **the `$size` condition** the way it optimizes simple equality/range predicates on stored values. If business logic frequently filters "orders with at least 10 lines", you can maintain an `itemCount` field and index it, provided `itemCount` is updated together with `items` under an appropriate atomic boundary to avoid drift.
 
-### 6.6. Phần tử tại vị trí cụ thể
+### 6.6. Element at a Specific Position
 
 ```javascript
 db.orders.find({ "items.0.sku": "BOOK-02" });
 ```
 
-Path `items.0.sku` chỉ quan tâm phần tử đầu tiên. `ORD-1001`, `ORD-1002`, `ORD-1003` và `ORD-1004` đều có BOOK-02 là phần tử đầu. Nhưng truy vấn dựa trên vị trí chỉ đúng nếu **thứ tự mảng mang ý nghĩa nghiệp vụ** và được duy trì khi thêm/xóa/sắp xếp. Với dòng đơn hàng thông thường, nên tra cứu theo SKU/ID của dòng, không theo index cố định của mảng.
+The path `items.0.sku` only inspects the first element. `ORD-1001`, `ORD-1002`, `ORD-1003`, and `ORD-1004` all have BOOK-02 as their first element. However, position-based queries are only valid if **array order carries business meaning** and is preserved across inserts, deletes, and sorts. For typical order lines, look up by line SKU/ID, not by fixed array index.
 
-## 7. Trường thiếu, `null`, mảng rỗng và sai kiểu
+## 7. Missing Fields, `null`, Empty Arrays, and Wrong Types
 
-MongoDB document có thể thiếu `shipping.address.city`, có `city: null` hoặc lưu sai kiểu. Những trường hợp này có thể dẫn tới kết quả rất khác nhau.
+MongoDB documents can omit `shipping.address.city`, have `city: null`, or store the wrong type. These cases can produce very different results.
 
-| Filter | Ý nghĩa phổ biến | Cần lưu ý |
+| Filter | Common meaning | Caveat |
 | --- | --- | --- |
-| `{ "shipping.address.city": { $exists: true } }` | Path tồn tại | Có thể tồn tại với giá trị `null` |
-| `{ "shipping.address.city": { $exists: false } }` | Path không tồn tại | Không đồng nghĩa giá trị `null` |
-| `{ "shipping.address.city": null }` | Match `null` hoặc path bị thiếu theo ngữ nghĩa equality của MongoDB | Không đủ để phân biệt hai trường hợp |
-| `{ "shipping.address.city": { $ne: null } }` | Kiểm tra giá trị không phải `null` theo ngữ nghĩa MongoDB | Không thay thế validation schema/kiểu cụ thể |
-| `{ items: [] }` | Mảng có giá trị bằng mảng rỗng | Khác với trường `items` bị thiếu |
-| `{ items: { $size: 0 } }` | Trường chứa mảng độ dài 0 | Không match trường chỉ thiếu |
-| `{ items: { $type: "array" } }` | Kiểm tra thuộc tính có kiểu mảng theo ngữ nghĩa `$type` | Không bảo đảm phần tử bên trong đúng schema |
+| `{ "shipping.address.city": { $exists: true } }` | Path exists | May exist with value `null` |
+| `{ "shipping.address.city": { $exists: false } }` | Path does not exist | Not synonymous with value `null` |
+| `{ "shipping.address.city": null }` | Matches `null` or missing path under MongoDB equality semantics | Insufficient to distinguish the two cases |
+| `{ "shipping.address.city": { $ne: null } }` | Checks non-`null` value under MongoDB semantics | Does not replace concrete schema/type validation |
+| `{ items: [] }` | Array equals empty array | Different from a missing `items` field |
+| `{ items: { $size: 0 } }` | Field holds a length-0 array | Does not match a simply missing field |
+| `{ items: { $type: "array" } }` | Checks property has array type under `$type` semantics | Does not guarantee inner elements follow schema |
 
-Ví dụ tìm document có đường dẫn thành phố được lưu:
+Example finding documents where the city path is stored:
 
 ```javascript
 db.orders.find({
@@ -435,13 +435,13 @@ db.orders.find({
 });
 ```
 
-Muốn phân biệt `null` với path không có mặt, phải thiết kế điều kiện thích hợp hoặc chuẩn hóa schema, và kiểm thử trên dữ liệu mẫu có **trường thiếu, trường null, mảng rỗng, phần tử null và mixed types**.
+To distinguish `null` from an absent path, design the appropriate condition or normalize the schema, and test against sample data containing **missing fields, null fields, empty arrays, null elements, and mixed types**.
 
-Lưu ý bổ sung về phủ định: `$ne` và `$nin` có thể match cả document **không chứa trường** theo ngữ nghĩa của các toán tử này. Query “không có tag express” có thể bao gồm tài liệu không có `tags`; nếu nghiệp vụ đòi mảng tags có mặt, hãy kiểm tra điều kiện đó riêng. Với bộ lọc quan trọng về quyền truy cập hoặc tiền, phải thử các trường hợp biên trước khi đưa lên production.
+Additional note on negation: `$ne` and `$nin` can also match documents **missing the field** according to the semantics of these operators. A query for "does not have tag express" may include documents without `tags`; if business logic requires `tags` to be present, check that condition separately. For filters critical to access control or money, test edge cases before shipping to production.
 
-## 8. Projection: lọc document không có nghĩa lọc phần tử mảng trả về
+## 8. Projection: Filtering Documents Does Not Mean Filtering Returned Array Elements
 
-Giả sử filter chỉ chọn document chứa ít nhất một BOOK-02 số lượng từ 3:
+Suppose a filter selects documents containing at least one BOOK-02 with quantity at least 3:
 
 ```javascript
 db.orders.find({
@@ -454,9 +454,9 @@ db.orders.find({
 });
 ```
 
-Kết quả là các **document** match. Nếu không chỉ định projection, trường `items` có thể được trả với **toàn bộ dòng hàng**, không chỉ dòng đã đáp ứng điều kiện. Đây là khác biệt giữa **lọc tập document** và **biến đổi nội dung document trong response**.
+The result consists of matching **documents**. Without a projection, `items` may be returned with **all order lines**, not just the line that met the condition. This is the difference between **filtering the document set** and **transforming document contents in the response**.
 
-### 8.1. Chỉ chọn các trường cần thiết
+### 8.1. Selecting Only Needed Fields
 
 ```javascript
 db.orders.find(
@@ -471,11 +471,11 @@ db.orders.find(
 );
 ```
 
-Projection giúp giảm payload khi document lớn, nhưng `"items.sku": 1` và `"items.quantity": 1` **không phải lệnh xóa các phần tử mảng không phù hợp**. Nó chọn trường từ mỗi phần tử trong mảng theo quy tắc projection.
+Projection shrinks payloads for large documents, but `"items.sku": 1` and `"items.quantity": 1` **are not a command to remove non-matching array elements**. They select those fields from every element in the array per projection rules.
 
-Nếu có tài liệu chứa nhiều dòng hàng, các phép lọc thông thường vẫn có thể tải nhiều dữ liệu ngoài nhu cầu. Khi API chỉ muốn trả đúng một hoặc tất cả dòng hàng match điều kiện, hãy dùng projection/aggregation thích hợp.
+If documents contain many order lines, ordinary projections can still transfer more data than needed. When an API specifically wants to return one or all matching lines, use an appropriate projection or aggregation.
 
-### 8.2. `$elemMatch` trong projection: một phần tử match
+### 8.2. `$elemMatch` in Projection: One Matching Element
 
 ```javascript
 db.orders.find(
@@ -490,11 +490,11 @@ db.orders.find(
 );
 ```
 
-`$elemMatch` được dùng ở **vị trí projection** để chỉ trả **phần tử đầu tiên khớp** của trường mảng, theo hành vi projection operator. Nếu có nhiều dòng hàng cùng SKU đáp ứng điều kiện, câu trên **không** trả tất cả chúng.
+`$elemMatch` used in the **projection position** returns only **the first matching element** of the array field, per projection operator behavior. If multiple lines share the same SKU and satisfy the condition, the query above does **not** return all of them.
 
-Cũng cần phân biệt với toán tử positional `"$"` trong projection hoặc update: ký hiệu và điều kiện áp dụng có giới hạn riêng. Không dùng tùy tiện positional operator khi điều kiện chứa nhiều mảng phức tạp mà chưa kiểm tra kết quả thực tế.
+Also distinguish this from the positional `"$"` operator in projections or updates: its notation and applicability rules have specific limitations. Do not casually use the positional operator with complex multi-array conditions without verifying actual output.
 
-### 8.3. `$slice` trong projection: vị trí chứ không phải điều kiện
+### 8.3. `$slice` in Projection: Position, Not Condition
 
 ```javascript
 db.orders.find(
@@ -503,13 +503,13 @@ db.orders.find(
 );
 ```
 
-`$slice` projection trả một số phần tử theo vị trí đầu/cuối hoặc cửa sổ; nó không chọn “mọi phần tử có SKU BOOK-02”. Nó phù hợp cho giao diện preview vài dòng đầu, không thay một query lọc giá trị.
+`$slice` projection returns a number of elements by leading/trailing position or window; it does not pick "every element with SKU BOOK-02". It fits UI previews of a few initial lines, not value-filtering queries.
 
-## 9. Aggregation: chọn tất cả phần tử phù hợp, tính tổng và nhóm
+## 9. Aggregation: Picking All Matching Elements, Summing, and Grouping
 
-Khi yêu cầu là “trả tất cả dòng hàng BOOK-02 thỏa điều kiện” hoặc “tổng số BOOK-02 trong đơn”, có thể dùng aggregation pipeline.
+When the requirement is "return all BOOK-02 lines meeting the condition" or "total BOOK-02 quantity in the order", an aggregation pipeline can be used.
 
-### 9.1. `$filter` giữ lại nhiều phần tử của mảng
+### 9.1. `$filter` Retains Multiple Array Elements
 
 ```javascript
 db.orders.aggregate([
@@ -541,11 +541,11 @@ db.orders.aggregate([
 ]);
 ```
 
-Kết quả sẽ chỉ chứa các dòng match trong `matchingItems` cho từng document đã được chọn. Với `ORD-1003`, cả **hai** dòng BOOK-02 số lượng 2 đều xuất hiện; với `ORD-1002`, một dòng số lượng 4. `ORD-1001` không qua `$match` vì dòng BOOK-02 có quantity 1.
+The output will include only the matching lines in `matchingItems` for each selected document. For `ORD-1003`, **both** BOOK-02 lines of quantity 2 appear; for `ORD-1002`, one line of quantity 4. `ORD-1001` does not pass `$match` because its BOOK-02 line has quantity 1.
 
-Trong ví dụ này, `$match` trước `$project` giúp giới hạn document phải xử lý; có thể dùng index tùy thiết kế. `$filter` trong projection của aggregation là biểu thức biến đổi mảng **sau khi đã lấy document**, không phải một index mới tự động. Nếu schema có document mà `items` không phải mảng, `$filter` có thể lỗi; cần validate kiểu hoặc xây chính sách fallback. Với `items` thiếu/null, hành vi của `$filter` khác với một mảng hợp lệ rỗng.
+In this example, `$match` before `$project` limits how many documents need processing and can use an index depending on design. `$filter` inside an aggregation projection is an array transformation expression evaluated **after fetching the document**, not a new automatic index. If the schema contains documents where `items` is not an array, `$filter` can error; validate types or establish a fallback policy. When `items` is missing/null, `$filter` behaves differently from a valid empty array.
 
-### 9.2. `$unwind` để biến mỗi phần tử thành một bản ghi pipeline
+### 9.2. `$unwind` to Turn Each Element into a Pipeline Record
 
 ```javascript
 db.orders.aggregate([
@@ -567,11 +567,11 @@ db.orders.aggregate([
 ]);
 ```
 
-Sau `$unwind`, mỗi document pipeline đại diện cho **một phần tử items**. Hai điều kiện dot notation trên `items.sku` và `items.quantity` lúc này áp dụng cho cùng **dòng đã được bung ra**. Một đơn có thể xuất hiện **nhiều lần** nếu nhiều phần tử match.
+After `$unwind`, each pipeline document represents **one `items` element**. The two dot-notation conditions on `items.sku` and `items.quantity` now apply to the same **unwound line**. One order can appear **multiple times** if multiple elements match.
 
-Theo mặc định, `$unwind` có thể loại các document có mảng rỗng, thiếu trường hoặc null theo cách xử lý được cấu hình; `preserveNullAndEmptyArrays` điều chỉnh việc giữ các document đó nếu cần. Cần xác định rõ đơn vị kết quả của API là **đơn hàng** hay **dòng hàng**.
+By default, `$unwind` drops documents with empty arrays, missing fields, or null according to its configured handling; `preserveNullAndEmptyArrays` controls retaining such documents if needed. Clearly define whether the API's result unit is an **order** or an **order line**.
 
-### 9.3. Tính tổng số lượng bằng `$group`
+### 9.3. Summing Quantities with `$group`
 
 ```javascript
 db.orders.aggregate([
@@ -588,33 +588,33 @@ db.orders.aggregate([
 ]);
 ```
 
-Bây giờ `ORD-1003` **được chọn** vì có hai dòng BOOK-02 số lượng 2, tổng thành 4. Đây là **nghiệp vụ khác** với một `$elemMatch` yêu cầu có một dòng đơn lẻ đạt 3.
+Now `ORD-1003` **is selected** because it has two BOOK-02 lines of quantity 2, summing to 4. This is a **different business rule** from an `$elemMatch` requiring a single line to reach 3.
 
-Cần xác định `quantity` là số dương hợp lệ và có kiểu số nhất quán; nếu dữ liệu bị lỗi như chuỗi `"2"` hoặc thiếu quantity, kết quả tổng có thể khác mong muốn. Việc áp dụng validation ở ranh giới ghi giúp truy vấn aggregation tin cậy hơn.
+Ensure `quantity` is a valid positive number with a consistent numeric type; if data has defects like the string `"2"` or missing quantities, summed results may deviate from expectations. Enforcing validation at the write boundary makes aggregation queries more reliable.
 
-### 9.4. Chọn `$filter` hay `$unwind`?
+### 9.4. Choosing `$filter` or `$unwind`?
 
-| Nhu cầu | Gợi ý |
+| Need | Recommendation |
 | --- | --- |
-| Lọc **document** có ít nhất một dòng hàng match | `$elemMatch` trong filter |
-| Trả một phần tử phù hợp đầu tiên | `$elemMatch` trong projection |
-| Trả **toàn bộ** phần tử phù hợp trong từng document | `$filter` trong aggregation |
-| Xử lý từng phần tử thành một hàng của pipeline | `$unwind` |
-| Cộng tổng / nhóm theo SKU hoặc đơn hàng | `$unwind` + `$group`, hoặc biểu thức aggregation tương đương |
-| Chỉ xem vài phần tử đầu tiên | `$slice` projection |
-| Chỉ kiểm tra mảng có đủ các tag | `$all` |
-| Kiểm tra một scalar/một giá trị nằm trong mảng | Equality hoặc `$in` |
+| Filter **documents** that have at least one matching line | `$elemMatch` in filter |
+| Return only the first matching element | `$elemMatch` in projection |
+| Return **all** matching elements within each document | `$filter` in aggregation |
+| Process each element as a pipeline row | `$unwind` |
+| Sum / group by SKU or order | `$unwind` + `$group`, or equivalent aggregation expression |
+| View only the first few elements | `$slice` projection |
+| Check only that an array has all tags | `$all` |
+| Check whether a scalar/single value is in an array | Equality or `$in` |
 
-Không chọn aggregation chỉ vì truy vấn “trông hiện đại hơn”. Đầu tiên xác định **đơn vị cần lấy** và **chi phí phù hợp với truy vấn**.
+Do not pick aggregation merely because the query "looks more modern". First determine the **desired result unit** and the **cost suited to the query**.
 
 
-## 10. Viết truy vấn bằng MongoDB Java Driver
+## 10. Writing Queries with the MongoDB Java Driver
 
-Ứng dụng Java nên xây filter bằng **BSON builder API** của MongoDB driver thay vì ghép chuỗi JSON bằng input của người dùng. Điều này giúp truyền đúng kiểu dữ liệu, giảm lỗi quoting và làm rõ ý nghĩa query.
+Java applications should build filters using the MongoDB driver's **BSON builder API** instead of concatenating JSON strings from user input. This passes proper data types, reduces quoting errors, and clarifies query semantics.
 
-Ví dụ sau dùng API của **MongoDB synchronous Java driver** với package `com.mongodb.client` và `com.mongodb.client.model`. Giả định `tenantId` được xác định từ ngữ cảnh người dùng đã xác thực, không tin vào một tham số do client tùy ý lựa chọn.
+The following examples use the **MongoDB synchronous Java driver** API in packages `com.mongodb.client` and `com.mongodb.client.model`. Assume `tenantId` comes from the authenticated user context, rather than trusting an arbitrary client-supplied parameter.
 
-### 10.1. Truy vấn nested field và mảng document
+### 10.1. Querying Nested Fields and Document Arrays
 
 ```java
 import com.mongodb.client.MongoCollection;
@@ -702,19 +702,19 @@ final class OrderQueryAdapter {
 }
 ```
 
-Những điểm cần chú ý:
+Key points to note:
 
-- `Filters.eq("shipping.address.city", city)` dùng đường dẫn với dấu chấm, không tạo một embedded document để so sánh equality nguyên object.
-- `Filters.elemMatch("items", ...)` xác định **cùng một phần tử** phải có SKU và quantity đạt yêu cầu.
-- `Filters.and(...)` cấp ngoài đảm bảo vừa match tenant, vừa match phần tử mảng.
-- `Projections.include("items.sku", "items.quantity")` **không loại bỏ dòng hàng không match**; chỉ chọn field trên tất cả phần tử được trả về.
-- `limit` áp dụng tại database, tránh tải hàng nghìn document rồi cắt danh sách trong Java.
-- Sort gồm `createdAt` và `_id` để có thứ tự phân xử ổn định khi timestamp trùng, với điều kiện kiểu và giá trị sort đúng schema.
-- Ví dụ chưa triển khai cursor, timeout, error mapping, phép kiểm tra quyền cụ thể và các thuộc tính `null`/sai kiểu. Các phần đó phải được bổ sung cho adapter sản xuất.
+- `Filters.eq("shipping.address.city", city)` uses dot notation rather than constructing an embedded document for whole-object equality.
+- `Filters.elemMatch("items", ...)` specifies that **the same element** must meet both the SKU and quantity criteria.
+- The outer `Filters.and(...)` ensures both tenant and array-element conditions match.
+- `Projections.include("items.sku", "items.quantity")` **does not remove non-matching order lines**; it only selects fields on every returned element.
+- `limit` is applied at the database, avoiding loading thousands of documents and slicing the list in Java.
+- The sort includes `createdAt` and `_id` to provide deterministic tie-breaking when timestamps collide, assuming schema-consistent types and values.
+- The example omits cursors, timeouts, error mapping, specific authorization checks, and `null`/bad-type handling. Those must be added for a production adapter.
 
-### 10.2. Java dùng `$in`, `$all`, `$size` và `$exists`
+### 10.2. Java Using `$in`, `$all`, `$size`, and `$exists`
 
-Các builder tương ứng:
+Corresponding builders:
 
 ```java
 import static com.mongodb.client.model.Filters.*;
@@ -738,9 +738,9 @@ Bson query = and(
 );
 ```
 
-Bộ lọc ở trên là ví dụ cách tạo đối tượng `Bson`; để truy vấn, truyền `query` vào `orders.find(query)`. Sử dụng method builder giúp code dễ test và ít rủi ro do tự lắp JSON string, nhưng **không thay thế kiểm tra nghiệp vụ và quyền truy cập**.
+The filter above illustrates how to build a `Bson` object; to execute the query, pass `query` to `orders.find(query)`. Using builder methods makes code easier to test and less risky than manually assembling JSON strings, though it **does not replace business and access-control checks**.
 
-### 10.3. Tạo client và tài nguyên đúng vòng đời
+### 10.3. Creating Clients and Resources with Proper Lifecycle
 
 ```java
 import com.mongodb.client.MongoClient;
@@ -750,7 +750,7 @@ import org.bson.Document;
 
 final class OrderQueryBootstrap {
     static void runExample(String uri) {
-        // uri lấy từ cấu hình/secret management tin cậy.
+        // uri comes from trusted configuration/secret management.
         try (MongoClient client = MongoClients.create(uri)) {
             MongoCollection<Document> collection =
                 client.getDatabase("commerce")
@@ -770,13 +770,13 @@ final class OrderQueryBootstrap {
 }
 ```
 
-Ví dụ này minh họa một chương trình ngắn. Trong web service chạy lâu, `MongoClient` nên thường được quản lý ở cấp ứng dụng và **tái sử dụng** cho nhiều request thay vì mở/đóng một client cho từng HTTP call. Driver quản lý connection pool và theo dõi topology; tạo client mới quá thường xuyên có thể gây tốn tài nguyên và độ trễ.
+This example demonstrates a short-lived program. In a long-running web service, `MongoClient` should typically be managed at the application level and **reused** across requests rather than opening and closing a client per HTTP call. The driver manages the connection pool and monitors topology; creating new clients too frequently wastes resources and adds latency.
 
-Khi test integration, dùng dữ liệu và URI dành riêng cho môi trường thử nghiệm. Không nhúng mật khẩu hoặc chuỗi kết nối chứa secret vào bài code/cấu hình được commit.
+In integration tests, use dedicated test URIs and data. Never embed passwords or connection strings with secrets into committed code or configuration.
 
-### 10.4. Phân biệt truy vấn trả document với truy vấn trả dòng hàng
+### 10.4. Distinguishing Document-Returning Queries from Line-Returning Queries
 
-Khi API thật sự cần **từng dòng hàng khớp**, port Java nên diễn đạt điều đó:
+When an API truly needs **individual matching order lines**, the Java port should express that explicitly:
 
 ```java
 record MatchingOrderLine(
@@ -795,13 +795,13 @@ interface OrderLineSearch {
 }
 ```
 
-Adapter có thể dùng pipeline `$match` + `$unwind` + `$match` + `$project` với `Aggregates` hoặc `Document`. Không nên giả vờ rằng `findWithMatchingLine()` trả một dòng hàng duy nhất chỉ vì filter dùng `$elemMatch`; nó vẫn trả **document đơn hàng**.
+The adapter can use a `$match` + `$unwind` + `$match` + `$project` pipeline via `Aggregates` or `Document`. Do not pretend `findWithMatchingLine()` returns a single line item just because its filter uses `$elemMatch`; it still returns **order documents**.
 
-## 11. Multikey index: chỉ mục khi một path dẫn tới mảng
+## 11. Multikey Indexes: Indexing Paths That Traverse Arrays
 
-MongoDB sử dụng **multikey index** khi chỉ mục liên quan tới field có giá trị mảng trong document. Index cần giúp hệ thống xác định tài liệu có phần tử phù hợp thay vì phải quét toàn bộ collection.
+MongoDB uses a **multikey index** when an index covers a field holding array values in documents. The index helps the system locate documents containing matching elements instead of scanning the entire collection.
 
-Ví dụ ứng dụng thường hỏi: “đơn thuộc tenant X có ít nhất một dòng SKU Y”:
+For example, an application frequently asks: "orders in tenant X that have at least one line with SKU Y":
 
 ```javascript
 db.orders.createIndex({
@@ -810,11 +810,11 @@ db.orders.createIndex({
 });
 ```
 
-Trường `items.sku` đi qua một mảng embedded documents. MongoDB có thể tạo index entries đại diện cho các giá trị phù hợp của path đó và dùng chỉ mục để lọc. Tuy nhiên, số phần tử trong mảng có thể làm tăng số entry chỉ mục, chi phí ghi, dung lượng lưu trữ và công việc cập nhật.
+`items.sku` traverses an array of embedded documents. MongoDB can create index entries representing the relevant values along that path and use the index for filtering. However, array element counts increase index entry volume, write cost, storage footprint, and maintenance work.
 
-### 11.1. Chọn thứ tự field theo workload
+### 11.1. Choosing Field Order Based on Workload
 
-Ví dụ query:
+Example query:
 
 ```javascript
 db.orders.find({
@@ -823,7 +823,7 @@ db.orders.find({
 });
 ```
 
-Một index gồm `tenantId` và `items.sku` là ứng viên để thử nghiệm. Nếu ứng dụng cần sort theo `createdAt` giảm dần, có thể đánh giá một index ghép:
+An index containing `tenantId` and `items.sku` is a candidate to test. If the application needs descending sort by `createdAt`, a compound index can be evaluated:
 
 ```javascript
 db.orders.createIndex({
@@ -834,13 +834,13 @@ db.orders.createIndex({
 });
 ```
 
-Không mặc định rằng mọi truy vấn có filter trên mảng và sort đều được index phục vụ hoàn toàn. Multikey index có các quy tắc đặc biệt cho sort, giới hạn field mảng và index bounds. Query planner có thể vẫn cần giai đoạn `FETCH` hoặc `SORT`; chỉ `explain` trên dữ liệu đại diện mới cho biết kế hoạch thật.
+Do not assume every query with an array filter and a sort is completely satisfied by an index. Multikey indexes have special rules for sorting, array field limits, and index bounds. The query planner may still need a `FETCH` or `SORT` stage; only `explain` on representative data reveals the real plan.
 
-Cũng không tạo index mới cho mọi câu truy vấn nhỏ lẻ: mỗi index cần được cập nhật khi ghi và chiếm tài nguyên. Hãy ưu tiên workload thường dùng và thiết kế truy vấn thực tế.
+Likewise, do not create a new index for every rare query: each index must be updated on writes and consumes resources. Prioritize frequent workloads and actual query designs.
 
-### 11.2. Chỉ mục trên nhiều field cùng mảng và `$elemMatch`
+### 11.2. Indexes on Multiple Fields of the Same Array and `$elemMatch`
 
-Với câu hỏi “SKU là BOOK-02 **và quantity ≥ 3 trên cùng một dòng**”, ứng viên index:
+For the question "SKU is BOOK-02 **and quantity ≥ 3 on the same line**", candidate index:
 
 ```javascript
 db.orders.createIndex({
@@ -850,7 +850,7 @@ db.orders.createIndex({
 });
 ```
 
-Hai path `items.sku` và `items.quantity` cùng xuất phát từ **mảng `items`**, nên đây là trường hợp cần hiểu quy tắc compound multikey. Query nên thể hiện chính xác điều kiện đồng phần tử:
+Both `items.sku` and `items.quantity` originate from the **`items` array**, so compound multikey rules apply here. The query should express the same-element constraint accurately:
 
 ```javascript
 db.orders.find({
@@ -864,11 +864,11 @@ db.orders.find({
 });
 ```
 
-`$elemMatch` không chỉ là cú pháp đúng nghiệp vụ; trong những điều kiện lập chỉ mục phù hợp, nó còn cho MongoDB cơ sở để **kết hợp (intersect/compound) các ràng buộc index trên những field cùng phần tử mảng**. Nhưng mức tối ưu thực tế phụ thuộc index và query plan; đừng bảo đảm index-only scan chỉ vì có `$elemMatch`.
+`$elemMatch` is not just semantically accurate for business logic; under suitable indexing conditions, it also gives MongoDB the basis to **combine (intersect/compound) index bounds across fields of the same array element**. Actual optimization still depends on the index and query plan; never guarantee an index-only scan solely because `$elemMatch` is present.
 
-### 11.3. Giới hạn compound multikey với các mảng song song
+### 11.3. Compound Multikey Limits with Parallel Arrays
 
-MongoDB không cho phép một **compound multikey index** mà một document làm nhiều field được index thành các **mảng độc lập/song song** trong trường hợp vi phạm quy tắc compound multikey. Ví dụ xem xét một index chứa cả:
+MongoDB prohibits a **compound multikey index** where a single document causes multiple indexed fields to be **independent/parallel arrays** in violation of compound multikey rules. For example, consider an index containing both:
 
 ```javascript
 {
@@ -877,23 +877,23 @@ MongoDB không cho phép một **compound multikey index** mà một document l�
 }
 ```
 
-Nếu document có `tags` là mảng và `items` cũng là mảng như dữ liệu mẫu, việc tạo index hoặc thêm document sau đó có thể bị từ chối do **parallel arrays**. Đây không phải vấn đề thêm RAM là giải quyết được; phải xem lại index và mô hình dữ liệu.
+If documents have `tags` as an array and `items` also as an array as in the sample data, creating the index or inserting subsequent documents can be rejected due to **parallel arrays**. This is not something adding more RAM can solve; the index and data model must be reconsidered.
 
-Nếu thật sự cần lọc theo cả tags và items, có thể đánh giá index riêng, kế hoạch intersection thực tế, thay đổi mẫu truy vấn hoặc xây read model phục vụ đường đọc nóng. Không thay schema chỉ để “làm vừa index” mà bỏ qua nghĩa nghiệp vụ.
+If filtering on both tags and items is truly required, evaluate separate indexes, actual intersection plans, changing query patterns, or building a read model for the hot read path. Never alter the schema merely to "fit an index" while breaking business meaning.
 
-### 11.4. Multikey không làm phép tính tổng trở thành query đơn giản
+### 11.4. Multikey Indexes Do Not Turn Summation into a Simple Query
 
-Index trên `items.quantity` hỗ trợ một số điều kiện tìm **phần tử thỏa quantity**, nhưng không tự lưu tổng số lượng BOOK-02 của cả mảng. Nếu thường xuyên cần tổng theo SKU và tính chính xác khi cập nhật:
+An index on `items.quantity` helps certain conditions find **elements satisfying quantity**, but does not automatically store the total BOOK-02 quantity across the whole array. If per-SKU totals are needed frequently and must stay accurate on updates:
 
-- Xem xét aggregation theo document hoặc nhóm.
-- Hoặc duy trì trường tổng theo SKU trong document như một read model có ràng buộc cập nhật.
-- Hoặc thiết kế collection chi tiết theo mỗi order line và index riêng nếu số phần tử lớn hoặc query cần tra cứu/chỉnh sửa độc lập.
+- Consider per-document or grouped aggregation.
+- Or maintain a per-SKU summary field inside the document as a read model with update constraints.
+- Or design a separate per-order-line detail collection with its own indexes if element counts are high or lines need independent lookup/editing.
 
-Phải cân nhắc tính nguyên tử của thao tác cập nhật items và tổng, độ phức tạp khi bổ sung/hủy dòng hàng, chi phí reindex và yêu cầu truy vấn theo nhiều tenant.
+Consider atomicity across updating `items` and totals, complexity when adding/canceling lines, reindexing costs, and multi-tenant query requirements.
 
-## 12. `explain()`: đo hiệu năng thay vì suy đoán
+## 12. `explain()`: Measuring Performance Instead of Guessing
 
-Chỉ mục tồn tại không đồng nghĩa database đã dùng nó. Kiểm tra query plan với data set thật hoặc đại diện:
+An index existing does not mean the database uses it. Inspect the query plan with real or representative datasets:
 
 ```javascript
 db.orders.find({
@@ -907,41 +907,41 @@ db.orders.find({
 }).explain("executionStats");
 ```
 
-Quan sát các trường và stage tùy phiên bản MongoDB:
+Observe fields and stages depending on the MongoDB version:
 
-| Chỉ số/thành phần | Câu hỏi chẩn đoán |
+| Metric / Component | Diagnostic question |
 | --- | --- |
-| `winningPlan` | Query planner chọn chiến lược nào? |
-| `IXSCAN` | Có quét index phù hợp không? |
-| `COLLSCAN` | Có phải quét collection không? |
-| `FETCH` | Có phải đọc lại document để kiểm tra điều kiện còn lại không? |
-| `SORT` | Có phải sort trung gian do index chưa đáp ứng được không? |
-| `totalKeysExamined` | Bao nhiêu index key đã được xem xét? |
-| `totalDocsExamined` | Bao nhiêu document cần kiểm tra? |
-| `nReturned` | Bao nhiêu kết quả thực tế được trả? |
-| `executionTimeMillis` | Mốc đo thời gian thực thi của plan trong phép đo này |
+| `winningPlan` | Which strategy did the query planner choose? |
+| `IXSCAN` | Is it scanning an appropriate index? |
+| `COLLSCAN` | Is it doing a collection scan? |
+| `FETCH` | Does it have to read full documents to check remaining conditions? |
+| `SORT` | Does it perform an intermediate sort because the index does not satisfy order? |
+| `totalKeysExamined` | How many index keys were examined? |
+| `totalDocsExamined` | How many documents needed inspection? |
+| `nReturned` | How many actual results were returned? |
+| `executionTimeMillis` | Execution timing of the plan in this measurement run |
 
-Tỷ lệ `totalDocsExamined / nReturned` cao có thể là dấu hiệu query lọc chưa hiệu quả, nhưng không thể kết luận chỉ từ một tỷ lệ: một phép truy vấn rất chọn lọc, dữ liệu cache nóng/lạnh và pipeline phức tạp có thể có đặc tính khác. Với mảng nhiều phần tử, `totalKeysExamined` có thể cao đáng kể so với số document được trả.
+A high `totalDocsExamined / nReturned` ratio can indicate inefficient filtering, though you cannot conclude from a single ratio alone: a highly selective query, warm/cold caches, and complex pipelines behave differently. With large arrays, `totalKeysExamined` can be substantially higher than the number of returned documents.
 
-### 12.1. Benchmark những điều kiện dữ liệu khó
+### 12.1. Benchmarking Difficult Data Conditions
 
-Dữ liệu thử cần có:
+Test data should include:
 
-- Một tenant rất lớn và nhiều tenant nhỏ.
-- Đơn hàng có 1, 10, 100 và nhiều hơn dòng hàng.
-- SKU phổ biến và SKU hiếm.
-- Nhiều dòng trong cùng đơn có SKU giống nhau nhưng quantity khác.
-- Document thiếu field hoặc có kiểu không nhất quán nếu dữ liệu thực tế cho phép.
-- Query với và không có `$elemMatch` để đối chiếu cả **tính đúng** lẫn hiệu năng.
-- Query có sort/limit/cursor so với query chỉ filter, và nhiều truy vấn chạy đồng thời.
+- One very large tenant and many small tenants.
+- Orders with 1, 10, 100, and more order lines.
+- Common SKUs and rare SKUs.
+- Multiple lines in the same order sharing the same SKU with different quantities.
+- Documents missing fields or having inconsistent types if real data allows them.
+- Queries with and without `$elemMatch` to compare both **correctness** and performance.
+- Queries with sort/limit/cursor vs. filter-only queries, plus concurrent queries.
 
-Đừng chạy `explain` một document rồi suy ra hiệu năng ở 10 triệu đơn. Việc chọn index tốt phải dựa trên workload, độ chọn lọc, latency p95/p99, tỷ lệ ghi/đọc và nguồn lực.
+Never run `explain` on one document and extrapolate performance at 10 million orders. Good index selection depends on workload, selectivity, p95/p99 latency, read/write ratio, and resources.
 
-## 13. Phân trang kết quả nested/array queries
+## 13. Paginating Nested/Array Query Results
 
-Sau khi tìm đúng document, API thường phải phân trang. Không nên tải toàn bộ collection để lọc các đơn rồi `subList()` trong Java.
+After finding the right documents, the API usually needs pagination. Never load the entire collection to filter orders and call `subList()` in Java.
 
-### 13.1. Sắp xếp xác định và giới hạn kết quả
+### 13.1. Deterministic Ordering and Limiting Results
 
 ```javascript
 db.orders.find({
@@ -955,9 +955,9 @@ db.orders.find({
 }).limit(20);
 ```
 
-`_id` giúp phá hòa khi nhiều đơn có cùng `createdAt` (trong phạm vi sort và kiểu dữ liệu đã thiết kế). Với offset pagination, MongoDB có thể dùng `skip` nhưng offset lớn phải đi qua nhiều phần tử trước đó; hãy đo chi phí trang sâu.
+`_id` breaks ties when multiple orders share `createdAt` (within the designed sort and data types). With offset pagination, MongoDB can use `skip`, but large offsets still walk past many preceding items; measure deep-page costs.
 
-Với keyset pagination, cursor có thể giữ cặp khóa `(lastCreatedAt, lastId)` và áp dụng ranh giới khi sort giảm dần:
+With keyset pagination, the cursor can hold `(lastCreatedAt, lastId)` and apply the boundary for descending sort:
 
 ```javascript
 db.orders.find({
@@ -975,44 +975,44 @@ db.orders.find({
 }).sort({ createdAt: -1, _id: -1 }).limit(20);
 ```
 
-Đây là ví dụ dùng string `_id` theo dữ liệu mẫu. Nếu lưu `ObjectId`, phải xây filter bằng đúng kiểu BSON, không thay bằng string. Cursor phải ràng buộc **tenant, bộ lọc items, sort, phiên bản định dạng và thời hạn**, đồng thời có bảo vệ toàn vẹn để người dùng không sửa ranh giới/truy cập dữ liệu khác.
+This example uses string `_id` matching the sample data. If storing `ObjectId`, construct the filter with the exact BSON type rather than substituting a string. The cursor must bind **tenant, items filter, sort, format version, and expiration**, and have integrity protection so users cannot tamper with boundaries or access other data.
 
-### 13.2. Phân trang document khác phân trang dòng hàng
+### 13.2. Document Pagination vs. Order-Line Pagination
 
-Một đơn có thể chứa 300 dòng items. Query với `limit(20)` lấy **20 document**, chứ không có nghĩa trả 20 dòng hàng. Sau `$unwind`, một giới hạn 20 sẽ giới hạn **20 phần tử pipeline**; một đơn có thể xuất hiện nhiều lần.
+An order can contain 300 `items` lines. A query with `limit(20)` fetches **20 documents**, not 20 order lines. After `$unwind`, a limit of 20 limits **20 pipeline elements**; a single order can appear multiple times.
 
-Nếu giao diện muốn phân trang **dòng hàng**, cần thiết kế thứ tự và định danh duy nhất cho mỗi dòng, ví dụ `orderId` + `lineId`; với các array embedded, truy vấn deep pagination trên từng phần tử có thể đòi pipeline nặng. Đó là dấu hiệu cần xem lại mô hình lưu trữ nếu đây là đường đọc chủ đạo.
+If the UI wants to paginate **order lines**, you need a deterministic order and unique identifier per line, such as `orderId` + `lineId`; with embedded arrays, deep pagination over individual elements can require heavy pipelines. That is a signal to revisit the storage model if line-level pagination is the primary read path.
 
-### 13.3. Dữ liệu thay đổi giữa các trang
+### 13.3. Data Changing Between Pages
 
-Nếu đơn mới được thêm trước ranh giới hoặc trường sort thay đổi, offset có thể lặp/bỏ sót; keyset giảm một số rủi ro nếu khóa bất biến nhưng **không tự tạo snapshot**. Khi có yêu cầu duyệt không trùng/bỏ sót tuyệt đối trong báo cáo, cần thiết kế snapshot hoặc quá trình xuất dữ liệu có checkpoint theo khả năng kho.
+If new orders arrive before the boundary or sort fields change, offset pagination can duplicate or skip items; keyset reduces some risks when keys are immutable, yet **does not create a snapshot**. When reports strictly require zero duplicates or omissions, design a snapshot or checkpointed export mechanism based on store capabilities.
 
-## 14. Khi nào nên để mảng nhúng, khi nào tách collection?
+## 14. When to Keep Embedded Arrays vs. Split into a Separate Collection
 
-Không phải mọi quan hệ one-to-many đều nên nhúng thành mảng không giới hạn trong một document. Mô hình MongoDB có giới hạn kích thước document BSON (thường 16 MiB theo giới hạn sản phẩm) và chi phí thao tác/index tăng theo số lượng phần tử.
+Not every one-to-many relationship belongs embedded as an unbounded array in a single document. MongoDB imposes a BSON document size limit (typically 16 MiB as a product limit), and operation/index costs grow with element count.
 
-| Mô hình | Hợp lý khi | Rủi ro hoặc giới hạn |
+| Model | Makes sense when | Risks or limits |
 | --- | --- | --- |
-| Embedded `items` trong `orders` | Số dòng giới hạn, thường đọc cùng đơn, cần atomic update trong document | Document lớn, tăng index entries, khó query dòng hàng độc lập trên tập rất lớn |
-| Collection `order_lines` riêng | Số dòng có thể nhiều, truy vấn/search/update từng dòng thường xuyên | Cần quản lý liên kết, truy vấn bổ sung và ranh giới transaction nếu có bất biến đa document |
-| Summary fields + mảng chi tiết | Đường đọc cần thống kê nhanh nhưng ít update | Dễ lệch summary khi update thất bại hoặc ngoài luồng |
-| Read model/projection phục vụ SKU | Truy vấn theo sản phẩm trên nhiều đơn rất nóng | Đồng bộ/lag/rebuild và nguồn có thẩm quyền phải rõ |
+| Embedded `items` inside `orders` | Bounded line count, usually read together with the order, atomic updates within the document | Large documents, more index entries, difficult to query individual lines over huge datasets |
+| Separate `order_lines` collection | Line count can be large, frequent per-line query/search/update | Requires managing links, extra queries, and transaction boundaries for cross-document invariants |
+| Summary fields + detail array | Read path needs quick stats with infrequent updates | Summary easily drifts if updates fail or happen out-of-band |
+| SKU-focused read model/projection | Queries by product across many orders are very hot | Sync lag, rebuilds, and clear source of truth needed |
 
-Chọn nhúng hay tách dựa vào **mẫu truy cập và ranh giới bất biến**, không chỉ sở thích “document database thì phải nhúng”. Ví dụ chỉ cần xem các dòng trong một đơn, mảng embedded có thể là lựa chọn tự nhiên. Nhưng khi muốn truy vấn mọi dòng của một SKU trên hàng triệu đơn, index/mô hình đọc riêng có thể phù hợp hơn.
+Choose embedding or splitting based on **access patterns and invariant boundaries**, not a dogma that "a document database must embed everything". For instance, if you only view lines inside a single order, an embedded array is natural. But when querying all lines of a SKU across millions of orders, a separate collection/read model and index can fit better.
 
-### 14.1. Document atomicity không phải transaction đa document
+### 14.1. Document Atomicity Is Not a Multi-Document Transaction
 
-Một update trong MongoDB trên **một document** có tính nguyên tử trong phạm vi thao tác tương ứng, nhưng hai update trên hai document không tự tạo transaction. Nếu cùng lúc thay đổi `items`, tổng tiền và trạng thái tồn kho ở nơi khác, phải đánh giá transaction hoặc mô hình outbox/consistency phù hợp.
+A MongoDB update on **a single document** is atomic within that operation's scope, whereas two updates across two documents do not automatically form a transaction. If modifying `items`, totals, and inventory status elsewhere at the same time, evaluate transactions or an outbox/consistency pattern.
 
-Đối với nested array, việc cập nhật đúng một dòng theo khóa duy nhất giúp tránh ghi đè khi nhiều request sửa cùng đơn. Đừng dựa vào vị trí index `items.0` khi user có thể chèn/xóa và làm dịch vị trí.
+For nested arrays, updating a specific line by unique line key avoids overwriting changes when concurrent requests edit the same order. Never rely on array position `items.0` when users can insert/remove lines and shift indices.
 
-## 15. Từ query tới update: sửa đúng phần tử mảng
+## 15. From Query to Update: Modifying the Right Array Element
 
-Bài tập trung truy vấn, nhưng sau khi tìm được phần tử, ứng dụng thường muốn cập nhật nó. Khi đó cần phân biệt điều kiện chọn **document** và phần tử **được sửa**.
+This lesson focuses on querying, yet after locating an element, applications often need to update it. Distinguish the condition selecting the **document** from the elements **being modified**.
 
-### 15.1. Array filters với `$[identifier]`
+### 15.1. Array Filters with `$[identifier]`
 
-Ví dụ cập nhật màu cho **mọi dòng** có SKU BOOK-02 trong một đơn:
+Example updating color for **every line** with SKU BOOK-02 in an order:
 
 ```javascript
 db.orders.updateOne(
@@ -1030,9 +1030,9 @@ db.orders.updateOne(
 );
 ```
 
-Vì `ORD-1003` có **hai** dòng BOOK-02, câu trên có thể sửa cả hai. Nếu nghiệp vụ muốn một dòng cụ thể, cần có `lineId` duy nhất trong mảng và dùng điều kiện dựa trên ID đó. Một SKU có thể xuất hiện nhiều lần do khuyến mại, lô hàng hoặc split shipment; đừng giả định SKU duy nhất nếu schema không đảm bảo.
+Because `ORD-1003` has **two** BOOK-02 lines, the statement modifies both. If business logic targets a specific line, store a unique `lineId` in the array and filter by that ID. A single SKU can appear multiple times due to promotions, lots, or split shipments; never assume SKU uniqueness inside an order unless enforced by schema.
 
-### 15.2. Kiểm tra version khi ghi đồng thời
+### 15.2. Version Checks Under Concurrent Writes
 
 ```javascript
 db.orders.updateOne(
@@ -1044,96 +1044,96 @@ db.orders.updateOne(
 );
 ```
 
-Kiểm tra `matchedCount`; nếu bằng 0, có thể không tồn tại đơn, sai quyền hoặc đã có update khác. Phải phân loại dựa trên hợp đồng thay vì tự retry với một `version` đoán mới.
+Check `matchedCount`; if 0, the order may not exist, permission may fail, or another update won. Classify per contract rather than blindly retrying with a guessed new `version`.
 
-Nếu timeout sau khi gửi update, kết quả có thể **chưa biết đã hoàn tất chưa**. Với phép cộng `$inc`, thử lại không kiểm soát có thể tăng version lần nữa. Cần có request ID, điều kiện ghi/idempotency hoặc cách đối soát theo nguồn có thẩm quyền.
+If a timeout occurs after sending the update, whether it completed is **unknown**. With `$inc`, uncontrolled retries can increment `version` again. You need a request ID, conditional writes/idempotency, or reconciliation against the authoritative source.
 
-### 15.3. Kiểm tra array filter không làm thay đổi ý nghĩa của query
+### 15.3. Verifying Array Filters Do Not Alter Query Intent
 
-Việc dùng `$elemMatch` trong filter xác định đơn có ít nhất một dòng phù hợp. Nhưng một update path `items.$[]` có thể sửa **mọi** phần tử, còn `items.$[line]` chỉ sửa các phần tử thỏa `arrayFilters`. Hai cơ chế có trách nhiệm khác nhau.
+Using `$elemMatch` in a filter determines whether an order has at least one qualifying line. However, an update path `items.$[]` modifies **every** element, whereas `items.$[line]` modifies only elements matching `arrayFilters`. The two mechanisms serve different roles.
 
-Với thao tác có hiệu ứng nghiệp vụ quan trọng, test cả trường hợp document chứa **nhiều phần tử cùng SKU** để chắc chắn không sửa nhầm toàn bộ mảng.
+For business-critical writes, test documents containing **multiple elements with the same SKU** to verify the whole array is not modified by mistake.
 
-## 16. An toàn truy vấn, validation và error handling
+## 16. Query Safety, Validation, and Error Handling
 
-Các filter như `tenantId`, SKU, city và quantity thường nhận input từ API. Query builder của driver giúp truyền tham số theo kiểu BSON thay vì tự ghép chuỗi nhưng không tự bảo vệ khỏi tất cả lỗi nghiệp vụ.
+Filters such as `tenantId`, SKU, city, and quantity often take API inputs. The driver's query builder binds parameters with BSON types instead of string concatenation, yet does not protect against all business-logic flaws on its own.
 
-### 16.1. Không nhận “query object” tùy ý từ client
+### 16.1. Do Not Accept Arbitrary "Query Objects" from Clients
 
-Ví dụ một endpoint cho phép client tự gửi bất kỳ JSON filter rồi chuyển thẳng vào `collection.find(...)` có thể mở đường truy vấn trái tenant, quét dữ liệu lớn hoặc dùng operator không mong muốn. Nên:
+An endpoint that lets clients send arbitrary JSON filters directly into `collection.find(...)` opens the door to cross-tenant queries, huge scans, or unwanted operators. Instead:
 
-1. Định nghĩa DTO input cụ thể: `city`, `sku`, `minQuantity`, `pageSize`.
-2. Validate độ dài, kiểu, giá trị hợp lệ, giới hạn `pageSize` và số phần tử trong filter.
-3. Xây query bằng `Filters` với **field names cố định/được whitelist**.
-4. Thêm bộ lọc tenant từ identity context ở phía server.
-5. Đặt max time/deadline theo chính sách, giám sát query chậm.
-6. Không sử dụng `$where` hoặc diễn giải code do người dùng cung cấp.
-7. Kiểm tra projection tránh vô tình trả PII hoặc fields nội bộ.
+1. Define a specific input DTO: `city`, `sku`, `minQuantity`, `pageSize`.
+2. Validate lengths, types, allowed values, `pageSize` bounds, and filter element counts.
+3. Build queries with `Filters` using **fixed/allowlisted field names**.
+4. Add the tenant filter from the server-side identity context.
+5. Set max time / deadlines per policy and monitor slow queries.
+6. Never use `$where` or evaluate user-supplied code.
+7. Review projections to avoid accidentally leaking PII or internal fields.
 
-Nếu cung cấp sort động, whitelist các field được phép sort, không lấy trực tiếp một path tùy ý từ request rồi dùng nó để truy cập mọi trường trong document.
+If supporting dynamic sorting, allowlist sortable fields—never pass an arbitrary path from the request directly to inspect any field in the document.
 
-### 16.2. Regex, collation và so khớp chuỗi
+### 16.2. Regex, Collation, and String Matching
 
-Query equality theo chuỗi phụ thuộc quy tắc so sánh/collation. Nếu nghiệp vụ đòi không phân biệt hoa thường hoặc ngôn ngữ, phải đánh giá **collation** và chỉ mục được xây phù hợp. Dùng regex cho mọi tìm kiếm city/SKU có thể gây quét dữ liệu không cần thiết và tạo khác biệt về ngữ nghĩa.
+String equality queries depend on comparison rules/collation. If business logic requires case-insensitive or locale-aware matching, evaluate **collation** and build matching indexes. Using regex for every city/SKU lookup can cause unnecessary scans and semantic discrepancies.
 
-Với dữ liệu nhập từ người dùng, không tự đưa chuỗi thành **regex pattern** mà không xử lý ký tự đặc biệt và giới hạn chi phí. Nếu yêu cầu tìm kiếm toàn văn, đó là một bài toán khác, cần index/search phù hợp thay vì dùng regex tùy tiện trên array lớn.
+For user input, never turn a string straight into a **regex pattern** without escaping metacharacters and bounding cost. If full-text search is required, that is a separate problem needing proper search indexing rather than arbitrary regex over large arrays.
 
-### 16.3. Truy vấn trả rỗng khác với lỗi
+### 16.3. Empty Query Results vs. Errors
 
-Không chuyển mọi MongoDB exception thành danh sách rỗng:
+Do not turn every MongoDB exception into an empty list:
 
 ```java
-// Không nên:
+// Avoid:
 try {
     return orders.find(filter).into(new ArrayList<>());
 } catch (Exception error) {
-    return List.of(); // Che timeout, auth, network và schema lỗi.
+    return List.of(); // Hides timeouts, auth, network, and schema errors.
 }
 ```
 
-Một danh sách rỗng hợp lệ nghĩa là **truy vấn thành công nhưng không có document match**. Nếu lỗi server selection, timeout, thiếu quyền, giải mã BSON thất bại hoặc bị hủy, adapter phải phân loại và báo lên application layer theo chính sách. Không được coi `network timeout` là “không có đơn”.
+A valid empty list means **the query succeeded with zero matching documents**. For server selection failures, timeouts, authorization errors, BSON decoding failures, or cancellations, the adapter must classify and propagate the error to the application layer per policy. Never treat a `network timeout` as "no orders".
 
-Với thao tác đọc có thể retry, vẫn phải có deadline và số lần thử giới hạn; khi primary chuyển vai trò, retry không có kiểm soát có thể tạo thêm tải. Với thao tác sửa mảng, timeout có thể dẫn tới kết quả ghi chưa xác định như phần trước.
+For retryable reads, still enforce deadlines and bounded retry counts; during primary failovers, uncontrolled retries add load. For array mutations, timeouts can leave write outcomes ambiguous as discussed earlier.
 
-## 17. Bộ kiểm thử truy vấn trường lồng nhau và mảng
+## 17. Test Suite for Nested-Field and Array Queries
 
-Để phát hiện lỗi nghĩa của query, đừng chỉ thử “truy vấn có kết quả”. Phải tạo dữ liệu phản ví dụ khiến điều kiện dot notation **trông có vẻ đúng** nhưng trả sai.
+To catch query semantic bugs, do not merely test "does the query return something". Construct counterexamples where dot notation **looks right** yet returns wrong documents.
 
-### 17.1. Ma trận kết quả dự kiến trên dữ liệu mẫu
+### 17.1. Expected Results Matrix on Sample Data
 
-| ID | Truy vấn | Kết quả dự kiến | Vì sao? |
+| ID | Query | Expected result | Why? |
 | --- | --- | --- | --- |
-| Q1 | Tenant `shop-vn`, city `Hồ Chí Minh` | `ORD-1001`, `ORD-1003` | Đường dẫn nested field |
-| Q2 | `"items.sku": "BOOK-02"` trên toàn collection | Cả bốn đơn | Mỗi đơn có ít nhất một BOOK-02 |
-| Q3 | Tenant `shop-vn`, dot SKU BOOK-02 + quantity ≥3 độc lập | `ORD-1001`, `ORD-1002` | `ORD-1001` match từ hai dòng khác nhau |
-| Q4 | Tenant `shop-vn`, một `$elemMatch` SKU BOOK-02 + quantity ≥3 | Chỉ `ORD-1002` | Cùng một phần tử |
-| Q5 | Tenant `shop-vn`, `tags: "express"` | `ORD-1001` | Membership trong mảng tag |
-| Q6 | `tags: { $all: ["express", "gift"] }` | `ORD-1001` | Cả hai tag |
-| Q7 | Tenant `shop-vn`, `$size: 2` trên `items` | `ORD-1001`, `ORD-1003` | Đúng hai dòng hàng |
-| Q8 | Tổng BOOK-02 theo đơn ≥3 | `ORD-1002`, `ORD-1003` | `ORD-1003` có 2 + 2 |
-| Q9 | `$elemMatch` BOOK-02 quantity≥2 + `$filter` tương ứng | `ORD-1002` một dòng, `ORD-1003` hai dòng | Phân biệt lọc đơn và lọc phần tử |
-| Q10 | Tenant khác và cùng SKU `BOOK-02` | Không được xuất hiện ở truy vấn tenant `shop-vn` | Quyền/truy vấn scope |
-| Q11 | Thành phố không có field district | Filter city vẫn match nếu điều kiện không cần district | Không dùng embedded equality quá chặt |
-| Q12 | Mảng rỗng, thiếu mảng, mảng có `null` | Kết quả đúng theo type/schema | Không đồng nhất ba trường hợp |
+| Q1 | Tenant `shop-vn`, city `Hồ Chí Minh` | `ORD-1001`, `ORD-1003` | Nested field path |
+| Q2 | `"items.sku": "BOOK-02"` across collection | All four orders | Every order has at least one BOOK-02 |
+| Q3 | Tenant `shop-vn`, independent dot SKU BOOK-02 + quantity ≥3 | `ORD-1001`, `ORD-1002` | `ORD-1001` matches across two different lines |
+| Q4 | Tenant `shop-vn`, single `$elemMatch` SKU BOOK-02 + quantity ≥3 | Only `ORD-1002` | Same element |
+| Q5 | Tenant `shop-vn`, `tags: "express"` | `ORD-1001` | Membership in tag array |
+| Q6 | `tags: { $all: ["express", "gift"] }` | `ORD-1001` | Both tags |
+| Q7 | Tenant `shop-vn`, `$size: 2` on `items` | `ORD-1001`, `ORD-1003` | Exactly two order lines |
+| Q8 | Total BOOK-02 per order ≥3 | `ORD-1002`, `ORD-1003` | `ORD-1003` has 2 + 2 |
+| Q9 | `$elemMatch` BOOK-02 quantity≥2 + matching `$filter` | `ORD-1002` one line, `ORD-1003` two lines | Distinguishes order filtering from element filtering |
+| Q10 | Different tenant with same SKU `BOOK-02` | Never returned in `shop-vn` query | Tenant authorization/scoping |
+| Q11 | City present without `district` field | City filter still matches if district is not required | Avoid overly strict embedded equality |
+| Q12 | Empty array, missing array, array containing `null` | Accurate behavior per type/schema | Do not conflate the three cases |
 
-**Điểm kiểm thử cốt lõi:** Q3 và Q4 phải có kết quả **khác nhau**. Nếu cả hai chỉ trả `ORD-1002`, dữ liệu test có thể chưa tạo được trường hợp hai điều kiện thuộc hai phần tử khác nhau; test chưa đủ để phát hiện bug.
+**Core testing point:** Q3 and Q4 must yield **different** results. If both return only `ORD-1002`, your test dataset probably lacks a case where two conditions hold on two separate elements; the test suite is insufficient to catch the bug.
 
-### 17.2. Kiểm thử Java adapter với collection thật
+### 17.2. Testing the Java Adapter Against a Real Collection
 
-Có thể dùng môi trường MongoDB thử nghiệm để chèn các document mẫu và gọi `OrderQueryAdapter`. Ở mức integration test, kiểm tra:
+Use a test MongoDB environment to insert sample documents and invoke `OrderQueryAdapter`. At the integration test level, verify:
 
-1. Mã SKU, quantity và city được bind bằng đúng kiểu.
-2. Kết quả của `findWithMatchingLine("shop-vn", "BOOK-02", 3, 20)` chỉ chứa `ORD-1002`.
-3. Khi thêm document có hai dòng BOOK-02 nhưng quantity khác nhau, `$elemMatch` vẫn chọn đúng.
-4. Khi chiếu `items.sku` và `items.quantity`, có thể còn phần tử không thỏa filter — đó là hành vi được phép của projection, không phải lỗi adapter.
-5. Thử `$filter` trả toàn bộ phần tử match; `$elemMatch` projection chỉ trả phần tử match đầu.
-6. Thử document thiếu `items`, `items=[]`, `items=null`, `quantity` kiểu chuỗi để kiểm tra validation và phản ứng query.
-7. Kiểm tra tenant isolation và giới hạn page size; không cho người dùng thay tenant từ cursor.
-8. So sánh `explain` khi có/không index ở quy mô đại diện, không dùng thời gian một request duy nhất để kết luận.
+1. SKU, quantity, and city are bound with the proper types.
+2. `findWithMatchingLine("shop-vn", "BOOK-02", 3, 20)` returns only `ORD-1002`.
+3. When adding a document with two BOOK-02 lines of differing quantities, `$elemMatch` still selects accurately.
+4. When projecting `items.sku` and `items.quantity`, non-matching elements may still appear—that is expected projection behavior, not an adapter bug.
+5. Verify `$filter` returns all matching elements while `$elemMatch` projection returns only the first match.
+6. Test documents missing `items`, `items=[]`, `items=null`, and string-typed `quantity` to verify validation and query response.
+7. Verify tenant isolation and page size limits; never let users swap tenant via cursor.
+8. Compare `explain` with and without indexes at representative scale rather than drawing conclusions from a single request's timing.
 
-### 17.3. Property-based và test trường hợp biên
+### 17.3. Property-Based and Edge-Case Testing
 
-Một chiến lược kiểm thử mạnh là sinh những mảng items nhỏ ngẫu nhiên rồi so sánh kết quả truy vấn với **oracle thuần Java**:
+A strong testing strategy generates small random `items` arrays and compares query outputs against a **pure Java oracle**:
 
 ```java
 import java.util.List;
@@ -1152,49 +1152,49 @@ final class OrderQueryOracle {
 }
 ```
 
-Ý nghĩa `anyMatch(line -> A && B)` tương ứng với yêu cầu một `$elemMatch` trên cùng phần tử. Nếu implementation Java vô tình dùng `anyMatch(A) && anyMatch(B)`, nó tạo đúng lỗi dot notation độc lập.
+The semantics of `anyMatch(line -> A && B)` match a single `$elemMatch` on the same element. If a Java implementation mistakenly wrote `anyMatch(A) && anyMatch(B)`, it would reproduce the exact independent dot-notation bug.
 
-Có thể sinh dữ liệu có hai dòng thỏa riêng từng điều kiện nhưng không dòng nào thỏa cả hai. Ngoài ra, nếu schema cho phép có trường sai kiểu, test cần mô tả policy đọc/loại/trả lỗi; oracle trên record Java typed không mô phỏng đầy đủ BSON mixed-type.
+Generate data where two lines each satisfy one condition separately while neither satisfies both. Furthermore, if the schema permits malformed types, tests must define the read/exclude/error policy; an oracle over typed Java records does not fully simulate BSON mixed-type data.
 
-## 18. Bài thực hành: thiết kế API tìm đơn theo điều kiện dòng hàng
+## 18. Practice Exercise: Designing an Order Search API by Line Conditions
 
-Một dịch vụ Java quản lý đơn thương mại điện tử sử dụng MongoDB `orders`. API cần tìm những đơn của tenant đang đăng nhập có:
+An e-commerce Java service manages MongoDB `orders`. The API needs to find orders for the logged-in tenant that have:
 
-- `shipping.address.city` thuộc một danh sách thành phố được cho phép.
-- Có **một dòng hàng** mang SKU `BOOK-02` với quantity từ 3 trở lên.
-- Có cả hai tag `express` và `gift` khi người dùng bật tùy chọn “đơn quà giao nhanh”.
-- Kết quả sort theo `createdAt` giảm dần, ID để phân xử, trả tối đa 20 đơn.
-- Màn hình chi tiết có thể chỉ cần **những dòng items đạt điều kiện** thay vì toàn bộ mảng.
+- `shipping.address.city` in an allowed list of cities.
+- **An order line** with SKU `BOOK-02` and quantity 3 or higher.
+- Both tags `express` and `gift` when the user enables the "express gift order" toggle.
+- Results sorted descending by `createdAt` with ID tie-breaker, returning at most 20 orders.
+- A detail view that may want **only the qualifying `items` lines** rather than the whole array.
 
-Hãy thực hiện:
+Tasks:
 
-1. Viết MongoDB Shell query dùng dot notation cho city và **một** `$elemMatch` cho SKU/quantity.
-2. Chứng minh vì sao hai điều kiện `"items.sku"` và `"items.quantity"` độc lập là sai bằng document phản ví dụ.
-3. Thêm điều kiện `$all` cho tags, giải thích khác biệt với `$in`.
-4. Viết Java method dùng `Filters.and`, `Filters.in`, `Filters.elemMatch` và giới hạn size/tenant.
-5. Chọn `find` projection, `$elemMatch` projection hoặc `$filter` tùy response; giải thích vì sao mỗi cách trả số dòng items khác nhau.
-6. Đề xuất hai ứng viên multikey index, nêu ràng buộc compound index với các array paths và đo bằng `explain("executionStats")`.
-7. Thiết kế 8 test case bao gồm cùng SKU nhiều dòng, quantity khác SKU, không có field, mảng rỗng, kiểu sai, tenant khác và pagination.
-8. Nếu số dòng có thể lên hàng chục nghìn mỗi đơn hoặc UI thường query từng SKU qua nhiều đơn, đánh giá ranh giới embedded document so với collection `order_lines` riêng.
-9. Cho biết khi MongoDB timeout lúc đọc và lúc cập nhật một phần tử, API cần phân loại kết quả như thế nào.
+1. Write the MongoDB Shell query using dot notation for city and **one** `$elemMatch` for SKU/quantity.
+2. Prove why two independent `"items.sku"` and `"items.quantity"` conditions are wrong using a counterexample document.
+3. Add the `$all` condition for tags, explaining how it differs from `$in`.
+4. Write a Java method using `Filters.and`, `Filters.in`, `Filters.elemMatch`, plus size and tenant bounds.
+5. Choose among `find` projection, `$elemMatch` projection, or `$filter` depending on the response; explain why each returns a different number of `items` lines.
+6. Propose two multikey index candidates, state compound index constraints across array paths, and measure with `explain("executionStats")`.
+7. Design 8 test cases covering multiple lines with the same SKU, quantity on a different SKU, missing fields, empty arrays, wrong types, another tenant, and pagination.
+8. If line counts can reach tens of thousands per order or the UI routinely queries individual SKUs across orders, evaluate the embedded document boundary vs. a separate `order_lines` collection.
+9. State how the API should classify outcomes when MongoDB times out during a read vs. during an element update.
 
-**Tiêu chí đánh giá:** phương án đúng phải chỉ rõ đơn vị dữ liệu được lọc (document hay dòng hàng), điều kiện cùng phần tử, kiểu BSON, index thực tế, quyền tenant và hành vi khi dữ liệu thay đổi.
+**Evaluation criteria:** A sound solution clearly states the unit being filtered (order document vs. order line), same-element semantics, BSON types, real indexes, tenant authorization, and behavior under concurrent data changes.
 
-## 19. Checklist trước khi triển khai nested/array queries
+## 19. Checklist Before Shipping Nested/Array Queries
 
-1. **Schema rõ ràng:** field là scalar, embedded document hay mảng? Có thể thiếu/null/mixed type không?
-2. **Đúng semantics:** điều kiện trên các phần tử bất kỳ hay **cùng một phần tử**?
-3. **Có `$elemMatch` khi cần:** gom các điều kiện phải đúng đồng thời trên một item vào cùng operator.
-4. **Không nhầm lọc document với lọc array trong response:** `find`, projection và aggregation thực hiện các công việc khác nhau.
-5. **Chọn toán tử đúng:** membership, `$in`, `$all`, `$size`, `$exists`, `$filter`, `$unwind` và `$group`.
-6. **Áp dụng scope:** tenant/user quyền truy cập luôn được thêm từ ngữ cảnh xác thực.
-7. **Giữ đúng kiểu BSON:** Date, ID, số lượng và nested field được tạo/đọc nhất quán.
-8. **Index dựa trên query:** multikey index có chi phí ghi và giới hạn parallel arrays.
-9. **Đã kiểm tra `explain`:** không chỉ tạo index mà không xem plan.
-10. **Giới hạn payload:** limit, projection, timeout, chiều sâu/page size và mảng document không phình vô hạn.
-11. **Không che lỗi:** query trả rỗng khác timeout, authentication error hoặc driver failure.
-12. **Kiểm thử phản ví dụ:** dữ liệu có điều kiện A/B trên hai phần tử khác nhau, duplicate SKU và nhiều document cùng tenant.
-13. **Thao tác ghi độc lập:** array filters, ID dòng hàng và optimistic concurrency khi sửa nested data.
-14. **Đã cân nhắc mô hình dữ liệu:** embedded array phù hợp với nhu cầu đọc cùng document; không cố nhét tập quan hệ tăng vô hạn vào một document.
+1. **Clear schema:** Is each field scalar, embedded document, or array? Can it be missing/null/mixed-type?
+2. **Accurate semantics:** Do conditions apply across arbitrary elements or **the same element**?
+3. **`$elemMatch` where required:** Group conditions that must hold simultaneously on one item inside the same operator.
+4. **Do not confuse document filtering with response array filtering:** `find`, projection, and aggregation perform distinct jobs.
+5. **Choose the right operators:** Membership, `$in`, `$all`, `$size`, `$exists`, `$filter`, `$unwind`, and `$group`.
+6. **Enforce scope:** Tenant/user access checks always come from the authenticated context.
+7. **Maintain BSON types:** Dates, IDs, quantities, and nested fields are written and read consistently.
+8. **Query-driven indexes:** Multikey indexes have write costs and parallel-array restrictions.
+9. **Verified with `explain`:** Never create an index without checking the plan.
+10. **Bounded payloads:** Limits, projections, timeouts, page depths/sizes, and preventing unbounded document arrays.
+11. **Do not swallow errors:** Empty query results differ from timeouts, auth errors, or driver failures.
+12. **Counterexample tests:** Data with A/B on two different elements, duplicate SKUs, and multiple documents in the same tenant.
+13. **Independent writes:** Array filters, line IDs, and optimistic concurrency when updating nested data.
+14. **Evaluated data model:** Embedded arrays fit data read together with the document; never cram unbounded relationships into one document.
 
-**Kết luận:** trường lồng nhau của MongoDB được truy vấn bằng **dot notation**, nhưng khi đường dẫn đi qua **mảng document**, các điều kiện độc lập có thể được thỏa bởi **các phần tử khác nhau**. Hãy dùng `$elemMatch` cho yêu cầu “cùng một phần tử”, dùng projection/aggregation khi cần thay đổi hình dạng mảng trả về, và kiểm chứng multikey index cùng query plan trên dữ liệu đại diện. Với ứng dụng Java, tính đúng nghĩa của filter luôn quan trọng hơn việc truy vấn chạy nhanh nhưng trả sai đơn hàng.
+**Conclusion:** MongoDB nested fields are queried via **dot notation**, yet when a path crosses an **array of documents**, independent conditions can be satisfied by **different elements**. Use `$elemMatch` for "same element" requirements, use projections or aggregation when reshaping returned arrays, and verify multikey indexes and query plans on representative data. For Java applications, filter correctness always matters more than running fast while returning the wrong orders.

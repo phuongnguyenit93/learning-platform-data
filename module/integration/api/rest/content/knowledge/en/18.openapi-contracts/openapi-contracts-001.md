@@ -1,44 +1,44 @@
-# Vai trò OpenAPI và khác biệt với bản thân phong cách REST
+# The Role of OpenAPI and How It Differs from the REST Style Itself
 
-## 1. Hai câu hỏi khác nhau: API hoạt động theo nguyên tắc nào và được mô tả ra sao?
+## 1. Two Different Questions: How Does an API Work by Principle, and How Is It Described?
 
-Khi xây dựng REST API bằng Java/Spring, chúng ta thường cần một tài liệu để frontend, mobile, đối tác và đội kiểm thử biết endpoint nào tồn tại, gửi dữ liệu gì, xác thực ra sao và nhận mã HTTP nào. **OpenAPI Specification (OAS)** đáp ứng nhu cầu mô tả hợp đồng HTTP API ở dạng máy có thể đọc, phổ biến là YAML hoặc JSON.
+When building a REST API with Java/Spring, we often need a document so frontend, mobile, partner, and QA teams know which endpoints exist, what data to send, how to authenticate, and which HTTP status codes to expect. The **OpenAPI Specification (OAS)** addresses this need by describing HTTP API contracts in a machine-readable format, commonly YAML or JSON.
 
-Nhưng **OpenAPI không phải bản thân REST**:
+However, **OpenAPI is not REST itself**:
 
-- **REST (Representational State Transfer)** là *phong cách kiến trúc* với các ràng buộc về cách thành phần tương tác và biểu diễn tài nguyên.
-- **OpenAPI** là *đặc tả mô tả giao diện HTTP API*: path, method, parameter, request body, response, schema, security scheme, ví dụ và metadata.
-- **Implementation/runtime** là hành vi thực của server, gateway, database, cache và client; nó có thể đúng hoặc lệch so với cả thiết kế REST lẫn tài liệu OpenAPI.
+- **REST (Representational State Transfer)** is an *architectural style* with constraints on how components interact and represent resources.
+- **OpenAPI** is an *interface description specification for HTTP APIs*: paths, methods, parameters, request bodies, responses, schemas, security schemes, examples, and metadata.
+- **Implementation/runtime** is the actual behavior of the server, gateway, database, cache, and client; it may conform to or diverge from both the REST design and the OpenAPI document.
 
-Ba lớp này bổ sung cho nhau, không thay thế cho nhau. **Một API dùng OpenAPI đầy đủ vẫn có thể vi phạm ngữ nghĩa HTTP và các ràng buộc REST. Một REST API có thể tồn tại mà không xuất bản tài liệu OpenAPI.**
+These three layers complement one another rather than replacing one another. **An API with a complete OpenAPI document can still violate HTTP semantics and REST constraints. A REST API can exist without publishing an OpenAPI document.**
 
-> **Mục tiêu bài học:** phân biệt rạch ròi REST và OpenAPI, đọc/viết một hợp đồng OpenAPI cho resource, liên kết đặc tả với HTTP và Java/Spring, nhận ra những điều OAS không bảo đảm, rồi tổ chức kiểm thử và tiến hóa hợp đồng an toàn.
+> **Lesson objective:** clearly distinguish REST from OpenAPI, read/write an OpenAPI contract for a resource, connect the specification to HTTP and Java/Spring, recognize what OAS does not guarantee, and organize contract testing and safe contract evolution.
 
-## 2. REST là phong cách kiến trúc, không phải tên một định dạng tài liệu
+## 2. REST Is an Architectural Style, Not the Name of a Document Format
 
-REST được mô tả qua các ràng buộc kiến trúc. Với HTTP API, những ràng buộc cần nắm:
+REST is described through architectural constraints. For HTTP APIs, the constraints to understand are:
 
-| Ràng buộc REST | Nội dung | Điều cần kiểm chứng trên hệ thống thật |
+| REST Constraint | Description | What to Verify in a Real System |
 |---|---|---|
-| **Client–server** | Tách giao diện/nhu cầu client khỏi quản lý dữ liệu và nghiệp vụ phía server | Client không phụ thuộc DB hoặc entity nội bộ |
-| **Stateless** | Mỗi request chứa ngữ cảnh cần thiết để server hiểu và xử lý; server không dựa vào conversation state lưu theo phiên trên một node | Retry/chuyển node không phải dựa vào session tiến trình cục bộ |
-| **Cacheable** | Response thể hiện rõ khả năng cache hoặc không cache | Cache-Control, validator và invalidation đúng với loại dữ liệu |
-| **Uniform interface** | Giao diện thống nhất dựa trên tài nguyên, representation, thông điệp tự mô tả và hypermedia | URI, method/status, media type và liên kết/hành động được dùng đúng |
-| **Layered system** | Client có thể đi qua gateway, proxy, CDN mà không cần biết tất cả tầng phía sau | Authentication/cache/routing vẫn giữ đúng ngữ nghĩa |
-| **Code-on-demand (tùy chọn)** | Server có thể gửi mã để mở rộng hành vi client trong một số hệ thống | Không phải yêu cầu bắt buộc của REST API |
+| **Client–server** | Separate client UI/needs from server-side data management and business logic | Clients do not depend on internal DBs or entities |
+| **Stateless** | Each request contains the context needed for the server to understand and process it; the server does not rely on per-session conversation state stored on one node | Retries/node failovers do not rely on local process sessions |
+| **Cacheable** | Responses explicitly express cacheability or non-cacheability | Cache-Control, validators, and invalidation match the data type |
+| **Uniform interface** | A unified interface based on resources, representations, self-descriptive messages, and hypermedia | URIs, methods/statuses, media types, and links/actions are used properly |
+| **Layered system** | Clients can traverse gateways, proxies, and CDNs without knowing all underlying layers | Authentication/caching/routing preserve semantics |
+| **Code-on-demand (optional)** | Servers may send executable code to extend client behavior in some systems | Not a mandatory requirement of a REST API |
 
-Uniform interface gồm các ý quan trọng:
+Uniform interface consists of these key aspects:
 
-1. **Identification of resources:** URI định danh resource, ví dụ /api/orders/ord-42.
-2. **Manipulation through representations:** client trao đổi representation (JSON, XML, bytes...) thay vì truy cập trực tiếp cấu trúc lưu trữ.
-3. **Self-descriptive messages:** HTTP method, status, header, media type và representation giúp diễn giải thông điệp.
-4. **Hypermedia as the engine of application state (HATEOAS):** response có thể cung cấp link/hành động để client khám phá bước tiếp theo theo trạng thái hiện tại.
+1. **Identification of resources:** URIs identify resources, for example `/api/orders/ord-42`.
+2. **Manipulation through representations:** clients exchange representations (JSON, XML, bytes...) instead of directly accessing storage structures.
+3. **Self-descriptive messages:** HTTP methods, statuses, headers, media types, and representations enable message interpretation.
+4. **Hypermedia as the engine of application state (HATEOAS):** responses can provide links/actions so clients discover next steps based on the current state.
 
-Trong thực hành, nhiều API được gọi là “REST API” dù chủ yếu là *resource-oriented HTTP+JSON* và không triển khai hypermedia đầy đủ. Cần mô tả chính xác mức độ tuân thủ, thay vì cho rằng chỉ cần GET/POST và URL đẹp là đương nhiên đạt toàn bộ phong cách REST.
+In practice, many APIs are called "REST APIs" even though they are primarily *resource-oriented HTTP+JSON* and do not fully implement hypermedia. You should describe the level of conformance accurately rather than assuming that simply having GET/POST and clean URLs automatically satisfies the entire REST style.
 
-### 2.1. Resource không đồng nghĩa một row trong database
+### 2.1. A Resource Is Not Synonymous with a Database Row
 
-Đơn hàng có thể là resource /api/orders/ord-42. Representation của nó có thể tổng hợp nhiều bảng, quyền, dữ liệu snapshot và trạng thái nghiệp vụ:
+An order can be the resource `/api/orders/ord-42`. Its representation may aggregate multiple tables, permissions, snapshot data, and business state:
 
 ~~~json
 {"id":"ord-42","status":"CONFIRMED",
@@ -46,34 +46,34 @@ Trong thực hành, nhiều API được gọi là “REST API” dù chủ yế
           "items":"/api/orders/ord-42/items"}}
 ~~~
 
-Link trong ví dụ giúp điều hướng; nó **không tự cấp quyền** truy cập /items. Một API chỉ chứa links tự thiết kế cũng chưa tự động đáp ứng đầy đủ HATEOAS nếu client vẫn phải hard-code mọi workflow. Tính hypermedia phụ thuộc media type và ngữ nghĩa liên kết/hành động mà client có thể hiểu.
+The links in the example aid navigation; they **do not automatically grant permission** to access `/items`. An API that merely includes custom-designed links does not automatically satisfy full HATEOAS if clients must still hard-code every workflow. Hypermedia capability depends on media types and link/action semantics that clients can understand.
 
-### 2.2. REST không bắt buộc dùng JSON hoặc OpenAPI
+### 2.2. REST Does Not Require JSON or OpenAPI
 
-Representation có thể là JSON, ảnh, PDF hay media type khác. HTTP đã định nghĩa ngữ nghĩa method/status; REST không bắt buộc có file OpenAPI. OAS giúp mô tả và kiểm thử hợp đồng.
+A representation can be JSON, an image, a PDF, or another media type. HTTP already defines method/status semantics; REST does not require an OpenAPI file. OAS helps describe and test the contract.
 
-## 3. OpenAPI mô tả được gì?
+## 3. What Can OpenAPI Describe?
 
-OpenAPI là đặc tả có cấu trúc cho HTTP API. Một tài liệu OpenAPI thường gồm:
+OpenAPI is a structured specification for HTTP APIs. An OpenAPI document typically includes:
 
-| Thành phần | Trả lời câu hỏi | Ví dụ |
+| Component | Answers the Question | Example |
 |---|---|---|
-| **openapi, info** | Dùng phiên bản OAS nào và mô tả API gì? | openapi: 3.1.0; title; version |
-| **servers** | Server URL mặc định là gì? | https://api.example.test |
-| **paths + operations** | URI template và method nào được hỗ trợ? | GET /orders/{orderId}, POST /orders |
-| **parameters** | Path/query/header/cookie cần gì? | orderId, cursor, If-None-Match |
-| **requestBody/content** | Input body dùng media type và schema nào? | application/json + CreateOrderRequest |
-| **responses/content/headers** | Status nào, body/header có hình dạng gì? | 201 + Location, 400 Problem Details |
-| **components/schemas** | Kiểu dữ liệu và constraint có thể tái sử dụng? | Order, OrderItem, ApiProblem |
-| **securitySchemes + security** | API khai báo cơ chế xác thực nào? | HTTP bearer, OAuth2 scopes |
-| **tags, description, examples** | Giải thích cách dùng cho con người/SDK? | tags: Orders, sample requests |
-| **links/callbacks/webhooks** | Một số quan hệ thao tác hoặc tương tác bổ sung? | Liên kết response với operation khác |
+| **openapi, info** | Which OAS version is used and what API is described? | openapi: 3.1.0; title; version |
+| **servers** | What is the default server URL? | https://api.example.test |
+| **paths + operations** | Which URI templates and methods are supported? | GET /orders/{orderId}, POST /orders |
+| **parameters** | What path/query/header/cookie inputs are needed? | orderId, cursor, If-None-Match |
+| **requestBody/content** | Which media type and schema does the input body use? | application/json + CreateOrderRequest |
+| **responses/content/headers** | Which statuses, body shapes, and headers are returned? | 201 + Location, 400 Problem Details |
+| **components/schemas** | Reusable data types and constraints? | Order, OrderItem, ApiProblem |
+| **securitySchemes + security** | Which authentication mechanisms does the API declare? | HTTP bearer, OAuth2 scopes |
+| **tags, description, examples** | Usage explanations for humans/SDKs? | tags: Orders, sample requests |
+| **links/callbacks/webhooks** | Additional operation relationships or interactions? | Linking a response to another operation |
 
-Đặc tả này hỗ trợ **tạo tài liệu tương tác, code/SDK generation, kiểm tra schema, mock server, kiểm thử hợp đồng và review thay đổi API**. Tuy nhiên, OAS không tự chạy endpoint, phân quyền tenant, bảo đảm transaction, tạo pagination đúng hoặc chống lỗi N+1.
+This specification supports **interactive documentation generation, code/SDK generation, schema validation, mock servers, contract testing, and API change reviews**. However, OAS does not execute endpoints, enforce tenant authorization, guarantee transactions, produce correct pagination, or prevent N+1 queries.
 
-### 3.1. Phạm vi của một schema
+### 3.1. Scope of a Schema
 
-Một schema có thể quy định:
+A schema can specify:
 
 ~~~yaml
 type: object
@@ -88,21 +88,21 @@ properties:
 additionalProperties: false
 ~~~
 
-Nó mô tả cấu trúc dữ liệu và một số ràng buộc cục bộ. Nó **không thể tự chứng minh** SKU thuộc đúng tenant, mặt hàng còn tồn kho, người gọi có quyền đặt hàng hoặc yêu cầu đã được xử lý lũy đẳng. Các invariant đó cần logic nghiệp vụ và kiểm thử runtime.
+It describes the data structure and certain local constraints. It **cannot by itself prove** that the SKU belongs to the right tenant, the item is in stock, the caller has permission to place an order, or the request has been processed idempotently. Those invariants require business logic and runtime testing.
 
-Đối với OAS 3.1, Schema Object dựa trên JSON Schema với sự tương thích cao hơn OAS 3.0; một số cách viết khác nhau tùy phiên bản (ví dụ biểu diễn null). Khi chọn 3.0 hay 3.1, hãy xác định **hệ sinh thái tooling** hỗ trợ thực tế rồi dùng một phiên bản nhất quán trong dự án.
+For OAS 3.1, the Schema Object is based on JSON Schema with higher compatibility than OAS 3.0; certain syntax differs by version (for example, representing null). When choosing 3.0 or 3.1, evaluate what your **tooling ecosystem** actually supports and use one version consistently across the project.
 
-## 4. API có OpenAPI tốt vẫn có thể không đúng REST
+## 4. An API with Good OpenAPI Can Still Violate REST
 
-Giả sử file OpenAPI mô tả endpoint:
+Suppose an OpenAPI file describes the endpoint:
 
 ~~~http
 GET /api/orders/ord-42/cancel HTTP/1.1
 ~~~
 
-Nếu GET này **thực hiện hủy đơn**, nó vi phạm tính **safe** của GET theo ngữ nghĩa HTTP: crawler, trình duyệt, cache hoặc cơ chế prefetch có thể vô tình kích hoạt lệnh ghi. Schema OpenAPI dù hợp lệ cũng không biến hành vi đó thành đúng.
+If this GET **cancels an order**, it violates the **safe** property of GET in HTTP semantics: crawlers, browsers, caches, or prefetch mechanisms could inadvertently trigger a write operation. Even a valid OpenAPI schema does not make that behavior right.
 
-Một trường hợp khác:
+Another case:
 
 ~~~http
 POST /api/orders/ord-42/action HTTP/1.1
@@ -111,28 +111,28 @@ Content-Type: application/json
 {"action":"getOrder"}
 ~~~
 
-Không thể kết luận mọi endpoint hành động đều “sai REST” chỉ từ tên path, nhưng một giao diện buộc client gửi tên hàm CRUD trong body, dùng POST cho mọi việc và trả 200 cho cả lỗi dễ làm mất ngữ nghĩa HTTP và tính đồng nhất của giao diện. Hợp đồng có thể ghi chính xác cái đang xảy ra, song **mô tả chính xác không đồng nghĩa thiết kế kiến trúc phù hợp**.
+You cannot conclude every action endpoint is "anti-REST" solely from the path name, but an interface that forces clients to send CRUD function names in the body, uses POST for everything, and returns 200 even for errors easily loses HTTP semantics and uniform interface properties. A contract can accurately record what is happening, yet **accurate description does not equate to appropriate architectural design**.
 
-Các vấn đề tương tự còn có **stateful session** gắn vào RAM của một node, **public cache** cho dữ liệu riêng tư, thiếu liên kết hypermedia và kiểm tra quyền tenant sai. OpenAPI có thể ghi lại giao diện hoặc một số header/status liên quan nhưng không chứng minh các ràng buộc REST và chính sách dữ liệu được tuân thủ trong runtime.
+Similar issues include **stateful sessions** pinned to a single node's RAM, **public caching** for private data, missing hypermedia links, and broken tenant authorization checks. OpenAPI can document the interface or some related headers/statuses, but it cannot prove that REST constraints and data policies are upheld at runtime.
 
-Ngược lại, một server có thể vận hành theo các ràng buộc REST nhưng chưa xuất bản OpenAPI. Khi đó điểm yếu chính nằm ở **hợp đồng cho con người và máy công cụ**, không phải mặc nhiên là thiếu REST.
+Conversely, a server can operate according to REST constraints without having published an OpenAPI document. In that case, the main gap is **a contract for humans and tooling**, not inherently a lack of REST.
 
-## 5. Từ REST resource đến hợp đồng HTTP cụ thể
+## 5. From REST Resources to Concrete HTTP Contracts
 
-Để viết OpenAPI có ích, hãy thiết kế HTTP trước. Ví dụ với resource đơn hàng:
+To write a useful OpenAPI spec, design the HTTP semantics first. For example, with an order resource:
 
-| Mục đích | Request | Kết quả dự kiến |
+| Purpose | Request | Expected Result |
 |---|---|---|
-| Tạo đơn | POST /api/orders | 201 Created, Location, body Order |
-| Xem một đơn | GET /api/orders/{orderId} | 200 JSON; 404 nếu không có/không được thấy theo policy |
-| Xem tập hợp | GET /api/orders?limit=20&cursor=... | 200, phân trang và filter rõ |
-| Thay toàn bộ representation nếu hỗ trợ | PUT /api/orders/{orderId} | 200/204; không bỏ qua điều kiện cập nhật |
-| Cập nhật từng phần nếu hỗ trợ | PATCH /api/orders/{orderId} | 200/204; semantics phụ thuộc patch media type |
-| Hủy đơn theo nghiệp vụ | Thao tác nghiệp vụ được mô hình hóa rõ | Chọn POST tới transition/operation resource khi phù hợp, không dùng GET để gây hủy |
+| Create an order | POST /api/orders | 201 Created, Location, Order body |
+| View an order | GET /api/orders/{orderId} | 200 JSON; 404 if absent/hidden by policy |
+| View a collection | GET /api/orders?limit=20&cursor=... | 200, clear pagination and filters |
+| Replace entire representation if supported | PUT /api/orders/{orderId} | 200/204; do not skip update conditions |
+| Partial update if supported | PATCH /api/orders/{orderId} | 200/204; semantics depend on patch media type |
+| Cancel an order per business rules | Explicitly modeled business operation | Use POST to a transition/operation resource when appropriate; do not use GET to trigger cancellation |
 
-Trạng thái như **409 Conflict**, **412 Precondition Failed**, **422 Unprocessable Content** cần được dùng đúng ngữ nghĩa đã thống nhất. Không buộc mọi API phải có đầy đủ PUT/PATCH/DELETE: chỉ công bố operation thực sự được hỗ trợ và có nghiệp vụ rõ.
+Statuses such as **409 Conflict**, **412 Precondition Failed**, and **422 Unprocessable Content** must be used with agreed-upon semantics. Not every API needs all of PUT/PATCH/DELETE: only publish operations that are genuinely supported and have clear business semantics.
 
-### 5.1. Ví dụ phản hồi tạo resource
+### 5.1. Resource Creation Response Example
 
 ~~~http
 POST /api/orders HTTP/1.1
@@ -151,15 +151,15 @@ Cache-Control: no-store
 {"id":"ord-42","status":"PENDING_PAYMENT","totalAmount":350000}
 ~~~
 
-Đây là **một hợp đồng minh họa**: Idempotency-Key phải được ứng dụng thực thi bằng deduplication bền vững và phạm vi key rõ ràng. Việc chỉ khai báo header trong OpenAPI **không ngăn** hai đơn bị tạo khi client retry sau timeout.
+This is **an illustrative contract**: `Idempotency-Key` must be enforced by the application through durable deduplication and a clear key scope. Merely declaring the header in OpenAPI **does not prevent** two orders from being created when a client retries after a timeout.
 
-### 5.2. Ví dụ đọc có điều kiện
+### 5.2. Conditional Read Example
 
-Khi GET /api/orders/ord-42 gửi **If-None-Match: "ord-42-view-v3"** và representation hiện tại có validator khớp, server có thể trả **304 Not Modified**, không có response body. Điều này chỉ đúng khi caller vẫn được quyền đọc; OAS không tự thực thi kiểm tra đó. Với dữ liệu nhạy cảm, chính sách no-store có thể thích hợp hơn việc lưu để revalidate.
+When `GET /api/orders/ord-42` sends **If-None-Match: "ord-42-view-v3"** and the current representation has a matching validator, the server can return **304 Not Modified** with no response body. This is only valid when the caller still has read permission; OAS does not enforce that check itself. For sensitive data, a `no-store` policy may be more appropriate than storing for revalidation.
 
-## 6. Ví dụ OpenAPI 3.1 tự chứa
+## 6. Self-Contained OpenAPI 3.1 Example
 
-Dưới đây là một tài liệu OAS minh họa cho **hai operation**: tạo đơn và đọc đơn. Nó không phải toàn bộ hệ thống, nhưng thể hiện các phần quan trọng của hợp đồng HTTP:
+Below is an illustrative OAS document for **two operations**: creating an order and reading an order. It is not an entire system, but it shows the essential parts of an HTTP contract:
 
 ~~~yaml
 openapi: 3.1.0
@@ -312,39 +312,39 @@ components:
           type: string
 ~~~
 
-**Giới hạn có chủ đích:** ví dụ chưa mô tả đủ pagination, tất cả mã lỗi, rate limit, độ phức tạp nghiệp vụ và chính sách retention của Idempotency-Key. Với OpenAPI 3.1, một số quy tắc JSON Schema có khác biệt so với 3.0; hãy tránh copy schema từ hai phiên bản rồi coi chúng hoàn toàn tương đương.
+**Intentional limitations:** this example does not fully describe pagination, all error codes, rate limits, business complexity, or `Idempotency-Key` retention policies. With OpenAPI 3.1, some JSON Schema rules differ from 3.0; avoid copying schemas between the two versions and treating them as completely equivalent.
 
-### 6.1. Đọc đúng ý nghĩa của các khai báo
+### 6.1. Reading the Declarations Correctly
 
-- **openapi: 3.1.0** là phiên bản *định dạng tài liệu*, còn info.version: 1.0.0 là phiên bản do API công bố; hai giá trị không cùng ý nghĩa.
-- **paths** chứa URI *template*; orderId được khai báo ở in: path với required: true.
-- **requestBody** mô tả JSON và schema được gửi; **responses** mô tả các status/media type/header mà server hứa hỗ trợ.
-- **$ref** giúp tái sử dụng cấu phần, không phải lời gọi mạng hay tự động truy vấn tài nguyên.
-- **securitySchemes** mô tả bearer token; **bearerFormat: JWT** là gợi ý mô tả định dạng, không kiểm tra chữ ký, issuer, audience hoặc scopes.
-- **304** cố ý không có content/body. Thêm application/json vào 304 chỉ để sinh SDK sẽ tạo hợp đồng sai.
+- **openapi: 3.1.0** is the version of the *document format*, whereas `info.version: 1.0.0` is the version published by the API; the two values do not mean the same thing.
+- **paths** contains URI *templates*; `orderId` is declared with `in: path` and `required: true`.
+- **requestBody** describes the JSON and schema being sent; **responses** describes the statuses, media types, and headers the server promises to support.
+- **$ref** enables component reuse, not a network call or automatic resource lookup.
+- **securitySchemes** describes bearer tokens; **bearerFormat: JWT** is a format hint, not verification of signature, issuer, audience, or scopes.
+- **304** intentionally has no `content`/body. Adding `application/json` to 304 just to generate an SDK creates a wrong contract.
 
-**Lưu ý:** RFC 9457 định nghĩa Problem Details với media type application/problem+json. Trường type/title/status/detail/instance có ý nghĩa chuẩn; các extension như code hoặc invalid-params phải được **API tự định nghĩa schema**, không coi chúng là trường chuẩn có sẵn.
+**Note:** RFC 9457 defines Problem Details with media type `application/problem+json`. The `type/title/status/detail/instance` fields have standard meanings; extensions such as `code` or `invalid-params` must have their **schemas defined by the API itself**, rather than assuming they are built-in standard fields.
 
-## 7. Design-first và code-first: hai cách giữ hợp đồng
+## 7. Design-First and Code-First: Two Ways to Maintain a Contract
 
-### 7.1. Design-first (contract-first)
+### 7.1. Design-First (Contract-First)
 
-Nhóm thống nhất OpenAPI trước khi triển khai:
+The team agrees on OpenAPI before implementation:
 
 ~~~text
-Nhu cầu nghiệp vụ
+Business requirements
      -> Resource/URI/HTTP semantics
-     -> OpenAPI review với consumer
+     -> OpenAPI review with consumers
      -> Mock / SDK / test cases
      -> Java/Spring implementation
      -> Contract test / deployment
 ~~~
 
-**Lợi ích:** frontend/backend làm song song, thảo luận sớm trạng thái lỗi, tham số phân trang, authorization và các thay đổi phá vỡ client. **Rủi ro:** spec có thể trở thành tài liệu lý tưởng nhưng runtime không đáp ứng nếu thiếu kiểm thử và trách nhiệm duy trì.
+**Benefits:** frontend and backend can work in parallel, and error statuses, pagination parameters, authorization, and client-breaking changes are discussed early. **Risks:** the spec can become an idealized document that runtime does not satisfy if testing and maintenance ownership are lacking.
 
-### 7.2. Code-first
+### 7.2. Code-First
 
-Nhóm viết controller/DTO/annotation trước, sau đó sinh mô tả OpenAPI bằng công cụ phù hợp với Spring:
+The team writes controllers/DTOs/annotations first, then generates the OpenAPI description using a tool compatible with Spring:
 
 ~~~text
 Resource design -> Spring controller/DTO
@@ -353,17 +353,17 @@ Resource design -> Spring controller/DTO
                -> Tests + publish
 ~~~
 
-**Lợi ích:** giảm công việc lặp lại ở các endpoint đơn giản, tài liệu gần với type/annotation. **Rủi ro:** đặc tả sinh tự động có thể bỏ sót 401/403, điều kiện ETag, quy tắc idempotency, response 304/202, quyền tenant hoặc semantics không biểu đạt được bằng DTO.
+**Benefits:** reduces repetitive work on simple endpoints, and documentation stays close to types/annotations. **Risks:** auto-generated specs may omit 401/403, ETag conditions, idempotency rules, 304/202 responses, tenant permissions, or semantics that cannot be expressed via DTOs.
 
-Trong cả hai mô hình, **OpenAPI phải có chủ sở hữu, quy trình review, kiểm tra CI và versioning**. Không nên xem “đã generate swagger” là hoàn thành thiết kế REST.
+In both models, **OpenAPI must have an owner, a review process, CI checks, and versioning**. Do not treat "Swagger is generated" as having finished REST design.
 
-### 7.3. Generator hỗ trợ đến đâu?
+### 7.3. How Far Do Generators Go?
 
-Generator có thể sinh path, DTO, SDK, tài liệu, mock hoặc schema validator khi được cấu hình. Nó **không tự xác định resource đúng, kiểm tra phân quyền, bảo đảm retry/idempotency, xử lý 304 hay thực thi invariant nghiệp vụ**. Những trách nhiệm đó thuộc thiết kế, server và kiểm thử.
+Generators can produce paths, DTOs, SDKs, documentation, mocks, or schema validators when configured. They **do not determine the right resources, check permissions, guarantee retry/idempotency, handle 304, or enforce business invariants**. Those responsibilities belong to design, the server, and testing.
 
-## 8. Java/Spring: map endpoint thành hợp đồng và giữ semantics
+## 8. Java/Spring: Mapping Endpoints to Contracts and Preserving Semantics
 
-Một controller minh họa:
+An illustrative controller:
 
 ~~~java
 import jakarta.validation.Valid;
@@ -384,7 +384,7 @@ record CreateOrderInput(
 record OrderView(String id, String status, long totalAmount) {}
 
 interface OrdersUseCase {
-    // Kiểm tra scope, owner/tenant, invariant và idempotency.
+    // Check scopes, owner/tenant, invariants, and idempotency.
     OrderView create(
             Authentication caller, String key, CreateOrderInput input);
     OrderView readVisible(Authentication caller, String id);
@@ -425,22 +425,22 @@ class OrdersController {
 }
 ~~~
 
-**Đây là ví dụ tối thiểu**, chưa có implementation OrdersUseCase, security configuration, exception handler, lưu kết quả idempotency hoặc ETag. Controller trên **không triển khai 304**, vì vậy nếu dùng nguyên mã, OpenAPI ở mục 6 sẽ **lệch runtime** tại response 304. Cần hoặc triển khai conditional GET đúng quy tắc, hoặc bỏ 304 khỏi hợp đồng được xuất bản. Đây chính là bài học về khác biệt giữa **spec** và **hành vi thật**.
+**This is a minimal example**, without an `OrdersUseCase` implementation, security configuration, exception handler, idempotency result storage, or ETag. The controller above **does not implement 304**, so if used as-is, the OpenAPI spec in section 6 would **diverge from runtime** on the 304 response. You must either implement conditional GET properly or remove 304 from the published contract. This is the core lesson on the difference between **spec** and **actual behavior**.
 
-Các chi tiết nên kiểm tra khi triển khai:
+Details to verify during implementation:
 
-- **POST trả 201 + Location** sau khi tạo đơn thành công; lệnh tạo trùng cần record bền vững nếu client retry cùng Idempotency-Key.
-- **@Valid** xử lý một phần ràng buộc DTO, không thay thế kiểm tra tenant, tồn kho, trạng thái đặt hàng hoặc uniqueness.
-- **GET phải safe**, không thay đổi trạng thái đơn chỉ vì client đọc hoặc crawler truy cập.
-- **404 và 403** phải theo chính sách che giấu/authorization; không tiết lộ dữ liệu khác tenant qua đường tìm ID.
-- **Cache-Control** cho đơn hàng nhạy cảm cần chính sách cụ thể. Ví dụ chọn no-store; nếu muốn 304 hữu ích cho private cache, phải cân nhắc một chính sách lưu/revalidate được cho phép.
-- **ResponseEntity** chỉ giúp tạo status/header/body đúng nếu business code trả đúng kết quả; nó không tự chứng minh REST constraints.
+- **POST returns 201 + Location** after successful order creation; duplicate create commands need a durable record when clients retry with the same `Idempotency-Key`.
+- **@Valid** handles part of DTO constraints, not tenant checks, inventory, order state, or uniqueness.
+- **GET must be safe**, never mutating order state just because a client reads or a crawler accesses it.
+- **404 and 403** must follow the hiding/authorization policy; do not leak other tenants' data via ID lookup.
+- **Cache-Control** for sensitive orders needs an explicit policy. For instance, choosing `no-store`; if you want 304 to be useful for a private cache, you must carefully evaluate an allowed caching/revalidation policy.
+- **ResponseEntity** only helps produce the right status/headers/body if business code returns the right result; it does not prove REST constraints on its own.
 
-### 8.1. Mô tả thêm bằng annotation có làm API đúng hơn?
+### 8.1. Does Adding More Annotations Make an API More Correct?
 
-Các annotation mô tả như Operation, ApiResponse, Parameter hoặc Schema **chỉ hỗ trợ tạo tài liệu**, không thực thi business rule hay security. Nếu tài liệu hứa 409 nhưng runtime trả 500, API vẫn lệch hợp đồng.
+Descriptive annotations like `Operation`, `ApiResponse`, `Parameter`, or `Schema` **only assist documentation generation**; they do not enforce business rules or security. If the documentation promises 409 but runtime returns 500, the API still violates the contract.
 
-Tương tự, exception handler dùng ProblemDetail có thể chuẩn hóa lỗi:
+Similarly, an exception handler using `ProblemDetail` can standardize errors:
 
 ~~~java
 import java.net.URI;
@@ -463,49 +463,49 @@ class OrderErrorAdvice {
 }
 ~~~
 
-OrderNotFoundException là exception ứng dụng cần định nghĩa; Spring có thể serialize ProblemDetail thành application/problem+json theo cấu hình thích hợp. **Không copy stack trace hoặc rejectedValue nhạy cảm** vào detail. Nếu cần phân biệt 400/409/422, hãy định nghĩa và kiểm thử từng trường hợp thay vì bắt mọi exception thành một lỗi chung.
+`OrderNotFoundException` is an application exception you need to define; Spring can serialize `ProblemDetail` to `application/problem+json` with appropriate configuration. **Never copy stack traces or sensitive `rejectedValue` data** into `detail`. If you need to distinguish 400/409/422, define and test each case rather than catching every exception into a single generic error.
 
-## 9. Bảo mật nằm trong runtime, không nằm “bên trong file YAML”
+## 9. Security Lives in Runtime, Not "Inside the YAML File"
 
-Trong mục 6 có:
+In section 6 we have:
 
 ~~~yaml
 security:
   - bearerAuth: []
 ~~~
 
-Khai báo này nói rằng các operation sử dụng scheme bearerAuth theo mô tả; nó **không tạo một Spring Security filter**, không xác minh chữ ký JWT, issuer/audience, token expiry, scope hay quyền sở hữu đơn. Để đạt bảo mật cần triển khai và kiểm thử độc lập:
+This declaration states that operations use the `bearerAuth` scheme as described; it **does not create a Spring Security filter**, verify JWT signatures, check issuer/audience, validate token expiry, or enforce scopes or order ownership. Achieving security requires independent implementation and testing:
 
-1. **Authentication:** xác thực token/credential và từ chối request không hợp lệ (thường 401, với challenge phù hợp).
-2. **Authorization:** kiểm tra role/scope và **ownership/tenant trên từng resource**; thiếu quyền có thể là 403 hoặc 404 che giấu theo chính sách.
-3. **Validation:** chặn payload sai kiểu, số lượng âm, body quá lớn, header không đúng; không tin schema OpenAPI sẽ chạy tự động trên mọi request.
-4. **Data minimization:** chỉ serialize những trường caller được phép xem; không trả nội bộ hoặc thông tin cá nhân vì DTO có thuộc tính ấy.
-5. **Operational protection:** rate limit/quota, logging có masking, cache policy, timeout và kiểm tra dependency.
+1. **Authentication:** validate tokens/credentials and reject invalid requests (typically 401, with an appropriate challenge).
+2. **Authorization:** verify roles/scopes and **per-resource ownership/tenant**; insufficient permission may yield 403 or a policy-driven masking 404.
+3. **Validation:** reject wrong-typed payloads, negative quantities, oversized bodies, and malformed headers; do not assume the OpenAPI schema runs automatically on every request.
+4. **Data minimization:** only serialize fields the caller is permitted to view; do not return internal or personal data just because a DTO has those properties.
+5. **Operational protection:** rate limits/quotas, masked logging, cache policies, timeouts, and dependency checks.
 
-Đặc biệt với API nhiều tenant, không nên chỉ đọc tenantId từ query string hoặc body rồi xem đó là sự thật. Dùng tenant context từ danh tính đã xác minh và áp dụng giới hạn tại truy vấn hoặc domain. **Mã ID khó đoán không thay được authorization**.
+Especially in multi-tenant APIs, do not simply read `tenantId` from a query string or body and treat it as truth. Derive tenant context from the verified identity and enforce scoping in queries or the domain layer. **Hard-to-guess IDs are no substitute for authorization.**
 
-Một OpenAPI file có thể mô tả 401/403 và OAuth2 scopes, nhưng cũng không bảo đảm rằng **từng nhánh logic runtime** áp dụng đúng chính sách. Cần kiểm thử truy cập trái phép cho cả GET, POST, response lỗi, link download và các thao tác theo ID.
+An OpenAPI file can describe 401/403 and OAuth2 scopes, but it still does not guarantee that **every runtime code branch** enforces the policy. You must test unauthorized access across GET, POST, error responses, download links, and ID-based operations.
 
-## 10. Kiểm thử hợp đồng: từ YAML đến hành vi thực
+## 10. Contract Testing: From YAML to Actual Behavior
 
-**Linter/validator OpenAPI** chỉ cho biết tài liệu có tuân cấu trúc, tham chiếu $ref tồn tại, path parameter khai báo hợp lệ hay không. Nó không chứng minh server thật trả 201 đúng Location, dùng GET an toàn hoặc ngăn đọc dữ liệu khác tenant.
+An **OpenAPI linter/validator** only tells you whether the document is structurally valid, `$ref` targets exist, and path parameters are declared properly. It does not prove that the real server returns 201 with the right `Location`, keeps GET safe, or blocks cross-tenant reads.
 
-Ma trận cần kiểm chứng:
+Matrix to verify:
 
-| Kiểm thử | Điều kiện | Kỳ vọng |
+| Test | Condition | Expectation |
 |---|---|---|
-| Create | POST JSON hợp lệ, quyền phù hợp | 201, Location, body theo schema |
-| Validation | quantity = 0 hoặc thiếu items | 400/422 **đúng như contract đã chọn**, không ghi đơn |
-| Không có token | GET/POST protected | 401; không lộ body nhạy cảm |
-| Không đủ quyền | GET order của tenant khác | 403/404 đúng policy, không lộ dữ liệu |
-| Không tìm thấy | GET ID không có | 404, response lỗi theo contract |
-| Idempotency | Gửi lại POST cùng key/payload sau mất phản hồi | Không tạo đơn thứ hai |
-| Conditional GET nếu đã công bố | If-None-Match khớp | 304, không có body, quyền vẫn được kiểm tra |
-| Malformed JSON | Body sai cú pháp | 400, không xuất stack trace |
-| Media type không hỗ trợ | Content-Type sai | 415 nếu API quy định |
-| Body quá lớn | Vượt hạn mức | 413, không cạn memory |
+| Create | Valid POST JSON, proper permissions | 201, Location, body matches schema |
+| Validation | `quantity = 0` or missing `items` | 400/422 **matching the chosen contract**, order not persisted |
+| Missing token | Protected GET/POST | 401; no sensitive body leaked |
+| Insufficient permission | GET another tenant's order | 403/404 per policy, no data leaked |
+| Not found | GET nonexistent ID | 404, error response matches contract |
+| Idempotency | Resend POST with same key/payload after lost response | No second order created |
+| Conditional GET if published | Matching `If-None-Match` | 304, no body, permissions still checked |
+| Malformed JSON | Syntactically invalid body | 400, no stack trace exposed |
+| Unsupported media type | Wrong `Content-Type` | 415 if specified by the API |
+| Body too large | Exceeds size limit | 413, no memory exhaustion |
 
-Ví dụ kiểm thử controller với MockMvc (fragment cần service test fixture và Spring Security test principal):
+Controller test example with MockMvc (fragment requires a service test fixture and a Spring Security test principal):
 
 ~~~java
 mockMvc.perform(post("/api/orders")
@@ -522,57 +522,57 @@ mockMvc.perform(post("/api/orders")
     .andExpect(jsonPath("$.id").exists());
 ~~~
 
-Các hàm post, jwt, status, header, jsonPath, startsWith là static import từ MockMvc/Spring Security Test/Hamcrest; cần khai báo MockMvc và mock use case. Test trên xác minh response 201 **không đủ** để chứng minh lưu đơn chính xác: integration test phải kiểm tra DB, key lũy đẳng, isolation tenant, side effects và đường lỗi.
+`post`, `jwt`, `status`, `header`, `jsonPath`, and `startsWith` are static imports from MockMvc/Spring Security Test/Hamcrest; `MockMvc` and a mocked use case must be configured. Testing a 201 response above is **not enough** to prove correct order persistence: integration tests must verify the database, idempotency keys, tenant isolation, side effects, and error paths.
 
-### 10.1. Quy trình CI tối thiểu
+### 10.1. Minimal CI Workflow
 
-1. **Validate/lint OAS:** cú pháp YAML/JSON, schema, operationId, parameter required, $ref, tiêu chuẩn đặt tên.
-2. **Review thay đổi contract:** so sánh phiên bản mới/cũ, nhận diện breaking changes với consumer.
-3. **Contract tests:** gọi server hoặc môi trường test, xác minh status, header, media type và JSON body.
-4. **Security & negative tests:** token thiếu/hết hạn, quyền tenant, payload lỗi, rate/size limits.
-5. **Publish có version:** phát hành bản mô tả gắn với phiên bản API và build có thể truy vết.
+1. **Validate/lint OAS:** YAML/JSON syntax, schemas, `operationId`, required parameters, `$ref`, naming conventions.
+2. **Review contract changes:** compare new and old versions, identify breaking changes for consumers.
+3. **Contract tests:** call the server or test environment, verify status, headers, media types, and JSON bodies.
+4. **Security & negative tests:** missing/expired tokens, tenant permissions, invalid payloads, rate/size limits.
+5. **Versioned publishing:** release the specification tied to a traceable API version and build.
 
-Nếu dùng code-first, CI còn nên so **OpenAPI sinh từ build** với hợp đồng đã phê duyệt để phát hiện drift. Nếu design-first, kiểm thử cần chứng minh implementation khớp spec đã thống nhất. **Mock server khớp YAML không đồng nghĩa production server khớp YAML**.
+If using code-first, CI should also compare the **build-generated OpenAPI** against the approved contract to detect drift. If using design-first, tests must prove the implementation matches the agreed spec. **A mock server matching YAML does not mean the production server matches YAML.**
 
-## 11. Tiến hóa OpenAPI và tương thích client
+## 11. OpenAPI Evolution and Client Compatibility
 
-| Thay đổi | Rủi ro đối với client cũ |
+| Change | Risk to Old Clients |
 |---|---|
-| Xóa/đổi tên path hoặc method | Client gọi endpoint cũ thất bại |
-| Thêm request field bắt buộc | Request cũ không còn hợp lệ |
-| Đổi response field từ string sang integer | Lỗi deserialize hoặc xử lý nghiệp vụ |
-| Đổi status 201 thành 200 không báo trước | Client phụ thuộc status/Location bị ảnh hưởng |
-| Loại bỏ mã enum đã công bố | Client cũ không hiểu tài nguyên hiện hữu |
-| Thêm một giá trị enum response | Có thể gây lỗi cho client dùng exhaustive switch |
-| Thêm optional response field | Thường dễ tương thích hơn, nhưng client strict vẫn có thể lỗi |
-| Đổi chính sách pagination, idempotency, auth | Có thể phá hành vi dù schema không đổi |
+| Removing/renaming a path or method | Clients calling the old endpoint fail |
+| Adding a required request field | Old requests are no longer valid |
+| Changing a response field from string to integer | Deserialization or business logic failure |
+| Changing status 201 to 200 without notice | Clients relying on status/Location are impacted |
+| Removing a published enum value | Old clients do not understand existing resources |
+| Adding a response enum value | Can break clients using exhaustive switches |
+| Adding an optional response field | Usually more compatible, though strict clients may still fail |
+| Changing pagination, idempotency, or auth policy | Can break behavior even when schema is unchanged |
 
-**Không có công cụ diff nào tự hiểu đầy đủ tính tương thích nghiệp vụ.** Ví dụ thêm field tùy chọn có vẻ an toàn về schema nhưng có thể khiến response lớn hơn hoặc chứa dữ liệu nhạy cảm. Review cần kết hợp consumer contract tests, thay đổi hành vi, triển khai song song và thông báo chuyển đổi.
+**No diff tool fully understands business compatibility.** For example, adding an optional field looks schema-safe but can bloat responses or expose sensitive data. Reviews must combine consumer contract tests, behavioral changes, parallel deployment, and migration notices.
 
-OpenAPI có **Link Object** liên kết response với operation khác, nhưng không tự biến response runtime thành hypermedia. HATEOAS đòi hỏi liên kết/hành động thực tế có ngữ nghĩa theo trạng thái và client hiểu cách dùng.
+OpenAPI has a **Link Object** connecting a response to another operation, but it does not automatically turn runtime responses into hypermedia. HATEOAS requires actual state-driven links/actions with semantics that clients understand how to use.
 
-## 12. Bài tập thực hành có đáp án
+## 12. Practice Exercises with Answers
 
-**Bài 1 — Phân biệt REST và OAS.** Nhóm có file OpenAPI hợp lệ, nhưng GET /orders/42/cancel làm thay đổi trạng thái đơn. Có thể tuyên bố đạt REST chỉ nhờ OAS không? **Đáp án:** Không; GET phải safe. Cần thiết kế thao tác gây thay đổi bằng method/resource phù hợp và cập nhật đặc tả.
+**Exercise 1 — Distinguishing REST and OAS.** A team has a valid OpenAPI file, yet `GET /orders/42/cancel` mutates order state. Can they claim REST compliance solely because of OAS? **Answer:** No; GET must be safe. State-changing operations must be designed with an appropriate method/resource and the spec updated accordingly.
 
-**Bài 2 — Tìm phần thiếu của hợp đồng.** POST /orders tạo đơn và trả Location nhưng file OpenAPI chỉ khai response 200 JSON. **Đáp án:** Phải mô tả đúng 201 Created, header Location, schema body và các phản hồi lỗi thực tế; đồng thời kiểm thử runtime.
+**Exercise 2 — Finding the Missing Contract Details.** `POST /orders` creates an order and returns `Location`, but the OpenAPI file only declares a 200 JSON response. **Answer:** It must accurately document `201 Created`, the `Location` header, the body schema, and actual error responses, alongside runtime tests.
 
-**Bài 3 — Bảo mật.** OAS ghi security bearerAuth, GET /orders/{id} vẫn trả đơn của tenant B khi token thuộc A. Lỗi nằm ở đâu? **Đáp án:** Authorization/resource ownership runtime bị thiếu hoặc sai. YAML không tự lọc tenant; cần sửa truy vấn/ACL và thêm negative test.
+**Exercise 3 — Security.** OAS declares `security: bearerAuth`, yet `GET /orders/{id}` still returns tenant B's order when given a token belonging to tenant A. Where is the bug? **Answer:** Runtime authorization/resource ownership is missing or broken. YAML does not filter tenants automatically; fix the query/ACL and add negative tests.
 
-**Bài 4 — Contract drift.** Spec mô tả 304 cho If-None-Match; controller chỉ trả 200 JSON. Cần làm gì? **Đáp án:** Triển khai conditional GET đúng validator/quyền/cache policy và test 304 không có body, hoặc bỏ cam kết 304 khỏi OAS đến khi hỗ trợ.
+**Exercise 4 — Contract Drift.** The spec documents 304 for `If-None-Match`; the controller only returns 200 JSON. What should be done? **Answer:** Implement conditional GET with proper validator/permission/cache policy and test 304 without a body, or remove the 304 promise from OAS until supported.
 
-**Bài 5 — Breaking changes.** API thêm status PAYMENT_REVIEW vào enum phản hồi Order. Thay đổi này có chắc an toàn? **Đáp án:** Không; client dùng switch exhaustive có thể không xử lý giá trị mới. Cần đánh giá consumer và có fallback/versioning theo chính sách.
+**Exercise 5 — Breaking Changes.** An API adds status `PAYMENT_REVIEW` to the `Order` response enum. Is this change guaranteed safe? **Answer:** No; clients using exhaustive switches may fail to handle the new value. Assess consumers and apply fallback/versioning per policy.
 
-## 13. Checklist và kết luận
+## 13. Checklist and Conclusion
 
-- [ ] Đã tách rõ **REST architecture**, **OpenAPI contract** và **runtime implementation**?
-- [ ] Resource, URI, method, HTTP status và media type được thiết kế trước khi generate tài liệu?
-- [ ] OAS dùng phiên bản nhất quán, có servers/paths/parameters/requestBody/responses/schema?
-- [ ] Mỗi path parameter có định nghĩa; body, header và lỗi có schema/status đúng?
-- [ ] Security scheme trong OAS được thực thi bằng authentication/authorization thật?
-- [ ] Không dựa vào schema để thay tenant check, business invariant hoặc idempotency?
-- [ ] Spec không hứa 304, 202, ETag hoặc những response mà runtime chưa hỗ trợ?
-- [ ] Có lint, API diff, contract test, security test và quy trình review/publish theo version?
-- [ ] Đã đánh giá thay đổi phá client và đặc tính REST ngoài khả năng kiểm tra của OAS?
+- [ ] Clearly separated **REST architecture**, **OpenAPI contract**, and **runtime implementation**?
+- [ ] Designed resources, URIs, methods, HTTP statuses, and media types before generating docs?
+- [ ] OAS uses a consistent version, with `servers`/`paths`/`parameters`/`requestBody`/`responses`/`schema`?
+- [ ] Every path parameter is defined; bodies, headers, and errors have accurate schemas/statuses?
+- [ ] Security schemes in OAS are enforced by real authentication/authorization?
+- [ ] Not relying on schemas to replace tenant checks, business invariants, or idempotency?
+- [ ] Spec does not promise 304, 202, ETag, or responses that runtime does not yet support?
+- [ ] Lint, API diff, contract tests, security tests, and versioned review/publish processes in place?
+- [ ] Evaluated client-breaking changes and REST properties beyond what OAS can check?
 
-**Kết luận:** REST giúp quyết định **cách tổ chức tương tác tài nguyên và ngữ nghĩa giao thức**; OpenAPI giúp **diễn đạt, chia sẻ, sinh công cụ và kiểm tra hợp đồng HTTP**. Cả hai đều quan trọng nhưng không thay thế nhau. Một API đáng tin cần thiết kế resource/HTTP đúng, mô tả OAS chính xác, triển khai Java/Spring an toàn và liên tục kiểm thử để hợp đồng không lệch khỏi hành vi thực tế.
+**Conclusion:** REST guides **how resource interactions and protocol semantics are organized**; OpenAPI helps **express, share, power tooling for, and verify HTTP contracts**. Both are essential, and neither replaces the other. A reliable API requires sound resource/HTTP design, accurate OAS descriptions, safe Java/Spring implementation, and continuous testing so the contract never drifts from actual behavior.

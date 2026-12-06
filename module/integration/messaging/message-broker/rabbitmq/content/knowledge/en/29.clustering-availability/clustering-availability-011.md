@@ -1,13 +1,13 @@
-# Giám sát sức khỏe cụm khác kiểm tra một cổng TCP còn mở
+# Monitoring Cluster Health vs. Checking Whether a TCP Port Is Open
 
-> **Chương:** Cụm và tính sẵn sàng  
-> **Phạm vi:** RabbitMQ cluster, quorum queues, Java/Spring AMQP và vận hành production. Phân biệt kiểm tra TCP, health của một node, khả dụng của cluster, khả năng phục vụ một queue cụ thể và hoàn tất nghiệp vụ. Học cách sử dụng RabbitMQ CLI/HTTP API/Prometheus, liveness/readiness trong Kubernetes, synthetic messaging probes, cảnh báo và runbook sự cố.
+> **Chapter:** Clustering and Availability  
+> **Scope:** RabbitMQ clusters, quorum queues, Java/Spring AMQP, and production operations. Distinguishes TCP checks, single-node health, cluster availability, per-queue serviceability, and end-to-end business completion. Covers RabbitMQ CLI/HTTP API/Prometheus, Kubernetes liveness/readiness, synthetic messaging probes, alerting, and incident runbooks.
 
-## 1. Tình huống: cổng 5672 mở nhưng đơn hàng vẫn ngừng xử lý
+## 1. Scenario: Port 5672 Is Open Yet Orders Stop Processing
 
-Một hệ thống đặt hàng dùng RabbitMQ ba node và Spring Boot. Load balancer kiểm tra TCP port `5672` rồi đánh dấu cả ba backend **UP**. Khi node giữ leader của quorum queue bị cô lập khỏi phần lớn replica, ứng dụng vẫn có thể kết nối TCP hoặc thiết lập một số AMQP connection thành công, nhưng các message tới queue quan trọng không được xác nhận đúng hạn.
+An ordering platform runs a three-node RabbitMQ cluster and Spring Boot. The load balancer probes TCP port `5672` and marks all three backends **UP**. When the node hosting a quorum queue's leader is isolated from most replicas, applications can still open TCP sockets or even establish some AMQP connections, yet messages targeting that critical queue fail to confirm on time.
 
-Một bảng điều khiển đơn giản có thể hiển thị:
+A naive dashboard might display:
 
 ```text
 Node A TCP 5672: OPEN
@@ -23,40 +23,40 @@ orders.created.q:
   oldest pending order: increasing
 ```
 
-Sự khác biệt này cho thấy: **“port mở” là một quan sát mạng, không phải kết luận rằng dịch vụ nhắn tin đang hoạt động đúng.**
+This contrast shows: **"port open" is a network observation, not proof that the messaging service is working properly.**
 
-Kiểm tra TCP vẫn hữu ích, thậm chí **nên được giữ đơn giản** cho một số readiness probes. Nhưng để kết luận hệ thống RabbitMQ đáp ứng SLO, cần nhiều lớp quan sát khác: broker application có chạy không, các node có liên lạc không, quorum queues có leader/đa số không, producer có nhận confirm không, consumer có ACK sau xử lý không và độ trễ nghiệp vụ có còn trong giới hạn không.
+TCP checks remain useful and **should be kept simple** for certain readiness probes. Yet concluding a RabbitMQ system meets its SLO requires multi-layered visibility: is the broker app running, do nodes reach each other, do quorum queues hold leaders/majorities, do producers get confirms, do consumers ACK after processing, and is business latency within limits?
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích chính xác ý nghĩa và giới hạn của TCP connect, TLS handshake, AMQP login, broker process health và cluster/queue health.
-2. Phân biệt **liveness**, **readiness**, **availability**, **data safety** và **business-level success**.
-3. Sử dụng các phép kiểm tra RabbitMQ CLI, Management HTTP API và Prometheus đúng mục đích.
-4. Xác minh quorum membership/leader riêng cho từng queue hoặc stream thay vì chỉ nhìn số node trong cluster.
-5. Xây dựng dashboard, cảnh báo và synthetic end-to-end probes với chi phí hợp lý.
-6. Cấu hình liveness/readiness của Kubernetes tránh restart storm và startup deadlock.
-7. Chẩn đoán sự cố bằng ma trận tín hiệu: resource alarms, network partition, consumer stall, queue backlog, unroutable messages và publisher confirm timeout.
-8. Kết nối việc giám sát broker với Java/Spring AMQP, publisher confirms, consumer acknowledgements, DLQ và idempotency.
+1. Accurately explain the meaning and limits of TCP connect, TLS handshake, AMQP login, broker process health, and cluster/queue health.
+2. Distinguish **liveness**, **readiness**, **availability**, **data safety**, and **business-level success**.
+3. Use RabbitMQ CLI, Management HTTP API, and Prometheus checks for their intended purposes.
+4. Verify quorum membership/leaders per individual queue or stream instead of counting cluster nodes alone.
+5. Build cost-effective dashboards, alerts, and synthetic end-to-end probes.
+6. Configure Kubernetes liveness/readiness avoiding restart storms and startup deadlocks.
+7. Diagnose incidents using a signal matrix: resource alarms, network partitions, consumer stalls, queue backlogs, unroutable messages, and publisher confirm timeouts.
+8. Tie broker monitoring to Java/Spring AMQP, publisher confirms, consumer acknowledgements, DLQs, and idempotency.
 
-## 2. Mỗi phép kiểm tra trả lời một câu hỏi khác nhau
+## 2. Each Check Answers a Different Question
 
-| Kiểm tra | Nó trả lời được | Nó **không** chứng minh được |
+| Check | What it answers | What it does **NOT** prove |
 | --- | --- | --- |
-| TCP connect tới `5672` hoặc `5671` | Có một listener chấp nhận kết nối TCP từ vị trí kiểm tra | RabbitMQ đã khởi động đủ, auth hợp lệ, queue hoạt động |
-| TLS handshake tới AMQPS | Endpoint trả chứng chỉ và có thể thương lượng TLS | AMQP login, permission, queue quorum, publish confirm |
-| AMQP handshake/login | Credential/vhost/protocol phù hợp từ client đó | Mọi queue đều có leader/majority, consumer đang xử lý |
-| `rabbitmq-diagnostics ping` | Erlang VM/CLI distribution tới node có thể phản hồi | Queue không kẹt, vhost không lỗi, không có resource alarms |
-| `check_running` | RabbitMQ application đang chạy thay vì bị stop/pause | Một quorum queue cụ thể writable |
-| `check_local_alarms` | Không có resource alarm cục bộ theo check | Consumer ACK thành công hoặc toàn bộ ứng dụng khỏe |
-| `cluster_status` | View membership và các node reachable từ node được hỏi | Mọi quorum queue có đủ online replica |
-| `quorum_status` của queue | Leader/follower và state của đúng quorum queue | Business side effect đã commit |
-| HTTP `ready-to-serve-clients` | Node sẵn phục vụ client theo các điều kiện của check | Routing, confirms, consumer ACK, E2E thành công |
-| Publisher confirm + mandatory return | Publish attempt đã được xác nhận và có/không route được theo điều kiện quan sát | Consumer đã xử lý |
-| Consumer ACK + business database | Kết quả broker/ứng dụng đã hoàn tất ở từng mốc | Không bao giờ xảy ra duplicate delivery |
+| TCP connect to `5672` or `5671` | A listener accepts TCP from the probe location | RabbitMQ finished booting, auth works, queues operate |
+| TLS handshake to AMQPS | Endpoint presents a cert and negotiates TLS | AMQP login, permissions, queue quorum, publish confirm |
+| AMQP handshake/login | Credentials/vhost/protocol work for that client | Every queue has leader/majority, consumers process work |
+| `rabbitmq-diagnostics ping` | Erlang VM/CLI distribution responds | Queues aren't stuck, vhosts healthy, no resource alarms |
+| `check_running` | RabbitMQ application is running rather than stopped/paused | A specific quorum queue is writable |
+| `check_local_alarms` | No local resource alarms per check | Consumer ACKs succeed or entire app is healthy |
+| `cluster_status` | Membership view and reachable nodes from queried node | Every quorum queue has enough online replicas |
+| Queue `quorum_status` | Leader/followers and state of that specific quorum queue | Business side effects committed |
+| HTTP `ready-to-serve-clients` | Node ready for clients per check conditions | Routing, confirms, consumer ACK, E2E success |
+| Publisher confirm + mandatory return | Publish attempt confirmed and routed/returned per observation | Consumer finished processing |
+| Consumer ACK + business database | Broker/app stages completed at each milestone | Zero chance of duplicate deliveries |
 
-**Một chỉ số “UP” chỉ có ý nghĩa nếu biết câu hỏi mà nó đo.** Nếu dashboard đặt tên “RabbitMQ Healthy” cho `TCP:5672`, đội trực dễ xử lý sai mức nghiêm trọng của sự cố.
+**An "UP" indicator means nothing unless you know what question it asks.** Labeling `TCP:5672` as "RabbitMQ Healthy" on dashboards causes on-call teams to misjudge incident severity.
 
 ```mermaid
 flowchart TD
@@ -71,96 +71,96 @@ flowchart TD
     NOTE -.-> SLA
 ```
 
-Không coi sơ đồ này như một chuỗi điều kiện luôn đúng theo một chiều. Ví dụ Management API có thể lỗi khi messaging data plane vẫn phục vụ bình thường; một queue có thể khỏe dù queue khác mất quorum; một consumer có thể đang chạy nhưng downstream database không phản hồi.
+Do not read this diagram as a rigid one-way dependency chain. For instance, the Management API can fail while the messaging data plane works fine; one queue can be healthy while another lacks quorum; a consumer can be up while its downstream database stalls.
 
-## 3. Hai mục tiêu khác nhau: Kubernetes probe và giám sát toàn hệ thống
+## 3. Two Different Goals: Kubernetes Probes vs. System-Wide Monitoring
 
-Có hai trường hợp thường bị trộn:
+Two distinct needs are often conflated:
 
-- **Probe điều phối (orchestration probe):** quyết định khi nào pod có thể nhận traffic, có cần restart process hay không. Ưu tiên đơn giản, nhanh, ổn định, hạn chế false positives.
-- **Giám sát/alerting production:** cần biết **tại sao** và **ở phạm vi nào** một dịch vụ suy giảm: node, cluster, vhost, queue, tenant, producer, consumer hoặc nghiệp vụ.
+- **Orchestration probes:** decide when a pod receives traffic or needs a process restart. Prioritize simplicity, speed, stability, and minimal false positives.
+- **Production monitoring/alerting:** pinpoint **why** and **where** service degrades across nodes, clusters, vhosts, queues, tenants, producers, consumers, or business logic.
 
-Một phép đo sâu hơn **không luôn phù hợp hơn cho liveness/readiness**. RabbitMQ khuyến nghị các probe Kubernetes ít xâm lấn; RabbitMQ Cluster Operator có thể dùng **TCP readiness probe trên AMQP port và không cấu hình liveness probe**. Điều này là hợp lý để tránh việc node đang mất quorum bị Kubernetes restart liên tục và càng khó phục hồi.
+A deeper check **is not always better for liveness/readiness**. RabbitMQ recommends lightweight Kubernetes probes; the RabbitMQ Cluster Operator can use a **TCP readiness probe on the AMQP port and omit liveness probes**. That sensibly avoids Kubernetes repeatedly restarting a node temporarily lacking quorum and worsening recovery.
 
-Nhưng cùng lúc đó, đội vận hành vẫn phải dùng Prometheus, cluster/quorum checks và application metrics để xác định liệu hệ thống có đáp ứng SLO hay không.
+At the same time, operators must still rely on Prometheus, cluster/quorum checks, and application metrics to verify whether the system meets SLOs.
 
-### Liveness, readiness và SLA
+### Liveness, Readiness, and SLAs
 
-| Mục tiêu | Nếu thất bại, hành động thường được cân nhắc | Có nên phụ thuộc vào queue ở node khác? |
+| Purpose | Typical action on failure | Should it depend on queues on other nodes? |
 | --- | --- | --- |
-| **Liveness** | Có thể khởi động lại process bị lỗi không tự phục hồi | **Thường không**; tránh restart vì lỗi mạng/quorum tạm thời |
-| **Readiness node** | Có thể tạm ngừng đưa kết nối mới tới node | Chỉ mức nhẹ theo lifecycle node; không mặc định yêu cầu mọi queue khỏe |
-| **Cluster/service monitoring** | Cảnh báo, điều tra, can thiệp vận hành | **Có**, cần xem membership, alarms, quorum, flows |
-| **Application readiness** | Ứng dụng có sẵn sàng phục vụ một chức năng cụ thể không? | Có thể phụ thuộc RabbitMQ, nhưng phải tránh cascade và hiểu trade-off |
-| **Business SLO** | Đo tác động tới người dùng/đơn hàng | **Có**; xác minh processing latency và kết quả cuối |
+| **Liveness** | May restart an unrecoverable stuck process | **Usually no**; avoid restarts over transient network/quorum faults |
+| **Node readiness** | May temporarily stop routing new connections to node | Lightweight node-lifecycle checks only; avoid requiring every queue healthy |
+| **Cluster/service monitoring** | Alert, investigate, operational intervention | **Yes**, inspect membership, alarms, quorums, and flows |
+| **Application readiness** | Is the app ready to serve a specific feature? | May depend on RabbitMQ, while avoiding cascades and understanding trade-offs |
+| **Business SLO** | Measures impact on users/orders | **Yes**; verify processing latency and final outcomes |
 
-Không dùng cảnh báo “consumer queue rỗng” để restart broker. Một queue rỗng có thể là trạng thái bình thường.
+Never trigger broker restarts on "consumer queue empty" alerts. An empty queue can be completely normal.
 
-## 4. Cấp node: tiến trình sống không đồng nghĩa RabbitMQ sẵn sàng
+## 4. Node Level: A Running Process Does Not Mean RabbitMQ Is Ready
 
-Các cấp kiểm tra node trong tài liệu RabbitMQ có thể dùng khi chẩn đoán:
+Diagnostic tiers documented by RabbitMQ:
 
 ```bash
-# Stage cơ bản: Erlang VM và khả năng CLI nói chuyện được.
+# Basic tier: Erlang VM and CLI reachability.
 rabbitmq-diagnostics -q ping
 
-# Lấy thông tin runtime/node chi tiết hơn.
+# Detailed node/runtime metadata.
 rabbitmq-diagnostics -q status
 
-# RabbitMQ application có đang chạy?
+# Is the RabbitMQ application running?
 rabbitmq-diagnostics -q check_running
 
-# Có alarm trên node hiện tại?
+# Any resource alarms on the local node?
 rabbitmq-diagnostics -q check_local_alarms
 
-# Xem các alarm liên quan cụm từ node này.
+# Cluster-related alarms visible from this node.
 rabbitmq-diagnostics -q alarms
 
-# Kiểm tra các virtual hosts có trạng thái lỗi hay không.
+# Verify no virtual hosts are in an error state.
 rabbitmq-diagnostics -q check_virtual_hosts
 
-# Xem các listeners thực tế.
+# Inspect active listeners.
 rabbitmq-diagnostics -q listeners
 ```
 
-Thực hiện các lệnh này trong môi trường có quyền quản trị thích hợp. CLI RabbitMQ thường dùng Erlang distribution và cookie tương ứng, vì vậy **CLI lỗi authentication hoặc không phân giải được node name** không tự chứng minh AMQP data plane đã ngừng hoạt động.
+Run these with proper admin privileges. RabbitMQ CLIs typically use Erlang distribution and cookies, so **CLI auth or node-name resolution errors** do not automatically prove the AMQP data plane stopped.
 
-### Ngữ nghĩa của các checks
+### Check Semantics
 
-| Check | Điều cần chú ý |
+| Check | Watch out for |
 | --- | --- |
-| `ping` | Check rất nhẹ; chỉ cho biết runtime reachable qua CLI |
-| `status` | Đưa thêm thông tin node, nhưng vẫn chưa xác minh end-to-end |
-| `check_running` | Phát hiện RabbitMQ application bị stop hoặc pause |
-| `check_local_alarms` | Thất bại khi node có alarm cục bộ, ví dụ memory/disk liên quan |
-| `alarms` | Giúp điều tra resource alarms; có thể cần kiểm tra cluster-wide |
-| `check_virtual_hosts` | Phát hiện virtual host dependencies không chạy đúng |
-| `listeners` | Cho biết ports/protocols mà node đã đăng ký, không kiểm tra message routing |
+| `ping` | Very lightweight; proves only CLI-to-runtime reachability |
+| `status` | Gives node details, still does not verify end-to-end flow |
+| `check_running` | Detects stopped or paused RabbitMQ application |
+| `check_local_alarms` | Fails when node triggers local alarms like memory/disk |
+| `alarms` | Investigates resource alarms; may need cluster-wide checks |
+| `check_virtual_hosts` | Detects malfunctioning virtual-host dependencies |
+| `listeners` | Shows registered ports/protocols; does not test message routing |
 
-Một node có `ping` thành công vẫn có thể đang chịu **memory alarm**, flow control hoặc không chạy consumer có ích nào. Một check sâu hơn có thể fail dưới CPU contention và tạo false positive; vì vậy nên quan sát **nhiều tín hiệu** thay vì biến một lệnh thành định nghĩa sức khỏe duy nhất.
+A node passing `ping` can still suffer a **memory alarm**, flow control, or zero active consumers. Deep checks can also fail under CPU contention and cause false positives—so observe **multiple signals** rather than turning one command into the sole definition of health.
 
-### Vì sao không chạy CLI health check mỗi giây?
+### Why Avoid Running CLI Health Checks Every Second?
 
-Mỗi lần chạy công cụ CLI là một Erlang distribution client có chi phí kết nối/xác thực và thu thập dữ liệu. Trên cụm lớn hoặc node đang tải cao, chạy CLI sâu trên mọi pod mỗi giây có thể tạo thêm áp lực và làm việc khởi động/khôi phục chậm hơn.
+Every CLI invocation spawns an Erlang distribution client incurring connection, authentication, and data-collection cost. On large clusters or busy nodes, hammering deep CLI checks on every pod every second adds overhead and slows boot/recovery.
 
-Ưu tiên **metric scraping** cho giám sát liên tục; giữ CLI checks cho chẩn đoán theo sự kiện hoặc quy trình vận hành có tần suất phù hợp.
+Prefer **metric scraping** for continuous monitoring; reserve CLI checks for event-driven diagnostics or low-frequency operational checks.
 
-## 5. TCP cổng 5672 mở nhưng trạng thái vẫn sai ở đâu?
+## 5. TCP Port 5672 Is Open—Where Can Things Still Be Wrong?
 
-Một TCP listener có thể chấp nhận kết nối ngay cả khi:
+A TCP listener can accept connections even when:
 
-1. RabbitMQ đang trong quá trình khởi động, chưa phục vụ các luồng nghiệp vụ quan trọng.
-2. Node chịu memory/disk alarm, publisher bị chặn/chậm.
-3. Client xác thực không thành công hoặc không được phép vào vhost.
-4. Cluster có partition: node lẻ vẫn mở AMQP port nhưng quorum queue thiếu majority.
-5. Queue đã bị xóa hoặc binding thay đổi, message bị return/unroutable.
-6. Một queue không có consumer; backlog tăng nhưng broker vẫn trả TCP SYN/ACK.
-7. Consumer còn kết nối nhưng bị kẹt ở database, số `unacked` tăng.
-8. Reply của RPC không đến, mặc dù request đã được broker nhận.
-9. TLS certificate sắp hết hạn hoặc không khớp hostname đối với client thật.
-10. Một load balancer chỉ thấy một node khỏe, trong khi queue leader nằm ở vùng mất kết nối.
+1. RabbitMQ is mid-startup and not yet serving key business flows.
+2. The node has a memory/disk alarm, blocking or throttling publishers.
+3. Clients fail auth or lack vhost permissions.
+4. Cluster is partitioned: an isolated node keeps its AMQP port open while quorum queues lack majority.
+5. Queues were deleted or bindings altered, making messages unroutable/returned.
+6. A queue has zero consumers; backlog climbs while the broker completes TCP SYN/ACK.
+7. Consumers stay connected yet hang on the database, driving `unacked` up.
+8. RPC replies never arrive even though requests entered the broker.
+9. TLS certificates are expired or mismatch real client hostnames.
+10. Load balancer sees one healthy node while the queue leader sits across a severed link.
 
-### Ví dụ phản trực giác
+### Counter-Intuitive Example
 
 ```text
 HTTP load balancer health check: TCP 5672 -> PASS
@@ -172,16 +172,16 @@ Queue orders.created.q: no available quorum
 Business orders completed: 0
 ```
 
-Lúc này **TCP và AMQP connection thành công không hề mâu thuẫn với publish thất bại**. Các phép đo nằm ở những tầng khác nhau.
+Here **succeeding TCP and AMQP connections do not contradict failing publishes**. The measurements probe different layers.
 
-## 6. Sức khỏe cụm khác với sức khỏe một node
+## 6. Cluster Health Differs from Single-Node Health
 
-Một RabbitMQ cluster là nhiều Erlang nodes chia sẻ metadata và trao đổi dữ liệu. Cụm ba node có thể ở trạng thái:
+A RabbitMQ cluster consists of multiple Erlang nodes sharing metadata and exchanging data. A three-node cluster can enter a state where:
 
-- A nhìn thấy A và B nhưng không liên lạc được C.
-- C vẫn mở TCP và nhận các kết nối client mới.
-- Các quorum queues có membership/leader khác nhau, nên có queue còn đa số, có queue mất đa số.
-- Một node có memory alarm và ảnh hưởng hoạt động publish ở phạm vi lớn hơn chính node đó.
+- A sees A and B, yet cannot reach C.
+- C keeps TCP open and accepts new client connections.
+- Quorum queues have differing memberships/leaders, leaving some with majority and others without.
+- One node hits a memory alarm, impacting publishes beyond just that node.
 
 ```mermaid
 flowchart TB
@@ -199,35 +199,35 @@ flowchart TB
     S[Quorum queue with 3 replicas] -->|Majority A + B| Side1
 ```
 
-Để xác minh cluster, kiểm tra:
+To verify the cluster, inspect:
 
 ```bash
 rabbitmqctl cluster_status
 
-# Lệnh chẩn đoán trạng thái cụm.
+# Diagnostic cluster status command.
 rabbitmq-diagnostics cluster_status
 
-# Khi nghi partition, xem logs/metrics trên tất cả nodes.
-# Không kết luận từ một cluster_status snapshot duy nhất.
+# When suspecting a partition, check logs/metrics across ALL nodes.
+# Never conclude from a single cluster_status snapshot.
 ```
 
-**Quan trọng:** trạng thái cluster nhìn từ một node chỉ phản ánh **góc nhìn của node đó**. Khi network partition, nên lấy logs/metrics từ nhiều nodes, so sánh membership/reachable peers và kết hợp tín hiệu từ client ở những vùng mạng khác nhau.
+**Important:** cluster status queried from one node reflects **only that node's perspective**. During network partitions, gather logs/metrics from multiple nodes, compare reachable peer lists, and correlate client telemetry across network segments.
 
-### Cụm có đủ node nhưng queue vẫn không sẵn sàng
+### Cluster Has Enough Nodes Yet a Queue Is Still Unavailable
 
-Cluster membership liệt kê ba node không chứng minh mọi quorum queue có ba replicas online. Một queue có thể chỉ có một hoặc ba member, và mỗi queue có leader riêng.
+Three nodes in cluster membership do not guarantee every quorum queue has three online replicas. A queue might have one or three members, and each queue has its own leader.
 
-Vì thế cần phân biệt:
+Distinguish:
 
-- **Cluster members:** số Erlang nodes thuộc cluster.
-- **Queue replicas/members:** bản sao thuộc **một queue cụ thể**.
-- **Online replicas:** thành viên queue hiện có khả năng tham gia đồng thuận.
-- **Leader availability:** leader hiện có và có thể điều phối các hoạt động.
-- **Majority:** số thành viên online cần thiết để tiến hành theo giao thức.
+- **Cluster members:** total Erlang nodes in the cluster.
+- **Queue replicas/members:** replicas belonging to **a specific queue**.
+- **Online replicas:** queue members currently able to participate in consensus.
+- **Leader availability:** leader exists and can coordinate operations.
+- **Majority:** online members needed to make progress under protocol rules.
 
-## 7. Kiểm tra quorum queue theo từng queue
+## 7. Checking Quorum Queues Per Individual Queue
 
-Với quorum queue có `N` replicas:
+For a quorum queue with `N` replicas:
 
 ```text
 majority = floor(N / 2) + 1
@@ -236,59 +236,59 @@ N = 3 -> majority = 2
 N = 5 -> majority = 3
 ```
 
-Bảng minh họa:
+Illustrative table:
 
-| Queue | Replica members | Online | Có majority? | Kết luận |
+| Queue | Replica members | Online | Has majority? | Conclusion |
 | --- | ---: | ---: | --- | --- |
-| `orders.created.q` | 3 | 3 | Có | Đủ điều kiện quorum, vẫn phải theo dõi processing |
-| `orders.created.q` | 3 | 2 | Có | Có thể tiếp tục, nhưng giảm redundancy |
-| `orders.created.q` | 3 | 1 | **Không** | Không thể commit bình thường |
-| `reports.jobs.q` | 1 | 1 | Có | Không có khả năng chịu lỗi member |
-| `payments.events.q` | 5 | 3 | Có | Còn majority nhưng đã giảm mức dự phòng |
+| `orders.created.q` | 3 | 3 | Yes | Quorum met; still monitor processing |
+| `orders.created.q` | 3 | 2 | Yes | Can continue, with reduced redundancy |
+| `orders.created.q` | 3 | 1 | **No** | Cannot commit normally |
+| `reports.jobs.q` | 1 | 1 | Yes | Zero member fault tolerance |
+| `payments.events.q` | 5 | 3 | Yes | Majority intact, redundancy reduced |
 
-Đây là ví dụ lý thuyết về majority, **không phải số liệu thực của một cluster**. Không thể tự kết luận queue có ba replicas chỉ vì cluster có ba nodes.
+These are theoretical majority examples, **not live cluster numbers**. Never assume a queue has three replicas simply because the cluster has three nodes.
 
-Lệnh chẩn đoán:
+Diagnostic commands:
 
 ```bash
-# Kiểm tra đúng queue và vhost cần quan sát.
+# Inspect the exact queue and vhost of interest.
 rabbitmq-queues quorum_status -p /orders orders.created.q
 
-# Một node có đang là quorum-critical nếu muốn tắt node đó?
+# Is a node quorum-critical if stopped?
 rabbitmq-diagnostics check_if_node_is_quorum_critical
 ```
 
-Câu hỏi của hai lệnh **khác nhau**:
+Both commands ask **different questions**:
 
-- `quorum_status`: leader/follower và state của **queue được hỏi**.
-- `check_if_node_is_quorum_critical`: việc **dừng node đang kiểm tra** có nguy cơ làm mất quorum cho queue/stream nào không.
+- `quorum_status`: leader/followers and state of **the queried queue**.
+- `check_if_node_is_quorum_critical`: whether **stopping the checked node** risks stripping quorum from any queue/stream.
 
-Nếu check **node-is-quorum-critical** báo node không an toàn để shutdown, đừng coi đó là lệnh “restart node để chữa lỗi”. Nó phục vụ **quyết định bảo trì/drain**, không phải một bộ chỉ số liveness chung.
+If **node-is-quorum-critical** flags a node as unsafe to shut down, never treat it as "restart node to heal." It guides **safe maintenance/drain decisions**, not general liveness.
 
-### Quorum critical không có nghĩa node “hỏng”
+### Quorum-Critical Does Not Mean the Node Is "Broken"
 
-Một node khỏe mạnh có thể là thành viên **thiết yếu** của queue đang chỉ có vừa đủ majority. Check này có thể phản đối shutdown vì **node quá quan trọng**, không phải vì node không hoạt động. Dùng nó làm Kubernetes liveness sẽ tạo hành vi nghịch lý: **restart chính node không nên bị dừng**.
+A healthy node can be a **vital** member of a queue sitting right at minimum majority. This check blocks shutdown because the **node is too important**, not because it failed. Wiring it into Kubernetes liveness creates paradoxical behavior: **restarting the very node you must not stop**.
 
-## 8. HTTP health checks qua Management API
+## 8. HTTP Health Checks via the Management API
 
-Nếu bật `rabbitmq_management`, RabbitMQ cung cấp các HTTP API health checks trên Management listener (thường `15672` hoặc HTTPS `15671` nếu được cấu hình).
+With `rabbitmq_management` enabled, RabbitMQ exposes HTTP API health checks on the Management listener (commonly `15672` or HTTPS `15671` when configured).
 
-| Endpoint | Câu hỏi chính | Giới hạn |
+| Endpoint | Primary question | Limitation |
 | --- | --- | --- |
-| `GET /api/health/checks/local-alarms` | Node được hỏi có local resource alarms? | Không chứng minh end-to-end routing |
-| `GET /api/health/checks/alarms` | Có resource alarms được kiểm tra ở phạm vi cluster? | Không phát hiện mọi dạng consumer stall |
-| `GET /api/health/checks/virtual-hosts` | Vhost components có chạy đúng theo check? | Không chứng minh mọi queue có consumer |
-| `GET /api/health/checks/protocol-listener/amqp` | Có listener AMQP không? | Không xác minh login và publish |
-| `GET /api/health/checks/ready-to-serve-clients` | Node in-service, có listener AMQP/AMQPS, dưới connection limit? | **Không** chứng minh quorum queue cụ thể writable |
-| `GET /api/health/checks/node-is-quorum-critical` | Có an toàn khi shutdown node theo kiểm tra quorum-critical? | Không phải liveness hoặc readiness đa năng |
+| `GET /api/health/checks/local-alarms` | Does the queried node have local resource alarms? | Does not prove end-to-end routing |
+| `GET /api/health/checks/alarms` | Are any cluster-scoped resource alarms active? | Misses many forms of consumer stalls |
+| `GET /api/health/checks/virtual-hosts` | Are vhost components running per check? | Does not prove queues have consumers |
+| `GET /api/health/checks/protocol-listener/amqp` | Is an AMQP listener active? | Does not verify login and publishing |
+| `GET /api/health/checks/ready-to-serve-clients` | Is node in-service with AMQP/AMQPS listener under connection limits? | **Does not** prove a specific quorum queue is writable |
+| `GET /api/health/checks/node-is-quorum-critical` | Is shutting down this node safe per quorum-critical check? | Not a general liveness or readiness probe |
 
-Các endpoint và semantics cần đối chiếu **RabbitMQ version đang chạy**. Thông thường health endpoint trả **HTTP 200** nếu điều kiện thỏa và **503** nếu không; lỗi authentication `401/403` hoặc không truy cập Management listener không được diễn giải thành lỗi data plane một cách máy móc.
+Verify endpoints and exact semantics against your **running RabbitMQ version**. Health endpoints normally return **HTTP 200** when passing and **503** when failing; never blindly interpret `401/403` auth errors or unreachable Management listeners as data-plane failures.
 
-Ví dụ truy vấn **trong môi trường đã cấu hình HTTPS và credential có quyền**:
+Query example **in an environment with HTTPS and authorized monitoring credentials**:
 
 ```bash
-# File cấu hình curl có quyền truy cập hạn chế chứa authentication.
-# Không đưa password/token trực tiếp vào tham số dòng lệnh.
+# Restricted-permission curl config file containing authentication.
+# Never pass passwords/tokens directly on the command line.
 curl --fail --silent --show-error \
   --config /run/secrets/rabbitmq-monitoring.curlrc \
   https://rmq1.internal:15671/api/health/checks/ready-to-serve-clients
@@ -298,19 +298,19 @@ curl --fail --silent --show-error \
   https://rmq1.internal:15671/api/health/checks/alarms
 ```
 
-File curl config ở đây là **phụ thuộc do hạ tầng tự cấp**, không phải file mà bài này tạo. Bảo vệ credential, kiểm tra TLS CA/hostname; không dùng `-k` để bỏ xác minh certificate trong production.
+The curl config file is an **infra-provisioned dependency**, not created by this lesson. Protect credentials, verify TLS CA/hostname, and never use `-k` to bypass certificate checks in production.
 
-### Cảnh báo về “quorum-critical” endpoint
+### Warning on the "quorum-critical" Endpoint
 
-`node-is-quorum-critical` trả 200 khi node **không** bị xác định là quorum-critical và 503 khi node **có** rủi ro làm queue/stream mất quorum nếu bị shutdown. Vì vậy:
+`node-is-quorum-critical` returns 200 when the node is **not** deemed quorum-critical, and 503 when stopping it **risks** breaking queue/stream quorum. Thus:
 
-- 503 không nhất thiết có nghĩa node không thể phục vụ AMQP.
-- Không dùng 503 này làm nguyên nhân restart node.
-- Dùng để hỗ trợ **maintenance safety checks**, kết hợp queue membership và trạng thái cluster.
+- 503 does not necessarily mean the node cannot serve AMQP.
+- Never use this 503 to trigger node restarts.
+- Use it to gate **maintenance safety checks**, paired with queue membership and cluster status.
 
-## 9. Health check khác deep end-to-end synthetic test
+## 9. Health Checks vs. Deep End-to-End Synthetic Tests
 
-Một bài test **publish → confirm → consume → DB commit → ACK** có thể cung cấp bằng chứng mạnh về đường nghiệp vụ cụ thể, nhưng **không nên chạy làm liveness probe trên mọi pod mỗi vài giây**.
+A **publish → confirm → consume → DB commit → ACK** test yields strong proof for a specific business path, yet **should not run every few seconds as a pod liveness probe**.
 
 ```mermaid
 sequenceDiagram
@@ -330,56 +330,56 @@ sequenceDiagram
     DB-->>SYN: Success / timeout
 ```
 
-Lưu ý:
+Notes:
 
-- Test phải có **exchange/queue riêng**, không đưa probe message vào queue nghiệp vụ chứa đơn hàng thật.
-- Test cần **message ID/correlation ID duy nhất**, retention/TTL có kiểm soát và cleanup.
-- Publisher confirm không thay business completion; cần thêm bằng chứng từ consumer và store.
-- Nếu probe path dùng **database test khác production database**, nó chỉ chứng minh đường probe tương ứng, không chứng minh mọi luồng đơn hàng.
-- Không tạo synthetic traffic với tần suất cao gây queue bloat hoặc tăng cardinality metrics.
-- Không chỉ ping broker từ chính node; cần kiểm tra từ **góc nhìn của client thực** qua DNS/LB/TLS/vhost/auth đúng.
-- Kết quả một probe **không phải bằng chứng exactly-once**; nếu probe được gửi lại sau timeout, consumer phải idempotent.
+- Probes must use **dedicated test exchanges/queues**, never injecting synthetic messages into real order queues.
+- Probes need **unique message/correlation IDs**, controlled TTL/retention, and cleanup.
+- Publisher confirms do not replace business completion; collect consumer and store evidence.
+- If the probe uses a **test database separate from production**, it proves only that probe path—not every real order flow.
+- Keep synthetic traffic frequency modest to avoid queue bloat or metric cardinality spikes.
+- Do not ping only from the local node; probe from the **real client perspective** through proper DNS/LB/TLS/vhost/auth.
+- A passing probe **does not prove exactly-once**; if retried on timeout, the probe consumer must be idempotent.
 
-### Các mốc trạng thái rõ ràng
+### Clear Status Milestones
 
-| Mốc | Ý nghĩa |
+| Milestone | Meaning |
 | --- | --- |
-| TCP connection thành công | Network path tới AMQP listener |
-| AMQP authentication thành công | Client được broker chấp nhận |
-| Publish method return | Chưa có bảo đảm broker đã commit/route |
-| Publisher confirm ACK | Broker đã nhận trách nhiệm theo cơ chế queue |
-| Mandatory return | Message không route tới queue thích hợp |
-| Consumer delivery | Worker đã nhận message |
-| Business COMMIT | Nghiệp vụ đã ghi kết quả bền vững |
-| Consumer ACK | Broker nhận thông báo xử lý delivery hoàn tất |
-| SLA result | Tất cả mốc cần thiết hoàn tất trong deadline |
+| TCP connection succeeded | Network path to AMQP listener works |
+| AMQP authentication succeeded | Client accepted by broker |
+| Publish method returned | No guarantee yet of broker commit/routing |
+| Publisher confirm ACK | Broker accepted responsibility per queue mechanics |
+| Mandatory return | Message failed to route to an appropriate queue |
+| Consumer delivery | Worker received message |
+| Business COMMIT | Business result durably persisted |
+| Consumer ACK | Broker notified delivery processing finished |
+| SLA result | All required milestones completed within deadline |
 
-Không suy ra “data lost” từ publisher confirm timeout: có thể broker đã commit rồi response confirm thất lạc. Khi retry, sử dụng cùng business event ID và áp dụng idempotency.
+Never infer "data lost" from a publisher confirm timeout: the broker may have committed before the confirm response dropped. Retry with the same business event ID and apply idempotency.
 
-## 10. Giám sát Prometheus: thu thập từ **mọi node**
+## 10. Prometheus Monitoring: Scrape **Every Node**
 
-RabbitMQ khuyến nghị Prometheus/Grafana cho giám sát dài hạn. `rabbitmq_prometheus` là plugin cung cấp endpoint metrics, mặc định dùng TCP `15692`.
+RabbitMQ recommends Prometheus/Grafana for long-term monitoring. The `rabbitmq_prometheus` plugin exposes metrics, defaulting to TCP `15692`.
 
 ```bash
-# Trên node test được cấp quyền quản trị.
+# On an authorized test node.
 rabbitmq-plugins enable rabbitmq_prometheus
 
-# Endpoint metrics mặc định.
+# Default metrics endpoint.
 curl --fail --silent --show-error \
   http://rmq1.internal:15692/metrics
 ```
 
-Chỉ dùng HTTP nội bộ khi mạng thực sự đã được bảo vệ; nếu cần bảo mật, bật xác thực/TLS hoặc dùng proxy theo hạ tầng. Không expose metrics/Management UI công khai.
+Use plaintext HTTP internally only on genuinely protected networks; otherwise enable auth/TLS or an infrastructure proxy. Never expose metrics/Management UIs publicly.
 
-### Vì sao phải scrape từng node?
+### Why Scrape Every Individual Node?
 
-Mỗi node xuất node-specific metrics của chính nó. Nếu Prometheus chỉ scrape `rmq1`:
+Each node exposes its own node-specific metrics. If Prometheus scrapes only `rmq1`:
 
-- Bạn có thể không thấy memory/disk alarm hoặc tải thực của `rmq2`.
-- Một node bị tách khỏi mạng có thể mất telemetry theo những cách khác nhau.
-- Không thể chắc chắn metrics toàn cụm đủ dữ liệu nếu còn nodes chưa được scrape.
+- You may miss memory/disk alarms or real load on `rmq2`.
+- A partitioned node loses telemetry differently across views.
+- Cluster-wide data is incomplete while nodes remain unscraped.
 
-Cấu hình Prometheus minh họa:
+Illustrative Prometheus config:
 
 ```yaml
 scrape_configs:
@@ -392,65 +392,65 @@ scrape_configs:
           - rmq3.internal:15692
 ```
 
-Nếu dùng Kubernetes và RabbitMQ Cluster Operator, ưu tiên tích hợp ServiceMonitor/PodMonitor và cách scrape theo hướng dẫn operator. Thời gian scrape tối ưu phụ thuộc tải và độ phân giải cảnh báo, không nên chọn 1 giây một lần theo thói quen.
+In Kubernetes with the RabbitMQ Cluster Operator, prefer ServiceMonitor/PodMonitor integration per Operator docs. Pick scrape intervals based on load and alert resolution rather than blindly scraping every 1 second.
 
-### Metrics aggregated và per-object
+### Aggregated vs. Per-Object Metrics
 
-| Endpoint | Điểm mạnh | Điểm cần lưu ý |
+| Endpoint | Strengths | Caveats |
 | --- | --- | --- |
-| `/metrics` | Aggregated metrics mặc định, payload ổn định và rẻ hơn | Không phải lúc nào có queue-level labels |
-| `/metrics/per-object` | Chi tiết từng queue/connection/object | Có thể gây overhead lớn khi có rất nhiều objects |
-| `/metrics/detailed` | Chọn families và vhosts cần quan sát | Phải chỉ định families/filters; không trả mọi thứ mặc định |
+| `/metrics` | Default aggregated metrics; smaller, predictable payload | Lacks per-queue labels in many areas |
+| `/metrics/per-object` | Granular per-queue/connection/object stats | High overhead when object counts are large |
+| `/metrics/detailed` | Select specific metric families and vhosts | Must specify families/filters; returns nothing extra by default |
 
-Ví dụ truy vấn chỉ những family cần thiết:
+Example querying only needed families:
 
 ```text
 GET /metrics/detailed?vhost=orders&family=queue_coarse_metrics&family=queue_consumer_count
 ```
 
-Trên cluster lớn có hàng chục nghìn queues/connections, việc scrape per-object toàn bộ quá thường xuyên gây overhead đáng kể. Chỉ bật những metric đủ để trả lời vấn đề, và không đưa event ID hay raw routing key có cardinality cao thành label.
+On large clusters with tens of thousands of queues/connections, scraping full per-object endpoints too frequently causes heavy overhead. Enable only metrics needed to answer real questions, and never put high-cardinality event IDs or raw routing keys into labels.
 
-## 11. Node, cluster, queue và application metrics
+## 11. Node, Cluster, Queue, and Application Metrics
 
-### 11.1. Node metrics
+### 11.1. Node Metrics
 
-- CPU/scheduler utilization, memory usage, disk available.
-- Disk/memory resource alarms và connection blocking.
-- File descriptors và socket usage.
+- CPU/scheduler utilization, memory usage, free disk.
+- Disk/memory resource alarms and connection blocking.
+- File descriptors and socket usage.
 - Active connections/channels, connection churn, channel exceptions.
 - Erlang process counts, network throughput, TLS/connection failures.
-- Restart counts và uptime; restart loop không được “bình thường hóa”.
+- Restart counts and uptime; never "normalize" restart loops.
 
-### 11.2. Cluster metrics
+### 11.2. Cluster Metrics
 
-- Số node expected và số node reachable/online.
-- Network partition indicators và membership changes.
-- Queue/stream leader changes.
-- Quorum-critical nodes, số online replicas trên các queue trọng yếu.
-- Metadata store availability và trạng thái quản trị khi áp dụng.
-- Đồng bộ version/config/secret liên node, nhất là sau rolling upgrade.
+- Expected vs. reachable/online node counts.
+- Network partition indicators and membership changes.
+- Queue/stream leader transitions.
+- Quorum-critical nodes and online replica counts on critical queues.
+- Metadata store availability and management status where applicable.
+- Cross-node version/config/secret consistency, especially after rolling upgrades.
 
-### 11.3. Queue-level metrics
+### 11.3. Queue-Level Metrics
 
-- `messages_ready`: message chờ giao.
-- `messages_unacknowledged`: message đã giao, chờ ACK.
+- `messages_ready`: messages awaiting delivery.
+- `messages_unacknowledged`: messages delivered, awaiting ACK.
 - Consumer count, deliver rate, ACK rate, redelivery rate.
-- Oldest message/job age hoặc thời gian chờ nghiệp vụ.
-- Quorum members, leader và queue state.
-- Retry queue/DLQ depth, dead-letter rate nếu có đo.
+- Oldest message/job age or business wait time.
+- Quorum members, leader, and queue state.
+- Retry queue/DLQ depth and dead-letter rate where tracked.
 
-### 11.4. Application metrics
+### 11.4. Application Metrics
 
 - Published logical events, confirmed publishes, returned/nacked/in-doubt attempts.
-- Listener completion rate và processing latency p50/p95/p99.
+- Listener completion rate and processing latency p50/p95/p99.
 - Business COMMIT rate, end-to-end latency, oldest pending business job.
 - Idempotency hits/duplicate events, retry attempts, DLQ outcomes.
-- Connection recovery, channel close reasons, authentication failure.
-- Downstream HTTP `429/5xx`, database pool wait và timeout.
+- Connection recoveries, channel close reasons, authentication failures.
+- Downstream HTTP `429/5xx`, database pool wait, and timeouts.
 
-**Broker queue metrics không thể biết mọi trạng thái nghiệp vụ.** Ví dụ RabbitMQ báo `ready=0` nhưng API báo 200 đơn hàng vẫn chưa xử lý; có thể messages đang `unacked`, đã dead-letter hoặc worker ACK sớm trước khi database commit.
+**Broker queue metrics cannot see all business states.** For example, RabbitMQ may show `ready=0` while the API shows 200 unprocessed orders: messages might be `unacked`, dead-lettered, or ACKed prematurely by workers before DB commit.
 
-## 12. Một dashboard thực dụng gồm những gì?
+## 12. What Makes a Practical Dashboard?
 
 ```mermaid
 flowchart LR
@@ -463,72 +463,72 @@ flowchart LR
     P --> A[Alertmanager / On-call]
 ```
 
-Gợi ý bố cục dashboard:
+Suggested dashboard rows:
 
-| Hàng | Nhóm biểu đồ | Câu hỏi chính |
+| Row | Chart group | Primary question |
 | --- | --- | --- |
-| **1. Cluster overview** | Node count/up, partitions, alarms, leader changes | Cụm có bất thường không? |
-| **2. Node resources** | Memory, disk, file descriptors, CPU, connections | Có nguy cơ flow control/saturation không? |
-| **3. Critical queues** | Ready/unacked, ACK rate, consumers, online quorum members | Queue kinh doanh quan trọng có hoạt động không? |
-| **4. Publish outcomes** | Confirm ACK/NACK, mandatory returns, confirm latency | Message có vào broker/queue đúng cách không? |
-| **5. Processing outcomes** | Business completion latency, retry/DLQ, idempotency | Người dùng có được phục vụ không? |
-| **6. Recovery** | Reconnects, restart count, quorum changes, time-to-recover | Hệ thống hồi phục ra sao? |
+| **1. Cluster overview** | Node count/up, partitions, alarms, leader changes | Is anything abnormal across the cluster? |
+| **2. Node resources** | Memory, disk, file descriptors, CPU, connections | Any risk of flow control or saturation? |
+| **3. Critical queues** | Ready/unacked, ACK rate, consumers, online quorum members | Are critical business queues working? |
+| **4. Publish outcomes** | Confirm ACK/NACK, mandatory returns, confirm latency | Are messages entering brokers/queues cleanly? |
+| **5. Processing outcomes** | Business completion latency, retry/DLQ, idempotency | Are end users actually being served? |
+| **6. Recovery** | Reconnects, restart counts, quorum changes, time-to-recover | How is the system recovering? |
 
-Một dashboard chỉ có màu xanh cho `TCP reachable`, `CPU<80%` và `disk free>20%` vẫn bỏ qua những failure mode quan trọng: mất quorum của một queue cụ thể, routing key sai hoặc worker thiếu ACK.
+A dashboard showing green for `TCP reachable`, `CPU<80%`, and `disk free>20%` still misses major failure modes: a specific queue losing quorum, wrong routing keys, or stalled worker ACKs.
 
-## 13. Tín hiệu quan trọng: ready, unacked và ACK rate
+## 13. Key Signal Trio: Ready, Unacked, and ACK Rate
 
-Cần đọc các metrics cùng nhau thay vì từng giá trị riêng:
+Read these metrics together rather than in isolation:
 
-| Ready | Unacked | ACK rate | Có thể gợi ý |
+| Ready | Unacked | ACK rate | Likely meaning |
 | --- | --- | --- | --- |
-| Cao, tăng | Thấp | Thấp | Thiếu consumer, routing/consumer startup lỗi hoặc giới hạn prefetch |
-| Cao, tăng | Cao | Thấp | Worker chậm hoặc downstream nghẽn |
-| Thấp | Cao | Thấp | Message đang bị worker giữ nhưng chưa xử lý xong |
-| Thấp | Thấp | Cao | Tải đang được xử lý tốt nếu business latency đúng |
-| Thấp | Thấp | Thấp | Có thể **không có tải**; chưa đủ kết luận lỗi |
-| DLQ tăng | Tùy | Tùy | Poison messages, validation bug, retry exhaustion |
+| High, rising | Low | Low | Missing consumers, routing/consumer startup failure, or prefetch bottleneck |
+| High, rising | High | Low | Slow workers or downstream bottleneck |
+| Low | High | Low | Messages held by workers failing to finish processing |
+| Low | Low | High | Load processing smoothly if business latency is healthy |
+| Low | Low | Low | Possibly **zero load**; not enough alone to claim a failure |
+| DLQ growing | Any | Any | Poison messages, validation bugs, retry exhaustion |
 
-`messages_ready=0` không có nghĩa không còn công việc. Nếu nhiều worker nhận message với prefetch lớn nhưng bị kẹt ở database, `messages_unacknowledged` có thể cao và application SLO bị vi phạm.
+`messages_ready=0` does not mean zero remaining work. If workers pull messages with high prefetch and stall on the database, `messages_unacknowledged` climbs and application SLOs breach.
 
-### Công thức ước lượng backlog
+### Backlog Estimation Formula
 
-Với tốc độ đến `λ` (messages/giây) lớn hơn tốc độ hoàn tất `μ`, queue sẽ tăng theo xấp xỉ:
+When arrival rate `λ` (messages/sec) exceeds completion rate `μ`, the queue grows roughly at:
 
 ```text
 backlog_growth_rate ≈ max(0, incoming_rate - successful_ack_rate)
 ```
 
-Đây là ước lượng thô; phải phân biệt requeue/redelivery, consumer ACK và business completion. Có thể ACK nhanh nhưng business thất bại nếu listener xử lý không đúng ranh giới.
+This is a rough estimate; separate requeues/redeliveries, consumer ACKs, and business completions. A misbehaving listener could ACK rapidly while business logic fails.
 
-Một mục tiêu SLO hữu ích hơn số lượng message tuyệt đối là **thời gian chờ của event cũ nhất** hoặc **p99 end-to-end latency**, vì 10.000 jobs chờ với service xử lý 100.000 jobs/giây khác rất nhiều 10.000 jobs chờ với 10 jobs/giây.
+A more actionable SLO than raw message count is **age of the oldest pending event** or **p99 end-to-end latency**, since 10,000 queued jobs mean very different things at 100,000 jobs/sec vs. 10 jobs/sec.
 
-## 14. Quorum queue health và kế hoạch rolling maintenance
+## 14. Quorum Queue Health and Rolling Maintenance Planning
 
-Trong cụm có quorum queue, không nên restart node chỉ dựa vào việc “load balancer báo 503”.
+In clusters running quorum queues, never restart a node solely because "a load balancer returned 503."
 
-Ví dụ cluster ba node, một queue có ba replicas:
+Example: three-node cluster, three-replica queue:
 
-| Trạng thái | Majority | Hành động vận hành |
+| State | Majority | Operational action |
 | --- | --- | --- |
-| 3/3 online | 2 | Có thể lên kế hoạch rolling restart, vẫn cần kiểm tra node critical |
-| 2/3 online | 2 | Đã mất một dự phòng; **tránh** restart thêm một member |
-| 1/3 online | 2 | Queue không có quorum; ưu tiên phục hồi member/dữ liệu |
-| 2/3 online nhưng network partition | 2 | Phân tích phía majority, tránh thao tác làm mất thêm node |
+| 3/3 online | 2 | Safe to plan rolling restart after checking critical-node status |
+| 2/3 online | 2 | Redundancy already degraded; **avoid** restarting another member |
+| 1/3 online | 2 | Queue lacks quorum; prioritize recovering missing members/data |
+| 2/3 online with network partition | 2 | Inspect majority side; avoid actions taking down another node |
 
-Không có node nào được tự động “cứ hỏng health check là kill” nếu node đó đang giúp cụm giữ majority.
+No node should ever be blindly "killed on failed health check" if it is holding cluster/queue majority together.
 
-Với RabbitMQ Kubernetes Operator có hỗ trợ quorum status, trường `status.quorumStatus` của `RabbitmqCluster` giúp biết nodes nào là **quorum-critical** cho bảo trì. Dữ liệu này phục vụ quyết định shutdown, không phải SLA của queue; đối chiếu thêm metrics, queue status và client behavior.
+With the RabbitMQ Kubernetes Operator supporting quorum status, `RabbitmqCluster`'s `status.quorumStatus` highlights **quorum-critical** nodes for maintenance. This guides shutdown safety, not queue SLAs—still cross-check metrics, queue state, and client behavior.
 
-### Vấn đề startup deadlock trên Kubernetes
+### Kubernetes Startup Deadlock Issue
 
-Một readiness probe quá nghiêm (đòi **mọi node lên đủ, mọi quorum queue khỏe**) có thể cản trở StatefulSet rolling start. Một số metadata-store configurations, ví dụ Khepri khi dùng, cần majority nodes để hoàn tất startup. Nếu orchestrator chờ pod đầu tiên pass readiness **trước** khi tạo pod tiếp theo, quá trình có thể kẹt vì thiếu các peer mà readiness đang yêu cầu.
+An overly strict readiness probe (requiring **every node up and every quorum queue healthy**) can block StatefulSet rolling starts. Some metadata stores, such as Khepri, require a majority of nodes to finish startup. If the orchestrator waits for the first pod to pass readiness **before** creating the second pod, startup deadlocks waiting for peers that readiness demands.
 
-RabbitMQ khuyến nghị không cấu hình một probe đòi đầy đủ cluster health theo cách làm khóa vòng khởi động. Giữ probe nhẹ, điều chỉnh pod management/upgrade strategy theo tài liệu operator và chuyển **cluster-level health checks** sang monitoring/alerting riêng.
+RabbitMQ advises against configuring probes that demand full cluster health in a way that blocks boot ordering. Keep probes lightweight, align pod management/upgrade policies with operator guidance, and move **cluster-level health checks** into dedicated monitoring/alerting.
 
-## 15. Kubernetes: ví dụ readiness nhẹ, không restart vì peer hỏng
+## 15. Kubernetes: Lightweight Readiness Example Avoiding Peer-Induced Restarts
 
-Một fragment Pod/StatefulSet minh họa:
+Illustrative Pod/StatefulSet fragment:
 
 ```yaml
 spec:
@@ -544,58 +544,58 @@ spec:
         periodSeconds: 10
         timeoutSeconds: 2
         failureThreshold: 3
-      # Không tự thêm livenessProbe chạy kiểm tra cluster sâu.
-      # Với RabbitMQ Cluster Operator, ưu tiên probe/operator defaults.
+      # Do not add a livenessProbe running deep cluster checks.
+      # With RabbitMQ Cluster Operator, prefer operator defaults.
 ```
 
-Đây là **mảnh cấu hình học thuật**, không đủ để triển khai một cluster: còn cần StatefulSet/operator, persistent storage, peer discovery, secrets, pod topology, resource requests/limits, network policies và quorum-safe rollout.
+This is a **minimal instructional snippet**, incomplete for production deployment: you still need StatefulSet/Operator, persistent storage, peer discovery, secrets, pod topology, resource requests/limits, network policies, and quorum-safe rollouts.
 
-Tại sao có thể chọn TCP readiness ở đây?
+Why choose TCP readiness here?
 
-- Nó có overhead thấp, ít tạo false positive trong quá trình startup/upgrade.
-- Nó không phụ thuộc peers, nên tránh giữ một pod ở trạng thái không ready chỉ vì node khác chưa xuất hiện.
-- Nó cho orchestrator biết listener đã nhận TCP, phù hợp một tín hiệu điều phối **có giới hạn**.
-- Việc **TCP pass không được dùng làm chứng cứ queue/SLO đã khỏe**, vì hệ thống monitoring riêng theo dõi điều đó.
+- Low overhead, minimal false positives during startup/upgrades.
+- Independent of peers, avoiding keeping one pod unready just because another hasn't booted yet.
+- Tells the orchestrator the listener accepts TCP—an appropriate **bounded** orchestration signal.
+- **TCP pass is never treated as proof that queues/SLOs are healthy**, as separate monitoring handles those.
 
-### Không restart vì memory alarm
+### Never Restart on a Memory Alarm
 
-Một memory alarm có thể xuất hiện do spike workload. Nếu liveness probe chạy `check_local_alarms` và thất bại, Kubernetes có thể restart broker; restart có thể tăng downtime, tạo leader failover, consumer redeliveries và thậm chí phá quorum khi nhiều pods cùng bị restart. Đó là cơ chế **phản tác dụng**.
+Traffic spikes can trigger memory alarms. If a liveness probe runs `check_local_alarms` and fails, Kubernetes restarts the broker; restarts prolong downtime, trigger leader failovers, cause consumer redeliveries, and risk destroying quorum if multiple pods restart together. That is **counterproductive**.
 
-Alert memory/disk alarm cho người vận hành, giới hạn producer/admission, kiểm tra connection churn/prefetch/backlog và điều chỉnh capacity; không biến mọi áp lực tài nguyên thành lý do kill node.
+Alert operators on memory/disk alarms, apply producer throttling/admission control, inspect connection churn/prefetch/backlogs, and tune capacity—never treat resource pressure as a reason to kill nodes.
 
-## 16. HTTP health endpoint “ready-to-serve-clients” dùng lúc nào?
+## 16. When to Use HTTP Health Endpoint `ready-to-serve-clients`?
 
-`GET /api/health/checks/ready-to-serve-clients` có ý nghĩa ở **mức node**. Theo API RabbitMQ, nó kết hợp các điều kiện như:
+`GET /api/health/checks/ready-to-serve-clients` operates at **the node level**. Per RabbitMQ's API, it checks conditions such as:
 
-- Node đang **in service**.
-- Có ít nhất AMQP hoặc AMQPS protocol listener phù hợp.
-- Số connection chưa vượt giới hạn node tương ứng.
+- Node is **in service**.
+- At least one AMQP or AMQPS listener is active.
+- Connection count is below the node's configured limit.
 
-Điều đó hữu ích khi muốn biết một node đã đủ điều kiện tiếp nhận client connection hay chưa, nhất là trong các kịch bản quản trị. Nhưng check này **không gọi thử publish, không đo exchange routing và không bảo đảm quorum của mọi queue**.
+This helps check whether a node is eligible to accept client connections, particularly in admin workflows. Yet this check **does not test publishing, does not test exchange routing, and does not guarantee every queue's quorum**.
 
-**Không nên suy luận:** HTTP 200 từ endpoint này = mọi message business được xử lý trong SLA.
+**Never conclude:** HTTP 200 from this endpoint = all business messages are processing within SLA.
 
-Nếu Management plugin không chạy hoặc API bị chặn bởi firewall/credential, endpoint có thể không truy cập dù AMQP data plane vẫn hoạt động. Khi chọn endpoint làm monitoring, phân biệt **lỗi collector/management plane** với **lỗi messaging plane**.
+If the Management plugin is down or blocked by firewall/credentials, the endpoint may fail even while the AMQP data plane works cleanly. When monitoring via HTTP, separate **collector/management-plane errors** from **messaging-plane failures**.
 
-## 17. Cảnh báo có thể hành động, không tạo alert storm
+## 17. Actionable Alerts Without Alert Storms
 
-Một bộ alert hữu ích có **ownership, thời gian duy trì và runbook**. Tránh đánh động đội trực chỉ vì giá trị dao động một lần.
+A useful alert carries **ownership, sustain duration, and a runbook**. Avoid waking on-call over single-sample blips.
 
-| Alert | Điều kiện gợi ý | Hành động ban đầu |
+| Alert | Suggested condition | Initial action |
 | --- | --- | --- |
-| **RabbitMQ metrics target down** | Một node `up=0` liên tục vượt ngưỡng | Xác minh node, network, exporter, maintenance |
-| **Cluster member missing** | Số reachable nodes thấp hơn expected | Xem cluster status, partitions, node logs |
-| **Quorum queue unavailable** | Queue critical thiếu majority/leader | Không restart thêm member; phục hồi quorum |
-| **Node quorum-critical during maintenance** | Shutdown node sẽ mất quorum | Hoãn rollout/eviction, khôi phục replicas |
-| **Resource alarm** | Memory/disk alarm kéo dài | Giảm tải và điều tra capacity/flow control |
-| **Confirm timeouts/NACKs/returns** | Tỷ lệ vượt baseline/SLO | Điều tra route, quorum, disk/network |
-| **No consumer on critical queue** | Consumer count 0 ngoài maintenance | Kiểm tra listener app, credentials, deployments |
-| **Backlog age SLO breach** | Oldest pending job quá hạn | Kiểm tra throughput và bottleneck downstream |
-| **Unacked high / ACK rate low** | Nhiều deliveries chưa hoàn tất kéo dài | Điều tra worker, DB pool, prefetch, poison messages |
-| **DLQ growth** | Message lỗi tăng và chưa được xử lý | Phân loại lỗi, dừng retry storm |
-| **Synthetic E2E fail** | Nhiều lần probe thất bại trong deadline | Xác minh producer, broker, consumer và data store |
+| **RabbitMQ metrics target down** | One node `up=0` sustained past threshold | Verify node, network, exporter, maintenance |
+| **Cluster member missing** | Reachable nodes below expected | Check cluster status, partitions, node logs |
+| **Quorum queue unavailable** | Critical queue lacks majority/leader | Do not restart more members; restore quorum |
+| **Node quorum-critical during maintenance** | Shutdown would break quorum | Pause rollout/eviction, recover replicas |
+| **Resource alarm** | Sustained memory/disk alarm | Shed load and investigate capacity/flow control |
+| **Confirm timeouts/NACKs/returns** | Rate exceeds baseline/SLO | Inspect routing, quorum, disk/network |
+| **No consumer on critical queue** | Consumer count 0 outside maintenance | Check listener app, credentials, deployments |
+| **Backlog age SLO breach** | Oldest pending job past threshold | Inspect throughput and downstream bottlenecks |
+| **Unacked high / ACK rate low** | Many in-flight deliveries stuck | Check workers, DB pools, prefetch, poison messages |
+| **DLQ growth** | Failed messages rising unhandled | Triage error types, halt retry storms |
+| **Synthetic E2E fail** | Repeated probe failures within deadline | Check producer, broker, consumer, and data store |
 
-### Ví dụ Prometheus rule cho telemetry availability
+### Example Prometheus Rule for Telemetry Availability
 
 ```yaml
 groups:
@@ -611,23 +611,23 @@ groups:
           description: "Inspect node reachability, exporter and cluster state."
 ```
 
-Đây là **alert chỉ xác nhận không scrape được target**, **không được đặt tên “QuorumQueueUnavailable”**. Tên metric chính xác của queue/alarms phụ thuộc RabbitMQ version, Prometheus endpoint families và cấu hình labels; phải đối chiếu output `/metrics` hoặc `/metrics/detailed` thực tế trước khi viết alert expressions.
+This alert **only confirms Prometheus failed to scrape a target**—**never mislabel it "QuorumQueueUnavailable."** Exact queue/alarm metric names depend on RabbitMQ version, Prometheus endpoint families, and label configs; check actual `/metrics` or `/metrics/detailed` output before authoring alert expressions.
 
-### Khi nào alert phải nghiêm trọng?
+### When Should an Alert Page Urgently?
 
-Dựa trên tác động tới người dùng:
+Base severity on user impact:
 
-- Queue `payments.events.q` mất quorum trong giờ thanh toán → có thể là incident nghiêm trọng.
-- Một node Prometheus target down trong cửa sổ bảo trì đã được phê duyệt, nhưng queue vẫn phục vụ → mức thấp hơn.
-- Queue `email.notifications.q` backlog tăng nhưng SLA 24 giờ vẫn đủ → cần theo dõi, chưa chắc phải đánh thức on-call ngay.
+- Queue `payments.events.q` loses quorum during payment hours → critical incident.
+- One node's Prometheus target drops during an approved maintenance window while queues keep serving → lower severity.
+- Queue `email.notifications.q` backlog grows within a generous 24-hour SLA → investigate, not necessarily an immediate page.
 
-Đặt ngưỡng từ **SLO và capacity**, không từ một con số copy từ môi trường khác.
+Derive thresholds from **SLOs and capacity**, never blindly copy numbers from another environment.
 
-## 18. Java/Spring AMQP: quan sát đường gửi thay vì chỉ “đã gọi send”
+## 18. Java/Spring AMQP: Observing the Send Path Instead of Just "Called Send"
 
-Một ứng dụng Java có thể gọi `RabbitTemplate.convertAndSend` và method return, nhưng broker chưa xác nhận đã nhận message. Muốn đo publish reliability, dùng correlated publisher confirms và mandatory returns.
+A Java app can call `RabbitTemplate.convertAndSend` and return normally while the broker hasn't confirmed receipt. To measure publish reliability, use correlated publisher confirms and mandatory returns.
 
-Ví dụ Spring Boot:
+Spring Boot example:
 
 ```yaml
 spring:
@@ -647,9 +647,9 @@ spring:
         concurrency: 3
 ```
 
-Đây là cấu hình minh họa cho môi trường test có kết nối AMQP plaintext trong mạng bảo vệ; production cần sử dụng AMQPS/TLS và secret injection phù hợp. Các flags confirms/returns **không tự ghi metric** nếu ứng dụng không quan sát callbacks/futures.
+This illustrates a test config using plaintext AMQP on a protected network; production requires AMQPS/TLS and secure secret injection. The confirms/returns flags **do not automatically record metrics** unless the app inspects callbacks/futures.
 
-### Ví dụ publisher phân loại kết quả
+### Publisher Classifying Outcomes
 
 ```java
 package com.example.orders.messaging;
@@ -701,27 +701,27 @@ public class ConfirmedOrderPublisher {
             return Outcome.CONFIRMED_ROUTED;
         } catch (TimeoutException | java.util.concurrent.ExecutionException
                  | org.springframework.amqp.AmqpException ex) {
-            // Không được kết luận message đã mất.
+            // Never conclude the message was lost.
             return Outcome.IN_DOUBT;
         }
     }
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `eventId` là ID nghiệp vụ **giữ nguyên qua retry**; `CorrelationData` nhận ID riêng cho mỗi publish attempt.
-- `getFuture()` trả publisher confirm khi connection factory được cấu hình correlated confirms.
-- `getReturned()` giúp phát hiện unroutable mandatory publish khi returns bật, nhưng điều này cần template/connection factory đúng và topology phù hợp.
-- `IN_DOUBT` nghĩa là **không biết broker đã commit hay chưa**, không phải mất chắc chắn.
-- Trong production, ledger/outbox phải lưu event trước khi publish để có thể retry và đối soát; ví dụ chỉ minh họa classification.
-- Nếu publish throughput cao, dùng async futures/callbacks và bounded in-flight thay vì block từng message.
+- `eventId` is the business ID **preserved across retries**; `CorrelationData` gets a unique ID per publish attempt.
+- `getFuture()` yields the publisher confirm when correlated confirms are enabled on the connection factory.
+- `getReturned()` catches unroutable mandatory publishes when returns are enabled, requiring matching template/connection-factory/topology setup.
+- `IN_DOUBT` means **unknown whether the broker committed**, not guaranteed loss.
+- In production, a ledger/outbox must persist events before publishing for retries and reconciliation; this example focuses on classification.
+- For high-throughput publishing, use async futures/callbacks with bounded in-flight counts instead of blocking per message.
 
-Ngay cả khi publisher returns và confirms đều tốt, consumer có thể đang kẹt. Vì vậy cần đo **consume success** và **business commit** riêng.
+Even when confirms and returns look clean, consumers can still stall. Measure **consume success** and **business commits** separately.
 
-## 19. Consumer health: ACK là dấu hiệu, không phải toàn bộ kết quả
+## 19. Consumer Health: ACK Is a Signal, Not the Entire Result
 
-Ví dụ listener Spring:
+Spring listener example:
 
 ```java
 package com.example.orders.messaging;
@@ -740,33 +740,33 @@ public class OrderCreatedListener {
 
     @RabbitListener(queues = "orders.created.q")
     public void onOrderCreated(String eventId) {
-        // Service phải commit trạng thái/idempotency trong database.
+        // Service must commit state/idempotency inside the database.
         orderService.processOnce(eventId);
 
-        // Với Spring AUTO ACK: container ACK khi method hoàn tất thành công.
+        // With Spring AUTO ACK: container ACKs once method succeeds.
     }
 }
 ```
 
-Các điểm cần giám sát:
+What to monitor:
 
 1. Listener invocation rate.
 2. Processing duration p95/p99.
-3. Success/failure count và exception cause.
-4. Database transaction commit count.
-5. Redelivery và duplicate business IDs.
-6. Consumer ACK rate, messages unacked và retry/DLQ depth.
-7. Downstream dependency latency, pool exhaustion, `429/5xx`.
+3. Success/failure counts and exception causes.
+4. Database transaction commit counts.
+5. Redeliveries and duplicate business IDs.
+6. Consumer ACK rate, unacked messages, and retry/DLQ depths.
+7. Downstream dependency latency, pool exhaustion, and `429/5xx` responses.
 
-**Không nuốt exception rồi return thành công** khi nghiệp vụ thực ra thất bại: với `AcknowledgeMode.AUTO`, container có thể ACK delivery. Một consumer có thể tạo cảm giác queue “khỏe” vì ACK rate cao nhưng mọi event đã bị đánh dấu thành công sai.
+**Never swallow exceptions and return normally** when business processing actually failed: under `AcknowledgeMode.AUTO`, the container will ACK the delivery. A consumer could make the queue look "healthy" with a high ACK rate while silently dropping every event.
 
-`AcknowledgeMode.AUTO` của Spring **khác** broker `autoAck=true`. Nó ACK sau khi listener sync hoàn tất; nếu đưa công việc vào executor rồi return, ACK có thể đến sớm. Với async processing, phải thiết kế completion/ACK phù hợp.
+Spring's `AcknowledgeMode.AUTO` **differs** from broker `autoAck=true`. It ACKs after the synchronous listener finishes; offloading work to an async executor and returning immediately causes premature ACKs. For async work, design explicit completion/ACK handling.
 
-## 20. Actuator health của Spring Boot không phải cluster health
+## 20. Spring Boot Actuator Health Is Not Cluster Health
 
-Spring Boot Actuator có thể cung cấp Rabbit health contributor khi AMQP và Actuator được cấu hình. Nó thường kiểm tra khả năng kết nối/tương tác nhất định với RabbitMQ từ ứng dụng; **không chứng minh** mọi quorum queue còn majority hoặc mọi message trong workflow hoàn tất.
+Spring Boot Actuator provides a Rabbit health contributor when AMQP and Actuator are configured. It checks basic connectivity/interaction with RabbitMQ from the app's view; **it does not prove** every quorum queue holds majority or all workflow messages are completing.
 
-Một cấu hình app health groups minh họa:
+Illustrative app health groups config:
 
 ```yaml
 management:
@@ -779,57 +779,57 @@ management:
           include: readinessState,rabbit
 ```
 
-**Cẩn thận:** đưa `rabbit` vào readiness của **mọi ứng dụng** có thể khiến các pods của dịch vụ đồng loạt NotReady khi broker gặp trục trặc ngắn, từ đó làm cascade HTTP availability. Với ứng dụng có chức năng chỉ đọc không cần RabbitMQ, cách này có thể quá nghiêm. Quyết định phải theo **chức năng thực sự phụ thuộc** và thiết kế degradations.
+**Caution:** adding `rabbit` to readiness across **every application** can flip all service pods NotReady together during brief broker blips, cascading HTTP unavailability. For apps serving read-only endpoints independent of RabbitMQ, that is overly strict. Decide based on **actual functional dependencies** and graceful-degradation plans.
 
-- Không đưa RabbitMQ phụ thuộc từ xa vào **liveness** chỉ để restart app khi broker lỗi.
-- Nếu dùng readiness Rabbit, cần định nghĩa rõ những HTTP endpoints nào vẫn có thể phục vụ khi broker mất.
-- Theo dõi connection recovery và publisher confirms riêng.
-- Để biết cluster/quorum health, dùng monitoring của RabbitMQ; Actuator Rabbit chỉ là tín hiệu **từ góc nhìn của client**.
+- Never put remote RabbitMQ dependencies into **liveness** just to restart apps when the broker hiccups.
+- If using Rabbit readiness, define which HTTP endpoints still serve during broker outages.
+- Monitor connection recovery and publisher confirms separately.
+- For cluster/quorum health, use RabbitMQ monitoring; Actuator's Rabbit check is strictly **a client-side signal**.
 
-### Có nên viết custom HealthIndicator chạm queue mỗi lần gọi?
+### Should You Write a Custom HealthIndicator Querying Queues on Every Poll?
 
-Có thể, nhưng không phải lựa chọn mặc định tốt. Một chỉ thị health endpoint bị Kubernetes hoặc LB gọi liên tục có thể tạo thêm AMQP channels/operations trên broker đang tải. Nếu custom HealthIndicator kiểm tra passive declare một queue, nó chỉ chứng minh queue hiện tồn tại/được truy cập qua connection tại thời điểm đó, **không phải end-to-end success**.
+Possible, yet rarely a good default. A health endpoint polled frequently by Kubernetes or LBs would open extra AMQP channels/operations on an already busy broker. Even passive-declaring a queue only proves the queue existed/was reachable on that connection at that instant—**not end-to-end success**.
 
-Nếu cần dependency-specific readiness, nên cache kết quả trong khoảng ngắn, có timeout, giới hạn tần suất và đo riêng slow broker calls. Đưa các phép kiểm tra sâu tới periodic synthetic monitoring riêng thay vì liveness.
+If dependency-specific readiness is needed, cache results briefly, enforce timeouts, rate-limit polls, and track slow broker calls separately. Put deep checks into periodic synthetic monitoring rather than liveness.
 
-## 21. Ma trận sự cố: cùng “TCP OPEN” nhưng nguyên nhân khác nhau
+## 21. Incident Matrix: Same "TCP OPEN," Different Root Causes
 
-| Triệu chứng | TCP | Broker node | Queue/business | Chẩn đoán đầu tiên |
+| Symptom | TCP | Broker node | Queue / business | First diagnostic step |
 | --- | --- | --- | --- | --- |
-| AMQP process vừa khởi động | Có thể mở | Chưa hoàn tất startup | Chưa xử lý | Startup logs, readiness lifecycle |
-| Resource alarm | OPEN | Node chạy nhưng flow control | Confirms chậm, backlog tăng | `alarms`, memory/disk, connection blocking |
-| Mất quorum một queue | OPEN | Nodes có thể chạy | Queue đó không tiến hành bình thường | `quorum_status` và majority |
-| Network partition | OPEN nhiều node | Góc nhìn cluster khác nhau | Một số queue không khả dụng | Cluster status mọi phía, logs |
-| Queue không có consumer | OPEN | Khỏe | Ready tăng, ACK rate thấp | Consumer count, listener rollout |
-| Consumer kẹt ở DB | OPEN | Khỏe | Unacked tăng, latency cao | DB pool, thread dumps, unacked |
-| Binding bị xóa | OPEN | Khỏe | Publish có thể unroutable | Mandatory return, topology diff |
-| App thiếu permission | OPEN | Khỏe | AMQP `ACCESS_REFUSED` | AuthN/authZ, vhost permissions |
-| TLS certificate sai | OPEN | Listener có thể chạy | Client TLS handshake fail | CA/SAN/expiry và endpoint |
-| DLQ không route được | OPEN | Khỏe | Retry failures biến mất/không vào DLQ | DLX/binding/recoverer/policy |
-| Leader vừa chuyển | OPEN | Recovery đang diễn ra | Confirm timeout ngắn hạn | Leader state, reconnect timeline |
-| Monitoring plugin down | AMQP có thể OPEN | Data plane có thể khỏe | Business có thể vẫn chạy | Phân biệt exporter/management vs broker |
-| Client chỉ kết nối 1 node | OPEN node còn lại | Cluster có thể khỏe | App không reconnect | Connection factory endpoints, DNS/LB |
+| AMQP process just started | May be open | Startup incomplete | Nothing processed yet | Startup logs, readiness lifecycle |
+| Resource alarm | OPEN | Node up in flow control | Slow confirms, growing backlog | `alarms`, memory/disk, connection blocking |
+| Single queue lost quorum | OPEN | Nodes may be running | That queue cannot make progress | `quorum_status` and majority |
+| Network partition | OPEN on multiple nodes | Divergent cluster views | Some queues unavailable | Cluster status from all sides, logs |
+| Queue has no consumers | OPEN | Healthy | Ready rising, low ACK rate | Consumer count, listener rollout |
+| Consumer stuck on DB | OPEN | Healthy | Unacked rising, high latency | DB pool, thread dumps, unacked |
+| Binding deleted | OPEN | Healthy | Publishes unroutable | Mandatory returns, topology diff |
+| App lacks permissions | OPEN | Healthy | AMQP `ACCESS_REFUSED` | AuthN/authZ, vhost permissions |
+| Bad TLS certificate | OPEN | Listener may be up | Client TLS handshake fails | CA/SAN/expiry and endpoint |
+| DLQ cannot route | OPEN | Healthy | Retry failures vanish/miss DLQ | DLX/bindings/recoverer/policy |
+| Leader just moved | OPEN | Recovery underway | Brief confirm timeouts | Leader state, reconnect timeline |
+| Monitoring plugin down | AMQP may be OPEN | Data plane may be healthy | Business may still work | Separate exporter/management vs. broker |
+| Client pinned to 1 node | Surviving nodes OPEN | Cluster may be healthy | App fails to reconnect | Connection factory endpoints, DNS/LB |
 
-Ma trận cho thấy **không thể dùng một TCP check để quyết định remediation**, nhất là khi hành động sai có thể restart chính node đang giữ quorum.
+This matrix proves **you cannot decide remediation from a TCP check**, especially when a wrong restart could take down the very node holding quorum.
 
-## 22. Runbook xử lý cảnh báo “RabbitMQ not healthy”
+## 22. Runbook for Handling a "RabbitMQ Not Healthy" Alert
 
-### Bước 1 — Xác định phạm vi và mức ảnh hưởng
+### Step 1 — Identify Scope and Impact
 
-- Một node, toàn cluster, một vhost, một queue hay một application?
-- Producer bị lỗi publish hay consumer xử lý chậm?
-- Có message confirmed bị thiếu đối soát, hay chỉ các publish attempts `IN_DOUBT`?
-- Người dùng có thấy latency/error tăng không? SLO nào đang bị vi phạm?
-- Có deploy, credential rotation, TLS change hoặc network policy change gần đây không?
+- One node, the whole cluster, one vhost, one queue, or one application?
+- Are producers failing publishes or are consumers slowing down?
+- Are confirmed messages missing reconciliation, or only `IN_DOUBT` publish attempts?
+- Are users seeing elevated latency/errors? Which SLO is breaching?
+- Were there recent deploys, credential rotations, TLS changes, or network policy edits?
 
-### Bước 2 — Kiểm tra monitoring không đánh lừa
+### Step 2 — Check Monitoring Isn't Misleading You
 
-- Prometheus có scrape đủ nodes không? `up=0` là exporter down hay node down?
-- Timestamps có mới không? Dashboard có đang hiển thị metric stale?
-- Management HTTP API có authentication/TLS lỗi riêng không?
-- LB health check đang đo TCP, HTTP, AMQP hay business path?
+- Is Prometheus scraping all nodes? Does `up=0` mean exporter down or node down?
+- Are timestamps current or displaying stale metrics?
+- Does the Management HTTP API have its own auth/TLS issue?
+- Are LB health checks measuring TCP, HTTP, AMQP, or business paths?
 
-### Bước 3 — Chẩn đoán node và cluster
+### Step 3 — Diagnose Nodes and Cluster
 
 ```bash
 rabbitmq-diagnostics -q ping
@@ -838,166 +838,166 @@ rabbitmq-diagnostics -q alarms
 rabbitmqctl cluster_status
 rabbitmq-diagnostics -q check_virtual_hosts
 
-# Chỉ kiểm tra đúng quorum queue liên quan tới incident.
+# Inspect only the quorum queue involved in the incident.
 rabbitmq-queues quorum_status -p /orders orders.created.q
 ```
 
-Đọc logs ở các nodes và ứng dụng. Nếu cluster có partition hoặc mất quorum, **không restart hàng loạt**; ưu tiên khôi phục mạng/replica đang thiếu và bảo vệ remaining majority.
+Read logs across nodes and apps. If the cluster shows partitions or lost quorum, **do not mass-restart**; prioritize restoring missing network links/replicas and protecting surviving majorities.
 
-### Bước 4 — Chẩn đoán message flow
+### Step 4 — Diagnose Message Flow
 
-- Producer confirmations và returns có tăng lỗi?
-- Queue `ready`/`unacked` thay đổi ra sao?
-- Consumer count, ACK rate, redelivery, retry và DLQ?
-- Database pool hoặc downstream HTTP đang nghẽn?
-- Có message vừa bị TTL/overflow/delivery-limit loại theo policy không?
+- Are producer confirms and returns showing elevated errors?
+- How are queue `ready`/`unacked` changing?
+- Consumer counts, ACK rates, redeliveries, retries, and DLQs?
+- Is the database pool or downstream HTTP saturated?
+- Were messages dropped by TTL/overflow/delivery-limit policies?
 
-### Bước 5 — Khôi phục và đối soát
+### Step 5 — Recover and Reconcile
 
-1. Chọn hành động có tác động nhỏ nhất phù hợp nguyên nhân.
-2. Ghi lại timeline, leader/quorum state trước và sau thay đổi.
-3. Khôi phục networking/credentials/storage hoặc worker/downstream.
-4. Với publish `IN_DOUBT`, retry cùng business event ID qua outbox và consumer idempotent.
-5. Đối soát confirmed IDs với queue/DLQ hoặc business state.
-6. Chỉ đóng incident khi các chỉ số SLO thực tế đã phục hồi, không chỉ khi port lại mở.
+1. Pick the least disruptive action addressing the root cause.
+2. Log the timeline plus leader/quorum states before and after changes.
+3. Restore networking/credentials/storage or workers/downstream services.
+4. For `IN_DOUBT` publishes, retry with the same business event ID via outbox and idempotent consumers.
+5. Reconcile confirmed IDs against queues/DLQs or business state.
+6. Close the incident only once actual SLO metrics recover—never just because a port reopened.
 
-**Không tự dùng `reset`, `forget_cluster_node`, xóa queue hay PVC** chỉ để health check chuyển xanh. Các thao tác này có thể làm mất metadata/replicas/message data và không phải là cách xử lý thông thường cho một sự cố monitoring.
+**Never run `reset`, `forget_cluster_node`, or delete queues or PVCs** simply to turn a health check green. Those actions destroy metadata/replicas/message data and are not routine fixes for monitoring alerts.
 
-## 23. Kịch bản kiểm thử: chứng minh giới hạn của TCP check
+## 23. Test Scenarios: Proving the Limits of TCP Checks
 
-Tất cả fault injection phải chạy trên **cluster test được phép**, không làm gián đoạn production hay môi trường dùng chung.
+Run all fault injection on an **authorized test cluster**, never disrupting production or shared environments.
 
-### Test A — Node khỏe nhưng consumer ngừng
+### Test A — Healthy Node With Stopped Consumer
 
-1. Dựng broker test và một queue dành riêng cho test.
-2. Dừng application consumer, giữ broker hoạt động.
-3. Xác minh TCP 5672 vẫn OPEN, AMQP connection từ publisher vẫn được chấp nhận.
-4. Publish 100 events hợp lệ với IDs, thu thập publisher confirms.
-5. Kiểm tra `messages_ready` tăng, consumer count về 0, business commit rate bằng 0.
-6. Khởi động consumer; kiểm tra backlog được xử lý, ACK rate tăng và idempotency giữ đúng.
+1. Provision a test broker and a dedicated test queue.
+2. Stop the consumer app while keeping the broker up.
+3. Verify TCP 5672 stays OPEN and publisher AMQP connections still succeed.
+4. Publish 100 valid events with IDs and collect publisher confirms.
+5. Verify `messages_ready` rises, consumer count drops to 0, and business commit rate drops to 0.
+6. Start the consumer; verify backlog drains, ACK rate climbs, and idempotency holds.
 
-**Kết luận:** TCP UP không chứng minh event được xử lý.
+**Conclusion:** TCP UP does not prove events are being processed.
 
-### Test B — Binding sai
+### Test B — Broken Binding
 
-1. Trên topology test riêng, xóa/sửa một binding.
-2. Giữ exchange và listener đang chạy, kiểm tra TCP và AMQP login vẫn pass.
-3. Publish với mandatory returns bật.
-4. Quan sát returned message dù có thể có publisher confirm ACK.
-5. Sửa binding và kiểm tra publish/consume lại.
+1. On isolated test topology, delete/alter a binding.
+2. Keep exchange and listeners running; verify TCP and AMQP logins pass.
+3. Publish with mandatory returns enabled.
+4. Observe returned messages even while publisher confirm ACKs fire.
+5. Restore the binding and retest publish/consume.
 
-**Kết luận:** xác nhận broker nhận publish khác xác nhận message đã route tới queue.
+**Conclusion:** broker publish acceptance differs from routing confirmation to a queue.
 
-### Test C — Mất leader của quorum queue
+### Test C — Losing Quorum Queue Leader
 
-1. Dựng cluster có ba nodes và queue quorum **ba online members**.
-2. Xác định leader thật qua `quorum_status`.
-3. Publish messages với correlated confirms và lưu ledger.
-4. Kill leader trong lab; quan sát TCP node khác vẫn mở.
-5. Đo leader election, confirm timeout, consumer reconnect và thời gian phục hồi.
-6. Khôi phục node, đối soát mọi event IDs đã confirm và xử lý duplicate an toàn.
+1. Start a three-node cluster with a quorum queue having **three online members**.
+2. Identify the actual leader via `quorum_status`.
+3. Publish messages with correlated confirms and log a ledger.
+4. Kill the leader in the lab; verify TCP on other nodes stays open.
+5. Measure leader election, confirm timeouts, consumer reconnects, and recovery time.
+6. Restore the node, reconcile all confirmed event IDs, and handle duplicates safely.
 
-**Kết luận:** cần kết hợp queue quorum, confirm và consumer metrics; một TCP check không thấy được các trạng thái chuyển tiếp.
+**Conclusion:** combine queue quorum, confirm, and consumer metrics; TCP checks miss transient handoffs.
 
-### Test D — Mất đa số queue replicas
+### Test D — Losing Queue Replica Majority
 
-1. Đưa cluster về trạng thái đủ ba replicas.
-2. Cố ý dừng hai members (giữ data volumes).
-3. Xác minh node còn lại có thể vẫn chạy/có AMQP listener nhưng queue mất majority.
-4. Thử publish có timeout, ghi kết quả `IN_DOUBT` thay vì “lost”.
-5. Khôi phục member với storage cũ, chờ queue đạt quorum rồi đối soát.
+1. Start with three healthy replicas.
+2. Intentionally stop two members (preserving data volumes).
+3. Verify the surviving node still runs/exposes its AMQP listener while the queue lacks majority.
+4. Attempt a publish with timeout; record `IN_DOUBT` instead of "lost."
+5. Restore members with original storage, wait for quorum, and reconcile.
 
-**Kết luận:** broker process alive không đồng nghĩa queue có khả năng commit.
+**Conclusion:** live broker process does not mean the queue can commit.
 
-### Test E — Memory/disk alarm
+### Test E — Memory/Disk Alarm
 
-1. Dùng môi trường lab có giới hạn tài nguyên được kiểm soát, **không ép broker production cạn disk**.
-2. Tạo điều kiện alarm phù hợp hoặc dùng test infrastructure giả lập có kiểm soát.
-3. So sánh TCP readiness, `check_local_alarms`, publisher confirm latency và flow control.
-4. Xóa điều kiện alarm, xác nhận việc xử lý tiếp tục.
-5. Không để liveness tự restart node trong suốt phép thử.
+1. Use a lab with controlled resource limits—**never intentionally exhaust a production broker's disk**.
+2. Trigger an appropriate alarm condition or use controlled lab simulation.
+3. Compare TCP readiness, `check_local_alarms`, publisher confirm latency, and flow control.
+4. Clear the alarm condition and verify processing resumes.
+5. Ensure liveness never auto-restarts nodes during the test.
 
-**Kết luận:** alarm là tín hiệu vận hành cần xử lý đúng nguyên nhân, không phải chỉ số đếm port.
+**Conclusion:** alarms are operational signals requiring root-cause action, not port counters.
 
-### Test F — Synthetic end-to-end
+### Test F — Synthetic End-to-End
 
-1. Tạo test exchange/queue riêng, consumer probe và business-probe store.
-2. Gửi event ID duy nhất, thu publisher confirm và kiểm tra no-return.
-3. Đợi consumer commit theo bounded deadline.
-4. Đo round-trip p95/p99; tạo lỗi downstream DB của probe rồi kiểm tra phát hiện.
-5. Giới hạn tần suất và cleanup, không để test queue gây tồn đọng.
+1. Create a dedicated test exchange/queue, probe consumer, and probe business store.
+2. Send a unique event ID, collect publisher confirm, and verify no return.
+3. Wait for consumer commit within a bounded deadline.
+4. Measure round-trip p95/p99; inject a downstream probe-DB fault and verify detection.
+5. Throttle frequency and clean up so the test queue never accumulates backlog.
 
-**Kết luận:** một probe ngoài cụm có thể kiểm chứng đường đi cụ thể, nhưng chỉ đúng với scope/workload nó mô phỏng.
+**Conclusion:** an external probe validates a concrete path, strictly within the scope/workload it mimics.
 
-### Tiêu chí đạt
+### Pass Criteria
 
-- Người học chỉ ra được ít nhất ba trạng thái TCP UP nhưng messaging flow lỗi.
-- Không dùng quorum-critical check làm liveness restart trigger.
-- Có dashboard scrape **mọi node** và quan sát queue/business metrics.
-- Có kịch bản publisher confirm timeout/returns và consumer ACK khác nhau.
-- Phân biệt availability, durability và business correctness.
-- Incident runbook ưu tiên phục hồi quorum và đối soát event IDs hơn khởi động lại bừa bãi.
+- Learner demonstrates at least three scenarios where TCP is UP yet messaging fails.
+- Never uses quorum-critical checks as liveness restart triggers.
+- Dashboards scrape **all nodes** and track queue/business metrics.
+- Scenarios distinguish publisher confirm timeout/returns from consumer ACKs.
+- Clearly differentiates availability, durability, and business correctness.
+- Incident runbooks prioritize restoring quorum and reconciling event IDs over indiscriminate restarts.
 
-## 24. Những sai lầm phổ biến
+## 24. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách làm phù hợp |
+| Mistake | Consequence | Proper practice |
 | --- | --- | --- |
-| Gọi TCP `5672` pass là “cluster healthy” | Bỏ qua quorum, alarms, consumer stall | Monitoring nhiều lớp |
-| Chạy phép kiểm tra sâu mọi giây làm liveness | Probe overhead, false positives, restart storm | Liveness nhẹ hoặc theo operator defaults |
-| Đưa `node-is-quorum-critical` vào liveness | Restart node đang giữ quorum quan trọng | Chỉ dùng để hỗ trợ bảo trì an toàn |
-| Dùng readiness bắt buộc toàn cluster up | Có thể gây startup deadlock | Readiness node nhẹ, cluster alert riêng |
-| Scrape Prometheus một node | Thiếu telemetry nodes còn lại | Scrape mọi node |
-| Dùng `/metrics/per-object` quá thường xuyên ở cluster lớn | Overhead và cardinality lớn | Aggregated/detailed endpoints |
-| Thấy `messages_ready=0` nên kết luận mọi job xong | Có thể unacked/DLQ/discard | Đối soát ACK, DLQ, business ledger |
-| Nghĩ ACK rate cao là business thành công | Listener có thể ACK sớm hoặc nuốt lỗi | Đo DB COMMIT và idempotency |
-| Nghĩ publisher confirm là consumer ACK | Đánh giá sai SLO | Phân biệt publish và processing milestones |
-| Coi timeout confirm là dữ liệu chắc chắn mất | Có thể broker đã commit | `IN_DOUBT` và retry cùng event ID |
-| Check `cluster_status` là đủ cho quorum queues | Không thấy queue-specific replica availability | `quorum_status` cho critical queues |
-| Dùng HTTP API 503 là data plane chắc chắn down | Có thể Management API hoặc quorum-critical check | Hiểu semantics từng endpoint |
-| Không theo dõi backlog age | Queue size nhỏ nhưng job cũ vẫn kẹt | SLO theo tuổi và latency |
-| Alert mọi spike trong một lần scrape | Alert fatigue | Baseline, `for` window và severity |
-| Monitoring không có business metric | Broker xanh nhưng đơn hàng trễ | Micrometer/SLO instrumentation |
-| Synthetic probe dùng queue production | Gây traffic giả, side effects | Queue và consumer probe riêng |
-| Restart nhiều nodes khi 2/3 quorum còn sống | Có nguy cơ mất majority | Bảo vệ quorum, từng bước một |
-| Lộ Management/Prometheus ports công khai | Lộ metadata hoặc quyền quản trị | TLS, auth, network ACL |
-| Thay đổi topology ngay giữa incident không ghi audit | Rủi ro route sai/mất message | Change control và reconciliation |
+| Calling passing TCP `5672` "cluster healthy" | Ignores quorum, alarms, consumer stalls | Multi-layer monitoring |
+| Running deep checks every second as liveness | Probe overhead, false positives, restart storms | Lightweight liveness or operator defaults |
+| Putting `node-is-quorum-critical` into liveness | Restarts the node keeping critical quorum alive | Use strictly for maintenance safety gates |
+| Requiring full cluster UP in readiness | Risks startup deadlocks | Lightweight node readiness, separate cluster alerts |
+| Scraping Prometheus from one node | Blind to telemetry on peer nodes | Scrape every node |
+| Polling `/metrics/per-object` too often on large clusters | Heavy overhead and cardinality explosion | Use aggregated/detailed endpoints |
+| Seeing `messages_ready=0` and assuming all work finished | Unacked/DLQ/discarded work missed | Reconcile ACKs, DLQs, business ledgers |
+| Treating high ACK rate as business success | Listener may ack early or swallow errors | Measure DB COMMIT and idempotency |
+| Mistaking publisher confirm for consumer ACK | Misjudges SLOs | Separate publish vs. processing milestones |
+| Treating confirm timeout as definite data loss | Broker may have committed | Mark `IN_DOUBT` and retry with same event ID |
+| Checking only `cluster_status` for quorum queues | Misses per-queue replica availability | Run `quorum_status` for critical queues |
+| Treating any HTTP API 503 as data-plane outage | Could be Management API or quorum-critical check | Know each endpoint's semantics |
+| Ignoring backlog age | Small counts can still hide stuck old jobs | Alert on age and latency SLOs |
+| Alerting on single-scrape spikes | Alert fatigue | Use baselines, `for` windows, and severity tiers |
+| Monitoring without business metrics | Broker green while orders stall | Micrometer/SLO instrumentation |
+| Running synthetic probes on production queues | Pollutes traffic and causes side effects | Isolated probe queues and consumers |
+| Restarting multiple nodes at 2/3 quorum | Risks losing majority | Protect quorum, roll one step at a time |
+| Exposing Management/Prometheus ports publicly | Leaks metadata or admin access | TLS, auth, network ACLs |
+| Changing topology mid-incident without audit | Misrouting/message loss risk | Change control and reconciliation |
 
-## 25. Câu hỏi tự kiểm tra
+## 25. Self-Check Questions
 
-1. TCP `5672` thành công chứng minh điều gì, và không chứng minh điều gì?
-2. AMQP login thành công có bảo đảm quorum queue `orders.created.q` writable không?
-3. `rabbitmq-diagnostics ping` khác `check_running` và `check_local_alarms` như thế nào?
-4. Vì sao không nên dùng health check sâu làm Kubernetes liveness mỗi vài giây?
-5. RabbitMQ Cluster Operator có thể dùng loại readiness probe nào và vì sao?
-6. `ready-to-serve-clients` kiểm tra điều kiện gì? Nó có gửi thử message không?
-7. `node-is-quorum-critical` báo 503 có nhất thiết nghĩa node bị lỗi không?
-8. Cluster ba node có luôn đồng nghĩa mọi queue đều có ba replicas không?
-9. Vì sao chỉ nhìn `cluster_status` không đủ để chứng minh queue còn majority?
-10. Với quorum queue ba replicas, mất một và mất hai members khác nhau thế nào?
-11. Vì sao phải scrape Prometheus từ từng RabbitMQ node?
-12. Khi nào nên dùng `/metrics/detailed` thay cho `/metrics/per-object`?
-13. Phân biệt `messages_ready` và `messages_unacknowledged`.
-14. Khi `unacked` cao mà ACK rate thấp, cần xem điều gì ở worker/downstream?
-15. Publisher confirm ACK và mandatory return có thể cùng xuất hiện cho một publish không?
-16. RabbitMQ confirm timeout có chứng minh message đã mất không?
-17. Vì sao business COMMIT và consumer ACK là hai mốc khác nhau?
-18. Dùng Actuator Rabbit health làm liveness của Spring Boot có rủi ro gì?
-19. Tại sao synthetic end-to-end check cần queue riêng và giới hạn tần suất?
-20. Cảnh báo node metrics target down có chứng minh mọi business queue ngừng hoạt động không?
-21. Một readiness quá nghiêm có thể gây deadlock khi cluster metadata cần majority ra sao?
-22. Khi một quorum queue đã giảm còn 2/3 online replicas, vì sao phải hoãn restart member tiếp theo?
-23. Những nguồn bằng chứng nào cần trong post-incident report?
-24. Làm sao biết dashboard “UP” phản ánh đúng SLO của người dùng?
+1. What does a successful TCP `5672` check prove, and what does it not prove?
+2. Does a successful AMQP login guarantee quorum queue `orders.created.q` is writable?
+3. How does `rabbitmq-diagnostics ping` differ from `check_running` and `check_local_alarms`?
+4. Why shouldn't deep health checks run every few seconds as Kubernetes liveness?
+5. What readiness probe can the RabbitMQ Cluster Operator use and why?
+6. What does `ready-to-serve-clients` verify? Does it send a test message?
+7. Does `node-is-quorum-critical` returning 503 necessarily mean the node is broken?
+8. Does a three-node cluster always mean every queue has three replicas?
+9. Why is inspecting `cluster_status` alone insufficient to prove a queue holds majority?
+10. For a three-replica quorum queue, how do losing one vs. losing two members differ?
+11. Why must Prometheus scrape every RabbitMQ node individually?
+12. When should `/metrics/detailed` be preferred over `/metrics/per-object`?
+13. Distinguish `messages_ready` from `messages_unacknowledged`.
+14. When `unacked` is high and ACK rate is low, what should you inspect in workers/downstream?
+15. Can a publisher confirm ACK and a mandatory return occur for the same publish?
+16. Does a RabbitMQ confirm timeout prove a message was lost?
+17. Why are business COMMIT and consumer ACK two distinct milestones?
+18. What is the risk of wiring Actuator Rabbit health into Spring Boot liveness?
+19. Why do synthetic end-to-end probes need dedicated queues and rate limits?
+20. Does an alert that one node's metrics target is down prove all business queues stopped?
+21. How can an overly strict readiness probe deadlock a cluster whose metadata store needs majority?
+22. When a quorum queue has dropped to 2/3 online replicas, why must maintenance on the next member wait?
+23. What evidence belongs in a post-incident report?
+24. How do you ensure a green "UP" dashboard genuinely reflects user SLOs?
 
-## 26. Ghi nhớ
+## 26. Takeaways
 
-**Một cổng TCP mở chỉ chứng minh kết nối tới listener ở mức mạng.** Nó không chứng minh RabbitMQ đã sẵn sàng phục vụ mọi request, cluster có đủ members, queue có leader và quorum, producer nhận confirm, consumer ACK sau business COMMIT hay workflow đạt SLO.
+**An open TCP port only proves listener reachability at the network layer.** It does not prove RabbitMQ is ready to serve every request, the cluster holds all members, queues have leaders and quorums, producers get confirms, consumers ACK after business COMMIT, or workflows meet SLOs.
 
-Cần **tách probe điều phối khỏi giám sát sức khỏe thực**: Kubernetes readiness/liveness nên nhẹ, tránh restart storm và startup deadlock; Prometheus/Grafana scrape mọi RabbitMQ nodes, kết hợp CLI/HTTP health checks, quorum status theo từng queue, metrics ready/unacked/ACK/retry/DLQ, publisher outcomes và business latency. `node-is-quorum-critical` là tín hiệu **bảo trì an toàn**, không phải liveness.
+Always **separate orchestration probes from real health monitoring**: keep Kubernetes readiness/liveness lightweight to prevent restart storms and startup deadlocks; scrape Prometheus across all RabbitMQ nodes, pairing CLI/HTTP health checks, per-queue quorum status, ready/unacked/ACK/retry/DLQ metrics, publisher outcomes, and business latency. `node-is-quorum-critical` is a **safe-maintenance signal**, not liveness.
 
-Trong ứng dụng Java/Spring AMQP, đừng coi `convertAndSend` return là message đã an toàn hoặc coi ACK là xử lý đúng một lần. Dùng correlated publisher confirms, mandatory returns, consumer acknowledgements, idempotent business handlers và ledger để đối soát sau sự cố. Một hệ thống “khỏe” phải được định nghĩa theo **chức năng, phạm vi và SLO**, chứ không phải một ô trạng thái màu xanh.
+In Java/Spring AMQP apps, never treat `convertAndSend` returning as safe delivery or an ACK as exactly-once processing. Combine correlated publisher confirms, mandatory returns, consumer acknowledgements, idempotent business handlers, and ledgers to reconcile after outages. Define "healthy" by **function, scope, and SLO**, never a single green status tile.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [RabbitMQ — Monitoring](https://www.rabbitmq.com/docs/monitoring)
 - [RabbitMQ — Prometheus and Grafana](https://www.rabbitmq.com/docs/prometheus)

@@ -1,25 +1,25 @@
-# HTTP stateless và nhu cầu ghi nhớ người dùng hoặc tiến trình nghiệp vụ
+# HTTP Statelessness and the Need to Remember Users or Business Workflows
 
-HTTP là giao thức **request–response**: client gửi request gồm method, URI đích, headers và có thể có content; server xử lý rồi trả status, headers và có thể có response content. Theo mô hình cơ bản, **mỗi request HTTP độc lập về ngữ nghĩa**: HTTP không tự cung cấp một “bộ nhớ người dùng” để server ngầm hiểu rằng request hiện tại thuộc cùng người hay cùng quy trình với request trước. Đây là điều thường được gọi là **HTTP stateless**.
+HTTP is a **request–response** protocol: the client sends a request containing a method, target URI, headers, and optionally content; the server processes it and returns a status, headers, and optionally response content. Under the fundamental model, **each HTTP request is semantically independent**: HTTP does not inherently provide a "user memory" for the server to implicitly know that the current request belongs to the same person or the same workflow as the previous request. This is commonly referred to as **HTTP stateless**.
 
-Thế nhưng các ứng dụng thực tế phải nhớ rất nhiều thứ: người dùng đã đăng nhập chưa, giỏ hàng chứa sản phẩm gì, hồ sơ đã qua những bước nào, token nào bị thu hồi, đơn hàng đã thanh toán chưa. Tính stateless của HTTP **không cấm lưu trạng thái trên server** và không cản việc liên kết các request. Ứng dụng có thể dùng **cookie, session ID, token, database, cache/session store và business resource ID** để mang ngữ cảnh qua các lần trao đổi.
+However, real-world applications must remember many things: whether a user is logged in, what items are in a shopping cart, which steps an application record has passed through, which tokens have been revoked, or whether an order has been paid. The statelessness of HTTP **does not forbid storing state on the server** and does not prevent linking requests together. Applications can use **cookies, session IDs, tokens, databases, caches/session stores, and business resource IDs** to carry context across exchanges.
 
-Ví dụ, sau khi đăng nhập, server có thể trả `Set-Cookie: __Host-sid=...; Path=/; Secure; HttpOnly; SameSite=Lax`. Browser lưu cookie và gửi `Cookie: __Host-sid=...` trong request phù hợp. Server xác thực SID, tìm session và kiểm tra quyền. **HTTP vẫn stateless ở tầng giao thức**: request sau tự mang dữ liệu cần thiết để ứng dụng biết session nào, chứ không phụ thuộc vào TCP connection cũ.
+For example, after login, the server might return `Set-Cookie: __Host-sid=...; Path=/; Secure; HttpOnly; SameSite=Lax`. The browser stores the cookie and sends `Cookie: __Host-sid=...` in eligible requests. The server validates the SID, looks up the session, and checks permissions. **HTTP remains stateless at the protocol layer**: the subsequent request itself carries the data needed for the application to know which session applies, rather than relying on the old TCP connection.
 
-Bài thuộc chương **Cookie và trạng thái** của module `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS`. Bài tập trung vào hành trình HTTP request-response qua URL, method, status code, header, body, các phiên bản và kết nối; đồng thời giải thích cache, redirect, content negotiation và lỗi truyền tải trong các tình huống duy trì user/workflow state.
+This lesson belongs to the **Cookies and State** chapter of the `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS` module. It focuses on the HTTP request-response journey across URLs, methods, status codes, headers, bodies, protocol versions, and connections; while explaining caching, redirects, content negotiation, and transport errors in scenarios that maintain user/workflow state.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích chính xác **HTTP stateless**, phân biệt với server không lưu dữ liệu, kết nối không được tái sử dụng hay ứng dụng không có phiên.
-- Phân biệt **cookie**, **session identifier**, **server-side session**, **signed token**, **trạng thái nghiệp vụ** và **state của kết nối**.
-- Đọc luồng `Set-Cookie`/`Cookie`, hiểu Domain, Path, Secure, HttpOnly, SameSite, Max-Age, Expires và cookie prefix.
-- Thiết kế hành trình đăng nhập → gọi API có phiên → đăng xuất; giỏ hàng; workflow nhiều bước có version.
-- Phân tích rủi ro CSRF, XSS, session fixation, duplicate POST, cache chứa dữ liệu cá nhân, nhiều server instance và third-party cookie policies.
-- Thực hành cURL cookie jar, Java HttpClient CookieManager, lỗi `401`/`403`/`412` và các tình huống transport không có HTTP status.
+- Accurately explain **HTTP statelessness**, distinguishing it from a server that stores no data, connections not being reused, or an application having no sessions.
+- Distinguish between **cookies**, **session identifiers**, **server-side sessions**, **signed tokens**, **business state**, and **connection state**.
+- Read the `Set-Cookie`/`Cookie` flow, and understand Domain, Path, Secure, HttpOnly, SameSite, Max-Age, Expires, and cookie prefixes.
+- Design journeys for login → authenticated API calls → logout; shopping carts; and versioned multi-step workflows.
+- Analyze risks such as CSRF, XSS, session fixation, duplicate POSTs, caches containing personal data, multiple server instances, and third-party cookie policies.
+- Practice with cURL cookie jars, Java HttpClient CookieManager, `401`/`403`/`412` errors, and transport failure scenarios that have no HTTP status.
 
-## 1. “Stateless” nói về ngữ nghĩa request, không nói rằng server không được lưu gì
+## 1. "Stateless" describes request semantics, not that the server cannot store anything
 
-Giả sử server nhận hai request:
+Suppose the server receives two requests:
 
 ```http
 GET /products/42 HTTP/1.1
@@ -35,71 +35,71 @@ Accept: application/json
 
 ```
 
-Chỉ từ hai request này, HTTP không cho server một bằng chứng mặc định rằng **cùng người dùng** đã gửi cả hai. Cùng địa chỉ IP có thể là nhiều người qua NAT; khác địa chỉ IP vẫn có thể là một người đổi mạng; hai request có thể đi qua proxy hoặc load balancer khác nhau.
+From these two requests alone, HTTP gives the server no default proof that **the same user** sent both. The same IP address could represent multiple people behind NAT; different IP addresses could still be the same person switching networks; two requests might pass through different proxies or load balancers.
 
-| Phát biểu | Đánh giá | Lý do |
+| Statement | Assessment | Reason |
 |---|---|---|
-| “HTTP không tự tạo một user session bắt buộc xuyên request.” | **Đúng** | Ứng dụng phải tự xây cơ chế phiên |
-| “HTTP stateless nên server không được dùng database.” | **Sai** | Server có thể lưu user, order, cart, audit và session |
-| “HTTP stateless nên không thể có đăng nhập.” | **Sai** | Cookie/token/session cho phép xác thực liên request |
-| “HTTP stateless tức là mỗi request mở TCP mới.” | **Sai** | Có HTTP/1.1 persistent connection, HTTP/2–3 multiplexing |
-| “Cookie làm HTTP trở thành giao thức stateful bắt buộc.” | **Sai** | Cookie là cơ chế state management trên request/response |
-| “GET sau login tự được quyền truy cập vì cùng socket.” | **Sai** | Phải xác minh credential và authorization của request ấy |
-| “User session hết hạn thì order trong database cũng bị xóa.” | **Sai** | State đăng nhập khác state tài nguyên nghiệp vụ |
+| "HTTP does not automatically create a mandatory user session across requests." | **True** | The application must build its own session mechanism |
+| "Because HTTP is stateless, the server cannot use a database." | **False** | The server can store users, orders, carts, audits, and sessions |
+| "Because HTTP is stateless, login is impossible." | **False** | Cookies/tokens/sessions enable cross-request authentication |
+| "HTTP stateless means each request opens a new TCP connection." | **False** | HTTP/1.1 persistent connections and HTTP/2–3 multiplexing exist |
+| "Cookies turn HTTP into a mandatory stateful protocol." | **False** | Cookies are a state management mechanism layered on request/response |
+| "A GET after login is automatically authorized because it uses the same socket." | **False** | That request's credentials and authorization must be verified |
+| "When a user session expires, the order in the database is also deleted." | **False** | Login state is separate from business resource state |
 
-### 1.1. HTTP state khác TCP/TLS/QUIC connection state
+### 1.1. HTTP state differs from TCP/TLS/QUIC connection state
 
-HTTP/1.1 có keep-alive; HTTP/2 có nhiều stream trên một TCP connection; HTTP/3 dùng QUIC. Các kết nối này giữ thông tin tầng vận chuyển, **không tương đương danh tính user ứng dụng**.
+HTTP/1.1 has keep-alive; HTTP/2 has multiple streams over one TCP connection; HTTP/3 uses QUIC. These connections retain transport-layer information, **which is not equivalent to application user identity**.
 
 ```text
 HTTP request 1 → App instance A → HTTP response 1
 HTTP request 2 → App instance B → HTTP response 2
                          |
-       Cùng user? Chỉ biết khi request 2 có credential
-       và server B xác minh credential hợp lệ.
+       Same user? Only known when request 2 has a credential
+       and server B verifies that credential is valid.
 ```
 
-Một user có thể đổi Wi-Fi sang mạng di động, mở TCP connection mới và vẫn đăng nhập nhờ cookie hợp lệ. Ngược lại, HTTP proxy có thể tái sử dụng connection nhưng không được coi các request của hai user là cùng một danh tính.
+A user might switch from Wi-Fi to cellular, open a new TCP connection, and remain logged in thanks to a valid cookie. Conversely, an HTTP proxy may reuse a connection, yet must never treat two users' requests as the same identity.
 
-### 1.2. Stateless không có nghĩa “không có lịch sử”
+### 1.2. Stateless does not mean "no history"
 
-`GET /orders/42` có thể đọc một đơn hàng tạo từ hôm qua. Đó là **trạng thái tài nguyên** trong database. HTTP không tự ghi nhớ **ai** tạo đơn, **ai** đang đọc đơn, hay thao tác hiện tại là bước số mấy của một workflow, nếu ứng dụng không thiết kế identity và state phù hợp.
+`GET /orders/42` can read an order created yesterday. That is **resource state** in the database. HTTP does not automatically remember **who** created the order, **who** is reading it, or which step of a workflow the current operation belongs to, unless the application designs appropriate identity and state mechanisms.
 
-## 2. Năm loại state nên phân biệt ngay từ đầu
+## 2. Five types of state to distinguish from the start
 
-| Loại | Ví dụ | Nơi lưu thường gặp | Vòng đời |
+| Type | Example | Common Storage Location | Lifecycle |
 |---|---|---|---|
-| **Resource state** | Order đã `PAID`, số lượng kho `8` | Database/event store | Theo nghiệp vụ |
-| **Authentication/session state** | User `u42` đã login, SID còn hiệu lực | Session store/token | Theo đăng nhập, timeout, logout |
-| **UI preference state** | Theme tối, locale `vi` | Cookie, browser, profile DB | Theo thiết bị hoặc tài khoản |
-| **Workflow state** | Draft → Reviewed → Submitted | Database/workflow engine | Theo tiến trình nghiệp vụ |
-| **Connection state** | TLS keys, TCP socket, HTTP/2 stream | Client/proxy/transport | Theo kết nối/stream |
+| **Resource state** | Order is `PAID`, inventory count `8` | Database/event store | Driven by business logic |
+| **Authentication/session state** | User `u42` logged in, SID active | Session store/token | Driven by login, timeout, logout |
+| **UI preference state** | Dark theme, locale `vi` | Cookie, browser, profile DB | Per device or account |
+| **Workflow state** | Draft → Reviewed → Submitted | Database/workflow engine | Driven by business process |
+| **Connection state** | TLS keys, TCP socket, HTTP/2 stream | Client/proxy/transport | Per connection/stream |
 
-Ví dụ một user có thể có:
+For example, a single user might have:
 
 ```text
 User u42
-  ├── Session S-A trên laptop
-  ├── Session S-B trên điện thoại
-  ├── Cart C-17 chưa đặt hàng
-  ├── Workflow W-101 đang ở trạng thái REVIEWED
-  └── Order O-99 đã thanh toán
+  ├── Session S-A on laptop
+  ├── Session S-B on phone
+  ├── Cart C-17 not yet checked out
+  ├── Workflow W-101 currently in REVIEWED state
+  └── Order O-99 already paid
 ```
 
-**Session ID không phải cart ID, cart ID không phải order ID, và workflow ID không tự chứng minh quyền truy cập.** Các định danh liên quan nhau qua logic ứng dụng nhưng không nên đồng nhất.
+**A session ID is not a cart ID, a cart ID is not an order ID, and a workflow ID does not itself prove access permission.** These identifiers relate to each other through application logic, but should not be conflated.
 
-## 3. Vì sao IP, User-Agent hoặc userId trong URL không đủ để nhớ user?
+## 3. Why IP, User-Agent, or userId in the URL are not enough to remember a user?
 
-Những cách nhận diện thiếu tin cậy:
+Unreliable identification methods:
 
-- **IP address:** nhiều người chung NAT, mobile IP có thể đổi, reverse proxy che IP thật.
-- **User-Agent:** dễ trùng và giả mạo; mô tả phần mềm, không xác thực cá nhân.
-- **Query `?userId=u42`:** client tự sửa thành `u43`; đó là dữ liệu đầu vào, không phải quyền.
-- **URI `/users/u42`:** chọn resource, không chứng minh caller là u42.
-- **Cùng TCP connection:** không có đảm bảo một connection = một user.
-- **Session cookie chưa xác minh:** việc thấy cookie không chứng minh phiên còn tồn tại hay có quyền.
+- **IP address:** multiple people share NAT, mobile IPs can change, reverse proxies hide the real IP.
+- **User-Agent:** easily duplicated and spoofed; describes the software, does not authenticate an individual.
+- **Query `?userId=u42`:** the client can freely edit it to `u43`; it is input data, not authority.
+- **URI `/users/u42`:** selects the resource, does not prove the caller is u42.
+- **Same TCP connection:** there is no guarantee that one connection = one user.
+- **Unverified session cookie:** seeing a cookie does not prove the session still exists or has permission.
 
-Phản ví dụ:
+Counterexample:
 
 ```http
 GET /account?userId=u42 HTTP/1.1
@@ -107,13 +107,13 @@ Host: app.example.com
 
 ```
 
-Nếu server trả dữ liệu cá nhân chỉ dựa vào query parameter, caller có thể cố đọc tài khoản khác. Hợp đồng đúng cần **xác thực danh tính từ credential hợp lệ** và **ủy quyền trên đúng resource**.
+If the server returns personal data based solely on a query parameter, a caller could attempt to read another account. A proper contract requires **authenticating identity from a valid credential** and **authorizing against the target resource**.
 
-## 4. Cookie: cách truyền một mảnh thông tin giữa hai request
+## 4. Cookies: a way to pass a piece of information between two requests
 
-Cookie là cơ chế HTTP state management được mô tả trong RFC 6265 và các thực tiễn browser hiện đại. Server trả `Set-Cookie`; user agent có thể lưu và gửi lại `Cookie` ở request sau khi phù hợp scope và policy.
+Cookies are an HTTP state management mechanism described in RFC 6265 and modern browser practices. The server returns `Set-Cookie`; the user agent may store it and send `Cookie` back in subsequent requests when scope and policy match.
 
-Ví dụ response:
+Example response:
 
 ```http
 HTTP/1.1 200 OK
@@ -124,7 +124,7 @@ Cache-Control: private
 <html><body>Preferences</body></html>
 ```
 
-Một request tiếp theo:
+A subsequent request:
 
 ```http
 GET /dashboard HTTP/1.1
@@ -133,116 +133,116 @@ Cookie: theme=dark
 
 ```
 
-Cookie `theme` chỉ là preference. **Cookie không mặc định là session, không tự được mã hóa hay ký, và không tự cấp quyền truy cập.**
+The `theme` cookie is only a preference. **A cookie is not a session by default, is not automatically encrypted or signed, and does not automatically grant access.**
 
-### 4.1. Set-Cookie khác Cookie
+### 4.1. Set-Cookie differs from Cookie
 
-| Header | Hướng | Chức năng |
+| Header | Direction | Function |
 |---|---|---|
-| **`Set-Cookie`** | Response từ server | Đề nghị client lưu/cập nhật/xóa cookie |
-| **`Cookie`** | Request từ client | Gửi các cặp `name=value` đủ điều kiện |
-| **`Authorization`** | Request từ client | Credential theo HTTP auth/token; không phải Cookie |
-| **`Cache-Control`** | Request/response | Chỉ dẫn caching, không tự quyết định session |
-| **`Location`** | Response | URI redirect hoặc tài nguyên mới tùy status |
+| **`Set-Cookie`** | Response from server | Instructs client to store/update/delete a cookie |
+| **`Cookie`** | Request from client | Sends eligible `name=value` pairs |
+| **`Authorization`** | Request from client | Credential per HTTP auth/token; not Cookie |
+| **`Cache-Control`** | Request/response | Caching directives; does not decide session |
+| **`Location`** | Response | Redirect URI or new resource depending on status |
 
-Ví dụ:
+Example:
 
 ```http
 Set-Cookie: __Host-sid=opaque-session-token; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Sau đó:
+Later:
 
 ```http
 Cookie: __Host-sid=opaque-session-token
 ```
 
-Browser **không gửi lại** `Secure`, `HttpOnly`, `SameSite` trong request header Cookie; chúng là **thuộc tính lưu trữ/điều kiện gửi**.
+The browser **does not send back** `Secure`, `HttpOnly`, or `SameSite` in the `Cookie` request header; they are **storage attributes / sending conditions**.
 
-### 4.2. Nhiều cookie cần Set-Cookie riêng
+### 4.2. Multiple cookies require separate Set-Cookie headers
 
 ```http
 Set-Cookie: __Host-sid=opaque-id; Path=/; Secure; HttpOnly; SameSite=Lax
 Set-Cookie: locale=vi; Path=/; Max-Age=2592000; SameSite=Lax
 ```
 
-**Không gộp các Set-Cookie thành một header ngăn cách bởi dấu phẩy** như một danh sách thông thường, vì cú pháp cookie có các quy tắc đặc biệt, đặc biệt đối với thời gian `Expires`. Một request có thể mang các cặp tương ứng:
+**Do not combine multiple Set-Cookie headers into a single comma-separated header** like an ordinary list, because cookie syntax has special rules, especially for the `Expires` timestamp. A request may carry the corresponding pairs:
 
 ```http
 Cookie: __Host-sid=opaque-id; locale=vi
 ```
 
-Không tự chép cookie từ JavaScript vào query string; session ID cần được bảo vệ như credential.
+Never copy cookies from JavaScript into query strings; session IDs must be protected like credentials.
 
-## 5. Những thuộc tính cookie cốt lõi
+## 5. Core cookie attributes
 
 ```http
 Set-Cookie: name=value; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=1800
 ```
 
-| Thuộc tính | Vai trò | Điều dễ hiểu sai |
+| Attribute | Role | Common Misconception |
 |---|---|---|
-| `Path=/` | Giới hạn đường dẫn mà cookie đủ điều kiện được gửi | **Không phải ranh giới authorization** |
-| `Domain=example.com` | Cho scope tới domain và subdomain thích hợp | Chia sẻ quá rộng làm tăng bề mặt tấn công |
-| Không có Domain | Tạo cookie **host-only** theo host phát cookie | Không tự gửi tới subdomain khác |
-| `Secure` | Chỉ gửi cookie qua kênh bảo mật theo user agent | Không tự mã hóa cookie khi lưu trên thiết bị |
-| `HttpOnly` | Ngăn JS đọc/sửa cookie bằng `document.cookie` | Cookie vẫn được gửi ở request phù hợp |
-| `SameSite=Strict` | Giới hạn cookie trong cross-site contexts | Có thể ảnh hưởng điều hướng từ link bên ngoài |
-| `SameSite=Lax` | Cho phép một số cross-site top-level navigation an toàn | Không thay thế toàn bộ CSRF protection |
-| `SameSite=None; Secure` | Cho phép xem xét cookie trong cross-site contexts | Browser privacy policy vẫn có thể chặn |
-| `Max-Age=1800` | Thời hạn tồn tại tính bằng giây | Khác TTL của session store |
-| `Expires=<date>` | Thời điểm hết hạn tuyệt đối | Phụ thuộc quy tắc browser/đồng hồ |
-| Không có Max-Age/Expires | Session cookie theo policy user agent | Không đảm bảo đóng tab là cookie biến mất ngay |
+| `Path=/` | Restricts request paths for which the cookie is eligible | **Not an authorization boundary** |
+| `Domain=example.com` | Scopes to the domain and matching subdomains | Overly broad sharing increases attack surface |
+| No Domain | Creates a **host-only** cookie for the issuing host | Not automatically sent to other subdomains |
+| `Secure` | Sends cookie only over secure channels per user agent | Does not encrypt the cookie at rest on disk |
+| `HttpOnly` | Prevents JS from reading/modifying cookie via `document.cookie` | Cookie is still sent on eligible requests |
+| `SameSite=Strict` | Restricts cookie in cross-site contexts | Can affect navigation from external links |
+| `SameSite=Lax` | Allows some safe cross-site top-level navigations | Does not replace full CSRF protection |
+| `SameSite=None; Secure` | Allows considering cookie in cross-site contexts | Browser privacy policies may still block it |
+| `Max-Age=1800` | Lifetime in seconds | Different from session store TTL |
+| `Expires=<date>` | Absolute expiration timestamp | Subject to browser rules / clock skew |
+| No Max-Age/Expires | Session cookie per user agent policy | Does not guarantee closing a tab deletes it immediately |
 
-### 5.1. Host-only và Domain
+### 5.1. Host-only and Domain
 
-Nếu `app.example.com` trả:
+If `app.example.com` returns:
 
 ```http
 Set-Cookie: sid=opaque-a; Path=/; Secure; HttpOnly
 ```
 
-cookie không có Domain sẽ gắn với host của response. Nó **không tự có scope trên `api.example.com`**. Nếu server chủ ý chia sẻ:
+a cookie without `Domain` is bound to the response's host. It is **not automatically scoped to `api.example.com`**. If the server intentionally shares:
 
 ```http
 Set-Cookie: locale=vi; Domain=example.com; Path=/; Secure; SameSite=Lax
 ```
 
-cookie có thể được gửi tới subdomain phù hợp. Server không thể dùng Domain tùy ý để đặt cookie cho domain không liên quan hoặc public suffix; browser áp dụng domain matching rules.
+the cookie can be sent to matching subdomains. A server cannot use an arbitrary `Domain` to set cookies for an unrelated domain or public suffix; browsers enforce domain matching rules.
 
-**Không mở rộng Domain cho SID chỉ để “cho tiện”** nếu các subdomain có mức tin cậy khác nhau. Cookie host-only kết hợp prefix phù hợp thường giúp giảm rủi ro bị tác động từ subdomain.
+**Do not broaden Domain for an SID merely "for convenience"** if subdomains have different trust levels. Host-only cookies combined with appropriate prefixes generally help reduce the risk of interference from subdomains.
 
-### 5.2. Path không phải tường bảo mật
+### 5.2. Path is not a security wall
 
-`Path=/admin` chỉ giới hạn request path cookie đi kèm, **không** bảo đảm ứng dụng ở `/public` không bao giờ tác động đến dữ liệu `/admin`. Cần authentication, authorization và tổ chức trust boundaries rõ ràng.
+`Path=/admin` only limits which request paths receive the cookie; it does **not** guarantee that an application at `/public` can never affect `/admin` data. Authentication, authorization, and clear trust boundaries are required.
 
-### 5.3. Secure và HttpOnly khác nhau
+### 5.3. Secure and HttpOnly are different
 
-- **Secure** hạn chế gửi cookie qua kết nối không bảo mật, thường dùng HTTPS.
-- **HttpOnly** ngăn script thông thường đọc cookie qua `document.cookie`, giảm một hình thức lộ SID khi có XSS.
+- **Secure** restricts sending the cookie over insecure connections, typically requiring HTTPS.
+- **HttpOnly** prevents normal scripts from reading the cookie via `document.cookie`, reducing one vector of SID exposure under XSS.
 
-Cả hai **không ngăn mọi XSS**: script độc hại chạy trong origin vẫn có thể thực hiện request mang cookie phù hợp. Cả hai cũng **không thay CSRF protection hoặc server-side authorization**.
+Neither **prevents all XSS**: malicious scripts running within the origin can still issue requests carrying eligible cookies. Neither **replaces CSRF protection or server-side authorization**.
 
-### 5.4. SameSite và các giới hạn
+### 5.4. SameSite and its limitations
 
-- **Strict:** hạn chế gửi cookie trong cross-site contexts.
-- **Lax:** vẫn cho một số cross-site top-level navigations dùng phương thức safe; **GET có side effect nguy hiểm dù có Lax**.
-- **None:** các browser hiện đại yêu cầu Secure khi đặt; third-party cookie controls vẫn có thể chặn.
+- **Strict:** restricts sending cookies in cross-site contexts.
+- **Lax:** still allows some cross-site top-level navigations using safe methods; **GET with side effects remains dangerous even with Lax**.
+- **None:** modern browsers require `Secure` when setting it; third-party cookie controls may still block it.
 
-SameSite dựa trên **site context**, không giống hệt origin. `https://app.example.com` và `https://api.example.com` khác origin nhưng có thể same-site nếu scheme/registrable domain phù hợp. CORS dùng origin, không thay SameSite.
+SameSite is based on **site context**, which is not identical to origin. `https://app.example.com` and `https://api.example.com` have different origins but can be same-site if their scheme/registrable domain match. CORS uses origin and does not replace SameSite.
 
-### 5.5. Prefix __Host- và __Secure-
+### 5.5. Prefixes __Host- and __Secure-
 
 ```http
 Set-Cookie: __Secure-auth=opaque-id; Secure; HttpOnly; Path=/; SameSite=Lax
 Set-Cookie: __Host-sid=opaque-id; Secure; HttpOnly; Path=/; SameSite=Lax
 ```
 
-Browser hỗ trợ prefix sẽ yêu cầu `__Secure-` có `Secure` từ secure origin; `__Host-` còn yêu cầu `Path=/` và **không có `Domain`**. Đây là biện pháp tăng cường scope/integrity, **không thay thế SID khó đoán, rotation hay kiểm tra quyền**. Client không phải browser có thể áp dụng quy tắc khác.
+Browsers supporting prefixes require `__Secure-` to have `Secure` from a secure origin; `__Host-` additionally requires `Path=/` and **no `Domain`**. This strengthens scope/integrity, **and does not replace an unpredictable SID, rotation, or permission checks**. Non-browser clients may apply different rules.
 
-## 6. Session ID, server-side session và cookie là ba khái niệm khác
+## 6. Session ID, server-side session, and cookie are three different concepts
 
-Trong mô hình server-side session, cookie thường chỉ chứa **một định danh ngẫu nhiên khó đoán**:
+In the server-side session model, the cookie typically holds only **an unpredictable random identifier**:
 
 ```text
 Request:
@@ -256,60 +256,60 @@ Server-side store:
       permissionsVersion: ...
 ```
 
-- **Cookie**: vật chứa dữ liệu do client lưu và gửi.
-- **SID**: mã định danh phiên (thường là bearer credential).
-- **Session state**: thông tin tin cậy được quản lý ở server gắn với SID.
-- **User account**: resource/danh tính lâu dài, khác vòng đời session.
+- **Cookie**: the data container stored and sent by the client.
+- **SID**: the session identifier (usually a bearer credential).
+- **Session state**: trusted server-managed information associated with the SID.
+- **User account**: long-lived resource/identity, with a different lifecycle from a session.
 
-Một cookie cũng có thể lưu `locale=vi` mà **không hề có server session**.
+A cookie can also store `locale=vi` **without any server session at all**.
 
-### 6.1. Vị trí lưu session
+### 6.1. Where sessions are stored
 
-| Vị trí | Ưu điểm | Đánh đổi |
+| Location | Pros | Trade-offs |
 |---|---|---|
-| Memory của một instance | Đơn giản, nhanh | Mất khi restart, không chia sẻ giữa instance |
-| Redis/session cache chung | Nhiều instance tra được, TTL | Phụ thuộc HA, consistency/eviction, security |
-| Database | Lưu bền, audit/revocation theo thiết kế | Tải đọc/ghi, cleanup và latency |
-| Token tự xác minh | Có thể giảm lookup session mỗi request | Revocation, key rotation, claim stale, token size |
+| Single instance memory | Simple, fast | Lost on restart, not shared across instances |
+| Shared Redis/session cache | Lookup across multiple instances, TTL | Depends on HA, consistency/eviction, security |
+| Database | Durable storage, audit/revocation by design | Read/write load, cleanup, and latency |
+| Self-verifying token | Can reduce per-request session lookup | Revocation, key rotation, stale claims, token size |
 
-**Session store không bắt buộc là database quan hệ**. Quan trọng là tính đúng đắn của lifecycle, mức tin cậy và availability phù hợp với nhu cầu ứng dụng.
+**A session store does not have to be a relational database.** What matters is lifecycle correctness, trust level, and availability suited to the application's needs.
 
-### 6.2. SID là credential, không chỉ một trường tiện ích
+### 6.2. An SID is a credential, not just a convenience field
 
-Ai chiếm được một SID còn hiệu lực có thể cố dùng nó như phiên của user. Vì thế SID cần:
+Anyone who obtains an active SID can attempt to use it as the user's session. Therefore, an SID must:
 
-1. Được tạo bằng nguồn ngẫu nhiên mật mã, không đoán được.
-2. Không xuất hiện trong URL/query, logs, analytics hoặc source code.
-3. Được truyền qua HTTPS và cookie attributes phù hợp.
-4. Được rotate khi login/nâng quyền, thu hồi khi logout/sự kiện bảo mật.
-5. Có timeout ở server; không tin riêng TTL cookie.
-6. Được kiểm tra với authentication/authorization ở từng request cần bảo vệ.
+1. Be generated using a cryptographic random source, so it cannot be guessed.
+2. Never appear in URLs/queries, logs, analytics, or source code.
+3. Be transmitted over HTTPS with appropriate cookie attributes.
+4. Be rotated on login/privilege escalation, and revoked on logout/security events.
+5. Have server-side timeouts; do not rely solely on cookie TTL.
+6. Be verified with authentication/authorization on every protected request.
 
-Không tin `Cookie: sid=admin` do client tự khai là quyền admin; server phải tra và xác minh credential thật.
+Never trust `Cookie: sid=admin` self-asserted by a client as admin privilege; the server must look up and verify the real credential.
 
-## 7. Hành trình đăng nhập: mỗi HTTP request độc lập nhưng nối bằng session
+## 7. The login journey: each HTTP request is independent yet linked by session
 
 ```mermaid
 sequenceDiagram
     participant B as Browser
     participant A as App
     participant S as Session Store
-    B->>A: GET /account (chưa có sid)
-    A-->>B: 401 hoặc redirect /login
+    B->>A: GET /account (no sid yet)
+    A-->>B: 401 or redirect /login
     B->>A: POST /login + credentials
-    A->>A: Xác minh credentials và chính sách
-    A->>S: Tạo SID mới gắn user u42
-    S-->>A: Session có expiry
+    A->>A: Verify credentials and policy
+    A->>S: Create new SID linked to user u42
+    S-->>A: Session with expiry
     A-->>B: 303 + Location /account + Set-Cookie sid
-    Note over B: Lưu cookie khi policy cho phép
+    Note over B: Store cookie if policy allows
     B->>A: GET /account + Cookie sid
-    A->>S: Tra SID và kiểm tra expiry/revocation
-    S-->>A: Session hợp lệ, user u42
-    A->>A: Authorization tài nguyên
+    A->>S: Look up SID and check expiry/revocation
+    S-->>A: Valid session, user u42
+    A->>A: Resource authorization
     A-->>B: 200 OK + account representation
 ```
 
-### 7.1. POST login có request content
+### 7.1. POST login with request content
 
 ```http
 POST /login HTTP/1.1
@@ -321,11 +321,11 @@ Content-Length: 54
 {"email":"learner@example.com","password":"demo-only"}
 ```
 
-`POST` nộp dữ liệu để `/login` xử lý; body dùng JSON trong ví dụ, nhưng HTML form thường dùng `application/x-www-form-urlencoded`. `Content-Length` minh họa số byte ASCII; client library thực tế nên tự tính framing.
+`POST` submits data for `/login` to process; the body uses JSON in this example, whereas HTML forms commonly use `application/x-www-form-urlencoded`. `Content-Length` illustrates the ASCII byte count; real client libraries should compute framing automatically.
 
-**Không log password thật, không đặt credentials trong URI**, không dùng ví dụ demo như secret production.
+**Never log real passwords, never put credentials in the URI**, and never use demo examples as production secrets.
 
-### 7.2. Response tạo session, redirect sang GET đọc trang
+### 7.2. Response creating a session, redirecting to GET to read the page
 
 ```http
 HTTP/1.1 303 See Other
@@ -335,9 +335,9 @@ Cache-Control: no-store
 
 ```
 
-`303` hướng client dùng GET để xem kết quả, trong khi `Set-Cookie` có thể được browser lưu theo quy tắc ngay trên response redirect. Đây **không phải lựa chọn duy nhất**: API login có thể trả `200` theo contract. `Cache-Control: no-store` phù hợp với response xác thực nhạy cảm.
+`303` directs the client to use GET to view the result, while `Set-Cookie` can be stored by the browser according to rules right on the redirect response. This is **not the only option**: a login API may return `200` per its contract. `Cache-Control: no-store` is appropriate for sensitive authentication responses.
 
-### 7.3. Request sau mang cookie
+### 7.3. Subsequent request carrying the cookie
 
 ```http
 GET /account HTTP/1.1
@@ -347,7 +347,7 @@ Cookie: __Host-sid=opaque-session-token
 
 ```
 
-Response minh họa:
+Illustrative response:
 
 ```http
 HTTP/1.1 200 OK
@@ -357,21 +357,21 @@ Cache-Control: private, no-store
 {"userId":"u42","displayName":"Linh"}
 ```
 
-Server không được chỉ kiểm tra “có Cookie header” rồi cấp quyền. Nó phải **xác minh session tồn tại, còn hạn, chưa thu hồi và đúng user/tenant**, rồi kiểm tra quyền đọc tài nguyên.
+The server must not merely check "is there a Cookie header" and grant access. It must **verify that the session exists, has not expired, has not been revoked, and belongs to the right user/tenant**, then check permission to read the resource.
 
-### 7.4. HTTP vẫn stateless ở đây
+### 7.4. HTTP is still stateless here
 
-Server biết user ở request GET sau vì request **có SID** và session store **có bản ghi**, không phải vì HTTP tự nhớ người đã gửi POST trước. Cùng luồng có thể hoạt động qua connection khác hoặc app instance khác, nếu session store được chia sẻ đúng.
+The server knows the user on the subsequent GET request because the request **carries the SID** and the session store **has the record**, not because HTTP remembers who sent the earlier POST. The same flow can work across a different connection or a different app instance, provided the session store is properly shared.
 
-## 8. Session fixation, rotation và logout: lifecycle không tự có
+## 8. Session fixation, rotation, and logout: lifecycle is not automatic
 
 ### 8.1. Session fixation
 
-Nếu user được gán một SID anonymous trước login và ứng dụng **giữ nguyên SID đó khi tăng quyền thành authenticated**, kẻ biết/kiểm soát SID trước đó có thể cố dùng lại sau login. Cơ chế phòng ngừa phổ biến là **rotate/change session ID khi xác thực hoặc nâng quyền**, kiểm soát subdomain cookie scope và thu hồi phiên không an toàn.
+If a user is assigned an anonymous SID before login and the application **keeps that same SID when upgrading to authenticated**, someone who knew or controlled the prior SID can attempt to reuse it after login. A common mitigation is to **rotate/change the session ID upon authentication or privilege elevation**, restrict subdomain cookie scope, and revoke unsafe sessions.
 
-### 8.2. Logout phải xóa browser cookie và thu hồi phía server
+### 8.2. Logout must clear the browser cookie and revoke server-side
 
-Ví dụ response sau `POST /logout`:
+Example response after `POST /logout`:
 
 ```http
 HTTP/1.1 303 See Other
@@ -381,17 +381,17 @@ Cache-Control: no-store
 
 ```
 
-`Max-Age=0` yêu cầu user agent xóa cookie thích hợp, với **tên và scope Path/Domain tương ứng**. Nhưng nếu server chỉ yêu cầu xóa cookie mà không invalidate session/token, một SID đã bị lộ có thể còn được dùng. **Logout cần xử lý session credential ở phía server hoặc cơ chế revocation tương ứng.**
+`Max-Age=0` instructs the user agent to delete the matching cookie, with the **corresponding name and Path/Domain scope**. However, if the server only asks to delete the cookie without invalidating the session/token, an exposed SID can still be used. **Logout must handle the session credential on the server side or apply a corresponding revocation mechanism.**
 
-### 8.3. Cookie lifetime khác server session lifetime
+### 8.3. Cookie lifetime differs from server session lifetime
 
-Cookie có thể còn tồn tại khi session đã hết hạn/đã bị thu hồi. Browser cũng có thể xóa cookie dù record session vẫn còn tạm thời. Cookie không có `Max-Age/Expires` là session cookie theo policy user agent, **không hứa đóng tab sẽ xóa ngay** vì browser có thể khôi phục session.
+A cookie may still exist when the session has already expired or been revoked. The browser may also delete the cookie while the session record remains temporarily. A cookie without `Max-Age`/`Expires` is a session cookie per user agent policy, and **does not promise that closing a tab deletes it immediately** because browsers may restore sessions.
 
-Với hệ thống nhạy cảm, cần idle timeout, absolute timeout, rotation/revocation và chính sách login nhiều thiết bị theo nhu cầu, không chỉ dựa vào `Expires` của cookie.
+For sensitive systems, idle timeouts, absolute timeouts, rotation/revocation, and multi-device login policies are needed according to requirements, rather than relying solely on the cookie's `Expires`.
 
-## 9. Giỏ hàng: nhiều request dùng cùng user/session state
+## 9. Shopping cart: multiple requests sharing user/session state
 
-Giỏ hàng minh họa nhu cầu state qua request:
+A shopping cart illustrates the need for state across requests:
 
 ```mermaid
 sequenceDiagram
@@ -399,20 +399,20 @@ sequenceDiagram
     participant A as Shop API
     participant D as Cart Store
     B->>A: GET /cart + Cookie sid
-    A->>D: Tìm cart của user/session
-    D-->>A: Cart C-17 còn trống
+    A->>D: Find user/session cart
+    D-->>A: Cart C-17 is empty
     A-->>B: 200 + cart representation
     B->>A: POST /cart/items + Cookie sid + body
     A->>A: Auth/CSRF/validation
-    A->>D: Ghi item vào Cart C-17
-    D-->>A: Cart mới
-    A-->>B: 200/201 theo contract
+    A->>D: Add item to Cart C-17
+    D-->>A: Updated cart
+    A-->>B: 200/201 per contract
     B->>A: GET /cart + Cookie sid
-    A->>D: Đọc Cart C-17
-    A-->>B: 200 + cart mới
+    A->>D: Read Cart C-17
+    A-->>B: 200 + updated cart
 ```
 
-Ví dụ request thêm item:
+Example request to add an item:
 
 ```http
 POST /cart/items HTTP/1.1
@@ -424,17 +424,17 @@ Content-Length: 28
 {"sku":"KB-01","quantity":1}
 ```
 
-**GET /cart** phải đọc, không tự thêm item. **POST /cart/items** là yêu cầu thay đổi nghiệp vụ, không nên bị browser prefetch. Nếu response POST mất, gửi lại có thể thêm item lần hai; session cookie **không tự chống trùng**.
+**GET /cart** must only read, never add items. **POST /cart/items** is a state-changing business request and should not be triggered by browser prefetching. If the POST response is lost, resending may add the item a second time; a session cookie **does not automatically prevent duplicates**.
 
-### 9.1. Giỏ hàng guest khác cart gắn user account
+### 9.1. Guest cart vs cart tied to a user account
 
-Guest cart có thể chỉ gắn với anonymous cookie/session trên một browser. Sau login, ứng dụng có thể merge cart vào user account theo quy tắc riêng. Nếu cart được lưu theo user ID, user có thể thấy trên nhiều thiết bị; nếu chỉ lưu trong session memory, cart dễ mất khi hết hạn hoặc đổi instance.
+A guest cart may be tied only to an anonymous cookie/session in one browser. After login, the application can merge the cart into the user account according to its own rules. If the cart is stored by user ID, the user can see it across devices; if stored only in session memory, the cart is easily lost on expiration or instance change.
 
-**Đừng đồng nhất cart ID với session ID**: cùng user có thể có cart cũ và nhiều phiên, còn cart nghiệp vụ có thể cần tồn tại lâu hơn session đăng nhập.
+**Do not equate cart ID with session ID**: the same user may have an older cart and multiple sessions, while a business cart may need to outlive a login session.
 
-## 10. Workflow nhiều bước: cần định danh tiến trình bên cạnh cookie
+## 10. Multi-step workflows: process identifiers are needed alongside cookies
 
-Một user có thể mở hai tab cùng lúc để xử lý hai hồ sơ. Cookie chỉ cho server biết **caller**, không cho biết tự động request thuộc hồ sơ nào. Cần resource ID và state machine:
+A user may open two tabs simultaneously to work on two records. The cookie only tells the server **who the caller is**, not automatically which record a request belongs to. A resource ID and state machine are needed:
 
 ```text
 Workflow W-101:
@@ -446,19 +446,19 @@ Workflow W-101:
 DRAFT → REVIEWED → SUBMITTED → APPROVED/REJECTED
 ```
 
-Các request có thể là:
+The requests might be:
 
 ```text
-GET   /workflows/W-101             → đọc draft
-PATCH /workflows/W-101             → sửa thông tin
-GET   /workflows/W-101             → xem phiên bản mới
-POST  /workflows/W-101/submissions → nộp hồ sơ
-GET   /workflows/W-101             → theo dõi trạng thái
+GET   /workflows/W-101             → read draft
+PATCH /workflows/W-101             → update info
+GET   /workflows/W-101             → view new version
+POST  /workflows/W-101/submissions → submit record
+GET   /workflows/W-101             → track status
 ```
 
-Server phải kiểm tra **identity từ cookie/session**, **quyền truy cập W-101**, **transition trạng thái hợp lệ** và **transaction**. Không tin field `step=4` trong cookie hoặc query để tự bỏ qua bước review.
+The server must check **identity from cookie/session**, **access permission for W-101**, **valid state transitions**, and **transactions**. Never trust a `step=4` field in a cookie or query to skip the review step.
 
-### 10.1. If-Match bảo vệ phiên bản tài nguyên, không thay session
+### 10.1. If-Match protects resource version, not replacing session
 
 ```http
 PATCH /workflows/W-101 HTTP/1.1
@@ -471,9 +471,9 @@ Content-Length: 30
 {"shippingAddress":"HCM City"}
 ```
 
-Nếu W-101 đã được tab khác sửa lên v4, `If-Match: "workflow-v3"` có thể trả `412 Precondition Failed`. Cookie trả lời **ai đang sửa**, URI chọn **hồ sơ nào**, ETag/If-Match bảo vệ **phiên bản nào**, còn PATCH/body mô tả **sửa gì**.
+If W-101 has already been edited by another tab to v4, `If-Match: "workflow-v3"` can return `412 Precondition Failed`. The cookie answers **who is editing**, the URI selects **which record**, ETag/If-Match protects **which version**, and the PATCH/body describes **what to change**.
 
-### 10.2. Hai tab cùng session vẫn cạnh tranh
+### 10.2. Two tabs with the same session still contend
 
 ```mermaid
 sequenceDiagram
@@ -482,42 +482,42 @@ sequenceDiagram
     participant S as Server
     A->>S: GET W-101 + cookie sid
     S-->>A: ETag "v3"
-    B->>S: GET W-101 + cùng cookie sid
+    B->>S: GET W-101 + same cookie sid
     S-->>B: ETag "v3"
     A->>S: PATCH + If-Match "v3"
-    S-->>A: 204, version thành v4
+    S-->>A: 204, version becomes v4
     B->>S: PATCH + If-Match "v3"
     S-->>B: 412 Precondition Failed
 ```
 
-**Cùng session không bảo đảm thứ tự thực thi** của nhiều request. Với workflow quan trọng, cần versioning, concurrency control và transition logic phù hợp ở database/service.
+**Sharing the same session does not guarantee execution order** across multiple requests. For critical workflows, versioning, concurrency control, and proper transition logic are needed in the database/service.
 
-## 11. Session cookie khác access token và preference cookie
+## 11. Session cookies differ from access tokens and preference cookies
 
-Cookie là **cách truyền dữ liệu qua HTTP**, không bắt buộc là SID. Một hệ thống có thể dùng:
+A cookie is **a way to transport data over HTTP**, not necessarily an SID. A system may use:
 
-| Mô hình | Request client gửi | Server xác minh |
+| Model | Request Sent by Client | Server Verification |
 |---|---|---|
-| Opaque session trong cookie | `Cookie: sid=opaque` | Tra session store và expiry |
-| Signed token trong cookie | `Cookie: auth=signed-token` | Xác minh chữ ký/claims/revocation policy |
-| Bearer token trong Authorization | `Authorization: Bearer ...` | Xác minh token và quyền |
-| Preference cookie | `Cookie: locale=vi` | Validate giá trị theo allowlist, không dùng làm quyền |
+| Opaque session in cookie | `Cookie: sid=opaque` | Look up session store and expiry |
+| Signed token in cookie | `Cookie: auth=signed-token` | Verify signature/claims/revocation policy |
+| Bearer token in Authorization | `Authorization: Bearer ...` | Verify token and permissions |
+| Preference cookie | `Cookie: locale=vi` | Validate value against allowlist, do not use for permissions |
 
-**JWT là một định dạng token**, không phải đồng nghĩa với cookie hay session. JWT có thể được đặt trong cookie; opaque SID có thể được gửi qua một cơ chế authentication khác theo contract.
+**JWT is a token format**, not synonymous with cookie or session. A JWT can be placed inside a cookie; an opaque SID can be sent via another authentication mechanism per contract.
 
-**Chữ ký không đồng nghĩa mã hóa**: payload token có chữ ký có thể đọc được nếu không có mã hóa riêng. Không đặt password, secret, số dư hay dữ liệu cá nhân không cần thiết trong cookie/token chỉ vì “đã ký”. Với bất kỳ token nào, server phải kiểm tra issuer/audience/expiry/signature và policy áp dụng.
+**Signed does not mean encrypted**: a signed token's payload can be read unless separately encrypted. Do not put passwords, secrets, balances, or unnecessary personal data into a cookie/token merely because it is "signed". For any token, the server must verify issuer/audience/expiry/signature and applicable policies.
 
-### 11.1. Tránh lưu toàn bộ workflow trong cookie
+### 11.1. Avoid storing an entire workflow in a cookie
 
-Cookie có giới hạn kích thước và gửi qua mỗi request đủ điều kiện, nên không phù hợp để chứa những đối tượng lớn. Quan trọng hơn, client có thể sửa giá trị cookie không được bảo vệ. Trạng thái giao dịch cần tính toàn vẹn, audit và concurrency thường nên ở server/database, còn cookie mang định danh/context tối thiểu.
+Cookies have size limits and are sent with every eligible request, making them unsuitable for large objects. More importantly, clients can modify unprotected cookie values. Transaction state requiring integrity, auditing, and concurrency should generally live on the server/database, while the cookie carries minimal identifier/context.
 
-## 12. Stateless server instance vẫn có thể dùng state ở hệ thống chung
+## 12. Stateless server instances can still use state in shared systems
 
-Một triển khai nhiều instance:
+A multi-instance deployment:
 
 ```mermaid
 flowchart LR
-    B[Browser có cookie sid] --> L[Load Balancer]
+    B[Browser with cookie sid] --> L[Load Balancer]
     L --> A[App instance A]
     L --> C[App instance B]
     A --> S[(Shared Session Store)]
@@ -526,16 +526,16 @@ flowchart LR
     C --> D
 ```
 
-Nếu session chỉ ở memory instance A, request sau được cân bằng sang B có thể bị xem là chưa đăng nhập. Các phương án:
+If sessions exist only in instance A's memory, a subsequent request balanced to B may be treated as unauthenticated. Options include:
 
-- **Sticky sessions**: load balancer cố đưa cùng user tới một instance, nhưng khó failover, instance restart mất state.
-- **Shared session store**: Redis/database chia sẻ session theo SID, cần TTL, HA, bảo mật, consistency.
-- **Self-contained token**: mỗi instance xác minh token độc lập, nhưng revocation/claim stale/key rotation cần thiết kế.
-- **Identity do gateway cung cấp**: chỉ tin header identity trong trust boundary an toàn; gateway phải loại bỏ header giả từ client.
+- **Sticky sessions**: the load balancer tries to route the same user to one instance, but failover is harder and instance restarts lose state.
+- **Shared session store**: Redis/database shares sessions by SID, requiring TTL, HA, security, and consistency.
+- **Self-contained token**: each instance verifies tokens independently, though revocation/stale claims/key rotation require design.
+- **Gateway-provided identity**: only trust identity headers within a secure trust boundary; the gateway must strip forged headers from clients.
 
-Một service được gọi là “stateless instance” thường không lưu phiên user trong **memory cục bộ giữa request**, chứ không có nghĩa toàn hệ thống không lưu state.
+A service called a "stateless instance" usually does not store user sessions in **local memory between requests**, rather than meaning the entire system stores no state.
 
-### 12.1. Đừng tin X-User-Id của internet
+### 12.1. Never trust X-User-Id from the internet
 
 ```http
 GET /account HTTP/1.1
@@ -543,11 +543,11 @@ Host: app.example.com
 X-User-Id: admin
 ```
 
-Nếu server nhận header tự khai từ client rồi coi như đã được gateway xác thực, đây là lỗi bảo mật. Chỉ sử dụng identity header do gateway đáng tin phát khi **header từ client đã bị strip**, channel được bảo vệ và authorization của app vẫn phù hợp.
+If a server accepts a self-asserted header from a client and treats it as authenticated by the gateway, that is a security flaw. Only use identity headers issued by a trusted gateway when **client-supplied headers have been stripped**, the channel is protected, and the app still enforces appropriate authorization.
 
-## 13. Cookie có thể đi qua redirect, nhưng không phải mọi redirect đều nên theo
+## 13. Cookies can cross redirects, but not every redirect should be followed
 
-Sau POST login:
+After POST login:
 
 ```http
 HTTP/1.1 303 See Other
@@ -556,28 +556,28 @@ Set-Cookie: __Host-sid=opaque-session-token; Path=/; Secure; HttpOnly; SameSite=
 
 ```
 
-Browser có thể lưu cookie rồi GET `/account`. Đây là pattern POST/Redirect/GET (PRG), không phải yêu cầu của mọi login API.
+The browser can store the cookie and then GET `/account`. This is the POST/Redirect/GET (PRG) pattern, not a requirement for every login API.
 
-| Status redirect | Ý nghĩa với method |
+| Redirect Status | Meaning for Method |
 |---|---|
-| `301 Moved Permanently` | URI mới lâu dài; có quy tắc tương thích cũ với POST ở một số client |
-| `302 Found` | Redirect tạm; có lịch sử client chuyển POST thành GET |
-| **`303 See Other`** | Hướng client truy xuất kết quả bằng GET |
-| **`307 Temporary Redirect`** | **Giữ nguyên method** khi follow |
-| **`308 Permanent Redirect`** | **Giữ nguyên method** khi follow |
+| `301 Moved Permanently` | Permanent new URI; legacy compatibility rules with POST in some clients |
+| `302 Found` | Temporary redirect; historical client behavior converting POST to GET |
+| **`303 See Other`** | Directs client to retrieve result via GET |
+| **`307 Temporary Redirect`** | **Preserves method** when following |
+| **`308 Permanent Redirect`** | **Preserves method** when following |
 
-Cookie chỉ được gửi khi host/path/scheme/SameSite/policy phù hợp. Redirect đến một host khác **không mang cookie host-only của host cũ đi theo mặc định**.
+Cookies are only sent when host/path/scheme/SameSite/policy match. Redirecting to a different host **does not carry the old host's host-only cookies along by default**.
 
-**Không đặt session ID trong `Location: /account?sid=...`**: URL có thể xuất hiện trong logs, history, analytics và shared links. Giữ credential trong cơ chế authentication thích hợp.
+**Never put a session ID in `Location: /account?sid=...`**: URLs can appear in logs, history, analytics, and shared links. Keep credentials in an appropriate authentication mechanism.
 
-## 14. Same-site khác same-origin; CORS là cơ chế riêng
+## 14. Same-site differs from same-origin; CORS is a separate mechanism
 
-- **Origin** dựa trên scheme + host + port.
-- **Site** trong các quy tắc hiện đại thường dựa trên scheme + registrable domain, cùng các trường hợp đặc biệt.
-- `https://app.example.com` và `https://api.example.com` khác origin nhưng có thể same-site.
-- `https://app.example.com` và `http://app.example.com` không mặc định same-site theo schemeful site rules.
+- **Origin** is based on scheme + host + port.
+- **Site** in modern rules is typically based on scheme + registrable domain, with special cases.
+- `https://app.example.com` and `https://api.example.com` have different origins but can be same-site.
+- `https://app.example.com` and `http://app.example.com` are not same-site by default under schemeful site rules.
 
-### 14.1. Fetch có credentials
+### 14.1. Fetch with credentials
 
 ```javascript
 const response = await fetch("https://api.example.com/account", {
@@ -586,7 +586,7 @@ const response = await fetch("https://api.example.com/account", {
 });
 ```
 
-Đối với cross-origin credentialed fetch, server phải cung cấp CORS response đúng điều kiện, thường:
+For cross-origin credentialed fetch, the server must provide an eligible CORS response, typically:
 
 ```http
 Access-Control-Allow-Origin: https://app.example.com
@@ -594,55 +594,55 @@ Access-Control-Allow-Credentials: true
 Vary: Origin
 ```
 
-Không dùng `Access-Control-Allow-Origin: *` để cho phép browser script đọc credentialed response theo CORS thông thường. Tuy nhiên, **`credentials: "include"` không tự vượt SameSite, Domain, Path, Secure, browser privacy policy hay phân quyền server**.
+Do not use `Access-Control-Allow-Origin: *` to allow browser scripts to read credentialed responses under standard CORS. However, **`credentials: "include"` does not bypass SameSite, Domain, Path, Secure, browser privacy policies, or server authorization**.
 
-### 14.2. CORS lỗi không đồng nghĩa POST chưa thực hiện
+### 14.2. A CORS error does not mean the POST was not executed
 
-Nếu browser đã gửi POST nhưng response CORS sai, JavaScript có thể bị chặn đọc response **dù server đã commit**. Với giao dịch, phải tra cứu trạng thái operation trước khi retry. CORS kiểm soát hành vi trình duyệt, **không thay thế CSRF protection hoặc authentication**.
+If the browser sent the POST but the CORS response is misconfigured, JavaScript may be blocked from reading the response **even though the server already committed**. For transactions, check operation status before retrying. CORS controls browser behavior; it **does not replace CSRF protection or authentication**.
 
 
-## 15. CSRF, XSS và session hijacking: cookie không tự bảo đảm an toàn
+## 15. CSRF, XSS, and session hijacking: cookies do not guarantee safety on their own
 
-Cookie thường là **ambient credential**: user agent tự chọn gửi nó trong request phù hợp. Điều này thuận tiện, nhưng nếu server chỉ nhìn thấy cookie để cho phép thao tác thay đổi trạng thái mà không kiểm tra tính hợp lệ, ý định và quyền, rủi ro bảo mật rất lớn.
+Cookies are typically **ambient credentials**: the user agent automatically chooses to send them in eligible requests. This is convenient, but if the server merely sees a cookie and allows state-changing operations without verifying validity, intent, and permission, security risks are high.
 
-### 15.1. CSRF khi sử dụng cookie-based auth
+### 15.1. CSRF when using cookie-based auth
 
-Một website khác có thể cố khiến browser đã đăng nhập gửi request đến API, dù website đó **không được đọc response**. Đây là lý do thao tác unsafe cần kiểm soát CSRF tương ứng.
+Another website can try to make a logged-in browser send a request to the API, even though that website **cannot read the response**. This is why unsafe operations need corresponding CSRF controls.
 
-Một số biện pháp phối hợp:
+Combined mitigations:
 
-1. **GET, HEAD, OPTIONS và TRACE giữ ngữ nghĩa safe**; đừng để GET hủy đơn, xóa tài khoản hay thanh toán.
-2. Với thao tác unsafe dựa trên cookie, sử dụng **CSRF token** hoặc cơ chế chống CSRF phù hợp threat model.
-3. Có thể kiểm tra `Origin`/`Referer` trong những tình huống thích hợp và dùng `SameSite` hợp lý.
-4. Kiểm tra authentication và authorization cho từng resource/action; token CSRF không cấp quyền.
-5. Không chỉ dựa vào CORS: HTML form hoặc top-level navigation có hành vi khác JavaScript fetch.
-6. Với giao dịch nhạy cảm, có thể yêu cầu reauthentication hay xác nhận bổ sung.
+1. **Keep GET, HEAD, OPTIONS, and TRACE semantically safe**; never let GET cancel orders, delete accounts, or make payments.
+2. For cookie-based unsafe operations, use a **CSRF token** or an anti-CSRF mechanism matching the threat model.
+3. Check `Origin`/`Referer` in appropriate situations and configure `SameSite` sensibly.
+4. Check authentication and authorization for each resource/action; a CSRF token does not grant permissions.
+5. Do not rely solely on CORS: HTML forms or top-level navigations behave differently from JavaScript fetch.
+6. For sensitive transactions, require reauthentication or additional confirmation as needed.
 
-**SameSite=Lax vẫn có thể gửi cookie theo top-level cross-site GET** trong những điều kiện nhất định. Vì vậy **không dùng GET như một lệnh ghi ngay cả khi đã cấu hình SameSite**.
+**SameSite=Lax can still send cookies on top-level cross-site GETs** under certain conditions. Therefore **never use GET as a write command even when SameSite is configured**.
 
-### 15.2. XSS và HttpOnly
+### 15.2. XSS and HttpOnly
 
-`HttpOnly` làm cho cookie không xuất hiện trong `document.cookie` thông thường. Nhưng nếu attacker chèn script vào origin hợp lệ, script vẫn có thể yêu cầu browser gửi các request có quyền, đọc nội dung mà script được phép truy cập hoặc thay đổi giao diện.
+`HttpOnly` keeps cookies out of normal `document.cookie` access. However, if an attacker injects script into a legitimate origin, that script can still make the browser send authenticated requests, read content the script is allowed to access, or alter the UI.
 
-Do đó cần:
+Therefore, you need:
 
-- Output encoding theo ngữ cảnh và tránh đưa input chưa tin cậy vào HTML/JS.
-- Kiểm soát template/rendering, sanitization khi thực sự cần xử lý HTML.
-- Content Security Policy (CSP) phù hợp, bảo vệ dependency và kiểm thử XSS.
-- Authorization ở server; không tin nội dung script phía client để quyết định quyền.
-- `HttpOnly`/`Secure` cho session cookie, cùng session rotation/revocation.
+- Context-aware output encoding and avoiding inserting untrusted input into HTML/JS.
+- Template/rendering controls, and sanitization when HTML processing is truly necessary.
+- An appropriate Content Security Policy (CSP), dependency protection, and XSS testing.
+- Server-side authorization; never trust client-side script content to decide permissions.
+- `HttpOnly`/`Secure` for session cookies, along with session rotation/revocation.
 
-**HttpOnly giảm nguy cơ trộm SID qua JavaScript, không có nghĩa đã miễn nhiễm XSS.**
+**HttpOnly reduces the risk of stealing an SID via JavaScript; it does not mean immunity to XSS.**
 
-### 15.3. Session hijacking và fixation
+### 15.3. Session hijacking and fixation
 
-SID cần khó đoán, được tạo bằng cryptographic RNG và không đặt trong URL. Nếu session trước login vẫn giữ nguyên ID sau login, kẻ biết session ID trước đó có thể cố chiếm phiên (**session fixation**). Thực hành an toàn là regenerate/rotate session ID khi login hoặc tăng quyền, áp dụng thời hạn, thu hồi khi logout và kiểm tra session ở mỗi protected request.
+SIDs must be unpredictable, generated by a cryptographic RNG, and never placed in URLs. If a pre-login session keeps the same ID after login, someone who knew that prior session ID can attempt to hijack the session (**session fixation**). Safe practice is to regenerate/rotate the session ID on login or privilege escalation, enforce timeouts, revoke on logout, and validate the session on every protected request.
 
-Không log giá trị Cookie/Set-Cookie của phiên, không gửi SID vào kênh chat/ticket và không dùng cookie thật làm dữ liệu test.
+Never log session Cookie/Set-Cookie values, never paste SIDs into chat/tickets, and never use real cookies as test data.
 
-## 16. HTTP cache và dữ liệu cá nhân của session
+## 16. HTTP caching and personal session data
 
-Một response GET có thể cache theo HTTP Semantics, nhưng representation của `GET /account` phụ thuộc người gọi. Nếu shared CDN cache nhầm dữ liệu user A và trả cho user B, đó là lỗi bảo mật dù method GET vẫn safe.
+A GET response can be cacheable under HTTP Semantics, yet the representation of `GET /account` depends on the caller. If a shared CDN mistakenly caches user A's data and serves it to user B, that is a security flaw even though GET remains safe.
 
 ```http
 GET /account HTTP/1.1
@@ -651,7 +651,7 @@ Cookie: __Host-sid=opaque-session-token
 
 ```
 
-Response cá nhân thường nên có policy tương ứng, chẳng hạn:
+Personal responses should generally carry an appropriate policy, such as:
 
 ```http
 HTTP/1.1 200 OK
@@ -661,35 +661,35 @@ Cache-Control: private, no-store
 {"userId":"u42","plan":"standard"}
 ```
 
-- `private` hạn chế lưu trong shared cache; private cache có quy tắc riêng.
-- `no-store` yêu cầu không lưu response/request theo quy tắc HTTP.
-- `Vary` mô tả request headers ảnh hưởng representation, nhưng **`Vary: Cookie` không phải giải pháp duy nhất cho phân quyền/cache của dữ liệu nhạy cảm**.
-- `ETag` và `304 Not Modified` dùng để tái xác thực representation, không thay authentication.
-- `Set-Cookie` trong response **không tự làm response hoàn toàn uncacheable** theo mọi điều kiện; server vẫn cần cache policy rõ ràng.
+- `private` restricts storage in shared caches; private caches follow their own rules.
+- `no-store` instructs caches not to store the response/request under HTTP rules.
+- `Vary` describes request headers affecting representation, yet **`Vary: Cookie` is not a standalone solution for authorization/caching of sensitive data**.
+- `ETag` and `304 Not Modified` are for revalidating representations, not replacing authentication.
+- `Set-Cookie` in a response **does not automatically make a response completely uncacheable** under all conditions; the server still needs an explicit cache policy.
 
-### 16.1. Cookie trong request không tự chặn mọi HTTP cache
+### 16.1. A Cookie in the request does not automatically block all HTTP caches
 
-Đừng suy “có `Cookie` thì mọi cache chuẩn chắc chắn không lưu”. Phải xét method, status, `Cache-Control`, `Vary`, cache key, header `Authorization` và các quy tắc phù hợp.
+Do not assume "having `Cookie` means every standard cache definitely will not store it." You must examine method, status, `Cache-Control`, `Vary`, cache keys, the `Authorization` header, and applicable rules.
 
-Với dữ liệu user-specific, nên ưu tiên thiết kế **không lưu trong shared cache** hoặc có policy được kiểm soát nghiêm. Một CDN cấu hình sai có thể làm rò rỉ response khi cùng target URI được dùng bởi nhiều user khác nhau.
+For user-specific data, prefer designing it **not to be stored in shared caches** or with strictly controlled policies. A misconfigured CDN can leak responses when the same target URI is used by multiple different users.
 
-### 16.2. CORS preflight cache là chuyện khác
+### 16.2. CORS preflight cache is a separate matter
 
-Browser có cơ chế riêng để cache kết quả CORS preflight `OPTIONS` thông qua `Access-Control-Max-Age`. Nó **không biến OPTIONS response thông thường thành cacheable HTTP response**, cũng không cho phép bỏ qua authorization của request thực.
+Browsers have a separate mechanism to cache CORS `OPTIONS` preflight results via `Access-Control-Max-Age`. It **does not turn ordinary OPTIONS responses into cacheable HTTP responses**, nor does it allow bypassing authorization on the actual request.
 
-### 16.3. State mới nhưng response cũ
+### 16.3. New state but stale response
 
-Sau `POST /cart/items`, client đọc `GET /cart` nhưng vẫn thấy nội dung cũ từ CDN hoặc browser cache. Có thể do TTL, cache key, invalidation hoặc replica consistency; **cookie vẫn hợp lệ không chứng minh representation lấy về đang mới nhất**. Server cần cache policy/invalidation đúng cho các URI phụ thuộc.
+After `POST /cart/items`, the client reads `GET /cart` and still sees stale content from a CDN or browser cache. This may be due to TTL, cache keys, invalidation, or replica consistency; **a still-valid cookie does not prove the fetched representation is the latest**. The server needs proper cache policies/invalidation for dependent URIs.
 
-## 17. Cookie preference, Accept-Language và content negotiation
+## 17. Preference cookies, Accept-Language, and content negotiation
 
-Ứng dụng có thể lưu ngôn ngữ:
+An application can store language preferences:
 
 ```http
 Set-Cookie: locale=vi; Path=/; Max-Age=2592000; SameSite=Lax
 ```
 
-Request sau có thể mang cả cookie và preference chuẩn HTTP:
+A subsequent request may carry both the cookie and standard HTTP preferences:
 
 ```http
 GET /help HTTP/1.1
@@ -699,7 +699,7 @@ Cookie: locale=vi
 
 ```
 
-Server có thể quyết định ưu tiên cookie, profile đã lưu hoặc `Accept-Language` theo **API contract**. HTTP không bắt buộc cookie luôn ưu tiên header.
+The server can decide whether to prioritize the cookie, saved profile, or `Accept-Language` per its **API contract**. HTTP does not require cookies to always take precedence over headers.
 
 Response:
 
@@ -710,28 +710,28 @@ Content-Language: vi
 Cache-Control: private, max-age=60
 Vary: Accept-Language, Cookie
 
-<html><body>Trợ giúp</body></html>
+<html><body>Help</body></html>
 ```
 
-**`Vary`** hướng cache so khớp các biến thể. Ví dụ dùng `private` để tránh shared cache nhầm nội dung cá nhân; với tài liệu công khai, URI ngôn ngữ riêng như `/vi/help` có thể cache hiệu quả hơn.
+**`Vary`** guides caches in matching variants. For example, using `private` avoids shared caches mixing personal content; for public documentation, language-specific URIs like `/vi/help` can be cached more effectively.
 
-Một số nhận diện thêm:
+Additional distinctions:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| Request `Accept` | Client ưu tiên response media type, chẳng hạn JSON |
-| Request `Accept-Language` | Ưu tiên ngôn ngữ |
-| Request `Accept-Encoding` | Content coding có thể nhận |
-| Request `Cookie: locale=vi` | Preference do client mang, có thể bị sửa |
-| Response `Content-Type` | Media type thực tế |
-| Response `Content-Language` | Ngôn ngữ representation |
-| Response `Vary` | Headers ảnh hưởng chọn representation |
+| Request `Accept` | Client preferred response media type, such as JSON |
+| Request `Accept-Language` | Language preference |
+| Request `Accept-Encoding` | Acceptable content codings |
+| Request `Cookie: locale=vi` | Client-carried preference, modifiable by client |
+| Response `Content-Type` | Actual media type |
+| Response `Content-Language` | Representation language |
+| Response `Vary` | Headers affecting representation selection |
 
-**Không dùng cookie locale để quyết định quyền, mức phí hay vai trò user**. Preference do client gửi cần validation và không tự được coi là đáng tin.
+**Do not use a locale cookie to decide permissions, pricing tiers, or user roles.** Client-sent preferences require validation and are not inherently trustworthy.
 
-## 18. POST có cookie vẫn có thể tạo trùng khi mạng lỗi
+## 18. POST with a cookie can still create duplicates on network failure
 
-Một SID xác thực user **không phải ID của một giao dịch**. Giả sử client gửi:
+An SID identifying a user **is not the ID of a transaction**. Suppose a client sends:
 
 ```http
 POST /orders HTTP/1.1
@@ -743,7 +743,7 @@ Content-Length: 28
 {"sku":"KB-01","quantity":1}
 ```
 
-Server commit đơn, nhưng response bị mất:
+The server commits the order, but the response is lost:
 
 ```mermaid
 sequenceDiagram
@@ -752,18 +752,18 @@ sequenceDiagram
     participant D as Database
     C->>S: POST /orders + Cookie sid
     S->>D: Commit Order O-101
-    D-->>S: Thành công
-    S--xC: Response thất lạc
-    Note over C: Không có HTTP status để tin rằng lệnh thất bại
-    C->>S: Retry POST /orders + cùng Cookie sid
-    S->>D: Có thể commit Order O-102
+    D-->>S: Success
+    S--xC: Response lost
+    Note over C: No HTTP status to assume failure
+    C->>S: Retry POST /orders + same Cookie sid
+    S->>D: May commit Order O-102
 ```
 
-Cookie liên kết **người dùng**, không bảo đảm hai POST cùng payload là **cùng ý định**. Một user hoàn toàn có thể muốn mua cùng sản phẩm hai lần.
+Cookies link **the user**, not guaranteeing that two POSTs with the same payload share **the same intent**. A user might genuinely want to buy the same product twice.
 
-### 18.1. Idempotency key theo hợp đồng API
+### 18.1. Idempotency key per API contract
 
-Một API có thể hỗ trợ:
+An API can support:
 
 ```http
 POST /orders HTTP/1.1
@@ -776,45 +776,45 @@ Content-Length: 28
 {"sku":"KB-01","quantity":1}
 ```
 
-Khi triển khai, server cần:
+When implementing this, the server must:
 
-1. Xác định phạm vi key theo user/tenant/operation.
-2. So khớp payload hoặc fingerprint để tránh dùng một key cho hai lệnh khác nhau.
-3. Ghi nhận trạng thái/kết quả theo một cơ chế chống race nhất quán.
-4. Trả kết quả cũ hoặc trạng thái operation theo hợp đồng khi retry cùng ý định.
-5. Định nghĩa TTL, conflict và hành vi khi request trùng đồng thời.
-6. Có cách đối soát giao dịch nếu response đã mất.
+1. Scope the key by user/tenant/operation.
+2. Match payload or fingerprint to avoid reusing one key for two different commands.
+3. Record state/results using a consistent race-safe mechanism.
+4. Return the prior result or operation status per contract when retrying the same intent.
+5. Define TTL, conflict handling, and concurrent duplicate request behavior.
+6. Provide a way to reconcile transactions if the response was lost.
 
-**Header Idempotency-Key không tự hoạt động nếu server không có hỗ trợ.** Nó không thay authentication, transaction hoặc quyền.
+**The Idempotency-Key header does not work automatically if the server does not support it.** It does not replace authentication, transactions, or permissions.
 
-### 18.2. Conditional request không phải cookie
+### 18.2. Conditional requests are not cookies
 
-`If-Match`/`ETag` bảo vệ **phiên bản tài nguyên** khi PUT/PATCH/DELETE; cookie nhận diện user; idempotency key hỗ trợ **phân biệt retry của operation**. Ba cơ chế khác chức năng.
+`If-Match`/`ETag` protect the **resource version** during PUT/PATCH/DELETE; cookies identify the user; idempotency keys help **distinguish retries of an operation**. The three mechanisms serve different purposes.
 
-### 18.3. Retry sau lỗi truyền tải
+### 18.3. Retrying after transport errors
 
-| Tình huống | Diễn giải | Hướng xử lý |
+| Situation | Interpretation | Handling Approach |
 |---|---|---|
-| Timeout trước khi nhận response POST | Có thể server đã commit | Tra cứu operation trước retry |
-| `504 Gateway Timeout` | Có HTTP response từ gateway | Origin có thể vẫn đã xử lý |
-| `401 Unauthorized` | Session thiếu/hết hạn/không hợp lệ | Xem cookie và authentication |
-| `403 Forbidden` | Caller không có quyền hoặc bị policy từ chối | Không lặp vô hạn |
-| `409 Conflict` | Trạng thái resource không cho thao tác | Đọc business error và resource |
-| `412 Precondition Failed` | Version/ETag không còn khớp | GET lại, giải quyết xung đột |
-| `429 Too Many Requests` | Rate limiting | Tôn trọng `Retry-After` khi có, vẫn xét method |
-| Lỗi DNS/TLS trước HTTP response | Không có HTTP status | Sửa tầng kết nối, đừng gán `500` |
+| Timeout before receiving POST response | Server may have committed | Query operation before retrying |
+| `504 Gateway Timeout` | HTTP response from gateway | Origin may still have processed it |
+| `401 Unauthorized` | Missing/expired/invalid session | Check cookie and authentication |
+| `403 Forbidden` | Caller lacks permission or denied by policy | Do not loop indefinitely |
+| `409 Conflict` | Resource state disallows operation | Read business error and resource |
+| `412 Precondition Failed` | Version/ETag no longer matches | Re-GET, resolve conflict |
+| `429 Too Many Requests` | Rate limiting | Respect `Retry-After` if present, still consider method |
+| DNS/TLS error before HTTP response | No HTTP status | Fix connection layer, do not assign `500` |
 
-## 19. HTTP/1.1, HTTP/2 và HTTP/3 không biến connection thành user session
+## 19. HTTP/1.1, HTTP/2, and HTTP/3 do not turn a connection into a user session
 
-Các phiên bản HTTP thay đổi framing/transport, không thay cơ chế nhận diện user dựa trên thông tin request.
+HTTP versions change framing/transport, not the mechanism for identifying users based on request information.
 
-| Phiên bản | Truyền thông điệp | Cookie/session |
+| Version | Message Transport | Cookie/Session |
 |---|---|---|
-| **HTTP/1.1** | Request line, headers, body; có connection reuse | `Cookie` request và `Set-Cookie` response |
-| **HTTP/2** | Pseudo-headers và nhiều stream trên TCP | Cookie semantics giữ nguyên |
-| **HTTP/3** | HTTP streams trên QUIC | Cookie semantics giữ nguyên |
+| **HTTP/1.1** | Request line, headers, body; supports connection reuse | `Cookie` request and `Set-Cookie` response |
+| **HTTP/2** | Pseudo-headers and multiple streams over TCP | Cookie semantics remain the same |
+| **HTTP/3** | HTTP streams over QUIC | Cookie semantics remain the same |
 
-Ví dụ field về mặt ý nghĩa ở HTTP/2/HTTP/3:
+Example logical fields in HTTP/2/HTTP/3:
 
 ```text
 :method = GET
@@ -824,55 +824,55 @@ Ví dụ field về mặt ý nghĩa ở HTTP/2/HTTP/3:
 cookie = __Host-sid=opaque-session-token
 ```
 
-Một connection HTTP/2 có thể có nhiều stream, proxy có thể tái sử dụng kết nối, client có thể mở connection mới sau lỗi mạng. **Không gán user ID cho socket rồi dùng như nguồn xác thực duy nhất**.
+An HTTP/2 connection can have many streams, proxies can reuse connections, and clients can open new connections after network errors. **Never bind a user ID to a socket and use it as the sole authentication source.**
 
-### 19.1. TLS session resumption cũng không phải app login
+### 19.1. TLS session resumption is also not app login
 
-TLS có handshake, key và đôi khi cơ chế resumption để giảm chi phí kết nối. Điều này **không chứng minh** user đã đăng nhập vào web app hay có quyền đọc `/account`. TLS bảo vệ channel, còn application session/authorization cần kiểm tra riêng.
+TLS has handshakes, keys, and sometimes resumption mechanisms to reduce connection overhead. This **does not prove** the user is logged into the web app or authorized to read `/account`. TLS protects the channel, while application session/authorization must be checked separately.
 
-### 19.2. Transport retransmission khác HTTP retry
+### 19.2. Transport retransmission differs from HTTP retry
 
-TCP/QUIC retransmission gửi lại dữ liệu bị mất ở tầng vận chuyển; không tự tương đương một POST HTTP mới. Khi client **chủ động gửi thêm HTTP request** sau timeout, phương thức, request body, transaction state và chống trùng mới quyết định hậu quả nghiệp vụ.
+TCP/QUIC retransmission resends lost packets at the transport layer; it does not automatically equate to a new HTTP POST. When a client **explicitly sends an additional HTTP request** after a timeout, the method, request body, transaction state, and deduplication determine the business outcome.
 
-## 20. Phân biệt HTTP status với session state
+## 20. Distinguishing HTTP status from session state
 
-Một số response thường gặp:
+Common responses:
 
-| Status | Ý nghĩa trong luồng có session | Không thể tự suy |
+| Status | Meaning in a Session Flow | Cannot Assume Automatically |
 |---|---|---|
-| `200 OK` | Request thành công theo method, có thể có representation | Cookie chắc chắn có hoặc phiên còn hạn mãi |
-| `201 Created` | Đã tạo resource | Session và resource ID là một |
-| `202 Accepted` | Đã nhận request nhưng xử lý chưa hoàn tất | Workflow chắc chắn thành công |
-| `204 No Content` | Thành công, không có response content | Không có thay đổi server |
-| `302/303` | Redirect tới trang khác | Đã xác thực và được quyền chỉ vì có Location |
-| `304 Not Modified` | Conditional GET/HEAD, tái sử dụng representation lưu | Body mới tồn tại trong response |
-| `400 Bad Request` | Request lỗi cú pháp/điều kiện | Đây luôn là lỗi session |
-| `401 Unauthorized` | Yêu cầu authentication hoặc credential chưa hợp lệ | Không có Cookie header trong mọi trường hợp |
-| `403 Forbidden` | Server hiểu nhưng từ chối theo quyền/policy | User chưa đăng nhập |
-| `404 Not Found` | Resource không có hoặc không được tiết lộ | Session hết hạn |
-| `409 Conflict` | Xung đột trạng thái nghiệp vụ | Retry cùng body tự khắc hết lỗi |
-| `412 Precondition Failed` | Điều kiện như If-Match không đạt | Cookie không hợp lệ |
-| `429 Too Many Requests` | Giới hạn tần suất | Token/phiên bị thu hồi |
-| `502/504` | Lỗi gateway hoặc timeout upstream | Origin chưa commit |
+| `200 OK` | Request succeeded per method, may have representation | Cookie definitely exists or session lives forever |
+| `201 Created` | Resource created | Session and resource ID are the same |
+| `202 Accepted` | Request accepted but processing incomplete | Workflow definitely succeeded |
+| `204 No Content` | Succeeded, no response content | No server changes occurred |
+| `302/303` | Redirect to another location | Authenticated and authorized just because Location is present |
+| `304 Not Modified` | Conditional GET/HEAD, reuse stored representation | New body exists in response |
+| `400 Bad Request` | Malformed syntax/conditions | Always a session error |
+| `401 Unauthorized` | Authentication required or credential invalid | No Cookie header in every case |
+| `403 Forbidden` | Server understood but denied by permission/policy | User is not logged in |
+| `404 Not Found` | Resource absent or not disclosed | Session expired |
+| `409 Conflict` | Business state conflict | Retrying same body fixes the error |
+| `412 Precondition Failed` | Precondition like If-Match failed | Cookie is invalid |
+| `429 Too Many Requests` | Rate limit exceeded | Token/session revoked |
+| `502/504` | Gateway error or upstream timeout | Origin did not commit |
 
-**Status cần được hiểu cùng method, target, headers và body.** Một `401` sau login có thể do cookie bị chặn, session bị thu hồi hoặc server tra sai store; không phải lỗi HTTP stateless nói chung.
+**Status must be interpreted alongside method, target, headers, and body.** A `401` after login could be due to a blocked cookie, revoked session, or the server querying the wrong store; it is not an HTTP statelessness bug in general.
 
-## 21. Thực hành cURL: lưu cookie jar và gửi qua nhiều request
+## 21. Practicing with cURL: saving a cookie jar and sending across requests
 
-Các domain `app.example.com`/`shop.example.com` chỉ minh họa cú pháp. **Chỉ thực hành với hệ thống được phép**, không đưa SID hay password thật vào log/chat/Git. Cookie jar có thể chứa credential, nên giới hạn quyền file và xóa sau khi thử nghiệm.
+The domains `app.example.com`/`shop.example.com` only illustrate syntax. **Practice only against authorized systems**, and do not put real SIDs or passwords into logs/chat/Git. Cookie jars can contain credentials, so restrict file permissions and delete them after testing.
 
-### 21.1. Xem response Set-Cookie
+### 21.1. Viewing the Set-Cookie response
 
 ```bash
 curl -i 'https://app.example.com/login'
 ```
 
-GET trang login có thể trả một anonymous session hoặc CSRF cookie, nhưng **không có quy tắc mọi GET /login bắt buộc Set-Cookie**. Đọc status, `Set-Cookie`, `Location`, `Cache-Control` và content type.
+GETting the login page might return an anonymous session or CSRF cookie, though **there is no rule requiring every GET /login to send Set-Cookie**. Inspect status, `Set-Cookie`, `Location`, `Cache-Control`, and content type.
 
-### 21.2. POST login và lưu cookie vào jar
+### 21.2. POST login and saving cookies to a jar
 
 ```bash
-# Chỉ minh họa credentials trong môi trường lab.
+# Illustrates credentials in a lab environment only.
 curl -i \
   --cookie-jar cookies-test.txt \
   -H 'Content-Type: application/json' \
@@ -880,9 +880,9 @@ curl -i \
   'https://app.example.com/login'
 ```
 
-`--data-binary` thường khiến cURL gửi POST; `--cookie-jar` ghi những cookie được chấp nhận vào file. Password thật trong dòng lệnh có thể xuất hiện ở **shell history hoặc process list**, nên hệ thống thật cần quản lý bí mật phù hợp.
+`--data-binary` usually causes cURL to send a POST; `--cookie-jar` writes accepted cookies to a file. Real passwords on the command line can appear in **shell history or process lists**, so real systems need proper secret management.
 
-### 21.3. Gửi lại cookie jar
+### 21.3. Resending the cookie jar
 
 ```bash
 curl -i \
@@ -890,11 +890,11 @@ curl -i \
   'https://app.example.com/account'
 ```
 
-`--cookie` cho cURL dùng cookie jar theo URL và cookie rules của thư viện. Nếu muốn cập nhật jar sau request, chỉ định cả `--cookie` và `--cookie-jar` cùng file được bảo vệ.
+`--cookie` tells cURL to use the cookie jar according to the URL and the library's cookie rules. If you want to update the jar after the request, specify both `--cookie` and `--cookie-jar` with the same protected file.
 
-Nếu nhận `401`, kiểm tra scope cookie, expiry, session store và xác thực, không vội chuyển cookie sang query string để “cho chạy”.
+If you receive `401`, check cookie scope, expiry, session store, and authentication—do not rush to move cookies into query strings "to make it work."
 
-### 21.4. Debug redirect và status
+### 21.4. Debugging redirects and status
 
 ```bash
 curl -v -i --max-time 10 \
@@ -903,15 +903,15 @@ curl -v -i --max-time 10 \
   'https://app.example.com/account'
 ```
 
-`-v` cung cấp thông tin kết nối/request-response nhưng có thể làm lộ headers và cookie; **không lưu/share verbose log chứa credential thật**. Dùng `-L` khi muốn follow redirect và đã xác minh method, URI đích và policy credentials.
+`-v` provides connection/request-response details but can expose headers and cookies; **do not save/share verbose logs containing real credentials**. Use `-L` when you want to follow redirects and have verified the method, target URI, and credentials policy.
 
-cURL **không phải browser**: nó không áp dụng CORS như browser và không nhất thiết mô phỏng đầy đủ SameSite/third-party cookie blocking/partitioning. Một lệnh cURL thành công không chứng minh fetch từ browser cũng hoạt động.
+cURL **is not a browser**: it does not enforce CORS like a browser and does not necessarily simulate full SameSite/third-party cookie blocking/partitioning. A succeeding cURL command does not prove browser fetch will also work.
 
-Trong Windows PowerShell 5.1, gọi `curl.exe` nếu muốn dùng cURL thật thay vì alias `curl`; ký tự `\` nối dòng trong ví dụ phù hợp shell Unix.
+In Windows PowerShell 5.1, invoke `curl.exe` if you want the real cURL instead of the `curl` alias; `\` line continuations in the examples suit Unix shells.
 
-## 22. Java 11+ HttpClient với CookieManager
+## 22. Java 11+ HttpClient with CookieManager
 
-`java.net.http.HttpClient` có thể dùng `CookieManager` để quản lý cookie nhận từ `Set-Cookie` và gửi chúng ở request sau, minh họa cách liên kết request mà không phụ thuộc cùng một kết nối.
+`java.net.http.HttpClient` can use `CookieManager` to manage cookies received from `Set-Cookie` and send them on later requests, illustrating how requests are linked without relying on the same connection.
 
 ```java
 import java.io.IOException;
@@ -952,12 +952,12 @@ public class CookieSessionExample {
                 HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
 
         System.out.println("Login status: " + loginResponse.statusCode());
-        // Không in cookie hoặc session token ra console/log.
+        // Never print cookies or session tokens to console/logs.
 
         int loginStatus = loginResponse.statusCode();
         if (loginStatus != 200 && loginStatus != 204
                 && loginStatus != 303) {
-            System.out.println("Không thành công theo hợp đồng login.");
+            System.out.println("Login failed per contract.");
             return;
         }
 
@@ -975,202 +975,202 @@ public class CookieSessionExample {
         System.out.println("Account status: " + result.statusCode());
 
         if (result.statusCode() == 200) {
-            System.out.println("Đã nhận representation tài khoản.");
-            // Không log body nếu chứa dữ liệu cá nhân.
+            System.out.println("Received account representation.");
+            // Do not log body if it contains personal data.
         } else if (result.statusCode() == 401) {
-            System.out.println("Cookie/session chưa hợp lệ hoặc hết hạn.");
+            System.out.println("Cookie/session is invalid or expired.");
         } else if (result.statusCode() == 403) {
-            System.out.println("Caller không có quyền xem tài nguyên.");
+            System.out.println("Caller lacks permission to view resource.");
         }
     }
 }
 ```
 
-**Giải thích:**
+**Explanation:**
 
-1. `CookieManager` là cookie jar của Java client; ứng dụng không cần tự nối `Cookie` header thủ công.
-2. POST login có thể nhận `Set-Cookie` theo hợp đồng, rồi GET tiếp theo dùng cùng cookie handler.
-3. `Redirect.NEVER` giúp quan sát `303` và chủ động phát GET; không có giả định mọi login bắt buộc trả 303.
-4. `401`/`403` phải được giải nghĩa theo authentication/authorization của server, không chỉ dựa vào việc cookie manager có lưu dữ liệu.
-5. `IOException`/`InterruptedException` có thể xuất hiện trước khi nhận HTTP response, nên không có status hợp lệ để đọc.
-6. `CookieManager` **không phải browser**: không mặc định tuân thủ đầy đủ SameSite, CORS, anti-tracking và các cookie extension mới.
-7. Đoạn code chỉ minh họa với URI/credential giả định; ứng dụng thật cần secret management, CSRF, validation và error handling.
+1. `CookieManager` is the Java client's cookie jar; the application does not need to manually concatenate `Cookie` headers.
+2. POST login can receive `Set-Cookie` per contract, and the subsequent GET uses the same cookie handler.
+3. `Redirect.NEVER` allows observing `303` and explicitly issuing GET; there is no assumption every login must return 303.
+4. `401`/`403` must be interpreted according to server authentication/authorization, not solely on whether the cookie manager stored data.
+5. `IOException`/`InterruptedException` can occur before receiving an HTTP response, leaving no valid status to read.
+6. `CookieManager` **is not a browser**: it does not enforce full SameSite, CORS, anti-tracking, or newer cookie extensions by default.
+7. The snippet only illustrates with hypothetical URIs/credentials; real applications need secret management, CSRF protection, validation, and error handling.
 
-### 22.1. Đừng tự lấy Set-Cookie rồi gắn vào mọi request
+### 22.1. Do not take Set-Cookie directly and attach it to every request
 
-Copy nguyên giá trị `Set-Cookie` sang `Cookie` là sai cấu trúc: attributes như Secure, HttpOnly, Path và Expires **không** được gửi lại như cookie-pairs. Cũng không gửi SID đến mọi host. Hãy dùng cookie jar đáng tin và tuân thủ domain/path/secure/expiry.
+Copying the raw `Set-Cookie` value into `Cookie` is structurally wrong: attributes such as Secure, HttpOnly, Path, and Expires **are not** sent back as cookie-pairs. Nor should an SID be sent to every host. Use a trusted cookie jar and obey domain/path/secure/expiry rules.
 
-## 23. Java Servlet: ví dụ server tạo phiên sau khi xác thực
+## 23. Java Servlet: example server creating a session after authentication
 
-Trong servlet-based application, `HttpSession` là abstraction cho server-side session. Ví dụ tối giản sau chỉ minh họa tạo phiên **sau khi user đã được xác thực thành công**:
+In a servlet-based application, `HttpSession` is the abstraction for a server-side session. The minimal example below illustrates creating a session **only after the user has been successfully authenticated**:
 
 ```java
-// Đây là đoạn minh họa trong Servlet sau khi xác minh credentials.
-// Biến request là HttpServletRequest và authenticatedUserId đã tin cậy.
+// Illustrative Servlet snippet after verifying credentials.
+// request is HttpServletRequest and authenticatedUserId is trusted.
 HttpSession oldSession = request.getSession(false);
 if (oldSession != null) {
-    oldSession.invalidate(); // Chỉ làm sau khi đã chọn policy state migration.
+    oldSession.invalidate(); // Only after deciding state migration policy.
 }
 
 HttpSession newSession = request.getSession(true);
 newSession.setAttribute("userId", authenticatedUserId);
 newSession.setMaxInactiveInterval(1800);
 
-// Các thuộc tính Secure, HttpOnly, SameSite, Path của session cookie
-// phải được cấu hình đúng trong container/framework.
-// Không tự dùng user ID do client gửi làm identity đáng tin.
+// Secure, HttpOnly, SameSite, and Path attributes of the session cookie
+// must be configured properly in the container/framework.
+// Never use a client-sent user ID as trusted identity.
 ```
 
-Đoạn này không bao gồm toàn bộ authentication, transaction, CSRF, expiry và rotation. Khi cần giữ thông tin anonymous session an toàn, Servlet container/framework phù hợp có thể hỗ trợ **rotate session ID** (`request.changeSessionId()` theo Servlet version) thay vì xóa toàn bộ state.
+This snippet does not cover full authentication, transactions, CSRF, expiry, and rotation. When safe anonymous session data must be retained, compatible Servlet containers/frameworks can support **rotating the session ID** (`request.changeSessionId()` depending on Servlet version) instead of wiping all state.
 
-### 23.1. Đừng lưu mọi business resource trong HttpSession
+### 23.1. Do not store every business resource in HttpSession
 
-Lưu `userId` và vài thông tin phiên có thể hợp lý, nhưng order, cart lâu dài hay hồ sơ duyệt quan trọng nên có resource ID, storage bền và transaction riêng. Nếu toàn bộ business workflow chỉ nằm trong memory session, việc logout/restart/TTL có thể làm mất tiến trình.
+Storing `userId` and a bit of session metadata can be reasonable, but orders, long-lived carts, or important approval records should have resource IDs, durable storage, and separate transactions. If an entire business workflow sits only in in-memory session, logout/restart/TTL can lose progress.
 
-### 23.2. Logout và thu hồi
+### 23.2. Logout and revocation
 
-Server cần invalidate session thật, yêu cầu browser xóa cookie tương ứng với đúng name/scope và trả status/redirect phù hợp. **`Set-Cookie: sid=; Max-Age=0` mà thiếu Path/Domain khớp cookie cũ có thể không xóa đúng cookie**. Cookie có tên `__Host-` cần tuân thủ prefix attributes cả khi xóa.
+The server must actually invalidate the session, instruct the browser to delete the corresponding cookie with the matching name/scope, and return an appropriate status/redirect. **`Set-Cookie: sid=; Max-Age=0` without Path/Domain matching the old cookie may fail to delete the cookie.** Cookies named `__Host-` must satisfy prefix attributes even when deleting.
 
-## 24. Bảng chẩn đoán lỗi cookie/session/state
+## 24. Cookie/session/state troubleshooting table
 
-| Hiện tượng | Nguyên nhân khả dĩ | Kiểm tra |
+| Symptom | Possible Cause | What to Check |
 |---|---|---|
-| Login trả `200/303` nhưng GET tiếp `401` | Cookie không lưu/gửi, SID hết hạn hoặc session store sai | DevTools cookie blocked reason, Set-Cookie, Cookie, TTL |
-| Cookie host app không gửi sang api subdomain | Host-only cookie, Domain không bao phủ | Scope Domain/Path và host request |
-| Cookie Secure không gửi qua HTTP | Policy Secure hoạt động đúng | Dùng HTTPS, không tắt Secure để sửa |
-| HttpOnly không thấy trong document.cookie | Bảo vệ JS access | Không bỏ HttpOnly vì muốn debug |
-| Fetch cross-origin không gửi cookie | Credentials mode, CORS, SameSite, privacy policy | Kiểm tra Network request, browser policy |
-| SameSite=None vẫn không có cookie | Third-party blocking/partitioning hoặc scope/expiry | Phân biệt site và origin |
-| Session lúc hợp lệ lúc `401` | Nhiều instance không chia sẻ session | Shared store, load balancer, session TTL |
-| Logout rồi SID cũ vẫn dùng được | Chỉ xóa browser cookie, chưa revoke server | Invalidate/revocation, test với credential cũ trong lab |
-| Cookie xóa mãi không hết | Tên/Path/Domain khác bản gốc | Xóa cùng scope và đúng prefix rules |
-| Hai tab ghi đè workflow | Thiếu version/precondition | ETag + If-Match, transaction |
-| POST đơn hàng tạo trùng | Cookie xác thực user nhưng không có dedupe | Idempotency key/unique constraints/đối soát |
-| Cart mất khi đổi thiết bị | Guest cart gắn cookie thiết bị | Xem lưu theo user hay anonymous session |
-| CDN hiển thị tài khoản của user khác | Shared cache dùng sai key/policy | Authorization, private/no-store, purge |
-| GET /account trả body cũ | Cache freshness/invalidation/replica | Cache-Control, ETag, Age, cache layers |
-| `502/504` sau payment POST | Gateway timeout, origin có thể đã commit | Query operation trước retry |
-| DNS/TLS lỗi không có status | Lỗi trước HTTP response | Chẩn đoán network/transport |
-| Cookie quá lớn, bị browser bỏ qua | Vượt giới hạn kích thước/số lượng của UA | Giảm data trong cookie; lưu state ở server |
-| Session ID trong URL bị lộ | Credentials truyền sai kênh | Bỏ query SID; reset/revoke session |
-| CORS preflight `204` nhưng POST `401` | Preflight không phải authorization | Kiểm tra actual request credentials/quyền |
+| Login returns `200/303` but next GET is `401` | Cookie not stored/sent, SID expired, or wrong session store | DevTools cookie blocked reason, Set-Cookie, Cookie, TTL |
+| App host cookie not sent to api subdomain | Host-only cookie, Domain does not cover it | Domain/Path scope and request host |
+| Secure cookie not sent over HTTP | Secure policy working properly | Use HTTPS, do not disable Secure to fix |
+| HttpOnly not visible in document.cookie | JS access protection | Do not remove HttpOnly just to debug |
+| Cross-origin fetch does not send cookie | Credentials mode, CORS, SameSite, privacy policy | Inspect Network request, browser policy |
+| SameSite=None still sends no cookie | Third-party blocking/partitioning or scope/expiry | Distinguish site vs origin |
+| Session sometimes valid, sometimes `401` | Multiple instances not sharing sessions | Shared store, load balancer, session TTL |
+| Old SID still works after logout | Only browser cookie cleared, not revoked server-side | Invalidation/revocation, test with old credential in lab |
+| Cookie refuses to delete | Name/Path/Domain differs from original | Delete with matching scope and prefix rules |
+| Two tabs overwrite workflow | Missing version/precondition | ETag + If-Match, transactions |
+| Order POST creates duplicates | Cookie authenticates user but lacks dedupe | Idempotency key/unique constraints/reconciliation |
+| Cart lost when switching devices | Guest cart tied to device cookie | Check if stored by user or anonymous session |
+| CDN shows another user's account | Shared cache using wrong key/policy | Authorization, private/no-store, purge |
+| GET /account returns stale body | Cache freshness/invalidation/replica | Cache-Control, ETag, Age, cache layers |
+| `502/504` after payment POST | Gateway timeout, origin may have committed | Query operation before retrying |
+| DNS/TLS error without status | Error before HTTP response | Diagnose network/transport |
+| Oversized cookie ignored by browser | Exceeds UA size/count limits | Reduce cookie data; store state server-side |
+| Session ID exposed in URL | Credentials sent over wrong channel | Remove query SID; reset/revoke session |
+| CORS preflight `204` but POST `401` | Preflight is not authorization | Check actual request credentials/permissions |
 
-### 24.1. Checklist chẩn đoán theo đúng lớp
+### 24.1. Layer-by-layer diagnostic checklist
 
-1. **URI và method:** host, scheme, path, GET/POST/PATCH, redirect?
-2. **Response tạo cookie:** `Set-Cookie` và status có đúng không? Browser báo bị block vì sao?
+1. **URI and method:** host, scheme, path, GET/POST/PATCH, redirects?
+2. **Cookie-setting response:** are `Set-Cookie` and status right? Why did the browser block it, if at all?
 3. **Cookie attributes:** Domain, Path, Secure, HttpOnly, SameSite, Max-Age/Expires, prefix?
-4. **Request sau:** client thật sự gửi `Cookie` chưa? Tránh in SID thật trong log.
-5. **Nếu cross-origin:** fetch credentials, CORS headers, site context, browser privacy.
-6. **Server validation:** session record còn sống, đúng user, đúng tenant, chưa revoke?
-7. **Authorization:** caller có quyền resource/action, không chỉ có session.
-8. **Multi-instance:** session ở memory local, Redis/DB hay token? Có TTL/eviction?
-9. **Business identity:** cart/workflow/order ID và trạng thái ở nơi nào, có bền không?
-10. **Concurrency:** hai tab hoặc hai thiết bị có cùng version? `If-Match`/transaction?
-11. **Retry:** response có bị mất sau commit không? Có operation ID/key để tra cứu?
-12. **Cache:** response cá nhân có thể vào shared CDN không? `Vary` và policy có đúng?
-13. **Transport:** đã có HTTP status chưa, hay chỉ TLS/DNS/TCP/QUIC exception?
-14. **Bảo mật:** CSRF, XSS, session fixation/rotation, logout revocation, cookie scope?
+4. **Subsequent request:** did the client actually send `Cookie`? Avoid printing real SIDs in logs.
+5. **If cross-origin:** fetch credentials, CORS headers, site context, browser privacy.
+6. **Server validation:** is the session record alive, right user, right tenant, not revoked?
+7. **Authorization:** does the caller have permission for the resource/action, not just a session?
+8. **Multi-instance:** is session in local memory, Redis/DB, or token? Any TTL/eviction?
+9. **Business identity:** where are cart/workflow/order IDs and state stored; are they durable?
+10. **Concurrency:** do two tabs or devices share a version? `If-Match`/transactions?
+11. **Retries:** could the response have been lost after commit? Is there an operation ID/key to look up?
+12. **Caching:** could personal responses enter a shared CDN? Are `Vary` and policies right?
+13. **Transport:** was an HTTP status returned, or only a TLS/DNS/TCP/QUIC exception?
+14. **Security:** CSRF, XSS, session fixation/rotation, logout revocation, cookie scope?
 
-## 25. Bài tập tự kiểm tra
+## 25. Self-check exercises
 
-**Câu 1.** Server có database đơn hàng và ghi access log. HTTP có còn stateless không?
+**Q1.** A server has an orders database and writes access logs. Is HTTP still stateless?
 
-*Đáp án:* Có. HTTP không tự gắn session giữa request; resource/operational state trong server không mâu thuẫn điều đó.
+*Answer:* Yes. HTTP does not automatically tie sessions across requests; resource/operational state on the server does not contradict that.
 
-**Câu 2.** Hai request đến từ cùng IP. Có đủ xác thực rằng cùng user không?
+**Q2.** Two requests come from the same IP. Is that enough to authenticate they are the same user?
 
-*Đáp án:* Không. NAT/proxy/mạng di động khiến IP không phải credential đáng tin.
+*Answer:* No. NAT/proxies/mobile networks make IP an unreliable credential.
 
-**Câu 3.** Vì sao `GET /users/u42` không chứng minh caller là u42?
+**Q3.** Why doesn't `GET /users/u42` prove the caller is u42?
 
-*Đáp án:* URI chọn tài nguyên; server vẫn cần xác thực caller và kiểm tra quyền.
+*Answer:* The URI selects the resource; the server still must authenticate the caller and check permissions.
 
-**Câu 4.** Response `Set-Cookie: sid=abc; Secure; HttpOnly` có nghĩa request sau gửi nguyên chuỗi này không?
+**Q4.** Does `Set-Cookie: sid=abc; Secure; HttpOnly` mean the next request sends that exact string?
 
-*Đáp án:* Không. Request `Cookie` gửi các cặp name/value phù hợp; attributes chỉ điều khiển lưu/gửi.
+*Answer:* No. Request `Cookie` sends eligible name/value pairs; attributes control storage/sending.
 
-**Câu 5.** `HttpOnly` có ngăn browser tự gửi cookie session trong request không?
+**Q5.** Does `HttpOnly` stop the browser from automatically sending the session cookie on requests?
 
-*Đáp án:* Không. Nó chủ yếu ngăn JavaScript đọc cookie qua document.cookie.
+*Answer:* No. It mainly prevents JavaScript from reading the cookie via document.cookie.
 
-**Câu 6.** `Secure` có mã hóa giá trị cookie trên ổ đĩa hoặc bảo vệ tuyệt đối khỏi XSS không?
+**Q6.** Does `Secure` encrypt the cookie value on disk or completely protect against XSS?
 
-*Đáp án:* Không. Secure giới hạn truyền qua kênh bảo mật; dữ liệu lưu và XSS cần biện pháp riêng.
+*Answer:* No. Secure restricts transmission to secure channels; stored data and XSS require separate protections.
 
-**Câu 7.** Cookie không có Domain do `app.example.com` đặt có tự gửi tới `api.example.com` không?
+**Q7.** Is a cookie without Domain set by `app.example.com` automatically sent to `api.example.com`?
 
-*Đáp án:* Không theo host-only scope thông thường.
+*Answer:* No, under standard host-only scope.
 
-**Câu 8.** `SameSite=Lax` có bảo đảm cookie không được gửi theo mọi cross-site GET không?
+**Q8.** Does `SameSite=Lax` guarantee the cookie is never sent on any cross-site GET?
 
-*Đáp án:* Không. Một số top-level navigations an toàn có thể gửi cookie; GET không được thực hiện lệnh ghi.
+*Answer:* No. Certain safe top-level navigations can send the cookie; GET must not perform write commands.
 
-**Câu 9.** Cookie session còn trong browser nhưng session record hết hạn ở server. Server có được cho quyền không?
+**Q9.** A session cookie remains in the browser, but the session record expired on the server. Should the server grant access?
 
-*Đáp án:* Không. Phải xác thực phiên còn sống; sự hiện diện Cookie header không đủ.
+*Answer:* No. It must verify an active session; the mere presence of a Cookie header is insufficient.
 
-**Câu 10.** Khi logout, chỉ xóa browser cookie có đảm bảo một SID cũ đã lộ không thể dùng không?
+**Q10.** On logout, does clearing only the browser cookie guarantee an exposed old SID cannot be used?
 
-*Đáp án:* Không. Server cần invalidate/revoke session hoặc áp dụng cơ chế tương ứng.
+*Answer:* No. The server must invalidate/revoke the session or apply an equivalent mechanism.
 
-**Câu 11.** Cart ID có nên luôn trùng SID không?
+**Q11.** Should cart ID always match SID?
 
-*Đáp án:* Không. Cart là resource nghiệp vụ có vòng đời riêng, có thể tiếp tục tồn tại khi session hết hạn.
+*Answer:* No. A cart is a business resource with its own lifecycle, which may persist after a login session expires.
 
-**Câu 12.** Hai tab cùng session sửa workflow, vì sao cần ETag/If-Match?
+**Q12.** Two tabs in the same session edit a workflow; why is ETag/If-Match needed?
 
-*Đáp án:* Session chỉ nhận diện caller, không chống lost update; precondition bảo vệ version tài nguyên.
+*Answer:* A session only identifies the caller, not preventing lost updates; preconditions protect the resource version.
 
-**Câu 13.** POST thanh toán retry với cùng Cookie có chắc chỉ tạo một giao dịch không?
+**Q13.** Does retrying a payment POST with the same Cookie guarantee creating only one transaction?
 
-*Đáp án:* Không. Cookie không phải idempotency key; cần chống trùng/đối soát theo hợp đồng.
+*Answer:* No. A cookie is not an idempotency key; deduplication/reconciliation per contract is required.
 
-**Câu 14.** Cross-origin fetch có `credentials: "include"` thì cookie chắc chắn gửi bất chấp SameSite/CORS/privacy?
+**Q14.** If a cross-origin fetch uses `credentials: "include"`, is the cookie guaranteed to be sent regardless of SameSite/CORS/privacy?
 
-*Đáp án:* Không. Các điều kiện cookie và browser policy vẫn áp dụng; server cần CORS phù hợp để script đọc response.
+*Answer:* No. Cookie conditions and browser policies still apply; the server also needs appropriate CORS for scripts to read the response.
 
-**Câu 15.** `Access-Control-Allow-Origin: *` có dùng để cho script đọc credentialed response thông thường không?
+**Q15.** Can `Access-Control-Allow-Origin: *` be used to let scripts read credentialed responses normally?
 
-*Đáp án:* Không. CORS với credentials yêu cầu giá trị origin cụ thể và điều kiện liên quan.
+*Answer:* No. Credentialed CORS requires a specific origin value and corresponding conditions.
 
-**Câu 16.** Ứng dụng có nhiều instance, SID hợp lệ trên A nhưng bị `401` ở B. HTTP stateless có cấm Redis session store không?
+**Q16.** An app has multiple instances; an SID works on A but gets `401` on B. Does HTTP statelessness forbid a Redis session store?
 
-*Đáp án:* Không. Shared store giúp mọi instance xác thực SID, không thay ngữ nghĩa request HTTP.
+*Answer:* No. A shared store lets all instances validate SIDs without changing HTTP request semantics.
 
-**Câu 17.** GET /account được CDN cache chung và trả dữ liệu user A cho B. Có thể khắc phục chỉ bằng HttpOnly không?
+**Q17.** GET /account is cached by a shared CDN and serves user A's data to B. Can this be fixed with HttpOnly alone?
 
-*Đáp án:* Không. Đây là lỗi caching/authorization; phải dùng private/no-store và cache policy/key phù hợp.
+*Answer:* No. That is a caching/authorization bug; `private`/`no-store` and proper cache policies/keys must be used.
 
-**Câu 18.** Response `303` có `Set-Cookie`; browser có cần đợi response `200` riêng mới được lưu không?
+**Q18.** A `303` response has `Set-Cookie`; must the browser wait for a separate `200` response before storing it?
 
-*Đáp án:* Không. User agent có thể xử lý Set-Cookie trên response redirect theo cookie policy.
+*Answer:* No. User agents can process Set-Cookie on redirect responses according to cookie policy.
 
-**Câu 19.** HTTP/3 dùng QUIC, có tự nhớ user login trên mọi stream không?
+**Q19.** HTTP/3 uses QUIC; does it automatically remember user login across all streams?
 
-*Đáp án:* Không. Kết nối/stream là transport state; authentication session được ứng dụng xác minh theo request.
+*Answer:* No. Connections/streams are transport state; authentication sessions are verified per request by the application.
 
-**Câu 20.** Client bị TLS certificate error trước response. Có thể nói origin trả `401` không?
+**Q20.** A client hits a TLS certificate error before any response. Can you say the origin returned `401`?
 
-*Đáp án:* Không. Chưa có HTTP response thì không có status để đọc.
+*Answer:* No. Without an HTTP response, there is no status to read.
 
-## 26. Ghi nhớ để áp dụng
+## 26. Key takeaways
 
-**HTTP stateless không đồng nghĩa server không có database hoặc ứng dụng không có session.** Nó có nghĩa HTTP **không tự cung cấp một user session xuyên request**. Cookie/session/token/resource ID cho phép ứng dụng mang ngữ cảnh giữa nhiều request độc lập.
+**HTTP statelessness does not mean the server has no database or the app has no sessions.** It means HTTP **does not automatically provide a cross-request user session**. Cookies/sessions/tokens/resource IDs let applications carry context across independent requests.
 
-**`Set-Cookie`** đi từ server tới user agent; **`Cookie`** đi từ client tới server. Cookie có thể mang preference hoặc **SID nhạy cảm**. Một SID chỉ được tin sau khi xác minh với session store/token validation và kiểm tra quyền. Dùng `Secure`, `HttpOnly`, `SameSite`, host-only/`__Host-`, scope và expiry phù hợp; rotate khi login, thu hồi khi logout. **Cookie không tự mã hóa và không tự bảo vệ khỏi CSRF/XSS**.
+**`Set-Cookie`** travels from server to user agent; **`Cookie`** travels from client to server. Cookies can hold preferences or **sensitive SIDs**. An SID should only be trusted after verification against a session store/token validator and permission checks. Use `Secure`, `HttpOnly`, `SameSite`, host-only/`__Host-`, proper scope, and expiry; rotate on login and revoke on logout. **Cookies do not self-encrypt and do not automatically protect against CSRF/XSS.**
 
-**Session ID, cart ID, workflow ID và order ID là những thứ khác nhau.** State nghiệp vụ cần được lưu, kiểm soát version/transaction/authorization và truy xuất qua resource riêng. Cookie giúp nhận diện user, `If-Match` giúp tránh lost update, còn idempotency key theo hợp đồng giúp tránh retry một operation thành hai lần. Không đặt thao tác ghi sau GET chỉ vì browser có session cookie.
+**Session IDs, cart IDs, workflow IDs, and order IDs are distinct things.** Business state must be stored, protected with versioning/transactions/authorization, and accessed via dedicated resources. Cookies help identify the user, `If-Match` helps prevent lost updates, and contract-defined idempotency keys help prevent retrying one operation twice. Never put write operations behind GET merely because the browser has a session cookie.
 
-Khi phân tích lỗi, kiểm tra **URL + method + Set-Cookie/Cookie + status + headers + body**, cùng cache, redirect, content negotiation, CORS, TLS và request path qua proxy/load balancer. HTTP/1.1–HTTP/3 có cách truyền khác nhau, nhưng **không biến một connection thành phiên người dùng đáng tin**.
+When analyzing failures, inspect **URL + method + Set-Cookie/Cookie + status + headers + body**, along with caching, redirects, content negotiation, CORS, TLS, and the request path through proxies/load balancers. HTTP/1.1–HTTP/3 differ in transport, **but do not turn a connection into a trusted user session**.
 
-### Tài liệu chuẩn và nguồn tham khảo
+### Standards and reference materials
 
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html): method, request-response, status, authentication, conditional requests.
-- [RFC 6265 — HTTP State Management Mechanism](https://www.rfc-editor.org/rfc/rfc6265.html): Cookie/Set-Cookie, scope, expiry, trạng thái qua HTTP.
-- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html): freshness, validation, private/shared caches.
-- [MDN — Using HTTP cookies](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Cookies): các cookie attributes và ví dụ browser.
-- [Fetch Standard — credentials and CORS](https://fetch.spec.whatwg.org/): credentials mode, CORS preflight và cross-origin policies.
-- [OWASP Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): SID, fixation, rotation, timeout và cookie security.
-- [OWASP Cross-Site Request Forgery Prevention](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html): bảo vệ request có cookie khỏi CSRF.
-- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113.html) và [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114.html): các phiên bản truyền HTTP giữ ngữ nghĩa chung.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html): methods, request-response, status, authentication, conditional requests.
+- [RFC 6265 — HTTP State Management Mechanism](https://www.rfc-editor.org/rfc/rfc6265.html): Cookie/Set-Cookie, scope, expiry, state over HTTP.
+- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html): freshness, validation, private/no-store, shared caches.
+- [MDN — Using HTTP cookies](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Cookies): cookie attributes and browser examples.
+- [Fetch Standard — credentials and CORS](https://fetch.spec.whatwg.org/): credentials mode, CORS preflight, and cross-origin policies.
+- [OWASP Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): SIDs, fixation, rotation, timeouts, and cookie security.
+- [OWASP Cross-Site Request Forgery Prevention](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html): protecting cookie-authenticated requests from CSRF.
+- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113.html) and [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114.html): HTTP transport versions preserving common semantics.

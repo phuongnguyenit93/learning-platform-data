@@ -1,52 +1,52 @@
-# Thực hiện Rolling Update dưới tải và đo lỗi khi thay từng lô
+# Executing Rolling Update Under Load and Measuring Errors Across Batch Replacements
 
-## 1. Mục tiêu của bài thực hành
+## 1. Practice Objectives
 
-Trong module **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY**, người học so sánh Recreate, Rolling Update, Blue-Green và Canary theo downtime, tài nguyên và mức rủi ro; thực hành chuyển traffic, kiểm tra sức khỏe, quan sát release, bảo đảm tương thích dữ liệu và rollback trên Kubernetes hoặc cloud.
+In the **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY** module, learners compare Recreate, Rolling Update, Blue-Green, and Canary by downtime, resources, and risk level; practice traffic shifting, health checks, release observability, data compatibility assurance, and rollback on Kubernetes or the cloud.
 
-Bài capstone này yêu cầu triển khai một phiên bản mới của orders-api bằng Rolling Update trong khi hệ thống vẫn nhận tải. Người học phải quan sát từng đợt thay Pod, đo request lỗi và latency, liên hệ biến động với Pod cũ/mới, xác định ảnh hưởng của capacity và quyết định tiếp tục, tạm dừng hoặc rollback.
+This capstone requires deploying a new version of `orders-api` using Rolling Update while the system remains under load. Learners must observe each Pod replacement wave, measure failed requests and latency, correlate fluctuations with old/new Pods, determine capacity impact, and decide whether to proceed, pause, or roll back.
 
-Một lần rollout thành công về mặt Kubernetes chỉ chứng minh Deployment controller đã đạt trạng thái mong muốn. Nó chưa chứng minh người dùng không gặp lỗi. Ví dụ, tất cả Pod mới có thể Ready nhưng database connection pool bị cạn, request p99 tăng, một số tenant gặp lỗi hoặc các kết nối đang mở bị ngắt khi Pod cũ kết thúc.
+A Kubernetes-level rollout success only proves that the Deployment controller reached the desired state. It does not prove users experienced no errors. For example, all new Pods may become Ready while the database connection pool is exhausted, request p99 rises, certain tenants fail, or open connections are dropped when old Pods terminate.
 
-Vì vậy bài thực hành đo đồng thời ba lớp:
+Therefore, this exercise measures three layers simultaneously:
 
-1. **Rollout mechanics:** Pod nào được tạo, Pod nào Ready/Available, Pod nào bị terminate và thời gian mỗi đợt thay thế.
-2. **Service behavior:** request rate, 4xx/5xx, timeout, p95/p99 latency, business success và kết nối đang hoạt động.
-3. **System capacity:** CPU, memory, database connections, queue lag, node capacity và số replica sẵn sàng.
+1. **Rollout mechanics:** which Pod is created, which Pod is Ready/Available, which Pod is terminated, and the duration of each replacement wave.
+2. **Service behavior:** request rate, 4xx/5xx, timeouts, p95/p99 latency, business success, and active connections.
+3. **System capacity:** CPU, memory, database connections, queue lag, node capacity, and available replica count.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Chuẩn bị baseline trước rollout.
-- Tạo tải ổn định và tải tăng đột biến có kiểm soát.
-- Cấu hình maxSurge, maxUnavailable và minReadySeconds theo capacity.
-- Thực hiện Rolling Update trong khi request vẫn chạy.
-- Đo lỗi theo từng đợt Pod replacement.
-- Phân biệt lỗi do startup, readiness, connection draining, dependency và thiếu capacity.
-- Dừng rollout khi vượt guardrail.
-- Rollback Deployment và xác minh service phục hồi.
-- Viết báo cáo dựa trên timestamp, metric và bằng chứng.
+- Prepare a pre-rollout baseline.
+- Generate controlled steady load and burst load.
+- Configure `maxSurge`, `maxUnavailable`, and `minReadySeconds` according to capacity.
+- Execute a Rolling Update while requests remain in flight.
+- Measure errors across each Pod replacement wave.
+- Distinguish errors caused by startup, readiness, connection draining, dependencies, and insufficient capacity.
+- Halt a rollout when guardrails are breached.
+- Roll back a Deployment and verify service recovery.
+- Write a report grounded in timestamps, metrics, and evidence.
 
-## 2. Kịch bản và kiến trúc lab
+## 2. Lab Scenario and Architecture
 
-### 2.1. Dịch vụ mẫu
+### 2.1. Sample Service
 
-Dùng một service HTTP tên orders-api với sáu replica. V1 đang phục vụ request đọc dữ liệu đơn hàng thử nghiệm. V2 có thay đổi nhỏ có thể quan sát được như version header hoặc response metadata; logic nghiệp vụ và database schema vẫn tương thích trong bài lab.
+Use an HTTP service named `orders-api` with six replicas. V1 serves read requests for test order data. V2 introduces a small observable change such as a version header or response metadata; business logic and database schema remain compatible in the lab.
 
-Không dùng dữ liệu khách hàng thật. Endpoint tải nên đọc dữ liệu synthetic hoặc thực hiện một thao tác không tạo giao dịch tài chính hay side effect thật.
+Do not use real customer data. The load endpoint should read synthetic data or perform an operation that creates no financial transactions or real side effects.
 
-Các thành phần:
+Components:
 
-- Kubernetes Deployment orders-api.
-- Service nội bộ phân phối request tới Pod Ready.
-- Image V1 và V2 được pin bằng digest.
-- Startup, readiness và liveness probes.
-- Prometheus hoặc hệ thống metric tương đương.
-- Dashboard theo version/Pod.
-- k6 hoặc load generator tương đương.
-- Database thử nghiệm và một dependency mô phỏng nếu cần.
-- Terminal để quan sát Pod, ReplicaSet, Event và rollout history.
+- Kubernetes Deployment `orders-api`.
+- Internal Service distributing requests to Ready Pods.
+- V1 and V2 images pinned by digest.
+- Startup, readiness, and liveness probes.
+- Prometheus or an equivalent metrics system.
+- Per-version/per-Pod dashboard.
+- k6 or an equivalent load generator.
+- Test database and a simulated dependency if needed.
+- Terminal to observe Pods, ReplicaSets, Events, and rollout history.
 
-### 2.2. Sơ đồ luồng
+### 2.2. Flow Diagram
 
 ~~~mermaid
 flowchart LR
@@ -78,37 +78,37 @@ flowchart LR
     R --> P6
 ~~~
 
-Trong rollout, Service tiếp tục chọn các endpoint Ready. Pod mới chỉ được đưa vào endpoint phục vụ sau khi readiness probe thành công. Pod cũ được loại khỏi traffic khi bị terminate và EndpointSlice cập nhật trạng thái tương ứng.
+During rollout, the Service continues selecting Ready endpoints. A new Pod is only added to serving endpoints after its readiness probe succeeds. An old Pod is removed from traffic when terminated and EndpointSlice updates its state accordingly.
 
-### 2.3. Giả định của bài lab
+### 2.3. Lab Assumptions
 
 - Desired replicas: 6.
-- Mỗi Pod có capacity an toàn đã được đo trước.
-- Node pool có đủ tài nguyên để tạo ít nhất một Pod surge.
-- V1 và V2 đọc/ghi cùng schema tương thích.
-- Load generator ở ngoài Pod được rollout.
-- Dashboard có thể phân biệt request theo version.
-- Không có autoscaler hoặc controller khác tự thay đổi replicas ngoài kịch bản đã định.
+- Each Pod has a pre-measured safe capacity.
+- The node pool has enough resources to schedule at least one surge Pod.
+- V1 and V2 read/write the same compatible schema.
+- The load generator runs outside the Pods being rolled out.
+- Dashboards can distinguish requests by version.
+- No autoscaler or other controller alters replicas outside the defined scenario.
 
-Nếu HPA đang hoạt động, cần ghi nhận cấu hình và quan sát replica count do HPA điều khiển. Để phép thử dễ diễn giải, có thể tạm dùng số replica cố định trong môi trường lab hoặc chủ động đưa HPA vào một kịch bản riêng.
+If HPA is active, record its configuration and observe HPA-driven replica counts. To keep the experiment easy to interpret, either temporarily fix replica count in the lab or explicitly test HPA in a separate scenario.
 
-## 3. An toàn trước khi bắt đầu
+## 3. Safety Before Starting
 
-Chỉ chạy bài thực hành trên cluster và endpoint thử nghiệm mà người học được phép kiểm soát. Không tạo tải lớn lên production hoặc dịch vụ bên ngoài không thuộc phạm vi.
+Run this exercise only on test clusters and endpoints you are authorized to control. Never generate heavy load against production or out-of-scope external services.
 
-Trước khi chạy:
+Before running:
 
-- Xác nhận namespace và context Kubernetes đúng.
-- Xác nhận image registry là registry thử nghiệm.
-- Xác nhận database chỉ chứa dữ liệu lab.
-- Xác nhận load generator có giới hạn request rate.
-- Đặt ngưỡng dừng khi error rate hoặc latency vượt mức.
-- Kiểm tra quota và capacity của node.
-- Lưu manifest V1 và digest V1 để rollback.
-- Không chạy migration destructive trong bài này.
-- Không dùng endpoint tạo payment, gửi email hoặc webhook thật.
+- Confirm the Kubernetes context and namespace are correct.
+- Confirm the image registry is a test registry.
+- Confirm the database contains only lab data.
+- Confirm the load generator enforces a request rate limit.
+- Set stop thresholds when error rate or latency exceeds limits.
+- Check node quotas and capacity.
+- Save the V1 manifest and V1 digest for rollback.
+- Do not run destructive migrations in this exercise.
+- Do not hit endpoints that create real payments, send emails, or trigger webhooks.
 
-Các lệnh kiểm tra context:
+Context inspection commands:
 
 ~~~bash
 kubectl config current-context
@@ -118,131 +118,131 @@ kubectl get deployment orders-api -n production
 kubectl get pods -n production -l app=orders-api -o wide
 ~~~
 
-Nếu namespace trong lab không phải production, thay giá trị production trong các lệnh bằng namespace được cấp. Không chạy lệnh cho tới khi đã xác minh context và namespace.
+If your lab namespace is not `production`, replace `production` in the commands with your assigned namespace. Do not run commands until context and namespace are verified.
 
-## 4. Hiểu batch trong Rolling Update
+## 4. Understanding Batches in Rolling Update
 
-### 4.1. maxSurge và maxUnavailable
+### 4.1. maxSurge and maxUnavailable
 
-Với desired replicas là N:
+For desired replicas N:
 
-- maxSurge là số Pod vượt quá N mà Deployment có thể tạo trong rollout.
-- maxUnavailable là số Pod Available có thể thiếu so với N trong rollout.
-- minReadySeconds là thời gian Pod phải giữ trạng thái Ready liên tục trước khi được Deployment tính Available.
+- `maxSurge` is the number of Pods above N that the Deployment may create during rollout.
+- `maxUnavailable` is the number of Available Pods allowed to be missing below N during rollout.
+- `minReadySeconds` is how long a Pod must stay continuously Ready before the Deployment counts it as Available.
 
-Ví dụ N=6, maxSurge=1, maxUnavailable=0:
+Example with N=6, maxSurge=1, maxUnavailable=0:
 
-- Deployment tạo tối đa một Pod mới vượt desired replicas.
-- Pod mới phải qua readiness và giữ Ready đủ minReadySeconds.
-- Sau khi Pod mới Available, Deployment có thể terminate một Pod cũ.
-- Quá trình lặp lại cho tới khi tất cả Pod chạy image mới.
+- The Deployment creates at most one new Pod above desired replicas.
+- The new Pod must pass readiness and remain Ready for `minReadySeconds`.
+- Once the new Pod is Available, the Deployment can terminate one old Pod.
+- This repeats until all Pods run the new image.
 
-Trong bài này, một đợt thay thế một Pod được xem là một batch/wave. Nếu maxSurge=2, một wave có thể có tối đa hai Pod mới được tạo thêm cùng lúc; số request và lỗi trong wave đó cần được phân tích theo cả hai Pod.
+In this exercise, replacing one Pod per round is treated as one batch/wave. If `maxSurge=2`, a wave may have up to two new Pods created concurrently; requests and errors in that wave must be analyzed across both Pods.
 
-### 4.2. Batch size không phải tỷ lệ traffic
+### 4.2. Batch Size Is Not Traffic Percentage
 
-maxSurge=1 không có nghĩa candidate nhận 1% traffic. Nó chỉ giới hạn số Pod vượt desired replicas trong quá trình rollout. Traffic phụ thuộc số endpoint Ready, request distribution, connection reuse, session affinity và hành vi của load balancer.
+`maxSurge=1` does not mean the candidate receives 1% of traffic. It only caps how many Pods exceed desired replicas during rollout. Traffic depends on Ready endpoint count, request distribution, connection reuse, session affinity, and load balancer behavior.
 
-### 4.3. Tại sao chọn một Pod mỗi wave?
+### 4.3. Why Choose One Pod per Wave?
 
-Một Pod mỗi wave giúp quan sát rõ:
+One Pod per wave provides clear visibility into:
 
-- Thời điểm Pod mới được schedule.
-- Thời gian image pull và startup.
-- Thời điểm readiness thành công.
-- Thời điểm Pod trở thành Available.
-- Thời điểm Pod cũ bắt đầu terminate.
-- Error/latency trong cửa sổ đó.
+- When the new Pod is scheduled.
+- Image pull and startup duration.
+- When readiness succeeds.
+- When the Pod becomes Available.
+- When the old Pod starts terminating.
+- Errors/latency during that exact window.
 
-Đổi lại, rollout có thể kéo dài hơn so với thay nhiều Pod song song. Với bài capstone, khả năng phân tích từng wave quan trọng hơn tốc độ hoàn tất.
+In exchange, the rollout may take longer than replacing multiple Pods in parallel. For this capstone, being able to analyze each wave matters more than completion speed.
 
-### 4.4. Native Deployment không tự đánh giá business metric
+### 4.4. Native Deployment Does Not Evaluate Business Metrics
 
-Kubernetes Deployment controller dùng readiness, availability và tiến độ rollout để điều phối Pod. Nó không tự biết p99 latency, payment success hay error budget của ứng dụng.
+The Kubernetes Deployment controller uses readiness, availability, and rollout progress to orchestrate Pods. It does not natively understand p99 latency, payment success, or application error budgets.
 
-minReadySeconds chỉ yêu cầu Pod giữ Ready liên tục trong một khoảng thời gian; nó không thay thế một metric gate tùy chỉnh. Muốn dừng theo Prometheus/business metric cần người vận hành, automation bên ngoài hoặc progressive delivery controller có analysis step.
+`minReadySeconds` only requires a Pod to stay continuously Ready for a period; it does not replace a custom metric gate. Halting on Prometheus/business metrics requires an operator, external automation, or a progressive delivery controller with an analysis step.
 
-## 5. Capacity planning trước rollout
+## 5. Pre-Rollout Capacity Planning
 
-### 5.1. Tính capacity tối thiểu
+### 5.1. Calculating Minimum Capacity
 
-Giả sử:
+Assume:
 
-- N là số replica mong muốn.
-- U là số replica có thể unavailable.
-- C là throughput an toàn của một Pod.
-- R là peak request rate.
-- H là headroom cần giữ.
+- N is desired replicas.
+- U is replicas allowed to be unavailable.
+- C is safe throughput per Pod.
+- R is peak request rate.
+- H is required headroom.
 
-Capacity khả dụng sơ bộ:
+Approximate available capacity:
 
 ~~~text
 available_capacity = (N - U) × C
 required_capacity = R / (1 - H)
 ~~~
 
-Điều kiện an toàn:
+Safety condition:
 
 ~~~text
 available_capacity >= required_capacity
 ~~~
 
-Đây là mô hình gần đúng. Request có độ phức tạp khác nhau, Pod không luôn có throughput đồng nhất và dependency có thể trở thành bottleneck trước CPU.
+This is an approximate model. Requests vary in complexity, Pods do not always have uniform throughput, and dependencies may bottleneck before CPU.
 
-### 5.2. Ví dụ tính capacity
+### 5.2. Capacity Calculation Example
 
-Giả sử:
+Assume:
 
-- 6 Pod.
-- Một Pod xử lý an toàn 40 request/giây trong SLO.
-- Peak traffic 180 request/giây.
-- Cần giữ 20% headroom.
+- 6 Pods.
+- One Pod safely handles 40 requests/second within SLO.
+- Peak traffic is 180 requests/second.
+- 20% headroom must be maintained.
 
-Capacity mục tiêu:
+Target capacity:
 
 ~~~text
 required_capacity = 180 / (1 - 0.20) = 225 rps
 ~~~
 
-Nếu cho phép một Pod unavailable:
+If one Pod is allowed to be unavailable:
 
 ~~~text
 available_capacity = (6 - 1) × 40 = 200 rps
 ~~~
 
-200 rps thấp hơn mục tiêu 225 rps. Vì vậy cấu hình maxUnavailable=0 phù hợp hơn cho kịch bản này, với điều kiện cluster có thể cấp thêm một Pod surge.
+200 rps is below the 225 rps target. Thus `maxUnavailable=0` fits this scenario better, provided the cluster can accommodate one surge Pod.
 
-### 5.3. Tài nguyên cho surge
+### 5.3. Surge Resources
 
-Với 6 replica và maxSurge=1, cluster cần đủ CPU/memory để chạy tạm thời ít nhất 7 Pod. Cần tính thêm:
+With 6 replicas and `maxSurge=1`, the cluster needs enough CPU/memory to temporarily run at least 7 Pods. Also account for:
 
-- Pod cũ đang Terminating nhưng process chưa thoát.
-- Image pull và unpack.
-- Init container.
-- Sidecar.
+- Old Pods in Terminating state whose processes have not exited yet.
+- Image pull and unpack.
+- Init containers.
+- Sidecars.
 - DaemonSet overhead.
-- Node allocatable sau system reservation.
-- Pod affinity/anti-affinity và topology spread.
-- PVC attach hoặc quota network/IP.
+- Node allocatable after system reservations.
+- Pod affinity/anti-affinity and topology spread.
+- PVC attachments or network/IP quotas.
 
-Nếu Pod mới Pending vì thiếu tài nguyên, maxUnavailable=0 giữ Pod cũ phục vụ nhưng rollout không tiến triển. Đó là một trạng thái an toàn hơn việc xóa Pod cũ trước khi Pod mới sẵn sàng, nhưng vẫn cần giải quyết capacity.
+If the new Pod stays Pending due to insufficient resources, `maxUnavailable=0` keeps old Pods serving, though the rollout stalls. That is safer than deleting old Pods before new Pods are ready, yet capacity must still be resolved.
 
-### 5.4. Database connection budget
+### 5.4. Database Connection Budget
 
-Nếu mỗi Pod có pool tối đa 20 connection:
+If each Pod has a max pool of 20 connections:
 
 ~~~text
-6 Pod × 20 = 120 connections
-7 Pod × 20 = 140 connections
+6 Pods × 20 = 120 connections
+7 Pods × 20 = 140 connections
 ~~~
 
-Trong surge, database có thể nhận thêm connection. Nếu database chỉ còn headroom 10 connection, việc tăng một Pod có thể làm cạn pool dù CPU của Kubernetes vẫn thấp.
+During surge, the database may receive additional connections. If the database only has 10 connections of headroom left, adding one Pod can exhaust the pool even when Kubernetes CPU remains low.
 
-Giảm pool size, dùng connection proxy hoặc điều chỉnh surge theo database capacity. Không chỉ nhìn CPU để kết luận cluster còn đủ tài nguyên.
+Reduce pool size, use a connection proxy, or tune surge to match database capacity. Never look at CPU alone to conclude the cluster has enough resources.
 
-## 6. Cấu hình Deployment cho V1
+## 6. Deployment Configuration for V1
 
-Manifest sau minh họa sáu replica, thay một Pod mỗi wave, giữ đủ số Pod Available và có thời gian kiểm tra ổn định ngắn trước khi Pod được tính Available.
+The following manifest illustrates six replicas, replacing one Pod per wave, keeping all replicas Available, and adding a short stability check before counting a Pod as Available.
 
 ~~~yaml
 apiVersion: apps/v1
@@ -311,40 +311,40 @@ spec:
               memory: 512Mi
 ~~~
 
-Thay digest giả bằng digest thật của image đã được build và scan trong lab. Không dùng mutable tag latest cho phép đo có thể tái lập.
+Replace the placeholder digest with the actual digest built and scanned in the lab. Do not use a mutable `latest` tag for reproducible measurements.
 
-### 6.1. Ý nghĩa của các probe
+### 6.1. Probe Semantics
 
-- Startup probe cho ứng dụng thời gian khởi động. Trong khi startup probe chưa thành công, liveness và readiness chưa được dùng để đánh giá container theo cách thông thường.
-- Readiness probe quyết định Pod có đủ điều kiện nhận traffic qua Service hay không.
-- Liveness probe phát hiện process không còn hoạt động đúng và có thể khiến kubelet restart container.
+- Startup probe gives the application time to initialize. While startup probe has not succeeded, liveness and readiness do not evaluate the container normally.
+- Readiness probe determines whether the Pod is eligible to receive Service traffic.
+- Liveness probe detects a wedged process and may trigger kubelet to restart the container.
 
-Readiness không nên chỉ kiểm tra process tồn tại. Nó phải phản ánh khả năng phục vụ request theo contract đã chọn. Tuy nhiên, nếu readiness kiểm tra một dependency tạm thời bị lỗi và tất cả Pod cùng fail readiness, toàn bộ service có thể bị loại khỏi endpoint. Cần thiết kế dependency check có chủ đích.
+Readiness should not merely check that the process exists. It should reflect request-serving capability per the chosen contract. However, if readiness checks a transiently failing dependency and all Pods fail readiness together, the entire service can be pulled from endpoints. Design dependency checks deliberately.
 
-Không đưa mọi dependency check vào liveness. Database chậm không nhất thiết có nghĩa process cần restart; restart hàng loạt có thể làm sự cố nặng hơn.
+Do not put every dependency check into liveness. A slow database does not necessarily mean the process needs a restart; mass restarts can worsen an outage.
 
-### 6.2. Graceful termination
+### 6.2. Graceful Termination
 
-Khi Pod cũ bị thay:
+When an old Pod is replaced:
 
-1. Pod được đánh dấu Terminating.
-2. EndpointSlice và data plane cập nhật trạng thái endpoint.
-3. preStop hook chạy.
-4. Container nhận tín hiệu kết thúc theo lifecycle.
-5. Ứng dụng ngừng nhận request mới và drain request/connection đang chạy.
-6. Container phải kết thúc trước terminationGracePeriodSeconds.
+1. Pod is marked `Terminating`.
+2. EndpointSlice and the data plane update endpoint state.
+3. `preStop` hook executes.
+4. Container receives the termination signal per lifecycle.
+5. Application stops accepting new requests and drains in-flight requests/connections.
+6. Container must exit before `terminationGracePeriodSeconds`.
 
-Ví dụ preStop sleep 10 giây chỉ là khoảng đệm cho propagation; nó không tự triển khai graceful shutdown. Ứng dụng phải xử lý SIGTERM, ngừng accept request mới và chờ request đang chạy trong giới hạn grace period.
+For example, a 10-second `preStop` sleep is only a propagation buffer; it does not implement graceful shutdown by itself. The application must handle `SIGTERM`, stop accepting new requests, and wait for in-flight requests within the grace period.
 
-Thời gian drain cần phù hợp với timeout của gateway, load balancer và client. Nếu request có thể chạy 60 giây nhưng grace period chỉ 15 giây, request dài vẫn có thể bị ngắt.
+Drain duration must align with gateway, load balancer, and client timeouts. If a request can run for 60 seconds while the grace period is only 15 seconds, long requests can still be severed.
 
-### 6.3. PodDisruptionBudget không thay thế RollingUpdate settings
+### 6.3. PodDisruptionBudget Does Not Replace RollingUpdate Settings
 
-PDB chủ yếu giới hạn voluntary disruptions thông qua eviction API, ví dụ drain node. PDB không thay thế maxUnavailable/maxSurge của Deployment controller trong rolling update. Cần cấu hình rollout strategy đúng với capacity; không dựa vào PDB để bảo đảm rollout luôn giữ đủ replica.
+A PDB primarily limits voluntary disruptions via the eviction API, such as node drains. A PDB does not replace `maxUnavailable`/`maxSurge` on the Deployment controller during a rolling update. Configure the rollout strategy to fit capacity; do not rely on a PDB to guarantee enough replicas stay up during rollout.
 
-## 7. Service và endpoint routing
+## 7. Service and Endpoint Routing
 
-Service cần chọn đúng Pod bằng label ổn định, ví dụ app=orders-api. Không đưa version vào selector nếu mục tiêu là Service tiếp tục phục vụ cả Pod V1 và V2 trong cùng Rolling Update.
+The Service must select Pods via a stable label, such as `app=orders-api`. Do not put `version` in the Service selector if the goal is for the Service to serve both V1 and V2 Pods during the same Rolling Update.
 
 ~~~yaml
 apiVersion: v1
@@ -362,31 +362,31 @@ spec:
       targetPort: http
 ~~~
 
-Version label được giữ trên Pod để metric và log có thể phân biệt V1/V2. Selector Service chỉ dùng label app chung.
+Keep the version label on Pods so metrics and logs can distinguish V1/V2. The Service selector uses only the common `app` label.
 
-Kiểm tra EndpointSlice để xác minh endpoint Ready:
+Inspect EndpointSlice to verify Ready endpoints:
 
 ~~~bash
 kubectl get endpointslice -n production -l kubernetes.io/service-name=orders-api -o wide
 ~~~
 
-Không chỉ kiểm tra Pod Ready; cần xác minh endpoint thực sự được publish và gateway/load balancer có thể kết nối tới Pod.
+Do not only check Pod Ready; verify that endpoints are actually published and the gateway/load balancer can connect to the Pods.
 
-## 8. Chuẩn bị quan sát và dữ liệu đo
+## 8. Preparing Observability and Measurement Data
 
-### 8.1. Metric ứng dụng
+### 8.1. Application Metrics
 
-Ứng dụng nên xuất metric có thể phân biệt version:
+The application should expose version-distinguishable metrics:
 
-- Tổng request theo service, version và status code.
-- Request duration histogram theo service/version.
-- Request in-flight hoặc active connections nếu có.
+- Total requests by service, version, and status code.
+- Request duration histogram by service/version.
+- In-flight requests or active connections if available.
 - Business operation success/failure.
-- Dependency request duration/error.
+- Dependency request duration/errors.
 - Database connection pool active/idle/wait.
-- Graceful shutdown và request drain duration.
+- Graceful shutdown and request drain duration.
 
-Tên metric có thể khác nhau theo framework. Ví dụ dùng các tên khái niệm:
+Metric names vary by framework. Use conceptual names as examples:
 
 ~~~text
 http_server_requests_total{service,version,status}
@@ -395,64 +395,64 @@ orders_operation_total{service,version,result}
 db_pool_connections{service,version,state}
 ~~~
 
-Không gắn user ID, order ID hoặc request ID làm metric label vì cardinality có thể tăng rất lớn. Dùng trace/log có quyền truy cập phù hợp cho phân tích từng request.
+Do not attach `user_id`, `order_id`, or `request_id` as metric labels because cardinality can explode. Use properly access-controlled traces/logs for per-request analysis.
 
-### 8.2. Metric Kubernetes
+### 8.2. Kubernetes Metrics
 
-Theo dõi:
+Monitor:
 
 - Desired/updated/ready/available replicas.
-- Pod Pending, ContainerCreating, Running, Terminating.
-- Restart count.
-- Probe failure.
-- CPU/memory usage và throttling.
-- Node allocatable/available.
-- Pod scheduling failure.
+- Pod Pending, ContainerCreating, Running, Terminating states.
+- Restart counts.
+- Probe failures.
+- CPU/memory usage and throttling.
+- Node allocatable/available resources.
+- Pod scheduling failures.
 - EndpointSlice ready/not-ready endpoints.
 - Deployment rollout progress.
 
-### 8.3. Metric dependency
+### 8.3. Dependency Metrics
 
-Theo dõi database và dependency:
+Monitor databases and dependencies:
 
 - Active/max connections.
-- Connection acquisition wait.
+- Connection acquisition wait time.
 - Query p95/p99.
-- Lock wait/deadlock.
-- Replication lag nếu có.
+- Lock waits/deadlocks.
+- Replication lag if applicable.
 - Queue age/consumer lag.
-- Downstream error/timeout.
-- Rate limit hoặc throttling.
+- Downstream errors/timeouts.
+- Rate limiting or throttling.
 
-Một rollout có thể không làm CPU tăng nhưng làm database connection count vượt ngưỡng. Metric cần đủ rộng để thấy bottleneck.
+A rollout might not raise CPU yet push database connection counts over threshold. Metrics must be broad enough to catch bottlenecks.
 
-### 8.4. Timestamp và correlation
+### 8.4. Timestamps and Correlation
 
-Tất cả mốc thời gian trong báo cáo nên dùng UTC hoặc ghi rõ timezone. Mỗi wave cần ghi:
+All timestamps in the report should use UTC or explicitly state the timezone. For each wave, record:
 
 - Release ID.
 - Image digest/version.
 - Deployment revision.
-- Pod name cũ và mới.
+- Old and new Pod names.
 - Wave number.
-- Thời điểm Pod mới được tạo.
-- Startup complete.
+- Timestamp when the new Pod was created.
+- Startup completion.
 - Readiness success.
 - Available transition.
 - Old Pod termination start/end.
-- Request error/latency trong cùng cửa sổ.
+- Request errors/latency in the same window.
 
-## 9. Load generator với k6
+## 9. Load Generator with k6
 
-### 9.1. Chọn endpoint an toàn
+### 9.1. Choosing a Safe Endpoint
 
-Tạo hoặc chọn endpoint chỉ đọc trong lab, ví dụ /api/rollout-check. Endpoint nên trả status, version và một kết quả kiểm tra nhẹ, không tạo order hoặc side effect thật.
+Create or select a read-only lab endpoint, such as `/api/rollout-check`. The endpoint should return status, version, and a lightweight check result without creating real orders or side effects.
 
-Nếu ứng dụng không có endpoint này, dùng một GET route thử nghiệm tương đương. Không dùng /livez làm endpoint đo business vì nó không đại diện cho luồng người dùng.
+If the application lacks this endpoint, use an equivalent test GET route. Do not use `/livez` as a business measurement endpoint because it does not represent user flows.
 
-### 9.2. Script k6 constant-arrival-rate
+### 9.2. k6 `constant-arrival-rate` Script
 
-Script sau tạo tải theo request rate cố định. Thay BASE_URL bằng URL của service lab có thể truy cập từ load generator.
+The following script generates load at a fixed request rate. Replace `BASE_URL` with the lab service URL reachable from the load generator.
 
 ~~~javascript
 import http from 'k6/http';
@@ -496,11 +496,11 @@ export default function () {
 }
 ~~~
 
-### 9.3. Chọn request rate
+### 9.3. Choosing Request Rate
 
-Không bắt đầu bằng tải tối đa. Chạy baseline ở khoảng 60–70% throughput an toàn đã đo được, sau đó mới tăng tải trong một kịch bản riêng.
+Do not start at maximum load. Run baseline at about 60–70% of measured safe throughput, then increase load in a separate scenario.
 
-Các biến môi trường ví dụ:
+Example environment variables:
 
 ~~~bash
 BASE_URL=http://orders-api.production.svc.cluster.local
@@ -508,94 +508,94 @@ RATE=50
 DURATION=20m
 ~~~
 
-Trên Windows PowerShell, có thể đặt biến môi trường theo cú pháp của PowerShell hoặc truyền qua file cấu hình k6. Đảm bảo load generator chạy ở nơi có DNS/network tới service.
+On Windows PowerShell, set environment variables using PowerShell syntax or pass them via a k6 config file. Ensure the load generator runs where DNS/network reachability to the service exists.
 
-### 9.4. Kiểm tra load generator
+### 9.4. Verifying the Load Generator
 
-Nếu k6 báo dropped_iterations hoặc phải tăng VU liên tục, load generator có thể không tạo được request rate mong muốn. Khi đó phép đo không còn đại diện cho arrival rate đã định.
+If k6 reports `dropped_iterations` or has to continuously scale up VUs, the load generator may be unable to sustain the desired request rate. Measurements then no longer represent the planned arrival rate.
 
-Ghi lại:
+Record:
 
 - Configured rate.
 - Actual iterations/request rate.
 - Dropped iterations.
 - VU usage.
 - Generator CPU/network.
-- Error và duration từ client.
+- Client-observed errors and durations.
 
-Không quy lỗi do load generator cho service.
+Never attribute load generator failures to the service.
 
-### 9.5. Phân biệt loại lỗi
+### 9.5. Distinguishing Error Types
 
-Trong lab, có thể phân loại:
+In the lab, classify:
 
-- 5xx: lỗi server.
-- Timeout: request không hoàn tất trong deadline.
+- 5xx: server errors.
+- Timeout: request did not complete within deadline.
 - 429: throttling/rate limit.
-- 4xx nghiệp vụ: cần xác định là expected hay regression.
-- Connection reset/refused: có thể liên quan Pod termination, endpoint propagation hoặc network.
-- Dropped iteration: generator không gửi được tải theo kế hoạch.
+- Business 4xx: determine whether expected or regression.
+- Connection reset/refused: may relate to Pod termination, endpoint propagation, or network.
+- Dropped iteration: generator failed to send scheduled load.
 
-Không gộp mọi 4xx thành server failure nếu endpoint có thể trả 4xx hợp lệ. Đặt rule đánh giá trước khi chạy.
+Do not lump all 4xx responses into server failures if the endpoint can legitimately return 4xx. Set evaluation rules before running.
 
-## 10. Định nghĩa SLO và guardrail cho bài lab
+## 10. Defining SLOs and Guardrails for the Lab
 
-Ví dụ ngưỡng lab:
+Illustrative lab thresholds:
 
-| Chỉ số | Guardrail minh họa | Hành động khi vượt |
+| Metric | Illustrative Guardrail | Action on Breach |
 |---|---:|---|
-| HTTP 5xx ratio | dưới 1% trong cửa sổ 1 phút | Pause rollout và điều tra |
-| Timeout ratio | dưới 0,5% | Kiểm tra drain/dependency |
-| p95 latency | dưới 300 ms | Không tiếp tục wave |
-| p99 latency | dưới 800 ms | Kiểm tra tail latency |
-| Available replicas | không thấp hơn 6 | Dừng rollout, kiểm tra readiness |
-| Database connections | dưới 80% giới hạn | Giảm surge/pool hoặc tải |
-| Restart count | không tăng bất thường | Kiểm tra probe và crash |
-| Queue age | dưới SLA lab | Kiểm tra dependency/consumer |
+| HTTP 5xx ratio | under 1% in a 1-minute window | Pause rollout and investigate |
+| Timeout ratio | under 0.5% | Check drain/dependencies |
+| p95 latency | under 300 ms | Do not proceed to next wave |
+| p99 latency | under 800 ms | Inspect tail latency |
+| Available replicas | not below 6 | Stop rollout, check readiness |
+| Database connections | under 80% of limit | Reduce surge/pool or load |
+| Restart count | no abnormal increase | Check probes and crashes |
+| Queue age | within lab SLA | Check dependencies/consumers |
 
-Đây là ngưỡng ví dụ, không phải SLO phổ quát. Điều chỉnh theo baseline, workload và service objective. Cần có hard stop cho lỗi dữ liệu, authorization hoặc business correctness ngay cả khi error rate tổng thấp.
+These are sample thresholds, not universal SLOs. Calibrate to baseline, workload, and service objectives. Maintain a hard stop for data, authorization, or business correctness failures even when overall error rate is low.
 
-### 10.1. Error ratio
+### 10.1. Error Ratio
 
-Công thức:
+Formula:
 
 ~~~text
 error_ratio =
   failed_requests / total_requests
 ~~~
 
-Tỷ lệ lỗi theo wave:
+Per-wave error ratio:
 
 ~~~text
 wave_error_ratio =
   failed_requests_during_wave / total_requests_during_wave
 ~~~
 
-Delta so với baseline:
+Delta vs. baseline:
 
 ~~~text
 error_delta = wave_error_ratio - baseline_error_ratio
 ~~~
 
-So sánh cả tỷ lệ tuyệt đối và chênh lệch. Nếu baseline đã có 0,8% lỗi và wave có 0,9%, delta nhỏ nhưng service có thể vẫn sát SLO. Nếu baseline 0,01% và wave 0,5%, delta lớn dù chưa vượt ngưỡng 1%.
+Compare both absolute ratio and delta. If baseline already has 0.8% errors and the wave has 0.9%, the delta is small yet the service remains close to SLO. If baseline is 0.01% and the wave is 0.5%, the delta is large even before hitting a 1% cap.
 
-### 10.2. Cửa sổ đo
+### 10.2. Measurement Windows
 
-Đặt trước các cửa sổ:
+Pre-define windows:
 
-- Warm-up: ổn định load generator và cache.
-- Baseline: đo trước rollout.
-- Per-wave: ghi thời điểm thay Pod và đo quanh từng wave.
-- Post-rollout: đo sau khi tất cả Pod mới Available.
-- Recovery: đo sau pause/rollback nếu có.
+- Warm-up: stabilize load generator and caches.
+- Baseline: measure before rollout.
+- Per-wave: record Pod replacement timestamps and measure around each wave.
+- Post-rollout: measure after all new Pods become Available.
+- Recovery: measure after pause/rollback if triggered.
 
-Không thay đổi request rate giữa baseline và rollout mà không ghi rõ. Nếu cần thử burst, chạy thành một phase riêng để so sánh công bằng.
+Do not alter request rate between baseline and rollout without explicitly documenting it. If testing bursts, run them as a separate phase for fair comparison.
 
-## 11. Truy vấn Prometheus mẫu
+## 11. Sample Prometheus Queries
 
-Các tên metric bên dưới là ví dụ. Điều chỉnh label và tên metric theo instrumentation của service.
+Metric names below are examples. Adjust labels and metric names to match your service instrumentation.
 
-### 11.1. Tỷ lệ 5xx toàn service
+### 11.1. Service-Wide 5xx Ratio
 
 ~~~promql
 sum(rate(http_server_requests_total{service="orders-api",status=~"5.."}[1m]))
@@ -603,7 +603,7 @@ sum(rate(http_server_requests_total{service="orders-api",status=~"5.."}[1m]))
 clamp_min(sum(rate(http_server_requests_total{service="orders-api"}[1m])), 1)
 ~~~
 
-### 11.2. Tỷ lệ 5xx theo version
+### 11.2. Per-Version 5xx Ratio
 
 ~~~promql
 sum by (version) (
@@ -618,7 +618,7 @@ clamp_min(
 )
 ~~~
 
-### 11.3. p95 latency theo version
+### 11.3. Per-Version p95 Latency
 
 ~~~promql
 histogram_quantile(
@@ -629,7 +629,7 @@ histogram_quantile(
 )
 ~~~
 
-### 11.4. p99 latency toàn service
+### 11.4. Service-Wide p99 Latency
 
 ~~~promql
 histogram_quantile(
@@ -640,7 +640,7 @@ histogram_quantile(
 )
 ~~~
 
-### 11.5. Container restart
+### 11.5. Container Restarts
 
 ~~~promql
 sum by (pod) (
@@ -651,7 +651,7 @@ sum by (pod) (
 )
 ~~~
 
-### 11.6. Số Pod Ready
+### 11.6. Ready Pod Count
 
 ~~~promql
 sum(
@@ -663,11 +663,11 @@ sum(
 )
 ~~~
 
-Metric Kubernetes có thể có label khác tùy kube-state-metrics version và scrape configuration. Xác minh query trả đúng tập Pod của Deployment trước khi dùng làm gate.
+Kubernetes metrics may use different labels depending on kube-state-metrics version and scrape configuration. Verify queries return the exact Pod set of the Deployment before using them as gates.
 
-## 12. Thực hiện baseline trước rollout
+## 12. Executing Pre-Rollout Baseline
 
-### 12.1. Xác minh V1 ổn định
+### 12.1. Verifying V1 Stability
 
 ~~~bash
 kubectl get deployment orders-api -n production
@@ -676,23 +676,23 @@ kubectl get pods -n production -l app=orders-api -L app.kubernetes.io/version
 kubectl get endpointslice -n production -l kubernetes.io/service-name=orders-api
 ~~~
 
-Xác nhận đủ sáu Pod Ready/Available và endpoint list có đủ backend. Kiểm tra không có Pod restart bất thường.
+Confirm all six Pods are Ready/Available and the endpoint list contains all backends. Verify no abnormal Pod restarts.
 
-### 12.2. Chạy load baseline
+### 12.2. Running Baseline Load
 
-1. Bắt đầu k6 ở request rate đã chọn.
-2. Warm-up trong khoảng 2 phút.
-3. Đo baseline liên tục ít nhất 10 phút.
-4. Lưu error ratio, p95/p99 và throughput.
-5. Lưu CPU/memory, DB connections và queue lag.
-6. Ghi cấu hình k6 và thời điểm bắt đầu/kết thúc.
-7. Xác nhận dropped_iterations bằng 0.
+1. Start k6 at the chosen request rate.
+2. Warm up for about 2 minutes.
+3. Measure baseline continuously for at least 10 minutes.
+4. Save error ratio, p95/p99, and throughput.
+5. Save CPU/memory, DB connections, and queue lag.
+6. Record k6 config and start/end times.
+7. Confirm `dropped_iterations` equals 0.
 
-Nếu baseline đã vượt guardrail, không bắt đầu rollout. Điều tra tải, dependency hoặc cấu hình trước.
+If baseline already breaches guardrails, do not start the rollout. Investigate load, dependencies, or configuration first.
 
-### 12.3. Baseline report
+### 12.3. Baseline Report
 
-| Metric | Baseline value | Guardrail | Pass/Fail |
+| Metric | Baseline Value | Guardrail | Pass/Fail |
 |---|---:|---:|---|
 | Request rate |  |  |  |
 | 5xx ratio |  |  |  |
@@ -704,9 +704,9 @@ Nếu baseline đã vượt guardrail, không bắt đầu rollout. Điều tra 
 | Queue age |  |  |  |
 | Dropped iterations |  | 0 |  |
 
-## 13. Triển khai V2 bằng Rolling Update
+## 13. Deploying V2 with Rolling Update
 
-### 13.1. Lưu lại trạng thái trước thay đổi
+### 13.1. Saving Pre-Change State
 
 ~~~bash
 kubectl get deployment orders-api -n production -o yaml
@@ -714,19 +714,19 @@ kubectl rollout history deployment/orders-api -n production
 kubectl get rs -n production -l app=orders-api
 ~~~
 
-Lưu manifest đã được phê duyệt, V1 image digest và release ID vào release record. Không chỉ dựa vào tag V1 có thể bị thay đổi.
+Save the approved manifest, V1 image digest, and release ID to the release record. Do not rely solely on a mutable V1 tag.
 
-### 13.2. Cập nhật image
+### 13.2. Updating the Image
 
-Dùng manifest V2 đã review và pin bằng digest:
+Apply the reviewed V2 manifest pinned by digest:
 
 ~~~bash
 kubectl apply -f orders-api-v2.yaml
 ~~~
 
-Trong pipeline production, ưu tiên thay đổi qua GitOps hoặc quy trình deploy đã được kiểm soát. Lệnh apply trực tiếp chỉ dùng trong lab được cấp quyền.
+In production pipelines, prefer changes via GitOps or controlled deployment workflows. Direct `apply` commands are only for authorized lab environments.
 
-### 13.3. Theo dõi rollout
+### 13.3. Watching the Rollout
 
 ~~~bash
 kubectl rollout status deployment/orders-api -n production --timeout=10m
@@ -735,48 +735,48 @@ kubectl get rs -n production -l app=orders-api -w
 kubectl get events -n production --sort-by=.lastTimestamp
 ~~~
 
-Đối chiếu Pod mới với ReplicaSet mới. Ghi timestamp từng transition. Không chỉ ghi thời gian tổng từ lúc apply đến khi rollout complete.
+Correlate new Pods with the new ReplicaSet. Record timestamps for every transition. Do not only record total elapsed time from `apply` to rollout completion.
 
-### 13.4. Nhận diện một wave
+### 13.4. Identifying a Wave
 
-Với maxSurge=1 và maxUnavailable=0, một wave điển hình:
+With `maxSurge=1` and `maxUnavailable=0`, a typical wave:
 
-1. Deployment tạo một Pod V2.
-2. Scheduler gán Pod vào node đủ tài nguyên.
-3. Image được pull và container start.
-4. Startup probe thành công.
-5. Readiness probe thành công.
-6. Pod giữ Ready liên tục đủ minReadySeconds.
-7. Deployment tính Pod mới Available.
-8. Deployment giảm một Pod V1.
-9. Pod V1 được đánh dấu Terminating và drain.
-10. Wave tiếp theo bắt đầu.
+1. Deployment creates one V2 Pod.
+2. Scheduler places the Pod on a node with sufficient resources.
+3. Image is pulled and container starts.
+4. Startup probe succeeds.
+5. Readiness probe succeeds.
+6. Pod stays continuously Ready for `minReadySeconds`.
+7. Deployment counts the new Pod as Available.
+8. Deployment scales down one V1 Pod.
+9. The V1 Pod is marked `Terminating` and drains.
+10. Next wave begins.
 
-Trình tự thực tế có thể có độ trễ do scheduler, image pull, EndpointSlice propagation và termination. Ghi mốc quan sát thực tế thay vì giả định mỗi bước có thời gian cố định.
+Actual sequences may show delays from scheduling, image pulling, EndpointSlice propagation, and termination. Record observed milestones rather than assuming fixed step durations.
 
-### 13.5. Ghi dữ liệu từng wave
+### 13.5. Recording Per-Wave Data
 
-Mỗi khi Pod V2 mới trở thành Available và Pod V1 tương ứng bắt đầu terminate, ghi:
+Each time a new V2 Pod becomes Available and a corresponding V1 Pod begins terminating, record:
 
 - Wave number.
-- Pod V2 name và node.
-- Pod V1 name bị thay.
-- Time startup.
-- Time readiness.
+- New V2 Pod name and node.
+- Replaced V1 Pod name.
+- Startup duration.
+- Readiness duration.
 - Time to Available.
 - Termination/drain duration.
 - Request rate.
 - 5xx/timeout ratio.
 - p95/p99.
-- DB connection.
+- DB connections.
 - Available replicas.
-- Restart/probe failures.
+- Restarts/probe failures.
 
-## 14. Đo lỗi khi thay từng lô
+## 14. Measuring Errors Across Batch Replacements
 
-### 14.1. Bảng timeline
+### 14.1. Timeline Table
 
-| Wave | Pod mới | Pod cũ bị thay | V2 Available lúc | V1 Terminating lúc | 5xx ratio | p95 | p99 | Quyết định |
+| Wave | New Pod | Replaced Old Pod | V2 Available At | V1 Terminating At | 5xx Ratio | p95 | p99 | Decision |
 |---:|---|---|---|---|---:|---:|---:|---|
 | 1 |  |  |  |  |  |  |  |  |
 | 2 |  |  |  |  |  |  |  |  |
@@ -785,33 +785,33 @@ Mỗi khi Pod V2 mới trở thành Available và Pod V1 tương ứng bắt đ�
 | 5 |  |  |  |  |  |  |  |  |
 | 6 |  |  |  |  |  |  |  |  |
 
-Với sáu replica và surge một, thường sẽ có khoảng sáu wave thay Pod. Có thể phát sinh khác biệt nếu Pod lỗi, controller retry hoặc replica count thay đổi.
+With six replicas and surge of one, there will typically be about six Pod replacement waves. Variations may occur if Pods fail, the controller retries, or replica counts change.
 
-### 14.2. Cửa sổ so sánh mỗi wave
+### 14.2. Per-Wave Comparison Windows
 
-Để so sánh công bằng, lấy:
+For fair comparison, capture:
 
-- Cửa sổ ngắn trước khi wave bắt đầu.
-- Cửa sổ từ lúc tạo Pod mới tới khi Pod cũ drain xong.
-- Cửa sổ sau khi wave hoàn tất.
+- A short window before the wave starts.
+- The window from new Pod creation until old Pod drain finishes.
+- A window after the wave completes.
 
-Ví dụ dùng cửa sổ 1 phút cho error ratio và 5 phút cho p95/p99. Cần bảo đảm mỗi cửa sổ có đủ request; với traffic thấp, tăng thời gian đo hoặc dùng sample count thay vì kết luận từ vài request.
+For example, use a 1-minute window for error ratio and 5-minute window for p95/p99. Ensure each window has enough requests; under low traffic, extend measurement duration or use sample counts instead of drawing conclusions from a handful of requests.
 
-### 14.3. So sánh toàn service và theo version
+### 14.3. Comparing Service-Wide vs. Per-Version
 
-Toàn service cho biết user impact tổng thể. Theo version giúp xác định V1 hay V2 tạo lỗi.
+Service-wide metrics show overall user impact. Per-version metrics pinpoint whether V1 or V2 generates errors.
 
-Nếu V2 có 5xx cao nhưng chỉ nhận ít traffic, tổng service error ratio có thể chưa vượt ngưỡng. Ngược lại, nếu cả V1 và V2 cùng tăng latency, có thể shared dependency hoặc capacity đang bị ảnh hưởng.
+If V2 has high 5xx yet receives little traffic, the overall service error ratio may not cross thresholds yet. Conversely, if both V1 and V2 show rising latency, a shared dependency or capacity constraint may be impacted.
 
-### 14.4. So sánh theo Pod
+### 14.4. Comparing by Pod
 
-Nếu metric có label Pod, kiểm tra Pod mới nào có latency/error bất thường. Nếu lỗi chỉ xuất hiện ở một node, xem xét node resource, network path, image cache hoặc node-local dependency.
+If metrics carry a Pod label, check whether a specific new Pod has abnormal latency/errors. If errors appear on a single node, inspect node resources, network paths, image cache, or node-local dependencies.
 
-Không đưa Pod name vào mọi metric nếu cardinality tăng quá lớn; có thể dùng log/trace và dashboard giới hạn theo Pod trong thời gian điều tra.
+Do not add Pod names to every metric if cardinality explodes; use logs/traces and Pod-scoped dashboards temporarily during investigation.
 
-### 14.5. Ghi nhận cả lỗi không thành HTTP response
+### 14.5. Capturing Non-HTTP Failures
 
-Một request có thể thất bại trước khi application xử lý:
+A request can fail before reaching application handling:
 
 - Connection refused.
 - Connection reset.
@@ -821,76 +821,76 @@ Một request có thể thất bại trước khi application xử lý:
 - Client timeout.
 - Load generator dropped iteration.
 
-Cần đối chiếu metric client, gateway, application và Kubernetes để phân biệt vị trí lỗi.
+Correlate client, gateway, application, and Kubernetes metrics to pinpoint where failures occur.
 
-## 15. Khi nào tiếp tục, pause hoặc rollback?
+## 15. When to Continue, Pause, or Roll Back?
 
 ### 15.1. Continue
 
-Tiếp tục wave tiếp theo khi:
+Proceed to the next wave when:
 
-- Pod mới Ready/Available.
-- Available replicas không thấp hơn mục tiêu.
-- Error/timeout dưới guardrail.
-- p95/p99 trong SLO.
-- Database connections còn headroom.
-- Không có probe/restart bất thường.
-- Không có business/data integrity regression.
+- New Pod is Ready/Available.
+- Available replicas are not below target.
+- Errors/timeouts are below guardrails.
+- p95/p99 are within SLO.
+- Database connections still have headroom.
+- No abnormal probes/restarts occur.
+- No business/data integrity regressions appear.
 
 ### 15.2. Pause
 
-Pause rollout khi:
+Pause the rollout when:
 
-- Error ratio tăng nhưng chưa xác định nguyên nhân.
-- p99 vượt ngưỡng trong một cửa sổ.
-- Pod mới Ready nhưng dependency đang quá tải.
-- Database connection gần giới hạn.
-- Một node thiếu capacity.
-- Có restart hoặc readiness flapping.
-- Metric chưa đủ sample hoặc dashboard stale.
+- Error ratio rises without a clear cause.
+- p99 breaches threshold in a window.
+- New Pod is Ready but a dependency is overloaded.
+- Database connections approach limits.
+- A node lacks capacity.
+- Restarts or readiness flapping occur.
+- Metrics lack sufficient samples or dashboards are stale.
 
-Với Deployment native, có thể dùng:
+With a native Deployment, you can run:
 
 ~~~bash
 kubectl rollout pause deployment/orders-api -n production
 ~~~
 
-Lệnh pause ngăn Deployment controller tiếp tục tiến triển rollout theo cấu hình mới. Các thao tác Pod đang diễn ra có thể chưa dừng tức thời; kiểm tra trạng thái Pod/ReplicaSet và xác minh traffic sau khi pause. Không coi pause là rollback.
+Pausing prevents the Deployment controller from advancing the rollout under the new configuration. In-progress Pod operations may not stop instantaneously; check Pod/ReplicaSet states and verify traffic after pausing. Do not treat pause as rollback.
 
-Sau khi xác định nguyên nhân và sẵn sàng tiếp tục:
+Once root cause is resolved and ready to proceed:
 
 ~~~bash
 kubectl rollout resume deployment/orders-api -n production
 ~~~
 
-Nếu cần checkpoint tự động theo metric ở mỗi bước, dùng progressive delivery controller có analysis gate. Native Rolling Update không tự dừng ở mỗi Pod dựa trên Prometheus query.
+If automated per-step metric checkpoints are required, use a progressive delivery controller with an analysis step. Native Rolling Update does not automatically pause at each Pod based on Prometheus queries.
 
 ### 15.3. Rollback
 
-Rollback khi có hard failure:
+Roll back on hard failures:
 
-- Error rate vượt ngưỡng trong nhiều cửa sổ liên tiếp.
-- Business operation sai hoặc dữ liệu bị ghi hỏng.
-- V2 crash/restart liên tục.
-- Pod không thể Ready trong deadline.
-- Dependency bị quá tải do V2.
-- Security hoặc authorization regression.
-- Không thể duy trì capacity an toàn.
+- Error rate exceeds threshold across consecutive windows.
+- Business operations fail or corrupted data is written.
+- V2 crashes/restarts continuously.
+- Pods fail to reach Ready by deadline.
+- Dependencies are overloaded by V2.
+- Security or authorization regression occurs.
+- Safe capacity cannot be maintained.
 
-Lệnh rollback:
+Rollback command:
 
 ~~~bash
 kubectl rollout undo deployment/orders-api -n production
 kubectl rollout status deployment/orders-api -n production --timeout=10m
 ~~~
 
-Nếu Deployment đang pause, cần hiểu trạng thái hiện tại và cách controller xử lý trước khi undo. Sau rollback, xác minh image digest, Pod Ready, EndpointSlice, error rate và business flow. Không chỉ dựa vào thông báo command thành công.
+If the Deployment is paused, understand its current state and controller behavior before running undo. After rollback, verify image digest, Pod Ready state, EndpointSlice, error rate, and business flows. Do not rely solely on command exit status.
 
-### 15.4. Rollback không hoàn tác dữ liệu
+### 15.4. Rollback Does Not Revert Data
 
-Nếu V2 đã ghi schema hoặc dữ liệu không tương thích V1, rollback image có thể làm ứng dụng cũ lỗi. Bài lab dùng schema tương thích để tập trung vào rollout; với migration thật cần expand-contract, backup và forward-fix plan riêng.
+If V2 wrote schema or data incompatible with V1, rolling back the image can break the old application. This lab uses a compatible schema to focus on rollout mechanics; real migrations require a dedicated expand-contract, backup, and forward-fix plan.
 
-## 16. Quan sát Kubernetes trong khi rollout
+## 16. Observing Kubernetes During Rollout
 
 ### 16.1. Deployment
 
@@ -900,16 +900,16 @@ kubectl get deployment orders-api -n production -o wide
 kubectl rollout history deployment/orders-api -n production
 ~~~
 
-Tìm:
+Look for:
 
 - Updated replicas.
 - Ready/Available replicas.
 - Progressing/Available conditions.
-- ReplicaSet mới và cũ.
-- Warning event.
+- New and old ReplicaSets.
+- Warning events.
 - Progress deadline exceeded.
 
-### 16.2. Pod và container
+### 16.2. Pods and Containers
 
 ~~~bash
 kubectl get pods -n production -l app=orders-api -o wide
@@ -917,16 +917,16 @@ kubectl describe pod POD_NAME -n production
 kubectl logs POD_NAME -n production -c app --since=10m
 ~~~
 
-Thay POD_NAME bằng tên Pod thực tế. Kiểm tra:
+Replace `POD_NAME` with the actual Pod name. Check:
 
 - Pending reason.
 - ImagePullBackOff.
-- Startup/readiness/liveness probe.
+- Startup/readiness/liveness probes.
 - OOMKilled.
 - Exit code.
 - Termination reason.
 - Node assignment.
-- Container start/finish time.
+- Container start/finish times.
 
 ### 16.3. ReplicaSet
 
@@ -935,7 +935,7 @@ kubectl get rs -n production -l app=orders-api
 kubectl describe rs REPLICASET_NAME -n production
 ~~~
 
-ReplicaSet cho biết số replica desired/current/ready và giúp phân biệt revision cũ/mới. Kết hợp image digest với Pod label và Deployment revision để xác nhận version.
+ReplicaSets show desired/current/ready replica counts and distinguish old/new revisions. Combine image digest with Pod labels and Deployment revision to verify the version.
 
 ### 16.4. EndpointSlice
 
@@ -943,142 +943,142 @@ ReplicaSet cho biết số replica desired/current/ready và giúp phân biệt 
 kubectl get endpointslice -n production -l kubernetes.io/service-name=orders-api -o yaml
 ~~~
 
-Kiểm tra endpoint address và conditions ready/serving/terminating nếu API version hỗ trợ. Một Pod Running chưa chắc đã là endpoint phục vụ.
+Inspect endpoint addresses and ready/serving/terminating conditions if supported by the API version. A Running Pod is not necessarily a serving endpoint.
 
-## 17. Thử nghiệm lỗi có kiểm soát
+## 17. Controlled Failure Experiments
 
-Chỉ thực hiện trong lab. Mỗi lần chỉ thay một điều kiện để có thể xác định nguyên nhân.
+Perform only in the lab. Change only one condition at a time so root cause can be isolated.
 
-### 17.1. Startup chậm
+### 17.1. Slow Startup
 
-Tăng thời gian startup của V2 để mô phỏng image khởi động chậm.
+Increase V2 startup duration to simulate a slow-starting image.
 
-Quan sát:
+Observe:
 
-- Pod mới lâu chuyển Ready.
-- Pod cũ tiếp tục phục vụ do maxUnavailable=0.
-- Rollout duration tăng.
-- Nếu vượt progressDeadlineSeconds, Deployment báo rollout không tiến triển.
+- New Pod takes longer to become Ready.
+- Old Pods continue serving due to `maxUnavailable=0`.
+- Total rollout duration increases.
+- If `progressDeadlineSeconds` is exceeded, Deployment reports rollout stalled.
 
-Không cố tình làm startup vượt ngưỡng trên môi trường production.
+Never intentionally force startup past thresholds in production.
 
-### 17.2. Readiness failure
+### 17.2. Readiness Failure
 
-Cấu hình V2 trả lỗi readiness trong một khoảng thời gian.
+Configure V2 to fail readiness for a period.
 
-Quan sát:
+Observe:
 
-- Pod vẫn Running nhưng NotReady.
-- Pod không được đưa vào Service endpoint Ready.
-- Deployment không xem Pod là Available.
-- Rollout không thể tiếp tục thay Pod cũ nếu maxUnavailable=0 và surge đã dùng hết.
+- Pod remains Running but NotReady.
+- Pod is not added to Ready Service endpoints.
+- Deployment does not count the Pod as Available.
+- Rollout cannot continue replacing old Pods if `maxUnavailable=0` and surge budget is exhausted.
 
-Khôi phục readiness endpoint và kiểm tra controller tiếp tục hay cần resume tùy trạng thái pause.
+Restore the readiness endpoint and observe whether the controller resumes or requires unpausing depending on pause state.
 
-### 17.3. Graceful shutdown không đủ thời gian
+### 17.3. Insufficient Graceful Shutdown Time
 
-Trong lab, tạo request dài hơn termination grace period để quan sát connection reset khi Pod cũ bị terminate.
+In the lab, issue requests longer than `terminationGracePeriodSeconds` to observe connection resets when old Pods terminate.
 
-Ghi:
+Record:
 
-- Request đang in-flight.
-- preStop duration.
-- SIGTERM handling.
+- In-flight requests.
+- `preStop` duration.
+- `SIGTERM` handling.
 - Termination grace period.
-- Client error/timeout.
+- Client errors/timeouts.
 - Load balancer deregistration delay.
 
-Sau đó sửa graceful shutdown và chạy lại. Không dùng sleep dài trong preStop như giải pháp duy nhất; ứng dụng phải drain request đúng cách.
+Then fix graceful shutdown and rerun. Do not rely on a long `preStop` sleep as the sole solution; the application must drain requests properly.
 
-### 17.4. Thiếu surge capacity
+### 17.4. Insufficient Surge Capacity
 
-Giới hạn node resource để Pod mới Pending.
+Constrain node resources so the new Pod stays Pending.
 
-Quan sát:
+Observe:
 
-- Deployment vẫn giữ Pod cũ.
-- Available replicas có thể vẫn đủ.
-- Rollout không tiến triển.
-- Scheduler event chỉ rõ insufficient CPU/memory hoặc constraint.
+- Deployment retains old Pods.
+- Available replicas may remain sufficient.
+- Rollout stalls.
+- Scheduler events clearly indicate insufficient CPU/memory or constraints.
 
-Khôi phục node capacity hoặc giảm resource request chỉ sau khi xác minh workload thực tế.
+Restore node capacity or reduce resource requests only after verifying real workload needs.
 
-### 17.5. Dependency chậm
+### 17.5. Slow Dependency
 
-Mô phỏng database chậm hoặc connection pool cạn.
+Simulate a slow database or exhausted connection pool.
 
-Quan sát:
+Observe:
 
-- Handler duration tăng.
-- p95/p99 tăng.
-- Active/waiting DB connections tăng.
-- Concurrency tăng.
-- Error/timeout có thể tăng ở cả V1 và V2.
+- Handler duration increases.
+- p95/p99 increase.
+- Active/waiting DB connections increase.
+- Concurrency rises.
+- Errors/timeouts may rise in both V1 and V2.
 
-Nếu cả hai version cùng lỗi, vấn đề có thể nằm ở shared dependency hoặc tải tăng do surge, không nhất thiết do code V2.
+If both versions fail together, the issue likely lies in a shared dependency or surge-induced load rather than V2 code alone.
 
-### 17.6. Lỗi chỉ ở V2
+### 17.6. V2-Only Fault
 
-Bật một code path V2 có lỗi trong lab nhưng giữ schema tương thích.
+Enable a faulty V2 code path in the lab while keeping the schema compatible.
 
-Quan sát metric theo version. Pause rollout hoặc rollback tùy severity. Nếu V2 runtime khỏe nhưng một behavior mới có feature flag riêng, có thể tắt behavior; trong bài này cần phân biệt flag rollback với Deployment rollback.
+Observe per-version metrics. Pause rollout or roll back based on severity. If the V2 runtime is healthy while a new behavior is gated by a feature flag, disabling the behavior may suffice; distinguish flag rollback from Deployment rollback here.
 
-## 18. Phân tích nguyên nhân theo dấu hiệu
+## 18. Symptom-Based Root Cause Analysis
 
-| Dấu hiệu | Nguyên nhân có thể | Bằng chứng cần kiểm tra |
+| Symptom | Possible Cause | Evidence to Inspect |
 |---|---|---|
-| Pod mới Pending | Thiếu node capacity, quota hoặc scheduling constraint | Pod Events, node allocatable |
-| ImagePullBackOff | Registry, secret hoặc digest sai | Pod Events, registry access |
-| Pod Running nhưng NotReady | Startup/readiness contract chưa đạt | Probe logs, app logs |
-| Deployment đứng yên | Pod không Available hoặc progress deadline | Deployment conditions, ReplicaSet |
-| 5xx tăng khi Pod cũ terminate | Drain/connection handling không đúng | Gateway reset, SIGTERM, in-flight requests |
-| p99 tăng ở cả V1 và V2 | Shared dependency/capacity | DB latency, connection pool, queue |
-| Chỉ V2 có 5xx | Regression ở artifact/config mới | Metric theo version, logs/traces |
-| Restart tăng | Crash, OOM hoặc liveness probe quá nhạy | Container state, memory, probe |
-| 429 tăng | Rate limit hoặc downstream quota | Gateway, DB/API quota |
-| Request mất nhưng app không thấy | Network/gateway/load generator | Client, ingress, EndpointSlice |
-| Rollout chậm nhưng service ổn | minReadySeconds, startup hoặc batch nhỏ | Pod transition timestamps |
-| Replica cũ không giảm | Pod mới chưa Available hoặc rollout paused | Deployment/ReplicaSet conditions |
+| New Pod Pending | Insufficient node capacity, quota, or scheduling constraint | Pod Events, node allocatable |
+| ImagePullBackOff | Wrong registry, secret, or digest | Pod Events, registry access |
+| Pod Running but NotReady | Startup/readiness contract unmet | Probe logs, app logs |
+| Deployment stalled | Pod not Available or progress deadline exceeded | Deployment conditions, ReplicaSet |
+| 5xx spikes when old Pod terminates | Improper drain/connection handling | Gateway resets, SIGTERM, in-flight requests |
+| p99 rises on both V1 and V2 | Shared dependency/capacity | DB latency, connection pool, queues |
+| 5xx only on V2 | Regression in new artifact/config | Per-version metrics, logs/traces |
+| Restarts increase | Crash, OOM, or overly sensitive liveness probe | Container state, memory, probes |
+| 429 increases | Rate limits or downstream quotas | Gateway, DB/API quotas |
+| Lost requests unseen by app | Network/gateway/load generator | Client, ingress, EndpointSlice |
+| Slow rollout while service is healthy | `minReadySeconds`, slow startup, or small batch | Pod transition timestamps |
+| Old replicas not scaling down | New Pod not Available or rollout paused | Deployment/ReplicaSet conditions |
 
-## 19. So sánh nhiều cấu hình Rolling Update
+## 19. Comparing Multiple Rolling Update Configurations
 
-Sau khi hoàn thành kịch bản an toàn, có thể chạy lại lab với cấu hình khác trong môi trường thử nghiệm.
+After completing the safe baseline scenario, rerun the lab with different configurations in the test environment.
 
-| Cấu hình | maxSurge | maxUnavailable | Tác động dự kiến | Rủi ro |
+| Profile | maxSurge | maxUnavailable | Expected Impact | Risk |
 |---|---:|---:|---|---|
-| Bảo thủ | 1 | 0 | Thay từng Pod, giữ đủ Available | Chậm, cần surge capacity |
-| Cân bằng | 2 | 1 | Nhiều Pod thay cùng lúc, giảm thời gian | Capacity phục vụ giảm trong wave |
-| Nhanh | 3 | 1 | Thay nhanh hơn, surge lớn | Tăng tài nguyên và dependency pressure |
-| Recreate | Không áp dụng | Không áp dụng | Dừng old trước khi new phục vụ | Có downtime |
+| Conservative | 1 | 0 | One Pod at a time, keeps full Available count | Slower, requires surge capacity |
+| Balanced | 2 | 1 | Multiple Pods replaced concurrently, faster | Serving capacity dips during waves |
+| Fast | 3 | 1 | Faster replacement, larger surge | Higher resource and dependency pressure |
+| Recreate | N/A | N/A | Stops old before new serves | Incurs downtime |
 
-Với N=6, maxSurge=2 và maxUnavailable=1, số Pod mới có thể tăng nhanh hơn nhưng service có thể chỉ còn 5 Pod Available trong một phần rollout. Tính capacity theo peak load trước khi chọn.
+With N=6, `maxSurge=2`, and `maxUnavailable=1`, new Pods can scale up faster, yet the service may drop to 5 Available Pods during part of the rollout. Calculate capacity against peak load before choosing.
 
-Không so sánh cấu hình nếu request rate, dataset, node capacity hoặc dependency state khác nhau mà không ghi lại. Mỗi lần thử nên dùng cùng baseline hoặc mô tả rõ điều kiện khác biệt.
+Do not compare configurations if request rate, dataset, node capacity, or dependency state changed without recording them. Each run should share the same baseline or explicitly document differences.
 
-## 20. Báo cáo kết quả capstone
+## 20. Capstone Results Report
 
-Báo cáo cần có:
+The report must include:
 
-### 20.1. Thông tin release
+### 20.1. Release Information
 
 - Release ID.
 - Namespace/cluster context.
-- V1 và V2 image digest.
+- V1 and V2 image digests.
 - Desired replicas.
-- maxSurge/maxUnavailable.
-- minReadySeconds/progressDeadlineSeconds.
-- Resource request/limit.
+- `maxSurge`/`maxUnavailable`.
+- `minReadySeconds`/`progressDeadlineSeconds`.
+- Resource requests/limits.
 - Node pool capacity.
-- HPA/PDB configuration nếu có.
-- Load generator rate và duration.
+- HPA/PDB configuration if present.
+- Load generator rate and duration.
 
-### 20.2. Kết quả từng wave
+### 20.2. Per-Wave Results
 
-Ghi bảng tại mục 14 với timestamp UTC và Pod names thực tế. Đánh dấu wave nào có error spike hoặc latency regression.
+Complete the table from Section 14 with UTC timestamps and actual Pod names. Highlight which waves exhibited error spikes or latency regressions.
 
-### 20.3. So sánh baseline và rollout
+### 20.3. Baseline vs. Rollout Comparison
 
-| Metric | Baseline | Rollout peak | Sau rollout | Ngưỡng | Kết luận |
+| Metric | Baseline | Rollout Peak | Post-Rollout | Threshold | Conclusion |
 |---|---:|---:|---:|---:|---|
 | Request rate |  |  |  |  |  |
 | 5xx ratio |  |  |  |  |  |
@@ -1092,156 +1092,155 @@ Ghi bảng tại mục 14 với timestamp UTC và Pod names thực tế. Đánh 
 | Queue age |  |  |  |  |  |
 | Rollout duration |  |  |  |  |  |
 
-### 20.4. Phân tích và quyết định
+### 20.4. Analysis and Decisions
 
-Trả lời:
+Answer:
 
-- Wave nào có tác động lớn nhất?
-- Error tăng ở version nào?
-- Lỗi có trùng thời điểm Pod cũ terminate không?
-- p99 tăng do app, DB hay gateway?
-- Capacity surge có đủ không?
-- Readiness có phản ánh đúng khả năng phục vụ không?
-- Có request bị reset khi drain không?
-- Cấu hình nào giữ SLO tốt nhất?
-- Nếu chạy lại, sẽ thay đổi maxSurge, maxUnavailable hay batch strategy nào?
-- Điều kiện nào khiến team dừng rollout?
+- Which wave had the greatest impact?
+- Which version experienced elevated errors?
+- Did errors coincide with old Pod termination?
+- Was the p99 rise caused by the app, DB, or gateway?
+- Was surge capacity sufficient?
+- Did readiness accurately reflect serving capability?
+- Were any requests reset during drain?
+- Which configuration best preserved SLOs?
+- On a rerun, what `maxSurge`, `maxUnavailable`, or batch strategy would you adjust?
+- What conditions would make the team halt the rollout?
 
-Không kết luận “zero downtime” chỉ vì không quan sát thấy downtime trong một lần test. Ghi số request, thời gian, tải và độ nhạy của phép đo.
+Do not conclude "zero downtime" simply because no downtime was observed in one test. Record request count, duration, load, and measurement sensitivity.
 
-## 21. Runbook hoàn chỉnh
+## 21. Complete Runbook
 
-### Trước rollout
+### Pre-Rollout
 
-1. Xác nhận cluster context, namespace và release ID.
-2. Xác nhận V1 đang healthy.
-3. Lưu V1 digest và manifest.
-4. Kiểm tra capacity cho surge.
-5. Kiểm tra database connection budget.
-6. Xác nhận compatibility của API/schema/event.
-7. Xác minh probes và graceful shutdown.
-8. Định nghĩa guardrail và người có quyền dừng.
-9. Khởi động dashboard và load generator.
-10. Đo baseline và xác nhận load generator không drop iteration.
+1. Confirm cluster context, namespace, and release ID.
+2. Confirm V1 is healthy.
+3. Save V1 digest and manifest.
+4. Check capacity for surge.
+5. Check database connection budget.
+6. Confirm API/schema/event compatibility.
+7. Verify probes and graceful shutdown.
+8. Define guardrails and who holds halt authority.
+9. Start dashboards and load generator.
+10. Measure baseline and confirm the load generator has zero dropped iterations.
 
-### Trong rollout
+### During Rollout
 
-1. Apply V2 theo pipeline được phê duyệt.
-2. Theo dõi Deployment, ReplicaSet, Pod và EndpointSlice.
-3. Ghi timestamp mỗi wave.
-4. Đo error ratio, p95/p99 và business success.
-5. Theo dõi database, queue, CPU/memory và restart.
-6. Tiếp tục nếu guardrail đạt.
-7. Pause nếu có tín hiệu bất thường.
-8. Rollback nếu hard gate vi phạm.
-9. Giữ log/trace và Pod metadata để điều tra.
+1. Apply V2 via the approved pipeline.
+2. Monitor Deployment, ReplicaSets, Pods, and EndpointSlices.
+3. Record timestamps for every wave.
+4. Measure error ratio, p95/p99, and business success.
+5. Watch database, queues, CPU/memory, and restarts.
+6. Continue if guardrails pass.
+7. Pause if anomalous signals appear.
+8. Roll back if hard gates fail.
+9. Retain logs/traces and Pod metadata for investigation.
 
-### Sau rollout
+### Post-Rollout
 
-1. Xác minh tất cả Pod dùng V2 digest.
-2. Xác minh đủ Available replicas.
-3. Xác minh EndpointSlice và route.
-4. Tiếp tục tải sau rollout trong observation window.
-5. So sánh baseline, rollout và post-rollout.
-6. Kiểm tra business/data integrity.
-7. Lưu report và release evidence.
-8. Giữ revision cũ theo rollback window.
-9. Chỉ đóng rollback window khi compatibility và recovery policy đạt.
+1. Verify all Pods run the V2 digest.
+2. Verify full Available replica count.
+3. Verify EndpointSlices and routes.
+4. Continue load during the post-rollout observation window.
+5. Compare baseline, rollout, and post-rollout.
+6. Check business/data integrity.
+7. Save the report and release evidence.
+8. Retain old revision for the rollback window.
+9. Close the rollback window only when compatibility and recovery policies are satisfied.
 
-## 22. Bài tập mở rộng
+## 22. Extended Exercises
 
-### Bài A — Tác động của batch size
+### Exercise A — Impact of Batch Size
 
-Chạy ba cấu hình maxSurge 1, 2 và 3. Giữ cùng request rate, dataset và node pool. So sánh:
+Run three configurations with `maxSurge` 1, 2, and 3. Keep request rate, dataset, and node pool constant. Compare:
 
-- Tổng rollout duration.
-- Error ratio peak.
-- p95/p99 peak.
-- DB connection peak.
-- CPU/memory peak.
-- Số Pod Pending/NotReady.
-- Thời gian drain.
+- Total rollout duration.
+- Peak error ratio.
+- Peak p95/p99.
+- Peak DB connections.
+- Peak CPU/memory.
+- Pending/NotReady Pod counts.
+- Drain duration.
 
-### Bài B — Tác động của maxUnavailable
+### Exercise B — Impact of `maxUnavailable`
 
-Chạy maxUnavailable=0 và maxUnavailable=1 trong môi trường có capacity đủ. Quan sát:
+Run `maxUnavailable=0` and `maxUnavailable=1` in a cluster with sufficient capacity. Observe:
 
-- Số replica Available thấp nhất.
-- Throughput mỗi Pod còn lại.
-- Latency khi số Pod giảm.
-- Thời gian hoàn thành rollout.
-- Khả năng đáp ứng peak request rate.
+- Lowest Available replica count.
+- Throughput per remaining Pod.
+- Latency when Pod count drops.
+- Rollout completion time.
+- Ability to absorb peak request rate.
 
-### Bài C — Readiness và minReadySeconds
+### Exercise C — Readiness and `minReadySeconds`
 
-Thay đổi readiness behavior và minReadySeconds. Xác định:
+Modify readiness behavior and `minReadySeconds`. Determine:
 
-- Pod Ready sớm hơn khả năng phục vụ thật có gây lỗi không?
-- minReadySeconds dài hơn có làm rollout chậm bao nhiêu?
-- Nó có ngăn được lỗi xuất hiện sau 2 phút hay không?
-- Vì sao cần metric gate bên ngoài?
+- Does a Pod becoming Ready earlier than real serving readiness cause errors?
+- How much does a longer `minReadySeconds` slow down rollout?
+- Does it prevent errors appearing after 2 minutes?
+- Why is an external metric gate needed?
 
-### Bài D — Rollback khi V2 có regression
+### Exercise D — Rollback on V2-Only Regression
 
-Tạo một regression có kiểm soát chỉ trong V2. Pause và rollback. Đo:
+Inject a controlled V2-only regression. Pause and roll back. Measure:
 
-- Thời gian phát hiện.
-- Thời gian quyết định.
-- Thời gian từ undo tới đủ Pod V1 Available.
-- Thời gian error ratio trở về baseline.
-- Số request lỗi trong recovery window.
+- Time to detect.
+- Time to decide.
+- Time from undo until full V1 Available Pods.
+- Time for error ratio to return to baseline.
+- Failed request count during the recovery window.
 
-### Bài E — HPA và rollout
+### Exercise E — HPA and Rollout
 
-Bật HPA trong môi trường lab và quan sát replica count khi load tăng cùng lúc rollout. Phân biệt thay đổi do Deployment rollout với thay đổi do HPA. Xác minh HPA không làm capacity tăng vượt database budget.
+Enable HPA in the lab environment and observe replica counts when load rises during rollout. Distinguish Deployment-rollout changes from HPA scaling changes. Verify HPA does not push capacity past the database budget.
 
-## 23. Tiêu chí hoàn thành
+## 23. Completion Criteria
 
-Người học đạt capstone khi chứng minh được:
+Learners pass the capstone when they prove:
 
-- Baseline có đủ sample và load generator không drop iteration.
-- Rolling Update chạy dưới tải đã định.
-- Pod mới chỉ nhận traffic sau readiness.
-- Có ghi lại thời gian thay thế từng wave.
-- Đo được 5xx, timeout, p95/p99 và business outcome.
-- Có phân tích theo version hoặc Pod.
-- Có kiểm tra capacity, DB connections và dependency.
-- Biết phân biệt Pod Ready với Deployment Available.
-- Có pause/rollback runbook và đã diễn tập ít nhất một tình huống.
-- Sau rollout, service đạt guardrail trong observation window.
-- Có báo cáo chứa dữ liệu, timeline, nguyên nhân và khuyến nghị.
+- Baseline has sufficient samples and load generator has zero dropped iterations.
+- Rolling Update ran under the defined load.
+- New Pods only received traffic after readiness.
+- Per-wave replacement timestamps were recorded.
+- 5xx, timeouts, p95/p99, and business outcomes were measured.
+- Analysis was broken down by version or Pod.
+- Capacity, DB connections, and dependencies were verified.
+- Pod Ready is distinguished from Deployment Available.
+- A pause/rollback runbook exists and at least one scenario was rehearsed.
+- Post-rollout service meets guardrails within the observation window.
+- A report containing data, timeline, root causes, and recommendations was produced.
 
-Không đánh dấu hoàn thành nếu chỉ chạy kubectl rollout status thành công mà không có load measurement hoặc không ghi lại lỗi theo từng wave.
+Do not mark complete solely for a passing `kubectl rollout status` without load measurements or per-wave error tracking.
 
-## 24. Checklist cuối bài
+## 24. Final Checklist
 
-- [ ] Đúng cluster context và namespace thử nghiệm.
-- [ ] V1 image digest và manifest được lưu.
-- [ ] V2 image digest bất biến và đã xác minh.
-- [ ] Sáu replica V1 healthy trước rollout.
-- [ ] maxSurge/maxUnavailable phù hợp capacity.
-- [ ] Node pool có đủ surge resource.
-- [ ] Database connection budget tính cả Pod surge.
-- [ ] Startup/readiness/liveness probe có semantics đúng.
-- [ ] Graceful shutdown và termination grace period được kiểm tra.
-- [ ] Service selector không vô tình loại version mới/cũ.
-- [ ] Load generator tạo được request rate mục tiêu.
-- [ ] Baseline được đo trước rollout.
-- [ ] Error và latency được đo theo wave.
-- [ ] Metric phân biệt version/Pod.
-- [ ] EndpointSlice được xác minh.
-- [ ] Có guardrail Continue/Pause/Rollback.
-- [ ] Có thử ít nhất một failure scenario.
-- [ ] Rollback đã được thực hiện và xác minh.
-- [ ] Database/schema compatibility được xác nhận.
-- [ ] Post-rollout observation window đạt.
-- [ ] Báo cáo có timestamp, số liệu và kết luận.
+- [ ] Correct cluster context and test namespace.
+- [ ] V1 image digest and manifest saved.
+- [ ] V2 image digest immutable and verified.
+- [ ] Six V1 replicas healthy before rollout.
+- [ ] `maxSurge`/`maxUnavailable` match capacity.
+- [ ] Node pool has sufficient surge resources.
+- [ ] Database connection budget accounts for surge Pods.
+- [ ] Startup/readiness/liveness probes have proper semantics.
+- [ ] Graceful shutdown and termination grace period verified.
+- [ ] Service selector does not inadvertently exclude new/old versions.
+- [ ] Load generator achieves target request rate.
+- [ ] Pre-rollout baseline measured.
+- [ ] Errors and latency measured per wave.
+- [ ] Metrics distinguish versions/Pods.
+- [ ] EndpointSlice verified.
+- [ ] Continue/Pause/Rollback guardrails defined.
+- [ ] At least one failure scenario tested.
+- [ ] Rollback executed and verified.
+- [ ] Database/schema compatibility confirmed.
+- [ ] Post-rollout observation window passed.
+- [ ] Report includes timestamps, metrics, and conclusions.
 
-## 25. Tự đánh giá
+## 25. Self-Assessment
 
-Người học hoàn thành bài khi có thể giải thích vì sao Rolling Update vẫn có thể gây lỗi dù không chủ động dừng toàn bộ service. Người học cần chứng minh bằng timeline và metric rằng mỗi wave thay Pod không làm capacity tụt dưới ngưỡng, Pod mới chỉ nhận traffic sau readiness và Pod cũ được drain đúng cách.
+Learners complete this lesson when they can explain why Rolling Update can still cause errors even without intentionally stopping the whole service. Learners must prove via timelines and metrics that each Pod replacement wave did not drop capacity below threshold, new Pods only took traffic after readiness, and old Pods drained properly.
 
-**Sai lầm cần tránh:** chọn maxSurge/maxUnavailable mà không tính capacity; coi maxSurge là traffic percentage; chỉ nhìn Deployment Available; dùng liveness để kiểm tra mọi dependency; giả định preStop tự drain request; không đo load generator dropped iterations; gộp 4xx và 5xx thành một loại lỗi; bỏ qua database connection surge; và rollback image mà không kiểm tra data compatibility.
+**Pitfalls to avoid:** picking `maxSurge`/`maxUnavailable` without capacity math; treating `maxSurge` as a traffic percentage; looking only at Deployment Available; putting all dependencies into liveness probes; assuming `preStop` drains requests by itself; ignoring load generator dropped iterations; lumping 4xx and 5xx together; overlooking database connection surge; and rolling back images without verifying data compatibility.
 
-Kết quả cuối cùng là một bản phát hành Rolling Update có thể giải thích và kiểm chứng: từng đợt thay Pod có timestamp, tải và error measurement; capacity được duy trì theo SLO; lỗi được phân loại theo version và dependency; quyết định tiếp tục, pause hoặc rollback dựa trên bằng chứng thực tế.
-
+The final result is an explainable, verifiable Rolling Update release: each Pod replacement batch has timestamps, load, and error measurements; capacity is maintained within SLO; errors are classified by version and dependency; and continue, pause, or rollback decisions rest on real evidence.

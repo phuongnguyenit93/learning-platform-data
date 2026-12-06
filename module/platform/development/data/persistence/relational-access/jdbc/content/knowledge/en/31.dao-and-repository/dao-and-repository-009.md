@@ -1,17 +1,17 @@
-# Cô lập phần SQL đặc thù của hệ quản trị
+# Isolating DBMS-Specific SQL
 
-Trong **JDBC**, ứng dụng Java dùng các API chuẩn như `DataSource`, `Connection`, `PreparedStatement` và `ResultSet` để truy cập cơ sở dữ liệu quan hệ. Tuy nhiên, **JDBC chuẩn hóa cách Java giao tiếp với DBMS, không chuẩn hóa toàn bộ cú pháp SQL của mọi hệ quản trị**. Một câu truy vấn chạy được trên PostgreSQL có thể không chạy nguyên vẹn trên SQL Server, MySQL hoặc Oracle; ngay cả khi cú pháp giống nhau, kết quả của thao tác cập nhật, kiểu dữ liệu hoặc cách trả khóa sinh vẫn có thể khác.
+In **JDBC**, Java applications use standard APIs such as `DataSource`, `Connection`, `PreparedStatement`, and `ResultSet` to access relational databases. However, **JDBC standardizes how Java talks to a DBMS, not every SQL dialect variation across database systems**. A query that runs on PostgreSQL may fail verbatim on SQL Server, MySQL, or Oracle; even when syntax looks identical, update counts, data types, or generated-key behavior can still differ.
 
-Trong chương **DAO và Repository**, bài này hướng dẫn cách **cô lập các khác biệt SQL vào một ranh giới nhỏ, có thể thay thế và kiểm thử**. Lớp nghiệp vụ chỉ làm việc với các thao tác như “lấy trang sản phẩm tiếp theo”, “tìm sản phẩm”, “cập nhật giá” hoặc “lưu hoặc cập nhật sản phẩm”, thay vì phải biết `LIMIT`, `FETCH NEXT`, `ON CONFLICT` hay `ON DUPLICATE KEY UPDATE`. Các ví dụ dùng **SQL tham số hóa**, quản lý kết nối và transaction rõ ràng, đồng thời chỉ ra khi nào nên giữ SQL chuẩn chung thay vì trừu tượng hóa quá mức.
+Within the **DAO and Repository** chapter, this lesson shows how to **isolate SQL dialect differences behind a small, replaceable, testable boundary**. The business layer works in terms of operations such as "fetch next page of products," "find product," "update price," or "insert or update product," instead of knowing `LIMIT`, `FETCH NEXT`, `ON CONFLICT`, or `ON DUPLICATE KEY UPDATE`. Examples use **parameterized SQL**, explicit connection and transaction management, and clarify when keeping standard shared SQL beats over-abstraction.
 
-> **Nguyên tắc:** Đưa **phần thay đổi theo DBMS** vào một *SQL dialect* hoặc adapter cụ thể; giữ **hợp đồng nghiệp vụ, ánh xạ dữ liệu, kiểm soát transaction và kiểm thử hành vi** ở ranh giới chung. Không cố che giấu những khác biệt về ngữ nghĩa bằng cách chỉ thay một chuỗi SQL.
+> **Principle:** Place **what varies by DBMS** into a concrete *SQL dialect* or adapter; keep **business contracts, data mapping, transaction control, and behavioral tests** at the shared boundary. Never try to paper over semantic differences merely by swapping a SQL string.
 
-## 1. Vì sao một DAO vẫn phụ thuộc DBMS dù đã dùng JDBC?
+## 1. Why does a DAO still depend on the DBMS despite using JDBC?
 
-Ví dụ, ứng dụng cần lấy tối đa 50 sản phẩm có `id` lớn hơn `lastId`, sắp tăng dần:
+For example, an app needs up to 50 products with `id` greater than `lastId`, ordered ascending:
 
 ```sql
--- PostgreSQL, MySQL: dạng phân trang theo khóa với LIMIT.
+-- PostgreSQL, MySQL: keyset pagination with LIMIT.
 SELECT id, name, unit_price
 FROM products
 WHERE id > ?
@@ -20,7 +20,7 @@ LIMIT ?;
 ```
 
 ```sql
--- SQL Server: dạng OFFSET/FETCH (yêu cầu ORDER BY).
+-- SQL Server: OFFSET/FETCH form (requires ORDER BY).
 SELECT id, name, unit_price
 FROM products
 WHERE id > ?
@@ -28,35 +28,35 @@ ORDER BY id
 OFFSET 0 ROWS FETCH NEXT ? ROWS ONLY;
 ```
 
-Cả hai truy vấn đều dùng dấu `?` của `PreparedStatement` theo **cùng thứ tự tham số**: `1` là `lastId`, `2` là `pageSize`. Nhưng `LIMIT` không phải cú pháp áp dụng nguyên xi cho mọi DBMS. Nếu chuỗi SQL đặt trực tiếp ở lớp service, việc thay đổi DBMS khiến code nghiệp vụ phải sửa.
+Both queries use `PreparedStatement` `?` placeholders in **the exact same parameter order**: `1` is `lastId`, `2` is `pageSize`. Yet `LIMIT` is not syntax that works verbatim across all DBMSs. If SQL strings live inside the service layer, changing DBMSs forces edits to business code.
 
-Các khác biệt còn có thể sâu hơn cú pháp:
+Differences can run deeper than syntax:
 
-| Nhóm khác biệt | Ví dụ thường gặp | Điều cần cô lập hoặc kiểm tra |
+| Difference Area | Common Examples | What to Isolate or Verify |
 | --- | --- | --- |
-| **Phân trang** | `LIMIT ?`, `OFFSET ... FETCH NEXT ?`, `TOP`, row limiting khác. | Cú pháp, vị trí tham số, điều kiện `ORDER BY` và độ ổn định thứ tự. |
-| **Upsert** | PostgreSQL `ON CONFLICT`; MySQL `ON DUPLICATE KEY UPDATE`; những cách khác trên SQL Server/Oracle. | Điều kiện xung đột, câu lệnh, số hàng trả về, trigger và concurrency. |
-| **Khóa sinh** | Identity, sequence, `RETURNING`, `OUTPUT INSERTED`. | Cách lấy khóa mới; driver có thể hỗ trợ `getGeneratedKeys()` khác nhau. |
-| **Kiểu dữ liệu** | `BOOLEAN`, `JSONB`, `DATETIMEOFFSET`, `UUID`, loại binary/LOB. | Getter/setter, ánh xạ Java và dữ liệu `NULL`. |
-| **Hàm SQL** | Nối chuỗi, tính ngày, JSON extraction, phân biệt chữ hoa/thường. | Biểu thức có cùng ý nghĩa nghiệp vụ và timezone. |
-| **Khóa và isolation** | `FOR UPDATE` hoặc khóa/hint đặc thù; MVCC/lock behavior khác nhau. | Điều kiện transaction, deadlock, retry và bảo đảm đồng thời. |
-| **Tên định danh** | Dấu quote `"..."`, backtick hoặc `[...]`, quy tắc chữ hoa/thường. | Tên schema/bảng/cột, từ khóa dành riêng và whitelist. |
-| **Lỗi SQL** | SQLState và mã lỗi vendor cho duplicate key, deadlock, timeout. | Phân loại lỗi theo driver/DBMS; không dựa vào chuỗi thông báo. |
+| **Pagination** | `LIMIT ?`, `OFFSET ... FETCH NEXT ?`, `TOP`, other row-limiting forms. | Syntax, parameter positions, `ORDER BY` requirements, order stability. |
+| **Upsert** | PostgreSQL `ON CONFLICT`; MySQL `ON DUPLICATE KEY UPDATE`; SQL Server/Oracle alternatives. | Conflict targets, statement form, affected counts, triggers, concurrency. |
+| **Generated keys** | Identity, sequence, `RETURNING`, `OUTPUT INSERTED`. | How new keys are retrieved; driver support for `getGeneratedKeys()` varies. |
+| **Data types** | `BOOLEAN`, `JSONB`, `DATETIMEOFFSET`, `UUID`, binary/LOB types. | Getters/setters, Java mapping, and `NULL` handling. |
+| **SQL functions** | String concatenation, date math, JSON extraction, case sensitivity. | Expressions preserving business semantics and timezones. |
+| **Locks and isolation** | `FOR UPDATE` or vendor lock hints; differing MVCC/locking behavior. | Transaction semantics, deadlocks, retries, concurrency guarantees. |
+| **Identifiers** | Quoting with `"..."`, backticks, or `[...]`; case-folding rules. | Schema/table/column names, reserved keywords, allowlists. |
+| **SQL errors** | SQLState and vendor error codes for duplicate keys, deadlocks, timeouts. | Driver/DBMS-specific error classification; never parse message text. |
 
-Không có nghĩa mọi DAO cần một dialect. Các lệnh chuẩn như `SELECT ... WHERE id = ?` hoặc `UPDATE ... SET ... WHERE id = ?` thường có thể dùng chung. **Chỉ phần nào thực sự khác mới phải tách**.
+Not every DAO needs a dialect. Standard statements like `SELECT ... WHERE id = ?` or `UPDATE ... SET ... WHERE id = ?` can usually be shared. **Isolate only what genuinely differs.**
 
-## 2. Phân chia trách nhiệm giữa service, repository, dialect và JDBC
+## 2. Separating responsibilities across service, repository, dialect, and JDBC
 
-Một kiến trúc đơn giản:
+A clean architecture:
 
 ```mermaid
 flowchart TD
     A[Service / Use case] --> B[ProductRepository / DAO]
-    B --> C[SQL chung + Row mapper]
+    B --> C[Shared SQL + Row mapper]
     B --> D[ProductSqlDialect]
     D --> E[PostgreSQL dialect]
     D --> F[SQL Server dialect]
-    D --> G[MySQL dialect nếu cần]
+    D --> G[MySQL dialect if needed]
     C --> H[PreparedStatement / ResultSet]
     E --> H
     F --> H
@@ -64,19 +64,19 @@ flowchart TD
     H --> I[(DBMS)]
 ```
 
-| Tầng | Trách nhiệm nên có | Không nên làm |
+| Layer | Responsibilities to Include | Should Not Do |
 | --- | --- | --- |
-| **Service** | Quy tắc nghiệp vụ, thứ tự thao tác, quyết định transaction và xử lý trường hợp xung đột. | Nối chuỗi `LIMIT`/`ON CONFLICT` vào SQL hoặc bắt ngoại lệ bằng tên vendor ở mọi use case. |
-| **Repository/DAO** | Cung cấp thao tác CRUD có kiểu, bind tham số, gọi JDBC, ánh xạ `ResultSet`, đọc số hàng. | Tự đoán hệ quản trị ở mọi phương thức hoặc ngầm commit giữa workflow nhiều bước. |
-| **SQL dialect** | Cung cấp phần SQL **thật sự khác** giữa DBMS; khi cần, chỉ rõ quy tắc bind/đọc kết quả khác. | Chứa chính sách nghiệp vụ, giữ state của request hoặc dựng SQL từ chuỗi người dùng không tin cậy. |
-| **Connection/transaction owner** | Mượn/trả connection, đặt isolation khi cần, `commit`/`rollback` đúng đơn vị công việc. | Chia transaction giữa các DAO không có phối hợp, để dialect âm thầm commit. |
-| **Integration test** | Chạy SQL thực trên driver/DBMS mục tiêu, xác minh cùng kết quả và tác động. | Chỉ so chuỗi SQL rồi kết luận mọi dialect có ngữ nghĩa tương đương. |
+| **Service** | Business rules, operation order, transaction boundaries, conflict handling. | Concatenate `LIMIT`/`ON CONFLICT` into SQL or catch vendor names across use cases. |
+| **Repository/DAO** | Typed CRUD operations, parameter binding, JDBC calls, `ResultSet` mapping, row-count checks. | Guess the DBMS inside every method or silently commit mid-workflow. |
+| **SQL dialect** | Supply SQL parts that **truly vary** across DBMSs; specify differing bind/read rules if needed. | Hold business policies, request state, or build SQL from untrusted user strings. |
+| **Connection/transaction owner** | Borrow/return connections, set isolation when needed, `commit`/`rollback` per unit of work. | Fragment transactions across uncoordinated DAOs or let dialects self-commit. |
+| **Integration tests** | Run actual SQL on target drivers/DBMSs, verify identical outputs and side effects. | Compare SQL strings alone and assume all dialects behave identically. |
 
-Ở dự án nhỏ, DAO có thể được khởi tạo với `DataSource` và tự mượn connection cho mỗi thao tác đọc/ghi độc lập. Nhưng với use case **cần nhiều DAO cùng một transaction**, nên để **caller/transaction manager sở hữu `Connection`**, còn DAO nhận connection để thực thi. Hai cách đều hợp lý nếu vòng đời connection và trách nhiệm commit được quy định rõ.
+In small projects, a DAO can be constructed with a `DataSource` and borrow a connection per standalone read/write. However, for use cases **spanning multiple DAOs in one transaction**, **the caller/transaction manager should own the `Connection`**, passing it into DAOs for execution. Both patterns work when connection lifecycles and commit ownership are explicit.
 
-## 3. Ví dụ schema và hợp đồng nghiệp vụ chung
+## 3. Sample schema and shared business contract
 
-Ta dùng bảng tối giản (DDL chỉ minh họa; migration thật cần kiểm thử theo DBMS):
+We use a minimal table (illustrative DDL; real migrations must be tested per DBMS):
 
 ```sql
 CREATE TABLE products (
@@ -86,25 +86,25 @@ CREATE TABLE products (
 );
 ```
 
-Giả sử nghiệp vụ có ba thao tác:
+Suppose business operations require three actions:
 
-1. Lấy **trang sản phẩm tiếp theo** theo `id` tăng dần, không dùng `OFFSET` lớn.
-2. Tìm sản phẩm bằng khóa chính.
-3. Đổi giá sản phẩm, từ chối giá âm; kết quả trả về cho biết có hàng khớp hay không.
+1. Fetch the **next page of products** by ascending `id`, without large `OFFSET`s.
+2. Find a product by primary key.
+3. Update a product's price, rejecting negative values; return whether a matching row existed.
 
-Hai thao tác (2) và (3) có SQL dùng chung, trong khi (1) có cú pháp giới hạn số hàng khác giữa một số DBMS. Đây là trường hợp tốt để bắt đầu với **dialect chỉ có một phương thức**, không cần xây một SQL framework tổng quát.
+Operations (2) and (3) share standard SQL, while (1) uses row-limiting syntax that differs across several DBMSs. This is a great fit for starting with a **single-method dialect**, without building a generic SQL framework.
 
-**Hợp đồng phân trang:** `id` là khóa chính duy nhất, `afterId` là ID cuối đã xử lý và `pageSize` bị giới hạn. Kết quả theo `ORDER BY id` có thứ tự ổn định trong một lần truy vấn. Tuy vậy, nhiều lần đọc qua các transaction riêng **không tự tạo snapshot nhất quán** khi dữ liệu thay đổi đồng thời; nếu cần, phải thiết kế snapshot hoặc mốc giới hạn trên riêng.
+**Pagination contract:** `id` is a unique primary key, `afterId` is the last processed ID, and `pageSize` is bounded. Results ordered by `ORDER BY id` are stable within a single query. Still, consecutive reads across separate transactions **do not automatically form a consistent snapshot** under concurrent modifications; add explicit snapshots or upper bounds if needed.
 
-## 4. Tạo ranh giới SqlDialect nhỏ và tường minh
+## 4. Creating a small, explicit `SqlDialect` boundary
 
-Trong ví dụ Java dưới đây, mỗi lớp `public` được đặt ở một tệp `.java` riêng trong cùng package. Interface chỉ trả về câu SQL cho một thao tác đã định nghĩa:
+In the Java examples below, each `public` class belongs in its own `.java` file in the same package. The interface simply supplies the SQL for one defined operation:
 
 ```java
 // ProductSqlDialect.java
 public interface ProductSqlDialect {
-    // Có đúng hai dấu ?:
-    // 1 = id sau cùng, 2 = số hàng tối đa.
+    // Has exactly two ? placeholders:
+    // 1 = last seen id, 2 = max rows to fetch.
     String pageAfterIdSql();
 }
 ```
@@ -132,24 +132,24 @@ public final class SqlServerProductDialect implements ProductSqlDialect {
 }
 ```
 
-Hai implementation giữ **cùng thứ tự và số lượng tham số** nên DAO chỉ cần một đoạn bind. Nếu dialect khác yêu cầu thứ tự tham số khác hoặc lệnh nhiều bước, đừng ép chúng vào interface đơn giản bằng cách nối SQL ngẫu nhiên: tạo một adapter có **phương thức thực thi/bind riêng** hoặc một đối tượng kế hoạch truy vấn có mô tả tham số rõ ràng.
+Both implementations preserve **the same parameter count and order**, so the DAO needs only one binding block. If another dialect requires different parameter ordering or multi-step commands, never shoehorn it into a simple string interface via fragile concatenation: give the adapter **its own bind/execute method** or a query-plan object explicitly describing parameters.
 
-Với MySQL, truy vấn dùng `LIMIT ?` tương tự PostgreSQL trong ví dụ; vẫn có thể tạo `MySqlProductDialect` riêng vì các tính năng khác như upsert và ánh xạ lỗi sẽ khác. SQL Server yêu cầu `ORDER BY` cho `OFFSET/FETCH`. Hãy kiểm tra phiên bản DBMS và JDBC driver thực tế thay vì coi các ví dụ là bảo đảm cho mọi phiên bản.
+For MySQL, the query uses `LIMIT ?` just like PostgreSQL; you may still define a separate `MySqlProductDialect` because other operations like upsert and error mapping differ. SQL Server requires `ORDER BY` for `OFFSET/FETCH`. Always verify against your actual DBMS version and JDBC driver instead of treating examples as universal guarantees.
 
-### Không chọn dialect bằng cách tin vào đầu vào request
+### Never choose a dialect from request inputs
 
-Chọn dialect lúc khởi tạo `DataSource` hoặc lúc cấu hình repository, ví dụ:
+Select the dialect when initializing the `DataSource` or configuring the repository, for example:
 
 ```java
 ProductSqlDialect dialect = new PostgresProductDialect();
 JdbcProductDao dao = new JdbcProductDao(dialect);
 ```
 
-Nếu ứng dụng có nhiều database, mỗi `DataSource` nên được ghép với dialect đúng DBMS mà nó trỏ tới. `Connection.getMetaData().getDatabaseProductName()` có thể hỗ trợ **kiểm tra cấu hình lúc khởi động**, nhưng không nên phân nhánh dựa trên chuỗi tên product trong mỗi request hoặc tự suy đoán mọi biến thể/version từ chuỗi đó. Nếu mismatch, nên **fail fast** với thông báo cấu hình rõ ràng.
+When an application connects to multiple databases, pair each `DataSource` with the dialect matching its DBMS. `Connection.getMetaData().getDatabaseProductName()` can help **validate configuration at startup**, yet never branch on product-name substrings on every request or infer every version/variant from that string. On mismatch, **fail fast** with a clear configuration error.
 
-## 5. Ví dụ DAO hoàn chỉnh: chia sẻ CRUD, cô lập SQL phân trang
+## 5. Complete DAO example: shared CRUD, isolated pagination SQL
 
-Lớp `JdbcProductDao` sau không chứa `if (postgres) ... else if (sqlServer)` và **không tự quản lý transaction**. Caller đưa vào một `Connection` còn mở; DAO chỉ tạo `PreparedStatement`/`ResultSet` và đóng chúng bằng `try-with-resources`.
+`JdbcProductDao` below has no `if (postgres) ... else if (sqlServer)` and **never manages transactions**. Callers pass an open `Connection`; the DAO creates `PreparedStatement`/`ResultSet` and closes them via `try-with-resources`.
 
 ```java
 // JdbcProductDao.java
@@ -175,7 +175,7 @@ public final class JdbcProductDao {
             throws SQLException {
         Objects.requireNonNull(connection);
         if (afterId < 0 || pageSize < 1 || pageSize > 500) {
-            throw new IllegalArgumentException("Trang không hợp lệ");
+            throw new IllegalArgumentException("Invalid page arguments");
         }
 
         List<Product> page = new ArrayList<>(pageSize);
@@ -183,7 +183,7 @@ public final class JdbcProductDao {
                 dialect.pageAfterIdSql())) {
             ps.setLong(1, afterId);
             ps.setInt(2, pageSize);
-            ps.setQueryTimeout(15); // Giây; tùy khả năng driver.
+            ps.setQueryTimeout(15); // Seconds; driver support varies.
 
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
@@ -217,7 +217,7 @@ public final class JdbcProductDao {
         Objects.requireNonNull(connection);
         Objects.requireNonNull(newPrice);
         if (newPrice.signum() < 0) {
-            throw new IllegalArgumentException("Giá không được âm");
+            throw new IllegalArgumentException("Price cannot be negative");
         }
         String sql = "UPDATE products SET unit_price = ? WHERE id = ?";
         try (PreparedStatement ps = connection.prepareStatement(sql)) {
@@ -225,7 +225,7 @@ public final class JdbcProductDao {
             ps.setLong(2, id);
             int count = ps.executeUpdate();
             if (count > 1) {
-                throw new SQLException("UPDATE ảnh hưởng hơn một khóa chính");
+                throw new SQLException("UPDATE affected more than one primary key");
             }
             return count == 1;
         }
@@ -252,10 +252,10 @@ public final class JdbcProductDao {
 }
 ```
 
-Ví dụ gọi từ service đã nhận `DataSource` có pool:
+Example invocation from a service holding a pooled `DataSource`:
 
 ```java
-// dataSource trỏ đến DBMS phù hợp với dialect.
+// dataSource points to the DBMS matching the dialect.
 JdbcProductDao dao = new JdbcProductDao(
         new PostgresProductDialect());
 
@@ -268,20 +268,20 @@ try (Connection connection = dataSource.getConnection()) {
 }
 ```
 
-**Điều cần quan sát:**
+**Observations:**
 
-- **SQL chung** (`findById` và `updatePrice`) nằm trong DAO; SQL **thật sự khác** (`findAfterId`) được dialect cung cấp.
-- `PreparedStatement` vẫn tham số hóa `afterId`, `pageSize`, `id` và giá; dialect chỉ trả về **chuỗi SQL tĩnh do lập trình viên kiểm soát**.
-- `mapProduct` ánh xạ theo tên cột được chọn chung và dùng `getBigDecimal` để tránh mất độ chính xác tiền tệ. Nếu các DBMS trả kiểu/alias khác nhau, xử lý ở tầng mapping thích hợp và kiểm thử.
-- DAO không gọi `commit`, `rollback` hay `Connection.close()`. **Caller** phải đóng hoặc trả kết nối về pool và quản lý transaction khi cần.
-- `setQueryTimeout(15)` không bảo đảm mọi driver có cùng deadline, không thay thế giới hạn thời gian request hoặc transaction.
-- Với production, nên có `CHECK`/validation về giá, precision và scale phù hợp bảng; ví dụ chỉ kiểm tra không âm để tập trung vào ranh giới dialect.
+- **Shared SQL** (`findById` and `updatePrice`) stays inside the DAO; **genuinely differing SQL** (`findAfterId`) is supplied by the dialect.
+- `PreparedStatement` still parameterizes `afterId`, `pageSize`, `id`, and price; the dialect returns only **developer-controlled static SQL strings**.
+- `mapProduct` reads shared column names and uses `getBigDecimal` to preserve monetary precision. If DBMSs return differing types or aliases, handle them in an appropriate mapping layer and test.
+- The DAO never calls `commit`, `rollback`, or `Connection.close()`. **The caller** closes or returns the connection to the pool and manages transactions as needed.
+- `setQueryTimeout(15)` does not guarantee identical deadlines across every driver and does not replace request or transaction timeouts.
+- Production systems should enforce price `CHECK`s, precision, and scale matching the table; this example checks non-negativity merely to stay focused on the dialect boundary.
 
-Nếu một DBMS không hỗ trợ tham số hóa số hàng `FETCH NEXT ?` như kỳ vọng ở một phiên bản cụ thể, phải **điều chỉnh đúng adapter và test**. Không đưa giá trị `pageSize` chưa kiểm tra vào chuỗi SQL bằng phép nối tùy tiện.
+If a particular DBMS version does not support parameterizing `FETCH NEXT ?` as expected, **adapt and test that specific adapter**. Never concatenate an unvalidated `pageSize` into SQL.
 
-## 6. Khi một thao tác phải được thực hiện theo cú pháp khác hẳn: upsert
+## 6. When an operation requires completely different syntax: upsert
 
-**Upsert** có nghĩa là thêm bản ghi khi khóa chưa tồn tại hoặc cập nhật bản ghi khi trùng khóa. Nhu cầu giống nhau, nhưng cách biểu đạt khác nhau giữa các DBMS.
+**Upsert** inserts a record if the key is absent or updates it if the key collides. The need is universal, while DBMS syntax differs sharply.
 
 PostgreSQL:
 
@@ -293,7 +293,7 @@ SET name = EXCLUDED.name,
     unit_price = EXCLUDED.unit_price;
 ```
 
-MySQL, cú pháp truyền thống:
+MySQL, traditional syntax:
 
 ```sql
 INSERT INTO products (id, name, unit_price)
@@ -303,16 +303,16 @@ ON DUPLICATE KEY UPDATE
     unit_price = VALUES(unit_price);
 ```
 
-Trong MySQL phiên bản mới, `VALUES(col)` bên trong `ON DUPLICATE KEY UPDATE` đã bị **deprecate**; cú pháp dùng row alias sau `VALUES` là hướng thay thế trên các phiên bản hỗ trợ. Không sao chép nguyên mẫu MySQL ở trên vào môi trường production mà chưa kiểm tra phiên bản server. Với SQL Server, cú pháp và chiến lược upsert lại khác; không được giả định một lệnh `MERGE` tự động giải quyết mọi race condition nếu thiếu kiểm thử concurrent writes và các ràng buộc khóa/transaction thích hợp.
+In newer MySQL versions, `VALUES(col)` inside `ON DUPLICATE KEY UPDATE` has been **deprecated**; using a row alias after `VALUES` is the replacement on supported versions. Do not copy the MySQL snippet above straight into production without checking your server version. SQL Server uses different syntax and upsert strategies; never assume a `MERGE` statement automatically prevents every race condition without concurrency testing and proper lock/transaction safeguards.
 
-Ngay cả khi SQL đều chấp nhận, **ngữ nghĩa xung đột khác nhau**: `ON CONFLICT (id)` chỉ định mục tiêu xung đột; MySQL `ON DUPLICATE KEY UPDATE` có thể kích hoạt khi trùng **một khóa duy nhất bất kỳ**. Nếu bảng có nhiều unique index, hãy kiểm tra rõ hành vi nào phù hợp với nghiệp vụ.
+Even when SQL compiles, **conflict semantics differ**: `ON CONFLICT (id)` targets a specific conflict index, whereas MySQL `ON DUPLICATE KEY UPDATE` can trigger on **any unique index collision**. When a table has multiple unique indexes, verify which behavior matches your business rules.
 
-### Cô lập câu SQL upsert nhưng vẫn chia sẻ binding
+### Isolating upsert SQL while sharing binding
 
 ```java
 // ProductUpsertDialect.java
 public interface ProductUpsertDialect {
-    // Thứ tự dấu ?: id, name, unit_price.
+    // ? placeholder order: id, name, unit_price.
     String upsertSql();
 }
 ```
@@ -333,7 +333,7 @@ public final class PostgresUpsertDialect
 ```
 
 ```java
-// MySqlUpsertDialect.java — phiên bản dùng VALUES() để minh họa.
+// MySqlUpsertDialect.java — illustrative version using VALUES().
 public final class MySqlUpsertDialect
         implements ProductUpsertDialect {
     @Override
@@ -348,7 +348,7 @@ public final class MySqlUpsertDialect
 ```
 
 ```java
-// Hàm có thể đặt trong lớp DAO/adapter dùng cho ghi.
+// Helper method for a write DAO/adapter class.
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
@@ -371,66 +371,66 @@ static void upsert(
 }
 ```
 
-Đây là **đoạn phương thức minh họa trong một lớp Java**, các `import` đặt đầu file khi triển khai. Nó giữ chung quá trình bind vì hai mẫu SQL có cùng ba tham số. Việc **không** yêu cầu `executeUpdate() == 1` là có chủ ý: số hàng bị ảnh hưởng khi upsert có thể khác nhau giữa DBMS, tùy thao tác thêm/cập nhật, cấu hình driver và việc giá trị có thực sự thay đổi. Nếu API cần trả kết quả như `CREATED`, `UPDATED` hoặc `UNCHANGED`, adapter phải định nghĩa và kiểm thử **một cách xác định sự khác biệt đó**, không tự suy ra từ cùng một số đếm portable.
+This is an **illustrative method snippet inside a Java class**, with `import`s placed at the top of the file in real code. It shares parameter binding because both SQL forms use the same three parameters. **Not** asserting `executeUpdate() == 1` is intentional: upsert affected-row counts vary by DBMS depending on insert vs. update, driver configuration, and whether column values actually changed. If an API needs outcomes like `CREATED`, `UPDATED`, or `UNCHANGED`, the adapter must define and test **a deterministic way to distinguish them**, never inferring it from a supposedly portable row count.
 
-Khi upsert thực hiện nhiều thao tác hoặc có side effect như trigger, cần kiểm tra transaction, unique constraint, idempotency và đường retry; đưa chuỗi SQL vào dialect chỉ giải quyết **khác biệt cú pháp**, không tự bảo đảm tính đúng đắn đồng thời.
+When upserts involve multiple steps or trigger side effects, verify transactions, unique constraints, idempotency, and retry paths; moving SQL strings into a dialect solves **syntax differences**, not concurrency correctness.
 
-## 7. Khóa tự sinh và RETURNING: không bắt repository đoán cách đọc ID
+## 7. Generated keys and RETURNING: do not make repositories guess how to read IDs
 
-Giả sử bảng sản phẩm dùng khóa do DBMS sinh, thay vì `id` được ứng dụng truyền:
+Suppose the products table uses DBMS-generated keys instead of application-supplied `id`s:
 
-| DBMS/kỹ thuật | Một cách lấy khóa mới | Ghi chú |
+| DBMS / Technique | One Way to Retrieve the New Key | Notes |
 | --- | --- | --- |
-| **JDBC chuẩn** | `prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)` rồi `getGeneratedKeys()`. | Phụ thuộc hỗ trợ và cách ánh xạ của driver; hữu ích khi có thể. |
-| **PostgreSQL** | `INSERT ... RETURNING id`. | Trả một tập kết quả theo cú pháp PostgreSQL, xử lý bằng cách phù hợp với driver. |
-| **SQL Server** | `INSERT ... OUTPUT INSERTED.id ...`. | Cú pháp riêng SQL Server, xem giới hạn khi có trigger. |
-| **MySQL** | API generated keys qua JDBC driver; một số cách đặc thù cho identity. | Không áp `RETURNING` kiểu PostgreSQL một cách mặc định. |
+| **Standard JDBC** | `prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)` then `getGeneratedKeys()`. | Depends on driver support and column mapping; convenient when supported. |
+| **PostgreSQL** | `INSERT ... RETURNING id`. | Returns a result set per PostgreSQL syntax; handle as suited to driver. |
+| **SQL Server** | `INSERT ... OUTPUT INSERTED.id ...`. | SQL Server syntax; check restrictions when triggers exist. |
+| **MySQL** | Generated-keys JDBC API; identity-specific options. | Do not assume PostgreSQL-style `RETURNING` everywhere. |
 
-Với JDBC chuẩn:
+With standard JDBC:
 
 ```java
 String sql = "INSERT INTO products (name, unit_price) VALUES (?, ?)";
 try (PreparedStatement ps = connection.prepareStatement(
         sql, java.sql.Statement.RETURN_GENERATED_KEYS)) {
-    ps.setString(1, "Bàn học");
+    ps.setString(1, "Study Desk");
     ps.setBigDecimal(2, new java.math.BigDecimal("450.00"));
     if (ps.executeUpdate() != 1) {
-        throw new SQLException("Không tạo được sản phẩm");
+        throw new SQLException("Failed to create product");
     }
     try (ResultSet keys = ps.getGeneratedKeys()) {
         if (!keys.next()) {
-            throw new SQLException("Driver không trả khóa đã sinh");
+            throw new SQLException("Driver did not return generated key");
         }
         long id = keys.getLong(1);
     }
 }
 ```
 
-**Giả định khác schema bài trước:** ví dụ này chỉ chạy khi bảng `products.id` được định nghĩa để DBMS tự sinh khóa và phần cột còn lại phù hợp. Bảng ban đầu khai báo `id BIGINT PRIMARY KEY` **không tự động** có identity ở mọi DBMS. Cần migration riêng cho cách sinh khóa.
+**Schema assumption change from earlier section:** this snippet runs only if `products.id` is configured as auto-generated by the DBMS and remaining columns allow it. The earlier `id BIGINT PRIMARY KEY` table **does not automatically** provide identity generation across DBMSs; adjust migrations for key generation.
 
-Nếu một DBMS hoặc driver không hỗ trợ `getGeneratedKeys()` theo hợp đồng, có thể đưa logic lấy khóa vào adapter riêng, ví dụ:
+If a DBMS or driver does not support `getGeneratedKeys()` per contract, encapsulate key retrieval behind its own adapter port, for instance:
 
 ```java
 public interface ProductInsertPort {
-    // Trả id của bản ghi đã được ghi; caller quản lý transaction.
+    // Returns id of persisted row; caller manages transaction.
     long insert(Connection connection, String name,
                 java.math.BigDecimal unitPrice)
             throws java.sql.SQLException;
 }
 ```
 
-Một implementation có thể dùng `RETURNING`, implementation khác dùng generated keys hoặc API khác. **Không lấy khóa sinh bằng cách `SELECT MAX(id)`**: nhiều connection chèn đồng thời sẽ làm câu trả về sai, dù các test một luồng có vẻ chạy đúng.
+One implementation can use `RETURNING`, while another uses generated keys or another mechanism. **Never retrieve generated keys with `SELECT MAX(id)`**: concurrent inserts across connections break it even if single-threaded tests appear to pass.
 
-## 8. Cô lập lỗi DBMS, nhưng giữ nguyên nguyên nhân SQL
+## 8. Isolate DBMS errors, while preserving the SQL root cause
 
-Khi DAO phát sinh `SQLException`, không nên kiểm tra bằng chuỗi thông báo như `"duplicate key"` hoặc `"deadlock"` rồi áp vào mọi driver. Thông điệp có thể được bản địa hóa, thay đổi theo phiên bản hoặc chứa tên constraint nhạy cảm. Thay vào đó, phân loại dựa trên:
+When a DAO raises `SQLException`, do not match message substrings like `"duplicate key"` or `"deadlock"` across every driver. Messages may be localized, change across versions, or expose sensitive constraint names. Classify instead via:
 
-- `SQLException.getSQLState()`: hữu ích khi DBMS dùng nhóm SQLState chuẩn, nhưng mã cụ thể vẫn cần kiểm tra theo vendor.
-- `SQLException.getErrorCode()`: mã lỗi đặc thù driver/DBMS, không portable.
-- `SQLIntegrityConstraintViolationException`, `SQLTransactionRollbackException` hoặc các lớp con `SQLException` khi driver sử dụng đúng taxonomy.
-- `getNextException()` và `getCause()`: chuỗi lỗi/nguồn gốc, đặc biệt với batch hoặc lỗi SQL lồng nhau.
+- `SQLException.getSQLState()`: helpful when DBMSs use standard SQLState classes, though specific codes still require vendor verification.
+- `SQLException.getErrorCode()`: driver/DBMS-specific vendor code, non-portable.
+- `SQLIntegrityConstraintViolationException`, `SQLTransactionRollbackException`, or `SQLException` subclasses where the driver uses the hierarchy consistently.
+- `getNextException()` and `getCause()`: chained errors/root causes, especially for batching or nested SQL failures.
 
-Ví dụ thiết kế một port:
+Example port design:
 
 ```java
 public interface SqlErrorClassifier {
@@ -440,30 +440,30 @@ public interface SqlErrorClassifier {
 }
 ```
 
-PostgreSQL thường dùng SQLState `23505` cho unique violation và `40001` cho serialization failure; deadlock thường là `40P01`. **Đây không phải bảng mã áp dụng cho mọi DBMS**. MySQL/SQL Server có mã và trạng thái khác, đôi khi phải xem vendor code hoặc các ngoại lệ lồng nhau.
+PostgreSQL typically uses SQLState `23505` for unique violations and `40001` for serialization failures; deadlocks are usually `40P01`. **This lookup table does not apply across all DBMSs.** MySQL and SQL Server emit different codes and states, sometimes requiring vendor error codes or chained exceptions.
 
-Tầng repository có thể chuyển lỗi constraint đã nhận diện thành ngoại lệ ứng dụng có ý nghĩa, nhưng phải **giữ lại `SQLException` gốc làm cause** để log/tracing có SQLState và stack trace. Không chuyển mọi lỗi kết nối, timeout hoặc deadlock thành một lỗi `CONFLICT` chung; chiến lược retry của service cần phân biệt **xung đột nghiệp vụ**, **vi phạm dữ liệu cố định** và **lỗi tạm thời**.
+The repository layer can translate recognized constraint failures into meaningful application exceptions, yet must **preserve the original `SQLException` as the cause** so logs/tracing retain SQLState and stack traces. Never collapse connection drops, timeouts, and deadlocks into a generic `CONFLICT` error; service retry logic needs to separate **business conflicts**, **permanent data violations**, and **transient failures**.
 
-Với timeout hoặc `commit()` mất phản hồi, có thể **không biết giao dịch đã commit hay chưa**. Việc phân loại là “retryable” không cho phép gửi lại thao tác không có khóa idempotency. Kết quả ghi, transaction và chính sách thử lại thuộc hợp đồng của service, không được dialect tự ý che đi.
+For timeouts or lost responses during `commit()`, you may **not know whether the transaction committed**. Being classified as "retryable" does not permit re-sending non-idempotent operations without an idempotency key. Write outcomes, transactions, and retry policies belong to the service contract, never hidden by a dialect.
 
-## 9. Transaction phải xuyên qua các DAO, không nằm ngầm trong dialect
+## 9. Transactions must span DAOs, never hide inside a dialect
 
-Ví dụ một service phải đổi giá sản phẩm và ghi lịch sử thay đổi. Nếu mỗi DAO tự mở/commit connection riêng:
+Suppose a service updates a product price and writes an audit history entry. If each DAO opens and commits its own connection:
 
 ```text
-ProductDao.updatePrice() → COMMIT
-AuditDao.insertAudit()  → lỗi
+ProductDao.updatePrice() -> COMMIT
+AuditDao.insertAudit()   -> fails
 
-Kết quả: đã đổi giá nhưng không ghi lịch sử.
+Result: price changed without an audit record.
 ```
 
-Để bảo đảm nguyên tử, caller nên sử dụng **cùng một `Connection` và transaction**, ví dụ dưới đây có `AuditDao` được giả định đã triển khai với phương thức `insertPriceChange(Connection, id, oldPrice, newPrice)`:
+To ensure atomicity, the caller should pass **the same `Connection` and transaction**, as shown below assuming an `AuditDao` with `insertPriceChange(Connection, id, oldPrice, newPrice)`:
 
 ```java
 try (Connection c = dataSource.getConnection()) {
     if (!c.getAutoCommit()) {
         throw new SQLException(
-                "Ví dụ yêu cầu Connection ban đầu autoCommit=true");
+                "Example requires initial Connection autoCommit=true");
     }
     c.setAutoCommit(false);
 
@@ -474,10 +474,10 @@ try (Connection c = dataSource.getConnection()) {
         JdbcProductDao.Product current =
                 dao.findById(c, productId)
                    .orElseThrow(() ->
-                           new IllegalArgumentException("Không thấy sản phẩm"));
+                           new IllegalArgumentException("Product not found"));
 
         if (!dao.updatePrice(c, productId, requestedPrice)) {
-            throw new SQLException("Giá chưa được thay đổi: thiếu sản phẩm");
+            throw new SQLException("Price not updated: product missing");
         }
         auditDao.insertPriceChange(
                 c, productId, current.unitPrice, requestedPrice);
@@ -495,7 +495,7 @@ try (Connection c = dataSource.getConnection()) {
                 failure.addSuppressed(rollbackError);
             }
         }
-        // Nếu commit() đã được gọi và lỗi, trạng thái có thể chưa rõ.
+        // If commit() was called and failed, outcome may be unknown.
         throw failure;
     } finally {
         if (transactionEnded) {
@@ -509,25 +509,25 @@ try (Connection c = dataSource.getConnection()) {
                 }
             }
         }
-        // Khi commit/rollback chưa rõ, pool cần reset hoặc loại kết nối.
+        // When commit/rollback is uncertain, pool must reset or evict connection.
     }
 }
 ```
 
-Đây là **đoạn mã cấp service** có `dataSource`, `dao`, `auditDao`, `productId` và `requestedPrice` do ứng dụng cung cấp. Một framework có transaction manager sẽ quản lý ranh giới này thay cho code thủ công; khi ấy DAO **không tự đổi `autoCommit`/isolation** trên kết nối do framework sở hữu.
+This is **service-level code** receiving `dataSource`, `dao`, `auditDao`, `productId`, and `requestedPrice` from the application. Frameworks with transaction managers handle this boundary instead of manual code; in that case DAOs **must not alter `autoCommit`/isolation** on framework-owned connections.
 
-Điểm chính của bài: dù `ProductDao` dùng `LIMIT` hay `FETCH NEXT` trong dialect, **transaction vẫn do caller quyết định**. Không để từng dialect âm thầm gọi `commit()`, thay isolation, hay mượn connection mới khiến các DAO không còn cùng một transaction.
+Main takeaway: whether `ProductDao` uses `LIMIT` or `FETCH NEXT` in its dialect, **the caller controls the transaction**. Never let a dialect quietly call `commit()`, change isolation, or borrow a separate connection that splits DAOs across transactions.
 
-## 10. Không dùng SQL động thiếu kiểm soát để thay thế dialect
+## 10. Never use uncontrolled dynamic SQL in place of a dialect
 
-Đôi khi lập trình viên cố “tổng quát hóa” bằng cách để request chọn tên bảng/cột:
+Sometimes developers try to "generalize" by letting requests pass table or column names:
 
 ```java
-// Không an toàn nếu tableName lấy trực tiếp từ input bên ngoài:
+// Unsafe if tableName comes straight from external input:
 String sql = "SELECT * FROM " + tableName + " WHERE id = ?";
 ```
 
-`PreparedStatement` chỉ bind **giá trị** tại dấu `?`; nó **không** bind tên bảng, cột, keyword hoặc một đoạn SQL. Một dialect đúng không phải chiếc máy nối chuỗi SQL tùy ý. Nếu ứng dụng cần chọn thứ tự sắp xếp, hãy dùng **whitelist từ tên thuộc tính nghiệp vụ sang fragment SQL cố định**:
+`PreparedStatement` binds **values** at `?` placeholders; it **never** binds table names, column names, keywords, or SQL clauses. A proper dialect is not an arbitrary string-concatenation engine. If the app supports user-selectable sort orders, use an **allowlist mapping business keys to fixed SQL fragments**:
 
 ```java
 static String orderByFor(String sortKey) {
@@ -537,48 +537,48 @@ static String orderByFor(String sortKey) {
         case "price":
             return "unit_price ASC, id ASC";
         default:
-            throw new IllegalArgumentException("Trường sort không hợp lệ");
+            throw new IllegalArgumentException("Invalid sort field");
     }
 }
 ```
 
-Các chuỗi trả về đều do **code kiểm soát**, không lấy nguyên văn từ người dùng. Khi sắp xếp theo `name` hoặc `unit_price` mà muốn phân trang keyset, phải đổi cả **điều kiện tiếp tục trang** để dùng cùng khóa ghép, ví dụ (`name`, `id`), chứ không chỉ thay `ORDER BY` mà vẫn giữ `WHERE id > ?`. Mẫu này minh họa **bảo mật danh sách cho phép**, không phải phép phân trang tương đương mọi khóa sắp xếp.
+All returned strings are **code-controlled**, never copied verbatim from user input. When sorting by `name` or `unit_price` with keyset pagination, you must also update the **pagination cursor condition** to match the composite key—for example `(name, id)`—rather than changing `ORDER BY` while leaving `WHERE id > ?`. This snippet demonstrates **allowlist safety**, not universal keyset equivalence across sort keys.
 
-Với schema/table thay đổi theo tenant, kiểm soát tenant ở tầng xác thực và cấu hình định danh đã kiểm duyệt; ưu tiên tách `DataSource`/schema đã biết, không nối tenant ID trực tiếp thành identifier. Việc quote tên cột bằng `DatabaseMetaData.getIdentifierQuoteString()` có thể hữu ích cho code sinh SQL, nhưng **không làm chuỗi không đáng tin cậy trở thành an toàn** và vẫn có khác biệt về chữ hoa/thường, escape và reserved words.
+For per-tenant schemas or tables, enforce tenant scope at authorization and validate configured identifiers; prefer dedicated `DataSource`s or vetted schemas over interpolating tenant IDs straight into identifiers. Quoting identifiers with `DatabaseMetaData.getIdentifierQuoteString()` helps SQL generators, yet **never makes untrusted strings safe** and still faces casing, escaping, and reserved-word differences.
 
-## 11. Kiểm thử từng dialect: cùng hợp đồng, DBMS thật
+## 11. Testing each dialect: same contract, real DBMSs
 
-Unit test có thể đảm bảo `PostgresProductDialect.pageAfterIdSql()` chứa `LIMIT` và `SqlServerProductDialect.pageAfterIdSql()` chứa `FETCH NEXT`. Nhưng **so sánh chuỗi SQL không kiểm chứng** câu lệnh chạy được, driver bind tham số đúng hay dữ liệu trả về giống nhau.
+Unit tests can verify `PostgresProductDialect.pageAfterIdSql()` contains `LIMIT` and `SqlServerProductDialect.pageAfterIdSql()` contains `FETCH NEXT`. Yet **comparing SQL strings does not prove** the query compiles on the DB, binds parameters properly, or returns matching rows.
 
-Một ma trận kiểm thử tích hợp:
+An integration test matrix:
 
-| Hợp đồng cần kiểm tra | PostgreSQL | SQL Server | MySQL nếu hỗ trợ |
+| Contract Under Test | PostgreSQL | SQL Server | MySQL (if supported) |
 | --- | --- | --- | --- |
-| `findById` với ID tồn tại/không tồn tại. | Dữ liệu và `Optional` đúng. | Cùng hợp đồng. | Cùng hợp đồng. |
-| `findAfterId` sau `id=100`, `pageSize=2`. | Đúng thứ tự, tối đa 2 hàng. | Đúng thứ tự, tối đa 2 hàng. | Đúng thứ tự, tối đa 2 hàng. |
-| `findAfterId` khi không còn hàng. | `List` rỗng. | `List` rỗng. | `List` rỗng. |
-| `updatePrice` với khóa có/không có. | `true`/`false` đúng, dữ liệu chính xác. | Cùng hợp đồng. | Cùng hợp đồng; kiểm tra row count theo driver. |
-| Upsert với ID mới/ID trùng. | Thêm/cập nhật đúng và không nhân đôi hàng. | Adapter riêng có thể có thuật toán khác; test concurrency. | Kiểm tra hành vi với nhiều unique key và count. |
-| Generated key nếu hỗ trợ. | Khóa trả về thuộc hàng vừa tạo. | Cùng hợp đồng. | Cùng hợp đồng. |
-| Rollback khi thao tác giữa workflow lỗi. | Không commit một phần. | Cùng bất biến. | Cùng bất biến trên engine hỗ trợ transaction. |
-| Hai request cùng một khóa nghiệp vụ. | Kiểm tra unique constraint và race. | Cùng bất biến. | Cùng bất biến. |
+| `findById` with existing/missing ID. | Correct data and `Optional`. | Same contract. | Same contract. |
+| `findAfterId` after `id=100`, `pageSize=2`. | Exact order, at most 2 rows. | Exact order, at most 2 rows. | Exact order, at most 2 rows. |
+| `findAfterId` with no remaining rows. | Empty `List`. | Empty `List`. | Empty `List`. |
+| `updatePrice` with present/missing key. | Correct `true`/`false` and updated value. | Same contract. | Same contract; check driver row-count behavior. |
+| Upsert with new/existing ID. | Inserts/updates properly with no duplicates. | Dedicated adapter may use different mechanism; test concurrency. | Check multi-unique-key behavior and row counts. |
+| Generated keys if supported. | Returned key matches newly created row. | Same contract. | Same contract. |
+| Rollback when mid-workflow step fails. | No partial commits. | Same invariant. | Same invariant on transactional engines. |
+| Two concurrent requests on same business key. | Verify unique constraints and races. | Same invariant. | Same invariant. |
 
-### Dữ liệu fixture để phát hiện phân trang sai
+### Fixture data to catch broken pagination
 
 ```sql
 INSERT INTO products (id, name, unit_price)
-VALUES (10, 'Sách', 25.00);
+VALUES (10, 'Book', 25.00);
 
 INSERT INTO products (id, name, unit_price)
-VALUES (20, 'Bút', 5.00);
+VALUES (20, 'Pen', 5.00);
 
 INSERT INTO products (id, name, unit_price)
-VALUES (30, 'Vở', 12.50);
+VALUES (30, 'Notebook', 12.50);
 ```
 
-Nếu gọi `findAfterId(connection, 10, 2)`, kết quả cần là ID `20`, `30` đúng thứ tự. Nếu gọi `findAfterId(connection, 30, 2)` thì danh sách rỗng. Mỗi test cần **database/schema riêng** hoặc reset fixture; không để test song song tự làm đổi điều kiện của nhau.
+Calling `findAfterId(connection, 10, 2)` must return IDs `20` and `30` in order. Calling `findAfterId(connection, 30, 2)` must return an empty list. Give each test its **own database/schema** or reset fixtures cleanly; never let parallel tests mutate each other's state.
 
-Ví dụ JUnit 5 minh họa hợp đồng chung, giả định `testDataSource` và `dialect` được cấp đúng DBMS trong test fixture:
+Illustrative JUnit 5 test sharing one contract, assuming `testDataSource` and `dialect` are wired per target DBMS in the fixture:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -587,8 +587,8 @@ import java.sql.Connection;
 import java.util.List;
 
 class ProductDaoIT {
-    private javax.sql.DataSource testDataSource; // Test fixture cấp.
-    private ProductSqlDialect dialect;            // Cấu hình theo DB.
+    private javax.sql.DataSource testDataSource; // Supplied by test fixture.
+    private ProductSqlDialect dialect;            // Configured per DB.
 
     @Test
     void pageAfterIdUsesSameContract() throws Exception {
@@ -605,70 +605,70 @@ class ProductDaoIT {
 }
 ```
 
-Đây là **thân test minh họa**, không phải suite chạy ngay nếu chưa có `testDataSource`, `dialect`, dependency JUnit 5 và khởi tạo dữ liệu. Có thể chạy cùng bộ hợp đồng trên các DBMS thực thông qua container thử nghiệm, nhưng cần kiểm soát khác biệt DDL, kiểu dữ liệu, phiên bản driver, timezone, isolation và cách cung cấp cấu hình.
+This is an **illustrative test skeleton**, not immediately runnable without `testDataSource`, `dialect`, JUnit 5 dependencies, and fixture seeding. You can run the shared contract suite against real DBMSs using test containers while explicitly controlling DDL, type, driver-version, timezone, isolation, and configuration differences.
 
-### Kiểm thử đồng thời và kế hoạch thực thi
+### Concurrency and execution-plan checks
 
-Đặc biệt với upsert và update có điều kiện, cần chạy **hai `Connection` độc lập** để thử xung đột cùng khóa. Chỉ test một connection không phát hiện được race giữa hai transaction. Với các truy vấn có `ORDER BY`/`LIMIT` hoặc `OFFSET/FETCH`, dùng công cụ `EXPLAIN`/execution plan phù hợp DBMS để kiểm tra index và số hàng quét; cùng hợp đồng chức năng **không tự bảo đảm cùng hiệu năng**.
+Especially for upserts and conditional updates, run **two independent `Connection`s** to test conflicting writes on the same key. Single-connection tests miss race conditions between concurrent transactions. For `ORDER BY`/`LIMIT` or `OFFSET/FETCH` queries, run the DBMS's `EXPLAIN`/execution plan tool to inspect index usage and scanned row counts; identical functional contracts **do not automatically yield identical performance**.
 
-Không kiểm tra mỗi cú pháp: một adapter có thể trả đúng dữ liệu nhưng tạo lock lâu, quét bảng hoặc dùng quyền không phù hợp trên DBMS đích. Vì vậy nên giữ hai tầng kiểm tra: **hợp đồng chung** và **đặc tính vận hành riêng mỗi DBMS**.
+Do not stop at syntax checks: an adapter can return the right rows while holding excessive locks, full-scanning tables, or requiring unintended DB privileges on the target DBMS. Maintain two verification tiers: **shared functional contracts** and **DBMS-specific operational behavior**.
 
-## 12. Khi nào không nên tự xây dialect?
+## 12. When shouldn't you build your own dialect?
 
-| Tình huống | Gợi ý |
+| Situation | Recommendation |
 | --- | --- |
-| Chỉ chạy một DBMS, vài câu SQL đơn giản. | Giữ SQL trực tiếp trong DAO, dùng `PreparedStatement`; không cần giao diện dialect chỉ để trang trí. |
-| Một hoặc hai khác biệt rõ ràng như phân trang/upsert. | Interface nhỏ, mỗi dialect trả SQL tĩnh và có integration test. |
-| Hàng chục DBMS với SQL động, join và truy vấn xây theo điều kiện. | Xem xét thư viện SQL builder/query DSL hoặc ORM có hỗ trợ dialect; đánh giá chất lượng SQL và kiểm thử. |
-| DBMS mục tiêu có tính năng quan trọng như JSONB, bulk loader, hints hoặc stored procedures. | Cho phép adapter chuyên biệt dùng tối ưu của DBMS, nhưng giới hạn vùng phụ thuộc và giữ fallback nếu nghiệp vụ cần. |
-| Muốn chuyển DBMS mà không thay đổi application code. | Tách hợp đồng và test từ sớm; cần chấp nhận **migration dữ liệu, DDL, transaction, kiểu dữ liệu và vận hành** vẫn khác. |
+| Single DBMS, a handful of simple SQL queries. | Keep SQL directly in the DAO with `PreparedStatement`; skip decorative dialect interfaces. |
+| One or two clear differences such as pagination or upsert. | Small interface where each dialect returns static SQL, backed by integration tests. |
+| Dozens of queries across multiple DBMSs with dynamic filters and joins. | Consider a vetted SQL builder/query DSL or ORM with dialect support; audit generated SQL and test thoroughly. |
+| Target DBMS relies heavily on JSONB, bulk loaders, hints, or stored procedures. | Allow specialized adapters to leverage DBMS strengths while isolating dependencies and providing fallbacks if needed. |
+| Goal of switching DBMSs with zero application code changes. | Separate contracts and tests early, while accepting that **data migrations, DDL, transactions, types, and operations** still differ. |
 
-Không nên viết một “universal SQL translator” bằng chuỗi `replace("LIMIT", "TOP")`; SQL có cấu trúc ngữ pháp, thứ tự mệnh đề, subquery và quy tắc bind khác nhau. Một interface quá tổng quát như `executeAnySql(String sql)` còn làm mờ hợp đồng DAO, khó bảo mật và khó kiểm thử.
+Never write a "universal SQL translator" via `replace("LIMIT", "TOP")`; SQL dialects differ in grammar, clause ordering, subqueries, and bind rules. An overly generic `executeAnySql(String sql)` interface also blurs DAO contracts, weakens security, and hinders testing.
 
-## 13. Sai lầm phổ biến khi cô lập SQL đặc thù
+## 13. Common mistakes when isolating vendor-specific SQL
 
-| Sai lầm | Hệ quả | Cách làm đúng hơn |
+| Mistake | Consequence | Better Approach |
 | --- | --- | --- |
-| Viết `if (isPostgres)` trong mọi method service. | Logic nghiệp vụ bị rải phụ thuộc vendor, khó bảo trì. | Dialect/adapter ở tầng truy cập dữ liệu. |
-| Ép mọi DAO dùng dialect dù SQL chuẩn giống hệt nhau. | Tăng số lớp và độ phức tạp không cần thiết. | Chỉ tách phần khác thực sự. |
-| Đổi `LIMIT` thành `FETCH NEXT` nhưng quên thứ tự bind. | Trả sai trang hoặc lỗi SQL. | Hợp đồng placeholder rõ ràng và test từng dialect. |
-| Cho rằng upsert nào cũng xử lý cùng unique constraint. | Cập nhật nhầm hàng khi có nhiều unique index. | Kiểm tra mục tiêu xung đột và constraint thực tế. |
-| Dựa vào số hàng `executeUpdate` để xác định CREATE/UPDATE trên mọi DBMS. | Phân loại sai vì driver/vender có quy tắc khác. | Định nghĩa hợp đồng riêng và test. |
-| Coi `getGeneratedKeys` hoạt động trên mọi DDL. | Thiếu ID hoặc ID sai ở một DBMS. | Kiểm thử driver và cấu hình khóa sinh, dùng adapter khi cần. |
-| Coi SQLState hoặc mã lỗi của một DBMS là chuẩn toàn bộ. | Retry sai hoặc che lỗi dữ liệu. | Classifier riêng, giữ nguyên `SQLException` cause. |
-| Đưa connection/`commit` vào dialect. | Mất atomicity giữa nhiều DAO. | Transaction do caller/transaction manager sở hữu. |
-| Nối tên bảng, tên cột hoặc `ORDER BY` từ input vào SQL. | SQL injection và kết quả khó đoán. | Dùng whitelist fragment tĩnh; bind toàn bộ giá trị. |
-| Chỉ chạy unit test mock cho các dialect. | Không thấy khác biệt syntax, transaction và driver. | Test integration với DBMS mục tiêu. |
-| Nghĩ tách dialect là có thể thay DBMS không cần migration. | Sai về schema, sequence, timezone, isolation và vận hành. | Kiểm soát toàn bộ các vùng phụ thuộc DBMS. |
+| Scattering `if (isPostgres)` across service methods. | Business logic becomes vendor-coupled and hard to maintain. | Keep dialects/adapters in the data access layer. |
+| Forcing every DAO to use a dialect even for identical standard SQL. | Needless classes and indirection. | Isolate only what actually differs. |
+| Swapping `LIMIT` for `FETCH NEXT` and forgetting bind order. | Wrong pages or SQL errors. | Clear placeholder contracts and per-dialect tests. |
+| Assuming all upserts target the same unique constraint. | Updates wrong row when multiple unique indexes exist. | Verify conflict targets and actual constraints. |
+| Relying on `executeUpdate` row count to distinguish CREATE/UPDATE across all DBMSs. | Misclassification due to driver/vendor rules. | Define explicit outcome contracts and test. |
+| Assuming `getGeneratedKeys` works identically with any DDL. | Missing or wrong IDs on some DBMSs. | Test driver and key generation setup; use adapters when needed. |
+| Treating one DBMS's SQLState or vendor code as universal. | Bad retries or masked data errors. | Per-DBMS classifiers preserving `SQLException` cause. |
+| Putting connection/`commit` inside the dialect. | Breaks atomicity across multiple DAOs. | Caller/transaction manager owns transactions. |
+| Concatenating table, column, or `ORDER BY` input into SQL. | SQL injection and unpredictable results. | Allowlist static fragments; bind all values. |
+| Testing dialects only with mocked unit tests. | Misses syntax, transaction, and driver differences. | Integration-test against each target DBMS. |
+| Assuming separating dialects lets you swap DBMSs with no migration. | Breaks on schemas, sequences, timezones, isolation, and ops. | Manage all DBMS-dependent layers explicitly. |
 
-## 14. Bài tập thực hành
+## 14. Practice exercises
 
-Một dịch vụ quản lý kho JDBC có các yêu cầu:
+A JDBC inventory service has these requirements:
 
-- Triển khai trên **PostgreSQL** và **SQL Server**.
-- Phân trang theo `product_id` tăng dần, mỗi trang tối đa 100 sản phẩm.
-- Cho phép đổi giá theo `id` và ghi một bản ghi audit trong cùng transaction.
-- Khi chưa có sản phẩm, có thể thêm; khi đã tồn tại, cập nhật thông tin. Không được tạo trùng do hai request đồng thời.
-- Một request HTTP cho phép người dùng chọn `sortKey` là `name` hoặc `price`.
+- Runs on both **PostgreSQL** and **SQL Server**.
+- Keyset-paginates by ascending `product_id`, up to 100 products per page.
+- Updates price by `id` and inserts an audit entry in the same transaction.
+- Inserts new products or updates existing ones without creating duplicates under concurrent requests.
+- Lets an HTTP request specify `sortKey` as `name` or `price`.
 
-Hãy trả lời:
+Answer:
 
-1. Những phương thức nào nên giữ SQL chung trong DAO, phương thức nào nên dùng `ProductSqlDialect`? Vì sao?
-2. Hãy viết phần SQL phân trang theo khóa `id > ?` với `ORDER BY id` cho PostgreSQL và SQL Server; hai parameter binder cần truyền giá trị ở vị trí nào?
-3. Vì sao không thể chỉ đổi `ORDER BY id` thành `ORDER BY unit_price` mà vẫn giữ `WHERE id > ?` và gọi đó là phân trang keyset đúng?
-4. Nếu upsert trên PostgreSQL dùng `ON CONFLICT (id)` nhưng trên DBMS khác có cơ chế xung đột khác, bạn sẽ kiểm thử những bất biến nào?
-5. Nếu DAO tự `commit()` sau đổi giá rồi audit DAO lỗi, dữ liệu có thể trở thành trạng thái nào? Nên đặt transaction ở tầng nào?
-6. `PreparedStatement` có thể dùng `?` để bind tên cột `ORDER BY ?` theo ý muốn không? Làm thế nào để chấp nhận `name`/`price` an toàn?
-7. Tại sao một test chỉ assert chuỗi SQL chứa `FETCH NEXT` chưa chứng minh repository hoạt động đúng trên SQL Server?
+1. Which methods should keep shared SQL in the DAO, and which should use `ProductSqlDialect`? Why?
+2. Write the keyset pagination SQL (`id > ?`, `ORDER BY id`) for PostgreSQL and SQL Server; which positions should bind the two parameters?
+3. Why can't you just change `ORDER BY id` to `ORDER BY unit_price` while keeping `WHERE id > ?` and call it valid keyset pagination?
+4. If PostgreSQL upsert uses `ON CONFLICT (id)` while another DBMS uses a different conflict mechanism, what invariants must you test?
+5. If the DAO calls `commit()` after changing the price and then the audit DAO fails, what state is the data left in? Which layer should own the transaction?
+6. Can `PreparedStatement` use `?` to bind an arbitrary `ORDER BY ?` column name? How do you safely accept `name`/`price`?
+7. Why doesn't a unit test asserting the SQL string contains `FETCH NEXT` prove the repository works on SQL Server?
 
-**Đáp án định hướng:**
+**Reference answers:**
 
-1. `findById` và `updatePrice` có SQL phổ biến, dùng chung; phân trang khác cú pháp nên đặt trong dialect. Upsert/khóa sinh/đọc lỗi có thể cần adapter riêng.
-2. PostgreSQL: `... WHERE id > ? ORDER BY id LIMIT ?`; SQL Server: `... WHERE id > ? ORDER BY id OFFSET 0 ROWS FETCH NEXT ? ROWS ONLY`; binder dùng `1` = `afterId` và `2` = `pageSize`.
-3. Keyset phải tiếp tục từ khóa **cùng thứ tự sắp xếp**; với `unit_price` cần điều kiện dựa trên khóa ghép (`unit_price`, `id`) và xử lý các giá bằng nhau.
-4. Kiểm tra cùng payload tạo đúng một hàng, payload mới cập nhật đúng hàng, unique constraint thực sự ngăn bản ghi trùng, hai connection không ghi đè sai, số đếm/trigger và retry phù hợp.
-5. Giá đã đổi nhưng audit vắng; service/transaction manager phải cho hai DAO dùng **cùng connection và transaction** để commit/rollback cùng nhau.
-6. Không. Placeholder dùng cho **giá trị**, không phải identifier/keyword; ánh xạ `sortKey` vào fragment cố định được whitelist.
-7. Phải thực thi trên SQL Server với driver thật, fixture xác định, bind param, xác minh thứ tự/số hàng, transaction và giới hạn phiên bản; chuỗi đúng chưa bảo đảm chạy đúng.
+1. `findById` and `updatePrice` use standard SQL and stay shared; pagination syntax differs and belongs in the dialect. Upserts, generated keys, and error classifiers may need dedicated adapters.
+2. PostgreSQL: `... WHERE id > ? ORDER BY id LIMIT ?`; SQL Server: `... WHERE id > ? ORDER BY id OFFSET 0 ROWS FETCH NEXT ? ROWS ONLY`; binder sets `1` = `afterId` and `2` = `pageSize`.
+3. Keyset cursors must follow **the exact sort order**; sorting by `unit_price` requires a composite cursor predicate on `(unit_price, id)` handling tied prices.
+4. Verify identical payloads yield one row, updated payloads modify the right row, unique constraints block duplicates, concurrent connections do not overwrite improperly, and row counts/triggers/retries behave consistently.
+5. Price changed without an audit entry; the service/transaction manager must give both DAOs **the same connection and transaction** so they commit or roll back together.
+6. No. Placeholders bind **values**, never identifiers or keywords; map `sortKey` via an allowlist to fixed fragments.
+7. You must execute against SQL Server with a real driver, seeded fixtures, parameter binding, verified ordering/row counts, transactions, and version checks; a matching string does not prove execution correctness.
 
-**Ghi nhớ:** **JDBC chuẩn hóa API, không xóa khác biệt giữa các SQL dialect.** Đặt SQL đặc thù vào một adapter nhỏ, giữ `PreparedStatement` với tham số an toàn, để DAO ánh xạ dữ liệu và caller quản lý transaction, đồng thời **kiểm thử cùng hợp đồng trên từng DBMS thật**. Không cố làm mọi tính năng “portable” bằng cách bỏ qua khác biệt về upsert, khóa sinh, concurrency hoặc kiểu dữ liệu; chỉ trừu tượng hóa những phần thực sự cần thay đổi.
+**Remember:** **JDBC standardizes the Java API, not SQL dialect differences.** Isolate DBMS-specific SQL in a small adapter, keep `PreparedStatement` with safe parameter binding, let DAOs map data and callers manage transactions, and **test the shared contract on every real target DBMS**. Never force portability by ignoring differences in upserts, generated keys, concurrency, or data types; abstract only what genuinely varies.

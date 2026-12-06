@@ -1,20 +1,20 @@
-# Nhận diện ứng dụng Nexus, cơ sở dữ liệu và blob store
+# Identifying the Nexus Application, Database, and Blob Store
 
-## 1. Ba thành phần cốt lõi trong kiến trúc lưu trữ artifact
+## 1. Three Core Components in the Artifact Storage Architecture
 
-**Sonatype Nexus Repository** là dịch vụ quản lý, phân phối và kiểm soát các gói phần mềm trong quá trình build và phát hành. Khi vận hành Nexus, cần phân biệt ba khái niệm thường được gọi chung là “Nexus”:
+**Sonatype Nexus Repository** is a service for managing, distributing, and controlling software packages during the build and release process. When operating Nexus, it is important to distinguish between three concepts that are often referred to collectively as “Nexus”:
 
-1. **Ứng dụng Nexus Repository (application/service):** tiến trình dịch vụ cung cấp giao diện web, REST API và các endpoint theo định dạng Maven, npm, Docker/OCI...; xác thực, phân quyền, điều phối yêu cầu, quản lý repository và thực thi tác vụ nền.
-2. **Cơ sở dữ liệu (database, DB):** lưu trạng thái và **metadata** để ứng dụng biết repository nào tồn tại, artifact nào được ghi nhận, vị trí logic của asset, mối quan hệ và các cấu hình liên quan.
-3. **Blob store:** lưu **nội dung nhị phân** của artifact/asset, chẳng hạn tệp JAR, gói npm, manifest và layer của container image. Blob store có thể dựa trên hệ thống tệp hoặc kiểu lưu trữ đối tượng nếu sản phẩm, phiên bản và gói tính năng hỗ trợ.
+1. **Nexus Repository application (application/service):** the service process that provides the web UI, REST API, and format-specific endpoints for Maven, npm, Docker/OCI, etc.; handles authentication, authorization, request routing, repository management, and background task execution.
+2. **Database (DB):** stores state and **metadata** so the application knows which repositories exist, which artifacts are recorded, the logical locations of assets, their relationships, and related configurations.
+3. **Blob store:** stores the **binary content** of artifacts/assets, such as JAR files, npm packages, and container image manifests and layers. A blob store can be filesystem-based or object-storage-based if supported by the product, version, and edition.
 
-Ba thành phần này **phối hợp để phục vụ một artifact**, nhưng không thay thế chức năng cho nhau. Cài lại chương trình Nexus mà không khôi phục dữ liệu không làm xuất hiện các artifact cũ. Ngược lại, có đủ tệp nhị phân trong blob store nhưng thiếu metadata hoặc cấu hình tương ứng thì ứng dụng chưa chắc có thể tìm thấy hay phục vụ chúng đúng cách.
+These three components **work together to serve an artifact**, but they do not substitute for one another’s functions. Reinstalling the Nexus program without restoring data will not bring back old artifacts. Conversely, having all binary files in the blob store without the corresponding metadata or configuration means the application cannot reliably locate or serve them.
 
-> Cách nhớ: **Application xử lý yêu cầu; Database giúp biết artifact là gì và nằm ở đâu; Blob store giữ byte dữ liệu của artifact.**
+> Rule of thumb: **The application handles requests; the database tracks what an artifact is and where it belongs; the blob store holds the artifact’s data bytes.**
 
-Mục tiêu của bài thuộc chương **Kiến trúc và dữ liệu** là nhận diện từng thành phần khi thiết kế, giám sát, sao lưu hoặc điều tra sự cố Nexus, đặc biệt trong quy trình hosted/proxy/group repository, CI/CD, Maven, npm và Docker registry.
+The goal of this lesson in the **Architecture and Data** chapter is to identify each component when designing, monitoring, backing up, or troubleshooting Nexus—especially across hosted/proxy/group repository workflows, CI/CD, Maven, npm, and Docker registries.
 
-## 2. Sơ đồ kiến trúc logic
+## 2. Logical Architecture Diagram
 
 ~~~mermaid
 flowchart TB
@@ -22,118 +22,118 @@ flowchart TB
     CD["CD / Developer / Runtime"] --> NX
 
     subgraph Nexus["Nexus Repository"]
-        NX["Ứng dụng Nexus: API, giao thức repository, quyền truy cập, tác vụ nền"]
-        META[("Database: metadata và trạng thái")]
-        BLOB[("Blob store: byte nội dung asset")]
+        NX["Nexus application: API, repository protocols, access permissions, background tasks"]
+        META[("Database: metadata and state")]
+        BLOB[("Blob store: asset content bytes")]
         NX <--> META
         NX <--> BLOB
     end
 
-    NX <-. "Proxy: lấy package khi cần" .-> UP["Upstream registry / repository"]
+    NX <-. "Proxy: fetch packages when needed" .-> UP["Upstream registry / repository"]
 ~~~
 
-Đây là **sơ đồ thành phần logic**, không khẳng định rằng chúng luôn nằm trên ba máy chủ riêng. Trong môi trường nhỏ, một Nexus instance và dữ liệu có thể nằm trên cùng máy chủ với lưu trữ bền vững. Trong triển khai khác, dịch vụ có thể truy cập database hoặc object storage bên ngoài theo cấu hình được hỗ trợ. Chế độ nhiều node/high availability phải dựa trên kiến trúc và tính năng được hỗ trợ cho phiên bản/edition cụ thể; không thể chỉ chạy nhiều container Nexus cùng dùng một thư mục dữ liệu rồi coi là HA.
+This is a **logical component diagram**, not an assertion that they always reside on three separate servers. In small environments, a single Nexus instance and its data may reside on the same host with persistent storage. In other deployments, the service may connect to an external database or object storage according to a supported configuration. Multi-node/high-availability modes must be based on the supported architecture and features for the specific version/edition; you cannot simply run multiple Nexus containers sharing a single data directory and treat that as HA.
 
-**Repository** là khái niệm người dùng tương tác; **blob store** là nơi backend lưu dữ liệu. Một hệ thống có thể có nhiều repository dùng chung một blob store; không nên mặc định mỗi repository tương ứng một thư mục hay một ổ đĩa riêng.
+**Repository** is the concept users interact with; **blob store** is where the backend stores data. A system can have multiple repositories sharing a single blob store; you should not assume each repository maps to its own separate directory or disk.
 
-## 3. Ứng dụng Nexus chịu trách nhiệm gì?
+## 3. What Is the Nexus Application Responsible For?
 
-Ứng dụng Nexus nhận yêu cầu HTTP(S), kiểm tra chính sách và phối hợp các hệ thống dữ liệu:
+The Nexus application receives HTTP(S) requests, enforces policies, and coordinates the data systems:
 
-| Trách nhiệm | Ví dụ trong vận hành |
+| Responsibility | Operational example |
 |---|---|
-| Cung cấp giao thức và API | Maven tải POM/JAR; npm tải tarball; Docker pull manifest và layer |
-| Xác thực và phân quyền | Tài khoản CI được phép upload vào hosted; tài khoản CD có quyền đọc |
-| Định tuyến repository | URL Maven group truy vấn các repository thành viên theo cấu hình |
-| Xử lý metadata và lưu nội dung | Khi upload, cập nhật trạng thái asset và ghi byte vào blob store |
-| Đọc, cache và phân phối | Proxy truy cập upstream, cache kết quả theo chính sách rồi trả về client |
-| Vận hành nền | Cleanup, compact blob store, kiểm tra/sửa chữa metadata hoặc tác vụ bảo trì tùy phiên bản và cấu hình |
+| Protocol and API delivery | Maven downloads POM/JAR; npm downloads tarballs; Docker pulls manifests and layers |
+| Authentication and authorization | CI account is allowed to upload to hosted; CD account has read access |
+| Repository routing | A Maven group URL queries member repositories according to configuration |
+| Metadata processing and content storage | On upload, updates asset state and writes bytes to the blob store |
+| Reading, caching, and distribution | Proxy fetches from upstream, caches results according to policy, and returns them to the client |
+| Background operations | Cleanup, blob store compaction, metadata checks/repairs, or maintenance tasks depending on version and configuration |
 
-Ứng dụng không phải công cụ biên dịch thay Maven, npm hay Docker. CI **tạo artifact**, Nexus **lưu và phục vụ artifact**. Một yêu cầu upload thường chạm đến cả database và blob store qua logic của ứng dụng, vì thế **không nên thao tác trực tiếp** với các tệp DB hoặc blob để “đăng ký nhanh” một artifact.
+The application is not a build tool replacing Maven, npm, or Docker. CI **produces artifacts**; Nexus **stores and serves artifacts**. An upload request typically touches both the database and the blob store through application logic, so you should **never directly manipulate** DB or blob files to “quickly register” an artifact.
 
-Khi khởi động hoặc phục hồi dịch vụ, còn có **cấu hình runtime** (ví dụ cổng, reverse proxy, tài nguyên JVM, vị trí thư mục dữ liệu, tham số kết nối DB và secret). Không phải mọi phần cấu hình đều nhất thiết nằm trong DB: chúng có thể nằm ở file cấu hình, biến môi trường hoặc secret manager. Sao lưu hệ thống do đó phải xét cả phần cấu hình nằm ngoài database.
+When starting or recovering the service, there is also **runtime configuration** (for example, ports, reverse proxy, JVM resources, data directory location, DB connection parameters, and secrets). Not all configuration necessarily lives in the DB: it can reside in configuration files, environment variables, or a secret manager. System backups must therefore account for configuration stored outside the database as well.
 
-## 4. Database lưu metadata gì?
+## 4. What Metadata Does the Database Store?
 
-Database cho Nexus biết **đối tượng logic** nào đang tồn tại và quan hệ giữa chúng. Tùy phiên bản, định dạng package và cách triển khai, các nhóm dữ liệu có thể bao gồm:
+The database tells Nexus which **logical objects** exist and the relationships between them. Depending on the version, package format, and deployment model, data groups may include:
 
-- **Cấu hình và trạng thái repository:** hosted, proxy, group, định dạng, endpoint, chính sách.
-- **Thông tin component và asset:** tọa độ gói, phiên bản, đường dẫn, thuộc tính và cách truy xuất dữ liệu.
-- **Tham chiếu đến blob:** liên kết giữa asset được nhận diện bởi client và payload vật lý trong blob store.
-- **Trạng thái quản trị:** quyền truy cập, tác vụ, cấu hình liên quan và các metadata hệ thống khác.
+- **Repository configuration and state:** hosted, proxy, group, format, endpoint, policies.
+- **Component and asset information:** package coordinates, versions, paths, attributes, and retrieval details.
+- **Blob references:** links between client-visible assets and physical payloads in the blob store.
+- **Administrative state:** access permissions, tasks, related settings, and other system metadata.
 
-Không nên xem DB như một “bảng danh sách đơn giản”: Nexus duy trì cấu trúc dữ liệu, quan hệ, chỉ mục và trạng thái phù hợp với phiên bản đang chạy. Tìm file trong blob store rồi tự tạo một bản ghi DB bằng câu lệnh SQL là cách làm rủi ro, có thể phá hỏng tính nhất quán.
+Do not view the DB as a “simple list table”: Nexus maintains data structures, relationships, indexes, and state suited to the running version. Finding a file in the blob store and manually inserting a DB record with SQL statements is risky and can break consistency.
 
-### Hệ quản trị cơ sở dữ liệu không cố định cho mọi bản Nexus
+### The Database Management System Is Not Fixed Across All Nexus Versions
 
-Các thế hệ Nexus Repository 3 từng sử dụng **OrientDB**. Những bản triển khai khác sử dụng **H2** nhúng hoặc **PostgreSQL** bên ngoài theo khả năng được hỗ trợ của phiên bản và edition. Đây là các lựa chọn có **giới hạn tương thích và quy trình chuyển đổi riêng**.
+Generations of Nexus Repository 3 previously used **OrientDB**. Other deployments use embedded **H2** or external **PostgreSQL** depending on what is supported by the version and edition. These options have **distinct compatibility limits and migration procedures**.
 
-Vì vậy, khi kiểm tra một hệ thống thực tế phải xác nhận:
+Therefore, when inspecting an actual system, you must verify:
 
-1. Phiên bản và edition Nexus đang vận hành.
-2. Loại database thực tế, vị trí dữ liệu hoặc endpoint kết nối.
-3. Hướng dẫn backup, migrate, restore và hỗ trợ tương ứng với phiên bản đó.
+1. The Nexus version and edition in operation.
+2. The actual database type, data location, or connection endpoint.
+3. The backup, migration, restore, and support documentation corresponding to that version.
 
-**Không** tự suy ra rằng mọi Nexus 3 dùng OrientDB, rằng có thể kết nối PostgreSQL chỉ bằng đổi URL, hoặc rằng sao chép thư mục DB giữa các phiên bản là một phương án migration hợp lệ.
+**Do not** assume that every Nexus 3 uses OrientDB, that you can switch to PostgreSQL simply by changing a URL, or that copying the DB directory across versions is a valid migration strategy.
 
-## 5. Blob store giữ dữ liệu gì?
+## 5. What Data Does the Blob Store Hold?
 
-**Blob** là nội dung được lưu trữ để ứng dụng phục vụ lại. Trong ngữ cảnh Nexus, blob store là lớp lưu payload cho asset. Tùy định dạng repository, đó có thể là:
+A **blob** is stored content that the application serves back to clients. In the context of Nexus, the blob store is the payload storage layer for assets. Depending on the repository format, this can be:
 
-| Loại artifact | Ví dụ nội dung cần lưu |
+| Artifact type | Example stored content |
 |---|---|
-| Maven | Tệp <code>.jar</code>, <code>.pom</code>, các tệp metadata/checksum tương ứng |
-| npm | Package tarball <code>.tgz</code> và dữ liệu phân phối cần phục vụ |
-| Docker/OCI | Manifest và các layer/config blob của image |
-| Raw repository | Tệp nhị phân, gói phát hành hoặc tài liệu mà nhóm tải lên |
+| Maven | <code>.jar</code>, <code>.pom</code> files, and corresponding metadata/checksum files |
+| npm | Package <code>.tgz</code> tarballs and distribution data to be served |
+| Docker/OCI | Image manifests and layer/config blobs |
+| Raw repository | Binaries, release packages, or documents uploaded by teams |
 
-Hai kiểu backend thường được gặp:
+Two commonly encountered backend types:
 
-- **File blob store:** dữ liệu đặt trên filesystem bền vững, có thể dùng volume/PVC được mount vào máy hoặc container Nexus. Dung lượng, inode, I/O và khả năng khôi phục của filesystem ảnh hưởng đến dịch vụ.
-- **Object storage blob store:** dùng đối tượng trong dịch vụ kiểu S3 nếu được phiên bản/edition Nexus hỗ trợ và cấu hình đúng. Cần giám sát quyền truy cập, độ trễ, tính sẵn sàng, dung lượng và chi phí lưu trữ/trao đổi dữ liệu.
+- **File blob store:** data placed on a persistent filesystem, which may use a volume/PVC mounted into the Nexus host or container. Filesystem capacity, inodes, I/O, and recoverability affect the service.
+- **Object storage blob store:** uses objects in an S3-compatible service if supported by the Nexus version/edition and properly configured. Access permissions, latency, availability, capacity, and storage/data-transfer costs must be monitored.
 
-Một **blob ID/key nội bộ** có thể không giống đường dẫn package client nhìn thấy. Không được giả định rằng file JAR ở một tọa độ Maven cụ thể nằm tại một đường dẫn filesystem được ghép trực tiếp từ <code>groupId/artifactId/version</code>. Tổ chức key và metadata nội bộ là chi tiết triển khai của Nexus.
+An internal **blob ID/key** may not resemble the package path seen by the client. Do not assume that a JAR file at a specific Maven coordinate sits at a filesystem path directly concatenated from <code>groupId/artifactId/version</code>. Internal key organization and metadata are Nexus implementation details.
 
-Đặc biệt, **blob store không thay thế database**. Danh sách các file/bucket object không đủ để tái dựng toàn bộ repository, quyền truy cập, metadata và trạng thái hệ thống theo cách đáng tin cậy.
+In particular, **a blob store does not replace the database**. A list of files or bucket objects is not sufficient to reliably reconstruct all repositories, permissions, metadata, and system state.
 
-## 6. Phân biệt repository, component, asset và blob
+## 6. Distinguishing Repository, Component, Asset, and Blob
 
-Bốn khái niệm dưới đây rất quan trọng khi đọc giao diện quản trị hoặc phân tích dung lượng:
+The four concepts below are critical when reading the admin UI or analyzing storage usage:
 
-| Thuật ngữ | Ý nghĩa | Ví dụ |
+| Term | Meaning | Example |
 |---|---|---|
-| **Repository** | Endpoint logic phục vụ một định dạng package và chính sách lưu trữ/phân phối | <code>maven-releases</code>, <code>npm-hosted</code>, <code>docker-proxy</code> |
-| **Component** | Đối tượng gói/phiên bản theo semantics của định dạng | <code>com.example:catalog-api:1.8.0</code> |
-| **Asset** | Tệp hoặc tài nguyên mà client yêu cầu qua một đường dẫn/định danh | <code>catalog-api-1.8.0.jar</code> hoặc <code>catalog-api-1.8.0.pom</code> |
-| **Blob** | Nội dung payload do Nexus quản lý trong blob store | Byte của JAR, POM, container layer |
+| **Repository** | Logical endpoint serving a package format and storage/distribution policy | <code>maven-releases</code>, <code>npm-hosted</code>, <code>docker-proxy</code> |
+| **Component** | Package/version object according to format semantics | <code>com.example:catalog-api:1.8.0</code> |
+| **Asset** | File or resource requested by a client via a path/identifier | <code>catalog-api-1.8.0.jar</code> or <code>catalog-api-1.8.0.pom</code> |
+| **Blob** | Payload content managed by Nexus in a blob store | Bytes of a JAR, POM, or container layer |
 
-Quan hệ khái niệm đối với Maven:
+Conceptual relationship for Maven:
 
 ~~~text
 Repository: maven-releases (hosted)
   └─ Component: com.example:catalog-api:1.8.0
-       ├─ Asset: catalog-api-1.8.0.pom ──> Blob: nội dung POM
-       └─ Asset: catalog-api-1.8.0.jar ──> Blob: nội dung JAR
+       ├─ Asset: catalog-api-1.8.0.pom ──> Blob: POM content
+       └─ Asset: catalog-api-1.8.0.jar ──> Blob: JAR content
 
-Database: thông tin component, asset, repository và blob reference
-Blob store: byte payload thực tế của các asset
+Database: component, asset, repository info, and blob references
+Blob store: actual payload bytes of the assets
 ~~~
 
-Với Docker, model gồm manifest, cấu hình image và nhiều layer, có thể liên quan đến nhiều reference/asset. Không áp dụng máy móc giả định **một Docker tag = một file = một blob**. Tương tự, số lượng component hoặc asset **không quy đổi trực tiếp** thành số file vật lý hoặc số byte chiếm dụng vì mỗi định dạng và chiến lược lưu trữ có đặc điểm riêng.
+For Docker, the model consists of manifests, image configs, and multiple layers, which can involve multiple references/assets. Do not mechanically assume **one Docker tag = one file = one blob**. Similarly, the number of components or assets **does not translate directly** into the number of physical files or bytes consumed, because each format and storage strategy has its own characteristics.
 
-### Hosted, proxy và group liên quan thế nào đến blob store?
+### How Do Hosted, Proxy, and Group Relate to the Blob Store?
 
-| Loại repository | Nexus làm gì? | Quan hệ với dữ liệu |
+| Repository type | What does Nexus do? | Relationship with data |
 |---|---|---|
-| **Hosted** | Nhận và phục vụ artifact do tổ chức xuất bản | Cần nơi lưu payload và metadata của nội dung đã được upload |
-| **Proxy** | Chuyển tiếp truy vấn đến upstream và cache theo chính sách | Nội dung được cache có thể chiếm blob store; metadata về trạng thái cache cũng cần được quản lý |
-| **Group** | Cung cấp một endpoint đọc tổng hợp từ các repository thành viên | Là lớp tổng hợp/định tuyến; không nên hình dung group như một kho byte độc lập chứa bản sao mọi artifact của thành viên |
+| **Hosted** | Receives and serves artifacts published by the organization | Requires storage for payloads and metadata of uploaded content |
+| **Proxy** | Forwards queries to upstream and caches according to policy | Cached content may occupy blob store space; cache state metadata must also be managed |
+| **Group** | Provides an aggregated read endpoint across member repositories | Acts as an aggregation/routing layer; do not picture a group as an independent byte store holding copies of every member’s artifacts |
 
-Ví dụ, <code>maven-public</code> (group) có thể gồm <code>maven-releases</code> (hosted) và <code>maven-central</code> (proxy). Khi Maven tải một JAR qua group, byte thực tế được phục vụ từ hosted hoặc proxy thích hợp. **Group không nhất thiết có một blob store riêng**.
+For example, <code>maven-public</code> (group) can include <code>maven-releases</code> (hosted) and <code>maven-central</code> (proxy). When Maven downloads a JAR via the group, the actual bytes are served from the appropriate hosted or proxy repository. **A group does not necessarily have its own blob store.**
 
-## 7. Luồng ghi: từ CI đến database và blob store
+## 7. Write Flow: From CI to Database and Blob Store
 
-Giả sử một pipeline Maven đã build và kiểm thử <code>catalog-api</code> phiên bản <code>1.8.0</code>, sau đó upload lên Nexus hosted repository:
+Suppose a Maven pipeline has built and tested <code>catalog-api</code> version <code>1.8.0</code>, and then uploads it to a Nexus hosted repository:
 
 ~~~mermaid
 sequenceDiagram
@@ -141,221 +141,221 @@ sequenceDiagram
     participant NX as Nexus application
     participant DB as Database
     participant BS as Blob store
-    CI->>NX: Upload JAR/POM đến hosted endpoint
-    NX->>NX: Xác thực, phân quyền, kiểm tra repository và chính sách
-    NX->>BS: Ghi payload asset
-    BS-->>NX: Xác nhận lưu payload
-    NX->>DB: Ghi/cập nhật metadata và blob reference
-    DB-->>NX: Xác nhận trạng thái metadata
-    NX-->>CI: Kết quả upload
+    CI->>NX: Upload JAR/POM to hosted endpoint
+    NX->>NX: Authenticate, authorize, validate repository and policies
+    NX->>BS: Write asset payload
+    BS-->>NX: Confirm payload stored
+    NX->>DB: Write/update metadata and blob reference
+    DB-->>NX: Confirm metadata state
+    NX-->>CI: Upload result
 ~~~
 
-Sơ đồ mô tả **trách nhiệm logic**, không phải thứ tự commit nội bộ hay cơ chế transaction chính xác của mọi phiên bản Nexus. Việc ghi nội dung và cập nhật metadata có thể gồm nhiều bước; không thể coi database và blob store là một transaction ACID duy nhất chỉ nhờ chúng nằm trên cùng ổ đĩa.
+This diagram illustrates **logical responsibilities**, not the exact internal commit order or transaction mechanism of every Nexus version. Writing content and updating metadata can involve multiple steps; you cannot treat the database and blob store as a single ACID transaction merely because they sit on the same disk.
 
-Để xác minh một lần publish có thể dùng được, CI nên:
+To verify that a publish is usable, CI should:
 
-1. Kiểm tra response của lệnh upload/deploy.
-2. Truy vấn đúng artifact qua **endpoint repository**, bằng account có quyền đọc.
-3. So sánh checksum hoặc digest với kết quả build; không chỉ kiểm tra rằng tên version xuất hiện trong UI.
-4. Ghi lại tọa độ/version, CI run, commit và checksum/digest vào thông tin release.
+1. Check the response of the upload/deploy command.
+2. Query the exact artifact via the **repository endpoint** using an account with read permission.
+3. Compare the checksum or digest against the build output; do not merely verify that the version name appears in the UI.
+4. Record the coordinates/version, CI run, commit, and checksum/digest in the release metadata.
 
-Với Nexus, **đường truy cập qua HTTP API hoặc client của hệ sinh thái** là giao diện tích hợp chính. Không copy tệp build thẳng vào cấu trúc thư mục blob store rồi mong Nexus tự nhận thành asset.
+With Nexus, **access via the HTTP API or ecosystem clients** is the primary integration interface. Do not copy build files straight into the blob store directory structure and expect Nexus to recognize them as assets.
 
-## 8. Luồng đọc: hosted, proxy và group
+## 8. Read Flow: Hosted, Proxy, and Group
 
-### Khi client đọc từ hosted
+### When a Client Reads from Hosted
 
-1. Client gửi request theo URL/path hoặc tọa độ package.
-2. Ứng dụng Nexus kiểm tra quyền và metadata để tìm asset phù hợp.
-3. Nexus lấy payload tương ứng từ blob store.
-4. Nexus trả nội dung cho client kèm HTTP status và metadata phù hợp.
+1. The client sends a request by URL/path or package coordinates.
+2. The Nexus application checks permissions and metadata to locate the matching asset.
+3. Nexus retrieves the corresponding payload from the blob store.
+4. Nexus returns the content to the client with the appropriate HTTP status and metadata.
 
-Nếu DB nhận diện asset nhưng blob tương ứng đã bị xóa ngoài quy trình, client có thể gặp lỗi khi tải dù thông tin vẫn xuất hiện trong giao diện tìm kiếm. Ngược lại, nếu chỉ còn payload vật lý nhưng metadata đã mất, file đó không tự động trở thành một asset có thể phân giải bằng Maven hoặc npm.
+If the DB recognizes the asset but the corresponding blob was deleted out of band, the client may fail to download even though the entry still appears in search results. Conversely, if only the physical payload remains while metadata is lost, that file does not automatically become an asset resolvable by Maven or npm.
 
-### Khi client đọc qua proxy
+### When a Client Reads Through Proxy
 
 ~~~mermaid
 flowchart TD
-    A["Client yêu cầu dependency"] --> G["Nexus group / proxy endpoint"]
-    G --> M{"Có nội dung/cache hợp lệ?"}
-    M -- "Có" --> B["Trả nội dung được lưu"]
-    M -- "Chưa có / cần revalidate" --> U["Truy vấn upstream theo chính sách"]
-    U --> C{"Upstream trả kết quả?"}
-    C -- "Có nội dung" --> W["Ghi/cập nhật cache qua Nexus"]
-    W --> R["Trả cho client"]
-    C -- "Lỗi / không tồn tại" --> E["Trả trạng thái phù hợp, có thể áp dụng negative cache"]
+    A["Client requests dependency"] --> G["Nexus group / proxy endpoint"]
+    G --> M{"Valid content/cache available?"}
+    M -- "Yes" --> B["Return stored content"]
+    M -- "Not present / needs revalidation" --> U["Query upstream per policy"]
+    U --> C{"Upstream returns result?"}
+    C -- "Content available" --> W["Write/update cache via Nexus"]
+    W --> R["Return to client"]
+    C -- "Error / not found" --> E["Return appropriate status, possibly applying negative cache"]
 ~~~
 
-Việc proxy kiểm tra upstream khi nào, thời gian giữ cache hoặc phản hồi khi upstream lỗi phụ thuộc chính sách cấu hình. **Đã proxy không có nghĩa chắc chắn mọi dependency đã được cache**. Cache làm tăng yêu cầu lưu trữ blob store và có thể ảnh hưởng hành vi build khi upstream thay đổi.
+When a proxy checks upstream, how long it retains cache, or how it responds when upstream fails depends on configuration policies. **Proxying does not guarantee every dependency is already cached.** Caching increases blob store storage requirements and can affect build behavior when upstream changes.
 
-### Khi client đọc qua group
+### When a Client Reads Through Group
 
-Ứng dụng xét các repository thành viên theo thứ tự, quyền truy cập và khả năng tìm thấy nội dung. Đường tải có thể đi đến hosted nội bộ hoặc proxy upstream tùy cấu hình. Thứ tự thành viên và trùng tên gói cần được quản lý để tránh lấy dependency ngoài ý muốn; đặc biệt cần cân nhắc rủi ro **dependency confusion**.
+The application evaluates member repositories in order, along with access permissions and content availability. The download path may resolve to an internal hosted repository or an upstream proxy depending on configuration. Member ordering and package name collisions must be managed to avoid pulling unintended dependencies; in particular, consider **dependency confusion** risks.
 
-## 9. Nhận diện ba thành phần trên hệ thống thực tế
+## 9. Identifying the Three Components on a Live System
 
-Một quy trình nhận diện an toàn nên bắt đầu từ **thông tin triển khai và giao diện quản trị**, sau đó mới kiểm tra lưu trữ bên dưới nếu có quyền:
+A safe identification workflow should start from **deployment information and the admin UI**, and only then inspect underlying storage if authorized:
 
-| Cần biết | Nguồn quan sát thích hợp | Ý nghĩa |
+| What you need to know | Appropriate source to observe | Significance |
 |---|---|---|
-| Nexus đang chạy phiên bản nào? | UI quản trị, thông tin phiên bản dịch vụ hoặc công cụ quản lý triển khai | Xác định tài liệu vận hành và khả năng hỗ trợ |
-| Những repository nào tồn tại? | Administration → Repositories hoặc REST API tương ứng | Thấy format, type hosted/proxy/group, endpoint và chính sách |
-| Repository liên kết với blob store nào? | Cấu hình repository/Blob Stores trong UI | Truy ra backend lưu nội dung và phạm vi dung lượng |
-| Database dùng loại nào? | Cấu hình triển khai, hướng dẫn của phiên bản đang chạy | Xác định cách backup/migration và điểm giám sát |
-| Blob store đang dùng backend nào? | Administration → Blob Stores và cấu hình triển khai | Phân biệt filesystem, object storage và vị trí liên quan |
-| Dữ liệu có thực sự tải được không? | Client Maven/npm/Docker hoặc API repository | Xác nhận cả metadata, blob payload và quyền truy cập |
-| Có tác vụ dọn dẹp hoặc compact nào? | Scheduled tasks, log, lịch bảo trì | Giải thích chênh lệch giữa xóa logic và dung lượng đã giải phóng |
+| Which Nexus version is running? | Admin UI, service version info, or deployment management tool | Determines operational documentation and support capabilities |
+| Which repositories exist? | Administration → Repositories or corresponding REST API | Shows format, hosted/proxy/group type, endpoint, and policies |
+| Which blob store is a repository linked to? | Repository/Blob Stores configuration in the UI | Traces the content storage backend and capacity scope |
+| Which database type is used? | Deployment config, documentation for the running version | Determines backup/migration methods and monitoring points |
+| Which backend is the blob store using? | Administration → Blob Stores and deployment config | Distinguishes filesystem, object storage, and related locations |
+| Is the data actually downloadable? | Maven/npm/Docker client or repository API | Confirms metadata, blob payload, and access permissions together |
+| Are there cleanup or compact tasks? | Scheduled tasks, logs, maintenance schedule | Explains gaps between logical deletion and reclaimed space |
 
-Tên menu, API và bố trí màn hình có thể thay đổi theo phiên bản và quyền người dùng. **Có thể nhìn thấy repo trong UI chưa chứng minh blob store còn khả dụng**. Kiểm tra thực tế phải có cả đường đọc artifact.
+Menu names, APIs, and screen layouts may vary by version and user permissions. **Seeing a repository in the UI does not prove the blob store is still healthy.** Actual verification must include an artifact read path.
 
-### Ví dụ truy vấn API ở chế độ đọc
+### Example Read-Only API Query
 
-Trong môi trường có quyền, có thể xem danh sách blob store qua REST API. Ví dụ sau minh họa một endpoint thường dùng trong Nexus Repository 3; thay địa chỉ và account bằng cấu hình thực tế:
+In environments with appropriate permissions, you can list blob stores via the REST API. The following example illustrates a commonly used endpoint in Nexus Repository 3; replace the address and account with your actual configuration:
 
 ~~~bash
-# Nexus base URL ví dụ: https://nexus.example.internal
-# curl sẽ yêu cầu nhập mật khẩu/token tương ứng; không ghi secret vào lệnh.
+# Example Nexus base URL: https://nexus.example.internal
+# curl will prompt for the corresponding password/token; do not embed secrets in commands.
 curl -fsS -u "$NEXUS_USER" \
   "https://nexus.example.internal/service/rest/v1/blobstores"
 ~~~
 
-Endpoint này chỉ dùng để **liệt kê cấu hình blob store** khi account có quyền phù hợp; nó không phải API lấy raw blob. Khi tích hợp production, tránh in token ra log và kiểm tra REST API documentation của đúng phiên bản đang vận hành.
+This endpoint only **lists blob store configurations** when the account has sufficient permissions; it is not an API for fetching raw blobs. In production integrations, avoid printing tokens to logs and check the REST API documentation for the exact running version.
 
-### Ví dụ nhận diện dữ liệu khi chạy bằng container
+### Example Identifying Data When Running in a Container
 
-Ở nhiều triển khai Nexus Repository 3 bằng Docker, thư mục dữ liệu bền vững thường được mount đến <code>/nexus-data</code>. Nhưng đường dẫn và cách phân chia storage phải kiểm tra từ cấu hình thực tế; object storage có thể không nằm dưới thư mục blob local.
+In many Docker deployments of Nexus Repository 3, the persistent data directory is commonly mounted to <code>/nexus-data</code>. However, actual paths and storage layout must be verified from the live configuration; object storage will not reside under a local blob directory.
 
 ~~~text
-Nexus container (minh họa)
-  /opt/sonatype/nexus/     phần cài đặt ứng dụng
-  /nexus-data/             dữ liệu runtime được mount bền vững
-     blobs/                dữ liệu file blob store nếu cấu hình như vậy
-     db/                   dữ liệu DB nhúng ở những bản triển khai tương ứng
-     log/                  log vận hành
-     ...                   cấu hình, cache và dữ liệu runtime khác
+Nexus container (illustrative)
+  /opt/sonatype/nexus/     application installation
+  /nexus-data/             persistently mounted runtime data
+     blobs/                file blob store data if configured this way
+     db/                   embedded DB data in applicable deployments
+     log/                  operational logs
+     ...                   configuration, cache, and other runtime data
 ~~~
 
-Không sử dụng cấu trúc thư mục minh họa này như một bản đồ chính xác cho mọi phiên bản. Nếu muốn kiểm tra dung lượng với quyền hệ điều hành, ưu tiên các lệnh **chỉ đọc** như <code>df</code> và <code>du</code> trên đường dẫn đã xác nhận. Không di chuyển, sửa tên hoặc xóa thủ công tệp trong <code>blobs</code>/<code>db</code>.
+Do not treat this illustrative directory layout as an exact map for all versions. If you want to check disk usage with OS-level permissions, prefer **read-only** commands such as <code>df</code> and <code>du</code> on confirmed paths. Do not manually move, rename, or delete files inside <code>blobs</code>/<code>db</code>.
 
-## 10. Dung lượng lưu trữ và vòng đời của dữ liệu
+## 10. Storage Capacity and Data Lifecycle
 
-Nexus tiêu thụ dung lượng không chỉ bởi artifact do nhóm phát triển upload. Proxy cache, Docker layer, metadata, chỉ mục, log và dữ liệu tạm cũng có thể tăng theo thời gian.
+Nexus consumes storage not only through artifacts uploaded by development teams. Proxy caches, Docker layers, metadata, indexes, logs, and temporary data can also grow over time.
 
-### Vì sao xóa component chưa chắc giải phóng ngay dung lượng?
+### Why Doesn’t Deleting a Component Immediately Free Disk Space?
 
-Trên các backend và quy trình được hỗ trợ, thao tác xóa asset/component có thể cập nhật trạng thái logic trước, trong khi byte blob cần được thu hồi qua tác vụ **compact** hoặc quy trình dọn dẹp tiếp theo. Chính sách cleanup, task bảo trì, loại blob store và phiên bản quyết định thời điểm dung lượng vật lý được hoàn trả.
+On supported backends and workflows, deleting an asset/component may update logical state first, while blob bytes must be reclaimed via a **compact** task or subsequent cleanup process. Cleanup policies, maintenance tasks, blob store type, and version determine when physical space is returned.
 
-Không nên kết luận rằng xóa một gói 1 GB sẽ khiến filesystem trống thêm đúng 1 GB ngay lập tức. Cũng không nên chạy thao tác compact liên tiếp một cách thiếu kiểm soát: tác vụ này có thể tốn I/O và cần được bố trí theo giờ bảo trì phù hợp.
+Do not assume that deleting a 1 GB package will immediately free up exactly 1 GB on the filesystem. Nor should you run compact operations back-to-back indiscriminately: this task can be I/O-intensive and should be scheduled during appropriate maintenance windows.
 
-Phân biệt:
+Distinguish between:
 
-| Thao tác | Đối tượng chính | Hệ quả cần kiểm tra |
+| Operation | Primary target | Consequences to verify |
 |---|---|---|
-| Cleanup policy | Component/asset đáp ứng điều kiện vòng đời | Có xóa nhầm bản vẫn cần triển khai/rollback không? |
-| Delete asset/component | Metadata và tham chiếu dữ liệu của nội dung đã chọn | Request tải artifact có còn hợp lệ không? |
-| Compact blob store | Dữ liệu blob được đánh dấu có thể thu hồi | Dung lượng vật lý có được giải phóng theo dự kiến không? |
-| Backup và retention | Bản sao phục hồi và thời gian giữ dữ liệu | Có thể khôi phục release còn hiệu lực không? |
+| Cleanup policy | Components/assets meeting lifecycle criteria | Could it accidentally delete a version still needed for deployment/rollback? |
+| Delete asset/component | Metadata and data references of selected content | Should artifact download requests remain valid? |
+| Compact blob store | Blob data marked as reclaimable | Is physical space freed as expected? |
+| Backup and retention | Recovery copies and retention period | Can active, valid releases still be restored? |
 
-Với Docker, tag, manifest và layer có quan hệ tham chiếu riêng; chính sách cleanup phải xét ảnh hưởng đến image còn đang chạy hoặc cần rollback. Với npm và Maven, cũng cần bảo vệ những phiên bản đã phát hành, được lock trong dependency hoặc được các môi trường sử dụng.
+For Docker, tags, manifests, and layers have their own reference relationships; cleanup policies must consider impacts on images currently running or needed for rollback. For npm and Maven, it is also necessary to protect released versions, versions pinned in lockfiles, or versions used by live environments.
 
-### Các chỉ số nên giám sát
+### Metrics Worth Monitoring
 
-- **Application:** HTTP error rate, độ trễ upload/download, JVM heap, CPU, thread, log và tình trạng các tác vụ nền.
-- **Database:** tính sẵn sàng kết nối, dung lượng, hiệu năng, lỗi transaction, backlog và trạng thái backup theo loại DB đang dùng.
-- **Blob store:** dung lượng còn trống, I/O, latency, lỗi đọc/ghi, quyền truy cập object store/bucket và tốc độ tăng dữ liệu.
-- **Theo repository:** dung lượng và số lượng artifact/cache, tốc độ tăng trưởng, cleanup, các nhóm dữ liệu cần lưu dài hạn.
-- **Theo chuỗi CI/CD:** tỷ lệ lỗi resolve dependency, publish artifact, pull image; thời điểm xuất hiện lỗi và repository đích.
+- **Application:** HTTP error rate, upload/download latency, JVM heap, CPU, threads, logs, and background task status.
+- **Database:** connection availability, capacity, performance, transaction errors, backlog, and backup status according to the DB type used.
+- **Blob store:** free space, I/O, latency, read/write errors, object store/bucket permissions, and data growth rate.
+- **Per repository:** artifact/cache size and count, growth rate, cleanup, and data groups requiring long-term retention.
+- **Across the CI/CD chain:** failure rates for dependency resolution, artifact publishing, and image pulls; timestamps of errors and target repositories.
 
-Các nhóm chỉ số không hoàn toàn tương đương. Một dashboard chỉ theo dõi dung lượng đĩa có thể bỏ qua tình trạng DB không phản hồi hoặc object store bị từ chối truy cập.
+These metric groups are not interchangeable. A dashboard that only tracks disk usage may miss an unresponsive DB or denied access to an object store.
 
-## 11. Sao lưu và khôi phục: DB và blob store phải nhất quán
+## 11. Backup and Restore: DB and Blob Store Must Be Consistent
 
-Một bản backup Nexus đầy đủ cần tính đến **metadata/trạng thái DB, payload blob store và các cấu hình/secret liên quan**. Khi Nexus dùng DB ngoài hoặc object storage, các phần này có thể nằm trên những hệ thống khác nhau; chỉ snapshot đĩa chạy container sẽ không bao phủ được tất cả.
+A complete Nexus backup must account for **DB metadata/state, blob store payloads, and related configurations/secrets**. When Nexus uses an external DB or object storage, these parts may live on different systems; snapshotting only the container disk will not cover everything.
 
-### Tình huống sai lệch thời điểm backup
+### Backup Timestamp Skew Scenario
 
-Giả sử lúc 10:00 Nexus đã ghi metadata cho <code>catalog-api:1.8.0</code> nhưng backup blob store được chụp từ 09:55. Khi khôi phục cặp snapshot này, DB có thể tham chiếu đến JAR chưa tồn tại trong bản blob đã sao lưu. Ngược lại, một backup blob mới hơn DB có thể chứa payload mà DB không nhận diện.
+Suppose at 10:00 Nexus wrote metadata for <code>catalog-api:1.8.0</code>, while the blob store backup was taken at 09:55. When restoring this snapshot pair, the DB may reference a JAR that does not exist in the backed-up blobs. Conversely, a blob backup newer than the DB may contain payloads that the DB does not recognize.
 
-Vì vậy, mục tiêu không chỉ là “có bản sao DB và thư mục blobs”, mà là **khôi phục trạng thái thống nhất về mặt logic**.
+Therefore, the goal is not merely “having a copy of the DB and the blobs folder,” but **restoring a logically consistent state**.
 
 ~~~mermaid
 flowchart LR
-    A["Nexus service / config"] --> P["Kế hoạch backup nhất quán"]
+    A["Nexus service / config"] --> P["Consistent backup plan"]
     B[("DB metadata")] --> P
     C[("Blob payload")] --> P
-    P --> K["Bản sao có phiên bản và lưu giữ phù hợp"]
-    K --> V["Restore thử ở môi trường biệt lập"]
-    V --> T["Truy vấn repository, tải artifact, đối chiếu checksum/digest"]
+    P --> K["Versioned backups with appropriate retention"]
+    K --> V["Test restore in an isolated environment"]
+    V --> T["Query repositories, download artifacts, verify checksum/digest"]
 ~~~
 
-Phương án cụ thể phải theo hướng dẫn **được nhà cung cấp hỗ trợ cho loại DB, blob store và phiên bản Nexus**: có thể cần dừng/ổn định ghi, dùng snapshot có phối hợp, công cụ backup database hoặc cơ chế sao lưu tương ứng. Không coi việc copy nóng ngẫu nhiên các thư mục DB và blob store trong lúc có upload là một backup nhất quán.
+The specific procedure must follow **vendor-supported guidance for the DB type, blob store, and Nexus version**: this may require quiescing/stopping writes, coordinated snapshots, database backup tools, or corresponding backup mechanisms. Do not treat arbitrary hot-copying of DB and blob store directories during active uploads as a consistent backup.
 
-Một bài kiểm tra restore có ý nghĩa gồm:
+A meaningful restore drill includes:
 
-1. Khôi phục cấu hình cần thiết, metadata DB và blob payload đúng cặp phiên bản.
-2. Khởi động Nexus trong môi trường thử nghiệm có endpoint và secret đã kiểm soát.
-3. Xác minh hosted, proxy, group và quyền truy cập dự kiến.
-4. Download một số Maven artifact, npm package và Docker image quan trọng.
-5. Kiểm tra checksum/digest đối chiếu với release manifest, đồng thời theo dõi log ứng dụng.
-6. Ghi nhận RPO/RTO thực tế từ bài diễn tập; kiểm tra khả năng rollback các bản còn trong thời hạn lưu giữ.
+1. Restoring the necessary configuration, DB metadata, and blob payloads from a matching point-in-time pair.
+2. Starting Nexus in a test environment with controlled endpoints and secrets.
+3. Verifying hosted, proxy, group repositories, and expected access permissions.
+4. Downloading several key Maven artifacts, npm packages, and Docker images.
+5. Verifying checksums/digests against release manifests while monitoring application logs.
+6. Recording actual RPO/RTO from the drill; verifying rollback capability for versions within the retention window.
 
-Nếu toàn bộ cơ sở dữ liệu hoặc blob store mất mà không có bản sao tương thích, **phục hồi chỉ từ cấu hình repository** thường không đủ để tái dựng nội dung artifact nội bộ.
+If the entire database or blob store is lost without a compatible backup, **restoring repository configuration alone** is typically insufficient to reconstruct internal artifact content.
 
-## 12. Ma trận chẩn đoán sự cố theo thành phần
+## 12. Component-Based Incident Diagnosis Matrix
 
-| Triệu chứng | Giả thuyết ban đầu | Kiểm tra có định hướng |
+| Symptom | Initial hypothesis | Targeted checks |
 |---|---|---|
-| UI Nexus không mở, API trả lỗi hàng loạt | Ứng dụng, reverse proxy, network, JVM hoặc DB | Health/log, tiến trình, cấu hình kết nối DB, tài nguyên |
-| UI mở nhưng nhiều repository gặp lỗi đọc asset | Blob store hoặc liên kết DB ↔ blob | Trạng thái storage, lỗi truy cập, log truy vấn blob, test tải asset cụ thể |
-| Có asset trong UI nhưng tải về lỗi | Metadata còn, payload không đọc được hoặc quyền đọc thiếu | Kiểm tra account, HTTP status, blob store, log và checksum |
-| Có file/object trong blob store nhưng tìm kiếm không thấy | Payload không có metadata hợp lệ hoặc chỉ mục có vấn đề | Truy vấn qua API, đối chiếu state, dùng công cụ sửa chữa chính thức nếu phù hợp |
-| Maven tải dependency qua proxy bị lỗi, hosted vẫn chạy | Upstream, proxy cache, routing, quyền hoặc DNS | Network upstream, cấu hình proxy, cache/negative cache, log truy cập |
-| Docker push thành công nhưng pull một số layer bị lỗi | Blob payload, quyền, storage hoặc đường đi reverse proxy | Kiểm tra manifest/digest, layer download, cấu hình Docker connector và log |
-| Dung lượng không giảm nhiều sau cleanup | Chưa thu hồi vật lý hoặc còn tham chiếu dữ liệu | Chính sách cleanup, compact task, số liệu blob store và kế hoạch retention |
-| Nexus khởi động lỗi sau nâng cấp | Phiên bản/cấu trúc DB, quyền file hoặc cấu hình | Đọc log migration, matrix hỗ trợ, hướng dẫn nâng cấp; không tự sửa schema |
+| Nexus UI fails to open, API returns widespread errors | Application, reverse proxy, network, JVM, or DB | Health/logs, process status, DB connection config, resources |
+| UI opens but multiple repositories fail reading assets | Blob store or DB ↔ blob linkage | Storage status, access errors, blob query logs, test downloading a specific asset |
+| Asset appears in UI but downloading it fails | Metadata intact, payload unreadable or read permission missing | Check account, HTTP status, blob store, logs, and checksum |
+| Files/objects exist in blob store but search cannot find them | Payload lacks valid metadata or index issue | Query via API, compare state, use official repair tools if appropriate |
+| Maven dependency download via proxy fails while hosted works | Upstream, proxy cache, routing, permissions, or DNS | Upstream network, proxy config, cache/negative cache, access logs |
+| Docker push succeeds but pulling some layers fails | Blob payload, permissions, storage, or reverse proxy path | Check manifest/digest, layer downloads, Docker connector config, and logs |
+| Disk usage does not drop much after cleanup | Physical space not yet reclaimed or data still referenced | Cleanup policy, compact task, blob store metrics, and retention plan |
+| Nexus fails to start after upgrade | DB version/schema, file permissions, or configuration | Read migration logs, support matrix, upgrade guide; do not manually alter schema |
 
-Đây là **giả thuyết để khoanh vùng**, không phải chẩn đoán chắc chắn từ một dấu hiệu. Chẳng hạn HTTP 403 thường gợi ý quyền, còn lỗi 5xx có thể xuất phát từ application, DB, blob store hoặc proxy; phải đọc response, log và quan sát cùng thời điểm mới kết luận.
+These are **hypotheses for narrowing down scope**, not definitive diagnoses from a single symptom. For example, HTTP 403 commonly suggests permissions, while 5xx errors can originate from the application, DB, blob store, or proxy; you must inspect responses, logs, and concurrent observations before concluding.
 
-### Trình tự điều tra một lỗi upload CI
+### Sequence for Investigating a CI Upload Failure
 
-1. **Xác định request:** pipeline nào, repository nào, định dạng gì, artifact/version, timestamp và HTTP status.
-2. **Ứng dụng:** Nexus có nhận request không, credential có quyền upload không, hosted repository có cho phép ghi không?
-3. **Database:** có lỗi kết nối, ghi metadata, khoá hoặc quá tải trong log không?
-4. **Blob store:** có đủ dung lượng và quyền ghi? Filesystem/object storage có lỗi, timeout hoặc đầy quota?
-5. **Xác minh hậu quả:** nếu upload báo thành công, có thể tải lại artifact và đối chiếu checksum/digest không?
-6. **Khôi phục có kiểm soát:** dùng API, tác vụ và quy trình được hỗ trợ; ghi nhận kết quả trước khi thay đổi dữ liệu.
+1. **Identify the request:** which pipeline, which repository, which format, artifact/version, timestamp, and HTTP status.
+2. **Application:** did Nexus receive the request, does the credential have upload permission, and does the hosted repository allow writes?
+3. **Database:** are there connection errors, metadata write errors, locks, or overload in the logs?
+4. **Blob store:** is there sufficient space and write permission? Is the filesystem/object storage throwing errors, timing out, or hitting quota?
+5. **Verify the outcome:** if the upload reported success, can the artifact be downloaded back and its checksum/digest verified?
+6. **Controlled recovery:** use supported APIs, tasks, and procedures; record findings before modifying data.
 
-Tương tự với lỗi pull, bắt đầu từ URL, quyền, HTTP status, rồi truy theo **repository → metadata asset → blob payload**. Tránh xóa cache hoặc compact như phản xạ đầu tiên khi chưa khoanh vùng nguyên nhân.
+Similarly for pull failures, start from URL, permissions, and HTTP status, then trace **repository → asset metadata → blob payload**. Avoid clearing caches or running compaction as a first reflex before isolating the root cause.
 
-## 13. Những hiểu lầm cần tránh khi vận hành
+## 13. Operational Misconceptions to Avoid
 
-| Hiểu lầm | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 |---|---|
-| “Nexus lưu tất cả vào database.” | DB chủ yếu lưu trạng thái/metadata; payload artifact thường nằm trong blob store. |
-| “Có file trong blobs là package tự xuất hiện trong Nexus.” | Client tìm artifact qua metadata, repository và giao thức do Nexus quản lý. |
-| “Mỗi repository là một thư mục riêng.” | Repository là cấu hình logic; nhiều repository có thể dùng chung blob store. |
-| “Group là bản sao toàn bộ hosted và proxy.” | Group là endpoint tổng hợp, không mặc nhiên nhân đôi mọi payload. |
-| “Sao lưu DB là đủ để khôi phục Nexus.” | Cần blob payload và cấu hình liên quan, đồng thời tính nhất quán giữa các phần. |
-| “Đã xóa package thì ổ đĩa sẽ trống ngay.” | Có thể cần quy trình cleanup/compact phù hợp để thu hồi không gian vật lý. |
-| “Có thể dùng chung volume để chạy nhiều Nexus node.” | Mô hình HA phải tuân thủ các yêu cầu được hỗ trợ về cluster, DB và storage. |
-| “Object storage thì không cần backup.” | Độ bền storage không thay thế versioning, backup và khả năng phục hồi nhất quán với metadata. |
+| “Nexus stores everything in the database.” | The DB mainly stores state/metadata; artifact payloads typically reside in the blob store. |
+| “Putting files in blobs makes packages appear in Nexus.” | Clients locate artifacts through metadata, repositories, and protocols managed by Nexus. |
+| “Each repository is a separate directory.” | A repository is a logical configuration; multiple repositories can share a blob store. |
+| “A group is a full copy of all hosted and proxy repos.” | A group is an aggregated endpoint and does not inherently duplicate every payload. |
+| “Backing up the DB is enough to restore Nexus.” | You also need blob payloads and related configuration, plus consistency across all parts. |
+| “Deleting a package immediately frees disk space.” | Appropriate cleanup/compaction workflows may be required to reclaim physical space. |
+| “You can share a volume to run multiple Nexus nodes.” | HA topologies must adhere to supported requirements for clustering, DB, and storage. |
+| “Object storage does not need backups.” | Storage durability does not replace versioning, backups, and consistent recovery with metadata. |
 
-## 14. Bài thực hành nhận diện không làm thay đổi dữ liệu
+## 14. Non-Destructive Identification Exercise
 
-Trong một Nexus thử nghiệm hoặc môi trường được cấp quyền xem, hãy tự trả lời:
+In a test Nexus instance or an environment where you have read access, answer the following:
 
-1. Service đang chạy phiên bản nào? Dùng DB nhúng hay DB ngoài? Xác định thông tin đó ở đâu?
-2. Có bao nhiêu repository **hosted**, **proxy** và **group**? Repository nào phục vụ Maven, npm và Docker?
-3. Mỗi hosted/proxy repository đang tham chiếu blob store nào? Có những repository nào dùng chung storage backend?
-4. Chọn một JAR hoặc npm tarball đã tồn tại. Phân biệt **component**, **asset**, đường download và **byte nội dung** trong blob store.
-5. Với một Docker image, xác định registry/repository, tag và manifest digest. Vì sao không thể coi image là một file đơn?
-6. Trong lịch bảo trì, cleanup và compact hoạt động khác nhau ra sao? Artifact nào phải giữ để rollback?
-7. Nếu mất database nhưng filesystem blob vẫn còn, điều gì sẽ hỏng? Nếu chỉ mất blob store thì sao? Phương án restore đã được diễn tập chưa?
+1. Which version is the service running? Does it use an embedded DB or an external DB? Where do you find that information?
+2. How many **hosted**, **proxy**, and **group** repositories exist? Which repositories serve Maven, npm, and Docker?
+3. Which blob store does each hosted/proxy repository reference? Which repositories share the same storage backend?
+4. Pick an existing JAR or npm tarball. Distinguish its **component**, **asset**, download path, and **content bytes** in the blob store.
+5. For a Docker image, identify the registry/repository, tag, and manifest digest. Why can an image not be treated as a single file?
+6. In the maintenance schedule, how do cleanup and compact behave differently? Which artifacts must be retained for rollback?
+7. If the database is lost while the blob filesystem remains intact, what breaks? What if only the blob store is lost? Has the restore procedure been rehearsed?
 
-Không cần xem hoặc sửa trực tiếp cấu trúc DB để hoàn thành bài thực hành. Các câu hỏi có thể được trả lời từ cấu hình deployment, UI quản trị, REST API, log và các thao tác tải artifact được cấp quyền.
+You do not need to inspect or modify database structures directly to complete this exercise. All questions can be answered from deployment configurations, the admin UI, REST APIs, logs, and authorized artifact download operations.
 
-## 15. Tổng kết kiến trúc
+## 15. Architecture Summary
 
-Hãy lần theo một lượt Maven tải JAR, npm cài package hay Docker pull image: **ứng dụng Nexus** nhận yêu cầu và kiểm tra chính sách; **database** cung cấp nhận diện và tham chiếu metadata; **blob store** cung cấp byte payload được yêu cầu. Đối với proxy, ứng dụng còn có thể truy cập upstream và cache; đối với group, ứng dụng định tuyến sang repository thành viên.
+Trace a Maven JAR download, npm package install, or Docker image pull: the **Nexus application** receives the request and checks policies; the **database** provides identification and metadata references; the **blob store** supplies the requested payload bytes. For proxies, the application may also access upstream and cache content; for groups, it routes to member repositories.
 
-Khi hiểu ba ranh giới đó, người vận hành có thể thiết kế quyền cho CI/CD, dự báo dung lượng, bảo vệ dữ liệu và điều tra lỗi có hệ thống. Nguyên tắc then chốt là **không tách rời metadata khỏi payload**: artifact thực sự sử dụng được khi Nexus vừa nhận diện đúng nó, vừa truy xuất được nội dung và phục vụ theo chính sách quyền truy cập.
+Understanding these three boundaries lets operators design CI/CD permissions, forecast storage capacity, protect data, and investigate failures systematically. The core principle is **never decouple metadata from payload**: an artifact is truly usable only when Nexus both identifies it accurately, retrieves its content, and serves it according to access policies.

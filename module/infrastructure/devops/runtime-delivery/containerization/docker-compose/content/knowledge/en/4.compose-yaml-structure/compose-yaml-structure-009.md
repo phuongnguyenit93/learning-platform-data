@@ -1,63 +1,63 @@
-# Kiểm tra và xem mô hình cấu hình hiệu lực bằng `docker compose config`
+# Validating and Inspecting the Effective Configuration Model with `docker compose config`
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong Docker Compose, file `compose.yaml` là **đầu vào khai báo**; còn cấu hình mà Compose thực sự sử dụng có thể chịu ảnh hưởng của biến môi trường, tệp override, tên project và cách Compose chuẩn hóa giá trị. Trước khi chạy một ứng dụng nhiều container, bạn cần biết chính xác Compose đã hiểu cấu hình như thế nào.
+In Docker Compose, `compose.yaml` is the **declarative input**; the configuration Compose actually uses can be influenced by environment variables, override files, the project name, and how Compose normalizes values. Before running a multi-container application, you need to know exactly how Compose interpreted your configuration.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Dùng `docker compose config` để kiểm tra cú pháp và mô hình Compose, đồng thời đọc kết quả đã nội suy và chuẩn hóa.
-- Giải thích sự khác biệt giữa **YAML gốc**, **mô hình cấu hình hiệu lực** và **trạng thái container khi chạy**.
-- Kiểm tra service, network, volume, secret, port mapping, biến môi trường, healthcheck và phụ thuộc bằng những lệnh phù hợp.
-- Hiểu tác động của `.env`, biến môi trường trong shell, `--env-file`, nhiều tệp `-f` và `-p` tới kết quả.
-- Chẩn đoán lỗi thường gặp trước khi chạy stack phát triển hoặc kiểm thử tích hợp, tránh đưa mật khẩu vào đầu ra được chia sẻ.
+- Use `docker compose config` to validate syntax and the Compose model, and read the interpolated and normalized output.
+- Explain the difference between **source YAML**, the **effective configuration model**, and **running container state**.
+- Inspect services, networks, volumes, secrets, port mappings, environment variables, healthchecks, and dependencies using the right commands.
+- Understand how `.env`, shell environment variables, `--env-file`, multiple `-f` files, and `-p` affect the result.
+- Diagnose common errors before running a development or integration-testing stack, without leaking passwords in shared output.
 
-> Các lệnh sử dụng Docker Compose v2 với cú pháp `docker compose` (có khoảng trắng). Hãy chạy trong thư mục chứa các tệp ví dụ. Một số tùy chọn nâng cao có thể thay đổi giữa các bản Compose v2; kiểm tra `docker compose version` và `docker compose config --help` trên máy của bạn.
+> Commands use Docker Compose v2 syntax (`docker compose` with a space). Run them inside the directory containing the example files. Some advanced options may vary across Compose v2 releases; check `docker compose version` and `docker compose config --help` on your machine.
 
-## 1. Vì sao phải kiểm tra cấu hình hiệu lực?
+## 1. Why Inspect the Effective Configuration?
 
-Một file YAML hợp lệ về mặt cú pháp **chưa bảo đảm Compose đã hiểu đúng ý định**. Chẳng hạn, bạn viết cổng web dưới dạng `"127.0.0.1:${WEB_PORT:-8080}:80"`, một đồng đội khai báo `WEB_PORT=8090` trong shell, còn file `.env` ghi `WEB_PORT=8080`. Khi chạy Compose, cổng được publish có thể là 8090. Chỉ đọc `compose.yaml` sẽ không cho bạn thấy toàn bộ kết quả.
+A syntactically valid YAML file **does not guarantee Compose understood your intent**. For instance, you write a web port as `"127.0.0.1:${WEB_PORT:-8080}:80"`, a teammate exports `WEB_PORT=8090` in their shell, and `.env` specifies `WEB_PORT=8080`. When running Compose, the published port may become 8090. Reading `compose.yaml` alone will not show you the full outcome.
 
-Lệnh:
+The command:
 
 ~~~bash
 docker compose config
 ~~~
 
-đọc các tệp Compose được chọn, nội suy những biến được hỗ trợ, áp dụng quy tắc gộp nếu có nhiều tệp, rồi tạo ra mô hình cấu hình ở dạng nhất quán. Lệnh này giúp phát hiện một số lỗi cấu trúc và hiển thị cấu hình mà Compose đã phân giải.
+reads the selected Compose files, interpolates supported variables, applies merge rules across multiple files, and produces a consistent configuration model. It catches certain structural errors and displays the configuration as resolved by Compose.
 
 ~~~mermaid
 flowchart TD
-    A["compose.yaml<br/>và các file -f bổ sung"] --> D["Docker Compose CLI"]
-    B["Biến shell, .env hoặc --env-file"] --> D
-    C["-p / tên project và tùy chọn CLI"] --> D
-    D --> E["Nội suy, gộp, kiểm tra,<br/>chuẩn hóa mô hình"]
-    E --> F["docker compose config<br/>YAML hoặc JSON"]
-    E -.-> G["docker compose up<br/>tạo tài nguyên thực tế"]
-    G -.-> H["Container, network, volume,<br/>healthcheck và ứng dụng đang chạy"]
+    A["compose.yaml<br/>and additional -f files"] --> D["Docker Compose CLI"]
+    B["Shell vars, .env, or --env-file"] --> D
+    C["-p / project name and CLI flags"] --> D
+    D --> E["Interpolate, merge, validate,<br/>normalize model"]
+    E --> F["docker compose config<br/>YAML or JSON"]
+    E -.-> G["docker compose up<br/>creates actual resources"]
+    G -.-> H["Containers, networks, volumes,<br/>healthchecks, and running apps"]
 ~~~
 
-### Ba lớp cần phân biệt
+### Three Layers to Distinguish
 
-| Lớp | Ví dụ | Có thể biết điều gì? |
+| Layer | Examples | What does it tell you? |
 |---|---|---|
-| **Nguồn khai báo** | `compose.yaml`, `compose.test.yaml`, `.env` | Người viết cấu hình đã khai báo điều gì, nhưng giá trị có thể còn placeholder hoặc bị file sau ghi đè. |
-| **Mô hình hiệu lực** | Kết quả `docker compose config` | Compose đã phân giải những service, cổng, môi trường, mạng, volume và phụ thuộc nào. |
-| **Trạng thái runtime** | `docker compose ps`, `logs`, `exec`, `curl` | Container có chạy được không, image có tải được không, database có sẵn sàng không và ứng dụng có trả lời yêu cầu thật không. |
+| **Declaration source** | `compose.yaml`, `compose.test.yaml`, `.env` | What the author wrote, though values may still hold placeholders or be overridden by later files. |
+| **Effective model** | Output of `docker compose config` | Which services, ports, environments, networks, volumes, and dependencies Compose resolved. |
+| **Runtime state** | `docker compose ps`, `logs`, `exec`, `curl` | Whether containers run, images pull, the database is ready, and the application answers real requests. |
 
-**Giới hạn quan trọng:** `docker compose config` không tạo container, không kéo image, không mở cổng, không bảo đảm network kết nối được hay secret có quyền đọc đúng lúc chạy. Một cấu hình hợp lệ vẫn có thể gặp lỗi image, cổng bị chiếm, database khởi tạo chậm hoặc ứng dụng không kết nối được dependency. Do đó `config` là **bước kiểm tra trước khi chạy**, không thay thế `up` và các phép kiểm thử thực tế.
+**Important limitation:** `docker compose config` does not create containers, pull images, open ports, or guarantee networks connect or secrets have proper read permissions at runtime. A valid configuration can still hit image errors, port conflicts, slow database initialization, or broken dependency connectivity. Thus `config` is a **pre-run validation step**, not a substitute for `up` and real testing.
 
-## 2. Chuẩn bị ví dụ Compose nhiều service
+## 2. Preparing a Multi-Service Compose Example
 
-Ta dùng một stack phát triển WordPress + MariaDB:
+We use a WordPress + MariaDB development stack:
 
-- `web` nhận yêu cầu HTTP từ host, kết nối database bằng tên service `db`.
-- `db` lưu dữ liệu MariaDB vào named volume để giữ lại khi container được tạo lại.
-- Hai service dùng một network `backend`.
-- MariaDB có `healthcheck`; WordPress chờ `db` healthy lúc khởi động.
-- Mật khẩu được đưa qua **secret file**, trong khi `.env` chỉ chứa thông số cấu hình không nhạy cảm.
+- `web` accepts HTTP requests from the host and connects to the database via service name `db`.
+- `db` stores MariaDB data in a named volume so it persists when containers are recreated.
+- Both services share a `backend` network.
+- MariaDB has a `healthcheck`; WordPress waits for `db` to be healthy at startup.
+- Passwords are delivered via **secret files**, while `.env` holds only non-sensitive configuration parameters.
 
-Tạo cấu trúc thư mục như sau:
+Create the following directory structure:
 
 ~~~text
 cms-lab/
@@ -69,7 +69,7 @@ cms-lab/
     └── db_root_password.txt
 ~~~
 
-Hai file trong `secrets/` chứa hai mật khẩu mạnh và khác nhau, mỗi file một giá trị. Không commit chúng. Bạn có thể tạo bằng lệnh sau trong Bash khi máy có OpenSSL:
+The two files in `secrets/` hold two strong, distinct passwords, one value per file. Do not commit them. You can generate them in Bash if OpenSSL is available:
 
 ~~~bash
 mkdir -p secrets
@@ -77,13 +77,13 @@ openssl rand -hex 24 > secrets/db_password.txt
 openssl rand -hex 24 > secrets/db_root_password.txt
 ~~~
 
-Trong `.gitignore`, thêm:
+In `.gitignore`, add:
 
 ~~~gitignore
 secrets/
 ~~~
 
-### 2.1. File `compose.yaml`
+### 2.1. The `compose.yaml` File
 
 ~~~yaml
 name: cms-lab
@@ -145,9 +145,9 @@ secrets:
     file: ./secrets/db_root_password.txt
 ~~~
 
-Cấu hình sử dụng đúng các nhóm đối tượng thường gặp của Compose: `services`, `networks`, `volumes`, `secrets`, `environment`, `ports`, `healthcheck` và `depends_on`. Để kiểm tra hiệu lực, ta chưa cần chạy WordPress hay database.
+The configuration uses standard Compose object groups: `services`, `networks`, `volumes`, `secrets`, `environment`, `ports`, `healthcheck`, and `depends_on`. To verify the effective model, we do not need to run WordPress or the database yet.
 
-Trong file `.env`:
+In `.env`:
 
 ~~~dotenv
 WEB_PORT=8080
@@ -155,17 +155,17 @@ DB_NAME=wordpress_dev
 DB_USER=wp_app
 ~~~
 
-Dữ liệu ở trên chỉ là thông số cấu hình. File `.env` có thể dùng cho biến nội suy, nhưng không phải nơi phù hợp để lưu mật khẩu thật rồi chia sẻ lên Git.
+The data above consists purely of configuration parameters. `.env` can be used for interpolated variables, yet is not the right place to store real passwords and push them to Git.
 
-### 2.2. Kiểm tra lần đầu
+### 2.2. First Inspection
 
-Từ thư mục `cms-lab/`:
+From `cms-lab/`:
 
 ~~~bash
 docker compose config
 ~~~
 
-Đầu ra thường dài hơn file gốc vì Compose chuẩn hóa và bổ sung các giá trị mặc định của mô hình. Ví dụ **trích lược minh họa**, không phải bản output byte-for-byte của mọi phiên bản:
+The output is usually longer than the original file because Compose normalizes and fills in model defaults. Below is an **illustrative excerpt**, not a byte-for-byte output across all versions:
 
 ~~~yaml
 name: cms-lab
@@ -191,45 +191,45 @@ services:
       MARIADB_USER: wp_app
       MARIADB_PASSWORD_FILE: /run/secrets/db_password
       MARIADB_ROOT_PASSWORD_FILE: /run/secrets/db_root_password
-# ... các trường image, network, volume, secret, healthcheck khác ...
+# ... other image, network, volume, secret, and healthcheck fields ...
 ~~~
 
-Hãy quan sát:
+Observe:
 
-- `${DB_NAME:-wordpress}` được thay thành `wordpress_dev` và `${DB_USER:-wp}` thành `wp_app` do `.env`.
-- `${WEB_PORT:-8080}` thành `8080`; cú pháp port ngắn có thể xuất hiện dưới **dạng object** với `target`, `published`, `host_ip`.
-- `depends_on` được giữ dưới dạng quan hệ phụ thuộc có điều kiện `service_healthy`.
-- Các đường dẫn tương đối đến file secret/bind mount (nếu có) thường được Compose phân giải theo đường dẫn của project/tệp Compose.
-- Một số giá trị mặc định và tên tài nguyên được hiện rõ trong mô hình đã chuẩn hóa.
+- `${DB_NAME:-wordpress}` becomes `wordpress_dev` and `${DB_USER:-wp}` becomes `wp_app` from `.env`.
+- `${WEB_PORT:-8080}` becomes `8080`; short-syntax ports may expand into **object form** with `target`, `published`, and `host_ip`.
+- `depends_on` retains its `service_healthy` conditional dependency.
+- Relative paths to secret files or bind mounts (if any) are normally resolved by Compose relative to the project/Compose file path.
+- Several default values and resource names become explicit in the normalized model.
 
-Thứ tự trường, kiểu biểu diễn, trường mặc định xuất hiện và đường dẫn tuyệt đối có thể khác theo phiên bản Compose hoặc hệ điều hành. **Đọc ý nghĩa của trường**, đừng viết kiểm thử phụ thuộc vào đúng thứ tự dòng YAML của `config`.
+Field ordering, representation style, surfaced defaults, and absolute paths may vary by Compose version or OS. **Read field semantics** rather than writing checks that depend on exact YAML line ordering in `config`.
 
-## 3. Những cách dùng `docker compose config` cần nhớ
+## 3. `docker compose config` Usages to Remember
 
-### 3.1. Xem toàn bộ cấu hình
+### 3.1. Viewing the Entire Configuration
 
 ~~~bash
 docker compose config
 ~~~
 
-Dùng khi muốn kiểm tra kết quả nội suy, gộp file và chuẩn hóa các đối tượng. Với project lớn, đầu ra có thể dài; nên xem từng nhóm để đối chiếu với những mục bạn vừa chỉnh.
+Use this when checking interpolation results, file merging, and normalized objects. For large projects, output can be long; inspect one section at a time to cross-check what you edited.
 
-### 3.2. Chỉ kiểm tra hợp lệ, không in toàn bộ YAML
+### 3.2. Validating Without Printing the Full YAML
 
 ~~~bash
 docker compose config --quiet
 ~~~
 
-`--quiet` (hay `-q`) chỉ kiểm tra cấu hình và thường không in mô hình thành công. Exit code bằng `0` khi Compose chấp nhận cấu hình, khác `0` khi gặp lỗi. Cách này thích hợp làm một bước kiểm tra trong CI:
+`--quiet` (or `-q`) only validates the configuration and prints nothing on success. Exit code `0` means Compose accepts the configuration; non-zero means an error occurred. This works well as a CI check step:
 
 ~~~bash
 docker compose config -q
 docker compose up -d
 ~~~
 
-Khi dùng script CI, bảo đảm script dừng khi bước `config -q` thất bại (ví dụ sử dụng `set -e` trong Bash hoặc kiểm tra exit code). **Không coi exit code 0 là bảo đảm ứng dụng sẽ chạy được**.
+In CI scripts, ensure the script aborts if `config -q` fails (e.g., using `set -e` in Bash or checking the exit code). **Do not treat exit code 0 as a guarantee the application will run cleanly.**
 
-### 3.3. Liệt kê các thành phần được khai báo
+### 3.3. Listing Declared Components
 
 ~~~bash
 docker compose config --services
@@ -239,75 +239,65 @@ docker compose config --images
 docker compose config --profiles
 ~~~
 
-Những tùy chọn này lần lượt hỗ trợ quan sát tên service, network, volume, image và profile trong mô hình tương ứng. Ví dụ `--services` giúp nhận ra một service bị gõ sai tên, `--images` giúp kiểm kê image sẽ được tham chiếu trong stack. `--profiles` in tên profile được khai báo; với cấu hình hiện tại không khai báo profile nào nên có thể không có dòng kết quả.
+These flags let you inspect service, network, volume, image, and profile names in the resolved model. For example, `--services` helps catch misspelled service names, and `--images` helps inventory images referenced in the stack. `--profiles` prints declared profile names; since the current configuration declares no profiles, it may produce empty output.
 
-**Không nhầm** tên logic như `db_data` trong danh sách volume với tên volume vật lý trên Docker Engine, thường có tiền tố project như `cms-lab_db_data`. Tương tự, `--services` là thông tin từ **cấu hình**, không phải danh sách các tiến trình container hiện đang chạy; muốn biết container đang chạy dùng `docker compose ps`.
+**Do not confuse** logical names like `db_data` in the volume list with physical volume names on Docker Engine, which usually carry a project prefix such as `cms-lab_db_data`. Similarly, `--services` reflects **configuration**, not currently running container processes; to see running containers, use `docker compose ps`.
 
-### 3.4. Định dạng JSON để máy khác xử lý
+### 3.4. JSON Format for Machine Processing
 
 ~~~bash
 docker compose config --format json
 ~~~
 
-Dạng JSON hữu ích khi CI, script hoặc công cụ kiểm tra chính sách muốn đọc chính xác các trường đã chuẩn hóa. Ví dụ với máy có `jq`:
+JSON output is handy when CI, scripts, or policy-checking tools need to read normalized fields reliably. For example, with `jq` installed:
 
 ~~~bash
 docker compose config --format json | jq '.services.web.ports'
 docker compose config --format json | jq '.services.db.healthcheck'
 ~~~
 
-Các ví dụ này đọc dữ liệu của mô hình sau khi Compose phân giải; chúng không truy vấn Docker Engine. Chỉ dựa vào output thật để viết đường dẫn truy vấn JSON, vì cấu trúc một số trường ngắn trong YAML có thể được chuyển sang object hoặc array.
+These examples read the Compose-resolved model; they do not query Docker Engine. Base JSON query paths on actual observed output, since short-syntax YAML fields may expand into objects or arrays.
 
-### 3.5. Xem biểu thức trước khi nội suy
+### 3.5. Viewing Expressions Before Interpolation
 
 ~~~bash
 docker compose config --no-interpolate
 ~~~
 
-Tùy chọn này hữu ích khi cần nhìn lại biểu thức như `${WEB_PORT:-8080}` để xác định giá trị nào đến từ biến và giá trị nào được viết trực tiếp. Đây là công cụ **chẩn đoán**; kết quả giữ placeholder không nhất thiết phù hợp làm file đã hoàn chỉnh để chạy.
+This option is useful when you want to see expressions like `${WEB_PORT:-8080}` again to tell which values come from variables and which are written directly. This is a **diagnostic** tool; output retaining placeholders is not necessarily meant to be executed directly.
 
-Bạn cũng có thể kiểm tra `docker compose config --help` để xem các tùy chọn như `--no-normalize` và `--no-path-resolution` mà bản Compose đang cài cung cấp. Các tùy chọn này thay đổi cách trình bày hoặc phân giải mô hình, không thay đổi nguyên tắc rằng `config` là bước xử lý cấu hình.
+You can also run `docker compose config --help` to see options like `--no-normalize` and `--no-path-resolution` offered by your installed Compose release. These flags alter presentation or resolution details without changing the principle that `config` is a configuration-processing step.
 
-## 4. Tìm giá trị thực tế của biến môi trường
+## 4. Finding Effective Values of Environment Variables
 
-### 4.1. `.env` và biến môi trường của shell
+### 4.1. `.env` and Shell Environment Variables
 
-Cú pháp nội suy hay gặp:
+Common interpolation syntax:
 
-| Cú pháp trong YAML | Ý nghĩa |
+| Syntax in YAML | Meaning |
 |---|---|
-| `${WEB_PORT}` | Dùng giá trị biến; nếu không có, Compose có thể cảnh báo rồi thay bằng chuỗi rỗng. |
-| `${WEB_PORT:-8080}` | Dùng `8080` nếu biến không được đặt **hoặc rỗng**. |
-| `${WEB_PORT-8080}` | Dùng `8080` chỉ khi biến **không được đặt**; biến rỗng vẫn là rỗng. |
-| `${WEB_PORT:?WEB_PORT is required}` | Báo lỗi khi biến không được đặt hoặc rỗng, thích hợp với cấu hình bắt buộc. |
-| `$$` | Giữ ký tự dollar cho container/ứng dụng xử lý sau, thay vì nội suy tại lớp Compose. |
+| `${WEB_PORT}` | Uses the variable's value; if absent, Compose may warn and substitute an empty string. |
+| `${WEB_PORT:-8080}` | Uses `8080` if the variable is unset **or empty**. |
+| `${WEB_PORT-8080}` | Uses `8080` only if the variable is **unset**; an empty variable stays empty. |
+| `${WEB_PORT:?WEB_PORT is required}` | Errors when the variable is unset or empty, suited for required settings. |
+| `$$` | Preserves a literal dollar sign for the container/application to handle later, instead of interpolating at the Compose layer. |
 
-Thông thường biến đã export trong shell có ưu tiên cao hơn giá trị của `.env` dùng cho nội suy. Ví dụ file `.env` khai báo `WEB_PORT=8080` nhưng shell Bash đặt:
+Normally, variables exported in the shell take precedence over `.env` values for interpolation. For instance, `.env` sets `WEB_PORT=8080`, yet in Bash you run:
 
 ~~~bash
 WEB_PORT=8090 docker compose config
 ~~~
 
-Kết quả hiệu lực sẽ tham chiếu port host `8090`. Cú pháp trên áp dụng cho Bash. Với PowerShell:
+The effective result will reference host port `8090`. That syntax applies to Bash. In PowerShell:
 
 ~~~powershell
 $env:WEB_PORT = "8090"
 docker compose config
 ~~~
 
-Khi kiểm tra cấu hình trên máy của người khác, hãy hỏi **có biến nào đang được đặt trong shell hoặc pipeline CI không**; không kết luận chỉ bằng giá trị trong `.env`.
+### 4.2. Selecting Another Environment File
 
-Có thể xem các giá trị biến mà Compose sử dụng cho nội suy bằng:
-
-~~~bash
-docker compose config --environment
-~~~
-
-Lệnh này có thể in **giá trị biến thật**, kể cả biến nhạy cảm nếu người dùng lỡ dùng chúng để nội suy. Chỉ chạy trong môi trường đáng tin cậy, không đăng toàn bộ kết quả lên issue, tài liệu hoặc log công khai.
-
-### 4.2. Chọn file môi trường khác
-
-Để kiểm tra cấu hình môi trường test, tạo `.env.test` với nội dung:
+To test a testing environment configuration, create `.env.test`:
 
 ~~~dotenv
 WEB_PORT=8081
@@ -315,44 +305,44 @@ DB_NAME=wordpress_test
 DB_USER=wp_test
 ~~~
 
-Sau đó chạy:
+Then run:
 
 ~~~bash
 docker compose --env-file .env.test config
 ~~~
 
-Cách này chọn tệp biến phục vụ nội suy. Giá trị được truyền trực tiếp từ shell vẫn có thể ghi đè những giá trị cùng tên trong tệp. `--env-file` là **tùy chọn CLI**; nó không giống với trường `env_file:` bên trong một service.
+This selects the variable file used for interpolation. Values passed directly from the shell can still override identically named values in the file. `--env-file` is a **CLI flag**; it is not the same as the `env_file:` field inside a service.
 
-| Cơ chế | Vai trò |
+| Mechanism | Role |
 |---|---|
-| `.env` ở phạm vi Compose hoặc `docker compose --env-file .env.test` | Cấp giá trị cho biểu thức `${VARIABLE}` trong các tệp Compose. |
-| `services.web.environment` | Khai báo biến sẽ được đặt trong môi trường của container `web`. |
-| `services.web.env_file` | Đọc file biến môi trường để cấp biến cho container `web`. |
-| `services.web.secrets` | Gắn file secret vào container được cấp quyền; ứng dụng cần biết cách đọc đường dẫn secret. |
+| Project-scoped `.env` or `docker compose --env-file .env.test` | Supplies values for `${VARIABLE}` expressions inside Compose files. |
+| `services.web.environment` | Declares variables to be set inside the `web` container's environment. |
+| `services.web.env_file` | Reads an environment variable file to supply variables to the `web` container. |
+| `services.web.secrets` | Mounts secret files into authorized containers; the application must know how to read the secret path. |
 
-Một biến có trong `.env` **không tự động** xuất hiện trong container. Trong ví dụ, `DB_NAME` được Compose nội suy thành biến `WORDPRESS_DB_NAME` cho WordPress; container WordPress không nhất thiết có biến tên `DB_NAME`.
+A variable present in `.env` **does not automatically** appear inside containers. In the example, `DB_NAME` is interpolated by Compose into `WORDPRESS_DB_NAME` for WordPress; the WordPress container does not necessarily have a variable named `DB_NAME`.
 
-### 4.3. Bắt lỗi biến bắt buộc ngay ở bước config
+### 4.3. Catching Missing Required Variables During `config`
 
-Nếu muốn port phải được khai báo rõ ràng, thay:
+If you want the port to be explicitly required, replace:
 
 ~~~yaml
 ports:
   - "127.0.0.1:${WEB_PORT:-8080}:80"
 ~~~
 
-bằng:
+with:
 
 ~~~yaml
 ports:
   - "127.0.0.1:${WEB_PORT:?Please set WEB_PORT}:80"
 ~~~
 
-Khi `WEB_PORT` vắng hoặc rỗng, `docker compose config` sẽ báo lỗi thay vì ngầm dùng giá trị trống. Trong môi trường triển khai có nhiều bước, đây là cách phát hiện thiếu cấu hình sớm.
+When `WEB_PORT` is missing or empty, `docker compose config` errors immediately instead of silently using an empty value. In multi-step deployment workflows, this catches missing configuration early.
 
-## 5. Khi một project có nhiều file Compose
+## 5. When a Project Has Multiple Compose Files
 
-Mô hình hiệu lực có thể đến từ nhiều tệp. Giả sử bạn có thêm file `compose.test.yaml` để điều chỉnh cách chạy khi kiểm thử:
+The effective model can come from multiple files. Suppose you add `compose.test.yaml` to adjust behavior during testing:
 
 ~~~yaml
 services:
@@ -365,23 +355,23 @@ services:
       WORDPRESS_DEBUG: "1"
 ~~~
 
-Kiểm tra kết quả gộp:
+Inspect the merged result:
 
 ~~~bash
 docker compose -f compose.yaml -f compose.test.yaml config
 ~~~
 
-Với thứ tự trên, file đầu cung cấp cấu hình cơ sở, file sau bổ sung hoặc ghi đè theo quy tắc merge của Compose. Trong mô hình hiệu lực, `web` sẽ có các biến môi trường đã khai báo ở file gốc **và** `WORDPRESS_DEBUG: "1"`; `restart` của hai service thành `"no"`. Các volume, secret, network và healthcheck không bị thay đổi vì file test không sửa chúng.
+With this order, the first file provides the base configuration, and the second adds or overrides fields according to Compose merge rules. In the effective model, `web` will have all environment variables declared in the base file **plus** `WORDPRESS_DEBUG: "1"`; `restart` on both services becomes `"no"`. Volumes, secrets, networks, and healthchecks remain untouched because the test file does not modify them.
 
-### Các nguyên tắc cần nhớ
+### Principles to Remember
 
-1. **Thứ tự file có ý nghĩa.** File đứng sau có thể ghi đè giá trị đơn hoặc mục mapping của file trước theo quy tắc Compose.
-2. **Không phải mọi list đều thay thế nguyên danh sách.** Một số list được gộp hoặc áp dụng quy tắc duy nhất theo các trường như port/mount. Vì vậy đừng giả định đổi `ports` trong override sẽ tự xóa port cũ; hãy quan sát `config` sau merge.
-3. **Đường dẫn tương đối cần có ngữ cảnh.** Khi dùng nhiều `-f`, Compose thông thường giải quyết đường dẫn tương đối so với thư mục của tệp Compose cơ sở (tệp `-f` đầu tiên), trừ khi dùng tùy chọn ảnh hưởng project directory. Nên chạy lệnh từ thư mục dự án và kiểm tra kết quả path.
-4. **Nội suy diễn ra trước khi gộp trên từng tệp.** Nếu cùng một biến được tham chiếu ở nhiều file, đừng kỳ vọng giá trị từ một mapping trong file sau sẽ thay đổi cách một placeholder ở file trước được nội suy.
-5. **Dùng đúng cùng bộ file và biến ở bước kiểm tra lẫn chạy.** Kiểm tra `config` với `-f compose.yaml -f compose.test.yaml` rồi chạy `up` không có `-f` có thể tạo ra **một mô hình khác**.
+1. **File order matters.** Later files can override scalar values or mapping entries from earlier files according to Compose rules.
+2. **Not every list replaces the entire list.** Some lists are merged or deduplicated on keys such as port/mount entries. Never assume changing `ports` in an override removes old ports automatically; inspect `config` after merging.
+3. **Relative paths need context.** When using multiple `-f` flags, Compose normally resolves relative paths relative to the directory of the base Compose file (the first `-f` file), unless options affecting project directory are used. Run commands from the project directory and verify resolved paths.
+4. **Interpolation runs before merging on each file.** If the same variable is referenced across multiple files, do not expect a value in a later file's mapping to alter how a placeholder in an earlier file is interpolated.
+5. **Use the exact same set of files and variables for both checking and running.** Checking `config` with `-f compose.yaml -f compose.test.yaml` and then running `up` without `-f` can produce **a different model**.
 
-Để kiểm tra chính xác stack test, kết hợp cả file và môi trường:
+To verify the test stack accurately, combine both files and environment settings:
 
 ~~~bash
 docker compose \
@@ -397,64 +387,64 @@ docker compose \
   up -d
 ~~~
 
-Cấu hình hiệu lực lúc này phải phản ánh cả giá trị `.env.test` và override trong `compose.test.yaml`. Nếu lệnh đầu không đạt, hãy xử lý lỗi trước khi chạy lệnh thứ hai.
+The effective configuration must now reflect both `.env.test` values and overrides from `compose.test.yaml`. If the first command fails, fix the error before running the second.
 
-### Lưu ý về file override mặc định
+### Note on the Default Override File
 
-Khi không dùng `-f` và file `compose.override.yaml` có mặt bên cạnh file Compose mặc định, Compose có thể tự đọc và gộp file override đó. Vì vậy một thay đổi bất ngờ trong output `config` có thể đến từ file override mặc định. Khi cần quy trình kiểm thử có thể tái tạo, ghi rõ danh sách file `-f` và thứ tự sử dụng trong script hoặc tài liệu vận hành.
+When `-f` is not used and `compose.override.yaml` sits alongside the default Compose file, Compose may automatically read and merge that override file. Unexpected changes in `config` output can therefore come from a default override file. When you need reproducible testing workflows, explicitly specify the `-f` file list and order in scripts or operational documentation.
 
-## 6. Tên project làm thay đổi mô hình hiệu lực
+## 6. Project Name Changes the Effective Model
 
-Trong ví dụ, phần đầu `compose.yaml` có:
+At the top of `compose.yaml` in our example:
 
 ~~~yaml
 name: cms-lab
 ~~~
 
-Nếu không có cấu hình ưu tiên khác, tên này định danh project. Các tên tài nguyên Compose quản lý có thể nhận tiền tố từ project, ví dụ network `cms-lab_backend` và volume `cms-lab_db_data`. Bạn có thể kiểm tra biến thể theo tên project:
+Without a higher-precedence setting, this names the project. Compose-managed resource names may receive a project prefix, such as network `cms-lab_backend` and volume `cms-lab_db_data`. You can test a project-name variation:
 
 ~~~bash
 docker compose -p cms-preview config
 ~~~
 
-`-p` chọn tên project cho invocation đó và có ưu tiên so với `name:` trong file Compose. Kết quả `config` sẽ thể hiện tên project mới cũng như các tên tài nguyên được suy ra tương ứng. Cách này hữu ích khi cùng một cấu hình cần chạy nhiều bản test độc lập.
+`-p` selects the project name for that invocation and takes precedence over `name:` in the Compose file. `config` output will show the new project name as well as the derived resource names. This is useful when the same configuration needs to run multiple independent test instances.
 
-Tuy nhiên nếu cả hai bản đều publish `127.0.0.1:8080`, chỉ một bản có thể chiếm cổng đó tại một thời điểm. **Tách tên project không tự giải quyết xung đột cổng host.** Cần điều chỉnh `WEB_PORT` cho từng instance. Tương tự, thay project name có thể khiến Compose tạo volume khác với volume project cũ; hãy đối chiếu tên volume thực tế khi điều tra dữ liệu tưởng như “biến mất”.
+However, if both instances publish `127.0.0.1:8080`, only one can bind that port at a time. **Separating project names does not resolve host port conflicts.** Adjust `WEB_PORT` per instance. Similarly, changing the project name can cause Compose to create a different volume from the previous project's volume; cross-check actual volume names when investigating seemingly “missing” data.
 
-## 7. Cách đọc kết quả config theo từng thành phần
+## 7. Reading `config` Output Component by Component
 
-Bạn có thể dùng bảng sau khi review một ứng dụng Compose nhiều container:
+You can use the following table when reviewing a multi-container Compose application:
 
-| Thành phần trong mô hình | Những điểm cần đối chiếu với ý định |
+| Component in the model | Points to check against intent |
 |---|---|
-| `name` | Có đang dùng đúng tên project cho dev/test, tránh chồng tài nguyên không mong muốn không? |
-| `services` và `image` / `build` | Có đủ vai trò của stack, image/tag hoặc build context có đúng không? |
-| `ports` | `host_ip`, `published` (host port), `target` (container port) đã đúng chưa? Có expose database ra host ngoài ý muốn không? |
-| `networks` | Các service cần giao tiếp có cùng network không? Tên service nội bộ có được dùng đúng trong cấu hình ứng dụng không? |
-| `volumes` | Đường dẫn container, loại mount và tên volume có đúng không? Đường dẫn bind trên host sau chuẩn hóa có bị lệch thư mục không? |
-| `environment` và `env_file` | Giá trị nội suy đã đúng môi trường chưa? Biến nào thực sự được truyền vào container? |
-| `secrets` | File secret được khai báo đúng đường dẫn, và chỉ service cần thiết mới tham chiếu tới secret? |
-| `healthcheck` | Lệnh kiểm tra, timeout, retry và start period có phù hợp việc khởi tạo chậm không? |
-| `depends_on` | Phụ thuộc có điều kiện `service_healthy` khi cần readiness hay chỉ `service_started`? |
-| `profiles` | Những service tùy chọn có profile phù hợp, không vô tình được bật trong môi trường khác? |
+| `name` | Is the intended dev/test project name being used to avoid unintended resource overlap? |
+| `services` and `image` / `build` | Are all stack roles present, and are image/tag or build contexts accurate? |
+| `ports` | Are `host_ip`, `published` (host port), and `target` (container port) right? Is a database accidentally exposed to the host? |
+| `networks` | Do services needing communication share a network? Are internal service names used properly in app config? |
+| `volumes` | Are container paths, mount types, and volume names right? Did normalized host bind paths shift directories? |
+| `environment` and `env_file` | Do interpolated values match the target environment? Which variables actually enter containers? |
+| `secrets` | Are secret files declared with valid paths, and do only services needing them reference them? |
+| `healthcheck` | Are probe commands, timeouts, retries, and start periods suitable for slow startup? |
+| `depends_on` | Do dependencies use `service_healthy` when readiness is needed, or only `service_started`? |
+| `profiles` | Do optional services have matching profiles so they are not accidentally enabled in other environments? |
 
-Một số điều **không thể kiểm tra đủ bằng config**: image có tồn tại trên registry, port có rảnh không, path bind có quyền đọc/ghi phù hợp lúc chạy không, secret file chứa đúng mật khẩu hay không, volume có dữ liệu cũ hay database có thể hoàn tất khởi tạo. Đây là công việc của bước chạy và kiểm tra runtime.
+Several things **cannot be verified by `config` alone**: whether an image exists on the registry, whether a port is free, whether bind paths have proper read/write permissions at runtime, whether a secret file contains the right password, whether a volume holds stale data, or whether the database finishes initializing. Those belong to running and runtime verification.
 
-## 8. Lỗi cấu hình thường gặp và cách chẩn đoán
+## 8. Common Configuration Errors and Diagnostics
 
-### 8.1. Compose không tìm thấy file
+### 8.1. Compose Cannot Find the File
 
-Ví dụ lỗi dạng `no configuration file provided` hoặc báo không thể mở file `-f`. Hãy kiểm tra thư mục hiện tại và tên file đang được dùng:
+For example, errors like `no configuration file provided` or failing to open a `-f` file. Check your current directory and the filename being passed:
 
 ~~~bash
 docker compose -f ./compose.yaml config
 ~~~
 
-Đường dẫn `-f` phải trỏ đúng file mong muốn. Nếu file Compose nằm ở thư mục khác, cần nhất quán nơi chạy lệnh và nơi giải quyết các đường dẫn liên quan.
+The `-f` path must point to the intended file. If the Compose file lives in another directory, stay consistent in where you run commands and how relative paths resolve.
 
-### 8.2. Sai thụt lề, khóa hoặc kiểu dữ liệu YAML
+### 8.2. Wrong YAML Indentation, Keys, or Data Types
 
-Ví dụ không đúng cấu trúc:
+Structurally invalid example:
 
 ~~~yaml
 services:
@@ -464,7 +454,7 @@ services:
     - "8080:80"
 ~~~
 
-Ở đây `ports` bị đặt ngang mức `web` nên có thể bị hiểu như một tên service `ports` với kiểu dữ liệu không hợp lệ. Đúng phải là:
+Here `ports` is aligned with `web`, so it may be interpreted as a service named `ports` with an invalid data type. Correct:
 
 ~~~yaml
 services:
@@ -474,36 +464,36 @@ services:
       - "8080:80"
 ~~~
 
-YAML dùng khoảng trắng để thể hiện cấu trúc. Khi `config` báo lỗi cấu trúc, đọc vị trí báo lỗi, kiểm tra level của thuộc tính và chạy lại `docker compose config -q`.
+YAML uses whitespace to express structure. When `config` reports a structural error, read the reported location, check property levels, and re-run `docker compose config -q`.
 
-### 8.3. Placeholder rỗng hoặc biến bất ngờ
+### 8.3. Empty Placeholders or Unexpected Variables
 
-Triệu chứng: Compose cảnh báo biến chưa đặt và dùng chuỗi rỗng, hoặc output hiển thị cổng/database khác với file `.env`.
+Symptom: Compose warns an unset variable was replaced with an empty string, or output displays a different port/database than `.env`.
 
-Cách làm:
+How to proceed:
 
-1. Kiểm tra cú pháp `${VAR}`, `${VAR:-default}` hoặc `${VAR:?message}`.
-2. Kiểm tra biến đã export trong shell, file `.env` và mọi `--env-file` đang dùng.
-3. Chạy `docker compose config` để quan sát giá trị cuối, hoặc `--no-interpolate` để xem biểu thức nguồn.
-4. Nếu cần in `--environment`, chỉ thực hiện trong môi trường có quyền hạn thích hợp và **không chia sẻ biến nhạy cảm**.
+1. Check `${VAR}`, `${VAR:-default}`, or `${VAR:?message}` syntax.
+2. Check variables exported in the shell, `.env`, and any `--env-file` in use.
+3. Run `docker compose config` to inspect final values, or `--no-interpolate` to inspect source expressions.
+4. If printing `--environment`, do so only in a trusted environment and **never share sensitive variables**.
 
-### 8.4. Port mapping không như kỳ vọng
+### 8.4. Unexpected Port Mapping
 
-Triệu chứng: cấu hình gốc ghi 8080 nhưng output có cổng khác, hoặc gộp file dẫn đến nhiều mapping.
+Symptom: source configuration specifies 8080, yet output shows a different port, or merging files yields multiple mappings.
 
-Cách làm: xem mục `services.web.ports` trong output sau khi đã truyền đủ `-f` và `--env-file`. Phân biệt `target: 80` (cổng trong container) với `published: "8080"` (cổng host), và kiểm tra `host_ip` để biết dịch vụ bị bind ra mọi interface hay chỉ loopback. Muốn khắc phục, sửa nguồn khai báo hoặc giá trị nội suy tương ứng rồi kiểm tra lại.
+How to proceed: inspect `services.web.ports` in output after passing all `-f` and `--env-file` flags. Distinguish `target: 80` (container port) from `published: "8080"` (host port), and check `host_ip` to see whether the service binds to all interfaces or loopback only. To fix, update the source declaration or corresponding interpolated value and re-check.
 
-### 8.5. Đường dẫn bind mount hoặc secret sai
+### 8.5. Wrong Bind Mount or Secret Path
 
-Triệu chứng: `config` hiện một đường dẫn host không như dự kiến; lúc `up` service có thể lỗi mount hoặc ứng dụng không đọc được file.
+Symptom: `config` shows an unexpected host path; during `up`, the service fails to mount or the app cannot read the file.
 
-Cách làm: xác định file Compose gốc, thư mục cơ sở của đường dẫn tương đối, các tệp `-f` và biến đường dẫn nếu có. Quan sát phần đã chuẩn hóa. Sau đó xác minh file/permission tại host và log runtime khi container chạy. `config` **không chứng minh dữ liệu secret hợp lệ** và không thay thế kiểm tra quyền truy cập thực tế.
+How to proceed: identify the base Compose file, the base directory for relative paths, `-f` files, and path variables if any. Inspect the normalized output. Then verify the host file/permissions and runtime logs when the container starts. `config` **does not prove secret contents are valid** and does not replace checking actual access permissions.
 
-### 8.6. Cấu hình hợp lệ nhưng ứng dụng vẫn lỗi
+### 8.6. Configuration Is Valid Yet the Application Still Fails
 
-Ví dụ `docker compose config -q` trả exit code 0 nhưng `docker compose up -d` lỗi `port is already allocated`, hoặc WordPress báo không kết nối MariaDB. Đây không phải mâu thuẫn: `config` đã xác nhận mô hình cấu hình, trong khi lỗi xuất hiện khi Docker thực thi hoặc ứng dụng hoạt động.
+For example, `docker compose config -q` returns exit code 0 yet `docker compose up -d` fails with `port is already allocated`, or WordPress reports it cannot reach MariaDB. This is not a contradiction: `config` verified the configuration model, while the failure occurred during Docker execution or application operation.
 
-Quy trình sau bước config:
+Post-config workflow:
 
 ~~~bash
 docker compose up -d
@@ -512,25 +502,25 @@ docker compose logs --tail=100 db web
 curl -i http://127.0.0.1:8080/
 ~~~
 
-Nếu đã chọn `--env-file` hoặc `-f`, hãy dùng lại **chính những tùy chọn đó** khi chạy `up`, `ps` và `logs`. Với dịch vụ web phải chờ database, xem healthcheck và log init; `depends_on: condition: service_healthy` chỉ hỗ trợ đồng bộ lúc khởi tạo, không thay thế retry ở tầng ứng dụng khi database mất kết nối sau đó.
+If you chose `--env-file` or `-f`, reuse **those exact options** when running `up`, `ps`, and `logs`. For web services waiting on a database, check healthchecks and init logs; `depends_on: condition: service_healthy` only coordinates startup, and does not replace application-level retries if the database later drops connections.
 
-## 9. Bảo vệ thông tin nhạy cảm khi review config
+## 9. Protecting Sensitive Information When Reviewing Config
 
-Một số trường trong kết quả `config`, đặc biệt `environment`, `build.args` hoặc giá trị được nội suy, có thể chứa thông tin nhạy cảm **nếu bạn đặt secret trực tiếp vào chúng**. Lệnh `docker compose config --environment` còn có thể in môi trường nội suy.
+Some fields in `config` output—especially `environment`, `build.args`, or interpolated values—can contain sensitive information **if you place secrets directly inside them**. `docker compose config --environment` can also print interpolated environment values.
 
-Thực hành nên áp dụng:
+Recommended practices:
 
-- Không hardcode mật khẩu, token, khóa truy cập vào `compose.yaml` được commit.
-- Với image hỗ trợ, dùng secret file và biến `*_FILE` chỉ đến `/run/secrets/...`; cách này giúp cấu hình tham chiếu đường dẫn thay vì in mật khẩu vào `environment`.
-- Thêm đường dẫn file secret cục bộ vào `.gitignore` và quản lý việc phân phối, cấp quyền, luân chuyển secret theo môi trường thực tế.
-- Trước khi lưu `docker compose config > effective.yaml`, đăng kết quả vào issue hoặc tải log CI lên hệ thống khác, kiểm tra xem đầu ra có chứa biến, đường dẫn hoặc tham số nhạy cảm không.
-- Không hiểu Compose secret file trong môi trường local là một hệ thống vault mã hóa: file vẫn nằm trên host và cần bảo vệ bằng quyền truy cập phù hợp.
+- Never hardcode passwords, tokens, or access keys in committed `compose.yaml` files.
+- For images that support it, use secret files and `*_FILE` variables pointing to `/run/secrets/...`; this keeps configuration referencing paths instead of printing passwords in `environment`.
+- Add local secret file paths to `.gitignore` and manage secret distribution, permissions, and rotation per target environment.
+- Before saving `docker compose config > effective.yaml`, posting output in an issue, or uploading CI logs elsewhere, check whether the output exposes sensitive variables, paths, or parameters.
+- Do not mistake local Compose secret files for an encrypted vault: files still sit on the host and must be protected with appropriate access permissions.
 
-## 10. Thực hành: review mô hình trước khi chạy
+## 10. Hands-On Practice: Reviewing the Model Before Running
 
-### Bài A — Quan sát nội suy và chuẩn hóa
+### Exercise A — Observing Interpolation and Normalization
 
-Với `compose.yaml` và `.env` ở phần 2:
+With `compose.yaml` and `.env` from section 2:
 
 ~~~bash
 docker compose config -q
@@ -539,21 +529,21 @@ docker compose config --volumes
 docker compose config --format json
 ~~~
 
-**Tiêu chí đạt:** Lệnh kiểm tra hợp lệ có exit code 0; danh sách service chứa `db` và `web`; volume logic chứa `db_data` và `web_data`; trong output JSON, `WORDPRESS_DB_NAME` và `MARIADB_DATABASE` dùng cùng giá trị `wordpress_dev`, port host được phân giải từ `WEB_PORT`.
+**Passing criteria:** the validation command exits 0; the service list contains `db` and `web`; logical volumes contain `db_data` and `web_data`; in JSON output, `WORDPRESS_DB_NAME` and `MARIADB_DATABASE` share `wordpress_dev`, and the host port is resolved from `WEB_PORT`.
 
-### Bài B — Thay biến và đối chiếu kết quả
+### Exercise B — Swapping Variables and Comparing Output
 
-Tạo `.env.test` như phần 4 rồi chạy:
+Create `.env.test` as in section 4 and run:
 
 ~~~bash
 docker compose --env-file .env.test config
 ~~~
 
-**Tiêu chí đạt:** Mô hình cho thấy cổng host `8081`, tên database `wordpress_test` và user `wp_test`. Giải thích vì sao cổng trong container vẫn là 80 và hostname nội bộ database vẫn là `db`.
+**Passing criteria:** the model shows host port `8081`, database name `wordpress_test`, and user `wp_test`. Explain why the container port stays 80 and the internal database hostname stays `db`.
 
-### Bài C — Gộp file mà không làm mất cấu hình chính
+### Exercise C — Merging Files Without Losing Base Config
 
-Thêm file `compose.test.yaml` như phần 5:
+Add `compose.test.yaml` as in section 5:
 
 ~~~bash
 docker compose --env-file .env.test \
@@ -562,17 +552,17 @@ docker compose --env-file .env.test \
   config
 ~~~
 
-**Tiêu chí đạt:** `WORDPRESS_DEBUG: "1"` xuất hiện trong service web, `restart` thành `"no"`, các service vẫn giữ network, volume, secret và healthcheck. Đối chiếu với output khi không dùng file test để xác định chỗ bị thay đổi.
+**Passing criteria:** `WORDPRESS_DEBUG: "1"` appears in the `web` service, `restart` becomes `"no"`, and both services retain their networks, volumes, secrets, and healthchecks. Compare against the output without the test file to identify exact changes.
 
-### Bài D — Phát hiện lỗi trước khi chạy
+### Exercise D — Catching Missing Variables Before Running
 
-Tạm đổi expression cổng thành `${WEB_PORT:?Please set WEB_PORT}`; bảo đảm không có `WEB_PORT` trong shell và file biến đang sử dụng. Chạy `docker compose config -q` và quan sát lỗi. Sau đó khôi phục cấu hình hợp lệ rồi chạy lại.
+Temporarily change the port expression to `${WEB_PORT:?Please set WEB_PORT}`; make sure `WEB_PORT` is unset in the shell and active env file. Run `docker compose config -q` and observe the error. Then restore the valid configuration and re-run.
 
-**Tiêu chí đạt:** Người học phân biệt được lỗi **cấu hình bắt buộc chưa có biến** với lỗi **runtime** như cổng bị chiếm hoặc image không thể tải.
+**Passing criteria:** the learner distinguishes a **missing required configuration variable** error from a **runtime** error such as an occupied port or unpullable image.
 
-### Bài E — Xác minh bằng chạy thật (tùy chọn)
+### Exercise E — Verifying with a Live Run (Optional)
 
-Sau khi `config` hợp lệ và secret file đã chuẩn bị đúng:
+Once `config` passes and secret files are properly prepared:
 
 ~~~bash
 docker compose up -d
@@ -581,24 +571,23 @@ docker compose logs --tail=80 db web
 curl -i http://127.0.0.1:8080/
 ~~~
 
-Màn hình cài đặt WordPress hoặc phản hồi HTTP từ web cùng trạng thái service phù hợp là bằng chứng runtime cần thiết. Lần đầu database có thể mất thời gian khởi tạo; dùng log và healthcheck để xác định khi nào sẵn sàng. Nếu thực hiện với `.env.test`, hãy truy cập cổng 8081 và dùng nhất quán tùy chọn CLI.
+The WordPress setup screen or HTTP response from `web` along with healthy service status provides the necessary runtime proof. Initial database startup may take a moment; use logs and healthchecks to tell when it is ready. If running with `.env.test`, access port 8081 and pass the CLI flags consistently.
 
-Dọn dẹp container/network bằng:
+Clean up containers and networks with:
 
 ~~~bash
 docker compose down
 ~~~
 
-`down` mặc định không xóa named volume của project. Đừng dùng `docker compose down -v` nếu muốn giữ dữ liệu database hoặc WordPress để làm tiếp.
+By default, `down` does not delete the project's named volumes. Do not use `docker compose down -v` if you want to keep database or WordPress data for further exercises.
 
-## Câu hỏi tự kiểm tra
+## Self-Check Questions
 
-1. Vì sao `docker compose config` có thể hiển thị port khác với giá trị mặc định viết trong `compose.yaml`?
-2. `docker compose config -q` trả exit code 0 đã đủ để khẳng định database kết nối được, secret đọc được và HTTP trả `200` chưa? Vì sao?
-3. `.env` dùng cho nội suy khác gì `services.web.env_file` và `services.web.environment`?
-4. Nếu thêm một file `compose.test.yaml`, vì sao cần giữ nguyên thứ tự `-f` giữa bước `config` và `up`?
-5. Khi `docker compose -p cms-preview config` thay tên project, những tên tài nguyên và giới hạn nào có thể thay đổi?
-6. Có những thông tin nhạy cảm nào có thể vô tình lọt vào kết quả `config`, và nên xử lý ra sao trước khi đưa kết quả vào log CI?
+1. Why might `docker compose config` display a different port than the default written in `compose.yaml`?
+2. Is `docker compose config -q` returning exit code 0 enough to confirm the database accepts connections, secrets are readable, and HTTP returns `200`? Why or why not?
+3. How does `.env` used for interpolation differ from `services.web.env_file` and `services.web.environment`?
+4. When adding `compose.test.yaml`, why must `-f` order stay identical between `config` and `up`?
+5. When `docker compose -p cms-preview config` changes the project name, which resource names and limits may change?
+6. What sensitive information could accidentally leak into `config` output, and how should you handle it before putting output into CI logs?
 
-**Ghi nhớ:** Dùng `docker compose config` để xem **Compose thực sự hiểu cấu hình gì** sau nội suy, gộp tệp và chuẩn hóa. Dùng `docker compose ps`, `logs`, `exec` cùng yêu cầu HTTP hoặc thao tác nghiệp vụ để kiểm tra **ứng dụng thực tế có chạy đúng hay không**. Hai lớp kiểm tra bổ sung cho nhau khi xây dựng stack Docker Compose có thể tái tạo.
-
+**Key takeaway:** Use `docker compose config` to see **what Compose actually understands** after interpolation, file merging, and normalization. Use `docker compose ps`, `logs`, `exec`, along with HTTP requests or business operations, to verify **whether the real application runs properly**. Both inspection layers complement each other when building reproducible Docker Compose stacks.

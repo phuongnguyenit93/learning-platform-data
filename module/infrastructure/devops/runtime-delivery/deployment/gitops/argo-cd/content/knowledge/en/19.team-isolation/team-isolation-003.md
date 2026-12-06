@@ -1,49 +1,49 @@
-# Tách repository cấu hình nền tảng khỏi repository ứng dụng
+# Separating Platform Configuration Repositories from Application Repositories
 
-Tách repository giúp tách quyền thay đổi hệ thống phân phối khỏi quyền thay đổi workload. Đội ứng dụng có thể sửa manifest, values hoặc image version của dịch vụ mà không đồng thời được sửa AppProject, RBAC, cluster credentials hay ApplicationSet của nền tảng.
+Separating repositories separates permissions to modify the delivery system from permissions to modify workloads. Application teams can edit service manifests, values, or image versions without simultaneously being able to modify platform AppProjects, RBAC, cluster credentials, or ApplicationSets.
 
-Ranh giới có ý nghĩa khi quyền ghi, review, credentials tự động hóa và policy Argo CD cùng phản ánh cách chia đó. Chỉ tạo hai thư mục `platform/` và `apps/` trong một repository mà mọi người đều ghi trực tiếp được vào mọi file chưa tạo ra cùng mức phân tách.
+The boundary is meaningful when write permissions, reviews, automation credentials, and Argo CD policies all reflect that split. Simply creating two directories `platform/` and `apps/` in a single repository where everyone can write directly to every file does not create the same level of separation.
 
-Bài này trình bày cách phân loại cấu hình, bố trí nguồn Git, nối Application từ repo nền tảng tới repo ứng dụng, và tổ chức promotion/rollback khi thay đổi trải qua nhiều repository.
+This lesson explains how to classify configurations, structure Git sources, connect Applications from the platform repo to the application repo, and organize promotions/rollbacks when changes span multiple repositories.
 
-## 1. Phân biệt ba loại repository
+## 1. Distinguishing three repository types
 
-| Loại | Nội dung thường có | Nhịp thay đổi và chủ quản |
+| Type | Typical contents | Change cadence and ownership |
 |---|---|---|
-| Source code ứng dụng | Mã nguồn, unit test, Dockerfile, cấu hình build | Đội phát triển, pipeline build/test |
-| Cấu hình triển khai ứng dụng | Manifest workload, Helm values, Kustomize overlays, image/digest theo môi trường | Đội ứng dụng và người phụ trách phát hành theo phạm vi |
-| Cấu hình nền tảng | Cấu hình Argo CD, AppProject/RBAC, Application/ApplicationSet, policy và add-on nền tảng | Platform team và các chủ quản có quyền tương ứng |
+| Application source code | Source code, unit tests, Dockerfile, build configuration | Development team, build/test pipelines |
+| Application deployment configuration | Workload manifests, Helm values, Kustomize overlays, per-environment images/digests | Application team and scoped release owners |
+| Platform configuration | Argo CD configuration, AppProject/RBAC, Application/ApplicationSet, policies, and platform add-ons | Platform team and respective authorized owners |
 
-Tài liệu Argo CD khuyến nghị cân nhắc tách cấu hình Kubernetes khỏi source code để làm rõ lịch sử thay đổi và quyền truy cập. Việc tách tiếp **platform config** với **application config** trong bài này phát triển từ nhu cầu phân quyền và vòng đời quản trị của hai nhóm cấu hình đó. [Argo CD: Best Practices](https://argo-cd.readthedocs.io/en/stable/user-guide/best_practices/).
+The Argo CD documentation recommends considering separating Kubernetes configuration from source code to clarify change history and access permissions. Further separating **platform config** from **application config** in this lesson builds on the authorization and governance lifecycle needs of those two configuration groups. [Argo CD: Best Practices](https://argo-cd.readthedocs.io/en/stable/user-guide/best_practices/).
 
-Không bắt buộc mỗi dịch vụ phải có đúng ba repository. Một tổ chức có thể có app-config monorepo cho nhiều dịch vụ hoặc nhiều repo theo miền quản lý. Điều cần rõ là ai thay được phần nào và thay đổi đó có thể gây tác động gì.
+Not every service must have exactly three repositories. An organization may use an app-config monorepo for multiple services or multiple repos by governance domain. What must be clear is who can change what and what impact each change can cause.
 
-### Không phân loại chỉ theo Kind
+### Do not classify solely by Kind
 
-Một NetworkPolicy có thể do platform áp chuẩn chung hoặc do đội ứng dụng quản lý theo quyền được giao. ServiceAccount/Role có thể phục vụ workload cụ thể nhưng vẫn cần review theo quyền mà chúng cấp. CRD và controller dùng chung thường có vòng đời khác custom resource của một ứng dụng.
+A NetworkPolicy may be enforced as a shared standard by the platform or managed by an application team within delegated permissions. A ServiceAccount/Role may serve a specific workload yet still require review for the permissions it grants. Shared CRDs and controllers typically have a different lifecycle from an application's custom resources.
 
-Hãy phân loại theo trách nhiệm, phạm vi ảnh hưởng và quyền cần để quản lý, thay vì đưa tất cả file YAML vào một repo chỉ vì chúng cùng định dạng.
+Classify by responsibility, blast radius, and permissions required to manage them, rather than putting every YAML file into one repo just because they share a format.
 
-## 2. Quyền sửa Git có thể trở thành quyền triển khai
+## 2. Git edit permissions can become deployment permissions
 
-Nếu Application theo dõi một nhánh và automated sync đang bật, một thay đổi được đưa vào nhánh đó có thể trở thành desired state áp dụng lên cluster. Do đó, quyền merge vào config repo là một phần của quyền phát hành.
+If an Application tracks a branch and automated sync is enabled, a change pushed to that branch can become the desired state applied to the cluster. Therefore, merge permission into a config repo is part of release permission.
 
-Cần đọc cả hai mặt:
+Both sides must be evaluated:
 
 ```text
-Ai có thể thay đổi nguồn Git được Application theo dõi?
+Who can modify the Git source tracked by the Application?
 
-Ai có thể thay đổi chính Application, project, destination,
-source, revision và các chính sách triển khai?
+Who can modify the Application itself, project, destination,
+source, revision, and deployment policies?
 ```
 
-Đội được sửa cấu hình workload không mặc nhiên phải được chọn một project rộng hơn hoặc sửa global RBAC. Tách repo nền tảng giúp tổ chức rõ luồng thay đổi ở mặt thứ hai.
+A team allowed to edit workload configuration should not by default be able to choose a broader project or edit global RBAC. Separating the platform repo helps clarify the change flow on the second side.
 
-Repo tách riêng cũng chưa đủ nếu cùng một token CI có quyền ghi toàn bộ cả hai repo, hoặc một nhóm có quyền bypass mọi kiểm soát review. Phải xem quyền hiệu lực của người và automation, không chỉ danh sách chủ quản trong tài liệu.
+Separate repos are also insufficient if a single CI token has write access to both repos, or if a group can bypass all review controls. You must inspect effective permissions of humans and automation, not just ownership lists in documentation.
 
-## 3. Bố trí repository mẫu
+## 3. Sample repository layouts
 
-### Repository nền tảng
+### Platform repository
 
 ```text
 platform-config/
@@ -68,9 +68,9 @@ platform-config/
     CODEOWNERS
 ```
 
-Các file nền tảng cần được render/quản lý bằng cơ chế đã chọn; một cây thư mục tự nó không khiến Argo CD tự đọc mọi file. Mỗi bootstrap/ApplicationSet/Application phải trỏ đúng path cần quản lý.
+Platform files must be rendered/managed via the chosen mechanism; a directory tree alone does not make Argo CD automatically read every file. Each bootstrap/ApplicationSet/Application must point to the exact path it manages.
 
-### Repository cấu hình ứng dụng
+### Application configuration repository
 
 ```text
 demo-app-config/
@@ -92,42 +92,42 @@ demo-app-config/
     CODEOWNERS
 ```
 
-Cây này minh họa nơi lưu cấu hình. Lab bên dưới chỉ dùng ConfigMap ở `environments/training` để không cần triển khai workload hoặc dữ liệu thật.
+This tree illustrates where configuration is stored. The lab below only uses a ConfigMap in `environments/training` so no real workloads or data need to be deployed.
 
-### Liên kết giữa hai repo
+### Link between the two repos
 
 ```mermaid
 flowchart LR
-    C[Mã nguồn ứng dụng và CI] --> I[Image được build và kiểm chứng]
-    I --> A[Repo cấu hình ứng dụng]
-    P[Repo cấu hình nền tảng] --> D[Định nghĩa Application và AppProject]
+    C[Application source code and CI] --> I[Built and verified image]
+    I --> A[Application config repo]
+    P[Platform config repo] --> D[Application and AppProject definitions]
     D -->|source repo/path/revision| A
-    A --> R[Argo CD render và đối soát]
+    A --> R[Argo CD renders and reconciles]
     D --> R
-    R --> K[Namespace workload được phép]
+    R --> K[Allowed workload namespace]
 ```
 
-Repo nền tảng định nghĩa “Application nào được chạy từ đâu, vào đâu, dưới project nào”. Repo ứng dụng định nghĩa “workload mong muốn của Application đó là gì”. Hai phía phối hợp nhưng không cần nhận cùng quyền sửa.
+The platform repo defines “which Application runs from where, to where, under which project.” The application repo defines “what the desired workload for that Application is.” Both sides collaborate without needing the same write permissions.
 
-## 4. Ma trận quyền và credentials
+## 4. Permissions and credentials matrix
 
-| Chủ thể | Repo source code | Repo app config | Repo platform config | Quyền Argo CD/Kubernetes |
+| Principal | Source code repo | App config repo | Platform config repo | Argo CD/Kubernetes permissions |
 |---|---|---|---|---|
-| Đội ứng dụng | Theo phạm vi phát triển | Đề xuất/merge theo môi trường được giao | Đề xuất thay đổi qua luồng platform nếu cần | get/sync hoặc quyền khác có phạm vi |
-| CI build | Đọc nguồn và xuất artifact | Có thể mở PR cập nhật version nếu được cấp | Không tự có quyền sửa governance | Không mặc nhiên cần credentials ghi cluster |
-| Automation promotion | Đọc version đã kiểm chứng | Cập nhật đúng phần/môi trường | Chỉ cập nhật pin/catalog khi thiết kế yêu cầu | Quyền tối thiểu cho công việc cụ thể |
-| Platform team | Không cần quyền phát triển mọi ứng dụng để quản lý nền tảng | Quyền hỗ trợ theo quy trình | Quản lý policy, bootstrap, ApplicationSet và hệ thống | Quyền nền tảng phù hợp |
-| Argo CD | Đọc nguồn cần render | Đọc repo/path được cho phép | Đọc repo nền tảng nếu dùng GitOps cho bootstrap | Credentials destination và policy riêng |
+| Application team | Per development scope | Propose/merge for assigned environments | Propose changes via platform flow if needed | get/sync or other scoped permissions |
+| Build CI | Read source and produce artifacts | May open PRs to update versions if granted | No automatic governance edit permissions | Does not by default need cluster write credentials |
+| Promotion automation | Read verified versions | Update exact section/environment | Only update pin/catalog when design requires | Least privilege for the specific task |
+| Platform team | Does not need dev rights to every app to run platform | Support permissions per process | Manage policies, bootstrap, ApplicationSets, and system | Appropriate platform permissions |
+| Argo CD | Read source if rendering | Read allowed repos/paths | Read platform repo if using GitOps for bootstrap | Destination credentials and separate policies |
 
-Phân biệt **Git credentials đọc của Argo CD** với **Git credentials ghi của CI**. Argo CD đọc manifest không đồng nghĩa cần token có quyền push vào repo. CI chỉ cập nhật file version cũng không vì thế cần token quản trị Argo CD hoặc kubeconfig cluster-admin.
+Distinguish **Argo CD read Git credentials** from **CI write Git credentials**. Argo CD reading manifests does not mean it needs a token with push permissions to the repo. CI only updating a version file also does not mean it needs an Argo CD admin token or a cluster-admin kubeconfig.
 
-Với private repositories, credential templates có thể khớp theo URL prefix và phục vụ nhiều repo. Vì vậy, hai repo khác tên chưa chắc được dùng credentials có phạm vi khác nhau. Kiểm tra phạm vi token/SSH key/provider app và template thực tế; AppProject source policy là một lớp kiểm soát riêng. [Argo CD: Private Repositories — Credential templates](https://argo-cd.readthedocs.io/en/stable/user-guide/private-repositories/#credential-templates).
+For private repositories, credential templates can match by URL prefix and serve multiple repos. Thus, two differently named repos are not guaranteed to use differently scoped credentials. Inspect the scope of the actual token/SSH key/provider app and templates; AppProject source policy is a separate control layer. [Argo CD: Private Repositories — Credential templates](https://argo-cd.readthedocs.io/en/stable/user-guide/private-repositories/#credential-templates).
 
-Không đặt bearer token, kubeconfig hoặc client secret plaintext vào repo nền tảng chỉ vì nó là repo private. Repo có thể chứa tham chiếu và cấu hình tích hợp secret theo thiết kế; cơ chế quản lý secret cần được quyết định riêng. [Argo CD: Secret Management](https://argo-cd.readthedocs.io/en/stable/operator-manual/secret-management/).
+Do not put plaintext bearer tokens, kubeconfigs, or client secrets in the platform repo just because it is private. The repo can hold references and secret integration configurations per design; secret management must be decided separately. [Argo CD: Secret Management](https://argo-cd.readthedocs.io/en/stable/operator-manual/secret-management/).
 
-## 5. Review và bảo vệ nhánh phải thực thi được
+## 5. Reviews and branch protections must be enforceable
 
-Một cách tổ chức trên GitHub là dùng CODEOWNERS kết hợp rule yêu cầu review/status checks. Ví dụ trong repo nền tảng:
+One approach on GitHub is combining CODEOWNERS with rules requiring reviews/status checks. Example in the platform repo:
 
 ```text
 * @example/platform-team
@@ -135,7 +135,7 @@ Một cách tổ chức trên GitHub là dùng CODEOWNERS kết hợp rule yêu 
 /.github/CODEOWNERS @example/repository-admins
 ```
 
-Trong repo ứng dụng:
+In the application repo:
 
 ```text
 * @example/app-maintainers
@@ -143,39 +143,39 @@ Trong repo ứng dụng:
 /.github/CODEOWNERS @example/repository-admins
 ```
 
-Đây là ví dụ cú pháp, không phải tên nhóm thật. CODEOWNERS xác định người/nhóm được yêu cầu review, còn yêu cầu approval trước merge phải được cấu hình bằng cơ chế repository tương ứng. GitHub mô tả riêng việc yêu cầu code owner review và branch protection. [GitHub: About code owners](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners), [GitHub: About protected branches](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches).
+These are syntax examples, not real group names. CODEOWNERS identifies the required reviewers, while requiring approval before merge must be configured through the repository's corresponding mechanisms. GitHub documents requiring code owner reviews and branch protection separately. [GitHub: About code owners](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners), [GitHub: About protected branches](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches).
 
-Cần kiểm tra quyền bypass và quyền sửa chính file ownership/rules. Đừng coi có một file CODEOWNERS là bằng chứng không ai có thể ghi thẳng vào nhánh triển khai.
+Check bypass permissions and permissions to modify the ownership/rule files themselves. Do not treat the existence of a CODEOWNERS file as proof that no one can write directly to the deployment branch.
 
-Với nhà cung cấp Git khác, áp dụng mô hình tương đương theo tính năng thực tế. Ý định cần giữ là: một thay đổi app thông thường không tự sửa policy nền tảng, và một thay đổi production đi qua luồng review phù hợp.
+With other Git providers, apply an equivalent model based on actual platform features. The intent to preserve is: an ordinary app change cannot modify platform policies, and a production change goes through the appropriate review flow.
 
-## 6. Các đối tượng bootstrap có mức quyền đặc biệt
+## 6. Bootstrap objects carry special privilege
 
-### Application trong repo nền tảng
+### Applications in the platform repo
 
-Một Application chọn project, source, destination, revision và sync policy. Đổi các field đó có thể thay đổi ranh giới quản lý, không chỉ sửa một giá trị nghiệp vụ của ứng dụng.
+An Application chooses project, source, destination, revision, and sync policy. Changing those fields can alter governance boundaries, not merely modify a business value of the application.
 
-Trong mô hình tập trung của bài, platform quản lý Application definitions. Đội ứng dụng đề xuất thay đổi source/destination/project khi cần qua luồng nền tảng; họ vẫn có thể đổi manifest workload trong app repo theo phạm vi được cấp.
+In this lesson's centralized model, the platform manages Application definitions. Application teams propose source/destination/project changes when needed via the platform flow; they can still edit workload manifests in the app repo within their granted scope.
 
-Nếu tổ chức cần self-service Application ở namespace của đội, phải thiết kế thêm mô hình namespace/permission phù hợp. Việc chuyển file Application sang app repo tự nó chưa tạo một cơ chế self-service được kiểm soát.
+If the organization needs self-service Applications in team namespaces, a suitable namespace/permission model must be designed. Moving an Application file into the app repo by itself does not create a controlled self-service mechanism.
 
 ### App of Apps
 
-Một Application cha có thể tạo các Application con. Repository nguồn của cha vì thế mang khả năng quản trị quan trọng, đặc biệt khi có thể lựa chọn project của con. Tài liệu Argo CD nêu App of Apps là công cụ cần được kiểm soát ở mức admin, chú ý review trường `project`. [Argo CD: Cluster Bootstrapping](https://argo-cd.readthedocs.io/en/stable/operator-manual/cluster-bootstrapping/).
+A parent Application can create child Applications. The parent's source repository therefore carries critical governance power, especially when it can select child projects. Argo CD documentation notes App of Apps is an admin-level tool and emphasizes reviewing the `project` field. [Argo CD: Cluster Bootstrapping](https://argo-cd.readthedocs.io/en/stable/operator-manual/cluster-bootstrapping/).
 
-Không trỏ một root bootstrap có quyền cao vào một thư mục mà mọi app developer đều có thể thay tùy ý. Cũng không đặt root bootstrap bên trong chính path workload với glob/recurse quá rộng khiến một file mới trở thành cấu hình quản trị ngoài dự kiến.
+Do not point a privileged root bootstrap at a directory where any app developer can make arbitrary changes. Nor should you place a root bootstrap inside a workload path with overly broad glob/recurse settings that could turn a new file into unintended governance configuration.
 
-### ApplicationSet và nguồn generator
+### ApplicationSet and generator sources
 
-ApplicationSet có thể sinh số lượng lớn Application. Nếu template cho phép project hoặc destination đến từ dữ liệu người khác sửa được, quyền ghi vào nguồn generator có thể tác động đến governance.
+An ApplicationSet can generate a large number of Applications. If the template allows project or destination to come from data editable by others, write access to the generator source can impact governance.
 
-Một cách giảm phạm vi trong mô hình phù hợp là giữ các field ranh giới quan trọng cố định/được kiểm soát trong template, rồi chỉ để dữ liệu app cung cấp phần đã chấp nhận. Nhưng vẫn phải review phạm vi nguồn generator, số lượng đầu ra và cách xóa Application. [Argo CD: ApplicationSet Security](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Security/).
+One way to narrow scope in a suitable model is keeping critical boundary fields fixed/controlled in the template while letting app data supply only accepted fields. Even then, review generator source scope, output count, and Application deletion behavior. [Argo CD: ApplicationSet Security](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Security/).
 
-Không chỉ bảo vệ file ApplicationSet mà bỏ qua repo chứa các file generator. Nguồn dữ liệu cũng là đầu vào có quyền ảnh hưởng hành vi.
+Do not protect only the ApplicationSet file while ignoring the repo containing generator files. The data source is also an input with power to affect behavior.
 
-## 7. Chọn cách theo dõi version giữa hai repo
+## 7. Choosing how to track versions between the two repos
 
-### Theo dõi nhánh app-config
+### Tracking the app-config branch
 
 ```yaml
 source:
@@ -184,55 +184,55 @@ source:
   path: apps/demo/overlays/development
 ```
 
-Một thay đổi merge vào `main` có thể được Application nhìn thấy mà không cần sửa repo nền tảng. Mô hình này giảm số bước cho thay đổi app thường lệ, nhưng quyền merge vào nhánh/app path đang theo dõi chính là một phần của quyền thay đổi môi trường đó.
+A change merged into `main` can be seen by the Application without modifying the platform repo. This model reduces steps for routine app changes, but merge permission on the tracked branch/app path becomes part of the permission to change that environment.
 
-### Pin commit app-config trong repo nền tảng
+### Pinning the app-config commit in the platform repo
 
 ```yaml
 source:
   repoURL: https://git.example.com/demo/demo-app-config.git
-  targetRevision: <commit SHA đã được chọn>
+  targetRevision: <chosen commit SHA>
   path: apps/demo/overlays/production
 ```
 
-Chuỗi trong dấu ngoặc là chỗ cần thay bằng SHA thật, không phải revision hợp lệ để apply nguyên xi. Với cách pin, thay đổi app-config chưa được triển khai cho đến khi Application được chuyển sang commit đã chọn. Repo nền tảng hoặc một release catalog có một bước cập nhật pin rõ ràng.
+The bracketed string is a placeholder to replace with a real SHA, not a valid literal revision to apply as-is. With pinning, app-config changes are not deployed until the Application moves to the chosen commit. The platform repo or a release catalog has an explicit pin-update step.
 
-| Cách theo dõi | Ai quyết định desired revision được triển khai? | Điều cần cân nhắc |
+| Tracking approach | Who decides the deployed desired revision? | Considerations |
 |---|---|---|
-| Branch | Người/quy trình đưa commit vào nhánh theo dõi, cùng policy sync | Phạm vi review và quyền merge phải khớp môi trường |
-| Commit pin | Người/quy trình cập nhật ref của Application/catalog | Có thêm bước promotion; cần tránh biến platform thành nút nghẽn không cần thiết |
-| Tag/version | Theo semantics và cơ chế bảo vệ tag/artifact thực tế | Không mặc định mọi tag đều bất biến nếu hệ thống cho ghi đè |
+| Branch | People/processes merging commits to the tracked branch, plus sync policy | Review scope and merge permissions must match the environment |
+| Commit pin | People/processes updating the Application/catalog ref | Adds a promotion step; avoid turning platform into an unnecessary bottleneck |
+| Tag/version | Depends on actual semantics and tag/artifact protection | Do not assume all tags are immutable if the system allows overwriting |
 
-Đây là lựa chọn quản trị phát hành, không có một đáp án cho mọi môi trường. Development có thể theo nhánh, production có thể chọn pin; cũng có thể dùng nhánh bảo vệ và review production trong app-config repo nếu đó là mô hình đã chọn.
+This is a release governance choice with no single answer for every environment. Development may track a branch, production may pin commits; or production may use a protected branch and production reviews in the app-config repo if that is the chosen model.
 
-### Phụ thuộc phải đủ tái lập
+### Dependencies must be sufficiently reproducible
 
-Pin commit của repo app chưa chắc làm toàn bộ output bất biến nếu repo đó dùng remote base hoặc dependency trôi nổi. Tài liệu Argo CD nêu ví dụ manifest thay đổi ý nghĩa khi nguồn Helm/Kustomize phía trên thay đổi mà Git của bạn không đổi. [Argo CD: Ensuring manifests at Git revisions are truly immutable](https://argo-cd.readthedocs.io/en/stable/user-guide/best_practices/#ensuring-manifests-at-git-revisions-are-truly-immutable).
+Pinning the app repo commit may not make the entire output immutable if that repo uses remote bases or floating dependencies. Argo CD documentation gives examples of manifests changing meaning when upstream Helm/Kustomize sources change without your Git changing. [Argo CD: Ensuring manifests at Git revisions are truly immutable](https://argo-cd.readthedocs.io/en/stable/user-guide/best_practices/#ensuring-manifests-at-git-revisions-are-truly-immutable).
 
-Ghi rõ chart version, remote base revision và cách giữ artifact/image theo quy trình. Tách repo phải đi kèm quản lý dependency, không tạo một mạng tham chiếu tới `main` ở mọi nơi rồi gọi đó là bản phát hành đã khóa.
+Specify chart versions, remote base revisions, and how artifacts/images are retained per workflow. Separating repos must be paired with dependency management, rather than creating a web of references to `main` everywhere and calling it a locked release.
 
-## 8. Multiple sources không thay thế ranh giới quản trị
+## 8. Multiple sources do not replace governance boundaries
 
-Một Application có thể dùng nhiều source, ví dụ chart được nền tảng lựa chọn và values ở repo ứng dụng. Tính năng này kết hợp đầu ra thành **một Application**, không tạo hai vùng quyền độc lập bên trong nó. [Argo CD: Multiple Sources for an Application](https://argo-cd.readthedocs.io/en/stable/user-guide/multiple_sources/).
+An Application can use multiple sources, such as a platform-selected chart and values in an application repo. This feature combines outputs into **one Application**, rather than creating two independent permission zones inside it. [Argo CD: Multiple Sources for an Application](https://argo-cd.readthedocs.io/en/stable/user-guide/multiple_sources/).
 
-Khi dùng:
+When using it:
 
-- Đọc toàn bộ source/ref và tập tài nguyên kết hợp.
-- Xác định ai được thay chart, values, overrides và revision.
-- Kiểm tra values có thể làm thay đổi những phần chức năng/quyền nào của chart.
-- Điều tra trùng danh tính tài nguyên giữa các source, không dùng override như một cơ chế ownership mơ hồ.
+- Inspect all sources/refs and the combined resource set.
+- Identify who can change the chart, values, overrides, and revisions.
+- Check which functional/permission parts of the chart can be altered by values.
+- Investigate resource identity collisions across sources; do not use overrides as an ambiguous ownership mechanism.
 
-Không gom tất cả platform add-ons và mọi app độc lập vào một Application multi-source chỉ để có một nút Sync. Chúng có vòng đời, quyền quản trị và kế hoạch xóa khác nhau.
+Do not bundle all platform add-ons and independent apps into a single multi-source Application just to have one Sync button. They have different lifecycles, governance permissions, and deletion plans.
 
-## 9. Thực hành hai repository với một ConfigMap
+## 9. Hands-on with two repositories and a ConfigMap
 
-Lab dùng repo nền tảng giữ AppProject/Application, repo ứng dụng giữ một ConfigMap. Nó minh họa liên kết qua source URL/path và chứng minh thay đổi app không cần sửa chính sách nền tảng.
+The lab uses a platform repo holding AppProject/Application and an application repo holding a ConfigMap. It demonstrates linking via source URL/path and proves app changes do not require editing platform policies.
 
-Không cần tạo hosted repository mới bằng bài này nếu đã có môi trường lab tương ứng; chuẩn bị hai repository được phép dùng và credentials đọc thích hợp. Không chứa Secret hoặc workload thật. Namespace `repo-split-lab` đã được nền tảng chuẩn bị, không do Application bài học quản lý.
+You do not need to create new hosted repositories for this lesson if a matching lab environment already exists; prepare two authorized repositories and appropriate read credentials. Do not include real Secrets or workloads. The namespace `repo-split-lab` is pre-provisioned by the platform, not managed by the lesson's Application.
 
-### 9.1. Repository ứng dụng
+### 9.1. Application repository
 
-Repo ví dụ:
+Example repo:
 
 ```text
 demo-app-config/
@@ -241,7 +241,7 @@ demo-app-config/
       configmap.yaml
 ```
 
-Nội dung `environments/training/configmap.yaml`:
+Contents of `environments/training/configmap.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -255,9 +255,9 @@ data:
   message: "baseline from application configuration repository"
 ```
 
-Commit/push vào nhánh `main` của app repo bằng luồng Git lab. Ghi commit baseline. Nếu chỉ đẩy vào một feature branch chưa được Application theo dõi, đừng chờ `main` tự có thay đổi đó.
+Commit/push to the `main` branch of the app repo using the lab Git workflow. Record the baseline commit. If you only push to a feature branch not tracked by the Application, do not expect `main` to pick up that change automatically.
 
-### 9.2. Project trong repository nền tảng
+### 9.2. Project in the platform repository
 
 `clusters/training/projects/demo-team.yaml`:
 
@@ -287,11 +287,11 @@ spec:
         - p, proj:demo-team:deployer, applications, sync, demo-team/*, allow
 ```
 
-Thay URL và group bằng môi trường lab đã chuẩn bị. Group mapping không tạo người dùng; nếu kiểm tra bằng tài khoản platform admin, đừng dùng kết quả đó đại diện cho quyền developer.
+Replace URLs and groups with the prepared lab environment values. Group mappings do not create users; if testing with a platform admin account, do not use that result to represent developer permissions.
 
-Project chỉ cho workload source là app repo, destination namespace riêng và Kind ConfigMap. Repo nền tảng chứa đối tượng project nhưng không vì thế tự phải được thêm vào sourceRepos của **workload project** này; quá trình bootstrap nền tảng là luồng quản lý khác.
+The project only allows the app repo as the workload source, the dedicated destination namespace, and the ConfigMap kind. The platform repo holds the project object, but does not automatically need to be added to `sourceRepos` of this **workload project**; platform bootstrapping is a separate management flow.
 
-### 9.3. Application trong repository nền tảng
+### 9.3. Application in the platform repository
 
 `clusters/training/applications/demo-training.yaml`:
 
@@ -315,13 +315,13 @@ spec:
   syncPolicy: {}
 ```
 
-Application nằm ngoài path workload. Baseline không bật automated sync để dễ quan sát từng bước. Lab dùng cluster chứa Argo CD làm destination; nếu dùng cluster remote, thay đúng server URL đăng ký và context đích tương ứng.
+The Application sits outside the workload path. The baseline disables automated sync so each step is easy to observe. The lab uses the cluster hosting Argo CD as the destination; if using a remote cluster, substitute the registered server URL and corresponding target context.
 
-Ghi hai file trên qua Git repo nền tảng. Bài dùng bootstrap có kiểm soát bằng Kubernetes CLI; không cần tạo thêm root App of Apps hoặc ApplicationSet chỉ để triển khai một đối tượng lab.
+Commit these two files via the platform Git repo. The lesson uses controlled bootstrap via Kubernetes CLI; do not add a root App of Apps or ApplicationSet just to deploy a single lab object.
 
-### 9.4. Bootstrap đúng hai đối tượng nền tảng
+### 9.4. Bootstrap exactly the two platform objects
 
-Các lệnh dùng Bash; đặt đường dẫn tuyệt đối tới hai working copy lab thực tế:
+Commands use Bash; set absolute paths to the two actual lab working copies:
 
 ```bash
 PLATFORM_REPO=/work/platform-config
@@ -341,9 +341,9 @@ kubectl --context "$CONTROL_CONTEXT" -n "$ARGO_NAMESPACE" \
   apply -f "$PLATFORM_REPO/clusters/training/applications/demo-training.yaml"
 ```
 
-Người thực hiện bootstrap phải có quyền phù hợp cho namespace quản lý. Không cấp quyền này cho developer chỉ để họ thay ConfigMap.
+The person performing bootstrap must have appropriate permissions for the management namespace. Do not grant this permission to developers just so they can edit a ConfigMap.
 
-Đọc Application và manifest được render:
+Inspect the Application and rendered manifests:
 
 ```bash
 argocd app get "$APP" --refresh --app-namespace "$ARGO_NAMESPACE" \
@@ -356,7 +356,7 @@ argocd app diff "$APP" --app-namespace "$ARGO_NAMESPACE" \
   --argocd-context "$ARGO_CONTEXT"
 ```
 
-Kỳ vọng source là app repo, path là `environments/training`, project `demo-team`, destination `repo-split-lab`, và chỉ ConfigMap được render. Một diff có khác biệt có thể trả exit code riêng; đọc output để phân biệt với lỗi repository/render.
+Expect the source to be the app repo, path `environments/training`, project `demo-team`, destination `repo-split-lab`, and only the ConfigMap rendered. A diff with changes may return a non-zero exit code; read the output to distinguish it from repository/render errors.
 
 ### 9.5. Sync baseline
 
@@ -368,25 +368,25 @@ kubectl --context "$TARGET_CONTEXT" -n repo-split-lab \
   get configmap repo-split-demo -o yaml
 ```
 
-Ghi message baseline, UID ConfigMap và revision được sync. Không bật prune, force hoặc replace; một ConfigMap lab không cần các lựa chọn đó để chứng minh liên kết repository.
+Record the baseline message, ConfigMap UID, and synced revision. Do not enable prune, force, or replace; a lab ConfigMap does not need those options to prove repository linking.
 
-Đọc project live ở cluster quản lý để xác nhận cấu hình đã được áp dụng đúng nguồn nền tảng:
+Inspect the live project in the management cluster to confirm configuration was applied from the platform source:
 
 ```bash
 kubectl --context "$CONTROL_CONTEXT" -n "$ARGO_NAMESPACE" \
   get appproject demo-team -o yaml
 ```
 
-### 9.6. Chỉ thay đổi app repo
+### 9.6. Modify only the app repo
 
-Sửa message trong `APP_CONFIG_REPO/environments/training/configmap.yaml`:
+Update the message in `APP_CONFIG_REPO/environments/training/configmap.yaml`:
 
 ```yaml
 data:
   message: "updated through the application configuration workflow"
 ```
 
-Đưa qua commit/review/push của app repo, không sửa Application hoặc project trong platform repo. Refresh/diff Application để thấy đúng revision mới, rồi manual sync.
+Push through the app repo's commit/review/push flow without touching the Application or project in the platform repo. Refresh/diff the Application to see the new revision, then manually sync.
 
 ```bash
 argocd app get "$APP" --refresh --app-namespace "$ARGO_NAMESPACE" \
@@ -402,13 +402,13 @@ kubectl --context "$TARGET_CONTEXT" -n repo-split-lab \
   get configmap repo-split-demo -o yaml
 ```
 
-Kỳ vọng message mới được áp dụng, UID giữ nguyên và policy project không thay đổi. Repo nền tảng không cần commit mới vì Application baseline theo dõi branch `main` của app repo.
+Expect the new message to be applied, the UID preserved, and the project policy unchanged. The platform repo needs no new commit because the baseline Application tracks the app repo's `main` branch.
 
-Nếu Application được pin SHA, kết quả khác: cần cập nhật ref theo luồng promotion đã chọn. Không sửa file Application bằng tay ngoài nguồn quản lý rồi quên ghi nhận nó trong repo nền tảng.
+If the Application pins a SHA, the outcome differs: the ref must be updated via the chosen promotion flow. Do not manually edit the Application file outside its management source and forget to record it in the platform repo.
 
-### 9.7. Kiểm tra ranh giới quyền bằng phiên developer
+### 9.7. Check permission boundaries with a developer session
 
-Nếu có phiên SSO lab đại diện nhóm developer, đọc principal rồi hỏi quyền:
+If an SSO lab session representing the developer group is available, inspect the principal and query permissions:
 
 ```bash
 argocd account get-user-info --argocd-context "$ARGO_CONTEXT"
@@ -423,115 +423,115 @@ argocd account can-i update projects demo-team \
   --argocd-context "$ARGO_CONTEXT"
 ```
 
-Theo role tối thiểu, developer sync được nhưng không có update Application/project từ role này. Global/default policy hoặc nhóm khác có thể cấp thêm quyền, nên phải đọc quyền hiệu lực. Đồng thời kiểm tra tại Git provider rằng developer không có quyền merge/bypass policy nền tảng ngoài thiết kế.
+Under the minimal role, the developer can sync but cannot update the Application/project from this role. Global/default policies or other groups can grant additional permissions, so inspect effective permissions. Also verify on the Git provider that developers cannot merge/bypass platform policies outside the design.
 
-Không có phiên developer thì ghi giới hạn kiểm chứng, không dùng admin rồi suy rằng mọi vai trò đã đúng. Các phép can-i kiểm tra quyết định quyền, chưa chứng minh mọi điều kiện sync thực tế đều hợp lệ.
+If no developer session is available, note the verification limitation rather than using admin and inferring all roles are correct. `can-i` checks evaluate authorization decisions, not every runtime sync condition.
 
-### 9.8. Ca thiết kế âm
+### 9.8. Negative design cases
 
-Không cần apply các manifest sai sau vào cluster thật. Nêu lớp phải chặn trong môi hình:
+Do not apply the following invalid manifests to a live cluster. State the layer that must block them in the model:
 
-| Thay đổi ngoài thiết kế | Lớp cần ngăn/chỉ cho qua review phù hợp |
+| Out-of-design change | Layer that must block / require appropriate review |
 |---|---|
-| App repo thêm AppProject để mở quyền cho chính nó | Resource policy/destination và quyền quản trị bootstrap |
-| Developer đổi `spec.project` sang project rộng | Quyền sửa Application và nguồn platform repo |
-| CI app dùng token để sửa global RBAC | Phạm vi credentials Git và quyền API/nguồn quản lý |
-| AppSet lấy project tùy ý từ file đội tự sửa | Kiểm soát template và nguồn generator |
-| Thay một remote base theo branch làm mọi app đổi cùng lúc | Chính sách version/dependency và review render output |
+| App repo adds an AppProject to expand its own permissions | Resource/destination policy and bootstrap governance permissions |
+| Developer changes `spec.project` to a broad project | Application edit permissions and platform repo source |
+| App CI uses a token to edit global RBAC | Git credential scopes and API/management source permissions |
+| AppSet takes an arbitrary project from a team-editable file | Template controls and generator source governance |
+| Updating a branch-tracked remote base changes all apps at once | Version/dependency policy and rendered output review |
 
-Sửa tên thư mục không đủ xử lý những đường tác động này; cần chính sách và credentials thực thi ranh giới.
+Renaming directories is not enough to address these paths; boundary-enforcing policies and credentials are needed.
 
-### 9.9. Kết thúc lab
+### 9.9. Lab cleanup
 
-Có thể giữ cấu hình để học tiếp. Nếu dọn, xác nhận Application chỉ quản lý ConfigMap của bài rồi chọn xóa có cascade theo quy trình lab. Sau đó xử lý manifest Application/project trong repo nền tảng và app path theo quyền sở hữu đã định.
+You may keep the setup for further study. If cleaning up, verify the Application only manages the lesson's ConfigMap, then delete with cascade per lab procedures. Afterward, handle the Application/project manifests in the platform repo and app path according to defined ownership.
 
-Không chỉ xóa file Application khỏi platform repo rồi kết luận ConfigMap đã mất; kết quả còn tùy cơ chế bootstrap/prune/finalizer. Không xóa namespace do quy trình khác chuẩn bị để rút ngắn bước dọn.
+Do not merely delete the Application file from the platform repo and conclude the ConfigMap is gone; the outcome depends on bootstrap/prune/finalizer mechanisms. Do not delete a namespace provisioned by another process as a cleanup shortcut.
 
-Báo cáo gồm hai repository/ref/path, commit baseline và thay đổi app, nguồn bootstrap, destination, UID/message trước/sau và quyền kiểm chứng của developer.
+Include in the report: both repositories/refs/paths, baseline and app-change commits, bootstrap source, destination, before/after UID and message, and developer permission verification.
 
-## 10. Promotion và thay đổi liên repository
+## 10. Promotion and cross-repository changes
 
-Hai repository không có một giao dịch Git chung tự động. Có thể tồn tại trạng thái platform đã đổi nhưng app chưa đổi, hoặc app đã có commit mới nhưng ref pin chưa được cập nhật.
+Two repositories do not share an automatic atomic Git transaction. States can exist where the platform has changed while the app has not, or the app has a new commit while the pinned ref has not yet been updated.
 
-Một luồng promotion có thể là:
+A promotion flow can look like:
 
 ```text
-Build và kiểm chứng artifact
-    -> PR app-config cập nhật version/digest cho development
-    -> kiểm tra môi trường
-    -> PR promotion production hoặc cập nhật revision pin
-    -> đối soát và kiểm tra phục vụ
+Build and verify artifact
+    -> app-config PR updates version/digest for development
+    -> environment verification
+    -> production promotion PR or revision pin update
+    -> reconciliation and serving verification
 ```
 
-Khi platform dependency thay đổi, cần thêm điều kiện tương thích:
+When a platform dependency changes, add compatibility conditions:
 
 ```text
-Chuẩn bị controller/API/policy nền tảng tương thích
-    -> xác nhận readiness
-    -> cho app sử dụng khả năng mới
-    -> loại bỏ phần cũ khi không còn consumer
+Prepare compatible platform controller/API/policy
+    -> confirm readiness
+    -> enable app to use new capability
+    -> remove old component when no consumers remain
 ```
 
-Không coi sync wave trong một Application là giao dịch phối hợp mọi Application và mọi repository. Khi CRD/controller và custom resource nằm ở các vòng đời khác nhau, cần kiểm tra API và readiness thực tế trước thao tác phụ thuộc.
+Do not treat sync waves inside one Application as a transaction coordinating all Applications and repositories. When CRDs/controllers and custom resources live on different lifecycles, verify API and actual readiness before dependent actions.
 
-Để tránh nút nghẽn, có thể giữ thay đổi app thường lệ trong app-config repo và chỉ yêu cầu platform review khi thay đổi ranh giới/dependency nền tảng. Nếu production cần platform-controlled revision pin, hãy chuẩn hóa automation promotion thay vì để người vận hành sửa SHA thủ công thiếu dấu vết.
+To avoid bottlenecks, routine app changes can stay in the app-config repo and only require platform review when platform boundaries/dependencies change. If production requires platform-controlled revision pins, standardize promotion automation instead of having operators manually edit SHAs without audit trails.
 
-## 11. Rollback theo đúng nguồn đã thay đổi
+## 11. Rollback to the exact source that changed
 
-| Loại thay đổi | Nguồn cần xem trước |
+| Change type | Source to inspect first |
 |---|---|
-| Chỉ đổi message/image/values app | App-config commit và revision Application đang theo dõi |
-| Đổi source/path/project/destination | Manifest Application hoặc catalog trong platform repo |
-| Đổi AppProject/RBAC | Nguồn governance nền tảng và các Application chịu tác động |
-| Đổi chart/base dùng chung | Dependency/version và các consumer liên quan |
-| Thay đổi dữ liệu ứng dụng | Cơ chế khôi phục dữ liệu, không chỉ revert YAML |
+| Only app message/image/values changed | App-config commit and tracked Application revision |
+| Source/path/project/destination changed | Application manifest or catalog in platform repo |
+| AppProject/RBAC changed | Platform governance source and affected Applications |
+| Shared chart/base changed | Dependencies/versions and related consumers |
+| Application data changed | Data recovery mechanism, not just reverting YAML |
 
-Với lab ConfigMap, có thể tạo commit mới revert thay đổi app đã xác định, rồi sync theo luồng bình thường. Nếu Application vẫn pin commit khác, chỉ revert nhánh app repo chưa làm desired revision thay đổi.
+For the ConfigMap lab, you can create a new commit reverting the identified app change, then sync normally. If the Application still pins another commit, reverting only the app repo branch does not change the desired revision.
 
-Không rollback mọi repo về “cùng thời điểm” mà chưa kiểm tra tương thích. Một platform rollback có thể ảnh hưởng nhiều Application; một app rollback có thể không tương thích API/controller vừa bị hạ. Ghi rõ trạng thái nào cần khôi phục và bằng chứng mong đợi.
+Do not roll back every repo to “the same timestamp” without checking compatibility. A platform rollback can affect many Applications; an app rollback might be incompatible with a downgraded API/controller. State clearly which state needs recovery and the expected evidence.
 
-Giữ hai loại dấu vết:
+Keep two kinds of trails:
 
-- Dấu vết quyết định: PR/review/ref/version đã chọn.
-- Dấu vết thực thi: revision sync, operation result, tài nguyên live và kiểm tra phục vụ.
+- Decision trail: chosen PR/review/ref/version.
+- Execution trail: synced revision, operation result, live resources, and serving checks.
 
-Git cho biết ý định đã được ghi, không tự chứng minh cluster đã đạt trạng thái đó.
+Git shows intent was recorded; it does not prove the cluster reached that state.
 
-## 12. Khi nào nên dùng monorepo hoặc tách thêm?
+## 12. When to use a monorepo or split further?
 
-| Lựa chọn | Có cơ sở khi | Điều phải giải quyết |
+| Option | Justified when | What must be addressed |
 |---|---|---|
-| Một repo với phân vùng rõ | Cùng miền tin cậy, kiểm soát review/path và CI thực thi được | Không coi thư mục là quyền truy cập mặc định |
-| Platform repo riêng, app-config monorepo | Nhiều app chia cùng luồng quản lý nhưng governance cần tách | Ownership từng app/môi trường, tác động CI/render và phạm vi bot |
-| Platform repo riêng, nhiều app repos | Đội/vòng đời/quyền ghi cần độc lập hơn | Chuẩn hóa promotion, dependency và inventory |
-| Tách production config riêng | Cần quyền merge/credentials/lịch phát hành riêng | Tránh lệch cấu hình và xác định nguồn sự thật mỗi môi trường |
+| One repo with clear partitions | Shared trust domain, enforceable path/review controls, and CI | Do not treat directories as default access controls |
+| Separate platform repo, app-config monorepo | Many apps share management flows while governance must be separated | Per-app/environment ownership, CI/render impact, and bot scopes |
+| Separate platform repo, multiple app repos | Teams/lifecycles/write permissions need greater independence | Standardizing promotion, dependencies, and inventory |
+| Separate production config repo | Dedicated merge permissions/credentials/release schedule needed | Avoiding config drift and defining source of truth per environment |
 
-Không có cấu trúc thư mục nào thay thế việc hiểu ranh giới tin cậy. Nhiều repository có thể tăng phối hợp và trùng lặp; quá ít repository có thể gom quyền và lịch sử ngoài mong muốn. Chọn theo quyền cần thực thi, vòng đời thay đổi và khả năng vận hành.
+No directory structure replaces understanding trust boundaries. Too many repositories increase coordination and duplication; too few repositories can bundle permissions and history undesirably. Choose based on permissions to enforce, change lifecycles, and operational capacity.
 
-## 13. Tự kiểm tra hiểu biết
+## 13. Check your understanding
 
-**1. Tạo hai thư mục platform và apps có tự tách quyền ghi không?**
+**1. Does creating two directories, platform and apps, automatically separate write permissions?**
 
-Không. Cần quyền repository/path, review/rules và credentials automation thực thi cách chia đó.
+No. Repository/path permissions, review/rules, and automation credentials are required to enforce that split.
 
-**2. Vì sao Application thường thuộc repo nền tảng trong mô hình này?**
+**2. Why do Applications often belong in the platform repo in this model?**
 
-Vì nó chọn project, nguồn, destination, revision và sync policy — những field có thể thay đổi phạm vi quản lý. Đây là một lựa chọn quản trị, không phải yêu cầu mọi tổ chức phải dùng cùng cây thư mục.
+Because they select project, source, destination, revision, and sync policy—fields that can alter management scope. This is a governance choice, not a requirement that every organization use the same directory tree.
 
-**3. App repo có commit mới nhưng Application pin SHA cũ. Có phải Argo CD không phát hiện Git không?**
+**3. The app repo has a new commit, but the Application pins an old SHA. Is Argo CD failing to detect Git?**
 
-Không nhất thiết. Desired revision vẫn là SHA đã chọn; cần bước promotion/update ref theo thiết kế.
+Not necessarily. The desired revision remains the selected SHA; a promotion/ref-update step is needed per design.
 
-**4. Hai repo riêng nhưng dùng một CI token ghi mọi nơi đã tạo ranh giới credentials tốt chưa?**
+**4. Two separate repos using a single CI token that writes everywhere—have good credential boundaries been created?**
 
-Chưa đủ. Phạm vi token có thể cho phép pipeline app sửa cấu hình nền tảng; cần phân quyền đúng mục đích.
+Not yet. The token's scope could allow the app pipeline to modify platform configuration; permissions must be scoped per purpose.
 
-**5. Multiple sources có biến chart nguồn platform và values nguồn app thành hai vùng quyền độc lập không?**
+**5. Does multiple sources turn a platform-sourced chart and an app-sourced values file into two independent permission zones?**
 
-Không. Chúng được kết hợp trong một Application; phải đánh giá quyền thay đổi và output toàn bộ.
+No. They are combined within a single Application; change permissions and combined outputs must be evaluated as a whole.
 
-**6. Chỉ revert Git app có phục hồi mọi thay đổi dữ liệu hoặc platform policy không?**
+**6. Does reverting app Git alone restore all data or platform policy changes?**
 
-Không. Cần xử lý đúng nguồn và trạng thái đã thay đổi, cùng cơ chế phục hồi dữ liệu khi liên quan.
+No. The exact source and state that changed must be addressed, along with data recovery mechanisms where applicable.
 
-Một cách tách repo hiệu quả làm rõ ai được thay workload, ai được thay cơ chế phân phối, và mỗi thay đổi đi qua nguồn quản lý nào. Khi quyền Git, quyền Argo CD, credentials và quy trình promotion cùng khớp mô hình đó, việc phân tách mới giúp giảm nhầm lẫn và giữ phạm vi thay đổi có thể kiểm chứng.
+An effective repository split clarifies who can change workloads, who can change delivery mechanisms, and which management source each change passes through. When Git permissions, Argo CD permissions, credentials, and promotion workflows all match that model, separation reduces confusion and keeps change scope verifiable.

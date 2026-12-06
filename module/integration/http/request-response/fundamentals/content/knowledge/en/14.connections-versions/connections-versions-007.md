@@ -1,29 +1,29 @@
-# HPACK và QPACK: vai trò nén trường trong HTTP/2 và HTTP/3
+# HPACK and QPACK: Header Compression Roles in HTTP/2 and HTTP/3
 
-Khi client gọi hàng chục endpoint của cùng một API, các request thường lặp đi lặp lại `:authority`, `accept`, `accept-language`, `user-agent`, `cookie` hoặc `authorization`. Việc gửi nguyên các chuỗi này ở mọi request có thể tốn nhiều byte, nhất là với những request có body rất nhỏ. **HPACK** trong HTTP/2 và **QPACK** trong HTTP/3 giải quyết một phần chi phí đó bằng cách **mã hóa/nén các trường HTTP (*header fields*)**.
+When a client calls dozens of endpoints on the same API, requests frequently repeat `:authority`, `accept`, `accept-language`, `user-agent`, `cookie`, or `authorization`. Sending these raw strings on every request can waste many bytes, especially for requests with tiny bodies. **HPACK** in HTTP/2 and **QPACK** in HTTP/3 address part of that cost by **encoding/compressing HTTP header fields**.
 
-Tuy nhiên, chúng **không nén JSON body thay cho `gzip`**, **không phải HTTP cache**, **không thay đổi ý nghĩa URL, method và status**, và **không bảo đảm mọi request sẽ nhanh hơn**. Điểm thú vị là HPACK và QPACK cùng hướng tới nén trường hiệu quả nhưng phải thiết kế khác nhau vì HTTP/2 truyền trên **một TCP byte stream**, còn HTTP/3 đặt các thông điệp trên **nhiều QUIC streams độc lập**.
+However, they **do not compress JSON bodies in place of `gzip`**, **are not HTTP caches**, **do not alter URL, method, or status semantics**, and **do not guarantee every request will be faster**. Interestingly, HPACK and QPACK share the goal of efficient header compression yet had to be designed differently because HTTP/2 transmits over **one ordered TCP byte stream**, whereas HTTP/3 places messages on **multiple independent QUIC streams**.
 
-Bài thuộc chương **Kết nối và phiên bản** của module **HTTP request–response fundamentals**. Để nối kiến thức với hành trình request–response đầy đủ, ta sẽ quan sát URL, method, status, fields, body, cache, redirect, content negotiation, proxy và lỗi truyền tải. Trọng tâm là biết **field nào được nén, bảng nén nằm ở đâu, phụ thuộc nào có thể khiến việc giải mã chờ đợi và cách đọc lỗi đúng tầng**.
+This lesson belongs to the **Connections and Versions** chapter of the **HTTP request–response fundamentals** module. To connect this knowledge to the complete request–response journey, we will look at URL, method, status, fields, body, caching, redirects, content negotiation, proxies, and transport errors. The focus is knowing **which fields are compressed, where compression tables live, which dependencies can make decoding wait, and how to read errors at the right layer**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn sẽ có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **vì sao nén header fields hữu ích** khi nhiều HTTP requests dùng chung một connection.
-2. Phân biệt **header field**, **header field section**, **header block đã mã hóa**, **DATA/body**, **HTTP cache** và **TLS encryption**.
-3. Mô tả **HPACK**: static table, dynamic table, indexed/literal representations, Huffman coding và ngữ cảnh encoder–decoder.
-4. Hiểu vì sao HTTP/2 có thể sử dụng HPACK khi các header blocks có **thứ tự truyền/giải mã thống nhất trên một connection**.
-5. Mô tả **QPACK** trong HTTP/3: static table, dynamic table, **encoder stream**, **decoder stream** và field sections trên request streams.
-6. Giải thích **Required Insert Count**, **Base** và **blocked stream** khi field section tham chiếu entry chưa đến decoder.
-7. Hiểu cách `SETTINGS_QPACK_MAX_TABLE_CAPACITY`, `SETTINGS_QPACK_BLOCKED_STREAMS` và decoder acknowledgments giới hạn phụ thuộc.
-8. So sánh HPACK/QPACK về cơ chế truyền, lỗi, tài nguyên và các vấn đề bảo mật như compression side channel.
-9. Phân tích đúng HTTP semantics qua proxy: method, pseudo-header, status, `ETag`/`304`, `Vary`, redirect và content negotiation.
-10. Kiểm tra version/response với Java `HttpClient` và `curl` mà không nhầm output có header đã giải mã với wire bytes.
+1. Explain **why compressing header fields is useful** when multiple HTTP requests share one connection.
+2. Distinguish **header field**, **header field section**, **encoded header block**, **DATA/body**, **HTTP cache**, and **TLS encryption**.
+3. Describe **HPACK**: static table, dynamic table, indexed/literal representations, Huffman coding, and encoder–decoder contexts.
+4. Understand why HTTP/2 can use HPACK when header blocks have a **consistent transmission/decoding order on one connection**.
+5. Describe **QPACK** in HTTP/3: static table, dynamic table, **encoder stream**, **decoder stream**, and field sections on request streams.
+6. Explain **Required Insert Count**, **Base**, and **blocked streams** when a field section references an entry that has not yet reached the decoder.
+7. Understand how `SETTINGS_QPACK_MAX_TABLE_CAPACITY`, `SETTINGS_QPACK_BLOCKED_STREAMS`, and decoder acknowledgments limit dependencies.
+8. Compare HPACK and QPACK on transport mechanics, errors, resources, and security issues such as compression side channels.
+9. Analyze HTTP semantics across proxies accurately: methods, pseudo-headers, statuses, `ETag`/`304`, `Vary`, redirects, and content negotiation.
+10. Inspect versions/responses with Java `HttpClient` and `curl` without confusing decoded header output with raw wire bytes.
 
-## 2. Một HTTP request nhỏ nhưng lặp nhiều metadata
+## 2. A Small HTTP Request That Repeats Lots of Metadata
 
-Xét request JSON quen thuộc:
+Consider a familiar JSON request:
 
 ```http
 GET /v1/products/42 HTTP/1.1
@@ -47,11 +47,11 @@ Vary: Accept-Language
 {"id":42}
 ```
 
-Nếu client tiếp tục `GET /v1/products/43`, những field như `Host`, `Accept` và `User-Agent` có thể giữ nguyên. Trong HTTP/1.1, chúng thường vẫn được biểu diễn dưới dạng dòng văn bản ở mỗi request. HTTP/2/3 có cách biểu diễn tiết kiệm byte hơn bằng **tham chiếu các field phổ biến hoặc từng xuất hiện trong ngữ cảnh nén phù hợp**.
+If the client follows with `GET /v1/products/43`, fields such as `Host`, `Accept`, and `User-Agent` may stay identical. In HTTP/1.1, they are still normally expressed as text lines on every request. HTTP/2/3 offer a more byte-efficient representation by **referencing common fields or fields that appeared previously in the matching compression context**.
 
-**Không dùng token thật trong ví dụ học tập.** `<redacted>` là placeholder; dữ liệu credential là thông tin nhạy cảm và cần chính sách riêng khi mã hóa/logging.
+**Never use real tokens in learning examples.** `<redacted>` is a placeholder; credentials are sensitive data requiring dedicated policies for encoding and logging.
 
-### 2.1. Nén trường chỉ là một lớp của request–response
+### 2.1. Field Compression Is Only One Layer of Request–Response
 
 ```mermaid
 flowchart TB
@@ -59,35 +59,35 @@ flowchart TB
     B --> C{"HTTP version?"}
     C --> D["HTTP/2\nHPACK"]
     C --> E["HTTP/3\nQPACK"]
-    D --> F["HEADERS/CONTINUATION frames\nHTTP/2 streams trên TCP"]
-    E --> G["HEADERS frames\nHTTP/3 streams trên QUIC"]
+    D --> F["HEADERS/CONTINUATION frames\nHTTP/2 streams over TCP"]
+    E --> G["HEADERS frames\nHTTP/3 streams over QUIC"]
     A --> H["Representation body\nJSON, HTML, PDF, bytes"]
-    H --> I["Content-Encoding nếu có\ngzip/br"]
+    H --> I["Content-Encoding if any\ngzip/br"]
     I --> F
     I --> G
 ```
 
-Sơ đồ tách hai nhánh:
+The diagram splits two branches:
 
-- **Header field compression:** HPACK/QPACK xử lý metadata của HTTP messages.
-- **Content coding:** `gzip`/`br` xử lý representation body khi được thương lượng và sử dụng.
+- **Header field compression:** HPACK/QPACK handle HTTP message metadata.
+- **Content coding:** `gzip`/`br` handle the representation body when negotiated and used.
 
-Một request có thể có **cả hai** cơ chế, hoặc chỉ một, hoặc không cơ chế nào.
+A request can use **both** mechanisms, only one, or neither.
 
-## 3. Bốn khái niệm nền tảng
+## 3. Four Foundational Concepts
 
-| Thuật ngữ | Ý nghĩa | Ví dụ |
+| Term | Meaning | Example |
 | --- | --- | --- |
-| **Header field** | Một tên trường và giá trị theo HTTP semantics | `accept: application/json` |
-| **Header field section** | Tập/chuỗi field của một message section, gồm pseudo-headers phù hợp | Request HEADERS của stream 1 |
-| **Header compression context** | Trạng thái encoder/decoder, gồm dynamic table và các giới hạn | Các entry được thêm sau những field sections trước |
-| **Encoded field block** | Cách biểu diễn compact của field section để truyền qua framing | HPACK/QPACK bytes trong HEADERS |
+| **Header field** | One field name and value per HTTP semantics | `accept: application/json` |
+| **Header field section** | Set/sequence of fields in a message section, including applicable pseudo-headers | Request HEADERS on stream 1 |
+| **Header compression context** | Encoder/decoder state, including dynamic table and limits | Entries added from prior field sections |
+| **Encoded field block** | Compact representation of a field section sent via framing | HPACK/QPACK bytes in HEADERS |
 
-Không đồng nhất **field section** với một **frame**: field section có thể có nhiều fields, và ở HTTP/2 có thể chiếm HEADERS cộng CONTINUATION frames. Trên HTTP/3, HEADERS frame chứa field section được QPACK mã hóa, nhưng việc giải mã có thể còn phụ thuộc vào **QPACK encoder-stream instructions**.
+Do not equate a **field section** with a single **frame**: a field section can contain many fields, and in HTTP/2 may span HEADERS plus CONTINUATION frames. In HTTP/3, a HEADERS frame holds a QPACK-encoded field section, yet decoding may also depend on **QPACK encoder-stream instructions**.
 
-### 3.1. Một field name có thể lặp với nhiều value
+### 3.1. A Field Name Can Repeat with Different Values
 
-Ví dụ:
+Example:
 
 ```text
 Stream 1 request:
@@ -103,18 +103,18 @@ Stream 3 request:
   accept-language = en
 ```
 
-Không phải field nào cũng trùng hoàn toàn:
+Not every field matches identically:
 
-- `:method=GET` và `accept=application/json` có thể trùng.
-- `accept-language` có **giá trị khác**, nên có thể cần encoding khác.
-- `:path` thường khác giữa các tài nguyên.
-- `authorization` có thể khác theo user và là thông tin nhạy cảm, không nên tham chiếu/indexing tùy tiện.
+- `:method=GET` and `accept=application/json` may match completely.
+- `accept-language` has **different values**, so it may need a different encoding.
+- `:path` usually differs between resources.
+- `authorization` can differ per user and is sensitive, so it should not be referenced/indexed indiscriminately.
 
-Nén trường làm giảm overhead biểu diễn, **không bỏ field đi về mặt HTTP semantics**. Server sau khi giải mã vẫn phải nhìn thấy thông tin chính xác cho từng request.
+Field compression lowers representation overhead **without removing fields from HTTP semantics**. After decoding, the server must still observe exact metadata for each request.
 
-## 4. Vì sao HTTP/1.1 không có HPACK?
+## 4. Why Doesn't HTTP/1.1 Have HPACK?
 
-HTTP/1.1 biểu diễn request/status line và header fields bằng text:
+HTTP/1.1 represents request/status lines and header fields as text:
 
 ```http
 GET /v1/products/42 HTTP/1.1
@@ -123,11 +123,11 @@ Accept: application/json
 
 ```
 
-Nó có cơ chế persistent connection và framing body, nhưng **không tích hợp HPACK hay QPACK**. Nếu bạn thấy response `Content-Encoding: gzip` ở HTTP/1.1, đó là nén **representation body** (ví dụ HTML/JSON) chứ không phải HPACK cho header fields.
+It supports persistent connections and body framing, yet **has no built-in HPACK or QPACK**. If you see `Content-Encoding: gzip` in an HTTP/1.1 response, that is compressing the **representation body** (e.g., HTML/JSON), not HPACK for header fields.
 
-HTTP/2 thay textual start line bằng pseudo-headers và binary framing; vì phải lặp nhiều header fields khi multiplexing, nó định nghĩa **HPACK**. HTTP/3 giữ HTTP semantics và nhiều khái niệm frame/stream nhưng dùng QUIC, nên chọn **QPACK** được thiết kế cho cách các QUIC streams có thể nhận dữ liệu theo tiến độ khác nhau.
+HTTP/2 replaces textual start lines with pseudo-headers and binary framing; because multiplexing repeats many header fields, it defines **HPACK**. HTTP/3 retains HTTP semantics and many frame/stream concepts while running on QUIC, so it adopts **QPACK**, designed for QUIC streams arriving at independent paces.
 
-### 4.1. Phiên bản được chọn theo từng chặng
+### 4.1. Versions Are Selected Per Hop
 
 ```mermaid
 flowchart LR
@@ -136,47 +136,47 @@ flowchart LR
     G -->|"HTTP/1.1 text headers"| O["Origin"]
 ```
 
-Ở kiến trúc này, **một request HTTP logic** có thể được **giải mã và mã hóa lại nhiều lần**:
+In this architecture, **one logical HTTP request** may be **decoded and re-encoded multiple times**:
 
-1. CDN giải mã QPACK từ browser.
-2. CDN chuyển message thành HTTP/2 tới gateway bằng HPACK.
-3. Gateway chuyển thông điệp sang HTTP/1.1 cho origin.
+1. The CDN decodes QPACK from the browser.
+2. The CDN converts the message to HTTP/2 toward the gateway using HPACK.
+3. The gateway converts the message to HTTP/1.1 for the origin.
 
-Không có một **HPACK/QPACK dynamic table end-to-end** xuyên tất cả các proxy. Dynamic table thuộc ngữ cảnh kết nối/hướng truyền tương ứng.
+There is no **end-to-end HPACK/QPACK dynamic table** spanning across proxies. Each dynamic table belongs to its own connection/direction context.
 
-## 5. HPACK là gì?
+## 5. What Is HPACK?
 
-**HPACK** là cơ chế nén **header field sections** cho HTTP/2. Nó khai thác những field lặp lại bằng cách kết hợp:
+**HPACK** is HTTP/2's compression mechanism for **header field sections**. It exploits repeated fields by combining:
 
-- **Static table:** bảng field phổ biến được định nghĩa sẵn, giống nhau ở encoder và decoder.
-- **Dynamic table:** bảng các field entries được bổ sung trong quá trình trao đổi theo cùng connection/hướng truyền.
-- **Indexed representations:** tham chiếu field name/value đã nằm trong bảng.
-- **Literal representations:** gửi tên/giá trị (hoặc phần giá trị) khi chưa có entry phù hợp.
-- **Huffman coding:** một phương án mã hóa chuỗi để giảm kích thước trong những trường hợp hữu ích.
-- **Kích thước bảng và quy tắc eviction:** tránh dynamic table tăng vô hạn.
+- **Static table:** a predefined table of common fields, identical on encoder and decoder.
+- **Dynamic table:** a table of field entries added during exchanges on the same connection/direction.
+- **Indexed representations:** referencing a field name/value already present in a table.
+- **Literal representations:** sending the name/value (or just value) when no full matching entry exists.
+- **Huffman coding:** an optional string-encoding scheme to shrink sizes when beneficial.
+- **Table sizing and eviction rules:** preventing the dynamic table from growing unboundedly.
 
-HPACK được mô tả trong **RFC 7541**. Nó là phần của HTTP/2 framing ecosystem, không phải một HTTP method, status code hay header field có tên `HPACK`.
+HPACK is specified in **RFC 7541**. It is part of the HTTP/2 framing ecosystem, not an HTTP method, status code, or header field named `HPACK`.
 
-### 5.1. Static table
+### 5.1. Static Table
 
-HPACK có một **static table** với các mục phổ biến như một số pseudo-header fields và regular header names/values. Encoder và decoder **đều biết bảng này từ đặc tả**, nên không cần gửi lại định nghĩa bảng qua mạng.
+HPACK defines a **static table** containing common entries such as frequent pseudo-header fields and common regular header names/values. Both encoder and decoder **know this table from the specification**, so table definitions never need to be sent over the network.
 
-Ví dụ ở mức ý tưởng:
+Conceptual example:
 
 ```text
-Header field cần biểu diễn: :method = GET
-=> HPACK có thể biểu diễn bằng một indexed static-table entry.
+Header field to represent: :method = GET
+=> HPACK can represent this with one indexed static-table entry.
 
-Header field cần biểu diễn: content-type = application/json
-=> Có thể dùng tên từ bảng phù hợp + literal value,
-   hoặc một cách mã hóa khác do encoder chọn.
+Header field to represent: content-type = application/json
+=> Can use name from matching table + literal value,
+   or another encoding chosen by the encoder.
 ```
 
-**Không suy index number từ ví dụ text này**. Những chỉ số, quy tắc đánh dấu và byte thực cần bộ giải mã HPACK tuân đặc tả; đây chỉ là diễn giải logic.
+**Do not infer numeric indices from this textual illustration.** Actual index values, flagging rules, and wire bytes require an RFC-compliant HPACK decoder; this is strictly a logical explanation.
 
-### 5.2. Dynamic table
+### 5.2. Dynamic Table
 
-Dynamic table chứa các entry được encoder chọn đưa vào ngữ cảnh để những header blocks **sau đó** có thể tham chiếu:
+The dynamic table holds entries the encoder chooses to insert into the context so **subsequent** header blocks can reference them:
 
 ```text
 Header section A:
@@ -184,169 +184,169 @@ Header section A:
   accept = application/json
   x-client-version = 2.0
 
-Encoder có thể chọn lập chỉ mục một số entries phù hợp.
+The encoder may choose to index appropriate entries.
 
 Header section B:
   :authority = api.example.test
   accept = application/json
   x-client-version = 2.0
 
-Có thể tham chiếu entry đã biết, giảm bytes truyền.
+Known entries can be referenced, saving transmitted bytes.
 ```
 
-Có chữ “có thể” vì **không bắt buộc encoder phải index mọi header**. Nó có thể chọn static-table references, literal without indexing, hoặc hạn chế index các field thay đổi liên tục và nhạy cảm.
+"May" is deliberate because **an encoder is not forced to index every header**. It may opt for static-table references, literal without indexing, or avoid indexing volatile and sensitive fields.
 
-### 5.3. Kích thước một dynamic table entry
+### 5.3. Size of a Dynamic Table Entry
 
-Một entry có chi phí quản lý không chỉ bằng số byte text:
+An entry has accounting overhead beyond raw text byte length:
 
 ```text
-Entry size trong mô hình HPACK:
+Entry size in the HPACK model:
   32 + byte_length(field_name) + byte_length(field_value)
 ```
 
-Phần **32 byte overhead** dùng cho accounting theo đặc tả. Nếu entry vượt khả năng của bảng, encoder/decoder xử lý theo quy tắc capacity/eviction; không thể cứ thêm vô hạn.
+The **32-byte overhead** covers per-spec accounting. If an entry exceeds table capacity, encoder/decoder follow capacity/eviction rules; additions cannot grow endlessly.
 
-**Chú ý:** đây là cách tính kích thước **dynamic table entry**, không phải `Content-Length` của HTTP body hay dung lượng HTTP cache.
+**Note:** this is the size calculation of a **dynamic table entry**, not HTTP body `Content-Length` or HTTP cache storage capacity.
 
-### 5.4. Eviction và vòng đời bảng
+### 5.4. Eviction and Table Lifecycle
 
-Bảng động hoạt động theo chính sách kích thước và loại bỏ entry cũ khi cần:
+The dynamic table operates with size limits and evicts older entries when needed:
 
 ```mermaid
 flowchart TD
-    A["Encoder muốn thêm field entry"] --> B{"Entry phù hợp capacity?"}
-    B -->|"Không"| X["Không thể giữ entry đó trong bảng theo quy tắc"]
-    B -->|"Có"| C{"Bảng còn chỗ?"}
-    C -->|"Có"| D["Thêm entry"]
-    C -->|"Không"| E["Evict entry cũ theo quy tắc"]
+    A["Encoder wants to add field entry"] --> B{"Entry fits capacity?"}
+    B -->|"No"| X["Cannot retain that entry in table per rules"]
+    B -->|"Yes"| C{"Space available in table?"}
+    C -->|"Yes"| D["Insert entry"]
+    C -->|"No"| E["Evict old entries per rules"]
     E --> D
-    D --> F["Header blocks sau có thể tham chiếu entry"]
+    D --> F["Later header blocks can reference entry"]
 ```
 
-Điều cần nhớ:
+Key things to remember:
 
-- Entry có thể tồn tại qua **nhiều HTTP requests** trên cùng connection/hướng.
-- Entry có thể bị evict khi bảng cần chỗ.
-- Một connection mới có **ngữ cảnh nén mới**; không được coi bảng cũ đã tự chuyển sang connection mới.
-- Dynamic table là **công cụ nén**, không phải cơ chế duy trì user session hay HTTP response cache.
+- Entries can persist across **many HTTP requests** on the same connection/direction.
+- Entries can be evicted when the table needs room.
+- A new connection starts a **fresh compression context**; never assume old table state transfers to a new connection.
+- The dynamic table is a **compression tool**, not a user session store or HTTP response cache.
 
-## 6. HPACK encoding: indexed, literal và never-indexed
+## 6. HPACK Encoding: Indexed, Literal, and Never-Indexed
 
-Một HPACK encoder có nhiều cách biểu diễn một field.
+An HPACK encoder has multiple ways to represent a field.
 
-### 6.1. Indexed field
+### 6.1. Indexed Field
 
-Khi một field name/value đầy đủ đã có entry phù hợp trong bảng, encoder có thể phát **tham chiếu theo index**. Thay vì gửi lại tên và giá trị dưới dạng raw strings, nó gửi cách biểu diễn ngắn hơn.
+When a complete field name/value already exists in a table, the encoder can emit an **index reference**. Instead of resending name and value as raw strings, it sends a shorter reference.
 
 ```text
-Trước:
+Before:
   :method = GET
 
-Mô hình encoded:
-  INDEX(static-table entry cho :method=GET)
+Encoded model:
+  INDEX(static-table entry for :method=GET)
 
-Sau giải mã:
+After decoding:
   :method = GET
 ```
 
-Đây là pseudocode để học, **không phải HPACK wire syntax**.
+This is learning pseudocode, **not HPACK wire syntax**.
 
-### 6.2. Literal với indexing
+### 6.2. Literal with Indexing
 
-Khi một field có thể được lặp ở những request sau, encoder có thể **gửi literal name/value và thêm entry vào dynamic table**. Decoder thực hiện cập nhật tương ứng khi giải mã, giữ hai phía đồng bộ.
+When a field is likely to repeat in later requests, the encoder can **send the literal name/value and add an entry to the dynamic table**. The decoder performs the matching update while decoding, keeping both sides synchronized.
 
 ```text
 Field: x-client-version = 2.0
 Encoder: literal with incremental indexing
-Decoder: khôi phục field + cập nhật dynamic table
+Decoder: recover field + update dynamic table
 
-Header section kế tiếp:
-Encoder: có thể tham chiếu dynamic entry đó
+Next header section:
+Encoder: can reference that dynamic entry
 ```
 
-Việc index trường custom như `x-client-version` chỉ là ví dụ. Trong production, việc field có nên index hay không phụ thuộc tần suất lặp, kích thước, độ biến thiên và bảo mật.
+Indexing a custom field like `x-client-version` is merely an illustration. In production, whether to index a field depends on repetition frequency, size, variability, and security.
 
-### 6.3. Literal không indexing
+### 6.3. Literal Without Indexing
 
-Một số field ít lặp hoặc không muốn lưu vào bảng có thể được mã hóa dạng literal **without indexing**. Nó vẫn được truyền và khôi phục ở decoder, nhưng không tạo một dynamic entry dùng cho tương lai theo cơ chế đó.
+Fields that rarely repeat or should not stay in the table can be encoded as literal **without indexing**. They are still transmitted and decoded at the receiver, without creating a future dynamic entry via that mechanism.
 
-### 6.4. Never indexed và thông tin nhạy cảm
+### 6.4. Never Indexed and Sensitive Information
 
-HPACK có dạng literal **never indexed**, giúp chỉ ra rằng field không nên được tái mã hóa có indexing ở những bước trung gian tương ứng. Điều này hữu ích khi dữ liệu nhạy cảm có thể gây rủi ro nếu đi vào bảng nén dùng chung.
+HPACK defines a **never-indexed** literal form to indicate a field must not be re-encoded with indexing by intermediaries. This helps when sensitive data poses risks if placed into a shared compression table.
 
 ```text
 Authorization: Bearer <redacted>
 
-Mục tiêu thiết kế:
-  Tránh đưa secret vào dynamic table để dùng lại về sau.
-  Cân nhắc hình thức never-indexed/literal an toàn.
+Design goal:
+  Avoid placing secrets into the dynamic table for later reuse.
+  Consider safe never-indexed/literal forms.
 
-Không đồng nghĩa:
-  Secret tự được mã hóa end-to-end.
-  Không tồn tại mọi compression side channel.
-  Không cần TLS hoặc chính sách tránh ghi log.
+Does not mean:
+  Secrets are automatically end-to-end encrypted.
+  No compression side channels exist.
+  TLS or log-redaction policies become unnecessary.
 ```
 
-**Never indexed không phải magic privacy switch.** Nó giảm một số rủi ro tham chiếu/indexing nhưng **không thay TLS, giới hạn dữ liệu và kiểm soát side channel theo threat model**.
+**Never-indexed is not a magic privacy switch.** It mitigates certain referencing/indexing risks yet **does not replace TLS, data minimization, or threat-model-appropriate side-channel controls**.
 
-### 6.5. Huffman coding
+### 6.5. Huffman Coding
 
-HPACK có cơ chế Huffman để mã hóa các chuỗi khi có lợi. Huffman ở đây là **cách mã hóa ký tự của tên/giá trị field trong header block**, không có nghĩa server sẽ tự động nén JSON response body.
+HPACK includes Huffman coding to encode strings when advantageous. Huffman here is a **character-encoding scheme for field names/values inside header blocks**; it does not mean the server automatically compresses JSON response bodies.
 
-Encoder được phép chọn cách biểu diễn phù hợp; không kết luận một field “đã Huffman” chỉ từ việc request chạy trên HTTP/2.
+Encoders choose whether to apply it; never conclude a field "is Huffman-coded" merely because a request runs over HTTP/2.
 
-## 7. HPACK có trạng thái theo connection và chiều truyền
+## 7. HPACK Is Stateful per Connection and Direction
 
-Một HTTP/2 connection truyền dữ liệu **hai chiều**. Mỗi chiều header compression có **ngữ cảnh encoder–decoder riêng**, bởi client và server có thể gửi những tập headers khác nhau.
+An HTTP/2 connection transmits **bidirectionally**. Each header-compression direction has **its own encoder–decoder context**, because client and server send different sets of headers.
 
 ```mermaid
 flowchart LR
-    CE["Client encoder\nBảng cho chiều C→S"] -->|"HPACK header blocks"| SD["Server decoder\nBảng tương ứng C→S"]
-    SE["Server encoder\nBảng cho chiều S→C"] -->|"HPACK header blocks"| CD["Client decoder\nBảng tương ứng S→C"]
+    CE["Client encoder\nTable for C→S direction"] -->|"HPACK header blocks"| SD["Server decoder\nMatching C→S table"]
+    SE["Server encoder\nTable for S→C direction"] -->|"HPACK header blocks"| CD["Client decoder\nMatching S→C table"]
 ```
 
-Không có một bảng động duy nhất “chung cho mọi hướng” mà cả client lẫn server cùng ghi lẫn lộn. Có ngữ cảnh cho request headers theo một chiều và response headers theo chiều ngược, mỗi chiều với trạng thái phù hợp.
+There is no single global dynamic table shared across both directions that client and server mix together. One context serves request headers in one direction, and another serves response headers in the opposite direction, each maintaining its own state.
 
-### 7.1. Đồng bộ trạng thái qua thứ tự header blocks
+### 7.1. State Synchronization via Header Block Order
 
-Ở HTTP/2, các frames của nhiều streams cùng đi trên **một TCP byte stream có thứ tự**. Các header blocks được nhận/giải mã theo thứ tự áp dụng trên connection. Nếu encoder thêm entry trong một header block và tham chiếu nó ở header block sau, decoder có thể xây bảng tương ứng theo trình tự.
+In HTTP/2, frames from multiple streams travel over **one ordered TCP byte stream**. Header blocks are received and decoded in connection order. If the encoder adds an entry in one header block and references it in a later header block, the decoder reconstructs the matching table in sequence.
 
 ```mermaid
 sequenceDiagram
     participant C as HTTP/2 Encoder
     participant S as HTTP/2 Decoder
 
-    Note over C,S: Một hướng của một TCP connection
+    Note over C,S: One direction of one TCP connection
     C->>S: Stream 1 HEADERS: literal + indexing entry A
-    Note over S: Decode và cập nhật dynamic table A
-    C->>S: Stream 3 HEADERS: index tham chiếu A
-    Note over S: Đã có A nên khôi phục header field
+    Note over S: Decode and update dynamic table A
+    C->>S: Stream 3 HEADERS: index referencing A
+    Note over S: Has A so recovers header field
 ```
 
-Ví dụ logic cho thấy HPACK dựa vào **thứ tự đồng bộ trạng thái**. Không đồng nghĩa mỗi request phải chờ **final response** của request trước: HTTP/2 vẫn multiplex requests và responses bằng stream IDs.
+This logical example shows HPACK relies on **ordered state synchronization**. It does not mean each request must wait for the previous request's **final response**: HTTP/2 still multiplexes requests and responses using stream IDs.
 
-### 7.2. HTTP/2 HEADERS và CONTINUATION
+### 7.2. HTTP/2 HEADERS and CONTINUATION
 
-Một header block có thể cần nhiều frames:
+A header block can span multiple frames:
 
 ```text
 Stream 1:
-  HEADERS (chứa phần đầu header block, chưa END_HEADERS)
-  CONTINUATION (phần tiếp)
-  CONTINUATION (phần cuối, END_HEADERS)
+  HEADERS (starts header block, no END_HEADERS yet)
+  CONTINUATION (next part)
+  CONTINUATION (final part, END_HEADERS)
 ```
 
-Trong HTTP/2, khi header block còn dang dở, các CONTINUATION frames cần thiết phải xuất hiện **liên tục theo quy tắc**; không chèn DATA của stream khác giữa một chuỗi chưa kết thúc `END_HEADERS`.
+In HTTP/2, while a header block is incomplete, required CONTINUATION frames must appear **contiguously per rules**; never interleave DATA of another stream inside a sequence lacking `END_HEADERS`.
 
-Điều đó giúp decoder tiếp nhận header blocks theo trình tự rõ ràng, dù các **streams** vẫn có thể multiplex ở những thời điểm hợp lệ.
+This ensures the decoder ingests header blocks in clean order, while **streams** still multiplex at valid boundaries.
 
-### 7.3. HEADERS khác DATA
+### 7.3. HEADERS Differs from DATA
 
 ```text
 HTTP/2 request stream 1:
   HEADERS (HPACK field section)    :method GET, :path /v1/products/42
-  END_STREAM cho chiều request không body
+  END_STREAM for bodyless request direction
 
 HTTP/2 response stream 1:
   HEADERS (HPACK field section)    :status 200, content-type application/json
@@ -354,132 +354,132 @@ HTTP/2 response stream 1:
   END_STREAM
 ```
 
-Đừng đọc bytes của DATA bằng HPACK decoder. **Header compression chỉ áp dụng field section**, không phải message body.
+Never feed DATA bytes into an HPACK decoder. **Header compression applies only to field sections**, not message bodies.
 
-## 8. Giới hạn của HPACK: table size, header size và CPU
+## 8. HPACK Limits: Table Size, Header Size, and CPU
 
 ### 8.1. SETTINGS_HEADER_TABLE_SIZE
 
-HTTP/2 có `SETTINGS_HEADER_TABLE_SIZE` để thông báo **giới hạn kích thước dynamic table của peer theo quy tắc**. Giá trị mặc định thường được đặc tả là **4096 octets** trước khi áp các SETTINGS thay đổi; giá trị dùng thực tế có thể khác theo cấu hình và hướng.
+HTTP/2 defines `SETTINGS_HEADER_TABLE_SIZE` to advertise the **peer's dynamic table size limit per rules**. The default is typically specified as **4096 octets** before SETTINGS changes take effect; actual configured sizes vary by implementation and direction.
 
-Bảng càng lớn **không mặc nhiên càng nhanh**:
+A larger table **is not automatically faster**:
 
-- Có thể tận dụng nhiều entries lặp.
-- Tốn thêm memory.
-- Có chi phí duy trì/evict và xử lý.
-- Các field thay đổi liên tục có thể làm bảng “thrash”, giảm hiệu quả nén.
-- Trường nhạy cảm cần cách biểu diễn thận trọng, không nên “index tất cả để tiết kiệm byte”.
+- It can leverage more repeated entries.
+- It consumes more memory.
+- It incurs maintenance/eviction and lookup costs.
+- Rapidly changing fields can cause table "thrashing", lowering compression efficiency.
+- Sensitive fields require cautious representation policies, not "index everything to save bytes".
 
-### 8.2. Nén nhỏ không có nghĩa header section ít field
+### 8.2. Small Compressed Size Does Not Mean Few Decoded Fields
 
-Một header block đã mã hóa có thể **rất ngắn** vì tham chiếu bảng, nhưng khi giải mã có thể trở thành **nhiều fields hoặc giá trị dài**. Server phải áp giới hạn tài nguyên đối với **header list đã giải mã**, không chỉ nhìn số byte nén trên wire.
+An encoded header block can be **tiny** due to table references, yet expand upon decoding into **many fields or huge values**. Servers must enforce resource limits on the **decoded header list**, not only inspect compressed wire bytes.
 
-Các giới hạn liên quan gồm:
+Relevant limits include:
 
-- Maximum field section/header list size theo HTTP version/stack.
-- Số lượng fields.
-- Kích thước tên/giá trị.
-- CPU giải mã và memory cấp phát.
-- Header count/metadata policy tại CDN, gateway và origin.
+- Maximum field section / header list size per HTTP version/stack.
+- Field count limits.
+- Field name/value size limits.
+- Decoding CPU and memory allocation caps.
+- Header count/metadata policies at CDN, gateway, and origin.
 
-Response `431 Request Header Fields Too Large` có thể được dùng khi server thực sự tạo HTTP response cho request có trường quá lớn, nhưng một số lỗi protocol/framing cũng có thể dẫn đến stream/connection error **không có status HTTP**.
+`431 Request Header Fields Too Large` may be returned when the server sends an HTTP response for oversized headers, though some protocol/framing violations can also trigger stream/connection errors **with no HTTP status**.
 
-### 8.3. Kích thước trên wire khác chi phí xử lý ứng dụng
+### 8.3. Wire Size Differs from Application Processing Cost
 
-Nén header giúp giảm **bytes truyền** nhưng server vẫn cần:
+Header compression reduces **transmitted bytes**, yet the server must still:
 
-1. Giải mã header block.
-2. Xác minh pseudo-headers và field syntax.
-3. Xác thực, phân quyền, route.
-4. Chọn content negotiation/cache policy.
-5. Xử lý business logic và trả response.
+1. Decode the header block.
+2. Validate pseudo-headers and field syntax.
+3. Authenticate, authorize, and route.
+4. Determine content negotiation and caching policies.
+5. Run business logic and return a response.
 
-HPACK không xóa chi phí kiểm tra authorization, deserialize body hay query database.
+HPACK does not eliminate the cost of checking authorization, deserializing bodies, or querying databases.
 
-## 9. Tại sao HTTP/3 cần QPACK thay vì giữ nguyên HPACK?
+## 9. Why Does HTTP/3 Need QPACK Instead of Keeping HPACK?
 
-HTTP/3 chạy trên **QUIC qua UDP** và dùng nhiều QUIC streams. QUIC cho phép dữ liệu của một stream được giao lên ứng dụng **độc lập hơn** so với dữ liệu thuộc stream khác, dù chúng chia sẻ một QUIC connection và congestion control.
+HTTP/3 runs over **QUIC over UDP** and uses multiple QUIC streams. QUIC allows one stream's data to be delivered up to the application **more independently** of other streams' data, even though they share one QUIC connection and congestion control.
 
-Nếu dùng một cơ chế header compression dựa hoàn toàn vào “header block A luôn phải được giải mã trước header block B” qua những streams độc lập, có thể xuất hiện tình huống:
+If header compression relied strictly on "header block A must always decode before header block B" across independent streams, a problem could arise:
 
-- Request B tới trước request A vì các QUIC streams tiến triển khác nhau.
-- B tham chiếu dynamic entry mà decoder chỉ biết sau khi xử lý A.
-- B phải chờ A, vô tình đưa một dạng **head-of-line blocking ở tầng nén header** trở lại HTTP/3.
+- Request B arrives before request A because QUIC streams progress independently.
+- B references a dynamic entry the decoder only learns after processing A.
+- B has to wait for A, inadvertently reintroducing **head-of-line blocking at the header compression layer** back into HTTP/3.
 
-**QPACK** được thiết kế để phù hợp việc header sections và các cập nhật bảng có thể đến **không cùng thứ tự trên các QUIC streams**. Nó tách thông tin cập nhật dynamic table khỏi các HEADERS field sections bằng **encoder stream riêng**, kèm cơ chế xác nhận/giới hạn phụ thuộc.
+**QPACK** was designed for header sections and table updates arriving **out of order across QUIC streams**. It separates dynamic table updates from HEADERS field sections onto a **dedicated encoder stream**, paired with acknowledgments and dependency limits.
 
-QPACK được mô tả trong **RFC 9204**. QPACK và HPACK không phải hai tên cho cùng một byte format: **chúng khác cơ chế đồng bộ, bảng static và wire representation**.
+QPACK is specified in **RFC 9204**. QPACK and HPACK are not two names for the same byte format: **they differ in synchronization mechanics, static tables, and wire representation**.
 
-### 9.1. Đường truyền thay đổi
+### 9.1. The Transport Path Changes
 
 ```mermaid
 flowchart TB
-    H["HTTP semantics như nhau\nGET, :status, ETag, body"] --> V{"Phiên bản"}
+    H["Same HTTP semantics\nGET, :status, ETag, body"] --> V{"Version"}
     V --> A["HTTP/2: HPACK"]
-    A --> T["HEADERS/CONTINUATION\nMột TCP byte stream"]
+    A --> T["HEADERS/CONTINUATION\nOne TCP byte stream"]
     V --> B["HTTP/3: QPACK"]
-    B --> Q["HTTP/3 HEADERS frames trên QUIC request streams"]
-    B --> E["QPACK encoder stream\nCập nhật bảng"]
+    B --> Q["HTTP/3 HEADERS frames on QUIC request streams"]
+    B --> E["QPACK encoder stream\nTable updates"]
     B --> D["QPACK decoder stream\nACK/feedback"]
-    Q --> U["QUIC trên UDP"]
+    Q --> U["QUIC over UDP"]
     E --> U
     D --> U
 ```
 
-HTTP/3 có HEADERS frames, nhưng **không dùng HTTP/2 CONTINUATION frames** cho header blocks theo cách cũ. Một HTTP/3 HEADERS frame chứa QPACK-encoded field section; decoder có thể cần đợi dữ liệu bảng tương ứng.
+HTTP/3 has HEADERS frames, yet **does not use HTTP/2 CONTINUATION frames** for header blocks in the old way. An HTTP/3 HEADERS frame holds a QPACK-encoded field section; the decoder may need to wait for matching table data.
 
-## 10. QPACK: ba thành phần vận hành
+## 10. QPACK: Three Operational Components
 
-QPACK dựa trên:
+QPACK relies on:
 
-1. **Static table** của QPACK: tập field phổ biến được định nghĩa sẵn, encoder/decoder đều biết.
-2. **Dynamic table**: field entries có thể được thêm/nhân bản và tham chiếu để giảm bytes header sections sau.
-3. **Hai unidirectional streams chuyên dụng** cho mỗi hướng nén: **encoder stream** gửi lệnh quản lý bảng và **decoder stream** gửi phản hồi liên quan header sections/table state.
+1. QPACK's **Static table**: a predefined set of common fields known to both encoder and decoder.
+2. **Dynamic table**: field entries that can be inserted/duplicated and referenced to shrink later field sections.
+3. **Two dedicated unidirectional streams** per compression direction: the **encoder stream** carrying table management instructions and the **decoder stream** returning feedback on field sections/table state.
 
-### 10.1. Static table của QPACK
+### 10.1. QPACK Static Table
 
-QPACK có **static table riêng**, không thể áp index values của HPACK sang QPACK. Nó chứa các entry phổ biến cho HTTP/3 như pseudo-headers và regular header values thường gặp.
+QPACK has **its own static table**; you cannot port HPACK index numbers to QPACK. It holds entries common in HTTP/3, such as pseudo-headers and frequent regular header values.
 
 ```text
-Ví dụ ý tưởng:
+Conceptual example:
   :method = GET
   :status = 200
   content-type = application/json
 
-QPACK encoder có thể dùng static-table references
-nếu entry tương ứng tồn tại, hoặc mã hóa literal phù hợp.
+A QPACK encoder can use static-table references
+if the matching entry exists, or encode an appropriate literal.
 ```
 
-Không cần gửi dynamic-table update để dùng static table. Vì thế static references thường hữu ích khi muốn **tránh phụ thuộc vào lệnh chưa tới decoder**.
+No dynamic-table update is needed to use the static table. Therefore, static references are useful when wanting to **avoid depending on instructions not yet received by the decoder**.
 
-### 10.2. Dynamic table của QPACK
+### 10.2. QPACK Dynamic Table
 
-Tương tự về mục tiêu, dynamic table lưu entries có thể được tham chiếu lại. Tuy nhiên, QPACK gửi **các instruction cập nhật bảng trên encoder stream**, không chỉ ngầm cập nhật bảng theo thứ tự giải mã header blocks như HPACK.
+Similar in goal, the dynamic table stores entries for future reference. However, QPACK transmits **table-update instructions on the encoder stream**, rather than only implicitly updating the table in the decoding order of header blocks like HPACK.
 
-Đây là khác biệt kiến trúc quan trọng.
+This is a major architectural difference.
 
-### 10.3. Encoder stream
+### 10.3. Encoder Stream
 
-Một endpoint gửi **encoder instructions** trên một **unidirectional QUIC stream riêng** tới phía nhận. Các instruction có thể thực hiện:
+An endpoint sends **encoder instructions** over a **dedicated unidirectional QUIC stream** to the receiver. Instructions can:
 
-- Thêm field entry bằng **name reference**.
-- Thêm entry với **literal name**.
-- **Duplicate** một dynamic table entry.
-- **Set Dynamic Table Capacity** phù hợp với giới hạn đã thương lượng.
+- Insert a field entry using a **name reference**.
+- Insert an entry with a **literal name**.
+- **Duplicate** a dynamic table entry.
+- **Set Dynamic Table Capacity** within negotiated bounds.
 
-Encoder stream **không mang HTTP response JSON** và không phải QUIC request stream.
+The encoder stream **does not carry JSON HTTP responses** and is not a QUIC request stream.
 
-### 10.4. Decoder stream
+### 10.4. Decoder Stream
 
-Phía giải mã dùng một **unidirectional QUIC stream theo chiều ngược** để phản hồi cho encoder, ví dụ:
+The decoding peer uses a **unidirectional QUIC stream in the reverse direction** to send feedback to the encoder, such as:
 
-- **Section Acknowledgment:** báo field section đã giải mã được theo quy tắc.
-- **Stream Cancellation:** báo việc field section/stream tương ứng bị hủy và có thể giải phóng tham chiếu.
-- **Insert Count Increment:** cho encoder biết tiến độ những dynamic table inserts đã nhận/áp dụng.
+- **Section Acknowledgment:** signals a field section has been decoded per rules.
+- **Stream Cancellation:** signals a field section/stream was canceled so references may be released.
+- **Insert Count Increment:** informs the encoder of progress on dynamic table inserts received/applied.
 
-Feedback giúp encoder theo dõi decoder có thể tham chiếu các entries nào và quản lý eviction, blocked-stream budget phù hợp.
+Feedback lets the encoder track which entries the decoder knows about and manage eviction and blocked-stream budgets safely.
 
-### 10.5. Mỗi hướng có bộ encoder/decoder riêng
+### 10.5. Each Direction Has Its Own Encoder/Decoder Pair
 
 ```mermaid
 flowchart LR
@@ -489,11 +489,11 @@ flowchart LR
     CD -->|"Decoder stream C→S: ACK/cancel/increment"| SE
 ```
 
-Client có encoder để nén **request field sections** và decoder để giải nén **response field sections**. Server có vai trò ngược lại. Những ngữ cảnh này **không chia một bảng động toàn cục cho tất cả user hoặc tất cả connections**.
+The client has an encoder to compress **request field sections** and a decoder to decompress **response field sections**. The server has the opposite roles. These contexts **never share one global dynamic table across all users or connections**.
 
-## 11. QPACK field section được gửi trên HTTP/3 request stream
+## 11. QPACK Field Sections Are Sent on HTTP/3 Request Streams
 
-Một HTTP/3 request thông thường có thể chứa:
+An ordinary HTTP/3 request may look like:
 
 ```text
 HTTP/3 request stream:
@@ -505,13 +505,13 @@ HTTP/3 request stream:
     :path      /v1/products/42
     accept     application/json
 
-  DATA frames nếu request có body
+  DATA frames if request has a body
 ```
 
-Một HTTP/3 response tương ứng:
+An equivalent HTTP/3 response:
 
 ```text
-Cùng HTTP/3 request stream:
+Same HTTP/3 request stream:
   HEADERS frame:
     QPACK-encoded field section
     :status       200
@@ -520,30 +520,30 @@ Cùng HTTP/3 request stream:
   DATA frame:
     {"id":42}
 
-  Kết thúc stream theo HTTP/3/QUIC rules.
+  Stream terminates per HTTP/3/QUIC rules.
 ```
 
-Các field names/values hiển thị ở đây là **dạng logic sau giải mã**. QPACK field section thực tế là bytes được mã hóa, không phải các dòng văn bản với dấu `:` gửi nguyên qua UDP.
+The field names/values shown here are **logical decoded representations**. An actual QPACK field section is encoded bytes, not text lines with `:` sent verbatim over UDP.
 
-### 11.1. Field section có thể chỉ dùng static/literal
+### 11.1. A Field Section Can Use Only Static/Literal Entries
 
-Một encoder có thể chọn **không tham chiếu dynamic entries**:
+An encoder can choose **not to reference dynamic entries**:
 
 ```text
-HEADERS on stream 0 (mô hình request stream):
+HEADERS on stream 0 (request stream model):
   static reference   :method=GET
   literal            :authority=api.example.test
   literal            :path=/v1/products/42
   static/literal     accept=application/json
 
-Decoder có đủ thông tin để xử lý mà không chờ dynamic inserts.
+The decoder has everything needed to process without waiting for dynamic inserts.
 ```
 
-Các giá trị “stream 0” ở đây là ký hiệu **QUIC stream minh họa**, không phải HTTP/2 stream 0 dành cho connection frames. QUIC stream IDs có cách đánh số riêng; không áp quy tắc “HTTP/2 stream 0 không mang request” sang QUIC một cách máy móc.
+"Stream 0" here is an **illustrative QUIC stream identifier**, not HTTP/2's stream 0 reserved for connection frames. QUIC stream IDs follow their own numbering; never mechanically apply "HTTP/2 stream 0 cannot carry requests" to QUIC.
 
-### 11.2. Field section tham chiếu dynamic table
+### 11.2. Field Section Referencing the Dynamic Table
 
-Khi một field section tham chiếu entry động:
+When a field section references a dynamic entry:
 
 ```text
 Encoder stream:
@@ -553,53 +553,53 @@ HTTP/3 request stream:
   HEADERS: reference dynamic entry A
 ```
 
-Decoder phải có entry A trước khi có thể khôi phục field đó. Nếu HEADERS đến **trước** instruction tạo A, decoder sẽ cần **chờ** theo quy tắc QPACK. Đây là nguồn gốc của **QPACK blocked stream**.
+The decoder must have entry A before it can recover that field. If HEADERS arrives **before** the instruction creating A, the decoder must **wait** per QPACK rules. This is the source of a **QPACK blocked stream**.
 
-## 12. Required Insert Count và Base: ý nghĩa cần hiểu
+## 12. Required Insert Count and Base: Meaning to Understand
 
-QPACK field section có **prefix** để decoder biết thông tin cần thiết khi diễn giải dynamic references, đặc biệt là:
+A QPACK field section carries a **prefix** telling the decoder what it needs to interpret dynamic references, specifically:
 
-- **Required Insert Count:** số lượng insert mà decoder phải nắm được để giải mã field section có tham chiếu dynamic entries.
-- **Base:** mốc tham chiếu để diễn giải các index tương đối của dynamic table trong field section.
+- **Required Insert Count:** the number of inserts the decoder must possess to decode a field section referencing dynamic entries.
+- **Base:** the reference point for resolving relative dynamic-table indices inside the field section.
 
-Các giá trị thực tế được mã hóa theo QPACK rules, gồm những phép biến đổi và giới hạn cần thiết; bài học này tập trung ý nghĩa, **không giả lập raw wire bytes**.
+Actual values are encoded per QPACK rules with required transforms and bounds; this lesson focuses on meaning, **not simulating raw wire bytes**.
 
-### 12.1. Vì sao Required Insert Count quan trọng?
+### 12.1. Why Required Insert Count Matters
 
 ```text
-Decoder đã biết dynamic entries sau 5 inserts.
+Decoder knows dynamic entries after 5 inserts.
 
-Một HEADERS field section cần entry thuộc insert #7:
-  Required Insert Count tương ứng vượt trạng thái đang biết.
+A HEADERS field section needs an entry from insert #7:
+  The matching Required Insert Count exceeds current known state.
 
-=> Chưa giải mã được đầy đủ field section.
-=> Đợi encoder-stream instructions còn thiếu,
-   trong giới hạn cấu hình blocked streams.
+=> Cannot fully decode the field section yet.
+=> Wait for missing encoder-stream instructions,
+   within configured blocked-streams limits.
 ```
 
-Không thể bỏ qua entry chưa biết rồi route request với `:authority` thiếu dữ liệu: việc đó có thể làm sai tài nguyên, sai phân quyền hoặc tạo parsing ambiguity.
+You cannot skip an unknown entry and route a request with a missing `:authority`: doing so could select the wrong resource, break authorization, or create parsing ambiguity.
 
-### 12.2. Base không phải HTTP base URL
+### 12.2. Base Is Not an HTTP Base URL
 
-Tên **Base** trong QPACK **không phải** base URL của HTML, scheme/authority của request hoặc `Content-Base` trong hệ thống ứng dụng. Nó là mốc dùng để tính các dynamic-table references tương đối trong header field section.
+The name **Base** in QPACK is **not** an HTML base URL, request scheme/authority, or application `Content-Base`. It is the anchor point used to resolve relative dynamic-table references in a header field section.
 
-Phân biệt:
+Distinguish:
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 | --- | --- |
-| QPACK **Base** | Mốc giải mã dynamic table indices |
-| URL scheme | `http`/`https` của target URI |
-| URI authority | Host/port của tài nguyên |
-| `:path` | Path và query của request |
-| Required Insert Count | Mức dynamic table insert cần có để giải mã |
+| QPACK **Base** | Anchor for decoding dynamic table indices |
+| URL scheme | `http`/`https` of target URI |
+| URI authority | Host/port of resource |
+| `:path` | Path and query of request |
+| Required Insert Count | Dynamic table insert count needed to decode |
 
-### 12.3. Không tự tính index bằng số thứ tự request
+### 12.3. Do Not Compute Indices from Request Sequence Numbers
 
-Không phải request thứ hai thì QPACK index bằng 2; không phải stream ID 5 nghĩa là đã có năm dynamic inserts. **Stream IDs**, **insert counts** và **HTTP request IDs** là những không gian định danh độc lập.
+The second request does not mean QPACK index equals 2; stream ID 5 does not mean five dynamic inserts happened. **Stream IDs**, **insert counts**, and **HTTP request IDs** are independent identifier spaces.
 
-## 13. Một tình huống QPACK blocked stream: vì sao nó xảy ra?
+## 13. A QPACK Blocked Stream Scenario: Why Does It Happen?
 
-Giả sử client gửi hai QUIC streams liên quan cùng authority. Encoder quyết định thêm entry động A rồi tham chiếu nó trong một HEADERS field section.
+Suppose a client sends two QUIC streams sharing an authority. The encoder decides to add dynamic entry A and reference it in a HEADERS field section.
 
 ```mermaid
 sequenceDiagram
@@ -609,79 +609,79 @@ sequenceDiagram
     participant SD as Server QPACK decoder
 
     CE->>ES: INSERT A (:authority=api.example.test)
-    CE->>RS: HEADERS field section tham chiếu A
-    Note over RS,SD: HEADERS tới trước instruction INSERT A
-    RS->>SD: Field section cần dynamic entry A
-    Note over SD: Chưa biết A → stream bị blocked cho tới khi có entry
-    ES->>SD: INSERT A tới và được xử lý
-    Note over SD: Field section có thể giải mã tiếp
-    SD-->>CE: Section Acknowledgment qua decoder stream
+    CE->>RS: HEADERS field section referencing A
+    Note over RS,SD: HEADERS arrives before INSERT A instruction
+    RS->>SD: Field section needs dynamic entry A
+    Note over SD: A unknown → stream is blocked until entry arrives
+    ES->>SD: INSERT A arrives and is processed
+    Note over SD: Field section can now finish decoding
+    SD-->>CE: Section Acknowledgment via decoder stream
 ```
 
-Sơ đồ này **không diễn đạt chính xác thứ tự packet thật**. Nó minh họa rằng encoder-stream data và request-stream data có thể đến decoder theo tiến độ khác nhau trong QUIC, nên HEADERS có thể cần chờ cập nhật bảng.
+This diagram **does not depict exact real packet ordering**. It illustrates that encoder-stream data and request-stream data can reach the decoder at different paces in QUIC, so HEADERS may wait for table updates.
 
-**Blocked stream** ở đây có nghĩa **QPACK decoder chưa thể giải mã field section của stream đó**. Nó không đồng nghĩa:
+**Blocked stream** here means **the QPACK decoder cannot yet decode that stream's field section**. It does not mean:
 
-- Database chậm.
-- Gateway đã trả HTTP `504`.
-- TCP-level HOL trên một byte stream.
-- Tất cả QUIC streams cùng bị kẹt.
-- Ứng dụng bị deadlock vĩnh viễn.
+- The database is slow.
+- The gateway returned HTTP `504`.
+- TCP-level HOL on a single byte stream.
+- Every QUIC stream is stuck together.
+- The application is permanently deadlocked.
 
-Nếu cập nhật bảng tới kịp thời và các giới hạn cho phép, decoder tiếp tục bình thường.
+Once the table update arrives in time within allowed limits, the decoder proceeds normally.
 
-## 14. QPACK giảm phụ thuộc bằng nhiều lựa chọn encoding
+## 14. QPACK Reduces Dependencies with Encoding Choices
 
-QPACK không cố nén cực đại bằng mọi giá. Encoder có thể cân bằng **compression ratio**, **nguy cơ chờ**, **băng thông** và **tài nguyên**.
+QPACK does not blindly chase maximum compression at all costs. Encoders balance **compression ratio**, **waiting risk**, **bandwidth**, and **resources**.
 
-### 14.1. Dùng static table hoặc literal
+### 14.1. Use Static Table or Literals
 
-Khi không muốn tạo phụ thuộc động, có thể mã hóa một số field bằng **static reference** hoặc **literal**. Field section đó dễ giải mã hơn vì không phải đợi một dynamic table entry chưa đến.
+To avoid dynamic dependencies, fields can be encoded using **static references** or **literals**. Such field sections decode more predictably since they do not wait on unarrived dynamic table entries.
 
-### 14.2. Chỉ tham chiếu entries decoder đã biết
+### 14.2. Reference Only Entries Known to the Decoder
 
-Encoder có thể chọn các dynamic entries mà nó đã có đủ thông tin xác nhận rằng decoder nắm được, giảm nguy cơ blocked stream.
+An encoder can restrict itself to dynamic entries confirmed known by the decoder, reducing the chance of blocked streams.
 
-### 14.3. Giới hạn số streams có thể bị blocked
+### 14.3. Limit How Many Streams May Block
 
-HTTP/3/QPACK có `SETTINGS_QPACK_BLOCKED_STREAMS`. Nó thông báo mức tối đa của các streams có thể bị blocked do tham chiếu dynamic entries chưa được decoder biết theo cơ chế QPACK.
+HTTP/3/QPACK defines `SETTINGS_QPACK_BLOCKED_STREAMS`. It advertises the maximum number of streams permitted to block awaiting dynamic entries unknown to the decoder per QPACK mechanics.
 
-**Giá trị mặc định khi không quảng bá là 0** theo quy tắc. Điều này có nghĩa encoder không được tạo các phụ thuộc làm xuất hiện blocked streams vượt giới hạn. Khi peer quảng bá giới hạn lớn hơn, encoder có thể tận dụng dynamic referencing tích cực hơn trong phạm vi cho phép.
+**Its default when unadvertised is 0** per rules. That means the encoder must not create dependencies that would cause blocked streams beyond the limit. When a peer advertises a higher limit, the encoder can leverage dynamic referencing more aggressively within bounds.
 
-### 14.4. Điều kiện dùng dynamic table
+### 14.4. Precondition for Using the Dynamic Table
 
-`SETTINGS_QPACK_MAX_TABLE_CAPACITY` thông báo giới hạn dynamic table capacity phía decoder có thể hỗ trợ. Nếu không có SETTINGS cho phép dynamic table capacity, **giới hạn mặc định là 0**.
+`SETTINGS_QPACK_MAX_TABLE_CAPACITY` advertises the maximum dynamic table capacity the decoder supports. Without SETTINGS granting dynamic table capacity, **the default limit is 0**.
 
-Điều đó không có nghĩa HTTP/3 không có nén header: **QPACK vẫn có static table và các cách literal**. Nó chỉ giới hạn khả năng dùng **dynamic table** khi chưa được cấp capacity.
+That does not mean HTTP/3 lacks header compression: **QPACK still has its static table and literal encodings**. It only restricts **dynamic table** usage when capacity has not been granted.
 
-### 14.5. Ba tình huống chọn chiến lược
+### 14.5. Three Strategy Selection Scenarios
 
-| Tình huống | Lựa chọn khả dĩ | Đánh đổi |
+| Situation | Possible Choice | Trade-off |
 | --- | --- | --- |
-| Request đầu, nhiều field chưa lặp | Static + literal | Ít phụ thuộc, có thể tốn bytes hơn |
-| Một authority và client metadata lặp nhiều | Dynamic entries thích hợp | Tiết kiệm bytes về sau, cần table state |
-| Mạng có packet loss, yêu cầu latency thấp | Hạn chế refs chưa được xác nhận | Ít blocked streams, có thể giảm compression ratio |
-| Field nhạy cảm/biến thiên mạnh | Literal/never-indexed policy thích hợp | Tránh lưu secret, có thể mất một phần lợi ích nén |
-| Decoder dynamic capacity = 0 | Static/literal | Không dùng dynamic table |
-| Max blocked streams = 0 | Không tạo blocked refs | Phụ thuộc ACK/known state hoặc static/literal |
+| First request, few repeated fields | Static + literal | Fewer dependencies, possibly more bytes |
+| Repeated authority and client metadata | Appropriate dynamic entries | Saves bytes later, requires table state |
+| Lossy network, low-latency requirement | Avoid unacknowledged refs | Fewer blocked streams, potentially lower compression ratio |
+| Sensitive/highly variable fields | Appropriate literal/never-indexed policy | Avoids storing secrets, forfeits some compression gain |
+| Decoder dynamic capacity = 0 | Static/literal | No dynamic table used |
+| Max blocked streams = 0 | No blocking refs | Relies on ACK/known state or static/literal |
 
-**Không có một cấu hình phù hợp mọi tải.** Tối ưu cho HTML nhiều header fields có thể khác với API có request body nhỏ và mức mất gói cao.
+**No single configuration suits all workloads.** Tuning for header-heavy HTML differs from APIs with tiny request bodies and high packet loss.
 
-## 15. Decoder acknowledgments và eviction trong QPACK
+## 15. Decoder Acknowledgments and Eviction in QPACK
 
-Một encoder gửi dynamic entries cần biết khi nào nó có thể **xóa/evict** hoặc tái sử dụng bộ nhớ mà không làm những field sections đang outstanding mất tham chiếu cần thiết.
+An encoder inserting dynamic entries must know when it may safely **evict** or reuse space without breaking references in outstanding field sections.
 
 ### 15.1. Section Acknowledgment
 
-Khi một field section được decoder xử lý theo quy tắc, decoder có thể gửi **Section Acknowledgment** trên decoder stream. Encoder dùng phản hồi để theo dõi tham chiếu và trạng thái outstanding.
+Once a field section is decoded per rules, the decoder can send a **Section Acknowledgment** on the decoder stream. The encoder uses this feedback to track references and outstanding state.
 
 ### 15.2. Stream Cancellation
 
-Nếu request/response stream bị hủy, decoder có thể gửi **Stream Cancellation** để giúp encoder biết những tham chiếu liên quan không còn cần giữ theo tình huống đó.
+If a request/response stream is canceled, the decoder can send **Stream Cancellation** to notify the encoder that associated references no longer need to be held for that stream.
 
 ### 15.3. Insert Count Increment
 
-Thông tin **Insert Count Increment** cho phép encoder biết tiến triển áp dụng dynamic table inserts ở decoder, hỗ trợ quyết định referencing và blocked-stream budget.
+**Insert Count Increment** informs the encoder of progress applying dynamic table inserts at the decoder, guiding referencing and blocked-stream budget decisions.
 
 ```mermaid
 sequenceDiagram
@@ -689,172 +689,172 @@ sequenceDiagram
     participant D as QPACK decoder
 
     E->>D: Encoder stream: Insert entry A
-    E->>D: Request stream: HEADERS tham chiếu A
-    D-->>E: Decoder stream: Insert Count Increment (khi phù hợp)
+    E->>D: Request stream: HEADERS referencing A
+    D-->>E: Decoder stream: Insert Count Increment (when applicable)
     D-->>E: Decoder stream: Section Acknowledgment
-    Note over E: Có thông tin để quản lý refs/eviction
+    Note over E: Has info to manage refs/eviction
 ```
 
-Sơ đồ là minh họa. **Không bắt buộc mỗi insert tương ứng đúng một ACK riêng**, hoặc mọi sequence diễn ra theo thứ tự giản lược này. Encoder/decoder thực tế tuân cơ chế QPACK về known received count, acknowledgments và trạng thái tham chiếu.
+This diagram is illustrative. **Not every insert maps 1:1 to a separate ACK**, nor must every sequence unfold in this simplified order. Real encoders/decoders follow QPACK rules on known received counts, acknowledgments, and reference tracking.
 
-### 15.4. Không xóa entry đang cần cho field section chưa hoàn tất
+### 15.4. Never Evict Entries Still Needed by Unfinished Field Sections
 
-Dynamic table entries có thể bị evict để giải phóng capacity, nhưng encoder phải quản lý những entries còn được các field sections outstanding tham chiếu. Nếu làm mất entry cần giải mã trước khi decoder xử lý, QPACK state bị sai và có thể gây lỗi giao thức.
+Dynamic table entries can be evicted to free capacity, yet the encoder must protect entries still referenced by outstanding field sections. Dropping an entry needed for decoding before the decoder processes it corrupts QPACK state and can trigger a protocol error.
 
-## 16. HPACK và QPACK: bảng so sánh trọng tâm
+## 16. HPACK and QPACK: Core Comparison Table
 
-| Tiêu chí | HPACK (HTTP/2) | QPACK (HTTP/3) |
+| Criterion | HPACK (HTTP/2) | QPACK (HTTP/3) |
 | --- | --- | --- |
-| Giao thức sử dụng | HTTP/2 | HTTP/3 |
-| Transport nền | TCP (thường TLS nếu HTTPS) | QUIC trên UDP, TLS 1.3 tích hợp |
-| Chuyên nén | Header field sections | Header field sections |
-| Body JSON/PDF | **Không nén trực tiếp** | **Không nén trực tiếp** |
-| Static table | Có, bảng HPACK riêng | Có, bảng QPACK riêng |
-| Dynamic table | Có | Có nếu được cấp capacity |
-| Ngữ cảnh | Theo connection và chiều | Theo QUIC connection và chiều |
+| Protocol used in | HTTP/2 | HTTP/3 |
+| Underlying transport | TCP (usually TLS for HTTPS) | QUIC over UDP, integrated TLS 1.3 |
+| Compresses | Header field sections | Header field sections |
+| JSON/PDF bodies | **Does not compress directly** | **Does not compress directly** |
+| Static table | Yes, HPACK-specific table | Yes, QPACK-specific table |
+| Dynamic table | Yes | Yes if granted capacity |
+| Context | Per connection and direction | Per QUIC connection and direction |
 | Header data | HEADERS/CONTINUATION frames | HTTP/3 HEADERS frames |
-| Cập nhật bảng | Trong dòng mã hóa header blocks có thứ tự | Trên **QPACK encoder stream** riêng |
-| Phản hồi trạng thái decoder | Không có decoder stream như QPACK | **QPACK decoder stream** riêng |
-| Vấn đề thứ tự | Header blocks giải mã tuần tự theo connection | Header section có thể đến trước dynamic inserts |
-| Bảo vệ blocking do bảng | Dựa thứ tự ordered TCP/HPACK state | Required Insert Count, settings, feedback, blocked-stream limit |
-| Chiến lược tránh phụ thuộc | Literal/static hoặc điều chỉnh indexing | Static/literal hoặc chỉ tham chiếu entries đã biết |
-| Lỗi | HPACK/HTTP/2 protocol/compression errors | QPACK decoder/encoder stream errors, blocked dependencies |
-| Điểm giống | Giảm bytes metadata khi fields lặp | Giảm bytes metadata khi fields lặp |
+| Table updates | Inline in ordered header blocks | On a separate **QPACK encoder stream** |
+| Decoder state feedback | No separate decoder stream like QPACK | Separate **QPACK decoder stream** |
+| Ordering concern | Header blocks decode sequentially per connection | Field sections can arrive before dynamic inserts |
+| Blocking protection | Relies on ordered TCP/HPACK state | Required Insert Count, settings, feedback, blocked-stream limit |
+| Dependency avoidance | Literal/static or adjust indexing | Static/literal or reference only acknowledged entries |
+| Errors | HPACK/HTTP/2 protocol/compression errors | QPACK decoder/encoder stream errors, blocked dependencies |
+| Similarity | Reduces metadata bytes for repeated fields | Reduces metadata bytes for repeated fields |
 
-**Không hoán đổi HPACK-encoded bytes và QPACK-encoded bytes.** Proxy nối HTTP/2 với HTTP/3 phải giải mã HTTP message fields và mã hóa lại theo protocol của từng chặng.
+**Never swap HPACK-encoded bytes and QPACK-encoded bytes.** A proxy bridging HTTP/2 and HTTP/3 must decode HTTP message fields and re-encode them per each hop's protocol.
 
-## 17. Compression ratio không phải chỉ số hiệu năng duy nhất
+## 17. Compression Ratio Is Not the Only Performance Metric
 
-Một nhóm request nhỏ có thể tiết kiệm đáng kể header bytes, nhưng **latency** không chỉ bằng lượng byte metadata:
+A batch of small requests can save significant header bytes, yet **latency** is not determined solely by metadata byte count:
 
 ```text
-Tổng thời gian cảm nhận ≈
-  thiết lập kết nối (nếu có)
-+ thời gian truyền request / header / body
-+ thời gian chờ giải mã nén (nếu có blocked dependency)
-+ route / auth / cache / business logic
-+ thời gian gửi response / body
-+ mất gói, retry, queue, flow/congestion control
+Total perceived time ≈
+  connection establishment (if any)
++ request / header / body transmission time
++ decompression wait time (if blocked dependency exists)
++ routing / auth / caching / business logic
++ response / body transmission time
++ packet loss, retries, queueing, flow/congestion control
 ```
 
-Đây là mô hình phân tích, **không phải một công thức đo thời gian chính xác**; một số giai đoạn có thể chồng lấn.
+This is an analytical breakdown, **not an exact timing formula**; several stages can overlap.
 
-### 17.1. Khi nén header có giá trị cao
+### 17.1. When Header Compression Delivers High Value
 
-- Nhiều requests tới cùng authority.
-- Các fields như `accept`, `user-agent`, `content-type` lặp lại.
-- Request/response body nhỏ, khiến metadata chiếm tỷ trọng lớn.
-- Mạng có bandwidth hạn chế; giảm bytes có ích.
-- Connection được tái sử dụng đủ lâu để dynamic table có ích.
+- Many requests to the same authority.
+- Fields like `accept`, `user-agent`, and `content-type` repeat often.
+- Small request/response bodies where metadata dominates byte volume.
+- Constrained bandwidth networks where shrinking bytes helps.
+- Connections reused long enough for the dynamic table to pay off.
 
-### 17.2. Khi nén ít lợi ích hoặc có chi phí
+### 17.2. When Compression Yields Little Benefit or Adds Cost
 
-- Connection mở xong chỉ gửi một request rồi đóng.
-- Header fields thay đổi rất nhiều, ít entry lặp.
-- Nhiều fields nhạy cảm phải hạn chế indexing.
-- Server decoder bị giới hạn capacity hoặc blocked streams.
-- QPACK phụ thuộc dynamic inserts chưa tới, làm HEADERS chờ.
-- CPU/memory giải mã header hoặc quá nhiều fields trở thành bottleneck.
-- Body rất lớn hoặc database query chiếm phần lớn latency.
+- A connection opens for one request and immediately closes.
+- Header fields vary wildly with few repeated entries.
+- Many sensitive fields must avoid indexing.
+- The server decoder has low capacity or blocked-stream limits.
+- QPACK depends on unarrived dynamic inserts, stalling HEADERS.
+- Header decoding CPU/memory or excessive field counts become a bottleneck.
+- Huge bodies or database queries dominate total latency.
 
-**HPACK/QPACK không thay việc tối ưu query, cache key, request body size và retry policy.**
+**HPACK/QPACK do not replace optimizing queries, cache keys, body sizes, or retry policies.**
 
-## 18. Bảo mật: nén trường có thể tạo side channel
+## 18. Security: Header Compression Can Create Side Channels
 
-Header compression giảm bytes trên wire, nhưng việc **độ dài thông điệp thay đổi tùy dữ liệu bí mật** có thể tiết lộ thông tin trong một số threat models. Đây là một họ rủi ro gọi chung là **compression side channel**.
+Header compression shrinks wire bytes, yet **varying message length based on secret data** can leak information under certain threat models. This class of risks is called **compression side channels**.
 
-### 18.1. Vì sao có nguy cơ?
+### 18.1. Why Does the Risk Exist?
 
-Giả sử attacker có cách điều khiển một phần giá trị field hoặc gửi requests có metadata biến thiên, đồng thời quan sát độ dài/đặc tính truyền dưới các điều kiện phù hợp. Nếu secret và dữ liệu attacker kiểm soát tác động tới trạng thái nén chung, **chênh lệch kích thước** có thể cung cấp tín hiệu rò rỉ.
+Suppose an attacker can control part of a field value or inject requests with varying metadata while observing transmitted lengths/patterns under suitable conditions. If secrets and attacker-controlled inputs share compression state, **size differences** can reveal leakage signals.
 
-Không phải **mọi** hệ thống dùng HPACK/QPACK đều có một lỗ hổng khai thác được, nhưng encoder cần tính đến ranh giới tin cậy, mức độ quan sát và loại field.
+Not **every** system using HPACK/QPACK has an exploitable flaw, yet encoders must account for trust boundaries, observability, and field types.
 
-### 18.2. Thực hành an toàn
+### 18.2. Safe Practices
 
-- **Không index tùy tiện secrets** như `authorization`, session cookies, API keys.
-- Dùng cách biểu diễn **never indexed**/literal phù hợp khi thiết kế HTTP stack hỗ trợ.
-- Tách ngữ cảnh nén/connections khi ranh giới security yêu cầu; không coi shared compression context là chỗ chia sẻ session.
-- Giới hạn field count, field list size, dynamic table memory, blocked streams và decoder CPU.
-- Dùng TLS/QUIC security phù hợp, nhưng hiểu **mã hóa không xóa side channel do độ dài**.
-- Không đưa token/secret vào query string, logs, traces hoặc các test công khai.
-- Tránh ghép dữ liệu attacker kiểm soát với secret vào cùng một giá trị field nếu không có lý do/biện pháp kiểm soát.
-- Cập nhật HTTP libraries và reverse proxies để xử lý các trường hợp protocol malformed và nén không hợp lệ.
+- **Never index secrets indiscriminately**, such as `authorization`, session cookies, or API keys.
+- Use **never-indexed**/literal encodings appropriately where the HTTP stack supports them.
+- Isolate compression contexts/connections when security boundaries require it; never treat shared compression state as shared sessions.
+- Enforce bounds on field count, field list size, dynamic table memory, blocked streams, and decoder CPU.
+- Use proper TLS/QUIC security, understanding **encryption does not hide length-based side channels**.
+- Never put tokens/secrets in query strings, logs, traces, or public tests.
+- Avoid mixing attacker-controlled data and secrets into the same field value without strong justification and controls.
+- Keep HTTP libraries and reverse proxies patched to handle malformed protocol and invalid compression inputs.
 
-### 18.3. Phân biệt an toàn transport, HTTP và nghiệp vụ
+### 18.3. Separating Transport, HTTP, and Business Security
 
-| Lớp | Mục tiêu | Không thay thế |
+| Layer | Purpose | Does Not Replace |
 | --- | --- | --- |
-| TLS/QUIC | Bảo vệ kênh truyền, xác thực endpoint theo chính sách | Authorization từng resource |
-| HPACK/QPACK policies | Giảm overhead, hạn chế nén secret/side channel | Encryption, session management |
-| HTTP parser/limits | Từ chối malformed fields, ngăn lạm dụng tài nguyên | Business validation |
-| Authentication/authorization | Xác định ai được làm gì với tài nguyên | Connection/stream ID |
-| Idempotency key | Tránh lặp side effect theo hợp đồng API | Compression và transport |
+| TLS/QUIC | Protects transport channel, authenticates endpoint per policy | Per-resource authorization |
+| HPACK/QPACK policies | Cuts overhead, restricts indexing secrets/side channels | Encryption, session management |
+| HTTP parser/limits | Rejects malformed fields, prevents resource abuse | Business validation |
+| Authentication/authorization | Determines who may do what with a resource | Connection/stream ID |
+| Idempotency key | Prevents duplicate side effects per API contract | Compression and transport |
 
-## 19. Header compression và lỗi: đọc đúng tầng
+## 19. Header Compression and Errors: Reading at the Right Layer
 
-Một request HTTP/2 hoặc HTTP/3 có thể thất bại **trước khi ứng dụng nhìn thấy headers đã giải mã**.
+An HTTP/2 or HTTP/3 request can fail **before the application ever sees decoded headers**.
 
-### 19.1. HTTP/2: lỗi HPACK/compression
+### 19.1. HTTP/2: HPACK/Compression Errors
 
-Nếu decoder HPACK không thể giải mã một header block hợp lệ vì encoded data hoặc dynamic state bất nhất, peer có thể báo **HTTP/2 compression/protocol error** theo quy tắc. Lỗi này **không phải tự động một response `400`**, bởi có thể chưa xây được HTTP message hợp lệ.
+If an HPACK decoder cannot decode a valid header block due to malformed encoded data or inconsistent dynamic state, the peer may signal an **HTTP/2 compression/protocol error** per rules. This error is **not automatically a `400` response**, because a valid HTTP message might not even have been constructed yet.
 
-Người triển khai cần phân biệt:
+Implementers must distinguish:
 
-- **Encoded header block bị lỗi** → xử lý tại protocol decoder.
-- **Headers giải mã được nhưng pseudo-header sai quy tắc** → malformed HTTP/2 message/stream error theo trường hợp.
-- **Request hợp lệ nhưng JSON body lỗi** → application có thể trả HTTP `400`.
-- **Request hợp lệ nhưng không có tài nguyên** → application có thể trả HTTP `404`.
+- **Corrupted encoded header block** → handled by the protocol decoder.
+- **Headers decoded yet pseudo-headers violate rules** → malformed HTTP/2 message/stream error depending on case.
+- **Valid request yet malformed JSON body** → application can return HTTP `400`.
+- **Valid request yet missing resource** → application can return HTTP `404`.
 
-### 19.2. HTTP/3: lỗi QPACK hoặc blocked dependency
+### 19.2. HTTP/3: QPACK Errors or Blocked Dependencies
 
-Ở QPACK, có thể gặp:
+In QPACK, you may encounter:
 
-- **Encoder stream error:** lệnh cập nhật bảng từ phía encoder không hợp lệ hoặc vi phạm giới hạn.
-- **Decoder stream error:** feedback từ decoder không hợp lệ.
-- **Decompression failure:** field section không thể được giải mã hợp lệ.
-- **Stream tạm blocked:** chưa đủ dynamic inserts, **chưa hẳn là một lỗi**.
-- **Connection error nghiêm trọng:** có thể ảnh hưởng nhiều request streams.
+- **Encoder stream error:** invalid table-update instruction from encoder or violated bounds.
+- **Decoder stream error:** invalid feedback from decoder.
+- **Decompression failure:** field section cannot be decoded validly.
+- **Temporarily blocked stream:** awaiting dynamic inserts, **not necessarily an error yet**.
+- **Fatal connection error:** can impact multiple request streams.
 
-Không đánh đồng blocked stream với HTTP status `504 Gateway Timeout`. `504` là **HTTP response** do gateway tạo khi không nhận upstream response kịp thời; còn QPACK blocked là trạng thái giải mã field section ở giao thức.
+Never equate a blocked stream with HTTP status `504 Gateway Timeout`. `504` is an **HTTP response** generated by a gateway when upstream times out; QPACK blocking is a protocol field-section decoding state.
 
-### 19.3. HTTP status khác error code của framing
+### 19.3. HTTP Statuses Differ from Framing Error Codes
 
-| Quan sát | Có HTTP response status? | Diễn giải |
+| Observation | HTTP Response Status Present? | Interpretation |
 | --- | --- | --- |
-| `:status=200` + body đầy đủ | Có | Response thành công |
-| `:status=304`, không body | Có | Cache revalidation semantics |
-| `:status=404` | Có | Tài nguyên không tìm thấy/ẩn theo chính sách |
-| `:status=429` | Có | Rate limiting |
-| HTTP/2 `RST_STREAM` do lỗi framing | Không bắt buộc | Lỗi/hủy stream, có thể không có HTTP response |
-| HPACK decode error | Không bắt buộc | HTTP/2 compression/protocol issue |
-| QPACK decompression failure | Không bắt buộc | HTTP/3/QPACK protocol issue |
-| QPACK stream tạm blocked | Chưa thể kết luận | Đợi trạng thái bảng |
-| QUIC connection error | Không bắt buộc | Transport/HTTP3-level issue |
-| DNS/TLS failure | Không | Trước khi nhận HTTP response |
-| Gateway `502`/`504` | Có nếu gateway đã gửi response | Lỗi upstream/timeout được biểu diễn thành HTTP status |
+| `:status=200` + full body | Yes | Successful response |
+| `:status=304`, no body | Yes | Cache revalidation semantics |
+| `:status=404` | Yes | Resource not found / hidden per policy |
+| `:status=429` | Yes | Rate limiting |
+| HTTP/2 `RST_STREAM` from framing error | Not necessarily | Stream error/abort; may lack HTTP response |
+| HPACK decode error | Not necessarily | HTTP/2 compression/protocol issue |
+| QPACK decompression failure | Not necessarily | HTTP/3/QPACK protocol issue |
+| QPACK stream temporarily blocked | Indeterminate yet | Waiting for table state |
+| QUIC connection error | Not necessarily | Transport/HTTP3-level issue |
+| DNS/TLS failure | No | Prior to receiving HTTP response |
+| Gateway `502`/`504` | Yes if gateway sent response | Upstream error/timeout expressed as HTTP status |
 
-Một status `200` được nhận trước khi DATA body bị reset **không bảo đảm** response body hoàn chỉnh. Không cần tìm một lỗi “HTTP status 0” chuẩn khi transport thất bại; nếu SDK dùng 0, đó là quy ước riêng.
+Receiving status `200` before a DATA body resets **does not guarantee** a complete response body. Do not look for a standard "HTTP status 0" when transport fails; if an SDK uses 0, it is a private convention.
 
-### 19.4. Vì sao lỗi nén có thể ảnh hưởng nhiều request?
+### 19.4. Why Can a Compression Error Affect Multiple Requests?
 
-HPACK và QPACK dynamic table đều có **trạng thái dùng chung trong một chiều connection**. Nếu trạng thái nén không còn nhất quán, lỗi có thể ảnh hưởng nhiều field sections. Điều này khác với lỗi business handler chỉ trả `404` cho một product ID.
+Both HPACK and QPACK dynamic tables maintain **shared state within a connection direction**. If compression state falls out of sync, the error can affect multiple field sections. That differs from a business handler simply returning `404` for one product ID.
 
-Do đó cần metrics:
+Metrics are therefore valuable:
 
-- Số lỗi HPACK/QPACK decoder.
-- Số blocked streams/giới hạn QPACK.
-- Số connection closures/GOAWAY/retries.
-- Kích thước field sections đã giải mã và table capacity.
-- Protocol distribution theo từng chặng.
-- HTTP status distribution tách khỏi transport/protocol errors.
+- HPACK/QPACK decoder error counts.
+- QPACK blocked stream counts and limit hits.
+- Connection closures/GOAWAY/retries.
+- Decoded field section sizes and table capacities.
+- Protocol distribution per hop.
+- HTTP status distribution separated from transport/protocol errors.
 
-## 20. Request–response thật: cache, redirect và content negotiation
+## 20. Real Request–Response: Caching, Redirects, and Content Negotiation
 
-HPACK/QPACK không đổi **ngữ nghĩa HTTP**. Cùng một trường có thể được nén khác nhau trên các chặng, nhưng origin/gateway vẫn phải hiểu request như nhau.
+HPACK/QPACK do not alter **HTTP semantics**. The same field may be compressed differently across hops, yet origin/gateway must understand the exact same request.
 
-### 20.1. Conditional GET và ETag
+### 20.1. Conditional GET and ETag
 
-Lần đầu client nhận response:
+First, the client receives:
 
 ```http
 HTTP/1.1 200 OK
@@ -866,10 +866,10 @@ Vary: Accept-Language
 {"id":42}
 ```
 
-Lượt sau cache có thể gửi:
+Next time, a cache may send:
 
 ```text
-HTTP/2 hoặc HTTP/3 request field section (đã giải mã):
+Decoded HTTP/2 or HTTP/3 request field section:
   :method       GET
   :scheme       https
   :authority    api.example.test
@@ -877,17 +877,17 @@ HTTP/2 hoặc HTTP/3 request field section (đã giải mã):
   if-none-match "product42-v7"
 ```
 
-Origin có thể trả:
+Origin may respond:
 
 ```text
 Response field section:
   :status 304
   etag    "product42-v7"
 
-Không có response body.
+No response body.
 ```
 
-`ETag`/`If-None-Match` có ý nghĩa validator cho **representation**. HPACK/QPACK có thể nén tên/giá trị các field ấy nhưng **không tự biến chúng thành cache entries**.
+`ETag`/`If-None-Match` act as validators for a **representation**. HPACK/QPACK may compress those field names/values, yet **never turn them into cache entries**.
 
 ```mermaid
 sequenceDiagram
@@ -895,18 +895,18 @@ sequenceDiagram
     participant E as CDN Cache
     participant O as Origin
 
-    C->>E: GET /v1/products/42 (có thể h3 + QPACK)
-    Note over E: Bản cache stale, ETag còn lưu
-    E->>O: Conditional GET If-None-Match (h2 + HPACK hoặc h1)
-    O-->>E: 304 Not Modified (không body)
-    E-->>C: 200 OK + body đã lưu
+    C->>E: GET /v1/products/42 (possibly h3 + QPACK)
+    Note over E: Cached copy stale, ETag retained
+    E->>O: Conditional GET If-None-Match (h2 + HPACK or h1)
+    O-->>E: 304 Not Modified (no body)
+    E-->>C: 200 OK + stored body
 ```
 
-Client trong sơ đồ **không gửi precondition**, nên CDN có thể trả `200` với body cache sau khi revalidation. Nếu chính client gửi conditional GET, nó cũng có thể nhận `304` theo semantics.
+The client in this diagram **sent no precondition**, so the CDN can return `200` with the cached body after revalidation. If the client itself sends conditional GET, it may also receive `304` per semantics.
 
-### 20.2. Content negotiation và Vary
+### 20.2. Content Negotiation and Vary
 
-Hai request:
+Two requests:
 
 ```text
 Stream A:
@@ -922,35 +922,35 @@ Stream B:
   accept-language = en
 ```
 
-Dù dùng chung HTTP/2/3 connection và nén header fields, **hai requests có thể nhận hai representations khác nhau**. Server dùng `content-type` và `content-language` phù hợp; cache dùng `Vary` để phân biệt các request fields ảnh hưởng lựa chọn.
+Even sharing an HTTP/2/3 connection and header compression, **the two requests can receive two different representations**. The server uses appropriate `content-type` and `content-language`; caches use `Vary` to distinguish request fields affecting selection.
 
-Không có một “`Accept` chung của connection” chỉ vì static/dynamic table có entry `accept=application/json`.
+There is no "connection-wide `Accept`" merely because the static/dynamic table contains an `accept=application/json` entry.
 
-### 20.3. Redirect
+### 20.3. Redirects
 
-Một HTTP/3 response có thể chứa:
+An HTTP/3 response can contain:
 
 ```text
 :status   = 308
 location  = /v2/products/42
 ```
 
-Client nếu theo redirect sẽ tạo **HTTP request mới**, có thể trên một QUIC stream mới của cùng connection nếu đích và policy phù hợp. `307`/`308` yêu cầu giữ method/body khi tự theo; `303` thường dẫn đến GET trừ HEAD. `301`/`302` có hành vi tương thích lịch sử đối với một số POST. Cần kiểm soát credential khi redirect sang host khác.
+If the client follows the redirect, it creates a **new HTTP request**, possibly on a new QUIC stream of the same connection if destination and policy permit. `307`/`308` require preserving method/body when auto-following; `303` typically transitions to GET except HEAD. `301`/`302` have historical behaviors for some POSTs. Control credentials when redirecting to a different host.
 
-HPACK/QPACK chỉ nén metadata như `location`, **không thực hiện redirect thay client**.
+HPACK/QPACK only compress metadata like `location`; they **do not execute redirects on behalf of the client**.
 
-### 20.4. Status và content coding
+### 20.4. Status and Content Coding
 
-`Content-Encoding: gzip` có thể áp dụng cho JSON/HTML ở HTTP/1.1, HTTP/2 hoặc HTTP/3. `Accept-Encoding` giúp client thương lượng content coding. Trong khi đó:
+`Content-Encoding: gzip` can apply to JSON/HTML in HTTP/1.1, HTTP/2, or HTTP/3. `Accept-Encoding` lets clients negotiate content coding. Meanwhile:
 
-- HPACK/QPACK: **nén HTTP field section**.
-- gzip/br: **nén representation body**.
-- HTTPS/TLS/QUIC security: **bảo mật truyền tải**.
+- HPACK/QPACK: **compress HTTP field sections**.
+- gzip/br: **compress representation bodies**.
+- HTTPS/TLS/QUIC security: **transport security**.
 - ETag/Vary/Cache-Control: **HTTP caching semantics**.
 
-## 21. Minh họa proxy chuyển QPACK sang HPACK
+## 21. Illustrating a Proxy Converting QPACK to HPACK
 
-Giả sử browser gọi một REST API qua CDN:
+Suppose a browser calls a REST API through a CDN:
 
 ```mermaid
 sequenceDiagram
@@ -973,23 +973,23 @@ sequenceDiagram
     E-->>B: HTTP/3 :status=200 + DATA (QPACK for fields)
 ```
 
-Trong sơ đồ này:
+In this diagram:
 
-1. Browser và CDN có **QPACK contexts riêng cho chặng**.
-2. CDN và gateway có **HPACK contexts riêng cho chặng**.
-3. Gateway ↔ Java origin dùng HTTP/1.1, không có HPACK/QPACK wire compression.
-4. `:method`/`:authority`/`:path` và `:status` được **map sang biểu diễn phù hợp**; HTTP semantics còn nguyên khi không rewrite.
-5. Connection-specific fields HTTP/1.x như `Connection`/`Transfer-Encoding: chunked` phải xử lý theo từng chặng, **không copy nguyên vào HTTP/2/3**.
-6. Gateway/edge có thể tự tạo `401`/`429`/`502`/`504` khi cần, vì vậy status browser thấy không luôn do origin tạo.
-7. CDN có thể trả **cache HIT**, lúc đó có thể không có mũi tên nào tới gateway/origin cho lượt request ấy.
+1. Browser and CDN have **per-hop QPACK contexts**.
+2. CDN and gateway have **per-hop HPACK contexts**.
+3. Gateway ↔ Java origin uses HTTP/1.1, with no HPACK/QPACK wire compression.
+4. `:method`/`:authority`/`:path` and `:status` are **mapped into each hop's representation**; HTTP semantics remain intact unless rewritten.
+5. HTTP/1.x connection-specific fields like `Connection`/`Transfer-Encoding: chunked` must be handled per hop and **never copied verbatim into HTTP/2/3**.
+6. Gateway/edge can generate `401`/`429`/`502`/`504` when needed, so the status the browser sees does not always come from the origin.
+7. The CDN can serve a **cache HIT**, in which case no arrows go to gateway/origin for that request.
 
-**Dynamic table không vượt qua ranh giới proxy**. Một giá trị field có thể được HPACK-indexed trên chặng E→G và QPACK-literal trên chặng B→E mà vẫn mang cùng semantics.
+**Dynamic tables do not cross proxy boundaries.** A field value can be HPACK-indexed on hop E→G and QPACK-literal on hop B→E while preserving identical semantics.
 
-## 22. Ví dụ Java 17: header fields và HTTP version quan sát được
+## 22. Java 17 Example: Header Fields and Observable HTTP Version
 
-Java `java.net.http.HttpClient` của JDK 17 hỗ trợ HTTP/1.1/HTTP/2, **không cung cấp HTTP/3 trong API chuẩn của ví dụ này**. App tạo URI, method và regular header fields; HTTP stack lo HPACK, pseudo-headers, frames và connection pool.
+JDK 17's `java.net.http.HttpClient` supports HTTP/1.1/HTTP/2 and **does not offer HTTP/3 in the standard API shown here**. Apps provide URI, method, and regular header fields; the HTTP stack handles HPACK, pseudo-headers, frames, and the connection pool.
 
-### 22.1. Yêu cầu HTTP/2 và đọc response
+### 22.1. Requesting HTTP/2 and Reading the Response
 
 ```java
 import java.io.IOException;
@@ -1034,17 +1034,17 @@ public final class Http2HeaderCompressionDemo {
 }
 ```
 
-Điểm rút ra:
+Takeaways:
 
-1. `Version.HTTP_2` là version mong muốn/ưu tiên, **không chắc chắn server chọn h2**; hãy xem `response.version()`.
-2. `Accept` và `Accept-Language` là **regular HTTP fields**; thư viện mã hóa chúng bằng HPACK khi thực tế dùng h2.
-3. `response.statusCode()` đọc **HTTP status**, không phải HPACK index hoặc frame error code.
-4. `BodyHandlers.ofString()` nhận body thành chuỗi, **không phải HPACK decoder API**.
-5. `Redirect.NEVER` giúp thấy `3xx` đầu tiên thay vì tự động theo redirect.
-6. `api.example.test` là host minh họa; muốn chạy phải đổi sang endpoint HTTPS thực được phép thử.
-7. Response `200` không nói rằng HPACK đạt compression ratio bao nhiêu. Java API chuẩn không trực tiếp trả raw header-block bytes/indexing decisions cho ứng dụng.
+1. `Version.HTTP_2` is the desired/preferred version, **not a guarantee the server chooses h2**; inspect `response.version()`.
+2. `Accept` and `Accept-Language` are **regular HTTP fields**; the library encodes them via HPACK when h2 is actually used.
+3. `response.statusCode()` reads the **HTTP status**, not an HPACK index or frame error code.
+4. `BodyHandlers.ofString()` reads the body as a string, **not an HPACK decoder API**.
+5. `Redirect.NEVER` shows the initial `3xx` instead of auto-following redirects.
+6. `api.example.test` is an illustrative host; to run it, change to an actual HTTPS endpoint you are permitted to test.
+7. A `200` response does not reveal what compression ratio HPACK achieved. The standard Java API does not expose raw header-block bytes or indexing decisions directly to applications.
 
-### 22.2. Nhiều requests và khả năng dùng dynamic table
+### 22.2. Multiple Requests and Potential Dynamic Table Use
 
 ```java
 import java.net.URI;
@@ -1094,25 +1094,25 @@ public final class RepeatedHttp2HeadersDemo {
 }
 ```
 
-**Điều ví dụ này minh họa được:** một HTTP client object có thể quản lý connection reuse và nhiều HTTP/2 requests có header fields lặp lại.
+**What this example demonstrates:** a single HTTP client object can manage connection reuse and multiple HTTP/2 requests carrying repeated header fields.
 
-**Điều chưa thể kết luận:** cả ba requests chắc chắn dùng **cùng TCP connection**, dynamic table chắc chắn chứa `accept-language=vi`, hoặc header bytes của request thứ hai chắc chắn nhỏ hơn request đầu. Những điều đó thuộc **quyết định encoder, pool, negotiated version, server settings và trace thực tế**.
+**What cannot be concluded:** that all three requests strictly shared **one TCP connection**, that the dynamic table definitely stored `accept-language=vi`, or that the second request's header bytes were smaller than the first's. Those depend on **encoder choices, pooling, negotiated version, server settings, and actual traces**.
 
-### 22.3. Không tự gán HPACK/QPACK index qua regular API
+### 22.3. Never Manually Assign HPACK/QPACK Indices via Regular APIs
 
-Không làm:
+Do not do this:
 
 ```java
-// Sai về ý tưởng: ứng dụng không đặt compression index bằng HTTP header.
+// Conceptually wrong: apps do not set compression indices via HTTP headers.
 HttpRequest.newBuilder()
     .uri(URI.create("https://api.example.test/v1/products/42"))
     .header("HPACK-Index", "7")
     .GET();
 ```
 
-Header custom tên `HPACK-Index` (nếu được thư viện cho phép) chỉ là **regular HTTP metadata** không có tác dụng điều khiển HPACK decoder. Không dùng custom `:method` hoặc `:status`; pseudo-headers và compression format do HTTP stack quản lý.
+A custom header named `HPACK-Index` (if accepted by the library) is merely **regular HTTP metadata** with no effect on the HPACK decoder. Never inject custom `:method` or `:status`; pseudo-headers and compression formats are managed by the HTTP stack.
 
-### 22.4. Spring controller không cần biết index
+### 22.4. Spring Controllers Need Not Know Indices
 
 ```java
 import java.util.Map;
@@ -1129,40 +1129,40 @@ class ProductController {
 }
 ```
 
-HTTP/2-capable server runtime giải mã HPACK trước khi controller thấy request; HTTP/3-capable edge/runtime giải mã QPACK theo chặng. Controller làm việc với **method, path, headers và body đã được HTTP stack chuẩn hóa**, không trực tiếp tìm bảng dynamic entry.
+An HTTP/2-capable server runtime decodes HPACK before the controller sees the request; an HTTP/3-capable edge/runtime decodes QPACK per hop. The controller works with **method, path, headers, and body already normalized by the HTTP stack**, without ever looking up dynamic table entries directly.
 
-## 23. Thực hành curl: phân biệt HTTP/2 và HTTP/3
+## 23. Practice with curl: Distinguishing HTTP/2 and HTTP/3
 
-### 23.1. Kiểm tra curl build
+### 23.1. Check Your curl Build
 
 ```bash
 curl --version
 ```
 
-Xem tính năng **HTTP2** và **HTTP3**/QUIC nếu có. Một số binary không được build hỗ trợ HTTP/3; lỗi khi chạy `--http3` có thể là **giới hạn của binary**, không phải server không hỗ trợ.
+Check for **HTTP2** and **HTTP3**/QUIC features if available. Some binaries are not built with HTTP/3 support; an error when passing `--http3` can be a **binary limitation**, not lack of server support.
 
-### 23.2. Quan sát version thật
+### 23.2. Observing Actual Version
 
 ```bash
-# Thay endpoint minh họa bằng URL HTTPS thật, được phép kiểm thử.
+# Replace illustrative endpoint with a real HTTPS URL you are permitted to test.
 curl --verbose --http1.1 \
   'https://api.example.test/v1/products/42'
 
 curl --verbose --http2 \
   'https://api.example.test/v1/products/42'
 
-# Chỉ chạy nếu curl có hỗ trợ HTTP/3/QUIC:
+# Run only if curl supports HTTP/3/QUIC:
 curl --verbose --http3 \
   'https://api.example.test/v1/products/42'
 
-# Chế độ ép HTTP/3 (nếu bản curl hỗ trợ):
+# Force HTTP/3 mode (if your curl build supports it):
 curl --verbose --http3-only \
   'https://api.example.test/v1/products/42'
 ```
 
-**`--http3` và `--http3-only` không tương đương**: chế độ cho phép fallback và chế độ chỉ HTTP/3 có hành vi khác tùy công cụ. Nếu mạng chặn UDP/QUIC, HTTP/3 có thể không thiết lập được dù HTTPS/TCP tới server vẫn thành công.
+**`--http3` and `--http3-only` are not equivalent**: fallback-permitting mode and HTTP/3-only mode behave differently depending on the tool. If the network blocks UDP/QUIC, HTTP/3 can fail to establish even while HTTPS/TCP to the same server succeeds.
 
-Một cách in version/status:
+A way to print version/status:
 
 ```bash
 curl --silent --show-error --output /dev/null \
@@ -1170,11 +1170,11 @@ curl --silent --show-error --output /dev/null \
   --http2 'https://api.example.test/v1/products/42'
 ```
 
-Đây là **HTTP version của chặng curl kết nối tới endpoint**, không phải các chặng proxy → origin.
+This is the **HTTP version of the hop curl connects to**, not proxy → origin hops.
 
-### 23.3. Log hiển thị headers đã giải mã, không phải raw HPACK/QPACK
+### 23.3. Logs Show Decoded Headers, Not Raw HPACK/QPACK
 
-Với HTTP/2/3, verbose output có thể hiển thị:
+With HTTP/2/3, verbose output may show:
 
 ```text
 :method: GET
@@ -1184,30 +1184,30 @@ Với HTTP/2/3, verbose output có thể hiển thị:
 accept: application/json
 ```
 
-Đây là **dạng trình bày đã diễn giải** để con người đọc. Không phải các dòng văn bản này được gửi nguyên xi qua TCP/UDP. Muốn đo chính xác số byte header block, entries và blocking, cần tooling HTTP/2/HTTP/3 frame/encoder-level đủ tin cậy trong môi trường cho phép, không suy từ số ký tự của verbose text.
+This is an **interpreted human-readable view**. These text lines are not sent verbatim over TCP/UDP. To measure exact header-block byte counts, entries, and blocking, use proper HTTP/2/HTTP/3 frame/encoder-level tooling in an authorized environment rather than counting characters in verbose text.
 
-### 23.4. Quan sát cache và content coding độc lập
+### 23.4. Observing Caching and Content Coding Independently
 
 ```bash
-# Quan sát conditional request ở tầng HTTP semantics:
+# Observe conditional request at the HTTP semantics layer:
 curl --include --http2 \
   --header 'If-None-Match: "product42-v7"' \
   'https://api.example.test/v1/products/42'
 
-# Content coding response khác header compression:
+# Response content coding differs from header compression:
 curl --include --compressed --http2 \
   'https://api.example.test/v1/products/42'
 ```
 
-`--compressed` liên quan khả năng nén/decode **response representation**, **không bật HPACK** (nếu HTTP/2 được dùng, HPACK thuộc framing protocol). Không suy từ `Content-Encoding: gzip` rằng QPACK đang dùng dynamic table.
+`--compressed` controls compressing/decoding the **response representation**, **not enabling HPACK** (when HTTP/2 is used, HPACK belongs to protocol framing). Never conclude from `Content-Encoding: gzip` that QPACK is using a dynamic table.
 
-### 23.5. Giữ an toàn trong debug
+### 23.5. Keep Debugging Safe
 
-`curl --verbose`/trace có thể in `Authorization`, cookies, URL query hoặc thông tin cá nhân. Không chia sẻ raw logs chứa secret. Nếu làm lab so sánh bytes/headers, dùng dữ liệu giả và endpoint bạn sở hữu/được phép kiểm thử.
+`curl --verbose`/traces can print `Authorization`, cookies, URL queries, or personal info. Never share raw logs containing secrets. When running labs comparing bytes/headers, use dummy data and endpoints you own or have permission to test.
 
-## 24. Tình huống tổng hợp: header compression, cache và lỗi
+## 24. Combined Scenario: Header Compression, Caching, and Errors
 
-Xét tình huống browser gọi API giỏ hàng qua HTTP/3 tới CDN, CDN chuyển HTTP/2 tới gateway:
+Consider a scenario where a browser calls a cart API over HTTP/3 to a CDN, and the CDN forwards HTTP/2 to a gateway:
 
 ```mermaid
 sequenceDiagram
@@ -1217,7 +1217,7 @@ sequenceDiagram
     participant O as Order Origin
 
     B->>E: GET /v1/cart (QPACK HEADERS)
-    Note over E: QPACK decode + kiểm tra cache policy
+    Note over E: QPACK decode + check cache policy
     E->>G: GET /v1/cart (HPACK HEADERS)
     G->>O: GET /v1/cart (upstream HTTP)
     O-->>G: 200 JSON, Cache-Control: private
@@ -1225,158 +1225,158 @@ sequenceDiagram
     E-->>B: 200 JSON (h3, QPACK fields)
 ```
 
-Những câu hỏi cần trả lời:
+Questions to answer:
 
-1. `Cache-Control: private` liên quan gì? Nó **hạn chế shared cache** lưu response, không liên quan capacity QPACK dynamic table.
-2. Nếu request tiếp theo của user B dùng cùng QUIC connection, có cần gửi lại `:authority` nguyên text không? **Không nhất thiết**; QPACK encoder chọn encoding phù hợp.
-3. Nếu QPACK dynamic entry chưa đến CDN decoder, chuyện gì xảy ra? **Header field section có thể bị blocked** trong giới hạn QPACK, chưa phải HTTP `504`.
-4. Nếu gateway trả `401` vì token không hợp lệ, HPACK có làm token thành hợp lệ không? **Không**.
-5. Nếu origin đã commit thao tác ghi rồi response thất lạc, QPACK có tạo exactly-once không? **Không**; cần idempotency.
-6. Nếu CDN nhận h3, origin có biết QPACK của browser không? **Không**, trừ khi hệ thống chủ động cung cấp thông tin observability; protocol/nén là theo chặng.
+1. What does `Cache-Control: private` govern? It **restricts shared caches** from storing the response, unrelated to QPACK dynamic table capacity.
+2. If user B's next request uses the same QUIC connection, must `:authority` be sent as full text again? **Not necessarily**; the QPACK encoder chooses an appropriate encoding.
+3. If a QPACK dynamic entry has not yet reached the CDN decoder, what happens? **The header field section may be blocked** within QPACK limits, not yet HTTP `504`.
+4. If the gateway returns `401` for an invalid token, does HPACK make the token valid? **No**.
+5. If the origin commits a write operation and the response is lost, does QPACK ensure exactly-once? **No**; idempotency is required.
+6. If the CDN receives h3, does the origin know the browser's QPACK state? **No**, unless the system explicitly passes observability metadata; protocol/compression are per hop.
 
-## 25. Checklist chẩn đoán HPACK/QPACK trong thực tế
+## 25. Practical HPACK/QPACK Diagnostic Checklist
 
-1. **Protocol per hop:** client ↔ CDN là h2/h3? CDN ↔ gateway, gateway ↔ origin dùng gì?
-2. **Negotiated version:** xác minh thực tế bằng log/DevTools/`curl`, không suy từ cờ cấu hình.
-3. **Kích thước encoded header:** đo bằng tooling phù hợp, phân biệt với **decoded header list size**.
-4. **HPACK state:** dynamic table size, SETTINGS_HEADER_TABLE_SIZE, decoder errors và thời điểm connection reset.
-5. **QPACK settings:** `SETTINGS_QPACK_MAX_TABLE_CAPACITY` và `SETTINGS_QPACK_BLOCKED_STREAMS`.
-6. **QPACK blocked streams:** có field section chờ encoder inserts không? Chờ bao lâu và vì sao?
-7. **Encoder/decoder stream health:** có instructions/ACK phù hợp, lỗi stream hay connection?
-8. **Sensitive fields:** authorization/cookies có được xử lý với chính sách không index phù hợp không?
-9. **Pseudo-header validity:** `:method`/`:scheme`/`:authority`/`:path`/`:status` đúng ngữ cảnh và thứ tự không?
-10. **Hop-by-hop conversion:** proxy có loại `Connection`/`Transfer-Encoding` khi sang h2/h3 không?
-11. **Flow control vs compression:** HTTP/2 WINDOW_UPDATE hoặc QUIC congestion có làm body đứng không?
-12. **Status vs error:** client có thật sự nhận `:status` hay chỉ stream/connection error?
-13. **Cache/revalidation:** request tới origin thật hay CDN trả HIT/`304`?
-14. **Redirect/content negotiation:** `Location`, `Accept`, `Vary` có đúng semantics không?
-15. **Retry/idempotency:** POST/PATCH có side effect chưa; có được phép retry sau mất response không?
-16. **Security:** logs/trace có lộ credential, token, dữ liệu cá nhân hoặc nội dung nhạy cảm không?
-17. **Impact metrics:** latency p50/p95/p99, request success, header bytes, CPU/memory decoder và tỷ lệ fallback.
-18. **Giới hạn tài nguyên:** kiểm tra max header list size, số fields, table capacity và QPACK blocked-stream budget.
+1. **Protocol per hop:** is client ↔ CDN h2/h3? What do CDN ↔ gateway and gateway ↔ origin use?
+2. **Negotiated version:** verify actually via logs/DevTools/`curl`, never infer from config flags.
+3. **Encoded header size:** measure with proper tooling, distinct from **decoded header list size**.
+4. **HPACK state:** dynamic table size, SETTINGS_HEADER_TABLE_SIZE, decoder errors, and connection reset timing.
+5. **QPACK settings:** `SETTINGS_QPACK_MAX_TABLE_CAPACITY` and `SETTINGS_QPACK_BLOCKED_STREAMS`.
+6. **QPACK blocked streams:** are field sections waiting on encoder inserts? For how long and why?
+7. **Encoder/decoder stream health:** proper instructions/ACKs, or stream/connection errors?
+8. **Sensitive fields:** are authorization/cookies handled with safe no-index policies?
+9. **Pseudo-header validity:** are `:method`/`:scheme`/`:authority`/`:path`/`:status` valid in context and order?
+10. **Hop-by-hop conversion:** did the proxy strip `Connection`/`Transfer-Encoding` when moving to h2/h3?
+11. **Flow control vs compression:** are HTTP/2 WINDOW_UPDATE or QUIC congestion stalling the body?
+12. **Status vs error:** did the client actually receive `:status` or only a stream/connection error?
+13. **Cache/revalidation:** did the request reach the origin or did the CDN serve a HIT/`304`?
+14. **Redirects/content negotiation:** are `Location`, `Accept`, and `Vary` semantically right?
+15. **Retries/idempotency:** did POST/PATCH cause side effects; is retrying safe after a lost response?
+16. **Security:** do logs/traces leak credentials, tokens, personal data, or sensitive payloads?
+17. **Impact metrics:** p50/p95/p99 latency, success rate, header bytes, decoder CPU/memory, and fallback rate.
+18. **Resource limits:** inspect max header list size, field count, table capacity, and QPACK blocked-stream budget.
 
-### 25.1. Khi nào nên nghi ngờ nén header là nguyên nhân?
+### 25.1. When Should Header Compression Be Suspected as the Cause?
 
-| Hiện tượng | Nghi vấn phù hợp | Không nên kết luận vội |
+| Symptom | Reasonable Hypothesis | Do Not Jump to Conclusions |
 | --- | --- | --- |
-| HTTP/3 HEADERS đến nhưng request vào handler muộn | QPACK decoder blocked waiting for insert | “Database chắc chắn chậm” |
-| Bản HTTP/2 có lỗi compression sau proxy deploy | HPACK state/codec/SETTINGS mismatch | “Client gửi JSON sai” |
-| QPACK connection error và nhiều streams fail | Encoder/decoder stream instruction/state issue | “Mọi endpoint trả HTTP 500” |
-| Header bytes lớn dù nhiều requests | Encoder chọn literals, ít fields lặp, capacity nhỏ | “HPACK/QPACK không hoạt động” |
-| Nhiều HEADERS refs nhưng table size nhỏ | Eviction/trashing, header variability | “Càng tăng table size càng nhanh chắc chắn” |
-| Server trả `431` | Decoded header list quá lớn theo policy | “Nén thất bại vì `431`” |
-| Có HTTP `504` | Gateway/upstream timeout | “Đây là lỗi QPACK theo định nghĩa” |
-| Client thấy `200` và body thiếu | Stream/transport reset hoặc truncated transfer | “Nén header thiếu nên body thiếu” |
+| HTTP/3 HEADERS arrive yet request enters handler late | QPACK decoder blocked waiting for insert | "Database is definitely slow" |
+| HTTP/2 hits compression errors after proxy deploy | HPACK state/codec/SETTINGS mismatch | "Client sent invalid JSON" |
+| QPACK connection error fails many streams | Encoder/decoder stream instruction/state issue | "Every endpoint returned HTTP 500" |
+| Large header bytes despite many requests | Encoder chose literals, few repeated fields, tiny capacity | "HPACK/QPACK isn't working" |
+| Many HEADERS refs yet small table size | Eviction/thrashing, header variability | "Increasing table size definitely makes it faster" |
+| Server returns `431` | Decoded header list too large per policy | "Compression failed because of `431`" |
+| HTTP `504` observed | Gateway/upstream timeout | "This is a QPACK error by definition" |
+| Client sees `200` and truncated body | Stream/transport reset or truncated transfer | "Missing header compression caused missing body" |
 
-## 26. Các nhầm lẫn phổ biến
+## 26. Common Misconceptions
 
-- **“HPACK và QPACK nén JSON body.”** Sai. Chúng nén header field sections; `Content-Encoding` xử lý body coding.
-- **“Có HPACK là có HTTP cache.”** Sai. Dynamic table giúp nén metadata, không lưu representation.
-- **“HPACK dùng trong HTTP/3.”** Sai. HTTP/3 dùng QPACK.
-- **“QPACK chỉ là đổi tên HPACK, bytes tương thích.”** Sai. State synchronization và wire format khác.
-- **“QPACK không có dynamic table.”** Sai. Có, nhưng phụ thuộc capacity/settings/feedback.
-- **“HPACK dynamic table là một bảng global của cả ứng dụng.”** Sai. Nó thuộc connection/hướng nén.
-- **“Client và server dùng một bảng động chung cho cả hai hướng.”** Sai. Có contexts riêng cho mỗi chiều.
-- **“Đổi HTTP method từ GET sang POST làm compression tự đảm bảo idempotent.”** Sai. Nghiệp vụ/method semantics không đổi.
-- **“Mọi header phải được index vào dynamic table.”** Không. Encoder có thể dùng static/literal/never-indexed.
-- **“Huffman của HPACK giống `gzip` response.”** Sai. Huffman là cách mã hóa chuỗi field.
-- **“HPACK/QPACK đã mã hóa secret nên không cần TLS.”** Sai. Compression không thay encryption.
-- **“Never indexed bảo đảm hết mọi compression side channel.”** Sai. Chỉ là một biện pháp phù hợp với mối đe dọa.
-- **“Một header block đã nén nhỏ thì decoder không thể tốn RAM.”** Sai. Decoded field list vẫn có thể lớn.
-- **“QPACK encoder stream là HTTP request stream.”** Sai. Đây là QUIC unidirectional stream chuyên dụng.
-- **“QPACK decoder stream chứa JSON response.”** Sai. Nó chứa feedback về field sections/table state.
-- **“Required Insert Count là số HTTP requests đã gửi.”** Sai. Nó liên quan dynamic table insert state.
-- **“Base là base URL.”** Sai. Base là mốc tham chiếu dynamic table indexes.
-- **“QPACK blocked stream nghĩa là HTTP 504.”** Sai. Nó có thể chỉ đang đợi inserts.
-- **“QPACK có thể tạo số blocked streams vô hạn.”** Sai. SETTINGS_QPACK_BLOCKED_STREAMS giới hạn.
-- **“QPACK static table giống hệt HPACK static table.”** Sai. Hai bảng khác, indexes không hoán đổi.
-- **“HTTP/3 HEADERS cần CONTINUATION frames của HTTP/2.”** Sai. Framing khác nhau.
-- **“HTTP/2/3 cho phép `Transfer-Encoding: chunked` như regular field.”** Sai. Body framing dùng DATA/stream rules.
-- **“HTTP/2 có multiplexing nên TCP packet loss không ảnh hưởng streams khác.”** Sai. TCP-level HOL vẫn có thể xảy ra.
-- **“HTTP/3 giải quyết mọi head-of-line blocking.”** Sai. QPACK references có thể tạo chờ ở tầng header decode, congestion/flow control vẫn tồn tại.
-- **“`RST_STREAM` có nghĩa đã nhận HTTP status 500.”** Sai. Có thể chỉ có protocol/stream error.
-- **“CDN h3 nghĩa là origin cũng dùng QPACK.”** Sai. Proxy có thể chuyển h3 → h2 → h1.
-- **“ETag là dynamic table index.”** Sai. ETag là HTTP representation validator.
-- **“Vary không quan trọng vì HPACK đã biết accept-language.”** Sai. Vary điều khiển cache key, không phải compression.
-- **“Retry POST sau mất kết nối luôn an toàn nếu HTTP/3.”** Sai. Cần idempotency contract và đối soát.
+- **"HPACK and QPACK compress JSON bodies."** False. They compress header field sections; `Content-Encoding` handles body coding.
+- **"Having HPACK means having an HTTP cache."** False. The dynamic table compresses metadata; it does not store representations.
+- **"HPACK is used in HTTP/3."** False. HTTP/3 uses QPACK.
+- **"QPACK is just a renamed HPACK with compatible bytes."** False. State synchronization and wire formats differ.
+- **"QPACK has no dynamic table."** False. It does, subject to capacity/settings/feedback.
+- **"The HPACK dynamic table is one global table for the whole app."** False. It belongs to a connection/compression direction.
+- **"Client and server share one dynamic table for both directions."** False. Each direction has its own context.
+- **"Changing HTTP method from GET to POST makes compression ensure idempotency."** False. Business/method semantics do not change.
+- **"Every header must be indexed in the dynamic table."** No. Encoders may choose static/literal/never-indexed.
+- **"HPACK Huffman coding is the same as `gzip` responses."** False. Huffman encodes field strings.
+- **"HPACK/QPACK encrypt secrets so TLS is unneeded."** False. Compression does not replace encryption.
+- **"Never-indexed eliminates all compression side channels."** False. It is one threat-dependent mitigation.
+- **"A small compressed header block cannot use much decoder RAM."** False. The decoded field list can still be huge.
+- **"The QPACK encoder stream is an HTTP request stream."** False. It is a dedicated unidirectional QUIC stream.
+- **"The QPACK decoder stream carries JSON responses."** False. It carries feedback on field sections/table state.
+- **"Required Insert Count is the number of HTTP requests sent."** False. It relates to dynamic table insert state.
+- **"Base is the base URL."** False. Base is the reference anchor for dynamic table indices.
+- **"A QPACK blocked stream means HTTP 504."** False. It may simply be waiting for inserts.
+- **"QPACK can create unlimited blocked streams."** False. SETTINGS_QPACK_BLOCKED_STREAMS bounds them.
+- **"QPACK's static table is identical to HPACK's static table."** False. Two distinct tables; indices are not interchangeable.
+- **"HTTP/3 HEADERS needs HTTP/2 CONTINUATION frames."** False. Framing differs.
+- **"HTTP/2/3 permit `Transfer-Encoding: chunked` as a regular field."** False. Body framing uses DATA/stream rules.
+- **"HTTP/2 has multiplexing so TCP packet loss doesn't affect other streams."** False. TCP-level HOL can still occur.
+- **"HTTP/3 eliminates all head-of-line blocking."** False. QPACK references can induce waiting at header decode, and congestion/flow control still exist.
+- **"`RST_STREAM` means HTTP status 500 was received."** False. There may only be a protocol/stream error.
+- **"CDN h3 means the origin also uses QPACK."** False. Proxies can convert h3 → h2 → h1.
+- **"ETag is a dynamic table index."** False. ETag is an HTTP representation validator.
+- **"Vary doesn't matter because HPACK already knows accept-language."** False. Vary governs cache keys, not compression.
+- **"Retrying POST after a disconnect is always safe on HTTP/3."** False. Idempotency contracts and reconciliation are still needed.
 
-## 27. Bài tập tự kiểm tra
+## 27. Self-Check Exercises
 
-**Tình huống A.** Một HTTP/2 client gửi 50 GET cùng `:authority` và `accept`. HPACK có thể giúp gì? Có bắt buộc phải index cả hai fields vào bảng động không?
+**Scenario A.** An HTTP/2 client sends 50 GETs with the same `:authority` and `accept`. How can HPACK help? Must both fields be indexed into the dynamic table?
 
-**Tình huống B.** Response JSON có `content-encoding: gzip` và HTTP/2 header block dùng HPACK. Cơ chế nào tác động lên body? Cơ chế nào tác động lên headers?
+**Scenario B.** A JSON response has `content-encoding: gzip`, and its HTTP/2 header block uses HPACK. Which mechanism acts on the body? Which acts on the headers?
 
-**Tình huống C.** HPACK encoder gửi một literal field có incremental indexing, rồi header block sau tham chiếu dynamic entry đó. Vì sao decoder có thể khôi phục đúng entry trên cùng HTTP/2 connection?
+**Scenario C.** An HPACK encoder sends a literal field with incremental indexing, and a later header block references that dynamic entry. Why can the decoder recover the exact entry on the same HTTP/2 connection?
 
-**Tình huống D.** Browser mở TCP connection mới tới CDN. Dynamic table HPACK của connection cũ có tự chuyển sang connection mới không?
+**Scenario D.** A browser opens a new TCP connection to a CDN. Does the old connection's HPACK dynamic table automatically transfer to the new connection?
 
-**Tình huống E.** Một field `authorization` chứa token thật. Vì sao không nên index tùy tiện và không nên đưa token vào `curl --verbose` logs?
+**Scenario E.** An `authorization` field carries a real token. Why should it not be indexed arbitrarily, and why should the token never appear in `curl --verbose` logs?
 
-**Tình huống F.** HTTP/3 request HEADERS tham chiếu entry A nhưng decoder chưa nhận QPACK INSERT A. Trạng thái gì xảy ra? Có phải server bắt buộc trả HTTP `504`?
+**Scenario F.** An HTTP/3 request HEADERS frame references entry A, yet the decoder has not received QPACK INSERT A. What state occurs? Must the server return HTTP `504`?
 
-**Tình huống G.** Trong QPACK, dữ liệu nào đi trên encoder stream, dữ liệu nào đi trên decoder stream, và HTTP request body đi ở đâu?
+**Scenario G.** In QPACK, what data travels on the encoder stream, what travels on the decoder stream, and where does the HTTP request body travel?
 
-**Tình huống H.** QPACK `SETTINGS_QPACK_MAX_TABLE_CAPACITY=0` (hoặc setting này không được quảng bá). Client có thể dùng dynamic table không? Có thể vẫn nén bằng static/literal không?
+**Scenario H.** QPACK `SETTINGS_QPACK_MAX_TABLE_CAPACITY=0` (or this setting is unadvertised). Can the client use the dynamic table? Can it still compress using static/literal?
 
-**Tình huống I.** `SETTINGS_QPACK_BLOCKED_STREAMS=0` có nghĩa tất cả HTTP/3 request streams đều bị chặn không?
+**Scenario I.** Does `SETTINGS_QPACK_BLOCKED_STREAMS=0` mean every HTTP/3 request stream is blocked?
 
-**Tình huống J.** Decoder stream gửi Section Acknowledgment. Vì sao encoder quan tâm đến thông tin này?
+**Scenario J.** The decoder stream sends a Section Acknowledgment. Why does the encoder care about this information?
 
-**Tình huống K.** `Required Insert Count` là số request đồng thời hay số insert table entries mà field section cần biết? `Base` có phải URI base không?
+**Scenario K.** Is `Required Insert Count` the number of concurrent requests or the number of table entry inserts a field section must know? Is `Base` a URI base?
 
-**Tình huống L.** Một response bị HTTP/3 stream reset sau khi client thấy `:status=200` và mới nhận nửa body. Kết quả response có hoàn chỉnh không?
+**Scenario L.** A response hits an HTTP/3 stream reset after the client saw `:status=200` and received half the body. Is the response complete?
 
-**Tình huống M.** CDN nhận QPACK HEADERS từ browser, forward request sang gateway bằng HPACK, rồi origin dùng HTTP/1.1. Có một dynamic table chung xuyên ba chặng không?
+**Scenario M.** A CDN receives QPACK HEADERS from a browser, forwards the request to a gateway with HPACK, and the origin uses HTTP/1.1. Is there a shared dynamic table across the three hops?
 
-**Tình huống N.** Cache nhận `304 Not Modified` sau `If-None-Match`. Dynamic table HPACK/QPACK có vai trò gì trong việc quyết định representation còn fresh không?
+**Scenario N.** A cache receives `304 Not Modified` after `If-None-Match`. What role do HPACK/QPACK dynamic tables play in deciding whether the representation is fresh?
 
-**Tình huống O.** Hai requests cùng `:authority` nhưng `accept-language` là `vi` và `en`. Shared cache dùng gì để phân biệt representation?
+**Scenario O.** Two requests share `:authority` yet have `accept-language` set to `vi` and `en`. What does a shared cache use to distinguish representations?
 
-**Tình huống P.** HTTP/2 field section malformed gây compression error trước khi được giải mã. Client có nhất thiết nhận JSON `400 Bad Request` không?
+**Scenario P.** A malformed HTTP/2 field section causes a compression error before decoding finishes. Will the client necessarily receive JSON `400 Bad Request`?
 
-**Tình huống Q.** Java `HttpClient.Version.HTTP_2` được đặt, nhưng `response.version()` hiển thị HTTP_1_1. Có thể kết luận HPACK đang được dùng không?
+**Scenario Q.** Java sets `HttpClient.Version.HTTP_2`, yet `response.version()` shows `HTTP_1_1`. Can we conclude HPACK was used?
 
-**Tình huống R.** Curl chạy `--http3` báo lỗi không hỗ trợ. Có đủ bằng chứng rằng server không hỗ trợ HTTP/3 không? Bước đầu nên xem gì?
+**Scenario R.** Running `curl --http3` reports an unsupported-feature error. Is that sufficient evidence the server lacks HTTP/3 support? What should be checked first?
 
-**Tình huống S.** Một response `308 Permanent Redirect` có `Location`. QPACK có tự tạo request theo redirect không?
+**Scenario S.** A `308 Permanent Redirect` response includes `Location`. Does QPACK automatically issue the redirected request?
 
-**Tình huống T.** Trong HTTP/3, decoder nhận field section đã đủ static references, không có dynamic references. Nó có cần chờ QPACK encoder stream insert mới để giải mã không?
+**Scenario T.** In HTTP/3, a decoder receives a field section containing only static references and no dynamic references. Must it wait for new QPACK encoder stream inserts to decode?
 
-**Tình huống U.** Header list rất lớn nhưng compress tốt nên trên wire chỉ vài trăm byte. Server có cần giới hạn decoded header size không?
+**Scenario U.** A huge header list compresses so well it takes only a few hundred bytes on the wire. Does the server still need to bound decoded header size?
 
-**Tình huống V.** Một app `POST /v1/orders` commit thành công nhưng QUIC connection bị lỗi trước khi response đến client. Có thể retry dựa trên việc dùng QPACK và HTTP/3 không?
+**Scenario V.** An app `POST /v1/orders` commits successfully, yet the QUIC connection fails before the response reaches the client. Can it retry safely solely because QPACK and HTTP/3 are used?
 
-**Tình huống W.** HTTP/2 có thể bị TCP-level HOL; HTTP/3 giảm HOL ở QUIC transport. Vì sao QPACK vẫn cần cơ chế blocked-stream budget?
+**Scenario W.** HTTP/2 can suffer TCP-level HOL; HTTP/3 reduces HOL in QUIC transport. Why does QPACK still need a blocked-stream budget mechanism?
 
-**Tình huống X.** Một HTTP/3 HEADERS frame chứa QPACK field section; developer tự cố thêm field `qpack-index: 5` vào request. Field này có buộc encoder tham chiếu entry 5 không?
+**Scenario X.** An HTTP/3 HEADERS frame holds a QPACK field section; a developer manually adds a `qpack-index: 5` field to the request. Does this field force the encoder to reference entry 5?
 
-### Gợi ý đáp án
+### Suggested Answers
 
-1. **A:** HPACK có thể giảm bytes lặp bằng static/dynamic references. Không bắt buộc index cả hai; encoder chọn cách mã hóa phù hợp.
-2. **B:** `gzip` nén representation/body; HPACK nén header field section.
-3. **C:** Header blocks HPACK được xử lý theo trình tự state trên connection; decoder cập nhật bảng khi giải mã literal indexed, nên tham chiếu sau có thể dùng entry đó.
-4. **D:** Không. Connection/hướng mới có compression context mới.
-5. **E:** Indexing có thể làm secret tham gia trạng thái nén chung và gây side-channel risk. Log verbose có thể lộ token; phải che.
-6. **F:** Field section có thể bị **blocked** chờ insert A trong giới hạn QPACK; không tự tạo HTTP `504`.
-7. **G:** Encoder stream có lệnh cập nhật dynamic table; decoder stream có ACK/cancel/increment; HTTP body đi trên DATA frames của request/response stream.
-8. **H:** Không được dùng dynamic table nếu capacity không được cấp; vẫn có static/literal encoding.
-9. **I:** Không. Nó có nghĩa encoder không được tạo các refs làm blocked streams vượt 0; không phải tất cả streams đều bị block.
-10. **J:** ACK giúp quản lý outstanding dynamic references, table entry lifecycle và khả năng evict/encode tiếp an toàn.
-11. **K:** Required Insert Count liên quan số inserts cần biết; Base là mốc dynamic reference, không phải URI base.
-12. **L:** Không. Đã thấy status không bảo đảm body hoàn chỉnh; stream reset giữa body phải được xử lý.
-13. **M:** Không. Mỗi chặng có compressor/decoder state riêng và có thể mã hóa lại hoàn toàn.
-14. **N:** HPACK/QPACK có thể nén `etag`/`if-none-match` nhưng không xác định freshness; caching semantics và validator quyết định.
-15. **O:** `Vary: Accept-Language` khi lựa chọn representation phụ thuộc field ấy.
-16. **P:** Không. Protocol/compression error có thể xảy ra khi chưa có HTTP response/status.
-17. **Q:** Không. Nếu thực tế là HTTP/1.1, không dùng HPACK framing cho response đó.
-18. **R:** Chưa. Kiểm tra `curl --version` và khả năng HTTP3/QUIC của bản build trước.
-19. **S:** Không. Redirect tạo request mới nếu client chọn theo; QPACK chỉ mã hóa field `location`.
-20. **T:** Không cần chờ dynamic insert để giải mã một field section chỉ dùng static/literal hợp lệ.
-21. **U:** Có. Encoded bytes nhỏ không loại trừ decoded header list size lớn và CPU/memory risk.
-22. **V:** Không. Compression không làm POST idempotent; phải có idempotency key/đối soát theo hợp đồng.
-23. **W:** Vì field sections có thể tham chiếu dynamic entries đến sau trên encoder stream, tạo phụ thuộc chờ ở tầng QPACK dù QUIC streams độc lập.
-24. **X:** Không. `qpack-index` là regular field tự đặt (nếu được chấp nhận), không phải lệnh cho QPACK encoder.
+1. **A:** HPACK can cut repeated bytes via static/dynamic references. Indexing both is not mandatory; the encoder selects appropriate encodings.
+2. **B:** `gzip` compresses the representation/body; HPACK compresses the header field section.
+3. **C:** HPACK header blocks are processed sequentially per connection state; the decoder updates its table when decoding incremental-indexed literals, so later references can resolve the entry.
+4. **D:** No. Each new connection/direction starts a new compression context.
+5. **E:** Indexing can place secrets into shared compression state, risking side channels. Verbose logs can leak tokens and must be redacted.
+6. **F:** The field section may become **blocked** waiting for insert A within QPACK limits; it does not automatically generate HTTP `504`.
+7. **G:** The encoder stream carries dynamic table updates; the decoder stream carries ACK/cancel/increment feedback; HTTP bodies travel in DATA frames on request/response streams.
+8. **H:** The dynamic table cannot be used if capacity is not granted; static/literal encoding remains available.
+9. **I:** No. It means the encoder must not create refs causing blocked streams above 0; it does not block all streams.
+10. **J:** ACKs help track outstanding dynamic references, table entry lifecycles, and safe eviction/future encoding.
+11. **K:** Required Insert Count relates to needed inserts; Base is the dynamic-reference anchor, not a URI base.
+12. **L:** No. Seeing a status does not guarantee a complete body; mid-body stream resets must be handled.
+13. **M:** No. Each hop maintains its own compressor/decoder state and can re-encode completely.
+14. **N:** HPACK/QPACK may compress `etag`/`if-none-match` yet do not determine freshness; caching semantics and validators govern that.
+15. **O:** `Vary: Accept-Language` when representation selection depends on that field.
+16. **P:** No. Protocol/compression errors can occur before any HTTP response/status exists.
+17. **Q:** No. If HTTP/1.1 was actually used, HPACK framing was not used for that response.
+18. **R:** Not yet. Check `curl --version` and your build's HTTP3/QUIC capabilities first.
+19. **S:** No. Redirects create new requests if the client chooses to follow; QPACK only encodes the `location` field.
+20. **T:** No waiting for dynamic inserts is needed to decode a valid field section using only static/literal encodings.
+21. **U:** Yes. Small encoded bytes do not rule out huge decoded header lists and CPU/memory risks.
+22. **V:** No. Compression does not make POST idempotent; server-supported idempotency keys or reconciliation per contract are needed.
+23. **W:** Because field sections can reference dynamic entries arriving later on the encoder stream, creating decode wait dependencies in QPACK even though QUIC streams are independent.
+24. **X:** No. `qpack-index` is merely an arbitrary custom regular field (if accepted), not a command to the QPACK encoder.
 
 ---
 
-**Ghi nhớ:** **HPACK** nén **header field sections của HTTP/2** bằng static/dynamic table và các cách indexed/literal encoding, dựa trên khả năng đồng bộ bảng theo thứ tự truyền header blocks của **một TCP connection/hướng**. **QPACK** nén **header field sections của HTTP/3** nhưng tách lệnh dynamic table sang **encoder stream** và feedback sang **decoder stream** để phù hợp QUIC; khi field section cần insert chưa tới decoder, request stream có thể **bị blocked tạm thời** trong giới hạn settings. Cả hai **không nén JSON thay `Content-Encoding`**, **không phải HTTP cache**, **không thay đổi ngữ nghĩa HTTP** và **không tự bảo đảm an toàn bí mật hay retry**. Khi điều tra, hãy phân biệt **header compression state**, **transport/stream errors**, **HTTP response status** và **kết quả nghiệp vụ**, đồng thời luôn xác định **protocol của từng chặng** từ client qua proxy tới origin.
+**Remember:** **HPACK** compresses **HTTP/2 header field sections** via static/dynamic tables and indexed/literal encodings, relying on ordered header-block synchronization within **one TCP connection/direction**. **QPACK** compresses **HTTP/3 header field sections**, separating dynamic table instructions onto an **encoder stream** and feedback onto a **decoder stream** to fit QUIC; when a field section needs an unarrived insert, its request stream can **temporarily block** within settings limits. Neither **compresses JSON in place of `Content-Encoding`**, **acts as an HTTP cache**, **alters HTTP semantics**, nor **guarantees secret safety or safe retries**. When investigating, separate **header compression state**, **transport/stream errors**, **HTTP response status**, and **business outcomes**, while always identifying the **protocol of each hop** from client through proxies to origin.

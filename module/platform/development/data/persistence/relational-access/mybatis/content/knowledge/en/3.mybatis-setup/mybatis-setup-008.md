@@ -1,38 +1,38 @@
-# Đăng ký Mapper và thực hiện truy vấn đầu tiên
+# Registering Mappers and Executing the First Query
 
-## 1. Kết quả cần đạt
+## 1. Desired Outcomes
 
-Trong module **MYBATIS**, ứng dụng Java chủ động viết SQL, còn MyBatis bind tham số và ánh xạ dữ liệu trả về đối tượng theo cấu hình. Bài học thuộc chương **Thiết lập**, giúp bạn nối các thành phần đó thành một truy vấn có thể thực thi và giải thích được.
+In the **MYBATIS** module, the Java application actively writes SQL, while MyBatis binds parameters and maps returned data to objects according to configuration. This lesson belongs to the **Setup** chapter and helps you connect those components into an executable and explainable query.
 
-Ta sẽ tìm một khách hàng theo khóa chính bằng Java thuần và PostgreSQL. Ví dụ dùng Mapper interface kết hợp Mapper XML để thấy rõ mối liên hệ giữa tên phương thức, namespace, statement id, tham số và result map.
+We will look up a customer by primary key using plain Java and PostgreSQL. The example pairs a Mapper interface with Mapper XML to highlight the relationship among method names, namespaces, statement IDs, parameters, and result maps.
 
-Sau bài học, bạn cần:
+After this lesson, you should be able to:
 
-- Đăng ký Mapper với đúng cấu hình MyBatis.
-- Hiểu vì sao một interface Java chưa đủ để MyBatis thực thi SQL.
-- Lấy Mapper qua SqlSession, gọi truy vấn và đọc đối tượng kết quả.
-- Xử lý trường hợp không có dữ liệu.
-- Phân biệt lỗi đăng ký Mapper, lỗi không tìm thấy statement, lỗi kết nối và lỗi ánh xạ.
+- Register a Mapper with the right MyBatis configuration.
+- Understand why a Java interface alone is insufficient for MyBatis to run SQL.
+- Obtain a Mapper from `SqlSession`, invoke a query, and read the result object.
+- Handle the no-data case.
+- Distinguish Mapper registration errors, missing statement errors, connection errors, and mapping errors.
 
-Truy vấn đầu tiên là nền tảng để học tiếp SQL động, TypeHandler, giao dịch, cache, batch và tích hợp Spring Boot. Chưa cần bật các tính năng nâng cao để kiểm chứng đường đi cơ bản.
+The first query forms the foundation for learning dynamic SQL, `TypeHandler`, transactions, caching, batching, and Spring Boot integration. Advanced features do not need to be enabled yet to verify the basic path.
 
-## 2. Chuẩn bị môi trường và cấu trúc ví dụ
+## 2. Preparing the Environment and Example Structure
 
-### 2.1. Điều kiện trước khi bắt đầu
+### 2.1. Prerequisites
 
-Dự án cần có:
+The project needs:
 
-- JDK và công cụ build đã được thiết lập phù hợp.
-- MyBatis core, tọa độ `org.mybatis:mybatis`, trên compile và runtime classpath.
-- PostgreSQL JDBC driver, tọa độ `org.postgresql:postgresql`, trên runtime classpath.
-- Một cơ sở dữ liệu thử riêng, tài khoản kết nối và khả năng chạy SQL chuẩn bị dữ liệu.
-- Cơ chế đưa `src/main/resources` vào đầu ra và sản phẩm đóng gói.
+- Properly configured JDK and build tool.
+- MyBatis core, coordinates `org.mybatis:mybatis`, on compile and runtime classpaths.
+- PostgreSQL JDBC driver, coordinates `org.postgresql:postgresql`, on the runtime classpath.
+- A dedicated test database, connection account, and ability to run setup SQL.
+- Build rules placing `src/main/resources` into output and packaged artifacts.
 
-Chọn phiên bản thư viện theo bộ tương thích của dự án. Ví dụ không yêu cầu Spring, Lombok hoặc một thư viện pool bên ngoài.
+Choose library versions according to your project's compatibility set. The example does not require Spring, Lombok, or an external pool library.
 
-Không chạy script tạo bảng mẫu trên cơ sở dữ liệu có dữ liệu nghiệp vụ thật. Dùng môi trường thử để có thể tạo và kiểm tra dữ liệu rõ ràng.
+Do not run the sample table-creation script on a database containing live business data. Use a test environment so data can be created and verified cleanly.
 
-### 2.2. Các thành phần sẽ tạo trong dự án thực hành
+### 2.2. Components to Create in the Practice Project
 
 ```text
 src/main/java/
@@ -44,27 +44,27 @@ src/main/resources/
   mapper/CustomerMapper.xml
 ```
 
-Tên resource trên classpath là `mybatis-config.xml` và `mapper/CustomerMapper.xml`, không có tiền tố `src/main/resources/`.
+Classpath resource names are `mybatis-config.xml` and `mapper/CustomerMapper.xml`, without the `src/main/resources/` prefix.
 
-### 2.3. Quan hệ giữa các thành phần
+### 2.3. Relationships Between Components
 
 ```mermaid
 flowchart TD
     A[FirstQueryApp] --> B[SqlSessionFactory]
     B --> C[SqlSession]
-    C --> D[Proxy CustomerMapper]
-    D --> E[Statement theo namespace và id]
-    E --> F[SQL với tham số bind]
+    C --> D[CustomerMapper Proxy]
+    D --> E[Statement by namespace and id]
+    E --> F[SQL with bound parameters]
     F --> G[PostgreSQL]
     G --> H[resultMap]
-    H --> I[Customer hoặc null]
+    H --> I[Customer or null]
 ```
 
-Ứng dụng không tự tạo implementation cho CustomerMapper. MyBatis tạo proxy và dùng cấu hình đã đăng ký để thực thi phương thức tương ứng.
+The application does not write an implementation class for `CustomerMapper`. MyBatis creates a proxy and uses registered configuration to execute the matching method.
 
-## 3. Chuẩn bị bảng và dữ liệu mẫu
+## 3. Preparing the Table and Sample Data
 
-Trong cơ sở dữ liệu thử đã chọn, chạy:
+In the chosen test database, run:
 
 ```sql
 CREATE TABLE customers (
@@ -79,7 +79,7 @@ VALUES
     (1002, 'Trần Bình', NULL);
 ```
 
-Xác nhận bằng SQL trực tiếp:
+Verify directly with SQL:
 
 ```sql
 SELECT id, full_name, email
@@ -87,15 +87,15 @@ FROM customers
 WHERE id = 1001;
 ```
 
-Script trên là script khởi tạo cho một bảng chưa tồn tại, không phải script có thể chạy lặp tùy ý. Nếu bảng đã tồn tại trong môi trường thử, kiểm tra trạng thái hiện tại thay vì tạo lại hoặc xóa dữ liệu mà chưa biết nguồn gốc.
+This script is an initialization script for a table that does not exist yet, not a script to re-run arbitrarily. If the table already exists in the test environment, inspect its current state rather than recreating or deleting data of unknown origin.
 
-Ta dùng hai bản ghi để kiểm tra cả tên tiếng Việt và cột email có thể `NULL`. Một mã không có trong bảng, ví dụ `9999`, dùng để kiểm tra kết quả không tìm thấy.
+We use two rows to test both Vietnamese text and a nullable `email` column. An ID absent from the table, such as `9999`, tests the not-found case.
 
-Đảm bảo dữ liệu chuẩn bị đã được commit nếu công cụ SQL không bật auto-commit. Nếu dữ liệu mới chỉ tồn tại trong giao dịch chưa commit của công cụ SQL, kết nối ứng dụng khác có thể chưa nhìn thấy nó.
+Ensure prepared data is committed if your SQL tool does not enable auto-commit. If data only sits in an uncommitted transaction inside the SQL tool, another application connection may not see it yet.
 
-## 4. Định nghĩa đối tượng kết quả
+## 4. Defining the Result Object
 
-Tạo lớp `Customer` trong package `example.mybatis`:
+Create the `Customer` class in package `example.mybatis`:
 
 ```java
 package example.mybatis;
@@ -134,13 +134,13 @@ public class Customer {
 }
 ```
 
-Đây là JavaBean với constructor không tham số và getter/setter tường minh. Cách này giúp bài đầu tiên tập trung vào đăng ký và ánh xạ, chưa cần mở rộng sang constructor mapping hoặc các mô hình bất biến.
+This is a JavaBean with a no-arg constructor and explicit getters/setters. Keeping it this way lets the first lesson focus on registration and mapping without extending into constructor mapping or immutable models yet.
 
-Tên cột `full_name` khác property Java `name`. Ta sẽ khai báo sự khác biệt đó trong result map để không phụ thuộc vào suy đoán tên tự động.
+The column name `full_name` differs from the Java property `name`. We will declare that difference in the result map rather than relying on automatic name guessing.
 
-`email` là kiểu tham chiếu nên có thể nhận `null` tương ứng dữ liệu mẫu. Việc chọn kiểu Java phải phản ánh hợp đồng dữ liệu thực tế, đặc biệt với các cột có thể `NULL`.
+`email` is a reference type so it can hold `null` matching the sample data. Java type choices should reflect the actual data contract, especially for nullable columns.
 
-## 5. Khai báo Mapper interface
+## 5. Declaring the Mapper Interface
 
 ```java
 package example.mybatis;
@@ -152,24 +152,24 @@ public interface CustomerMapper {
 }
 ```
 
-Hợp đồng phương thức:
+Method contract:
 
-| Thành phần | Ý nghĩa |
+| Element | Meaning |
 | --- | --- |
-| `CustomerMapper` | API truy cập dữ liệu mà ứng dụng gọi |
-| `findById` | Tên thao tác cần liên kết với statement |
-| `@Param("id")` | Tên tham số dùng trong biểu thức SQL `#{id}` |
-| `Customer` | Một đối tượng kết quả, hoặc `null` nếu không có dòng |
+| `CustomerMapper` | Data access API invoked by the application |
+| `findById` | Operation name to bind to a statement |
+| `@Param("id")` | Parameter name used in SQL expression `#{id}` |
+| `Customer` | One result object, or `null` if no row exists |
 
-`@Param` ở đây giúp tên tham số tường minh. Bài học không dựa vào tùy chọn biên dịch giữ tên tham số Java.
+`@Param` here makes the parameter name explicit. This lesson does not rely on compiler flags preserving Java parameter names.
 
-Không cần viết `CustomerMapperImpl`. Cũng không dùng `new CustomerMapper()`: interface này được thực thi thông qua proxy do MyBatis cung cấp.
+You do not write `CustomerMapperImpl`, nor do you call `new CustomerMapper()`: this interface is executed through a MyBatis-provided proxy.
 
-Không nên khai báo nhiều phương thức overload rồi kỳ vọng XML tự phân biệt statement theo kiểu tham số. Statement trong namespace được định danh bằng id; ví dụ giữ mỗi thao tác một tên rõ ràng.
+Do not declare multiple overloaded methods expecting XML to distinguish statements by parameter types. Statements in a namespace are identified by `id`; keep a distinct name per operation in this example.
 
-## 6. Viết Mapper XML
+## 6. Writing Mapper XML
 
-Nội dung tài nguyên `mapper/CustomerMapper.xml`:
+Contents of resource `mapper/CustomerMapper.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -191,51 +191,51 @@ Nội dung tài nguyên `mapper/CustomerMapper.xml`:
 </mapper>
 ```
 
-### 6.1. Namespace phải khớp interface
+### 6.1. Namespace Must Match the Interface
 
-Namespace là tên đầy đủ của interface:
+The namespace is the fully qualified name of the interface:
 
 ```text
 example.mybatis.CustomerMapper
 ```
 
-Không dùng đường dẫn file như `mapper/CustomerMapper.xml` làm namespace. Đường dẫn resource và namespace có hai nhiệm vụ khác nhau: một cái giúp tìm tài nguyên, một cái giúp nhận diện nhóm statement và liên kết Mapper.
+Do not use the file path such as `mapper/CustomerMapper.xml` as the namespace. Resource path and namespace have two distinct jobs: one locates the resource, and the other identifies the statement group and binds the Mapper.
 
-### 6.2. Statement id phải khớp phương thức
+### 6.2. Statement id Must Match the Method
 
-`<select id="findById">` tương ứng với phương thức `findById`.
+`<select id="findById">` corresponds to the `findById` method.
 
-Tên đầy đủ của statement trong ví dụ:
+Full statement name in the example:
 
 ```text
 example.mybatis.CustomerMapper.findById
 ```
 
-Đây là thông tin quan trọng khi đọc lỗi hoặc kiểm tra cấu hình. MyBatis không suy luận rằng `selectCustomer` và `findById` là cùng một thao tác chỉ vì chúng có ý nghĩa gần nhau.
+This is vital when reading errors or inspecting configuration. MyBatis does not infer that `selectCustomer` and `findById` are the same operation just because their meanings sound similar.
 
-### 6.3. Tham số được bind bằng #{id}
+### 6.3. Parameters Are Bound via #{id}
 
-SQL cuối cùng được driver xử lý theo cơ chế prepared statement, với một vị trí tham số đại diện cho mã khách hàng. MyBatis lấy giá trị theo tên `id` từ ngữ cảnh tham số và bind nó qua TypeHandler phù hợp.
+The final SQL is processed by the driver as a prepared statement with a parameter placeholder representing the customer ID. MyBatis retrieves the value named `id` from the parameter context and binds it through the appropriate `TypeHandler`.
 
-Không thay bằng `${id}` để sửa một lỗi đặt tên. `${...}` là thay thế văn bản SQL và không có cùng đặc tính bind giá trị như `#{...}`.
+Do not switch to `${id}` to work around a naming mistake. `${...}` performs SQL text substitution and does not share the value-binding properties of `#{...}`.
 
-### 6.4. resultMap mô tả đường về Java
+### 6.4. resultMap Describes the Path Back to Java
 
-Các cặp ánh xạ trong ví dụ:
+Mapping pairs in the example:
 
 ```text
-cột id         → property id
-cột full_name  → property name
-cột email      → property email
+column id        → property id
+column full_name → property name
+column email     → property email
 ```
 
-`<id>` đánh dấu thuộc tính nhận diện trong result map. Với truy vấn đơn giản này, nó ánh xạ khóa chính; ở các ánh xạ lồng nhau sau này, thông tin nhận diện còn giúp tổ chức các đối tượng kết quả.
+`<id>` marks the identity property in the result map. In this simple query it maps the primary key; in later nested mappings, identity information also helps organize result objects.
 
-Không cần khai báo `parameterType` cho ví dụ. MyBatis có thể xử lý tham số được truyền vào; điều quan trọng là tên tham số, kiểu dữ liệu và biểu thức sử dụng khớp nhau.
+`parameterType` does not need to be declared in this example. MyBatis can handle the incoming parameter; what matters is that parameter names, data types, and expressions align.
 
-## 7. Đăng ký Mapper trong cấu hình MyBatis
+## 7. Registering the Mapper in MyBatis Configuration
 
-Tài nguyên `mybatis-config.xml`:
+Resource `mybatis-config.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -261,22 +261,22 @@ Tài nguyên `mybatis-config.xml`:
 </configuration>
 ```
 
-Ví dụ dùng `UNPOOLED` để không cần quản lý một pool trong chương trình một truy vấn. Khi phát triển ứng dụng có nhiều yêu cầu, việc chọn và cấu hình pool cần được xem xét riêng.
+The example uses `UNPOOLED` to avoid managing a pool in a single-query program. When building applications handling multiple requests, pool selection and configuration must be addressed separately.
 
-### Hai việc được hoàn thành trong ví dụ này
+### Two Things Accomplished Here
 
-1. Tài nguyên XML được nạp để đăng ký result map và statement.
-2. Với namespace trỏ đến Mapper interface có trên classpath, cơ chế nạp Mapper XML của MyBatis liên kết và đăng ký interface tương ứng khi cần.
+1. The XML resource is loaded to register the result map and statement.
+2. Since `namespace` points to a Mapper interface on the classpath, MyBatis's Mapper XML loader links and registers the matching interface as needed.
 
-Nhờ đó, chương trình có thể lấy `CustomerMapper` từ phiên và statement `findById` có SQL để thực thi.
+As a result, the program can retrieve `CustomerMapper` from a session and `findById` has SQL ready to execute.
 
-Các `${db...}` ở đây là placeholder cấu hình được giải quyết từ thuộc tính khởi tạo. Không nhầm chúng với việc chèn đầu vào người dùng vào SQL bằng `${...}`.
+The `${db...}` expressions here are configuration placeholders resolved from startup properties. Do not confuse them with inserting user input into SQL using `${...}`.
 
-Chỉ việc đặt XML vào `src/main/resources` chưa tự làm mọi XML được đăng ký. Cấu hình phải nạp resource hoặc một cơ chế đăng ký khác phải tìm được nó.
+Placing XML inside `src/main/resources` alone does not register every XML file automatically. Configuration must load the resource or another registration mechanism must discover it.
 
-## 8. Dựng factory, mở phiên và chạy truy vấn
+## 8. Building the Factory, Opening a Session, and Running the Query
 
-Ứng dụng sau đọc cấu hình kết nối từ biến môi trường, dựng factory, kiểm tra đăng ký rồi thực hiện truy vấn:
+The application below reads connection settings from environment variables, builds the factory, verifies registration, and executes the query:
 
 ```java
 package example.mybatis;
@@ -298,7 +298,7 @@ public final class FirstQueryApp {
                 ? 1001L
                 : Long.parseLong(args[0]);
         if (customerId <= 0) {
-            throw new IllegalArgumentException("Mã khách hàng phải dương");
+            throw new IllegalArgumentException("Customer ID must be positive");
         }
 
         Properties properties = new Properties();
@@ -317,19 +317,19 @@ public final class FirstQueryApp {
         }
 
         if (!factory.getConfiguration().hasMapper(CustomerMapper.class)) {
-            throw new IllegalStateException("CustomerMapper chưa được đăng ký");
+            throw new IllegalStateException("CustomerMapper is not registered");
         }
         String statementId =
                 "example.mybatis.CustomerMapper.findById";
         if (!factory.getConfiguration().hasStatement(statementId)) {
-            throw new IllegalStateException("Thiếu statement: " + statementId);
+            throw new IllegalStateException("Missing statement: " + statementId);
         }
 
         try (SqlSession session = factory.openSession()) {
             CustomerMapper mapper = session.getMapper(CustomerMapper.class);
             Customer customer = mapper.findById(customerId);
             if (customer == null) {
-                System.out.println("Không tìm thấy khách hàng: " + customerId);
+                System.out.println("Customer not found: " + customerId);
                 return;
             }
             System.out.println("id=" + customer.getId());
@@ -341,50 +341,50 @@ public final class FirstQueryApp {
     private static String requiredEnvironment(String name) {
         String value = System.getenv(name);
         if (value == null || value.isEmpty()) {
-            throw new IllegalStateException("Thiếu biến môi trường: " + name);
+            throw new IllegalStateException("Missing environment variable: " + name);
         }
         return value;
     }
 }
 ```
 
-### 8.1. Cấp cấu hình kết nối
+### 8.1. Supplying Connection Configuration
 
-Ví dụ giá trị cho môi trường thử:
+Example values for a test environment:
 
 ```text
 DB_URL=jdbc:postgresql://localhost:5432/mybatis_learning
-DB_USERNAME=<tài khoản thử đã tạo>
-DB_PASSWORD=<mật khẩu được cấp qua môi trường chạy>
+DB_USERNAME=<created test account>
+DB_PASSWORD=<password supplied via runtime environment>
 ```
 
-Các dòng trên mô tả giá trị cần cấp, không phải script tạo tài khoản hoặc cơ sở dữ liệu. Cơ sở dữ liệu `mybatis_learning` và tài khoản phải tồn tại trước khi chạy chương trình.
+These lines describe values to provide, not a script creating an account or database. The `mybatis_learning` database and account must exist before running the program.
 
-Cấp biến môi trường qua cấu hình chạy hoặc cơ chế quản lý cấu hình của môi trường. Không ghi mật khẩu thật vào mã nguồn, lịch sử lệnh dùng chung hoặc log. Hàm kiểm tra trong ví dụ yêu cầu các giá trị không rỗng; môi trường xác thực đặc biệt cần được điều chỉnh theo hợp đồng kết nối thực tế.
+Supply environment variables via run configurations or the environment's config manager. Never write real passwords into source code, shared command history, or logs. The helper in this example requires non-empty values; special authentication setups must be adjusted to match the actual connection contract.
 
-Nếu IDE đã mở từ trước, kiểm tra tiến trình chạy có thực sự nhận biến môi trường mới hay chưa. Giá trị có trong một terminal không tự chứng minh một cấu hình chạy khác đã nhận nó.
+If your IDE was already open, verify that the running process actually picks up new environment variables. A value present in one terminal does not prove another run configuration sees it.
 
-### 8.2. Vì sao có hai khối try-with-resources?
+### 8.2. Why Are There Two try-with-resources Blocks?
 
-Khối thứ nhất quản lý stream đọc cấu hình. Factory được giữ lại sau khi stream đã đóng.
+The first block manages the stream reading configuration. The factory remains usable after the stream closes.
 
-Khối thứ hai quản lý SqlSession dùng cho đơn vị công việc. Mapper được lấy và gọi bên trong phạm vi phiên đó. Không lưu phiên hoặc Mapper trực tiếp này để dùng sau khi khối kết thúc.
+The second block manages the `SqlSession` for the unit of work. The Mapper is obtained and invoked inside that session scope. Do not save this direct session or Mapper for use after the block exits.
 
-Với ứng dụng có nhiều công việc, factory thường được tạo lúc khởi động và dùng lại. Không dựng factory trước mỗi truy vấn chỉ vì ví dụ một lần chạy gồm cả khởi tạo và thực thi.
+In applications handling many tasks, the factory is usually built at startup and reused. Do not rebuild the factory before every query merely because a single-run example includes both setup and execution.
 
-### 8.3. Có cần commit cho truy vấn này không?
+### 8.3. Is a commit Needed for This Query?
 
-Ví dụ chỉ đọc dữ liệu, không yêu cầu `commit()` để kết quả SELECT xuất hiện. Phiên vẫn phải được đóng để giải phóng tài nguyên đúng cơ chế cấu hình.
+The example only reads data and does not require `commit()` for `SELECT` results to appear. The session must still be closed to release resources properly per configuration.
 
-`openSession()` mặc định không bật auto-commit. Khi chuyển sang INSERT, UPDATE hoặc DELETE trong Java thuần, cần thiết kế ranh giới commit/rollback tường minh. Không sao chép ví dụ đọc rồi giả định thao tác ghi cũng tự lưu khi đóng phiên.
+`openSession()` disables auto-commit by default. When moving to `INSERT`, `UPDATE`, or `DELETE` in plain Java, design explicit commit/rollback boundaries. Do not copy a read example and assume writes save automatically when closing the session.
 
-## 9. Chạy và đối chiếu kết quả
+## 9. Running and Comparing Results
 
-Biên dịch và chạy `example.mybatis.FirstQueryApp` bằng cơ chế đã cấu hình của dự án, với cả lớp, dependency runtime và resource trên classpath. Nếu chạy từ IDE, chọn đúng module chứa ứng dụng cùng đúng biến môi trường.
+Compile and run `example.mybatis.FirstQueryApp` using your project's configured mechanism, with classes, runtime dependencies, and resources on the classpath. If running from an IDE, choose the right module and environment variables.
 
-### Trường hợp 1: bản ghi tồn tại
+### Case 1: Record Exists
 
-Không truyền đối số, chương trình tìm mã `1001`. Với dữ liệu mẫu ban đầu, kết quả mong đợi:
+With no arguments, the program searches for ID `1001`. With the initial sample data, expected output:
 
 ```text
 id=1001
@@ -392,9 +392,9 @@ name=Nguyễn An
 email=an@example.test
 ```
 
-### Trường hợp 2: cột nullable
+### Case 2: Nullable Column
 
-Truyền đối số chương trình `1002`:
+Pass program argument `1002`:
 
 ```text
 id=1002
@@ -402,29 +402,29 @@ name=Trần Bình
 email=null
 ```
 
-Chuỗi `null` ở đầu ra do Java in giá trị tham chiếu `null`; không có nghĩa cơ sở dữ liệu lưu bốn ký tự `n`, `u`, `l`, `l` trong cột email.
+The text `null` in output comes from Java printing a `null` reference; it does not mean the database stores the four characters `n`, `u`, `l`, `l` in the `email` column.
 
-### Trường hợp 3: không tìm thấy
+### Case 3: Not Found
 
-Truyền đối số `9999`, với điều kiện mã đó không có trong dữ liệu thử:
+Pass argument `9999`, assuming that ID is absent from test data:
 
 ```text
-Không tìm thấy khách hàng: 9999
+Customer not found: 9999
 ```
 
-Phương thức trả một đối tượng dùng đường truy vấn một kết quả. Không có dòng phù hợp thì kết quả là `null`; có nhiều kết quả không phù hợp với hợp đồng một đối tượng có thể gây `TooManyResultsException`. Điều kiện theo khóa chính trong ví dụ giúp giới hạn tối đa một dòng.
+A method returning a single object uses the single-result query path. If no row matches, the result is `null`; multiple rows violating the single-object contract can raise `TooManyResultsException`. Filtering by primary key in this example caps results at one row.
 
-### Bằng chứng hoàn thành
+### Completion Evidence
 
-Không chỉ kiểm tra “chương trình không báo lỗi”. Cần xác nhận đúng `id`, đúng tên có dấu, đúng email, xử lý được `NULL` và trường hợp không có bản ghi.
+Do not merely check "the program did not throw an error." Confirm the exact `id`, exact accented name, exact email, proper `NULL` handling, and missing-record handling.
 
-## 10. Những cách đăng ký Mapper khác
+## 10. Other Ways to Register Mappers
 
-Chọn một cách phù hợp với cấu trúc dự án và hiểu tài nguyên nào được cách đó nạp. Các ví dụ dưới đây là phương án thay thế, không phải danh sách cần thêm đồng thời vào cấu hình ban đầu.
+Pick one approach suited to your project layout and understand which resources it loads. The examples below are alternatives, not a list to add simultaneously to the initial config.
 
-### 10.1. Đăng ký theo resource XML
+### 10.1. Registering by XML Resource
 
-Cách đã dùng:
+The approach already used:
 
 ```xml
 <mappers>
@@ -432,11 +432,11 @@ Cách đã dùng:
 </mappers>
 ```
 
-Ưu điểm cho bài đầu là vị trí XML rõ ràng, không yêu cầu đặt XML cạnh tên package của interface.
+Its advantage for a first lesson is an explicit XML location, without requiring XML to sit beside the interface's package path.
 
-### 10.2. Đăng ký theo interface class
+### 10.2. Registering by Interface Class
 
-Có thể đăng ký:
+You can register:
 
 ```xml
 <mappers>
@@ -444,23 +444,23 @@ Có thể đăng ký:
 </mappers>
 ```
 
-Nếu SQL vẫn nằm trong XML và dựa vào cơ chế tự tìm XML theo Mapper interface, vị trí resource quy ước cần tương ứng:
+If SQL remains in XML and relies on automatic XML lookup by Mapper interface, the conventional resource path must match:
 
 ```text
 example/mybatis/CustomerMapper.xml
 ```
 
-Trong cấu trúc nguồn phổ biến, đặt ở:
+In a standard source layout, place it at:
 
 ```text
 src/main/resources/example/mybatis/CustomerMapper.xml
 ```
 
-XML giữ namespace `example.mybatis.CustomerMapper`. Không giả định đăng ký interface sẽ tự tìm XML ở mọi thư mục như `mapper/CustomerMapper.xml`.
+The XML keeps namespace `example.mybatis.CustomerMapper`. Do not assume registering the interface automatically searches every directory such as `mapper/CustomerMapper.xml`.
 
-Một lỗi thường gặp là đổi từ đăng ký resource sang đăng ký class nhưng giữ nguyên XML ở vị trí không được cơ chế tự tìm sử dụng. Interface có thể đã được đăng ký, còn statement XML vẫn thiếu.
+A common mistake is switching from resource registration to class registration while leaving the XML in a directory ignored by auto-lookup. The interface gets registered while the XML statements remain missing.
 
-### 10.3. Đăng ký package
+### 10.3. Registering a Package
 
 ```xml
 <mappers>
@@ -468,25 +468,25 @@ Một lỗi thường gặp là đổi từ đăng ký resource sang đăng ký 
 </mappers>
 ```
 
-MyBatis quét Mapper interface trong package theo cơ chế của nó. SQL có thể đến từ annotation hoặc XML được tìm theo quy ước phù hợp. Quét package không biến mọi XML ở mọi thư mục thành tài nguyên tự đăng ký.
+MyBatis scans Mapper interfaces in the package using its mechanism. SQL can come from annotations or XML resolved by the matching convention. Package scanning does not turn every XML file in every folder into auto-registered resources.
 
-Nên tổ chức package Mapper rõ ràng để dễ kiểm soát nội dung được đăng ký.
+Organize Mapper packages clearly so registered contents stay easy to track.
 
-### 10.4. Đăng ký bằng Configuration trong Java
+### 10.4. Registering via Configuration in Java
 
-Trong cấu hình Java thuần, có thể dùng:
+In plain Java configuration, you can use:
 
 ```java
 configuration.addMapper(CustomerMapper.class);
 ```
 
-Đây là bước trên một `Configuration` đang được khởi tạo, trước khi đưa factory vào phục vụ công việc. DataSource, Environment và SQL tương ứng vẫn phải được cấu hình.
+This step runs on a `Configuration` being initialized, before placing the factory into service. `DataSource`, `Environment`, and matching SQL must still be configured.
 
-Nếu dùng XML ở vị trí quy ước, MyBatis có thể nạp XML theo interface. Nếu XML nằm ở một đường tùy ý khác, cần có bước nạp resource phù hợp; chỉ `addMapper(...)` không tự dò mọi thư mục.
+If using XML at the conventional path, MyBatis can load the XML alongside the interface. If the XML sits at another arbitrary path, a suitable resource-loading step is needed; `addMapper(...)` alone does not search every folder.
 
-### 10.5. SQL ngắn bằng annotation
+### 10.5. Short SQL via Annotations
 
-Một Mapper riêng có thể khai báo SQL trực tiếp:
+A separate Mapper can declare SQL inline:
 
 ```java
 package example.mybatis;
@@ -500,165 +500,165 @@ public interface CustomerNameMapper {
 }
 ```
 
-Đăng ký `CustomerNameMapper` bằng class hoặc cơ chế tương ứng rồi lấy đúng interface này từ phiên. Mapper trên không cần XML cho statement đã có annotation.
+Register `CustomerNameMapper` via class or the equivalent mechanism and obtain that exact interface from the session. That Mapper needs no XML for statements covered by annotations.
 
-Không khai báo cùng statement SQL bằng cả annotation và XML rồi kỳ vọng MyBatis tự chọn một bản. Việc trùng định nghĩa có thể làm khởi tạo thất bại.
+Do not declare the same SQL statement in both annotations and XML expecting MyBatis to pick one automatically. Duplicate definitions can cause initialization to fail.
 
-Annotation giúp rút ngắn truy vấn đơn giản; XML thuận tiện để quan sát result map và SQL động khi độ phức tạp tăng. Cả hai vẫn cần đăng ký Mapper.
+Annotations keep simple queries concise; XML makes `resultMap`s and dynamic SQL easier to read as complexity grows. Both still require registering the Mapper.
 
-## 11. Phân biệt Java thuần với tích hợp Spring
+## 11. Distinguishing Plain Java from Spring Integration
 
-Trong Java thuần, `session.getMapper(CustomerMapper.class)` lấy proxy gắn với phiên do bạn mở. Đánh dấu interface bằng `@Mapper` không tự tạo ra một container quét và đăng ký nó trong chương trình Java thuần.
+In plain Java, `session.getMapper(CustomerMapper.class)` returns a proxy bound to the session you opened. Annotating an interface with `@Mapper` does not create a container that scans and registers it in a plain Java program.
 
-Trong ứng dụng dùng MyBatis-Spring hoặc Spring Boot, cơ chế quét như `@MapperScan` hoặc nhận diện `@Mapper` theo cấu hình tích hợp có thể đăng ký Mapper làm thành phần để inject. Khi đó, Mapper được dùng qua cơ chế quản lý phiên của tích hợp.
+In applications using MyBatis-Spring or Spring Boot, scanning mechanisms such as `@MapperScan` or `@Mapper` detection per integration config can register Mappers as injectable beans. Mappers then operate through the integration's session management.
 
-| Môi trường | Cách ứng dụng nhận Mapper | Ai quản lý phiên? |
+| Environment | How Application Gets Mapper | Who Manages the Session? |
 | --- | --- | --- |
-| Java thuần trong ví dụ | `session.getMapper(...)` | Mã mở và đóng SqlSession |
-| MyBatis-Spring được cấu hình đúng | Inject Mapper được đăng ký | Cơ chế tích hợp với ngữ cảnh Spring |
+| Plain Java in this example | `session.getMapper(...)` | Code opening and closing `SqlSession` |
+| Properly configured MyBatis-Spring | Inject registered Mapper | Integration layer tied to Spring context |
 
-Không giữ Mapper lấy từ một phiên Java thuần đã đóng rồi inject nó như một thành phần dùng chung. Cũng không tự commit/đóng phiên do MyBatis-Spring quản lý theo cách của ví dụ Java thuần.
+Do not retain a Mapper obtained from a closed plain Java session and inject it as a shared component. Nor should you manually commit/close sessions managed by MyBatis-Spring using the plain Java pattern.
 
-Bài đầu tiên nên hoàn thành rõ một mô hình trước. Khi chuyển sang Spring Boot, kiểm tra riêng Mapper scanning, vị trí XML, DataSource, factory và transaction manager.
+Complete one model cleanly in this first lesson. When moving to Spring Boot, separately verify Mapper scanning, XML locations, `DataSource`, factory, and transaction manager.
 
-## 12. Chẩn đoán lỗi theo từng ranh giới
+## 12. Diagnosing Errors by Boundary
 
-### 12.1. Không tìm thấy cấu hình
+### 12.1. Configuration Not Found
 
-Dấu hiệu: không đọc được `mybatis-config.xml`.
+Symptom: cannot read `mybatis-config.xml`.
 
-Kiểm tra:
+Check:
 
-- Resource có ở đầu ra runtime và sản phẩm đóng gói không?
-- Tên và chữ hoa/chữ thường có khớp không?
-- Có truyền nhầm `src/main/resources/mybatis-config.xml` thay cho tên classpath không?
-- IDE đang chạy đúng module không?
+- Is the resource present in runtime output and packaged artifacts?
+- Do names and letter casing match?
+- Did you mistakenly pass `src/main/resources/mybatis-config.xml` instead of the classpath name?
+- Is the IDE running the right module?
 
-Không sửa URL cơ sở dữ liệu khi lỗi còn xảy ra trước bước đọc được cấu hình.
+Do not tweak database URLs when errors happen before configuration can even be read.
 
-### 12.2. Mapper chưa được biết đến
+### 12.2. Mapper Not Known
 
-Dấu hiệu thường gặp là thông báo Mapper type chưa được đăng ký trong MapperRegistry.
+Common symptom is a message that the Mapper type is not registered in `MapperRegistry`.
 
-Kiểm tra phần `<mappers>`, interface trên classpath, namespace XML và cơ chế quét. Có file Java trong dự án chưa đồng nghĩa factory đang dùng đã đăng ký nó.
+Check `<mappers>`, the interface on the classpath, XML namespace, and scanning setup. Having a Java file in the project does not mean the active factory registered it.
 
-`hasMapper(CustomerMapper.class)` giúp xác nhận registry của đúng factory đang dùng, không phải một factory khác trong cùng ứng dụng.
+`hasMapper(CustomerMapper.class)` verifies the registry of the exact factory in use, not another factory in the same application.
 
 ### 12.3. Invalid bound statement
 
-Nếu lấy được Mapper nhưng gọi phương thức báo không tìm thấy statement, kiểm tra:
+If obtaining the Mapper succeeds yet calling a method reports a missing statement, check:
 
 ```text
 namespace = example.mybatis.CustomerMapper
 id        = findById
 ```
 
-Sau đó kiểm tra XML đã được nạp hay chưa. `hasStatement("example.mybatis.CustomerMapper.findById")` giúp xác nhận statement cụ thể.
+Next check whether the XML was loaded. `hasStatement("example.mybatis.CustomerMapper.findById")` verifies the specific statement.
 
-Một interface có thể được đăng ký mà phương thức chưa có SQL tương ứng. Đây là lý do cần phân biệt đăng ký Mapper interface với đăng ký các statement của nó.
+An interface can be registered while its method still lacks matching SQL. That is why Mapper interface registration must be distinguished from statement registration.
 
 ### 12.4. Parameter not found
 
-Đối chiếu `@Param("id")` với `#{id}`. Nếu đổi một bên thành `customerId`, phải cập nhật đúng hợp đồng tên ở bên còn lại.
+Compare `@Param("id")` with `#{id}`. If one side changes to `customerId`, update the name contract on the other side to match.
 
-Không dùng nối chuỗi SQL để tránh lỗi tên tham số. Sửa tên hoặc cấu trúc parameter object đúng cách.
+Do not fall back to SQL string concatenation to sidestep parameter naming errors. Fix parameter names or parameter object structure properly.
 
-### 12.5. Không nạp được driver hoặc không kết nối được
+### 12.5. Driver Fails to Load or Connection Fails
 
-Phân biệt:
+Distinguish:
 
-- Thiếu lớp `org.postgresql.Driver`: kiểm tra dependency runtime.
-- Không có driver phù hợp: kiểm tra driver và JDBC URL.
-- Connection refused hoặc timeout: kiểm tra địa chỉ, cổng, mạng và dịch vụ.
-- Xác thực thất bại: kiểm tra cơ chế xác thực và tài khoản được cấp.
+- Missing `org.postgresql.Driver` class: check runtime dependency.
+- No suitable driver: check driver and JDBC URL.
+- Connection refused or timeout: check address, port, network, and service.
+- Authentication failed: check authentication method and provisioned account.
 
-Không ghi mật khẩu vào log khi chẩn đoán. Nếu phải chia sẻ lỗi, chỉ giữ phần thông tin cần thiết và che thông tin nhạy cảm.
+Never log passwords while diagnosing. If sharing error logs, keep only needed diagnostic info and mask sensitive details.
 
-### 12.6. Bảng không tồn tại hoặc kết quả không như dữ liệu mẫu
+### 12.6. Table Missing or Results Mismatch Sample Data
 
-Kiểm tra ứng dụng có kết nối cùng database/schema mà bạn đã chạy script hay không. Với PostgreSQL, các truy vấn chẩn đoán có thể gồm:
+Verify whether the application connects to the same database/schema where you ran the script. In PostgreSQL, diagnostic queries can include:
 
 ```sql
 SELECT current_database(), current_schema();
 ```
 
-Ngoài ra, kiểm tra dữ liệu đã commit, quyền của tài khoản, tên bảng/cột và điều kiện lọc. Không tìm thấy dữ liệu không mặc định là lỗi ánh xạ.
+Also check committed data, account permissions, table/column names, and filter conditions. Finding no rows is not automatically a mapping error.
 
-### 12.7. Có dòng nhưng property sai hoặc null
+### 12.7. Row Exists but Properties Are Wrong or Null
 
-Đối chiếu từng cặp cột/property trong result map. Kiểm tra getter/setter, kiểu Java và dữ liệu thực tế.
+Compare each column/property pair in the result map. Check getters/setters, Java types, and actual data.
 
-Ví dụ nếu đổi cột SELECT thành một alias khác, result map cũng phải tham chiếu đúng nhãn cột trả về. Việc bảng có cột `full_name` không giúp ánh xạ đúng nếu câu SQL thực tế chỉ trả nó với một nhãn khác.
+For instance, if you alias a `SELECT` column differently, the result map must also reference the returned column label. Having a `full_name` column in the table will not map properly if the SQL returns it under a different label.
 
-## 13. Quan sát SQL của truy vấn đầu tiên
+## 13. Observing SQL for the First Query
 
-Trong môi trường học, dùng cơ chế logging đã chọn của dự án để nhìn thấy SQL và thông tin tham số cần thiết. Có thể thử thay mã tìm kiếm từ `1001` sang `1002` và nhận diện giá trị bind đã thay đổi.
+In a learning environment, use your project's chosen logging mechanism to view SQL and parameter info. You can change the search ID from `1001` to `1002` and verify the bound parameter value updates.
 
-Cần phân biệt ba thông tin:
+Distinguish three pieces of information:
 
-1. SQL có placeholder do MyBatis/driver thực thi.
-2. Giá trị tham số được bind cho lần gọi.
-3. Kết quả Java sau ánh xạ.
+1. SQL with placeholders executed by MyBatis/driver.
+2. Parameter values bound for the call.
+3. Java result after mapping.
 
-Một dòng log ghép SQL và giá trị để dễ đọc không có nghĩa MyBatis thực hiện bằng phép nối chuỗi đó. Không lấy chuỗi log đã dựng lại làm bằng chứng duy nhất về cách bind.
+A log line combining SQL and values for readability does not mean MyBatis executes via string concatenation. Do not treat a reconstructed log string as sole evidence of how binding works.
 
-Nếu gọi lặp cùng truy vấn trong cùng phiên, local cache có thể khiến lần gọi sau không tạo SQL mới. Khi muốn kiểm tra việc thực sự đọc lại từ cơ sở dữ liệu, kiểm soát phạm vi phiên/cache và nêu rõ cách thử.
+If invoking the same query repeatedly within one session, local cache may prevent subsequent calls from issuing fresh SQL. To verify actual database reads, control session/cache scope and state your test method clearly.
 
-Trong môi trường thật, chọn mức log và dữ liệu ghi phù hợp; ví dụ đầu tiên chỉ cần dữ liệu thử để xác minh đường đi.
+In real environments, choose appropriate log levels and data redaction; the first example needs only test data to verify the path.
 
-## 14. Quy trình kiểm tra sau khi thiết lập
+## 14. Post-Setup Verification Checklist
 
-| Kiểm tra | Bằng chứng mong đợi |
+| Check | Expected Evidence |
 | --- | --- |
-| Dependency | MyBatis core và driver có ở runtime classpath |
-| Resource | Đọc được cấu hình và đúng Mapper XML |
-| Mapper registry | `hasMapper(CustomerMapper.class)` trả `true` |
-| Statement registry | `hasStatement` với tên đầy đủ trả `true` |
-| Kết nối | Tới đúng database/schema và có quyền SELECT |
-| Bind | Mã truyền vào tương ứng `#{id}` |
-| Ánh xạ | `full_name` trở thành `name`, email nullable đúng |
-| Không có dữ liệu | Caller xử lý `null` rõ ràng |
-| Tài nguyên | Phiên đóng khi thành công và khi có ngoại lệ |
+| Dependency | MyBatis core and driver on runtime classpath |
+| Resource | Config and exact Mapper XML readable |
+| Mapper registry | `hasMapper(CustomerMapper.class)` returns `true` |
+| Statement registry | `hasStatement` with full name returns `true` |
+| Connection | Reaches right database/schema with `SELECT` privileges |
+| Binding | Supplied ID maps to `#{id}` |
+| Mapping | `full_name` populates `name`, nullable email accurate |
+| No data | Caller handles `null` cleanly |
+| Resources | Session closes on success and exception |
 
-Hai kiểm tra registry chỉ chứng minh cấu hình có thành phần cần thiết; chúng chưa thực thi SQL. Truy vấn thật và đối chiếu giá trị mới kiểm chứng tiếp được kết nối, cú pháp và ánh xạ cho trường hợp đang thử.
+The two registry checks only prove configuration holds the necessary components; they do not execute SQL. Running a real query and comparing values verifies connectivity, syntax, and mapping for the tested case.
 
-## 15. Bài thực hành mở rộng có kiểm soát
+## 15. Controlled Extension Exercises
 
-### Bài 1: thay đổi đầu vào
+### Exercise 1: Vary Inputs
 
-Chạy ba trường hợp `1001`, `1002`, `9999`. Ghi lại đầu vào, số dòng dự kiến và kết quả Java. Giải thích khác biệt giữa email `NULL` trong một Customer có thật với toàn bộ kết quả Customer bằng `null`.
+Run all three cases `1001`, `1002`, `9999`. Record input, expected row count, and Java result. Explain the difference between a real `Customer` with `NULL` email and the entire `Customer` result being `null`.
 
-### Bài 2: kiểm tra lỗi liên kết tên
+### Exercise 2: Test Name-Binding Errors
 
-Trong dự án thử, đổi tạm statement id thành một tên khác nhưng không đổi tên phương thức. Quan sát lỗi khi gọi Mapper, sau đó khôi phục.
+In a test project, temporarily rename the statement `id` without changing the method name. Observe the error when calling the Mapper, then restore it.
 
-Mục tiêu là nhận biết namespace và statement id là một hợp đồng liên kết, không chỉ là tên mô tả tự do.
+The goal is recognizing that `namespace` and statement `id` form a binding contract, not arbitrary descriptive names.
 
-### Bài 3: chuyển cách đăng ký
+### Exercise 3: Switch Registration Style
 
-Chuyển từ đăng ký resource sang đăng ký class. Nếu vẫn dùng XML tự tìm theo interface, chuyển resource về đường quy ước `example/mybatis/CustomerMapper.xml` trong dự án thử.
+Switch from resource registration to class registration. If keeping XML auto-resolved by interface, move the resource to the conventional path `example/mybatis/CustomerMapper.xml` in the test project.
 
-Xác minh lại cả Mapper registry, statement registry và kết quả truy vấn. Không chỉ kiểm tra ứng dụng dựng được factory.
+Re-verify Mapper registry, statement registry, and query results. Do not stop at confirming the factory builds.
 
-### Bài 4: thêm truy vấn danh sách
+### Exercise 4: Add a List Query
 
-Thêm một phương thức có tên riêng trả `List<Customer>` và một statement liệt kê dữ liệu theo thứ tự ổn định. Dùng lại `customerMap`.
+Add a distinctly named method returning `List<Customer>` and a statement listing rows in deterministic order. Reuse `customerMap`.
 
-Đối chiếu hợp đồng danh sách với hợp đồng một đối tượng của `findById`: một kết quả rỗng của truy vấn danh sách thông thường là danh sách rỗng, còn phương thức trả một đối tượng có thể trả `null`.
+Compare the list contract with `findById`'s single-object contract: an empty list query normally returns an empty list, whereas a single-object method can return `null`.
 
-Các bài thực hành cần chạy trên dữ liệu thử độc lập, thiết lập lại được. Chưa cần thêm cache cấp hai, batch hoặc plugin để hoàn thành bài này.
+Run exercises against independent, resettable test data. Second-level caching, batching, or plugins are not needed to complete this lesson.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. Tại sao một Mapper interface chưa có SQL tương ứng vẫn có thể được đăng ký?
-2. Đường dẫn `mapper/CustomerMapper.xml` khác namespace ở điểm nào?
-3. Tên đầy đủ của statement `findById` trong ví dụ là gì?
-4. Vai trò của `@Param("id")` và `#{id}` liên hệ thế nào?
-5. Vì sao không cần tự viết implementation của CustomerMapper?
-6. Khi nào đăng ký theo class tự tìm được XML và khi nào không?
-7. Kết quả Customer bằng `null` khác email của Customer bằng `null` thế nào?
-8. Vì sao chỉ đọc dữ liệu vẫn phải đóng SqlSession?
-9. Vì sao không gọi `commit()` trong ví dụ SELECT không đồng nghĩa thao tác ghi tự lưu khi đóng phiên?
-10. Khi chuyển sang Spring Boot, trách nhiệm đăng ký và quản lý phiên thay đổi ra sao?
+1. Why can a Mapper interface without matching SQL still be registered?
+2. How does the path `mapper/CustomerMapper.xml` differ from the namespace?
+3. What is the full name of the `findById` statement in the example?
+4. How do `@Param("id")` and `#{id}` relate to each other?
+5. Why don't you need to write an implementation of `CustomerMapper`?
+6. When does class-based registration automatically find XML, and when does it not?
+7. How does a `Customer` result being `null` differ from a `Customer`'s `email` being `null`?
+8. Why must `SqlSession` still be closed when only reading data?
+9. Why does omitting `commit()` in a `SELECT` example not imply writes save automatically on session close?
+10. When moving to Spring Boot, how do registration and session management responsibilities change?
 
-Bạn đã hoàn thành truy vấn đầu tiên khi có thể đi từ cấu hình đăng ký đến statement cụ thể, chỉ ra tham số được bind và đối chiếu từng giá trị của đối tượng Java với dòng dữ liệu. Từ đây, có thể mở rộng dần sang CRUD, truy vấn động, ánh xạ quan hệ và giao dịch trên cùng một nền tảng đã được kiểm chứng.
+You have completed your first query when you can trace from registration configuration to a specific statement, point out bound parameters, and match every Java object field against table rows. From here, you can gradually expand to CRUD, dynamic queries, relationship mapping, and transactions on the same verified foundation.

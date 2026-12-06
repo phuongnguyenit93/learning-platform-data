@@ -1,29 +1,29 @@
-# End-state có commit và kết thúc không commit
+# Committing and Non-Committing End-States
 
-Trong chương **Dữ liệu và giao dịch**, bài này giải thích cách chọn điểm kết thúc một flow có ghi dữ liệu: khi nào cần commit thay đổi, khi nào cần kết thúc mà không commit, và ranh giới nào thuộc về Spring Web Flow hay transaction của service. Một flow đặt hàng có thể kết thúc thành công sau khi xác nhận, nhưng cũng có thể kết thúc vì người dùng hủy hoặc dữ liệu không còn hợp lệ. Hai kết quả này không nên có cùng chính sách lưu dữ liệu.
+In the **Data and Transactions** chapter, this lesson explains how to choose termination points for a flow that writes data: when to commit changes, when to exit without committing, and which boundaries belong to Spring Web Flow versus service transactions. An ordering flow may end successfully after confirmation, yet also end because the user cancelled or data is no longer valid. These two outcomes should not share the same persistence policy.
 
-Spring Web Flow điều phối quy trình qua state, event, transition và end-state. Khi ứng dụng dùng flow-managed persistence, end-state có thể xác định persistence context của flow được commit hay không. Đây là cơ chế gắn với persistence context được quản lý trong flow; nó không tự động điều khiển mọi transaction mà service hoặc hệ thống bên ngoài đã thực hiện.
+Spring Web Flow orchestrates workflows via states, events, transitions, and end-states. When an application uses flow-managed persistence, an end-state can determine whether the flow's persistence context is committed. This mechanism is tied specifically to the flow-managed persistence context; it does not automatically control every transaction executed by services or external systems.
 
-## 1. Phân biệt kết thúc flow và commit dữ liệu
+## 1. Distinguishing flow termination from data commit
 
-`end-state` xác định flow đã hoàn tất một nhánh nghiệp vụ. Commit xác định các thay đổi thuộc transaction/persistence context liên quan có được ghi nhận hay bị hủy. Hai khái niệm liên quan nhưng không đồng nghĩa:
+An `end-state` determines that the flow has completed a business branch. Commit determines whether changes in the corresponding transaction/persistence context are persisted or discarded. The two concepts are related but not synonymous:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| Kết thúc flow | Chấm dứt lần thực thi flow hiện tại hoặc kết thúc subflow để trả kết quả cho flow cha. | Người dùng xác nhận hoặc hủy quy trình. |
-| Commit | Xác nhận các thay đổi đang được quản lý trong transaction/persistence context tương ứng. | Lưu trạng thái đơn hàng đã xác nhận. |
-| Rollback | Hủy các thay đổi chưa commit trong transaction tương ứng. | Bỏ các cập nhật tạm khi người dùng hủy. |
-| Đóng persistence context | Giải phóng context và tài nguyên liên quan khi vòng đời kết thúc. | Kết thúc context được tạo cho flow. |
+| Flow termination | Ends the current flow execution or finishes a subflow to return results to the parent flow. | User confirms or cancels the process. |
+| Commit | Persists managed changes in the corresponding transaction/persistence context. | Saves confirmed order status. |
+| Rollback | Discards uncommitted changes in the corresponding transaction. | Drops temporary updates when user cancels. |
+| Close persistence context | Releases the context and associated resources when its lifecycle ends. | Closes the context created for the flow. |
 
-Một flow có thể kết thúc mà không commit. Điều đó vẫn là một kết thúc hợp lệ: người dùng đã hủy, quy trình bị từ chối hoặc ứng dụng đã chọn nhánh dừng. Flow execution kết thúc; thay đổi chưa commit trong persistence context được quản lý sẽ không được lưu như nhánh commit.
+A flow can terminate without committing. That is still a valid termination: the user cancelled, the process was rejected, or the application took a stop branch. The flow execution ends; uncommitted changes inside the managed persistence context are not persisted as a committed branch.
 
-Ngược lại, commit không có nghĩa mọi thao tác bên ngoài đều có thể hoàn tác hoặc mọi dữ liệu của flow đều được lưu tự động. Phạm vi commit phụ thuộc vào persistence context và transaction manager được cấu hình trong ứng dụng.
+Conversely, committing does not mean external actions can be undone or that every piece of flow data is saved automatically. Commit scope depends on the persistence context and transaction manager configured in the application.
 
-## 2. Flow-managed persistence và thuộc tính commit của end-state
+## 2. Flow-managed persistence and the end-state `commit` attribute
 
-Spring Web Flow hỗ trợ quản lý persistence context theo vòng đời flow thông qua phần tử `persistence-context`. Khi tính năng này được cấu hình với persistence provider và flow builder services tương thích, flow có một persistence context gắn với lần thực thi của nó. Thuộc tính `commit` trên end-state điều khiển việc commit context đó khi flow đi đến điểm kết thúc.
+Spring Web Flow supports managing a persistence context across the flow lifecycle via the `persistence-context` element. When configured with a compatible persistence provider and flow builder services, the flow owns a persistence context attached to its execution. The `commit` attribute on an end-state controls committing that context when the flow reaches that exit point.
 
-Ví dụ cấu trúc:
+Structural example:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -50,18 +50,18 @@ Ví dụ cấu trúc:
 </flow>
 ```
 
-Ví dụ giả định ứng dụng đã cấu hình persistence-context factory/provider phù hợp trong flow builder services. Chỉ thêm `<persistence-context />` khi ứng dụng thực sự dùng flow-managed persistence; phần tử này không thay thế cấu hình datasource, entity manager/session factory hoặc transaction manager.
+This example assumes the application already configured an appropriate persistence-context factory/provider in flow builder services. Add `<persistence-context />` only when the application genuinely uses flow-managed persistence; this element does not replace configuring a datasource, entity manager/session factory, or transaction manager.
 
-Ở nhánh `confirmed`, `commit="true"` yêu cầu commit các thay đổi thuộc persistence context được quản lý khi flow kết thúc. Ở nhánh `cancelled`, `commit="false"` kết thúc flow mà không commit các thay đổi đó. Hãy ghi rõ giá trị commit ở từng end-state để ý định nghiệp vụ dễ đọc và dễ kiểm thử; không dựa vào giá trị mặc định ngầm định khi đọc hoặc nâng cấp cấu hình.
+On the `confirmed` branch, `commit="true"` requests committing changes in the managed persistence context when the flow ends. On the `cancelled` branch, `commit="false"` terminates the flow without committing those changes. Explicitly state the `commit` value on every end-state so business intent is easy to read and test; do not rely on implicit defaults when reading or upgrading configuration.
 
-## 3. Mô hình hóa nhánh thành công và nhánh hủy
+## 3. Modeling success and cancellation branches
 
-Giả sử người dùng tạo một bản nháp đặt lịch, cập nhật thông tin rồi xem lại trước khi xác nhận. Có hai kết quả chính:
+Suppose a user creates a booking draft, updates details, and reviews before confirming. There are two main outcomes:
 
-- **Xác nhận:** thay đổi được chấp nhận và cần commit.
-- **Hủy:** thay đổi chưa được xác nhận không được commit từ persistence context của flow.
+- **Confirm:** edits are accepted and must be committed.
+- **Cancel:** unconfirmed edits in the flow's persistence context must not be committed.
 
-Có thể mô hình hóa rõ hai nhánh ở transition:
+You can model both branches clearly on transitions:
 
 ```xml
 <view-state id="reviewBooking" view="booking/review">
@@ -80,13 +80,13 @@ Có thể mô hình hóa rõ hai nhánh ở transition:
 </end-state>
 ```
 
-`prepareConfirmation` trong ví dụ chỉ chuẩn bị thay đổi trong persistence context đang được quản lý. Nó không nên tự mở một transaction độc lập rồi commit trước khi flow đến end-state nếu mục tiêu là để end-state quyết định commit. Nếu service thực hiện một transaction riêng có commit, cần hiểu rằng `commit="false"` ở end-state không thể hoàn tác transaction đã hoàn tất đó.
+`prepareConfirmation` in this example only prepares edits inside the managed persistence context. It should not open an independent transaction and commit before the flow reaches the end-state if the goal is for the end-state to govern the commit. If a service executes a separate transaction that commits, understand that `commit="false"` on an end-state cannot undo that completed transaction.
 
-Output của end-state là dữ liệu flow trả cho bên gọi hoặc flow cha. Output không tự tạo transaction và cũng không chứng minh một thao tác bên ngoài đã thành công. Với nhánh xác nhận, chỉ xuất `bookingId` sau khi dữ liệu đã ở trạng thái hợp lệ theo quy trình commit của ứng dụng.
+End-state outputs represent data returned by the flow to its caller or parent flow. Outputs neither create a transaction nor prove that an external operation succeeded. On the confirmation branch, emit `bookingId` only after data is in a valid state under the application's commit workflow.
 
-## 4. Ranh giới với transaction của service
+## 4. Boundary with service transactions
 
-Trong ứng dụng Spring, service thường dùng `@Transactional` để quản lý transaction cho một đơn vị nghiệp vụ. Ví dụ:
+In Spring applications, services commonly use `@Transactional` to manage transactions for a unit of business work. Example:
 
 ```java
 import org.springframework.transaction.annotation.Transactional;
@@ -104,50 +104,50 @@ public class BookingService {
 }
 ```
 
-Khi phương thức `confirm` kết thúc bình thường, transaction do Spring transaction manager quản lý có thể được commit theo cấu hình propagation và transaction hiện tại. Nếu phương thức ném exception, hành vi rollback phụ thuộc loại exception và rollback rules. Đây là ranh giới transaction của service.
+When `confirm` returns normally, the transaction managed by Spring's transaction manager can commit according to propagation settings and the active transaction. If the method throws an exception, rollback behavior depends on exception type and rollback rules. This is the service's transaction boundary.
 
-Thuộc tính `commit` của end-state không phải công tắc toàn cục cho mọi `@Transactional` trong ứng dụng. Nếu service đã commit transaction riêng trước khi flow đi đến end-state, sau đó flow kết thúc với `commit="false"`, thay đổi của service vẫn đã được commit. Tương tự, một service có `REQUIRES_NEW` có thể commit độc lập với transaction bao quanh flow.
+The `commit` attribute of an end-state is not a global switch for every `@Transactional` in the application. If a service already committed its own transaction before the flow reached the end-state, and the flow later terminates with `commit="false"`, the service's changes remain committed. Likewise, a service configured with `REQUIRES_NEW` can commit independently of any transaction surrounding the flow.
 
-Vì vậy, hãy chọn một chiến lược nhất quán:
+Therefore, choose a consistent strategy:
 
-1. Dùng flow-managed persistence khi muốn persistence context gắn với vòng đời flow và cần quyết định commit ở end-state.
-2. Dùng transaction service cho từng thao tác nghiệp vụ độc lập, ngắn gọn và có ranh giới commit rõ ràng.
-3. Nếu kết hợp hai cơ chế, xác định rõ persistence context/transaction nào được chia sẻ, propagation nào được sử dụng và thay đổi nào đã được commit trước khi flow kết thúc.
+1. Use flow-managed persistence when you want the persistence context tied to the flow lifecycle and need commit decisions at end-states.
+2. Use service transactions for short, independent business operations with explicit commit boundaries.
+3. If combining both mechanisms, explicitly document which persistence context/transaction is shared, which propagation is used, and which changes commit before the flow finishes.
 
-Không giữ một database transaction mở trong suốt thời gian người dùng suy nghĩ qua nhiều màn hình. Quy trình nhiều bước có thể kéo dài, người dùng có thể bỏ trang hoặc mất kết nối. Hãy giữ transaction ở ranh giới xử lý ngắn; nếu cần trạng thái tạm qua nhiều request, dùng draft/persistence context phù hợp và kiểm tra khả năng đồng thời.
+Never hold a database transaction open while the user thinks across multiple screens. Multi-step workflows can drag on, and users may abandon pages or lose connectivity. Keep transactions at short processing boundaries; if temporary state is needed across requests, use drafts or an appropriate persistence context and verify concurrency behavior.
 
-## 5. Commit không hoàn tác được side effect bên ngoài
+## 5. Commits do not undo external side effects
 
-Rollback chỉ áp dụng cho thay đổi được quản lý bởi transaction có khả năng rollback. Nó không tự thu hồi email đã gửi, HTTP request đã gọi sang hệ thống khác, thông báo đã phát hoặc khoản tiền đã được cổng thanh toán thu.
+Rollbacks apply only to changes managed by a rollback-capable transaction. They do not automatically recall sent emails, HTTP requests sent to external systems, emitted notifications, or funds captured by a payment gateway.
 
-Ví dụ, nếu flow gọi service gửi email xác nhận rồi sau đó kết thúc với `commit="false"`, email đã gửi vẫn có thể đến người nhận. Nếu flow gọi cổng thanh toán và giao dịch đã thành công, rollback database nội bộ không thể tự hoàn tiền.
+For instance, if a flow calls a confirmation email service and later ends with `commit="false"`, the sent email can still reach the recipient. If a flow calls a payment gateway and the charge succeeds, an internal database rollback cannot automatically refund the money.
 
-Với side effect bên ngoài, nên:
+For external side effects, you should:
 
-- Chỉ gửi thông báo sau khi trạng thái nghiệp vụ được commit, hoặc ghi một outbox event trong cùng transaction rồi để worker phát thông báo.
-- Dùng idempotency key cho yêu cầu thanh toán, tạo đơn và callback để request lặp không thực hiện nghiệp vụ hai lần.
-- Với thao tác không thể rollback, thiết kế hành động bù (compensation) như hoàn tiền hoặc hủy đặt chỗ theo quy trình riêng.
-- Ghi nhận trạng thái trung gian rõ ràng như `PENDING`, `CONFIRMED`, `CANCEL_REQUESTED` hoặc `REFUND_PENDING`.
+- Send notifications only after business state commits, or write an outbox event inside the same transaction and let a worker deliver notifications.
+- Use idempotency keys for payment requests, order creation, and callbacks so duplicate requests never execute business actions twice.
+- For non-rollbackable operations, design compensating actions such as refunds or reservation cancellations in dedicated workflows.
+- Record explicit intermediate states such as `PENDING`, `CONFIRMED`, `CANCEL_REQUESTED`, or `REFUND_PENDING`.
 
-Không gọi API bên ngoài trong một transaction database với giả định rollback sẽ đảo ngược cả hai hệ thống. Cần thiết kế nhất quán phân tán phù hợp, ví dụ outbox, saga hoặc thao tác bù.
+Do not invoke external APIs inside a database transaction assuming a rollback will revert both systems. Use appropriate distributed consistency patterns such as outbox, saga, or compensation.
 
-## 6. Kết thúc không commit khác với lỗi và rollback do exception
+## 6. Non-committing termination differs from errors and exception rollbacks
 
-End-state `commit="false"` là một nhánh kết thúc có chủ đích. Nó khác với exception xảy ra giữa quá trình xử lý:
+An end-state with `commit="false"` is an intentional exit branch. It differs from an exception thrown mid-processing:
 
-| Tình huống | Cách flow kết thúc | Điều cần lưu ý |
+| Situation | How the flow terminates | What to note |
 | --- | --- | --- |
-| Người dùng hủy | Đi đến end-state hủy với `commit="false"`. | Kết thúc bình thường nhưng không commit persistence context của flow. |
-| Nghiệp vụ từ chối | Đi đến end-state từ chối với chính sách commit được xác định rõ. | Có thể cần lưu dấu vết từ chối trong một transaction service riêng. |
-| Service ném exception | Exception được truyền qua cơ chế xử lý lỗi của flow/transaction. | Rollback phụ thuộc transaction manager và rollback rules; không nhất thiết đi qua end-state hủy. |
-| Session hoặc execution hết hạn | Flow execution không còn được tiếp tục. | Cần chính sách dọn dẹp context và dữ liệu tạm; không giả định một end-state đã chạy. |
-| Flow kết thúc thành công | Đi đến end-state commit phù hợp. | Chỉ các thay đổi trong transaction/context liên quan mới chịu tác động commit. |
+| User cancels | Goes to cancel end-state with `commit="false"`. | Normal completion without committing the flow's persistence context. |
+| Business rejection | Goes to rejection end-state with explicit commit policy. | May need to record a rejection trail in a separate service transaction. |
+| Service throws exception | Exception propagates through flow/transaction error handling. | Rollback depends on transaction manager and rollback rules; does not necessarily reach cancel end-state. |
+| Session or execution expires | Flow execution can no longer resume. | Needs cleanup policy for context and temporary data; never assume an end-state ran. |
+| Flow finishes successfully | Goes to the appropriate commit end-state. | Only changes within the associated transaction/context are affected by the commit. |
 
-Nếu cần lưu lại lý do hủy, hãy ghi nhận qua một service với transaction ngắn và độc lập, hoặc xuất kết quả hủy cho flow cha. Đừng đặt `commit="true"` ở nhánh hủy chỉ để lưu một thông báo nếu điều đó đồng thời commit cả các thay đổi nghiệp vụ chưa được xác nhận. Tách dữ liệu audit/draft khỏi thay đổi cần rollback.
+If you need to record a cancellation reason, persist it via a short, independent service transaction, or return the cancellation result to the parent flow. Never set `commit="true"` on a cancellation branch just to save a message if doing so also commits unconfirmed business edits. Separate audit/draft data from changes intended to roll back.
 
-## 7. Chọn chính sách commit cho nhiều end-state
+## 7. Choosing commit policies across multiple end-states
 
-Một flow thực tế có thể có nhiều kết quả hơn chỉ thành công và hủy:
+A real-world flow can have more outcomes than just success and cancel:
 
 ```xml
 <end-state id="confirmed" commit="true">
@@ -164,22 +164,22 @@ Một flow thực tế có thể có nhiều kết quả hơn chỉ thành công
 </end-state>
 ```
 
-Chính sách thường gặp:
+Common policies:
 
-| End-state | Commit | Lý do |
+| End-state | Commit | Reason |
 | --- | --- | --- |
-| `confirmed` | `true` | Lưu thay đổi đã được người dùng xác nhận. |
-| `cancelled` | `false` | Bỏ thay đổi tạm chưa được chấp nhận. |
-| `rejected` | `false` | Không lưu các thay đổi nghiệp vụ không được chấp nhận. |
-| `previewFinished` | Tùy mục đích | Nếu chỉ xem trước, không commit; nếu preview có ghi nhận nghiệp vụ, phải xác định transaction cụ thể. |
+| `confirmed` | `true` | Persist changes confirmed by the user. |
+| `cancelled` | `false` | Discard unaccepted temporary changes. |
+| `rejected` | `false` | Do not persist unaccepted business edits. |
+| `previewFinished` | Depends on intent | If preview-only, do not commit; if preview records business state, define an explicit transaction. |
 
-Đừng quyết định commit chỉ dựa trên tên end-state. Hãy xác định dữ liệu nào đã thay đổi, thay đổi đó thuộc persistence context nào và kết quả có cần được lưu không. Một nhánh `rejected` vẫn có thể cần lưu bản ghi audit, nhưng bản ghi đó nên được ghi bằng transaction riêng có chủ đích thay vì commit toàn bộ persistence context chứa thay đổi bị từ chối.
+Do not decide commit behavior based solely on the end-state name. Identify which data changed, which persistence context holds those changes, and whether the outcome should persist. A `rejected` branch may still need an audit log entry, which should be written via a dedicated intentional transaction rather than committing the whole persistence context containing rejected edits.
 
-## 8. Subflow và chính sách commit
+## 8. Subflows and commit policies
 
-Subflow có flow execution và flow scope riêng, nhưng có thể hoạt động trong conversation của flow cha. Khi subflow kết thúc, flow cha nhận event tương ứng với end-state và các output được khai báo. Nếu dùng flow-managed persistence, cần xác định persistence context được tạo ở flow nào và phạm vi commit áp dụng ra sao trong cấu hình thực tế.
+A subflow has its own flow execution and flow scope, though it may run within the parent flow's conversation. When a subflow ends, the parent flow receives an event matching the end-state along with any declared outputs. If using flow-managed persistence, verify which flow creates the persistence context and how commit scope applies in your actual setup.
 
-Ví dụ flow cha gọi subflow thanh toán:
+Example parent flow invoking a payment subflow:
 
 ```xml
 <subflow-state id="payment" subflow="payment">
@@ -192,49 +192,49 @@ Ví dụ flow cha gọi subflow thanh toán:
 </subflow-state>
 ```
 
-Flow con có thể kết thúc bằng `paid` hoặc `cancelled` và xuất `transactionId` khi phù hợp. Không mặc định rằng `commit="false"` ở end-state của flow cha sẽ rollback transaction mà service thanh toán hoặc flow con đã commit độc lập. Kiểm tra transaction manager, persistence context factory và propagation của service trong cấu hình đang chạy.
+The subflow can terminate with `paid` or `cancelled` and emit `transactionId` as appropriate. Do not assume `commit="false"` on the parent flow's end-state rolls back a transaction that the payment service or subflow already committed independently. Inspect the transaction manager, persistence context factory, and service propagation in the running configuration.
 
-Với thanh toán thật, service nên xác minh kết quả với nhà cung cấp và ghi nhận trạng thái giao dịch bằng transaction nghiệp vụ riêng. Subflow chỉ điều phối các bước và trả kết quả; end-state của flow cha không thể thay thế quy trình hoàn tiền hoặc bù trừ.
+For real payments, the service should verify status with the provider and record transaction state in its own business transaction. Subflows only coordinate steps and return outcomes; the parent flow's end-state cannot substitute for refund or compensation workflows.
 
-## 9. Kiểm thử commit và kết thúc không commit
+## 9. Testing commits and non-committing exits
 
-Kiểm thử cần xác nhận trạng thái dữ liệu trong persistence store, không chỉ xác nhận flow đã đến đúng end-state.
+Tests must verify data state in the persistence store, not merely that the flow reached the expected end-state.
 
-| Kịch bản | Điều cần kiểm tra |
+| Scenario | What to test |
 | --- | --- |
-| Flow kết thúc ở `confirmed`, `commit="true"` | Thay đổi thuộc flow-managed persistence context được commit và đọc lại được từ transaction mới. |
-| Flow kết thúc ở `cancelled`, `commit="false"` | Thay đổi chưa commit trong context được rollback/không xuất hiện trong dữ liệu bền vững. |
-| Flow kết thúc ở `rejected` | Không có thay đổi nghiệp vụ bị từ chối được lưu ngoài những audit record được thiết kế riêng. |
-| Service `@Transactional` đã commit trước end-state | Kiểm tra dữ liệu vẫn tồn tại dù end-state của flow đặt `commit="false"`. |
-| Service ném exception | Xác nhận rollback theo transaction boundary và rollback rules thực tế. |
-| Gọi API/email trước khi flow kết thúc | Xác nhận side effect không được coi là đã rollback cùng database. |
-| Subflow kết thúc | Xác nhận output/event đúng và transaction/context của cha-con theo cấu hình. |
-| Người dùng gửi event lặp | Xác nhận thao tác commit không tạo dữ liệu hoặc giao dịch trùng. |
+| Flow ends at `confirmed`, `commit="true"` | Changes in the flow-managed persistence context commit and are readable from a fresh transaction. |
+| Flow ends at `cancelled`, `commit="false"` | Uncommitted context changes roll back / do not appear in durable storage. |
+| Flow ends at `rejected` | No rejected business edits persist aside from specifically designed audit records. |
+| `@Transactional` service committed before end-state | Verify data persists even when the flow end-state specifies `commit="false"`. |
+| Service throws exception | Verify rollback follows actual transaction boundaries and rollback rules. |
+| API/email invoked before flow terminates | Verify side effects are not treated as rolled back alongside the database. |
+| Subflow ends | Verify expected output/event and parent-child transaction/context behavior under config. |
+| User submits duplicate events | Verify the commit action does not create duplicate data or transactions. |
 
-Flow execution test có thể kiểm tra state, event và output. Để xác nhận commit/rollback, cần thêm integration test với database thử nghiệm và transaction manager thực tế. Sau khi flow kết thúc, mở một transaction mới hoặc dùng repository trong transaction mới để đọc lại dữ liệu; không kiểm tra bằng cùng persistence context còn giữ entity trong bộ nhớ.
+Flow execution tests can assert states, events, and outputs. To verify commit/rollback, add integration tests with a test database and real transaction manager. After the flow ends, open a fresh transaction or query via a repository in a new transaction to re-read data; do not assert using the same persistence context still holding entities in memory.
 
-Với nhánh không commit, test nên tạo thay đổi có thể quan sát được trước end-state, kết thúc bằng `commit="false"`, rồi xác nhận thay đổi đó không được lưu. Với nhánh commit, chạy cùng kịch bản nhưng kết thúc bằng `commit="true"` và xác nhận thay đổi được lưu. Bổ sung test cho service `REQUIRES_NEW` hoặc transaction độc lập nếu ứng dụng sử dụng propagation đó.
+For non-committing branches, tests should make an observable modification before the end-state, finish via `commit="false"`, and confirm the modification was not saved. For committing branches, run the same scenario ending via `commit="true"` and verify the modification persisted. Add tests for `REQUIRES_NEW` or independent transactions if your application uses that propagation.
 
-## 10. Lỗi thiết kế thường gặp
+## 10. Common design mistakes
 
-- **Cho rằng `commit="false"` rollback mọi thao tác của flow:** thuộc tính chỉ tác động đến flow-managed persistence context phù hợp; transaction service đã commit không bị đảo ngược.
-- **Dùng end-state hủy để xử lý exception:** exception có thể đi qua exception handler và transaction rollback rules mà không đi đến end-state hủy.
-- **Giữ transaction database mở qua nhiều màn hình:** thời gian chờ của người dùng có thể dài, làm giữ khóa và tài nguyên. Dùng transaction ngắn và trạng thái draft phù hợp.
-- **Commit nhánh từ chối để lưu audit:** có thể vô tình lưu cả thay đổi nghiệp vụ bị từ chối. Tách audit sang transaction riêng.
-- **Giả định rollback thu hồi email hoặc thanh toán:** side effect bên ngoài cần outbox, idempotency hoặc hành động bù.
-- **Chỉ kiểm tra end-state trong test:** state đúng không chứng minh database đã commit hoặc rollback. Kiểm tra bằng transaction mới.
-- **Không ghi rõ commit policy:** các nhánh thành công, hủy và từ chối khó được review. Đặt giá trị rõ ràng ở từng end-state khi dùng flow-managed persistence.
+- **Assuming `commit="false"` rolls back every operation in the flow:** the attribute affects only the matching flow-managed persistence context; already-committed service transactions are not reverted.
+- **Using a cancellation end-state to handle exceptions:** exceptions may route through exception handlers and transaction rollback rules without passing through the cancel end-state.
+- **Holding a database transaction open across multiple screens:** user wait times can be long, holding locks and resources. Use short transactions and appropriate draft states.
+- **Committing a rejection branch just to save an audit record:** can accidentally persist rejected business edits. Isolate audits into a separate transaction.
+- **Assuming rollback recalls emails or payments:** external side effects require outbox, idempotency, or compensating actions.
+- **Asserting only end-state in tests:** reaching the right state does not prove the database committed or rolled back. Re-query inside a fresh transaction.
+- **Omitting explicit commit policy:** success, cancel, and reject branches become hard to review. Specify explicit values on every end-state when using flow-managed persistence.
 
-## 11. Quy trình thực hành
+## 11. Implementation checklist
 
-Với flow đặt lịch, triển khai theo thứ tự sau:
+For a booking flow, implement in this sequence:
 
-1. Xác định dữ liệu nào được sửa trong quá trình người dùng nhập và dữ liệu nào cần tồn tại lâu dài.
-2. Chọn flow-managed persistence nếu cần persistence context gắn với vòng đời flow; cấu hình provider, transaction manager và flow builder services tương thích.
-3. Tạo end-state `confirmed` với `commit="true"` và end-state `cancelled` với `commit="false"`.
-4. Giữ các service transaction độc lập ở ranh giới ngắn; không để một service commit sớm nếu muốn end-state kiểm soát chính thay đổi đó.
-5. Tách audit và side effect bên ngoài khỏi thay đổi cần rollback; dùng outbox/idempotency hoặc compensation khi cần.
-6. Kiểm thử cả flow execution lẫn trạng thái database sau khi flow kết thúc.
-7. Kiểm tra riêng nhánh exception, timeout, callback lặp và subflow để bảo đảm transaction boundary đúng như thiết kế.
+1. Identify which data is edited during user input and which data must persist long-term.
+2. Choose flow-managed persistence if a flow-lifecycle persistence context is needed; configure compatible provider, transaction manager, and flow builder services.
+3. Define `confirmed` with `commit="true"` and `cancelled` with `commit="false"`.
+4. Keep independent service transactions short-scoped; do not let a service commit early if the end-state is meant to govern that change.
+5. Separate audits and external side effects from rollback-dependent edits; use outbox/idempotency or compensation when needed.
+6. Test both flow execution and database state after the flow finishes.
+7. Specifically test exception branches, timeouts, duplicate callbacks, and subflows to confirm transaction boundaries match design.
 
-Khi hoàn thành, mỗi end-state thể hiện rõ kết quả nghiệp vụ và chính sách commit tương ứng. Flow điều phối việc xác nhận, hủy hoặc từ chối; persistence context và transaction manager quyết định thay đổi dữ liệu nào được lưu; service chịu trách nhiệm với transaction nghiệp vụ độc lập; còn side effect bên ngoài được xử lý bằng cơ chế phù hợp thay vì kỳ vọng rollback database có thể đảo ngược chúng.
+Once complete, each end-state clearly expresses its business outcome and corresponding commit policy. The flow orchestrates confirmation, cancellation, or rejection; the persistence context and transaction manager govern which data changes are saved; services own independent business transactions; and external side effects are handled with proper mechanisms instead of expecting a database rollback to reverse them.

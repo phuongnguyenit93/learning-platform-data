@@ -1,114 +1,114 @@
-# Phân biệt consumer lag bằng số bản ghi với độ trễ nghiệp vụ
+# Distinguishing Record-Count Consumer Lag from Business Latency
 
-Consumer lag và độ trễ nghiệp vụ đều giúp đánh giá khả năng theo kịp luồng sự kiện, nhưng chúng đo hai điều khác nhau. **Consumer lag theo offset** cho biết vị trí đọc hoặc vị trí đã commit của consumer cách cuối log bao nhiêu offset. **Độ trễ nghiệp vụ** cho biết một sự kiện mất bao lâu từ thời điểm xảy ra đến khi ứng dụng hoàn thành xử lý hoặc tạo ra kết quả nghiệp vụ.
+Consumer lag and business latency both help assess how well an application keeps up with an event stream, yet they measure two different things. **Offset-based consumer lag** indicates how many offsets a consumer's read position or committed position is behind the end of the log. **Business latency** measures how long an event takes from the time it occurred until the application finishes processing or produces a business outcome.
 
-Một consumer có thể có lag lớn trong lúc đang bắt kịp một đợt tải đột biến, nhưng vẫn xử lý các sự kiện mới trong giới hạn thời gian chấp nhận được. Ngược lại, lag có thể gần bằng 0 trong khi quy trình nghiệp vụ vẫn chậm do xử lý bất đồng bộ, chờ dịch vụ ngoài hoặc commit offset trước khi công việc hoàn tất. Vì vậy, không dùng một chỉ số thay cho chỉ số còn lại.
+A consumer can have high lag while catching up after a traffic spike, yet still process fresh events within acceptable time limits. Conversely, lag can be near zero while business workflows remain slow due to asynchronous processing, waiting on external services, or committing offsets before work completes. Therefore, never substitute one metric for the other.
 
-## 1. Consumer lag theo offset đo điều gì?
+## 1. What Does Offset-Based Consumer Lag Measure?
 
-Kafka gán offset tăng dần cho record trong từng partition. Offset là vị trí trong log của partition, không phải số thứ tự toàn cục của topic. Khi consumer xử lý một partition, nó có một vị trí đọc hiện tại và group có thể lưu một committed offset để ghi nhớ vị trí tiếp tục ở lần chạy sau.
+Kafka assigns monotonically increasing offsets to records within each partition. An offset is a log position in that partition, not a topic-wide sequence number. When a consumer processes a partition, it tracks a current read position and the group can persist a committed offset to remember where to resume on the next run.
 
-Committed offset trong Kafka biểu thị **offset kế tiếp cần đọc**, không phải offset cuối cùng đã xử lý. Ví dụ, nếu consumer đã xử lý record có offset `41` và commit `42`, lần tiếp tục sẽ bắt đầu từ offset `42`.
+A committed offset in Kafka represents the **next offset to read**, not the last offset processed. For example, if a consumer processed record offset `41` and committed `42`, the next read resumes at offset `42`.
 
-Một cách biểu diễn phổ biến của lag là:
+A common representation of lag is:
 
 \[
 \text{offset lag} = \text{end offset} - \text{committed offset}
 \]
 
-Giả sử end offset của partition là `1.000` và group đã commit `920`. Offset distance là `80`. Có thể diễn giải consumer đang cách điểm cuối nhìn thấy 80 vị trí offset. Tuy nhiên, không nên tự động kết luận chắc chắn còn đúng 80 record thực tế đang chờ xử lý.
+Suppose a partition's end offset is `1.000` and the group committed `920`. The offset distance is `80`. You can interpret this as the consumer being 80 offset positions behind the visible end. However, you should not automatically assume exactly 80 actual records are waiting to be processed.
 
-Trong lúc consumer đang chạy, cần phân biệt hai cách đo:
+While a consumer is running, distinguish two measurements:
 
-- **Committed lag:** end offset trừ committed offset của consumer group. Chỉ số này thể hiện tiến độ đã được lưu bền vững cho group.
-- **Position lag:** end offset trừ `position()` hiện tại của consumer. `position()` là vị trí tiếp theo mà consumer sẽ trả về khi poll; nó có thể tiến xa hơn committed offset nếu ứng dụng đã đọc record nhưng chưa commit.
+- **Committed lag:** end offset minus the consumer group's committed offset. This metric reflects progress durably saved for the group.
+- **Position lag:** end offset minus the consumer's current `position()`. `position()` is the next position the consumer will return on `poll()`; it can be ahead of the committed offset if the application has read records without committing yet.
 
-Committed lag phù hợp để xem tiến độ có thể phục hồi sau restart. Position lag hữu ích khi chẩn đoán consumer đang chạy. Nếu ứng dụng xử lý bất đồng bộ, cả hai chỉ số vẫn có thể không phản ánh chính xác số công việc đang thực sự nằm trong hàng đợi nội bộ hoặc đang được xử lý dở.
+Committed lag shows progress recoverable after a restart. Position lag is useful for diagnosing a running consumer. If an application processes asynchronously, neither metric accurately captures how much work currently sits in internal queues or is mid-flight.
 
-## 2. Vì sao offset distance không luôn bằng số record đang chờ?
+## 2. Why Offset Distance Does Not Always Equal Pending Record Count
 
-Offset tăng theo vị trí record được ghi vào log, nhưng log Kafka có thể có khoảng trống offset mà consumer không nhận được như một record thông thường. Một số nguyên nhân gồm:
+Offsets increase with log positions written to the partition, but a Kafka log can contain offset gaps that consumers do not receive as ordinary records. Common causes include:
 
-- **Log compaction:** Kafka có thể loại bỏ phiên bản cũ của key trong quá trình compact. Offset không được đánh lại số sau khi record bị loại bỏ.
-- **Giao dịch bị abort:** record thuộc giao dịch bị hủy không được consumer `read_committed` trả về như record đã commit, dù vị trí offset vẫn tồn tại trong log.
-- **Control record và cấu trúc nội bộ:** log có thể chứa các record phục vụ giao dịch hoặc điều khiển mà ứng dụng không nhìn thấy như một event thông thường.
-- **Retention và xóa dữ liệu:** dữ liệu cũ có thể bị xóa theo thời gian hoặc kích thước; offset vẫn là không gian vị trí của log, không được đánh lại từ 0.
+- **Log compaction:** Kafka removes older versions of keys during compaction. Offsets are not renumbered after records are removed.
+- **Aborted transactions:** records belonging to aborted transactions are not returned to `read_committed` consumers as committed records, even though their offset positions exist in the log.
+- **Control records and internal structures:** the log can contain transaction or control records that applications do not see as normal events.
+- **Retention and deletion:** older data can be deleted by time or size; offsets remain a log position space and do not reset to 0.
 
-Vì thế, hiệu `end offset - committed offset` là khoảng cách vị trí. Với topic không compact và không có các khoảng trống liên quan, nó có thể gần với số record còn lại. Với topic compacted hoặc dùng giao dịch, nó có thể khác đáng kể. Các công cụ hiển thị cột `LAG` thường tính từ offset; cần xem định nghĩa của công cụ và phiên bản đang dùng.
+Thus, `end offset - committed offset` is a position distance. On non-compacted topics without such gaps, it closely approximates remaining records. On compacted or transactional topics, it can differ significantly. Tools showing a `LAG` column usually compute it from offsets; check the exact definition for your tool and version.
 
-Ngoài ra, lag tổng của group có thể che khuất partition bị nghẽn. Ví dụ, ba partition có lag lần lượt là `0`, `0`, `900`; tổng là `900`, nhưng vấn đề tập trung ở partition thứ ba. Nếu chỉ theo dõi trung bình, một partition bị đói consumer hoặc một key nóng có thể bị che lấp.
+Additionally, total group lag can hide a stalled partition. For instance, three partitions have lags `0`, `0`, and `900`; the total is `900`, yet the bottleneck is concentrated in the third partition. Monitoring only averages or sums can mask a starved partition or a hot key.
 
-## 3. End offset nào được dùng để tính lag?
+## 3. Which End Offset Is Used to Compute Lag?
 
-“Điểm cuối log” cũng cần được định nghĩa rõ. Với partition Kafka, một số mốc thường gặp là:
+"End of log" must also be defined clearly. For a Kafka partition, common markers are:
 
-- **Log End Offset (LEO):** vị trí cuối của log trên replica, tức offset kế tiếp sau phần log hiện có ở replica đó.
-- **High Watermark (HW):** ranh giới dữ liệu đã được sao chép/đánh dấu commit theo cơ chế replication của partition. Consumer `read_uncommitted` chỉ đọc dữ liệu đến ranh giới có thể đọc tương ứng với HW.
-- **Last Stable Offset (LSO):** ranh giới đọc ổn định cho consumer `read_committed`; nó không vượt qua giao dịch đang mở sớm nhất có thể ảnh hưởng đến tính ổn định của dữ liệu.
+- **Log End Offset (LEO):** the end of the log on a replica, i.e., the next offset after the current log on that replica.
+- **High Watermark (HW):** the boundary of data replicated/marked committed by partition replication. `read_uncommitted` consumers read only up to the readable boundary corresponding to HW.
+- **Last Stable Offset (LSO):** the stable read boundary for `read_committed` consumers; it does not advance past the earliest open transaction that could affect data stability.
 
-Với consumer `read_committed`, end offset mà API `endOffsets()` trả về là LSO. Với `read_uncommitted`, end offset phản ánh ranh giới đọc thông thường dựa trên HW. Các công cụ quản trị và exporter có thể dùng nguồn end offset khác nhau, ví dụ LEO hoặc HW. Vì vậy, lag từ hai dashboard có thể không giống nhau dù cùng theo dõi một group.
+For `read_committed` consumers, the end offset returned by `endOffsets()` is the LSO. For `read_uncommitted`, end offset reflects the standard readable boundary based on HW. Admin tools and metrics exporters may query different end-offset sources such as LEO or HW. Consequently, lag reported by two dashboards can differ even when observing the same group.
 
-Khi so sánh lag, hãy ghi rõ:
+When comparing lag, explicitly note:
 
-1. Offset bắt đầu là committed offset hay position hiện tại.
-2. End offset lấy từ LEO, HW hay LSO.
-3. Consumer dùng `read_committed` hay `read_uncommitted`.
-4. Công cụ tính lag theo từng partition, tổng group hay max partition.
+1. Whether the starting offset is committed offset or current position.
+2. Whether end offset comes from LEO, HW, or LSO.
+3. Whether the consumer uses `read_committed` or `read_uncommitted`.
+4. Whether the tool aggregates lag per partition, group sum, or max partition.
 
-Không so sánh trực tiếp hai con số lag nếu các nguồn dùng định nghĩa khác nhau.
+Do not compare two lag figures directly if their sources use different definitions.
 
-## 4. Độ trễ nghiệp vụ đo điều gì?
+## 4. What Does Business Latency Measure?
 
-Độ trễ nghiệp vụ đo thời gian từ khi một sự kiện xảy ra trong miền nghiệp vụ đến khi hệ thống hoàn thành hành động cần thiết. Ví dụ, với sự kiện `OrderPlaced`, thời điểm bắt đầu có thể là lúc khách hàng đặt hàng; thời điểm kết thúc có thể là lúc hệ thống xác nhận thanh toán và cập nhật trạng thái đơn hàng.
+Business latency measures the elapsed time from when an event occurred in the business domain until the system completes the required action. For example, for an `OrderPlaced` event, the start time might be when the customer placed the order; the end time might be when payment is confirmed and order status is updated.
 
-Có thể tách thành các khoảng thời gian để tìm đúng nút thắt:
+Break this down into time intervals to pinpoint bottlenecks:
 
-| Chỉ số thời gian | Cách tính | Ý nghĩa |
+| Time Metric | Calculation | Meaning |
 |---|---|---|
-| Event age khi consume | Thời điểm consumer bắt đầu xử lý trừ thời điểm sự kiện xảy ra | Sự kiện đã cũ bao lâu khi tới ứng dụng |
-| Kafka residence time | Thời điểm consumer nhận record trừ thời điểm broker append record | Thời gian record nằm trong Kafka, nếu timestamp phản ánh append time |
-| Processing duration | Thời điểm xử lý xong trừ thời điểm bắt đầu xử lý | Thời gian ứng dụng xử lý record |
-| Downstream wait | Thời điểm hoàn tất bước nghiệp vụ trừ thời điểm consumer bắt đầu xử lý, sau khi trừ các khoảng xử lý nội bộ nếu đo riêng | Thời gian chờ database, API hoặc hệ thống phụ thuộc |
-| End-to-end business latency | Thời điểm hoàn thành nghiệp vụ trừ thời điểm sự kiện xảy ra | Thời gian người dùng hoặc hệ thống nghiệp vụ thực sự phải chờ |
+| Event age at consume | Processing start time minus event occurrence time | How old the event is when it reaches the application |
+| Kafka residence time | Consumer receive time minus broker append time | How long the record sat in Kafka, if timestamps reflect append time |
+| Processing duration | Processing completion time minus processing start time | Time spent executing application processing logic |
+| Downstream wait | Business step completion minus processing start time, minus local processing if measured separately | Wait time on databases, APIs, or dependent systems |
+| End-to-end business latency | Business completion time minus event occurrence time | Actual time users or business workflows wait for the outcome |
 
-Ví dụ, khách hàng đặt đơn lúc `10:00:00`, record được broker append lúc `10:00:01`, consumer nhận lúc `10:00:03`, xử lý xong lúc `10:00:04`, nhưng thanh toán bên ngoài chỉ xác nhận lúc `10:00:12`. Consumer chỉ mất một giây để xử lý, Kafka residence khoảng hai giây, còn độ trễ nghiệp vụ là mười hai giây. Nếu chỉ nhìn lag theo offset hoặc processing duration, thời gian chờ thanh toán có thể bị bỏ sót.
+For example, a customer places an order at `10:00:00`, the broker appends the record at `10:00:01`, the consumer receives it at `10:00:03`, local processing finishes at `10:00:04`, yet external payment settles only at `10:00:12`. Consumer local processing took 1 second, Kafka residence took about 2 seconds, while business latency is 12 seconds. Looking only at offset lag or processing duration would miss the payment wait time.
 
-## 5. Timestamp phải có ý nghĩa rõ ràng
+## 5. Timestamps Must Have Explicit Meaning
 
-Kafka record có timestamp, nhưng timestamp đó không mặc nhiên là thời điểm nghiệp vụ xảy ra. Cần phân biệt:
+Kafka records carry timestamps, but that timestamp is not automatically the business occurrence time. Distinguish:
 
-- `CreateTime`: timestamp do producer gắn vào record. Nó có thể đại diện thời điểm tạo record ở producer, hoặc được ứng dụng đặt theo thời điểm sự kiện xảy ra.
-- `LogAppendTime`: broker gán timestamp khi append record vào log nếu topic/broker được cấu hình dùng chế độ này.
-- `eventOccurredAt`: thời điểm xảy ra sự kiện trong miền nghiệp vụ, thường được lưu rõ trong payload hoặc metadata hợp đồng.
-- `processingStartedAt` và `processingCompletedAt`: thời điểm ứng dụng bắt đầu và hoàn tất xử lý.
+- `CreateTime`: timestamp set on the record by the producer. It may represent producer creation time or be explicitly set by the application to event occurrence time.
+- `LogAppendTime`: broker assigns the timestamp when appending the record if the topic/broker is configured for this mode.
+- `eventOccurredAt`: when the event occurred in the business domain, typically stored explicitly in the payload or contract metadata.
+- `processingStartedAt` and `processingCompletedAt`: when the application starts and completes processing.
 
-Nếu dùng Kafka timestamp để tính event age, hãy xác nhận `TimestampType` và cấu hình `message.timestamp.type` của topic/broker. Với `CreateTime`, đồng hồ producer có thể lệch so với consumer. Với `LogAppendTime`, timestamp phản ánh thời điểm broker ghi nhận record, không thể thay thế thời điểm sự kiện xảy ra trước khi publish.
+If using Kafka timestamps to compute event age, verify `TimestampType` and the topic/broker's `message.timestamp.type` setting. With `CreateTime`, producer clocks can drift relative to consumers. With `LogAppendTime`, the timestamp reflects when the broker recorded it and cannot replace the pre-publish occurrence time.
 
-Để đo độ trễ nghiệp vụ, nên đưa trường thời gian có ý nghĩa rõ ràng như `occurredAt` vào event contract. Dùng UTC và định dạng nhất quán (ví dụ ISO-8601 hoặc epoch milliseconds). Đồng bộ đồng hồ giữa các máy bằng NTP hoặc cơ chế tương đương. Nếu đồng hồ lệch, phép trừ timestamp có thể âm hoặc tạo ra latency giả.
+To measure business latency, include an explicit timestamp field such as `occurredAt` in the event contract. Use UTC and a consistent format (e.g., ISO-8601 or epoch milliseconds). Synchronize clocks across hosts via NTP or equivalent. Clock skew can yield negative differences or bogus latency numbers.
 
-Đối với thời gian xử lý bên trong một tiến trình, dùng `System.nanoTime()` để đo duration vì nó là đồng hồ monotonic, không bị điều chỉnh như wall clock. Dùng `Instant.now()` hoặc đồng hồ wall clock đã đồng bộ khi cần so sánh mốc thời gian giữa các hệ thống.
+For durations measured within a single process, use `System.nanoTime()` because it is a monotonic clock unaffected by wall-clock adjustments. Use `Instant.now()` or synchronized wall clocks when comparing timestamps across distributed systems.
 
-## 6. Các tình huống lag và độ trễ nghiệp vụ không đồng nhất
+## 6. Scenarios Where Lag and Business Latency Diverge
 
-| Tình huống | Lag theo offset | Độ trễ nghiệp vụ | Cách diễn giải |
+| Scenario | Offset Lag | Business Latency | Interpretation |
 |---|---|---|---|
-| Tải tăng đột biến, consumer đang bắt kịp | Cao và có thể tăng nhanh | Có thể vẫn thấp nếu event mới được xử lý đúng hạn | Xem tốc độ tăng/giảm lag và latency theo cohort sự kiện |
-| Một partition ít traffic nhưng có một event cũ | Có thể rất thấp | Có thể cao | Đo tuổi của event thực tế, không chỉ nhìn số offset |
-| Consumer commit trước khi xử lý xong | Thấp hoặc bằng 0 | Có thể cao hoặc event chưa hoàn tất | Lag dựa trên committed offset không thấy công việc đang bay |
-| Consumer đọc nhanh nhưng downstream chậm | Có thể thấp nếu offset được tiến/commit | Cao | Đo thời gian chờ downstream và thời điểm hoàn thành nghiệp vụ |
-| Topic compacted hoặc có aborted transaction | Offset distance có thể cao hơn số record đọc được | Có thể thấp | Offset gap không tương đương số event thực tế |
-| Một partition bị nghẽn, partition khác rảnh | Tổng lag có thể bị trung bình hóa | Một nhóm nghiệp vụ có thể trễ cao | Xem lag và latency theo partition/key/event type |
-| Replay từ offset cũ | Lag tăng đột ngột | Event age có thể rất cao dù replay đang chạy đúng kế hoạch | Gắn nhãn replay và tách SLO phát lại khỏi SLO realtime |
+| Traffic burst, consumer catching up | High and possibly rising quickly | May stay low if recent events complete on time | Watch lag drain rate and latency by event cohort |
+| Low-traffic partition with one old event | May be very low | May be high | Measure actual age of pending events, not just offset counts |
+| Consumer commits before finishing work | Low or 0 | May be high or events incomplete | Lag based on committed offsets misses in-flight work |
+| Consumer reads fast while downstream is slow | May be low if offsets advance/commit | High | Measure downstream wait and business completion timestamps |
+| Compacted topic or aborted transactions | Offset distance may exceed readable records | May be low | Offset gaps do not equate to real pending events |
+| One partition stalled, others idle | Total lag gets averaged down | One business slice experiences high delay | Track lag and latency per partition/key/event type |
+| Replay from an old offset | Lag spikes suddenly | Event age can be very high even as replay runs as planned | Tag replay runs and separate replay SLOs from real-time SLOs |
 
-Hai ví dụ thường gặp cần chú ý:
+Two common patterns to watch for:
 
-**Lag cao nhưng độ trễ vẫn trong SLO:** một topic nhận burst 100.000 sự kiện trong vài giây. Consumer xử lý nhanh hơn tốc độ đến sau burst và lag đang giảm. Nếu các event quan trọng vẫn hoàn thành trong giới hạn nghiệp vụ, cảnh báo chỉ dựa trên lag tuyệt đối có thể gây nhiễu. Hãy quan sát tốc độ drain và p95/p99 event age.
+**High lag but latency within SLO:** a topic receives a burst of 100,000 events over a few seconds. The consumer processes faster than the post-burst arrival rate and lag is draining. If critical events still complete within business bounds, alerting strictly on absolute lag generates noise. Observe drain rate and p95/p99 event age.
 
-**Lag thấp nhưng nghiệp vụ chậm:** consumer nhận record, đưa công việc vào executor rồi commit offset ngay. Executor bị nghẽn hoặc API thanh toán phản hồi chậm. Group lag gần bằng 0 vì Kafka đã ghi nhận tiến độ, nhưng các công việc chưa hoàn tất vẫn tồn tại trong hàng đợi ứng dụng. Cần đo số công việc in-flight, thời gian chờ executor, downstream latency và business completion.
+**Low lag yet slow business completion:** a consumer polls records, submits tasks to an executor, and commits offsets immediately. The executor backs up or the payment API slows down. Group lag stays near zero because Kafka recorded offset progress, yet unfinished work piles up inside the application queue. Measure in-flight task counts, executor wait time, downstream latency, and business completion.
 
-## 7. Đo lag theo consumer group bằng công cụ Kafka
+## 7. Measuring Consumer Group Lag with Kafka Tools
 
-Lệnh `kafka-consumer-groups.sh --describe` hiển thị committed offset, log end offset và lag theo partition:
+The `kafka-consumer-groups.sh --describe` command prints committed offsets, log end offsets, and lag per partition:
 
 ```bash
 bin/kafka-consumer-groups.sh \
@@ -118,37 +118,37 @@ bin/kafka-consumer-groups.sh \
   --describe
 ```
 
-Kết quả thường có các cột:
+Typical output columns:
 
-| Cột | Ý nghĩa |
+| Column | Meaning |
 |---|---|
-| `TOPIC` | Topic đang được group tiêu thụ |
-| `PARTITION` | Partition tương ứng |
-| `CURRENT-OFFSET` | Committed offset của group, tức vị trí tiếp theo cần đọc |
-| `LOG-END-OFFSET` | End offset được công cụ dùng làm mốc so sánh |
-| `LAG` | Khoảng cách offset giữa end offset và committed offset |
-| `CONSUMER-ID`, `HOST`, `CLIENT-ID` | Thông tin consumer đang được gán partition nếu có |
+| `TOPIC` | Topic consumed by the group |
+| `PARTITION` | Corresponding partition |
+| `CURRENT-OFFSET` | Group's committed offset, i.e., next position to read |
+| `LOG-END-OFFSET` | End offset used by the tool as the comparison baseline |
+| `LAG` | Offset distance between end offset and committed offset |
+| `CONSUMER-ID`, `HOST`, `CLIENT-ID` | Information about the consumer assigned to the partition, if any |
 
-Chạy lệnh nhiều lần để xem xu hướng. Một snapshot cho biết trạng thái tại một thời điểm; chuỗi snapshot mới cho thấy lag đang tăng, giảm hay ổn định. Nếu group không có committed offset hoặc partition chưa có consumer assignment, kết quả có thể hiển thị giá trị đặc biệt hoặc không có lag; cần xác định trạng thái group trước khi kết luận.
+Run the command repeatedly to observe trends. One snapshot shows state at a single instant; a series of snapshots shows whether lag is growing, shrinking, or stable. If the group has no committed offset or a partition has no consumer assignment, output may show special values or omit lag; check group state before drawing conclusions.
 
-### Metric ở Kafka consumer client
+### Metrics on Kafka Consumer Clients
 
-Kafka consumer client cũng xuất các metric qua JMX. Một số metric thường dùng gồm:
+Kafka consumer clients also expose metrics via JMX. Common metrics include:
 
-| Metric | Ý nghĩa và cách dùng |
+| Metric | Meaning and Usage |
 |---|---|
-| `records-lag-max` | Giá trị lag lớn nhất trong các partition consumer đang theo dõi |
-| `records-lag-avg` | Giá trị lag trung bình trên các partition consumer đang theo dõi |
-| `records-consumed-rate` | Tốc độ record được consumer nhận |
-| `records-consumed-total` | Tổng số record consumer đã nhận kể từ khi khởi tạo metric |
-| `fetch-rate` và `fetch-latency-avg/max` | Tốc độ và thời gian phản hồi fetch request |
-| `commit-latency-avg/max` | Thời gian thực hiện commit offset |
-| `rebalance-latency-avg/max` | Thời gian hoàn tất rebalance nếu metric có trong phiên bản client |
-| `heartbeat-rate` và `heartbeat-response-time-max` | Nhịp heartbeat và thời gian phản hồi heartbeat của group coordinator |
+| `records-lag-max` | Maximum lag across partitions the consumer is tracking |
+| `records-lag-avg` | Average lag across partitions the consumer is tracking |
+| `records-consumed-rate` | Rate of records received by the consumer |
+| `records-consumed-total` | Total records received since metric initialization |
+| `fetch-rate` and `fetch-latency-avg/max` | Rate and response time of fetch requests |
+| `commit-latency-avg/max` | Time taken to commit offsets |
+| `rebalance-latency-avg/max` | Time to complete rebalances, if available in client version |
+| `heartbeat-rate` and `heartbeat-response-time-max` | Heartbeat frequency and response time from the group coordinator |
 
-Metric lag của client thường dựa trên offset và phạm vi partition mà consumer đang quan sát; nó không đo thời gian nghiệp vụ. Tên metric, nhóm JMX và cách exporter chuẩn hóa tên có thể khác theo phiên bản. Hãy kiểm tra metric do client đang chạy thực sự xuất ra và đối chiếu với định nghĩa của phiên bản đó.
+Client lag metrics are typically offset-based and scoped to partitions observed by that consumer; they do not measure business duration. Metric names, JMX groups, and exporter normalizations can vary by version. Check what metrics your running client actually emits and verify against your version's definitions.
 
-Với ứng dụng cần đo cả committed lag và position lag, có thể dùng Java Consumer API. Ví dụ sau chỉ minh họa phép đo cho các partition đang được consumer hiện tại assign:
+When an application needs both committed lag and position lag, it can use the Java Consumer API. The snippet below only illustrates measuring partitions currently assigned to this consumer:
 
 ```java
 import java.util.Map;
@@ -173,7 +173,7 @@ void reportLag(Consumer<String, OrderEvent> consumer) {
     for (TopicPartition partition : assigned) {
         OffsetAndMetadata saved = committed.get(partition);
         if (saved == null) {
-            // Group chưa có committed offset; áp dụng reset policy.
+            // Group has no committed offset yet; reset policy applies.
             continue;
         }
 
@@ -183,7 +183,7 @@ void reportLag(Consumer<String, OrderEvent> consumer) {
 
         if (committedNextOffset < beginningOffset
                 || committedNextOffset > endOffset) {
-            // Offset đã commit nằm ngoài phạm vi log hiện tại.
+            // Committed offset falls outside the current log range.
             continue;
         }
 
@@ -199,13 +199,13 @@ void reportLag(Consumer<String, OrderEvent> consumer) {
 }
 ```
 
-Đoạn mã phải được gọi trong luồng sở hữu `KafkaConsumer`; Kafka Consumer không an toàn cho việc nhiều thread gọi đồng thời. Nếu cần quan sát toàn bộ group từ một service riêng, nên dùng Admin API để lấy group offsets và end offsets thay vì tạo consumer giành assignment với group thật.
+This snippet must run on the thread owning `KafkaConsumer`; `KafkaConsumer` is not safe for concurrent access from multiple threads. To observe the entire group from an external monitoring service, use the Admin API to fetch group offsets and end offsets rather than creating a consumer that competes for assignments with the real group.
 
-Lưu ý: `endOffsets()` phụ thuộc `isolation.level` của consumer. Với `read_committed`, mốc end là LSO; với `read_uncommitted`, mốc đọc là HW. So sánh kết quả này với exporter đang dùng LEO hoặc HW có thể tạo ra chênh lệch hợp lệ.
+Note: `endOffsets()` depends on the consumer's `isolation.level`. With `read_committed`, the end boundary is LSO; with `read_uncommitted`, it is HW. Comparing this output with an exporter using LEO or HW can produce valid differences.
 
-## 8. Đo event age và độ trễ nghiệp vụ trong Java
+## 8. Measuring Event Age and Business Latency in Java
 
-Một cách thực tế là lưu thời điểm xảy ra sự kiện trong payload và đo tại các mốc xử lý:
+A practical approach is storing the event occurrence time in the payload and measuring at processing milestones:
 
 ```java
 import java.time.Duration;
@@ -234,82 +234,82 @@ void handle(OrderEvent event) {
 }
 ```
 
-`event.occurredAt()` là thời điểm nghiệp vụ đã được xác định trong hợp đồng event, không phải thời điểm consumer tự tạo khi nhận record. `eventAgeAtStart` đo tuổi event lúc bắt đầu xử lý; `processingDuration` đo thời gian xử lý trong tiến trình; `businessLatency` đo đến lúc hoàn tất hai thao tác minh họa. Nếu nghiệp vụ còn chờ callback hoặc bước xử lý bất đồng bộ, chỉ ghi nhận hoàn tất sau khi bước cuối cùng thực sự thành công.
+`event.occurredAt()` is the business timestamp defined in the event contract, not a timestamp generated by the consumer upon receiving the record. `eventAgeAtStart` measures event age when processing begins; `processingDuration` measures in-process execution time; `businessLatency` measures up to the completion of the two illustrated operations. If business logic awaits callbacks or asynchronous steps, record completion only after the final step actually succeeds.
 
-Trong thực tế, không nhất thiết ghi mọi timestamp vào log. Nên xuất histogram cho event age, processing duration và end-to-end latency; gắn nhãn có cardinality thấp như topic, event type, consumer group và kết quả. Không dùng order ID, correlation ID hoặc user ID làm label metric vì sẽ tạo cardinality rất lớn. Có thể đưa ID vào trace hoặc log có kiểm soát để điều tra từng trường hợp.
+In practice, avoid logging every timestamp. Export histograms for event age, processing duration, and end-to-end latency, tagged with low-cardinality labels such as topic, event type, consumer group, and outcome. Never use order ID, correlation ID, or user ID as metric labels, as that creates excessive cardinality. Include IDs in traces or controlled logs to investigate individual cases.
 
-## 9. Đánh giá backlog và năng lực xử lý
+## 9. Evaluating Backlog and Processing Capacity
 
-Lag là một gauge; tốc độ tăng/giảm của lag thường hữu ích hơn một con số riêng lẻ. Gọi:
+Lag is a gauge; the rate of lag growth or drain is often more informative than an isolated number. Let:
 
-- `λ` là tốc độ record đến (records/second) theo partition hoặc group.
-- `μ` là tốc độ record consumer xử lý (records/second).
-- `B` là backlog ước lượng theo offset distance.
+- `λ` be the record arrival rate (records/second) per partition or group.
+- `μ` be the consumer processing rate (records/second).
+- `B` be the estimated backlog in offset distance.
 
-Khi `μ` lớn hơn `λ`, consumer có khả năng làm giảm backlog. Nếu tốc độ ổn định và các điều kiện không đổi, thời gian drain gần đúng có thể ước lượng:
+When `μ` exceeds `λ`, the consumer can drain the backlog. Assuming steady rates and constant conditions, approximate drain time can be estimated as:
 
 \[
 T_{drain} \approx \frac{B}{\mu - \lambda}
 \]
 
-Ví dụ, backlog là 60.000 offset, tốc độ xử lý 5.000 record/giây và tốc độ đến 2.000 record/giây. Thời gian drain xấp xỉ `60.000 / (5.000 - 2.000) = 20` giây. Đây chỉ là ước lượng thô: offset distance có thể khác số record thực tế, tốc độ xử lý thay đổi theo payload, partition và downstream, còn consumer có thể bị giới hạn bởi số partition được assign.
+For example, backlog is 60,000 offsets, processing rate is 5,000 records/second, and arrival rate is 2,000 records/second. Approximate drain time is `60,000 / (5,000 - 2,000) = 20` seconds. This is only a rough estimate: offset distance can differ from actual record count, processing speed varies by payload, partition, and downstream, and the consumer may be constrained by assigned partition count.
 
-Nếu `μ` nhỏ hơn hoặc bằng `λ` trong thời gian dài, backlog sẽ không được giải quyết bằng cách chờ. Cần tìm nguyên nhân giới hạn: consumer thiếu instance, số partition không đủ để tăng song song, key nóng, xử lý tuần tự, batch/poll không phù hợp, downstream chậm, lỗi retry hoặc rebalance liên tục.
+If `μ` stays less than or equal to `λ` over a sustained period, waiting will not clear the backlog. Identify the bottleneck: too few consumer instances, too few partitions for parallelism, hot keys, sequential processing, suboptimal batch/poll sizes, slow downstream systems, retry loops, or constant rebalances.
 
-Không tăng consumer instance một cách mù quáng. Trong consumer group truyền thống, một partition tại một thời điểm chỉ được assign cho tối đa một consumer trong group. Nếu group đã có số consumer bằng hoặc lớn hơn số partition, thêm instance có thể không tăng khả năng xử lý.
+Do not blindly add consumer instances. In traditional consumer groups, a partition is assigned to at most one consumer in the group at a time. Once the group has as many or more consumers than partitions, adding instances will not increase throughput.
 
-## 10. Replay và cách diễn giải lag
+## 10. Replay and How to Interpret Lag
 
-Khi reset offset hoặc replay dữ liệu cũ, lag theo offset có thể tăng mạnh vì group quay về vị trí trước đó. Điều này không nhất thiết là sự cố. Cần phân biệt luồng realtime với luồng replay:
+When resetting offsets or replaying historical data, offset lag can spike sharply because the group moved back to an earlier position. This is not necessarily an incident. Separate real-time flows from replay flows:
 
-- Ghi nhận thời điểm và lý do reset offset, partition bị ảnh hưởng, offset cũ và offset mới.
-- Theo dõi tốc độ replay, backlog còn lại và thời gian dự kiến hoàn tất.
-- Đo event age của record đang phát lại; event age có thể lớn vì record được tạo từ nhiều giờ hoặc nhiều ngày trước.
-- Tách SLO xử lý realtime khỏi tiến độ replay nếu hai luồng có mục tiêu khác nhau.
-- Bảo đảm thao tác replay không làm consumer realtime hoặc downstream vượt quá năng lực phục vụ.
+- Record the time and reason for the offset reset, affected partitions, old offsets, and new offsets.
+- Monitor replay throughput, remaining backlog, and estimated time to completion.
+- Measure event age of replayed records; event age will naturally be large because records were created hours or days earlier.
+- Separate real-time processing SLOs from replay progress when the two flows have different targets.
+- Ensure replay operations do not push real-time consumers or downstream systems past capacity.
 
-Nếu replay dùng cùng group, committed offset của group thay đổi theo tiến trình phát lại và dashboard lag sẽ phản ánh vị trí mới. Nếu dùng group riêng, dashboard cần gắn đúng group ID để không nhầm lag replay với lag realtime. Với các quy trình cập nhật trạng thái nghiệp vụ, cần idempotence hoặc cơ chế chống xử lý trùng vì replay có thể phát lại event đã từng được xử lý.
+If replay reuses the same group, the group's committed offsets reflect the replay position and lag dashboards reflect that movement. If using a separate group, dashboards must filter by exact group ID so replay lag is not confused with real-time lag. For workflows mutating business state, enforce idempotency or deduplication since replay can re-deliver previously processed events.
 
-## 11. Xây dựng cảnh báo có ý nghĩa
+## 11. Building Meaningful Alerts
 
-Không nên đặt cảnh báo chỉ dựa vào `LAG > 1000` cho mọi topic. Một nghìn offset có thể là vài giây với topic có lưu lượng cao, nhưng có thể là nhiều giờ với topic ít traffic; trên topic compacted, offset distance còn không tương ứng số record thực tế.
+Do not alert uniformly on `LAG > 1000` across all topics. One thousand offsets may represent a few seconds on a high-throughput topic, yet hours on a low-traffic topic; on compacted topics, offset distance does not even match actual record counts.
 
-Một bộ cảnh báo cân bằng có thể gồm:
+A balanced alert set includes:
 
-| Nhóm | Chỉ số nên theo dõi | Câu hỏi vận hành |
+| Category | Metrics to Monitor | Operational Question |
 |---|---|---|
-| Tiến độ group | Committed lag theo partition, tổng lag, max lag | Group đang tụt lại ở partition nào? |
-| Xu hướng backlog | Tốc độ tăng/giảm lag, arrival rate, processing rate | Consumer có đang bắt kịp không? |
-| Độ mới của dữ liệu | Tuổi record cũ nhất đang chờ, event age khi consume | Sự kiện đang chờ bao lâu? |
-| Kết quả nghiệp vụ | End-to-end latency p95/p99, tỷ lệ hoàn tất đúng hạn | Người dùng có nhận kết quả đúng hạn không? |
-| Sức khỏe consumer | Poll interval, rebalance, commit failure, retry, in-flight work | Vì sao tiến độ bị chậm hoặc báo sai? |
-| Downstream | Database/API latency, timeout, queue depth, lỗi | Consumer có đang chờ hệ thống phụ thuộc không? |
+| Group progress | Committed lag per partition, total lag, max lag | Which partition is the group falling behind on? |
+| Backlog trend | Lag growth/drain rate, arrival rate, processing rate | Is the consumer catching up? |
+| Data freshness | Oldest pending record age, event age at consume | How long have events been waiting? |
+| Business outcome | End-to-end latency p95/p99, on-time completion ratio | Are users receiving results within SLA? |
+| Consumer health | Poll interval, rebalances, commit failures, retries, in-flight work | Why is progress slow or misreported? |
+| Downstream | Database/API latency, timeouts, queue depth, errors | Is the consumer waiting on dependent systems? |
 
-Ví dụ chính sách:
+Example alert policies:
 
-- Cảnh báo khi business latency p99 vượt SLO trong nhiều cửa sổ liên tiếp.
-- Cảnh báo khi event age của record đang chờ vượt ngưỡng tối đa cho phép, kể cả khi offset lag nhỏ.
-- Cảnh báo khi lag tăng liên tục và processing rate không vượt arrival rate trong một khoảng đủ dài.
-- Cảnh báo khi committed lag thấp nhưng số công việc in-flight, executor queue hoặc downstream wait tăng bất thường.
-- Cảnh báo theo max partition lag để phát hiện một partition nóng hoặc consumer không được assign.
+- Alert when p99 business latency breaches SLO across consecutive windows.
+- Alert when pending record event age exceeds the maximum allowed threshold, even if offset lag is small.
+- Alert when lag increases continuously and processing rate stays below arrival rate for a sustained period.
+- Alert when committed lag is low yet in-flight work, executor queue depth, or downstream wait spikes abnormally.
+- Alert on max partition lag to catch a hot partition or an unassigned partition.
 
-Chọn ngưỡng theo SLO, baseline và đặc tính từng topic. Topic giao dịch thời gian thực, topic audit và topic replay thường có yêu cầu độ trễ khác nhau.
+Tune thresholds to each topic's SLO, baseline, and workload characteristics. Real-time transactional topics, audit topics, and replay topics normally have different latency requirements.
 
-## 12. Quy trình điều tra khi lag hoặc độ trễ tăng
+## 12. Investigation Playbook When Lag or Latency Spikes
 
-1. Xác định group, topic và partition bị ảnh hưởng; kiểm tra lag theo từng partition thay vì chỉ nhìn tổng.
-2. Lấy committed offset, current position và end offset; xác định nguồn end offset là LEO, HW hay LSO.
-3. Đo tốc độ record đến và tốc độ xử lý. Nếu lag tăng, kiểm tra `μ` có thấp hơn `λ` không.
-4. Kiểm tra event age của các record mới được xử lý và thời điểm hoàn thành nghiệp vụ. So sánh event age với processing duration để tách thời gian chờ khỏi thời gian thực thi.
-5. Kiểm tra consumer assignment, số partition, rebalance, poll loop, commit failure, retry và hàng đợi bất đồng bộ.
-6. Kiểm tra downstream latency, timeout, connection pool, database lock và giới hạn tài nguyên.
-7. Xem cấu hình `isolation.level`, compaction, transaction và retention để giải thích khoảng cách offset bất thường.
-8. Nếu đang replay, xác nhận reset offset và group ID; so sánh tiến độ replay với SLO realtime riêng.
+1. Identify the affected group, topic, and partitions; inspect lag per partition rather than totals alone.
+2. Collect committed offsets, current positions, and end offsets; verify whether the end offset source is LEO, HW, or LSO.
+3. Measure record arrival rate and processing rate. If lag is growing, check whether `μ` is below `λ`.
+4. Check event age of newly processed records and business completion timestamps. Compare event age against processing duration to separate queue wait from execution time.
+5. Inspect consumer assignments, partition count, rebalances, poll loop health, commit failures, retries, and async queues.
+6. Check downstream latency, timeouts, connection pools, database locks, and resource limits.
+7. Review `isolation.level`, compaction, transactions, and retention to explain unusual offset gaps.
+8. If a replay is running, verify the offset reset and group ID; evaluate replay progress against separate SLOs rather than real-time SLOs.
 
-Khi sửa, thay đổi từng yếu tố và quan sát cả lag lẫn business latency. Tăng tốc độ poll có thể làm position lag giảm nhưng không làm nghiệp vụ hoàn tất nhanh hơn nếu bottleneck nằm ở database. Tăng consumer count cũng không giúp nếu partition không đủ hoặc downstream đã quá tải.
+When remediating, change one factor at a time and observe both lag and business latency. Polling faster can lower position lag without completing business operations any sooner if the bottleneck sits in the database. Scaling consumers also fails to help when partition count is saturated or downstream is already overloaded.
 
-## 13. Nguyên tắc lựa chọn chỉ số
+## 13. Principles for Choosing Metrics
 
-Dùng offset lag để theo dõi vị trí đọc đã commit hoặc vị trí consumer hiện tại so với điểm cuối log. Dùng event age để biết record đã cũ bao lâu khi được xử lý. Dùng processing duration để đo hiệu năng code và end-to-end business latency để xác nhận kết quả mà nghiệp vụ cần.
+Use offset lag to track committed read positions or current consumer positions relative to the log end. Use event age to measure how stale records are when processing starts. Use processing duration to measure code efficiency and end-to-end business latency to verify the outcomes the business depends on.
 
-Một hệ thống Kafka khỏe không nhất thiết luôn có lag bằng 0. Điều quan trọng là backlog nằm trong khả năng drain, sự kiện được xử lý trong SLO, các partition không bị nghẽn kéo dài và offset chỉ được commit theo đúng ngữ nghĩa hoàn tất mà ứng dụng cam kết. Khi các chỉ số này được đo riêng và đối chiếu với nhau, đội vận hành có thể phân biệt tải tăng bình thường với độ trễ nghiệp vụ thực sự.
+A healthy Kafka system does not necessarily maintain zero lag at all times. What matters is that backlogs stay within drain capacity, events complete within SLOs, individual partitions do not stall indefinitely, and offsets are committed only in accordance with the completion semantics the application guarantees. Measuring and cross-referencing these metrics separately lets operations distinguish normal traffic bursts from genuine business latency.

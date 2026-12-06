@@ -1,71 +1,71 @@
-# Tạo ma trận phân cấp sự cố theo tác động người dùng
+# Create a User-Impact-Based Incident Severity Matrix
 
-> **Chương:** Bài thực hành  
+> **Chapter:** Hands-on Exercises  
 > **Module:** DEVOPS_INCIDENT_MANAGEMENT  
-> **Mục tiêu:** Xây dựng và kiểm thử một ma trận severity dựa trên tác động thực tế tới người dùng và hoạt động nghiệp vụ. Người học xác định cohort bị ảnh hưởng, hành trình quan trọng, phạm vi, thời gian, khả năng workaround, rủi ro dữ liệu/bảo mật và độ chắc chắn của bằng chứng; sau đó chọn mức SEV, ghi lý do, đặt ngưỡng escalation và cập nhật severity khi tình hình thay đổi.
+> **Objective:** Build and test a severity matrix grounded in actual impact to users and business operations. Learners identify affected cohorts, critical journeys, scope, duration, workaround availability, data/security risks, and evidence confidence; then select a SEV level, document rationale, define escalation thresholds, and reassess severity as conditions evolve.
 
-Bài thực hành sử dụng doanh nghiệp giả định **Northstar Tickets**, một nền tảng tìm sự kiện, đặt vé, thanh toán và gửi xác nhận. Mọi số liệu, tenant, region, người dùng và ngưỡng trong bài đều là dữ liệu đào tạo. Ngưỡng minh họa phải được điều chỉnh theo SLO, risk appetite, nghĩa vụ hợp đồng/pháp lý và chính sách của tổ chức trước khi áp dụng thực tế.
+This exercise uses the fictional company **Northstar Tickets**, a platform for event discovery, ticket booking, payment, and confirmation delivery. All metrics, tenants, regions, users, and thresholds here are training data. Illustrative thresholds must be calibrated against an organization's SLOs, risk appetite, contractual/legal obligations, and policies before real-world use.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài thực hành, bạn có thể:
+After this exercise, you will be able to:
 
-1. Phân biệt severity, priority, urgency và alert severity.
-2. Xác định user impact theo cohort, critical journey, tỷ lệ lỗi, số người/giao dịch, phạm vi và thời lượng.
-3. Phân biệt lỗi hạ tầng với tác động mà người dùng thực sự trải nghiệm.
-4. Định nghĩa SEV1–SEV4 bằng tiêu chí đo được và ví dụ có thể kiểm tra.
-5. Áp dụng security/data integrity override khi tác động không thể đo bằng số người dùng.
-6. Đánh giá mức độ tin cậy của bằng chứng và xử lý unknowns mà không hạ severity quá sớm.
-7. Ghi decision record với dữ kiện, giả định, lý do, owner, thời điểm review và trigger nâng/hạ mức.
-8. Thiết kế escalation và communication cadence tương ứng với severity.
-9. Reassess severity khi blast radius, duration, workaround hoặc threat evidence thay đổi.
-10. Diễn tập phân cấp nhiều sự cố và giải thích quyết định trước Incident Commander, Service Owner và Security Lead.
+1. Distinguish severity, priority, urgency, and alert severity.
+2. Quantify user impact by cohort, critical journey, error rate, affected users/transactions, scope, and duration.
+3. Distinguish infrastructure errors from the impact users actually experience.
+4. Define SEV-1 through SEV-4 with measurable criteria and testable examples.
+5. Apply security/data integrity overrides when impact cannot be measured by user count.
+6. Assess evidence confidence and handle unknowns without prematurely downgrading severity.
+7. Write a decision record with facts, assumptions, rationale, owner, review time, and upgrade/downgrade triggers.
+8. Design escalation and communication cadences aligned with severity.
+9. Reassess severity when blast radius, duration, workarounds, or threat evidence change.
+10. Rehearse triaging multiple incidents and justify decisions to the Incident Commander, Service Owner, and Security Lead.
 
-## 2. Severity là gì?
+## 2. What Is Severity?
 
-Severity mô tả **mức nghiêm trọng của tác động hiện tại hoặc có căn cứ hợp lý tới người dùng, dữ liệu và hoạt động dịch vụ**. Severity giúp tổ chức xác định tốc độ phản ứng, năng lực cần huy động, cấp điều phối và tần suất cập nhật.
+Severity describes **the seriousness of current or reasonably substantiated impact on users, data, and service operations**. Severity determines response speed, mobilization capacity, coordination tier, and update cadence.
 
-Severity không chỉ là số lượng alert, CPU, pod restart hay HTTP 5xx. Một service có CPU cao nhưng user journey vẫn thành công có thể chưa phải incident nghiêm trọng. Ngược lại, một lỗi authorization chỉ ảnh hưởng một số ít người nhưng cho phép đọc dữ liệu của tenant khác có thể cần mức phản ứng rất cao.
+Severity is not simply alert volume, CPU usage, pod restarts, or HTTP 5xx counts. A service with high CPU whose user journeys still succeed may not be a severe incident. Conversely, an authorization bug affecting only a handful of users that exposes another tenant's data may demand the highest response tier.
 
-### 2.1. Phân biệt bốn khái niệm
+### 2.1. Distinguishing Four Concepts
 
-| Khái niệm | Trả lời câu hỏi | Ví dụ |
+| Concept | Question Answered | Example |
 | --- | --- | --- |
-| **Severity** | Tác động nghiêm trọng tới mức nào? | Checkout diện rộng thất bại; dữ liệu bị truy cập sai quyền |
-| **Priority** | Công việc này cần được xử lý trước việc nào? | Một SEV-2 cần nguồn lực ngay; một lỗi SEV-3 có deadline hợp đồng gần |
-| **Urgency** | Cần hành động nhanh đến mức nào trước khi hậu quả tăng? | Batch thanh toán sẽ chạy sau 10 phút |
-| **Alert severity** | Rule/monitor đang báo tín hiệu ở mức nào? | Alert p95 warning hoặc audit source critical |
+| **Severity** | How serious is the impact? | Widespread checkout failure; unauthorized data access |
+| **Priority** | Which work must be handled before other work? | A SEV-2 needing immediate resources; a SEV-3 bug with an imminent contractual deadline |
+| **Urgency** | How fast must we act before consequences escalate? | Payment batch runs in 10 minutes |
+| **Alert severity** | What signal level is the rule/monitor reporting? | Warning p95 alert or critical audit source alert |
 
-Alert severity là thuộc tính của rule. Incident severity là đánh giá tổng hợp của người điều phối dựa trên tác động và bằng chứng. Không tự động coi alert critical là SEV-1, cũng không bỏ qua tác động nghiêm trọng chỉ vì alert được gắn warning.
+Alert severity is a property of a monitoring rule. Incident severity is a holistic judgment made by the coordinator based on impact and evidence. Never treat every critical alert as SEV-1 automatically, and never ignore severe impact just because an alert is labeled `warning`.
 
-### 2.2. Severity có thể khác nhau giữa các workstream
+### 2.2. Severity May Differ Across Workstreams
 
-Một incident có thể có:
+An incident can have:
 
-- Service state: checkout đang degraded.
-- Data state: một số giao dịch ở trạng thái unknown.
-- Security state: có tín hiệu truy cập trái phép đang được xác minh.
-- Customer state: một cohort cần hướng dẫn và đối soát.
+- Service state: checkout is degraded.
+- Data state: some transactions are in an unknown state.
+- Security state: a potential unauthorized-access signal is under verification.
+- Customer state: a cohort requires guidance and reconciliation.
 
-Incident Commander ghi một severity chung để điều phối, đồng thời giữ trạng thái và owner riêng cho từng workstream. Khi một domain có rủi ro cao hơn, domain lead phải yêu cầu reassessment ngay.
+The Incident Commander maintains one overall severity for coordination while tracking separate states and owners per workstream. When one domain carries higher risk, that domain lead must request an immediate reassessment.
 
-## 3. Bối cảnh dịch vụ và user journeys
+## 3. Service Context and User Journeys
 
-Northstar Tickets có các hành trình chính:
+Northstar Tickets has the following core journeys:
 
-| Journey | Mô tả | Tầm quan trọng |
+| Journey | Description | Criticality |
 | --- | --- | --- |
-| **Browse events** | Tìm kiếm và xem sự kiện | Hỗ trợ khám phá, có thể có workaround |
-| **Login** | Đăng nhập và xác thực | Cần cho hành động cá nhân hóa/đặt vé |
-| **Checkout** | Giữ chỗ, thanh toán và tạo booking | Hành trình kinh doanh cốt lõi |
-| **Payment status** | Xác định thanh toán thành công/thất bại | Quan trọng với correctness và tránh double charge |
-| **Confirmation** | Gửi xác nhận qua email/app | Quan trọng nhưng có thể trễ nếu booking đã được lưu |
-| **Refund** | Xử lý hoàn tiền | Tác động tài chính và nghĩa vụ khách hàng |
-| **Daily export** | Xuất báo cáo đối soát | Có thể có deadline và workaround theo quy trình |
+| **Browse events** | Search and view events | Discovery support; may have workarounds |
+| **Login** | Sign in and authenticate | Required for personalized actions and booking |
+| **Checkout** | Hold seats, pay, and create booking | Core business journey |
+| **Payment status** | Determine whether payment succeeded or failed | Critical for correctness and preventing double charges |
+| **Confirmation** | Send confirmation via email/app | Important, though delayable if booking is already persisted |
+| **Refund** | Process refunds | Financial impact and customer obligations |
+| **Daily export** | Export reconciliation reports | May have deadlines and procedural workarounds |
 
-Không đánh giá mọi endpoint ngang nhau. Cần biết người dùng đang cố hoàn thành việc gì, bước nào bị chặn, có mất dữ liệu hay tiền không, và liệu có con đường thay thế an toàn.
+Do not weigh every endpoint equally. You need to know what the user is trying to accomplish, which step is blocked, whether money or data is at risk, and whether a safe alternative path exists.
 
-### 3.1. Sơ đồ journey
+### 3.1. Journey Diagram
 
 ```mermaid
 flowchart TD
@@ -79,52 +79,52 @@ flowchart TD
     H --> I[Refund if required]
 ```
 
-Một lỗi ở bước G có thể làm notification trễ nhưng booking vẫn tồn tại. Một lỗi ở bước E/F có thể khiến khách bị trừ tiền nhưng không có booking. Hai trường hợp không nên nhận cùng severity chỉ vì đều được mô tả là “checkout issue”.
+A failure at step G may delay notifications while bookings remain intact. A failure at steps E/F may charge customers without creating bookings. Two failures should not receive the same severity merely because both are labeled "checkout issue".
 
-## 4. Xác định cohort và mẫu số trước khi tính tác động
+## 4. Define Cohort and Denominator Before Calculating Impact
 
-User impact cần có mẫu số rõ. Tỷ lệ phần trăm không có ý nghĩa nếu không biết nhóm người dùng nào đủ điều kiện thực hiện hành trình trong khoảng thời gian đó.
+User impact requires a clear denominator. Percentages are meaningless without knowing which group of users was eligible to attempt the journey within that time window.
 
-### 4.1. Các cohort có thể dùng
+### 4.1. Usable Cohorts
 
-- Tất cả người dùng đủ điều kiện trong một region.
-- Người dùng của một tenant/enterprise customer.
-- Người dùng trên một app version.
-- Người dùng dùng một payment method.
-- Giao dịch trong một time window.
-- Người dùng ở một hành trình hoặc bước cụ thể.
-- Người dùng có booking/payment ở trạng thái cần đối soát.
+- All eligible users in a region.
+- Users of a specific tenant or enterprise customer.
+- Users on a specific app version.
+- Users using a specific payment method.
+- Transactions within a time window.
+- Users at a specific journey or step.
+- Users with bookings/payments requiring reconciliation.
 
-### 4.2. Công thức tham khảo
+### 4.2. Reference Formulas
 
-Tỷ lệ request nghiệp vụ bị ảnh hưởng:
+Affected business attempt rate:
 
 \[
 \text{Affected attempt rate} =
-\frac{\text{Số attempt hợp lệ không hoàn thành đúng hạn}}
-{\text{Tổng attempt hợp lệ trong cùng cohort và time window}}
+\frac{\text{Valid attempts not completing on time}}
+{\text{Total valid attempts in the same cohort and time window}}
 \times 100\%.
 \]
 
-Tỷ lệ người dùng bị ảnh hưởng:
+Affected user rate:
 
 \[
 \text{Affected user rate} =
-\frac{\text{Số user duy nhất có ít nhất một journey bị ảnh hưởng}}
-{\text{Số user duy nhất đủ điều kiện trong cohort}}
+\frac{\text{Unique users with at least one affected journey}}
+{\text{Unique eligible users in the cohort}}
 \times 100\%.
 \]
 
-Hai tỷ lệ này không giống nhau. Một người retry 10 lần có thể tạo 10 failed attempts nhưng chỉ là một affected user. Báo cáo cần nêu rõ đang dùng user, session, attempt hay transaction làm đơn vị.
+These two rates are not identical. One user retrying 10 times can generate 10 failed attempts while counting as only one affected user. Reports must specify whether the unit is user, session, attempt, or transaction.
 
-### 4.3. Ví dụ tính toán
+### 4.3. Calculation Example
 
-Trong 15 phút:
+Over 15 minutes:
 
-- 8.000 checkout attempts hợp lệ.
-- 1.200 attempts không hoàn thành đúng hạn.
-- 900 người dùng duy nhất có ít nhất một checkout bị ảnh hưởng.
-- 6.500 người dùng duy nhất đủ điều kiện checkout.
+- 8,000 valid checkout attempts.
+- 1,200 attempts failed to complete on time.
+- 900 unique users experienced at least one affected checkout.
+- 6,500 unique users were eligible for checkout.
 
 \[
 \text{Affected attempt rate} = \frac{1200}{8000}\times100\%=15\%.
@@ -134,118 +134,118 @@ Trong 15 phút:
 \text{Affected user rate} = \frac{900}{6500}\times100\%\approx13.85\%.
 \]
 
-Báo cáo tốt: “Trong region-a, 15% checkout attempts và khoảng 13,9% người dùng đủ điều kiện bị ảnh hưởng trong cửa sổ 15 phút.” Báo cáo yếu: “Checkout lỗi 15%” mà không nêu cohort, mẫu số và cửa sổ.
+Good report: "In `region-a`, 15% of checkout attempts and roughly 13.9% of eligible users were affected during the 15-minute window." Weak report: "Checkout is failing 15%" without cohort, denominator, or window.
 
-### 4.4. Tránh mẫu số gây hiểu nhầm
+### 4.4. Avoiding Misleading Denominators
 
-- Không dùng toàn bộ traffic làm mẫu số nếu chỉ một payment method bị ảnh hưởng.
-- Không loại các request fail khỏi denominator sau khi sự cố xảy ra.
-- Không cộng số user duy nhất giữa nhiều cohort nếu cùng user xuất hiện ở nhiều nơi.
-- Không coi retry là giao dịch mới nếu nghiệp vụ dùng idempotency.
-- Không suy rộng từ một region sang toàn cầu khi chưa có dữ liệu.
-- Khi denominator không đáng tin, ghi estimate/range và confidence.
+- Do not use total traffic as the denominator if only one payment method is impacted.
+- Do not exclude failed requests from the denominator after the incident begins.
+- Do not sum unique users across multiple cohorts if the same user appears in multiple places.
+- Do not treat retries as new transactions when the business flow uses idempotency.
+- Do not extrapolate from one region globally without supporting data.
+- When the denominator is unreliable, state an estimate/range and confidence level.
 
-## 5. Các chiều đánh giá user impact
+## 5. Dimensions of User Impact Assessment
 
-Ma trận cần xem nhiều chiều. Không có một metric đơn lẻ nào đủ để mô tả mọi incident.
+The matrix must consider multiple dimensions. No single metric adequately describes every incident.
 
-| Chiều | Câu hỏi | Tín hiệu/bằng chứng |
+| Dimension | Question | Signal / Evidence |
 | --- | --- | --- |
-| **User breadth** | Bao nhiêu user/tenant/region bị ảnh hưởng? | Unique users, tenant count, region count |
-| **Journey criticality** | Hành trình nào bị chặn? | Checkout, payment, login, refund, reporting |
-| **Failure magnitude** | Mức lỗi/latency/partial completion ra sao? | Error ratio, p95/p99, completion rate |
-| **Duration** | Tác động kéo dài bao lâu và có xu hướng tăng? | Start time, current duration, burn rate |
-| **Data correctness** | Có mất, sai, trùng hoặc lộ dữ liệu không? | Reconciliation, integrity checks, audit |
-| **Security/privacy** | Có truy cập trái phép hoặc mất kiểm soát? | IAM/audit events, scope, confirmed exposure |
-| **Workaround** | Người dùng có cách thay thế an toàn không? | Manual process, alternate route, support |
-| **Financial/contractual** | Có double charge, refund, deadline hoặc SLA breach? | Ledger, transaction states, contract |
-| **Dependency fan-out** | Có nhiều service/journey downstream? | Service map, queue, dependency health |
-| **Confidence** | Dữ liệu đã xác minh tới đâu? | Source freshness, corroboration, known gaps |
+| **User breadth** | How many users/tenants/regions are affected? | Unique users, tenant count, region count |
+| **Journey criticality** | Which journey is blocked? | Checkout, payment, login, refund, reporting |
+| **Failure magnitude** | How severe are error ratio, latency, or partial completion? | Error ratio, p95/p99, completion rate |
+| **Duration** | How long has impact lasted and what is the trend? | Start time, current duration, burn rate |
+| **Data correctness** | Is data lost, corrupted, duplicated, or exposed? | Reconciliation, integrity checks, audit logs |
+| **Security/privacy** | Is there unauthorized access or loss of control? | IAM/audit events, scope, confirmed exposure |
+| **Workaround** | Do users have a safe alternative? | Manual process, alternate route, support path |
+| **Financial/contractual** | Are there double charges, refunds, deadlines, or SLA breaches? | Ledger, transaction states, contracts |
+| **Dependency fan-out** | How many downstream services/journeys are impacted? | Service map, queues, dependency health |
+| **Confidence** | How well verified is the data? | Source freshness, corroboration, known gaps |
 
-### 5.1. Breadth không chỉ là phần trăm toàn hệ thống
+### 5.1. Breadth Is More Than Global Percentage
 
-Một tenant lớn có 30% người dùng bị ảnh hưởng có thể nghiêm trọng hơn 2% traffic toàn cầu. Một region nhỏ có thể chứa hành trình thanh toán duy nhất cho một thị trường. Ghi cả tỷ lệ và nhóm cụ thể.
+A major tenant experiencing 30% user impact can be far worse than 2% of global traffic. A small region may hold the sole payment path for an entire market. Report both percentages and specific affected groups.
 
-### 5.2. Criticality không chỉ dựa vào doanh thu
+### 5.2. Criticality Is More Than Revenue
 
-Một hành trình ít traffic có thể liên quan tới quyền truy cập, dữ liệu cá nhân, refund, safety hoặc nghĩa vụ hợp đồng. Tác động cần xét loại hậu quả, không chỉ số tiền hoặc lượt truy cập.
+A low-traffic journey may involve access control, personal data, refunds, safety, or contractual duties. Impact must consider the type of consequence, not just revenue or request volume.
 
-### 5.3. Duration và xu hướng
+### 5.3. Duration and Trend
 
-Một lỗi kéo dài 2 phút với workaround tự phục hồi khác với lỗi kéo dài 2 giờ trong ngày cao điểm. Nhưng không chờ đủ thời gian mới nâng severity nếu hiện tại đã có tác động nghiêm trọng. Duration là một chiều tăng mức, không phải điều kiện trì hoãn phản ứng trước tác động rõ ràng.
+A 2-minute glitch with self-recovery differs from a 2-hour failure during peak hours. However, never wait for a duration threshold before raising severity when severe impact is already evident. Duration is an escalation dimension, not an excuse to delay responding to obvious harm.
 
-## 6. Severity matrix minh họa SEV-1 đến SEV-4
+## 6. Illustrative Severity Matrix (SEV-1 to SEV-4)
 
-Bảng dưới đây là baseline cho bài tập. Tổ chức phải hiệu chỉnh ngưỡng theo service tier, SLO, business calendar, customer commitments và risk policy.
+The table below is a baseline for exercises. Organizations must calibrate thresholds against service tiers, SLOs, business calendars, customer commitments, and risk policies.
 
-| Mức | Tác động người dùng/nghiệp vụ | Phạm vi và thời lượng tham khảo | Hướng phản ứng |
+| Level | User / Business Impact | Illustrative Scope and Duration | Response Guidance |
 | --- | --- | --- | --- |
-| **SEV-1 Critical** | Hành trình cốt lõi diện rộng không thể hoàn thành; nguy cơ mất/sai tiền hoặc dữ liệu đáng kể; confirmed unauthorized access nghiêm trọng; nhiều dịch vụ trọng yếu ngừng | Nhiều region/tenant hoặc cohort lớn; tác động đang lan rộng/không có workaround an toàn | Incident Command ngay, page primary/IC và domain leads; Security/Privacy khi phù hợp; cập nhật thường xuyên |
-| **SEV-2 High** | Hành trình quan trọng bị suy giảm rõ; cohort lớn hoặc một khách hàng/tenant trọng yếu bị chặn; backlog ảnh hưởng deadline; có rủi ro data correctness cần containment | Một region/segment lớn hoặc một tenant trọng yếu; kéo dài qua ngưỡng policy hay có xu hướng xấu | IC hoặc incident lead điều phối; page service/dependency owners; mitigation ưu tiên |
-| **SEV-3 Moderate** | Tác động giới hạn, một phần tính năng suy giảm; có workaround đã xác minh; tác động dữ liệu/financial được kiểm soát | Cohort nhỏ, một vùng/tính năng hoặc gián đoạn ngắn | Service on-call xử lý; thông báo owner liên quan; nâng mức nếu vượt trigger |
-| **SEV-4 Low** | Tác động nhỏ, chủ yếu cosmetic/nội bộ hoặc non-production; không chặn journey quan trọng | Phạm vi hẹp, không có customer harm đáng kể | Xử lý theo backlog/support window; theo dõi và sửa theo kế hoạch |
+| **SEV-1 Critical** | Core journey widely unusable; material risk of financial or data loss/corruption; confirmed severe unauthorized access; multiple critical services down | Multiple regions/tenants or large cohort; spreading impact / no safe workaround | Immediate Incident Command; page primary/IC and domain leads; Security/Privacy as needed; frequent updates |
+| **SEV-2 High** | Critical journey noticeably degraded; large cohort or key customer/tenant blocked; backlog threatens deadlines; data correctness risk needing containment | One major region/segment or key tenant; exceeds policy threshold or worsening trend | IC or incident lead coordinates; page service/dependency owners; prioritized mitigation |
+| **SEV-3 Moderate** | Limited impact; partial feature degradation; verified workaround exists; data/financial impact contained | Small cohort, single area/feature, or brief disruption | Service on-call handles; notify relevant owners; escalate if triggers fire |
+| **SEV-4 Low** | Minor impact, mainly cosmetic/internal or non-production; does not block critical journeys | Narrow scope; no material customer harm | Handle via backlog/support window; track and fix as planned |
 
-### 6.1. Ngưỡng định lượng minh họa cho Northstar Tickets
+### 6.1. Illustrative Quantitative Thresholds for Northstar Tickets
 
-| Mức | Affected attempt rate trong critical journey | Ví dụ phạm vi | Gợi ý thời lượng |
+| Level | Affected Attempt Rate in Critical Journey | Example Scope | Duration Guidance |
 | --- | ---: | --- | --- |
-| SEV-1 | Từ 20% trở lên hoặc journey gần như không thể dùng | Nhiều region hoặc nhiều tenant trọng yếu | Có thể nâng ngay khi xác nhận; không cần đợi hết cửa sổ |
-| SEV-2 | Từ 5% đến dưới 20% | Một region/cohort lớn hoặc một tenant trọng yếu | Vượt 10 phút hoặc xu hướng tiếp tục tăng |
-| SEV-3 | Trên 1% đến dưới 5%, hoặc feature phụ bị ảnh hưởng | Cohort nhỏ, workaround an toàn | Có thể giới hạn trong support/on-call window |
-| SEV-4 | Từ 1% trở xuống, không ảnh hưởng critical journey | Lỗi cosmetic hoặc non-production | Không có tác động đáng kể kéo dài |
+| SEV-1 | 20% or higher, or journey effectively unusable | Multiple regions or multiple critical tenants | Can escalate immediately upon confirmation; do not wait out window |
+| SEV-2 | 5% to under 20% | One major region/cohort or one critical tenant | Over 10 minutes or worsening trend |
+| SEV-3 | Over 1% to under 5%, or secondary feature affected | Small cohort; safe workaround | May stay within support/on-call window |
+| SEV-4 | 1% or below, critical journey unaffected | Cosmetic or non-production issue | No sustained material impact |
 
-Các ngưỡng này không phải tiêu chuẩn ngành. Không áp dụng máy móc nếu denominator nhỏ, cohort đặc biệt quan trọng, data/security override xuất hiện hoặc service có SLO khác. Nếu impact đã rõ là SEV-1, không đợi 10 phút chỉ để đạt duration threshold.
+These thresholds are not industry standards. Never apply them mechanically when the denominator is small, a cohort is unusually critical, a data/security override applies, or the service has a different SLO. If impact is clearly SEV-1, do not wait 10 minutes just to satisfy a duration threshold.
 
-### 6.2. Quy tắc chọn mức
+### 6.2. Selection Rules
 
-- Chọn mức phản ánh **tác động nghiêm trọng nhất đã xác minh hoặc có cơ sở đáng tin**.
-- Một chiều có thể nâng mức dù các chiều khác thấp.
-- Không cộng điểm rồi lấy trung bình các chiều. Hãy chọn mức cao nhất mà một tiêu chí impact/override có căn cứ kích hoạt; các chiều còn lại dùng để giải thích phạm vi và quyết định response.
-- Workaround chỉ được tính khi đã kiểm tra an toàn, khả dụng và năng lực xử lý.
-- Không giảm mức chỉ vì traffic đang thấp vào ban đêm.
-- Không dùng số lượng alert để thay thế user impact.
-- Khi thiếu dữ liệu, ghi uncertainty và dùng mức phản ứng thận trọng tương xứng với plausible harm.
-- Severity phải có owner, lý do và thời điểm review.
+- Choose the level reflecting **the most severe verified or credibly substantiated impact**.
+- One dimension can elevate severity even if other dimensions are low.
+- Do not average scores across dimensions. Select the highest level triggered by any substantiated impact or override criterion; use the remaining dimensions to explain scope and guide response.
+- Workarounds reduce severity only when verified as safe, available, and sufficient in capacity.
+- Never lower severity merely because traffic is low overnight.
+- Never substitute alert count for user impact.
+- When data is missing, note uncertainty and choose a conservative response proportionate to plausible harm.
+- Severity must have an owner, rationale, and review timestamp.
 
-## 7. Security và data integrity override
+## 7. Security and Data Integrity Overrides
 
-Một số rủi ro không thể được đánh giá chỉ bằng tỷ lệ người dùng. Áp dụng override theo security/privacy/data policy của tổ chức.
+Some risks cannot be evaluated by user percentages alone. Apply overrides per organizational security, privacy, and data policies.
 
-| Dấu hiệu | Cách xử lý severity |
+| Signal | Severity Handling |
 | --- | --- |
-| Confirmed cross-tenant data access | Escalate ngay theo security incident policy; đánh giá SEV-1/SEV-2 theo data class và scope |
-| Credential privileged bị compromise và đang active | Security-led response, containment khẩn; severity theo quyền và blast radius |
-| PII/payment data exposure được xác nhận | Security + Privacy/Legal assessment; không chờ user count |
-| Giao dịch có khả năng double charge hoặc mất trạng thái tài chính | Data/Payment Owner xác minh; severity theo số tiền, cohort, deadline và khả năng đảo ngược |
-| Audit/telemetry bị mất trong thời gian nghi compromise | Ghi evidence gap; không coi không có alert là không có tác động |
-| Một user không thể xem một trang cosmetic | Thường không phải security override nếu không có evidence khác |
+| Confirmed cross-tenant data access | Escalate immediately per security incident policy; evaluate SEV-1/SEV-2 by data class and scope |
+| Privileged credential compromised and active | Security-led response, urgent containment; severity based on permissions and blast radius |
+| Confirmed PII/payment data exposure | Security + Privacy/Legal assessment; do not wait for user counts |
+| Transactions at risk of double charge or lost financial state | Data/Payment Owner verifies; severity based on amount, cohort, deadline, and reversibility |
+| Audit/telemetry lost during suspected compromise | Record evidence gap; do not treat missing alerts as no impact |
+| Single user cannot view a cosmetic page | Typically not a security override without other evidence |
 
-### 7.1. Confirmed, suspected và unverified
+### 7.1. Confirmed, Suspected, and Unverified
 
-- **Confirmed:** có bằng chứng đáng tin cậy trực tiếp hoặc được corroborate.
-- **Suspected/credible:** có tín hiệu hợp lý nhưng chưa xác định đầy đủ actor, scope hoặc outcome.
-- **Unverified:** một báo cáo chưa được kiểm tra hoặc một alert chưa được corroborate.
+- **Confirmed:** backed by direct reliable evidence or corroboration.
+- **Suspected/credible:** plausible signal exists, though actor, scope, or outcome is not yet fully established.
+- **Unverified:** an unchecked report or uncorroborated alert.
 
-Không cần đợi confirmed mới kích hoạt Security Incident Lead. Với plausible high-impact risk, phản ứng và containment có thể bắt đầu khi còn suspected. Tuy nhiên, truyền thông phải phân biệt rõ sự kiện đã xác minh và giả thuyết.
+Do not wait for `confirmed` status before engaging the Security Incident Lead. For plausible high-impact risks, response and containment can begin while `suspected`. Communications, however, must clearly distinguish verified facts from hypotheses.
 
-## 8. Workaround có làm giảm severity không?
+## 8. Does a Workaround Reduce Severity?
 
-Workaround chỉ làm giảm tác động nếu người dùng thực sự có thể dùng nó và không tạo rủi ro lớn hơn.
+A workaround reduces impact only if users can actually use it without introducing greater risk.
 
-Kiểm tra:
+Verify:
 
-1. Người dùng có biết workaround và có quyền sử dụng không?
-2. Workaround có áp dụng cho toàn bộ cohort bị ảnh hưởng không?
-3. Có giới hạn capacity hoặc SLA không?
-4. Có tạo double charge, duplicate booking hoặc data divergence không?
-5. Có yêu cầu chia sẻ dữ liệu nhạy cảm qua kênh khác không?
-6. Support có đủ nhân lực và hướng dẫn để thực hiện không?
-7. Workaround có được thử nghiệm và xác nhận bởi owner không?
-8. Có thể duy trì trong khoảng thời gian cần thiết không?
+1. Do users know about the workaround and have access to it?
+2. Does the workaround cover the entire affected cohort?
+3. Are there capacity or SLA limits?
+4. Could it cause double charges, duplicate bookings, or data divergence?
+5. Does it require sharing sensitive data over another channel?
+6. Does Support have the staffing and instructions to guide users?
+7. Has the owner tested and verified the workaround?
+8. Can it be sustained for the expected duration?
 
-Ví dụ: chuyển khách sang một payment method khác có thể giảm checkout impact nếu provider thay thế hoạt động và không tạo double charge. Yêu cầu khách gửi ảnh thẻ hoặc thông tin cá nhân qua email không phải workaround an toàn.
+For example: directing customers to an alternate payment method may reduce checkout impact if the alternate provider is healthy and does not double-charge. Asking customers to email card photos or personal details is not a safe workaround.
 
-## 9. Severity decision workflow
+## 9. Severity Decision Workflow
 
 ```mermaid
 flowchart TD
@@ -266,19 +266,19 @@ flowchart TD
     M -- Yes --> N[Downgrade or resolve with approval]
 ```
 
-### 9.1. Quy trình 7 bước
+### 9.1. Seven-Step Process
 
-1. **Xác định journey:** người dùng đang cố làm gì?
-2. **Khoanh cohort:** region, tenant, app version, payment method, time window.
-3. **Đo tác động:** failed attempts, unique users, latency, duration, backlog.
-4. **Kiểm tra harm đặc biệt:** data, security, financial, legal/contractual.
-5. **Đánh giá workaround và confidence:** có thể tiếp tục an toàn không, dữ liệu có đủ mới không?
-6. **Chọn severity và hành động:** owner, paging, IC, cadence, next review.
-7. **Reassess:** khi có bằng chứng mới, thay đổi phạm vi hoặc mitigation.
+1. **Identify journey:** what are users trying to do?
+2. **Scope cohort:** region, tenant, app version, payment method, time window.
+3. **Measure impact:** failed attempts, unique users, latency, duration, backlog.
+4. **Check special harm:** data, security, financial, legal/contractual.
+5. **Assess workaround and confidence:** can users proceed safely, and is data fresh enough?
+6. **Select severity and action:** owner, paging, IC, cadence, next review.
+7. **Reassess:** whenever new evidence, scope changes, or mitigations occur.
 
-Không biến quy trình thành cuộc họp dài trước khi phản ứng. Responder có thể đặt initial severity tạm thời theo policy rồi cập nhật khi IC/SIL và domain owners có mặt.
+Do not turn this workflow into a long meeting before acting. Responders can set a provisional initial severity per policy and refine it once the IC/SIL and domain owners join.
 
-## 10. Mẫu decision record cho severity
+## 10. Severity Decision Record Template
 
 ```yaml
 incident_id: "INC-TRAINING-001"
@@ -326,220 +326,220 @@ downgrade_conditions:
   - "No new affected cohort is detected"
 ```
 
-Mẫu là dữ liệu giả. Trong thực tế, không ghi raw PII, credential hoặc customer payload vào decision record. Dùng aggregate và evidence reference có phân quyền.
+This template uses mock data. In practice, never put raw PII, credentials, or customer payloads into a decision record. Use aggregates and access-controlled evidence references.
 
-## 11. Escalation gắn với severity
+## 11. Escalation Tied to Severity
 
-| Mức | Phản ứng điều phối minh họa | Vai trò cần gọi | Cadence status minh họa |
+| Level | Illustrative Coordination Response | Roles to Page | Illustrative Status Cadence |
 | --- | --- | --- | --- |
-| **SEV-1** | Declare ngay; mở incident bridge; IC điều phối | Primary + secondary theo policy, IC, Service Owner, Security/Data/Comms theo domain | 10–15 phút hoặc theo policy |
-| **SEV-2** | Incident lead/IC điều phối; ưu tiên mitigation | Primary service, dependency owner, Data/Security nếu liên quan | 20–30 phút |
-| **SEV-3** | Service on-call xử lý; escalation khi trigger xảy ra | Primary và owner liên quan | Theo milestone hoặc mỗi giờ nếu kéo dài |
-| **SEV-4** | Backlog/support workflow | Service team queue | Theo ticket SLA |
+| **SEV-1** | Declare immediately; open incident bridge; IC coordinates | Primary + secondary per policy, IC, Service Owner, Security/Data/Comms per domain | Every 10–15 minutes or per policy |
+| **SEV-2** | Incident lead/IC coordinates; prioritize mitigation | Service primary, dependency owner, Data/Security if involved | Every 20–30 minutes |
+| **SEV-3** | Service on-call handles; escalate if triggers fire | Primary and relevant owners | At milestones or hourly if prolonged |
+| **SEV-4** | Backlog/support workflow | Service team queue | Per ticket SLA |
 
-Thời gian là ví dụ cho bài tập. Severity policy và support contract thực tế có quyền ưu tiên cao hơn. Nếu một SEV-3 có dấu hiệu lan rộng hoặc data harm, escalate ngay, không đợi tới lần status tiếp theo.
+Timings are training examples. Real severity policies and support contracts take precedence. If a SEV-3 shows signs of spreading or data harm, escalate immediately without waiting for the next status checkpoint.
 
-### 11.1. Không nhầm no-ACK với impact escalation
+### 11.1. Do Not Confuse No-ACK with Impact Escalation
 
-- **No-ACK:** người được page không xác nhận trong thời hạn; gọi secondary/duty manager.
-- **Impact escalation:** user harm tăng; nâng severity và bổ sung vai trò dù responder đã ACK.
-- **Specialist escalation:** cần Security, Data, Privacy/Legal hoặc vendor do loại rủi ro.
-- **Executive escalation:** cần quyết định business/financial hoặc nguồn lực vượt authority của IC.
+- **No-ACK:** paged responder does not confirm within timeout; page secondary/duty manager.
+- **Impact escalation:** user harm grows; raise severity and add roles even when the responder has already ACKed.
+- **Specialist escalation:** engage Security, Data, Privacy/Legal, or vendors based on risk type.
+- **Executive escalation:** required when business/financial decisions or resources exceed IC authority.
 
-## 12. Reassess và downgrade severity
+## 12. Reassessing and Downgrading Severity
 
-Severity là đánh giá theo trạng thái hiện tại, không phải nhãn cố định từ lúc declare.
+Severity reflects the current state, not a permanent label fixed at declaration.
 
-### 12.1. Trigger nâng mức
+### 12.1. Upgrade Triggers
 
-- Affected cohort tăng hoặc region/tenant mới bị ảnh hưởng.
-- Critical journey chuyển từ degraded sang unavailable.
-- Error/latency vượt threshold hoặc SLO burn tăng nhanh.
-- Workaround thất bại, hết capacity hoặc tạo side effect.
-- Pending/unknown financial transaction tăng.
-- Data integrity hoặc security evidence nghiêm trọng hơn.
-- Telemetry mất làm confidence giảm trong khi plausible harm cao.
-- Duration vượt ngưỡng policy hoặc tiến gần business deadline.
+- Affected cohort grows or a new region/tenant is impacted.
+- Critical journey shifts from degraded to unavailable.
+- Error/latency breaches threshold or SLO burn accelerates.
+- Workaround fails, runs out of capacity, or creates side effects.
+- Pending/unknown financial transactions increase.
+- Data integrity or security evidence worsens.
+- Telemetry loss lowers confidence while plausible harm remains high.
+- Duration exceeds policy threshold or approaches a business deadline.
 
-### 12.2. Điều kiện hạ mức
+### 12.2. Downgrade Conditions
 
-- Impact giảm và được đo bằng cùng cohort/denominator.
-- Critical journey thành công ổn định qua cửa sổ phù hợp.
-- Workaround đã được kiểm tra và đủ capacity.
-- Data/financial reconciliation đạt hoặc residual có owner/approval.
-- Security containment đạt tiêu chí tương ứng; investigation còn mở phải ghi riêng.
-- Không có cohort mới trong nguồn quan sát đủ coverage.
-- IC và các domain owner cần thiết đồng ý theo policy.
-- Next review và reopen trigger vẫn được giữ.
+- Impact drops and is measured using the same cohort/denominator.
+- Critical journeys succeed consistently over an appropriate window.
+- Workarounds are verified and have sufficient capacity.
+- Data/financial reconciliation passes or residuals have an owner and approval.
+- Security containment meets criteria; any open investigation is tracked separately.
+- No new cohorts appear in sufficiently covered observability sources.
+- IC and required domain owners agree per policy.
+- Next review and reopen triggers remain active.
 
-Không downgrade chỉ vì alert đã clear hoặc traffic giảm ngoài giờ. Không đóng security workstream chỉ vì service restored.
+Never downgrade merely because an alert cleared or traffic dropped off-hours. Never close a security workstream simply because the service recovered.
 
-## 13. Case study có lời giải: cùng một tỷ lệ lỗi, severity khác nhau
+## 13. Worked Case Studies: Same Error Rate, Different Severities
 
-### 13.1. Tình huống A — Browse event lỗi 8%
+### 13.1. Scenario A — Browse Event Failing 8%
 
-- 8% request tìm kiếm bị timeout trong 5 phút.
-- Checkout và payment bình thường.
-- Cache/search fallback hoạt động.
-- Người dùng vẫn có thể mở sự kiện bằng link trực tiếp.
+- 8% of search requests time out over 5 minutes.
+- Checkout and payment are normal.
+- Cache/search fallback works.
+- Users can still open events via direct links.
 
-Đánh giá gợi ý: SEV-3 hoặc SEV-4 tùy SLO, cohort và duration. Lỗi có tác động nhưng critical journey vẫn có workaround an toàn.
+Suggested assessment: SEV-3 or SEV-4 depending on SLO, cohort, and duration. Errors have impact, but the critical journey has a safe workaround.
 
-### 13.2. Tình huống B — Checkout lỗi 8%
+### 13.2. Scenario B — Checkout Failing 8%
 
-- 8% checkout attempts không hoàn thành.
-- Một region bị ảnh hưởng trong 15 phút.
-- Không có workaround cho một payment method phổ biến.
-- Một số giao dịch có trạng thái unknown.
+- 8% of checkout attempts fail to complete.
+- One region affected for 15 minutes.
+- No workaround for a popular payment method.
+- Some transactions are in an unknown state.
 
-Đánh giá gợi ý: SEV-2. Tỷ lệ lỗi giống tình huống A nhưng journey critical, workaround hạn chế và có rủi ro financial correctness.
+Suggested assessment: SEV-2. Error rate matches Scenario A, but the journey is critical, workarounds are limited, and financial correctness is at risk.
 
-### 13.3. Tình huống C — Cross-tenant access một lần
+### 13.3. Scenario C — Single Cross-Tenant Access
 
-- Một request có vẻ đọc record thuộc tenant khác.
-- Chưa xác định có bao nhiêu record hoặc actor.
-- User impact đo bằng số lượng nhỏ.
+- One request appears to read a record belonging to another tenant.
+- Number of affected records or actors is not yet determined.
+- User impact measured by volume is tiny.
 
-Đánh giá gợi ý: kích hoạt Security Incident Lead ngay; severity theo security policy và data class, có thể SEV-1/SEV-2 dù user count thấp. Giữ unknowns và scope investigation.
+Suggested assessment: engage Security Incident Lead immediately; severity follows security policy and data classification—potentially SEV-1/SEV-2 despite low user count. Preserve unknowns and scope investigation.
 
-### 13.4. Tình huống D — Notification chậm 40 phút
+### 13.4. Scenario D — Notifications Delayed 40 Minutes
 
-- Booking đã được commit.
-- Confirmation email chậm.
-- Người dùng vẫn xem booking trong app.
-- Queue đang tăng nhưng chưa mất event.
+- Bookings are already committed.
+- Confirmation emails are delayed.
+- Users can still view bookings in the app.
+- Queue is growing, though no events are lost yet.
 
-Đánh giá gợi ý: SEV-2 hoặc SEV-3 tùy volume, business deadline, khả năng gửi lại và customer impact. Xác minh không có booking/payment mismatch trước khi downgrade.
+Suggested assessment: SEV-2 or SEV-3 depending on volume, business deadlines, resend capability, and customer impact. Verify no booking/payment mismatch exists before downgrading.
 
-Bài học: severity phụ thuộc **loại hành trình và hậu quả**, không phải chỉ phần trăm lỗi.
+Lesson: severity depends on **journey type and consequences**, not merely error percentages.
 
-## 14. Bài thực hành A — Phân loại sự cố theo ma trận
+## 14. Exercise A — Classify Incidents Using the Matrix
 
-Dùng baseline SEV-1 đến SEV-4 ở phần 6. Với mỗi tình huống, ghi:
+Use the SEV-1 to SEV-4 baseline in Section 6. For each scenario, record:
 
-1. Journey và cohort.
+1. Journey and cohort.
 2. Denominator, numerator, affected user/attempt rate.
-3. Duration và xu hướng.
+3. Duration and trend.
 4. Data/security/financial risk.
-5. Workaround đã xác minh hay chưa.
-6. Confidence và evidence gaps.
-7. Severity ban đầu, lý do và owner.
-8. Trigger nâng/hạ mức.
-9. Vai trò cần page và cadence.
-10. Câu status update đầu tiên.
+5. Whether a workaround is verified.
+6. Confidence and evidence gaps.
+7. Initial severity, rationale, and owner.
+8. Upgrade/downgrade triggers.
+9. Roles to page and cadence.
+10. First status update statement.
 
-### 14.1. Scenario 1 — Search latency
+### 14.1. Scenario 1 — Search Latency
 
-- Region-a có 12.000 search attempts trong 10 phút.
-- 1.080 attempts vượt timeout.
-- 700 user duy nhất bị ảnh hưởng trong cohort 9.000 user.
-- Cache fallback thành công với 90% request.
-- Checkout không bị ảnh hưởng.
+- `Region-a` has 12,000 search attempts in 10 minutes.
+- 1,080 attempts exceed timeout.
+- 700 unique users affected in a 9,000-user cohort.
+- Cache fallback succeeds for 90% of requests.
+- Checkout is unaffected.
 
-Câu hỏi: tỷ lệ attempt và user là bao nhiêu? Chọn SEV nào? Cần thêm dữ liệu gì trước khi downgrade?
+Questions: what are the attempt and user rates? Which SEV level applies? What extra data is needed before downgrading?
 
-### 14.2. Scenario 2 — Checkout một payment method
+### 14.2. Scenario 2 — Single Payment Method Checkout
 
-- 4.000 checkout attempts hợp lệ trong 12 phút.
-- 520 attempts với payment method P không hoàn thành.
-- Payment method P chiếm 25% eligible checkout attempts.
-- Các phương thức khác bình thường.
-- Không có fallback đã xác minh.
-- Provider chưa trả trạng thái cuối cho một phần giao dịch.
+- 4,000 valid checkout attempts in 12 minutes.
+- 520 attempts with payment method P fail to complete.
+- Payment method P accounts for 25% of eligible checkout attempts.
+- Other methods are normal.
+- No verified fallback exists.
+- Provider has not returned final state for a subset of transactions.
 
-Câu hỏi: mẫu số nào phù hợp cho cohort payment method P? Tỷ lệ lỗi toàn bộ checkout có thể che khuất điều gì? Ai phải xác nhận pending financial state?
+Questions: what is the proper denominator for payment method P's cohort? What can global checkout error rate obscure? Who must verify pending financial states?
 
-### 14.3. Scenario 3 — Tenant quan trọng bị chặn
+### 14.3. Scenario 3 — Key Tenant Blocked
 
-- Một enterprise tenant chiếm 18% booking volume.
-- 100% user của tenant không thể login trong 20 phút.
-- Các tenant khác bình thường.
-- Không có workaround vì SSO federation lỗi.
-- Contract có service commitment riêng.
+- An enterprise tenant represents 18% of booking volume.
+- 100% of that tenant's users cannot log in for 20 minutes.
+- Other tenants are normal.
+- No workaround exists due to SSO federation failure.
+- Contract includes dedicated service commitments.
 
-Câu hỏi: có nên dùng global user rate để hạ severity? Cần gọi Business Owner/Partner Liaison nào? Trigger nào khiến incident trở thành SEV-1?
+Questions: should global user rate be used to lower severity? Which Business Owner / Partner Liaison must be engaged? What triggers escalate this to SEV-1?
 
-### 14.4. Scenario 4 — Refund duplicate
+### 14.4. Scenario 4 — Duplicate Refunds
 
-- Một batch retry có thể gửi lặp refund request.
-- 35 transaction IDs cần đối soát.
-- Chưa xác định có refund trùng thực tế hay không.
-- Customer-facing API vẫn hoạt động bình thường.
+- A batch retry may have sent duplicate refund requests.
+- 35 transaction IDs require reconciliation.
+- Whether duplicate refunds actually occurred is not yet confirmed.
+- Customer-facing API remains normal.
 
-Câu hỏi: user count có phản ánh đủ financial harm? Ai cần giữ batch, kiểm tra idempotency và đối chiếu ledger? Có cần security escalation không?
+Questions: does user count adequately capture financial harm? Who must hold the batch, check idempotency, and reconcile the ledger? Is security escalation needed?
 
-### 14.5. Scenario 5 — Confirmation queue
+### 14.5. Scenario 5 — Confirmation Queue
 
-- Booking success bình thường.
-- Confirmation backlog tăng từ 100 lên 18.000.
-- Người dùng vẫn xem booking trong app.
-- Một số confirmation cần gửi trước giờ sự kiện 2 tiếng.
-- Queue age lớn nhất 35 phút.
+- Booking success is normal.
+- Confirmation backlog grows from 100 to 18,000.
+- Users can still view bookings in the app.
+- Some confirmations must arrive 2 hours before event start times.
+- Oldest queue age is 35 minutes.
 
-Câu hỏi: urgency có tăng trước deadline không? Mức severity phụ thuộc vào event schedule, backlog throughput và alternate communication thế nào?
+Questions: does urgency increase ahead of deadlines? How does severity depend on event schedules, backlog throughput, and alternate communications?
 
-### 14.6. Gợi ý tính toán và hướng đánh giá
+### 14.6. Calculation Hints and Assessment Guidance
 
-**Scenario 1 — Search latency:** affected attempt rate là 1.080 / 12.000 = **9%**. Affected user rate là 700 / 9.000 ≈ **7,78%**. Tuy vậy checkout không bị ảnh hưởng và cache fallback thành công với phần lớn request, nên có thể bắt đầu ở SEV-3; xác minh cache correctness, thời gian tải thực tế, cohort còn lại và SLO trước khi quyết định SEV-4.
+**Scenario 1 — Search latency:** affected attempt rate is 1,080 / 12,000 = **9%**. Affected user rate is 700 / 9,000 ≈ **7.78%**. However, checkout is unaffected and cache fallback succeeds for most requests, so starting at SEV-3 is reasonable; verify cache correctness, actual load times, remaining cohorts, and SLOs before deciding on SEV-4.
 
-**Scenario 2 — Payment method P:** cohort P chiếm 25% × 4.000 = **1.000 attempts**. Tỷ lệ lỗi trong cohort P là 520 / 1.000 = **52%**; tỷ lệ lỗi trên toàn bộ checkout là 520 / 4.000 = **13%**. Con số toàn hệ thống làm giảm cảm nhận tác động tập trung. Không có workaround và có transaction unknown khiến SEV-2 là mức khởi đầu hợp lý theo ma trận minh họa; Payment/Data Owner phải xác định kết quả giao dịch trước khi retry hoặc downgrade.
+**Scenario 2 — Payment method P:** cohort P accounts for 25% × 4,000 = **1,000 attempts**. Error rate within cohort P is 520 / 1,000 = **52%**; global checkout error rate is 520 / 4,000 = **13%**. The global figure dilutes the concentrated impact. No workaround plus unknown transactions makes SEV-2 a reasonable starting level under the illustrative matrix; Payment/Data Owner must verify transaction outcomes before retrying or downgrading.
 
-**Scenario 3 — Enterprise tenant:** tỷ lệ toàn hệ thống có thể chỉ là 18% booking volume, nhưng trong cohort tenant này, 100% user bị chặn và không có workaround trong 20 phút. Bắt đầu ở SEV-2 với Business Owner/SSO owner và Partner Liaison; nâng SEV-1 nếu business criticality, cam kết hợp đồng, thời gian gián đoạn hoặc blast radius đạt tiêu chí SEV-1 của tổ chức.
+**Scenario 3 — Enterprise tenant:** global volume share may be only 18%, yet within this tenant's cohort, 100% of users are blocked with no workaround for 20 minutes. Start at SEV-2 with the Business Owner / SSO owner and Partner Liaison; upgrade to SEV-1 if business criticality, contractual commitments, outage duration, or blast radius meet organizational SEV-1 criteria.
 
-**Scenario 4 — Refund duplicate:** 35 transaction IDs đang ở trạng thái cần đối soát không chứng minh đã có 35 refund trùng. Giữ trạng thái unknown, dừng/restrict retry theo authority, kiểm tra idempotency và ledger. Severity phụ thuộc số tiền tối đa có thể bị hoàn trùng, khả năng đảo ngược, deadline và cohort; Data/Payment Owner phải xác nhận trước khi tuyên bố không có financial harm.
+**Scenario 4 — Duplicate refunds:** 35 transaction IDs needing reconciliation do not prove 35 duplicate refunds occurred. Keep state as `unknown`, stop/restrict retries per authority, and inspect idempotency and ledgers. Severity depends on maximum potential duplicate refund value, reversibility, deadlines, and cohort; Data/Payment Owner must confirm before declaring no financial harm.
 
-**Scenario 5 — Confirmation queue:** tính drain rate thực tế và số confirmation cần gửi trước deadline hai giờ. Nếu queue có thể xử lý an toàn trước deadline và app vẫn hiển thị booking chính xác, SEV-3 có thể phù hợp. Nếu throughput không đủ, cohort lớn sẽ lỡ thông tin quan trọng hoặc alternate communication không khả dụng, nâng SEV-2 và page Messaging/Booking/Communications.
+**Scenario 5 — Confirmation queue:** calculate actual drain rate versus confirmations required before the two-hour event deadline. If the queue can drain safely ahead of deadlines and the app displays bookings accurately, SEV-3 may fit. If throughput is insufficient, a large cohort will miss critical info, or alternate communications are unavailable, elevate to SEV-2 and page Messaging/Booking/Communications.
 
-## 15. Bài thực hành B — Điền decision record
+## 15. Exercise B — Fill Out the Decision Record
 
-Dùng template ở phần 10 cho mỗi scenario. Người học cần ghi rõ:
+Use the template in Section 10 for each scenario. Learners must explicitly record:
 
-- Số liệu quan sát và timestamp.
-- Cohort và denominator.
-- Điều gì đã xác minh, điều gì chỉ là giả thuyết.
-- Lý do chọn severity.
-- Ai có quyền quyết định và ai được tham vấn.
+- Observed numbers and timestamps.
+- Cohort and denominator.
+- What is verified versus what is only a hypothesis.
+- Rationale for chosen severity.
+- Who holds decision authority and who was consulted.
 - Next review time.
-- Trigger nâng/hạ mức.
-- Evidence reference.
+- Upgrade/downgrade triggers.
+- Evidence references.
 
-### 15.1. Tiêu chí review chéo
+### 15.1. Peer Review Criteria
 
-Một nhóm khác đọc decision record mà không nghe phần giải thích miệng. Họ phải xác định được:
+Another group reads the decision record without hearing verbal explanations. They must be able to determine:
 
-- Vì sao mức severity này được chọn?
-- Người dùng nào đang bị ảnh hưởng?
-- Tác động có thể tăng theo hướng nào?
-- Có workaround nào và giới hạn ra sao?
-- Dữ liệu nào còn thiếu?
-- Khi nào cần nâng mức?
-- Ai chịu trách nhiệm cập nhật quyết định?
+- Why was this severity selected?
+- Which users are affected?
+- In what ways could impact worsen?
+- What workarounds exist and what are their limits?
+- What data is still missing?
+- When must severity be elevated?
+- Who is responsible for updating the decision?
 
-Nếu reviewer không trả lời được, record chưa đủ rõ.
+If reviewers cannot answer these questions, the record is not clear enough.
 
-## 16. Bài thực hành C — Severity thay đổi theo thời gian
+## 16. Exercise C — Severity Evolution Over Time
 
-Tình huống ban đầu được declare SEV-2 vì 12% checkout attempts ở một region bị ảnh hưởng. Sau đó xuất hiện các inject:
+The scenario is initially declared SEV-2 because 12% of checkout attempts in one region are affected. Then these injects arrive:
 
-| Mốc | Bằng chứng mới | Hành động cần cân nhắc |
+| Milestone | New Evidence | Actions to Consider |
 | --- | --- | --- |
-| T+5 | Tỷ lệ affected attempts tăng lên 19% | Reassess trend và ngưỡng SEV-1 |
-| T+8 | Region thứ hai bắt đầu lỗi | Đánh giá blast radius |
-| T+10 | Payment status có 250 giao dịch unknown | Data/Payment Owner vào response |
-| T+14 | Workaround provider dự phòng chỉ có 30% capacity | Không coi workaround đủ cho toàn cohort |
-| T+18 | Một cohort enterprise bị chặn hoàn toàn | Business impact có thể tăng |
-| T+22 | Một giao dịch cross-tenant bị xác nhận | Security override |
-| T+30 | Traffic phục hồi nhưng reconciliation chưa xong | Không downgrade/close chỉ dựa trên SLI |
-| T+45 | Checkout ổn định; pending đã được phân loại | Đánh giá downgrade có điều kiện |
-| T+60 | Data Owner ký xác nhận; security investigation vẫn mở | Tách service state và security state |
+| T+5 | Affected attempt rate rises to 19% | Reassess trend and SEV-1 threshold |
+| T+8 | Second region begins failing | Assess blast radius |
+| T+10 | Payment status shows 250 unknown transactions | Bring Data/Payment Owner into response |
+| T+14 | Backup provider workaround has only 30% capacity | Do not treat workaround as sufficient for whole cohort |
+| T+18 | An enterprise cohort is completely blocked | Business impact may increase |
+| T+22 | One cross-tenant transaction confirmed | Security override |
+| T+30 | Traffic recovers, reconciliation unfinished | Do not downgrade/close based on SLI alone |
+| T+45 | Checkout stable; pending items triaged | Evaluate conditional downgrade |
+| T+60 | Data Owner signs off; security investigation still open | Separate service state and security state |
 
-Yêu cầu: mỗi inject ghi severity mới, lý do, người quyết định, role được page, communication cadence và điều kiện review tiếp.
+Task: for each inject, record the new severity, rationale, decision maker, paged roles, communication cadence, and next review conditions.
 
-## 17. Communication theo severity
+## 17. Communication by Severity
 
-Status update phải nói về tác động đã xác minh, hành động, unknowns và thời điểm cập nhật tiếp theo.
+Status updates must cover verified impact, actions, unknowns, and next update time.
 
-### 17.1. Mẫu SEV-1
+### 17.1. SEV-1 Template
 
 ```text
 SEV-1 — Critical
@@ -553,7 +553,7 @@ Next update: 09:30 UTC
 Unknowns: partner-side transaction outcomes
 ```
 
-### 17.2. Mẫu SEV-2
+### 17.2. SEV-2 Template
 
 ```text
 SEV-2 — High
@@ -565,7 +565,7 @@ Next update: 09:40 UTC
 Upgrade trigger: second region affected or rate reaches approved SEV-1 threshold
 ```
 
-### 17.3. Mẫu SEV-3
+### 17.3. SEV-3 Template
 
 ```text
 SEV-3 — Moderate
@@ -578,121 +578,121 @@ Next update: at the next investigation milestone
 Upgrade trigger: checkout impact, workaround failure or cohort expansion
 ```
 
-### 17.4. Nội dung không nên viết
+### 17.4. What Not to Write
 
-- “Tất cả khách hàng bị ảnh hưởng” khi chỉ có một cohort.
-- “Không có rò rỉ dữ liệu” khi audit chưa đầy đủ.
-- “Đã khôi phục” khi chỉ health endpoint xanh.
-- “Vendor là nguyên nhân” khi chưa có bằng chứng.
-- “SEV-1 vì alert đỏ” mà không có impact rationale.
+- "All customers are affected" when only one cohort is impacted.
+- "No data breach" before audits are complete.
+- "Recovered" when only the health endpoint is green.
+- "Vendor is the root cause" without supporting evidence.
+- "SEV-1 because alert is red" without impact rationale.
 
-## 18. Severity và customer communication
+## 18. Severity and Customer Communication
 
-Severity nội bộ không tự động quyết định câu chữ công khai. Communications/Legal/Privacy và owner liên quan cần xét:
+Internal severity does not automatically dictate public wording. Communications/Legal/Privacy and relevant owners must evaluate:
 
-- Ai thực sự bị ảnh hưởng và có thể xác định họ bằng nguồn nào?
-- Người dùng cần làm gì để tránh retry, double charge hoặc mất trạng thái?
-- Có workaround an toàn đã kiểm chứng không?
-- Điều gì đã xác minh và điều gì đang điều tra?
-- Có nghĩa vụ thông báo theo policy, hợp đồng hoặc luật áp dụng?
-- Khi nào cập nhật tiếp và qua kênh nào?
+- Who is actually affected and which source confirms them?
+- What should users do to avoid retries, double charges, or lost state?
+- Is there a verified safe workaround?
+- What is confirmed versus under investigation?
+- Are there notification obligations under policy, contracts, or applicable law?
+- When is the next update and through which channel?
 
-Không công bố raw security details, IOC hoặc customer records trong status page. Không hứa thời gian phục hồi nếu chưa có cơ sở.
+Never disclose raw security details, IOCs, or customer records on a status page. Never promise recovery times without solid grounding.
 
-## 19. Reopen, downgrade và closure checklist
+## 19. Reopen, Downgrade, and Closure Checklist
 
-Trước khi downgrade:
+Before downgrading:
 
-- [ ] Affected user/attempt rate giảm trong đúng cohort và denominator.
-- [ ] Critical journeys thành công qua cửa sổ quan sát phù hợp.
-- [ ] Workaround đã được kiểm tra và đủ capacity.
-- [ ] Không có region/tenant mới bị ảnh hưởng.
-- [ ] Data/financial state có kết quả hoặc residual owner.
-- [ ] Security scope/containment được xác nhận theo policy.
-- [ ] Telemetry đủ presence, freshness và coverage.
-- [ ] IC và domain owner thống nhất severity mới.
-- [ ] Status update phản ánh thay đổi và next review.
-- [ ] Reopen trigger được giữ.
+- [ ] Affected user/attempt rate drops within the exact cohort and denominator.
+- [ ] Critical journeys succeed across an appropriate observation window.
+- [ ] Workaround is verified and has adequate capacity.
+- [ ] No new regions/tenants are impacted.
+- [ ] Data/financial states have dispositions or residual owners.
+- [ ] Security scope/containment confirmed per policy.
+- [ ] Telemetry meets presence, freshness, and coverage requirements.
+- [ ] IC and domain owners agree on the new severity.
+- [ ] Status update reflects the change and next review.
+- [ ] Reopen triggers remain active.
 
-Trước khi đóng incident, thêm các tiêu chí closure và handoff theo policy. Service restored không có nghĩa security investigation, customer remediation hoặc reconciliation đã hoàn tất.
+Before closing an incident, apply additional closure and handoff criteria per policy. Service restoration does not mean security investigations, customer remediation, or reconciliation are finished.
 
-## 20. Lỗi phân cấp thường gặp
+## 20. Common Triage Mistakes
 
-| Lỗi | Vì sao sai | Cách sửa |
+| Mistake | Why It Is Wrong | Fix |
 | --- | --- | --- |
-| Chỉ nhìn CPU/memory | Không phản ánh user journey | Kết hợp SLI, synthetic và domain outcomes |
-| Dùng global denominator cho cohort nhỏ | Che khuất tác động tập trung | Báo cáo theo cohort và toàn hệ thống |
-| Chờ đủ duration mới declare | Trì hoãn phản ứng trước harm rõ | Dùng duration như một chiều, không là điều kiện bắt buộc |
-| Tính retry là user mới | Thổi phồng affected user | Tách attempts, sessions, unique users |
-| Dùng alert label thay incident severity | Rule không biết đầy đủ business context | IC đánh giá theo impact matrix |
-| Hạ severity vì workaround chưa thử | Giả định sai khả năng phục hồi | Xác minh capacity và correctness |
-| Bỏ qua một tenant lớn | Tỷ lệ toàn cầu có thể nhỏ | Đưa customer criticality/contract vào matrix |
-| Bỏ qua financial unknowns | User-facing API có thể xanh trong khi tiền sai | Payment/Data Owner reconciliation |
-| Hạ severity khi alert clear | Alert có thể mất do telemetry | Kiểm tra source health và outcome |
-| Đợi xác nhận compromise mới gọi Security | Mất thời gian containment | Escalate khi có credible signal |
-| Không ghi confidence | Người đọc tưởng estimate là fact | Gắn source, freshness, confidence và gaps |
-| Downgrade không có approval | Không rõ ai chịu trách nhiệm rủi ro | Ghi decision owner và policy |
-| Một incident, một nhãn cho mọi workstream | Che khuất trạng thái khác nhau | Theo dõi service/data/security states riêng |
+| Looking only at CPU/memory | Does not reflect user journeys | Combine SLIs, synthetics, and domain outcomes |
+| Using global denominator for small cohort | Masks concentrated impact | Report both by cohort and globally |
+| Waiting for full duration before declaring | Delays response to clear harm | Use duration as one dimension, not a hard prerequisite |
+| Counting retries as new users | Inflates affected user counts | Separate attempts, sessions, and unique users |
+| Substituting alert label for incident severity | Rules lack full business context | IC assesses via impact matrix |
+| Downgrading for untested workaround | False assumption of recovery | Verify capacity and correctness |
+| Ignoring a major tenant | Global percentage may look small | Include customer criticality/contracts in matrix |
+| Ignoring financial unknowns | User-facing API can look green while money is wrong | Payment/Data Owner reconciliation |
+| Downgrading when alert clears | Alert may drop due to telemetry loss | Verify source health and outcomes |
+| Waiting for confirmed compromise to call Security | Wastes containment time | Escalate on credible signals |
+| Omitting confidence levels | Readers mistake estimates for facts | Attach source, freshness, confidence, and gaps |
+| Downgrading without approval | Unclear who owns residual risk | Record decision owner and policy |
+| Single label for all workstreams | Hides differing domain states | Track service/data/security states separately |
 
-## 21. Đo chất lượng ma trận severity
+## 21. Measuring Severity Matrix Quality
 
-| Chỉ số | Cách đo | Dùng để cải thiện |
+| Metric | How Measured | Used to Improve |
 | --- | --- | --- |
-| Time to initial severity | Declare đến quyết định severity đầu tiên | Tốc độ phân loại |
-| Time to impact estimate | Alert đến cohort/denominator đầu tiên | Chất lượng telemetry |
-| Severity change rate | Tỷ lệ incident được nâng/hạ | Xem initial rubric có thiếu dữ liệu |
-| Under-classification review | Sự cố có impact cao hơn severity ban đầu | Tìm ngưỡng/override bị thiếu |
-| Over-escalation review | Incident huy động vượt mức cần thiết | Tinh chỉnh threshold, giảm noise |
-| Impact estimate accuracy | Estimate so với reconciliation/retrospective | Cải thiện cohort và denominator |
-| Customer update accuracy | Claim được xác minh / claim đã phát hành | Cải thiện communication review |
-| Reopen after downgrade | Incident mở lại do impact chưa ổn định | Cải thiện downgrade gates |
-| Security/data escalation timeliness | Thời điểm gọi domain lead sau credible signal | Giảm trễ response |
+| Time to initial severity | Declaration to first severity decision | Triage speed |
+| Time to impact estimate | Alert to first cohort/denominator estimate | Telemetry quality |
+| Severity change rate | Rate of upgrades/downgrades | Identify missing initial rubric inputs |
+| Under-classification review | Incidents with higher actual impact than initial severity | Spot missing thresholds/overrides |
+| Over-escalation review | Incidents mobilizing excess resources | Tune thresholds and reduce noise |
+| Impact estimate accuracy | Estimate vs. reconciliation/retrospective | Improve cohorts and denominators |
+| Customer update accuracy | Verified claims / published claims | Improve communication review |
+| Reopen after downgrade | Incidents reopened due to unstable impact | Improve downgrade gates |
+| Security/data escalation timeliness | Time to engage domain lead after credible signal | Reduce response delay |
 
-Không thưởng/phạt cá nhân dựa trên số lần severity bị thay đổi. Việc cập nhật severity khi có bằng chứng mới là hành vi đúng. Mục tiêu là quyết định kịp thời, có căn cứ và có thể xem lại.
+Do not reward or penalize individuals based on how often severity changes. Updating severity when new evidence arrives is proper behavior. The goal is timely, evidence-backed, auditable decisions.
 
-## 22. Bài nộp và rubric
+## 22. Deliverables and Rubric
 
-### 22.1. Artifact cần nộp
+### 22.1. Required Artifacts
 
-1. Ma trận SEV-1 đến SEV-4 đã hiệu chỉnh cho Northstar Tickets.
-2. Định nghĩa cohort và denominator cho ít nhất ba critical journeys.
-3. Quy tắc security/data integrity override.
-4. Decision records cho năm scenario ở phần 14.
-5. Severity timeline cho scenario ở phần 16.
-6. Ba mẫu status update và một customer communication draft.
+1. Calibrated SEV-1 to SEV-4 matrix for Northstar Tickets.
+2. Cohort and denominator definitions for at least three critical journeys.
+3. Security/data integrity override rules.
+4. Decision records for the five scenarios in Section 14.
+5. Severity timeline for the scenario in Section 16.
+6. Three status update samples and one customer communication draft.
 7. Escalation/cadence matrix.
 8. Downgrade/closure checklist.
-9. Post-incident review về ít nhất một quyết định phân cấp.
-10. Danh sách cải tiến telemetry, catalog hoặc policy có owner.
+9. Post-incident review of at least one triage decision.
+10. List of telemetry, catalog, or policy improvements with owners.
 
 ### 22.2. Rubric
 
-| Năng lực | Trọng số | Đạt khi |
+| Competency | Weight | Proficient When |
 | --- | ---: | --- |
-| Cohort và measurement | 20% | Có numerator, denominator, unique users/attempts và time window rõ |
-| Severity matrix | 20% | SEV-1–4 có tiêu chí, scope, journey và duration |
-| Special risk override | 15% | Data/security/financial harm không bị che bởi user count |
-| Decision quality | 15% | Lý do, confidence, evidence, owner và reassessment trigger rõ |
-| Escalation/communication | 15% | Vai trò, cadence và status phù hợp severity |
-| Recovery/downgrade | 15% | Có điều kiện đo được, approvals và reopen triggers |
+| Cohort and measurement | 20% | Clear numerator, denominator, unique users/attempts, and time window |
+| Severity matrix | 20% | SEV-1–4 specify criteria, scope, journey, and duration |
+| Special risk override | 15% | Data/security/financial harm is not masked by user counts |
+| Decision quality | 15% | Clear rationale, confidence, evidence, owner, and reassessment triggers |
+| Escalation/communication | 15% | Roles, cadence, and status fit severity |
+| Recovery/downgrade | 15% | Measurable conditions, approvals, and reopen triggers |
 
-Điều kiện bắt buộc: không đưa PII/credential vào bài nộp; không dùng ngưỡng minh họa như policy production khi chưa phê duyệt; không tuyên bố “không có tác động” khi nguồn dữ liệu thiếu.
+Mandatory conditions: no PII/credentials in submissions; never use illustrative thresholds as unapproved production policy; never claim "no impact" when data sources are missing.
 
-## 23. Troubleshooting khi phân cấp
+## 23. Triage Troubleshooting
 
-| Vấn đề | Nguyên nhân có thể | Hành động |
+| Issue | Possible Cause | Action |
 | --- | --- | --- |
-| Không biết denominator | Dashboard không gắn cohort | Dùng source of truth và ghi estimate |
-| User rate khác attempt rate | Retry và multi-session | Báo cả hai, giải thích đơn vị |
-| Một tenant lớn bị ảnh hưởng nhưng global rate thấp | Global aggregation che khuất cohort | Severity xét tenant criticality |
-| Không rõ giao dịch đã thành công chưa | Async provider/queue | Giữ trạng thái unknown, Data Owner reconciliation |
-| Alert critical nhưng user impact thấp | Threshold kỹ thuật quá nhạy | Triage, không tự nâng incident |
-| Alert warning nhưng data exposure nghiêm trọng | Rule chưa hiểu business/security risk | Security override và reassessment |
-| Workaround không đủ capacity | Chưa tính throughput | Đo backlog và thời gian xử lý |
-| Nguồn telemetry mất | Collector/permission/retention | Ghi confidence thấp và dùng nguồn độc lập |
-| Các nhóm bất đồng severity | Không có decision owner | IC quyết định theo policy, ghi dissent/evidence |
-| Severity bị đổi nhiều lần | Impact thay đổi hoặc dữ liệu chưa ổn | Giữ decision history và lý do mỗi lần đổi |
+| Unknown denominator | Dashboard lacks cohort breakdown | Use source of truth and record estimate |
+| User rate differs from attempt rate | Retries and multi-session activity | Report both and explain units |
+| Major tenant affected, low global rate | Global aggregation masks cohort | Factor tenant criticality into severity |
+| Unclear if transaction succeeded | Async provider/queue | Keep `unknown` state; Data Owner reconciles |
+| Critical alert, low user impact | Overly sensitive technical threshold | Triage; do not auto-escalate incident |
+| Warning alert, severe data exposure | Rule lacks business/security context | Security override and reassessment |
+| Workaround lacks capacity | Throughput not calculated | Measure backlog and processing time |
+| Telemetry source lost | Collector/permissions/retention issue | Mark confidence low; use independent sources |
+| Teams disagree on severity | Missing decision owner | IC decides per policy; record dissent/evidence |
+| Severity changed repeatedly | Impact shifting or unstable data | Keep decision history and rationale for each change |
 
-## 24. Ghi nhớ
+## 24. Key Takeaways
 
-Ma trận severity có giá trị khi nó mô tả được **người dùng nào không thể hoàn thành hành trình nào, trong phạm vi và thời gian bao lâu, với hậu quả gì**. Hãy xác định cohort và denominator trước khi tính tỷ lệ; tách unique users khỏi attempts; đánh giá journey criticality, duration, workaround, financial/data/security harm và confidence. Dùng SEV-1 đến SEV-4 như ngôn ngữ điều phối có tiêu chí, không coi ngưỡng minh họa là chuẩn chung. Một tín hiệu security hoặc data integrity nghiêm trọng có thể nâng severity dù user count thấp. Severity cần decision owner, evidence, unknowns, next review và trigger nâng/hạ mức. Khi tác động thay đổi, reassess; khi service phục hồi, vẫn kiểm tra dữ liệu, security workstream và residual risk trước downgrade/closure. Mục tiêu là huy động đúng năng lực đúng lúc, truyền thông trung thực và giảm thiểu harm cho người dùng.
+A severity matrix is valuable when it describes **which users cannot complete which journeys, across what scope and duration, and with what consequences**. Define cohorts and denominators before computing rates; separate unique users from attempts; evaluate journey criticality, duration, workarounds, financial/data/security harm, and confidence. Use SEV-1 through SEV-4 as a criteria-based coordination language rather than treating illustrative thresholds as universal standards. A serious security or data integrity signal can elevate severity even when user counts are low. Severity requires a decision owner, evidence, unknowns, next review, and upgrade/downgrade triggers. Reassess when impact shifts; when the service recovers, verify data, security workstreams, and residual risks before downgrading or closing. The goal is mobilizing the right capabilities on time, communicating honestly, and minimizing harm to users.

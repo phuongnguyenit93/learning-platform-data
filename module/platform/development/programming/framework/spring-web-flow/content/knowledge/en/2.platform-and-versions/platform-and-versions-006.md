@@ -1,48 +1,48 @@
-# Khai báo dependency bằng Maven hoặc Gradle
+# Declaring Dependencies with Maven or Gradle
 
-> **Chương:** Nền tảng và phiên bản  
-> **Mục tiêu:** Biết cách thêm Spring Web Flow vào dự án Java bằng Maven hoặc Gradle; chọn artifact và phiên bản phù hợp với Spring Framework, Spring Security, JDK và servlet container; quản lý dependency trực tiếp/gián tiếp, scope đóng gói, dependency test và xác minh classpath thực tế.
+> **Chapter:** Platform and Versions  
+> **Objective:** Know how to add Spring Web Flow to a Java project using Maven or Gradle; choose artifacts and versions compatible with Spring Framework, Spring Security, JDK, and the servlet container; manage direct/transitive dependencies, packaging scopes, test dependencies, and verify the actual classpath.
 
-## 1. Vì sao phải khai báo dependency có chủ đích?
+## 1. Why Must Dependencies Be Declared Intentionally?
 
-Spring Web Flow (SWF) mô hình hóa hành trình web nhiều bước bằng **flow definition**, **state**, **event** và **transition**. Một flow có thể đi qua nhiều HTTP request, giữ dữ liệu trong scope, bind form, gọi action và tích hợp Spring MVC.
+Spring Web Flow (SWF) models multi-step web journeys using **flow definitions**, **states**, **events**, and **transitions**. A flow can span multiple HTTP requests, retain data in scopes, bind forms, invoke actions, and integrate with Spring MVC.
 
-Để biên dịch và chạy ứng dụng dùng Web Flow, dự án cần các thư viện tương ứng với những phần thực sự sử dụng:
+To compile and run an application using Web Flow, the project needs libraries matching the features actually used:
 
-- **Spring Web Flow:** engine thực thi flow, state, transition, execution và binding.
-- **Spring Framework:** container, context, MVC và các abstraction mà ứng dụng dùng.
-- **Servlet API:** hợp đồng servlet của container triển khai web app.
-- **Spring Security:** nếu ứng dụng có xác thực/phân quyền hoặc listener tích hợp bảo mật.
-- **Thư viện kiểm thử:** kiểm thử service, Spring context, MVC và hành trình flow.
+- **Spring Web Flow:** engine executing flows, states, transitions, executions, and binding.
+- **Spring Framework:** container, context, MVC, and abstractions used by the app.
+- **Servlet API:** servlet contract for the container deploying the web app.
+- **Spring Security:** if the app has authentication/authorization or security integration listeners.
+- **Testing libraries:** testing services, Spring context, MVC, and flow journeys.
 
-Khai báo dependency sai có thể gây:
+Incorrect dependency declarations can cause:
 
-- Compile thành công nhưng runtime thiếu class.
-- Nhiều phiên bản Spring Framework cùng xuất hiện trên classpath.
-- `NoSuchMethodError`, `ClassNotFoundException` hoặc lỗi khởi tạo bean.
-- Xung đột giữa `javax.servlet` và `jakarta.servlet`.
-- Dependency test bị đóng gói nhầm vào WAR/JAR.
-- Flow definition tồn tại nhưng ứng dụng chưa có cấu hình registry/executor để chạy flow.
+- Clean compilation yet missing classes at runtime.
+- Multiple Spring Framework versions appearing together on the classpath.
+- `NoSuchMethodError`, `ClassNotFoundException`, or bean initialization errors.
+- Conflicts between `javax.servlet` and `jakarta.servlet`.
+- Test dependencies accidentally packaged into the WAR/JAR.
+- Flow definitions existing while the app lacks registry/executor configuration to run flows.
 
-**Thêm dependency là bước đưa thư viện vào classpath.** Nó chưa tự tạo `FlowRegistry`, `FlowExecutor`, `FlowHandlerMapping`, `FlowHandlerAdapter`, view resolver hay đăng ký flow definition.
+**Adding a dependency puts libraries on the classpath.** It does not automatically create `FlowRegistry`, `FlowExecutor`, `FlowHandlerMapping`, `FlowHandlerAdapter`, view resolvers, or register flow definitions.
 
-## 2. Xác định các thành phần trước khi thêm thư viện
+## 2. Identify Components Before Adding Libraries
 
-Trước khi sửa `pom.xml` hoặc file Gradle, xác định kiến trúc dự án:
+Before editing `pom.xml` or Gradle files, identify the project architecture:
 
-| Câu hỏi | Vì sao quan trọng? |
+| Question | Why is it important? |
 | --- | --- |
-| Dự án dùng Maven hay Gradle? | Chọn đúng file build và cách quản lý dependency |
-| Ứng dụng là WAR chạy servlet container hay ứng dụng khác? | Quyết định servlet API và packaging |
-| Spring Framework/Spring Boot đang ở phiên bản nào? | Quyết định baseline và khả năng tương thích |
-| Spring Security có được sử dụng không? | Chọn module security và phiên bản đồng bộ |
-| JDK mục tiêu là gì? | Các thư viện có yêu cầu Java tối thiểu khác nhau |
-| Container cung cấp Servlet API nào? | Phải khớp `javax` hoặc `jakarta` |
-| Flow cần tích hợp với Spring MVC hay môi trường khác? | Quyết định các module bổ sung và cấu hình |
+| Does the project use Maven or Gradle? | Selects the right build file and dependency management approach |
+| Is the app a WAR on a servlet container or another packaging? | Determines Servlet API and packaging |
+| Which Spring Framework/Spring Boot version is in use? | Determines baseline and compatibility |
+| Is Spring Security used? | Selects security modules and matching versions |
+| What is the target JDK? | Libraries have different minimum Java requirements |
+| Which Servlet API does the container provide? | Must match `javax` or `jakarta` |
+| Do flows integrate with Spring MVC or another environment? | Determines additional modules and configuration |
 
-Đừng chọn version bằng cách lấy phiên bản mới nhất của từng dependency một cách độc lập. Các thư viện Spring được phát triển theo một ma trận tương thích; phiên bản mới hơn của một module không nhất thiết tương thích với toàn bộ stack hiện có.
+Do not pick versions by grabbing the latest version of each dependency independently. Spring libraries evolve against a compatibility matrix; a newer version of one module is not necessarily compatible with the rest of your stack.
 
-### 2.1. Phân biệt dependency với cấu hình runtime
+### 2.1. Distinguishing Dependencies from Runtime Configuration
 
 ~~~text
 Build configuration
@@ -58,54 +58,54 @@ Spring application configuration
   -> flow definitions and views
 ~~~
 
-Nếu dependency đã có nhưng request `/booking` không chạy flow, nguyên nhân có thể nằm ở lớp cấu hình runtime, mapping URL, registry hoặc view chứ không phải Maven/Gradle.
+If dependencies are present yet requests to `/booking` fail to run the flow, the cause may lie in runtime configuration, URL mapping, the registry, or views rather than Maven/Gradle.
 
-## 3. Artifact Spring Web Flow
+## 3. The Spring Web Flow Artifact
 
-Artifact chính thường dùng trong Maven Central có tọa độ:
+The primary artifact in Maven Central has coordinates:
 
 ~~~text
 groupId:    org.springframework.webflow
 artifactId: spring-webflow
 ~~~
 
-Một version thường gặp trong các dự án Web Flow 2.x là `2.5.1.RELEASE`. Đây là **version minh họa để đọc cú pháp dependency**, không phải khuyến nghị mặc định cho một dự án mới hoặc khẳng định đó là bản mới nhất.
+A version commonly seen in Web Flow 2.x projects is `2.5.1.RELEASE`. This is an **illustrative version for reading dependency syntax**, not a default recommendation for new projects or a claim that it is the latest release.
 
-Không nên chọn version chỉ vì ví dụ trên. Hãy xác định bản SWF tương thích với:
+Do not pick a version solely because of the example above. Identify an SWF release compatible with:
 
-- Spring Framework đang dùng.
-- Spring Security đang dùng nếu có.
-- Java/JDK mục tiêu.
-- Servlet API và container.
-- Cấu hình XML/Java và các extension cần thiết.
+- The active Spring Framework version.
+- The active Spring Security version, if any.
+- The target Java/JDK.
+- The Servlet API and container.
+- XML/Java configuration and required extensions.
 
-### 3.1. Những artifact liên quan
+### 3.1. Related Artifacts
 
-| Thành phần | Khi nào cần khai báo trực tiếp? |
+| Component | When to declare directly? |
 | --- | --- |
-| `org.springframework.webflow:spring-webflow` | Ứng dụng thực sự sử dụng Spring Web Flow |
-| `org.springframework:spring-webmvc` | Ứng dụng dùng Spring MVC và import API MVC trực tiếp |
-| `org.springframework:spring-context` | Code/config dùng API này và quy tắc dự án yêu cầu khai báo trực tiếp |
-| `org.springframework.security:*` | Khi ứng dụng sử dụng Spring Security; chọn đúng module theo chức năng |
-| Servlet API (`javax.servlet` hoặc `jakarta.servlet`) | Khi code cần compile với Servlet API do container cung cấp |
-| `org.springframework:spring-test` | Khi viết test dùng Spring TestContext/MVC test |
+| `org.springframework.webflow:spring-webflow` | The app actually uses Spring Web Flow |
+| `org.springframework:spring-webmvc` | The app uses Spring MVC and imports MVC APIs directly |
+| `org.springframework:spring-context` | Code/config uses this API and project rules require direct declaration |
+| `org.springframework.security:*` | When the app uses Spring Security; choose modules per capability |
+| Servlet API (`javax.servlet` or `jakarta.servlet`) | When code needs to compile against container-supplied Servlet APIs |
+| `org.springframework:spring-test` | When writing tests using Spring TestContext/MVC test |
 
-Spring Web Flow có thể kéo theo một số dependency thông qua quan hệ transitive. Trước khi thêm tất cả các artifact bằng tay, hãy kiểm tra dependency tree. Khai báo trực tiếp những thư viện mà mã nguồn dự án phụ thuộc vào giúp build rõ ràng hơn; tránh khai báo trùng chỉ để “chắc chắn”.
+Spring Web Flow may pull in some dependencies transitively. Before manually adding every artifact, inspect the dependency tree. Declaring directly the libraries your project source depends on keeps builds clearer; avoid duplicate declarations just "to be safe".
 
-### 3.2. Không nhầm artifact với Spring Boot starter
+### 3.2. Do Not Confuse the Artifact with a Spring Boot Starter
 
-`spring-webflow` là artifact của Spring Web Flow. Không tự giả định rằng mọi phiên bản Spring Boot đều có starter chính thức, tương thích và tự động cấu hình đầy đủ Web Flow.
+`spring-webflow` is a Spring Web Flow artifact. Do not assume every Spring Boot version has an official, compatible starter that fully auto-configures Web Flow.
 
-Nếu dự án dùng Boot, cần xác minh:
+If the project uses Boot, verify:
 
-- Starter đang dùng do ai phát hành và hỗ trợ phiên bản nào.
-- Nó có thực sự cấu hình FlowRegistry/FlowExecutor và Spring MVC integration không.
-- Có xung đột dependency hoặc auto-configuration nào không.
-- Những bean nào vẫn phải khai báo thủ công.
+- Who publishes the starter in use and which versions it supports.
+- Whether it actually configures `FlowRegistry`/`FlowExecutor` and Spring MVC integration.
+- Whether there are dependency or auto-configuration conflicts.
+- Which beans must still be declared manually.
 
-Không thêm một starter bên thứ ba chỉ vì tên có chữ `webflow` mà chưa xem metadata, tài liệu và dependency tree.
+Do not add a third-party starter merely because its name contains `webflow` without checking its metadata, documentation, and dependency tree.
 
-## 4. Quản lý phiên bản và tính tương thích
+## 4. Version Management and Compatibility
 
 ~~~text
 Spring Web Flow
@@ -115,15 +115,15 @@ Spring Web Flow
   │    ├─ spring-context
   │    ├─ spring-beans
   │    └─ spring-web / spring-webmvc
-  ├─ Spring Security (nếu dùng)
-  └─ Servlet API do môi trường triển khai cung cấp
+  ├─ Spring Security (if used)
+  └─ Servlet API provided by deployment environment
 ~~~
 
-Các dependency này phải tương thích ở cả **API** lẫn **runtime baseline**.
+These dependencies must align on both **API** and **runtime baseline**.
 
-### 4.1. Không trộn version Spring tùy tiện
+### 4.1. Do Not Mix Spring Versions Arbitrarily
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ~~~text
 spring-core       version A
@@ -133,45 +133,45 @@ spring-webflow    version D
 spring-security   version E
 ~~~
 
-Nếu các version không nằm trong một tổ hợp được hỗ trợ, ứng dụng có thể biên dịch nhưng lỗi lúc khởi động hoặc khi gọi method.
+If versions do not belong to a supported combination, the application may compile yet fail at startup or on method invocation.
 
-Nên:
+Best practices:
 
-1. Chọn baseline Spring Framework thống nhất.
-2. Dùng Spring Framework BOM hoặc dependency management để căn chỉnh các module cùng dòng.
-3. Chọn Spring Web Flow version tương thích với baseline đó.
-4. Nếu dùng Spring Security, quản lý các module Security theo BOM/version đồng bộ.
-5. Chốt JDK và Servlet API theo môi trường thực tế.
-6. Chạy dependency tree và integration test.
+1. Choose a unified Spring Framework baseline.
+2. Use the Spring Framework BOM or dependency management to align modules on the same line.
+3. Choose a Spring Web Flow version compatible with that baseline.
+4. If using Spring Security, manage Security modules via a matching BOM/version.
+5. Lock JDK and Servlet API to the actual environment.
+6. Run dependency tree checks and integration tests.
 
-### 4.2. BOM là gì?
+### 4.2. What Is a BOM?
 
-**Bill of Materials (BOM)** là POM dạng `pom` được import để quản lý phiên bản cho một nhóm artifact. Thay vì gắn version riêng vào từng module Spring Framework, BOM cung cấp version thống nhất qua `dependencyManagement`.
+A **Bill of Materials (BOM)** is a `pom`-packaged POM imported to manage versions for a group of artifacts. Instead of pinning individual versions on every Spring Framework module, a BOM supplies unified versions via `dependencyManagement`.
 
-Một BOM không tự thêm dependency vào dự án. Nó chỉ quản lý phiên bản khi dependency tương ứng được khai báo.
+A BOM does not add dependencies to a project by itself. It only manages versions when the corresponding dependencies are declared.
 
-### 4.3. Spring Framework BOM không tự quản lý version Spring Web Flow
+### 4.3. Spring Framework BOM Does Not Automatically Manage Spring Web Flow Versions
 
-Spring Framework BOM quản lý các artifact thuộc phạm vi BOM. Không mặc định rằng nó sẽ chọn version cho `org.springframework.webflow:spring-webflow`.
+The Spring Framework BOM manages artifacts within its scope. Do not assume it selects a version for `org.springframework.webflow:spring-webflow`.
 
-Hãy quản lý version Web Flow riêng, đồng thời xác minh version đó tương thích với các module Spring Framework được BOM quản lý.
+Manage the Web Flow version explicitly while verifying that version is compatible with the Spring Framework modules managed by the BOM.
 
-### 4.4. Chú ý ranh giới javax và jakarta
+### 4.4. Pay Attention to the javax and jakarta Boundary
 
-Các thế hệ Spring/Servlet khác nhau có thể dùng namespace:
+Different Spring/Servlet generations use different namespaces:
 
 ~~~text
 javax.servlet.*
 jakarta.servlet.*
 ~~~
 
-Đây là hai package namespace khác nhau. Một thư viện biên dịch với `javax.servlet` không tự tương thích với container chỉ cung cấp `jakarta.servlet`, và ngược lại.
+These are two distinct package namespaces. A library compiled against `javax.servlet` is not automatically compatible with a container that only provides `jakarta.servlet`, and vice versa.
 
-Trước khi chọn SWF version, hãy kiểm tra namespace mà artifact thực tế sử dụng và baseline của Spring/container. Đừng giải quyết bằng cách thêm đồng thời cả hai Servlet API vào WAR; điều đó không chuyển đổi bytecode hoặc API của thư viện.
+Before picking an SWF version, check the namespace the artifact actually uses and the Spring/container baseline. Do not work around this by packaging both Servlet APIs into a WAR simultaneously; that does not rewrite bytecode or library APIs.
 
-## 5. Khai báo dependency bằng Maven
+## 5. Declaring Dependencies with Maven
 
-Maven quản lý dependency trong `pom.xml`. Một dependency cơ bản:
+Maven manages dependencies in `pom.xml`. A basic dependency:
 
 ~~~xml
 <dependency>
@@ -181,7 +181,7 @@ Maven quản lý dependency trong `pom.xml`. Một dependency cơ bản:
 </dependency>
 ~~~
 
-Version trong ví dụ chỉ minh họa cú pháp và một version Web Flow 2.x cụ thể. Trong dự án thực tế, nên đặt version thành property để dễ kiểm soát:
+The version in this example merely illustrates syntax and one specific Web Flow 2.x release. In real projects, place versions in properties for easier control:
 
 ~~~xml
 <properties>
@@ -197,9 +197,9 @@ Version trong ví dụ chỉ minh họa cú pháp và một version Web Flow 2.x
 </dependencies>
 ~~~
 
-### 5.1. Dùng dependencyManagement cho Spring Framework
+### 5.1. Using dependencyManagement for Spring Framework
 
-Ví dụ dưới đây minh họa cách import Spring Framework BOM. Hãy thay giá trị placeholder bằng version đã được dự án xác minh tương thích với Spring Web Flow và JDK:
+The example below illustrates importing the Spring Framework BOM. Replace the placeholder value with a version verified by your project to be compatible with Spring Web Flow and the JDK:
 
 ~~~xml
 <properties>
@@ -232,19 +232,19 @@ Ví dụ dưới đây minh họa cách import Spring Framework BOM. Hãy thay g
 </dependencies>
 ~~~
 
-`REPLACE_WITH_COMPATIBLE_VERSION` là placeholder, không phải version Maven hợp lệ. Cần thay trước khi build. Nếu dự án đã dùng Spring Boot dependency management hoặc một BOM nội bộ, không import thêm một BOM khác mà chưa kiểm tra xung đột.
+`REPLACE_WITH_COMPATIBLE_VERSION` is a placeholder, not a valid Maven version. Replace it before building. If the project already uses Spring Boot dependency management or an internal BOM, do not import another BOM without checking for conflicts.
 
-### 5.2. Vì sao khai báo spring-webmvc riêng?
+### 5.2. Why Declare spring-webmvc Separately?
 
-Nếu ứng dụng trực tiếp dùng Spring MVC, khai báo `spring-webmvc` làm dependency trực tiếp giúp mô tả đúng dependency của mã nguồn. Dù artifact khác có thể kéo nó theo dạng transitive, không nên dựa vào một dependency gián tiếp nếu dự án thực sự phụ thuộc vào API đó.
+If the application uses Spring MVC directly, declaring `spring-webmvc` as a direct dependency accurately describes source dependencies. Even if another artifact pulls it in transitively, do not rely on an indirect dependency when your project directly depends on that API.
 
-Tuy nhiên, hãy xem dependency tree trước khi thêm. Nếu module web không dùng Spring MVC hoặc framework được tích hợp theo cách khác, không cần thêm chỉ vì một ví dụ có nó.
+However, inspect the dependency tree before adding it. If the web module does not use Spring MVC or integrates the framework differently, do not add it just because an example shows it.
 
-### 5.3. Servlet API trong Maven WAR
+### 5.3. Servlet API in a Maven WAR
 
-Ứng dụng WAR chạy trên servlet container thường cần Servlet API để compile. Container đã cung cấp implementation khi chạy, vì vậy scope thường là `provided`.
+A WAR application running on a servlet container typically needs the Servlet API to compile. The container supplies the implementation at runtime, so the scope is normally `provided`.
 
-Ví dụ minh họa cho một dự án thuộc thế hệ `javax.servlet`:
+Illustrative example for a `javax.servlet`-generation project:
 
 ~~~xml
 <dependency>
@@ -255,13 +255,13 @@ Ví dụ minh họa cho một dự án thuộc thế hệ `javax.servlet`:
 </dependency>
 ~~~
 
-Nếu stack thuộc thế hệ Jakarta, artifact và namespace sẽ là `jakarta.servlet:jakarta.servlet-api`. Không dùng hai dòng này cùng lúc để “hỗ trợ cả hai”; chọn một theo Spring/Web Flow và container đã chốt.
+If the stack belongs to the Jakarta generation, the artifact and namespace are `jakarta.servlet:jakarta.servlet-api`. Never use both lines at once to "support both"; pick the one matching your chosen Spring/Web Flow and container.
 
-Placeholder version cần được thay bằng version tương ứng container. Scope `provided` giúp Maven đưa API vào compile/test classpath theo quy tắc scope nhưng không đóng gói như thư viện runtime thông thường trong WAR.
+The version placeholder must be replaced with the version matching your container. Scope `provided` puts the API on compile/test classpaths per Maven scope rules without packaging it as a regular runtime library inside the WAR.
 
-### 5.4. Dependency kiểm thử
+### 5.4. Testing Dependencies
 
-Một cấu hình test thường có:
+A typical test setup includes:
 
 ~~~xml
 <dependency>
@@ -271,7 +271,7 @@ Một cấu hình test thường có:
 </dependency>
 ~~~
 
-Nếu test tích hợp Spring Security, có thể cần module test tương ứng:
+If tests integrate with Spring Security, you may need the corresponding test module:
 
 ~~~xml
 <dependency>
@@ -281,11 +281,11 @@ Nếu test tích hợp Spring Security, có thể cần module test tương ứn
 </dependency>
 ~~~
 
-Các dependency này chỉ cần khi test thực sự dùng API của chúng. Version Spring Security phải tương thích với Spring Framework và các module Security còn lại; quản lý bằng BOM hoặc dependency management đã được dự án chọn.
+These dependencies are only needed when tests actually use their APIs. The Spring Security version must be compatible with Spring Framework and the other Security modules; manage it via the project's chosen BOM or dependency management.
 
-## 6. Khai báo dependency bằng Gradle
+## 6. Declaring Dependencies with Gradle
 
-Gradle khai báo dependency trong `build.gradle` hoặc `build.gradle.kts`. Với Groovy DSL:
+Gradle declares dependencies in `build.gradle` or `build.gradle.kts`. With Groovy DSL:
 
 ~~~groovy
 plugins {
@@ -298,14 +298,14 @@ repositories {
 }
 
 ext {
-    springWebFlowVersion = '2.5.1.RELEASE' // Version minh họa, cần xác minh tương thích.
+    springWebFlowVersion = '2.5.1.RELEASE' // Illustrative version, verify compatibility.
 }
 
 dependencies {
     implementation "org.springframework.webflow:spring-webflow:" + springWebFlowVersion
     implementation "org.springframework:spring-webmvc"
 
-    // Chỉ dùng cho stack javax.servlet và WAR chạy trên container cung cấp API.
+    // Only for javax.servlet stack and WAR running on an API-providing container.
     providedCompile "javax.servlet:javax.servlet-api:REPLACE_WITH_CONTAINER_COMPATIBLE_VERSION"
 
     testImplementation "org.springframework:spring-test"
@@ -313,11 +313,11 @@ dependencies {
 }
 ~~~
 
-Đoạn trên là **mẫu minh họa**. `providedCompile` thuộc cấu hình plugin `war`; với các kiểu project/Gradle khác có thể cần configuration khác. Placeholder version phải được thay và module Security test chỉ giữ nếu dự án có Spring Security.
+The snippet above is an **illustrative template**. `providedCompile` belongs to the `war` plugin configuration; other project/Gradle setups may require different configurations. Placeholder versions must be replaced, and the Security test module should only be kept if the project uses Spring Security.
 
-### 6.1. Quản lý version bằng platform/BOM
+### 6.1. Managing Versions with platform/BOM
 
-Với Gradle, có thể import BOM để quản lý version các module Spring Framework:
+With Gradle, you can import a BOM to manage Spring Framework module versions:
 
 ~~~groovy
 ext {
@@ -335,13 +335,13 @@ dependencies {
 }
 ~~~
 
-Gradle `platform(...)` đưa dependency constraints từ BOM vào resolution. Nó không tự chọn phiên bản Spring Web Flow nếu BOM không quản lý artifact đó.
+Gradle `platform(...)` imports dependency constraints from the BOM into resolution. It does not choose a Spring Web Flow version if the BOM does not manage that artifact.
 
-Nếu cần quản lý Spring Security, hãy import BOM phù hợp với phiên bản Spring Security mà dự án dùng hoặc cấu hình version đồng bộ theo chính sách build. Không trộn BOM mới và cũ tùy tiện.
+If Spring Security must also be managed, import a BOM matching the project's Spring Security version or configure aligned versions per build policy. Do not mix new and old BOMs arbitrarily.
 
 ### 6.2. Kotlin DSL
 
-Với `build.gradle.kts`, cú pháp tương đương:
+With `build.gradle.kts`, the equivalent syntax is:
 
 ~~~kotlin
 plugins {
@@ -361,67 +361,67 @@ dependencies {
     )
     implementation("org.springframework:spring-webmvc")
 
-    // Version phải khớp servlet namespace/container của dự án.
+    // Version must match the project's servlet namespace/container.
     compileOnly("javax.servlet:javax.servlet-api:REPLACE_WITH_COMPATIBLE_VERSION")
 
     testImplementation("org.springframework:spring-test")
 }
 ~~~
 
-Đây là ví dụ cho một cấu hình Kotlin DSL. `compileOnly` không đóng gói Servlet API; với plugin WAR và mục tiêu chạy trên container, kiểm tra thêm cấu hình packaging/test để scope đúng với cách dự án triển khai.
+This is an example for a Kotlin DSL configuration. `compileOnly` does not package the Servlet API; with the WAR plugin and container deployment, also check packaging/test configurations so scopes match how the project deploys.
 
-## 7. Chọn scope/configuration phù hợp
+## 7. Choosing the Right Scope/Configuration
 
-Dependency không chỉ có tên và version; **scope** quyết định thư viện xuất hiện ở giai đoạn nào và có được đóng gói hay không.
+Dependencies have more than a name and version; **scope** determines which phase a library appears in and whether it gets packaged.
 
-| Nhu cầu | Maven | Gradle thường dùng | Ý nghĩa |
+| Need | Maven | Typical Gradle | Meaning |
 | --- | --- | --- | --- |
-| Code ứng dụng cần thư viện khi compile và runtime | `compile` (mặc định) | `implementation` | Có trong classpath ứng dụng |
-| API do container cung cấp | `provided` | `providedCompile`/`compileOnly` tùy plugin và mục tiêu | Không đóng gói như dependency runtime thông thường |
-| Chỉ cần cho test | `test` | `testImplementation` | Không thuộc runtime artifact production |
-| Thư viện chỉ cần khi compile, không runtime | `provided` hoặc cấu hình phù hợp | `compileOnly` | Chỉ dùng khi runtime có nguồn cung cấp |
-| Thư viện cần runtime nhưng không compile trực tiếp | `runtime` | `runtimeOnly` | Có trên runtime classpath |
+| App code needs library at compile and runtime | `compile` (default) | `implementation` | Included on application classpath |
+| API provided by container | `provided` | `providedCompile`/`compileOnly` depending on plugin and target | Not packaged as a regular runtime dependency |
+| Needed only for tests | `test` | `testImplementation` | Excluded from production runtime artifact |
+| Library needed only at compile, not runtime | `provided` or appropriate config | `compileOnly` | Use only when runtime supplies it |
+| Library needed at runtime but not direct compile | `runtime` | `runtimeOnly` | Present on runtime classpath |
 
-Tên configuration và semantics chi tiết có thể phụ thuộc plugin/version. Hãy xác minh WAR/JAR được tạo ra và classpath test/runtime thay vì chỉ nhìn tên cấu hình.
+Exact configuration names and semantics can vary by plugin/version. Verify the generated WAR/JAR and test/runtime classpaths rather than relying solely on configuration names.
 
-### 7.1. Không đặt Spring Web Flow vào test scope
+### 7.1. Do Not Put Spring Web Flow in Test Scope
 
-Nếu mã ứng dụng có:
+If application code contains:
 
 ~~~java
 import org.springframework.webflow.execution.RequestContext;
 ~~~
 
-thì `spring-webflow` là dependency compile/runtime của ứng dụng, không phải chỉ `test`. Nếu chỉ một test utility dùng một thư viện phụ trợ, thư viện phụ trợ đó mới thuộc test scope.
+then `spring-webflow` is a compile/runtime dependency of the application, not just `test`. Only auxiliary libraries used exclusively by test utilities belong in test scope.
 
-### 7.2. Không đóng gói Servlet API của container vào WAR
+### 7.2. Do Not Package the Container's Servlet API in a WAR
 
-Nếu container cung cấp Servlet API, đóng gói thêm một bản khác vào `WEB-INF/lib` có thể tạo classloading conflict. Dùng scope/configuration phù hợp với servlet container đã chọn.
+If the container provides the Servlet API, packaging another copy into `WEB-INF/lib` can cause classloading conflicts. Use the scope/configuration appropriate for the chosen servlet container.
 
-### 7.3. Phân biệt compileOnly và runtimeOnly
+### 7.3. Distinguish `compileOnly` and `runtimeOnly`
 
-- `compileOnly`: compiler nhìn thấy API nhưng ứng dụng không mang thư viện đó như runtime dependency.
-- `runtimeOnly`: code không compile trực tiếp với API nhưng runtime cần implementation.
+- `compileOnly`: the compiler sees the API, yet the application does not carry that library as a runtime dependency.
+- `runtimeOnly`: code does not compile directly against the API, yet the runtime requires the implementation.
 
-Đừng dùng `runtimeOnly` cho Spring Web Flow nếu ứng dụng import các class Web Flow trong source code.
+Do not use `runtimeOnly` for Spring Web Flow if the application imports Web Flow classes in source code.
 
-## 8. Dependency transitive và xung đột phiên bản
+## 8. Transitive Dependencies and Version Conflicts
 
-Khi khai báo `spring-webflow`, build tool có thể tải các dependency mà artifact này cần. Chúng được gọi là **transitive dependencies**.
+When you declare `spring-webflow`, the build tool may download dependencies required by that artifact. These are called **transitive dependencies**.
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng"] --> B["spring-webflow"]
-    B --> C["Các module Spring liên quan"]
-    B --> D["Spring Binding / các dependency khác"]
-    A --> E["spring-webmvc khai báo trực tiếp"]
-    A --> F["spring-security nếu dùng"]
-    A --> G["Servlet API do container cung cấp"]
+    A["Application"] --> B["spring-webflow"]
+    B --> C["Related Spring modules"]
+    B --> D["Spring Binding / other dependencies"]
+    A --> E["Directly declared spring-webmvc"]
+    A --> F["spring-security if used"]
+    A --> G["Container-provided Servlet API"]
 ~~~
 
-Đây là sơ đồ khái niệm, không phải danh sách dependency cố định của mọi version. Dependency thực tế được khai báo trong POM của artifact và thay đổi theo version.
+This is a conceptual diagram, not a fixed dependency list for every version. Actual dependencies are declared in each artifact's POM and vary by version.
 
-### 8.1. Khi nào cần exclusion?
+### 8.1. When Is an Exclusion Needed?
 
 Maven:
 
@@ -447,45 +447,45 @@ implementation("some.vendor:some-library:1.0.0") {
 }
 ~~~
 
-Chỉ exclusion khi đã xác định dependency nào gây xung đột và dự án chủ động cung cấp phiên bản thay thế tương thích. Loại bỏ tùy tiện có thể làm thiếu class ở runtime.
+Only apply an exclusion after identifying which dependency causes the conflict and actively supplying a compatible replacement version. Blindly excluding dependencies can cause missing classes at runtime.
 
-### 8.2. Tránh ép version bằng cách loại bỏ mọi dependency cũ
+### 8.2. Avoid Forcing Versions by Stripping All Old Dependencies
 
-Nếu dependency tree chứa hai version `spring-core`, hãy tìm lý do:
+If the dependency tree contains two `spring-core` versions, find out why:
 
-- Module trực tiếp nào kéo version cũ?
-- BOM nào đang quản lý version?
-- Có dependency từ một thư viện legacy không?
-- Có nhiều Spring Framework line cùng tồn tại?
+- Which direct module pulls in the old version?
+- Which BOM manages the versions?
+- Is a dependency coming from a legacy library?
+- Are multiple Spring Framework lines coexisting?
 
-Sau đó căn chỉnh bằng dependency management/constraints. Đừng exclusion hàng loạt chỉ để build không còn cảnh báo.
+Then align versions via dependency management/constraints. Do not scatter exclusions everywhere just to silence build warnings.
 
-### 8.3. Dependency convergence
+### 8.3. Dependency Convergence
 
-Một dự án nên kiểm soát việc nhiều đường dependency đưa vào các version khác nhau của cùng một artifact. Maven có thể dùng Enforcer/plugin kiểm tra dependency convergence; Gradle có thể dùng dependency constraints, resolution rules hoặc plugin kiểm tra dependency.
+A project should prevent multiple dependency paths from introducing different versions of the same artifact. Maven can use the Enforcer plugin to check dependency convergence; Gradle can use dependency constraints, resolution rules, or dependency-check plugins.
 
-Nếu buộc phải dùng resolution rule, hãy ghi lại lý do và test runtime. Ép tất cả artifact Spring về một version không được hỗ trợ vẫn có thể làm hỏng API.
+If a resolution rule is unavoidable, document the reason and test at runtime. Forcing all Spring artifacts onto an unsupported version can still break APIs.
 
-## 9. Maven: kiểm tra dependency đã được resolve
+## 9. Maven: Checking Resolved Dependencies
 
-Các lệnh hữu ích:
+Useful commands:
 
 ~~~bash
-# Hiển thị dependency tree của dự án
+# Display the project's dependency tree
 mvn dependency:tree
 
-# Lọc các module Spring/Web Flow (cú pháp plugin có thể khác theo version)
+# Filter Spring/Web Flow modules (plugin syntax may vary by version)
 mvn dependency:tree -Dincludes=org.springframework:*,org.springframework.webflow:*
 
-# Build và chạy test
+# Build and run tests
 mvn -U clean test
 ~~~
 
-Tùy phiên bản Maven Dependency Plugin, cú pháp `-Dincludes` và cách lọc có thể khác. Có thể chạy dependency:tree đầy đủ rồi tìm thủ công `spring-webflow`, `spring-core`, `spring-context`, `spring-webmvc` và `spring-security`.
+Depending on the Maven Dependency Plugin version, `-Dincludes` syntax and filtering behavior may vary. You can run the full `dependency:tree` and manually search for `spring-webflow`, `spring-core`, `spring-context`, `spring-webmvc`, and `spring-security`.
 
-### 9.1. Đọc dependency tree
+### 9.1. Reading the Dependency Tree
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~text
 com.example:appointment-app:war:1.0
@@ -496,83 +496,83 @@ com.example:appointment-app:war:1.0
 \- org.springframework:spring-test:jar:<resolved-version>:test
 ~~~
 
-Các giá trị `<resolved-version>` là placeholder. Hãy kiểm tra version thực tế của dự án; không sao chép chúng vào file build.
+The `<resolved-version>` values are placeholders. Check the actual resolved versions in your project; do not copy placeholders into build files.
 
-Kiểm tra:
+Verify:
 
-- Chỉ có một version phù hợp cho mỗi module Spring quan trọng.
-- Spring Security modules được căn chỉnh.
-- Servlet API không bị đóng gói sai.
-- Dependency test không rò vào production artifact.
-- Không có artifact cũ được kéo vào từ thư viện legacy.
+- Only one suitable version exists for each key Spring module.
+- Spring Security modules are aligned.
+- Servlet API is not mis-packaged.
+- Test dependencies do not leak into production artifacts.
+- No outdated artifacts are pulled in by legacy libraries.
 
-### 9.2. Dependency:tree không chứng minh flow chạy đúng
+### 9.2. `dependency:tree` Does Not Prove Flows Run Correctly
 
-Lệnh trên chứng minh Maven resolve được dependency graph. Nó không chứng minh:
+The commands above prove Maven resolved the dependency graph. They do not prove:
 
-- Flow XML được tìm thấy.
-- Flow ID được đăng ký.
-- FlowExecutor được tạo.
-- MVC mapping nhận request.
-- View resolver tìm thấy template.
-- Listener/validator/converter đã được cấu hình.
+- Flow XML files are found.
+- Flow IDs are registered.
+- `FlowExecutor` is created.
+- MVC mappings receive requests.
+- View resolvers find templates.
+- Listeners/validators/converters are configured.
 
-Các điều này cần Spring context test và integration test.
+Those require Spring context tests and integration tests.
 
-## 10. Gradle: kiểm tra dependency đã được resolve
+## 10. Gradle: Checking Resolved Dependencies
 
-Các lệnh hữu ích:
+Useful commands:
 
 ~~~bash
-# Liệt kê dependency runtime
+# List runtime dependencies
 ./gradlew dependencies --configuration runtimeClasspath
 
-# Liệt kê dependency compile
+# List compile dependencies
 ./gradlew dependencies --configuration compileClasspath
 
-# Giải thích tại sao một module được chọn
+# Explain why a module version was chosen
 ./gradlew dependencyInsight --dependency spring-core --configuration runtimeClasspath
 
-# Kiểm tra Web Flow
+# Inspect Web Flow
 ./gradlew dependencyInsight --dependency spring-webflow --configuration runtimeClasspath
 
-# Chạy kiểm thử
+# Run tests
 ./gradlew clean test
 ~~~
 
-Trên Windows, có thể dùng `gradlew.bat` thay cho `./gradlew`.
+On Windows, use `gradlew.bat` instead of `./gradlew`.
 
-### 10.1. Đọc kết quả resolution
+### 10.1. Reading Resolution Output
 
-Gradle có thể chọn một version theo conflict resolution hoặc constraints. `dependencyInsight` cho biết:
+Gradle may choose a version via conflict resolution or constraints. `dependencyInsight` shows:
 
-- Dependency được yêu cầu từ những module nào.
-- Vì sao version được chọn.
-- Có constraint/platform nào áp dụng không.
-- Có version nào bị thay thế hay không.
+- Which modules requested the dependency.
+- Why a version was selected.
+- Whether constraints/platforms applied.
+- Whether any version was substituted.
 
-Nếu version được chọn không tương thích với Web Flow, cần chỉnh lại constraints/BOM hoặc dependency source; đừng chỉ dựa vào việc Gradle đã chọn một version để kết luận ứng dụng an toàn.
+If the selected version is incompatible with Web Flow, adjust constraints/BOMs or source dependencies; do not conclude the app is safe simply because Gradle picked a version.
 
-### 10.2. Kiểm tra artifact WAR
+### 10.2. Inspecting the WAR Artifact
 
-Nếu ứng dụng đóng gói WAR:
+If the app packages as a WAR:
 
 ~~~bash
 ./gradlew war
 ~~~
 
-Sau đó kiểm tra nội dung `WEB-INF/lib` để xác minh:
+Then inspect `WEB-INF/lib` contents to confirm:
 
-- Spring Web Flow và runtime dependencies cần thiết có mặt.
-- Servlet API do container cung cấp không bị đóng gói nhầm.
-- Dependency test không nằm trong WAR.
-- Không có hai phiên bản module Spring cùng bị đóng gói.
+- Spring Web Flow and required runtime dependencies are present.
+- Container-provided Servlet API is not accidentally packaged.
+- Test dependencies are absent from the WAR.
+- Two versions of a Spring module are not packaged side by side.
 
-Tên file và vị trí output WAR phụ thuộc cấu hình project.
+Exact filenames and output WAR locations depend on project configuration.
 
-## 11. Spring Web Flow trong dự án Spring MVC
+## 11. Spring Web Flow in a Spring MVC Project
 
-Ứng dụng dùng Spring MVC thường cần các thành phần runtime:
+Applications using Spring MVC typically require these runtime components:
 
 ~~~text
 DispatcherServlet
@@ -583,57 +583,57 @@ DispatcherServlet
   -> FlowDefinition
 ~~~
 
-Các class/cấu hình namespace cụ thể phụ thuộc phiên bản. Mục tiêu là:
+Exact classes/namespace configurations depend on version. The objectives are:
 
-1. Đăng ký flow definition trong registry.
-2. Cấu hình flow builder services cần thiết.
-3. Tạo FlowExecutor để start/resume execution.
-4. Đưa FlowHandlerMapping và FlowHandlerAdapter vào MVC context phù hợp.
-5. Cấu hình view resolver và các view tương ứng.
-6. Tích hợp Spring Security nếu cần.
+1. Register flow definitions in the registry.
+2. Configure required flow builder services.
+3. Create `FlowExecutor` to start/resume executions.
+4. Register `FlowHandlerMapping` and `FlowHandlerAdapter` in the right MVC context.
+5. Configure the view resolver and corresponding views.
+6. Integrate Spring Security if needed.
 
-**Maven/Gradle chỉ đưa class vào classpath.** Nếu thiếu các bean và mapping trên, request vẫn có thể đi vào controller thông thường hoặc trả 404/500.
+**Maven/Gradle only puts classes onto the classpath.** Without the beans and mappings above, requests may hit ordinary controllers or return 404/500.
 
-### 11.1. Không giả định dependency tự tạo flow
+### 11.1. Do Not Assume Dependencies Auto-Create Flows
 
-Khai báo dependency `org.springframework.webflow:spring-webflow` không tự động tìm mọi file `*-flow.xml` trong dự án rồi công khai URL cho chúng. Ứng dụng cần cấu hình registry, executor và MVC integration theo tài liệu Web Flow.
+Declaring `org.springframework.webflow:spring-webflow` does not automatically scan every `*-flow.xml` file in the project and expose URLs for them. The application must configure the registry, executor, and MVC integration according to Web Flow documentation.
 
-### 11.2. Cấu trúc tài nguyên không quyết định dependency
+### 11.2. Resource Structure Does Not Determine Dependencies
 
-Một flow có thể được đặt ở:
+A flow may live at:
 
 ~~~text
 src/main/resources/flows/booking/booking-flow.xml
 ~~~
 
-nhưng việc file nằm trong classpath không có nghĩa flow đã được đăng ký. Registry cần được cấu hình đúng location và flow ID.
+yet placing a file on the classpath does not mean the flow is registered. The registry must be configured with the right location and flow ID.
 
-## 12. Dự án dùng Spring Boot
+## 12. Projects Using Spring Boot
 
-Spring Boot có cơ chế dependency management và auto-configuration cho nhiều module. Tuy nhiên, với Spring Web Flow, cần xác minh cụ thể cách tích hợp đang sử dụng.
+Spring Boot provides dependency management and auto-configuration for many modules. With Spring Web Flow, however, you must verify the exact integration in use.
 
 Checklist:
 
-- Boot version có tương thích với Spring Framework line mà SWF yêu cầu không?
-- Artifact Web Flow version có được hỗ trợ với JDK và servlet namespace không?
-- Có starter tương thích thật sự không, và do ai phát hành?
-- FlowRegistry/FlowExecutor được auto-configure hay phải tạo bean thủ công?
-- FlowHandlerMapping/Adapter đã đăng ký đúng thứ tự với MVC chưa?
-- Flow XML và view resources có được đóng gói vào artifact không?
+- Is the Boot version compatible with the Spring Framework line required by SWF?
+- Is the Web Flow artifact version supported with the JDK and servlet namespace?
+- Does a truly compatible starter exist, and who publishes it?
+- Are `FlowRegistry`/`FlowExecutor` auto-configured, or must beans be created manually?
+- Are `FlowHandlerMapping`/`Adapter` registered in the right order with MVC?
+- Are Flow XML files and view resources packaged into the artifact?
 
-Không thêm một starter không rõ nguồn chỉ để tránh cấu hình thủ công. Một starter bên thứ ba có thể quản lý version hoặc cấu hình theo giả định riêng.
+Do not add an unverified starter just to avoid manual configuration. A third-party starter may manage versions or configure beans under its own assumptions.
 
-### 12.1. Không trộn Spring Boot BOM với BOM tùy ý
+### 12.1. Do Not Mix Spring Boot BOM with Arbitrary BOMs
 
-Nếu Boot đã quản lý version Spring Framework/Security, hãy ưu tiên dependency management mà dự án đang dùng. Thêm một BOM Spring Framework khác có thể ghi đè version do Boot chọn và tạo stack không được hỗ trợ.
+If Boot already manages Spring Framework/Security versions, prefer the dependency management the project already uses. Importing a separate Spring Framework BOM can override Boot-selected versions and produce an unsupported stack.
 
-Nếu cần override, phải có lý do, kiểm tra compatibility và integration test toàn bộ ứng dụng.
+If an override is necessary, justify it, verify compatibility, and run full application integration tests.
 
-## 13. Spring Security là dependency tùy theo nhu cầu
+## 13. Spring Security Is an Optional Dependency Based on Need
 
-Không phải mọi flow đều cần Spring Security. Nếu ứng dụng cần authentication/authorization, hãy khai báo các module Security thực sự dùng, ví dụ web/security config và test support.
+Not every flow needs Spring Security. If the app needs authentication/authorization, declare only the Security modules actually used, such as web/security config and test support.
 
-Mẫu dependency chỉ để minh họa cấu trúc:
+Dependency snippet illustrating structure only:
 
 ~~~xml
 <dependency>
@@ -646,103 +646,103 @@ Mẫu dependency chỉ để minh họa cấu trúc:
 </dependency>
 ~~~
 
-Version phải được quản lý đồng bộ theo baseline Spring Security đã chọn. Một ứng dụng có thể cần thêm module khác tùy authentication provider, OAuth2 hoặc test; không khai báo toàn bộ Spring Security chỉ vì một flow có thẻ secured.
+Versions must be managed consistently per the chosen Spring Security baseline. An app may need extra modules depending on authentication providers, OAuth2, or tests; do not declare all of Spring Security just because a flow has a `<secured>` element.
 
-### 13.1. Dependency không bật bảo mật
+### 13.1. Dependencies Do Not Enable Security
 
-Thêm `spring-security-web` và `spring-security-config` không tự tạo:
+Adding `spring-security-web` and `spring-security-config` does not automatically create:
 
-- Security filter chain.
-- Authentication provider.
+- The security filter chain.
+- Authentication providers.
 - Login page.
 - CSRF policy.
 - Method security.
 - `SecurityFlowExecutionListener`.
 
-Các thành phần này cần được cấu hình. Listener Web Flow nếu dùng cũng phải được đăng ký vào FlowExecutor theo cơ chế tương thích.
+These components must be configured. If a Web Flow listener is used, it must also be registered on `FlowExecutor` via a compatible mechanism.
 
-## 14. Dependency cho test và integration test
+## 14. Dependencies for Tests and Integration Tests
 
-Một dự án Web Flow cần nhiều lớp test:
+A Web Flow project needs multiple test layers:
 
-| Loại test | Dependency thường cần |
+| Test type | Typical dependencies |
 | --- | --- |
-| Unit test service/action | JUnit hoặc test framework dự án chọn |
-| Spring context test | `spring-test` |
-| Spring MVC test | `spring-test` và test framework phù hợp |
-| Security test | `spring-security-test` nếu dùng Spring Security |
-| Database integration test | Driver/database test environment theo dự án |
-| Test view/template | Thư viện view engine và test support tương ứng nếu cần |
+| Unit tests for services/actions | JUnit or the project's chosen test framework |
+| Spring context tests | `spring-test` |
+| Spring MVC tests | `spring-test` and an appropriate test framework |
+| Security tests | `spring-security-test` if using Spring Security |
+| Database integration tests | Driver/test database environment per project |
+| View/template tests | View engine libraries and matching test support if needed |
 
-Không nên đặt toàn bộ dependency test vào runtime. Maven dùng scope `test`; Gradle dùng `testImplementation` hoặc cấu hình test phù hợp.
+Do not place test dependencies into runtime. Maven uses `test` scope; Gradle uses `testImplementation` or appropriate test configurations.
 
-### 14.1. Test dependency không thay thế kiểm thử runtime
+### 14.1. Test Dependencies Do Not Replace Runtime Verification
 
-Test có thể khởi động Spring context nhưng không đóng gói WAR giống production. Cần có kiểm tra artifact:
+Tests can boot a Spring context without packaging a WAR like production. Artifact checks are still needed:
 
-- Build WAR/JAR.
-- Kiểm tra runtime dependency.
-- Khởi động ứng dụng trong container/môi trường tương đương.
-- Mở một flow mẫu.
-- Gửi event qua nhiều request.
-- Xác minh session, view, binding và service.
+- Build the WAR/JAR.
+- Inspect runtime dependencies.
+- Start the application in an equivalent container/environment.
+- Open a sample flow.
+- Send events across multiple requests.
+- Verify sessions, views, binding, and services.
 
-## 15. Chẩn đoán lỗi dependency phổ biến
+## 15. Diagnosing Common Dependency Errors
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng kiểm tra |
+| Symptom | Common cause | Where to check |
 | --- | --- | --- |
-| `ClassNotFoundException` | Thiếu artifact runtime hoặc scope sai | Dependency tree và nội dung WAR |
-| `NoClassDefFoundError` | Class có lúc compile nhưng thiếu lúc chạy | Runtime classpath, packaging |
-| `NoSuchMethodError` | Version API không tương thích | Căn chỉnh Spring Framework/SWF/Security |
-| `NoSuchBeanDefinitionException` | Thiếu bean cấu hình, không nhất thiết thiếu dependency | ApplicationContext và bean registration |
-| `No flow found with id ...` | FlowRegistry không nạp flow hoặc ID sai | Registry location/flow ID |
-| HTTP 404 cho flow | MVC mapping/handler chưa đúng | FlowHandlerMapping/Adapter |
-| `javax.servlet`/`jakarta.servlet` lỗi | Namespace/container không tương thích | JDK/framework/container baseline |
-| Test pass nhưng WAR lỗi | Scope hoặc packaging khác test classpath | Inspect WAR, chạy integration |
-| Version bị downgrade | BOM/constraint/transitive conflict | `dependency:tree` hoặc `dependencyInsight` |
+| `ClassNotFoundException` | Missing runtime artifact or wrong scope | Dependency tree and WAR contents |
+| `NoClassDefFoundError` | Class available at compile time but missing at runtime | Runtime classpath, packaging |
+| `NoSuchMethodError` | Incompatible API version | Align Spring Framework/SWF/Security |
+| `NoSuchBeanDefinitionException` | Missing bean configuration, not necessarily missing dependency | `ApplicationContext` and bean registration |
+| `No flow found with id ...` | `FlowRegistry` did not load flow or wrong ID | Registry location / flow ID |
+| HTTP 404 for flow | Incorrect MVC mapping/handler | `FlowHandlerMapping`/Adapter |
+| `javax.servlet`/`jakarta.servlet` error | Incompatible namespace/container | JDK/framework/container baseline |
+| Tests pass but WAR fails | Scope or packaging differs from test classpath | Inspect WAR, run integration |
+| Version downgraded | BOM/constraint/transitive conflict | `dependency:tree` or `dependencyInsight` |
 
-### 15.1. NoSuchBeanDefinitionException không nhất thiết là lỗi Maven
+### 15.1. `NoSuchBeanDefinitionException` Is Not Necessarily a Maven Error
 
-Ví dụ bean `flowExecutor` không tồn tại. Có thể dependency đã có nhưng cấu hình chưa khai báo executor hoặc context không load file cấu hình. Đừng thêm lại `spring-webflow` nhiều lần để chữa lỗi thiếu bean.
+For example, bean `flowExecutor` does not exist. The dependency may be present while configuration omits declaring the executor or the context fails to load the config file. Do not add `spring-webflow` repeatedly to fix missing-bean errors.
 
-### 15.2. No flow found không phải thiếu class
+### 15.2. `No flow found` Is Not a Missing Class
 
-Nếu engine đã chạy nhưng không tìm thấy flow ID, kiểm tra:
+If the engine is running yet cannot find a flow ID, check:
 
-- Flow ID trong registry.
-- Location của flow definition.
-- Pattern resource loader.
-- Cấu hình registry.
-- Flow ID được URL/handler yêu cầu.
+- Flow ID in the registry.
+- Flow definition location.
+- Resource loader patterns.
+- Registry configuration.
+- Flow ID requested by the URL/handler.
 
-Dependency tree không thể xác minh các thông tin này.
+The dependency tree cannot verify any of these.
 
-## 16. Thực hành kiểm tra dependency từ đầu đến cuối
+## 16. Practice: Verifying Dependencies End-to-End
 
-Với một ứng dụng Maven:
+For a Maven application:
 
-1. Thêm `spring-webflow` version đã chọn.
-2. Căn chỉnh Spring Framework bằng BOM/dependency management phù hợp.
-3. Thêm `spring-webmvc` nếu ứng dụng dùng MVC.
-4. Thêm Servlet API với scope phù hợp nếu cần compile trên WAR.
-5. Thêm dependency test.
-6. Chạy dependency tree và kiểm tra version.
-7. Build test.
-8. Đóng gói WAR và kiểm tra `WEB-INF/lib`.
-9. Khởi động trong servlet container tương thích.
-10. Kiểm tra một flow từ start đến end qua nhiều request.
+1. Add the chosen `spring-webflow` version.
+2. Align Spring Framework using an appropriate BOM/dependency management.
+3. Add `spring-webmvc` if the app uses MVC.
+4. Add Servlet API with appropriate scope if needed for WAR compilation.
+5. Add test dependencies.
+6. Run `dependency:tree` and verify versions.
+7. Build and run tests.
+8. Package the WAR and inspect `WEB-INF/lib`.
+9. Start in a compatible servlet container.
+10. Test a flow from start to end across multiple requests.
 
-Với Gradle, các bước tương tự:
+With Gradle, the steps are analogous:
 
-1. Thêm dependency trong `dependencies`.
-2. Import platform/BOM nếu cần.
-3. Chọn configuration `implementation`, `compileOnly`/`providedCompile`, `testImplementation` đúng mục đích.
-4. Chạy `dependencies` và `dependencyInsight`.
-5. Chạy test.
-6. Build WAR và kiểm tra nội dung.
-7. Chạy integration test qua FlowExecutor/MVC.
+1. Add dependencies in `dependencies`.
+2. Import platform/BOM if needed.
+3. Choose `implementation`, `compileOnly`/`providedCompile`, and `testImplementation` appropriately.
+4. Run `dependencies` and `dependencyInsight`.
+5. Run tests.
+6. Build the WAR and inspect contents.
+7. Run integration tests through `FlowExecutor`/MVC.
 
-### 16.1. Một ví dụ flow tối thiểu để kiểm tra runtime
+### 16.1. A Minimal Flow Example to Verify Runtime
 
 ~~~xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -760,96 +760,96 @@ Với Gradle, các bước tương tự:
 </flow>
 ~~~
 
-Đây là ví dụ định nghĩa flow tối thiểu. Để chạy được, vẫn cần registry, executor, MVC handler, view `demo/start` và `demo/finish`, cùng servlet environment phù hợp.
+This is a minimal flow definition example. To run it, you still need a registry, executor, MVC handler, `demo/start` and `demo/finish` views, and a compatible servlet environment.
 
-### 16.2. Kiểm tra hành vi chứ không chỉ khởi động
+### 16.2. Verify Behavior, Not Just Startup
 
-Một integration test nên chứng minh:
+An integration test should prove:
 
-- Flow ID được resolve.
-- Request đầu tiên khởi tạo execution.
-- Event `next` tiếp tục đúng execution.
-- Transition đến end-state.
-- View được resolve.
-- Không có class/method incompatibility khi thực thi.
+- The flow ID resolves.
+- The first request initializes the execution.
+- Event `next` resumes the right execution.
+- Transition reaches `end-state`.
+- Views resolve.
+- No class/method incompatibilities arise during execution.
 
-Điều đó xác minh dependency và cấu hình runtime phối hợp đúng trong kịch bản thực.
+That confirms dependencies and runtime configuration cooperate in a real scenario.
 
-## 17. Quản lý dependency theo môi trường và triển khai
+## 17. Managing Dependencies Across Environments and Deployment
 
-Không nên dùng một tập dependency khác nhau tùy máy developer mà không kiểm soát. Dùng dependency management rõ ràng, lockfile/verification phù hợp với build tool và CI.
+Do not allow different dependency sets on different developer machines without control. Use explicit dependency management and lockfiles/verification suitable for your build tool and CI.
 
-Các nguyên tắc:
+Principles:
 
-- Version dependency production được pin hoặc quản lý tập trung.
-- Không dùng version động như `2.+` cho dependency quan trọng trong build production.
-- CI phải chạy cùng JDK baseline đã công bố.
-- Artifact build được kiểm tra dependency và packaging.
-- Thay version Web Flow phải chạy integration test toàn bộ flow.
-- Security updates được đánh giá cùng compatibility thay vì nâng riêng một module.
-- Repository/proxy nội bộ cần mirror đúng artifact và metadata.
+- Production dependency versions are pinned or centrally managed.
+- Never use dynamic versions like `2.+` for critical dependencies in production builds.
+- CI must run on the declared JDK baseline.
+- Built artifacts are checked for dependencies and packaging.
+- Changing the Web Flow version requires running full-flow integration tests.
+- Security updates are evaluated alongside compatibility rather than bumping one module in isolation.
+- Internal repositories/proxies must mirror artifacts and metadata accurately.
 
-### 17.1. Maven Enforcer và Gradle dependency locking
+### 17.1. Maven Enforcer and Gradle Dependency Locking
 
-Maven có thể dùng Enforcer để kiểm tra Java/Maven version, dependency convergence và rule nội bộ. Gradle có thể dùng dependency locking để ghi nhận version đã resolve.
+Maven can use Enforcer to validate Java/Maven versions, dependency convergence, and internal rules. Gradle can use dependency locking to record resolved versions.
 
-Các cơ chế này giúp build có thể tái lập hơn, nhưng không tự chứng minh version tương thích về mặt API. Vẫn cần test runtime.
+These mechanisms make builds more reproducible, yet do not prove API compatibility by themselves. Runtime tests remain necessary.
 
-### 17.2. Không đưa thông tin nhạy cảm vào build file
+### 17.2. Never Put Sensitive Information in Build Files
 
-Dependency repository có thể cần credentials. Không commit mật khẩu/token vào `pom.xml`, `settings.gradle` hoặc `gradle.properties` trong repository. Dùng secret manager, biến môi trường hoặc cấu hình CI phù hợp.
+Dependency repositories may require credentials. Never commit passwords/tokens into `pom.xml`, `settings.gradle`, or `gradle.properties` in the repository. Use a secret manager, environment variables, or appropriate CI configuration.
 
-## 18. Bài thực hành: thêm Spring Web Flow vào ứng dụng đặt lịch
+## 18. Practice Lab: Adding Spring Web Flow to a Booking Application
 
-Một dự án hiện có Spring MVC, chạy dưới dạng WAR. Nhóm muốn thêm flow đặt lịch nhiều bước và hỗ trợ kiểm thử.
+An existing project uses Spring MVC and deploys as a WAR. The team wants to add a multi-step booking flow with test support.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Xác định JDK, Spring Framework, Spring Security (nếu có), Servlet API và container hiện tại.
-2. Chọn một version Spring Web Flow tương thích; ghi rõ lý do và nguồn version.
-3. Thêm dependency `org.springframework.webflow:spring-webflow` vào Maven hoặc Gradle.
-4. Quản lý Spring Framework version thống nhất bằng BOM/platform hoặc cơ chế hiện có của dự án.
-5. Khai báo `spring-webmvc` trực tiếp nếu code dùng MVC API.
-6. Chọn Servlet API đúng namespace và scope cho WAR; không đóng gói bản API của container vào WAR.
-7. Thêm `spring-test` và Security test support nếu ứng dụng dùng Security.
-8. Chạy dependency tree/dependencyInsight và giải thích từng dependency quan trọng.
-9. Kiểm tra artifact WAR để phát hiện duplicate Spring modules hoặc test dependencies.
-10. Cấu hình FlowRegistry, FlowExecutor và Spring MVC integration.
-11. Tạo flow tối thiểu `start → finish`, kiểm tra qua hai request.
-12. Viết integration test chứng minh dependency, wiring và view đều hoạt động.
+1. Identify current JDK, Spring Framework, Spring Security (if any), Servlet API, and container.
+2. Select a compatible Spring Web Flow version; document the rationale and version source.
+3. Add `org.springframework.webflow:spring-webflow` in Maven or Gradle.
+4. Manage Spring Framework versions consistently via BOM/platform or the project's existing mechanism.
+5. Declare `spring-webmvc` directly if code uses MVC APIs.
+6. Select the Servlet API with the right namespace and scope for the WAR; do not package the container's API into the WAR.
+7. Add `spring-test` and Security test support if the app uses Security.
+8. Run `dependency:tree`/`dependencyInsight` and explain each major dependency.
+9. Inspect the WAR artifact to catch duplicate Spring modules or test dependencies.
+10. Configure `FlowRegistry`, `FlowExecutor`, and Spring MVC integration.
+11. Create a minimal `start → finish` flow and test across two requests.
+12. Write an integration test proving dependencies, wiring, and views all work.
 
-**Bảng ghi nhận kết quả:**
+**Result tracking table:**
 
-| Hạng mục | Giá trị dự án |
+| Item | Project value |
 | --- | --- |
 | Build tool | Maven / Gradle |
-| JDK | Version đã chọn |
+| JDK | Selected version |
 | Spring Framework | Version/BOM |
 | Spring Web Flow | Artifact + version |
-| Spring Security | Version hoặc không sử dụng |
+| Spring Security | Version or unused |
 | Servlet namespace | `javax` / `jakarta` |
-| Container | Tên và version |
-| WAR/JAR | Kiểu artifact |
-| Dependency conflict | Kết quả tree/insight |
+| Container | Name and version |
+| WAR/JAR | Artifact type |
+| Dependency conflict | Tree/insight result |
 | Flow integration test | Pass/Fail |
 
-**Tiêu chí đạt:** dependency resolve nhất quán, không có module Spring bị lệch version ngoài chủ đích, Servlet API phù hợp container, WAR không chứa thư viện test hoặc Servlet API sai scope, FlowExecutor khởi động và flow mẫu đi qua được các state.
+**Acceptance criteria:** dependencies resolve consistently, no Spring module has an unintended version mismatch, the Servlet API matches the container, the WAR contains no test libraries or mis-scoped Servlet API, `FlowExecutor` starts, and the sample flow progresses through its states.
 
-## 19. Tổng kết và câu hỏi tự kiểm tra
+## 19. Summary and Self-Check Questions
 
-Để dùng Spring Web Flow, dự án thường khai báo artifact `org.springframework.webflow:spring-webflow` bằng Maven hoặc Gradle. Việc chọn version phải dựa trên **tổ hợp tương thích** của Spring Framework, Spring Security, JDK, Servlet API và container. Dùng BOM/platform để căn chỉnh các module có cùng phạm vi quản lý; quản lý version Web Flow riêng nếu BOM không bao gồm artifact đó.
+To use Spring Web Flow, a project typically declares `org.springframework.webflow:spring-webflow` in Maven or Gradle. Version selection must rely on a **compatible combination** of Spring Framework, Spring Security, JDK, Servlet API, and container. Use a BOM/platform to align modules within its scope; manage the Web Flow version explicitly if the BOM does not include that artifact.
 
-Scope phải đúng: dependency ứng dụng ở runtime, Servlet API do container cung cấp thường không đóng gói vào WAR, dependency test chỉ dùng ở test classpath. Dependency tree và dependencyInsight giúp xem version đã resolve, nhưng **không chứng minh flow đã được cấu hình runtime**. Muốn flow chạy cần FlowRegistry, FlowExecutor, MVC integration, view và các bean tương ứng.
+Scopes must be right: application dependencies at runtime, container-supplied Servlet API normally excluded from WAR packaging, and test dependencies restricted to the test classpath. `dependency:tree` and `dependencyInsight` show resolved versions, yet **do not prove flows are configured at runtime**. Running flows requires `FlowRegistry`, `FlowExecutor`, MVC integration, views, and the associated beans.
 
-**Câu hỏi tự kiểm tra:**
+**Self-check questions:**
 
-1. Tọa độ Maven của Spring Web Flow gồm groupId và artifactId nào?
-2. Vì sao version `2.5.1.RELEASE` trong ví dụ không nên được hiểu là version mặc định cho mọi dự án?
-3. BOM quản lý version khác gì với việc tự thêm dependency?
-4. Vì sao Spring Framework BOM không mặc nhiên quản lý Spring Web Flow?
-5. Khi nào cần khai báo `spring-webmvc` trực tiếp?
-6. Vì sao Servlet API trong WAR thường có scope `provided` hoặc cấu hình tương đương?
-7. Sự khác biệt giữa `javax.servlet` và `jakarta.servlet` ảnh hưởng dependency ra sao?
-8. `dependency:tree` và `dependencyInsight` giúp chẩn đoán những vấn đề nào?
-9. Vì sao có `spring-webflow` trên classpath vẫn có thể nhận HTTP 404 hoặc lỗi không tìm thấy flow?
-10. Cần những integration test nào để chứng minh dependency, FlowExecutor và Spring MVC đã hoạt động cùng nhau?
+1. Which `groupId` and `artifactId` make up the Maven coordinates of Spring Web Flow?
+2. Why shouldn't `2.5.1.RELEASE` in examples be assumed as the default version for every project?
+3. How does BOM version management differ from adding a dependency directly?
+4. Why doesn't the Spring Framework BOM automatically manage Spring Web Flow?
+5. When should `spring-webmvc` be declared directly?
+6. Why does the Servlet API in a WAR usually use `provided` scope or equivalent configuration?
+7. How does the difference between `javax.servlet` and `jakarta.servlet` affect dependencies?
+8. Which issues do `dependency:tree` and `dependencyInsight` help diagnose?
+9. Why can having `spring-webflow` on the classpath still yield HTTP 404 or a flow-not-found error?
+10. Which integration tests are needed to prove dependencies, `FlowExecutor`, and Spring MVC work together?

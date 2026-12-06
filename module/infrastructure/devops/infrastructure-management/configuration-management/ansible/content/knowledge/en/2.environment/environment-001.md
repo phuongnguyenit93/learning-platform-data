@@ -1,25 +1,25 @@
-# Lựa chọn môi trường control node theo ma trận hỗ trợ
+# Choosing a Control Node Environment Based on the Support Matrix
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **control node** (nơi thực thi Ansible) với **managed node** (máy hoặc thiết bị được Ansible quản lý).
-2. Đọc ma trận hỗ trợ để xác định một tổ hợp **hệ điều hành + Python + phiên bản `ansible-core`** có thể vận hành.
-3. Chọn giữa Linux, macOS, WSL và **Execution Environment (EE)** theo mục đích học tập, phát triển, CI/CD hoặc production.
-4. Kiểm tra bằng lệnh thực tế xem Ansible đang dùng Python nào, phiên bản nào và có thể chạy tác vụ cơ bản hay chưa.
-5. Ghi lại quyết định lựa chọn môi trường dưới dạng có thể kiểm chứng, để đội ngũ triển khai inventory, playbook, roles, collections và Ansible Vault nhất quán về sau.
+1. Distinguish a **control node** (where Ansible runs) from a **managed node** (a machine or device managed by Ansible).
+2. Read the support matrix to determine whether a combination of **operating system + Python + `ansible-core` version** can operate.
+3. Choose between Linux, macOS, WSL, and an **Execution Environment (EE)** based on learning, development, CI/CD, or production purposes.
+4. Verify with real commands which Python and version Ansible is using, and whether it can run basic tasks.
+5. Record environment selection decisions in a verifiable form so the team can consistently deploy inventories, playbooks, roles, collections, and Ansible Vault later on.
 
-> **Mốc tham chiếu:** Ma trận phiên bản trong bài đối chiếu tài liệu Ansible chính thức tại **01/12/2026**. Lịch hỗ trợ và các phiên bản sẽ thay đổi; trước mỗi lần triển khai hoặc nâng cấp, cần kiểm tra [bảng phát hành và bảo trì của Ansible](https://docs.ansible.com/projects/ansible/latest/reference_appendices/release_and_maintenance.html) và hướng dẫn của các collections được dùng.
+> **Reference date:** The version matrix in this lesson references official Ansible documentation as of **2026-12-01**. Support schedules and versions will change; before each deployment or upgrade, check the [Ansible release and maintenance table](https://docs.ansible.com/projects/ansible/latest/reference_appendices/release_and_maintenance.html) and the documentation of the collections in use.
 
-## 2. Tại sao phải chọn control node trước khi viết playbook?
+## 2. Why Choose the Control Node Before Writing Playbooks?
 
-Ansible là công cụ tự động hóa **agentless**: phần lớn thao tác điều phối diễn ra trên control node, từ đây Ansible gửi lệnh qua SSH, WinRM/PSRP hoặc connection plugin phù hợp tới các managed node. Một máy được quản lý thường **không cần cài Ansible**, nhưng vẫn phải đáp ứng các yêu cầu của module chạy trên máy đó.
+Ansible is an **agentless** automation tool: most orchestration happens on the control node, from which Ansible sends commands over SSH, WinRM/PSRP, or the appropriate connection plugin to managed nodes. A managed machine usually **does not need Ansible installed**, but it must still meet the requirements of the modules that run on it.
 
 ```text
                   CONTROL NODE
-    Hệ điều hành + Python + ansible-core
-           + collections + thư viện
+       OS + Python + ansible-core
+       + collections + libraries
                     |
           inventory / playbook
                     |
@@ -28,122 +28,122 @@ Ansible là công cụ tự động hóa **agentless**: phần lớn thao tác �
         SSH       WinRM       API
          |          |          |
       Linux       Windows    Network/Cloud
-        managed nodes / thiết bị / dịch vụ
+        managed nodes / devices / services
 ```
 
-**Hai loại yêu cầu không được nhầm lẫn:**
+**Two types of requirements must not be confused:**
 
-- **Control node Python**: phiên bản Python dùng để *chạy chính Ansible* và các plugin phụ thuộc phía điều khiển. Đây là trọng tâm của bài này.
-- **Managed node Python/PowerShell**: runtime trên máy đích để module thực thi. Chẳng hạn máy Windows là managed node được hỗ trợ theo các quy tắc riêng, nhưng điều đó **không làm Windows native trở thành control node được hỗ trợ**.
+- **Control node Python**: the Python version used to *run Ansible itself* and controller-side plugin dependencies. This is the focus of this lesson.
+- **Managed node Python/PowerShell**: the runtime on the target machine for modules to execute. For example, a Windows machine is a supported managed node under its own rules, but that **does not make native Windows a supported control node**.
 
-Ví dụ, một máy Linux cài Python 3.11 có thể quản lý một máy Linux khác cài Python 3.13, nhưng **không thể mặc định** chạy mọi phiên bản `ansible-core`: phải đối chiếu riêng Python **phía điều khiển** với phiên bản core cần dùng.
+For example, a Linux machine with Python 3.11 can manage another Linux machine running Python 3.13, but it **cannot by default** run every version of `ansible-core`: you must separately match the **controller-side** Python against the core version you intend to use.
 
-### Các thành phần tạo nên một môi trường chạy Ansible
+### Components That Make Up an Ansible Runtime Environment
 
-| Thành phần | Câu hỏi cần trả lời | Ví dụ |
+| Component | Question to Answer | Example |
 | --- | --- | --- |
-| Hệ điều hành control node | Ansible có thể chạy trên nền tảng này không? | Linux, macOS; không chạy Windows native |
-| Python của control node | Core được chọn hỗ trợ dải phiên bản nào? | Python 3.13 cho `ansible-core` 2.22 |
-| Gói Ansible | Cần runtime tối thiểu hay các collections tuyển chọn? | `ansible-core` hoặc gói cộng đồng `ansible` |
-| Collections và thư viện | Plugin/module cần phiên bản core, Python SDK hay công cụ hệ thống nào? | Collection cloud cần SDK Python trên control node |
-| Phương thức kết nối | Từ control node có đến được managed nodes không? | SSH, WinRM/PSRP, API, network plugin |
-| Vòng đời vận hành | Có cần tái lập môi trường, cập nhật bản vá và chia sẻ giữa CI/team? | `venv` được quản lý phiên bản hoặc EE image |
+| Control node operating system | Can Ansible run on this platform? | Linux, macOS; does not run on native Windows |
+| Control node Python | Which version range does the chosen core support? | Python 3.13 for `ansible-core` 2.22 |
+| Ansible package | Do you need the minimal runtime or curated collections? | `ansible-core` or the community `ansible` package |
+| Collections and libraries | Which core version, Python SDK, or system tools do plugins/modules need? | Cloud collections need Python SDKs on the control node |
+| Connection method | Can the control node reach the managed nodes? | SSH, WinRM/PSRP, API, network plugins |
+| Operational lifecycle | Do you need reproducible environments, patches, and sharing across CI/teams? | Version-managed `venv` or an EE image |
 
-**`ansible-core` khác với gói `ansible`:** `ansible-core` chứa runtime, ngôn ngữ playbook và các plugin/module built-in; gói cộng đồng `ansible` bổ sung nhiều collections. Hai gói có cách đánh số phiên bản khác nhau. Khi đọc ma trận Python, hãy lấy **phiên bản `ansible-core` thực tế** được cài, kể cả khi bạn cài gói `ansible`.
+**`ansible-core` differs from the `ansible` package:** `ansible-core` contains the runtime, playbook language, and built-in plugins/modules; the community `ansible` package adds many collections. The two packages use different versioning schemes. When reading the Python matrix, use the **actual installed `ansible-core` version**, even if you installed the `ansible` package.
 
-## 3. Ma trận nền tảng cho control node
+## 3. Platform Matrix for the Control Node
 
-Tài liệu cài đặt chính thức cho phép dùng phần lớn hệ điều hành dạng Unix có Python, gồm Linux, macOS, BSD và bản phân phối Linux chạy trong WSL. Tuy nhiên, tài liệu quản lý Windows nói rõ **WSL không được Ansible hỗ trợ cho hệ thống production**. Vì vậy phải phân biệt *chạy được về kỹ thuật* với *phù hợp để vận hành chính thức*.
+The official installation documentation permits most Unix-like operating systems with Python, including Linux, macOS, BSD, and Linux distributions running in WSL. However, the Windows management documentation explicitly states that **WSL is not supported by Ansible for production systems**. Therefore, you must distinguish between *technically runnable* and *suitable for official production operations*.
 
-| Nền tảng chạy Ansible | Tình trạng và điểm cần lưu ý | Quyết định thực tế |
+| Platform Running Ansible | Status and Key Considerations | Practical Decision |
 | --- | --- | --- |
-| **Linux native/VM** (Ubuntu, Debian, RHEL, Fedora, v.v.) | Phù hợp hướng dẫn control node; kiểm tra phiên bản Python, thư viện OS và vòng đời bản phân phối | **Ưu tiên** cho control node production, runner CI/CD hoặc VM vận hành |
-| **macOS** | Là hệ Unix-like được nêu trong tài liệu; một số collections/SDK có yêu cầu hệ thống riêng | Phù hợp máy cá nhân để phát triển, thử nghiệm; rà soát nếu muốn chạy tác vụ định kỳ quan trọng |
-| **Windows PowerShell/CMD native** | **Không được Ansible hỗ trợ làm control node** | Không chọn môi trường Python/Ansible native trên Windows để vận hành |
-| **Windows + WSL (Linux distribution)** | Có thể cài và học Ansible trong môi trường Linux; tài liệu Windows **không hỗ trợ WSL cho production** | Dùng cho **học tập và phát triển**; chuyển job production sang Linux runner/VM hoặc EE phù hợp |
-| **Linux container / Execution Environment (EE)** | EE đóng gói Python, `ansible-core`, collections và dependencies thành image; yêu cầu runtime container và cấu hình truy cập hợp lệ | Phù hợp **CI/CD, AWX/Automation Controller**, đội ngũ cần khả năng tái lập |
-| **BSD/Unix-like khác** | Được đề cập như môi trường Unix-like có thể dùng; độ tương thích package/collection phụ thuộc bản phát hành và thư viện cụ thể | Chọn khi đã kiểm thử đầy đủ runtime và các plugin thiết yếu |
+| **Native/VM Linux** (Ubuntu, Debian, RHEL, Fedora, etc.) | Aligns with control node documentation; check Python version, OS libraries, and distro lifecycle | **Preferred** for production control nodes, CI/CD runners, or operations VMs |
+| **macOS** | Listed as a Unix-like system in the docs; some collections/SDKs have specific system requirements | Suitable for personal development and testing; review carefully before running critical scheduled tasks |
+| **Native Windows PowerShell/CMD** | **Not supported by Ansible as a control node** | Do not choose a native Python/Ansible environment on Windows for operations |
+| **Windows + WSL (Linux distribution)** | Can install and learn Ansible inside the Linux environment; Windows docs **do not support WSL for production** | Use for **learning and development**; move production jobs to an appropriate Linux runner/VM or EE |
+| **Linux container / Execution Environment (EE)** | EE packages Python, `ansible-core`, collections, and dependencies into an image; requires a container runtime and valid access configuration | Suitable for **CI/CD, AWX/Automation Controller**, and teams needing reproducibility |
+| **BSD/other Unix-like systems** | Mentioned as usable Unix-like environments; package/collection compatibility depends on the specific release and libraries | Choose only after thoroughly testing the runtime and essential plugins |
 
-**Nhớ:** bảng này phân loại khả năng chạy *control node*, không phải danh sách các hệ điều hành Ansible có thể quản lý. Chẳng hạn Windows Server có thể là **managed node** qua WinRM/PSRP hoặc SSH dù Windows native không được hỗ trợ làm control node.
+**Remember:** this table classifies the ability to run as a *control node*, not the list of operating systems Ansible can manage. For example, Windows Server can be a **managed node** via WinRM/PSRP or SSH even though native Windows is not supported as a control node.
 
-### Lưu ý khi dùng Windows cho việc học
+### Notes When Using Windows for Learning
 
-Nếu người học sử dụng Windows 11, có thể chạy Linux trong WSL 2 và thực hiện lệnh Ansible **bên trong shell Linux**. Nên đặt dự án trong hệ thống tệp Linux, ví dụ `~/ansible-lab`, để tránh các khác biệt về quyền và hiệu năng khi làm việc từ mount Windows. Đây là khuyến nghị tổ chức môi trường thực hành, **không phải cam kết hỗ trợ WSL cho production**.
+If you are using Windows 11, you can run Linux in WSL 2 and execute Ansible commands **inside the Linux shell**. You should place your project in the Linux filesystem, such as `~/ansible-lab`, to avoid permission and performance differences when working from a Windows mount. This is a recommendation for organizing a practice environment, **not a commitment to WSL support for production**.
 
-Nếu cần máy tự động hóa vận hành liên tục, hãy dùng Linux VM/server, Linux CI runner hoặc EE; quản lý kết nối, credentials và lịch chạy theo nền tảng đó.
+If you need a machine to run automation continuously, use a Linux VM/server, a Linux CI runner, or an EE, and manage connections, credentials, and schedules on that platform.
 
-## 4. Ma trận hỗ trợ Python theo phiên bản `ansible-core`
+## 4. Python Support Matrix by `ansible-core` Version
 
-Từ `ansible-core` 2.12, một nhánh core thường hỗ trợ **ba phiên bản Python mới nhất tại thời điểm phát hành** trên control node. Quy tắc đó không có nghĩa mọi bản Python 3 đều chạy được với bản core mới.
+Since `ansible-core` 2.12, a core branch typically supports the **three newest Python versions at the time of release** on the control node. That rule does not mean every Python 3 version runs with a new core release.
 
-Bảng sau trích các dải **Python trên control node** và mốc vòng đời theo ma trận chính thức tại 01/12/2026:
+The following table extracts the **control node Python** ranges and lifecycle milestones from the official matrix as of 2026-12-01:
 
-| `ansible-core` | Python của control node | Trạng thái vòng đời tại 01/12/2026 | Gợi ý khi chọn |
+| `ansible-core` | Control Node Python | Lifecycle Status as of 2026-12-01 | Selection Guidance |
 | --- | --- | --- | --- |
-| **2.22** | **3.13–3.15** | Phát hành 11/2026; dự kiến EOL 05/2028 | Ưu tiên cân nhắc cho dự án mới nếu collections hỗ trợ |
-| **2.21** | **3.12–3.14** | Phát hành 05/2026; dự kiến EOL 11/2027 | Phù hợp nếu đang dùng Python 3.12 hoặc collection mới chỉ xác minh trên 2.21 |
-| **2.20** | **3.12–3.14** | Đã sang giai đoạn sửa lỗi bảo mật từ 11/2026; dự kiến EOL 05/2027 | Chỉ duy trì có kiểm soát khi cần tương thích |
-| **2.19** | **3.11–3.13** | EOL 11/2026 | Không chọn cho triển khai mới; lập kế hoạch nâng cấp |
+| **2.22** | **3.13–3.15** | Released 11/2026; estimated EOL 05/2028 | Prefer for new projects if collections support it |
+| **2.21** | **3.12–3.14** | Released 05/2026; estimated EOL 11/2027 | Suitable if currently on Python 3.12 or if a new collection is only verified on 2.21 |
+| **2.20** | **3.12–3.14** | Entered security-fix-only phase in 11/2026; estimated EOL 05/2027 | Maintain in a controlled manner only when compatibility is required |
+| **2.19** | **3.11–3.13** | EOL 11/2026 | Do not choose for new deployments; plan an upgrade |
 
-**Cách đọc bảng:** giao điểm giữa phiên bản core và Python phải nằm trong ô hỗ trợ. Ví dụ:
+**How to read the table:** the intersection between the core version and Python must fall within a supported cell. For example:
 
-- **Python 3.13 + core 2.22** → thuộc dải hỗ trợ của control node.
-- **Python 3.12 + core 2.22** → **ngoài** dải hỗ trợ; chuyển lên Python 3.13+ hoặc chọn nhánh core còn hỗ trợ 3.12 sau khi kiểm tra dependencies.
-- **Python 3.11 + core 2.21** → **ngoài** dải hỗ trợ; không giải quyết bằng việc ép `pip` cài đặt.
-- **Python 3.13 + core 2.21** → nằm trong dải hỗ trợ; vẫn phải kiểm tra collections và SDK.
+- **Python 3.13 + core 2.22** → within the control node support range.
+- **Python 3.12 + core 2.22** → **outside** the support range; move to Python 3.13+ or choose a core branch that still supports 3.12 after checking dependencies.
+- **Python 3.11 + core 2.21** → **outside** the support range; do not solve this by forcing `pip` to install it.
+- **Python 3.13 + core 2.21** → within the support range; still verify collections and SDKs.
 
-Vòng đời có nhiều giai đoạn bảo trì: từ sửa lỗi thông thường đến các bản sửa lỗi nghiêm trọng/bảo mật, sau đó EOL. **Có thể cài được** không đồng nghĩa nhánh đó còn nhận bản vá. Những ngày dự kiến có thể được điều chỉnh trong tương lai.
+The lifecycle has multiple maintenance phases: from regular bug fixes to critical/security fixes, followed by EOL. **Being installable** does not mean the branch still receives patches. Estimated dates may be adjusted in the future.
 
-Ma trận hỗ trợ **target node** là một bảng riêng: ví dụ core 2.22 hỗ trợ Python **3.9–3.15 trên target**; không được lấy dải đó để suy ra control node có thể chạy Python 3.9. Tương tự, PowerShell được liệt kê trong bảng target nói về **managed node Windows**, không phải Windows control node.
+The **target node** support matrix is a separate table: for example, core 2.22 supports Python **3.9–3.15 on targets**; do not use that range to infer that the control node can run Python 3.9. Similarly, PowerShell listed in the target table refers to **Windows managed nodes**, not a Windows control node.
 
-## 5. Lựa chọn bằng quy trình kiểm chứng
+## 5. Selecting Through a Verification Process
 
-Bắt đầu từ yêu cầu vận hành, sau đó lọc các lựa chọn qua từng lớp tương thích. Bất kỳ bước nào không đạt cũng phải thay đổi lựa chọn hoặc khắc phục trước khi sử dụng thực tế.
+Start from operational requirements, then filter options through each compatibility layer. Any failing step requires changing the selection or fixing the issue before real-world use.
 
 ```mermaid
 flowchart TD
-    A["Xác định môi trường: học tập, dev, CI hay production"] --> B{"Có chạy Ansible trên Windows native?"}
-    B -->|Có| C["Chọn Linux VM/runner hoặc môi trường Linux phù hợp"]
-    B -->|Không| D["Chọn Linux, macOS hay EE"]
-    C --> E["Chốt phiên bản ansible-core có vòng đời phù hợp"]
+    A["Identify environment: learning, dev, CI, or production"] --> B{"Running Ansible on native Windows?"}
+    B -->|Yes| C["Choose a Linux VM/runner or suitable Linux environment"]
+    B -->|No| D["Choose Linux, macOS, or EE"]
+    C --> E["Pick an ansible-core version with a suitable lifecycle"]
     D --> E
-    E --> F{"Python control node nằm trong dải hỗ trợ?"}
-    F -->|Không| G["Đổi Python hoặc nhánh core được hỗ trợ"]
+    E --> F{"Is control node Python in the supported range?"}
+    F -->|No| G["Change Python or use a supported core branch"]
     G --> F
-    F -->|Có| H{"Collections và thư viện tương thích?"}
-    H -->|Không| I["Điều chỉnh collection, SDK hoặc chọn nhánh core"]
+    F -->|Yes| H{"Are collections and libraries compatible?"}
+    H -->|No| I["Adjust collections, SDK, or core branch"]
     I --> H
-    H -->|Có| J{"Kết nối và kiểm tra thực tế thành công?"}
-    J -->|Không| K["Sửa quyền, mạng, cấu hình và dependencies"]
+    H -->|Yes| J{"Do connectivity and real checks succeed?"}
+    J -->|No| K["Fix permissions, networking, configuration, and dependencies"]
     K --> J
-    J -->|Có| L["Ghi lại phiên bản; dùng môi trường đã kiểm chứng"]
+    J -->|Yes| L["Record versions; use the verified environment"]
 ```
 
-### Năm câu hỏi ra quyết định
+### Five Decision-Making Questions
 
-1. **Ai chạy Ansible, ở đâu?** Máy của lập trình viên, runner CI, bastion/VM quản trị hay AWX? Control node phải có khả năng kết nối các mạng và tài nguyên cần quản lý.
-2. **Yêu cầu hỗ trợ thế nào?** Đây là bài lab ngắn hạn hay hệ thống production nhiều năm? Hãy chọn nhánh core còn được bảo trì và tính thời điểm nâng cấp.
-3. **Runtime Python thực sự là gì?** Kiểm tra interpreter được Ansible sử dụng, không chỉ phiên bản `python` đầu tiên trên PATH.
-4. **Có những phụ thuộc riêng nào?** Kiểm tra `requires_ansible` trong metadata collection, Python SDK dùng bởi plugin, thư viện hệ thống, kiến trúc CPU và yêu cầu của plugin kết nối.
-5. **Có thể tái lập và kiểm tra không?** Có bản kê phiên bản, cấu hình execution environment/venv, smoke test, quyền truy cập và quy trình nâng cấp hay chưa?
+1. **Who runs Ansible, and where?** Developer laptops, CI runners, an administrative bastion/VM, or AWX? The control node must be able to reach the required networks and resources.
+2. **What are the support requirements?** Is this a short-term lab or a multi-year production system? Choose a maintained core branch and plan upgrade windows.
+3. **What is the actual Python runtime?** Check the interpreter used by Ansible, not just the first `python` on `PATH`.
+4. **What specific dependencies exist?** Check `requires_ansible` in collection metadata, Python SDKs used by plugins, system libraries, CPU architecture, and connection plugin requirements.
+5. **Can it be reproduced and tested?** Is there a version manifest, execution environment/`venv` configuration, smoke test, access permissions, and an upgrade process?
 
-**Phân biệt hai kiểu tương thích:** một nền tảng có thể *đạt ma trận core/Python* nhưng vẫn *không chạy được playbook cụ thể* nếu thiếu collection, SDK, quyền SSH/WinRM hoặc API. Ma trận là điều kiện cần; kiểm thử kịch bản thật là điều kiện tiếp theo.
+**Distinguish two types of compatibility:** a platform may *pass the core/Python matrix* yet still *fail to run a specific playbook* if a collection, SDK, SSH/WinRM permissions, or API access is missing. The matrix is a necessary condition; testing real scenarios is the next condition.
 
-### Ví dụ lựa chọn cho từng bối cảnh
+### Selection Examples by Context
 
-| Bối cảnh | Môi trường nên chọn | Lý do và bước xác minh |
+| Context | Environment to Choose | Rationale and Verification Steps |
 | --- | --- | --- |
-| Người học dùng Windows 11 | WSL 2 với bản phân phối Linux và Python tương thích | Phù hợp lab; chạy lệnh bên trong Linux, không dùng làm job production |
-| Nhóm phát triển dùng macOS và Linux | Mỗi người dùng `venv` riêng, cùng nhánh core và collections đã khóa phiên bản | Hạn chế khác biệt môi trường; chạy smoke test trên cả hai hệ |
-| Pipeline cấu hình nhiều máy Linux | Linux runner/VM với Python tương thích, hoặc EE image cố định | Chạy theo lịch và có thể audit; xác minh quyền truy cập SSH và chính sách cập nhật |
-| AWX cần chia sẻ môi trường giữa các job | Execution Environment xây từ `ansible-builder`, gắn image được kiểm duyệt với job | Gom Python/core/collections/SDK vào một runtime có thể tái lập |
-| Máy control hiện chỉ có Python 3.12, muốn core 2.22 | Cài thêm Python 3.13+ tương thích và thử trong `venv`/EE; nếu chưa thể nâng, cân nhắc core 2.21 và vòng đời của nó | Python 3.12 không thuộc dải control node của core 2.22 |
+| Learner using Windows 11 | WSL 2 with a Linux distribution and compatible Python | Suitable for labs; run commands inside Linux, do not use for production jobs |
+| Dev team using macOS and Linux | Individual `venv` per user, with the same core branch and pinned collection versions | Minimizes environment drift; run smoke tests on both OSes |
+| Pipeline configuring multiple Linux machines | Linux runner/VM with compatible Python, or a fixed EE image | Schedulable and auditable; verify SSH access and update policy |
+| AWX needing shared environments across jobs | Execution Environment built with `ansible-builder`, binding vetted images to jobs | Bundles Python/core/collections/SDKs into one reproducible runtime |
+| Control machine currently only has Python 3.12, wants core 2.22 | Install a compatible Python 3.13+ and test in a `venv`/EE; if unable to upgrade yet, consider core 2.21 and its lifecycle | Python 3.12 is outside the control node range for core 2.22 |
 
-## 6. Thực hành: tạo và kiểm chứng một control node
+## 6. Hands-On: Create and Verify a Control Node
 
-**Giả định:** đang ở **Linux hoặc macOS** (hoặc shell Linux của WSL cho mục đích học tập), có Python **3.13**, `venv`, `pip` và quyền tạo thư mục. Đây là ví dụ minh họa với nhánh core 2.22; nếu bộ Python/core của bạn khác, hãy chọn lại từ ma trận trước khi chạy.
+**Assumptions:** you are on **Linux or macOS** (or a WSL Linux shell for learning), with Python **3.13**, `venv`, `pip`, and directory creation permissions. This is an illustrative example with the core 2.22 branch; if your Python/core pair differs, re-select from the matrix before running.
 
-### Bước 1: xác nhận hệ điều hành và Python
+### Step 1: Confirm the Operating System and Python
 
 ```bash
 uname -s
@@ -151,9 +151,9 @@ python3.13 --version
 command -v python3.13
 ```
 
-Kỳ vọng: máy trả về một hệ Unix-like và Python 3.13.x. Nếu `python3.13` không tồn tại, cài bản Python tương thích bằng cơ chế quản lý gói phù hợp hệ điều hành; **không tự gán** `python3` hiện có là 3.13.
+Expected: the machine returns a Unix-like OS and Python 3.13.x. If `python3.13` does not exist, install a compatible Python version using your OS package manager; **do not assume** an existing `python3` is 3.13.
 
-### Bước 2: cô lập runtime theo dự án
+### Step 2: Isolate the Runtime Per Project
 
 ```bash
 mkdir -p ~/ansible-lab
@@ -167,11 +167,11 @@ python -m pip install --upgrade pip
 python -m pip install 'ansible-core>=2.22,<2.23'
 ```
 
-`venv` giúp tách dependencies của bài tập khỏi Python hệ thống. Ràng buộc `>=2.22,<2.23` giữ phiên bản trong cùng nhánh core, nhưng **không khóa patch version tuyệt đối**; production nên khóa chính xác phiên bản đã thử nghiệm, dependencies/collections và nguồn image hoặc artifact triển khai.
+`venv` isolates exercise dependencies from system Python. The constraint `>=2.22,<2.23` stays within the same core branch, but **does not strictly pin the patch version**; production should pin exact tested versions, dependencies/collections, and image sources or deployment artifacts.
 
-Nếu nhu cầu có nhiều collections thông dụng, có thể dùng gói `ansible` cộng đồng và đối chiếu **phiên bản `ansible-core` mà gói đó kéo theo**, thay vì giả định số phiên bản của hai gói là một.
+If you need many common collections, you can use the community `ansible` package and check the **`ansible-core` version it pulls in**, rather than assuming the two packages share the same version number.
 
-### Bước 3: xác minh interpreter và cấu hình Ansible
+### Step 3: Verify the Interpreter and Ansible Configuration
 
 ```bash
 ansible --version
@@ -179,36 +179,36 @@ ansible-playbook --version
 ansible-config dump --only-changed
 ```
 
-Trong đầu ra `ansible --version`, tìm:
+In the `ansible --version` output, look for:
 
-- `ansible [core 2.22.x]`: phiên bản core thực tế.
-- `python version = 3.13.x` và `python executable` trỏ vào `.venv` mong muốn.
-- `config file`, `module search path` và `collection location` để biết Ansible đang đọc tài nguyên nào.
+- `ansible [core 2.22.x]`: the actual core version.
+- `python version = 3.13.x` and `python executable` pointing to the expected `.venv`.
+- `config file`, `module search path`, and `collection location` to see which resources Ansible is reading.
 
-Lệnh `ansible-config dump --only-changed` giúp nhận diện các giá trị cấu hình đã bị thay đổi so với mặc định. Nếu interpreter hoặc vị trí collections không như dự kiến, hãy sửa môi trường trước khi chạy lên máy thật.
+The `ansible-config dump --only-changed` command helps identify configuration values changed from defaults. If the interpreter or collection locations are not as expected, fix the environment before running against real machines.
 
-### Bước 4: chạy smoke test không tác động máy từ xa
+### Step 4: Run a Smoke Test Without Affecting Remote Machines
 
 ```bash
 ansible localhost -i 'localhost,' -c local -m ansible.builtin.ping
 ```
 
-Kết quả kỳ vọng gồm `SUCCESS` và `"ping": "pong"`. Đây là module `ping` của Ansible để thử Python và khả năng thực thi module, **không phải ICMP ping**. `-c local` giúp chạy ngay trên control node, không cần đăng nhập SSH vào máy khác.
+Expected output includes `SUCCESS` and `"ping": "pong"`. This is Ansible's `ping` module to test Python and module execution capability, **not an ICMP ping**. `-c local` runs directly on the control node without needing SSH login to another machine.
 
-Smoke test này chỉ chứng minh runtime local tối thiểu hoạt động; **chưa chứng minh** kết nối đến managed nodes, collection bên ngoài hay quyền thay đổi hệ thống đã hợp lệ. Trước khi áp dụng playbook thật, cần kiểm tra inventory, kết nối, quyền và chế độ chạy thử tương ứng.
+This smoke test only proves that the minimal local runtime works; it **does not prove** that connections to managed nodes, external collections, or system-changing permissions are valid. Before applying a real playbook, check the inventory, connectivity, privileges, and appropriate dry-run mode.
 
-### Bước 5: ghi dấu cấu hình có thể tái lập
+### Step 5: Record a Reproducible Configuration
 
-Ví dụ một bản ghi môi trường lưu trong tài liệu dự án:
+Example environment record stored in project documentation:
 
 ```yaml
 control_node:
   runtime: linux_vm
   purpose: ci
-  os: "Ubuntu LTS (ghi rõ phiên bản thực tế)"
-  python: "3.13.x (ghi bản patch thực tế)"
-  ansible_core: "2.22.x (ghi bản patch thực tế)"
-  dependencies: "requirements/lock hoặc EE image digest"
+  os: "Ubuntu LTS (specify exact version)"
+  python: "3.13.x (record exact patch version)"
+  ansible_core: "2.22.x (record exact patch version)"
+  dependencies: "requirements/lock or EE image digest"
   connection_types: ["ssh"]
   checks:
     core_python_matrix: passed
@@ -218,75 +218,75 @@ control_node:
   reviewed_at: "2026-12-01"
 ```
 
-Các giá trị dạng `x` và chuỗi mô tả ở đây là **chỗ cần điền kết quả thực đo**, không phải hồ sơ tự động phát sinh từ lệnh. Với EE, thay thông tin `venv` bằng tên image **và digest** đã kiểm thử; bảo đảm image mang đúng Python/core/collections/SDK.
+The `x` placeholders and descriptive strings here are **fields to fill in with actual measured results**, not a record auto-generated by a command. For an EE, replace `venv` details with the tested image name **and digest**; ensure the image carries the right Python/core/collections/SDKs.
 
-## 7. Khi nào chọn Execution Environment?
+## 7. When to Choose an Execution Environment?
 
-Một **Execution Environment (EE)** là image container đóng gói runtime Ansible. Nó giúp tránh tình trạng laptop dùng một bộ thư viện trong khi CI hoặc AWX chạy bộ khác. Theo tài liệu Ansible Builder, EE có thể cung cấp Python, `ansible-core`, collections, Python SDK và các gói hệ thống cần thiết.
+An **Execution Environment (EE)** is a container image that packages the Ansible runtime. It avoids situations where a laptop uses one set of libraries while CI or AWX runs another. According to Ansible Builder documentation, an EE can provide Python, `ansible-core`, collections, Python SDKs, and required system packages.
 
-Mô hình triển khai:
+Deployment model:
 
 ```text
-Code playbook + requirements / định nghĩa EE
+Playbook code + requirements / EE definition
                     |
              ansible-builder
                     |
-        Image chứa Python + core
+        Image containing Python + core
           + collections + SDK
                     |
        CI / ansible-navigator / AWX
                     |
-          kết nối managed nodes
+          connect to managed nodes
 ```
 
-Nên chọn EE khi nhiều runner cùng chạy playbook, có các dependencies hệ thống phức tạp, hoặc phải duy trì môi trường ổn định giữa dev/test/prod. Một EE không tự bảo đảm mọi thứ tương thích: vẫn phải chọn **base image có Python đúng dải**, xác minh version core/collection, kết nối và secrets đưa vào lúc chạy. Tránh đưa khóa riêng SSH hay mật khẩu Vault vào image.
+Choose an EE when multiple runners execute playbooks, when there are complex system dependencies, or when maintaining a stable environment across dev/test/prod. An EE does not automatically guarantee everything is compatible: you must still choose a **base image with Python in the right range**, verify core/collection versions, connectivity, and inject secrets at runtime. Avoid baking SSH private keys or Vault passwords into the image.
 
-**Điểm cần hiểu về dependencies:** các plugin và tác vụ thực thi ở phía controller (ví dụ lookup, inventory plugin, kết nối API, tác vụ `delegate_to: localhost`) cần thư viện ngay trong EE/control node. Module được chuyển sang managed node có thể cần thư viện *trên chính managed node*. Việc đặt SDK đúng nơi quyết định khả năng chạy thành công.
+**Key point about dependencies:** plugins and tasks executing on the controller side (such as lookups, inventory plugins, API connections, `delegate_to: localhost` tasks) need libraries inside the EE/control node itself. Modules transferred to a managed node may need libraries *on the managed node itself*. Placing SDKs in the right location determines execution success.
 
-## 8. Những lỗi lựa chọn thường gặp
+## 8. Common Selection Mistakes
 
-| Triệu chứng | Nguyên nhân có thể | Cách giải quyết |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Cài `ansible-core` mới rồi gặp lỗi Python | Python control node nằm ngoài dải hỗ trợ | Kiểm tra `ansible --version`; dùng Python tương thích trong `venv`/EE |
-| Lệnh `python --version` đúng nhưng Ansible dùng Python khác | PATH, `pipx`, `venv` hoặc shell đang trỏ đến executable khác | So sánh `command -v ansible` và `ansible --version`; cố định runtime |
-| Playbook chạy trên laptop nhưng lỗi ở CI | Core/collection/SDK/OS khác nhau | Đồng bộ phiên bản và phụ thuộc; cân nhắc EE image cố định |
-| Windows làm managed node được nhưng chạy `ansible-playbook` trong PowerShell lỗi | Nhầm vai trò managed node với control node | Chuyển control node sang Linux/macOS hoặc môi trường Linux phù hợp |
-| WSL hoạt động ở máy cá nhân nên đưa thẳng vào production | Nhầm khả năng chạy lab với hỗ trợ production | Chuyển job production sang Linux VM/runner hoặc EE |
-| Module cloud/API không tìm thấy Python SDK | Dependency cần trên control node hoặc EE, không có ở đúng runtime | Đọc docs collection/plugin và cài SDK đúng môi trường |
-| `ansible.builtin.ping` local thành công nhưng tác vụ remote thất bại | Smoke test local không kiểm tra mạng, SSH, WinRM, credentials hoặc quyền | Thử kết nối đến máy đích và xác minh quyền bằng tác vụ an toàn |
-| Dùng nhánh core đã EOL vì “vẫn cài được” | Không xét vòng đời và nguồn bản vá | Lập kế hoạch nâng core/Python/collections, thử nghiệm trước nâng cấp |
+| Installing new `ansible-core` results in Python errors | Control node Python is outside the supported range | Check `ansible --version`; use a compatible Python in a `venv`/EE |
+| `python --version` is right, but Ansible uses a different Python | `PATH`, `pipx`, `venv`, or shell points to another executable | Compare `command -v ansible` and `ansible --version`; fix the runtime |
+| Playbook works on laptop but fails in CI | Core/collection/SDK/OS versions differ | Align versions and dependencies; consider a pinned EE image |
+| Windows works as a managed node, but running `ansible-playbook` in PowerShell fails | Confusing managed node role with control node role | Move the control node to Linux/macOS or an appropriate Linux environment |
+| WSL works locally so it is pushed straight to production | Confusing lab capability with production support | Move production jobs to a Linux VM/runner or EE |
+| Cloud/API module cannot find Python SDK | Dependency needed on the control node or EE, missing from the active runtime | Read collection/plugin docs and install the SDK in the right environment |
+| Local `ansible.builtin.ping` succeeds, but remote tasks fail | Local smoke test does not check network, SSH, WinRM, credentials, or privileges | Test connectivity to target hosts and verify privileges with a safe task |
+| Using an EOL core branch because "it still installs" | Ignoring lifecycle and patch availability | Plan upgrades for core/Python/collections and test before upgrading |
 
-## 9. Bài tập vận dụng: chọn control node có căn cứ
+## 9. Applied Exercise: Make a Well-Grounded Control Node Choice
 
-Với mỗi tình huống sau, hãy chỉ ra **nền tảng**, **Python control node**, **nhánh core**, **cách kiểm chứng** và **rủi ro cần giải quyết**.
+For each scenario below, identify the **platform**, **control node Python**, **core branch**, **verification method**, and **risks to address**.
 
-**Tình huống A.** Một học viên có Windows 11 và muốn viết inventory, chạy playbook cấu hình một máy Linux thử nghiệm. Học viên đang cân nhắc chạy Ansible trực tiếp trong PowerShell.
+**Scenario A.** A learner has Windows 11 and wants to write an inventory and run a playbook configuring a test Linux machine. The learner is considering running Ansible directly in PowerShell.
 
-**Gợi ý đáp án:** chọn Linux trong WSL 2 cho lab; dùng Python 3.13 + core 2.22 như ví dụ thực hành, kiểm tra interpreter và `ansible.builtin.ping` local, rồi xác minh SSH đến máy thử nghiệm. Tránh Windows native làm control node. Nếu chuyển sang hệ thống production, dùng Linux runner/VM hoặc EE.
+**Suggested answer:** choose Linux in WSL 2 for the lab; use Python 3.13 + core 2.22 as in the hands-on example, check the interpreter and local `ansible.builtin.ping`, then verify SSH to the test machine. Avoid native Windows as a control node. When moving to production systems, use a Linux runner/VM or EE.
 
-**Tình huống B.** Một máy CI hiện có Python 3.12. Nhóm định cài core 2.22 vì đây là nhánh mới nhất trong ma trận tháng 12/2026.
+**Scenario B.** A CI machine currently has Python 3.12. The team plans to install core 2.22 because it is the newest branch in the December 2026 matrix.
 
-**Gợi ý đáp án:** tổ hợp **không đạt ma trận** vì core 2.22 cần Python 3.13–3.15 trên control node. Nên bổ sung Python tương thích trong `venv`/EE và chạy lại kiểm thử; nếu phải giữ 3.12 tạm thời, đánh giá core 2.21 cùng vòng đời và compatibility của collections trước khi phê duyệt.
+**Suggested answer:** the combination **fails the matrix** because core 2.22 requires Python 3.13–3.15 on the control node. Add a compatible Python in a `venv`/EE and re-run tests; if 3.12 must be kept temporarily, evaluate core 2.21 along with its lifecycle and collection compatibility before approving.
 
-**Tình huống C.** Một đội có macOS cho lập trình viên, Linux cho CI và AWX để chạy job định kỳ. Plugin cloud cần thư viện Python riêng, hiện môi trường hay lệch phiên bản.
+**Scenario C.** A team uses macOS for developers, Linux for CI, and AWX for scheduled jobs. Cloud plugins require specific Python libraries, and environments currently drift in versions.
 
-**Gợi ý đáp án:** chuẩn hóa một EE image có Python/core/collections/SDK tương thích, dùng image đã kiểm tra trong CI/AWX và, khi phù hợp, cả môi trường phát triển. Khóa phiên bản, xem xét yêu cầu hệ điều hành/kiến trúc CPU, thử API access và quản lý credentials ngoài image.
+**Suggested answer:** standardize on an EE image with compatible Python/core/collections/SDKs, and use the tested image in CI/AWX and, where appropriate, in development as well. Pin versions, review OS/CPU architecture requirements, test API access, and manage credentials outside the image.
 
-### Tiêu chí tự đánh giá
+### Self-Assessment Criteria
 
-Một quyết định chọn control node được xem là **có cơ sở** khi bạn trả lời được đủ bốn câu hỏi:
+A control node selection decision is considered **well-grounded** when you can answer all four questions:
 
-- Có chứng cứ từ **ma trận chính thức** rằng Python control node nằm trong dải của core đã chọn không?
-- Nền tảng chạy thực tế có phù hợp với **mục đích lab hay production** không?
-- Các **collections, SDK, connection plugins** và đường kết nối có được kiểm tra không?
-- Người khác có thể **tái tạo môi trường và chạy lại smoke test** từ thông tin bạn ghi lại không?
+- Is there evidence from the **official matrix** that the control node Python falls within the range of the chosen core?
+- Is the actual runtime platform appropriate for **lab or production** purposes?
+- Have the **collections, SDKs, connection plugins**, and network connectivity paths been verified?
+- Can someone else **reproduce the environment and re-run the smoke test** from the information you documented?
 
-## 10. Tài liệu đối chiếu chính thức
+## 10. Official Reference Documentation
 
-1. [Ansible – Releases and maintenance](https://docs.ansible.com/projects/ansible/latest/reference_appendices/release_and_maintenance.html): bảng phiên bản `ansible-core`, dải Python cho control/target node và vòng đời bảo trì.
-2. [Ansible – Installing Ansible](https://docs.ansible.com/projects/ansible/latest/installation_guide/intro_installation.html): yêu cầu của control/managed node, khác biệt giữa `ansible` và `ansible-core`, các cách cài đặt.
-3. [Ansible – Managing Windows hosts](https://docs.ansible.com/projects/ansible/latest/os_guide/intro_windows.html): Windows làm managed node, hạn chế của Windows native và WSL khi chạy control node.
-4. [Ansible – Getting started with Execution Environments](https://docs.ansible.com/projects/ansible/latest/getting_started_ee/index.html): EE hoạt động như control node đóng gói.
-5. [Ansible Builder – Introduction](https://docs.ansible.com/projects/builder/en/stable/): xây dựng EE với Python, Ansible, collections và dependencies.
+1. [Ansible – Releases and maintenance](https://docs.ansible.com/projects/ansible/latest/reference_appendices/release_and_maintenance.html): `ansible-core` version tables, Python ranges for control/target nodes, and maintenance lifecycles.
+2. [Ansible – Installing Ansible](https://docs.ansible.com/projects/ansible/latest/installation_guide/intro_installation.html): control/managed node requirements, differences between `ansible` and `ansible-core`, and installation methods.
+3. [Ansible – Managing Windows hosts](https://docs.ansible.com/projects/ansible/latest/os_guide/intro_windows.html): Windows as a managed node, limitations of native Windows and WSL when running a control node.
+4. [Ansible – Getting started with Execution Environments](https://docs.ansible.com/projects/ansible/latest/getting_started_ee/index.html): how an EE operates as a packaged control node.
+5. [Ansible Builder – Introduction](https://docs.ansible.com/projects/builder/en/stable/): building EEs with Python, Ansible, collections, and dependencies.
 
-**Kết luận thực hành:** trước khi tự động hóa cấu hình hạ tầng, hãy chọn một control node được hỗ trợ theo **nền tảng + phiên bản Python + nhánh core**, xác minh đủ dependencies và kết nối, rồi ghi lại môi trường đã kiểm chứng để đội ngũ có thể tái sử dụng an toàn.
+**Practical takeaway:** before automating infrastructure configuration, choose a supported control node by **platform + Python version + core branch**, verify all dependencies and connectivity, and document the verified environment so your team can reuse it safely.

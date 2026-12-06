@@ -1,32 +1,32 @@
-# Phục hồi consumer với queue do broker sinh tên
+# Consumer Recovery with Broker-Named Queues
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau khi học xong, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Khai báo **server-named queue** trong RabbitMQ Java Client và phân biệt **tên queue**, **consumer tag** với **routing key**.
-2. Giải thích vòng đời của queue `exclusive`, `auto-delete` khi connection bị ngắt và kết nối trở lại.
-3. Hiểu chuỗi **automatic connection recovery → topology recovery → consumer recovery** và cách Java Client xử lý tên queue mới.
-4. Viết consumer Java có thể phục hồi sau lỗi mạng mà không tạo trùng queue/consumer trong callback.
-5. Nhận biết giới hạn của phục hồi tự động, lựa chọn queue bền vững cho nghiệp vụ cần giữ message và kiểm thử failover đúng cách.
+1. Declare a **server-named queue** in the RabbitMQ Java Client and distinguish **queue name**, **consumer tag**, and **routing key**.
+2. Explain the lifecycle of `exclusive`, `auto-delete` queues when a connection drops and reconnects.
+3. Understand the sequence **automatic connection recovery → topology recovery → consumer recovery** and how the Java Client handles the new queue name.
+4. Write a Java consumer that recovers from network failures without duplicating queues/consumers inside callbacks.
+5. Recognize the limits of automatic recovery, choose durable queues for business workflows that cannot lose messages, and test failover properly.
 
-Trong module `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ`, kiến thức exchange, queue, binding, routing và consumer acknowledgement giúp xây dựng luồng nhắn tin bất đồng bộ bằng Java/Spring AMQP. Bài này giải quyết một tình huống đặc thù của **RabbitMQ Java Client**: consumer đăng ký vào **queue được broker tự sinh tên**, rồi connection bị mất. Sau phục hồi, queue mới có thể mang tên khác nhưng subscription vẫn phải nhận được message qua binding tương ứng.
+In the `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ` module, exchanges, queues, bindings, routing, and consumer acknowledgements help build asynchronous messaging flows in Java/Spring AMQP. This lesson addresses a specific scenario in the **RabbitMQ Java Client**: a consumer subscribes to a **broker-generated queue name**, and then the connection drops. After recovery, the new queue may get a different name, yet the subscription must continue receiving messages via the corresponding binding.
 
-## 1. Server-named queue là gì?
+## 1. What Is a Server-Named Queue?
 
-Thay vì yêu cầu RabbitMQ khai báo một tên cố định như `orders.audit.q`, ứng dụng truyền **chuỗi rỗng** khi tạo queue. Broker sẽ sinh tên duy nhất (ví dụ `amq.gen-...`) và trả lại trong `queue.declare-ok`:
+Instead of asking RabbitMQ to declare a fixed name like `orders.audit.q`, the application passes an **empty string** when creating the queue. The broker generates a unique name (such as `amq.gen-...`) and returns it in `queue.declare-ok`:
 
 ~~~java
-// Viết ngắn: RabbitMQ Java Client tạo queue non-durable, exclusive, auto-delete.
+// Shorthand: RabbitMQ Java Client creates a non-durable, exclusive, auto-delete queue.
 String queueName = channel.queueDeclare().getQueue();
-System.out.println("Tên do broker sinh: " + queueName);
+System.out.println("Broker-generated name: " + queueName);
 ~~~
 
-Cách viết dài tương đương về ý nghĩa:
+The equivalent explicit form:
 
 ~~~java
 String queueName = channel.queueDeclare(
-    "",     // yêu cầu broker cấp tên
+    "",     // ask broker to generate name
     false,  // durable
     true,   // exclusive
     true,   // autoDelete
@@ -34,32 +34,32 @@ String queueName = channel.queueDeclare(
 ).getQueue();
 ~~~
 
-Nếu chỉ muốn broker sinh tên nhưng tự chọn thuộc tính khác, cũng truyền `""` vào đối số tên và cấu hình các đối số còn lại. Tuy nhiên với **temporary queue riêng cho một consumer instance**, cấu hình không bền vững, exclusive và auto-delete là cách dùng điển hình.
+If you want the broker to generate a name while choosing different attributes, also pass `""` as the name argument and configure the remaining arguments. However, for a **temporary queue dedicated to one consumer instance**, non-durable, exclusive, and auto-delete is the typical configuration.
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| Queue name | Định danh tài nguyên lưu message, broker cấp khi khai báo tên rỗng | `amq.gen-X7...` |
-| Exchange name | Định danh điểm nhận publish và thực hiện routing, thường ổn định | `events.fanout` |
-| Routing key | Khóa để exchange quyết định chuyển message vào queue; với fanout có thể là `""` | `orders.created` |
-| Consumer tag | Định danh subscription trên channel, dùng khi `basicCancel`; **không phải** queue name | `amq.ctag-...` |
+| Queue name | Identifier of the message-holding resource; assigned by broker when declared empty | `amq.gen-X7...` |
+| Exchange name | Identifier of the publish target performing routing, usually stable | `events.fanout` |
+| Routing key | Key used by the exchange to decide routing into queues; can be `""` for fanout | `orders.created` |
+| Consumer tag | Identifier of a subscription on a channel, used in `basicCancel`; **not** the queue name | `amq.ctag-...` |
 
-Queue do broker sinh tên có thể được sử dụng để nhận cập nhật tạm thời cho một phiên ứng dụng, subscription fanout riêng theo instance hoặc queue phản hồi trong RPC. Tên kiểu này thường **chỉ có ý nghĩa trong vòng đời connection hiện tại**; không lưu thành cấu hình cố định cho ứng dụng khác.
+Broker-named queues can be used to receive temporary updates for an application session, per-instance fanout subscriptions, or reply queues in RPC. Such names are typically **meaningful only within the lifetime of the current connection**; do not store them as static configuration for other applications.
 
-### Vòng đời của queue tạm
+### Temporary Queue Lifecycle
 
-Với `exclusive=true`, chỉ connection khai báo được sử dụng queue đó. Khi connection đóng hoặc broker xác định connection đã mất, queue sẽ bị xóa. `autoDelete=true` cũng yêu cầu queue đã có consumer được xóa sau khi consumer cuối cùng hủy đăng ký/biến mất. **Auto-delete chỉ phát huy khi queue từng có consumer**; queue chưa có consumer không bị xóa đơn giản vì chưa từng được subscribe.
+With `exclusive=true`, only the declaring connection can use that queue. When the connection closes or the broker determines the connection is lost, the queue is deleted. `autoDelete=true` also causes a queue that has had consumers to be deleted once the last consumer unsubscribes/disappears. **Auto-delete applies only after the queue has had at least one consumer**; a queue that has never had a consumer is not deleted simply for being unsubscribed.
 
-Một queue exclusive là **classic queue** gắn với connection; không sử dụng kiểu quorum hoặc stream cho queue exclusive. Với tác vụ cần lưu message dài hạn và nhiều consumer chia sẻ, cần thiết kế queue có **tên ổn định, durable, không exclusive** phù hợp với loại queue chọn.
+An exclusive queue is a **classic queue** tied to the connection; do not use quorum or stream types for exclusive queues. For workloads requiring long-term message retention and sharing across multiple consumers, design a **named, durable, non-exclusive** queue of the appropriate type.
 
-### Tại sao nên để broker cấp tên?
+### Why Let the Broker Assign the Name?
 
-Giả sử ứng dụng định nghĩa queue exclusive cố định `audit-instance-1`. Sau mất mạng, broker cũ có thể **chưa kịp xóa** queue trong khi kết nối mới đã khai báo lại cùng tên. Hai thao tác tạo/xóa tranh chấp; kết nối mới có thể gặp `RESOURCE_LOCKED` hoặc queue bị xóa ngay sau khi được khai báo.
+Suppose an application defines a fixed-name exclusive queue `audit-instance-1`. After a network outage, the old broker connection might **not yet have finished deleting** the queue when the new connection redeclares the same name. The delete and declare operations race; the new connection may hit `RESOURCE_LOCKED`, or the queue may be deleted right after declaration.
 
-Nếu dùng server-named queue, mỗi connection mới nhận tên khác: `amq.gen-old` bị dọn dẹp độc lập với `amq.gen-new`. Điều này tránh tranh chấp **tên tài nguyên** khi khôi phục queue tạm.
+With a server-named queue, each new connection receives a different name: `amq.gen-old` is cleaned up independently of `amq.gen-new`. This avoids **resource-name contention** when recovering temporary queues.
 
-## 2. Điều gì xảy ra khi consumer mất kết nối?
+## 2. What Happens When a Consumer Disconnects?
 
-Giả sử instance Java đã tạo queue `amq.gen-OLD`, bind vào exchange `events.fanout` và đăng ký một consumer:
+Suppose a Java instance created queue `amq.gen-OLD`, bound it to exchange `events.fanout`, and registered a consumer:
 
 ~~~mermaid
 sequenceDiagram
@@ -70,50 +70,50 @@ sequenceDiagram
     App->>Broker: queue.bind(amq.gen-OLD, events.fanout)
     App->>Broker: basic.consume(amq.gen-OLD)
     Broker-->>App: Deliver events
-    Note over App,Broker: TCP connection bị gián đoạn
-    Broker-->>Broker: Xóa queue exclusive cũ khi phát hiện connection mất
-    App->>Broker: Kết nối lại, mở lại channel
+    Note over App,Broker: TCP connection interrupted
+    Broker-->>Broker: Delete old exclusive queue on connection loss
+    App->>Broker: Reconnect, reopen channel
     App->>Broker: Topology recovery: queue.declare(name="")
     Broker-->>App: queue.declare-ok(name=amq.gen-NEW)
-    App->>Broker: Tự khôi phục binding đến amq.gen-NEW
-    App->>Broker: Tự khôi phục consumer trên amq.gen-NEW
-    Broker-->>App: Deliver events mới
+    App->>Broker: Auto-restore binding to amq.gen-NEW
+    App->>Broker: Auto-restore consumer on amq.gen-NEW
+    Broker-->>App: Deliver new events
 ~~~
 
-Các bước được Java Client thực hiện **khi đã bật automatic recovery và topology recovery**:
+Steps executed by the Java Client **when automatic recovery and topology recovery are enabled**:
 
-1. Phát hiện lỗi I/O, socket read timeout hoặc missed heartbeat của **connection đang hoạt động**.
-2. Đợi khoảng recovery (mặc định thường 5 giây), thử kết nối lại; có thể thử tiếp nếu broker chưa sẵn sàng.
-3. Khôi phục channel và các thiết lập trên channel như `basic.qos`, confirm mode hoặc transaction mode nếu có.
-4. Khôi phục topology theo thứ tự: **exchanges → queues → bindings → consumers**.
-5. Với queue vốn khai báo bằng tên rỗng, broker cấp tên mới. Java Client cập nhật **cache topology nội bộ**, chuyển binding và consumer đã ghi nhận từ tên cũ sang tên mới rồi đăng ký lại.
-6. Consumer tiếp tục nhận các message được route vào queue mới.
+1. Detect an I/O error, socket read timeout, or missed heartbeat on an **active connection**.
+2. Wait the recovery interval (typically 5 seconds by default) and attempt to reconnect; continue retrying if the broker is not ready yet.
+3. Restore channels and channel settings such as `basic.qos`, confirm mode, or transaction mode if enabled.
+4. Restore topology in order: **exchanges → queues → bindings → consumers**.
+5. For a queue originally declared with an empty name, the broker assigns a new name. The Java Client updates its **internal topology cache**, switches recorded bindings and consumers from the old name to the new name, and re-registers them.
+6. The consumer resumes receiving messages routed to the new queue.
 
-Điểm quan trọng: **client có thể tự khôi phục subscription mà application không phải gọi lại `queueDeclare`, `queueBind` hoặc `basicConsume`** trong callback recovery. Java Client giữ một cache theo connection để ghi nhớ các khai báo trên connection đó.
+Key point: **the client can restore the subscription automatically without the application calling `queueDeclare`, `queueBind`, or `basicConsume` again** inside recovery callbacks. The Java Client maintains a per-connection cache tracking declarations made on that connection.
 
-### Những gì được khôi phục và không được khôi phục
+### What Is Recovered and What Is Not
 
-| Thành phần | Sau kết nối lại |
+| Component | After Reconnecting |
 | --- | --- |
-| TCP connection và channel | Java Client cố gắng tạo kết nối và channel hoạt động thay thế; object `Connection`/`Channel` phía ứng dụng là wrapper hỗ trợ recovery. |
-| Exchange đã khai báo | Có thể được khai báo lại theo bản ghi topology của client, trừ các exchange mặc định. |
-| Server-named queue | Tạo mới với **tên mới** và thuộc tính đã ghi nhận. |
-| Binding queue ↔ exchange | Được tạo lại để trỏ đến tên queue mới. |
-| Consumer đã đăng ký | Được đăng ký lại sau khi queue và binding sẵn sàng. |
-| Local Java variable `queueName` | **Không tự thay đổi**: `String` đã gán vẫn chứa tên từ lần khai báo đầu. |
-| Message nằm trong queue exclusive cũ | **Không được chuyển** sang queue mới; các message chưa xử lý trên queue cũ có thể mất khi queue cũ bị xóa. |
-| In-flight consumer delivery | Có thể bị gián đoạn, ack không đến được broker hoặc được gửi trùng khi hồi phục; nghiệp vụ phải xử lý trường hợp này. |
+| TCP connection and channel | Java Client attempts to create replacement live connections and channels; application `Connection`/`Channel` objects are recovery-aware wrappers. |
+| Declared exchanges | Redeclared from the client's topology cache, except built-in default exchanges. |
+| Server-named queue | Recreated with a **new name** and recorded attributes. |
+| Queue ↔ exchange bindings | Recreated pointing to the new queue name. |
+| Registered consumer | Re-registered once the queue and bindings are ready. |
+| Local Java variable `queueName` | **Does not change automatically**: the assigned `String` still holds the name from the initial declaration. |
+| Messages sitting in the old exclusive queue | **Not transferred** to the new queue; unprocessed messages on the old queue can be lost when it is deleted. |
+| In-flight consumer deliveries | May be interrupted, lose their ack before reaching the broker, or redeliver on recovery; business logic must handle this. |
 
-**Không được nhầm phục hồi topology với phục hồi dữ liệu.** Queue tạm là nơi chứa dữ liệu của một phiên. Khi phiên đó mất, việc tự tạo queue mới **không đảm bảo** ứng dụng đọc lại các sự kiện phát trong khoảng downtime.
+**Do not confuse topology recovery with data recovery.** A temporary queue holds data for one session. When that session drops, creating a new queue automatically **does not guarantee** the application will read events published during the downtime.
 
-## 3. Ví dụ Java hoàn chỉnh: consumer tự khôi phục
+## 3. Complete Java Example: Self-Recovering Consumer
 
-### 3.1. Chuẩn bị
+### 3.1. Prerequisites
 
-Cần RabbitMQ chạy qua AMQP 0-9-1 ở `localhost:5672`, JDK 17+ và thư viện Java Client:
+Requires RabbitMQ running AMQP 0-9-1 at `localhost:5672`, JDK 17+, and the Java Client library:
 
 ~~~xml
-<!-- Ví dụ dependency Maven, kiểm tra phiên bản tương thích với broker/JDK. -->
+<!-- Example Maven dependency; verify version compatibility with broker/JDK. -->
 <dependency>
     <groupId>com.rabbitmq</groupId>
     <artifactId>amqp-client</artifactId>
@@ -121,11 +121,11 @@ Cần RabbitMQ chạy qua AMQP 0-9-1 ở `localhost:5672`, JDK 17+ và thư vi�
 </dependency>
 ~~~
 
-Ví dụ dùng exchange fanout có tên ổn định `events.recovery.demo`. Ứng dụng publisher chỉ cần biết exchange này; mỗi instance consumer sẽ nhận một queue riêng do broker cấp tên. Để quan sát dễ dàng, dùng vhost lab và tài khoản có quyền `configure`, `read`, `write`. Tài khoản mặc định `guest` chỉ phù hợp cho kết nối local phục vụ thực hành.
+The example uses a stable fanout exchange `events.recovery.demo`. Publishers need to know only this exchange; each consumer instance receives its own broker-named queue. For easy inspection, use a lab vhost and an account with `configure`, `read`, and `write` permissions. The default `guest` account is suitable only for local practice connections.
 
-### 3.2. Consumer Java
+### 3.2. Java Consumer
 
-Tạo lớp `ServerNamedQueueConsumer.java`:
+Create `ServerNamedQueueConsumer.java`:
 
 ~~~java
 import com.rabbitmq.client.AMQP;
@@ -150,29 +150,29 @@ public class ServerNamedQueueConsumer {
         ConnectionFactory factory = new ConnectionFactory();
         factory.setHost("localhost");
 
-        // Các cài đặt này cũng được bật mặc định ở Java Client hiện đại.
+        // These settings are also enabled by default in modern Java Clients.
         factory.setAutomaticRecoveryEnabled(true);
         factory.setTopologyRecoveryEnabled(true);
         factory.setNetworkRecoveryInterval(5_000);
         factory.setRequestedHeartbeat(15);
 
-        // Giữ connection và channel mở trong suốt vòng đời consumer.
+        // Keep connection and channel open for the consumer's lifetime.
         try (Connection connection =
                  factory.newConnection("server-named-queue-consumer");
              Channel channel = connection.createChannel()) {
 
-            // Callback chỉ theo dõi trạng thái, không tự khai báo lại topology.
+            // Callback only logs status; does not manually redeclare topology.
             ((Recoverable) connection).addRecoveryListener(
                 new RecoveryListener() {
                     @Override
                     public void handleRecoveryStarted(Recoverable recoverable) {
-                        System.out.println("Bắt đầu khôi phục connection...");
+                        System.out.println("Starting connection recovery...");
                     }
 
                     @Override
                     public void handleRecovery(Recoverable recoverable) {
                         System.out.println(
-                            "Đã khôi phục kết nối và thực hiện topology recovery");
+                            "Connection recovered and topology recovery completed");
                     }
                 }
             );
@@ -181,14 +181,14 @@ public class ServerNamedQueueConsumer {
                 EXCHANGE, BuiltinExchangeType.FANOUT, true
             );
 
-            // queueDeclare() không đối số: name do broker sinh,
+            // No-arg queueDeclare(): broker-generated name,
             // durable=false, exclusive=true, autoDelete=true.
             String firstQueueName = channel.queueDeclare().getQueue();
             channel.queueBind(firstQueueName, EXCHANGE, "");
             channel.basicQos(20);
 
             System.out.println(
-                "Tên queue lúc khởi tạo = " + firstQueueName
+                "Initial queue name = " + firstQueueName
             );
 
             AtomicReference<String> activeConsumerTag =
@@ -197,10 +197,10 @@ public class ServerNamedQueueConsumer {
             DefaultConsumer consumer = new DefaultConsumer(channel) {
                 @Override
                 public void handleConsumeOk(String consumerTag) {
-                    // Có thể được gọi lại khi consumer được đăng ký lại.
+                    // May be invoked again when consumer is re-registered.
                     activeConsumerTag.set(consumerTag);
                     System.out.println(
-                        "Consumer đang hoạt động: " + consumerTag
+                        "Consumer active: " + consumerTag
                     );
                 }
 
@@ -215,9 +215,9 @@ public class ServerNamedQueueConsumer {
                         body, StandardCharsets.UTF_8
                     );
 
-                    // Demo: in sự kiện là thao tác xử lý nghiệp vụ.
+                    // Demo: printing event represents business processing.
                     System.out.println("Received: " + event);
-                    // Ack sau khi xử lý thành công.
+                    // Ack after processing succeeds.
                     getChannel().basicAck(
                         envelope.getDeliveryTag(), false
                     );
@@ -226,7 +226,7 @@ public class ServerNamedQueueConsumer {
                 @Override
                 public void handleCancel(String consumerTag) {
                     System.err.println(
-                        "Broker đã hủy consumer: " + consumerTag
+                        "Broker cancelled consumer: " + consumerTag
                     );
                 }
 
@@ -234,7 +234,7 @@ public class ServerNamedQueueConsumer {
                 public void handleShutdownSignal(
                         String consumerTag, ShutdownSignalException signal) {
                     System.err.println(
-                        "Consumer bị gián đoạn: " + signal.getMessage()
+                        "Consumer interrupted: " + signal.getMessage()
                     );
                 }
             };
@@ -246,7 +246,7 @@ public class ServerNamedQueueConsumer {
             );
 
             System.out.println(
-                "Consumer sẵn sàng. Nhấn ENTER để thoát."
+                "Consumer ready. Press ENTER to exit."
             );
             System.in.read();
         }
@@ -254,19 +254,19 @@ public class ServerNamedQueueConsumer {
 }
 ~~~
 
-**Điểm cần chú ý:**
+**Points to note:**
 
-- `channel.queueDeclare()` gọi phương thức không đối số, để broker tự cấp tên. Với overload có tên cố định, recovery có thể tiếp tục dùng chính tên cố định và vướng vòng đời queue temporary.
-- `channel.queueBind(firstQueueName, EXCHANGE, "")` và `channel.basicConsume(firstQueueName, ...)` được ghi nhận trong cache topology để client khôi phục. Trong quá trình recovery, Java Client tự cập nhật các tham chiếu nội bộ tới tên queue mới.
-- `firstQueueName` là **ảnh chụp tại thời điểm tạo queue đầu tiên**; sau recovery giá trị này không tự được ghi đè. Code chỉ dùng nó lúc khai báo binding/consumer ban đầu, không dùng về sau để gọi `queueDelete`/`queueBind` hoặc truyền cho publisher.
-- `handleRecoveryStarted` và `handleRecovery` chỉ ghi log. **Không** gọi thêm `queueDeclare`/`basicConsume` trong đây; làm vậy có thể tạo nhiều subscription, race condition hoặc lỗi duplicate consumer tag.
-- `handleConsumeOk` giúp quan sát **consumer tag đang có hiệu lực** qua các lần đăng ký. Consumer tag cũng có thể đổi sau recovery, vì thế không nên cố định nó vào cấu hình lâu dài.
-- `basicQos(20)` và manual ack hỗ trợ giới hạn message đang xử lý. Khi kết nối mất giữa delivery và ack, vẫn có thể xảy ra giao hàng lại hoặc message chưa xử lý bị mất khi queue exclusive cũ bị xóa.
-- Khi người dùng nhấn ENTER, `try-with-resources` đóng channel/connection có chủ đích; **automatic recovery không chạy** sau thao tác đóng này.
+- `channel.queueDeclare()` invokes the no-argument method so the broker assigns the name. Overloads with a fixed name cause recovery to keep reusing that fixed name and hit temporary-queue lifecycle races.
+- `channel.queueBind(firstQueueName, EXCHANGE, "")` and `channel.basicConsume(firstQueueName, ...)` are recorded in the topology cache for recovery. During recovery, the Java Client automatically updates internal references to the new queue name.
+- `firstQueueName` is a **snapshot at initial queue creation**; after recovery this value is not overwritten. Code uses it only during initial binding/consumer declaration—never later to call `queueDelete`/`queueBind` or pass to publishers.
+- `handleRecoveryStarted` and `handleRecovery` only log. **Do not** call `queueDeclare`/`basicConsume` here; doing so can create multiple subscriptions, race conditions, or duplicate consumer tag errors.
+- `handleConsumeOk` observes the **currently active consumer tag** across re-registrations. Consumer tags can also change after recovery, so never hardcode them into long-term configuration.
+- `basicQos(20)` and manual ack limit in-flight messages. When connectivity drops between delivery and ack, redelivery can still occur or unprocessed messages can be lost when the old exclusive queue is deleted.
+- When the user presses ENTER, `try-with-resources` closes channel/connection intentionally; **automatic recovery does not run** after this close.
 
-### 3.3. Publisher độc lập để kiểm thử
+### 3.3. Independent Publisher for Testing
 
-Tạo lớp `PublishRecoveryEvent.java` để gửi message đến **exchange ổn định**, không cần biết tên queue tạm:
+Create `PublishRecoveryEvent.java` to send messages to the **stable exchange** without needing to know the temporary queue name:
 
 ~~~java
 import com.rabbitmq.client.BuiltinExchangeType;
@@ -304,176 +304,176 @@ public class PublishRecoveryEvent {
 }
 ~~~
 
-Chạy consumer trước, sau đó chạy publisher trong terminal khác. Console consumer sẽ xuất hiện thông điệp `Received: OrderCreated at ...`.
+Start the consumer first, then run the publisher in another terminal. The consumer console will print `Received: OrderCreated at ...`.
 
-Đây là kịch bản **fanout tạm thời**. Nếu gửi message khi không có consumer/queue nào được bind, publisher vẫn có thể nhận confirm, nhưng sự kiện có thể **không được lưu vào queue nào**. Publisher confirm xác nhận broker đã xử lý lần publish, không khẳng định một consumer sẽ nhận được. Nếu không chấp nhận bỏ lỡ sự kiện, dùng queue bền vững hoặc cơ chế lưu/replay khác.
+This is a **temporary fanout** scenario. If you send messages when no consumer/queue is bound, the publisher may still receive a confirm, yet the event may **not be stored in any queue**. A publisher confirm verifies the broker processed the publish, not that a consumer will receive it. If missing events are unacceptable, use durable queues or another storage/replay mechanism.
 
-## 4. Kịch bản lỗi và phục hồi theo thời gian
+## 4. Failure and Recovery Scenarios Over Time
 
 ~~~mermaid
 flowchart TD
-    A["Consumer mở connection"] --> B["Khai báo server-named queue<br/>amq.gen-OLD"]
-    B --> C["Bind exchange và basicConsume"]
-    C --> D{"Connection bị đứt?"}
-    D -->|Không| E["Tiếp tục nhận message"]
-    D -->|Có| F["Broker dọn queue exclusive cũ"]
-    F --> G["Java Client tự reconnect và khôi phục channel"]
-    G --> H["Re-declare queue tên mới<br/>amq.gen-NEW"]
-    H --> I["Cập nhật binding và consumer trong topology cache"]
-    I --> J["basicConsume được khôi phục"]
+    A["Consumer opens connection"] --> B["Declare server-named queue<br/>amq.gen-OLD"]
+    B --> C["Bind exchange and basicConsume"]
+    C --> D{"Connection dropped?"}
+    D -->|No| E["Continue receiving messages"]
+    D -->|Yes| F["Broker cleans up old exclusive queue"]
+    F --> G["Java Client auto-reconnects and restores channel"]
+    G --> H["Re-declare queue with new name<br/>amq.gen-NEW"]
+    H --> I["Update binding and consumer in topology cache"]
+    I --> J["basicConsume restored"]
     J --> E
 ~~~
 
-| Tình huống | Kết quả nên mong đợi |
+| Scenario | Expected Outcome |
 | --- | --- |
-| Connection gián đoạn tạm thời, broker vẫn hoạt động | Java Client retry, khai báo queue mới, phục hồi binding và consumer nếu topology cache còn hợp lệ. |
-| Broker restart làm queue exclusive biến mất | Client khởi tạo queue tạm mới; message chưa xử lý của queue cũ không được bảo toàn. |
-| Queue bị xóa thủ công trong khi connection vẫn bình thường | Broker có thể hủy consumer; **không mặc định** kích hoạt automatic connection recovery. |
-| Connection không tạo được ngay lần đầu | `factory.newConnection()` ném exception; automatic recovery **không thay** retry startup của ứng dụng. |
-| Ứng dụng gọi `connection.close()`/`channel.close()` | Đóng có chủ đích; không có automatic recovery cho connection đã đóng. |
-| Thao tác queue/consumer sai làm broker đóng channel | Lỗi channel như `NOT_FOUND` hoặc `PRECONDITION_FAILED` không tự kích hoạt connection recovery. |
-| TCP sống nhưng route dữ liệu bị gián đoạn ngắn | Recovery chỉ bắt đầu khi client **phát hiện** lỗi I/O/heartbeat/timeout; có khoảng trống trước đó. |
+| Temporary connection outage, broker stays up | Java Client retries, declares a new queue, restores bindings and consumers if topology cache is valid. |
+| Broker restart causes exclusive queue to vanish | Client creates a new temporary queue; unprocessed messages from the old queue are not preserved. |
+| Queue manually deleted while connection stays healthy | Broker may cancel the consumer; **does not by default** trigger automatic connection recovery. |
+| Initial connection fails on first attempt | `factory.newConnection()` throws an exception; automatic recovery **does not replace** application startup retries. |
+| Application calls `connection.close()`/`channel.close()` | Intentional close; no automatic recovery for closed connections. |
+| Invalid queue/consumer operation makes broker close channel | Channel errors like `NOT_FOUND` or `PRECONDITION_FAILED` do not automatically trigger connection recovery. |
+| TCP stays open yet packet routing drops briefly | Recovery begins only when the client **detects** I/O/heartbeat/timeout failure; a detection gap exists beforehand. |
 
-### Lỗi do tên queue cũ
+### Errors Caused by Using the Old Queue Name
 
-Một lỗi phổ biến là lưu tên ban đầu và dùng nó sau khi connection được khôi phục:
+A common bug is saving the initial name and reusing it after the connection recovers:
 
 ~~~java
 String initialName = channel.queueDeclare().getQueue();
 channel.queueBind(initialName, "events.recovery.demo", "");
 channel.basicConsume(initialName, false, consumer);
 
-// Sau khi mất connection và recovery, queue mới có thể đổi tên.
-// KHÔNG giả định initialName vẫn trỏ đến queue hiện tại:
+// After disconnect and recovery, the new queue may have a different name.
+// DO NOT assume initialName still refers to the active queue:
 // channel.queueDelete(initialName);
 // channel.basicConsume(initialName, false, consumer);
 ~~~
 
-Gọi các thao tác với `initialName` sau khi queue đó đã bị xóa có thể gây `NOT_FOUND`; tệ hơn, việc tự tạo thêm consumer vào callback recovery có thể dẫn tới trùng subscription hoặc protocol exception.
+Operating on `initialName` after that queue was deleted can throw `NOT_FOUND`; worse, adding another consumer inside a recovery callback can cause duplicate subscriptions or protocol exceptions.
 
-**Cách thiết kế phù hợp:** những bên publish gửi đến **exchange/routing key ổn định**; consumer để Java Client quản lý tên queue tạm trong topology cache. Nếu ứng dụng cần dùng tên queue như một **địa chỉ công khai** (ví dụ property `replyTo` trong RPC), phải có chiến lược cập nhật địa chỉ sau recovery. Không cho rằng Java biến `String initialName` sẽ tự đồng bộ với tên queue mới.
+**Proper design:** publishers send to a **stable exchange/routing key**; consumers let the Java Client manage the temporary queue name in the topology cache. If an application must expose a queue name as a **public address** (such as `replyTo` in RPC), it must have a strategy to refresh the address after recovery. Do not assume the Java variable `String initialName` updates itself to the new queue name.
 
-### Nếu thực sự cần biết tên queue sau recovery thì sao?
+### What If You Really Need to Know the Queue Name After Recovery?
 
-API phục hồi topology công khai của Java Client được thiết kế để khôi phục **subscription đã đăng ký**, không cung cấp cho ứng dụng một biến `String` tự thay đổi. Một số lớp trong package `com.rabbitmq.client.impl.recovery` có listener cho tên queue mới nhưng được đánh dấu **không thuộc public API**, nên không thích hợp làm nền tảng logic nghiệp vụ ổn định.
+The Java Client's public topology recovery API is designed to restore **registered subscriptions**, not to give applications a self-updating `String` variable. Some classes in `com.rabbitmq.client.impl.recovery` have listeners for renamed queues, but they are marked **non-public API** and are unsuitable as a stable foundation for business logic.
 
-Các lựa chọn tốt hơn:
+Better alternatives:
 
-1. **Không cần tên mới:** publish đến exchange ổn định và để client phục hồi binding/consumer; đây là lựa chọn của ví dụ trên.
-2. **Cần destination ổn định:** dùng named durable queue (không exclusive) cho consumer dùng chung hoặc yêu cầu đảm bảo dữ liệu.
-3. **Cần reply queue tạm cho RPC:** dùng `amq.rabbitmq.reply-to` (RabbitMQ Direct Reply-to) khi phù hợp hoặc triển khai vòng đời request/reply có thể tái thiết lập và cấp lại `replyTo` sau reconnect; không phát tiếp `replyTo` cũ.
-4. **Cần quản lý cụ thể tên tạm:** thiết kế lại vòng đời theo application-managed topology và lựa chọn rõ trách nhiệm recovery, tránh đồng thời bật automatic topology recovery cho cùng tài nguyên.
+1. **Do not need the new name:** publish to a stable exchange and let the client recover bindings/consumers; this is the choice in the example above.
+2. **Need a stable destination:** use a named durable (non-exclusive) queue for shared consumers or data retention guarantees.
+3. **Need a temporary reply queue for RPC:** use `amq.rabbitmq.reply-to` (RabbitMQ Direct Reply-to) where appropriate, or implement a request/reply lifecycle that re-establishes and issues fresh `replyTo` values after reconnect instead of reusing old `replyTo` names.
+4. **Need explicit control over temporary names:** redesign lifecycle under application-managed topology with clear recovery ownership, avoiding enabling automatic topology recovery simultaneously for the same resources.
 
-## 5. Các giới hạn của automatic recovery
+## 5. Limits of Automatic Recovery
 
-### 5.1. Automatic recovery không phải là khôi phục mọi lỗi
+### 5.1. Automatic Recovery Does Not Fix Every Failure
 
-Java Client 4.0 trở lên bật automatic connection recovery mặc định, kèm topology recovery. Mất connection bất ngờ (lỗi I/O/heartbeat) sẽ kích hoạt nỗ lực khôi phục. Nhưng:
+Java Client 4.0+ enables automatic connection recovery by default along with topology recovery. Unexpected connection drops (I/O/heartbeat failures) trigger recovery attempts. However:
 
-- **Không** tự retry lần tạo connection đầu tiên thất bại. Cần retry/backoff ở điểm khởi động service.
-- **Không** tái mở channel do ứng dụng đã đóng, hoặc channel bị broker đóng vì lỗi ngữ nghĩa AMQP.
-- **Không** giữ message thuộc queue exclusive đã bị xóa.
-- **Không** tạo lại tài nguyên từng bị ứng dụng xóa/cancel hợp lệ: cache topology được cập nhật theo các thao tác của client; thao tác trên connection khác hoặc TTL queue có thể khiến cache khó phản ánh đúng trạng thái thực.
-- **Không** tự xử lý xong các việc nghiệp vụ đang chạy trong callback; phải có cách kiểm soát idempotency và trạng thái bên ngoài callback nếu cần.
+- **Does not** retry a failed initial connection creation. Startup retries/backoff are needed at service startup.
+- **Does not** reopen application-closed channels, or channels closed by the broker due to AMQP semantic errors.
+- **Does not** retain messages belonging to a deleted exclusive queue.
+- **Does not** recreate resources validly deleted/cancelled by the application: the topology cache updates based on client actions; actions on other connections or queue TTLs can leave the cache out of sync with reality.
+- **Does not** finish business tasks already running inside callbacks; idempotency and external state tracking are required where needed.
 
-### 5.2. Recovery khi đã dùng manual acknowledgement
+### 5.2. Recovery with Manual Acknowledgement
 
-AMQP delivery tag có phạm vi **một channel**. Sau reconnect, broker cấp delivery tag mới. Java Client có cơ chế ánh xạ/loại bỏ các ACK cũ để giảm lỗi do stale delivery tag, nhưng điều đó **không bảo đảm exactly-once**.
+AMQP delivery tags are scoped to **one channel**. After reconnect, the broker assigns new delivery tags. The Java Client remaps/drops stale ACKs to reduce protocol errors from stale delivery tags, yet that **does not guarantee exactly-once**.
 
-Ví dụ, consumer đã lưu dữ liệu vào database nhưng mất mạng trước khi broker nhận `basicAck`. Với **durable queue**, một message có thể được giao lại, nên handler cần idempotent (chẳng hạn unique key trên `eventId`). Với **exclusive temporary queue**, queue cũ thường bị xóa khi connection mất, nên message chưa ACK có thể mất thay vì redeliver trên queue mới.
+For example, a consumer saves data to a database but loses network before the broker receives `basicAck`. With a **durable queue**, the message can be redelivered, so the handler must be idempotent (e.g., unique constraint on `eventId`). With an **exclusive temporary queue**, the old queue is usually deleted on disconnect, so unacknowledged messages may be lost instead of redelivered on the new queue.
 
-Không sử dụng chính queue tạm làm kho lưu sự kiện bắt buộc phải xử lý. Đó là lựa chọn về **mô hình dữ liệu**, không phải vấn đề có thể giải quyết chỉ bằng tăng network recovery interval.
+Never use a temporary queue as the durable store for events that must be processed. That is a **data-model choice**, not something solvable by increasing the network recovery interval.
 
-### 5.3. Không tự khôi phục thủ công một lần nữa
+### 5.3. Do Not Manually Recover a Second Time
 
-Không viết kiểu sau trong `RecoveryListener` khi topology recovery đang bật:
+Do not write code like this in `RecoveryListener` when topology recovery is enabled:
 
 ~~~java
 @Override
 public void handleRecovery(Recoverable source) {
-    // SAI cho consumer được Java Client quản lý:
+    // WRONG for consumers managed by the Java Client:
     // channel.queueDeclare();
     // channel.queueBind(...);
     // channel.basicConsume(...);
 }
 ~~~
 
-Các thao tác này có thể cạnh tranh với cache topology đang phục hồi, tạo duplicate consumer/binding hoặc consumer tag trùng. Recovery listener thích hợp để ghi log, đo thời gian downtime và phát tín hiệu trạng thái đến monitoring; không nên tái khai báo những tài nguyên mà Java Client đã quản lý.
+These operations can race with the recovering topology cache, creating duplicate consumers/bindings or duplicate consumer tags. A recovery listener is suitable for logging, measuring downtime, and emitting status signals to monitoring; do not redeclare resources already managed by the Java Client.
 
-Giữ **channel đã khai báo topology** mở suốt vòng đời ứng dụng. Nếu khai báo queue/binding trên một channel rồi đóng nó để “dọn tài nguyên”, Java Client sẽ không thể khôi phục topology gắn với channel đã đóng ở lần recovery sau.
+Keep **topology-declaring channels** open throughout the application's lifecycle. If you declare queues/bindings on a channel and then close it to "clean up resources", the Java Client will be unable to recover topology associated with that closed channel on subsequent recoveries.
 
-### 5.4. Kiểm soát retry, timeout và shutdown
+### 5.4. Controlling Retries, Timeouts, and Shutdown
 
-- Cấu hình `factory.setNetworkRecoveryInterval(5_000)` hoặc `RecoveryDelayHandler` khi có yêu cầu backoff; không đặt chu kỳ retry quá ngắn khiến broker vừa restart bị tạo áp lực.
-- Theo dõi `RecoveryListener`, lỗi topology recovery và `ExceptionHandler` thay vì chỉ kiểm tra `connection.isOpen()` ở một thời điểm.
-- Đặt heartbeat phù hợp môi trường mạng và timeout; phát hiện lỗi mạng có độ trễ, không đảm bảo xử lý tức thì.
-- Khi service dừng bình thường, đóng channel/connection, để queue exclusive được xóa. Đừng tiếp tục retry sau khi operator chủ động dừng ứng dụng.
-- Với cluster, cung cấp nhiều broker endpoint hoặc một load balancer phù hợp để connection có thể kết nối lại node còn hoạt động.
+- Configure `factory.setNetworkRecoveryInterval(5_000)` or a `RecoveryDelayHandler` when backoff is needed; do not set the interval too short, which puts pressure on a restarting broker.
+- Monitor `RecoveryListener`, topology recovery errors, and `ExceptionHandler` rather than checking `connection.isOpen()` at a single instant.
+- Set heartbeats appropriate for your network environment and timeouts; network failure detection has latency and is never instantaneous.
+- When the service stops normally, close channels and connections so exclusive queues get cleaned up. Never keep retrying after an operator intentionally stops the application.
+- With a cluster, supply multiple broker endpoints or an appropriate load balancer so connections can reconnect to healthy nodes.
 
-## 6. Chọn mô hình queue phù hợp
+## 6. Choosing the Right Queue Model
 
-| Nhu cầu | Queue khuyến nghị | Điều gì xảy ra khi consumer mất connection? |
+| Requirement | Recommended Queue | What Happens When Consumer Loses Connection? |
 | --- | --- | --- |
-| Mỗi instance muốn nhận broadcast **chỉ trong lúc online** | Server-named, non-durable, exclusive, auto-delete | Tạo queue mới và đăng ký lại; chấp nhận bỏ lỡ sự kiện trong downtime. |
-| Xử lý đơn hàng / thanh toán bắt buộc lưu message | Named durable quorum queue (hoặc loại bền vững phù hợp) | Queue tồn tại độc lập với một consumer instance; message chưa ack có thể giao lại. |
-| Nhiều worker cạnh tranh nhận việc | Named durable queue không exclusive | Các worker cùng consume một queue, chia tải theo khả năng xử lý. |
-| RPC reply ngắn hạn, chịu được at-most-once reply | Direct Reply-to hoặc reply queue tạm có quy trình tái thiết lập | Request đang chờ có thể timeout; cần correlation ID và timeout hợp lý. |
-| Cần replay toàn bộ sự kiện lịch sử | RabbitMQ Stream và offset/retention phù hợp | Consumer đọc lại theo vị trí; khác cơ chế queue temporary. |
+| Each instance receives broadcasts **only while online** | Server-named, non-durable, exclusive, auto-delete | New queue created and re-subscribed; accepts missing events during downtime. |
+| Order/payment processing requiring message retention | Named durable quorum queue (or suitable durable type) | Queue exists independently of any single consumer instance; unacked messages can redeliver. |
+| Multiple competing workers sharing jobs | Named durable non-exclusive queue | Workers consume from one queue, sharing load by capacity. |
+| Short-lived RPC replies tolerating at-most-once replies | Direct Reply-to or temporary reply queue with re-setup flow | In-flight requests may time out; requires correlation IDs and timeouts. |
+| Need to replay full event history | RabbitMQ Stream with appropriate offset/retention | Consumers read by offset; different mechanism from temporary queues. |
 
-**Không nhầm `queueDeclare()` không đối số với một API tạo queue durable.** Overload này dùng mặc định non-durable, exclusive, auto-delete. Ngay cả khi client tự phục hồi subscription, dữ liệu đi qua queue tạm vẫn không có bảo đảm lưu giữ như quorum queue hoặc stream.
+**Do not confuse no-arg `queueDeclare()` with an API that creates durable queues.** That overload defaults to non-durable, exclusive, auto-delete. Even when the client automatically restores subscriptions, data passing through a temporary queue lacks the retention guarantees of quorum queues or streams.
 
-## 7. Bài thực hành: mô phỏng mất kết nối
+## 7. Hands-On Lab: Simulating Connection Loss
 
-Thực hiện trên RabbitMQ local hoặc cluster **test**, không làm gián đoạn broker production.
+Run on a local RabbitMQ instance or **test** cluster; never disrupt a production broker.
 
-1. Chạy `ServerNamedQueueConsumer` và ghi lại giá trị `Tên queue lúc khởi tạo`. Chạy `PublishRecoveryEvent` vài lần; quan sát callback `Received`.
-2. Trong RabbitMQ Management UI, lọc queue có tên `amq.gen-...` và kiểm tra thuộc tính `exclusive`, `auto-delete`, số consumer và binding từ `events.recovery.demo`.
-3. Tạo gián đoạn kết nối trong lab (ví dụ restart RabbitMQ test hoặc tạm chặn kết nối TCP); **giữ tiến trình consumer Java đang chạy**. Chờ broker/client phát hiện disconnect và ứng dụng in thông điệp từ `RecoveryListener`.
-4. Khôi phục broker/mạng. Kiểm tra client kết nối lại, topology được tạo lại; trong Management UI tìm **queue mới**, không mặc định là tên cũ. Kiểm tra consumer mới và binding tới exchange.
-5. Chạy `PublishRecoveryEvent` lần nữa; xác minh consumer cũ trong cùng process Java tiếp tục in `Received` mà không có lệnh tự gọi lại `basicConsume` ở application.
-6. Gửi thử sự kiện trong lúc consumer offline. Sau khi consumer khôi phục, so sánh event nhận được; giải thích tại sao queue temporary không giữ dữ liệu của khoảng downtime.
-7. Tắt consumer bằng ENTER. Xác nhận queue exclusive của instance đó biến mất; không có lần auto recovery nào được khởi chạy.
+1. Run `ServerNamedQueueConsumer` and note the `Initial queue name`. Run `PublishRecoveryEvent` a few times; observe the `Received` callback.
+2. In the RabbitMQ Management UI, filter queues named `amq.gen-...` and inspect `exclusive`, `auto-delete`, consumer count, and binding from `events.recovery.demo`.
+3. Introduce a connection interruption in the lab (e.g., restart the test RabbitMQ broker or temporarily block TCP); **keep the Java consumer process running**. Wait for the broker/client to detect the disconnect and print messages from `RecoveryListener`.
+4. Restore the broker/network. Verify the client reconnects and recreates topology; in Management UI, locate the **new queue**, not necessarily the old name. Verify the new consumer and exchange binding.
+5. Run `PublishRecoveryEvent` again; confirm the same Java consumer process prints `Received` again without any application code re-calling `basicConsume`.
+6. Send test events while the consumer is offline. After the consumer recovers, compare received events; explain why a temporary queue does not hold data from the downtime window.
+7. Stop the consumer with ENTER. Confirm that instance's exclusive queue disappears and no automatic recovery runs.
 
-Có thể quan sát bằng RabbitMQ CLI trên môi trường test:
+You can inspect via RabbitMQ CLI in test environments:
 
 ~~~bash
-# Liệt kê tên, số consumer và trạng thái queue
+# List queue names, consumer counts, and flags
 rabbitmqctl list_queues -p / name consumers exclusive auto_delete
 ~~~
 
-**Tiêu chí hoàn thành:** bạn mô tả được vì sao queue mới đổi tên, giải thích bước Java Client cập nhật bindings/consumers trong cache, viết được consumer không đăng ký trùng lúc recovery, và chọn được queue durable nếu nghiệp vụ phải xử lý mọi message.
+**Completion criteria:** You can explain why the new queue changes name, describe how the Java Client updates bindings/consumers in its cache, write a consumer that avoids duplicate registration during recovery, and choose a durable queue when business logic must process every message.
 
-## 8. Chẩn đoán sự cố thường gặp
+## 8. Troubleshooting Common Issues
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Sau restart, `queueName` trong log app vẫn là tên cũ | App giữ `String` lấy từ lần khai báo đầu | Hiểu đó là biến local cố định; publish qua exchange ổn định, không dùng biến cũ để gọi thêm thao tác queue. |
-| Client reconnect nhưng consumer không nhận message | Topology recovery tắt, channel khai báo queue đã đóng, binding chưa được phục hồi | Kiểm tra hai cờ recovery, lifecycle channel, callback/`ExceptionHandler` và Management UI. |
-| Consumer được tạo hai lần hoặc connection lặp recovery | Application tự đăng ký `basicConsume` trong recovery listener, hoặc dùng trùng consumer tag | Để Java Client khôi phục consumer từ cache; không đăng ký bổ sung. |
-| Lỗi `RESOURCE_LOCKED` | Queue exclusive có tên cố định còn do connection trước giữ | Chuyển sang server-named queue cho subscription tạm, đợi broker cleanup. |
-| Lỗi `NOT_FOUND` trên queue | Dùng tên `amq.gen-OLD` sau khi queue cũ bị xóa, hoặc queue bị xóa ngoài connection | Tránh cache tên queue như ID bền vững; theo dõi server cancellation và topology recovery. |
-| Queue tạm bị mất message trong downtime | Queue exclusive cũ bị xóa cùng connection | Dùng named durable queue hoặc RabbitMQ Stream nếu cần bảo toàn/replay. |
-| Không tự reconnect khi startup thất bại | Automatic recovery chỉ áp dụng sau khi đã có connection | Thêm retry/backoff cho `newConnection()` ở startup. |
-| Connection đã đóng nhưng không phục hồi | App gọi `close()`, hoặc channel đã bị đóng do lỗi AMQP | Đây là hành vi dự kiến; kiểm tra loại lỗi và tạo channel mới khi phù hợp. |
-| Sau khi recover vẫn có sự kiện bị xử lý hai lần | ACK cũ không tới broker trên queue durable, hoặc publisher retry | Áp dụng idempotency theo event ID; không trông chờ recovery bảo đảm exactly-once. |
+| After restart, `queueName` in app logs still shows old name | App saved the `String` from initial declaration | Understand it is a fixed local variable; publish to stable exchanges and do not pass the old variable to queue calls. |
+| Client reconnects yet consumer receives no messages | Topology recovery off, declaring channel closed, binding not restored | Check both recovery flags, channel lifecycle, callbacks/`ExceptionHandler`, and Management UI. |
+| Consumer created twice or connection loops recovery | App calls `basicConsume` inside recovery listener, or duplicate consumer tag | Let Java Client restore consumers from cache; do not re-subscribe manually. |
+| `RESOURCE_LOCKED` error | Fixed-name exclusive queue still held by previous connection | Switch to server-named queues for temporary subscriptions; wait for broker cleanup. |
+| `NOT_FOUND` on queue | Using `amq.gen-OLD` after old queue was deleted, or queue deleted externally | Avoid caching queue names as durable IDs; monitor server cancellation and topology recovery. |
+| Temporary queue lost messages during downtime | Old exclusive queue deleted with connection | Use a named durable queue or RabbitMQ Stream if retention/replay is needed. |
+| Does not auto-reconnect when startup fails | Automatic recovery applies only after an initial connection succeeds | Add startup retry/backoff for `newConnection()`. |
+| Connection closed and did not recover | App called `close()`, or channel closed due to AMQP error | Expected behavior; inspect error type and open a new channel if appropriate. |
+| After recovery an event is still processed twice | Old ACK never reached broker on durable queue, or publisher retried | Implement idempotency by event ID; do not expect recovery to guarantee exactly-once. |
 
-### Các câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. `channel.queueDeclare().getQueue()` khác gì `channel.queueDeclare("jobs.q", true, false, false, null)`?
-2. Tại sao queue exclusive nên dùng tên do broker cấp khi ứng dụng có thể reconnect?
-3. Java Client khôi phục các thành phần theo thứ tự nào, và tại sao phải khôi phục binding trước consumer?
-4. Sau recovery, biến `String firstQueueName` còn dùng để gọi `queueDelete` được không?
-5. Nếu consumer đang xử lý `OrderPaid` và mạng mất trước ACK, điều gì có thể xảy ra với queue durable so với queue exclusive?
-6. Vì sao không nên gọi `basicConsume` lần nữa trong `handleRecovery`?
-7. Nếu dịch vụ không được phép bỏ lỡ sự kiện trong 10 phút offline, thiết kế server-named exclusive queue có phù hợp không?
+1. How does `channel.queueDeclare().getQueue()` differ from `channel.queueDeclare("jobs.q", true, false, false, null)`?
+2. Why should exclusive queues use broker-generated names when an application may reconnect?
+3. In what order does the Java Client restore components, and why must bindings be restored before consumers?
+4. After recovery, can `String firstQueueName` still be used to call `queueDelete`?
+5. If a consumer is processing `OrderPaid` and the network drops before ACK, what can happen with a durable queue versus an exclusive queue?
+6. Why should you not call `basicConsume` again inside `handleRecovery`?
+7. If a service must not miss any event during 10 minutes offline, is a server-named exclusive queue design appropriate?
 
-## Tài liệu tham khảo
+## References
 
-- [RabbitMQ Java Client API Guide – Using Exchanges and Queues](https://www.rabbitmq.com/client-libraries/java-api-guide#using-exchanges-and-queues): `queueDeclare().getQueue()`, các thuộc tính mặc định và `basicConsume`.
-- [RabbitMQ Java Client API Guide – Automatic Recovery From Network Failures](https://www.rabbitmq.com/client-libraries/java-api-guide#automatic-recovery-from-network-failures): các bước connection/topology recovery, giới hạn và RecoveryListener.
-- [RabbitMQ Queues – Server-named Queues](https://www.rabbitmq.com/docs/queues#server-named-queues): yêu cầu tên rỗng, vòng đời queue tạm và định tuyến qua exchange.
-- [RabbitMQ Queues – Avoid Temporary Queues with Well-Known Names](https://www.rabbitmq.com/docs/queues#avoid-temporary-queues-with-well-known-names): race condition của queue tự xóa có tên cố định.
-- [RabbitMQ Consumers – Connection Recovery](https://www.rabbitmq.com/docs/consumers#connection-recovery): khôi phục consumers sau khi queue và binding sẵn sàng.
-- [RabbitMQ Tutorials – Work Queues (Java)](https://www.rabbitmq.com/tutorials/tutorial-two-java): manual acknowledgement, delivery tags và durable queue trong mô hình công việc.
+- [RabbitMQ Java Client API Guide – Using Exchanges and Queues](https://www.rabbitmq.com/client-libraries/java-api-guide#using-exchanges-and-queues): `queueDeclare().getQueue()`, default attributes, and `basicConsume`.
+- [RabbitMQ Java Client API Guide – Automatic Recovery From Network Failures](https://www.rabbitmq.com/client-libraries/java-api-guide#automatic-recovery-from-network-failures): connection/topology recovery steps, limitations, and `RecoveryListener`.
+- [RabbitMQ Queues – Server-named Queues](https://www.rabbitmq.com/docs/queues#server-named-queues): empty name requirement, temporary queue lifecycle, and routing via exchanges.
+- [RabbitMQ Queues – Avoid Temporary Queues with Well-Known Names](https://www.rabbitmq.com/docs/queues#avoid-temporary-queues-with-well-known-names): race conditions of auto-delete queues with fixed names.
+- [RabbitMQ Consumers – Connection Recovery](https://www.rabbitmq.com/docs/consumers#connection-recovery): recovering consumers after queues and bindings are ready.
+- [RabbitMQ Tutorials – Work Queues (Java)](https://www.rabbitmq.com/tutorials/tutorial-two-java): manual acknowledgements, delivery tags, and durable queues in work queues.
 
-> **Ghi nhớ:** Với server-named exclusive queue, **đừng giữ tên queue cũ như địa chỉ cố định sau reconnect**. RabbitMQ có thể cấp một tên mới, còn Java Client tự phục hồi các binding và consumer đã ghi trong topology cache. Khả năng này đảm bảo **tiếp tục nhận sự kiện mới**, không bảo đảm giữ lại message nằm trong queue tạm đã mất.
+> **Key takeaway:** With server-named exclusive queues, **do not keep the old queue name as a fixed address after reconnect**. RabbitMQ may assign a new name, while the Java Client automatically restores recorded bindings and consumers in its topology cache. This capability ensures **continuing to receive new events**, not preserving messages inside a lost temporary queue.

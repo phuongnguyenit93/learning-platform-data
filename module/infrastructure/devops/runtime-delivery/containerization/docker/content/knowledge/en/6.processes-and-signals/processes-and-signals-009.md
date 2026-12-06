@@ -1,222 +1,222 @@
-# Thiết kế ứng dụng để xử lý dừng, khởi động lại và mất máy chủ
+# Designing Applications to Handle Stops, Restarts, and Host Loss
 
-## 1. Vì sao ứng dụng chạy trong container phải biết cách kết thúc?
+## 1. Why Must Containerized Applications Know How to Exit?
 
-Container không phải một tiến trình được bảo đảm chạy mãi. Trong môi trường Docker, ứng dụng có thể bị dừng để cập nhật image, khởi động lại do lỗi, giải phóng tài nguyên, thay đổi cấu hình hoặc chuyển dịch vụ sang máy chủ khác. Đôi khi cả máy chủ mất điện, kernel gặp sự cố hoặc ổ đĩa bị lỗi. **Một ứng dụng vận hành tốt cần khởi động có kiểm soát, xử lý tín hiệu dừng và phục hồi được sau lần chạy bị gián đoạn**.
+A container is not guaranteed to run forever. In a Docker environment, an application can be stopped for image updates, restarted due to errors, stopped to free resources, reconfigured, or moved to another host. Sometimes an entire host loses power, hits a kernel panic, or suffers disk failure. **A well-operated application must start up cleanly, handle stop signals, and recover after an interrupted run**.
 
-Ví dụ, API đang xử lý yêu cầu thanh toán thì người vận hành chạy `docker stop`. Nếu tiến trình bị kết thúc giữa chừng mà không kiểm soát, client có thể không nhận được phản hồi, giao dịch có thể chưa hoàn tất, hoặc hệ thống gửi sự kiện hai lần khi thử lại. Một worker đang tiêu thụ message cũng có thể mất tiến độ nếu chỉ giữ trạng thái trong RAM. Restart policy có thể chạy lại tiến trình, nhưng **không tự bảo đảm tính đúng đắn của dữ liệu hay xử lý nghiệp vụ**.
+For example, suppose an API is processing a payment request when an operator runs `docker stop`. If the process is terminated abruptly without control, the client may receive no response, the transaction may be left incomplete, or the system may emit duplicate events on retry. A queue-consuming worker can likewise lose progress if it keeps state only in RAM. Restart policies can relaunch the process, yet **they do not automatically guarantee data correctness or business consistency**.
 
-Bài này thuộc chương **Tiến trình và tín hiệu** trong module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`. Kiến thức ở đây liên kết với Docker Engine, Dockerfile/BuildKit, Compose, network, volume, giới hạn tài nguyên và bảo mật chuỗi cung ứng: container được đóng gói đúng vẫn phải **dừng an toàn và phục hồi có thể kiểm chứng** khi triển khai hay vận hành.
+This lesson belongs to the **Processes and Signals** chapter of the `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER` module. The concepts here connect Docker Engine, Dockerfile/BuildKit, Compose, networking, volumes, resource limits, and supply chain security: even a properly packaged container must **shut down safely and recover verifiably** during deployment and operations.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Mô tả những trường hợp dừng bình thường, crash, OOM, khởi động lại daemon và mất host.
-- Giải thích đường đi `SIGTERM → ứng dụng → kết thúc có kiểm soát` và khi nào có `SIGKILL`.
-- Thiết kế startup, readiness, graceful shutdown, worker drain và thời gian chờ phù hợp.
-- Viết ứng dụng nhận tín hiệu đúng và đóng gói để tiến trình nhận được tín hiệu trong container.
-- Phân biệt **restart cùng container trên cùng host** với **phục hồi sau khi mất máy chủ**.
-- Lưu trạng thái bền vững, xử lý message có thể lặp và kiểm thử các kịch bản dừng đột ngột.
+- Describe normal stops, crashes, OOM kills, daemon restarts, and host-loss scenarios.
+- Explain the path `SIGTERM → application → controlled exit` and when `SIGKILL` occurs.
+- Design startup, readiness, graceful shutdown, worker draining, and appropriate timeouts.
+- Write an application that catches signals properly and package it so the process receives signals inside a container.
+- Distinguish **restarting the same container on the same host** from **recovering after host loss**.
+- Persist durable state, handle potential message redelivery, and test abrupt termination scenarios.
 
-> **Phạm vi kỹ thuật:** Các ví dụ chủ yếu dành cho **Linux containers** chạy bằng Docker Engine hoặc Docker Desktop ở chế độ Linux containers. Windows containers có cơ chế tín hiệu và shutdown khác; không áp dụng nguyên xi ví dụ POSIX `SIGTERM`/`SIGKILL` cho Windows processes.
+> **Technical scope:** Examples primarily target **Linux containers** running on Docker Engine or Docker Desktop in Linux containers mode. Windows containers have different signaling and shutdown mechanics; do not apply POSIX `SIGTERM`/`SIGKILL` examples verbatim to Windows processes.
 
-## 2. Phân loại sự kiện dừng trước khi thiết kế giải pháp
+## 2. Classify Stop Events Before Designing a Solution
 
-Không phải mọi lần container ngừng chạy đều đi qua cùng một đường dừng.
+Not every container stop goes through the same shutdown path.
 
-| Sự kiện | Cơ chế thường gặp | Ứng dụng có cơ hội dọn dẹp? | Điều cần chuẩn bị |
+| Event | Common mechanism | Can app clean up? | What to prepare |
 | --- | --- | --- | --- |
-| Người vận hành gọi `docker stop` | Docker gửi stop signal, chờ grace period rồi buộc dừng khi cần | **Có**, nếu bắt và xử lý tín hiệu đúng hạn | Graceful shutdown, thời gian drain |
-| Người vận hành gọi `docker restart` | Dừng có kiểm soát rồi khởi động lại cùng container | **Có**, cho pha dừng khi hệ thống còn hoạt động | Shutdown + startup idempotent |
-| Triển khai lại container qua Compose/công cụ triển khai | Container cũ được yêu cầu dừng và có thể bị thay bằng container khác | **Có**, nếu công cụ cho thời gian hợp lý | Readiness, draining, volume, chuyển traffic |
-| Tiến trình chính crash hoặc gọi exit đột ngột | PID 1 kết thúc, container chuyển trạng thái | **Không chắc**; có thể không vào handler | Error handling, log, recovery |
-| Container bị OOM kill hoặc bị gửi `SIGKILL` | Kernel/runtime buộc kết thúc tiến trình | **Không** thể chạy handler cho `SIGKILL` | Dữ liệu bền vững, idempotency, tài nguyên dự phòng |
-| Docker daemon/service khởi động lại | Tùy cấu hình daemon, live-restore và restart policy | **Phụ thuộc cơ chế dừng/khởi động** | Không giả định daemon restart luôn gửi stop signal |
-| Cả host mất điện, kernel panic, mất ổ đĩa hoặc mất kết nối | Host không còn thực thi container bình thường | **Không** thể trông đợi handler chạy | Phục hồi từ external state, HA, backup, retry |
+| Operator runs `docker stop` | Docker sends stop signal, waits grace period, then forces stop if needed | **Yes**, if signal is caught and handled in time | Graceful shutdown, drain window |
+| Operator runs `docker restart` | Controlled stop followed by starting the same container again | **Yes**, during the stop phase while system is still up | Idempotent shutdown and startup |
+| Container redeployed via Compose/deployment tool | Old container is asked to stop and may be replaced by another container | **Yes**, if tooling grants reasonable timeout | Readiness, draining, volumes, traffic shifting |
+| Main process crashes or exits unexpectedly | PID 1 exits, container changes state | **Uncertain**; may bypass handlers | Error handling, logging, recovery |
+| Container is OOM-killed or sent `SIGKILL` | Kernel/runtime forcibly terminates process | **No** handler can run for `SIGKILL` | Durable storage, idempotency, resource headroom |
+| Docker daemon/service restarts | Depends on daemon settings, live-restore, and restart policy | **Depends on stop/start mechanics** | Do not assume daemon restart always sends stop signals |
+| Full host power loss, kernel panic, disk failure, or network partition | Host no longer executes containers normally | **No** expectation that handlers run | Recovery from external state, HA, backups, retries |
 
-Từ bảng này có hai yêu cầu thiết kế riêng:
+This table reveals two separate design requirements:
 
-1. **Graceful shutdown** xử lý các lần dừng *có cơ hội báo trước*.
-2. **Crash recovery** bảo đảm hệ thống vẫn đúng khi *không có bất kỳ thông báo trước nào*.
+1. **Graceful shutdown** handles stops *that provide advance notice*.
+2. **Crash recovery** ensures the system remains correct when *no notice is given at all*.
 
-Chỉ đáp ứng yêu cầu thứ nhất sẽ không đủ khi host chết bất ngờ; chỉ dựa vào restart policy cũng không làm các request đang xử lý được hoàn tất một cách an toàn.
+Satisfying only the first requirement fails when a host dies unexpectedly; relying solely on restart policies also fails to complete in-flight requests safely.
 
-## 3. Đường đi của tín hiệu trong Docker
+## 3. Signal Flow in Docker
 
-### 3.1. `docker stop` gửi gì?
+### 3.1. What Does `docker stop` Send?
 
-Đối với Linux container thông thường, khi chạy:
+For a typical Linux container, running:
 
 ```bash
-docker stop --time 25 TEN_CONTAINER
+docker stop --time 25 CONTAINER_NAME
 ```
 
-Docker gửi **stop signal** cho tiến trình chính của container, thường là `SIGTERM` nếu image/container không chỉ định tín hiệu khác. Docker đợi tối đa khoảng thời gian đã cấu hình. Nếu tiến trình vẫn chưa thoát khi hết thời gian, Docker dùng cơ chế buộc kết thúc, thông thường là `SIGKILL`. Tùy chọn `--time` (có thể viết `-t`) cho biết thời gian chờ tính bằng giây; `-t -1` trong Docker CLI được dùng để chờ không giới hạn, không nên áp dụng bừa bãi khi cần giới hạn thời gian triển khai.
+causes Docker to send the **stop signal** to the container's main process, usually `SIGTERM` unless the image or container specifies another signal. Docker waits up to the configured duration. If the process has not exited when time runs out, Docker forces termination, normally using `SIGKILL`. The `--time` option (also written `-t`) specifies the timeout in seconds; `-t -1` in the Docker CLI waits indefinitely and should not be used indiscriminately when deployment timeouts must remain bounded.
 
-Nếu không chỉ định `--time`, Docker sử dụng grace period mặc định tương ứng với nền tảng và cấu hình; với Linux, giá trị thường được nhắc tới là **10 giây**, nhưng có thể thay đổi qua cấu hình container/Engine. Với ứng dụng có request hoặc job dài, hãy xác định **ngân sách thời gian** có chủ đích thay vì giả định mặc định đủ.
+If `--time` is omitted, Docker uses the default grace period for the platform and configuration; on Linux, **10 seconds** is commonly cited, though container or Engine settings can override it. For applications with long requests or jobs, set an intentional **time budget** instead of assuming the default is enough.
 
 ```mermaid
 sequenceDiagram
-    participant Operator as Người vận hành / Deploy
+    participant Operator as Operator / Deploy
     participant Engine as Docker Engine
-    participant App as PID 1: ứng dụng
+    participant App as PID 1: application
     participant Storage as DB / Queue / Storage
 
     Operator->>Engine: docker stop --time 25
-    Engine->>App: stop signal (thường SIGTERM)
-    App->>App: Ngừng nhận việc mới
-    App->>App: Hoàn tất hoặc hủy có kiểm soát việc đang chạy
-    App->>Storage: Commit/checkpoint/ack an toàn
-    App->>App: Đóng connection, flush log, exit
-    alt Thoát trước deadline
+    Engine->>App: stop signal (usually SIGTERM)
+    App->>App: Stop accepting new work
+    App->>App: Finish or cleanly cancel in-flight work
+    App->>Storage: Safe commit/checkpoint/ack
+    App->>App: Close connections, flush logs, exit
+    alt Exits before deadline
         App-->>Engine: Process exit
-        Engine-->>Operator: Stop hoàn tất
-    else Quá hạn hoặc không xử lý tín hiệu
-        Engine->>App: SIGKILL / buộc dừng
-        Engine-->>Operator: Container đã ngừng
+        Engine-->>Operator: Stop completed
+    else Exceeds deadline or ignores signal
+        Engine->>App: SIGKILL / forced stop
+        Engine-->>Operator: Container stopped
     end
 ```
 
-Không thể chặn, bắt hoặc trì hoãn `SIGKILL` trong ứng dụng Linux. Bởi vậy, **mọi hành động dọn dẹp phải có thời hạn** và dữ liệu quan trọng cần được ghi bền vững *trong quá trình xử lý bình thường*, không chỉ ở shutdown hook.
+`SIGKILL` cannot be blocked, caught, or delayed by a Linux application. Therefore, **every cleanup action must be time-bounded**, and critical data must be written durably *during normal processing*, not only inside a shutdown hook.
 
-### 3.2. SIGTERM, SIGINT, SIGKILL và stop signal
+### 3.2. SIGTERM, SIGINT, SIGKILL, and Stop Signals
 
-| Tín hiệu/sự kiện | Nguồn thường gặp | Hành vi ứng dụng nên có |
+| Signal / Event | Common source | Expected application behavior |
 | --- | --- | --- |
-| `SIGTERM` | `docker stop` mặc định, hệ thống yêu cầu kết thúc | Ngừng nhận việc mới, hoàn tất việc đang chạy, flush và thoát trong thời hạn |
-| `SIGINT` | Ctrl+C ở một số cách chạy foreground, hoặc tín hiệu gửi rõ ràng | Thường kích hoạt cùng quy trình shutdown như SIGTERM |
-| `SIGQUIT` | Một số runtime/công cụ dùng để yêu cầu dump hoặc dừng | Chỉ xử lý nếu có yêu cầu rõ của runtime; không đồng nhất tùy ý với SIGTERM |
-| `SIGKILL` | `docker kill -s KILL`, hết grace period, cơ chế kill của kernel | Không thể bắt hoặc cleanup; hệ thống phải phục hồi được từ trạng thái đã ghi |
-| OOM kill | Kernel buộc dừng vì thiếu bộ nhớ trong phạm vi liên quan | Không giả định có SIGTERM; xem OOMKilled và log/tài nguyên |
+| `SIGTERM` | Default `docker stop`, system requesting termination | Stop taking new work, finish active work, flush, and exit within deadline |
+| `SIGINT` | Ctrl+C in some foreground runs, or explicit signal | Typically triggers the same shutdown sequence as SIGTERM |
+| `SIGQUIT` | Some runtimes/tools requesting dumps or exit | Handle only if explicitly required by the runtime; do not arbitrarily equate with SIGTERM |
+| `SIGKILL` | `docker kill -s KILL`, grace period expiration, kernel kill | Cannot be caught or cleaned up; system must recover from persisted state |
+| OOM kill | Kernel forces termination due to memory exhaustion | Do not expect SIGTERM; check `OOMKilled` and logs/resources |
 
-Có thể gửi tín hiệu để thử nghiệm:
+You can send a signal to test behavior:
 
 ```bash
-# Chỉ dùng với container thử nghiệm được phép tác động.
-docker kill --signal=TERM TEN_CONTAINER
+# Use only on test containers you are permitted to affect.
+docker kill --signal=TERM CONTAINER_NAME
 ```
 
-Đây là lệnh gửi tín hiệu trực tiếp; **không giống hoàn toàn `docker stop`** vì không cung cấp cùng chuỗi quản lý thời gian chờ và cơ chế buộc dừng sau deadline. Nếu mục tiêu là shutdown bình thường, ưu tiên `docker stop`. Nếu cần kiểm tra crash recovery, có thể thử `docker kill --signal=KILL` trên container *lab* nhưng phải hiểu nó cắt ngang công việc và bỏ qua handler.
+This sends a signal directly; **it is not identical to `docker stop`** because it does not run the same timeout-and-forced-termination sequence after the deadline. For normal shutdown, prefer `docker stop`. To test crash recovery, you can try `docker kill --signal=KILL` on a *lab* container, understanding that it cuts off work mid-flight and bypasses handlers.
 
-### 3.3. Grace period phải lớn hơn thời gian ứng dụng cần
+### 3.3. The Grace Period Must Exceed Application Shutdown Time
 
-Ước lượng sơ bộ:
+Rough estimate:
 
 ```text
-T_grace >= T_ngừng_nhận_việc_mới
-         + T_xử_lý_việc_đang_chạy_tối_đa
-         + T_flush_đóng_tài_nguyên
-         + T_dự_phòng
+T_grace >= T_stop_accepting_new_work
+         + T_max_in_flight_work
+         + T_flush_and_close_resources
+         + T_buffer
 ```
 
-Ví dụ, dịch vụ cần tối đa 2 giây để tách khỏi đường traffic, 12 giây cho request đang xử lý, 3 giây để đóng kết nối và 3 giây dự phòng: ngân sách khoảng **20 giây**. Hãy chọn grace period và timeout trong ứng dụng sao cho handler kết thúc *trước* thời hạn Docker buộc dừng.
+For instance, if a service needs up to 2 seconds to drop out of traffic routing, 12 seconds for in-flight requests, 3 seconds to close connections, and 3 seconds of safety buffer, the budget is roughly **20 seconds**. Choose the grace period and internal application timeouts so the handler finishes *before* Docker's forced-stop deadline.
 
-Đây là **ước lượng phục vụ thiết kế**, không phải phép bảo đảm request sẽ kết thúc. Nếu có request không giới hạn thời gian, task treo, deadlock hoặc mạng ngắt, hệ thống cần timeout và cơ chế phục hồi tương ứng.
+This is a **design estimate**, not a guarantee that requests will finish. If requests are unbounded, tasks hang, deadlocks occur, or networks drop, the system needs timeouts and corresponding recovery mechanisms.
 
-## 4. Thiết kế ứng dụng graceful shutdown theo trạng thái
+## 4. State-Driven Graceful Shutdown Design
 
-Một ứng dụng dịch vụ nên có vòng đời rõ ràng:
+A service application should follow an explicit lifecycle:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Starting: Process bắt đầu
-    Starting --> Ready: Đã kết nối dependency và khởi tạo
-    Ready --> Draining: Nhận yêu cầu dừng
-    Draining --> Closing: Không còn việc / hết deadline
-    Closing --> Stopped: Đóng tài nguyên và exit
-    Starting --> Failed: Lỗi khởi động
+    [*] --> Starting: Process starts
+    Starting --> Ready: Dependencies connected and initialized
+    Ready --> Draining: Stop requested
+    Draining --> Closing: No active work / deadline reached
+    Closing --> Stopped: Resources closed and exit
+    Starting --> Failed: Startup failure
     Ready --> Failed: Crash / kill / host loss
-    Draining --> Failed: Quá hạn hoặc bị kill
-    Failed --> Recovering: Lần chạy sau
-    Recovering --> Starting: Nạp trạng thái bền vững
+    Draining --> Failed: Timeout expired or killed
+    Failed --> Recovering: Next run
+    Recovering --> Starting: Load durable state
 ```
 
-### 4.1. Khởi động: chưa sẵn sàng thì chưa nhận traffic
+### 4.1. Startup: Do Not Accept Traffic Until Ready
 
-Khi container `running`, tiến trình chính còn sống, nhưng ứng dụng có thể vẫn đang load cấu hình, chạy migration hoặc chờ database. Cần tách:
+When a container is `running`, the main process is alive, yet the application might still be loading configuration, running migrations, or waiting on a database. Separate:
 
-- **Liveness**: tiến trình có khả năng tiếp tục hoạt động hay đang bị treo?
-- **Readiness**: dịch vụ *hiện tại* có thể nhận yêu cầu mới an toàn không?
-- **Startup**: ứng dụng đã hoàn tất quá trình khởi tạo để bắt đầu phục vụ chưa?
+- **Liveness:** is the process capable of continuing, or is it deadlocked/hung?
+- **Readiness:** can the service *currently* accept new requests safely?
+- **Startup:** has the application finished initializing so it can begin serving?
 
-Docker Engine có **HEALTHCHECK** và trường `healthcheck` của Compose để báo `starting`, `healthy` hoặc `unhealthy` tùy điều kiện. Healthcheck không tự cung cấp mọi ngữ nghĩa của readiness; một endpoint như `/readyz` là hợp đồng ở mức ứng dụng và tầng định tuyến cần đọc nó đúng cách.
+Docker Engine provides **HEALTHCHECK** and Compose's `healthcheck` field to report `starting`, `healthy`, or `unhealthy` based on conditions. A healthcheck alone does not deliver full readiness semantics; an endpoint like `/readyz` is an application-level contract that the routing layer must honor properly.
 
-> Docker Engine chỉ đặt container ở trạng thái `unhealthy` **không có nghĩa sẽ tự restart theo `--restart=always`**. Restart policy chủ yếu phản ứng với vòng đời tiến trình; nếu muốn điều phối lại dựa vào health/readiness, cần công cụ giám sát hoặc orchestrator hỗ trợ.
+> Docker Engine marking a container `unhealthy` **does not mean `--restart=always` will automatically restart it**. Restart policies primarily react to process exits; re-orchestrating based on health or readiness requires monitoring tooling or an orchestrator.
 
-### 4.2. Nhận yêu cầu dừng: chuyển sang draining
+### 4.2. Receiving a Stop Request: Transition to Draining
 
-Khi nhận SIGTERM, ứng dụng thường cần thực hiện các bước theo thứ tự:
+Upon receiving SIGTERM, an application should typically follow these steps in order:
 
-1. Đặt cờ **shutting down** để từ chối công việc mới hoặc trả readiness `503`.
-2. Dừng nhận request/message mới, tạm dừng poll từ queue hoặc ngừng cấp phát task.
-3. Chờ các tác vụ đang xử lý hoàn thành trong deadline; nếu không thể xong, hủy có kiểm soát và để chúng được retry.
-4. Ghi checkpoint, commit transaction, ack/nack theo nguyên tắc an toàn.
-5. Đóng listener, kết nối DB/queue và flush những buffer có thể flush trong thời hạn.
-6. Thoát tiến trình với exit code phản ánh kết quả dừng.
+1. Set a **shutting down** flag to reject new work or return `503` on readiness.
+2. Stop accepting new requests/messages, pause queue polling, or halt task dispatching.
+3. Wait for active tasks to complete within a deadline; if they cannot finish, cancel cleanly so they can be retried.
+4. Write checkpoints, commit transactions, and ack/nack according to safety rules.
+5. Close listeners, DB/queue connections, and flush buffers that can flush within the deadline.
+6. Exit with an exit code reflecting the shutdown outcome.
 
-**Thứ tự rất quan trọng**: nếu tiếp tục nhận việc khi chuẩn bị đóng database, một request mới có thể bắt đầu và lập tức thất bại. Nếu ack message trước khi commit dữ liệu, công việc có thể bị mất sau crash. Nếu chờ vô hạn, Docker có thể buộc dừng trước khi ứng dụng cleanup.
+**Order matters greatly:** if you keep accepting work while closing the database, a new request can start and immediately fail. If you ack a message before committing data, work can be lost after a crash. If you wait indefinitely, Docker may force-stop the container before cleanup finishes.
 
-### 4.3. Tín hiệu không tự ngắt mọi tác vụ
+### 4.3. A Signal Does Not Automatically Interrupt Every Task
 
-Một HTTP server có thể ngừng mở kết nối mới nhưng vẫn còn request đang chạy. Một worker có thể ngừng poll nhưng vẫn đang xử lý message đã nhận. Một thread hoặc goroutine có thể đang chờ I/O không có timeout. Handler nhận SIGTERM chỉ là **điểm bắt đầu** shutdown; mã ứng dụng phải truyền cancellation/deadline xuống các thành phần bên trong.
+An HTTP server can stop accepting new connections while still having active requests in flight. A worker can stop polling while still processing an already-fetched message. A thread or goroutine can be blocked on I/O without a timeout. Receiving SIGTERM in a handler is only the **starting point** of shutdown; application code must propagate cancellation/deadlines down to internal components.
 
-Với dịch vụ HTTP, dùng cơ chế graceful shutdown của framework để ngừng nhận kết nối mới và chờ request đang thực thi. Với job/worker, cần quyết định việc nào được hoàn thành, việc nào dừng và cách công việc quay trở lại queue.
+For HTTP services, use the framework's graceful shutdown mechanism to stop accepting new connections and wait for active requests. For jobs/workers, decide which tasks should finish, which should abort, and how unfinished work returns to the queue.
 
-### 4.4. Readiness và đường traffic cần cùng phối hợp
+### 4.4. Readiness and Traffic Routing Must Coordinate
 
-Đổi `/readyz` sang `503` không tự động chuyển traffic nếu bạn chạy Docker trên một host và publish cổng trực tiếp. Load balancer, reverse proxy hoặc orchestrator phải **thực sự sử dụng readiness** để ngừng gửi request mới. Có thể cần giai đoạn pre-drain hoặc chờ propagation trước khi đóng listener để những hệ thống này nhận ra thay đổi.
+Switching `/readyz` to `503` does not automatically redirect traffic if you run Docker on a single host with directly published ports. A load balancer, reverse proxy, or orchestrator must **actively consume readiness** to stop routing new requests. You may need a pre-drain step or propagation delay before closing the listener so upstream routers notice the change.
 
-Trong Docker Compose đơn giản, `healthcheck` giúp quan sát tình trạng container nhưng không đồng nghĩa Compose sẽ tự xoay traffic qua replica khác theo readiness. Khi cần cập nhật không gián đoạn, phải thiết kế cả định tuyến, số replica, kết nối lâu, session và chiến lược rollout.
+In simple Docker Compose setups, `healthcheck` helps observe container health, but Compose does not automatically shift traffic across replicas based on readiness. Achieving zero-downtime updates requires designing routing, replica counts, long-lived connections, sessions, and rollout strategies.
 
-## 5. PID 1, entrypoint và chuyển tiếp tín hiệu
+## 5. PID 1, Entrypoints, and Signal Forwarding
 
-### 5.1. Vì sao Dockerfile ảnh hưởng đến SIGTERM?
+### 5.1. Why Does the Dockerfile Affect SIGTERM?
 
-Docker thường gửi stop signal đến **tiến trình chính của container (PID 1 trong PID namespace)**. Nếu đó không phải tiến trình ứng dụng và tiến trình cha không chuyển tiếp tín hiệu, ứng dụng có thể không biết rằng hệ thống đang yêu cầu dừng.
+Docker typically sends the stop signal to the container's **main process (PID 1 in the PID namespace)**. If that is not the application process and the parent process does not forward signals, the application may never learn that a stop was requested.
 
-Ví dụ Dockerfile dễ gây vấn đề:
+Problematic Dockerfile example:
 
 ```dockerfile
-# Shell-form khiến Docker chạy thông qua shell.
+# Shell form makes Docker run via a shell.
 ENTRYPOINT /app/server
 ```
 
-Tùy shell và cách chạy, tiến trình ứng dụng có thể trở thành **child process** của shell. Nếu shell PID 1 không forward stop signal cho child, thời gian dừng hết trước khi server nhận được cơ hội cleanup.
+Depending on the shell and invocation, the application process may become a **child process** of the shell. If the PID 1 shell does not forward the stop signal to its child, the timeout expires before the server gets a chance to clean up.
 
-Ưu tiên **exec-form**:
+Prefer **exec form**:
 
 ```dockerfile
 ENTRYPOINT ["/app/server"]
 ```
 
-Trong trường hợp này, ứng dụng thường trở thành PID 1 và nhận stop signal trực tiếp. Khi cần wrapper script, sử dụng `exec` để thay thế shell bằng tiến trình chính:
+In this setup, the application normally becomes PID 1 and receives stop signals directly. When a wrapper script is needed, use `exec` to replace the shell with the main process:
 
 ```sh
 #!/bin/sh
 set -eu
 
-# Các bước kiểm tra/chuẩn bị tối thiểu ở đây.
+# Minimal checks/preparation here.
 exec /app/server "$@"
 ```
 
-Không chạy ứng dụng nền bằng `/app/server &` rồi để shell thoát nếu mục tiêu là cho Docker theo dõi trực tiếp vòng đời ứng dụng. Cũng không dùng `tail -f /dev/null` hoặc một vòng lặp vô hạn chỉ để “giữ container sống”: Docker cần theo dõi **tiến trình dịch vụ thật**.
+Do not background the application with `/app/server &` and let the shell exit if Docker is supposed to track the application's lifecycle directly. Nor should you use `tail -f /dev/null` or an infinite loop merely to "keep the container alive": Docker needs to track the **real service process**.
 
-### 5.2. PID 1 còn phải xử lý child process
+### 5.2. PID 1 Must Also Handle Child Processes
 
-Trong Linux, PID 1 có vai trò đặc biệt với tín hiệu và thu dọn child processes đã kết thúc. Nếu ứng dụng tự fork nhiều subprocess nhưng không `wait`/reap đúng cách, có thể phát sinh zombie processes.
+On Linux, PID 1 has special duties regarding signals and reaping terminated child processes. If an application forks subprocesses without calling `wait`/reaping properly, zombie processes can accumulate.
 
-Đối với workload có nhiều child process, cân nhắc:
+For workloads with multiple child processes, consider:
 
-- Sửa ứng dụng/wrapper để forward signal và thu dọn child đúng.
-- Dùng `docker run --init` hoặc `init: true` trong Compose khi phù hợp. Docker sẽ đặt một init process nhỏ phía trước ứng dụng để hỗ trợ chuyển tiếp tín hiệu và reap orphaned children.
-- Không giả định `--init` giải quyết lỗi nghiệp vụ hay thay thế graceful shutdown handler của server.
+- Fixing the application/wrapper to forward signals and reap children properly.
+- Using `docker run --init` or `init: true` in Compose when appropriate. Docker inserts a tiny init process in front of the application to assist with signal forwarding and reaping orphaned children.
+- Never assuming `--init` fixes business-logic bugs or replaces the server's graceful shutdown handler.
 
-Nếu dùng init, container PID 1 có thể là init process thay vì binary ứng dụng; cần xác nhận đường forwarding tín hiệu và cách app nhận shutdown trên thực tế.
+When using init, container PID 1 may be the init process rather than the application binary; verify the actual signal forwarding path and how the app receives shutdown.
 
-## 6. Ví dụ ứng dụng Go xử lý SIGTERM và HTTP drain
+## 6. Go Application Example Handling SIGTERM and HTTP Drain
 
-Ví dụ sau là một server nhỏ dùng **Go standard library**. Nó có `/readyz` để báo sẵn sàng, `/work` mô phỏng request kéo dài vài giây và bắt cả `SIGTERM` lẫn `SIGINT`. Khi nhận tín hiệu, server ngừng nhận request mới, chờ những request còn hoạt động tối đa 15 giây rồi thoát.
+The following example is a small server using the **Go standard library**. It provides `/readyz` to report readiness, `/work` to simulate a multi-second request, and catches both `SIGTERM` and `SIGINT`. Upon receiving a signal, the server stops accepting new requests, waits up to 15 seconds for active requests, and then exits.
 
-Tạo file `main.go` trong thư mục thử nghiệm **bên ngoài repository nội dung học tập** khi tự thực hành:
+Create `main.go` in an experimental directory **outside the learning content repository** when practicing:
 
 ```go
 package main
@@ -263,14 +263,14 @@ func main() {
         ReadHeaderTimeout: 5 * time.Second,
     }
 
-    // ListenAndServe chạy ở goroutine riêng; shutdown gọi từ main.
+    // ListenAndServe runs in a separate goroutine; shutdown is called from main.
     serverErr := make(chan error, 1)
     go func() {
         log.Println("listening on :8080")
         serverErr <- srv.ListenAndServe()
     }()
 
-    // SIGTERM là tín hiệu dừng mặc định trên Linux container.
+    // SIGTERM is the default stop signal on Linux containers.
     ctx, stop := signal.NotifyContext(
         context.Background(), os.Interrupt, syscall.SIGTERM,
     )
@@ -286,10 +286,10 @@ func main() {
         )
         defer cancel()
 
-        // Ngừng nhận connection mới và chờ request hiện tại.
+        // Stop accepting new connections and wait for current requests.
         if err := srv.Shutdown(shutdownCtx); err != nil {
             log.Printf("graceful shutdown failed: %v", err)
-            // Khi vượt deadline, đóng kết nối đang mở.
+            // When deadline expires, close open connections.
             _ = srv.Close()
         }
         log.Println("shutdown complete")
@@ -301,23 +301,23 @@ func main() {
 }
 ```
 
-**Cơ chế quan trọng của ví dụ:**
+**Key mechanics in this example:**
 
-- `signal.NotifyContext` phát tín hiệu hủy khi ứng dụng nhận SIGTERM/SIGINT. Đây là signal của process; không phụ thuộc Docker SDK.
-- `atomic.Bool` cho phép chuyển trạng thái readiness giữa các goroutine an toàn.
-- `http.Server.Shutdown` ngừng tiếp nhận kết nối mới và đợi những HTTP request còn hoạt động. Nó **không tự đóng mọi kết nối nâng cấp** như WebSocket; ứng dụng dùng WebSocket, streaming, gRPC hoặc background worker phải thêm logic drain riêng.
-- Request `/work` có thời lượng hữu hạn để thấy sự khác biệt giữa stop có kiểm soát và kill đột ngột.
-- Nếu quá 15 giây, ứng dụng cưỡng bức đóng HTTP connections bằng `Close` trước khi thoát. Đây là giới hạn của chương trình, không phải lệnh Docker.
-- Ví dụ phục vụ học tập, chưa có auth/TLS, tracing, rate limit hay cơ chế quản lý transaction của ứng dụng thật.
+- `signal.NotifyContext` cancels the context when the application receives SIGTERM/SIGINT. This uses process signals, independent of the Docker SDK.
+- `atomic.Bool` safely flips readiness state across goroutines.
+- `http.Server.Shutdown` stops accepting new connections and waits for active HTTP requests. It **does not automatically close upgraded connections** such as WebSockets; applications using WebSockets, streaming, gRPC, or background workers must add separate drain logic.
+- The `/work` request has a finite duration so you can observe the difference between a controlled stop and an abrupt kill.
+- If 15 seconds pass, the app forcibly closes open HTTP connections via `Close` before exiting. This is a program-level limit, not a Docker command.
+- This example is for learning; it omits auth/TLS, tracing, rate limiting, and real transaction management.
 
-Có một điểm cần hiểu đúng: chương trình chuyển `ready=false` rồi gọi `Shutdown` gần như ngay sau đó. Trạng thái `503` vì vậy có thể chỉ tồn tại rất ngắn trước khi listener ngừng nhận request. Trong production, nếu dùng load balancer dựa trên readiness, nên triển khai **bước ngừng định tuyến/pre-drain riêng** trước khi đóng listener hoặc dùng lifecycle hook của orchestrator, không kỳ vọng ví dụ nhỏ này tự bảo đảm zero downtime.
+One nuance to understand clearly: the program sets `ready=false` and calls `Shutdown` almost immediately afterward. As a result, `503` may only be observable for a tiny window before the listener stops accepting connections. In production, when load balancers rely on readiness, implement a **separate de-routing/pre-drain delay** before closing the listener or use orchestrator lifecycle hooks, rather than expecting this minimal example to deliver zero downtime on its own.
 
-### 6.1. Dockerfile để process Go nhận tín hiệu trực tiếp
+### 6.1. Dockerfile So the Go Process Receives Signals Directly
 
-Trong thư mục lab chứa `main.go`, tạo `Dockerfile`:
+In the lab directory containing `main.go`, create `Dockerfile`:
 
 ```dockerfile
-# Chọn phiên bản Go/Alpine được tổ chức hỗ trợ khi sử dụng thực tế.
+# Choose Go/Alpine versions supported by your organization in real usage.
 FROM golang:1.25-alpine AS build
 WORKDIR /src
 COPY main.go .
@@ -332,18 +332,18 @@ STOPSIGNAL SIGTERM
 ENTRYPOINT ["/server"]
 ```
 
-Giải thích:
+Explanation:
 
-- Multi-stage build giữ công cụ biên dịch khỏi image runtime.
-- `CGO_ENABLED=0` tạo Go binary không phụ thuộc thư viện C cho ví dụ dùng standard library.
-- `USER app` tránh chạy tiến trình ứng dụng với root trong container.
-- `STOPSIGNAL SIGTERM` đặt rõ stop signal ở image, dù đây thường là giá trị mặc định cho Linux.
-- Exec-form `ENTRYPOINT` giúp binary nhận stop signal trực tiếp.
-- Image Alpine có BusyBox utilities, tiện kiểm thử healthcheck đơn giản; ứng dụng production cần pin/scan các base image theo quy trình chuỗi cung ứng.
+- Multi-stage build keeps compiler tooling out of the runtime image.
+- `CGO_ENABLED=0` produces a static Go binary without C library dependencies for this standard-library example.
+- `USER app` avoids running the application process as root inside the container.
+- `STOPSIGNAL SIGTERM` explicitly states the image's stop signal, even though it is already the Linux default.
+- Exec-form `ENTRYPOINT` delivers stop signals straight to the binary.
+- Alpine includes BusyBox utilities for simple healthcheck tests; production apps must pin/scan base images according to supply-chain policies.
 
-Tag phiên bản trong ví dụ là **minh họa**. Khi thực hiện, chọn tag/build platform hợp lệ và được hỗ trợ trong môi trường của bạn; không dựa vào một tag mẫu như cam kết an toàn lâu dài.
+Version tags in the example are **illustrative**. When practicing, pick valid tags/build platforms supported in your environment; do not treat sample tags as long-term security guarantees.
 
-Build và chạy trên **máy thử nghiệm đã cài Docker Engine**:
+Build and run on a **test machine with Docker Engine installed**:
 
 ```bash
 docker build -t signal-app:lab .
@@ -359,11 +359,11 @@ docker logs signal-app-lab
 curl http://127.0.0.1:8080/readyz
 ```
 
-`--stop-timeout 25` đặt giới hạn Docker chờ khi dừng; code cho `Shutdown` tối đa 15 giây, để lại khoảng dự phòng trước khi Docker buộc dừng. Với dịch vụ thật, hãy điều chỉnh hai thời hạn dựa trên độ dài request và mục tiêu downtime, thay vì sao chép các con số minh họa.
+`--stop-timeout 25` sets Docker's wait limit when stopping; the code gives `Shutdown` up to 15 seconds, leaving safety margin before Docker forces termination. For real services, tune both deadlines based on request duration and downtime goals rather than copying sample numbers.
 
-### 6.2. Thử dừng khi một request đang chạy
+### 6.2. Testing a Stop While a Request Is Running
 
-Dùng **hai terminal** kết nối cùng Docker context.
+Use **two terminals** connected to the same Docker context.
 
 Terminal A:
 
@@ -371,7 +371,7 @@ Terminal A:
 curl -v http://127.0.0.1:8080/work
 ```
 
-Ngay khi request bắt đầu, tại terminal B:
+As soon as the request begins, in Terminal B:
 
 ```bash
 docker stop --time 25 signal-app-lab
@@ -380,9 +380,9 @@ docker ps -a --filter name=signal-app-lab
 docker logs --timestamps signal-app-lab
 ```
 
-Nếu request `/work` còn thời gian trong giới hạn 15 giây, `Shutdown` có thể chờ handler trả response rồi tiến trình kết thúc. Nếu request đã xong trước khi bạn chạy `docker stop`, không thể quan sát tình huống “đang xử lý” từ lần thử đó; hãy chạy lại khi cần.
+If `/work` completes within the 15-second budget, `Shutdown` waits for the handler to return its response and then the process exits. If the request already finished before you ran `docker stop`, you did not observe the "in-flight" case on that attempt; repeat if needed.
 
-Trong trường hợp chương trình thoát bình thường, `docker inspect` thường cho biết exit code 0:
+When the program exits normally, `docker inspect` typically reports exit code 0:
 
 ```bash
 docker inspect --format \
@@ -390,23 +390,23 @@ docker inspect --format \
   signal-app-lab
 ```
 
-Lần chạy tiếp theo có thể khởi động lại **cùng container**:
+Subsequent runs can start **the same container** again:
 
 ```bash
 docker start signal-app-lab
 curl http://127.0.0.1:8080/readyz
 ```
 
-Không chạy `docker run --name signal-app-lab` thêm lần nữa khi tên này vẫn được container cũ sử dụng. Dọn môi trường khi hoàn tất:
+Do not run `docker run --name signal-app-lab` again while that name is still held by the existing container. Clean up when done:
 
 ```bash
 docker stop signal-app-lab
 docker rm signal-app-lab
 ```
 
-### 6.3. Dùng Compose để khai báo grace period
+### 6.3. Using Compose to Declare the Grace Period
 
-Có thể diễn đạt cùng ý định trong `compose.yaml`:
+You can express the same intent in `compose.yaml`:
 
 ```yaml
 services:
@@ -427,7 +427,7 @@ services:
       start_period: 5s
 ```
 
-Ở đây `init: true` minh họa cách dùng init nhỏ để hỗ trợ signal forwarding và thu dọn child processes; ứng dụng Go đơn tiến trình vốn đã xử lý tín hiệu nên init không phải điều kiện bắt buộc. Healthcheck dùng `wget` từ Alpine/BusyBox **bên trong container**, do đó nếu thay image runtime bằng `scratch` hoặc image không chứa `wget`, cần đổi cách kiểm tra cho phù hợp.
+Here `init: true` demonstrates using a tiny init for signal forwarding and child process reaping; a single-process Go app already handles signals, so init is not strictly required. The healthcheck uses `wget` from Alpine/BusyBox **inside the container**, so if you switch the runtime image to `scratch` or an image without `wget`, change the probe accordingly.
 
 ```bash
 docker compose config
@@ -437,24 +437,24 @@ docker compose stop
 docker compose down
 ```
 
-Chỉ thực hiện các lệnh trên tại thư mục lab chứa đúng `compose.yaml`. `docker compose down` dừng và xóa container/network thuộc project Compose; các named volume có dữ liệu cần giữ phải được quản lý và backup riêng, không tùy tiện thêm `-v` để xóa volume.
+Run these commands only in the lab directory containing that `compose.yaml`. `docker compose down` stops and removes Compose project containers/networks; named volumes holding data you want to keep must be managed and backed up separately—never casually add `-v` to wipe volumes.
 
-**Giới hạn:** `stop_grace_period` cho thời gian dừng container; nó không tự thiết lập load balancer, replica khác, fencing hay chuyển dữ liệu sang host mới. Một Compose project một host vẫn có single point of failure.
+**Limitation:** `stop_grace_period` grants stop time per container; it does not set up load balancers, extra replicas, fencing, or cross-host data migration. A single-host Compose project still has a single point of failure.
 
-## 7. Thiết kế worker/consumer dừng an toàn
+## 7. Designing Workers/Consumers for Safe Shutdown
 
-HTTP server cần drain request, còn worker cần drain **công việc đã nhận**. Ví dụ một worker tiêu thụ message từ queue:
+An HTTP server drains requests, while a worker drains **dequeued work**. Consider a worker consuming messages from a queue:
 
-1. Poll message từ broker.
-2. Thực hiện nghiệp vụ.
-3. Lưu kết quả bền vững vào database.
-4. Xác nhận đã xử lý (ack) với broker.
+1. Poll a message from the broker.
+2. Execute business logic.
+3. Persist results durably to the database.
+4. Acknowledge processing (ack) to the broker.
 
-Nếu tiến trình chết sau bước 3 nhưng trước bước 4, broker có thể phát lại message. Nếu ack trước khi lưu kết quả và sau đó container chết, công việc có thể bị mất. Vì vậy, thiết kế phải gắn với **delivery semantics** của broker và trạng thái ứng dụng, không chỉ gọi `docker stop` đúng.
+If the process dies after step 3 but before step 4, the broker may redeliver the message. If you ack before saving results and the container then dies, the work can be lost. Therefore, design must align with the broker's **delivery semantics** and application state, not merely running `docker stop` properly.
 
-### 7.1. Tách ngừng nhận việc và xử lý việc đang chạy
+### 7.1. Separating Stop-Polling from Finishing Active Work
 
-Pseudo-code minh họa:
+Illustrative pseudocode:
 
 ```text
 on SIGTERM:
@@ -475,20 +475,20 @@ while application is running:
         ack message only after safe commit
 ```
 
-Đây là **thuật toán khái niệm**, không phải một chương trình dùng trực tiếp cho mọi broker. Đối với Kafka, RabbitMQ, SQS hoặc queue do tổ chức xây dựng, cơ chế commit offset, ack, visibility timeout và redelivery khác nhau. Cần tuân thủ thứ tự và semantics của hệ thống đang dùng.
+This is a **conceptual algorithm**, not drop-in code for every broker. Across Kafka, RabbitMQ, SQS, or custom queues, offset commits, acks, visibility timeouts, and redelivery rules differ. Follow the ordering and semantics of your actual system.
 
-### 7.2. Idempotency: chạy lại không làm nhân đôi tác dụng
+### 7.2. Idempotency: Retrying Without Duplicating Side Effects
 
-Giả sử message có `event_id=evt-001` yêu cầu cộng điểm thưởng cho khách hàng. Worker xử lý xong và commit điểm vào database nhưng crash trước khi ack; broker gửi lại message sau khi worker restart. Nếu cứ cộng điểm thêm lần nữa, số dư sai.
+Suppose message `event_id=evt-001` adds loyalty points for a customer. The worker finishes processing and commits the points to the database, then crashes before acking; the broker redelivers the message after the worker restarts. If points are added again, the balance becomes wrong.
 
-Thiết kế thường dùng:
+Common design:
 
-- Gắn **event ID/idempotency key** ổn định cho mỗi tác vụ.
-- Trong một transaction, kiểm tra/ghi nhận event ID đã xử lý và cập nhật dữ liệu nghiệp vụ; ràng buộc unique hoặc cơ chế đồng bộ của database tránh hai worker cùng xử lý trùng.
-- Chỉ ack sau khi transaction thành công.
-- Nếu message được phát lại, nhận diện ID đã hoàn tất và ack mà không lặp lại tác dụng.
+- Attach a stable **event ID / idempotency key** to each task.
+- Within a single transaction, check/record the processed event ID and update business data; a unique constraint or database concurrency control prevents two workers from double-applying.
+- Ack only after the transaction succeeds.
+- On redelivery, recognize the already-completed ID and ack without repeating side effects.
 
-Pseudo-code:
+Pseudocode:
 
 ```text
 for each message:
@@ -500,190 +500,190 @@ for each message:
     acknowledge message
 ```
 
-Cách kiểm tra/ghi cần có mức cô lập và ràng buộc phù hợp; chỉ làm `SELECT` rồi `INSERT` ở hai bước không bảo vệ concurrency có thể gặp race. Khi có tác dụng ngoài DB như gửi email/gọi API thanh toán, cần chiến lược **outbox**, idempotency key ở đối tác hoặc cơ chế đối soát. Không có `--restart` nào tự tạo bảo đảm exactly-once xuyên qua các hệ thống.
+Checking/recording requires suitable isolation levels and constraints; a plain two-step `SELECT` then `INSERT` without concurrency guards can suffer race conditions. When external side effects exist—such as sending emails or calling payment APIs—use an **outbox pattern**, partner idempotency keys, or reconciliation workflows. No `--restart` flag creates cross-system exactly-once guarantees.
 
-### 7.3. Job dài phải có checkpoint
+### 7.3. Long Jobs Must Checkpoint
 
-Nếu một tác vụ batch xử lý 100.000 bản ghi và chỉ lưu tiến độ trong RAM, host mất ở bản ghi thứ 90.000 khiến job phải chạy lại từ đầu. Nên chia tác vụ thành đơn vị nhỏ, checkpoint ra cơ sở dữ liệu/object storage và bảo đảm lần chạy mới biết phần nào đã hoàn thành.
+If a batch job processes 100,000 records and keeps progress only in RAM, losing the host at record 90,000 forces restarting from scratch. Split work into smaller chunks, write checkpoints to a database or object storage, and ensure the next run knows what already completed.
 
-Checkpoint phải được commit đúng thời điểm, ví dụ cùng transaction với đầu ra nghiệp vụ nếu có thể. Nếu checkpoint đánh dấu hoàn thành **trước** khi dữ liệu chính bền vững, hệ thống có nguy cơ bỏ sót công việc sau crash.
+Commit checkpoints at the right time—ideally in the same transaction as business outputs where possible. Marking a checkpoint complete **before** primary data is durable risks skipping work after a crash.
 
-## 8. Restart container và mất host là hai bài toán khác nhau
+## 8. Container Restarts and Host Loss Are Two Different Problems
 
-### 8.1. Restart policy giải quyết được gì?
+### 8.1. What Do Restart Policies Solve?
 
-Docker hỗ trợ các restart policy như `no`, `on-failure`, `always` và `unless-stopped`. Trong điều kiện phù hợp, daemon có thể thử chạy lại container đã kết thúc. Những policy này hữu ích cho lỗi tiến trình trên **cùng Docker host**, nhưng không đảm bảo phát hiện hoặc tự chuyển workload khi host đã biến mất.
+Docker supports restart policies such as `no`, `on-failure`, `always`, and `unless-stopped`. Under matching conditions, the daemon can try restarting an exited container. These policies help with process crashes on **the same Docker host**, but they neither detect nor migrate workloads when the host itself disappears.
 
-| Cơ chế | Có thể làm | Không thể bảo đảm |
+| Mechanism | Can do | Cannot guarantee |
 | --- | --- | --- |
-| `docker restart TEN_CONTAINER` | Dừng rồi chạy lại cùng container theo lệnh người dùng | Cập nhật image/config hoặc chuyển sang host khác |
-| `--restart=on-failure[:N]` | Thử lại khi PID 1 kết thúc với mã khác 0, theo giới hạn | Chạy lại khi hoàn thành mã 0, phục hồi mất host |
-| `--restart=always` | Tự khởi chạy lại theo chính sách trên Engine, kể cả sau daemon restart | Tạo high availability đa host |
-| `--restart=unless-stopped` | Tương tự always nhưng tôn trọng dừng thủ công qua daemon restart | Thay thế backup hoặc orchestration |
-| Healthcheck | Báo trạng thái healthy/unhealthy cho hệ thống quan sát | Tự restart trên Docker Engine chỉ nhờ trạng thái unhealthy |
+| `docker restart CONTAINER_NAME` | Stops and restarts the same container on user command | Updating image/config or moving to another host |
+| `--restart=on-failure[:N]` | Retries when PID 1 exits non-zero, up to limit | Restarting on exit 0, recovering from host loss |
+| `--restart=always` | Auto-restarts per policy on Engine, including after daemon restart | Multi-host high availability |
+| `--restart=unless-stopped` | Similar to always, while respecting manual stop across daemon restarts | Replacing backups or orchestration |
+| Healthcheck | Reports healthy/unhealthy status for observability | Auto-restarting on standalone Docker Engine solely from unhealthy state |
 
-Các policy có quy tắc về thời điểm container được xem là đã chạy thành công và việc dừng thủ công. Không mặc định một container crash ngay khi khởi động sẽ được retry vô hạn như mong đợi. Khi cần xác định hành vi thật, kiểm tra `docker inspect`, `docker events`, log daemon và tài liệu của phiên bản Engine.
+Policies have rules regarding when a container counts as having started successfully and how manual stops behave. Do not assume an immediately crashing container will retry infinitely as expected. Verify actual behavior with `docker inspect`, `docker events`, daemon logs, and your Engine version's docs.
 
-### 8.2. Host reboot có thể khác mất host hoàn toàn
+### 8.2. A Host Reboot Differs from Total Host Loss
 
-Nếu host reboot có kiểm soát và quay trở lại, một số điều kiện phải đồng thời đúng để dịch vụ phục hồi:
+If a host reboots cleanly and comes back up, several conditions must simultaneously hold for a service to recover:
 
-1. Hệ điều hành và Docker daemon/VM được khởi động trở lại.
-2. Image, volume, filesystem và network cần thiết vẫn truy cập được.
-3. Restart policy hoặc công cụ triển khai khởi chạy lại container đúng ý định.
-4. Ứng dụng khởi động, đọc trạng thái bền vững, kết nối dependency và đạt readiness.
+1. The OS and Docker daemon/VM start back up.
+2. Required images, volumes, filesystems, and networks remain accessible.
+3. Restart policies or deployment tooling relaunch containers as intended.
+4. Applications start, read persisted state, reconnect to dependencies, and become ready.
 
-Nếu host **mất vĩnh viễn**, hoặc disk chứa dữ liệu local không còn truy cập được, Docker Engine trên host đó không thể xử lý sự cố cho chính nó. Cần một host thay thế và cơ chế triển khai/điều phối phù hợp, ví dụ dịch vụ cluster orchestrator hoặc runbook failover. Chuyển container sang host khác còn phụ thuộc địa chỉ mạng, image, secrets, state, storage và dịch vụ bên ngoài.
+If a host is **permanently lost**, or a disk holding local data becomes inaccessible, Docker Engine on that host cannot heal itself. You need a replacement host and suitable deployment/orchestration mechanisms—such as a cluster orchestrator or failover runbook. Moving a container to another host also depends on network addressing, images, secrets, state, storage, and external services.
 
-### 8.3. Khi host chết, không có SIGTERM để chờ
+### 8.3. When a Host Dies, There Is No SIGTERM to Wait For
 
-Mất điện hoặc kernel panic có thể xảy ra mà ứng dụng không nhận bất kỳ tín hiệu nào. Mọi thiết kế chỉ ghi dữ liệu ở shutdown handler đều không đủ tin cậy. Để vượt qua tình huống này, cần:
+Power outages or kernel panics can occur without delivering any signal to the application. Any design that writes state only inside a shutdown handler is unreliable. To survive abrupt host loss, you need:
 
-- Ghi kết quả quan trọng vào durable storage **trong quá trình xử lý**, không đợi lúc dừng.
-- Có transaction/ack/checkpoint đúng thứ tự.
-- Thực hiện recovery, đối soát và xử lý lặp sau khi start.
-- Thiết kế timeout và retry của client khi request đang xử lý bị cắt.
-- Có backup và kịch bản phục hồi khi volume hoặc host không còn.
+- Durable writes to persistent storage **during normal processing**, not deferred until stop.
+- Properly ordered transactions, acks, and checkpoints.
+- Recovery, reconciliation, and duplicate handling on startup.
+- Client-side timeouts and retries when in-flight requests are severed.
+- Backups and recovery procedures when volumes or hosts vanish.
 
-### 8.4. Volume không đồng nghĩa với high availability
+### 8.4. Volumes Do Not Equal High Availability
 
-Named volume giúp dữ liệu sống lâu hơn container trên cùng Docker host, nhưng **local Docker volume thường gắn với storage của host**. Khi container được chạy trên một host khác, volume cục bộ cũ không tự xuất hiện ở đó.
+Named volumes outlive individual containers on the same Docker host, yet **local Docker volumes usually live on host storage**. When a container runs on another host, the old local volume does not automatically appear there.
 
-Đối với hệ thống cần failover nhiều host, cân nhắc dịch vụ lưu trữ ngoài/managed database, replicated storage hoặc network storage có đặc tính nhất quán và backup rõ ràng. Lựa chọn phải phù hợp với ứng dụng: việc cùng lúc mount một filesystem từ nhiều node không tự bảo đảm database có thể chạy an toàn đa writer.
+For systems needing multi-host failover, consider external/managed databases, replicated storage, or network storage with clear consistency semantics and backups. Match storage to the workload: mounting a single filesystem across multiple nodes does not automatically allow a database to run safely with multiple writers.
 
-## 9. Hợp đồng phục hồi của ứng dụng: startup, state, dependencies
+## 9. Application Recovery Contract: Startup, State, Dependencies
 
-### 9.1. Startup phải chịu được chạy lại
+### 9.1. Startup Must Tolerate Re-Execution
 
-Một ứng dụng production có thể start nhiều lần qua deploy, restart policy hoặc failover. Startup nên:
+A production application may start many times via deployments, restart policies, or failovers. Startup should:
 
-- Đọc lại cấu hình và secret từ nguồn được quản lý.
-- Thiết lập connection pools, kiểm tra dependency theo deadline và có retry/backoff phù hợp.
-- Không thực hiện tác dụng nghiệp vụ không idempotent chỉ vì tiến trình start lại.
-- Có cơ chế lock/leader election hoặc transaction nếu chỉ một worker được thực hiện một thao tác trên toàn hệ thống.
-- Chỉ báo ready khi đã có thể xử lý request an toàn.
+- Reload configuration and secrets from managed sources.
+- Initialize connection pools, verify dependencies with bounded deadlines, and apply retry/backoff.
+- Avoid performing non-idempotent business effects merely because the process restarted.
+- Use locks, leader election, or transactions if only one worker across the system should perform a given action.
+- Report ready only once it can process requests safely.
 
-Ví dụ, việc tự động chạy migration database **ở mỗi replica khi start** có thể gây tranh chấp nếu migration không hỗ trợ chạy đồng thời. Nên xác định rõ cách tổ chức migration trong pipeline hoặc job chuyên biệt, với khóa và rollback phù hợp.
+For instance, automatically running database migrations **on every replica at startup** can cause contention if migrations are not concurrency-safe. Define migrations explicitly in pipelines or dedicated jobs with appropriate locking and rollback plans.
 
-### 9.2. Ưu tiên giữ state ngoài vòng đời container
+### 9.2. Prefer Keeping State Outside the Container Lifecycle
 
-| Loại state | Nơi lưu phù hợp | Cần kiểm soát |
+| State type | Suitable storage | Controls needed |
 | --- | --- | --- |
-| Request đang xử lý | RAM tạm thời + transaction/context | Deadline, retry client, idempotency key |
-| Hồ sơ/tài khoản/đơn hàng | Database bền vững | Transaction, replication, backup, migration |
-| File upload hoặc artifact | Object storage/volume được quản lý | Commit, quyền truy cập, checksum, backup |
-| Job progress | DB/checkpoint store | Atomicity và khả năng tiếp tục |
-| Queue message chưa ack | Message broker có durability phù hợp | Redelivery, visibility timeout, consumer group |
-| Cache | Cache service hoặc bộ nhớ tái tạo được | TTL, eviction, warm-up; không coi cache là source of truth |
-| Config/secret | Secret manager/config được quản lý | Không hardcode trong image, giới hạn quyền |
+| In-flight request | Ephemeral RAM + transaction/context | Deadlines, client retries, idempotency keys |
+| Profiles/accounts/orders | Durable database | Transactions, replication, backups, migrations |
+| Uploaded files or artifacts | Object storage / managed volume | Commits, access permissions, checksums, backups |
+| Job progress | DB / checkpoint store | Atomicity and resumability |
+| Unacked queue messages | Durable message broker | Redelivery, visibility timeout, consumer groups |
+| Cache | Cache service or rebuildable memory | TTL, eviction, warm-up; never treat cache as source of truth |
+| Config/secrets | Secret manager / managed config | No hardcoding in images, least-privilege access |
 
-Docker writable layer chỉ phù hợp cho dữ liệu tạm chấp nhận mất khi container được thay. Những thông tin cần phục hồi phải có nơi lưu độc lập hơn vòng đời tiến trình/container; nếu đòi hỏi sống sót cả khi mất host, hãy kiểm tra rõ failure domain của nơi lưu.
+Docker's writable layer is suitable only for temporary data acceptable to lose when a container is replaced. Data needed for recovery must live independently of process/container lifecycles; if it must survive host loss, verify the storage backend's failure domains.
 
-### 9.3. Retry và timeout từ phía client
+### 9.3. Client-Side Retries and Timeouts
 
-Trong lúc deploy hoặc failover, client có thể gặp `connection reset`, timeout hoặc HTTP 503. Retry có thể cải thiện khả năng phục hồi, nhưng chỉ an toàn với thao tác idempotent hoặc thao tác có cơ chế chống trùng. Với yêu cầu như thanh toán, không tự động POST lại vô điều kiện; sử dụng idempotency key và cơ chế truy vấn/truy vết kết quả.
+During deployments or failovers, clients may encounter `connection reset`, timeouts, or HTTP 503. Retries improve resilience, yet are safe only for idempotent operations or operations protected against duplicates. For actions like payments, never blindly retry POST requests; use idempotency keys and status-query endpoints.
 
-Timeout quá dài khiến thread/connection bị giữ vô hạn; timeout quá ngắn gây thất bại giả khi ứng dụng đang hoàn tất công việc hợp lệ. Cần phối hợp deadline giữa client, gateway, service và database.
+Timeouts that are too long hold threads/connections indefinitely; timeouts that are too short cause false failures while the backend is still finishing valid work. Align deadlines across clients, gateways, services, and databases.
 
-## 10. Thời gian dừng và cách triển khai phù hợp
+## 10. Shutdown Timeouts and Appropriate Deployment Practices
 
-### 10.1. Thiết kế budget theo lớp
+### 10.1. Layer-by-Layer Budget Design
 
-Giả sử bạn cho Docker tối đa 30 giây để dừng ứng dụng:
+Suppose Docker is allowed at most 30 seconds to stop the application:
 
-| Giai đoạn | Ví dụ ngân sách | Ai chịu trách nhiệm? |
+| Stage | Sample budget | Who is responsible? |
 | --- | ---: | --- |
-| Ngừng định tuyến công việc mới | 4 giây | Gateway/orchestrator + readiness |
-| Drain request/job đang chạy | 18 giây | Ứng dụng/framework |
-| Flush log, đóng connection/checkpoint | 4 giây | Ứng dụng và dependency |
-| Dự phòng | 4 giây | Toàn bộ quy trình |
-| **Tổng** | **30 giây** | Phải nhỏ hơn hoặc bằng grace period đã cấu hình |
+| Stop routing new work | 4 seconds | Gateway/orchestrator + readiness |
+| Drain in-flight requests/jobs | 18 seconds | Application/framework |
+| Flush logs, close connections/checkpoints | 4 seconds | Application and dependencies |
+| Safety buffer | 4 seconds | End-to-end flow |
+| **Total** | **30 seconds** | Must be less than or equal to configured grace period |
 
-Các con số chỉ minh họa. Nếu job có thể kéo dài hàng giờ, không hợp lý để tăng grace period lên hàng giờ mà không thiết kế checkpoint hoặc cơ chế tiếp tục từ tiến độ đã lưu. Nếu một request cần lâu hơn giới hạn shutdown, app phải có quy trình trả việc vào queue hoặc phát tín hiệu retry cho client.
+Numbers are illustrative. If a job can run for hours, extending the grace period to hours without checkpointing or resumability makes no sense. If a request exceeds the shutdown limit, the app must return work to a queue or signal the client to retry.
 
-### 10.2. Một instance không thể bảo đảm zero downtime
+### 10.2. A Single Instance Cannot Guarantee Zero Downtime
 
-Ngay cả khi graceful shutdown đúng, nếu chỉ có **một container** phục vụ tất cả traffic, khi container dừng sẽ có khoảng không sẵn sàng cho request mới. Không thể dùng SIGTERM handler để tạo một replica thay thế chưa tồn tại.
+Even with flawless graceful shutdown, if only **one container** serves all traffic, stopping that container creates an unavailability window for new requests. A SIGTERM handler cannot conjure up a replacement replica that does not exist.
 
-Muốn giảm downtime khi deploy, thường cần nhiều instance, reverse proxy/load balancer biết readiness, rollout theo đợt, dữ liệu ngoài container và cơ chế chuyển traffic. Compose đơn lẻ không mặc nhiên cung cấp rolling update và rescheduling nhiều host như orchestrator.
+Reducing deployment downtime generally requires multiple instances, readiness-aware reverse proxies/load balancers, rolling updates, externalized state, and traffic shifting. Standalone Compose does not inherently provide multi-host rolling updates and rescheduling like an orchestrator.
 
-### 10.3. Đừng dùng sleep cố định như cơ chế chính
+### 10.3. Do Not Use Fixed Sleeps as the Main Mechanism
 
-Một script có `sleep 30` trước khi thoát có thể trì hoãn shutdown mà không bảo đảm request hoàn tất. Nên dùng signal handling, theo dõi in-flight requests và deadline thực tế. Khoảng chờ ngắn để load balancer nhận trạng thái readiness chỉ hữu ích khi đã hiểu healthcheck interval, propagation và định tuyến trong môi trường.
+A script running `sleep 30` before exiting delays shutdown without guaranteeing requests finished. Use proper signal handling, active in-flight request tracking, and real deadlines. A short pre-drain pause so load balancers observe readiness flips helps only when aligned with healthcheck intervals, propagation delays, and routing rules in your environment.
 
-## 11. Quan sát và chẩn đoán khi container dừng bất thường
+## 11. Observing and Diagnosing Unexpected Container Stops
 
-### 11.1. Các lệnh kiểm tra cơ bản
+### 11.1. Basic Diagnostic Commands
 
 ```bash
-# Xem tất cả container, kể cả đã dừng.
+# List all containers, including stopped ones.
 docker ps -a
 
-# Trạng thái, mã thoát, OOM và số lần restart.
+# Status, exit code, OOM flag, and restart count.
 docker inspect --format \
   'status={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}} restarts={{.RestartCount}}' \
-  TEN_CONTAINER
+  CONTAINER_NAME
 
-# Kiểm tra giới hạn thời gian dừng và stop signal đã cấu hình.
+# Inspect configured stop timeout and stop signal.
 docker inspect --format \
   'stopTimeout={{.HostConfig.StopTimeout}} stopSignal={{.Config.StopSignal}}' \
-  TEN_CONTAINER
+  CONTAINER_NAME
 
-# Log với timestamp.
-docker logs --timestamps --tail 100 TEN_CONTAINER
+# Logs with timestamps.
+docker logs --timestamps --tail 100 CONTAINER_NAME
 
-# Theo dõi các sự kiện Docker cho container.
-docker events --filter container=TEN_CONTAINER
+# Stream Docker events for the container.
+docker events --filter container=CONTAINER_NAME
 ```
 
-`TEN_CONTAINER` là tên/ID thật. `docker events` theo dõi liên tục đến khi người dùng ngắt. Trường stop timeout/signal có thể rỗng hoặc cho giá trị mặc định tùy cấu hình image/Engine; cần kiểm tra đồng thời Dockerfile và tham số chạy.
+Replace `CONTAINER_NAME` with an actual container name or ID. `docker events` streams continuously until interrupted. Stop timeout/signal fields may appear empty or show defaults depending on image/Engine configuration; check both the Dockerfile and runtime flags.
 
-Các dấu hiệu cần phân biệt:
+Key indicators to distinguish:
 
-- `exit=0` sau một lần stop có kiểm soát: có thể là ứng dụng cleanup rồi thoát bình thường.
-- `exit=137`: thường liên quan bị kết thúc bởi `SIGKILL`, nhưng **không kết luận chắc là OOM** nếu chưa xem `OOMKilled` và ngữ cảnh.
-- `OOMKilled=true`: kiểm tra memory limit, memory leak, số worker/concurrency và RAM/swap của host.
-- `restarts` tăng liên tục: có thể crash loop hoặc ứng dụng thiếu dependency. Restart policy chỉ giúp thử lại, không sửa lỗi.
-- Không thấy log shutdown: có thể do signal chưa đến ứng dụng, PID 1 xử lý sai, process bị kill tức thì hoặc host mất.
+- `exit=0` after a controlled stop: likely the app cleaned up and exited normally.
+- `exit=137`: commonly tied to `SIGKILL` termination, yet **never conclude OOM** without checking `OOMKilled` and context.
+- `OOMKilled=true`: inspect memory limits, memory leaks, worker/concurrency counts, and host RAM/swap.
+- `restarts` climbing steadily: possible crash loop or missing dependency. Restart policies only retry; they do not fix bugs.
+- No shutdown logs: signal never reached the app, PID 1 mishandled it, process was killed instantly, or the host was lost.
 
-### 11.2. Bảng tình huống và cách xử lý
+### 11.2. Symptom and Action Reference Table
 
-| Triệu chứng | Khả năng liên quan | Kiểm tra tiếp |
+| Symptom | Likely possibilities | Next checks |
 | --- | --- | --- |
-| `docker stop` chờ đến hạn rồi container bị kill | Handler không nhận SIGTERM, request treo, grace period quá ngắn | Dockerfile exec-form, PID 1, ứng dụng logs, in-flight requests |
-| Client thấy 502/503 lúc deploy | Traffic vẫn gửi đến instance đang drain hoặc không có replica sẵn | Readiness, LB, rollout order, connection draining |
-| Container tự chạy lại nhưng job bị xử lý trùng | Crash sau commit trước ack hoặc retry không idempotent | Transaction, ack, event IDs, outbox |
-| Sau restart mất file vừa ghi | File nằm ở writable layer bị thay/xóa hoặc chưa fsync/commit | Volume/DB/storage, backup, tính bền vững |
-| Service không phục hồi sau khi host reboot | Docker daemon không tự chạy, policy/volume/network chưa phù hợp | Trạng thái daemon, restart policy, dependency |
-| Host chết hoàn toàn và service không lên ở host mới | Không có orchestrator/failover; state gắn host cũ | HA plan, registry, secrets, replicated storage |
-| `docker ps` báo Up nhưng HTTP không truy cập được | Tiến trình sống nhưng không ready, bind sai, firewall | Health/readiness, app log, port mapping |
-| Container liên tục bị OOM kill | Bộ nhớ giới hạn quá thấp, leak hoặc tải vượt thiết kế | `OOMKilled`, `docker stats`, profiling/tài nguyên |
+| `docker stop` waits until deadline then kills container | Handler missed SIGTERM, hung request, grace period too short | Exec-form Dockerfile, PID 1, app logs, in-flight requests |
+| Clients see 502/503 during deployment | Traffic still routed to draining instance or no healthy replica available | Readiness, LB, rollout order, connection draining |
+| Container restarts and jobs run twice | Crashed after commit before ack, or non-idempotent retries | Transactions, acks, event IDs, outbox |
+| Newly written files vanish after restart | Stored in replaced/deleted writable layer, or lacked fsync/commit | Volumes/DB/storage, backups, durability |
+| Service fails to recover after host reboot | Docker daemon did not auto-start, misconfigured policy/volume/network | Daemon status, restart policy, dependencies |
+| Host dies completely and service never starts on new host | No orchestrator/failover; state tied to old host | HA plan, registry, secrets, replicated storage |
+| `docker ps` shows Up yet HTTP is unreachable | Process alive but not ready, wrong bind address, firewall | Health/readiness, app logs, port mappings |
+| Container repeatedly OOM-killed | Memory limit too low, leak, or load exceeds design | `OOMKilled`, `docker stats`, profiling/resources |
 
-### 11.3. Log và tracing phải tồn tại qua sự cố
+### 11.3. Logs and Tracing Must Survive Incidents
 
-Khi host bị hỏng, log chỉ nằm trên host cũng có thể mất. Với workload cần điều tra sau sự cố, đưa log/metrics/traces về hệ thống tập trung và gắn request ID/job ID để đối chiếu. Khi shutdown, có thể flush bộ đệm telemetry trong deadline, nhưng vẫn thiết kế để chấp nhận một phần telemetry không được gửi khi `SIGKILL` hoặc mất host.
+When a host fails, logs stored solely on that host can be lost too. For workloads requiring post-incident forensics, ship logs, metrics, and traces to a centralized system and tag them with request IDs / job IDs for correlation. During shutdown, flush telemetry buffers within the deadline, while designing to tolerate losing a small tail of telemetry during `SIGKILL` or host loss.
 
-Tránh ghi secret, token hoặc dữ liệu nhạy cảm vào log. Việc triển khai log tập trung cũng cần giới hạn quyền và chính sách lưu giữ.
+Avoid logging secrets, tokens, or sensitive data. Centralized logging also requires access controls and retention policies.
 
-## 12. Kịch bản kiểm thử và tiêu chí nghiệm thu
+## 12. Test Scenarios and Acceptance Criteria
 
-Một thiết kế graceful shutdown chỉ nên được coi là đáng tin khi đã thử dưới các tình huống phù hợp. Thực hiện trên môi trường thử nghiệm được phép tác động; **không dừng Docker daemon hay host production** để thử nghiệm bài này.
+A graceful shutdown design should only be considered trustworthy once tested under realistic scenarios. Run tests in an environment you are permitted to affect; **never stop a production Docker daemon or host** for these exercises.
 
-| Kịch bản | Cách thử trong lab | Kỳ vọng |
+| Scenario | How to test in lab | Expected result |
 | --- | --- | --- |
-| Dừng khi không có request | `docker stop --time 25 signal-app-lab` | Có log shutdown và container thoát trong hạn |
-| Dừng khi `/work` đang xử lý | Dùng hai terminal như mục 6.2 | Request có cơ hội hoàn tất trong deadline; server dừng nhận việc mới |
-| Dừng với grace period rất ngắn | Tạo container lab riêng với timeout thấp | Nhìn được rủi ro bị buộc kill; không dùng kết quả để kết luận ứng dụng an toàn |
-| Kill không báo trước | Trên container lab có `--restart=no`, gửi `SIGKILL` | Không có log cleanup; recovery dựa vào trạng thái bền vững |
-| Container crash/restart | Cho một job test thoát nonzero, dùng policy phù hợp | Kiểm tra exit code, restart count, idempotency |
-| Khởi động khi dependency chưa ready | Delay database/queue trong lab | Ứng dụng không báo ready sai; retry có giới hạn |
-| Phát lại message sau crash | Commit DB rồi mô phỏng crash trước ack | Message phát lại nhưng không gây tác dụng nghiệp vụ trùng |
-| Mất kết nối storage/network | Ngắt phụ thuộc trong môi trường thử | Có timeout, cảnh báo, retry/backoff và trạng thái nhất quán |
-| Host reboot/mất host | Chỉ dùng VM/host lab riêng, có kế hoạch khôi phục | Biết khác biệt giữa restart cùng host và failover sang host khác |
+| Stop with no active requests | `docker stop --time 25 signal-app-lab` | Shutdown logs appear and container exits within deadline |
+| Stop while `/work` is running | Use two terminals as in Section 6.2 | Request finishes within deadline; server stops accepting new work |
+| Stop with very short grace period | Create separate lab container with low timeout | Observe forced-kill risk; do not treat result as safe for production |
+| Unannounced kill | On lab container with `--restart=no`, send `SIGKILL` | No cleanup logs; recovery relies on persisted state |
+| Container crash/restart | Make a test job exit non-zero using an appropriate policy | Check exit code, restart count, idempotency |
+| Start before dependency is ready | Delay database/queue startup in lab | App avoids falsely reporting ready; retries with bounds |
+| Message redelivery after crash | Commit DB then simulate crash before ack | Message is redelivered without duplicating business side effects |
+| Storage/network outage | Sever dependency in test environment | Bounded timeouts, alerts, retry/backoff, consistent state |
+| Host reboot / host loss | Use dedicated lab VM/host with a recovery plan | Observe difference between same-host restart and cross-host failover |
 
-### 12.1. Thử SIGKILL trên container lab riêng
+### 12.1. Testing SIGKILL on a Dedicated Lab Container
 
-Để thấy không phải lúc nào shutdown hook cũng được chạy, hãy dùng container **không tự restart** và không chứa dữ liệu quan trọng:
+To confirm shutdown hooks do not always run, use a container that **does not auto-restart** and holds no important data:
 
 ```bash
 docker run -d \
@@ -692,10 +692,10 @@ docker run -d \
   -p 127.0.0.1:8081:8080 \
   signal-app:lab
 
-# Đọc log trước khi kill.
+# Read logs before killing.
 docker logs --tail 10 signal-kill-lab
 
-# Chỉ thực hiện trên container lab vừa tạo.
+# Run only on the lab container just created.
 docker kill --signal=KILL signal-kill-lab
 
 docker inspect --format \
@@ -706,47 +706,47 @@ docker logs --tail 20 signal-kill-lab
 docker rm signal-kill-lab
 ```
 
-Sau `SIGKILL`, Go server không có cơ hội ghi thông báo `shutdown requested` cho lần dừng đó. Đây là lý do không thể chỉ dựa vào callback nhận SIGTERM để bảo vệ state nghiệp vụ.
+After `SIGKILL`, the Go server has no opportunity to log `shutdown requested` for that stop. This demonstrates why business state can never rely solely on a SIGTERM callback.
 
-### 12.2. Kiểm thử mất host đòi hỏi môi trường độc lập
+### 12.2. Host-Loss Testing Requires an Isolated Environment
 
-Trên một máy ảo lab riêng, có thể thiết kế bài thử:
+On a dedicated lab VM, you can design an exercise:
 
-1. Chạy container có trạng thái lưu ở durable database/queue bên ngoài VM.
-2. Tạo công việc và ghi nhận mã định danh/tiến độ.
-3. Giả lập VM bị mất đột ngột theo công cụ lab có quyền điều khiển; **không chạy lệnh dừng host thật**.
-4. Đưa workload lên VM khác bằng quy trình đã chuẩn bị.
-5. Kiểm tra phục hồi service, tính đúng dữ liệu, retry không trùng và thời gian gián đoạn.
+1. Run a container whose state is stored in a durable external database/queue outside the VM.
+2. Submit a job and record its identifier and progress.
+3. Simulate sudden VM loss using authorized lab tooling; **never run shutdown commands against a real host**.
+4. Bring the workload up on another VM using your prepared procedure.
+5. Verify service recovery, data correctness, duplicate-free retries, and disruption duration.
 
-Nếu không có host thứ hai hay cơ chế lưu trữ bên ngoài, bài thử có thể chứng minh hệ thống **chưa hỗ trợ failover**, không cần coi đó là lỗi riêng của Docker. Docker Engine một host không tự tạo hạ tầng dự phòng.
+Without a second host or external storage, the test simply demonstrates that the system **does not yet support failover**, which is not a Docker bug. A single-host Docker Engine does not create high-availability infrastructure on its own.
 
-### 12.3. Tiêu chí hoàn thành đề xuất
+### 12.3. Recommended Acceptance Criteria
 
-Trước khi coi một ứng dụng sẵn sàng triển khai, có thể yêu cầu:
+Before declaring an application deployment-ready, require:
 
-- Tiến trình chính thực sự nhận stop signal; không có shell wrapper nuốt SIGTERM.
-- Có deadline shutdown nhỏ hơn grace period của Docker/Compose.
-- Không nhận công việc mới khi draining; request/job đang thực thi được hoàn tất hoặc retry an toàn.
-- Startup/readiness/healthcheck phản ánh trạng thái ứng dụng, không chỉ tồn tại PID.
-- Dữ liệu cần phục hồi được ghi bền vững; hoạt động nghiệp vụ quan trọng idempotent.
-- Trường hợp `SIGKILL`, OOM và mất host đã có cơ chế recovery, backup hoặc failover phù hợp mức yêu cầu.
-- Có log, metrics, cảnh báo cho shutdown lâu, crash loop, OOM và phục hồi thất bại.
+- The main process actually receives the stop signal; no shell wrapper swallows SIGTERM.
+- Internal shutdown deadline is shorter than the Docker/Compose grace period.
+- No new work is accepted while draining; in-flight requests/jobs finish or retry safely.
+- Startup/readiness/healthchecks reflect real application state, not mere PID existence.
+- Recoverable data is written durably; critical business operations are idempotent.
+- Recovery, backup, or failover plans exist for `SIGKILL`, OOM, and host loss as required.
+- Logs, metrics, and alerts cover slow shutdowns, crash loops, OOM kills, and failed recoveries.
 
-## 13. Câu hỏi tự kiểm tra và bài tập thiết kế
+## 13. Self-Check Questions and Design Exercise
 
-1. Tại sao chỉ dùng `docker stop` và SIGTERM handler chưa đủ để bảo vệ dữ liệu khi host mất điện?
-2. Khi Docker hết thời hạn chờ, tín hiệu nào thường được dùng để buộc kết thúc Linux container? Ứng dụng có thể bắt tín hiệu đó không?
-3. Vì sao `ENTRYPOINT ["/app/server"]` thường phù hợp hơn shell-form `ENTRYPOINT /app/server` khi cần forward SIGTERM?
-4. Một API trả readiness 503 khi draining đã đủ đảm bảo không còn request gửi tới container chưa? Thành phần nào phải phối hợp?
-5. Nếu request có thể kéo dài 45 giây nhưng grace period chỉ 20 giây, cần thay đổi thiết kế nào?
-6. Vì sao `docker run --restart=always` không tạo high availability nếu host bị mất vĩnh viễn?
-7. Named volume cục bộ tồn tại qua việc thay container có đồng nghĩa dữ liệu truy cập được từ host khác không?
-8. Với worker xử lý message, vì sao ack phải đi sau commit trạng thái bền vững?
-9. Nếu worker crash sau commit nhưng trước ack, điều gì có thể xảy ra và idempotency xử lý ra sao?
-10. Vì sao một container `running` có thể vẫn không ready?
-11. Nếu `docker inspect` báo exit code 137, cần kiểm tra thêm bằng chứng nào trước khi quy lỗi OOM?
-12. Vì sao phải kiểm tra cả retry phía client và idempotency phía server khi thiết kế phục hồi request thanh toán?
+1. Why are `docker stop` and a SIGTERM handler alone insufficient to protect data during a host power loss?
+2. When Docker's wait timeout expires, which signal is normally used to forcibly terminate a Linux container? Can the application catch it?
+3. Why is `ENTRYPOINT ["/app/server"]` usually better than shell-form `ENTRYPOINT /app/server` for forwarding SIGTERM?
+4. Is returning `503` on readiness while draining enough on its own to stop requests from reaching a container? Which components must cooperate?
+5. If requests can take 45 seconds while the grace period is only 20 seconds, what design changes are needed?
+6. Why does `docker run --restart=always` fail to provide high availability if the host is permanently lost?
+7. Does a local named volume surviving container replacement mean the data is accessible from another host?
+8. For a message-processing worker, why must ack follow durable state commit?
+9. If a worker crashes after commit but before ack, what can happen and how does idempotency handle it?
+10. Why can a `running` container still not be ready?
+11. If `docker inspect` reports exit code 137, what additional evidence must you inspect before blaming OOM?
+12. Why must you verify both client-side retries and server-side idempotency when designing recovery for payment requests?
 
-**Bài tập vận dụng:** Giả sử có một API Java nhận đơn hàng, một worker đọc queue và PostgreSQL. Thiết kế kế hoạch dừng và phục hồi gồm: (a) tín hiệu/timeout cho API và worker; (b) cách ngừng nhận việc mới; (c) giao dịch và idempotency key; (d) nơi lưu dữ liệu/backup; (e) readiness; (f) trường hợp VM chứa Docker Engine mất vĩnh viễn; (g) các phép thử xác nhận không mất và không xử lý lặp đơn hàng. Giải thích những trách nhiệm thuộc **ứng dụng**, **Docker Engine** và **hạ tầng điều phối/lưu trữ**.
+**Applied exercise:** Suppose you have a Java API receiving orders, a queue-reading worker, and PostgreSQL. Design a stop and recovery plan covering: (a) signals/timeouts for the API and worker; (b) how to stop accepting new work; (c) transactions and idempotency keys; (d) data storage and backups; (e) readiness; (f) permanent loss of the VM hosting Docker Engine; and (g) tests confirming zero lost or double-processed orders. Explain which responsibilities belong to the **application**, **Docker Engine**, and **orchestration/storage infrastructure**.
 
-**Ghi nhớ:** Thiết kế cho SIGTERM giúp ứng dụng dừng có kiểm soát; thiết kế cho SIGKILL và mất host buộc ứng dụng lưu trạng thái bền vững, idempotent và có quy trình khôi phục. Docker restart policy có thể giúp khởi chạy lại tiến trình trên cùng host, còn tính sẵn sàng sau sự cố host phụ thuộc kiến trúc nhiều thành phần, storage, routing, backup và orchestration.
+**Key takeaway:** Designing for SIGTERM lets applications stop cleanly; designing for SIGKILL and host loss forces applications to persist durable state, stay idempotent, and follow tested recovery procedures. Docker restart policies can relaunch processes on the same host, while surviving host failures depends on multi-component architecture, storage, routing, backups, and orchestration.

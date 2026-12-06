@@ -1,63 +1,63 @@
-# Giới hạn của container đối với bảo mật, dữ liệu và tính sẵn sàng
+# Limits of Containers for Security, Data, and Availability
 
-## Mục tiêu và bối cảnh
+## Objectives and Context
 
-Trong module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`, Docker được học từ kiến trúc Docker Engine, image, container, network, volume đến Dockerfile, BuildKit và Compose, cùng với tối ưu bản dựng, kiểm soát tài nguyên, bảo mật chuỗi cung ứng và xử lý sự cố vận hành. Khi đã biết cách chạy ứng dụng trong container, câu hỏi tiếp theo là: **Docker bảo đảm điều gì, và phần nào vẫn do ứng dụng, hệ điều hành, hạ tầng và quy trình vận hành chịu trách nhiệm?**
+In the `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER` module, Docker is covered from Docker Engine architecture, images, containers, networks, and volumes to Dockerfiles, BuildKit, and Compose, along with build optimization, resource control, supply chain security, and operational troubleshooting. Once you know how to run an application in a container, the next question is: **what does Docker guarantee, and what remains the responsibility of the application, operating system, infrastructure, and operations?**
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích vì sao cô lập bằng namespace và cgroup không đồng nghĩa với cô lập hoàn toàn về bảo mật.
-- Phân biệt vòng đời container với vòng đời dữ liệu; chọn writable layer, volume, bind mount hoặc `tmpfs` theo yêu cầu.
-- Phân biệt tự khởi động lại, kiểm tra sức khỏe, khôi phục dịch vụ và tính sẵn sàng cao.
-- Đọc cấu hình Docker/Compose để phát hiện các giả định thiếu an toàn về quyền hạn, tài nguyên, dữ liệu và khả năng chịu lỗi.
-- Đề xuất các biện pháp bổ sung và kiểm chứng chúng bằng bằng chứng vận hành.
+- Explain why isolation via namespaces and cgroups does not equal complete security isolation.
+- Distinguish container lifecycle from data lifecycle; choose writable layer, volume, bind mount, or `tmpfs` according to requirements.
+- Distinguish automatic restarts, health checks, service recovery, and high availability.
+- Read Docker/Compose configurations to spot unsafe assumptions regarding privileges, resources, data, and fault tolerance.
+- Propose supplementary controls and verify them with operational evidence.
 
-> **Luận điểm chính:** Container là một cơ chế đóng gói và cách ly tiến trình, không tự thay thế được mô hình bảo mật nhiều lớp, chiến lược sao lưu hay kiến trúc chịu lỗi. Một image chạy thành công trên máy phát triển mới chứng minh được bước đóng gói và khởi chạy, chưa chứng minh được hệ thống an toàn và sẵn sàng phục vụ trong production.
+> **Core thesis:** A container is a packaging and process-isolation mechanism; it does not replace defense-in-depth security, a backup strategy, or a fault-tolerant architecture. An image running successfully on a developer machine proves only that packaging and startup work—not that the system is secure and production-ready.
 
-## 1. Ranh giới kỹ thuật của Docker container
+## 1. Technical Boundaries of a Docker Container
 
-Trên máy chủ Linux, một container là tập hợp các tiến trình sử dụng **kernel của máy chủ**. Docker Engine phối hợp nhiều cơ chế:
+On a Linux host, a container is a group of processes using the **host's kernel**. Docker Engine coordinates multiple mechanisms:
 
-- **Namespaces** tách góc nhìn về PID, network, mount, IPC, hostname và, khi được cấu hình, user ID.
-- **Cgroups** theo dõi, giới hạn hoặc phân phối CPU, bộ nhớ, số tiến trình và một số tài nguyên khác.
-- **Filesystem layers** cho phép image có các lớp chỉ đọc và mỗi container có lớp ghi riêng.
-- **Linux capabilities, seccomp, AppArmor/SELinux** (tùy hệ điều hành và cấu hình) hạn chế các thao tác có thể thực hiện.
+- **Namespaces** isolate views of PIDs, networking, mounts, IPC, hostname, and, when configured, user IDs.
+- **Cgroups** track, limit, or allocate CPU, memory, process count, and other resources.
+- **Filesystem layers** give an image read-only layers and each container its own writable layer.
+- **Linux capabilities, seccomp, and AppArmor/SELinux** (depending on OS and configuration) restrict permitted operations.
 
-Những lớp bảo vệ này có giá trị, nhưng chúng hoạt động trên một kernel chung. Lỗ hổng kernel, Docker daemon, runtime, hoặc một cấu hình cấp quyền quá rộng có thể làm suy yếu ranh giới giữa container với host hoặc giữa các workload.
+These protective layers are valuable, yet they all operate atop a shared kernel. Vulnerabilities in the kernel, Docker daemon, runtime, or overly permissive configurations can weaken the boundary between a container and the host or across workloads.
 
 ```mermaid
 flowchart TB
-    A["Ứng dụng A"] --> C1["Container A<br/>namespace, giới hạn tài nguyên"]
-    B["Ứng dụng B"] --> C2["Container B<br/>namespace, giới hạn tài nguyên"]
-    C1 --> K["Kernel Linux dùng chung"]
+    A["Application A"] --> C1["Container A<br/>namespaces, resource limits"]
+    B["Application B"] --> C2["Container B<br/>namespaces, resource limits"]
+    C1 --> K["Shared Linux kernel"]
     C2 --> K
     D["Docker Engine / container runtime"] --> K
-    K --> H["CPU, RAM, đĩa, mạng của host"]
+    K --> H["Host CPU, RAM, disk, network"]
     V["Named volume / bind mount"] --> H
-    C2 -. "Đường đọc/ghi được mount" .-> V
+    C2 -. "Mounted read/write path" .-> V
 ```
 
-*Trường hợp minh họa: Docker Engine chạy trực tiếp trên host Linux.* Với Docker Desktop trên macOS/Windows, Linux containers thường chạy trong một máy ảo Linux; chúng dùng chung kernel của **máy ảo đó**, thay vì dùng trực tiếp kernel macOS/Windows. Windows containers có cơ chế tương ứng theo nền tảng Windows.
+*Illustrated case: Docker Engine running directly on a Linux host.* With Docker Desktop on macOS/Windows, Linux containers typically run inside a Linux VM; they share **that VM's kernel**, rather than directly using the macOS/Windows kernel. Windows containers follow corresponding mechanisms on the Windows platform.
 
-| Khả năng | Docker container cung cấp | Điều không được suy ra |
+| Capability | What Docker containers provide | What must not be assumed |
 | --- | --- | --- |
-| Cách ly tiến trình | Namespace giới hạn tầm nhìn và tương tác mặc định | Không thể có leo thang đặc quyền hoặc thoát container |
-| Phân bổ tài nguyên | Có thể đặt giới hạn CPU, RAM, PID | Luôn có đủ CPU, RAM, I/O hoặc độ trễ ổn định |
-| Phân phối phần mềm | Image đóng gói mã, thư viện và cấu hình | Image không có lỗ hổng hay bí mật bị lộ |
-| Lưu trữ | Có writable layer và cơ chế mount | Dữ liệu được sao lưu, mã hóa, nhân bản hoặc sống sót khi mất host |
-| Vận hành | Có restart policy, healthcheck và Compose | Tự động chuyển dịch vụ sang host khác khi máy chết |
+| Process isolation | Namespaces limit default visibility and interaction | Privilege escalation or container escape is impossible |
+| Resource allocation | Supports setting CPU, RAM, and PID limits | Sufficient CPU, RAM, I/O, or stable latency is guaranteed |
+| Software distribution | Images package code, libraries, and configuration | Images are free of vulnerabilities or leaked secrets |
+| Storage | Provides writable layers and mount mechanisms | Data is backed up, encrypted, replicated, or survives host loss |
+| Operations | Provides restart policies, healthchecks, and Compose | Services automatically failover to another host if a machine dies |
 
-Ba giới hạn quan trọng cần phân tích riêng là **bảo mật**, **dữ liệu** và **tính sẵn sàng**. Chúng liên quan chặt chẽ: một container bị xâm nhập có thể phá dữ liệu; một host đầy đĩa có thể làm cả ứng dụng lẫn database ngừng phục vụ.
+Three key limits require separate examination: **security**, **data**, and **availability**. They are closely intertwined: a compromised container can corrupt data; a full host disk can bring down both the application and the database.
 
-## 2. Giới hạn về bảo mật
+## 2. Security Limits
 
-### 2.1. Chia sẻ kernel và quyền điều khiển Docker Engine
+### 2.1. Kernel Sharing and Docker Engine Control Privileges
 
-Khi container chạy bằng tài khoản `root` bên trong, tài khoản đó không mặc nhiên có toàn bộ quyền `root` trên host; Docker áp dụng namespaces, capabilities và các cơ chế bảo vệ khác. Tuy nhiên, nếu workload được cấp đặc quyền cao, gắn các thư mục nhạy cảm của host hoặc gặp lỗ hổng ở lớp cách ly, phạm vi thiệt hại có thể rất lớn.
+When a container runs as `root` internally, that account does not automatically hold full `root` privileges on the host; Docker applies namespaces, capabilities, and other protections. However, if a workload is granted elevated privileges, mounts sensitive host paths, or encounters an isolation vulnerability, the blast radius can be severe.
 
-Điểm dễ bị bỏ qua là **quyền điều khiển Docker daemon**. Trên cài đặt rootful thông thường, daemon chạy với đặc quyền cao. Một tiến trình được phép dùng Docker socket (`/var/run/docker.sock`) hoặc Docker API không được bảo vệ có thể yêu cầu daemon tạo container với các mount và quyền mạnh. Vì vậy, mount socket vào ứng dụng, job CI hoặc dashboard đồng nghĩa với việc trao một năng lực kiểm soát host rất nhạy cảm.
+An often-overlooked point is **control over the Docker daemon**. In a typical rootful installation, the daemon runs with high privileges. Any process allowed to use the Docker socket (`/var/run/docker.sock`) or an unprotected Docker API can instruct the daemon to spawn containers with powerful mounts and privileges. Consequently, mounting the socket into an app, CI job, or dashboard amounts to granting highly sensitive control over the host.
 
-Ví dụ cấu hình có rủi ro:
+Example of a risky configuration:
 
 ```yaml
 services:
@@ -69,13 +69,13 @@ services:
       - /:/host
 ```
 
-Cấu hình trên chỉ dùng để **nhận diện dấu hiệu nguy hiểm**, không phải mẫu triển khai. `privileged: true` nới mạnh các cơ chế cô lập; socket cho phép gọi Docker daemon; mount `/` của host mở ra vùng dữ liệu host bên trong container. Một container bị chiếm quyền trong cấu hình như vậy có thể ảnh hưởng vượt xa chính ứng dụng đó.
+The configuration above is solely for **recognizing red flags**, not a deployment pattern. `privileged: true` broadly relaxes isolation mechanisms; the socket enables calling the Docker daemon; mounting host `/` exposes the host filesystem inside the container. A compromised container in such a setup can impact far more than the application itself.
 
-Các dấu hiệu cần xem xét đặc biệt nghiêm ngặt gồm `--privileged`, `--pid=host`, `--network=host`, gắn thiết bị bằng `--device`, thêm `CAP_SYS_ADMIN`, mount đường dẫn host nhạy cảm và cấp quyền vào Docker socket. Không phải tất cả đều luôn sai, nhưng mỗi ngoại lệ phải có mục đích, chủ sở hữu và phạm vi quyền rõ ràng.
+Flags requiring strict scrutiny include `--privileged`, `--pid=host`, `--network=host`, attaching devices via `--device`, adding `CAP_SYS_ADMIN`, mounting sensitive host paths, and granting access to the Docker socket. Not every case is always wrong, but every exception must have a documented purpose, owner, and bounded scope.
 
-### 2.2. Chạy non-root là một lớp bảo vệ, chưa phải toàn bộ giải pháp
+### 2.2. Running Non-Root Is One Layer, Not the Complete Solution
 
-Chạy ứng dụng bằng UID không đặc quyền giảm rủi ro do sai sót hoặc bị khai thác trong tiến trình ứng dụng:
+Running an application under an unprivileged UID reduces risk if the application process has bugs or is exploited:
 
 ```dockerfile
 FROM python:3.13-slim
@@ -90,152 +90,152 @@ USER 10001:10001
 CMD ["python", "main.py"]
 ```
 
-Ví dụ dùng ứng dụng Python giả định có `requirements.txt` và `main.py`; khi đưa vào thực tế cần khóa phiên bản dependency, chọn base image được duy trì và đánh giá đường dẫn ứng dụng phải ghi. `USER` trong Dockerfile hạn chế quyền tiến trình ứng dụng, **không làm daemon rootful trở thành rootless**.
+This example assumes a hypothetical Python app with `requirements.txt` and `main.py`; in practice, pin dependency versions, choose a maintained base image, and review which paths the app must write to. `USER` in a Dockerfile restricts the application process's privileges; it **does not turn a rootful daemon into rootless**.
 
-Các lớp giảm thiểu bổ sung thường gồm:
+Additional mitigation layers typically include:
 
-1. **Giảm đặc quyền:** dùng `USER`/`user`, `cap_drop`, `no-new-privileges`, chỉ bổ sung capability thực sự cần; tránh `privileged`.
-2. **Hạn chế hệ thống tệp:** `read_only: true` cho root filesystem khi ứng dụng cho phép; cấp riêng `tmpfs` hoặc volume cho vị trí phải ghi; mount dữ liệu chỉ đọc nếu chỉ cần đọc.
-3. **Giữ chính sách kernel:** sử dụng seccomp mặc định và AppArmor/SELinux khi được nền tảng hỗ trợ; chỉ nới policy theo nhu cầu đã kiểm chứng.
-4. **Giảm quyền daemon:** bảo vệ Docker socket và nhóm có thể thao tác Docker; cân nhắc Rootless mode hoặc `userns-remap` tùy yêu cầu. Rootless mode chạy cả daemon lẫn container không cần quyền root trên host theo mô hình user namespace, nhưng vẫn cần cập nhật kernel và kiểm tra các giới hạn tương thích.
-5. **Cô lập ở cấp hạ tầng:** tách workload có mức tin cậy khác nhau; cân nhắc máy ảo/microVM hoặc host riêng khi mô hình đe dọa đòi hỏi ranh giới kernel độc lập.
+1. **Drop privileges:** use `USER`/`user`, `cap_drop`, and `no-new-privileges`, adding only strictly necessary capabilities; avoid `privileged`.
+2. **Restrict the filesystem:** set `read_only: true` on the root filesystem when supported by the app; attach dedicated `tmpfs` or volumes for writable paths; mount data read-only if only read access is needed.
+3. **Preserve kernel policies:** keep default seccomp and AppArmor/SELinux profiles where supported by the platform; relax policies only for verified needs.
+4. **Minimize daemon privileges:** protect the Docker socket and the group authorized to operate Docker; consider Rootless mode or `userns-remap` depending on requirements. Rootless mode runs both the daemon and containers without host root privileges via user namespaces, though it still requires kernel updates and checking compatibility limits.
+5. **Infrastructure-level isolation:** separate workloads of differing trust levels; consider VMs/microVMs or dedicated hosts when the threat model demands independent kernel boundaries.
 
-Không có một cờ Docker duy nhất thay thế được cập nhật bản vá, kiểm soát truy cập host và giám sát hành vi.
+No single Docker flag replaces timely patching, host access control, and behavioral monitoring.
 
-### 2.3. Mạng container không thay thế cơ chế bảo vệ ứng dụng
+### 2.3. Container Networking Does Not Replace Application Security
 
-Mạng bridge do Docker quản lý giúp định tuyến và đặt tên dịch vụ. Các container cùng một mạng có thể liên lạc theo cấu hình mạng của chúng; điều đó không có nghĩa là các yêu cầu HTTP, database hay RPC đã được xác thực. Docker không tự bổ sung TLS, phân quyền người dùng, kiểm tra đầu vào hoặc chính sách cho từng API.
+Docker-managed bridge networks handle routing and service name resolution. Containers on the same network can communicate per network configuration; that does not mean HTTP, database, or RPC requests are authenticated. Docker does not automatically add TLS, user authorization, input validation, or per-API policies.
 
-Các điểm cần chú ý:
+Points to watch:
 
-- `ports: ["8080:8080"]` thường công bố cổng trên các địa chỉ host có thể truy cập được theo cấu hình; nếu chỉ cần truy cập từ host, có thể ràng buộc `127.0.0.1:8080:8080`.
-- Không publish cổng database nếu chỉ các service cùng mạng Compose cần kết nối tới nó.
-- Tách mạng theo nhu cầu giao tiếp; không cho ứng dụng tùy ý truy cập dịch vụ nội bộ khác.
-- `network_mode: host` làm container dùng network namespace của host trên môi trường hỗ trợ, giảm khả năng cô lập mạng dự kiến.
-- Áp dụng TLS, xác thực, phân quyền và giới hạn lưu lượng ở những lớp phù hợp; kiểm chứng cấu hình firewall và luồng truy cập thực tế.
+- `ports: ["8080:8080"]` typically publishes the port on reachable host interfaces depending on configuration; if access is only needed from the host itself, bind `127.0.0.1:8080:8080`.
+- Do not publish database ports if only services on the same Compose network need to connect.
+- Segment networks according to communication needs; prevent applications from arbitrarily reaching unrelated internal services.
+- `network_mode: host` puts the container in the host's network namespace on supported platforms, reducing intended network isolation.
+- Enforce TLS, authentication, authorization, and rate limiting at the appropriate layers; verify firewall rules and actual traffic paths.
 
-### 2.4. Image và chuỗi cung ứng vẫn có thể không an toàn
+### 2.4. Images and Supply Chains Can Still Be Insecure
 
-Image chỉ tái hiện tập hợp artifact được xây dựng. Nó không tự bảo đảm:
+An image merely reproduces a built set of artifacts. It does not automatically guarantee that:
 
-- Base image và thư viện bên trong không có CVE đã biết.
-- Repository hoặc registry đã được kiểm soát quyền ghi.
-- Tag như `latest` hay `1.0` luôn tham chiếu cùng một nội dung.
-- Dockerfile và pipeline không vô tình đưa token, SSH key hoặc `.env` vào image.
-- Artifact đã được build từ đúng mã nguồn và được kiểm chứng nguồn gốc.
+- The base image and bundled libraries are free of known CVEs.
+- The source repository or registry enforces write access controls.
+- Tags such as `latest` or `1.0` always point to the same content.
+- The Dockerfile and pipeline did not accidentally embed tokens, SSH keys, or `.env` files into the image.
+- The artifact was built from the intended source code with verified provenance.
 
-Với Dockerfile và BuildKit, nên dùng multi-stage build để giảm thành phần runtime, `.dockerignore` để loại trừ nội dung không cần thiết, khóa dependency và dùng digest khi cần bản dựng có thể tái lập. Dùng **BuildKit secret mount** thay cho `ARG`/`ENV` để cấp thông tin bí mật tại thời điểm build:
+With Dockerfiles and BuildKit, use multi-stage builds to trim runtime contents, `.dockerignore` to exclude unneeded files, pinned dependencies, and digests for reproducible builds. Use **BuildKit secret mounts** instead of `ARG`/`ENV` to provide secrets at build time:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
-# Đoạn RUN minh họa bên trong một Dockerfile có sẵn môi trường build phù hợp.
+# Illustrative RUN instruction inside a Dockerfile with an appropriate build environment.
 RUN --mount=type=secret,id=repo_token,required=true \
     some-package-client --token-file /run/secrets/repo_token fetch
 ```
 
-Lệnh `some-package-client` là chỗ giữ chỗ; cần thay bằng trình quản lý gói thực tế. Secret chỉ được mount cho bước build tương ứng, nhưng ứng dụng hoặc lệnh build vẫn có thể chủ động ghi secret vào đầu ra hay log; vì thế không thể coi secret mount là lớp bảo vệ tuyệt đối trước một build script độc hại. Ngoài ra, cần quét lỗ hổng, tạo và lưu SBOM, xác minh chữ ký/provenance khi áp dụng và có quy trình rebuild, phát hành bản vá.
+`some-package-client` is a placeholder; replace it with the actual package manager. The secret is mounted only for that build step, yet a build command or script could still deliberately write the secret to output or logs; thus secret mounts are not absolute protection against a malicious build script. Additionally, scan for vulnerabilities, generate and store SBOMs, verify signatures/provenance where applicable, and maintain a rebuild-and-patch release workflow.
 
-### 2.5. Secret trong runtime cần mô hình quản lý riêng
+### 2.5. Runtime Secrets Require a Dedicated Management Model
 
-Đưa mật khẩu vào `ENV` trong Dockerfile khiến bí mật có thể tồn tại trong metadata/image. Biến môi trường lúc chạy cũng có thể bị lộ qua các công cụ chẩn đoán, tiến trình có quyền đọc hoặc log. Docker Compose có cơ chế `secrets` cấp file cho service tại `/run/secrets/<name>`; ứng dụng phải biết cách đọc file đó. Với Compose chạy local, secret lấy từ file trên host và được mount vào container; **không nên mặc định rằng Docker Compose đã cung cấp kho bí mật mã hóa tập trung**.
+Placing passwords in `ENV` inside a Dockerfile embeds secrets in image metadata. Runtime environment variables can also be exposed via inspection tools, processes with read access, or logs. Docker Compose provides a `secrets` mechanism that mounts files at `/run/secrets/<name>`; the application must know how to read that file. In local Compose, secrets come from host files mounted into the container; **do not assume Docker Compose provides a centralized encrypted secret vault**.
 
-Trong production, cần xác định nguồn cấp secret, quyền truy cập file, xoay vòng, thu hồi, audit và cách hạn chế lộ qua log hoặc bản backup. Không commit file mật khẩu vào Git.
+In production, define secret sources, file permissions, rotation, revocation, auditing, and safeguards against leaks in logs or backups. Never commit password files to Git.
 
-## 3. Giới hạn đối với dữ liệu
+## 3. Data Limits
 
-### 3.1. Vòng đời tiến trình khác vòng đời dữ liệu
+### 3.1. Process Lifecycle Differs from Data Lifecycle
 
-Image có các layer bất biến; mỗi container có một **writable layer**. Dữ liệu ghi vào writable layer thường còn khi *khởi động lại cùng container*, nhưng **mất khi container bị xóa và tạo lại**. Đây là khác biệt quan trọng giữa `docker restart` và thao tác thay thế/recreate container trong quá trình nâng cấp.
+Images consist of immutable layers; each container has a **writable layer**. Data written to the writable layer normally survives *restarting the same container*, yet **is lost when the container is deleted and recreated**. This is a crucial difference between `docker restart` and recreating/replacing a container during an upgrade.
 
-| Cách lưu | Đặc tính vòng đời | Thích hợp cho | Rủi ro cần quản lý |
+| Storage option | Lifecycle behavior | Best suited for | Risks to manage |
 | --- | --- | --- | --- |
-| Writable layer | Gắn với một container cụ thể | File tạm không cần giữ khi recreate | Mất khi xóa container; khó quản lý dữ liệu dài hạn |
-| Named volume | Tồn tại tách khỏi container; mặc định với local driver vẫn gắn với host | Database, uploads, dữ liệu cần giữ qua recreate | Không tự sao lưu, nhân bản hoặc tồn tại khi host/đĩa hỏng |
-| Bind mount | Dùng trực tiếp đường dẫn của host | Cấu hình hoặc dữ liệu cần chia sẻ rõ ràng với host | Gắn với cấu trúc host; có thể vô tình cho sửa/xóa file host |
-| `tmpfs` | Giữ trên bộ nhớ, mất khi unmount/dừng hoặc host khởi động lại | Scratch files, dữ liệu tạm cần tránh ghi đĩa | Không bền vững; tiêu thụ bộ nhớ |
+| Writable layer | Tied to a specific container | Temporary files not needed after recreate | Lost on container removal; awkward for long-term data |
+| Named volume | Exists independently of containers; default local driver still lives on the host | Databases, uploads, state needed across recreates | Not automatically backed up, replicated, or resilient to host/disk failure |
+| Bind mount | Uses a host path directly | Configs or data explicitly shared with the host | Coupled to host layout; can allow accidental host file edits/deletes |
+| `tmpfs` | Held in memory; lost on unmount, stop, or host reboot | Scratch files, sensitive transient data avoiding disk writes | Non-persistent; consumes RAM |
 
-Ví dụ: nếu database ghi dữ liệu vào `/var/lib/postgresql/data` trong writable layer mà không có volume, chạy `docker compose down` rồi tạo container mới có thể khiến trạng thái database ban đầu biến mất. Sử dụng volume phù hợp giúp giữ dữ liệu qua vòng đời container, song dữ liệu vẫn phụ thuộc vào hệ thống lưu trữ của host.
+For example, if a database writes to `/var/lib/postgresql/data` inside its writable layer without a volume, running `docker compose down` and starting a new container can wipe out the initial database state. Using an appropriate volume preserves data across container replacements, yet the data still depends on the host's storage subsystem.
 
-Lưu ý: `docker compose down` mặc định không xóa named volumes đã khai báo; tùy chọn `docker compose down -v` **có thể xóa cả volume cùng dữ liệu**. Các lệnh dọn dẹp volume (`docker volume rm`, `docker volume prune`) cũng cần được kiểm soát.
+Note: `docker compose down` does not remove declared named volumes by default; adding `-v` (`docker compose down -v`) **can delete volumes along with their data**. Volume cleanup commands (`docker volume rm`, `docker volume prune`) must also be tightly controlled.
 
-### 3.2. Volume không phải backup, replication hay cơ chế nhất quán
+### 3.2. Volumes Are Not Backups, Replication, or Consistency Mechanisms
 
-Một named volume có thể giữ dữ liệu khi container bị thay thế nhưng không giải quyết những sự cố sau:
+A named volume preserves data across container replacement, yet it does not solve these failures:
 
-- Ứng dụng ghi sai, người dùng xóa nhầm hoặc mã độc mã hóa dữ liệu.
-- Filesystem hỏng, máy chủ mất đĩa, bị xóa hoặc toàn bộ host không khả dụng.
-- Hai tiến trình ghi cùng file mà không có cơ chế điều phối.
-- Copy thô thư mục đang được database ghi dẫn đến bản sao không nhất quán.
-- Bản backup cùng nằm trên host bị hỏng; chưa từng kiểm tra khả năng khôi phục.
+- Application bugs writing bad data, accidental user deletions, or ransomware encrypting data.
+- Filesystem corruption, host disk loss, host deletion, or total host unavailability.
+- Two processes writing to the same file without coordination.
+- Raw copying of an active database directory producing an inconsistent copy.
+- Backups stored on the same failing host, or backups never tested for restoration.
 
-Với dữ liệu quan trọng, phải xác định **RPO** (mức mất dữ liệu tối đa có thể chấp nhận) và **RTO** (thời gian khôi phục tối đa), sau đó chọn biện pháp tương ứng:
+For critical data, define **RPO** (maximum acceptable data loss) and **RTO** (maximum acceptable recovery time), and implement matching safeguards:
 
-1. Đặt state trong volume hoặc dịch vụ lưu trữ phù hợp; xác định rõ chủ sở hữu và thời gian lưu giữ.
-2. Dùng backup có ý thức về ứng dụng: ví dụ `pg_dump`/base backup cùng WAL cho PostgreSQL, snapshot phối hợp đúng cách, hoặc công cụ database chuyên dụng.
-3. Lưu bản sao ngoài host, bảo vệ quyền truy cập, mã hóa khi cần và theo dõi sự thành công của backup.
-4. Định kỳ **thử restore** vào môi trường độc lập và đo thời gian thực tế; backup chưa restore thử chỉ là giả định.
-5. Khi cần giảm thời gian gián đoạn hoặc mất dữ liệu, thiết kế replication/failover ở tầng database hoặc dịch vụ lưu trữ; replication không thay thế backup vì lỗi logic có thể lan sang replica.
+1. Place state in appropriate volumes or managed storage services; define ownership and retention periods clearly.
+2. Use application-aware backups: e.g., `pg_dump`/base backups plus WAL archiving for PostgreSQL, properly coordinated snapshots, or dedicated database tools.
+3. Store backups off-host, enforce access controls, encrypt where appropriate, and monitor backup job success.
+4. Periodically **test restores** in an isolated environment and measure actual recovery duration; an untested backup is just an assumption.
+5. When downtime or data loss must be minimized, design replication/failover at the database or storage layer; replication does not replace backups because logical corruption propagates to replicas.
 
-### 3.3. Mount và quyền ghi có thể gây mất dữ liệu hoặc lộ dữ liệu
+### 3.3. Mounts and Write Permissions Can Cause Data Loss or Exposure
 
-Bind mount mặc định có thể ghi nếu không hạn chế. Ví dụ, `./config:/etc/app` trao cho tiến trình khả năng sửa nội dung host tương ứng (phụ thuộc quyền OS). Với file cấu hình chỉ cần đọc, dùng `./config:/etc/app:ro`; với dữ liệu nhạy cảm, cân nhắc chỉ mount đúng file/thư mục tối thiểu.
+Bind mounts are writable by default unless restricted. For instance, `./config:/etc/app` lets the container process modify the corresponding host files (subject to OS permissions). For read-only config files, use `./config:/etc/app:ro`; for sensitive paths, mount only the minimal file or directory needed.
 
-Khi mount một volume lên vị trí đã có dữ liệu trong image, nội dung có sẵn tại đường dẫn đó có thể bị che khuất trong lúc mount. Đây thường là nguyên nhân của lỗi “file bị mất” sau khi thêm volume. Cần phân biệt **dữ liệu bị che bởi mount** với dữ liệu thực sự đã bị xóa.
+When mounting a volume over a path that already contains files in the image, the existing image content at that path can become hidden during the mount. This frequently causes "missing files" errors after adding a volume. Distinguish **data shadowed by a mount** from data actually deleted.
 
-Ngoài phân quyền đọc/ghi, Docker không tự thực hiện mã hóa dữ liệu tại chỗ, quản lý khóa, chính sách retention hay xóa an toàn. Các yêu cầu này thuộc về filesystem, disk encryption, ứng dụng, kho lưu trữ hoặc nền tảng hạ tầng.
+Beyond read/write permissions, Docker does not automatically perform encryption at rest, key management, retention policies, or secure erasure. Those requirements belong to the filesystem, disk encryption, application, storage backend, or infrastructure platform.
 
-## 4. Giới hạn về hiệu năng và tính sẵn sàng
+## 4. Performance and Availability Limits
 
-### 4.1. Giới hạn tài nguyên giúp giảm phạm vi ảnh hưởng, không bảo đảm SLA
+### 4.1. Resource Limits Contain Blast Radius, Not Guarantee SLAs
 
-Nếu không cấu hình, container có thể cạnh tranh tài nguyên với host và các container khác. Giới hạn bộ nhớ giúp ngăn một workload lấy hết RAM, nhưng khi chạm giới hạn, tiến trình có thể bị OOM-kill. Giới hạn CPU có thể dẫn tới throttling và tăng độ trễ. Số lượng PID, số file mở, kết nối mạng, tốc độ I/O và log cũng có thể trở thành nút thắt.
+Without limits, a container can contend for resources with the host and sibling containers. Memory limits prevent one workload from exhausting all RAM, yet hitting the limit can cause the process to be OOM-killed. CPU limits can cause throttling and latency spikes. PID counts, open file descriptors, network connections, disk I/O, and logs can also become bottlenecks.
 
-| Triệu chứng | Nguyên nhân có thể liên quan container | Cần kiểm tra |
+| Symptom | Possible container-related cause | What to check |
 | --- | --- | --- |
-| Container bị thoát đột ngột | OOM-kill, lỗi ứng dụng, tín hiệu dừng | Exit code, `OOMKilled`, mức RAM |
-| Độ trễ tăng dù container còn `running` | CPU throttling, I/O chậm, phụ thuộc phía sau | `docker stats`, metric ứng dụng, đĩa/host |
-| Không ghi thêm dữ liệu được | Đĩa host đầy, inode hết, volume lỗi, quyền sai | Host disk/inode, volume, log |
-| Không tạo tiến trình/kết nối | Hết PID, FD hoặc giới hạn từ kernel/ứng dụng | `pids_limit`, ulimit, metric host |
-| Một service gây ảnh hưởng service khác | Dùng chung kernel, đĩa, mạng hoặc dịch vụ phụ thuộc | Giới hạn tài nguyên và kết nối chia sẻ |
+| Container exits abruptly | OOM-kill, app crash, termination signal | Exit code, `OOMKilled`, memory consumption |
+| Latency rises while container remains `running` | CPU throttling, slow I/O, downstream dependency | `docker stats`, app metrics, host disk/network |
+| Unable to write more data | Host disk full, inode exhaustion, volume error, wrong permissions | Host disk/inodes, volume, logs |
+| Cannot spawn processes/connections | Out of PIDs, FDs, or kernel/app limits | `pids_limit`, ulimits, host metrics |
+| One service degrades another service | Shared kernel, disk, network, or downstream service | Resource limits and shared dependencies |
 
-Các giới hạn là một phần của capacity planning. Cần tải thử, đo mức sử dụng thực tế, chừa tài nguyên cho host/daemon, đặt cảnh báo trước ngưỡng cạn kiệt và có chính sách giới hạn dung lượng log. Một cấu hình `mem_limit: 512m` không chứng minh rằng ứng dụng đủ bộ nhớ để xử lý tải đỉnh.
+Limits are part of capacity planning. Run load tests, measure real usage, reserve headroom for the host and daemon, set alerts before exhaustion thresholds, and cap log growth. Setting `mem_limit: 512m` does not prove the application has enough memory to handle peak traffic.
 
-### 4.2. `running`, `healthy` và `available` là ba trạng thái khác nhau
+### 4.2. `running`, `healthy`, and `available` Are Three Distinct States
 
-- **Running:** tiến trình chính trong container vẫn tồn tại. Điều này không chứng minh rằng ứng dụng phản hồi đúng.
-- **Healthy:** lệnh `HEALTHCHECK` trả về thành công theo quy tắc đã cấu hình. Chất lượng kết luận phụ thuộc nội dung phép kiểm tra; kiểm tra process đơn giản có thể bỏ sót database hoặc các dependency.
-- **Available:** người dùng thực sự có thể thực hiện nghiệp vụ với độ trễ và tỉ lệ lỗi chấp nhận được, thông qua mạng và các dịch vụ phụ thuộc.
+- **Running:** the container's main process is still alive. This does not prove the application responds properly.
+- **Healthy:** the `HEALTHCHECK` command succeeded according to its configured rules. The reliability of this signal depends on the check logic; a simple process check can miss broken database or dependency connections.
+- **Available:** end users can actually complete business operations within acceptable latency and error rates across the network and downstream dependencies.
 
-Docker Compose có thể dùng `depends_on` với `condition: service_healthy` để chờ một dependency *đủ điều kiện khởi động* trước khi tạo service phụ thuộc. Cơ chế đó không xử lý toàn bộ tình huống dependency mất kết nối về sau; ứng dụng vẫn phải có retry, timeout, backoff và tái kết nối hợp lý.
+Docker Compose can use `depends_on` with `condition: service_healthy` to wait until a dependency *passes startup readiness* before starting a dependent service. That mechanism does not handle mid-run dependency disconnects later on; the application still needs proper retries, timeouts, backoff, and reconnection logic.
 
-**Điểm dễ nhầm:** Healthcheck đánh dấu container là `unhealthy`; Docker Engine không tự khởi động lại container *chỉ vì* healthcheck bị lỗi. Các chính sách `restart: always`, `unless-stopped`, `on-failure` chủ yếu áp dụng khi tiến trình/container dừng theo điều kiện tương ứng. Muốn khôi phục theo tình trạng sức khỏe cần cơ chế giám sát/điều phối thích hợp.
+**Common pitfall:** Healthchecks mark a container `unhealthy`; Docker Engine does not automatically restart a container *solely because* its healthcheck failed. Policies like `restart: always`, `unless-stopped`, and `on-failure` primarily trigger when the process/container exits under matching conditions. Health-based recovery requires an appropriate monitoring or orchestration mechanism.
 
-### 4.3. Restart policy không phải high availability
+### 4.3. Restart Policies Are Not High Availability
 
-`restart: unless-stopped` hữu ích khi tiến trình crash hoặc daemon được khởi động lại theo điều kiện chính sách. Tuy nhiên, chính sách này không thể tự xử lý:
+`restart: unless-stopped` helps when a process crashes or the daemon restarts under policy conditions. However, it cannot handle:
 
-- Host vật lý/VM bị mất nguồn, mất kết nối hoặc mất đĩa.
-- Toàn bộ Docker daemon không phục hồi được trên host đó.
-- Database, queue hoặc dịch vụ ngoài container bị ngừng.
-- Phiên bản mới có lỗi và tiếp tục khởi động rồi crash.
-- Lưu lượng vượt công suất của một instance.
+- Physical host or VM power loss, network loss, or disk failure.
+- An unrecoverable Docker daemon failure on that host.
+- Databases, queues, or external services going down.
+- A broken release crashing in a tight restart loop.
+- Traffic exceeding a single instance's capacity.
 
-`docker compose up --scale api=3` cũng không mặc nhiên tạo HA: các replica thường vẫn nằm trên một host khi dùng Compose cục bộ; cần thiết kế cân bằng tải, lưu trạng thái dùng chung và tránh xung đột tài nguyên. Muốn chịu lỗi host, thường cần **nhiều host**, cơ chế scheduling/failover, cân bằng tải, health-aware routing, dữ liệu bền vững và kế hoạch khôi phục. Docker Swarm, Kubernetes hoặc một nền tảng điều phối khác có thể cung cấp một phần cơ chế tự động, nhưng vẫn phải cấu hình đúng và kiểm chứng tình huống lỗi thực tế.
+Running `docker compose up --scale api=3` does not automatically deliver HA either: replicas still reside on a single host under local Compose, and you must also design load balancing, shared state, and resource contention isolation. Surviving host loss generally requires **multiple hosts**, scheduling/failover, load balancing, health-aware routing, durable storage, and a recovery plan. Docker Swarm, Kubernetes, or another orchestrator can automate parts of this, yet they must still be configured properly and tested against real failure scenarios.
 
-### 4.4. Mối quan hệ giữa an toàn dữ liệu và tính sẵn sàng
+### 4.4. Relationship Between Data Safety and Availability
 
-Giả sử ứng dụng có hai container `api` và `db`, database được gắn volume local:
+Suppose an application runs two containers, `api` and `db`, with the database backed by a local volume:
 
-1. `api` crash: restart policy có thể khởi chạy lại; nếu còn kết nối database, phục hồi có thể nhanh.
-2. `db` bị lỗi tiến trình: policy có thể khởi động lại; dữ liệu trong volume vẫn còn nếu storage an toàn, nhưng cần kiểm tra tính nhất quán.
-3. Host mất đĩa: cả hai container và volume local đều có thể không sử dụng được; restart không giúp.
-4. Người quản trị xóa nhầm bảng: database và replica có thể vẫn `healthy` nhưng dữ liệu sai; cần backup hoặc cơ chế phục hồi thích hợp.
+1. `api` crashes: restart policy can relaunch it; if database connectivity holds, recovery can be fast.
+2. `db` process fails: restart policy can relaunch it; data in the volume persists if storage is intact, though consistency should be checked.
+3. Host loses its disk: both containers and the local volume can become unusable; restarts do not help.
+4. An operator accidentally drops a table: database and replicas may still report `healthy`, yet the data is wrong; backups or point-in-time recovery are needed.
 
-Vì vậy cần xây dựng cả **khả năng phục hồi tiến trình**, **khả năng chịu lỗi hạ tầng** và **khả năng khôi phục dữ liệu**. Chúng giải quyết những sự cố khác nhau.
+Therefore, design **process resilience**, **infrastructure fault tolerance**, and **data recovery** together—they address distinct failure modes.
 
-## 5. Ví dụ cấu hình Docker Compose có kiểm soát giới hạn
+## 5. Example Controlled Docker Compose Configuration
 
-Ví dụ dưới đây mô phỏng API không lưu trạng thái và PostgreSQL lưu trạng thái. Đây là **mẫu để phân tích**, cần thay `example/api:1.0.0` bằng image của ứng dụng thật và bảo đảm image có `/app/healthcheck`, chạy bằng UID 10001, lắng nghe cổng 8080 và biết đọc biến `DB_PASSWORD_FILE` để lấy mật khẩu từ file. Tại production, xác minh nguồn image và ưu tiên pin bằng digest đã kiểm tra.
+The example below models a stateless API and stateful PostgreSQL. This is a **template for analysis**: replace `example/api:1.0.0` with a real application image and ensure it includes `/app/healthcheck`, runs as UID 10001, listens on port 8080, and reads `DB_PASSWORD_FILE` from disk. In production, verify image provenance and prefer pinning by tested digest.
 
 ```yaml
 # compose.yaml
@@ -309,23 +309,23 @@ secrets:
     file: ./secrets/db_password.txt
 ```
 
-Trong mẫu này, file `./secrets/db_password.txt` phải được tạo trước bằng giá trị bí mật phù hợp, giới hạn quyền đọc trên host và đưa vào `.gitignore`. Secret của Compose cục bộ được gắn dưới dạng file; đây không phải hệ thống xoay vòng secret tập trung. Không đưa mật khẩu thật vào file cấu hình mẫu, commit hoặc log.
+In this template, `./secrets/db_password.txt` must be created beforehand with an appropriate secret value, restricted host read permissions, and listed in `.gitignore`. Local Compose secrets are mounted as files; this is not a centralized secret rotation system. Never put real passwords into sample configs, commits, or logs.
 
-Đọc mẫu theo từng giả định:
+Reading the template assumption by assumption:
 
-| Thiết lập | Điều đạt được | Giới hạn còn lại |
+| Setting | What it achieves | Remaining limitation |
 | --- | --- | --- |
-| `user`, `cap_drop`, `no-new-privileges` | Thu hẹp quyền của tiến trình API | Không loại bỏ lỗ hổng ứng dụng, kernel hoặc host |
-| `read_only`, `tmpfs` | Hạn chế ghi root filesystem, cấp vùng ghi tạm | Volume/secret và các mount khác có vòng đời, quyền riêng |
-| `ports` gắn `127.0.0.1` | Chỉ công bố cổng API trên loopback của host trong trường hợp điển hình | Muốn phục vụ Internet cần reverse proxy và cấu hình TLS/firewall |
-| Không khai báo `ports` cho `db` | Database không được publish qua cổng host bằng Compose | Các service cùng mạng vẫn phải xác thực và phân quyền |
-| `mem_limit`, `cpus`, `pids_limit` | Giới hạn tài nguyên một phần cho API | Không bảo đảm độ trễ; chưa giới hạn mọi tài nguyên/đĩa |
-| `pgdata` | Giữ dữ liệu database qua việc recreate container | Dữ liệu vẫn nằm trên storage host, cần backup/replication |
-| `healthcheck`, `depends_on` | Khởi động API sau khi database báo sẵn sàng | Không bảo đảm DB luôn sẵn sàng sau khi API đã chạy |
-| `restart: unless-stopped` | Hỗ trợ khởi động lại container khi dừng | Không tự chuyển workload qua host khác |
-| Giới hạn log | Tránh log API tăng vô hạn trong cấu hình driver này | Cần theo dõi log DB, mức dùng đĩa host và thu thập log tập trung |
+| `user`, `cap_drop`, `no-new-privileges` | Narrows API process privileges | Does not eliminate application, kernel, or host vulnerabilities |
+| `read_only`, `tmpfs` | Restricts root filesystem writes; gives scratch space | Volumes, secrets, and other mounts have separate lifecycles and permissions |
+| `ports` bound to `127.0.0.1` | Exposes API port only on host loopback in typical setups | Public Internet traffic requires a reverse proxy plus TLS/firewall rules |
+| No `ports` on `db` | Database is not published to host ports via Compose | Services on the same network must still authenticate and authorize |
+| `mem_limit`, `cpus`, `pids_limit` | Partially caps API resource consumption | Does not guarantee latency; does not cap every resource or disk |
+| `pgdata` | Keeps database data across container recreates | Data still lives on host storage; needs backup/replication |
+| `healthcheck`, `depends_on` | Starts API after database reports ready | Does not guarantee DB stays available after API starts |
+| `restart: unless-stopped` | Restarts containers when stopped/crashed | Does not move workloads to another host |
+| Log limits | Prevents unbounded API log growth under this driver config | Must monitor DB logs, host disk usage, and centralized log shipping |
 
-Để quan sát ở môi trường thử nghiệm, có thể dùng:
+For inspection in a test environment, you can run:
 
 ```bash
 docker compose config
@@ -334,48 +334,48 @@ docker compose ps
 docker compose logs --tail=100 api
 docker stats --no-stream
 docker volume ls
-docker volume inspect <ten-volume-thuc-te>
+docker volume inspect <actual-volume-name>
 ```
 
-Lệnh `docker compose config` kiểm tra cách Compose hợp nhất và diễn giải file cấu hình, **không xác minh** image tồn tại, endpoint healthcheck thực thi thành công hay backup có thể khôi phục. Chỉ chạy `docker compose up -d` sau khi đã thay image minh họa bằng image thật và chuẩn bị secret.
+`docker compose config` validates how Compose merges and interpolates the configuration; it **does not verify** that the image exists, the healthcheck succeeds, or backups can restore. Only run `docker compose up -d` after replacing the illustrative image with a real image and preparing the secret file.
 
-Khi database thực sự có dữ liệu, có thể thực hiện một bản sao logic PostgreSQL để đưa ra ngoài container:
+When the database holds real data, you can export a logical PostgreSQL dump outside the container:
 
 ```bash
-# Thực hiện trong môi trường có quyền truy cập DB phù hợp.
+# Run in an environment with appropriate DB access.
 docker compose exec -T db pg_dump -U app -d appdb > appdb.sql
 ```
 
-File `appdb.sql` nằm trên máy chạy lệnh shell, **không tự trở thành bản backup an toàn**: cần bảo vệ, di chuyển tới nơi lưu độc lập, đặt lịch, theo dõi lỗi và thử restore. Hệ thống có yêu cầu RPO thấp có thể cần backup dạng khác kết hợp lưu WAL/point-in-time recovery.
+The `appdb.sql` file sits on the machine running the shell and **does not automatically become a safe backup**: it must be secured, copied off-host, scheduled, monitored for failures, and restore-tested. Systems with low RPO requirements may need physical backups combined with WAL archiving / point-in-time recovery.
 
-## 6. Cách kiểm chứng một hệ thống container trong thực tế
+## 6. Verifying a Containerized System in Practice
 
-Một kiến trúc chỉ nên được coi là đáp ứng yêu cầu sau khi có quan sát và thử nghiệm. Có thể kiểm tra theo ba nhóm bằng chứng.
+An architecture should only be considered compliant with requirements after observation and testing. Evidence can be grouped into three areas.
 
-### 6.1. Bảo mật
+### 6.1. Security
 
-- Kiểm tra image có nguồn gốc tin cậy, digest được kiểm soát, dependency được quét và có đường cập nhật khi xuất hiện CVE.
-- Xem cấu hình `USER`, mounts, Linux capabilities, network exposure, seccomp/AppArmor/SELinux, Docker socket và quyền vận hành daemon.
-- Kiểm tra bí mật có xuất hiện trong Dockerfile, image layers, log, shell history hoặc repository hay không.
-- Từ đúng tài khoản và service, thử truy cập một tài nguyên *không được phép*: host path, network service khác hoặc file secret không được cấp.
-- Bảo đảm thao tác hardening không làm hỏng các chức năng hợp lệ; nếu một ứng dụng cần ngoại lệ, ghi lại lý do và giới hạn ngoại lệ.
+- Verify trusted image provenance, controlled digests, scanned dependencies, and an update path when CVEs arise.
+- Review `USER`, mounts, Linux capabilities, network exposure, seccomp/AppArmor/SELinux, Docker socket, and daemon privileges.
+- Check whether secrets appear in Dockerfiles, image layers, logs, shell history, or repositories.
+- From the actual service account and container, attempt to access an *unauthorized* resource: a host path, an unrelated network service, or an ungranted secret file.
+- Ensure hardening does not break legitimate functionality; document the reason and scope of any required exception.
 
-### 6.2. Dữ liệu
+### 6.2. Data
 
-- Tạo dữ liệu thử, recreate đúng container ứng dụng/database và kiểm tra trạng thái dữ liệu sau khi lên lại.
-- Kiểm tra container nào có quyền ghi volume, chủ sở hữu UID/GID, dung lượng, loại filesystem và quyền sao lưu.
-- Thử khôi phục một backup vào môi trường độc lập; kiểm tra cả nội dung, tính nhất quán và thời gian restore.
-- Kiểm tra kịch bản host/đĩa không khả dụng: dữ liệu nằm ở đâu, bản backup gần nhất ở đâu, và ai quyết định kích hoạt khôi phục.
+- Create test data, recreate the application/database containers, and verify data state after restart.
+- Verify which containers have write permissions to volumes, UID/GID ownership, capacity, filesystem type, and backup access.
+- Test restoring a backup into an isolated environment; verify content, consistency, and restore duration.
+- Walk through a host/disk-loss scenario: where the data lives, where the latest backup sits, and who authorizes triggering recovery.
 
-### 6.3. Tính sẵn sàng và xử lý sự cố
+### 6.3. Availability and Incident Handling
 
-- Giả lập tiến trình API dừng bất thường trong môi trường thử nghiệm; đo thời gian phát hiện và thời gian khôi phục theo restart policy.
-- Làm database không sẵn sàng có kiểm soát; quan sát retry, timeout và hành vi API khi dependency quay lại.
-- Tạo tải đại diện cho mức hoạt động thực tế, quan sát memory, CPU throttling, connection pool, disk I/O và log growth.
-- Mô phỏng mất một host **chỉ trên môi trường kiểm thử** nếu yêu cầu HA; xác nhận cơ chế chuyển hướng và nơi dữ liệu được khôi phục.
-- Đo thời gian khôi phục dịch vụ và dữ liệu theo RTO/RPO đã xác định, thay vì đánh giá dựa trên trạng thái `running`.
+- Simulate abnormal API process termination in staging; measure detection and recovery time under the restart policy.
+- Make the database unavailable in a controlled test; observe retries, timeouts, and API behavior when the dependency returns.
+- Generate representative production load; observe memory, CPU throttling, connection pools, disk I/O, and log growth.
+- Simulate losing a host **only in a testing environment** if HA is required; verify traffic rerouting and where data is restored.
+- Measure service and data recovery times against defined RTO/RPO targets rather than relying on `running` status.
 
-Một số lệnh Docker giúp truy vết hiện tượng:
+Docker commands for tracing behavior:
 
 ```bash
 docker compose ps
@@ -386,41 +386,41 @@ docker inspect --format '{{json .State.Health}}' <container-id>
 docker events --since 15m
 ```
 
-Trường `.State.Health` chỉ tồn tại khi có healthcheck, và việc thiếu trường này không tự đồng nghĩa ứng dụng lỗi. Nếu thấy `OOMKilled=true`, tiếp tục đối chiếu mức dùng RAM, tải ứng dụng, cgroup và thông tin kernel/host. Nếu dữ liệu có vẻ biến mất sau deployment, ưu tiên kiểm tra **container có bị recreate không, mount đích có đổi không, volume có bị thay tên không** trước khi kết luận dữ liệu bị xóa.
+`.State.Health` exists only when a healthcheck is configured, and its absence does not imply an application error. If `OOMKilled=true`, correlate RAM consumption, application load, cgroups, and kernel/host info. If data appears missing after deployment, check **whether the container was recreated, the mount target changed, or the volume name changed** before assuming data was wiped.
 
-## 7. Tình huống tổng hợp: API bán hàng và database trên một host
+## 7. Synthesis Scenario: E-Commerce API and Database on a Single Host
 
-Một nhóm đóng gói API bán hàng bằng Dockerfile, triển khai API và PostgreSQL với Compose trên cùng một VM. API chạy `root`, database không có volume, cả hai để `restart: always`, và nhóm kết luận hệ thống đã “an toàn và HA vì chạy trong container”.
+A team packages an e-commerce API via Dockerfile and deploys the API alongside PostgreSQL using Compose on a single VM. The API runs as `root`, the database has no volume, both set `restart: always`, and the team concludes the system is "secure and HA because it runs in containers."
 
-Phân tích từng nhận định:
+Analyzing each claim:
 
-1. **Bảo mật:** chạy root tăng quyền của tiến trình khi có lỗ hổng ứng dụng; chưa có bằng chứng giới hạn capability, mount, image provenance, secrets hay quyền truy cập Docker daemon. Cần xem xét ranh giới tin cậy thực tế và áp dụng cấu hình ít quyền nhất.
-2. **Dữ liệu:** database ghi vào writable layer. Việc thay thế container khi phát hành image có thể làm mất dữ liệu của container cũ. Cần chuyển state sang volume/storage phù hợp, thiết lập backup nhất quán và thử restore.
-3. **Tính sẵn sàng:** restart policy có thể giúp sau khi tiến trình dừng, nhưng cả API lẫn PostgreSQL vẫn ngừng hoạt động nếu VM chết. Cần xác định SLA, RPO, RTO rồi cân nhắc nhiều host, replica, lưu trữ bền vững và cân bằng tải theo yêu cầu.
-4. **Vận hành:** chưa có metric, cảnh báo, kiểm tra lỗi phụ thuộc, log rotation hoặc thử tải. Cần đo mức sử dụng tài nguyên và diễn tập các tình huống lỗi.
+1. **Security:** running as root increases process privilege if an app vulnerability is exploited; there is no evidence of capability restrictions, mount controls, image provenance, secrets management, or Docker daemon access controls. Evaluate real trust boundaries and apply least privilege.
+2. **Data:** the database writes into the container writable layer. Replacing the container during an image release can wipe old data. Move state to an appropriate volume/storage, establish consistent backups, and test restores.
+3. **Availability:** a restart policy can recover from a process exit, yet both the API and PostgreSQL go down if the VM fails. Define SLA, RPO, and RTO, then evaluate multi-host deployment, replicas, durable storage, and load balancing accordingly.
+4. **Operations:** there are no metrics, alerts, dependency failure tests, log rotation, or load tests. Measure resource usage and run failure drills.
 
-Sau khi thêm volume và hardening, hệ thống có thể tốt hơn đáng kể trên một host, nhưng **vẫn chưa có bằng chứng chịu lỗi host**. Quyết định đầu tư lên mô hình đa host phụ thuộc vào chi phí ngừng dịch vụ cho phép, mức độ quan trọng của dữ liệu và năng lực vận hành, không phụ thuộc chỉ vào việc ứng dụng đã được container hóa.
+After adding volumes and hardening, the single-host setup improves substantially, yet it **still lacks host fault tolerance**. Investing in a multi-host architecture depends on acceptable downtime costs, data criticality, and operational maturity—not merely on whether the app is containerized.
 
-## 8. Nguyên tắc chọn kiến trúc
+## 8. Architectural Selection Principles
 
-| Yêu cầu thực tế | Docker giải quyết được phần nào? | Cần bổ sung gì? |
+| Practical requirement | What Docker solves | What must be added |
 | --- | --- | --- |
-| Triển khai ứng dụng nhất quán | Dockerfile, image, Compose và registry | CI/CD, kiểm tra artifact, rollback |
-| Hạn chế tác động khi một service bị xâm nhập | Namespace, non-root, capability, seccomp, network separation | Kernel/host hardening, quản lý secret, phân quyền, giám sát |
-| Giữ dữ liệu khi thay container | Volume hoặc bind mount | Backup, restore test, kiểm soát schema migration |
-| Chịu lỗi tiến trình | Restart policy, healthcheck và xử lý lỗi trong ứng dụng | Alerting, retry/backoff, timeout, quan sát |
-| Chịu lỗi máy chủ | Không tự động chỉ bằng Docker Engine/Compose một host | Nhiều host, failover, cân bằng tải, lưu trữ/DB phù hợp |
-| Duy trì đáp ứng khi tải tăng | CPU/memory/PID limits giúp kiểm soát một phần | Capacity planning, autoscaling phù hợp, load test, SLO |
-| Chứng minh tuân thủ và nguồn gốc artifact | Có thể tích hợp SBOM, scan, signing, provenance | Chính sách phát hành, audit, bằng chứng kiểm soát và xử lý phát hiện |
+| Consistent application deployment | Dockerfile, image, Compose, and registry | CI/CD, artifact checks, rollback |
+| Containing blast radius if a service is compromised | Namespaces, non-root, capabilities, seccomp, network isolation | Kernel/host hardening, secret management, RBAC, monitoring |
+| Preserving data across container replacement | Volumes or bind mounts | Backups, restore testing, schema migration control |
+| Process fault tolerance | Restart policies, healthchecks, and in-app error handling | Alerting, retries/backoff, timeouts, observability |
+| Host fault tolerance | Not automatic with single-host Docker Engine/Compose | Multi-host, failover, load balancing, appropriate DB/storage |
+| Sustaining responsiveness under load | CPU/memory/PID limits provide partial containment | Capacity planning, appropriate autoscaling, load testing, SLOs |
+| Proving compliance and artifact provenance | Can integrate SBOM, scanning, signing, provenance | Release policies, auditing, control evidence, and remediation |
 
-Khi lựa chọn, hãy bắt đầu từ **loại sự cố phải chịu được**: lỗi process, lỗi một container, lỗi database, lỗi ổ đĩa, lỗi host hay lỗi cả vùng hạ tầng. Mỗi yêu cầu dẫn tới một thiết kế khác nhau. Docker hỗ trợ triển khai thiết kế đó, nhưng không tự tạo ra những bảo đảm nằm ngoài phạm vi cơ chế của nó.
+When choosing an architecture, start with the **failure modes you must survive**: process crash, single container failure, database failure, disk failure, host failure, or entire zone outage. Each requirement drives a different design. Docker supports implementing that design, but it does not automatically deliver guarantees beyond the scope of its mechanisms.
 
-## Tài liệu tham khảo
+## References
 
-- [Docker Engine security](https://docs.docker.com/engine/security/) — namespaces, daemon attack surface và các lớp bảo vệ.
-- [Rootless mode](https://docs.docker.com/engine/security/rootless/) — cách chạy daemon/container không có quyền root trên host.
-- [Docker storage](https://docs.docker.com/engine/storage/) và [Volumes](https://docs.docker.com/engine/storage/volumes/) — writable layer, mount và vòng đời dữ liệu.
-- [Resource constraints](https://docs.docker.com/engine/containers/resource_constraints/) — giới hạn CPU, memory và OOM.
-- [Compose startup order](https://docs.docker.com/compose/how-tos/startup-order/) — `depends_on` cùng `service_healthy`.
-- [Restart policies](https://docs.docker.com/engine/containers/start-containers-automatically/) — ngữ nghĩa của các chính sách tự khởi động lại.
-- [Compose secrets](https://docs.docker.com/compose/how-tos/use-secrets/) và [Build secrets](https://docs.docker.com/build/building/secrets/) — bảo vệ secret lúc chạy và lúc build.
+- [Docker Engine security](https://docs.docker.com/engine/security/) — namespaces, daemon attack surface, and protection layers.
+- [Rootless mode](https://docs.docker.com/engine/security/rootless/) — running the daemon and containers without host root privileges.
+- [Docker storage](https://docs.docker.com/engine/storage/) and [Volumes](https://docs.docker.com/engine/storage/volumes/) — writable layers, mounts, and data lifecycle.
+- [Resource constraints](https://docs.docker.com/engine/containers/resource_constraints/) — CPU, memory, and OOM limits.
+- [Compose startup order](https://docs.docker.com/compose/how-tos/startup-order/) — `depends_on` with `service_healthy`.
+- [Restart policies](https://docs.docker.com/engine/containers/start-containers-automatically/) — semantics of restart policies.
+- [Compose secrets](https://docs.docker.com/compose/how-tos/use-secrets/) and [Build secrets](https://docs.docker.com/build/building/secrets/) — protecting secrets at runtime and build time.

@@ -1,10 +1,10 @@
-# Quy trình phát triển
+# Development Workflows
 
-## Tránh xung đột giữa thư mục phụ thuộc trên host với môi trường container
+## Avoiding Conflicts Between Host Dependency Directories and Container Environments
 
-Một lợi ích lớn của Docker Compose trong lúc phát triển là **bind mount mã nguồn từ máy host vào container**: bạn sửa file bằng editor quen thuộc, rồi ứng dụng trong container nhận được thay đổi mà không cần build image cho mỗi dòng code. Tuy nhiên, nếu mount toàn bộ thư mục project vào đúng nơi chứa thư viện đã cài trong image, bạn có thể vô tình **che khuất thư mục phụ thuộc của container** và thay bằng dữ liệu trên host.
+A major benefit of Docker Compose during development is **bind-mounting source code from the host into the container**: you edit files in your familiar editor, and the app inside the container picks up changes without rebuilding an image for every line of code. However, if you mount the entire project directory onto the exact path holding libraries installed inside the image, you can accidentally **shadow the container's dependency directory** and replace it with host data.
 
-Ví dụ với Node.js:
+For example, with Node.js:
 
 ~~~yaml
 services:
@@ -14,35 +14,35 @@ services:
       - .:/workspace
 ~~~
 
-Nếu Dockerfile đã chạy **npm ci** và tạo **/workspace/node_modules**, dòng **.:/workspace** sẽ đưa nội dung thư mục project trên host phủ lên **/workspace** trong container. Hệ quả:
+If the Dockerfile ran **npm ci** and created **/workspace/node_modules**, the line **.:/workspace** overlays the host project directory onto **/workspace** inside the container. Consequences:
 
-- Host **không có node_modules**: ứng dụng có thể báo **Cannot find module 'express'**, dù Docker build vừa cài Express thành công.
-- Host có **node_modules từ Windows/macOS**: container Linux có thể nhìn thấy thư viện host với binary, symlink, quyền hoặc cấu trúc khác môi trường nó cần.
-- Host có **node_modules từ một phiên bản Node/lockfile khác**: các dependency được nạp không nhất thiết khớp với image đã build; lỗi có thể xuất hiện sau một lần nâng package.
-- Dữ liệu phụ thuộc vô tình được ghi từ container ngược ra host: editor, Git và các công cụ local có thể thấy những file không mong muốn.
+- Host **has no node_modules**: the app may report **Cannot find module 'express'**, even though Docker build just installed Express successfully.
+- Host has **node_modules from Windows/macOS**: the Linux container may see host libraries with binaries, symlinks, permissions, or layouts incompatible with its environment.
+- Host has **node_modules from a different Node version/lockfile**: loaded dependencies may not match the built image; bugs can surface after a package upgrade.
+- Dependency artifacts are accidentally written back from the container to the host: your editor, Git, and local tools see unwanted files.
 
-**Giải pháp trọng tâm:** Tách **mã nguồn cần đồng bộ** khỏi **thư mục phụ thuộc phải được quản lý theo môi trường container**. Một pattern thường dùng trong Compose dev là bind mount source code vào **/workspace**, đồng thời gắn **named volume riêng vào /workspace/node_modules**. Chạy **npm ci** bên trong container để cài dependency theo **package-lock.json** vào đúng volume đó.
+**Core solution:** Separate **source code that needs syncing** from **dependency directories managed for the container environment**. A common Compose dev pattern is bind-mounting source code to **/workspace**, while attaching a **separate named volume to /workspace/node_modules**. Run **npm ci** inside the container to install dependencies from **package-lock.json** directly into that volume.
 
-Bài thuộc chương **Quy trình phát triển** của module **DEVOPS_DOCKER_COMPOSE**. Module hướng đến khai báo và vận hành stack nhiều container với service, network, volume, biến môi trường, healthcheck, phụ thuộc, secrets và dữ liệu bền vững, phục vụ môi trường phát triển/kiểm thử tích hợp có thể tái tạo. Ở đây, ta học cách tổ chức **source bind mount**, **dependency directory**, **image build** và **volume lifecycle** sao cho trải nghiệm chỉnh code nhanh mà vẫn tránh lệch môi trường.
+This lesson belongs to the **Development Workflows** chapter of module **DEVOPS_DOCKER_COMPOSE**. The module covers declaring and operating multi-container stacks with services, networks, volumes, environment variables, healthchecks, dependencies, secrets, and persistent data for reproducible development and integration-testing environments. Here, you learn how to organize **source bind mounts**, **dependency directories**, **image builds**, and **volume lifecycles** so code editing stays fast without environment drift.
 
-### 1. Mục tiêu học tập
+### 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích vì sao bind mount **.:/workspace** có thể che khuất thư viện được **RUN npm ci** cài vào image.
-2. Phân biệt mã nguồn, lockfile, **node_modules trên host**, **node_modules trong image**, và **node_modules trong named volume**.
-3. Chỉ ra rủi ro trộn binary giữa Windows/macOS/Linux, x86_64/ARM64 và glibc/musl.
-4. Sử dụng đồng thời **bind mount mã nguồn** và **nested named volume** cho dependency trong Docker Compose.
-5. Hiểu vai trò **volume.nocopy: true**, cơ chế copy-up của volume và vì sao vẫn phải quản lý phiên bản dependency rõ ràng.
-6. Khởi tạo **package-lock.json** bằng công cụ trong container, dùng **npm ci** để cài dependency nhất quán theo lockfile.
-7. Chạy lab **Node.js/Express + Redis** với hai file **compose.yaml** và **compose.dev.yaml**, kiểm chứng trạng thái khỏe và thay đổi source.
-8. Tái hiện lỗi **MODULE_NOT_FOUND** bằng service tùy chọn thiếu volume node_modules, rồi so sánh với service dev đúng.
-9. Phân biệt **rebuild image**, **recreate container**, **restart process** và **refresh dependency volume**.
-10. Áp dụng nguyên tắc tương tự cho Python **.venv**, PHP **vendor**, Rust **target** và các thư mục cache/build khác, đồng thời cleanup không mất dữ liệu.
+1. Explain why bind-mounting **.:/workspace** can shadow libraries installed into the image by **RUN npm ci**.
+2. Distinguish source code, lockfiles, **host node_modules**, **image node_modules**, and **named-volume node_modules**.
+3. Identify the risks of mixing binaries across Windows/macOS/Linux, x86_64/ARM64, and glibc/musl.
+4. Combine a **source bind mount** with a **nested named volume** for dependencies in Docker Compose.
+5. Understand the role of **volume.nocopy: true**, volume copy-up behavior, and why dependency versions must still be managed explicitly.
+6. Generate **package-lock.json** using containerized tools and run **npm ci** for consistent lockfile-based installs.
+7. Run a **Node.js/Express + Redis** lab using two files (**compose.yaml** and **compose.dev.yaml**), verifying health and source edits.
+8. Reproduce **MODULE_NOT_FOUND** with an optional service missing the `node_modules` volume, then compare it against the working dev service.
+9. Distinguish **rebuilding the image**, **recreating the container**, **restarting the process**, and **refreshing the dependency volume**.
+10. Apply the same principle to Python **.venv**, PHP **vendor**, Rust **target**, and other cache/build folders, while cleaning up without data loss.
 
-### 2. Cơ chế gốc: mount che khuất đường dẫn có sẵn trong image
+### 2. Root Mechanism: Mounts Shadow Existing Image Paths
 
-Giả sử Dockerfile:
+Suppose a Dockerfile:
 
 ~~~dockerfile
 FROM node:22-alpine
@@ -55,7 +55,7 @@ COPY server.js ./
 CMD ["node", "server.js"]
 ~~~
 
-Trong image sau build, thư mục **/workspace** chứa:
+In the built image, **/workspace** contains:
 
 ~~~text
 /workspace/
@@ -66,9 +66,9 @@ Trong image sau build, thư mục **/workspace** chứa:
     └── express/
 ~~~
 
-Nếu chạy container **không có bind mount**, Node có thể dùng **/workspace/node_modules** do image cung cấp.
+If you run a container **without a bind mount**, Node uses **/workspace/node_modules** provided by the image.
 
-Nhưng khi Compose khai báo:
+But when Compose declares:
 
 ~~~yaml
 services:
@@ -80,7 +80,7 @@ services:
         target: /workspace
 ~~~
 
-thì **/workspace được hiển thị bằng nội dung thư mục trên host**. Nếu host chỉ có:
+**/workspace displays the contents of the host directory**. If the host only contains:
 
 ~~~text
 project/
@@ -89,57 +89,57 @@ project/
 └── server.js
 ~~~
 
-container sẽ nhìn thấy đúng các file đó ở **/workspace**, nhưng **node_modules có sẵn trong image không còn nhìn thấy qua đường dẫn đã bị mount phủ**.
+the container sees exactly those files at **/workspace**, while **node_modules present in the image is no longer visible through the shadowed path**.
 
-**Điểm dễ nhầm:** Docker **không xóa thư viện trong image** khi bind mount. Các layer image vẫn tồn tại. Chỉ là đường dẫn trong **filesystem view của container đang chạy** bị mount mới che khuất. Khi chạy container khác từ cùng image **không có bind mount**, thư viện vẫn có thể được tìm thấy.
+**Common misconception:** Docker **does not delete libraries from the image** when bind-mounting. The image layers remain intact. Only the path in the **running container's filesystem view** is shadowed by the new mount. Running another container from the same image **without the bind mount** still finds the libraries.
 
 ~~~mermaid
 flowchart TB
-    Image["Image sau Docker build<br/>/workspace/server.js<br/>/workspace/node_modules"] --> Mount["Container runtime"]
-    Host["Thư mục host ./<br/>server.js, package.json<br/>không có node_modules"] --> Bind["Bind . → /workspace"]
+    Image["Image after Docker build<br/>/workspace/server.js<br/>/workspace/node_modules"] --> Mount["Container runtime"]
+    Host["Host directory ./<br/>server.js, package.json<br/>no node_modules"] --> Bind["Bind . → /workspace"]
     Bind --> Mount
-    Mount --> Hidden["/workspace trong container<br/>phản ánh nội dung host"]
-    Hidden --> Error["require('express') có thể thất bại"]
+    Mount --> Hidden["/workspace inside container<br/>reflects host contents"]
+    Hidden --> Error["require('express') may fail"]
 ~~~
 
-**Không thể khắc phục bằng cách chỉ thêm COPY . . hoặc RUN npm ci vào Dockerfile** nếu bind mount vẫn che chính vị trí chứa dependency. Cần xem cả **build-time filesystem** và **runtime mounts**.
+**You cannot fix this just by adding COPY . . or RUN npm ci to the Dockerfile** if a bind mount still shadows the exact path holding dependencies. You must examine both the **build-time filesystem** and **runtime mounts**.
 
-### 3. Ba nơi có thể chứa thư viện
+### 3. Three Places Libraries Can Live
 
-| Nơi lưu | Được tạo bằng gì? | Ai kiểm soát? | Rủi ro |
+| Storage Location | Created By | Controlled By | Risks |
 |---|---|---|---|
-| **Host ./node_modules** | npm/yarn/pnpm chạy trên host | Toolchain và hệ điều hành host | Không nhất thiết tương thích với Linux container; có thể bị bind mount vào |
-| **Image /workspace/node_modules** | **RUN npm ci** lúc docker build | Dockerfile, image và lockfile | Có thể bị **bind mount /workspace** che ở runtime |
-| **Named volume node_deps ở /workspace/node_modules** | **npm ci** chạy trong container hoặc copy-up lần đầu | Runtime container và volume lifecycle | Có thể giữ dependency cũ qua rebuild nếu không cập nhật có chủ đích |
+| **Host ./node_modules** | npm/yarn/pnpm run on host | Host toolchain and OS | May be incompatible with Linux containers; can slip in via bind mount |
+| **Image /workspace/node_modules** | **RUN npm ci** during docker build | Dockerfile, image, and lockfile | Can be **shadowed by /workspace bind mount** at runtime |
+| **Named volume node_deps at /workspace/node_modules** | **npm ci** run inside container or initial copy-up | Container runtime and volume lifecycle | Can retain stale dependencies across rebuilds unless refreshed intentionally |
 
-Một pattern phát triển ổn định phải trả lời được:
+A reliable development pattern must answer:
 
-1. **Source code lấy từ đâu?** Trong dev, thường lấy từ host để editor sửa nhanh.
-2. **Dependency lấy từ đâu?** Cần được cài bởi runtime/toolchain bên trong container, theo lockfile được quản lý.
-3. **Dependency có bị che phủ không?** Có nested mount riêng hay install directory nằm ngoài bind mount?
-4. **Khi đổi dependency hoặc image, ai cập nhật volume?** Không thể kỳ vọng rebuild image luôn làm mới named volume đã tồn tại.
+1. **Where does source code come from?** In dev, usually from the host for fast editor iterations.
+2. **Where do dependencies come from?** Must be installed by the runtime/toolchain inside the container from a managed lockfile.
+3. **Are dependencies shadowed?** Is there a separate nested mount, or is the install directory outside the bind mount?
+4. **When dependencies or the image change, what updates the volume?** You cannot expect an image rebuild to automatically refresh an existing named volume.
 
-### 4. Vì sao dependency giữa host và container không luôn hoán đổi được?
+### 4. Why Host and Container Dependencies Are Not Always Interchangeable
 
-Không phải mọi package đều chứa binary gắn với hệ điều hành; **Express chủ yếu là JavaScript** nên có thể hoạt động trên nhiều nền tảng. Nhưng các dự án thực tế có thể dùng dependency chứa **native addon, executable hoặc prebuilt binary**.
+Not every package contains OS-bound binaries; **Express is primarily JavaScript** and works across many platforms. However, real projects frequently depend on packages containing **native addons, executables, or prebuilt binaries**.
 
-Các nguồn khác biệt:
+Sources of incompatibility:
 
-| Trục khác biệt | Ví dụ | Triệu chứng tiềm ẩn |
+| Axis of Difference | Example | Potential Symptom |
 |---|---|---|
-| **Hệ điều hành** | Windows host và Linux container | Binary có đuôi/định dạng hoặc quyền thực thi không tương thích |
-| **CPU architecture** | ARM64 laptop, amd64 container | Native module “wrong architecture”, không tải được binary |
-| **C runtime / distro** | Debian/Ubuntu glibc và Alpine musl | Prebuilt binary cần thư viện hệ thống khác |
-| **Phiên bản runtime** | Node 18 ở host, Node 22 trong container | Native ABI hoặc API không phù hợp |
-| **Cách bố trí dependency** | npm, pnpm symlink layout, Yarn Plug'n'Play | Đường dẫn hoặc symlink khác kỳ vọng |
-| **Permission và file sharing** | Linux UID/GID, Docker Desktop/WSL | EACCES, file watch không hoạt động |
-| **Trạng thái lockfile** | Host cài từ lock cũ, container đang build từ lock mới | Module missing/version drift |
+| **Operating system** | Windows host and Linux container | Incompatible binary format/extension or execute permissions |
+| **CPU architecture** | ARM64 laptop, amd64 container | Native module "wrong architecture", fails to load binary |
+| **C runtime / distro** | Debian/Ubuntu glibc vs. Alpine musl | Prebuilt binary expects different system libraries |
+| **Runtime version** | Node 18 on host, Node 22 in container | Native ABI or API mismatch |
+| **Dependency layout** | npm, pnpm symlink layout, Yarn Plug'n'Play | Unexpected directory or symlink structure |
+| **Permissions and file sharing** | Linux UID/GID, Docker Desktop/WSL | `EACCES`, file watching fails |
+| **Lockfile state** | Host installed from old lockfile, container builds from new one | Missing modules / version drift |
 
-Vì vậy, **không dùng “node_modules trên máy tôi chạy được” làm bằng chứng rằng mount nó vào container sẽ đúng**. Với native module như một số phiên bản của **sharp**, **sqlite3** hoặc các package có platform-specific binaries, sự khác biệt có thể chỉ xuất hiện ở runtime, khiến lỗi rất khó tái tạo giữa các thành viên nhóm.
+Therefore, **never use "node_modules works on my machine" as proof that mounting it into a container is valid**. With native modules such as certain versions of **sharp**, **sqlite3**, or packages shipping platform-specific binaries, discrepancies may appear only at runtime, causing hard-to-reproduce bugs across teammates.
 
-### 5. Pattern giải pháp: source bind mount và dependency volume riêng
+### 5. Solution Pattern: Source Bind Mount Plus a Dedicated Dependency Volume
 
-Cấu hình dev phổ biến:
+Common dev configuration:
 
 ~~~yaml
 services:
@@ -160,55 +160,55 @@ volumes:
   node_deps:
 ~~~
 
-Hình dung filesystem:
+Visualizing the filesystem:
 
 ~~~mermaid
 flowchart LR
     Host["Host project ./<br/>package.json, server.js"] -->|"bind mount"| Code["Container<br/>/workspace"]
-    Volume["Named volume node_deps<br/>cài bằng npm ci trong container"] -->|"nested mount"| Deps["/workspace/node_modules"]
+    Volume["Named volume node_deps<br/>installed via npm ci in container"] -->|"nested mount"| Deps["/workspace/node_modules"]
     Code --> Node["Node process"]
     Deps --> Node
-    Node --> Result["Source mới + dependencies theo container"]
+    Node --> Result["Fresh source + container-native dependencies"]
 ~~~
 
-Hai mount có **đường đích lồng nhau**:
+The two mounts have **nested target paths**:
 
-- **.:/workspace** cho phép code và lockfile trên host xuất hiện ngay trong container.
-- **node_deps:/workspace/node_modules** khiến đường dẫn dependency bên trong container được cung cấp bởi **named volume**, không phụ thuộc nội dung **./node_modules** của host.
+- **.:/workspace** makes host code and lockfiles appear immediately in the container.
+- **node_deps:/workspace/node_modules** ensures the dependency path inside the container is backed by a **named volume**, independent of host **./node_modules**.
 
-Ngay cả khi host có **./node_modules**, nested mount tại **/workspace/node_modules** giúp container nhìn vào **volume riêng** ở điểm đó, thay vì trực tiếp tiêu thụ thư viện host.
+Even if the host contains **./node_modules**, the nested mount at **/workspace/node_modules** points the container to its **dedicated volume** at that path instead of consuming host libraries directly.
 
-**volume.nocopy: true** yêu cầu không tự copy dữ liệu đã có tại mount target trong image vào một volume mới, theo khả năng hỗ trợ của Docker Compose/Engine. Nó giúp lab không dựa vào dữ liệu copy-up ngầm; ta sẽ **chạy npm ci trong container** để cài thư viện vào volume. Nếu bỏ **nocopy**, Docker volume rỗng thường được **copy nội dung có sẵn ở target trong image** khi tạo volume lần đầu. Cơ chế copy-up có thể hữu ích, nhưng **không bảo đảm volume cũ tự đồng bộ mỗi lần image rebuild**.
+**volume.nocopy: true** instructs Docker not to automatically copy pre-existing data at the image's mount target into a newly created volume, as supported by Docker Compose/Engine. This keeps the lab from relying on implicit copy-up; we will **run npm ci inside the container** to populate the volume. Without **nocopy**, an empty Docker volume usually **copies existing target contents from the image** on initial creation. Copy-up can be handy, yet **does not guarantee an existing volume stays in sync across future image rebuilds**.
 
-**Ghi nhớ:** Một named volume đang tồn tại có vòng đời riêng. Rebuild image không xóa hoặc làm sạch volume đó; muốn dependency mới theo lockfile, phải thực hiện bước cập nhật có chủ đích.
+**Remember:** An existing named volume has an independent lifecycle. Rebuilding the image does not erase or clean that volume; to get updated dependencies matching the lockfile, you must run an explicit update step.
 
-### 6. Vì sao dùng npm ci thay npm install trong workflow có lockfile?
+### 6. Why Use `npm ci` Instead of `npm install` in Lockfile Workflows?
 
-**npm ci** dành cho trường hợp đã có **package-lock.json** hợp lệ:
+**npm ci** is designed for when a valid **package-lock.json** exists:
 
-- Cài dependency theo lockfile và thường **không tự sửa package.json/package-lock.json**.
-- Báo lỗi nếu trạng thái dependency khai báo không khớp lockfile, thay vì âm thầm tạo ra một đồ thị khác.
-- Xóa nội dung **node_modules** ở vị trí cài đặt và thiết lập lại theo lockfile, giúp tránh nhiều trường hợp dependency stale.
+- Installs dependencies strictly per the lockfile and typically **does not modify package.json/package-lock.json**.
+- Errors out if declared dependencies disagree with the lockfile instead of silently resolving a different tree.
+- Removes existing **node_modules** contents at the install location and rebuilds them from the lockfile, avoiding stale dependencies.
 
-Trong lab, chạy **npm ci** bên trong container là cách thực tế để chuẩn hóa dependency cho Linux/Node của image. Tuy nhiên, chạy **npm ci ở mọi lần start** tăng thời gian khởi động và có thể cần network/cache; với project lớn có thể dùng script tối ưu hoặc image/volume cache, miễn có quy trình đối chiếu lockfile và xử lý lỗi rõ ràng.
+In the lab, running **npm ci** inside the container is a practical way to standardize dependencies for the image's Linux/Node environment. However, running **npm ci on every startup** adds startup latency and may require network/cache access; larger projects can optimize with scripts or image/volume caching, provided lockfile verification and error handling remain clear.
 
-**Không dùng một giải pháp chỉ kiểm tra “node_modules đã tồn tại” rồi bỏ qua cài đặt mãi mãi.** Sự tồn tại của thư mục không chứng minh dependency đúng phiên bản. Nếu đổi lockfile mà không cài lại, ứng dụng có thể chạy sai hoặc gặp lỗi khó hiểu.
+**Do not use a workaround that checks "does node_modules already exist" and skips installation forever.** Directory existence does not prove versions match. If the lockfile changes without reinstalling, the app can misbehave or fail mysteriously.
 
-### 7. Lab: chạy image sạch, tái hiện lỗi bind mount, rồi sửa bằng volume
+### 7. Lab: Run a Clean Image, Reproduce the Bind-Mount Error, Then Fix It with a Volume
 
-Bài lab xây dựng một stack **Node.js/Express + Redis**. Mục tiêu không phải học Express, mà là quan sát ba môi trường:
+This lab builds a **Node.js/Express + Redis** stack. The goal isn't learning Express, but observing three setups:
 
-- **Base image:** Dockerfile cài dependency vào image; không bind mount source. Container chạy đúng bằng thư viện trong image.
-- **Broken dev:** Bind mount toàn bộ project vào **/workspace** nhưng không có nested volume. Khi host không có **node_modules**, Express bị che khuất, tiến trình không start được.
-- **Correct dev:** Bind mount source nhưng đặt **/workspace/node_modules** trên named volume riêng và chạy **npm ci** trong container. Dependency đúng môi trường, source vẫn chỉnh được ngay trên host.
+- **Base image:** Dockerfile installs dependencies into the image; no source bind mount. Container runs cleanly using image libraries.
+- **Broken dev:** Bind-mounts the whole project to **/workspace** without a nested volume. When host lacks **node_modules**, Express is shadowed and the process fails to start.
+- **Correct dev:** Bind-mounts source while placing **/workspace/node_modules** on a dedicated named volume and running **npm ci** inside the container. Dependencies match the environment while source remains editable on the host.
 
-Ta dùng **compose.yaml** làm base và **compose.dev.yaml** làm override **được chọn tường minh bằng -f**. Tệp tên **compose.dev.yaml không tự được nạp** khi gọi Compose không có -f; điều này tránh cấu hình dev vô tình áp dụng cho môi trường khác.
+We use **compose.yaml** as the base and **compose.dev.yaml** as an override **explicitly selected via -f**. Naming a file **compose.dev.yaml does not auto-load it** when invoking Compose without `-f`; this prevents dev settings from accidentally leaking into other environments.
 
-#### 7.1. Chuẩn bị project
+#### 7.1. Prepare the Project
 
-Cần Docker Engine đang chạy, Docker Compose plugin v2, terminal, trình soạn thảo và Internet lần đầu để pull Node/Redis image cũng như tải gói npm. Cổng host **8089/TCP** cần chưa bị ứng dụng khác chiếm.
+You need Docker Engine running, Compose plugin v2, a terminal, an editor, and initial Internet access to pull Node/Redis images and npm packages. Host port **8089/TCP** must be free.
 
-Tạo thư mục **mới, sạch, chưa có node_modules**:
+Create a **new, clean directory without node_modules**:
 
 ~~~text
 dev-deps-boundary-lab/
@@ -218,17 +218,17 @@ dev-deps-boundary-lab/
 ├── .dockerignore
 ├── .gitignore
 ├── package.json
-├── package-lock.json       # tạo ở bước bootstrap
+├── package-lock.json       # generated in bootstrap step
 └── server.js
 ~~~
 
-**Không copy node_modules từ một dự án hiện có vào thư mục lab.** Bước tái hiện lỗi dựa vào việc host chưa có dependency directory. Đừng xóa node_modules của một dự án đang làm việc chỉ để làm lab.
+**Do not copy node_modules from an existing project into the lab folder.** The error reproduction step relies on the host lacking a dependency directory. Never delete `node_modules` from an active working project just for this lab.
 
-Chạy mọi lệnh **docker compose** bên dưới từ **dev-deps-boundary-lab**.
+Run all **docker compose** commands below from **dev-deps-boundary-lab**.
 
-#### 7.2. Khai báo dependency qua package.json
+#### 7.2. Declare Dependencies via `package.json`
 
-Tạo **package.json**:
+Create **package.json**:
 
 ~~~json
 {
@@ -245,11 +245,11 @@ Tạo **package.json**:
 }
 ~~~
 
-**Express 4.21.2** được cố định trong package.json cho bài lab. Bản lockfile sẽ cố định thêm cây phụ thuộc bắc cầu và metadata để **npm ci** tái tạo chính xác hơn. Không tự viết package-lock.json bằng tay; bước tiếp theo tạo file đó bằng npm chạy **trong image Node**.
+**Express 4.21.2** is pinned in `package.json` for the lab. The lockfile will further pin transitive dependencies and metadata so **npm ci** reproduces builds reliably. Do not write `package-lock.json` by hand; the next step generates it using npm inside the **Node image**.
 
-#### 7.3. Viết server.js
+#### 7.3. Write `server.js`
 
-Tạo **server.js**:
+Create **server.js**:
 
 ~~~javascript
 const express = require("express");
@@ -306,18 +306,18 @@ app.listen(3000, "0.0.0.0", () => {
 });
 ~~~
 
-Lưu ý:
+Notes:
 
-- **require("express")** diễn ra ngay khi tiến trình bắt đầu. Nếu **node_modules** không nhìn thấy ở runtime, Node báo lỗi trước khi server mở cổng.
-- API bind **0.0.0.0:3000** bên trong container để host có thể truy cập qua published port.
-- **/health** chỉ trả HTTP 200 khi Redis PING thành công; Compose dùng endpoint này để quan sát readiness.
-- **/** trả trường **express_path** để thấy Node đang resolve thư viện ở đâu. Chỉ dùng thông tin đường dẫn này trong lab; không đưa đường dẫn nội bộ, biến môi trường hoặc secrets thực tế lên endpoint công khai.
+- **require("express")** executes immediately at startup. If **node_modules** is invisible at runtime, Node errors out before binding the port.
+- The API binds **0.0.0.0:3000** inside the container so the host can reach it via the published port.
+- **/health** returns HTTP 200 only when Redis `PING` succeeds; Compose uses this endpoint to observe readiness.
+- **/** returns **express_path** to show where Node resolved the library. Expose path details only in this lab; never expose internal paths, environment variables, or real secrets on public endpoints.
 
-Đoạn Redis PING sử dụng **RESP** và Node standard library để tránh thêm một dependency chỉ để minh họa. Nó không phải client Redis production. Trong ứng dụng thật, cần authentication/TLS khi phù hợp, timeout, retry, xử lý reconnect và chính sách bảo mật.
+The Redis PING snippet uses **RESP** and Node's standard library to avoid adding an extra dependency just for illustration. It is not a production Redis client. Real applications need authentication/TLS where appropriate, timeouts, retries, reconnect logic, and security policies.
 
-#### 7.4. Dockerfile cài phụ thuộc vào image
+#### 7.4. Dockerfile Installing Dependencies into the Image
 
-Tạo **Dockerfile**:
+Create **Dockerfile**:
 
 ~~~dockerfile
 FROM node:22-alpine
@@ -333,9 +333,9 @@ EXPOSE 3000
 CMD ["node", "server.js"]
 ~~~
 
-**Tại sao copy package.json và package-lock.json trước server.js?** Docker có thể tái sử dụng layer cài dependency khi chỉ sửa source. Khi lockfile thay đổi, layer npm ci sẽ được build lại theo dữ liệu mới.
+**Why copy package.json and package-lock.json before server.js?** Docker can reuse the dependency-install layer when only source changes. When the lockfile changes, the `npm ci` layer rebuilds with the new data.
 
-Tạo **.dockerignore**:
+Create **.dockerignore**:
 
 ~~~text
 node_modules/
@@ -347,9 +347,9 @@ dist/
 *.log
 ~~~
 
-**.dockerignore ảnh hưởng build context**, không ảnh hưởng nội dung bind mount runtime. Nếu host có node_modules và bạn quên .dockerignore, Docker build có thể tải một lượng file không cần thiết vào build context hoặc thậm chí **COPY . .** chép dependency host vào image ở Dockerfile khác. Tránh hai vấn đề đó bằng cách loại host dependency directory khỏi build context.
+**.dockerignore affects the build context**, not runtime bind mounts. If the host has `node_modules` and you omit `.dockerignore`, `docker build` can ship unneeded files into the build context—or worse, `COPY . .` in another Dockerfile could copy host dependencies into the image. Prevent both by excluding host dependency directories from the build context.
 
-Tạo **.gitignore**:
+Create **.gitignore**:
 
 ~~~text
 node_modules/
@@ -359,11 +359,11 @@ coverage/
 *.log
 ~~~
 
-**.gitignore không thay thế .dockerignore.** Nó chỉ giúp Git tránh theo dõi các file phù hợp; nó không ngăn Docker bind mount thư mục trên host. File **package-lock.json** cần được giữ và commit theo quy trình của dự án ứng dụng, không đưa vào .gitignore.
+**.gitignore does not replace .dockerignore.** It only keeps Git from tracking matching untracked files; it does not prevent Docker from bind-mounting host directories. **package-lock.json** should be kept and committed per application workflows, never placed in `.gitignore`.
 
-#### 7.5. compose.yaml: base dùng image dependency, không bind mount
+#### 7.5. `compose.yaml`: Base Uses Image Dependencies, No Bind Mount
 
-Tạo **compose.yaml**:
+Create **compose.yaml**:
 
 ~~~yaml
 name: dev-deps-boundary-lab
@@ -427,15 +427,15 @@ volumes:
   redis_data:
 ~~~
 
-**Service lockfile** là một công cụ one-shot thuộc profile tools: nó dùng Node/npm trong container để tạo/cập nhật **package-lock.json** trên host. Nó không có dependency khác và không cần build web image. **Không nên chạy docker compose --profile tools up -d** để tạo lockfile, vì khi đó cũng có thể khởi động web trước khi package-lock.json tồn tại. Hãy **chạy đích danh lockfile** theo bước tiếp theo.
+**The `lockfile` service** is a one-shot tool belonging to profile `tools`: it uses Node/npm inside a container to generate/update **package-lock.json** on the host. It has no dependencies and does not require building the `web` image. **Do not run `docker compose --profile tools up -d`** to create the lockfile, as that would also try starting `web` before `package-lock.json` exists. Instead, **target `lockfile` explicitly** in the next step.
 
-**Vì sao base không có bind mount?** Khi chạy bằng image, thư viện cài ở **/workspace/node_modules trong image** được nhìn thấy đúng như Dockerfile đã tạo. Đây là phương án phù hợp để kiểm thử image giống release hơn và giảm phụ thuộc vào filesystem host.
+**Why does base have no bind mount?** When running from the image, libraries installed at **/workspace/node_modules inside the image** are visible exactly as the Dockerfile created them. This tests a release-like image and reduces host filesystem reliance.
 
-**Cache có named volume nhưng không publish cổng 6379 ra host.** Web cùng network vẫn kết nối được qua hostname **cache**, và healthcheck giúp Compose chờ Redis sẵn sàng khi khởi tạo web. Redis lab không bật password; đừng sử dụng cấu hình này trên network không tin cậy.
+**Cache has a named volume and does not publish port 6379 to the host.** `web` on the same network connects via hostname **cache**, and the healthcheck makes Compose wait until Redis is ready before starting `web`. Lab Redis enables no password; never use that configuration on untrusted networks.
 
-#### 7.6. compose.dev.yaml: source bind + dependency volume
+#### 7.6. `compose.dev.yaml`: Source Bind + Dependency Volume
 
-Tạo **compose.dev.yaml**:
+Create **compose.dev.yaml**:
 
 ~~~yaml
 services:
@@ -471,29 +471,29 @@ volumes:
   node_deps:
 ~~~
 
-**Cấu hình của web sau merge:**
+**Merged `web` configuration:**
 
-- Giữ **build**, **image**, **ports**, **healthcheck**, **depends_on** từ base.
-- Ghi đè **APP_MODE** từ **image** sang **dev-bind**; vẫn giữ **CACHE_HOST/CACHE_PORT**.
-- Bổ sung bind mount source và nested named volume dependency.
-- Ghi đè command để **npm ci vào volume ở mỗi lần start**, rồi chạy **node --watch server.js**.
+- Keeps **build**, **image**, **ports**, **healthcheck**, and **depends_on** from base.
+- Overrides **APP_MODE** from **image** to **dev-bind** while retaining **CACHE_HOST/CACHE_PORT**.
+- Adds the source bind mount and nested dependency named volume.
+- Overrides `command` to run **npm ci into the volume on every start**, then launch **node --watch server.js**.
 
-**Service broken** chỉ phục vụ tái hiện lỗi. Nó dùng **cùng image đã build cho web** nhưng chỉ mount **.:/workspace**, cố tình **không có mount /workspace/node_modules**. Service này có profile **repro**, nên không xuất hiện khi chạy project dev thông thường.
+**The `broken` service** exists strictly to reproduce the error. It uses the **same image built for `web`** yet mounts only **.:/workspace**, intentionally **omitting /workspace/node_modules**. It belongs to profile **repro**, so it won't start during normal dev runs.
 
-**Quan trọng:** Với Compose dev, named volume **node_deps** sẽ có tên Docker thực tế theo project, thường dạng **dev-deps-boundary-lab_node_deps**. Không hardcode tên volume giữa nhiều dự án, và không mount dependency volume của project khác vào lab. **nocopy: true** yêu cầu volume rỗng không tự nhận thư viện trong image; bước **npm ci** của web sẽ chịu trách nhiệm cài đặt.
+**Important:** In Compose dev, named volume **node_deps** receives a project-scoped Docker name, typically **dev-deps-boundary-lab_node_deps**. Do not hardcode volume names across projects, and never mount another project's dependency volume into the lab. **nocopy: true** keeps an empty volume from inheriting libraries from the image; `web`'s **npm ci** step handles installation.
 
-### 8. Tạo lockfile bằng Node trong container
+### 8. Generate the Lockfile Using Node in a Container
 
-Tại thư mục lab mới, sau khi viết **package.json**, **compose.yaml**, **compose.dev.yaml**, **Dockerfile**, **server.js**, chạy:
+In the clean lab directory, after creating **package.json**, **compose.yaml**, **compose.dev.yaml**, **Dockerfile**, and **server.js**, run:
 
 ~~~bash
 docker compose -f compose.yaml config --quiet
 docker compose -f compose.yaml run --rm --no-deps lockfile
 ~~~
 
-Lệnh thứ hai **nhắm đích danh lockfile**, nên dù nó mang profile tools, Compose vẫn có thể chạy job này khi chưa bật profile. Cờ **--no-deps** giữ job độc lập, tránh khởi động service không cần thiết; **--rm** dọn one-off container sau khi command kết thúc. Nó chỉ chạy **npm install --package-lock-only** để tạo lockfile và không thực hiện install dependency vào host node_modules.
+The second command **explicitly targets `lockfile`**, so even with `profiles: [tools]`, Compose runs this job without enabling the entire profile. `--no-deps` keeps the job standalone without starting unnecessary services; `--rm` cleans up the one-off container on exit. It runs only **npm install --package-lock-only** to generate the lockfile without installing dependencies into host `node_modules`.
 
-Sau lệnh thành công, trong thư mục project phải có:
+After success, the project directory should contain:
 
 ~~~text
 package.json
@@ -504,15 +504,15 @@ compose.yaml
 compose.dev.yaml
 ~~~
 
-**Nếu có file node_modules trên host dù chỉ chạy --package-lock-only**, hãy kiểm tra lệnh thực sự đã dùng và trạng thái project. Trong tình huống thông thường của lab, không cần cài node_modules trên host.
+**If `node_modules` appeared on the host despite `--package-lock-only`**, inspect the exact command run and project state. Under normal lab execution, no `node_modules` should be created on the host.
 
-**Vấn đề ownership trên Linux:** Container npm chạy theo user mặc định của image và bind mount source là writable để tạo lockfile. Nếu file xuất hiện với owner UID khác người dùng host, hãy sửa quyền đúng phạm vi file lab theo chính sách máy; không dùng **chmod -R 777** trên cả repository. Với Docker Desktop/WSL, hành vi UID/GID có thể khác.
+**Ownership note on Linux:** The npm container runs as the image's default user and the source bind mount is writable to emit the lockfile. If the generated file is owned by a UID different from your host user, fix ownership strictly within the lab scope per host policy; never run **chmod -R 777** across the repo. On Docker Desktop/WSL, UID/GID behavior may differ.
 
-**Không đưa package-lock.json ra khỏi Git vì nghĩ nó “chỉ là file tự sinh”.** Lockfile là hợp đồng phiên bản dependency; với ứng dụng Node dùng npm, nó giúp build và CI ổn định hơn. Khi đổi dependency, cập nhật lockfile có kiểm soát.
+**Do not exclude `package-lock.json` from Git thinking it is "just a generated file."** Lockfiles are the dependency version contract; for npm-based Node apps, they keep builds and CI stable. When changing dependencies, update the lockfile deliberately.
 
-### 9. Thí nghiệm A: base image hoạt động khi không có bind mount
+### 9. Experiment A: Base Image Works Without Bind Mounts
 
-Kiểm tra cấu hình chỉ dùng base:
+Validate using only the base file:
 
 ~~~bash
 docker compose -f compose.yaml config --quiet
@@ -521,20 +521,20 @@ docker compose -f compose.yaml up -d --build
 docker compose -f compose.yaml ps
 ~~~
 
-Chờ cache và web khỏe; nếu khởi động chưa xong, xem log:
+Wait for `cache` and `web` to become healthy; if startup lags, inspect logs:
 
 ~~~bash
 docker compose -f compose.yaml logs --tail=60 cache web
 ~~~
 
-Kiểm tra từ host:
+Test from the host:
 
 ~~~bash
 curl -i http://127.0.0.1:8089/
 curl -i http://127.0.0.1:8089/health
 ~~~
 
-Ví dụ JSON của GET /:
+Example JSON from `GET /`:
 
 ~~~json
 {
@@ -547,46 +547,46 @@ Ví dụ JSON của GET /:
 }
 ~~~
 
-Giá trị **runtime_arch** có thể là **arm64** tùy nền tảng. Trường express_path cho thấy thư viện được resolve từ thư mục **node_modules trong container image**, không phải bằng chứng rằng host đã cài Express.
+**runtime_arch** may be **arm64** depending on platform. `express_path` shows the library resolved from **node_modules inside the container image**, not proof that the host has Express installed.
 
-Kiểm tra trực tiếp:
+Check directly:
 
 ~~~bash
 docker compose -f compose.yaml exec web node -p "require.resolve('express')"
 docker compose -f compose.yaml exec web npm ls --depth=0
 ~~~
 
-**Kỳ vọng:** Express được tìm thấy, npm liệt kê dependency hợp lệ.
+**Expected:** Express is found and npm lists valid dependencies.
 
-Đến đây, Dockerfile và image đã được chứng minh đủ dependency để chạy. Nếu sang bước tiếp theo ứng dụng báo thiếu Express, nguyên nhân không nhất thiết là build thất bại: **runtime mount có thể đang che đường dẫn đã cài trong image**.
+At this point, the Dockerfile and image are proven to contain all dependencies needed to run. If the next step reports missing Express, the cause isn't a broken build: **a runtime mount is shadowing the path installed in the image**.
 
-Dừng container base nhưng giữ volume Redis:
+Stop base containers while keeping the Redis volume:
 
 ~~~bash
 docker compose -f compose.yaml down
 ~~~
 
-Đây là lệnh an toàn cho dữ liệu volume theo hành vi mặc định; **không thêm -v** nếu cần giữ dữ liệu.
+This preserves volume data by default; **do not pass `-v`** when data must be kept.
 
-### 10. Thí nghiệm B: tái hiện lỗi bind mount che node_modules
+### 10. Experiment B: Reproduce the Bind Mount Shadowing `node_modules` Error
 
-Xác nhận thư mục **host project vẫn không chứa node_modules**. Nếu bạn đã từng chạy **npm install trên host**, demo này có thể không cho đúng lỗi dự kiến. **Không xóa một thư mục dependency có dữ liệu đang dùng**; hãy thử trong một thư mục lab mới hoặc kiểm tra lý do host đã có thư mục đó.
+Verify the **host project directory still has no `node_modules`**. If you previously ran **npm install on the host**, this demo may not trigger the expected error. **Do not delete a dependency folder from a real project**; test in a fresh lab directory or inspect why the host has it.
 
-Lệnh sau dùng cùng image đã build ở thí nghiệm A nhưng bật service **broken**:
+The next command reuses the image built in Experiment A while starting **broken**:
 
 ~~~bash
 docker compose -f compose.yaml -f compose.dev.yaml --profile repro run --rm --no-deps broken
 ~~~
 
-Giải thích:
+Explanation:
 
-- **-f compose.yaml -f compose.dev.yaml** ghép file base và file dev.
-- **--profile repro** cho phép service broken được chọn (dù với một số lệnh targeting cũng tự được chọn).
-- **run --rm** tạo container one-off, chạy command của broken rồi dọn container khi nó thoát.
-- **--no-deps** không khởi động Redis/web trong bài thử lỗi import.
-- **broken** bind **.:/workspace** và không có **node_deps:/workspace/node_modules**.
+- **-f compose.yaml -f compose.dev.yaml** merges base and dev files.
+- **--profile repro** enables `broken` (though some targeting commands also select it).
+- **run --rm** creates a one-off container, executes `broken`'s command, and removes it on exit.
+- **--no-deps** skips starting Redis/web during this import-error test.
+- **broken** bind-mounts **.:/workspace** without **node_deps:/workspace/node_modules**.
 
-Khi host không chứa node_modules, kết quả **dự kiến thất bại** với thông báo tương tự:
+With no `node_modules` on the host, this **is expected to fail** with output similar to:
 
 ~~~text
 Error: Cannot find module 'express'
@@ -595,13 +595,13 @@ Require stack:
 code: 'MODULE_NOT_FOUND'
 ~~~
 
-Đây **không phải một bước lab bị hỏng ngoài ý muốn**; mục tiêu của nó chính là chứng minh Dockerfile đã install Express nhưng **bind source directory che khuất thư viện tại runtime**.
+This **is not an unintended lab failure**; its exact purpose is proving the Dockerfile installed Express, yet **the source directory bind mount shadowed the library at runtime**.
 
-Nếu host có sẵn **node_modules**, broken có thể chạy được đối với Express thuần JS hoặc lỗi theo cách khác khi gặp native dependencies. Trường hợp đó **không phủ định cơ chế mount**. Nó có nghĩa container đang nhìn thấy dữ liệu dependency từ host, chính điều ta muốn tránh trong thiết kế dev bền vững.
+If the host happens to have **node_modules**, `broken` may run for pure-JS Express or fail differently on native dependencies. That **does not disprove the mount behavior**—it means the container is consuming host dependencies, the exact situation a robust dev design avoids.
 
-### 11. Thí nghiệm C: chạy dev đúng với nested dependency volume
+### 11. Experiment C: Proper Dev Setup with Nested Dependency Volume
 
-Chọn **tường minh cả hai file**:
+Explicitly select **both files**:
 
 ~~~bash
 docker compose -f compose.yaml -f compose.dev.yaml config --quiet
@@ -609,12 +609,12 @@ docker compose -f compose.yaml -f compose.dev.yaml config --services
 docker compose -f compose.yaml -f compose.dev.yaml config
 ~~~
 
-Trong cấu hình hiệu lực của web, kiểm tra có hai mount:
+In the effective `web` config, verify two mounts exist:
 
 ~~~yaml
 volumes:
   - type: bind
-    source: /duong/dan/host/project
+    source: /path/to/host/project
     target: /workspace
   - type: volume
     source: node_deps
@@ -623,9 +623,9 @@ volumes:
       nocopy: true
 ~~~
 
-Đây là **trích đoạn minh họa**. Compose có thể chuẩn hóa đường dẫn tuyệt đối, volume name và thứ tự trường; đường dẫn host thực tế của bạn sẽ khác.
+This is an **illustrative excerpt**. Compose normalizes absolute paths, volume names, and field ordering; your actual host path will differ.
 
-Khởi động:
+Start up:
 
 ~~~bash
 docker compose -f compose.yaml -f compose.dev.yaml up -d --build
@@ -633,26 +633,26 @@ docker compose -f compose.yaml -f compose.dev.yaml ps
 docker compose -f compose.yaml -f compose.dev.yaml logs --tail=60 web
 ~~~
 
-**Trình tự dự kiến:**
+**Expected sequence:**
 
-1. Build image cài Express theo package-lock.json.
-2. Tạo container web với bind **/workspace** và volume **/workspace/node_modules**.
-3. Khi container bắt đầu, command **npm ci --no-audit --no-fund** cài dependency **vào named volume node_deps**.
-4. **node --watch server.js** khởi động API theo source trên host.
-5. Redis healthy, web trả HTTP 200 ở **/health**.
+1. Build image installing Express from `package-lock.json`.
+2. Create `web` container with bind **/workspace** and volume **/workspace/node_modules**.
+3. On container start, **npm ci --no-audit --no-fund** installs dependencies **into named volume `node_deps`**.
+4. **node --watch server.js** launches the API reading host source.
+5. Redis becomes healthy and `web` returns HTTP 200 at **/health**.
 
-Lưu ý: **npm ci** có thể tải package lần đầu, do đó web chưa ready ngay khi container vừa được tạo. Healthcheck cần chịu được khoảng khởi động thông thường. Nếu môi trường mạng chậm, tăng timeout/retries/start_period có căn cứ hoặc tối ưu cache npm; không sửa healthcheck thành luôn trả 0 để che lỗi.
+Note: **npm ci** may download packages on first run, so `web` won't be ready immediately upon container creation. Healthchecks must tolerate normal startup duration. On slow networks, raise timeout/retries/start_period with justification or optimize npm caching; never alter healthchecks to always exit 0 to mask errors.
 
-Kiểm tra HTTP:
+Verify HTTP:
 
 ~~~bash
 curl -i http://127.0.0.1:8089/
 curl -i http://127.0.0.1:8089/health
 ~~~
 
-JSON của GET / sẽ có **app_mode=dev-bind**, **express_path** vẫn hướng tới **/workspace/node_modules/express/index.js**, và **redis_ok=true**.
+`GET /` JSON will show **app_mode=dev-bind**, **express_path** still pointing to **/workspace/node_modules/express/index.js**, and **redis_ok=true**.
 
-Kiểm tra từ container:
+Verify inside the container:
 
 ~~~bash
 docker compose -f compose.yaml -f compose.dev.yaml exec web node -p "require.resolve('express')"
@@ -660,7 +660,7 @@ docker compose -f compose.yaml -f compose.dev.yaml exec web npm ls --depth=0
 docker compose -f compose.yaml -f compose.dev.yaml exec web node -e "const fs=require('node:fs'); console.log(fs.existsSync('/workspace/node_modules/express'))"
 ~~~
 
-Kỳ vọng:
+Expected:
 
 ~~~text
 /workspace/node_modules/express/index.js
@@ -670,42 +670,42 @@ dev-deps-boundary-lab@1.0.0 /workspace
 true
 ~~~
 
-Đầu ra npm có thể khác định dạng theo phiên bản, nhưng phải cho thấy dependency đã được cài đúng.
+npm output formatting can vary across versions, yet must show the dependency properly installed.
 
-**Tại sao lệnh broken thất bại nhưng web thành công?** Cả hai cùng bind source; chỉ **web có nested volume /workspace/node_modules và bước npm ci trong container**. Dependency của web không còn phụ thuộc vào thư mục node_modules trên host.
+**Why did `broken` fail while `web` succeeded?** Both bind-mounted source; only **web has the nested `/workspace/node_modules` volume and in-container `npm ci` step**. `web`'s dependencies no longer depend on host `node_modules`.
 
-### 12. Quan sát hai mount để kiểm chứng nguyên nhân
+### 12. Inspect Both Mounts to Verify the Root Cause
 
-Đừng chỉ nhìn source YAML. Lấy ID container đang chạy:
+Do not rely solely on source YAML. Get the running container ID:
 
 ~~~bash
 docker compose -f compose.yaml -f compose.dev.yaml ps -q web
 ~~~
 
-Dùng ID thực để thay **CONTAINER_ID**:
+Substitute the real ID for **CONTAINER_ID**:
 
 ~~~bash
 docker inspect --format '{{json .Mounts}}' CONTAINER_ID
 ~~~
 
-Trong dữ liệu mounts, tìm:
+In the mounts list, look for:
 
-- Một entry kiểu **bind** với **Destination=/workspace**.
-- Một entry kiểu **volume** với **Destination=/workspace/node_modules**.
+- A **bind** entry with **Destination=/workspace**.
+- A **volume** entry with **Destination=/workspace/node_modules**.
 
-Đừng nhầm đường dẫn **Source** của volume do Docker quản lý với **./node_modules trên host**. Named volume có nơi lưu do Docker/driver kiểm soát, và trong Docker Desktop đường dẫn thực có thể nằm trong Linux VM thay vì là đường dẫn dễ mở bằng file explorer host.
+Do not confuse Docker's managed volume **Source** path with **./node_modules on the host**. Named volumes live under Docker/driver storage, and on Docker Desktop the actual path may reside inside the Linux VM rather than an easily browsable host folder.
 
-Bạn có thể kiểm tra volume qua:
+You can inspect volumes via:
 
 ~~~bash
 docker volume ls
 ~~~
 
-Volume của lab có thể mang tên **dev-deps-boundary-lab_node_deps** tùy project name. **Không sử dụng đường dẫn Mountpoint để tự chmod hoặc chép file dependency thủ công khi container đang chạy**; để npm và Docker quản lý dữ liệu trong volume.
+The lab volume will typically be named **dev-deps-boundary-lab_node_deps** depending on project name. **Never manually chmod or copy dependency files via the Mountpoint path while containers run**; let npm and Docker manage volume contents.
 
-### 13. Chỉnh source: khi nào hot reload hoạt động?
+### 13. Editing Source: When Does Hot Reload Work?
 
-Với dev command:
+With the dev command:
 
 ~~~yaml
 command:
@@ -714,61 +714,61 @@ command:
   - "npm ci --no-audit --no-fund && node --watch server.js"
 ~~~
 
-Node 22 có chế độ **--watch**: khi phát hiện thay đổi file được theo dõi, nó có thể restart tiến trình ứng dụng. Hãy sửa **server.js trên host**, chẳng hạn thay:
+Node 22 includes **--watch**: when it detects edits to watched files, it restarts the app process. Edit **server.js on the host**, changing:
 
 ~~~javascript
 message: "Express runs in Docker Compose",
 ~~~
 
-thành:
+to:
 
 ~~~javascript
 message: "Source updated from host",
 ~~~
 
-rồi gọi:
+and run:
 
 ~~~bash
 curl http://127.0.0.1:8089/
 docker compose -f compose.yaml -f compose.dev.yaml logs --tail=40 web
 ~~~
 
-Nếu file watching của Docker Desktop/WSL hoặc filesystem remote không phát hiện sự kiện đúng cách, đừng kết luận bind mount thất bại ngay. Trước tiên kiểm tra file thực tế trong container:
+If file watching over Docker Desktop/WSL or remote filesystems misses events, do not immediately blame the bind mount. First inspect the actual file inside the container:
 
 ~~~bash
 docker compose -f compose.yaml -f compose.dev.yaml exec web grep "Source updated" /workspace/server.js
 ~~~
 
-Nếu file đã đổi mà watcher chưa restart, có thể chủ động restart service trong lab:
+If the file updated yet the watcher did not restart, you can intentionally restart the lab service:
 
 ~~~bash
 docker compose -f compose.yaml -f compose.dev.yaml restart web
 ~~~
 
-**Restart khác rebuild:** Khi chỉ đổi **server.js** được bind mount, image không nhất thiết cần build lại để container dev nhìn thấy source mới. Tuy nhiên restart service khiến command của bài lab chạy **npm ci** lại, làm tăng thời gian nếu project lớn. Khi muốn kiểm tra build image mới có mang source đúng không, dùng **up -d --build** theo mục tiêu riêng.
+**Restart differs from rebuild:** When editing only bind-mounted **server.js**, the image does not need rebuilding for the dev container to see new source. However, restarting this lab service re-runs **npm ci**, increasing startup time on larger projects. When verifying whether a newly built image embeds updated source, use **up -d --build** intentionally.
 
-**Không để file watcher liên tục thay thế chiến lược production.** Trong CI và production, nên chạy image được build từ source đã kiểm soát, không phụ thuộc code host đang mở trong editor.
+**Never let live file watchers replace a production strategy.** In CI and production, run images built from controlled source rather than live code open in a developer's editor.
 
-### 14. Đổi package.json hoặc package-lock.json: làm gì với volume cũ?
+### 14. Changing `package.json` or `package-lock.json`: What About the Old Volume?
 
-Đây là nguồn lỗi thứ hai sau chuyện che khuất node_modules. Một named volume tồn tại độc lập với image, nên:
+This is the second major failure mode after `node_modules` shadowing. A named volume exists independently of the image, so:
 
 ~~~bash
 docker compose -f compose.yaml -f compose.dev.yaml up -d --build
 ~~~
 
-có thể build image mới nhưng **không tự xóa/thay toàn bộ nội dung volume node_deps**. Nếu command của web chỉ chạy **node server.js** và dựa vào node_modules từ lần cài trước, thư viện có thể stale.
+rebuilds the image yet **does not automatically wipe/replace existing `node_deps` contents**. If `web`'s command only runs **node server.js** and relies on `node_modules` from an earlier install, libraries can go stale.
 
-Lab tránh điều này bằng **npm ci trước khi chạy Node**. Khi đổi dependency, workflow nên là:
+The lab avoids this by running **npm ci before starting Node**. When changing dependencies, follow this workflow:
 
-1. Sửa **package.json** có chủ đích.
-2. Cập nhật **package-lock.json** bằng npm tương thích (có thể dùng service lockfile).
-3. Xem diff của cả package.json và lockfile, tránh tự ý thay phiên bản rộng.
-4. Áp dụng lại build/runtime dev để web chạy **npm ci** vào dependency volume.
-5. Kiểm tra **npm ls --depth=0**, import và một integration test thực.
-6. Để CI build image sạch từ cùng lockfile, không dùng lại cache/volume của developer làm nguồn phụ thuộc.
+1. Edit **package.json** intentionally.
+2. Update **package-lock.json** using compatible npm (you can use the `lockfile` service).
+3. Review diffs for both `package.json` and the lockfile to avoid unintended broad version bumps.
+4. Re-apply the dev build/runtime so `web` runs **npm ci** into the dependency volume.
+5. Verify **npm ls --depth=0**, imports, and a real integration test.
+6. Let CI build clean images from the same lockfile without reusing developer caches/volumes as dependency sources.
 
-Ví dụ cập nhật lockfile sau khi sửa package.json:
+Example updating the lockfile after editing `package.json`:
 
 ~~~bash
 docker compose -f compose.yaml run --rm --no-deps lockfile
@@ -776,82 +776,82 @@ docker compose -f compose.yaml -f compose.dev.yaml up -d --build web
 docker compose -f compose.yaml -f compose.dev.yaml exec web npm ls --depth=0
 ~~~
 
-Nếu **package.json** và **package-lock.json** không khớp, **npm ci** sẽ báo lỗi. Đó là tín hiệu cần sửa lockfile, **không phải lý do bỏ lockfile hoặc đổi sang npm install âm thầm ở startup**.
+If **package.json** and **package-lock.json** mismatch, **npm ci** errors out. That is a signal to fix the lockfile—**not a reason to discard lockfiles or silently switch to `npm install` at startup**.
 
-**Khi nào cần xóa dependency volume?** Có thể cân nhắc nếu npm ci không thể khôi phục trạng thái, volume bị hỏng hoặc bạn chủ đích đổi major runtime/OS và cần reset cache. Nhưng trước hết phải xác định **đúng volume dependency**, phân biệt với **redis_data hoặc volume database khác**. Không dùng **docker compose down -v** khi mục tiêu chỉ là làm sạch node_modules; lệnh này có thể xóa **cả Redis volume** của project.
+**When should you delete the dependency volume?** Consider it if `npm ci` cannot recover state, the volume is corrupted, or you intentionally upgraded a major runtime/OS and want a clean reset. First identify **the exact dependency volume**, distinguishing it from **redis_data or other database volumes**. Never run **docker compose down -v** when only intending to clean `node_modules`; that command can wipe the project's **Redis volume too**.
 
-### 15. Dọn dependency volume có chủ đích, không xóa nhầm dữ liệu
+### 15. Clean Up the Dependency Volume Intentionally Without Deleting Wrong Data
 
-Với bài lab, hai named volumes phục vụ mục đích khác nhau:
+In this lab, the two named volumes serve completely different purposes:
 
-| Volume | Mount | Nội dung | Có thể tự tạo lại? |
+| Volume | Mount | Contents | Reconstructible? |
 |---|---|---|---|
-| **node_deps** | **/workspace/node_modules** | Dependency cài từ package-lock | **Có**, bằng npm ci và kho npm phù hợp |
-| **redis_data** | **/data** của Redis | Dữ liệu Redis/AOF được service ghi | **Không đảm bảo** nếu không có backup/restore |
+| **node_deps** | **/workspace/node_modules** | Dependencies installed from package-lock | **Yes**, via `npm ci` and appropriate npm registry |
+| **redis_data** | Redis **/data** | Redis/AOF data written by service | **Not guaranteed** without backup/restore |
 
-Giả sử bạn thực sự muốn reset dependency volume. **Chỉ làm trên project lab**, hãy:
+Suppose you genuinely want to reset the dependency volume. **Only on the lab project**, do:
 
-1. Dừng riêng web để tránh có process đang sử dụng node_deps.
-2. Xem **docker volume ls**, **docker volume inspect** và mount của web để xác định **đúng tên volume**.
-3. Bảo đảm không có container nào còn gắn volume đó; Docker có thể từ chối xóa volume còn được container tham chiếu dù container đã stop.
-4. Chỉ sau khi xác nhận, xóa **đúng volume node_deps** bằng quy trình phù hợp; không xóa redis_data.
-5. Chạy lại web để npm ci tạo dependency volume mới.
+1. Stop only `web` so no process is actively using `node_deps`.
+2. Inspect **docker volume ls**, **docker volume inspect**, and `web`'s mounts to confirm **the exact volume name**.
+3. Ensure no container still references that volume; Docker refuses to delete volumes attached to containers even when stopped.
+4. Only after confirming, remove **only the `node_deps` volume** using the appropriate workflow; never touch `redis_data`.
+5. Restart `web` so `npm ci` repopulates a fresh dependency volume.
 
-**Không có một câu lệnh docker volume rm cố định an toàn cho mọi project name.** Compose có thể dùng **-p**, COMPOSE_PROJECT_NAME hoặc volume external/name tùy chỉnh. Vì vậy hãy nhận diện volume thực tế, và không copy một lệnh xóa volume từ ví dụ mà chưa kiểm tra.
+**There is no single hardcoded `docker volume rm` command safe for every project name.** Compose may use **-p**, `COMPOSE_PROJECT_NAME`, or external/custom volume names. Always identify the actual volume rather than copying a deletion command from an example unchecked.
 
-Một lệnh dọn không phá dữ liệu cho toàn lab khi kết thúc:
+A non-destructive cleanup command for the entire lab when finished:
 
 ~~~bash
 docker compose -f compose.yaml -f compose.dev.yaml down
 ~~~
 
-Lệnh này xóa container và network của project, **mặc định giữ cả node_deps lẫn redis_data**. Nếu bạn cần backup Redis hoặc dữ liệu khác, xử lý bằng quy trình backup/restore riêng; **volume persistence không phải bản sao lưu**.
+This removes project containers and networks while **preserving both `node_deps` and `redis_data` by default**. If you need Redis or other data backups, use dedicated backup/restore procedures; **volume persistence is not a backup**.
 
-### 16. Vai trò của Dockerfile cache, .dockerignore và bind mounts
+### 16. Roles of Dockerfile Cache, `.dockerignore`, and Bind Mounts
 
-Ba cơ chế xử lý vấn đề ở các thời điểm khác nhau:
+These mechanisms act at different stages:
 
-| Cơ chế | Thời điểm tác động | Tác dụng | Không giải quyết được gì |
+| Mechanism | When It Takes Effect | Purpose | What It Cannot Solve |
 |---|---|---|---|
-| **Dockerfile COPY package + RUN npm ci** | **Build time** | Cài dependency trong image và tận dụng cache layer | Nếu runtime bind che /workspace, image deps vẫn bị ẩn |
-| **.dockerignore** | **Build context** | Không gửi host node_modules và file rác vào Docker build | Không ngăn host directory xuất hiện qua bind mount |
-| **Bind mount .:/workspace** | **Container runtime** | Cập nhật source nhanh từ host | Có thể che nội dung image tại target |
-| **Named volume /workspace/node_modules** | **Container runtime** | Tách dependency khỏi host source | Có thể giữ dependency cũ nếu không cài lại |
-| **npm ci trong container** | **Runtime/install step** | Cài đúng dependency theo lockfile vào filesystem container/volume | Không thay thế kiểm soát phiên bản image hoặc backup dữ liệu |
-| **Lockfile** | **Dependency resolution** | Ghi nhận phiên bản cây dependency | Không tự giải quyết binary host không tương thích nếu bạn dùng lại host modules |
+| **Dockerfile COPY package + RUN npm ci** | **Build time** | Installs dependencies in image and leverages layer cache | If runtime bind shadows `/workspace`, image deps are hidden |
+| **.dockerignore** | **Build context** | Keeps host `node_modules` and junk out of Docker build | Does not block host directories from appearing via bind mounts |
+| **Bind mount .:/workspace** | **Container runtime** | Updates source rapidly from host | Can shadow image contents at target |
+| **Named volume /workspace/node_modules** | **Container runtime** | Isolates dependencies from host source | Can hold stale dependencies unless reinstalled |
+| **npm ci in container** | **Runtime/install step** | Installs exact lockfile dependencies into container/volume filesystem | Does not replace image version control or data backups |
+| **Lockfile** | **Dependency resolution** | Pins dependency tree versions | Does not fix incompatible host binaries if host modules are reused |
 
-Một lỗi dễ bỏ sót: Dockerfile có **COPY . .** ở cuối và .dockerignore không có node_modules. Nếu host đã cài node_modules, bước COPY có thể mang dependency host vào image, làm hỏng môi trường build. **Luôn kiểm tra build context và loại dependency directories khỏi .dockerignore**.
+An easily missed mistake: a Dockerfile ends with **COPY . .** while `.dockerignore` lacks `node_modules`. If the host installed `node_modules`, `COPY` pulls host dependencies into the image and breaks the build environment. **Always inspect the build context and exclude dependency directories in `.dockerignore`.**
 
-Một lỗi khác: **.gitignore** có node_modules/ rồi nghĩ Docker build và bind mount đều bỏ qua thư mục đó. Không đúng. Git, Docker build context và runtime bind mount là ba cơ chế độc lập.
+Another mistake: putting `node_modules/` in **.gitignore** and assuming Docker builds and bind mounts skip it too. False. Git, Docker build context, and runtime bind mounts are three independent mechanisms.
 
-### 17. Tách file base và dev để không mang mount vào production
+### 17. Separate Base and Dev Files So Mounts Never Reach Production
 
-Bài lab đã dùng:
+The lab used:
 
 ~~~text
-compose.yaml      # image/build, network, healthcheck, volume Redis
-compose.dev.yaml  # bind source, volume dependency, file watch
+compose.yaml      # image/build, network, healthcheck, Redis volume
+compose.dev.yaml  # source bind, dependency volume, file watch
 ~~~
 
-Các lệnh có mục đích rõ:
+Commands with explicit intent:
 
 ~~~bash
-# Chạy theo cấu hình base, không bind source:
+# Run base config without source bind:
 docker compose -f compose.yaml up -d --build
 
-# Chạy dev, ghép source bind và named volume:
+# Run dev, merging source bind and named volume:
 docker compose -f compose.yaml -f compose.dev.yaml up -d --build
 ~~~
 
-Tệp tên **compose.dev.yaml** là tệp tùy chọn do dự án tự đặt; **không được Compose tự ghép chỉ vì nó tồn tại**. Trong CI, dùng danh sách **-f** chính xác để chỉ dùng cấu hình muốn chạy. Nếu dự án còn **compose.override.yaml**, khi không chỉ định **-f** CLI có thể tự nạp override mặc định; đừng vô tình để bind mount dev xuất hiện trong job production.
+A file named **compose.dev.yaml** is a project-chosen optional file; **Compose does not merge it automatically just because it exists**. In CI, pass the exact **-f** list so only intended config runs. If a project also has **compose.override.yaml**, omitting **-f** causes the CLI to auto-load that default override; never let dev bind mounts slip into production jobs.
 
-**Không đưa bind source từ workstation vào production** như một mặc định. Image cần chứa chương trình và dependency đã build, được kiểm tra và versioned; runtime production không nên cần thư mục code trên laptop người phát triển.
+**Never carry workstation source binds into production** as a default. Images must embed built, tested, and versioned code and dependencies; production runtimes should never depend on code folders on a developer's laptop.
 
-Nếu một môi trường khác như CI muốn chạy smoke test bằng tên service, nó có thể chạy **docker compose -f compose.yaml up -d** hoặc chọn một file CI riêng, rồi dùng **docker compose run --rm ...** với service test được khai báo phù hợp. Việc dùng Redis và named volume trong test không tự đảm bảo dữ liệu sạch; hãy cô lập project name/test data theo mỗi run.
+If another environment like CI wants to run smoke tests by service name, it can run **docker compose -f compose.yaml up -d** or select a CI file, then run **docker compose run --rm ...** with an appropriately declared test service. Using Redis and a named volume in tests does not guarantee clean state; isolate project names/test data per run.
 
-### 18. Một số pattern thay thế
+### 18. Alternative Patterns
 
-**Pattern A — Bind mount từng phần mã nguồn thay vì toàn project.**
+**Pattern A — Bind-mount individual source files/subfolders instead of the whole project.**
 
 ~~~yaml
 services:
@@ -861,33 +861,33 @@ services:
       - ./server.js:/workspace/server.js
 ~~~
 
-Nếu không mount đè **/workspace**, thư mục **/workspace/node_modules trong image** vẫn hiển thị. Cách này đơn giản cho project nhỏ, nhưng phải liệt kê các đường dẫn source/config cần theo dõi; nếu package-lock thay đổi, image vẫn cần rebuild/install phù hợp.
+Without mounting over **/workspace**, **/workspace/node_modules inside the image** stays visible. This is simple for small projects, though you must list editable source/config paths; if `package-lock.json` changes, the image still needs rebuilding/reinstalling.
 
-**Pattern B — Cài thư viện ở đường dẫn ngoài thư mục bind.**
+**Pattern B — Install libraries outside the bind-mounted directory.**
 
-Với Python, dùng virtual environment tại **/opt/venv** trong image rồi bind mã nguồn vào **/workspace**; venv không bị mount che. Với Node có thể thiết kế một thư mục dependency riêng ngoài source và cấu hình **NODE_PATH**, nhưng phải cân nhắc module resolution và công cụ build; với Node thông thường, nested node_modules volume dễ hiểu hơn.
+In Python, place a virtual environment at **/opt/venv** in the image and bind-mount source into **/workspace**; the venv isn't shadowed. In Node you can place a dependency directory outside source and configure **NODE_PATH**, though you must evaluate module resolution and build tools; for standard Node setups, a nested `node_modules` volume is clearer.
 
-**Pattern C — Compose watch hoặc công cụ sync thay bind.**
+**Pattern C — Compose Watch or a sync tool instead of bind mounts.**
 
-Một số phiên bản Docker Compose hỗ trợ workflow **develop/watch** để đồng bộ source hoặc rebuild theo thay đổi. Điều này có thể tránh mount cả project và cho phép phân biệt hành động **sync source** với **rebuild khi lockfile đổi**. Tuy nhiên mức hỗ trợ và cách cấu hình phụ thuộc phiên bản; hãy kiểm tra tài liệu của Compose plugin đang dùng và không thay toàn bộ workflow một cách máy móc.
+Some Docker Compose versions support **develop/watch** to sync source or rebuild on changes. This avoids mounting the whole project and separates **source syncing** from **rebuilding on lockfile changes**. Still, support and syntax vary by version; check your installed Compose plugin docs rather than swapping workflows blindly.
 
-**Pattern D — Không mount dependency cache vào source.**
+**Pattern D — Avoid mounting dependency caches into source.**
 
-Thư mục cache npm như **/root/.npm** khác với **node_modules** thực thi. Có thể cache gói tải về để tăng tốc **npm ci** mà vẫn cài dependency chính xác vào volume riêng. Đừng dùng cache npm như bằng chứng rằng ứng dụng đã có đầy đủ node_modules.
+An npm cache folder like **/root/.npm** is different from executable **node_modules**. You can cache downloaded tarballs to speed up **npm ci** while installing actual dependencies into a dedicated volume. Never treat an npm download cache as proof the app has `node_modules` installed.
 
-### 19. Các hệ sinh thái khác gặp cùng vấn đề
+### 19. Other Ecosystems Facing the Same Issue
 
-| Hệ sinh thái | Thư mục có thể xung đột | Pattern xử lý |
+| Ecosystem | Potentially Conflicting Directory | Handling Pattern |
 |---|---|---|
-| **Node.js/npm** | **node_modules/** | Nested volume tại path dependency hoặc chỉ bind source cần thiết |
-| **Python** | **.venv/** trong project | Đặt venv tại **/opt/venv** ngoài bind mount, hoặc dùng volume riêng đúng phiên bản Python |
-| **PHP/Composer** | **vendor/** | Composer install bên trong container, volume riêng cho vendor hoặc image không bind che vendor |
-| **Rust** | **target/** | Build artifacts phụ thuộc target triple/toolchain; dùng volume/cache container riêng |
-| **Go** | **vendor/**, **GOMODCACHE**, binary build | Tách module cache và build output, không dùng binary host sai OS/arch |
-| **Java/Gradle/Maven** | **.gradle/**, **target/**, **build/** | Cache nằm ngoài source mount hoặc phân biệt build output theo toolchain |
-| **Frontend frameworks** | **.next/**, **dist/**, cache bundler | Tách output/cache sinh trong container khỏi host khi cần và kiểm soát watch |
+| **Node.js/npm** | **node_modules/** | Nested volume at dependency path or bind only needed source |
+| **Python** | **.venv/** inside project | Place venv at **/opt/venv** outside bind mount, or use a dedicated volume matching Python version |
+| **PHP/Composer** | **vendor/** | Run Composer install inside container, separate volume for `vendor`, or avoid shadowing `vendor` |
+| **Rust** | **target/** | Build artifacts depend on target triple/toolchain; use dedicated container volume/cache |
+| **Go** | **vendor/**, **GOMODCACHE**, build binaries | Separate module cache and build output; avoid host binaries built for wrong OS/arch |
+| **Java/Gradle/Maven** | **.gradle/**, **target/**, **build/** | Keep cache outside source mount or separate build outputs per toolchain |
+| **Frontend frameworks** | **.next/**, **dist/**, bundler caches | Isolate container-generated outputs/caches from host when needed and tune watches |
 
-Ví dụ Python image:
+Python image example:
 
 ~~~dockerfile
 FROM python:3.12-slim
@@ -904,22 +904,22 @@ COPY app.py ./
 CMD ["python", "app.py"]
 ~~~
 
-Nếu chỉ bind mã nguồn vào **/workspace**, thư mục **/opt/venv** vẫn tồn tại ngoài đường dẫn bị che. Tuy nhiên nếu **requirements.txt** thay đổi, phải rebuild hoặc cài lại dependency một cách có chủ đích. Không dùng **.venv** được tạo trên Windows để chạy Python Linux trong container chỉ vì cả hai có cùng requirements.
+If you bind-mount only source code into **/workspace**, **/opt/venv** remains intact outside the shadowed path. Still, when **requirements.txt** changes, rebuild or reinstall dependencies intentionally. Never reuse a **.venv** created on Windows to run Linux Python in a container just because both share the same requirements.
 
-**Lưu ý:** Không phải mọi project cần một nested volume. Chọn giải pháp theo vị trí thực tế của dependency và mục tiêu dev. Nếu dependency nằm ngoài thư mục bind và không bị che, thêm volume mới có thể chỉ tạo phức tạp không cần thiết.
+**Note:** Not every project needs a nested volume. Pick the design matching where dependencies actually live and your dev goals. If dependencies sit outside the bind path unshadowed, adding an extra volume adds unnecessary complexity.
 
-### 20. Khi nào file watch, permissions và filesystem làm dev chậm?
+### 20. When Do File Watches, Permissions, and Filesystems Slow Down Dev?
 
-Ngoài dependency directory, bind mount cũng có hệ quả khác:
+Beyond dependency directories, bind mounts introduce other side effects:
 
-- **File watch qua Docker Desktop/WSL:** Sự kiện thay đổi file từ host có thể được chuyển vào container khác Linux native. Nếu watcher không reload, xác minh file đã xuất hiện trong container trước khi sửa code.
-- **UID/GID:** Khi container ghi file vào bind mount, file mới có thể thuộc UID/GID không khớp user host trên Linux. Có thể dùng user mapping hoặc container user phù hợp, nhưng kiểm tra quyền và không mở world-writable toàn repository.
-- **Symlinks/case sensitivity:** Module manager như pnpm dùng symlink; Windows/macOS và Linux có khác biệt filesystem, tên file và quyền execute. Dùng dependency container để giảm rủi ro.
-- **Hiệu năng I/O:** Mount hàng trăm nghìn file node_modules qua filesystem sharing có thể chậm. Named volume của Docker thường giảm giao tiếp qua lớp chia sẻ filesystem, nhưng không bảo đảm nhanh trong mọi workload.
-- **Live editing và build output:** Watch process có thể ghi **dist/**, **coverage/** hoặc cache. Đặt output vào volume/temp path hoặc ignore đúng chỗ nếu không muốn host bị ngập file sinh.
-- **Nguy cơ ghi ngược vào host:** Bind mount writable cho phép tiến trình container sửa file host trong phạm vi mount. Cân nhắc **read_only: true** cho source bind nếu quy trình chỉ cần đọc source và có volume RW riêng cho dependency/output.
+- **File watching over Docker Desktop/WSL:** host file events travel into containers differently than on native Linux. If a watcher fails to reload, verify the file updated inside the container before debugging code.
+- **UID/GID:** when containers write into bind mounts on Linux, new files can have UIDs/GIDs mismatched with the host user. Use appropriate user mapping or container users, verify permissions, and never make the entire repository world-writable.
+- **Symlinks/case sensitivity:** managers like pnpm rely on symlinks; Windows/macOS and Linux differ in filesystems, filename casing, and execute bits. Installing dependencies inside the container lowers risk.
+- **I/O performance:** mounting hundreds of thousands of `node_modules` files across filesystem sharing can be slow. Docker named volumes typically reduce host–VM filesystem chatter, though speed depends on workload.
+- **Live editing and build outputs:** watch processes can write **dist/**, **coverage/**, or caches. Direct outputs to a volume/temp path or ignore appropriately if you don't want generated files flooding the host.
+- **Accidental host writes:** writable bind mounts let container processes modify host files within the mount. Consider **read_only: true** on source binds when the container only reads source and has separate RW volumes for dependencies/outputs.
 
-Ví dụ nâng mức bảo vệ source mount:
+Example hardening the source mount:
 
 ~~~yaml
 services:
@@ -934,95 +934,95 @@ services:
         target: /workspace/node_modules
 ~~~
 
-Cấu hình này cần được kiểm thử với tooling thực tế: npm ci cần ghi vào nested volume, watcher cần đọc source, còn một số framework muốn ghi cache hoặc generated files dưới /workspace nên cần volume/path riêng. **Không áp dụng read_only bừa bãi rồi kết luận quyền ghi ở mọi nested mount đều bị chặn**; quyền phụ thuộc từng mount.
+Test this setup with your actual tooling: `npm ci` needs write access to the nested volume, watchers read source, and some frameworks write caches or generated files under `/workspace` needing dedicated volumes/paths. **Do not apply `read_only` blindly and assume all nested mounts are also read-only**; permissions apply per mount.
 
-### 21. Troubleshooting theo triệu chứng
+### 21. Symptom-Based Troubleshooting
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách xác minh và xử lý |
+| Symptom | Possible Cause | Verification and Fix |
 |---|---|---|
-| **Cannot find module 'express'** ngay sau khi bind source | Mount **.:/workspace** che node_modules trong image | Xem docker inspect Mounts, require.resolve; dùng nested dependency volume và npm ci |
-| Docker build chạy npm ci thành công nhưng runtime thiếu package | Dependency trong image bị che bởi runtime mount | Phân biệt image build với container filesystem |
-| Local host Node chạy được nhưng container lỗi native addon | node_modules host sai OS/arch/libc/Node ABI | Cài lại trong môi trường container, tránh mount host dependencies |
-| Sau đổi package.json ứng dụng vẫn dùng package cũ | Named volume giữ dependency stale, chưa cài lại | Cập nhật lockfile, chạy npm ci trong container, npm ls |
-| **npm ci** báo package/lockfile không đồng bộ | package.json khác package-lock.json | Cập nhật lockfile có chủ đích; không xóa lockfile tùy tiện |
-| **npm ci** ghi Permission denied vào node_modules | Volume owner/UID không phù hợp user runtime | Kiểm tra user, mount, owner; sửa cấp quyền theo môi trường |
-| Rebuild image xong nhưng dependency vẫn cũ | Named volume không tự đồng bộ theo image mới | Đảm bảo command install theo lockfile hoặc refresh volume có kiểm soát |
-| Không thấy source sửa đổi trong container | Mount sai path, chọn nhầm -f, cwd sai | docker compose config, inspect mounts, đọc file trong container |
-| Source đã đổi trong container nhưng browser không đổi | File watcher bỏ lỡ sự kiện hoặc app cache | Kiểm tra log watch, restart service có chủ đích |
-| Dev dùng code mới nhưng production image vẫn cũ | Bind source che hình ảnh runtime; chưa rebuild release | Build image sạch và test base không có bind |
-| docker compose config có cả hai mount nhưng web không ready | npm ci lỗi/mạng lỗi, Redis chưa healthy, port sai | Logs web/cache, healthcheck, network, npm ls |
-| Host có node_modules mặc dù đã dùng volume | Ai đó đã chạy npm install trên host hoặc tool local tự cài | Kiểm tra source thực; volume không tự xóa thư mục host |
-| Container dùng modules trong host dù đã có volume | Nested mount bị thiếu ở file Compose hiệu lực hoặc gõ sai target | Kiểm tra config/inspect đúng file -f và target |
-| **down -v** làm mất Redis data | Lệnh dọn xóa volume cả project | Cần backup/restore; không dùng -v chỉ để reset dependencies |
-| Dockerfile COPY . . mang node_modules host vào image | .dockerignore thiếu node_modules | Bổ sung .dockerignore và rebuild sạch có chủ đích |
-| Permission lỗi chỉ trên Linux CI | UID/GID của file/volume khác Docker Desktop | Đo metadata và user; không dùng chmod 777 làm mặc định |
-| Port host 8089 bị chiếm | Ứng dụng khác đang bind cổng đó | Đổi HOST_PORT trong base có chủ đích, không đổi nhầm cổng container 3000 |
-| CI chạy được, dev không chạy | Image sạch đúng nhưng bind mount dev che deps hoặc volume stale | So sánh config base/dev, mount/lockfile và logs |
-| Một developer dùng Node 22, người khác Node 18 | Toolchain/version lệch | Pin image/toolchain, commit lockfile, cài dependency trong container |
+| **Cannot find module 'express'** right after binding source | Mount **.:/workspace** shadowed image `node_modules` | Inspect `docker inspect Mounts`, `require.resolve`; add nested dependency volume and `npm ci` |
+| Docker build ran `npm ci` fine yet runtime lacks packages | Image dependencies shadowed by runtime mount | Distinguish build-time image from runtime container filesystem |
+| Local host Node works, container errors on native addon | Host `node_modules` built for wrong OS/arch/libc/Node ABI | Reinstall inside container environment; avoid mounting host dependencies |
+| After editing `package.json` app still runs old package | Named volume retained stale dependencies without reinstalling | Update lockfile, run `npm ci` inside container, check `npm ls` |
+| **npm ci** reports package/lockfile out of sync | `package.json` differs from `package-lock.json` | Update lockfile intentionally; never delete lockfile carelessly |
+| **npm ci** hits `Permission denied` in `node_modules` | Volume owner/UID incompatible with runtime user | Check user, mount, owner; fix permissions appropriately |
+| Rebuilt image yet dependencies stayed old | Named volume doesn't auto-sync with new image | Ensure startup/install runs against lockfile or refresh volume deliberately |
+| Source edits missing inside container | Wrong mount path, wrong `-f` files, wrong cwd | `docker compose config`, inspect mounts, read file inside container |
+| Source updated in container yet browser unchanged | File watcher missed event or app cached | Check watch logs, intentionally restart service |
+| Dev runs new code while production image stays stale | Source bind shadowed runtime; release wasn't rebuilt | Build clean image and test base without bind mounts |
+| `docker compose config` shows both mounts yet `web` isn't ready | `npm ci`/network error, Redis unhealthy, wrong port | Web/cache logs, healthcheck, network, `npm ls` |
+| Host has `node_modules` despite using volume | Someone ran `npm install` on host or local tool auto-installed | Check actual source; volumes do not delete host folders |
+| Container uses host modules despite having volume | Nested mount missing in active Compose file or typo in target | Check `config`/`inspect` with exact `-f` flags and target |
+| **down -v** wiped Redis data | Cleanup command removed all project volumes | Restore from backup; never use `-v` just to reset dependencies |
+| Dockerfile `COPY . .` pulled host `node_modules` into image | `.dockerignore` missing `node_modules` | Add to `.dockerignore` and perform clean rebuild |
+| Permission errors only on Linux CI | File/volume UID/GID differs from Docker Desktop | Inspect metadata and user; never default to `chmod 777` |
+| Host port 8089 already in use | Another process bound that port | Change `HOST_PORT` intentionally; do not mistakenly alter container port 3000 |
+| CI passes while dev fails | Clean image works, yet dev bind shadowed deps or volume is stale | Compare base/dev configs, mounts/lockfiles, and logs |
+| One dev runs Node 22, another runs Node 18 | Toolchain/version drift | Pin image/toolchain, commit lockfiles, install dependencies in container |
 
-**Trình tự gỡ lỗi nên làm:**
+**Recommended debugging sequence:**
 
-1. Xác định bạn chạy **-f compose.yaml** hay **-f compose.yaml -f compose.dev.yaml**; dùng **docker compose ... config** để xem cấu hình hiệu lực.
-2. Kiểm tra container có thực sự running/healthy và log có **MODULE_NOT_FOUND** hay **EACCES** không.
-3. Kiểm tra mounts bằng **docker inspect**; xác nhận **/workspace** và **/workspace/node_modules** do loại mount nào cung cấp.
-4. Kiểm tra **package-lock.json** tồn tại, khớp package.json và có trong container.
-5. Kiểm tra **npm ls --depth=0** và **require.resolve("express")** ở container đúng.
-6. Xác định lỗi do file watcher, runtime Node version, platform architecture hay dependency package.
-7. Chỉ sau đó chọn reinstall/rebuild/recreate hoặc sửa quyền; không xóa mọi volume theo phản xạ.
+1. Verify whether you ran **-f compose.yaml** or **-f compose.yaml -f compose.dev.yaml**; run **docker compose ... config** to inspect the effective config.
+2. Confirm containers are actually running/healthy and check logs for **MODULE_NOT_FOUND** or **EACCES**.
+3. Inspect mounts with **docker inspect**; verify which mount backs **/workspace** and **/workspace/node_modules**.
+4. Verify **package-lock.json** exists, matches `package.json`, and is visible inside the container.
+5. Run **npm ls --depth=0** and **require.resolve("express")** in the right container.
+6. Isolate whether the failure comes from the file watcher, Node runtime version, platform architecture, or dependency package.
+7. Only then reinstall/rebuild/recreate or adjust permissions—never delete all volumes reflexively.
 
-### 22. Bài tập tự thực hành
+### 22. Self-Practice Exercises
 
-**Bài 1 — Che khuất do bind.** Dockerfile đã chạy **RUN npm ci** và image chứa **/workspace/node_modules**. Host có **server.js**, **package.json**, **package-lock.json** nhưng không có node_modules; Compose bind **.:/workspace**. Dự đoán vì sao **require('express')** thất bại. Đáp án: bind mount che nội dung image tại **/workspace**, kể cả thư mục dependency.
+**Exercise 1 — Bind shadowing.** A Dockerfile ran **RUN npm ci** and the image holds **/workspace/node_modules**. The host has **server.js**, **package.json**, and **package-lock.json** with no `node_modules`; Compose mounts **.:/workspace**. Predict why **require('express')** fails. Answer: the bind mount shadows image contents at **/workspace**, including the dependency directory.
 
-**Bài 2 — So sánh broken và web.** Với lab, chạy **broken** và **web**; chỉ ra chính xác hai dòng volumes nào khiến web đọc dependency container nhưng broken không đọc được khi host trống.
+**Exercise 2 — Compare `broken` and `web`.** In the lab, run **broken** and **web**; point out the exact two `volumes` entries enabling `web` to read container dependencies while `broken` fails on an empty host.
 
-**Bài 3 — Phân biệt ba nơi phụ thuộc.** Hãy vẽ ba vị trí **host node_modules**, **image node_modules** và **named volume node_deps**. Cho biết phiên bản nào dùng trong base, trong broken khi host có node_modules, và trong dev chuẩn.
+**Exercise 3 — Distinguish three dependency locations.** Diagram **host node_modules**, **image node_modules**, and **named volume node_deps**. Identify which one runs in base, in `broken` if host has `node_modules`, and in proper dev.
 
-**Bài 4 — Vì sao Docker build không đủ?** Một đồng đội sửa Dockerfile thêm **RUN npm ci**, rebuild thành công nhưng runtime vẫn **MODULE_NOT_FOUND**. Hãy chỉ ra những bằng chứng cần kiểm tra từ **docker compose config**, **docker inspect Mounts** và **require.resolve**.
+**Exercise 4 — Why isn't Docker build enough?** A teammate adds **RUN npm ci** to the Dockerfile and rebuilds successfully, yet runtime still throws **MODULE_NOT_FOUND**. List what evidence to inspect from **docker compose config**, **docker inspect Mounts**, and **require.resolve**.
 
-**Bài 5 — Lockfile cập nhật.** Bạn thêm dependency vào package.json, quên cập nhật package-lock.json. Khi web chạy **npm ci**, kết quả nào có thể xảy ra? Vì sao việc cài đặt thất bại sớm có ích hơn việc âm thầm dùng dependency không xác định?
+**Exercise 5 — Updating the lockfile.** You add a dependency to `package.json` and forget to update `package-lock.json`. When `web` runs **npm ci**, what happens? Why is failing fast better than silently installing unpinned dependencies?
 
-**Bài 6 — Volume stale.** Rebuild image sau khi nâng Node major hoặc package nhưng named volume node_deps vẫn tồn tại. Vì sao chỉ rebuild không bảo đảm volume được làm mới? Đề xuất quy trình refresh an toàn không đụng **redis_data**.
+**Exercise 6 — Stale volume.** You rebuild the image after upgrading major Node or packages, yet named volume `node_deps` persists. Why doesn't rebuilding alone guarantee the volume refreshes? Propose a safe refresh procedure that leaves **redis_data** untouched.
 
-**Bài 7 — So sánh hệ điều hành.** Một package có native addon được cài trên Windows host, sau đó node_modules bị bind vào Alpine container. Nêu những khác biệt liên quan OS, libc, CPU, Node ABI; giải thích vì sao nên cài theo container.
+**Exercise 7 — OS comparison.** A package with a native addon was installed on a Windows host, and then `node_modules` was bind-mounted into an Alpine container. Name differences involving OS, libc, CPU, and Node ABI; explain why container-side installation is preferred.
 
-**Bài 8 — Hot reload.** Sửa **server.js** trên host, file đã thay trong container nhưng endpoint trả nội dung cũ. Bạn sẽ kiểm tra log watch và dùng lệnh gì để restart service dev? Phân biệt bước này với rebuild image.
+**Exercise 8 — Hot reload.** You edit **server.js** on the host, the file updates in the container, yet the endpoint returns old output. How do you check watch logs and what command restarts the dev service? Contrast that with rebuilding the image.
 
-**Bài 9 — Python tương tự.** Python project tạo **.venv** tại **/workspace/.venv** trong Dockerfile, rồi bind source **.:/workspace**. Dự đoán vấn đề và đề xuất chuyển venv sang **/opt/venv** hoặc nested volume phù hợp.
+**Exercise 9 — Python equivalent.** A Python project builds **.venv** at **/workspace/.venv** in the Dockerfile, then bind-mounts source **.:/workspace**. Predict the issue and propose moving the venv to **/opt/venv** or an appropriate nested volume.
 
-**Bài 10 — Tách CI/prod.** Tại sao nên dùng base image không bind source cho CI/production và file dev được chọn tường minh? Nêu rủi ro nếu để bind source và volume phụ thuộc tùy môi trường vào cấu hình production.
+**Exercise 10 — Separating CI/prod.** Why use a base image without source bind mounts for CI/production and select the dev file explicitly? State the risks of leaving source binds and environment-specific dependency volumes in production config.
 
-**Bài 11 — Bảo toàn dữ liệu.** Project có hai named volumes: node_deps và redis_data. Đồng đội muốn chạy **docker compose down -v** chỉ để reset node_modules. Giải thích rủi ro và cách xác định đúng volume dependency trước bất kỳ lệnh xóa nào.
+**Exercise 11 — Preserving data.** A project has two named volumes: `node_deps` and `redis_data`. A teammate wants to run **docker compose down -v** just to reset `node_modules`. Explain the risk and how to identify the exact dependency volume before any deletion command.
 
-**Bài 12 — Quyền ghi bind.** Một container Node chạy root ghi file build vào bind mount khiến user host không thể sửa. Vì sao chuyện này xảy ra? Đề xuất user mapping, output riêng, read-only source mount hoặc permissions hợp lý thay vì chmod 777 toàn repo.
+**Exercise 12 — Bind write permissions.** A Node container running as root writes build files into a bind mount so the host user cannot edit them. Why does this happen? Propose user mapping, separate outputs, read-only source mounts, or clean permissions instead of `chmod 777` across the repo.
 
-### 23. Checklist trước khi kết thúc
+### 23. Completion Checklist
 
-- [ ] Tôi hiểu bind mount có thể **che nội dung filesystem của image**, không phải xóa nội dung image.
-- [ ] Tôi biết **node_modules trên host** không được xem là nguồn dependency đáng tin cho Linux container.
-- [ ] Tôi biết phân biệt **host deps, image deps, volume deps**.
-- [ ] Tôi có **package-lock.json** hợp lệ và dùng **npm ci** trong image/container.
-- [ ] Tôi thêm **node_modules/** vào **.dockerignore** và **.gitignore** theo mục tiêu riêng.
-- [ ] Tôi biết **.dockerignore** không chặn bind mount runtime.
-- [ ] Tôi dùng **bind mount source + named volume con /workspace/node_modules** khi phù hợp.
-- [ ] Tôi hiểu **nocopy** và việc volume không tự đồng bộ theo image rebuild.
-- [ ] Tôi kiểm tra **docker compose config** để biết tệp dev override và volumes có được áp dụng không.
-- [ ] Tôi xác minh bằng **docker inspect Mounts**, **npm ls** và **require.resolve**.
-- [ ] Tôi đã quan sát được broken service lỗi khi host không có node_modules.
-- [ ] Tôi chạy được dev web có Express và Redis healthy, response từ host đúng.
-- [ ] Tôi hiểu file watch có thể cần xử lý riêng trên Docker Desktop/WSL.
-- [ ] Tôi biết thay dependency cần cập nhật lockfile và cài lại vào volume.
-- [ ] Tôi không dùng **down -v** chỉ để reset dependency và làm mất data volume Redis.
-- [ ] Tôi hiểu pattern tương tự với Python .venv, PHP vendor, Rust target hoặc các toolchain khác.
-- [ ] Tôi giữ cấu hình dev riêng, không vô tình bind source host vào CI/production.
-- [ ] Tôi không nhầm persistence của named volume với một bản sao lưu đã kiểm chứng.
+- [ ] I understand bind mounts can **shadow image filesystem contents**, without deleting contents inside the image.
+- [ ] I know **host node_modules** cannot be trusted as a dependency source for Linux containers.
+- [ ] I can distinguish **host deps, image deps, and volume deps**.
+- [ ] I maintain a valid **package-lock.json** and run **npm ci** inside images/containers.
+- [ ] I add **node_modules/** to **.dockerignore** and **.gitignore** for their respective scopes.
+- [ ] I know **.dockerignore** does not block runtime bind mounts.
+- [ ] I combine a **source bind mount + nested named volume `/workspace/node_modules`** when appropriate.
+- [ ] I understand **nocopy** and that volumes do not auto-sync with image rebuilds.
+- [ ] I run **docker compose config** to verify dev overrides and volumes are applied.
+- [ ] I verify using **docker inspect Mounts**, **npm ls**, and **require.resolve**.
+- [ ] I observed the `broken` service fail when the host lacked `node_modules`.
+- [ ] I ran dev `web` with Express and Redis healthy and got expected host responses.
+- [ ] I understand file watching may need special handling on Docker Desktop/WSL.
+- [ ] I know changing dependencies requires updating the lockfile and reinstalling into the volume.
+- [ ] I never run **down -v** just to reset dependencies and wipe the Redis data volume.
+- [ ] I recognize the same pattern across Python `.venv`, PHP `vendor`, Rust `target`, and other toolchains.
+- [ ] I keep dev config separate so host source is never accidentally bound in CI/production.
+- [ ] I do not confuse named volume persistence with a verified backup.
 
-Kết thúc lab với file set dev:
+Finish the lab using the dev file set:
 
 ~~~bash
 docker compose -f compose.yaml -f compose.dev.yaml down
 ~~~
 
-Docker Compose mặc định **giữ named volumes node_deps và redis_data**, nên lần chạy sau có thể sử dụng lại dữ liệu. Trong lab, **npm ci** vẫn được thực thi trước khi chạy web để cài dependency theo lockfile. Nếu không còn muốn dùng lab, dọn các tài nguyên theo đúng tên project và loại dữ liệu, không dùng các lệnh prune hoặc down -v thiếu kiểm tra.
+Docker Compose **preserves named volumes `node_deps` and `redis_data` by default**, so subsequent runs can reuse them. In the lab, **npm ci** still runs before starting `web` to enforce lockfile dependencies. When done with the lab entirely, remove resources by exact project name and data type—never run unchecked prune or `down -v` commands.
 
-**Kết quả mong đợi:** Bạn giải thích được tại sao **node_modules đã có trong image vẫn có thể biến mất khỏi filesystem view khi bind mount mã nguồn từ host**, vì sao mang dependency host vào container gây rủi ro tương thích, và cách tổ chức Compose dev để **source cập nhật nhanh nhưng dependencies được quản lý đúng môi trường container**. Quan trọng hơn, bạn biết kiểm chứng kết quả bằng mounts, lockfile và lệnh Node thực tế, đồng thời giữ an toàn cho named volume chứa dữ liệu nghiệp vụ.
+**Expected outcome:** You can explain why **node_modules baked into an image can vanish from the filesystem view when bind-mounting host source**, why bringing host dependencies into containers risks incompatibilities, and how to structure Compose dev so **source updates rapidly while dependencies remain cleanly managed for the container environment**. More importantly, you can verify behavior via mounts, lockfiles, and real Node commands while keeping business-data named volumes safe.

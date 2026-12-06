@@ -1,18 +1,18 @@
-# Chuyển chuỗi thành số, enum và giá trị miền nghiệp vụ trong Spring Web Flow
+# Converting Strings to Numbers, Enums, and Domain Value Objects in Spring Web Flow
 
-> **Chương:** Chuyển đổi và định dạng  
-> **Mục tiêu:** Hiểu cách dữ liệu chuỗi từ HTTP form được chuyển thành các kiểu Java trong Spring Web Flow (SWF); thiết kế quy tắc chuyển đổi số, enum và value object; phân biệt conversion, formatting, validation và kiểm tra nghiệp vụ; xử lý lỗi để flow nhiều bước tiếp tục an toàn.
+> **Chapter:** Conversion and Formatting  
+> **Objective:** Understand how string data from HTTP forms is converted into Java types in Spring Web Flow (SWF); design conversion rules for numbers, enums, and value objects; distinguish conversion, formatting, validation, and business checks; and handle errors so multi-step flows proceed safely.
 
-## 1. Bài toán: HTTP gửi chuỗi, nghiệp vụ cần kiểu dữ liệu
+## 1. The Problem: HTTP Sends Strings, Business Logic Needs Types
 
-Một flow đặt lịch tư vấn gồm các bước:
+A consultation booking flow consists of the following steps:
 
-1. **chooseService**: chọn gói tư vấn.
-2. **chooseSlot**: nhập số người và chọn khung giờ.
-3. **review**: xem lại chi phí, lịch hẹn và xác nhận.
-4. **reserve**: service lưu đặt lịch rồi kết thúc flow.
+1. **chooseService**: choose a consultation package.
+2. **chooseSlot**: enter the number of attendees and pick a time slot.
+3. **review**: review the cost, appointment, and confirm.
+4. **reserve**: the service saves the booking and completes the flow.
 
-Trình duyệt gửi những giá trị như sau:
+The browser submits values such as:
 
 ~~~http
 POST /booking?execution=e1s2 HTTP/1.1
@@ -21,68 +21,68 @@ Content-Type: application/x-www-form-urlencoded
 _eventId=next&tier=PRO&attendees=3&deposit=150000.00&slotId=550e8400-e29b-41d4-a716-446655440000
 ~~~
 
-Mọi giá trị trong phần form URL-encoded bắt đầu là **chuỗi ký tự**. Trong mã Java, ứng dụng lại muốn:
+Every value in the URL-encoded form begins as a **character string**. In Java code, however, the application wants:
 
-- `attendees` là `Integer`, để so sánh số người tối đa.
-- `deposit` là `BigDecimal`, để tránh sai số của số thực nhị phân.
-- `tier` là một `enum` chỉ nhận các mã gói hợp lệ.
-- `slotId` là một **value object** thể hiện mã khung giờ, thay vì chuỗi tùy ý.
+- `attendees` as an `Integer`, to compare against the maximum attendee limit.
+- `deposit` as a `BigDecimal`, to avoid binary floating-point rounding errors.
+- `tier` as an `enum` accepting only valid tier codes.
+- `slotId` as a **value object** representing a time slot identifier instead of an arbitrary string.
 
-**Conversion** biến dạng biểu diễn từ chuỗi thành kiểu đối tượng. **Formatting** quy định cách một giá trị được đọc từ hoặc hiển thị theo định dạng, thường phụ thuộc ngôn ngữ và vùng. **Validation** kiểm tra giá trị có thỏa ràng buộc hay không. **Business authorization/check** quyết định thao tác có được phép và tài nguyên còn hợp lệ tại thời điểm sử dụng.
+**Conversion** transforms a string representation into an object type. **Formatting** defines how a value is parsed from or rendered in a format, typically depending on language and region. **Validation** checks whether the value satisfies constraints. **Business authorization/checks** decide whether the operation is permitted and whether the resource is still valid at the time of use.
 
 ~~~mermaid
 flowchart LR
-    A["HTTP form: các chuỗi"] --> B["Binding các property được phép"]
+    A["HTTP form: strings"] --> B["Bind allowed properties"]
     B --> C["Conversion / Parsing"]
     C --> D["Validation"]
     D --> E["Flow transition"]
-    E --> F["Service: kiểm tra nghiệp vụ"]
+    E --> F["Service: business checks"]
     F --> G[("Transaction / Database")]
-    C -->|"Lỗi định dạng"| H["Ở lại view-state, báo lỗi field"]
-    D -->|"Giá trị không hợp lệ"| H
+    C -->|"Format error"| H["Stay in view-state, report field error"]
+    D -->|"Invalid value"| H
 ~~~
 
-Đừng ghép tất cả thành một khối `try/catch` trong action cuối: mỗi loại kiểm tra có trách nhiệm và phản hồi khác nhau.
+Do not lump everything into one `try/catch` block in the final action: each check has a distinct responsibility and response.
 
-## 2. Đặt conversion vào vòng đời của Spring Web Flow
+## 2. Placing Conversion in the Spring Web Flow Lifecycle
 
-Spring Web Flow dùng **flow definition** để mô tả các `view-state`, `event` và `transition`; **flow execution** lưu trạng thái của một lần chạy qua nhiều HTTP request. Khi người dùng submit form ở một `view-state` có `model`, framework có thể thực hiện:
+Spring Web Flow uses a **flow definition** to describe `view-state`, `event`, and `transition` elements; a **flow execution** holds the state of a single run across multiple HTTP requests. When a user submits a form on a `view-state` with a `model`, the framework can perform:
 
-1. Lấy request cùng execution key và event hiện tại.
-2. Xác định view-state đang hoạt động trong flow execution.
-3. **Bind** các field được cho phép từ request vào model.
-4. **Convert** giá trị thành kiểu của property đích.
-5. **Validate** dữ liệu đã bind theo cấu hình của state.
-6. Nếu dữ liệu hợp lệ, thực hiện transition ứng với event.
-7. Nếu binding/conversion/validation thất bại, thường render lại view-state với thông báo lỗi.
+1. Retrieve the request along with the execution key and current event.
+2. Identify the active view-state in the flow execution.
+3. **Bind** allowed fields from the request onto the model.
+4. **Convert** values to the target property types.
+5. **Validate** the bound data according to the state's configuration.
+6. If data is valid, execute the transition matching the event.
+7. If binding/conversion/validation fails, typically re-render the view-state with error messages.
 
-Vì flow quản lý nhiều bước, model đã chuyển đổi ở bước trước có thể được giữ trong **flowScope** và sử dụng lại ở bước sau.
+Because the flow manages multiple steps, a model converted in an earlier step can be retained in **flowScope** and reused in a later step.
 
-Ví dụ, khi người dùng nhập `attendees=3` tại `chooseSlot` rồi sang `review`, view đích có thể đọc số nguyên 3 từ cùng bản nháp mà không phải chuyển đổi lại một chuỗi cũ. Tuy nhiên, nếu người dùng sửa thông tin tại bước trước, binding và validation cần chạy lại.
+For instance, when a user enters `attendees=3` at `chooseSlot` and moves to `review`, the target view can read the integer `3` from the same draft without re-parsing an old string. However, if the user edits information at an earlier step, binding and validation must run again.
 
-### 2.1. Conversion không phải transition
+### 2.1. Conversion Is Not a Transition
 
-Một lỗi chuyển đổi `attendees="ba"` không phải event `slotUnavailable`. Đó là lỗi của dữ liệu gửi từ form. Khi chuyển đổi thất bại, cần phản hồi ở vị trí field, giữ nguyên đường điều hướng hợp lệ và để người dùng sửa.
+A conversion failure like `attendees="three"` is not a `slotUnavailable` event. It is an error in the submitted form data. When conversion fails, respond at the field level, preserve valid navigation paths, and let the user fix the input.
 
-Ngược lại, nếu `attendees=3` hợp lệ về kiểu nhưng gói tư vấn chỉ cho tối đa hai người, đó là **validation hoặc quy tắc nghiệp vụ**, tùy nơi có đủ dữ liệu để quyết định.
+Conversely, if `attendees=3` is type-valid but the consultation tier permits at most two people, that is **validation or a business rule**, depending on where sufficient data is available to decide.
 
-## 3. Bốn tầng cần phân biệt khi thiết kế form
+## 3. Four Layers to Distinguish When Designing Forms
 
-| Tầng | Câu hỏi chính | Ví dụ | Khi thất bại |
+| Layer | Core question | Example | On failure |
 | --- | --- | --- | --- |
-| **Binding** | Request có được phép ghi property này không? | Chỉ bind `tier`, `attendees`, `slotId` | Bỏ qua hoặc báo field không hợp lệ theo cấu hình |
-| **Conversion / Parsing** | Chuỗi có biểu diễn được kiểu Java đích không? | `"3"` → `Integer(3)` | Lỗi chuyển đổi |
-| **Formatting** | Chuỗi đọc/hiển thị theo locale nào? | `"1.234,50"` trong tiếng Việt | Lỗi định dạng/locale nếu không nhận diện được |
-| **Validation** | Giá trị đã có kiểu có thỏa ràng buộc? | `attendees >= 1` | Lỗi nhập liệu hoặc quy tắc form |
-| **Business check** | Dữ liệu có còn được phép áp dụng? | Slot còn trống, người dùng có quyền đặt | Outcome nghiệp vụ từ service |
+| **Binding** | Is the request allowed to write this property? | Bind only `tier`, `attendees`, `slotId` | Ignore or report invalid field per configuration |
+| **Conversion / Parsing** | Can the string represent the target Java type? | `"3"` → `Integer(3)` | Conversion error |
+| **Formatting** | Which locale governs reading/displaying the string? | `"1.234,50"` in Vietnamese | Formatting/locale error if unrecognized |
+| **Validation** | Does the typed value satisfy constraints? | `attendees >= 1` | Input error or form rule violation |
+| **Business check** | Is the data still eligible to be applied? | Slot still available, user authorized to book | Business outcome from service |
 
-Formatting và conversion có thể cùng nằm trong hệ thống converter/formatter, nhưng xét về thiết kế bài học cần tách rõ **biểu diễn** và **điều kiện hợp lệ**.
+Formatting and conversion can live together inside the converter/formatter subsystem, yet from a design perspective you should clearly separate **representation** from **validity conditions**.
 
-Ví dụ, chuỗi `"0"` chuyển được thành `Integer` thành công, nhưng số người bằng 0 có thể không hợp lệ. Chuỗi `"VIP"` không khớp bất kỳ gói nào là lỗi mã đầu vào; một gói `PRO` tồn tại nhưng đã ngừng bán là kết quả nghiệp vụ không còn khả dụng.
+For example, the string `"0"` successfully converts to `Integer`, yet zero attendees may be invalid. The string `"VIP"` matching no tier is an input code error; an existing `PRO` tier that is discontinued is a business unavailability outcome.
 
-## 4. Khai báo model và field được bind tại view-state
+## 4. Declaring the Model and Bindable Fields on a view-state
 
-Giả sử ứng dụng có `BookingDraft` làm model qua nhiều state:
+Suppose the application has `BookingDraft` as the model spanning multiple states:
 
 ~~~java
 import java.math.BigDecimal;
@@ -107,7 +107,7 @@ public class BookingDraft {
 }
 ~~~
 
-Đây là DTO minh họa. Một flow định nghĩa bằng XML có thể khai báo model và view-state như sau:
+This is an illustrative DTO. An XML flow definition can declare the model and view-states as follows:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -157,29 +157,29 @@ public class BookingDraft {
 </flow>
 ~~~
 
-**Quan trọng:** XML minh họa vị trí binding và transition; converter tùy chỉnh cho `ServiceTier` và `SlotId` phải được đăng ký với **cơ chế conversion thực tế của Web Flow**. Chỉ khai báo property có kiểu enum/value object chưa bảo đảm mọi chuỗi tùy ý sẽ tự chuyển đổi đúng.
+**Important:** The XML illustrates binding and transition placement; custom converters for `ServiceTier` and `SlotId` must be registered with **Web Flow's actual conversion mechanism**. Merely declaring enum/value-object property types does not guarantee arbitrary strings will convert properly.
 
-### 4.1. Vì sao dùng binder tường minh?
+### 4.1. Why Use an Explicit Binder?
 
-Khối `<binder>` xác định những property mà mỗi bước được phép cập nhật. Ví dụ, tại `chooseSlot`, request không nên tự đổi các property nội bộ như `approved`, `price` hoặc `ownerId` nếu chúng tồn tại trên model.
+The `<binder>` block defines which properties each step is allowed to update. For example, at `chooseSlot`, requests should not be able to modify internal properties such as `approved`, `price`, or `ownerId` if they exist on the model.
 
-Đây là cách giảm rủi ro **mass assignment**; tuy nhiên service vẫn phải tự kiểm tra quyền và giá trị đáng tin cậy. Mọi dữ liệu từ form có thể bị sửa từ phía client.
+This reduces the risk of **mass assignment**; however, the service must still independently verify authorization and trusted values. Any data arriving from a form can be tampered with on the client side.
 
-## 5. Chuyển chuỗi thành số nguyên
+## 5. Converting Strings to Integers
 
-Số lượng người, số lần thử và mã thứ tự thường sử dụng `int`, `Integer` hoặc `long`. Converter cơ bản có thể phân tích các chuỗi như `"3"`. Những giá trị sau cần kiểm tra riêng:
+Attendee counts, retry counts, and sequence numbers commonly use `int`, `Integer`, or `long`. Basic converters can parse strings like `"3"`. The following values require special attention:
 
-| Giá trị request | Chuyển kiểu | Vấn đề tiếp theo |
+| Request value | Type conversion | Next concern |
 | --- | --- | --- |
-| `"3"` | Chuyển được thành số 3 | Kiểm tra giới hạn số người |
-| `"0"` | Chuyển được thành số 0 | Có thể không hợp lệ theo nghiệp vụ |
-| `"-2"` | Chuyển được thành số -2 | Cần ràng buộc tối thiểu |
-| `"abc"` | Không chuyển được thành số | Lỗi conversion trên field |
-| `"3.5"` | Không phải số nguyên theo quy tắc thông thường | Lỗi conversion |
-| Chuỗi trống | Có thể thành null hoặc lỗi theo converter/config | Kiểm tra required và null |
-| Số vượt giới hạn `Integer` | Tràn phạm vi kiểu | Lỗi conversion, không được cắt bớt |
+| `"3"` | Converts to integer 3 | Check attendee upper limit |
+| `"0"` | Converts to integer 0 | May be invalid by business rules |
+| `"-2"` | Converts to integer -2 | Requires minimum constraint |
+| `"abc"` | Cannot convert to integer | Field conversion error |
+| `"3.5"` | Not an integer under standard rules | Conversion error |
+| Empty string | May become null or error depending on converter/config | Check required and null handling |
+| Number exceeding `Integer` bounds | Type overflow | Conversion error, must not truncate |
 
-Nếu dùng wrapper `Integer` thay cho primitive `int`, có thể phân biệt rõ **chưa nhập/null** và **đã nhập số 0**. Điều này giúp thông báo lỗi chính xác:
+Using wrapper `Integer` instead of primitive `int` lets you distinguish **not entered/null** from **entered 0**. That produces accurate error messages:
 
 ~~~java
 import org.springframework.binding.message.MessageBuilder;
@@ -196,46 +196,46 @@ public class BookingDraftValidator {
                             .error()
                             .source("attendees")
                             .code("booking.attendees.range")
-                            .defaultText("Số người phải từ 1 đến 8.")
+                            .defaultText("Attendees must be between 1 and 8.")
                             .build());
         }
     }
 }
 ~~~
 
-Đây là **ví dụ về validation sau conversion**, giả định validator đã được kết nối đúng với Web Flow. Với chuỗi `"abc"`, hệ thống binding đã có lỗi chuyển kiểu; không nên tạo thêm một thông báo “phải từ 1 đến 8” gây hiểu nhầm nếu chưa có giá trị số.
+This is an **example of post-conversion validation**, assuming the validator is properly wired to Web Flow. For `"abc"`, the binding system already records a type conversion error; avoid adding a misleading “must be between 1 and 8” message when no numeric value exists yet.
 
-### 5.1. Chuỗi trống, null và giá trị mặc định
+### 5.1. Empty Strings, Null, and Default Values
 
-Không nên dùng `0` làm giá trị mặc định để che việc người dùng chưa nhập. Nếu trường bắt buộc, cấu hình `required="true"` và/hoặc validation phù hợp, đồng thời giữ nguyên thông tin để user biết mình cần điền gì.
+Do not use `0` as a default to mask missing user input. If a field is required, configure `required="true"` and/or appropriate validation, while keeping clear feedback so the user knows what must be filled in.
 
-Tránh âm thầm đổi `"-1"` thành 1, `"3.9"` thành 3 hoặc chuỗi không parse được thành 0. Cách đó biến dữ liệu sai thành dữ liệu hợp lệ giả.
+Avoid silently turning `"-1"` into 1, `"3.9"` into 3, or unparseable strings into 0. Doing so turns invalid input into fake valid data.
 
-## 6. Chuyển chuỗi thành số thập phân với BigDecimal
+## 6. Converting Strings to Decimals with BigDecimal
 
-Tiền đặt cọc, giá hoặc tỷ lệ cần độ chính xác thập phân nên dùng `BigDecimal`. Không nên xử lý tiền bằng cách chuyển chuỗi sang `double` rồi truyền vào `new BigDecimal(double)`, vì số thực nhị phân có thể biểu diễn không chính xác.
+Deposits, prices, or rates requiring decimal precision should use `BigDecimal`. Never handle money by converting a string to `double` and passing it into `new BigDecimal(double)`, because binary floating-point numbers cannot represent decimals accurately.
 
 ~~~java
 import java.math.BigDecimal;
 
 BigDecimal good = new BigDecimal("150000.00");
-// Tránh: new BigDecimal(0.1d) nếu cần chính xác tiền tệ.
+// Avoid: new BigDecimal(0.1d) when monetary precision is required.
 ~~~
 
-Nhưng việc chọn kiểu `BigDecimal` chưa giải quyết hết vấn đề: chuỗi `"1,500.50"` hay `"1.500,50"` có thể mang nghĩa khác nhau theo locale.
+Choosing `BigDecimal` alone does not solve everything: strings like `"1,500.50"` or `"1.500,50"` can carry different meanings depending on locale.
 
-### 6.1. Dạng chuẩn để trao đổi và dạng hiển thị
+### 6.1. Canonical Exchange Format vs. Display Format
 
-Hai chiến lược phổ biến:
+Two common strategies:
 
-1. **Dạng chuẩn của giao thức**: form gửi `150000.50`, phân cách thập phân bằng dấu chấm, không có phân cách hàng nghìn; service nhận `BigDecimal`.
-2. **Dạng theo locale**: người dùng nhập `150.000,50` trong giao diện tiếng Việt; formatter/parser hiểu locale và trả `BigDecimal("150000.50")`.
+1. **Canonical protocol format**: the form sends `150000.50`, using a dot as the decimal separator and no thousand separators; the service receives `BigDecimal`.
+2. **Locale-aware format**: the user enters `150.000,50` in a Vietnamese UI; a formatter/parser interprets the locale and produces `BigDecimal("150000.50")`.
 
-Không trộn hai chiến lược mà không khai báo rõ. Nếu giao diện hiển thị `1.234,50` nhưng server luôn parse theo kiểu tiếng Anh, giá trị rất dễ bị hiểu sai.
+Do not mix both strategies without explicit declaration. If the UI displays `1.234,50` while the server always parses using English rules, values will easily be misinterpreted.
 
-### 6.2. Parser chặt chẽ cho chuỗi thập phân dạng chuẩn
+### 6.2. Strict Parser for Canonical Decimal Strings
 
-Một ví dụ thuần Java, độc lập với việc đăng ký converter của framework:
+A pure Java example, independent of framework converter registration:
 
 ~~~java
 import java.math.BigDecimal;
@@ -243,7 +243,7 @@ import java.math.BigDecimal;
 public final class DecimalInput {
     private DecimalInput() {}
 
-    // Chấp nhận 1..n chữ số, tùy chọn dấu chấm và tối đa 2 chữ số lẻ.
+    // Accepts 1..n digits, optional decimal point, and up to 2 fractional digits.
     public static BigDecimal parseCanonicalMoney(String raw) {
         if (raw == null) {
             throw new IllegalArgumentException("Required amount");
@@ -257,33 +257,33 @@ public final class DecimalInput {
 }
 ~~~
 
-Ví dụ này chấp nhận `"150000"` và `"150000.50"`, từ chối `"150.000,50"`, `"1e3"` và dữ liệu âm. Đó là một **hợp đồng đầu vào cụ thể**, không phải định dạng chuẩn duy nhất cho mọi ứng dụng.
+This example accepts `"150000"` and `"150000.50"`, rejecting `"150.000,50"`, `"1e3"`, and negative inputs. It represents one **specific input contract**, not the sole standard format for all applications.
 
-Khi tích hợp vào binding, ngoại lệ parse phải được đưa thành **lỗi chuyển đổi cho field deposit**; không ném thông tin lỗi kỹ thuật thô ra trình duyệt. Validation vẫn cần kiểm tra số tiền tối thiểu, tối đa, đơn vị tiền tệ và quy tắc nghiệp vụ.
+When integrating into binding, parse exceptions must be translated into a **conversion error on the deposit field**; never leak raw technical error details to the browser. Validation must still verify minimum/maximum amounts, currency units, and business rules.
 
-### 6.3. Locale và định dạng hiển thị
+### 6.3. Locale and Display Formatting
 
-Với đầu vào do người dùng nhập theo ngôn ngữ:
+For locale-specific user input:
 
 ~~~text
-vi-VN: 1.234,50  (dấu chấm có thể là phân nhóm, dấu phẩy là thập phân)
-en-US: 1,234.50  (dấu phẩy phân nhóm, dấu chấm là thập phân)
+vi-VN: 1.234,50  (dot may be grouping separator, comma is decimal)
+en-US: 1,234.50  (comma is grouping separator, dot is decimal)
 canonical: 1234.50
 ~~~
 
-Các quy ước cần đối chiếu theo locale và formatter cụ thể; đừng tự suy ra locale chỉ bằng ký tự có mặt trong chuỗi. Nếu sử dụng `NumberFormat` hoặc `DecimalFormat`:
+Conventions must be checked against the specific locale and formatter; never infer the locale merely from which characters appear in the string. When using `NumberFormat` or `DecimalFormat`:
 
-- Cố định locale từ cấu hình request/ứng dụng đã được xác định.
-- Đặt chế độ parse thành `BigDecimal` khi dùng `DecimalFormat` và cần giữ độ chính xác.
-- Yêu cầu parser tiêu thụ **toàn bộ** chuỗi; tránh chấp nhận tiền tố hợp lệ rồi bỏ qua phần dư.
-- Quy định rõ số chữ số lẻ, nhóm hàng nghìn và đơn vị tiền.
-- Kiểm thử các trường hợp nhập sai dấu phân cách, ký tự trắng và số rất lớn.
+- Fix the locale from the resolved request/application configuration.
+- Enable `BigDecimal` parse mode on `DecimalFormat` when precision must be preserved.
+- Require the parser to consume the **entire** string; avoid accepting a valid prefix and silently ignoring trailing text.
+- Explicitly define fractional digit counts, thousand grouping, and currency units.
+- Test malformed separators, whitespace, and very large numbers.
 
-**Formatting khi hiển thị** là hướng ngược lại: lấy `BigDecimal("1234.50")` và tạo văn bản phù hợp locale, nhưng không làm thay đổi giá trị lưu trữ.
+**Display formatting** is the reverse direction: taking `BigDecimal("1234.50")` and producing locale-appropriate text without altering the stored value.
 
-## 7. Chuyển chuỗi thành enum
+## 7. Converting Strings to Enums
 
-Một mã gói `"PRO"` có thể được chuyển thành enum thay vì giữ một chuỗi không kiểm soát. Tuy nhiên, phải phân biệt **tên hằng Java** và **mã truyền qua HTTP**.
+A package code `"PRO"` can be converted into an enum rather than kept as an unchecked string. However, you must distinguish **Java constant names** from **codes transmitted over HTTP**.
 
 ~~~java
 public enum ServiceTier {
@@ -316,14 +316,14 @@ public enum ServiceTier {
 }
 ~~~
 
-API `ServiceTier.valueOf("PRO")` chỉ dùng tên hằng; `ServiceTier.fromCode("BSC")` dùng **mã công khai** đã định nghĩa. Hai cách có hợp đồng khác nhau. Nếu gói BASIC đổi tên hằng Java, mã HTTP `BSC` vẫn có thể được duy trì ổn định.
+`ServiceTier.valueOf("PRO")` matches Java constant names; `ServiceTier.fromCode("BSC")` matches a defined **public code**. These two approaches carry different contracts. If the BASIC package renames its Java constant, the HTTP code `BSC` can remain stable.
 
-### 7.1. Tránh parse enum theo cách quá dễ dãi
+### 7.1. Avoid Overly Permissive Enum Parsing
 
-Không nên:
+Avoid doing this:
 
 ~~~java
-// Không nên mặc định chọn PRO khi request gửi mã lạ.
+// Do not default to PRO when the request sends an unknown code.
 ServiceTier tier;
 try {
     tier = ServiceTier.valueOf(raw.toUpperCase());
@@ -332,24 +332,24 @@ try {
 }
 ~~~
 
-Cách làm đó có thể khiến một mã gói không xác định bị hiểu thành dịch vụ đắt hơn hoặc có quyền cao hơn.
+That approach can turn an unrecognized code into a more expensive or higher-privilege service tier.
 
-Nên quyết định rõ:
+Make explicit decisions on:
 
-- Mã có phân biệt hoa thường hay không?
-- Có chấp nhận khoảng trắng bao quanh không?
-- Mã nào là deprecated và cần migration?
-- Mã lạ có phải lỗi nhập liệu hay một kết quả cần ngừng flow?
+- Should codes be case-sensitive or case-insensitive?
+- Is surrounding whitespace accepted?
+- Which codes are deprecated and require migration?
+- Is an unknown code an input error or a reason to halt the flow?
 
-Ví dụ `"pro"`, `"PRO "` và `"PLUS"` cần có hành vi được tài liệu hóa. Không nên tự động chấp nhận mọi biến thể nếu điều đó làm mất ý nghĩa định danh.
+For example, `"pro"`, `"PRO "`, and `"PLUS"` should have documented behavior. Do not automatically accept arbitrary variants if doing so erodes identifier semantics.
 
-### 7.2. Enum tồn tại không có nghĩa luôn còn được phép chọn
+### 7.2. An Existing Enum Does Not Mean It Is Always Selectable
 
-`ServiceTier.PRO` có thể chuyển đổi thành công nhưng hiện đã ngừng bán hoặc người dùng không đủ điều kiện. **Converter chỉ kiểm tra mã biểu diễn**; service phải đánh giá chính sách kinh doanh và quyền truy cập khi thực hiện đặt lịch.
+`ServiceTier.PRO` might convert cleanly yet currently be discontinued or unavailable to the user. **A converter only validates code representation**; the service must evaluate commercial policies and access permissions when executing the booking.
 
-## 8. Chuyển chuỗi thành value object của miền nghiệp vụ
+## 8. Converting Strings to Domain Value Objects
 
-Không phải mọi khái niệm đều nên dùng `String` hoặc enum. Một **value object** có thể biểu diễn mã khung giờ với bất biến rõ ràng và làm cho chữ ký service chính xác hơn.
+Not every concept should be a `String` or an enum. A **value object** can represent a time slot code with explicit invariants and make service signatures much clearer.
 
 ~~~java
 import java.util.Objects;
@@ -389,37 +389,37 @@ public final class SlotId {
 }
 ~~~
 
-Ví dụ sử dụng `UUID.fromString` để diễn giải mã. Nếu hệ thống yêu cầu đúng dạng UUID canonical theo quy tắc chặt chẽ, hãy bổ sung kiểm tra chuỗi đầu vào và kiểm thử đối với các dạng UUID rút gọn/không chuẩn tùy JDK.
+This example uses `UUID.fromString` to parse the identifier. If the system strictly requires canonical UUID formatting, add explicit input string checks and test shortened/non-standard UUID forms depending on JDK behavior.
 
-Value object này bảo đảm rằng code phía service làm việc với một **mã hợp dạng**; nó **không chứng minh** khung giờ đó tồn tại, chưa bị người khác đặt, hoặc thuộc quyền người dùng.
+This value object guarantees that service-layer code works with a **well-formed identifier**; it **does not prove** that the slot exists, has not been booked by someone else, or belongs to the user.
 
-### 8.1. Vì sao converter không nên truy vấn database?
+### 8.1. Why Shouldn't Converters Query the Database?
 
-Hãy tách hai việc:
+Separate the two concerns:
 
 ~~~text
-Chuỗi "550e8400-e29b-41d4-a716-446655440000"
-  -> SlotId.parse(...)               : chuyển đổi biểu diễn
-  -> BookingService.loadSlot(slotId)  : kiểm tra tồn tại/quyền/hiệu lực
+String "550e8400-e29b-41d4-a716-446655440000"
+  -> SlotId.parse(...)               : representation conversion
+  -> BookingService.loadSlot(slotId) : existence/permission/validity check
 ~~~
 
-Nếu converter tự query database, conversion của từng field có thể gây chi phí cao, side effect không rõ, exception tầng mạng và khó kiểm thử. Trong đa số trường hợp, converter nên **nhẹ, xác định, không phụ thuộc I/O**; để service xử lý lookup và policy.
+If a converter queries the database itself, per-field conversion becomes expensive, introduces hidden side effects, risks network exceptions, and makes testing harder. In most cases, converters should be **lightweight, deterministic, and I/O-free**, leaving lookups and policies to services.
 
-### 8.2. Các ví dụ value object khác
+### 8.2. Other Value Object Examples
 
-| Value object | Chuỗi HTTP | Validation miền thường cần |
+| Value object | HTTP string | Typical domain validation |
 | --- | --- | --- |
-| `SlotId` | UUID | Slot còn tồn tại và có thể đặt |
-| `OrderNumber` | Mã đơn | Đơn thuộc người dùng, còn được xử lý |
-| `Percentage` | `"12.5"` | Giá trị nằm trong phạm vi hợp lệ |
-| `Quantity` | `"3"` | Số lượng dương, không vượt giới hạn |
-| `CurrencyCode` | `"VND"` | Tiền tệ được hệ thống hỗ trợ |
+| `SlotId` | UUID | Slot exists and is bookable |
+| `OrderNumber` | Order code | Order belongs to user and is still processable |
+| `Percentage` | `"12.5"` | Value falls within valid range |
+| `Quantity` | `"3"` | Positive quantity, within limit |
+| `CurrencyCode` | `"VND"` | Currency supported by the system |
 
-Các kiểu trên nên có quy tắc tạo rõ ràng, so sánh giá trị nhất quán và định dạng xuất ngược về chuỗi theo hợp đồng.
+These types should have clear construction rules, consistent value equality, and a defined string serialization contract.
 
-## 9. Converter của Spring và tích hợp vào Spring Web Flow
+## 9. Spring Converters and Integrating with Spring Web Flow
 
-Trong hệ sinh thái Spring có nhiều cơ chế conversion/formatting. Một converter theo **Spring Core** có thể triển khai giao diện `org.springframework.core.convert.converter.Converter<S, T>`:
+The Spring ecosystem has multiple conversion/formatting mechanisms. A **Spring Core** converter can implement `org.springframework.core.convert.converter.Converter<S, T>`:
 
 ~~~java
 import org.springframework.core.convert.converter.Converter;
@@ -434,7 +434,7 @@ public final class StringToSlotIdConverter
 }
 ~~~
 
-Có thể thử converter độc lập bằng `DefaultConversionService` của Spring Core:
+You can test the converter standalone using Spring Core's `DefaultConversionService`:
 
 ~~~java
 import org.springframework.core.convert.support.DefaultConversionService;
@@ -447,26 +447,26 @@ SlotId slot = service.convert(
         SlotId.class);
 ~~~
 
-**Cảnh báo về tích hợp:** Spring Web Flow có hệ thống conversion/binding và điểm cấu hình riêng (bao gồm các thành phần liên quan `FlowBuilderServices`); một converter đăng ký cho **Spring MVC** hoặc một `ConversionService` Spring Core độc lập **không mặc nhiên được Web Flow sử dụng**.
+**Integration warning:** Spring Web Flow has its own conversion/binding subsystem and configuration hooks (including `FlowBuilderServices`-related components); a converter registered for **Spring MVC** or a standalone Spring Core `ConversionService` is **not automatically used by Web Flow**.
 
-Khi nối converter vào flow, cần:
+When wiring a converter into a flow, you must:
 
-1. Xác định **phiên bản Web Flow** và API conversion thực tế của phiên bản đó.
-2. Xem flow dùng conversion service nào để bind view-state.
-3. Đăng ký converter/adapter tương thích với hệ thống Spring Binding của Web Flow, hoặc cấu hình converter được flow tham chiếu theo khả năng phiên bản.
-4. Bảo đảm converter được dùng ở cả chiều cần thiết: **String → Domain** khi submit và **Domain → String** khi hiển thị/chọn lại.
-5. Viết integration test từ form thật, vì unit test converter Spring Core chưa chứng minh Web Flow đã nhận converter đó.
+1. Identify your **Web Flow version** and its actual conversion API.
+2. Check which conversion service the flow uses for view-state binding.
+3. Register a converter/adapter compatible with Web Flow's Spring Binding subsystem, or configure the converter referenced by the flow per your version's capabilities.
+4. Ensure conversion works in both required directions: **String → Domain** on submission and **Domain → String** when displaying/re-selecting.
+5. Write integration tests against a real form, because unit-testing a Spring Core converter does not prove Web Flow actually picked it up.
 
-Không nên sao chép cấu hình converter của Spring MVC sang Web Flow rồi kết luận mọi luồng đã sử dụng cùng cơ chế. Tài liệu và API chính xác phụ thuộc tổ hợp phiên bản Spring Web Flow, Spring MVC và Spring Boot.
+Do not copy a Spring MVC converter configuration into Web Flow and assume every path shares the same mechanism. Exact documentation and APIs depend on the combination of Spring Web Flow, Spring MVC, and Spring Boot versions.
 
-### 9.1. Cần một quy tắc chuyển đổi hai chiều
+### 9.1. Requiring a Bidirectional Conversion Rule
 
-Một form chọn slot phải có thể:
+A slot selection form must be able to:
 
-- Đọc `slotId` từ HTTP và tạo `SlotId`.
-- Render `SlotId` hiện có thành thuộc tính `value` của `<option>`.
+- Read `slotId` from HTTP and construct `SlotId`.
+- Render an existing `SlotId` into an `<option>` `value` attribute.
 
-Nếu chiều xuất chỉ dùng `toString()`, cần bảo đảm định dạng đó ổn định, không chứa thông tin nhạy cảm và khớp đúng với parser chiều vào.
+If output relies solely on `toString()`, ensure that format is stable, leaks no sensitive information, and matches the inbound parser exactly.
 
 **Round-trip invariant**:
 
@@ -474,53 +474,53 @@ Nếu chiều xuất chỉ dùng `toString()`, cần bảo đảm định dạng
 parse(format(value)) == value
 ~~~
 
-Áp dụng cho mã định danh, enum code và giá trị tiền theo một locale/hợp đồng xác định. Với giá trị hiển thị làm tròn (như 1,234.5 thay cho 1,234.567), không thể đòi hỏi round-trip chính xác tuyệt đối nếu đã cố ý giảm độ chính xác.
+This applies to identifiers, enum codes, and monetary values under a defined locale/contract. For rounded display values (like `1,234.5` instead of `1,234.567`), an exact round-trip cannot be expected if precision was intentionally discarded.
 
-## 10. Trình tự khi một field chuyển đổi thất bại
+## 10. Sequence When a Field Fails Conversion
 
-Tại `view-state chooseSlot`, người dùng nhập:
+At `view-state chooseSlot`, a user enters:
 
 ~~~text
-attendees = "ba"
+attendees = "three"
 deposit = "1.500,00"
-slotId = "không-phải-uuid"
+slotId = "not-a-uuid"
 ~~~
 
-Nếu converter số nguyên, tiền và SlotId yêu cầu dạng chuẩn, việc binding thất bại trước khi có đủ model hợp lệ để chuyển sang review. Ứng dụng nên:
+If the integer, money, and SlotId converters require canonical formats, binding fails before a valid model exists to advance to review. The application should:
 
-- Giữ người dùng tại `chooseSlot`.
-- Hiển thị thông báo gần đúng field: “Số người phải là số nguyên”.
-- Không âm thầm biến giá trị lỗi thành 0/null rồi cho đi tiếp.
-- Bảo toàn dữ liệu hợp lệ người dùng đã nhập theo cơ chế binding/view.
-- Không gọi service đặt lịch chỉ vì sự kiện `next` đã được gửi.
+- Keep the user on `chooseSlot`.
+- Display a message near the corresponding field: “Attendees must be a whole number.”
+- Never silently turn invalid values into 0/null and proceed.
+- Preserve valid user-entered data according to binding/view mechanics.
+- Never invoke the booking service merely because event `next` was submitted.
 
 ~~~mermaid
 flowchart TD
-    A["POST next tại chooseSlot"] --> B["Bind property được phép"]
-    B --> C{"Chuyển kiểu thành công?"}
-    C -->|"Không"| D["Binding error / message cho field"]
-    D --> E["Render lại chooseSlot"]
-    C -->|"Có"| F["Validation: range, required, format policy"]
-    F -->|"Không đạt"| E
-    F -->|"Đạt"| G["Transition next → review"]
+    A["POST next at chooseSlot"] --> B["Bind allowed properties"]
+    B --> C{"Type conversion succeeded?"}
+    C -->|"No"| D["Binding error / field message"]
+    D --> E["Re-render chooseSlot"]
+    C -->|"Yes"| F["Validation: range, required, format policy"]
+    F -->|"Failed"| E
+    F -->|"Passed"| G["Transition next → review"]
 ~~~
 
-### 10.1. Phân biệt lỗi chuyển kiểu và lỗi validator
+### 10.1. Distinguishing Type Conversion Errors from Validator Errors
 
-| Request | Conversion | Validation | Phản hồi |
+| Request | Conversion | Validation | Feedback |
 | --- | --- | --- | --- |
-| `attendees=abc` | Thất bại | Chưa có số để validate | “Nhập số nguyên hợp lệ” |
-| `attendees=0` | Thành công | Không đạt tối thiểu 1 | “Số người phải từ 1 đến 8” |
-| `tier=NOPE` | Không nhận diện code | Không có enum hợp lệ | “Gói dịch vụ không hợp lệ” |
-| `tier=PRO` | Thành công | Có thể không đạt chính sách sản phẩm | “Gói này chưa áp dụng cho tài khoản” |
-| `slotId=bad` | Không phân tích được mã | Chưa đủ ID để lookup | “Mã khung giờ không hợp lệ” |
-| UUID hợp dạng nhưng không tồn tại | Thành công | Service lookup thất bại theo nghiệp vụ | “Khung giờ không còn khả dụng” |
+| `attendees=abc` | Failed | No number to validate | “Enter a valid whole number” |
+| `attendees=0` | Succeeded | Fails minimum of 1 | “Attendees must be between 1 and 8” |
+| `tier=NOPE` | Code unrecognized | No valid enum | “Invalid service tier” |
+| `tier=PRO` | Succeeded | May fail product eligibility policy | “This tier is not available for your account” |
+| `slotId=bad` | Could not parse code | No valid ID for lookup | “Invalid time slot identifier” |
+| Well-formed UUID that does not exist | Succeeded | Business service lookup fails | “Time slot is no longer available” |
 
-Khi converter đã báo lỗi, validator nên tránh phát thêm lỗi ràng buộc giả cho cùng field nếu chưa có dữ liệu chuyển đổi thành công.
+When a converter has already reported an error, the validator should avoid emitting redundant constraint errors for the same field if no converted value is present.
 
-## 11. MessageContext và mã lỗi có thể dịch
+## 11. MessageContext and Translatable Error Codes
 
-Spring Web Flow tích hợp thông báo với `MessageContext`. Validator hoặc action có thể tạo message gắn field:
+Spring Web Flow integrates messages via `MessageContext`. A validator or action can add field-bound messages:
 
 ~~~java
 import org.springframework.binding.message.MessageBuilder;
@@ -535,15 +535,15 @@ public void validateChooseSlot(
                         .error()
                         .source("attendees")
                         .code("booking.attendees.range")
-                        .defaultText("Số người phải từ 1 đến 8.")
+                        .defaultText("Attendees must be between 1 and 8.")
                         .build());
     }
 }
 ~~~
 
-Method này minh họa **validation sau khi conversion thành công**; nó không thay thế lỗi binding khi chuỗi không parse được. Validator class/điểm đăng ký theo convention của Web Flow cần được cấu hình phù hợp.
+This method illustrates **validation after successful conversion**; it does not replace binding errors when a string fails to parse. The validator class and registration point must be configured according to Web Flow's conventions.
 
-Trong resource bundle:
+In resource bundles:
 
 ~~~properties
 # messages_vi.properties
@@ -565,37 +565,37 @@ booking.slot.invalid=The time slot identifier is invalid.
 booking.slot.unavailable=The selected time slot is no longer available.
 ~~~
 
-**Lưu ý:** Mã lỗi do framework sinh ra cho binding/conversion có thể khác mã ứng dụng tự đặt. Để hiển thị bản dịch chính xác, cần kiểm tra cơ chế resolve message code của phiên bản Web Flow và cách view truy cập binding errors. Không giả định mọi lỗi tự chuyển thành `booking.attendees.type`.
+**Note:** Error codes generated by the framework for binding/conversion may differ from application-defined codes. To display localized translations accurately, check your Web Flow version's message code resolution mechanism and how views access binding errors. Do not assume every error automatically maps to `booking.attendees.type`.
 
-## 12. Xử lý theo locale ở giao diện nhiều ngôn ngữ
+## 12. Handling Locale in Multilingual Interfaces
 
-Một ứng dụng có giao diện tiếng Việt và tiếng Anh thường cần phân biệt:
+An application with both Vietnamese and English interfaces typically needs to examine:
 
-| Vấn đề | Nội dung cần kiểm tra |
+| Aspect | What to verify |
 | --- | --- |
-| Định dạng input | Người dùng nhập số theo `vi-VN` hay `en-US`? |
-| Định dạng output | Render giá tiền với dấu nhóm và dấu thập phân nào? |
-| Validation text | Có bản dịch lỗi conversion và validation cho cả hai locale không? |
-| Chuyển locale giữa flow | Giá trị đã bind có giữ nguyên ý nghĩa không? |
-| Sao chép dữ liệu sang form | Giá trị cũ có được format đúng trước khi gửi lại không? |
+| Input format | Does the user enter numbers in `vi-VN` or `en-US`? |
+| Output format | Which grouping and decimal separators render prices? |
+| Validation text | Are conversion and validation translations provided for both locales? |
+| Mid-flow locale switch | Do already-bound values retain their meaning? |
+| Repopulating forms | Are previous values formatted properly before being re-submitted? |
 
-Ví dụ, nếu người dùng nhập số tiền `1.234,50` tại locale tiếng Việt, server phải parse theo quy tắc đã công bố. Khi chuyển giao diện sang tiếng Anh, giá trị **BigDecimal** phải giữ nguyên về mặt số học và có thể hiển thị là `1,234.50`.
+For example, if a user enters `1.234,50` under the Vietnamese locale, the server must parse according to the published rules. When switching the interface to English, the **`BigDecimal`** value must stay numerically identical and can render as `1,234.50`.
 
-Nên lưu **giá trị đã chuẩn hóa** trong model/flowScope, không lưu chuỗi hiển thị rồi liên tục parse lại theo locale mới. Nếu sản phẩm cần giữ chính xác văn bản người dùng gõ khi có lỗi, view/binding layer có thể giữ **raw input** riêng cho lần render thông báo.
+Store **normalized values** in the model/`flowScope`, rather than storing display strings and repeatedly re-parsing them under changing locales. If the product needs to preserve the exact text the user typed when an error occurs, the view/binding layer can retain the **raw input** separately for error rendering.
 
-## 13. Hành trình nhiều bước: lỗi ở đâu thì quay về đâu?
+## 13. Multi-Step Journeys: Where Does Each Error Return?
 
-Giả sử người dùng đã qua `chooseSlot` và đang tại `review`. Khi nhấn `confirm`, service phát hiện slot vừa bị đặt:
+Suppose the user passed `chooseSlot` and is on `review`. Upon clicking `confirm`, the service discovers the slot was just taken:
 
 ~~~mermaid
 flowchart LR
-    A["chooseSlot"] -->|"next + bind hợp lệ"| B["review"]
+    A["chooseSlot"] -->|"next + valid bind"| B["review"]
     B -->|"confirm"| C["reserve action"]
     C -->|"booked"| D(("completed"))
     C -->|"slotUnavailable"| A
 ~~~
 
-Trường hợp này **không phải lỗi conversion**: `SlotId` vẫn hợp dạng, nhưng tài nguyên đã thay đổi. Action có thể đưa flow quay lại `chooseSlot` với message nghiệp vụ.
+This case is **not a conversion error**: `SlotId` is still well-formed, but the underlying resource state changed. The action can transition the flow back to `chooseSlot` with a business message.
 
 ~~~java
 public Event reserve(RequestContext context) {
@@ -611,7 +611,7 @@ public Event reserve(RequestContext context) {
                         .error()
                         .source("slotId")
                         .code("booking.slot.unavailable")
-                        .defaultText("Khung giờ không còn trống.")
+                        .defaultText("The selected time slot is no longer available.")
                         .build());
         return new Event(this, "slotUnavailable");
     }
@@ -619,50 +619,50 @@ public Event reserve(RequestContext context) {
 }
 ~~~
 
-Đoạn Java mô tả ý tưởng; `BookingResult` và `bookingService` là các kiểu ứng dụng tự định nghĩa, và code cần import `Event`, `RequestContext`, `MessageBuilder` phù hợp khi triển khai. **Exception ngoài dự kiến không tự biến thành event `slotUnavailable`**.
+This Java snippet illustrates the concept; `BookingResult` and `bookingService` are application-defined types, and real code must import `Event`, `RequestContext`, and `MessageBuilder` appropriately. **Unexpected exceptions do not automatically turn into a `slotUnavailable` event**.
 
-### 13.1. Không nhầm event với dữ liệu form
+### 13.1. Do Not Confuse Events with Form Data
 
-`_eventId=next` hoặc `_eventId=confirm` báo **ý định chuyển bước**. Giá trị `attendees=3`, `tier=PRO` là **dữ liệu**. Converter không quyết định flow đến state nào; nó tạo kiểu dữ liệu để validation và transition xử lý.
+`_eventId=next` or `_eventId=confirm` expresses **navigation intent**. Values like `attendees=3` and `tier=PRO` are **data**. A converter does not choose which state the flow moves to; it produces typed data for validation and transitions to evaluate.
 
-### 13.2. Back với bind=false
+### 13.2. Going Back with `bind="false"`
 
-Ở view-state nhập số, event `back` có thể dùng `bind="false"` để quay về mà không bị validation chặn. Tuy nhiên giá trị mới người dùng đang gõ có thể bị bỏ qua nếu chưa bind. Cần kiểm thử và quyết định rõ cách giữ bản nháp khi quay lại.
+On a numeric input view-state, the `back` event can use `bind="false"` so validation does not block returning to the previous step. However, newly typed values may be discarded if not bound. Test and decide explicitly how drafts should be preserved when navigating back.
 
-## 14. Những rủi ro khi đưa entity nghiệp vụ vào flowScope
+## 14. Risks of Storing Business Entities in flowScope
 
-Sau khi chuỗi slot ID được chuyển thành `SlotId`, có thể có cám dỗ chuyển tiếp thành entity JPA rồi cất cả entity trong `flowScope`. Cách này tạo rủi ro:
+Once a slot ID string has been converted to `SlotId`, it can be tempting to resolve it into a JPA entity and store the entire entity in `flowScope`. That introduces risks:
 
-- Entity có thể gắn với persistence context đã đóng.
-- Serialization/snapshot của flow execution có thể không phù hợp.
-- Dữ liệu có thể trở nên lỗi thời qua thời gian người dùng nhập form.
-- Nhiều tab có thể cập nhật cùng một bản ghi và tạo race condition.
-- Kích thước flow execution/snapshot lớn không cần thiết.
+- The entity may be attached to a closed persistence context.
+- Flow execution serialization/snapshots may be incompatible.
+- Data can become stale while the user spends time filling out the form.
+- Multiple tabs can update the same record and cause race conditions.
+- Flow execution/snapshot payloads grow unnecessarily large.
 
-Thường nên lưu **ID và DTO nhỏ gọn**, rồi service lookup mới trong transaction cần thiết. Đặc biệt với đặt chỗ, giá, tồn kho, quyền truy cập và trạng thái thanh toán phải được kiểm tra lại khi commit.
+Usually it is better to store **IDs and compact DTOs**, letting the service perform a fresh lookup inside the required transaction. Especially for bookings, pricing, inventory, permissions, and payment status must all be re-verified at commit time.
 
-**Converter không được biến một ID hợp dạng thành bằng chứng người dùng sở hữu hoặc có quyền sử dụng đối tượng đó.**
+**A converter must never turn a syntactically valid ID into proof that the user owns or is authorized to use that resource.**
 
-## 15. Chuyển đổi có thể đảo ngược và kiểm thử round-trip
+## 15. Reversible Conversions and Round-Trip Testing
 
-Một converter chỉ được test theo chiều `String → Type` là chưa đủ cho form có nút Back/Edit. Giao diện có thể cần hiển thị lại giá trị typed trong model.
+Testing a converter only in the `String → Type` direction is insufficient for forms with Back/Edit buttons. The UI may need to render typed model values back out.
 
-| Loại | Input từ form | Model | Output trở lại form |
+| Type | Form input | Model | Output back to form |
 | --- | --- | --- | --- |
-| Số nguyên | `"3"` | `Integer(3)` | `"3"` |
-| Tiền chuẩn | `"1234.50"` | `BigDecimal("1234.50")` | `"1234.50"` hoặc chuỗi locale tương ứng |
+| Integer | `"3"` | `Integer(3)` | `"3"` |
+| Canonical money | `"1234.50"` | `BigDecimal("1234.50")` | `"1234.50"` or corresponding locale string |
 | Enum code | `"BSC"` | `ServiceTier.BASIC` | `"BSC"` |
-| Slot ID | UUID string | `SlotId` | UUID string canonical |
+| Slot ID | UUID string | `SlotId` | Canonical UUID string |
 
-Khi thiết kế các converter/formatter, cần kiểm tra:
+When designing converters/formatters, verify:
 
 ~~~text
 parse(format(value)) = value
 ~~~
 
-Đây là bất biến hữu ích khi format không làm mất thông tin. Với giá trị hiển thị làm tròn, cần quy định rõ cách làm tròn và độ chính xác.
+This is a useful invariant whenever formatting does not lose information. For rounded display values, specify rounding rules and precision explicitly.
 
-### 15.1. Test parser/formatter thuần Java
+### 15.1. Pure Java Parser/Formatter Tests
 
 ~~~text
 parseCanonicalMoney("1234.50") -> BigDecimal 1234.50
@@ -677,30 +677,30 @@ SlotId.parse(validUuid) -> SlotId
 SlotId.parse("abc") -> ERROR
 ~~~
 
-Đừng chỉ test happy path. Đầu vào null, rỗng, dấu âm, ký tự lạ, số vượt biên, Unicode whitespace, mã enum sai kiểu chữ và locale không khớp rất dễ bộc lộ lỗi.
+Do not test only the happy path. Nulls, empty strings, negative signs, unexpected characters, out-of-range numbers, Unicode whitespace, wrong enum casing, and mismatched locales quickly expose bugs.
 
-## 16. Kiểm thử binding thực trong Web Flow
+## 16. Testing Real Binding in Web Flow
 
-Unit test converter thuần Java xác minh thuật toán chuyển kiểu; nó **không chứng minh** Web Flow đã sử dụng converter trong view-state.
+Pure Java converter unit tests verify conversion logic; they **do not prove** Web Flow uses the converter in a view-state.
 
-Một bộ kiểm thử nên gồm:
+A test suite should cover:
 
-| Cấp kiểm thử | Tình huống | Kết quả mong đợi |
+| Test level | Scenario | Expected outcome |
 | --- | --- | --- |
-| Unit | `attendees="abc"` | Converter báo lỗi, không tạo số giả |
-| Unit | `attendees="0"` | Chuyển kiểu thành công, validator từ chối |
-| Unit | `tier="BSC"` | Map đúng enum BASIC |
-| Unit | `tier="UNKNOWN"` | Không chọn gói mặc định |
-| Unit | `slotId` sai định dạng | Không tạo SlotId |
-| Flow | Submit `next` với số hợp lệ | State chuyển sang review |
-| Flow | Submit `next` với lỗi conversion | Giữ chooseSlot, có lỗi field |
-| Flow | Back/Edit giữa các bước | Giá trị typed được render lại đúng |
-| MVC integration | Input theo locale VI/EN | Parse/format khớp quy tắc |
-| Business integration | Slot ID hợp dạng nhưng đã bị chiếm | Service từ chối, không ghi trùng |
-| Security | Client tự gửi property nội bộ | Không được bind/không vượt kiểm tra quyền |
-| Session/history | Gửi form từ snapshot cũ | Xử lý dựa trên execution hợp lệ và xác minh lại nghiệp vụ |
+| Unit | `attendees="abc"` | Converter errors, does not manufacture a dummy number |
+| Unit | `attendees="0"` | Type conversion succeeds, validator rejects |
+| Unit | `tier="BSC"` | Maps accurately to enum `BASIC` |
+| Unit | `tier="UNKNOWN"` | Does not select a default tier |
+| Unit | Malformed `slotId` | Does not construct `SlotId` |
+| Flow | Submit `next` with valid numbers | State transitions to `review` |
+| Flow | Submit `next` with conversion error | Remains on `chooseSlot`, field error present |
+| Flow | Back/Edit across steps | Typed values re-render properly |
+| MVC integration | Input in VI/EN locales | Parse/format matches conventions |
+| Business integration | Well-formed Slot ID already taken | Service rejects, no duplicate write |
+| Security | Client submits internal property | Not bound / cannot bypass authorization |
+| Session/history | Submit form from stale snapshot | Handled via valid execution and business re-verification |
 
-### 16.1. Pseudocode kiểm thử flow
+### 16.1. Flow Test Pseudocode
 
 ~~~text
 flow = startFlow("booking")
@@ -725,91 +725,91 @@ assertModelType("booking.attendees", Integer)
 assertModelType("booking.slotId", SlotId)
 ~~~
 
-Đoạn trên là **mã giả mô tả kịch bản**, không phải test API Java chạy nguyên văn. Test thực tế cần sử dụng cơ sở hạ tầng của phiên bản Web Flow và converter/formatter đã đăng ký.
+The snippet above is **scenario pseudocode**, not a runnable Java test API verbatim. Real tests must use your Web Flow version's test infrastructure and registered converters/formatters.
 
-### 16.2. Kiểm thử thay đổi locale giữa chừng
+### 16.2. Testing Mid-Flow Locale Changes
 
-Một kịch bản quan trọng:
+An important scenario:
 
-1. Người dùng ở locale `vi-VN` nhập số tiền theo định dạng được hỗ trợ.
-2. Web Flow bind thành `BigDecimal` và đi tới review.
-3. Người dùng chuyển sang `en-US` hoặc mở lại form.
-4. View format cùng giá trị theo locale mới.
-5. Submit lại mà không thay đổi giá trị số học.
+1. A user in `vi-VN` enters a monetary amount in the supported format.
+2. Web Flow binds it to `BigDecimal` and advances to review.
+3. The user switches to `en-US` or re-opens the form.
+4. The view formats the same value under the new locale.
+5. The user submits again without altering the numeric value.
 
-Nếu bước 4 tạo chuỗi mà bước 5 không thể parse, cần kiểm tra **sự không tương thích giữa formatter chiều hiển thị và parser chiều vào**.
+If step 4 produces a string that step 5 fails to parse, investigate the **mismatch between the display formatter and inbound parser**.
 
-## 17. Lỗi thiết kế thường gặp và cách tránh
+## 17. Common Design Pitfalls and How to Avoid Them
 
-**Gộp converter và validator.** Converter chỉ nên chuyển biểu diễn một cách nhất quán. Ràng buộc “số người không vượt 8” nên nằm ở validation hoặc service theo yêu cầu.
+**Merging converter and validator.** A converter should only transform representations consistently. Constraints like “attendees must not exceed 8” belong in validation or the service as required.
 
-**Bắt mọi exception rồi chọn default.** Mã enum lạ hoặc số lỗi không nên biến thành gói mặc định. Người dùng có thể vô tình đặt dịch vụ khác mong muốn.
+**Catching every exception and picking a default.** Unknown enum codes or invalid numbers must never fall back to a default tier. Users could accidentally book a different service than intended.
 
-**Dùng double cho tiền.** Chuyển chuỗi tiền trực tiếp sang số thực nhị phân có thể tạo sai số; sử dụng `BigDecimal` với quy tắc scale/rounding rõ ràng.
+**Using double for money.** Parsing monetary strings directly into binary floating-point numbers introduces rounding errors; use `BigDecimal` with explicit scale and rounding rules.
 
-**Không cố định locale.** `1,234` có thể được hiểu khác nhau ở các vùng. Chỉ parse khi biết hợp đồng định dạng.
+**Not fixing the locale.** `1,234` can mean different things across regions. Only parse when the format contract is known.
 
-**Cho converter query database.** Điều này làm binding tốn tài nguyên, gây lỗi mạng và làm sai ranh giới trách nhiệm. Chỉ chuyển từ chuỗi thành ID/value object; service chịu trách nhiệm tra cứu.
+**Letting converters query the database.** This makes binding expensive, introduces network failures, and blurs responsibilities. Convert only from string to ID/value object; let services handle lookups.
 
-**Tin rằng enum hợp lệ là được phép mua.** Giá, quyền, hạn mức và trạng thái gói phải được service kiểm tra lại tại thời điểm ghi.
+**Assuming a valid enum means permission to purchase.** Price, permissions, quotas, and tier availability must be re-checked by the service at write time.
 
-**Đăng ký converter ở MVC rồi không test Web Flow.** Hai hệ thống có thể dùng conversion service khác nhau; phải xác minh cấu hình binding của Web Flow bằng integration test.
+**Registering a converter in MVC without testing Web Flow.** The two subsystems can use separate conversion services; verify Web Flow's binding configuration with integration tests.
 
-**Không hỗ trợ format ngược.** Sau Back/Edit, model typed không thể hiển thị đúng trong form hoặc tạo mã khác so với lúc submit.
+**Omitting reverse formatting.** After Back/Edit, typed models fail to render properly in the form or produce codes different from submission.
 
-**Lưu nguyên chuỗi giao diện trong flowScope.** Chuỗi có dấu phân cách theo locale dễ thành dữ liệu lỗi thời khi locale thay đổi. Nên lưu giá trị typed/chuẩn hóa.
+**Storing raw UI strings in flowScope.** Locale-formatted strings become stale data if the locale changes. Store typed/canonical values instead.
 
-**Dùng bản nháp đã convert như nguồn dữ liệu bền vững.** Snapshot cũ không chứng minh slot còn trống. Service phải xác minh điều kiện hiện hành, transaction và idempotency.
+**Treating a converted draft as durable truth.** An old snapshot does not prove a slot is still open. Services must verify current conditions, transactions, and idempotency.
 
-## 18. Bài thực hành: thiết kế converter cho flow đặt vé
+## 18. Hands-On Exercise: Designing Converters for a Ticket Booking Flow
 
-Xây dựng flow `ticketBooking` gồm các bước `chooseType → chooseQuantity → review → pay → completed`, có nút Back/Edit và đường lỗi khi hết vé.
+Build a `ticketBooking` flow with steps `chooseType → chooseQuantity → review → pay → completed`, including Back/Edit navigation and an error path when tickets sell out.
 
-**Yêu cầu nghiệp vụ:**
+**Business requirements:**
 
-- Form chọn loại vé có mã `STD`, `VIP` và `STU`.
-- Số lượng vé là số nguyên từ 1 đến 6.
-- Tiền đặt cọc nhập theo hợp đồng định dạng được công bố cho locale hiện tại.
-- Mã suất chiếu là UUID, nhưng suất chiếu có thể đã hết vé vào lúc thanh toán.
-- Người dùng có thể sửa form từ trang review.
+- The ticket type selection form uses codes `STD`, `VIP`, and `STU`.
+- Ticket quantity is an integer from 1 to 6.
+- Deposit amount follows the published formatting contract for the current locale.
+- Showtime ID is a UUID, though the showtime may sell out by checkout time.
+- Users can edit the form from the review page.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Định nghĩa `TicketType` enum có mã công khai không phụ thuộc vào tên hằng Java.
-2. Tạo `ShowId` value object parse từ chuỗi UUID.
-3. Chọn `BigDecimal` cho tiền và công bố rõ cách nhập ở `vi-VN` và `en-US`.
-4. Thiết kế `TicketDraft` với các property typed; khai báo `<binder>` cho từng view-state.
-5. Viết converter, formatter và validation theo đúng trách nhiệm; không truy cập database trong converter.
-6. Vẽ sơ đồ Web Flow cho lỗi conversion, lỗi range và kết quả nghiệp vụ `soldOut`.
-7. Viết test parse/format round-trip và test binding trong flow.
-8. Đảm bảo service kiểm tra lại giá, quyền, số vé và idempotency trước khi commit.
+1. Define a `TicketType` enum with public codes decoupled from Java constant names.
+2. Create a `ShowId` value object parsed from a UUID string.
+3. Use `BigDecimal` for money and clearly document input formats in `vi-VN` and `en-US`.
+4. Design `TicketDraft` with typed properties; declare `<binder>` for each view-state.
+5. Implement converters, formatters, and validation following proper responsibilities; do not access the database in converters.
+6. Diagram the Web Flow paths for conversion errors, range errors, and the `soldOut` business outcome.
+7. Write parse/format round-trip tests and flow binding tests.
+8. Ensure the service re-checks pricing, permissions, ticket count, and idempotency before committing.
 
-**Các test case bắt buộc:**
+**Required test cases:**
 
-| Đầu vào | Kết quả cần có |
+| Input | Expected result |
 | --- | --- |
-| `quantity=3` | Được convert và qua validation |
-| `quantity=3.5` | Lỗi chuyển đổi, vẫn ở form |
-| `quantity=0` | Chuyển được thành số nhưng validation từ chối |
-| `ticketType=NOPE` | Lỗi mã enum, không chọn loại mặc định |
-| `deposit=1.500,25` ở locale VI | Chỉ chấp nhận nếu formatter VI đã được cấu hình đúng |
-| `showId` sai UUID | Lỗi conversion, không gọi service đặt vé |
-| `showId` hợp dạng nhưng hết vé | Service trả outcome `soldOut`, flow đưa người dùng chọn lại |
+| `quantity=3` | Converts and passes validation |
+| `quantity=3.5` | Conversion error, stays on form |
+| `quantity=0` | Converts to number, rejected by validation |
+| `ticketType=NOPE` | Enum code error, no default type selected |
+| `deposit=1.500,25` in VI locale | Accepted only if VI formatter is properly configured |
+| `showId` invalid UUID | Conversion error, booking service not called |
+| `showId` well-formed but sold out | Service returns `soldOut` outcome, flow sends user back to re-select |
 
-Một thiết kế đạt yêu cầu cho phép xem lại và sửa giá trị đã nhập mà không mất ý nghĩa dữ liệu, giữ lỗi chuyển đổi tại field, và chỉ xác nhận thành công khi service đã kiểm tra/ghi nghiệp vụ an toàn.
+A sound design allows reviewing and editing entered values without losing data meaning, keeps conversion errors attached to fields, and confirms success only after the service safely validates and commits business state.
 
-## 19. Tổng kết và câu hỏi ôn tập
+## 19. Summary and Review Questions
 
-Trong Spring Web Flow, **binding** gắn tham số form vào model, **conversion** biến chuỗi thành kiểu Java, **formatting** quản lý dạng nhập/hiển thị, **validation** kiểm tra giá trị đã chuyển đổi và **service** kiểm tra điều kiện nghiệp vụ tại thời điểm thực hiện. Số nguyên, `BigDecimal`, enum có mã công khai và value object đều có vai trò riêng khi xử lý dữ liệu nhiều bước.
+In Spring Web Flow, **binding** maps form parameters onto a model, **conversion** turns strings into Java types, **formatting** governs input/display representations, **validation** verifies converted values, and **services** enforce business rules at execution time. Integers, `BigDecimal`, enums with public codes, and value objects each play a distinct role in multi-step data handling.
 
-Flow sử dụng `view-state`, `event` và `transition` để giữ người dùng ở màn hình có lỗi hoặc đi tiếp khi hợp lệ. Hệ thống conversion của Web Flow phải được cấu hình thực tế và kiểm thử qua HTTP form; đăng ký một converter trong Spring Core/MVC chưa chứng minh nó đang được sử dụng ở Web Flow.
+Flows use `view-state`, `event`, and `transition` to hold users on screens with errors or advance them when valid. Web Flow's conversion infrastructure must be configured directly and verified through HTTP form tests; registering a converter in Spring Core/MVC does not prove Web Flow is using it.
 
-**Câu hỏi tự kiểm tra:**
+**Self-check questions:**
 
-1. Vì sao `"0"` có thể chuyển thành Integer thành công nhưng vẫn bị từ chối?
-2. Nếu chuỗi `"1.234,50"` được nhập ở tiếng Việt, cần những thông tin nào để parse an toàn?
-3. Khác biệt giữa `ServiceTier.valueOf(...)` và `ServiceTier.fromCode(...)` là gì?
-4. Vì sao `SlotId` hợp dạng chưa đủ để xác nhận quyền đặt một khung giờ?
-5. Converter Spring Core đã chạy unit test thành công thì có thể khẳng định form Web Flow bind đúng chưa?
-6. Lỗi `attendees=abc` và kết quả slot hết chỗ khác nhau ở tầng xử lý và event như thế nào?
-7. Vì sao form nhiều bước phải kiểm thử cả chiều parse lẫn chiều format sau Back/Edit?
+1. Why can `"0"` convert to an Integer successfully yet still be rejected?
+2. If `"1.234,50"` is entered in Vietnamese, what information is needed to parse it safely?
+3. What is the difference between `ServiceTier.valueOf(...)` and `ServiceTier.fromCode(...)`?
+4. Why is a well-formed `SlotId` insufficient to confirm permission to book a time slot?
+5. If a Spring Core converter passes its unit tests, does that guarantee Web Flow forms bind it properly?
+6. How do an `attendees=abc` error and an unavailable-slot result differ in processing layer and event handling?
+7. Why must multi-step forms test both parsing and formatting after Back/Edit?

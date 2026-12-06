@@ -1,53 +1,53 @@
-# Khóa tự nhiên với `@NaturalId` và truy vấn theo khóa nghiệp vụ trong Hibernate
+# Natural Keys with `@NaturalId` and Querying by Business Key in Hibernate
 
-## 1. Khóa tự nhiên là gì?
+## 1. What Is a Natural Key?
 
-Trong ứng dụng lưu trữ dữ liệu quan hệ, **khóa tự nhiên** (*natural key* hay *natural identifier*) là một hoặc nhiều thuộc tính mang ý nghĩa nghiệp vụ và dùng để nhận diện duy nhất một bản ghi trong phạm vi xác định. Ví dụ: mã sản phẩm `sku`, mã ISO của một quốc gia, hoặc cặp `tenantId` và `externalCode` của đối tượng được đồng bộ từ hệ thống khác.
+In relational data applications, a **natural key** (or *natural identifier*) is one or more attributes that carry business meaning and uniquely identify a record within a defined scope. Examples include a product `sku`, a country's ISO code, or the pair `tenantId` and `externalCode` for an object synchronized from another system.
 
-Khóa tự nhiên khác với **khóa chính** (*primary key*) thường dùng trong ORM. Khóa chính là định danh bền vững của dòng dữ liệu; nó có thể là số được database sinh ra và không mang ý nghĩa nghiệp vụ.
+A natural key differs from a **primary key** commonly used in ORM. The primary key is the durable identifier of a database row; it can be a database-generated number with no business meaning.
 
-Giả sử bảng sản phẩm:
+Suppose we have a product table:
 
 | id | sku | title |
 |---:|---|---|
-| 101 | SKU-001 | Bàn phím cơ |
-| 102 | SKU-002 | Chuột không dây |
-| 103 | SKU-003 | Màn hình 27 inch |
+| 101 | SKU-001 | Mechanical Keyboard |
+| 102 | SKU-002 | Wireless Mouse |
+| 103 | SKU-003 | 27-inch Monitor |
 
-Ở đây:
+Here:
 
-- `id` là khóa chính mà Hibernate dùng để định danh entity trong persistence context.
-- `sku` là khóa nghiệp vụ để bộ phận kho vận, người dùng hoặc API tìm sản phẩm.
-- `title` là thuộc tính mô tả; không đủ ổn định hoặc duy nhất để nhận diện sản phẩm.
+- `id` is the primary key Hibernate uses to identify the entity in the persistence context.
+- `sku` is the business key used by warehouse staff, users, or APIs to locate a product.
+- `title` is a descriptive attribute; neither stable nor unique enough to identify a product.
 
-Hibernate cung cấp annotation **`org.hibernate.annotations.NaturalId`** để khai báo rằng một thuộc tính (hoặc nhóm thuộc tính) tạo thành định danh tự nhiên của entity. Khai báo này cho phép sử dụng API truy vấn theo khóa tự nhiên như `Session.bySimpleNaturalId(...)` và `Session.byNaturalId(...)`; đồng thời Hibernate có cơ chế quản lý ánh xạ từ natural ID sang primary key, và có thể cache ánh xạ đó nếu được cấu hình phù hợp.
+Hibernate provides **`org.hibernate.annotations.NaturalId`** to declare that a property (or group of properties) forms an entity's natural identifier. This declaration enables natural-key lookup APIs such as `Session.bySimpleNaturalId(...)` and `Session.byNaturalId(...)`; additionally, Hibernate manages mappings from natural ID to primary key and can cache that mapping if configured appropriately.
 
 ```mermaid
 flowchart LR
-    A["Yêu cầu: tìm SKU-001"]
+    A["Request: find SKU-001"]
     B["Natural ID: sku=SKU-001"]
     C["Primary key: id=101"]
-    D["Entity Product #101"]
+    D["Product Entity #101"]
 
     A --> B
     B --> C
     C --> D
 ```
 
-**Quy tắc quan trọng:** `@NaturalId` bổ sung một cách nhận diện entity theo nghiệp vụ; nó **không thay thế `@Id`** và không biến giá trị SKU thành tham số hợp lệ cho `EntityManager.find(Product.class, ...)` nếu khóa chính của entity là `Long id`.
+**Important rule:** `@NaturalId` adds a business-level way to identify entities; it **does not replace `@Id`** and does not make a SKU value a valid argument for `EntityManager.find(Product.class, ...)` when the entity's primary key is `Long id`.
 
-## 2. Phân biệt `@Id`, `@NaturalId` và ràng buộc `UNIQUE`
+## 2. Distinguishing `@Id`, `@NaturalId`, and `UNIQUE` Constraints
 
-| Khái niệm | Vai trò chính | Thuộc chuẩn Jakarta Persistence? | Hành vi với Hibernate |
+| Concept | Primary Role | Standard Jakarta Persistence? | Behavior with Hibernate |
 |---|---|---|---|
-| `@Id` | Khai báo khóa chính của entity. | Có | Dùng cho `EntityManager.find`, `Session.get`/`find` và identity map. |
-| `@GeneratedValue` | Mô tả cách sinh giá trị khóa chính. | Có | Có thể dùng identity/sequence và các chiến lược khác. |
-| `@NaturalId` | Đánh dấu thuộc tính thuộc khóa tự nhiên. | **Không**; là extension của Hibernate. | Kích hoạt API nạp entity theo natural ID và xử lý ánh xạ natural ID. |
-| `@Column(unique = true)` | Gợi ý ràng buộc unique cho một cột khi sinh schema. | Có | Không tự cung cấp API `byNaturalId`. |
-| `@Table(uniqueConstraints = ...)` | Khai báo ràng buộc unique ở cấp bảng, phù hợp cả khóa ghép. | Có | Không tự cung cấp API `byNaturalId`. |
-| `UNIQUE` trong database | Cưỡng chế tính duy nhất khi ghi dữ liệu. | Thuộc cơ sở dữ liệu | Là lớp bảo vệ cuối cùng trước nhiều transaction hoặc writer cạnh tranh. |
+| `@Id` | Declares the entity's primary key. | Yes | Used by `EntityManager.find`, `Session.get`/`find`, and the identity map. |
+| `@GeneratedValue` | Describes how the primary key value is generated. | Yes | Supports identity, sequence, and other strategies. |
+| `@NaturalId` | Marks an attribute belonging to the natural key. | **No**; a Hibernate extension. | Enables natural-ID loading APIs and natural-ID mapping resolution. |
+| `@Column(unique = true)` | Hints a unique constraint for a single column during schema generation. | Yes | Does not provide the `byNaturalId` API by itself. |
+| `@Table(uniqueConstraints = ...)` | Declares table-level unique constraints, including composite ones. | Yes | Does not provide the `byNaturalId` API by itself. |
+| Database `UNIQUE` | Enforces uniqueness when writing data. | Belongs to the database | Final line of defense against concurrent transactions or multiple writers. |
 
-Ví dụ một entity có `@Id` và `@NaturalId` cùng tồn tại:
+Example of an entity where `@Id` and `@NaturalId` coexist:
 
 ```java
 @Entity
@@ -65,49 +65,49 @@ public class Product {
 }
 ```
 
-Một dòng vẫn được Hibernate nhận diện nội bộ chủ yếu bằng `id`. Nhưng ứng dụng có thể tìm theo `sku` mà không cần biết `id` trước.
+A row is still identified internally by Hibernate primarily through `id`. Yet the application can look up by `sku` without knowing `id` upfront.
 
-**Không nên dựa hoàn toàn vào annotation để bảo đảm uniqueness trong production.** Khi Hibernate tự sinh DDL, `@NaturalId` có thể đóng góp ràng buộc unique; tuy nhiên schema thực tế có thể được tạo bằng Flyway, Liquibase hoặc script riêng. Hãy kiểm tra và khai báo ràng buộc `UNIQUE` trong database theo đúng phạm vi nghiệp vụ.
+**Do not rely solely on annotations to guarantee uniqueness in production.** When Hibernate generates DDL, `@NaturalId` may contribute a unique constraint; however, real schemas are often created via Flyway, Liquibase, or custom scripts. Always verify and declare `UNIQUE` constraints in the database matching your exact business scope.
 
-## 3. Khi nào nên chọn một thuộc tính làm natural ID?
+## 3. When Should an Attribute Be Chosen as a Natural ID?
 
-Một khóa nghiệp vụ phù hợp thường có các đặc điểm:
+A good business key typically has these traits:
 
-1. **Tính duy nhất rõ ràng:** không có hai bản ghi cùng giá trị trong phạm vi đã định nghĩa.
-2. **Có ý nghĩa nghiệp vụ:** mã được API, người dùng hoặc hệ thống ngoài sử dụng để tìm đối tượng.
-3. **Ổn định:** giá trị ít thay đổi, tốt nhất không đổi sau khi entity ra đời.
-4. **Sẵn có:** ứng dụng biết giá trị khi cần tra cứu, không phải thực hiện một quy trình tốn kém để dựng khóa.
-5. **Quy tắc so sánh nhất quán:** định nghĩa rõ chữ hoa/thường, khoảng trắng, Unicode, tiền tố, định dạng và phạm vi tenant.
+1. **Clear uniqueness:** no two records share the same value within the defined scope.
+2. **Business significance:** codes used by APIs, users, or external systems to look up objects.
+3. **Stability:** rarely changes, ideally immutable after entity creation.
+4. **Availability:** the application already knows the value when looking up, without an expensive construction process.
+5. **Consistent comparison rules:** clear definition of letter casing, whitespace, Unicode, prefixes, formatting, and tenant scope.
 
-Ví dụ thường gặp:
+Common examples:
 
-| Loại dữ liệu | Ứng viên natural ID | Lưu ý |
+| Data Type | Natural ID Candidate | Notes |
 |---|---|---|
-| Sản phẩm kho | `sku` | SKU chỉ phù hợp nếu quy tắc nghiệp vụ đảm bảo duy nhất và đủ ổn định. |
-| Quốc gia | `isoCode` | Xác nhận tiêu chuẩn mã và cách xử lý khi mã thay đổi. |
-| Mã tài khoản trong tổ chức | `organizationId + accountCode` | Mã có thể trùng giữa các tổ chức; cần khóa ghép. |
-| Tài liệu từ đối tác | `partnerId + externalDocumentId` | Khóa duy nhất trong phạm vi đối tác; cần kiểm tra dữ liệu từ bên ngoài. |
-| Người dùng | `email` hoặc `username` | Thường **có thể đổi**, cần cân nhắc `mutable = true` và chính sách định danh. |
-| Đơn hàng | `orderNumber` | Chỉ phù hợp khi hệ thống bảo đảm không tái sử dụng số đơn. |
+| Inventory product | `sku` | SKU fits only if business rules guarantee uniqueness and sufficient stability. |
+| Country | `isoCode` | Confirm coding standard and how code revisions are handled. |
+| Account code within an organization | `organizationId + accountCode` | Codes can collide across organizations; requires a composite key. |
+| Document from a partner | `partnerId + externalDocumentId` | Unique within partner scope; validate external input data. |
+| User | `email` or `username` | Often **mutable**, requiring evaluation of `mutable = true` and identity policy. |
+| Order | `orderNumber` | Suitable only when the system guarantees order numbers are never reused. |
 
-Một địa chỉ email không mặc nhiên là natural ID tốt: người dùng có thể thay email, nhiều tài khoản có thể dùng email chung theo nghiệp vụ, hoặc quy tắc chuẩn hóa email của hệ thống có thể thay đổi. Nếu định danh nghiệp vụ không ổn định, tiếp tục dùng khóa chính surrogate và tìm bằng JPQL/Criteria hoặc index unique thông thường có thể đơn giản hơn.
+An email address is not automatically a good natural ID: users can change emails, multiple accounts may share an email depending on domain rules, or email normalization rules may evolve. If a business identifier is unstable, sticking with a surrogate primary key and querying via JPQL/Criteria or regular unique indexes can be simpler.
 
-### 3.1. Phạm vi duy nhất quan trọng hơn tên thuộc tính
+### 3.1. Uniqueness Scope Matters More Than Attribute Name
 
-Giả sử mã `CUS-001` có thể tồn tại ở hai tenant:
+Suppose code `CUS-001` can exist in two tenants:
 
 ```text
 Tenant A: customerCode = CUS-001
 Tenant B: customerCode = CUS-001
 ```
 
-Khi đó `customerCode` **không phải** natural ID toàn cục. Khóa đúng có thể là cặp `(tenantId, customerCode)`. Nếu chỉ đánh dấu `customerCode` bằng `@NaturalId`, Hibernate sẽ hiểu sai quy tắc định danh của mô hình.
+Then `customerCode` **is not** a global natural ID. The true key might be `(tenantId, customerCode)`. Marking only `customerCode` with `@NaturalId` misrepresents the model's identity rules to Hibernate.
 
-## 4. Ví dụ hoàn chỉnh: khóa tự nhiên đơn với `@NaturalId`
+## 4. Complete Example: Single Natural Key with `@NaturalId`
 
-Ta xây dựng entity `Product` dùng `id` làm primary key và `sku` làm natural ID. Ví dụ dựa trên Jakarta Persistence và Hibernate ORM 6.x, với Java 17.
+Let us build a `Product` entity using `id` as the primary key and `sku` as the natural ID. Examples use Jakarta Persistence and Hibernate ORM 6.x with Java 17.
 
-### 4.1. Định nghĩa entity
+### 4.1. Defining the Entity
 
 ```java
 package com.example.catalog;
@@ -145,7 +145,7 @@ public class Product {
     private String title;
 
     protected Product() {
-        // JPA cần constructor không tham số.
+        // JPA requires a no-arg constructor.
     }
 
     public Product(String sku, String title) {
@@ -175,7 +175,7 @@ public class Product {
             .trim()
             .toUpperCase(Locale.ROOT);
 
-        // Quy tắc minh họa: SKU dùng tập ký tự ASCII giới hạn.
+        // Illustrative rule: SKU uses a restricted ASCII character set.
         if (!normalized.matches("[A-Z0-9_-]{3,64}")) {
             throw new IllegalArgumentException(
                 "SKU must contain 3-64 characters: A-Z, 0-9, _ or -"
@@ -186,19 +186,19 @@ public class Product {
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `@Id` và `@GeneratedValue` tạo primary key độc lập với quy tắc đặt SKU.
-- `@NaturalId` cho Hibernate biết trường `sku` là khóa tự nhiên.
-- Mặc định `@NaturalId` là **không thay đổi** (`mutable = false`); `@Column(updatable = false)` củng cố chủ đích trong mapping cột, và entity không cung cấp setter để đổi SKU.
-- Phương thức `normalizeSku` thống nhất cách lưu và tra cứu các SKU trong miền ví dụ.
-- `title` là dữ liệu có thể thay đổi; không tham gia khóa tự nhiên.
+- `@Id` and `@GeneratedValue` create a primary key independent of SKU naming rules.
+- `@NaturalId` informs Hibernate that `sku` is the natural key.
+- By default `@NaturalId` is **immutable** (`mutable = false`); `@Column(updatable = false)` reinforces this intent in column mapping, and the entity provides no setter to alter SKU.
+- `normalizeSku` standardizes how SKUs are stored and queried within this example domain.
+- `title` is mutable data; it does not participate in the natural key.
 
-Chính sách chuẩn hóa phải phù hợp với loại mã nghiệp vụ thực tế. Không nên áp dụng máy móc `toUpperCase` cho những định danh mà chữ hoa/thường có ý nghĩa, như một số external token hoặc mã có chuẩn so sánh riêng.
+Normalization policies must fit actual business codes. Do not mechanically apply `toUpperCase` to identifiers where letter casing is meaningful, such as certain external tokens or case-sensitive codes.
 
-### 4.2. Ràng buộc database
+### 4.2. Database Constraints
 
-Một lược đồ SQL minh họa:
+Illustrative SQL schema:
 
 ```sql
 CREATE TABLE catalog_product (
@@ -209,13 +209,13 @@ CREATE TABLE catalog_product (
 );
 ```
 
-Cú pháp identity có thể khác giữa H2, PostgreSQL, MySQL và những database khác. Khi tạo schema thật, dùng cú pháp và migration tương thích với database đang triển khai.
+Identity syntax varies across H2, PostgreSQL, MySQL, and other databases. When creating real schemas, use syntax and migrations compatible with your target database.
 
-**Vì sao `UNIQUE` vẫn cần thiết?** Nếu hai transaction đồng thời kiểm tra “SKU chưa tồn tại” rồi đều `persist` một sản phẩm có cùng SKU, kiểm tra trong Java không thể đảm bảo tính duy nhất. Ràng buộc ở database sẽ chặn ít nhất một lệnh ghi cạnh tranh. `@NaturalId` giúp Hibernate định danh và truy vấn; ràng buộc database bảo vệ tính toàn vẹn dữ liệu.
+**Why is `UNIQUE` still needed?** If two transactions concurrently check "SKU does not exist yet" and both `persist` a product with the same SKU, Java checks cannot guarantee uniqueness. The database constraint blocks at least one competing write. `@NaturalId` helps Hibernate identify and query; the database constraint protects data integrity.
 
-### 4.3. Persist sản phẩm
+### 4.3. Persisting a Product
 
-Ví dụ ứng dụng Java SE sử dụng transaction `RESOURCE_LOCAL`, `SessionFactory` đã được khởi tạo từ persistence unit:
+Java SE application example using `RESOURCE_LOCAL` transactions, with `SessionFactory` initialized from the persistence unit:
 
 ```java
 import org.hibernate.Session;
@@ -244,11 +244,11 @@ public void insertProduct(
 }
 ```
 
-Mỗi `Session` có persistence context riêng; transaction được commit hoặc rollback; session được đóng bằng `try-with-resources`. Trong ứng dụng dùng Spring hoặc Jakarta EE, transaction và session có thể do framework/container quản lý, khi đó không nên tự viết vòng đời theo mẫu Java SE này.
+Each `Session` has its own persistence context; the transaction commits or rolls back; the session closes via `try-with-resources`. In Spring or Jakarta EE applications, transactions and sessions are typically managed by the framework/container, in which case you should not manually write this Java SE lifecycle boilerplate.
 
-## 5. Truy vấn khóa tự nhiên đơn bằng `bySimpleNaturalId`
+## 5. Querying a Single Natural Key with `bySimpleNaturalId`
 
-Hibernate cung cấp `Session.bySimpleNaturalId(EntityClass.class)` khi natural ID chỉ gồm **một thuộc tính**.
+Hibernate provides `Session.bySimpleNaturalId(EntityClass.class)` when the natural ID consists of **a single property**.
 
 ```java
 try (Session session = sessionFactory.openSession()) {
@@ -257,16 +257,16 @@ try (Session session = sessionFactory.openSession()) {
         .load("SKU-001");
 
     if (product == null) {
-        System.out.println("Không tìm thấy sản phẩm");
+        System.out.println("Product not found");
     } else {
         System.out.println(product.getTitle());
     }
 }
 ```
 
-`load("SKU-001")` trả về entity được quản lý trong session hiện hành nếu tìm thấy; trả về `null` nếu không có bản ghi phù hợp.
+`load("SKU-001")` returns the managed entity in the current session if found, or `null` if no matching record exists.
 
-Có thể nhìn lời gọi trên theo luồng ý nghĩa sau:
+You can visualize this call as the following conceptual sequence:
 
 ```mermaid
 sequenceDiagram
@@ -276,34 +276,34 @@ sequenceDiagram
     participant DB as Database
 
     App->>Session: bySimpleNaturalId(Product.class).load("SKU-001")
-    Session->>Cache: Tìm ánh xạ SKU -> primary key
-    alt Có đủ dữ liệu trong context/cache
+    Session->>Cache: Look up SKU -> primary key mapping
+    alt Sufficient data in context/cache
         Cache-->>Session: Primary key / entity resolution
-    else Chưa có ánh xạ phù hợp
-        Session->>DB: Tìm Product theo sku
-        DB-->>Session: Dữ liệu / primary key
+    else No matching mapping yet
+        Session->>DB: Query Product by sku
+        DB-->>Session: Data / primary key
     end
-    Session-->>App: Product managed hoặc null
+    Session-->>App: Managed Product or null
 ```
 
-Sơ đồ minh họa cách thức khái niệm. Số lượng SQL thực tế phụ thuộc persistence context, natural-ID cache, entity cache, dialect và cấu hình Hibernate; không được suy luận rằng lời gọi này luôn phát đúng một SQL hay hoàn toàn không phát SQL.
+This diagram illustrates the conceptual flow. Actual SQL counts depend on the persistence context, natural-ID cache, entity cache, dialect, and Hibernate settings; never assume this call always emits exactly one SQL query or zero SQL queries.
 
-### 5.1. Không dùng `EntityManager.find` với natural ID
+### 5.1. Do Not Use `EntityManager.find` with a Natural ID
 
-Nếu khóa chính là `Long id`:
+If the primary key is `Long id`:
 
 ```java
-Product byId = em.find(Product.class, 101L); // Đúng: theo @Id.
+Product byId = em.find(Product.class, 101L); // Correct: by @Id.
 
-// Không đúng với model này:
+// Incorrect for this model:
 // Product invalid = em.find(Product.class, "SKU-001");
 ```
 
-Phương thức `find` của Jakarta Persistence nhận **giá trị primary key**, không nhận một thuộc tính bất kỳ có `UNIQUE` hoặc `@NaturalId`.
+Jakarta Persistence's `find` method accepts the **primary key value**, not an arbitrary attribute marked `UNIQUE` or `@NaturalId`.
 
-### 5.2. `byNaturalId` cũng truy vấn được khóa đơn
+### 5.2. `byNaturalId` Also Queries Single Keys
 
-Khi muốn gọi API tổng quát của Hibernate:
+When using Hibernate's general API:
 
 ```java
 Product product = session
@@ -312,13 +312,13 @@ Product product = session
     .load();
 ```
 
-`"sku"` là **tên thuộc tính Java được Hibernate mapping**, không phải alias trong SQL hoặc tên cột tùy ý. Trong ví dụ trên tên field và tên cột đều trùng, nhưng ở mapping như `@Column(name = "external_sku") private String sku;`, API `using` vẫn dùng `"sku"`.
+`"sku"` is the **Java property name mapped by Hibernate**, not an SQL alias or arbitrary column name. In the example above, field and column names match, whereas in a mapping like `@Column(name = "external_sku") private String sku;`, `using` still passes `"sku"`.
 
-Với một natural ID đơn, `bySimpleNaturalId` thường ngắn gọn hơn; với natural ID gồm nhiều thuộc tính, dùng `byNaturalId`.
+For a single natural ID, `bySimpleNaturalId` is usually more concise; for a multi-property natural ID, use `byNaturalId`.
 
-### 5.3. `getReference` khác `load`
+### 5.3. `getReference` Differs from `load`
 
-Natural-ID loader còn có `getReference(...)`, tương tự tinh thần của JPA `getReference`: mục tiêu là nhận tham chiếu entity, có thể sử dụng cơ chế proxy/lazy resolution khi điều kiện cho phép.
+The natural-ID loader also offers `getReference(...)`, analogous in spirit to JPA's `getReference`: its goal is returning an entity reference, potentially via a proxy or lazy resolution when conditions permit.
 
 ```java
 Product reference = session
@@ -326,19 +326,19 @@ Product reference = session
     .getReference("SKU-001");
 ```
 
-Không giả định `getReference` chắc chắn kiểm tra sự tồn tại ngay tại lời gọi, hoặc chắc chắn không truy cập database. Hibernate có thể cần giải quyết natural ID thành primary key trước khi tạo tham chiếu; các thao tác sau đó có thể làm phát sinh truy vấn hoặc exception nếu bản ghi không tồn tại.
+Do not assume `getReference` definitively checks existence at call time, or definitely avoids querying the database. Hibernate may need to resolve the natural ID to a primary key before constructing the reference; subsequent operations may trigger queries or throw an exception if the record does not exist.
 
-Nếu nghiệp vụ cần “tìm sản phẩm, nếu không có thì trả 404/empty”, dùng `load(...)` dễ thể hiện ý định hơn.
+If business logic needs "find product, and return 404/empty if missing", `load(...)` expresses that intent more clearly.
 
-## 6. Natural ID ghép từ nhiều thuộc tính
+## 6. Composite Natural IDs from Multiple Attributes
 
-Giả sử một hệ thống đa tenant nhận mã sản phẩm từ nhiều cửa hàng; cùng mã `P-100` có thể tồn tại ở nhiều tenant. Khóa nghiệp vụ là:
+Suppose a multi-tenant system receives product codes from multiple stores; the same code `P-100` can exist across tenants. The business key is:
 
 ```text
 (tenantId, externalCode)
 ```
 
-Khai báo **`@NaturalId` trên cả hai field** để chúng cùng hình thành một natural ID ghép:
+Annotate **`@NaturalId` on both fields** so they jointly form a composite natural ID:
 
 ```java
 package com.example.catalog;
@@ -418,7 +418,7 @@ public class InventoryItem {
 }
 ```
 
-Tra cứu:
+Lookup:
 
 ```java
 InventoryItem item = session
@@ -428,9 +428,9 @@ InventoryItem item = session
     .load();
 ```
 
-Hai thuộc tính đều cần được cung cấp để Hibernate nhận diện một natural ID hoàn chỉnh. Không dùng `bySimpleNaturalId` vì entity có **nhiều natural-ID properties**.
+Both attributes must be supplied for Hibernate to resolve the complete natural ID. Do not use `bySimpleNaturalId` because the entity has **multiple natural-ID properties**.
 
-Có thể hình dung:
+Conceptually:
 
 ```text
 Tenant A + P-100  -> InventoryItem #17
@@ -438,13 +438,13 @@ Tenant B + P-100  -> InventoryItem #82
 Tenant A + P-200  -> InventoryItem #93
 ```
 
-Chỉ tra cứu `P-100` mà không biết tenant có thể cho nhiều kết quả. Phạm vi tenant phải được xử lý ở mọi điểm đọc/ghi dữ liệu, kể cả API, validation và database constraint.
+Looking up `P-100` without knowing the tenant could yield multiple results. Tenant scope must be enforced at every read/write point, including APIs, validation, and database constraints.
 
-**Lưu ý:** ràng buộc unique ghép phải phù hợp với ngữ nghĩa của thuộc tính null và soft delete. Ví dụ nhiều database cho phép nhiều hàng có `NULL` trong cột tham gia unique constraint; nên đặt `NOT NULL` nếu natural ID bắt buộc có giá trị. Nếu một mã chỉ cần duy nhất trong các bản ghi đang hoạt động, thiết kế chỉ mục unique có điều kiện hoặc chính sách tái sử dụng mã cần được thống nhất với database.
+**Note:** composite unique constraints must align with nullability and soft-delete semantics. For example, many databases allow multiple rows with `NULL` in a column participating in a unique constraint; mark columns `NOT NULL` when the natural ID is mandatory. If a code only needs to be unique among active records, align filtered/conditional unique indexes and code-reuse policies with the database.
 
-## 7. Truy vấn khóa nghiệp vụ bằng JPQL/JPA
+## 7. Querying Business Keys with JPQL/JPA
 
-`@NaturalId` là một API **riêng của Hibernate**. Khi muốn repository sử dụng API chuẩn Jakarta Persistence hoặc ứng dụng chưa quyết định dùng natural-ID mapping, bạn vẫn có thể truy vấn một thuộc tính nghiệp vụ bằng JPQL:
+`@NaturalId` is a **Hibernate-specific** API. When you want repositories to use standard Jakarta Persistence APIs or the application has not committed to natural-ID mappings, you can still query a business property using JPQL:
 
 ```java
 import java.util.Optional;
@@ -477,22 +477,22 @@ public Optional<Product> findBySkuJpa(
 }
 ```
 
-JPQL sử dụng **tên entity và thuộc tính Java**, không phải tên bảng SQL. Nếu có hai dòng cùng SKU do dữ liệu bị hỏng hoặc schema thiếu uniqueness, `getSingleResult()` có thể ném `NonUniqueResultException`; ở đây ta chủ động không biến lỗi dữ liệu thành kết quả “lấy đại một dòng”.
+JPQL uses **entity names and Java property names**, not SQL table names. If two rows share the same SKU due to corrupted data or a missing uniqueness constraint, `getSingleResult()` throws `NonUniqueResultException`; here we intentionally avoid turning a data-integrity error into "just pick one row".
 
-Cùng một entity `Product` có thể hỗ trợ **cả hai** hình thức tra cứu:
+The same `Product` entity can support **both** lookup styles:
 
-| Yêu cầu | Ví dụ | Tính portable |
+| Requirement | Example | Portability |
 |---|---|---|
-| Tìm theo primary key | `em.find(Product.class, id)` | Chuẩn Jakarta Persistence |
-| Tìm theo thuộc tính nghiệp vụ | JPQL với `where p.sku = :sku` | Chuẩn Jakarta Persistence |
-| Tìm theo natural ID đơn | `session.bySimpleNaturalId(Product.class).load(sku)` | Hibernate-specific |
-| Tìm theo natural ID ghép | `session.byNaturalId(...).using(...).load()` | Hibernate-specific |
+| Find by primary key | `em.find(Product.class, id)` | Standard Jakarta Persistence |
+| Find by business attribute | JPQL with `where p.sku = :sku` | Standard Jakarta Persistence |
+| Find by single natural ID | `session.bySimpleNaturalId(Product.class).load(sku)` | Hibernate-specific |
+| Find by composite natural ID | `session.byNaturalId(...).using(...).load()` | Hibernate-specific |
 
-Các truy vấn JPQL có thể hoạt động hoàn toàn bình thường với một cột `UNIQUE` **không có `@NaturalId`**. Lợi ích của `@NaturalId` nằm ở việc khai báo mô hình định danh nghiệp vụ cho Hibernate và sử dụng cơ chế tra cứu/cache tự nhiên của Hibernate, không phải khả năng truy vấn cột duy nhất nói chung.
+JPQL queries work completely normally on a `UNIQUE` column **without `@NaturalId`**. The benefit of `@NaturalId` lies in declaring the business identity model to Hibernate and leveraging Hibernate's natural-ID lookup/caching mechanisms, rather than enabling queries on unique columns in general.
 
-## 8. Dùng `@NaturalId` qua `EntityManager` trong ứng dụng JPA
+## 8. Using `@NaturalId` Through `EntityManager` in JPA Applications
 
-Nếu code nghiệp vụ nhận `EntityManager` nhưng provider bên dưới là Hibernate, sử dụng `unwrap` khi cần API natural ID:
+If business code receives an `EntityManager` backed by Hibernate, use `unwrap` when needing the natural ID API:
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -510,9 +510,9 @@ public Product loadWithNaturalId(
 }
 ```
 
-`em.unwrap(Session.class)` giúp truy cập API Hibernate của phiên làm việc tương ứng. **Không cần mở một session thứ hai** nếu EntityManager hiện tại đã thuộc transaction/persistence context của nghiệp vụ.
+`em.unwrap(Session.class)` accesses the Hibernate API of the underlying session. **Do not open a second session** when the current EntityManager already belongs to the business transaction/persistence context.
 
-Trong môi trường Spring:
+In a Spring environment:
 
 ```java
 import java.util.Optional;
@@ -543,38 +543,38 @@ public class ProductLookupRepository {
 }
 ```
 
-Ở ví dụ này, Spring quản lý transaction và entity manager; không tự `close()` đối tượng được inject qua `@PersistenceContext`. `@Transactional(readOnly = true)` là một chỉ dẫn tối ưu hóa/ý định với transaction manager, **không được coi là cơ chế bảo vệ tuyệt đối chống ghi dữ liệu**.
+In this example, Spring manages the transaction and entity manager; do not call `close()` on an instance injected via `@PersistenceContext`. `@Transactional(readOnly = true)` is an optimization/intent hint to the transaction manager, **not an absolute guard against writes**.
 
-Dùng `unwrap` khiến đoạn repository phụ thuộc vào Hibernate. Nếu yêu cầu thay provider trong tương lai, có thể chọn JPQL hoặc Criteria API cho phương thức tra cứu đó.
+Using `unwrap` couples that repository method to Hibernate. If provider portability is required later, JPQL or Criteria API can be used for that lookup method instead.
 
-## 9. Natural ID bất biến và có thể thay đổi
+## 9. Immutable vs. Mutable Natural IDs
 
-Annotation `@NaturalId` hỗ trợ thuộc tính `mutable`:
+The `@NaturalId` annotation supports the `mutable` attribute:
 
 ```java
-@NaturalId // Tương đương @NaturalId(mutable = false).
+@NaturalId // Equivalent to @NaturalId(mutable = false).
 private String sku;
 ```
 
-Mặc định, khóa tự nhiên được coi là **immutable**. Đó thường là lựa chọn tốt, vì thay đổi định danh nghiệp vụ dễ làm mất tính nhất quán giữa URL, cache, hệ thống ngoài và các bản ghi liên quan.
+By default, natural keys are treated as **immutable**. That is usually the better choice, because changing business identifiers easily breaks consistency across URLs, caches, external systems, and related records.
 
-### 9.1. Vì sao nên ưu tiên khóa tự nhiên bất biến?
+### 9.1. Why Prefer Immutable Natural Keys?
 
-Giả sử SKU được in trên tem hàng, truyền qua API và dùng để đối chiếu giữa hệ thống kho và thương mại điện tử. Nếu SKU thay đổi liên tục:
+Suppose an SKU is printed on product labels, passed through APIs, and used to reconcile warehouse and e-commerce systems. If SKUs change repeatedly:
 
-- Bản ghi đã đồng bộ ở hệ thống ngoài có thể tiếp tục tham chiếu mã cũ.
-- Các URL hoặc message lưu SKU có thể trở nên không còn hợp lệ.
-- Các khóa cache ứng dụng phải được cập nhật hoặc vô hiệu hóa.
-- Người dùng có thể nhầm sản phẩm cũ và mới khi tra cứu.
-- Cần quyết định mã cũ có được tái sử dụng hay không.
+- Records synced to external systems may continue referencing the old code.
+- URLs or messages storing the SKU can become invalid.
+- Application cache keys must be updated or invalidated.
+- Users may confuse old and new products during lookups.
+- Policies must decide whether old codes can be recycled.
 
-Nếu nghiệp vụ có định danh ổn định, tốt nhất không cung cấp setter cho natural ID. Với `mutable = false`, Hibernate dự kiến giá trị này không thay đổi sau khi entity được persist; cố gắng cập nhật một natural ID immutable có thể bị phát hiện và từ chối trong quá trình flush.
+If the domain has a stable identifier, avoid providing a setter on the natural ID. With `mutable = false`, Hibernate expects the value not to change after the entity is persisted; attempting to update an immutable natural ID may be detected and rejected during flush.
 
-`@Column(updatable = false)` chủ yếu ảnh hưởng cách Hibernate tạo câu UPDATE, còn `@NaturalId(mutable = false)` mô tả tính bất biến ở mức mô hình natural ID. Không nên xem một annotation hoặc một tầng là biện pháp bảo vệ duy nhất trước thay đổi ngoài ORM; hãy thiết kế API và ràng buộc dữ liệu phù hợp.
+`@Column(updatable = false)` primarily affects how Hibernate builds `UPDATE` statements, while `@NaturalId(mutable = false)` expresses immutability at the natural-ID model level. Do not rely on one annotation or layer as the sole defense against mutations outside the ORM; design appropriate APIs and data constraints.
 
-### 9.2. Khi nghiệp vụ yêu cầu natural ID thay đổi
+### 9.2. When Business Requirements Allow a Natural ID to Change
 
-Ví dụ tên đăng nhập có thể đổi:
+For example, a login name that can be changed:
 
 ```java
 import jakarta.persistence.Column;
@@ -609,7 +609,7 @@ public class UserAccount {
 }
 ```
 
-Cập nhật trong transaction:
+Updating inside a transaction:
 
 ```java
 try (Session session = sessionFactory.openSession()) {
@@ -628,8 +628,8 @@ try (Session session = sessionFactory.openSession()) {
 
         account.renameLogin("NEW_LOGIN");
 
-        // Hibernate đồng bộ natural-ID mapping trong context
-        // và cập nhật DB khi flush/commit theo chính sách đã chọn.
+        // Hibernate synchronizes natural-ID mapping in the context
+        // and updates the DB on flush/commit per the configured policy.
         tx.commit();
     } catch (RuntimeException ex) {
         if (tx.isActive()) {
@@ -640,9 +640,9 @@ try (Session session = sessionFactory.openSession()) {
 }
 ```
 
-Khi natural ID có thể thay đổi, Hibernate phải đồng bộ ánh xạ natural ID với trạng thái hiện tại của managed entities. Mặc định, khi nạp theo mutable natural ID, Hibernate có thể kiểm tra các thay đổi chưa được flush trong persistence context để phân giải giá trị chính xác.
+When a natural ID is mutable, Hibernate must keep natural-ID mappings synchronized with the current state of managed entities. By default, when loading by a mutable natural ID, Hibernate may inspect unflushed changes in the persistence context to resolve values accurately.
 
-Có tùy chọn:
+An option exists:
 
 ```java
 UserAccount account = session
@@ -651,39 +651,39 @@ UserAccount account = session
     .load("NEW_LOGIN");
 ```
 
-**Chỉ sử dụng khi thật sự biết rằng không có thay đổi natural ID chưa được đồng bộ trong session.** Tắt synchronization có thể làm kết quả tra cứu không phản ánh giá trị natural ID vừa thay đổi trong persistence context. Đây là tùy chọn tối ưu hóa mang tính tình huống, không phải cấu hình mặc định nên bật cho mọi repository.
+**Use this only when certain there are no unsynchronized natural-ID changes in the session.** Disabling synchronization can prevent lookups from reflecting natural-ID values modified earlier in the persistence context. It is a situational optimization, not a default to enable on every repository.
 
-### 9.3. `@Version` giải quyết vấn đề gì?
+### 9.3. What Problem Does `@Version` Solve?
 
-`@Version` cho phép Hibernate dùng **optimistic locking** để phát hiện một số cập nhật cạnh tranh lên cùng bản ghi. Nó hữu ích khi hai transaction đồng thời sửa user hoặc natural ID.
+`@Version` lets Hibernate use **optimistic locking** to detect certain concurrent updates to the same record. It is useful when two transactions simultaneously edit the user or the natural ID.
 
-Tuy vậy, `@Version` không thay thế ràng buộc `UNIQUE`. Nếu hai transaction cố tạo **hai bản ghi mới** có cùng `loginName`, chúng chưa chia sẻ một version row để xung đột; chính database unique constraint phải chặn trùng khóa nghiệp vụ.
+However, `@Version` does not replace a `UNIQUE` constraint. If two transactions attempt to create **two new records** with the same `loginName`, they do not share an existing versioned row to conflict on; the database unique constraint itself must block duplicate business keys.
 
-## 10. Natural-ID cache: ánh xạ từ khóa nghiệp vụ sang primary key
+## 10. Natural-ID Cache: Mapping Business Keys to Primary Keys
 
-Một lý do dùng `@NaturalId` là Hibernate có thể quản lý **natural-ID resolution**, tức ánh xạ:
+One reason to use `@NaturalId` is that Hibernate can manage **natural-ID resolution**, i.e., the mapping:
 
 ```text
 (Product, sku = "SKU-001")  -->  id = 101
 ```
 
-Hãy phân biệt ba loại cơ chế:
+Distinguish three mechanisms:
 
-1. **Persistence context / first-level cache**: phạm vi của một `Session`/`EntityManager`; quản lý các entity đang loaded và trạng thái định danh.
-2. **Natural-ID cache**: nếu được cấu hình và kích hoạt, có thể lưu ánh xạ từ natural ID sang primary key giữa nhiều session.
-3. **Entity second-level cache**: nếu được cấu hình, có thể cache trạng thái entity theo primary key giữa nhiều session.
+1. **Persistence context / first-level cache**: scoped to a single `Session`/`EntityManager`; manages loaded entities and identity state.
+2. **Natural-ID cache**: when configured and enabled, can store mappings from natural ID to primary key across multiple sessions.
+3. **Entity second-level cache**: when configured, can cache entity state by primary key across multiple sessions.
 
-Hai cache cấp hai ở điểm 2 và 3 có mục đích khác nhau. Cache ánh xạ `SKU-001 -> 101` **không đồng nghĩa** đã có đầy đủ dữ liệu `Product #101` trong entity cache. Sau khi tìm ra primary key, Hibernate vẫn có thể phải truy vấn database để lấy entity.
+The two second-level caches in items 2 and 3 serve different purposes. Caching `SKU-001 -> 101` **does not mean** `Product #101`'s full data is in the entity cache. Once the primary key is resolved, Hibernate may still need to query the database to load the entity.
 
 ```mermaid
 flowchart TD
     A["bySimpleNaturalId(Product).load('SKU-001')"]
     B["Session natural-ID resolution"]
-    C["Natural-ID second-level cache (nếu bật)"]
+    C["Natural-ID second-level cache (if enabled)"]
     D["Primary key id=101"]
-    E["Session / entity second-level cache (nếu bật)"]
-    F["Database SELECT nếu cần"]
-    G["Product managed trong Session"]
+    E["Session / entity second-level cache (if enabled)"]
+    F["Database SELECT if needed"]
+    G["Managed Product in Session"]
 
     A --> B
     B --> C
@@ -695,9 +695,9 @@ flowchart TD
     F --> G
 ```
 
-### 10.1. Bật natural-ID cache
+### 10.1. Enabling the Natural-ID Cache
 
-Hibernate cung cấp `@NaturalIdCache` trên entity:
+Hibernate provides `@NaturalIdCache` on the entity:
 
 ```java
 import org.hibernate.annotations.NaturalIdCache;
@@ -709,9 +709,9 @@ public class Product {
 }
 ```
 
-Đây là **một phần cấu hình**, chưa đủ để bảo đảm có cache cấp hai hoạt động. Ứng dụng còn cần chọn và cấu hình một second-level cache provider phù hợp với phiên bản Hibernate (chẳng hạn tích hợp JCache cùng nhà cung cấp cache cụ thể) và bật các thiết lập cache cần thiết.
+This is **one part of the configuration**, not sufficient on its own to guarantee an active second-level cache. The application also needs to select and configure a second-level cache provider compatible with your Hibernate version (such as JCache with a concrete cache implementation) and enable the required cache settings.
 
-Nếu còn muốn cache trạng thái entity theo primary key, có thể dùng annotation Hibernate `@Cache` với chiến lược phù hợp:
+If you also want to cache entity state by primary key, add Hibernate's `@Cache` annotation with an appropriate strategy:
 
 ```java
 import org.hibernate.annotations.Cache;
@@ -726,32 +726,32 @@ public class Product {
 }
 ```
 
-Đoạn code trên chỉ minh họa **annotation thêm vào entity**, không phải một entity thứ hai độc lập. `READ_WRITE` là một chiến lược cache; lựa chọn phụ thuộc nhu cầu cập nhật và năng lực provider. Không phải mọi provider đều hỗ trợ mọi chiến lược giống nhau.
+The snippet above only illustrates **additional annotations on the entity**, not a second standalone entity. `READ_WRITE` is one concurrency strategy; the choice depends on update patterns and provider capabilities. Not all providers support every strategy identically.
 
-**Không cần bật query cache để chỉ dùng natural-ID cache.** Query cache của Hibernate là một cơ chế khác, dùng cho kết quả truy vấn theo cấu hình riêng.
+**You do not need to enable the query cache just to use the natural-ID cache.** Hibernate's query cache is a separate mechanism for query result sets under its own configuration.
 
-### 10.2. Khi nào natural-ID cache có ích?
+### 10.2. When Is the Natural-ID Cache Helpful?
 
-Natural-ID cache đặc biệt có ý nghĩa khi:
+The natural-ID cache is particularly worthwhile when:
 
-- Ứng dụng thường xuyên nhận SKU/khóa nghiệp vụ từ request hoặc message.
-- Khóa tự nhiên ổn định, ít đổi.
-- Nhiều session lặp lại cùng một phép tra cứu.
-- Cấu hình second-level cache thật sự phù hợp với workload và mô hình triển khai.
+- The application frequently receives SKUs/business keys from requests or messages.
+- Natural keys are stable and rarely change.
+- Many sessions repeat the same lookups.
+- Second-level cache configuration fits the workload and deployment topology.
 
-Ngược lại, nếu natural ID thay đổi liên tục, số lượng khóa rất lớn và ít lặp hoặc chi phí cache vượt lợi ích, dùng JPQL với unique index có thể đủ hiệu quả.
+Conversely, if natural IDs change constantly, the key space is huge with low reuse, or caching overhead outweighs gains, JPQL with a unique index may be efficient enough.
 
-### 10.3. Nhất quán cache khi dữ liệu thay đổi ngoài Hibernate
+### 10.3. Cache Consistency When Data Changes Outside Hibernate
 
-Khi thay đổi natural ID thông qua phiên Hibernate và transaction đúng quy tắc, Hibernate có cơ chế cập nhật/invalidating cache liên quan theo cấu hình. Nhưng nếu một dịch vụ khác, batch SQL, stored procedure hoặc công cụ DBA sửa trực tiếp giá trị khóa nghiệp vụ, Hibernate **không thể mặc nhiên biết** để cập nhật mọi cache hiện có.
+When natural IDs change via a Hibernate session and proper transactions, Hibernate has mechanisms to update or invalidate related caches per configuration. However, if another service, batch SQL, stored procedure, or DBA tool modifies business key values directly, Hibernate **cannot automatically know** to update every active cache.
 
-Cần xác định chính sách invalidate/evict cache, TTL hoặc cách kiểm soát writer. Với dữ liệu thay đổi ngoài ORM, hãy kiểm tra thiết kế cache thay vì mặc định một lookup theo natural ID luôn mới nhất.
+Establish cache invalidation/eviction policies, TTLs, or writer controls. When data mutates outside the ORM, verify your cache design rather than assuming a natural-ID lookup is always fresh.
 
-## 11. Cách Hibernate xử lý uniqueness và concurrency
+## 11. How Hibernate Handles Uniqueness and Concurrency
 
-### 11.1. Kiểm tra trước rồi insert vẫn có race condition
+### 11.1. Check-Then-Insert Still Has a Race Condition
 
-Mẫu sau dễ gây hiểu lầm:
+This pattern is easily misunderstood:
 
 ```java
 Product existing = session
@@ -763,44 +763,44 @@ if (existing == null) {
 }
 ```
 
-Nếu hai transaction cùng chạy đoạn code này, cả hai đều có thể đọc rằng SKU chưa tồn tại trước khi một transaction commit. Đây là **check-then-insert race**. Việc dùng `@NaturalId` không làm thao tác trở thành atomic.
+If two transactions run this code concurrently, both may read that the SKU does not yet exist before either commits. This is a **check-then-insert race**. Using `@NaturalId` does not make the operation atomic.
 
-Cách thiết kế đúng phải bao gồm:
+Proper design must include:
 
-- `UNIQUE` constraint thực tế ở database.
-- Transaction và chiến lược xử lý exception khi một giao dịch vi phạm constraint.
-- Chính sách nghiệp vụ khi gặp trùng: trả lỗi “SKU đã tồn tại”, đọc lại bản ghi, hoặc áp dụng upsert có kiểm soát nếu nghiệp vụ cho phép.
+- An actual `UNIQUE` constraint in the database.
+- Transactions and exception-handling strategies when a transaction violates a constraint.
+- A business policy for duplicates: return a "SKU already exists" error, re-read the record, or perform a controlled upsert if allowed.
 
-Sau một exception constraint violation tại `flush` hoặc `commit`, transaction/session có thể ở trạng thái lỗi. **Không nên tiếp tục xử lý như chưa có gì xảy ra trong cùng transaction**. Rollback rồi tạo một đơn vị công việc mới nếu cần đọc lại hoặc retry.
+After a constraint violation exception on `flush` or `commit`, the transaction/session may be in an invalid state. **Do not continue executing as if nothing happened within the same transaction.** Roll back and open a fresh unit of work if retrying or re-reading is needed.
 
-### 11.2. Upsert và natural ID là hai vấn đề khác nhau
+### 11.2. Upsert and Natural ID Are Two Separate Concerns
 
-`@NaturalId` hỗ trợ định danh và nạp entity theo khóa nghiệp vụ, nhưng bản thân `Session.byNaturalId(...)` không phải API “insert nếu chưa tồn tại, update nếu có” nguyên tử.
+`@NaturalId` supports identifying and loading entities by business key, yet `Session.byNaturalId(...)` itself is not an atomic "insert if missing, update if present" API.
 
-Nếu cần upsert ở tải cạnh tranh cao, cân nhắc lệnh chuyên biệt của database như PostgreSQL `INSERT ... ON CONFLICT` kết hợp transaction/idempotency, nhưng lưu ý các thao tác SQL trực tiếp có thể bỏ qua persistence context và cache của Hibernate. Sau bulk/native SQL, cần xác định cách đồng bộ context và cache liên quan.
+If high-concurrency upserts are required, consider database-specific statements such as PostgreSQL `INSERT ... ON CONFLICT` combined with transactions/idempotency, noting that direct SQL bypasses Hibernate's persistence context and caches. After bulk or native SQL, plan how to synchronize affected contexts and caches.
 
-### 11.3. Quy tắc phân biệt chữ hoa/thường
+### 11.3. Case-Sensitivity Rules
 
-Có thể xảy ra khác biệt:
+Discrepancies can occur:
 
-- Ứng dụng xem `sku-001` và `SKU-001` là cùng một mã.
-- Database collation lại coi chúng là hai giá trị khác nhau, hoặc ngược lại.
-- Dữ liệu từ API khác sử dụng Unicode normalization khác.
+- The application treats `sku-001` and `SKU-001` as the same code.
+- Database collation treats them as two distinct values, or vice versa.
+- Data from another API uses different Unicode normalization.
 
-Một thiết kế nhất quán nên chọn **canonical representation** khi ghi và đọc, đồng thời bảo đảm unique constraint/index của database có cùng ngữ nghĩa. Đôi khi cần cột normalized riêng hoặc functional unique index như `lower(...)`, tùy database và yêu cầu nghiệp vụ.
+A consistent design chooses a **canonical representation** for both writes and reads, and ensures the database unique constraint/index shares the same semantics. Sometimes a dedicated normalized column or functional unique index such as `lower(...)` is needed, depending on the database and business rules.
 
-Không chỉ `trim()` hoặc `toLowerCase()` tùy hứng ở nơi tra cứu; mọi đường ghi dữ liệu, import và migration phải tuân theo cùng quy tắc.
+Do not only call `trim()` or `toLowerCase()` ad-hoc at query time; every write path, import, and migration must obey the same rule.
 
-## 12. Natural ID và `equals()/hashCode()`
+## 12. Natural ID and `equals()/hashCode()`
 
-`@NaturalId` **không tự động sinh** `equals()` hoặc `hashCode()`. Đây là hai vấn đề liên quan nhưng khác nhau:
+`@NaturalId` **does not automatically generate** `equals()` or `hashCode()`. These are two related yet distinct concerns:
 
-- Hibernate natural ID mô tả một cách tra cứu/định danh entity theo nghiệp vụ.
-- Java `equals/hashCode` mô tả cách các object so sánh bằng nhau và cách tham gia `HashSet`/`HashMap`.
+- Hibernate natural ID describes a business-level way to look up/identify entities.
+- Java `equals/hashCode` defines how objects compare for equality and behave in `HashSet`/`HashMap`.
 
-Một số entity dùng **khóa tự nhiên bất biến** làm cơ sở cho `equals/hashCode`, nhất là khi khóa được gán trước khi persist và giữ nguyên suốt vòng đời.
+Some entities use an **immutable natural key** as the basis for `equals/hashCode`, especially when the key is assigned before persist and stays fixed throughout the lifecycle.
 
-Ví dụ nguyên tắc:
+Conceptual example:
 
 ```java
 @Override
@@ -820,52 +820,52 @@ public int hashCode() {
 }
 ```
 
-Đây là ví dụ minh họa đơn giản, **không phải implementation bắt buộc cho mọi entity**. Trong ứng dụng thật, cần cân nhắc Hibernate proxy, inheritance, null trước persist và domain identity. Không thêm implementation như trên chỉ vì có `@NaturalId`.
+This is a simplified illustration, **not a mandatory implementation for every entity**. In real applications, consider Hibernate proxies, inheritance, nulls before persist, and domain identity. Never add this implementation merely because `@NaturalId` is present.
 
-**Đặc biệt tránh dùng natural ID mutable trong `hashCode` của object đã nằm trong `HashSet`.** Nếu `username` đổi từ `OLD` sang `NEW`, mã hash thay đổi, làm collection có thể không tìm lại phần tử đúng cách.
+**Specifically avoid using a mutable natural ID in `hashCode` for objects already stored in a `HashSet`.** If `username` changes from `OLD` to `NEW`, the hash code changes and the collection may fail to find the element afterward.
 
-Một surrogate primary key, một immutable business key, hoặc một chiến lược equality riêng đều có trade-off. Chọn theo vòng đời entity và quy tắc miền dữ liệu, không dựa vào annotation đơn lẻ.
+A surrogate primary key, an immutable business key, or a specialized equality strategy each has trade-offs. Choose based on entity lifecycle and domain rules, not a single annotation.
 
-## 13. Lưu ý khi dùng khóa tự nhiên trong hệ thống thực tế
+## 13. Practical Notes When Using Natural Keys in Real Systems
 
-### 13.1. Khóa nghiệp vụ không nhất thiết là khóa chính
+### 13.1. A Business Key Does Not Have to Be the Primary Key
 
-Nên giữ surrogate `@Id` trong nhiều trường hợp vì:
+Keeping a surrogate `@Id` is often preferable because:
 
-- Khóa chính ngắn và ổn định giúp xây dựng foreign key, join và identity map thuận tiện.
-- Natural ID có thể dài, ghép nhiều trường hoặc bị thay đổi do quy trình nghiệp vụ.
-- Một entity có thể có nhiều candidate key theo nghiệp vụ; Hibernate `@NaturalId` mô tả natural ID được chọn, không thay cho mọi unique constraint khác.
-- Dùng `@Id` độc lập giúp migration khi định dạng business code thay đổi dễ hơn.
+- Short, stable primary keys make foreign keys, joins, and identity maps convenient.
+- Natural IDs can be long, multi-column, or altered by business processes.
+- An entity may have several business candidate keys; Hibernate's `@NaturalId` designates the chosen natural ID rather than replacing all other unique constraints.
+- An independent `@Id` simplifies migrations when business code formats change.
 
-Việc natural ID có ý nghĩa nghiệp vụ không buộc mọi foreign key phải trỏ vào nó. Phần lớn quan hệ JPA vẫn nên dựa vào primary key; business code được dùng ở biên API và tra cứu.
+Having a meaningful natural ID does not force every foreign key to reference it. Most JPA associations should still target the primary key; business codes serve API boundaries and lookups.
 
-### 13.2. Không để natural ID mang dữ liệu bí mật
+### 13.2. Do Not Store Secrets in a Natural ID
 
-Tránh dùng token xác thực, mã khôi phục mật khẩu hoặc thông tin nhạy cảm có thể bị đoán làm natural ID để truy vấn/ghi log trực tiếp. Nếu nghiệp vụ cần tra cứu theo token, thiết kế hash hoặc lookup key an toàn phù hợp với mục đích xác thực. Natural ID có thể xuất hiện trong log, cache key, chỉ mục và debug output.
+Avoid using auth tokens, password-reset codes, or guessable sensitive data as natural IDs for direct lookups and logging. If business logic needs token lookups, design secure hashes or lookup keys suited for authentication. Natural IDs can appear in logs, cache keys, indexes, and debug output.
 
-### 13.3. Natural ID với entity có soft delete
+### 13.3. Natural IDs with Soft-Deleted Entities
 
-Giả sử chỉ một sản phẩm **đang hoạt động** được sở hữu SKU, nhưng sản phẩm đã ngừng bán có thể được giữ trong bảng. Cần quyết định:
+Suppose only one **active** product owns a SKU, while discontinued products remain in the table. Decide:
 
-- SKU có được tái sử dụng sau soft delete không?
-- Một truy vấn by-natural-id có nên trả entity đã bị đánh dấu deleted không?
-- Database unique constraint áp dụng cho mọi dòng hay chỉ dòng active?
+- Can a SKU be reused after soft delete?
+- Should a natural-ID query return entities marked deleted?
+- Does the database unique constraint apply to all rows or only active rows?
 
-`@NaturalId` tự nó không biểu diễn đầy đủ các điều kiện duy nhất theo trạng thái soft delete. Nếu yêu cầu là unique chỉ ở các bản ghi active, cần thiết kế index/constraint có điều kiện và semantics truy vấn rõ ràng. Đừng tự động tái sử dụng SKU khi các tham chiếu lịch sử vẫn còn dựa vào mã đó.
+`@NaturalId` itself does not express conditional uniqueness by soft-delete status. If uniqueness applies only to active rows, design conditional unique indexes/constraints and clear query semantics. Do not automatically recycle SKUs while historical references still rely on that code.
 
-### 13.4. Trong hệ thống nhiều tenant
+### 13.4. In Multi-Tenant Systems
 
-Nếu SKU chỉ unique trong một tenant, hãy chọn natural ID ghép phù hợp hoặc sử dụng cơ chế tenant isolation của hệ thống một cách nhất quán. Lớp quản lý dữ liệu và các khóa cache phải tôn trọng tenant context; đừng tạo natural-ID cache/key chỉ dựa vào mã không có phạm vi.
+If a SKU is only unique within a tenant, use a matching composite natural ID or apply the system's tenant isolation mechanism consistently. Data access layers and cache keys must respect tenant context; never build natural-ID caches/keys from an unscoped code.
 
-### 13.5. Index và hiệu năng tra cứu
+### 13.5. Indexes and Lookup Performance
 
-Một `UNIQUE` constraint thường được database thực thi bằng một unique index hoặc cơ chế tương đương. Truy vấn tìm đúng bằng SKU có thể sử dụng index đó, nhưng kế hoạch thực thi còn phụ thuộc kích thước bảng, thống kê và SQL do Hibernate tạo.
+A `UNIQUE` constraint is typically enforced by the database using a unique index or equivalent mechanism. Exact lookups by SKU can leverage that index, though execution plans still depend on table size, statistics, and SQL emitted by Hibernate.
 
-Nếu cần tối ưu, xem SQL và execution plan trên database thật. Không mặc định natural-ID loader luôn nhanh hơn một JPQL query có điều kiện unique khi cả hai cuối cùng đều dựa trên cùng một index. Lợi ích cache và persistence context phụ thuộc cách sử dụng thực tế.
+When tuning, inspect actual SQL and execution plans on the target database. Do not assume the natural-ID loader is always faster than a JPQL query over a unique column when both ultimately hit the same index. Caching and persistence context benefits depend on actual usage patterns.
 
-## 14. Ví dụ luồng nghiệp vụ: nhận yêu cầu cập nhật giá theo SKU
+## 14. Business Flow Example: Receiving a Price Update Request by SKU
 
-Giả sử API nhận dữ liệu từ hệ thống thương mại:
+Suppose an API receives data from a commerce system:
 
 ```json
 {
@@ -874,16 +874,16 @@ Giả sử API nhận dữ liệu từ hệ thống thương mại:
 }
 ```
 
-Bước xử lý đề xuất:
+Recommended processing steps:
 
-1. Chuẩn hóa SKU theo quy tắc đã thống nhất.
-2. Mở transaction và persistence context phù hợp.
-3. Tra cứu sản phẩm bằng `bySimpleNaturalId` hoặc repository JPA.
-4. Nếu không tồn tại, trả lỗi rõ ràng hoặc áp dụng chính sách tạo mới đã được định nghĩa.
-5. Nếu tồn tại, kiểm tra quyền cập nhật/tenant, sửa các thuộc tính nghiệp vụ được phép.
-6. Commit transaction; xử lý xung đột optimistic locking hoặc dữ liệu không hợp lệ nếu xảy ra.
+1. Normalize the SKU per agreed rules.
+2. Open a suitable transaction and persistence context.
+3. Look up the product via `bySimpleNaturalId` or a JPA repository.
+4. If not found, return a clear error or apply the defined creation policy.
+5. If found, verify update/tenant permissions and update allowed business attributes.
+6. Commit the transaction; handle optimistic locking conflicts or invalid data if they arise.
 
-Một service dùng Hibernate API:
+A service using the Hibernate API:
 
 ```java
 import java.math.BigDecimal;
@@ -917,11 +917,11 @@ public class ProductPriceService {
                     );
                 }
 
-                // Giả sử entity thực tế có thuộc tính price
-                // và method changePrice(BigDecimal).
+                // Assuming the actual entity has a price field
+                // and a changePrice(BigDecimal) method.
                 product.changePrice(newPrice);
 
-                // Dirty checking ghi UPDATE vào transaction.
+                // Dirty checking writes the UPDATE in the transaction.
                 tx.commit();
             } catch (RuntimeException ex) {
                 if (tx.isActive()) {
@@ -934,71 +934,70 @@ public class ProductPriceService {
 }
 ```
 
-Đoạn service trên **minh họa kiến trúc**; để chạy nguyên vẹn, bổ sung `price` và `changePrice(BigDecimal)` vào entity `Product` ở mục 4, cùng schema/migration tương ứng.
+This service **illustrates architecture**; to run as-is, add `price` and `changePrice(BigDecimal)` to the `Product` entity in Section 4 along with matching schema/migrations.
 
-Không cần gọi `session.update(product)` với entity được `load` trong cùng session; entity đó đã managed. Hibernate thực hiện dirty checking khi flush/commit. Nếu cần nhận biết xung đột cập nhật giá trong nhiều transaction, thêm `@Version` cho entity và xây dựng chính sách retry hoặc thông báo lỗi.
+You do not need to call `session.update(product)` on an entity loaded inside the same session; it is already managed. Hibernate performs dirty checking on flush/commit. To detect concurrent price updates across transactions, add `@Version` to the entity and build retry or error-reporting policies.
 
-## 15. Khi nào nên dùng `@NaturalId` và khi nào chỉ cần JPQL?
+## 15. When to Use `@NaturalId` vs. Plain JPQL?
 
-**`@NaturalId` thích hợp** khi một định danh nghiệp vụ thực sự ổn định, được truy vấn lặp lại, có quy tắc unique rõ ràng và ứng dụng chấp nhận dùng extension Hibernate. Với một hệ thống truy cập rất nhiều lần bằng SKU, API nạp theo natural ID cộng với natural-ID cache được cấu hình đúng có thể hữu ích.
+**`@NaturalId` fits well** when a business identifier is truly stable, queried repeatedly, has clear uniqueness rules, and the application accepts using a Hibernate extension. For a system performing frequent SKU lookups, the natural-ID loading API combined with a properly configured natural-ID cache can be helpful.
 
-**JPQL hoặc Spring Data repository thông thường thích hợp** khi ứng dụng cần độc lập provider, natural key biến động thường xuyên, truy vấn liên quan nhiều tiêu chí hoặc unique constraint chỉ là một quy tắc dữ liệu mà không cần cơ chế natural-ID riêng.
+**JPQL or standard Spring Data repositories fit well** when provider independence is required, natural keys change often, queries involve multiple criteria, or a unique constraint is merely a data rule without needing dedicated natural-ID machinery.
 
-| Tình huống | Lựa chọn thường hợp lý |
+| Scenario | Generally Reasonable Choice |
 |---|---|
-| Lấy entity theo surrogate primary key | `EntityManager.find` / `Session.find` |
-| Lấy entity theo SKU immutable trong ứng dụng Hibernate | `@NaturalId` + `bySimpleNaturalId` |
-| Lấy entity theo cặp tenant + external code | `@NaturalId` trên cả hai field + `byNaturalId` |
-| Truy vấn nghiệp vụ portable | JPQL/Criteria API hoặc repository JPA |
-| Chỉ cần database từ chối mã trùng | Unique constraint/index; `@NaturalId` là tùy chọn |
-| Khóa nghiệp vụ phải đổi thường xuyên | Cân nhắc JPQL với unique index hoặc `@NaturalId(mutable = true)` nếu lợi ích thực sự rõ |
-| Dữ liệu phải được upsert cạnh tranh cao | Transaction + unique constraint + chiến lược upsert, **không chỉ** `@NaturalId` |
-| Lookup được dùng nhiều giữa các session | Cân nhắc `@NaturalIdCache` và second-level cache provider thực tế |
+| Fetch entity by surrogate primary key | `EntityManager.find` / `Session.find` |
+| Fetch entity by immutable SKU in a Hibernate app | `@NaturalId` + `bySimpleNaturalId` |
+| Fetch entity by tenant + external code pair | `@NaturalId` on both fields + `byNaturalId` |
+| Portable business query | JPQL/Criteria API or JPA repository |
+| Only need database to reject duplicate codes | Unique constraint/index; `@NaturalId` is optional |
+| Business key must change frequently | Consider JPQL with unique index, or `@NaturalId(mutable = true)` if clear benefit exists |
+| Data requires high-concurrency upsert | Transaction + unique constraint + upsert strategy, **not solely** `@NaturalId` |
+| Lookups repeated heavily across sessions | Consider `@NaturalIdCache` with an actual second-level cache provider |
 
-## 16. Những nhầm lẫn phổ biến
+## 16. Common Misconceptions
 
-| Hiểu lầm | Hiểu đúng |
+| Misconception | Correct Understanding |
 |---|---|
-| `@NaturalId` có nghĩa Hibernate không cần `@Id`. | Entity vẫn cần định danh primary key theo mô hình JPA/Hibernate. |
-| `@NaturalId` và `@Column(unique = true)` là một. | Một bên mô tả natural ID trong ORM; bên kia khai báo uniqueness cho DDL. |
-| Có unique constraint thì tự gọi được `bySimpleNaturalId`. | Phải khai báo `@NaturalId` để Hibernate nhận diện natural ID. |
-| `EntityManager.find(Product.class, sku)` tìm theo natural ID. | `find` luôn tìm theo primary key. |
-| `bySimpleNaturalId` dùng được với hai field natural ID. | Khóa ghép phải dùng `byNaturalId(...).using(...).load()`. |
-| `@NaturalIdCache` tự động có cache giữa session. | Cần cấu hình second-level cache provider và cơ chế cache tương ứng. |
-| Cache natural ID đã có là không cần SQL để tải entity. | Cache ánh xạ natural ID sang PK khác với cache trạng thái entity. |
-| `mutable = true` tự giải quyết mọi vấn đề khi đổi mã nghiệp vụ. | Vẫn cần transaction, unique constraint, xử lý cache và tham chiếu ngoài hệ thống. |
-| Kiểm tra không tồn tại trước khi insert sẽ ngăn mã trùng. | Hai transaction có thể cùng thấy “chưa tồn tại”; DB unique constraint mới chặn race. |
-| `@NaturalId` tự định nghĩa `equals()/hashCode()`. | Equality Java phải được thiết kế riêng theo domain và vòng đời entity. |
-| Một mã unique trong tenant là unique toàn cục. | Phải đặt phạm vi tenant vào key hoặc dùng chiến lược isolation phù hợp. |
+| `@NaturalId` means Hibernate does not need `@Id`. | The entity still needs a primary key identifier per the JPA/Hibernate model. |
+| `@NaturalId` and `@Column(unique = true)` are the same. | One describes the natural ID in the ORM; the other declares uniqueness for DDL. |
+| Having a unique constraint lets you call `bySimpleNaturalId`. | `@NaturalId` must be declared so Hibernate recognizes the natural ID. |
+| `EntityManager.find(Product.class, sku)` searches by natural ID. | `find` always looks up by primary key. |
+| `bySimpleNaturalId` works with two natural ID fields. | Composite keys must use `byNaturalId(...).using(...).load()`. |
+| `@NaturalIdCache` automatically enables cross-session caching. | A second-level cache provider and cache settings must be configured. |
+| Having the natural-ID cache means no SQL is needed to load the entity. | Caching the natural-ID-to-PK mapping differs from caching entity state. |
+| `mutable = true` solves everything when changing business keys. | Transactions, unique constraints, cache handling, and external references are still needed. |
+| Checking non-existence before insert prevents duplicates. | Two transactions can both see "does not exist"; DB unique constraints prevent races. |
+| `@NaturalId` defines `equals()/hashCode()` automatically. | Java equality must be designed separately for the domain and entity lifecycle. |
+| A code unique within a tenant is globally unique. | Include tenant scope in the key or use a proper isolation strategy. |
 
-## 17. Bài tập thực hành
+## 17. Practice Exercises
 
-**Bài A — Tìm sản phẩm theo SKU.** Tạo một `Product` với `sku = "sku-001"`, persist vào database thử nghiệm và dùng `bySimpleNaturalId` để tìm lại. Quan sát giá trị `id` và xác nhận entity đang nằm trong persistence context mới.
+**Exercise A — Finding a product by SKU.** Create a `Product` with `sku = "sku-001"`, persist it to a test database, and retrieve it using `bySimpleNaturalId`. Observe the `id` value and confirm the entity is managed in a new persistence context.
 
-**Bài B — Khóa ghép.** Tạo hai `InventoryItem` cùng `externalCode = "P-100"` nhưng khác `tenantId`. Dùng `byNaturalId(...).using("tenantId", ...).using("externalCode", ...)` để tìm chính xác từng item.
+**Exercise B — Composite key.** Create two `InventoryItem` records with the same `externalCode = "P-100"` but different `tenantId` values. Use `byNaturalId(...).using("tenantId", ...).using("externalCode", ...)` to load each item accurately.
 
-**Bài C — Vi phạm uniqueness.** Thử insert hai `Product` có cùng SKU trong hai transaction khác nhau. Quan sát exception tại thời điểm `flush` hoặc `commit`, rollback transaction lỗi và thiết kế kết quả phù hợp cho API.
+**Exercise C — Uniqueness violation.** Attempt to insert two `Product` records with the same SKU in two separate transactions. Observe the exception at `flush` or `commit`, roll back the failing transaction, and design an appropriate API error response.
 
-**Bài D — Natural ID mutable.** Khai báo `@NaturalId(mutable = true)` cho tên đăng nhập, thay tên trong một transaction và thử tra cứu bằng tên mới trước/sau `flush` để hiểu cơ chế synchronization.
+**Exercise D — Mutable natural ID.** Declare `@NaturalId(mutable = true)` on a login name, rename it inside a transaction, and try looking up by the new name before/after `flush` to observe the synchronization mechanism.
 
-**Bài E — Natural-ID cache.** Cấu hình second-level cache provider phù hợp rồi bật `@NaturalIdCache`. So sánh số lượng SQL giữa các lần truy vấn từ **các session khác nhau**, đồng thời phân biệt natural-ID lookup và entity load.
+**Exercise E — Natural-ID cache.** Configure a suitable second-level cache provider and enable `@NaturalIdCache`. Compare SQL counts across queries from **different sessions**, distinguishing natural-ID lookups from entity loads.
 
-**Bài F — Tính portable.** Viết lại hàm tìm SKU bằng JPQL hoặc Criteria API, không sử dụng `unwrap(Session.class)`, và so sánh trách nhiệm của hai API.
+**Exercise F — Portability.** Rewrite the SKU lookup function using JPQL or the Criteria API without `unwrap(Session.class)`, and compare the responsibilities of both APIs.
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-- Khóa tự nhiên là **định danh theo nghiệp vụ**; `@NaturalId` giúp Hibernate nhận biết và truy vấn bằng định danh đó.
-- `@Id` vẫn là **khóa chính**, phù hợp cho identity map và quan hệ ORM; natural ID là một con đường tra cứu bổ sung.
-- Dùng `bySimpleNaturalId` cho **một field**, `byNaturalId` với `using(...)` cho **nhiều field**.
-- Ưu tiên natural ID **bất biến**, chuẩn hóa dữ liệu và xác định rõ phạm vi uniqueness (đặc biệt với nhiều tenant).
-- Đảm bảo ràng buộc `UNIQUE` thực sự tồn tại ở database; `@NaturalId` không thay thế bảo vệ dữ liệu trước race condition.
-- `@NaturalIdCache` có thể tăng hiệu quả lookup giữa nhiều session khi đã cấu hình second-level cache, nhưng nó không phải entity cache hay query cache.
-- Khi cần tính độc lập provider hoặc truy vấn theo điều kiện linh hoạt, JPQL/Criteria vẫn là lựa chọn hợp lệ.
+- A natural key is a **business identifier**; `@NaturalId` helps Hibernate recognize and query by that identifier.
+- `@Id` remains the **primary key**, suited for identity maps and ORM associations; the natural ID is a supplementary lookup path.
+- Use `bySimpleNaturalId` for a **single field**, and `byNaturalId` with `using(...)` for **multiple fields**.
+- Prefer **immutable** natural IDs, normalize input consistently, and clearly define uniqueness scope (especially in multi-tenant systems).
+- Ensure a real `UNIQUE` constraint exists in the database; `@NaturalId` does not replace race-condition protection.
+- `@NaturalIdCache` can improve cross-session lookup efficiency when second-level caching is configured, though it is neither the entity cache nor the query cache.
+- When provider independence or flexible query predicates are needed, JPQL/Criteria remain valid choices.
 
-### Tài liệu tham khảo
+### References
 
 - [Hibernate ORM User Guide — Natural Ids](https://docs.jboss.org/hibernate/orm/6.6/userguide/html_single/Hibernate_User_Guide.html#naturalid)
 - [Hibernate ORM JavaDoc — `NaturalId`](https://docs.jboss.org/hibernate/orm/6.6/javadocs/org/hibernate/annotations/NaturalId.html)
 - [Hibernate ORM JavaDoc — `NaturalIdCache`](https://docs.jboss.org/hibernate/orm/6.6/javadocs/org/hibernate/annotations/NaturalIdCache.html)
-- [Jakarta Persistence Specification — Entity identity và queries](https://jakarta.ee/specifications/persistence/3.1/jakarta-persistence-spec-3.1)
-
+- [Jakarta Persistence Specification — Entity identity and queries](https://jakarta.ee/specifications/persistence/3.1/jakarta-persistence-spec-3.1)

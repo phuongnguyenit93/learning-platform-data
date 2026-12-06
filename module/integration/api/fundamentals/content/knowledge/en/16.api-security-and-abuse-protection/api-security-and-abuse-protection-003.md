@@ -1,14 +1,14 @@
-# Ngăn cập nhật ngoài ý muốn qua trường dữ liệu không được phép
+# Preventing Unintended Updates via Disallowed Fields
 
-Một API cho phép người dùng sửa **ghi chú giao hàng** của đơn hàng không có nghĩa người dùng được sửa luôn **chủ sở hữu**, **tổ chức sở hữu**, **tổng tiền** hoặc **trạng thái thanh toán**. Nếu server nhận mọi trường trong JSON rồi sao chép thẳng vào bản ghi dữ liệu, một request có cú pháp hoàn toàn hợp lệ có thể tạo ra thay đổi trái quy tắc nghiệp vụ.
+An API allowing users to edit an order's **shipping note** does not mean users may also edit its **owner**, **owning organization**, **total amount**, or **payment status**. If the server accepts every field in JSON and copies it straight into the data record, a completely syntactically valid request can produce changes that violate business rules.
 
-Vấn đề thường được gọi là **mass assignment** hoặc **overposting**: quá trình tự động gán thuộc tính từ dữ liệu client cung cấp vào đối tượng nội bộ mà thiếu danh sách trường và quyền cập nhật phù hợp. Trong API, đây là một dạng rủi ro liên quan đến **Broken Object Property Level Authorization (BOPLA)**: người gọi được phép truy cập một tài nguyên nhưng lại có thể thao tác trên thuộc tính họ không được phép sửa.
+This issue is commonly called **mass assignment** or **overposting**: automatically binding properties from client-supplied data into internal objects without an appropriate field allowlist and update authorization. In APIs, this is a risk associated with **Broken Object Property Level Authorization (BOPLA)**: the caller is authorized to access a resource yet can manipulate properties they are not permitted to modify.
 
-Bài học nằm trong chương **Bảo vệ API trước đầu vào và lưu lượng không tin cậy**, thuộc module **INTEGRATION_API_FUNDAMENTALS**. Khi thiết kế API như một hợp đồng giữa các hệ thống, cần định nghĩa rõ **trường nào client được gửi**, **trường nào server sở hữu**, **quyền nào áp dụng cho từng trường** và **cách server từ chối cập nhật ngoài ý muốn**. Kiểm tra JSON đúng kiểu mới chỉ là bước đầu; kiểm soát quyền sửa dữ liệu mới bảo vệ được ngữ nghĩa và tính toàn vẹn.
+This lesson belongs to the chapter **Protecting APIs Against Untrusted Input and Traffic**, part of the **INTEGRATION_API_FUNDAMENTALS** module. When designing an API as a contract between systems, you must explicitly define **which fields the client may send**, **which fields the server owns**, **which permissions apply to each field**, and **how the server rejects unintended updates**. Type-checking JSON is only the first step; controlling write permissions protects semantics and integrity.
 
-## 1. Một lỗi nhỏ trong cập nhật có thể thay đổi dữ liệu quan trọng
+## 1. A Small Update Flaw Can Alter Critical Data
 
-Giả sử API hỗ trợ chỉnh sửa ghi chú và địa chỉ giao hàng khi đơn hàng còn ở trạng thái **draft**:
+Suppose the API supports editing the shipping note and shipping address while an order is still in **draft** state:
 
 ~~~http
 PATCH /v1/orders/ord_901 HTTP/1.1
@@ -17,18 +17,18 @@ Content-Type: application/merge-patch+json
 If-Match: "order-901-v7"
 
 {
-  "shipping_note": "Giao trong giờ hành chính",
+  "shipping_note": "Deliver during business hours",
   "shipping_address": {
     "city": "Hà Nội"
   }
 }
 ~~~
 
-Đây là yêu cầu hợp lệ **nếu** người gọi có quyền sửa đơn hàng, trạng thái cho phép thay đổi và hợp đồng chấp nhận các trường đó. Tuy nhiên, một client không đáng tin có thể tự gửi thêm trường vốn chỉ nên được server quản lý:
+This is a valid request **if** the caller is authorized to update the order, its state allows modification, and the contract accepts those fields. However, an untrusted client can include extra fields that should only be managed by the server:
 
 ~~~json
 {
-  "shipping_note": "Giao trong giờ hành chính",
+  "shipping_note": "Deliver during business hours",
   "tenant_id": "org_other",
   "owner_id": "user_other",
   "total_amount": 0,
@@ -37,84 +37,84 @@ If-Match: "order-901-v7"
 }
 ~~~
 
-Server **không được coi các trường thêm vào là hợp lệ chỉ vì JSON parse thành công**. Những giá trị trên có thể làm chuyển quyền sở hữu, sai lệch đối soát hoặc bỏ qua quy trình giao hàng nếu bị ghi thẳng vào cơ sở dữ liệu.
+The server **must not treat extra fields as valid just because JSON parsing succeeds**. Those values could transfer ownership, corrupt reconciliation, or bypass fulfillment workflows if written directly to the database.
 
-Một triển khai nguy hiểm có thể mang ý tưởng sau:
+A dangerous implementation might follow this idea:
 
 ~~~typescript
-// KHÔNG NÊN: body do caller kiểm soát được sao chép vào đối tượng lưu trữ.
+// DO NOT DO THIS: caller-controlled body copied straight into persistence object.
 const input = await request.json();
 Object.assign(orderRecord, input);
 await orderRepository.save(orderRecord);
 ~~~
 
-Đây là đoạn mã **minh họa lỗi thiết kế**, không phải cách triển khai được khuyến nghị. Kể cả khi lớp ORM có cơ chế theo dõi thay đổi, việc gán hàng loạt các thuộc tính không kiểm soát vẫn có thể ghi những trường đáng lẽ client không được quyết định.
+This snippet **illustrates a design flaw**, not a recommended implementation. Even when an ORM tracks changes, uncontrolled bulk property assignment can still write fields the client should never decide.
 
-**Điểm cốt lõi:** bảo vệ không thể phụ thuộc vào việc giao diện chỉ hiển thị hai ô nhập liệu. Người gọi API có thể tự tạo HTTP request, sửa JSON, gửi script hoặc dùng phiên bản client khác. **Ranh giới tin cậy nằm ở server**, nơi dữ liệu phải được giải mã, xác thực, phân quyền và ánh xạ một cách có chủ đích.
+**Key takeaway:** protection cannot rely on the UI displaying only two input boxes. API callers can craft raw HTTP requests, edit JSON, run scripts, or use modified clients. **The trust boundary sits on the server**, where data must be decoded, validated, authorized, and mapped intentionally.
 
-## 2. Phân loại thuộc tính theo ai có quyền quyết định
+## 2. Classifying Properties by Decision Authority
 
-Trước khi thiết kế request schema, hãy phân nhóm trường dữ liệu:
+Before designing the request schema, group fields by ownership:
 
-| Loại trường | Ví dụ ở đơn hàng | Quy tắc cập nhật |
+| Field Category | Order Examples | Update Rules |
 | --- | --- | --- |
-| **Client-editable** | shipping_note, một số thuộc tính shipping_address | Chỉ được sửa qua endpoint và trạng thái phù hợp |
-| **Server-owned** | tenant_id, owner_id, created_at | Server xác định từ ngữ cảnh đã xác thực hoặc sự kiện nội bộ |
-| **Computed/derived** | total_amount, tax_amount, risk_score | Tính từ quy tắc nghiệp vụ; không tin vào số client tự khai báo |
-| **Lifecycle-controlled** | status, payment_status, fulfilled_at | Chỉ thay đổi thông qua thao tác và điều kiện chuyển trạng thái |
-| **Privileged** | approval_override, credit_limit | Cần quyền chuyên biệt và thường cần audit |
-| **Read-only projection** | customer.display_name, last_modified_by | Có thể trả trong response nhưng không nhận như thuộc tính được phép sửa |
-| **Quan hệ tham chiếu** | customer_id, product_id | Có thể bị giới hạn theo tenant, quyền truy cập và trạng thái tài nguyên |
+| **Client-editable** | shipping_note, selected shipping_address fields | Modifiable only via appropriate endpoints and states |
+| **Server-owned** | tenant_id, owner_id, created_at | Determined by server from verified context or internal events |
+| **Computed/derived** | total_amount, tax_amount, risk_score | Calculated by business rules; never trust client-asserted numbers |
+| **Lifecycle-controlled** | status, payment_status, fulfilled_at | Changed only through authorized operations and transition guards |
+| **Privileged** | approval_override, credit_limit | Requires dedicated privileges and typically auditing |
+| **Read-only projection** | customer.display_name, last_modified_by | May appear in responses but never accepted as writable properties |
+| **Reference relations** | customer_id, product_id | Restricted by tenant, access rights, and resource state |
 
-Một thuộc tính **có thể xuất hiện trong response** hoàn toàn không đồng nghĩa **có thể xuất hiện trong request cập nhật**. Đây là lý do nên tách hợp đồng dữ liệu theo thao tác thay vì dùng một object schema cho mọi request và response.
+A property **appearing in a response** is in no way synonymous with **being allowed in an update request**. This is why data contracts should be split per operation instead of reusing a single object schema for all requests and responses.
 
-### 2.1. Quyền sửa phụ thuộc nhiều hơn tên trường
+### 2.1. Write Permission Depends on More Than Field Name
 
-Không phải mọi thuộc tính chỉ có nhãn cố định “được sửa” hoặc “không được sửa”. Ví dụ:
+Not every property has a static "editable" or "non-editable" label. For example:
 
-| Trường | Người mua khi draft | Người mua khi confirmed | Nhân viên vận hành |
+| Field | Buyer in draft | Buyer in confirmed | Operations Staff |
 | --- | --- | --- | --- |
-| shipping_note | Có thể sửa | Tùy chính sách | Có thể sửa nếu được ủy quyền |
-| shipping_address | Có thể sửa | Thường cần quy trình thay đổi riêng | Theo quy trình vận hành |
-| status | Không sửa trực tiếp | Không sửa trực tiếp | Thực hiện hành động nghiệp vụ được cấp quyền |
-| total_amount | Không | Không | Không sửa trực tiếp; dùng quy trình tính/điều chỉnh |
-| tenant_id | Không | Không | Không tùy ý chuyển quyền sở hữu |
-| approved_by | Không | Không | Server ghi từ danh tính thực sự phê duyệt |
+| shipping_note | Editable | Policy-dependent | Editable if delegated |
+| shipping_address | Editable | Usually requires separate change flow | Per operational workflow |
+| status | Not directly editable | Not directly editable | Performs authorized business action |
+| total_amount | No | No | Not directly editable; uses calculation/adjustment flow |
+| tenant_id | No | No | Cannot arbitrarily transfer ownership |
+| approved_by | No | No | Recorded by server from the actual approving identity |
 
-Như vậy, **field-level authorization** là quyết định theo **chủ thể + hành động + tài nguyên + trạng thái + trường dữ liệu**. Một danh sách trường cho phép ở mức parser ngăn việc nhận trường ngoài hợp đồng, nhưng server vẫn phải thực hiện kiểm tra quyền/nghiệp vụ trước khi ghi.
+Thus, **field-level authorization** is decided by **subject + action + resource + state + field**. A parser-level field allowlist prevents accepting out-of-contract fields, but the server must still enforce permission/business checks before writing.
 
-## 3. Phân biệt kiểm tra schema và kiểm tra quyền
+## 3. Distinguishing Schema Validation from Permission Checks
 
-Có ít nhất bốn câu hỏi độc lập:
+There are at least four independent questions:
 
-1. **JSON có đúng cú pháp không?** Body có parse được hay không?
-2. **Trường có nằm trong hợp đồng cập nhật không?** API có cho phép gửi shipping_note nhưng cấm tenant_id?
-3. **Giá trị có hợp lệ không?** Ghi chú có quá dài, địa chỉ có đúng kiểu, tiền tệ có phù hợp không?
-4. **Caller có quyền sửa trường đó trong hoàn cảnh hiện tại không?** Người mua có được sửa địa chỉ sau khi giao cho đơn vị vận chuyển không?
+1. **Is the JSON syntactically valid?** Can the body be parsed?
+2. **Are the fields in the update contract?** Does the API permit sending `shipping_note` while forbidding `tenant_id`?
+3. **Are the values valid?** Is the note too long, is the address the right type, is the currency valid?
+4. **Is the caller authorized to modify that field in the current situation?** May the buyer change the address after handoff to the carrier?
 
-Nếu chỉ dùng schema cho phép mọi trường có kiểu đúng, request **"payment_status": "paid"** có thể qua bước validation dù người mua không có quyền xác nhận đã thanh toán.
+If a schema merely permits any field of the right type, a request with `"payment_status": "paid"` could pass validation even though the buyer has no right to confirm payment.
 
-Ngược lại, dù một người quản trị có quyền cập nhật một trường theo quy trình riêng, **endpoint sửa ghi chú giao hàng** vẫn nên từ chối trường đó. Đặc quyền của người gọi không tự thay đổi ngữ nghĩa của endpoint.
+Conversely, even if an administrator has authority to update a field through a dedicated process, the **shipping-note edit endpoint** should still reject that field. A caller's privileges do not automatically change an endpoint's semantics.
 
-### 3.1. Đầu vào không đáng tin dù đến từ hệ thống nội bộ
+### 3.1. Input Is Untrusted Even from Internal Systems
 
-Trong tích hợp service-to-service, hệ thống phía gọi cũng có thể mắc lỗi serialization, truyền nhầm toàn bộ object hoặc bị xâm nhập. Một service có token hợp lệ không có nghĩa nội dung body của nó được phép ghi vào mọi cột. Server vẫn cần:
+In service-to-service integrations, calling systems can also suffer serialization bugs, pass entire objects accidentally, or be compromised. A service holding a valid token does not mean its request body may overwrite every column. The server must still:
 
-- Xác minh danh tính client và quyền thao tác.
-- Áp dụng schema request đúng endpoint, phiên bản và loại tài nguyên.
-- Chỉ nhận những trường nằm trong danh sách được phép.
-- Kiểm tra các bất biến, quan hệ và trạng thái hiện hành.
-- Ghi audit cho các hành động nhạy cảm theo chính sách.
+- Verify client identity and operation permissions.
+- Apply the request schema matching the endpoint, version, and resource type.
+- Accept only fields in the permitted allowlist.
+- Verify invariants, relationships, and current state.
+- Record audit logs for sensitive actions per policy.
 
-Tư tưởng **“client đáng tin nên có thể ghi mọi thuộc tính”** làm ranh giới bảo mật khó kiểm soát khi tích hợp tăng số lượng.
+The mindset **"trusted client, so it can write any property"** makes security boundaries hard to govern as integrations grow.
 
-## 4. Dùng request DTO hoặc input model tách khỏi database entity
+## 4. Separating Request DTOs / Input Models from Database Entities
 
-Một biện pháp hiệu quả là có **request model riêng** cho từng thao tác và chỉ chuyển sang các trường dữ liệu được công bố. Ví dụ, API đơn hàng hỗ trợ một bản cập nhật có chủ đích:
+An effective safeguard is maintaining a **separate request model** per operation and mapping only published fields. For example, the orders API supports an intentional update:
 
 ~~~json
 {
-  "shipping_note": "Để hàng tại quầy lễ tân",
+  "shipping_note": "Leave at reception desk",
   "shipping_address": {
     "city": "Đà Nẵng",
     "postal_code": "550000"
@@ -122,11 +122,11 @@ Một biện pháp hiệu quả là có **request model riêng** cho từng thao
 }
 ~~~
 
-Request này không chứa **tenant_id**, **owner_id**, **status**, **total_amount** hoặc **version**. Những trường đó có thể tồn tại ở entity nội bộ, nhưng không thuộc hợp đồng patch này.
+This request does not contain `tenant_id`, `owner_id`, `status`, `total_amount`, or `version`. Those fields may exist on the internal entity, but they are not part of this patch contract.
 
-### 4.1. JSON Schema giới hạn trường đầu vào
+### 4.1. JSON Schema Restricting Input Fields
 
-Ví dụ schema cho một payload cập nhật có chọn lọc, dùng JSON Schema Draft 2020-12:
+Example schema for a selective update payload using JSON Schema Draft 2020-12:
 
 ~~~json
 {
@@ -139,7 +139,7 @@ Ví dụ schema cho một payload cập nhật có chọn lọc, dùng JSON Sche
     "shipping_note": {
       "type": ["string", "null"],
       "maxLength": 500,
-      "description": "null xóa ghi chú theo quy ước Merge Patch"
+      "description": "null removes the note per Merge Patch convention"
     },
     "shipping_address": {
       "type": "object",
@@ -160,40 +160,40 @@ Ví dụ schema cho một payload cập nhật có chọn lọc, dùng JSON Sche
 }
 ~~~
 
-Thuộc tính **additionalProperties: false** tại cấp cao nhất từ chối các khóa ngoài **shipping_note** và **shipping_address**; ở object lồng nhau, nó từ chối các trường khác ngoài **city** và **postal_code**. Cần kiểm tra **từng cấp lồng nhau**: đặt additionalProperties ở object gốc không tự giới hạn mọi object con.
+Setting `additionalProperties: false` at the top level rejects keys other than `shipping_note` and `shipping_address`; in the nested object, it rejects fields other than `city` and `postal_code`. You must check **every nested level**: placing `additionalProperties` on the root object does not automatically restrict child objects.
 
-Schema này minh họa một tập trường **được phép về cấu trúc**, chứ chưa chứng minh:
+This schema illustrates a **structurally permitted field set**, without yet proving that:
 
-- Người gọi có quyền cập nhật đơn hàng.
-- Đơn hàng vẫn ở trạng thái cho phép sửa.
-- City và postal_code thực sự khớp nhau theo quy tắc địa chỉ.
-- Giá trị cuối cùng sau khi merge đáp ứng những ràng buộc đầy đủ của tài nguyên.
-- Quan hệ với tenant hay dữ liệu khác không bị vi phạm.
+- The caller has permission to update the order.
+- The order is still in an editable state.
+- City and postal_code actually match according to address rules.
+- The final values after merging satisfy all resource constraints.
+- Tenant or other cross-resource relationships are not violated.
 
-Những điều kiện đó phải được kiểm tra trong nghiệp vụ và ranh giới dữ liệu thích hợp. JSON Schema là công cụ mô tả/kiểm tra cấu trúc, **không thay thế authorization**.
+Those conditions must be checked in business logic and appropriate data boundaries. JSON Schema describes and validates structure; **it does not replace authorization**.
 
-### 4.2. readOnly trong schema không phải chốt bảo mật
+### 4.2. `readOnly` in Schemas Is Not a Security Gate
 
-Trong OpenAPI, thuộc tính **readOnly** thường dùng để mô tả trường chỉ xuất hiện ở phản hồi hoặc không được client gửi để ghi. Nhưng mô tả tài liệu **không tự khiến mọi server/framework từ chối ghi**. Việc một thuộc tính có readOnly trong OpenAPI hoặc chú thích trong JSON Schema không phải lý do để server bỏ qua kiểm tra đầu vào và quyền.
+In OpenAPI, `readOnly` is commonly used to describe fields that appear only in responses or should not be sent by clients for writes. However, documentation annotations **do not automatically cause every server/framework to reject writes**. Having `readOnly` in OpenAPI or annotations in JSON Schema is never a reason for the server to skip input and permission checks.
 
-Nên sử dụng **schema request chuyên biệt** thay vì tái dùng nguyên schema response:
+Use **dedicated request schemas** instead of reusing the response schema:
 
-| Hợp đồng | Trường điển hình |
+| Contract | Typical Fields |
 | --- | --- |
 | CreateOrderRequest | customer_id, items, shipping_address |
-| UpdateOrderRequest | shipping_note, một số trường shipping_address |
-| ConfirmOrderRequest | expected_version hoặc tham số nghiệp vụ cần thiết |
-| OrderResponse | id, tenant_id, status, total_amount, created_at, version cùng dữ liệu được phép hiển thị |
+| UpdateOrderRequest | shipping_note, selected shipping_address fields |
+| ConfirmOrderRequest | expected_version or required business parameters |
+| OrderResponse | id, tenant_id, status, total_amount, created_at, version plus displayable data |
 
-Tên trên là ví dụ. Điểm quan trọng là **mỗi thao tác có tập dữ liệu đầu vào độc lập với cấu trúc entity và phản hồi**, tránh vô tình mở quyền khi entity được thêm cột.
+These names are examples. The point is that **each operation has an input field set independent of the entity and response structures**, preventing accidental privilege expansion when columns are added to the entity.
 
-## 5. PATCH, PUT và ý nghĩa trường vắng mặt
+## 5. PATCH, PUT, and the Meaning of Omitted Fields
 
-Chọn phương thức HTTP không tự quyết định được các trường có thể sửa. Server cần công bố rõ phạm vi cập nhật theo từng phương thức và media type.
+Choosing an HTTP method does not by itself define which fields may be edited. The server must publish explicit update scope per method and media type.
 
-### 5.1. PATCH chỉ cập nhật phần được phép
+### 5.1. PATCH Updates Only Permitted Parts
 
-Ví dụ API hỗ trợ **JSON Merge Patch**:
+For an API supporting **JSON Merge Patch**:
 
 ~~~http
 PATCH /v1/orders/ord_901 HTTP/1.1
@@ -201,11 +201,11 @@ Content-Type: application/merge-patch+json
 If-Match: "order-901-v7"
 
 {
-  "shipping_note": "Giao sau 17 giờ"
+  "shipping_note": "Deliver after 5 PM"
 }
 ~~~
 
-Trong mô hình JSON Merge Patch (RFC 7396), trường **vắng mặt** nghĩa là **không yêu cầu thay đổi** trường đó; với trường object, **null** có nghĩa là **xóa member** theo phép merge. API phải làm rõ điều đó áp dụng ra sao vào mô hình nghiệp vụ. Ví dụ:
+In the JSON Merge Patch model (RFC 7396), an **omitted** field means **no change requested** for that field; for object members, **null** means **remove the member** under the merge operation. The API must clarify how this maps onto the business model. For example:
 
 ~~~json
 {
@@ -213,9 +213,9 @@ Trong mô hình JSON Merge Patch (RFC 7396), trường **vắng mặt** nghĩa l
 }
 ~~~
 
-Payload trên yêu cầu loại bỏ member shipping_note ở JSON đích theo Merge Patch; server có thể ánh xạ thành “xóa ghi chú” nếu hợp đồng cho phép. Nó **không có nghĩa** người gọi được gán mọi trường tùy ý thành NULL. Nếu muốn xóa địa chỉ khi chính sách cấm, server phải từ chối.
+This payload requests removing the `shipping_note` member in the target JSON under Merge Patch; the server can map this to "clear the note" if the contract permits. It **does not mean** the caller may set any arbitrary field to NULL. If clearing an address is forbidden by policy, the server must reject it.
 
-Với:
+Given:
 
 ~~~json
 {
@@ -225,39 +225,39 @@ Với:
 }
 ~~~
 
-JSON Merge Patch áp dụng đệ quy lên object, nên các member khác của shipping_address được giữ nếu chúng không bị nhắc đến. **Tuy nhiên việc merge không đồng nghĩa cứ ghép JSON vào entity là hợp lệ.** Server phải validate payload, kiểm tra quyền với trường con, áp dụng phép merge có kiểm soát, rồi kiểm tra trạng thái tài nguyên sau cập nhật.
+JSON Merge Patch applies recursively to objects, so other members of `shipping_address` are preserved when unmentioned. **However, merging does not mean blindly merging JSON into the entity is valid.** The server must validate the payload, check child-field permissions, apply a controlled merge, and validate the resulting resource state.
 
-**Lưu ý quan trọng:** JSON Merge Patch có giới hạn khi cần biểu diễn giá trị null thực sự khác với xóa member. Nếu nghiệp vụ cần phân biệt hai ý nghĩa đó, cân nhắc media type khác hoặc endpoint riêng, và nêu rõ trong hợp đồng.
+**Important note:** JSON Merge Patch has limitations when representing an actual null value distinct from removing a member. If business logic must distinguish those two meanings, consider another media type or a dedicated endpoint, and document it in the contract.
 
-### 5.2. PUT không phải giấy phép ghi toàn bộ database entity
+### 5.2. PUT Is Not a License to Write the Entire Database Entity
 
-**PUT** có ngữ nghĩa thay thế hoặc tạo trạng thái biểu diễn của tài nguyên đích theo hợp đồng. Nhưng biểu diễn tài nguyên mà client được phép gửi có thể không chứa các trường do server quản lý. Server phải phân biệt **biểu diễn ghi hợp lệ** với toàn bộ cấu trúc lưu trữ.
+**PUT** carries the semantics of replacing or creating the representation of the target resource per the contract. Yet the resource representation a client may submit need not contain server-managed fields. The server must distinguish a **valid write representation** from the full persistence structure.
 
-Ví dụ, PUT một tài nguyên hồ sơ người dùng không có nghĩa client được sửa **is_admin** hoặc **tenant_id**. Nếu endpoint hỗ trợ thay thế đầy đủ các trường client sở hữu, hợp đồng phải xác định trường nào bị đặt về mặc định khi vắng mặt, trường nào thuộc server và không thể ghi, cũng như phản hồi khi client gửi trường cấm.
+For example, PUTting a user profile resource does not mean the client may alter `is_admin` or `tenant_id`. If an endpoint supports full replacement of client-owned fields, the contract must define which fields reset to defaults when omitted, which fields belong to the server and are non-writable, and how forbidden fields are rejected.
 
-### 5.3. JSON Patch phải kiểm tra từng đường dẫn thay đổi
+### 5.3. JSON Patch Must Validate Every Target Path
 
-Một API khác có thể dùng **application/json-patch+json** (RFC 6902):
+Another API might use **application/json-patch+json** (RFC 6902):
 
 ~~~json
 [
   {
     "op": "replace",
     "path": "/shipping_note",
-    "value": "Giao trước 18 giờ"
+    "value": "Deliver before 6 PM"
   }
 ]
 ~~~
 
-Với dạng này, danh sách cho phép không chỉ xét tên field cấp cao nhất: phải kiểm tra **path**, thao tác **op**, đối tượng đích và quyền đối với cả trường con. Ví dụ việc thao tác trên **/status**, **/tenant_id**, **/items/0/unit_price** hoặc chỉnh sửa cấu trúc để vô tình thay dữ liệu tính toán cần được xử lý đúng theo policy.
+With this format, allowlisting cannot check only top-level field names: you must validate the **path**, the **op** operation, the target element, and permissions for nested fields. Operations targeting `/status`, `/tenant_id`, `/items/0/unit_price`, or structural edits that indirectly alter computed data must be governed by policy.
 
-Các thao tác như **move** và **copy** còn có **from**, nên phải kiểm tra cả nguồn lẫn đích và những tác động phụ. Không nên chỉ kiểm tra ký tự đầu của chuỗi path; phải giải mã JSON Pointer theo quy tắc chuẩn trước khi đối chiếu đường dẫn cho phép. Một thư viện JSON Patch có thể áp dụng phép sửa đúng cú pháp nhưng **không biết quy tắc quyền của hệ thống**.
+Operations such as **move** and **copy** also carry **from**, so both source and destination plus side effects must be checked. Do not inspect only the raw string prefix of the path; decode the JSON Pointer per standard rules before matching against allowed paths. A JSON Patch library can apply syntactically valid edits while remaining **unaware of system authorization rules**.
 
-## 6. Danh sách cho phép phải được thực thi khi ánh xạ và khi ghi
+## 6. Allowlists Must Be Enforced at Mapping and Write Time
 
-Chiến lược vững chắc là **allowlist**: định nghĩa rõ trường được nhận ở endpoint và chỉ ánh xạ những trường đó vào đối tượng cập nhật. Tránh mô hình **denylist** chỉ chặn vài trường nhạy cảm hiện tại; khi entity thêm thuộc tính mới, denylist dễ bỏ sót.
+A robust strategy is an **allowlist**: explicitly define accepted fields at the endpoint and map only those fields into the update object. Avoid a **denylist** model that only blocks a few currently sensitive fields; when new properties are added to the entity, denylists easily miss them.
 
-Ví dụ TypeScript minh họa quá trình kiểm tra payload và tạo đối tượng thay đổi có chủ đích:
+TypeScript example illustrating payload validation and constructing an intentional changeset:
 
 ~~~typescript
 type UpdateOrderInput = {
@@ -312,12 +312,12 @@ function parseUpdateOrderInput(raw: unknown): UpdateOrderInput {
 }
 ~~~
 
-Đoạn mã cho thấy **trường không nằm trong allowlist gây lỗi** và chỉ những giá trị được kiểm tra mới được đưa vào cấu trúc cập nhật. Đây là minh họa thu gọn, chưa đầy đủ các ràng buộc chiều dài cho địa chỉ, quy tắc địa chỉ, normalization, quyền trường và cú pháp JSON Merge Patch tổng quát; trong hệ thống thật nên dùng một cơ chế validation/schema được kiểm thử kỹ lưỡng. **TypeScript type không bảo vệ dữ liệu runtime**: raw được parse từ request vẫn là dữ liệu không tin cậy.
+This snippet shows that **fields outside the allowlist raise errors** and only validated values enter the update structure. It is an abbreviated illustration, omitting full address length constraints, address rules, normalization, field permissions, and general JSON Merge Patch edge cases; real systems should use thoroughly tested validation/schema mechanisms. **TypeScript types do not protect runtime data**: the raw value parsed from a request remains untrusted data.
 
-Phần ánh xạ ở tầng nghiệp vụ cũng cần tường minh:
+Business-layer mapping must also be explicit:
 
 ~~~typescript
-// Minh họa ý tưởng, phụ thuộc repository và transaction thực tế.
+// Conceptual illustration; depends on actual repository and transaction boundaries.
 async function updateOrder(raw: unknown, actor: AuthenticatedActor, orderId: string) {
   const input = parseUpdateOrderInput(raw);
   const tenantId = await requireAuthorizedTenant(actor, "orders:write");
@@ -345,11 +345,11 @@ async function updateOrder(raw: unknown, actor: AuthenticatedActor, orderId: str
 }
 ~~~
 
-**AuthenticatedActor**, **requireAuthorizedTenant**, **authorizeFields**, **mergeAndValidateAddress** và **repository** đại diện cho các thành phần của hệ thống giả định, không phải hàm có sẵn. Phần cập nhật phải kiểm tra điều kiện **tenant, version và trạng thái** ở ranh giới ghi nhất quán phù hợp, không chỉ dựa vào object đã đọc trước đó. Khi cập nhật thành công, các trường như **updated_at**, **updated_by** và **version** nên được server ghi nhận theo quy tắc của hệ thống.
+`AuthenticatedActor`, `requireAuthorizedTenant`, `authorizeFields`, `mergeAndValidateAddress`, and `repository` represent hypothetical system components, not built-in functions. The update must enforce **tenant, version, and status** conditions at an appropriate consistent write boundary, not rely solely on the previously read object. On a successful update, fields such as `updated_at`, `updated_by`, and `version` should be recorded by the server according to system rules.
 
-### 6.1. Cập nhật bằng SQL phải chỉ đặt những cột được phép
+### 6.1. SQL Updates Must Set Only Permitted Columns
 
-Ví dụ một lệnh cập nhật có điều kiện:
+Example conditional update statement:
 
 ~~~sql
 UPDATE orders
@@ -362,13 +362,13 @@ WHERE tenant_id = :authorized_tenant_id
   AND version = :expected_version;
 ~~~
 
-Server phải kiểm tra số dòng được cập nhật, phân biệt dữ liệu không còn tồn tại với xung đột trạng thái/phiên bản theo hợp đồng. Với trường tùy chọn không có trong PATCH, không được dùng lệnh trên để đặt lại giá trị: cần xây dựng tập cột cập nhật **từ những trường đã được phép và thực sự hiện diện**. Không nối trực tiếp tên cột không đáng tin từ JSON vào SQL.
+The server must check the affected row count, distinguishing missing records from status/version conflicts per contract. For optional fields omitted from a PATCH, never use the statement above to overwrite existing values: construct the updated column set **from fields that are both permitted and actually present**. Never concatenate untrusted column names from JSON into SQL.
 
-**Không bao giờ lấy tenant_id của body làm điều kiện ủy quyền.** Dùng tenant được xác định từ ngữ cảnh đã được xác thực và kiểm tra quyền. Một payload chứa **tenant_id** phải bị xử lý theo chính sách từ chối/không hỗ trợ trường đó, không được thay đổi phạm vi thao tác.
+**Never use `tenant_id` from the request body as an authorization condition.** Use the tenant determined from the verified authentication and authorization context. A payload containing `tenant_id` must be handled under the policy rejecting unsupported fields rather than altering operation scope.
 
-## 7. Trường lồng nhau, mảng và quan hệ là những điểm dễ bỏ sót
+## 7. Nested Fields, Arrays, and Relations Are Easy to Miss
 
-Một allowlist ở object gốc chưa đủ để bảo vệ nested object:
+A root-level allowlist is insufficient to protect nested objects:
 
 ~~~json
 {
@@ -380,64 +380,64 @@ Một allowlist ở object gốc chưa đủ để bảo vệ nested object:
 }
 ~~~
 
-Nếu endpoint chỉ cho sửa city và postal_code thì **verified_by**, **is_verified** phải bị từ chối hoặc xử lý theo quy tắc rõ ràng. Không được để phương thức merge sâu tự động thêm hai trường này vào database.
+If the endpoint only allows editing `city` and `postal_code`, then `verified_by` and `is_verified` must be rejected or handled by explicit rules. Never let a deep-merge utility automatically write those two fields into the database.
 
-Các rủi ro tương tự xuất hiện ở:
+Similar risks arise with:
 
-- **Đối tượng lồng nhau:** thông tin tài khoản, địa chỉ, cấu hình thanh toán hoặc điều kiện phê duyệt.
-- **Mảng:** cập nhật một dòng hàng có thể vô tình cho sửa unit_price hoặc discount vốn phải do server tính.
-- **Quan hệ tham chiếu:** thay customer_id hoặc product_id có thể trỏ đến đối tượng của tenant khác; cần kiểm tra quyền và sự tồn tại trong phạm vi hợp lệ.
-- **Bộ dữ liệu động:** map key/value, thuộc tính tùy biến hoặc metadata do client định nghĩa phải có namespace và chính sách hạn chế, không được trộn với trường hệ thống.
-- **Bulk update:** mỗi đối tượng và mỗi phần tử trong lô đều phải qua authorization/validation; không chỉ xác thực item đầu tiên.
+- **Nested objects:** account details, addresses, payment settings, or approval criteria.
+- **Arrays:** updating a line item could accidentally allow editing `unit_price` or `discount` that must be server-computed.
+- **Reference relations:** changing `customer_id` or `product_id` can point to another tenant's object; verify permissions and existence within valid scope.
+- **Dynamic maps:** key/value maps, custom attributes, or client-defined metadata must have namespaces and restriction policies so they cannot collide with system fields.
+- **Bulk updates:** every object and every element in a batch must go through authorization and validation; never validate only the first item.
 
-### 7.1. Kiểm tra trước và sau khi cập nhật
+### 7.1. Validate Before and After Applying Updates
 
-Ví dụ một đơn hàng có thể hợp lệ khi nhận riêng từng trường **quantity** và **unit_price**, nhưng tổng tiền sau khi cập nhật lại không khớp. Nếu client chỉ được đổi quantity, server cần tính lại tổng tiền theo nguồn giá có thẩm quyền và kiểm tra bất biến.
+An order might appear valid when `quantity` and `unit_price` are checked individually, yet the total amount after updating becomes inconsistent. If a client may only change `quantity`, the server must recompute total amount from authoritative pricing and verify invariants.
 
-Tương tự, một địa chỉ có thể qua validation từng trường nhưng vẫn không đủ điều kiện giao hàng theo vùng hỗ trợ. Vì vậy, luồng cập nhật nên:
+Similarly, an address might pass per-field validation yet still be ineligible for delivery in supported regions. An update flow should therefore:
 
-1. Xác thực và phân quyền request.
-2. Parse và giới hạn field/path được phép.
-3. Kiểm tra kiểu và quy tắc của giá trị đầu vào.
-4. Áp dụng thay đổi có chủ đích lên trạng thái hiện hành.
-5. Kiểm tra bất biến và điều kiện quyền/nghiệp vụ theo **trạng thái kết quả**.
-6. Ghi nguyên tử, kiểm tra xung đột và chỉ sau đó phát sự kiện đúng theo kiến trúc.
+1. Authenticate and authorize the request.
+2. Parse and restrict permitted fields/paths.
+3. Validate input value types and rules.
+4. Apply intentional changes onto the current state.
+5. Verify invariants and permission/business conditions against the **resulting state**.
+6. Persist atomically, check for conflicts, and only then emit events per architecture.
 
-Không nên lưu một phần rồi mới nhận ra trường khác không hợp lệ, khiến request lỗi nhưng database đã bị thay đổi một phần ngoài hợp đồng. Với thao tác đa tài nguyên, cần công bố rõ ranh giới atomicity và hành vi thành công một phần nếu có.
+Never persist part of an update before noticing another field is invalid, leaving the database partially modified contrary to contract. For multi-resource operations, publish clear atomicity boundaries and partial-success semantics if applicable.
 
-### 7.2. Trùng tên khóa, khác kiểu chữ và biến đổi tên trường
+### 7.2. Duplicate Keys, Casing Differences, and Field Name Transformations
 
-Một số hệ thống biến đổi tên trường từ snake_case sang camelCase, chuẩn hóa Unicode, bỏ trường unknown hoặc cho phép alias. Nếu các lớp xử lý không thống nhất, một field có thể vượt qua validator dưới một tên nhưng được ORM ánh xạ thành thuộc tính khác sau đó.
+Some systems transform field names from `snake_case` to `camelCase`, normalize Unicode, drop unknown fields, or allow aliases. If processing layers disagree, a field may pass a validator under one name and later map to a different property in the ORM.
 
-Không nên giả định:
+Never assume:
 
-- Validator và serializer hiểu tên field giống hệt nhau.
-- JSON có khóa trùng lặp sẽ luôn bị từ chối: các parser có thể xử lý khác nhau.
-- Cơ chế alias/normalization không thể khiến hai tên ánh xạ tới cùng một thuộc tính.
-- Một object map an toàn cho phép gán trực tiếp mọi khóa do người dùng gửi.
+- Validators and serializers interpret field names identically.
+- JSON with duplicate keys is always rejected: parsers can behave differently.
+- Alias/normalization mechanisms cannot map two different names to the same property.
+- An object map safely allows assigning arbitrary user-supplied keys.
 
-Giải pháp là **có một điểm chuẩn hóa/parse đáng tin cậy**, kiểm tra schema sau chuẩn hóa, có quy tắc rõ cho khóa trùng và kiểm soát ánh xạ tới persistence. Với JavaScript, không nên dùng giá trị khóa chưa kiểm tra để thao tác tùy ý trên đối tượng nội bộ; đây còn là nguyên nhân của các lỗ hổng như prototype pollution trong một số kiểu xử lý object.
+The solution is **one trusted normalization and parsing point**, validating the schema after normalization, defining clear rules for duplicate keys, and tightly controlling persistence mapping. In JavaScript, never use unchecked key names to arbitrarily mutate internal objects; that is also a source of prototype pollution vulnerabilities in certain object-handling patterns.
 
-## 8. Phải từ chối hay bỏ qua trường không được phép?
+## 8. Reject or Ignore Disallowed Fields?
 
-Có hai lựa chọn thiết kế thường được thảo luận:
+Two design options are commonly debated:
 
-| Cách xử lý | Lợi ích | Rủi ro và lưu ý |
+| Handling Strategy | Benefits | Risks and Considerations |
 | --- | --- | --- |
-| **Từ chối toàn bộ request khi có trường ngoài hợp đồng** | Bộc lộ lỗi client sớm; bảo vệ khỏi ghi ngoài ý muốn, dễ kiểm thử | Client cũ gửi trường dư có thể bị lỗi khi thay đổi hợp đồng không tương thích |
-| **Bỏ qua trường không được hỗ trợ** | Có thể chịu được payload dư trong một số hợp đồng tương thích tiến hóa | Client có thể tưởng trường đã được cập nhật; che giấu lỗi serialization và làm khó chẩn đoán |
+| **Reject the entire request when out-of-contract fields appear** | Surfaces client bugs early; protects against unintended writes; easy to test | Older clients sending extra fields may break on incompatible contract changes |
+| **Ignore unsupported fields** | Tolerates extra fields under some evolvable contracts | Clients may think the field was updated; hides serialization bugs and complicates diagnostics |
 
-Với endpoint **ghi dữ liệu nhạy cảm hoặc có hiệu ứng nghiệp vụ**, **từ chối trường không được phép** thường là lựa chọn dễ kiểm soát. Nếu chọn bỏ qua, cần phân biệt:
+For endpoints **writing sensitive data or causing business effects**, **rejecting disallowed fields** is usually easier to govern. If choosing to ignore, you must distinguish:
 
-- **Trường không nhận diện được (unknown)** do client tương lai gửi.
-- **Trường đã biết nhưng caller không được quyền ghi (forbidden)**.
-- **Trường server-owned/read-only**.
+- **Unrecognized fields (unknown)** sent by future clients.
+- **Known fields the caller lacks permission to write (forbidden)**.
+- **Server-owned / read-only fields**.
 
-Không nên âm thầm chấp nhận một trường đã biết là bị cấm rồi trả thành công như thể đã thực hiện thay đổi. Bất kể chính sách trả lỗi, **không ghi trường bị cấm vào persistence**. Trong một số API, để tránh làm lộ chi tiết phân quyền, response có thể dùng lỗi chung; logic kiểm soát thực tế vẫn phải chính xác.
+Never silently accept a known forbidden field and return success as if the change occurred. Regardless of error-response policy, **never write forbidden fields to persistence**. In some APIs, to avoid leaking authorization details, the response may use a generic error while the actual enforcement logic remains exact.
 
-### 8.1. Trả lỗi có cấu trúc
+### 8.1. Returning Structured Errors
 
-Khi client gửi trường server-owned trong PATCH, một quy ước API có thể trả:
+When a client sends a server-owned field in a PATCH, an API convention might return:
 
 ~~~http
 HTTP/1.1 422 Unprocessable Content
@@ -451,54 +451,54 @@ Content-Type: application/problem+json
   "invalid_params": [
     {
       "name": "payment_status",
-      "reason": "Trường không được phép cập nhật qua endpoint này."
+      "reason": "Field is not permitted to be updated via this endpoint."
     }
   ]
 }
 ~~~
 
-**422** là một lựa chọn hợp đồng khi body hợp lệ về cú pháp nhưng vi phạm quy tắc dữ liệu đầu vào; API khác có thể dùng **400 Bad Request** cho trường không hỗ trợ. **403 Forbidden** có thể phù hợp khi nguyên nhân là caller thiếu quyền thực hiện hành động. **409 Conflict** phù hợp khi trạng thái hiện tại cấm cập nhật, còn **412 Precondition Failed** dành cho điều kiện HTTP như If-Match không khớp ETag tài nguyên đích.
+`422` is one contract option when the body is syntactically valid but violates input rules; other APIs may use `400 Bad Request` for unsupported fields. `403 Forbidden` may fit when the cause is insufficient caller permissions. `409 Conflict` fits when current state forbids the update, while `412 Precondition Failed` applies to HTTP preconditions such as `If-Match` mismatching the target resource's ETag.
 
-Không có một mã HTTP duy nhất phù hợp cho mọi lỗi trường dữ liệu; quan trọng là **phân biệt nguyên nhân và công bố nhất quán**. Ví dụ body trên dùng **Problem Details** theo RFC 9457; **code** và **invalid_params** là các phần mở rộng do API tự định nghĩa. Không nên trả về giá trị hiện tại của trường nhạy cảm hoặc thông tin tenant khác chỉ để giải thích lỗi.
+No single HTTP code suits every field error; what matters is **distinguishing causes and publishing them consistently**. The example body uses **Problem Details** per RFC 9457; `code` and `invalid_params` are API-defined extensions. Never return current values of sensitive fields or another tenant's data merely to explain an error.
 
-### 8.2. Lỗi không được tạo tác dụng phụ
+### 8.2. Failures Must Cause No Side Effects
 
-Nếu request chứa **shipping_note** hợp lệ và **payment_status** bị cấm, API nên coi đây là một **yêu cầu bị từ chối toàn bộ** theo chính sách ví dụ. Không được lưu ghi chú rồi trả lỗi cho phần payment_status mà không có cơ chế thành công một phần được công bố.
+If a request contains a valid `shipping_note` alongside a forbidden `payment_status`, the API should treat this as a **fully rejected request** under the example policy. Do not save the note and return an error only for `payment_status` unless a partial-success mechanism is explicitly published.
 
-Client cần biết request không tạo thay đổi nào, hay chỉ một phần được ghi. Với phần lớn PATCH đơn tài nguyên, người dùng kỳ vọng update nguyên tử. Server cần test cả database state, sự kiện và audit sau lỗi.
+Clients need to know whether the request made no changes or partially wrote data. For most single-resource PATCHes, callers expect atomic updates. The server must test database state, events, and audit logs after errors.
 
-## 9. Quyền ở cấp trường thay đổi theo trạng thái và theo vai trò
+## 9. Field-Level Permissions Vary by State and Role
 
-Một danh sách field hợp lệ về cấu trúc vẫn chưa đủ khi quyền khác nhau theo actor và trạng thái:
+A structurally valid field list is still insufficient when permissions vary by actor and state:
 
-| Tình huống | Field | Quyết định |
+| Situation | Field | Decision |
 | --- | --- | --- |
-| Chủ đơn hàng sửa khi **draft** | shipping_note | Có thể cho phép |
-| Chủ đơn hàng sửa khi **shipping** | shipping_note | Có thể từ chối 409 hoặc yêu cầu quy trình đặc biệt |
-| Người không có membership tenant | shipping_note | Từ chối theo chính sách authorization |
-| Service thanh toán đã được xác thực | payment_status | Chỉ cập nhật bằng luồng/webhook đã được xác minh và có bất biến riêng |
-| Người mua tự gửi payment_status | payment_status | Không cho phép qua PATCH của đơn hàng |
-| Nhân viên có quyền phê duyệt | approved_by | Server tự ghi từ danh tính phê duyệt, không tin giá trị do client tự khai báo |
+| Order owner edits in **draft** | shipping_note | Can be allowed |
+| Order owner edits while **shipping** | shipping_note | May reject with 409 or require a special flow |
+| User lacks tenant membership | shipping_note | Reject per authorization policy |
+| Authenticated payment service | payment_status | Updated only via verified flow/webhook with separate invariants |
+| Buyer directly sends payment_status | payment_status | Disallowed via order PATCH |
+| Staff with approval authority | approved_by | Server records from approving identity, never trusts client value |
 
-**Không nhầm phân quyền trường với khả năng nhìn thấy trường.** Một người có thể đọc **payment_status** để theo dõi đơn hàng, nhưng không có quyền sửa. Một người khác có thể gửi dữ liệu nhạy cảm để xác minh nhưng không có quyền đọc lại giá trị gốc. Chính sách đầu vào và đầu ra phải được đánh giá riêng.
+**Do not confuse field write permission with field visibility.** A user may read `payment_status` to track an order without having permission to change it. Another user may submit sensitive data for verification without having permission to read the raw value back. Input and output policies must be evaluated separately.
 
-### 9.1. Không nâng quyền bằng cách thay tenant hoặc chủ sở hữu
+### 9.1. Do Not Escalate Privileges by Changing Tenant or Owner
 
-Với hệ thống đa tenant, **tenant_id**, **organization_id**, **owner_id** cần được xác định hoặc kiểm tra bằng ngữ cảnh đáng tin. Nếu client gửi một tenant ID bất kỳ khi tạo tài nguyên, server không được tin đó là quyền sở hữu hợp lệ.
+In multi-tenant systems, `tenant_id`, `organization_id`, and `owner_id` must be determined or verified from trusted context. If a client sends an arbitrary tenant ID when creating a resource, the server must never trust it as valid ownership.
 
 ~~~sql
--- Minh họa truy vấn đọc tài nguyên trong phạm vi đã ủy quyền.
+-- Illustrative query reading a resource within authorized scope.
 SELECT id, tenant_id, owner_id, status, version
 FROM orders
 WHERE id = :order_id
   AND tenant_id = :authorized_tenant_id;
 ~~~
 
-Với cập nhật, điều kiện tenant nên tiếp tục nằm trong thao tác ghi, kết hợp version/state theo nhu cầu đồng thời. Trường owner_id hoặc tenant_id không được sao chép từ update body; nếu nghiệp vụ có chức năng chuyển chủ sở hữu, nên thiết kế **hành động riêng có phân quyền, kiểm tra và audit rõ ràng**.
+On updates, the tenant condition should remain in the write statement alongside version/state guards for concurrency. `owner_id` or `tenant_id` must never be copied from an update body; if ownership transfer is a business feature, design a **separate action with explicit authorization, validation, and auditing**.
 
-### 9.2. Tránh thay trạng thái bằng field không được phép
+### 9.2. Avoid Changing Lifecycle State via Disallowed Fields
 
-Trường **status** thường biểu diễn một state machine. Việc đặt trực tiếp **status: "delivered"** có thể bỏ qua kiểm tra giao hàng, phát sự kiện hoặc ghi lịch sử. Thay vào đó, API có thể công bố thao tác:
+The `status` field typically models a state machine. Setting `status: "delivered"` directly can bypass delivery checks, event emission, or history logging. Instead, the API can expose explicit actions:
 
 ~~~http
 POST /v1/orders/ord_901/confirm HTTP/1.1
@@ -507,93 +507,93 @@ Content-Type: application/json
 {"expected_version": 7}
 ~~~
 
-Đây là hành động nghiệp vụ minh họa; **expected_version** là tiền điều kiện của tầng ứng dụng nếu hợp đồng định nghĩa nó. Server phải kiểm tra quyền, trạng thái nguồn, guard và version, rồi mới chuyển trạng thái. **Không nên dùng If-Match với ETag lấy từ URI đơn hàng để giả định áp dụng trực tiếp cho URI /confirm khác**; HTTP precondition gắn với tài nguyên đích của request. Nếu dùng PATCH trên chính URI đơn hàng, có thể dùng If-Match theo ngữ nghĩa HTTP thông thường.
+This is an illustrative business action; `expected_version` is an application-layer precondition if defined by the contract. The server must verify permissions, source state, guards, and version before transitioning state. **Do not use `If-Match` with an ETag from the order URI assuming it applies directly to a separate `/confirm` URI**; HTTP preconditions bind to the request's target resource. When using PATCH on the order URI itself, `If-Match` applies under standard HTTP semantics.
 
-## 10. Giữ tương thích khi hợp đồng API thay đổi
+## 10. Maintaining Compatibility as the API Contract Evolves
 
-Giả sử version mới của database bổ sung trường **fraud_review_status**. Nếu API tự động nhận mọi field entity, trường mới có thể trở thành **thuộc tính client có thể ghi** mà không ai chủ động duyệt quyền. Allowlist/request DTO tách biệt ngăn sự mở rộng vô tình này.
+Suppose a new database version adds a `fraud_review_status` column. If the API automatically binds all entity fields, the new column can become a **client-writable property** without anyone explicitly approving write permissions. Separate allowlists and request DTOs prevent this accidental exposure.
 
-Ngược lại, nếu server thêm một trường mới được phép sửa, client cũ có thể bỏ qua nó; việc thêm trường tùy chọn thường dễ tiến hóa hơn. Nhưng cũng cần xét:
+Conversely, if the server adds a new editable field, older clients can omit it; adding optional fields is generally easier to evolve. Still, consider:
 
-- Client cũ có đang gửi **nguyên object response** ngược lại qua PUT/PATCH thay vì tạo payload riêng không?
-- Parser có từ chối unknown fields hay bỏ qua; hành vi này có được công bố từ đầu không?
-- Có giới hạn **additionalProperties** và schema con đúng các mức nested không?
-- Có field alias hoặc tên trùng gây thay đổi cách ánh xạ sau khi nâng cấp thư viện không?
-- Thay đổi quyền của một field có làm hỏng workflow của client hiện tại, và có lộ trình di chuyển không?
+- Are older clients sending the **entire response object** back through PUT/PATCH instead of constructing a dedicated payload?
+- Does the parser reject or ignore unknown fields, and was this behavior published from the start?
+- Are `additionalProperties` and sub-schemas enforced at every nested level?
+- Can field aliases or duplicate names alter mapping after a library upgrade?
+- Does changing a field's permission break existing client workflows, and is there a migration path?
 
-**Một thay đổi schema response không nên tự động mở rộng schema ghi.** Hãy duy trì các loại request/response độc lập và kiểm thử tương thích theo từng thao tác.
+**A response schema change must never automatically expand a write schema.** Keep request and response types independent and test compatibility per operation.
 
-### 10.1. Các lớp bảo vệ cần phối hợp
+### 10.1. Defense Layers That Must Work Together
 
 ~~~mermaid
 flowchart TD
-    A[HTTP request không đáng tin] --> B[Xác thực token và ngữ cảnh tenant]
-    B --> C[Parse nghiêm ngặt và giới hạn kích thước]
-    C --> D[Validate request schema và allowlist]
-    D --> E[Kiểm tra quyền field và trạng thái tài nguyên]
-    E --> F[Ánh xạ đúng các field đã được phép]
-    F --> G[Kiểm tra bất biến sau cập nhật]
-    G --> H[Ghi có điều kiện theo tenant và version]
-    H --> I[Response và sự kiện đúng hợp đồng]
+    A[Untrusted HTTP request] --> B[Authenticate token and tenant context]
+    B --> C[Strict parsing and size limits]
+    C --> D[Validate request schema and allowlist]
+    D --> E[Check field permissions and resource state]
+    E --> F[Map only explicitly permitted fields]
+    F --> G[Verify post-update invariants]
+    G --> H[Conditional write by tenant and version]
+    H --> I[Contract-compliant response and events]
 ~~~
 
-Mỗi lớp có trách nhiệm riêng. **API gateway** có thể giới hạn body size và xác thực request ban đầu, nhưng không thể thay server nghiệp vụ kiểm tra quyền sửa tổng tiền. **ORM** có thể chống SQL injection khi dùng parameterized queries, nhưng không tự ngăn mass assignment. **Schema** giúp từ chối field lạ nhưng không tự biết ai được phép đổi trạng thái đơn hàng.
+Each layer has its own responsibility. An **API gateway** can limit body size and perform initial request authentication, but it cannot replace the business service in checking permission to alter total amount. An **ORM** can prevent SQL injection via parameterized queries, yet it does not stop mass assignment on its own. A **schema** rejects unknown fields, yet it does not know who may change order status.
 
-## 11. Kiểm thử các tình huống thường bị bỏ sót
+## 11. Testing Scenarios Often Overlooked
 
-Bộ test cần chứng minh **giá trị bị cấm không bị ghi** chứ không chỉ kiểm tra mã HTTP:
+Test suites must prove that **forbidden values are not written**, not merely assert HTTP status codes:
 
-| Ca kiểm thử | Kỳ vọng |
-| --- | --- |
-| PATCH chỉ có shipping_note hợp lệ | Ghi đúng trường được phép; không thay trường khác |
-| PATCH chứa tenant_id | Từ chối theo hợp đồng; tenant owner không đổi |
-| PATCH chứa owner_id | Không chuyển chủ sở hữu; không phát sự kiện sai |
-| PATCH chứa payment_status hoặc total_amount | Không cập nhật trường server-owned/computed |
-| PATCH chứa status không thuộc flow | Không vượt state machine; áp dụng hành động riêng |
-| PATCH có shipping_address.is_verified | Từ chối trường con ngoài allowlist |
-| PATCH với object nested rỗng hoặc null | Xử lý đúng Merge Patch và schema được công bố |
-| JSON Patch với path cấm | Không được thực thi op cấm dù JSON Patch hợp lệ |
-| PUT chứa thuộc tính chỉ đọc | Không cho ghi trường server-owned theo policy |
-| User không có quyền sửa nhưng field hợp lệ | Từ chối authorization; dữ liệu không đổi |
-| Caller từ tenant khác gửi cùng order ID | Không cập nhật chéo tenant |
-| Hai request cạnh tranh cùng ETag | Không ghi đè thay đổi mới; phản hồi 412 phù hợp |
-| Payload có khóa lặp/alias bất thường | Parser áp dụng quy tắc xác định; không vượt allowlist |
-| Request bulk có một phần tử chứa trường cấm | Hành vi nguyên tử hoặc thành công một phần đúng hợp đồng |
-| Server thêm field mới vào entity | Field mới không tự trở thành input được phép |
-| Request bị từ chối | Database, event/outbox và các tác dụng phụ giữ trạng thái theo cam kết |
+| Test Case | Expectation |
+|---|---|
+| PATCH with only valid `shipping_note` | Writes only the allowed field; other fields untouched |
+| PATCH containing `tenant_id` | Rejected per contract; tenant owner unchanged |
+| PATCH containing `owner_id` | Ownership unchanged; no erroneous events emitted |
+| PATCH containing `payment_status` or `total_amount` | Server-owned/computed fields not updated |
+| PATCH containing out-of-flow `status` | State machine not bypassed; dedicated action required |
+| PATCH with `shipping_address.is_verified` | Nested field outside allowlist rejected |
+| PATCH with empty nested object or null | Handled per Merge Patch and published schema |
+| JSON Patch with forbidden path | Forbidden op not executed even if JSON Patch is valid |
+| PUT containing read-only properties | Server-owned fields not written per policy |
+| User lacks write permission on valid field | Authorization denied; data unchanged |
+| Caller from another tenant sends same order ID | No cross-tenant update |
+| Two concurrent requests with same ETag | Newer change not overwritten; appropriate 412 response |
+| Payload with duplicate keys / unusual aliases | Parser follows deterministic rules; allowlist not bypassed |
+| Bulk request with one item containing forbidden field | Atomic rejection or partial success per contract |
+| Server adds new field to entity | New field does not automatically become writable input |
+| Rejected request | Database, events/outbox, and side effects remain unchanged as promised |
 
-Kiểm thử nên bao phủ nhiều role, trạng thái, tenant và media type. Ví dụ kiểm tra một field ở luồng **PATCH** không đủ nếu **PUT**, **POST /batch**, admin endpoint hoặc job đồng bộ có thể cập nhật cùng tài nguyên bằng cách khác.
+Testing should cover multiple roles, states, tenants, and media types. Testing a field only on the `PATCH` flow is insufficient if `PUT`, `POST /batch`, an admin endpoint, or a sync job can update the same resource differently.
 
-### 11.1. Quan sát và cảnh báo
+### 11.1. Observability and Alerting
 
-Nên ghi nhận loại lỗi như **FIELD_NOT_WRITABLE**, HTTP status, operation, request ID và client identity đáng tin theo chính sách. Không log toàn bộ payload nhạy cảm hoặc bearer token chỉ để điều tra lỗi.
+Record error categories such as `FIELD_NOT_WRITABLE`, HTTP status, operation, request ID, and trusted client identity per policy. Never log entire sensitive payloads or bearer tokens just for error investigation.
 
-Một tần suất cao các request chứa trường bị cấm có thể là dấu hiệu client cấu hình sai hoặc hành vi bất thường, nhưng không được mặc định mọi trường hợp đều là tấn công. Dùng telemetry có giới hạn, rate limit và quy trình điều tra phù hợp; không tạo metric label từ chuỗi khóa dữ liệu tùy ý khiến cardinality tăng không kiểm soát.
+A high rate of requests containing forbidden fields may signal a misconfigured client or anomalous behavior, though not every occurrence is an attack. Use bounded telemetry, rate limits, and proper investigation workflows; do not create metric labels from arbitrary data keys that cause unbounded cardinality.
 
-## 12. Quy trình thiết kế một endpoint cập nhật an toàn
+## 12. Workflow for Designing a Safe Update Endpoint
 
-Khi chuẩn bị endpoint cập nhật một tài nguyên, có thể thực hiện tuần tự:
+When preparing an update endpoint for a resource, follow these steps in order:
 
-1. **Liệt kê trường của tài nguyên** và phân loại client-editable, server-owned, computed, lifecycle-controlled và privileged.
-2. **Xác định hành động**: create, update một phần, replace, approve hoặc chuyển trạng thái; không dùng chung một DTO cho mọi thao tác.
-3. **Viết request schema và allowlist** bao gồm trường nested, array và đường dẫn JSON Patch nếu hỗ trợ.
-4. **Định nghĩa quyền từng trường** theo actor, tenant, tài nguyên và trạng thái; tránh chỉ dựa vào scope chung.
-5. **Xác định ngữ nghĩa vắng mặt/null** theo media type; làm rõ nguyên tử và điều kiện đồng thời.
-6. **Ánh xạ tường minh** từ input đã kiểm tra tới các cột/thuộc tính được phép và từ chối trường dư theo hợp đồng.
-7. **Kiểm tra bất biến sau cập nhật**, ranh giới tenant và version trong quá trình ghi.
-8. **Công bố lỗi và cách phục hồi** cho field unknown, field forbidden, validation, conflict và precondition.
-9. **Viết kiểm thử tiêu cực** cho trường cấm cấp cao nhất, trường nested, quan hệ, bulk và đường cập nhật khác.
-10. **Theo dõi vận hành và tiến hóa**: không tự mở quyền ghi khi entity hoặc response được mở rộng.
+1. **List all resource fields** and classify them as client-editable, server-owned, computed, lifecycle-controlled, or privileged.
+2. **Define the actions**: create, partial update, replace, approve, or transition state; never share one DTO across all operations.
+3. **Author request schemas and allowlists** covering nested fields, arrays, and JSON Patch paths if supported.
+4. **Define per-field permissions** by actor, tenant, resource, and state; avoid relying only on broad scopes.
+5. **Define absence/null semantics** per media type; clarify atomicity and concurrency preconditions.
+6. **Map explicitly** from validated input to permitted columns/properties and reject extra fields per contract.
+7. **Check post-update invariants**, tenant boundaries, and versions at write time.
+8. **Publish errors and recovery guidance** for unknown fields, forbidden fields, validation, conflicts, and preconditions.
+9. **Write negative tests** for top-level forbidden fields, nested fields, relationships, batches, and alternate update paths.
+10. **Monitor operations and evolution**: never automatically open write permissions when entities or responses expand.
 
-### Tình huống vận dụng
+### Practice Scenario
 
-API cho phép đối tác tích hợp sửa **shipping_note** và **shipping_address.city** của đơn hàng khi còn **draft**. Đơn hàng có thêm các trường **tenant_id**, **owner_id**, **payment_status**, **total_amount** và **risk_score**; một worker nội bộ cập nhật trạng thái thanh toán khi nhận sự kiện đã được xác minh.
+An API lets integration partners update `shipping_note` and `shipping_address.city` of an order while it is in `draft`. Orders also have `tenant_id`, `owner_id`, `payment_status`, `total_amount`, and `risk_score`; an internal worker updates payment status upon receiving verified events.
 
-Một request của đối tác chứa:
+A partner request contains:
 
 ~~~json
 {
-  "shipping_note": "Gọi trước khi giao",
+  "shipping_note": "Call before delivery",
   "shipping_address": {
     "city": "Huế",
     "verified_by": "ops"
@@ -603,8 +603,8 @@ Một request của đối tác chứa:
 }
 ~~~
 
-Hãy trả lời: trường nào được phép, trường nào phải từ chối? Nếu request bị từ chối, các trường hợp lệ có được lưu trước không? Thiết kế schema request và quyết định quyền theo trạng thái ra sao? Vì sao không thể chỉ đặt **readOnly** ở OpenAPI hoặc ẩn ô nhập trong giao diện? Nếu đối tác có quyền **orders:write**, quyền đó có cho phép cập nhật **payment_status** không?
+Answer: which fields are permitted, and which must be rejected? If the request is rejected, are the valid fields saved first? How should the request schema and state-based permissions be designed? Why is it insufficient to mark `readOnly` in OpenAPI or hide inputs in the UI? If the partner holds the `orders:write` scope, does that permit updating `payment_status`?
 
-**Gợi ý:** Chỉ **shipping_note** và **shipping_address.city** thuộc tập trường hỗ trợ; **verified_by**, **payment_status**, **total_amount** không thuộc quyền cập nhật này. Nên từ chối request đầy đủ theo chính sách ví dụ và không ghi phần hợp lệ trước khi trả lỗi. Server kiểm tra actor, tenant, quyền sửa và trạng thái draft, sau đó validate schema nghiêm ngặt, tạo changeset theo allowlist, ghi có điều kiện và không để client quyết định các giá trị thanh toán.
+**Guidance:** Only `shipping_note` and `shipping_address.city` belong to the supported field set; `verified_by`, `payment_status`, and `total_amount` are outside this update's authority. Reject the entire request under the example policy without persisting the valid subset before returning the error. The server verifies actor, tenant, write permission, and `draft` status, then strictly validates the schema, builds an allowlisted changeset, performs a conditional write, and never lets clients dictate payment values.
 
-**Điểm cần ghi nhớ:** **Dữ liệu đầu vào hợp lệ về cú pháp không đồng nghĩa hợp lệ để cập nhật.** Ngăn mass assignment đòi hỏi schema theo thao tác, allowlist cụ thể, phân quyền từng trường, kiểm tra trạng thái/tài nguyên và ánh xạ tường minh tại server. Trường mới trong database hay response **không được tự động trở thành quyền ghi mới của client**.
+**Key Takeaway:** **Syntactically valid input does not mean valid to update.** Preventing mass assignment requires per-operation schemas, explicit allowlists, field-level authorization, state/resource verification, and explicit mapping on the server. New fields in the database or response **must never automatically become new client write permissions**.

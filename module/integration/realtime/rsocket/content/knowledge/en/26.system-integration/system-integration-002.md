@@ -1,19 +1,19 @@
-# Chuyển yêu cầu HTTP thành lời gọi RSocket và quản lý hủy
+# Bridging HTTP Requests to RSocket Calls and Managing Cancellation
 
-Một API gateway có thể nhận HTTP từ trình duyệt hoặc mobile app rồi gọi dịch vụ nội bộ bằng RSocket. Gateway chuyển path, query, body và một số header được chọn thành route, data và metadata của RSocket. Kết quả từ RSocket được chuyển thành HTTP response.
+An API gateway can receive HTTP requests from browsers or mobile apps and invoke internal services over RSocket. The gateway translates the path, query, body, and selected headers into an RSocket route, data, and metadata. Results from RSocket are turned into an HTTP response.
 
-Khi HTTP endpoint trả về `Mono` hoặc `Flux` trực tiếp, WebFlux quản lý subscription của response. Nếu HTTP client ngắt kết nối hoặc hủy việc đọc stream, tín hiệu cancellation có thể truyền ngược qua Reactor tới lời gọi RSocket. RSocket client khi đó gửi frame `CANCEL` cho interaction tương ứng; responder nhận frame và hủy subscription của stream.
+When an HTTP endpoint returns a `Mono` or `Flux` directly, WebFlux manages the response subscription. If the HTTP client disconnects or cancels reading the stream, the cancellation signal can propagate back through Reactor to the RSocket call. The RSocket client then sends a `CANCEL` frame for the corresponding interaction; the responder receives the frame and cancels the stream subscription.
 
-Để cơ chế này hoạt động, gateway phải giữ lời gọi trong cùng reactive pipeline. Nếu tự `subscribe()`, `block()`, cache stream hoặc tách công việc thành tác vụ nền, vòng đời của lời gọi RSocket có thể không còn gắn với HTTP request.
+For this mechanism to work, the gateway must keep the call within the same reactive pipeline. If you manually call `subscribe()`, `block()`, cache the stream, or detach work into a background task, the lifecycle of the RSocket call may no longer be tied to the HTTP request.
 
-## 1. Kiến trúc HTTP-to-RSocket gateway
+## 1. HTTP-to-RSocket Gateway Architecture
 
-Gateway có hai trách nhiệm:
+The gateway has two responsibilities:
 
-- Chuyển đổi hợp đồng HTTP thành hợp đồng route và payload RSocket.
-- Quản lý thời gian sống của lời gọi downstream theo HTTP request, bao gồm timeout, cancellation và cleanup.
+- Translating the HTTP contract into the RSocket route and payload contract.
+- Managing the downstream call lifetime according to the HTTP request, including timeouts, cancellation, and cleanup.
 
-Ví dụ hệ thống có HTTP API cho đơn hàng và dịch vụ Order phía sau:
+Consider a system with an HTTP API for orders and a backing Order service:
 
 ~~~text
 HTTP Client
@@ -43,24 +43,24 @@ WebFlux HTTP response (NDJSON)
 HTTP Client
 ~~~
 
-Một HTTP request thường tương ứng với một RSocket interaction trên connection dùng chung. Connection RSocket có thể phục vụ nhiều HTTP request đồng thời; mỗi interaction có stream ID riêng.
+One HTTP request typically corresponds to one RSocket interaction over a shared connection. An RSocket connection can serve many concurrent HTTP requests; each interaction has its own stream ID.
 
-## 2. Chọn interaction model phù hợp với HTTP
+## 2. Choosing the Interaction Model Matching HTTP
 
-Spring `RSocketRequester` xác định interaction dựa trên số lượng phần tử đầu vào và kiểu kết quả. Chọn đúng cardinality giúp gateway giữ được semantics của HTTP:
+Spring `RSocketRequester` determines the interaction based on input cardinality and result type. Choosing the right cardinality helps the gateway preserve HTTP semantics:
 
-| HTTP API | RSocket interaction | Spring API | Mục đích |
+| HTTP API | RSocket interaction | Spring API | Purpose |
 | --- | --- | --- | --- |
-| GET một tài nguyên | Request-Response | `retrieveMono(Type.class)` | Một request, tối đa một response. |
-| GET event feed hoặc kết quả liên tục | Request-Stream | `retrieveFlux(Type.class)` | Một request, nhiều response. |
-| POST luồng dữ liệu và nhận kết quả từng phần | Request-Channel | `data(inputFlux, Item.class).retrieveFlux(...)` | Luồng request và response hai chiều. |
-| Gửi thông báo không cần xác nhận | Fire-and-Forget | `send()` | Gửi một chiều theo best-effort. |
+| GET a single resource | Request-Response | `retrieveMono(Type.class)` | One request, at most one response. |
+| GET an event feed or continuous results | Request-Stream | `retrieveFlux(Type.class)` | One request, many responses. |
+| POST a stream of data and receive incremental results | Request-Channel | `data(inputFlux, Item.class).retrieveFlux(...)` | Bidirectional request and response streams. |
+| Send a notification without confirmation | Fire-and-Forget | `send()` | One-way best-effort send. |
 
-Không dùng Fire-and-Forget cho endpoint cần xác nhận nghiệp vụ. `send()` hoàn tất khi message được gửi theo API, không chứng minh responder đã xử lý hoặc commit dữ liệu. Nếu HTTP cần trả kết quả chắc chắn hơn, hãy dùng Request-Response với response acknowledgement do ứng dụng định nghĩa.
+Do not use Fire-and-Forget for endpoints needing business confirmation. `send()` completes when the message is sent per the API; it does not prove the responder processed or committed the data. If HTTP must return a stronger guarantee, use Request-Response with an application-defined acknowledgement response.
 
-Ví dụ endpoint chỉ phát một thông báo best-effort:
+Example endpoint that only emits a best-effort notification:
 
-Giả sử controller đã được inject một requester tới Notification Service:
+Suppose the controller has been injected with a requester to Notification Service:
 
 ~~~java
 public record Notification(String recipient, String message) {}
@@ -77,11 +77,11 @@ Mono<ResponseEntity<Void>> notify(
 }
 ~~~
 
-HTTP 202 ở đây chỉ cho biết gateway đã hoàn tất thao tác gửi theo API RSocket. Nó không phải acknowledgement rằng dịch vụ nhận đã lưu hoặc xử lý thông báo.
+HTTP 202 here only indicates that the gateway completed the send operation per the RSocket API. It is not an acknowledgement that the receiving service stored or processed the notification.
 
-## 3. Cấu hình RSocketRequester dùng chung
+## 3. Configuring a Shared RSocketRequester
 
-Gateway cần dependency WebFlux và RSocket. Khi dùng Spring Boot dependency management, để BOM quản lý các phiên bản Spring và Reactor:
+The gateway needs WebFlux and RSocket dependencies. When using Spring Boot dependency management, let the BOM manage Spring and Reactor versions:
 
 ~~~xml
 <dependencies>
@@ -96,7 +96,7 @@ Gateway cần dependency WebFlux và RSocket. Khi dùng Spring Boot dependency m
 </dependencies>
 ~~~
 
-Tạo `RSocketStrategies` với codec cho DTO và một requester tới dịch vụ Order:
+Create `RSocketStrategies` with codecs for DTOs and a requester to the Order service:
 
 ~~~java
 @Configuration
@@ -132,7 +132,7 @@ public class RSocketClientConfiguration {
 }
 ~~~
 
-Ví dụ dùng TCP. Có thể dùng `webSocket(URI)` nếu dịch vụ đích mở RSocket qua WebSocket. `RSocketRequester` được cấu hình một lần và có thể được inject vào nhiều controller; kết nối được thiết lập khi có request đầu tiên, sau đó được tái sử dụng.
+The example uses TCP. You can use `webSocket(URI)` if the target service exposes RSocket over WebSocket. `RSocketRequester` is configured once and can be injected into multiple controllers; the connection is established on the first request and reused thereafter.
 
 Properties:
 
@@ -144,18 +144,18 @@ services:
       port: 7000
 ~~~
 
-Nếu ứng dụng cần thêm CBOR, metadata codec, tracing hoặc authentication encoder, hãy bổ sung chúng vào cùng `RSocketStrategies`. Client và server phải thống nhất MIME type và schema của payload.
+If the application needs CBOR, metadata codecs, tracing, or authentication encoders, add them to the same `RSocketStrategies`. Client and server must agree on payload MIME types and schemas.
 
-## 4. Chuyển HTTP GET thành Request-Response
+## 4. Translating HTTP GET into Request-Response
 
-Giả sử HTTP API:
+Suppose the HTTP API is:
 
 ~~~http
 GET /api/orders/42
 Accept: application/json
 ~~~
 
-Gateway lấy order ID từ path, tạo request DTO rồi gọi route `orders.get`:
+The gateway extracts the order ID from the path, builds the request DTO, and calls the `orders.get` route:
 
 ~~~java
 public record GetOrder(UUID orderId) {}
@@ -198,7 +198,7 @@ public class OrderGatewayController {
 }
 ~~~
 
-Ở dịch vụ Order, route có thể được xử lý bằng `@MessageMapping`:
+In the Order service, the route can be handled with `@MessageMapping`:
 
 ~~~java
 @Controller
@@ -217,18 +217,18 @@ public class OrderRSocketController {
 }
 ~~~
 
-`retrieveMono` giữ lời gọi ở dạng reactive. Nếu HTTP request bị hủy trong khi RSocket response chưa về, cancellation có thể được truyền xuống interaction đang chờ. Nếu downstream timeout, Reactor hủy subscription upstream rồi phát `TimeoutException` cho gateway để ánh xạ thành HTTP 504.
+`retrieveMono` keeps the call reactive. If the HTTP request is cancelled while the RSocket response has not arrived, cancellation can propagate down to the pending interaction. If downstream times out, Reactor cancels the upstream subscription and emits `TimeoutException` for the gateway to map to HTTP 504.
 
-## 5. Chuyển HTTP GET stream thành Request-Stream
+## 5. Translating HTTP GET Stream into Request-Stream
 
-Với event feed, HTTP client cần nhận từng event ngay khi có dữ liệu. Dùng NDJSON hoặc Server-Sent Events thay vì đợi toàn bộ danh sách:
+For event feeds, HTTP clients need each event as soon as data is available. Use NDJSON or Server-Sent Events instead of waiting for the entire list:
 
 ~~~http
 GET /api/orders/42/events
 Accept: application/x-ndjson
 ~~~
 
-Gateway trả `Flux` từ RSocket trực tiếp:
+The gateway returns the `Flux` from RSocket directly:
 
 ~~~java
 public record OrderEventsQuery(UUID orderId) {}
@@ -266,13 +266,13 @@ Flux<OrderEvent> orderEvents(OrderEventsQuery query) {
 }
 ~~~
 
-Vì request đầu vào là một object và kết quả là `Flux`, Spring chọn Request-Stream. WebFlux ghi các phần tử khi chúng đến thay vì yêu cầu gateway gom toàn bộ stream vào bộ nhớ.
+Because the input request is a single object and the result is a `Flux`, Spring selects Request-Stream. WebFlux writes elements as they arrive instead of requiring the gateway to buffer the entire stream in memory.
 
-Với `text/event-stream`, có thể trả `Flux<ServerSentEvent<OrderEvent>>` để có event ID, event name và comment heartbeat. Nếu dùng NDJSON, mỗi event được encode thành một JSON object trên một dòng.
+With `text/event-stream`, you can return `Flux<ServerSentEvent<OrderEvent>>` to include event IDs, event names, and comment heartbeats. With NDJSON, each event is encoded as a single JSON object per line.
 
-## 6. Chuyển HTTP body stream thành Request-Channel
+## 6. Translating HTTP Body Stream into Request-Channel
 
-Một số API nhận luồng dữ liệu lớn, ví dụ upload file theo chunk hoặc nhập dữ liệu cảm biến. WebFlux có thể giải mã request body thành `Flux<UploadChunk>`, sau đó gateway gửi luồng này tới RSocket:
+Some APIs accept large data streams, such as chunked file uploads or sensor data ingestion. WebFlux can decode the request body into `Flux<UploadChunk>`, and the gateway sends this stream to RSocket:
 
 ~~~http
 POST /api/uploads
@@ -326,13 +326,13 @@ Flux<UploadAck> upload(Flux<UploadChunk> chunks) {
 }
 ~~~
 
-Input và output đều là stream nên đây là Request-Channel. `concatMap` xử lý từng chunk theo thứ tự và chờ kết quả chunk trước khi chuyển sang chunk tiếp theo. Nếu cần xử lý song song, có thể dùng `flatMap` với concurrency hữu hạn và phải định nghĩa cách bảo đảm thứ tự/ghi nhận chunk.
+Both input and output are streams, so this is Request-Channel. `concatMap` processes each chunk sequentially and waits for the previous chunk's result before moving to the next. If parallel processing is required, `flatMap` with bounded concurrency can be used, and chunk ordering/acknowledgement guarantees must be defined.
 
-Để HTTP body thực sự được đọc theo luồng, client phải gửi định dạng streaming như NDJSON và server phải giữ `Flux` thay vì chuyển body thành `List` hoặc `collectList()`. Giới hạn kích thước chunk, tổng upload, thời gian và số upload đồng thời ở gateway lẫn dịch vụ đích.
+For the HTTP body to actually be read as a stream, the client must send a streaming format such as NDJSON, and the server must keep it as a `Flux` instead of turning the body into a `List` or calling `collectList()`. Limit chunk size, total upload size, duration, and concurrent uploads at both the gateway and the target service.
 
-## 7. Cancellation đi từ HTTP tới RSocket như thế nào?
+## 7. How Cancellation Travels from HTTP to RSocket
 
-Khi HTTP client đóng kết nối hoặc hủy subscription đọc response, WebFlux phát hiện việc ghi response không thể tiếp tục và hủy subscription của publisher do controller trả về. Nếu publisher đó trực tiếp bao quanh `RSocketRequester`, Reactor truyền cancellation ngược lên RSocket client.
+When the HTTP client closes the connection or cancels reading the response subscription, WebFlux detects that writing the response can no longer continue and cancels the subscription of the publisher returned by the controller. If that publisher directly wraps `RSocketRequester`, Reactor propagates cancellation upstream to the RSocket client.
 
 ~~~text
 HTTP Client          WebFlux Gateway       RSocket Client       RSocket Server
@@ -354,19 +354,19 @@ HTTP Client          WebFlux Gateway       RSocket Client       RSocket Server
     |                       |                     |                    |
 ~~~
 
-RSocket dùng frame `CANCEL` (type `0x09`) để hủy một stream đang hoạt động. Với Request-Stream, responder nhận CANCEL thì stream đó kết thúc. Với Request-Response, requester cũng có thể gửi CANCEL nếu chưa nhận response. Với Request-Channel, cancellation kết thúc interaction hai chiều.
+RSocket uses the `CANCEL` frame (type `0x09`) to cancel an active stream. For Request-Stream, once the responder receives CANCEL, that stream terminates. For Request-Response, the requester can also send CANCEL if the response has not arrived yet. For Request-Channel, cancellation terminates the bidirectional interaction.
 
-Các điểm cần nhớ:
+Key points to remember:
 
-- CANCEL gắn với stream ID của một interaction, không đóng toàn bộ RSocket connection.
-- Nhiều HTTP request có thể dùng chung một RSocket connection; hủy một HTTP request chỉ nên hủy stream RSocket tương ứng.
-- Cancellation là tín hiệu hợp tác. Nó yêu cầu publisher dừng phát dữ liệu và giải phóng tài nguyên; nó không hoàn tác side effect đã xảy ra.
-- Nếu có proxy hoặc gateway HTTP buffering response, server có thể phát hiện client disconnect chậm hơn.
-- Nếu downstream đã hoàn tất trước khi HTTP client ngắt kết nối, không còn stream để hủy.
+- CANCEL is scoped to the stream ID of one interaction; it does not close the entire RSocket connection.
+- Multiple HTTP requests can share one RSocket connection; cancelling one HTTP request should cancel only its corresponding RSocket stream.
+- Cancellation is a cooperative signal. It asks the publisher to stop emitting data and release resources; it does not undo side effects that already occurred.
+- If an HTTP proxy or gateway buffers responses, the server may detect client disconnect later.
+- If downstream has already completed before the HTTP client disconnects, there is no longer a stream to cancel.
 
-## 8. Xử lý cancellation ở phía RSocket responder
+## 8. Handling Cancellation on the RSocket Responder Side
 
-Reactive publisher nên tôn trọng cancellation và giải phóng subscription hoặc tài nguyên được mở riêng cho mỗi request. Có thể dùng `doOnCancel` để quan sát cancellation và `doFinally` để ghi nhận mọi kiểu kết thúc:
+Reactive publishers should honor cancellation and release subscriptions or per-request resources. You can use `doOnCancel` to observe cancellation and `doFinally` to record any termination type:
 
 ~~~java
 @MessageMapping("orders.events")
@@ -379,9 +379,9 @@ Flux<OrderEvent> orderEvents(OrderEventsQuery query) {
 }
 ~~~
 
-`doOnCancel` chỉ chạy khi subscription bị hủy. `doFinally` chạy khi stream hoàn tất, lỗi hoặc bị hủy và nhận `SignalType` tương ứng. Callback cleanup cần nhanh, an toàn khi gọi lặp và không thực hiện thao tác blocking trên event-loop.
+`doOnCancel` runs only when the subscription is cancelled. `doFinally` runs when the stream completes, errors, or is cancelled and receives the corresponding `SignalType`. Cleanup callbacks must be fast, safe if called repeatedly, and never perform blocking operations on the event loop.
 
-Nếu stream mở một tài nguyên bất đồng bộ riêng như subscription tới broker, cursor hoặc watcher, hãy quản lý tài nguyên bằng `usingWhen`:
+If a stream opens a dedicated asynchronous resource such as a broker subscription, cursor, or watcher, manage the resource using `usingWhen`:
 
 ~~~java
 Flux<OrderEvent> watch(UUID orderId) {
@@ -395,27 +395,27 @@ Flux<OrderEvent> watch(UUID orderId) {
 }
 ~~~
 
-`WatchHandle` là abstraction do ứng dụng định nghĩa; `close()` trả về `Publisher<Void>`. `usingWhen` gọi cleanup khi hoàn tất, lỗi hoặc cancellation. Đây là cách phù hợp hơn việc tự mở resource rồi chỉ ghi log trong `doOnCancel`.
+`WatchHandle` is an application-defined abstraction; `close()` returns `Publisher<Void>`. `usingWhen` invokes cleanup on completion, error, or cancellation. This is preferable to opening a resource manually and merely logging inside `doOnCancel`.
 
-Không khởi chạy một `subscribe()` độc lập trong responder để tiếp tục xử lý stream sau khi handler trả về. Subscription tách rời không còn được RSocket quản lý; CANCEL có thể dừng stream response nhưng không dừng tác vụ nền đó.
+Do not launch an independent `subscribe()` inside the responder to keep processing the stream after the handler returns. A detached subscription is no longer managed by RSocket; CANCEL may stop the response stream without stopping that background task.
 
-## 9. Hủy stream giao thức và hủy tác vụ nghiệp vụ là hai việc khác nhau
+## 9. Protocol Stream Cancellation vs. Business Task Cancellation
 
-RSocket CANCEL dừng một interaction đang hoạt động trên connection. Nó không phải lệnh hủy một công việc bền vững đã được đưa vào queue hoặc lưu trong database.
+RSocket CANCEL stops an active interaction on the connection. It is not a command to cancel a durable job already queued or saved in a database.
 
-Ví dụ:
+For example:
 
-- Client đang nghe stream tiến độ upload và đóng tab: hủy stream cập nhật tiến độ là hợp lý.
-- Client đã gửi yêu cầu tạo báo cáo, server đã đưa job vào hàng đợi rồi HTTP request kết thúc: CANCEL của request ban đầu không tự xóa job đã lưu.
-- Người dùng muốn dừng job đang chạy sau khi đã nhận HTTP 202: cần API nghiệp vụ riêng để hủy job.
+- A client listening to an upload progress stream closes the browser tab: cancelling the progress stream makes sense.
+- A client submitted a report-generation request, the server queued the job, and then the HTTP request ended: CANCEL on the initial request does not automatically delete the persisted job.
+- A user wants to stop a running job after receiving HTTP 202: a dedicated business API is needed to cancel the job.
 
-Có thể thiết kế endpoint:
+You can design an endpoint:
 
 ~~~http
 DELETE /api/jobs/9f2a
 ~~~
 
-Gateway gửi command tới route riêng:
+The gateway sends a command to a dedicated route:
 
 ~~~java
 public record CancelJob(UUID jobId) {}
@@ -437,21 +437,21 @@ Mono<ResponseEntity<CancelJobResult>> cancelJob(
 }
 ~~~
 
-Đây là request nghiệp vụ có định danh job và có kết quả xác nhận. Nó khác với frame CANCEL tự động gắn với subscription của một stream. Dịch vụ phải kiểm tra quyền hủy, trạng thái hiện tại và tính idempotent của command.
+This is a business request with a job identifier and a confirmation result. It differs from the automatic CANCEL frame tied to a stream subscription. The service must verify cancellation authorization, current state, and command idempotency.
 
-## 10. Timeout cũng có thể kích hoạt cancellation
+## 10. Timeouts Can Also Trigger Cancellation
 
-Timeout của gateway nên được phân biệt theo phạm vi:
+Gateway timeouts should be distinguished by scope:
 
-| Loại timeout | Ví dụ | Tác động |
+| Timeout type | Example | Effect |
 | --- | --- | --- |
-| Kết nối RSocket | Không thiết lập được transport hoặc SETUP | Không có request stream nghiệp vụ được duy trì. |
-| Request-Response deadline | Chờ `orders.get` quá 3 giây | `Mono.timeout` hủy lời gọi đang chờ và phát TimeoutException. |
-| Stream idle timeout | Không có event mới trong 30 giây | `Flux.timeout` hủy interaction nếu khoảng chờ giữa các tín hiệu vượt ngưỡng. |
-| HTTP client timeout | Client không muốn chờ thêm | Client hủy response subscription; cancellation có thể truyền tới RSocket. |
-| Business job deadline | Job phải kết thúc trong 10 phút | Cần deadline và cơ chế dừng job ở tầng nghiệp vụ. |
+| RSocket connection | Cannot establish transport or SETUP | No business request streams can be maintained. |
+| Request-Response deadline | Waiting for `orders.get` over 3 seconds | `Mono.timeout` cancels the pending call and emits TimeoutException. |
+| Stream idle timeout | No new events for 30 seconds | `Flux.timeout` cancels the interaction if the gap between signals exceeds the threshold. |
+| HTTP client timeout | Client no longer wants to wait | Client cancels the response subscription; cancellation can propagate to RSocket. |
+| Business job deadline | Job must finish within 10 minutes | Requires a deadline and job-stopping mechanism at the business layer. |
 
-Ví dụ Request-Response:
+Request-Response example:
 
 ~~~java
 Mono<OrderView> getOrder(UUID id) {
@@ -463,46 +463,46 @@ Mono<OrderView> getOrder(UUID id) {
 }
 ~~~
 
-Với `Flux`, `timeout(Duration)` thường được dùng làm giới hạn thời gian chờ giữa các tín hiệu, bao gồm thời gian chờ phần tử đầu tiên. Nó không phải tổng thời lượng tối đa của stream. Nếu API cần giới hạn thời lượng toàn bộ stream, hãy thiết kế deadline riêng và xác định rõ việc kết thúc stream khi hết hạn.
+For `Flux`, `timeout(Duration)` is typically used as a wait limit between signals, including waiting for the first element. It is not the maximum total duration of the stream. If an API needs to bound the entire stream duration, design a separate deadline and clearly define how the stream terminates upon expiration.
 
-Không retry tự động chỉ vì HTTP client đã cancel. Retry sau cancellation sẽ tạo thêm công việc mà người dùng không còn chờ. Với lỗi timeout của request có side effect, cũng không thể kết luận server chưa xử lý; dùng idempotency key nếu client hoặc gateway có thể gửi lại command.
+Do not automatically retry simply because the HTTP client cancelled. Retrying after cancellation generates extra work that the user is no longer waiting for. For timeouts on requests with side effects, you also cannot conclude that the server has not processed the request; use an idempotency key if the client or gateway might resend the command.
 
-## 11. Backpressure khi nối HTTP stream với RSocket
+## 11. Backpressure When Connecting an HTTP Stream to RSocket
 
-WebFlux và RSocket đều dùng Reactive Streams. Khi HTTP response consumer đọc chậm, demand có thể truyền ngược qua publisher tới RSocket requester; RSocket dùng `REQUEST_N` để điều tiết số payload responder được phép gửi.
+Both WebFlux and RSocket use Reactive Streams. When an HTTP response consumer reads slowly, demand can propagate back through the publisher to the RSocket requester; RSocket uses `REQUEST_N` to throttle how many payloads the responder is allowed to send.
 
 ~~~text
-HTTP Client đọc chậm
+Slow HTTP Client
         |
         v
-WebFlux response subscriber giảm demand
+WebFlux response subscriber reduces demand
         |
         v
-Flux từ RSocketRequester giảm request
+Flux from RSocketRequester reduces request
         |
         v
-RSocket gửi REQUEST_N phù hợp
+RSocket sends appropriate REQUEST_N
         |
         v
-RSocket responder giảm tốc độ phát
+RSocket responder slows emission rate
 ~~~
 
-Backpressure giúp giảm việc phải đệm vô hạn, nhưng không có nghĩa toàn tuyến không có buffer. Codec, transport, proxy, kernel và operator có thể giữ một lượng dữ liệu đang chờ. Hãy:
+Backpressure helps avoid unbounded buffering, but it does not mean the entire path has zero buffers. Codecs, transports, proxies, kernels, and operators can hold some in-flight data. Make sure to:
 
-- Giữ response ở dạng `Flux` thay vì `collectList()` khi stream lớn hoặc dài hạn.
-- Tránh `onBackpressureBuffer()` không giới hạn.
-- Giới hạn concurrency khi dùng `flatMap`.
-- Đặt quota cho số stream đồng thời và kích thước payload.
-- Dùng `limitRate` khi cần điều chỉnh demand ở một đoạn pipeline, sau khi đo tải thực tế.
-- Kiểm tra cả hành vi khi client đọc chậm và khi client ngừng đọc.
+- Keep the response as a `Flux` instead of `collectList()` for large or long-lived streams.
+- Avoid unbounded `onBackpressureBuffer()`.
+- Limit concurrency when using `flatMap`.
+- Set quotas for concurrent streams and payload sizes.
+- Use `limitRate` when tuning demand on a pipeline segment after measuring real load.
+- Test both slow-reading clients and clients that stop reading entirely.
 
-Với Request-Channel, backpressure áp dụng cho cả luồng request và response. Nếu HTTP client dừng gửi body, gateway cần ngừng phát chunk tới RSocket; nếu HTTP client dừng đọc response, gateway cần hủy interaction channel theo chính sách.
+For Request-Channel, backpressure applies to both request and response streams. If the HTTP client stops sending the body, the gateway must stop emitting chunks to RSocket; if the HTTP client stops reading the response, the gateway must cancel the channel interaction according to policy.
 
-## 12. Ánh xạ header và metadata có chọn lọc
+## 12. Selective Header and Metadata Mapping
 
-HTTP header có thể chứa dữ liệu phục vụ tracing, correlation, tenant hoặc xác thực. Gateway nên chuyển các giá trị được cho phép thành metadata RSocket theo MIME type đã thống nhất.
+HTTP headers can carry tracing, correlation, tenant, or authentication data. The gateway should map allowed values into RSocket metadata using agreed MIME types.
 
-Ví dụ truyền correlation ID:
+Example propagating a correlation ID:
 
 ~~~java
 private static final MimeType TRACE_MIME =
@@ -520,65 +520,65 @@ Flux<OrderEvent> orderEvents(
 }
 ~~~
 
-Đây là MIME type ví dụ do ứng dụng định nghĩa; cần đăng ký encoder/decoder hoặc metadata extractor tương ứng ở hai phía. Không chuyển toàn bộ HTTP header thành metadata một cách tự động.
+This is an example application-defined MIME type; matching encoders/decoders or metadata extractors must be registered on both sides. Do not automatically forward all HTTP headers as metadata.
 
-Đối với xác thực:
+For authentication:
 
-- Xác minh HTTP principal tại gateway trước khi gọi dịch vụ.
-- Chọn token hoặc credential được phép chuyển tiếp; có thể dùng service credential hoặc delegated access token tùy kiến trúc.
-- Dùng authentication metadata extension đúng chuẩn và encoder tương ứng.
-- Không chuyển cookie, header tùy ý hoặc token chưa được kiểm tra sang dịch vụ đích.
-- Nếu requester dùng chung connection đã xác thực ở SETUP, cần hiểu principal gắn với connection. Với nhiều người dùng HTTP cùng dùng một connection, xác thực theo từng request hoặc dùng requester/connection riêng theo principal.
-- Dùng TLS cho TCP hoặc WSS cho WebSocket trên đường truyền.
+- Verify the HTTP principal at the gateway before calling internal services.
+- Select tokens or credentials permitted for forwarding; this may be a service credential or a delegated access token depending on architecture.
+- Use the standard authentication metadata extension and corresponding encoder.
+- Do not forward cookies, arbitrary headers, or unverified tokens to the target service.
+- If the requester shares a connection authenticated at SETUP, understand that the principal is tied to the connection. When multiple HTTP users share one connection, authenticate per request or use separate requesters/connections per principal.
+- Use TLS for TCP or WSS for WebSocket on the wire.
 
-## 13. Ánh xạ lỗi RSocket thành HTTP status
+## 13. Mapping RSocket Errors to HTTP Statuses
 
-Gateway là ranh giới giữa hai giao thức. Nó cần chuyển lỗi downstream thành HTTP status và response body có ý nghĩa cho caller:
+The gateway sits at the boundary between two protocols. It must translate downstream errors into meaningful HTTP statuses and response bodies for the caller:
 
-| Tình huống | HTTP response gợi ý | Ghi chú |
+| Scenario | Suggested HTTP response | Notes |
 | --- | --- | --- |
-| HTTP request thiếu hoặc sai dữ liệu | 400 Bad Request | Kiểm tra trước khi gọi RSocket. |
-| Không tìm thấy tài nguyên | 404 Not Found | Dựa trên lỗi domain đã được ánh xạ rõ ràng. |
-| Conflict nghiệp vụ | 409 Conflict | Ví dụ trạng thái đơn hàng không cho phép thao tác. |
-| RSocket service không sẵn sàng | 502 hoặc 503 | Chọn theo hợp đồng gateway và nguyên nhân. |
-| Downstream timeout | 504 Gateway Timeout | Dùng deadline có giới hạn. |
-| Caller không có quyền | 401 hoặc 403 | Giữ đúng semantics xác thực/phân quyền. |
-| HTTP client ngắt kết nối | Không còn response để gửi | Ghi nhận cancellation, không coi như lỗi nghiệp vụ. |
+| Missing or invalid HTTP request data | 400 Bad Request | Validate before calling RSocket. |
+| Resource not found | 404 Not Found | Based on clearly mapped domain errors. |
+| Business conflict | 409 Conflict | For example, order state does not allow the operation. |
+| RSocket service unavailable | 502 or 503 | Choose based on gateway contract and root cause. |
+| Downstream timeout | 504 Gateway Timeout | Use bounded deadlines. |
+| Caller unauthorized/forbidden | 401 or 403 | Preserve authentication/authorization semantics. |
+| HTTP client disconnects | No response left to send | Record cancellation; do not treat as a business error. |
 
-Có thể dùng `@RestControllerAdvice` để ánh xạ lỗi RSocket/domain thành `ProblemDetail`. Không trả nguyên exception message hoặc stack trace từ dịch vụ nội bộ ra HTTP client.
+You can use `@RestControllerAdvice` to map RSocket/domain errors into `ProblemDetail`. Never expose raw exception messages or stack traces from internal services to HTTP clients.
 
-Với stream NDJSON/SSE, nếu lỗi xảy ra sau khi response đã được commit và một phần dữ liệu đã gửi, server không thể đổi status code thành 5xx. Stream có thể kết thúc giữa chừng. Nếu client cần phân biệt lỗi nghiệp vụ trong stream, hãy định nghĩa một event lỗi ở tầng ứng dụng, ví dụ `StreamError`, hoặc dùng SSE event name riêng.
+For NDJSON/SSE streams, if an error occurs after the response is committed and partial data has already been sent, the server cannot change the status code to 5xx. The stream may terminate midway. If the client needs to distinguish business errors inside a stream, define an application-level error event such as `StreamError`, or use a dedicated SSE event name.
 
-## 14. Những anti-pattern làm mất cancellation
+## 14. Anti-Patterns That Break Cancellation
 
-| Anti-pattern | Tác động | Cách sửa |
+| Anti-pattern | Effect | Fix |
 | --- | --- | --- |
-| Gọi `block()` trong WebFlux controller | Chặn event-loop và tách lời gọi khỏi reactive flow. | Trả `Mono` hoặc `Flux` trực tiếp. |
-| Gọi `subscribe()` trong controller rồi trả HTTP response riêng | Subscription RSocket chạy độc lập; HTTP cancel không còn điều khiển nó. | Compose publisher bằng `map`, `flatMap`, `then` và trả publisher. |
-| Gọi `collectList()` cho stream dài | Buffer toàn bộ dữ liệu, mất streaming và tăng memory. | Trả `Flux` hoặc ghi dữ liệu theo batch có giới hạn. |
-| Dùng `cache()` cho stream cần hủy theo từng HTTP client | Cache có thể tiếp tục upstream và chia sẻ kết quả ngoài vòng đời một request. | Dùng publisher riêng cho request hoặc thiết kế multicast có lifecycle rõ ràng. |
-| Dùng `onBackpressureBuffer()` không giới hạn | Client đọc chậm làm bộ nhớ tăng không giới hạn. | Giới hạn buffer, concurrency và quota. |
-| Bắt lỗi rồi trả `Flux.empty()` cho mọi trường hợp | Caller tưởng stream kết thúc bình thường dù downstream lỗi. | Ánh xạ lỗi theo hợp đồng HTTP hoặc event lỗi trong stream. |
-| Hủy subscription rồi kỳ vọng rollback side effect | CANCEL không hoàn tác transaction đã commit. | Dùng command bù trừ hoặc API hủy job nghiệp vụ. |
-| Retry tự động sau client disconnect | Tạo công việc không còn người tiêu thụ. | Không retry cancellation; chỉ retry lỗi tạm thời theo chính sách rõ ràng. |
+| Calling `block()` in a WebFlux controller | Blocks the event loop and detaches the call from reactive flow. | Return `Mono` or `Flux` directly. |
+| Calling `subscribe()` in a controller and returning a separate HTTP response | The RSocket subscription runs independently; HTTP cancel no longer controls it. | Compose publishers with `map`, `flatMap`, `then` and return the publisher. |
+| Calling `collectList()` on a long stream | Buffers all data, breaks streaming, and increases memory usage. | Return `Flux` or write bounded batches. |
+| Using `cache()` for a stream that must cancel per HTTP client | Cache may keep upstream running and share results beyond one request lifecycle. | Use a per-request publisher or design multicasting with explicit lifecycle management. |
+| Using unbounded `onBackpressureBuffer()` | Slow clients cause unbounded memory growth. | Bound buffers, concurrency, and quotas. |
+| Catching errors and returning `Flux.empty()` for everything | Caller assumes the stream ended normally even when downstream failed. | Map errors per HTTP contract or emit an in-stream error event. |
+| Cancelling a subscription expecting side-effect rollback | CANCEL does not undo committed transactions. | Use compensating commands or a business job cancellation API. |
+| Automatically retrying after client disconnect | Creates work with no remaining consumer. | Do not retry cancellations; retry only transient errors under an explicit policy. |
 
-## 15. Kiểm thử cancellation xuyên HTTP và RSocket
+## 15. Testing Cancellation Across HTTP and RSocket
 
-Nên kiểm thử từng tầng và ít nhất một kịch bản end-to-end:
+Test each layer individually as well as at least one end-to-end scenario:
 
-| Ca kiểm thử | Cách thực hiện | Kết quả cần xác nhận |
+| Test case | How to execute | Expected verification |
 | --- | --- | --- |
-| HTTP Request-Response thành công | Gọi GET tài nguyên | Gateway map đúng route, DTO và response. |
-| HTTP Request-Stream thành công | Đọc NDJSON hoặc SSE | Event được phát dần, không gom toàn bộ. |
-| HTTP Request-Channel | POST body dạng NDJSON | Input chunk và output acknowledgement được truyền hai chiều. |
-| HTTP caller hủy stream | Đọc một vài phần tử rồi cancel subscription | Gateway nhận cancellation và RSocket interaction bị hủy. |
-| RSocket responder nhận CANCEL | Gắn `doOnCancel` hoặc resource cleanup ở responder | Subscription nguồn được hủy và resource được đóng. |
-| Downstream timeout | Làm responder không trả kết quả đúng hạn | Gateway trả 504 nếu response chưa commit và subscription bị hủy. |
-| Client đọc chậm | Giảm tốc độ tiêu thụ HTTP body | Demand được điều tiết, không có buffer tăng vô hạn. |
-| Một HTTP request bị hủy | Có nhiều HTTP request trên cùng RSocket connection | Chỉ interaction tương ứng bị hủy; request khác vẫn chạy. |
-| Business job đã detach | Ngắt HTTP sau khi job được tạo | Job vẫn chạy theo chính sách; DELETE cancel command mới dừng job. |
+| Successful HTTP Request-Response | Call GET resource | Gateway maps route, DTO, and response correctly. |
+| Successful HTTP Request-Stream | Read NDJSON or SSE | Events are emitted incrementally without buffering all at once. |
+| HTTP Request-Channel | POST NDJSON body | Input chunks and output acknowledgements flow bidirectionally. |
+| HTTP caller cancels stream | Read a few elements then cancel subscription | Gateway receives cancellation and the RSocket interaction is cancelled. |
+| RSocket responder receives CANCEL | Attach `doOnCancel` or resource cleanup on responder | Source subscription is cancelled and resources are closed. |
+| Downstream timeout | Prevent responder from returning in time | Gateway returns 504 if response is uncommitted and subscription is cancelled. |
+| Slow client | Reduce HTTP body consumption rate | Demand is throttled with no unbounded buffer growth. |
+| One HTTP request cancelled | Run multiple HTTP requests on the same RSocket connection | Only the corresponding interaction is cancelled; other requests continue. |
+| Detached business job | Disconnect HTTP after job creation | Job continues per policy; only DELETE cancel command stops the job. |
 
-Unit test publisher cancellation với StepVerifier:
+Unit-test publisher cancellation with StepVerifier:
 
 ~~~java
 AtomicBoolean cancelled = new AtomicBoolean();
@@ -594,44 +594,44 @@ StepVerifier.create(source)
 assertThat(cancelled).isTrue();
 ~~~
 
-Ở integration test, dùng một RSocket responder có `doOnCancel` để quan sát frame CANCEL. Sau đó mở HTTP stream qua WebClient và hủy subscription sau một vài phần tử. Xác nhận responder đã nhận cancellation, resource đã được cleanup và một request khác trên cùng connection vẫn tiếp tục bình thường.
+In integration tests, use an RSocket responder with `doOnCancel` to observe the CANCEL frame. Then open an HTTP stream via WebClient and cancel the subscription after a few elements. Verify that the responder received cancellation, resources were cleaned up, and another request on the same connection continues normally.
 
-Để kiểm thử trường hợp mất kết nối thật, dùng HTTP client/transport integration test có thể đóng response connection. `StepVerifier.thenCancel()` kiểm thử cancellation ở tầng Publisher; nó không thay thế hoàn toàn việc kiểm tra phát hiện disconnect của HTTP server và proxy thực tế.
+To test real connection loss, use an HTTP client/transport integration test capable of closing the response connection. `StepVerifier.thenCancel()` tests cancellation at the Publisher layer; it does not fully replace testing disconnect detection across real HTTP servers and proxies.
 
-## 16. Checklist triển khai
+## 16. Implementation Checklist
 
-- [ ] Ánh xạ HTTP path/query/body thành route và data RSocket có hợp đồng rõ ràng.
-- [ ] Chọn Request-Response, Request-Stream, Request-Channel hoặc FNF theo cardinality.
-- [ ] Dùng `RSocketRequester` được quản lý bởi Spring và tái sử dụng connection hợp lý.
-- [ ] Trả `Mono`/`Flux` trực tiếp từ WebFlux controller.
-- [ ] Dùng NDJSON hoặc SSE cho response stream.
-- [ ] Chuyển request body thành `Flux` khi cần Request-Channel.
-- [ ] Quan sát cancellation bằng `doOnCancel` và `doFinally`.
-- [ ] Đóng tài nguyên bằng cơ chế reactive cleanup như `usingWhen`.
-- [ ] Phân biệt RSocket CANCEL với command hủy job nghiệp vụ.
-- [ ] Đặt timeout, quota, concurrency và buffer có giới hạn.
-- [ ] Không gọi `block()` hoặc `subscribe()` tách rời trong controller.
-- [ ] Ánh xạ lỗi downstream thành HTTP status và response body phù hợp.
-- [ ] Chỉ chuyển tiếp metadata/header được cho phép.
-- [ ] Kiểm thử client disconnect, timeout, cancellation, backpressure và nhiều stream trên một connection.
+- [ ] Map HTTP path/query/body to RSocket route and data with a clear contract.
+- [ ] Choose Request-Response, Request-Stream, Request-Channel, or FNF by cardinality.
+- [ ] Use a Spring-managed `RSocketRequester` and reuse connections appropriately.
+- [ ] Return `Mono`/`Flux` directly from WebFlux controllers.
+- [ ] Use NDJSON or SSE for response streams.
+- [ ] Convert request bodies to `Flux` when Request-Channel is needed.
+- [ ] Observe cancellation with `doOnCancel` and `doFinally`.
+- [ ] Close resources using reactive cleanup mechanisms such as `usingWhen`.
+- [ ] Distinguish RSocket CANCEL from business job cancellation commands.
+- [ ] Set bounded timeouts, quotas, concurrency, and buffers.
+- [ ] Never call `block()` or detached `subscribe()` inside controllers.
+- [ ] Map downstream errors to appropriate HTTP statuses and response bodies.
+- [ ] Forward only permitted metadata/headers.
+- [ ] Test client disconnect, timeouts, cancellation, backpressure, and multiple streams on one connection.
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-- HTTP gateway có thể chuyển một request thành RSocket interaction bằng `route`, `data`, `retrieveMono` hoặc `retrieveFlux`.
-- Một input và một output là Request-Response; một input và nhiều output là Request-Stream; input/output dạng Flux là Request-Channel.
-- WebFlux hỗ trợ trả `Mono` và `Flux`; trả publisher trực tiếp giúp giữ cancellation và backpressure trong cùng pipeline.
-- Khi HTTP response bị hủy, Reactor truyền cancellation upstream; RSocket client có thể gửi frame `CANCEL` cho stream tương ứng.
-- CANCEL chỉ hủy interaction trên stream ID đó, không đóng connection RSocket dùng chung.
-- `doOnCancel` quan sát cancellation; `doFinally` quan sát complete, error và cancel.
-- Cancellation không rollback side effect và không tự dừng job đã được tách thành tác vụ nền.
-- Dùng endpoint nghiệp vụ riêng để hủy job bền vững; dùng RSocket CANCEL để dừng interaction đang hoạt động.
-- Timeout, buffering, cache, manual subscribe và blocking có thể làm thay đổi hoặc phá vỡ hành vi cancellation.
-- Kiểm thử cả HTTP disconnect lẫn RSocket responder để xác nhận cleanup thực sự diễn ra.
+- An HTTP gateway can translate a request into an RSocket interaction using `route`, `data`, `retrieveMono`, or `retrieveFlux`.
+- One input and one output is Request-Response; one input and many outputs is Request-Stream; Flux input and output is Request-Channel.
+- WebFlux supports returning `Mono` and `Flux`; returning the publisher directly keeps cancellation and backpressure within the same pipeline.
+- When the HTTP response is cancelled, Reactor propagates cancellation upstream; the RSocket client can send a `CANCEL` frame for the corresponding stream.
+- CANCEL cancels only the interaction on that stream ID, without closing the shared RSocket connection.
+- `doOnCancel` observes cancellation; `doFinally` observes complete, error, and cancel.
+- Cancellation does not roll back side effects and does not automatically stop jobs detached as background tasks.
+- Use a dedicated business endpoint to cancel durable jobs; use RSocket CANCEL to stop active interactions.
+- Timeouts, buffering, caching, manual subscriptions, and blocking can alter or break cancellation behavior.
+- Test both HTTP disconnect and the RSocket responder to confirm cleanup actually occurs.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Framework — RSocketRequester và Requests](https://docs.spring.io/spring-framework/reference/rsocket.html)
+- [Spring Framework — RSocketRequester and Requests](https://docs.spring.io/spring-framework/reference/rsocket.html)
 - [Spring Framework — WebFlux Controller Return Values](https://docs.spring.io/spring-framework/reference/web/webflux/controller/ann-methods/return-types.html)
-- [RSocket Protocol — CANCEL Frame và Stream Sequences](https://rsocket.io/about/protocol/)
-- [Reactor Core — Mono doOnCancel và doFinally API](https://projectreactor.io/docs/core/release/api/reactor/core/publisher/Mono.html)
-- [Reactor Core — Error Handling, Resource Cleanup và doFinally](https://projectreactor.io/docs/core/release/reference/coreFeatures/error-handling.html)
+- [RSocket Protocol — CANCEL Frame and Stream Sequences](https://rsocket.io/about/protocol/)
+- [Reactor Core — Mono doOnCancel and doFinally API](https://projectreactor.io/docs/core/release/api/reactor/core/publisher/Mono.html)
+- [Reactor Core — Error Handling, Resource Cleanup, and doFinally](https://projectreactor.io/docs/core/release/reference/coreFeatures/error-handling.html)

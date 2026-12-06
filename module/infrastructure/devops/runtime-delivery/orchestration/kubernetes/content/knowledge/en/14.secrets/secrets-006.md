@@ -1,35 +1,35 @@
-# Cập nhật, luân chuyển và thu hồi bí mật khi ứng dụng đang chạy
+# Updating, Rotating, and Revoking Secrets While Applications Are Running
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong một hệ thống Kubernetes, ứng dụng thường cần mật khẩu database, API token, chứng chỉ TLS hoặc credential của registry. Khi credential sắp hết hạn hoặc nghi bị lộ, người vận hành không chỉ cần sửa giá trị trong một Secret. Họ còn phải bảo đảm **workload đang chạy sử dụng được giá trị mới**, không làm gián đoạn traffic và **thu hồi được giá trị cũ tại nơi credential thực sự được kiểm tra**.
+In a Kubernetes system, applications commonly require database passwords, API tokens, TLS certificates, or registry credentials. When a credential nears expiration or may be compromised, operators cannot simply edit the value inside a Secret. They must also ensure **running workloads adopt the new value**, avoid disrupting traffic, and **revoke the old value wherever the credential is actually verified**.
 
-Ba hành động sau rất khác nhau:
+These three actions are fundamentally different:
 
-1. **Cập nhật Secret:** thay đổi dữ liệu trong đối tượng `Secret` của Kubernetes.
-2. **Luân chuyển credential (rotation):** cấp giá trị mới, làm ứng dụng chuyển sang dùng giá trị mới và xác minh hoạt động.
-3. **Thu hồi (revocation):** làm giá trị cũ không còn được hệ thống đích chấp nhận, đồng thời xử lý phiên/kết nối còn hiệu lực theo chính sách.
+1. **Updating a Secret:** modifying data inside the Kubernetes `Secret` object.
+2. **Credential rotation:** issuing a new value, transitioning applications to use the new value, and verifying operation.
+3. **Revocation:** invalidating the old value so the target system no longer accepts it, while handling active sessions/connections per policy.
 
-**Secret được cập nhật không có nghĩa mọi container đã dùng credential mới. Secret bị xóa không có nghĩa credential cũ đã bị vô hiệu hóa.** Đây là ranh giới quan trọng nhất của bài.
+**An updated Secret does not mean every container is using the new credential. A deleted Secret does not mean the old credential is invalidated.** This is the most critical boundary of this lesson.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt Secret object, nguồn credential bên ngoài và cách Pod tiêu thụ Secret.
-- Giải thích vì sao Secret qua **biến môi trường** không được cập nhật trong tiến trình đang chạy.
-- Giải thích cách kubelet cập nhật **Secret volume**, độ trễ đồng bộ, cơ chế đọc lại tệp và bẫy `subPath`.
-- Thiết kế chiến lược **có giai đoạn chồng lấp (overlap)** để chuyển credential mà giảm downtime.
-- Biết khi nào cần rollout/restart Deployment, reload ứng dụng, làm mới connection pool hoặc cập nhật Service/Ingress.
-- Phân biệt xóa key trong Secret, xóa Secret, rotate tại hệ thống đích và revoke token/session.
-- Xử lý Secret có `immutable: true` theo chiến lược tên phiên bản và cập nhật Pod template.
-- Áp dụng kiểm soát RBAC, audit, mã hóa at rest, giới hạn phạm vi và bảo vệ dữ liệu nhạy cảm trong log, shell và Git.
-- Thực hành trên kind: đổi **giá trị giả**, quan sát env giữ snapshot, tệp volume được cập nhật và việc tái tạo Pod.
-- Xây runbook rotation, rollback và xác minh thu hồi an toàn cho workload thực tế.
+- Distinguish between the Secret object, external credential sources, and how Pods consume Secrets.
+- Explain why Secrets injected via **environment variables** do not update inside running processes.
+- Explain how kubelet updates **Secret volumes**, synchronization latency, file re-reading mechanics, and the `subPath` trap.
+- Design a strategy with an **overlap window** to transition credentials while minimizing downtime.
+- Know when to roll out/restart a Deployment, reload an application, refresh connection pools, or update Services/Ingresses.
+- Distinguish deleting a key from a Secret, deleting a Secret, rotating at the target system, and revoking tokens/sessions.
+- Handle `immutable: true` Secrets using versioned naming strategies and Pod template updates.
+- Apply RBAC controls, auditing, encryption at rest, scope restrictions, and sensitive data hygiene in logs, shells, and Git.
+- Practice on `kind`: change **dummy values**, observe env keeping its snapshot, volume files updating, and Pod recreation.
+- Build rotation, rollback, and revocation-verification runbooks for real workloads.
 
-**Phạm vi học:** Bài thuộc chương **Secret** của module Kubernetes, liên hệ trực tiếp đến Pod, Deployment, Service, networking, lưu trữ, RBAC, autoscaling, rollout và troubleshooting theo nguyên tắc trạng thái mong muốn. Các ví dụ sử dụng **giá trị thử nghiệm không có quyền truy cập thực**. Không đưa credential thật vào tài liệu, Git, terminal history hay log.
+**Learning scope:** This lesson belongs to the **Secret** chapter of the Kubernetes module and connects directly to Pods, Deployments, Services, networking, storage, RBAC, autoscaling, rollouts, and troubleshooting under desired-state principles. Examples use **test values with no real access permissions**. Never put real credentials into documentation, Git, terminal history, or logs.
 
-## 1. Tình huống: đổi mật khẩu database mà không gián đoạn dịch vụ
+## 1. Scenario: Rotating a Database Password Without Service Disruption
 
-Giả sử Deployment `orders-api` có ba replica, mỗi Pod kết nối tới database bằng mật khẩu lấy từ Kubernetes Secret:
+Suppose Deployment `orders-api` runs three replicas, each Pod connecting to a database using a password from a Kubernetes Secret:
 
 ```text
 orders-api Deployment (3 replicas)
@@ -41,48 +41,48 @@ orders-api Deployment (3 replicas)
        Secret orders-db-credential
                   |
                   v
-         Database kiểm tra mật khẩu
+         Database verifies password
 ```
 
-Đội bảo mật yêu cầu đổi credential vì mật khẩu đã dùng quá lâu. Nếu người vận hành sửa `Secret.data.password` rồi lập tức vô hiệu hóa mật khẩu cũ, điều gì sẽ xảy ra?
+The security team asks to rotate the credential because the password is too old. If an operator edits `Secret.data.password` and immediately disables the old password, what happens?
 
-- Nếu ứng dụng nhận mật khẩu qua **environment variable**, các process đang chạy vẫn giữ giá trị cũ.
-- Nếu ứng dụng nhận qua **volume**, kubelet có thể cập nhật tệp sau một khoảng trễ, nhưng ứng dụng vẫn có thể **cache** mật khẩu cũ trong bộ nhớ.
-- Nếu connection pool đã mở các phiên xác thực, chúng có thể tiếp tục hoạt động hoặc bị ngắt tùy chính sách của database; không thể suy ra chỉ từ Kubernetes.
-- Một Pod mới được tạo trong lúc chuyển đổi có thể nhận credential mới và chạy tốt, trong khi Pod cũ nhận credential cũ và bắt đầu lỗi khi reconnect.
+- If the app receives the password via an **environment variable**, running processes retain the old value.
+- If the app receives it via a **volume**, kubelet may update the file after a delay, yet the application may still **cache** the old password in memory.
+- Existing authenticated sessions in a connection pool may stay open or drop depending on database policy; you cannot infer this from Kubernetes alone.
+- A new Pod scheduled during cutover may pick up the new credential and work, while older Pods still hold the old credential and fail upon reconnecting.
 
-Vì vậy, trình tự rotation cần kiểm tra cả **Kubernetes**, **ứng dụng** và **hệ thống xác thực đích**.
+Consequently, a rotation sequence must account for **Kubernetes**, **the application**, and **the target authentication system**.
 
-### 1.1. Sơ đồ các lớp trạng thái
+### 1.1. State Layers Diagram
 
 ```mermaid
 flowchart LR
-    P["Hệ thống cấp credential<br/>Database, IdP, Vault, CA"] -->|"Cấp mới / vô hiệu hóa cũ"| T["Credential hợp lệ ở hệ thống đích"]
-    P -->|"Đồng bộ giá trị"| S["Kubernetes Secret<br/>API server / etcd"]
-    S --> K["kubelet trên Node"]
-    K --> E["Env lúc container được tạo"]
-    K --> V["Secret volume được đồng bộ"]
-    E --> A["Ứng dụng / connection pool"]
+    P["Credential issuer<br/>Database, IdP, Vault, CA"] -->|"Issue new / invalidate old"| T["Valid credentials at target system"]
+    P -->|"Sync value"| S["Kubernetes Secret<br/>API server / etcd"]
+    S --> K["kubelet on Node"]
+    K --> E["Env at container creation"]
+    K --> V["Synced Secret volume"]
+    E --> A["Application / connection pool"]
     V --> A
-    A -->|"Kết nối, xác thực"| T
+    A -->|"Connect, authenticate"| T
 ```
 
-Secret trong API server và credential hợp lệ tại database **không phải cùng một bản ghi**. Việc đồng bộ hoặc revoke giữa hai hệ thống có thể diễn ra qua automation nhưng phải có cơ chế cụ thể, không tự phát sinh chỉ nhờ sửa một Secret.
+The Secret in the API server and the valid credential in the database **are not the same record**. Syncing or revoking across the two systems can be automated, yet requires explicit mechanisms—modifying a Secret never triggers it automatically.
 
-## 2. Ôn lại Secret đúng mức cần thiết cho rotation
+## 2. Reviewing Secret Essentials Relevant to Rotation
 
-Kubernetes `Secret` là đối tượng **namespaced** chứa dữ liệu có thể được ứng dụng sử dụng để xác thực hoặc bảo vệ giao tiếp. Những loại thường gặp:
+A Kubernetes `Secret` is a **namespaced** object storing data applications use for authentication or securing communications. Common types:
 
-| Kiểu Secret | Thường chứa gì? | Cần lưu ý khi rotation |
+| Secret Type | Typical Contents | Rotation Considerations |
 |---|---|---|
-| `Opaque` | Password, API token hoặc chuỗi cấu hình nhạy cảm do ứng dụng định nghĩa | Secret và hệ thống xác thực bên ngoài cần được chuyển đồng bộ |
-| `kubernetes.io/tls` | Các khóa `tls.crt` và `tls.key` | Phải quản lý cặp cert/key, chain, thời hạn và cơ chế reload của consumer |
-| `kubernetes.io/dockerconfigjson` | Registry auth cho image pull | Kubelet dùng khi pull image; khác credential process đang chạy |
-| Secret dùng cho token ServiceAccount kiểu cũ | Token Kubernetes API lâu sống theo cơ chế legacy | Không tự chỉnh dữ liệu để “rotate”; ưu tiên projected token ngắn hạn khi phù hợp |
+| `Opaque` | App-defined passwords, API tokens, or sensitive config strings | Secret and external auth system must transition in sync |
+| `kubernetes.io/tls` | `tls.crt` and `tls.key` keys | Must manage cert/key pairing, chains, expiry, and consumer reload behavior |
+| `kubernetes.io/dockerconfigjson` | Registry auth for image pulling | Used by kubelet during pulls; distinct from running process credentials |
+| Legacy ServiceAccount token Secret | Long-lived Kubernetes API token via legacy model | Do not edit data manually to "rotate"; prefer short-lived projected tokens where appropriate |
 
-### 2.1. data và stringData
+### 2.1. `data` and `stringData`
 
-Secret Opaque có thể khai báo:
+An `Opaque` Secret can be declared as:
 
 ```yaml
 apiVersion: v1
@@ -95,9 +95,9 @@ stringData:
   app-password: "demo-only-v1"
 ```
 
-Đây là **giá trị minh họa công khai**, không phải mật khẩu an toàn. `stringData` giúp viết chuỗi không cần tự base64, còn API server lưu các byte tương ứng trong `data`. `stringData` là đầu vào tiện dụng, không được phản hồi như một nơi lưu trữ plaintext riêng.
+This is a **public illustrative value**, not a secure password. `stringData` lets you write strings without manual base64 encoding, while the API server stores the corresponding bytes under `data`. `stringData` is a convenient input field and is not returned as a separate plaintext store.
 
-Nếu sử dụng `data`:
+When using `data`:
 
 ```yaml
 type: Opaque
@@ -105,23 +105,23 @@ data:
   app-password: ZGVtby1vbmx5LXYx
 ```
 
-Chuỗi trên chỉ là **base64 của `demo-only-v1`**, không phải mã hóa. Người có quyền đọc dữ liệu có thể giải mã. **Không lưu Secret thật vào Git dưới dạng base64 với giả định nó đã được bảo mật.**
+The string above is merely **base64 of `demo-only-v1`**, not encryption. Anyone authorized to read the data can decode it. **Never store real Secrets in Git as base64 assuming they are protected.**
 
-`stringData` không phù hợp tốt với một số quy trình **server-side apply**; với production, nên dùng quy trình quản lý Secret/field ownership đã được kiểm thử hoặc controller đồng bộ từ nguồn bảo mật. Trong bài lab ta chỉ dùng giá trị giả để minh họa.
+`stringData` does not play nicely with some **server-side apply** workflows; in production, use a tested Secret management/field-ownership workflow or a controller syncing from a secure source. In this lab we use dummy values strictly for demonstration.
 
-### 2.2. Secret không tự được mã hóa at rest trong mọi cluster
+### 2.2. Secrets Are Not Encrypted at Rest by Default in Every Cluster
 
-Kubernetes truyền API qua TLS trong cấu hình đúng, nhưng việc **mã hóa dữ liệu Secret lưu trong etcd** phụ thuộc thiết lập *encryption at rest* của cluster và nhà cung cấp. Không mặc định Secret đã an toàn chỉ vì có tên “Secret”. Cần:
+Kubernetes protects API traffic with TLS when properly configured, yet **encrypting Secret data stored in etcd** depends on the cluster's and provider's *encryption at rest* configuration. Never assume a Secret is secure simply because it is named "Secret." You must:
 
-- Bật và kiểm tra encryption at rest, bảo vệ khóa mã hóa/KMS.
-- Bảo vệ backup etcd, snapshot, audit log và quyền quản trị control plane.
-- Giới hạn RBAC `get/list/watch secrets`, quyền tạo Pod và quyền exec.
-- Cân nhắc hệ thống quản lý Secret chuyên biệt khi cần rotation, audit và lease.
-- Giữ giá trị nhạy cảm khỏi log, CI output, câu lệnh shell và repo.
+- Enable and verify encryption at rest, protecting encryption keys/KMS.
+- Protect etcd backups, snapshots, audit logs, and control plane admin access.
+- Restrict RBAC `get/list/watch secrets`, Pod creation, and `exec` permissions.
+- Consider a dedicated secret management system when rotation, auditing, and leases are required.
+- Keep sensitive values out of logs, CI outputs, shell commands, and repositories.
 
-### 2.3. Phạm vi namespace và khóa
+### 2.3. Namespace and Key Scope
 
-Pod tham chiếu Secret trong **cùng namespace**. Ví dụ:
+Pods reference Secrets within the **same namespace**. Example:
 
 ```yaml
 env:
@@ -132,11 +132,11 @@ env:
         key: password
 ```
 
-Container không thể dùng `secretKeyRef.name` để trỏ trực tiếp Secret khác namespace bằng một tên có dấu chấm. Nếu cần cung cấp credential cho nhiều namespace, thiết kế đồng bộ/phân quyền rõ ràng; không tạo một Secret toàn cluster bằng cách suy diễn sai phạm vi.
+A container cannot use `secretKeyRef.name` to point directly to a Secret in another namespace with a dotted name. If credentials must be supplied across multiple namespaces, design explicit syncing and access controls; never assume a cluster-wide Secret scope.
 
-## 3. Cập nhật qua biến môi trường: snapshot lúc tạo container
+## 3. Updates via Environment Variables: Snapshot at Container Creation
 
-Kubernetes có thể truyền dữ liệu Secret vào process qua `env.valueFrom.secretKeyRef`:
+Kubernetes can inject Secret data into a process via `env.valueFrom.secretKeyRef`:
 
 ```yaml
 containers:
@@ -150,17 +150,17 @@ containers:
             key: password
 ```
 
-Image `example.invalid` chỉ là placeholder. Khi container được tạo, kubelet cung cấp giá trị Secret vào environment. Sau đó:
+The `example.invalid` image is a placeholder only. At container creation, kubelet injects the Secret value into the environment. Afterward:
 
-1. Operator cập nhật `Secret.data.password`.
-2. API server chấp nhận version mới của Secret.
-3. **Biến môi trường của process đang chạy không tự đổi**.
-4. Ứng dụng tiếp tục dùng giá trị đã có khi khởi chạy, trừ khi nó có nguồn cấu hình khác.
-5. Container mới được tạo sau khi kubelet quan sát Secret mới có thể nhận giá trị mới.
+1. An operator updates `Secret.data.password`.
+2. The API server accepts the new Secret version.
+3. **Environment variables of the running process do not change automatically.**
+4. The app keeps using the startup value unless it reads from another configuration source.
+5. New containers created after kubelet observes the updated Secret receive the new value.
 
-Đây là lý do đổi Secret **không tự kích hoạt rolling update** của Deployment. Secret là đối tượng riêng; Pod template của Deployment không thay đổi chỉ vì dữ liệu Secret đổi.
+This is why changing a Secret **does not automatically trigger a Deployment rolling update**. The Secret is a separate object; the Deployment's Pod template does not change merely because Secret data changes.
 
-### 3.1. envFrom cũng là snapshot
+### 3.1. `envFrom` Is Also a Snapshot
 
 ```yaml
 envFrom:
@@ -168,14 +168,14 @@ envFrom:
       name: orders-db-credential
 ```
 
-`envFrom` đưa các khóa hợp lệ thành biến môi trường khi container được tạo. Nó cũng **không tự cập nhật process đang chạy**. Tên khóa không hợp lệ làm tên biến môi trường có thể bị bỏ qua, với sự kiện cảnh báo theo điều kiện tương ứng. Cần kiểm tra cách đặt tên key và tránh vô tình tiêm quá nhiều thông tin.
+`envFrom` loads valid keys as environment variables when the container starts. It also **does not auto-update running processes**. Keys that are invalid as environment variable names may be skipped, emitting warning events under the corresponding conditions. Verify key naming conventions and avoid accidentally injecting overly broad data.
 
-### 3.2. Cách chuyển sang Secret mới khi ứng dụng dùng env
+### 3.2. Transitioning to a New Secret When Apps Use env
 
-Với Deployment, cách thường dùng là **tạo rollout Pod mới sau khi credential mới được chấp nhận**:
+For Deployments, the standard approach is **rolling out new Pods once the new credential is accepted**:
 
 ```bash
-# Giả định đã xác minh context/namespace và credential mới đã sẵn sàng.
+# Assumes context/namespace are verified and the new credential is ready.
 kubectl --context <LAB_OR_APPROVED_CONTEXT> -n <NAMESPACE> \
   rollout restart deployment/<DEPLOYMENT_NAME>
 
@@ -183,25 +183,25 @@ kubectl --context <LAB_OR_APPROVED_CONTEXT> -n <NAMESPACE> \
   rollout status deployment/<DEPLOYMENT_NAME> --timeout=300s
 ```
 
-Các placeholder phải được thay bằng giá trị đã xác minh. **Không chạy lệnh restart production chỉ vì đọc bài.** Rollout tạo Pod mới theo strategy và điều kiện readiness. Nếu có nhiều replica cùng Service, nên thiết kế `maxUnavailable`/`maxSurge` và readiness phù hợp để tránh downtime.
+Replace placeholders with verified values. **Never run restart commands in production casually while reading this lesson.** A rollout replaces Pods per strategy and readiness rules. With multi-replica Services, tune `maxUnavailable`/`maxSurge` and readiness probes appropriately to avoid downtime.
 
-Một số controller/công cụ có thể thay đổi annotation checksum của Pod template để kích hoạt rollout khi Secret thay đổi. Đây là hành vi của công cụ hoặc template được cấu hình, **không phải phản ứng mặc định của Deployment khi Secret.data đổi**.
+Some controllers or tools update a checksum annotation on the Pod template to trigger rollouts when a Secret changes. That is tooling or template behavior, **not a built-in Deployment reaction to `Secret.data` changes**.
 
-### 3.3. Vì sao restart container và rollback không đơn giản?
+### 3.3. Why Container Restarts and Rollbacks Are Not Simple
 
-Trong Pod của Deployment, nếu container restart sau crash, kubelet có thể xây môi trường mới từ Secret hiện hành; nhưng dựa vào crash để ép làm mới credential là thiết kế nguy hiểm. Hãy chủ động rollout có kiểm soát khi cần.
+In a Deployment Pod, if a container restarts after crashing, kubelet may rebuild its environment from the current Secret; however, relying on crashes to refresh credentials is dangerous design. Perform intentional, controlled rollouts instead.
 
-`kubectl rollout undo deployment/...` khôi phục **revision Pod template**, không tự:
+`kubectl rollout undo deployment/...` reverts the **Pod template revision**, and does not automatically:
 
-- Hoàn nguyên nội dung Secret đã cập nhật.
-- Khôi phục credential cũ đã bị database vô hiệu hóa.
-- Khôi phục session/transaction đã mất.
+- Revert updated Secret contents.
+- Restore old credentials already disabled by the database.
+- Recover lost sessions or transactions.
 
-Vì thế rollback của Pod template và rollback của credential phải được lập kế hoạch **riêng nhưng phối hợp**.
+Therefore, Pod template rollbacks and credential rollbacks must be planned **separately yet in coordination**.
 
-## 4. Cập nhật qua Secret volume: kubelet cập nhật tệp, ứng dụng phải đọc lại
+## 4. Updates via Secret Volumes: Kubelet Updates Files, Apps Must Re-Read
 
-Một container có thể mount Secret dưới dạng volume:
+A container can mount a Secret as a volume:
 
 ```yaml
 spec:
@@ -218,43 +218,43 @@ spec:
         secretName: orders-db-credential
 ```
 
-Giả sử Secret có key `password`, trong container thường có tệp `/etc/app-credentials/password`. Mỗi key được chọn có thể trở thành tệp được quản lý bởi kubelet.
+Assuming the Secret has key `password`, the container normally sees `/etc/app-credentials/password`. Each selected key becomes a file managed by kubelet.
 
-**Khác env**, khi một Secret volume thông thường tham chiếu Secret có thể cập nhật, kubelet có thể đồng bộ dữ liệu mới vào volume sau khi Secret được chỉnh.
+**Unlike env**, when a standard Secret volume references an updatable Secret, kubelet can sync new data into the volume after the Secret is edited.
 
-### 4.1. Cập nhật không đồng bộ
+### 4.1. Asynchronous Updates
 
-Trình tự:
+Sequence:
 
 ```text
 T0  Secret password = v1
-    Container đọc /etc/app-credentials/password -> v1
+    Container reads /etc/app-credentials/password -> v1
 
-T1  API server nhận Secret password = v2
+T1  API server receives Secret password = v2
 
-T2  kubelet quan sát thay đổi qua cơ chế theo dõi/cache/sync
+T2  kubelet observes change via watch/cache/sync loop
 
-T3  Tệp trong Secret volume được làm mới -> v2
+T3  File inside Secret volume is refreshed -> v2
 
-T4  Ứng dụng mở lại tệp và đọc được v2
+T4  Application re-opens the file and reads v2
 ```
 
-Không có cam kết mặc định “API update thành công thì mọi Pod đọc v2 ngay lập tức”. Độ trễ phụ thuộc chu kỳ đồng bộ kubelet và chiến lược phát hiện thay đổi (ví dụ Watch, TTL cache, polling), Node/network và cách ứng dụng đọc file. **Ứng dụng phải chấp nhận khoảng thời gian các replica dùng hai phiên bản credential khác nhau.**
+There is no guarantee that "once the API update succeeds, every Pod reads v2 immediately." Latency depends on kubelet sync intervals and change-detection strategies (Watch, cache TTL, polling), node/network state, and how the app reads files. **Applications must tolerate a window where replicas hold two different credential versions.**
 
-### 4.2. Atomic writer, symlink và file descriptor cũ
+### 4.2. Atomic Writer, Symlinks, and Stale File Descriptors
 
-Kubernetes thường triển khai cập nhật nội dung projected/Secret volume bằng cơ chế quản lý tệp và liên kết, để công bố một phiên bản nội dung mới. Một ứng dụng:
+Kubernetes typically updates projected/Secret volume contents using directory/symlink swapping so new versions appear atomically. An application that:
 
-- Mỗi lần cần giá trị đều **mở lại đường dẫn tệp**: có thể nhận dữ liệu mới sau khi kubelet đồng bộ.
-- Mở tệp một lần và giữ file descriptor mãi: có thể tiếp tục đọc nội dung cũ.
-- Chỉ theo dõi một inode cũ bằng file watcher: có thể bỏ lỡ thay đổi do cách volume thay thế symlink/directory.
-- Đọc lại đường dẫn định kỳ hoặc theo dõi đúng thay đổi thư mục: thường đáng tin cậy hơn, nhưng cần kiểm thử theo runtime.
+- **Re-opens the file path** each time it needs the value receives the new data after kubelet syncs.
+- Opens the file once and holds the file descriptor forever continues reading old contents.
+- Watches only an old inode with a file watcher may miss updates due to how the volume swaps symlinks/directories.
+- Periodically re-reads the path or properly watches directory changes is generally more reliable, though runtime testing is essential.
 
-**Tệp mới không có nghĩa connection pool tự mở lại.** Một Java service có thể đọc mật khẩu từ tệp lúc startup rồi lưu vào datasource; cho dù tệp đổi, datasource vẫn dùng giá trị cũ cho đến khi ứng dụng reload và tạo kết nối mới.
+**A new file does not reopen connection pools automatically.** A Java service may read a password from a file at startup and store it in a datasource; even if the file changes, the datasource keeps using the old value until the app reloads and opens new connections.
 
-### 4.3. Bẫy subPath
+### 4.3. The `subPath` Trap
 
-Nếu mount một **tệp riêng** qua `subPath`:
+If mounting a **single file** via `subPath`:
 
 ```yaml
 volumeMounts:
@@ -264,175 +264,175 @@ volumeMounts:
     readOnly: true
 ```
 
-container **không nhận cập nhật Secret volume thông qua subPath** theo cơ chế thông thường. Nếu cần cập nhật động, mount cả thư mục Secret volume (ví dụ `/etc/app-credentials`) rồi đọc file bên trong.
+the container **does not receive Secret volume updates via `subPath`** under normal mechanics. If dynamic updates are needed, mount the entire Secret volume directory (e.g., `/etc/app-credentials`) and read files inside it.
 
-Đừng thử sửa quyền hay xóa symlink trong container để “ép” đồng bộ: Secret volume do kubelet quản lý, được mount read-only theo cơ chế thích hợp.
+Never try to alter permissions or delete symlinks inside the container to "force" syncing: Secret volumes are managed by kubelet and mounted read-only as designed.
 
-### 4.4. Cách đọc lại từ ứng dụng
+### 4.4. Reloading Safely in Applications
 
-Một phương án an toàn:
+A safe pattern:
 
-1. Ứng dụng đọc Secret file vào cấu hình hiện tại.
-2. Khi nhận tín hiệu reload hoặc phát hiện file đổi, mở **lại path**.
-3. Validate giá trị mới (cú pháp, chứng chỉ/khóa hoặc thử xác thực với endpoint an toàn).
-4. Tạo connection pool/certificate context mới.
-5. Chuyển traffic dần sang cấu hình mới; giữ pool cũ đủ lâu để hoàn tất request phù hợp.
-6. Giải phóng tài nguyên cũ, ghi metric rotation **không chứa bí mật**.
+1. Application reads the Secret file into current configuration.
+2. On reload signal or file-change detection, **re-open the path**.
+3. Validate the new value (syntax, cert/key match, or safe auth check against an endpoint).
+4. Construct a new connection pool or certificate context.
+5. Shift traffic gradually to the new config; drain the old pool long enough for in-flight requests to finish cleanly.
+6. Release old resources and emit a rotation metric **containing no secrets**.
 
-Không nên lập trình ứng dụng log toàn bộ nội dung file để chứng minh nó đã reload. Hãy quan sát version/timestamp hoặc kết quả kiểm tra xác thực không tiết lộ credential.
+Never program applications to log full file contents to prove a reload occurred. Observe a version/timestamp or non-disclosing authentication verification instead.
 
-### 4.5. So sánh env và volume
+### 4.5. Comparing env and Volumes
 
-| Tiêu chí | Secret qua env/secretKeyRef | Secret qua volume |
+| Criterion | Secret via env / `secretKeyRef` | Secret via Volume |
 |---|---|---|
-| Cách ứng dụng đọc | `System.getenv` hoặc environment process | Đọc file qua path mount |
-| Khi Secret object đổi | Process đang chạy **không tự nhận giá trị mới** | Kubelet có thể cập nhật file sau độ trễ |
-| Cần rollout để ứng dụng đổi credential? | Thường **có** nếu không có nguồn khác | Không nhất thiết, **nếu** ứng dụng thật sự reload file |
-| Ứng dụng có thể cache giá trị cũ? | Có, chính env là snapshot | Có, nếu không mở lại file/connection |
-| Bị `subPath` ngăn cập nhật? | Không liên quan | Có, khi mount qua subPath |
-| Nếu Secret/key không tồn tại lúc start? | Container có thể không khởi động, trừ cấu hình optional phù hợp | Volume có thể không mount và Pod bị chặn, trừ optional phù hợp |
-| Có phải rotation credential tại hệ thống đích? | Không | Không |
+| How app reads it | `System.getenv` or process environment | Reads file at mount path |
+| When Secret object changes | Running process **does not auto-receive new value** | Kubelet updates file after a delay |
+| Needs rollout to switch credentials? | Usually **yes** without another source | Not necessarily, **if** app truly reloads the file |
+| Can app cache old value? | Yes, env itself is a snapshot | Yes, if file/connections aren't reopened |
+| Blocked by `subPath`? | Not applicable | Yes, when mounted via `subPath` |
+| If Secret/key missing at startup? | Container fails to start unless configured `optional` | Volume fails to mount and Pod blocks unless configured `optional` |
+| Does it rotate credentials at target system? | No | No |
 
-## 5. Luân chuyển an toàn: cấp mới → chuyển consumer → thu hồi cũ
+## 5. Safe Rotation: Issue New → Migrate Consumers → Revoke Old
 
-Trong hệ thống production có yêu cầu tính sẵn sàng cao, hãy suy nghĩ theo **hai phiên bản credential có thể cùng hợp lệ trong một khoảng chuyển tiếp**, nếu nhà cung cấp dịch vụ đích hỗ trợ.
+In high-availability production systems, design around **two credential versions coexisting validly during a transition window**, if the target service supports it.
 
 ```mermaid
 sequenceDiagram
-    participant OP as Người vận hành / Automation
+    participant OP as Operator / Automation
     participant ID as Database / IdP / Secret Manager
     participant K as Kubernetes Secret
     participant A as Application replicas
-    OP->>ID: Tạo credential v2, giữ v1 hợp lệ
-    ID-->>OP: v2 đã có thể xác thực
-    OP->>K: Đồng bộ giá trị v2
-    OP->>A: Rollout Pod mới hoặc reload file
-    A->>ID: Thử xác thực bằng v2
-    ID-->>A: Thành công
-    OP->>A: Xác minh toàn bộ replica đã chuyển
-    OP->>ID: Thu hồi v1 sau cửa sổ chuyển tiếp
-    ID-->>OP: v1 không còn được chấp nhận
-    OP->>A: Giám sát reconnect/error/traffic
+    OP->>ID: Create credential v2, keep v1 valid
+    ID-->>OP: v2 ready to authenticate
+    OP->>K: Sync v2 value
+    OP->>A: Roll out new Pods or reload files
+    A->>ID: Authenticate with v2
+    ID-->>A: Success
+    OP->>A: Verify all replicas migrated
+    OP->>ID: Revoke v1 after transition window
+    ID-->>OP: v1 no longer accepted
+    OP->>A: Monitor reconnects/errors/traffic
 ```
 
-### 5.1. Bước 0 — Kiểm kê consumer và phụ thuộc
+### 5.1. Step 0 — Inventory Consumers and Dependencies
 
-Trước khi rotate:
+Before rotating:
 
-- Secret đang được Pod/Deployment/Job/StatefulSet nào tham chiếu?
-- Consumer đọc qua env, volume, file do CSI driver cung cấp hay controller riêng?
-- Ứng dụng đọc một lần lúc startup hay hỗ trợ hot reload?
-- Có connection pool, cache token, worker queue hoặc session dài không?
-- Secret đang là nguồn chính hay được controller đồng bộ từ một vault/secret manager?
-- Có Job chỉ chạy định kỳ, Pod scale về 0 hoặc môi trường DR có thể còn dùng credential cũ?
-- Có consumer ngoài Kubernetes sử dụng cùng tài khoản?
-- Có cơ chế quan sát số kết nối còn dùng v1 hoặc ít nhất chứng minh mọi consumer đã chuyển?
+- Which Pods, Deployments, Jobs, and StatefulSets reference the Secret?
+- Do consumers read via env, volume, CSI driver files, or a custom controller?
+- Does the app read once at startup or support hot reload?
+- Are there connection pools, token caches, worker queues, or long-lived sessions?
+- Is the Secret primary or synced by a controller from Vault/secret manager?
+- Are there scheduled Jobs, Pods scaled to 0, or DR environments that might still hold old credentials?
+- Do out-of-cluster consumers share the same account?
+- Is there telemetry showing active connections using v1, or proof every consumer switched?
 
-Không thể an toàn thu hồi credential cũ nếu chưa biết ai đang dùng nó.
+You cannot safely revoke an old credential without knowing everything using it.
 
-### 5.2. Bước 1 — Cấp credential mới tại nơi xác thực
+### 5.2. Step 1 — Issue the New Credential at the Authentication Source
 
-Ví dụ DB hỗ trợ nhiều tài khoản cùng quyền tối thiểu: tạo tài khoản `orders_app_v2` với quyền phù hợp trong khi `orders_app_v1` vẫn hoạt động. Với API token, tạo token mới trong IdP/secret manager. Với chứng chỉ, cấp chứng chỉ mới đúng SAN/chain/expiry và có private key tương ứng.
+For instance, if a DB supports multiple least-privilege accounts: create `orders_app_v2` with matching rights while `orders_app_v1` stays active. For API tokens, generate a new token in the IdP/secret manager. For certificates, issue a new cert with accurate SANs/chain/expiry and matching private key.
 
-**Không phải hệ thống nào cũng cho hai mật khẩu cùng hợp lệ cho một tài khoản.** Nếu không hỗ trợ overlap, có thể dùng hai account/token hoặc phải lập lịch downtime/điều phối chuyển đổi chặt chẽ. Không giả định có thể đồng thời giữ v1 và v2 nếu provider không cho phép.
+**Not every system allows two concurrent passwords on a single account.** If overlap on one account is unsupported, use two accounts/tokens or schedule controlled downtime/cutover coordination. Never assume v1 and v2 can coexist unless the provider supports it.
 
-### 5.3. Bước 2 — Phân phối v2 tới Kubernetes
+### 5.3. Step 2 — Distribute v2 to Kubernetes
 
-Đồng bộ Secret mới theo quy trình kiểm soát truy cập. Không paste token thật lên dòng lệnh với `--from-literal` vì có thể để lại dấu vết trong shell history, process arguments và CI log. Ưu tiên nguồn cung cấp bí mật an toàn, file tạm được bảo vệ hoặc controller quản lý Secret đã được kiểm thử.
+Sync the new Secret via an access-controlled workflow. Never paste real tokens onto the command line with `--from-literal`, as traces stay in shell history, process args, and CI logs. Prefer secure secret providers, protected temp files, or tested Secret-managing controllers.
 
-Nếu dùng External Secrets Operator, Secrets Store CSI Driver hoặc giải pháp tương tự, **xem cơ chế đồng bộ thực tế của từng controller/driver**. Không mặc định việc kho bí mật bên ngoài đổi sẽ đồng thời update Kubernetes Secret, volume và ứng dụng tức thì.
+If using External Secrets Operator, Secrets Store CSI Driver, or similar tools, **verify each controller/driver's actual sync mechanics**. Never assume updating an external vault instantaneously updates Kubernetes Secrets, volumes, and applications.
 
-### 5.4. Bước 3 — Chuyển consumer và kiểm chứng
+### 5.4. Step 3 — Switch Consumers and Verify
 
-Với env: kích hoạt rollout có kiểm soát, bảo đảm các Pod mới Ready trước khi loại Pod cũ, xem image digest, rollout status và error rate.
+For env: trigger a controlled rollout, ensure new Pods become Ready before terminating old ones, and verify image digests, rollout status, and error rates.
 
-Với volume: chờ kubelet cập nhật, ứng dụng reload file và xác thực thật sự qua v2; kiểm tra cả connection mới lẫn connection pool cũ. Với StatefulSet, phải xét thứ tự update/quorum; với Job đang chạy, phải cân nhắc retry và checkpoint.
+For volumes: wait for kubelet sync, confirm app file reload and live v2 authentication; check both new connections and existing connection pools. For StatefulSets, respect ordered updates/quorum; for running Jobs, account for retries and checkpoints.
 
-### 5.5. Bước 4 — Thu hồi v1 tại nguồn cấp
+### 5.5. Step 4 — Revoke v1 at the Issuing Source
 
-Khi đã xác minh consumer chuyển hoàn toàn và cửa sổ rollback được cân nhắc, vô hiệu hóa v1 trong **database/IdP/CA/registry** theo cách phù hợp. Việc chỉ xóa v1 khỏi Kubernetes Secret không thu hồi quyền truy cập của bản sao đã nằm trong process, log, file copy hoặc client bên ngoài.
+Once every consumer has migrated and the rollback window is accounted for, disable v1 in the **database/IdP/CA/registry** appropriately. Deleting v1 from the Kubernetes Secret alone does not revoke access for copies living in processes, logs, copied files, or external clients.
 
-Khi revoke, cần xét **session đang tồn tại**: một số DB/token có hiệu lực trên kết nối đã xác thực tới khi reconnect, hết hạn hoặc bị người quản trị ngắt. Chính sách thu hồi session phải được xác nhận với hệ thống đích.
+When revoking, check **existing sessions**: some DBs/tokens remain valid on already-authenticated connections until reconnect, expiry, or administrative termination. Confirm session revocation semantics with the target system.
 
-### 5.6. Bước 5 — Giám sát và đóng đợt rotation
+### 5.6. Step 5 — Monitor and Close the Rotation
 
-Sau thu hồi:
+Post-revocation:
 
-- Xác minh tỉ lệ xác thực thành công và lượng lỗi 401/403 hoặc authentication failure.
-- Xem retry, connection pool churn, readiness và Service endpoints.
-- Xác nhận cả Pod dự phòng, Job theo lịch và consumer ngoài cluster không còn dùng v1.
-- Kiểm tra thông tin credential cũ đã được loại khỏi nguồn cấu hình đúng theo chính sách.
-- Ghi audit: người duyệt, phiên bản credential, thời điểm cấp/chuyển/revoke và kết quả, **không ghi chính giá trị bí mật**.
+- Verify authentication success rates and 401/403 or authentication error counts.
+- Watch retries, connection pool churn, readiness, and Service endpoints.
+- Confirm standby Pods, scheduled Jobs, and out-of-cluster clients are no longer using v1.
+- Verify old credentials were purged from config sources per policy.
+- Record audit trail: approver, credential version, timestamps for issue/cutover/revoke, and outcomes—**never recording the secret values themselves**.
 
-Nếu bị nghi lộ credential, phản ứng có thể cần ưu tiên revoke tức thời hơn zero downtime. Đó là tình huống ứng cứu sự cố, không áp dụng máy móc phương án overlap cho một credential đã bị xâm phạm.
+If a credential is suspected of compromise, incident response may prioritize immediate revocation over zero downtime. That is an emergency containment scenario; never apply overlap mechanically to an already compromised credential.
 
-## 6. Thu hồi: xóa Secret có thực sự vô hiệu hóa quyền truy cập không?
+## 6. Revocation: Does Deleting a Secret Actually Invalidate Access?
 
-**Không.** Secret là **bản sao dữ liệu được Kubernetes quản lý**, không mặc định là máy chủ cấp phép hoặc bộ phận xác thực của database, SaaS API, CA hay registry.
+**No.** A Secret is a **Kubernetes-managed copy of data**, not the authorization server or authentication engine of a database, SaaS API, CA, or registry.
 
-### 6.1. Phân biệt bốn thao tác
+### 6.1. Distinguishing Four Operations
 
-| Thao tác | Điều thay đổi | Điều không tự xảy ra |
+| Operation | What Changes | What Does Not Happen Automatically |
 |---|---|---|
-| Sửa giá trị `Secret.data.password` | Phiên bản dữ liệu Secret ở API server thay đổi | Process dùng env không tự đổi; database chưa chắc đã chấp nhận giá trị mới |
-| Xóa một key của Secret | Key không còn trong Secret object sau cập nhật | Client đã đọc hoặc cache key không tự quên |
-| Xóa toàn bộ Secret object | Object không còn được API server phục vụ như cũ | Token/password ở provider không tự bị revoke; session đang mở không tự chấm dứt |
-| Revoke token/credential tại provider | Provider không còn chấp nhận credential theo chính sách | Secret trong Kubernetes có thể vẫn chứa bản sao; app có thể tiếp tục thử credential cũ |
+| Editing `Secret.data.password` | Secret version in API server changes | Env-based processes do not change; database might not accept the new value yet |
+| Deleting a key from a Secret | Key disappears from the Secret object after update | Clients that already read or cached the key do not forget it |
+| Deleting the entire Secret object | Object is no longer served by the API server | Token/password at the provider is not revoked; open sessions do not drop |
+| Revoking token/credential at provider | Provider stops accepting the credential per policy | Kubernetes Secret may still hold a copy; apps may keep retrying the old credential |
 
-Một ứng dụng dùng `env.valueFrom.secretKeyRef` đã nhận token lúc startup; sau khi xóa Secret khỏi cluster, **chuỗi token trong bộ nhớ process vẫn có thể tồn tại**. Nếu provider vẫn chấp nhận token đó, quyền truy cập vẫn còn.
+An application using `env.valueFrom.secretKeyRef` captured the token at startup; even after deleting the Secret from the cluster, **the token string can remain in process memory**. As long as the provider still accepts it, access remains open.
 
-### 6.2. Xóa Secret trong lúc Pod đang chạy
+### 6.2. Deleting a Secret While Pods Are Running
 
-Hệ quả có thể khác nhau theo cách tiêu thụ:
+Effects vary by consumption path:
 
-- **Env:** giá trị đã tiêm vào process không bị Kubernetes thu hồi khỏi environment của process đang chạy.
-- **Volume:** trạng thái mount/file trong Pod đang tồn tại có thể không phản ánh việc xóa ngay lập tức; đừng dùng việc xóa Secret làm tín hiệu thu hồi tức thời. Pod mới hoặc lần tạo container cần tham chiếu bắt buộc có thể không khởi chạy được nếu Secret không còn.
-- **Ứng dụng cache:** bản sao trong RAM, connection pool hoặc file đã được copy ra chỗ khác không bị xóa tự động.
-- **Client ngoài cluster:** không bị ảnh hưởng bởi Kubernetes Secret deletion.
+- **Env:** values already injected into processes are not stripped from running process environments by Kubernetes.
+- **Volumes:** mount/file state inside existing Pods may not reflect deletion immediately; never use Secret deletion as an instant revocation signal. New Pods or container restarts requiring the reference will fail to start once the Secret is gone.
+- **Application caches:** copies in RAM, connection pools, or files copied elsewhere are not erased automatically.
+- **Out-of-cluster clients:** completely unaffected by Kubernetes Secret deletion.
 
-Do đó, **thu hồi có hiệu lực** phải được đo bằng phản ứng của **hệ thống xác thực đích**, không phải chỉ bằng `kubectl get secret` trả `NotFound`.
+Therefore, **effective revocation** is measured by the **target authentication system's rejection**, not merely `kubectl get secret` returning `NotFound`.
 
-### 6.3. Vô hiệu hóa credential và phiên còn sống
+### 6.3. Invalidating Credentials and Active Sessions
 
-Các cơ chế thường khác nhau:
+Mechanisms differ by source:
 
-| Nguồn credential | Thu hồi như thế nào? | Câu hỏi vận hành |
+| Credential Source | How to Revoke | Operational Questions |
 |---|---|---|
-| Database account | Đổi password, vô hiệu hóa tài khoản hoặc thu quyền theo cơ chế DB | Connection đã xác thực còn sống đến khi nào? Có cần terminate session? |
-| API token trong IdP/SaaS | Revoke token/credential theo API quản trị | Access token đã phát hành có hết hạn riêng? Refresh token có còn giá trị? |
-| TLS private key/certificate | Cấp cert mới, thay trust/identity, revoke cert nếu hệ sinh thái hỗ trợ và client kiểm tra revocation | Client có thực sự kiểm tra CRL/OCSP? Có cần cập nhật trust store? |
-| Registry robot token | Revoke token tại registry | Pod đang chạy không cần pull lại, nhưng Pod mới/Node mới có thể cần credential mới |
-| Credential có lease | Thu hồi lease hoặc để hết TTL theo policy | App có tự renew/reload trước khi hết hạn không? |
+| Database account | Change password, disable account, or revoke privileges via DB | How long do authenticated connections live? Must sessions be terminated? |
+| API token in IdP/SaaS | Revoke token/credential via admin API | Do issued access tokens expire independently? Are refresh tokens still valid? |
+| TLS private key/certificate | Issue new cert, update trust/identity, revoke cert if supported and checked by clients | Do clients actually check CRL/OCSP? Must trust stores be updated? |
+| Registry robot token | Revoke token at registry | Running Pods need not re-pull, yet new Pods/Nodes will need new credentials |
+| Leased credentials | Revoke lease or let TTL expire per policy | Does the app auto-renew/reload before expiration? |
 
-**Không đồng nhất “mật khẩu cũ không đăng nhập mới được” với “mọi kết nối cũ đã bị đóng”.** Đây là vấn đề semantics của hệ thống đích.
+**Do not equate "old password cannot start new logins" with "all old connections are closed."** That depends on target-system semantics.
 
-### 6.4. Thay khóa sau khi bị lộ: ưu tiên containment
+### 6.4. Rotating After Exposure: Prioritize Containment
 
-Với credential có dấu hiệu bị đánh cắp:
+For credentials showing signs of theft:
 
-1. Đánh giá phạm vi ảnh hưởng và quyền của credential.
-2. Kích hoạt quy trình incident response của tổ chức.
-3. Thu hồi hoặc giới hạn credential bị lộ tại hệ thống đích theo mức độ khẩn cấp.
-4. Cấp credential mới có phạm vi tối thiểu.
-5. Đồng bộ vào ứng dụng và xác minh.
-6. Tìm bản sao bị lộ ở CI logs, repo, ticket, audit, backup, image layer.
-7. Kiểm tra hành vi truy cập bất thường trước và sau thời điểm revoke.
+1. Assess impact scope and the credential's permissions.
+2. Trigger your organization's incident response process.
+3. Revoke or restrict the exposed credential at the target system per urgency.
+4. Provision a new credential with least privilege.
+5. Sync to applications and verify.
+6. Hunt for exposed copies in CI logs, repos, tickets, audits, backups, and image layers.
+7. Inspect anomalous access before and after revocation.
 
-Trong tình huống bị xâm phạm, **an ninh có thể phải ưu tiên hơn tính liên tục**. Không kéo dài cửa sổ hai credential cùng hợp lệ chỉ vì muốn rollout “đẹp” khi v1 đã không còn đáng tin.
+During an active compromise, **security may take precedence over availability**. Do not prolong a dual-valid credential window just for a "graceful" rollout when v1 is untrusted.
 
-## 7. Rotation theo loại ứng dụng: không có một công thức cho tất cả
+## 7. Rotation by Application Type: No One-Size-Fits-All Recipe
 
-### 7.1. API stateless trong Deployment
+### 7.1. Stateless API in a Deployment
 
-Đây là tình huống dễ tổ chức zero/low downtime hơn:
+This is the easiest case for zero/low downtime:
 
-- Ít nhất hai replica Ready, `readinessProbe` kiểm tra khả năng phục vụ cần thiết.
-- RollingUpdate có cấu hình `maxUnavailable`/`maxSurge` phù hợp capacity.
-- Tạo credential v2 trước khi rollout.
-- Pod mới nhận v2 và được xác nhận kết nối/Ready trước khi Pod cũ bị loại.
-- Sau khi tất cả replica chuyển, revoke v1 với khả năng quan sát lỗi.
+- At least two Ready replicas, with `readinessProbe` verifying required serving readiness.
+- `RollingUpdate` with `maxUnavailable`/`maxSurge` tuned to cluster capacity.
+- Provision credential v2 prior to rollout.
+- New Pods receive v2 and are verified Ready/connected before terminating old Pods.
+- Once all replicas transition, revoke v1 while watching error metrics.
 
-Ví dụ **trích Deployment** để mô tả Pod template:
+**Deployment excerpt** illustrating Pod template structure:
 
 ```yaml
 spec:
@@ -459,34 +459,34 @@ spec:
               port: 8080
 ```
 
-Đây **không phải manifest hoàn chỉnh**; image là placeholder và ứng dụng cần thật sự có endpoint `/ready`. `maxUnavailable: 0` không bảo đảm zero downtime nếu cả cluster thiếu capacity, proxy gửi traffic sai hoặc ứng dụng đóng request không an toàn; đó chỉ là một thành phần của chiến lược.
+This **is not a complete manifest**; the image is a placeholder and the app must actually serve `/ready`. `maxUnavailable: 0` does not guarantee zero downtime if the cluster lacks capacity, proxies misroute traffic, or the app drops in-flight requests ungracefully—it is only one piece of the strategy.
 
-### 7.2. StatefulSet có dữ liệu
+### 7.2. StatefulSets with Persistent Data
 
-Với database/cache/queue chạy trong StatefulSet, rollout thường thay Pod theo **ordinal có thứ tự**, chịu ảnh hưởng quorum, PVC attach/detach và protocol replication. Không tùy tiện gọi:
+For databases/caches/queues running in StatefulSets, rollouts normally replace Pods in **ordered ordinals**, governed by quorum, PVC attach/detach, and replication protocols. Never run blindly:
 
 ```bash
-# Chỉ minh họa loại lệnh; KHÔNG chạy trên database production khi chưa có runbook.
+# Command type illustration only; DO NOT run on production databases without a runbook.
 kubectl --context <APPROVED_CONTEXT> -n <NAMESPACE> \
   rollout restart statefulset/<STATEFULSET_NAME>
 ```
 
-Trước khi thay đổi phải biết primary/leader hiện tại, khả năng failover, replication lag, backup, khoảng downtime chấp nhận được và chiến lược roll theo ứng dụng. **Kubernetes không tự bảo đảm DB quorum khi Secret xoay vòng.**
+Before acting, know the current primary/leader, failover behavior, replication lag, backups, acceptable downtime, and application-specific rolling steps. **Kubernetes does not preserve database quorum automatically during Secret rotation.**
 
-### 7.3. Job và CronJob đang/chưa chạy
+### 7.3. Running and Pending Jobs / CronJobs
 
-Job thường có thời gian hữu hạn:
+Jobs usually have finite lifetimes:
 
-- Job **chưa được tạo** hoặc Pod **chưa khởi chạy** có thể dùng credential mới khi tạo container.
-- Job **đang chạy qua env** tiếp tục giữ credential cũ; nếu revoke v1 giữa chừng, request mới có thể lỗi.
-- Job **dùng Secret volume** có thể đọc file mới, nhưng logic batch phải hỗ trợ reconnect/reload và checkpoint.
-- CronJob có thể tạo các Job mới sau rotation; phải kiểm tra cả **Job cũ còn chạy** và lịch Job kế tiếp.
+- **Uncreated** Jobs or **unstarted** Pods receive the new credential at container creation.
+- **Currently running** Jobs using env retain the old credential; revoking v1 mid-run can fail remaining requests.
+- Jobs **using Secret volumes** can read the updated file, yet batch logic must handle reconnect/reload and checkpointing.
+- CronJobs spawn future Jobs after rotation; inspect both **still-running old Jobs** and upcoming schedules.
 
-Không xóa Job dài hạn chỉ để ép nhận Secret mới khi chưa biết trạng thái xử lý bên ngoài. Có thể cần suspend lịch mới, hoàn tất/cancel các Job cũ có kiểm soát, rồi tiếp tục khi v2 đã sẵn sàng.
+Do not kill long-running Jobs just to force new Secrets without checking external processing state. You may need to suspend new schedules, drain/cancel old Jobs cleanly, and resume once v2 is active.
 
-### 7.4. Ingress TLS và service-to-service TLS
+### 7.4. Ingress TLS and Service-to-Service TLS
 
-Secret loại `kubernetes.io/tls` thường có:
+`kubernetes.io/tls` Secrets typically look like:
 
 ```yaml
 type: kubernetes.io/tls
@@ -495,19 +495,19 @@ data:
   tls.key: <BASE64_PRIVATE_KEY_BYTES>
 ```
 
-Đoạn trên là placeholder giải thích cấu trúc, không phải Secret triển khai được. Rotation TLS cần:
+The snippet above is a structural placeholder, not a deployable Secret. TLS rotation requires:
 
-1. Chứng chỉ mới đúng tên miền/SAN và chain.
-2. Private key khớp certificate, quản lý bảo mật khi cấp và lưu.
-3. Consumer như Ingress controller, web server, proxy hoặc Java runtime **thực sự reload** cert/key.
-4. Kiểm tra handshake TLS từ client, SNI, đường chứng chỉ tin cậy, hạn sử dụng và kết nối mới.
-5. Thu hồi chứng chỉ/khóa cũ khi cần; cân nhắc khả năng thực tế của CRL/OCSP và cache trust phía client.
+1. New certificate matching domain/SANs and full chain.
+2. Matching private key, secured during issuance and storage.
+3. Consumers like Ingress controllers, web servers, proxies, or Java runtimes **actually reloading** cert/key.
+4. Verifying TLS handshakes from clients, SNI, trust path, expiration, and new connections.
+5. Revoking old certs/keys as needed, accounting for real-world CRL/OCSP support and client trust caches.
 
-**Ingress controller khác nhau có hành vi reload khác nhau.** Việc Kubernetes Secret `tls.crt` đổi không cho phép khẳng định mọi Pod ứng dụng phải restart, cũng không bảo đảm controller đã nạp chứng chỉ mới ngay. Kiểm tra tài liệu/metric/handshake của controller được dùng.
+**Different Ingress controllers reload differently.** A changed `tls.crt` in a Kubernetes Secret neither implies backend application Pods must restart nor guarantees the controller immediately loaded the new cert. Check the documentation, metrics, and live handshake of your controller.
 
-### 7.5. imagePullSecrets cho registry
+### 7.5. `imagePullSecrets` for Registries
 
-`imagePullSecrets` phục vụ **kéo image**, không phải biến môi trường của ứng dụng:
+`imagePullSecrets` handles **image pulling**, not application environment variables:
 
 ```yaml
 spec:
@@ -515,17 +515,17 @@ spec:
     - name: private-registry-credential
 ```
 
-Sau khi registry credential xoay vòng, các Pod đang chạy bằng image đã tải có thể không cần pull lại ngay. Lỗi chỉ xuất hiện lúc Pod mới cần pull image (đặc biệt trên Node mới hoặc khi image chưa có trong cache). Cần thử một lần **pull thật sự** bằng credential mới trong cluster lab/staging, không chỉ dựa vào việc Pod cũ vẫn Running.
+After rotating registry credentials, already-running Pods using cached images do not need to pull again immediately. Failures only appear when new Pods need to pull images (especially on fresh nodes or uncached images). Test a **real image pull** with the new credential in a lab/staging cluster rather than assuming running Pods prove auth still works.
 
-### 7.6. ServiceAccount token được projected
+### 7.6. Projected ServiceAccount Tokens
 
-Credential để ứng dụng gọi Kubernetes API qua ServiceAccount hiện đại thường nên dùng **projected, short-lived tokens** cấp qua cơ chế TokenRequest và được kubelet làm mới theo vòng đời. Chúng không nên bị xử lý như một `Opaque Secret` thủ công cần định kỳ sửa `data.token`.
+Credentials for apps calling the Kubernetes API via modern ServiceAccounts should use **projected, short-lived tokens** issued via TokenRequest and refreshed by kubelet across their lifecycle. They should not be treated like manual `Opaque` Secrets whose `data.token` gets edited periodically.
 
-Ứng dụng có thể phải **đọc lại token từ file** khi token thay đổi; client library hỗ trợ tự làm mới tùy implementation. Token legacy lâu sống gắn với Secret có rủi ro và quy trình thu hồi khác. Khi cần hạn chế quyền, ưu tiên RBAC tối thiểu và cơ chế token ngắn hạn, không sao chép token ServiceAccount vào Secret Opaque để tiện.
+Applications may need to **re-read the token from file** when rotated; official client libraries handle refresh depending on implementation. Legacy long-lived token Secrets carry different exposure risks and revocation workflows. To restrict permissions, favor least-privilege RBAC and short-lived tokens rather than copying ServiceAccount tokens into `Opaque` Secrets for convenience.
 
-## 8. Secret immutable và chiến lược phiên bản
+## 8. Immutable Secrets and Versioning Strategies
 
-Kubernetes cho phép khai báo:
+Kubernetes supports declaring:
 
 ```yaml
 apiVersion: v1
@@ -539,20 +539,20 @@ stringData:
   password: "demo-only-v1"
 ```
 
-`immutable: true` ngăn thay đổi dữ liệu của Secret sau khi tạo. Nó có lợi cho trường hợp muốn chống cập nhật ngoài ý muốn hoặc tối ưu việc theo dõi Secret ở quy mô lớn. Nhưng **Secret immutable không thể được dùng như Secret mutable để sửa data ngay tại chỗ**; tính bất biến cũng không thể đơn giản đảo ngược bằng cập nhật cùng object.
+`immutable: true` prevents modifying a Secret's data after creation. It helps guard against accidental edits and optimizes watch overhead at scale. However, **immutable Secrets cannot be patched in place like mutable Secrets**; immutability also cannot simply be toggled back to false on the existing object.
 
-### 8.1. Rotation bằng tên Secret theo phiên bản
+### 8.1. Rotation via Versioned Secret Names
 
-Thay vì sửa `db-credential-v1`:
+Instead of editing `db-credential-v1`:
 
-1. Tạo `db-credential-v2` với credential mới tại cùng namespace.
-2. Đảm bảo provider đích đã chấp nhận v2.
-3. Cập nhật Pod template tham chiếu tên `db-credential-v2`.
-4. Rollout theo chiến lược và xác minh replica mới.
-5. Thu hồi v1 tại provider sau khi mọi consumer đã chuyển.
-6. Dọn Secret v1 sau khi xác minh không còn consumer và theo quy định retention.
+1. Create `db-credential-v2` with the new credential in the same namespace.
+2. Ensure the target provider accepts v2.
+3. Update the Pod template to reference `db-credential-v2`.
+4. Roll out per strategy and verify new replicas.
+5. Revoke v1 at the provider once all consumers have transitioned.
+6. Clean up Secret v1 after confirming zero remaining consumers and respecting retention rules.
 
-Ví dụ trích Pod template:
+Pod template excerpt:
 
 ```yaml
 env:
@@ -563,63 +563,63 @@ env:
         key: password
 ```
 
-Điểm mạnh của cách này là Pod template thực sự **thay đổi tên Secret**, nên Deployment/StatefulSet controller có thể tạo revision Pod mới theo cơ chế rollout. Nó cũng giúp audit “phiên bản consumer nào tham chiếu Secret nào” rõ hơn.
+The strength of this pattern is that the Pod template genuinely **changes the Secret name**, prompting Deployment/StatefulSet controllers to create a new Pod revision and roll out cleanly. It also improves auditing by showing explicitly which consumer revision uses which Secret.
 
-### 8.2. Vì sao không xóa rồi tạo lại Secret immutable cùng tên?
+### 8.2. Why Not Delete and Recreate an Immutable Secret Under the Same Name?
 
-Xóa và tạo lại Secret tên cũ không bảo đảm mọi Pod đang chạy lập tức nhận nội dung mới. Kubelet và volume của Pod hiện hữu có thể giữ bản cũ theo vòng đời của chúng; người vận hành dễ tạo trạng thái không nhất quán hoặc Pod mới Pending khi Secret chưa kịp được tạo lại.
+Deleting and recreating an immutable Secret under the old name does not guarantee running Pods immediately receive the new content. Kubelet and volumes on existing Pods can retain the old data across their lifecycle; operators also risk inconsistent states or `Pending` new Pods while the Secret is briefly missing.
 
-Đối với rotation có kiểm soát, **tên phiên bản mới + cập nhật tham chiếu + rollout** thường minh bạch hơn. Đừng xóa Secret immutable đang được workload quan trọng tham chiếu chỉ để vượt qua `immutable: true`.
+For controlled rotation, **new versioned name + reference update + rollout** is far clearer. Never delete an immutable Secret actively used by critical workloads just to bypass `immutable: true`.
 
-### 8.3. So sánh cập nhật tại chỗ và versioned Secret
+### 8.3. Comparing In-Place Updates vs. Versioned Secrets
 
-| Thiết kế | Ưu điểm | Rủi ro/cần kiểm soát |
+| Design | Advantages | Risks / Controls Needed |
 |---|---|---|
-| Một Secret mutable giữ nguyên tên | Ít thay đổi PodSpec, phù hợp ứng dụng volume hot reload | Env không tự đổi; cập nhật bất đồng bộ giữa các Node; khó nhận biết phiên bản theo tên |
-| Secret mới `-v2`, cập nhật tham chiếu | Rollout rõ ràng, audit và rollback tham chiếu dễ hơn | Cần quản lý nhiều object, dọn bản cũ, đồng bộ với provider |
-| Secret immutable | Chống thay đổi data ngoài ý muốn, hữu ích ở quy mô lớn | Không thể sửa tại chỗ; cần tạo object mới và thay consumer |
-| Controller đồng bộ từ secret manager | Quản trị tập trung, có thể cấp credential động/lease | Phụ thuộc sync/reconcile và semantics của consumer; không tự đồng nghĩa app reload |
+| Single mutable Secret keeping same name | Fewer PodSpec diffs; fits apps with volume hot reload | Env doesn't auto-update; async updates across nodes; hard to tell versions by name |
+| New Secret `-v2`, update reference | Explicit rollout; easier auditing and reference rollback | Must manage multiple objects, prune old ones, and sync with provider |
+| Immutable Secret | Blocks accidental data edits; scales watch traffic well | Cannot edit in place; must create new object and update consumers |
+| Controller syncing from secret manager | Centralized governance; supports dynamic/leased credentials | Depends on sync/reconcile timing and consumer semantics; does not imply app reload |
 
-## 9. Quyền truy cập Secret: không chỉ RBAC get secrets
+## 9. Secret Access Permissions: More Than RBAC `get secrets`
 
-Một số đội ngũ chỉ khóa quyền `get secrets` rồi cho rằng người khác không thể đọc nội dung. Điều đó **chưa đủ** nếu người dùng vẫn có thể tạo Pod hoặc thực thi process trong Pod có quyền truy cập Secret.
+Some teams lock down `get secrets` and assume nobody else can read Secret values. That is **insufficient** if users can still create Pods or run commands inside Pods that have access to those Secrets.
 
-### 9.1. Những quyền đặc biệt nhạy cảm
+### 9.1. Particularly Sensitive Permissions
 
-| Quyền/khả năng | Vì sao cần thận trọng? |
+| Permission / Capability | Why Caution Is Required |
 |---|---|
-| `get` Secret | Đọc nội dung Secret trực tiếp nếu được cấp |
-| `list/watch secrets` | Có thể làm lộ nhiều Secret trong namespace; watch/list không nên cấp bừa |
-| `create pods` | Có thể tạo Pod mount hoặc đưa Secret cùng namespace vào env, rồi đọc trong container theo chính sách cluster |
-| `pods/exec` | Có thể vào Pod đang chạy và đọc file/env của tiến trình phù hợp quyền OS |
-| Sửa Deployment/StatefulSet Pod template | Có thể điều khiển container đọc và gửi Secret đi |
-| Chỉnh admission, webhook hoặc controller quản lý credential | Có thể làm thay đổi luồng phân phối hoặc truy cập dữ liệu |
-| Truy cập backup etcd hoặc quyền quản trị Node | Có thể tiếp cận dữ liệu Secret theo đường ngoài RBAC thông thường |
+| `get` Secret | Directly reads Secret contents if granted |
+| `list/watch` Secrets | Can expose multiple Secrets in the namespace; avoid granting broadly |
+| `create pods` | Can launch a Pod mounting or injecting Secrets in the same namespace and read them inside the container per cluster policy |
+| `pods/exec` | Can enter a running Pod and read process files/env per OS permissions |
+| Edit Deployment/StatefulSet Pod template | Can hijack containers to read and exfiltrate Secrets |
+| Modify admission, webhooks, or credential controllers | Can alter distribution flows or intercept data |
+| Access etcd backups or Node admin rights | Can reach Secret data outside normal Kubernetes RBAC |
 
-Tùy cluster, admission policy, Pod Security Admission, isolation, cấu hình Node và namespace có thể giảm rủi ro, nhưng **người có quyền tạo Pod trong namespace thường có khả năng sử dụng Secret namespace đó** ngay cả khi không có quyền `get Secret` trực tiếp.
+Depending on the cluster, admission policies, Pod Security Admission, isolation, node configuration, and namespaces reduce risk, yet **anyone allowed to create Pods in a namespace can often consume Secrets in that namespace** even without direct `get Secret` rights.
 
-### 9.2. Thiết kế quyền tối thiểu
+### 9.2. Designing Least Privilege
 
-- Phân tách namespace theo môi trường/nhóm sở hữu và mức nhạy cảm.
-- Giới hạn quyền `get/list/watch secrets`, `pods/exec` và quyền sửa Pod template.
-- Với service cần đọc một Secret cụ thể qua API, cân nhắc ràng buộc `resourceNames` cho thao tác hỗ trợ và không mặc định cấp `list/watch` toàn namespace.
-- Không dùng ServiceAccount cluster-admin cho ứng dụng chỉ cần gọi database.
-- Tắt tự mount API token với Pod không cần Kubernetes API: `automountServiceAccountToken: false`.
-- Bật audit/giám sát truy cập theo chính sách; bảo vệ chính audit log khỏi chứa payload nhạy cảm.
-- Kiểm tra admission, NetworkPolicy, filesystem permissions và secret manager; không giả định một biện pháp đơn lẻ đủ.
+- Separate namespaces by environment, owning team, and sensitivity tier.
+- Restrict `get/list/watch secrets`, `pods/exec`, and Pod template edit permissions.
+- For services needing API access to one Secret, consider constraining with `resourceNames` where supported instead of namespace-wide `list/watch`.
+- Never assign `cluster-admin` ServiceAccounts to apps that only talk to a database.
+- Disable API token automounting on Pods not calling the Kubernetes API: `automountServiceAccountToken: false`.
+- Enable policy-compliant audit logging while keeping sensitive payloads out of audit logs.
+- Align admission, NetworkPolicies, filesystem permissions, and secret managers—never assume one control suffices.
 
-### 9.3. Không in Secret trong lệnh chẩn đoán
+### 9.3. Never Print Secrets in Diagnostic Commands
 
-Các lệnh như:
+Commands like:
 
 ```bash
-# KHÔNG dùng với Secret thật nếu output có thể được ghi vào terminal/log/ticket.
+# DO NOT use on real Secrets if output can enter terminals/logs/tickets.
 kubectl get secret <NAME> -o yaml
 ```
 
-có thể đưa dữ liệu base64 lên màn hình; **base64 dễ giải mã**. Tương tự, `kubectl diff` hoặc `kubectl apply --dry-run=server -o yaml` với Secret có thể làm lộ nội dung vào hệ thống lưu log. Các ví dụ chứa credential qua `--from-literal` có thể lưu dấu trong shell history/command arguments.
+can print base64 data to screen; **base64 is trivial to decode**. Similarly, `kubectl diff` or `kubectl apply --dry-run=server -o yaml` on Secrets can spill contents into log systems. CLI commands passing credentials via `--from-literal` leave traces in shell history and process arguments.
 
-Với chẩn đoán bình thường, ưu tiên chỉ xem metadata không nhạy cảm hoặc tên key/kích thước khi được phép:
+For routine diagnostics, inspect non-sensitive metadata or key names/sizes when permitted:
 
 ```bash
 kubectl --context <APPROVED_CONTEXT> -n <NAMESPACE> \
@@ -630,42 +630,42 @@ kubectl --context <APPROVED_CONTEXT> -n <NAMESPACE> \
   -o jsonpath='{.metadata.name}{"\t"}{.metadata.resourceVersion}{"\n"}'
 ```
 
-`kubectl describe secret` thông thường không in giá trị Secret data nhưng **metadata label/annotation có thể chứa thông tin nhạy cảm nếu nhóm vận hành đã cấu hình sai**. Không copy nguyên output ra ticket công khai mà chưa kiểm tra.
+`kubectl describe secret` normally omits Secret data values, yet **metadata labels/annotations can still expose sensitive details if misconfigured by operators**. Review outputs before pasting into public tickets.
 
-### 9.4. Một phiên bản Secret có thể đã rò rỉ theo nhiều đường
+### 9.4. A Secret Version May Already Have Leaked Across Multiple Paths
 
-Nếu token được đưa vào env, process có thể bị lộ qua dump/debug, môi trường tiến trình hoặc mã ứng dụng tự in. Nếu mount qua volume, process có quyền đọc tệp; một người có quyền exec trong container có thể đọc theo permission OS. Secret cũng có thể bị lộ qua:
+If a token was placed in env, processes can expose it via dumps/debugging, process inspection, or app logging. If mounted as a volume, processes with file read access—or anyone with container `exec`—can read it per OS permissions. Secrets can also leak through:
 
-- Manifest Git/CI artifact và annotation chứa last-applied configuration.
-- `kubectl get -o yaml` được copy vào ticket.
-- Log của app, exception stack trace hoặc debug HTTP payload.
-- Container image layer do vô tình `COPY` file bí mật khi build.
-- Backup, snapshot hoặc hệ thống thu thập audit.
+- Git manifests, CI artifacts, and `last-applied-configuration` annotations.
+- `kubectl get -o yaml` pasted into tickets.
+- Application logs, exception stack traces, or debug HTTP payloads.
+- Container image layers from accidentally `COPY`ing secret files during builds.
+- Backups, snapshots, or audit collectors.
 
-Rotation xong mà nguồn rò rỉ vẫn tồn tại thì credential v2 cũng có nguy cơ bị lộ. **Xử lý đường rò rỉ cùng với việc thu hồi v1.**
+Rotating while the leak path remains open leaves credential v2 vulnerable too. **Close the leak path alongside revoking v1.**
 
-## 10. Lab: cập nhật Secret khi Pod vẫn chạy
+## 10. Lab: Updating a Secret While a Pod Is Running
 
-Mục tiêu lab là chứng minh **ba kết quả khác nhau của cùng một lần cập nhật Secret**:
+This lab demonstrates **three different outcomes from a single Secret update**:
 
-1. Container `env-reader` vẫn nhận `demo-only-v1` qua biến môi trường.
-2. Container `volume-reader` có thể đọc `demo-only-v2` từ tệp sau khi kubelet đồng bộ.
-3. Container `subpath-reader` thường tiếp tục nhìn `demo-only-v1` trong mount qua `subPath`.
+1. Container `env-reader` still sees `demo-only-v1` via its environment variable.
+2. Container `volume-reader` reads `demo-only-v2` from its file once kubelet syncs.
+3. Container `subpath-reader` continues seeing `demo-only-v1` in its `subPath` mount.
 
-Sau đó ta **tái tạo Pod lab** và kiểm tra biến môi trường mới được điền từ v2. Toàn bộ nội dung Secret là **chuỗi giả công khai không có giá trị bảo mật**, không kết nối database hay API thật.
+We then **recreate the lab Pod** and verify the new env var picks up v2. All Secret contents are **public dummy strings with no security value**, connecting to no real databases or APIs.
 
-### 10.1. Điều kiện và nguyên tắc an toàn
+### 10.1. Prerequisites and Safety Principles
 
-Cần:
+Required:
 
-- `kubectl`, `kind` và container engine mà kind hỗ trợ.
-- Khả năng tạo/xóa cluster local và Namespace lab.
-- Node có đủ tài nguyên và mạng để kéo image `busybox:1.36`.
-- Quyền tạo Secret và Pod trong Namespace của chính bạn.
+- `kubectl`, `kind`, and a container engine supported by `kind`.
+- Ability to create/delete a local cluster and lab Namespace.
+- Nodes with sufficient resources and networking to pull `busybox:1.36`.
+- Permission to create Secrets and Pods in your own Namespace.
 
-**Không dùng lệnh thử nghiệm trên production hoặc cluster dùng chung.** Đặc biệt không in value Secret thật bằng `kubectl exec printenv`, `cat` hay `kubectl get -o yaml`.
+**Never run test commands on production or shared clusters.** In particular, never print real Secret values with `kubectl exec printenv`, `cat`, or `kubectl get -o yaml`.
 
-Tên cluster và namespace được dùng:
+Cluster and namespace names used:
 
 ```text
 Kind cluster: secret-rotation-lab
@@ -675,14 +675,14 @@ Secret: rotation-demo
 Pod: secret-observer
 ```
 
-### 10.2. Tạo cluster lab và xác minh context
+### 10.2. Create the Lab Cluster and Verify Context
 
 ```bash
 kubectl version --client
 kind version
 kind get clusters
 
-# Chỉ tạo nếu tên cluster này chưa thuộc một nhóm/người khác.
+# Create only if this cluster name does not already belong to another team/person.
 kind create cluster --name secret-rotation-lab
 
 kubectl config get-contexts
@@ -690,27 +690,27 @@ kubectl --context kind-secret-rotation-lab cluster-info
 kubectl --context kind-secret-rotation-lab get nodes -o wide
 ```
 
-Nếu cluster `secret-rotation-lab` đã tồn tại, **không tạo lại hay xóa nó tùy tiện**. Hãy xác minh quyền sở hữu hoặc dùng tên lab khác và thay mọi context tương ứng.
+If cluster `secret-rotation-lab` already exists, **do not recreate or delete it casually**. Verify ownership or pick another lab name and update every corresponding context.
 
-Trước khi tạo namespace:
+Before creating the namespace:
 
 ```bash
 kubectl --context kind-secret-rotation-lab \
   get namespace secret-rotation-lab
 ```
 
-Nếu nhận `NotFound` và đúng cluster thuộc quyền bạn:
+If you receive `NotFound` on your authorized cluster:
 
 ```bash
 kubectl --context kind-secret-rotation-lab \
   create namespace secret-rotation-lab
 ```
 
-Nếu Namespace đã tồn tại và chứa tài nguyên không thuộc lab, chọn tên namespace khác và sửa cả manifest/lệnh. Không đè lên Secret người khác.
+If the Namespace already exists and contains non-lab resources, choose a different namespace name and update both manifests and commands. Never overwrite someone else's Secret.
 
-### 10.3. Tạo Secret v1 bằng giá trị giả
+### 10.3. Create Secret v1 with Dummy Values
 
-Tạo file `demo-secret-v1.yaml`:
+Create `demo-secret-v1.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -726,12 +726,12 @@ stringData:
   app-password: "demo-only-v1"
 ```
 
-**Giá trị trên là chuỗi thử nghiệm, không phải mật khẩu thật.** Với một credential thật, không lưu plaintext trong file được commit lên Git, không copy vào ticket và không để pipeline ghi command/input vào log. Lab này cố ý dùng dummy value để người học thấy cơ chế.
+**The value above is a test string, not a real password.** For real credentials, never store plaintext in files committed to Git, copy them into tickets, or let pipelines log commands/inputs. This lab deliberately uses a dummy value so learners can observe the mechanics.
 
-Kiểm tra và áp dụng:
+Validate and apply:
 
 ```bash
-# Không dùng -o yaml để tránh in giá trị Secret ra terminal.
+# Omit -o yaml to avoid printing Secret values to the terminal.
 kubectl --context kind-secret-rotation-lab -n secret-rotation-lab \
   apply --dry-run=server -f demo-secret-v1.yaml
 
@@ -743,11 +743,11 @@ kubectl --context kind-secret-rotation-lab -n secret-rotation-lab \
   -o jsonpath='{.metadata.name}{"\t"}{.metadata.resourceVersion}{"\n"}'
 ```
 
-Kỳ vọng lệnh cuối chỉ in tên và `resourceVersion`, **không in dữ liệu Secret**. Trên cluster thực tế, output của dry-run/diff, annotation last-applied và audit cần được quản lý tránh lộ data; lab không phải hướng dẫn cách đưa credential thật vào GitOps.
+Expected output of the last command prints only the name and `resourceVersion`, **not Secret data**. On real clusters, dry-run/diff outputs, `last-applied` annotations, and audit logs must be governed to prevent data exposure; this lab is not a guide for putting real credentials into GitOps.
 
-### 10.4. Tạo Pod với ba cách tiêu thụ Secret
+### 10.4. Create a Pod with Three Secret Consumption Methods
 
-Lưu file `observer-pod.yaml`:
+Save `observer-pod.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -825,15 +825,15 @@ spec:
             path: app-password
 ```
 
-Ba container nhận cùng Secret qua **những cách khác nhau**, không có credential thật và không cần Kubernetes API token. Khi production dùng nhiều container, quyền đọc dữ liệu của mỗi container cần được giới hạn theo nhu cầu; lab này cố ý chia sẻ cho mục đích quan sát.
+Three containers receive the same Secret via **different mechanisms**, with no real credentials and no Kubernetes API token. In production multi-container Pods, each container's access should be restricted strictly to what it needs; this lab shares it deliberately for comparison.
 
-| Container | Cách truy cập | Giá trị ở thời điểm khởi chạy |
+| Container | Access Method | Value at Startup |
 |---|---|---|
-| `env-reader` | `APP_PASSWORD` từ `secretKeyRef` | `demo-only-v1` |
+| `env-reader` | `APP_PASSWORD` from `secretKeyRef` | `demo-only-v1` |
 | `volume-reader` | `/etc/demo-credentials/app-password` | `demo-only-v1` |
-| `subpath-reader` | `/tmp/single-password` qua `subPath` | `demo-only-v1` |
+| `subpath-reader` | `/tmp/single-password` via `subPath` | `demo-only-v1` |
 
-### 10.5. Kiểm tra rồi chạy Pod
+### 10.5. Validate and Run the Pod
 
 ```bash
 kubectl --context kind-secret-rotation-lab -n secret-rotation-lab \
@@ -852,13 +852,13 @@ kubectl --context kind-secret-rotation-lab -n secret-rotation-lab \
   describe pod secret-observer
 ```
 
-Nếu Pod `ContainerCreating` hoặc `CreateContainerConfigError`, đọc Events và tên Secret/key; nếu `ImagePullBackOff`, kiểm tra registry/network. Không kết luận Secret rotation bị lỗi khi container còn chưa chạy.
+If the Pod hits `ContainerCreating` or `CreateContainerConfigError`, inspect Events and Secret/key names; if `ImagePullBackOff`, inspect registry/networking. Do not blame Secret rotation when containers have not even started.
 
-### 10.6. Kiểm tra ba container đang đọc v1 mà không in Secret
+### 10.6. Verify All Three Containers Read v1 Without Printing the Secret
 
-Vì dữ liệu chỉ là chuỗi giả, ta có thể **so sánh bằng `test` và chỉ in kết quả v1/v2**, không in trực tiếp nội dung. Trong production, cũng không nên in hash của credential có entropy thấp vì có thể bị thử đoán offline.
+Since the data is dummy strings, we can **compare using `test` and print only v1/v2 labels**, without printing the raw content. In production, avoid printing hashes of low-entropy credentials as well since they can be brute-forced offline.
 
-Đọc biến môi trường:
+Check environment variable:
 
 ```bash
 kubectl --context kind-secret-rotation-lab -n secret-rotation-lab \
@@ -866,7 +866,7 @@ kubectl --context kind-secret-rotation-lab -n secret-rotation-lab \
   'if [ "$APP_PASSWORD" = "demo-only-v1" ]; then echo "env=v1"; else echo "env=unexpected"; fi'
 ```
 
-Đọc file volume:
+Check volume file:
 
 ```bash
 kubectl --context kind-secret-rotation-lab -n secret-rotation-lab \
@@ -874,7 +874,7 @@ kubectl --context kind-secret-rotation-lab -n secret-rotation-lab \
   'if [ "$(cat /etc/demo-credentials/app-password)" = "demo-only-v1" ]; then echo "volume=v1"; else echo "volume=unexpected"; fi'
 ```
 
-Đọc file subPath:
+Check `subPath` file:
 
 ```bash
 kubectl --context kind-secret-rotation-lab -n secret-rotation-lab \
@@ -882,7 +882,7 @@ kubectl --context kind-secret-rotation-lab -n secret-rotation-lab \
   'if [ "$(cat /tmp/single-password)" = "demo-only-v1" ]; then echo "subpath=v1"; else echo "subpath=unexpected"; fi'
 ```
 
-Kỳ vọng:
+Expected output:
 
 ```text
 env=v1
@@ -890,11 +890,11 @@ volume=v1
 subpath=v1
 ```
 
-Nếu một lệnh báo lỗi `NotFound` hoặc không đọc được file, kiểm tra tên key, `mountPath`, `items.path` và log/Events trước khi tiếp tục.
+If any command returns `NotFound` or cannot read the file, verify key names, `mountPath`, `items.path`, and logs/Events before continuing.
 
-### 10.7. Cập nhật Secret lên v2 trong khi Pod còn chạy
+### 10.7. Update the Secret to v2 While the Pod Still Runs
 
-Tạo file **riêng** `demo-secret-v2.yaml`:
+Create a **separate** file `demo-secret-v2.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -910,7 +910,7 @@ stringData:
   app-password: "demo-only-v2"
 ```
 
-Đây là thay đổi **giá trị giả**, không cần tạo credential mới ở provider vì lab không có provider thực.
+This updates **dummy values only**, requiring no external provider issuance because the lab uses no real provider.
 
 ```bash
 kubectl --context kind-secret-rotation-lab -n secret-rotation-lab \
@@ -928,11 +928,11 @@ kubectl --context kind-secret-rotation-lab -n secret-rotation-lab \
   -o jsonpath='{.metadata.name}{"\t"}{.metadata.uid}{"\t"}{.status.phase}{"\n"}'
 ```
 
-Kỳ vọng tên/UID Pod **chưa đổi**, vì sửa Secret không tạo Pod mới và không tự thay PodSpec. `resourceVersion` của Secret có thể thay đổi; không dùng giá trị version tăng dần như bộ đếm ứng dụng.
+Expect the Pod name and UID **to remain unchanged**, because editing a Secret neither creates new Pods nor modifies the PodSpec. Secret `resourceVersion` changes; never rely on its numeric ordering as an application counter.
 
-### 10.8. Quan sát snapshot env và thay đổi volume
+### 10.8. Observe Fixed env Snapshot vs. Updated Volume
 
-Kiểm tra env trong container đang chạy:
+Check env inside the running container:
 
 ```bash
 kubectl --context kind-secret-rotation-lab -n secret-rotation-lab \
@@ -940,9 +940,9 @@ kubectl --context kind-secret-rotation-lab -n secret-rotation-lab \
   'if [ "$APP_PASSWORD" = "demo-only-v1" ]; then echo "env=still-v1"; elif [ "$APP_PASSWORD" = "demo-only-v2" ]; then echo "env=v2"; else echo "env=unexpected"; fi'
 ```
 
-**Kỳ vọng: `env=still-v1`.** Giá trị environment của tiến trình đã được thiết lập lúc container khởi chạy, không đổi chỉ vì Secret object cập nhật.
+**Expected: `env=still-v1`.** Process environment variables were set at container startup and do not change simply because the Secret object updated.
 
-Đọc volume sau khi kubelet có thời gian đồng bộ:
+Read the volume after giving kubelet time to sync:
 
 ```bash
 kubectl --context kind-secret-rotation-lab -n secret-rotation-lab \
@@ -950,9 +950,9 @@ kubectl --context kind-secret-rotation-lab -n secret-rotation-lab \
   'if [ "$(cat /etc/demo-credentials/app-password)" = "demo-only-v2" ]; then echo "volume=v2"; else echo "volume=not-yet-v2"; fi'
 ```
 
-Ban đầu có thể thấy `volume=not-yet-v2`. Đọc lại sau một khoảng hợp lý. Khi file được cập nhật, kỳ vọng `volume=v2` mà **không phải xóa Pod**.
+Initially you may see `volume=not-yet-v2`. Re-check after a reasonable delay. Once the file updates, expect `volume=v2` **without deleting the Pod**.
 
-Đọc subPath:
+Read `subPath`:
 
 ```bash
 kubectl --context kind-secret-rotation-lab -n secret-rotation-lab \
@@ -960,21 +960,21 @@ kubectl --context kind-secret-rotation-lab -n secret-rotation-lab \
   'if [ "$(cat /tmp/single-password)" = "demo-only-v1" ]; then echo "subpath=still-v1"; else echo "subpath=changed-or-unexpected"; fi'
 ```
 
-**Kỳ vọng `subpath=still-v1`** với mount qua subPath, dù volume-reader đã nhận v2. Đây không phải lỗi kubelet “quên” Pod; đó là giới hạn đã được biết của kiểu mount subPath.
+**Expected: `subpath=still-v1`** for the `subPath` mount even after `volume-reader` already has v2. This is not kubelet "forgetting" the Pod; it is the known limitation of `subPath` mounts.
 
-Tóm tắt sau khi volume đã đồng bộ:
+Summary after volume sync converges:
 
-| Nguồn đọc | Kết quả kỳ vọng trong **cùng Pod cũ** | Nguyên nhân |
+| Read Source | Expected Result in **Same Old Pod** | Cause |
 |---|---|---|
-| Env | `demo-only-v1` | Snapshot lúc tạo container |
-| Secret volume thư mục | `demo-only-v2` | Kubelet đồng bộ nội dung tệp |
-| Secret volume qua subPath | `demo-only-v1` | Mount subPath không nhận cập nhật |
+| Env | `demo-only-v1` | Snapshot at container creation |
+| Directory Secret volume | `demo-only-v2` | Kubelet syncs file contents |
+| Secret volume via `subPath` | `demo-only-v1` | `subPath` mounts do not receive updates |
 
-### 10.9. Tái tạo Pod lab để env nhận v2
+### 10.9. Recreate the Lab Pod so env Receives v2
 
-**Chỉ trong lab này**: Pod độc lập không có Deployment controller nên để tạo instance mới, ta xóa Pod rồi apply lại manifest. Điều này có khoảng gián đoạn và không phải khuyến nghị cho production.
+**In this lab only:** because a standalone Pod has no Deployment controller, to spawn a new instance we delete and reapply the manifest. This causes downtime and is not recommended for production.
 
-Trước khi xóa, đã ghi nhận Pod UID ở bước 10.7:
+Note the earlier Pod UID recorded in Step 10.7:
 
 ```bash
 kubectl --context kind-secret-rotation-lab -n secret-rotation-lab \
@@ -991,7 +991,7 @@ kubectl --context kind-secret-rotation-lab -n secret-rotation-lab \
   -o jsonpath='{.metadata.name}{"\t"}{.metadata.uid}{"\n"}'
 ```
 
-Pod mới có **UID khác** và container env-reader mới lấy v2:
+The new Pod has a **different UID** and the new `env-reader` container gets v2:
 
 ```bash
 kubectl --context kind-secret-rotation-lab -n secret-rotation-lab \
@@ -999,13 +999,13 @@ kubectl --context kind-secret-rotation-lab -n secret-rotation-lab \
   'if [ "$APP_PASSWORD" = "demo-only-v2" ]; then echo "new-env=v2"; else echo "new-env=unexpected"; fi'
 ```
 
-Kỳ vọng `new-env=v2`. Nếu không, kiểm tra Secret thực trong cùng namespace, trạng thái create container và liệu bạn có vô tình apply lại file v1 hay không.
+Expected: `new-env=v2`. If not, check the actual Secret in the same namespace, container creation status, and whether you accidentally reapplied the v1 file.
 
-Với **Deployment production**, thay vì xóa Pod độc lập như trên, hãy tổ chức rolling restart/rollout, theo dõi số replica Ready, trạng thái ứng dụng và quyền truy cập hệ thống đích trước khi revoke v1.
+In **production Deployments**, instead of deleting standalone Pods, execute a controlled rolling restart/rollout and track Ready replicas, application health, and target authentication before revoking v1.
 
-### 10.10. Dọn dẹp an toàn
+### 10.10. Safe Cleanup
 
-Chỉ xóa những tài nguyên được tạo **riêng cho bài thực hành**; kiểm tra cluster và nội dung Namespace trước:
+Delete only resources created **specifically for this practice lab**; inspect the cluster and Namespace contents first:
 
 ```bash
 kubectl --context kind-secret-rotation-lab cluster-info
@@ -1019,71 +1019,71 @@ kubectl --context kind-secret-rotation-lab -n secret-rotation-lab \
 kubectl --context kind-secret-rotation-lab -n secret-rotation-lab \
   delete -f demo-secret-v2.yaml
 
-# Chỉ xóa Namespace nếu không có tài nguyên của người khác.
+# Only delete the Namespace if no one else owns resources inside it.
 kubectl --context kind-secret-rotation-lab \
   delete namespace secret-rotation-lab
 
-# Chỉ xóa cluster kind local nếu chắc chắn không còn workload/dữ liệu cần giữ.
+# Only delete the local kind cluster if you are sure no workloads/data need to stay.
 kind delete cluster --name secret-rotation-lab
 ```
 
-`kind delete cluster` xóa **toàn bộ cluster kind** có tên tương ứng. Nếu đang dùng cluster chung, không xóa cluster hoặc namespace; chỉ dọn tài nguyên bạn có quyền sở hữu. Dùng `delete -f demo-secret-v2.yaml` chỉ là xóa object lab cùng tên, **không phải cách revoke credential bên ngoài**.
+`kind delete cluster` deletes the **entire `kind` cluster** of that name. On shared clusters, never delete the cluster or namespace; delete only resources you own. Running `delete -f demo-secret-v2.yaml` only removes the lab object of that name and **is not how external credentials are revoked**.
 
-### 10.11. Điều lab đã chứng minh và chưa chứng minh
+### 10.11. What the Lab Proved and What It Did Not Prove
 
-**Đã chứng minh về mặt cơ chế:** Secret env là snapshot của container; mount Secret volume thông thường được kubelet đồng bộ bất đồng bộ; subPath có thể giữ nội dung cũ; tái tạo Pod sẽ nạp env từ Secret hiện hành.
+**Mechanically proven:** Secret env is a container snapshot; standard Secret volumes are asynchronously synced by kubelet; `subPath` retains old contents; recreating a Pod loads env from the current Secret.
 
-**Chưa chứng minh:** ứng dụng thật đã reload connection pool, provider đã chấp nhận v2, v1 đã được revoke, TLS được xác thực an toàn hoặc production rollout không mất request. Các tiêu chí đó cần kiểm thử tích hợp với dịch vụ đích.
+**Not yet proven:** whether a real application reloaded its connection pool, whether the provider accepted v2, whether v1 was revoked, whether TLS verified cleanly, or whether a production rollout dropped zero requests. Those criteria require integration tests with the target service.
 
-## 11. Troubleshooting: Secret đã đổi nhưng ứng dụng vẫn lỗi
+## 11. Troubleshooting: Secret Changed, Yet the App Still Fails
 
-Khi một đợt rotation thất bại, cần phân biệt **lỗi phân phối Secret**, **lỗi ứng dụng tiêu thụ** và **lỗi hệ thống đích không chấp nhận credential**.
+When a rotation fails, separate **Secret distribution failures**, **application consumption issues**, and **target system rejection**.
 
-### 11.1. Quy trình theo lớp
+### 11.1. Layered Workflow
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng xác thực lỗi sau rotation"] --> B{"Secret object tồn tại<br/>đúng namespace và key?"}
-    B -->|Không| C["Kiểm tra metadata,<br/>nguồn đồng bộ, admission/RBAC"]
-    B -->|Có| D{"Ứng dụng nhận Secret<br/>qua env hay volume?"}
-    D -->|Env| E["Pod mới đã rollout?<br/>Container đã được tạo lại?"]
-    D -->|Volume| F["File đã đồng bộ?<br/>Có subPath hay cache file?"]
-    E --> G{"Ứng dụng đang<br/>thực sự dùng v2?"}
+    A["Application auth fails after rotation"] --> B{"Does Secret object exist<br/>in right namespace and key?"}
+    B -->|No| C["Check metadata,<br/>sync source, admission/RBAC"]
+    B -->|Yes| D{"Does app consume Secret<br/>via env or volume?"}
+    D -->|Env| E["Did new Pods roll out?<br/>Were containers recreated?"]
+    D -->|Volume| F["Did file sync?<br/>Any subPath or file caching?"]
+    E --> G{"Is the app<br/>actually using v2?"}
     F --> G
-    G -->|Chưa| H["Sửa rollout/reload<br/>và kiểm tra lại"]
-    G -->|Có| I{"Provider chấp nhận v2?"}
-    I -->|Không| J["Kiểm tra cấp quyền,<br/>expiry, scope, tài khoản, chain"]
-    I -->|Có| K["Kiểm tra connection pool,<br/>endpoint, DNS, network, readiness"]
-    C --> L["Đối chiếu audit và tiêu chí thành công"]
+    G -->|Not yet| H["Fix rollout/reload<br/>and re-verify"]
+    G -->|Yes| I{"Does provider accept v2?"}
+    I -->|No| J["Check permissions,<br/>expiry, scope, account, chain"]
+    I -->|Yes| K["Check connection pool,<br/>endpoint, DNS, network, readiness"]
+    C --> L["Verify audit and success criteria"]
     H --> L
     J --> L
     K --> L
 ```
 
-### 11.2. Bảng triệu chứng và cách kiểm tra
+### 11.2. Symptoms and Inspection Table
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng kiểm tra |
+| Symptom | Common Causes | Inspection Steps |
 |---|---|---|
-| Pod mới báo `CreateContainerConfigError` | Secret hoặc key bắt buộc không tồn tại, cấu hình secretKeyRef sai | `describe pod`, Events, tên namespace/Secret/key |
-| Pod mắc `FailedMount` hoặc `MountVolume.SetUp failed` | Secret volume không tìm thấy Secret/key hoặc sự cố kubelet/mount | Volume items, Pod Events, Node/kubelet |
-| Pod vẫn Running nhưng app login bằng v1 | Env snapshot hoặc ứng dụng cache cấu hình | Pod UID/start time, `env` reference, version app nạp |
-| Tệp volume vẫn chưa đổi ngay sau apply | Kubelet propagation trễ, Node chưa sync | Chờ và đọc lại, xem Node/Events |
-| Volume thư mục đã đổi nhưng app vẫn dùng cũ | App giữ file descriptor, connection pool hoặc TLS context cũ | Reload implementation, kết nối mới, metric ứng dụng |
-| File qua subPath không đổi | Giới hạn subPath | Mount thư mục Secret volume thay vì tệp subPath |
-| New Pod bị `ImagePullBackOff` | Image pull credentials chưa được cập nhật/registry không cho phép | `imagePullSecrets`, registry permission, Events |
-| `Forbidden` khi operator update Secret | RBAC/admission không cho phép | `auth can-i`, RoleBinding, policy |
-| Secret update thành công nhưng database trả authentication failed | Provider chưa cấp v2, scope sai, app vẫn dùng v1 | Audit provider, credential version, quyền/expiry |
-| Tất cả Pod Ready nhưng request DB lỗi | Readiness không kiểm tra khả năng phụ thuộc, connection pool chưa reload | App metric, DB auth, readiness semantics |
-| Một replica được v2, replica khác còn v1 | Rollout chưa xong, kubelet Node trễ, app reload khác nhau | Deployment rollout, Pod age, log version không nhạy cảm |
-| `immutable` từ chối update | Secret được đặt immutable | Tạo Secret tên phiên bản mới và cập nhật references |
-| Xóa Secret nhưng token cũ vẫn gọi API được | Provider chưa revoke hoặc session/token còn hiệu lực | Revoke tại nguồn, xác minh deny thật |
-| `kubectl rollout undo` không phục hồi kết nối | Secret/provider credential không rollback cùng template | Kế hoạch rollback riêng cho credential |
-| Job định kỳ ngày hôm sau mới lỗi | CronJob/Job mới pull Secret mới, Job cũ không phản ánh thay đổi | Trạng thái Job mới, lịch, env/file, provider |
-| Lỗi TLS sau rotate cert | Sai SAN/chain/key, proxy không reload, trust store cũ | TLS handshake, cert chain, controller reload |
+| New Pod reports `CreateContainerConfigError` | Required Secret or key missing, bad `secretKeyRef` | `describe pod`, Events, namespace/Secret/key names |
+| Pod stuck `FailedMount` or `MountVolume.SetUp failed` | Secret volume missing Secret/key or kubelet/mount error | Volume `items`, Pod Events, Node/kubelet |
+| Pod stays Running yet app authenticates with v1 | Env snapshot or app-level config caching | Pod UID/start time, `env` refs, loaded app config version |
+| Volume file unchanged right after apply | Kubelet propagation delay, node not yet synced | Wait and re-check; check Node/Events |
+| Directory volume updated yet app still uses old value | App holds old file descriptor, connection pool, or TLS context | Reload implementation, new connections, app metrics |
+| File via `subPath` never changes | `subPath` limitation | Mount the Secret volume directory instead of a `subPath` file |
+| New Pod hits `ImagePullBackOff` | Image pull credentials not updated or unauthorized by registry | `imagePullSecrets`, registry permissions, Events |
+| `Forbidden` when operator updates Secret | Denied by RBAC/admission | `auth can-i`, RoleBindings, policies |
+| Secret update succeeded yet DB returns auth failed | Provider has not enabled v2, wrong scope, app still sends v1 | Provider audit, credential version, rights/expiry |
+| All Pods Ready yet DB requests fail | Readiness ignores dependency health; pool did not reload | App metrics, DB auth logs, readiness semantics |
+| Some replicas use v2 while others use v1 | Rollout incomplete, slow node kubelet, inconsistent app reload | Deployment rollout, Pod ages, non-sensitive version logs |
+| `immutable` rejects update | Secret marked immutable | Create newly named versioned Secret and update references |
+| Secret deleted yet old token still calls API | Provider did not revoke or sessions/tokens remain valid | Revoke at source and verify actual denial |
+| `kubectl rollout undo` fails to restore connectivity | Secret/provider credentials do not roll back alongside Pod template | Separate credential rollback plan |
+| Scheduled Job fails the next day | New CronJob/Job pulled new Secret while older Jobs did not see changes | New Job status, schedule, env/files, provider |
+| TLS error after cert rotation | Wrong SAN/chain/key, proxy didn't reload, stale trust store | TLS handshake, cert chain, controller reload |
 
-### 11.3. Các lệnh chỉ đọc ưu tiên
+### 11.3. Preferred Read-Only Commands
 
-Đổi placeholder thành cluster/namespace/đối tượng đã xác minh:
+Replace placeholders with verified cluster/namespace/object names:
 
 ```bash
 kubectl --context <APPROVED_CONTEXT> -n <NAMESPACE> \
@@ -1103,12 +1103,12 @@ kubectl --context <APPROVED_CONTEXT> -n <NAMESPACE> \
   rollout status deployment/<DEPLOYMENT_NAME> --timeout=120s
 ```
 
-**Không dùng lệnh `kubectl get secret -o yaml` hoặc `kubectl exec -- cat /etc/credentials/...` rồi gửi kết quả vào ticket/log production.** Các lệnh đó có thể làm lộ dữ liệu, kể cả khi hiển thị dưới dạng base64. Nếu bắt buộc kiểm tra nội dung, dùng môi trường/công cụ quản trị được phê duyệt và biện pháp xử lý bí mật thích hợp.
+**Never run `kubectl get secret -o yaml` or `kubectl exec -- cat /etc/credentials/...` and paste outputs into production tickets or logs.** Those commands can expose data, even in base64. If inspecting contents is strictly required, use approved administrative tools/environments and proper secret-handling controls.
 
-### 11.4. Kiểm tra quyền nhưng không tự nâng quyền
+### 11.4. Checking Permissions Without Escalating Privileges
 
 ```bash
-# Ví dụ kiểm tra quyền của chính người đang thao tác.
+# Example checking permissions of the current caller.
 kubectl --context <APPROVED_CONTEXT> -n <NAMESPACE> \
   auth can-i get secrets
 
@@ -1119,11 +1119,11 @@ kubectl --context <APPROVED_CONTEXT> -n <NAMESPACE> \
   auth can-i create pods
 ```
 
-Các phép kiểm tra này cho biết kết quả authorization theo user/context tại thời điểm gọi; chúng không thay thế toàn bộ kiểm toán RBAC/admission. Nếu thiếu quyền cần thiết, chuyển yêu cầu qua quy trình phân quyền, không đổi context sang cluster-admin tùy tiện.
+These checks show authorization outcomes for the current user/context at call time; they do not replace full RBAC/admission audits. If missing required permissions, submit an access request through proper governance rather than switching to `cluster-admin` casually.
 
-### 11.5. missing key và optional: khi nào được phép thiếu Secret?
+### 11.5. Missing Keys and `optional`: When May a Secret Be Absent?
 
-Mặc định, một Secret/key tham chiếu bắt buộc phải tồn tại khi Pod cần dùng nó. Có thể khai báo `optional: true`:
+By default, a referenced Secret/key must exist when a Pod needs it. You can declare `optional: true`:
 
 ```yaml
 env:
@@ -1135,7 +1135,7 @@ env:
         optional: true
 ```
 
-Hoặc trong volume:
+Or in a volume:
 
 ```yaml
 volumes:
@@ -1145,53 +1145,53 @@ volumes:
       optional: true
 ```
 
-Điều này cho phép trường hợp nguồn chưa có dữ liệu được xử lý theo semantics optional, nhưng **không làm token trở nên hợp lệ**. Nếu ứng dụng buộc phải có credential để khởi chạy, nên tham chiếu bắt buộc và báo lỗi cấu hình rõ ràng, thay vì bỏ qua rồi tạo lỗi xác thực khó hiểu ở runtime.
+This allows an unpopulated optional source to follow optional semantics, yet **does not make a missing token valid**. If an app requires the credential to function, keep the reference mandatory so configuration fails fast and clearly rather than causing confusing runtime auth failures.
 
-Khi thay đổi cấu trúc key trong Secret, cần bảo đảm cả **consumer phiên bản cũ và mới** vẫn tìm được key mà chúng tham chiếu trong cửa sổ chuyển tiếp. Đừng đổi `password` thành `newPassword` mà quên Pod template cũ đang trông đợi `password`.
+When changing key layouts inside a Secret, make sure both **old and new consumer versions** can still locate the keys they reference during the transition window. Never rename `password` to `newPassword` while older Pod templates still expect `password`.
 
-## 12. Runbook rotation có điều kiện dừng và phương án khôi phục
+## 12. Rotation Runbook with Stop Gates and Recovery Plans
 
-Một quy trình production nên có **cửa kiểm tra** giữa các giai đoạn, đặc biệt khi Secret liên quan database hoặc hệ thống có quyền cao.
+A production workflow should enforce **verification gates** between stages, especially for high-privilege database or service Secrets.
 
-### 12.1. Bảng các giai đoạn
+### 12.1. Stage Table
 
-| Giai đoạn | Việc phải làm | Bằng chứng đạt | Nếu không đạt |
+| Stage | Required Work | Passing Evidence | If Gate Fails |
 |---|---|---|---|
-| 0. Chuẩn bị | Kiểm kê consumer, quyền, app reload và phụ thuộc, duyệt thay đổi | Có owner/run ID, phạm vi, cửa sổ, chỉ số baseline | Hoãn rotation |
-| 1. Cấp v2 | Tạo credential mới, giữ v1 theo policy khi an toàn | Test v2 được provider chấp nhận | Sửa quyền/credential, chưa động tới consumer |
-| 2. Đồng bộ Secret | Cập nhật object/provider sync với tên/namespace đúng | Secret có version/metadata mong đợi, không lộ data | Dừng rollout, sửa sync |
-| 3. Chuyển consumer | Rollout env hoặc reload volume/connection | Pod mới Ready, kết nối v2 thành công, error rate ổn | Dừng rollout và điều tra |
-| 4. Xác minh phủ hết | Kiểm tra mọi replica, Job, cron và DR consumer | Không còn consumer cần v1, phiên cũ đã drain | Giữ overlap hợp lệ trong thời gian đã duyệt |
-| 5. Revoke v1 | Vô hiệu hóa v1 tại hệ thống xác thực | Test v1 bị từ chối, provider audit ghi nhận | Escalate và điều tra token/session |
-| 6. Hậu kiểm | Giám sát lỗi xác thực, reconnect, truy cập lạ | Không phát sinh suy giảm hoặc truy cập v1 | Điều tra incident, fix forward/rollback phù hợp |
+| 0. Prepare | Inventory consumers, rights, app reload behavior, dependencies; approve change | Owner/run ID, scope, window, baseline metrics | Postpone rotation |
+| 1. Issue v2 | Create new credential, retain v1 per policy when safe | Test confirms v2 accepted by provider | Fix rights/credential before touching consumers |
+| 2. Sync Secret | Update object/provider sync with right name/namespace | Secret shows expected version/metadata, no leaked data | Halt rollout, fix sync |
+| 3. Migrate consumers | Roll out env or reload volume/connections | New Pods Ready, v2 connections succeed, stable error rate | Pause rollout and investigate |
+| 4. Verify full coverage | Check all replicas, Jobs, CronJobs, and DR consumers | Zero consumers needing v1; old sessions drained | Extend valid overlap within approved window |
+| 5. Revoke v1 | Disable v1 at auth system | Test confirms v1 rejected; provider audit logged | Escalate and hunt lingering tokens/sessions |
+| 6. Post-check | Monitor auth errors, reconnects, unexpected access | No degradation or v1 usage | Investigate incident; fix forward or roll back appropriately |
 
-### 12.2. Go/no-go trước khi revoke
+### 12.2. Go/No-Go Before Revoking
 
-Không thu hồi v1 chỉ vì:
+Never revoke v1 merely because:
 
-- `kubectl apply` cập nhật Secret thành công.
-- Secret có `resourceVersion` mới.
-- Một Pod duy nhất đã restart.
-- Deployment cho thấy phần lớn replica Ready.
-- Một kết nối database hiện tại vẫn chạy.
+- `kubectl apply` updated the Secret successfully.
+- The Secret shows a new `resourceVersion`.
+- A single Pod restarted.
+- Deployment shows most replicas Ready.
+- One existing DB connection is still working.
 
-Cần xác nhận:
+Verify instead:
 
-- **Tất cả** consumer liên quan (kể cả batch/cron, failover, autoscaling, region DR) đã có cách dùng v2.
-- Provider thực sự chấp nhận v2 với **đúng quyền cần thiết**, không chỉ kết nối TCP được.
-- Ứng dụng đã chuyển connection pool và các request mới.
-- Có giải pháp xử lý khi v2 bị lỗi sau khi v1 bị revoke.
-- Việc giữ v1 hợp lệ thêm một khoảng có được cho phép về mặt chính sách/rủi ro hay không.
+- **All** relevant consumers (including batch/cron, failover, autoscaling, DR regions) have switched to v2.
+- The provider genuinely accepts v2 with the **required permissions**, not merely TCP connectivity.
+- Applications have cycled connection pools and new requests.
+- You have a plan if v2 fails after v1 is revoked.
+- Keeping v1 valid a bit longer aligns with risk and security policy.
 
-### 12.3. Hai loại rollback
+### 12.3. Two Kinds of Rollback
 
-**Rollback trước khi revoke v1:** khi v1 vẫn hợp lệ và không bị lộ, có thể cần đưa consumer quay về cấu hình/v1 đã biết tốt, dừng rollout, sửa v2 rồi thử lại. Phải đánh giá dữ liệu đã ghi bằng v2 trong khoảng chuyển tiếp; rollback không luôn an toàn nếu quyền/format dữ liệu đã đổi.
+**Rollback before revoking v1:** while v1 remains valid and uncompromised, you can revert consumers to the known-good v1 config, halt the rollout, fix v2, and retry. Assess any data written under v2 during transition; rollbacks aren't always safe if schemas or permissions changed.
 
-**Sau khi revoke v1:** việc `kubectl rollout undo` hoặc apply Secret v1 cũ **không làm v1 tự có hiệu lực trở lại**. Nếu v2 lỗi, thường cần **fix forward** (cấp v3/khắc phục policy), hoặc kích hoạt quy trình phục hồi tại provider có kiểm soát; nếu v1 từng bị lộ, **không re-enable v1 chỉ để khôi phục dịch vụ** khi chưa có phê duyệt ứng cứu sự cố.
+**After revoking v1:** running `kubectl rollout undo` or reapplying the old v1 Secret **does not make v1 valid again**. If v2 fails, you typically must **fix forward** (issue v3 / fix policy) or execute a controlled provider recovery; if v1 was compromised, **never re-enable v1 just to restore service** without formal incident-command approval.
 
-### 12.4. Sử dụng version ID không nhạy cảm trong quan sát
+### 12.4. Using Non-Sensitive Version IDs in Telemetry
 
-Ứng dụng có thể xuất metric/health field:
+Applications can expose metrics/health fields like:
 
 ```text
 credential_generation=2
@@ -1200,179 +1200,179 @@ credential_last_reload_timestamp=<timestamp>
 auth_success_rate=<metric>
 ```
 
-Đây là tên metric minh họa, không phải metric Kubernetes có sẵn. Chỉ dùng **mã phiên bản không bí mật** do hệ thống cấp (v1/v2 hoặc rotation ID), không phát giá trị password/token hoặc hash của secret yếu. Hash của mật khẩu ngắn có thể bị đoán ngoại tuyến; không coi nó an toàn chỉ vì không phải plaintext.
+These are illustrative metric names, not built-in Kubernetes metrics. Emit only **non-secret version identifiers** assigned by the system (v1/v2 or rotation ID), never password/token values or hashes of weak secrets. Hashes of short passwords can be cracked offline; never consider them safe merely because they aren't plaintext.
 
-Đối với readiness, cần kiểm tra ứng dụng có thể phục vụ workload **thiết yếu**. Nhưng không biến mọi lỗi phụ thuộc tạm thời thành liveness restart hàng loạt, vì làm vậy có thể khiến cả hệ thống tự gây outage khi provider gặp sự cố.
+For readiness, check what the application needs to serve **essential** traffic. However, avoid turning transient downstream glitches into mass liveness restarts, which can trigger self-inflicted outages if a provider hiccups.
 
-## 13. Kịch bản tổng hợp: API có ba replica kết nối database
+## 13. End-to-End Scenario: Three-Replica API Connecting to a Database
 
-Một đội chuẩn bị thay credential database cho `billing-api`:
+A team prepares to rotate the database credential for `billing-api`:
 
-- Deployment ba replica, Service đưa request tới các Pod Ready.
-- Secret `billing-db-credential` được truyền qua `env.secretKeyRef`.
-- Ứng dụng tạo connection pool lúc startup.
-- Database cho phép hai tài khoản ứng dụng có quyền tương đương trong giai đoạn chuyển đổi.
-- Pod có readiness probe kiểm tra những điều kiện phục vụ phù hợp.
+- Three-replica Deployment with a Service routing traffic to Ready Pods.
+- Secret `billing-db-credential` injected via `env.secretKeyRef`.
+- Application builds its connection pool at startup.
+- Database allows two equally privileged app accounts during transition.
+- Pods use a readiness probe verifying appropriate serving conditions.
 
-### 13.1. Trước khi xoay vòng
+### 13.1. Before Rotation
 
-Ghi nhận:
+Baseline:
 
 ```text
-DB account v1: còn hợp lệ
-Kubernetes Secret: trỏ credential v1
-Pod A/B/C: env v1
-Auth errors: trong ngưỡng bình thường
+DB account v1: valid
+Kubernetes Secret: holds credential v1
+Pods A/B/C: env v1
+Auth errors: within normal baseline
 Deployment: 3/3 Ready
 ```
 
-Trước khi cấp v2, đội vận hành xác minh quyền tài khoản, rotation run ID, trạng thái backup, SLA, PodDisruptionBudget khi liên quan và khả năng capacity cho rolling update.
+Before issuing v2, operators verify account rights, rotation run ID, backup status, SLAs, PodDisruptionBudgets where relevant, and cluster capacity for a rolling update.
 
-### 13.2. Cấp và kiểm tra v2
+### 13.2. Issuing and Testing v2
 
-Tạo tài khoản/token v2 với quyền ít nhất cần thiết, thử xác thực qua đường mạng tương đương ứng dụng, nhưng không ghi password vào log. Chỉ khi v2 thực sự dùng được mới đồng bộ vào Secret.
+Create account/token v2 with least-privilege permissions and verify authentication over an app-equivalent network path without logging passwords. Only once v2 genuinely works should it be synced into the Secret.
 
-### 13.3. Đồng bộ Secret và rollout env
+### 13.3. Syncing the Secret and Rolling Out env
 
-Vì `DATABASE_PASSWORD` lấy từ env, việc Secret đổi **không làm Pod A/B/C lập tức dùng v2**. Operator triển khai rolling restart và theo dõi:
+Because `DATABASE_PASSWORD` comes from env, changing the Secret **does not make Pods A/B/C switch to v2 immediately**. The operator runs a rolling restart and monitors:
 
 ```text
-Trong khi rollout:
+During rollout:
   Pod A(old): env v1
   Pod B(old): env v1
   Pod C(new): env v2
 
-Sau rollout được xác minh:
+After verified rollout:
   Pod A(new): env v2
   Pod B(new): env v2
   Pod C(new): env v2
 ```
 
-Đây là timeline minh họa, không phải thứ tự controller cam kết. Readiness chỉ đạt khi ứng dụng sẵn sàng theo thiết kế. Nếu Pod C mới không xác thực được database, **dừng rollout và xử lý** thay vì revoke v1.
+This timeline is illustrative, not a controller-guaranteed Pod ordering. Readiness passes only once the app is genuinely ready per design. If new Pod C fails DB authentication, **halt the rollout and troubleshoot** rather than revoking v1.
 
-### 13.4. Revoke v1 và xác minh
+### 13.4. Revoking v1 and Verifying
 
-Khi đã kiểm kê mọi consumer, DBA vô hiệu hóa v1 tại database. Xác minh:
+Once all consumers are accounted for, the DBA disables v1 at the database. Verify:
 
-- Kết nối mới bằng v2 vẫn thành công.
-- Một phép kiểm tra v1 trong môi trường kiểm soát bị từ chối.
-- Không còn replica/Job nền chạy credential v1.
-- Connection cũ đã drain/ngắt theo chính sách, không còn hoạt động ngoài ý muốn.
-- Có audit và cảnh báo nếu có truy cập bằng v1.
+- New connections using v2 continue succeeding.
+- A controlled test of v1 is rejected.
+- No stray replicas or background Jobs still run credential v1.
+- Old connections have drained/terminated per policy with no unexpected lingering activity.
+- Auditing and alerts are active for any attempted v1 logins.
 
-**Nếu chỉ xóa Secret v1 trong Kubernetes mà không disable account v1, mục tiêu bảo mật chưa hoàn thành.**
+**Deleting Secret v1 in Kubernetes without disabling account v1 leaves the security goal unfinished.**
 
-### 13.5. Vì sao rollback cần chuẩn bị riêng?
+### 13.5. Why Rollback Needs Separate Planning
 
-Sau revoke, rollback Deployment về revision cũ có thể chỉ quay về image/template cũ nhưng **mật khẩu v1 đã không còn hợp lệ**. Cần ưu tiên phục hồi ứng dụng tương thích v2 hoặc cấp credential v3 mới. Không sử dụng `rollout undo` như giải pháp duy nhất cho sự cố luân chuyển bí mật.
+After revocation, rolling the Deployment back to an earlier revision restores the old image/template, yet **password v1 is no longer valid**. Prioritize recovering app compatibility with v2 or issuing a new v3 credential. Never treat `rollout undo` as a standalone solution for secret-rotation incidents.
 
-## 14. Kịch bản khác: chứng chỉ TLS sắp hết hạn
+## 14. Another Scenario: Expiring TLS Certificate
 
-Một Ingress dùng Secret `frontend-tls` với `tls.crt` và `tls.key`. Chứng chỉ cũ sẽ hết hạn trong vài ngày.
+An Ingress uses Secret `frontend-tls` containing `tls.crt` and `tls.key`. The old cert expires in a few days.
 
-Quy trình cần:
+Required steps:
 
-1. Cấp chứng chỉ mới từ CA phù hợp, kiểm tra SAN, thời hạn, chain và private key.
-2. Đồng bộ cặp `tls.crt/tls.key` nhất quán vào Secret hoặc tạo Secret phiên bản mới theo thiết kế.
-3. Quan sát Ingress controller/web server **reload đúng**, không giả định volume đã đổi là TLS handshake tự đổi.
-4. Kiểm tra handshake mới từ client với SNI đúng, qua đường cân bằng tải thật, không chỉ đọc YAML.
-5. Đánh giá connection TLS hiện tại, cache chứng chỉ/trust và thời gian hội tụ.
-6. Thu hồi/không tiếp tục dùng cert/key cũ khi cần; đánh giá cơ chế revocation của client/CA.
+1. Issue a new certificate from the appropriate CA; verify SANs, expiry, chain, and private key.
+2. Sync the matching `tls.crt/tls.key` pair atomically into the Secret or create a new versioned Secret per design.
+3. Observe the Ingress controller/web server **reloading properly**—do not assume an updated volume automatically changes TLS handshakes.
+4. Test fresh client handshakes with the proper SNI through the real load balancer path, not merely by reading YAML.
+5. Check active TLS connections, cert/trust caches, and convergence time.
+6. Revoke/retire the old cert/key when needed; assess realistic client/CA revocation checks.
 
-Nếu ứng dụng Java đọc keystore một lần lúc startup, cần chiến lược reload context hoặc rollout có kiểm soát. Nếu Ingress controller tự watch Secret, có thể không cần restart các Pod ứng dụng HTTP phía sau. **Hành vi phụ thuộc đúng consumer**, không phải Secret type quyết định tất cả.
+If a Java app reads a keystore once at startup, design a context reload or controlled rollout. If an Ingress controller watches Secrets natively, backend HTTP application Pods may not need restarts at all. **Behavior depends on the specific consumer**, not the Secret type alone.
 
-## 15. Sai lầm thường gặp
+## 15. Common Mistakes
 
-**Sai:** “Sửa Secret thì mọi Pod dùng env tự nhận giá trị mới.”  
-**Đúng:** env của process hiện hành không tự đổi; cần tạo container mới hoặc cơ chế cấu hình khác.
+**Wrong:** "Editing a Secret automatically updates env in all Pods using it."  
+**Right:** Running process env does not change; containers must be recreated or use another config source.
 
-**Sai:** “Secret volume đổi là connection pool lập tức dùng mật khẩu mới.”  
-**Đúng:** ứng dụng phải mở lại tệp, validate, thay datasource/pool hoặc tạo kết nối mới theo thiết kế.
+**Wrong:** "Once a Secret volume changes, connection pools immediately use the new password."  
+**Right:** Apps must reopen the file, validate it, and replace datasources/pools or open new connections per design.
 
-**Sai:** “Mount tệp Secret bằng subPath vẫn nhận cập nhật.”  
-**Đúng:** subPath thường không nhận cập nhật nội dung Secret volume.
+**Wrong:** "Secret files mounted via `subPath` still receive updates."  
+**Right:** `subPath` mounts do not receive Secret volume updates automatically.
 
-**Sai:** “Xóa Secret là đã revoke token.”  
-**Đúng:** cần revoke tại provider; bản sao trong memory/session có thể vẫn tồn tại.
+**Wrong:** "Deleting a Secret revokes the token."  
+**Right:** You must revoke at the provider; copies in memory and active sessions can survive Secret deletion.
 
-**Sai:** “Secret đã base64 nghĩa là đã mã hóa.”  
-**Đúng:** base64 là encoding có thể giải mã trực tiếp, không bảo vệ bí mật.
+**Wrong:** "Base64 Secrets are encrypted."  
+**Right:** Base64 is directly decodable encoding and offers zero confidentiality.
 
-**Sai:** “Không cấp get secrets thì người có create pods không thể dùng Secret.”  
-**Đúng:** người có quyền tạo Pod có thể có khả năng mount/truy cập Secret cùng namespace; cần đánh giá quyền tạo Pod và exec.
+**Wrong:** "Without `get secrets`, users with `create pods` cannot access Secrets."  
+**Right:** Users permitted to create Pods can often mount/read Secrets in the same namespace; evaluate Pod creation and `exec` permissions too.
 
-**Sai:** “Secret immutable có thể đổi data bằng patch mạnh hơn.”  
-**Đúng:** cần tạo Secret mới hoặc quy trình thay thế được thiết kế, không cố sửa data tại chỗ.
+**Wrong:** "Immutable Secrets can have `data` changed with a stronger patch."  
+**Right:** Create a new Secret or run a planned replacement workflow instead of patching in place.
 
-**Sai:** “Rollout undo sẽ khôi phục mật khẩu cũ tại database.”  
-**Đúng:** Pod template và hệ thống xác thực có lifecycle khác nhau; rollback phải phối hợp.
+**Wrong:** "`rollout undo` restores the old database password."  
+**Right:** Pod templates and authentication systems have separate lifecycles; rollbacks must be coordinated.
 
-**Sai:** “Tất cả Pod Ready nghĩa là đã revoke v1 an toàn.”  
-**Đúng:** cần xác minh mọi consumer dùng v2 và provider đã vô hiệu hóa v1 theo chính sách, kể cả session cũ.
+**Wrong:** "All Pods Ready means it is safe to revoke v1."  
+**Right:** Verify every consumer uses v2 and the provider invalidates v1 per policy, including old sessions.
 
-**Sai:** “Dùng imagePullSecret mới thì app trong Pod tự đổi token.”  
-**Đúng:** imagePullSecret phục vụ kubelet pull image; không tương đương token ứng dụng.
+**Wrong:** "Updating `imagePullSecret` rotates tokens inside the app."  
+**Right:** `imagePullSecret` is for kubelet image pulls, distinct from application tokens.
 
-**Sai:** “Vault/CSI/External Secrets xoay token thì ứng dụng luôn hot reload.”  
-**Đúng:** mỗi lớp có cơ chế đồng bộ; ứng dụng vẫn phải hỗ trợ reload/rollout.
+**Wrong:** "When Vault/CSI/External Secrets rotates a token, apps always hot-reload."  
+**Right:** Every layer has its own sync mechanics; apps still require reload or rollout support.
 
-**Sai:** “Mật khẩu cũ bị lộ thì vẫn nên giữ nó song song cho tới khi rollout xong bất kể rủi ro.”  
-**Đúng:** nếu đã bị xâm phạm, runbook ứng cứu có thể yêu cầu revoke ngay và chấp nhận gián đoạn để hạn chế thiệt hại.
+**Wrong:** "Even if an old password leaked, keep it running alongside the new one until rollout finishes regardless of risk."  
+**Right:** When compromised, incident response may mandate immediate revocation with controlled downtime to stop damage.
 
-## 16. Tự kiểm tra và bài tập thực hành
+## 16. Self-Check and Practice Exercises
 
-### Bài 1 — Phân biệt ba giai đoạn
+### Exercise 1 — Separating Three Stages
 
-Một Deployment dùng `env.secretKeyRef` lấy password database. Operator thay đổi Secret từ v1 sang v2 và thấy lệnh `kubectl apply` trả về thành công.
+A Deployment uses `env.secretKeyRef` for a database password. An operator updates the Secret from v1 to v2 and sees `kubectl apply` succeed.
 
-Hãy giải thích:
+Explain:
 
-1. Điều gì đã thành công ở **Kubernetes API**?
-2. Các Pod đang chạy có tự thay đổi biến `DATABASE_PASSWORD` không?
-3. Nếu database chỉ chấp nhận v1 ở thời điểm này, những Pod mới dùng v2 sẽ ra sao?
-4. Cần điều kiện gì trước khi revoke v1?
-5. `kubectl rollout status` và test kết nối thực tế kiểm chứng hai điều khác nhau như thế nào?
+1. What succeeded at the **Kubernetes API**?
+2. Do running Pods automatically update `DATABASE_PASSWORD`?
+3. If the database accepts only v1 right now, what happens to new Pods starting with v2?
+4. What conditions must hold before revoking v1?
+5. How do `kubectl rollout status` and a real connectivity test verify two different things?
 
-**Gợi ý:** phân biệt Secret object, nguồn xác thực và process environment. Rollout thành công là bằng chứng một phần, không thay kiểm chứng quyền xác thực thực tế.
+**Hint:** distinguish the Secret object, authentication source, and process environment. Rollout success is partial evidence, not proof of live authentication.
 
-### Bài 2 — So sánh env, volume và subPath
+### Exercise 2 — Comparing env, Volume, and `subPath`
 
-Một Secret có key `password` và Pod có ba container:
+A Secret has key `password` and a Pod has three containers:
 
 ```text
 Container A: env secretKeyRef
-Container B: mount Secret volume tại /etc/credentials
-Container C: mount file qua subPath
+Container B: Secret volume mounted at /etc/credentials
+Container C: file mounted via subPath
 ```
 
-Sau khi Secret cập nhật v1 → v2 nhưng Pod chưa restart:
+After the Secret updates v1 → v2 without restarting the Pod:
 
-- Container nào có thể đọc v2 mà không tạo container mới?
-- Vì sao container A giữ v1?
-- Vì sao container C giữ v1?
-- Nếu container B đọc tệp v2 nhưng vẫn gửi password v1 tới database, nên kiểm tra ở đâu?
-- Nếu kubelet chưa đồng bộ ngay, kết luận nào là quá vội?
+- Which container can read v2 without recreating the container?
+- Why does Container A stay on v1?
+- Why does Container C stay on v1?
+- If Container B reads the v2 file yet still sends v1 to the database, where should you investigate?
+- If kubelet has not synced immediately, what conclusion would be premature?
 
-**Đáp án định hướng:** B có thể nhận v2 sau sync; A là snapshot env; C bị giới hạn subPath; ứng dụng B có thể cache mật khẩu hoặc giữ connection pool cũ.
+**Guided answer:** B can read v2 after sync; A has an env snapshot; C is blocked by `subPath`; Container B's app likely caches the password or retains an old connection pool.
 
-### Bài 3 — Chọn runbook ít gián đoạn
+### Exercise 3 — Ordering a Low-Disruption Runbook
 
-Một API ba replica dùng password env; database cho phép tạo **hai account riêng**. Hãy sắp xếp:
+A three-replica API uses a password via env; the database allows **two separate accounts**. Order these steps:
 
 ```text
-A. Revoke account v1 tại database
-B. Tạo account v2 và thử quyền truy cập
-C. Đồng bộ Kubernetes Secret dùng account v2
-D. Rolling restart / rollout consumer
-E. Kiểm tra tất cả replica và kết nối mới bằng v2
-F. Quan sát hậu thu hồi, kiểm tra lỗi xác thực và audit
+A. Revoke account v1 at database
+B. Create account v2 and test access rights
+C. Sync Kubernetes Secret using account v2
+D. Rolling restart / roll out consumers
+E. Verify all replicas and new connections with v2
+F. Post-revocation monitoring, check auth errors and audits
 ```
 
-**Gợi ý:** B → C → D → E → A → F khi v1 chưa bị lộ và chính sách cho phép overlap. Nếu v1 đã bị đánh cắp, phải đánh giá ưu tiên containment/revoke khẩn cấp khác.
+**Hint:** B → C → D → E → A → F when v1 is uncompromised and policy permits overlap. If v1 was stolen, prioritize emergency containment/revocation differently.
 
-### Bài 4 — Secret immutable
+### Exercise 4 — Immutable Secrets
 
-Bạn có:
+You have:
 
 ```yaml
 apiVersion: v1
@@ -1385,28 +1385,28 @@ stringData:
   token: "dummy-v1"
 ```
 
-Ứng dụng cần chuyển sang v2. Hãy giải thích:
+The application needs to migrate to v2. Explain:
 
-1. Có nên cố patch `data.token` của object này không?
-2. Cần tạo object và sửa trường nào trong Pod template?
-3. Làm sao kiểm tra các Pod mới không còn tham chiếu tên v1?
-4. Khi nào có thể xóa Secret v1?
-5. Xóa Kubernetes Secret v1 có đồng nghĩa token v1 bị revoke ở SaaS API không?
+1. Should you try patching `data.token` on this object?
+2. Which object must be created and which field in the Pod template must change?
+3. How do you verify new Pods no longer reference the v1 name?
+4. When is it safe to delete Secret v1?
+5. Does deleting Kubernetes Secret v1 revoke token v1 at the SaaS API?
 
-### Bài 5 — Thu hồi có ý nghĩa gì?
+### Exercise 5 — What Does Revocation Mean?
 
-Operator chạy `kubectl delete secret old-token`, nhưng một client ngoài cluster vẫn gọi API với token cũ thành công.
+An operator runs `kubectl delete secret old-token`, yet an external client still calls the API successfully with the old token.
 
-Hãy chỉ ra:
+Identify:
 
-- Vì sao đây không phải lỗi ngẫu nhiên của kubelet.
-- Thành phần nào phải thu hồi quyền của token cũ.
-- Vì sao phiên/refresh token có thể cần xử lý riêng.
-- Loại bằng chứng audit nào chứng minh việc revoke có hiệu lực.
+- Why this is not a random kubelet bug.
+- Which component must revoke the old token's permissions.
+- Why active sessions or refresh tokens may need separate handling.
+- What audit evidence proves revocation took effect.
 
-### Bài 6 — Một Pod mới không khởi chạy
+### Exercise 6 — A New Pod Fails to Start
 
-Pod template có:
+A Pod template has:
 
 ```yaml
 env:
@@ -1417,97 +1417,97 @@ env:
         key: api-token
 ```
 
-Sau khi xóa key `api-token` khỏi Secret để chỉ còn `new-token`, các Pod mới lỗi cấu hình. Hãy tìm nguyên nhân, đề xuất phương án chuyển tiếp an toàn cho consumer cũ và mới, và giải thích vì sao thêm `optional: true` không mặc định sửa được việc ứng dụng không có credential.
+After removing key `api-token` from the Secret so only `new-token` remains, new Pods hit config errors. Identify the cause, propose a safe transition strategy for old and new consumers, and explain why adding `optional: true` does not fix an app missing its required credential.
 
-### Bài 7 — TLS certificate rotation
+### Exercise 7 — TLS Certificate Rotation
 
-Một Ingress đã cập nhật Secret TLS nhưng client vẫn thấy certificate cũ.
+An Ingress's TLS Secret was updated, yet clients still see the old certificate.
 
-Hãy kiểm tra theo thứ tự:
+Check in order:
 
-1. Cặp cert/key mới có khớp và đúng SAN/chain không?
-2. Secret đúng namespace và đúng tên được Ingress tham chiếu chưa?
-3. Controller có cơ chế watch/reload Secret không, và lần reload gần nhất thành công không?
-4. Load balancer/proxy có nhiều instance hay cache chứng chỉ không?
-5. Kết nối TLS mới qua đúng SNI/host có trả cert mới không?
+1. Do the new cert/key match with valid SANs and chain?
+2. Is the Secret in the right namespace and matching the name referenced by Ingress?
+3. Does the controller watch/reload Secrets, and did the last reload succeed?
+4. Are there multiple load balancer/proxy instances or cert caches?
+5. Does a fresh TLS connection with the right SNI/host return the new cert?
 
-Vì sao `kubectl get secret -o yaml` không phải công cụ phù hợp để đưa vào ticket sự cố này?
+Why is `kubectl get secret -o yaml` inappropriate to paste into this incident ticket?
 
-### Bài 8 — Image pull Secret sau rotation
+### Exercise 8 — ImagePullSecret After Rotation
 
-Registry robot account v1 đã bị revoke, v2 được lưu trong Secret mới. Pod hiện có vẫn Running nhưng Pod mới trên Node khác báo `ImagePullBackOff`.
+Registry robot account v1 was revoked, and v2 was stored in a new Secret. Existing Pods remain Running, while new Pods on another node hit `ImagePullBackOff`.
 
-Giải thích vì sao tình huống này hợp lý, xác định cần xem `imagePullSecrets`, quyền repository, kubelet Events và thử một lần pull image thật bằng credential mới. Vì sao không thể dùng tình trạng Pod cũ làm bằng chứng registry authentication đã được sửa?
+Explain why this makes sense, identify why you should inspect `imagePullSecrets`, repository rights, kubelet Events, and test a real image pull with the new credential. Why can running old Pods not serve as proof that registry auth is fixed?
 
-### Bài 9 — Thiết kế quan sát an toàn
+### Exercise 9 — Designing Safe Observability
 
-Đề xuất ít nhất năm metric/audit field để theo dõi một đợt rotation nhưng **không làm lộ giá trị bí mật**. Phân biệt:
+Propose at least five metrics or audit fields to track a rotation **without leaking secret values**. Distinguish:
 
-- Mã generation/rotation ID không nhạy cảm.
-- Tỉ lệ authentication success/failure.
-- Số replica đã rollout và Ready.
-- Số client connection còn dùng phiên cũ nếu hệ thống đích cung cấp metric.
-- Thời điểm revoke và kết quả xác minh deny.
+- Non-sensitive generation/rotation ID.
+- Authentication success/failure rate.
+- Replicas rolled out and Ready.
+- Client connections still on old sessions if the target system exposes that metric.
+- Revocation timestamp and denial verification result.
 
-Giải thích vì sao log hash của một mật khẩu có entropy thấp vẫn có thể rủi ro.
+Explain why logging hashes of low-entropy passwords remains risky.
 
-### Bài 10 — Phân tích rollback
+### Exercise 10 — Rollback Analysis
 
-Một Deployment đã rollout consumer v2 nhưng DB v2 bị sai quyền. Người vận hành muốn dùng `kubectl rollout undo` để trở về v1, trong khi account v1 đã bị vô hiệu hóa.
+A Deployment rolled out consumer v2, yet DB account v2 has wrong permissions. An operator wants to run `kubectl rollout undo` to return to v1, even though account v1 was already disabled.
 
-Hãy nêu:
+State:
 
-- Những gì `rollout undo` thực sự có thể thay đổi.
-- Vì sao rollback template không giúp xác thực.
-- Khi nào có thể cần cấp v3 hoặc fix-forward.
-- Điều kiện để không kích hoạt lại credential v1 từng bị lộ.
-- Những log/audit nào cần giữ để điều tra nguyên nhân.
+- What `rollout undo` actually changes.
+- Why template rollback won't restore authentication.
+- When issuing v3 or fixing forward is needed.
+- Conditions ensuring a compromised v1 credential is never re-enabled.
+- Which logs/audits to preserve for root-cause analysis.
 
-### Bài 11 — Phân biệt Secret rotation và TokenRequest
+### Exercise 11 — Secret Rotation vs. TokenRequest
 
-Ứng dụng đang dùng Kubernetes API qua ServiceAccount. Một nhân viên đề xuất tạo Secret Opaque chứa token dài hạn rồi chạy cron để sửa token mỗi tháng.
+An application calls the Kubernetes API via a ServiceAccount. Someone proposes creating an `Opaque` Secret holding a long-lived token and running a monthly cron job to edit it.
 
-Hãy đánh giá vì sao **projected short-lived ServiceAccount token** với cơ chế refresh phù hợp thường là lựa chọn tốt hơn. Ứng dụng cần làm gì nếu client library giữ token cũ trong bộ nhớ và không đọc lại file?
+Explain why **projected short-lived ServiceAccount tokens** with proper refresh mechanics are usually superior. What must an app do if its client library caches the old token in memory instead of re-reading the file?
 
-### Bài 12 — Hoàn thành lab
+### Exercise 12 — Completing the Lab
 
-Trong cluster kind riêng:
+In your dedicated `kind` cluster:
 
-1. Ghi tên/UID của Pod `secret-observer` trước khi update.
-2. Áp dụng file Secret v2 và đọc `resourceVersion` mà không in data.
-3. Xác minh `env-reader` vẫn nhận v1.
-4. Đọc lại thư mục Secret volume đến khi nhận v2.
-5. Xác minh mount qua `subPath` vẫn giữ v1.
-6. Tái tạo Pod **chỉ trong lab**, kiểm tra UID mới và env v2.
-7. Giải thích tại sao bước tái tạo Pod lab không phải hướng triển khai zero downtime cho production.
-8. Dọn tài nguyên lab sau khi xác nhận quyền sở hữu.
+1. Record the name/UID of Pod `secret-observer` before updating.
+2. Apply Secret v2 and read `resourceVersion` without printing `data`.
+3. Verify `env-reader` still sees v1.
+4. Re-read the Secret volume directory until it shows v2.
+5. Verify the `subPath` mount stays on v1.
+6. Recreate the Pod **in the lab only**, verifying a new UID and env v2.
+7. Explain why recreating standalone Pods is not a zero-downtime production strategy.
+8. Clean up lab resources after confirming ownership.
 
-## 17. Checklist cuối cùng trước khi kết thúc một đợt rotation
+## 17. Final Checklist Before Closing a Rotation
 
-Đợt rotation chỉ được xem là hoàn tất khi đã đáp ứng những tiêu chí có thể kiểm chứng, không chỉ khi một lệnh cập nhật Secret trả thành công:
+A rotation is complete only when verifiable criteria are met, never simply because a Secret update command succeeded:
 
-| Câu hỏi nghiệm thu | Bằng chứng phù hợp |
+| Acceptance Question | Required Evidence |
 |---|---|
-| Credential mới được nguồn xác thực chấp nhận? | Xác thực v2 bằng test có kiểm soát, đúng quyền và scope |
-| Secret trong Kubernetes trỏ đúng giá trị/phiên bản mới? | Metadata/rotation ID, nguồn đồng bộ được duyệt, kiểm tra bảo mật |
-| Consumer env đã được tạo mới khi cần? | Pod age/UID, Deployment rollout revision và kết quả kết nối |
-| Consumer volume đã đọc lại file? | Metric reload version, kiểm thử kết nối mới, không log plaintext |
-| Không còn replica/công việc dùng v1? | Kiểm kê Pod, Job/CronJob, DR và consumer ngoài cluster |
-| v1 bị revoke ở provider? | Provider audit và thử xác thực v1 bị từ chối |
-| Session v1 cũ đã được xử lý? | Policy/metric provider, termination khi cần |
-| Tính sẵn sàng được duy trì? | Readiness, Service endpoints, error rate, latency, SLO |
-| Có phương án sửa nếu v2 phát sinh lỗi? | Runbook fix-forward/rollback hợp lệ, người phụ trách |
-| Dữ liệu bí mật không lọt vào logs/Git/ticket? | Kiểm tra pipeline, audit và đường phân phối |
-| Có ghi nhận thay đổi có thể truy nguyên? | Rotation ID, thời điểm, approvals, kết quả kiểm tra |
+| Does the auth source accept the new credential? | Controlled v2 auth test confirming right scopes and permissions |
+| Does the Kubernetes Secret hold the right new version? | Metadata/rotation ID, approved sync source, security checks |
+| Were env consumers recreated where needed? | Pod age/UID, Deployment rollout revision, and live connection results |
+| Did volume consumers reload the file? | Reload version metric, new connection tests, no plaintext in logs |
+| Are zero replicas/Jobs left on v1? | Inventory of Pods, Jobs/CronJobs, DR, and external consumers |
+| Is v1 revoked at the provider? | Provider audit log and verified rejection of v1 auth test |
+| Were old v1 sessions handled? | Provider policy/metrics, session termination if required |
+| Was availability maintained? | Readiness, Service endpoints, error rates, latency, SLO |
+| Is a fix path ready if v2 breaks? | Valid fix-forward/rollback runbook and designated owner |
+| Did zero secrets leak into logs/Git/tickets? | Pipeline, audit, and distribution channel verification |
+| Is there a traceable change record? | Rotation ID, timestamps, approvals, and test results |
 
-Nếu một tiêu chí trọng yếu chưa đạt, trạng thái đúng là **rotation còn mở** hoặc **cần điều tra**, không phải “hoàn thành” chỉ vì Secret đã được update.
+If any critical criterion fails, the proper status is **rotation open** or **investigating**, never "completed" just because the Secret updated.
 
-## 18. Tổng kết
+## 18. Summary
 
-**Cập nhật Secret** chỉ thay đổi dữ liệu mà Kubernetes lưu trữ. Nếu ứng dụng nhận Secret qua **environment variable**, giá trị trong process đang chạy **không tự thay đổi** và thường cần tạo container mới/rolling restart. Nếu ứng dụng nhận qua **Secret volume**, kubelet có thể cập nhật file sau một khoảng thời gian, nhưng ứng dụng phải **mở lại file và reload cấu hình/connection pool**; mount qua **subPath** thường không nhận cập nhật.
+**Updating a Secret** changes only data stored by Kubernetes. If an app reads Secrets via **environment variables**, values inside running processes **never update automatically**, requiring container recreation or rolling restarts. If it reads via a **Secret volume**, kubelet updates files after a delay, yet the app must **re-open files and reload configuration/connection pools**; mounts via **`subPath`** do not receive automatic updates.
 
-**Luân chuyển credential** là một quy trình nhiều lớp: cấp v2 ở nơi xác thực, đồng bộ Secret, chuyển mọi consumer, kiểm chứng kết nối và trạng thái phục vụ, sau đó **thu hồi v1 tại provider** khi an toàn hoặc theo mức ưu tiên incident response. Chỉ xóa một Secret trong Kubernetes **không thu hồi** token/password đã được process hay bên thứ ba lưu giữ.
+**Credential rotation** is a multi-layer workflow: issue v2 at the authentication source, sync the Secret, migrate all consumers, verify connectivity and serving health, and then **revoke v1 at the provider** when safe or per incident-response urgency. Deleting a Secret in Kubernetes **does not revoke** tokens/passwords still cached by processes or external parties.
 
-Đối với Secret **immutable**, nên cân nhắc tên phiên bản mới và cập nhật Pod template có kiểm soát thay vì cố thay data tại chỗ. Với TLS, image pull credentials và ServiceAccount tokens, phải hiểu đúng **consumer nào thực sự dùng credential** và vòng đời cập nhật riêng của chúng.
+For **immutable** Secrets, prefer versioned Secret names and controlled Pod template updates instead of trying to edit data in place. For TLS, image pull credentials, and ServiceAccount tokens, identify **which consumer actually uses the credential** and follow its distinct update lifecycle.
 
-Cuối cùng, rotation an toàn đòi hỏi **RBAC tối thiểu, encryption at rest, bảo vệ Secret ngoài log/Git, kiểm kê consumer, readiness/rollout, audit và phương án phục hồi**. Khi phân biệt rõ trạng thái mong muốn trong Kubernetes với hiệu lực xác thực thực tế ở hệ thống đích, bạn có thể cập nhật, luân chuyển và thu hồi bí mật cho workload đang chạy một cách có bằng chứng, hạn chế gián đoạn và giảm rủi ro bảo mật.
+Finally, safe rotation demands **least-privilege RBAC, encryption at rest, keeping Secrets out of logs/Git, consumer inventory, readiness/rollouts, auditing, and recovery plans**. By clearly separating Kubernetes desired state from real authentication enforcement at the target system, you can update, rotate, and revoke secrets for running workloads with verifiable evidence, minimal disruption, and lower security risk.

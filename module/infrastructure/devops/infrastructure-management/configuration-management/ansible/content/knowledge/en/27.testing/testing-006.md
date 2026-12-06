@@ -1,96 +1,96 @@
-# Tạo Molecule scenario cho role hoặc collection trong Ansible
+# Creating a Molecule Scenario for a Role or Collection in Ansible
 
-Một role Ansible có thể chạy thành công lần đầu nhưng lỗi khi chạy lại, chỉ đúng trên máy của tác giả hoặc thiếu bước kiểm tra trạng thái sau triển khai. Ví dụ, role cài Nginx có thể tạo được tệp cấu hình nhưng quên bật dịch vụ; role tạo user có thể báo `changed` ở mọi lần chạy dù dữ liệu không đổi. Khi dùng role chung cho nhiều inventory, hệ điều hành và pipeline, những lỗi này dễ lan rộng.
+An Ansible role may succeed on its first run yet fail on re-runs, work only on its author's machine, or omit post-deployment state checks. For example, an Nginx role might create the config file yet forget to start the service; a user-creation role might report `changed` on every run even when inputs stay constant. When sharing roles across multiple inventories, operating systems, and pipelines, these bugs quickly propagate.
 
-**Molecule** giúp xây dựng môi trường thử nghiệm và tổ chức các bước **tạo môi trường → cấu hình bằng Ansible → xác minh kết quả → dọn dẹp** thành một *scenario* có thể chạy lặp lại. Đây là một phần quan trọng của chương **Kiểm thử** trong mô-đun `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE`: sau khi biết tổ chức roles/collections, quản lý inventory, playbook, biến Jinja2 và Ansible Vault, chúng ta cần chứng minh thay đổi có hiệu lực và nhất quán trước khi triển khai nhiều máy.
+**Molecule** helps build test environments and structure the **create environment → configure with Ansible → verify outcomes → clean up** workflow into a repeatable *scenario*. This is a key part of the **Testing** chapter in module `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE`: after learning how to organize roles/collections, manage inventories, playbooks, Jinja2 variables, and Ansible Vault, we need to prove changes take effect consistently before rolling out across fleets.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Hiểu vai trò của Molecule và phân biệt scenario với role, collection, driver, provisioner, verifier.
-- Tạo cấu trúc `molecule/<scenario>/` và biết ý nghĩa các tệp `molecule.yml`, `converge.yml`, `verify.yml`, `prepare.yml`, `cleanup.yml`.
-- Viết một scenario thực hành trên `localhost` để kiểm tra **convergence**, **idempotency** và trạng thái tệp sau khi role chạy.
-- Gắn role trong Ansible collection vào scenario bằng tên đầy đủ (*fully qualified collection name*, FQCN).
-- Chọn môi trường thử nghiệm phù hợp cho các role phụ thuộc systemd, package manager, Docker, cloud hoặc thiết bị mạng.
-- Thiết kế kiểm thử trong CI, phân loại lỗi, bảo vệ bí mật và ngăn scenario tác động lên production.
+- Understand Molecule's role and distinguish scenario, role, collection, driver, provisioner, and verifier.
+- Create the `molecule/<scenario>/` layout and explain `molecule.yml`, `converge.yml`, `verify.yml`, `prepare.yml`, and `cleanup.yml`.
+- Write a hands-on `localhost` scenario to test **convergence**, **idempotency**, and resulting file state after a role runs.
+- Reference a role inside an Ansible collection by its fully qualified collection name (FQCN).
+- Select suitable test environments for roles depending on systemd, package managers, Docker, cloud, or network devices.
+- Design CI testing, classify failures, protect secrets, and prevent scenarios from touching production.
 
-## 1. Molecule kiểm thử điều gì?
+## 1. What Does Molecule Test?
 
-Molecule là công cụ điều phối kiểm thử **Ansible roles**, và có thể dùng trong các dự án collection. Một scenario là tập hợp cấu hình và playbook mô tả **đối tượng thử**, **cách chuẩn bị**, **cách chạy role** và **điều kiện đạt**.
+Molecule is a test orchestration tool for **Ansible roles**, and can also be used within collection repositories. A scenario is a set of configs and playbooks describing the **test target**, **preparation**, **role execution**, and **acceptance criteria**.
 
 ```mermaid
 flowchart TD
-    A["Mã role / collection"] --> B["Molecule scenario"]
-    B --> C["Chuẩn bị instance hoặc môi trường test"]
-    C --> D["Converge: chạy role"]
-    D --> E["Idempotence: chạy lại role"]
-    E --> F["Verify: kiểm tra trạng thái thực tế"]
-    F --> G{"Đạt tất cả tiêu chí?"}
-    G -->|Có| H["Cleanup / destroy"]
-    G -->|Không| I["Giữ log, điều tra lỗi"]
+    A["Role / collection code"] --> B["Molecule scenario"]
+    B --> C["Prepare test instance or environment"]
+    C --> D["Converge: run role"]
+    D --> E["Idempotence: re-run role"]
+    E --> F["Verify: inspect actual state"]
+    F --> G{"All criteria met?"}
+    G -->|Yes| H["Cleanup / destroy"]
+    G -->|No| I["Preserve logs, investigate failure"]
     I --> H
 ```
 
-Ba khái niệm thường bị nhầm:
+Three concepts are often confused:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
-| --- | --- | --- |
-| **Convergence** | Role chạy và đưa hệ thống tới trạng thái mong muốn, không có lỗi ngoài dự kiến. | Tệp `/etc/nginx/nginx.conf` được tạo. |
-| **Idempotency** | Chạy lại role với cùng đầu vào và môi trường không tạo thay đổi không cần thiết. | Lần hai không sửa cùng tệp nếu nội dung giữ nguyên. |
-| **Verification** | Có kiểm tra **kết quả thực tế** theo hợp đồng của role, chứ không chỉ nhìn exit code. | Tệp đúng nội dung, quyền và dịch vụ hoạt động. |
+| Concept | Meaning | Example |
+|---|---|---|
+| **Convergence** | Role runs and brings the system to desired state without unexpected errors. | `/etc/nginx/nginx.conf` is created. |
+| **Idempotency** | Re-running the role with identical inputs and environment causes no redundant changes. | Second run does not modify the file if content is unchanged. |
+| **Verification** | Inspects **actual outcomes** against the role's contract rather than relying solely on exit code. | File has expected content and permissions, and service runs. |
 
-Convergence không tự chứng minh verification: task `template` có thể thành công nhưng đường dẫn hoặc cấu hình ứng dụng không đúng. Idempotency cũng không tự chứng minh tính đúng: một role không làm gì luôn có thể báo không thay đổi nhưng chẳng tạo ra cấu hình cần thiết.
+Convergence alone does not prove verification: a `template` task can succeed while writing to the wrong path or producing invalid app config. Idempotency alone does not prove correctness either: a no-op role always reports zero changes yet creates none of the required configuration.
 
-Molecule không thay thế toàn bộ kiểm thử hệ thống. Nó hữu ích cho role/component test, còn kiểm thử liên thông giữa hàng trăm node, SLO, failover, bảo mật end-to-end và hiệu năng cần quy trình bổ sung.
+Molecule does not replace all system testing. It excels at role/component testing, whereas multi-hundred-node integration, SLOs, failover, end-to-end security, and performance testing require additional workflows.
 
-## 2. Các thành phần của một scenario
+## 2. Components of a Scenario
 
-Tùy phiên bản Molecule và plugin được cài, nội dung cấu hình có thể khác nhau. Các thành phần cần nhận biết:
+Depending on your Molecule version and installed plugins, configuration details vary. Key components to recognize:
 
-| Thành phần | Trách nhiệm |
-| --- | --- |
-| `molecule.yml` | Khai báo scenario, driver, platform, provisioner, verifier và thứ tự hành động. |
-| **Driver** | Phối hợp việc tạo/huỷ môi trường thử hoặc sử dụng hạ tầng do nhóm quản lý. Có thể là default/delegated hoặc plugin Docker, Podman, Vagrant, cloud tùy cài đặt. |
-| **Platform** | Một hay nhiều instance/host cần kiểm thử, ví dụ `test-ubuntu` hoặc `localhost`. |
-| **Provisioner** | Thực thi playbook đưa hệ thống về trạng thái mong muốn; thường là Ansible. |
-| **Verifier** | Kiểm chứng kết quả, ví dụ `ansible.builtin.assert`, `stat`, `uri` trong playbook verify. |
-| `create.yml` / `destroy.yml` | Tạo và huỷ tài nguyên nếu scenario tự quản lý instance bằng playbook hoặc provider tương ứng. |
-| `prepare.yml` | Chuẩn bị điều kiện thử mà role **không có trách nhiệm tạo**, như fixture, repository giả, test user. |
-| `converge.yml` | Gọi role hoặc những task chính cần kiểm thử. |
-| `verify.yml` | Kiểm tra hậu điều kiện: file/service/API, permission, nội dung, trạng thái hệ thống. |
-| `cleanup.yml` | Thu dọn trạng thái hoặc dữ liệu thử; không dùng để che lỗi role. |
-| `side_effect.yml` | Mô phỏng sự kiện hoặc sự thay đổi ngoại sinh để kiểm tra resilience khi scenario cần. |
+| Component | Responsibility |
+|---|---|
+| `molecule.yml` | Declares scenario, driver, platforms, provisioner, verifier, and action sequence. |
+| **Driver** | Coordinates creating/destroying test environments or using team-managed infrastructure. May be default/delegated or plugins like Docker, Podman, Vagrant, or cloud. |
+| **Platform** | One or more target instances/hosts, e.g., `test-ubuntu` or `localhost`. |
+| **Provisioner** | Executes playbooks to converge the system to desired state; typically Ansible. |
+| **Verifier** | Checks outcomes, e.g., `ansible.builtin.assert`, `stat`, `uri` inside the verify playbook. |
+| `create.yml` / `destroy.yml` | Creates and tears down resources when a scenario manages instances via playbooks or matching providers. |
+| `prepare.yml` | Sets up test prerequisites the role is **not responsible for creating**, such as fixtures, mock repos, or test users. |
+| `converge.yml` | Invokes the role or primary tasks under test. |
+| `verify.yml` | Checks postconditions: files/services/APIs, permissions, content, system state. |
+| `cleanup.yml` | Cleans up test state or fixtures; never used to mask role bugs. |
+| `side_effect.yml` | Simulates external events or mutations to test resilience when required by a scenario. |
 
-Một scenario **không nhất thiết phải có mọi tệp** trên. Với container driver, việc tạo instance thường do plugin quản lý; với môi trường có sẵn, nhóm vận hành có thể tự điều phối create/destroy. Phần nào có thể bỏ qua phụ thuộc vào driver và `test_sequence`.
+A scenario **does not need every file** listed above. With container drivers, instance creation is often plugin-managed; with pre-existing environments, operations teams may handle create/destroy externally. Which files are optional depends on the driver and `test_sequence`.
 
-### Những lệnh Molecule thường dùng
+### Common Molecule Commands
 
 ```bash
-# Chạy toàn bộ chuỗi kiểm thử của scenario mặc định
+# Run the full test sequence for the default scenario
 molecule test
 
-# Chỉ định scenario bằng tên
+# Target a scenario by name
 molecule test -s default
 
-# Chạy playbook converge
+# Run the converge playbook
 molecule converge -s default
 
-# Chạy bước xác minh, thường sau converge
+# Run verification, typically after converge
 molecule verify -s default
 
-# Kiểm tra idempotence theo cách Molecule hỗ trợ
+# Check idempotence as supported by Molecule
 molecule idempotence -s default
 
-# Xem các scenario/instance mà Molecule nhận diện
+# List scenarios/instances recognized by Molecule
 molecule list
 ```
 
-`molecule test` chọn chuỗi hành động được khai báo cho scenario; việc bật/tắt bước `lint`, `create`, `destroy`, `idempotence` hay `verify` còn phụ thuộc cấu hình và phiên bản. Đừng chỉ chạy `converge` rồi kết luận role đã được kiểm thử đầy đủ.
+`molecule test` runs the sequence configured for the scenario; whether `lint`, `create`, `destroy`, `idempotence`, or `verify` runs depends on config and version. Never run only `converge` and assume the role is fully tested.
 
-## 3. Chuẩn bị môi trường kiểm thử
+## 3. Preparing the Testing Environment
 
-Trên controller, cần có Python, `ansible-core`, Molecule và các collections/plugins mà role sử dụng. Có thể tạo môi trường Python riêng cho dự án, rồi cài phiên bản đã được kiểm thử trong file dependency của nhóm.
+On the controller, you need Python, `ansible-core`, Molecule, and the collections/plugins used by the role. Create an isolated Python environment for the project and install versions verified in your team's dependency file.
 
-Ví dụ trên shell Unix:
+Example on a Unix shell:
 
 ```bash
 python3 -m venv .venv
@@ -100,23 +100,23 @@ ansible --version
 molecule --version
 ```
 
-Trong PowerShell, cú pháp kích hoạt virtual environment khác; nếu triển khai Molecule trên Windows controller, cần kiểm tra tính tương thích của Ansible/Molecule và plugin với môi trường chạy thực tế. Linux hoặc môi trường CI Linux thường thuận tiện hơn.
+In PowerShell, virtual environment activation syntax differs; if running Molecule on a Windows controller, verify Ansible/Molecule and plugin compatibility with your actual runtime. Linux or Linux CI environments are generally more convenient.
 
-Nếu role dùng collection bên ngoài `ansible.builtin`:
+If the role uses collections outside `ansible.builtin`:
 
 ```bash
 ansible-galaxy collection install -r collections/requirements.yml
 ```
 
-File `collections/requirements.yml` cần được dự án chuẩn bị với tên và phiên bản collection phù hợp. Không mặc định rằng chỉ cài `molecule` là đã cài Docker driver, tất cả collections hay các chương trình quản lý VM.
+The project must provide `collections/requirements.yml` with matching collection names and versions. Never assume installing `molecule` alone installs the Docker driver, external collections, or VM management tools.
 
-**Bài thực hành chính dưới đây dùng local driver**, không cần Docker hoặc quyền tạo VM, đồng thời chỉ ghi vào một thư mục thử nghiệm. Nó minh họa cấu trúc và tư duy kiểm thử. Với role quản lý service thật, bạn sẽ thay platform bằng container/VM phù hợp ở phần sau.
+**The primary hands-on exercise below uses the local driver**, requiring neither Docker nor VM creation privileges, and writes only inside a test directory. It demonstrates scenario structure and testing principles. For roles managing real services, you will swap in containers/VMs later.
 
-## 4. Xây dựng một role mẫu có thể kiểm thử trên localhost
+## 4. Building a Sample Role Testable on `localhost`
 
-Ta tạo role `demo_marker`: nhận đường dẫn và nội dung cấu hình, sau đó dùng `ansible.builtin.copy` để tạo tệp. Role đơn giản nhưng đủ minh họa convergence, quyền file và idempotency.
+Let's create a `demo_marker` role: it accepts a file path and message string, then uses `ansible.builtin.copy` to write the file. Though simple, it demonstrates convergence, file permissions, and idempotency.
 
-### 4.1. Cấu trúc thư mục
+### 4.1. Directory Structure
 
 ```text
 roles/
@@ -133,7 +133,7 @@ roles/
             └── cleanup.yml
 ```
 
-Thư mục `roles/demo_marker` là **gốc role**; chạy Molecule tại đây hoặc cấu hình đường dẫn dự án theo cách mà phiên bản Molecule đang sử dụng. Không tạo tệp nội dung thật của role bằng tay trong project production để làm lab; đây là một dự án học riêng.
+`roles/demo_marker` is the **role root**; invoke Molecule from here or configure project paths according to your Molecule version. Never create experimental role files inside a production project; keep this as a dedicated learning workspace.
 
 **`defaults/main.yml`**
 
@@ -143,26 +143,26 @@ demo_marker_path: /etc/demo-marker.conf
 demo_marker_message: managed-by-ansible
 ```
 
-Hai biến này tạo thành đầu vào công khai của role. Giá trị mặc định `/etc/demo-marker.conf` là **đường dẫn production giả định**; scenario sẽ ghi đè sang thư mục riêng để không cần quyền root và không tác động đến cấu hình hệ thống.
+These two variables form the role's public interface. The default `/etc/demo-marker.conf` is a **hypothetical production path**; the scenario overrides it to a local test directory so neither root privileges nor system modifications are needed.
 
 **`tasks/main.yml`**
 
 ```yaml
 ---
-- name: Viết marker theo cấu hình mong muốn
+- name: Write marker with desired configuration
   ansible.builtin.copy:
     dest: "{{ demo_marker_path }}"
     content: "{{ demo_marker_message }}\n"
     mode: "0644"
 ```
 
-`copy` với `content` cố gắng đồng bộ nội dung đã khai báo. Khi tệp đã có đúng nội dung và thuộc tính, lần chạy tiếp theo thường không phát sinh `changed`. Đây là hành vi thuận lợi để kiểm thử idempotency.
+`copy` with `content` synchronizes the declared text. Once the file has matching content and attributes, subsequent runs typically report no `changed`, making idempotency easy to verify.
 
-**Giới hạn chủ đề:** đây là role demo về quản lý một tệp; nó không tự kiểm tra nội dung đầu vào. Với role production, còn cần xét quyền truy cập, owner/group, khả năng ghi vào đường dẫn, dữ liệu nhạy cảm và tác động lên ứng dụng.
+**Scope limitation:** this demo role only manages a single file; it does not validate inputs. Production roles also require considering permissions, owner/group, destination writability, sensitive data, and application side effects.
 
-## 5. Tạo scenario `default` cho role
+## 5. Creating the `default` Scenario for the Role
 
-### 5.1. Cấu hình `molecule/default/molecule.yml`
+### 5.1. Configuring `molecule/default/molecule.yml`
 
 ```yaml
 ---
@@ -189,26 +189,26 @@ scenario:
     - cleanup
 ```
 
-Ý tưởng của scenario:
+Design of the scenario:
 
-- **`default` driver:** dùng môi trường đã có, ở đây là controller qua local connection; không yêu cầu Molecule tự tạo/hủy VM.
-- **Một platform tên `local-sandbox`:** Ansible chỉ thực thi trên máy local.
-- **`ansible` provisioner/verifier:** cùng dùng playbook Ansible để thực thi và kiểm chứng.
-- **`test_sequence`:** chỉ chạy các hành động cần cho bài lab. Không có `create` hoặc `destroy` vì không có hạ tầng để provision/hủy; thay vào đó `cleanup` xóa dữ liệu thử.
+- **`default` driver:** uses the existing environment—here the controller via local connection—without requiring Molecule to provision/destroy VMs.
+- **Single `local-sandbox` platform:** Ansible executes locally.
+- **`ansible` provisioner/verifier:** uses Ansible playbooks for both execution and verification.
+- **`test_sequence`:** runs only the actions required for this lab. `create` and `destroy` are omitted since no external infra is provisioned; instead, `cleanup` removes test artifacts.
 
-Tên và cách sử dụng driver mặc định, cú pháp cấu hình platform có thể thay đổi theo phiên bản Molecule/plugin. Hãy cố định bộ phiên bản trong dự án và kiểm tra tài liệu driver tương ứng nếu môi trường đang dùng không hỗ trợ cấu hình local này. Nếu muốn dùng Docker hoặc VM, phải chọn driver, collection và lifecycle phù hợp thay vì sao chép nguyên cấu hình trên.
+Default driver naming and platform config syntax can vary across Molecule/plugin versions. Pin versions in your project and check the corresponding driver documentation if your environment does not support this local setup. To use Docker or VMs, select the matching driver, collections, and lifecycle playbooks rather than copying this config verbatim.
 
-### 5.2. Viết `molecule/default/converge.yml`
+### 5.2. Writing `molecule/default/converge.yml`
 
 ```yaml
 ---
-- name: Áp dụng role lên môi trường thử độc lập
+- name: Apply role to isolated test environment
   hosts: all
   connection: local
   gather_facts: false
 
   pre_tasks:
-    - name: Tạo thư mục chứa artifact của scenario
+    - name: Create scenario artifact directory
       ansible.builtin.file:
         path: "{{ playbook_dir }}/.work"
         state: directory
@@ -221,122 +221,122 @@ Tên và cách sử dụng driver mặc định, cú pháp cấu hình platform 
         demo_marker_message: molecule-lab
 ```
 
-`playbook_dir` là thư mục chứa `converge.yml`, vì vậy file test nằm trong `molecule/default/.work/marker.txt`, không phải `/etc/demo-marker.conf`. `connection: local` giữ thao tác trên controller. Task chuẩn bị thư mục vẫn có thể là `pre_tasks` vì role chỉ chịu trách nhiệm viết file, không chịu trách nhiệm tạo toàn bộ thư mục thử nghiệm.
+`playbook_dir` points to the folder containing `converge.yml`, placing the test file at `molecule/default/.work/marker.txt` rather than `/etc/demo-marker.conf`. `connection: local` keeps execution on the controller. Creating the workspace directory fits in `pre_tasks` because the role is responsible only for writing the file, not provisioning the test directory.
 
-Vai trò Molecule ở đây là gọi role **qua API biến giống khi dùng thực tế**. Đừng kiểm thử bằng cách sao chép nguyên logic role vào `converge.yml`: nếu mã role thay đổi, bài test sao chép có thể vẫn xanh nhưng không kiểm tra mã thật.
+Molecule's job here is invoking the role **through its variable API just like real usage**. Never test by duplicating role logic directly inside `converge.yml`: if the role code changes, duplicated tests stay green without testing real code.
 
-### 5.3. Viết `molecule/default/verify.yml`
+### 5.3. Writing `molecule/default/verify.yml`
 
 ```yaml
 ---
-- name: Xác minh hậu điều kiện sau converge
+- name: Verify postconditions after converge
   hosts: all
   connection: local
   gather_facts: false
 
   tasks:
-    - name: Đọc trạng thái file marker
+    - name: Read marker file status
       ansible.builtin.stat:
         path: "{{ playbook_dir }}/.work/marker.txt"
       register: marker_file
 
-    - name: Bảo đảm file tồn tại và có quyền phù hợp
+    - name: Ensure file exists with proper permissions
       ansible.builtin.assert:
         that:
           - marker_file.stat.exists
           - marker_file.stat.isreg
           - marker_file.stat.mode == "0644"
-        fail_msg: "Role chưa tạo file marker đúng quyền."
+        fail_msg: "Role failed to create marker file with right permissions."
 
-    - name: Đọc nội dung file marker
+    - name: Read marker file content
       ansible.builtin.slurp:
         src: "{{ playbook_dir }}/.work/marker.txt"
       register: marker_raw
 
-    - name: So sánh nội dung theo hợp đồng của role
+    - name: Compare content against role contract
       ansible.builtin.assert:
         that:
           - (marker_raw.content | b64decode | trim) == "molecule-lab"
-        fail_msg: "Nội dung marker không đúng cấu hình mong muốn."
+        fail_msg: "Marker content does not match expected configuration."
 ```
 
-Các `assert` kiểm tra **kết quả trên hệ thống**. `stat` kiểm tra file thường và mode; `slurp` đọc nội dung (được biểu diễn base64 trong dữ liệu trả về), rồi `b64decode` giải mã để so sánh. Dùng `trim` trong bài demo vì chỉ cần xác nhận giá trị text, bỏ qua ký tự xuống dòng cuối file.
+These `assert` tasks check **real state on the system**. `stat` verifies regular file type and mode; `slurp` reads contents (returned base64-encoded), and `b64decode` decodes for comparison. `trim` ignores the trailing newline since the demo checks only the text value.
 
-Với tệp chứa secret thật, **không** dùng `debug` hoặc hiển thị `slurp` ra log; việc đọc bản rõ cũng cần hạn chế. Các bài test bí mật nên kiểm tra tính đúng bằng cách không lộ giá trị, với `no_log: true` khi phù hợp.
+For files holding real secrets, **never** `debug` or log `slurp` output; restrict reading plaintext too. Secret tests should verify correctness without leaking values, using `no_log: true` where needed.
 
-### 5.4. Viết `molecule/default/cleanup.yml`
+### 5.4. Writing `molecule/default/cleanup.yml`
 
 ```yaml
 ---
-- name: Xóa artifact riêng của scenario
+- name: Remove scenario-specific artifacts
   hosts: all
   connection: local
   gather_facts: false
   tasks:
-    - name: Xóa thư mục thử nghiệm
+    - name: Delete test directory
       ansible.builtin.file:
         path: "{{ playbook_dir }}/.work"
         state: absent
 ```
 
-`cleanup` chỉ xóa **thư mục do scenario tự tạo**, không xóa file hệ thống, VM hoặc dữ liệu người dùng khác. Ở đây đường dẫn cố định theo `playbook_dir`; không dùng một biến đường dẫn tùy ý thiếu kiểm chứng cho thao tác `state: absent`.
+`cleanup` deletes **only the directory created by the scenario**, never system files, VMs, or other user data. Here the path is anchored to `playbook_dir`; avoid passing unvalidated arbitrary path variables to `state: absent`.
 
-Trong test CI, vẫn cần xem lại quyền ghi của worker, file `.work` có thể bị các công cụ backup/indexing đọc, và hai phiên test chạy cùng scenario trên cùng thư mục sẽ đụng nhau. Mỗi job nên có workspace độc lập.
+In CI, still review worker write permissions, note that `.work` could be read by backup/indexing jobs, and avoid concurrent runs colliding on the same directory. Every CI job needs an isolated workspace.
 
-## 6. Chạy và diễn giải kết quả
+## 6. Running and Interpreting Results
 
-Chuyển tới thư mục gốc của role `roles/demo_marker` và chạy:
+Change into the role root `roles/demo_marker` and run:
 
 ```bash
-# Kiểm tra Molecule có nhận diện scenario
+# Confirm Molecule detects the scenario
 molecule list
 
-# Chạy đầy đủ test sequence
+# Run full test sequence
 molecule test -s default
 ```
 
-Nếu cần quan sát từng bước khi sửa bài:
+To inspect individual steps while iterating:
 
 ```bash
-# Kiểm tra cú pháp và thực thi converge
+# Check syntax and run converge
 molecule syntax -s default
 molecule converge -s default
 
-# Kiểm tra role chạy lại có idempotent không
+# Verify role re-runs idempotently
 molecule idempotence -s default
 
-# Kiểm tra trạng thái bằng verify.yml
+# Verify state with verify.yml
 molecule verify -s default
 
-# Thu dọn artifact bài thử
+# Clean up lab artifacts
 molecule cleanup -s default
 ```
 
-Các lệnh chạy từng bước phải theo thứ tự hợp lý: `verify` sẽ thất bại nếu `converge` chưa tạo file; `cleanup` xóa dữ liệu kiểm tra. Việc điều phối chi tiết và tên hành động được hỗ trợ cần đối chiếu với phiên bản Molecule đang cài.
+Individual commands must follow a sensible order: `verify` will fail if `converge` has not created the file; `cleanup` deletes test data. Exact orchestration and supported action names should be checked against your installed Molecule version.
 
-### Kết quả mong đợi
+### Expected Results
 
-| Bước | Quan sát dự kiến | Ý nghĩa |
-| --- | --- | --- |
-| `syntax` | Playbook đọc được, không báo lỗi cú pháp | Chưa chứng minh role đúng về nghiệp vụ. |
-| `converge` lần đầu | Task tạo thư mục/file có thể báo `changed` | Tạo trạng thái mong muốn trên môi trường thử. |
-| `idempotence` | Lần chạy kế tiếp không báo thay đổi ngoài dự kiến | Role ổn định với cùng dữ liệu đầu vào. |
-| `verify` | Các assert tồn tại, mode, nội dung đều đạt | Trạng thái thực tế đáp ứng hợp đồng đã viết. |
-| `cleanup` | `.work` được xóa | Không để lại artifact bài thử trong workspace. |
+| Step | Expected observation | Meaning |
+|---|---|---|
+| `syntax` | Playbook parses without syntax errors | Does not yet prove business correctness. |
+| First `converge` | Tasks creating dir/file may report `changed` | Establishes desired state on the test target. |
+| `idempotence` | Next run reports no unexpected changes | Role is stable given identical inputs. |
+| `verify` | Existence, mode, and content assertions pass | Actual state fulfills the written contract. |
+| `cleanup` | `.work` is removed | Leaves workspace free of test artifacts. |
 
-Molecule sử dụng kết quả `changed` của Ansible để đánh giá idempotence. Một task có `changed_when: false` cố định có thể khiến lần hai trông “xanh” mà thực tế vẫn đang thay đổi hệ thống. Vì vậy không được dùng `changed_when: false` như cách che một role không idempotent; hãy sửa điều kiện hoặc module gây thay đổi.
+Molecule relies on Ansible's `changed` flags to assess idempotency. Hardcoding `changed_when: false` can make pass 2 appear "green" while still mutating the system. Never use `changed_when: false` to hide a non-idempotent role; fix the condition or module causing the change.
 
-Ngược lại, có những tác vụ **chủ đích không idempotent**, như xoay secret theo lần chạy, tạo timestamp hoặc restart dịch vụ bắt buộc. Khi đó cần thiết kế lại hợp đồng kiểm thử, tách tác vụ ra scenario riêng hoặc xác định rõ lý do ngoại lệ; không xóa bỏ hoàn toàn bước kiểm thử idempotence mà không có giải thích.
+Conversely, some actions are **intentionally non-idempotent**, such as rotating secrets per run, writing timestamps, or mandatory service restarts. In those cases, redesign the test contract, isolate those tasks in a dedicated scenario, or document the exception clearly rather than deleting the idempotence check without explanation.
 
-### Nếu scenario không tìm thấy role
+### When the Scenario Cannot Find the Role
 
-Một lỗi thường gặp là Molecule chạy được nhưng Ansible báo không tìm thấy `demo_marker`. Hãy xác minh project được đặt trong bố cục role chuẩn và được chạy từ **thư mục gốc role**, đồng thời kiểm tra role search path, `ansible.cfg` và tên role thực tế. Với collection, sử dụng FQCN; tránh giải quyết bằng cách copy mã role vào playbook test.
+A common error is Molecule running while Ansible reports `demo_marker` cannot be found. Verify the project uses a standard role layout, run from the **role root**, and inspect role search paths, `ansible.cfg`, and exact role name. For collections, use FQCNs rather than copying role code into the test playbook.
 
-## 7. Tạo scenario cho role nằm trong collection
+## 7. Creating a Scenario for a Role Inside a Collection
 
-Khi sử dụng Ansible Galaxy collections, role có thể được tham chiếu bằng FQCN `namespace.collection.role`, ví dụ `acme.platform.demo_marker`. Collection có thể chứa nhiều role, plugin và module; một scenario phải nói rõ **thành phần nào đang được kiểm thử**.
+When using Ansible Galaxy collections, roles are referenced by FQCN `namespace.collection.role`, e.g., `acme.platform.demo_marker`. A collection can contain multiple roles, plugins, and modules; each scenario must make clear **which component is under test**.
 
-Ví dụ bố cục collection:
+Example collection layout:
 
 ```text
 ansible_collections/
@@ -356,26 +356,26 @@ ansible_collections/
                     └── cleanup.yml
 ```
 
-Một số phiên bản/cách tích hợp cũng tổ chức scenario dưới `roles/<role>/molecule/`. Vị trí Molecule tự tìm kiếm scenario trong **collection root** và hỗ trợ đường dẫn `extensions/molecule` cần kiểm tra theo phiên bản công cụ. Trong pipeline, hãy cố định cấu trúc đó và chạy Molecule đúng working directory; đừng dựa vào đường dẫn tình cờ được IDE tạo.
+Some versions/integrations also place scenarios under `roles/<role>/molecule/`. How Molecule discovers scenarios from a **collection root** and supports `extensions/molecule` depends on the tool version. In pipelines, standardize one layout and invoke Molecule from the right working directory instead of relying on an accidental IDE default.
 
-Đối với collection-level scenario, ví dụ `converge.yml`:
+For a collection-level scenario, example `converge.yml`:
 
 ```yaml
 ---
-- name: Converge role trong collection
+- name: Converge role inside collection
   hosts: all
   connection: local
   gather_facts: false
 
   pre_tasks:
-    - name: Chuẩn bị thư mục thử
+    - name: Prepare test directory
       ansible.builtin.file:
         path: "{{ playbook_dir }}/.work"
         state: directory
         mode: "0700"
 
   tasks:
-    - name: Chạy role theo FQCN
+    - name: Run role via FQCN
       ansible.builtin.include_role:
         name: acme.platform.demo_marker
       vars:
@@ -383,38 +383,38 @@ Một số phiên bản/cách tích hợp cũng tổ chức scenario dưới `ro
         demo_marker_message: molecule-lab
 ```
 
-Phần `molecule.yml`, `verify.yml` và `cleanup.yml` dùng tư tưởng tương tự role standalone. Sự khác biệt là **cách Ansible định vị role**: phải có collection `acme.platform` trong đường dẫn `ANSIBLE_COLLECTIONS_PATH` hoặc môi trường cài đặt phù hợp, đúng cấu trúc `ansible_collections/acme/platform`, và dùng FQCN.
+`molecule.yml`, `verify.yml`, and `cleanup.yml` follow the same principles as a standalone role. The difference lies in **how Ansible resolves the role**: `acme.platform` must be installed or mapped under `ANSIBLE_COLLECTIONS_PATH` matching `ansible_collections/acme/platform`, and invoked via FQCN.
 
-Trong CI có thể chạy Molecule ở working directory của collection theo cách phiên bản đang hỗ trợ, hoặc chạy scenario dưới chính role. Điều quan trọng là test phải nạp **mã của collection tại commit đang kiểm thử**, không vô tình lấy một phiên bản cũ cùng tên đã cài toàn cục trên controller.
+In CI, run Molecule from the collection working directory as supported by your version, or under the role itself. Crucially, tests must load the **collection code at the commit under test**, rather than accidentally picking up an older globally installed copy on the controller.
 
-### Chọn phạm vi scenario trong collection
+### Choosing Scenario Scope in a Collection
 
-| Đối tượng trong collection | Scenario nên tập trung vào | Ví dụ xác minh |
-| --- | --- | --- |
-| Role `web` | Đầu vào role và trạng thái hệ thống sau converge | Nginx chạy, config đúng, idempotent |
-| Role `database` | Package, file, service, permission và phụ thuộc | Service active, DB config đúng |
-| Role `firewall` | Rule và các luồng mạng được phép/chặn | Tài nguyên rule đúng, quản trị không bị chặn |
-| Module/plugin riêng | Dữ liệu vào/ra và tương tác API | Unit/integration test chuyên biệt ngoài Molecule khi phù hợp |
-| Nhiều role phối hợp | Tương tác giữa roles trên cùng môi trường | Dịch vụ A kết nối thành công tới B |
+| Target in collection | What the scenario should focus on | Verification examples |
+|---|---|---|
+| `web` role | Role inputs and system state after converge | Nginx running, config valid, idempotent |
+| `database` role | Packages, files, services, permissions, dependencies | Service active, DB config valid |
+| `firewall` role | Rules and allowed/blocked network flows | Rule resources match, management path preserved |
+| Custom module/plugin | Input/output schemas and API interaction | Dedicated unit/integration tests outside Molecule where suitable |
+| Multiple cooperating roles | Cross-role interaction in one environment | Service A successfully connects to Service B |
 
-Molecule rất hữu ích cho role và luồng cấu hình. **Không bắt buộc mọi plugin trong collection phải được kiểm thử bằng Molecule**: action/filter/lookup/module tự viết có thể cần unit test, integration test hoặc framework chuyên biệt hơn để kiểm tra các hàm và API của chúng.
+Molecule excels for roles and configuration flows. **Not every plugin in a collection must be tested with Molecule**: custom action/filter/lookup/module code often suits unit tests, integration tests, or dedicated frameworks to exercise functions and APIs.
 
-## 8. Từ scenario local sang Docker, VM và matrix hệ điều hành
+## 8. Moving from Local Scenarios to Docker, VMs, and OS Matrices
 
-Lab localhost kiểm tra cách dùng role và assertions, nhưng không chứng minh role cấu hình hệ điều hành thực trên Ubuntu, Debian, Rocky Linux hoặc Windows. Lựa chọn platform phải phù hợp với loại tài nguyên được quản lý.
+A localhost lab tests role usage and assertions, yet cannot prove a role works on real Ubuntu, Debian, Rocky Linux, or Windows hosts. Platform selection must match the managed resources.
 
-| Nhu cầu | Môi trường thử gợi ý | Giới hạn |
-| --- | --- | --- |
-| Biến, template đơn giản, tạo file không cần root | Local/delegated | Không tái hiện package manager, systemd hay OS khác |
-| Role chạy trên Linux user space và file system | Docker/Podman phù hợp | Container thường không có systemd hoặc hành vi kernel như VM |
-| Role quản lý systemd, reboot, kernel/network | VM (Vagrant/cloud/driver tương ứng) | Tốn tài nguyên và cần kiểm soát lifecycle/chi phí |
-| Role đa distro | Nhiều platform Ubuntu/Debian/Rocky/AlmaLinux | Mỗi OS/version cần image hoặc VM tương ứng đã kiểm chứng |
-| Role quản lý switch/router | Lab mô phỏng hoặc thiết bị test riêng | Không chạy module `ios_config` trong container Linux bất kỳ |
-| Role Windows | VM Windows + WinRM/PSRP phù hợp | Không thể kiểm chứng PowerShell/service Windows trong container Linux |
+| Need | Suggested test environment | Limitation |
+|---|---|---|
+| Variables, simple templates, unprivileged file ops | Local/delegated | Does not reproduce package managers, systemd, or other OSes |
+| Linux userspace and filesystem roles | Suitable Docker/Podman | Containers typically lack systemd or VM kernel semantics |
+| Roles managing systemd, reboots, kernel/network | VMs (Vagrant/cloud/appropriate driver) | Higher resource cost; requires lifecycle/cost controls |
+| Multi-distro roles | Multiple Ubuntu/Debian/Rocky/AlmaLinux platforms | Each OS/version needs a verified image or VM |
+| Switch/router roles | Simulated lab or dedicated test hardware | Cannot run `ios_config` inside an arbitrary Linux container |
+| Windows roles | Windows VM + WinRM/PSRP | Cannot verify PowerShell/Windows services inside Linux containers |
 
-### Ví dụ cấu hình platform với Docker
+### Example Platform Configuration with Docker
 
-Khi nhóm đã cài Molecule Docker driver tương thích và engine Docker, `molecule.yml` có thể có cấu trúc:
+Once your team has installed a compatible Molecule Docker driver and Docker engine, `molecule.yml` may look like:
 
 ```yaml
 ---
@@ -433,43 +433,43 @@ verifier:
   name: ansible
 ```
 
-Đây là **ví dụ minh họa cấu hình driver**, không thể chạy nếu chỉ cài Molecule lõi. Tùy phiên bản, driver Docker có thể nằm trong gói plugin riêng (ví dụ `molecule-plugins[docker]`) và cần connection plugin/collection Docker tương thích. Muốn kiểm thử role `demo_marker` trên container, cần đổi `converge.yml`/`verify.yml` bỏ `connection: local` và chọn đường dẫn bên trong instance; nếu để `connection: local`, role có thể vẫn thao tác trên controller và kiểm thử sai đối tượng.
+This is an **illustrative driver config** and will not run with core Molecule alone. Depending on version, the Docker driver may reside in a separate plugin package (e.g., `molecule-plugins[docker]`) and require compatible Docker connection plugins/collections. To test `demo_marker` inside the container, remove `connection: local` from `converge.yml`/`verify.yml` and target paths inside the instance; leaving `connection: local` causes the role to act on the controller instead of the test target.
 
-Image `python:3.12-slim` phù hợp để minh họa thao tác file, nhưng **không phải môi trường thích hợp để kiểm tra systemd**. Role dùng `ansible.builtin.systemd_service` hoặc `service` cần môi trường thực sự có init/service manager, hoặc fixture được thiết kế để kiểm thử đúng hành vi cần xác nhận.
+`python:3.12-slim` works for demonstrating file operations, yet **is not suitable for testing systemd**. Roles using `ansible.builtin.systemd_service` or `service` require an environment with a real init/service manager or fixtures specifically built for those checks.
 
-### Một role đa OS nên có scenario như thế nào?
+### How Should a Multi-OS Role Structure Scenarios?
 
-Ví dụ role `time_sync` tuyên bố hỗ trợ Ubuntu 22.04/24.04, Debian 12 và Rocky Linux 9. Thay vì giả định một container Ubuntu đủ chứng minh khả năng hỗ trợ, nhóm có thể tạo:
+Suppose role `time_sync` claims support for Ubuntu 22.04/24.04, Debian 12, and Rocky Linux 9. Rather than assuming one Ubuntu container proves support everywhere, create:
 
-- `molecule/ubuntu/`: xác minh package, config path, service name theo Ubuntu.
-- `molecule/debian/`: kiểm tra đường dẫn, quyền và hành vi trên Debian.
-- `molecule/rocky/`: kiểm tra tên dịch vụ và package trên Rocky Linux.
-- `molecule/unsupported/`: xác minh role từ chối OS ngoài ma trận trước khi thay đổi.
+- `molecule/ubuntu/`: checks Ubuntu packages, config paths, and service names.
+- `molecule/debian/`: checks Debian paths, permissions, and behavior.
+- `molecule/rocky/`: checks Rocky Linux service names and packages.
+- `molecule/unsupported/`: verifies the role rejects out-of-matrix OSes before making changes.
 
-Nếu nhiều scenario có logic verify chung, có thể tái sử dụng qua tệp playbook hoặc role test-helper rõ ràng, nhưng nên giữ tiêu chí đầu ra riêng cho từng nền tảng. Dùng cùng role và biến đầu vào, kiểm tra khác biệt hệ điều hành mà role **tuyên bố hỗ trợ**.
+Where scenarios share verification logic, you can reuse explicit helper playbooks or test roles while keeping per-platform outcome criteria distinct. Using the same role and input variables, test across every OS difference the role **claims to support**.
 
-## 9. Thiết kế `verify.yml` theo hợp đồng, không theo chi tiết triển khai
+## 9. Designing `verify.yml` Around the Contract, Not Implementation Details
 
-Test tốt cần chứng minh **hành vi quan sát được**. Với role Nginx, các tiêu chí có thể gồm:
+Good tests verify **observable behavior**. For an Nginx role, criteria might include:
 
 ```yaml
 ---
-- name: Verify Nginx trên instance Linux test
+- name: Verify Nginx on Linux test instance
   hosts: all
   gather_facts: false
   tasks:
-    - name: Kiểm tra tệp cấu hình đã được tạo
+    - name: Check configuration file was created
       ansible.builtin.stat:
         path: /etc/nginx/nginx.conf
       register: nginx_conf
 
-    - name: Yêu cầu tệp tồn tại
+    - name: Require configuration file to exist
       ansible.builtin.assert:
         that:
           - nginx_conf.stat.exists
           - nginx_conf.stat.isreg
 
-    - name: Kiểm tra dịch vụ đáp ứng HTTP cục bộ
+    - name: Check service responds to local HTTP
       ansible.builtin.uri:
         url: http://127.0.0.1/
         status_code: 200
@@ -480,72 +480,72 @@ Test tốt cần chứng minh **hành vi quan sát được**. Với role Nginx,
       until: web_result.status is defined and web_result.status == 200
 ```
 
-Đoạn này giả định instance đã chạy Nginx và có HTTP listener trên cổng 80. Nếu role quản lý reverse proxy cổng 8080, HTTPS hoặc web root khác, hãy chỉnh hậu điều kiện theo **giao diện công khai của role**. Đừng kiểm tra cứng một private variable nội bộ không ảnh hưởng hành vi người dùng nếu đó không phải một phần hợp đồng được công bố.
+This assumes the instance runs Nginx listening on port 80. If the role manages a reverse proxy on port 8080, HTTPS, or a different web root, align postconditions with the **role's public interface**. Avoid asserting against internal private variables that do not affect external behavior unless part of a documented contract.
 
-### Những điều nên và không nên assert
+### What to Assert and What Not to Rely On
 
-| Nên xác minh | Vì sao | Không nên chỉ dựa vào |
-| --- | --- | --- |
-| Tệp tồn tại, nội dung/permission đúng | Phản ánh trạng thái cần đạt | Task `copy` đã trả exit code 0 |
-| Dịch vụ phản hồi hoặc có health signal hợp lệ | Kiểm tra tác động thực | `systemctl start` đã được gọi |
-| Chạy lại không phát sinh thay đổi | Đo idempotency | Gắn `changed_when: false` lên mọi task |
-| Điều kiện sai bị từ chối sớm | Bảo vệ người vận hành | Cú pháp YAML hợp lệ |
-| Quy trình rollback hoặc failure path khi cần | Kiểm chứng hậu quả khi lỗi | Chỉ test đường đi thành công |
-| Output không phát tán secret | Giảm nguy cơ trong CI | Chỉ mã hóa biến nguồn bằng Vault |
+| Should verify | Why | Do not rely solely on |
+|---|---|---|
+| Files exist with right content/permissions | Reflects actual desired state | `copy` task exiting 0 |
+| Service responds or emits valid health signal | Verifies real runtime impact | `systemctl start` having been invoked |
+| Re-running produces no redundant changes | Measures idempotency | Blanket `changed_when: false` |
+| Invalid preconditions are rejected early | Protects operators | Valid YAML syntax |
+| Rollback or failure paths where critical | Verifies error consequences | Testing only the happy path |
+| Output leaks no secrets | Reduces CI exposure | Encrypting source vars with Vault alone |
 
-Khi cần kiểm thử nhánh lỗi, nên có scenario riêng hoặc một bước `side_effect` được kiểm soát. Ví dụ tắt một dependency giả để kiểm tra role thông báo lỗi rõ ràng. Đừng gây lỗi lên máy dùng chung hoặc hệ thống production để kiểm tra `rescue`.
+To test failure paths, use a dedicated scenario or controlled `side_effect` step—for example, stopping a mock dependency to verify the role reports a clear failure. Never inject failures against shared machines or production to test `rescue`.
 
-## 10. Xử lý test idempotence và sự khác biệt môi trường
+## 10. Handling Idempotence Tests and Environment Differences
 
-Molecule idempotence thường chạy lại converge và kiểm tra có task nào báo thay đổi không. Nếu bị lỗi ở lần hai, hãy đọc log từng task và xác định **thay đổi nào là không mong muốn**.
+Molecule idempotence typically re-runs converge and checks whether any task reports changes. If pass 2 fails, inspect per-task logs and pinpoint **which change is unwanted**.
 
-### Ví dụ không idempotent
+### Non-Idempotent Example
 
 ```yaml
-- name: Thêm dòng cấu hình vào file mỗi lần chạy
+- name: Append configuration line on every run
   ansible.builtin.shell: |
     echo "managed=true" >> /tmp/app.conf
 ```
 
-Task trên append thêm dòng mỗi lần chạy. Kể cả khi script luôn thành công, file bị lặp và không có `creates`/điều kiện trạng thái. Mẫu phù hợp hơn:
+This appends a line on every run. Even though the script always succeeds, it duplicates lines and lacks `creates` or state checks. A better pattern:
 
 ```yaml
-- name: Bảo đảm file có nội dung đã biết
+- name: Ensure file has known content
   ansible.builtin.copy:
     dest: /tmp/app.conf
     content: "managed=true\n"
     mode: "0644"
 ```
 
-Hoặc dùng `lineinfile`, `template` hay module chuyên biệt nếu cần giữ những phần khác của file. Đừng đổi `changed_when` để báo `false` khi task vẫn đang chỉnh sửa hệ thống; cần sửa **hành vi** thay vì sửa báo cáo.
+Or use `lineinfile`, `template`, or a dedicated module when preserving other sections of a file. Never set `changed_when: false` while a task still modifies the system; fix the **behavior** rather than the reporting.
 
-### Những nguyên nhân idempotence fail thường gặp
+### Common Causes of Idempotence Failures
 
-1. **Timestamp hoặc dữ liệu ngẫu nhiên** được render lại vào template mỗi lần.
-2. **Lệnh `shell`/`command`** ghi file hoặc restart mà thiếu điều kiện.
-3. **Handler được notify mỗi lần** do task cha luôn `changed`.
-4. **Giá trị mặc định không ổn định**, ví dụ lấy phiên bản `latest` rồi repository thay đổi giữa hai lần.
-5. **Sự khác biệt OS hoặc filesystem** khiến mode/owner hoặc đường dẫn bị chuẩn hóa khác.
-6. **Dữ liệu môi trường bị thay đổi từ bên ngoài** giữa các bước test, ví dụ service tự viết lại config.
+1. **Timestamps or random values** re-rendered into templates on each run.
+2. **`shell`/`command` tasks** writing files or restarting without guards.
+3. **Handlers notified every run** because the parent task always reports `changed`.
+4. **Unstable defaults**, such as installing `latest` when a repo updates between runs.
+5. **OS or filesystem differences** normalizing modes, owners, or paths unexpectedly.
+6. **External environment mutations** between steps, such as a service rewriting its own config.
 
-Không phải mọi task thay đổi theo thời gian đều là lỗi. Chẳng hạn role có nhiệm vụ bắt buộc refresh token mỗi lần thực thi là một loại hợp đồng khác. Hãy tách phần đó khỏi scenario idempotency của cấu hình ổn định và định nghĩa rõ tiêu chí riêng cho nó.
+Not every time-varying task is a bug. For instance, a role explicitly tasked with refreshing a token per execution follows a different contract. Separate it from static-config idempotency scenarios and define its own explicit acceptance criteria.
 
-## 11. Tổ chức Molecule trong CI/CD
+## 11. Integrating Molecule into CI/CD
 
-Khi role hoặc collection được đưa vào Git, Molecule phù hợp làm một trong các quality gates trước khi merge hoặc phát hành.
+When roles or collections live in Git, Molecule serves as a strong quality gate prior to merge or release.
 
 ```mermaid
 flowchart TD
     A["Commit / Pull request"] --> B["YAML syntax + ansible-lint"]
-    B --> C["Molecule scenario local hoặc container"]
+    B --> C["Molecule local or container scenario"]
     C --> D["Converge + idempotence + verify"]
-    D --> E{"Các scenario bắt buộc đều đạt?"}
-    E -->|Không| F["Báo fail, sửa role"]
-    E -->|Có| G["Review / merge"]
-    G --> H["Kiểm thử VM, staging và rollout theo quy trình"]
+    D --> E{"All required scenarios pass?"}
+    E -->|No| F["Report failure, fix role"]
+    E -->|Yes| G["Review / merge"]
+    G --> H["VM tests, staging, and controlled rollout"]
 ```
 
-Ví dụ các bước khái niệm trong job CI Linux:
+Conceptual steps in a Linux CI job:
 
 ```bash
 python3 -m venv .venv
@@ -555,84 +555,84 @@ ansible-lint
 molecule test -s default
 ```
 
-`requirements-test.txt` là file dependency **do dự án quản lý** với versions `ansible-core`, Molecule, drivers, `ansible-lint` và thư viện cần thiết. Bài học không tạo file này; để chạy ví dụ CI thật, bạn cần lập danh sách dependency và pin phiên bản tương thích. Nếu collection/role có collection dependencies, cài chúng trước khi chạy scenario.
+`requirements-test.txt` is a **project-managed** dependency file pinning `ansible-core`, Molecule, drivers, `ansible-lint`, and required libraries. This lesson does not create it; to run a real CI job, assemble the dependency list and pin compatible versions. If the role/collection has collection dependencies, install them before running scenarios.
 
-### Chiến lược test theo tốc độ và rủi ro
+### Testing Strategy by Speed and Risk
 
-| Tầng kiểm thử | Chạy khi nào | Nội dung |
-| --- | --- | --- |
-| `yamllint`, `ansible-lint`, syntax | Mỗi commit/PR | Cấu trúc và những lỗi phổ biến |
-| Molecule local | Mỗi PR | Biến, template, file, idempotence cơ bản |
-| Molecule Docker | Mỗi PR hoặc nhánh tích hợp | Hành vi Linux user space tương thích |
-| Molecule VM matrix | Trước release hoặc trên các PR ảnh hưởng OS | systemd, package manager, OS thực |
-| Staging integration | Trước triển khai production | Quan hệ đa role/đa node, quyền, bí mật, mạng |
-| Canary production | Theo quy trình phát hành được duyệt | Trạng thái thực và quan sát tác động trên hệ thống thật |
+| Test layer | When to run | Scope |
+|---|---|---|
+| `yamllint`, `ansible-lint`, syntax | Every commit/PR | Structure and common authoring issues |
+| Molecule local | Every PR | Variables, templates, files, basic idempotency |
+| Molecule Docker | Every PR or integration branch | Compatible Linux userspace behavior |
+| Molecule VM matrix | Pre-release or OS-touching PRs | systemd, package managers, real OS behavior |
+| Staging integration | Pre-production rollout | Multi-role/multi-node interactions, permissions, secrets, networking |
+| Canary production | Per approved release workflow | Live state and impact observation on real systems |
 
-Với role đang phát triển, một scenario local tốt hơn không có test. Tuy nhiên, không nên suy diễn kết quả test local sang tuyên bố “hỗ trợ Ubuntu, Debian, Rocky và Windows”. Mỗi nền tảng phải có bằng chứng phù hợp.
+For a role under development, a local scenario beats having no tests. However, never extrapolate local test passes into claims of "supports Ubuntu, Debian, Rocky, and Windows". Every target platform requires matching evidence.
 
-### Cách bảo vệ môi trường thử
+### Protecting the Test Environment
 
-- **Không trỏ scenario vào inventory production** hoặc một host đang được dùng chung chỉ vì dễ kết nối.
-- Dùng credentials chỉ có quyền trên tài nguyên test; tách bí mật dev/staging/prod.
-- Nếu dùng Docker/cloud, chỉ cấp quyền tạo/hủy tài nguyên test cần thiết, giới hạn chi phí và có chính sách cleanup.
-- Không in biến đã giải mã, Ansible Vault password hoặc private key vào log CI. Khi test role có secret, dùng dữ liệu giả và `no_log: true` đúng chỗ.
-- Không để `destroy.yml` xóa host/cloud resource ngoài bộ được scenario tạo và ghi nhận.
-- Mỗi pipeline dùng workspace/instance name riêng để các lần test đồng thời không làm ảnh hưởng nhau.
+- **Never point scenarios at production inventories** or shared hosts merely for convenience.
+- Use credentials scoped strictly to test resources; separate dev/staging/prod secrets.
+- When using Docker/cloud, grant least-privilege test resource creation/deletion rights, cap costs, and enforce cleanup policies.
+- Never print decrypted variables, Ansible Vault passwords, or private keys into CI logs. Test secret-handling roles with dummy values and `no_log: true` where appropriate.
+- Never let `destroy.yml` delete hosts or cloud resources outside those created and tagged by the scenario.
+- Give each pipeline run a unique workspace/instance name so concurrent jobs never collide.
 
-## 12. Debug các lỗi thường gặp
+## 12. Debugging Common Failures
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
-| --- | --- | --- |
-| `molecule: command not found` | Chưa cài vào virtual environment hoặc shell dùng sai Python | Kích hoạt venv, kiểm tra `molecule --version`. |
-| Không nhận thấy scenario | Sai working directory hoặc cấu trúc `molecule/<name>` | Kiểm tra gốc role/collection, `molecule list`. |
-| Driver không được nhận diện | Chưa cài plugin driver hoặc phiên bản không tương thích | Kiểm tra gói Molecule/plugin và tài liệu phiên bản đang dùng. |
-| Không tìm thấy role | Tên sai, `ANSIBLE_ROLES_PATH` thiếu hoặc collection không được nhận diện | Kiểm tra search path, FQCN và working directory. |
-| Converge chạy trên controller thay vì container | Còn `connection: local` trong playbook dùng Docker driver | Xác định đúng `hosts`, connection và platform instance. |
-| Converge thành công, verify fail | Hậu điều kiện khác kết quả thực tế | Kiểm tra file/service/API và giá trị mong đợi. |
-| Idempotence fail | Task thay đổi mỗi lần chạy | Xem task `changed`, tránh timestamp/append/restart vô điều kiện. |
-| `--check` pass nhưng chạy thật fail | Check mode không mô phỏng đầy đủ cài package hoặc service | Kiểm thử converge thực trên môi trường cô lập. |
-| Test service systemd fail trong container | Image không có systemd/privileges phù hợp | Dùng VM/systemd-enabled environment đã kiểm chứng. |
-| Verify không thấy file | Cleanup chạy sớm hoặc file nằm trên host khác | Kiểm tra thứ tự test và đích kết nối. |
-| CI test đụng nhau | Cùng instance name, thư mục local hoặc tài nguyên cloud | Tạo workspace/namespace test riêng cho mỗi job. |
-| Lệnh destroy gây lỗi hoặc có nguy cơ xóa nhầm | Driver/`destroy.yml` không giới hạn owner | Chỉ hủy resource do scenario tạo; kiểm tra identifier trước khi chạy. |
+| Symptom | Possible cause | Where to check |
+|---|---|---|
+| `molecule: command not found` | Not installed in virtualenv or shell points to wrong Python | Activate venv and run `molecule --version`. |
+| Scenario not detected | Wrong working directory or `molecule/<name>` path | Check role/collection root and `molecule list`. |
+| Driver not recognized | Missing driver plugin or incompatible version | Check Molecule/plugin packages and version docs. |
+| Role not found | Wrong name, missing `ANSIBLE_ROLES_PATH`, or unrecognized collection | Check search paths, FQCN, and working directory. |
+| Converge runs on controller instead of container | `connection: local` left in playbook with Docker driver | Verify `hosts`, connection settings, and platform instance. |
+| Converge passes, verify fails | Postconditions differ from actual state | Inspect files/services/APIs and expected values. |
+| Idempotence fails | Task mutates every run | Identify `changed` task; eliminate timestamps, appends, unconditional restarts. |
+| `--check` passes yet real run fails | Check mode does not fully simulate packages or services | Test real converge in an isolated environment. |
+| systemd service test fails in container | Image lacks systemd or required privileges | Use a VM or verified systemd-enabled test environment. |
+| Verify cannot find file | Cleanup ran early or file lives on a different host | Check test sequence and connection target. |
+| CI tests collide | Shared instance names, local dirs, or cloud resources | Isolate workspaces/namespaces per job. |
+| Destroy fails or risks deleting wrong resources | Driver/`destroy.yml` lacks ownership scoping | Destroy only scenario-created resources; validate identifiers first. |
 
-## 13. Bài tập củng cố
+## 13. Reinforcement Exercises
 
-**Bài tập 1 — Phân biệt các bước.** Role tạo file thành công ở lần đầu nhưng lần hai luôn báo `changed`. `verify` vẫn đạt. Scenario có thể phát hiện điều gì?
+**Exercise 1 — Distinguishing phases.** A role creates a file on pass 1 yet reports `changed` on every pass 2. `verify` still passes. What did the scenario uncover?
 
-> **Đáp án gợi ý:** Convergence/verification đạt, nhưng idempotence thất bại. Cần tìm task gây thay đổi không cần thiết, sửa bằng module khai báo trạng thái hoặc điều kiện phù hợp.
+> **Suggested answer:** Convergence and verification passed, while idempotency failed. Locate the task causing redundant changes and fix it with a state-declarative module or proper guards.
 
-**Bài tập 2 — Chọn môi trường.** Role cài `chrony` và chạy `systemd_service` trên Ubuntu/Rocky. Một scenario dùng `python:3.12-slim` báo lỗi systemd. Có thể kết luận role sai?
+**Exercise 2 — Choosing the environment.** A role installs `chrony` and runs `systemd_service` on Ubuntu/Rocky. A scenario using `python:3.12-slim` fails on systemd. Can you conclude the role is broken?
 
-> **Đáp án gợi ý:** Chưa. Container không có systemd có thể không đáp ứng hợp đồng môi trường của role. Cần thử trên VM hoặc image/runner có systemd thật và phiên bản OS được hỗ trợ.
+> **Suggested answer:** Not yet. A minimal container without systemd fails the role's environment contract. Test on a VM or systemd-enabled runner matching the supported OSes.
 
-**Bài tập 3 — Role trong collection.** Collection `acme.platform` có role `web`. Trong `converge.yml`, bạn nên dùng tên nào?
+**Exercise 3 — Role in a collection.** Collection `acme.platform` contains role `web`. Which role name should `converge.yml` use?
 
-> **Đáp án gợi ý:** `acme.platform.web`, đồng thời bảo đảm collection ở đúng `ANSIBLE_COLLECTIONS_PATH` và test dùng mã của phiên bản đang phát triển.
+> **Suggested answer:** `acme.platform.web`, while ensuring the collection sits on `ANSIBLE_COLLECTIONS_PATH` and tests load the commit under development.
 
-**Bài tập 4 — Kiểm thử dữ liệu nhạy cảm.** Role render password đã được mã hóa bằng Vault vào file trên instance. Có nên `debug` biến password trong `verify.yml` để so sánh không?
+**Exercise 4 — Testing sensitive data.** A role renders a Vault-encrypted password into a file on the instance. Should `verify.yml` `debug` the password variable to compare it?
 
-> **Đáp án gợi ý:** Không. Dùng giá trị giả và phép xác minh không lộ secret, đồng thời bảo vệ file đích, log/artifact và dùng `no_log` khi cần. Vault chỉ bảo vệ bản lưu mã hóa, không che tự động output runtime.
+> **Suggested answer:** No. Use dummy values and non-leaking verification checks, secure target file permissions and logs/artifacts, and apply `no_log` where needed. Vault protects secrets at rest, not automatically in runtime outputs.
 
-**Bài tập 5 — Tiêu chí đầu ra.** `converge` role Nginx trả exit code 0. Vì sao vẫn cần `verify`?
+**Exercise 5 — Exit criteria.** `converge` for an Nginx role exits with code 0. Why is `verify` still needed?
 
-> **Đáp án gợi ý:** Vì thành công của task chưa chứng minh endpoint trả đúng HTTP, config hoạt động hoặc service thực sự sẵn sàng. `verify` kiểm tra trạng thái quan sát được.
+> **Suggested answer:** Task success alone does not prove the endpoint serves expected HTTP responses, configuration is valid, or the service is truly ready. `verify` inspects observable state.
 
-**Bài tập 6 — An toàn cleanup.** Một scenario delegated có `cleanup.yml` xóa đường dẫn lấy từ biến `test_dir`. Biến đó không được validate. Rủi ro là gì?
+**Exercise 6 — Cleanup safety.** A delegated scenario's `cleanup.yml` deletes a path from variable `test_dir` without validation. What is the risk?
 
-> **Đáp án gợi ý:** Nếu biến bị ghi đè thành thư mục ngoài phạm vi test, cleanup có thể xóa dữ liệu không mong muốn. Cần dùng đường dẫn fixture cố định, tạo workspace riêng và kiểm soát tên resource do scenario sở hữu.
+> **Suggested answer:** If overridden to a path outside test scope, cleanup could delete unintended data. Use fixed fixture paths, isolated workspaces, and strict ownership tags on scenario resources.
 
-**Bài tập 7 — Kiểm thử OS không hỗ trợ.** Role chỉ công bố hỗ trợ Ubuntu 24.04 và Debian 12. Cần thử những gì ngoài hai ca thành công?
+**Exercise 7 — Testing unsupported OSes.** A role documents support only for Ubuntu 24.04 and Debian 12. What should you test besides the two passing cases?
 
-> **Đáp án gợi ý:** Tình huống distro/version ngoài ma trận phải **fail sớm, rõ lý do và không làm thay đổi cấu hình**. Kiểm tra cả giả định quyền, systemd, repo package và các biến đầu vào.
+> **Suggested answer:** Distros/versions outside the matrix should **fail fast with a clear reason and make zero configuration changes**. Also verify assumptions around privileges, systemd, package repos, and inputs.
 
-## 14. Ghi nhớ khi tạo Molecule scenario
+## 14. Key Takeaways for Creating Molecule Scenarios
 
-1. **Scenario là hợp đồng kiểm thử:** xác định môi trường, cách áp dụng role và hậu điều kiện phải đúng.
-2. **Kiểm tra ba chiều:** role chạy thành công, chạy lại ổn định và trạng thái thực đáp ứng yêu cầu.
-3. **Bắt đầu bằng môi trường cô lập nhỏ:** local dành cho kiểm thử file/template đơn giản; Docker/VM được chọn theo dịch vụ, OS và quyền cần thiết.
-4. **Với collection, nạp đúng mã bằng FQCN:** tránh vô tình kiểm tra phiên bản cài toàn cục.
-5. **Không dùng test để che lỗi thực thi:** idempotence cần sửa hành vi của task, verify cần đo kết quả, check mode không thay thế chạy thử.
-6. **Đưa Molecule vào CI cùng lint/syntax và quản lý an toàn lifecycle:** đặc biệt khi scenario tạo VM/container, dùng secret hoặc có destroy step.
+1. **A scenario is a test contract:** it defines the environment, how the role runs, and postconditions that must hold.
+2. **Verify three dimensions:** the role runs cleanly, re-runs stably, and yields the required real state.
+3. **Start small and isolated:** use local for simple file/template checks; choose Docker/VMs based on services, OSes, and required privileges.
+4. **Load collection code by FQCN:** avoid accidentally testing a stale globally installed version.
+5. **Never use tests to mask runtime bugs:** fix task behavior for idempotency, verify real state, and never substitute check mode for real execution.
+6. **Integrate Molecule into CI with lint/syntax and safe lifecycle management:** especially when scenarios provision VMs/containers, handle secrets, or run destroy steps.
 
-Tài liệu đọc thêm: [Molecule documentation](https://ansible.readthedocs.io/projects/molecule/), [Molecule configuration](https://ansible.readthedocs.io/projects/molecule/configuration/), [Molecule getting started](https://ansible.readthedocs.io/projects/molecule/getting-started/), [Ansible — Testing strategies](https://docs.ansible.com/ansible/latest/reference_appendices/test_strategies.html), [Ansible Lint](https://ansible.readthedocs.io/projects/lint/).
+Further reading: [Molecule documentation](https://ansible.readthedocs.io/projects/molecule/), [Molecule configuration](https://ansible.readthedocs.io/projects/molecule/configuration/), [Molecule getting started](https://ansible.readthedocs.io/projects/molecule/getting-started/), [Ansible — Testing strategies](https://docs.ansible.com/ansible/latest/reference_appendices/test_strategies.html), [Ansible Lint](https://ansible.readthedocs.io/projects/lint/).

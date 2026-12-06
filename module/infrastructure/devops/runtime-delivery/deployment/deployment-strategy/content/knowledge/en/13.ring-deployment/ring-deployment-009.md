@@ -1,177 +1,177 @@
-# So sánh triển khai theo vòng với Canary theo tỷ lệ lưu lượng
+# Comparing Ring Deployment with Traffic-Percentage Canary
 
-## 1. Hai cách mở rộng phạm vi phát hành
+## 1. Two Approaches to Expanding Release Scope
 
-Trong module **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY**, bạn học cách so sánh Recreate, Rolling Update, Blue-Green và Canary theo downtime, tài nguyên và mức rủi ro; thực hành chuyển traffic, kiểm tra sức khỏe, quan sát bản phát hành, bảo đảm tương thích dữ liệu và rollback trên Kubernetes hoặc cloud. Ring deployment và Canary đều là cách phát hành dần, nhưng chúng tổ chức mức tiếp xúc với phiên bản mới theo hai góc nhìn khác nhau.
+In the **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY** module, you learn to compare Recreate, Rolling Update, Blue-Green, and Canary by downtime, resources, and risk level; practice traffic shifting, health checks, release observation, data compatibility assurance, and rollback on Kubernetes or the cloud. Ring deployment and Canary are both progressive delivery approaches, yet they organize exposure to a new version from two distinct perspectives.
 
-- **Ring deployment (triển khai theo vòng)** chia người dùng, tenant, thiết bị, khu vực hoặc cụm môi trường thành các nhóm có phạm vi và mức rủi ro tăng dần. Nhóm nhỏ hơn được cập nhật trước; khi có đủ bằng chứng, nhóm tiếp theo mới được cập nhật.
-- **Canary theo tỷ lệ lưu lượng** định tuyến một tỷ lệ request hoặc traffic đến phiên bản mới, ví dụ 1%, 5%, 10% rồi tăng dần. Phần traffic còn lại tiếp tục đến phiên bản ổn định.
+- **Ring deployment** partitions users, tenants, devices, regions, or environment clusters into groups of increasing scope and risk. Smaller groups update first; only with sufficient evidence does the next group update.
+- **Traffic-percentage Canary** routes a percentage of requests or traffic to the new version—such as 1%, 5%, 10%—and gradually increases it. The remaining traffic continues going to the stable version.
 
-Ring thường trả lời câu hỏi: **nhóm nào được cập nhật trước và nhóm nào sẽ được cập nhật tiếp theo?** Canary theo tỷ lệ trả lời: **bao nhiêu traffic được phép đi tới phiên bản mới ở thời điểm này?** Hai cách có thể kết hợp, nhưng không nên nhầm nhóm người dùng với phần trăm request.
+Rings generally answer: **which group updates first and which updates next?** Traffic-percentage Canary answers: **how much traffic is allowed to reach the new version right now?** Both can be combined, but user groups must not be confused with request percentages.
 
-Sau bài học, bạn có thể phân biệt cohort/ring với weighted traffic, lựa chọn cách rollout theo cấu trúc người dùng và kiến trúc hệ thống, thiết kế điều kiện promote giữa các vòng, kiểm soát routing trên Kubernetes hoặc cloud, theo dõi tác động và rollback đúng phạm vi.
+After this lesson, you will be able to distinguish cohorts/rings from weighted traffic, choose rollout methods matching user structure and system architecture, design inter-ring promotion criteria, control routing on Kubernetes or the cloud, monitor impact, and roll back within the right scope.
 
-## 2. Ring deployment hoạt động như thế nào?
+## 2. How Does Ring Deployment Work?
 
-Một ring là một nhóm đã được xác định trước. Các ring được sắp xếp theo thứ tự từ phạm vi nhỏ, dễ kiểm soát đến phạm vi lớn hơn. Mỗi ring nhận phiên bản mới sau khi ring trước đáp ứng điều kiện sức khỏe và kiểm tra nghiệp vụ.
+A ring is a predefined group. Rings are ordered from small, easily controlled scopes to broader scopes. Each ring receives the new version after the prior ring satisfies health and business verification criteria.
 
-Ví dụ một dịch vụ B2B có thể chia nhóm như sau:
+For example, a B2B service might partition groups as follows:
 
-| Vòng | Nhóm nhận bản mới | Mục tiêu |
+| Ring | Recipient Group | Purpose |
 | --- | --- | --- |
-| Ring 0 | Nhân viên nội bộ và tài khoản thử nghiệm | Kiểm tra luồng chính trong điều kiện thật nhưng có hỗ trợ trực tiếp |
-| Ring 1 | Một số tenant đối tác đã đăng ký tham gia | Kiểm tra dữ liệu và hành vi của khách hàng có mức rủi ro thấp |
-| Ring 2 | Một nhóm tenant đại diện theo ngành/khu vực | Kiểm tra tính đa dạng về cấu hình, tải và tích hợp |
-| Ring 3 | Phần lớn tenant còn lại | Mở rộng sau khi có đủ bằng chứng ở các nhóm trước |
-| Ring 4 | Toàn bộ phạm vi còn lại | Hoàn tất phát hành và theo dõi ổn định |
+| Ring 0 | Internal staff and test accounts | Verify core flows in real conditions with direct support |
+| Ring 1 | Selected opt-in partner tenants | Validate data and customer behavior at low risk |
+| Ring 2 | Representative tenant group by industry/region | Test diversity across configurations, load, and integrations |
+| Ring 3 | Majority of remaining tenants | Expand after sufficient evidence from prior groups |
+| Ring 4 | All remaining scope | Complete release and monitor stability |
 
-Các vòng không nhất thiết có kích thước bằng nhau. Ring 0 có thể chỉ có vài tài khoản, Ring 1 có thể gồm một số tenant, còn ring cuối bao phủ phần lớn người dùng. Mỗi ring có thể được giữ lại, mở rộng, tạm dừng hoặc rollback theo một quyết định riêng.
+Rings do not need equal sizes. Ring 0 might hold just a few accounts, Ring 1 a handful of tenants, while the final ring covers most users. Each ring can be held, expanded, paused, or rolled back by a separate decision.
 
-Điểm cốt lõi của ring là **thành viên được xác định theo cohort hoặc ranh giới vận hành**, ví dụ danh sách tenant, vùng địa lý, nhóm thiết bị, cluster hoặc nhóm nhân viên. Khi một tenant đã vào ring 1, các request của tenant đó thường tiếp tục được xử lý bởi phiên bản đã được chỉ định, nhằm giữ trải nghiệm nhất quán.
+The core idea of rings is that **membership is defined by cohort or operational boundary**, such as a tenant allowlist, geographic region, device group, cluster, or staff group. Once a tenant enters Ring 1, its requests typically continue hitting the assigned version to preserve a consistent experience.
 
-## 3. Canary theo tỷ lệ lưu lượng hoạt động như thế nào?
+## 3. How Does Traffic-Percentage Canary Work?
 
-Canary theo tỷ lệ dùng bộ định tuyến để phân chia traffic giữa phiên bản cũ và phiên bản mới. Ví dụ:
+Percentage Canary uses a router to split traffic between the old version and the new version. For example:
 
-| Giai đoạn | v1 ổn định | v2 Canary |
+| Stage | Stable v1 | Canary v2 |
 | --- | ---: | ---: |
-| Bắt đầu | 99% | 1% |
-| Mở rộng 1 | 95% | 5% |
-| Mở rộng 2 | 90% | 10% |
-| Mở rộng 3 | 75% | 25% |
-| Mở rộng 4 | 50% | 50% |
-| Hoàn tất | 0% | 100% |
+| Start | 99% | 1% |
+| Expansion 1 | 95% | 5% |
+| Expansion 2 | 90% | 10% |
+| Expansion 3 | 75% | 25% |
+| Expansion 4 | 50% | 50% |
+| Complete | 0% | 100% |
 
-Tỷ lệ thường được cấu hình ở Gateway, Ingress controller, service mesh hoặc cloud load balancer. Bộ định tuyến có thể phân phối theo request, connection, cookie hoặc thuật toán cụ thể. Vì vậy, tỷ lệ cấu hình không nhất thiết bằng tỷ lệ user, session hay giao dịch thực tế.
+Weights are typically configured at the Gateway, Ingress controller, service mesh, or cloud load balancer. Routers may distribute by request, connection, cookie, or specific algorithms. Consequently, configured percentages do not necessarily match actual user, session, or transaction shares.
 
-Ví dụ 5% request không có nghĩa 5% người dùng trải nghiệm v2. Một người có thể gửi nhiều request và một số request có thể được retry hoặc đi qua kết nối dài. Nếu cần giữ phiên bản nhất quán theo user/tenant, cần routing có tính ổn định theo key hoặc cohort.
+For instance, 5% of requests does not mean 5% of users experience v2. One user can send many requests, and some requests may retry or travel over long-lived connections. If consistent per-user/tenant versioning is needed, use key-based or cohort-based stable routing.
 
-## 4. So sánh Ring và Canary theo tỷ lệ traffic
+## 4. Comparing Rings and Traffic-Percentage Canary
 
-| Tiêu chí | Ring deployment | Canary theo tỷ lệ lưu lượng |
+| Criterion | Ring Deployment | Traffic-Percentage Canary |
 | --- | --- | --- |
-| Đơn vị mở rộng | Nhóm user, tenant, thiết bị, region, cluster hoặc môi trường | Request, connection, session hoặc tỷ lệ traffic theo khả năng router |
-| Cách xác định phạm vi | Danh sách/điều kiện cohort được định nghĩa trước | Trọng số hoặc rule định tuyến được điều chỉnh theo giai đoạn |
-| Tính ổn định nhóm | Thường cố định theo ring để giữ trải nghiệm nhất quán | Có thể ổn định hoặc thay đổi tùy thuật toán routing |
-| Mục tiêu nổi bật | Kiểm tra theo từng nhóm có đặc điểm và mức rủi ro khác nhau | Kiểm tra hành vi phiên bản mới trên một phần traffic thật |
-| Tốc độ mở rộng | Theo từng vòng và điều kiện chuyển vòng | Có thể tăng/giảm trọng số nhanh |
-| Tính đại diện | Phụ thuộc cách chọn ring; ring đầu có thể không đại diện toàn bộ population | Có thể gần đại diện hơn nếu phân phối ngẫu nhiên đúng, nhưng tỷ lệ request không bảo đảm tỷ lệ user |
-| Phạm vi rollback | Có thể quay lại một ring hoặc dừng trước khi cập nhật ring kế tiếp | Có thể đưa tỷ lệ v2 về 0 hoặc giảm xuống mức thấp |
-| Yêu cầu routing | Cần nhận diện và giữ cohort/ring | Cần hỗ trợ weighted routing hoặc cơ chế chia traffic tương đương |
-| Phân tích dữ liệu | So sánh theo ring, tenant, region hoặc loại thiết bị | So sánh theo version, tỷ lệ traffic, route và cohort nếu có |
-| Rủi ro chính | Ring đầu chọn sai nhóm, bỏ sót đặc điểm của ring sau hoặc thành viên bị phân loại sai | Tỷ lệ traffic không phản ánh user; lỗi dùng chung có thể vượt phần Canary |
+| Expansion unit | Group of users, tenants, devices, regions, clusters, or environments | Requests, connections, sessions, or traffic weight per router capability |
+| Scope definition | Predefined cohort lists or criteria | Weights or routing rules adjusted across stages |
+| Group stability | Usually pinned per ring to keep experience consistent | May be sticky or vary depending on routing algorithm |
+| Primary emphasis | Test across groups with distinct traits and risk profiles | Test new version behavior on a slice of real traffic |
+| Expansion speed | By ring and ring transition gates | Weights can be raised or lowered rapidly |
+| Representativeness | Depends on ring selection; initial ring may not represent whole population | Potentially more representative if randomly distributed, though request share does not guarantee user share |
+| Rollback scope | Can revert a single ring or stop before updating the next ring | Can drop v2 weight to 0 or reduce to a low percentage |
+| Routing requirement | Needs cohort/ring identification and persistence | Needs weighted routing or equivalent traffic-splitting support |
+| Data analysis | Compare by ring, tenant, region, or device type | Compare by version, traffic share, route, and cohort if tracked |
+| Key risk | Picking the wrong initial group, missing traits of later rings, or misclassifying members | Traffic share does not reflect users; shared faults can spill past the Canary slice |
 
-Ring và Canary đều thuộc progressive delivery. Ring nhấn mạnh thứ tự và ranh giới nhóm; Canary theo tỷ lệ nhấn mạnh mức traffic được phân phối tới phiên bản mới. Một triển khai có thể dùng ring để chọn tenant được tham gia và dùng tỷ lệ Canary bên trong ring đó để tăng request tới v2.
+Both Ring and Canary are progressive delivery methods. Rings emphasize ordering and group boundaries; percentage Canary emphasizes how much traffic routes to the new version. A rollout can use rings to choose eligible tenants and Canary weights inside that ring to ramp requests toward v2.
 
-## 5. Khi nào nên chọn Ring deployment?
+## 5. When Should You Choose Ring Deployment?
 
-Ring phù hợp khi người dùng hoặc workload có thể chia thành các nhóm có ý nghĩa vận hành và cần trải nghiệm nhất quán trong từng nhóm.
+Rings fit well when users or workloads divide into operationally meaningful groups requiring consistent experience within each group.
 
-Các tình huống thường gặp:
+Common scenarios:
 
-- **SaaS nhiều tenant:** cập nhật tenant nội bộ, tenant đối tác, nhóm khách hàng đại diện rồi mới mở rộng.
-- **Ứng dụng doanh nghiệp:** phát hành trước cho một phòng ban hoặc đơn vị đã sẵn sàng hỗ trợ, sau đó tới các đơn vị khác.
-- **Thiết bị/agent phân tán:** cập nhật một nhóm thiết bị, site hoặc khu vực trước; kiểm tra telemetry và khả năng kết nối trước khi mở rộng.
-- **Hạ tầng nhiều cluster/region:** cập nhật một cluster hoặc region, quan sát khả năng tương thích và sự cố vùng trước khi triển khai nơi khác.
-- **Tích hợp có mức rủi ro khác nhau:** bắt đầu với tenant có cấu hình đơn giản và khả năng phối hợp cao, sau đó mở tới nhóm tích hợp phức tạp.
+- **Multi-tenant SaaS:** update internal tenants, partner tenants, and representative customer groups before broad expansion.
+- **Enterprise applications:** release first to a support-ready department or business unit, then to others.
+- **Distributed devices/agents:** update a group of devices, sites, or regions first; verify telemetry and connectivity before expanding.
+- **Multi-cluster/multi-region infrastructure:** update one cluster or region, watch compatibility and regional incidents before deploying elsewhere.
+- **Integrations with varying risk:** start with simply configured, collaborative tenants before opening to complex integrations.
 
-Ring đặc biệt hữu ích khi lỗi phụ thuộc vào cấu hình hoặc môi trường của một nhóm. Ví dụ một phiên bản agent có thể hoạt động tốt trên Linux nhưng lỗi trên một nhóm Windows cũ. Chia ring theo nền tảng giúp phát hiện khác biệt trước khi cập nhật toàn bộ thiết bị.
+Rings are especially valuable when bugs depend on a group's configuration or environment. For example, an agent release may run fine on Linux yet fail on an older Windows cohort. Partitioning rings by platform catches differences before updating the entire fleet.
 
-Tuy nhiên, không nên mặc định ring 0 hoặc ring nội bộ đại diện cho mọi khách hàng. Nhân viên có thể dùng tài khoản, dữ liệu, quyền và luồng nghiệp vụ đơn giản hơn. Ring cần bao phủ các nhóm có rủi ro khác nhau trước khi hoàn tất.
+However, never assume Ring 0 or internal rings represent all customers. Staff may use fewer features, simpler data, higher permissions, and simpler workflows. Rings must cover varied risk profiles before completion.
 
-## 6. Khi nào nên chọn Canary theo tỷ lệ traffic?
+## 6. When Should You Choose Traffic-Percentage Canary?
 
-Canary theo tỷ lệ phù hợp khi:
+Percentage Canary fits well when:
 
-- Hệ thống có Gateway, service mesh hoặc load balancer hỗ trợ weighted routing.
-- Có lượng request đủ lớn để so sánh v1 và v2 trong cùng khoảng thời gian.
-- Ứng dụng stateless hoặc có thể xử lý an toàn khi request được chia giữa hai phiên bản.
-- Nhóm muốn tăng dần mức tải lên phiên bản mới để quan sát latency, lỗi, saturation và khả năng chịu tải.
-- Có thể đưa traffic v2 về 0 nhanh chóng khi guardrail bị vi phạm.
+- The system has a Gateway, service mesh, or load balancer supporting weighted routing.
+- Request volume is large enough to compare v1 and v2 over the same timeframe.
+- The application is stateless or safely handles requests split across both versions.
+- The team wants to gradually ramp load onto the new version to observe latency, errors, saturation, and load capacity.
+- v2 traffic can be dropped to 0 rapidly if guardrails are breached.
 
-Canary theo tỷ lệ thường hiệu quả với API có lưu lượng lớn, workload stateless và metric theo release rõ ràng. Nhưng cần xem xét sticky session, retry, long-lived connection, websocket, gRPC stream và request có side effect. Nếu mỗi request của một user có thể tới phiên bản khác nhau, hành vi ứng dụng và dữ liệu phải tương thích trong thời gian overlap.
+Percentage Canary works well for high-traffic APIs, stateless workloads, and clear per-release metrics. Watch out for sticky sessions, retries, long-lived connections, WebSockets, gRPC streams, and requests with side effects. If consecutive requests from the same user can hit different versions, application behavior and data must remain compatible during the overlap window.
 
-## 7. Chọn Ring hay Canary: ma trận quyết định
+## 7. Ring vs. Canary: Decision Matrix
 
-| Đặc điểm hệ thống/thay đổi | Cách tiếp cận phù hợp | Lý do |
+| System/Change Characteristic | Suitable Approach | Rationale |
 | --- | --- | --- |
-| Nhiều tenant có cấu hình và tích hợp khác nhau | Ring theo tenant | Kiểm tra lần lượt các nhóm có đặc điểm thực tế khác nhau |
-| API stateless, traffic lớn, cần tăng tải dần | Canary theo tỷ lệ | Dễ điều chỉnh exposure và so sánh metric theo version |
-| Ứng dụng desktop/agent cập nhật theo thiết bị hoặc site | Ring theo thiết bị/site | Thành viên có định danh ổn định, có thể theo dõi trạng thái cập nhật |
-| Hệ thống nhiều region/cluster | Ring theo region/cluster | Phát hiện vấn đề phụ thuộc topology hoặc cấu hình vùng |
-| Cần thử tenant nội bộ trước, sau đó kiểm tra tải trong nhóm | Ring + Canary | Ring chọn population; Canary điều khiển tỷ lệ request bên trong population |
-| Thay đổi có rủi ro cao với dữ liệu chung | Ring nhỏ hoặc Canary rất nhỏ sau khi kiểm tra tương thích | Giới hạn exposure, đồng thời theo dõi tác động lên dữ liệu dùng chung |
-| Traffic thấp, không đủ mẫu theo phần trăm | Ring theo cohort có mục tiêu hoặc test bổ sung | Có thể chủ động chọn nhóm đủ điều kiện; vẫn cần kiểm tra tính đại diện |
-| Không thể nhận diện user/tenant ổn định | Canary theo request hoặc connection nếu phù hợp | Ring theo cohort có thể không duy trì được membership |
+| Many tenants with varied configs and integrations | Tenant-based Ring | Test groups with distinct real-world traits sequentially |
+| High-traffic stateless API needing gradual load ramp | Percentage Canary | Easy to tune exposure and compare per-version metrics |
+| Desktop/agent app updating by device or site | Device/site-based Ring | Members have stable IDs and update status can be tracked |
+| Multi-region/multi-cluster system | Region/cluster-based Ring | Surfaces topology-dependent or regional config issues |
+| Want internal tenants first, then load testing inside the group | Ring + Canary | Rings pick the population; Canary tunes request share within that population |
+| High-risk change touching shared data | Small Ring or tiny Canary after compatibility checks | Limits exposure while monitoring shared data impact |
+| Low traffic, insufficient samples via percentage | Targeted cohort Ring or supplemental tests | Intentionally select qualifying groups; still verify representativeness |
+| Cannot identify users/tenants stably | Request- or connection-based Canary if suitable | Cohort-based rings may not sustain stable membership |
 
-Quyết định cuối cùng phải tính đến cách dữ liệu được chia sẻ. Nếu v2 ghi database mà v1 đọc, một ring nhỏ vẫn có thể ảnh hưởng user ở ring chưa cập nhật. Nếu Canary chỉ nhận 1% request nhưng chạy migration hoặc tạo tải lớn trên dependency dùng chung, blast radius vẫn có thể vượt 1%.
+Final decisions must account for how data is shared. If v2 writes to a database v1 reads, even a small ring can break users in un-updated rings. If Canary takes only 1% of requests yet executes migrations or spikes load on a shared dependency, blast radius can still exceed 1%.
 
-## 8. Thiết kế các vòng rollout có ý nghĩa
+## 8. Designing Meaningful Rollout Rings
 
-Không chia ring chỉ dựa trên số lượng người dùng. Hãy chọn thuộc tính liên quan đến rủi ro của thay đổi.
+Do not partition rings solely by user count. Pick attributes linked to the risk of the change.
 
-### 8.1. Chọn tiêu chí tạo ring
+### 8.1. Selecting Ring Criteria
 
-Các thuộc tính thường dùng:
+Commonly used attributes:
 
-- Mức độ tin cậy và khả năng phối hợp: nội bộ, đối tác, khách hàng tham gia sớm.
-- Mức độ quan trọng nghiệp vụ: workload không critical trước, workload critical sau.
-- Cấu hình kỹ thuật: hệ điều hành, phiên bản client, loại database, plugin hoặc integration.
-- Địa lý/hạ tầng: region, site, cluster, zone hoặc network segment.
-- Quy mô và tải: tenant nhỏ trước, tenant có tải cao sau, nếu nhóm nhỏ vẫn đủ đại diện.
-- Đặc điểm dữ liệu: loại workflow, loại giao dịch, trạng thái dữ liệu hoặc mức độ phức tạp.
+- Trust and collaboration readiness: internal, partners, early-adopter customers.
+- Business criticality: non-critical workloads first, critical workloads later.
+- Technical configuration: OS, client version, database type, plugins, or integrations.
+- Geography/infrastructure: region, site, cluster, zone, or network segment.
+- Size and load: small tenants first, high-load tenants later, provided small groups remain representative.
+- Data characteristics: workflow type, transaction type, data state, or complexity level.
 
-Không chọn ring chỉ vì nhóm đầu dễ tiếp cận. Cần đưa những nhóm có thể phơi bày rủi ro quan trọng vào kế hoạch, dù không nhất thiết phải đưa họ vào ring đầu tiên.
+Do not pick rings merely because the first group is convenient to reach. Include groups capable of exposing critical risks in the plan, even if they do not enter the very first ring.
 
-### 8.2. Đặt điều kiện chuyển vòng
+### 8.2. Setting Transition Criteria
 
-Mỗi ring cần có:
+Each ring requires:
 
-1. Danh sách thành viên hoặc rule xác định membership.
-2. Phiên bản và cấu hình được triển khai.
-3. Cửa sổ quan sát đủ bao phủ hành vi liên quan.
-4. Metric kỹ thuật và nghiệp vụ cùng guardrail.
-5. Điều kiện promote sang ring tiếp theo.
-6. Điều kiện hold, remove khỏi ring hoặc rollback.
-7. Owner theo dõi và người có quyền quyết định.
+1. Member list or membership resolution rules.
+2. Deployed version and configuration.
+3. Observation window long enough to cover relevant behavior.
+4. Technical and business metrics alongside guardrails.
+5. Promotion criteria for advancing to the next ring.
+6. Hold, ring removal, or rollback conditions.
+7. Monitoring owner and authorized decision-maker.
 
-Ví dụ bảng kế hoạch:
+Example planning table:
 
-| Ring | Phạm vi | Cửa sổ quan sát | Điều kiện promote |
+| Ring | Scope | Observation Window | Promotion Criteria |
 | --- | --- | --- | --- |
-| 0 | Nhân viên nội bộ | Một chu kỳ smoke và luồng chính | Không có lỗi critical; log/metric và support channel hoạt động |
-| 1 | 5 tenant đối tác | Ít nhất một chu kỳ nghiệp vụ phù hợp | Không vi phạm SLO; dữ liệu và integration đúng |
-| 2 | 20 tenant đại diện | Qua giờ cao điểm hoặc chu kỳ batch cần thiết | Metric theo loại tenant ổn định; không có lỗi cấu hình phổ biến |
-| 3 | 50% tenant còn lại | Theo cửa sổ được định trước | Capacity và dependency đủ; không có cohort quan trọng bị ảnh hưởng |
-| 4 | Tất cả tenant | Sau khi mở rộng | Hoàn tất rollout, theo dõi hậu triển khai và đóng release |
+| 0 | Internal staff | One smoke and core-flow cycle | Zero critical errors; logs/metrics and support channels working |
+| 1 | 5 partner tenants | At least one relevant business cycle | Zero SLO breaches; data and integrations accurate |
+| 2 | 20 representative tenants | Across peak hours or required batch cycles | Per-tenant-type metrics stable; no widespread config bugs |
+| 3 | 50% of remaining tenants | Predefined window | Capacity and dependencies sufficient; no critical cohort impacted |
+| 4 | All tenants | Post-expansion | Rollout complete, post-deploy monitoring, and release closure |
 
-Số tenant và thời gian trong ví dụ chỉ để minh họa. Hãy chọn số lượng theo mức độ đa dạng, traffic và thời gian cần thiết để quan sát nghiệp vụ.
+Tenant counts and durations are illustrative. Choose quantities based on diversity, traffic, and time needed to observe business behavior.
 
-## 9. Giữ membership và routing nhất quán
+## 9. Keeping Membership and Routing Consistent
 
-Với Ring, một user hoặc tenant nên tiếp tục thuộc cùng ring trong thời gian rollout trừ khi có quyết định chuyển nhóm. Nếu membership thay đổi theo từng request, người dùng có thể thấy hành vi không nhất quán và dữ liệu phân tích bị trộn.
+With Rings, a user or tenant should remain in the same ring throughout a rollout unless deliberately reassigned. If membership flips per request, users see inconsistent behavior and analytical data gets mixed.
 
-Các cách xác định membership:
+Ways to determine membership:
 
-- Danh sách allowlist/denylist có kiểm soát cho ring nội bộ hoặc early adopter.
-- Thuộc tính tenant/user được lưu trong hệ thống quản lý rollout.
-- Hash ổn định của ID để gán cohort theo tỷ lệ, nếu cần phân bổ ngẫu nhiên có thể tái lập.
-- Label hoặc metadata của thiết bị/site/cluster trong hệ thống quản lý fleet.
-- Feature flag targeting rule có version và audit.
+- Controlled allowlist/denylist for internal or early-adopter rings.
+- Tenant/user attributes stored in the rollout management system.
+- Stable ID hashing for reproducible percentage cohort assignment when random allocation is needed.
+- Device/site/cluster labels or metadata in fleet management systems.
+- Versioned, audited feature flag targeting rules.
 
-Không dùng header do client tự gửi làm nguồn tin cậy duy nhất để cấp quyền vào ring đặc quyền. Membership cần được xác thực từ identity hoặc metadata phía server.
+Never use a client-sent header as the sole source of trust to grant access to a privileged ring. Membership must be resolved from server-side identity or metadata.
 
-Khi chuyển tenant từ ring này sang ring khác, ghi lại thời điểm và version. Nếu tenant đang có session, job hoặc giao dịch dài, xác định cách drain hoặc xử lý để tránh một workflow bắt đầu ở v1 nhưng tiếp tục ở v2 mà không tương thích.
+When moving a tenant from one ring to another, log the timestamp and version. If the tenant has active sessions, jobs, or long-running transactions, define how to drain or handle them so a workflow started on v1 does not continue incompatibly on v2.
 
-## 10. Triển khai Ring trên Kubernetes hoặc cloud
+## 10. Implementing Rings on Kubernetes or Cloud
 
-Kubernetes không có một trường Deployment strategy chuẩn tên `Ring`. Ring thường được điều phối bởi CI/CD hoặc GitOps, kết hợp namespace/cluster, labels, feature flag và routing. Cần tự định nghĩa membership, thứ tự promote và điều kiện dừng trong pipeline hoặc hệ thống rollout.
+Kubernetes has no built-in Deployment strategy named `Ring`. Rings are typically orchestrated by CI/CD or GitOps combining namespaces/clusters, labels, feature flags, and routing. You must define membership, promotion order, and stop conditions in your pipeline or rollout system.
 
-### 10.1. Ring theo namespace hoặc cluster
+### 10.1. Rings by Namespace or Cluster
 
-Với một dịch vụ chạy ở nhiều cluster, pipeline có thể deploy cùng image digest lần lượt tới `ring-0`, `ring-1`, `ring-2`. Mỗi cluster/namespace có thể có cấu hình riêng, nhưng artifact phải được cố định để tránh triển khai các binary khác nhau giữa các vòng.
+For a multi-cluster service, pipelines can deploy the exact same image digest sequentially to `ring-0`, `ring-1`, and `ring-2`. Each cluster/namespace may carry environment-specific configs, while the artifact stays pinned to avoid deploying different binaries across rings.
 
-Ví dụ cấu hình metadata cho Deployment ở ring 0:
+Example metadata config for a Ring 0 Deployment:
 
 ```yaml
 apiVersion: apps/v1
@@ -206,11 +206,11 @@ spec:
               port: 8080
 ```
 
-Label giúp truy vấn và quản lý workload, nhưng **label tự nó không giới hạn traffic**. Cần cấu hình Service/Gateway hoặc routing layer chỉ đưa traffic của ring 0 tới đúng backend. Khi deploy ring 1, dùng cùng image digest đã được kiểm chứng và thay đổi target cluster/namespace theo kế hoạch.
+Labels aid querying and workload management, but **labels alone do not restrict traffic**. Configure the Service/Gateway or routing layer so Ring 0 traffic reaches only the intended backend. When deploying Ring 1, reuse the verified image digest and update target cluster/namespace per plan.
 
-### 10.2. Ring theo tenant bằng feature flag
+### 10.2. Tenant-Based Rings via Feature Flags
 
-Với SaaS multi-tenant, tất cả tenant có thể dùng chung Deployment nhưng feature flag quyết định tenant nào nhận hành vi mới. Ví dụ:
+In multi-tenant SaaS, all tenants can share a Deployment while feature flags govern which tenants receive the new behavior. Example:
 
 ```yaml
 key: checkout.release-v42
@@ -226,24 +226,24 @@ targeting:
     segment: representative-tenants
 ```
 
-Đây là metadata minh họa, không phải schema chuẩn của mọi flag provider. Cần bảo đảm tenant ID được xác thực ở server, targeting có audit, assignment ổn định và có cách tắt toàn bộ release flag. Nếu flag provider không truy cập được, fallback phải theo chính sách đã định trước.
+This is illustrative metadata, not a universal schema across flag providers. Ensure tenant IDs are verified server-side, targeting is audited, assignments remain stable, and a global kill switch exists for the release flag. If the flag provider is unreachable, fallback must follow a predefined policy.
 
-### 10.3. Canary theo tỷ lệ bên trong một ring
+### 10.3. Percentage Canary Inside a Ring
 
-Nếu ring 1 gồm một nhóm tenant đã chọn, Gateway có thể phân phối một phần request của chính nhóm đó tới v2. Ví dụ 10% request của ring 1 đi tới v2, 90% còn lại tới v1. Khi đạt guardrail, có thể tăng lên 50% rồi 100% trong ring 1, sau đó mới đưa ring 2 vào.
+If Ring 1 contains a selected group of tenants, the Gateway can send a slice of requests from that specific group to v2—for instance, 10% of Ring 1 requests to v2 and 90% to v1. Once guardrails pass, ramp to 50% then 100% within Ring 1 before introducing Ring 2.
 
-Mô hình này giúp vừa kiểm tra một nhóm có membership ổn định, vừa kiểm soát mức traffic tới phiên bản mới. Cần đo cả:
+This hybrid controls both stable group membership and traffic volume hitting the new version. Measure:
 
-- Tỷ lệ tenant thực sự thuộc ring.
-- Tỷ lệ request thực tế v2 nhận trong ring đó.
-- Lỗi/latency theo ring và version.
-- Tác động lên dependency dùng chung của cả hệ thống.
+- Actual percentage of tenants in the ring.
+- Actual percentage of ring requests handled by v2.
+- Errors/latency by ring and version.
+- Impact on system-wide shared dependencies.
 
-## 11. Ví dụ Canary weighted routing trên Kubernetes
+## 11. Example Weighted Canary Routing on Kubernetes
 
-Kubernetes Service mặc định phân phối request tới các endpoint được chọn, nhưng không cung cấp weighted HTTP routing tổng quát giữa hai Deployment. Có thể dùng Gateway API implementation, Ingress controller, service mesh hoặc cloud load balancer có hỗ trợ trọng số.
+A standard Kubernetes Service balances requests across selected endpoints, but lacks general weighted HTTP routing across two Deployments. Use a Gateway API implementation, Ingress controller, service mesh, or cloud load balancer supporting weights.
 
-Ví dụ khái niệm với Gateway API `HTTPRoute`, route 95% traffic tới v1 và 5% tới v2:
+Conceptual Gateway API `HTTPRoute` example routing 95% traffic to v1 and 5% to v2:
 
 ```yaml
 apiVersion: gateway.networking.k8s.io/v1
@@ -266,122 +266,122 @@ spec:
           weight: 5
 ```
 
-Đây là ví dụ routing theo trọng số, không phải cấu hình ring hoàn chỉnh. Muốn áp dụng cho một ring, cần thêm rule match theo hostname, header/identity đã được xác thực hoặc Gateway riêng cho ring đó. Xác minh Gateway controller hỗ trợ các field và hành vi cần thiết; kiểm tra request count thực tế vì connection reuse, retry và session affinity có thể làm tỷ lệ quan sát khác tỷ lệ cấu hình.
+This is a weighted routing example, not a complete ring config. To scope it to a ring, add match rules on hostname, verified headers/identity, or a dedicated Gateway for that ring. Confirm your Gateway controller supports the fields and behavior; inspect actual request counts, because connection reuse, retries, and session affinity can skew observed shares away from configured weights.
 
-## 12. Quan sát và điều kiện promote
+## 12. Observation and Promotion Criteria
 
-Không promote chỉ vì ring hiện tại hoặc Canary nhỏ không báo lỗi. Cần xác nhận dữ liệu quan sát đủ mới, đủ mẫu và bao phủ đặc điểm của nhóm đang thử.
+Do not promote simply because the current ring or small Canary reported zero errors. Verify observability data is fresh, sample sizes are sufficient, and the tested group's traits are covered.
 
-| Nhóm tín hiệu | Chỉ báo | Cách dùng |
+| Signal Group | Indicators | Usage |
 | --- | --- | --- |
-| Release health | Ready replicas, restart, OOM, startup/readiness failure | Xác nhận workload mới hoạt động |
-| Reliability | 5xx, timeout, retry, crash | Phát hiện lỗi ứng dụng |
-| Performance | p50/p95/p99, throughput, CPU/memory, throttling | Kiểm tra tải và latency |
-| Dependency | DB connection/lock/query, cache, queue, external API | Phát hiện tác động dùng chung vượt cohort |
-| Business | Đơn thành công, thanh toán, sai lệch dữ liệu, workflow hoàn tất | Xác nhận nghiệp vụ đúng |
-| Cohort | Ring ID, tenant/region/device type, version | Phát hiện lỗi chỉ xuất hiện ở nhóm cụ thể |
-| Data quality | Freshness, sample count, missing series, routing share | Đảm bảo quyết định dựa trên dữ liệu hợp lệ |
+| Release health | Ready replicas, restarts, OOM, startup/readiness failures | Confirm new workloads run cleanly |
+| Reliability | 5xx, timeouts, retries, crashes | Catch application errors |
+| Performance | p50/p95/p99, throughput, CPU/memory, throttling | Check load and latency |
+| Dependency | DB connections/locks/queries, caches, queues, external APIs | Catch shared impacts beyond the cohort |
+| Business | Successful orders, payments, data discrepancies, workflow completion | Verify business correctness |
+| Cohort | Ring ID, tenant/region/device type, version | Spot group-specific defects |
+| Data quality | Freshness, sample count, missing series, routing share | Ensure decisions rest on valid data |
 
-Với Ring, so sánh ring hiện tại với baseline phù hợp và các ring đã phát hành. Với Canary theo tỷ lệ, tách metric v1/v2 và kiểm tra tỷ lệ traffic thực tế. Trong cả hai cách, theo dõi v1 vì phiên bản cũ có thể bị ảnh hưởng bởi database, cache hoặc dependency dùng chung.
+With Rings, compare the current ring against an appropriate baseline and already-released rings. With percentage Canary, split v1/v2 metrics and verify actual traffic share. In both approaches, monitor v1 as well because the old version can be degraded by shared databases, caches, or dependencies.
 
-### 12.1. Điều kiện promote
+### 12.1. Promotion Criteria
 
-Trước khi chuyển ring hoặc tăng trọng số, xác nhận:
+Before advancing a ring or raising weights, confirm:
 
-- Đúng image digest, cấu hình và phạm vi cohort.
-- Đủ thời gian và số mẫu để bao phủ các luồng quan trọng.
-- Không có guardrail critical bị vi phạm.
-- Metric nghiệp vụ và dữ liệu không có sai lệch chưa giải thích.
-- Dependency dùng chung còn đủ capacity.
-- Không có cohort quan trọng bị lỗi bị che bởi metric tổng hợp.
-- Có người chịu trách nhiệm và rollback đã sẵn sàng.
+- Image digest, config, and cohort scope match expectations.
+- Duration and sample count cover critical flows.
+- Zero critical guardrail violations.
+- Business and data metrics show no unexplained discrepancies.
+- Shared dependencies retain sufficient capacity.
+- No critical cohort's errors are masked by aggregate metrics.
+- An owner is accountable and rollback is ready.
 
-Nếu dữ liệu thiếu hoặc mâu thuẫn, giữ nguyên giai đoạn và điều tra; không coi “không thấy lỗi” là bằng chứng an toàn khi telemetry không hoạt động.
+If data is missing or contradictory, hold the stage and investigate; never treat "no errors seen" as safety proof when telemetry is broken.
 
-## 13. Rủi ro và giới hạn của Ring deployment
+## 13. Risks and Limitations of Ring Deployment
 
-### 13.1. Ring đầu không đại diện cho nhóm sau
+### 13.1. Initial Ring Fails to Represent Later Groups
 
-Nhân viên nội bộ có thể dùng ít tính năng, có quyền cao hơn hoặc dữ liệu đơn giản hơn khách hàng. Một ring nội bộ thành công không đảm bảo ring có tích hợp phức tạp sẽ thành công. Chọn ring theo rủi ro và độ đa dạng, không chỉ theo sự thuận tiện.
+Internal staff may use fewer features, hold higher permissions, or have cleaner data than customers. A green internal ring does not guarantee complex integrations will succeed. Choose rings by risk and diversity, not convenience alone.
 
-### 13.2. Membership sai hoặc thay đổi ngoài ý muốn
+### 13.2. Incorrect or Unintended Membership Changes
 
-Nếu tenant bị gán nhầm ring hoặc membership thay đổi giữa các request, một nhóm có thể nhận code chưa được duyệt. Cần xác thực rule, audit thay đổi và kiểm tra routing thực tế theo tenant/user.
+If a tenant is misassigned or membership flips mid-flight, unapproved groups may receive new code. Validate rules, audit changes, and verify live routing per tenant/user.
 
-### 13.3. Dữ liệu và dependency dùng chung
+### 13.3. Shared Data and Dependencies
 
-Ring nhỏ không cách ly được migration database, cache namespace dùng chung, queue consumer hoặc quota API ngoài. Một thao tác của ring 0 có thể ảnh hưởng ring 3. Phải kiểm tra compatibility hai chiều giữa phiên bản mới/cũ và kiểm soát write path.
+Small rings do not isolate database migrations, shared cache namespaces, queue consumers, or external API quotas. An action from Ring 0 can break Ring 3. Verify two-way compatibility between old and new versions and guard write paths.
 
-### 13.4. Thời gian rollout kéo dài
+### 13.4. Extended Rollout Duration
 
-Nếu mỗi ring cần quan sát một chu kỳ nghiệp vụ dài, rollout có thể kéo dài. Cần tính thời gian, chi phí duy trì nhiều phiên bản, rủi ro drift cấu hình và thời hạn hỗ trợ. Không rút ngắn cửa sổ quan sát nếu lỗi có độ trễ lớn như batch, đối soát hoặc queue.
+If each ring must observe a long business cycle, rollouts stretch out. Account for elapsed time, cost of maintaining multiple versions, config drift risk, and support windows. Never shorten observation windows when bugs have long detection latency such as batch jobs, reconciliation, or queues.
 
-### 13.5. Canary percentage có thể gây hiểu nhầm
+### 13.5. Misleading Canary Percentages
 
-Tỷ lệ request không bằng tỷ lệ người dùng, tenant hay giao dịch. Nếu request của cùng một user đi tới cả v1 và v2, kết quả có thể không nhất quán. Dùng sticky routing hoặc stable cohort khi nghiệp vụ yêu cầu, và đo actual exposure.
+Request share does not equal user, tenant, or transaction share. If requests from a single user hit both v1 and v2, outcomes may become inconsistent. Use sticky routing or stable cohorts when business logic requires it, and measure actual exposure.
 
-## 14. Rollback theo Ring và theo tỷ lệ Canary
+## 14. Rollback by Ring and by Canary Weight
 
-### 14.1. Rollback theo Ring
+### 14.1. Ring-Based Rollback
 
-Khi phát hiện lỗi ở ring hiện tại:
+When an error occurs in the current ring:
 
-1. Dừng promote sang ring tiếp theo.
-2. Xác định phạm vi ring bị ảnh hưởng và thời điểm bắt đầu.
-3. Đưa cohort/ring đó về phiên bản ổn định hoặc tắt feature flag tương ứng.
-4. Xác minh membership/routing thực tế đã quay lại đúng.
-5. Kiểm tra dữ liệu, queue, cache và side effect do phiên bản mới tạo ra.
-6. Chỉ tiếp tục các ring khác khi đã hiểu phạm vi lỗi và chứng minh chúng không bị ảnh hưởng.
+1. Halt promotion to the next ring.
+2. Identify the affected ring scope and start time.
+3. Revert that cohort/ring to the stable version or turn off its feature flag.
+4. Verify live membership/routing has reverted properly.
+5. Inspect data, queues, caches, and side effects created by the new version.
+6. Resume other rings only after understanding fault scope and proving they are unaffected.
 
-Không nhất thiết rollback tất cả ring nếu lỗi chỉ giới hạn trong một cohort và các nhóm khác chưa bị ảnh hưởng. Tuy nhiên, nếu lỗi liên quan đến database/schema hoặc dependency dùng chung, cần đánh giá toàn hệ thống trước khi giữ các ring khác tiếp tục chạy.
+Not all rings need rollback if the defect is confined to one cohort and others remain unaffected. However, if the fault involves databases/schemas or shared dependencies, assess system-wide impact before keeping other rings running.
 
-### 14.2. Rollback Canary theo tỷ lệ
+### 14.2. Percentage Canary Rollback
 
-Với weighted routing, đưa trọng số v2 về 0 hoặc mức an toàn đã định. Xác minh gateway không còn gửi request mới đến v2, nhưng vẫn kiểm tra request đang mở và worker. Nếu v2 đã ghi dữ liệu, v1 phải tương thích với các thay đổi đó hoặc cần forward-fix/compensation.
+With weighted routing, drop v2 weight to 0 or a safe predefined threshold. Confirm the gateway stops sending new requests to v2, while still checking in-flight requests and workers. If v2 wrote data, v1 must remain compatible with those writes, or forward-fix/compensation is needed.
 
-### 14.3. Rollback kết hợp
+### 14.3. Combined Rollback
 
-Nếu dùng Ring + Canary, dừng mở rộng cả hai chiều: không đưa thêm tenant vào ring mới và không tăng trọng số v2 trong ring hiện tại. Có thể đưa tỷ lệ v2 trong ring hiện tại về 0, giữ các ring chưa tham gia ở v1, sau đó xử lý dữ liệu và dependency.
+When using Ring + Canary, halt expansion on both axes: stop adding tenants to new rings and stop raising v2 weight inside the active ring. Drop v2 weight to 0 inside the active ring, keep unexposed rings on v1, and remediate data and dependencies.
 
-Rollback routing không tự hoàn tác migration, event, cache, thanh toán hoặc tác vụ ngoài. Runbook phải bao gồm cả workload, traffic và dữ liệu.
+Routing rollback does not undo migrations, events, caches, payments, or external tasks. Runbooks must address workloads, traffic, and data together.
 
-## 15. Bài thực hành: phát hành checkout tới các ring
+## 15. Practice Lab: Releasing Checkout Across Rings
 
-Một nền tảng SaaS có 120 tenant. `checkout-api` v42 thay đổi logic tính phí vận chuyển và nâng phiên bản thư viện xử lý địa chỉ. Các tenant có cấu hình thuế, địa chỉ và tích hợp thanh toán khác nhau. Gateway hỗ trợ weighted routing; feature flag provider hỗ trợ targeting theo tenant ID. Database dùng chung cho mọi tenant.
+A SaaS platform has 120 tenants. `checkout-api` v42 updates shipping fee calculation and upgrades an address-parsing library. Tenants have varied tax configs, addresses, and payment integrations. The Gateway supports weighted routing; the feature flag provider supports targeting by tenant ID. All tenants share one database.
 
-Hãy lập kế hoạch rollout:
+Build a rollout plan:
 
-1. Chia tenant thành các ring theo mức độ rủi ro và độ đa dạng cấu hình.
-2. Xác định ring 0 gồm nhân viên nội bộ hay tenant thử nghiệm; giải thích giới hạn tính đại diện.
-3. Quyết định có dùng Canary theo tỷ lệ bên trong mỗi ring hay không.
-4. Xác định metric release, metric nghiệp vụ và dependency cần theo dõi.
-5. Kiểm tra v41 đọc được dữ liệu mà v42 có thể ghi; xác định migration/cache/event có dùng chung không.
-6. Đặt điều kiện promote, hold và rollback cho từng ring.
-7. Viết cách xác minh membership và routing thực tế theo tenant.
-8. Xử lý tình huống ring 1 ổn định nhưng ring 2 gặp lỗi với một loại integration.
-9. Xử lý tình huống v42 làm database lock tăng, ảnh hưởng cả tenant chưa vào ring.
+1. Partition tenants into rings by risk level and config diversity.
+2. Decide whether Ring 0 includes internal staff or test tenants; explain representativeness limits.
+3. Decide whether to use percentage Canary inside each ring.
+4. Define release, business, and dependency metrics to monitor.
+5. Verify v41 can read data v42 might write; identify shared migrations/caches/events.
+6. Define promote, hold, and rollback conditions for each ring.
+7. Write how to verify live membership and routing per tenant.
+8. Handle a scenario where Ring 1 is stable but Ring 2 fails with one integration type.
+9. Handle a scenario where v42 increases database locks, impacting tenants not yet in the ring.
 
-### Hướng giải quyết tham khảo
+### Reference Solution Approach
 
-Có thể chia ring 0 thành nhân viên nội bộ và tenant QA; ring 1 là một số tenant đối tác có cấu hình đơn giản; ring 2 gồm tenant đại diện có nhiều loại thuế/địa chỉ; ring 3 là nhóm còn lại; ring 4 là toàn bộ tenant. Chọn số lượng cụ thể dựa trên traffic và khả năng hỗ trợ.
+You can define Ring 0 as internal staff and QA tenants; Ring 1 as several partner tenants with simple configs; Ring 2 as representative tenants with varied tax/address setups; Ring 3 as the remaining group; and Ring 4 as all tenants. Choose exact counts based on traffic and support capacity.
 
-Trong mỗi ring, có thể route một phần request tới v42 trước, ví dụ 10%, rồi tăng lên 50% và 100% khi guardrail đạt. Nhưng phải giữ tenant membership ổn định và đảm bảo các request trong cùng workflow không bị chia phiên bản ngoài ý muốn. Theo dõi 5xx, p95/p99, tỷ lệ checkout hoàn tất, sai lệch phí, lỗi payment, database lock/connection và lỗi theo loại integration.
+Inside each ring, you can route a portion of requests to v42 first—such as 10%, then 50%, then 100% once guardrails pass. Keep tenant membership stable and ensure requests within the same workflow do not split across versions unintentionally. Monitor 5xx, p95/p99, checkout completion rate, fee discrepancies, payment errors, database locks/connections, and errors by integration type.
 
-Nếu ring 2 lỗi với một integration cụ thể, dừng promote ring 3, tách cohort lỗi, rollback tenant bị ảnh hưởng hoặc tắt flag cho integration đó. Nếu database lock tăng ảnh hưởng cả tenant chưa vào ring, đây là tác động dùng chung: dừng toàn bộ rollout, giảm hoặc dừng tác vụ gây lock và xử lý database trước khi tiếp tục. Không giả định ring chưa cập nhật thì không thể bị ảnh hưởng.
+If Ring 2 fails on a specific integration, halt Ring 3 promotion, isolate the failing cohort, roll back affected tenants, or disable the flag for that integration. If database locks rise and hit un-upgraded tenants, that is a shared impact: halt the entire rollout, throttle or stop locking jobs, and resolve database contention before proceeding. Never assume un-upgraded rings cannot be affected.
 
-## 16. Checklist trước khi chọn Ring hoặc Canary
+## 16. Checklist Before Choosing Ring or Canary
 
-- [ ] Đã xác định đơn vị rollout: tenant, user, device, region, cluster hay request.
-- [ ] Đã chọn tiêu chí chia ring có liên quan đến rủi ro và mức độ đa dạng.
-- [ ] Membership ổn định, được xác thực và có audit.
-- [ ] Đã phân biệt tỷ lệ tenant/user với tỷ lệ request/traffic.
-- [ ] Đã kiểm tra sticky session, long-lived connection, retry và workflow nhiều bước.
-- [ ] Đã xác nhận routing hỗ trợ đúng cách rollout dự kiến.
-- [ ] Đã kiểm tra tương thích dữ liệu giữa phiên bản cũ và mới trong thời gian overlap.
-- [ ] Có metric theo ring, version, cohort và dependency dùng chung.
-- [ ] Có minimum sample/cửa sổ quan sát phù hợp với từng nhóm.
-- [ ] Có điều kiện promote, hold và rollback rõ ràng cho từng giai đoạn.
-- [ ] Có cách dừng mở rộng và đưa traffic/cohort về phiên bản ổn định.
-- [ ] Đã xác định side effect và quy trình xử lý dữ liệu sau rollback.
+- [ ] Rollout unit defined: tenant, user, device, region, cluster, or request.
+- [ ] Ring partitioning criteria tied to risk and diversity.
+- [ ] Membership is stable, verified, and audited.
+- [ ] Tenant/user share distinguished from request/traffic share.
+- [ ] Sticky sessions, long-lived connections, retries, and multi-step workflows checked.
+- [ ] Routing layer confirmed to support the intended rollout mechanism.
+- [ ] Data compatibility verified between old and new versions during overlap.
+- [ ] Metrics split by ring, version, cohort, and shared dependencies.
+- [ ] Minimum samples/observation windows tailored to each group.
+- [ ] Clear promote, hold, and rollback conditions per stage.
+- [ ] Mechanism exists to halt expansion and revert traffic/cohorts to stable.
+- [ ] Side effects and post-rollback data remediation procedures defined.
 
-Ring deployment tổ chức phát hành theo các nhóm có membership và thứ tự rõ ràng; Canary theo tỷ lệ traffic điều khiển lượng request được gửi đến phiên bản mới. Ring phù hợp khi cần kiểm tra theo tenant, thiết bị, region hoặc cluster có đặc điểm khác nhau. Canary theo tỷ lệ phù hợp khi muốn tăng dần tải trên phiên bản mới và có hạ tầng routing cùng telemetry đủ tốt. Khi cần vừa chọn nhóm người dùng cụ thể vừa kiểm soát tải trong nhóm đó, có thể kết hợp hai cách. Trong mọi trường hợp, quyết định mở rộng phải dựa trên health, dữ liệu nghiệp vụ, tính tương thích và ảnh hưởng của dependency dùng chung.
+Ring deployment structures releases by groups with explicit membership and ordering; traffic-percentage Canary controls request volume reaching the new version. Rings fit when you need validation across distinct tenants, devices, regions, or clusters. Percentage Canary fits when ramping load gradually on a new version with solid routing and telemetry. When you need both targeted user groups and controlled load within those groups, combine both approaches. In every case, expansion decisions must rest on health, business data, compatibility, and shared dependency impact.

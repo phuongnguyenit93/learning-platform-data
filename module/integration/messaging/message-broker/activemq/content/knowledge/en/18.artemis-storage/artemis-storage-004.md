@@ -1,42 +1,42 @@
-# Độ bền của send, commit và chính sách đồng bộ journal
+# Send durability, commit, and journal synchronization policies
 
-> **Chương:** Lưu trữ Artemis  
-> **Phạm vi:** Apache ActiveMQ **Artemis**, producer/consumer Java JMS và Core journal. Bài tập trung vào ranh giới xác nhận gửi, commit transaction, đồng bộ storage và phục hồi sau sự cố; không áp trực tiếp các tham số này cho ActiveMQ Classic.  
-> **Mục tiêu:** Phân biệt `send()` thành công, `session.commit()` thành công và journal thực sự được đồng bộ; cấu hình `journal-sync-transactional`, `journal-sync-non-transactional` và `blockOnDurableSend` có chủ đích; xây kịch bản đo và kiểm chứng crash recovery.
+> **Chapter:** Artemis Storage  
+> **Scope:** Apache ActiveMQ **Artemis**, Java JMS producers/consumers, and Core journal. This lesson focuses on send confirmation boundaries, transaction commits, storage synchronization, and crash recovery; do not apply these parameters directly to ActiveMQ Classic.  
+> **Goal:** Distinguish `send()` returning, `session.commit()` succeeding, and the journal actually being synced; intentionally configure `journal-sync-transactional`, `journal-sync-non-transactional`, and `blockOnDurableSend`; build scenarios to measure and verify crash recovery.
 
-## 1. Gửi thành công chưa chắc là dữ liệu đã nằm bền vững trên đĩa
+## 1. A successful send does not guarantee data is durable on disk
 
-Một dịch vụ thanh toán phát message `PaymentCaptured`:
+A payment service publishes a `PaymentCaptured` message:
 
 ```java
 producer.send(message);
 System.out.println("Message sent");
 ```
 
-Dòng log này không thể tự trả lời: nếu broker Artemis bị crash ngay sau đó, message có tồn tại khi restart không? Câu trả lời phụ thuộc vào **toàn bộ đường đi** từ JMS client tới journal:
+This log line cannot answer on its own: if the Artemis broker crashes right after, will the message still exist on restart? The answer depends on the **entire path** from the JMS client to the journal:
 
 ```mermaid
 flowchart LR
-  P["Ứng dụng Java"] -->|"send / commit"| C["Artemis JMS client<br/>buffer, transport"]
+  P["Java Application"] -->|"send / commit"| C["Artemis JMS client<br/>buffer, transport"]
   C -->|"protocol request"| B["Broker<br/>route + transaction"]
   B -->|"journal append"| J["Journal buffer / OS cache"]
   J -->|"sync policy"| D["Durable storage"]
-  B -. "response theo protocol" .-> C
+  B -. "protocol response" .-> C
   C -. "return / exception" .-> P
   B --> Q["Queue / consumer"]
 ```
 
-Ba mốc phải phân biệt:
+Three milestones must be distinguished:
 
-1. **API completion:** `send()` hoặc `commit()` đã trở về mà không ném lỗi.
-2. **Broker confirmation:** client đã đợi và nhận phản hồi từ broker cho thao tác tương ứng.
-3. **Durability boundary:** broker đã yêu cầu đồng bộ các journal records thích hợp xuống storage theo cấu hình.
+1. **API completion:** `send()` or `commit()` returned without throwing an exception.
+2. **Broker confirmation:** the client waited for and received a response from the broker for the corresponding operation.
+3. **Durability boundary:** the broker requested synchronization of the relevant journal records down to storage according to configuration.
 
-Chúng chỉ gắn với nhau bằng một bảo đảm có ý nghĩa khi biết rõ **delivery mode, transaction mode, kiểu client confirmation, journal synchronization và trạng thái persistent storage**. Một phương thức Java trả về nhanh không thể thay cho bằng chứng sync.
+They combine into a meaningful guarantee only when you clearly know the **delivery mode, transaction mode, client confirmation mode, journal synchronization, and persistent storage state**. A fast-returning Java method cannot substitute for sync evidence.
 
-## 2. Hai đường ghi khác nhau: non-transactional và transactional
+## 2. Two distinct write paths: non-transactional and transactional
 
-### 2.1. Persistent send không transaction
+### 2.1. Non-transactional persistent send
 
 ```java
 Session session = connection.createSession(
@@ -48,15 +48,15 @@ producer.setDeliveryMode(DeliveryMode.PERSISTENT);
 producer.send(session.createTextMessage("payment-42"));
 ```
 
-Với Session không transacted, lần gửi là một thao tác JMS độc lập. Khi broker ghi persistent message qua đường này, cờ liên quan trực tiếp tới sync là:
+With a non-transacted Session, the send is a standalone JMS operation. When the broker writes a persistent message via this path, the flag directly governing sync is:
 
 ```xml
 <journal-sync-non-transactional>true</journal-sync-non-transactional>
 ```
 
-Vẫn phải hỏi: Artemis client có **đợi server xác nhận durable send** hay không? Nếu sử dụng kiểu gửi không blocking, `send()` có thể trả về trước khi broker hoàn tất xử lý, bất kể broker được cấu hình sync cẩn thận đến đâu.
+You must still ask: does the Artemis client **wait for the server to confirm the durable send**? If a non-blocking send mode is used, `send()` can return before the broker finishes processing, regardless of how strictly the broker's sync is configured.
 
-### 2.2. Persistent send trong JMS transaction
+### 2.2. Persistent send inside a JMS transaction
 
 ```java
 Session session = connection.createSession(
@@ -66,83 +66,83 @@ MessageProducer producer = session.createProducer(queue);
 producer.setDeliveryMode(DeliveryMode.PERSISTENT);
 
 producer.send(session.createTextMessage("payment-42"));
-// Gửi trong transaction chưa phải publish được commit.
+// Sending inside a transaction is not yet a committed publish.
 session.commit();
 ```
 
-`send()` chỉ thêm hoạt động vào transaction của Session; **`session.commit()`** mới là ranh giới hoàn tất transaction. Nếu `rollback()`, message từ transaction đó không trở thành một message đã commit để consumer xử lý.
+`send()` only adds work to the Session's transaction; **`session.commit()`** is the transaction completion boundary. If you call `rollback()`, messages from that transaction do not become committed messages for consumers to process.
 
-Artemis lưu các operation records và transaction records cần cho recovery; ranh giới sync của transaction do:
+Artemis persists the operation records and transaction records needed for recovery; the transaction sync boundary is governed by:
 
 ```xml
 <journal-sync-transactional>true</journal-sync-transactional>
 ```
 
-quy định. `journal-sync-transactional` ảnh hưởng commit của JMS transaction chứa message persistent, không phải là thuộc tính để tăng độ bền cho riêng lệnh `send()` trước commit.
+`journal-sync-transactional` affects commits of JMS transactions containing persistent messages, not a property that increases durability for individual `send()` calls prior to commit.
 
-### 2.3. Bảng trạng thái cần ghi nhớ
+### 2.3. State table to remember
 
-| Tình huống | Message được coi là committed? | Điều kiện để kỳ vọng recovery |
+| Situation | Is the message considered committed? | Conditions required to expect recovery |
 |---|---|---|
-| Non-transacted `NON_PERSISTENT` send | Có thể được dispatch ngay | Không có bảo đảm lưu sau crash như persistent |
-| Non-transacted `PERSISTENT` send | Khi broker chấp nhận thao tác | Client confirmation + `journal-sync-non-transactional` + persistence/storage |
-| Transacted send đã gọi `send`, chưa `commit` | **Chưa** | Không được giả định có message committed |
-| Transacted send rồi `rollback` | **Không** | Message của transaction được rollback |
-| Transacted `commit` đã được xác nhận thành công | Có | `journal-sync-transactional` + storage đúng |
-| `commit` bị timeout/mất connection trước reply | **Không rõ** đối với producer | Cần đối soát, retry an toàn cùng business event ID |
+| Non-transacted `NON_PERSISTENT` send | May be dispatched immediately | No crash-survival guarantee like persistent |
+| Non-transacted `PERSISTENT` send | Once the broker accepts the operation | Client confirmation + `journal-sync-non-transactional` + persistence/storage |
+| Transacted send called `send`, not yet `commit` | **Not yet** | Must not assume message is committed |
+| Transacted send followed by `rollback` | **No** | Transaction's messages are rolled back |
+| Transacted `commit` confirmed successful | Yes | `journal-sync-transactional` + proper storage |
+| `commit` timed out / lost connection before reply | **Unknown** to the producer | Needs reconciliation and safe retry with same business event ID |
 
-**Không có ô nào trong bảng chứng minh consumer đã xử lý nghiệp vụ.** Producer commit chỉ chứng minh việc broker chấp nhận/giao dịch gửi theo hợp đồng; nhận/ack của consumer là bước khác.
+**No cell in this table proves the consumer has processed the business logic.** Producer commit only proves broker acceptance/send transaction per contract; consumer receive/ack is a separate step.
 
-## 3. Journal append khác journal sync như thế nào?
+## 3. How does journal append differ from journal sync?
 
-Artemis lưu trạng thái bền vững của messaging bằng journal và những khu vực storage liên quan. Journal lưu các bản ghi cần để phục hồi message, references, transaction operations, commit và acknowledgment theo cách Artemis triển khai.
+Artemis stores durable messaging state using the journal and related storage areas. The journal holds records needed to recover messages, references, transaction operations, commits, and acknowledgments as implemented by Artemis.
 
 ```text
-Producer -> broker nhận persistent message
+Producer -> broker receives persistent message
                 |
                 +--> append journal record
                 |      |
-                |      +-- record có thể đang trong buffer/page cache
+                |      +-- record may sit in buffer/page cache
                 |      |
-                |      +-- đồng bộ journal theo policy
+                |      +-- sync journal per policy
                 |                 |
-                |                 +-- storage nhận yêu cầu durable flush
+                |                 +-- storage receives durable flush request
                 |
-                +--> broker gửi response theo protocol/client mode
+                +--> broker sends response per protocol/client mode
 ```
 
-**Append** có thể chỉ cho thấy dữ liệu đã ghi vào bộ đệm hoặc OS page cache. **Sync** buộc broker chờ ranh giới đồng bộ của những record liên quan trước khi coi chúng đã đáp ứng cấu hình độ bền. Nếu broker không yêu cầu sync mà vẫn gửi confirmation, dữ liệu có thể chưa qua ranh giới bền vững tại thời điểm client nhận phản hồi.
+**Append** may only indicate data has been written into a buffer or OS page cache. **Sync** forces the broker to wait for the synchronization boundary of the relevant records before considering them compliant with durability configuration. If the broker sends confirmation without requesting sync, data may not yet have crossed the durable boundary when the client receives the response.
 
-### 3.1. Hai cờ sync không thay cho nhau
+### 3.1. The two sync flags do not substitute for each other
 
-| Tùy chọn `broker.xml` | Nhóm ghi áp dụng | Khi `true` | Khi `false` |
+| `broker.xml` option | Write group covered | When `true` | When `false` |
 |---|---|---|---|
-| `journal-sync-non-transactional` | Persistent journal writes **không dùng transaction** | Yêu cầu đồng bộ phù hợp với đường non-tx | Có rủi ro mất record chưa kịp flush sau sự cố đột ngột |
-| `journal-sync-transactional` | Transaction journal boundaries, đặc biệt prepare/commit | Yêu cầu đồng bộ transaction state cần phục hồi | Có rủi ro mất transaction records chưa kịp sync sau sự cố |
+| `journal-sync-non-transactional` | Persistent journal writes **not using transactions** | Requests sync appropriate for the non-tx path | Risk of losing unflushed records on sudden failure |
+| `journal-sync-transactional` | Transaction journal boundaries, especially prepare/commit | Requests sync for transaction state needed for recovery | Risk of losing unsynced transaction records on sudden failure |
 
-Hai setting thường được bật mặc định trong các bản Artemis phổ biến, nhưng nên cấu hình **tường minh** với yêu cầu độ bền của hệ thống và đối chiếu đúng bản đang triển khai. Nếu hệ thống có cả non-tx producer và transacted consumer, **cả hai đường** đều có ý nghĩa.
+Both settings are typically enabled by default in common Artemis releases, but should be configured **explicitly** according to your system's durability requirements and verified against your exact deployed version. If your system has both non-tx producers and transacted consumers, **both paths** matter.
 
-### 3.2. Đồng bộ journal có phải bảo đảm tuyệt đối?
+### 3.2. Is journal sync an absolute guarantee?
 
-Không. Sync dựa trên hợp đồng và hành vi thực tế của OS, filesystem, disk/controller và thiết bị lưu trữ. Các trường hợp nằm ngoài bảo đảm đơn giản “journal đã sync” gồm:
+No. Sync relies on the contract and actual behavior of the OS, filesystem, disk/controller, and storage device. Scenarios outside a simple "journal synced" guarantee include:
 
-- Disk/controller hỏng vật lý hoặc thiết bị nói đã flush nhưng thực tế không bền vững.
-- Broker mất hẳn node/disk trước khi state được backup/replicate đủ.
-- Mount nhầm data volume khi khởi động lại.
-- Message expired, bị purge hoặc đã được consumer ack hợp lệ.
-- HA/failover chuyển sang node không có cùng dữ liệu.
+- Physical disk/controller failure or a device claiming to flush when it actually is not durable.
+- Complete loss of the broker node/disk before state was adequately backed up or replicated.
+- Mounting the wrong data volume on restart.
+- Messages that expired, were purged, or were validly ACKed by a consumer.
+- HA/failover switching to a node lacking the same data.
 
-**Crash recovery trên cùng storage** khác **disaster recovery khi mất storage**. Đừng đồng nhất sync journal với replication/backup hoặc exactly-once business processing.
+**Crash recovery on the same storage** differs from **disaster recovery upon storage loss**. Do not equate journal sync with replication/backup or exactly-once business processing.
 
-## 4. Ví dụ `broker.xml`: cấu hình nhấn mạnh độ bền
+## 4. `broker.xml` example: durability-focused configuration
 
-Các phần tử dưới đây thuộc `<core>` của Artemis `broker.xml`. Đây là **đoạn cấu hình**, không phải toàn bộ file; cần ghép vào cấu hình đang chạy thay vì thêm một `<core>` thứ hai.
+The elements below belong inside `<core>` of Artemis `broker.xml`. This is a **configuration fragment**, not a complete file; merge it into the active configuration rather than adding a second `<core>`.
 
 ```xml
-<!-- Trong <core> của broker.xml Artemis -->
+<!-- Inside <core> of Artemis broker.xml -->
 <persistence-enabled>true</persistence-enabled>
 
-<!-- NIO chạy được trên nhiều môi trường thử nghiệm. -->
+<!-- NIO works across many test environments. -->
 <journal-type>NIO</journal-type>
 
 <journal-sync-non-transactional>true</journal-sync-non-transactional>
@@ -157,41 +157,41 @@ Các phần tử dưới đây thuộc `<core>` của Artemis `broker.xml`. Đâ
 </addresses>
 ```
 
-Giải thích:
+Explanation:
 
-1. `persistence-enabled=true` cho phép broker sử dụng persistence. Khi đã tắt persistence, không lấy `PERSISTENT` và hai cờ sync làm bằng chứng message sống qua restart.
-2. `journal-type=NIO` chọn Java NIO. Artemis còn hỗ trợ `ASYNCIO` trên hệ thống có native AIO phù hợp và `MAPPED` trên phiên bản triển khai hỗ trợ; mỗi backend có đặc tính I/O/tuning khác nhau.
-3. `journal-sync-non-transactional=true` và `journal-sync-transactional=true` đặt ưu tiên bền vững ở cả hai loại đường ghi.
-4. `durable=true` mô tả **queue definition** bền vững. Nó **không tự biến** `DeliveryMode.NON_PERSISTENT` thành persistent message.
-5. `ANYCAST` và queue tên `payments.events` khớp với Java `Session.createQueue("payments.events")`. Đừng dùng JMS Topic cùng tên rồi suy ra routing giống queue.
+1. `persistence-enabled=true` allows the broker to use persistence. When persistence is disabled, do not treat `PERSISTENT` and the two sync flags as proof that messages survive restarts.
+2. `journal-type=NIO` selects Java NIO. Artemis also supports `ASYNCIO` on systems with proper native AIO and `MAPPED` on supported releases; each backend has different I/O and tuning characteristics.
+3. `journal-sync-non-transactional=true` and `journal-sync-transactional=true` prioritize durability on both write paths.
+4. `durable=true` defines a durable **queue definition**. It **does not turn** `DeliveryMode.NON_PERSISTENT` into a persistent message.
+5. `ANYCAST` and queue name `payments.events` match Java `Session.createQueue("payments.events")`. Do not use a JMS Topic of the same name and expect queue-like routing.
 
-Bài kiểm thử nên provision **durable queue** trước, tránh để việc auto-create/auto-delete gây sai kết luận “journal mất message”.
+Test suites should pre-provision the **durable queue** to avoid letting auto-create/auto-delete cause a false "journal lost messages" conclusion.
 
-### 4.1. Cấu hình thử nghiệm ưu tiên tốc độ, chỉ trong staging
+### 4.1. Speed-oriented test configuration, staging only
 
 ```xml
 <journal-sync-non-transactional>false</journal-sync-non-transactional>
 <journal-sync-transactional>false</journal-sync-transactional>
 ```
 
-Đổi thành `false` là **thay đổi độ bền được bảo đảm**, không chỉ một mẹo tăng tốc. Khi xảy ra crash đột ngột, những records chưa được đồng bộ có thể mất; điều này có thể dẫn tới mất message hoặc mất transaction đã được ứng dụng tưởng là commit thành công.
+Setting these to `false` **changes the durability guarantee**, not merely a speed tweak. On a sudden crash, unsynced records can be lost, potentially losing messages or transactions the application believed were committed.
 
-Không dùng cấu hình này cho message tài chính/audit hoặc lệnh nghiệp vụ không thể tái tạo chỉ vì một benchmark cho throughput cao hơn.
+Never use this configuration for financial/audit messages or non-reproducible business commands just because a benchmark showed higher throughput.
 
-### 4.2. Đừng chỉ lưu mỗi journal
+### 4.2. Do not back up only the journal
 
-Storage Artemis có thể có:
+Artemis storage can include:
 
-- **Message journal** và **bindings journal**.
-- **Page files** nếu address đi vào paging.
-- **Large-message files** với message đủ lớn.
-- Dữ liệu scheduler/HA/replication tùy tính năng và topology.
+- **Message journal** and **bindings journal**.
+- **Page files** if an address enters paging.
+- **Large-message files** for sufficiently large messages.
+- Scheduler/HA/replication data depending on features and topology.
 
-Khi chuyển volume, backup/restore hay chạy failover, phải quản lý **toàn bộ vùng state cần phục hồi**, không chỉ copy một vài journal files rồi kết luận dữ liệu đã đầy đủ.
+When moving volumes, backing up/restoring, or failing over, you must manage **the entire set of recoverable state regions**, not just copy a few journal files and assume the data is complete.
 
-## 5. Client `blockOnDurableSend`: xác nhận giao thức hay đồng bộ đĩa?
+## 5. Client `blockOnDurableSend`: protocol confirmation or disk sync?
 
-Artemis Core/JMS client có tùy chọn `blockOnDurableSend` (tên trong các cách cấu hình khác nhau có thể thay đổi). Nó điều khiển việc client gửi **durable message** có **chờ phản hồi của broker** hay không.
+The Artemis Core/JMS client has the `blockOnDurableSend` option (exact property names may vary across configuration mechanisms). It controls whether a client sending a **durable message** **waits for the broker's response**.
 
 ```java
 import org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory;
@@ -202,36 +202,36 @@ ActiveMQConnectionFactory factory =
 factory.setBlockOnDurableSend(true);
 ```
 
-Đây là API **Artemis client-specific**, không phải method trên JMS chuẩn `ConnectionFactory` và không phải thuộc tính của ActiveMQ Classic.
+This is an **Artemis-specific client API**, not a method on standard JMS `ConnectionFactory` and not an ActiveMQ Classic property.
 
-### 5.1. Ma trận gửi persistent không transaction
+### 5.1. Non-transactional persistent send matrix
 
-| `blockOnDurableSend` | `journal-sync-non-transactional` | Diễn giải `send()` trả thành công |
+| `blockOnDurableSend` | `journal-sync-non-transactional` | Interpretation of `send()` returning successfully |
 |---|---|---|
-| true | true | Client đợi xác nhận broker; với store hoạt động đúng, xác nhận được gắn với đường journal sync của non-tx durable send |
-| true | false | Client nhận phản hồi xử lý, **không chứng minh** record đã được sync xuống durable storage |
-| false | true | `send()` có thể trả trước phản hồi; broker có thể hoàn tất sync sau đó, nhưng lời gọi **chưa chứng minh kết quả** |
-| false | false | Có cả cửa sổ gửi không blocking và ghi không sync; cần chấp nhận rõ nguy cơ mất data |
+| true | true | Client waits for broker confirmation; with a healthy store, confirmation is tied to the non-tx durable send journal sync path |
+| true | false | Client receives processing response, **does not prove** the record was synced to durable storage |
+| false | true | `send()` may return before response; broker may finish sync afterward, but the call **has not proven the outcome** |
+| false | false | Both non-blocking send window and unsynced write exist; must explicitly accept data-loss risk |
 
-**Không dùng ma trận này cho transacted Session.** Khi transacted, phải xem `session.commit()`, transaction journal records và `journal-sync-transactional`.
+**Do not apply this matrix to a transacted Session.** When transacted, examine `session.commit()`, transaction journal records, and `journal-sync-transactional`.
 
-Một tùy chọn tương tự `blockOnNonDurableSend` chỉ điều chỉnh việc chờ xác nhận của **non-durable sends**; nó **không** tạo bảo đảm persistent recovery. Tương tự, bật TLS hoặc transaction ở ứng dụng không thể làm broker fsync nếu journal sync đã tắt.
+A similar option `blockOnNonDurableSend` only adjusts waiting for **non-durable sends**; it **does not** provide persistent recovery guarantees. Likewise, enabling TLS or application-level transactions cannot make the broker fsync if journal sync is disabled.
 
-### 5.2. Thư viện/framework có thể che cấu hình thực tế
+### 5.2. Libraries/frameworks can mask effective configuration
 
-Trong Spring, `JmsTemplate` hoặc pooled `ConnectionFactory` có thể dùng connection đã được tạo từ trước; thay config của underlying factory không nhất thiết ảnh hưởng ngay các pooled connections. Cần kiểm tra:
+In Spring, `JmsTemplate` or a pooled `ConnectionFactory` may reuse already-created connections; mutating the underlying factory config will not necessarily affect existing pooled connections. Verify:
 
-- Artemis client artifact và namespace `javax.jms`/`jakarta.jms` thực tế.
-- `DeliveryMode` của message do producer/template áp dụng.
-- Có JMS transaction do listener/container quản lý không?
-- `blockOnDurableSend` và các tùy chọn send/transport đang có hiệu lực?
-- Lời gọi `convertAndSend` có nằm trong callback transaction chưa commit không?
+- Actual Artemis client artifact and `javax.jms`/`jakarta.jms` namespace.
+- `DeliveryMode` applied to messages by the producer/template.
+- Whether JMS transactions are managed by a listener/container.
+- Effective `blockOnDurableSend` and send/transport options.
+- Whether `convertAndSend` runs inside an uncommitted transaction callback.
 
-**Đợi broker confirm** không đồng nghĩa **consumer đã xử lý message**. Hai điều đó xảy ra ở hai transaction/lifecycle khác nhau.
+**Waiting for broker confirmation** does not mean **the consumer has processed the message**. Those two events occur in different transactions and lifecycles.
 
-## 6. Java JMS: producer non-transacted để đo durable send
+## 6. Java JMS: non-transacted producer to measure durable send
 
-Các đoạn Java sau dùng `javax.jms` với một bản Artemis JMS client tương thích. Khi dự án dùng Jakarta Messaging, chọn `jakarta.jms` và artifact client phù hợp; không ghép import giữa hai namespace.
+The following Java snippets use `javax.jms` with a compatible Artemis JMS client. When a project uses Jakarta Messaging, choose `jakarta.jms` and the matching client artifact; do not mix imports between the two namespaces.
 
 ```java
 import javax.jms.Connection;
@@ -275,19 +275,19 @@ public final class NonTransactionalSender {
             }
         } finally {
             connection.close();
-            // Production: quản lý factory/connection theo app/pool lifecycle.
+            // Production: manage factory/connection via app/pool lifecycle.
         }
     }
 }
 ```
 
-Trong cấu hình broker sync nontransactional=true, `blockOnDurableSend(true)` giúp chương trình đợi confirmation phù hợp. **Nếu kết nối mất trong send**, producer có thể không biết liệu broker đã lưu message chưa; không retry với `eventId` mới cho cùng một business event.
+With broker `journal-sync-non-transactional=true`, `blockOnDurableSend(true)` makes the program wait for proper confirmation. **If the connection drops during `send`**, the producer may not know whether the broker persisted the message; do not retry with a new `eventId` for the same business event.
 
-### 6.1. Gửi không transaction không cần `Connection.start()`
+### 6.1. Non-transacted sending does not require `Connection.start()`
 
-`Connection.start()` phục vụ bật message delivery tới consumer. Producer chỉ gửi không cần start để gửi. Không đặt `start/stop` trong mỗi send worker nếu Connection dùng chung cho cả consumer và producer.
+`Connection.start()` enables message delivery to consumers. A producer-only flow does not need `start()` to send. Do not place `start/stop` inside every send worker if the `Connection` is shared between consumers and producers.
 
-### 6.2. Đo send latency, không giả định nó bằng fsync duration
+### 6.2. Measure send latency without assuming it equals fsync duration
 
 ```java
 long started = System.nanoTime();
@@ -296,9 +296,9 @@ long elapsedNanos = System.nanoTime() - started;
 System.out.println("sendLatencyMs=" + elapsedNanos / 1_000_000.0);
 ```
 
-Nếu `blockOnDurableSend=false`, latency thấp có thể chỉ phản ánh thao tác ở client; nếu true và sync true, nó còn chứa broker/journal/response path. So sánh trong **cùng cấu hình, cùng network và cùng loại message**.
+If `blockOnDurableSend=false`, low latency may reflect only client-side work; if true and sync is true, it includes the broker/journal/response path. Compare within the **same configuration, network, and message type**.
 
-## 7. Java JMS: transaction, send và commit tách biệt
+## 7. Java JMS: separating transaction, send, and commit
 
 ```java
 import javax.jms.Connection;
@@ -362,15 +362,15 @@ public final class TransactionalSender {
 }
 ```
 
-**Phép kiểm chứng quan trọng:**
+**Important verification checks:**
 
-- `send("evt-rollback", false)` không được tạo một **committed delivery**.
-- `send("evt-commit", true)` được broker xem là transaction đã commit, với độ bền qua recovery chịu chi phối bởi `journal-sync-transactional` và storage.
-- Nếu `commit()` timeout, **không** được kết luận transaction chắc chắn rollback; broker có thể đã commit rồi mất reply.
+- `send("evt-rollback", false)` must not produce a **committed delivery**.
+- `send("evt-commit", true)` is treated by the broker as a committed transaction, with survival across recovery governed by `journal-sync-transactional` and storage.
+- If `commit()` times out, **do not** conclude the transaction definitely rolled back; the broker may have committed before the reply was lost.
 
-### 7.1. Transaction batch không đồng nghĩa mỗi send đã bền ngay
+### 7.1. Transaction batching does not make each send durable immediately
 
-Một producer gửi 100 messages trong một JMS transaction:
+A producer sends 100 messages in one JMS transaction:
 
 ```java
 for (int i = 0; i < 100; i++) {
@@ -381,15 +381,15 @@ for (int i = 0; i < 100; i++) {
 session.commit();
 ```
 
-Trước commit, 100 lệnh gửi vẫn là các operation thuộc **cùng transaction**. Nếu rollback, không publish chúng như một transaction thành công. Nếu commit được broker xác nhận và journal sync transactional=true, đây là **một ranh giới durability cho transaction**, không phải 100 “cam kết” riêng tương ứng từng lần `send()`.
+Before commit, the 100 sends remain operations inside **the same transaction**. On rollback, none are published as a successful transaction. When commit is confirmed by the broker with `journal-sync-transactional=true`, this is **one durability boundary for the transaction**, not 100 separate "guarantees" corresponding to each `send()`.
 
-Batch giúp giảm overhead nhưng có các đánh đổi: latency chờ commit, dung lượng in-flight, lỗi trả về cho cả batch, và khả năng retry tạo duplicate nếu commit outcome chưa rõ. Gắn ID từng message và ID batch để đối soát.
+Batching reduces overhead but carries trade-offs: latency waiting for commit, in-flight size, batch-wide errors, and potential duplicate retries if commit outcome is unclear. Attach both per-message IDs and a batch ID for reconciliation.
 
-## 8. Consumer acknowledgment cũng có ranh giới journal
+## 8. Consumer acknowledgment also has a journal boundary
 
-Producer commit là **lệnh phát message**, còn consumer commit/ack là **lệnh kết thúc việc nhận message**. Một durable message đã ghi xuống journal có thể được consumer xử lý rồi ack hợp lệ và không còn pending khi broker restart.
+Producer commit is **the act of publishing the message**, whereas consumer commit/ack is **the act of finishing receipt of the message**. A durable message written to the journal can be processed and validly ACKed by a consumer, leaving nothing pending when the broker restarts.
 
-Ví dụ consumer transacted:
+Transacted consumer example:
 
 ```java
 Connection connection = factory.createConnection();
@@ -404,10 +404,10 @@ try {
 
             Message m = consumer.receive(5_000L);
             if (m != null) {
-                // Ghi business DB effect idempotent trước.
+                // Record idempotent business DB effect first.
                 processPaymentOnce(m.getStringProperty("eventId"));
 
-                session.commit(); // Xác nhận nhận message trong JMS transaction.
+                session.commit(); // Confirm message receipt in JMS transaction.
             }
         } catch (JMSException | RuntimeException e) {
             try { session.rollback(); }
@@ -426,61 +426,61 @@ try {
 }
 ```
 
-Đoạn này là **minh họa luồng xử lý**, giả định `factory`, `processPaymentOnce(...)`, `MessageConsumer` và các import đã có trong ứng dụng. DB transaction từ `processPaymentOnce` **không tự nằm trong local JMS Session transaction**.
+This snippet **illustrates processing flow**, assuming `factory`, `processPaymentOnce(...)`, `MessageConsumer`, and imports exist in the application. The DB transaction inside `processPaymentOnce` **is not automatically part of the local JMS Session transaction**.
 
-Nếu DB commit thành công nhưng crash trước JMS commit, broker có thể redeliver. Nếu ack/transaction đã commit thành công, không mong message còn pending chỉ vì storage vẫn hoạt động tốt. Do đó một phép thử durability của producer phải **tắt consumer cho tới khi broker phục hồi**.
+If the DB commits successfully but crashes before JMS commit, the broker can redeliver. If the ack/transaction has already committed, do not expect the message to remain pending just because storage is working properly. Therefore, a producer durability test must **disable consumers until after the broker recovers**.
 
-### 8.1. Unknown outcome ở phía consumer
+### 8.1. Unknown outcome on the consumer side
 
-Khi `session.commit()` ném exception do mất kết nối, consumer không biết broker đã ghi nhận ack hay chưa. Nếu message redeliver, consumer phải sử dụng **idempotency key** trong DB để không thực hiện side effect trùng. Độ bền của producer **không** giải quyết vấn đề transaction phân tán giữa JMS và database.
+When `session.commit()` throws an exception due to a disconnect, the consumer does not know whether the broker recorded the ack. If the message redelivers, the consumer must use an **idempotency key** in the DB to avoid applying duplicate side effects. Producer durability **does not** solve distributed transactions between JMS and a database.
 
-## 9. Bảng cửa sổ sự cố: lúc nào có thể mất hoặc lặp message?
+## 9. Failure window table: when can messages be lost or duplicated?
 
-| Case | Điểm xảy ra lỗi | Kết quả phải dự trù |
+| Case | Failure point | Outcome to anticipate |
 |---|---|---|
-| N1 | Non-tx `send` chưa đến broker | Không kỳ vọng có message |
-| N2 | Non-tx `send` đang chạy, connection mất trước phản hồi | Producer **không biết** broker đã lưu hay chưa |
-| N3 | Non-tx persistent send được confirm, client block=true, non-tx sync=true | Kỳ vọng recovery trên cùng storage nếu chưa ack/expire |
-| N4 | Non-tx sync=false, crash đột ngột khi record chưa flush | **Có nguy cơ mất** message đã được xác nhận |
-| T1 | Transactional `send` đã chạy, chưa commit | Không coi message là committed |
-| T2 | Transactional `rollback` | Không publish message từ transaction đó |
-| T3 | Commit được confirm, transactional sync=true | Kỳ vọng committed transaction sống qua crash trên cùng storage |
-| T4 | Commit đã xử lý nhưng reply mất | Client **không biết outcome**; retry cần giữ event ID |
-| T5 | Transactional sync=false, crash trước journal flush | **Có nguy cơ mất** committed transaction |
-| C1 | Consumer receive rồi crash trước ack/commit | Có thể redelivery theo broker policy |
-| C2 | DB commit rồi consumer crash trước JMS commit | Redelivery có thể dẫn tới duplicate side effect nếu không idempotent |
-| C3 | Consumer JMS ack/commit thành công, queue rỗng sau restart | Có thể là **hành vi đúng**, không phải mất persistence |
+| N1 | Non-tx `send` did not reach broker | Do not expect the message |
+| N2 | Non-tx `send` in progress, connection lost before reply | Producer **does not know** whether broker persisted it |
+| N3 | Non-tx persistent send confirmed, client block=true, non-tx sync=true | Expect recovery on same storage if not ACKed/expired |
+| N4 | Non-tx sync=false, sudden crash before record flushes | **Risk of losing** an already-confirmed message |
+| T1 | Transactional `send` executed, not yet committed | Do not treat message as committed |
+| T2 | Transactional `rollback` | Message from that transaction is not published |
+| T3 | Commit confirmed, transactional sync=true | Expect committed transaction to survive crash on same storage |
+| T4 | Commit processed on broker but reply lost | Client **does not know outcome**; retry must preserve event ID |
+| T5 | Transactional sync=false, crash before journal flush | **Risk of losing** committed transaction |
+| C1 | Consumer receives then crashes before ack/commit | Redelivery possible per broker policy |
+| C2 | DB commits then consumer crashes before JMS commit | Redelivery can cause duplicate side effects if not idempotent |
+| C3 | Consumer JMS ack/commit succeeds, queue empty after restart | May be **correct behavior**, not lost persistence |
 
-**Bảo đảm đồng bộ và crash-recovery** có giả định: broker khởi động lại trên đúng data volume, storage không hỏng và message không bị thay đổi trạng thái theo policy. Không kết luận rằng `journal-sync=true` ngăn mất dữ liệu khi mất hoàn toàn disk hoặc node chưa có bản sao.
+**Synchronization and crash-recovery guarantees** assume the broker restarts on the exact same data volume, storage is uncorrupted, and messages were not altered in state by policies. Never conclude that `journal-sync=true` prevents data loss if a disk is completely destroyed or a node lacks a replica.
 
-### 9.1. Graceful shutdown không mô phỏng mất điện
+### 9.1. Graceful shutdown does not simulate power loss
 
-Một lệnh dừng broker sạch thường có cơ hội flush và hoàn tất housekeeping. Vì vậy phép thử:
+A clean broker stop usually gets a chance to flush and finish housekeeping. Therefore the test:
 
 ```text
-stop broker gracefully -> start -> message còn
+stop broker gracefully -> start -> message still there
 ```
 
-**không** đủ chứng minh dữ liệu sống qua power loss. Cần phân biệt:
+is **not** enough to prove data survives power loss. Distinguish:
 
-- **Graceful shutdown:** ứng dụng/broker có thời gian hoàn tất flush.
-- **Kill broker process:** kiểm thử crash/recovery của tiến trình; OS và page cache có thể vẫn sống.
-- **Host/power/storage failure:** có thể mất cache chưa sync, disk/controller lỗi; cần môi trường lab riêng, không thử trên production.
+- **Graceful shutdown:** application/broker has time to finish flushing.
+- **Kill broker process:** tests process crash/recovery; OS and page cache may still survive.
+- **Host/power/storage failure:** can lose unsynced caches and suffer disk/controller errors; requires a dedicated lab environment, never test in production.
 
-Quan trọng: nếu thử `sync=false` hàng chục lần mà không mất message, điều đó **không chứng minh cấu hình an toàn**. OS có thể flush kịp ngẫu nhiên.
+Crucially: running `sync=false` dozens of times without losing a message **does not prove the configuration is safe**. The OS may simply happen to flush in time.
 
-## 10. Journal không bao trùm mọi storage path
+## 10. The journal does not cover every storage path
 
-Artemis còn có:
+Artemis also has:
 
-- **Bindings journal**: metadata queue/bindings.
-- **Paging files**: nơi giữ message/page khi address đi vào paging theo chính sách.
-- **Large message files**: dữ liệu lớn theo threshold.
-- **HA/replication storage**: phục vụ topology dự phòng, tùy loại HA.
+- **Bindings journal**: queue/binding metadata.
+- **Paging files**: where messages/pages are kept when an address enters paging per policy.
+- **Large-message files**: large data per threshold.
+- **HA/replication storage**: serves standby topology, depending on HA type.
 
-Do đó kiểm thử chỉ bằng một queue nhỏ chưa đi vào paging là **chưa đủ** nếu production có large messages/paging. Khi phục hồi, cần dùng đúng cả tập data directories và điều kiện HA.
+Thus testing only with a small queue that never triggers paging is **insufficient** if production uses large messages or paging. On recovery, you must use the complete set of data directories and HA conditions.
 
-### 10.1. Queue durable không tự đồng nghĩa message persistent
+### 10.1. A durable queue does not automatically mean persistent messages
 
 ```xml
 <address name="payments.events">
@@ -490,19 +490,19 @@ Do đó kiểm thử chỉ bằng một queue nhỏ chưa đi vào paging là **
 </address>
 ```
 
-Queue durable giúp broker khôi phục queue definition theo cấu hình; muốn giữ message qua crash phải có **persistent message**, transaction/ack status hợp lệ và storage bền vững. Ngược lại, persistent message gửi tới destination có lifecycle ngắn/non-durable không tự bảo đảm queue đó còn sau restart.
+A durable queue enables the broker to recover the queue definition per config; keeping messages across a crash requires **persistent messages**, valid transaction/ack status, and durable storage. Conversely, persistent messages sent to a short-lived/non-durable destination do not guarantee that queue survives a restart.
 
-Với JMS Topic, cần subscription queue tương ứng đã tồn tại đúng thời điểm publish; persistent publish khi chưa có durable subscriber phù hợp không tạo kho replay lịch sử.
+With a JMS Topic, the corresponding subscription queue must already exist at publish time; persistent publishing when no matching durable subscriber exists does not create a historical replay log.
 
-### 10.2. Journal backend, batching và sync latency
+### 10.2. Journal backend, batching, and sync latency
 
-Artemis hỗ trợ `NIO`, `ASYNCIO` và một số phiên bản có `MAPPED`. Các cài đặt buffer như `journal-buffer-timeout`, `journal-buffer-size`, `journal-max-io` liên quan hiệu năng và cần được dùng đúng theo journal backend. Không coi tuning buffer là cách thay thế an toàn cho `journal-sync-*`.
+Artemis supports `NIO`, `ASYNCIO`, and `MAPPED` in some versions. Buffer settings like `journal-buffer-timeout`, `journal-buffer-size`, and `journal-max-io` relate to performance and must match the journal backend. Never treat buffer tuning as a safe replacement for `journal-sync-*`.
 
-Chi phí xử lý một send/commit có thể gồm encode, network, routing, journal write, sync và server response. **Không phải mỗi lệnh gửi đều chờ hết những phần này** nếu client không blocking hay transaction chưa commit. Khi benchmark cần đo riêng **send latency** và **commit latency**, kèm số message mỗi transaction.
+The cost of processing a send/commit may include encoding, network, routing, journal write, sync, and server response. **Not every send call waits for all of these steps** if the client is non-blocking or the transaction has not committed yet. When benchmarking, measure **send latency** and **commit latency** separately, along with messages per transaction.
 
-## 11. Retry khi commit outcome không rõ: bảo toàn event ID
+## 11. Retrying on unknown commit outcome: preserving the event ID
 
-Giả sử:
+Suppose:
 
 ```mermaid
 sequenceDiagram
@@ -510,143 +510,143 @@ sequenceDiagram
     participant B as Artemis broker
     participant D as Journal / disk
     P->>B: JMS commit(eventId=evt-42)
-    B->>D: Append + sync theo transactional policy
-    D-->>B: hoàn tất
-    B--xP: Reply bị mất
-    Note over P: JMSException hoặc timeout<br/>không chứng minh rollback
+    B->>D: Append + sync per transactional policy
+    D-->>B: complete
+    B--xP: Reply lost
+    Note over P: JMSException or timeout<br/>does not prove rollback
 ```
 
-Kết quả thực tế có thể là message đã tồn tại ở broker mặc dù producer nghĩ send thất bại.
+The actual outcome may be that the message already exists on the broker even though the producer thinks the send failed.
 
-**Mẫu an toàn:**
+**Safe pattern:**
 
-1. Sinh `eventId` khi nghiệp vụ tạo event, không sinh mới mỗi lần retry.
-2. Nếu send/commit lỗi trước khi biết kết quả, ghi outcome là **UNKNOWN**.
-3. Retry hoặc điều tra sau đó bằng **cùng `eventId`**.
-4. Consumer lưu `eventId` với unique constraint trong **cùng DB transaction với business effect**.
-5. Ghi `eventId`, `JMSMessageID`, destination, commit phase, retry count và trace ID để đối soát.
-6. Với luồng DB update rồi publish event, áp **transactional outbox** hoặc giải pháp phối hợp giao dịch phù hợp; journal sync không gộp DB transaction với JMS.
+1. Generate `eventId` when the business event is created, not a fresh one on each retry.
+2. If send/commit fails before the outcome is known, record the outcome as **UNKNOWN**.
+3. Retry or investigate later using the **same `eventId`**.
+4. Consumer stores `eventId` with a unique constraint in the **same DB transaction as the business effect**.
+5. Log `eventId`, `JMSMessageID`, destination, commit phase, retry count, and trace ID for reconciliation.
+6. For flows that update a DB then publish an event, apply **transactional outbox** or an appropriate transaction coordination pattern; journal sync does not merge a DB transaction with JMS.
 
-Bảo đảm “message đã được ghi durable” và “một lần side effect nghiệp vụ” là hai mục tiêu khác nhau.
+Guaranteeing "the message was written durably" and "the business side effect executes once" are two separate goals.
 
-## 12. Phép thử có tiêu chí kiểm chứng
+## 12. Tests with verification criteria
 
-Chuẩn bị broker Artemis **staging tách biệt** với queue durable `payments.events`, đúng data volume; cấu hình persistence và sync như phần 4. Tắt consumer trong các phép thử kiểm chứng gửi để tránh message bị ack trước khi crash.
+Prepare an **isolated staging** Artemis broker with durable queue `payments.events` and the proper data volume; configure persistence and sync as in section 4. Disable consumers during send-durability tests so messages are not ACKed prior to crash.
 
-### Bài A — Non-transacted persistent send và restart
+### Test A — Non-transacted persistent send and restart
 
-1. Đặt `journal-sync-non-transactional=true`, `blockOnDurableSend=true`.
-2. Gửi 20 `eventId` riêng bằng `NonTransactionalSender`; ghi thành công từng lời gọi.
-3. Crash/restart broker test trên **cùng data volume**.
-4. Khởi động consumer transacted, đọc rồi ghi nhận event ID trước khi commit ack.
-5. Đối chiếu đủ 20 IDs, queue và log recovery.
+1. Set `journal-sync-non-transactional=true`, `blockOnDurableSend=true`.
+2. Send 20 distinct `eventId`s using `NonTransactionalSender`; record success for each call.
+3. Crash/restart the test broker on the **same data volume**.
+4. Start a transacted consumer, read and record each event ID before committing ACKs.
+5. Verify all 20 IDs, queue state, and recovery logs.
 
-**PASS:** những message đã được xác nhận theo hợp đồng gửi bền vững còn có thể đọc sau recovery; không có consumer/expiration làm lệch kết quả.
+**PASS:** messages confirmed under the durable send contract are still readable after recovery; no consumers or expirations skewed results.
 
-### Bài B — Transactional rollback so với commit
+### Test B — Transactional rollback vs. commit
 
 1. `TransactionalSender.send("evt-rollback", false)`.
 2. `TransactionalSender.send("evt-commit", true)`.
-3. Restart broker, không có consumer trước đó.
-4. Đọc queue và phân biệt message nào tồn tại.
+3. Restart the broker with no prior consumers.
+4. Read the queue and verify which message exists.
 
-**PASS:** rollback không publish, commit đúng trong điều kiện sync transactional=true và storage hợp lệ.
+**PASS:** rollback does not publish; commit succeeds under `journal-sync-transactional=true` and valid storage.
 
-### Bài C — Ngắt kết nối khi commit đang chạy
+### Test C — Disconnecting mid-commit
 
-1. Gửi nhiều transactions persistent, `eventId` khác nhau.
-2. Tại ranh giới commit, mô phỏng mất connection **trong staging**.
-3. Ghi nhận outcome không rõ của phía producer; không kết luận rollback.
-4. Phục hồi broker, đọc và đối soát `eventId`.
-5. Retry cùng `eventId` cho những case cần retry; consumer idempotent kiểm soát business effect.
+1. Send multiple persistent transactions with distinct `eventId`s.
+2. At the commit boundary, simulate connection loss **in staging**.
+3. Record the unknown outcome on the producer side; do not assume rollback.
+4. Recover the broker, inspect and reconcile `eventId`s.
+5. Retry with the same `eventId` for cases needing retry; idempotent consumer guards business effects.
 
-**PASS:** ứng dụng không mất khả năng đối soát và không nhân đôi side effect.
+**PASS:** the application retains reconciliation capability and does not duplicate side effects.
 
-### Bài D — So sánh bốn cấu hình sync
+### Test D — Comparing the four sync configurations
 
-| Case | Non-tx sync | Tx sync | Test trọng tâm | Rủi ro lý thuyết |
+| Case | Non-tx sync | Tx sync | Focus of test | Theoretical risk |
 |---|---|---|---|---|
-| D1 | true | true | Hai đường | Có sync boundary theo cả hai mode |
-| D2 | false | true | Non-tx | Có thể mất record non-tx chưa flush |
-| D3 | true | false | Tx | Có thể mất transaction record chưa flush |
-| D4 | false | false | Cả hai | Có cả hai lớp rủi ro |
+| D1 | true | true | Both paths | Sync boundary exists on both modes |
+| D2 | false | true | Non-tx | Unflushed non-tx records may be lost |
+| D3 | true | false | Tx | Unflushed transaction records may be lost |
+| D4 | false | false | Both | Both classes of risk present |
 
-Đo throughput, p50/p95/p99 send và commit, disk latency, sau đó thử restart/crash **đúng failure model**. **Không** đặt điều kiện PASS là `false` bắt buộc phải làm mất message: thiết bị có thể flush kịp; PASS là phân tích được mức bảo đảm giảm đi.
+Measure throughput, p50/p95/p99 send and commit latency, and disk latency, then run restart/crash tests **matching the failure model**. **Do not** require `false` to lose messages as a PASS condition: hardware may flush in time; PASS means analyzing the reduced guarantee level.
 
-### Bài E — Consumer rollback/ack không phản ánh độ bền của send
+### Test E — Consumer rollback/ack does not reflect send durability
 
-1. Producer commit 5 persistent messages.
-2. Consumer transacted nhận một message, ghi log rồi rollback.
-3. Quan sát redelivery và các chỉ số queue.
-4. Consumer nhận lại rồi commit.
-5. Restart broker và kiểm tra message đã ack không còn pending.
+1. Producer commits 5 persistent messages.
+2. Transacted consumer receives one message, logs it, then rolls back.
+3. Observe redelivery and queue metrics.
+4. Consumer receives again and commits.
+5. Restart the broker and verify ACKed messages are no longer pending.
 
-**PASS:** phân biệt crash recovery của message với trạng thái delivery/ack đã được ghi nhận.
+**PASS:** distinguishes message crash recovery from recorded delivery/ack state.
 
-### Bài F — Hai volume có cùng queue name nhưng khác dữ liệu
+### Test F — Two volumes with the same queue name but different data
 
-1. Gửi 5 persistent messages vào broker test dùng data directory A.
-2. Restart cùng directory A và xác nhận đủ messages.
-3. Trong một broker test khác dùng data directory B trống, tạo cùng queue `payments.events`.
-4. Quan sát B không tự có lịch sử message của A.
+1. Send 5 persistent messages to a test broker using data directory A.
+2. Restart with the same directory A and confirm all messages exist.
+3. On another test broker using an empty data directory B, create the same queue `payments.events`.
+4. Observe that B does not automatically contain A's message history.
 
-**PASS:** không suy luận queue name/XML đồng nghĩa tồn tại dữ liệu đã lưu ở volume khác.
+**PASS:** confirms queue names/XML do not imply data stored on another volume is present.
 
-### Bài G — Paging/large messages khi workload thực sử dụng
+### Test G — Paging/large messages when real workloads use them
 
-Gửi message persistent đủ đi vào paging hoặc large-message path trong test. Ghi `eventId` và checksum body, restart broker với **đúng tất cả data directories**, đọc lại checksum. Nếu chưa kích hoạt paging/large message thực tế, không đánh dấu đã kiểm thử đường đó.
+Send persistent messages sufficient to enter the paging or large-message path in testing. Record `eventId` and body checksums, restart the broker with **all correct data directories**, and re-read checksums. If paging/large-message paths were not actually triggered, do not mark those paths tested.
 
-### Bảng bằng chứng
+### Evidence table
 
-| Case | Mode | Client blocking | Tx sync | Non-tx sync | Crash point | Số event recovered |
+| Case | Mode | Client blocking | Tx sync | Non-tx sync | Crash point | Recovered events |
 |---|---|---|---|---|---|---|
-| A | PERSISTENT, non-tx | true | true | true | Sau send confirmed | |
-| B1 | PERSISTENT, tx | commit path | true | true | Sau rollback | |
-| B2 | PERSISTENT, tx | commit path | true | true | Sau commit | |
-| C | PERSISTENT, tx | commit path | true | true | Mất reply commit | |
-| D2 | PERSISTENT, non-tx | true | true | false | Crash đột ngột | |
-| D3 | PERSISTENT, tx | commit path | false | true | Crash đột ngột | |
+| A | PERSISTENT, non-tx | true | true | true | After send confirmed | |
+| B1 | PERSISTENT, tx | commit path | true | true | After rollback | |
+| B2 | PERSISTENT, tx | commit path | true | true | After commit | |
+| C | PERSISTENT, tx | commit path | true | true | Lost commit reply | |
+| D2 | PERSISTENT, non-tx | true | true | false | Sudden crash | |
+| D3 | PERSISTENT, tx | commit path | false | true | Sudden crash | |
 
-Ghi cả **Artemis version, client version/namespace, journal-type, OS/filesystem, data directory, disk/volume, message sizes, queue status, eventId inventory và broker recovery logs**. Những biến này cần thiết để giải thích kết quả.
+Also record **Artemis version, client version/namespace, `journal-type`, OS/filesystem, data directory, disk/volume, message sizes, queue status, `eventId` inventory, and broker recovery logs**. These variables are essential to explain outcomes.
 
-## 13. Những lỗi triển khai dễ gây nhầm lẫn
+## 13. Confusing implementation mistakes
 
-| Triệu chứng | Khả năng nguyên nhân | Kiểm tra thực tế |
+| Symptom | Likely cause | Actual check |
 |---|---|---|
-| Non-tx `send()` trả rất nhanh, nhưng message mất sau crash | Client không block, broker non-tx sync false, sai volume | Đọc effective client config, journal sync và storage |
-| Tx `send()` thành công nhưng consumer không thấy message | Chưa `session.commit()` hoặc đã rollback | Theo dõi tx commit phase |
-| `commit()` báo timeout, message vẫn có trong queue | Reply mất sau broker commit | Đánh dấu UNKNOWN, retry cùng eventId, consumer idempotent |
-| Message persistent không có sau restart | Đã ack/expire, queue auto-delete, sai address type hoặc volume | Đối chiếu queue metadata, journal recovery, DLQ và expiry |
-| Producer p99 tăng khi bật sync | Disk fsync chậm, journal backend, batch size, workload | Đo I/O, commit latency, throughput, tuning an toàn |
-| Failover sang node khác nhưng thiếu message | HA replication/shared storage chưa đáp ứng | Kiểm tra topology, synchronization/failover state |
-| Queue durable nhưng message non-persistent không hồi phục | Nhầm queue durability với message delivery mode | Gửi PERSISTENT và test lại |
-| Sync=false qua 100 lần restart vẫn giữ đủ data | OS flush kịp, đặc biệt khi stop sạch | Không suy ra power-loss guarantee từ test đó |
-| Consumer tác động DB hai lần dù sync=true | DB commit trước JMS ack; redelivery hợp lệ | Unique eventId và DB idempotency |
-| Chỉ backup journal, mất large-message data | Backup thiếu storage path | Sao lưu/khôi phục trọn bộ data directories |
+| Non-tx `send()` returns very fast, but messages disappear after crash | Client non-blocking, broker non-tx sync false, wrong volume | Read effective client config, journal sync, and storage |
+| Tx `send()` succeeds but consumer sees no messages | Missing `session.commit()` or rolled back | Trace tx commit phase |
+| `commit()` times out, yet message is in the queue | Reply lost after broker committed | Mark UNKNOWN, retry with same `eventId`, idempotent consumer |
+| Persistent message gone after restart | ACKed/expired, queue auto-deleted, wrong address type or volume | Check queue metadata, journal recovery, DLQ, and expiry |
+| Producer p99 rises when sync is enabled | Slow disk fsync, journal backend, batch size, workload | Measure I/O, commit latency, throughput, safe tuning |
+| Failover to another node loses messages | HA replication/shared storage insufficient | Check topology, synchronization/failover state |
+| Queue durable yet non-persistent messages fail to recover | Confusing queue durability with message delivery mode | Send `PERSISTENT` and retest |
+| `sync=false` survived 100 restarts without losing data | OS flushed in time, especially on clean stops | Do not infer power-loss guarantees from that test |
+| Consumer hits DB twice despite `sync=true` | DB committed before JMS ack; valid redelivery | Unique `eventId` and DB idempotency |
+| Backed up only journal, lost large-message data | Backup missed storage paths | Back up/restore the full set of data directories |
 
-## 14. Checklist trước production
+## 14. Pre-production checklist
 
-- [ ] Mọi luồng quan trọng phân biệt `send` returned, broker confirmation, JMS transaction commit và journal sync.
-- [ ] Đã bật persistence; message cần lưu dùng `DeliveryMode.PERSISTENT` và destination/queue bền vững phù hợp.
-- [ ] `journal-sync-non-transactional` có giá trị rõ theo mục tiêu non-tx send.
-- [ ] `journal-sync-transactional` có giá trị rõ theo mục tiêu tx commit/ack.
-- [ ] Artemis client effective `blockOnDurableSend` đáp ứng chính sách xác nhận non-tx persistent send.
-- [ ] Chọn đúng Artemis client artifact và namespace `javax.jms` hoặc `jakarta.jms`; không trộn với Classic client.
-- [ ] Không xem `send()` trong transacted Session là publish thành công khi chưa commit.
-- [ ] Khi commit outcome không rõ, retry với `eventId` ổn định và downstream idempotent.
-- [ ] Không nhầm transaction JMS với transaction database; đã kiểm tra outbox/idempotency nếu cần.
-- [ ] Data directories cho journal/bindings/pages/large messages tồn tại qua restart và phù hợp HA/backup.
-- [ ] Đã thử crash/recovery với failure model được ghi rõ, không chỉ graceful stop.
-- [ ] Đã đo send/commit latency, disk/journal sync và throughput theo cùng workload.
-- [ ] Không giảm bảo đảm durability để tối ưu performance mà chưa đánh giá hậu quả nghiệp vụ.
+- [ ] Critical flows distinguish `send` returned, broker confirmation, JMS transaction commit, and journal sync.
+- [ ] Persistence is enabled; messages needing durability use `DeliveryMode.PERSISTENT` and appropriate durable destinations/queues.
+- [ ] `journal-sync-non-transactional` is explicitly set per non-tx send goals.
+- [ ] `journal-sync-transactional` is explicitly set per tx commit/ack goals.
+- [ ] Effective Artemis client `blockOnDurableSend` satisfies the non-tx persistent send confirmation policy.
+- [ ] Correct Artemis client artifact and `javax.jms` or `jakarta.jms` namespace selected; never mixed with Classic client.
+- [ ] `send()` inside a transacted Session is never treated as a successful publish prior to commit.
+- [ ] On unknown commit outcomes, retries keep a stable `eventId` and downstream is idempotent.
+- [ ] JMS transactions are not confused with database transactions; outbox/idempotency verified where needed.
+- [ ] Data directories for journal/bindings/pages/large messages persist across restarts and align with HA/backup.
+- [ ] Crash/recovery tested against a documented failure model, not just graceful stops.
+- [ ] Send/commit latency, disk/journal sync, and throughput measured under the same workload.
+- [ ] Durability guarantees are never lowered for performance without evaluating business impact.
 
-## 15. Tài liệu tham khảo
+## 15. References
 
-1. [Apache ActiveMQ Artemis — Persistence](https://artemis.apache.org/components/artemis/documentation/latest/persistence.html): journal types, persistent store và `journal-sync-*`.
-2. [Apache ActiveMQ Artemis — Configuration Reference](https://artemis.apache.org/components/artemis/documentation/latest/configuration-index.html): thuộc tính journal và broker.
-3. [Apache ActiveMQ Artemis — Using JMS](https://artemis.apache.org/components/artemis/documentation/latest/using-jms.html): JMS producer/consumer và connection factory.
-4. [Apache ActiveMQ Artemis — Flow Control](https://artemis.apache.org/components/artemis/documentation/latest/flow-control.html): producer buffering/confirmation và flow control.
-5. [JMS `Session` API](https://docs.oracle.com/javaee/7/api/javax/jms/Session.html): `SESSION_TRANSACTED`, `commit` và `rollback`.
-6. [JMS `DeliveryMode` API](https://docs.oracle.com/javaee/7/api/javax/jms/DeliveryMode.html): semantics `PERSISTENT`/`NON_PERSISTENT`.
+1. [Apache ActiveMQ Artemis — Persistence](https://artemis.apache.org/components/artemis/documentation/latest/persistence.html): journal types, persistent store, and `journal-sync-*`.
+2. [Apache ActiveMQ Artemis — Configuration Reference](https://artemis.apache.org/components/artemis/documentation/latest/configuration-index.html): journal and broker properties.
+3. [Apache ActiveMQ Artemis — Using JMS](https://artemis.apache.org/components/artemis/documentation/latest/using-jms.html): JMS producer/consumer and connection factory.
+4. [Apache ActiveMQ Artemis — Flow Control](https://artemis.apache.org/components/artemis/documentation/latest/flow-control.html): producer buffering/confirmation and flow control.
+5. [JMS `Session` API](https://docs.oracle.com/javaee/7/api/javax/jms/Session.html): `SESSION_TRANSACTED`, `commit`, and `rollback`.
+6. [JMS `DeliveryMode` API](https://docs.oracle.com/javaee/7/api/javax/jms/DeliveryMode.html): `PERSISTENT`/`NON_PERSISTENT` semantics.
 
-> **Ghi nhớ:** `PERSISTENT` nói message **cần được lưu**, `session.commit()` xác nhận **transaction JMS**, hai thuộc tính `journal-sync-transactional`/`journal-sync-non-transactional` quyết định **điểm broker yêu cầu đồng bộ journal**, còn `blockOnDurableSend` quyết định **client có đợi phản hồi gửi**. Ghép đúng các ranh giới đó, kiểm tra recovery trên storage thực và luôn chuẩn bị idempotency cho kết quả commit không rõ.
+> **Remember:** `PERSISTENT` says the message **should be persisted**, `session.commit()` confirms the **JMS transaction**, `journal-sync-transactional`/`journal-sync-non-transactional` determine **when the broker requests journal synchronization**, and `blockOnDurableSend` determines **whether the client waits for the send response**. Align those boundaries properly, test recovery on real storage, and always prepare idempotency for unknown commit outcomes.

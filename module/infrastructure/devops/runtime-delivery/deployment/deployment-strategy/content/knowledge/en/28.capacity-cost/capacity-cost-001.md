@@ -1,93 +1,93 @@
-# Tính nhu cầu tài nguyên khi phiên bản cũ và mới cùng tồn tại
+# Calculating Resource Demand When Old and New Versions Coexist
 
-**Chương: Năng lực và chi phí**
+**Chapter: Capacity and Cost**
 
-Bài học thuộc dịch vụ DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY. Nội dung đặt việc tính capacity trong bối cảnh so sánh Recreate, Rolling Update, Blue-Green và Canary theo downtime, tài nguyên và rủi ro. Khi triển khai trên Kubernetes hoặc cloud, phiên bản cũ và mới thường cùng tồn tại trong một khoảng thời gian để giữ availability, kiểm tra Candidate hoặc cho phép rollback nhanh. Trong khoảng đó, hệ thống có thể cần nhiều CPU, memory, node, IP, connection, cache, storage và quota hơn trạng thái steady state.
+This lesson belongs to the `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY` module. Its content places capacity sizing in the context of comparing Recreate, Rolling Update, Blue-Green, and Canary by downtime, resources, and risk. When deploying on Kubernetes or the cloud, old and new versions often coexist for a period of time to maintain availability, validate the Candidate, or enable fast rollback. During that window, the system may require more CPU, memory, nodes, IPs, connections, cache, storage, and quota than in steady state.
 
-Không nên tính tài nguyên chỉ bằng số replica mong muốn sau khi deploy. Phải tính **đỉnh tài nguyên đồng thời** trong từng giai đoạn: Pod mới khởi động, Pod cũ còn terminating, Candidate warm-up, traffic được chuyển dần, background worker chạy song song và rollback reserve được giữ sẵn. Chi phí cũng phụ thuộc thời gian overlap, loại tài nguyên tính phí và số node thực sự phải bổ sung.
+Resources should not be sized solely by the desired replica count after deployment. You must calculate the **concurrent resource peak** across every phase: new Pods starting up, old Pods still terminating, Candidate warming up, traffic shifting gradually, background workers running in parallel, and rollback reserves being kept ready. Cost also depends on the overlap duration, the billable resource types, and the number of nodes that actually have to be added.
 
-Mục tiêu của bài là xây dựng mô hình sizing có thể giải thích và kiểm chứng: dự báo tải, đo throughput an toàn trên mỗi replica, tính số replica của từng version, cộng phần overhead và headroom, kiểm tra khả năng placement/quota, rồi ước tính chi phí của cả rollout window.
+The goal of this lesson is to build an explainable and verifiable sizing model: forecasting load, measuring safe throughput per replica, calculating the replica count for each version, adding overhead and headroom, checking placement/quota feasibility, and estimating the cost of the entire rollout window.
 
-## 1. Vì sao phải tính capacity cho thời gian overlap?
+## 1. Why Must Capacity Be Sized for the Overlap Window?
 
-Trong trạng thái bình thường, một service có thể chạy 10 Pod để đáp ứng tải. Khi phát hành phiên bản mới, hệ thống có thể cần đồng thời:
+In steady state, a service may run 10 Pods to handle its load. When releasing a new version, the system may simultaneously need:
 
-- Pod Stable đang phục vụ request hiện tại.
-- Pod Candidate đang startup, warm cache hoặc chạy smoke test.
-- Pod cũ đang drain connection và chờ termination grace period.
-- Worker cũ và mới cùng tồn tại trong lúc chuyển consumer ownership.
-- Replica bổ sung để giữ availability theo maxSurge và maxUnavailable.
-- Node mới được cấp phát để có chỗ schedule Pod.
-- Database connection pool, cache namespace hoặc message consumer của cả hai version.
-- Hệ thống quan sát, logging và tracing nhận thêm telemetry trong rollout.
+- Stable Pods serving current requests.
+- Candidate Pods starting up, warming caches, or running smoke tests.
+- Old Pods draining connections and waiting through the termination grace period.
+- Old and new workers coexisting while transitioning consumer ownership.
+- Additional replicas to maintain availability according to `maxSurge` and `maxUnavailable`.
+- New nodes provisioned to provide scheduling capacity for Pods.
+- Database connection pools, cache namespaces, or message consumers for both versions.
+- Observability, logging, and tracing systems ingesting additional telemetry during the rollout.
 
-Nếu cluster chỉ đủ tài nguyên cho steady state, rollout có thể bị Pending, HPA/Cluster Autoscaler scale chậm, Pod bị CPU throttling/OOM hoặc Candidate không đủ capacity khi nhận traffic. Trong Blue-Green, môi trường cũ có thể phải giữ nguyên năng lực để nhận lại 100% traffic khi rollback. Trong Canary, pool Stable phải có phương án hấp thụ traffic Candidate nếu cần rút Canary nhanh.
+If the cluster only has enough resources for steady state, the rollout may get stuck in `Pending`, HPA/Cluster Autoscaler may scale too slowly, Pods may suffer CPU throttling/OOM, or the Candidate may lack sufficient capacity when receiving traffic. In Blue-Green, the old environment may need to keep full capacity to take back 100% of traffic during a rollback. In Canary, the Stable pool must have a plan to absorb Candidate traffic if Canary needs to be withdrawn quickly.
 
-Do đó, capacity planning phải trả lời hai câu hỏi riêng:
+Therefore, capacity planning must answer two separate questions:
 
-1. Tài nguyên tối đa cần có trong lúc chuyển đổi là bao nhiêu?
-2. Tài nguyên đó phải được giữ trong bao lâu và có thể giải phóng ở thời điểm nào?
+1. What is the maximum resource capacity required during the transition?
+2. How long must those resources be held, and at what point can they be released?
 
-## 2. Thu thập đầu vào trước khi sizing
+## 2. Gathering Inputs Before Sizing
 
-Không bắt đầu từ số Pod hiện tại rồi nhân đôi một cách máy móc. Thu thập đầu vào theo workload, release và hạ tầng.
+Do not start from the current Pod count and blindly double it. Gather inputs by workload, release, and infrastructure.
 
-| Nhóm | Dữ liệu cần có | Vì sao cần |
+| Category | Required Data | Why It Is Needed |
 |---|---|---|
-| Traffic | Peak RPS, concurrency, request mix, burst, seasonality | Xác định tải thực tế cần phục vụ |
-| Workload | CPU/request, memory working set, payload, I/O, job rate | Ước lượng tài nguyên theo công việc |
-| Pod benchmark | Throughput an toàn/Pod tại SLO, startup time, warm-up time | Tính số replica cho từng version |
-| Kubernetes | Requests/limits, desired replicas, HPA min/max, maxSurge/maxUnavailable | Tính Pod và scheduling demand |
-| Node pool | Allocatable CPU/memory, pod capacity, taints, zones, spare capacity | Xác định có thể schedule hay cần node mới |
-| Dependencies | DB connection, cache, broker, external API, storage IOPS | Tránh chỉ đủ compute nhưng thiếu dependency |
-| Rollout | Traffic weights, wave duration, drain/termination time, rollback window | Tính thời gian overlap |
-| Policy | SLO, headroom, quota, PDB, topology spread | Đặt điều kiện an toàn và giới hạn |
-| Cost | Node-hour, storage, network egress, LB, logging, license | Ước tính chi phí tăng thêm |
+| Traffic | Peak RPS, concurrency, request mix, burst, seasonality | Determine the actual load to serve |
+| Workload | CPU/request, memory working set, payload, I/O, job rate | Estimate resources per unit of work |
+| Pod benchmark | Safe throughput/Pod at SLO, startup time, warm-up time | Calculate replica count per version |
+| Kubernetes | Requests/limits, desired replicas, HPA min/max, `maxSurge`/`maxUnavailable` | Calculate Pod and scheduling demand |
+| Node pool | Allocatable CPU/memory, pod capacity, taints, zones, spare capacity | Determine whether Pods can schedule or need new nodes |
+| Dependencies | DB connections, cache, broker, external APIs, storage IOPS | Avoid having enough compute while lacking dependency capacity |
+| Rollout | Traffic weights, wave duration, drain/termination time, rollback window | Calculate overlap duration |
+| Policy | SLO, headroom, quota, PDB, topology spread | Establish safety conditions and limits |
+| Cost | Node-hours, storage, network egress, LB, logging, licenses | Estimate incremental cost |
 
-Dữ liệu cần đại diện cho giờ cao điểm và workload phức tạp. Không lấy CPU trung bình của ngày yên tĩnh để sizing một release diễn ra trong giờ peak. Với job theo lịch, phải tính thời điểm rollout có thể trùng batch, backup, ETL hoặc campaign.
+The data must represent peak hours and complex workloads. Do not use the average CPU of a quiet day to size a release taking place during peak hours. For scheduled jobs, account for when a rollout may overlap with batch jobs, backups, ETL, or campaigns.
 
-## 3. Dự báo tải và xác định tải thiết kế
+## 3. Forecasting Load and Determining Design Load
 
-Gọi:
+Let:
 
-- **λ_peak**: peak request rate dự báo trong rollout window.
-- **g**: tỷ lệ tăng trưởng tải dự kiến trong kỳ sizing.
-- **b**: hệ số burst nếu chưa được phản ánh trong peak đã đo.
-- **q_safe**: throughput an toàn của một Pod trong khi vẫn đạt SLO.
+- **λ_peak**: forecasted peak request rate during the rollout window.
+- **g**: expected load growth rate during the sizing period.
+- **b**: burst factor if not already reflected in the measured peak.
+- **q_safe**: safe throughput of one Pod while still meeting the SLO.
 
-Một cách tính tải thiết kế:
+One way to calculate design load:
 
 ~~~text
 λ_design = λ_peak × (1 + g) × b
 ~~~
 
-Chỉ áp dụng hệ số burst khi dữ liệu peak hiện tại chưa bao gồm burst cần bảo vệ. Tránh cộng nhiều hệ số an toàn trùng nhau khiến capacity bị phóng đại mà không có căn cứ.
+Apply the burst factor only when the current peak data does not yet include the bursts that need protection. Avoid stacking multiple overlapping safety factors that inflate capacity without justification.
 
-Nếu workload có nhiều loại request, tách theo route hoặc class. Ví dụ request đọc catalog có thể rẻ hơn checkout hoặc export. Có thể quy đổi thành weighted request unit nếu đã benchmark được chi phí tương đối; nếu chưa, sizing từng pool theo workload class an toàn hơn.
+If the workload has multiple request types, separate them by route or class. For example, catalog read requests may be cheaper than checkout or export. You can convert them into weighted request units if relative costs have been benchmarked; otherwise, sizing each pool per workload class is safer.
 
-Với background worker, dùng job rate, thời gian xử lý/job và concurrency thay cho RPS. Ví dụ nếu một worker xử lý an toàn 20 job/giây và tải đỉnh là 150 job/giây, cần ít nhất 8 worker trước khi cộng min replicas và headroom.
+For background workers, use job rate, processing time per job, and concurrency instead of RPS. For example, if one worker safely processes 20 jobs/second and peak load is 150 jobs/second, at least 8 workers are needed before adding min replicas and headroom.
 
-## 4. Đo throughput an toàn trên mỗi Pod
+## 4. Measuring Safe Throughput per Pod
 
-q_safe không phải throughput tối đa khi CPU chạm 100%. Đây là throughput mà Pod có thể duy trì trong điều kiện kiểm thử tương đương production mà vẫn đạt latency, error rate và resource guardrail.
+`q_safe` is not the maximum throughput when CPU hits 100%. It is the throughput that a Pod can sustain under production-equivalent test conditions while still meeting latency, error rate, and resource guardrails.
 
-Quy trình benchmark:
+Benchmark procedure:
 
-1. Dùng cùng image, request/limit, runtime setting và dependency tương tự production.
-2. Tạo traffic mix gần với thực tế.
-3. Tăng tải từng bước và giữ mỗi bước đủ lâu để ổn định.
-4. Đo p95/p99 latency, error rate, CPU throttling, memory working set, GC và connection pool.
-5. Xác định điểm đầu tiên vi phạm SLO hoặc guardrail.
-6. Chọn operating point thấp hơn điểm bão hòa làm throughput an toàn.
-7. Lặp lại với cache nóng/lạnh, payload lớn và dependency chậm nếu đó là tình huống có thật.
+1. Use the same image, requests/limits, runtime settings, and dependencies as production.
+2. Generate a realistic traffic mix.
+3. Increase load in steps and hold each step long enough to stabilize.
+4. Measure p95/p99 latency, error rate, CPU throttling, memory working set, GC, and connection pool metrics.
+5. Identify the first point where an SLO or guardrail is violated.
+6. Choose an operating point below the saturation point as the safe throughput.
+7. Repeat with warm/cold caches, large payloads, and slow dependencies if those are realistic scenarios.
 
-Ví dụ một Pod đạt 150 RPS ở p95 dưới 250 ms, nhưng ở 180 RPS p95 vượt 500 ms và CPU throttling tăng. Nếu service cần p95 dưới 300 ms, không dùng 180 RPS làm capacity. Có thể chọn 120 RPS làm q_safe để có khoảng dự phòng.
+For example, a Pod achieves 150 RPS with p95 under 250 ms, but at 180 RPS p95 exceeds 500 ms and CPU throttling rises. If the service requires p95 under 300 ms, do not use 180 RPS as capacity. You can choose 120 RPS as `q_safe` to leave a reserve margin.
 
-Cần benchmark Stable và Candidate riêng. Code mới có thể tăng CPU/request, memory footprint hoặc số downstream call. Không giả định hai version có cùng capacity chỉ vì cùng số replica.
+Stable and Candidate must be benchmarked separately. New code may increase CPU/request, memory footprint, or the number of downstream calls. Do not assume two versions have the same capacity just because they have the same replica count.
 
-## 5. Công thức tính replica và tài nguyên
+## 5. Formulas for Replicas and Resources
 
-Với một pool có tải λ_pool và throughput an toàn q_safe:
+For a pool with load `λ_pool` and safe throughput `q_safe`:
 
 ~~~text
 N_capacity = ceil(λ_pool / q_safe)
@@ -100,9 +100,9 @@ Else:
     capacity_plan = INFEASIBLE
 ~~~
 
-Nếu N_required lớn hơn N_max, cấu hình autoscaling không thể đáp ứng tải thiết kế; cần điều chỉnh max replicas, capacity per Pod, node quota hoặc tải.
+If `N_required` exceeds `N_max`, the autoscaling configuration cannot meet the design load; you must adjust `maxReplicas`, capacity per Pod, node quota, or load.
 
-Tài nguyên yêu cầu của pool:
+Total requested resources for the pool:
 
 ~~~text
 CPU_request_total = N_planned × CPU_request_per_pod
@@ -110,51 +110,51 @@ Memory_request_total = N_planned × Memory_request_per_pod
 Ephemeral_request_total = N_planned × Ephemeral_request_per_pod
 ~~~
 
-Tính riêng requests và limits. Scheduler dùng requests để quyết định placement; limits giới hạn mức sử dụng runtime. Tổng request của Pod không phải dự báo chính xác usage thực tế, nhưng là cơ sở quan trọng để kiểm tra khả năng schedule. Với CPU limit thấp, Pod có thể bị throttling dù node còn CPU. Với memory limit thấp, Pod có thể bị OOMKilled.
+Calculate requests and limits separately. The scheduler uses requests to make placement decisions; limits cap runtime usage. Total Pod requests are not an exact forecast of actual usage, but they are an essential baseline for checking scheduling feasibility. With a low CPU limit, a Pod may be throttled even when the node still has free CPU. With a low memory limit, a Pod may be `OOMKilled`.
 
-Nếu có sidecar, init container, agent hoặc ephemeral storage, cộng chúng theo semantics tính tài nguyên của Kubernetes. Init container có thể ảnh hưởng scheduling request khác với container chạy thường; cần dùng công thức Kubernetes tương ứng khi tính chính xác Pod request.
+If there are sidecars, init containers, agents, or ephemeral storage, add them according to Kubernetes resource calculation semantics. Init containers can affect scheduling requests differently from regular running containers; use the corresponding Kubernetes formula when calculating exact Pod requests.
 
-## 6. Tính số replica đồng thời theo chiến lược
+## 6. Calculating Concurrent Replicas by Strategy
 
-Gọi N là số replica cần để một version phục vụ toàn bộ tải thiết kế.
+Let `N` be the number of replicas needed for one version to serve the entire design load.
 
-| Chiến lược | Mô hình overlap điển hình | Peak replica ước tính |
+| Strategy | Typical Overlap Model | Estimated Peak Replicas |
 |---|---|---:|
-| Recreate | Dừng pool cũ rồi mới tạo pool mới | Gần N_new; hai pool không phục vụ song song |
-| Rolling Update | Pod mới tăng dần trong khi Pod cũ giảm dần | Tối đa khoảng N + maxSurge theo cấu hình |
-| Blue-Green | Giữ hai pool đủ năng lực để chuyển traffic qua lại | Gần N_blue + N_green, thường khoảng 2N |
-| Canary | Stable và Candidate cùng nhận traffic theo tỷ lệ | N_stable + N_candidate, cộng rollback reserve nếu giữ Stable đủ tải |
+| Recreate | Stops the old pool before creating the new pool | Close to `N_new`; the two pools do not serve in parallel |
+| Rolling Update | New Pods scale up gradually while old Pods scale down | Up to roughly `N + maxSurge` per configuration |
+| Blue-Green | Keeps two pools with enough capacity to switch traffic back and forth | Close to `N_blue + N_green`, often around `2N` |
+| Canary | Stable and Candidate receive traffic concurrently by ratio | `N_stable + N_candidate`, plus rollback reserve if Stable is kept at full load |
 
-Đây là mô hình khái quát. Số Pod thực tế còn phụ thuộc HPA, min/max replicas, Pod startup, termination grace period, node placement, traffic routing và worker behavior.
+This is a high-level model. Actual Pod counts also depend on HPA, min/max replicas, Pod startup, termination grace period, node placement, traffic routing, and worker behavior.
 
-Không lấy tỷ lệ traffic làm tỷ lệ tài nguyên một cách trực tiếp. Canary nhận 10% traffic không có nghĩa Candidate chỉ cần 10% tài nguyên: vẫn có min replicas, sidecar, cache, connection pool, startup overhead và khả năng burst. Đồng thời Stable có thể cần giữ capacity đủ nhận lại 100% traffic nếu rollback yêu cầu chuyển ngay.
+Do not derive resource ratios directly from traffic ratios. A Canary receiving 10% of traffic does not mean Candidate only needs 10% of resources: there are still min replicas, sidecars, caches, connection pools, startup overhead, and burst capacity. At the same time, Stable may need enough capacity to take back 100% of traffic if rollback requires an immediate switch.
 
-## 7. Recreate: ít overlap compute nhưng có downtime
+## 7. Recreate: Low Compute Overlap but Incurs Downtime
 
-Recreate thường dừng Pod cũ trước khi tạo Pod mới. Nếu không chạy pool dự phòng ở nơi khác, peak application replica có thể gần bằng N_new, thấp hơn Rolling Update hoặc Blue-Green.
+Recreate usually stops old Pods before creating new Pods. If no standby pool is run elsewhere, peak application replicas can be close to `N_new`, lower than Rolling Update or Blue-Green.
 
-Tuy nhiên, cần tính:
+However, you must account for:
 
-- Pod cũ đang terminating và chưa giải phóng CPU/memory.
-- Node có thể vẫn giữ image/cache hoặc volume attachment.
-- Pod mới cần capacity startup và warm-up.
-- Có thể cần capacity dự phòng ở region/cluster khác để giữ availability.
-- Worker đang xử lý job phải drain/checkpoint trước khi dừng.
-- Nếu rollback, phải tạo lại pool cũ và chờ startup.
+- Old Pods in `Terminating` state that have not yet released CPU/memory.
+- Nodes that may still retain image/cache data or volume attachments.
+- New Pods needing startup and warm-up capacity.
+- Potential need for standby capacity in another region/cluster to maintain availability.
+- Workers processing jobs that must drain/checkpoint before stopping.
+- Having to recreate the old pool and wait for startup if a rollback is needed.
 
-Recreate phù hợp khi downtime được chấp nhận hoặc workload có cơ chế failover khác. Đừng chọn Recreate chỉ vì nó có peak replica thấp nếu downtime gây thiệt hại nghiệp vụ lớn hơn chi phí capacity.
+Recreate is suitable when downtime is acceptable or the workload has another failover mechanism. Do not choose Recreate solely because it has low peak replicas if downtime causes greater business damage than capacity cost.
 
-## 8. Rolling Update: tính maxSurge và maxUnavailable
+## 8. Rolling Update: Calculating `maxSurge` and `maxUnavailable`
 
-Rolling Update thay Pod cũ bằng Pod mới theo từng bước. Với Deployment Kubernetes:
+Rolling Update replaces old Pods with new Pods incrementally. For a Kubernetes Deployment:
 
-- maxSurge là số Pod tối đa được tạo vượt desired replicas trong rollout.
-- maxUnavailable là số Pod tối đa có thể unavailable trong rollout.
-- Giá trị phần trăm của maxSurge được làm tròn lên.
-- Giá trị phần trăm của maxUnavailable được làm tròn xuống.
-- Không đặt đồng thời maxSurge và maxUnavailable bằng 0; ít nhất một trong hai phải cho phép rollout tiến triển.
+- `maxSurge` is the maximum number of Pods that can be created above desired replicas during a rollout.
+- `maxUnavailable` is the maximum number of Pods that can be unavailable during a rollout.
+- Percentage values for `maxSurge` are rounded up.
+- Percentage values for `maxUnavailable` are rounded down.
+- Do not set both `maxSurge` and `maxUnavailable` to 0 at the same time; at least one must allow the rollout to progress.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -188,24 +188,24 @@ spec:
               memory: 2Gi
 ~~~
 
-Với 10 replica và maxSurge 30%, controller có thể tạo tối đa 3 Pod vượt desired count, tức khoảng 13 Pod trong giai đoạn surge. maxUnavailable: 0 yêu cầu giữ đủ số Pod available theo mục tiêu rollout, nhưng vẫn cần capacity để schedule Pod surge.
+With 10 replicas and `maxSurge: 30%`, the controller can create up to 3 Pods above the desired count, meaning around 13 Pods during the surge phase. `maxUnavailable: 0` requires keeping the full desired number of Pods available as the rollout target, while still needing capacity to schedule surge Pods.
 
-Pod cũ ở trạng thái Terminating có thể còn giữ tài nguyên trong thời gian grace period. Vì vậy, số Pod đang tồn tại trong một khoảng ngắn có thể cao hơn phép tính đơn giản N + maxSurge. Hãy kiểm tra termination duration và node usage trong thử nghiệm rollout thực tế.
+Old Pods in the `Terminating` state may still hold resources during their grace period. As a result, the number of Pods existing briefly can exceed the simple `N + maxSurge` calculation. Check termination duration and node usage in actual rollout tests.
 
-### 8.1. Đánh đổi giữa surge và unavailable
+### 8.1. Trade-offs Between Surge and Unavailable
 
-- Surge cao hơn: rollout có thể nhanh hơn, nhưng cần thêm CPU/memory/node/IP/quota.
-- Unavailable cao hơn: giảm nhu cầu peak compute, nhưng giảm capacity phục vụ trong rollout.
-- Surge bằng 0: hạn chế số Pod bổ sung, nhưng thay thế thường cần Pod cũ giảm trước.
-- Unavailable bằng 0: ưu tiên capacity phục vụ, nhưng đòi hỏi chỗ schedule cho Pod mới.
+- Higher surge: rollout may be faster, but requires more CPU/memory/nodes/IPs/quota.
+- Higher unavailable: reduces peak compute demand, but reduces serving capacity during the rollout.
+- Zero surge: limits additional Pods, but replacement usually requires old Pods to be scaled down first.
+- Zero unavailable: prioritizes serving capacity, but requires scheduling room for new Pods.
 
-PodDisruptionBudget (PDB) điều khiển voluntary disruption trong các tình huống phù hợp; không thay thế maxUnavailable của Deployment và không tạo thêm capacity. Cần hiểu rõ controller nào đang điều phối disruption.
+A `PodDisruptionBudget` (PDB) governs voluntary disruptions in applicable scenarios; it does not replace Deployment `maxUnavailable` and does not create extra capacity. Understand clearly which controller is orchestrating the disruption.
 
-## 9. Blue-Green: giữ hai môi trường đủ khả năng nhận tải
+## 9. Blue-Green: Keeping Two Environments Capable of Taking Load
 
-Blue-Green duy trì pool Blue và Green riêng. Trước khi cutover, Blue phục vụ production còn Green được triển khai và kiểm tra. Sau khi chuyển traffic, Blue thường vẫn được giữ sẵn để rollback.
+Blue-Green maintains separate Blue and Green pools. Before cutover, Blue serves production while Green is deployed and tested. After shifting traffic, Blue is usually kept ready for rollback.
 
-Nếu cả hai pool đều cần khả năng nhận toàn bộ tải thiết kế:
+If both pools need to be able to take the entire design load:
 
 ~~~text
 N_blue = ceil(λ_design / q_safe_blue)
@@ -214,32 +214,32 @@ N_green = ceil(λ_design / q_safe_green)
 N_peak = N_blue + N_green
 ~~~
 
-Nếu hai version có cùng capacity và cùng số replica N, application compute có thể gần 2N trong thời gian overlap.
+If both versions have the same capacity and the same replica count `N`, application compute can be close to `2N` during the overlap window.
 
-Ngoài Pod/VM, cần tính hai lần hoặc phần tăng thêm cho:
+Besides Pods/VMs, account for double capacity or incremental demand for:
 
-- Cache local và cache namespace.
-- Connection pool tới database.
-- Worker pool hoặc consumer.
-- Load balancer target và IP.
-- Image pull, startup I/O và telemetry.
-- PVC/volume nếu mỗi environment dùng storage riêng.
-- License hoặc quota tính theo instance.
+- Local caches and cache namespaces.
+- Database connection pools.
+- Worker pools or consumers.
+- Load balancer targets and IPs.
+- Image pulls, startup I/O, and telemetry.
+- PVCs/volumes if each environment uses separate storage.
+- Instance-based licenses or quotas.
 
-Một số thành phần có thể dùng chung như database hoặc object storage, nhưng điều đó không có nghĩa chúng không tăng tải. Green có thể tạo thêm query, connection và cache miss trong lúc smoke test/warm-up.
+Some components may be shared, such as databases or object storage, but that does not mean they experience no extra load. Green can generate additional queries, connections, and cache misses during smoke tests/warm-up.
 
-Nếu Blue bị scale-down trước cutover để tiết kiệm, rollback không còn tức thời. Cần tính thời gian scale-up và khả năng node quota đáp ứng. Mô tả chính xác Blue-Green là “giữ Blue đủ tải” hay “giữ Blue có thể scale lại trong X phút” trong recovery objective.
+If Blue is scaled down before cutover to save cost, rollback is no longer instantaneous. You must calculate scale-up time and whether node quota can accommodate it. Explicitly specify in the recovery objective whether Blue-Green means "keeping Blue at full load" or "keeping Blue able to scale back up within X minutes".
 
-## 10. Canary: traffic nhỏ không đồng nghĩa resource nhỏ
+## 10. Canary: Small Traffic Does Not Mean Small Resources
 
-Canary đưa một phần traffic đến Candidate trong khi Stable tiếp tục phục vụ phần còn lại. Với tỷ lệ Candidate là p:
+Canary routes a portion of traffic to Candidate while Stable continues serving the rest. With Candidate share `p`:
 
 ~~~text
 λ_candidate = p × λ_design
 λ_stable = (1 - p) × λ_design
 ~~~
 
-Số replica tối thiểu theo tải:
+Minimum replicas required by load:
 
 ~~~text
 N_candidate = max(N_min_candidate,
@@ -249,7 +249,7 @@ N_stable = max(N_min_stable,
                ceil(λ_stable / q_safe_stable))
 ~~~
 
-Nhưng nếu yêu cầu rollback nhanh, Stable có thể cần đủ capacity để nhận toàn bộ λ_design, không chỉ phần 1-p. Khi đó:
+However, if fast rollback is required, Stable may need enough capacity to take all of `λ_design`, not just the `1 - p` portion. In that case:
 
 ~~~text
 N_stable_rollback = ceil(λ_design / q_safe_stable)
@@ -257,50 +257,50 @@ N_stable_rollback = ceil(λ_design / q_safe_stable)
 N_peak_canary = N_stable_rollback + N_candidate
 ~~~
 
-Hoặc giữ Stable ở mức tải hiện tại và chấp nhận thời gian scale-up đã đo, nếu RTO cho phép. Đây là quyết định capacity/availability cần được ghi rõ trong rollout plan.
+Alternatively, keep Stable sized for current load and accept the measured scale-up time, if RTO permits. This is a capacity/availability decision that must be explicitly documented in the rollout plan.
 
-Candidate cũng có min replicas để kiểm tra readiness, warm-up và thu thập đủ telemetry. Với traffic thấp, Candidate có thể chạy 2 Pod dù chỉ nhận 1% traffic. Không giảm xuống một Pod nếu yêu cầu HA, topology spread hoặc failure-domain policy cần nhiều hơn.
+Candidate also has `minReplicas` to verify readiness, warm up, and collect enough telemetry. At low traffic, Candidate may run 2 Pods even if it only receives 1% of traffic. Do not drop to a single Pod if HA, topology spread, or failure-domain policies require more.
 
-## 11. Dự trữ capacity cho rollback
+## 11. Reserving Capacity for Rollback
 
-Rollback có thể đẩy traffic về Stable trong vài giây, trong khi HPA/Cluster Autoscaler cần thời gian để thêm Pod hoặc node. Nếu Stable chỉ đủ phục vụ 90% tải, chuyển 100% traffic về nó có thể tạo overload ngay lúc incident.
+A rollback can shift traffic back to Stable within seconds, whereas HPA/Cluster Autoscaler takes time to add Pods or nodes. If Stable only has enough capacity for 90% of load, shifting 100% of traffic back to it can trigger an immediate overload during an incident.
 
-Có ba cách:
+There are three approaches:
 
-1. **Warm reserve:** giữ Stable đủ replica và node capacity để nhận toàn bộ tải.
-2. **Fast scale reserve:** giữ node/instance capacity trống và kiểm chứng thời gian scale-up nằm trong RTO.
-3. **Degraded rollback mode:** xác định rõ service có thể giảm tính năng hoặc throughput tạm thời nhưng vẫn giữ các luồng quan trọng.
+1. **Warm reserve:** keep Stable with enough replicas and node capacity to handle full load.
+2. **Fast scale reserve:** keep spare node/instance capacity available and verify that scale-up time fits within RTO.
+3. **Degraded rollback mode:** explicitly define that the service may temporarily reduce features or throughput while preserving critical flows.
 
-Không cộng headroom hai lần. Nếu q_safe đã được benchmark ở mức utilization mục tiêu có safety margin, không tiếp tục nhân thêm một hệ số utilization mà không giải thích. Headroom còn lại nên dành cho burst, node failure, rollout overlap hoặc dependency uncertainty.
+Do not double-count headroom. If `q_safe` was already benchmarked at a target utilization with a safety margin, do not multiply by another utilization factor without explanation. Remaining headroom should be reserved for bursts, node failures, rollout overlap, or dependency uncertainty.
 
-Với Blue-Green, Blue thường là rollback reserve. Với Canary, Stable có thể là rollback reserve. Với Rolling Update, số Pod cũ còn available trong rollout là một phần capacity, nhưng khi rollout đã hoàn tất thì cần chính sách riêng nếu muốn giữ rollback tức thời.
+In Blue-Green, Blue is typically the rollback reserve. In Canary, Stable can be the rollback reserve. In Rolling Update, the old Pods still available during the rollout provide part of the capacity, but once the rollout completes, a separate policy is needed if instant rollback is desired.
 
-## 12. Tính tài nguyên ngoài CPU và memory
+## 12. Calculating Resources Beyond CPU and Memory
 
-Compute không phải giới hạn duy nhất. Version overlap có thể làm tăng tải ở nhiều lớp:
+Compute is not the only limit. Version overlap can increase load across multiple layers:
 
-| Tài nguyên | Cách tính/kiểm tra |
+| Resource | How to Calculate / Check |
 |---|---|
-| CPU | Sum Pod requests/usage, throttling và runtime overhead |
-| Memory | Working set, cache, heap, sidecar và peak RSS |
-| Ephemeral storage | Image unpack, temp file, log buffer và writable layer |
-| Pod/IP quota | Pod count, CNI IP, ENI hoặc subnet address capacity |
+| CPU | Sum Pod requests/usage, throttling, and runtime overhead |
+| Memory | Working set, cache, heap, sidecars, and peak RSS |
+| Ephemeral storage | Image unpack, temp files, log buffers, and writable layers |
+| Pod/IP quota | Pod count, CNI IPs, ENIs, or subnet address capacity |
 | Network | Ingress/egress bandwidth, cross-zone traffic, connection tracking |
-| Load balancer | Target count, rule/weight, connection và request capacity |
-| Database | Connection pool, query rate, lock, IOPS và replication |
-| Cache | Memory, key namespace, miss rate và warm-up load |
-| Broker | Consumer count, partition assignment, throughput và lag |
-| Storage | Volume attachment, IOPS, throughput, snapshot và capacity |
-| License | Số instance/agent/worker đồng thời được cấp phép |
-| Observability | Log/trace volume, cardinality, retention và ingestion quota |
+| Load balancer | Target count, rules/weights, connection and request capacity |
+| Database | Connection pools, query rate, locks, IOPS, and replication |
+| Cache | Memory, key namespaces, miss rate, and warm-up load |
+| Broker | Consumer count, partition assignment, throughput, and lag |
+| Storage | Volume attachments, IOPS, throughput, snapshots, and capacity |
+| License | Number of concurrently licensed instances/agents/workers |
+| Observability | Log/trace volume, cardinality, retention, and ingestion quota |
 
-Một ví dụ thường bị bỏ sót là database connection. Nếu mỗi Pod có pool tối đa 40 connection, 10 Pod Stable cần tối đa 400; khi Rolling Update tăng lên 13 Pod, nhu cầu có thể lên 520. Nếu Blue-Green giữ 20 Pod, giới hạn lý thuyết có thể lên 800. Con số thực tế còn phụ thuộc pool lazy/eager, concurrency và giới hạn phía database; phải đo và đặt pool cap phù hợp.
+A commonly overlooked example is database connections. If each Pod has a max pool of 40 connections, 10 Stable Pods need up to 400; when Rolling Update surges to 13 Pods, demand can rise to 520. If Blue-Green keeps 20 Pods, the theoretical upper bound can reach 800. Actual numbers also depend on lazy/eager pooling, concurrency, and database-side limits; you must measure and set an appropriate pool cap.
 
-## 13. Capacity của node và khả năng schedule
+## 13. Node Capacity and Schedulability
 
-Tổng Pod request không tự động chuyển thành node count. Cần tính theo allocatable của node sau khi trừ hệ thống và DaemonSet, đồng thời xét bin packing và ràng buộc placement.
+Total Pod requests do not automatically translate into node count. You must calculate based on node allocatable capacity after subtracting system and DaemonSet overhead, while accounting for bin packing and placement constraints.
 
-Ví dụ:
+Example:
 
 ~~~text
 Node allocatable CPU = 7.2 vCPU
@@ -313,63 +313,63 @@ Pod request:
 CPU fit per node = floor(7.2 / 0.6) = 12 Pods
 Memory fit per node = floor(28 / 1.5) = 18 Pods
 
-CPU là giới hạn chặt hơn => tối đa 12 Pods/node theo phép tính đơn giản.
+CPU is the tighter constraint => max 12 Pods/node by simple calculation.
 ~~~
 
-Đây mới là upper bound lý thuyết. Thực tế còn có:
+This is only a theoretical upper bound. Reality also includes:
 
-- DaemonSet và system workload.
-- Pod density/IP limit.
-- Taints/tolerations và node selector.
-- Node affinity, anti-affinity và topology spread.
+- DaemonSets and system workloads.
+- Pod density/IP limits.
+- Taints/tolerations and node selectors.
+- Node affinity, anti-affinity, and topology spread.
 - Persistent volume zone binding.
-- GPU/accelerator hoặc local SSD.
-- PDB và node drain.
-- Node fragmentation do Pod request không đồng đều.
+- GPUs/accelerators or local SSDs.
+- PDBs and node drains.
+- Node fragmentation caused by uneven Pod requests.
 
-Nếu rollout cần thêm 3 Pod nhưng các node hiện tại không còn allocatable phù hợp, scheduler có thể để Pod Pending dù tổng CPU usage trung bình nhìn còn thấp. Capacity planning phải dùng requests/allocatable và placement constraints, không chỉ CPU utilization dashboard.
+If a rollout needs 3 extra Pods but existing nodes lack fitting allocatable capacity, the scheduler can leave Pods `Pending` even though average cluster CPU usage looks low. Capacity planning must use requests/allocatable and placement constraints, not just CPU utilization dashboards.
 
-## 14. HPA và Cluster Autoscaler không thay thế capacity reserve
+## 14. HPA and Cluster Autoscaler Do Not Replace Capacity Reserves
 
-HPA thay đổi số replica dựa trên metric. Cluster Autoscaler hoặc node autoscaling có thể thêm node khi Pod không schedule được. Cả hai đều có độ trễ:
+HPA adjusts replica counts based on metrics. Cluster Autoscaler or node autoscaling can add nodes when Pods cannot be scheduled. Both have latency:
 
-1. Traffic tăng hoặc Candidate được tạo.
-2. Metrics được scrape và HPA tính desired replicas.
-3. Deployment tạo Pod.
-4. Scheduler tìm node phù hợp.
-5. Nếu thiếu node, autoscaler quyết định mở rộng.
-6. Cloud provider cấp VM/node.
-7. Node join cluster, image được pull, container startup.
-8. Readiness đạt và Pod nhận traffic.
+1. Traffic increases or Candidate is created.
+2. Metrics are scraped and HPA calculates desired replicas.
+3. Deployment creates Pods.
+4. Scheduler looks for suitable nodes.
+5. If nodes are insufficient, the autoscaler decides to scale out.
+6. Cloud provider provisions VMs/nodes.
+7. Nodes join the cluster, images are pulled, and containers start up.
+8. Readiness passes and Pods receive traffic.
 
-Nếu thời gian từ bước 1 đến 8 dài hơn thời gian hệ thống có thể chịu overload, phải giữ reserve capacity sẵn. Đừng dựa vào autoscaling để hấp thụ spike tức thời nếu chưa đo end-to-end scale latency.
+If the time from step 1 to step 8 is longer than the duration the system can tolerate overload, reserve capacity must be kept ready. Do not rely on autoscaling to absorb instantaneous spikes without measuring end-to-end scale latency.
 
-Theo dõi desired/current/ready/available replicas, Pending Pod, node provisioning time, image pull time, startup duration và time-to-first-request. Candidate mới có thể tạo spike CPU/memory trong startup hoặc warm-up.
+Monitor desired/current/ready/available replicas, Pending Pods, node provisioning time, image pull time, startup duration, and time-to-first-request. A new Candidate may create CPU/memory spikes during startup or warm-up.
 
-## 15. Headroom, failure domain và capacity khi mất một node
+## 15. Headroom, Failure Domains, and Capacity on Node Loss
 
-Không sizing chỉ cho tình huống mọi node đều healthy. Khi một node hoặc zone mất, workload phải vẫn có khả năng phục vụ theo SLO.
+Do not size only for scenarios where every node is healthy. When a node or zone fails, the workload must still be able to serve within SLO.
 
-Tính các kịch bản:
+Calculate scenarios for:
 
-- Normal peak, không rollout.
-- Normal peak trong Rolling surge.
+- Normal peak, no rollout.
+- Normal peak during Rolling surge.
 - Blue-Green overlap.
-- Canary với rollback reserve.
-- Một node mất trong lúc overlap.
-- Một zone mất nếu service yêu cầu multi-zone resilience.
-- Node drain/upgrade diễn ra cùng thời điểm rollout.
-- Dependency giảm capacity hoặc tăng latency.
+- Canary with rollback reserve.
+- Loss of one node during overlap.
+- Loss of one zone if the service requires multi-zone resilience.
+- Node drain/upgrade happening concurrently with a rollout.
+- Dependency capacity degradation or increased latency.
 
-Topology spread và anti-affinity có thể làm tăng số node cần thiết nhưng giúp phân tán failure. Nếu Blue và Green đều bị schedule vào cùng một node/zone do thiếu capacity, mô hình Blue-Green không bảo vệ được khỏi failure domain đó.
+Topology spread and anti-affinity may increase the number of nodes required, but they help distribute failures. If Blue and Green are both scheduled onto the same node/zone due to capacity shortages, the Blue-Green model cannot protect against that failure domain.
 
-Đặt policy tránh rollout lớn đồng thời với node upgrade, autoscaling event hoặc batch window nếu tổng capacity chưa đủ. Nếu bắt buộc, tính các peak cùng lúc.
+Set policies to avoid major rollouts occurring concurrently with node upgrades, autoscaling events, or batch windows if total capacity is insufficient. If unavoidable, size for the simultaneous peaks.
 
-## 16. Tính chi phí theo tài nguyên và thời gian overlap
+## 16. Calculating Cost by Resource and Overlap Duration
 
-Chi phí tăng thêm không chỉ phụ thuộc số Pod. Cloud thường tính theo node/VM-hour, storage, network, load balancer, license và telemetry.
+Incremental cost does not depend solely on Pod count. Cloud billing is typically based on node/VM-hours, storage, network, load balancers, licenses, and telemetry.
 
-Một mô hình tổng quát:
+A general model:
 
 ~~~text
 C_total =
@@ -382,40 +382,40 @@ C_total =
   + C_observability
 ~~~
 
-Chi phí compute trong một khoảng thời gian:
+Compute cost over a period of time:
 
 ~~~text
 C_compute = Σ(resource_unit_price × billed_quantity × duration)
 ~~~
 
-Chi phí tăng thêm do rollout:
+Incremental cost due to rollout:
 
 ~~~text
 ΔC_rollout = C_during_overlap - C_steady_state
 ~~~
 
-Với node-based billing, một Pod surge có thể không làm chi phí tăng nếu còn allocatable trên node hiện tại; ngược lại, chỉ một Pod Pending có thể kích hoạt node mới và phát sinh cả node-hour. Vì vậy, cần mô phỏng bin packing và node scale threshold, không nhân đơn giá Pod một cách trực tiếp.
+With node-based billing, a surge Pod might not increase cost if allocatable capacity remains on existing nodes; conversely, a single `Pending` Pod can trigger a new node and incur a full node-hour charge. Therefore, simulate bin packing and node scale thresholds rather than multiplying a per-Pod unit price directly.
 
-Thời gian overlap cũng quan trọng. Blue-Green giữ hai pool trong 20 phút có chi phí khác với giữ 24 giờ chờ sign-off. Canary giữ Candidate 10% trong một giờ có thể tốn ít hơn một lần Blue-Green, nhưng nếu giữ rollback reserve full-size thì phần compute vẫn lớn.
+Overlap duration also matters. Keeping two Blue-Green pools for 20 minutes has a different cost than keeping them for 24 hours awaiting sign-off. Keeping a 10% Canary Candidate for one hour may cost less than a single Blue-Green rollout, but if a full-size rollback reserve is kept, compute cost remains high.
 
-## 17. Ví dụ tính toán: service catalog 1.200 RPS
+## 17. Calculation Example: 1,200 RPS Catalog Service
 
-Giả sử service có các thông số đã benchmark trong môi trường gần production:
+Assume a service has the following benchmarked parameters in a production-like environment:
 
-| Thông số | Giá trị |
+| Parameter | Value |
 |---|---:|
-| Peak traffic thiết kế | 1.200 RPS |
-| Throughput an toàn/Pod Stable | 120 RPS |
-| Throughput an toàn/Pod Candidate | 120 RPS |
+| Design peak traffic | 1,200 RPS |
+| Safe throughput/Stable Pod | 120 RPS |
+| Safe throughput/Candidate Pod | 120 RPS |
 | CPU request/Pod | 600m |
 | Memory request/Pod | 1.5 GiB |
 | Stable min replicas | 2 |
 | Candidate min replicas | 2 |
-| Rolling maxSurge | 30% |
-| Rolling maxUnavailable | 0 |
+| Rolling `maxSurge` | 30% |
+| Rolling `maxUnavailable` | 0 |
 | Canary traffic | 10% |
 
-Số replica đủ phục vụ toàn bộ tải:
+Replicas needed to serve the full load:
 
 ~~~text
 N = ceil(1,200 / 120) = 10 Pods
@@ -423,18 +423,18 @@ N = ceil(1,200 / 120) = 10 Pods
 
 ### 17.1. Recreate
 
-Nếu chỉ một pool chạy tại một thời điểm:
+If only one pool runs at a time:
 
-- Old pool: 10 Pod trước khi dừng.
-- New pool: 10 Pod sau khi khởi động.
-- Peak compute của hai pool không cộng thành 20 vì Recreate dừng pool cũ trước khi tạo pool mới; Pod cũ vẫn có thể giữ tài nguyên trong giai đoạn shutdown.
-- Downtime hoặc failover capacity cần được tính riêng.
+- Old pool: 10 Pods before stopping.
+- New pool: 10 Pods after startup.
+- Peak compute of the two pools does not add up to 20 because Recreate stops the old pool before creating the new pool; old Pods may still hold resources during shutdown.
+- Downtime or failover capacity must be calculated separately.
 
-New pool request: 6 vCPU và 15 GiB memory.
+New pool requests: 6 vCPU and 15 GiB memory.
 
 ### 17.2. Rolling Update
 
-Với 10 replica và maxSurge 30%:
+With 10 replicas and `maxSurge` 30%:
 
 ~~~text
 maxSurge = ceil(10 × 30%) = 3
@@ -443,11 +443,11 @@ CPU request = 13 × 0.6 = 7.8 vCPU
 Memory request = 13 × 1.5 = 19.5 GiB
 ~~~
 
-Phần tăng so với steady state: 1.8 vCPU và 4.5 GiB memory, chưa tính sidecar, terminating overlap và node/system overhead.
+Increase over steady state: 1.8 vCPU and 4.5 GiB memory, excluding sidecars, terminating overlap, and node/system overhead.
 
 ### 17.3. Blue-Green
 
-Giữ Blue và Green đều đủ nhận 1.200 RPS:
+Keeping both Blue and Green able to handle 1,200 RPS:
 
 ~~~text
 N_blue = 10
@@ -457,11 +457,11 @@ CPU request = 12 vCPU
 Memory request = 30 GiB
 ~~~
 
-Application compute gần gấp đôi steady state trong cửa sổ hai pool cùng tồn tại. Database, cache, broker và telemetry cũng cần tính phần tải Green tạo ra trong smoke test/warm-up.
+Application compute nearly doubles steady state during the window when both pools coexist. Database, cache, broker, and telemetry must also account for the load Green generates during smoke tests/warm-up.
 
 ### 17.4. Canary 10%
 
-Tải chia theo traffic weight:
+Load split by traffic weight:
 
 ~~~text
 λ_candidate = 1,200 × 10% = 120 RPS
@@ -471,7 +471,7 @@ N_candidate = max(2, ceil(120 / 120)) = 2
 N_stable_for_current_load = ceil(1,080 / 120) = 9
 ~~~
 
-Nếu giữ Stable đủ capacity để nhận lại toàn bộ traffic ngay khi rollback:
+If Stable keeps enough capacity to take back all traffic immediately upon rollback:
 
 ~~~text
 N_stable_rollback = ceil(1,200 / 120) = 10
@@ -480,24 +480,24 @@ CPU request = 7.2 vCPU
 Memory request = 18 GiB
 ~~~
 
-Nếu chỉ giữ Stable 9 Pod, cần chứng minh HPA/node reserve có thể bổ sung Pod thứ 10 trong thời gian RTO cho phép. Không coi Candidate weight 10% là lý do để bỏ qua rollback capacity.
+If Stable is kept at only 9 Pods, you must prove that HPA/node reserves can add the 10th Pod within the allowed RTO. Do not treat a 10% Candidate weight as a reason to skip rollback capacity.
 
-### 17.5. So sánh kết quả
+### 17.5. Comparing Results
 
-| Chiến lược | Peak Pod minh họa | CPU request | Memory request | Đặc điểm |
+| Strategy | Illustrative Peak Pods | CPU Request | Memory Request | Characteristics |
 |---|---:|---:|---:|---|
-| Recreate | 10 (tuần tự) | 6 vCPU | 15 GiB | Ít overlap giữa version, downtime cao hơn |
-| Rolling Update | 13 | 7.8 vCPU | 19.5 GiB | Surge có kiểm soát |
-| Blue-Green | 20 | 12 vCPU | 30 GiB | Hai pool đủ tải, rollback nhanh |
-| Canary 10%, giữ Stable full | 12 | 7.2 vCPU | 18 GiB | Candidate nhỏ nhưng Stable giữ rollback reserve |
+| Recreate | 10 (sequential) | 6 vCPU | 15 GiB | Minimal overlap between versions, higher downtime |
+| Rolling Update | 13 | 7.8 vCPU | 19.5 GiB | Controlled surge |
+| Blue-Green | 20 | 12 vCPU | 30 GiB | Two full-load pools, fast rollback |
+| Canary 10%, keeping Stable full | 12 | 7.2 vCPU | 18 GiB | Small Candidate, but Stable keeps rollback reserve |
 
-Các con số chỉ minh họa application Pod requests. Chúng chưa gồm node overhead, sidecar, cache/database, storage, network, log/trace và quota. Nếu Candidate có throughput hoặc memory khác Stable, phải tính bằng thông số riêng của Candidate.
+These numbers illustrate application Pod requests only. They do not yet include node overhead, sidecars, cache/database, storage, network, logs/traces, or quotas. If Candidate has different throughput or memory than Stable, calculate using Candidate's specific metrics.
 
-## 18. Capacity của database, cache và background worker
+## 18. Database, Cache, and Background Worker Capacity
 
-### 18.1. Database connection
+### 18.1. Database Connections
 
-Công thức giới hạn trên đơn giản:
+Simple upper-bound formula:
 
 ~~~text
 DB_connections_peak =
@@ -507,224 +507,224 @@ DB_connections_peak =
   + other_services_connections
 ~~~
 
-Nếu mỗi Pod có pool tối đa 40 connection và Rolling Update có 13 Pod, riêng service có thể mở tới 520 connection. Cần so với database max connections, connection reserved cho admin/replication và giới hạn proxy/pooler.
+If each Pod has a max pool of 40 connections and Rolling Update runs 13 Pods, this service alone can open up to 520 connections. Compare this against database `max_connections`, connections reserved for admin/replication, and proxy/pooler limits.
 
-Không nhất thiết mọi pool đều mở đầy đủ ngay khi startup. Đo hành vi eager/lazy connection, reconnect storm và connection lifetime. Hai version cùng tồn tại có thể làm tăng connection count dù traffic không tăng.
+Not every pool necessarily opens all connections immediately at startup. Measure eager/lazy connection behavior, reconnect storms, and connection lifetimes. Two coexisting versions can increase connection counts even when traffic does not increase.
 
 ### 18.2. Cache
 
-Candidate có thể dùng cache namespace/key version mới, làm cache cold và tăng miss tới database. Blue-Green có thể cần hai local cache pool. Tính memory theo working set và theo dõi:
+Candidate may use a new cache namespace/key version, making the cache cold and increasing misses to the database. Blue-Green may need two local cache pools. Size memory by working set and monitor:
 
-- Hit ratio theo release.
-- Miss rate và backend QPS.
-- Eviction và memory pressure.
+- Hit ratio by release.
+- Miss rate and backend QPS.
+- Evictions and memory pressure.
 - Warm-up request rate.
-- Cache key compatibility khi rollback.
+- Cache key compatibility on rollback.
 
-Không warm toàn bộ cache cùng lúc nếu gây thundering herd.
+Do not warm the entire cache at once if doing so triggers a thundering herd.
 
-### 18.3. Queue và worker
+### 18.3. Queues and Workers
 
-Nếu worker cũ và mới cùng chạy, cần tính concurrency và khả năng duplicate processing:
+If old and new workers run simultaneously, account for concurrency and potential duplicate processing:
 
-- Consumer replicas theo partition/queue concurrency.
-- In-flight job và lease duration.
+- Consumer replicas per partition/queue concurrency.
+- In-flight jobs and lease duration.
 - Retry/DLQ capacity.
-- Message throughput và processing time.
+- Message throughput and processing time.
 - Idempotency/leader election.
-- Backlog khi worker mới startup hoặc rollback.
+- Backlog when new workers start up or roll back.
 
-Không tăng worker replicas chỉ để tăng throughput nếu queue partition hoặc downstream database là bottleneck. Với scheduler, bảo đảm chỉ một owner chạy job không idempotent tại một thời điểm.
+Do not increase worker replicas just to raise throughput if queue partitions or the downstream database are the bottleneck. For schedulers, ensure only one owner runs non-idempotent jobs at a time.
 
-## 19. Tính thời gian overlap và thời điểm giải phóng tài nguyên
+## 19. Calculating Overlap Duration and Resource Release Timing
 
-Tài nguyên bổ sung chỉ được giải phóng khi version cũ không còn giữ vai trò rollback hoặc xử lý công việc.
+Additional resources can only be released once the old version no longer holds a rollback role or active work.
 
-Một rollout timeline có thể gồm:
+A rollout timeline may look like:
 
 ~~~mermaid
 gantt
-    title Ví dụ cửa sổ overlap của release
+    title Example Release Overlap Window
     dateFormat HH:mm
     axisFormat %H:%M
     section Stable
-    Phục vụ 100% traffic       :a1, 10:00, 20m
-    Giảm traffic / drain       :a2, 10:20, 10m
-    Giữ rollback reserve       :a3, 10:30, 30m
+    Serving 100% traffic       :a1, 10:00, 20m
+    Traffic drain / scale-down :a2, 10:20, 10m
+    Hold rollback reserve      :a3, 10:30, 30m
     section Candidate
-    Startup và warm-up         :b1, 10:10, 10m
+    Startup and warm-up        :b1, 10:10, 10m
     Canary / smoke test        :b2, 10:20, 15m
-    Nhận 100% traffic          :b3, 10:35, 25m
+    Serving 100% traffic       :b3, 10:35, 25m
 ~~~
 
-Thời gian overlap thực tế chịu ảnh hưởng của:
+Actual overlap duration is affected by:
 
-- Pod startup và image pull.
-- Readiness và warm-up.
-- Observation window của Canary.
-- Traffic drain và connection lifetime.
+- Pod startup and image pull.
+- Readiness and warm-up.
+- Canary observation window.
+- Traffic drain and connection lifetimes.
 - Background job completion.
 - Data replication/reconciliation.
-- Approval/sign-off và rollback window.
+- Approval/sign-off and rollback window.
 - Scale-down stabilization window.
 
-Nếu giữ Blue hoặc Stable thêm 30 phút sau cutover để rollback nhanh, chi phí phải bao gồm toàn bộ thời gian đó. Không terminate pool cũ trước khi rollback window kết thúc hoặc người có thẩm quyền chấp nhận mất khả năng rollback tức thời.
+If Blue or Stable is kept for an extra 30 minutes after cutover for fast rollback, the cost must cover that entire period. Do not terminate the old pool before the rollback window ends or an authorized owner accepts losing instant rollback capability.
 
-## 20. Theo dõi capacity trong rollout
+## 20. Monitoring Capacity During a Rollout
 
-Dashboard nên tách theo release/version và hiển thị cả demand lẫn capacity:
+Dashboards should separate metrics by release/version and show both demand and capacity:
 
-| Nhóm | Metrics gợi ý |
+| Category | Suggested Metrics |
 |---|---|
 | Replica | Desired, current, ready, available, terminating |
-| Scheduler | Pending Pod, unschedulable reason, placement |
+| Scheduler | Pending Pods, unschedulable reasons, placement |
 | Node | Allocatable, requested, actual usage, pressure |
 | CPU | Usage, throttling, CPU/request |
-| Memory | Working set, RSS, OOM/restart |
-| Traffic | RPS, concurrency, traffic share theo version |
+| Memory | Working set, RSS, OOM/restarts |
+| Traffic | RPS, concurrency, traffic share by version |
 | Efficiency | Throughput/Pod, CPU/request, memory/request |
-| Dependencies | DB connection, query latency, cache hit, broker lag |
-| Scaling | HPA desired/current, scale event, node provisioning time |
-| Rollout | maxSurge, maxUnavailable, wave duration, drain time |
-| Cost | Node-hour, storage, egress, LB, telemetry ingestion |
+| Dependencies | DB connections, query latency, cache hits, broker lag |
+| Scaling | HPA desired/current, scale events, node provisioning time |
+| Rollout | `maxSurge`, `maxUnavailable`, wave duration, drain time |
+| Cost | Node-hours, storage, egress, LB, telemetry ingestion |
 
-Theo dõi metric Candidate riêng. Metric tổng hợp có thể che việc Candidate tốn CPU hơn hoặc có error rate cao hơn Stable. Dùng release label có cardinality kiểm soát; tránh gắn Pod UID hoặc raw user ID vào mọi metric.
+Monitor Candidate metrics separately. Aggregated metrics can hide the fact that Candidate uses more CPU or has a higher error rate than Stable. Use release labels with controlled cardinality; avoid attaching Pod UIDs or raw user IDs to every metric.
 
-## 21. Runbook tính và xác nhận capacity trước rollout
+## 21. Runbook for Calculating and Validating Capacity Before Rollout
 
-**Bước 1 – Xác định tải thiết kế**
+**Step 1 – Determine design load**
 
-- Lấy peak RPS/concurrency/job rate và traffic mix.
-- Cộng growth/burst factor có căn cứ.
-- Xác định SLO và failure scenario phải chịu được.
+- Collect peak RPS/concurrency/job rate and traffic mix.
+- Add justified growth/burst factors.
+- Define SLOs and failure scenarios that must be tolerated.
 
-**Bước 2 – Benchmark Stable và Candidate**
+**Step 2 – Benchmark Stable and Candidate**
 
-- Đo throughput an toàn/Pod theo SLO.
-- Đo CPU/memory request và usage.
-- Đo startup, warm-up, connection và downstream calls.
-- Ghi khác biệt giữa hai version.
+- Measure safe throughput/Pod at SLO.
+- Measure CPU/memory requests and usage.
+- Measure startup, warm-up, connections, and downstream calls.
+- Record differences between the two versions.
 
-**Bước 3 – Tính overlap theo strategy**
+**Step 3 – Calculate overlap by strategy**
 
-- Recreate: capacity target và downtime/failover.
-- Rolling: desired replicas + maxSurge + terminating overlap.
-- Blue-Green: tổng hai pool và rollback reserve.
-- Canary: stable/candidate traffic split và stable full-load reserve.
+- Recreate: capacity target and downtime/failover.
+- Rolling: desired replicas + `maxSurge` + terminating overlap.
+- Blue-Green: sum of both pools and rollback reserve.
+- Canary: stable/candidate traffic split and stable full-load reserve.
 
-**Bước 4 – Kiểm tra cluster placement**
+**Step 4 – Check cluster placement**
 
-- Sum requests theo CPU/memory/ephemeral storage.
-- Kiểm tra allocatable, Pod/IP quota và node pool.
-- Kiểm tra zone spread, affinity, taint và volume constraints.
-- Kiểm tra quota cloud và thời gian cấp node.
+- Sum requests for CPU/memory/ephemeral storage.
+- Check allocatable, Pod/IP quotas, and node pools.
+- Check zone spread, affinity, taints, and volume constraints.
+- Check cloud quotas and node provisioning time.
 
-**Bước 5 – Kiểm tra dependency**
+**Step 5 – Check dependencies**
 
-- DB max connections và query capacity.
+- DB max connections and query capacity.
 - Cache memory/warm-up.
-- Broker partitions/consumer/lag.
-- Network, LB, storage IOPS và license.
-- Log/trace ingestion và retention.
+- Broker partitions/consumers/lag.
+- Network, LB, storage IOPS, and licenses.
+- Log/trace ingestion and retention.
 
-**Bước 6 – Xác định rollback reserve**
+**Step 6 – Define rollback reserve**
 
-- Chọn giữ Stable full-size hay scale-up khi rollback.
-- Đo thời gian scale-up end-to-end.
-- Kiểm tra node quota và failure-domain headroom.
-- Xác định degraded mode nếu không giữ đủ capacity.
+- Decide whether to keep Stable full-size or scale up on rollback.
+- Measure end-to-end scale-up time.
+- Check node quota and failure-domain headroom.
+- Define degraded mode if full capacity is not kept.
 
-**Bước 7 – Ước tính chi phí**
+**Step 7 – Estimate cost**
 
-- Tính node-hour và thời gian overlap.
-- Cộng storage, network, LB, database/cache và telemetry.
-- So sánh chi phí với RTO, downtime và blast radius.
-- Xác định thời điểm có thể scale-down pool cũ.
+- Calculate node-hours and overlap duration.
+- Add storage, network, LB, database/cache, and telemetry.
+- Compare cost against RTO, downtime, and blast radius.
+- Define when the old pool can be scaled down.
 
-**Bước 8 – Quan sát và cập nhật**
+**Step 8 – Observe and update**
 
-- Theo dõi Pending/Terminating Pod và node pressure.
-- So sánh traffic/throughput theo version.
-- Dừng rollout nếu capacity hoặc dependency guardrail vi phạm.
-- Ghi actual peak và duration để cải thiện lần sizing sau.
+- Watch Pending/Terminating Pods and node pressure.
+- Compare traffic/throughput by version.
+- Halt rollout if capacity or dependency guardrails are violated.
+- Record actual peaks and durations to improve future sizing.
 
-## 22. Bài thực hành: so sánh peak capacity của bốn chiến lược
+## 22. Lab Exercise: Comparing Peak Capacity Across Four Strategies
 
-Thực hiện trong lab/staging với service mẫu, hai image version và traffic tổng hợp. Không tạo tải vượt giới hạn trên production.
+Perform this in a lab/staging environment with a sample service, two image versions, and synthetic traffic. Do not generate overload traffic in production.
 
-**Bước 1 – Đo baseline**
+**Step 1 – Measure baseline**
 
-- Chạy Stable ở tải thấp, trung bình và peak mô phỏng.
-- Xác định throughput an toàn/Pod.
-- Ghi CPU/memory request, usage và p95.
-- Ghi DB connection, cache hit và queue lag.
+- Run Stable at low, medium, and simulated peak loads.
+- Determine safe throughput/Pod.
+- Record CPU/memory requests, usage, and p95.
+- Record DB connections, cache hits, and queue lag.
 
-**Bước 2 – Tính Rolling Update**
+**Step 2 – Calculate Rolling Update**
 
-- Đặt desired replicas và maxSurge/maxUnavailable.
-- Tính số Pod peak theo phần trăm và quy tắc làm tròn.
-- Thực hiện rollout trong lab.
-- Ghi số Pod Running/Ready/Terminating và node request peak.
+- Set desired replicas and `maxSurge`/`maxUnavailable`.
+- Calculate peak Pod count using percentages and rounding rules.
+- Execute the rollout in the lab.
+- Record Running/Ready/Terminating Pod counts and peak node requests.
 
-**Bước 3 – Tính Blue-Green**
+**Step 3 – Calculate Blue-Green**
 
-- Tạo pool Green đủ capacity theo traffic thiết kế.
-- Giữ Blue làm rollback reserve.
-- Đo tổng Pod, CPU/memory, DB connection và cache footprint.
-- Chuyển traffic trong lab và kiểm tra rollback route.
+- Create a Green pool sized for design traffic.
+- Keep Blue as a rollback reserve.
+- Measure total Pods, CPU/memory, DB connections, and cache footprint.
+- Switch traffic in the lab and test the rollback route.
 
-**Bước 4 – Tính Canary**
+**Step 4 – Calculate Canary**
 
-- Đặt traffic Candidate ở 10%.
-- Tính Stable/Candidate replicas theo throughput riêng.
-- Thử hai phương án: Stable đủ full traffic và Stable chỉ đủ 90% tải.
-- Mô phỏng rollback traffic về Stable; đo thời gian scale-up và latency.
+- Set Candidate traffic to 10%.
+- Calculate Stable/Candidate replicas from their respective throughputs.
+- Test two options: Stable sized for full traffic and Stable sized for 90% load only.
+- Simulate rolling back traffic to Stable; measure scale-up time and latency.
 
-**Bước 5 – So sánh cost**
+**Step 5 – Compare cost**
 
-- Ghi thời gian overlap của từng chiến lược.
-- Ước tính node-hour và dependency cost.
-- Tính phần tăng so với steady state.
-- Nêu trade-off giữa chi phí, downtime, rollback time và failure risk.
+- Record the overlap duration of each strategy.
+- Estimate node-hours and dependency costs.
+- Calculate the increment over steady state.
+- State the trade-offs between cost, downtime, rollback time, and failure risk.
 
-**Bước 6 – Rà soát failure scenario**
+**Step 6 – Review failure scenarios**
 
-- Giả lập một node không khả dụng trong rollout.
-- Kiểm tra Pod có schedule được không.
-- Quan sát HPA/Cluster Autoscaler và Pending duration.
-- Xác định chiến lược nào thiếu headroom và vì sao.
+- Simulate one node becoming unavailable during the rollout.
+- Check whether Pods can still be scheduled.
+- Observe HPA/Cluster Autoscaler and Pending duration.
+- Identify which strategy lacks headroom and why.
 
-### Phiếu ghi nhận
+### Record Sheet
 
-| Nội dung | Kết quả cần ghi |
+| Item | Results to Record |
 |---|---|
 | Load model | Peak RPS, growth, burst, traffic mix |
 | Pod benchmark | Safe throughput, CPU, memory, startup/warm-up |
-| Stable pool | Desired/min/max replicas và full-load capacity |
-| Candidate pool | Traffic share, replicas và capacity |
-| Rollout config | maxSurge, maxUnavailable, wave duration |
-| Cluster | Allocatable, requests, spare node/IP/quota |
+| Stable pool | Desired/min/max replicas and full-load capacity |
+| Candidate pool | Traffic share, replicas, and capacity |
+| Rollout config | `maxSurge`, `maxUnavailable`, wave duration |
+| Cluster | Allocatable, requests, spare nodes/IPs/quotas |
 | Dependencies | DB connections, cache, queue, network, storage |
-| Rollback reserve | Full-size warm reserve hoặc measured scale-up time |
+| Rollback reserve | Full-size warm reserve or measured scale-up time |
 | Cost | Incremental node-hour/storage/network/dependency cost |
-| Result | Peak demand, bottleneck và strategy trade-off |
+| Result | Peak demand, bottlenecks, and strategy trade-offs |
 
-## 23. Tiêu chí hoàn thành
+## 23. Completion Criteria
 
-Một kế hoạch capacity/cost cho rollout đạt yêu cầu khi nhóm vận hành chứng minh được:
+A rollout capacity/cost plan meets requirements when the operations team can demonstrate that:
 
-- Tải thiết kế phản ánh peak, growth, burst và traffic mix.
-- Throughput an toàn của Stable và Candidate được benchmark theo SLO.
-- Replica count được tính riêng cho từng pool/version.
-- Rolling Update tính đúng maxSurge/maxUnavailable và terminating overlap.
-- Blue-Green tính đủ hai pool khi cần rollback tức thời.
-- Canary không suy ra resource demand trực tiếp từ traffic percentage và có rollback reserve rõ ràng.
-- CPU, memory, ephemeral storage, Pod/IP quota và node allocatable đều được kiểm tra.
-- Placement constraints và failure-domain headroom được đưa vào sizing.
-- HPA/Cluster Autoscaler scale latency được đo, không giả định là tức thời.
-- Database connection, cache, queue, network, storage, LB, license và observability được tính.
-- Chi phí được tính theo tài nguyên thực sự bị tính phí và thời gian overlap.
-- Có runbook, guardrail và thời điểm giải phóng tài nguyên cũ.
-- Kết quả rollout được đối chiếu với dự báo để cập nhật mô hình sizing.
+- Design load reflects peak, growth, burst, and traffic mix.
+- Safe throughput of Stable and Candidate is benchmarked against SLOs.
+- Replica counts are calculated separately for each pool/version.
+- Rolling Update correctly accounts for `maxSurge`/`maxUnavailable` and terminating overlap.
+- Blue-Green accounts for both pools when instant rollback is required.
+- Canary does not derive resource demand directly from traffic percentage and has a clear rollback reserve.
+- CPU, memory, ephemeral storage, Pod/IP quota, and node allocatable capacity are all checked.
+- Placement constraints and failure-domain headroom are included in sizing.
+- HPA/Cluster Autoscaler scale latency is measured, not assumed instantaneous.
+- Database connections, cache, queues, network, storage, LB, licenses, and observability are accounted for.
+- Cost is calculated from actually billed resources and overlap duration.
+- Runbooks, guardrails, and release timing for old resources are defined.
+- Rollout results are reconciled against forecasts to update the sizing model.
 
-Khi phiên bản cũ và mới cùng tồn tại, peak demand phụ thuộc vào cách chuyển traffic, số replica tối thiểu, surge, rollback reserve và thời gian giữ môi trường cũ. Recreate thường giảm overlap compute nhưng có thể tăng downtime; Rolling Update cần phần surge; Blue-Green có thể gần gấp đôi application pool; Canary cần sizing cả hai pool và khả năng Stable nhận lại toàn bộ traffic. Tính đúng capacity phải bao gồm node placement, dependency và chi phí theo thời gian, để rollout đạt SLO mà không bị thiếu tài nguyên hoặc giữ capacity dư quá lâu.
+When old and new versions coexist, peak demand depends on traffic shifting, minimum replica counts, surge, rollback reserves, and how long the old environment is retained. Recreate generally minimizes compute overlap but can increase downtime; Rolling Update requires surge capacity; Blue-Green can nearly double the application pool; Canary requires sizing both pools and ensuring Stable can take back full traffic. Accurate capacity sizing must include node placement, dependencies, and time-based cost so the rollout meets SLOs without resource exhaustion or holding excess capacity for too long.

@@ -1,73 +1,73 @@
-# Giả lập subflow cùng dữ liệu đầu vào, đầu ra
+# Mocking Subflows with Inputs and Outputs
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Một flow cha thường giao một phần hành trình cho flow con: chọn địa chỉ, xác minh thông tin, chọn phương thức thanh toán hoặc xác nhận điều khoản. Khi kiểm thử flow cha, chạy toàn bộ giao diện và dịch vụ của flow con khiến test dài, khó tạo tình huống lỗi và dễ thất bại vì những thay đổi nằm ngoài trách nhiệm của flow cha.
+A parent flow often delegates part of a journey to a child flow: selecting an address, verifying details, picking a payment method, or accepting terms. When testing the parent flow, running all UI steps and services of the child flow makes tests long, makes error conditions hard to trigger, and causes failures due to changes outside the parent flow's responsibility.
 
-Giả lập subflow giúp kiểm thử ranh giới giữa hai flow. Engine vẫn thực thi flow cha và cơ chế gọi/trả về, còn flow con được thay bằng một định nghĩa nhỏ, nhận input có kiểm chứng và trả outcome cùng output do test điều khiển.
+Mocking a subflow lets you test the boundary between two flows. The engine still executes the parent flow and the call/return mechanism, while the subflow is replaced by a minimal definition that asserts incoming inputs and returns test-controlled outcomes and outputs.
 
-Trong phạm vi **SPRING_WEB_FLOW**, bài này giúp bạn:
+Within **SPRING_WEB_FLOW**, this lesson helps you:
 
-- Phân biệt input, outcome và output trong một lời gọi subflow.
-- Đăng ký flow con giả với đúng flow ID mà flow cha gọi.
-- Chứng minh dữ liệu đi từ scope của flow cha tới input của flow con.
-- Trả dữ liệu từ end-state giả rồi kiểm tra flow cha nhận và sử dụng đúng.
-- Kiểm thử nhánh thành công, hủy, lỗi có thể thử lại và kết quả thiếu dữ liệu.
-- Nhận diện giới hạn của test có subflow giả đối với binding, validation, scope, phiên và tích hợp Spring MVC.
+- Distinguish inputs, outcomes, and outputs in a subflow call.
+- Register a mock subflow under the exact flow ID called by the parent flow.
+- Prove data passes from parent flow scope into the subflow's inputs.
+- Return data from a mock end-state and verify the parent flow receives and uses it properly.
+- Test success, cancellation, retryable error, and missing-data branches.
+- Identify the limitations of tests using mock subflows regarding binding, validation, scopes, sessions, and Spring MVC integration.
 
-Ví dụ dùng API **Spring Web Flow 3.0.0** làm mốc để các chữ ký nhất quán. Bộ hỗ trợ kiểm thử kế thừa `junit.framework.TestCase`, nên các phương thức test được đặt tên `test...`. Dự án cần Spring Web Flow, các phụ thuộc tương thích và khả năng chạy test kiểu JUnit này; nếu chỉ chạy JUnit Platform, cần cấu hình hỗ trợ tương ứng. Đây là mã minh họa để thực hành trong dự án thử nghiệm, không phải mã đã được biên dịch hoặc chạy trong quá trình soạn bài.
+Examples use **Spring Web Flow 3.0.0** as the API baseline for consistent signatures. The test support extends `junit.framework.TestCase`, so test methods are named `test...`. The project needs Spring Web Flow, compatible dependencies, and support for running this style of JUnit test; if running solely on JUnit Platform, configure the corresponding support. This is illustrative code for practicing in a sample project, not code compiled or executed during lesson authoring.
 
-## 2. Ba phần độc lập của hợp đồng subflow
+## 2. Three Independent Parts of a Subflow Contract
 
-Xét hành trình tạo hồ sơ có bước xác minh địa chỉ:
+Consider an application creation journey with an address verification step:
 
 ```mermaid
 flowchart LR
-    A[Flow cha: editAddress] -->|event verify| B[subflow-state verifyAddress]
-    B -->|draftId, localeTag| C[Flow con verify-address]
-    C -->|verified + addressToken| D[Flow cha: review]
+    A[Parent flow: editAddress] -->|event verify| B[subflow-state verifyAddress]
+    B -->|draftId, localeTag| C[Subflow verify-address]
+    C -->|verified + addressToken| D[Parent flow: review]
     C -->|cancelled| A
-    C -->|retryable| E[Flow cha: verificationUnavailable]
+    C -->|retryable| E[Parent flow: verificationUnavailable]
 ```
 
-Có ba phần khác nhau cần kiểm tra:
+There are three distinct parts to test:
 
-| Phần hợp đồng | Ví dụ | Ý nghĩa |
+| Contract part | Example | Meaning |
 |---|---|---|
-| Input | `draftId = 42L`, `localeTag = "vi-VN"` | Dữ liệu flow cha đưa vào lúc khởi động flow con |
-| Outcome | `verified`, `cancelled`, `retryable` | Kết quả kết thúc dùng để chọn transition của flow cha |
-| Output | `addressToken = "addr-ok-42"` | Dữ liệu trả về cùng kết quả kết thúc |
+| Input | `draftId = 42L`, `localeTag = "vi-VN"` | Data passed by parent flow when launching the subflow |
+| Outcome | `verified`, `cancelled`, `retryable` | Ending result used to choose the parent flow's transition |
+| Output | `addressToken = "addr-ok-42"` | Data returned alongside the ending outcome |
 
-Outcome không phải tên thuộc tính chứa toàn bộ kết quả. Output có thể có nhiều trường, nhưng vẫn cần outcome để quyết định nhánh. Hai lần gọi cùng trả `verified` có thể mang hai token khác nhau.
+An outcome is not an attribute name containing the whole result. Outputs can contain multiple fields, yet an outcome is still needed to pick the branch. Two calls both returning `verified` can carry two different tokens.
 
-Trong mô hình này, end-state `verified` của flow con tạo kết quả kết thúc có ID `verified`. Khi flow con kết thúc, flow cha tiếp tục; toàn bộ execution chỉ kết thúc nếu root flow cũng đi tới end-state. Xem [Javadoc EndState 3.0.0](https://docs.spring.io/spring-webflow/docs/3.0.0/api/org/springframework/webflow/engine/EndState.html).
+In this model, the subflow's `verified` end-state produces an end result with ID `verified`. When the subflow finishes, the parent flow resumes; the whole execution only ends if the root flow also reaches an end-state. See [EndState 3.0.0 Javadoc](https://docs.spring.io/spring-webflow/docs/3.0.0/api/org/springframework/webflow/engine/EndState.html).
 
-### 2.1. Viết hợp đồng trước khi viết stub
+### 2.1. Define the Contract Before Writing the Stub
 
-Hợp đồng minh họa của `verify-address`:
+Illustrative contract for `verify-address`:
 
-| Thành phần | Quy tắc |
+| Element | Rule |
 |---|---|
 | Flow ID | `verify-address` |
-| Input `draftId` | Bắt buộc, kiểu `Long`, xác định hồ sơ cần xác minh |
-| Input `localeTag` | Bắt buộc trong ví dụ, kiểu `String` |
-| Outcome `verified` | Phải có `addressToken` là chuỗi không rỗng |
-| Outcome `cancelled` | Không có token mới; quay về sửa địa chỉ |
-| Outcome `retryable` | Không có token mới; cho người dùng thử lại |
-| Thuộc tính nội bộ | Không tự động được sao chép sang flow scope của flow cha |
-| Kết quả thiếu token | Flow cha phải chuyển sang nhánh kết quả không hợp lệ |
+| Input `draftId` | Required, type `Long`, identifies the application to verify |
+| Input `localeTag` | Required in this example, type `String` |
+| Outcome `verified` | Must include non-empty string `addressToken` |
+| Outcome `cancelled` | No new token; return to address editing |
+| Outcome `retryable` | No new token; allow the user to retry |
+| Internal attributes | Must not automatically copy into parent flow scope |
+| Result missing token | Parent flow must transition to the invalid-result branch |
 
-Quy tắc token không rỗng là chính sách của ví dụ, không phải một quy tắc mặc định của Spring Web Flow. Tương tự, `retryable` là outcome ứng dụng tự đặt tên.
+The non-empty token rule is a policy of this example, not a built-in Spring Web Flow rule. Likewise, `retryable` is an application-chosen outcome name.
 
-### 2.2. Mock, stub và flow thật tối giản
+### 2.2. Mocks, Stubs, and Minimal Real Flows
 
-Trong bài, “flow con giả” là một đối tượng `Flow` thật của engine nhưng chứa rất ít state. Nó đóng vai trò stub vì trả kết quả đã định trước, đồng thời đóng vai trò mock theo nghĩa có assertion kiểm tra input. Không cần dùng Mockito để thay thế chính engine.
+In this lesson, the "mock subflow" is a real engine `Flow` object containing very few states. It acts as a stub by returning predetermined results, and acts as a mock by asserting incoming inputs. There is no need to use Mockito to replace the engine itself.
 
-Cách này kiểm tra được việc flow cha thực sự gọi subflow và nhận kết quả trả về. Nếu chỉ chèn `addressToken` trực tiếp vào flow scope của flow cha rồi nhảy tới `review`, bạn đã bỏ qua ranh giới đang muốn kiểm tra.
+This approach tests that the parent flow genuinely invokes the subflow and handles its returned result. If you merely insert `addressToken` directly into the parent flow's scope and jump to `review`, you bypass the very boundary you want to test.
 
-## 3. Flow cha dùng trong bài
+## 3. Parent Flow Used in This Lesson
 
-Tài nguyên minh họa: `src/test/resources/flows/application-flow.xml`.
+Illustrative resource: `src/test/resources/flows/application-flow.xml`.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -123,34 +123,34 @@ Tài nguyên minh họa: `src/test/resources/flows/application-flow.xml`.
 </flow>
 ```
 
-Flow cha có hai tầng input: input khởi động root flow, rồi input riêng của lần gọi `verify-address`. Test cần kiểm tra cả hai tầng, vì truyền input đúng vào root flow chưa chứng minh biểu thức trong `subflow-state` đã lấy đúng dữ liệu.
+The parent flow has two input layers: inputs launching the root flow, and inputs specifically for calling `verify-address`. Tests need to verify both layers, because passing valid inputs into the root flow does not prove expressions in `subflow-state` pulled the right data.
 
-Token cũ bị xóa mỗi lần vào `verifyAddress`. Chính sách này tránh việc kết quả hủy hoặc lỗi bị hiểu nhầm là vẫn có token mới hợp lệ. Nếu ứng dụng muốn giữ token cũ, cần thiết kế và kiểm thử quy tắc hiệu lực của token đó một cách riêng biệt.
+Any old token is cleared upon entering `verifyAddress`. This policy prevents cancellation or error results from being mistaken for still having a valid token. If an application intends to preserve old tokens, that token's validity rules must be designed and tested separately.
 
-Output chỉ được chép vào flow scope trên transition `verified`. Dùng `currentEvent.attributes.get('addressToken')` để đọc thuộc tính của kết quả kết thúc. Không dùng request parameter để giả vờ đây là output của flow con.
+The output is copied into flow scope only on the `verified` transition. Use `currentEvent.attributes.get('addressToken')` to read the ending attribute. Do not use a request parameter to pretend it is a subflow output.
 
-Decision-state kiểm tra thiếu hoặc rỗng đối với token kiểu chuỗi. Nó chưa kiểm tra toàn bộ cấu trúc, quyền sở hữu hay tính xác thực của token, cũng chưa bảo vệ mọi kiểu dữ liệu sai. Trong ứng dụng thật, những điều kiện đó thuộc hợp đồng validation của kết quả và dịch vụ liên quan.
+The `decision-state` checks for null or empty on a string token. It does not validate full structure, ownership, authenticity, or protect against every bad data type. In a real application, those checks belong to the result validation contract and related services.
 
-Cú pháp `on-entry`, `input`, transition và end-state thuộc ngôn ngữ XML của Web Flow; có thể đối chiếu cấu trúc tại [schema Spring Web Flow 3.0.0](https://raw.githubusercontent.com/spring-projects/spring-webflow/v3.0.0/spring-webflow/src/main/resources/org/springframework/webflow/engine/model/builder/xml/spring-webflow.xsd).
+Syntax for `on-entry`, `input`, transitions, and end-states belongs to Web Flow's XML language; compare structure against the [Spring Web Flow 3.0.0 schema](https://raw.githubusercontent.com/spring-projects/spring-webflow/v3.0.0/spring-webflow/src/main/resources/org/springframework/webflow/engine/model/builder/xml/spring-webflow.xsd).
 
-## 4. Điểm thay thế subflow trong kiểm thử
+## 4. Subflow Substitution Hook in Tests
 
-`MockFlowBuilderContext.registerSubflow(Flow)` đăng ký flow con vào registry được dùng khi dựng và chạy flow đang kiểm thử. Định nghĩa flow giả phải có ID đúng với giá trị `subflow="verify-address"`. Đăng ký một bean tên `verify-address` không tương đương đăng ký flow definition. Xem [Javadoc MockFlowBuilderContext 3.0.0](https://docs.spring.io/spring-webflow/docs/3.0.0/api/org/springframework/webflow/test/MockFlowBuilderContext.html).
+`MockFlowBuilderContext.registerSubflow(Flow)` registers a subflow in the registry used when building and running the flow under test. The fake flow definition must have an ID matching `subflow="verify-address"`. Registering a bean named `verify-address` is not equivalent to registering a flow definition. See [MockFlowBuilderContext 3.0.0 Javadoc](https://docs.spring.io/spring-webflow/docs/3.0.0/api/org/springframework/webflow/test/MockFlowBuilderContext.html).
 
-Bộ hỗ trợ kiểm thử cũng cho phép truy cập registry bằng `getFlowDefinitionRegistry()`. Chọn một cách đăng ký nhất quán trong fixture để tránh khó xác định định nghĩa nào đang được dùng. Hướng dẫn chính thức có ví dụ đăng ký flow con giả để xác nhận input và trả outcome trong mục [Mocking a subflow](https://docs.spring.io/spring-webflow/docs/2.5.x/reference/html/testing.html#testing-subflows).
+The test support also allows accessing the registry via `getFlowDefinitionRegistry()`. Pick one consistent registration mechanism in the fixture to avoid ambiguity about which definition is active. The official guide shows an example of registering a mock subflow to assert inputs and return outcomes in [Mocking a subflow](https://docs.spring.io/spring-webflow/docs/2.5.x/reference/html/testing.html#testing-subflows).
 
-Hai mapper cần phân biệt:
+Distinguish two mappers:
 
-| Mapper trong fixture | Source | Target | Vai trò |
+| Mapper in fixture | Source | Target | Role |
 |---|---|---|---|
-| `Flow.setInputMapper(...)` | Bản đồ input của flow con | Context của flow con | Kiểm tra input và chuẩn bị dữ liệu cục bộ |
-| `EndState.setOutputMapper(...)` | Context lúc flow con kết thúc | Bản đồ output mới | Tạo dữ liệu trả cho flow cha |
+| `Flow.setInputMapper(...)` | Subflow's input map | Subflow's context | Assert inputs and prepare local data |
+| `EndState.setOutputMapper(...)` | Context when subflow ends | New output map | Produce data returned to parent flow |
 
-Ở mapper output của end-state, target là bản đồ output, không phải flow scope của flow cha. Chi tiết này có thể kiểm tra trong [mã nguồn EndState 3.0.0](https://raw.githubusercontent.com/spring-projects/spring-webflow/v3.0.0/spring-webflow/src/main/java/org/springframework/webflow/engine/EndState.java).
+In the end-state's output mapper, the target is the output map, not the parent flow's flow scope. You can inspect this detail in [EndState 3.0.0 source](https://raw.githubusercontent.com/spring-projects/spring-webflow/v3.0.0/spring-webflow/src/main/java/org/springframework/webflow/engine/EndState.java).
 
-## 5. Fixture đầy đủ: nhận input, trả outcome và output
+## 5. Complete Fixture: Receiving Inputs, Returning Outcomes and Outputs
 
-Lớp dưới đây cùng XML ở mục 3 tạo thành ví dụ kiểm thử chính. Đường dẫn tài nguyên dùng `createFileResource()` và giả định test chạy từ thư mục gốc dự án thử nghiệm.
+The class below together with the XML in section 3 forms the main test example. The resource path uses `createFileResource()` and assumes tests run from the sample project's root directory.
 
 ```java
 package example.webflow;
@@ -330,223 +330,223 @@ public class ApplicationSubflowTest extends AbstractXmlFlowExecutionTests {
 }
 ```
 
-### 5.1. Tại sao flow con chỉ cần một end-state?
+### 5.1. Why Does the Subflow Only Need One End-State?
 
-State đầu tiên được thêm vào `Flow` trở thành start state nếu chưa chỉ định khác. Do đó end-state được tạo ở đây vừa là điểm bắt đầu vừa là điểm kết thúc của stub. Engine gọi flow con, chạy input mapper, nhập end-state, tạo output rồi tiếp tục flow cha ngay trong cùng lần xử lý event. Có thể đối chiếu hành vi start state trong [mã nguồn Flow 3.0.0](https://raw.githubusercontent.com/spring-projects/spring-webflow/v3.0.0/spring-webflow/src/main/java/org/springframework/webflow/engine/Flow.java).
+The first state added to a `Flow` becomes its start state unless specified otherwise. Thus the end-state created here acts as both the entry point and exit point of the stub. The engine invokes the subflow, runs the input mapper, enters the end-state, produces output, and resumes the parent flow within the same event turn. You can check start-state behavior in [Flow 3.0.0 source](https://raw.githubusercontent.com/spring-projects/spring-webflow/v3.0.0/spring-webflow/src/main/java/org/springframework/webflow/engine/Flow.java).
 
-Sau `signal("verify")`, flow cha đã ở `review`, `editAddress`, `verificationUnavailable` hoặc `invalidSubflowResult` tùy kịch bản. Không mong đợi stub tức thời này còn đang hoạt động để gửi event tiếp theo cho nó.
+After `signal("verify")`, the parent flow is already in `review`, `editAddress`, `verificationUnavailable`, or `invalidSubflowResult` depending on the scenario. Do not expect this immediate stub to still be active to receive another event.
 
-### 5.2. Input mapper đang kiểm tra điều gì?
+### 5.2. What Is the Input Mapper Verifying?
 
-Mapper đọc đúng dữ liệu ở ranh giới đầu vào của flow con. Nếu flow cha đổi nhầm tên input thành `draft`, lấy sai scope hoặc truyền chuỗi `"42"` thay cho `Long`, assertion trong fixture sẽ phát hiện sai lệch của hợp đồng mẫu.
+The mapper reads the exact data at the subflow's input boundary. If the parent flow accidentally renames the input to `draft`, reads from the wrong scope, or passes string `"42"` instead of a `Long`, assertions in the fixture catch the contract violation.
 
-Target của input mapper là context của flow con. Thuộc tính `childInternal` được đặt vào flow scope của flow con để chứng minh nó không tự xuất hiện trong flow scope của flow cha sau khi trở về.
+The input mapper's target is the subflow's context. `childInternal` is placed in the subflow's flow scope to prove it does not leak into the parent flow's scope upon return.
 
-Mapper của stub không khai báo đầy đủ conversion, validation và input mapping của flow con thật. Assertion về `Long` ở đây chứng minh flow cha đã gửi một `Long`; nó không chứng minh flow con thật chuyển chuỗi HTTP thành số đúng.
+The stub's mapper does not declare the full conversion, validation, and input mapping of the real subflow. Asserting `Long` here proves the parent flow sent a `Long`; it does not prove the real subflow converts HTTP strings into numbers properly.
 
-### 5.3. Vì sao `return null` trong mapper?
+### 5.3. Why `return null` in the Mapper?
 
-`Mapper.map()` trả về `MappingResults`. Trong fixture thủ công này, thao tác được thực hiện trực tiếp và không tạo đối tượng kết quả mapping, nên trả `null`. Đây không phải output nghiệp vụ của flow con. Output nghiệp vụ nằm trong target map mà mapper đã ghi.
+`Mapper.map()` returns `MappingResults`. In this hand-written fixture, mapping is performed directly without creating a mapping-results object, so it returns `null`. This is not the subflow's business output. The business output lives in the target map populated by the mapper.
 
-Mẫu không tạo kết quả mapping lỗi. Muốn kiểm tra lỗi mapping có cấu trúc, cần thiết lập mapper hoặc flow XML phù hợp thay vì dùng `null` để biểu diễn lỗi. Cơ chế end-state kiểm tra kết quả mapper trước khi kết thúc có thể đối chiếu trong [mã nguồn EndState](https://raw.githubusercontent.com/spring-projects/spring-webflow/v3.0.0/spring-webflow/src/main/java/org/springframework/webflow/engine/EndState.java).
+The sample does not generate mapping error results. To test structured mapping errors, configure an appropriate mapper or XML flow rather than using `null` to represent errors. How `EndState` checks mapper results before terminating can be inspected in [EndState source](https://raw.githubusercontent.com/spring-projects/spring-webflow/v3.0.0/spring-webflow/src/main/java/org/springframework/webflow/engine/EndState.java).
 
-### 5.4. Giới hạn của fixture có field kịch bản
+### 5.4. Limitations of a Fixture Using Scenario Fields
 
-`childOutcome` được dùng khi tạo định nghĩa end-state, còn `childToken` được đọc khi mapper output chạy. Vì vậy, trong các test chính, luôn đặt kịch bản trước `startApplication()` để tránh phụ thuộc vào thời điểm dựng flow.
+`childOutcome` is read when building the end-state definition, while `childToken` is read when the output mapper runs. Therefore, in the main tests, always configure the scenario before `startApplication()` to avoid depending on flow-build timing.
 
-Fixture giữ kết quả đã nhận trong field của một đối tượng test và được thiết kế cho từng test riêng biệt. Không dùng chung fixture này giữa nhiều execution chạy đồng thời. Định nghĩa flow trong ứng dụng thật có thể được tái sử dụng, nên không chuyển các field như `receivedDraftId` vào bean production rồi giữ dữ liệu người dùng ở đó.
+The fixture stores received values in fields of a single test object and is designed for isolated per-test execution. Never share this fixture across concurrent executions. Real application flow definitions can be reused, so never move fields like `receivedDraftId` into production beans and store user data there.
 
-## 6. Mỗi test cần chứng minh một đường đi dữ liệu
+## 6. Each Test Must Prove One Data Flow Path
 
-Một kiểm thử đầy đủ cho nhánh `verified` nên đọc được như sau:
+A complete test for the `verified` branch should read like this:
 
 ```text
 Given:
-  Root flow nhận draftId = 42L và localeTag = vi-VN.
+  Root flow receives draftId = 42L and localeTag = vi-VN.
 When:
-  Người dùng phát event verify.
+  User fires the verify event.
 Then:
-  verify-address nhận đúng draftId và localeTag.
+  verify-address receives exact draftId and localeTag.
 And:
-  Flow con kết thúc bằng outcome verified.
+  Subflow ends with outcome verified.
 And:
-  Output chứa addressToken = addr-ok-42.
+  Output contains addressToken = addr-ok-42.
 And:
-  Flow cha sao chép token vào flow scope và đi tới review.
+  Parent flow copies the token into flow scope and transitions to review.
 And:
-  Root execution còn hoạt động; draftId không bị đổi.
+  Root execution remains active; draftId is unchanged.
 ```
 
-Nếu chỉ kiểm tra state `review`, có thể bỏ sót lỗi flow cha dùng nhầm token cũ. Nếu chỉ kiểm tra token, có thể bỏ sót transition sang nhánh sai. Nếu stub không kiểm tra input, test có thể xanh dù flow cha gửi nhầm hồ sơ.
+If you only assert state `review`, you can miss a bug where the parent reuses an old token. If you only assert the token, you can miss transitioning to the wrong branch. If the stub does not check inputs, the test can pass even when the parent passes the wrong application.
 
-Ba điểm quan sát bổ sung cho nhau: đầu vào của flow con, kết quả sau khi trở về flow cha và những dữ liệu không được phép thay đổi.
+Three observation points complement one another: the subflow's inputs, the result after returning to the parent, and data that must not change.
 
-Các API `startFlow`, `resumeFlow`, assertion active flow, state và outcome được mô tả tại [AbstractFlowExecutionTests 3.0.0](https://docs.spring.io/spring-webflow/docs/3.0.0/api/org/springframework/webflow/test/execution/AbstractFlowExecutionTests.html).
+`startFlow`, `resumeFlow`, and active flow, state, and outcome assertions are documented in [AbstractFlowExecutionTests 3.0.0](https://docs.spring.io/spring-webflow/docs/3.0.0/api/org/springframework/webflow/test/execution/AbstractFlowExecutionTests.html).
 
-## 7. Phân biệt output với việc sửa trực tiếp scope
+## 7. Distinguishing Outputs from Mutating Scope Directly
 
-Có ba thao tác trông gần giống nhau nhưng kiểm tra những thứ khác nhau:
+These three operations look similar yet test very different things:
 
 ```java
-// Chuẩn bị dữ liệu đầu vào của flow cha trong một test cô lập.
+// Prepare parent flow input data in an isolated test.
 getFlowScope().put("draftId", Long.valueOf(42L));
 
-// Chuẩn bị dữ liệu nội bộ trong input mapper của flow con.
+// Prepare internal data inside the subflow's input mapper.
 childContext.getFlowScope().put("childInternal", "not-an-output");
 
-// Tạo dữ liệu trả về trong output mapper của end-state flow con.
+// Produce return data in the subflow end-state's output mapper.
 output.put("addressToken", "addr-ok-42");
 ```
 
-Chỉ dòng cuối mô phỏng dữ liệu đầu ra qua đúng ranh giới kết thúc subflow. Nếu test tự gọi `getFlowScope().put("addressToken", ...)` trên flow cha rồi assertion kiểm tra chính giá trị đó, output mapping có thể chưa từng chạy.
+Only the last line models output data crossing the subflow termination boundary. If a test calls `getFlowScope().put("addressToken", ...)` on the parent flow and then asserts that exact value, the output mapping may never have executed.
 
-Trong ví dụ, flow cha lấy output từ thuộc tính của event kết thúc. Spring Web Flow cũng có cấu hình mapping output ở `subflow-state`; lựa chọn vị trí mapping phải phù hợp với việc dữ liệu dùng chung cho mọi outcome hay chỉ hợp lệ trên một nhánh. Đoạn XML của bài đặt mapping trên transition `verified` để việc nhận token gắn rõ với nhánh thành công.
+In the example, the parent flow reads output from the ending event's attributes. Spring Web Flow also supports output mapping declarations on `subflow-state`; where you place the mapping should reflect whether the data applies to every outcome or only one branch. The XML in this lesson puts the mapping on the `verified` transition so receiving the token is explicitly tied to the success branch.
 
-Không đọc `currentEvent` tùy ý ở request sau với giả định nó vẫn là event kết thúc flow con. Dữ liệu cần dùng lâu hơn phải được lưu sang scope phù hợp tại thời điểm nhận kết quả.
+Do not arbitrarily read `currentEvent` on a later request assuming it is still the subflow's ending event. Data needed longer must be saved to an appropriate scope at the moment the result is received.
 
-## 8. Kịch bản hủy, thử lại và kết quả không hợp lệ
+## 8. Cancellation, Retry, and Invalid-Result Scenarios
 
-### 8.1. Hủy không đồng nghĩa lỗi kỹ thuật
+### 8.1. Cancellation Does Not Mean a Technical Error
 
-`cancelled` là một outcome nghiệp vụ. Flow cha trở lại `editAddress` và giữ `draftId`; toàn bộ execution vẫn hoạt động. Kiểm thử hủy phải xác nhận không còn token thành công cũ nếu chính sách yêu cầu xóa token khi bắt đầu xác minh lại.
+`cancelled` is a business outcome. The parent flow returns to `editAddress` and keeps `draftId`; the overall execution remains active. Cancellation tests must confirm no stale success token remains if policy requires clearing tokens when restarting verification.
 
-Nếu flow cha có action lưu hồ sơ hoặc gửi thông báo ở bước sau, thêm spy dịch vụ để khẳng định số lần gọi bằng không sau khi hủy. Chỉ kiểm tra state chưa đủ để chứng minh không có tác dụng phụ trên transition.
+If the parent flow has actions that save applications or send notifications in later steps, add a service spy to assert a zero call count after cancellation. Checking only the state is insufficient to prove no side effects occurred on transitions.
 
-### 8.2. Outcome `retryable` không phải một exception
+### 8.2. A `retryable` Outcome Is Not an Exception
 
-Stub trả `retryable` đang mô phỏng việc flow con đã xử lý một tình huống và kết thúc có kiểm soát. Nó chưa kiểm tra exception handler của flow con hoặc flow cha.
+A stub returning `retryable` simulates the subflow handling a situation and terminating cleanly. It does not test exception handlers in either the subflow or the parent flow.
 
-Muốn kiểm tra lỗi kỹ thuật lan ra ngoài subflow, cần một fixture khác có action chủ động ném ngoại lệ và handler tương ứng trong flow đang kiểm tra. Sau đó assertion phải kiểm tra state phục hồi, thông báo và dữ liệu giữ lại. Đừng cho stub trả outcome rồi tuyên bố đã kiểm thử cơ chế bắt ngoại lệ.
+To test a technical error propagating out of a subflow, build another fixture whose action deliberately throws an exception, paired with matching handlers in the flow under test. Then assertions must verify the recovery state, messages, and preserved data. Do not have a stub return an outcome and claim you tested exception catching.
 
-### 8.3. Thử lại trong cùng execution
+### 8.3. Retrying Within the Same Execution
 
-Một test phục hồi cần ít nhất hai lần gọi subflow:
+A recovery test requires at least two subflow invocations:
 
 ```text
-Lần 1:
+Attempt 1:
   input draftId = 42L
   outcome retryable
-  không có token
-  flow cha ở verificationUnavailable
-Lần 2, sau event retry:
-  input vẫn là draftId = 42L
+  no token
+  parent flow at verificationUnavailable
+Attempt 2, after retry event:
+  input still draftId = 42L
   outcome verified
   output addressToken = addr-ok-after-retry
-  flow cha ở review
+  parent flow at review
 ```
 
-Fixture chính có một end-state được chọn khi dựng nên không tự đổi outcome chỉ bằng cách gán lại field sau lần gọi đầu. Có thể xây dựng một stub nhiều nhánh với bộ chọn kịch bản theo lần gọi, hoặc thay định nghĩa trong registry trước lần gọi kế tiếp bằng API đã được fixture kiểm soát. Khi dùng cách thay registry, phải xác nhận lần gọi sau thực sự tra cứu định nghĩa mới, tránh phụ thuộc ngầm vào cơ chế cache hoặc thời điểm resolve subflow.
+The main fixture selects a single end-state at build time, so reassigning a field after the first call will not change its outcome automatically. You can build a multi-branch stub with an action-state selecting outcomes per invocation count, or swap the definition in the registry before the next call using a fixture-controlled API. When swapping in the registry, confirm the next call genuinely looks up the updated definition instead of silently depending on caching or subflow resolution timing.
 
-Một cách dễ hiểu cho bài thực hành nâng cao là tạo stub với action-state đầu tiên, đếm số lần gọi và chọn end-state tương ứng. Test phải kiểm tra input ở cả hai lần; nếu chỉ kiểm tra lần đầu, lỗi mất `draftId` khi retry vẫn có thể bị bỏ qua.
+An easy approach for advanced practice is building a stub starting with an action-state that counts calls and routes to the matching end-state. Tests must verify inputs on both attempts; checking only the first attempt can miss losing `draftId` on retry.
 
-### 8.4. Output thiếu, rỗng hoặc sai kiểu
+### 8.4. Missing, Empty, or Wrong-Type Outputs
 
-Các test chính đã minh họa hai tình huống: thiếu key `addressToken` và token là chuỗi rỗng. Đừng gộp chúng thành một test nếu hợp đồng phân biệt hai trường hợp.
+The main tests illustrate two cases: missing `addressToken` key and an empty string token. Do not collapse them into one test if the contract distinguishes the two cases.
 
-Đối với token sai kiểu, ví dụ một số thay vì chuỗi, decision-state dùng `.length()` có thể gây lỗi biểu thức. Nếu yêu cầu sản phẩm là đưa mọi kết quả sai kiểu về `invalidSubflowResult`, cần bổ sung bộ kiểm tra kiểu/kết quả rõ ràng và test tương ứng. Không suy rằng kiểm tra `null` đã bảo vệ mọi dữ liệu hỏng.
+For wrong-type tokens, such as a number instead of a string, a `decision-state` calling `.length()` can raise an expression error. If product requirements demand routing any invalid-type result to `invalidSubflowResult`, add explicit type/result checks and matching tests. Never assume a `null` check protects against all malformed data.
 
-### 8.5. Outcome không được hỗ trợ
+### 8.5. Unsupported Outcomes
 
-Nếu flow con trả `unexpected`, flow cha mẫu không có transition cho kết quả đó. Đây là lỗi hợp đồng hoặc cấu hình, không phải tình huống thành công mặc định.
+If the subflow returns `unexpected`, the sample parent flow has no transition for that result. This is a contract or configuration bug, not a default success case.
 
-Test âm nên gây đúng kết quả này rồi kiểm tra lỗi điều phối theo API của phiên bản đang dùng. Không dùng một assertion “bất kỳ exception nào cũng đạt”: lỗi không tìm được file XML hoặc assertion input sai không phải bằng chứng đã phát hiện outcome lạ.
+A negative test should trigger this exact outcome and assert the routing error per your SWF version's API. Do not use a catch-all "any exception passes" assertion: a missing XML file or failed input assertion is not proof that an unknown outcome was caught.
 
-Nếu ứng dụng thiết kế một nhánh dự phòng, test phải xác nhận nhánh đó không bỏ qua kiểm tra dữ liệu và không chuyển người dùng vào bước xác nhận khi chưa xác minh thành công.
+If the application defines a fallback branch, tests must confirm that fallback does not bypass data checks or advance the user to confirmation without valid verification.
 
-## 9. Scope tách biệt không có nghĩa là sao chép đối tượng
+## 9. Separate Scopes Do Not Mean Object Copying
 
-Flow cha và flow con có flow scope riêng, nhưng một đối tượng mutable được truyền làm input có thể vẫn là cùng tham chiếu trong bộ nhớ. Nếu đưa nguyên `AddressForm` cho flow con rồi flow con sửa nó, việc hủy flow con không mặc nhiên hoàn tác những thay đổi trên đối tượng đó.
+Parent and child flows have separate flow scopes, yet a mutable object passed as an input can still be the exact same reference in memory. If you pass `AddressForm` directly into the subflow and the subflow mutates it, cancelling the subflow does not automatically undo changes to that object.
 
-Ví dụ lỗi thiết kế:
+Design flaw example:
 
 ```text
-Flow cha giữ addressForm.
-Flow cha truyền cùng addressForm vào flow con.
-Flow con sửa addressForm.street.
-Người dùng hủy.
-Flow cha nhận cancelled nhưng addressForm.street đã bị đổi.
+Parent flow holds addressForm.
+Parent flow passes the same addressForm into subflow.
+Subflow modifies addressForm.street.
+User cancels.
+Parent flow receives cancelled, yet addressForm.street has already changed.
 ```
 
-Tùy hợp đồng, có thể truyền ID và để flow con làm việc trên bản nháp, truyền bản sao hoặc dùng đối tượng bất biến. Test cần kiểm tra hành vi của model sau `cancelled`, không chỉ sự tồn tại của key trong scope.
+Depending on the contract, pass an ID and let the subflow work on a draft, pass a copy, or use immutable objects. Tests must check model behavior after `cancelled`, not merely key existence in scope.
 
-Mẫu chính truyền `Long` và `String` để tập trung vào mapping. Nó không chứng minh cơ chế sao chép hoặc rollback model mutable. Không xem conversation scope là cách thay thế output mapping chỉ để hai flow cùng đọc được token; cách đó làm hợp đồng phụ thuộc vào dữ liệu dùng chung và có thể che giấu output bị thiếu.
+The main sample passes `Long` and `String` to focus on mapping. It does not prove copying or rollback for mutable models. Do not treat conversation scope as a substitute for output mapping just so both flows can read a token; doing so couples the contract to shared state and can mask missing outputs.
 
-## 10. Giữ hợp đồng giữa stub và flow con thật
+## 10. Keeping the Stub Aligned with the Real Subflow
 
-Subflow giả có thể trả `verified` cùng `addressToken`, trong khi flow con thật đã đổi outcome thành `confirmed` và output thành `verificationResult`. Bộ test flow cha vẫn xanh nếu không có kiểm tra nối hai bên.
+The mock subflow could return `verified` with `addressToken`, while the real subflow changed its outcome to `confirmed` and its output to `verificationResult`. The parent flow test suite stays green unless there is testing linking both sides.
 
-Nên có ba nhóm kiểm thử bổ sung:
+Maintain three complementary test groups:
 
-| Nhóm | Dùng flow nào? | Trách nhiệm |
+| Group | Which flows run? | Responsibility |
 |---|---|---|
-| Flow cha với stub | Flow cha thật, flow con giả | Input gửi đi và phản ứng với outcome/output |
-| Flow con độc lập | Flow con thật, dịch vụ ngoài giả | Input bắt buộc, validation, các outcome và output thực tế |
-| Tích hợp hợp đồng | Flow cha thật và flow con thật | Tên flow, tên input/output, kiểu và nhánh kết thúc còn khớp |
+| Parent flow with stub | Real parent flow, mock subflow | Outgoing inputs and reaction to outcomes/outputs |
+| Standalone subflow | Real subflow, mock external services | Required inputs, validation, real outcomes and outputs |
+| Contract integration | Real parent flow and real subflow | Flow IDs, input/output names, types, and exit branches stay aligned |
 
-Trong test flow con độc lập, khởi động bằng dữ liệu đúng hợp đồng, chạy tới end-state thật rồi kiểm tra outcome và output của execution đã kết thúc. Đừng dùng flow scope sau khi session đã kết thúc như nguồn chứng minh output; output cần được đọc từ kết quả kết thúc của execution hoặc quan sát ở flow cha trong test tích hợp.
+In standalone subflow tests, launch with contract-compliant data, run to a real end-state, and assert the ended execution's outcome and output. Do not use flow scope after the session ends as proof of output; read outputs from the execution's outcome or observe them in the parent flow during integration tests.
 
-Giữ fixture rõ ràng, không sao chép toàn bộ workflow con vào stub. Mỗi lần contract đổi, cập nhật cả phía cung cấp lẫn phía sử dụng. Với nhiều flow cha dùng chung một flow con, bộ dữ liệu hợp đồng dùng chung có thể giảm sai lệch, nhưng phải có test chạy flow con thật để xác nhận dữ liệu đó vẫn đúng.
+Keep fixtures focused—do not duplicate the entire child workflow inside the stub. Whenever the contract changes, update both provider and consumer sides. When multiple parent flows share one subflow, shared contract test data can reduce drift, provided tests against the real subflow still confirm that data remains accurate.
 
-## 11. Khi cần giả lập flow con có bước chờ
+## 11. When You Need to Mock a Subflow with a Wait State
 
-Stub kết thúc ngay phù hợp để kiểm tra mapping và transition sau khi trở về. Nó không mô phỏng khoảng thời gian người dùng tương tác với flow con.
+An immediate-ending stub is great for testing mappings and transitions upon return. It does not simulate the period during which a user interacts with the subflow.
 
-Khi cần kiểm tra pause/resume, nên dùng một flow con tối giản có view-state chờ event:
+When pause/resume needs testing, use a minimal subflow containing a view-state waiting for an event:
 
 ```text
 verify-address
-  chờ tại chooseAddress
-  event accept  → end-state verified, có output
-  event cancel  → end-state cancelled, không có output
+  waits at chooseAddress
+  event accept  → end-state verified, with output
+  event cancel  → end-state cancelled, no output
 ```
 
-Chuỗi assertion khi đó khác ví dụ tức thời:
+The assertion sequence then differs from the immediate example:
 
-1. Start flow cha và gửi `verify`.
-2. Xác nhận active flow là `verify-address`, state hiện tại là `chooseAddress`.
-3. Gửi `accept` cho execution đang hoạt động.
-4. Xác nhận active flow đã trở lại flow cha, state là `review` và token được nhận.
+1. Start the parent flow and send `verify`.
+2. Assert the active flow is `verify-address` and current state is `chooseAddress`.
+3. Send `accept` to the active execution.
+4. Assert the active flow returned to the parent flow, state is `review`, and the token was received.
 
-Với fixture có bước chờ, event gửi sau bước 2 được xử lý trong flow con đang hoạt động. Gửi nhầm event của flow cha tại thời điểm đó là một lỗi điều phối cần kiểm thử, không phải lý do để ép current state sang flow cha.
+With a wait-state fixture, events sent after step 2 are processed inside the active subflow. Sending a parent flow event at that moment is a navigation bug worth testing, not a reason to force current state back to the parent flow.
 
-Để kiểm tra snapshot, hết phiên hoặc execution key, dùng repository và tích hợp HTTP tương ứng. Stub trong bộ test flow không tự chứng minh dữ liệu sống qua serialization, session timeout hay hai tab cùng thao tác.
+To test snapshots, session timeouts, or execution keys, use the appropriate repository and HTTP integration tests. Stubs inside flow tests do not by themselves prove data survives serialization, session timeout, or two concurrent tabs.
 
-## 12. Bảng chẩn đoán test thất bại
+## 12. Failure Diagnosis Table
 
-| Biểu hiện | Nguyên nhân thường gặp | Điều cần kiểm tra |
+| Symptom | Common cause | What to check |
 |---|---|---|
-| Không tìm được subflow | Sai flow ID hoặc đăng ký nhầm registry | `subflow` trong XML và `new Flow(...)` |
-| Input nhận `null` | Sai tên input, sai scope hoặc chưa khởi tạo | Biểu thức ở `subflow-state` và root input |
-| Nhận `"42"` thay vì `42L` | Nhầm kiểu hoặc bỏ qua conversion cần thiết | Hợp đồng kiểu ở cả hai phía |
-| Đến `review` nhưng token sai | Dùng token cũ hoặc ghi trực tiếp scope cha | Xóa dữ liệu cũ, output mapper và transition |
-| Stub nhận đúng input nhưng flow con thật lỗi | Stub bỏ qua quy tắc input của flow con thật | Test flow con độc lập và test tích hợp hợp đồng |
-| Root kết thúc sớm | Transition của flow cha đi thẳng tới end-state | Assertion execution còn active sau khi flow con trả về |
-| Test retry luôn trả lỗi cũ | Stub chọn end-state một lần khi dựng | Cơ chế chọn kết quả theo từng lần gọi |
-| Dữ liệu vẫn đổi sau hủy | Truyền cùng đối tượng mutable | Tham chiếu model và quy tắc hủy/rollback |
-| Test xanh dù XML mapping bị xóa | Fixture tự điền kết quả vào scope cha | Vị trí ghi output và cách kích hoạt subflow |
-| Sai lệch giữa test và HTTP | Test bỏ qua form, MVC, key hoặc session | Test ở ranh giới tích hợp tương ứng |
+| Subflow not found | Wrong flow ID or wrong registry | `subflow` in XML and `new Flow(...)` |
+| Input received `null` | Wrong input name, wrong scope, or uninitialized | Expressions in `subflow-state` and root inputs |
+| Received `"42"` instead of `42L` | Type mismatch or skipped required conversion | Type contracts on both sides |
+| Reached `review` with wrong token | Stale token or direct write to parent scope | Clearing stale data, output mapper, and transition |
+| Stub received right input but real subflow fails | Stub skipped real subflow's input rules | Standalone subflow tests and contract integration tests |
+| Root ended prematurely | Parent transition goes straight to an end-state | Assert execution stays active after subflow returns |
+| Retry test always returns old error | Stub chose end-state once at build time | Per-invocation outcome selection mechanism |
+| Data still changed after cancel | Passed the same mutable object | Model references and cancel/rollback rules |
+| Test passes even with XML mapping deleted | Fixture manually populated parent scope | Where output is written and how subflow triggers |
+| Discrepancy between test and HTTP | Test skips forms, MVC, keys, or sessions | Test at the corresponding integration boundary |
 
-Để kiểm tra giá trị của test, thử bỏ một input mapping hoặc đổi tên output trong dự án thực hành rồi chạy lại test liên quan. Một test về hợp đồng phải phát hiện được thay đổi phá vỡ chính hợp đồng đó; đây là cách tự đánh giá assertion, không phải yêu cầu phải tạo bộ mutation testing cho mọi bài.
+To test the strength of your suite, temporarily remove an input mapping or rename an output in your practice project and rerun the affected tests. A contract test must fail on changes that break that contract; this is a self-check on assertion quality, not a requirement to set up full mutation testing for every exercise.
 
-## 13. Bài thực hành
+## 13. Practice Exercise
 
-Từ XML và fixture chính, lần lượt thực hiện:
+Starting from the main XML and fixture, complete these steps:
 
-1. Đổi dữ liệu thử nghiệm sang `draftId = 73L`, điều chỉnh token và assertion để chứng minh fixture không phụ thuộc tình cờ vào một ID.
-2. Thêm output `verificationProvider`, rồi kiểm tra flow cha chỉ nhận trường này khi outcome là `verified`.
-3. Thêm test hủy sau một lần xác minh thành công, bảo đảm token cũ không được dùng lại sau khi người dùng sửa địa chỉ.
-4. Tạo stub cho chuỗi `retryable → verified`; khẳng định hai lần đều nhận cùng draft và root chỉ kết thúc sau `confirm`.
-5. Tạo một flow con thật tối giản để kiểm tra input bắt buộc và tên output đang khớp với stub.
-6. Nếu model là mutable, kiểm thử tình huống flow con sửa model rồi bị hủy, và thực hiện chính sách bảo toàn dữ liệu đã chọn.
+1. Change test data to `draftId = 73L`, adjusting the token and assertions to prove the fixture does not accidentally rely on one hardcoded ID.
+2. Add a `verificationProvider` output and verify the parent flow only receives it when the outcome is `verified`.
+3. Add a cancellation test after a prior successful verification, ensuring the old token is not reused after the user edits the address.
+4. Build a stub for the sequence `retryable → verified`; verify both attempts receive the same draft and the root only ends after `confirm`.
+5. Create a minimal real subflow to verify required inputs and output names still match the stub.
+6. If the model is mutable, test the scenario where the subflow mutates the model and then cancels, enforcing the chosen data-preservation policy.
 
-Tiêu chí hoàn thành:
+Completion criteria:
 
-- Flow cha được chạy bằng engine, subflow được gọi qua registry với đúng flow ID.
-- Test quan sát input thực sự đi vào flow con, gồm cả giá trị và kiểu quan trọng.
-- Outcome và output được tạo qua end-state, không được bơm trực tiếp vào scope cha.
-- Assertion kiểm tra state, dữ liệu nhận về và execution còn hoạt động hay đã kết thúc.
-- Có nhánh hủy, thử lại và kết quả thiếu dữ liệu.
-- Có kiểm tra bổ sung với flow con thật để tránh hợp đồng của stub bị lệch.
-- Phạm vi kiểm thử được mô tả đúng: stub tức thời chưa kiểm tra form binding, validation nội bộ, HTTP session hay repository production.
+- The parent flow runs via the engine and invokes the subflow through the registry under the exact flow ID.
+- Tests observe inputs actually entering the subflow, including key values and types.
+- Outcomes and outputs are produced through an end-state, not injected directly into parent scope.
+- Assertions check states, returned data, and whether execution remains active or has ended.
+- Coverage includes cancel, retry, and missing-data branches.
+- Complementary tests against the real subflow prevent stub contract drift.
+- Test scope is stated accurately: immediate stubs do not test form binding, internal validation, HTTP sessions, or production repositories.
 
-Giả lập subflow hiệu quả khi nó làm rõ trách nhiệm của flow cha: gửi đúng dữ liệu, hiểu đúng kết quả và tiếp tục đúng hành trình. Stub càng nhỏ và hợp đồng càng cụ thể, test càng dễ bảo trì mà vẫn phát hiện lỗi ở ranh giới quan trọng giữa hai flow.
+Mocking subflows is effective when it clarifies the parent flow's responsibilities: sending the right data, interpreting results properly, and continuing the right journey. The smaller the stub and the more explicit the contract, the easier tests are to maintain while catching bugs at the critical boundary between two flows.

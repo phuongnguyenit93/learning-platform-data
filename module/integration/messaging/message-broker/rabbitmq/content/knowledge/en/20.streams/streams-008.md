@@ -1,153 +1,153 @@
-# Batching, credit và kiểm soát tải của Stream Protocol
+# Batching, Credits, and Flow Control in the Stream Protocol
 
-Một hệ thống ghi lại mọi sự kiện đặt hàng có thể tạo hàng trăm nghìn bản tin mỗi giây. Dùng RabbitMQ Streams với **Stream Protocol** cho phép ứng dụng ghi dữ liệu theo dạng *append-only log*, lưu/đọc lại theo offset và tối ưu truyền tải theo lô (**batching**). Nhưng cấu hình `batchSize=1000`, tăng số **credits** hoặc bật nén Zstd mà không hiểu phạm vi từng tham số có thể làm tăng bộ nhớ, trì hoãn xác nhận, gây nghẽn consumer hoặc khiến hệ thống mất tính nhất quán khi retry.
+A system capturing every order event can generate hundreds of thousands of messages per second. Using RabbitMQ Streams with the **Stream Protocol** lets applications record data as an *append-only log*, store/replay by offset, and optimize transfer via **batching**. However, configuring `batchSize=1000`, raising **credits**, or enabling Zstd compression without understanding each parameter's scope can inflate memory, delay confirmations, stall consumers, or cause inconsistency during retries.
 
-Giả sử producer tạo 20.000 sự kiện/giây, consumer chỉ xử lý bền vững được 8.000 sự kiện/giây. Dù broker có đủ tốc độ ghi, **backlog sẽ tăng khoảng 12.000 sự kiện/giây**. Batching làm giảm overhead của mỗi request nhưng **không làm biến mất chênh lệch tốc độ**. Credit-based flow control ngăn từng phía gửi vô hạn theo cách riêng; retention, capacity, backpressure và lag monitoring vẫn cần một thiết kế hoàn chỉnh.
+Suppose a producer generates 20,000 events/second while a consumer sustainably commits only 8,000 events/second. Even if the broker keeps up with writes, the **backlog grows by roughly 12,000 events/second**. Batching reduces per-request overhead, yet **cannot eliminate a processing speed mismatch**. Credit-based flow control stops each side from sending unboundedly in its own way; retention, capacity, backpressure, and lag monitoring still require a complete design.
 
-Bài thuộc chương **Streams**, module `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ` về xây dựng hệ thống nhắn tin bất đồng bộ với RabbitMQ, exchange/queue/binding/routing, Java và Spring AMQP, publisher confirms, consumer acknowledgements, retry, dead-letter, quorum queue, giới hạn tải, bảo mật và vận hành cụm. Ở đây ta tập trung vào **RabbitMQ Stream Protocol gốc** và **RabbitMQ Stream Java Client**, phân biệt rõ cơ chế của nó với AMQP 0-9-1/1.0 để có thể cấu hình và kiểm chứng tải một cách có bằng chứng.
+This lesson belongs to the **Streams** chapter of module `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ`, covering asynchronous messaging with RabbitMQ, exchanges/queues/bindings/routing, Java and Spring AMQP, publisher confirms, consumer acknowledgements, retries, dead-lettering, quorum queues, load limits, security, and cluster operations. Here we focus on the **native RabbitMQ Stream Protocol** and **RabbitMQ Stream Java Client**, clearly distinguishing their mechanics from AMQP 0-9-1/1.0 so you can configure and validate load with evidence.
 
-**Mốc phiên bản:** phần API Java minh họa dựa trên hướng dẫn **RabbitMQ Stream Java Client 1.13.1** và mô tả Stream Plugin của **RabbitMQ 4.4** tại thời điểm biên soạn (28/11/2026). Defaults và API có thể đổi; khi áp dụng phải ghi exact RabbitMQ server/stream client release và đối chiếu [tài liệu chính thức](https://rabbitmq.github.io/rabbitmq-stream-java-client/stable/htmlsingle/). Nội dung này là hướng dẫn thiết kế/lab, **không tuyên bố đã benchmark một cluster thực tế**.
+**Version baseline:** Java API illustrations are based on the **RabbitMQ Stream Java Client 1.13.1** guide and the **RabbitMQ 4.4** Stream Plugin docs at the time of writing (28/11/2026). Defaults and APIs can change; always record your exact RabbitMQ server/stream client releases and verify against the [official documentation](https://rabbitmq.github.io/rabbitmq-stream-java-client/stable/htmlsingle/). This material is a design/lab guide and **does not claim to have benchmarked a real production cluster**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích các mức **producer frame batching**, **sub-entry batching**, **broker chunking** và vì sao chúng không đồng nghĩa.
-2. Phân biệt **publisher-side flow control** (`stream.initial_credits`, `stream.credits_required_for_unblocking`), **client `maxUnconfirmedMessages`** và **consumer chunk credits**.
-3. Nêu chính xác **1 consumer credit cho phép broker gửi 1 chunk**, trong khi một chunk có thể chứa một đến hàng nghìn messages.
-4. Chọn `batchSize`, `batchPublishingDelay`, `subEntrySize`, `Compression` và `maxUnconfirmedMessages` theo throughput, latency, bytes, memory và recovery.
-5. Giải thích vì sao **sub-entry batching có thể gây duplicates ngay cả khi stream producer deduplication được bật**; phân biệt với batching thông thường của publishing frame.
-6. Dùng `ConsumerFlowStrategy.creditOnChunkArrival` và `creditWhenHalfMessagesProcessed`; gọi `context.processed()` đúng thời điểm.
-7. Phân biệt **consumer credit** với **offset tracking** và **business commit**; thiết kế xử lý lỗi/đọc lại/idempotency.
-8. Viết ví dụ Java Stream Client cho publisher/consumer với backpressure, asynchronous confirmations, bounded processing và benchmark.
-9. Đọc các chỉ số xác định bottleneck là **publisher**, **broker/replication**, **network**, **consumer**, **offset lag** hay **compression CPU**.
-10. Xây lab tuning từng tham số, fault injection và runbook ứng cứu khi credit cạn, memory tăng hoặc stream lag.
+1. Explain **producer frame batching**, **sub-entry batching**, and **broker chunking**, and why they are not identical.
+2. Distinguish **publisher-side flow control** (`stream.initial_credits`, `stream.credits_required_for_unblocking`), **client `maxUnconfirmedMessages`**, and **consumer chunk credits**.
+3. State accurately that **1 consumer credit allows the broker to send 1 chunk**, where a chunk may hold from one to thousands of messages.
+4. Choose `batchSize`, `batchPublishingDelay`, `subEntrySize`, `Compression`, and `maxUnconfirmedMessages` according to throughput, latency, bytes, memory, and recovery.
+5. Explain why **sub-entry batching can introduce duplicates even when stream producer deduplication is enabled**, and distinguish it from normal publishing-frame batching.
+6. Use `ConsumerFlowStrategy.creditOnChunkArrival` and `creditWhenHalfMessagesProcessed`, calling `context.processed()` at the right time.
+7. Separate **consumer credits** from **offset tracking** and **business commits**, designing proper error handling, replay, and idempotency.
+8. Write Java Stream Client producer/consumer examples with backpressure, async confirmations, bounded processing, and benchmarks.
+9. Read signals to pinpoint whether a bottleneck lies in the **publisher**, **broker/replication**, **network**, **consumer**, **offset lag**, or **compression CPU**.
+10. Build a lab to tune one parameter at a time, inject faults, and execute runbooks when credits stall, memory spikes, or streams lag.
 
-## 2. Trước hết: RabbitMQ Stream là log, không phải work queue thông thường
+## 2. First: A RabbitMQ Stream Is a Log, Not a Typical Work Queue
 
-Stream có retention và offset. Khi một consumer đọc bản tin, nó **không xóa bản tin khỏi log** như hành vi phổ biến của classic/quorum work queue. Nhiều consumer groups có thể đọc lại các offsets độc lập. Retention/segment settings quyết định dữ liệu còn tồn tại bao lâu, **không phụ thuộc việc consumer đã đọc hay chưa**.
+Streams have retention and offsets. When a consumer reads a message, it **does not delete the message from the log** as classic/quorum work queues typically do. Multiple consumer groups can replay offsets independently. Retention/segment settings dictate how long data survives, **regardless of whether consumers have read it**.
 
-| Đặc tính | Classic/quorum work queue (AMQP 0-9-1 điển hình) | Stream với Stream Protocol |
+| Property | Classic/quorum work queue (typical AMQP 0-9-1) | Stream with Stream Protocol |
 | --- | --- | --- |
-| Tổ chức dữ liệu | Message ready/unacked rồi ACK/reject; thường loại khỏi queue sau ACK | Append-only log + offsets, retention |
-| Tiến độ consumer | Delivery ACK/NACK; prefetch giới hạn unacked deliveries | Offset/tracking; **consumer credits cấp theo chunk** |
-| Cách broker truyền | AMQP deliveries | Stream protocol frames với chunks |
-| Dùng lại message | Replay tùy DLX/requeue hoặc nguồn riêng | Đọc lại offset còn retention |
-| Tối ưu high-throughput | Batching publish/confirm và topology riêng | Publishing frame batches, broker chunks, sub-entry batching/nén |
-| Dữ liệu sau đọc | Thường được loại khi ACK | Vẫn ở stream đến retention/truncation |
-| Quản lý thứ tự | Queue/order + concurrency/requeue | Offset order theo từng stream/partition; xử lý đa luồng vẫn có thể reorder business effects |
+| Data organization | Ready/unacked messages then ACK/reject; usually removed after ACK | Append-only log + offsets, retention |
+| Consumer progress | Delivery ACK/NACK; prefetch bounds unacked deliveries | Offsets/tracking; **consumer credits granted per chunk** |
+| Broker delivery unit | AMQP deliveries | Stream protocol frames with chunks |
+| Reusing messages | Replay requires DLX/requeue or separate store | Re-read retained offsets |
+| High-throughput optimizations | Publish/confirm batching and topology choices | Publishing frame batches, broker chunks, sub-entry batching/compression |
+| Data after read | Usually removed upon ACK | Remains in stream until retention/truncation |
+| Order management | Queue/order + concurrency/requeue | Offset order per stream/partition; multi-threaded processing can still reorder business effects |
 
-**Không dùng `channel.basicQos(50)` hoặc `RabbitListener` AMQP 0-9-1 làm ví dụ trực tiếp cho Stream Protocol credit.** Chúng thuộc giao thức và đường xử lý khác. Một stream có thể được truy cập qua các giao thức khác nhau, nhưng **lựa chọn protocol quyết định API và flow-control semantics**.
+**Do not use `channel.basicQos(50)` or AMQP 0-9-1 `@RabbitListener` examples as direct models for Stream Protocol credits.** They belong to a different protocol and code path. A stream can be accessed over multiple protocols, yet **the chosen protocol dictates the API and flow-control semantics**.
 
-### Stream plugin và listener
+### Stream Plugin and Listener
 
-RabbitMQ distribution có `rabbitmq_stream` plugin; phải enable nếu môi trường chưa bật. Stream Protocol thường dùng **TCP 5552** và TLS listener thường là **5551**; **AMQP 0-9-1 5672/5671 không phải cổng Stream Protocol**.
+RabbitMQ ships the `rabbitmq_stream` plugin; enable it if not already active. The Stream Protocol typically uses **TCP 5552** and TLS listener **5551**; **AMQP 0-9-1 ports 5672/5671 are not Stream Protocol ports**.
 
 ```bash
-# Kiểm tra trên broker lab:
+# Inspect on lab broker:
 rabbitmq-plugins list -e
 rabbitmq-diagnostics listeners
 
-# Chỉ nếu operator được phép bật stream protocol trong môi trường lab:
+# Only if operator is permitted to enable stream protocol in lab:
 rabbitmq-plugins enable rabbitmq_stream
 ```
 
-Trên Kubernetes/managed broker, cần kiểm tra service port, TLS/advertised host/port, vhost permissions, kết nối tới stream leader để publish và node giữ replica để consume. Không dùng `guest/guest` từ lab trên Internet/production.
+On Kubernetes or managed brokers, check service ports, TLS/advertised host/port, vhost permissions, connectivity to the stream leader for publishing, and nodes hosting replicas for consuming. Never expose lab `guest/guest` credentials to the Internet or production.
 
-## 3. Ba lớp batching — cùng tên nhưng tác động khác nhau
+## 3. Three Layers of Batching — Similar Names, Different Effects
 
 ```mermaid
 flowchart LR
     APP["App events E1..E1000"] --> PF["Client publishing frames / batchSize"]
     PF --> SE["Optional sub-entry batching / subEntrySize > 1"]
     SE --> BR["Stream broker / append + replication"]
-    BR --> CH[("Chunks trên disk và wire")]
+    BR --> CH[("Chunks on disk and wire")]
     CH --> C["Consumer subscription / chunk credits"]
     C --> PROC["Per-message processing + offset checkpoint"]
 ```
 
-| Lớp | Bên quyết định | Đơn vị | Điều chỉnh chính | Lưu ý |
+| Layer | Controlled By | Unit | Primary Knobs | Note |
 | --- | --- | --- | --- | --- |
-| **Publishing frame batching** | Stream client producer | Nhiều messages trong một publishing request/frame | `batchSize`, `batchPublishingDelay` | Giảm network/protocol overhead, có thể tăng thời gian chờ message lẻ |
-| **Sub-entry batching** | Producer | Nhiều messages **trong một sub-entry** | `subEntrySize > 1` | Tối ưu throughput, thay đổi granularity của dedup và recovery |
-| **Sub-entry compression** | Producer client + consumer client | Một nhóm sub-entries/messages | `compression` với `subEntrySize > 1` | Nén/giải nén ở client, tiết kiệm disk/network nhưng tốn CPU/heap |
-| **Broker chunks** | Stream broker | Đơn vị lưu trữ và dispatch có thể chứa nhiều messages | Ingress/chunking do broker điều phối | **Một consumer credit tương ứng một chunk**, không một message |
-| **Application processing batch** | Business consumer | N messages/transaction hoặc queue nội bộ | Batch commit size, worker pool | Không tự thay đổi Stream Protocol credit trừ khi feedback strategy tương ứng |
+| **Publishing frame batching** | Stream client producer | Multiple messages in one publishing request/frame | `batchSize`, `batchPublishingDelay` | Cuts network/protocol overhead; can add wait time for lone messages |
+| **Sub-entry batching** | Producer | Multiple messages **inside one sub-entry** | `subEntrySize > 1` | Boosts throughput, changes deduplication and recovery granularity |
+| **Sub-entry compression** | Producer client + consumer client | A group of sub-entries/messages | `compression` with `subEntrySize > 1` | Compresses/decompresses on clients; saves disk/network at CPU/heap cost |
+| **Broker chunks** | Stream broker | Storage and dispatch unit holding many messages | Broker-managed ingress/chunking | **One consumer credit equals one chunk**, not one message |
+| **Application processing batch** | Business consumer | N messages per transaction or internal queue | Batch commit size, worker pool | Does not alter Stream Protocol credits unless paired with a matching feedback strategy |
 
-**Đừng suy `batchSize=100` nghĩa là broker gửi consumer đúng 100 messages mỗi credit.** Broker có thể kết hợp các publishers và ghi chunks với kích thước thực tế khác; một chunk có từ một đến vài nghìn messages tùy lưu lượng. Một consumer credit là quyền **dispatch một chunk**.
+**Never assume `batchSize=100` means the broker delivers exactly 100 messages per consumer credit.** The broker can merge publishes and write chunks of different sizes; a single chunk holds anywhere from one to thousands of messages depending on ingress traffic. One consumer credit grants permission to **dispatch one chunk**.
 
-### Một phép thử tư duy
+### A Thought Experiment
 
-Giả sử producer gửi 1.000 messages:
+Suppose a producer sends 1,000 messages:
 
 ```text
 Producer:
-  batchSize=100 -> có thể gom khoảng 10 publishing frames
-  subEntrySize=1 -> mỗi message giữ một entry riêng
+  batchSize=100 -> may group roughly 10 publishing frames
+  subEntrySize=1 -> each message keeps its own entry
 
 Broker:
-  có thể gom nhiều publish frames thành các disk chunks
-  (ví dụ chỉ minh họa: chunk#1=240 messages,
+  may pack multiple publish frames into disk chunks
+  (purely illustrative: chunk#1=240 messages,
    chunk#2=260, chunk#3=500)
 
 Consumer:
-  initialCredits=2 -> broker có thể gửi 2 chunks đầu
-  => ví dụ trên consumer nhận tổng 500 messages,
-     chứ KHÔNG phải đúng 2 messages.
+  initialCredits=2 -> broker can deliver the first 2 chunks
+  => in this example consumer receives 500 messages total,
+     NOT just 2 messages.
 ```
 
-Các con số chunk 240/260/500 **chỉ để minh họa**; không phải một quy tắc broker cứ 100/250/500 messages là đóng chunk. Muốn đo thực tế phải dùng Stream PerfTest và metrics trên phiên bản cụ thể.
+The numbers 240/260/500 are **purely illustrative**; the broker has no fixed rule closing chunks at 100/250/500 messages. To measure real behavior, use Stream PerfTest and metrics on your target version.
 
-## 4. Publishing frame batching: giảm chi phí nhưng tăng chờ
+## 4. Publishing Frame Batching: Lower Overhead, More Wait Time
 
-Stream Java Client có các tham số producer (defaults theo hướng dẫn client 1.13.1):
+The Stream Java Client exposes producer knobs (defaults per client guide 1.13.1):
 
-| ProducerBuilder | Giá trị mặc định tài liệu | Ý nghĩa |
+| ProducerBuilder | Documented Default | Meaning |
 | --- | --- | --- |
-| `batchSize` | **100** | Số messages tối đa tích lũy cho một frame/batch |
-| `batchPublishingDelay` | **100 ms** | Khoảng chờ để đẩy batch khi chưa đủ size |
-| `subEntrySize` | **1** | 1 tức không bật sub-entry batching |
-| `compression` | `Compression.NONE` | Không nén sub-entry |
-| `maxUnconfirmedMessages` | **10.000** | Giới hạn messages chưa confirmed ở phía producer Java |
-| `confirmTimeout` | **30 s** | Thời gian client báo trạng thái xác nhận bị timeout |
-| `enqueueTimeout` | **10 s** | Thời gian chờ enqueue khi producer đầy; sau đó callback nhận negative status |
-| `retryOnRecovery` | **true** | Client có thể republish các messages unconfirmed sau recovery |
+| `batchSize` | **100** | Maximum messages accumulated per frame/batch |
+| `batchPublishingDelay` | **100 ms** | Max wait to flush an incomplete batch |
+| `subEntrySize` | **1** | 1 disables sub-entry batching |
+| `compression` | `Compression.NONE` | No sub-entry compression |
+| `maxUnconfirmedMessages` | **10,000** | Cap on unconfirmed messages inside the Java producer |
+| `confirmTimeout` | **30 s** | Timeout before client reports unconfirmed timeout status |
+| `enqueueTimeout` | **10 s** | Wait time when producer buffer is full; then callback gets negative status |
+| `retryOnRecovery` | **true** | Client may republish unconfirmed messages after connection recovery |
 
-Đây là **defaults của Java Client được tham chiếu**, không phải thuộc tính cố định của Stream Protocol hay mọi thư viện Go/.NET/Python. `batchPublishingDelay` là khoảng tích lũy publish frames **không phải thời gian broker trì hoãn giao một message cho consumer**.
+These are **defaults of the referenced Java Client**, not fixed Stream Protocol properties or rules for every Go/.NET/Python library. `batchPublishingDelay` is the publish-frame accumulation delay—**not a broker delay holding back delivery to consumers**.
 
-### Thời điểm flush thường do hai điều kiện
+### Flush Triggers Typically Follow Two Conditions
 
 ```text
-Nếu queue in-memory đạt batchSize:
-    tạo/gửi publishing frame (tùy scheduling của client)
-Nếu chưa đạt batchSize và đến batchPublishingDelay:
+If in-memory queue reaches batchSize:
+    build/send publishing frame (subject to client scheduling)
+If batchSize not yet reached and batchPublishingDelay elapses:
     flush partial batch
 ```
 
-Điều đó tạo đánh đổi:
+This creates trade-offs:
 
-- **Batch lớn:** overhead trên mỗi message thấp, thông thường throughput cao hơn dưới tải đều, nhưng lâu đầy ở ingress thấp; có thể tăng p99 latency/bộ nhớ.
-- **Batch nhỏ:** ít chờ, phù hợp notifications cần phản hồi nhanh; overhead network/callback có thể cao hơn.
-- **Delay quá ngắn:** nhiều tiny frames, CPU/network overhead tăng.
-- **Delay quá dài:** event lẻ đợi lâu trong client, service shutdown trước flush có thể tăng cửa sổ UNKNOWN/outstanding.
+- **Large batches:** lower per-message overhead and typically higher throughput under steady load, yet slow to fill at low ingress; can raise p99 latency and memory usage.
+- **Small batches:** low wait time, fitting latency-sensitive notifications; higher network and callback overhead.
+- **Overly short delay:** many tiny frames, increasing CPU and network overhead.
+- **Overly long delay:** lone events sit waiting inside the client; process shutdown before flush widens the UNKNOWN/outstanding window.
 
-**Không có một giá trị batchSize “tốt nhất”.** Đo thông lượng và latency trên các mức tải thưa, trung bình, bùng nổ; chọn size/delay có ý nghĩa theo SLO, không chỉ theo throughput cao nhất trong benchmark.
+**There is no single "best" `batchSize`.** Measure throughput and latency across sparse, steady, and bursty loads; tune size and delay to your SLO, not peak synthetic throughput alone.
 
-### Ví dụ thay đổi nhịp message
+### Example: Varying Message Arrival Rates
 
-Với `batchSize=500`:
+With `batchSize=500`:
 
-| Ingress | Thời gian lý thuyết để đủ 500 messages nếu đều | Điều kiện thực tế |
+| Ingress | Theoretical Time to Fill 500 Messages at Steady Rate | Practical Reality |
 | --- | --- | --- |
-| 50 msgs/s | 10 s | `batchPublishingDelay` có thể flush sớm hơn nhiều |
-| 5.000 msgs/s | 100 ms | Size và delay có thể gần nhau |
-| 50.000 msgs/s | 10 ms | Size thường đạt trước delay |
+| 50 msgs/s | 10 s | `batchPublishingDelay` flushes much sooner |
+| 5,000 msgs/s | 100 ms | Size and delay triggers occur close together |
+| 50,000 msgs/s | 10 ms | Size threshold hits well before delay |
 
-Công thức `batchSize / messageRate` chỉ ước lượng thời gian đầy batch khi tải đều, **không dự báo chính xác p99 end-to-end latency**; còn phụ thuộc JVM scheduling, compression, backpressure, broker disks/replication và consumer lag.
+The formula `batchSize / messageRate` only estimates batch fill time at uniform rates—it **does not predict end-to-end p99 latency**, which also depends on JVM scheduling, compression, backpressure, broker disk/replication, and consumer lag.
 
-## 5. Sub-entry batching: tối ưu ở cấp *entry*
+## 5. Sub-Entry Batching: Optimizing at the *Entry* Level
 
-Khác với publishing frame batching, `subEntrySize > 1` gói **nhiều messages vào một sub-entry** của publishing frame. Một sub-entry sử dụng một publishing ID (trong bối cảnh dedup) và được ghi/đọc như một nhóm ở tầng storage, dù ứng dụng consumer vẫn nhận những messages riêng.
+Unlike publishing-frame batching, `subEntrySize > 1` packs **multiple messages inside a single sub-entry** of a publishing frame. A sub-entry shares one publishing ID (for deduplication purposes) and is stored/read as a group at the storage layer, though consumer applications still receive individual messages.
 
 ```text
 Frame batching (batchSize=4, subEntrySize=1):
@@ -158,81 +158,81 @@ Sub-entry batching (batchSize=4, subEntrySize=2):
              slot1   slot2
 
 Broker chunks:
-  có thể chứa nhiều frames/sub-entries được append.
+  can hold multiple appended frames/sub-entries.
 ```
 
-**Không bật sub-entry batching chỉ để được batching:** `batchSize` đã cho phép gom nhiều publish messages vào một frame ngay khi `subEntrySize=1`. Với workload cần **deduplication chính xác theo publishing ID**, giữ `subEntrySize=1` thường dễ kiểm soát hơn.
+**Do not enable sub-entry batching just to get batching:** `batchSize` already batches multiple publish messages into one frame with `subEntrySize=1`. For workloads needing **strict per-message publishing-ID deduplication**, keeping `subEntrySize=1` is far easier to reason about.
 
-### Vì sao sub-entry có thể làm dedup kém hơn?
+### Why Can Sub-Entry Batching Weaken Deduplication?
 
-RabbitMQ Stream publisher dedup dựa vào **tên producer + publishing ID** tăng đơn điệu. Khi có nhiều messages trong một sub-entry, cả nhóm dùng một ID ở tầng lưu/khôi phục; nếu xác nhận mất hoặc retry giữa chừng, hệ thống không thể luôn phân biệt từng message thành công thất bại theo ID như khi mỗi message là một entry. Tài liệu Java Client nói rõ: **không bảo đảm loại bỏ duplicates khi dùng sub-entry batching**.
+RabbitMQ Stream publisher deduplication relies on **producer name + strictly increasing publishing ID**. When multiple messages share one sub-entry, the group shares one ID at the storage/recovery layer; if confirms are lost or retries happen mid-flight, the system cannot always distinguish individual message outcomes by ID as when each message is its own entry. The Java Client docs state explicitly: **deduplication is not guaranteed when using sub-entry batching**.
 
-Ví dụ:
+For example:
 
 ```text
 E100..E109 -> sub-entry S (10 messages)
-Broker có thể ghi cả S, nhưng confirm bị mất.
-Producer recover rồi retry một phần/nhóm S.
+Broker may persist S, yet confirm is lost.
+Producer recovers and retries part/group S.
 
-Không được suy "producer có name nên mọi E100..E109
-không thể trùng", vì dedup granularity đã thay đổi.
+Do not assume "producer has a name so E100..E109
+can never duplicate," because dedup granularity changed.
 ```
 
-Sub-entry batching thường phù hợp event logging/analytics throughput cao, nơi **at-least-once + idempotent consumer** được chấp nhận, nhưng phải kiểm chứng integrity/duplicate windows theo phiên bản. Nếu mỗi event đại diện một giao dịch tài chính, hãy ưu tiên correctness + event ID/idempotency trước khi tối ưu nhóm.
+Sub-entry batching suits high-throughput event logging or analytics where **at-least-once + idempotent consumers** are acceptable, provided you test integrity and duplicate windows on your release. If each event represents a financial transaction, prioritize correctness and event-ID idempotency over sub-entry packing.
 
-## 6. Compression: tiết kiệm disk/network, đổi lấy CPU và độ trễ
+## 6. Compression: Trading CPU and Latency for Disk and Network Savings
 
-Các lựa chọn theo Stream Java Client:
+Options in the Stream Java Client:
 
-| Thuật toán | Gợi ý đánh đổi | Đặc điểm |
+| Algorithm | Trade-Off Hint | Characteristics |
 | --- | --- | --- |
-| `NONE` | Baseline đơn giản, CPU thấp | Không tiết kiệm bytes bằng nén |
-| `GZIP` | Nén thường tốt, CPU có thể cao | Có sẵn trong JDK |
-| `SNAPPY` | Ưu tiên tốc độ nén/giải nén | Hữu ích khi CPU ràng buộc và payload lặp |
-| `LZ4` | Cân bằng throughput/ratio theo workload | Phụ thuộc codec hỗ trợ trên client |
-| `ZSTD` | Cân bằng compression ratio và tốc độ, thường mạnh với payload giống nhau | Có chi phí CPU/heap, thư viện codec phù hợp |
+| `NONE` | Simple baseline, low CPU | No compression byte savings |
+| `GZIP` | Usually strong ratio, higher CPU | Built into the JDK |
+| `SNAPPY` | Favors encode/decode speed | Useful when CPU-bound on repetitive payloads |
+| `LZ4` | Balances throughput and ratio by workload | Requires client codec support |
+| `ZSTD` | Strong compression ratio and speed balance on similar payloads | Uses CPU/heap and appropriate codec library |
 
-**Nén sub-entry chạy ở client**: publisher nén nhiều messages trong một nhóm, broker lưu bytes đã nén; consumer library giải nén nhóm để trả messages cho ứng dụng. Server không tự giải nén từng event rồi “nén lại cho từng consumer”.
+**Sub-entry compression runs on the clients:** the publisher compresses a batch of messages into a sub-entry, the broker stores the compressed bytes untouched, and the consumer library decompresses the batch before handing messages to the application. The server does not decompress events and recompress per consumer.
 
-### Đặc điểm của payload quyết định hiệu quả
+### Payload Characteristics Determine Effectiveness
 
-- JSON cùng schema, trường lặp nhiều → thường có lợi khi nhóm rồi nén.
-- Payload đã nén (JPEG, gzip JSON, Protobuf dữ liệu entropy cao) → ít lợi hơn.
-- Payload rất nhỏ nhưng traffic thấp → thêm chờ batch có thể tệ hơn tiết kiệm bytes.
-- Payload nhạy cảm, multi-tenant → cân nhắc boundary của nén, tránh trộn secrets khác trust domain trong cùng nhóm nếu threat model quan tâm side channels.
-- Codec không có trong một client platform khác → có thể đọc stream thất bại nếu client ấy không hỗ trợ sub-entry compression; **kiểm tra interoperability** trước khi bật trên shared stream.
+- Repeated-schema JSON with recurring fields → usually benefits noticeably from batch compression.
+- Already-compressed payloads (JPEG, gzipped JSON, high-entropy Protobuf) → minimal gain.
+- Tiny payloads at low traffic → waiting to batch can hurt latency more than byte savings help.
+- Sensitive multi-tenant payloads → consider compression boundaries and avoid mixing secrets from different trust domains in one compressed batch if side channels matter to your threat model.
+- Codec absent in another client language → consumers on other platforms may fail to decode; **verify cross-language interoperability** before enabling on shared streams.
 
-**Không có “compression miễn phí”**: đồng thời đo publisher CPU, consumer CPU, heap, bytes out/in, storage growth và p95/p99 latency.
+**There is no "free compression":** measure publisher CPU, consumer CPU, heap, wire bytes in/out, storage growth, and p95/p99 latency together.
 
-### Tại sao cần size guardrails?
+### Why Are Size Guardrails Needed?
 
-Một nhóm nén nhỏ có thể giải nén thành dữ liệu lớn. Java Stream Client cung cấp các giới hạn cho **uncompressed sub-entry batch** và tổng uncompressed dữ liệu trong chunk, tùy API/release; broker cũng có giới hạn tương ứng. Nếu broker chấp nhận nhóm lớn hơn consumer limit, producer có thể gửi thành công nhưng consumer lại **liên tục thất bại khi giải nén**. Trước khi nâng giới hạn hãy kiểm tra cả publisher, broker, consumer, heap và codec; không chỉ nâng `stream.frame_max`.
+A small compressed batch can decompress into a very large payload. Depending on API and release, the Java Stream Client exposes caps on **uncompressed sub-entry batches** and total uncompressed chunk data; the broker enforces limits as well. If the broker accepts a larger group than a consumer allows, the producer succeeds while the consumer **repeatedly fails decompression**. Before raising limits, audit publisher, broker, consumer, heap, and codec caps—never just bump `stream.frame_max`.
 
-## 7. Credit ở phía publisher: bảo vệ broker
+## 7. Publisher-Side Credits: Protecting the Broker
 
-Stream Protocol có **publisher flow control** dành cho các kết nối đang publish quá nhanh. Vì broker phải **ghi và replicate** những messages nhận vào stream, nó cần giới hạn số message còn **outstanding/unconfirmed**. Đây là cơ chế bảo vệ broker, không phải số message mà consumer được phép xử lý.
+The Stream Protocol enforces **publisher flow control** for connections publishing too fast. Because the broker must **write and replicate** incoming messages, it bounds the number of **outstanding/unconfirmed** messages. This protects the broker, not consumer processing speed.
 
-Theo [RabbitMQ Stream Plugin — Flow Control](https://www.rabbitmq.com/docs/stream#flow-control), các tùy chọn broker (RabbitMQ 4.4):
+Per [RabbitMQ Stream Plugin — Flow Control](https://www.rabbitmq.com/docs/stream#flow-control), broker options (RabbitMQ 4.4):
 
-| Cấu hình broker | Default được tài liệu nêu | Phạm vi |
+| Broker Setting | Documented Default | Scope |
 | --- | ---: | --- |
-| `stream.initial_credits` | **50.000** | Số unconfirmed publisher messages trước khi connection bị block |
-| `stream.credits_required_for_unblocking` | **12.500** | Mức confirmations cần để cho phép publisher connection tiếp tục |
+| `stream.initial_credits` | **50,000** | Unconfirmed publisher messages allowed before blocking the connection |
+| `stream.credits_required_for_unblocking` | **12,500** | Confirmations needed before unblocking the publisher connection |
 
-Ví dụ cấu hình broker **chỉ minh họa trong `rabbitmq.conf` khi đã benchmark**:
+Illustrative `rabbitmq.conf` snippet **only after benchmarking**:
 
 ```ini
 # RabbitMQ Stream Protocol producer flow control.
-# Không dùng các giá trị này như khuyến nghị chung.
+# Do NOT treat these numbers as general recommendations.
 stream.initial_credits = 100000
 stream.credits_required_for_unblocking = 25000
 ```
 
-Tài liệu cảnh báo giá trị cao hơn có thể nâng throughput **đổi lại mức sử dụng memory cao hơn, thậm chí gây broker crash** trong tình huống bất lợi. Giá trị thấp có thể giúp cluster có nhiều publishing connections tốc độ vừa phải hoạt động ổn định hơn.
+The docs warn that higher values can raise throughput **at the cost of higher memory usage, or even broker crashes** under adverse conditions. Lower values help clusters with many moderate-rate publishing connections stay stable.
 
-**Đặc biệt:** hai cấu hình trên **chỉ áp dụng cho publishers, không điều khiển consumer chunk credits**. Nếu consumer hết credit và không nhận message nữa, đổi `stream.initial_credits` từ 50.000 lên 100.000 **không chữa được**.
+**Specifically:** those two settings **apply only to publishers and do not control consumer chunk credits**. If a consumer runs out of credits and stops receiving messages, raising `stream.initial_credits` from 50,000 to 100,000 **will not fix it**.
 
-### Luồng publisher khi chạm credit ceiling
+### Publisher Flow When Hitting the Credit Ceiling
 
 ```mermaid
 sequenceDiagram
@@ -241,33 +241,33 @@ sequenceDiagram
     participant D as Disk + replicas
     P->>B: Publish batches E1..EN
     B->>D: Persist/replicate messages
-    Note over B: Outstanding unconfirmed tăng
-    B-->>P: Khi credit budget hết: block producer ingress
+    Note over B: Outstanding unconfirmed count grows
+    B-->>P: Credit budget exhausted: block producer ingress
     D-->>B: Committed/confirmed entries
     B-->>P: Publisher confirmations
-    Note over B: Đủ confirmations để unblocking
-    B-->>P: Cho phép publishing tiếp tục
+    Note over B: Enough confirmations to unblock
+    B-->>P: Allow publishing to resume
 ```
 
-Credit ceiling và unblock threshold giúp tránh publisher ăn hết memory của broker khi storage/replication chậm. Broker có thể có **những giới hạn khác** như memory/disk alarms, frame size và connection constraints. Không giả định nâng credit sẽ vượt được các resource alarms.
+The credit ceiling and unblock threshold prevent publishers from exhausting broker memory when storage or replication slows down. Brokers also enforce **other limits** like memory/disk alarms, frame size limits, and connection caps. Do not assume raising credits overrides resource alarms.
 
-### Kiểm tra bottleneck thực tế
+### Pinpointing the Real Bottleneck
 
-| Quan sát | Khả năng | Cần xác minh thêm |
+| Observation | Likely Cause | What to Verify Next |
 | --- | --- | --- |
-| Outstanding unconfirmed tăng, confirm p99 tăng | Broker replication/disk hoặc leader đang chậm | Disk latency, stream replicas, alarms, leader changes |
-| Connection thường xuyên bị block/flow-controlled | Publish vượt năng lực persist hoặc credit hạn hẹp | Throughput broker, credit defaults, producers count |
-| Client `Producer#send` block trước khi broker credit ceiling | **Client-side `maxUnconfirmedMessages`** chạm ngưỡng | In-flight Java Client và callback rate |
-| Publish tốt nhưng consumer lag tăng | Downstream đọc/xử lý chậm | Consumer credits, processing latency, offset checkpoints |
-| Compression CPU cao dù network nhẹ | Codec/sub-entry quá tốn CPU | Codec ratio, encode/decode time |
+| Outstanding unconfirmed grows, confirm p99 rises | Broker replication/disk or leader is slow | Disk latency, stream replicas, alarms, leader changes |
+| Connection frequently blocked / flow-controlled | Publish rate exceeds persist capacity or credits are tight | Broker throughput, credit defaults, producer count |
+| Client `Producer#send` blocks before broker credit ceiling | **Client-side `maxUnconfirmedMessages`** reached | Java Client in-flight count and callback rate |
+| Publishing is healthy yet consumer lag climbs | Downstream reading/processing is slow | Consumer credits, processing latency, offset checkpoints |
+| Compression CPU high despite light network | Codec/sub-entry too CPU-heavy | Compression ratio, encode/decode time |
 
-Không dùng một biểu đồ ingress throughput để xác định ngay bottleneck; phải xem **số messages chưa confirmed**, confirmation latency, broker persistence/replication và consumer lag cùng thời điểm.
+Never diagnose a bottleneck from an ingress throughput chart alone; inspect **unconfirmed counts**, confirmation latency, broker persistence/replication, and consumer lag together.
 
-## 8. Giới hạn phía Java producer: `maxUnconfirmedMessages` không phải broker credit
+## 8. Java Producer Limit: `maxUnconfirmedMessages` Is Not Broker Credit
 
-Java Stream Client có tham số `ProducerBuilder.maxUnconfirmedMessages(...)` (default tài liệu **10.000**) để giới hạn **số messages đã enqueue/publish nhưng chưa được xác nhận** ở mức producer object. Khi đạt giới hạn, `Producer#send` có thể block chờ có chỗ; `enqueueTimeout` kiểm soát thời gian chờ và có thể dẫn đến negative confirmation callback.
+The Java Stream Client exposes `ProducerBuilder.maxUnconfirmedMessages(...)` (documented default **10,000**) to cap **messages enqueued/published but not yet confirmed** per producer object. Once reached, `Producer#send` can block waiting for room; `enqueueTimeout` bounds that wait and can trigger negative confirmation callbacks.
 
-Đây là **một hàng rào bảo vệ phía ứng dụng**, khác với `stream.initial_credits` của broker.
+This is an **application-side guardrail**, distinct from the broker's `stream.initial_credits`.
 
 ```text
 Application / Stream Java Client:
@@ -284,11 +284,11 @@ RabbitMQ Stream Protocol connection:
   Stream leader -> replicas/disk
 ```
 
-Trong một benchmark chỉ có **một producer** và không có bottleneck khác, client limit 2.000 có thể chặn trước server credit 50.000. Nhưng nếu có **nhiều producer objects chia sẻ một Stream connection**, tổng outstanding của chúng có thể làm server flow-control phát huy trước; **không lấy `min(2000,50000)` làm quy tắc tuyệt đối cho mọi topology**.
+In a benchmark with **one producer** and no other bottleneck, a client limit of 2,000 throttles before the server's 50,000 credit limit. However, if **multiple producer objects share one Stream connection**, their combined outstanding messages can trip server flow control first; **do not treat `min(2000, 50000)` as a universal rule across topologies**.
 
-### Tính ngân sách messages và bytes
+### Sizing Messages and Bytes Budgets
 
-Một ước lượng hữu ích cho lượng dữ liệu logic đang chờ:
+A useful estimate for logical in-flight payload data:
 
 \[
 \operatorname{inflightPayloadBytes}
@@ -297,45 +297,45 @@ Một ước lượng hữu ích cho lượng dữ liệu logic đang chờ:
 \times \operatorname{meanPayloadBytes}
 \]
 
-Ví dụ giới hạn 2.000 messages, payload trung bình 4 KiB:
+Example with a 2,000-message cap and 4 KiB average payload:
 
 \[
 2000 \times 4096 = 8{,}192{,}000 \text{ bytes}
 \approx 7{,}81\ \text{MiB}
 \]
 
-Đây chỉ là payload, **không** gồm Java objects, callbacks, encoded frames, Netty buffers, retained copies, TLS, compression workspaces, metadata và heap overhead. Nếu payload dao động từ 0,5 KiB đến 2 MiB, **chỉ giới hạn message count chưa đủ để bảo vệ memory**; cần byte-based budget và max individual message size.
+This covers payload bytes only—**excluding** Java objects, callbacks, encoded frames, Netty buffers, retained copies, TLS, compression workspaces, metadata, and heap overhead. If payload sizes range from 0.5 KiB to 2 MiB, **counting messages alone is not enough to protect memory**; enforce byte-based budgets and max individual message sizes.
 
-### Vì sao producer callback cũng là phần của backpressure?
+### Why Producer Callbacks Are Also Part of Backpressure
 
-Hàm confirmation callback thường chạy trên những thread xử lý kết nối/client. Nếu callback ghi DB chậm hoặc blocking HTTP:
+Confirmation callbacks typically run on client/connection I/O threads. If a callback runs slow DB writes or blocking HTTP calls:
 
-- Publisher confirmations không được xử lý nhanh như mong muốn.
-- In-flight table giữ entries lâu hơn, `maxUnconfirmedMessages` dễ đạt trần.
-- Client connection/Environment có thể trì trệ.
-- Latency bị ghi nhầm là “broker chậm” trong khi bottleneck là callback CPU/I/O.
+- Publisher confirmations drain more slowly than expected.
+- The in-flight table holds entries longer, causing `maxUnconfirmedMessages` to saturate easily.
+- The client connection or `Environment` can stall.
+- Latency gets misdiagnosed as "slow broker" when callback CPU/I/O is the real bottleneck.
 
-**Quy tắc:** callback nên ghi metric/mark nhẹ, hoặc đẩy việc xử lý bền vững vào một executor/hàng đợi **có giới hạn**. Không dùng unbounded async task queue chỉ để làm `send` không block.
+**Rule:** keep callbacks lightweight (recording metrics or updating state) or hand durable persistence off to a **bounded** executor/queue. Never use an unbounded async task queue merely to keep `send` non-blocking.
 
-## 9. Credit ở phía consumer: 1 credit = **1 chunk**
+## 9. Consumer-Side Credits: 1 Credit = **1 Chunk**
 
-Theo [RabbitMQ Stream Plugin — Consumer Credit Flow](https://www.rabbitmq.com/docs/stream#consumer-credit-flow), khi consumer subscribe, client cấp một số **initial credits**. Broker trừ một credit **mỗi khi gửi một chunk**, sau đó dừng dispatch khi subscription không còn credit.
+Per [RabbitMQ Stream Plugin — Consumer Credit Flow](https://www.rabbitmq.com/docs/stream#consumer-credit-flow), when a consumer subscribes, the client grants a number of **initial credits**. The broker deducts one credit **each time it dispatches one chunk**, stopping dispatch once the subscription reaches zero credits.
 
-Một chunk là đơn vị broker lưu và truyền, có thể bao gồm **từ một đến vài nghìn messages** tùy ingress. Vì vậy:
+A chunk is the broker's storage and transfer unit, holding **from one to several thousand messages** depending on ingress. Thus:
 
 \[
 \operatorname{maxChunksDispatchableBeforeTopup}
 =\operatorname{initialCredits}
 \]
 
-không phải:
+not:
 
 \[
 \operatorname{maxMessagesDispatchableBeforeTopup}
 =\operatorname{initialCredits}
 \]
 
-### Ví dụ minh họa
+### Illustrative Example
 
 ```text
 Subscription initial credits: 5
@@ -346,17 +346,17 @@ Broker chunks:
   C4 = 10 messages
   C5 = 800 messages
 
-Broker có thể dispatch 5 chunks:
+Broker can dispatch 5 chunks:
   total = 1480 messages
   credits remain = 0
 
-Nếu consumer/client không cấp thêm credit:
-  broker dừng gửi chunks mới cho subscription này.
+If consumer/client grants no more credits:
+  broker stops sending new chunks to this subscription.
 ```
 
-Đây chỉ là ví dụ số học, không phải một cấu hình chunk size cố định. Khi consumer xử lý chậm, số messages **đã đến JVM nhưng chưa commit nghiệp vụ** có thể lên tới hàng nghìn dù initial credits chỉ bằng 5.
+This is an arithmetic illustration, not a fixed chunk-size rule. When a consumer processes slowly, messages **already delivered into the JVM yet uncommitted to business storage** can reach thousands even with `initialCredits = 5`.
 
-### Credit lifecycle
+### Credit Lifecycle
 
 ```mermaid
 sequenceDiagram
@@ -372,92 +372,92 @@ sequenceDiagram
     B-->>C: Chunk #3 and more (as credits allow)
 ```
 
-**Không phải ứng dụng buộc phải gửi một credit cho mỗi message xử lý.** Chính sách bổ sung credit hoạt động **ở mức chunk**, được Java client mô tả bằng `ConsumerFlowStrategy`. Một chiến lược cấp credit khi **chunk vừa đến** thiên về throughput, trong khi chiến lược chỉ cấp khi **một phần messages đã xử lý** cho phép kiểm soát tiến độ gần hơn.
+**The application does not send one credit per processed message.** Credit replenishment operates **at the chunk level**, governed in the Java client by `ConsumerFlowStrategy`. A strategy replenishing when a **chunk arrives** favors throughput, whereas replenishing only once **a portion of messages are processed** tracks actual processing progress more closely.
 
-### Default và custom flow strategy trong Java Client
+### Default and Custom Flow Strategies in the Java Client
 
-Hướng dẫn Java Stream Client 1.13.1 ghi:
+The Java Stream Client 1.13.1 guide documents:
 
-| Consumer setting | Default theo tài liệu | Ý nghĩa |
+| Consumer Setting | Documented Default | Meaning |
 | --- | --- | --- |
-| `flow.initialCredits` | **10** | Số chunks được phép nhận ban đầu |
-| `flow.strategy` | `ConsumerFlowStrategy.creditOnChunkArrival(10)` | Cấp credit khi chunk mới đến theo strategy |
-| `ConsumerFlowStrategy.creditWhenHalfMessagesProcessed()` | Không phải mặc định | Cấp thêm credit khi đã gọi `processed()` cho khoảng một nửa messages của chunk |
-| `ConsumerFlowStrategy.creditOnProcessedMessageCount(...)` | Tùy chọn | Điều tiết theo tỷ lệ messages processed trong chunk |
-| `ConsumerFlowStrategy.creditEveryNthChunk(...)` | Tùy chọn | Cấp credits theo nhóm chunks |
+| `flow.initialCredits` | **10** | Initial chunks allowed in flight |
+| `flow.strategy` | `ConsumerFlowStrategy.creditOnChunkArrival(10)` | Grants credits upon chunk arrival per strategy |
+| `ConsumerFlowStrategy.creditWhenHalfMessagesProcessed()` | Not default | Grants credit once `processed()` is called for roughly half of a chunk's messages |
+| `ConsumerFlowStrategy.creditOnProcessedMessageCount(...)` | Optional | Throttles based on fraction of processed messages in a chunk |
+| `ConsumerFlowStrategy.creditEveryNthChunk(...)` | Optional | Grants credits in groups of chunks |
 
-Các chiến lược này là **API thư viện**, không phải cấu hình `rabbitmq.conf`. RabbitMQ Stream Plugin không có một broker setting giống `basic.qos(prefetch)` để tự động đổi cách consumer trả credit.
+These strategies are **client library APIs**, not `rabbitmq.conf` settings. The RabbitMQ Stream Plugin has no broker-side setting like `basic.qos(prefetch)` to change how consumers return credits.
 
-### Điểm cảnh báo với default strategy
+### Pitfall With the Default Strategy
 
-Khi xử lý đồng bộ nhanh, default credit-on-arrival có thể giữ throughput tốt. Nhưng nếu callback `messageHandler` chỉ **submit công việc vào executor rồi return ngay**, Java client có thể tiếp tục nhận chunks, trong khi worker pool/DB đã quá tải:
+For fast synchronous handlers, default credit-on-arrival maintains high throughput. However, if `messageHandler` simply **submits tasks to an executor and returns immediately**, the Java client keeps pulling chunks while your worker pool or DB falls behind:
 
 ```java
-// Anti-pattern: không có giới hạn task queue/không feedback processing.
+// Anti-pattern: unbounded task queue / no processing feedback.
 messageHandler((context, message) -> {
     executor.submit(() -> slowDatabaseWrite(message));
-    // Callback return ngay, không có feedback đúng tiến độ.
+    // Callback returns immediately with no real progress feedback.
 });
 ```
 
-Giải pháp là **bounded work queue** và credit strategy dựa trên `context.processed()` hoặc cơ chế tương đương của client, gọi **một lần sau khi processing đã hoàn tất an toàn**. Không tăng `initialCredits` vô hạn để “khắc phục” consumer lag — việc đó có thể chỉ chuyển backlog từ broker sang JVM heap.
+The fix is a **bounded work queue** paired with a `context.processed()`-based credit strategy, calling `processed()` **once after processing completes safely**. Never crank `initialCredits` arbitrarily to "fix" consumer lag—that simply moves the backlog from broker disk into JVM heap.
 
-## 10. `processed()`, offset tracking và ACK là **ba việc khác nhau**
+## 10. `processed()`, Offset Tracking, and ACK Are **Three Different Things**
 
-Đây là điểm rất quan trọng:
+This distinction is vital:
 
-| Thao tác | Ý nghĩa | Không đồng nghĩa |
+| Operation | Meaning | Does NOT Mean |
 | --- | --- | --- |
-| `context.processed()` | Thông báo cho **client flow strategy** rằng ứng dụng đã xử lý xong message để điều tiết credit | Không tự là transaction DB commit, không thay thế stored offset |
-| `context.storeOffset()` | Yêu cầu ghi checkpoint offset cho consumer có tên và tracking strategy phù hợp | Không phải AMQP `basic.ack` xóa message khỏi stream |
-| Business DB commit | Event được áp dụng/idempotently recorded | Không mặc định khiến broker cập nhật offset/credit |
-| AMQP 0-9-1 `basic.ack` | Xác nhận delivery trên work queue/channel | **Không** phải Stream Protocol consumer flow credit |
-| Consumer credit replenishment | Cho phép broker gửi chunk tiếp | Không chứng minh mọi message trong các chunk trước đã commit |
+| `context.processed()` | Signals the **client flow strategy** that the app finished a message so credits can replenish | Not a DB transaction commit; does not replace `storeOffset` |
+| `context.storeOffset()` | Requests saving an offset checkpoint for a named consumer under its tracking strategy | Not AMQP `basic.ack` deleting a message from a stream |
+| Business DB commit | Event applied / idempotently recorded | Does not automatically update broker offsets or credits |
+| AMQP 0-9-1 `basic.ack` | Acknowledges delivery on a work queue/channel | **Not** Stream Protocol consumer chunk flow credits |
+| Consumer credit replenishment | Lets the broker send the next chunk | Does not prove every message in earlier chunks committed |
 
-**RabbitMQ Streams không xóa message khỏi log khi một consumer gọi `processed()` hoặc store offset.** Consumer có thể đọc lại offset nếu retention còn. Khi checkpoint offset chậm hơn last committed business event, ứng dụng có thể nhận lại message đã xử lý — **idempotency vẫn bắt buộc**.
+**RabbitMQ Streams never delete messages from the log when a consumer calls `processed()` or stores an offset.** Consumers can replay retained offsets. When stored offsets lag behind the last committed business event, restarts can redeliver already-processed messages—**idempotency remains mandatory**.
 
-### Nguyên tắc offset
+### Offset Principles
 
-- Với consumer không cấu hình offset, mặc định thường bắt đầu ở `OffsetSpecification.next()`: chỉ những messages xuất hiện sau lúc subscribe, nên một lab muốn đọc dữ liệu đã có cần `first()` hoặc offset cụ thể.
-- `storeOffset()` là checkpoint **sau business commit** nếu dùng manual tracking; tránh lưu offset vượt quá các events chưa commit nếu xử lý song song.
-- Offset trong RabbitMQ Stream **không bảo đảm liên tiếp từng message** vì các record hệ thống/tracking cũng có offsets; đừng dùng `offset % 1000 == 0` để giả định đúng 1.000 messages.
-- Offset được lưu có thể chậm hơn last processed event; replay sẽ tạo duplicate deliveries hợp lệ.
-- Khi stream retention xóa dữ liệu cũ, một offset checkpoint quá cũ **không thể khôi phục message đã bị truncate**; phải có retention/lag SLO phù hợp.
+- Without an explicit offset, consumers typically default to `OffsetSpecification.next()`: only messages arriving after subscription, so labs reading existing data need `first()` or an explicit offset.
+- `storeOffset()` is a **post-business-commit** checkpoint under manual tracking; avoid advancing checkpoints past uncommitted events during parallel processing.
+- RabbitMQ Stream offsets are **not guaranteed contiguous per business message** because system/tracking entries also occupy offset space; never use `offset % 1000 == 0` to assume 1,000 messages.
+- Stored offsets can lag behind the last processed event; replays generate valid duplicate deliveries.
+- Once retention deletes older data, an outdated checkpoint **cannot recover truncated messages**; maintain matching retention and lag SLOs.
 
-### “Processed” nên gọi khi nào?
+### When Should `processed()` Be Called?
 
-Với `creditWhenHalfMessagesProcessed()`, **đừng gọi `processed()` trước DB commit**. Nếu làm vậy, flow strategy tưởng ứng dụng đủ capacity và xin thêm chunks, trong khi DB đang chậm/transaction chưa xong.
+With `creditWhenHalfMessagesProcessed()`, **never call `processed()` before DB commit**. Doing so fools the flow strategy into thinking the app has spare capacity and requesting more chunks while the DB is slow or stuck.
 
-Ngược lại, nếu ứng dụng **không bao giờ gọi `processed()`** khi dùng strategy đếm processed, credits sẽ dần cạn và consumer có thể **ngừng nhận message** dù broker và network hoàn toàn khỏe. Sau lỗi DB, cần xử lý retry/quarantine/pause **rõ ràng**, không âm thầm “bỏ processed” rồi chờ vô hạn.
+Conversely, if your app **never calls `processed()`** under a processed-count strategy, credits drain to zero and the consumer **stops receiving messages** even though broker and network are healthy. On DB failures, implement explicit retry/quarantine/pause handling—never silently skip `processed()` and hang forever.
 
-## 11. So sánh các khái niệm credit hay bị nhầm
+## 11. Comparing Commonly Confused Credit Mechanisms
 
-| Cơ chế | Giao thức/bên | Đơn vị | Điều khiển |
+| Mechanism | Protocol / Side | Unit | What It Controls |
 | --- | --- | --- | --- |
-| `stream.initial_credits` | RabbitMQ Stream broker → publishers | Outstanding **messages** chưa confirmed | Bảo vệ broker ghi/replicate |
-| `ProducerBuilder.maxUnconfirmedMessages` | Java Stream Client producer | Unconfirmed **messages** trên producer | Bảo vệ client memory/in-flight |
-| Stream consumer `initialCredits` | RabbitMQ Stream subscription | **Chunks** | Bảo vệ đường dispatch đến consumer |
-| Stream `ConsumerFlowStrategy` | Java Stream Client | Theo arrival/processed chunk progress | Khi nào cấp credits thêm |
-| AMQP 0-9-1 `basic.qos(prefetch)` | Work queue/channel/consumer | Unacked deliveries | Không dùng để cấu hình Stream Protocol credit |
-| AMQP 1.0 `link-credit` | AMQP 1.0 receiver/link | Messages | **Khác giao thức**, không đồng nghĩa chunk credits của Stream Protocol |
-| TCP receive window | Operating system/socket | Bytes | Không đủ để bảo vệ business work queue khi handler submit async |
+| `stream.initial_credits` | RabbitMQ Stream broker → publishers | Outstanding unconfirmed **messages** | Protects broker write/replication path |
+| `ProducerBuilder.maxUnconfirmedMessages` | Java Stream Client producer | Unconfirmed **messages** on producer | Protects client memory / in-flight table |
+| Stream consumer `initialCredits` | RabbitMQ Stream subscription | **Chunks** | Protects consumer dispatch path |
+| Stream `ConsumerFlowStrategy` | Java Stream Client | Chunk arrival / processed progress | When to request more credits |
+| AMQP 0-9-1 `basic.qos(prefetch)` | Work queue/channel/consumer | Unacked deliveries | Does not configure Stream Protocol credits |
+| AMQP 1.0 `link-credit` | AMQP 1.0 receiver/link | Messages | **Different protocol**; not Stream Protocol chunk credits |
+| TCP receive window | Operating system / socket | Bytes | Insufficient to protect business queues when handlers submit async |
 
-**Không sao chép ví dụ AMQP 1.0 một credit = một message** vào bài Stream Protocol. Mặc dù Stream Protocol dùng **định dạng message AMQP 1.0**, nó là **giao thức binary riêng**, và consumer credit tính theo **chunk**.
+**Do not copy AMQP 1.0 "one credit = one message" examples** into Stream Protocol designs. Even though the Stream Protocol uses the **AMQP 1.0 message format**, it is a **separate binary protocol**, and consumer credits count **chunks**.
 
-## 12. Dùng Java Stream Client: producer có batching và bounded inflight
+## 12. Using the Java Stream Client: Producer With Batching and Bounded In-Flight
 
-Các ví dụ sau dựa vào [RabbitMQ Stream Java Client stable reference](https://rabbitmq.github.io/rabbitmq-stream-java-client/stable/htmlsingle/) phiên bản 1.13.1. Chúng dùng Stream Protocol **5552**, không phải `com.rabbitmq.client.Channel` của AMQP 0-9-1.
+Examples below are based on the [RabbitMQ Stream Java Client stable reference](https://rabbitmq.github.io/rabbitmq-stream-java-client/stable/htmlsingle/) version 1.13.1. They use Stream Protocol port **5552**, not AMQP 0-9-1 `com.rabbitmq.client.Channel`.
 
-### Chuẩn bị môi trường lab
+### Preparing the Lab Environment
 
-Đảm bảo broker lab có stream plugin, quyền vhost và stream mới. Lệnh tạo stream qua Java Client:
+Ensure the lab broker has the stream plugin enabled, vhost permissions set, and a fresh stream. Creating a stream via Java Client:
 
 ```java
 import com.rabbitmq.stream.Environment;
 
 public final class StreamLabSetup {
     public static void main(String[] args) {
-        // Chỉ dùng localhost/guest với broker LAB trên máy riêng.
+        // Use localhost/guest ONLY with a private local LAB broker.
         try (Environment environment = Environment.builder()
                 .uri("rabbitmq-stream://guest:guest@localhost:5552/%2f")
                 .build()) {
@@ -469,9 +469,9 @@ public final class StreamLabSetup {
 }
 ```
 
-Nếu stream đã tồn tại, command create có thể không idempotent theo thông số/phiên bản. Trên shared dev broker phải dùng tên riêng theo `runId` hoặc quản lý lifecycle qua IaC. **Không xóa stream có dữ liệu người khác để làm lại lab**.
+If the stream already exists, `create` behavior can depend on matching parameters and version. On shared dev brokers, isolate names with a `runId` or manage lifecycle via IaC. **Never delete someone else's stream to reset a lab.**
 
-### Producer độc lập với frame batching, giữ `subEntrySize=1`
+### Standalone Producer With Frame Batching and `subEntrySize=1`
 
 ```java
 import com.rabbitmq.stream.Environment;
@@ -496,7 +496,7 @@ public final class BoundedStreamProducerLab {
                     .stream("lab.stream.flow.008")
                     .batchSize(256)
                     .batchPublishingDelay(Duration.ofMillis(20))
-                    .subEntrySize(1) // không gom nhiều messages vào 1 entry
+                    .subEntrySize(1) // do not pack multiple messages per entry
                     .maxUnconfirmedMessages(2_048)
                     .enqueueTimeout(Duration.ofSeconds(3))
                     .confirmTimeout(Duration.ofSeconds(15))
@@ -514,13 +514,13 @@ public final class BoundedStreamProducerLab {
                             + "\",\"sequence\":" + i + "}")
                             .getBytes(StandardCharsets.UTF_8);
 
-                    // Mỗi lần send cần messageBuilder mới.
+                    // Each send requires a new messageBuilder.
                     producer.send(
                             producer.messageBuilder()
                                     .addData(bytes)
                                     .build(),
                             status -> {
-                                // Callback ngắn, tránh blocking I/O.
+                                // Keep callback brief; avoid blocking I/O.
                                 if (status.isConfirmed()) {
                                     confirmed.incrementAndGet();
                                 } else {
@@ -549,20 +549,20 @@ public final class BoundedStreamProducerLab {
 }
 ```
 
-**Những giới hạn của ví dụ:**
+**Limitations of this example:**
 
-- Stream `lab.stream.flow.008` phải tồn tại trước khi chạy.
-- Message có eventId trong JSON body để consumer lab có thể kiểm tra; producer này **chưa dùng tên `.name(...)` và publishing ID bền vững** nên chưa bật dedup của stream ở phía broker.
-- Callback negative có thể biểu thị nhiều lý do: enqueue timeout, confirm timeout, broker error, recovery. **Không kết luận “broker chắc chắn không nhận message” chỉ từ callback negative/timeout**.
-- `done.await` kết thúc với `false` nghĩa là còn messages có kết quả chưa biết. Đừng xóa source outbox chỉ vì đã gọi `send` đủ 1.000 lần.
-- Để chứng minh không mất event khi restart, phải persist `runId`, `eventId` và payload ngoài JVM (outbox hoặc source registry).
-- Trong production, callback nên ghi kết quả qua một durable/at-least-once status worker có kiểm soát, không dùng mỗi `AtomicInteger` nằm trong RAM.
-- Đừng đóng producer ngay sau khi submit mà không chờ callbacks hoặc có recovery strategy; đó sẽ làm tăng cửa sổ outstanding/UNKNOWN.
-- Producer nên là object **long-lived**, không tạo một producer mới cho mỗi event.
+- Stream `lab.stream.flow.008` must exist before running.
+- Messages include `eventId` in the JSON body for lab consumer verification; this producer **does not set `.name(...)` or durable publishing IDs**, so broker-side stream deduplication is off.
+- Negative callbacks can reflect several causes: enqueue timeout, confirm timeout, broker error, or recovery. **Never conclude "the broker definitely did not persist the message" from a negative/timeout callback alone.**
+- `done.await` returning `false` means some messages have unknown outcomes. Never delete source outbox records merely because `send` was called 1,000 times.
+- To prove zero event loss across restarts, persist `runId`, `eventId`, and payloads outside the JVM (outbox or source registry).
+- In production, callbacks should report status to a controlled durable/at-least-once tracker rather than an in-memory `AtomicInteger`.
+- Never close the producer immediately after submitting sends without awaiting callbacks or having a recovery plan; doing so widens the outstanding/UNKNOWN window.
+- Producers should be **long-lived** objects—never construct a fresh producer per event.
 
-### Tại sao ví dụ chọn `batchSize=256` và `maxUnconfirmed=2048`?
+### Why Did the Example Pick `batchSize=256` and `maxUnconfirmed=2048`?
 
-Đó là **giá trị lab gợi ý để dễ tạo áp lực và đo hiệu quả**, không phải tuning mặc định chung. Nếu source gửi 20.000 events/giây và mỗi confirmation trung bình 100 ms, số outstanding theo Little's Law xấp xỉ:
+Those are **suggested lab values to apply measurable pressure**, not universal defaults. If a source emits 20,000 events/second with 100 ms average confirmation latency, Little's Law approximates outstanding messages as:
 
 \[
 \operatorname{outstanding}\approx
@@ -571,11 +571,11 @@ public final class BoundedStreamProducerLab {
 =20{,}000\times0.1=2{,}000
 \]
 
-Giới hạn 2.048 sẽ gần đầy; bất kỳ tail-latency spike nào cũng có thể làm `send` chặn. Muốn tăng headroom phải xét **heap và broker capacity**, không đơn giản nâng lên 1.000.000 messages.
+A limit of 2,048 will sit nearly full; any tail-latency spike can block `send`. Raising headroom requires evaluating **heap and broker capacity**, not blindly bumping the limit to 1,000,000 messages.
 
-## 13. Bật sub-entry batching và nén trong producer Java
+## 13. Enabling Sub-Entry Batching and Compression in the Java Producer
 
-Với workload synthetic nhiều records nhỏ có schema giống nhau, thử cấu hình thứ hai:
+For a synthetic workload of many small, similar-schema records, test a second configuration:
 
 ```java
 import com.rabbitmq.stream.Environment;
@@ -598,26 +598,26 @@ public final class CompressedStreamProducerLab {
 }
 ```
 
-Để so sánh công bằng:
+For a fair comparison:
 
-1. Dùng **cùng bộ payloads**, phân phối kích thước và source rate.
-2. Đo cấu hình A: `subEntrySize=1`, `Compression.NONE`.
-3. Đo cấu hình B: `subEntrySize=16`, `Compression.NONE` để tách lợi ích của sub-entry khỏi compression.
-4. Đo cấu hình C: `subEntrySize=16`, `Compression.ZSTD` và so sánh GZIP/SNAPPY/LZ4 nếu client có codec.
-5. Tính **unique events confirmed**, persisted/consumed, compression ratio và CPU/heap.
-6. Mô phỏng reconnect khi có unconfirmed để đo duplicates/recovery; **deduplication không được bảo đảm khi bật sub-entry**.
+1. Use the **exact same payload set**, size distribution, and source rate.
+2. Measure Configuration A: `subEntrySize=1`, `Compression.NONE`.
+3. Measure Configuration B: `subEntrySize=16`, `Compression.NONE` to isolate sub-entry batching gains from compression.
+4. Measure Configuration C: `subEntrySize=16`, `Compression.ZSTD` and compare GZIP/SNAPPY/LZ4 where codecs exist.
+5. Track **unique confirmed events**, persisted/consumed counts, compression ratio, and CPU/heap.
+6. Simulate reconnects while unconfirmed messages exist to measure duplicates and recovery; **deduplication is not guaranteed with sub-entry enabled**.
 
-Nếu dữ liệu chủ yếu đã nén, Zstd có thể tốn CPU mà không giảm network đáng kể. Nếu các consumers dùng nhiều ngôn ngữ, xác minh **codec support của toàn bộ clients** trước khi thay producer trên stream chung.
+If data is largely pre-compressed, Zstd burns CPU without shrinking wire bytes much. If consumers run multiple languages, verify **codec support across every client** before changing a shared stream's producer.
 
-### Chú ý adaptive/dynamic batching
+### Note on Adaptive/Dynamic Batching
 
-Một số phiên bản Stream Java Client có `dynamicBatch(boolean)` nhưng API hiện có đánh dấu **deprecated** và tài liệu mô tả cách client thích ứng với mức ingress để giảm latency khi lưu lượng thấp. Vì vậy `batchSize` và `batchPublishingDelay` mô tả **trần/khoảng điều tiết**, không phải lời hứa “mọi frame đúng 256 messages và đợi chính xác 20 ms”. Hãy đo ở client version thực tế, không dùng model lý thuyết để giả định mọi chunk giống nhau.
+Some versions of the Stream Java Client exposed `dynamicBatch(boolean)`—currently marked **deprecated** in API docs—and describe how the client adapts to ingress rates to lower latency at low traffic. Accordingly, `batchSize` and `batchPublishingDelay` act as **caps/pacing bounds**, not a promise that "every frame holds exactly 256 messages and waits exactly 20 ms." Always measure on your exact client release instead of assuming uniform chunks from a theoretical formula.
 
-## 14. Java consumer: credit khi chunk đến và credit khi xử lý tiến triển
+## 14. Java Consumers: Credit on Chunk Arrival vs. Credit on Processing Progress
 
-### Trường hợp đồng bộ, handler rất nhanh
+### Synchronous, Very Fast Handlers
 
-Nếu callback chỉ thực hiện một thao tác tính toán nhẹ không blocking, default flow strategy cấp credit khi nhận chunk thường đủ tốt. Ví dụ:
+If the callback performs lightweight non-blocking work, the default flow strategy granting credits on chunk arrival usually works well. Example:
 
 ```java
 import com.rabbitmq.stream.Consumer;
@@ -636,15 +636,15 @@ public final class FastStreamConsumerLab {
                     .offset(OffsetSpecification.first())
                     .messageHandler((context, message) -> {
                         byte[] bytes = message.getBodyAsBinary();
-                        // LAB: chỉ demo đọc; log từng record
-                        // sẽ làm sai throughput benchmark.
+                        // LAB: read demo only; logging every record
+                        // skews throughput benchmarks.
                         if (bytes.length == 0) {
                             throw new IllegalStateException("Empty payload");
                         }
                     })
                     .build();
 
-            // Chạy trong lifecycle được điều phối bởi lab.
+            // Run under a lab-coordinated lifecycle.
             Thread.sleep(5_000);
             consumer.close();
         }
@@ -652,11 +652,11 @@ public final class FastStreamConsumerLab {
 }
 ```
 
-Ví dụ đọc **từ offset đầu tiên còn retention** bằng `first()`; **không có `name` và offset tracking**, nên mở lại có thể đọc lại từ đầu. Nó không minh họa business processing durability; chỉ kiểm tra kết nối/decoder/throughput, không dùng làm ứng dụng production.
+This example reads **from the earliest retained offset** via `first()`; with **no `name` or offset tracking**, reopening it re-reads from the beginning. It does not demonstrate durable business processing—only connectivity, decoding, and baseline throughput, not production use.
 
-### Trường hợp xử lý DB chậm hoặc bất đồng bộ
+### Slow DB Processing or Asynchronous Handlers
 
-Chọn một chiến lược cấp credit **khi công việc xử lý thực sự tiến triển**:
+Select a flow strategy that grants credits **when actual processing progresses**:
 
 ```java
 import com.rabbitmq.stream.Consumer;
@@ -667,7 +667,7 @@ import com.rabbitmq.stream.OffsetSpecification;
 public final class ProgressBasedStreamConsumerLab {
 
     public interface DurableSink {
-        // Trả về chỉ SAU transaction commit/idempotent no-op.
+        // Return ONLY AFTER transaction commit / idempotent no-op.
         void applyCommitted(byte[] body) throws Exception;
     }
 
@@ -684,14 +684,14 @@ public final class ProgressBasedStreamConsumerLab {
                 .builder()
                 .messageHandler((context, message) -> {
                     try {
-                        // Trong ví dụ này processing là đồng bộ.
+                        // In this example processing is synchronous.
                         sink.applyCommitted(message.getBodyAsBinary());
-                        // Chỉ báo processed một lần sau commit.
+                        // Report processed once after commit.
                         context.processed();
                     } catch (Exception error) {
-                        // Không gọi processed trước khi giải quyết lỗi.
+                        // Do NOT call processed before resolving error.
                         // Production: alert, pause/stop subscriber,
-                        // retry bounded hoặc durable quarantine.
+                        // bounded retry or durable quarantine.
                         throw new IllegalStateException(
                                 "Durable processing failed", error);
                     }
@@ -701,11 +701,11 @@ public final class ProgressBasedStreamConsumerLab {
 }
 ```
 
-**Quan trọng:** ví dụ này dùng strategy dựa trên `processed()` nhưng **chưa có durable offset checkpoint**; nếu restart có thể đọc lại những messages từ offset đầu (nhờ `first()`) nên `DurableSink` phải idempotent. Exception trong callback cần được supervisor giám sát và có phương án stop/restart; hành vi sau exception phụ thuộc Stream Client release. Không dùng `throw` như một chiến lược retry vô hạn.
+**Important:** this example uses a `processed()`-based strategy yet **lacks durable offset checkpoints**; restarts can re-read from the start (due to `first()`), so `DurableSink` must be idempotent. Exceptions in callbacks must be supervised with stop/restart handling; post-exception behavior depends on Stream Client release. Never use `throw` as an infinite retry mechanism.
 
-### Nếu processing bất đồng bộ, dùng bounded executor
+### If Processing Asynchronously, Use a Bounded Executor
 
-Mẫu phác thảo sau nhấn mạnh đúng thứ tự **durable commit → processed** và giới hạn task queue:
+The sketch below emphasizes **durable commit → processed** ordering and a bounded task queue:
 
 ```java
 import com.rabbitmq.stream.Consumer;
@@ -758,24 +758,24 @@ public final class AsyncBoundedStreamConsumer {
 }
 ```
 
-Ở đây `CallerRunsPolicy` làm callback thread **tự xử lý khi task queue đã đầy**, tạo backpressure thay vì cấp phát vô hạn futures. Tuy nhiên:
+Here `CallerRunsPolicy` makes the callback thread **execute the task itself when the queue fills**, creating backpressure rather than allocating unbounded futures. However:
 
-- Callback xử lý lâu có thể ảnh hưởng consumers khác chia sẻ connection; cân nhắc `maxConsumersByConnection`/isolation.
-- `creditWhenHalfMessagesProcessed()` điều tiết theo chunk progress, không tự giới hạn **số bytes** trong task queue.
-- Có thể có nhiều chunks outstanding đã gửi trước khi consumer báo chậm; đặt `initialCredits` vừa đủ.
-- Khi worker task thất bại, không gọi `processed()` bừa hoặc store offset vượt; cần policy hồi phục/quarantine rõ ràng. Mẫu chỉ log lỗi để giảng dạy, **chưa phải xử lý poison messages production**.
-- Chạy tasks song song có thể hoàn tất **khác thứ tự offset**. Với use case phải replay chính xác, cần contiguous checkpoint/gap tracking; không `storeOffset()` cho một offset cao khi offsets thấp chưa commit.
-- Khi shutdown phải dừng nhận, chờ/giải quyết tasks trong executor, rồi close consumer và environment; không terminate JVM giữa chừng và tuyên bố data committed.
+- Slow callback execution can affect other consumers sharing the same connection; consider `maxConsumersByConnection`/isolation.
+- `creditWhenHalfMessagesProcessed()` throttles by chunk progress, not directly by **bytes** queued in the executor.
+- Several outstanding chunks may still arrive before slowness registers; keep `initialCredits` modest.
+- When a worker task fails, never call `processed()` carelessly or store checkpoints past it; implement explicit recovery/quarantine policies. This teaching sample only logs failures and is **not production poison-message handling**.
+- Parallel tasks can finish **out of offset order**. When accurate replay is required, use contiguous checkpoint/gap tracking; never `storeOffset()` a higher offset while lower offsets remain uncommitted.
+- On shutdown, stop receiving, drain/finish executor tasks, and then close the consumer and environment; never terminate the JVM mid-flight and assume data committed.
 
-### Vì sao phải gọi `processed()` đúng một lần?
+### Why Must `processed()` Be Called Strictly Once?
 
-Theo Java Client docs, các strategy đếm số messages đã xử lý **không nhất thiết idempotent** đối với `context.processed()`. Gọi hai lần cho cùng message có thể làm client cấp credit nhanh hơn thực tế và tiếp tục nhận các chunks khi downstream chưa đủ năng lực. Gọi **zero lần** khi success làm credits cạn. Cần tracking/tác vụ cuối cùng bảo đảm callback được gọi một lần **sau khi công việc được coi là hoàn tất**.
+Per Java Client docs, processed-message-counting strategies are **not necessarily idempotent** with respect to `context.processed()`. Calling it twice for one message makes the client request credits faster than real progress and pull chunks before downstream has capacity. Calling it **zero times** on success starves credits and stalls reads. Ensure your completion/finally logic invokes it strictly once **after work is considered done**.
 
-## 15. Offset tracking khi dùng flow control
+## 15. Offset Tracking When Using Flow Control
 
-Một consumer có tên có thể lưu offset tại broker. Nhưng việc **consumer cấp thêm credit** và việc **lưu offset** là hai thao tác độc lập. Nếu chỉ cần kiểm thử nhanh, không tracking vẫn đọc stream được; nếu muốn resume đúng vị trí, cần chọn tracking strategy theo hợp đồng.
+A named consumer can store offsets on the broker. Still, **granting consumer credits** and **storing offsets** are two independent operations. Quick tests without tracking can still read streams; resuming cleanly at the right position requires configuring a tracking strategy per contract.
 
-### Manual tracking + checkpoint theo batch đã commit
+### Manual Tracking + Batch Checkpointing After Commit
 
 ```java
 import com.rabbitmq.stream.Consumer;
@@ -806,8 +806,8 @@ public final class CheckpointedStreamConsumerLab {
                     try {
                         sink.applyCommitted(message.getBodyAsBinary());
 
-                        // Đồng bộ, tuần tự: checkpoint không vượt
-                        // một message trước đó đang xử lý dở.
+                        // Synchronous, sequential: checkpoint never skips
+                        // an earlier in-progress message.
                         int total = processedCount.incrementAndGet();
                         if (total % 2_000 == 0) {
                             context.storeOffset();
@@ -823,20 +823,20 @@ public final class CheckpointedStreamConsumerLab {
 }
 ```
 
-**Giới hạn thật:** đây là ví dụ xử lý đồng bộ theo callback, không dùng multi-threaded out-of-order effects. `context.storeOffset()` chỉ được gọi sau business commit; checkpoint cứ 2.000 **messages processed**, không phải dựa vào `offset % 2000`. Nếu process crash trước checkpoint kế tiếp, khi resubscribe có thể replay tới ~1.999 messages đã commit; `DurableSink` phải idempotent. Với hiệu năng/độ tin cậy cao, dùng chiến lược checkpoint kết hợp thời gian và một **durable business registry**, phù hợp retention và SLO.
+**Real limitations:** this is a synchronous callback example with no multi-threaded out-of-order side effects. `context.storeOffset()` runs only after business commit, checkpointing every 2,000 **processed messages** rather than using `offset % 2000`. If the process crashes before the next checkpoint, resubscribing can replay up to ~1,999 already-committed messages; `DurableSink` must be idempotent. For high throughput and reliability, combine time- and count-based checkpointing with a **durable business registry** aligned to retention and SLOs.
 
-**Consumer name:** `lab-flow-consumer-008` là tên cố định trong cùng stream; không chạy **hai consumer instances độc lập** với cùng tên và server-side tracking mà không thiết kế SAC/handoff, bởi offsets có thể bị ghi xen kẽ. Với nhiều replicas/partitions cần đặt tên consumer group và placement đúng.
+**Consumer name:** `lab-flow-consumer-008` is fixed for that stream; never run **two independent consumer instances** with the same name and server-side tracking without SAC/handoff design, as offsets will overwrite/interleave. Configure group names and placement properly across replicas/partitions.
 
-## 16. Spring AMQP dùng Stream Protocol thế nào?
+## 16. How Does Spring AMQP Use the Stream Protocol?
 
-Vì module này cũng dạy Java/Spring AMQP, cần làm rõ: **`RabbitTemplate` và `SimpleRabbitListenerContainer` điển hình cho AMQP 0-9-1 không phải đường native Stream Protocol**. Spring AMQP cung cấp module **`spring-rabbit-stream`**, sử dụng **RabbitMQ Stream Java Client** bên dưới, với:
+Because this module also teaches Java/Spring AMQP, let's clarify: **typical AMQP 0-9-1 `RabbitTemplate` and `SimpleRabbitListenerContainer` are not the native Stream Protocol path**. Spring AMQP provides the **`spring-rabbit-stream`** module built on the **RabbitMQ Stream Java Client**, offering:
 
-- `RabbitStreamTemplate` để publish và nhận confirmation future.
-- `StreamListenerContainer` hoặc `StreamRabbitListenerContainerFactory` để consume.
-- `ProducerCustomizer` và `ConsumerCustomizer` để cấu hình native `ProducerBuilder`/`ConsumerBuilder`.
-- `StreamAdmin` hoặc `Environment.streamCreator()` để provision streams.
+- `RabbitStreamTemplate` to publish and receive confirmation futures.
+- `StreamListenerContainer` or `StreamRabbitListenerContainerFactory` to consume.
+- `ProducerCustomizer` and `ConsumerCustomizer` to configure native `ProducerBuilder`/`ConsumerBuilder`.
+- `StreamAdmin` or `Environment.streamCreator()` to provision streams.
 
-Theo [Spring AMQP — Using the RabbitMQ Stream Plugin](https://docs.spring.io/spring-amqp/reference/stream.html), với **Spring AMQP 4.2.0** có thể khai báo dependency:
+Per [Spring AMQP — Using the RabbitMQ Stream Plugin](https://docs.spring.io/spring-amqp/reference/stream.html), with **Spring AMQP 4.2.0** you can declare the dependency:
 
 ```xml
 <dependency>
@@ -846,9 +846,9 @@ Theo [Spring AMQP — Using the RabbitMQ Stream Plugin](https://docs.spring.io/s
 </dependency>
 ```
 
-Trong ứng dụng dùng Spring Boot dependency management, **cần align `spring-rabbit-stream` với các module `spring-amqp`/`spring-rabbit` theo BOM hỗ trợ**; không copy một version độc lập gây lệch classpath. API/lifecycle Java Stream Client cũng cần tương thích Spring release đang chạy.
+In Spring Boot applications using dependency management, **align `spring-rabbit-stream` with `spring-amqp`/`spring-rabbit` via the supported BOM**; never copy a mismatched standalone version that causes classpath conflicts. The Java Stream Client API/lifecycle must also match your Spring release.
 
-### Spring config: native producer customizer
+### Spring Config: Native Producer Customizer
 
 ```java
 import com.rabbitmq.stream.Environment;
@@ -878,9 +878,9 @@ public class StreamFlowLabConfig {
 }
 ```
 
-Đây là phần cấu hình cho **`RabbitStreamTemplate`**, không áp dụng cho một `RabbitTemplate` AMQP 0-9-1. `Environment` cần được provision bằng một Bean phù hợp (URI/connection/TLS/secrets) và stream phải tồn tại trước khi gửi. Nếu phiên bản Spring thay package hoặc callback signature, đối chiếu release docs; **không tự chuyển sang `BatchingRabbitTemplate`** vì cơ chế batching của AMQP không đồng nghĩa sub-entry của Stream Protocol.
+This configures **`RabbitStreamTemplate`**, not an AMQP 0-9-1 `RabbitTemplate`. `Environment` must be provisioned as a proper Bean (URI/connection/TLS/secrets) and the stream must exist before publishing. If your Spring version alters package names or callback signatures, check release docs; **never substitute `BatchingRabbitTemplate`**, because AMQP batching does not map to Stream Protocol sub-entries.
 
-### Gửi và đọc confirmation future ở Spring
+### Publishing and Reading the Confirmation Future in Spring
 
 ```java
 import org.springframework.rabbit.stream.producer.RabbitStreamTemplate;
@@ -897,18 +897,18 @@ public class StreamFlowEventPublisher {
     }
 
     public CompletableFuture<Boolean> publish(String jsonEvent) {
-        // Future true = publisher confirmation của Stream Protocol.
-        // False/exception/timeout không tự chứng minh broker chưa ghi.
+        // Future true = Stream Protocol publisher confirmation.
+        // False/exception/timeout does NOT prove broker did not write.
         return streamTemplate.convertAndSend(jsonEvent);
     }
 }
 ```
 
-Nếu downstream cần **một event không thể mất** khi service crash, caller phải lưu outbox/source event trước khi gọi `convertAndSend`. `CompletableFuture<Boolean>` biểu thị kết quả publish nhận được bởi client, **không phải consumer ACK** và không làm business DB + stream broker commit atomically.
+If downstream cannot afford **losing an event** on service crash, the caller must persist an outbox/source event before calling `convertAndSend`. `CompletableFuture<Boolean>` reports the client's publish outcome—**not consumer ACK**, and it does not make business DB and stream broker commits atomic.
 
-### Spring consumer native với flow strategy
+### Native Spring Consumer With Flow Strategy
 
-Trong một `StreamRabbitListenerContainerFactory` native, có thể custom builder trước khi listener container tạo consumer:
+In a native `StreamRabbitListenerContainerFactory`, customize the builder before the container builds the consumer:
 
 ```java
 import com.rabbitmq.stream.ConsumerFlowStrategy;
@@ -941,17 +941,17 @@ public class StreamFlowConsumerFactoryConfig {
 }
 ```
 
-**Kiểm tra package/import của Spring release đang dùng** và cấu hình listener thật, bởi Spring 3.x/4.x có thể đổi API và cách khởi tạo Bean. Mẫu này thể hiện một điểm nhất quán: `ConsumerCustomizer` chuyển cấu hình vào **native Java Stream ConsumerBuilder**, chứ không đặt `spring.rabbitmq.listener.simple.prefetch` rồi kỳ vọng Stream Protocol thay đổi.
+**Verify packages/imports for your Spring release** and real listener setup, as Spring 3.x/4.x may vary APIs and Bean wiring. The core pattern stays consistent: `ConsumerCustomizer` passes configuration into the **native Java Stream `ConsumerBuilder`**, rather than setting `spring.rabbitmq.listener.simple.prefetch` and expecting Stream Protocol behavior to change.
 
-Với native stream listener cần gọi **`Context.processed()`** đúng lúc ứng dụng xử lý hoàn tất (thường sau business commit) khi dùng strategy dựa trên processed messages. Nếu dùng Spring `@RabbitListener` với native listener, factory phải được gán trong `containerFactory`; các thuộc tính annotation `concurrency`/`prefetch` thông dụng cho AMQP container **không được hiểu/áp dụng y nguyên** cho stream listener.
+Native stream listeners must invoke **`Context.processed()`** right when application processing completes (usually after business commit) when using processed-message-based strategies. When using Spring `@RabbitListener` with a native listener, wire the factory via `containerFactory`; common AMQP container annotation attributes like `concurrency` or `prefetch` **are not interpreted identically** on stream listeners.
 
-### Lời khuyên khi chỉ có RabbitTemplate hiện tại
+### Advice When Only `RabbitTemplate` Exists Today
 
-Nếu ứng dụng đang dùng `RabbitTemplate.convertAndSend(exchange,routingKey,body)` và consumer `@RabbitListener` với `basic.qos`, đó có thể là AMQP 0-9-1 truy cập vào **queue type stream**, nhưng **không tự bật native stream frame batching, client-side sub-entry compression hay chunk credits**. Khi benchmarking, ghi rõ **protocol/client** ở cả producer và consumer. So sánh hai đường protocol có thể hữu ích, nhưng các knobs không thể thay thế nhau 1:1.
+If your app uses `RabbitTemplate.convertAndSend(exchange, routingKey, body)` and `@RabbitListener` with `basic.qos`, that can access a **stream-type queue** via AMQP 0-9-1, yet **does not enable native stream frame batching, client-side sub-entry compression, or chunk credits**. When benchmarking, record the exact **protocol/client** on both producer and consumer sides. Comparing both paths is worthwhile, though their tuning knobs do not map 1:1.
 
-## 17. Tính backpressure end-to-end: đừng chỉ điều chỉnh một con số
+## 17. End-to-End Backpressure: Don't Tune Just One Number
 
-Một đường dữ liệu thực tế:
+A realistic data pipeline:
 
 ```mermaid
 flowchart LR
@@ -964,25 +964,25 @@ flowchart LR
     WORK --> CKPT["Offset tracking / idempotency"]
 ```
 
-Một hệ thống ổn định phải có feedback ở **mọi tầng**:
+A stable system requires feedback at **every layer**:
 
-1. Source có thể sản xuất nhanh hơn broker một lúc, nhưng backlog/outbox phải **có giới hạn và retention**.
-2. Producer không giữ vô hạn buffered messages/confirmation futures.
-3. Broker có memory/disk alarms, stream credits và storage throughput phù hợp.
-4. Consumer không giải nén/dispatch nhiều chunks hơn memory/worker pool chịu được.
-5. Business DB processing và checkpoint có retry/recovery/idempotency.
-6. Consumer lag không được vượt **retention window**, nếu không replay có thể không còn dữ liệu.
+1. The source may outpace the broker briefly, yet outbox/backlog must stay **bounded with retention**.
+2. Producers must not buffer unbounded messages or confirmation futures.
+3. The broker needs proper memory/disk alarms, stream credits, and storage throughput.
+4. Consumers must not decompress or dispatch more chunks than memory and worker pools can handle.
+5. Business DB processing and checkpoints need retries, recovery, and idempotency.
+6. Consumer lag must never exceed the **retention window**, or replay data vanishes.
 
-### Công thức tăng backlog
+### Backlog Growth Formula
 
-Giả sử `P` là production rate (messages/s), `C` là business commit rate:
+Let `P` be production rate (messages/s) and `C` be business commit rate:
 
 \[
 \frac{d\,\operatorname{backlog}}{dt}
 \approx \max(0,P-C)
 \]
 
-Nếu `P=20\,000/s`, `C=8\,000/s`, trong 5 phút:
+If `P=20\,000/s` and `C=8\,000/s`, over 5 minutes:
 
 \[
 \operatorname{newBacklog}
@@ -990,100 +990,100 @@ Nếu `P=20\,000/s`, `C=8\,000/s`, trong 5 phút:
 =3{,}600{,}000\ \text{messages}
 \]
 
-Mức này chưa kể messages vật lý bị dedup, compression, batching hay retention. **Batching không đổi được toán học của processing gap** nếu consumer DB thực sự chỉ xử lý được 8.000/s.
+This is before factoring deduplication, compression, batching, or retention. **Batching cannot change the math of a processing gap** if your consumer DB genuinely commits only 8,000/s.
 
-### Ước lượng thời gian drain sau khi producer dừng
+### Estimating Drain Time After Producers Stop
 
-Nếu backlog 3,6 triệu events và consumer commit 8.000/s (tốc độ ổn định không lỗi):
+With a 3.6 million event backlog and steady error-free consumer commits at 8,000/s:
 
 \[
 \operatorname{drainTime}\approx
-\frac{3\,600\,000}{8\,000}=450\ \text{giây}
+\frac{3\,600\,000}{8\,000}=450\ \text{seconds}
 \]
 
-Đây là 7,5 phút **chỉ trong điều kiện lý tưởng**: không có publish mới, không retry/duplicate, consumer vẫn có throughput 8.000/s, dữ liệu còn retention và broker không bị các alarms. Nếu producer vẫn tạo 5.000/s, tốc độ drain ròng chỉ còn 3.000/s và thời gian dự kiến tăng lên ~20 phút.
+That 7.5 minutes assumes **ideal conditions**: zero new publishes, zero retries/duplicates, sustained 8,000/s throughput, data still within retention, and no broker alarms. If producers still emit 5,000/s, net drain rate drops to 3,000/s and drain time rises to ~20 minutes.
 
-### Size-based budget thay vì chỉ message count
+### Size-Based Budgets Instead of Counting Messages Alone
 
 ```text
 Producer inflight budget:
   max_unconfirmed_messages = 2,048
-  average_wire_payload      = 4 KiB
-  rough payload bytes       = ~8 MiB (chưa có object overhead)
+  average_wire_payload     = 4 KiB
+  rough payload bytes      = ~8 MiB (excluding object overhead)
 
 Consumer:
-  initialCredits            = 5 chunks
-  chunk A                   = 600 messages
-  chunk B                   = 800 messages
-  chunk C                   = 100 messages
-  chunk D                   = 900 messages
-  chunk E                   = 350 messages
-  possible delivered count  = 2,750 messages
+  initialCredits           = 5 chunks
+  chunk A                  = 600 messages
+  chunk B                  = 800 messages
+  chunk C                  = 100 messages
+  chunk D                  = 900 messages
+  chunk E                  = 350 messages
+  possible delivered count = 2,750 messages
 
   average decompressed payload = 4 KiB
   rough decompressed bytes     = ~11 MiB
   plus chunk buffers, objects, executor tasks, DB context, JVM ...
 ```
 
-**Đừng giữ nguyên số credit khi payload thay đổi từ vài trăm byte sang vài MiB**. Một credit không biểu diễn byte budget cố định và client có thể cần decode toàn chunk; phải đo p99 chunk messages/bytes và heap/GC.
+**Never keep the same credit count when payload sizes jump from a few hundred bytes to several MiB.** A credit does not represent a fixed byte budget, and the client may decode an entire chunk; measure p99 chunk messages/bytes and heap/GC.
 
-## 18. Hai mức tải và hai kiểu tuning khác nhau
+## 18. Two Load Profiles and Two Different Tuning Approaches
 
-| Workload | Ví dụ | Ưu tiên | Cấu hình khởi đầu để benchmark |
+| Workload | Example | Priority | Starting Config for Benchmarking |
 | --- | --- | --- | --- |
-| **Latency-sensitive, low ingress** | 100 sự kiện/s, notification realtime | Giảm producer batching wait và callback delay | `batchSize=32–100`, thử `batchPublishingDelay=5–20ms`, `subEntrySize=1` |
-| **High-throughput event ingestion** | 100.000–500.000 event/s, analytics pipeline | Giảm network overhead, giới hạn CPU/disk | `batchSize=256–1000`, thử sub-entry 10–32, codec theo payload |
-| **Slow consumer DB** | DB commit 1.000/s, source 10.000/s | Đừng kéo backlog vào RAM; durable replay | Process-based consumer credit, bounded executor, batch DB commits có kiểm soát |
-| **Large payload** | Document metadata/serialized records 256 KiB–2 MiB | Bảo vệ byte limits/chunk decompression | Giảm inflight count và chunk credit, đo heap/GC |
-| **Multi-tenant shared stream** | Tenant A bùng nổ, B nhỏ | Fairness và isolation | Rate limit/quotas riêng, cân nhắc super stream/partition |
-| **Cross-language clients** | Java publisher, Go/Python consumers | Codec/format compatibility | Sub-entry=1 hoặc codec được mọi client xác minh |
+| **Latency-sensitive, low ingress** | 100 events/s, real-time notifications | Minimize producer batch wait and callback delay | `batchSize=32–100`, test `batchPublishingDelay=5–20ms`, `subEntrySize=1` |
+| **High-throughput event ingestion** | 100,000–500,000 events/s, analytics pipeline | Reduce network overhead, bound CPU/disk | `batchSize=256–1000`, test sub-entry 10–32, codec matched to payload |
+| **Slow consumer DB** | DB commits 1,000/s, source 10,000/s | Keep backlog out of RAM; rely on durable replay | Progress-based consumer credits, bounded executor, controlled batch DB commits |
+| **Large payloads** | Document metadata/serialized records 256 KiB–2 MiB | Protect byte caps / chunk decompression | Lower in-flight count and chunk credits, measure heap/GC |
+| **Multi-tenant shared stream** | Tenant A bursts while B stays tiny | Fairness and isolation | Per-source rate limits/quotas, consider super streams/partitions |
+| **Cross-language clients** | Java publisher, Go/Python consumers | Codec/format compatibility | `subEntrySize=1` or codec verified across all clients |
 
-**Các giá trị trong cột cuối chỉ là điểm bắt đầu cho thí nghiệm**, không phải defaults/hứa hẹn có thể áp dụng ngay. Khi Stream Java Client có dynamic/adaptive batching, các con số này cần đo lại dưới đúng release và điều kiện ingress.
+**Values in the last column are experimental starting points only**, not defaults or guarantees. Because the Stream Java Client can perform dynamic/adaptive batching, re-measure on your exact release and ingress shape.
 
-### Thứ tự tuning hợp lý
+### Sensible Tuning Sequence
 
-1. **Giữ baseline:** `subEntrySize=1`, không nén, default credits, bounded producer và consumer.
-2. **Ghi đủ metrics**: accepted event rate, confirms, heap, disk, CPU, lag, p99 latency và error.
-3. **Tăng batchSize** từng nấc, giữ `batchPublishingDelay` cố định, đo cả low-rate và high-rate.
-4. **Thử giảm/tăng delay**, xem p99 và frame size distribution, đừng chỉ so peak throughput.
-5. **Đánh giá sub-entry** riêng, test duplicate/recovery trước khi bật trên dữ liệu thật.
-6. **Đánh giá compression** trên payload representative, đo CPU và wire bytes.
-7. **Điều chỉnh client maxUnconfirmed** sau khi biết confirm latency/heap và số producer objects.
-8. **Chỉ điều chỉnh broker publisher credit** khi xác định giới hạn này là bottleneck và có memory headroom.
-9. **Điều chỉnh consumer credit strategy** theo tốc độ business commit/chunk metrics, không theo producer batching.
-10. **Đánh giá retention và lag** trước khi coi tuning thành công, nhất là under sustained load.
+1. **Establish baseline:** `subEntrySize=1`, no compression, default credits, bounded producer and consumer.
+2. **Capture full metrics:** accepted event rate, confirms, heap, disk, CPU, lag, p99 latency, and errors.
+3. **Step up `batchSize`** while holding `batchPublishingDelay` fixed; test both low-rate and high-rate traffic.
+4. **Vary delay** and inspect p99 and frame-size distribution rather than peak throughput alone.
+5. **Evaluate sub-entry** separately, testing duplicates/recovery before enabling on real data.
+6. **Evaluate compression** on representative payloads, measuring CPU and wire bytes.
+7. **Adjust client `maxUnconfirmed`** after knowing confirm latency, heap, and producer object count.
+8. **Adjust broker publisher credits** only when proven to be the bottleneck and memory headroom exists.
+9. **Tune consumer credit strategy** to business commit rate and chunk metrics, not producer batching.
+10. **Validate retention and lag** under sustained load before declaring tuning successful.
 
-### Vì sao không nên tuning cả 5 knobs cùng lúc?
+### Why Shouldn't You Tune All Five Knobs at Once?
 
-Nếu tăng batchSize, subEntrySize, compression, maxUnconfirmed và initialCredits trong một lần deploy rồi throughput tăng 20%, bạn **không biết tham số nào giúp** và tham số nào khiến p99/memory xấu đi. Một benchmark tốt thay **một biến** mỗi lần, dùng nhiều lần đo/steady-state và ghi chính xác versions.
+If you raise `batchSize`, `subEntrySize`, compression, `maxUnconfirmed`, and `initialCredits` in a single deploy and throughput rises 20%, you **cannot tell which knob helped** and which harmed p99 or memory. Good benchmarks vary **one variable at a time**, take steady-state repeated measurements, and record exact versions.
 
-## 19. Thiết kế benchmark khoa học và an toàn
+## 19. Designing Scientific and Safe Benchmarks
 
-RabbitMQ cung cấp **[Stream PerfTest](https://github.com/rabbitmq/rabbitmq-stream-perf-test)** dựa trên Stream Java Client để giả lập các workloads. Có thể dùng tool hoặc một harness Java riêng, nhưng cần thống nhất cùng môi trường và tiêu chí.
+RabbitMQ provides **[Stream PerfTest](https://github.com/rabbitmq/rabbitmq-stream-perf-test)** built on the Stream Java Client to simulate workloads. You can use it or your own Java harness, keeping environment and metrics consistent.
 
-### Manifest tối thiểu cho mỗi test run
+### Minimum Manifest for Each Test Run
 
-| Trường | Cần ghi |
+| Field | What to Record |
 | --- | --- |
-| RabbitMQ broker release | Exact version/patch; Stream plugin và feature flags |
+| RabbitMQ broker release | Exact version/patch; Stream plugin and feature flags |
 | Stream Java Client release | Exact artifact/version; Java runtime |
 | Cluster layout | Node count, stream leader/replica placement, AZ, disk/FS |
-| Protocol | **Stream Protocol** (TCP 5552/5551), không AMQP khác |
+| Protocol | **Stream Protocol** (TCP 5552/5551), not another AMQP variant |
 | Data profile | Payload size p50/p95/p99, schema, entropy, compression ratio |
-| Producer count/connections | Số logical producer, shared connections/ports |
-| Consumer count/groups | Concurrent consumers, initialCredits, flow strategy |
-| Publishing knobs | batchSize, batchDelay, subEntrySize, compression, maxUnconfirmed, confirmTimeout |
-| Broker knobs | stream.initial_credits, unblock threshold, frame limits |
-| Processing mode | In-memory counter, mock DB, real DB; synchronous/async |
-| Retention | Max-age/max-length/max-segment và tốc độ tăng disk |
+| Producer count / connections | Logical producers, shared connections/ports |
+| Consumer count / groups | Concurrent consumers, `initialCredits`, flow strategy |
+| Publishing knobs | `batchSize`, `batchDelay`, `subEntrySize`, compression, `maxUnconfirmed`, `confirmTimeout` |
+| Broker knobs | `stream.initial_credits`, unblock threshold, frame limits |
+| Processing mode | In-memory counter, mock DB, real DB; sync/async |
+| Retention | `max-age`/`max-length`/`max-segment` and disk growth rate |
 | Resource budgets | Broker memory/disk/network/CPU, JVM heap/GC, consumer queue bytes |
-| SLO & stop conditions | p99 latency, event loss/duplicate, CPU/memory/disk threshold |
+| SLO & stop conditions | p99 latency, event loss/duplicate caps, CPU/memory/disk thresholds |
 | Test phases | Warm-up, steady-state, burst, recovery, cooldown |
-| Repeat count | Nhiều lượt cùng cấu hình, median/dispersion |
+| Repeat count | Multiple runs per config, median/dispersion |
 
-**Thử nghiệm chỉ là benchmark nếu có sự khác biệt tải có kiểm soát.** Một lần chạy 10 giây trên laptop không chứng minh hệ thống sẽ giữ SLO trong 24 giờ có disk fragmentation, retention cleanup, failover và consumer lag.
+**A test is only a benchmark under controlled load variation.** A 10-second laptop run never proves a system holds SLOs across 24 hours with disk fragmentation, retention cleanup, failovers, and consumer lag.
 
-### Các trục đo không được bỏ
+### Measurement Axes You Must Not Omit
 
 ```text
 Producer:
@@ -1119,82 +1119,82 @@ Business:
   retry/quarantine rate
 ```
 
-Các tên metrics này là **đề xuất instrument và kết quả benchmark**, không mặc nhiên là từng series Prometheus có sẵn trên RabbitMQ broker. Tên metric chính thức phụ thuộc RabbitMQ/Client exporter và Micrometer release. Đừng dùng `eventId` làm Prometheus label vì cardinality và privacy; lưu kết quả chi tiết trong DB/log có retention.
+These metric names are **instrumentation and benchmark suggestions**, not guaranteed built-in Prometheus series on the RabbitMQ broker. Actual metric names depend on RabbitMQ/client exporters and Micrometer releases. Never use `eventId` as a Prometheus label due to cardinality and privacy; store per-event details in retention-bounded DBs or logs.
 
-### Bảo vệ môi trường dùng chung
+### Protecting Shared Environments
 
-Chỉ tạo stream mới và synthetic data trong vhost lab. Không dùng mã benchmark để:
+Create fresh streams and synthetic data only in a lab vhost. Never run benchmark code that:
 
-- Kết nối nhầm production vì copy URI/secret.
-- Tăng producer credits đến mức làm broker OOM.
-- Disable TLS hoặc mở cổng Stream Protocol không có firewall.
-- Ghi payload khách hàng thật vào log không có retention.
-- Chạy nhiều consumers đọc `first()` vô hạn mà không có stop conditions.
-- Gây thử lỗi node/leader trên một cluster đang phục vụ dịch vụ khác.
+- Accidentally connects to production via copied URIs/secrets.
+- Cranks producer credits high enough to OOM the broker.
+- Disables TLS or exposes the Stream Protocol port without firewall rules.
+- Logs real customer payloads without retention controls.
+- Spawns unbounded `first()` consumers with no stop conditions.
+- Triggers node/leader failures on a cluster serving other teams.
 
-## 20. Ma trận thí nghiệm theo giả thuyết
+## 20. Hypothesis-Driven Experiment Matrix
 
-| Mã | Thay đổi **một biến** | Giữ cố định | Giả thuyết cần đo |
+| Code | Change **One Variable** | Hold Fixed | Hypothesis to Measure |
 | --- | --- | --- | --- |
-| P1 | `batchSize=32,100,256,1024` | subEntry=1, no compression, same source rate | Frame overhead giảm nhưng p99 thấp tải có thể tăng |
-| P2 | `batchPublishingDelay=5,20,100 ms` | batchSize=256, same rate | Flush delay/latency ảnh hưởng low ingress |
-| P3 | `subEntrySize=1,8,16,32` | payload/other knobs | Throughput vs duplicate/dedup tradeoff |
-| P4 | `Compression.NONE/GZIP/ZSTD/SNAPPY/LZ4` | subEntry=16, same payload | Disk/network savings vs CPU/GC |
-| P5 | `maxUnconfirmedMessages=512,2048,10000` | server credits mặc định, steady rate | Client blocking và heap pressure |
-| P6 | Broker `stream.initial_credits` thấp/vừa/cao (lab) | client inflight/capacity | Throughput vs server memory risk |
-| C1 | Consumer `initialCredits=2,5,10` | same handler/chunk profile | Prefetch chunks vs JVM memory |
-| C2 | `creditOnChunkArrival` vs `creditWhenHalfMessagesProcessed` | consumer DB rate | Flow khi xử lý chậm và async workers |
-| C3 | Worker pool queue size 32/128/512 | consumer strategy fixed | Task backlog và p99 commit |
-| F1 | Producer reconnect khi unconfirmed | same IDs/outbox | UNKNOWN/recovery, duplicate windows |
-| F2 | Consumer crash sau DB commit trước checkpoint | same stream/retention | Replay/idempotency |
-| F3 | Consumer cố tình không `processed()` | process-based strategy | Credits cạn và ngừng dispatch |
+| P1 | `batchSize=32,100,256,1024` | `subEntry=1`, no compression, same source rate | Frame overhead drops, though low-load p99 may rise |
+| P2 | `batchPublishingDelay=5,20,100 ms` | `batchSize=256`, same rate | Flush delay impact on latency at low ingress |
+| P3 | `subEntrySize=1,8,16,32` | payload/other knobs | Throughput vs. duplicate/dedup trade-off |
+| P4 | `Compression.NONE/GZIP/ZSTD/SNAPPY/LZ4` | `subEntry=16`, same payload | Disk/network savings vs. CPU/GC cost |
+| P5 | `maxUnconfirmedMessages=512,2048,10000` | default server credits, steady rate | Client blocking and heap pressure |
+| P6 | Broker `stream.initial_credits` low/med/high (lab) | client in-flight/capacity | Throughput vs. server memory risk |
+| C1 | Consumer `initialCredits=2,5,10` | same handler/chunk profile | Chunk prefetch vs. JVM memory |
+| C2 | `creditOnChunkArrival` vs. `creditWhenHalfMessagesProcessed` | consumer DB rate | Flow under slow processing and async workers |
+| C3 | Worker pool queue size 32/128/512 | fixed consumer strategy | Task backlog and p99 commit latency |
+| F1 | Producer reconnect while unconfirmed | same IDs/outbox | UNKNOWN/recovery and duplicate windows |
+| F2 | Consumer crash after DB commit before checkpoint | same stream/retention | Replay/idempotency behavior |
+| F3 | Consumer intentionally omits `processed()` | progress-based strategy | Credits exhaust and dispatch stalls |
 
-Với P6, thay broker setting **chỉ ở môi trường lab riêng** vì tác động tới publisher connections khác. P5 có thể tăng `maxUnconfirmedMessages` mà **không cải thiện throughput** nếu broker disk/replication mới là nút nghẽn; lúc đó chỉ làm memory/latency xấu hơn.
+For P6, change broker settings **only in a dedicated lab** because it affects all publishing connections. In P5, raising `maxUnconfirmedMessages` may **yield zero throughput gain** if broker disk/replication is the bottleneck—only worsening memory and latency.
 
-### So sánh kết quả dưới nhiều tốc độ
+### Comparing Across Multiple Rates
 
-Trong benchmark:
+In benchmarks, cover:
 
-1. **Low rate:** 100–1.000 msgs/s để đo latency do batching wait.
-2. **Steady rate:** gần mức sản xuất thực tế nhưng còn headroom.
-3. **High rate:** vừa dưới và vừa trên năng lực broker/consumer, có stop conditions.
-4. **Bursty rate:** một số đợt 3–5 lần tốc độ trung bình, kiểm tra peak buffers.
-5. **Slow downstream:** DB/consumer có độ trễ tăng có kiểm soát.
-6. **Recovery:** ngắt kết nối client/làm producer recover trong môi trường lab, không phá queue production.
+1. **Low rate:** 100–1,000 msgs/s to expose batching wait latency.
+2. **Steady rate:** near real production rate with headroom.
+3. **High rate:** just below and just above broker/consumer capacity, with stop conditions.
+4. **Bursty rate:** spikes 3–5x average rate to test peak buffers.
+5. **Slow downstream:** controlled DB/consumer latency increases.
+6. **Recovery:** disconnect clients / recover producers in a lab without harming production queues.
 
-Để lựa chọn, không chỉ nhìn p50:
+Do not judge solely on p50:
 
-| KPI | Có thể tăng tốt | Nhưng cần đi kèm |
+| KPI | Looks Good When Increasing | Yet Must Be Paired With |
 | --- | --- | --- |
-| Ingress throughput | batch/sub-entry lớn hơn | Broker memory và persist lag không tăng quá mức |
-| Compression ratio | codec nén mạnh | CPU producer/consumer không quá tải |
-| Consumer received rate | nhiều chunk credits hơn | Processed/committed rate không tụt, GC không tăng |
-| Confirm rate | nhiều maxUnconfirmed hơn | p99 confirm/timeout và heap vẫn trong SLO |
-| CPU broker thấp hơn | frame overhead giảm | Application end-to-end latency vẫn phù hợp |
+| Ingress throughput | Larger batches / sub-entries | Broker memory and persist lag stay bounded |
+| Compression ratio | Stronger codec | Producer/consumer CPU stays below saturation |
+| Consumer receive rate | More chunk credits | Processed/committed rate does not drop; GC stays healthy |
+| Confirm rate | Higher `maxUnconfirmed` | p99 confirm/timeouts and heap stay within SLO |
+| Lower broker CPU | Less frame overhead | End-to-end application latency stays acceptable |
 
-**Tốt hơn ở producer không đồng nghĩa tốt hơn ở consumer.** Một producer có thể nâng ingress từ 40.000 lên 100.000/s khi consumer vẫn 10.000/s — backlog tăng nhanh và retention nguy cơ cắt mất dữ liệu chưa xử lý.
+**Faster producers do not mean healthier consumers.** A producer raising ingress from 40,000 to 100,000/s while consumers stay at 10,000/s simply accelerates backlog growth and risks retention pruning unprocessed data.
 
-## 21. Theo dõi “lag” đúng: data đã dispatch, đã xử lý và đã checkpoint
+## 21. Tracking "Lag" Properly: Dispatched, Processed, and Checkpointed
 
-Có ít nhất ba offset cần phân biệt:
+Distinguish at least four offset positions:
 
 ```text
-Stream tail offset            = cuối log hiện broker giữ
-Consumer last received offset = message cuối đã dispatch tới client
-Consumer last committed offset = message cuối đã áp dụng bền vững
-Stored checkpoint offset      = offset đã lưu để resume
+Stream tail offset             = end of log currently held by broker
+Consumer last received offset  = last message dispatched to client
+Consumer last committed offset = last message durably applied
+Stored checkpoint offset       = offset saved for resume
 ```
 
-Trong consumer async, `lastReceivedOffset` có thể tiến nhanh nhờ initialCredits nhưng business commit vẫn chậm. Do đó:
+In async consumers, `lastReceivedOffset` can race ahead via `initialCredits` while business commits lag behind. Therefore:
 
-- **Dispatch lag**: stream tail - last received (cần hiểu offsets có gaps).
-- **Processing lag**: khoảng cách giữa last received và **contiguous committed checkpoint**, không chỉ max completed offset.
-- **Checkpoint lag**: last committed - stored offset (replay window).
-- **Time lag**: tuổi sự kiện cũ nhất chưa xử lý, thường dễ gắn SLO hơn phép trừ offsets nếu rate thay đổi.
+- **Dispatch lag:** `stream tail - last received` (remembering offsets can have gaps).
+- **Processing lag:** distance between `last received` and **contiguous committed checkpoint**, not merely the highest completed offset.
+- **Checkpoint lag:** `last committed - stored offset` (replay window).
+- **Time lag:** age of the oldest unprocessed event, often cleaner to tie to SLOs than offset subtraction when rates fluctuate.
 
-**Không giả định offset liên tục từng message**: RabbitMQ stream có thể lưu tracking/metadata entries cùng offset space. Muốn tính số events business chưa xử lý, dùng event IDs, producer/outbox counters hoặc công cụ lag có hiểu stream semantics.
+**Never assume offsets increment contiguously per business message:** RabbitMQ streams store tracking/metadata entries in the same offset space. To count unprocessed business events, use event IDs, producer/outbox counters, or stream-aware lag tooling.
 
-### Ví dụ xử lý hoàn tất khác thứ tự
+### Example: Out-of-Order Completion
 
 ```text
 Last durable checkpoint: offset 100
@@ -1206,30 +1206,30 @@ Async completion:
   104 committed
   102 still pending
 
-Sai:  checkpoint = 104
-Đúng: checkpoint phải phản ánh "mọi events cần thiết
-      đến mốc đã commit" (hiện tối đa 101).
-Sau khi 102 commit và verify 103/104:
-      có thể advance checkpoint đến 104.
+Wrong: checkpoint = 104
+Right: checkpoint must reflect "all required events
+       up to this point are committed" (at most 101 now).
+After 102 commits and 103/104 are verified:
+       checkpoint can advance to 104.
 ```
 
-Việc checkpoint vượt qua 102 có thể khiến một lần restart **bỏ qua business event chưa commit**, dù mọi chunks đều từng được dispatch. Với strict per-stream ordered processing, dùng một lane tuần tự hoặc contiguous offset tracker; nếu cho phép out-of-order, phải duy trì durable gap inbox/ledger đủ để khôi phục.
+Checkpointing past 102 means a restart **skips an uncommitted business event**, even though every chunk was dispatched once. For strict per-stream ordered processing, use a sequential lane or contiguous offset tracker; if out-of-order completion is allowed, maintain a durable gap inbox/ledger for recovery.
 
-### Retention và nguy cơ không thể replay
+### Retention and Replay Risk
 
-Nếu consumer lag theo thời gian lâu hơn `stream max-age` hoặc stream bị truncate bởi max-length, các offsets cũ có thể **không còn trong log**. Tăng credits chỉ khiến client đọc nhanh hơn ở một thời điểm, không bảo đảm bắt kịp khi downstream commit rate nhỏ hơn ingress. Phải tăng processing capacity, phân vùng super streams, giảm ingress/backpressure, hoặc thay retention/backup theo SLO.
+If consumer time lag exceeds `stream max-age` or the stream truncates via max-length, old offsets **disappear from the log**. Raising credits only speeds up momentary client reads; it cannot close a gap when downstream commit rate stays below ingress. Scale processing capacity, partition with super streams, throttle ingress/backpressure, or adjust retention/backups to match SLOs.
 
-## 22. Multi-producer, deduplication và super streams
+## 22. Multi-Producer, Deduplication, and Super Streams
 
-RabbitMQ Stream deduplication dựa trên **logical producer name + publishing ID** theo **từng stream/partition**. Điều đó tạo ra những ràng buộc:
+RabbitMQ Stream deduplication relies on **logical producer name + publishing ID** scoped **per stream/partition**. This imposes strict constraints:
 
-1. Một producer name trên một stream nên có **một active producer instance** tại một thời điểm.
-2. Publishing IDs phải **tăng nghiêm ngặt**, gửi có thứ tự; nhiều threads cùng dùng tên producer có thể đảo ID.
-3. Nếu publisher B đã gửi publishing ID 200 trước publisher A gửi ID 198 với **cùng producer name**, broker có thể lọc 198 như đã cũ dù đó là business event chưa có ở log.
-4. `subEntrySize > 1` thay đổi dedup granularity; **không được hứa dedup đầy đủ cho từng event**.
-5. Với **super streams**, mỗi partition có log/offset và publisher dedup state riêng; muốn giữ thứ tự theo aggregate phải route **cùng key vào cùng partition** và kiểm tra thay đổi partition count.
+1. One producer name on a stream should have **one active producer instance** at a time.
+2. Publishing IDs must **strictly increase** in send order; multiple threads sharing a producer name can reorder IDs.
+3. If publisher B sends publishing ID 200 before publisher A sends ID 198 using the **same producer name**, the broker can filter 198 as stale even though that business event was never recorded.
+4. `subEntrySize > 1` changes dedup granularity; **full per-event deduplication cannot be promised**.
+5. With **super streams**, each partition maintains its own log, offsets, and producer dedup state; to preserve per-aggregate order, route the **same key to the same partition** and plan carefully around partition-count changes.
 
-### Ví dụ cấu hình named producer (không dùng sub-entry)
+### Example: Named Producer Config (Without Sub-Entry)
 
 ```java
 import com.rabbitmq.stream.Environment;
@@ -1241,28 +1241,28 @@ public final class NamedProducerFactory {
                 .stream("lab.stream.flow.008")
                 .name("lab-flow-producer-008")
                 .subEntrySize(1)
-                .batchSize(256)  // vẫn có publishing frame batching
+                .batchSize(256)  // publishing frame batching still works
                 .build();
     }
 }
 ```
 
-**Chỉ một instance đang sống với tên trên** trong cùng stream; khi restart phải hiểu cách truy vấn `getLastPublishingId()`/resume và bảo đảm mapping event IDs → publishing IDs theo business source, không sử dụng name này cho nhiều pods cạnh tranh. `batchSize` vẫn hoạt động khi không bật sub-entry. Nếu hệ thống cần nhiều writers, chia riêng producer names/partitions hoặc một leader/fenced dispatcher.
+**Only one live instance may use that name** on the same stream; on restart, query `getLastPublishingId()`/resume properly and keep `eventId → publishingId` mapping tied to the business source—never share this name across competing pods. `batchSize` still works without sub-entry batching. If your system needs multiple concurrent writers, split producer names/partitions or enforce a fenced single-leader dispatcher.
 
-### Hệ quả với producer retries
+### Impact on Producer Retries
 
-Stream Java Client mặc định có `retryOnRecovery=true`, giúp republish unconfirmed sau khi khôi phục, nhưng:
+The Stream Java Client defaults to `retryOnRecovery=true`, republishing unconfirmed messages after reconnects, yet:
 
-- Nếu không có logical producer name/dedup phù hợp, **bản đã được lưu mà confirm thất lạc có thể bị gửi lại**.
-- Nếu có dedup nhưng nhiều producer instances cùng tên, ID race có thể khiến broker lọc **một event hợp lệ**.
-- Nếu bật sub-entry compression, không hứa dedup chính xác từng message.
-- Đảm bảo consumer idempotency và không xóa nguồn business obligation khi callback status không chắc chắn.
+- Without an appropriate logical producer name/dedup setup, **a persisted message whose confirm was lost can be appended again**.
+- With dedup enabled across multiple instances sharing a name, ID races can cause the broker to filter **a valid new event**.
+- With sub-entry compression enabled, exact per-message deduplication is not guaranteed.
+- Always enforce consumer idempotency and never delete source business obligations while publish status is uncertain.
 
-**Exactly-once business processing không tự xuất hiện từ producer name hoặc credit.** Với transaction bên ngoài RabbitMQ (DB/HTTP), dùng idempotency key, outbox và reconciliation.
+**Exactly-once business processing never arises automatically from producer names or credits.** Across external stores/APIs (DB/HTTP), rely on idempotency keys, outboxes, and reconciliation.
 
-## 23. Flow control khi có broker restart/failover
+## 23. Flow Control During Broker Restarts or Failover
 
-Trong lúc stream leader/replica bị chậm hoặc đổi vai trò:
+When a stream leader or replica slows down or changes roles:
 
 ```mermaid
 sequenceDiagram
@@ -1272,8 +1272,8 @@ sequenceDiagram
     participant C as Stream Consumer
     P->>L: Batches of messages
     L->>R: Append/replicate
-    Note over L,R: Lag/leader transition làm confirms chậm
-    P->>P: maxUnconfirmed chạm trần -> send block
+    Note over L,R: Lag/leader transition slows confirms
+    P->>P: maxUnconfirmed hit -> send blocks
     L--xP: Some confirms may be lost
     Note over P: Outcome UNKNOWN, retryOnRecovery possible
     C->>L: Subscription with chunk credits
@@ -1281,370 +1281,370 @@ sequenceDiagram
     C->>C: Dedup/checkpoint after business commit
 ```
 
-**Không tăng credits hoặc batchSize theo phản xạ khi broker đang election**. Tăng inflight có thể giữ thêm dữ liệu cần replay và đẩy cao memory, trong khi nguyên nhân thực là replication/network. Sau recovery, producer replay unconfirmed có thể làm burst; cần rate-limit và consumer idempotency.
+**Never reflexively raise credits or `batchSize` during a broker election.** Increasing in-flight buffers holds more unconfirmed data needing replay and spikes memory while the real cause is replication or networking. During recovery, producer replays of unconfirmed batches can create bursts; apply rate limits and consumer idempotency.
 
-### Những tín hiệu cần xem cùng nhau
+### Signals to Inspect Together
 
-- Stream leader/replica online, disk/replication lag và recovery logs.
-- Producer confirmation latency và callbacks incomplete.
-- Broker flow-control hoặc resource alarm flags.
-- Client reconnects, number outstanding và enqueue timeout.
-- Consumer subscription credit/dispatch rate, stream tail và stored offset.
-- Business completion/loss/duplicate events được đối soát.
+- Stream leader/replica online status, disk/replication lag, and recovery logs.
+- Producer confirmation latency and incomplete callbacks.
+- Broker flow-control flags or resource alarms.
+- Client reconnect counts, outstanding message counts, and enqueue timeouts.
+- Consumer subscription credit/dispatch rates, stream tail, and stored offsets.
+- Reconciled business completion, loss, and duplicate counts.
 
-Đừng xóa stream hoặc reset consumer offset về `next()` để “giảm lag” nếu các business obligations chưa được thực thi; đó là **bỏ qua dữ liệu**, không phải chữa flow control.
+Never delete a stream or reset consumer offsets to `next()` to "clear lag" while business obligations remain unmet; that **drops data**, not fixes flow control.
 
-## 24. Runbook: producer gửi chậm hoặc bị chặn
+## 24. Runbook: Producer Slow or Blocked
 
-### A. `Producer#send` block hoặc enqueue timeout
+### A. `Producer#send` Blocks or Hits Enqueue Timeout
 
-1. Xác minh đúng **RabbitMQ Stream Java Client**, không nhầm với AMQP 0-9-1 producer.
-2. Ghi `maxUnconfirmedMessages`, số confirmed/unconfirmed, `enqueueTimeout`, số producers và connections.
-3. Kiểm tra callback có làm synchronous DB/HTTP hoặc công việc blocking quá lâu không.
-4. Đo confirm p50/p95/p99 và broker resource alarms/stream replication/disk latency.
-5. Nếu client maxUnconfirmed là bottleneck nhưng broker còn headroom, thử tăng **có kiểm soát**, đồng thời theo dõi JVM heap và queue bytes.
-6. Nếu broker đang flow-control, **không nâng client limit để vượt backpressure**; xử lý bottleneck storage/replication, điều tiết ingress và producer rate.
-7. Nếu enqueue timeout xảy ra, giữ source event trong outbox khi không biết publish đã tới broker hay chưa; retry bounded cùng event ID.
-8. Xác nhận sau thay đổi: confirm p99, send blocking, memory, business outcome đều đạt SLO.
+1. Verify you are using the **RabbitMQ Stream Java Client**, not an AMQP 0-9-1 producer.
+2. Record `maxUnconfirmedMessages`, confirmed/unconfirmed counts, `enqueueTimeout`, producer count, and connections.
+3. Check whether confirmation callbacks perform synchronous DB/HTTP calls or block too long.
+4. Measure confirm p50/p95/p99 and inspect broker resource alarms, stream replication, and disk latency.
+5. If client `maxUnconfirmed` is the sole bottleneck while the broker has headroom, increase it **conservatively** while watching JVM heap and queued bytes.
+6. If the broker is enforcing flow control, **do not raise client limits to push past backpressure**; fix the storage/replication bottleneck and throttle ingress.
+7. On enqueue timeout, keep the source event in an outbox when publish status is unknown; retry with backoff keeping the same event ID.
+8. Verify post-change that confirm p99, send blocking, memory, and business outcomes all meet SLO.
 
-### B. Broker chặn publishing connection
+### B. Broker Blocks a Publishing Connection
 
-1. Xem Stream Plugin `stream.initial_credits`/`credits_required_for_unblocking` và số connections đang publish.
-2. Kiểm tra stream leader, replication traffic, disk throughput/latency, memory/disk alarms.
-3. Tách ứng dụng nào gây burst; dùng quotas/rate limiting ở source.
-4. Kiểm tra `batchSize`/sub-entry có thực sự làm giảm overhead, hay payload bytes/s vẫn quá cao.
-5. Chỉ xem xét thay broker credits **ở staging/benchmark** sau khi có headroom memory và stop conditions.
-6. Không thay tất cả nodes khác nhau khiến publishers phụ thuộc endpoint có behavior không nhất quán.
-7. Kiểm tra mức blocked/unblocked, confirm rate và broker resource recovery trước khi rollout.
+1. Inspect Stream Plugin `stream.initial_credits`/`credits_required_for_unblocking` and active publishing connection count.
+2. Inspect stream leader, replication traffic, disk throughput/latency, and memory/disk alarms.
+3. Identify which app caused the burst; apply rate limits/quotas at the source.
+4. Verify whether `batchSize`/sub-entry actually lowered overhead or whether raw payload bytes/s remain too high.
+5. Consider raising broker credits **only in staging/benchmarks** once memory headroom and stop conditions are verified.
+6. Never configure different nodes inconsistently so publishers behave unpredictably per endpoint.
+7. Verify blocked/unblocked counts, confirm rate, and broker resource recovery before rollout.
 
-### C. Producer p99 latency tăng sau khi bật batching
+### C. Producer p99 Latency Rises After Enabling Batching
 
-1. Đo message arrival rate theo khoảng 1s/10s; có phải traffic đang thưa không?
-2. Kiểm tra `batchSize` và `batchPublishingDelay` thực tế; dynamic batching có được client version áp dụng không?
-3. Đo thời gian chờ trong client, network RTT, broker confirm latency riêng.
-4. Giảm batch delay hoặc size cho latency-sensitive workload nếu p99 vi phạm.
-5. Kiểm tra codec CPU/copy overhead nếu cùng lúc bật compression.
-6. Dùng synthetic low-rate test để không chỉ tối ưu peak messages/s.
+1. Measure message arrival rates in 1s/10s buckets; is traffic sparse?
+2. Inspect actual `batchSize` and `batchPublishingDelay`; check whether dynamic batching applies in your client version.
+3. Measure client queueing wait, network RTT, and broker confirm latency separately.
+4. Lower batch delay or size for latency-sensitive workloads if p99 breaches SLO.
+5. Inspect codec CPU/copy overhead if compression was enabled simultaneously.
+6. Include synthetic low-rate tests instead of optimizing solely for peak messages/s.
 
-### D. Sau khi bật sub-entry thì duplicate tăng
+### D. Duplicates Increase After Enabling Sub-Entry Batching
 
-1. Xác minh producer có `subEntrySize>1` và/hoặc `Compression` khác NONE.
-2. Đọc log publish attempts/connection recovery và tên producer/publishing IDs.
-3. Kiểm tra **một producer name có nhiều active writers** không.
-4. Đối soát event IDs và business effects; không đánh đồng duplicate delivery với duplicate business commit.
-5. Nếu hợp đồng cần dedup publish chặt, thử `subEntrySize=1` và ordered named producer.
-6. Giữ consumer idempotency dù broker dedup hoạt động, vì DB side effects độc lập.
+1. Confirm whether the producer uses `subEntrySize > 1` and/or non-`NONE` `Compression`.
+2. Inspect logs for publish retries, connection recovery, producer names, and publishing IDs.
+3. Verify **no producer name has multiple active writers**.
+4. Reconcile event IDs against business effects; distinguish duplicate deliveries from duplicate business commits.
+5. If the contract requires strict publish deduplication, revert to `subEntrySize=1` with an ordered named producer.
+6. Keep consumer idempotency active even when broker dedup runs, because DB side effects are independent.
 
-## 25. Runbook: consumer ngừng nhận hoặc heap tăng
+## 25. Runbook: Consumer Stalls or Heap Grows
 
-### A. Consumer nhận vài chunks rồi đứng yên
+### A. Consumer Receives a Few Chunks and Stops
 
-1. Kiểm tra Stream Client **flow strategy**; có dùng `creditWhenHalfMessagesProcessed`/count-based strategy không?
-2. Có gọi `context.processed()` **đúng một lần** sau khi hoàn thành mỗi message không?
-3. Có lỗi handler bị swallow, future chưa complete hoặc DB transaction treo không?
-4. Client có cấp lại credits sau processing progress không? Kiểm tra client telemetry/logs.
-5. Đừng tăng `stream.initial_credits` ở broker: đó là **publisher control**, không phải consumer credits.
-6. Nếu handler bị kẹt vì poison event, dùng bounded retry/quarantine hoặc supervised stop/resume.
-7. Sau khi sửa, theo dõi consumer processed rate, chunk dispatch, credit stalls và stored offset.
+1. Inspect the Stream Client **flow strategy**; are you using `creditWhenHalfMessagesProcessed` or a count-based strategy?
+2. Is `context.processed()` called **strictly once** after each message completes?
+3. Are handler exceptions swallowed, futures left incomplete, or DB transactions hung?
+4. Is the client replenishing credits as processing progresses? Inspect client telemetry/logs.
+5. Never raise `stream.initial_credits` on the broker: that is a **publisher control**, not consumer credits.
+6. If a handler is stuck on a poison event, use bounded retries/quarantine or supervised stop/resume.
+7. After fixing, monitor consumer processed rate, chunk dispatch rate, credit stalls, and stored offsets.
 
-### B. Consumer JVM heap/GC tăng nhanh
+### B. Consumer JVM Heap/GC Climbs Rapidly
 
-1. Đo `initialCredits`, messages/chunk p95/p99 và kích thước **decompressed** của payloads.
-2. Kiểm tra handler có return ngay sau `executor.submit` và task queue có **unbounded** không.
-3. Chuyển sang bounded queue/executor, tránh giữ nhiều bản payload hoặc decoding sang object graph lớn.
-4. Áp `creditWhenHalfMessagesProcessed` khi cần feedback từ business processing.
-5. Giảm `initialCredits` nếu chunk bytes lớn; không suy 5 credits = 5 messages.
-6. Kiểm tra compression codec/decompression limits; một chunk có thể chứa dữ liệu lớn khi giải nén.
-7. Cân nhắc isolation: tách consumers chậm khỏi connection dùng chung và limit threads/heap.
-8. Kiểm tra event rate đã commit thật; nếu vẫn < ingress, cần tăng consumer capacity hoặc điều tiết source.
+1. Measure `initialCredits`, p95/p99 messages/chunk, and **decompressed** payload sizes.
+2. Check whether the handler returns immediately after `executor.submit` into an **unbounded** queue.
+3. Switch to a bounded queue/executor and avoid retaining multiple payload copies or huge decoded object graphs.
+4. Adopt `creditWhenHalfMessagesProcessed` when downstream processing feedback is needed.
+5. Lower `initialCredits` when chunk byte sizes are large; never assume 5 credits = 5 messages.
+6. Check compression codec/decompression limits; one chunk can unpack into large memory buffers.
+7. Consider isolation: move slow consumers off shared connections and cap threads/heap.
+8. Measure true committed event rate; if still below ingress, scale consumer capacity or throttle the source.
 
-### C. Processed tốt nhưng mỗi lần restart lại đọc nhiều records
+### C. Processing Succeeds, Yet Restarts Replay Many Records
 
-1. Xác minh consumer name, tracking strategy và `storeOffset` interval.
-2. Kiểm tra ứng dụng có **commit business effect trước offset checkpoint** không.
-3. Với batching checkpoint 2.000 records, một phần replay sau crash là bình thường.
-4. Thiết kế idempotent processed-event ledger; không “giải quyết” bằng set offset `next()` và bỏ qua dữ liệu.
-5. Đo checkpoint lag và retention window, chọn interval theo SLO/recovery overhead.
-6. Nếu async tasks hoàn tất khác thứ tự, dùng **contiguous committed offset** thay vì offset cao nhất đã xong.
+1. Check consumer name, tracking strategy, and `storeOffset` interval.
+2. Verify the application **commits business effects before storing offset checkpoints**.
+3. With batch checkpointing every 2,000 records, replaying up to ~1,999 after a crash is normal.
+4. Maintain an idempotent processed-event ledger; never "solve" this by setting `next()` and skipping data.
+5. Measure checkpoint lag and retention window; tune the interval to match SLOs and recovery budgets.
+6. If async tasks complete out of order, store the **contiguous committed offset**, not the highest finished offset.
 
-### D. Consumer CPU tăng sau khi bật compression
+### D. Consumer CPU Spikes After Enabling Compression
 
-1. Xác minh codec producers gửi và phiên bản client consumers hỗ trợ.
-2. Đo decompress CPU/time và heap allocation, chunk decompressed bytes p99.
-3. Thử `NONE`/`SNAPPY`/`LZ4`/`ZSTD` trên workload đại diện, đo **end-to-end business throughput**.
-4. Tăng số consumer partitions/super-stream partitions khi hợp đồng ordering cho phép, thay vì chỉ tăng threads cùng một stream mà gây out-of-order commits.
-5. Nếu data đã nén ở nguồn, cân nhắc tắt sub-entry compression để tiết kiệm CPU.
-6. Đặt max decompressed batch/chunk size đồng bộ broker/clients, không nâng vô hạn.
+1. Verify which codec producers send and which client versions consumers run.
+2. Measure decompression CPU/time, heap allocation, and p99 decompressed chunk bytes.
+3. Test `NONE`/`SNAPPY`/`LZ4`/`ZSTD` on representative workloads, measuring **end-to-end business throughput**.
+4. Increase consumer/super-stream partitions where ordering contracts allow, rather than adding threads on one stream that cause out-of-order commits.
+5. If payloads are already compressed upstream, consider disabling sub-entry compression to save CPU.
+6. Align max decompressed batch/chunk limits across broker and clients rather than raising them unboundedly.
 
-### E. Consumer lag vượt retention
+### E. Consumer Lag Exceeds Retention
 
-1. Tính `oldest unprocessed event age` và stream retention/max-age.
-2. Kiểm tra backlog growth = ingress - actual business commit rate.
-3. Nếu tốc độ commit thấp hơn ingress liên tục, **thêm credits chỉ chuyển dữ liệu sang RAM**.
-4. Tăng processing capacity/partitions có kiểm soát, sửa slow DB/consumer.
-5. Điều tiết producer rate hoặc lưu nguồn durable ngoài stream trong lúc nâng cấp.
-6. Xem retention/backup theo business RPO; nếu dữ liệu đã bị truncate, phải phục hồi từ source event store/outbox/backup, không mong offsets tự tạo lại.
+1. Measure `oldest unprocessed event age` against stream retention/`max-age`.
+2. Check backlog growth = `ingress - actual business commit rate`.
+3. If commit rate stays sustainably below ingress, **more credits only pull more data into RAM**.
+4. Scale processing capacity/partitions safely and fix slow DBs/consumers.
+5. Throttle producer rates or preserve a durable external source during upgrades.
+6. Review retention/backups against business RPO; if data has been truncated, restore from source event stores/outboxes/backups rather than expecting offsets to recreate data.
 
-## 26. Kịch bản lỗi và cách phân loại kết quả
+## 26. Failure Scenarios and Proper Classification
 
-| Sự cố | Hiện tượng | Xử lý đúng |
+| Failure | Symptom | Proper Handling |
 | --- | --- | --- |
-| Producer đủ `maxUnconfirmedMessages` | `send` block hoặc enqueue negative | Backpressure/rate-limit; không xóa source event |
-| Broker outstanding unconfirmed nhiều | Stream publisher connection bị chặn | Giảm ingress, điều tra disk/replication |
-| Consumer thiếu credits | Không có chunks mới dù broker còn log | Kiểm tra replenishment/`processed()`, downstream progress |
-| Chunk chứa rất nhiều messages | Consumer nhận burst lớn | Giảm credits/bounded decode+worker queue |
-| Consumer cấp credit on arrival nhưng DB chậm | Heap/tasks tăng | Process-based strategy và bounded executor |
-| Publisher sub-entry + reconnect | Duplicate messages hợp lệ có thể xảy ra | Event ID/consumer idempotency |
-| Producer name dùng đồng thời ở hai pods | Publishing ID overlap, có thể lọc event chưa ghi | Single owner/fencing, names/partitions riêng |
-| Confirm callback báo timeout | Kết quả gửi có thể UNKNOWN | Outbox/retry cùng event ID |
-| Offset stored trước business commit | Có thể bỏ mất business work khi restart | Checkpoint sau contiguous commits |
-| Offset stored chậm | Replay duplicate sau restart | Idempotent consumer, checkpoint SLO |
-| Retention xóa offset cũ | Không thể replay từ stream | Rehydrate từ durable source/backup |
-| Codec không được một client hỗ trợ | Consumer decode fail | Interoperability test, rollout có điều kiện |
-| Compressed group quá lớn | Consumer OOM/decode limit fail | Byte/size caps ở producer/broker/consumer |
-| Frame size vượt giới hạn | Publish bị broker từ chối | Chia batch phù hợp, xem `stream.frame_max` |
-| Stream leader failover | Client reconnect, in-flight UNKNOWN | Recovery/backoff/offset+event reconciliation |
-| Receiver logic dùng `basic.qos` trên Stream Client | Không điều chỉnh Stream chunk credit | Dùng ConsumerFlowStrategy |
+| Producer hits `maxUnconfirmedMessages` | `send` blocks or negative enqueue | Backpressure/rate-limit; never delete source events |
+| Broker has many unconfirmed messages | Stream publisher connection blocked | Reduce ingress, inspect disk/replication |
+| Consumer out of credits | No new chunks despite retained log | Inspect replenishment/`processed()` and downstream progress |
+| Chunk carries huge message count | Consumer receives big burst | Lower credits / bounded decode + worker queue |
+| Consumer credits on arrival while DB is slow | Heap/tasks grow | Progress-based strategy and bounded executor |
+| Publisher uses sub-entry + reconnect | Valid duplicate messages may occur | Event ID / consumer idempotency |
+| Two pods share one producer name | Publishing ID overlap; may drop unrecorded events | Single owner/fencing, distinct names/partitions |
+| Confirm callback times out | Publish outcome may be UNKNOWN | Outbox/retry with the same event ID |
+| Offset stored before business commit | Crash can drop business work | Checkpoint only after contiguous commits |
+| Offset stored lazily | Replay duplicates after restart | Idempotent consumer, checkpoint SLO |
+| Retention prunes old offsets | Cannot replay from stream | Rehydrate from durable source/backup |
+| Codec unsupported by one client | Consumer decode fails | Interop testing, gated rollout |
+| Compressed group too large | Consumer OOM / decode limit failure | Byte/size caps at producer/broker/consumer |
+| Wire frame exceeds limit | Broker rejects publish | Split batches appropriately; check `stream.frame_max` |
+| Stream leader failover | Client reconnects; in-flight UNKNOWN | Recovery/backoff/offset+event reconciliation |
+| Consumer code calls `basic.qos` on Stream Client | Does not control Stream chunk credits | Use `ConsumerFlowStrategy` |
 
-### Frame max và heartbeat cũng là constraints
+### Frame Max and Heartbeat Are Also Constraints
 
-RabbitMQ Stream Plugin tài liệu nêu default `stream.frame_max` **1 MiB**; cấu hình frame tối đa phụ thuộc release. Tăng batchSize hoặc sub-entrySize **không được làm wire frame vượt giới hạn**. Client/broker có thể xử lý frame fragmentation/packing theo implementation; test kích thước tối đa thay vì suy chỉ từ tổng payload.
+RabbitMQ Stream Plugin docs cite a default `stream.frame_max` of **1 MiB**; max configurable frame size depends on release. Raising `batchSize` or `subEntrySize` **must not push wire frames past the limit**. Client and broker handle framing/packing per implementation; test max payload sizes rather than estimating purely from raw payload size.
 
-Stream Protocol heartbeat default server là **60 s** theo tài liệu plugin. Cấu hình quá thấp dưới mạng tắc nghẽn hoặc CPU nén cao có thể sinh false-positive connection loss, tạo thêm retry/UNKNOWN. Tài liệu lưu ý giá trị cực thấp khoảng 1 s dễ gây false positives; cần benchmark và thiết lập theo hạ tầng, không sửa heartbeat thành 1 s để “khôi phục nhanh”.
+The default Stream Protocol server heartbeat is **60 s** per plugin docs. Setting it too low over congested networks or high compression CPU can trigger false-positive connection drops, causing extra retries and `UNKNOWN` states. The docs caution that very low values like 1 s easily cause false positives; benchmark and size to your network rather than dropping heartbeat to 1 s to "fail fast."
 
-### Stream topology/advertised address
+### Stream Topology and Advertised Addresses
 
-Stream Java Client dùng topology discovery để chọn **stream leader cho publish** và **member/replica phù hợp cho consume**, vì việc đọc chunks phụ thuộc dữ liệu trên node. Nếu broker quảng bá hostname không resolve được từ client (Docker/Kubernetes/LB), producer/consumer có thể không tạo được connection mặc dù cổng 5552 ở entry node mở. Cần kiểm tra `stream.advertised_host`/`advertised_port` và TLS tương ứng, hoặc client `addressResolver`. Đây là **connectivity bug**, không phải tín hiệu thiếu consumer credits.
+The Java Stream Client uses topology discovery to choose the **stream leader for publishing** and a **suitable member/replica for consuming**, because reading chunks depends on where data lives. If the broker advertises a hostname unresolvable from the client (Docker/Kubernetes/LB), producers/consumers can fail to connect even though port 5552 is open on the entry node. Inspect `stream.advertised_host`/`advertised_port`, TLS counterparts, or client `addressResolver`. This is a **connectivity bug**, not a lack of consumer credits.
 
-## 27. Hướng vận hành để không tạo sự cố mới
+## 27. Operational Practices That Prevent New Incidents
 
-- **Config pin:** ghi rõ RabbitMQ, Erlang/OTP, Java Stream Client và Spring AMQP versions.
-- **TLS & permissions:** dùng `rabbitmq-stream+tls://` với trust/hostname verification; vhost riêng cho stream, credentials theo quyền tối thiểu.
-- **Connection locality:** stream producer tới leader, consumer tới member có data; tránh LB làm mất locality hoặc trả địa chỉ không đến được.
-- **Rate limits:** giới hạn publish/s và bytes/s cho từng nguồn/tenant để một tenant không chiếm hết stream cluster.
-- **Quotas:** giới hạn outstanding messages, executor backlog bytes, total active streams/consumers và disk retention.
-- **Persistence:** broker replication không thay nguồn business truth/outbox khi publish state UNKNOWN.
-- **Monitoring:** đo resource alarms, latency và capacity trước khi tăng credit hoặc batching.
-- **Change management:** không bật compression mới trên shared stream nếu mọi consumer platform chưa được test.
-- **Recovery:** không reset offsets sang `next()`, không xóa stream chỉ để làm backlog bằng 0.
-- **Privacy:** không log body có PII để debug chunk; dùng hashed event IDs, tracing và access controls.
+- **Pin versions:** record exact RabbitMQ, Erlang/OTP, Java Stream Client, and Spring AMQP versions.
+- **TLS & permissions:** use `rabbitmq-stream+tls://` with trust/hostname verification; dedicated vhost for streams and least-privilege credentials.
+- **Connection locality:** stream producers connect to the leader, consumers to data-holding members; avoid load balancers breaking locality or returning unreachable addresses.
+- **Rate limits:** cap publish/s and bytes/s per source/tenant so one tenant cannot starve the stream cluster.
+- **Quotas:** bound outstanding messages, executor backlog bytes, active streams/consumers, and disk retention.
+- **Persistence:** broker replication does not replace business truth/outboxes when publish states are `UNKNOWN`.
+- **Monitoring:** inspect resource alarms, latencies, and capacity before increasing credits or batching.
+- **Change management:** never enable a new compression codec on a shared stream until every consumer platform is tested.
+- **Recovery:** never reset offsets to `next()` or delete a stream just to zero out lag.
+- **Privacy:** never log PII payloads to debug chunks; use hashed event IDs, tracing, and access controls.
 
-## 28. Bài thực hành với mục tiêu và tiêu chí PASS
+## 28. Practice Labs With Objectives and PASS Criteria
 
-**Tiền điều kiện chung:** dùng cluster/vhost lab độc lập, stream synthetic `lab.stream.flow.008` và có quyền cấu hình plugin. Không điều chỉnh broker credit/retention trên production hoặc cluster đang phục vụ người khác. Mỗi lab nên ghi `runId`, phiên bản client/broker, số messages nguồn, số xác nhận và số unique business commits; khôi phục về baseline sau khi test.
+**Common prerequisites:** use an isolated lab cluster/vhost, synthetic stream `lab.stream.flow.008`, and permission to configure plugins. Never change broker credits or retention on production or shared clusters. For each lab, record `runId`, client/broker versions, source message count, confirmation count, and unique business commit count; reset to baseline afterward.
 
-### Lab A — Phân biệt Stream Protocol với AMQP 0-9-1
+### Lab A — Distinguishing Stream Protocol From AMQP 0-9-1
 
-1. Xác minh broker lab có plugin `rabbitmq_stream` enabled và Stream Protocol port 5552.
-2. Dùng `Environment.builder()` của Stream Java Client publish/consume synthetic events.
-3. So sánh với một client AMQP 0-9-1 qua 5672 đọc queue stream trong một test riêng.
-4. Xác định APIs nào có `batchSize`/`subEntrySize` và APIs nào có `basic.qos`.
-5. **PASS:** giải thích đúng tại sao `basic.qos(prefetch)` không điều khiển Stream Protocol chunk credits.
+1. Verify the lab broker has `rabbitmq_stream` enabled and Stream Protocol port 5552 open.
+2. Use `Environment.builder()` in the Stream Java Client to publish/consume synthetic events.
+3. Compare with an AMQP 0-9-1 client over 5672 reading a stream queue in a separate test.
+4. Identify which APIs expose `batchSize`/`subEntrySize` and which expose `basic.qos`.
+5. **PASS:** accurately explains why `basic.qos(prefetch)` does not control Stream Protocol chunk credits.
 
-### Lab B — Frame batching không cần sub-entry
+### Lab B — Frame Batching Without Sub-Entry
 
-1. Giữ `subEntrySize=1`, `Compression.NONE`.
-2. Đo `batchSize=32,100,256,1024` dưới payload 512 B và 4 KiB.
-3. Ghi confirmed msg/s, frame size distribution và p99 confirm latency.
-4. **PASS:** nhận ra frame batching giúp throughput ngay cả khi mỗi message vẫn là một entry riêng.
+1. Keep `subEntrySize=1`, `Compression.NONE`.
+2. Measure `batchSize=32,100,256,1024` with 512 B and 4 KiB payloads.
+3. Record confirmed msgs/s, frame-size distribution, and p99 confirm latency.
+4. **PASS:** observes frame batching boosts throughput even while every message stays its own entry.
 
-### Lab C — Ảnh hưởng `batchPublishingDelay` ở low ingress
+### Lab C — Impact of `batchPublishingDelay` at Low Ingress
 
-1. Giữ `batchSize=256`, workload 50 msgs/s.
-2. Thử delay 5, 20, 100 ms.
-3. Ghi p50/p95/p99 từ `send` tới publisher confirm.
-4. Sau đó lặp lại ở 50.000 msgs/s.
-5. **PASS:** có bảng thể hiện tradeoff giữa flush delay và overhead; không kết luận một delay tối ưu cho mọi rate.
+1. Hold `batchSize=256` at 50 msgs/s.
+2. Test delays of 5, 20, and 100 ms.
+3. Record p50/p95/p99 from `send` to publisher confirm.
+4. Repeat at 50,000 msgs/s.
+5. **PASS:** produces a table illustrating the flush-delay vs. overhead trade-off without claiming one optimal delay for all rates.
 
-### Lab D — Sub-entry và duplicate/recovery
+### Lab D — Sub-Entry and Duplicates/Recovery
 
-1. Dùng stream mới trong lab, producer named với một active instance.
-2. So sánh `subEntrySize=1,8,16` trong các lượt riêng.
-3. Gây client reconnect khi có outstanding messages (chỉ lab).
-4. Đối soát event IDs ở consumer, ghi duplicates và publish outcomes.
-5. **PASS:** không tuyên bố dedup đầy đủ khi `subEntrySize>1` và có cơ chế idempotency.
+1. Use a fresh lab stream and a named producer with one active instance.
+2. Compare `subEntrySize=1,8,16` in separate runs.
+3. Trigger a client reconnect while messages are outstanding (lab only).
+4. Reconcile event IDs at the consumer, recording duplicates and publish outcomes.
+5. **PASS:** does not claim full dedup when `subEntrySize > 1`, and enforces idempotency.
 
-### Lab E — Compression ratio thực tế
+### Lab E — Real Compression Ratios
 
-1. Tạo hai bộ payload: JSON schema lặp (có lợi cho nén) và dữ liệu random/high entropy.
-2. Giữ `subEntrySize=16`.
-3. Thử `NONE`, `GZIP`, `SNAPPY`, `LZ4`, `ZSTD` trên client có codec.
-4. Đo wire bytes, storage growth, producer/consumer CPU, JVM allocation và p99 latency.
-5. **PASS:** chọn codec dựa trên *end-to-end* throughput/latency và interoperability, không chỉ file nén nhỏ nhất.
+1. Build two payload sets: repetitive-schema JSON (compressible) and random/high-entropy bytes.
+2. Keep `subEntrySize=16`.
+3. Test `NONE`, `GZIP`, `SNAPPY`, `LZ4`, `ZSTD` on clients with codecs.
+4. Measure wire bytes, storage growth, producer/consumer CPU, JVM allocations, and p99 latency.
+5. **PASS:** selects codecs based on *end-to-end* throughput/latency and interoperability, not smallest compressed file alone.
 
 ### Lab F — Client `maxUnconfirmedMessages`
 
-1. Giới hạn 256, 2048 rồi 10000 messages trong các lượt riêng.
-2. Giảm năng lực confirm bằng tải broker **được kiểm soát** trong lab.
-3. Đo khi nào `Producer#send` block, enqueue timeout và memory tăng.
-4. **PASS:** phân biệt rõ giới hạn **producer client** và **broker stream.initial_credits**.
+1. Cap at 256, 2048, then 10000 messages in separate runs.
+2. Throttle confirm speed via controlled broker load in the lab.
+3. Measure when `Producer#send` blocks, enqueue timeouts, and memory growth.
+4. **PASS:** clearly distinguishes **producer client limits** from **broker `stream.initial_credits`**.
 
-### Lab G — Broker publisher credits (chỉ cluster lab riêng)
+### Lab G — Broker Publisher Credits (Isolated Lab Cluster Only)
 
-1. Baseline với default server values.
-2. Từng bước thay `stream.initial_credits`/`credits_required_for_unblocking` trên môi trường cô lập, theo cơ chế rollout của release.
-3. Giữ nguyên producer Java limit và source rate.
-4. Đo blocked/unblocked behavior, confirm p99 và broker memory.
-5. **PASS:** báo cáo được lợi ích/chi phí memory; không đưa giá trị cực cao lên production chỉ vì peak throughput.
+1. Baseline with default server settings.
+2. Stepwise vary `stream.initial_credits`/`credits_required_for_unblocking` in an isolated environment per your release's config rules.
+3. Hold Java producer limits and source rate constant.
+4. Measure blocked/unblocked behavior, confirm p99, and broker memory.
+5. **PASS:** documents memory cost vs. benefit; does not push extreme values to production solely for peak throughput.
 
-### Lab H — Consumer credit là chunk
+### Lab H — Consumer Credits Are Chunks
 
-1. Tạo stream có nhiều messages, bật metrics để đo chunks/messages per chunk.
-2. Subscribe với initialCredits thấp trong các lượt và quan sát dispatch.
-3. So sánh số chunks và số messages đã nhận; thử strategy có kiểm soát.
-4. **PASS:** khẳng định được `5 credits` **không phải** `5 messages` bằng số liệu lab.
+1. Populate a stream with many messages and enable metrics to inspect chunks and messages per chunk.
+2. Subscribe with low `initialCredits` across runs and observe dispatch counts.
+3. Compare chunk counts against received message counts; test controlled flow strategies.
+4. **PASS:** proves with lab numbers that `5 credits` **does not equal** `5 messages`.
 
-### Lab I — `processed()` không được gọi
+### Lab I — `processed()` Not Called
 
-1. Dùng strategy `creditWhenHalfMessagesProcessed()`.
-2. Trong một consumer lab, cố tình **không gọi `processed()`** (chỉ synthetic).
-3. Quan sát dispatch có thể dừng khi credits cạn, dù stream còn dữ liệu.
-4. Bổ sung `processed()` đúng một lần sau durable processing trong lượt mới.
-5. **PASS:** chứng minh sự khác nhau giữa “broker có messages” và “consumer còn flow credits”.
+1. Configure `creditWhenHalfMessagesProcessed()`.
+2. In a synthetic lab consumer, intentionally **omit calling `processed()`**.
+3. Observe dispatch stalling once credits drain even though the stream still holds data.
+4. Add `processed()` strictly once after durable processing in a fresh run.
+5. **PASS:** demonstrates the difference between "broker has messages" and "consumer has flow credits."
 
-### Lab J — Default credit-on-arrival và async executor bị đầy
+### Lab J — Default Credit-on-Arrival With a Saturated Async Executor
 
-1. Cho handler chỉ submit task DB 100 ms rồi return.
-2. Dùng default credit-on-arrival strategy và một unbounded executor **trong lab có memory guardrail**.
-3. Quan sát queue task/heap có thể tăng.
-4. Thay bằng bounded `ArrayBlockingQueue` và processed-based strategy.
-5. **PASS:** chứng minh giảm memory backlog và giữ business commit rate ổn định hoặc giải thích tradeoff.
+1. Have the handler submit a 100 ms DB task and return immediately.
+2. Use default credit-on-arrival and an unbounded executor **inside a memory-guarded lab**.
+3. Observe task queue and heap growth.
+4. Replace with a bounded `ArrayBlockingQueue` and a progress-based strategy.
+5. **PASS:** proves lower memory backlog and steadier commit rate, or explains the trade-off.
 
-### Lab K — Checkpoint offset sau DB commit
+### Lab K — Checkpointing Offsets After DB Commit
 
-1. Tạo subscriber DB idempotent.
-2. Xử lý 10.000 events, store offset theo batch 2.000 messages.
-3. Crash consumer sau DB commit nhưng trước checkpoint tiếp theo.
-4. Khởi động lại và đo replay/duplicate physical events.
-5. **PASS:** 0 duplicate business side effects, không skip uncommitted work.
+1. Build an idempotent DB subscriber.
+2. Process 10,000 events, storing offsets in batches of 2,000 messages.
+3. Crash the consumer after DB commit yet before the next checkpoint.
+4. Restart and measure replayed/duplicate physical events.
+5. **PASS:** 0 duplicate business side effects and zero skipped uncommitted work.
 
-### Lab L — Async out-of-order offsets
+### Lab L — Async Out-of-Order Offsets
 
-1. Gửi E101..E104, cho E102 xử lý chậm hơn E103/E104.
-2. Ghi lại thứ tự completion.
-3. Thử anti-pattern checkpoint offset 104 khi E102 chưa commit, chỉ trên lab.
-4. Sau restart, quan sát nguy cơ mất E102.
-5. Sửa thành **contiguous checkpoint** hoặc ordered worker lane.
-6. **PASS:** mọi business event có terminal outcome và checkpoint không vượt gap.
+1. Publish E101..E104; delay E102 relative to E103/E104.
+2. Log completion order.
+3. Demonstrate the anti-pattern of checkpointing offset 104 while E102 is uncommitted (lab only).
+4. Observe the risk of dropping E102 after restart.
+5. Fix with a **contiguous checkpoint** or ordered worker lane.
+6. **PASS:** every business event reaches a terminal outcome and checkpoints never skip a gap.
 
-### Lab M — Compression với consumer đa ngôn ngữ
+### Lab M — Compression With Polyglot Consumers
 
-1. Java producer bật `subEntrySize=16`, codec được phép.
-2. Dùng một consumer khác (Go/.NET/Python tùy hệ thống) đọc cùng stream.
-3. Kiểm tra codec hỗ trợ, payload bytes/hash, event count và memory.
-4. **PASS:** mọi consumer decode được, không có silent data corruption.
+1. Have a Java producer enable `subEntrySize=16` with an approved codec.
+2. Read the same stream from another client (Go/.NET/Python as applicable).
+3. Verify codec support, payload bytes/hashes, event counts, and memory.
+4. **PASS:** every consumer decodes cleanly with zero silent data corruption.
 
-### Lab N — Large decompressed chunk
+### Lab N — Large Decompressed Chunks
 
-1. Dùng synthetic payloads với kích thước tăng dần trong giới hạn an toàn.
-2. Tạo sub-entry batches và xem max decompressed bytes.
-3. So sánh producer/broker/consumer giới hạn kích thước.
-4. **PASS:** quá-limit bị phát hiện/được xử lý rõ, không tạo OOM hoặc một consumer retry vô hạn.
+1. Send synthetic payloads of increasing size within safe bounds.
+2. Build sub-entry batches and observe max decompressed bytes.
+3. Compare size caps across producer, broker, and consumer.
+4. **PASS:** over-limit batches fail visibly and cleanly without OOM or infinite retry loops.
 
-### Lab O — Consumer chậm hơn producer và retention
+### Lab O — Consumer Slower Than Producer and Retention
 
-1. Producer 10.000 messages/s, consumer thực hiện business commit tối đa 3.000/s trong lab có giám sát.
-2. Ghi backlog growth theo thời gian và ước lượng thời gian drain.
-3. Quan sát oldest unprocessed age và retention window.
-4. Tăng credits trong một lượt nhưng giữ DB processing rate cố định.
-5. **PASS:** giải thích vì sao tăng credits không chữa được processing capacity gap.
+1. Producer emits 10,000 messages/s; consumer commits at most 3,000/s in a monitored lab.
+2. Record backlog growth over time and estimate drain duration.
+3. Observe oldest unprocessed event age vs. retention window.
+4. Raise credits in one run while keeping DB commit rate fixed.
+5. **PASS:** explains why adding credits cannot fix a processing-capacity deficit.
 
-### Lab P — Failover trong khi còn unconfirmed
+### Lab P — Failover With Unconfirmed Messages
 
-1. Publish synthetic event IDs từ outbox.
-2. Tạo network disconnect hoặc leader failover chỉ trên lab.
-3. Đối soát callback confirmed/negative/timeout và consumer committed IDs.
-4. Cho client retry outstanding với cùng event IDs; nếu dùng named producer, giữ đúng publishing ID/ownership contract.
-5. **PASS:** 0 lost business obligations và 0 duplicate side effects, dù có duplicate physical deliveries.
+1. Publish synthetic event IDs from an outbox.
+2. Trigger a network disconnect or leader failover in the lab only.
+3. Reconcile confirmed/negative/timeout callbacks against consumer committed IDs.
+4. Have the client retry outstanding items with the same event IDs; if using a named producer, uphold publishing ID/ownership rules.
+5. **PASS:** 0 lost business obligations and 0 duplicate side effects despite duplicate physical deliveries.
 
-### Lab Q — Spring AMQP Stream vs RabbitTemplate
+### Lab Q — Spring AMQP Stream vs. `RabbitTemplate`
 
-1. Tạo Spring app có `spring-rabbit-stream` tương thích.
-2. Dùng `RabbitStreamTemplate` và `StreamRabbitListenerContainerFactory` với `ConsumerFlowStrategy`.
-3. So sánh với `RabbitTemplate`/`SimpleRabbitListenerContainerFactory` trên AMQP 0-9-1.
-4. **PASS:** xác định đúng config nào áp dụng native Stream Protocol, config nào thuộc AMQP prefetch/batching.
+1. Build a Spring app with compatible `spring-rabbit-stream`.
+2. Configure `RabbitStreamTemplate` and `StreamRabbitListenerContainerFactory` with `ConsumerFlowStrategy`.
+3. Compare against `RabbitTemplate`/`SimpleRabbitListenerContainerFactory` over AMQP 0-9-1.
+4. **PASS:** accurately maps which configs govern native Stream Protocol vs. AMQP prefetch/batching.
 
-### Lab R — Bài toán tối ưu tổng thể
+### Lab R — End-to-End Optimization Exercise
 
-Cho hai workload: logging tốc độ cao 200.000 events/s và notifications 200 events/s cần p99 dưới ngưỡng lab. Với mỗi workload, chọn `batchSize`, delay, sub-entry, compression, inflight, consumer credits/strategy và retention. Viết lý do, failure modes, monitoring và bằng chứng benchmark.
+Given two workloads: 200,000 events/s logging, and 200 events/s notifications requiring p99 under a lab threshold. For each workload, choose `batchSize`, delay, sub-entry, compression, in-flight limits, consumer credits/strategy, and retention. Document rationale, failure modes, monitoring, and benchmark evidence.
 
-**PASS:** không dùng một cấu hình chung cho cả hai nếu SLO khác nhau; có phương án quay lại cấu hình cũ khi memory/latency/duplicates vượt ngưỡng.
+**PASS:** avoids reusing one config for both differing SLOs and provides a rollback plan when memory, latency, or duplicates breach thresholds.
 
-## 29. Câu hỏi tự kiểm tra
+## 29. Self-Check Questions
 
-1. RabbitMQ Stream Protocol khác AMQP 0-9-1 ở đơn vị flow control consumer nào?
-2. Vì sao một stream không xóa message khỏi log sau khi consumer xử lý?
-3. Sự khác nhau giữa publishing frame, sub-entry và broker chunk là gì?
-4. `batchSize=100` có bảo đảm một consumer credit trả đúng 100 messages không?
-5. `batchPublishingDelay` có trì hoãn consumer delivery theo kiểu scheduled message không?
-6. Vì sao batchSize quá lớn thường không tốt với stream ít events?
-7. `subEntrySize=1` có nghĩa publishing frame batching bị tắt không?
-8. Vì sao sub-entry batching có thể làm publisher dedup không còn bảo đảm hoàn toàn?
-9. Compression sub-entry diễn ra trên broker hay ở producer/consumer clients?
-10. Dùng Zstd cho payload đã là JPEG/gzip có luôn giảm disk/network nhiều không?
-11. Khi tăng compression ratio, những chỉ số CPU/heap nào cần đo thêm?
-12. Broker `stream.initial_credits` default tài liệu RabbitMQ 4.4 là bao nhiêu?
-13. `stream.credits_required_for_unblocking` khác số initial credits ở chỗ nào?
-14. Hai broker settings trên điều khiển consumer chunk credits không?
-15. Java Client `maxUnconfirmedMessages` khác server publisher credits thế nào?
-16. Nếu `Producer#send` bị block, có thể suy ngay broker đã bị lỗi không?
-17. `enqueueTimeout` và `confirmTimeout` xảy ra ở hai giai đoạn nào?
-18. Vì sao confirmation callback không nên gọi HTTP/DB blocking?
-19. Một consumer credit cho phép broker gửi một message hay một chunk?
-20. Nếu chunk có 800 messages và initialCredits=5, tối đa số messages đã dispatch có thể là hơn 5 không?
-21. Vì sao consumer mặc định credit-on-arrival có thể không phù hợp callback submit async tasks?
-22. `ConsumerFlowStrategy.creditWhenHalfMessagesProcessed()` hoạt động dựa trên tín hiệu nào?
-23. Điều gì xảy ra nếu ứng dụng không gọi `context.processed()` với count-based strategy?
-24. Điều gì nguy hiểm khi gọi `context.processed()` hai lần cho cùng một message?
-25. `context.processed()` có tự đồng nghĩa business DB transaction đã commit không?
-26. `context.storeOffset()` có xóa message khỏi log không?
-27. Consumer mặc định bắt đầu từ offset nào và tại sao lab đọc dữ liệu cũ có thể cần `first()`?
-28. Vì sao offset RabbitMQ Stream không nhất thiết liên tiếp với từng business message?
-29. Với async workers, có thể checkpoint 104 khi 102 chưa commit không?
-30. Khi restart consumer và replay messages đã commit, hệ thống cần cơ chế gì?
-31. `ProducerBuilder.name` và publishing ID tạo dedup trong phạm vi nào?
-32. Hai publisher instances cùng producer name có thể khiến một event mới bị lọc sai thế nào?
-33. `retryOnRecovery=true` có bảo đảm đúng một business side effect không?
-34. Với super stream, tại sao routing cùng aggregate key vào cùng partition quan trọng?
-35. Vì sao chỉ tăng consumer initialCredits không sửa được DB commit rate thấp hơn producer rate?
-36. Nếu ingress 20.000/s và consume 8.000/s, sau 5 phút backlog tăng khoảng bao nhiêu?
-37. Khi retention xóa offsets cũ hơn checkpoint, điều gì có thể xảy ra?
-38. `stream.frame_max` có tác động gì tới kích thước publish frames?
-39. Tại sao client có thể fail connect tới stream leader dù entry node port 5552 vẫn mở?
-40. Cấu hình `RabbitStreamTemplate` và `StreamListenerContainer` khác `RabbitTemplate`/`basic.qos` ở đâu?
-41. Khi broker memory alarm và flow-control, có nên nâng ngay server credits để producer nhanh hơn?
-42. Tại sao một benchmark cần cả low-rate latency và high-rate throughput?
-43. Cần những bằng chứng nào để khẳng định một thay đổi batching không gây mất business obligations?
-44. Khi producer nhận negative confirmation/timeout, lý do nào cần giữ event trong outbox?
-45. Tại sao tên event ID/tenant ID không nên làm Prometheus labels có cardinality cao?
-46. Mục tiêu của bounded executor ở consumer khác gì với `maxUnconfirmedMessages` phía producer?
-47. Compression codec phải được thử trên những client platforms nào trước rollout?
-48. Vì sao queue depth hoặc stream lag giảm không đủ chứng minh business correctness?
+1. In what consumer flow-control unit does the RabbitMQ Stream Protocol differ from AMQP 0-9-1?
+2. Why does a stream not delete messages from the log after a consumer finishes processing them?
+3. What is the difference between a publishing frame, a sub-entry, and a broker chunk?
+4. Does `batchSize=100` guarantee one consumer credit delivers exactly 100 messages?
+5. Does `batchPublishingDelay` delay consumer delivery like a scheduled message?
+6. Why is an overly large `batchSize` usually poor for low-rate streams?
+7. Does `subEntrySize=1` disable publishing-frame batching?
+8. Why can sub-entry batching prevent publisher deduplication from being fully guaranteed?
+9. Does sub-entry compression happen on the broker or on producer/consumer clients?
+10. Does enabling Zstd on already-JPEG/gzipped payloads always save significant disk or network?
+11. When raising compression ratios, which CPU/heap metrics should you measure alongside?
+12. What is the documented RabbitMQ 4.4 default for broker `stream.initial_credits`?
+13. How does `stream.credits_required_for_unblocking` differ from `stream.initial_credits`?
+14. Do those two broker settings control consumer chunk credits?
+15. How does Java Client `maxUnconfirmedMessages` differ from server publisher credits?
+16. If `Producer#send` blocks, can you immediately conclude the broker has failed?
+17. At which stages do `enqueueTimeout` and `confirmTimeout` occur?
+18. Why shouldn't a confirmation callback run blocking HTTP or DB calls?
+19. Does one consumer credit let the broker send one message or one chunk?
+20. If a chunk holds 800 messages and `initialCredits=5`, can dispatched messages exceed 5?
+21. Why can the default credit-on-arrival consumer strategy misbehave with callbacks that submit async tasks?
+22. Which signal drives `ConsumerFlowStrategy.creditWhenHalfMessagesProcessed()`?
+23. What happens if an app forgets to call `context.processed()` with a count-based strategy?
+24. Why is calling `context.processed()` twice for one message dangerous?
+25. Does `context.processed()` mean the business DB transaction committed?
+26. Does `context.storeOffset()` delete messages from the log?
+27. What offset does a consumer start at by default, and why might a lab reading older data need `first()`?
+28. Why are RabbitMQ Stream offsets not necessarily contiguous across business messages?
+29. With async workers, may you checkpoint 104 while 102 is still uncommitted?
+30. When a consumer restarts and replays already-committed messages, what mechanism does the system need?
+31. Within what scope do `ProducerBuilder.name` and publishing ID provide deduplication?
+32. How can two publisher instances sharing a producer name cause a valid new event to be wrongly filtered?
+33. Does `retryOnRecovery=true` guarantee a single business side effect?
+34. With super streams, why is routing the same aggregate key to the same partition important?
+35. Why won't raising consumer `initialCredits` fix a DB commit rate lower than the producer rate?
+36. If ingress is 20,000/s and consume is 8,000/s, roughly how much does backlog grow in 5 minutes?
+37. When retention deletes offsets older than a checkpoint, what can happen?
+38. How does `stream.frame_max` constrain publish frame sizes?
+39. Why can a client fail to connect to the stream leader even when entry node port 5552 is open?
+40. Where do `RabbitStreamTemplate` and `StreamListenerContainer` differ from `RabbitTemplate`/`basic.qos`?
+41. When the broker hits memory alarms and flow control, should you immediately raise server credits to speed up producers?
+42. Why does a benchmark need both low-rate latency and high-rate throughput measurements?
+43. What evidence is required to confirm a batching change does not drop business obligations?
+44. When a producer gets a negative confirmation or timeout, why must the event stay in the outbox?
+45. Why shouldn't event IDs or tenant IDs become high-cardinality Prometheus labels?
+46. How does a bounded executor on the consumer differ in purpose from `maxUnconfirmedMessages` on the producer?
+47. Which client platforms must be tested for a compression codec before rollout?
+48. Why isn't falling queue depth or stream lag sufficient proof of business correctness?
 
-## 30. Tài liệu tham khảo chính thức
+## 30. Official References
 
-- [RabbitMQ — Stream Plugin](https://www.rabbitmq.com/docs/stream): cổng kết nối, publisher flow control/`initial_credits`, consumer chunk credit semantics, heartbeat và frame max.
-- [RabbitMQ — Streams and Super Streams](https://www.rabbitmq.com/docs/streams): retention, offsets, stream queue semantics, super streams và quản lý topology.
-- [RabbitMQ Stream Java Client — Reference, stable](https://rabbitmq.github.io/rabbitmq-stream-java-client/stable/htmlsingle/): producer batching, sub-entry compression, deduplication, `maxUnconfirmedMessages`, consumer flow strategies và offset tracking.
+- [RabbitMQ — Stream Plugin](https://www.rabbitmq.com/docs/stream): connection ports, publisher flow control/`initial_credits`, consumer chunk credit semantics, heartbeat, and frame max.
+- [RabbitMQ — Streams and Super Streams](https://www.rabbitmq.com/docs/streams): retention, offsets, stream queue semantics, super streams, and topology management.
+- [RabbitMQ Stream Java Client — Reference, stable](https://rabbitmq.github.io/rabbitmq-stream-java-client/stable/htmlsingle/): producer batching, sub-entry compression, deduplication, `maxUnconfirmedMessages`, consumer flow strategies, and offset tracking.
 - [RabbitMQ Stream Java Client — ProducerBuilder API](https://rabbitmq.github.io/rabbitmq-stream-java-client/stable/api/com/rabbitmq/stream/ProducerBuilder.html): builder defaults, `batchSize`, `batchPublishingDelay`, `subEntrySize`, `compression`, `enqueueTimeout`, `retryOnRecovery`.
-- [RabbitMQ Stream Java Client — ConsumerFlowStrategy API](https://rabbitmq.github.io/rabbitmq-stream-java-client/stable/api/com/rabbitmq/stream/ConsumerFlowStrategy.html): các phương thức cấp credit dựa trên arrival/progress, `processed()` semantics.
-- [RabbitMQ — Stream Client Connections](https://www.rabbitmq.com/docs/stream-connections): stream leader/replica locality và cluster advertised host/port.
-- [RabbitMQ — Stream Core vs Plugin](https://www.rabbitmq.com/docs/stream-core-plugin-comparison): sự khác biệt giữa Stream Protocol, AMQP 0-9-1 và các khả năng sub-entry/compression.
-- [RabbitMQ — Effectively-Once Stream Processing](https://www.rabbitmq.com/docs/stream-effectively-once-processing): publishing IDs, sub-entry batching caveats và processing correctness.
-- [RabbitMQ — Flow Control](https://www.rabbitmq.com/docs/flow-control): broker publisher backpressure và các trạng thái flow; phân biệt với Stream Protocol consumer chunk credits.
-- [RabbitMQ — Monitoring](https://www.rabbitmq.com/docs/monitoring): queue/stream, node resource alarms, Management và Prometheus.
-- [RabbitMQ — Reliability](https://www.rabbitmq.com/docs/reliability): network failures, publisher confirms, replay và message duplicates.
-- [RabbitMQ — Stream PerfTest](https://github.com/rabbitmq/rabbitmq-stream-perf-test): công cụ đo throughput và latency của Stream Protocol.
-- [RabbitMQ — Delivery Optimization for Streams (26/09/2025)](https://www.rabbitmq.com/blog/2025/09/26/stream-delivery-optimization): cách broker tạo chunks và tối ưu đọc stream theo lưu lượng, đặc biệt từ RabbitMQ 4.2.
-- [Spring AMQP — Using the RabbitMQ Stream Plugin](https://docs.spring.io/spring-amqp/reference/stream.html): `spring-rabbit-stream`, `RabbitStreamTemplate`, `StreamListenerContainer`, `ProducerCustomizer` và `ConsumerCustomizer`.
-- [Spring AMQP — RabbitTemplate](https://docs.spring.io/spring-amqp/reference/amqp/template.html): dùng để so sánh với đường AMQP truyền thống, **không** phải native Stream Protocol client.
+- [RabbitMQ Stream Java Client — ConsumerFlowStrategy API](https://rabbitmq.github.io/rabbitmq-stream-java-client/stable/api/com/rabbitmq/stream/ConsumerFlowStrategy.html): arrival/progress-based credit methods and `processed()` semantics.
+- [RabbitMQ — Stream Client Connections](https://www.rabbitmq.com/docs/stream-connections): stream leader/replica locality and cluster advertised host/port.
+- [RabbitMQ — Stream Core vs Plugin](https://www.rabbitmq.com/docs/stream-core-plugin-comparison): differences between Stream Protocol, AMQP 0-9-1, and sub-entry/compression capabilities.
+- [RabbitMQ — Effectively-Once Stream Processing](https://www.rabbitmq.com/docs/stream-effectively-once-processing): publishing IDs, sub-entry batching caveats, and processing correctness.
+- [RabbitMQ — Flow Control](https://www.rabbitmq.com/docs/flow-control): broker publisher backpressure and flow states; contrast with Stream Protocol consumer chunk credits.
+- [RabbitMQ — Monitoring](https://www.rabbitmq.com/docs/monitoring): queues/streams, node resource alarms, Management, and Prometheus.
+- [RabbitMQ — Reliability](https://www.rabbitmq.com/docs/reliability): network failures, publisher confirms, replays, and message duplicates.
+- [RabbitMQ — Stream PerfTest](https://github.com/rabbitmq/rabbitmq-stream-perf-test): Stream Protocol throughput and latency benchmarking tool.
+- [RabbitMQ — Delivery Optimization for Streams (26/09/2025)](https://www.rabbitmq.com/blog/2025/09/26/stream-delivery-optimization): how the broker builds chunks and optimizes stream reads under load, notably since RabbitMQ 4.2.
+- [Spring AMQP — Using the RabbitMQ Stream Plugin](https://docs.spring.io/spring-amqp/reference/stream.html): `spring-rabbit-stream`, `RabbitStreamTemplate`, `StreamListenerContainer`, `ProducerCustomizer`, and `ConsumerCustomizer`.
+- [Spring AMQP — RabbitTemplate](https://docs.spring.io/spring-amqp/reference/amqp/template.html): for comparison against the traditional AMQP path, **not** the native Stream Protocol client.
 
-## 31. Ghi nhớ
+## 31. Key Takeaways
 
-**RabbitMQ Stream Protocol có nhiều lớp batching.** `ProducerBuilder.batchSize` và `batchPublishingDelay` gom messages vào publishing frames; `subEntrySize` gom nhiều messages trong một entry và cho phép **client-side compression**; broker lại ghi và gửi **chunks** do nó điều phối. Ba lớp này không có cùng kích thước hay cùng đơn vị. Đặc biệt **sub-entry batching có giới hạn đối với broker-side deduplication**, nên phải thử recovery/duplicates trước khi bật cho dữ liệu quan trọng.
+**RabbitMQ Stream Protocol has multiple batching layers.** `ProducerBuilder.batchSize` and `batchPublishingDelay` pack messages into publishing frames; `subEntrySize` packs messages inside an entry and enables **client-side compression**; meanwhile, the broker writes and dispatches **chunks** it manages itself. These three layers do not share the same size or unit. In particular, **sub-entry batching restricts broker-side deduplication**, so test recovery and duplicates before enabling it on critical data.
 
-**Có hai loại credit khác nhau:** `stream.initial_credits`/`stream.credits_required_for_unblocking` phía broker bảo vệ **publisher connections với unconfirmed messages**; `ProducerBuilder.maxUnconfirmedMessages` tiếp tục giới hạn **producer client**. Ở phía consumer, **một credit cho phép dispatch một chunk**, có thể chứa rất nhiều messages. `ConsumerFlowStrategy` quyết định khi nào xin thêm credit; chiến lược theo progress cần gọi **`context.processed()` đúng một lần sau khi hoàn thành công việc**, không nhầm với offset checkpoint hoặc AMQP `basic.ack`.
+**There are two distinct credit mechanisms:** broker `stream.initial_credits`/`stream.credits_required_for_unblocking` protect **publisher connections with unconfirmed messages**, while `ProducerBuilder.maxUnconfirmedMessages` bounds the **producer client**. On the consumer side, **one credit permits dispatching one chunk**, which can hold many messages. `ConsumerFlowStrategy` governs when more credits are requested; progress-based strategies require calling **`context.processed()` strictly once after work finishes**, never to be confused with offset checkpoints or AMQP `basic.ack`.
 
-**Tối ưu không chỉ là đẩy messages/s cao nhất.** Đánh giá cùng lúc p99 latency, confirmed/committed rate, broker disk/replication, JVM memory/GC, decompression CPU, offset lag, retention, unknown publish outcomes và business duplicates. Nếu producer nhanh hơn consumer lâu dài, backlog vẫn tăng; tăng batch hoặc credits không tự tăng năng lực DB commit. Dùng bounded queues, idempotency, contiguous offset checkpoints, backoff và có nguồn durable replay.
+**Optimization is not just pushing the highest messages/s.** Evaluate p99 latency, confirmed/committed rates, broker disk/replication, JVM memory/GC, decompression CPU, offset lag, retention, unknown publish outcomes, and business duplicates together. If producers persistently outpace consumers, backlog grows; raising batches or credits never raises DB commit capacity. Rely on bounded queues, idempotency, contiguous offset checkpoints, backoff, and a durable replay source.
 
-Khi kết hợp được **batching theo SLO → broker/client backpressure → consumer chunk credit theo năng lực xử lý → offset tracking và business commit đúng ranh giới**, Stream Protocol có thể phục vụ workload log/event throughput cao mà không biến bộ nhớ, replication hay downstream thành điểm nghẽn không kiểm soát. Chỉ coi tuning thành công khi **đo đầy đủ cả tốc độ, chi phí tài nguyên, độ trễ và kết quả nghiệp vụ sau sự cố**, không phải khi một biểu đồ throughput đơn lẻ tăng.
+When you align **SLO-driven batching → broker/client backpressure → consumer chunk credits matched to processing capacity → offset tracking and business commits at the right boundaries**, the Stream Protocol handles high-throughput log/event workloads without turning memory, replication, or downstreams into uncontrolled bottlenecks. Consider tuning successful only when **throughput, resource cost, latency, and post-failure business outcomes are all measured**, not when a single throughput chart spikes.

@@ -1,69 +1,69 @@
-# Chọn kích thước lô theo bộ nhớ và giới hạn driver
+# Choosing Batch Size Based on Memory and Driver Limits
 
-Kích thước batch quyết định bao nhiêu thao tác ghi được tích lũy trước khi flush. Lô lớn có thể giảm overhead thực thi lặp lại, nhưng cũng giữ nhiều tham số, statement và dữ liệu driver hơn. Một con số phù hợp cho các dòng nhỏ chưa chắc phù hợp khi có chuỗi dài hoặc dữ liệu nhị phân.
+Batch size determines how many write operations accumulate before flushing. Larger batches can reduce repeated execution overhead, yet they also retain more parameters, statements, and driver buffers. A number suitable for small rows may not work well with long strings or binary payloads.
 
-Cách chọn đáng tin cậy là xác định các giới hạn thực tế, đo trên dữ liệu đại diện và giữ riêng kích thước flush với kích thước transaction. Không có một batch size tối ưu chung cho mọi MyBatis application, driver và cơ sở dữ liệu.
+The reliable approach is to identify practical limits, measure on representative data, and keep flush size separate from transaction size. There is no single universally optimal batch size across all MyBatis applications, drivers, and databases.
 
-## 1. “Kích thước lô” có thể đang nói tới bốn thứ khác nhau
+## 1. "Batch Size" Can Refer to Four Different Things
 
-| Khái niệm | Ví dụ | Điều nó quyết định |
+| Concept | Example | What it governs |
 | --- | --- | --- |
-| Số lệnh trước flush | 500 mapper update call | Phần đang chờ tại executor/JDBC |
-| Số lệnh trong một transaction | 10000 update rồi commit | Phạm vi rollback, thời gian transaction |
-| Số dòng trong một SQL nhiều dòng | Một insert chứa 500 bộ giá trị | Độ dài SQL, số tham số của statement đó |
-| Fetch size khi đọc | Gợi ý lấy dữ liệu theo đợt | Cách driver đọc kết quả, không phải batch ghi |
+| Commands before flush | 500 mapper update calls | Pending work at executor/JDBC |
+| Commands in one transaction | 10,000 updates then commit | Rollback scope and transaction duration |
+| Rows in one multi-row SQL | One insert with 500 value tuples | SQL length and parameter count of that statement |
+| Read fetch size | Hint for retrieving rows in chunks | How the driver reads results, not write batching |
 
-Có thể flush mỗi 500 lệnh nhưng chỉ commit sau 10000 lệnh. Điều đó không tạo 20 transaction; nó vẫn có một transaction nếu không có commit ở giữa.
+You can flush every 500 commands while committing only after 10,000 commands. That does not create 20 transactions; it remains one transaction if there are no intermediate commits.
 
-Trước khi đặt một thuộc tính tên `batchSize`, hãy xác định nó giới hạn gì. Nếu không, một thay đổi tưởng chỉ giảm bộ nhớ có thể vô tình thay đổi yêu cầu “tất cả hoặc không gì” của nghiệp vụ.
+Before defining a property named `batchSize`, specify what it limits. Otherwise, a change meant only to cut memory might unintentionally alter the business's "all-or-nothing" requirement.
 
-## 2. Bộ nhớ batch không chỉ là số đối tượng đầu vào
+## 2. Batch Memory Is Not Just the Input Object Count
 
-Trong `ExecutorType.BATCH`, MyBatis giữ thông tin về các nhóm statement và đối tượng tham số cần cho quá trình thực thi/kết quả. Driver có thể giữ thêm giá trị đã bind hoặc bộ đệm biểu diễn dữ liệu.
+In `ExecutorType.BATCH`, MyBatis retains metadata on statement groups and parameter objects needed for execution/results. The driver may hold additional bound values or buffers representing payloads.
 
-Một mô hình ước lượng:
-
-```text
-Bộ nhớ phần chờ
-    ≈ Số lệnh × chi phí tham số giữ lại mỗi lệnh
-      + Số lệnh × chi phí bộ đệm driver mỗi lệnh
-      + Số nhóm SQL × chi phí statement
-      + overhead cấu trúc quản lý
-```
-
-Đây là mô hình để định hướng đo, không phải công thức chính xác của mọi JVM/driver. Các tham chiếu có thể trỏ tới dữ liệu vốn đã được caller giữ, nên cần tránh cộng lặp toàn bộ cùng một object graph khi tính bộ nhớ tăng thêm.
-
-Những nguồn chi phí thường bị bỏ sót:
-
-- Đối tượng tham số trỏ tới một graph lớn hơn các trường thực sự được ghi.
-- Chuỗi dài, mảng byte hoặc dữ liệu được mã hóa thêm bởi driver.
-- Nhiều hình dạng SQL động tạo nhiều statement/group.
-- Nguồn đầu vào đã giữ sẵn toàn bộ dữ liệu trong list.
-- Hàng đợi tác vụ và nhiều worker cùng tích lũy batch.
-
-Flush có thể giải phóng phần tích lũy của executor, nhưng không giải phóng một danh sách lớn mà mã gọi vẫn giữ tham chiếu.
-
-## 3. Số dòng giống nhau chưa chắc có dung lượng giống nhau
-
-Một lô 500 dòng chỉ chứa mã và số lượng khác xa lô 500 dòng có mô tả dài hoặc tệp đính kèm.
-
-Ví dụ ước lượng thuần minh họa:
+An estimation model:
 
 ```text
-Chi phí tăng thêm trung bình khoảng 2 KiB/lệnh
-500 lệnh -> khoảng 1000 KiB, trước các overhead khác
-8 worker tương tự -> khoảng 8000 KiB phần đó
+Pending memory
+    ≈ Command count × retained parameter cost per command
+      + Command count × driver buffer cost per command
+      + SQL group count × statement cost
+      + management structure overhead
 ```
 
-Nếu một số dòng lớn gấp nhiều lần trung bình, giá trị trung bình không còn bảo vệ tốt đỉnh bộ nhớ. Nên xem cả phân bố kích thước và các dòng lớn nhất có thể xuất hiện.
+This model guides measurement, not an exact formula for every JVM/driver. References can point to data already held by the caller, so avoid double-counting the same object graph when estimating incremental memory.
 
-Độ dài `String.length()` không đồng nghĩa số byte truyền tới cơ sở dữ liệu hoặc dung lượng heap chính xác. Kiểu chuỗi, encoding, driver và JVM đều ảnh hưởng. Dữ liệu nhị phân, LOB hoặc trường lớn có thể cần một chính sách riêng.
+Frequently overlooked cost sources:
 
-Do đó, một giới hạn kép thường dễ kiểm soát hơn: tối đa số lệnh và tối đa dung lượng ước tính của phần đang chờ. Ước tính vẫn cần được hiệu chỉnh bằng đo thực tế.
+- Parameter objects referencing a graph larger than the fields actually written.
+- Long strings, byte arrays, or driver-encoded representations.
+- Many dynamic SQL shapes creating multiple statements/groups.
+- An input source already holding the entire dataset in a list.
+- Task queues and multiple workers accumulating batches simultaneously.
 
-## 4. Giới hạn tham số của một statement khác giới hạn JDBC batch
+Flushing releases executor accumulation, but it does not free a large list to which calling code still holds a reference.
 
-Giả sử một update có bốn placeholder:
+## 3. Equal Row Counts Do Not Guarantee Equal Memory Footprint
+
+A batch of 500 rows containing only codes and quantities differs greatly from 500 rows with long descriptions or attachments.
+
+Purely illustrative estimation example:
+
+```text
+Average incremental overhead ~ 2 KiB/command
+500 commands -> ~ 1,000 KiB, before other overheads
+8 similar workers -> ~ 8,000 KiB for that portion
+```
+
+If some rows are many times larger than average, the mean no longer protects peak memory well. Examine size distributions and the largest expected rows.
+
+`String.length()` does not equal bytes transmitted to the database or exact heap size. String representation, encoding, driver, and JVM all affect it. Binary data, LOBs, or wide fields may need a dedicated policy.
+
+Therefore, a dual limit is often easier to control: maximum command count and maximum estimated pending byte size. Estimates still need calibration through real measurement.
+
+## 4. Single-Statement Parameter Limits Differ from JDBC Batch Limits
+
+Suppose an update has four placeholders:
 
 ```sql
 UPDATE product
@@ -71,62 +71,62 @@ SET display_name = ?, unit_price = ?, status = ?
 WHERE id = ?
 ```
 
-Thêm 1000 bộ tham số vào JDBC batch không mặc nhiên biến SQL template thành một statement có 4000 placeholder. Template vẫn có bốn vị trí và nhiều bộ giá trị.
+Adding 1,000 parameter sets to a JDBC batch does not automatically turn the SQL template into a statement with 4,000 placeholders. The template stays four positions with many parameter sets.
 
-Ngược lại, nếu ứng dụng tạo một multi-row insert với 1000 dòng, mỗi dòng bốn giá trị, câu SQL đó có thể có 4000 placeholder.
+Conversely, building a multi-row insert of 1,000 rows with four values each can yield a SQL statement with 4,000 placeholders.
 
-| Hình thức | Giới hạn cần đánh giá |
+| Form | Limits to evaluate |
 | --- | --- |
-| JDBC batch với prepared statement | Số bộ tham số, bộ đệm driver, cách execute/rewrite batch |
-| Một SQL multi-row | Tổng placeholder, độ dài SQL và dung lượng statement/request |
-| Driver rewrite batch | Giới hạn có thể thay đổi theo cách driver gộp thực thi |
+| JDBC batch with prepared statement | Parameter set count, driver buffers, how batches execute/rewrite |
+| Single multi-row SQL | Total placeholders, SQL length, and statement/request payload size |
+| Driver batch rewrite | Limits can shift based on how the driver combines execution |
 
-Vì driver có thể rewrite hoặc chia batch, cần kiểm tra đúng cơ chế đang bật. Không áp dụng công thức “giới hạn tham số chia số cột” cho mọi JDBC batch nếu driver không tạo một SQL nhiều dòng theo cách đó.
+Because a driver may rewrite or split batches, verify which mechanism is actually enabled. Do not apply "parameter limit divided by column count" to every JDBC batch if the driver does not build a multi-row SQL statement that way.
 
-Cũng không chỉ dựa vào số placeholder. Một lô ít tham số nhưng mỗi giá trị lớn vẫn có thể chạm giới hạn gói tin, bộ đệm hoặc thời gian thực thi.
+Do not rely on placeholder counts alone either. A batch with few placeholders but huge per-value payloads can still hit packet, buffer, or execution-time limits.
 
-## 5. Những giới hạn phải xác nhận trong môi trường thật
+## 5. Limits to Confirm in the Real Environment
 
-| Nhóm | Nội dung cần kiểm tra |
+| Area | What to verify |
 | --- | --- |
-| JDBC driver | Hỗ trợ batch, cách buffer, rewrite và update counts |
-| Database | Giới hạn statement/parameter/request, kích thước dữ liệu và thời gian xử lý |
-| Generated keys | Khả năng trả khóa, thứ tự/ánh xạ khóa và giới hạn với batch |
-| JVM | Heap khả dụng, tốc độ cấp phát, GC và dữ liệu caller còn giữ |
-| Transaction | Thời gian giữ khóa, transaction log/undo và chi phí rollback |
-| Connection pool | Số worker giữ connection và thời gian chờ |
+| JDBC driver | Batch support, buffering, rewrites, and update counts |
+| Database | Statement/parameter/request limits, payload sizes, and processing time |
+| Generated keys | Key return support, key ordering/mapping, and batch limits |
+| JVM | Available heap, allocation rate, GC, and caller-retained data |
+| Transaction | Lock hold time, transaction log/undo, and rollback cost |
+| Connection pool | Number of workers holding connections and wait times |
 
-Các con số giới hạn phụ thuộc hệ quản trị, phiên bản và cấu hình. Dùng thông tin tương ứng với dependency/driver thực sự của dự án, rồi xác nhận bằng kiểm thử có dữ liệu gần với triển khai.
+Specific numeric limits depend on the DBMS, version, and configuration. Consult documentation for your project's actual dependencies/driver, then verify with tests using production-like data.
 
-Một database nhẹ trong test có thể hữu ích cho kiểm tra logic nhưng không chứng minh batch size đó phù hợp với driver production.
+A lightweight in-memory test database helps verify logic, but it does not prove that a batch size suits the production driver.
 
-## 6. Bắt đầu đo bằng nhiều kích thước ứng viên
+## 6. Start Measuring with Multiple Candidate Sizes
 
-Có thể chọn một số mức thử như 100, 250, 500, 1000 để khảo sát; đây là các điểm đo minh họa, không phải khuyến nghị rằng mức lớn nhất hoặc mức 500 luôn tốt nhất.
+You can test several candidate levels such as 100, 250, 500, and 1,000 to survey behavior; these are illustrative probe points, not a recommendation that the largest or 500 is always best.
 
-Giữ cố định những yếu tố sau khi so sánh:
+Hold these factors constant when comparing:
 
-1. Cùng lượng dữ liệu và phân bố kích thước.
-2. Cùng SQL, chỉ mục và ràng buộc.
-3. Cùng chính sách commit/rollback.
-4. Cùng số worker và connection pool.
-5. Cùng driver/configuration quan trọng.
-6. Cách đo có giai đoạn warm-up phù hợp và số lần lặp đủ để thấy dao động.
+1. Identical data volume and size distribution.
+2. Identical SQL, indexes, and constraints.
+3. Identical commit/rollback policy.
+4. Identical worker count and connection pool.
+5. Identical key driver/configuration settings.
+6. A measurement setup with proper warm-up and enough repetitions to observe variance.
 
-Một bảng kết quả để điền từ phép đo:
+A results table to populate from measurements:
 
-| Lệnh/flush | Dung lượng lô | Thời gian tổng | Độ trễ flush | Đỉnh heap/GC | Lỗi/chờ khóa |
+| Commands/flush | Batch payload size | Total duration | Flush latency | Peak heap/GC | Errors/lock waits |
 | --- | --- | --- | --- | --- | --- |
-| 100 | Theo dữ liệu thật | Đo | Đo | Đo | Đo |
-| 250 | Theo dữ liệu thật | Đo | Đo | Đo | Đo |
-| 500 | Theo dữ liệu thật | Đo | Đo | Đo | Đo |
-| 1000 | Theo dữ liệu thật | Đo | Đo | Đo | Đo |
+| 100 | Per real data | Measure | Measure | Measure | Measure |
+| 250 | Per real data | Measure | Measure | Measure | Measure |
+| 500 | Per real data | Measure | Measure | Measure | Measure |
+| 1000 | Per real data | Measure | Measure | Measure | Measure |
 
-Nếu tăng kích thước chỉ cải thiện rất ít nhưng làm độ trễ, bộ nhớ hoặc rollback cost tăng rõ, không cần tiếp tục đẩy batch lớn hơn. Chọn một vùng vận hành có khoảng dự phòng dựa trên số đo, không chỉ một điểm có throughput cao nhất trong thử nghiệm ngắn.
+If increasing size yields minimal gains while noticeably raising latency, memory, or rollback cost, stop pushing the batch larger. Choose an operating region with safety headroom based on measurements, not merely the single point with peak throughput in a short run.
 
-## 7. Mẫu giới hạn cả số lệnh và dung lượng ước tính
+## 7. Pattern Bounding Both Command Count and Estimated Size
 
-Ví dụ dùng Java 17. Đối tượng đầu vào:
+Example using Java 17. Input object:
 
 ```java
 package example.model;
@@ -157,7 +157,7 @@ public interface ProductBatchMapper {
 }
 ```
 
-Dịch vụ nhận hàm ước lượng từ ứng dụng, thay vì khẳng định có một phép tính byte chính xác cho mọi driver:
+The service accepts an estimator function from the application rather than claiming a universal exact byte formula for every driver:
 
 ```java
 package example.service;
@@ -250,107 +250,107 @@ public final class BatchDescriptionWriter {
 }
 ```
 
-Ví dụ giả định transaction JDBC và bảng hỗ trợ giao dịch. Hàm ước lượng phải được hiệu chỉnh theo dữ liệu và phép đo; giới hạn byte ở đây không phải một bộ đo heap thật hoặc một bảo đảm không vượt giới hạn driver.
+This example assumes a JDBC transaction and a table supporting transactions. The estimator must be calibrated with real data and measurements; the byte limit here is neither a true heap meter nor a guarantee against exceeding driver limits.
 
-Chính sách minh họa từ chối một phần tử vượt riêng giới hạn. Ứng dụng khác có thể xử lý nó bằng một tuyến riêng phù hợp. Không âm thầm coi nó vừa lô chỉ vì giới hạn số dòng chưa chạm.
+The illustrative policy rejects any single item exceeding the limit on its own. Another application might route it through a dedicated path. Never silently pretend an oversized item fits a chunk just because the row count limit has not been reached.
 
-`checkExecution` kiểm tra trạng thái thực thi, chấp nhận `SUCCESS_NO_INFO` và không yêu cầu mỗi update phải tác động đúng một dòng. Nếu nghiệp vụ cần yêu cầu đó, bổ sung chính sách xác minh số dòng, bao gồm cách xử lý khi driver không cung cấp số chính xác.
+`checkExecution` checks execution status, accepts `SUCCESS_NO_INFO`, and does not require each update to affect exactly one row. If business rules require that, add a row-count verification policy including how to handle cases where the driver does not supply exact counts.
 
-## 8. Vì sao dùng Iterable chưa đủ bảo đảm bộ nhớ thấp?
+## 8. Why Using Iterable Alone Does Not Guarantee Low Memory
 
-`Iterable` trong ví dụ cho phép nguồn được đọc dần, nhưng caller vẫn có thể truyền một list đã chứa toàn bộ dữ liệu. Trong trường hợp đó, flush không giải phóng list của caller.
+`Iterable` in the example permits streaming from a source, yet callers can still pass a list holding all data in memory. In that case, flushing does not free the caller's list.
 
-Cần xem cả pipeline:
-
-```text
-Nguồn dữ liệu
-    -> Parse/biến đổi
-    -> Hàng đợi hoặc danh sách trung gian
-    -> Đối tượng tham số batch
-    -> Bộ đệm driver
-```
-
-Một hàng đợi không giới hạn giữa producer và writer có thể chiếm nhiều bộ nhớ hơn bản thân batch. Nếu dùng nguồn có tài nguyên như file hoặc cursor, phạm vi đóng của nguồn cũng phải rõ.
-
-Đọc cursor và ghi batch trên cùng connection còn phụ thuộc giới hạn streaming của driver và thứ tự flush/query. Không thay nguồn thành cursor chỉ để giảm list mà bỏ qua vòng đời tài nguyên và khả năng chạy lệnh xen kẽ.
-
-## 9. Số worker làm thay đổi ngân sách tổng
-
-Một batch vừa trong bộ nhớ khi chạy một worker chưa chắc phù hợp khi chạy nhiều worker.
+Examine the whole pipeline:
 
 ```text
-Ngân sách phần chờ toàn ứng dụng
-    ≈ Tổng phần chờ của mọi worker
-      + dữ liệu nguồn / hàng đợi / kết quả còn giữ
+Data source
+    -> Parse/transform
+    -> Intermediate queue or list
+    -> Batch parameter objects
+    -> Driver buffer
 ```
 
-Ngoài heap, nhiều worker còn tranh connection, khóa và tài nguyên database. Tăng đồng thời cả batch size lẫn số worker làm khó xác định nguyên nhân khi hệ thống bắt đầu chậm hoặc lỗi.
+An unbounded queue between producer and writer can consume more memory than the batch itself. When using resource-backed sources like files or cursors, closing scopes for the source must also be clear.
 
-Nên thay từng chiều trong phép đo và quan sát throughput cùng độ trễ, thời gian chờ pool, GC và chờ khóa. Một mức đồng thời cao hơn không mặc nhiên tăng thông lượng khi database đã bão hòa.
+Reading a cursor while writing batches on the same connection also depends on driver streaming limits and flush/query ordering. Do not swap a source to a cursor just to eliminate a list while overlooking resource lifecycles and interleaved execution constraints.
 
-Mỗi worker phải sở hữu raw session riêng; không cho nhiều luồng cùng thêm lệnh vào một session BATCH.
+## 9. Worker Count Changes the Total Budget
 
-## 10. Nhóm SQL động cũng chiếm tài nguyên
+A batch that fits comfortably in memory with one worker may not fit with many workers.
 
-Cùng 500 mapper call nhưng một workload có một SQL template và workload khác có nhiều nhánh update khác nhau có thể giữ số nhóm statement rất khác.
+```text
+Application-wide pending budget
+    ≈ Sum of pending work across all workers
+      + retained source data / queues / results
+```
 
-BatchExecutor thường tiếp tục nhóm hiện tại khi mapped statement và SQL khớp theo thứ tự liền kề. Các thay đổi cấu trúc hoặc query xen kẽ có thể làm batch bị chia/flush sớm.
+Beyond heap, multiple workers contend for connections, locks, and database resources. Increasing both batch size and worker count simultaneously makes it hard to pinpoint the cause when the system slows down or fails.
 
-Khi đo, cần ghi nhận kích thước nhóm thực thi thực tế, không chỉ bộ đếm số input. Một thuộc tính `batchSize = 500` không bảo đảm driver nhận các nhóm 500 lệnh nếu giữa vòng lặp có SELECT thực thi sau từng update.
+Vary one dimension at a time during benchmarks while observing throughput alongside latency, pool wait time, GC, and lock waits. Higher concurrency does not automatically increase throughput once the database is saturated.
 
-Có thể gom dữ liệu cùng hình dạng nếu đúng nghiệp vụ, nhưng không đổi thứ tự lệnh mà chưa xét ràng buộc và tác động đồng thời.
+Each worker must own its own raw session; never allow multiple threads to append commands to the same BATCH session.
 
-## 11. Flush nhỏ hơn không tự giảm toàn bộ chi phí transaction
+## 10. Dynamic SQL Groups Also Consume Resources
 
-Giả sử xử lý 100000 lệnh, flush mỗi 200 nhưng chỉ commit cuối. Phần đang chờ ở executor được giới hạn, nhưng transaction vẫn có thể rất lớn.
+For the same 500 mapper calls, a workload with one SQL template and another with many dynamic update branches can hold very different numbers of statement groups.
 
-Cơ sở dữ liệu có thể còn giữ:
+`BatchExecutor` normally continues the current group when mapped statement and SQL match contiguously. Structural changes or interleaved queries can split/flush batches early.
 
-- Khóa hoặc các thông tin kiểm soát đồng thời.
-- Undo/transaction log và các phiên bản cần thiết.
-- Connection đang tham gia giao dịch.
-- Chi phí hủy toàn bộ phần chưa commit nếu lỗi cuối tác vụ.
+When measuring, record actual executed group sizes, not just input counters. A setting `batchSize = 500` does not guarantee the driver receives 500-command groups if a SELECT executes after every update in the loop.
 
-Nếu muốn commit mỗi lô, phải xác nhận nghiệp vụ cho phép một phần đã hoàn tất. Nếu cần công bố toàn bộ dữ liệu một lần, có thể cân nhắc thiết kế staging và một bước kích hoạt phù hợp thay vì tự đổi hợp đồng sang commit từng phần.
+You can group identically shaped items if business rules permit, but do not reorder commands without evaluating constraints and concurrency effects.
 
-Batch size, transaction size và chiến lược công bố dữ liệu cần được chọn cùng nhau nhưng không đồng nhất.
+## 11. Smaller Flushes Do Not Automatically Eliminate All Transaction Costs
 
-## 12. Điều chỉnh khi chạm giới hạn hoặc có lỗi
+Suppose you process 100,000 commands, flushing every 200 while committing only at the end. Pending state in the executor is bounded, yet the transaction can remain huge.
 
-Phân loại lỗi trước khi giảm batch:
+The database may still retain:
 
-| Lỗi/biểu hiện | Hướng đánh giá |
+- Locks or concurrency-control metadata.
+- Undo/transaction logs and needed row versions.
+- A connection bound to the open transaction.
+- Cost to roll back all uncommitted work if a late failure occurs.
+
+If you want to commit per chunk, confirm that business rules allow partial completion. If all data must be published together at once, consider a staging design with an appropriate activation step rather than silently changing the contract to partial commits.
+
+Batch size, transaction size, and data publication strategy should be chosen together without conflating them.
+
+## 12. Adjusting When Hitting Limits or Errors
+
+Classify the error before shrinking the batch:
+
+| Error/symptom | Evaluation direction |
 | --- | --- |
-| Bộ nhớ hoặc buffer tăng theo kích thước | Giảm phần chờ, xem nguồn/hàng đợi và phần tử lớn |
-| Request/statement vượt giới hạn | Xem cách driver rewrite và kích thước SQL/payload thật |
-| Timeout khi flush lớn | Đo SQL, tải server, khóa và thời gian thực thi |
-| Vi phạm constraint ở một bản ghi | Sửa dữ liệu/quy tắc; chỉ giảm lô không làm bản ghi hợp lệ |
-| Deadlock | Xem thứ tự cập nhật, độ dài transaction và chính sách retry |
-| Kết quả commit chưa rõ | Đối chiếu/idempotency; không chỉ chia nhỏ rồi chạy lại mù |
+| Memory or buffer grows with size | Shrink pending queue; inspect source/queues and large items |
+| Request/statement exceeds limit | Inspect driver rewrite behavior and real SQL/payload size |
+| Timeout on large flush | Measure SQL, server load, locks, and execution duration |
+| Constraint violation on a record | Fix data/rules; shrinking the chunk does not make an invalid record valid |
+| Deadlock | Review update ordering, transaction length, and retry policy |
+| Indeterminate commit outcome | Reconcile/idempotency; do not merely split smaller and blindly rerun |
 
-Một cơ chế tự giảm batch sau lỗi cần biết lỗi có thể thử lại hay không và trạng thái transaction hiện tại. Không chạy lại phần dữ liệu trên transaction đã lỗi hoặc giả định chưa có lệnh nào chạy.
+An automatic batch-shrinking mechanism after errors needs to know whether the error is retryable and the current transaction state. Do not rerun data on a failed transaction or assume no commands executed.
 
-Với auto-commit false và tài nguyên transactional, rollback toàn bộ lần thử chưa commit giúp có ranh giới rõ hơn cho retry. Nếu đã commit từng phần, cần checkpoint và định danh xử lý để không lặp tác động ở phần trước.
+With auto-commit false and transactional resources, rolling back the entire uncommitted attempt gives a clean boundary for retries. If partial commits already happened, checkpoints and processing identifiers are required to avoid reapplying earlier chunks.
 
-## 13. Kiểm thử các ranh giới kích thước
+## 13. Testing Size Boundaries
 
-Một bộ kiểm thử nên có:
+A test suite should include:
 
-1. Nguồn rỗng, đúng một phần tử và đúng bằng giới hạn số lệnh.
-2. Có một phần dư sau lô cuối đầy.
-3. Chạm giới hạn dung lượng trước giới hạn số lệnh.
-4. Một phần tử riêng lẻ vượt giới hạn ước tính.
-5. Dữ liệu có kích thước lệch lớn so với trung bình.
-6. Lỗi ở lô sau khi một vài lô đã flush nhưng chưa commit.
-7. Driver trả update counts không chính xác từng dòng.
-8. Nhiều worker theo mức đồng thời dự kiến.
+1. Empty source, single item, and exact command-count limit.
+2. Remainder after the last full chunk.
+3. Hitting the byte-size limit before the command-count limit.
+4. A single item exceeding the estimated limit.
+5. Data with heavily skewed item sizes relative to the mean.
+6. Error in a later chunk after several chunks flushed without committing.
+7. Driver returning non-exact per-row update counts.
+8. Multiple workers at expected concurrency levels.
 
-Ngoài tính đúng của số lần flush, xác nhận dữ liệu cuối cùng và rollback. Nếu hệ thống dùng generated keys, kiểm tra cả việc trả/ánh xạ khóa ở các kích thước thực tế.
+Beyond verifying flush counts, confirm final database state and rollback. If the system uses generated keys, test key retrieval/mapping at realistic batch sizes as well.
 
-Đo đỉnh bộ nhớ và GC trên khối lượng đại diện, không chỉ kiểm tra có tránh được `OutOfMemoryError` trong một lần chạy. Cần có khoảng dự phòng cho dao động dữ liệu và công việc khác của ứng dụng.
+Measure peak heap and GC on representative volumes rather than merely checking whether `OutOfMemoryError` was avoided in one run. Leave headroom for data fluctuations and other application workloads.
 
-## 14. Quy trình chọn giá trị vận hành
+## 14. Process for Choosing Operational Values
 
-Xác định trước ranh giới transaction và chính sách với phần tử quá lớn. Sau đó đo nhiều kích thước trong các giới hạn driver, dùng dữ liệu và mức đồng thời đại diện. Chọn một vùng có throughput phù hợp, độ trễ/GC ổn định và khoảng dự phòng, rồi tiếp tục quan sát khi workload thay đổi.
+Define transaction boundaries and oversized-item policies first. Then benchmark multiple sizes within driver limits using representative data and concurrency. Choose an operating region with suitable throughput, stable latency/GC, and safety headroom, and keep monitoring as workloads evolve.
 
-Một batch size tốt là giới hạn được hỗ trợ bởi bằng chứng của hệ thống đang chạy. Giới hạn số lệnh giữ phần chờ dễ kiểm soát; giới hạn dung lượng xử lý dữ liệu không đồng đều; ranh giới transaction giữ đúng hợp đồng nghiệp vụ. Cả ba cần được thiết kế cùng nhau để batch vừa hiệu quả vừa có thể phục hồi khi lỗi.
+A good batch size is a limit backed by evidence from the running system. Command-count limits keep queues manageable; payload-size limits handle uneven data; transaction boundaries preserve business contracts. All three must be designed together so batching is both efficient and recoverable on failure.

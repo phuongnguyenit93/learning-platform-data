@@ -1,90 +1,90 @@
-# Đọc từ nguồn sau ghi và yêu cầu thấy dữ liệu vừa cập nhật
+# Reading from the Source After Writes and Requiring Freshly Updated Data
 
-Một người dùng đổi tên hồ sơ, nhận thông báo **“Lưu thành công”**, nhưng ngay khi tải lại trang lại thấy tên cũ. Lỗi này có thể xuất hiện ngay cả khi câu UPDATE chạy đúng, giao dịch đã COMMIT và cơ sở dữ liệu chính không mất dữ liệu. Nguyên nhân thường nằm ở **đường đọc**: request tiếp theo được chuyển tới read replica chưa bắt kịp hoặc cache vẫn giữ phiên bản trước khi ghi.
+A user updates their profile name, receives a **“Saved successfully”** notification, yet upon refreshing the page immediately sees the old name. This bug can happen even when the `UPDATE` ran properly, the transaction executed `COMMIT`, and the primary database lost no data. The cause usually lies in the **read path**: the subsequent request was routed to a lagging read replica or a cache still holding the pre-write version.
 
-Trong hệ thống có nhiều bản sao và nhiều tầng lưu trữ, một yêu cầu nghiệp vụ thường cần bảo đảm **read-your-writes**: sau khi ghi được xác nhận, cùng người dùng hoặc phiên làm việc có thể đọc được ít nhất trạng thái chứa thay đổi của mình, trừ khi một thay đổi mới hơn đã thay thế nó. Bài thuộc chương **Nhất quán và cache** của module **DATA_PERSISTENCE_FUNDAMENTALS**, nơi người học thiết kế persistence cho Java từ lược đồ, truy vấn và chỉ mục đến giao dịch, cô lập, xử lý lỗi kết nối, sao lưu và tối ưu hiệu năng. Ví dụ dùng **PostgreSQL, JDBC, Spring và mô hình cache-aside**; chi tiết về LSN, replication và routing phụ thuộc hệ quản trị, driver, hạ tầng triển khai thực tế.
+In systems with multiple replicas and storage layers, a business requirement often needs a **read-your-writes** guarantee: after a write is confirmed, the same user or session can read at least the state reflecting their own change, unless a newer change has superseded it. This lesson belongs to the **Consistency and Caching** chapter of **DATA_PERSISTENCE_FUNDAMENTALS**, where learners design Java persistence from schemas, queries, and indexes through transactions, isolation, connection-failure handling, backups, and performance tuning. Examples use **PostgreSQL, JDBC, Spring, and the cache-aside pattern**; exact details of LSNs, replication, and routing depend on the DBMS, drivers, and actual deployment infrastructure.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Diễn giải chính xác **read-your-writes**, phân biệt với eventual consistency, monotonic reads và linearizability.
-- Xác định vì sao một COMMIT thành công trên primary chưa bảo đảm request đọc qua replica hoặc cache thấy ngay thay đổi.
-- Thiết kế đường đọc sau ghi bằng **đọc từ primary**, **primary affinity**, **consistency token/replication watermark** hoặc **chờ replica bắt kịp có giới hạn**.
-- Phân biệt trạng thái **trong transaction**, **sau COMMIT**, **trong persistence context** và **trên các bản sao dữ liệu**.
-- Phối hợp cache invalidation, TTL và version để tránh dữ liệu cũ được nạp lại sau khi đã xóa cache.
-- Viết code Java/JDBC và tổ chức transaction/routing trong Spring theo một hợp đồng nhất quán rõ ràng.
-- Kiểm thử tình huống replica chậm, cache cũ, hai request đồng thời, commit không rõ kết quả và failover.
+- Accurately explain **read-your-writes**, distinguishing it from eventual consistency, monotonic reads, and linearizability.
+- Explain why a successful `COMMIT` on primary does not guarantee read requests via replicas or caches immediately see the change.
+- Design post-write read paths using **primary reads**, **primary affinity**, **consistency tokens/replication watermarks**, or **bounded replica catch-up waits**.
+- Distinguish state **within a transaction**, **after COMMIT**, **inside a persistence context**, and **across data copies**.
+- Coordinate cache invalidation, TTL, and versioning to prevent stale data from reloading after cache deletion.
+- Write Java/JDBC code and organize transactions/routing in Spring under an explicit consistency contract.
+- Test lagging replicas, stale caches, two concurrent requests, ambiguous commit outcomes, and failover.
 
-## 2. Chính xác thì “thấy dữ liệu vừa cập nhật” có nghĩa gì?
+## 2. What Exactly Does “Seeing Freshly Updated Data” Mean?
 
-Giả sử người dùng U sửa một bản ghi:
+Suppose user U modifies a record:
 
 ~~~text
 t0  GET profile            --> name = "An"
 t1  PUT profile            --> name = "Bình"
-t2  Server trả 200 OK      --> giao dịch đã COMMIT
-t3  GET profile bởi U      --> phải thấy "Bình" hoặc phiên bản mới hơn
+t2  Server returns 200 OK  --> transaction COMMITted
+t3  GET profile by U       --> must see "Bình" or a newer version
 ~~~
 
-Điều người dùng mong đợi tại **t3** là một ví dụ của **read-your-writes (RYW)**. Bảo đảm này nói về **thứ tự quan sát của chính một người dùng/phiên**, không tự yêu cầu mọi người trên toàn cầu thấy thay đổi ngay cùng một thời điểm.
+What the user expects at **t3** is an example of **read-your-writes (RYW)**. This guarantee governs **the observation order of a single user/session**, and does not automatically require everyone globally to see the change at the exact same instant.
 
-Cần tách các khái niệm:
+Separate these concepts:
 
-| Bảo đảm | Câu hỏi được trả lời | Ví dụ |
+| Guarantee | Question Answered | Example |
 | --- | --- | --- |
-| **Eventual consistency** | Nếu không có ghi mới, các bản sao có hội tụ sau một khoảng thời gian không? | Replica bắt kịp primary về sau |
-| **Read-your-writes** | Sau khi chính tôi ghi thành công, lần đọc tiếp theo của tôi có thấy thay đổi không? | Lưu hồ sơ rồi xem lại |
-| **Monotonic reads** | Các lần đọc tiếp theo của tôi có tránh quay về phiên bản cũ hơn lần đã đọc không? | Trang A thấy version 8, trang B không quay lại version 6 |
-| **Monotonic writes** | Các ghi của cùng phiên có được áp dụng theo đúng thứ tự cần thiết không? | Đổi địa chỉ rồi xác nhận địa chỉ mới |
-| **Linearizability** | Mỗi thao tác có vẻ xảy ra tức thời tại một điểm giữa lúc gọi và lúc trả kết quả, tôn trọng thứ tự thời gian thực trên toàn hệ thống không? | Một thao tác đọc sau ghi hoàn tất phải phù hợp thứ tự toàn cục |
+| **Eventual consistency** | Without new writes, do copies converge after some time? | Replica catches up with primary later |
+| **Read-your-writes** | After I complete a write, does my next read see the change? | Save profile then view it again |
+| **Monotonic reads** | Do my subsequent reads avoid reverting to versions older than previously read? | Page A sees version 8; page B does not go back to version 6 |
+| **Monotonic writes** | Are writes from the same session applied in the required order? | Change address then confirm the new address |
+| **Linearizability** | Does every operation appear to occur atomically at a point between invocation and return, respecting global real-time order? | Any read after a completed write must fit global order |
 
-RYW và monotonic reads là những **session guarantees** thường dùng để xây dựng trải nghiệm nhất quán trên hệ phân tán. Một hệ thống có thể cung cấp RYW cho người vừa ghi nhưng cho những người khác đọc dữ liệu cũ tạm thời từ replica.
+RYW and monotonic reads are **session guarantees** commonly used to build consistent experiences on distributed systems. A system can provide RYW to the writer while allowing other users to temporarily read older data from replicas.
 
-**RYW không cam kết giá trị luôn đúng bằng dữ liệu mình vừa gửi.** Nếu người dùng U ghi version 8 rồi một người khác ghi hợp lệ version 9 trước lần GET của U, việc đọc version 9 có thể hoàn toàn đúng: nó đã chứa trạng thái mới hơn. Để bảo vệ ý định chỉnh sửa trước cạnh tranh, cần thêm **optimistic locking, kiểm tra version hoặc quy tắc hợp nhất**, không chỉ thay đổi nơi đọc.
+**RYW does not promise the value always equals what you just submitted.** If user U writes version 8 and someone else validly writes version 9 before U's `GET`, reading version 9 can be completely valid: it already includes a newer state. To protect editing intent under contention, you also need **optimistic locking, version checks, or merge rules**, not just changing where reads go.
 
-## 3. Bài toán khi có primary, replica và cache
+## 3. The Problem When Primary, Replicas, and Cache Exist
 
-Kiến trúc thường gặp:
+Common architecture:
 
 ~~~text
-                    API Java
+                    Java API
                        |
           +------------+------------+
           |                         |
-     Đường ghi                   Đường đọc
+      Write path                Read path
           |                         |
           v                         v
        Primary ----------------> Read replica
           |       replication       |
-          |         có độ trễ        |
+          |         with lag        |
           +-----> Cache <-----------+
-                 (có thể chứa
-                  bản cũ hơn)
+                 (may hold an
+                  older copy)
 ~~~
 
-Một lịch thực thi gây lỗi:
+A failing execution timeline:
 
 ~~~text
-Thời gian      Primary              Replica                 Cache
+Time           Primary              Replica                 Cache
 t0             name = "An"          name = "An"             "An"
 t1  UPDATE     name = "Bình"        name = "An"             "An"
-t2  COMMIT     xác nhận             đang chậm                "An"
-t3  GET        không được đọc       có thể trả "An"         có thể trả "An"
-t4             ...                  replay thay đổi          cache vẫn có thể cũ
-t5             name = "Bình"        name = "Bình"           chưa chắc đã đổi
+t2  COMMIT     confirmed            lagging                 "An"
+t3  GET        not read             may return "An"         may return "An"
+t4             ...                  replays change          cache may still be stale
+t5             name = "Bình"        name = "Bình"           not guaranteed updated
 ~~~
 
-**Hai độ trễ khác nhau** đang xuất hiện:
+**Two different lags** are present:
 
-1. **Replication lag:** standby/replica chưa nhận, flush hoặc replay đủ thay đổi từ primary.
-2. **Cache staleness:** bản ghi trong cache chưa bị xóa hoặc cập nhật; ngay cả khi replica đã bắt kịp, cache vẫn có thể trả giá trị cũ.
+1. **Replication lag:** the standby/replica has not yet received, flushed, or replayed enough changes from primary.
+2. **Cache staleness:** the cached entry has not been deleted or updated; even once the replica catches up, the cache can still return the old value.
 
-Ngoài ra còn **trễ ở tầng ứng dụng**: projection được cập nhật qua message broker, search index, service khác hoặc persistence context cũ có thể làm dữ liệu vẫn chưa được nhìn thấy. Phải lần theo đường đọc thực tế, không mặc định mọi lần GET đều gọi database primary.
+There is also **application-tier lag**: projections updated via message brokers, search indexes, other services, or old persistence contexts can also delay visibility. You must trace the actual read path rather than assuming every `GET` queries the primary database.
 
-## 4. Đọc trong cùng transaction khác đọc sau COMMIT
+## 4. Reading in the Same Transaction vs. Reading After COMMIT
 
-Trong một transaction PostgreSQL, giao dịch thường đọc được **thay đổi của chính mình** qua các câu lệnh tiếp theo, dù các transaction khác chưa nhìn thấy thay đổi ấy:
+Within a PostgreSQL transaction, the transaction normally sees **its own changes** across subsequent statements, even though other transactions cannot yet see those changes:
 
 ~~~sql
 BEGIN;
@@ -96,96 +96,96 @@ WHERE tenant_id = 10 AND customer_id = 501;
 SELECT display_name
 FROM customer_profiles
 WHERE tenant_id = 10 AND customer_id = 501;
--- Thông thường thấy "Bình" trong chính transaction.
+-- Normally sees "Bình" within the same transaction.
 
 COMMIT;
 ~~~
 
-Điều này khác với trường hợp:
+Compare this with:
 
 ~~~text
 Request #1:
-  BEGIN trên primary
+  BEGIN on primary
   UPDATE profile
   COMMIT
-  trả HTTP 200
+  return HTTP 200
 
 Request #2:
-  GET trên replica hoặc cache
-  có thể thấy dữ liệu cũ
+  GET on replica or cache
+  may see stale data
 ~~~
 
-Trong transaction, database theo dõi những ghi của chính transaction đó. Sau COMMIT, một request mới có thể được định tuyến sang nguồn dữ liệu khác. **Transaction boundary không tự tạo session affinity xuyên các request HTTP.**
+Inside a transaction, the database tracks that transaction's own writes. After `COMMIT`, a new request may be routed to a different data source. **Transaction boundaries do not automatically create session affinity across HTTP requests.**
 
-Một khác biệt nữa: **flush không phải commit**. Với JPA/Hibernate, gọi **entityManager.flush()** có thể gửi UPDATE xuống DB nhưng transaction vẫn có thể rollback. Không được chuyển người dùng sang một replica và coi dữ liệu đã được xác nhận chỉ vì flush thành công.
+Another distinction: **flush is not commit**. With JPA/Hibernate, calling `entityManager.flush()` may send an `UPDATE` to the DB, yet the transaction can still roll back. Do not route a user to a replica and treat data as confirmed merely because flush succeeded.
 
-### 4.1. Đọc primary vẫn có thể không mới trong mọi điều kiện
+### 4.1. Reading Primary Can Still Fail to Be Latest Under Some Conditions
 
-Đọc từ primary **sau COMMIT đã thành công**, trong một transaction đọc mới và dùng đúng đường truy cập, thường là cơ chế đơn giản nhất để thấy ghi đã xác nhận. Nhưng có ngoại lệ cần phân biệt:
+Reading from primary **after COMMIT succeeds**, in a new read transaction via a clean access path, is usually the simplest way to observe confirmed writes. Yet exceptions must be distinguished:
 
-- Một transaction **REPEATABLE READ** đã xác lập snapshot **trước khi** giao dịch kia commit có thể tiếp tục thấy dữ liệu cũ, kể cả khi nó đang kết nối tới cùng primary.
-- Một persistence context JPA đã quản lý entity cũ có thể trả instance đang giữ trong memory, không tự tải lại từ DB.
-- Một lớp cache/ORM/query result cache hoặc proxy vẫn có thể trả dữ liệu đã lưu từ trước.
-- Giao dịch khác có thể đã ghi một phiên bản mới hơn.
+- A **`REPEATABLE READ`** transaction that established its snapshot **before** the other transaction committed can continue seeing older data, even when connected to the same primary.
+- A JPA persistence context already managing an old entity can return the in-memory instance rather than reloading from DB.
+- A cache/ORM/query-result cache or proxy can still serve previously stored data.
+- Another transaction may already have written an even newer version.
 
-Vì vậy, phát biểu chính xác không phải “cứ primary là luôn mới”, mà là **đọc từ primary bằng đường đọc không sử dụng trạng thái cũ, sau khi transaction ghi đã commit, với snapshot thích hợp**.
+Therefore, the accurate statement is not “primary is always fresh,” but **reading from primary via a path that does not reuse stale state, after the write transaction has committed, with an appropriate snapshot**.
 
-## 5. Hợp đồng nhất quán nên được thiết kế theo use case
+## 5. Consistency Contracts Should Be Designed per Use Case
 
-Không phải mọi màn hình cần cùng mức nhất quán:
+Not every screen needs the same consistency level:
 
-| Use case | Yêu cầu thường gặp | Đường đọc hợp lý |
+| Use Case | Typical Requirement | Reasonable Read Path |
 | --- | --- | --- |
-| Lưu hồ sơ rồi xem lại | Phải thấy thay đổi của chính mình | Primary ngay sau ghi hoặc token/fence trên replica |
-| Thêm sản phẩm vào giỏ rồi mở giỏ | Không được “mất” món vừa thêm | Session RYW, primary hoặc dữ liệu phiên đã xác nhận |
-| Thanh toán rồi xem trạng thái đơn | Không thể báo chưa thanh toán chỉ do replica chậm | Primary cho kết quả quan trọng hoặc API trạng thái có consistency contract |
-| Dashboard phân tích nhiều ngày | Có thể chấp nhận trễ vài phút | Replica, cache hoặc projection có SLA freshness rõ |
-| Danh sách bài viết công khai | Trễ ngắn có thể chấp nhận | Cache/replica với TTL, invalidation phù hợp |
-| Phân quyền tài khoản và quyền quản trị | Không được tùy tiện sử dụng dữ liệu quyền cũ sau thu hồi | Quy tắc nhất quán và cache an toàn riêng; thường cần nguồn có bảo đảm mạnh |
+| Save profile then view it | Must see own changes | Primary right after write or token/fence on replica |
+| Add item to cart then open cart | Must not “lose” just-added item | Session RYW, primary, or confirmed session store |
+| Pay then check order status | Cannot report unpaid just due to replica lag | Primary for critical results or status API with consistency contract |
+| Multi-day analytics dashboard | Can tolerate minutes of lag | Replica, cache, or projection with clear freshness SLA |
+| Public article listing | Short delay acceptable | Cache/replica with appropriate TTL and invalidation |
+| Account permissions & admin roles | Cannot arbitrarily use stale permissions after revocation | Dedicated security-safe consistency and cache rules; often needs strong guarantees |
 
-Điểm xuất phát nên là **điều người dùng hoặc nghiệp vụ cần**, sau đó mới chọn kỹ thuật. Không đặt RYW cho mọi API theo bản năng nếu chi phí primary quá cao; cũng không hy sinh tính đúng đắn của màn hình xác nhận thanh toán để tăng cache hit rate.
+Start from **what the user or business needs**, then choose the technique. Do not blindly enforce RYW on every API if primary cost is too high; neither sacrifice correctness on a payment-confirmation screen to boost cache hit rates.
 
-## 6. Phương án đơn giản nhất: đọc primary sau khi ghi
+## 6. Simplest Approach: Read Primary After Writes
 
-Một thiết kế thường dễ kiểm chứng:
+An easy-to-verify design:
 
-1. Ghi vào primary trong một transaction.
-2. Chỉ trả thành công sau khi COMMIT hoàn tất.
-3. Với request đọc liên quan ngay sau ghi, buộc đường đọc đi tới primary.
-4. Sau một điều kiện kết thúc được xác định, cho phép đọc lại từ replica/cache.
+1. Write to primary inside a transaction.
+2. Return success only after `COMMIT` completes.
+3. For related read requests right after the write, force the read path to primary.
+4. After a defined termination condition, allow reading from replica/cache again.
 
-Sơ đồ:
+Diagram:
 
 ~~~text
 PUT profile --> Primary --> COMMIT --> 200 + version
                                       |
                                       v
-GET profile ngay sau ghi ----------> Primary
+GET profile right after write -----> Primary
                                       |
                                       v
-                                thấy version >= vừa ghi
+                              sees version >= written
 ~~~
 
-Ưu điểm: đơn giản, dễ test, không cần chờ replica. Đánh đổi: tăng tải đọc trên primary và cần **định tuyến đúng** nếu ứng dụng có nhiều DataSource.
+Pros: simple, easy to test, no replica wait. Trade-off: higher read load on primary and requires **correct routing** when the application uses multiple `DataSource`s.
 
-### 6.1. Primary affinity có thời hạn
+### 6.1. Time-Bounded Primary Affinity
 
-Một ứng dụng có thể giữ chế độ **“đọc primary sau ghi”** trong một khoảng thời gian ngắn:
+An application can keep a **“read primary after write”** mode for a short window:
 
 ~~~text
-Session U vừa commit thay đổi lúc t0
+Session U just committed a change at t0
   |
-  +-- read requests gắn affinity PRIMARY
-  +-- sau khi hết cửa sổ affinity thì quay lại REPLICA
+  +-- read requests pinned with PRIMARY affinity
+  +-- after affinity window expires, fall back to REPLICA
 ~~~
 
-Đây là một **heuristic**, không phải bằng chứng replica đã bắt kịp. Nếu replication lag vượt cửa sổ affinity, request đọc sau đó vẫn có thể thấy dữ liệu cũ. Vì vậy, chỉ dùng time window khi nghiệp vụ chấp nhận rủi ro đó hoặc có điều kiện kiểm tra freshness bổ sung.
+This is a **heuristic**, not proof that replicas have caught up. If replication lag exceeds the affinity window, subsequent reads can still see stale data. Thus only use time windows when the business accepts that risk or pairs them with freshness checks.
 
-Trong hệ thống có nhiều instance API, lưu cờ affinity **chỉ trong RAM của một instance** có thể bị mất khi request tiếp theo đến instance khác. Có thể dùng token phiên, shared session store hoặc route hint được kiểm tra phía server; không để client tự chỉ định bất kỳ database endpoint nào được phép truy cập.
+In multi-instance API deployments, storing an affinity flag **only in one instance's RAM** is lost if the next request hits another instance. Use a session token, shared session store, or server-verified route hint; never let clients arbitrarily dictate which database endpoint they are allowed to query.
 
-## 7. JDBC: ghi trên primary, đọc lại bằng một transaction mới
+## 7. JDBC: Write on Primary, Read Back in a New Transaction
 
-Giả sử bảng:
+Suppose the table is:
 
 ~~~sql
 CREATE TABLE customer_profiles (
@@ -197,7 +197,7 @@ CREATE TABLE customer_profiles (
 );
 ~~~
 
-Một repository có DataSource **primary** tách biệt với DataSource **replica** có thể tổ chức đường ghi như sau:
+A repository with a **primary** `DataSource` separate from a **replica** `DataSource` can structure the write path as follows:
 
 ~~~java
 import java.sql.Connection;
@@ -222,7 +222,7 @@ public final class ProfileRepository {
             long expectedVersion
     ) throws SQLException {
         if (newName == null || newName.isBlank()) {
-            throw new IllegalArgumentException("Tên không hợp lệ");
+            throw new IllegalArgumentException("Invalid name");
         }
 
         try (Connection connection = primary.getConnection()) {
@@ -244,7 +244,7 @@ public final class ProfileRepository {
                     try (ResultSet rs = st.executeQuery()) {
                         if (!rs.next()) {
                             throw new IllegalStateException(
-                                    "Không tồn tại hoặc version đã thay đổi");
+                                    "Not found or version changed");
                         }
                         newVersion = rs.getLong(1);
                     }
@@ -287,7 +287,7 @@ public final class ProfileRepository {
             st.setLong(2, customerId);
             try (ResultSet rs = st.executeQuery()) {
                 if (!rs.next()) {
-                    throw new IllegalStateException("Không tìm thấy hồ sơ");
+                    throw new IllegalStateException("Profile not found");
                 }
                 return new Profile(
                         customerId, rs.getString(1), rs.getLong(2));
@@ -297,19 +297,19 @@ public final class ProfileRepository {
 }
 ~~~
 
-Code này minh họa **đường đọc và ghi**, chưa có lớp kiểm soát quyền truy cập: **tenantId/customerId phải được xác thực và ủy quyền ở phía server**. Bảng và connection phải được cấu hình phù hợp trong môi trường thật.
+This code illustrates **read and write paths** without an access-control layer: **`tenantId`/`customerId` must be authenticated and authorized on the server**. Tables and connections must be properly configured in real environments.
 
-Điểm cần hiểu:
+Key points to understand:
 
-- **changeName** chỉ trả kết quả thành công khi **connection.commit()** thành công theo phản hồi JDBC. Nếu mất kết nối lúc commit, phía gọi vẫn có thể không biết server đã commit hay chưa.
-- **RETURNING version** cho biết version vừa được UPDATE trong transaction, nhưng một giá trị RETURNING trước COMMIT chưa phải chứng cứ đã commit.
-- **readFromPrimary** thực hiện một SELECT mới trên primary; đây là đường đọc ưu tiên khi người vừa ghi cần RYW.
-- **readFromReplica** có thể trả version thấp hơn vì replication lag. Code **chưa** áp chính sách chờ replica hoặc watermark; router/service phải lựa chọn phương thức phù hợp.
-- Điều kiện **version = expectedVersion** giúp tránh ghi đè một cập nhật đồng thời, nhưng không thay thế RYW cho lần đọc sau.
+- **`changeName`** returns success only when **`connection.commit()`** succeeds per JDBC response. If the connection drops during commit, the caller still may not know whether the server committed.
+- **`RETURNING version`** gives the version just updated inside the transaction, though a `RETURNING` value before `COMMIT` is not proof of commit.
+- **`readFromPrimary`** runs a fresh `SELECT` on primary; this is the preferred read path when the recent writer needs RYW.
+- **`readFromReplica`** may return a lower version due to replication lag. The code **does not yet** enforce replica waiting or watermarks; a router/service must pick the appropriate method.
+- The **`version = expectedVersion`** condition prevents overwriting a concurrent update, but does not substitute for RYW on subsequent reads.
 
-## 8. Dùng version trả về để nhận diện dữ liệu đọc quá cũ
+## 8. Using the Returned Version to Detect Stale Reads
 
-Khi mỗi bản ghi có **version tăng đơn điệu** được cập nhật cùng transaction, response ghi có thể trả:
+When each record has a **monotonically increasing version** updated in the same transaction, the write response can return:
 
 ~~~text
 PUT /profiles/501
@@ -317,187 +317,187 @@ PUT /profiles/501
   --> {"id": 501, "version": 8}
 
 GET /profiles/501?minVersion=8
-  --> chỉ được trả dữ liệu có version >= 8
-      (nếu chưa có, chuyển sang primary hoặc báo tạm chờ)
+  --> must only return data with version >= 8
+      (if not present yet, route to primary or indicate waiting)
 ~~~
 
-Trong server, **minVersion là một yêu cầu mức mới tối thiểu**, không phải bản thân dữ liệu được phép tin cậy vô điều kiện. Server cần gắn nó với người dùng, tenant, bản ghi và đúng nguồn dữ liệu; không được dùng tham số này để vượt qua kiểm tra quyền.
+On the server, **`minVersion` is a minimum freshness requirement**, not data to be trusted unconditionally. The server must bind it to the user, tenant, record, and proper data source; this parameter must never bypass authorization checks.
 
-Một luồng đọc:
+A read flow:
 
 ~~~text
-Client gửi minVersion=8
+Client sends minVersion=8
          |
          v
-Đọc replica --> version 6?
+Read replica --> version 6?
          |
-         +-- Có --> đọc primary, hoặc chờ có giới hạn
+         +-- Yes --> read primary, or bounded wait
          |
-         +-- Không (version >= 8) --> trả kết quả
+         +-- No (version >= 8) --> return result
 ~~~
 
-Đây là kỹ thuật **version gate** đơn giản cho một bản ghi. Những giới hạn:
+This is a simple **version gate** technique for a single record. Limitations:
 
-- Version cục bộ của bản ghi **không đủ** để bảo đảm góc nhìn nhất quán xuyên nhiều hàng/bảng.
-- Nếu bản ghi bị xóa, chỉ kiểm tra “không tìm thấy” không đủ để phân biệt chưa được replicate với việc đã xóa hợp lệ; cần tombstone, event/version hoặc đọc nguồn chuẩn tùy hợp đồng.
-- Nếu version có thể bị reset do restore, thay khóa hoặc migration, phải có **generation/epoch** hoặc cách nhận diện nguồn dữ liệu để tránh so sánh sai.
-- Nếu nhiều actor cùng sửa, version lớn hơn có thể chứa thay đổi của người khác; giao diện cần quyết định có hiển thị xung đột hay không.
+- A record's local version **is not enough** to guarantee a consistent view across multiple rows/tables.
+- If a record was deleted, merely checking “not found” cannot distinguish not-yet-replicated from legitimately deleted; tombstones, event/version tracking, or authoritative reads are needed depending on contract.
+- If versions can reset due to restore, key change, or migration, a **generation/epoch** or data-source identifier is needed to avoid invalid comparisons.
+- If multiple actors edit concurrently, a higher version may hold someone else's changes; the UI must decide whether to surface conflicts.
 
-Version gate đặc biệt hữu ích khi client đã có version mới từ kết quả cập nhật và cần chống việc cache hoặc replica trả về bản cũ.
+Version gating is especially useful when the client already holds the new version from an update result and must prevent caches or replicas from returning an older copy.
 
-## 9. Chờ replica bắt kịp bằng WAL/LSN trong PostgreSQL
+## 9. Waiting for Replica Catch-Up via WAL/LSN in PostgreSQL
 
-Với **physical streaming replication**, PostgreSQL có các vị trí WAL biểu diễn dữ liệu đã tạo, đã ghi, đã flush hoặc đã replay. Một ý tưởng mạnh hơn time window là sử dụng **replication watermark**:
+With **physical streaming replication**, PostgreSQL tracks WAL positions representing generated, written, flushed, or replayed data. A stronger idea than time windows is using a **replication watermark**:
 
-1. Transaction ghi trên primary **COMMIT thành công**.
-2. Lấy một **LSN fence** trên primary sau COMMIT, ví dụ vị trí WAL đã flush tại thời điểm đó.
-3. Trước khi đọc trên standby, kiểm tra standby đã **replay ít nhất tới LSN fence** chưa.
-4. Nếu đã bắt kịp, đọc từ standby; nếu chưa, chờ có deadline hoặc đọc primary.
+1. The write transaction on primary **COMMITs successfully**.
+2. Capture an **LSN fence** on primary after `COMMIT`, such as the WAL flush position at that time.
+3. Before reading on a standby, verify whether the standby has **replayed at least up to the LSN fence**.
+4. If caught up, read from standby; if not, wait with a deadline or read primary.
 
-Trong một luồng PostgreSQL thuần, sau COMMIT, có thể lấy:
+In a pure PostgreSQL flow, after `COMMIT`, you can query:
 
 ~~~sql
--- Chạy trên PRIMARY sau khi transaction ghi đã COMMIT thành công:
+-- Run on PRIMARY after the write transaction has COMMITted successfully:
 SELECT pg_current_wal_flush_lsn();
 ~~~
 
-Hàm trả về vị trí WAL đã flush cục bộ ở primary tại thời điểm gọi. **Lấy sau COMMIT** là điều kiện quan trọng: vị trí lấy trước khi gửi COMMIT có thể không bao gồm bản ghi commit của giao dịch. Fence lấy sau commit có thể bao gồm cả WAL của giao dịch khác, nên nó là **mốc bảo thủ**: standby chờ nhiều hơn một chút nhưng không thiếu commit vừa xác nhận.
+This function returns the WAL position locally flushed on primary at the time of call. **Capturing after COMMIT** is critical: a position captured before sending `COMMIT` might not include the transaction's commit record. A fence captured after commit may include WAL from other transactions, making it a **conservative bound**: the standby waits slightly longer at worst, never missing the confirmed commit.
 
-Trên standby PostgreSQL vật lý, kiểm tra:
+On a physical PostgreSQL standby, check:
 
 ~~~sql
--- Tham số ? là LSN fence do ứng dụng lưu dưới dạng văn bản.
+-- Parameter ? is the LSN fence stored by the application as text.
 SELECT COALESCE(
     pg_last_wal_replay_lsn() >= CAST(? AS pg_lsn),
     FALSE
 );
 ~~~
 
-**pg_last_wal_replay_lsn()** biểu thị vị trí WAL đã được replay trên standby; nó khác vị trí WAL **nhận** hoặc **ghi vào đĩa**. Chỉ việc standby đã nhận WAL chưa chắc các thay đổi của WAL đó đã nhìn thấy trong truy vấn.
+**`pg_last_wal_replay_lsn()`** indicates the WAL position already replayed on the standby; it differs from WAL **received** or **written to disk**. Simply having received WAL on the standby does not guarantee its changes are visible to queries.
 
-### 9.1. Mốc replay phải được kiểm tra trước câu đọc cần nhất quán
+### 9.1. Replay Position Must Be Verified Before the Consistency-Sensitive Read
 
 ~~~text
-Primary: UPDATE --> COMMIT --> lấy fence F
+Primary: UPDATE --> COMMIT --> capture fence F
                                     |
                                     v
-Standby: replay_lsn >= F ? --- không ---> chờ hoặc fallback primary
+Standby: replay_lsn >= F ? --- no ---> wait or fallback to primary
                                     |
-                                   có
+                                   yes
                                     |
                                     v
-                          SELECT từ standby
+                          SELECT from standby
 ~~~
 
-Sau khi xác nhận replay đã vượt F, một SELECT mới với snapshot phù hợp ở cùng standby có thể quan sát các thay đổi đã replay đến F. Một transaction REPEATABLE READ đã mở và giữ snapshot cũ có thể không đáp ứng điều kiện dù LSN sau đó đã tiến lên; việc **chọn snapshot đọc mới** vẫn quan trọng.
+After confirming replay has passed `F`, a fresh `SELECT` with an appropriate snapshot on that same standby can observe changes replayed up to `F`. An already-open `REPEATABLE READ` transaction holding an older snapshot may still miss the condition even if the LSN advanced afterward; **choosing a fresh read snapshot** remains essential.
 
-Điều kiện và giới hạn:
+Conditions and limitations:
 
-- So sánh LSN chỉ có ý nghĩa trong **cùng chuỗi lịch sử WAL/timeline phù hợp**. Sau failover, thay primary, logical replication hoặc đổi cluster, không mù quáng so sánh LSN từ các nguồn khác nhau.
-- WAL fence sau commit chỉ là tín hiệu cơ sở dữ liệu đã replay; **cache, search index, materialized projection hoặc service khác** có thể vẫn cũ.
-- LSN chỉ nói về thứ tự WAL, không tự là transaction ID nghiệp vụ. Cần có cơ chế ánh xạ/đối soát khi khôi phục sau commit không rõ kết quả.
-- Nếu standby lag lâu hoặc không truy cập được, router phải có **deadline và fallback**, không chờ vô hạn.
-- Khi có nhiều standby, fence phải được kiểm tra trên **đúng standby sẽ phục vụ SELECT**, hoặc router phải bảo đảm standby được chọn đạt cùng watermark.
+- LSN comparison is meaningful only within **the same compatible WAL history/timeline**. After failover, primary replacement, logical replication, or cluster switches, never blindly compare LSNs across different sources.
+- A post-commit WAL fence only signals database replay; **caches, search indexes, materialized projections, or other services** can still be stale.
+- An LSN only indicates WAL ordering, not a business transaction ID. Mapping/reconciliation is still needed when recovering from ambiguous commits.
+- If a standby lags long or is unreachable, the router must enforce a **deadline and fallback**, never waiting indefinitely.
+- With multiple standbys, the fence must be checked on **the exact standby serving the SELECT**, or the router must ensure the chosen standby meets the same watermark.
 
-### 9.2. Không dùng số giây lag như bằng chứng duy nhất
+### 9.2. Do Not Use Lag Seconds as the Sole Proof
 
-Một metric như **now() - pg_last_xact_replay_timestamp()** có thể hữu ích để quan sát, nhưng khi primary lâu không có transaction, giá trị thời gian tính từ lần replay cuối có thể tăng dù standby đã bắt kịp. Vì vậy, nó **không phải bằng chứng tuyệt đối** cho việc một commit cụ thể đã replay. Khi yêu cầu một ghi nhất định phải hiển thị, dùng watermark/LSN, version hoặc primary fallback gắn với ghi đó.
+A metric like **`now() - pg_last_xact_replay_timestamp()`** can be helpful for observability, yet when primary has no transactions for a while, the elapsed time since the last replay grows even though the standby is fully caught up. Thus it is **not definitive proof** that a specific commit has replayed. When a specific write must be visible, tie the read to a watermark/LSN, version, or primary fallback associated with that write.
 
-## 10. Consistency token xuyên nhiều request và nhiều instance
+## 10. Consistency Tokens Across Requests and Instances
 
-Nếu request ghi và request đọc có thể đến các API instance khác nhau, cần một cơ chế giữ mốc:
+If write requests and read requests can hit different API instances, a mechanism is needed to carry the watermark:
 
 ~~~text
 API instance A:
-  COMMIT hồ sơ version 8
-  trả {"version":8} hoặc token đã bảo vệ
+  COMMIT profile version 8
+  return {"version":8} or protected token
               |
               v
-Client / Session store giữ mốc 8
+Client / Session store holds watermark 8
               |
               v
 API instance B:
-  GET profile với minVersion=8
-  chọn replica đã đủ mới, nếu không -> primary
+  GET profile with minVersion=8
+  pick sufficiently fresh replica, otherwise -> primary
 ~~~
 
-Một consistency token nên mô tả tối thiểu:
+A consistency token should specify at minimum:
 
-- **Phạm vi**: tenant, subject/resource hoặc phạm vi phiên phù hợp.
-- **Mốc mới tối thiểu**: version bản ghi hoặc replication watermark.
-- **Nguồn và epoch** nếu mốc chỉ có ý nghĩa trong một cluster/timeline.
-- **Thời hạn sống và phiên bản định dạng** để xử lý thay đổi hạ tầng.
-- **Tính toàn vẹn**: ký hoặc bảo vệ token khi client có thể chỉnh sửa; tránh để người dùng giả tạo route hint làm quá tải primary hoặc truy cập nguồn không được phép.
+- **Scope:** tenant, subject/resource, or appropriate session scope.
+- **Minimum freshness mark:** record version or replication watermark.
+- **Source and epoch** if the mark is only meaningful within one cluster/timeline.
+- **Expiration and format version** to handle infrastructure changes.
+- **Integrity:** sign or protect the token when clients could tamper with it; avoid letting users forge route hints to overload primary or access unauthorized sources.
 
-Nếu một phiên có nhiều lần ghi, mốc RYW cần được **nâng lên** theo thao tác mới. Với version của **cùng một bản ghi**, dùng version lớn nhất đã biết. Với token global, cần cách so sánh đúng theo nguồn và thế hệ, không so số không cùng timeline.
+If a session performs multiple writes, the RYW watermark must **advance** with new operations. For versions of **the same record**, keep the highest known version. For global tokens, compare appropriately per source and generation rather than comparing numbers from unrelated timelines.
 
-**RYW khác monotonic reads.** Một client có thể chưa từng ghi nhưng đã đọc version 9; sau đó bị chuyển sang replica version 7. Nếu sản phẩm yêu cầu **monotonic reads**, phải giữ mốc đọc cao nhất, không chỉ mốc do client tự ghi.
+**RYW differs from monotonic reads.** A client may never have written yet read version 9; then be routed to a replica at version 7. If the product requires **monotonic reads**, maintain the highest observed read watermark as well, not only the client's own write watermark.
 
-## 11. Cache-aside: vì sao invalidation rất quan trọng?
+## 11. Cache-Aside: Why Invalidation Is Crucial
 
-Trong mô hình **cache-aside**:
+In the **cache-aside** pattern:
 
 ~~~text
 GET:
-  cache HIT -> trả dữ liệu cache
-  cache MISS -> đọc DB -> ghi cache -> trả kết quả
+  cache HIT -> return cached data
+  cache MISS -> read DB -> write cache -> return result
 
 UPDATE:
-  ghi DB
+  write DB
   COMMIT
-  xóa hoặc cập nhật key cache liên quan
+  delete or update related cache keys
 ~~~
 
-Nếu request GET sau ghi chỉ đọc cache và cache còn dữ liệu cũ, RYW bị phá vỡ dù replica đã bắt kịp.
+If a post-write `GET` request only reads the cache and the cache still holds stale data, RYW breaks even if the replica has already caught up.
 
-Một trình tự thường dùng khi sử dụng cache-aside là **commit DB trước, rồi invalidation cache**. Không xóa cache trước khi transaction DB commit và mặc định an toàn, vì người đọc đồng thời có thể thấy dữ liệu cũ rồi nạp lại cache.
+A common sequence in cache-aside is **commit DB first, then invalidate cache**. Do not delete the cache before DB commit assuming it is safe, because concurrent readers can observe old data and repopulate the cache.
 
-Ví dụ:
+Example:
 
 ~~~text
-T1: UPDATE profile trên DB (chưa commit)
+T1: UPDATE profile in DB (uncommitted)
 T1: DELETE cache key
 T2: GET cache MISS
-T2: SELECT DB --> thấy bản cũ (T1 chưa commit)
-T2: SET cache = bản cũ
+T2: SELECT DB --> sees old copy (T1 uncommitted)
+T2: SET cache = old copy
 T1: COMMIT
---> cache giữ giá trị cũ
+--> cache retains stale value
 ~~~
 
-Đặt invalidation **sau COMMIT** giảm cửa sổ này, nhưng **không loại bỏ mọi race condition**.
+Placing invalidation **after COMMIT** narrows this window, yet **does not eliminate all race conditions**.
 
-## 12. Race condition: xóa cache sau commit vẫn chưa đủ
+## 12. Race Condition: Deleting Cache After Commit Is Still Not Enough
 
-Một tình huống khó hơn:
+A trickier scenario:
 
 ~~~text
 T1: GET cache MISS
-T1: SELECT DB --> đọc version 7
-T1: xử lý chậm trước khi SET cache
+T1: SELECT DB --> reads version 7
+T1: stalls before SET cache
 
 T2: UPDATE DB --> version 8
 T2: COMMIT
 T2: DELETE cache key
 
 T1: SET cache = version 7
---> Cache lại chứa dữ liệu cũ sau khi đã invalidated
+--> Cache again holds stale data after invalidation
 ~~~
 
-Đây là **stale cache repopulation**. Xóa key sau COMMIT là một bước cần thiết trong nhiều thiết kế, nhưng không phải bảo đảm tuyệt đối khi nhiều request tương tác song song.
+This is **stale cache repopulation**. Deleting keys after `COMMIT` is necessary in many designs, but not an absolute guarantee under concurrent requests.
 
-Các lựa chọn để bảo vệ nghiêm ngặt hơn:
+Options for stronger protection:
 
-1. **Version gate khi đọc**: response vừa ghi mang version 8; nếu cache trả version 7, bỏ qua cache và đọc primary/nguồn đủ mới.
-2. **Versioned cache key**: thay vì cache cố định theo **profile:501**, dùng khóa chứa version đã xác nhận, ví dụ **profile:501:v8**; vẫn cần nguồn xác định version hiện hành một cách nhất quán.
-3. **Compare-and-set theo version** khi cập nhật cache: chỉ chấp nhận ghi cache nếu version mới không thấp hơn version đang có. Việc xóa/invalidate và thao tác đồng thời cũng phải được thiết kế nhất quán.
-4. **TTL** hạn chế thời gian dữ liệu lỗi tồn tại, nhưng TTL **không bảo đảm RYW ngay lập tức**.
-5. **Đọc primary sau ghi** cho màn hình yêu cầu tính mới, thay vì dựa vào cache chung trong cửa sổ nhạy cảm.
+1. **Version gate on read:** the write response carries version 8; if the cache returns version 7, bypass cache and read primary or a sufficiently fresh source.
+2. **Versioned cache keys:** instead of a fixed key like `profile:501`, use a key containing the confirmed version, e.g. `profile:501:v8`; still requires a consistent way to determine the current version.
+3. **Version-based compare-and-set** when updating cache: accept a cache write only if the new version is not lower than the existing one. Deletion/invalidation and concurrent operations must also be designed consistently.
+4. **TTL** limits how long stale data persists, but TTL **does not guarantee immediate RYW**.
+5. **Read primary after write** for screens demanding freshness, rather than relying on the shared cache during the sensitive window.
 
-Không phải ứng dụng nào cũng cần chi phí của version fence trên toàn bộ cache. Với nội dung công khai, chấp nhận vài giây stale có thể là quyết định tốt. Với trạng thái thanh toán và quyền truy cập, phải chọn hợp đồng mạnh hơn.
+Not every application needs the cost of version fences across its entire cache. For public content, accepting a few seconds of staleness may be a good trade-off. For payment status and access permissions, a stronger contract must be chosen.
 
-## 13. Bảo đảm phát invalidation sau commit
+## 13. Ensuring Invalidation Fires After Commit
 
-Trong Spring, một phương pháp phổ biến là phát thông báo ở giai đoạn **AFTER_COMMIT**, thay vì xóa cache trước khi transaction thực sự thành công:
+In Spring, a common approach is publishing notifications in the **`AFTER_COMMIT`** phase instead of deleting the cache before the transaction actually succeeds:
 
 ~~~java
 import org.springframework.context.event.EventListener;
@@ -522,53 +522,53 @@ class ProfileCacheInvalidator {
 }
 ~~~
 
-Ví dụ giả định **ProfileCache** là abstraction do ứng dụng cài đặt, và service ghi **publish** sự kiện **ProfileChanged** trong transaction được Spring quản lý. **@TransactionalEventListener** thường chỉ được kích hoạt đúng theo transaction context đang tồn tại; không tự mặc định chạy khi không có transaction. Đây là minh họa về **thời điểm invalidation**, không phải pipeline phân phối sự kiện bền vững.
+This example assumes `ProfileCache` is an application-implemented abstraction, and the write service publishes `ProfileChanged` inside a Spring-managed transaction. `@TransactionalEventListener` normally triggers only when an active transaction context exists; it does not run by default without a transaction. This illustrates **invalidation timing**, not a durable event-delivery pipeline.
 
-**Lỗ hổng còn lại:** process có thể crash **sau COMMIT nhưng trước khi listener xóa cache**. Vì vậy, nếu invalidation là cam kết quan trọng, cần cơ chế bền vững hơn:
+**Remaining gap:** the process can crash **after COMMIT yet before the listener deletes the cache**. Therefore, if invalidation is a critical commitment, a more durable mechanism is needed:
 
-- Ghi một **outbox event** vào **cùng transaction DB** với thao tác cập nhật.
-- Sau commit, worker đọc outbox và phát thông tin invalidation.
-- Consumer xử lý trùng theo event ID/version, retry có backoff và theo dõi backlog.
-- Dùng TTL/version gate hoặc primary fallback để không để một invalidation chậm phá vỡ yêu cầu RYW.
+- Write an **outbox event** in **the same DB transaction** as the update.
+- After commit, a worker reads the outbox and dispatches invalidation information.
+- Consumers deduplicate by event ID/version, retry with backoff, and monitor backlog.
+- Use TTL/version gates or primary fallback so a delayed invalidation never breaks RYW requirements.
 
-Outbox đưa **ý định thông báo** vào transaction, nhưng cache vẫn có thể cũ trong lúc worker chưa xử lý. Nó không tự cho một request GET bảo đảm “thấy ngay” nếu GET chỉ đọc cache và không kiểm tra freshness.
+Outbox puts **notification intent** inside the transaction, yet the cache can still be stale while the worker has not processed it. It does not by itself give a `GET` request “instant visibility” if `GET` only reads cache without freshness checks.
 
-## 14. Cache write-through, write-behind và cache-aside
+## 14. Cache Write-Through, Write-Behind, and Cache-Aside
 
-| Mô hình | Luồng ghi | Tác động tới RYW |
+| Pattern | Write Flow | Impact on RYW |
 | --- | --- | --- |
-| **Cache-aside** | Ứng dụng ghi DB rồi xóa/cập nhật cache | Có cửa sổ cache stale và race; cần chiến lược invalidation và đọc phù hợp |
-| **Write-through** | Ghi đi qua thành phần cache/lớp phối hợp để cập nhật backing store | Bảo đảm phụ thuộc atomicity và hợp đồng của cả hai lớp; không tự là transaction phân tán |
-| **Write-behind/write-back** | Ghi vào cache trước, lưu DB về sau | DB có thể chưa chứa thay đổi khi API báo nhận; phải định nghĩa độ bền và đồng bộ rất cẩn thận |
-| **Read-through** | Cache tự nạp từ nguồn khi miss | Vẫn có thể nạp dữ liệu cũ từ replica và vẫn có race |
+| **Cache-aside** | App writes DB then deletes/updates cache | Has stale-cache and race windows; needs invalidation and proper read strategy |
+| **Write-through** | Writes pass through cache component/coordinator to update backing store | Guarantees depend on atomicity and contract of both layers; not automatically a distributed transaction |
+| **Write-behind/write-back** | Writes to cache first, persists to DB later | DB may not yet contain changes when API acknowledges; durability and sync must be defined very carefully |
+| **Read-through** | Cache loads from source automatically on miss | Can still load stale data from a replica and still has races |
 
-Một “cache hit” không phải bằng chứng nội dung đúng thời điểm. Nếu API trả 200 sau khi ghi cache nhưng DB chưa commit, cần mô tả rõ đó là **accepted/pending** hay **confirmed**. Không trộn bảo đảm eventual của projection với API vốn đã hứa giao dịch DB hoàn tất.
+A “cache hit” is not proof of timely content. If an API returns `200` after writing cache while DB has not committed, clearly document whether that means **accepted/pending** or **confirmed**. Never conflate projection eventual guarantees with APIs promising completed DB transactions.
 
-## 15. Spring và routing DataSource: lưu ý về transaction
+## 15. Spring and `DataSource` Routing: Transaction Caveats
 
-Một ứng dụng Spring thường có primary và replica DataSource, rồi dùng một router để chọn đường đọc/ghi. Quy tắc tưởng chừng đơn giản:
+A Spring application often has primary and replica `DataSource`s and uses a router to select the read/write path. A deceptively simple rule:
 
 ~~~text
 @Transactional(readOnly = false) --> primary
 @Transactional(readOnly = true)  --> replica
 ~~~
 
-Nhưng **readOnly = true không có nghĩa truy vấn luôn được đọc từ một replica phù hợp RYW**. Nó thường là gợi ý/hành vi tối ưu cho transaction manager và provider; routing còn phụ thuộc cách cấu hình DataSource, thời điểm connection thực sự được lấy, và transaction hiện có.
+However, **`readOnly = true` does not mean queries always read from an RYW-compliant replica**. It is primarily an optimization hint for the transaction manager and provider; actual routing also depends on `DataSource` configuration, when the connection is acquired, and any existing transaction.
 
-Những rủi ro:
+Risks:
 
-- **Transaction đã bind connection rồi:** nếu một method bên trong muốn chuyển sang replica hoặc primary sau khi connection đã được cấp, router không nhất thiết có thể đổi nguồn giữa giao dịch.
-- **Propagation REQUIRED:** method đọc có thể tham gia transaction cha đã có, nên readOnly hoặc routing hint của method con không tự tạo connection mới.
-- **Self-invocation:** một bean gọi **this.loadAfterWrite()** có thể bỏ qua proxy @Transactional.
-- **JPA persistence context:** entity đã managed có thể được trả từ context cũ; đổi DataSource không tự xóa identity map.
-- **Replica lag:** ngay cả routing readOnly đúng sang replica, nó vẫn không bảo đảm RYW nếu thiếu fence.
+- **Transaction already bound a connection:** if an inner method tries to switch to replica or primary after a connection was already acquired, the router may be unable to switch sources mid-transaction.
+- **`REQUIRED` propagation:** a read method may join an existing parent transaction, so the child method's `readOnly` or routing hint does not open a new connection.
+- **Self-invocation:** a bean calling `this.loadAfterWrite()` can bypass the `@Transactional` proxy.
+- **JPA persistence context:** an already-managed entity may be returned from the old context; switching `DataSource` does not clear the identity map.
+- **Replica lag:** even when `readOnly` routes properly to a replica, it still does not guarantee RYW without a fence.
 
-Để bảo vệ RYW, nên có một **hợp đồng API rõ ràng** như **readStronglyConsistent()**, **readAtLeastVersion(...)** hoặc **readWithSessionFence(...)**, thay vì gán mọi request GET vào replica chỉ dựa vào HTTP method hoặc annotation.
+To protect RYW, expose an **explicit API contract** such as `readStronglyConsistent()`, `readAtLeastVersion(...)`, or `readWithSessionFence(...)`, rather than routing every `GET` to a replica based solely on HTTP method or annotation.
 
-### 15.1. Mẫu điều phối ở application service
+### 15.1. Dispatch Pattern in an Application Service
 
 ~~~java
-// Pseudocode minh họa chính sách, không phải router Spring hoàn chỉnh.
+// Pseudocode illustrating policy, not a complete Spring router.
 Profile readProfile(
         long tenantId, long profileId, Long minVersion) {
 
@@ -586,11 +586,11 @@ Profile readProfile(
 }
 ~~~
 
-Pseudocode trên **chưa xử lý trường hợp replica không có hàng, replica bị lỗi hoặc dữ liệu đã bị xóa**. Trong triển khai thật, router phải có fallback an toàn khi không tìm thấy hoặc replica timeout, đặt deadline, xét quyền tenant, và phân biệt **version** của một hàng với fence cho nhiều bảng. Đường primary cũng cần truy vấn với transaction/snapshot mới, tránh context đang giữ dữ liệu cũ.
+This pseudocode **does not handle missing rows on replica, replica errors, or deleted data**. In a real implementation, the router needs safe fallbacks on not-found or replica timeout, deadlines, tenant authorization, and must distinguish a single-row **`version`** from multi-table fences. The primary path must also query using a fresh transaction/snapshot, avoiding contexts retaining old data.
 
-## 16. Các nguồn dữ liệu phát sinh bất đồng bộ
+## 16. Asynchronously Derived Data Sources
 
-Không chỉ read replica tạo độ trễ. Một hệ thống có thể phát sự kiện khi đơn hàng thay đổi, sau đó cập nhật **search index**, **materialized view**, **BI projection** hoặc **service danh sách đơn**:
+Read replicas are not the only source of lag. A system may emit events when an order changes, updating a **search index**, **materialized view**, **BI projection**, or **order-list service**:
 
 ~~~text
 Primary DB: order CONFIRMED --COMMIT--> outbox event
@@ -599,51 +599,51 @@ Primary DB: order CONFIRMED --COMMIT--> outbox event
                                   message broker
                                       |
                                       v
-                         projection/search index cập nhật sau
+                         projection/search index updated later
 ~~~
 
-Ngay sau COMMIT, trang **chi tiết đơn** đọc primary có thể trả CONFIRMED, nhưng trang **tìm kiếm đơn** đọc projection vẫn liệt kê trạng thái cũ. Đây không phải lỗi transaction của primary; nó là **hợp đồng nhất quán xuyên các mô hình dữ liệu** chưa được đảm bảo.
+Immediately after `COMMIT`, the **order detail** page reading primary can return `CONFIRMED`, while the **order search** page reading the projection still lists the old status. This is not a primary transaction bug; it is an unaddressed **cross-model consistency contract**.
 
-Nếu sản phẩm bắt buộc “lưu xong phải tìm thấy ngay”:
+If the product requires “saved items must appear in search immediately”:
 
-- Đọc từ nguồn chính cho nội dung ngay sau ghi, hoặc hiển thị trạng thái đang đồng bộ minh bạch.
-- Dùng **event version/offset** ở projection và chờ nó xử lý tối thiểu tới mốc của thao tác ghi.
-- Có deadline, fallback và xử lý projection không khả dụng.
-- Không coi broker đã nhận event là bằng chứng search index đã áp dụng event.
+- Read from the primary source for immediate post-write content, or transparently show a “syncing” status.
+- Track **event version/offset** in the projection and wait until it has processed at least the write's mark.
+- Enforce deadlines, fallbacks, and handling when the projection is unavailable.
+- Never treat broker receipt of an event as proof that the search index has applied the event.
 
-Outbox giải quyết nguy cơ **đã commit DB nhưng thất lạc ý định phát sự kiện** trong phạm vi thiết kế; nó không bảo đảm consumer đã xử lý ngay tại thời điểm người dùng nhận HTTP 200.
+Outbox mitigates the risk of **committing DB yet losing event-emission intent** within the design scope; it does not guarantee consumers have finished processing by the moment the user receives HTTP 200.
 
-## 17. Những điều RYW không giải quyết được
+## 17. What RYW Cannot Solve
 
-RYW là một phần của tính nhất quán quan sát, nhưng các bất biến dữ liệu khác cần cơ chế riêng:
+RYW is one aspect of observational consistency, while other data invariants need their own mechanisms:
 
-| Vấn đề | Vì sao chỉ RYW chưa đủ? | Cơ chế bổ sung |
+| Issue | Why RYW Alone Is Insufficient | Additional Mechanism |
 | --- | --- | --- |
-| Hai người cùng sửa một entity | Tôi thấy ghi của mình không ngăn người khác ghi đè tiếp | **@Version**, optimistic locking, conflict handling |
-| Hai request cùng trừ tồn kho | Đọc lại sau ghi không ngăn cùng bán một đơn vị hàng | UPDATE có điều kiện, ràng buộc, transaction |
-| Nhiều bảng cần thay đổi cùng nhau | RYW không đặt ranh giới atomicity cho nhiều câu SQL | Một DB transaction với commit/rollback |
-| Dữ liệu quyền truy cập bị thu hồi | Cache cũ có thể còn cho phép thao tác không hợp lệ | Quy tắc xác thực/ủy quyền và consistency cho security-critical reads |
-| API nhận timeout khi COMMIT | Client không biết write có thực sự commit không | Request ID, idempotency, đối soát |
-| Đọc bản mới nhưng giao diện mất một lần cập nhật do race UI | Cập nhật hiển thị và response về không theo thứ tự | Client version guard, thứ tự request, cache key và xử lý race |
-| Lỗi sau khi gửi email hoặc message | Transaction DB không hoàn tác tác dụng ngoài | Outbox, consumer idempotent, saga khi cần |
+| Two users editing the same entity | Seeing my own write does not stop someone else from overwriting next | `@Version`, optimistic locking, conflict handling |
+| Two requests deducting inventory concurrently | Re-reading after write does not prevent selling the same unit twice | Conditional `UPDATE`, constraints, transactions |
+| Multiple tables must change together | RYW sets no atomicity boundary across multiple SQL statements | Single DB transaction with commit/rollback |
+| Revoked access permissions | Stale cache may still permit unauthorized actions | Auth rules and consistency for security-critical reads |
+| API timeout on `COMMIT` | Client does not know whether write actually committed | Request ID, idempotency, reconciliation |
+| Reading fresh version yet UI loses an update from UI race | Display updates and responses arrive out of order | Client version guard, request ordering, cache keys, race handling |
+| Failure after sending email or message | DB transaction does not roll back external side effects | Outbox, idempotent consumers, saga when needed |
 
-Đặc biệt, **không được suy rằng RYW đồng nghĩa linearizability**. Một hệ thống có thể cho U đọc bản mới ngay sau ghi nhưng các người dùng khác vẫn thấy bản cũ trong khoảng replica lag. Nếu nghiệp vụ cần mọi actor có một thứ tự quan sát nhất quán toàn cục, cần hợp đồng mạnh hơn và đánh giá chi phí riêng.
+In particular, **do not assume RYW implies linearizability**. A system can let U read the new copy right after writing while other users continue seeing old copies during replica lag. If the business requires every actor to share a globally consistent observation order, a stronger contract is needed and its cost must be evaluated separately.
 
-## 18. Quan sát replication lag và đường đọc
+## 18. Observing Replication Lag and Read Paths
 
-Khi chẩn đoán “lưu rồi mà đọc thấy cũ”, hãy thu thập:
+When diagnosing “saved yet reads stale,” gather:
 
-- **Write confirmation:** thao tác có thực sự COMMIT hay chỉ flush/queue một công việc?
-- **Primary read:** bản ghi trên primary ở version nào?
-- **Read routing:** request GET đã đi primary, replica nào, cache nào hay projection nào?
-- **Replica progress:** standby đã replay tới đâu so với fence cần thấy?
-- **Cache:** hit/miss, key, version, TTL, lần invalidation và nguồn nạp lại.
-- **Transaction/context:** query có chạy trong snapshot cũ hoặc dùng entity managed trước đó không?
-- **Client:** có response từ request cũ đến muộn ghi đè trạng thái mới trong UI không?
+- **Write confirmation:** did the operation truly `COMMIT` or only flush/enqueue work?
+- **Primary read:** what version is the record at on primary?
+- **Read routing:** did the `GET` go to primary, which replica, which cache, or which projection?
+- **Replica progress:** how far has the standby replayed compared to the required fence?
+- **Cache:** hit/miss, key, version, TTL, last invalidation, and reload source.
+- **Transaction/context:** did the query run in an older snapshot or reuse a previously managed entity?
+- **Client:** did a late response from an earlier request overwrite newer UI state?
 
-### 18.1. Một số truy vấn PostgreSQL phục vụ điều tra
+### 18.1. PostgreSQL Diagnostic Queries
 
-Trên primary (với quyền phù hợp):
+On primary (with appropriate privileges):
 
 ~~~sql
 SELECT application_name,
@@ -657,7 +657,7 @@ SELECT application_name,
 FROM pg_stat_replication;
 ~~~
 
-Trên standby:
+On standby:
 
 ~~~sql
 SELECT pg_is_in_recovery() AS is_standby,
@@ -666,162 +666,162 @@ SELECT pg_is_in_recovery() AS is_standby,
        pg_last_xact_replay_timestamp() AS last_replayed_commit_time;
 ~~~
 
-Hai giá trị **receive_lsn** và **replay_lsn** có thể khác nhau: WAL đã tới standby nhưng chưa được áp dụng đầy đủ. Một chỉ số thời gian lag không tự chứng minh request cụ thể đã được replay. Các cột và quyền quan sát phụ thuộc phiên bản PostgreSQL; nếu dùng logical replication, cách theo dõi và bảo đảm có thể khác.
+`receive_lsn` and `replay_lsn` can differ: WAL has arrived at the standby without yet being fully applied. A time-lag metric does not by itself prove a specific request has been replayed. Columns and observation privileges depend on the PostgreSQL version; with logical replication, monitoring and guarantees can differ.
 
-### 18.2. Metrics ở ứng dụng Java
+### 18.2. Metrics in the Java Application
 
-Các số liệu đáng theo dõi:
+Metrics worth tracking:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| **ryw_primary_fallback_total** | Số lần phải đọc primary vì replica/cache chưa đủ mới |
-| **ryw_fence_wait_duration** | Thời gian chờ standby đạt watermark |
-| **replica_read_stale_total** | Số lần phiên bản đọc thấp hơn yêu cầu |
-| **cache_stale_hit_total** | Cache trả phiên bản thấp hơn minVersion |
-| **cache_invalidation_delay** | Độ trễ từ commit tới lúc invalidation được áp |
-| **primary_read_qps / replica_read_qps** | Tải tương đối ở từng đường đọc |
-| **read_after_write_violation_total** | Trường hợp quan sát thấy vi phạm hợp đồng nhất quán đã định nghĩa |
+| `ryw_primary_fallback_total` | Number of fallbacks to primary because replica/cache was not fresh enough |
+| `ryw_fence_wait_duration` | Time spent waiting for standby to reach watermark |
+| `replica_read_stale_total` | Count of reads returning a version lower than required |
+| `cache_stale_hit_total` | Cache returned a version lower than `minVersion` |
+| `cache_invalidation_delay` | Latency from commit until invalidation is applied |
+| `primary_read_qps` / `replica_read_qps` | Relative load on each read path |
+| `read_after_write_violation_total` | Observed violations of the defined consistency contract |
 
-Đừng chỉ ghi một metric chung “database latency”. Cần biết chính xác request đi qua nguồn nào, snapshot/context nào và version nhận được. Không đưa dữ liệu hồ sơ, token phiên hay thông tin nhạy cảm vào log mà không có chính sách bảo vệ.
+Do not log only a generic “database latency” metric. You need to know exactly which source, snapshot/context, and version a request used. Never write profile data, session tokens, or sensitive information into logs without protection policies.
 
-## 19. Chiến lược fallback và xử lý lỗi
+## 19. Fallback Strategies and Failure Handling
 
-Khi replica quá chậm hoặc không khả dụng, có một số lựa chọn:
+When replicas are too slow or unavailable, options include:
 
-1. **Fallback primary:** ưu tiên tính mới, tăng tải primary. Cần giới hạn tải và bảo vệ primary khỏi bị dồn đọc trong sự cố diện rộng.
-2. **Wait with deadline:** đợi replica đạt fence trong khoảng thời gian cho phép, rồi chuyển primary hoặc trả trạng thái rõ ràng nếu không đáp ứng SLA.
-3. **Trả trạng thái pending:** phù hợp cho projection bất đồng bộ, nơi hợp đồng cho phép nội dung chưa xuất hiện ngay; cần endpoint trạng thái hoặc polling hợp lý.
-4. **Đọc cache có version gate:** chỉ nhận cache entry nếu đáp ứng minVersion; nếu không, bỏ qua.
-5. **Degrade có thông báo:** với dashboard không quan trọng, có thể hiển thị “Dữ liệu cập nhật đến ...” thay vì giả vờ mới nhất.
+1. **Primary fallback:** prioritizes freshness, increases primary load. Needs load limiting to protect primary from read storms during widespread outages.
+2. **Wait with deadline:** wait for replica to reach fence within an allowed window, then fall back to primary or return a clear status if SLA cannot be met.
+3. **Return pending status:** suitable for asynchronous projections where the contract allows content not to appear immediately; requires a status endpoint or sensible polling.
+4. **Version-gated cache read:** accept cached entry only if it satisfies `minVersion`; otherwise skip it.
+5. **Degrade with disclosure:** for non-critical dashboards, display “Data updated as of ...” instead of pretending it is latest.
 
-Không nên retry GET liên tục không giới hạn khi replica chậm. Việc chờ nhiều vòng gây thêm tải, giữ connection lâu và có thể làm chính replica chậm hơn. Đặt deadline, backoff ngắn có jitter nếu cần, và cơ chế backpressure.
+Do not retry `GET` indefinitely when a replica lags. Multi-round waiting adds load, holds connections open longer, and can slow the replica further. Set deadlines, short jittered backoff if needed, and backpressure.
 
-### 19.1. Trường hợp commit chưa rõ kết quả
+### 19.1. Ambiguous Commit Outcome Case
 
-Nếu client gửi COMMIT và mất kết nối trước khi nhận phản hồi, nó **chưa thể nói chắc ghi đã thành công**. Lúc này vấn đề không chỉ là RYW; trước hết phải xác định trạng thái của **ý định ghi**:
+If a client sends `COMMIT` and loses connection before receiving a response, it **cannot yet be sure the write succeeded**. At this point the problem is not just RYW; first determine the state of the **write intent**:
 
 ~~~text
-request_id ổn định
+stable request_id
     |
-    +-- Tra ở primary: thao tác đã commit?
+    +-- Check primary: did the operation commit?
     |       |
-    |       +-- Có: lấy version/fence, bảo đảm RYW cho lần đọc
-    |       +-- Chưa biết: không tự lặp thao tác không lũy đẳng
+    |       +-- Yes: get version/fence, ensure RYW for reads
+    |       +-- Unknown: do not blindly repeat non-idempotent work
     |
-    +-- Retry cùng request_id qua unique constraint khi an toàn
+    +-- Retry with same request_id via unique constraint when safe
 ~~~
 
-Idempotency key và kết quả nghiệp vụ nên được lưu cùng transaction ghi, để request lặp có thể đối chiếu thay vì tạo thêm đơn hoặc trừ tiền hai lần.
+Idempotency keys and business outcomes should be stored in the same write transaction so duplicate requests can reconcile instead of creating extra orders or charging twice.
 
-## 20. Kiểm thử read-your-writes có kiểm soát
+## 20. Controlled Read-Your-Writes Testing
 
-Kiểm thử chỉ trên một database đơn lẻ không đủ xác minh routing qua replica/cache. Cần các trường hợp:
+Testing on a single standalone database cannot verify routing across replicas/caches. Cases needed:
 
-1. **Ghi rồi đọc primary:** cập nhật profile, đợi COMMIT thành công, mở transaction đọc mới, xác minh version đã cập nhật.
-2. **Replica chậm:** chặn/giảm tốc replication trong môi trường test có kiểm soát; request mang minVersion phải chờ hoặc fallback, không trả bản cũ như bản mới.
-3. **Cache cũ:** nạp trước version 7 vào cache, ghi version 8, kiểm tra GET yêu cầu minVersion=8 không trả version 7.
-4. **Race nạp lại cache:** một GET đã lấy bản cũ, sau đó UPDATE commit và invalidate, rồi GET cũ mới ghi cache; kiểm tra version gate hoặc CAS loại dữ liệu stale.
-5. **Nhiều API instance:** PUT tại instance A, GET tại instance B; token/affinity phải được bảo toàn.
-6. **Nhiều lần ghi:** người dùng tạo version 8 rồi 9; các lần đọc phải đáp ứng mốc cao nhất theo hợp đồng.
-7. **Commit thất bại hoặc không rõ kết quả:** không phát token cam kết thành công trước COMMIT; dùng đối soát khi kết quả bất định.
-8. **Failover:** token LSN thuộc timeline/cluster cũ phải được xử lý an toàn, không so sánh bừa với mốc trên primary mới.
-9. **Transaction snapshot cũ:** REPEATABLE READ bắt đầu trước ghi có thể nhìn thấy cũ; router cần transaction/snapshot mới.
-10. **Xóa bản ghi:** GET không thấy hàng có thể là do lag hoặc xóa thực sự; đảm bảo tombstone/fence hoặc primary fallback theo hợp đồng.
+1. **Write then read primary:** update profile, await `COMMIT` success, open a fresh read transaction, verify updated version.
+2. **Lagging replica:** pause/throttle replication in a controlled test environment; requests carrying `minVersion` must wait or fall back, never returning stale copies as fresh.
+3. **Stale cache:** pre-load version 7 into cache, write version 8, verify `GET` requesting `minVersion=8` does not return version 7.
+4. **Cache repopulation race:** a `GET` reads stale copy, then `UPDATE` commits and invalidates, then old `GET` writes cache; verify version gate or CAS rejects stale data.
+5. **Multiple API instances:** `PUT` on instance A, `GET` on instance B; token/affinity must be preserved.
+6. **Multiple writes:** user creates version 8 then 9; subsequent reads must satisfy the highest mark per contract.
+7. **Failed or unknown commit:** never issue a success-committed token before `COMMIT`; use reconciliation when outcome is uncertain.
+8. **Failover:** LSN tokens from an old timeline/cluster must be handled safely, never compared blindly against marks on the new primary.
+9. **Old transaction snapshot:** `REPEATABLE READ` started before a write can see old data; router needs a fresh transaction/snapshot.
+10. **Deleted records:** `GET` seeing no row could mean lag or actual deletion; ensure tombstones/fences or primary fallback per contract.
 
-Nên dùng **điểm đồng bộ rõ ràng trong test**, giả lập replication/cache delay và xác minh version, thay vì chỉ chèn một **Thread.sleep(1000)** rồi hy vọng timing trùng với race condition. Đo cả correctness và thời gian fallback để biết chi phí bảo đảm RYW.
+Use **explicit synchronization points in tests**, simulate replication/cache delays, and assert versions rather than inserting `Thread.sleep(1000)` hoping timings hit the race condition. Measure both correctness and fallback latency to understand the cost of RYW guarantees.
 
-## 21. Những ngộ nhận thường gặp
+## 21. Common Misconceptions
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “COMMIT thành công nên GET nào cũng thấy ngay.” | GET có thể đi replica, cache hoặc projection chưa cập nhật |
-| “Đọc primary luôn mới bất kể transaction nào.” | Snapshot cũ hoặc persistence context stale vẫn có thể trả dữ liệu cũ |
-| “Dùng READ COMMITTED là giải quyết được replica lag.” | Isolation cục bộ không điều khiển tiến độ replica |
-| “Gửi @Transactional(readOnly=true) thì có RYW.” | readOnly không buộc đọc primary hoặc đợi replica |
-| “Xóa cache trước COMMIT là an toàn.” | Có thể bị nạp lại bản cũ khi transaction chưa commit |
-| “Xóa cache sau COMMIT thì không bao giờ stale.” | GET song song có thể nạp lại bản cũ; còn nguy cơ crash trước invalidation |
-| “TTL ngắn đồng nghĩa đọc thấy ghi ngay.” | TTL chỉ hạn chế thời gian cũ, không cho bảo đảm tức thì |
-| “Replica đã nhận WAL nghĩa là query đã thấy.” | Phải phân biệt nhận, flush và replay WAL |
-| “LSN ở hai cluster bất kỳ so sánh được.” | LSN chỉ có nghĩa theo đúng lịch sử WAL/timeline |
-| “RYW ngăn mất cập nhật do hai writer.” | Cần version/locking/atomic update riêng |
-| “Mỗi request có session affinity trên một server nên chắc chắn RYW.” | Router DB, cache và chuyển instance vẫn có thể phá bảo đảm |
-| “Outbox làm search index cập nhật ngay lúc COMMIT.” | Outbox lưu ý định sự kiện bền vững; consumer vẫn xử lý bất đồng bộ |
+| “COMMIT succeeded so every GET sees it right away.” | `GET` may hit a replica, cache, or projection not yet updated |
+| “Reading primary is always latest regardless of transaction.” | Old snapshots or stale persistence contexts can still return old data |
+| “Using READ COMMITTED solves replica lag.” | Local isolation does not control replica progress |
+| “Setting `@Transactional(readOnly=true)` gives RYW.” | `readOnly` does not force primary reads or replica waits |
+| “Deleting cache before COMMIT is safe.” | Concurrent readers can reload stale data before commit |
+| “Deleting cache after COMMIT is never stale.” | Concurrent `GET` can reload stale data; crash-before-invalidation risk remains |
+| “Short TTL means writes are read immediately.” | TTL only caps staleness duration; it offers no immediate guarantee |
+| “Replica received WAL means queries see it.” | Must distinguish receive, flush, and replay of WAL |
+| “LSNs from any two clusters can be compared.” | LSNs are only meaningful within the matching WAL history/timeline |
+| “RYW prevents lost updates from two writers.” | Separate versioning/locking/atomic updates are needed |
+| “Session affinity to one server guarantees RYW.” | DB routing, caches, and instance switches can still break it |
+| “Outbox updates search indexes right at COMMIT.” | Outbox persists event intent durably; consumers still run asynchronously |
 
-## 22. Bài tập tự kiểm tra
+## 22. Self-Check Exercises
 
-### Bài 1. Ghi thành công nhưng xem lại thấy cũ
+### Exercise 1. Write Succeeded Yet Reads Stale
 
-Người dùng sửa tên từ “An” thành “Bình”. PUT trả 200 sau COMMIT trên primary, GET ngay sau đi tới replica chưa replay thay đổi. Đây là lỗi ở đâu?
+A user changes their name from “An” to “Bình.” `PUT` returns `200` after `COMMIT` on primary; an immediate `GET` hits a replica that has not replayed the change. Where is the fault?
 
-**Gợi ý:** Đường đọc chưa đáp ứng read-your-writes. Có thể chuyển GET sau ghi sang primary hoặc yêu cầu replica đạt version/LSN fence trước khi trả kết quả.
+**Hint:** The read path fails to satisfy read-your-writes. Route post-write `GET`s to primary or require the replica to reach a version/LSN fence before returning results.
 
-### Bài 2. Read-your-writes hay monotonic reads?
+### Exercise 2. Read-Your-Writes or Monotonic Reads?
 
-Người dùng chỉ xem dữ liệu (không sửa). GET đầu thấy version 12, GET sau thấy version 9 vì được chuyển replica khác. Bảo đảm nào bị vi phạm?
+A user is only viewing data (no edits). The first `GET` sees version 12; the next `GET` sees version 9 after hitting a different replica. Which guarantee is violated?
 
-**Gợi ý:** **Monotonic reads**. Nếu hợp đồng chỉ bảo đảm RYW cho những thao tác do người dùng ghi, tình huống này cần quy tắc phiên đọc bổ sung.
+**Hint:** **Monotonic reads**. If the contract only guarantees RYW for user writes, this scenario needs an additional read-session rule.
 
-### Bài 3. Flush và commit
+### Exercise 3. Flush vs. Commit
 
-Một service JPA sửa entity rồi gọi **flush()**, sau đó transaction rollback. Có nên trả “Lưu thành công” hoặc cấp token version đã commit không?
+A JPA service modifies an entity and calls `flush()`, then the transaction rolls back. Should it return “Saved successfully” or issue a committed-version token?
 
-**Gợi ý:** Không. Flush không phải commit; dữ liệu chưa được xác nhận bền vững. Chỉ phát tín hiệu ghi thành công sau khi transaction commit thành công theo cơ chế đã chọn.
+**Hint:** No. Flush is not commit; data is not durably confirmed. Emit write-success signals only after the transaction commits successfully per chosen mechanism.
 
-### Bài 4. Cache vừa xóa đã cũ
+### Exercise 4. Freshly Deleted Cache Already Stale
 
-T1 đọc version 7 từ DB nhưng chưa ghi cache. T2 commit version 8 và xóa cache. T1 sau đó ghi version 7 vào cache. Vì sao **delete cache after commit** chưa đủ?
+T1 reads version 7 from DB without writing cache yet. T2 commits version 8 and deletes cache. T1 then writes version 7 into cache. Why is **delete cache after commit** insufficient?
 
-**Gợi ý:** GET cũ có thể tái nạp bản stale sau invalidation. Dùng version gate, CAS/versioned keys hoặc primary bypass cho yêu cầu cần RYW.
+**Hint:** An older `GET` can repopulate stale data after invalidation. Use version gates, CAS/versioned keys, or primary bypass for RYW requirements.
 
-### Bài 5. LSN fence
+### Exercise 5. LSN Fence
 
-Ứng dụng lấy **pg_current_wal_flush_lsn()** trước khi COMMIT rồi dùng mốc đó để đợi replica. Mốc này có chắc bao gồm bản ghi COMMIT của chính giao dịch không?
+An application calls `pg_current_wal_flush_lsn()` before `COMMIT` and uses that mark to wait on a replica. Is that mark guaranteed to include the transaction's own `COMMIT` record?
 
-**Gợi ý:** Không. Phải lấy fence **sau khi COMMIT thành công** hoặc dùng cơ chế khác bảo đảm fence nằm sau commit cần quan sát. Trên standby, phải kiểm tra WAL đã **replay**, không chỉ receive.
+**Hint:** No. The fence must be captured **after COMMIT succeeds** or via another mechanism ensuring the fence follows the commit to observe. On the standby, check that WAL was **replayed**, not merely received.
 
-### Bài 6. Timeout khi chờ replica
+### Exercise 6. Timeout Waiting for Replica
 
-Replica cần 15 giây để bắt kịp, nhưng API có deadline 2 giây. Làm sao giữ RYW mà không giữ request vô hạn?
+A replica needs 15 seconds to catch up, but the API has a 2-second deadline. How do you preserve RYW without blocking requests indefinitely?
 
-**Gợi ý:** Chờ có giới hạn rồi fallback primary, hoặc trả trạng thái pending minh bạch nếu hợp đồng nghiệp vụ cho phép. Không trả bản cũ như dữ liệu mới và không loop chờ vô hạn.
+**Hint:** Bounded wait then fall back to primary, or return a transparent pending state if the business contract allows. Never return stale data as fresh and never loop indefinitely.
 
-### Bài 7. Cập nhật quyền truy cập
+### Exercise 7. Updating Access Permissions
 
-Quản trị viên vừa thu hồi quyền của một người dùng, nhưng cache phân quyền còn giá trị cũ. Vì sao TTL 30 giây có thể không phù hợp?
+An admin revokes a user's permission, yet the authorization cache holds the old value. Why might a 30-second TTL be inappropriate?
 
-**Gợi ý:** Quyền truy cập cần hợp đồng nhất quán và bảo mật riêng. Chấp nhận stale đến 30 giây có thể tiếp tục cho phép thao tác không được phép; cần kiểm soát invalidation/version/nguồn kiểm tra phù hợp với mô hình đe dọa.
+**Hint:** Access rights require their own consistency and security contract. Allowing up to 30 seconds of staleness can continue permitting unauthorized actions; enforce invalidation/versioning/check paths matching the threat model.
 
-### Bài 8. Lưu trên primary, đọc bằng EntityManager cũ
+### Exercise 8. Saved on Primary, Read via Old `EntityManager`
 
-Một transaction JPA đã nạp entity version 5. Transaction khác commit version 6. Method hiện tại gọi **find** lần nữa và vẫn thấy version 5. Có nhất thiết là lỗi replica không?
+A JPA transaction loaded entity version 5. Another transaction commits version 6. The current method calls `find` again and still sees version 5. Is this necessarily a replica issue?
 
-**Gợi ý:** Không. Entity managed trong persistence context hiện tại hoặc snapshot REPEATABLE READ có thể làm dữ liệu cũ vẫn được thấy. Cần xem lifecycle, isolation và việc có dùng context/transaction mới hay không.
+**Hint:** No. A managed entity in the current persistence context or a `REPEATABLE READ` snapshot can keep old data visible. Inspect lifecycle, isolation, and whether a new context/transaction is used.
 
-### Bài 9. Search index bất đồng bộ
+### Exercise 9. Asynchronous Search Index
 
-Tạo bài viết trên primary thành công rồi tìm kiếm chưa thấy bài. Có thể áp trực tiếp fence LSN của PostgreSQL lên search index để xác nhận đã cập nhật không?
+Creating a post succeeds on primary, yet search does not find it yet. Can PostgreSQL's LSN fence be applied directly to the search index to confirm the update?
 
-**Gợi ý:** Không mặc định. Search index phải có cơ chế theo dõi offset/event version riêng và xác nhận consumer đã áp sự kiện. LSN của physical standby không tự chứng minh trạng thái ở một hệ lưu trữ khác.
+**Hint:** Not by default. The search index must track its own offset/event version and confirm the consumer applied the event. A physical standby's LSN does not prove state in a separate storage system.
 
-## 23. Checklist thiết kế read-your-writes
+## 23. Read-Your-Writes Design Checklist
 
-Trước khi triển khai một chức năng “lưu xong xem lại”, hãy xác nhận:
+Before shipping a “save and immediately view” feature, confirm:
 
-1. **Định nghĩa hợp đồng:** đọc lại của ai, trong bao lâu, trên tài nguyên nào và có cho phép phiên bản mới hơn không?
-2. **Write confirmation:** HTTP 200 có nghĩa DB đã COMMIT hay chỉ tiếp nhận công việc?
-3. **Source of truth:** nguồn nào giữ trạng thái được xác nhận? Read replica/cache/index là bản sao hay nguồn chính?
-4. **Read routing:** request tiếp theo có thể đến instance, DataSource hoặc vùng khác không?
-5. **Consistency fence:** dùng primary, version, LSN hoặc offset nào; mốc có đúng nguồn/timeline không?
-6. **Snapshot/context:** câu đọc có thể tái sử dụng transaction hoặc persistence context cũ không?
-7. **Cache:** invalidation diễn ra khi nào; có stale repopulation, TTL hoặc lỗi mất sự kiện không?
-8. **Fallback:** khi replica hoặc cache chưa đủ mới, chờ bao lâu, chuyển primary thế nào và giới hạn tải ra sao?
-9. **Error handling:** commit không rõ kết quả có request ID/idempotency và cách đối soát không?
-10. **Observability:** có version, route, lag/watermark, cache hit và metrics để xác minh SLA không?
-11. **Security:** tenant/resource và consistency token có được ủy quyền, xác thực và bảo vệ không?
-12. **Tests:** có kịch bản nhiều instance, replica lag, cache race, failover và giao dịch rollback không?
+1. **Define contract:** whose reads, for how long, on which resources, and whether newer versions are allowed?
+2. **Write confirmation:** does HTTP 200 mean DB `COMMIT`ted or merely accepted work?
+3. **Source of truth:** which source holds confirmed state? Are replicas/caches/indexes copies or primary sources?
+4. **Read routing:** can the next request land on another instance, `DataSource`, or region?
+5. **Consistency fence:** which primary, version, LSN, or offset is used; does the mark match the right source/timeline?
+6. **Snapshot/context:** can the read query reuse an old transaction or persistence context?
+7. **Cache:** when does invalidation happen; what about stale repopulation, TTL, or lost-event failures?
+8. **Fallback:** when replicas or caches lag, how long to wait, how to fall back to primary, and how to cap load?
+9. **Error handling:** do ambiguous commit outcomes have request IDs/idempotency and reconciliation?
+10. **Observability:** do version, route, lag/watermark, cache hit, and violation metrics verify the SLA?
+11. **Security:** are tenant/resource scopes and consistency tokens authorized, authenticated, and integrity-protected?
+12. **Tests:** do scenarios cover multiple instances, replica lag, cache races, failover, and transaction rollbacks?
 
-## 24. Tổng kết
+## 24. Summary
 
-**Read-your-writes** là bảo đảm rằng sau khi một người dùng đã ghi thành công, những lần đọc tiếp theo theo phạm vi đã định **không quay về trạng thái cũ hơn ghi đó**. Cần phân biệt rõ **COMMIT trên primary**, **replication replay**, **cache invalidation**, **projection bất đồng bộ** và **snapshot/persistence context** của request đọc. Mỗi tầng có thể làm dữ liệu nhìn thấy bị chậm dù bản ghi trên primary đã đúng.
+**Read-your-writes** guarantees that after a user completes a write, subsequent reads within a defined scope **do not revert to state older than that write**. Distinguish clearly between **primary COMMIT**, **replication replay**, **cache invalidation**, **async projections**, and the read request's **snapshot/persistence context**. Each layer can delay visible data even when the primary record is already correct.
 
-Giải pháp dễ kiểm chứng nhất cho use case cần thấy ngay là **đọc primary sau COMMIT bằng một transaction/snapshot mới**. Khi cần mở rộng tải đọc, có thể sử dụng **version gate, LSN/replication watermark, session token, chờ replica có deadline và primary fallback**. Với cache, invalidation sau commit là nền tảng nhưng cần tính tới **race nạp lại bản cũ**, nên kết hợp version và cơ chế thông báo bền vững khi phù hợp. Đặt tính nhất quán theo yêu cầu nghiệp vụ, đo độ trễ thực tế và kiểm thử các tình huống lỗi để tầng persistence Java vừa đúng dữ liệu, vừa giữ được hiệu năng.
+The easiest-to-verify solution for use cases requiring immediate visibility is **reading primary after COMMIT in a fresh transaction/snapshot**. When read scaling is needed, use **version gates, LSN/replication watermarks, session tokens, bounded replica waits, and primary fallbacks**. For caches, post-commit invalidation is foundational yet must address **stale repopulation races**, combining versioning and durable notifications where appropriate. Align consistency with business requirements, measure real lag, and test failure modes so the Java persistence layer preserves both data correctness and performance.

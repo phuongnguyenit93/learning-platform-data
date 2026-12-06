@@ -1,10 +1,10 @@
-# Tổng hợp bằng reduce và các điều kiện kết hợp
+# Aggregating with reduce and Associativity Laws
 
-## 1. Vì sao một phép `reduce` chạy đúng tuần tự lại có thể sai khi chạy song song?
+## 1. Why Can a `reduce` That Runs Correctly Sequentially Fail in Parallel?
 
-Trong module **DATA_PROCESSING**, Java Collections và Stream API được dùng để chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp dữ liệu. Với batch, các phép tổng hợp có thể chạy trên một danh sách hữu hạn; với streaming hay xử lý phân tán, kết quả thường được tính **từng phần** rồi ghép lại. `Stream.reduce` là một phép toán nền tảng để hiểu cả ba trường hợp.
+In the **DATA_PROCESSING** module, Java Collections and the Stream API are used to normalize, filter, transform, group, join, and aggregate data. In batch workloads, aggregations may run over a finite list; in streaming or distributed processing, results are often computed **partially** and merged afterward. `Stream.reduce` is a foundational operation for understanding all three scenarios.
 
-Xem ví dụ:
+Consider an example:
 
 ~~~java
 List<Integer> values = List.of(10, 20, 30);
@@ -12,103 +12,103 @@ int sum = values.stream().reduce(0, Integer::sum);
 System.out.println(sum); // 60
 ~~~
 
-Chuyển sang `parallelStream()` vẫn cho 60 **vì phép cộng nguyên trong miền không tràn** có phần tử trung hòa 0 và tính kết hợp:
+Switching to `parallelStream()` still yields 60 **because integer addition within a non-overflowing range** has neutral element `0` and associativity:
 
 \[
 (a+b)+c=a+(b+c),\qquad 0+a=a+0=a.
 \]
 
-Nhưng đổi thành phép trừ:
+Now change it to subtraction:
 
 ~~~java
 int result = values.parallelStream()
         .reduce(0, (a, b) -> a - b);
 ~~~
 
-không còn phép gộp đúng theo ý nghĩa “lấy 0 rồi trừ lần lượt từng phần tử”, bởi:
+This is no longer a valid merge for "start from 0 and subtract each element in turn", because:
 
 \[
 (10-20)-30=-40,\quad 10-(20-30)=0.
 \]
 
-**Phép trừ không kết hợp**. Những partition khác nhau và cây merge khác nhau có thể tạo kết quả khác nhau. Ngay cả khi chạy tuần tự cho một kết quả có vẻ hợp lý, việc dùng `reduce` như một phép tổng hợp có thể phân rã đã sai về thiết kế.
+**Subtraction is not associative.** Different partitions and different merge trees can produce different results. Even if sequential execution produces a seemingly plausible answer, using `reduce` as a decomposable aggregation here is already wrong by design.
 
-**Mục tiêu của bài:** viết các phép `reduce` **đúng về đại số và ngữ nghĩa dữ liệu**, nhất là khi đổi encounter order, parallelism, shard, batch size, retry, cửa sổ thời gian hoặc cấu trúc merge. Ta phân biệt tính kết hợp (*associativity*) với tính giao hoán (*commutativity*), phần tử trung hòa (*identity*), accumulator/combiner, tính thuần (*purity*) và các giới hạn số học.
+**Goal of this lesson:** write `reduce` operations that are **algebraically and semantically sound**, especially when encounter order, parallelism, sharding, batch size, retries, time windows, or merge trees change. We distinguish *associativity* from *commutativity*, *identity* elements, accumulators/combiners, *purity*, and numeric limits.
 
-## 2. Mô hình: từ dãy dữ liệu đến một giá trị tổng hợp
+## 2. Model: From a Sequence of Data to One Aggregated Value
 
-Có thể xem `reduce` là quá trình gộp nhiều phần tử thành **một kết quả**, thông qua một quy tắc kết hợp. Với tổng tiền, quy tắc là cộng; với số đơn, là tăng bộ đếm; với tìm max, là chọn giá trị lớn hơn; với trạng thái `(sum,count)`, là cộng từng thành phần.
+`reduce` can be viewed as combining many elements into **a single result** through a combining rule. For total amount, the rule is addition; for order count, incrementing a counter; for maximum, picking the larger value; for `(sum, count)` state, component-wise addition.
 
 ~~~mermaid
 flowchart TD
-    A["Đầu vào đã validate và lọc"] --> B["Chia các phần tử thành những đoạn"]
-    B --> C["Reduce đoạn P0 -> partial0"]
-    B --> D["Reduce đoạn P1 -> partial1"]
-    B --> E["Reduce đoạn P2 -> partial2"]
+    A["Validated and filtered input"] --> B["Split elements into segments"]
+    B --> C["Reduce segment P0 -> partial0"]
+    B --> D["Reduce segment P1 -> partial1"]
+    B --> E["Reduce segment P2 -> partial2"]
     C --> F["Combine partials"]
     D --> F
     E --> F
-    F --> G["Kiểm chứng identity, coverage, sum/count"]
-    G --> H["Result có version / commit"]
+    F --> G["Verify identity, coverage, sum/count"]
+    G --> H["Versioned / committed result"]
 ~~~
 
-Sơ đồ biểu thị *khả năng* phân rã, không khẳng định Java Stream API tạo đúng ba đoạn hay dùng cây merge cụ thể. Java có thể chia task và ghép partial theo cách khác; trong hệ phân tán, coordinator/engine có thể chọn thứ tự merge khác. **Phép gộp phải hợp lệ với mọi cách đặt dấu ngoặc mà ngữ nghĩa của bài toán cho phép.**
+The diagram illustrates the *capability* to decompose, not a claim that the Java Stream API creates exactly three segments or a specific merge tree. Java may split tasks and combine partials differently; in distributed systems, the coordinator/engine may pick another merge order. **The combining rule must hold under every parenthesization allowed by the problem's semantics.**
 
-### 2.1. Điều kiện toán học căn bản
+### 2.1. Core Mathematical Conditions
 
-Với một phép gộp `⊕` và giá trị trung hòa `e`, điều kiện quan trọng là:
+Given a combining operation `⊕` and neutral value `e`, the essential conditions are:
 
-**Kết hợp (associativity):**
+**Associativity:**
 
 \[
 (x\oplus y)\oplus z = x\oplus(y\oplus z).
 \]
 
-**Phần tử trung hòa (identity):**
+**Identity element:**
 
 \[
 e\oplus x = x,\qquad x\oplus e=x.
 \]
 
-Một tập hợp với phép toán có tính kết hợp và identity thường được gọi là **monoid**. Không cần dùng thuật ngữ này để viết Java, nhưng đây là một mô hình hữu ích để kiểm tra `reduce`.
+A set equipped with an associative operation and an identity element is often called a **monoid**. You do not need the terminology to write Java, but it is a useful model for checking `reduce`.
 
-**Tính giao hoán (commutativity)** là một tính chất khác:
+**Commutativity** is a distinct property:
 
 \[
 x\oplus y=y\oplus x.
 \]
 
-Giao hoán **không phải điều kiện bắt buộc cho mọi phép reduce có thứ tự**. Ví dụ nối chuỗi là kết hợp nhưng không giao hoán: `"AB" + "C" = "ABC"`, còn `"C" + "AB" = "CAB"`. Nếu nguồn có encounter order và phép reduction bảo toàn thứ tự, nối chuỗi có thể có ngữ nghĩa hợp lệ; nếu đánh mất thứ tự hoặc trộn partial không có thứ tự, kết quả có thể đổi.
+Commutativity is **not mandatory for every ordered reduction**. For example, string concatenation is associative but non-commutative: `"AB" + "C" = "ABC"`, whereas `"C" + "AB" = "CAB"`. If the source has an encounter order and reduction preserves order, string concatenation has valid semantics; if order is lost or partials are mixed out of order, the result can change.
 
-### 2.2. Tổng hợp theo nguồn và theo trạng thái
+### 2.2. Aggregating Across Input Type vs. State Type
 
-Nếu dữ liệu đầu vào là `Order` nhưng kết quả là `Totals(sum,count)`, ta cần phép:
+If the input elements are `Order`s while the result is `Totals(sum, count)`, we need:
 
 \[
 accumulate(Totals,Order)\to Totals
 \]
 
-và phép:
+and:
 
 \[
 combine(Totals,Totals)\to Totals.
 \]
 
-Chúng **khác kiểu và khác vai trò**. Một quy tắc gộp partials đúng phải khớp với cách accumulator biến một phần tử thành trạng thái. Đây là cốt lõi của overload ba tham số của `reduce`.
+They have **different types and roles**. A correct partial-merging rule must align with how the accumulator converts an element into state. This is the core of the three-argument overload of `reduce`.
 
-## 3. Ba dạng của `Stream.reduce` trong Java 17
+## 3. Three Forms of `Stream.reduce` in Java 17
 
-Java 17 cung cấp ba overload:
+Java 17 provides three overloads:
 
-| Dạng | Chữ ký ý tưởng | Khi dùng |
+| Form | Conceptual signature | When to use |
 | --- | --- | --- |
-| Không identity | `Optional<T> reduce(BinaryOperator<T> accumulator)` | Khi không có giá trị “mặc định” phù hợp hoặc cần phân biệt stream rỗng |
-| Có identity, cùng kiểu | `T reduce(T identity, BinaryOperator<T> accumulator)` | Input và output đều là `T`; có neutral value đúng |
-| Khác kiểu kết quả | `<U> U reduce(U identity, BiFunction<U,? super T,U> accumulator, BinaryOperator<U> combiner)` | Input `T`, state `U`; cần phép gộp các partial states |
+| No identity | `Optional<T> reduce(BinaryOperator<T> accumulator)` | When no "default" value fits or empty streams must be distinguished |
+| With identity, same type | `T reduce(T identity, BinaryOperator<T> accumulator)` | Input and output are both `T`; a valid neutral value exists |
+| Different result type | `<U> U reduce(U identity, BiFunction<U,? super T,U> accumulator, BinaryOperator<U> combiner)` | Input `T`, state `U`; requires combining partial states |
 
-Ở cả ba dạng, operation phải phù hợp với hợp đồng reduction: **associative** và **non-interfering** (không can thiệp dữ liệu nguồn); với việc thực thi song song, mọi lambda/biểu thức phải tránh state chia sẻ và không phụ thuộc thứ tự thực thi ngoài những bảo đảm của nguồn.
+In all three forms, the operation must honor the reduction contract: **associative** and **non-interfering** (do not mutate the source data); for parallel execution, every lambda/expression must avoid shared mutable state and not depend on execution order beyond source guarantees.
 
-### 3.1. `reduce(BinaryOperator<T>)`: kết quả có thể rỗng
+### 3.1. `reduce(BinaryOperator<T>)`: Result May Be Empty
 
 ~~~java
 Optional<Long> maximum = List.of(12L, 7L, 25L)
@@ -118,7 +118,7 @@ Optional<Long> maximum = List.of(12L, 7L, 25L)
 System.out.println(maximum.orElseThrow()); // 25
 ~~~
 
-Nếu stream rỗng:
+If the stream is empty:
 
 ~~~java
 Optional<Long> emptyMax = Stream.<Long>empty()
@@ -126,11 +126,11 @@ Optional<Long> emptyMax = Stream.<Long>empty()
 System.out.println(emptyMax.isEmpty()); // true
 ~~~
 
-Với phép tìm maximum, `Optional.empty()` phân biệt **không có bản ghi** với một maximum thực sự bằng 0 hoặc `Long.MIN_VALUE`. Nếu nghiệp vụ cho phép không có dữ liệu, hãy thiết kế cách xử lý Optional rõ ràng, không ép mọi stream rỗng thành 0 mà không có hợp đồng.
+For maximum, `Optional.empty()` distinguishes **no records** from a genuine maximum of `0` or `Long.MIN_VALUE`. If the business allows empty data, handle `Optional` explicitly rather than silently forcing every empty stream to `0` without a contract.
 
-**Lưu ý về null:** reduction không được dùng `null` như kết quả accumulator; trường hợp phép reduce không identity cho ra null có thể dẫn tới `NullPointerException` theo hợp đồng API. Chọn kiểu dữ liệu/value object có ý nghĩa thay vì dùng null làm tín hiệu rỗng.
+**Note on null:** A reduction must not return `null` from the accumulator; when a no-identity reduction produces `null`, it can trigger a `NullPointerException` per API contract. Choose meaningful types/value objects instead of `null` as an empty signal.
 
-### 3.2. `reduce(identity, accumulator)`: cùng kiểu đầu vào/đầu ra
+### 3.2. `reduce(identity, accumulator)`: Same Input and Output Type
 
 ~~~java
 long total = Stream.of(100L, 200L, 300L)
@@ -140,18 +140,18 @@ long product = Stream.of(2L, 3L, 4L)
         .reduce(1L, (a, b) -> Math.multiplyExact(a, b));
 ~~~
 
-Số 0 là identity của phép cộng, số 1 là identity của phép nhân. **Không dùng identity = 1 cho tổng** hoặc identity = 0 cho tích nếu muốn kết quả cộng/tích thông thường.
+`0` is the identity for addition, and `1` is the identity for multiplication. **Never use identity = 1 for sum** or identity = 0 for product if you want standard sums/products.
 
-Trường hợp stream rỗng, overload này trả **identity**:
+When the stream is empty, this overload returns **identity**:
 
 ~~~java
 long emptySum = Stream.<Long>empty()
         .reduce(0L, Long::sum); // 0
 ~~~
 
-Điều đó hợp lệ nếu `sum(empty)=0` theo contract. Với average, `count=0` có thể làm giá trị trung bình **không xác định**, dù sum=0 là một identity đúng.
+That is valid if `sum(empty) = 0` under your contract. For average, `count = 0` makes the average **undefined**, even though `sum = 0` is a valid identity.
 
-### 3.3. `reduce(identity, accumulator, combiner)`: khác kiểu
+### 3.3. `reduce(identity, accumulator, combiner)`: Different Types
 
 ~~~java
 record Totals(long sum, long count) {
@@ -171,49 +171,49 @@ Totals totals = orders.stream().reduce(
         Totals::plus);
 ~~~
 
-Ở đây:
+Here:
 
-- `identity` có kiểu `Totals`.
-- `accumulator` nhận `Totals` và `Order`, trả `Totals` mới.
-- `combiner` nhận **hai `Totals`**, trả `Totals`.
-- Không lambda nào mutate state cũ; `Totals` là record bất biến.
-- `Math.addExact` giúp phát hiện tràn `long`, nhưng không thể thay một contract dữ liệu bảo đảm cùng currency/scale.
+- `identity` has type `Totals`.
+- `accumulator` takes `Totals` and `Order` and returns a new `Totals`.
+- `combiner` takes **two `Totals`** and returns a `Totals`.
+- No lambda mutates old state; `Totals` is an immutable record.
+- `Math.addExact` detects `long` overflow, though it cannot replace a data contract ensuring identical currency and scale.
 
-**Cảnh báo:** với kiểu số nguyên có dấu, mọi cách đặt dấu ngoặc trên các **số rất lớn và có hủy nhau** có thể gặp overflow trung gian theo `Math.addExact` ngay cả khi tổng toán học cuối nằm trong miền `long`. Nếu bài toán cần bảo đảm tổng mọi thứ tự gộp trong miền lớn, dùng `BigInteger`/`BigDecimal`, hoặc chứng minh chắc chắn tổng trung gian không vượt miền.
+**Warning:** With signed integer types, certain parenthesizations over **very large values with cancellation** can trigger intermediate overflow in `Math.addExact` even when the final mathematical sum fits in `long`. If your problem requires guaranteed summation across all merge orders over large ranges, use `BigInteger`/`BigDecimal` or prove intermediate sums cannot exceed bounds.
 
-## 4. Hợp đồng chính xác của overload ba tham số
+## 4. Exact Contract of the Three-Argument Overload
 
-Đây là nơi nhiều lỗi `parallelStream()` phát sinh.
+This is where many `parallelStream()` bugs originate.
 
-### 4.1. `combiner` phải kết hợp và có identity
+### 4.1. `combiner` Must Be Associative and Have an Identity
 
-Nếu `U` là kiểu accumulator state, với mọi trạng thái hợp lệ `u,v,w`:
+If `U` is the accumulator state type, for all valid states `u, v, w`:
 
 \[
 (u\oplus v)\oplus w=u\oplus(v\oplus w)
 \]
 
-và `identity` là neutral:
+and `identity` is neutral:
 
 \[
 identity\oplus u=u,\quad u\oplus identity=u.
 \]
 
-Với `Totals(sum,count)`, `⊕` cộng từng thành phần. Với dữ liệu trong miền không tràn, nó có tính kết hợp và neutral `Totals(0,0)`.
+For `Totals(sum, count)`, `⊕` adds component-wise. Within non-overflowing ranges, it is associative with neutral element `Totals(0, 0)`.
 
-### 4.2. `combiner` phải tương thích với `accumulator`
+### 4.2. `combiner` Must Be Compatible with `accumulator`
 
-Một điều kiện quan trọng của Java API là:
+A critical requirement of the Java API is:
 
 \[
 combiner(u, accumulator(identity,t)) = accumulator(u,t)
 \]
 
-cho mọi `u` và phần tử `t` hợp lệ.
+for all valid `u` and elements `t`.
 
-Ý nghĩa: “gộp state u với partial của một phần tử t” phải tương đương “đưa trực tiếp t vào u”.
+Meaning: "combining state `u` with the single-element partial of `t`" must equal "accumulating `t` directly into `u`".
 
-Ví dụ đúng:
+Valid example:
 
 ~~~java
 Totals identity = new Totals(0, 0);
@@ -228,10 +228,10 @@ Totals viaAccumulate = u.plus(
 System.out.println(viaPartial.equals(viaAccumulate)); // true
 ~~~
 
-Ví dụ sai khi accumulator cộng tiền nhưng combiner lại chọn `max`:
+Incorrect example where the accumulator sums amounts while the combiner takes `max`:
 
 ~~~java
-// SAI: merge partials bằng max thay vì sum.
+// WRONG: merging partials using max instead of sum.
 var bad = orders.parallelStream().reduce(
         new Totals(0, 0),
         (s, o) -> s.plus(new Totals(o.amountCents(), 1)),
@@ -239,14 +239,14 @@ var bad = orders.parallelStream().reduce(
                 left.sum() >= right.sum() ? left : right);
 ~~~
 
-`max` có thể associative theo một cách chọn, nhưng **không tương thích** với accumulator cộng dồn. Nó làm mất đóng góp của các partition khác. **Một combiner associative chưa đủ; nó còn phải kết hợp đúng kiểu trạng thái mà accumulator tạo ra.**
+`max` may be associative in one sense, yet it is **incompatible** with an additive accumulator. It drops contributions from other partitions. **An associative combiner alone is insufficient; it must combine the state type consistently with what the accumulator produces.**
 
-### 4.3. Identity phải là giá trị trung hòa thực sự
+### 4.3. Identity Must Be a Genuine Neutral Element
 
-Một lỗi khác:
+Another bug:
 
 ~~~java
-// SAI: "identity" đã chứa một đơn.
+// WRONG: "identity" already contains an order.
 Totals wrongIdentity = new Totals(100, 1);
 Totals bad = orders.parallelStream().reduce(
         wrongIdentity,
@@ -254,17 +254,17 @@ Totals bad = orders.parallelStream().reduce(
         Totals::plus);
 ~~~
 
-Với parallel reduce, mỗi partial có thể bắt đầu từ identity. Nếu identity đã chứa một đóng góp, kết quả bị cộng đóng góp đó nhiều lần phụ thuộc cách chia task. Ngay cả chạy tuần tự, kết quả cũng đã bị cộng thừa một lần.
+In parallel reduce, each partial task may start from `identity`. If `identity` already carries a contribution, that contribution is added repeatedly depending on task splitting. Even sequentially, the result is inflated by one extra contribution.
 
-### 4.4. Stateless, non-interfering và tính thuần
+### 4.4. Stateless, Non-Interfering, and Pure
 
-Reduction nên dựa trên **giá trị đầu vào** và **state do chính phép reduce tạo ra**, không phụ thuộc một `ArrayList`/`HashMap` shared mutable bên ngoài. Không mutate source collection trong khi stream đang đọc nó. Không cập nhật một biến `sum` hoặc `counter` dùng chung từ nhiều threads bên trong `map`/`reduce`.
+A reduction should depend only on **input values** and **state produced by the reduction itself**, never on an external shared mutable `ArrayList`/`HashMap`. Never mutate the source collection while a stream is reading it. Never update a shared `sum` or `counter` across threads inside `map`/`reduce`.
 
-**Không nhầm một accumulator bất biến với “bất kỳ accumulator mutable nào cũng sai”.** `collect` dùng mutable accumulation **có chủ đích**, nhưng cấp container riêng qua supplier và merge theo combiner đúng. `reduce` không bảo đảm cấp một mutable identity riêng cho mỗi task; dùng mutation ở đó rất dễ phá hợp đồng.
+**Do not confuse an immutable accumulator with "any mutable accumulator is wrong".** `collect` uses mutable accumulation **by design**, supplying fresh containers via `supplier` and merging via a valid `combiner`. `reduce` makes no guarantee of supplying a fresh mutable `identity` per task; mutating `identity` in `reduce` easily breaks its contract.
 
-## 5. Điều kiện kết hợp không đồng nghĩa tính giao hoán
+## 5. Associativity Does Not Mean Commutativity
 
-### 5.1. Nối chuỗi: kết hợp nhưng không giao hoán
+### 5.1. String Concatenation: Associative but Not Commutative
 
 ~~~java
 String text = Stream.of("A", "B", "C")
@@ -273,15 +273,15 @@ String text = Stream.of("A", "B", "C")
 System.out.println(text); // ABC
 ~~~
 
-Nối chuỗi **associative** trên giá trị `String`:
+String concatenation is **associative** over `String` values:
 
 \[
 ("A"+"B")+"C"="A"+("B"+"C").
 \]
 
-Nhưng `"A"+"B"` khác `"B"+"A"`. Với một **ordered stream** và reduction có encounter-order semantics, thứ tự được giữ theo hợp đồng. Nếu dùng nguồn unordered hoặc tự merge partial theo thứ tự hoàn thành RPC, thứ tự có thể khác; nếu cần output deterministic, gắn `sequence`/`comparator` và xử lý order một cách tường minh.
+However, `"A" + "B"` differs from `"B" + "A"`. With an **ordered stream** and a reduction respecting encounter-order semantics, order is preserved per contract. If the source is unordered or partials are manually merged in RPC completion order, the order may change; when deterministic output is required, attach a `sequence`/`comparator` and handle ordering explicitly.
 
-### 5.2. Phép trừ: không kết hợp
+### 5.2. Subtraction: Not Associative
 
 ~~~java
 int sequential = List.of(10, 20, 30).stream()
@@ -289,36 +289,36 @@ int sequential = List.of(10, 20, 30).stream()
 // sequential = -60
 ~~~
 
-Chạy parallel không được mong đợi có kết quả giống `-60`. Cũng không dùng `(a - b)` làm combiner cho các partial sums. Nếu nghiệp vụ là **tổng số tiền có dấu**, biến từng record thành signed delta rồi **cộng** bằng một phép kết hợp hợp lệ:
+Parallel execution must not be expected to produce `-60`. Nor should `(a - b)` be used as a combiner for partial sums. If the business logic is **summing signed amounts**, convert each record into a signed delta and **add** using a valid associative operation:
 
 ~~~java
 long signedTotal = deltas.stream()
         .reduce(0L, Math::addExact);
 ~~~
 
-Tại đây phép toán tổng hợp là cộng. Các dấu âm đã nằm trong **dữ liệu**, không phải trong combiner.
+Here the aggregation operation is addition. Negative signs live inside **the data**, not inside the combiner.
 
-### 5.3. Giá trị bất biến, kết hợp hợp lệ và ý nghĩa thực
+### 5.3. Neutral Values, Valid Associativity, and Real Meaning
 
-Phép `Math.max` là associative và commutative, nhưng cần một domain để chọn identity. Nếu dữ liệu chỉ là `long` bất kỳ, `Long.MIN_VALUE` là identity cho max trên miền `long`, tuy nhiên kết quả max của một stream rỗng bằng `Long.MIN_VALUE` có thể gây hiểu nhầm. Dùng `OptionalLong`/`Optional<T>` khi bài toán cần phân biệt “không có giá trị”.
+`Math.max` is both associative and commutative, yet it still requires a domain to choose an identity. On arbitrary `long` data, `Long.MIN_VALUE` is the identity for max, yet returning `Long.MIN_VALUE` for an empty stream can mislead callers. Use `OptionalLong`/`Optional<T>` when you must distinguish "no value present".
 
-### 5.4. Thứ tự xử lý và tính kết hợp là hai vấn đề
+### 5.4. Processing Order and Associativity Are Two Separate Concerns
 
-Phép nối chuỗi có thể associative nhưng **không** cho phép đảo thứ tự tùy ý. Phép cộng chính xác có thể associative và commutative, nên đổi thứ tự không đổi kết quả. Phép lấy “record cuối cùng theo event time” không thể xác định chỉ bằng **thứ tự phần tử đến** khi xử lý phân tán. Cần comparator tổng và tie-breaker:
+Concatenation is associative yet **forbids** arbitrary reordering. Exact addition is associative and commutative, so reordering does not change the result. Taking the "latest record by event time" cannot be determined from **arrival order** in distributed processing. It requires a total comparator and tie-breaker:
 
 \[
 latest(a,b)=
 \begin{cases}
 a,& (eventTime,sequence,sourceId)_a \ge (eventTime,sequence,sourceId)_b\\
-b,& \text{ngược lại}.
+b,& \text{otherwise}.
 \end{cases}
 \]
 
-Nếu comparator là một **thứ tự toàn phần** và tie-breaker ổn định, phép lấy max theo comparator có thể kết hợp và dùng như reduction; còn “last callback to arrive” không phải một thứ tự nghiệp vụ đáng tin.
+If the comparator forms a **total order** with a deterministic tie-breaker, taking the max by that comparator is associative and usable as a reduction; "last callback to arrive" is not a reliable business ordering.
 
-## 6. Tính kết hợp của số học: các bẫy ít thấy
+## 6. Numeric Associativity Pitfalls
 
-### 6.1. `double` không kết hợp theo số học máy
+### 6.1. `double` Is Not Associative in Machine Arithmetic
 
 ~~~java
 double a = 1e16;
@@ -329,35 +329,35 @@ double left = (a + b) + c;  // 1.0
 double right = a + (b + c); // 0.0
 ~~~
 
-Trong toán học, cộng số thực kết hợp. Với IEEE-754 floating point có làm tròn sau phép cộng, kết quả phụ thuộc cây merge. `DoubleStream.sum()` có thể sử dụng kỹ thuật bù sai số nhưng **không bảo đảm bitwise reproducibility khi thay thứ tự/parallelism** trong mọi hoàn cảnh.
+In mathematics, real addition is associative. Under IEEE-754 floating point with post-addition rounding, the result depends on the merge tree. `DoubleStream.sum()` may apply error-compensation techniques, yet it **does not guarantee bitwise reproducibility across changes in order or parallelism** in all cases.
 
-Nếu cần cùng kết quả byte-for-byte sau retry/scale, phải xác định **thứ tự cộng có thể tái lập**, thuật toán ổn định và tolerance; với tiền, dùng số nguyên đơn vị nhỏ nhất hoặc `BigDecimal` theo contract.
+If byte-for-byte identical results are required across retries or scaling, define a **reproducible summation order**, stable algorithms, and tolerances; for money, use integer minor units or `BigDecimal` per contract.
 
-### 6.2. `long` có thể tràn
+### 6.2. `long` Can Overflow
 
 ~~~java
 long broken = Long.MAX_VALUE + 1L;
 // -9223372036854775808 (wrap-around)
 ~~~
 
-Phép cộng `long` Java có thể wrap khi overflow; `Math.addExact` giúp **phát hiện**:
+Java `long` addition wraps silently on overflow; `Math.addExact` **detects** it:
 
 ~~~java
 long safe = Math.addExact(Long.MAX_VALUE, 1L);
 // ArithmeticException
 ~~~
 
-Với hai số dương không vượt giới hạn ở từng bước nhưng tổng rất lớn, **không có giá trị `long` cuối hợp lệ**. Nếu có cả số âm/dương, thay cây merge có thể làm một nhánh tràn dù tổng toán học cuối hợp lệ. Dùng `BigInteger` khi cần exact sum của miền lớn độc lập khỏi cây merge.
+With two positive numbers whose individual steps fit yet whose sum is too large, **no valid `long` final value exists**. With mixed positive and negative numbers, changing the merge tree can overflow an intermediate branch even if the final mathematical sum fits. Use `BigInteger` when an exact sum over large ranges must be independent of the merge tree.
 
-### 6.3. `BigDecimal` và scale/rounding
+### 6.3. `BigDecimal` and Scale/Rounding
 
-`BigDecimal.add` không làm mất độ chính xác khi không áp `MathContext` làm tròn, nhưng:
+`BigDecimal.add` loses no precision when no rounding `MathContext` is applied, but:
 
-- `new BigDecimal(double)` giữ chính xác giá trị nhị phân của double, không nhất thiết là giá trị thập phân người dùng nghĩ.
-- `BigDecimal.valueOf(double)` thường phù hợp hơn khi phải chuyển một double đã tồn tại, nhưng **nguồn tiền nên parse từ chuỗi/số decimal theo schema**.
-- `new BigDecimal("0.10")` thể hiện decimal đúng.
-- `BigDecimal.equals` xét cả `scale`; `compareTo` so giá trị số.
-- Nếu làm tròn mỗi partial trước khi merge, tổng có thể khác làm tròn một lần sau merge.
+- `new BigDecimal(double)` preserves the exact binary value of the `double`, not necessarily the decimal literal a developer had in mind.
+- `BigDecimal.valueOf(double)` is usually safer when converting an existing `double`, though **monetary inputs should be parsed from decimal strings/numbers per schema**.
+- `new BigDecimal("0.10")` represents exact decimal values.
+- `BigDecimal.equals` compares `scale` as well; `compareTo` compares numeric value.
+- Rounding each partial before merging can differ from rounding once after merging.
 
 ~~~java
 BigDecimal a = new BigDecimal("0.10");
@@ -367,34 +367,34 @@ System.out.println(a.compareTo(b) == 0);    // true
 System.out.println(a.add(b));               // 0.20
 ~~~
 
-Với tiền, chốt currency, scale, chính sách rounding và thời điểm làm tròn; nhiều currency không thể cộng trực tiếp khi chưa có quy đổi với reference version xác định.
+For money, lock down currency, scale, rounding policy, and when rounding occurs; disparate currencies cannot be added directly without conversion under a pinned reference version.
 
-## 7. Khi nào dùng `reduce`, `sum`, `collect`?
+## 7. When to Use `reduce`, `sum`, or `collect`?
 
-| Trường hợp | API nên cân nhắc | Vì sao |
+| Case | API to consider | Why |
 | --- | --- | --- |
-| Tổng `int`/`long`/`double` đơn giản | `IntStream.sum/LongStream.sum/DoubleStream.sum` | API chuyên biệt, tránh boxing |
-| Tổng có overflow guard | `reduce(0L, Math::addExact)` hoặc state exact hơn | Kiểm tra miền số |
-| Max/min có thể rỗng | `reduce(BinaryOperator)` / `max()` | Optional, phân biệt không có dữ liệu |
-| Tổng một loại value bất biến | `reduce(identity, op)` | Ngắn gọn, rõ monoid |
-| Tổng từ record sang state khác kiểu | `reduce(U, BiFunction, BinaryOperator)` | Map phần tử thành partial state |
-| Cộng vào mutable buffer/list/map | `collect(supplier,accumulator,combiner)` | API dành cho mutable reduction |
-| Gom nhóm theo khóa | `Collectors.groupingBy` hoặc `toMap` có merge đúng | Tránh tự quản lý shared mutable map trong stream |
-| Group + reduce state bất biến | `groupingBy(key, reducing(...))` | Thể hiện giảm state mỗi nhóm |
-| Count mỗi group | `groupingBy(key,counting())` | Đơn giản khi chỉ cần count |
-| Tổng theo group | `groupingBy(key,summingLong(...))` | Phù hợp khi domain và overflow policy cho phép |
-| Average | `summarizingLong` hoặc state `(sum,count)` | Tránh average của average |
-| Distinct entity có thể trùng giữa partition | Dedup theo key/set hoặc cấu trúc distinct phù hợp | Không cộng số distinct của partition khi tập giao nhau |
-| Stateful stream window/retract | Keyed state backend + accumulator có inverse/correction | Stream API reduction trên một list không tự xử lý window |
+| Simple `int`/`long`/`double` sum | `IntStream.sum/LongStream.sum/DoubleStream.sum` | Specialized primitive API, avoids boxing |
+| Sum with overflow guard | `reduce(0L, Math::addExact)` or wider exact state | Checks numeric bounds |
+| Max/min that may be empty | `reduce(BinaryOperator)` / `max()` | `Optional`, distinguishes empty data |
+| Combining one immutable value type | `reduce(identity, op)` | Concise, clear monoid |
+| Reducing records into another state type | `reduce(U, BiFunction, BinaryOperator)` | Maps element to partial state |
+| Accumulating into mutable buffer/list/map | `collect(supplier, accumulator, combiner)` | API designed for mutable reduction |
+| Grouping by key | `Collectors.groupingBy` or `toMap` with merge function | Avoids manual shared mutable map in stream |
+| Group + reduce immutable state | `groupingBy(key, reducing(...))` | Expresses per-group state reduction |
+| Count per group | `groupingBy(key, counting())` | Simple when only counts are needed |
+| Sum per group | `groupingBy(key, summingLong(...))` | Suitable when domain and overflow policy allow |
+| Average | `summarizingLong` or `(sum, count)` state | Avoids average of averages |
+| Distinct entities possibly duplicated across partitions | Key/set dedup or suitable distinct sketch | Never add partition distinct counts when sets intersect |
+| Stateful stream window/retraction | Keyed state backend + inverse/correction accumulator | List-based Stream reduction does not manage windows |
 
-**Không cố dùng `reduce` cho mọi bài toán.** Một phép cần mutable aggregation và nhiều output rows thường hợp hơn với `collect`. Một phép cần event-time window, source offsets, timer, lateness và checkpoint cần tầng streaming/state backend; Java Stream API ở đây chỉ xử lý **một tập đã có**.
+**Do not force `reduce` onto every problem.** An operation needing mutable aggregation and multi-row outputs usually fits `collect` better. One needing event-time windows, source offsets, timers, lateness, and checkpoints belongs to a streaming/state-backend layer; the Java Stream API here operates only on **an already-materialized collection**.
 
-## 8. `reduce` với mutable identity: lỗi nghiêm trọng khi parallel
+## 8. `reduce` with a Mutable Identity: A Serious Parallel Bug
 
-Ví dụ dễ viết nhưng **sai hợp đồng**:
+Easy to write, yet **breaks the contract**:
 
 ~~~java
-// SAI: List mutable được dùng làm identity chung.
+// WRONG: mutable List used as shared identity.
 List<Integer> unsafe = source.parallelStream().reduce(
         new ArrayList<Integer>(),
         (list, item) -> {
@@ -407,31 +407,31 @@ List<Integer> unsafe = source.parallelStream().reduce(
         });
 ~~~
 
-**Vì sao sai?**
+**Why is this wrong?**
 
-1. Identity `new ArrayList<>()` là **một mutable object**, được phép bị truyền tới các nhánh/tác vụ trong cơ chế reduction; không được giả có một bản copy riêng cho từng task.
-2. Accumulator mutate identity, tạo side effect và phá điều kiện neutral/stateless.
-3. Combiner `addAll` khi `left` và `right` cùng tham chiếu có thể thêm list vào chính nó hoặc nhân dữ liệu.
-4. Các threads có thể mutate `ArrayList` cùng lúc, gây race, mất phần tử, lỗi runtime hoặc kết quả khó dự đoán.
-5. Trên stream tuần tự, code có thể cho kết quả “đúng” trong một vài test, nhưng tính đúng ở parallel không có bảo đảm.
+1. The identity `new ArrayList<>()` is **one mutable object** that may be passed to multiple branches/tasks during reduction; you cannot assume each task receives its own copy.
+2. The accumulator mutates `identity`, creating side effects and violating neutrality/statelessness.
+3. The combiner calling `addAll` when `left` and `right` reference the same instance can append the list to itself or duplicate items.
+4. Threads can mutate `ArrayList` concurrently, causing races, lost elements, runtime errors, or unpredictable results.
+5. Sequentially, the code might look "right" in a few tests, yet parallel correctness has zero guarantee.
 
-Nếu muốn thu các phần tử thành list, dùng:
+To collect elements into a list, use:
 
 ~~~java
 List<Integer> values = source.parallelStream()
         .collect(Collectors.toList());
 ~~~
 
-hoặc cần mutable `ArrayList` theo API:
+or if a mutable `ArrayList` is needed per API:
 
 ~~~java
 List<Integer> values = source.parallelStream()
         .collect(Collectors.toCollection(ArrayList::new));
 ~~~
 
-`collect` dùng **supplier** cấp container thích hợp cho các nhánh, accumulator có thể mutate container riêng và combiner gộp container; vẫn phải tuân thủ các yêu cầu về non-interference, ordering và không tự dùng một global shared map ngoài collector.
+`collect` uses a **supplier** to provide appropriate per-branch containers so the accumulator can mutate a local container and the combiner merges containers; you must still obey collector contracts on concurrency, ordering, and not modifying an external global shared map outside the collector.
 
-Nếu muốn tổng `Totals` bất biến, `reduce` là lựa chọn rõ nghĩa:
+If you want immutable `Totals` sums, `reduce` expresses that intent cleanly:
 
 ~~~java
 Totals totals = orders.parallelStream().reduce(
@@ -440,16 +440,15 @@ Totals totals = orders.parallelStream().reduce(
         Totals::plus);
 ~~~
 
-Trong phép này, `plus` trả một record mới, không mutate `Totals` nào đã được đưa cho task khác.
+Here `plus` returns a new record without mutating any `Totals` passed to another task.
 
+## 9. Java 17: `reduce` for Total Amount and Order Count, Comparing Sequential/Parallel/Partitions
 
-## 9. Java 17: `reduce` cho tổng tiền và số đơn, so sánh sequential/parallel/partitions
+A realistic **DATA_PROCESSING** example is reporting confirmed order counts and total amounts by `(tenantId, region)`. Suppose the input has already been normalized and resolved to **a single current state per order**, with no remaining duplicates or revisions to reconcile in the input slice. The step here is **filtering `CONFIRMED`, computing `(sum, count)`, and grouping by key**.
 
-Một ví dụ thực tế của **DATA_PROCESSING** là báo cáo số đơn xác nhận và tổng tiền theo `(tenantId,region)`. Giả sử dữ liệu đã được normalize và chọn **một trạng thái hiện hành duy nhất cho mỗi đơn**, không còn duplicate hoặc revision cần xử lý trong phần input cho phép tính. Bước ở đây là **lọc `CONFIRMED`, tính `(sum,count)` và nhóm theo khóa**.
+### 9.1. Sample Input
 
-### 9.1. Input mẫu
-
-Dữ liệu có ba partition logic `P0,P1,P2`, tổng **9 đơn nguồn**, trong đó **8 CONFIRMED** và **1 CANCELED**. Mọi số tiền được biểu diễn bằng **cents của một currency**; `amount=0` vẫn là một đơn hợp lệ và tăng count.
+The dataset has three logical partitions `P0, P1, P2`, totaling **9 source orders**, of which **8 are CONFIRMED** and **1 is CANCELED**. Every amount is in **cents of a single currency**; `amount = 0` is still a valid order and increments `count`.
 
 | Partition | ID | Tenant | Region | Amount cents | Status |
 | --- | --- | --- | --- | ---: | --- |
@@ -463,7 +462,7 @@ Dữ liệu có ba partition logic `P0,P1,P2`, tổng **9 đơn nguồn**, trong
 | P2 | O08 | A | HN | 1000 | CONFIRMED |
 | P2 | O09 | A | HCM | 500 | CONFIRMED |
 
-Kết quả kỳ vọng:
+Expected output:
 
 | GroupKey | Sum cents | Count |
 | --- | ---: | ---: |
@@ -471,11 +470,11 @@ Kết quả kỳ vọng:
 | (A,HN) | 3000 | 2 |
 | (B,HCM) | 1500 | 1 |
 | (B,HN) | 7000 | 2 |
-| **Tổng** | **13000** | **8** |
+| **Total** | **13000** | **8** |
 
-Theo partition, các partial `(sum,count)` lần lượt là `P0=(3000,2)`, `P1=(7000,3)`, `P2=(3000,3)`. Đó là một phép đối chứng độc lập cho việc gộp `partial`.
+Per partition, the `(sum, count)` partials are `P0=(3000, 2)`, `P1=(7000, 3)`, `P2=(3000, 3)`. That provides an independent reference check for merging partials.
 
-### 9.2. Mã độc lập: lưu thành `ReductionLawsExample.java`
+### 9.2. Self-Contained Code: Save as `ReductionLawsExample.java`
 
 ~~~java
 import java.util.*;
@@ -552,7 +551,7 @@ public final class ReductionLawsExample {
     private static final Totals ZERO = new Totals(0L, 0L);
 
     private static Totals contribution(Order order) {
-        // Chỉ gọi sau filter CONFIRMED.
+        // Call only after filtering for CONFIRMED.
         if (order.status() != Status.CONFIRMED) {
             throw new IllegalArgumentException(
                     "Filtered order reached contribution");
@@ -566,7 +565,7 @@ public final class ReductionLawsExample {
     }
 
     // reduce(U, accumulator, combiner):
-    // state U=Totals bất biến, input T=Order.
+    // immutable state U=Totals, input T=Order.
     private static Totals threeArgReduce(
             Stream<Order> eligibleStream) {
         return eligibleStream.reduce(
@@ -577,7 +576,7 @@ public final class ReductionLawsExample {
     }
 
     // reduce(T, BinaryOperator<T>):
-    // map Order -> Totals trước, sau đó reduce cùng kiểu.
+    // map Order -> Totals first, then reduce same type.
     private static Totals twoArgReduce(
             Stream<Order> eligibleStream) {
         return eligibleStream
@@ -585,8 +584,8 @@ public final class ReductionLawsExample {
                 .reduce(ZERO, Totals::plus);
     }
 
-    // Collector với downstream reducing để nhóm theo khóa.
-    // Không dùng một shared mutable Totals trong accumulator.
+    // Collector with downstream reducing to group by key.
+    // Never use a single shared mutable Totals in accumulator.
     private static Map<GroupKey, Totals> group(
             Stream<Order> eligibleStream) {
         return eligibleStream.collect(
@@ -638,7 +637,7 @@ public final class ReductionLawsExample {
         }
     }
 
-    // Đối soát tổng tất cả groups với partial total.
+    // Reconcile sum of all groups against partial total.
     private static Totals sumGroups(
             Map<GroupKey, Totals> groups) {
         return groups.values().stream()
@@ -723,13 +722,13 @@ public final class ReductionLawsExample {
         Totals sameTypeParallel =
                 twoArgReduce(accepted.parallelStream());
 
-        // reduce(BinaryOperator) trả Optional khi input rỗng.
+        // reduce(BinaryOperator) returns Optional on empty input.
         Optional<Totals> maxNotRelevant =
                 Stream.<Totals>empty()
                         .reduce(Totals::plus);
 
-        // Sau filter, average phải tính từ sum/count.
-        // Không lấy trung bình các average theo partition.
+        // After filtering, average must be computed from sum/count.
+        // Never average per-partition averages.
         double average = (double) sequential.sumCents()
                 / sequential.count();
 
@@ -768,7 +767,7 @@ public final class ReductionLawsExample {
         check(average == 1625.0,
                 "Incorrect weighted average");
 
-        // Kiểm chứng compatibility law trên u và một record.
+        // Verify compatibility law on u and one record.
         Totals u = new Totals(100L, 2L);
         Order t = accepted.get(0);
         Totals viaPartial =
@@ -778,12 +777,12 @@ public final class ReductionLawsExample {
         check(viaPartial.equals(viaAccumulator),
                 "Accumulator/combiner incompatibility");
 
-        // Identity law cho một state cụ thể.
+        // Identity law on a concrete state.
         check(ZERO.plus(u).equals(u)
                         && u.plus(ZERO).equals(u),
                 "Identity is not neutral");
 
-        // Mỗi partition chỉ có một partial được chọn.
+        // Only one partial is selected per partition.
         Map<String, Totals> expectedPartials = Map.of(
                 "P0", new Totals(3000L, 2L),
                 "P1", new Totals(7000L, 3L),
@@ -828,7 +827,7 @@ public final class ReductionLawsExample {
 }
 ~~~
 
-### 9.3. Kết quả dự kiến
+### 9.3. Expected Output
 
 ~~~text
 RAW_ROWS=9
@@ -847,26 +846,26 @@ GroupKey[tenantId=B, region=HN]=Totals[sumCents=7000, count=2]
 CHECKS=PASS
 ~~~
 
-Các nhóm được in theo comparator `tenantId` rồi `region`; code không phụ thuộc vào iteration order của `Map.copyOf` hoặc `HashMap`.
+Groups are printed using the `tenantId` then `region` comparator; the code does not rely on the iteration order of `Map.copyOf` or `HashMap`.
 
-### 9.4. Phần nào đã được kiểm tra, phần nào chưa?
+### 9.4. What Was Checked vs. What Was Not?
 
-- `sequential` và `parallel` dùng cùng accumulator/combiner bất biến trên cùng tập eligible.
-- `twoArgReduce` cho kết quả tương đương overload ba tham số sau bước `map`.
-- `group(...)` sử dụng collector `groupingBy + reducing` để có state `(sum,count)` theo từng nhóm.
-- `mergePartitions(...)` chọn đúng một `PartitionResult` cho từng ID thuộc expected manifest và kiểm chứng các totals.
-- Check `Optional.empty()` giúp nhắc rằng reduce không identity trên stream rỗng **không phải** một con số 0.
-- `average` được tính từ `sum/count` toàn cục, tránh lấy trung bình các trung bình cục bộ.
-- `Order` là immutable record chứa dữ liệu hợp lệ theo hợp đồng minh họa; **bài này chưa xử lý dedup/revision, late event, các currency khác nhau hoặc snapshot input thực tế**.
-- `Set.of("P0","P1","P2")` kiểm tra **tên partition** trong ví dụ. Một hệ thật cần manifest có source range, checksum và source cut có thẩm quyền; tên partition đúng chưa chứng minh đọc đủ mọi dòng.
-- `check` trong RAM không thay giao thức durable checkpoint, sink commit, retry fencing và transaction của hệ phân tán.
+- `sequential` and `parallel` use the same immutable accumulator/combiner over the same eligible set.
+- `twoArgReduce` produces the same result as the three-argument overload after the `map` step.
+- `group(...)` uses `groupingBy + reducing` to maintain `(sum, count)` state per group.
+- `mergePartitions(...)` selects exactly one `PartitionResult` per ID in the expected manifest and verifies totals.
+- Checking `Optional.empty()` reminds us that a no-identity reduction on an empty stream is **not** zero.
+- `average` is computed from global `sum/count`, avoiding averaging local averages.
+- `Order` is an immutable record holding valid data per the illustrative contract; **this example does not yet handle deduplication/revisions, late events, mixed currencies, or real input snapshots**.
+- `Set.of("P0", "P1", "P2")` verifies **partition names** in the sample. A real system needs a manifest with source ranges, checksums, and an authoritative source cut; matching partition names alone does not prove every row was read.
+- In-memory `check` calls do not replace durable checkpoints, sink commits, retry fencing, and transactions in a distributed system.
 
-### 9.5. Nếu thay reduce thành một shared map thì sao?
+### 9.5. What If You Replace reduce with a Shared Map?
 
-Không viết:
+Never write:
 
 ~~~java
-// SAI: side effect vào một HashMap chung khi parallel.
+// WRONG: side effect into a shared HashMap in parallel.
 Map<GroupKey, Totals> shared = new HashMap<>();
 accepted.parallelStream().forEach(order ->
         shared.merge(
@@ -875,17 +874,17 @@ accepted.parallelStream().forEach(order ->
             Totals::plus));
 ~~~
 
-`HashMap` không hỗ trợ ghi đồng thời bằng `merge` một cách thread-safe; cập nhật có thể mất hoặc làm cấu trúc map bị hỏng. Thay `HashMap` bằng `ConcurrentHashMap` có thể bảo vệ một số thao tác concurrent theo API, **nhưng không tự giải quyết source dedup, checkpoint, ordering, snapshot toàn map, hoặc đúng grain**. Với nhóm theo khóa, collector `groupingBy` là lựa chọn tự nhiên khi đầu vào hữu hạn; với stream có trạng thái lâu dài, dùng state backend/keyed operator.
+`HashMap` is not thread-safe for concurrent `merge` writes; updates can be lost or corrupt the map structure. Replacing `HashMap` with `ConcurrentHashMap` can protect individual concurrent API calls, **yet does not solve source deduplication, checkpointing, ordering, whole-map snapshots, or grain correctness**. For key-based grouping on finite inputs, `groupingBy` is the natural collector; for long-lived stream state, use a state backend/keyed operator.
 
-## 10. `reduce` và `collect` khi cần nhiều nhóm hoặc mutable state
+## 10. `reduce` and `collect` When Multiple Groups or Mutable State Are Needed
 
-### 10.1. `reduce` tạo một giá trị, `collect` có thể tạo cấu trúc nhiều phần tử
+### 10.1. `reduce` Produces One Value; `collect` Can Build Multi-Element Structures
 
-Một reducer trả `Totals`; một grouping collector trả `Map<GroupKey,Totals>` gồm nhiều nhóm. Ta có thể viết functional reduce của một map bất biến, nhưng nếu mỗi record tạo **bản copy toàn map**, chi phí có thể lớn.
+A reducer returns `Totals`; a grouping collector returns a `Map<GroupKey, Totals>` with many groups. You can write a functional `reduce` over an immutable map, yet copying the **entire map** per record can be very expensive.
 
 ~~~java
-// Có thể đúng về mặt ý tưởng nhưng tốn copy mỗi record.
-// Không dùng cho khối lượng lớn chỉ để tránh collector.
+// Conceptually valid yet copies the map on every record.
+// Do not use at scale merely to avoid a collector.
 Map<GroupKey, Totals> reduced = orders.stream()
         .reduce(
             Map.<GroupKey, Totals>of(),
@@ -908,9 +907,9 @@ Map<GroupKey, Totals> reduced = orders.stream()
             });
 ~~~
 
-Đoạn này là một **minh họa chi phí của functional map reduction**, chưa có filter `CANCELED` và giả định dữ liệu đầu vào đều eligible. Với `N` phần tử và số group tăng nhanh, việc copy mỗi map có thể đắt hơn nhiều so với dùng collector có mutable container riêng.
+This snippet **illustrates the cost of functional map reduction**; it omits the `CANCELED` filter and assumes all inputs are eligible. With `N` elements and growing group cardinality, copying the map repeatedly can be far slower than using a collector with per-branch mutable containers.
 
-### 10.2. `collect` ba tham số: supplier khác reduce identity
+### 10.2. Three-Argument `collect`: Supplier Differs from Reduce Identity
 
 ~~~java
 Map<GroupKey, Totals> totals = accepted.parallelStream()
@@ -927,9 +926,9 @@ Map<GroupKey, Totals> totals = accepted.parallelStream()
                             left.merge(key, value, Totals::plus)));
 ~~~
 
-`collect(supplier,accumulator,combiner)` được thiết kế cho mutable reduction. Supplier tạo container, accumulator cập nhật container cục bộ, combiner merge. Đoạn trên không giữ reference tới một `HashMap` global dùng chung giữa tasks. Trong production, vẫn phải tuân thủ hợp đồng của collector về concurrency và đặc biệt không mutate nguồn đang stream.
+`collect(supplier, accumulator, combiner)` is built for mutable reduction. The supplier creates containers, the accumulator updates a local container, and the combiner merges them. This code holds no reference to a global `HashMap` shared across tasks. In production, you must still follow collector concurrency rules and avoid mutating the source being streamed.
 
-`Collectors.groupingBy` thường dễ đọc hơn và cho đúng abstraction:
+`Collectors.groupingBy` is usually cleaner and gives the right abstraction:
 
 ~~~java
 Map<GroupKey, Totals> byGroup = accepted.stream()
@@ -941,20 +940,20 @@ Map<GroupKey, Totals> byGroup = accepted.stream()
                     Totals::plus)));
 ~~~
 
-### 10.3. `groupingByConcurrent` không phải phép tối ưu vô điều kiện
+### 10.3. `groupingByConcurrent` Is Not an Unconditional Optimization
 
-`groupingByConcurrent` là concurrent/unordered collector. Nó có thể giúp trên workload/nguồn phù hợp, nhưng:
+`groupingByConcurrent` is a concurrent/unordered collector. It can help on suitable workloads/sources, but:
 
-- Nếu downstream accumulator có semantics phụ thuộc order, không được giả output giống ordered grouping.
-- Độ tranh chấp trên hot key có thể tạo nút nghẽn.
-- Không tự bảo đảm snapshot nhất quán nếu input/state thay đổi ngoài pipeline.
-- Không thay source dedup hoặc partition ownership trong streaming phân tán.
+- If the downstream accumulator has order-dependent semantics, you must not assume output matches ordered grouping.
+- Contention on hot keys can create a bottleneck.
+- It does not provide consistent snapshots if external inputs/state mutate outside the pipeline.
+- It does not replace source deduplication or partition ownership in distributed streaming.
 
-**Chọn collector sau khi chốt semantics**, rồi benchmark với phân bố key đại diện, thay vì đổi API chỉ vì có từ `Concurrent`.
+**Choose the collector after locking down semantics**, then benchmark with representative key distributions rather than switching APIs solely because a name contains `Concurrent`.
 
-## 11. Average và tỷ lệ: đừng reduce các kết quả đã chia
+## 11. Averages and Rates: Never Reduce Pre-Divided Ratios
 
-Giả sử hai partition có:
+Suppose partitions have:
 
 | Partition | Sum | Count | Average |
 | --- | ---: | ---: | ---: |
@@ -962,244 +961,243 @@ Giả sử hai partition có:
 | P1 | 1000 | 10 | 100 |
 | P2 | 90 | 3 | 30 |
 
-Trung bình của ba average:
+The average of the three averages is:
 
 \[
 \frac{100+100+30}{3}\approx76.67.
 \]
 
-Nhưng average của **14 bản ghi**:
+Yet the true average across **14 records** is:
 
 \[
 \frac{100+1000+90}{1+10+3}
 =\frac{1190}{14}=85.
 \]
 
-Sai lệch xuất hiện vì partitions có **số lượng phần tử khác nhau**.
+Skew occurs because partitions have **different element counts**.
 
-Trạng thái merge đúng là:
+The proper mergeable state is:
 
 \[
 Totals=(sum,count)
 \]
 
-với:
+with:
 
 \[
 (s_1,c_1)\oplus(s_2,c_2)
 =(s_1+s_2,c_1+c_2).
 \]
 
-Sau khi gộp, tính:
+After combining, compute:
 
 \[
 average=\frac{globalSum}{globalCount}
 \]
 
-theo chính sách số học; khi `globalCount=0`, average **không xác định** trừ khi nghiệp vụ đưa ra giá trị hiển thị riêng.
+according to numeric policy; when `globalCount = 0`, the average is **undefined** unless the business specifies a display fallback.
 
-Tương tự với:
+Similarly for:
 
-- **Error rate:** giữ `(errorCount,totalCount)`, không trung bình tỷ lệ các worker.
-- **Conversion rate:** giữ `(conversions,eligibleVisits)`, định nghĩa distinct/unique visits rõ ràng.
-- **Weighted average:** giữ `(sum(value·weight),sum(weight))`, kiểm soát đơn vị và overflow.
-- **Variance/stddev:** cần trạng thái gộp đủ thông tin (ví dụ count/mean/M2 và thuật toán hợp lệ); không cộng các variance đã chia tùy tiện.
-- **Median/quantile:** không thể lấy median của medians để ra median toàn tập; cần dữ liệu/structure có merge semantics đúng, đôi khi gần đúng có bounds.
-- **Top-K:** cần comparator/tie-breaker và cấu trúc partial đủ candidate; cộng hay nối các danh sách top K một cách ngây thơ không bảo đảm đúng.
+- **Error rate:** maintain `(errorCount, totalCount)`, never average worker rates.
+- **Conversion rate:** maintain `(conversions, eligibleVisits)`, with distinct/unique visit definitions stated explicitly.
+- **Weighted average:** maintain `(sum(value·weight), sum(weight))`, guarding units and overflow.
+- **Variance/stddev:** requires sufficient mergeable state (e.g., count/mean/M2 with a valid merge algorithm); never add pre-divided variances naively.
+- **Median/quantile:** you cannot take the median of medians to obtain the global median; use mergeable data/structures, sometimes approximate with stated error bounds.
+- **Top-K:** requires a total comparator/tie-breaker and sufficient per-partial candidate structures; naively concatenating sorted lists is not guaranteed correct.
 
+## 12. Batch and Distributed Processing: Partial Reductions Hold Only Under Complete Coverage
 
-## 12. Batch và phân tán: reduce partials chỉ đúng khi bao phủ đủ nguồn
+A batch driven by a source manifest may have partitions `P0, P1, P2`. Each worker computes `Totals`, and a reducer merges them.
 
-Một batch theo source manifest có thể có các partitions `P0,P1,P2`. Mỗi worker tính `Totals`, sau đó reducer gộp.
+### 12.1. Partitioning Condition
 
-### 12.1. Điều kiện phân hoạch
-
-Gọi `D` là tập dữ liệu đủ điều kiện, và `D_p` là tập dữ liệu đủ điều kiện của partition `p`. Để phép tổng hợp đơn giản bằng `⊕` đúng, thường cần:
+Let `D` be the eligible dataset and `D_p` be the eligible subset from partition `p`. For simple aggregation via `⊕` to hold, we generally require:
 
 \[
 D=\bigcup_{p\in P}D_p,\qquad
-D_p\cap D_q=\varnothing\quad\text{khi }p\ne q.
+D_p\cap D_q=\varnothing\quad\text{when }p\ne q.
 \]
 
-Đồng thời `⊕` phải là phép kết hợp đúng với business semantics. **Có tính kết hợp không có nghĩa dữ liệu tự không trùng.** Nếu event E01 xuất hiện ở hai partitions và đã bị cộng ở cả hai, phép gộp vẫn nhất quán **về đại số** nhưng sai **về nghiệp vụ**.
+In addition, `⊕` must be an associative operator matching business semantics. **Being associative does not automatically prevent duplicate data.** If event `E01` appears in two partitions and is summed in both, the merge remains consistent **algebraically** yet wrong **for the business**.
 
-### 12.2. Retry không phải một đóng góp mới
+### 12.2. A Retry Is Not a New Contribution
 
 ~~~text
-P1 attempt-1 => Totals(7000,3), ghi thành công
-ACK thất lạc
+P1 attempt-1 => Totals(7000,3), write succeeded
+ACK lost
 P1 attempt-2 => Totals(7000,3)
 ~~~
 
-Nếu coordinator cộng cả hai:
+If the coordinator adds both:
 
 \[
 (7000,3)\oplus(7000,3)=(14000,6),
 \]
 
-thì bị tính trùng. **`plus` associative nhưng không idempotent**; `x⊕x` khác `x` trừ trường hợp đặc biệt. Cần chọn **một partial committed cho mỗi `(logicalRun,sourceCut,partitionId,ruleVersion)`**, không dùng attempt ID như khóa tạo một logical partition mới.
+the contribution is double-counted. **`plus` is associative, not idempotent**; `x ⊕ x` differs from `x` except in degenerate cases. Select **one committed partial per `(logicalRun, sourceCut, partitionId, ruleVersion)`**, and never let an attempt ID act as a key creating a new logical partition.
 
-### 12.3. Khi rescale hoặc repartition
+### 12.3. During Rescaling or Repartitioning
 
-Nếu P1 được chia thành P1a/P1b:
+If `P1` is split into `P1a`/`P1b`:
 
-- Chứng minh P1a và P1b **không chồng lặp và bao phủ đúng input P1**.
-- Không merge đồng thời P1 cũ và hai phần mới nếu cả ba đại diện cùng dữ liệu.
-- Bảo vệ key ownership/revision nếu record cùng entity có thể đến hai workers.
-- Với output theo nhóm, merged `(sum,count)` phải khớp source cut trước khi công bố.
-- Không dùng `parallelStream()` như bằng chứng engine phân tán đã có checkpoint, shuffle, state store hoặc fencing; Java Stream API là **in-process parallelism**, không phải một distributed job coordinator.
+- Prove `P1a` and `P1b` **do not overlap and exactly cover `P1`'s input**.
+- Never merge the old `P1` alongside both new halves if all three represent the same source data.
+- Guard key ownership/revisions if records for the same entity can reach two workers.
+- For grouped outputs, merged `(sum, count)` must match the source cut before publication.
+- Never cite `parallelStream()` as proof that a distributed engine has checkpoints, shuffles, state stores, or fencing; the Java Stream API provides **in-process parallelism**, not a distributed job coordinator.
 
-### 12.4. Nếu kết quả không khớp
+### 12.4. When Results Do Not Match
 
-So từng tầng:
+Compare layer by layer:
 
-1. `rawRows` theo manifest nguồn, file/range/checksum.
-2. `invalid/duplicate/filtered/eligible` theo business rule.
-3. `eligibleSum/eligibleCount` tại từng partition.
-4. `groupedSum/groupedCount` của mỗi partition.
-5. Tổng partials sau merge và keys tại output.
-6. Bản output được sink publish và consumer thực sự đọc.
+1. `rawRows` against source manifest, file/range/checksum.
+2. `invalid/duplicate/filtered/eligible` per business rules.
+3. `eligibleSum/eligibleCount` at each partition.
+4. `groupedSum/groupedCount` per partition.
+5. Merged partial sums and keys at output.
+6. Published sink artifacts actually read by consumers.
 
-Một sum/count đúng từ những partitions đã được xử lý **không chứng minh** một partition bắt buộc không bị bỏ. Trong ví dụ `mergePartitions`, kiểm tra set partition IDs là lớp đầu; production phải đối chiếu **source ranges và expected row counts/checksums có thẩm quyền**.
+Correct sums/counts across the processed partitions **do not prove** that a required partition was not skipped. In `mergePartitions`, checking the set of partition IDs is only the first layer; production pipelines must verify **authoritative source ranges and expected row counts/checksums**.
 
-## 13. Streaming: `Stream.reduce` không tự là stateful streaming engine
+## 13. Streaming: `Stream.reduce` Is Not a Stateful Streaming Engine
 
-Java `Stream<T>` thường đại diện một chuỗi phần tử được duyệt và dùng terminal operation **một lần**. Nó khác với một pipeline Kafka/event stream vô hạn, có checkpoint, watermark, window và keyed state sống lâu.
+A Java `Stream<T>` represents a sequence of elements traversed and consumed **once** by a terminal operation. It differs from an unbounded Kafka/event stream pipeline with checkpoints, watermarks, windows, and long-lived keyed state.
 
-### 13.1. Micro-batch reduction
+### 13.1. Micro-Batch Reduction
 
-Giả sử micro-batch 1 có `(sum=100,count=2)`, micro-batch 2 có `(sum=50,count=1)`. Để cập nhật current aggregate:
+Suppose micro-batch 1 has `(sum=100, count=2)` and micro-batch 2 has `(sum=50, count=1)`. To update the current aggregate:
 
 \[
 State_2 = State_1\oplus Partial_2
 =(100,2)\oplus(50,1)=(150,3).
 \]
 
-Phép cộng `Totals` phù hợp khi hai batches chứa **những đóng góp mới độc lập, không replay**. Nếu batch 2 là **ảnh tổng tuyệt đối** chứ không phải delta, cộng vào state cũ sẽ làm sai. Cần định nghĩa rõ **partial contribution**, **current state** và **snapshot**.
+Adding `Totals` works when both batches contain **independent new contributions without replay**. If batch 2 is an **absolute total snapshot** rather than a delta, adding it into old state corrupts the result. Distinguish **partial contribution**, **current state**, and **snapshot** clearly.
 
-### 13.2. Retry hoặc event trùng trong stream
+### 13.2. Retries or Duplicate Events in a Stream
 
-Nếu source at-least-once, cùng event có thể được phát lại. Với cộng tổng:
+Under an at-least-once source, the same event can be redelivered. Under simple addition:
 
 \[
 State\oplus Contribution(E01)\oplus Contribution(E01)
 \]
 
-đếm E01 hai lần. Không thể sửa bằng cách “dùng reducer có tính kết hợp”. Cần dedup theo event ID/source offset, idempotent state update, checkpoint nhất quán hoặc giao thức sink phù hợp.
+counts `E01` twice. Using an "associative reducer" cannot fix duplication. You need deduplication by event ID/source offset, idempotent state updates, consistent checkpoints, or appropriate sink protocols.
 
-### 13.3. Update và retract khác append
+### 13.3. Updates and Retractions Differ from Appends
 
-Đơn O01 hiện đang `CONFIRMED`, HCM=10000. Revision sau sửa thành HCM=13000:
+Order `O01` is currently `CONFIRMED`, `HCM = 10000`. A later revision updates it to `HCM = 13000`:
 
 \[
 \Delta sum=-10000+13000=+3000,\quad \Delta count=0.
 \]
 
-Nếu chuyển HCM → HN, cần:
+If it moves `HCM -> HN`, emit:
 
 \[
 HCM: (-oldAmount,-1),\quad
 HN: (+newAmount,+1).
 \]
 
-Phép gộp signed deltas vẫn có thể associative trên miền số chính xác, nhưng operator phải biết **trạng thái cũ** và **revision có thẩm quyền**. Nếu chỉ lấy mọi changelog record rồi `sum(amount)`, sẽ cộng các ảnh cũ/mới của cùng một đơn và sai.
+Combining signed deltas remains associative over exact numeric domains, yet the operator must know the **prior state** and **authoritative revision**. Summing `amount` over all raw changelog records blindly adds both old and new images of the same order.
 
-### 13.4. Event-time windows và watermark
+### 13.4. Event-Time Windows and Watermarks
 
-Với window:
+For window:
 
 \[
 W=[startInclusive,endExclusive),
 \]
 
-có thể lưu `Totals` theo `(tenantId,region,windowStart)`. Khi watermark/grace policy cho phép phát bản preliminary/final, state có thể được chốt và công bố. Một event đến muộn trong grace có thể tạo **correction delta** hoặc upsert phiên bản mới; event sau grace được side-output/recompute theo policy.
+`Totals` can be stored by `(tenantId, region, windowStart)`. When the watermark/grace policy permits emitting a preliminary/final output, state can be finalized and published. A late event inside the grace period may generate a **correction delta** or upsert a new revision; events past grace are side-output or recomputed per policy.
 
-**Watermark** là tín hiệu tiến độ event time theo chính sách, không là bằng chứng source offset đã commit hay một kết quả cuối vĩnh viễn. `reduce` trên một list không tự nhận biết late data, tạo timer hay xử lý checkpoint.
+A **watermark** is a policy-driven event-time progress signal, not proof that source offsets are committed or that an output is permanently final. `reduce` over a `List` has no awareness of late data, timers, or checkpoints.
 
-### 13.5. Đối soát thời điểm snapshot
+### 13.5. Reconciling Snapshot Points
 
-Nếu một worker tính `Totals` đến offset 1200, worker khác đến offset 900, đọc hai partials rồi gọi `reduce` **không** tạo một consistent source cut. Cần mốc checkpoint/source positions phù hợp giữa workers, tránh trộn state của nhiều epoch/result versions.
+If one worker reduces `Totals` up to offset `1200` and another up to offset `900`, reading both partials and calling `reduce` does **not** form a consistent source cut. Align checkpoints/source positions across workers and avoid mixing state from different epochs or result versions.
 
-## 14. `reduce` trong join, group, min/max và các phép không “cộng đơn giản”
+## 14. `reduce` in Joins, Grouping, Min/Max, and Non-"Simple Sum" Operations
 
-### 14.1. Join có thể thay grain
+### 14.1. Joins Can Change Grain
 
-Nếu mỗi order join với ba promotions, sau join một order có thể trở thành ba dòng `(order,promotion)`. `reduce` đếm số rows sau join sẽ trả **số cặp**, không phải số đơn unique. Phải chốt metric grain trước khi tổng hợp:
+If each order joins with three promotions, post-join an order becomes three `(order, promotion)` rows. A `reduce` counting rows after the join yields **pair count**, not unique order count. Lock down metric grain before aggregating:
 
-- `ordersCount` theo `OrderKey`.
-- `joinedPairCount` theo `(OrderKey,PromotionKey)`.
-- `revenueSum` sau join chỉ đúng nếu business rule cho phép phân bổ/nhân contribution hoặc đã dedup/pre-aggregate đúng.
+- `ordersCount` at `OrderKey` grain.
+- `joinedPairCount` at `(OrderKey, PromotionKey)` grain.
+- Post-join `revenueSum` is valid only if business rules specify allocation/multiplying contributions or pre-aggregation/deduplication is applied properly.
 
-Một combiner associative không sửa được **join fanout** làm nhân đôi business value.
+An associative combiner cannot fix **join fanout** duplicating business value.
 
-### 14.2. Min/max với tie-breaker
+### 14.2. Min/Max with Tie-Breakers
 
-Nếu cần đơn “mới nhất” theo `eventTime`, hai record có cùng timestamp phải có tie-breaker như `sourceSequence,eventId` để mọi worker chọn giống nhau. Có thể dùng `BinaryOperator.maxBy(comparator)` với comparator tạo thứ tự toàn phần theo nghiệp vụ.
+To find the "latest" order by `eventTime`, records sharing a timestamp must use a deterministic tie-breaker such as `(sourceSequence, eventId)` so every worker picks identically. Use `BinaryOperator.maxBy(comparator)` with a comparator defining a business total order.
 
-Nếu comparator chỉ so amount và hai record bằng amount nhưng payload khác, kết quả khi merge partial có thể phụ thuộc thứ tự **chọn đối tượng ở tie**, đặc biệt khi order nguồn không ổn định. Chốt comparator/tie policy trước khi dùng `maxBy` làm reduction phân tán.
+If the comparator inspects only `amount` while two equal-amount records differ in payload, merging partials may depend on **which tied object gets chosen**, especially under unstable source order. Pin the comparator and tie policy before using `maxBy` in a distributed reduction.
 
-### 14.3. First/last theo thứ tự đến không là nguồn chân lý
+### 14.3. First/Last by Arrival Order Is Not Authoritative Truth
 
 ~~~java
 Optional<Order> lastSeen = orders.stream()
         .reduce((oldValue, newValue) -> newValue);
 ~~~
 
-Trên một stream có encounter order, dạng này biểu diễn chọn phần tử cuối theo encounter order; nhưng với stream unordered hoặc partial merge ngoài engine theo thứ tự hoàn thành, **last seen** không bảo đảm latest revision. Nếu cần bản cuối theo source sequence/event time, **so key/sequence có thẩm quyền**, không dùng arrival order.
+On a stream with encounter order, this expresses picking the last element in encounter order; on an unordered stream or external partial merges ordered by completion time, **last seen** does not guarantee the latest revision. To select the latest version by source sequence or event time, **compare authoritative keys/sequences**, never arrival order.
 
-### 14.4. Distinct count
+### 14.4. Distinct Count
 
-Nếu P0 có IDs `{A,B}` và P1 có `{B,C}`, cộng `distinctCount(P0)=2` và `distinctCount(P1)=2` thành 4 là sai; global distinct là 3. Trạng thái partial đúng có thể là **tập ID** với phép union (kết hợp, giao hoán, idempotent) hoặc một sketch có merge semantics và sai số đã công bố.
+If `P0` has IDs `{A, B}` and `P1` has `{B, C}`, adding `distinctCount(P0) = 2` and `distinctCount(P1) = 2` to get `4` is wrong; the global distinct count is `3`. A valid partial state is either the **ID set** merged via set union (associative, commutative, idempotent) or a mergeable sketch with stated error bounds.
 
-Chú ý: `Set union` idempotent với phần tử trùng, nhưng **không đồng nghĩa** một tổng tiền gắn mỗi ID cũng idempotent nếu thiếu quy tắc chọn/so giá trị.
+Note: `Set` union is idempotent on duplicate elements, yet that **does not mean** an amount attached to each ID is automatically idempotent without an explicit value-selection/comparison rule.
 
 ### 14.5. Top-K
 
-Lấy top-K từng partition rồi merge candidates và chọn top-K toàn cục có thể đúng trong một số trường hợp khi comparator là thứ tự toàn phần, K cố định và mỗi input record không bị xử lý trùng; nhưng không được chỉ **ghép danh sách đã sort** và tin thứ tự hoàn thành tasks là thứ tự ranking. Tie-breaker và dedup key phải đúng; với top-K sau join hoặc update/tombstone, cần xem lại state/correction.
+Taking top-K per partition, merging candidates, and selecting global top-K can be valid when the comparator is a total order, `K` is fixed, and no input record is duplicated; however, never **concatenate sorted lists** and trust task completion order as ranking order. Tie-breakers and key deduplication must be sound; for top-K after joins or updates/tombstones, re-evaluate state and retractions carefully.
 
-## 15. Hiệu năng: khi nào song song giúp, khi nào làm chậm?
+## 15. Performance: When Does Parallelism Help and When Does It Slow Things Down?
 
-`parallelStream()` phân tách công việc, nhưng cũng phải trả chi phí chia task, boxing, contention, scheduling và combine.
+`parallelStream()` splits work across threads, yet pays costs for task splitting, boxing, contention, scheduling, and combining.
 
-### 15.1. Một số yếu tố ảnh hưởng
+### 15.1. Key Factors
 
-| Yếu tố | Ảnh hưởng |
+| Factor | Impact |
 | --- | --- |
-| Kích thước input | Dữ liệu ít có thể không bù được overhead |
-| Loại nguồn/spliterator | `ArrayList` dễ tách hơn nguồn khó chia hoặc I/O blocking |
-| Chi phí mỗi phần tử | Tính toán CPU đủ lớn mới có cơ hội speedup |
-| Combiner | Combiner đắt hoặc tạo bản copy lớn có thể giảm lợi ích |
-| Số group/hot keys | Grouping/map merge có thể tranh chấp hoặc skew |
-| Boxing | `Stream<Long>` tốn boxing hơn `LongStream` khi chỉ cộng số |
-| Memory allocation | Immutable `Totals` mỗi record tạo object, cần đo GC |
-| CPU availability | Dùng common ForkJoinPool có thể ảnh hưởng tasks khác |
-| I/O, network, sink | Parallel CPU không tự tăng băng thông downstream |
-| Encounter order | Giữ thứ tự có thể tăng chi phí; bỏ order chỉ khi business semantics cho phép |
-| Floating point | Đổi cây merge có thể đổi bit kết quả |
+| Input size | Small inputs may not amortize parallel overhead |
+| Source/spliterator type | `ArrayList` splits cheaply compared to hard-to-split sources or blocking I/O |
+| Per-element CPU cost | Only substantial per-element work yields speedups |
+| Combiner | Expensive combiners or large state copies reduce gains |
+| Group count / hot keys | Grouping/map merges can cause contention or skew |
+| Boxing | `Stream<Long>` incurs boxing overhead vs. `LongStream` for pure numeric sums |
+| Memory allocation | Allocating immutable `Totals` per record affects GC; measure it |
+| CPU availability | Using the common `ForkJoinPool` can contend with other tasks |
+| I/O, network, sink | Parallel CPU does not speed up downstream bottlenecks |
+| Encounter order | Preserving order adds overhead; relax order only when semantics allow |
+| Floating point | Different merge trees can change output bits |
 
-`Stream.reduce` là một abstraction đúng về ý nghĩa tổng hợp, **không bảo đảm nhanh hơn** vòng lặp. Với chỉ một phép cộng đơn giản trên mảng `long[]`, `LongStream.of(array).sum()` có thể rẻ hơn reduce các record boxed. Với group state phong phú và nghiệp vụ nhiều bước, collector/stream giúp tổ chức code, nhưng **benchmark trên workload thật** quyết định.
+`Stream.reduce` is a semantically clean aggregation abstraction, **not guaranteed faster** than a loop. For simply summing a `long[]` array, `LongStream.of(array).sum()` can be much cheaper than reducing boxed records. For richer grouped state and multi-step logic, streams/collectors improve structure, and **benchmarking on realistic workloads** settles performance.
 
-### 15.2. Tránh benchmark sai
+### 15.2. Avoiding Bad Benchmarks
 
-Không đo một lần run với JVM lạnh rồi kết luận parallel chậm/nhiều lần nhanh. Cần:
+Never measure a single cold-JVM run to claim parallelism is slower or N times faster. Instead:
 
-1. Tạo input **đại diện**, gồm phân bố group hot/cold, null/duplicate thực tế đã định nghĩa.
-2. Warmup JVM và đo lặp lại.
-3. Tách thời gian parse/I/O khỏi reduction nếu đang so CPU reduction.
-4. Theo dõi throughput, p95/p99, allocation, GC và số thread thực tế.
-5. Đối soát **cùng output** theo grain/rule/source cut trước khi so speed.
-6. Đo với batch size, core count và contention tương tự production.
-7. Tránh thay đồng thời algorithm, data order, types và concurrency rồi quy kết chênh lệch cho `parallelStream()`.
+1. Generate **representative** inputs including hot/cold key skew, nulls, and defined duplicates.
+2. Warm up the JVM and repeat measurements.
+3. Separate parse/I/O time from CPU reduction when evaluating reduction speed.
+4. Track throughput, p95/p99 latency, allocation rate, GC, and active thread count.
+5. Reconcile **identical outputs** by grain/rule/source cut before comparing speed.
+6. Benchmark with production-like batch sizes, core counts, and contention.
+7. Avoid changing algorithm, data order, types, and concurrency simultaneously and attributing the difference solely to `parallelStream()`.
 
-Một phương án chạy nhanh nhưng **đếm trùng sau retry** không phải tối ưu đúng.
+A fast approach that **double-counts on retry** is not a valid optimization.
 
-## 16. Kiểm thử các điều kiện đại số của `reduce`
+## 16. Testing the Algebraic Laws of `reduce`
 
-Trước khi đưa một reducer vào pipeline phân tán, cần test **law**, không chỉ test một danh sách nhỏ.
+Before putting a reducer into a distributed pipeline, test its **laws**, not just one small fixture.
 
-### 16.1. Identity law
+### 16.1. Identity Law
 
-Với `ZERO = Totals(0,0)` và một state `a` bất kỳ:
+With `ZERO = Totals(0, 0)` and any valid state `a`:
 
 ~~~java
 if (!ZERO.plus(a).equals(a)
@@ -1208,9 +1206,9 @@ if (!ZERO.plus(a).equals(a)
 }
 ~~~
 
-Tạo state test có cả sum=0,count=0; sum>0,count>0; nếu domain cho phép signed correction thì thêm sum/count âm hợp lệ ở delta layer. Không dùng `new Totals(1,1)` làm identity.
+Test with `(0, 0)`, `(sum > 0, count > 0)`, and—if signed deltas are valid in that layer—valid negative deltas too. Never pass `new Totals(1, 1)` as an identity.
 
-### 16.2. Associativity law
+### 16.2. Associativity Law
 
 ~~~java
 Totals a = new Totals(100, 1);
@@ -1225,9 +1223,9 @@ if (!left.equals(right)) {
 }
 ~~~
 
-Test này kiểm một bộ giá trị; property-based test nên sinh nhiều bộ trong **miền không overflow**. Với `double` không yêu cầu exact identity/associativity theo bit vì số học máy khác toán học; phải có policy về tolerance/reproducibility.
+This checks one concrete triple; property-based tests should generate many triples within **non-overflowing ranges**. For `double`, do not assert bitwise identity/associativity since machine arithmetic differs from real math; apply an explicit tolerance/reproducibility policy.
 
-### 16.3. Compatibility law của overload ba tham số
+### 16.3. Compatibility Law for the Three-Argument Overload
 
 ~~~java
 Totals u = new Totals(1000, 2);
@@ -1244,82 +1242,82 @@ if (!left.equals(right)) {
 }
 ~~~
 
-Nếu combiner của bạn khác logic gộp `Totals`, hãy test chính combiner đó thay vì một phiên bản “đã sửa” như minh họa. Điều kiện tổng quát là:
+If your combiner uses logic other than `Totals.plus`, test that actual combiner rather than an idealized substitute as shown here. The general requirement is:
 
 \[
 combiner(u,accumulator(identity,t))
 =accumulator(u,t).
 \]
 
-### 16.4. Partition invariance
+### 16.4. Partition Invariance
 
-Lấy cùng tập eligible, chia thành các phân hoạch khác nhau rồi so:
+Take the same eligible set, split it across different partitionings, and compare:
 
 ~~~text
 reduce(D) == combine(reduce(P0), reduce(P1), reduce(P2))
 reduce(D) == combine(reduce(Q0), reduce(Q1))
 ~~~
 
-Khi inputs không giao nhau và bao phủ đủ, hai cách phải khớp theo kiểu số và semantics. Với các phép cần bảo toàn encounter order, test phải giữ **thứ tự gốc** khi chia/merge; không tùy tiện đảo partitions.
+When partitions are disjoint and exhaustive, both must agree numerically and semantically. For operations requiring encounter order, tests must preserve **original order** when splitting/merging rather than arbitrarily reordering partitions.
 
-### 16.5. Permutation invariance chỉ khi thật sự giao hoán
+### 16.5. Permutation Invariance Only When Truly Commutative
 
-Nếu `⊕` cũng commutative, đổi thứ tự input/merge có thể vẫn cho kết quả. Nhưng với concat/list xây theo thứ tự, permutation invariance **không** phải yêu cầu đúng. Thay vì test tất cả permutations đều bằng nhau, test giữ encounter order và thứ tự có thẩm quyền.
+If `⊕` is also commutative, permuting inputs/merges preserves the result. For ordered concatenation/list building, however, permutation invariance is **not** a valid requirement. Instead of testing all permutations for equality, test preservation of encounter order and authoritative sequence.
 
-### 16.6. Side-effect and interference tests
+### 16.6. Side-Effect and Interference Tests
 
-Phát hiện code phụ thuộc mutable state:
+Catch mutable-state bugs:
 
-- Chạy nhiều lần parallel với input giống nhau, so output.
-- Dùng `List.copyOf` của immutable records làm input kiểm chứng.
-- Thử không cho mutate input trong `map/filter/reduce`.
-- Kiểm tra không dùng `AtomicLong`/global mutable map làm “accumulator” ngầm khi không có hợp đồng.
-- Nếu cần một collector mutable, kiểm tra supplier cấp container mới và không leak giữa tasks.
-- Khi dùng `ConcurrentHashMap`, kiểm tra tính đúng của **snapshot/commit** ngoài an toàn của từng thao tác.
+- Run multiple parallel executions on identical input and compare outputs.
+- Use `List.copyOf` of immutable records as verification input.
+- Ensure inputs are never mutated inside `map`/`filter`/`reduce`.
+- Check that no `AtomicLong`/global mutable map serves as a hidden "accumulator" without an explicit contract.
+- When using a mutable collector, verify `supplier` creates isolated containers that never leak across tasks.
+- When using `ConcurrentHashMap`, verify the correctness of **snapshots/commits** beyond per-call thread safety.
 
-**Chỉ chạy lặp và thấy cùng kết quả không chứng minh không có race.** Cần kiểm tra thiết kế, phân tích code và fault/concurrency tests.
+**Observing identical outputs across repeated runs alone does not prove race freedom.** Review the design, inspect the code, and run fault/concurrency tests.
 
-## 17. Ma trận kiểm thử dữ liệu, lỗi và boundary
+## 17. Data, Error, and Boundary Test Matrix
 
-| Tình huống | Điều kiện PASS |
+| Scenario | PASS condition |
 | --- | --- |
-| Stream rỗng với `reduce(BinaryOperator)` | `Optional.empty` |
-| Stream rỗng với `reduce(0, sum)` | 0 theo hợp đồng |
-| Stream rỗng với `Totals(0,0)` | Count=0, average không xác định |
-| Một record eligible amount=0 | Count=1, sum=0 |
-| Tám record eligible trong ví dụ | Sum=13000, count=8 |
-| Một record CANCELED | Không vào eligible total |
-| Các groups A/HCM, A/HN, B/HCM, B/HN | Sum/count khớp bảng tham chiếu |
-| Identity không trung hòa | Property test FAIL |
-| Combiner `max` nhưng accumulator cộng | Compatibility FAIL |
-| Combiner dùng phép trừ | Associativity FAIL |
-| Mutable `ArrayList` identity | Không sử dụng như valid reduce |
-| Accumulator mutate input source | Từ chối thiết kế interfering |
-| Sequential vs parallel trên exact sum/count | Kết quả tương đương |
-| Chia lại partition 1→3→7 | Sum/count giữ nguyên với coverage đủ |
-| Thiếu partition P2 | Fail source manifest coverage |
-| Retry cùng partition P1 | Không tính hai partial attempts |
-| Join 1:N | Không nhầm joined rows với distinct entities |
-| Hai đơn cùng OrderId nhưng khác tenant | Grain phân biệt tenant |
-| Revision mới của cùng đơn | Chọn current/retract cũ trước aggregate |
-| Double (1e16,-1e16,1) | Nhận ra order-dependent rounding |
-| Long overflow | Detect bằng `Math.addExact` hoặc số lớn hơn |
-| BigDecimal scale khác | So numerical value bằng `compareTo` khi phù hợp |
-| Average của partitions với counts khác | Dùng global sum/count, không average averages |
-| Source record null / thiếu field | Validate theo contract trước reduce |
-| Currency khác | Không cộng nếu chưa có conversion rule/version |
-| Map.groupingBy có hot key | Kiểm tra correctness lẫn contention |
-| Top-K có ties | Comparator total và tie-breaker |
-| Window boundary đúng `endExclusive` | Event thuộc window kế tiếp |
-| Late event sau final | Correction/side output theo hợp đồng |
-| Source offset chưa checkpoint sau sink | Replay không nhân side effects |
-| Worker cũ mất lease | Fencing từ chối commit trễ |
-| Kết quả có tổng đúng nhưng group sai | Per-group reference phát hiện |
-| Map output không giữ order | Sort comparator trước xuất bản |
+| Empty stream with `reduce(BinaryOperator)` | `Optional.empty` |
+| Empty stream with `reduce(0, sum)` | `0` per contract |
+| Empty stream with `Totals(0,0)` | `count=0`, average undefined |
+| One eligible record with `amount=0` | `count=1`, `sum=0` |
+| Eight eligible records in example | `sum=13000`, `count=8` |
+| One `CANCELED` record | Excluded from eligible total |
+| Groups A/HCM, A/HN, B/HCM, B/HN | Sums/counts match reference table |
+| Non-neutral identity | Property test FAIL |
+| `max` combiner with additive accumulator | Compatibility FAIL |
+| Combiner using subtraction | Associativity FAIL |
+| Mutable `ArrayList` identity | Rejected as invalid `reduce` |
+| Accumulator mutates input source | Reject interfering design |
+| Sequential vs. parallel on exact sum/count | Identical results |
+| Repartition 1->3->7 | Sum/count preserved under complete coverage |
+| Missing partition `P2` | Fail source manifest coverage check |
+| Retry of same partition `P1` | Do not sum both partial attempts |
+| 1:N join | Do not confuse joined rows with distinct entities |
+| Two orders same `OrderId`, different tenant | Grain distinguishes tenant |
+| New revision of same order | Select current / retract old before aggregating |
+| `Double` (1e16, -1e16, 1) | Identify order-dependent rounding |
+| `Long` overflow | Detect with `Math.addExact` or wider exact type |
+| `BigDecimal` different scales | Compare numeric values via `compareTo` when appropriate |
+| Average across unequal-count partitions | Use global `sum/count`, not average of averages |
+| Null / missing field in source record | Validate per contract before `reduce` |
+| Mixed currencies | Do not sum without conversion rule/version |
+| `Map.groupingBy` with hot key | Verify both correctness and contention |
+| Top-K with ties | Total comparator and tie-breaker |
+| Window boundary at exact `endExclusive` | Event belongs to next window |
+| Late event after finality | Correction/side output per contract |
+| Source offset not checkpointed after sink write | Replay causes zero duplicate side effects |
+| Stale worker loses lease | Fencing rejects late commit |
+| Total sum right yet groups wrong | Per-group reference catches discrepancy |
+| Unordered map output | Sort by comparator before publishing |
 
-## 18. Bài tập thực hành có đáp án
+## 18. Practice Exercises with Answers
 
-### 18.1. Identity nào đúng cho phép nhân?
+### 18.1. Which Identity Is Correct for Multiplication?
 
 ~~~java
 int product = List.of(2, 3, 4)
@@ -1327,77 +1325,77 @@ int product = List.of(2, 3, 4)
         .reduce(1, (a, b) -> a * b);
 ~~~
 
-**Đáp án:** `1` vì `1×x=x×1=x`. Nếu chọn 0, mọi tích trở thành 0.
+**Answer:** `1`, because `1 × x = x × 1 = x`. Choosing `0` turns every product into `0`.
 
-### 18.2. Tại sao không dùng phép trừ cho reduction phân tán?
+### 18.2. Why Not Use Subtraction in Distributed Reduction?
 
-**Đáp án:** `(a-b)-c` khác `a-(b-c)` nói chung; đổi cây merge làm kết quả thay đổi. Với nghiệp vụ tổng signed deltas, mã hóa dấu vào data rồi dùng phép cộng.
+**Answer:** `(a - b) - c` differs from `a - (b - c)` in general; changing the merge tree alters the result. To sum signed deltas, encode the sign in the data and use addition.
 
-### 18.3. Vì sao `reduce(100, sum)` không biểu diễn “tổng cộng từ 100” đúng khi parallel?
+### 18.3. Why Does `reduce(100, sum)` Not Mean "Sum Starting from Base 100" in Parallel?
 
-**Đáp án:** Trong cơ chế chia task, identity 100 có thể tham gia vào nhiều partial; nó không là neutral của sum. Muốn cộng thêm một giá trị cơ sở 100 **một lần**, tính `reduce(0,sum)` rồi cộng 100 sau cùng, với overflow policy rõ ràng.
+**Answer:** During task splitting, identity `100` can enter multiple partials; it is not neutral for addition. To add a base offset of `100` **once**, compute `reduce(0, sum)` and add `100` afterward with an explicit overflow policy.
 
-### 18.4. `String::concat` có hợp lệ không?
+### 18.4. Is `String::concat` Valid?
 
-**Đáp án:** Có thể hợp lệ: phép nối `String` kết hợp và identity là chuỗi rỗng, nhưng **không giao hoán**. Khi cần thứ tự, giữ ordered source/encounter order hoặc áp sequence comparator trong pipeline phân tán; không merge tùy thứ tự RPC hoàn thành.
+**Answer:** It can be valid: `String` concatenation is associative with empty string `""` as identity, though it is **not commutative**. When order matters, preserve an ordered source/encounter order or apply a sequence comparator in distributed pipelines; never merge by RPC completion order.
 
-### 18.5. Vì sao average của các average sai?
+### 18.5. Why Is the Average of Averages Wrong?
 
-Có `P0=(sum=100,count=1)` và `P1=(sum=1000,count=10)`.
+Given `P0 = (sum=100, count=1)` and `P1 = (sum=1000, count=10)`.
 
-**Đáp án:** Average toàn bộ bằng `1100/11=100`. Trong bộ số này, hai local averages đều 100 nên tính trung bình local tình cờ vẫn đúng; **đó không chứng minh quy tắc hợp lệ**. Chỉ cần thêm `P2=(sum=90,count=3)`, average của ba local averages ≈76,67, còn global average bằng `1190/14=85`. Vì vậy phải giữ `(sum,count)`.
+**Answer:** The global average is `1100 / 11 = 100`. On those two partitions alone, both local averages happen to be `100`, so averaging local averages accidentally matches; **that does not make the rule valid**. Adding `P2 = (sum=90, count=3)` yields an average of local averages `≈ 76.67`, whereas the true global average is `1190 / 14 = 85`. Always carry `(sum, count)`.
 
-### 18.6. Combiner có `Math.max` khi accumulator dùng cộng thì sao?
+### 18.6. What Happens When the Combiner Uses `Math.max` While the Accumulator Adds?
 
-**Đáp án:** Các partial sums bị chọn bỏ theo max; mặc dù max associative, nó không tương thích với accumulator tạo tổng. Condition `combiner(u,accumulator(identity,t))=accumulator(u,t)` không thỏa nói chung.
+**Answer:** Partial sums get discarded via `max`; even though `max` is associative, it is incompatible with an additive accumulator. `combiner(u, accumulator(identity, t)) = accumulator(u, t)` fails in general.
 
-### 18.7. `HashMap` chung trong `parallelStream().forEach` có an toàn không?
+### 18.7. Is a Shared `HashMap` in `parallelStream().forEach` Safe?
 
-**Đáp án:** Không. Mutate chung `HashMap` trong parallel có data race. Dùng `groupingBy`/`collect` hoặc cơ chế keyed state đã chốt, thay vì shared mutable side effect.
+**Answer:** No. Mutating a shared `HashMap` in parallel introduces data races. Use `groupingBy`/`collect` or an explicit keyed-state mechanism instead of shared mutable side effects.
 
-### 18.8. `Math.addExact` có làm cộng số bất biến trong mọi thứ tự không?
+### 18.8. Does `Math.addExact` Make Summation Invariant Across All Merge Orders?
 
-**Đáp án:** Nó giúp phát hiện overflow, không biến miền `long` thành vô hạn. Với dữ liệu có hủy nhau, một cây merge có thể overflow trung gian trước khi kết quả cuối hợp lệ. `BigInteger` hoặc ràng buộc miền số có thể cần thiết.
+**Answer:** It detects overflow rather than making `long` unbounded. When large values cancel out, one merge tree can hit intermediate overflow even though the final mathematical sum fits. `BigInteger` or input range bounds may be required.
 
-### 18.9. Khi nào dùng `Optional<T> reduce(BinaryOperator)`?
+### 18.9. When Should `Optional<T> reduce(BinaryOperator)` Be Used?
 
-**Đáp án:** Khi muốn phân biệt có/không có phần tử, như tìm max trên tập rỗng. Không tự thay `Optional.empty` bằng giá trị 0 nếu 0 là một giá trị nghiệp vụ có ý nghĩa.
+**Answer:** When you need to distinguish empty vs. non-empty inputs, such as finding the maximum on an empty set. Never replace `Optional.empty` with `0` if `0` is a meaningful business value.
 
-### 18.10. Một event được replay thì associative sum có xử lý trùng không?
+### 18.10. Does Associative Addition Deduplicate Replayed Events?
 
-**Đáp án:** Không. `x+x=2x` cho tổng; associative không đồng nghĩa idempotent. Cần dedup, nguồn/log offset, transaction hoặc commit key để tránh đếm một logical event hai lần.
+**Answer:** No. `x + x = 2x` under addition; associativity does not imply idempotence. You need deduplication, log/source offsets, transactions, or commit keys to prevent double-counting a logical event.
 
-### 18.11. Khi source partition P2 bị thiếu, reducer vẫn cho sum/count nội bộ cân bằng. Có thể publish?
+### 18.11. Partition `P2` Is Missing, Yet the Reducer's Internal Sum/Count Reconciles. Can You Publish?
 
-**Đáp án:** Không. Phải đối chiếu expected source manifest/cut/offset ranges. Algebraic checks chỉ chứng minh những dữ liệu **đã nhận** được tính nhất quán, không chứng minh đủ nguồn.
+**Answer:** No. You must verify against the expected source manifest/cut/offset ranges. Algebraic checks prove only that **received** data was aggregated consistently, not that the source was complete.
 
-### 18.12. Một update của đơn chuyển HCM sang HN xử lý thế nào?
+### 18.12. How Should an Order Update Moving from `HCM` to `HN` Be Handled?
 
-**Đáp án:** Rút đóng góp cũ khỏi HCM rồi cộng ảnh mới vào HN theo revision có thẩm quyền; chỉ giảm/cộng trực tiếp ở aggregate khi có before-state và idempotency. Nếu chỉ cộng amount sau update, báo cáo có thể giữ số tiền cũ ở HCM.
+**Answer:** Retract the old contribution from `HCM` and add the new image to `HN` per the authoritative revision; mutate aggregates directly only when you have both before-state and idempotency. Simply adding the updated amount leaves stale money in `HCM`.
 
-## 19. Checklist cho code review và thiết kế reduce
+## 19. Code Review and `reduce` Design Checklist
 
-- **Grain:** Mỗi phần tử là event, current entity, joined row hay signed delta?
-- **Filter/normalize:** Đã validate null, type, currency, timestamp, revision trước reduce?
-- **Identity:** Có trung hòa cả trái và phải với mọi partial state hợp lệ?
-- **Associativity:** Có thể đặt dấu ngoặc lại mà không đổi kết quả theo kiểu số và contract?
-- **Compatibility:** Với overload ba tham số, combiner có tương thích với accumulator không?
-- **Mutability:** Accumulator có mutate shared identity/source/global state không?
-- **Order:** Phép toán cần encounter order hay commutative? Có thứ tự source có thẩm quyền?
-- **Empty:** Stream rỗng cần Optional, zero state hay business error?
-- **Numerics:** Long overflow, double rounding, BigDecimal scale/rounding đã xử lý?
-- **Average/rate:** Có giữ numerator/denominator thay vì average tỷ lệ sớm?
-- **Grouping:** Cần `groupingBy`/`collect` thay vì reduce một mutable map?
-- **Parallel:** Có thử sequential/parallel và các cách chia partition?
-- **Batch:** Source manifest/partitions/checksums đầy đủ và không overlap?
-- **Streaming:** Checkpoint, event-time windows, retractions, late correction được giải quyết ở tầng state?
-- **Distributed:** Có unique committed partial, owner fencing và retry idempotency?
-- **Output:** Per-group sum/count được đối soát trước atomic/versioned publication?
-- **Performance:** Đã đo parallel overhead, boxing, allocation, GC, hot key và throughput?
-- **Tests:** Có property tests identity, associativity, compatibility, partition invariance và edge cases?
+- **Grain:** Is each element an event, current entity, joined row, or signed delta?
+- **Filter/normalize:** Are nulls, types, currencies, timestamps, and revisions validated before `reduce`?
+- **Identity:** Is it neutral on both left and right for all valid partial states?
+- **Associativity:** Can operations be re-parenthesized without changing the result under the numeric type and contract?
+- **Compatibility:** In the three-argument overload, is the combiner compatible with the accumulator?
+- **Mutability:** Does the accumulator ever mutate shared identity, source, or global state?
+- **Order:** Does the operation require encounter order, or is it commutative? Is there an authoritative source order?
+- **Empty:** Should an empty stream yield `Optional`, a zero state, or a business error?
+- **Numerics:** Have `long` overflow, `double` rounding, and `BigDecimal` scale/rounding been addressed?
+- **Average/rate:** Are numerator and denominator preserved instead of averaging ratios early?
+- **Grouping:** Should `groupingBy`/`collect` be used instead of reducing a mutable map?
+- **Parallel:** Have sequential, parallel, and alternative partitionings been tested?
+- **Batch:** Are source manifests, partitions, and checksums complete and non-overlapping?
+- **Streaming:** Are checkpoints, event-time windows, retractions, and late corrections handled at the state layer?
+- **Distributed:** Are single committed partials, owner fencing, and retry idempotency enforced?
+- **Output:** Are per-group sums/counts reconciled prior to atomic/versioned publication?
+- **Performance:** Have parallel overhead, boxing, allocation, GC, hot keys, and throughput been measured?
+- **Tests:** Are there property tests for identity, associativity, compatibility, partition invariance, and edge cases?
 
-## 20. Tổng kết
+## 20. Summary
 
-`reduce` không đơn thuần là “lặp rồi cộng”. Nó là cách biểu diễn một **phép tổng hợp có thể phân rã và ghép lại** khi những điều kiện của nó được thỏa mãn: **phần tử trung hòa đúng, tính kết hợp đúng, accumulator/combiner tương thích và không phụ thuộc mutable shared state**. Giao hoán là điều kiện khác; nó chỉ cần khi ngữ nghĩa cho phép đảo thứ tự dữ liệu hoặc các partial.
+`reduce` is not simply "loop and add". It expresses a **decomposable and mergeable aggregation** whenever its contracts hold: **a valid identity element, associativity, accumulator/combiner compatibility, and freedom from shared mutable state**. Commutativity is a separate property required only when semantics allow reordering inputs or partials.
 
-Trong DATA_PROCESSING, những điều kiện này liên hệ trực tiếp với **Java Collections, Stream API, batch, streaming và xử lý phân tán**. Một reducer `(sum,count)` bất biến có thể dùng cho tuần tự, parallel và merge theo partition, nhưng **chưa đủ** để xử lý duplicate, revision, join fanout, late events, source completeness, checkpoint và sink commit. Chốt **grain, source cut, phiên bản, kiểu số và quyền sở hữu state**, kiểm tra các luật đại số cùng kết quả tham chiếu, rồi mới tối ưu parallelism để pipeline có kết quả **đúng, tái lập được và có thể đối soát**.
+In `DATA_PROCESSING`, these rules connect directly to **Java Collections, the Stream API, batch jobs, streaming, and distributed processing**. An immutable `(sum, count)` reducer works across sequential execution, parallel execution, and partition merging, yet is **not sufficient on its own** to solve duplicates, revisions, join fanout, late events, source completeness, checkpoints, and sink commits. Lock down **grain, source cut, versions, numeric types, and state ownership**, verify algebraic laws alongside reference outputs, and then tune parallelism so the pipeline stays **accurate, reproducible, and reconcilable**.

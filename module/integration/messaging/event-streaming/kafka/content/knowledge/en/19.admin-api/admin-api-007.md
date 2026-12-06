@@ -1,105 +1,105 @@
-# Điều chỉnh offset bằng Admin API với điều kiện vận hành an toàn
+# Adjusting Offsets via the Admin API with Safe Operational Conditions
 
-Kafka Admin API cho phép ứng dụng quản trị đọc và thay đổi committed offset của consumer group mà không cần khởi chạy một consumer để đọc dữ liệu. Trong Java, `AdminClient` cung cấp các thao tác như `listConsumerGroupOffsets()`, `describeConsumerGroups()` và `alterConsumerGroupOffsets()`.
+The Kafka Admin API allows administrative applications to read and modify committed offsets of a consumer group without starting a consumer to read data. In Java, `AdminClient` provides operations such as `listConsumerGroupOffsets()`, `describeConsumerGroups()`, and `alterConsumerGroupOffsets()`.
 
-Thay đổi offset là thao tác quản trị có ảnh hưởng trực tiếp đến vị trí consumer sẽ đọc tiếp. Đặt offset lùi có thể khiến ứng dụng xử lý lại sự kiện; đặt offset tiến có thể khiến ứng dụng bỏ qua sự kiện chưa xử lý. Vì vậy, trước khi gọi API thay đổi, cần dừng consumer, xác nhận group không còn thành viên hoạt động, kiểm tra offset đích và lưu lại trạng thái ban đầu để đối chiếu hoặc khôi phục.
+Changing offsets is an administrative operation that directly affects where consumers resume reading. Moving offsets backward can cause the application to reprocess events; moving offsets forward can cause the application to skip unprocessed events. Therefore, before calling the alteration API, you must stop consumers, confirm the group has no active members, validate target offsets, and save the initial state for verification or rollback.
 
-Bài này trình bày cách đọc, lập kế hoạch, áp dụng và xác minh thay đổi offset bằng Java Admin API; đồng thời giải thích các điều kiện vận hành, lỗi thường gặp và cách tích hợp vào quy trình quản trị.
+This lesson explains how to read, plan, apply, and verify offset changes using the Java Admin API, along with operational conditions, common errors, and integration into administrative workflows.
 
-## 1. Offset của consumer group là gì?
+## 1. What is a consumer group offset?
 
-Kafka lưu committed offset theo từng cặp topic-partition và consumer group. Offset đã commit là vị trí kế tiếp mà group sẽ đọc khi tiếp tục từ checkpoint đó.
+Kafka stores committed offsets per topic-partition and consumer group. A committed offset is the next position the group will read when resuming from that checkpoint.
 
-Ví dụ, group `orders-service` đã commit offset 120 cho partition 0 của topic `orders`. Consumer tiếp theo của group sẽ tiếp tục từ vị trí 120. Offset 120 không có nghĩa bản ghi cuối cùng đã xử lý là 120; với cách đọc tuần tự, bản ghi đã xử lý trước đó thường mang offset 119.
+For example, group `orders-service` committed offset 120 for partition 0 of topic `orders`. The next consumer in the group will resume from position 120. Offset 120 does not mean the last processed record was 120; with sequential reading, the previously processed record usually had offset 119.
 
-Một group có thể có offset khác nhau ở từng partition:
+A group can have different offsets across partitions:
 
 | Topic | Partition | Committed offset |
 |---|---:|---:|
-| orders | 0 | 120 |
-| orders | 1 | 98 |
-| orders | 2 | 205 |
+| `orders` | 0 | 120 |
+| `orders` | 1 | 98 |
+| `orders` | 2 | 205 |
 
-Điều chỉnh offset là thay đổi checkpoint mà Kafka lưu cho group. Nó không sửa, xóa hay di chuyển record trong partition log.
+Adjusting an offset modifies the checkpoint Kafka stores for the group. It does not edit, delete, or move records inside the partition log.
 
-## 2. Khi nào cần điều chỉnh offset?
+## 2. When do offsets need to be adjusted?
 
-Các trường hợp quản trị thường gặp:
+Common administrative scenarios:
 
-- **Đọc lại một khoảng dữ liệu:** consumer đã xử lý sai do lỗi ứng dụng và cần phát lại sự kiện từ một offset trước đó.
-- **Bỏ qua dữ liệu đã được xử lý theo quy trình khác:** một khoảng record đã được xử lý hoặc đối soát bên ngoài, và người vận hành muốn chuyển checkpoint đến vị trí mới.
-- **Phục hồi sau sự cố:** group cần bắt đầu từ checkpoint đã được xác định sau khi điều tra dữ liệu.
-- **Kiểm thử hoặc diễn tập:** tạo group thử nghiệm, thay đổi offset để quan sát hành vi đọc lại.
-- **Đồng bộ checkpoint với một hệ thống khác:** chỉ khi có quy trình xác định rõ quan hệ giữa trạng thái bên ngoài và offset Kafka.
+- **Replaying a range of data:** consumers misprocessed events due to an application bug and need to replay events from an earlier offset.
+- **Skipping data already handled by another process:** a range of records was processed or reconciled externally, and operators want to advance the checkpoint to a new position.
+- **Incident recovery:** a group needs to start from an identified checkpoint after data investigation.
+- **Testing or drills:** creating a test group and adjusting offsets to observe replay behavior.
+- **Synchronizing checkpoints with another system:** only when a well-defined procedure maps external state to Kafka offsets.
 
-Không nên thay offset chỉ để làm consumer lag về 0. Lag là tín hiệu cần điều tra; nhảy offset về cuối log có thể che giấu dữ liệu chưa xử lý và gây mất tác động nghiệp vụ.
+Do not alter offsets merely to zero out consumer lag. Lag is a signal to investigate; jumping offsets to the end of the log can hide unprocessed data and lose business side effects.
 
-## 3. Điều kiện an toàn trước khi gọi Admin API
+## 3. Safety preconditions before calling the Admin API
 
-### 3.1. Dừng consumer thuộc group
+### 3.1. Stop consumers in the group
 
-Trước khi thay đổi offset, dừng mọi consumer đang tham gia group đích. Điều này bao gồm:
+Before modifying offsets, stop all consumers participating in the target group. This includes:
 
-- Các instance ứng dụng chạy trong Kubernetes, VM, container hoặc máy chủ.
-- Consumer chạy thủ công hoặc trong môi trường kiểm thử.
-- Tiến trình tự động khởi động lại bởi Deployment, systemd, supervisor hoặc job scheduler.
-- Consumer tạm thời có cùng group ID do một nhóm vận hành khác khởi chạy.
+- Application instances running in Kubernetes, VMs, containers, or hosts.
+- Manually run consumers or consumers in test environments.
+- Processes automatically restarted by a Deployment, systemd, supervisor, or job scheduler.
+- Temporary consumers sharing the same group ID started by another operations team.
 
-Nếu chỉ dừng một instance nhưng orchestrator tự khởi động lại hoặc còn instance khác, group có thể tiếp tục hoạt động và thay đổi offset sẽ không an toàn.
+If you stop only one instance while an orchestrator restarts it or another instance remains running, the group can remain active and modifying offsets will be unsafe.
 
-### 3.2. Group phải ở trạng thái rỗng
+### 3.2. The group must be empty
 
-`alterConsumerGroupOffsets()` yêu cầu consumer group không có thành viên đang hoạt động. Nếu group còn thành viên, broker có thể từ chối request bằng lỗi `GroupNotEmptyException`.
+`alterConsumerGroupOffsets()` requires the consumer group to have no active members. If the group still has members, the broker may reject the request with `GroupNotEmptyException`.
 
-Dùng `describeConsumerGroups()` để kiểm tra trạng thái. Chỉ tiếp tục khi trạng thái group là `EMPTY`. Nếu group đang rebalance, stable hoặc còn thành viên, hãy dừng consumer và chờ group chuyển về `EMPTY`, sau đó kiểm tra lại.
+Use `describeConsumerGroups()` to check state. Proceed only when the group state is `EMPTY`. If the group is rebalancing, stable, or still has members, stop consumers and wait for the group to transition to `EMPTY`, then check again.
 
-Với static membership, consumer có thể còn được giữ trong group trong một khoảng thời gian sau khi tiến trình mất kết nối. Không dựa vào việc process đã dừng để kết luận group đã rỗng; hãy xác nhận trạng thái qua broker.
+With static membership, a consumer can remain retained in the group for a period after its process disconnects. Do not rely on the process having stopped to conclude the group is empty; confirm the state via the broker.
 
-### 3.3. Xác định đúng topic, partition và offset đích
+### 3.3. Identify the exact topic, partition, and target offset
 
-Trước khi áp dụng, cần biết:
+Before applying, know:
 
-- Group ID chính xác.
-- Topic và partition cần thay đổi.
-- Committed offset hiện tại.
-- Offset sớm nhất còn được lưu (log start/beginning offset).
-- Offset cuối hiện có (log end offset).
-- Offset đích và lý do nghiệp vụ cho giá trị đó.
+- Exact group ID.
+- Target topic and partition(s).
+- Current committed offset.
+- Earliest retained offset (log start/beginning offset).
+- Current end offset (log end offset).
+- Target offset and the business justification for that value.
 
-Offset đích phải nằm trong phạm vi hợp lệ của partition tại thời điểm áp dụng. Về nguyên tắc, vị trí đọc có thể nằm từ offset sớm nhất còn lưu đến log end offset. Offset đích bằng log end offset nghĩa là consumer bắt đầu ở cuối log tại thời điểm kiểm tra. Offset cũ hơn log start có thể không còn đọc được do retention; offset vượt log end không phải vị trí hợp lệ cho dữ liệu hiện có.
+The target offset must fall within the valid range of the partition at application time. In principle, the read position can lie between the earliest retained offset and the log end offset. A target offset equal to the log end offset means consumers start at the end of the log as of the check time. Offsets older than log start may no longer be readable due to retention; offsets beyond log end are not valid positions for existing data.
 
-Log có thể thay đổi trong khoảng thời gian giữa lúc kiểm tra và lúc áp dụng, đặc biệt khi retention tiếp tục xóa segment. Vì vậy, kiểm tra phạm vi offset sát thời điểm thực hiện và xác minh lại sau khi thay đổi.
+Logs can change between checking and applying, especially if retention continues deleting segments. Therefore, check the offset range close to execution time and verify again after altering.
 
-### 3.4. Lưu checkpoint cũ và chuẩn bị kế hoạch khôi phục
+### 3.4. Save old checkpoints and prepare a recovery plan
 
-Trước khi sửa, xuất hoặc lưu lại committed offset ban đầu theo từng partition. Ghi rõ:
+Before editing, export or record the original committed offsets per partition. Document:
 
-- Thời điểm thực hiện và người thực hiện.
-- Cluster/bootstrap endpoint và môi trường.
-- Group ID, topic, partition.
-- Offset trước thay đổi và offset đích.
-- Lý do, ticket hoặc phê duyệt nghiệp vụ liên quan.
-- Cách khôi phục nếu kết quả không đúng dự kiến.
+- Execution timestamp and operator.
+- Cluster/bootstrap endpoint and environment.
+- Group ID, topic, and partition.
+- Pre-change offset and target offset.
+- Reason, ticket, or related business approval.
+- How to restore if the outcome differs from expectations.
 
-Việc lưu checkpoint cũ giúp đặt lại offset về vị trí trước đó nếu cần. Tuy nhiên, nếu consumer đã chạy và tạo side effect sau khi thay đổi, khôi phục offset cũ có thể khiến sự kiện được xử lý lại. Hệ thống đích vẫn cần idempotency.
+Saving the old checkpoint allows resetting offsets back if needed. However, if consumers already ran and produced side effects after the change, restoring old offsets can cause events to be reprocessed. Downstream systems still require idempotency.
 
-## 4. Các API cần biết trong AdminClient
+## 4. Key APIs in AdminClient
 
-| API | Mục đích |
+| API | Purpose |
 |---|---|
-| `describeConsumerGroups(groupIds)` | Kiểm tra trạng thái và thông tin thành viên group |
-| `listConsumerGroupOffsets(groupId)` | Đọc committed offset theo partition |
-| `alterConsumerGroupOffsets(groupId, offsets)` | Đặt committed offset mới cho các partition chỉ định |
-| `listOffsets(offsetSpecs)` | Lấy beginning/end offset để kiểm tra phạm vi |
-| `deleteConsumerGroupOffsets(groupId, partitions)` | Xóa committed offset của các partition chỉ định |
+| `describeConsumerGroups(groupIds)` | Inspect group state and member information |
+| `listConsumerGroupOffsets(groupId)` | Read committed offsets per partition |
+| `alterConsumerGroupOffsets(groupId, offsets)` | Set new committed offsets for specified partitions |
+| `listOffsets(offsetSpecs)` | Fetch beginning/end offsets to validate ranges |
+| `deleteConsumerGroupOffsets(groupId, partitions)` | Delete committed offsets for specified partitions |
 
-`alterConsumerGroupOffsets()` đặt một vị trí đọc cụ thể. `deleteConsumerGroupOffsets()` xóa checkpoint đã lưu; khi consumer chạy lại, hành vi tiếp theo phụ thuộc `auto.offset.reset` nếu không còn offset hợp lệ. Hai thao tác này khác nhau và không nên dùng thay thế tùy tiện.
+`alterConsumerGroupOffsets()` sets a specific read position. `deleteConsumerGroupOffsets()` removes the stored checkpoint; when consumers restart, subsequent behavior depends on `auto.offset.reset` if no valid offset remains. These two operations differ and should not be used interchangeably without care.
 
-Admin API không có cờ `--dry-run` tương đương lệnh reset offset của CLI. Ứng dụng cần tự tạo bước preview: đọc trạng thái hiện tại, kiểm tra group, tính offset đích, hiển thị kế hoạch và yêu cầu người vận hành xác nhận trước khi gọi API thay đổi.
+The Admin API has no `--dry-run` flag equivalent to the CLI offset reset command. Applications must implement their own preview step: read current state, check the group, calculate target offsets, display the plan, and require operator confirmation before calling the alteration API.
 
-## 5. Chuẩn bị AdminClient trong Java
+## 5. Preparing AdminClient in Java
 
-Ví dụ dưới đây sử dụng Kafka Java client. Thư viện client nên tương thích với broker đang chạy.
+The examples below use the Kafka Java client. The client library should be compatible with the running brokers.
 
 ```java
 import java.util.Properties;
@@ -124,19 +124,19 @@ public class KafkaAdminFactory {
 }
 ```
 
-Trong production, cấu hình thêm bảo mật TLS/SASL, truststore hoặc cơ chế xác thực được tổ chức sử dụng. Không ghi password hoặc secret trực tiếp vào source code. Tài khoản quản trị cần quyền đọc thông tin group/topic và quyền thay đổi offset của group theo ACL/authorizer trong cluster.
+In production, configure TLS/SASL security, truststores, or the authentication mechanism used by your organization. Do not hardcode passwords or secrets in source code. The administrative account needs permissions to read group/topic info and alter group offsets per cluster ACL/authorizer rules.
 
-Đóng AdminClient sau khi sử dụng để giải phóng kết nối và tài nguyên:
+Close `AdminClient` after use to release connections and resources:
 
 ```java
 try (AdminClient admin = KafkaAdminFactory.create()) {
-    // Thực hiện các thao tác quản trị tại đây.
+    // Perform administrative operations here.
 }
 ```
 
-## 6. Đọc trạng thái group và committed offset
+## 6. Reading group state and committed offsets
 
-Đầu tiên, xác nhận group đã rỗng:
+First, confirm the group is empty:
 
 ```java
 import java.util.List;
@@ -167,9 +167,9 @@ public static ConsumerGroupDescription requireEmptyGroup(
 }
 ```
 
-Trạng thái `EMPTY` cho biết group không có consumer member đang hoạt động tại thời điểm broker trả kết quả. Nếu group chuyển trạng thái hoặc có consumer mới tham gia sau bước kiểm tra, cần dừng tiến trình đó và kiểm tra lại ngay trước khi thay đổi.
+The `EMPTY` state indicates the group has no active consumer members at the moment the broker returned the result. If the group changes state or a new consumer joins after the check, stop that process and re-check immediately before altering.
 
-Đọc committed offset:
+Read committed offsets:
 
 ```java
 import java.util.Map;
@@ -190,9 +190,9 @@ public static Map<TopicPartition, OffsetAndMetadata> readGroupOffsets(
 }
 ```
 
-Kết quả là map theo topic-partition. Nếu một partition chưa có committed offset, partition đó có thể không xuất hiện trong map. Hãy phân biệt trường hợp này với offset bằng 0.
+The result is a map keyed by topic-partition. If a partition has no committed offset yet, it may not appear in the map. Distinguish this case from an offset of 0.
 
-Ví dụ hiển thị checkpoint hiện tại:
+Example displaying current checkpoints:
 
 ```java
 Map<TopicPartition, OffsetAndMetadata> current =
@@ -208,11 +208,11 @@ current.forEach((partition, metadata) ->
 );
 ```
 
-Không lấy offset của một partition rồi áp dụng cho tất cả partition. Mỗi partition có log và checkpoint độc lập.
+Do not take one partition's offset and apply it to all partitions. Each partition has an independent log and checkpoint.
 
-## 7. Kiểm tra beginning offset và end offset
+## 7. Checking beginning offset and end offset
 
-Có thể dùng `AdminClient.listOffsets()` với `OffsetSpec.earliest()` và `OffsetSpec.latest()` để kiểm tra giới hạn của partition.
+You can use `AdminClient.listOffsets()` with `OffsetSpec.earliest()` and `OffsetSpec.latest()` to check partition bounds.
 
 ```java
 import java.util.Map;
@@ -245,7 +245,7 @@ public static long readLatestOffset(
 }
 ```
 
-Ví dụ kiểm tra offset đích:
+Example validating the target offset:
 
 ```java
 long earliest = readEarliestOffset(admin, partition);
@@ -260,13 +260,13 @@ if (target < earliest || target > latest) {
 }
 ```
 
-`latest` là vị trí cuối log, tức vị trí kế tiếp sau các offset hiện có theo cách diễn giải của API. Nếu consumer bắt đầu tại vị trí này, nó không đọc lại các record hiện có trước vị trí đó. Với topic có giao dịch và consumer dùng `isolation.level=read_committed`, cần hiểu khác biệt giữa log end offset và last stable offset; kiểm tra phạm vi theo đúng isolation semantics của ứng dụng.
+`latest` is the end of the log, i.e., the next position after existing offsets as interpreted by the API. If a consumer starts at this position, it does not re-read existing records prior to that position. For topics with transactions and consumers using `isolation.level=read_committed`, understand the difference between log end offset and last stable offset; verify bounds according to the application's isolation semantics.
 
-Với log compaction, không phải mọi số offset trong phạm vi đều còn một record. Một offset hợp lệ có thể trỏ đến khoảng trống do compaction; consumer sẽ đọc các record còn tồn tại tiếp theo.
+With log compaction, not every offset number within the range still holds a record. A valid offset may point to a gap left by compaction; the consumer will read the next existing records.
 
-## 8. Thay đổi offset bằng alterConsumerGroupOffsets
+## 8. Changing offsets with alterConsumerGroupOffsets
 
-Ví dụ đặt partition 0 của topic `orders` về offset 120:
+Example setting partition 0 of topic `orders` to offset 120:
 
 ```java
 import java.util.Map;
@@ -293,7 +293,7 @@ public static void setGroupOffset(
 }
 ```
 
-Cách gọi:
+Invocation:
 
 ```java
 TopicPartition partition = new TopicPartition("orders", 0);
@@ -306,20 +306,20 @@ try (AdminClient admin = KafkaAdminFactory.create()) {
     long target = 120L;
 
     if (target < earliest || target > latest) {
-        throw new IllegalArgumentException("Offset đích ngoài phạm vi log");
+        throw new IllegalArgumentException("Target offset is outside log range");
     }
 
     setGroupOffset(admin, "orders-service", partition, target);
 }
 ```
 
-Đoạn mã là ví dụ minh họa. Trong quy trình thực tế, hãy đọc và lưu offset cũ, hiển thị kế hoạch cho người vận hành, kiểm tra group rỗng ngay trước thao tác và xác minh kết quả sau khi API hoàn tất. Không gọi thay đổi offset từ luồng xử lý record của consumer; đây là tác vụ quản trị riêng.
+This snippet is an illustrative example. In real workflows, read and save old offsets, show the plan to operators, check that the group is empty immediately before the operation, and verify results after the API completes. Do not invoke offset alterations from a consumer's record-processing thread; this is a separate administrative task.
 
-Nếu cần thay đổi nhiều partition, tạo map chứa chính xác các topic-partition và offset đích đã được duyệt. Không dùng một giá trị offset chung cho mọi partition trừ khi có căn cứ nghiệp vụ rõ ràng.
+If you need to modify multiple partitions, build a map containing the exact approved topic-partitions and target offsets. Do not use a single shared offset across all partitions unless there is a clear business justification.
 
-## 9. Xác minh sau khi thay đổi
+## 9. Verifying after the change
 
-Sau khi API trả về thành công, đọc committed offset một lần nữa:
+After the API returns success, read the committed offsets once more:
 
 ```java
 Map<TopicPartition, OffsetAndMetadata> after =
@@ -334,96 +334,96 @@ if (actual == null || actual.offset() != target) {
 }
 ```
 
-Việc xác minh cần thực hiện cho từng partition đã thay đổi. Nếu thao tác nhiều partition và một kết quả lỗi, không giả định toàn bộ yêu cầu đã rollback. Hãy đọc lại tất cả partition trong phạm vi để xác định partition nào đã thay đổi, partition nào chưa thay đổi và xử lý tiếp theo dựa trên trạng thái thực tế.
+Verification must be performed for every modified partition. If a multi-partition operation fails on one entry, do not assume the entire request rolled back. Re-read all partitions in scope to see which ones changed and which did not, and proceed based on the actual state.
 
-Sau khi xác minh:
+After verification:
 
-1. Lưu kết quả offset mới cùng thời điểm thực hiện.
-2. Xác nhận group vẫn rỗng trong lúc chuẩn bị hoàn tất thao tác.
-3. Khởi động lại consumer theo quy trình triển khai đã kiểm soát.
-4. Theo dõi record đầu tiên được đọc, consumer lag, lỗi offset và side effect ở hệ thống đích.
-5. Đối chiếu kết quả với mục tiêu vận hành đã duyệt.
+1. Save the new offset result along with the execution timestamp.
+2. Confirm the group is still empty while wrapping up the operation.
+3. Restart consumers via a controlled deployment workflow.
+4. Monitor the first records read, consumer lag, offset errors, and side effects in target systems.
+5. Reconcile results against the approved operational goal.
 
-Offset mới chỉ thay đổi vị trí đọc của group. Nó không chứng minh các record trước đó đã được xử lý hoặc các record bị bỏ qua không còn giá trị nghiệp vụ.
+The new offset only changes the group's read position. It does not prove prior records were processed or that skipped records have no business value.
 
-## 10. Ví dụ quy trình quản trị có preview
+## 10. Example administrative workflow with preview
 
-Vì Admin API không cung cấp chế độ dry-run, có thể thiết kế một quy trình hai pha:
+Because the Admin API provides no built-in dry-run mode, you can design a two-phase workflow:
 
-**Pha 1 — Preview**
+**Phase 1 — Preview**
 
-- Nhận group ID, danh sách partition và offset đích.
-- Kiểm tra group state.
-- Đọc committed offset hiện tại.
-- Đọc beginning/end offset của từng partition.
-- Kiểm tra offset đích trong phạm vi hợp lệ.
-- Hiển thị bảng trước/sau dự kiến và lý do thay đổi.
-- Ghi lại checkpoint cũ.
-- Chờ người vận hành xác nhận đúng cluster, group và partition.
+- Receive group ID, partition list, and target offsets.
+- Check group state.
+- Read current committed offsets.
+- Read beginning/end offsets for each partition.
+- Validate target offsets within valid bounds.
+- Display the planned before/after table and reason for change.
+- Record old checkpoints.
+- Wait for operator confirmation of the exact cluster, group, and partitions.
 
-Ví dụ preview:
+Preview example:
 
-| Partition | Offset hiện tại | Offset đích | Thay đổi |
+| Partition | Current offset | Target offset | Change |
 |---|---:|---:|---|
-| orders-0 | 150 | 120 | Đọc lại từ vị trí sớm hơn |
-| orders-1 | 98 | 98 | Giữ nguyên |
-| orders-2 | 205 | 220 | Bỏ qua đến vị trí mới |
+| `orders-0` | 150 | 120 | Re-read from an earlier position |
+| `orders-1` | 98 | 98 | Keep unchanged |
+| `orders-2` | 205 | 220 | Skip ahead to a new position |
 
-**Pha 2 — Apply**
+**Phase 2 — Apply**
 
-- Dừng hoặc giữ dừng toàn bộ consumer thuộc group.
-- Kiểm tra group vẫn `EMPTY`.
-- Kiểm tra lại offset range.
-- Gọi `alterConsumerGroupOffsets()` cho các partition đã được duyệt.
-- Đọc lại offset và so sánh với giá trị đích.
-- Lưu audit record.
-- Cho phép triển khai consumer chạy lại theo quy trình vận hành.
+- Stop or keep stopped all consumers in the group.
+- Check that the group is still `EMPTY`.
+- Re-check offset ranges.
+- Call `alterConsumerGroupOffsets()` for approved partitions.
+- Re-read offsets and compare against target values.
+- Store an audit record.
+- Allow consumer deployment to restart under operational controls.
 
-Preview chỉ là bản kế hoạch dựa trên trạng thái được đọc tại thời điểm đó. Nếu retention, assignment hoặc trạng thái group thay đổi trước lúc apply, cần tạo preview mới hoặc dừng thao tác để đánh giá lại.
+A preview is only a plan based on state read at that moment. If retention, assignments, or group state change before applying, generate a new preview or halt the operation to re-evaluate.
 
-## 11. Thay đổi offset lùi và tiến có hệ quả gì?
+## 11. What are the consequences of moving offsets backward vs. forward?
 
-| Hướng thay đổi | Ví dụ | Hệ quả |
+| Direction | Example | Consequence |
 |---|---|---|
-| Lùi offset | 150 xuống 120 | Consumer có thể đọc lại record từ offset 120 trở đi |
-| Tiến offset | 150 lên 180 | Consumer bỏ qua các record từ 150 đến trước 180 |
-| Đặt tại end offset | 150 lên 220 khi latest là 220 | Consumer chờ dữ liệu mới sau vị trí cuối log hiện tại |
-| Đặt tại earliest | Chuyển về beginning offset hiện tại | Consumer đọc lại từ dữ liệu sớm nhất còn được lưu |
+| Move backward | 150 down to 120 | Consumers can re-read records from offset 120 onward |
+| Move forward | 150 up to 180 | Consumers skip records from 150 up to before 180 |
+| Set to end offset | 150 up to 220 when latest is 220 | Consumers wait for new data after the current end of log |
+| Set to earliest | Move to current beginning offset | Consumers re-read from the earliest retained data |
 
-### 11.1. Lùi offset: xử lý lại sự kiện
+### 11.1. Moving backward: reprocessing events
 
-Lùi offset thường được dùng khi cần replay. Tuy nhiên, một sự kiện có thể đã tạo side effect trước đó, ví dụ đã trừ tiền, gửi email hoặc cập nhật trạng thái đơn hàng. Nếu consumer đọc lại và thực hiện side effect lần nữa, hệ thống có thể bị trùng tác động.
+Moving offsets backward is commonly used when replay is needed. However, an event may already have produced side effects previously, such as charging payment, sending email, or updating order status. If consumers re-read and execute side effects again, the system may suffer duplicate effects.
 
-Cần có event ID ổn định, idempotency key, unique constraint hoặc inbox table để nhận diện sự kiện đã xử lý. Nếu cần replay để sửa lỗi dữ liệu, nên xác định phạm vi record và chiến lược xử lý trùng trước khi thay đổi offset.
+You need stable event IDs, idempotency keys, unique constraints, or an inbox table to detect already-processed events. If replaying to fix data bugs, identify the record scope and deduplication strategy before changing offsets.
 
-### 11.2. Tiến offset: bỏ qua sự kiện
+### 11.2. Moving forward: skipping events
 
-Tiến offset có thể bỏ qua record mà ứng dụng chưa từng xử lý. Chỉ thực hiện khi đã đối soát dữ liệu hoặc có quyết định nghiệp vụ chấp nhận bỏ qua khoảng record đó.
+Moving offsets forward can skip records the application has never processed. Only perform this after reconciling data or receiving a business decision accepting the skip of that record range.
 
-Ghi lại khoảng offset bị bỏ qua, partition liên quan, lý do và người phê duyệt. Đối với dữ liệu quan trọng, nên lưu bản xuất hoặc cách truy xuất lại record để phục vụ kiểm toán.
+Record the skipped offset range, affected partitions, reason, and approver. For critical data, archive exports or keep a way to retrieve skipped records for auditing.
 
-## 12. Xử lý lỗi và tình huống cạnh tranh
+## 12. Error handling and race conditions
 
-| Lỗi/tình huống | Nguyên nhân có thể | Cách xử lý |
+| Error / situation | Possible cause | Resolution |
 |---|---|---|
-| `GroupNotEmptyException` | Group còn consumer member hoặc đang tham gia group | Dừng tất cả consumer, chờ group về EMPTY rồi thử lại |
-| `GroupIdNotFoundException` hoặc group không được mô tả như dự kiến | Group ID sai, group chưa có metadata hoặc cluster không đúng | Kiểm tra bootstrap server và group ID; xác minh chính sách của phiên bản |
-| `TopicAuthorizationException` | Thiếu quyền đọc metadata/offset của topic | Kiểm tra ACL và quyền của principal |
-| `GroupAuthorizationException` | Thiếu quyền mô tả hoặc thay đổi group | Cấp đúng quyền quản trị group theo chính sách |
-| `TimeoutException` | Broker/coordinator chậm, mất kết nối hoặc request chưa hoàn tất trong thời hạn | Kiểm tra trạng thái cluster; đọc lại offset trước khi quyết định retry |
-| Offset đích ngoài phạm vi | Offset nhỏ hơn log start hoặc lớn hơn log end | Đọc lại beginning/end offset và xác định vị trí hợp lệ |
-| Kết quả nhiều partition không đồng nhất | Một số partition thành công, số khác lỗi hoặc trạng thái thay đổi | Đọc lại toàn bộ partition và lập kế hoạch sửa phần còn thiếu |
-| Consumer chạy lại trước khi apply | Deployment hoặc operator khởi động group trở lại | Dừng consumer và xác nhận group EMPTY ngay trước khi thay đổi |
+| `GroupNotEmptyException` | Group still has consumer members or active participants | Stop all consumers, wait for group to become `EMPTY`, then retry |
+| `GroupIdNotFoundException` or group not described as expected | Wrong group ID, group has no metadata yet, or wrong cluster | Check bootstrap servers and group ID; verify version behavior |
+| `TopicAuthorizationException` | Missing permission to read topic metadata/offsets | Check ACLs and principal permissions |
+| `GroupAuthorizationException` | Missing permission to describe or alter the group | Grant appropriate group admin permissions per policy |
+| `TimeoutException` | Slow broker/coordinator, disconnect, or request did not finish within deadline | Check cluster health; re-read offsets before deciding to retry |
+| Target offset out of range | Offset less than log start or greater than log end | Re-read beginning/end offsets and pick a valid position |
+| Inconsistent multi-partition result | Some partitions succeeded while others failed or state changed | Re-read all partitions and plan remediation for remaining ones |
+| Consumer restarted before apply | Deployment or operator started the group again | Stop consumers and verify group is `EMPTY` right before altering |
 
-Một timeout không chứng minh request chắc chắn thất bại. Broker có thể đã áp dụng thay đổi nhưng phản hồi không đến được client. Khi gặp timeout, đọc lại committed offset trước khi gửi lại request. Nếu offset đã bằng giá trị đích, thao tác có thể đã thành công; nếu chưa, kiểm tra group state và điều kiện rồi mới quyết định thử lại.
+A timeout does not prove the request failed. The broker may have applied the change while the response did not reach the client. Upon timeout, re-read committed offsets before resending the request. If the offset already equals the target value, the operation may have succeeded; if not, check group state and preconditions before deciding to retry.
 
-Admin API trả kết quả bất đồng bộ. Với nhiều partition, cần theo dõi kết quả từng partition hoặc dùng kết quả tổng hợp và sau đó đọc lại trạng thái thực tế. Không giả định một request nhiều partition có tính nguyên tử như một transaction bao trùm mọi partition.
+The Admin API returns results asynchronously. For multiple partitions, track per-partition results or use aggregate results and then read back actual state. Do not assume a multi-partition request is atomic like a transaction spanning all partitions.
 
-## 13. Xóa committed offset khác với đặt offset
+## 13. Deleting committed offsets vs. setting offsets
 
-`deleteConsumerGroupOffsets(groupId, partitions)` xóa committed offset của các partition chỉ định. Group cũng phải ở trạng thái rỗng trước thao tác này. Khi consumer chạy lại, nếu không có offset hợp lệ, nó áp dụng `auto.offset.reset` như `earliest` hoặc `latest`.
+`deleteConsumerGroupOffsets(groupId, partitions)` deletes committed offsets for the specified partitions. The group must also be empty before this operation. When consumers restart, with no valid offset present, they apply `auto.offset.reset` such as `earliest` or `latest`.
 
-Ví dụ:
+Example:
 
 ```java
 admin.deleteConsumerGroupOffsets(
@@ -432,15 +432,15 @@ admin.deleteConsumerGroupOffsets(
 ).all().get(30, TimeUnit.SECONDS);
 ```
 
-Thao tác này không có nghĩa là đặt offset về 0. Nếu log start hiện tại là 500, `auto.offset.reset=earliest` sẽ bắt đầu từ offset sớm nhất còn tồn tại, không phải offset 0. Nếu cấu hình là `latest`, consumer sẽ bắt đầu ở cuối log theo semantics của client.
+This operation does not mean setting the offset to 0. If the current log start is 500, `auto.offset.reset=earliest` will start from the earliest surviving offset, not offset 0. If configured as `latest`, consumers start at the end of the log per client semantics.
 
-Chỉ xóa offset khi chủ đích là bỏ checkpoint đã lưu và để client áp dụng chính sách reset. Nếu biết chính xác vị trí cần đọc, `alterConsumerGroupOffsets()` thể hiện rõ ràng hơn.
+Delete offsets only when the intent is to clear stored checkpoints and let clients apply their reset policy. If you know the exact position to read from, `alterConsumerGroupOffsets()` expresses intent more explicitly.
 
-## 14. Tích hợp vào ứng dụng Spring
+## 14. Integrating into Spring applications
 
-Trong ứng dụng Spring Boot, có thể tạo một bean quản trị dựa trên `AdminClient` hoặc dùng cơ chế quản lý Kafka Admin phù hợp với phiên bản Spring Kafka. Một tác vụ quản trị offset nên chạy trong service/job riêng, có xác thực người thực hiện, audit log và kiểm tra điều kiện trước khi apply.
+In Spring Boot applications, you can create an administrative bean based on `AdminClient` or use the Kafka Admin management mechanism appropriate for your Spring Kafka version. An offset-management task should run in a dedicated service/job with caller authentication, audit logging, and precondition checks before applying.
 
-Ví dụ cấu hình client trong Spring Boot:
+Example client configuration in Spring Boot:
 
 ```yaml
 spring:
@@ -450,41 +450,40 @@ spring:
       fail-fast: true
 ```
 
-Cấu hình này minh họa việc khai báo broker cho thành phần Kafka Admin của Spring; không tự động tạo quy trình reset offset an toàn. Service quản trị vẫn phải kiểm tra group, offset hiện tại, offset range và xác minh sau khi thay đổi.
+This configuration illustrates declaring the brokers for Spring's Kafka Admin component; it does not automatically provide a safe offset-reset workflow. The administrative service must still inspect the group, current offsets, and offset ranges, and verify after changes.
 
-Không gọi thay đổi offset mỗi khi ứng dụng khởi động. Một tác vụ tự động lặp lại có thể liên tục ghi đè checkpoint do consumer đã tạo. Chỉ kích hoạt khi có yêu cầu quản trị cụ thể và được kiểm soát.
+Do not invoke offset alterations every time the application starts up. A recurring startup task would repeatedly overwrite checkpoints created by consumers. Trigger it only upon explicit, controlled administrative requests.
 
-## 15. Checklist trước và sau khi apply
+## 15. Pre- and post-apply checklist
 
-**Trước khi thay đổi**
+**Before altering**
 
-- [ ] Đúng cluster và bootstrap endpoint.
-- [ ] Đúng group ID.
-- [ ] Đã dừng mọi consumer thuộc group.
-- [ ] Group state là `EMPTY`.
-- [ ] Đã lưu committed offset hiện tại theo từng partition.
-- [ ] Đã xác định beginning/end offset và offset đích.
-- [ ] Đã đánh giá tác động replay hoặc bỏ qua dữ liệu.
-- [ ] Đã có lý do và xác nhận vận hành.
+- [ ] Correct cluster and bootstrap endpoint.
+- [ ] Correct group ID.
+- [ ] All consumers in the group stopped.
+- [ ] Group state is `EMPTY`.
+- [ ] Current committed offsets saved per partition.
+- [ ] Beginning/end offsets and target offsets determined.
+- [ ] Replay or data-skipping impact evaluated.
+- [ ] Operational justification and approval recorded.
 
-**Sau khi thay đổi**
+**After altering**
 
-- [ ] API hoàn tất hoặc đã xác định trạng thái sau timeout.
-- [ ] Đã đọc lại committed offset của từng partition.
-- [ ] Offset thực tế khớp với kế hoạch.
-- [ ] Đã lưu audit record và checkpoint mới.
-- [ ] Consumer được khởi động lại có kiểm soát.
-- [ ] Đã theo dõi lag, lỗi xử lý và side effect sau khi chạy lại.
+- [ ] API completed or state verified after timeout.
+- [ ] Committed offsets re-read for every partition.
+- [ ] Actual offsets match the plan.
+- [ ] Audit record and new checkpoints saved.
+- [ ] Consumers restarted in a controlled manner.
+- [ ] Lag, processing errors, and side effects monitored after restart.
 
-## 16. Những điểm cần nhớ
+## 16. Key takeaways
 
-- `alterConsumerGroupOffsets()` thay đổi committed offset theo từng topic-partition của consumer group.
-- Group cần ở trạng thái `EMPTY`; dừng process chưa đủ, phải xác nhận broker không còn member hoạt động.
-- Admin API không có dry-run tích hợp. Hãy tự tạo preview, lưu offset cũ và xác nhận trước khi apply.
-- Kiểm tra offset đích trong phạm vi log hiện tại; retention có thể làm beginning offset thay đổi.
-- Lùi offset có thể gây replay và side effect trùng; tiến offset có thể bỏ qua sự kiện chưa xử lý.
-- Timeout hoặc lỗi một phần cần được xác minh bằng cách đọc lại committed offset trước khi retry.
-- `deleteConsumerGroupOffsets()` xóa checkpoint để client áp dụng `auto.offset.reset`; nó không giống việc đặt offset về một giá trị cụ thể.
+- `alterConsumerGroupOffsets()` modifies committed offsets per topic-partition of a consumer group.
+- The group must be in `EMPTY` state; stopping processes is not enough—confirm with the broker that no active members remain.
+- The Admin API has no built-in dry-run. Build a preview, save old offsets, and confirm before applying.
+- Validate target offsets against current log bounds; retention can shift the beginning offset.
+- Moving offsets backward can trigger replay and duplicate side effects; moving forward can skip unprocessed events.
+- Timeouts or partial failures must be verified by re-reading committed offsets before retrying.
+- `deleteConsumerGroupOffsets()` clears checkpoints so clients apply `auto.offset.reset`; it is not the same as setting a specific offset value.
 
-Điều chỉnh offset bằng Admin API là thao tác quản trị checkpoint của consumer group. Quy trình an toàn cần dừng consumer, xác nhận group rỗng, lưu trạng thái cũ, preview phạm vi thay đổi và xác minh từng partition sau khi áp dụng.
-
+Adjusting offsets via the Admin API is an administrative operation on consumer group checkpoints. A safe workflow requires stopping consumers, confirming the group is empty, saving previous state, previewing the change scope, and verifying every partition after applying.

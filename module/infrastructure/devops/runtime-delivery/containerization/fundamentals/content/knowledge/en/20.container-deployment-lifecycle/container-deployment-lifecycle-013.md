@@ -1,97 +1,97 @@
-# Kiểm chứng sau triển khai bằng log, sức khỏe ứng dụng và thao tác nghiệp vụ mẫu
+# Post-Deployment Verification Using Logs, Application Health, and Sample Business Operations
 
-## Bối cảnh và mục tiêu
+## Context and objectives
 
-Một lần triển khai kết thúc thành công ở mức công cụ không đồng nghĩa ứng dụng đã hoạt động đúng. Lệnh docker compose up có thể trả về thành công trong khi tiến trình ứng dụng crash vài giây sau đó. Kubernetes Deployment có thể hoàn tất rollout nhưng một endpoint nghiệp vụ vẫn trả dữ liệu sai. Container có thể ở trạng thái Running nhưng ứng dụng chưa kết nối được database, chưa nạp cấu hình hoặc chưa sẵn sàng nhận traffic.
+A deployment succeeding at the tooling level does not guarantee the application is functioning properly. `docker compose up` can return success while the application process crashes seconds later. A Kubernetes Deployment can complete rollout while a business endpoint still returns incorrect data. A container can show `Running` while the application fails to reach its database, load configuration, or accept traffic.
 
-Kiểm chứng sau triển khai là quá trình thu thập bằng chứng cho thấy phiên bản mới đã được khởi chạy đúng, sẵn sàng phục vụ và thực hiện được những thao tác nghiệp vụ quan trọng. Quy trình cần kết hợp nhiều lớp:
+Post-deployment verification is the process of gathering evidence that the new version launched correctly, is ready to serve, and executes critical business operations cleanly. Verification must combine multiple layers:
 
-- **Trạng thái triển khai:** đúng image, digest, cấu hình, replica và revision đã được áp dụng.
-- **Sức khỏe tiến trình và ứng dụng:** process còn chạy, startup hoàn tất, readiness đạt và dependency quan trọng có thể truy cập.
-- **Log:** không xuất hiện lỗi khởi động, lỗi cấu hình, exception hoặc vòng lặp retry bất thường.
-- **Metrics:** error rate, latency, traffic, restart, CPU, memory và các chỉ số vận hành nằm trong ngưỡng chấp nhận.
-- **Thao tác nghiệp vụ mẫu:** một luồng sử dụng đại diện thực hiện thành công từ đầu đến cuối, có thể kiểm tra kết quả và dọn dữ liệu thử nghiệm an toàn.
+- **Deployment state:** exact image, digest, configuration, replicas, and revision applied.
+- **Process and application health:** process alive, startup finished, readiness passing, and key dependencies reachable.
+- **Logs:** zero unexpected startup errors, config faults, exceptions, or abnormal retry loops.
+- **Metrics:** error rate, latency, traffic, restarts, CPU, memory, and operational indicators within bounds.
+- **Sample business operations:** a representative end-to-end flow executes cleanly, verifies results, and cleans up test data safely.
 
-Không một tín hiệu riêng lẻ nào đủ để xác nhận toàn bộ hệ thống. Running chỉ cho biết container runtime đang chạy process; healthcheck có thể chỉ kiểm tra một endpoint; log không có lỗi chưa chứng minh request thành công; HTTP 200 cũng chưa chắc dữ liệu nghiệp vụ được ghi đúng.
+No single signal suffices to verify an entire system. `Running` only proves the container runtime launched the process; a healthcheck might check just one endpoint; error-free logs do not prove requests succeed; HTTP 200 does not guarantee business data committed properly.
 
-Bài học thuộc chương **Vòng đời triển khai và cập nhật ứng dụng an toàn** của module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**. Module giúp người học hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups, đồng thời phân biệt container với máy ảo. Người học thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai.
+This lesson belongs to the **Safe Application Deployment and Update Lifecycle** chapter of the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module. The module helps learners understand how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, as well as distinguish containers from virtual machines. Learners practice building, distributing, and running images, managing networking, storage, resources, security, and the deployment lifecycle.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Xây dựng checklist kiểm chứng sau deploy theo từng lớp.
-- Xác nhận đúng image, digest, cấu hình và revision đang chạy.
-- Phân biệt trạng thái Running, Started, Ready, Healthy và Available.
-- Thiết kế startup, readiness và liveness probe phù hợp.
-- Đọc log theo thời điểm, container instance và correlation ID.
-- So sánh metrics trước và sau rollout.
-- Thực hiện smoke test và thao tác nghiệp vụ mẫu an toàn.
-- Kiểm tra kết quả nghiệp vụ thay vì chỉ kiểm tra HTTP status.
-- Đặt tiêu chí tiếp tục, tạm dừng hoặc rollback rollout.
-- Lưu bằng chứng triển khai và kết quả kiểm chứng để phục vụ hậu kiểm.
+- Build a layered post-deploy verification checklist.
+- Confirm the running image, digest, configuration, and revision.
+- Distinguish Running, Started, Ready, Healthy, and Available states.
+- Design suitable startup, readiness, and liveness probes.
+- Read logs by timestamp, container instance, and correlation ID.
+- Compare pre- and post-rollout metrics.
+- Execute safe smoke tests and sample business operations.
+- Verify business outcomes rather than checking HTTP status alone.
+- Define criteria to continue, pause, or roll back a rollout.
+- Store deployment evidence and verification results for post-release audits.
 
-## Kiểm chứng sau deploy cần trả lời những câu hỏi nào?
+## What questions must post-deploy verification answer?
 
-Một quy trình có thể được tổ chức thành năm câu hỏi liên tiếp:
+A verification workflow can be structured as five sequential questions:
 
-1. **Đúng phiên bản đã được triển khai chưa?** Image reference, digest, cấu hình, secret reference và revision có đúng với release đã phê duyệt không?
-2. **Ứng dụng đã khởi động ổn định chưa?** Process có còn chạy, startup có hoàn tất, health và readiness có đạt không?
-3. **Ứng dụng có nhận và xử lý traffic đúng không?** Endpoint, network, dependency và error rate có hoạt động bình thường không?
-4. **Luồng nghiệp vụ quan trọng có hoàn thành không?** Một thao tác đại diện có tạo ra kết quả đúng, lưu đúng dữ liệu và trả về trạng thái mong đợi không?
-5. **Có đủ bằng chứng để tiếp tục rollout không?** Log, metrics, traces, test result và trạng thái hạ tầng có nằm trong ngưỡng chấp nhận không?
+1. **Was the right version deployed?** Do image reference, digest, configuration, secret references, and revision match the approved release?
+2. **Did the application start stably?** Is the process still running, startup finished, and health/readiness passing?
+3. **Is the application receiving and processing traffic properly?** Are endpoints, networks, dependencies, and error rates normal?
+4. **Do critical business flows succeed?** Does a representative operation produce accurate results, persist expected data, and return the expected state?
+5. **Is there sufficient evidence to continue the rollout?** Are logs, metrics, traces, test outcomes, and infrastructure health within acceptable bounds?
 
-Các câu hỏi này đi từ cấu hình và runtime đến hành vi người dùng. Nếu một lớp thất bại, dừng mở rộng rollout và xác định nguyên nhân trước khi chuyển sang lớp tiếp theo.
+These questions progress from configuration and runtime up to user-facing behavior. If one layer fails, halt rollout expansion and diagnose the root cause before moving to the next layer.
 
-## Xác nhận phiên bản và trạng thái triển khai
+## Confirming version and deployment status
 
-### Kiểm tra image thực tế
+### Inspecting the actual image
 
-Trước tiên xác nhận workload đang chạy image đã được phê duyệt. Với Docker:
+First confirm the workload runs the approved image. With Docker:
 
     docker ps --no-trunc
     docker inspect api
 
-Có thể trích xuất một số trường:
+Extract key fields:
 
     docker inspect --format \
       'image={{.Config.Image}} image_id={{.Image}} status={{.State.Status}} started={{.State.StartedAt}}' \
       api
 
-Nếu deployment dùng digest, đối chiếu reference với release record. Tag có thể được di chuyển; vì vậy chỉ nhìn tag hiển thị chưa đủ để xác định nội dung image. Kiểm tra RepoDigests hoặc metadata runtime khi cần.
+If deploying by digest, cross-check the reference against the release record. Tags can move; viewing just the displayed tag does not verify image content. Inspect RepoDigests or runtime metadata when needed.
 
-Với Docker Compose:
+With Docker Compose:
 
     docker compose ps
     docker compose images
     docker compose config
 
-docker compose config cho biết cấu hình sau khi merge và nội suy biến; docker compose images giúp xem image gắn với service; docker inspect xác nhận metadata của container đã tạo.
+`docker compose config` shows the merged and interpolated configuration; `docker compose images` lists images attached to services; `docker inspect` confirms metadata on created containers.
 
-### Kiểm tra rollout trong Kubernetes
+### Inspecting rollouts in Kubernetes
 
-Với Deployment:
+For a Deployment:
 
     kubectl rollout status deployment/api -n production
     kubectl rollout history deployment/api -n production
     kubectl get deployment api -n production -o wide
     kubectl get pods -n production -l app=api -o wide
 
-rollout status cho biết controller đã hoàn tất điều kiện rollout theo trạng thái Kubernetes. Nó không kiểm tra mọi thao tác nghiệp vụ của ứng dụng.
+`rollout status` reports that the controller met Kubernetes rollout conditions. It does not validate all business operations inside the application.
 
-Kiểm tra image khai báo:
+Inspect the declared image:
 
     kubectl get deployment api -n production \
       -o jsonpath='{.spec.template.spec.containers[*].image}'
 
-Kiểm tra imageID của container đang chạy:
+Inspect running container imageIDs:
 
     kubectl get pods -n production -l app=api \
       -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.status.containerStatuses[*].imageID}{"\n"}{end}'
 
-Đối chiếu Pod template, imageID, revision, ConfigMap/Secret reference và số replica. Nếu một Pod vẫn chạy image cũ trong quá trình rollout, xác định đó là hành vi rolling update bình thường hay rollout bị kẹt.
+Cross-check Pod template, imageID, revision, ConfigMap/Secret references, and replica counts. If a Pod still runs an old image during rollout, verify whether that reflects normal rolling progress or a stalled rollout.
 
-### Kiểm tra cấu hình runtime
+### Checking runtime configuration
 
-Một release có thể dùng đúng image nhưng sai biến môi trường, port, mount, resource limit hoặc secret reference.
+A release can run the right image with wrong environment variables, ports, mounts, resource limits, or secret references.
 
 Docker:
 
@@ -102,46 +102,46 @@ Kubernetes:
     kubectl get deployment api -n production -o yaml
     kubectl describe pod POD_NAME -n production
 
-Không in giá trị secret ra terminal hoặc log kiểm chứng. Chỉ xác nhận secret reference, key tồn tại và ứng dụng có thể sử dụng credential qua một thao tác được kiểm soát.
+Never print secret values to terminals or verification logs. Only verify secret references, existing keys, and that the app uses credentials cleanly during a controlled test.
 
-## Phân biệt trạng thái process, container và ứng dụng
+## Distinguishing process, container, and application states
 
-### Running không đồng nghĩa Ready
+### Running does not mean Ready
 
-Container runtime có thể báo Running ngay sau khi process chính được tạo. Ứng dụng có thể vẫn đang:
+A container runtime can report Running immediately after launching the main process. The application may still be:
 
-- Nạp cấu hình.
-- Chạy database migration.
-- Khởi tạo cache.
-- Thiết lập connection pool.
-- Đọc certificate hoặc secret.
-- Tải model hoặc dữ liệu khởi tạo.
-- Chờ dependency trở nên sẵn sàng.
+- Loading configuration.
+- Running database migrations.
+- Warming caches.
+- Building connection pools.
+- Reading certificates or secrets.
+- Loading models or initialization data.
+- Waiting for dependencies to become ready.
 
-Nếu traffic được chuyển đến quá sớm, request có thể lỗi dù container đã Running.
+Routing traffic too early fails requests even though the container reports Running.
 
-### Healthcheck của Docker
+### Docker healthchecks
 
-Docker hỗ trợ HEALTHCHECK trong Dockerfile hoặc healthcheck cấu hình khi chạy container. Ví dụ:
+Docker supports HEALTHCHECK in Dockerfiles or runtime container healthchecks. Example:
 
     HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
       CMD ["/app/healthcheck"]
 
-Healthcheck có thể gọi executable đã có trong image. Với distroless image, không nên giả định có curl, wget hoặc shell để chạy lệnh dạng shell. Có thể dùng một healthcheck binary nhỏ được build cùng ứng dụng hoặc kiểm tra từ bên ngoài.
+Healthchecks can invoke an executable inside the image. For distroless images, do not assume curl, wget, or shells exist for shell commands. Use a small healthcheck binary built with the app or check externally.
 
-Xem trạng thái:
+Inspect status:
 
     docker inspect --format '{{json .State.Health}}' api
 
-Health status có thể là starting, healthy hoặc unhealthy. Docker đánh dấu trạng thái health nhưng bản thân Docker Engine không tự động restart container chỉ vì healthcheck chuyển sang unhealthy. Chính sách restart chủ yếu phản ứng với việc container process thoát; orchestration hoặc automation bên ngoài có thể có hành vi riêng.
+Health status can be starting, healthy, or unhealthy. Docker marks health status, yet Docker Engine does not automatically restart containers solely because healthcheck flips to unhealthy. Restart policies primarily react to container process exits; external orchestration or automation may implement separate behaviors.
 
-Trong Compose, healthcheck có thể được dùng cùng điều kiện depends_on để điều phối startup. Nó không thay thế việc ứng dụng tự xử lý dependency mất kết nối sau khi đã khởi động.
+In Compose, healthchecks can pair with depends_on conditions to order startup. They do not replace application handling for runtime dependency disconnects.
 
 ### Kubernetes startupProbe
 
-startupProbe dành cho ứng dụng cần thời gian khởi động dài. Trong thời gian startup probe chưa thành công, Kubernetes chưa chạy liveness và readiness probe theo hành vi probe lifecycle.
+`startupProbe` protects applications needing long startup times. While startupProbe has not passed, Kubernetes holds off running liveness and readiness probes per probe lifecycle rules.
 
-Ví dụ:
+Example:
 
     startupProbe:
       httpGet:
@@ -150,13 +150,13 @@ Ví dụ:
       periodSeconds: 5
       failureThreshold: 30
 
-Cấu hình trên cho phép một khoảng thời gian startup tối đa xấp xỉ 150 giây nếu probe thất bại liên tục theo chu kỳ đã đặt. Cần tính toán dựa trên thời gian khởi động thực tế và tránh đặt ngưỡng quá dài khiến lỗi khởi động bị phát hiện muộn.
+This configuration grants an approximate 150-second startup budget if probes fail consecutively at that interval. Size thresholds from measured startup times and avoid overly generous windows that delay failure detection.
 
 ### Kubernetes readinessProbe
 
-readinessProbe xác định container có sẵn sàng nhận traffic hay không. Khi readiness thất bại, Pod không được coi là Ready; endpoint controller sẽ loại endpoint không Ready khỏi các endpoint phục vụ Service theo cơ chế Kubernetes.
+`readinessProbe` determines whether a container is ready to receive traffic. When readiness fails, the Pod is marked unready; the endpoint controller removes unready endpoints from Service traffic per Kubernetes behavior.
 
-Ví dụ:
+Example:
 
     readinessProbe:
       httpGet:
@@ -166,13 +166,13 @@ Ví dụ:
       timeoutSeconds: 2
       failureThreshold: 3
 
-Readiness nên kiểm tra khả năng phục vụ request của ứng dụng. Nó có thể xác minh dependency quan trọng nếu ứng dụng thật sự không thể xử lý request khi dependency đó lỗi. Không nên đưa mọi dependency phụ vào readiness nếu điều đó khiến toàn bộ service ngừng nhận traffic khi một tính năng không thiết yếu gặp sự cố.
+Readiness should reflect request-serving capability. It can check critical dependencies when the app genuinely cannot process requests without them. Avoid gating readiness on optional dependencies if doing so pulls the entire service out of traffic when a non-essential feature degrades.
 
 ### Kubernetes livenessProbe
 
-livenessProbe giúp phát hiện process bị treo hoặc ứng dụng không thể tự phục hồi. Khi liveness thất bại đủ số lần, kubelet có thể restart container.
+`livenessProbe` detects hung processes or unrecoverable application states. After configured consecutive failures, kubelet restarts the container.
 
-Ví dụ:
+Example:
 
     livenessProbe:
       httpGet:
@@ -182,33 +182,33 @@ Ví dụ:
       timeoutSeconds: 2
       failureThreshold: 3
 
-Liveness không nên phụ thuộc trực tiếp vào database hoặc service bên ngoài nếu sự cố dependency có thể khiến toàn bộ replica bị restart đồng loạt. Restart liên tục không sửa được dependency down và có thể làm sự cố lan rộng.
+Liveness should not depend directly on external databases or services if dependency outages would mass-restart all replicas simultaneously. Continuous restarts cannot fix a downed dependency and can widen the outage.
 
-### Bảng phân biệt probe
+### Probe comparison table
 
-| Cơ chế | Câu hỏi | Hành động khi thất bại |
+| Mechanism | Question | Action on failure |
 |---|---|---|
-| Startup probe | Ứng dụng đã hoàn tất khởi động chưa? | Kubernetes tiếp tục chờ theo ngưỡng; thất bại đủ lần sẽ restart container |
-| Readiness probe | Container có nên nhận traffic không? | Pod không Ready và endpoint phục vụ bị loại khỏi traffic thông thường |
-| Liveness probe | Ứng dụng có còn hoạt động và có thể tự phục hồi không? | Kubelet restart container sau số lần thất bại quy định |
-| Docker healthcheck | Container có vượt qua lệnh kiểm tra sức khỏe không? | Docker cập nhật health status; hành động tiếp theo phụ thuộc runtime/orchestrator/automation |
+| Startup probe | Has the app finished starting? | Kubernetes keeps waiting up to threshold; exceeding restarts container |
+| Readiness probe | Should the container receive traffic? | Pod marked unready and endpoint removed from normal traffic |
+| Liveness probe | Is the app still alive and able to self-recover? | Kubelet restarts container after configured consecutive failures |
+| Docker healthcheck | Did the container pass its health command? | Docker updates health status; further action depends on runtime/orchestrator/automation |
 
-Probe cần đo một điều kiện có ý nghĩa. Một endpoint luôn trả 200 nhưng không kiểm tra trạng thái ứng dụng có thể tạo cảm giác khỏe giả. Ngược lại, probe quá phức tạp hoặc phụ thuộc quá nhiều dịch vụ có thể đánh dấu workload unhealthy khi chỉ một thành phần phụ bị chậm.
+Probes must verify meaningful conditions. An endpoint always returning 200 without inspecting app state creates false confidence. Conversely, overly complex or coupled probes mark workloads unhealthy whenever minor components slow down.
 
-## Kiểm chứng bằng log sau triển khai
+## Post-deployment verification via logs
 
-### Xác định khoảng thời gian cần xem
+### Scoping the time window
 
-Sau rollout, tập trung log theo:
+Post-rollout, focus logs around:
 
-- Thời điểm bắt đầu rollout.
-- Thời điểm container hoặc Pod được tạo.
-- Thời điểm process bắt đầu.
-- Thời điểm readiness đạt.
-- Thời điểm bắt đầu nhận traffic.
-- Thời điểm chạy smoke test hoặc thao tác nghiệp vụ mẫu.
+- Rollout start time.
+- Container or Pod creation time.
+- Process start time.
+- Readiness achievement time.
+- Traffic intake start time.
+- Smoke test or sample business operation execution time.
 
-Dùng timestamp có timezone thống nhất. Nếu hệ thống log tập trung nhận log chậm, phân biệt timestamp do ứng dụng ghi với timestamp collector nhận.
+Use consistent timezones on timestamps. If centralized logging lags, distinguish application-emitted timestamps from collector ingestion timestamps.
 
 ### Docker logs
 
@@ -216,9 +216,9 @@ Dùng timestamp có timezone thống nhất. Nếu hệ thống log tập trung 
     docker logs --tail 200 --timestamps api
     docker logs --follow --tail 100 api
 
-Nếu container đã restart hoặc bị thay thế, xác định đúng container ID và lần chạy. Tên container có thể được tái sử dụng; log của container cũ không tự động là log của container mới.
+If a container restarted or was replaced, confirm exact container IDs and runs. Container names can be reused; old container logs do not belong to the new container.
 
-Docker logs thường hiển thị stdout/stderr theo logging driver. File log mà ứng dụng tự ghi vào volume cần được thu thập theo cơ chế riêng.
+`docker logs` typically prints stdout/stderr per the logging driver. Application logs written to files inside volumes require separate collection.
 
 ### Kubernetes logs
 
@@ -226,28 +226,28 @@ Docker logs thường hiển thị stdout/stderr theo logging driver. File log m
     kubectl logs POD_NAME -n production -c api --tail=200
     kubectl logs POD_NAME -n production -c api --previous
 
---previous lấy log của container instance trước nếu runtime còn giữ. Nếu Pod đã bị xóa hoặc node đã mất, log cục bộ có thể không còn; hệ thống log tập trung giúp giữ lịch sử qua vòng đời Pod.
+`--previous` fetches logs from the prior container instance if retained by the runtime. Once Pods are deleted or nodes disappear, local logs may vanish; centralized logging preserves history across Pod lifecycles.
 
-Xem event liên quan:
+Inspect related events:
 
     kubectl describe pod POD_NAME -n production
     kubectl get events -n production --sort-by=.lastTimestamp
 
-Tìm các dấu hiệu:
+Watch for indicators:
 
-- Configuration missing hoặc invalid.
-- Authentication/authorization failure.
-- Database connection refused hoặc timeout.
-- Migration failed.
-- Port bind failure.
-- Repeated retry hoặc crash loop.
-- Out of memory hoặc process bị SIGKILL.
-- Certificate, DNS hoặc secret loading error.
-- Lỗi khi xử lý thao tác nghiệp vụ mẫu.
+- Missing or invalid configuration.
+- Authentication/authorization failures.
+- Database connection refused or timed out.
+- Migration failures.
+- Port bind failures.
+- Repeated retries or crash loops.
+- Out of memory or SIGKILL terminations.
+- Certificate, DNS, or secret-loading errors.
+- Errors processing sample business operations.
 
-### Structured logs và correlation ID
+### Structured logs and correlation IDs
 
-Log có cấu trúc giúp lọc theo service, version, environment, severity và trace ID. Ví dụ một record:
+Structured logs simplify filtering by service, version, environment, severity, and trace ID. Example record:
 
     {
       "timestamp": "2026-12-01T10:15:30Z",
@@ -259,98 +259,98 @@ Log có cấu trúc giúp lọc theo service, version, environment, severity và
       "correlation_id": "deploy-check-20261201-01"
     }
 
-Ví dụ trên chỉ minh họa cấu trúc; tránh ghi thông tin cá nhân, credential hoặc toàn bộ payload nhạy cảm. Correlation ID giúp nối request, log và trace trong cùng một lần kiểm thử.
+This illustrates structure only; avoid logging personal data, credentials, or sensitive payloads. Correlation IDs link requests, logs, and traces across a test run.
 
-### Log không có lỗi chưa chứng minh thành công
+### Error-free logs do not prove success
 
-Một ứng dụng có thể không ghi log khi request bị drop ở ingress, bị chặn bởi NetworkPolicy hoặc chưa tới được process. Một số lỗi bị nuốt hoặc chỉ trả mã lỗi mà không log. Do đó, cần kết hợp log với kết quả request, metrics và dữ liệu nghiệp vụ.
+An application may emit zero logs when requests drop at ingress, get blocked by NetworkPolicies, or never reach the process. Some errors get swallowed or return error codes silently. Always combine logs with request outcomes, metrics, and business data.
 
-Cũng cần theo dõi log rate. Một vòng lặp retry có thể tạo hàng nghìn dòng log nhưng không cải thiện khả năng xử lý request.
+Also monitor log rates. A retry loop can flood thousands of log lines without improving request handling.
 
-## Kiểm chứng bằng metrics và telemetry
+## Verification via metrics and telemetry
 
-### Chỉ số cần theo dõi
+### Key metrics to watch
 
-Một dashboard sau deploy nên có ít nhất:
+A post-deploy dashboard should cover at least:
 
-| Nhóm | Chỉ số | Điều cần quan sát |
+| Category | Metrics | What to observe |
 |---|---|---|
-| Traffic | Request rate, throughput | Traffic có đến đúng service và replica không? |
-| Errors | HTTP 5xx, business failure, exception rate | Lỗi có tăng sau rollout không? |
-| Latency | p50, p95, p99 | Độ trễ có vượt SLO hoặc baseline không? |
-| Availability | Ready replicas, unavailable replicas | Đủ replica sẵn sàng phục vụ không? |
-| Runtime | Restart count, OOMKilled, exit code | Container có restart hoặc bị kill bất thường không? |
-| Resources | CPU, memory, throttling | Workload có vượt giới hạn hoặc bị throttling không? |
-| Dependency | DB pool, queue lag, cache errors | Dependency có trở thành bottleneck không? |
-| Business | Order success, payment authorization, job completion | Thao tác nghiệp vụ có hoàn thành đúng không? |
+| Traffic | Request rate, throughput | Does traffic reach the right service and replicas? |
+| Errors | HTTP 5xx, business failures, exception rates | Did errors rise post-rollout? |
+| Latency | p50, p95, p99 | Did latency cross SLOs or baselines? |
+| Availability | Ready replicas, unavailable replicas | Are enough replicas ready to serve? |
+| Runtime | Restart counts, OOMKilled, exit codes | Are containers restarting or killed abnormally? |
+| Resources | CPU, memory, throttling | Is the workload hitting limits or throttling? |
+| Dependencies | DB pools, queue lag, cache errors | Did a dependency become a bottleneck? |
+| Business | Order success, payment auth, job completion | Are business actions completing cleanly? |
 
-Không phải mọi ứng dụng đều có sẵn business metrics. Có thể instrument các event nghiệp vụ quan trọng trong ứng dụng hoặc đo từ kết quả của synthetic check.
+Not every application exports business metrics out of the box. Instrument key business events in code or derive them from synthetic checks.
 
-### So sánh với baseline
+### Comparing against baseline
 
-Đừng chỉ so sánh metrics với một ngưỡng cố định. Cần xem:
+Never compare metrics solely against static thresholds. Check against:
 
-- Cùng service ở release trước.
-- Cùng khung giờ hoặc pattern traffic tương đương.
-- Cùng môi trường và loại workload.
-- Tỷ lệ lỗi theo request thay vì chỉ số lượng lỗi tuyệt đối.
-- Latency percentile thay vì chỉ average.
-- Tài nguyên trên mỗi request hoặc mỗi job.
+- The same service on the previous release.
+- Equivalent time of day or traffic patterns.
+- Same environment and workload profile.
+- Error ratio per request rather than absolute error counts alone.
+- Latency percentiles rather than averages alone.
+- Resources per request or per job.
 
-Một service có traffic tăng gấp đôi có thể có số lỗi tuyệt đối tăng nhưng error ratio vẫn ổn định. Ngược lại, số lỗi nhỏ trong service ít traffic có thể là tỷ lệ lỗi nghiêm trọng.
+A service handling double the traffic may show higher absolute error counts while its error ratio holds steady. Conversely, a few errors in low-traffic services can signal a severe error ratio.
 
-### Theo dõi trong rollout
+### Monitoring during rollout
 
-Với canary hoặc rolling deployment, phân tách metrics theo version/revision nếu có thể. Nếu metrics chỉ gắn service mà không có version, khó xác định release mới có gây regression hay không.
+For canary or rolling deployments, split metrics by version/revision whenever possible. Aggregating metrics solely by service makes regressions from the new release hard to spot.
 
-Các dấu hiệu cần dừng rollout:
+Signals requiring rollout halt:
 
-- Error ratio tăng rõ rệt so với baseline.
-- p95/p99 latency vượt ngưỡng.
-- Readiness thất bại hoặc số Ready replicas giảm.
-- Restart/OOM tăng.
-- Queue lag hoặc dependency error tăng.
-- Thao tác nghiệp vụ mẫu trả kết quả sai.
-- Log cho thấy migration hoặc cấu hình không tương thích.
+- Significant error ratio rise over baseline.
+- p95/p99 latency breaching thresholds.
+- Readiness failures or falling Ready replica counts.
+- Rising restarts/OOM kills.
+- Rising queue lag or dependency errors.
+- Sample business operations returning wrong outputs.
+- Logs indicating incompatible migrations or configurations.
 
-Ngưỡng cụ thể cần được định nghĩa trước rollout theo SLO và đặc tính ứng dụng, không nên quyết định tùy hứng sau khi sự cố xảy ra.
+Define exact thresholds before rollout based on SLOs and workload traits—never improvise thresholds mid-incident.
 
-## Smoke test và thao tác nghiệp vụ mẫu
+## Smoke tests and sample business operations
 
-### Smoke test kiểm tra điều gì?
+### What do smoke tests verify?
 
-Smoke test là tập kiểm tra nhỏ để xác nhận các chức năng thiết yếu hoạt động sau deploy. Nó thường tập trung vào đường đi quan trọng và chạy nhanh.
+Smoke tests are a small check suite confirming core functionality works post-deploy. They target critical paths and run quickly.
 
-Ví dụ:
+Examples:
 
-- Endpoint health trả trạng thái đúng.
-- API đọc cấu hình hoặc dữ liệu tham chiếu.
-- API xác thực với một tài khoản kiểm thử.
-- Một request tạo tài nguyên thử nghiệm thành công.
-- Tài nguyên vừa tạo có thể đọc lại.
-- Một worker nhận và hoàn thành một job thử nghiệm.
+- Health endpoint returns expected state.
+- API reads configuration or reference data.
+- API authenticates using a test account.
+- One request creates a test resource successfully.
+- The newly created resource reads back properly.
+- A worker picks up and completes one test job.
 
-Smoke test không phải full regression test. Nó chỉ bao phủ một tập hành vi tối thiểu để phát hiện lỗi nghiêm trọng sớm.
+Smoke tests are not full regression suites. They cover a minimal set of behaviors to catch severe faults early.
 
-### Thao tác nghiệp vụ mẫu cần kiểm tra kết quả cuối
+### Sample business operations must verify final state
 
-Một request trả HTTP 200 chưa chứng minh thao tác nghiệp vụ thành công. Ví dụ API tạo đơn hàng có thể trả 200 nhưng trạng thái đơn bị sai, dữ liệu không được commit hoặc event không được phát tới queue.
+Returning HTTP 200 does not prove a business operation succeeded. An order API can return 200 while storing the wrong status, failing to commit, or failing to emit queue events.
 
-Một kiểm tra end-to-end nên gồm:
+An end-to-end verification should:
 
-1. Tạo dữ liệu thử nghiệm bằng tenant/account được dành riêng.
-2. Gửi request với correlation ID hoặc idempotency key duy nhất.
-3. Xác nhận response có mã tài nguyên và trạng thái mong đợi.
-4. Đọc lại tài nguyên qua API hoặc giao diện truy vấn được hỗ trợ.
-5. Kiểm tra side effect cần thiết như event, job hoặc trạng thái downstream.
-6. Xác nhận không tạo bản ghi trùng.
-7. Dọn dữ liệu thử nghiệm nếu quy trình cho phép.
+1. Create test data using a dedicated test tenant/account.
+2. Submit requests with unique correlation IDs or idempotency keys.
+3. Confirm responses return expected resource IDs and statuses.
+4. Read back the resource via supported APIs or query paths.
+5. Verify required side effects like events, jobs, or downstream state.
+6. Confirm no duplicate records were created.
+7. Clean up test data if procedures allow.
 
-Nếu hệ thống hỗ trợ idempotency key, dùng key duy nhất cho lần kiểm thử và lưu lại để tránh gửi lặp tạo nhiều giao dịch.
+If the system supports idempotency keys, use unique keys per test run and store them to prevent retries from creating duplicate transactions.
 
-### Ví dụ thao tác tạo đơn hàng thử nghiệm
+### Example test order creation
 
-Giả sử API có endpoint tạo đơn và truy vấn đơn. Trong môi trường staging, có thể thực hiện:
+Suppose an API exposes order creation and lookup endpoints. In staging, you might run:
 
     curl -i \
       -H "Content-Type: application/json" \
@@ -360,60 +360,60 @@ Giả sử API có endpoint tạo đơn và truy vấn đơn. Trong môi trườ
       -d '{"sku":"TEST-SKU","quantity":1}' \
       https://staging.example.com/api/orders
 
-Lấy order ID từ response rồi truy vấn:
+Extract the order ID from the response and query it back:
 
     curl -i \
       -H "Authorization: Bearer <test-token>" \
       https://staging.example.com/api/orders/<order-id>
 
-Kiểm tra:
-- Response có đúng status code và schema.
-- Order ID được trả về và đọc lại được.
-- SKU, quantity và trạng thái khởi tạo đúng.
-- Event hoặc job liên quan được phát nếu nghiệp vụ yêu cầu.
-- Không có bản ghi trùng khi retry cùng idempotency key.
+Verify:
+- Response status code and schema match expectations.
+- Order ID is returned and readable.
+- SKU, quantity, and initial status are accurate.
+- Related events or jobs fired if required by business rules.
+- Retrying with the same idempotency key creates no duplicate records.
 
-Token và endpoint trên chỉ là placeholder cho môi trường lab. Không ghi token thật vào shell history, tài liệu hoặc log CI. Dùng secret store và tài khoản thử nghiệm có quyền tối thiểu.
+Tokens and endpoints above are lab placeholders. Never write real tokens into shell history, docs, or CI logs. Use secret stores and least-privilege test accounts.
 
-### Tránh thao tác có tác động thật
+### Avoiding real-world side effects
 
-Không chạy thao tác kiểm chứng có thể:
-- Thu tiền thật hoặc hoàn tiền thật.
-- Gửi email/SMS tới khách hàng thật.
-- Tạo đơn hàng thật trong hệ thống fulfillment.
-- Gửi lệnh tới thiết bị hoặc đối tác bên ngoài.
-- Xóa hoặc sửa dữ liệu production không thể khôi phục.
+Never run verification tests that could:
+- Charge or refund real money.
+- Send emails/SMS to real customers.
+- Place real fulfillment orders.
+- Dispatch commands to external devices or partners.
+- Delete or corrupt unrecoverable production data.
 
-Nếu bắt buộc kiểm tra production, dùng chức năng dry-run, sandbox tenant, tài khoản test được phê duyệt hoặc thao tác đọc không gây side effect. Nếu phải tạo dữ liệu thật, cần có quy trình kiểm soát và cleanup được xác định trước.
+If production verification is mandatory, use dry-run flags, sandbox tenants, approved test accounts, or read-only checks without side effects. If real records must be created, establish controlled cleanup procedures beforehand.
 
-### Synthetic check và thao tác người dùng thật
+### Synthetic checks and real user monitoring
 
-Synthetic check chạy request giả lập theo lịch hoặc sau deploy từ một vị trí xác định. Nó giúp phát hiện lỗi endpoint và luồng cơ bản, nhưng có thể không đại diện đầy đủ trải nghiệm người dùng thật.
+Synthetic checks run simulated requests on schedules or post-deploy from fixed locations. They catch endpoint and core-flow faults, yet may miss nuances of real user traffic.
 
-Real user monitoring ghi nhận hành vi thật ở client. Nó cho biết tác động sau khi traffic thực đi qua release mới, nhưng không thay thế kiểm thử chủ động trước khi mở rộng rollout.
+Real user monitoring captures actual client behavior. It shows live impact after real traffic hits the new release, yet does not replace proactive checks before scaling out rollouts.
 
-Kết hợp:
-- Smoke test ngay sau deploy.
-- Synthetic check định kỳ.
-- Metrics và logs của traffic thực.
-- Business KPI để xác nhận kết quả nghiệp vụ.
+Combine:
+- Immediate post-deploy smoke tests.
+- Periodic synthetic checks.
+- Live traffic metrics and logs.
+- Business KPIs confirming business outcomes.
 
-## Quy trình kiểm chứng sau deploy theo từng bước
+## Step-by-step post-deploy verification workflow
 
-### Bước 1: Ghi nhận release baseline
+### Step 1: Capture release baseline
 
-Trước khi triển khai, lưu:
-- Release version và image digest.
-- Deployment revision hoặc Compose config.
-- Thời điểm bắt đầu.
-- Số replica và resource requests/limits.
-- Metrics baseline: traffic, error ratio, latency, restart và resource usage.
-- Health status và dependency status.
-- Các thao tác nghiệp vụ mẫu cùng dữ liệu test.
+Before deploying, record:
+- Release version and image digest.
+- Deployment revision or Compose config.
+- Start timestamp.
+- Replica counts and resource requests/limits.
+- Baseline metrics: traffic, error ratio, latency, restarts, and resource usage.
+- Health and dependency status.
+- Sample business operations and test data.
 
-Baseline giúp so sánh trước/sau và phân biệt lỗi mới với vấn đề đã tồn tại.
+Baselines enable before/after comparisons and separate new regressions from pre-existing issues.
 
-### Bước 2: Xác nhận rollout hoàn tất
+### Step 2: Confirm rollout completion
 
 Docker Compose:
 
@@ -425,9 +425,9 @@ Kubernetes:
     kubectl rollout status deployment/api -n production
     kubectl get pods -n production -l app=api
 
-Kiểm tra số replica, image, revision và Pod condition. Nếu rollout chưa hoàn tất, chưa chuyển sang kiểm chứng nghiệp vụ trên toàn bộ traffic.
+Confirm replica counts, images, revisions, and Pod conditions. If rollout is incomplete, hold off full-traffic business validation.
 
-### Bước 3: Kiểm tra health và readiness
+### Step 3: Check health and readiness
 
 Docker:
 
@@ -438,187 +438,187 @@ Kubernetes:
     kubectl get pods -n production -l app=api
     kubectl describe pod POD_NAME -n production
 
-Xác nhận tất cả replica dự kiến đã Ready, startup probe thành công và không có liveness failure lặp.
+Confirm all expected replicas are Ready, startup probes succeeded, and no repeated liveness failures appear.
 
-### Bước 4: Đọc log khởi động và log lỗi
+### Step 4: Inspect startup and error logs
 
-Lọc theo khoảng thời gian sau deploy. Tìm:
-- Lỗi parse config.
-- Secret hoặc certificate không đọc được.
-- Migration thất bại.
-- Connection pool không tạo được.
-- DNS/connection timeout.
-- Crash hoặc restart.
-- Warning mới xuất hiện sau release.
+Filter to the post-deploy window. Look for:
+- Config parsing errors.
+- Unreadable secrets or certificates.
+- Failed migrations.
+- Connection pool initialization failures.
+- DNS/connection timeouts.
+- Crashes or restarts.
+- New warnings appearing post-release.
 
-Đối chiếu container ID, Pod UID và version để không trộn log từ revision cũ.
+Match container IDs, Pod UIDs, and versions so old revision logs do not mix in.
 
-### Bước 5: Chạy smoke test
+### Step 5: Run smoke tests
 
-Kiểm tra:
-- Endpoint health/readiness.
-- Endpoint đọc dữ liệu.
-- Xác thực.
-- Một API quan trọng.
-- Một đường đi dependency quan trọng.
+Verify:
+- Health/readiness endpoints.
+- Read endpoints.
+- Authentication.
+- A key business API.
+- A critical dependency path.
 
-Chạy từ vị trí đại diện cho client thật: trong cùng network, qua ingress hoặc từ synthetic runner. Kiểm tra cả TLS, DNS và routing nếu chúng nằm trong phạm vi release.
+Execute from locations matching real clients: inside the network, through ingress, or from synthetic runners. Verify TLS, DNS, and routing if within release scope.
 
-### Bước 6: Chạy thao tác nghiệp vụ mẫu
+### Step 6: Run sample business operations
 
-Dùng test tenant/account và dữ liệu có thể nhận diện. Tạo hoặc thực hiện một thao tác đại diện, đọc lại kết quả và xác nhận side effect. Lưu correlation ID để tìm log và trace tương ứng.
+Use test tenants/accounts and identifiable test data. Create or execute a representative operation, read back the outcome, and verify side effects. Save correlation IDs to trace matching logs and traces.
 
-### Bước 7: Theo dõi metrics trong cửa sổ quan sát
+### Step 7: Observe metrics over an observation window
 
-Theo dõi đủ lâu để traffic thực đi qua và các job nền có cơ hội chạy. Cửa sổ quan sát phụ thuộc workload: service có traffic liên tục cần ít nhất một khoảng đủ để có mẫu; batch job cần chờ một chu kỳ thực thi phù hợp.
+Monitor long enough for live traffic to flow and background jobs to execute. Window length depends on workload: continuous-traffic services need enough samples; batch jobs need at least one execution cycle.
 
-Không tuyên bố thành công chỉ vì một request test đã qua nếu release còn ảnh hưởng scheduler, queue consumer hoặc tác vụ định kỳ chưa chạy.
+Do not declare victory from a single test request if the release touches schedulers, queue consumers, or periodic jobs that have not run yet.
 
-### Bước 8: Quyết định tiếp tục, dừng hoặc rollback
+### Step 8: Decide whether to continue, pause, or roll back
 
-Tiếp tục rollout khi:
-- Replica Ready ổn định.
-- Không có lỗi khởi động hoặc restart bất thường.
-- Error ratio và latency trong ngưỡng.
-- Smoke test và nghiệp vụ mẫu thành công.
-- Dependency và queue không có dấu hiệu suy giảm.
-- Không có cảnh báo bảo mật hoặc resource mới nghiêm trọng.
+Continue rollout when:
+- Ready replicas hold steady.
+- Zero unexpected startup errors or restarts occur.
+- Error ratio and latency stay within bounds.
+- Smoke tests and sample business operations pass.
+- Dependencies and queues show no degradation.
+- No critical new security or resource alerts trigger.
 
-Dừng hoặc rollback khi có lỗi ảnh hưởng người dùng, dữ liệu sai, mất khả năng phục vụ, migration không tương thích hoặc vượt ngưỡng đã định. Ghi lại bằng chứng và người quyết định.
+Pause or roll back on user-impacting bugs, corrupted data, loss of availability, incompatible migrations, or breached thresholds. Record evidence and the decision maker.
 
-### Bước 9: Lưu bằng chứng và kết thúc release
+### Step 9: Archive evidence and close release
 
-Lưu release ID, digest, revision, thời điểm, dashboard snapshot hoặc query link, log correlation ID, kết quả smoke test, kết quả nghiệp vụ và quyết định rollout. Cập nhật runbook nếu phát hiện thiếu probe, metric hoặc log cần thiết.
+Save release ID, digest, revision, timestamps, dashboard snapshots or query links, test correlation IDs, smoke test outputs, business test outcomes, and rollout decisions. Update runbooks if gaps in probes, metrics, or logs surfaced.
 
-## Kiểm chứng khi dùng Docker Compose
+## Verifying with Docker Compose
 
-### Xác nhận service và health
+### Confirm services and health
 
     docker compose ps
     docker compose logs --since=10m --timestamps api
     docker inspect api
 
-Nếu service có healthcheck, kiểm tra trạng thái health. Nếu Compose dùng depends_on với condition service_healthy, nhớ rằng điều kiện này chủ yếu điều phối startup; nó không thay thế readiness trong suốt thời gian chạy.
+If the service defines a healthcheck, inspect health state. When Compose uses `depends_on` with `service_healthy`, remember that primarily coordinates startup; it does not replace runtime readiness.
 
-### Chạy smoke test từ đúng network
+### Run smoke tests from the right network
 
-Nếu API chỉ publish port trên host, có thể gọi qua host port. Nếu test từ container cùng Compose network, dùng service name và container port:
+If the API publishes host ports, call via the host port. If testing from a container on the Compose network, use service name and container port:
 
     docker run --rm \
       --network project_default \
       curlimages/curl:8.12.1 \
       -fsS http://api:8080/health/ready
 
-Tên network phụ thuộc project name và Compose config. Xác nhận bằng docker network ls/inspect trước khi dùng.
+Network names depend on project name and Compose config. Verify via `docker network ls/inspect` before running.
 
-### Kiểm tra thao tác nghiệp vụ
+### Verify business operations
 
-Chạy request mẫu từ runner được phép hoặc máy test, dùng endpoint staging và token thử nghiệm. Sau đó đọc lại tài nguyên vừa tạo và tìm correlation ID trong logs.
+Run sample requests from an authorized runner or test host against staging endpoints using test tokens. Read back the created resource and locate the correlation ID in logs.
 
-Nếu Compose chạy nhiều service, kiểm tra cả dependency như database, queue và worker. API có thể trả response thành công nhưng worker xử lý bất đồng bộ chưa hoàn thành.
+When Compose runs multiple services, inspect dependencies like databases, queues, and workers too. The API can return success while async workers fail to finish processing.
 
-## Kiểm chứng khi dùng Kubernetes
+## Verifying with Kubernetes
 
-### Kiểm tra rollout và replica
+### Check rollout and replicas
 
     kubectl rollout status deployment/api -n production
     kubectl get deployment api -n production
     kubectl get replicasets -n production
     kubectl get pods -n production -l app=api -o wide
 
-Kiểm tra desired, current, ready và available replicas. Nếu rollout bị kẹt, xem events, image pull, probe failure, scheduling và resource constraints.
+Check desired, current, ready, and available replicas. If rollout stalls, inspect events, image pulls, probe failures, scheduling, and resource constraints.
 
-### Kiểm tra Service endpoints
+### Check Service endpoints
 
     kubectl get svc api -n production
     kubectl get endpointslice -n production \
       -l kubernetes.io/service-name=api
 
-Pod Ready là điều kiện quan trọng để endpoint được đưa vào Service theo cấu hình mặc định. Nếu không có endpoint, kiểm tra selector, labels, readiness và targetPort.
+Pod Ready status normally gates endpoint inclusion in Services. If endpoints are missing, check selectors, labels, readiness, and targetPort.
 
-### Chạy request trong cluster
+### Run requests inside the cluster
 
-Có thể dùng một Pod test hoặc ephemeral runner có công cụ HTTP để gọi Service DNS:
+Use a test Pod or ephemeral runner with HTTP tools to call Service DNS:
 
     curl -fsS http://api.production.svc.cluster.local:8080/health/ready
 
-Tên cluster domain có thể khác cấu hình mặc định. Dùng namespace và Service thực tế của cluster.
+Cluster domains may vary from defaults. Use your cluster's actual namespace and Service names.
 
-Nếu cần kiểm chứng từ bên ngoài cluster, gọi qua ingress/load balancer bằng URL mà client thực sự dùng. Kiểm tra cả TLS, routing, authentication và response body.
+To verify externally, query through the ingress/load balancer using real client URLs. Check TLS, routing, authentication, and response bodies.
 
-### Theo dõi rollout canary
+### Monitor canary rollouts
 
-Với canary deployment, phân tách metrics theo version label hoặc revision. So sánh error rate, latency và business success giữa canary và stable. Không mở rộng traffic chỉ vì canary Pod Ready nếu thao tác nghiệp vụ mẫu hoặc metrics còn bất thường.
+With canary deployments, break down metrics by version label or revision. Compare error rates, latency, and business success between canary and stable. Never expand canary traffic merely because Pods are Ready if business checks or metrics show anomalies.
 
-## Tiêu chí chấp nhận và quyết định rollback
+## Acceptance criteria and rollback decisions
 
-### Acceptance criteria cần định nghĩa trước
+### Define acceptance criteria upfront
 
-Một checklist có thể gồm:
+A sample checklist:
 
-| Hạng mục | Tiêu chí ví dụ | Bằng chứng |
+| Category | Example criterion | Evidence |
 |---|---|---|
-| Artifact | Đúng image digest đã phê duyệt | Deployment spec, inspect/imageID |
-| Rollout | Đủ replica Ready/Available | rollout status, Pod conditions |
-| Startup | Không có startup failure | Probe status, startup logs |
-| Health | Readiness ổn định, không liveness restart | Pod status, healthcheck |
-| Errors | Error ratio không vượt ngưỡng release | Metrics dashboard |
-| Latency | p95/p99 trong SLO hoặc baseline | Metrics |
-| Resources | CPU/memory không tăng bất thường | Runtime/cgroup metrics |
-| Logs | Không có lỗi mới nghiêm trọng | Log query theo version |
-| Smoke test | Endpoint thiết yếu thành công | Test report |
-| Business flow | Tạo/đọc/hoàn tất thao tác test đúng | Business record, correlation ID |
-| Dependency | DB, queue và downstream hoạt động | Metrics, logs, test |
-| Rollback | Có artifact/revision trước đó và cách khôi phục | Release record/runbook |
+| Artifact | Approved image digest running | Deployment spec, inspect/imageID |
+| Rollout | Sufficient Ready/Available replicas | rollout status, Pod conditions |
+| Startup | Zero startup failures | Probe status, startup logs |
+| Health | Stable readiness, no liveness restarts | Pod status, healthcheck |
+| Errors | Error ratio within release threshold | Metrics dashboard |
+| Latency | p95/p99 within SLO or baseline | Metrics |
+| Resources | No abnormal CPU/memory spikes | Runtime/cgroup metrics |
+| Logs | Zero critical new errors | Version-filtered log query |
+| Smoke test | Essential endpoints succeed | Test report |
+| Business flow | Test create/read/complete works accurately | Business record, correlation ID |
+| Dependencies | DB, queues, and downstream healthy | Metrics, logs, tests |
+| Rollback | Prior artifact/revision and recovery path ready | Release record/runbook |
 
-Các con số cụ thể phải được xác định theo SLO và loại workload. Không áp một ngưỡng chung cho mọi service.
+Specific numbers must match service SLOs and workload traits. Never apply one-size-fits-all thresholds to every service.
 
-### Rollback không chỉ là quay lại image cũ
+### Rollback is more than reverting an image
 
-Rollback cần xét:
-- Image digest và cấu hình phiên bản trước.
+Rollbacks must weigh:
+- Prior image digest and configuration.
 - ConfigMap/Secret compatibility.
-- Database schema migration.
-- Message schema hoặc event contract.
-- Persistent data format.
-- Side effect đã tạo bởi release mới.
-- Tính tương thích giữa producer/consumer trong quá trình rolling update.
+- Database schema migrations.
+- Message schemas or event contracts.
+- Persistent data formats.
+- Side effects already emitted by the new release.
+- Producer/consumer compatibility during rolling updates.
 
-Nếu release đã chạy migration phá hủy khả năng đọc schema cũ, chỉ rollback container image có thể khiến hệ thống lỗi nặng hơn. Thiết kế migration theo hướng expand-and-contract giúp giữ khả năng tương thích qua các bước deploy.
+If the release ran a migration breaking old-schema reads, rolling back container images alone can worsen outages. Expand-and-contract migrations preserve compatibility across deployment steps.
 
-### Sau rollback vẫn phải kiểm chứng
+### Still verify after a rollback
 
-Khi rollback:
-1. Xác nhận revision/image cũ được áp dụng.
-2. Đợi replica Ready.
-3. Đọc log để xác nhận startup.
-4. Chạy smoke test.
-5. Thực hiện thao tác nghiệp vụ đọc hoặc test an toàn.
-6. Theo dõi error rate, latency và dependency.
-7. Xác nhận dữ liệu không bị sai hoặc nhân đôi.
+When rolling back:
+1. Confirm the old revision/image applied.
+2. Wait for replicas to become Ready.
+3. Read logs to verify startup.
+4. Run smoke tests.
+5. Run safe read or test business operations.
+6. Monitor error rates, latency, and dependencies.
+7. Confirm data was not corrupted or duplicated.
 
-Rollback thành công về mặt controller chưa chứng minh dịch vụ đã phục hồi.
+Controller-level rollback completion does not prove service recovery.
 
-## Lỗi thường gặp khi kiểm chứng sau deploy
+## Common post-deploy verification mistakes
 
-| Nhầm lẫn | Hậu quả | Cách kiểm tra đúng |
+| Misconception | Consequence | Correct check |
 |---|---|---|
-| Container Running nghĩa là ứng dụng khỏe | Traffic có thể đến trước khi app sẵn sàng | Readiness/health và request test |
-| Rollout status thành công nghĩa nghiệp vụ đúng | Controller không kiểm tra business result | Thao tác nghiệp vụ mẫu và đọc lại dữ liệu |
-| HTTP 200 chứng minh giao dịch đã commit | Response có thể không phản ánh trạng thái cuối | Query tài nguyên và kiểm tra side effect |
-| Log không có ERROR nghĩa không có lỗi | Request có thể bị drop hoặc lỗi không được log | Metrics, synthetic check, response và trace |
-| Liveness kiểm tra database trực tiếp | Dependency down có thể gây restart đồng loạt | Tách liveness khỏi readiness/dependency |
-| Readiness chỉ cần process tồn tại | Process chạy nhưng không nhận request đúng | Kiểm tra khả năng phục vụ thiết yếu |
-| kubectl rollout status đủ để kết thúc release | Không kiểm tra latency, errors hoặc business KPI | Dashboard và smoke/functional test |
-| Test trên localhost đại diện client thật | Bỏ qua ingress, DNS, TLS, auth và routing | Test từ đường truy cập tương tự người dùng |
-| Một request test thành công đủ kết luận | Có thể bỏ sót queue, worker hoặc batch job | Theo dõi một cửa sổ quan sát phù hợp |
-| Rollback image luôn an toàn | Schema/data mới có thể không tương thích | Kiểm tra migration và compatibility |
-| Test production bằng giao dịch thật là bình thường | Có thể tạo thanh toán, thông báo hoặc đơn thật | Sandbox, test tenant, dry-run và cleanup |
-| Không lưu correlation ID | Khó nối request với log/trace | Gắn ID cho thao tác kiểm chứng |
+| Container Running means app is healthy | Traffic hits before app is ready | Readiness/health and test requests |
+| Rollout status succeeded means business logic works | Controller never checks business outcomes | Sample business operations and data read-backs |
+| HTTP 200 proves transaction committed | Response may not reflect final persisted state | Query resource and inspect side effects |
+| No ERROR logs means no errors | Requests may drop silently or skip logging | Metrics, synthetic checks, responses, and traces |
+| Liveness checks database directly | Dependency outage triggers mass restarts | Separate liveness from readiness/dependencies |
+| Readiness only checks process existence | Process runs without handling requests properly | Verify essential serving capability |
+| kubectl rollout status suffices to close release | Ignores latency, errors, and business KPIs | Dashboards and smoke/functional tests |
+| Localhost tests represent real clients | Skips ingress, DNS, TLS, auth, and routing | Test along user-equivalent access paths |
+| One passing test request proves everything works | Misses queues, workers, or batch jobs | Monitor across a proper observation window |
+| Image rollback is always safe | New schema/data may be incompatible | Verify migrations and compatibility |
+| Testing production with real transactions is fine | Creates real charges, alerts, or orders | Sandboxes, test tenants, dry-runs, and cleanup |
+| Skipping correlation IDs | Hard to link requests to logs/traces | Tag verification operations with unique IDs |
 
-## Mẫu báo cáo kiểm chứng sau triển khai
+## Post-deployment verification report template
 
-Một báo cáo ngắn nên lưu được:
+A concise report should capture:
 
     Release: api-2.4.2
     Image: registry.example.com/team/api@sha256:<digest>
@@ -637,17 +637,17 @@ Một báo cáo ngắn nên lưu được:
     Decision: continue rollout
     Evidence: dashboard, log query, test result
 
-Các giá trị là ví dụ định dạng. Báo cáo thật cần ghi số liệu đo được, digest/revision thật, thời gian và liên kết bằng chứng. Nếu một mục không được đo, ghi rõ chưa kiểm chứng thay vì đánh dấu pass.
+Values illustrate format. Real reports must record measured numbers, real digests/revisions, timestamps, and evidence links. If an item was not measured, explicitly mark it unverified rather than passing it.
 
-## Bài thực hành: kiểm chứng một release trong môi trường staging
+## Guided exercise: verifying a release in staging
 
-Mục tiêu là xác nhận một service mới triển khai có đúng image, Ready, không có lỗi mới và thực hiện được thao tác nghiệp vụ thử nghiệm.
+The objective is confirming a newly deployed service runs the right image, is Ready, shows zero new errors, and executes a sample business operation.
 
-### Bước 1: Chuẩn bị release record
+### Step 1: Prepare the release record
 
-Ghi image digest, version, revision, số replica, thời điểm triển khai và metrics baseline. Xác nhận endpoint và test account được phép dùng trong staging.
+Record image digest, version, revision, replica counts, deploy timestamp, and baseline metrics. Confirm endpoints and authorized staging test accounts.
 
-### Bước 2: Kiểm tra trạng thái workload
+### Step 2: Check workload status
 
 Docker Compose:
 
@@ -659,9 +659,9 @@ Kubernetes:
     kubectl rollout status deployment/api -n staging
     kubectl get pods -n staging -l app=api
 
-Xác nhận đúng image và đủ replica.
+Verify right image and full replica counts.
 
-### Bước 3: Kiểm tra health và log
+### Step 3: Check health and logs
 
 Docker:
 
@@ -673,32 +673,32 @@ Kubernetes:
     kubectl describe pod POD_NAME -n staging
     kubectl logs POD_NAME -n staging -c api --since=10m
 
-Tìm lỗi startup, dependency và restart bất thường.
+Scan for startup, dependency, and abnormal restart errors.
 
-### Bước 4: Chạy smoke test
+### Step 4: Run smoke tests
 
-Gọi health/readiness endpoint và một API đọc dữ liệu bằng runner phù hợp. Kiểm tra response code, body, latency và TLS/routing theo đường truy cập dự kiến.
+Call health/readiness endpoints and a read API from an appropriate runner. Verify response codes, bodies, latency, and TLS/routing along expected access paths.
 
-### Bước 5: Thực hiện nghiệp vụ mẫu
+### Step 5: Execute a sample business operation
 
-Tạo một tài nguyên thử nghiệm bằng test tenant, dùng idempotency key và correlation ID duy nhất. Đọc lại tài nguyên và kiểm tra trạng thái cùng side effect. Không gọi cổng thanh toán hoặc hệ thống gửi thông báo thật.
+Create a test resource under a test tenant using a unique idempotency key and correlation ID. Read back the resource and verify status and side effects. Never hit real payment gateways or live notification systems.
 
-### Bước 6: Đối chiếu log và metrics
+### Step 6: Cross-check logs and metrics
 
-Tìm correlation ID trong log. Kiểm tra error rate, latency, restart count, resource usage và dependency metrics trong cửa sổ quan sát.
+Search logs for the correlation ID. Review error rate, latency, restart counts, resource usage, and dependency metrics over the observation window.
 
-### Bước 7: Ra quyết định
+### Step 7: Make a decision
 
-Nếu mọi tiêu chí đạt, ghi nhận pass và tiếp tục rollout theo kế hoạch. Nếu có tiêu chí không đạt, dừng mở rộng traffic, lưu bằng chứng và đánh giá rollback hoặc hotfix.
+If all criteria pass, mark pass and continue the planned rollout. If any criterion fails, halt traffic expansion, preserve evidence, and evaluate rollback or hotfix.
 
-### Bước 8: Dọn dữ liệu thử nghiệm
+### Step 8: Clean up test data
 
-Xóa hoặc đánh dấu dữ liệu test theo quy trình môi trường. Xác nhận cleanup không ảnh hưởng dữ liệu thật và lưu kết quả cuối cùng trong release record.
+Delete or flag test records per environment rules. Confirm cleanup affects no real data and save final results in the release record.
 
-## Ghi nhớ
+## Key takeaways
 
-Kiểm chứng sau triển khai cần xác nhận đúng artifact và cấu hình, rollout hoàn tất, process và ứng dụng khỏe, log không có lỗi mới nghiêm trọng, metrics nằm trong ngưỡng và thao tác nghiệp vụ mẫu cho kết quả đúng. Running, Healthy, Ready và Available là các trạng thái khác nhau; probe cần được thiết kế theo đúng mục đích startup, readiness và liveness.
+Post-deployment verification must confirm the exact artifact and configuration, completed rollout, healthy processes and applications, logs free of serious new errors, metrics within thresholds, and accurate results from sample business operations. Running, Healthy, Ready, and Available are distinct states; probes must align with startup, readiness, and liveness purposes.
 
-CLI như docker inspect/logs hoặc kubectl rollout/describe/logs giúp xác minh runtime và Pod. Metrics cùng log tập trung cung cấp baseline, lịch sử, error rate, latency và khả năng tương quan theo version. Smoke test kiểm tra đường đi thiết yếu; thao tác nghiệp vụ mẫu cần đọc lại kết quả và xác nhận side effect, không chỉ nhìn HTTP status.
+CLIs like `docker inspect/logs` or `kubectl rollout/describe/logs` verify runtimes and Pods. Metrics and centralized logs supply baselines, history, error rates, latency, and per-version correlation. Smoke tests validate essential paths; sample business operations must read back outcomes and confirm side effects rather than trusting HTTP status alone.
 
-Dùng test tenant, tài khoản thử nghiệm, idempotency key và correlation ID để tránh tác động thật và hỗ trợ điều tra. Định nghĩa acceptance criteria trước rollout, theo dõi đủ cửa sổ quan sát và lưu release evidence. Nếu kiểm chứng thất bại, dừng mở rộng rollout và đánh giá rollback cùng khả năng tương thích dữ liệu/schema; sau rollback vẫn phải chạy lại các bước kiểm chứng.
+Use test tenants, test accounts, idempotency keys, and correlation IDs to avoid live side effects and simplify debugging. Define acceptance criteria upfront, observe across adequate windows, and store release evidence. When verification fails, stop expanding the rollout and assess rollback alongside data/schema compatibility; always re-verify after a rollback completes.

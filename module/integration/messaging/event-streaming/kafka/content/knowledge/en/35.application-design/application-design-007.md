@@ -1,42 +1,42 @@
-# Version theo thực thể và phát hiện khoảng trống thứ tự
+# Per-Entity Versioning and Sequence Gap Detection
 
-Trong hệ thống event streaming, nhiều sự kiện cùng tác động đến một thực thể nghiệp vụ như đơn hàng, tài khoản hoặc hồ sơ khách hàng. Một đơn hàng có thể lần lượt được tạo, thanh toán, đóng gói, giao đi rồi hoàn tất. Read model hoặc consumer cần biết sự kiện nào đã được áp dụng để tránh trạng thái cũ ghi đè trạng thái mới, đồng thời phát hiện khi một thay đổi ở giữa bị thiếu.
+In an event-streaming system, multiple events often affect the same business entity, such as an order, account, or customer profile. An order may be created, paid, packed, shipped, and completed in succession. A read model or consumer must know which events have already been applied so stale state never overwrites newer state, while also detecting when an intermediate change is missing.
 
-Kafka cung cấp thứ tự bản ghi trong từng partition. Tuy nhiên, thứ tự đó không tự chứng minh rằng consumer đã nhận đủ mọi thay đổi của một thực thể. Sự kiện có thể được phát ra không đúng thứ tự do nhiều publisher, retry hoặc luồng outbox song song; consumer cũng có thể lọc bỏ một số loại sự kiện. Vì vậy, ứng dụng thường cần một số thứ tự riêng theo thực thể và một quy tắc kiểm tra khoảng trống (*sequence gap*).
+Kafka guarantees record order within each partition. However, partition order alone does not prove a consumer has received every change for an entity. Events can be emitted out of order across multiple publishers, retries, or parallel outbox streams; consumers can also filter out certain event types. Applications therefore often require a per-entity sequence number and rules to detect sequence gaps (*sequence gaps*).
 
-Bài học này tập trung vào cách định nghĩa version/sequence, phân biệt nó với Kafka offset và schema version, phát hiện sự kiện trùng, cũ hoặc đến vượt trước, rồi xử lý an toàn trong Java/Spring Kafka.
+This lesson focuses on defining versions/sequences, distinguishing them from Kafka offsets and schema versions, detecting duplicate, stale, or ahead-of-sequence events, and handling them safely in Java/Spring Kafka.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Thiết kế số thứ tự tăng đơn điệu cho các sự kiện của một thực thể.
-- Phân biệt event sequence, aggregate version, event ID, schema version và Kafka offset.
-- Xây dựng thuật toán nhận diện sự kiện kế tiếp, sự kiện trùng và khoảng trống thứ tự.
-- Lưu trạng thái projection và sự kiện chờ một cách an toàn khi consumer retry hoặc khởi động lại.
-- Chọn giữa retry tại partition, lưu vùng đệm theo thực thể, replay hoặc nạp snapshot để khôi phục khoảng trống.
-- Theo dõi và kiểm thử các tình huống sai thứ tự, mất sự kiện và xử lý đồng thời.
+- Design monotonically increasing sequence numbers for an entity's events.
+- Distinguish `eventSequence`, `aggregateVersion`, `eventId`, `schemaVersion`, and Kafka `offset`.
+- Build an algorithm to identify the next expected event, duplicates, and sequence gaps.
+- Persist projection state and buffered pending events safely across consumer retries or restarts.
+- Choose among partition-level retries, per-entity buffering, replay, or snapshot loading to recover from gaps.
+- Monitor and test out-of-order delivery, missing events, and concurrent processing scenarios.
 
-## 1. Vì sao cần version theo thực thể?
+## 1. Why Per-Entity Versioning Is Needed
 
-Giả sử đơn hàng `order-8472` phát ra ba sự kiện:
+Suppose order `order-8472` emits three events:
 
-| Sequence | Sự kiện | Trạng thái mong đợi |
+| Sequence | Event | Expected Status |
 |---:|---|---|
 | 1 | `OrderPlaced` | `CREATED` |
 | 2 | `OrderPaid` | `PAID` |
 | 3 | `OrderShipped` | `SHIPPED` |
 
-Nếu projection nhận sequence 1, 2, 3 thì có thể cập nhật trạng thái lần lượt. Nhưng nếu nhận 1, 3, 2 và chỉ ghi trạng thái theo sự kiện đến sau cùng, `OrderPaid` có thể làm trạng thái quay từ `SHIPPED` về `PAID`. Nếu sequence 2 bị mất hoàn toàn, projection có thể không biết vì sao nó chuyển từ `CREATED` sang `SHIPPED` hoặc vì sao một thay đổi quan trọng chưa được phản ánh.
+If the projection receives sequences 1, 2, 3, it updates status cleanly in order. Yet if it receives 1, 3, 2 and blindly overwrites status with whichever arrived last, `OrderPaid` can revert status from `SHIPPED` back to `PAID`. If sequence 2 is lost completely, the projection may not know how the order jumped from `CREATED` to `SHIPPED` or why a critical change is missing.
 
-Mỗi sự kiện vì vậy nên mang thông tin nhận diện và thứ tự trong phạm vi thực thể:
+Each event should therefore carry entity-scoped identity and ordering metadata:
 
-- `eventId`: định danh duy nhất của lần phát hành sự kiện.
-- `aggregateId` hoặc `entityId`: định danh thực thể bị tác động.
-- `eventSequence`: số thứ tự tăng dần của sự kiện trong luồng sự kiện của thực thể.
-- `aggregateVersion`: phiên bản trạng thái aggregate tại thời điểm phát sự kiện, nếu miền nghiệp vụ có khái niệm này.
-- `schemaVersion`: phiên bản cấu trúc payload.
-- `occurredAt`: thời điểm nghiệp vụ xảy ra, hữu ích cho truy vết nhưng không thay thế sequence.
+- `eventId`: unique identifier for one event emission.
+- `aggregateId` or `entityId`: identifier of the affected entity.
+- `eventSequence`: monotonically increasing number for the event within that entity's stream.
+- `aggregateVersion`: revision of aggregate state at emission time, if the domain uses this concept.
+- `schemaVersion`: payload structure version.
+- `occurredAt`: business timestamp, useful for tracing though not a substitute for sequence numbers.
 
-Một event envelope có thể có dạng:
+An event envelope might look like:
 
 ```json
 {
@@ -55,28 +55,28 @@ Một event envelope có thể có dạng:
 }
 ```
 
-`eventSequence` là số thứ tự của sự kiện trong luồng đã định nghĩa; `aggregateVersion` là revision của trạng thái aggregate; `schemaVersion` mô tả định dạng dữ liệu. Ba giá trị này có thể trùng nhau trong một thiết kế đơn giản, nhưng chúng giải quyết ba vấn đề khác nhau và không nên mặc định thay thế cho nhau.
+`eventSequence` is the event's position in a defined stream; `aggregateVersion` is the aggregate's state revision; `schemaVersion` describes the data format. These three numbers might coincide in a simple design, but they solve three distinct problems and should not be conflated by default.
 
-Đặc biệt, nếu một lần cập nhật aggregate phát ra hai sự kiện, cả hai có thể cùng `aggregateVersion` nhưng phải có `eventSequence` riêng nếu consumer cần xử lý từng sự kiện theo thứ tự. Ngược lại, nếu aggregate tăng version cho các thay đổi nội bộ không phát sự kiện, lấy aggregate version làm sequence sẽ tạo ra những khoảng trống hợp lệ mà consumer không thể phân biệt với sự kiện bị mất.
+In particular, if one aggregate update emits two events, both can share the same `aggregateVersion` yet require distinct `eventSequence` values if consumers process each event in order. Conversely, if an aggregate increments its version on internal changes that emit no public events, using `aggregateVersion` as a sequence creates legitimate gaps that consumers cannot distinguish from lost events.
 
-## 2. Định nghĩa sequence sao cho phát hiện gap có ý nghĩa
+## 2. Defining Sequences So Gap Detection Is Meaningful
 
-Một sequence chỉ giúp phát hiện mất sự kiện khi quy tắc tăng số được xác định rõ. Với cách đơn giản nhất, mỗi sự kiện được công bố trong một luồng đều nhận một số tiếp theo: 1, 2, 3, 4... cho từng `aggregateId`.
+A sequence detects missing events only when its incrementing rule is well-defined. In the simplest model, every published event in a stream receives the next integer: 1, 2, 3, 4... per `aggregateId`.
 
-Ví dụ, nguồn phát duy trì `next_event_sequence` trong cùng transaction ghi thay đổi nghiệp vụ và outbox. Khi tạo sự kiện, dịch vụ cấp số tiếp theo, lưu envelope vào outbox, rồi commit. Publisher chỉ gửi các outbox record đã commit. Điều này giúp sequence phản ánh thứ tự đã được nguồn dữ liệu chuẩn xác nhận.
+For example, the emitter maintains `next_event_sequence` inside the same transaction that persists business changes and writes to the outbox. When generating an event, the service allocates the next sequence, saves the envelope to the outbox, and commits. The publisher emits only committed outbox records. This guarantees sequences reflect the authoritative source's committed order.
 
-Nếu một aggregate có nhiều loại sự kiện, hãy xác định sequence áp dụng cho tập nào. Có hai lựa chọn thường gặp:
+When an aggregate emits multiple event types, decide which set of events the sequence covers. Two common models exist:
 
-1. **Sequence cho toàn bộ event stream của aggregate.** Consumer cần nhận tất cả sự kiện để giữ cursor liên tục. Nếu một sự kiện không ảnh hưởng đến read model, consumer vẫn phải nhận nó và tăng cursor như một sự kiện no-op.
-2. **Sequence riêng cho một projection hoặc một luồng đã lọc.** Chỉ dùng khi producer hoặc tầng phát sự kiện cấp sequence riêng cho chính tập sự kiện đó.
+1. **Sequence across the aggregate's entire event stream.** Consumers must receive every event to keep the cursor contiguous. If a particular event does not change a read model, the consumer still processes it as a no-op to advance the cursor.
+2. **Dedicated sequence for a specific projection or filtered stream.** Use only when the producer or emission layer explicitly assigns sequences for that filtered subset.
 
-Không nên lọc bỏ một loại sự kiện ở consumer rồi yêu cầu sequence của toàn bộ aggregate phải liên tục. Ví dụ projection chỉ đăng ký `OrderPaid` và `OrderShipped` nhưng bỏ `OrderAddressChanged`; khi nhận sequence 9 rồi 11, nó có thể báo thiếu 10 dù sequence 10 đã được phát và bị filter có chủ đích. Đây là gap giả do hợp đồng sequence và phạm vi subscription không khớp.
+Never filter out an event type on the consumer side while expecting the aggregate-wide sequence to remain contiguous. For example, if a projection subscribes only to `OrderPaid` and `OrderShipped` while skipping `OrderAddressChanged`, receiving sequence 9 followed by 11 looks like a missing 10 even though 10 was intentionally filtered out. That produces false gaps caused by mismatching sequence contracts and subscription scope.
 
-### Cấp sequence ở nguồn phát
+### Allocating Sequences at the Source
 
-Sequence phải được cấp theo cách chống cạnh tranh. Nếu hai request đồng thời cùng sửa một đơn hàng, cả hai không được đọc cùng giá trị hiện tại rồi cùng phát sequence tiếp theo. Có thể dùng optimistic locking, row lock hoặc một cơ chế tuần tự hóa theo aggregate.
+Sequences must be allocated in a concurrency-safe way. If two concurrent requests modify the same order, neither may read the same current value and emit duplicate next sequences. Use optimistic locking, row locks, or per-aggregate serialization.
 
-Ví dụ với database quan hệ, bảng aggregate có thể lưu `event_sequence`:
+In a relational database, the aggregate table can store `event_sequence`:
 
 ```sql
 BEGIN;
@@ -110,68 +110,68 @@ INSERT INTO outbox_event (
 COMMIT;
 ```
 
-Đây là minh họa cho transaction cấp sequence và ghi outbox; câu lệnh thực tế cần đọc hoặc trả về giá trị sequence mới theo cú pháp của hệ quản trị đang dùng. Điều quan trọng là cập nhật trạng thái, cấp sequence và ghi outbox phải cùng một transaction. Nếu transaction rollback, sequence và sự kiện tương ứng cũng rollback.
+This illustrates allocating a sequence and writing to the outbox atomically; actual SQL should fetch or return the updated sequence per your database dialect. What matters is that updating business state, allocating the sequence, and writing the outbox happen in one transaction. If it rolls back, both the sequence increment and outbox row roll back.
 
-Outbox Publisher cũng cần giữ thứ tự theo aggregate. Nếu nhiều worker lấy các bản ghi outbox song song, worker xử lý sequence 12 có thể gửi trước worker xử lý sequence 11. Có thể phân công theo aggregate key, chỉ lấy bản ghi kế tiếp của mỗi aggregate hoặc để consumer phát hiện và xử lý khoảng trống. Việc dùng outbox giải quyết ghi kép giữa database và Kafka; tự nó không bảo đảm mọi publisher song song đều phát đúng thứ tự.
+The Outbox Publisher must also preserve per-aggregate order. If multiple workers poll outbox rows in parallel, a worker handling sequence 12 could publish before another worker finishes sequence 11. Partition worker assignments by aggregate key, fetch only the next pending sequence per aggregate, or ensure consumers detect and buffer gaps. An outbox solves dual-writes between database and Kafka; by itself, it does not guarantee parallel publishers emit in order.
 
-## 3. Phân biệt thứ tự thực thể với thứ tự Kafka
+## 3. Distinguishing Entity Order from Kafka Order
 
-Kafka gán offset tăng dần trong từng partition. Với cùng một topic và partition, offset cho biết thứ tự bản ghi được ghi vào log. Kafka không cấp một offset toàn cục cho tất cả partition và offset không phải version của thực thể.
+Kafka assigns monotonically increasing offsets within each partition. For a given topic and partition, offsets indicate log append order. Kafka does not assign a global offset across partitions, nor are offsets entity versions.
 
-| Khái niệm | Phạm vi | Dùng để làm gì |
+| Concept | Scope | Used For |
 |---|---|---|
-| `eventId` | Một sự kiện | Nhận diện cùng một sự kiện khi giao lại hoặc retry. |
-| `eventSequence` | Một thực thể trong một event stream | Phát hiện sự kiện kế tiếp, trùng, cũ hoặc bị thiếu. |
-| `aggregateVersion` | Trạng thái aggregate | Xác định revision nghiệp vụ của aggregate. |
-| `schemaVersion` | Hợp đồng payload | Chọn cách giải mã và tương thích cấu trúc dữ liệu. |
-| Kafka `offset` | Một partition của một topic | Theo dõi vị trí đọc, commit và replay trong partition. |
-| `occurredAt` | Mốc thời gian | Truy vết thời gian; không đủ tin cậy để xác lập thứ tự tuyệt đối. |
+| `eventId` | Single event | Identifying the same event across redeliveries or retries. |
+| `eventSequence` | One entity in an event stream | Detecting the next event, duplicates, stale deliveries, or gaps. |
+| `aggregateVersion` | Aggregate state | Identifying the business revision of an aggregate. |
+| `schemaVersion` | Payload contract | Selecting deserialization and schema compatibility rules. |
+| Kafka `offset` | One partition of one topic | Tracking read position, commits, and replay in a partition. |
+| `occurredAt` | Timestamp | Time-based auditing; unreliable for establishing strict order. |
 
-Đặt `aggregateId` làm Kafka message key thường đưa các sự kiện cùng thực thể vào cùng partition. Consumer trong một group đọc partition theo thứ tự log, nhờ vậy có một lớp bảo vệ ordering hữu ích. Tuy nhiên, key không tự sửa được sự kiện đã bị producer gửi sai thứ tự. Nếu outbox publisher gửi sequence 12 trước 11, Kafka vẫn lưu đúng thứ tự nhận được: 12 rồi 11.
+Using `aggregateId` as the Kafka message key normally routes an entity's events to the same partition. Consumers in a group read each partition in log order, providing a helpful layer of ordering protection. However, keys cannot repair events a producer already emitted out of order. If an outbox publisher sends sequence 12 before 11, Kafka faithfully stores them as received: 12 then 11.
 
-Ordering cũng có thể bị ảnh hưởng khi:
+Ordering can also break when:
 
-- Nhiều producer hoặc nhiều outbox worker cùng phát sự kiện cho một aggregate.
-- Retry một lần gửi không xác định kết quả trong khi sự kiện sau đã được gửi.
-- Consumer chuyển xử lý sang thread pool và cập nhật database song song.
-- Tăng số partition khiến phép ánh xạ key sang partition thay đổi trong khi dữ liệu cũ vẫn đang được xử lý.
-- Một quy trình replay hoặc backfill phát dữ liệu theo thứ tự khác luồng trực tiếp.
+- Multiple producers or multiple outbox workers emit events concurrently for one aggregate.
+- Retrying an ambiguous send occurs after a newer event was already sent.
+- A consumer dispatches work to an async thread pool and updates the database concurrently.
+- Increasing partition counts changes key-to-partition mappings while older records are still in flight.
+- A replay or backfill emits records in an order different from the live stream.
 
-Producer idempotence và cấu hình retry phù hợp giúp giảm một số rủi ro ghi trùng hoặc đảo thứ tự từ cùng producer, nhưng không thay thế sequence do miền nghiệp vụ quản lý. Khi cần giữ thứ tự theo thực thể xuyên suốt nhiều producer, phải tuần tự hóa việc cấp sequence và phát sự kiện ở nguồn hoặc dùng một cơ chế phân phối có thứ tự.
+Producer idempotence and careful retry configuration curb duplicate writes or reordering from a single producer, but cannot replace domain-managed sequences. When per-entity ordering must hold across producers, serialize sequence allocation and emission at the source or use an ordered distribution pipeline.
 
-## 4. Thuật toán phát hiện sự kiện trùng, cũ và gap
+## 4. Algorithm for Detecting Duplicates, Stale Events, and Gaps
 
-Mỗi projection lưu `lastAppliedSequence` cho từng thực thể. Khi nhận sự kiện có sequence `incomingSequence`, so sánh nó với sequence kế tiếp mong đợi:
+Each projection stores `lastAppliedSequence` per entity. When an event arrives with `incomingSequence`, compare it with the expected next sequence:
 
-| Điều kiện | Diễn giải | Hành động thường dùng |
+| Condition | Interpretation | Typical Action |
 |---|---|---|
-| `incomingSequence <= lastAppliedSequence` | Sự kiện đã được áp dụng hoặc đã cũ so với cursor. | Bỏ qua an toàn sau khi kiểm tra tính nhất quán của event ID/sequence. |
-| `incomingSequence == lastAppliedSequence + 1` | Đúng sự kiện kế tiếp. | Áp dụng projection và tăng cursor. |
-| `incomingSequence > lastAppliedSequence + 1` | Có khoảng trống; một hoặc nhiều sequence trước chưa được áp dụng. | Giữ sự kiện chờ, retry hoặc phục hồi phần còn thiếu. |
+| `incomingSequence <= lastAppliedSequence` | Event was already applied or is older than cursor. | Safely ignore after checking `eventId`/sequence consistency. |
+| `incomingSequence == lastAppliedSequence + 1` | Exact next expected event. | Apply to projection and advance cursor. |
+| `incomingSequence > lastAppliedSequence + 1` | Sequence gap; one or more prior sequences are missing. | Buffer as pending, retry, or recover missing events. |
 
-Ví dụ cursor hiện tại của `order-8472` là 20:
+For example, if the current cursor for `order-8472` is 20:
 
-- Nhận 20: sự kiện cũ hoặc giao lại; không áp dụng lần nữa.
-- Nhận 21: sự kiện kế tiếp; áp dụng rồi chuyển cursor thành 21.
-- Nhận 24: thiếu 22 và 23; không được cập nhật read model như thể 24 đã liên tục.
+- Receive 20: duplicate or stale delivery; do not reapply.
+- Receive 21: exact next event; apply and advance cursor to 21.
+- Receive 24: 22 and 23 are missing; do not update the read model as though 24 were contiguous.
 
 ```mermaid
 flowchart TD
-    A[Nhận event] --> B{eventSequence so với lastApplied}
-    B -->|<= lastApplied| C[Duplicate hoặc stale: không áp dụng lại]
-    B -->|= lastApplied + 1| D[Áp dụng trong transaction]
-    D --> E[Tăng cursor]
-    E --> F[Thử xử lý event đang chờ kế tiếp]
-    B -->|> lastApplied + 1| G[Lưu pending hoặc yêu cầu retry]
-    G --> H[Phục hồi sequence còn thiếu]
+    A[Receive event] --> B{eventSequence vs lastApplied}
+    B -->|<= lastApplied| C[Duplicate or stale: do not reapply]
+    B -->|= lastApplied + 1| D[Apply in transaction]
+    D --> E[Advance cursor]
+    E --> F[Drain next waiting pending events]
+    B -->|> lastApplied + 1| G[Store pending or trigger retry]
+    G --> H[Recover missing sequences]
     H --> D
 ```
 
-Không dùng riêng timestamp để thay thế quy tắc này. Hai sự kiện có thể có cùng timestamp, đồng hồ của các máy có thể lệch nhau, và thời điểm publish có thể khác thời điểm nghiệp vụ xảy ra.
+Never replace these rules with timestamps alone. Two events can share identical timestamps, clocks drift across hosts, and publish time can differ from business occurrence time.
 
-## 5. Lưu cursor và chống xử lý trùng trong read model
+## 5. Persisting Cursors and Deduplicating in the Read Model
 
-Một projection có thể lưu sequence cuối đã áp dụng ngay trên bảng read model:
+A projection can store the last applied sequence directly on the read-model table:
 
 ```sql
 CREATE TABLE order_summary (
@@ -182,7 +182,7 @@ CREATE TABLE order_summary (
 );
 ```
 
-Để audit và chống giao lặp, có thể lưu inbox của các sự kiện đã áp dụng:
+For auditing and redelivery protection, maintain an inbox table of applied events:
 
 ```sql
 CREATE TABLE projection_inbox (
@@ -194,9 +194,9 @@ CREATE TABLE projection_inbox (
 );
 ```
 
-Ràng buộc `event_id` ngăn cùng một sự kiện được áp dụng hai lần. Ràng buộc `(aggregate_id, event_sequence)` giúp phát hiện hai event khác nhau cùng chiếm một vị trí sequence, thường là lỗi nghiêm trọng ở nguồn phát hoặc contract. Nếu hệ thống cho phép nhiều loại bản ghi dùng chung một sequence theo thiết kế, cần điều chỉnh khóa duy nhất theo đúng quy tắc stream đã chọn.
+The `event_id` primary key prevents applying the same event twice. The `(aggregate_id, event_sequence)` unique constraint detects two distinct events claiming the same sequence slot—typically a severe emitter or contract bug. If your stream intentionally permits multiple record types to share a sequence, adjust the uniqueness constraint to match that design.
 
-Khi cần lưu sự kiện vượt trước để chờ, dùng bảng pending riêng:
+To buffer ahead-of-sequence events, use a separate pending table:
 
 ```sql
 CREATE TABLE pending_projection_event (
@@ -210,17 +210,17 @@ CREATE TABLE pending_projection_event (
 );
 ```
 
-Pending phải lưu đủ envelope và payload để xử lý lại sau khi ứng dụng khởi động. Không đánh dấu một sự kiện là đã áp dụng trong inbox khi nó mới chỉ được đưa vào pending. Nếu dùng một bảng inbox chung, hãy phân biệt rõ trạng thái `PENDING` và `APPLIED`; trạng thái chỉ được chuyển sang `APPLIED` cùng transaction cập nhật read model.
+Pending storage must retain the full envelope and payload so processing can resume after restarts. Never mark an event as applied in the inbox while it is merely buffered in pending. If using a single combined inbox table, clearly separate `PENDING` and `APPLIED` states, transitioning to `APPLIED` only inside the transaction that updates the read model.
 
-Một transaction áp dụng sự kiện cần thực hiện các việc sau:
+A transaction applying an event should:
 
-1. Khóa hoặc cập nhật có điều kiện trạng thái projection của aggregate.
-2. Kiểm tra event ID và sequence đã tồn tại.
-3. Chỉ áp dụng sự kiện kế tiếp đúng sequence.
-4. Ghi inbox và cập nhật read model cùng transaction.
-5. Nếu có pending ở sequence kế tiếp, lấy ra và tiếp tục xử lý theo thứ tự.
+1. Lock or conditionally update the aggregate's projection state.
+2. Check whether `eventId` and sequence already exist.
+3. Apply only the exact next sequence.
+4. Write the inbox entry and update the read model in the same transaction.
+5. Check pending for contiguous next sequences and apply them in order.
 
-Với cập nhật SQL, có thể dùng compare-and-set để chỉ tiến cursor từ đúng phiên bản trước đó:
+In SQL, compare-and-set ensures the cursor advances strictly from the prior sequence:
 
 ```sql
 UPDATE order_summary
@@ -231,11 +231,11 @@ WHERE order_id = :orderId
   AND last_event_sequence = :incomingSequence - 1;
 ```
 
-Nếu số dòng được cập nhật là 0, không được mặc định đó là lỗi tạm thời. Hãy đọc cursor hiện tại để phân loại: sự kiện đã cũ, có gap, aggregate chưa được khởi tạo, hoặc một consumer khác vừa cập nhật. Với aggregate mới, cần tạo trạng thái ban đầu có cursor 0 một cách an toàn trước khi áp dụng sequence đầu tiên, hoặc nạp snapshot với cursor đã xác nhận.
+If 0 rows are updated, never assume it is a transient failure. Read the current cursor to classify why: stale event, gap, uninitialized aggregate, or a concurrent update by another consumer. For brand-new aggregates, safely initialize a state row with cursor 0 before applying sequence 1, or load a snapshot at a confirmed watermark sequence.
 
-## 6. Ví dụ xử lý bằng Java/Spring Kafka
+## 6. Processing Example in Java/Spring Kafka
 
-DTO có thể định nghĩa như sau:
+Example DTO definition:
 
 ```java
 public record OrderEvent(
@@ -248,7 +248,7 @@ public record OrderEvent(
 ) {}
 ```
 
-Phần dưới minh họa logic của projector. Các repository như `ProjectionStateRepository`, `PendingEventRepository` và `ProjectionInboxRepository` là abstraction của ứng dụng; thao tác khóa, lưu pending và ghi inbox phải được triển khai bằng câu lệnh database có ràng buộc phù hợp.
+The code below illustrates projector logic. `ProjectionStateRepository`, `PendingEventRepository`, and `ProjectionInboxRepository` are application abstractions whose locking, buffering, and inbox writes must use appropriate database statements and constraints.
 
 ```java
 public enum ApplyResult {
@@ -281,7 +281,7 @@ public class OrderProjectionService {
             return ApplyResult.DUPLICATE_OR_STALE;
         }
 
-        // lockOrCreate khóa trạng thái của aggregate trong transaction.
+        // lockOrCreate locks the aggregate state row inside the transaction.
         ProjectionState state = states.lockOrCreate(event.aggregateId());
         long last = state.lastEventSequence();
 
@@ -321,9 +321,9 @@ public class OrderProjectionService {
 }
 ```
 
-Ví dụ này giả định `lockOrCreate` khóa được một dòng trạng thái cho mỗi aggregate, kể cả trường hợp aggregate chưa có dòng; có thể cần insert-if-absent rồi `SELECT ... FOR UPDATE` hoặc cơ chế khóa tương đương. `applyNext` phải ghi read model, inbox, cursor và xóa pending trong cùng transaction. Nếu một bước lỗi, toàn bộ transaction rollback để không tạo trạng thái nửa chừng.
+This example assumes `lockOrCreate` locks a state row per aggregate even if none exists yet—which may require insert-if-absent followed by `SELECT ... FOR UPDATE` or equivalent locking. `applyNext` must update the read model, inbox, cursor, and remove the pending entry in one transaction. Any failure rolls back the entire transaction so no half-applied state persists.
 
-Listener có thể chuyển sự kiện cho service:
+The listener delegates to the service:
 
 ```java
 @Component
@@ -340,130 +340,130 @@ public class OrderEventListener {
     )
     public void onMessage(OrderEvent event) {
         ApplyResult result = projection.accept(event);
-        // GAP_BUFFERED chỉ được xác nhận sau khi pending đã commit bền vững.
-        // Nếu không thể lưu pending, hãy để exception truyền ra để retry.
+        // GAP_BUFFERED is acknowledged only after pending commits durably.
+        // If persisting pending fails, let the exception propagate for retry.
     }
 }
 ```
 
-Nếu service commit database thành công nhưng consumer dừng trước khi Kafka commit offset, Kafka có thể giao lại bản ghi. Inbox và cursor giúp lần giao lại không áp dụng thay đổi lần hai. Nếu gap được lưu vào pending và transaction commit thành công, listener có thể xác nhận bản ghi Kafka vì ứng dụng đã lưu bền vững công việc còn chờ. Một tiến trình hoặc lần xử lý sau sẽ tiếp tục drain pending khi sequence thiếu xuất hiện.
+If the service commits to the database and the consumer crashes before committing the Kafka offset, Kafka redelivers the record. The inbox and cursor ensure redelivery does not apply changes twice. When a gap is buffered in pending and the transaction commits, the listener can acknowledge the Kafka record because pending work is durably stored; subsequent events or recovery will drain it once the missing sequence arrives.
 
-`@Transactional` trong ví dụ quản lý transaction database. Nó không tự tạo transaction nguyên tử giữa database và Kafka. Khi cập nhật read model ở database bên ngoài Kafka, hãy dựa vào inbox, sequence và thao tác idempotent để xử lý tình huống giao lại.
+`@Transactional` here manages the database transaction, not a distributed transaction across DB and Kafka. When updating external databases, rely on inbox, sequence checks, and idempotent operations to handle redeliveries safely.
 
-## 7. Chọn chiến lược xử lý gap
+## 7. Choosing a Gap Handling Strategy
 
-Không có một chiến lược duy nhất phù hợp cho mọi hệ thống. Quyết định phụ thuộc vào yêu cầu ordering, khả năng replay, độ trễ chấp nhận được và tác động khi một aggregate bị kẹt.
+No single gap strategy fits every system. Choose based on ordering requirements, replay capabilities, acceptable latency, and blast radius when an aggregate stalls.
 
-### Retry tại partition
+### Partition-Level Retry
 
-Consumer không xác nhận offset của bản ghi có gap và thử lại sau một khoảng backoff. Cách này giữ bản ghi sau không vượt qua bản ghi đang lỗi trong cùng partition nếu consumer xử lý tuần tự. Đổi lại, một aggregate bị thiếu sự kiện có thể chặn các aggregate khác nằm trong cùng partition (*head-of-line blocking*). Cần giới hạn retry, pause/resume partition đúng cách và cảnh báo khi thời gian chờ vượt ngưỡng.
+The consumer withholds offset acknowledgement on a gap record and retries after a backoff. This prevents later records in the same partition from bypassing a failing record when processing sequentially. However, one entity missing an event stalls all other entities sharing that partition (*head-of-line blocking*). Bound retries, pause/resume partitions properly, and alert when wait durations exceed thresholds.
 
-### Lưu pending theo aggregate
+### Per-Entity Pending Buffer
 
-Consumer lưu sự kiện vượt trước vào database với trạng thái chờ, rồi xác nhận offset Kafka sau khi transaction lưu pending commit. Khi sự kiện còn thiếu đến, projector áp dụng nó và lần lượt drain các sequence đã chờ. Cách này giúp các aggregate khác trong partition tiếp tục tiến triển, nhưng cần giới hạn kích thước pending, quản lý thời gian chờ, xử lý xung đột cùng sequence và có tiến trình phục hồi.
+The consumer persists ahead-of-sequence events in a database pending table and commits the Kafka offset once saved. When missing events arrive, the projector applies them and drains contiguous buffered events. Other entities in the partition continue progressing, though pending buffer size, wait timeouts, sequence collisions, and recovery sweeps must be managed.
 
-### Replay sự kiện còn thiếu
+### Replaying Missing Events
 
-Nếu có event store hoặc nguồn lưu lịch sử đầy đủ, hệ thống có thể yêu cầu phát lại các sequence còn thiếu của aggregate. Cần biết nguồn replay có thể truy vấn theo `aggregateId` và sequence hay không. Kafka offset chỉ định vị trí trong partition, không trực tiếp trả lời “sequence 22 của order-8472 nằm ở đâu” nếu ứng dụng không duy trì ánh xạ hoặc chỉ mục phù hợp.
+When an event store or full history log exists, the system can request replay of missing sequences for that aggregate. Verify whether the replay source can query by `aggregateId` and sequence. A Kafka offset identifies log position in a partition; it does not directly answer "where is sequence 22 of order-8472?" unless the application maintains an index or mapping.
 
-### Nạp snapshot rồi tiếp tục
+### Loading a Snapshot and Continuing
 
-Nếu lịch sử quá dài hoặc không còn trong retention, có thể lấy snapshot đáng tin cậy của aggregate/read model tại sequence N, cập nhật cursor thành N, rồi chỉ áp dụng sự kiện N+1 trở đi. Snapshot phải bao gồm đầy đủ trạng thái mà projection cần và watermark sequence phải được chụp nhất quán với dữ liệu. Nếu cập nhật snapshot và cursor tách rời, consumer có thể bỏ sót hoặc áp dụng lặp sự kiện ở ranh giới.
+If history is too long or expired from retention, fetch a trusted snapshot of the aggregate or read model at sequence `N`, set the cursor to `N`, and process events from `N+1` onward. The snapshot must include every field the projection needs, and its watermark sequence must be captured consistently with the data. Updating snapshot data and cursor separately risks skipping or duplicating boundary events.
 
-### Đưa vào quy trình sửa lỗi
+### Escalating to Error Remediation
 
-Nếu sequence bị thiếu do producer không phát sự kiện, dữ liệu sai contract hoặc retention đã xóa nguồn cần thiết, retry vô hạn không thể tự giải quyết. Cần cảnh báo, lưu bằng chứng, xác định nguồn dữ liệu chuẩn và thực hiện repair có kiểm soát. Dead-letter topic có thể lưu bản ghi không thể xử lý, nhưng không nên xem việc chuyển một sự kiện gap sang DLT rồi tiếp tục như thể sequence đã liền mạch là khôi phục thành công.
+If a sequence is missing because the producer never emitted it, data violated the contract, or retention expired the source record, infinite retries will never self-heal. Emit alerts, preserve evidence, identify the authoritative source, and perform controlled repair. A dead-letter topic can hold unprocessable records, yet moving a gap event to a DLT and continuing as though sequences were intact does not constitute recovery.
 
-## 8. Ví dụ phục hồi một khoảng trống
+## 8. Example of Recovering from a Gap
 
-Giả sử projection của `order-8472` đang ở sequence 40. Consumer nhận sequence 43 trước:
+Suppose `order-8472`'s projection is at sequence 40, and the consumer receives sequence 43 first:
 
-1. So sánh 43 với 41 là sequence kế tiếp mong đợi; phát hiện thiếu 41 và 42.
-2. Lưu toàn bộ event 43 vào `pending_projection_event` với khóa duy nhất `(aggregate_id, event_sequence)`.
-3. Commit transaction pending rồi xác nhận offset Kafka của event 43.
-4. Khi event 41 đến, projector áp dụng 41 và tăng cursor lên 41.
-5. Projector kiểm tra pending, thấy 42, áp dụng 42 rồi tăng cursor lên 42.
-6. Projector tiếp tục thấy pending 43, áp dụng 43 rồi tăng cursor lên 43.
-7. Xóa các pending đã áp dụng và ghi inbox tương ứng trong cùng transaction với mỗi lần cập nhật.
+1. Compare 43 against expected next sequence 41; detect 41 and 42 are missing.
+2. Save the full event 43 into `pending_projection_event` under unique key `(aggregate_id, event_sequence)`.
+3. Commit the pending transaction and acknowledge event 43's Kafka offset.
+4. When event 41 arrives, the projector applies 41 and advances the cursor to 41.
+5. The projector checks pending, finds 42 (once 42 arrives, or when draining after 42), applies 42, and advances cursor to 42.
+6. The projector next finds pending 43, applies 43, and advances cursor to 43.
+7. Delete applied pending rows and insert matching inbox records inside each update's transaction.
 
-Nếu event 41 không đến trong thời gian quy định, hệ thống ghi nhận gap đang mở, số sequence thiếu, thời điểm phát hiện và vị trí Kafka liên quan. Bộ phục hồi có thể truy vấn nguồn sự kiện để lấy 41 và 42. Nếu nguồn xác nhận 41 hoặc 42 chưa từng được phát, nhóm vận hành cần quyết định sửa từ nguồn chuẩn hoặc nạp snapshot; không tự ý tăng cursor để bỏ qua.
+If event 41 does not arrive within the allowed SLA window, record the open gap, missing sequence numbers, detection time, and related Kafka coordinates. A recovery job can query the event source for 41 and 42. If the source confirms 41 or 42 was never emitted, operators must repair from the authoritative source or load a snapshot—never bump the cursor manually to skip over unknown gaps.
 
-## 9. Đồng bộ xử lý khi có nhiều consumer hoặc nhiều thread
+## 9. Synchronizing Multiple Consumers or Threads
 
-Kafka consumer group thường chia partition cho các consumer, nhưng điều đó không đủ để bảo vệ database nếu ứng dụng tự chạy song song nhiều tác vụ cho cùng aggregate. Hai handler có thể cùng đọc cursor 40; một handler xử lý 41 và handler còn lại xử lý 42 trước khi 41 commit.
+Kafka consumer groups assign partitions exclusively per member, yet that alone does not protect the database if an application fans out tasks concurrently for the same aggregate. Two handlers could both read cursor 40, with one applying 41 while the other applies 42 before 41 commits.
 
-Có thể bảo vệ bằng một trong các cơ chế:
+Protect against races with one of these mechanisms:
 
-- Xử lý tuần tự trong partition và không chuyển các bản ghi cùng partition sang worker chạy song song không có kiểm soát.
-- Khóa dòng projection theo `aggregateId` bằng `SELECT ... FOR UPDATE` trong transaction.
-- Dùng optimistic locking hoặc câu lệnh compare-and-set với điều kiện cursor hiện tại bằng sequence trước đó.
-- Đặt unique constraint trên `(aggregate_id, event_sequence)` để hai sự kiện không thể cùng chiếm một vị trí.
+- Process records sequentially within each partition and avoid dispatching records from the same partition to uncontrolled parallel workers.
+- Lock the aggregate's projection row via `SELECT ... FOR UPDATE` inside the transaction.
+- Use optimistic locking or compare-and-set requiring the current cursor to equal `incomingSequence - 1`.
+- Enforce a unique constraint on `(aggregate_id, event_sequence)` so two events cannot occupy one sequence slot.
 
-Khi consumer rebalance, partition có thể được chuyển sang consumer khác trong lúc request cũ vẫn đang hoàn tất. Database constraint và transaction vẫn cần bảo vệ dữ liệu vì không nên phụ thuộc hoàn toàn vào vòng đời consumer để đảm bảo tính đúng đắn.
+During consumer rebalances, a partition may move to another consumer while an earlier request is still finishing. Database constraints and transactions must still enforce correctness without relying solely on consumer lifecycle exclusivity.
 
-Không giữ transaction database mở trong thời gian chờ một sự kiện còn thiếu đến Kafka. Hãy commit trạng thái pending, giải phóng tài nguyên rồi tiếp tục khi có dữ liệu hoặc tiến trình phục hồi. Transaction dài làm giữ lock, connection và gây ảnh hưởng đến các aggregate khác.
+Never hold a database transaction open while waiting for a missing event to arrive on Kafka. Commit the pending state, release connections, and resume when data or recovery runs. Long transactions hold locks and exhaust connection pools across unrelated aggregates.
 
-## 10. Rebuild, snapshot và thay đổi contract
+## 10. Rebuilds, Snapshots, and Contract Changes
 
-Khi tạo projection mới hoặc thay đổi logic, cần xác định cursor bắt đầu của nó. Nếu replay từ đầu, cursor khởi tạo theo sequence đầu tiên của stream. Nếu nạp snapshot, snapshot phải công bố sequence watermark. Consumer chỉ áp dụng sự kiện sau watermark và phải xử lý đúng sự kiện tại ranh giới.
+When launching a new projection or updating projection logic, establish its initial cursor. Replaying from the start initializes the cursor at the stream's first sequence. Loading a snapshot requires publishing its sequence watermark so the consumer applies only subsequent events and handles boundary events cleanly.
 
-Schema version không làm thay đổi ý nghĩa của event sequence. Một payload phiên bản schema 3 vẫn có thể là sequence 18 của aggregate. Khi thay đổi schema, cần giữ khả năng giải mã các sự kiện còn trong retention hoặc chuyển đổi chúng trong quá trình replay. Không tăng `eventSequence` chỉ vì thay đổi schema; cũng không tái sử dụng sequence cũ cho một sự kiện mới.
+`schemaVersion` does not alter `eventSequence` semantics. A payload at schema version 3 can still be aggregate sequence 18. When evolving schemas, keep the ability to deserialize events still in retention or upcast them during replay. Never bump `eventSequence` simply because a schema changed, and never reuse an old sequence for a new event.
 
-Nếu projection chỉ tiêu thụ một tập con của event stream, hãy quyết định rõ cách giữ cursor:
+If a projection consumes only a subset of an event stream, decide clearly how the cursor advances:
 
-- Tiêu thụ mọi loại sự kiện và cập nhật cursor cả với loại không tác động read model.
-- Dùng một sequence riêng cho tập sự kiện projection nhận.
-- Dùng snapshot hoặc checkpoint được tạo từ một tiến trình đã quan sát đầy đủ stream.
+- Consume all event types and advance the cursor even on events that do not modify the read model.
+- Maintain a dedicated sequence specific to the subset of events that projection receives.
+- Seed checkpoints or snapshots from a process that observes the complete stream.
 
-Không đặt cursor theo offset cuối topic một cách máy móc nếu còn sự kiện chưa được áp dụng hoặc pending chưa được xử lý. Offset Kafka và sequence thực thể là hai tọa độ khác nhau; checkpoint của projection cần lưu đủ thông tin để liên hệ chúng khi vận hành replay.
+Never advance a cursor mechanically to the end of a topic if unapplied events or pending gaps remain. Kafka offsets and entity sequences are separate coordinate systems; projection checkpoints should preserve enough context to correlate them during replays.
 
-## 11. Theo dõi sequence gap trong vận hành
+## 11. Monitoring Sequence Gaps in Production
 
-Consumer lag đo khoảng cách giữa offset của consumer và log end offset trong partition. Lag thấp không có nghĩa mọi aggregate đã liên tục: consumer có thể đã xác nhận offset của một sự kiện được lưu pending trong khi pending chờ nhiều giờ.
+Consumer lag measures distance between the consumer offset and a partition's log end offset. Low lag does not prove every entity is contiguous: a consumer may have committed the offset of a gap event into `pending` while that pending entry sits stalled for hours.
 
-Nên theo dõi các chỉ số sau:
+Track these metrics:
 
-- Tổng số gap đang mở và số aggregate có gap.
-- Tuổi của gap lâu nhất và thời gian từ lúc phát hiện đến lúc phục hồi.
-- Số sự kiện pending, tốc độ thêm/xóa pending và kích thước lưu trữ.
-- Số sự kiện duplicate, stale, xung đột cùng sequence và lỗi schema.
-- Sequence cuối đã áp dụng của các projection quan trọng và độ trễ cập nhật.
-- Consumer lag, throughput, thời gian xử lý, retry, rebalance và DLT.
+- Total open gaps and number of entities with open gaps.
+- Age of the oldest open gap and time from detection to resolution.
+- Pending event count, pending insertion/drain rates, and storage size.
+- Duplicate, stale, sequence-collision, and schema-error event counts.
+- Latest applied sequence and update latency for critical projections.
+- Consumer lag, throughput, processing duration, retries, rebalances, and DLT rates.
 
-Log có cấu trúc nên chứa `aggregateId`, `eventId`, `eventSequence`, `lastAppliedSequence`, topic, partition, offset và kết quả xử lý. Tránh dùng `aggregateId` làm nhãn metric có cardinality cao; dùng log, trace hoặc truy vấn điều tra cho từng thực thể.
+Structured logs should capture `aggregateId`, `eventId`, `eventSequence`, `lastAppliedSequence`, topic, partition, offset, and processing outcome. Avoid putting `aggregateId` into high-cardinality metric labels; use logs, traces, or diagnostic queries per entity.
 
-Một cảnh báo hữu ích nên phân biệt gap mới xuất hiện, gap tồn tại quá lâu, pending tăng liên tục và xung đột sequence. Gap thoáng qua có thể do publisher hoặc retry; gap kéo dài có thể chỉ ra mất sự kiện, sai filter hoặc lỗi dữ liệu nguồn.
+Effective alerting distinguishes transient gaps, long-lived gaps, growing pending backlogs, and sequence collisions. Brief gaps often stem from publisher ordering or retries; prolonged gaps point to lost events, misconfigured filters, or source bugs.
 
-## 12. Các tình huống cần kiểm thử
+## 12. Scenarios to Test
 
-Trước khi triển khai, hãy kiểm tra tối thiểu các trường hợp:
+Before deployment, verify at least these cases:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Result |
 |---|---|
-| Nhận sequence liên tiếp 1, 2, 3 | Áp dụng đủ và cursor bằng 3. |
-| Nhận lại cùng `eventId` | Không áp dụng thay đổi lần hai. |
-| Nhận sequence nhỏ hơn cursor | Không làm read model lùi trạng thái. |
-| Nhận sequence 5 khi cursor là 2 | Phát hiện thiếu 3, 4; lưu pending hoặc retry theo chính sách. |
-| Nhận 3, sau đó 4 khi 5 đang pending | Áp dụng 3, 4 rồi drain 5 đúng thứ tự. |
-| Hai event khác ID cùng sequence | Phát hiện xung đột, không âm thầm chọn một event. |
-| Hai thread cùng cập nhật một aggregate | Chỉ một cập nhật kế tiếp được commit; thread còn lại phân loại lại. |
-| Database commit nhưng Kafka offset chưa commit | Event giao lại không gây cập nhật trùng. |
-| Consumer dừng sau khi lưu pending | Pending còn tồn tại và được xử lý sau khi khởi động lại. |
-| Projection lọc một event type | Không tạo gap giả; cursor vẫn theo đúng phạm vi sequence. |
-| Nạp snapshot tại sequence N | Chỉ áp dụng N+1 trở đi, không bỏ sót ranh giới. |
-| Tăng partition hoặc replay song song | Sequence vẫn phát hiện và ngăn cập nhật sai thứ tự. |
+| Receive contiguous sequences 1, 2, 3 | All applied cleanly; cursor equals 3. |
+| Receive duplicate `eventId` | No second state mutation occurs. |
+| Receive sequence lower than cursor | Read model does not regress to stale state. |
+| Receive sequence 5 while cursor is 2 | Detect missing 3, 4; buffer pending or retry per policy. |
+| Receive 3, then 4 while 5 is pending | Apply 3, 4, then drain 5 in strict order. |
+| Two events with different IDs sharing one sequence | Detect collision rather than silently picking one. |
+| Two threads updating the same aggregate concurrently | Only one valid next update commits; the other re-evaluates. |
+| Database commits while Kafka offset fails to commit | Redelivered event produces no duplicate update. |
+| Consumer crashes after persisting pending | Pending survives restart and drains later. |
+| Projection filters out an event type | No false gap raised; cursor follows sequence contract. |
+| Load snapshot at sequence N | Apply N+1 onward without missing boundary events. |
+| Partition increase or parallel replay | Sequences still detect and block out-of-order updates. |
 
-## 13. Quy tắc thiết kế cần thống nhất
+## 13. Design Rules to Agree Upon
 
-Trước khi triển khai version theo thực thể, nhóm phát triển cần trả lời:
+Before implementing per-entity versioning, align on:
 
-1. Đơn vị thứ tự là aggregate, entity hay một luồng con? Khóa định danh có ổn định suốt vòng đời không?
-2. `eventSequence` tăng cho mọi sự kiện được công bố hay chỉ một loại sự kiện? Consumer có nhận đủ tập sự kiện đó không?
-3. Sequence được cấp nguyên tử cùng transaction nghiệp vụ và outbox như thế nào?
-4. Nguồn phát và publisher có thể gửi sai thứ tự trong trường hợp retry hoặc chạy song song không?
-5. Khi gặp gap, consumer block partition, lưu pending, replay hay nạp snapshot? Ai chịu trách nhiệm xử lý gap quá hạn?
-6. Cursor, inbox, pending và read model được commit nhất quán ra sao?
-7. Có thể truy vấn nguồn lịch sử theo aggregate và sequence không? Retention có đủ dài để phục hồi không?
-8. Những metric và cảnh báo nào chứng minh projection đã bắt kịp và không còn gap?
+1. Is the ordering unit an aggregate, an entity, or a substream? Is the identifier stable across its full lifecycle?
+2. Does `eventSequence` increment for every published event or only one event type? Does the consumer receive that entire set?
+3. How is the sequence allocated atomically with the business transaction and outbox?
+4. Can emitters or publishers reorder events during retries or parallel execution?
+5. On a gap, does the consumer stall the partition, buffer pending, replay, or load a snapshot? Who owns stale gaps?
+6. How are cursor, inbox, pending state, and read model committed atomically?
+7. Can historical sources be queried by aggregate and sequence? Is retention long enough for recovery?
+8. Which metrics and alerts verify projections are caught up and gap-free?
 
-Version theo thực thể tạo ra một hợp đồng thứ tự rõ ràng cho ứng dụng Kafka. Khi sequence được cấp đúng ở nguồn, consumer so sánh với cursor đã áp dụng và có quy trình phục hồi gap, hệ thống có thể nhận biết sự kiện trùng, sự kiện cũ và thay đổi bị thiếu thay vì âm thầm tạo ra read model sai.
+Per-entity versioning establishes an explicit ordering contract for Kafka applications. When sequences are allocated reliably at the source, compared against persisted cursors by consumers, and backed by gap recovery, systems catch duplicates, stale events, and missing updates instead of silently corrupting read models.

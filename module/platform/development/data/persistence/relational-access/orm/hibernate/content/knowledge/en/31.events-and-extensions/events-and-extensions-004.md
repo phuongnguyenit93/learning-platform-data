@@ -1,10 +1,10 @@
-# StatementInspector để quan sát hoặc xử lý SQL có chủ đích trong Hibernate ORM
+# StatementInspector for Observing or Purposefully Handling SQL in Hibernate ORM
 
-Trong Hibernate ORM, ứng dụng thường viết JPQL/HQL, Criteria API hoặc thao tác trên entity; Hibernate sinh SQL tương ứng rồi chuyển đến JDBC. Khi cần quan sát SQL thực sự được chuẩn bị để gửi cho database, hoặc áp một thay đổi SQL rất cụ thể, Hibernate cung cấp extension point **`StatementInspector`**.
+In Hibernate ORM, applications typically write JPQL/HQL, use the Criteria API, or operate on entities; Hibernate generates the corresponding SQL and passes it to JDBC. When you need to observe the actual SQL prepared for the database, or apply a very specific SQL modification, Hibernate provides the **`StatementInspector`** extension point.
 
-Ví dụ, một nhóm phát triển muốn biết truy vấn nào do Hibernate chuẩn bị khi màn hình chi tiết đơn hàng chạy, muốn đánh dấu một số SQL bằng comment cố định để tra cứu trong database logs, hoặc cần áp một optimizer hint cho một truy vấn có dạng đã được kiểm thử trên một dialect cụ thể. Những yêu cầu ấy liên quan **câu SQL đã được Hibernate dựng**, không đơn thuần là nội dung JPQL ban đầu.
+For example, a development team wants to see which queries Hibernate prepares when an order detail screen runs, wants to tag certain SQL statements with a fixed comment for searching in database logs, or needs to apply an optimizer hint for a query whose shape has already been tested on a specific dialect. Those requirements involve **the SQL string built by Hibernate**, not merely the original JPQL text.
 
-`StatementInspector` cho phép nhận chuỗi SQL ngay trước khi Hibernate chuẩn bị JDBC statement:
+`StatementInspector` lets you receive the SQL string right before Hibernate prepares a JDBC statement:
 
 ```java
 package org.hibernate.resource.jdbc.spi;
@@ -15,22 +15,22 @@ public interface StatementInspector extends java.io.Serializable {
 }
 ```
 
-Đây là chữ ký giản lược thể hiện hợp đồng cốt lõi của API trong Hibernate ORM; cách khai báo chi tiết có thể khác nhẹ theo phiên bản.
+This is a simplified signature showing the core API contract in Hibernate ORM; exact declarations may vary slightly by version.
 
-- Hibernate đưa vào `inspect(String sql)` chuỗi SQL chuẩn bị gửi đến JDBC.
-- **Trả `null`** để Hibernate sử dụng SQL gốc, không thay đổi.
-- **Trả một `String`** để Hibernate sử dụng chuỗi được trả về làm SQL thay thế.
-- Inspector có thể dùng để **quan sát** hoặc **chỉnh sửa SQL có chủ đích**, nhưng không phải nơi phù hợp để viết lại toàn bộ logic truy vấn, xây cơ chế bảo mật từ thao tác chuỗi hoặc thực hiện nghiệp vụ.
+- Hibernate passes into `inspect(String sql)` the SQL string about to be sent to JDBC.
+- **Return `null`** so Hibernate uses the original SQL unchanged.
+- **Return a `String`** so Hibernate uses the returned string as the replacement SQL.
+- An inspector can be used to **observe** or **purposefully modify SQL**, but it is not the right place to rewrite full query logic, build security mechanisms via string manipulation, or execute business logic.
 
-Điểm đặc biệt là cùng một extension point rất dễ tạo ra hai kết quả trái ngược: nếu chỉ quan sát cẩn thận, nó giúp chẩn đoán Hibernate; nếu sửa SQL bằng quy tắc mơ hồ, nó có thể làm thay đổi semantics, phá parameter binding hoặc làm ứng dụng lỗi trên dialect khác.
+What makes it distinctive is how easily the same extension point produces two opposite outcomes: when observing carefully, it helps diagnose Hibernate; when modifying SQL with vague rules, it can alter semantics, break parameter binding, or fail on another dialect.
 
-Bài học giải thích vị trí của StatementInspector trong pipeline, cách đăng ký trong Hibernate và Spring, thread-safety, quan sát SQL, tagging, optimizer hints có kiểm soát, ranh giới với logging/interceptor/events, transaction, SQL cache, tenant security, các kỹ thuật kiểm thử và những sai lầm thường gặp.
+This lesson explains where `StatementInspector` sits in the pipeline, how to register it in Hibernate and Spring, thread safety, SQL observation, tagging, controlled optimizer hints, boundaries with logging/interceptors/events, transactions, SQL caching, tenant security, testing techniques, and common pitfalls.
 
 ---
 
-## 1. StatementInspector nằm ở đâu trong đường đi của một truy vấn?
+## 1. Where Does `StatementInspector` Sit in a Query's Path?
 
-Xét service:
+Consider a service:
 
 ```java
 @Transactional(readOnly = true)
@@ -44,7 +44,7 @@ public OrderDetail getOrder(Long orderId) {
 }
 ```
 
-Hibernate có thể cần chuẩn bị SQL:
+Hibernate may need to prepare SQL:
 
 ```sql
 select o.id, o.status, o.created_at
@@ -52,7 +52,7 @@ from purchase_orders o
 where o.id = ?
 ```
 
-Trước khi tạo `PreparedStatement` phù hợp, Hibernate chuyển chuỗi SQL qua `StatementInspector` nếu được cấu hình.
+Before creating the corresponding `PreparedStatement`, Hibernate passes the SQL string through `StatementInspector` if configured.
 
 ```text
 Application service
@@ -66,14 +66,14 @@ EntityManager / Hibernate Session
 Mapping + query translation / SQL generation
         |
         v
-SQL string sau khi Hibernate sinh
+SQL string generated by Hibernate
         |
         v
 StatementInspector.inspect(sql)
         |
-        +-- return null    -> giữ SQL gốc
+        +-- return null    -> keep original SQL
         |
-        +-- return String  -> dùng SQL thay thế
+        +-- return String  -> use replacement SQL
         |
         v
 JDBC statement preparation
@@ -85,19 +85,19 @@ Bind parameters / execute
 Database
 ```
 
-### 1.1. Điều StatementInspector nhận được
+### 1.1. What `StatementInspector` Receives
 
-Đầu vào là **chuỗi SQL**, không phải:
+The input is **the SQL string**, not:
 
-- Entity Java đang managed.
-- HQL/JPQL AST gốc.
-- `CriteriaQuery`/`CriteriaUpdate` object.
-- Danh sách Java parameter values đã được bind.
-- Kết quả JDBC `ResultSet`.
-- Thông tin statement đã thực thi thành công hay thất bại.
-- Execution plan thực tế của database.
+- Managed Java entities.
+- Original HQL/JPQL AST.
+- `CriteriaQuery`/`CriteriaUpdate` objects.
+- Lists of bound Java parameter values.
+- JDBC `ResultSet` results.
+- Whether the statement executed successfully or failed.
+- The database's actual execution plan.
 
-Ví dụ SQL có placeholder:
+Example SQL with placeholders:
 
 ```sql
 select c.id, c.email
@@ -106,23 +106,23 @@ where c.organization_id = ?
   and c.active = ?
 ```
 
-Inspector thấy chuỗi trên, nhưng **không tự nhận giá trị** của `organization_id` và `active` tương ứng với các dấu `?`. Giá trị bind diễn ra qua cơ chế JDBC riêng.
+The inspector sees the string above, but **does not automatically receive the values** of `organization_id` and `active` matching the `?` placeholders. Value binding occurs through a separate JDBC mechanism.
 
-### 1.2. Vì sao thời điểm trước khi prepare quan trọng?
+### 1.2. Why Does Timing Before Preparation Matter?
 
-Một câu SQL chỉ có thể thực thi sau khi driver/database nhận đúng cú pháp với các placeholders. Nếu inspector thay đổi chuỗi:
+A SQL statement can only execute after the driver/database receives valid syntax with placeholders. If the inspector changes the string:
 
 ```java
 return "select * from ...";
 ```
 
-thì Hibernate vẫn cố bind parameters dựa trên metadata trước đó. Nếu câu mới có số lượng/thứ tự tham số khác, hệ thống có thể gặp lỗi binding hoặc tệ hơn là sai semantics.
+Hibernate will still attempt to bind parameters based on prior metadata. If the new statement has a different parameter count or order, the system can hit binding errors or, worse, wrong semantics.
 
-Vì vậy, **không viết lại số lượng, thứ tự hoặc ý nghĩa placeholders** bằng StatementInspector trừ khi bạn kiểm soát toàn bộ đường sinh SQL/metadata và có cơ chế chuyên dụng. Trong phần lớn ứng dụng, chỉ nên quan sát hoặc thêm comment/hint an toàn đã kiểm thử.
+Therefore, **do not rewrite the count, order, or meaning of placeholders** via `StatementInspector` unless you control the entire SQL/metadata generation path and have a dedicated mechanism. In most applications, only observe or add tested, safe comments/hints.
 
-## 2. Hợp đồng inspect(String sql)
+## 2. The `inspect(String sql)` Contract
 
-Một implementation tối giản:
+A minimal implementation:
 
 ```java
 import org.hibernate.resource.jdbc.spi.StatementInspector;
@@ -137,9 +137,9 @@ public final class NoOpStatementInspector
 }
 ```
 
-Trả `null` nghĩa là “không thay đổi câu SQL”.
+Returning `null` means "do not change the SQL statement."
 
-Một implementation trả lại đúng chuỗi đã nhận:
+An implementation returning the exact string received:
 
 ```java
 @Override
@@ -148,9 +148,9 @@ public String inspect(String sql) {
 }
 ```
 
-cũng giữ nguyên nội dung SQL, nhưng thường dùng `null` để biểu đạt rõ “không chỉnh sửa”.
+also leaves the SQL content unchanged, though `null` is normally used to clearly express "no modification."
 
-### 2.1. Trả SQL thay thế
+### 2.1. Returning Replacement SQL
 
 ```java
 @Override
@@ -159,36 +159,36 @@ public String inspect(String sql) {
 }
 ```
 
-Đoạn trên thêm một SQL comment cố định cho **mọi** statement đi qua inspector. Đây chỉ là minh họa cách thay đổi chuỗi, chưa phải thiết kế production: mọi INSERT/UPDATE/DELETE/SELECT đều có comment, có thể tăng noise trong logs hoặc tương tác với SQL/dialect đặc biệt.
+The snippet above prepends a fixed SQL comment to **every** statement passing through the inspector. This only illustrates how to modify the string, not a production design: every INSERT/UPDATE/DELETE/SELECT gets the comment, which can add log noise or interact with special SQL/dialect constructs.
 
-### 2.2. Không có hợp đồng sửa SQL sau execute
+### 2.2. No Contract for Post-Execute SQL Hooks
 
-`StatementInspector` không có callback kiểu:
+`StatementInspector` does not have a callback like:
 
 ```java
 afterExecute(sql, rows, elapsedTime, exception)
 ```
 
-Do đó không thể chỉ dựa vào inspector để thu thập chính xác:
+Thus you cannot rely solely on the inspector to accurately collect:
 
-- Số row thực sự trả về.
-- Thời gian JDBC execute.
-- Thời gian chờ network/locks.
-- Thông báo SQLSTATE khi thất bại.
-- Số batch executions thực tế.
-- Rows affected sau execute.
+- Actual number of rows returned.
+- JDBC execution time.
+- Network/lock wait time.
+- SQLSTATE message on failure.
+- Actual batch execution count.
+- Rows affected after execution.
 
-Muốn những thông tin này, hãy dùng JDBC instrumentation, database monitoring, Micrometer/tracing, Hibernate statistics hoặc các công cụ thích hợp ở tầng khác.
+To get this information, use JDBC instrumentation, database monitoring, Micrometer/tracing, Hibernate statistics, or appropriate tools at other layers.
 
-### 2.3. Inspector không phải event listener của entity
+### 2.3. Inspector Is Not an Entity Event Listener
 
-`@PrePersist`, `@PreUpdate`, `@PostLoad`, Hibernate event listeners hay interceptor có thông tin entity/lifecycle. `StatementInspector` chỉ thấy chuỗi SQL đã sinh.
+`@PrePersist`, `@PreUpdate`, `@PostLoad`, Hibernate event listeners, or interceptors have entity/lifecycle information. `StatementInspector` sees only the generated SQL string.
 
-Nếu yêu cầu là “khi Customer đổi trạng thái thì tạo domain event”, StatementInspector không phải hook đúng; nên xử lý ở domain/application service, outbox hoặc event integration thích hợp.
+If the requirement is "when `Customer` changes status, emit a domain event," `StatementInspector` is not the right hook; handle it in the domain/application service, outbox, or appropriate event integration.
 
-## 3. Ví dụ chỉ quan sát SQL
+## 3. Observation-Only SQL Example
 
-Một inspector đơn giản cho môi trường phát triển:
+A simple inspector for development environments:
 
 ```java
 import org.hibernate.resource.jdbc.spi.StatementInspector;
@@ -212,28 +212,28 @@ public final class ObservingSqlInspector
 }
 ```
 
-Mục đích:
+Purpose:
 
-- Tập trung theo dõi SQL Hibernate chuẩn bị.
-- Không sửa SQL.
-- Tắt chi phí logging phần lớn khi DEBUG không bật.
-- Dùng logger với cấu hình rõ ràng thay vì in console trực tiếp.
+- Focus on observing SQL Hibernate prepares.
+- Do not modify SQL.
+- Avoid most logging overhead when DEBUG is off.
+- Use a properly configured logger instead of printing directly to console.
 
-### 3.1. Những gì cần thận trọng khi log toàn bộ SQL
+### 3.1. What to Watch Out for When Logging All SQL
 
-Dù Hibernate thường dùng `?` cho giá trị bind, SQL vẫn có thể chứa:
+Even though Hibernate usually uses `?` for bound values, SQL can still contain:
 
-- Literal do ứng dụng đưa vào native SQL.
-- Hints, comments hoặc tên bảng/cột chứa thông tin hạ tầng.
-- Tên schema/tenant được đưa vào SQL khi dùng mô hình multi-tenancy đặc thù.
-- SQL rất dài từ điều kiện `IN` hoặc generated expressions.
-- Những chi tiết nghiệp vụ không nên xuất hiện ở hệ thống log công khai.
+- Literals placed into native SQL by the application.
+- Hints, comments, or table/column names revealing infrastructure details.
+- Schema/tenant names embedded in SQL in specific multi-tenancy models.
+- Very long SQL from `IN` clauses or generated expressions.
+- Business details that should not appear in public log pipelines.
 
-Vì vậy không nên mặc định bật full SQL DEBUG trên production với retention dài hoặc log pipeline không kiểm soát access.
+Therefore, do not enable full SQL DEBUG by default in production with long retention or uncontrolled log access.
 
-### 3.2. Nên cân nhắc quan sát metadata thay vì SQL nguyên văn
+### 3.2. Consider Observing Metadata Instead of Verbatim SQL
 
-Nếu mục tiêu chỉ là biết có bao nhiêu statements được chuẩn bị, inspector có thể ghi counter mà không lưu toàn bộ nội dung SQL.
+If the goal is just knowing how many statements are prepared, the inspector can increment a counter without storing full SQL text.
 
 ```java
 import java.util.concurrent.atomic.LongAdder;
@@ -257,25 +257,25 @@ public final class CountingSqlInspector
 }
 ```
 
-Tên `preparedCandidates` cố ý diễn đạt “số lần inspect được gọi”, **không phải số câu SQL thực sự đã execute thành công**. Một câu SQL có thể bị chuẩn bị nhiều lần hoặc statement reuse/batching làm số lượt execution khác số lượt inspect.
+The name `preparedCandidates` intentionally expresses "number of times `inspect` was called," **not the number of SQL statements actually executed successfully**. A SQL statement may be prepared multiple times, or statement reuse/batching can make execution counts differ from inspect counts.
 
-### 3.3. Counter toàn SessionFactory không phải metric theo request
+### 3.3. A `SessionFactory`-Wide Counter Is Not a Per-Request Metric
 
-Nếu inspector được dùng chung toàn `SessionFactory`, counter ghi nhận nhiều requests/threads. Số `inspectedCount()` không biểu diễn số SQL của một API request cụ thể.
+If an inspector is shared across the entire `SessionFactory`, the counter records multiple requests/threads. `inspectedCount()` does not represent the SQL count of one specific API request.
 
-Muốn correlation per-request, cần thiết kế context/tracing an toàn, phù hợp thread model và không dựa vào mutable field dùng chung.
+For per-request correlation, design safe context/tracing suited to your thread model without relying on shared mutable fields.
 
-## 4. Cấu hình StatementInspector cho SessionFactory
+## 4. Configuring `StatementInspector` for a `SessionFactory`
 
-Trong Hibernate ORM, có setting thông dụng:
+In Hibernate ORM, there is a standard setting:
 
 ```properties
 hibernate.session_factory.statement_inspector=com.example.persistence.ObservingSqlInspector
 ```
 
-Giá trị có thể được cấu hình bằng class name hoặc một instance qua bootstrap/programmatic configuration, tùy cách ứng dụng khởi tạo Hibernate và phiên bản.
+The value can be configured as a class name or an instance via bootstrap/programmatic configuration, depending on how the application initializes Hibernate and the version.
 
-Ví dụ cấu hình một class:
+Example configuring a class:
 
 ```java
 public final class ObservingSqlInspector
@@ -291,13 +291,13 @@ public final class ObservingSqlInspector
 }
 ```
 
-Khi provider tự khởi tạo từ class name, constructor/configuration requirements phụ thuộc cơ chế bootstrap. Nếu inspector cần Spring DI, đừng giả định Hibernate tạo class sẽ tự inject mọi Spring bean; nên truyền một **instance** qua integration phù hợp.
+When the provider instantiates from a class name, constructor/configuration requirements depend on the bootstrap mechanism. If the inspector needs Spring DI, do not assume Hibernate instantiating the class will autowire every Spring bean; pass an **instance** through the appropriate integration.
 
-### 4.1. Phạm vi SessionFactory
+### 4.1. `SessionFactory` Scope
 
-Một inspector cấu hình ở `SessionFactory` có thể được dùng bởi các Session do factory tạo. Do đó, nó phải được thiết kế **thread-safe** khi được chia sẻ giữa nhiều transactions.
+An inspector configured at the `SessionFactory` level can be used by Sessions created by that factory. Therefore, it must be designed **thread-safe** when shared across concurrent transactions.
 
-Sai:
+Wrong:
 
 ```java
 public final class UnsafeInspector
@@ -314,14 +314,14 @@ public final class UnsafeInspector
 }
 ```
 
-Nếu inspector singleton được nhiều threads dùng:
+If a singleton inspector is used by multiple threads:
 
-- `lastSql` bị ghi đè bởi request khác.
-- `currentUserId` có thể không thuộc caller hiện tại.
-- Thông tin user có thể bị lộ vào SQL comment.
-- Đường xử lý phụ thuộc race giữa requests.
+- `lastSql` gets overwritten by another request.
+- `currentUserId` may not belong to the current caller.
+- User information can leak into SQL comments.
+- Processing paths depend on races between requests.
 
-### 4.2. Tốt hơn: immutable configuration
+### 4.2. Better: Immutable Configuration
 
 ```java
 public final class StableCommentInspector
@@ -340,32 +340,32 @@ public final class StableCommentInspector
 }
 ```
 
-Chỉ dùng `marker` khi nó là **giá trị cố định, do ứng dụng kiểm soát**, không chứa SQL comment terminator hoặc untrusted input. Ví dụ này thêm comment vào mọi SQL; trong thực tế có thể giới hạn áp dụng theo điều kiện.
+Only use `marker` when it is **a fixed, application-controlled value**, containing no SQL comment terminators or untrusted input. This example adds a comment to every SQL statement; in practice, you can restrict application conditionally.
 
-### 4.3. Không giữ EntityManager trong inspector
+### 4.3. Do Not Hold `EntityManager` Inside the Inspector
 
-Inspector thường được gọi **trong lúc Hibernate đang chuẩn bị SQL**. Đừng inject EntityManager rồi chạy một HQL query khác bên trong `inspect` để kiểm tra user/tenant. Điều đó có nguy cơ:
+The inspector is normally invoked **while Hibernate is preparing SQL**. Do not inject `EntityManager` and run another HQL query inside `inspect` to look up a user/tenant. Doing so risks:
 
-- Re-entrant SQL preparation/recursive invocation.
-- Thay đổi transaction/persistence context không mong muốn.
-- N+1 queries và deadlocks.
-- Vòng lặp inspector gọi query, query lại gọi inspector.
+- Re-entrant SQL preparation / recursive invocation.
+- Unwanted transaction/persistence context mutations.
+- N+1 queries and deadlocks.
+- Loops where the inspector runs a query, which calls the inspector again.
 
-Inspector nên làm việc nhẹ, không gọi database hoặc remote service.
+The inspector should be lightweight and make no database or remote service calls.
 
-## 5. Đăng ký trong Spring Boot
+## 5. Registration in Spring Boot
 
-Trong các cấu hình Spring Boot dùng JPA/Hibernate, property của Hibernate có thể được truyền qua Spring Boot:
+In Spring Boot configurations using JPA/Hibernate, Hibernate properties can be passed through Spring Boot:
 
 ```properties
 spring.jpa.properties.hibernate.session_factory.statement_inspector=com.example.persistence.ObservingSqlInspector
 ```
 
-Với cách này Hibernate thường có trách nhiệm khởi tạo class. Nó phù hợp một inspector không cần dependency injection phức tạp.
+With this approach, Hibernate is normally responsible for instantiating the class. It suits an inspector that does not require complex dependency injection.
 
-### 5.1. Dùng HibernatePropertiesCustomizer để truyền bean instance
+### 5.1. Using `HibernatePropertiesCustomizer` to Pass a Bean Instance
 
-Trong các phiên bản Spring Boot hỗ trợ `HibernatePropertiesCustomizer`, có thể tạo inspector như Spring bean:
+In Spring Boot versions supporting `HibernatePropertiesCustomizer`, the inspector can be created as a Spring bean:
 
 ```java
 import org.hibernate.resource.jdbc.spi.StatementInspector;
@@ -394,35 +394,35 @@ public class SqlInspectionConfiguration {
 }
 ```
 
-Điểm quan trọng:
+Key points:
 
-- `StatementInspector` là instance được Spring tạo và quản lý.
-- Hibernate nhận instance khi SessionFactory khởi tạo.
-- Không cần mỗi Session tự tạo inspector.
-- Nếu dùng chung singleton, implementation phải thread-safe.
-- Package/API của `HibernatePropertiesCustomizer` và cách bootstrap có thể thay đổi theo Spring Boot major version; cần đối chiếu dependencies thực tế.
+- `StatementInspector` is an instance created and managed by Spring.
+- Hibernate receives the instance when `SessionFactory` initializes.
+- Each Session does not need to instantiate its own inspector.
+- If shared as a singleton, the implementation must be thread-safe.
+- The package/API of `HibernatePropertiesCustomizer` and bootstrap details can vary by Spring Boot major version; check against your actual dependencies.
 
-### 5.2. Không cấu hình trùng hai nguồn thiếu kiểm soát
+### 5.2. Do Not Configure Two Uncontrolled Overlapping Sources
 
-Nếu vừa đặt property class name vừa truyền instance qua customizer, giá trị cuối cùng có thể phụ thuộc thứ tự cấu hình. Chỉ nên có **một nguồn cấu hình hiệu lực** cho inspector, hoặc một composite inspector chủ đích kết hợp các chức năng.
+If you both set the class name property and pass an instance via a customizer, the final value may depend on configuration ordering. There should be **a single effective configuration source** for the inspector, or an intentional composite inspector combining capabilities.
 
-### 5.3. Chỉ bật ở môi trường thích hợp
+### 5.3. Enable Only in Appropriate Environments
 
-Có thể dùng Spring profiles hoặc conditional configuration:
+You can use Spring profiles or conditional configuration:
 
 ```java
 @Configuration
 @Profile("sql-observation")
 public class SqlObservationConfiguration {
-    // Beans dành cho môi trường muốn quan sát SQL.
+    // Beans for environments where SQL observation is desired.
 }
 ```
 
-Tuy nhiên, nếu đang điều tra lỗi production, bạn có thể cần cơ chế bật/tắt có kiểm soát và logging policy tương ứng. Đừng dùng profile như một quyền truy cập bảo mật; phải kiểm soát ai có thể thay đổi cấu hình.
+However, if investigating a production issue, you may need a controlled toggle and an appropriate logging policy. Do not treat a profile as a security permission; control who can alter configuration.
 
-## 6. Đăng ký per-Session khi cần phạm vi hẹp
+## 6. Per-Session Registration When Narrow Scope Is Needed
 
-Hibernate native APIs có thể cho phép chọn inspector riêng khi tạo một Session:
+Hibernate native APIs can allow selecting a dedicated inspector when creating a `Session`:
 
 ```java
 import org.hibernate.Session;
@@ -434,83 +434,83 @@ Session session = sessionFactory
     .openSession();
 
 try (session) {
-    // Sử dụng Session phù hợp với transaction.
+    // Use Session according to transaction model.
 }
 ```
 
-Ví dụ minh họa việc gắn inspector cho Session; transaction phải được quản lý theo mô hình ứng dụng.
+This example illustrates attaching an inspector to a Session; transactions must be managed per the application model.
 
-### 6.1. Ưu điểm của per-Session inspector
+### 6.1. Advantages of a Per-Session Inspector
 
-- Có thể cô lập SQL inspection cho một unit of work.
-- Có thể tạo inspector chỉ dành cho integration test.
-- Có thể thu thập statements của một Session cụ thể mà không ảnh hưởng mọi Session.
-- Tránh giữ mutable request-specific fields trong inspector singleton.
+- Isolates SQL inspection to a single unit of work.
+- Allows creating an inspector strictly for an integration test.
+- Collects statements for a specific Session without affecting other Sessions.
+- Avoids keeping mutable request-specific fields in a singleton inspector.
 
-### 6.2. Giới hạn trong Spring-managed JPA
+### 6.2. Limitations in Spring-Managed JPA
 
-Với Spring Data JPA thông thường, EntityManager được tạo/quản lý bởi transaction infrastructure. Bạn không thể mặc định gọi `sessionFactory.withOptions()` rồi mong Session mới tự tham gia đúng transaction/cùng persistence context của `@Transactional` hiện tại.
+With standard Spring Data JPA, the `EntityManager` is created/managed by the transaction infrastructure. You cannot by default call `sessionFactory.withOptions()` and expect the new Session to join the active `@Transactional` transaction and persistence context.
 
-Nếu cần per-request/per-transaction inspection trong Spring:
+If per-request/per-transaction inspection is needed in Spring:
 
-- Đánh giá giải pháp logging/tracing/JDBC instrumentation phù hợp.
-- Hoặc có một abstraction được thiết kế rõ để tạo Session scoped.
-- Không trộn hai Session khác nhau trong cùng use case chỉ vì muốn gắn inspector.
-- Kiểm tra transaction manager, connection và entity identity boundaries.
+- Evaluate appropriate logging/tracing/JDBC instrumentation solutions.
+- Or build an explicit abstraction for creating scoped Sessions.
+- Do not mix two different Sessions in the same use case merely to attach an inspector.
+- Check transaction manager, connection, and entity identity boundaries.
 
-## 7. Quan sát SQL nào có thể xuất hiện?
+## 7. Which SQL Can Be Observed?
 
-Hibernate có thể chuẩn bị nhiều loại SQL từ các đường khác nhau:
+Hibernate can prepare many kinds of SQL from different paths:
 
 ```java
 em.find(Customer.class, id);                // SELECT
-em.persist(new Customer(...));              // INSERT khi flush
-managedCustomer.changeName("New");          // UPDATE khi flush
-em.remove(managedCustomer);                 // DELETE khi flush
+em.persist(new Customer(...));              // INSERT at flush
+managedCustomer.changeName("New");          // UPDATE at flush
+em.remove(managedCustomer);                 // DELETE at flush
 em.createQuery(hql).getResultList();        // SELECT
 em.createQuery(bulkHql).executeUpdate();    // bulk DML
-em.createNativeQuery(sql).getResultList();  // Native SQL qua Hibernate
+em.createNativeQuery(sql).getResultList();  // Native SQL via Hibernate
 ```
 
-`StatementInspector` hoạt động ở tầng SQL chuẩn bị qua Hibernate, nên thường có thể quan sát những statement Hibernate đưa qua pipeline đó.
+`StatementInspector` operates at the SQL preparation layer inside Hibernate, so it can typically observe statements Hibernate sends through that pipeline.
 
-### 7.1. Không phải mọi câu JDBC trên connection đều đi qua inspector
+### 7.1. Not Every JDBC Statement on the Connection Passes Through the Inspector
 
-Không tự động bao phủ:
+Not automatically covered:
 
-- `JdbcTemplate` chạy trực tiếp qua DataSource.
-- Code gọi `connection.prepareStatement(...)` ngoài Hibernate.
-- Migration Flyway/Liquibase chạy bằng connection riêng.
-- Database triggers phát sinh statement nội bộ.
-- SQL chạy bởi service/process khác.
-- Stored procedure nội bộ sinh thêm nhiều SQL trong database.
+- `JdbcTemplate` running directly against `DataSource`.
+- Code calling `connection.prepareStatement(...)` outside Hibernate.
+- Flyway/Liquibase migrations running on their own connection.
+- Database triggers generating internal statements.
+- SQL executed by other services/processes.
+- Stored procedures internally running additional SQL inside the database.
 
-Nếu yêu cầu là **quan sát mọi JDBC statement của ứng dụng**, một DataSource/JDBC proxy hoặc APM instrumentation thường là công cụ phù hợp hơn.
+If the requirement is to **observe every JDBC statement in the application**, a DataSource/JDBC proxy or APM instrumentation is usually a better fit.
 
-### 7.2. SQL cho fetch lazy
+### 7.2. SQL for Lazy Fetching
 
-Một method service tưởng chỉ có một `find` có thể phát thêm SQL khi truy cập lazy association:
+A service method appearing to perform only one `find` can issue extra SQL when accessing a lazy association:
 
 ```java
 Customer c = em.find(Customer.class, id);
 int count = c.getOrders().size();
 ```
 
-Inspector có thể cho thấy SELECT nạp Customer và một SELECT khác cho orders nếu association chưa được initialize và provider cần tải dữ liệu.
+The inspector can reveal a SELECT loading `Customer` and another SELECT for `orders` if the association was uninitialized and the provider needed to load data.
 
-Dựa vào điều này, có thể phát hiện các kiểu N+1 query. Tuy nhiên, **inspector không tự kết luận N+1**; cần tương quan số statement theo use case cùng dữ liệu test/trace.
+From this, N+1 query patterns can be spotted. However, **the inspector does not automatically diagnose N+1**; statement counts must be correlated per use case with test data/traces.
 
-### 7.3. SQL batch
+### 7.3. Batch SQL
 
-Hibernate có thể chuẩn bị một SQL INSERT rồi dùng JDBC batch để gửi nhiều parameter sets. Inspector không nhất thiết được gọi một lần cho mỗi row được insert.
+Hibernate may prepare one SQL INSERT and use JDBC batching to send multiple parameter sets. The inspector is not necessarily invoked once per inserted row.
 
-Đừng so số lần `inspect` với số bản ghi đã ghi để đo throughput hay độ hiệu quả JDBC batching.
+Do not compare `inspect` call counts against written record counts to measure throughput or JDBC batching efficiency.
 
-## 8. Phân biệt StatementInspector với Hibernate SQL logging
+## 8. Distinguishing `StatementInspector` from Hibernate SQL Logging
 
-Để quan sát SQL mà không cần viết extension, Hibernate đã có logging settings.
+To observe SQL without writing an extension, Hibernate already offers logging settings.
 
-Ví dụ:
+Example:
 
 ```properties
 hibernate.show_sql=true
@@ -518,47 +518,47 @@ hibernate.format_sql=true
 hibernate.use_sql_comments=true
 ```
 
-Các cấu hình này có vai trò khác nhau:
+These settings play different roles:
 
-- `show_sql` có thể in SQL Hibernate phát sinh, thường ra console/standard output theo cơ chế Hibernate.
-- `format_sql` định dạng SQL dễ đọc hơn.
-- `use_sql_comments` cho phép Hibernate thêm comments chứa thông tin/truy vấn phù hợp vào SQL trong một số đường thực thi.
+- `show_sql` prints SQL Hibernate generates, typically to console/standard output per Hibernate's mechanism.
+- `format_sql` formats SQL for readability.
+- `use_sql_comments` lets Hibernate prepend comments containing query/contextual info in certain execution paths.
 
-### 8.1. Logger Hibernate SQL
+### 8.1. Hibernate SQL Loggers
 
-Ở Hibernate 6, cấu hình logger thường dùng:
+In Hibernate 6, commonly used logger configurations:
 
 ```properties
 logging.level.org.hibernate.SQL=DEBUG
 logging.level.org.hibernate.orm.jdbc.bind=TRACE
 ```
 
-Logger bind có thể khác giữa Hibernate major versions; ở nhánh cũ thường gặp logger `org.hibernate.type.descriptor.sql.BasicBinder`.
+Bind loggers can differ across Hibernate major versions; older branches commonly used `org.hibernate.type.descriptor.sql.BasicBinder`.
 
-**Bind parameter logging có thể chứa PII và secrets**, nên chỉ bật khi thật sự cần, trong môi trường có kiểm soát hoặc với redaction/retention thích hợp.
+**Bind parameter logging can contain PII and secrets**, so enable it only when truly necessary, in controlled environments, or with proper redaction/retention.
 
-### 8.2. Khi nào nên dùng logging thay vì inspector?
+### 8.2. When to Use Logging Instead of an Inspector?
 
-Nếu mục tiêu duy nhất là “xem câu SQL Hibernate gửi đi”:
+If the sole goal is "see the SQL statements Hibernate sends":
 
-1. Bật logger SQL phù hợp.
-2. Dùng tracing/correlation context ở log pipeline.
-3. Kiểm tra query count bằng Hibernate statistics/tests nếu cần.
+1. Enable the appropriate SQL logger.
+2. Use tracing/correlation context in the log pipeline.
+3. Check query counts via Hibernate statistics/tests if needed.
 
-Không nhất thiết phải viết `StatementInspector` chỉ để thay thế logger đã có.
+There is no need to write a `StatementInspector` just to replace an existing logger.
 
-### 8.3. Khi nào inspector có lợi hơn?
+### 8.3. When Is an Inspector Advantageous?
 
-Inspector hữu ích khi bạn cần **chủ động xử lý chuỗi SQL trước khi chuẩn bị**, ví dụ:
+An inspector is useful when you need to **actively process the SQL string before preparation**, for example:
 
-- Đính kèm marker SQL comment ổn định.
-- Thu thập dấu hiệu query shape phục vụ một integration test.
-- Áp optimizer hint trên một câu SQL đã được nhận diện chắc chắn.
-- Kiểm tra có chủ đích những SQL shapes do một mapping tạo ra.
+- Attaching a stable SQL comment marker.
+- Capturing query shape signals for an integration test.
+- Applying an optimizer hint to a reliably identified SQL statement.
+- Deliberately verifying SQL shapes produced by a mapping.
 
-Dù vậy, không phải mục tiêu quan sát nào cũng cần sửa SQL.
+Even then, not every observation goal requires modifying SQL.
 
-## 9. Phân biệt SQL inspection với parameter binding
+## 9. Distinguishing SQL Inspection from Parameter Binding
 
 HQL:
 
@@ -574,7 +574,7 @@ List<Customer> rows = em.createQuery("""
     .getResultList();
 ```
 
-Inspector thường thấy SQL dạng:
+The inspector usually sees SQL shaped like:
 
 ```sql
 select c.id, c.email, c.organization_id
@@ -583,7 +583,7 @@ where c.email = ?
   and c.organization_id = ?
 ```
 
-Nó không nhận object:
+It does not receive an object like:
 
 ```text
 parameters = {
@@ -592,9 +592,9 @@ parameters = {
 }
 ```
 
-### 9.1. Không tự nối bind values vào SQL string
+### 9.1. Do Not Splice Bound Values into the SQL String Yourself
 
-Một cách làm nguy hiểm:
+A dangerous approach:
 
 ```java
 String rewrittenSql = sql.replace(
@@ -603,23 +603,23 @@ String rewrittenSql = sql.replace(
 );
 ```
 
-Cách này vừa sai khi có nhiều parameters, vừa làm mất prepared-statement safety, vừa có nguy cơ SQL injection, escaping lỗi và sai kiểu dữ liệu.
+This fails with multiple parameters, destroys prepared-statement safety, and risks SQL injection, broken escaping, and type mismatches.
 
-Không dùng StatementInspector để “hiển thị full SQL với values” bằng cách tự thay `?`.
+Do not use `StatementInspector` to "display full SQL with values" by manually replacing `?`.
 
-### 9.2. Công cụ phù hợp để quan sát binds
+### 9.2. Proper Tools for Observing Binds
 
-- Logger Hibernate bind ở level có kiểm soát.
-- JDBC proxy có khả năng logging parameters.
-- Tracing/APM phù hợp.
-- Hibernate statistics cho số lượng/hiệu năng tổng quan.
-- Database logs/slow-query analyzer theo khả năng DB.
+- Hibernate bind logger at controlled levels.
+- JDBC proxies capable of parameter logging.
+- Appropriate tracing/APM.
+- Hibernate statistics for overall counts/performance.
+- Database logs/slow-query analyzers per DB capabilities.
 
-Mỗi công cụ có mức rủi ro bảo mật riêng. Không bật logging secrets trong production chỉ vì debug.
+Each tool carries its own security risks. Do not enable logging secrets in production just for debugging.
 
-## 10. Thêm comment cố định để nhận diện truy vấn
+## 10. Adding a Fixed Comment to Identify Queries
 
-Một nhu cầu hợp lệ là gắn marker vào câu SQL phục vụ tìm kiếm trong database diagnostics.
+A valid need is attaching a marker to SQL statements for searching in database diagnostics.
 
 ```java
 public final class SqlMarkerInspector
@@ -632,11 +632,11 @@ public final class SqlMarkerInspector
 }
 ```
 
-Marker ổn định được quản lý bởi code; trong nhiều dialect, SQL comment đứng trước statement là hợp lệ.
+The stable marker is controlled by code; in many dialects, a SQL comment preceding the statement is valid.
 
-### 10.1. Vì sao phải là marker ổn định?
+### 10.1. Why Must the Marker Be Stable?
 
-Một comment biến đổi theo request:
+A comment varying per request:
 
 ```text
 /* request=51e... */ SELECT ...
@@ -644,31 +644,31 @@ Một comment biến đổi theo request:
 /* request=409... */ SELECT ...
 ```
 
-làm SQL text khác nhau ở mỗi request. Điều này có thể:
+makes the SQL text distinct for every request. This can:
 
-- Tăng cardinality trong SQL metrics.
-- Làm giảm hiệu quả statement/plan cache ở driver/database.
-- Làm noisy database logs.
-- Rò correlation IDs vào log lưu lâu.
-- Tạo SQL comment injection nếu marker lấy từ nguồn không tin cậy.
+- Increase cardinality in SQL metrics.
+- Reduce statement/plan cache effectiveness in drivers/databases.
+- Make database logs noisy.
+- Leak correlation IDs into long-retained logs.
+- Create SQL comment injection if the marker comes from an untrusted source.
 
-Đối với truy vấn lặp lại nhiều, ưu tiên marker **theo loại operation/version**, không phải user ID/request ID động, trừ khi DB/monitoring setup đã được kiểm chứng.
+For frequently repeated queries, prefer markers **by operation type/version**, not dynamic user IDs/request IDs, unless the DB/monitoring setup has been verified.
 
-### 10.2. Chỉ thêm comment khi dialect hỗ trợ vị trí đó
+### 10.2. Add Comments Only When the Dialect Supports That Position
 
-`/* ... */` là SQL comment phổ biến, nhưng không nên khẳng định mọi driver, statement type, procedure, dialect và vị trí comment đều cư xử như nhau.
+`/* ... */` is common SQL comment syntax, but do not assume every driver, statement type, procedure, dialect, and comment placement behaves identically.
 
-Nếu thêm comment vào statements nhạy với vị trí cú pháp hoặc nhiều statement batches, cần integration tests trên database mục tiêu.
+If adding comments to syntactically sensitive statements or multi-statement batches, write integration tests on the target database.
 
-### 10.3. Comment không thay thế tracing
+### 10.3. Comments Do Not Replace Tracing
 
-Comment giúp nhóm SQL trong logs. Để theo dõi đầy đủ request, hãy dùng distributed tracing/MDC/JDBC instrumentation có correlation IDs ở đúng tầng, thay vì biến mọi SQL text thành một truy vấn mới.
+Comments help group SQL in logs. For end-to-end request tracking, use distributed tracing/MDC/JDBC instrumentation with correlation IDs at the right layer, instead of turning every SQL text into a brand-new query.
 
-## 11. Chỉ xử lý những câu SQL được chọn rõ ràng
+## 11. Process Only Clearly Selected SQL Statements
 
-Không nên dùng một inspector để rewrite mọi `SELECT` theo pattern chung.
+Do not use an inspector to rewrite every `SELECT` using a broad pattern.
 
-Ví dụ một ứng dụng muốn đánh dấu riêng query danh sách đơn hàng. Ý tưởng:
+Suppose an application wants to tag only the order-list query. Idea:
 
 ```java
 @Override
@@ -683,18 +683,18 @@ public String inspect(String sql) {
 }
 ```
 
-Đoạn này **chỉ nên xem là bản minh họa sơ bộ** vì substring matching còn nhiều lỗ hổng:
+This snippet **should only be viewed as a rough illustration** because substring matching has many flaws:
 
-- SQL alias và quoting có thể thay đổi.
-- Query có JOIN đến `purchase_orders` nhưng root thực chất là entity khác.
-- Tên bảng có thể xuất hiện trong subquery/comment/string literal.
-- Case/formatting có thể khác.
-- Query DELETE/UPDATE cũng có thể chứa chuỗi tương tự.
-- Mapping đổi table name làm inspector ngừng hoạt động.
+- SQL aliases and quoting can vary.
+- A query may JOIN `purchase_orders` while the root is actually a different entity.
+- The table name can appear inside a subquery, comment, or string literal.
+- Casing/formatting can differ.
+- DELETE/UPDATE queries can also contain similar strings.
+- Changing the mapped table name breaks the inspector.
 
-### 11.1. Ưu tiên marker từ query do ứng dụng kiểm soát
+### 11.1. Prefer Application-Controlled Query Markers
 
-Hibernate Query API có thể hỗ trợ `setComment(...)`:
+The Hibernate Query API can support `setComment(...)`:
 
 ```java
 var query = em.createQuery("""
@@ -712,30 +712,30 @@ List<PurchaseOrder> orders = query
     .getResultList();
 ```
 
-Khi cấu hình SQL comments tương ứng được bật, Hibernate có thể đưa comment do Query định nghĩa vào generated SQL. Inspector có thể nhận diện một marker **nội bộ, ổn định** thay vì đoán theo tên bảng:
+When the corresponding SQL comments configuration is enabled, Hibernate can include the Query-defined comment in the generated SQL. The inspector can recognize an **internal, stable** marker instead of guessing by table name:
 
 ```java
 @Override
 public String inspect(String sql) {
     if (sql.contains("orders-by-customer-v1")) {
-        // Ví dụ: chỉ quan sát query đã gắn marker.
+        // Example: observe only queries bearing the marker.
         return null;
     }
     return null;
 }
 ```
 
-Việc marker xuất hiện ở dạng nào phụ thuộc Hibernate version/settings và cách SQL comments được render, nên cần test trên SQL thực tế. Marker này không phải cơ chế bảo mật; caller/application phải kiểm soát nguồn comment.
+How the marker appears depends on Hibernate version/settings and how SQL comments are rendered, so test on actual SQL. This marker is not a security mechanism; the caller/application must control the comment source.
 
-### 11.2. Không gắn comment tùy ý từ đầu vào người dùng
+### 11.2. Never Attach Arbitrary Comments from User Input
 
-Nếu một API cho phép client truyền query comment raw, attacker có thể tạo log injection, comment termination hoặc làm thay đổi SQL nếu inspector nối chuỗi bất cẩn.
+If an API allows clients to pass raw query comments, an attacker can cause log injection, comment termination, or alter SQL if the inspector concatenates strings carelessly.
 
-Chỉ chấp nhận marker nằm trong whitelist nội bộ (chữ/số/dấu nối hữu hạn), không chứa `*/`, newline, quote hoặc SQL fragments.
+Only accept markers from an internal whitelist (limited alphanumeric/hyphen characters), containing no `*/`, newlines, quotes, or SQL fragments.
 
-## 12. Áp optimizer hint: trường hợp xử lý SQL có chủ đích
+## 12. Applying Optimizer Hints: A Case of Purposeful SQL Handling
 
-Một số database hỗ trợ optimizer hints trong SQL comment hoặc cú pháp đặc biệt. Ví dụ **Oracle-specific**:
+Some databases support optimizer hints in SQL comments or special syntax. For example, **Oracle-specific**:
 
 ```sql
 select /*+ INDEX(o IDX_ORDERS_CUSTOMER) */
@@ -744,20 +744,20 @@ from purchase_orders o
 where o.customer_id = ?
 ```
 
-Đây là minh họa SQL cho một dialect và schema có index tương ứng, **không phải cú pháp JPQL portable hay lời khuyên luôn ép index**.
+This is a SQL illustration for a dialect and schema with that index, **not portable JPQL syntax or advice to always force indexes**.
 
-StatementInspector có thể được dùng để chèn hint trong những hoàn cảnh được kiểm soát:
+`StatementInspector` can be used to inject hints under controlled conditions:
 
-1. Xác định đúng query shape.
-2. Xác định đúng database dialect/version.
-3. Đặt hint đúng vị trí mà optimizer nhận.
-4. Không đổi placeholders hoặc projection.
-5. Kiểm tra execution plan và kết quả sau khi rewrite.
-6. Có rollback/feature flag nếu plan xấu đi.
+1. Identify the exact query shape.
+2. Identify the exact database dialect/version.
+3. Place the hint in the exact position recognized by the optimizer.
+4. Do not alter placeholders or projections.
+5. Verify execution plan and results after rewriting.
+6. Have a rollback/feature flag in case the plan degrades.
 
-### 12.1. Vì sao không viết một regex để thêm hint vào mọi SELECT?
+### 12.1. Why Not Write a Regex to Add a Hint to Every SELECT?
 
-Các câu SQL Hibernate có thể bắt đầu bằng:
+Hibernate SQL statements can begin with:
 
 ```sql
 select ...
@@ -768,19 +768,19 @@ insert into ... select ...
 update ...
 ```
 
-Một regex kiểu:
+A regex like:
 
 ```java
 sql.replaceFirst("select", "select /*+ HINT */")
 ```
 
-có thể gặp `select` trong comment, subquery, CTE hoặc identifier/string literal. Nó không bảo đảm sửa đúng SELECT statement cần tác động.
+can match `select` inside a comment, subquery, CTE, or identifier/string literal. It does not guarantee modifying the right target `SELECT` statement.
 
-Một SQL parser phù hợp hoặc extension/hint API chuyên biệt của Hibernate/dialect thường đáng tin cậy hơn khi yêu cầu rewrite phức tạp.
+A proper SQL parser or Hibernate/dialect-specific hint extension/API is usually more reliable when complex rewrites are needed.
 
-### 12.2. Ví dụ cấu hình chặt, giới hạn scope
+### 12.2. Strict Configuration Example, Limiting Scope
 
-Một inspector có cấu hình immutable và chỉ chèn comment/hint nếu nhận đúng marker/query shape:
+An inspector with immutable configuration that inserts a comment/hint only when matching the exact marker/query shape:
 
 ```java
 public final class TargetedHintInspector
@@ -795,31 +795,31 @@ public final class TargetedHintInspector
             return null;
         }
 
-        // Chỉ thực hiện nếu đã có trình biến đổi SQL
-        // đúng dialect được integration-test.
+        // Only perform if an integration-tested,
+        // dialect-specific SQL transformer is present.
         return applyVerifiedDialectSpecificHint(sql);
     }
 
     private String applyVerifiedDialectSpecificHint(
             String sql) {
-        // Không cài đặt phép rewrite tổng quát bằng regex.
-        // Chỉ cho phép SQL shapes đã nhận diện và test.
+        // Do not implement general regex rewriting.
+        // Allow only recognized and tested SQL shapes.
         return sql;
     }
 }
 ```
 
-Đây là **skeleton minh họa kiến trúc**, không tuyên bố đã chèn một optimizer hint thực tế. Nếu không có biến đổi đã được kiểm chứng, giữ nguyên SQL.
+This is an **architectural illustration skeleton**, not claiming to inject a real optimizer hint. If no verified transformation applies, preserve the SQL.
 
-### 12.3. Khi không nên dùng StatementInspector cho hint
+### 12.3. When Not to Use `StatementInspector` for Hints
 
-Nếu Hibernate/dialect/query API đã cung cấp cách khai báo hint đáng tin cậy, ưu tiên cơ chế đó để giảm sự phụ thuộc vào SQL string formatting.
+If Hibernate/dialect/query APIs already offer a reliable way to declare the hint, prefer that mechanism to reduce dependence on SQL string formatting.
 
-Nếu một hint phải đổi theo số parameter hoặc cardinality runtime, cần đo hiệu quả và cân nhắc strategy ở tầng database/query planner thay vì tạo vô số SQL variants.
+If a hint must vary by parameter count or runtime cardinality, measure effectiveness and consider database/query-planner strategies rather than generating endless SQL variants.
 
-## 13. Không dùng StatementInspector làm bộ máy bảo mật tenant
+## 13. Do Not Use `StatementInspector` as a Tenant Security Engine
 
-Một ý tưởng sai:
+A flawed idea:
 
 ```java
 @Override
@@ -831,33 +831,33 @@ public String inspect(String sql) {
 }
 ```
 
-Đoạn này lỗi trên nhiều phương diện:
+This is broken on multiple fronts:
 
-- SQL có thể đã có WHERE, GROUP BY, ORDER BY hoặc LIMIT.
-- Không biết alias của table.
-- JOIN và subquery có thể cần tenant predicate ở nhiều nơi.
-- Dấu `?` mới không có binding tương ứng.
-- UPDATE/DELETE vẫn không được bảo vệ.
-- Query có thể chứa nhiều tables với tenant columns khác nhau.
-- Hibernate L1/L2 cache có thể trả entity không đi qua SQL SELECT mới.
-- Native JDBC ngoài Hibernate không đi qua inspector.
+- The SQL may already have `WHERE`, `GROUP BY`, `ORDER BY`, or `LIMIT`.
+- Table aliases are unknown.
+- JOINs and subqueries may need tenant predicates in multiple places.
+- The new `?` has no corresponding parameter binding.
+- `UPDATE`/`DELETE` remain unprotected.
+- Queries may span multiple tables with different tenant columns.
+- Hibernate L1/L2 caches may return entities without going through a new SQL SELECT.
+- Native JDBC outside Hibernate does not go through the inspector.
 
-**Không xây tenant isolation bằng cách nối một WHERE vào SQL do Hibernate đã sinh.**
+**Do not build tenant isolation by appending a `WHERE` clause to Hibernate-generated SQL.**
 
-### 13.1. Những cơ chế phù hợp hơn
+### 13.1. More Suitable Mechanisms
 
-- Hibernate multi-tenancy/`@TenantId` ở mapping/version hỗ trợ.
-- Query restrictions và scoped repositories.
-- Security policy kiểm tra organization membership và resource authorization.
+- Hibernate multi-tenancy/`@TenantId` on supported mappings/versions.
+- Query restrictions and scoped repositories.
+- Security policies checking organization membership and resource authorization.
 - Composite tenant-aware foreign keys/constraints.
-- Database row-level security (RLS) với session context đúng.
-- Integration tests bảo đảm isolation ở SELECT, INSERT, UPDATE, DELETE, association và cache.
+- Database row-level security (RLS) with proper session context.
+- Integration tests guaranteeing isolation across SELECT, INSERT, UPDATE, DELETE, associations, and caches.
 
-StatementInspector có thể **quan sát** SQL để hỗ trợ kiểm tra tenant predicates, nhưng không nên là chốt bảo vệ duy nhất hoặc nơi tạo tenant predicate bằng string rewrite.
+`StatementInspector` can **observe** SQL to assist verifying tenant predicates, but should not be the sole safeguard or the place constructing tenant predicates via string rewriting.
 
-### 13.2. Không dùng regex để chặn SQL nguy hiểm
+### 13.2. Do Not Use Regex to Block Dangerous SQL
 
-Một inspector kiểm tra:
+An inspector checking:
 
 ```java
 if (sql.contains("delete")) {
@@ -865,81 +865,81 @@ if (sql.contains("delete")) {
 }
 ```
 
-không phải authorization đáng tin cậy. Keyword có thể ở comment, identifier, subquery; quyền xóa cần biết user, resource, action và transaction context. Nếu hệ thống cần cấm DML, dùng database permissions, read-only role hoặc kiến trúc repository phù hợp.
+is not reliable authorization. Keywords can appear in comments, identifiers, or subqueries; deletion permission depends on user, resource, action, and transaction context. If the system must forbid DML, use database permissions, read-only roles, or appropriate repository architecture.
 
-Có thể dùng assert kiểm thử SQL shape ở môi trường test, nhưng không trình bày regex keyword như một policy engine production.
+You can use SQL-shape assertions in test environments, but do not present keyword regexes as a production policy engine.
 
-## 14. Phân biệt SQL comments và domain audit
+## 14. Distinguishing SQL Comments from Domain Auditing
 
-Một comment:
+A comment:
 
 ```sql
 /* app:approve-invoice */
 update invoices set status = ? where id = ?
 ```
 
-giúp một DBA thấy query liên quan operation nào, nhưng nó không chứng minh:
+helps a DBA see which operation a query relates to, but it does not prove:
 
-- Ai đã phê duyệt?
-- Quyền đã được kiểm tra?
-- Update có thành công?
-- Hàng nào thực sự thay đổi?
-- Transaction đã commit?
-- Event audit đã được ghi?
+- Who approved it?
+- Were permissions checked?
+- Did the update succeed?
+- Which row actually changed?
+- Did the transaction commit?
+- Was an audit event recorded?
 
-Audit nghiệp vụ nên là bản ghi **có cấu trúc và bền vững** được tạo ở application/domain layer hoặc database audit mechanism.
+Business auditing should be a **structured, durable** record created in the application/domain layer or a database audit mechanism.
 
-### 14.1. Vì sao không ghi audit từ inspect?
+### 14.1. Why Not Write Audit Records from `inspect`?
 
-Nếu inspector ghi một audit record khi thấy SQL:
+If an inspector records an audit entry upon seeing SQL:
 
 ```text
 inspect("update invoices ...")
     -> "Invoice approved"
 ```
 
-thông tin ấy có thể sai vì statement sau đó:
+that information can be wrong because afterward the statement might:
 
-- Không được execute.
-- Execute nhưng affected rows = 0.
-- Execute rồi transaction rollback.
-- Fail do FK/constraint/deadlock.
-- Là UPDATE của một use case khác.
+- Never execute.
+- Execute with `affected rows = 0`.
+- Execute and then the transaction rolls back.
+- Fail due to FK/constraint/deadlock.
+- Be an UPDATE from another use case.
 
-`inspect` không biết kết quả DB/commit. Dùng transactional outbox/audit table hoặc lifecycle/domain events đúng semantics.
+`inspect` does not know the DB/commit outcome. Use a transactional outbox/audit table or lifecycle/domain events with proper semantics.
 
-## 15. StatementInspector và Hibernate Interceptor
+## 15. `StatementInspector` and Hibernate `Interceptor`
 
-Hibernate có các extension points khác nhau:
+Hibernate has distinct extension points:
 
-- `StatementInspector`: xử lý SQL string trước JDBC preparation.
-- `Interceptor`: một số hook ở mức session/entity/SQL lifecycle tùy version.
-- Event listeners (ví dụ persist/update/delete events): can thiệp/quan sát lifecycle entities.
-- Jakarta Persistence lifecycle callbacks: `@PrePersist`, `@PostLoad`, `@PreUpdate`, `@PreRemove`...
-- Hibernate integrators/services: extension ở mức bootstrap/hạ tầng.
+- `StatementInspector`: processes SQL strings before JDBC preparation.
+- `Interceptor`: hooks at the session/entity/SQL lifecycle level depending on version.
+- Event listeners (e.g., persist/update/delete events): intervene/observe entity lifecycles.
+- Jakarta Persistence lifecycle callbacks: `@PrePersist`, `@PostLoad`, `@PreUpdate`, `@PreRemove`, etc.
+- Hibernate integrators/services: bootstrap/infrastructure-level extensions.
 
-### 15.1. Chọn hook theo dữ liệu cần quan sát
+### 15.1. Choosing a Hook by Needed Data
 
-| Yêu cầu | Extension/cơ chế thường phù hợp |
+| Requirement | Typically Suitable Extension/Mechanism |
 |---|---|
-| Xem SQL Hibernate chuẩn bị | SQL logger hoặc `StatementInspector` |
-| Thêm comment/hint vào SQL được kiểm soát | `StatementInspector` hoặc query/dialect-specific API |
-| Biết entity nào được cập nhật | Entity listeners / domain layer / Hibernate events |
-| Kiểm tra điều kiện trước persist | Bean Validation, domain policy, constraints |
-| Ghi event nghiệp vụ sau thay đổi | Application service + outbox |
-| Đo execute duration và row count | JDBC instrumentation/APM/DB metrics |
-| Kiểm tra lazy loading/N+1 | Hibernate statistics, SQL tracing và tests |
-| Phân tách tenants và quyền | Hibernate multi-tenancy, repository/authorization/DB policy |
-| Sửa HQL/Criteria query semantics | Query construction layer, không phải SQL rewrite muộn |
-| Đổi mapping hoặc SQL AST/dialect rendering | Hibernate extension chuyên sâu phù hợp, không phải regex trên SQL |
+| See SQL Hibernate prepares | SQL logger or `StatementInspector` |
+| Add comment/hint to controlled SQL | `StatementInspector` or query/dialect-specific API |
+| Know which entity is updated | Entity listeners / domain layer / Hibernate events |
+| Check conditions before persist | Bean Validation, domain policy, constraints |
+| Record business event after change | Application service + outbox |
+| Measure execution duration and row count | JDBC instrumentation/APM/DB metrics |
+| Check lazy loading/N+1 | Hibernate statistics, SQL tracing, and tests |
+| Isolate tenants and permissions | Hibernate multi-tenancy, repository/authorization/DB policy |
+| Modify HQL/Criteria query semantics | Query construction layer, not late SQL rewriting |
+| Change mapping or SQL AST/dialect rendering | Appropriate deep Hibernate extension, not regex on SQL |
 
-### 15.2. Không nhầm onPrepareStatement legacy
+### 15.2. Do Not Confuse Legacy `onPrepareStatement`
 
-Một số phiên bản Hibernate cũ từng có những API interceptor liên quan SQL preparation. Khi dùng code mẫu trên internet, hãy kiểm tra **major version**. Với Hibernate ORM hiện đại, `StatementInspector` là extension point rõ ràng cho việc quan sát/biến đổi SQL text trước khi prepare.
+Some older Hibernate versions had interceptor APIs related to SQL preparation. When reading code samples online, check the **major version**. In modern Hibernate ORM, `StatementInspector` is the clear extension point for observing/transforming SQL text before preparation.
 
-Không copy signature từ Hibernate 4/5 vào Hibernate 6/7 mà không xem API tương ứng.
+Do not copy Hibernate 4/5 signatures into Hibernate 6/7 without checking the corresponding API.
 
-## 16. StatementInspector và HQL/Criteria query construction
+## 16. `StatementInspector` and HQL/Criteria Query Construction
 
 HQL:
 
@@ -970,11 +970,11 @@ List<PurchaseOrder> result =
     em.createQuery(cq).getResultList();
 ```
 
-Cả hai cuối cùng có thể sinh SQL được inspector quan sát.
+Both ultimately generate SQL observable by the inspector.
 
-### 16.1. Inspector không biết source API
+### 16.1. The Inspector Does Not Know the Source API
 
-Một SQL string có thể được sinh từ:
+A SQL string may be generated from:
 
 - `find()`.
 - HQL.
@@ -983,19 +983,19 @@ Một SQL string có thể được sinh từ:
 - Lazy loading.
 - Batch fetching.
 - Bulk DML.
-- Native SQL qua Hibernate.
+- Native SQL via Hibernate.
 
-Inspector chỉ nhìn SQL string, nên không tự biết query bắt nguồn từ method Java nào. Nếu cần correlation, cần marker/call context/trace instrumentation có kiểm soát.
+The inspector sees only the SQL string, so it does not automatically know which Java method originated the query. If correlation is needed, use controlled markers/call contexts/trace instrumentation.
 
-### 16.2. SQL shape có thể đổi khi mapping đổi
+### 16.2. SQL Shape Can Change When Mappings Change
 
-Thay fetch plan, inheritance, pagination, dialect, Hibernate minor version hoặc batch fetch settings có thể tạo SQL khác dù HQL source giữ nguyên. Vì vậy logic phụ thuộc exact SQL string phải được bảo vệ bằng integration tests và giới hạn phạm vi.
+Changing fetch plans, inheritance, pagination, dialect, Hibernate minor version, or batch fetch settings can produce different SQL even if HQL source remains identical. Therefore, logic depending on exact SQL strings must be guarded by integration tests and narrowly scoped.
 
-## 17. Query plan cache, prepared statements và tác động của SQL rewriting
+## 17. Query Plan Cache, Prepared Statements, and the Impact of SQL Rewriting
 
-Rất nhiều database/driver/connection pool dùng SQL text hoặc một dạng normalized text làm phần của statement/plan caching. Cách xử lý comment khác nhau theo sản phẩm và version.
+Many databases/drivers/connection pools use SQL text or a normalized form of it as part of statement/plan caching. Comment handling varies by product and version.
 
-Nếu inspector thêm marker động:
+If an inspector adds dynamic markers:
 
 ```text
 /* request: a1 */ select ...
@@ -1003,30 +1003,30 @@ Nếu inspector thêm marker động:
 /* request: a3 */ select ...
 ```
 
-thì từ góc nhìn string equality, đây là ba câu SQL khác nhau.
+from a string-equality standpoint, these are three distinct SQL statements.
 
-### 17.1. Tác hại có thể gặp
+### 17.1. Potential Harm
 
-- Prepared statement cache hit rate giảm.
-- Query plan cache có thêm entries.
-- Tăng compile/parse overhead.
-- APM/database monitoring phân tán cùng query shape thành nhiều tên.
-- Logs trở nên khó nhóm và tốn storage.
-- Có thể làm hỏng nhận diện “slow query” nếu tooling fingerprint dựa trên SQL text.
+- Reduced prepared statement cache hit rate.
+- Extra entries in the query plan cache.
+- Increased compile/parse overhead.
+- APM/database monitoring splits the same query shape into many names.
+- Logs become hard to group and consume more storage.
+- Can break "slow query" grouping if tooling fingerprints by SQL text.
 
-### 17.2. Không có quy tắc chung cho mọi database
+### 17.2. No Universal Rule Across All Databases
 
-Một số database normalize hoặc bỏ qua comments khi tạo plan cache key; một số driver/công cụ phân biệt text. Vì vậy cần kiểm tra môi trường thực tế.
+Some databases normalize or strip comments when forming plan cache keys; some drivers/tools distinguish raw text. Verify in your actual environment.
 
-**Quy tắc an toàn:** marker càng ổn định, scope càng rõ và số biến thể SQL càng ít thì rủi ro càng thấp.
+**Safety rule:** the more stable the marker, the clearer the scope, and the fewer SQL variants produced, the lower the risk.
 
-### 17.3. Return null khi không cần rewrite
+### 17.3. Return `null` When No Rewrite Is Needed
 
-Đừng luôn tạo một chuỗi mới bằng `sql.replace(...)` chỉ để trả lại SQL không đổi. Nếu không biến đổi, `return null` truyền tải ý định và tránh overhead không cần thiết.
+Do not always allocate a new string via `sql.replace(...)` just to return unchanged SQL. When not transforming, `return null` communicates intent and avoids unnecessary overhead.
 
-## 18. Thread-safety: SessionFactory inspector được chia sẻ
+## 18. Thread-Safety: A Shared `SessionFactory` Inspector
 
-Một inspector dùng chung có thể bị gọi đồng thời từ nhiều threads:
+A shared inspector can be called concurrently from multiple threads:
 
 ```text
 Request A thread -> Session A -> inspect(SQL A)
@@ -1034,9 +1034,9 @@ Request B thread -> Session B -> inspect(SQL B)
 Scheduled job    -> Session C -> inspect(SQL C)
 ```
 
-Nếu inspector chứa mutable state, phải thiết kế concurrency.
+If the inspector holds mutable state, concurrency must be designed properly.
 
-### 18.1. Counter thread-safe
+### 18.1. Thread-Safe Counter
 
 ```java
 public final class MetricsInspector
@@ -1056,11 +1056,11 @@ public final class MetricsInspector
 }
 ```
 
-`LongAdder` phù hợp counter có nhiều threads; kết quả `sum()` có thể là snapshot không nguyên tử khi concurrent updates diễn ra, thường chấp nhận cho metrics.
+`LongAdder` fits multi-threaded counters; `sum()` may be a non-atomic snapshot during concurrent updates, which is typically acceptable for metrics.
 
-### 18.2. Không dùng ArrayList chung không đồng bộ
+### 18.2. Do Not Use a Shared Unsynchronized `ArrayList`
 
-Sai:
+Wrong:
 
 ```java
 private final List<String> statements =
@@ -1073,21 +1073,21 @@ public String inspect(String sql) {
 }
 ```
 
-Trong SessionFactory đa luồng, `ArrayList` không thread-safe; còn có nguy cơ giữ vô hạn SQL strings trong memory.
+In a multi-threaded `SessionFactory`, `ArrayList` is not thread-safe; it also risks retaining unbounded SQL strings in memory.
 
-### 18.3. Thu thập theo giới hạn
+### 18.3. Bounded Collection
 
-Với inspector dùng cho test có thể dùng `CopyOnWriteArrayList` hoặc synchronized collection, nhưng chỉ nên thu thập giới hạn trong thời gian test. Với production, dùng bounded buffer/metrics aggregation/sampling và không giữ raw SQL vô hạn.
+For a test inspector, `CopyOnWriteArrayList` or a synchronized collection can be used, but only collect bounded amounts during tests. For production, use bounded buffers/metrics aggregation/sampling and never retain raw SQL unboundedly.
 
-## 19. Mối quan hệ với MDC và trace context
+## 19. Relationship with MDC and Trace Context
 
-Một số ứng dụng đặt correlation IDs trong MDC:
+Some applications store correlation IDs in MDC:
 
 ```java
 String traceId = MDC.get("traceId");
 ```
 
-Inspector có thể đọc MDC trong cùng thread rồi log SQL kèm trace ID:
+The inspector can read MDC on the same thread and log SQL with the trace ID:
 
 ```java
 @Override
@@ -1097,80 +1097,80 @@ public String inspect(String sql) {
 }
 ```
 
-Nếu log framework đang đưa `traceId` từ MDC vào log pattern, không cần chèn nó vào SQL string.
+If the logging framework already includes `traceId` from MDC in the log pattern, there is no need to inject it into the SQL string.
 
-### 19.1. Vì sao nên ưu tiên MDC/tracing cho correlation?
+### 19.1. Why Prefer MDC/Tracing for Correlation?
 
-- SQL text giữ ổn định.
-- Không tăng plan cache cardinality vì trace ID.
-- Không lộ token/user ID trong SQL comment.
-- Dễ liên kết logs của controller/service/repository.
-- Không cần biến đổi SQL do Hibernate sinh.
+- SQL text stays stable.
+- Does not inflate plan cache cardinality with trace IDs.
+- Does not leak tokens/user IDs in SQL comments.
+- Easy to correlate controller/service/repository logs.
+- No need to mutate Hibernate-generated SQL.
 
-### 19.2. Lưu ý thread model
+### 19.2. Note on Thread Models
 
-MDC thường gắn với thread. Với `@Async`, thread pools hoặc reactive workloads, context không tự được propagate trong mọi cấu hình. Dùng framework tracing/context propagation phù hợp và cleanup đúng.
+MDC is typically thread-bound. With `@Async`, thread pools, or reactive workloads, context does not automatically propagate across all configurations. Use proper framework tracing/context propagation and clean up properly.
 
-Inspector không nên lưu `currentTraceId` thành field singleton rồi đổi trước mỗi request.
+An inspector must not store `currentTraceId` as a singleton field mutated before each request.
 
-## 20. SQL formatting, whitespace và dialect
+## 20. SQL Formatting, Whitespace, and Dialects
 
-Một câu SQL Hibernate sinh có thể khác nhau theo:
+A SQL statement generated by Hibernate can vary by:
 
 - Dialect.
 - Database naming strategy.
-- Version Hibernate.
+- Hibernate version.
 - Mapped inheritance.
 - Fetch plan.
 - Pagination/locking.
 - CTE/window expressions.
-- Quoting của identifiers.
-- Bật/tắt SQL comments.
+- Identifier quoting.
+- Enabling/disabling SQL comments.
 - Driver-specific syntax.
 
-Ví dụ cùng nghiệp vụ phân trang có thể dùng:
+For instance, the same business pagination might use:
 
 ```sql
--- Một dialect:
+-- One dialect:
 select ... from orders order by id
 offset ? rows fetch next ? rows only
 ```
 
-hoặc:
+or:
 
 ```sql
--- Dialect khác:
+-- Another dialect:
 select ... from orders order by id
 limit ? offset ?
 ```
 
-### 20.1. Đừng gắn logic rewrite vào dấu cách cố định
+### 20.1. Do Not Tie Rewrite Logic to Fixed Whitespace
 
-Một condition như:
+A condition like:
 
 ```java
 if (sql.startsWith("select * from orders")) ...
 ```
 
-rất dễ sai vì Hibernate thường select từng cột, có alias, có comment trước `select` hoặc tên bảng đã quote.
+easily breaks because Hibernate usually selects individual columns, uses aliases, prepends comments before `select`, or quotes table names.
 
-Nếu chỉ cần đánh dấu query nội bộ, dùng comment marker hoặc một API query-level phù hợp. Nếu cần rewrite thật, phải thử nhiều SQL shapes và dialect.
+If you only need to tag an internal query, use a comment marker or a query-level API. If real rewriting is needed, test across SQL shapes and dialects.
 
-### 20.2. Không tự thay tên bảng theo regex
+### 20.2. Do Not Replace Table Names via Regex
 
-Ví dụ cố đổi:
+For example, trying to change:
 
 ```java
 sql.replace("orders", "orders_archive")
 ```
 
-có thể thay cả alias, tên cột, string literal hoặc subquery, làm SQL invalid hoặc cập nhật sai bảng.
+can also replace aliases, column names, string literals, or subqueries, making SQL invalid or updating the wrong table.
 
-Table routing/tenancy cần được thiết kế ở mapping/schema/connection level, không ở SQL string post-processing tùy tiện.
+Table routing/tenancy should be designed at the mapping/schema/connection level, not via ad-hoc SQL string post-processing.
 
-## 21. Phân biệt SELECT, INSERT, UPDATE, DELETE nếu chỉ để quan sát
+## 21. Distinguishing SELECT, INSERT, UPDATE, DELETE for Observation Only
 
-Một inspector có thể muốn đếm các loại statement. Cách đơn giản:
+An inspector might want to count statement types. A simple way:
 
 ```java
 @Override
@@ -1186,24 +1186,24 @@ public String inspect(String sql) {
 }
 ```
 
-Đoạn minh họa có thể hoạt động với SQL SELECT bắt đầu bằng keyword, nhưng chưa xử lý:
+This illustration works for SELECT SQL starting with the keyword, but does not handle:
 
-- CTE bắt đầu `WITH`.
-- Comments/hints trước keyword.
+- CTEs starting with `WITH`.
+- Comments/hints before the keyword.
 - `INSERT ... SELECT`.
 - Stored procedure syntax.
-- DDL hoặc DB-specific statements.
-- Keywords trong string literal.
+- DDL or DB-specific statements.
+- Keywords inside string literals.
 
-Vì vậy những counters dựa trên prefix chỉ nên được diễn giải **xấp xỉ theo SQL shape đã biết**, không coi là kiểm toán đầy đủ mọi loại DML.
+Thus prefix-based counters should only be interpreted **approximately for known SQL shapes**, not treated as a complete audit of all DML types.
 
-### 21.1. Nếu metrics cần chính xác
+### 21.1. If Metrics Must Be Accurate
 
-Muốn đếm SQL executions/latency/batches theo JDBC, dùng instrumentation ở JDBC/database level, nơi có thông tin statement lifecycle. StatementInspector chỉ là hook tại SQL preparation.
+To count SQL executions/latency/batches at the JDBC level, use JDBC/database-level instrumentation where statement lifecycle information exists. `StatementInspector` is strictly a hook at SQL preparation.
 
-## 22. Exception từ inspector ảnh hưởng transaction thế nào?
+## 22. How Do Exceptions from an Inspector Affect Transactions?
 
-Giả sử:
+Suppose:
 
 ```java
 @Override
@@ -1217,59 +1217,59 @@ public String inspect(String sql) {
 }
 ```
 
-Nếu inspector ném exception, quá trình chuẩn bị statement có thể bị chặn. Exception có thể lan lên service, khiến transaction bị rollback theo Spring rules khi thoát một `@Transactional` method.
+If the inspector throws an exception, statement preparation can be aborted. The exception can propagate to the service, causing the transaction to roll back per Spring rules when exiting a `@Transactional` method.
 
-Tuy nhiên:
+However:
 
-- Ngưỡng độ dài không chứng minh query nguy hiểm.
-- Không nên dùng throws dựa trên heuristic làm security enforcement chính.
-- Một production inspector lỗi có thể chặn rất nhiều DB operations.
-- SQL length có thể tăng hợp lệ do batch loading/IN predicates.
+- A length threshold does not prove a query is dangerous.
+- Heuristic-based throws should not be used as primary security enforcement.
+- A buggy production inspector can block many DB operations.
+- SQL length can legitimately grow due to batch loading/`IN` predicates.
 
-### 22.1. Fail-open hay fail-closed?
+### 22.1. Fail-Open or Fail-Closed?
 
-Nếu inspector phục vụ **observability không nhạy cảm**, lỗi instrumentation thường không nên làm hỏng nghiệp vụ; có thể bắt/giảm mức lỗi trong logging/metrics code.
+If the inspector serves **non-critical observability**, instrumentation errors usually should not break business functionality; catch/downgrade errors in logging/metrics code.
 
-Nếu inspector mang một chính sách SQL rewrite bắt buộc, cần thiết kế chặt chẽ và test; nhưng với security invariant, nên chuyển enforcement sang repository/DB authorization thay vì đặt sinh tử của hệ thống vào inspector.
+If the inspector enforces a mandatory SQL rewrite policy, design and test it rigorously; however, for security invariants, move enforcement to repository/DB authorization rather than staking system availability on the inspector.
 
-### 22.2. Đừng nuốt mọi RuntimeException từ code nghiệp vụ
+### 22.2. Do Not Swallow `RuntimeException`s from Business Code
 
-Một inspector không nên gọi domain service, network hoặc repository. Nếu làm vậy rồi nuốt exception, ứng dụng có thể che lỗi; nếu ném ra, nó có thể phá transaction. Thiết kế tốt nhất là giữ code inspector **nhỏ, thuần và xác định**.
+An inspector should not call domain services, networks, or repositories. If it does and swallows exceptions, it can hide bugs; if it throws, it can break transactions. The best design keeps inspector code **small, pure, and deterministic**.
 
-## 23. Những thay đổi SQL nào tương đối an toàn?
+## 23. Which SQL Modifications Are Relatively Safe?
 
-Theo mức độ rủi ro tăng dần:
+In increasing order of risk:
 
-| Mục đích | Ví dụ | Mức độ thận trọng |
+| Purpose | Example | Caution Level |
 |---|---|---|
-| Quan sát, không sửa | Log SQL shape hoặc counter | Thấp hơn, vẫn phải tránh secrets/overhead |
-| Thêm comment ổn định | `/* app:orders-v1 */` | Cần test dialect và cache effects |
-| Chèn optimizer hint có mục tiêu | Hint đúng DB/query/version | Cao, kiểm tra execution plan |
-| Thay schema/table name | Rewrite SQL identifiers | Rất cao; nên dùng mapping/connection routing |
-| Thêm tenant WHERE/security predicate | Nối chuỗi vào SQL | Không phù hợp làm security boundary |
-| Thay placeholders/parameter order | Thêm/bớt `?` | Không phù hợp; phá binding metadata |
-| Thay SQL command type | UPDATE thành DELETE | Nguy hiểm; không nên |
-| Gọi DB/network trong inspector | Lookup policy/audit | Không phù hợp; reentrancy/latency |
-| Rewrite query theo user input | Dynamic raw SQL | Nguy cơ injection và data leak |
+| Observe, do not modify | Log SQL shape or counter | Lower, still avoid secrets/overhead |
+| Add stable comment | `/* app:orders-v1 */` | Must test dialect and cache effects |
+| Insert targeted optimizer hint | Hint matching DB/query/version | High, verify execution plan |
+| Change schema/table name | Rewrite SQL identifiers | Very high; use mapping/connection routing instead |
+| Add tenant WHERE/security predicate | String concatenation into SQL | Unsuitable as a security boundary |
+| Change `?` placeholders/parameter order | Add/remove `?` | Unsuitable; breaks binding metadata |
+| Change SQL command type | UPDATE to DELETE | Dangerous; never do |
+| Call DB/network inside inspector | Policy/audit lookup | Unsuitable; reentrancy/latency |
+| Rewrite query from user input | Dynamic raw SQL | Injection and data leak risk |
 
-### 23.1. Điều kiện của một biến đổi SQL có chủ đích
+### 23.1. Conditions for a Purposeful SQL Transformation
 
-Một rewrite có thể được cân nhắc khi:
+A rewrite may be considered when:
 
-1. Có lý do kỹ thuật cụ thể đo được.
-2. Target là một SQL shape đã xác định.
-3. Không làm thay đổi số lượng/thứ tự JDBC parameters.
-4. Không thay đổi business semantics.
-5. Hỗ trợ dialect/version được kiểm soát.
-6. Có feature flag hoặc rollback mechanism.
-7. Có integration tests trên database thật hoặc gần production.
-8. Có metrics để phát hiện regression.
+1. There is a specific, measurable technical reason.
+2. The target is a well-defined SQL shape.
+3. JDBC parameter count and order remain unchanged.
+4. Business semantics remain unchanged.
+5. Supported dialects/versions are controlled.
+6. There is a feature flag or rollback mechanism.
+7. Integration tests exist on a real or production-like database.
+8. Metrics exist to detect regressions.
 
-Nếu thiếu một trong các yếu tố trên, ưu tiên sửa query/Hibernate mapping hoặc dùng JDBC/database tuning thay vì inspector.
+If any of these conditions is missing, prefer fixing the query/Hibernate mapping or using JDBC/database tuning rather than the inspector.
 
-## 24. Ví dụ inspector quan sát SQL phục vụ integration test
+## 24. Example SQL-Observing Inspector for Integration Tests
 
-Một test inspector:
+A test inspector:
 
 ```java
 import java.util.List;
@@ -1297,20 +1297,20 @@ public final class CapturingStatementInspector
 }
 ```
 
-Nó dùng collection thread-safe; phù hợp test nhỏ, **không** dùng làm production logger với SQL vô hạn.
+It uses a thread-safe collection; suitable for small tests, **not** as a production logger storing unbounded SQL.
 
-### 24.1. Kiểm thử số SELECT của một use case
+### 24.1. Testing SELECT Counts of a Use Case
 
-Giả sử tạo Session/EntityManager test được gắn inspector phù hợp. Một test có thể:
+Suppose a test `Session`/`EntityManager` is created with the inspector attached. A test can:
 
-1. Tạo data fixture.
-2. Flush/clear để fixture setup không lẫn SQL đo.
-3. Xóa captured statements.
-4. Gọi use case truy xuất orders.
-5. Quan sát những SQL statements Hibernate chuẩn bị.
-6. Xác nhận query shapes hoặc số SELECT trong phạm vi test.
+1. Create fixture data.
+2. Flush/clear so fixture setup SQL does not mix with measured SQL.
+3. Clear captured statements.
+4. Invoke the order-retrieval use case.
+5. Inspect the SQL statements Hibernate prepared.
+6. Assert query shapes or SELECT count within the test scope.
 
-Ví dụ pseudo-test:
+Pseudo-test example:
 
 ```java
 inspector.clearCaptured();
@@ -1328,25 +1328,25 @@ assertThat(selectCount)
     .isLessThanOrEqualTo(3);
 ```
 
-Đây là **test minh họa**; code giả định đã đăng ký inspector vào SessionFactory/Session mà service sử dụng và không có background SQL chen vào. Với CTE hoặc comments trước SELECT, heuristic prefix cần điều chỉnh.
+This is an **illustrative test**; the code assumes the inspector is registered on the `SessionFactory`/`Session` used by the service and no background SQL interferes. With CTEs or comments before `SELECT`, the prefix heuristic must be adjusted.
 
-### 24.2. Đừng test exact SQL string không cần thiết
+### 24.2. Do Not Assert Exact SQL Strings Unnecessarily
 
-Exact SQL thường thay đổi theo Hibernate version, quoting, alias, dialect và select-column order. Test so sánh nguyên văn từng ký tự có thể giòn.
+Exact SQL often changes across Hibernate versions, quoting, aliases, dialects, and select-column ordering. Character-for-character assertions can be brittle.
 
-Ưu tiên kiểm thử:
+Prefer testing:
 
-- Số lượng statement tương đối.
-- Query có JOIN/FK predicate quan trọng.
-- Không có N+1 trong use case.
-- Kết quả nghiệp vụ đúng.
-- Rewritten SQL được database chấp nhận khi có hint/comment.
+- Relative statement counts.
+- Whether the query includes critical JOIN/FK predicates.
+- Absence of N+1 in the use case.
+- Correct business results.
+- Rewritten SQL accepted by the database when hints/comments are used.
 
-Nếu cần assert exact SQL cho một rewrite, đó phải là integration test chủ đích gắn với Hibernate/dialect version cụ thể.
+If exact SQL must be asserted for a rewrite, make it a targeted integration test tied to a specific Hibernate/dialect version.
 
-## 25. SQL comments theo từng query thay vì sửa toàn bộ bằng inspector
+## 25. Per-Query SQL Comments Instead of Modifying Everything via Inspector
 
-Một lựa chọn nhẹ hơn cho SQL tagging là Hibernate `Query.setComment(...)`.
+A lighter option for SQL tagging is Hibernate `Query.setComment(...)`.
 
 ```java
 var query = em.createQuery("""
@@ -1363,43 +1363,43 @@ List<PurchaseOrder> orders = query
     .getResultList();
 ```
 
-Khi `hibernate.use_sql_comments` được bật và API provider render comment, generated SQL có thể mang marker đã định nghĩa.
+When `hibernate.use_sql_comments` is enabled and the provider API renders comments, the generated SQL can carry the defined marker.
 
-### 25.1. Khi nào đủ dùng setComment?
+### 25.1. When Is `setComment` Enough?
 
-Nếu mục tiêu chỉ để:
+If the goal is solely to:
 
-- Nhận ra query trong SQL log.
-- Phân biệt các query quan trọng.
-- Hỗ trợ DBA/tracing xem nguồn truy vấn.
+- Recognize a query in SQL logs.
+- Distinguish important queries.
+- Help DBAs/tracing see the query origin.
 
-thì `setComment` có thể đủ, không cần tự viết inspector.
+then `setComment` may suffice without writing a custom inspector.
 
-### 25.2. Khi nào vẫn cần inspector?
+### 25.2. When Is an Inspector Still Needed?
 
-Nếu yêu cầu là biến đổi cuối đường SQL generation mà query-level API không hỗ trợ hoặc cần quan sát mọi statement của Hibernate, inspector vẫn phù hợp hơn.
+If you need a final transformation at the end of SQL generation unsupported by query-level APIs, or need to observe every Hibernate statement, an inspector remains more suitable.
 
-### 25.3. Không sử dụng tên action động như user input
+### 25.3. Do Not Use Dynamic Action Names Like User Input
 
-Marker tốt:
+Good marker:
 
 ```text
 orders-list-by-status-v1
 ```
 
-Marker rủi ro:
+Risky marker:
 
 ```text
 user-{email}-request-{uuid}-token-{...}
 ```
 
-Marker phải tránh PII, secrets và high-cardinality SQL text.
+Markers must avoid PII, secrets, and high-cardinality SQL text.
 
-## 26. Cách gắn một stable comment cho nhóm SQL theo whitelist
+## 26. Attaching a Stable Comment for a Whitelisted SQL Group
 
-Một cách khả thi là chỉ gắn comment cho SQL từ một danh sách SQL shapes chính xác do ứng dụng kiểm soát. Tuy nhiên, so khớp full SQL string có thể giòn.
+One feasible approach is attaching a comment only to SQL from an application-controlled list of exact SQL shapes. However, matching full SQL strings can be brittle.
 
-Một thiết kế trung gian:
+An intermediate design:
 
 ```java
 public final class WhitelistedSqlCommentInspector
@@ -1426,59 +1426,59 @@ public final class WhitelistedSqlCommentInspector
 }
 ```
 
-Đây là ví dụ kỹ thuật dựa trên comments đã được Hibernate render, chỉ dùng khi toàn bộ marker là constants nội bộ được validate trước khi tạo inspector.
+This is a technical example relying on comments already rendered by Hibernate, used only when all markers are internal constants validated before constructing the inspector.
 
-### 26.1. Điều gì còn phải kiểm thử?
+### 26.1. What Else Must Be Tested?
 
-- `hibernate.use_sql_comments` thực sự bật.
-- Query comment xuất hiện đúng dạng mong đợi.
-- Không chèn comment trùng khi có nhiều nguồn.
-- Dialect chấp nhận prefix comment.
-- Parameter positions không thay đổi.
-- Hibernate minor upgrade có ảnh hưởng comment formatting không.
-- SQL text không chứa marker giống một literal tùy ý từ người dùng.
+- `hibernate.use_sql_comments` is actually enabled.
+- Query comments appear in the expected format.
+- No duplicate comments inserted from multiple sources.
+- Dialect accepts prefix comments.
+- Parameter positions remain unchanged.
+- Hibernate minor upgrades do not alter comment formatting.
+- SQL text does not contain a marker-like arbitrary user literal.
 
-Đối với bài toán quan sát đơn giản, việc viết lại như vậy có thể không đáng so với logging. Chỉ áp nếu giá trị vận hành rõ ràng.
+For simple observation tasks, such rewriting may not be worth the complexity compared to logging. Apply only if operational value is clear.
 
-## 27. Đừng dùng StatementInspector để tạo SQL audit trail
+## 27. Do Not Use `StatementInspector` to Build a SQL Audit Trail
 
-Một số hệ thống muốn “ghi lại mọi SQL thay đổi dữ liệu để audit”. Inspector thiếu thông tin thiết yếu:
+Some systems want to "log every SQL modifying data for auditing." The inspector lacks essential information:
 
 - Bound parameter values.
 - Actor/resource semantics.
-- Số hàng thực sự thay đổi.
+- Actual number of rows modified.
 - Transaction commit/rollback outcome.
-- Database trigger/side-effect.
-- External writes không qua Hibernate.
+- Database trigger/side effects.
+- External writes outside Hibernate.
 
-### 27.1. Sự khác nhau giữa SQL trace và audit nghiệp vụ
+### 27.1. Difference Between SQL Trace and Business Audit
 
-| SQL trace | Audit nghiệp vụ |
+| SQL Trace | Business Audit |
 |---|---|
-| `UPDATE orders SET status=? WHERE id=?` | “User A approved Order 123” |
-| Có thể thiếu parameter values | Có actor, action, resource, time |
-| Có thể ghi statement trước execute | Chỉ ghi event theo outcome/transaction policy |
-| Chứa thông tin kỹ thuật | Chứa sự kiện domain có ý nghĩa |
-| Không tự bảo đảm retention/compliance | Có schema, retention, access control |
-| Có thể thiếu external SQL | Được thiết kế bao đúng các business paths |
+| `UPDATE orders SET status=? WHERE id=?` | "User A approved Order 123" |
+| May lack parameter values | Has actor, action, resource, timestamp |
+| May record statement before execution | Records events per outcome/transaction policy |
+| Contains technical details | Contains meaningful domain events |
+| Does not guarantee retention/compliance | Has schema, retention, access control |
+| May miss external SQL | Designed to cover the right business paths |
 
-Nếu cần audit bền vững, dùng outbox/audit entity/database logging phù hợp và áp chính sách bảo vệ dữ liệu riêng.
+If durable auditing is required, use an appropriate outbox/audit entity/database logging and apply separate data protection policies.
 
-### 27.2. SQL trace vẫn có giá trị
+### 27.2. SQL Tracing Still Has Value
 
-Không có nghĩa SQL trace vô dụng. Nó rất hữu ích để:
+That does not mean SQL tracing is useless. It is very helpful for:
 
-- Điều tra query shape.
-- Phát hiện N+1.
-- Tìm SQL do mapping sinh.
-- Xác minh hint/comment.
-- Hỗ trợ DBA xem execution plan.
+- Investigating query shapes.
+- Detecting N+1.
+- Finding SQL generated by mappings.
+- Verifying hints/comments.
+- Helping DBAs inspect execution plans.
 
-Chỉ cần gọi đúng tên và không thay audit contract bằng SQL inspection.
+Simply name it accurately and do not replace an audit contract with SQL inspection.
 
-## 28. Transaction và thời điểm gọi inspect
+## 28. Transactions and When `inspect` Is Called
 
-Trong Spring:
+In Spring:
 
 ```java
 @Transactional
@@ -1492,45 +1492,45 @@ public void approveInvoice(Long invoiceId) {
 }
 ```
 
-Một SELECT có thể được chuẩn bị trong `find`. UPDATE có thể được chuẩn bị **sau khi method body gần hoàn thành**, tại flush do Hibernate hoặc transaction commit.
+A SELECT may be prepared during `find`. The UPDATE may be prepared **near the end of the method**, during flush by Hibernate or at transaction commit.
 
-Do đó, inspector thường thấy SQL khi Hibernate thực sự chuẩn bị statement, **không nhất thiết ngay lúc setter được gọi**.
+Therefore, the inspector typically sees SQL when Hibernate actually prepares the statement, **not necessarily when the setter is called**.
 
-### 28.1. Điều này ảnh hưởng logging
+### 28.1. How This Affects Logging
 
-Nếu inspector muốn biết “dòng code nào đã tạo UPDATE”, stack trace tại thời điểm prepare có thể trỏ đến flush/transaction infrastructure chứ không trỏ đến `invoice.approve()`.
+If the inspector tries to determine "which line of code produced the UPDATE," the stack trace at preparation time may point to flush/transaction infrastructure rather than `invoice.approve()`.
 
-Dùng tracing ở application service/ORM statistics và hiểu dirty checking pipeline; đừng gắn SQL statement vào một setter dựa trên stack trace đơn giản.
+Use application-service tracing/ORM statistics and understand the dirty checking pipeline; do not attribute a SQL statement to a setter based on a naive stack trace.
 
-### 28.2. Inspector thấy SQL chưa chắc transaction đã commit
+### 28.2. Inspector Seeing SQL Does Not Mean Transaction Committed
 
-Một UPDATE có thể được chuẩn bị/executed rồi transaction rollback. SQL inspection không chứng minh dữ liệu cuối cùng được ghi bền vững.
+An UPDATE may be prepared/executed and then the transaction rolls back. SQL inspection does not prove data was durably persisted.
 
-### 28.3. Batching làm thay đổi quan sát thời điểm
+### 28.3. Batching Changes Timing Observation
 
-Với JDBC batching, Hibernate có thể chuẩn bị statement rồi gửi các parameter sets trong batch sau đó. Inspector không phải callback cho từng batch execution.
+With JDBC batching, Hibernate may prepare a statement and later send parameter sets in a batch. The inspector is not a callback for each batch execution.
 
-## 29. Những nguồn SQL đặc biệt
+## 29. Special SQL Sources
 
-### 29.1. Entity INSERT với IDENTITY
+### 29.1. Entity INSERT with IDENTITY
 
-Với `GenerationType.IDENTITY`, Hibernate có thể phải insert sớm để nhận generated key, làm thời điểm inspect/prepare khác entity SEQUENCE được batch ở flush.
+With `GenerationType.IDENTITY`, Hibernate may have to insert early to obtain the generated key, making inspect/prepare timing different from `SEQUENCE` entities batched at flush.
 
-### 29.2. Sequence queries
+### 29.2. Sequence Queries
 
-Một số identifier strategies/dialects cần gọi sequence hoặc lấy generated values. Những SQL statements liên quan generator có thể đi qua các đường JDBC/ORM riêng; không suy luận mọi thao tác lấy sequence đều xuất hiện cùng cách như SELECT entity.
+Some identifier strategies/dialects call sequences or retrieve generated values. Generator-related SQL statements may go through distinct JDBC/ORM paths; do not assume every sequence fetch appears identically to an entity SELECT.
 
-### 29.3. Multi-table mutation
+### 29.3. Multi-Table Mutations
 
-Bulk DELETE/UPDATE trên entity inheritance `JOINED` có thể sinh nhiều physical SQL statements. Inspector có thể được gọi cho từng statement được chuẩn bị, không chỉ một lần cho HQL mutation.
+Bulk DELETE/UPDATE on `JOINED` inheritance entities can generate multiple physical SQL statements. The inspector may be called for each prepared statement, not just once per HQL mutation.
 
-### 29.4. Schema generation/DDL
+### 29.4. Schema Generation/DDL
 
-Không mặc định mọi DDL trong Hibernate bootstrap hoặc migration đều đi qua cùng pipeline Session JDBC statement preparation. StatementInspector không phải công cụ kiểm toán toàn bộ schema changes.
+Do not assume all DDL during Hibernate bootstrap or migrations goes through the same Session JDBC statement preparation pipeline. `StatementInspector` is not an auditing tool for all schema changes.
 
-## 30. SQL rewrite và parameter placeholders
+## 30. SQL Rewriting and Parameter Placeholders
 
-Một câu SQL:
+A SQL statement:
 
 ```sql
 update products
@@ -1538,7 +1538,7 @@ set price = ?
 where id = ? and version = ?
 ```
 
-Hibernate bind parameters theo metadata tương ứng:
+Hibernate binds parameters per corresponding metadata:
 
 ```text
 1: new price
@@ -1546,7 +1546,7 @@ Hibernate bind parameters theo metadata tương ứng:
 3: expected version
 ```
 
-Nếu inspector đổi:
+If the inspector changes it to:
 
 ```sql
 update products
@@ -1554,105 +1554,105 @@ set price = ?
 where id = ?
 ```
 
-thì Hibernate có thể vẫn cố bind tham số thứ ba; driver có thể báo “parameter index out of range”.
+Hibernate may still attempt to bind the third parameter; the driver may report "parameter index out of range."
 
-Nguy hiểm hơn, nếu chỉ **đổi thứ tự** hai placeholders còn cùng count, binding có thể thành công nhưng gán sai giá trị.
+More dangerously, if you **swap the order** of two placeholders with the same count, binding may succeed yet assign the wrong values.
 
-### 30.1. Quy tắc bất biến
+### 30.1. Invariant Rules
 
-Một biến đổi an toàn phải giữ:
+A safe transformation must preserve:
 
-- Số lượng placeholders.
-- Thứ tự placeholders.
-- Vai trò dữ liệu của từng placeholder.
-- Projection columns/aliases mà Hibernate kỳ vọng mapping.
+- Placeholder count.
+- Placeholder order.
+- Data role of each placeholder.
+- Projection columns/aliases Hibernate expects to map.
 - SQL command type.
-- Kiểu kết quả/returning semantics.
+- Result/returning semantics.
 - Locking/pagination semantics.
-- Tất cả tenant/soft-delete/security predicates đã được ORM sinh.
+- All tenant/soft-delete/security predicates generated by the ORM.
 
-Vì những điều kiện ấy khó kiểm chứng với string rewriting, **hạn chế biến đổi vào comments/hints đã được test** và để query semantics ở tầng cao hơn.
+Because these invariants are hard to verify with string rewriting, **restrict transformations to tested comments/hints** and leave query semantics at higher layers.
 
-### 30.2. JDBC question mark không phải mọi dấu hỏi đều là bind
+### 30.2. Not Every `?` in SQL Is a JDBC Bind Parameter
 
-Một số SQL dialect/operator có thể sử dụng dấu `?` như cú pháp SQL (ví dụ operator đặc thù). Hibernate/driver xử lý parameter binding theo pipeline riêng. Đếm ký tự `?` trong chuỗi SQL bằng regex không phải cách đáng tin để xác minh bind metadata.
+Some SQL dialects/operators use `?` as SQL syntax (e.g., specialized operators). Hibernate/drivers handle parameter binding via separate pipelines. Counting `?` characters in a SQL string with regex is not a reliable way to verify bind metadata.
 
-## 31. Bảo mật logging và SQL comments
+## 31. Logging Security and SQL Comments
 
-### 31.1. Không log secrets
+### 31.1. Do Not Log Secrets
 
-Nếu inspector ghi toàn SQL vào log, code khác dùng native SQL với literal secret có thể làm lộ dữ liệu. Cần:
+If an inspector logs full SQL, other code using native SQL with literal secrets can leak data. You should:
 
-- Tránh đưa secrets vào SQL literals ngay từ đầu.
-- Dùng bind parameters.
-- Bật log levels theo môi trường.
-- Redact và giới hạn access/retention.
-- Kiểm tra log forwarding đến SaaS APM.
+- Avoid putting secrets in SQL literals in the first place.
+- Use bind parameters.
+- Set log levels per environment.
+- Redact and restrict access/retention.
+- Check log forwarding to SaaS APMs.
 
-### 31.2. Không gắn user email/token vào comments
+### 31.2. Do Not Embed User Emails/Tokens in Comments
 
 ```text
 /* user=alice@example.com token=abc... */
 ```
 
-có thể xuất hiện trong database logs, query statistics, support dumps. Thay bằng marker ổn định không nhạy cảm.
+can show up in database logs, query statistics, and support dumps. Use stable, non-sensitive markers instead.
 
-### 31.3. Không thiết kế SQL comment injection
+### 31.3. Prevent SQL Comment Injection
 
-Nếu comment nối từ dữ liệu client:
+If a comment is concatenated from client data:
 
 ```java
 return "/* " + requestHeader + " */ " + sql;
 ```
 
-input chứa `*/` có thể kết thúc comment và đưa thêm SQL vào chuỗi. Không dùng dữ liệu không tin cậy trong SQL rewrite. Nếu một marker bắt buộc có dynamic fragment, cần whitelist character set và độ dài rất chặt, nhưng thường nên chuyển nó sang tracing context ngoài SQL.
+input containing `*/` can terminate the comment and inject arbitrary SQL. Never use untrusted data in SQL rewrites. If a marker must include a dynamic fragment, enforce strict character-set and length whitelists, though it usually belongs in tracing context outside SQL.
 
-## 32. Multi-tenant Hibernate và SQL inspection
+## 32. Multi-Tenant Hibernate and SQL Inspection
 
-Trong hệ thống có nhiều tổ chức, inspector có thể được cấu hình một lần ở SessionFactory và nhận SQL từ nhiều tenants.
+In multi-organization systems, an inspector may be configured once on `SessionFactory` and receive SQL from many tenants.
 
-Không giữ mutable field `currentTenant` trong singleton. Đừng dùng inspector để đoán tenant bằng SQL text.
+Do not hold a mutable `currentTenant` field in a singleton. Do not use the inspector to guess tenants from SQL text.
 
-### 32.1. Quan sát tenant predicate không đủ để chứng minh isolation
+### 32.1. Observing a Tenant Predicate Is Not Enough to Prove Isolation
 
-Ví dụ inspector thấy:
+For example, the inspector sees:
 
 ```sql
 select ... from documents where tenant_id = ?
 ```
 
-Điều đó không chứng minh:
+That does not prove:
 
-- Parameter bind là tenant đúng.
-- Caller đã được xác thực.
-- Tenant ID có được authorization.
-- L2 cache hit có bypass SQL không.
-- Native SQL/bulk DML cũng có predicate.
-- Associations và direct `find` đều scoped.
+- The bound parameter is the right tenant.
+- The caller is authenticated.
+- The tenant ID is authorized.
+- L2 cache hits did not bypass SQL.
+- Native SQL/bulk DML also include the predicate.
+- Associations and direct `find` calls are all scoped.
 
-StatementInspector giúp nhìn một phần SQL pipeline, không là một chứng nhận bảo mật.
+`StatementInspector` lets you see part of the SQL pipeline, not serve as a security certification.
 
-### 32.2. Không rewrite schema theo tenant bằng replace()
+### 32.2. Do Not Rewrite Schemas per Tenant via `replace()`
 
-Sai:
+Wrong:
 
 ```java
 return sql.replace("public.", currentTenant + ".");
 ```
 
-Vì tenant context có thể sai, string có thể xuất hiện ở nhiều nơi, driver/dialect quoting phức tạp, và SQL query plan/cache bị biến đổi tùy request.
+Because tenant context can be wrong, the string can appear in multiple places, driver/dialect quoting is complex, and SQL query plans/caches vary per request.
 
-Dùng multi-tenant connection provider/schema routing hoặc Hibernate mapping có hỗ trợ thực sự.
+Use multi-tenant connection providers/schema routing or properly supported Hibernate mappings.
 
-### 32.3. Cache hits có thể làm SQL biến mất
+### 32.3. Cache Hits Can Make SQL Disappear
 
-Nếu Hibernate trả entity từ L1/L2 mà không chuẩn bị JDBC SELECT, inspector sẽ không thấy query ấy. Vì vậy số lần inspector ghi SQL không bằng số lần application đọc entity hay số lần quyền được kiểm tra.
+If Hibernate returns an entity from L1/L2 without preparing a JDBC SELECT, the inspector will not see that query. Thus the number of SQL statements recorded by the inspector does not equal the number of entity reads or permission checks.
 
-Authorization cần độc lập với cache hit/miss.
+Authorization must be independent of cache hits/misses.
 
-## 33. Dùng StatementInspector để hỗ trợ chẩn đoán N+1
+## 33. Using `StatementInspector` to Assist N+1 Diagnosis
 
-Một màn hình tải 20 đơn:
+A screen loads 20 orders:
 
 ```java
 List<PurchaseOrder> orders = em.createQuery("""
@@ -1668,99 +1668,99 @@ for (PurchaseOrder o : orders) {
 }
 ```
 
-Nếu `lines` là lazy to-many collection và chưa cached/batched, Hibernate có thể thực hiện:
+If `lines` is a lazy to-many collection and not cached/batched, Hibernate may execute:
 
 ```text
 1 SELECT orders
-20 SELECT order_lines (mỗi order một câu)
+20 SELECT order_lines (one per order)
 ---------------------
-21 SELECT
+21 SELECTs
 ```
 
-Inspector có thể ghi nhận các SQL shapes lặp lại và giúp phát hiện tình huống này.
+The inspector can capture repeated SQL shapes and help spot this situation.
 
-### 33.1. Phương án sửa nằm ở fetch plan, không phải inspector
+### 33.1. Fixes Belong in the Fetch Plan, Not the Inspector
 
-- DTO projection trực tiếp.
-- `JOIN FETCH` phù hợp khi không paginate collection.
-- `@BatchSize` hoặc batch fetching.
-- EntityGraph.
-- Query chọn IDs rồi fetch associations theo một lần/chunks.
-- Thiết kế endpoint không đọc collection nếu không cần.
+- Direct DTO projections.
+- `JOIN FETCH` when not paginating collections.
+- `@BatchSize` or batch fetching.
+- `EntityGraph`.
+- Selecting IDs first then fetching associations in one call/chunks.
+- Designing endpoints not to touch collections if unneeded.
 
-Không dùng inspector để tự thay SELECT thành JOIN FETCH trên SQL string. Hibernate còn cần mapping result-set/entity hydration tương ứng.
+Do not use an inspector to turn `SELECT` into `JOIN FETCH` on the SQL string. Hibernate also needs matching result-set mapping/entity hydration.
 
-### 33.2. Cần phân biệt batch fetching
+### 33.2. Distinguish Batch Fetching
 
-Nếu Hibernate gộp lazy collection loads bằng `IN (?, ?, ...)`, số SELECT có thể giảm đáng kể. Inspector có thể hỗ trợ quan sát SQL sau khi tuning, nhưng đếm statements không cho biết toàn bộ response time.
+If Hibernate batches lazy collection loads using `IN (?, ?, ...)`, SELECT counts can drop significantly. The inspector can help observe SQL after tuning, though counting statements does not tell the whole response-time story.
 
-## 34. Test rewrite trên đúng database dialect
+## 34. Testing Rewrites on the Target Database Dialect
 
-Nếu inspector thật sự chèn SQL comment/hint, test phải có hai nhóm: **tính đúng dữ liệu** và **tác động của SQL rewrite**.
+If an inspector actually injects SQL comments/hints, tests must cover two groups: **data correctness** and **impact of SQL rewriting**.
 
-### 34.1. Test SELECT
+### 34.1. Testing SELECT
 
-- Query trả đúng tập rows.
-- Các parameters vẫn bind đúng.
-- Pagination/locking vẫn hoạt động.
-- Query dùng CTE/subquery có bị rewrite nhầm không.
-- SQL query cache/prepared statements có bị tác động không.
+- Query returns the right row set.
+- Parameters still bind properly.
+- Pagination/locking still work.
+- Queries using CTEs/subqueries are not mis-rewritten.
+- SQL query caches/prepared statements are not adversely affected.
 
-### 34.2. Test INSERT/UPDATE/DELETE
+### 34.2. Testing INSERT/UPDATE/DELETE
 
-- Insert entity thành công.
-- Optimistic version update hoạt động.
-- DELETE với foreign key/cascade không bị thay semantics.
-- Batch insert/update không lỗi.
-- Bulk HQL DML không bị matcher áp nhầm hint.
+- Entity insertion succeeds.
+- Optimistic version updates work.
+- DELETE with foreign keys/cascades preserves semantics.
+- Batch insert/update does not error.
+- Bulk HQL DML is not matched erroneously by a hint matcher.
 
-### 34.3. Test SQL đặc biệt
+### 34.3. Testing Special SQL
 
 - Quoted identifiers.
 - Multi-line SQL.
-- SQL đã có comments.
-- Query starts with WITH.
+- SQL already containing comments.
+- Queries starting with `WITH`.
 - Vendor-specific pagination.
 - Lock clauses.
 - Generated IDs/sequence calls.
 - Native queries.
-- Multi-table inheritance mutation.
+- Multi-table inheritance mutations.
 
-### 34.4. Test khi nâng cấp Hibernate
+### 34.4. Testing on Hibernate Upgrades
 
-SQL alias/naming, AST rendering và dialect behavior có thể đổi qua major/minor versions. Khi inspector phụ thuộc query shape, cần chạy integration tests sau upgrade trước khi deploy.
+SQL aliases/naming, AST rendering, and dialect behavior can change across major/minor versions. When an inspector depends on query shapes, run integration tests after upgrading before deploying.
 
-### 34.5. Test query plan
+### 34.5. Testing Query Plans
 
-Một hint đúng cú pháp **không đảm bảo query nhanh hơn**. Kiểm tra `EXPLAIN`/`EXPLAIN ANALYZE` hoặc công cụ tương ứng với dữ liệu đủ đại diện, đo latency, IO, CPU và lock waits. Có feature flag để tắt hint khi thống kê/index thay đổi.
+A syntactically valid hint **does not guarantee a faster query**. Check `EXPLAIN`/`EXPLAIN ANALYZE` or equivalent tools on representative data, measuring latency, I/O, CPU, and lock waits. Have a feature flag to disable the hint if statistics/indexes change.
 
-## 35. Kiểm thử cấu hình inspector có thật sự được dùng
+## 35. Testing That Inspector Configuration Is Actually Used
 
-Một lỗi cấu hình phổ biến là viết class đúng nhưng Hibernate không nhận instance đó, hoặc service dùng một SessionFactory khác.
+A common configuration mistake is writing the class properly, yet Hibernate never receives that instance, or the service uses a different `SessionFactory`.
 
-Một integration test có thể:
+An integration test can:
 
-1. Khởi động Spring context thật.
-2. Đảm bảo inspector bean được đăng ký vào Hibernate SessionFactory.
-3. Thực hiện một query qua repository/EntityManager.
-4. Xác nhận inspector quan sát SQL.
-5. Kiểm tra không ghi SQL sau khi tắt cấu hình/test profile.
+1. Start the real Spring context.
+2. Ensure the inspector bean is registered on Hibernate's `SessionFactory`.
+3. Execute a query via repository/`EntityManager`.
+4. Confirm the inspector observed the SQL.
+5. Verify SQL is not logged when the config/test profile is off.
 
-### 35.1. Không kiểm tra bằng việc gọi inspect() trực tiếp rồi kết luận integration đúng
+### 35.1. Do Not Test by Calling `inspect()` Directly and Concluding Integration Works
 
-`inspector.inspect("select 1")` chỉ là unit test của method Java. Nó không chứng minh SessionFactory đã cấu hình inspector hay Hibernate thực sự dùng nó.
+`inspector.inspect("select 1")` only unit-tests the Java method. It does not prove `SessionFactory` configured the inspector or that Hibernate uses it.
 
-Cần test qua đường JPA/Hibernate thật để xác nhận integration.
+Test through the real JPA/Hibernate path to verify integration.
 
-### 35.2. Multiple EntityManagerFactory
+### 35.2. Multiple `EntityManagerFactory` Beans
 
-Ứng dụng có nhiều datasources/JPA persistence units có thể tạo nhiều EntityManagerFactories. Đăng ký inspector cho factory A không có nghĩa query qua factory B cũng đi qua nó.
+Applications with multiple datasources/JPA persistence units may create multiple `EntityManagerFactory` instances. Registering an inspector on factory A does not mean queries on factory B pass through it.
 
-Hãy xác định factory nào chịu trách nhiệm và gắn configuration tương ứng.
+Identify which factory is responsible and attach configuration accordingly.
 
-## 36. Ví dụ ứng dụng hoàn chỉnh: quan sát SQL bằng Spring bean
+## 36. Complete Application Example: Observing SQL via a Spring Bean
 
-Một implementation đọc-only, không can thiệp SQL, phù hợp làm nền cho observability:
+A read-only implementation that does not touch SQL, suitable as a baseline for observability:
 
 ```java
 package com.example.persistence;
@@ -1777,7 +1777,7 @@ public final class ProductionSafeInspector
 
     @Override
     public String inspect(String sql) {
-        // Không ghi nội dung SQL mặc định vào production log.
+        // Do not log SQL content by default in production logs.
         if (LOG.isTraceEnabled()) {
             LOG.trace(
                 "Hibernate is preparing SQL (length={})",
@@ -1812,30 +1812,30 @@ public class PersistenceDiagnosticsConfig {
 }
 ```
 
-Đây là ví dụ ứng dụng dùng Spring Boot/JPA integration hỗ trợ `HibernatePropertiesCustomizer`. Nếu dùng Spring Framework thuần hoặc Hibernate bootstrap không qua Boot, đăng ký vào bootstrap tương ứng.
+This is an application example using Spring Boot/JPA integration supporting `HibernatePropertiesCustomizer`. If using plain Spring Framework or Hibernate bootstrap without Boot, register it at the corresponding bootstrap point.
 
-### 36.1. Lợi ích
+### 36.1. Benefits
 
-- Inspector được DI quản lý.
-- Chỉ phát log metadata khi TRACE bật.
-- Không lộ raw SQL/parameters mặc định.
-- Không thay SQL.
-- Không phụ thuộc request-level mutable state.
-- Có thể mở rộng thêm metrics đã được thiết kế/giới hạn.
+- Inspector is managed by DI.
+- Only emits metadata logs when TRACE is enabled.
+- Does not expose raw SQL/parameters by default.
+- Does not alter SQL.
+- Does not depend on request-level mutable state.
+- Can be extended with designed/bounded metrics.
 
-### 36.2. Giới hạn
+### 36.2. Limitations
 
-- Không cung cấp duration hay affected rows.
-- Không xác minh transaction commit.
-- Không đo JDBC execution count tuyệt đối.
-- Không thay bảo mật tenant/ACL.
-- Không thay database slow-query logs.
+- Does not provide duration or affected rows.
+- Does not verify transaction commit.
+- Does not measure exact JDBC execution counts.
+- Does not replace tenant/ACL security.
+- Does not replace database slow-query logs.
 
-Hãy mô tả nó như một thành phần quan sát SQL preparation, không phải một APM hoàn chỉnh.
+Describe it as a SQL preparation observation component, not a complete APM.
 
-## 37. Kiểm thử inspector thu thập SQL theo một Session
+## 37. Testing an Inspector Collecting SQL per Session
 
-Một kịch bản test với native Hibernate Session:
+A test scenario with a native Hibernate `Session`:
 
 ```java
 CapturingStatementInspector inspector =
@@ -1860,75 +1860,75 @@ try (Session session = sessionFactory.withOptions()
 List<String> captured = inspector.snapshot();
 ```
 
-### 37.1. Vì sao per-Session capture phù hợp test?
+### 37.1. Why Does Per-Session Capture Fit Tests?
 
-- Không trộn SQL của sessions khác trong SessionFactory chung.
-- Không cần giữ toàn bộ SQL production.
-- Có thể gắn inspector vào đúng unit under test.
-- Dễ đóng session ngay sau test.
+- Does not mix SQL from other sessions in a shared `SessionFactory`.
+- No need to retain all production SQL.
+- Can attach the inspector directly to the unit under test.
+- Easy to close the session right after the test.
 
-### 37.2. Khi test trong Spring
+### 37.2. When Testing in Spring
 
-Không tự tạo Session riêng nếu service under test đang dùng Spring-managed EntityManager khác. Cần bảo đảm inspector được đăng ký vào factory/context thực sự sử dụng trong test; có thể cấu hình test-specific bean hoặc transaction-scoped instrumentation tương ứng.
+Do not open a separate `Session` if the service under test uses a different Spring-managed `EntityManager`. Ensure the inspector is registered on the factory/context actually used in the test; configure a test-specific bean or corresponding transaction-scoped instrumentation.
 
-## 38. Khi nào nên dùng giải pháp khác?
+## 38. When Should You Use a Different Solution?
 
-### 38.1. Muốn xem tất cả câu SQL + bind values
+### 38.1. Want to See All SQL + Bind Values
 
-Dùng Hibernate SQL/bind logging hoặc JDBC proxy có redaction phù hợp. StatementInspector không nhận bind values.
+Use Hibernate SQL/bind logging or a JDBC proxy with proper redaction. `StatementInspector` does not receive bind values.
 
-### 38.2. Muốn đo thời gian truy vấn
+### 38.2. Want to Measure Query Duration
 
-Dùng JDBC instrumentation, Micrometer, OpenTelemetry/APM, Hibernate statistics hoặc database metrics. Inspector xảy ra trước execution nên không có duration.
+Use JDBC instrumentation, Micrometer, OpenTelemetry/APM, Hibernate statistics, or database metrics. The inspector runs before execution so it has no duration.
 
-### 38.3. Muốn đổi query để tránh N+1
+### 38.3. Want to Change Queries to Avoid N+1
 
-Dùng fetch plan, DTO query, batch fetching/EntityGraph. Không rewrite SQL SELECT tại inspector.
+Use fetch plans, DTO queries, batch fetching/`EntityGraph`. Do not rewrite `SELECT` SQL in the inspector.
 
-### 38.4. Muốn kiểm soát tenant/authorization
+### 38.4. Want Tenant/Authorization Control
 
-Dùng multi-tenancy, scoped repository, policy service, database RLS/constraints. Inspector không thay thế security enforcement.
+Use multi-tenancy, scoped repositories, policy services, database RLS/constraints. The inspector does not replace security enforcement.
 
-### 38.5. Muốn ghi audit nghiệp vụ
+### 38.5. Want to Record Business Audits
 
-Dùng domain/app service, entity listeners khi phù hợp, transactional outbox hoặc DB audit trail. Inspector không biết commit.
+Use domain/app services, entity listeners when appropriate, transactional outbox, or DB audit trails. The inspector does not know about commits.
 
-### 38.6. Muốn áp hint ở một query
+### 38.6. Want to Apply a Hint to One Query
 
-Ưu tiên Hibernate query/dialect API nếu có, hoặc inspector có whitelist/marker và integration tests nếu thực sự cần.
+Prefer Hibernate query/dialect APIs if available, or an inspector with whitelists/markers and integration tests if truly required.
 
-### 38.7. Muốn sửa tên bảng/schema động
+### 38.7. Want Dynamic Table/Schema Names
 
-Dùng mapping, naming strategy, multi-tenancy connection provider hoặc schema routing đúng, không dùng `String.replace` trên SQL đã sinh.
+Use mappings, naming strategies, multi-tenancy connection providers, or proper schema routing—never `String.replace` on generated SQL.
 
-## 39. Những lỗi phổ biến
+## 39. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Hiểu inspect là sau execute | Đo sai latency/row count | Dùng JDBC/APM/DB instrumentation |
-| Trả null để “hủy SQL” | Hibernate vẫn chạy SQL gốc | Trả null nghĩa là không sửa |
-| Thay số `?` placeholders | Bind parameter lỗi hoặc sai dữ liệu | Không đổi JDBC parameter layout |
-| Nối raw user input vào SQL comment | Injection/log leak | Chỉ dùng marker ổn định, whitelist |
-| Gắn request ID vào mọi SQL | High-cardinality plan/log keys | Dùng tracing/MDC ngoài SQL |
-| Ghi toàn bộ raw SQL production | PII/secrets, log overhead | Logging có kiểm soát/redaction |
-| Giữ mutable currentUser trong singleton | Race/cross-request leak | Immutable config hoặc context scoping |
-| Gọi repository trong inspect | Re-entrant queries, recursion, N+1 | Inspector nhẹ, không gọi DB |
-| Đếm inspect = rows updated | Sai metrics | Phân biệt prepare và execute |
-| Regex SELECT giả định luôn bắt đầu `select` | Bỏ sót CTE/comments | Cân nhắc parser/marker hoặc không rewrite |
-| Thay tên bảng/schema bằng replace | SQL sai/tenant leak | Dùng proper mapping/multi-tenancy |
-| Dùng inspector làm ACL/tenant firewall | Bypass bởi cache/SQL khác | Security tại app+DB boundary |
-| Nghĩ SQL comment là domain audit | Không biết actor/commit | Transactional audit/outbox |
-| Dùng exact SQL test cho mọi version | Test giòn vì alias/dialect thay đổi | Assert mục tiêu quan trọng, test theo version |
-| Cấu hình inspector class nhưng không có no-arg constructor | Bootstrap có thể lỗi | Dùng instance injection/cấu hình đúng |
-| Đăng ký vào sai EntityManagerFactory | Không thấy SQL muốn quan sát | Xác nhận factory thực tế |
-| Thu thập SQL vào ArrayList toàn cục | Race + memory leak | Bounded/thread-safe capture cho test |
-| Dùng `show_sql` và custom inspector logging trùng | Log noise/overhead | Chọn một chiến lược rõ |
-| Chèn hint theo tên bảng substring | Áp nhầm query khác | Target marker/SQL shape được kiểm chứng |
-| Tin hint chắc chắn cải thiện performance | Query plan regression | Đo EXPLAIN và triển khai feature flag |
-| Quên SQL do JdbcTemplate không qua inspector | Thiếu observability | DataSource-level instrumentation |
-| Đọc SQL nhưng không biết bind values | Chẩn đoán sai | Dùng binder logs có bảo vệ dữ liệu |
+| Thinking `inspect` runs after execution | Wrong latency/row count metrics | Use JDBC/APM/DB instrumentation |
+| Returning `null` to "cancel SQL" | Hibernate still runs original SQL | Returning `null` means no modification |
+| Changing number of `?` placeholders | Parameter binding error or wrong data | Never alter JDBC parameter layout |
+| Concatenating raw user input into SQL comment | Injection/log leak | Use stable, whitelisted markers only |
+| Putting request ID into every SQL | High-cardinality plan/log keys | Use tracing/MDC outside SQL |
+| Logging all raw production SQL | PII/secrets, log overhead | Controlled logging/redaction |
+| Keeping mutable `currentUser` in singleton | Races/cross-request leaks | Immutable config or context scoping |
+| Calling repositories in `inspect` | Re-entrant queries, recursion, N+1 | Keep inspector lightweight, no DB calls |
+| Counting `inspect` = rows updated | Wrong metrics | Distinguish prepare vs. execute |
+| SELECT regex assuming always starts with `select` | Misses CTEs/comments | Consider parser/marker or avoid rewriting |
+| Replacing table/schema names via `replace` | Broken SQL/tenant leak | Use proper mapping/multi-tenancy |
+| Using inspector as ACL/tenant firewall | Bypassed by caches/other SQL | Enforce security at app+DB boundary |
+| Thinking SQL comments are domain audits | Missing actor/commit status | Transactional audit/outbox |
+| Exact SQL assertions across versions | Brittle tests when aliases/dialects change | Assert key goals, test per version |
+| Configuring inspector class without no-arg constructor | Bootstrap may fail | Use instance injection/proper config |
+| Registering on wrong `EntityManagerFactory` | Expected SQL not observed | Verify the active factory |
+| Collecting SQL into global `ArrayList` | Races + memory leak | Bounded/thread-safe capture for tests |
+| Duplicating `show_sql` and custom inspector logging | Log noise/overhead | Pick one clear strategy |
+| Inserting hint by table-name substring | Applied to wrong query | Target verified marker/SQL shape |
+| Assuming a hint always improves performance | Query plan regression | Measure EXPLAIN and roll out with feature flag |
+| Forgetting `JdbcTemplate` SQL bypasses inspector | Incomplete observability | DataSource-level instrumentation |
+| Reading SQL without knowing bind values | Misdiagnosis | Use binder logs with data protection |
 
-## 40. Bài tập 1: dự đoán return null
+## 40. Exercise 1: Predicting `return null`
 
 ```java
 @Override
@@ -1940,13 +1940,13 @@ public String inspect(String sql) {
 }
 ```
 
-**Câu hỏi:** Có SQL nào bị chặn không?
+**Question:** Is any SQL blocked?
 
-**Đáp án:** Không. `null` yêu cầu Hibernate giữ SQL gốc. Nếu muốn chặn query vì policy, không dùng StatementInspector làm security barrier; xử lý ở query/application/DB boundary phù hợp.
+**Answer:** No. `null` tells Hibernate to keep the original SQL. To block queries per policy, do not use `StatementInspector` as a security barrier; enforce at the appropriate query/application/DB boundary.
 
-## 41. Bài tập 2: bind parameter
+## 41. Exercise 2: Bind Parameters
 
-Inspector nhận:
+The inspector receives:
 
 ```sql
 select * from customers
@@ -1954,11 +1954,11 @@ where organization_id = ?
   and email = ?
 ```
 
-**Câu hỏi:** Có thể lấy email thật từ chuỗi SQL đó không?
+**Question:** Can you extract the real email from that SQL string?
 
-**Đáp án:** Không. SQL string chỉ chứa placeholders. Hibernate bind parameter values qua cơ chế JDBC khác. Nếu cần quan sát binds, dùng logging/instrumentation phù hợp và bảo vệ PII.
+**Answer:** No. The SQL string contains only placeholders. Hibernate binds parameter values through a separate JDBC mechanism. To observe binds, use appropriate logging/instrumentation while protecting PII.
 
-## 42. Bài tập 3: nhận diện query theo table name
+## 42. Exercise 3: Identifying Queries by Table Name
 
 Inspector:
 
@@ -1968,13 +1968,13 @@ if (sql.contains("orders")) {
 }
 ```
 
-**Câu hỏi:** Vì sao không đủ đáng tin?
+**Question:** Why is this unreliable?
 
-**Đáp án:** Chuỗi có thể xuất hiện trong alias, subquery, comment, literal hoặc tên bảng khác. SQL formatting và dialect thay đổi. Nên dùng marker nội bộ, query-level comment hoặc một cơ chế nhận diện SQL shape đã kiểm chứng, không suy luận root query qua substring.
+**Answer:** The string can appear in aliases, subqueries, comments, literals, or other table names. SQL formatting and dialects vary. Use an internal marker, query-level comment, or a verified SQL-shape recognition mechanism instead of inferring root queries via substring matching.
 
-## 43. Bài tập 4: singleton thread safety
+## 43. Exercise 4: Singleton Thread Safety
 
-Inspector có:
+The inspector has:
 
 ```java
 private String currentTenant;
@@ -1984,94 +1984,94 @@ public void setTenant(String value) {
 }
 ```
 
-Các requests A/B cập nhật field rồi chạy query.
+Requests A/B update the field and run queries.
 
-**Câu hỏi:** Nguy cơ nào?
+**Question:** What is the risk?
 
-**Đáp án:** Field mutable trong singleton có thể bị race giữa threads; inspector của A có thể đọc tenant B, gây log leak hoặc SQL rewrite sai tenant. Không dùng inspector singleton để giữ mutable request state.
+**Answer:** A mutable field in a singleton can race across threads; A's inspector can read B's tenant, causing log leaks or SQL rewrites for the wrong tenant. Never use a singleton inspector to hold mutable request state.
 
-## 44. Bài tập 5: optimizer hint
+## 44. Exercise 5: Optimizer Hint
 
-Ứng dụng muốn chèn một hint Oracle cho query tìm orders theo customer.
+An application wants to inject an Oracle hint for a query finding orders by customer.
 
-**Bài làm:** Trình bày kế hoạch an toàn:
+**Solution:** Present a safe plan:
 
-1. Xác định đúng query operation.
-2. Gắn marker ổn định hoặc dùng API hỗ trợ hint.
-3. Xác minh dialect Oracle thực tế và SQL syntax.
-4. Không thay parameters/projection.
-5. Test kết quả bằng integration test.
-6. Dùng EXPLAIN/plan stats xác nhận lợi ích.
-7. Có feature flag rollback khi query chậm hơn.
+1. Identify the exact query operation.
+2. Attach a stable marker or use a hint-supporting API.
+3. Verify the real Oracle dialect and SQL syntax.
+4. Do not change parameters/projections.
+5. Test outcomes with integration tests.
+6. Use EXPLAIN/plan stats to confirm benefit.
+7. Have a feature-flag rollback if the query slows down.
 
-**Kết luận:** Một hint được DB chấp nhận chưa chứng minh hint tối ưu.
+**Conclusion:** A hint accepted by the DB does not prove the hint is optimal.
 
-## 45. Bài tập 6: audit và rollback
+## 45. Exercise 6: Auditing and Rollback
 
-Inspector ghi “Order updated” khi thấy:
+The inspector logs "Order updated" upon seeing:
 
 ```sql
 update orders set status=? where id=?
 ```
 
-Sau đó DB transaction rollback.
+Afterward the DB transaction rolls back.
 
-**Câu hỏi:** Audit “Order updated” có đúng không?
+**Question:** Is the "Order updated" audit accurate?
 
-**Đáp án:** Không nhất thiết. Inspector thấy câu SQL chuẩn bị, không biết execute/commit. Nếu audit yêu cầu only committed operations, dùng audit table/outbox trong cùng transaction hoặc cơ chế bảo đảm phù hợp.
+**Answer:** Not necessarily. The inspector saw the SQL being prepared, not whether it executed/committed. If auditing requires only committed operations, use an audit table/outbox in the same transaction or an appropriate guarantee mechanism.
 
-## 46. Bài tập 7: đo N+1
+## 46. Exercise 7: Measuring N+1
 
-Test query tải 10 Orders và sau đó truy cập lazy `lines` của từng order.
+A test query loads 10 Orders and then accesses lazy `lines` on each order.
 
-**Câu hỏi:** Inspector có thể chứng minh gì?
+**Question:** What can the inspector prove?
 
-**Đáp án:** Nó có thể giúp quan sát SQL shapes/number of preparations để nhận ra nhiều SELECT lặp, nhưng không tự có per-row execute metrics. Sửa N+1 qua fetch plan, batching hoặc DTO projection rồi kiểm thử lại.
+**Answer:** It can help observe SQL shapes/preparation counts to spot repeated SELECTs, though it lacks per-row execution metrics itself. Fix N+1 via fetch plans, batching, or DTO projections and retest.
 
-## 47. Checklist trước khi đưa StatementInspector vào production
+## 47. Checklist Before Deploying `StatementInspector` to Production
 
-1. **Mục đích:** chỉ quan sát hay cần rewrite SQL?
-2. **Tầng hook:** vấn đề thực sự nằm ở SQL string trước JDBC preparation?
-3. **API:** dùng `org.hibernate.resource.jdbc.spi.StatementInspector` đúng major version?
-4. **Registration:** đã xác nhận SessionFactory đang dùng đúng inspector?
-5. **Phạm vi:** inspector singleton toàn SessionFactory hay per-Session?
-6. **Thread safety:** không có mutable request state dùng chung?
-7. **Performance:** logic nhỏ, không DB calls/network/I/O blocking?
-8. **Logging:** có thể rò SQL literals, tenant names, secrets/PII không?
-9. **Parameters:** có giữ đúng placeholders và binder metadata?
-10. **SQL semantics:** có đổi command/projection/WHERE/locks/pagination không?
-11. **Dialect:** comment/hint có hợp lệ trên DB mục tiêu?
-12. **Targeting:** rewrite chỉ áp cho SQL shape/operation đã cho phép?
-13. **SQL text cardinality:** có tạo comment động làm cache/plan/log noise?
-14. **Cache:** có ảnh hưởng statement cache, query plan, metrics grouping?
-15. **Transactions:** không dùng inspect như chứng cứ commit/audit?
-16. **Tenancy:** không dùng rewrite để bổ sung tenant predicate bảo mật?
-17. **Authorization:** cache hits không được bypass security policy?
-18. **Instrumentation:** muốn duration/row count thì dùng JDBC/APM thay thế?
-19. **Tests:** đã test SQL SELECT/INSERT/UPDATE/DELETE, bulk, lazy, native?
-20. **Versions:** đã test sau Hibernate/Spring/dialect upgrades?
-21. **Operations:** có flag để tắt inspector rewrite nếu gặp regression?
-22. **Monitoring:** đã có cách quan sát lỗi bootstrap, statement preparation, DB timeouts?
-23. **Multiple factories:** cấu hình đã áp đúng persistence unit?
-24. **Data retention:** log/metrics/captured SQL có thời hạn và phân quyền?
-25. **Fallback:** khi không nhận diện được SQL target, có trả null để giữ nguyên thay vì rewrite bừa?
+1. **Purpose:** observation only or SQL rewriting needed?
+2. **Hook layer:** does the problem truly live at the SQL string before JDBC preparation?
+3. **API:** using `org.hibernate.resource.jdbc.spi.StatementInspector` for the right major version?
+4. **Registration:** confirmed `SessionFactory` is using the right inspector?
+5. **Scope:** `SessionFactory`-wide singleton or per-Session?
+6. **Thread safety:** no shared mutable request state?
+7. **Performance:** lightweight logic, no DB calls/network/blocking I/O?
+8. **Logging:** could it leak SQL literals, tenant names, secrets/PII?
+9. **Parameters:** preserves exact placeholders and binder metadata?
+10. **SQL semantics:** alters command/projection/WHERE/locks/pagination?
+11. **Dialect:** is the comment/hint valid on the target DB?
+12. **Targeting:** does rewriting apply only to permitted SQL shapes/operations?
+13. **SQL text cardinality:** creates dynamic comments causing cache/plan/log noise?
+14. **Cache:** affects statement cache, query plans, or metrics grouping?
+15. **Transactions:** not using `inspect` as proof of commit/audit?
+16. **Tenancy:** not using rewrites to append security tenant predicates?
+17. **Authorization:** cache hits cannot bypass security policy?
+18. **Instrumentation:** using JDBC/APM instead when duration/row counts are needed?
+19. **Tests:** tested SELECT/INSERT/UPDATE/DELETE, bulk, lazy, and native SQL?
+20. **Versions:** tested after Hibernate/Spring/dialect upgrades?
+21. **Operations:** feature flag available to disable inspector rewriting on regression?
+22. **Monitoring:** visibility into bootstrap failures, statement preparation, DB timeouts?
+23. **Multiple factories:** configuration applied to the right persistence unit?
+24. **Data retention:** logs/metrics/captured SQL have retention limits and access controls?
+25. **Fallback:** when target SQL is unrecognized, returns `null` to keep unchanged instead of rewriting blindly?
 
-## 48. Ghi nhớ
+## 48. Key Takeaways
 
-- **`StatementInspector`** là hook Hibernate cho SQL string **trước khi JDBC statement được chuẩn bị**.
-- Hợp đồng chính: `String inspect(String sql)`; **trả `null` để giữ SQL gốc**, trả String để thay thế SQL.
-- Inspector thấy **SQL text**, không tự nhận giá trị binds, HQL AST, entity events, rows affected, duration hay commit status.
-- Nó phù hợp **quan sát SQL, tagging bằng comment ổn định hoặc hint đã kiểm chứng**, không phải nơi viết nghiệp vụ hoặc bảo mật.
-- Có thể đăng ký ở **SessionFactory** bằng `hibernate.session_factory.statement_inspector`, qua Spring Boot `HibernatePropertiesCustomizer` hoặc **per-Session** với native Hibernate APIs tương ứng.
-- Inspector dùng chung phải **thread-safe**; tránh mutable actor/tenant/request state trong singleton.
-- **Không gọi repository/EntityManager trong inspect** vì nguy cơ reentrancy, deadlock và performance.
-- Không biến `?` thành literals hoặc thay thứ tự placeholders; Hibernate đã quản lý parameter binding riêng.
-- Không dùng SQL regex để thêm tenant WHERE, thay bảng/schema, sửa authorization hay xóa dữ liệu theo policy.
-- Một SQL **được inspect không đồng nghĩa đã execute hoặc commit**; audit và transaction semantics cần cơ chế khác.
-- SQL comments động theo request có thể gây high-cardinality SQL text và làm giảm hiệu quả các cache/monitoring systems.
-- Khi chỉ muốn xem SQL, **SQL logging và bind logging** thường đủ; khi muốn đo execution duration/row count dùng JDBC instrumentation/APM/DB metrics.
-- Dùng inspector để phát hiện patterns như N+1 nhưng sửa chúng tại **fetch plan/query design**.
-- Rewriting có chủ đích phải được **integration-test trên đúng Hibernate/dialect/database**, giữ semantics và có đường rollback.
-- Một extension càng gần JDBC càng cần giới hạn trách nhiệm; **quan sát chính xác, chỉnh sửa tối thiểu** thường là nguyên tắc tốt nhất.
+- **`StatementInspector`** is a Hibernate hook for the SQL string **before the JDBC statement is prepared**.
+- Primary contract: `String inspect(String sql)`; **return `null` to keep the original SQL**, return a `String` to replace SQL.
+- The inspector sees **SQL text**, and does not automatically receive bound values, HQL AST, entity events, rows affected, duration, or commit status.
+- It suits **observing SQL, tagging with stable comments, or verified hints**, not writing business logic or security enforcement.
+- Can be registered at **`SessionFactory`** via `hibernate.session_factory.statement_inspector`, via Spring Boot `HibernatePropertiesCustomizer`, or **per-Session** using corresponding native Hibernate APIs.
+- Shared inspectors must be **thread-safe**; avoid mutable actor/tenant/request state in singletons.
+- **Do not call repositories/`EntityManager` inside `inspect`** due to reentrancy, deadlock, and performance risks.
+- Do not replace `?` with literals or reorder placeholders; Hibernate manages parameter binding separately.
+- Do not use SQL regexes to append tenant WHERE clauses, rename tables/schemas, enforce authorization, or drop data by policy.
+- An **inspected SQL statement does not mean executed or committed**; auditing and transaction semantics require different mechanisms.
+- Per-request dynamic SQL comments cause high-cardinality SQL text and degrade caches/monitoring systems.
+- When you only want to view SQL, **SQL logging and bind logging** are usually sufficient; when measuring execution duration/row counts, use JDBC instrumentation/APM/DB metrics.
+- Use the inspector to spot patterns like N+1, but fix them in the **fetch plan/query design**.
+- Purposeful rewriting must be **integration-tested on the exact Hibernate/dialect/database**, preserve semantics, and have a rollback path.
+- The closer an extension sits to JDBC, the narrower its responsibility should be; **accurate observation, minimal modification** is usually the best principle.
 
-**Kết luận:** `StatementInspector` là công cụ mở rộng hữu ích khi cần nhìn hoặc điều chỉnh **chuỗi SQL cuối đường Hibernate generation, trước JDBC preparation**. Sử dụng tốt nhất là giữ inspector đơn giản, ít side effect, thread-safe, không làm thay đổi binding/query semantics và chỉ rewrite trong một phạm vi đã kiểm chứng. Với những yêu cầu như phân quyền, multi-tenancy, audit, query performance hay transaction outcome, inspector có thể hỗ trợ quan sát nhưng không thay thế kiến trúc tương ứng ở tầng application, ORM, JDBC hoặc database.
+**Conclusion:** `StatementInspector` is a useful extension tool when you need to inspect or adjust **the SQL string at the end of Hibernate generation, prior to JDBC preparation**. Best practice is keeping the inspector simple, low-side-effect, thread-safe, non-intrusive to binding/query semantics, and rewriting only within a verified scope. For requirements like authorization, multi-tenancy, auditing, query performance, or transaction outcomes, the inspector can assist observation, but does not replace proper architecture at the application, ORM, JDBC, or database layer.

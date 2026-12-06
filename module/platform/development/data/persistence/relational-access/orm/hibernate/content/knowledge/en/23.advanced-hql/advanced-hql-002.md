@@ -1,18 +1,18 @@
-# Hàm dựng sẵn, hàm SQL và đăng ký hàm mở rộng
+# Built-In Functions, SQL Functions, and Custom Function Registration
 
-HQL cho phép gọi hàm trong biểu thức `SELECT`, `WHERE`, `ORDER BY`, `GROUP BY` và nhiều vị trí khác. Có ba nhóm cần phân biệt:
+HQL allows calling functions in `SELECT`, `WHERE`, `ORDER BY`, `GROUP BY`, and many other clauses. Three groups need to be distinguished:
 
-1. **Hàm chuẩn của JPQL/Jakarta Persistence** như `lower`, `upper`, `length`, `substring`, `trim`, `abs`, `sqrt`, `mod`, `coalesce`, `nullif`, `concat`, `locate`, `current_date`, `current_time`, `current_timestamp` và các hàm aggregate.
-2. **Hàm HQL/Hibernate bổ sung** như các hàm xử lý chuỗi, số, ngày giờ, collection, JSON, window/ordered-set functions và những hàm được Hibernate nhận diện theo phiên bản/dialect.
-3. **Hàm SQL riêng của database** như `date_trunc`, `jsonb_extract_path_text`, `regexp_replace`, `string_agg`, `array_agg` hoặc hàm do tổ chức tự tạo.
+1. **Standard JPQL/Jakarta Persistence functions** such as `lower`, `upper`, `length`, `substring`, `trim`, `abs`, `sqrt`, `mod`, `coalesce`, `nullif`, `concat`, `locate`, `current_date`, `current_time`, `current_timestamp`, and aggregate functions.
+2. **Additional HQL/Hibernate functions** such as functions for strings, numbers, date/time, collections, JSON, window/ordered-set functions, and functions recognized by Hibernate depending on version/dialect.
+3. **Database-specific SQL functions** such as `date_trunc`, `jsonb_extract_path_text`, `regexp_replace`, `string_agg`, `array_agg`, or organization-defined stored functions.
 
-Một hàm SQL có sẵn trong database chưa chắc Hibernate biết tên, cú pháp và kiểu trả về của nó. Có thể gọi hàm bằng `function('tên_hàm', ...)` trong cú pháp portable của JPQL hoặc dùng cú pháp HQL `function(...)`; khi cần Hibernate hiểu hàm như một thành phần ngôn ngữ có kiểu, khả năng kiểm tra và dịch theo dialect, có thể **đăng ký hàm mở rộng** qua `FunctionContributor` và `FunctionRegistry`.
+A SQL function available in the database is not guaranteed to have its name, syntax, and return type known by Hibernate. You can invoke a function via `function('function_name', ...)` in portable JPQL syntax or via HQL `function(...)` syntax; when Hibernate needs to understand the function as a typed language construct with validation and dialect-specific translation, you can **register custom functions** via `FunctionContributor` and `FunctionRegistry`.
 
-Bài học giải thích cách chọn đúng loại hàm, viết truy vấn an toàn, kiểm soát kiểu dữ liệu/null, đăng ký hàm trong Hibernate hiện đại, kiểm thử SQL được sinh và quản lý khác biệt giữa các DBMS.
+This lesson explains how to choose the right kind of function, write safe queries, control data types/nulls, register functions in modern Hibernate, test generated SQL, and manage differences across DBMSs.
 
-## 1. Hàm trong HQL được xử lý ở đâu?
+## 1. Where Are Functions in HQL Processed?
 
-Ví dụ:
+Example:
 
 ```hql
 select lower(c.email)
@@ -20,9 +20,9 @@ from Customer c
 where length(c.email) > 10
 ```
 
-HQL không gửi nguyên văn đoạn query này cho database. Hibernate phân tích query thành mô hình truy vấn, kiểm tra entity/attribute và biểu thức, sau đó dịch sang SQL phù hợp với dialect.
+HQL does not send this query string verbatim to the database. Hibernate parses the query into a query model, validates entities/attributes and expressions, and then translates it into dialect-appropriate SQL.
 
-Luồng khái niệm:
+Conceptual flow:
 
 ```text
 HQL/JPQL
@@ -31,7 +31,7 @@ HQL/JPQL
 Parser + Semantic Query Model
   |
   v
-Kiểm tra entity, path, hàm và kiểu dữ liệu
+Validate entities, paths, functions, and data types
   |
   v
 SQL AST + Dialect/function rendering
@@ -46,46 +46,46 @@ JDBC driver
 Database
 ```
 
-Ví dụ HQL:
+HQL example:
 
 ```hql
 select lower(c.email)
 from Customer c
 ```
 
-có thể thành SQL:
+may become SQL:
 
 ```sql
 select lower(c.email)
 from customers c;
 ```
 
-Nhưng một hàm có cú pháp khác giữa database có thể được Hibernate dịch thành SQL khác. Vì vậy HQL function không đơn giản là “ghép chuỗi tên SQL vào query”.
+However, a function whose syntax differs across databases may be translated by Hibernate into different SQL. Thus, an HQL function is not simply "concatenating a SQL function name into a query string."
 
-### 1.1. Hàm nhận entity attribute, không phải tên cột tùy ý
+### 1.1. Functions Take Entity Attributes, Not Arbitrary Column Names
 
-Trong HQL:
+In HQL:
 
 ```hql
 select lower(c.email)
 from Customer c
 ```
 
-`c.email` là thuộc tính Java được ánh xạ, không nhất thiết trùng tên cột vật lý. Hibernate dùng metadata mapping để tạo SQL.
+`c.email` is a mapped Java attribute, not necessarily matching the physical column name. Hibernate uses mapping metadata to generate SQL.
 
-Không viết tên cột SQL vào HQL:
+Do not write SQL column names in HQL:
 
 ```hql
--- Sai nếu email_address chỉ là tên cột DB, không phải attribute Java
+-- Wrong if email_address is only a DB column name, not a Java attribute
 select lower(c.email_address)
 from Customer c
 ```
 
-Trừ khi entity thực sự có property `email_address`, path expression phải dùng tên attribute trong mô hình entity.
+Unless the entity actually has a property named `email_address`, path expressions must use attribute names from the entity model.
 
-### 1.2. Hàm không thay thế query parameter
+### 1.2. Functions Do Not Replace Query Parameters
 
-Giá trị đầu vào nên được bind:
+Input values should be bound:
 
 ```java
 em.createQuery("""
@@ -97,25 +97,25 @@ em.createQuery("""
   .getResultList();
 ```
 
-Không nối dữ liệu người dùng vào query string. Binding bảo vệ giá trị khỏi SQL injection và giữ query plan có thể tái sử dụng tốt hơn.
+Do not concatenate user input into the query string. Binding protects values against SQL injection and improves query plan reusability.
 
-## 2. Nhóm hàm chuẩn của JPQL
+## 2. Standard JPQL Functions
 
-Jakarta Persistence định nghĩa tập hàm portable để query có thể chạy trên nhiều provider/database, miễn là kiểu dữ liệu và semantics phù hợp.
+Jakarta Persistence defines a portable set of functions so queries can run across providers and databases, provided data types and semantics match.
 
-### 2.1. Hàm chuỗi
+### 2.1. String Functions
 
-| Hàm | Mục đích | Ví dụ |
+| Function | Purpose | Example |
 | --- | --- | --- |
-| `CONCAT(a, b)` | Nối hai chuỗi | `concat(c.firstName, c.lastName)` |
-| `SUBSTRING(s, start, length)` | Lấy chuỗi con; vị trí bắt đầu theo semantics JPQL | `substring(c.code, 1, 3)` |
-| `TRIM(s)` | Loại khoảng trắng ở đầu/cuối | `trim(c.name)` |
-| `LOWER(s)` | Chuyển thành chữ thường | `lower(c.email)` |
-| `UPPER(s)` | Chuyển thành chữ hoa | `upper(c.email)` |
-| `LENGTH(s)` | Độ dài chuỗi | `length(c.name)` |
-| `LOCATE(pattern, s[, start])` | Vị trí chuỗi con | `locate('@', c.email)` |
+| `CONCAT(a, b)` | Concatenate two strings | `concat(c.firstName, c.lastName)` |
+| `SUBSTRING(s, start, length)` | Extract substring; 1-based start per JPQL semantics | `substring(c.code, 1, 3)` |
+| `TRIM(s)` | Remove leading/trailing whitespace | `trim(c.name)` |
+| `LOWER(s)` | Convert to lowercase | `lower(c.email)` |
+| `UPPER(s)` | Convert to uppercase | `upper(c.email)` |
+| `LENGTH(s)` | String length | `length(c.name)` |
+| `LOCATE(pattern, s[, start])` | Position of substring | `locate('@', c.email)` |
 
-Ví dụ:
+Example:
 
 ```hql
 select c.id, upper(trim(c.name))
@@ -123,18 +123,18 @@ from Customer c
 where locate('@', c.email) > 0
 ```
 
-`LOCATE` theo JPQL trả vị trí bắt đầu theo quy ước chỉ số từ 1; nếu không tìm thấy, kết quả là 0. Đừng nhầm với `String.indexOf()` trong Java, vốn bắt đầu từ 0.
+`LOCATE` in JPQL returns a 1-based starting index; if not found, it returns 0. Do not confuse this with Java's `String.indexOf()`, which is 0-based.
 
-### 2.2. Hàm số học
+### 2.2. Numeric Functions
 
-| Hàm | Mục đích |
+| Function | Purpose |
 | --- | --- |
-| `ABS(x)` | Giá trị tuyệt đối |
-| `SQRT(x)` | Căn bậc hai |
-| `MOD(x, y)` | Phần dư |
-| `SIZE(collection)` | Số phần tử của collection-valued association |
+| `ABS(x)` | Absolute value |
+| `SQRT(x)` | Square root |
+| `MOD(x, y)` | Remainder |
+| `SIZE(collection)` | Number of elements in a collection-valued association |
 
-Ví dụ:
+Example:
 
 ```hql
 select p
@@ -147,45 +147,45 @@ select p.name, mod(p.stock, 10)
 from Product p
 ```
 
-`SIZE(p.reviews)` là hàm collection chuẩn JPQL trên collection association. Nó không giống `employees.size()` trong Java; nó là biểu thức query và provider sẽ dịch sang SQL phù hợp, thường có subquery/count.
+`SIZE(p.reviews)` is a standard JPQL collection function on a collection association. It is not like `employees.size()` in Java; it is a query expression that the provider translates into appropriate SQL, typically involving a subquery/count.
 
-### 2.3. Hàm ngày giờ chuẩn
+### 2.3. Standard Date and Time Functions
 
 ```hql
 select current_date, current_time, current_timestamp
 from Customer c
 ```
 
-Các hàm chuẩn:
+Standard functions:
 
 - `CURRENT_DATE`
 - `CURRENT_TIME`
 - `CURRENT_TIMESTAMP`
 
-Kiểu Java/SQL tương ứng phụ thuộc phiên bản Jakarta Persistence và mapping temporal; dùng đúng kiểu kết quả khi tạo typed query hoặc projection. Hàm lấy thời gian thường dựa vào clock của database, không nhất thiết giống `LocalDateTime.now()` của JVM.
+The corresponding Java/SQL types depend on the Jakarta Persistence version and temporal mapping; use the matching result type when creating a typed query or projection. Time functions typically rely on the database clock, which does not necessarily match the JVM's `LocalDateTime.now()`.
 
-### 2.4. Hàm null và lựa chọn giá trị
+### 2.4. Null and Value-Selection Functions
 
 ```hql
 select coalesce(c.displayName, c.email, 'Unknown')
 from Customer c
 ```
 
-- `COALESCE(a, b, ...)`: trả biểu thức đầu tiên khác null.
-- `NULLIF(a, b)`: trả null nếu hai biểu thức bằng nhau; nếu khác nhau trả giá trị thứ nhất.
+- `COALESCE(a, b, ...)`: returns the first non-null expression.
+- `NULLIF(a, b)`: returns null if the two expressions are equal; otherwise returns the first value.
 
-Ví dụ tránh chia cho 0:
+Example avoiding division by zero:
 
 ```hql
 select o.total / nullif(o.itemCount, 0)
 from OrderSummary o
 ```
 
-Cần đảm bảo kiểu toán học/SQL phù hợp; `NULLIF` làm mẫu số thành null khi bằng 0, nên kết quả phép chia có thể là null thay vì lỗi chia cho 0. Cách xử lý null trong kết quả vẫn phải theo business rule.
+Ensure compatible mathematical/SQL types; `NULLIF` turns a zero denominator into null, so the division result becomes null rather than failing with a division-by-zero error. How nulls in the result are handled must still follow business rules.
 
-### 2.5. Hàm aggregate
+### 2.5. Aggregate Functions
 
-Các hàm aggregate chuẩn:
+Standard aggregate functions:
 
 - `COUNT`
 - `SUM`
@@ -193,7 +193,7 @@ Các hàm aggregate chuẩn:
 - `MIN`
 - `MAX`
 
-Ví dụ:
+Example:
 
 ```hql
 select c.status, count(c), avg(c.creditLimit)
@@ -202,17 +202,17 @@ group by c.status
 having count(c) >= :minimum
 ```
 
-Lưu ý:
+Notes:
 
-- `COUNT` thường trả kiểu số nguyên dài theo JPQL.
-- `SUM`/`AVG` có kiểu kết quả phụ thuộc kiểu đầu vào và đặc tả.
-- `COUNT(expression)` bỏ qua giá trị null; `COUNT(*)`/`COUNT(entity)` có semantics khác theo query.
-- Aggregate thường bỏ qua null, trừ `COUNT`/case đặc biệt.
-- Không dùng `select c, count(c)` mà thiếu `GROUP BY` phù hợp nếu database/query language yêu cầu nhóm.
+- `COUNT` typically returns a long integer type per JPQL.
+- `SUM`/`AVG` return types depend on the input type and specification.
+- `COUNT(expression)` ignores null values; `COUNT(*)`/`COUNT(entity)` have different semantics depending on the query.
+- Aggregates usually ignore nulls, except `COUNT`/special cases.
+- Do not write `select c, count(c)` without an appropriate `GROUP BY` if the database/query language requires grouping.
 
-### 2.6. `CASE` cũng là biểu thức hữu ích
+### 2.6. `CASE` Is Also a Useful Expression
 
-`CASE` không phải SQL function, nhưng thường được dùng cùng hàm:
+`CASE` is not a SQL function, yet it is frequently combined with functions:
 
 ```hql
 select c.id,
@@ -224,7 +224,7 @@ select c.id,
 from Customer c
 ```
 
-Có thể kết hợp:
+They can be combined:
 
 ```hql
 select upper(
@@ -235,45 +235,45 @@ select upper(
 from Customer c
 ```
 
-Đảm bảo các nhánh `CASE` có kiểu kết quả tương thích để Hibernate và database suy luận kiểu đúng.
+Ensure all `CASE` branches produce compatible result types so Hibernate and the database infer the type properly.
 
-## 3. Một số hàm HQL/Hibernate bổ sung
+## 3. Additional HQL/Hibernate Functions
 
-HQL hiện đại hỗ trợ nhiều hàm hơn tập JPQL cơ bản. Danh sách cụ thể phụ thuộc Hibernate version và dialect.
+Modern HQL supports many more functions than the basic JPQL set. The exact list depends on the Hibernate version and dialect.
 
-Ví dụ các nhóm có thể gặp:
+Examples of categories you may encounter:
 
-| Nhóm | Hàm/biểu thức ví dụ | Công dụng |
+| Category | Example functions/expressions | Purpose |
 | --- | --- | --- |
-| Chuỗi | `replace`, `left`, `right`, `repeat`, `pad`, `reverse` | Biến đổi văn bản |
-| Số học | `ceiling`, `floor`, `round`, `sign`, `power`, `log`, `exp` | Tính toán số |
-| Ngày giờ | `extract`, `year`, `month`, `day`, `hour`, `minute`, `second`, `truncate` | Lấy thành phần hoặc làm tròn thời gian |
-| Collection | `element`, `index`, `key`, `value`, `entry`, `elements`, `indices` | Truy vấn collection/map |
-| Kiểu dữ liệu | `cast`, `str` | Chuyển đổi biểu thức |
-| Null/logic | `coalesce`, `nullif`, `ifnull` (tùy dialect/function) | Xử lý null |
-| Database-specific | `json_value`, `json_query`, `array_contains` hoặc hàm tương ứng | Truy vấn kiểu dữ liệu riêng DB |
+| String | `replace`, `left`, `right`, `repeat`, `pad`, `reverse` | Text transformation |
+| Numeric | `ceiling`, `floor`, `round`, `sign`, `power`, `log`, `exp` | Numerical computation |
+| Date/time | `extract`, `year`, `month`, `day`, `hour`, `minute`, `second`, `truncate` | Extracting components or truncating time |
+| Collection | `element`, `index`, `key`, `value`, `entry`, `elements`, `indices` | Querying collections/maps |
+| Data type | `cast`, `str` | Expression conversion |
+| Null/logic | `coalesce`, `nullif`, `ifnull` (dialect/function-dependent) | Handling nulls |
+| Database-specific | `json_value`, `json_query`, `array_contains` or equivalents | Querying DB-specific data types |
 
-Không phải mọi tên trong bảng đều là cú pháp portable giữa mọi version/dialect. Khi cần dùng trong dự án, hãy đối chiếu HQL reference của Hibernate đang chạy và generated SQL.
+Not every name in this table is portable syntax across every version/dialect. When using one in a project, cross-check the HQL reference for your running Hibernate version and inspect the generated SQL.
 
-### 3.1. `EXTRACT` và các hàm thành phần thời gian
+### 3.1. `EXTRACT` and Temporal Component Functions
 
-Ví dụ HQL hiện đại:
+Modern HQL example:
 
 ```hql
 select extract(year from o.createdAt)
 from PurchaseOrder o
 ```
 
-Có thể viết gọn bằng hàm thành phần trong các phiên bản HQL hỗ trợ:
+This can be written concisely with component functions in supporting HQL versions:
 
 ```hql
 select year(o.createdAt), month(o.createdAt)
 from PurchaseOrder o
 ```
 
-`extract` biểu đạt việc lấy một phần của temporal value. Tên field như `year`, `month`, `day`, `hour`, `minute`, `second` không phải bind parameter thông thường; đó là cú pháp của biểu thức.
+`extract` extracts a part of a temporal value. Field names like `year`, `month`, `day`, `hour`, `minute`, `second` are not ordinary bind parameters; they are syntax elements of the expression.
 
-Nếu database có hàm `date_part` hoặc `date_trunc`, HQL có thể dịch biểu thức tương ứng theo dialect hoặc cần gọi function riêng. Không mặc định mọi DB hỗ trợ cùng một temporal function.
+If a database has `date_part` or `date_trunc`, HQL may translate the expression accordingly per dialect or require a separate function call. Do not assume every DB supports the same temporal function.
 
 ### 3.2. `CAST`
 
@@ -282,128 +282,128 @@ select cast(o.orderNumber as Integer)
 from PurchaseOrder o
 ```
 
-Dùng `CAST` khi cần đổi kiểu biểu thức. Tên kiểu HQL không nhất thiết là tên SQL type của từng DBMS; Hibernate ánh xạ kiểu đích sang SQL dialect.
+Use `CAST` when you need to convert an expression's type. HQL type names are not necessarily the exact SQL type names of each DBMS; Hibernate maps the target type to the SQL dialect.
 
-Chỉ cast khi dữ liệu thực sự có thể chuyển đổi. Nếu `orderNumber` chứa `"PO-10"`, cast sang Integer sẽ thất bại ở database.
+Cast only when the data can genuinely be converted. If `orderNumber` contains `"PO-10"`, casting to Integer will fail at the database.
 
-### 3.3. `STR` và biểu thức chuyển kiểu
+### 3.3. `STR` and Type-Conversion Expressions
 
-Trong HQL, `str(x)` có thể được dùng để biểu diễn giá trị dưới dạng chuỗi trong những phiên bản hỗ trợ. Với query cần tính portable hoặc kiểu kết quả rõ ràng, ưu tiên `cast()` theo kiểu HQL phù hợp và kiểm tra semantics.
+In HQL, `str(x)` can be used to represent a value as a string in supporting versions. For queries requiring portability or explicit result types, prefer `cast()` with an appropriate HQL type and verify semantics.
 
-### 3.4. Hàm xử lý chuỗi mở rộng
+### 3.4. Extended String Functions
 
-Ví dụ:
+Example:
 
 ```hql
 select replace(lower(c.email), 'old-domain.com', 'new-domain.com')
 from Customer c
 ```
 
-`replace` có thể được hỗ trợ trong HQL/dialect hiện đại, nhưng nếu query cần chạy trên nhiều DBMS, hãy kiểm tra cách dịch và collation/case behavior.
+`replace` may be supported in modern HQL/dialects, yet if the query must run across multiple DBMSs, check its SQL translation and collation/case behavior.
 
-## 4. Gọi hàm SQL có sẵn bằng `function()`
+## 4. Calling Existing SQL Functions with `function()`
 
-Nếu database có hàm mà JPQL không định nghĩa, có thể dùng cú pháp:
+If the database has a function not defined by JPQL, you can use:
 
 ```hql
 function('function_name', arg1, arg2, ...)
 ```
 
-Ví dụ với PostgreSQL:
+PostgreSQL example:
 
 ```hql
 select function('date_trunc', 'month', o.createdAt)
 from PurchaseOrder o
 ```
 
-Hoặc gọi một hàm custom trong database:
+Or calling a custom database function:
 
 ```hql
 select function('normalize_customer_code', c.code)
 from Customer c
 ```
 
-Cú pháp `function()` cho phép nêu tên hàm database và các đối số. Hibernate dịch lời gọi xuống SQL; database phải thực sự có hàm tương ứng và nhận kiểu đối số phù hợp.
+The `function()` syntax specifies the database function name and arguments. Hibernate passes the call down to SQL; the database must actually have that function and accept the corresponding argument types.
 
-### 4.1. `function()` không tự tạo hàm trong database
+### 4.1. `function()` Does Not Create the Function in the Database
 
-Đoạn HQL:
+The HQL snippet:
 
 ```hql
 select function('normalize_customer_code', c.code)
 from Customer c
 ```
 
-chỉ gọi hàm có tên đó. Nó không tạo stored function, không tự cài extension PostgreSQL và không tự triển khai logic trong database.
+merely invokes a function by that name. It does not create a stored function, automatically install a PostgreSQL extension, or implement logic in the database.
 
-Nếu hàm chưa tồn tại, database báo lỗi khi thực thi SQL. Cần triển khai DDL/function bằng migration phù hợp.
+If the function does not exist yet, the database throws an error during SQL execution. You must deploy the DDL/function via an appropriate migration.
 
-### 4.2. Tên hàm không phải bind parameter
+### 4.2. Function Names Are Not Bind Parameters
 
-Không viết:
+Do not write:
 
 ```hql
 select function(:functionName, c.code)
 from Customer c
 ```
 
-và mong parameter hóa identifier/function name. SQL parameter thường dùng cho **giá trị**, không thay thế tên function, tên bảng hoặc tên cột. Function name phải là một phần cấu trúc query đã được kiểm soát.
+expecting to parameterize an identifier or function name. SQL parameters are for **values**, not substitutes for function names, table names, or column names. The function name must be a controlled part of the query structure.
 
-Nếu cần chọn một trong vài hàm, dùng whitelist ở code và tạo query tương ứng; không ghép tên do người dùng gửi trực tiếp.
+If you need to choose among several functions, use a whitelist in code and construct the corresponding query; never concatenate a user-supplied name directly.
 
-### 4.3. Kiểu kết quả của hàm
+### 4.3. Function Return Types
 
-Khi Hibernate không có metadata cho function, việc suy luận kiểu kết quả có thể bị giới hạn. Điều này ảnh hưởng:
+When Hibernate lacks metadata for a function, return type inference can be limited. This affects:
 
-- Typed query như `createQuery(..., String.class)`.
-- Projection vào record/DTO.
-- So sánh function result với giá trị khác.
-- Arithmetic trên function result.
-- Chuyển kiểu khi database trả numeric/temporal/vendor type.
+- Typed queries like `createQuery(..., String.class)`.
+- Projections into records/DTOs.
+- Comparing the function result with another value.
+- Arithmetic on the function result.
+- Type conversion when the database returns numeric/temporal/vendor types.
 
-Nếu cần kiểu rõ ràng, có thể dùng `cast()` hoặc đăng ký function descriptor với return type phù hợp. Không giả định mọi function trả `String`.
+When an explicit type is needed, use `cast()` or register a function descriptor with the proper return type. Do not assume every function returns `String`.
 
-## 5. HQL `function()` và native SQL khác nhau
+## 5. How HQL `function()` Differs from Native SQL
 
-| Tiêu chí | HQL `function()` | Native SQL |
+| Criterion | HQL `function()` | Native SQL |
 | --- | --- | --- |
-| FROM/entity root | Dùng entity và association mapping | Dùng bảng/view và tên cột SQL |
-| Function call | Gọi function của database | Gọi function trong SQL trực tiếp |
-| Path expression | Dùng `o.customer.name` | Dùng join/column SQL |
-| Portability | HQL/JPQL query giữ phần lớn entity semantics, nhưng function vẫn phụ thuộc DB | Phụ thuộc SQL dialect nhiều hơn |
-| Result mapping | Có thể trả entity/scalar/tuple theo HQL | Cần result mapping phù hợp |
-| Kiểm tra kiểu | Hibernate hiểu nhiều phần query, nhưng function lạ có thể thiếu metadata | SQL parser/database kiểm tra nhiều hơn khi chạy |
-| Dùng khi | Chỉ cần một function riêng trong query ORM | Query phụ thuộc sâu vào cú pháp/feature database |
+| FROM/entity root | Uses entity and association mappings | Uses table/view and SQL column names |
+| Function call | Calls a database function | Calls a function directly in SQL |
+| Path expressions | Uses `o.customer.name` | Uses SQL joins/columns |
+| Portability | Query preserves most entity semantics, though function remains DB-dependent | More dependent on SQL dialect |
+| Result mapping | Can return entities/scalars/tuples via HQL | Requires explicit result mapping |
+| Type checking | Hibernate understands most of the query, though unknown functions may lack metadata | SQL parser/database checks more at runtime |
+| When to use | Only one specific function is needed in an ORM query | Query deeply depends on DB-specific syntax/features |
 
-Ví dụ HQL:
+HQL example:
 
 ```hql
 select o.id, function('date_trunc', 'day', o.createdAt)
 from PurchaseOrder o
 ```
 
-Native SQL PostgreSQL:
+PostgreSQL native SQL:
 
 ```sql
 select id, date_trunc('day', created_at)
 from purchase_orders;
 ```
 
-Native SQL phù hợp khi query cần CTE/vendor syntax/JSON operator/window feature đặc thù mà HQL không biểu đạt tiện lợi. Nhưng không chuyển sang native query chỉ vì một hàm đơn lẻ; `function()` hoặc function registration có thể giữ query ở mức entity model.
+Native SQL fits when a query needs CTEs/vendor syntax/JSON operators/specialized window features that HQL cannot conveniently express. However, do not switch to native queries for a single standalone function; `function()` or function registration can keep the query at the entity model level.
 
-## 6. Đăng ký hàm mở rộng trong Hibernate hiện đại
+## 6. Registering Custom Functions in Modern Hibernate
 
-Khi ứng dụng dùng cùng một function nhiều nơi, cần Hibernate biết:
+When an application uses the same function in many places, Hibernate needs to know:
 
-- Tên logic của hàm trong HQL.
-- Cách render SQL theo dialect.
-- Số lượng/kiểu đối số.
-- Kiểu kết quả.
-- Những quy tắc kiểm tra/định dạng phù hợp.
+- The logical name of the function in HQL.
+- How to render SQL per dialect.
+- Argument count/types.
+- Return type.
+- Appropriate validation/formatting rules.
 
-Hibernate cung cấp **`FunctionContributor`** và **`FunctionRegistry`** để đăng ký function descriptor.
+Hibernate provides **`FunctionContributor`** and **`FunctionRegistry`** to register function descriptors.
 
-Ví dụ một function đơn giản `normalize_code()` được ánh xạ tới SQL `lower(trim(?1))`.
+Example of a simple function `normalize_code()` mapped to SQL `lower(trim(?1))`.
 
 ```java
 package com.example.persistence;
@@ -430,18 +430,18 @@ public class AppFunctionContributor implements FunctionContributor {
 }
 ```
 
-Sau khi đăng ký, HQL có thể gọi:
+After registration, HQL can call:
 
 ```hql
 select normalize_code(c.code)
 from Customer c
 ```
 
-Function registry hiểu `normalize_code` là function logic; SQL được render theo pattern đã đăng ký.
+The function registry recognizes `normalize_code` as a logical function; SQL is rendered using the registered pattern.
 
-**Đây là ví dụ API Hibernate hiện đại; hãy kiểm tra đúng version Hibernate trong dự án.** Một số overload/kiểu đăng ký có thể thay đổi giữa các major versions.
+**This is a modern Hibernate API example; verify the exact Hibernate version in your project.** Some registration overloads/types may change across major versions.
 
-### 6.1. `registerPattern()` hoạt động thế nào?
+### 6.1. How Does `registerPattern()` Work?
 
 ```java
 registerPattern(
@@ -451,56 +451,56 @@ registerPattern(
 );
 ```
 
-- `"normalize_code"` là tên được dùng trong HQL.
-- `"lower(trim(?1))"` là SQL pattern.
-- `?1` là đối số thứ nhất theo vị trí trong function descriptor.
-- `stringType` mô tả kiểu kết quả Hibernate nên sử dụng.
+- `"normalize_code"` is the name used in HQL.
+- `"lower(trim(?1))"` is the SQL pattern.
+- `?1` is the first positional argument in the function descriptor.
+- `stringType` describes the return type Hibernate should use.
 
-Khi HQL:
+When HQL:
 
 ```hql
 select normalize_code(c.code)
 from Customer c
 ```
 
-được dịch, Hibernate render SQL tương tự:
+is translated, Hibernate renders SQL similar to:
 
 ```sql
 select lower(trim(c.code))
 from customers c;
 ```
 
-Không dùng placeholder `?1` như parameter JDBC do ứng dụng tự bind; đây là placeholder của function pattern trong API Hibernate.
+Do not treat `?1` like an application-bound JDBC parameter placeholder; it is a function-pattern placeholder in the Hibernate API.
 
-### 6.2. Đăng ký function theo service loader
+### 6.2. Registering Functions via ServiceLoader
 
-Một cách phổ biến để Hibernate phát hiện `FunctionContributor` là Java `ServiceLoader`.
+A common way for Hibernate to discover a `FunctionContributor` is Java's `ServiceLoader`.
 
-Tạo file:
+Create the file:
 
 ```text
 src/main/resources/META-INF/services/org.hibernate.boot.model.FunctionContributor
 ```
 
-Nội dung file là tên fully qualified class:
+The file content is the fully qualified class name:
 
 ```text
 com.example.persistence.AppFunctionContributor
 ```
 
-Đảm bảo file được đóng gói trong artifact và class có thể load. Nếu contributor nằm trong module/JAR khác, kiểm tra classpath và cơ chế service loading của runtime.
+Ensure the file is packaged into the artifact and the class can be loaded. If the contributor resides in another module/JAR, verify the classpath and runtime service-loading mechanism.
 
-Không chỉ tạo class mà quên service file; khi đó Hibernate có thể không gọi `contributeFunctions()` và HQL báo function chưa được đăng ký.
+Do not create the class and forget the service file; otherwise Hibernate may not invoke `contributeFunctions()` and HQL will report an unregistered function.
 
-### 6.3. Không đăng ký lại tên hàm built-in tùy tiện
+### 6.3. Do Not Arbitrarily Re-Register Built-In Function Names
 
-Hibernate đã đăng ký nhiều function theo dialect và HQL. Nếu contributor dùng cùng tên để ghi đè, có thể thay đổi semantics hoặc gây xung đột. Chọn namespace riêng như `app_normalize_code`, ghi rõ mục đích và kiểm thử trên từng dialect.
+Hibernate already registers many functions by dialect and HQL. If a contributor overrides an existing name, it can alter semantics or cause conflicts. Choose a distinct namespace such as `app_normalize_code`, document its purpose, and test across dialects.
 
-## 7. Đăng ký function với `register()` và descriptor
+## 7. Registering Functions with `register()` and Descriptors
 
-`registerPattern()` phù hợp với hàm có SQL rendering đơn giản. Nếu function cần kiểm tra đối số, return type động, argument type resolver, function kind hoặc SQL rendering phức tạp, cần đăng ký descriptor phù hợp.
+`registerPattern()` suits functions with simple SQL rendering. If a function needs argument validation, dynamic return types, argument type resolvers, function kinds, or complex SQL rendering, register an appropriate descriptor.
 
-API khái niệm:
+Conceptual API:
 
 ```java
 contributions.getFunctionRegistry().register(
@@ -509,103 +509,103 @@ contributions.getFunctionRegistry().register(
 );
 ```
 
-`functionDescriptor` thường được xây dựng từ các builder/descriptor API trong package Hibernate query function. Tên builder và method cụ thể thay đổi theo version, vì vậy nên dùng Javadoc của Hibernate đang chạy thay vì sao chép một snippet từ major version khác.
+`functionDescriptor` is typically built using builder/descriptor APIs in Hibernate's query function packages. Specific builder names and methods vary by version, so consult the Javadoc of your running Hibernate version instead of copying a snippet from another major version.
 
-Các nhu cầu nâng cao có thể gồm:
+Advanced requirements may include:
 
-- `StandardFunctionReturnTypeResolvers` để xác định kiểu trả về.
-- `StandardFunctionArgumentTypeResolvers` để suy luận/kiểm tra kiểu đối số.
-- `ArgumentsValidator` để kiểm tra số lượng và kiểu tham số.
-- `FunctionRenderingSupport`/SQL AST rendering cho cú pháp vendor-specific.
-- Pattern khác nhau theo dialect.
-- Function kind như normal, aggregate hoặc ordered-set/window tùy API.
+- `StandardFunctionReturnTypeResolvers` to determine the return type.
+- `StandardFunctionArgumentTypeResolvers` to infer/validate argument types.
+- `ArgumentsValidator` to check parameter count and types.
+- `FunctionRenderingSupport`/SQL AST rendering for vendor-specific syntax.
+- Different patterns per dialect.
+- Function kinds such as normal, aggregate, or ordered-set/window depending on the API.
 
-Không cần tạo custom descriptor phức tạp cho một hàm chỉ có thể biểu diễn bằng `registerPattern()`.
+Do not build a complex custom descriptor for a function that can be expressed with `registerPattern()`.
 
-### 7.1. Tại sao return type quan trọng?
+### 7.1. Why Does the Return Type Matter?
 
-Giả sử hàm:
+Suppose the function:
 
 ```sql
 calculate_tax(amount, rate)
 ```
 
-trả numeric. Nếu Hibernate coi kết quả là String, query:
+returns numeric. If Hibernate treats the result as String, the query:
 
 ```hql
 select calculate_tax(o.total, :rate) + 1
 from PurchaseOrder o
 ```
 
-có thể không được kiểm tra/biên dịch đúng hoặc gặp lỗi type conversion.
+may fail type-checking/compilation or encounter type conversion errors.
 
-Đăng ký descriptor với kiểu trả về phù hợp giúp Hibernate hiểu biểu thức trong Semantic Query Model và SQL AST.
+Registering a descriptor with the right return type helps Hibernate understand the expression in the Semantic Query Model and SQL AST.
 
-Không chọn `StandardBasicTypes.DOUBLE` chỉ vì muốn query chạy. Return type phải khớp với kết quả database, precision/scale và domain type cần dùng.
+Do not pick `StandardBasicTypes.DOUBLE` just to make the query run. The return type must match the database result, precision/scale, and required domain type.
 
-## 8. Tùy biến theo dialect/database
+## 8. Customizing by Dialect/Database
 
-Giả sử cần hàm logic `app_truncate_day(timestamp)`:
+Suppose we need a logical function `app_truncate_day(timestamp)`:
 
-- PostgreSQL có `date_trunc('day', timestamp)`.
-- SQL Server có thể dùng biểu thức chuyển đổi kiểu ngày giờ.
-- Một database khác có thể dùng `trunc(timestamp)` hoặc cú pháp riêng.
+- PostgreSQL has `date_trunc('day', timestamp)`.
+- SQL Server might use a date/time conversion expression.
+- Another database might use `trunc(timestamp)` or proprietary syntax.
 
-Không thể đăng ký một pattern SQL duy nhất rồi giả định mọi dialect hiểu nó.
+You cannot register a single SQL pattern and assume every dialect understands it.
 
-Có các lựa chọn:
+Options include:
 
-1. **Dùng hàm HQL chuẩn** như `truncate`/`extract` nếu Hibernate version hỗ trợ và semantics tương đương.
-2. Đăng ký contributor/dialect-specific descriptor phù hợp từng DBMS.
-3. Dùng một stored function cùng tên được triển khai trên mọi DBMS trong phạm vi ứng dụng.
-4. Viết query native riêng theo từng dialect nếu feature thực sự không portable.
-5. Tránh custom SQL function nếu phép biến đổi có thể làm ở Java mà không gây tải thừa hoặc sai pagination/filtering.
+1. **Use standard HQL functions** such as `truncate`/`extract` if your Hibernate version supports them with equivalent semantics.
+2. Register contributor/dialect-specific descriptors tailored to each DBMS.
+3. Deploy a stored function with the same name across every DBMS in the application's scope.
+4. Write dialect-specific native queries if the feature is genuinely non-portable.
+5. Avoid a custom SQL function if the transformation can happen in Java without extra load or breaking pagination/filtering.
 
-### 8.1. Tách logic theo dialect
+### 8.1. Separating Logic by Dialect
 
-Có thể dùng dialect được chọn để đăng ký descriptor tương ứng thông qua cơ chế bootstrap/integration phù hợp của Hibernate. Một contributor có thể kiểm tra thông tin service/function contributions và chọn renderer theo dialect, nhưng API truy cập dialect và builder thay đổi theo version.
+You can use the selected dialect to register the corresponding descriptor via Hibernate's appropriate bootstrap/integration mechanism. A contributor can inspect service/function contribution metadata and choose a renderer per dialect, though APIs for accessing the dialect and builders vary across versions.
 
-Không hardcode tên class dialect cũ như `PostgreSQL95Dialect` vào mọi Hibernate 6/7 project. Các version mới dùng dialect detection/class naming khác. Hãy xem dialect runtime thực tế và Javadoc tương ứng.
+Do not hardcode old dialect class names like `PostgreSQL95Dialect` into every Hibernate 6/7 project. Newer versions use different dialect detection and class naming. Check the actual runtime dialect and corresponding Javadoc.
 
-### 8.2. Một tên function ổn định, nhiều SQL rendering
+### 8.2. One Stable Function Name, Multiple SQL Renderings
 
-Một cách thiết kế tốt là cho HQL dùng tên logic:
+A good design lets HQL use a logical name:
 
 ```hql
 select app_truncate_day(o.createdAt)
 from PurchaseOrder o
 ```
 
-Mỗi DBMS có renderer tương ứng:
+Each DBMS has its own renderer:
 
 ```text
 PostgreSQL  → date_trunc('day', ?1)
-DBMS B      → <biểu thức ngày tương ứng>
+DBMS B      → <corresponding date expression>
 DBMS C      → stored function app_truncate_day(?1)
 ```
 
-Query nghiệp vụ không cần chứa SQL vendor syntax. Đây là một trong những lý do đăng ký function descriptor hữu ích.
+Business queries do not need to embed vendor SQL syntax. This is one of the primary reasons function descriptor registration is valuable.
 
-## 9. Đăng ký function và custom Dialect
+## 9. Function Registration vs. Custom Dialects
 
-Trong các phiên bản Hibernate cũ, một số hướng dẫn đăng ký SQL function yêu cầu subclass `Dialect` và ghi đè `initializeFunctionRegistry()` hoặc dùng `MetadataBuilderContributor`.
+In older Hibernate versions, guides for registering SQL functions instructed subclassing `Dialect` and overriding `initializeFunctionRegistry()` or using `MetadataBuilderContributor`.
 
-Các hướng dẫn này có thể vẫn cần cho codebase cũ, nhưng với Hibernate hiện đại, **`FunctionContributor` là extension point chuyên biệt** cho function contributions.
+Those guides may still apply to legacy codebases, yet in modern Hibernate, **`FunctionContributor` is the dedicated extension point** for function contributions.
 
-Không copy ví dụ `registerFunction()` từ Hibernate 5 sang Hibernate 6/7 mà không kiểm tra. Những API như `SQLFunction`, `StandardSQLFunction`, `registerFunction()` cũ có thể đã thay đổi hoặc không còn là hướng đăng ký được khuyến nghị.
+Do not copy `registerFunction()` examples from Hibernate 5 into Hibernate 6/7 without checking. Legacy APIs like `SQLFunction`, `StandardSQLFunction`, and `registerFunction()` have changed or are no longer the recommended registration path.
 
-| Cách tiếp cận | Thường phù hợp |
+| Approach | Typically suitable for |
 | --- | --- |
-| `FunctionContributor` | Đăng ký function mở rộng trong Hibernate hiện đại |
-| `FunctionRegistry.registerPattern()` | Function SQL có thể mô tả bằng pattern |
-| Custom function descriptor | Function cần validation/type/rendering phức tạp |
-| Custom Dialect | Cần tùy biến dialect sâu hoặc tích hợp vendor behavior |
-| `MetadataBuilderContributor` | Bootstrap extension trong một số codebase/version cũ; kiểm tra API hiện tại |
-| `Dialect.registerFunction()` kiểu cũ | Hướng dẫn Hibernate legacy; không copy nguyên trạng sang 6/7 |
+| `FunctionContributor` | Custom function registration in modern Hibernate |
+| `FunctionRegistry.registerPattern()` | SQL functions describable via a pattern |
+| Custom function descriptor | Functions needing complex validation/types/rendering |
+| Custom Dialect | Deep dialect customization or vendor behavior integration |
+| `MetadataBuilderContributor` | Bootstrap extension in some older codebases/versions; verify current API |
+| Legacy `Dialect.registerFunction()` | Legacy Hibernate guides; do not copy verbatim to 6/7 |
 
-## 10. Hàm aggregate và custom aggregate
+## 10. Aggregate Functions and Custom Aggregates
 
-Hàm aggregate nhận nhiều rows và trả kết quả theo nhóm:
+Aggregate functions accept multiple rows and return results per group:
 
 ```hql
 select c.status, count(c), sum(c.creditLimit)
@@ -613,7 +613,7 @@ from Customer c
 group by c.status
 ```
 
-Hibernate có nhiều aggregate chuẩn và các hàm mở rộng theo version/database. Một số DBMS cung cấp:
+Hibernate includes many standard aggregates and version/database extensions. Some DBMSs provide:
 
 - `string_agg` / `listagg`
 - `array_agg`
@@ -622,11 +622,11 @@ Hibernate có nhiều aggregate chuẩn và các hàm mở rộng theo version/d
 - `mode`
 - `median`
 
-HQL hiện đại có hỗ trợ một số ordered-set aggregate/window function với cú pháp tương ứng; tên và mức hỗ trợ tùy version/dialect.
+Modern HQL supports several ordered-set aggregate/window functions with matching syntax; names and support levels depend on version/dialect.
 
-### 10.1. Ordered-set aggregate
+### 10.1. Ordered-Set Aggregates
 
-Một dạng khái niệm:
+Conceptual form:
 
 ```hql
 select percentile_cont(0.5)
@@ -634,11 +634,11 @@ select percentile_cont(0.5)
 from Product p
 ```
 
-Hàm percentile tính phân vị dựa trên thứ tự các giá trị. Cú pháp và kiểu trả về cần đối chiếu HQL reference và DB dialect. Nếu database không hỗ trợ, Hibernate không thể tự tạo ra semantics tương đương chỉ bằng việc nhận tên hàm.
+The percentile function computes quantiles based on ordered values. Cross-check syntax and return types against the HQL reference and DB dialect. If the database lacks support, Hibernate cannot synthesize the equivalent semantics simply by recognizing the function name.
 
-### 10.2. `FILTER` trên aggregate
+### 10.2. `FILTER` on Aggregates
 
-Một số HQL/database hỗ trợ lọc rows đầu vào của aggregate:
+Some HQL/database versions support filtering input rows of an aggregate:
 
 ```hql
 select
@@ -647,7 +647,7 @@ select
 from PurchaseOrder o
 ```
 
-Nếu version/dialect không hỗ trợ cú pháp FILTER, có thể dùng conditional aggregation:
+If the version/dialect does not support `FILTER` syntax, you can use conditional aggregation:
 
 ```hql
 select
@@ -656,13 +656,13 @@ select
 from PurchaseOrder o
 ```
 
-Đây là dạng dễ thích nghi hơn với nhiều DBMS. Kiểm tra kiểu trả về của `SUM` và ép kiểu phù hợp nếu cần.
+This form adapts more easily across multiple DBMSs. Check the return type of `SUM` and cast appropriately if needed.
 
-## 11. Window functions trong HQL hiện đại
+## 11. Window Functions in Modern HQL
 
-Window function tính giá trị trên một cửa sổ rows mà không gộp toàn bộ nhóm thành một row như aggregate `GROUP BY`.
+A window function computes values across a window of rows without collapsing the entire group into one row like `GROUP BY` aggregates.
 
-Ví dụ SQL:
+SQL example:
 
 ```sql
 SELECT
@@ -676,7 +676,7 @@ SELECT
 FROM purchase_orders;
 ```
 
-Trong HQL hiện đại, có thể biểu đạt một số window functions theo cú pháp được Hibernate hỗ trợ:
+In modern HQL, you can express several window functions using Hibernate-supported syntax:
 
 ```hql
 select
@@ -688,7 +688,7 @@ select
 from PurchaseOrder o
 ```
 
-Các function thường gặp:
+Common functions:
 
 - `row_number()`
 - `rank()`
@@ -697,38 +697,38 @@ Các function thường gặp:
 - `lead(...)`
 - `first_value(...)`
 - `last_value(...)`
-- Aggregate functions với `over(...)`.
+- Aggregate functions with `over(...)`.
 
-Window functions rất hữu ích cho ranking, top-N per group, running totals và so sánh row liền trước/sau. Nhưng hỗ trợ cú pháp phụ thuộc Hibernate version/dialect; nếu query cần portable trên provider khác, cân nhắc native SQL hoặc query projection riêng.
+Window functions are very useful for ranking, top-N per group, running totals, and comparing adjacent rows. However, syntax support depends on Hibernate version/dialect; if a query must be portable across providers, consider native SQL or a separate query projection.
 
-### 11.1. Window function khác GROUP BY
+### 11.1. Window Functions vs. `GROUP BY`
 
 ```text
 GROUP BY:
-  nhiều rows → một row cho mỗi group
+  many rows → one row per group
 
 WINDOW:
-  mỗi input row vẫn tồn tại
-  + thêm giá trị tính trên các rows cùng partition/window
+  every input row remains
+  + adds computed value over rows in the same partition/window
 ```
 
-Ví dụ ranking các order mới nhất theo customer vẫn giữ từng order, trong khi `GROUP BY customer` chỉ trả một row cho mỗi customer.
+For example, ranking the most recent orders per customer keeps every order row, whereas `GROUP BY customer` returns only one row per customer.
 
-## 12. Hàm JSON và kiểu dữ liệu đặc thù
+## 12. JSON Functions and Specialized Data Types
 
-Một số DBMS hỗ trợ JSON functions, ví dụ PostgreSQL:
+Some DBMSs support JSON functions, such as PostgreSQL:
 
 ```sql
 jsonb_extract_path_text(payload, 'customer', 'tier')
 ```
 
-hoặc các database hỗ trợ SQL/JSON:
+or databases supporting SQL/JSON:
 
 ```sql
 json_value(payload, '$.customer.tier')
 ```
 
-Trong HQL có thể gọi function đã đăng ký hoặc `function()` theo tên database:
+In HQL, you can call a registered function or `function()` with the database function name:
 
 ```hql
 select function(
@@ -740,25 +740,25 @@ select function(
 from EventLog e
 ```
 
-Tùy kiểu mapping `payload`, Hibernate có thể bind/convert JSON như một kiểu vendor-specific hoặc type do ứng dụng cấu hình.
+Depending on how `payload` is mapped, Hibernate may bind/convert JSON as a vendor-specific type or an application-configured type.
 
-Không mặc định mọi DBMS hỗ trợ cùng function name/JSON path syntax. Nếu JSON là phần quan trọng của domain, cân nhắc Hibernate JSON mapping, database migration, index expression và function descriptor phù hợp.
+Do not assume every DBMS supports the same function names or JSON path syntax. If JSON is central to the domain, consider Hibernate JSON mappings, database migrations, expression indexes, and suitable function descriptors.
 
-### 12.1. JSON function và index
+### 12.1. JSON Functions and Indexes
 
-Một query:
+A query:
 
 ```hql
 where function('jsonb_extract_path_text', e.payload, 'tier') = :tier
 ```
 
-có thể không sử dụng index bình thường trên cột `payload` nếu DB cần tính function cho từng row. Tùy database, cần expression index/generated column hoặc JSON path index phù hợp.
+may not use an ordinary index on the `payload` column if the DB must evaluate the function for every row. Depending on the database, an expression index, generated column, or JSON path index may be needed.
 
-Hàm trong WHERE không tự nhiên “miễn phí”; xem `EXPLAIN`/query plan trên database thật.
+Functions in `WHERE` are not automatically "free"; inspect `EXPLAIN`/query plans on the real database.
 
-## 13. Hàm có thể làm mất khả năng dùng index
+## 13. Functions Can Prevent Index Usage
 
-Ví dụ:
+Example:
 
 ```hql
 select c
@@ -766,61 +766,61 @@ from Customer c
 where lower(c.email) = lower(:email)
 ```
 
-Nếu database chỉ có B-tree index thường trên `email`, biểu thức `lower(email)` có thể không dùng index đó theo cách mong muốn, tùy optimizer.
+If the database only has a standard B-tree index on `email`, the expression `lower(email)` may fail to use that index as desired, depending on the optimizer.
 
-Các lựa chọn:
+Options:
 
-- Tạo function-based/expression index trên `lower(email)` nếu DBMS hỗ trợ.
-- Chuẩn hóa email khi ghi và query theo giá trị normalized.
-- Dùng collation/case-insensitive type phù hợp.
-- Dùng cột normalized riêng nếu domain cần.
-- Xem query plan thật trước khi tối ưu.
+- Create a function-based/expression index on `lower(email)` if the DBMS supports it.
+- Normalize emails on write and query the normalized value.
+- Use an appropriate collation/case-insensitive type.
+- Maintain a dedicated normalized column if the domain requires it.
+- Inspect the real query plan before optimizing.
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ```sql
 CREATE INDEX idx_customers_lower_email
 ON customers (lower(email));
 ```
 
-Đây là DDL riêng PostgreSQL, không portable.
+This is PostgreSQL-specific DDL and is not portable.
 
-Tương tự, `date(created_at) = :date` có thể cản trở index trên timestamp. Thường có thể dùng khoảng thời gian:
+Similarly, `date(created_at) = :date` can hinder an index on a timestamp column. Often you can use a time range:
 
 ```hql
 where o.createdAt >= :start
   and o.createdAt < :end
 ```
 
-để database tìm theo range index phù hợp, với ranh giới thời gian đã được tính đúng timezone/business zone.
+so the database can perform a proper range index scan, with time boundaries calculated in the correct timezone/business zone.
 
-## 14. Null semantics khi gọi hàm
+## 14. Null Semantics When Calling Functions
 
-Hàm SQL thường có semantics null riêng. Nhiều hàm scalar trả null khi một đối số quan trọng là null:
+SQL functions often have specific null semantics. Many scalar functions return null if a key argument is null:
 
 ```hql
 select lower(c.displayName)
 from Customer c
 ```
 
-Nếu `displayName` null, kết quả có thể null.
+If `displayName` is null, the result can be null.
 
-Dùng:
+Use:
 
 ```hql
 select coalesce(lower(c.displayName), lower(c.email))
 from Customer c
 ```
 
-để có fallback rõ ràng.
+to provide an explicit fallback.
 
-### 14.1. Không nhầm NULL với chuỗi rỗng
+### 14.1. Do Not Confuse NULL with an Empty String
 
-- `NULL`: không có giá trị.
-- `''`: chuỗi có độ dài 0.
-- `'   '`: chuỗi chứa khoảng trắng.
+- `NULL`: no value.
+- `''`: zero-length string.
+- `'   '`: whitespace string.
 
-`trim('   ')` có thể trả chuỗi rỗng, không tự biến nó thành null. Nếu cần coi chuỗi rỗng là không có dữ liệu, có thể kết hợp `nullif(trim(...), '')`:
+`trim('   ')` may return an empty string without turning it into null. If empty strings should be treated as missing data, combine with `nullif(trim(...), '')`:
 
 ```hql
 select coalesce(
@@ -830,39 +830,39 @@ select coalesce(
 from Customer c
 ```
 
-### 14.2. Database có thể khác nhau về collation và Unicode
+### 14.2. Databases Can Differ on Collation and Unicode
 
-`lower()`/`upper()` chịu ảnh hưởng collation/locale và quy tắc Unicode của database. Không giả định kết quả byte-for-byte giống `String.toLowerCase()` Java trong mọi locale.
+`lower()`/`upper()` are affected by database collation/locale and Unicode rules. Do not assume byte-for-byte identical results with Java's `String.toLowerCase()` in every locale.
 
-Nếu cần so sánh case-insensitive theo chuẩn nghiệp vụ, định nghĩa normalization/collation rõ ràng và test dữ liệu Unicode thực tế.
+If case-insensitive comparison is required by business rules, define normalization/collation explicitly and test with real Unicode data.
 
-## 15. Kiểu trả về và ép kiểu trong query
+## 15. Return Types and Type Casting in Queries
 
-Khi gọi hàm, cần biết kiểu mà Hibernate và database mong đợi.
+When invoking functions, know the types expected by both Hibernate and the database.
 
-Ví dụ:
+Example:
 
 ```hql
 select cast(o.total as BigDecimal)
 from PurchaseOrder o
 ```
 
-Hoặc function custom:
+Or a custom function:
 
 ```hql
 select app_tax(o.total, :rate)
 from PurchaseOrder o
 ```
 
-Nếu function registry khai báo return type sai, lỗi có thể xuất hiện ở:
+If the function registry declares the wrong return type, errors may occur during:
 
 - Query compilation/type checking.
 - JDBC extraction/conversion.
 - DTO constructor projection.
 - Arithmetic/comparison.
-- Runtime cast trong code Java.
+- Runtime casts in Java code.
 
-Với projection typed:
+With a typed projection:
 
 ```java
 List<BigDecimal> totals = em.createQuery("""
@@ -872,21 +872,21 @@ List<BigDecimal> totals = em.createQuery("""
   .getResultList();
 ```
 
-Cần bảo đảm `BigDecimal.class` khớp kiểu thực tế Hibernate trả về.
+Ensure `BigDecimal.class` matches the actual type Hibernate returns.
 
-### 15.1. Numeric precision và scale
+### 15.1. Numeric Precision and Scale
 
-`SUM(DECIMAL)` có thể trả precision/scale khác cột gốc theo DBMS. Đừng ép mọi kết quả tiền tệ sang `double`/`Double`; dùng `BigDecimal` và quy tắc rounding rõ ràng.
+`SUM(DECIMAL)` may return a different precision/scale than the source column depending on the DBMS. Never coerce monetary values into `double`/`Double`; use `BigDecimal` and explicit rounding rules.
 
-Function custom có thể trả `NUMERIC`, `DECIMAL`, `BIGINT`, `DOUBLE PRECISION` hoặc kiểu vendor. Descriptor cần phản ánh kết quả thực tế.
+Custom functions may return `NUMERIC`, `DECIMAL`, `BIGINT`, `DOUBLE PRECISION`, or vendor types. Descriptors must reflect the actual database return type.
 
-### 15.2. Temporal return types
+### 15.2. Temporal Return Types
 
-Hàm truncate/extract/date arithmetic có thể trả `DATE`, `TIMESTAMP`, `INTEGER` hoặc kiểu khác tùy function. Đừng map `date_trunc()` thành `LocalDate` nếu database thực sự trả timestamp. Kiểm tra JDBC type, Hibernate type và DTO projection.
+Truncate/extract/date-arithmetic functions may return `DATE`, `TIMESTAMP`, `INTEGER`, or other types depending on the function. Do not map `date_trunc()` to `LocalDate` if the database actually returns a timestamp. Verify the JDBC type, Hibernate type, and DTO projection.
 
-## 16. Parameter binding cho hàm
+## 16. Parameter Binding for Functions
 
-Ví dụ an toàn:
+Safe example:
 
 ```java
 List<Customer> customers = em.createQuery("""
@@ -898,15 +898,15 @@ List<Customer> customers = em.createQuery("""
   .getResultList();
 ```
 
-Không nối chuỗi:
+Do not concatenate strings:
 
 ```java
-// Tránh:
+// Avoid:
 String hql =
     "select c from Customer c where c.name = '" + userInput + "'";
 ```
 
-Với function name, column, operator hoặc sort direction do người dùng chọn, parameter binding không thể thay identifier. Hãy dùng whitelist:
+For user-selected function names, columns, operators, or sort directions, parameter binding cannot substitute identifiers. Use a whitelist:
 
 ```java
 String functionName = switch (requestedMode) {
@@ -916,13 +916,13 @@ String functionName = switch (requestedMode) {
 };
 ```
 
-Sau đó dùng query template được kiểm soát hoặc các query riêng. Không cho người dùng truyền tùy ý SQL function name vào `function()`.
+Then use controlled query templates or separate queries. Never let users pass arbitrary SQL function names into `function()`.
 
-## 17. Function registration và kiểm thử trên nhiều dialect
+## 17. Function Registration and Multi-Dialect Testing
 
-Nếu ứng dụng hỗ trợ PostgreSQL và SQL Server, cùng một HQL function logic có thể cần renderer riêng.
+If an application supports both PostgreSQL and SQL Server, the same logical HQL function may require separate renderers.
 
-Một chiến lược:
+A strategy:
 
 ```text
 HQL: app_truncate_day(order.createdAt)
@@ -934,28 +934,28 @@ HQL: app_truncate_day(order.createdAt)
                    → CONVERT(date, ?1)
 ```
 
-Điều cần test:
+What to test:
 
-- Function có đăng ký khi bootstrap không?
-- Query parser nhận tên function không?
-- Số lượng/kiểu argument có đúng không?
-- SQL renderer đúng dialect không?
-- Database thực sự có function/extension cần thiết không?
-- Return type JDBC/Hibernate có đúng không?
-- Null và edge cases có semantics nhất quán không?
-- Function trong `WHERE`/`ORDER BY` có query plan chấp nhận được không?
+- Is the function registered at bootstrap?
+- Does the query parser recognize the function name?
+- Are argument count and types correct?
+- Is the SQL renderer appropriate for the dialect?
+- Does the database actually have the required function/extension?
+- Is the JDBC/Hibernate return type accurate?
+- Are null and edge-case semantics consistent?
+- Does the function in `WHERE`/`ORDER BY` yield an acceptable query plan?
 
-Không dùng H2 làm bằng chứng duy nhất cho PostgreSQL function. Testcontainers với đúng DBMS/major version giúp phát hiện khác biệt về function, JSON, date arithmetic, collation và return types.
+Do not use H2 as sole proof for PostgreSQL functions. Testcontainers with the exact DBMS/major version catches differences in functions, JSON, date arithmetic, collation, and return types.
 
-## 18. Viết integration test cho function custom
+## 18. Writing Integration Tests for Custom Functions
 
-Giả sử đã đăng ký:
+Suppose we registered:
 
 ```hql
 app_normalize_code(c.code)
 ```
 
-Test có thể thực hiện:
+The test can do:
 
 ```java
 @Test
@@ -974,32 +974,32 @@ void registeredFunctionCanBeUsedInHql() {
 }
 ```
 
-Test fixture cần:
+Test fixtures must:
 
-- Bootstrap `EntityManagerFactory` với `FunctionContributor` được discover.
-- Đưa service descriptor vào test runtime classpath.
-- Seed `Customer#10` với code tương ứng.
-- Database có SQL function/SQL expression được descriptor render.
-- Kiểm tra result type và null behavior.
+- Bootstrap `EntityManagerFactory` with `FunctionContributor` discovered.
+- Include the service descriptor on the test runtime classpath.
+- Seed `Customer#10` with the corresponding code.
+- Ensure the database has the SQL function/expression rendered by the descriptor.
+- Verify result types and null behavior.
 
-Nếu function được render thành `lower(trim(?1))`, không cần tạo stored function trong database. Nếu descriptor render `normalize_customer_code(?1)`, DB phải có stored function đó.
+If the function renders to `lower(trim(?1))`, no stored function is needed in the database. If the descriptor renders `normalize_customer_code(?1)`, the DB must contain that stored function.
 
-### 18.1. Test contributor được discover
+### 18.1. Testing Contributor Discovery
 
-Một lỗi thường gặp là class contributor tồn tại nhưng service file không được đóng gói. Có thể kiểm tra bootstrap logs hoặc thực thi một HQL query gọi function.
+A common bug is creating the contributor class without packaging the service file. You can verify bootstrap logs or execute an HQL query calling the function.
 
-Nếu query báo “unrecognized function” hoặc semantic function resolution error, kiểm tra:
+If the query reports an "unrecognized function" or a semantic function resolution error, check:
 
-1. Tên interface `org.hibernate.boot.model.FunctionContributor`.
-2. Fully qualified class trong `META-INF/services`.
-3. Artifact/JAR có file service resource.
-4. Contributor có constructor truy cập được theo service loader.
-5. Version Hibernate có extension point/API tương ứng.
-6. Không có lỗi trong `contributeFunctions()`.
+1. Interface name `org.hibernate.boot.model.FunctionContributor`.
+2. Fully qualified class name in `META-INF/services`.
+3. Artifact/JAR contains the service resource file.
+4. Contributor has an accessible no-arg constructor for ServiceLoader.
+5. Hibernate version has the corresponding extension point/API.
+6. No errors occur inside `contributeFunctions()`.
 
-## 19. Function trong Criteria API
+## 19. Functions in the Criteria API
 
-Jakarta Criteria API có `CriteriaBuilder.function()`:
+Jakarta Criteria API provides `CriteriaBuilder.function()`:
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -1018,13 +1018,13 @@ cq.select(normalized);
 List<String> codes = em.createQuery(cq).getResultList();
 ```
 
-Đây là cách gọi function theo tên từ Criteria API. Tuy nhiên, Criteria API không tự đảm bảo function có trên database hoặc Hibernate đã biết return type/SQL rendering đặc biệt. Đăng ký function Hibernate vẫn hữu ích khi cần metadata/renderer riêng.
+This invokes a function by name via the Criteria API. However, the Criteria API does not automatically guarantee the function exists in the database or that Hibernate knows its return type/special SQL rendering. Registering the function in Hibernate remains helpful when custom metadata/renderers are needed.
 
-`String.class` là kiểu kết quả mà Criteria query mong muốn; nó phải phù hợp với function thật.
+`String.class` is the expected result type for the Criteria query; it must match the real function.
 
-## 20. Function trong projection và DTO
+## 20. Functions in Projections and DTOs
 
-Có thể dùng function trong constructor projection:
+Functions can be used in constructor projections:
 
 ```java
 public record CustomerSummary(
@@ -1043,13 +1043,13 @@ select new com.example.dto.CustomerSummary(
 from Customer c
 ```
 
-Với record projection qua API typed/dynamic instantiation, cú pháp hỗ trợ phụ thuộc Hibernate version và cách constructor mapping. Đảm bảo function return type khớp tham số constructor.
+With record projections via typed/dynamic instantiation APIs, syntax support depends on the Hibernate version and constructor mapping rules. Ensure the function return type matches the constructor parameter.
 
-Nếu function chỉ phục vụ formatting để hiển thị, đôi khi xử lý ở Java sau khi lấy dữ liệu đơn giản hơn. Nhưng nếu function dùng trong WHERE, ORDER BY, GROUP BY hoặc pagination, phải cân nhắc semantics database để tránh thay đổi kết quả.
+If a function is solely for display formatting, doing it in Java after fetching is sometimes simpler. Yet if the function is used in `WHERE`, `ORDER BY`, `GROUP BY`, or pagination, database semantics must be considered to avoid altering results.
 
-## 21. Hàm trong WHERE, ORDER BY và GROUP BY
+## 21. Functions in `WHERE`, `ORDER BY`, and `GROUP BY`
 
-Function không chỉ dùng trong SELECT.
+Functions are not restricted to `SELECT`.
 
 ### 21.1. WHERE
 
@@ -1084,93 +1084,93 @@ group by lower(c.status)
 having count(c) >= :minimum
 ```
 
-Nếu function có thể trả null, hãy xét null grouping/order semantics. Nếu query cần ổn định pagination, thêm tie-breaker unique như `id` vào ORDER BY.
+If the function can return null, evaluate null grouping/ordering semantics. If the query requires stable pagination, add a unique tie-breaker like `id` to `ORDER BY`.
 
-## 22. Hàm ngày giờ và timezone
+## 22. Date/Time Functions and Timezones
 
-Hàm temporal dễ tạo lỗi nghiệp vụ khi ứng dụng chạy ở nhiều timezone.
+Temporal functions easily introduce business bugs when applications operate across timezones.
 
-Ví dụ:
+Example:
 
 ```hql
 select current_timestamp
 from PurchaseOrder o
 ```
 
-Thời điểm có thể lấy theo database/session timezone semantics. Trong khi Java:
+The timestamp may come from database/session timezone semantics. Meanwhile, Java's:
 
 ```java
 Instant.now()
 ```
 
-lấy clock của JVM và biểu diễn instant. Hai giá trị có thể khác do clock skew hoặc timezone conversion.
+reads the JVM clock and represents an instant. The two can differ due to clock skew or timezone conversion.
 
-Khi lọc đơn theo ngày nghiệp vụ:
+When filtering orders by business date:
 
 ```hql
 where o.createdAt >= :start
   and o.createdAt < :end
 ```
 
-tính `start` và `end` trong Java theo timezone nghiệp vụ rồi bind parameter thường rõ ràng hơn:
+computing `start` and `end` in Java according to the business timezone and binding them as parameters is usually clearer:
 
 ```java
 Instant start = businessDate.atStartOfDay(zone).toInstant();
 Instant end = businessDate.plusDays(1).atStartOfDay(zone).toInstant();
 ```
 
-Cách này tránh phụ thuộc vào `date(created_at)` và có thể dùng index range tốt hơn. Phải xác định mapping timestamp và database session timezone.
+This avoids relying on `date(created_at)` and lets the database utilize range indexes better. Ensure timestamp column mappings and database session timezones are well defined.
 
-## 23. Những lỗi thường gặp
+## 23. Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| HQL báo không nhận diện function | Function chưa có trong HQL registry hoặc sai tên/cú pháp | Dùng built-in, `function()` hoặc đăng ký contributor |
-| SQL chạy nhưng DB báo function không tồn tại | Database chưa cài stored function/extension | Triển khai migration/extension cần thiết |
-| Typed query lỗi chuyển kiểu | Return type descriptor không đúng | Đăng ký return type đúng hoặc cast phù hợp |
-| Query chạy trên PostgreSQL nhưng lỗi SQL Server | Function/cú pháp vendor-specific | Renderer theo dialect hoặc native query riêng |
-| Contributor không được gọi | Thiếu `META-INF/services` hoặc classpath sai | Kiểm tra service loading và artifact |
-| `function()` trả kiểu không rõ | Hibernate không có descriptor đủ metadata | Đăng ký descriptor hoặc cast |
-| Function name injection | Ghép tên function từ input | Whitelist identifier/function names |
-| `lower(column)` chậm | Index thường không phù hợp expression | Expression index/normalized column, xem EXPLAIN |
-| Date filter bỏ qua index | Áp function lên cột timestamp trong WHERE | Dùng range predicate |
-| `trim()` vẫn trả giá trị không như mong đợi | Null/empty/Unicode whitespace khác nhau | Xác định semantics và test dữ liệu |
-| Aggregate trả precision khác | DBMS type derivation khác | Dùng BigDecimal, cast/rounding rõ |
-| JSON function lỗi | DBMS/type/path syntax khác | Kiểm tra mapping, dialect và database function |
-| HQL cũ dùng `registerFunction()` không biên dịch | API Hibernate major version đã đổi | Chuyển sang FunctionContributor/API tương ứng |
-| Criteria function không hoạt động | Criteria gọi tên nhưng DB không có function/renderer | Đăng ký function hoặc dùng function native đúng DB |
+| HQL reports unrecognized function | Function missing from HQL registry or wrong name/syntax | Use built-in, `function()`, or register contributor |
+| SQL executes but DB reports function does not exist | Database missing stored function/extension | Deploy required migration/extension |
+| Typed query conversion error | Wrong return type descriptor | Register accurate return type or cast explicitly |
+| Runs on PostgreSQL but fails on SQL Server | Vendor-specific function/syntax | Dialect-specific renderer or separate native query |
+| Contributor is not invoked | Missing `META-INF/services` or wrong classpath | Check service loading and artifact |
+| `function()` returns unclear type | Hibernate lacks descriptor metadata | Register descriptor or cast |
+| Function name injection | Concatenating function name from input | Whitelist identifiers/function names |
+| Slow `lower(column)` | Ordinary index does not fit expression | Expression index/normalized column, check EXPLAIN |
+| Date filter bypasses index | Applying function to timestamp column in WHERE | Use range predicate |
+| `trim()` returns unexpected values | Different null/empty/Unicode whitespace rules | Define semantics and test data |
+| Aggregate returns different precision | Different DBMS type derivation | Use `BigDecimal`, explicit cast/rounding |
+| JSON function fails | Different DBMS/type/path syntax | Check mapping, dialect, and database function |
+| Legacy HQL `registerFunction()` fails to compile | Hibernate major version API changed | Migrate to `FunctionContributor`/matching API |
+| Criteria function does not work | Criteria passes name but DB lacks function/renderer | Register function or use DB-valid native function |
 
-## 24. Quy trình chọn cách gọi hàm
+## 24. Workflow for Choosing How to Call a Function
 
-Trước khi thêm một function vào HQL, xác định:
+Before adding a function to HQL, check:
 
-**Bước 1 — Có hàm chuẩn JPQL không?** Nếu có, ưu tiên để query portable hơn.
+**Step 1 — Is there a standard JPQL function?** If yes, prefer it for portability.
 
-**Bước 2 — HQL version có built-in phù hợp không?** Kiểm tra HQL reference/Javadoc đúng Hibernate version.
+**Step 2 — Does your Hibernate version have a suitable built-in?** Check the HQL reference/Javadoc for your exact version.
 
-**Bước 3 — Hàm chỉ tồn tại trong database?** Có thể dùng `function('name', ...)` nếu cú pháp/return type đủ đơn giản.
+**Step 3 — Does the function exist only in the database?** You can use `function('name', ...)` if syntax and return type are simple enough.
 
-**Bước 4 — Dùng lặp lại ở nhiều query?** Cân nhắc `FunctionContributor` để có tên logic, type metadata và SQL rendering tập trung.
+**Step 4 — Is it reused across many queries?** Consider `FunctionContributor` for a centralized logical name, type metadata, and SQL rendering.
 
-**Bước 5 — Có khác biệt dialect?** Đăng ký renderer theo dialect hoặc dùng stored function cùng contract trên các DBMS.
+**Step 5 — Are there dialect differences?** Register dialect-specific renderers or deploy stored functions with a consistent contract across DBMSs.
 
-**Bước 6 — Return type là gì?** Kiểm tra kiểu SQL, Hibernate type, Java projection và precision.
+**Step 6 — What is the return type?** Check SQL type, Hibernate type, Java projection, and precision.
 
-**Bước 7 — Null/collation/timezone có quan trọng không?** Định nghĩa rõ semantics và test edge cases.
+**Step 7 — Do null/collation/timezone semantics matter?** Define semantics clearly and test edge cases.
 
-**Bước 8 — Function ảnh hưởng index không?** Xem query plan và cân nhắc expression index/range predicates.
+**Step 8 — Does the function affect indexes?** Check the query plan and consider expression indexes/range predicates.
 
-**Bước 9 — Có dùng user input trong cấu trúc query không?** Bind values; whitelist function/identifier names.
+**Step 9 — Is user input used in the query structure?** Bind values; whitelist function/identifier names.
 
-**Bước 10 — Kiểm thử trên DBMS thật.** Xác nhận bootstrap registration, SQL, kết quả và performance.
+**Step 10 — Test on a real DBMS.** Verify bootstrap registration, SQL, results, and performance.
 
-## 25. Bài tập tình huống
+## 25. Practice Exercises
 
-### Bài 1 — Chuẩn hóa email
+### Exercise 1 — Email Normalization
 
-Viết HQL tìm customer theo email không phân biệt chữ hoa/thường.
+Write HQL to find customers by email case-insensitively.
 
-**Đáp án:**
+**Answer:**
 
 ```hql
 select c
@@ -1178,24 +1178,24 @@ from Customer c
 where lower(c.email) = lower(:email)
 ```
 
-### Bài 2 — Lấy năm tạo order
+### Exercise 2 — Extracting Order Creation Year
 
-Dùng hàm HQL hiện đại lấy năm từ `createdAt`.
+Use a modern HQL function to extract the year from `createdAt`.
 
-**Đáp án:**
+**Answer:**
 
 ```hql
 select extract(year from o.createdAt)
 from PurchaseOrder o
 ```
 
-Kiểm tra Hibernate version/dialect nếu dùng query trên DBMS khác nhau.
+Check Hibernate version/dialect if running across different DBMSs.
 
-### Bài 3 — Giá trị fallback
+### Exercise 3 — Fallback Value
 
-Nếu `displayName` null hoặc chuỗi trắng, dùng email.
+If `displayName` is null or whitespace, use email.
 
-**Đáp án minh họa:**
+**Illustrative answer:**
 
 ```hql
 select coalesce(
@@ -1205,71 +1205,71 @@ select coalesce(
 from Customer c
 ```
 
-### Bài 4 — Gọi function riêng database
+### Exercise 4 — Calling a Database-Specific Function
 
-Database có `normalize_customer_code(code)`. Gọi trong HQL như thế nào?
+The database has `normalize_customer_code(code)`. How do you call it in HQL?
 
-**Đáp án:**
+**Answer:**
 
 ```hql
 select function('normalize_customer_code', c.code)
 from Customer c
 ```
 
-Function phải tồn tại trong database.
+The function must exist in the database.
 
-### Bài 5 — Function dùng nhiều nơi
+### Exercise 5 — Function Used in Many Places
 
-Cùng một logic `lower(trim(code))` xuất hiện trong 50 query. Nên cân nhắc gì?
+The same `lower(trim(code))` logic appears in 50 queries. What should you consider?
 
-**Đáp án:** Đăng ký tên logic bằng `FunctionContributor`/`FunctionRegistry` nếu muốn tập trung type/rendering và tái sử dụng; hoặc dùng built-in expression trực tiếp nếu không cần extension.
+**Answer:** Register a logical name via `FunctionContributor`/`FunctionRegistry` to centralize type/rendering and reuse; or use the built-in expression directly if no extension is needed.
 
-### Bài 6 — Contributor không được phát hiện
+### Exercise 6 — Contributor Not Discovered
 
-HQL báo `app_normalize_code` chưa biết dù class contributor đã có. Kiểm tra gì?
+HQL reports `app_normalize_code` is unknown even though the contributor class exists. What should you check?
 
-**Đáp án:** Service descriptor `META-INF/services/org.hibernate.boot.model.FunctionContributor`, FQCN, classpath, JAR resources và Hibernate version.
+**Answer:** Service descriptor `META-INF/services/org.hibernate.boot.model.FunctionContributor`, FQCN, classpath, JAR resources, and Hibernate version.
 
-### Bài 7 — Function return type
+### Exercise 7 — Function Return Type
 
-Custom function trả `NUMERIC`, nhưng query khai báo `String.class`. Nguy cơ?
+A custom function returns `NUMERIC`, yet the query declares `String.class`. What is the risk?
 
-**Đáp án:** Semantic/type mismatch hoặc lỗi JDBC extraction/DTO projection. Đăng ký kiểu numeric phù hợp hoặc cast rõ ràng.
+**Answer:** Semantic/type mismatch or JDBC extraction/DTO projection errors. Register the proper numeric type or cast explicitly.
 
-### Bài 8 — Date filtering
+### Exercise 8 — Date Filtering
 
-Muốn lấy order trong một ngày nghiệp vụ và tận dụng index timestamp. Nên dùng `date(createdAt) = :date` hay range?
+You want to fetch orders for a business day while utilizing the timestamp index. Should you use `date(createdAt) = :date` or a range?
 
-**Đáp án:** Thường dùng `createdAt >= :start AND createdAt < :end`, với biên được tính theo timezone nghiệp vụ.
+**Answer:** Usually `createdAt >= :start AND createdAt < :end`, with boundaries computed in the business timezone.
 
-### Bài 9 — Function name từ người dùng
+### Exercise 9 — User-Supplied Function Name
 
-Có nên truyền trực tiếp query parameter vào `function(:name, c.code)`?
+Should you pass a query parameter directly into `function(:name, c.code)`?
 
-**Đáp án:** Không. Function name là cấu trúc query, không phải value parameter. Dùng whitelist các function được cho phép.
+**Answer:** No. The function name is query structure, not a value parameter. Whitelist allowed functions.
 
-### Bài 10 — HQL chạy nhưng SQL lỗi
+### Exercise 10 — HQL Parses but SQL Fails
 
-`function('jsonb_extract_path_text', ...)` được parse, nhưng database báo function không tồn tại. Nguyên nhân?
+`function('jsonb_extract_path_text', ...)` parses, yet the database reports the function does not exist. Why?
 
-**Đáp án:** HQL chỉ phát lời gọi; DBMS/schema cần có function/extension và kiểu đối số đúng.
+**Answer:** HQL merely emits the call; the DBMS/schema must have the function/extension and matching argument types.
 
-## 26. Tài liệu tham khảo chính thức
+## 26. Official References
 
-- [Hibernate ORM User Guide — HQL functions](https://docs.hibernate.org/stable/orm/querylanguage/html_single/#hql-functions): built-in functions, function invocation, aggregate và biểu thức HQL.
-- [Hibernate ORM User Guide — HQL](https://docs.hibernate.org/stable/orm/querylanguage/html_single/): cú pháp HQL, kiểu dữ liệu, function, window/ordered-set expressions và query semantics.
-- [Hibernate ORM Javadoc — `FunctionContributor`](https://docs.hibernate.org/stable/orm/javadocs/org/hibernate/boot/model/FunctionContributor.html): extension point đăng ký function trong Hibernate.
-- [Hibernate ORM Javadoc — `FunctionContributions`](https://docs.hibernate.org/stable/orm/javadocs/org/hibernate/boot/model/FunctionContributions.html): truy cập function registry, type configuration và dialect-related contributions.
-- [Hibernate ORM Javadoc — `SqmFunctionRegistry`](https://docs.hibernate.org/stable/orm/javadocs/org/hibernate/query/sqm/function/SqmFunctionRegistry.html): đăng ký function descriptor/pattern và lookup function.
-- [Jakarta Persistence 3.2 Specification](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html): JPQL built-in functions, `FUNCTION` invocation, Criteria API và query expressions.
-- [Jakarta Persistence 3.2 — `CriteriaBuilder.function`](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/criteria/CriteriaBuilder.html): gọi database function trong Criteria API.
-- [PostgreSQL Documentation — String Functions](https://www.postgresql.org/docs/current/functions-string.html): semantics các hàm chuỗi PostgreSQL.
-- [PostgreSQL Documentation — Date/Time Functions](https://www.postgresql.org/docs/current/functions-datetime.html): temporal functions, timezone và date arithmetic.
+- [Hibernate ORM User Guide — HQL functions](https://docs.hibernate.org/stable/orm/querylanguage/html_single/#hql-functions): built-in functions, function invocation, aggregates, and HQL expressions.
+- [Hibernate ORM User Guide — HQL](https://docs.hibernate.org/stable/orm/querylanguage/html_single/): HQL syntax, data types, functions, window/ordered-set expressions, and query semantics.
+- [Hibernate ORM Javadoc — `FunctionContributor`](https://docs.hibernate.org/stable/orm/javadocs/org/hibernate/boot/model/FunctionContributor.html): extension point for registering functions in Hibernate.
+- [Hibernate ORM Javadoc — `FunctionContributions`](https://docs.hibernate.org/stable/orm/javadocs/org/hibernate/boot/model/FunctionContributions.html): accessing function registry, type configuration, and dialect-related contributions.
+- [Hibernate ORM Javadoc — `SqmFunctionRegistry`](https://docs.hibernate.org/stable/orm/javadocs/org/hibernate/query/sqm/function/SqmFunctionRegistry.html): registering function descriptors/patterns and looking up functions.
+- [Jakarta Persistence 3.2 Specification](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html): JPQL built-in functions, `FUNCTION` invocation, Criteria API, and query expressions.
+- [Jakarta Persistence 3.2 — `CriteriaBuilder.function`](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/criteria/CriteriaBuilder.html): invoking database functions in the Criteria API.
+- [PostgreSQL Documentation — String Functions](https://www.postgresql.org/docs/current/functions-string.html): PostgreSQL string function semantics.
+- [PostgreSQL Documentation — Date/Time Functions](https://www.postgresql.org/docs/current/functions-datetime.html): temporal functions, timezones, and date arithmetic.
 
-`FunctionContributor`, `FunctionRegistry` và nhiều hàm HQL mở rộng là Hibernate-specific. Các hàm SQL vendor-specific phụ thuộc DBMS. Luôn đối chiếu tài liệu đúng Hibernate major version và database dialect của ứng dụng; các snippet đăng ký descriptor nâng cao có thể cần điều chỉnh theo API version.
+`FunctionContributor`, `FunctionRegistry`, and many extended HQL functions are Hibernate-specific. Vendor-specific SQL functions depend on the DBMS. Always cross-check documentation for your exact Hibernate major version and database dialect; advanced descriptor registration snippets may need adjustment across API versions.
 
-## Kết luận
+## Conclusion
 
-HQL cung cấp các hàm chuẩn JPQL cho chuỗi, số, ngày giờ, null và aggregate; Hibernate bổ sung nhiều biểu thức/hàm nâng cao; database lại có những hàm riêng như JSON, date truncation, aggregation hoặc stored function của ứng dụng. Khi chỉ cần gọi một hàm database đơn giản, `function('name', ...)` có thể đủ. Khi cần một tên logic tái sử dụng, return type rõ ràng hoặc SQL rendering theo dialect, hãy đăng ký hàm qua `FunctionContributor` và `FunctionRegistry` của Hibernate hiện đại.
+HQL provides standard JPQL functions for strings, numbers, date/time, nulls, and aggregates; Hibernate adds many advanced expressions/functions; and databases offer specialized functions for JSON, date truncation, aggregation, or application stored functions. When you only need to invoke a simple database function, `function('name', ...)` may suffice. When you need a reusable logical name, explicit return types, or dialect-specific SQL rendering, register the function via `FunctionContributor` and `FunctionRegistry` in modern Hibernate.
 
-Hãy chọn hàm dựa trên **semantics, kiểu trả về, null behavior, portability và query plan**. Bind giá trị bằng parameter, whitelist tên function/identifier, kiểm tra index khi áp hàm lên cột, và integration test trên DBMS thực tế. Một query parse thành công chưa bảo đảm function tồn tại trong database, kiểu dữ liệu đúng hoặc hiệu năng tốt; generated SQL và kết quả trên đúng Hibernate version/dialect mới là bằng chứng cần xác nhận.
+Choose functions based on **semantics, return types, null behavior, portability, and query plans**. Bind values with parameters, whitelist function/identifier names, inspect index usage when applying functions to columns, and run integration tests against a real DBMS. A query that parses does not guarantee the database has the function, the data types match, or performance is good; generated SQL and results on your exact Hibernate version/dialect are the evidence you must verify.

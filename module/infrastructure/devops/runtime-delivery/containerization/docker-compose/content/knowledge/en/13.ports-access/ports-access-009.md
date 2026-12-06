@@ -1,28 +1,28 @@
-# Đặt reverse proxy phía trước nhiều service khi cần một điểm truy cập
+# Placing a Reverse Proxy in Front of Multiple Services When One Entry Point Is Needed
 
-Khi một ứng dụng Docker Compose có nhiều service, ví dụ `web` phục vụ giao diện, `api` cung cấp dữ liệu và `db` lưu trữ, cách đơn giản nhất trong giai đoạn đầu thường là publish mỗi service ra một cổng host: `web` ở `8080`, `api` ở `8081`, database ở `5432`. Cách này dễ thử nghiệm nhưng bộc lộ nhiều cổng, buộc client nhớ các địa chỉ khác nhau và có thể vô tình làm service nội bộ truy cập được từ bên ngoài.
+When a Docker Compose application has multiple services—such as `web` serving the UI, `api` providing data, and `db` for storage—the simplest approach early on is often publishing each service to its own host port: `web` on `8080`, `api` on `8081`, database on `5432`. That is easy to experiment with, yet it exposes many ports, forces clients to track multiple addresses, and can accidentally make internal services reachable from outside.
 
-Một **reverse proxy** đứng trước các service giúp gom các request từ client vào **một điểm truy cập**, sau đó chuyển tiếp request tới đúng backend theo đường dẫn hoặc hostname. Trong Compose, proxy và backend thường liên lạc bằng **tên service và cổng container** trên network nội bộ; chỉ proxy cần khai báo `ports` cho truy cập từ host. Bài thuộc chương **Cổng và truy cập** của module **DEVOPS_DOCKER_COMPOSE**, hướng tới việc dựng stack phát triển/kiểm thử tích hợp nhiều container có thể tái tạo, kiểm soát cổng, mạng, biến môi trường, healthcheck, secrets và dữ liệu bền vững.
+A **reverse proxy** in front of the services funnels client requests through **a single entry point**, then forwards each request to the right backend by path or hostname. In Compose, the proxy and backends normally communicate using **service names and container ports** over an internal network; only the proxy needs to declare `ports` for host access. This lesson belongs to the **Ports and Access** chapter of the **DEVOPS_DOCKER_COMPOSE** module, aimed at building reproducible multi-container development/integration-testing stacks while controlling ports, networks, environment variables, healthchecks, secrets, and persistent data.
 
-## 1. Khi nào cần reverse proxy?
+## 1. When Do You Need a Reverse Proxy?
 
-Xét một ứng dụng gồm:
+Consider an application with:
 
-- `web`: giao diện người dùng, lắng nghe cổng `8000` trong container.
-- `api`: dịch vụ xử lý nghiệp vụ, cũng lắng nghe cổng `8000` trong container riêng.
-- `db`: database chỉ phục vụ các service backend, không cần client ngoài truy cập trực tiếp.
+- `web`: user interface, listening on port `8000` inside its container.
+- `api`: business logic service, also listening on port `8000` in its own container.
+- `db`: database serving backend services only, needing no direct external client access.
 
-Không dùng proxy, một client trên máy host có thể phải gọi hai địa chỉ:
+Without a proxy, a client on the host machine might have to call two addresses:
 
 ```text
 http://127.0.0.1:8080  →  web:8000
 http://127.0.0.1:8081  →  api:8000
 ```
 
-Với reverse proxy, client chỉ cần một origin:
+With a reverse proxy, the client only needs a single origin:
 
 ```text
-                     Truy cập từ browser/host
+                     Access from browser/host
                               │
                     127.0.0.1:8088
                               │
@@ -33,69 +33,69 @@ Với reverse proxy, client chỉ cần một origin:
                │                         │
                ▼                         ▼
           web:8000                   api:8000
-               └───────── network nội bộ ─┘
+               └────── internal network ─┘
 
-            db:5432 (không publish ra host)
+            db:5432 (not published to host)
 ```
 
-Lợi ích cụ thể:
+Concrete benefits:
 
-1. **Một địa chỉ cho client:** `http://127.0.0.1:8088/web/` và `http://127.0.0.1:8088/api/` dùng cùng host/port, giảm sự phân tán cổng ở môi trường dev/test.
-2. **Giảm cổng được publish:** chỉ `proxy` khai báo `ports`; `web`, `api` và `db` vẫn có thể giao tiếp trong mạng Compose mà không cần mở cổng ra host.
-3. **Tập trung điểm vào:** proxy có thể là nơi kết thúc TLS, điều phối hostname/path, áp dụng giới hạn request hoặc bổ sung observability nếu được cấu hình đúng.
-4. **Tách cấu hình nội bộ khỏi địa chỉ public:** backend có thể được recreate và đổi IP; proxy kết nối bằng tên service trên network. Tuy vậy, **không phải mọi proxy tự theo dõi thay đổi DNS và cân bằng tải thông minh**, cần xét cách triển khai thực tế.
+1. **One address for clients:** `http://127.0.0.1:8088/web/` and `http://127.0.0.1:8088/api/` share the same host/port, reducing port sprawl in dev/test environments.
+2. **Fewer published ports:** only `proxy` declares `ports`; `web`, `api`, and `db` still communicate on the Compose network without opening ports to the host.
+3. **Centralized entry point:** the proxy can terminate TLS, dispatch by hostname/path, enforce request limits, or add observability when configured properly.
+4. **Decouples internal topology from public addresses:** backends can be recreated and change IPs while the proxy connects by service name over the network. Still, **not every proxy automatically tracks DNS changes or performs smart load balancing**, so check how your chosen proxy behaves.
 
-Reverse proxy không phải điều kiện bắt buộc cho mọi ứng dụng. Nếu chỉ có một service HTTP và không có nhu cầu route, TLS tập trung hoặc nhiều backend, publish trực tiếp một cổng host có thể đơn giản hơn. Proxy cũng tạo thêm một service và một lớp cần theo dõi healthcheck, log, bảo mật và cấu hình.
+A reverse proxy is not mandatory for every application. If you only have a single HTTP service without routing, centralized TLS, or multiple backends, publishing one host port directly may be simpler. A proxy also introduces an extra service and layer to monitor for healthchecks, logs, security, and configuration.
 
-## 2. Phân biệt client, proxy, backend và cổng
+## 2. Distinguishing Client, Proxy, Backend, and Ports
 
-Trước khi viết YAML, xác định rõ bốn loại địa chỉ:
+Before writing YAML, clarify four address types:
 
-| Nguồn gọi | Đích | Ví dụ hợp lệ | Điểm cần nhớ |
+| Caller | Target | Valid example | Key note |
 | --- | --- | --- | --- |
-| Browser trên máy host | Reverse proxy | `http://127.0.0.1:8088/web/` | Dùng **host port** do `ports` của proxy publish. |
-| Container proxy | Backend `web` | `http://web:8000/` | Dùng **tên service và container port** trên network chung. |
-| Container proxy | Backend `api` | `http://api:8000/` | Không dùng cổng host `8088` để gọi ngược backend. |
-| Container `api` | Database `db` | `db:5432` | Database không cần publish cổng để được service cùng network gọi. |
-| Browser ở một máy khác | Proxy trên host | `https://ten-mien.example/...` khi được triển khai | Cần DNS, listener, firewall và TLS phù hợp; `127.0.0.1` trên máy khách không trỏ đến máy server. |
+| Browser on host | Reverse proxy | `http://127.0.0.1:8088/web/` | Uses the **host port** published by `proxy`'s `ports`. |
+| Container `proxy` | Backend `web` | `http://web:8000/` | Uses **service name and container port** on the shared network. |
+| Container `proxy` | Backend `api` | `http://api:8000/` | Does not use host port `8088` to call backends. |
+| Container `api` | Database `db` | `db:5432` | Database needs no published port to be called by same-network services. |
+| Browser on another machine | Proxy on host | `https://domain.example/...` when deployed | Requires proper DNS, listener, firewall, and TLS; `127.0.0.1` on the client machine does not point to the server. |
 
-**Cú pháp publish cổng của Compose:**
+**Compose port publishing syntax:**
 
 ```yaml
 ports:
   - "127.0.0.1:8088:80"
 ```
 
-Đây là `host_ip:published_port:target_port`: Docker nhận kết nối tới loopback `127.0.0.1`, cổng host `8088`, rồi chuyển vào cổng `80` của container proxy. Cấu hình này phù hợp cho một lab trên **chính máy đang chạy Docker**, không chủ đích cho người dùng trên Internet truy cập.
+This is `host_ip:published_port:target_port`: Docker accepts connections on loopback `127.0.0.1`, host port `8088`, and forwards them to port `80` of the `proxy` container. This fits a lab on **the machine running Docker itself**, not users on the Internet.
 
-Ngược lại:
+Conversely:
 
 ```yaml
 ports:
   - "8088:80"
 ```
 
-Khi không chỉ rõ host IP, Docker thường publish trên **mọi interface** của host cho giao thức tương ứng, tùy cấu hình daemon và nền tảng. Điều này có thể mở truy cập từ máy khác. Nếu mục tiêu chỉ là local, nên chỉ rõ `127.0.0.1`; nếu triển khai công khai, phải chủ động quyết định firewall, HTTPS, auth và phạm vi mạng. Một số mô hình Docker Engine/network có sắc thái bảo mật riêng, vì vậy cần kiểm tra thực tế thay vì coi một dòng `ports` là firewall tuyệt đối.
+When host IP is omitted, Docker normally publishes on **all interfaces** of the host for that protocol, depending on daemon and platform config. This can open access from other machines. If the target is local only, specify `127.0.0.1`; if deploying publicly, actively configure firewalls, HTTPS, authentication, and network scope. Some Docker Engine/network models have specific security nuances, so verify in practice rather than treating one `ports` line as an absolute firewall.
 
-### Vì sao backend không cần `ports`?
+### Why Do Backends Not Need `ports`?
 
-Docker trên user-defined network cho phép container liên lạc theo IP và cổng mà tiến trình đang lắng nghe. Khai báo `expose: ["8000"]` mang tính mô tả cổng nội bộ, **không publish cổng ra host** và không phải một quy tắc firewall. Thậm chí không khai báo `expose`, proxy vẫn có thể kết nối `web:8000` nếu service và network được cấu hình phù hợp.
+On a user-defined Docker network, containers can communicate via the IP and port a process listens on. Declaring `expose: ["8000"]` documents an internal port, **does not publish a port to the host**, and is not a firewall rule. Even without `expose`, the proxy can connect to `web:8000` when services and networks are configured properly.
 
-Một backend phải lắng nghe trên interface có thể truy cập từ network container, thường là `0.0.0.0:8000`. Nếu backend chỉ bind `127.0.0.1:8000` **bên trong container của nó**, request từ proxy ở container khác thường bị từ chối dù DNS phân giải thành công.
+A backend must listen on an interface reachable from the container network, normally `0.0.0.0:8000`. If a backend binds only `127.0.0.1:8000` **inside its own container**, requests from the proxy in another container will normally be refused even when DNS resolves cleanly.
 
-## 3. Các kiểu định tuyến qua một điểm truy cập
+## 3. Routing Patterns Through a Single Entry Point
 
-| Phương thức | Ví dụ | Thích hợp khi | Điều cần lưu ý |
+| Method | Example | Best suited when | Things to watch |
 | --- | --- | --- | --- |
-| Theo đường dẫn (path-based) | `/web/` → `web`; `/api/` → `api` | Muốn cùng một origin/port, nhất là lab và ứng dụng monorepo | Backend cần chấp nhận path được giữ nguyên hoặc được proxy loại bỏ tiền tố. |
-| Theo hostname (host-based) | `app.example.com` → `web`; `api.example.com` → `api` | Tách domain/subdomain nhưng dùng cùng ingress 80/443 | DNS, TLS certificate, `Host` header và cookie/CORS cần cấu hình đúng. |
-| Theo protocol/port hoặc lớp khác | TCP/TLS routing cho dịch vụ không phải HTTP | Có nhu cầu gateway nâng cao | Không phải mọi cấu hình Nginx HTTP proxy tự xử lý được TCP/UDP/gRPC/WebSocket; chọn cơ chế proxy tương ứng. |
+| Path-based | `/web/` → `web`; `/api/` → `api` | Wanting a single origin/port, especially labs and monorepo apps | Backends must handle preserved paths or prefixes stripped by the proxy. |
+| Host-based | `app.example.com` → `web`; `api.example.com` → `api` | Separating domains/subdomains behind one 80/443 ingress | DNS, TLS certificates, `Host` header, and cookies/CORS must align. |
+| Protocol/port or other layers | TCP/TLS routing for non-HTTP services | Advanced gateway requirements | Not every Nginx HTTP proxy setup handles TCP/UDP/gRPC/WebSocket automatically; use the appropriate proxy mechanism. |
 
-Bài lab bên dưới dùng **path-based HTTP**. Một reverse proxy khác như Traefik hoặc Caddy cũng có thể phục vụ cùng mục tiêu, nhưng cú pháp và cơ chế tự khám phá backend của chúng khác Nginx. Không suy rằng mọi proxy tự động đọc Docker labels hoặc tự gia hạn HTTPS nếu chưa cấu hình chức năng đó.
+The lab below uses **path-based HTTP**. Other reverse proxies like Traefik or Caddy can serve the same role, though their syntax and backend discovery mechanisms differ from Nginx. Never assume a proxy automatically reads Docker labels or renews HTTPS unless that feature is actually configured.
 
-### Dấu `/` ở cuối `proxy_pass` có thể thay đổi đường dẫn
+### A Trailing `/` in `proxy_pass` Can Change the Path
 
-Trong Nginx, hai cấu hình này không đồng nghĩa:
+In Nginx, these two configurations are not equivalent:
 
 ```nginx
 location /api/ {
@@ -103,7 +103,7 @@ location /api/ {
 }
 ```
 
-`proxy_pass` có URI `/` sau địa chỉ upstream. Trong dạng location tiền tố thông thường này, Nginx thay phần `/api/` khớp với location bằng `/`: request `/api/orders` đến backend như `/orders`.
+`proxy_pass` includes the URI `/` after the upstream address. In this standard prefix location form, Nginx replaces the matched `/api/` prefix with `/`: a request `/api/orders` arrives at the backend as `/orders`.
 
 ```nginx
 location /api/ {
@@ -111,13 +111,13 @@ location /api/ {
 }
 ```
 
-Không có URI ở cuối `proxy_pass`, Nginx thường giữ nguyên request URI dạng ban đầu trong trường hợp đơn giản: `/api/orders` vẫn được gửi như `/api/orders`. Đây là một trong các nguyên nhân phổ biến của HTTP `404` dù DNS và TCP hoàn toàn bình thường. Quy tắc còn chịu ảnh hưởng của `rewrite`, regex locations hoặc biến trong `proxy_pass`; hãy kiểm tra cấu hình thực và đường dẫn backend nhận được.
+Without a trailing URI on `proxy_pass`, Nginx normally preserves the original request URI in simple cases: `/api/orders` is forwarded as `/api/orders`. Mixing these up is a common cause of HTTP `404` even when DNS and TCP work fine. Behavior is also affected by `rewrite`, regex locations, or variables in `proxy_pass`; inspect the live config and what path the backend receives.
 
-## 4. Phòng lab: Nginx đứng trước hai backend Compose
+## 4. Lab: Nginx in Front of Two Compose Backends
 
-Lab hoàn toàn thực hiện được trên Docker Engine/Docker Desktop với Docker Compose V2. Không cần tài khoản registry riêng, secrets thật hoặc database; lần đầu chạy có thể phải pull image `nginx:stable-alpine` và `python:3.12-alpine`. Ta dùng Python HTTP server đơn giản cho hai backend để kết quả dễ nhìn, **không xem đó là ứng dụng production hoặc API có nghiệp vụ thật**.
+This lab runs completely on Docker Engine/Docker Desktop with Docker Compose V2. No private registry account, real secrets, or database are required; on first run it may pull `nginx:stable-alpine` and `python:3.12-alpine`. We use simple Python HTTP servers for the two backends so responses are easy to spot—**do not treat them as production applications or real business APIs**.
 
-Trong thư mục thực hành riêng, tạo cấu trúc:
+In a dedicated practice directory, create this layout:
 
 ```text
 reverse-proxy-lab/
@@ -126,7 +126,7 @@ reverse-proxy-lab/
     └── default.conf
 ```
 
-### Bước 1 — Tạo `compose.yaml`
+### Step 1 — Create `compose.yaml`
 
 ```yaml
 name: reverse-proxy-lab
@@ -191,16 +191,16 @@ networks:
     internal: true
 ```
 
-Phân tích từng phần:
+Breakdown of each part:
 
-- `proxy` là **service duy nhất publish host port** `127.0.0.1:8088`. Không có `ports` ở `web` và `api`, nên các backend không bị xuất bản trực tiếp qua Docker port mapping của lab.
-- `proxy` thuộc cả `edge` lẫn `app_net`. Backend chỉ thuộc `app_net`; đây là network chung mà proxy dùng để truy cập tên `web` và `api`.
-- `app_net.internal: true` hạn chế kết nối ra ngoài từ network nội bộ theo cơ chế Docker, phù hợp với lab có backend không cần egress. Trong dự án thật, cần cân nhắc nếu service phải gọi API ngoài, download dependency hoặc kết nối registry qua ứng dụng.
-- `healthcheck` của từng backend dùng thư viện Python chuẩn, không cần cài `curl`. `depends_on.condition: service_healthy` khiến Compose đợi backend healthy trước khi bắt đầu proxy ở lần dựng stack.
-- `nginx/default.conf` được mount read-only; `create_host_path: false` giúp phát hiện sớm việc chưa tạo file thay vì âm thầm tạo một **thư mục** ở vị trí đáng lẽ là tệp cấu hình. Hỗ trợ tùy chọn này phụ thuộc phiên bản Compose CLI.
-- Dòng `name: reverse-proxy-lab` đặt project name mặc định cho lab; `-p` trên CLI, nếu được truyền, có ưu tiên cao hơn. Tránh dùng cùng project name trên daemon đang có stack khác.
+- `proxy` is the **only service publishing a host port**, `127.0.0.1:8088`. Neither `web` nor `api` has `ports`, so backends are not published directly via lab Docker port mappings.
+- `proxy` joins both `edge` and `app_net`. The backends join only `app_net`; this is the shared network the proxy uses to resolve `web` and `api`.
+- `app_net.internal: true` restricts outbound external connections from the internal network per Docker's mechanism, fitting a lab where backends need no egress. In real projects, account for services needing to call external APIs, download dependencies, or reach registries.
+- Each backend's `healthcheck` uses Python's standard library without needing `curl` installed. `depends_on.condition: service_healthy` tells Compose to wait for healthy backends before starting the proxy on stack startup.
+- `nginx/default.conf` is mounted read-only; `create_host_path: false` catches a missing config file early rather than silently creating a **directory** where a config file belongs. Support for this option depends on Compose CLI version.
+- `name: reverse-proxy-lab` sets the default project name for the lab; `-p` on the CLI, if passed, takes higher priority. Avoid colliding project names on a daemon running other stacks.
 
-### Bước 2 — Tạo tệp `nginx/default.conf`
+### Step 2 — Create `nginx/default.conf`
 
 ```nginx
 server {
@@ -237,13 +237,13 @@ server {
 }
 ```
 
-Đây là **cú pháp Nginx**, không phải YAML; các biến `$host`, `$remote_addr`, `$proxy_add_x_forwarded_for` và `$scheme` là biến Nginx. Không áp dụng cú pháp escape `$$` của Docker Compose cho chúng, vì tệp `default.conf` được **bind mount trực tiếp** và không bị Compose nội suy nội dung.
+This is **Nginx syntax**, not YAML; `$host`, `$remote_addr`, `$proxy_add_x_forwarded_for`, and `$scheme` are Nginx variables. Do not apply Docker Compose's `$$` escape syntax to them, because `default.conf` is **bind-mounted directly** and is not interpolated by Compose.
 
-Hai dòng `proxy_pass` có `/` cuối cùng. Do đó `GET /web/` được chuyển tới `GET /` của `web:8000`, còn `GET /api/` tới `GET /` của `api:8000`. Hai Python HTTP server trả nội dung khác nhau, giúp nhận diện backend. Health endpoint `/health` do proxy tự trả `200`, chứng minh Nginx lắng nghe; nó **không tự chứng minh cả web và api khỏe ở mọi thời điểm**. Readiness của backend được kiểm tra độc lập.
+Both `proxy_pass` lines end with `/`. Therefore `GET /web/` forwards to `GET /` on `web:8000`, and `GET /api/` forwards to `GET /` on `api:8000`. The two Python HTTP servers return distinct payloads, making it easy to tell which backend answered. The `/health` endpoint returns `200` directly from the proxy, confirming Nginx is listening; it **does not automatically prove `web` and `api` are healthy at all times**. Backend readiness is checked independently.
 
-### Bước 3 — Kiểm tra cấu hình và tạo stack
+### Step 3 — Validate Configuration and Start the Stack
 
-Đứng tại thư mục `reverse-proxy-lab`:
+From inside `reverse-proxy-lab`:
 
 ```bash
 docker context show
@@ -254,7 +254,7 @@ docker compose -f compose.yaml up -d
 docker compose -f compose.yaml ps
 ```
 
-Kỳ vọng `proxy`, `web` và `api` hoạt động; healthcheck của chúng sẽ báo healthy sau khi khởi động xong. Nếu có lỗi, xem:
+Expect `proxy`, `web`, and `api` to run; their healthchecks will report healthy once startup finishes. If errors occur, inspect:
 
 ```bash
 docker compose -f compose.yaml ps -a
@@ -263,17 +263,17 @@ docker compose -f compose.yaml logs --tail=50 web
 docker compose -f compose.yaml logs --tail=50 api
 ```
 
-Lệnh `config --quiet` chỉ kiểm tra mô hình Compose; nó **không** kiểm tra cú pháp Nginx nằm trong file bind mount. Sau khi proxy chạy, có thể kiểm tra cấu hình Nginx đang dùng:
+`config --quiet` checks only the Compose model; it **does not** validate Nginx syntax inside bind-mounted files. Once the proxy is running, validate the active Nginx configuration with:
 
 ```bash
 docker compose -f compose.yaml exec -T proxy nginx -t
 ```
 
-Nếu `nginx -t` không thành công, kiểm tra mount tệp cấu hình, tên upstream và dấu ngoặc trong file Nginx. Khi proxy không chạy được, cần đọc `logs proxy` thay vì trông chờ `exec` vào container đã dừng.
+If `nginx -t` fails, check the config file mount, upstream names, and braces in the Nginx file. If the proxy failed to start, read `logs proxy` instead of trying to `exec` into a stopped container.
 
-### Bước 4 — Kiểm tra cùng một điểm truy cập từ host
+### Step 4 — Test the Single Entry Point from the Host
 
-Trên máy có `curl`:
+On a machine with `curl`:
 
 ```bash
 curl -i http://127.0.0.1:8088/health
@@ -281,29 +281,29 @@ curl -i http://127.0.0.1:8088/web/
 curl -i http://127.0.0.1:8088/api/
 ```
 
-Kỳ vọng:
+Expected:
 
-| URL trên host | HTTP status điển hình | Nội dung dễ nhận biết |
+| URL on host | Typical HTTP status | Distinguishable body |
 | --- | --- | --- |
-| `/health` | `200` | `ok` — do proxy tạo |
-| `/web/` | `200` | `WEB_BACKEND` — do service `web` trả về |
-| `/api/` | `200` | `API_BACKEND` — do service `api` trả về |
-| `/` | `302` | Redirect đến `/web/` |
+| `/health` | `200` | `ok` — served by proxy |
+| `/web/` | `200` | `WEB_BACKEND` — returned by `web` service |
+| `/api/` | `200` | `API_BACKEND` — returned by `api` service |
+| `/` | `302` | Redirect to `/web/` |
 
-Bạn cũng có thể mở `http://127.0.0.1:8088/web/` và `http://127.0.0.1:8088/api/` trong browser trên máy chạy Docker. Trên Windows PowerShell, `curl` có thể là alias tùy phiên bản; khi cần hành vi giống dòng lệnh Unix, dùng `curl.exe` nếu đã có hoặc kiểm tra bằng browser.
+You can also open `http://127.0.0.1:8088/web/` and `http://127.0.0.1:8088/api/` in a browser on the machine running Docker. On Windows PowerShell, `curl` may be an alias depending on version; use `curl.exe` when Unix-like CLI behavior is needed, or test via browser.
 
-### Bước 5 — Chứng minh backend chỉ dùng mạng nội bộ
+### Step 5 — Prove Backends Use Only the Internal Network
 
-Từ trong container proxy, thử kết nối trực tiếp tới hai service:
+From inside the `proxy` container, test connecting directly to both services:
 
 ```bash
 docker compose -f compose.yaml exec -T proxy wget -q -O - http://web:8000/
 docker compose -f compose.yaml exec -T proxy wget -q -O - http://api:8000/
 ```
 
-Kỳ vọng nhận `WEB_BACKEND` và `API_BACKEND`. Tên `web` và `api` được Docker DNS phân giải trên network `app_net`; **không phải** tên DNS public và không mặc định phân giải được từ host.
+Expect `WEB_BACKEND` and `API_BACKEND`. `web` and `api` are resolved by Docker DNS on `app_net`; they are **not** public DNS names and do not resolve from the host by default.
 
-Kiểm tra port mapping:
+Verify port mappings:
 
 ```bash
 docker compose -f compose.yaml ps
@@ -311,30 +311,30 @@ docker compose -f compose.yaml port proxy 80
 docker network ls --filter label=com.docker.compose.project=reverse-proxy-lab
 ```
 
-Kỳ vọng `proxy` có binding tương ứng `127.0.0.1:8088->80/tcp`. `web` và `api` có thể hiển thị cổng nội bộ (ví dụ `8000/tcp`) trong một số công cụ, nhưng **không có host-published mapping** cho chúng. Đừng nhầm việc thấy số cổng trong `docker compose ps` với bằng chứng cổng đã được publish ra host.
+Expect `proxy` to show a binding like `127.0.0.1:8088->80/tcp`. `web` and `api` may show internal ports (e.g., `8000/tcp`) in some tools, yet **no host-published mapping** exists for them. Do not mistake seeing a port number in `docker compose ps` for proof that the port is published to the host.
 
-### Bước 6 — Thay đổi cấu hình và dọn lab
+### Step 6 — Update Configuration and Clean Up the Lab
 
-Nếu sửa `nginx/default.conf` sau khi Nginx đã chạy, file bind mount thay đổi trên host nhưng worker Nginx **không tự áp dụng mọi thay đổi cấu hình**. Kiểm tra cú pháp rồi reload:
+If you edit `nginx/default.conf` while Nginx is running, the bind-mounted file updates on the host, yet Nginx workers **do not automatically apply all config edits**. Validate syntax and reload:
 
 ```bash
 docker compose -f compose.yaml exec -T proxy nginx -t
 docker compose -f compose.yaml exec -T proxy nginx -s reload
 ```
 
-Đây là reload **Nginx config**, không phải `docker compose restart`. Nếu sửa `ports`, `networks` hoặc mount definitions trong `compose.yaml`, cần `docker compose up -d` để Compose cập nhật/tạo lại container theo cấu hình mới. Thay đổi biến môi trường của service cũng thường đòi recreate, không chỉ restart.
+This reloads the **Nginx config**, not `docker compose restart`. If you edit `ports`, `networks`, or mount definitions in `compose.yaml`, run `docker compose up -d` so Compose updates/recreates containers with the new settings. Changing service environment variables also typically requires recreation, not merely a restart.
 
-Dọn đúng project thực hành:
+Clean up this exact lab project:
 
 ```bash
 docker compose -f compose.yaml down
 ```
 
-Lab không khai báo named volume. Trong dự án thật có database, đừng thêm `--volumes` khi dọn proxy vì có thể xóa dữ liệu managed volume của project. File `nginx/default.conf` trên host vẫn còn sau `down` và do người học quản lý.
+This lab declares no named volumes. In real projects with databases, omit `--volumes` when tearing down a proxy so you do not delete project-managed volumes. `nginx/default.conf` on the host stays intact after `down` under your management.
 
-## 5. Khi proxy lỗi: kiểm tra theo từng chặng
+## 5. When the Proxy Fails: Inspect Hop by Hop
 
-Một reverse proxy làm tăng khả năng quan sát lỗi nhưng cũng tạo ra hai đường kết nối khác nhau:
+A reverse proxy improves observability yet creates two distinct connection hops:
 
 ```text
 Client → published host port → Nginx listener
@@ -346,20 +346,20 @@ Client → published host port → Nginx listener
                      Backend IP:container port
                                  │
                                  ▼
-                      Ứng dụng và dependency
+                      Application and dependencies
 ```
 
-### Chặng A — Client có vào được proxy không?
+### Hop A — Can the Client Reach the Proxy?
 
-Kiểm tra `docker compose ps` và `logs proxy`, sau đó thử `curl -i http://127.0.0.1:8088/health` trên **host**. Nếu connection refused, xác định proxy có chạy, có listen cổng `80` và `ports` có được bind thành công không. Nếu host port đã bị ứng dụng khác sử dụng, `docker compose up` thường báo lỗi bind/publish; đổi một **host port** khác còn trống, không tự ý sửa `target_port` bên trong container.
+Check `docker compose ps` and `logs proxy`, then test `curl -i http://127.0.0.1:8088/health` on the **host**. On connection refused, verify the proxy is running, listening on port `80`, and `ports` bound cleanly. If the host port is taken by another application, `docker compose up` normally fails on bind/publish; pick another free **host port** instead of arbitrarily changing `target_port` inside the container.
 
-Truy cập từ máy khác bằng `127.0.0.1` sẽ gọi loopback **của chính máy đó**, không phải server Docker. Muốn publish cho mạng nội bộ hoặc Internet, phải điều chỉnh host binding có chủ đích, DNS/firewall và TLS; không sử dụng ví dụ lab như một cấu hình public sẵn sàng production.
+Connecting to `127.0.0.1` from another machine calls **that machine's own** loopback, not the Docker server. To publish for an internal network or the Internet, intentionally adjust host bindings, DNS/firewalls, and TLS; never use a lab configuration as a public production-ready setup.
 
-### Chặng B — Proxy có tìm thấy tên service không?
+### Hop B — Can the Proxy Resolve the Service Name?
 
-Nếu Nginx báo lỗi kiểu `host not found in upstream "api"`, thường là proxy không tìm được tên `api` khi khởi động/reload. Hãy xác nhận `api` tồn tại, đang tham gia network chung với proxy, đúng service name trong cấu hình và không bị các lựa chọn network như `network_mode` làm thay đổi cơ chế DNS.
+If Nginx logs errors like `host not found in upstream "api"`, the proxy usually could not resolve `api` during startup/reload. Confirm `api` exists, shares a network with `proxy`, matches the service name in config, and has no network setting like `network_mode` altering DNS behavior.
 
-Trong lab:
+In the lab:
 
 ```bash
 docker compose -f compose.yaml exec -T proxy cat /etc/resolv.conf
@@ -367,41 +367,41 @@ docker compose -f compose.yaml exec -T proxy nslookup api
 docker network inspect reverse-proxy-lab_app_net
 ```
 
-`nslookup` thường có sẵn qua BusyBox trong image Alpine, nhưng nếu image tối giản không có công cụ này, có thể dùng một container chẩn đoán trên cùng network. Nhiều môi trường Docker user-defined network cung cấp embedded DNS ở `127.0.0.11`. Đây là địa chỉ DNS bên trong container, **không phải backend**.
+`nslookup` is normally available via BusyBox in Alpine images, though minimal images lacking it can be paired with a diagnostic container on the same network. Many Docker user-defined networks provide embedded DNS at `127.0.0.11`. That is the container's internal DNS address, **not the backend**.
 
-### Chặng C — Proxy tìm thấy backend nhưng không kết nối được?
+### Hop C — Proxy Finds the Backend Yet Fails to Connect?
 
-Proxy có thể trả `502 Bad Gateway` khi không kết nối được tới upstream hoặc nhận phản hồi không hợp lệ, `504 Gateway Timeout` khi upstream không phản hồi đúng hạn. Chẩn đoán:
+The proxy can return `502 Bad Gateway` when it cannot connect to the upstream or receives an invalid reply, or `504 Gateway Timeout` when the upstream does not reply in time. Diagnose:
 
-1. Đọc `docker compose logs proxy` để biết Nginx đang gọi IP/port nào.
-2. Từ proxy, thử `wget -q -O - http://api:8000/` hoặc công cụ HTTP/TCP tương đương.
-3. Xem `docker compose ps api` và `logs api`; backend có đang listen `0.0.0.0:8000` không?
-4. Kiểm tra healthcheck/readiness, resource limits và dịch vụ phụ thuộc.
-5. Nếu backend được recreate và đổi IP, xem cơ chế DNS cache/re-resolution của proxy.
+1. Read `docker compose logs proxy` to see which IP/port Nginx is calling.
+2. From inside `proxy`, test `wget -q -O - http://api:8000/` or an equivalent HTTP/TCP tool.
+3. Check `docker compose ps api` and `logs api`; is the backend listening on `0.0.0.0:8000`?
+4. Check healthchecks/readiness, resource limits, and dependent services.
+5. If a backend was recreated and changed IPs, check the proxy's DNS caching/re-resolution behavior.
 
-**Quan trọng:** Nginx trong lab dùng `proxy_pass http://api:8000/;` với tên upstream được phân giải khi nạp cấu hình trong trường hợp phổ biến. Sau khi container `api` hoặc `web` bị recreate và đổi IP, Nginx có thể tiếp tục giữ địa chỉ cũ. Trong lab, sau khi backend đã sẵn sàng, kiểm tra lại và chạy `nginx -t`/`nginx -s reload` để Nginx phân giải lại tên; không coi cách làm này là giải pháp tự động cho production. Khi cần tự động phục hồi qua nhiều lần recreate/scale, hãy cấu hình cơ chế DNS động theo khả năng phiên bản proxy hoặc dùng giải pháp gateway/service discovery được hỗ trợ, có kiểm thử failover.
+**Important:** Nginx in the lab uses `proxy_pass http://api:8000/;` where the upstream hostname is typically resolved at config load time. After container `api` or `web` is recreated and gets a new IP, Nginx may keep holding the stale IP. In the lab, once the backend is ready, verify and run `nginx -t`/`nginx -s reload` so Nginx re-resolves the name; do not treat this manual step as an automatic production solution. When automatic recovery across recreations/scaling is required, configure dynamic DNS resolution as supported by your proxy version or use a supported gateway/service discovery mechanism, and test failover.
 
-### Chặng D — Proxy kết nối được nhưng trang trả `404`, `401`, `500`?
+### Hop D — Proxy Connects Yet Returns `404`, `401`, or `500`?
 
-Đây thường là **lớp ứng dụng**, không phải DNS. Với `404`, kiểm tra `location` và việc giữ/bỏ prefix `/api/`. Với `401` hoặc `403`, xem auth, cookie, secret và policy. Với `500`, xem log backend, database, biến môi trường và quyền file/volume. Khi cần websocket hoặc streaming, phải xem thêm HTTP headers, timeout và buffer; không suy rằng mọi ứng dụng chạy đúng chỉ với hai dòng `location`/`proxy_pass`.
+This is usually the **application layer**, not DNS. For `404`, check `location` rules and whether `/api/` prefix stripping/preservation matches expectations. For `401` or `403`, inspect auth, cookies, secrets, and policies. For `500`, inspect backend logs, databases, environment variables, and file/volume permissions. For WebSockets or streaming, also check HTTP headers, timeouts, and buffering; do not assume every app works with just two `location`/`proxy_pass` lines.
 
-## 6. Header, URL gốc, cookie và WebSocket
+## 6. Headers, Base URLs, Cookies, and WebSockets
 
-Reverse proxy có thể thay đổi cách ứng dụng nhìn thấy URL request. Ví dụ browser dùng HTTPS ở proxy, nhưng proxy kết nối HTTP tới backend. Nếu backend tự xây absolute URL hoặc redirect mà không hiểu proxy, nó có thể tạo redirect tới `http://api:8000` — địa chỉ không dùng được từ browser.
+A reverse proxy can alter how an application sees request URLs. For example, browsers speak HTTPS to the proxy while the proxy connects over HTTP to the backend. If the backend constructs absolute URLs or redirects without being proxy-aware, it might redirect to `http://api:8000`—an address unusable from a browser.
 
-Những header thường quan trọng:
+Important headers typically include:
 
-| Header | Ý nghĩa | Cảnh báo |
+| Header | Meaning | Warning |
 | --- | --- | --- |
-| `Host` | Hostname client yêu cầu | Backend có thể dựa vào để định tuyến hoặc sinh URL; phải có validation phù hợp. |
-| `X-Real-IP` | Thông tin địa chỉ client theo proxy | Không coi là thông tin đáng tin nếu ứng dụng nhận request trực tiếp từ client không tin cậy. |
-| `X-Forwarded-For` | Chuỗi địa chỉ qua các proxy | Client có thể gửi giá trị giả từ trước; cần thiết lập trusted proxies và cách đọc chuỗi an toàn. |
-| `X-Forwarded-Proto` | Scheme gốc (HTTP/HTTPS) theo proxy | Hữu ích cho redirect/cookie secure; cấu hình cần phản ánh TLS termination thực tế. |
-| `X-Forwarded-Host` | Host gốc khi cần chuyển tiếp qua nhiều lớp | Chỉ sử dụng nếu ứng dụng có chính sách tin cậy proxy đúng. |
+| `Host` | Hostname requested by client | Backends may use it for routing or URL generation; validate properly. |
+| `X-Real-IP` | Client address reported by proxy | Do not trust it if the app accepts direct requests from untrusted clients. |
+| `X-Forwarded-For` | Chain of addresses across proxies | Clients can spoof initial values; configure trusted proxies and parse chains safely. |
+| `X-Forwarded-Proto` | Original scheme (HTTP/HTTPS) per proxy | Useful for redirects and secure cookies; config must reflect actual TLS termination. |
+| `X-Forwarded-Host` | Original host when forwarding through multiple hops | Use only if the application enforces a proper trusted-proxy policy. |
 
-Trong lab, Nginx chuyển một số header trên nhằm minh họa. **Proxy không tự làm header trở nên đáng tin**: nếu client có thể gọi backend trực tiếp hoặc chuỗi proxy không được kiểm soát, phải cấu hình danh sách trusted proxy trong framework. Đừng dùng `X-Forwarded-For` không được xác thực làm căn cứ duy nhất cho quyết định phân quyền.
+In the lab, Nginx forwards several of these headers for illustration. **A proxy does not automatically make headers trustworthy**: if clients can reach backends directly or proxy chains are uncontrolled, configure trusted proxy lists in your framework. Never use unvalidated `X-Forwarded-For` as the sole basis for authorization decisions.
 
-Đối với ứng dụng web dùng WebSocket, Nginx thường cần chuyển tiếp HTTP upgrade:
+For web apps using WebSockets, Nginx normally needs to forward HTTP upgrade headers:
 
 ```nginx
 location /socket/ {
@@ -413,35 +413,35 @@ location /socket/ {
 }
 ```
 
-Đây là ví dụ cấu hình **dành cho backend có WebSocket**, không áp dụng cho Python HTTP server trong lab. Trong hệ thống thực, nên xử lý `Connection` có điều kiện theo `Upgrade` và rà soát timeout, giới hạn kết nối và auth của websocket; ví dụ trên chỉ nêu những header cốt lõi. Với gRPC hoặc HTTP/2, cần cơ chế proxy tương thích riêng, không thay thế bằng một cấu hình HTTP/1.1 chung.
+This is an example configuration **for a WebSocket-enabled backend**, not applicable to the lab's Python HTTP server. In real systems, handle `Connection` conditionally based on `Upgrade` and review timeouts, connection limits, and WebSocket auth; the snippet above covers only core headers. For gRPC or HTTP/2, use a compatible proxy mechanism rather than a generic HTTP/1.1 block.
 
-### Khi đi theo đường dẫn con cần xem cookie và asset path
+### Subpath Routing Requires Checking Cookies and Asset Paths
 
-Một ứng dụng mặc định chạy ở `/` có thể sinh HTML tham chiếu asset `/static/main.js`. Nếu reverse proxy đặt nó dưới `/web/`, browser sẽ gọi `/static/main.js` trên cùng host, **không** tự đổi thành `/web/static/main.js`. Ngoài ra, cookie `Path` và redirect `Location` có thể cần sửa để hoạt động dưới tiền tố mới. Với production, nên cấu hình ứng dụng hiểu base path/public URL hoặc dùng hostname riêng để tránh rewrite phức tạp.
+An app designed for `/` may emit HTML referencing assets at `/static/main.js`. If placed behind a reverse proxy under `/web/`, browsers will request `/static/main.js` on the same host, **not** automatically rewrite it to `/web/static/main.js`. Similarly, cookie `Path` and `Location` redirects may need adjustment to work under the new prefix. In production, configure the app to understand a base path/public URL or use separate hostnames to avoid fragile rewriting.
 
-## 7. HTTPS/TLS và giới hạn của điểm truy cập công khai
+## 7. HTTPS/TLS and Limits of a Public Entry Point
 
-Một cấu hình dùng cho người dùng thật thường cần HTTPS thay vì HTTP. Reverse proxy có thể **kết thúc TLS** tại cổng `443` rồi kết nối tới backend qua network riêng. Luồng điển hình:
+A setup serving real users normally requires HTTPS instead of HTTP. The reverse proxy can **terminate TLS** on port `443` and connect to backends over a private network. Typical flow:
 
 ```text
 Internet/client
      │ HTTPS :443
      ▼
 Nginx/Caddy/Traefik (TLS termination)
-     │ HTTP hoặc HTTPS nội bộ theo policy
+     │ Internal HTTP or HTTPS per policy
      ├──► web
      └──► api
 ```
 
-Để dùng HTTPS an toàn cần phối hợp:
+Using HTTPS safely requires coordinating:
 
-1. Domain DNS trỏ tới server phù hợp và firewall cho phép cổng cần thiết.
-2. Chứng chỉ TLS hợp lệ cho tên miền, quản lý private key an toàn, chính sách gia hạn và reload không làm rò rỉ key.
-3. Listener proxy `443`/HTTPS và redirect HTTP→HTTPS khi phù hợp; kiểm tra TLS versions/ciphers theo chính sách bảo mật.
-4. Cấu hình backend nhận diện scheme/host đúng qua trusted proxy; bật secure cookie và các biện pháp phòng vệ ứng dụng tương ứng.
-5. Bảo vệ các route quản trị, giới hạn request, logging/monitoring và quyền truy cập mạng.
+1. Domain DNS pointing to the right server and firewall rules allowing the required ports.
+2. Valid TLS certificates for the domain, secure private key storage, renewal policies, and reloads without leaking keys.
+3. Proxy listener on `443`/HTTPS and HTTP→HTTPS redirects where appropriate; verify TLS versions/ciphers per security policy.
+4. Backend configuration recognizing the right scheme/host via trusted proxies; enable secure cookies and corresponding app defenses.
+5. Protection of admin routes, request rate limiting, logging/monitoring, and network access controls.
 
-Ví dụ **một phần** của Nginx server block khi đã chuẩn bị certificate đúng:
+A **partial** Nginx server block example once certificates are properly prepared:
 
 ```nginx
 listen 443 ssl;
@@ -449,63 +449,63 @@ ssl_certificate     /etc/nginx/certs/fullchain.pem;
 ssl_certificate_key /etc/nginx/certs/privkey.pem;
 ```
 
-Các dòng này **không thể thêm nguyên xi vào lab HTTP rồi kỳ vọng chạy** nếu chưa mount/cấp certificate vào container, chưa publish cổng `443`, chưa có hostname phù hợp và chưa xử lý HTTP→HTTPS. Không commit private key hoặc mật khẩu vào Compose file; dùng cơ chế cấp phát secret phù hợp, áp dụng quyền đọc tối thiểu và tránh in secrets trong log/debug.
+These lines **cannot simply be dropped into the HTTP lab and expected to work** without mounting/provisioning certificates into the container, publishing port `443`, having a valid hostname, and handling HTTP→HTTPS. Never commit private keys or passwords into Compose files; use proper secret provisioning with least-privilege read permissions and avoid printing secrets in logs or debug output.
 
-Reverse proxy là một **điểm truy cập tập trung**, không phải một thiết bị tự bảo đảm an toàn. Việc dùng proxy không thay cho authentication/authorization của API, chính sách network/firewall, quản lý secrets hay backup dữ liệu bền vững. Nếu proxy trở thành single point of failure, hệ thống production cần phương án high availability/health-aware load balancing tương ứng.
+A reverse proxy is a **centralized entry point**, not a device that guarantees security on its own. Using a proxy does not replace API authentication/authorization, network/firewall policies, secret management, or persistent data backups. If the proxy becomes a single point of failure, production systems need corresponding high availability and health-aware load balancing.
 
-## 8. Tác động đến cô lập mạng, dữ liệu và vòng đời service
+## 8. Impact on Network Isolation, Data, and Service Lifecycle
 
-Một thiết kế Compose có proxy nên giữ nguyên nguyên tắc tối thiểu hóa phơi lộ:
+A Compose design with a proxy should maintain minimal exposure:
 
-| Tài nguyên/cơ chế | Đề xuất | Tại sao |
+| Resource/Mechanism | Recommendation | Why |
 | --- | --- | --- |
-| `ports` của reverse proxy | Publish đúng cổng/host IP cần thiết | Hạn chế số entry point từ bên ngoài. |
-| `ports` của backend HTTP | Không publish nếu chỉ dùng qua proxy | Giảm rủi ro truy cập trực tiếp bỏ qua TLS/auth/routing ở gateway. |
-| Database/cache | Chỉ gắn network phù hợp, không publish trừ nhu cầu phát triển có kiểm soát | Tránh vô tình để lộ dịch vụ dữ liệu. |
-| Network riêng | Proxy gắn edge và backend; các service nội bộ chỉ gắn mạng cần thiết | Tách luồng từ client với luồng giữa container. |
-| `depends_on` và healthcheck | Dùng để cải thiện thứ tự dựng và quan sát readiness | Không thay thế retry, circuit breaker hoặc giám sát production. |
-| Biến môi trường | Backend biết hostname/cổng nội bộ, base path và trusted proxy theo môi trường | Tránh hard-code IP hay dùng sai host-published port. |
-| Secrets/certificates | Cấp phát qua secret store hoặc mount có bảo vệ, tránh commit | Proxy có thể sở hữu TLS private key; backend vẫn có secrets ứng dụng riêng. |
-| Named volume | Tách dữ liệu dài hạn khỏi lớp ghi container | Recreate proxy/backend không được làm mất database, uploads hoặc certificate state. |
+| Reverse proxy `ports` | Publish only required ports and host IPs | Limits external entry points. |
+| HTTP backend `ports` | Do not publish if accessed only through proxy | Reduces risk of direct access bypassing gateway TLS/auth/routing. |
+| Database/cache | Attach only to appropriate networks; do not publish outside controlled dev needs | Prevents accidentally exposing data services. |
+| Separate networks | Proxy joins edge and backend; internal services join only needed networks | Separates client traffic from inter-container traffic. |
+| `depends_on` and healthcheck | Use to improve startup order and observe readiness | Does not replace retries, circuit breakers, or production monitoring. |
+| Environment variables | Backends know internal hostnames/ports, base path, and trusted proxies per env | Avoids hardcoded IPs or mistakenly using host-published ports. |
+| Secrets/certificates | Provision via secret store or protected mounts; never commit | Proxy may hold TLS private keys; backends keep their own app secrets. |
+| Named volumes | Separate long-lived data from container writable layers | Recreating proxy/backends must not lose databases, uploads, or cert state. |
 
-Khi service `api` được recreate, network IP có thể thay đổi nhưng DNS service name vẫn là điểm định danh đúng. Tuy nhiên, proxy cụ thể có thể cần re-resolve upstream như đã nêu. Khi `proxy` được recreate, các backend trong network vẫn giữ được dữ liệu nếu volume được quản lý đúng; việc không khai báo volume ở proxy lab không có nghĩa mọi reverse proxy thực tế đều stateless (chứng chỉ, cache hoặc cấu hình có thể cần lưu bền vững).
+When service `api` is recreated, its network IP may change while the DNS service name remains the right identifier. Still, a given proxy may need to re-resolve upstreams as noted above. When `proxy` is recreated, backends on the network keep their data if volumes are managed properly; omitting a volume on the lab proxy does not mean all real reverse proxies are stateless (certificates, caches, or configs may need persistence).
 
-**Không dùng `docker compose down --volumes` chỉ để sửa lỗi routing hoặc Nginx.** Lệnh này có thể xóa các volume managed của project nếu chúng được khai báo; database hoặc upload sẽ bị ảnh hưởng. Hãy sao lưu và xác nhận phạm vi trước khi xóa tài nguyên lưu trữ.
+**Never run `docker compose down --volumes` just to fix a routing or Nginx error.** That command can delete project-managed volumes if declared, impacting databases or uploads. Back up and verify scope before deleting storage resources.
 
-## 9. Lỗi thường gặp và cách xử lý
+## 9. Common Errors and How to Handle Them
 
-| Triệu chứng | Nguyên nhân có khả năng | Cách kiểm tra |
+| Symptom | Likely cause | How to check |
 | --- | --- | --- |
-| `bind: address already in use` khi `up` | Cổng host `8088` đã được tiến trình khác sử dụng | Xem log `up`, tiến trình đang nghe trên host; chọn cổng host khác thay vì thêm cổng cho backend. |
-| Host truy cập `127.0.0.1:8088` không được | Proxy chưa chạy/không publish đúng, hoặc đang dùng Docker context khác | `docker compose ps`, `port proxy 80`, `logs proxy`, `docker context show`. |
-| Nginx không start, báo `host not found in upstream` | Sai tên service, backend chưa có endpoint hoặc network không chung | Xem `networks`, `depends_on`, `docker network inspect` và DNS từ proxy. |
-| Proxy healthcheck healthy nhưng `/api/` trả `502` | `/health` chỉ kiểm tra proxy, không kiểm tra upstream | Xem `logs proxy`, thử `wget http://api:8000/` từ proxy, kiểm tra API. |
-| Sau recreate backend proxy trả `502` | Proxy giữ IP upstream cũ, chưa re-resolve DNS | Kiểm tra Nginx logs; reload khi backend sẵn sàng hoặc cấu hình service discovery động. |
-| `/api/` trả `404` còn gọi backend trực tiếp được | Sai quy tắc bỏ/giữ prefix của `proxy_pass` hoặc ứng dụng dùng base path khác | Đối chiếu request URI tại backend và cấu hình Nginx location. |
-| CSS/JS hoặc redirect lỗi khi đi qua `/web/` | App tạo URL tuyệt đối bắt đầu bằng `/`, hoặc cookie path không đúng | Cấu hình base URL/base path, redirect, cookie; cân nhắc host-based routing. |
-| CORS lỗi dù đã dùng proxy | Browser vẫn gọi origin khác (hostname/port/protocol khác) hoặc backend tạo URL ngoài ý muốn | Xem Network tab của browser, URL thật, `Host`/forwarded headers. |
-| Truy cập được từ host nhưng không từ máy khác | Proxy chỉ bind `127.0.0.1` | Đây là đúng thiết kế lab; muốn public phải chủ động chọn địa chỉ, DNS, firewall và TLS. |
-| Backend nhận IP của proxy thay vì client | Reverse proxy mở một kết nối mới tới backend | Xem `X-Forwarded-For`/`X-Real-IP` và trusted proxy, không bỏ kiểm tra bảo mật. |
-| WebSocket bị ngắt/không upgrade | Thiếu header `Upgrade`/`Connection` hoặc timeout không phù hợp | Kiểm tra cấu hình websocket và backend hỗ trợ protocol. |
-| Sửa `default.conf` nhưng route không đổi | Nginx chưa reload hoặc sửa nhầm file mount | `nginx -t`, `nginx -s reload`, kiểm tra file đang mount. |
-| Backend được publish trực tiếp ra host ngoài dự kiến | Có `ports` trong service hoặc file Compose override | Xem `docker compose config` hiệu lực, `docker compose ps` và firewall. |
+| `bind: address already in use` on `up` | Host port `8088` is already used by another process | Check `up` logs and listening host processes; pick a free host port instead of adding ports to backends. |
+| Host cannot reach `127.0.0.1:8088` | Proxy not running/publishing properly, or using another Docker context | `docker compose ps`, `port proxy 80`, `logs proxy`, `docker context show`. |
+| Nginx fails to start with `host not found in upstream` | Wrong service name, backend lacks endpoint, or no shared network | Check `networks`, `depends_on`, `docker network inspect`, and DNS from proxy. |
+| Proxy healthcheck healthy yet `/api/` returns `502` | `/health` checks only the proxy, not upstreams | Check `logs proxy`, test `wget http://api:8000/` from proxy, inspect API. |
+| Proxy returns `502` after backend recreation | Proxy holds stale upstream IP without DNS re-resolution | Check Nginx logs; reload once backend is ready or configure dynamic discovery. |
+| `/api/` returns `404` while direct backend call works | Wrong `proxy_pass` prefix strip/keep rule or app expects another base path | Compare request URI reaching backend with Nginx `location` config. |
+| CSS/JS or redirects break under `/web/` | App generates root-relative `/` URLs or wrong cookie path | Configure base URL/base path, redirects, cookies; consider host-based routing. |
+| CORS errors despite using proxy | Browser still calls a different origin (host/port/protocol) or backend emits unexpected URLs | Check browser Network tab, actual URLs, `Host`/forwarded headers. |
+| Reachable from host but not from another machine | Proxy binds only `127.0.0.1` | Expected lab design; public exposure requires intentional address, DNS, firewall, and TLS setup. |
+| Backend sees proxy IP instead of client IP | Reverse proxy opens a new TCP connection to backend | Check `X-Forwarded-For`/`X-Real-IP` and trusted proxies; do not weaken security checks. |
+| WebSocket disconnects or fails to upgrade | Missing `Upgrade`/`Connection` headers or insufficient timeout | Check WebSocket config and backend protocol support. |
+| Edited `default.conf` yet routes do not change | Nginx not reloaded or wrong mounted file edited | Run `nginx -t`, `nginx -s reload`, verify the mounted file path. |
+| Backend published directly to host unexpectedly | `ports` present on service or in a Compose override file | Inspect effective `docker compose config`, `docker compose ps`, and firewalls. |
 
-Nên sửa theo hướng **đúng lớp, ít thay đổi**: client→host binding→proxy DNS→upstream TCP→route path→ứng dụng. Đừng phản xạ mở `0.0.0.0:5432` hoặc tắt firewall để chữa HTTP `404`.
+Fix **at the right layer with minimal changes**: client → host binding → proxy DNS → upstream TCP → route path → application. Never reflexively open `0.0.0.0:5432` or turn off firewalls to fix an HTTP `404`.
 
-## 10. Quy trình review reverse proxy trước khi đưa vào CI hoặc môi trường chung
+## 10. Reverse Proxy Review Checklist Before CI or Shared Environments
 
-1. **Xác định nhu cầu:** thực sự cần nhiều service qua một địa chỉ hay chỉ cần publish một service? Chọn path-based hay host-based dựa trên cách ứng dụng xử lý URL/cookie.
-2. **Chốt mô hình cổng:** proxy publish một hoặc vài cổng được duyệt; backend lắng nghe container port và không mở host port khi không cần.
-3. **Thiết kế network:** gắn proxy và backend vào network chung cho upstream; không gắn database lên network client-facing nếu không có nhu cầu. Đánh giá external/internal network và khả năng egress.
-4. **Kiểm tra định tuyến:** test `/web/`, `/api/`, endpoint không tồn tại, redirect, asset, cookie và header; xác nhận strip/preserve prefix.
-5. **Kiểm tra vòng đời:** backend healthy trước khi proxy route, ứng dụng có retry; thử recreate backend để phát hiện stale upstream DNS. Không coi `depends_on` là một bộ load balancer liên tục.
-6. **Kiểm tra bảo mật:** phạm vi `ports`, TLS certificate, trusted forwarded headers, auth, secret mounts, quyền network và logging; không để lộ admin/debug endpoints.
-7. **Kiểm tra tài nguyên:** healthcheck phản ánh mục tiêu phù hợp; memory/CPU/timeout theo tải; logs của proxy và backend giúp phân lớp 502/504/404.
-8. **Kiểm tra khả năng tái tạo:** khai báo Compose, file cấu hình proxy và version image cần thiết trong mã nguồn; pin image tag/digest theo yêu cầu; không yêu cầu chỉnh thủ công container sau `up`.
-9. **Bảo toàn dữ liệu khi deploy:** recreate proxy/backend không xóa named volume chứa database, upload hoặc certificate state; có backup và kế hoạch rollback.
-10. **Dọn đúng phạm vi:** hạ project thử nghiệm bằng `docker compose down`; không prune toàn cục hoặc xóa volume đang dùng.
+1. **Confirm the need:** do you truly need multiple services behind one address, or just one published service? Choose path-based vs. host-based based on how apps handle URLs/cookies.
+2. **Lock down the port model:** proxy publishes approved port(s); backends listen on container ports and open no unneeded host ports.
+3. **Design networks:** attach proxy and backends to a shared upstream network; keep databases off client-facing networks unless required. Evaluate external/internal networks and egress needs.
+4. **Test routing:** test `/web/`, `/api/`, nonexistent endpoints, redirects, assets, cookies, and headers; verify prefix stripping/preservation.
+5. **Test lifecycle:** backends healthy before proxy routes, app retries enabled; test backend recreation to catch stale upstream DNS. Do not mistake `depends_on` for a continuous load balancer.
+6. **Review security:** `ports` scope, TLS certificates, trusted forwarded headers, auth, secret mounts, network permissions, and logging; never expose admin/debug endpoints.
+7. **Review resources:** healthchecks reflect meaningful targets; memory/CPU/timeouts match load; proxy and backend logs cleanly separate 502/504/404.
+8. **Verify reproducibility:** Compose declarations, proxy config files, and image versions live in source control; pin tags/digests as required; no manual container edits after `up`.
+9. **Preserve data during deploys:** recreating proxy/backends must not delete named volumes holding databases, uploads, or cert state; maintain backups and rollback plans.
+10. **Clean up within scope:** tear down test projects with `docker compose down`; never prune globally or delete active volumes.
 
-Một chuỗi smoke test tối thiểu sau khi deploy lab:
+A minimal smoke test sequence after deploying the lab:
 
 ```bash
 docker compose -f compose.yaml config --quiet
@@ -515,20 +515,20 @@ curl -fsS http://127.0.0.1:8088/web/
 curl -fsS http://127.0.0.1:8088/api/
 ```
 
-Trong CI, nếu runner không nằm trên host Docker hoặc không hỗ trợ bind loopback như lab, hãy chọn phương án test thích hợp với network thực tế thay vì luôn dùng `127.0.0.1`. Khi dùng image Python/Nginx ví dụ và Docker Desktop, kết quả phụ thuộc việc daemon chạy được và các image có thể pull; `config --quiet` không thay cho kiểm thử HTTP thực tế.
+In CI, if the runner does not sit on the Docker host or does not support loopback binding like the lab, choose a test strategy matching your actual network instead of assuming `127.0.0.1`. With example Python/Nginx images and Docker Desktop, results depend on the daemon running and images being pullable; `config --quiet` does not replace live HTTP testing.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-**Câu hỏi 1:** Hai service `web` và `api` đều lắng nghe cổng `8000` trong container. Chúng có xung đột không? **Không nếu ở hai network namespace/container khác nhau.** Xung đột thường phát sinh khi chúng cố publish cùng **host IP/protocol/port**; dùng một proxy để route tới hai service trên container port tương ứng là hợp lệ.
+**Question 1:** Services `web` and `api` both listen on port `8000` inside their containers. Do they conflict? **No, when in separate network namespaces/containers.** Conflicts arise when they attempt to publish the same **host IP/protocol/port**; using a proxy to route to both services on their respective container ports is valid.
 
-**Câu hỏi 2:** Proxy và API thuộc cùng network, API không khai báo `ports`, vậy Nginx có gọi được `http://api:8000` không? **Có, khi API đang listen đúng interface/port và network cho phép.** `ports` chỉ cần khi publish từ container ra host; nó không bắt buộc cho traffic nội bộ trên network chung.
+**Question 2:** Proxy and API share a network, and API declares no `ports`. Can Nginx call `http://api:8000`? **Yes, when the API listens on the right interface/port and the network allows it.** `ports` is only for publishing from container to host; it is not required for internal traffic on a shared network.
 
-**Câu hỏi 3:** Trong Nginx có `location /api/ { proxy_pass http://api:8000/; }`. Khi client gọi `/api/items`, backend nhận đường dẫn nào? **Thông thường `/items`** trong ngữ cảnh location tiền tố đơn giản này, do `/api/` bị thay bằng `/`. Nếu backend kỳ vọng `/api/items`, cần điều chỉnh quy tắc chuyển URI.
+**Question 3:** In Nginx, `location /api/ { proxy_pass http://api:8000/; }` is configured. When a client requests `/api/items`, what path does the backend receive? **Normally `/items`** in this simple prefix location case, because `/api/` is replaced by `/`. If the backend expects `/api/items`, adjust the URI forwarding rule.
 
-**Câu hỏi 4:** `/health` ở proxy trả `200` nhưng `/api/` trả `502`. Có thể kết luận toàn bộ stack khỏe không? **Không.** Proxy đang hoạt động ở listener nhưng upstream có thể chưa sẵn sàng, không phân giải được, không kết nối được hoặc trả phản hồi không hợp lệ; cần kiểm tra proxy logs và thử trực tiếp từ proxy tới API.
+**Question 4:** `/health` on the proxy returns `200`, yet `/api/` returns `502`. Can we conclude the whole stack is healthy? **No.** The proxy listener is up, yet the upstream may not be ready, cannot resolve, refuses connection, or returns an invalid reply; inspect proxy logs and test directly from the proxy to the API.
 
-**Câu hỏi 5:** Sau khi backend bị recreate, proxy đôi khi trả `502` dù tên service `api` vẫn hợp lệ. Vì sao? **Có thể proxy đang giữ IP cũ** do cách Nginx resolve upstream khi nạp cấu hình. Cần kiểm tra logs, reload theo hướng dẫn lab hoặc cấu hình service discovery/DNS động phù hợp với môi trường triển khai.
+**Question 5:** After recreating a backend, the proxy occasionally returns `502` even though service name `api` is still valid. Why? **The proxy may be holding a stale IP** due to how Nginx resolves upstreams at config load time. Check logs, reload per the lab steps, or configure dynamic service discovery/DNS suited to your deployment environment.
 
-**Câu hỏi 6:** Để người ngoài truy cập được, có nên đổi `127.0.0.1:8088:80` thành `8088:80` rồi coi đó là đủ bảo mật? **Không.** Việc mở host binding chỉ là một bước; còn cần DNS, firewall, HTTPS, quyền truy cập, quản lý secrets và chính sách vận hành.
+**Question 6:** To allow external users, should you change `127.0.0.1:8088:80` to `8088:80` and consider security handled? **No.** Widening host binding is only one step; DNS, firewalls, HTTPS, access controls, secret management, and operational policies are still required.
 
-**Kết luận:** Reverse proxy giúp nhiều service Compose chia sẻ **một điểm truy cập** mà không cần publish từng backend ra host. Thiết kế đúng là để client gọi proxy qua host port, để proxy gọi backend qua **tên service và cổng container**, giới hạn network/phạm vi publish, kiểm tra readiness và bảo vệ TLS/auth khi công khai. Cấu hình route phải được kiểm thử ở cả lớp proxy lẫn backend, nhất là khi thay đường dẫn, recreate container hoặc mở rộng số replica.
+**Conclusion:** A reverse proxy lets multiple Compose services share **one entry point** without publishing every backend to the host. The sound design has clients call the proxy via a host port, the proxy call backends via **service names and container ports**, scoped networks/publishing, readiness checks, and TLS/auth when exposed publicly. Routing configs must be tested at both proxy and backend layers, especially when changing paths, recreating containers, or scaling replicas.

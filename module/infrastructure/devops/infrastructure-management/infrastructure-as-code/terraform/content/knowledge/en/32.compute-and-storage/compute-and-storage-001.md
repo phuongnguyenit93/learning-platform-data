@@ -1,37 +1,37 @@
-# Mô hình hóa máy chủ, đĩa, nhóm máy và tài nguyên lưu trữ
+# Modeling Servers, Disks, Instance Groups, and Storage Resources
 
-## 1. Từ nhu cầu ứng dụng đến tài nguyên compute và storage
+## 1. From Application Needs to Compute and Storage Resources
 
-Một workload thường cần nhiều thành phần hạ tầng cùng lúc: máy chủ để chạy tiến trình, đĩa để lưu hệ điều hành và dữ liệu, nhóm máy để mở rộng hoặc thay thế instance, cùng dịch vụ lưu trữ dùng chung hoặc lưu trữ đối tượng. Terraform mô hình hóa các thành phần này thành resource, data source và module có quan hệ phụ thuộc rõ ràng.
+A workload typically requires multiple infrastructure components at the same time: servers to run processes, disks to store the operating system and data, instance groups to scale or replace instances, along with shared file storage or object storage services. Terraform models these components as resources, data sources, and modules with clear dependency relationships.
 
-Thiết kế tốt bắt đầu từ yêu cầu vận hành:
+Good design starts from operational requirements:
 
-- Workload cần bao nhiêu CPU, RAM và loại kiến trúc máy?
-- Máy chủ là đơn lẻ, cố định hay thuộc nhóm có khả năng tự mở rộng?
-- Dữ liệu nằm trên root disk, block volume, file system hay object storage?
-- Dữ liệu có cần tồn tại khi instance bị thay thế không?
-- Dung lượng, hiệu năng, encryption, backup và retention cần đáp ứng mức nào?
-- Khi scale hoặc deploy phiên bản mới, tài nguyên nào được tạo, giữ lại hoặc xóa?
+- How much CPU, RAM, and what machine architecture does the workload need?
+- Is the server standalone and fixed, or part of a group capable of auto-scaling?
+- Does the data reside on a root disk, block volume, file system, or object storage?
+- Does the data need to persist when an instance is replaced?
+- What levels of capacity, performance, encryption, backup, and retention must be met?
+- During scaling or deploying a new version, which resources are created, retained, or deleted?
 
-Trong bài này, ví dụ dùng AWS provider để minh họa các resource phổ biến. Các khái niệm tương tự có ở Azure và Google Cloud, nhưng tên resource, giới hạn kích thước, semantics lifecycle và cách liên kết tài nguyên phụ thuộc provider.
+In this lesson, examples use the AWS provider to illustrate common resources. Similar concepts exist in Azure and Google Cloud, though resource names, size limits, lifecycle semantics, and resource attachment mechanisms depend on the provider.
 
-## 2. Phân biệt các loại compute và storage
+## 2. Distinguishing Compute and Storage Types
 
-| Nhóm | Mục đích | Ví dụ AWS Terraform resource |
+| Category | Purpose | Example AWS Terraform Resources |
 | --- | --- | --- |
-| Virtual machine | Chạy workload trên máy ảo | `aws_instance` |
-| Launch template | Mẫu cấu hình máy dùng cho nhóm máy | `aws_launch_template` |
-| Auto Scaling Group | Duy trì và điều chỉnh số lượng máy | `aws_autoscaling_group` |
-| Block storage | Đĩa block gắn với máy hoặc workload | `aws_ebs_volume`, `aws_volume_attachment` |
-| Object storage | Lưu object theo bucket/key | `aws_s3_bucket` và các resource cấu hình bucket |
-| Shared file storage | File system dùng chung qua network | `aws_efs_file_system`, `aws_efs_mount_target` |
-| Snapshot/backup | Bảo vệ và phục hồi dữ liệu | EBS snapshot hoặc AWS Backup resources |
+| Virtual machine | Run workloads on a virtual machine | `aws_instance` |
+| Launch template | Machine configuration template used by instance groups | `aws_launch_template` |
+| Auto Scaling Group | Maintain and adjust the number of machines | `aws_autoscaling_group` |
+| Block storage | Block disk attached to a machine or workload | `aws_ebs_volume`, `aws_volume_attachment` |
+| Object storage | Store objects by bucket/key | `aws_s3_bucket` and bucket configuration resources |
+| Shared file storage | File system shared over the network | `aws_efs_file_system`, `aws_efs_mount_target` |
+| Snapshot/backup | Protect and recover data | EBS snapshot or AWS Backup resources |
 
-Không nên chọn storage chỉ dựa vào tên dịch vụ. Block storage phù hợp với filesystem và database cần block device; object storage phù hợp với object/API và khả năng mở rộng; shared file storage phù hợp với nhiều compute cần truy cập cùng cây thư mục. Mỗi loại có semantics consistency, latency, throughput, durability và chi phí khác nhau.
+Storage should not be chosen based solely on service name. Block storage fits file systems and databases that require a block device; object storage fits objects/APIs and scalability; shared file storage fits multiple compute nodes needing access to the same directory tree. Each type has different consistency semantics, latency, throughput, durability, and cost.
 
-## 3. Mô hình quan hệ giữa compute và storage
+## 3. Relationship Model Between Compute and Storage
 
-Một kiến trúc ứng dụng có thể gồm máy chủ trong private subnet, root volume riêng, data volume được quản lý độc lập, nhóm máy stateless và object storage cho file tĩnh:
+An application architecture may consist of servers in private subnets, separate root volumes, independently managed data volumes, stateless instance groups, and object storage for static files:
 
 ```mermaid
 flowchart TD
@@ -48,11 +48,11 @@ flowchart TD
   F --> L[Snapshot / backup policy]
 ```
 
-Sơ đồ chỉ minh họa quan hệ logic. Trong triển khai thực tế, root volume thường đi cùng vòng đời instance, còn data volume có thể cần được giữ lại qua replacement. Object bucket và shared file system thường có vòng đời độc lập với compute.
+The diagram only illustrates logical relationships. In real deployments, the root volume usually follows the instance lifecycle, whereas a data volume may need to be preserved across replacements. Object buckets and shared file systems typically have lifecycles independent of compute.
 
-## 4. Khai báo provider và đầu vào compute
+## 4. Declaring Provider and Compute Inputs
 
-Root module nên khai báo provider version constraint và lấy region, instance type, image ID từ input thay vì hardcode rải rác:
+The root module should declare provider version constraints and accept region, instance type, and image ID as inputs rather than hardcoding them throughout:
 
 ```hcl
 terraform {
@@ -69,27 +69,27 @@ provider "aws" {
 }
 
 variable "aws_region" {
-  description = "Region triển khai compute và storage"
+  description = "Region for deploying compute and storage"
   type        = string
 }
 
 variable "ami_id" {
-  description = "AMI đã được phê duyệt cho workload"
+  description = "Approved AMI for the workload"
   type        = string
 }
 
 variable "instance_type" {
-  description = "Loại EC2 instance"
+  description = "EC2 instance type"
   type        = string
   default     = "t3.small"
 }
 ```
 
-Version constraint trong ví dụ là minh họa cho một dự án dùng AWS provider 5.x. Hãy chọn constraint tương thích với module và lock file của dự án; không nâng provider chỉ bằng cách thay một con số mà chưa review thay đổi schema.
+The version constraint in the example illustrates a project using the AWS provider 5.x. Choose constraints compatible with the project's modules and lock file; do not upgrade a provider simply by changing a number without reviewing schema changes.
 
-## 5. Mô hình hóa một máy chủ đơn lẻ
+## 5. Modeling a Single Server
 
-`aws_instance` tạo một EC2 instance. Resource thường tham chiếu subnet, security group, AMI và instance type:
+`aws_instance` creates an EC2 instance. The resource typically references a subnet, security group, AMI, and instance type:
 
 ```hcl
 resource "aws_instance" "app" {
@@ -118,28 +118,28 @@ resource "aws_instance" "app" {
 }
 ```
 
-Ví dụ dùng IMDSv2 bắt buộc qua `http_tokens = "required"` và root EBS volume mã hóa. Giá trị thực tế cần theo tiêu chuẩn bảo mật, hiệu năng và chi phí của workload.
+The example enforces IMDSv2 via `http_tokens = "required"` and an encrypted root EBS volume. Actual values should follow the workload's security, performance, and cost standards.
 
-Một máy chủ đơn phù hợp với workload nhỏ, công cụ quản trị hoặc thành phần không cần autoscaling. Với dịch vụ cần high availability, không nên chỉ tăng kích thước một máy; hãy cân nhắc nhiều instance ở các vùng triển khai khác nhau sau load balancer hoặc nhóm máy.
+A single server suits small workloads, administrative tools, or components that do not need autoscaling. For services requiring high availability, do not just scale up a single machine; consider multiple instances across different deployment zones behind a load balancer or in an instance group.
 
-## 6. Chọn image và instance type có kiểm soát
+## 6. Choosing Images and Instance Types in a Controlled Manner
 
-Image ID và instance type ảnh hưởng đến tính tương thích, hiệu năng và chi phí. Nên dùng image đã được kiểm tra, có quy trình cập nhật bản vá và được chọn theo region.
+Image ID and instance type affect compatibility, performance, and cost. Use vetted images with a patching process and selected per region.
 
-Có thể dùng data source để tìm AMI theo owner/name filter, nhưng với production cần kiểm soát tính ổn định của kết quả. Nếu mỗi lần plan tự chọn AMI mới nhất, thay đổi image có thể kéo theo replacement instance.
+Data sources can be used to look up AMIs by owner/name filters, but production requires controlling result stability. If every plan automatically picks the latest AMI, an image change can trigger instance replacement.
 
-Một số nguyên tắc:
+Key principles:
 
-- Ưu tiên image do tổ chức build và kiểm tra.
-- Ghim AMI ID hoặc dùng quy trình cập nhật image có review.
-- Chọn instance family theo CPU, memory, network và storage profile.
-- Kiểm tra kiến trúc CPU như x86_64 hoặc arm64 có tương thích image/application không.
-- Đánh giá quota và capacity của region/AZ.
-- Không hardcode secret vào user data hoặc metadata của instance.
+- Prefer images built and tested by the organization.
+- Pin AMI IDs or use a reviewed image update process.
+- Choose instance families based on CPU, memory, network, and storage profiles.
+- Verify whether the CPU architecture such as x86_64 or arm64 is compatible with the image/application.
+- Evaluate region/AZ quotas and capacity.
+- Do not hardcode secrets into user data or instance metadata.
 
-## 7. Quản lý root disk và block device mapping
+## 7. Managing Root Disk and Block Device Mapping
 
-Root disk thường chứa hệ điều hành và có vòng đời gắn với instance. Trong `aws_instance`, `root_block_device` cho phép khai báo loại volume, dung lượng, mã hóa và hành vi khi instance bị terminate.
+The root disk typically holds the operating system and has a lifecycle tied to the instance. In `aws_instance`, `root_block_device` lets you declare volume type, size, encryption, and behavior when the instance is terminated.
 
 ```hcl
 resource "aws_instance" "worker" {
@@ -156,13 +156,13 @@ resource "aws_instance" "worker" {
 }
 ```
 
-`delete_on_termination = true` thường phù hợp với root disk có thể tái tạo từ image/configuration. Nếu root volume chứa dữ liệu cần giữ lại, cần thiết kế backup và retention riêng; không dựa vào root disk như bản sao lưu duy nhất.
+`delete_on_termination = true` is usually appropriate for a root disk that can be rebuilt from an image/configuration. If the root volume holds data that must be retained, design dedicated backup and retention; do not rely on the root disk as the sole backup copy.
 
-Block device mapping trong launch template cũng có thể định nghĩa root disk cho nhóm máy. Hãy chọn một nguồn cấu hình làm chủ để tránh cùng một disk bị quản lý đồng thời bởi nhiều cơ chế Terraform.
+Block device mappings in a launch template can also define the root disk for an instance group. Choose a single authoritative configuration source to avoid having the same disk managed simultaneously by multiple Terraform mechanisms.
 
-## 8. Tạo EBS data volume độc lập
+## 8. Creating an Independent EBS Data Volume
 
-EBS volume là block storage nằm trong một Availability Zone cụ thể. Volume cần gắn vào instance trong cùng AZ. Có thể quản lý volume riêng để giữ dữ liệu qua vòng đời instance:
+An EBS volume is block storage located in a specific Availability Zone. The volume must be attached to an instance in the same AZ. A volume can be managed separately to preserve data across the instance lifecycle:
 
 ```hcl
 resource "aws_ebs_volume" "app_data" {
@@ -184,22 +184,22 @@ resource "aws_volume_attachment" "app_data" {
 }
 ```
 
-Ví dụ tạo volume trong cùng AZ với instance bằng reference. Tên thiết bị hiển thị trong guest OS có thể khác tên khai báo tùy loại instance/driver; ứng dụng và cấu hình hệ điều hành cần xác minh device mapping thực tế.
+The example creates the volume in the same AZ as the instance using a reference. The device name visible inside the guest OS may differ from the declared name depending on instance type/driver; the application and OS configuration must verify the actual device mapping.
 
-EBS volume không thể gắn đồng thời vào các instance bất kỳ ở nhiều AZ. Nếu cần di chuyển dữ liệu giữa AZ, thường cần snapshot/restore hoặc cơ chế replication phù hợp.
+An EBS volume cannot be arbitrarily attached simultaneously to instances across multiple AZs. If data needs to move between AZs, snapshot/restore or an appropriate replication mechanism is typically required.
 
-## 9. Quản lý vòng đời volume khi instance bị thay thế
+## 9. Managing Volume Lifecycle When an Instance Is Replaced
 
-Nếu data volume phải tồn tại qua replacement instance, cần thiết kế rõ ràng:
+If a data volume must survive instance replacement, design explicitly:
 
-- Quản lý volume thành resource riêng thay vì phụ thuộc hoàn toàn vào nested block của instance.
-- Chọn `prevent_destroy` nếu việc xóa volume cần approval hoặc thao tác thủ công riêng.
-- Dùng snapshot/backup trước thay đổi có nguy cơ phá hủy dữ liệu.
-- Xác định quy trình detach khỏi máy cũ và attach vào máy mới.
-- Đảm bảo filesystem được unmount/flush trước detach để tránh hỏng dữ liệu.
-- Kiểm tra AZ và giới hạn attach của loại instance.
+- Manage the volume as a separate resource instead of relying entirely on an instance nested block.
+- Choose `prevent_destroy` if volume deletion requires separate approval or manual action.
+- Take a snapshot/backup before changes that risk data loss.
+- Define the procedure to detach from the old machine and attach to the new machine.
+- Ensure the filesystem is unmounted/flushed before detaching to prevent data corruption.
+- Check AZ and attachment limits of the instance type.
 
-Ví dụ guardrail:
+Example guardrail:
 
 ```hcl
 resource "aws_ebs_volume" "critical_data" {
@@ -214,23 +214,23 @@ resource "aws_ebs_volume" "critical_data" {
 }
 ```
 
-`prevent_destroy` chặn Terraform lập kế hoạch destroy resource khi block vẫn còn trong cấu hình. Nó không thay thế backup và không bảo vệ khi người có quyền xóa trực tiếp trên cloud hoặc khi resource block bị loại bỏ khỏi configuration theo cách làm mất hiệu lực guardrail. Cần có backup và IAM policy riêng.
+`prevent_destroy` blocks Terraform from planning a resource destruction while the block remains in the configuration. It does not replace backups and does not protect when someone has direct cloud delete permissions or when the resource block is removed from the configuration in a way that removes the guardrail. Separate backups and IAM policies are required.
 
-Không dùng `create_before_destroy` một cách máy móc cho EBS volume; hai volume có thể cùng tồn tại nhưng attachment, mount và dữ liệu cần quy trình chuyển đổi có kiểm soát.
+Do not blindly apply `create_before_destroy` to an EBS volume; two volumes can coexist, but attachment, mounting, and data require a controlled transition procedure.
 
-## 10. Phân biệt EBS, instance store và snapshot
+## 10. Distinguishing EBS, Instance Store, and Snapshots
 
-| Loại | Đặc điểm | Khi nên dùng |
+| Type | Characteristics | When to Use |
 | --- | --- | --- |
-| EBS | Block volume bền vững trong một AZ, có thể detach/attach theo giới hạn dịch vụ | Root disk hoặc data disk cần tồn tại độc lập với instance |
-| Instance store | Storage vật lý gắn với host; dữ liệu có thể mất khi instance stop/terminate hoặc host gặp sự cố | Cache, scratch, dữ liệu tạm có thể tạo lại |
-| EBS snapshot | Bản sao point-in-time của EBS volume được lưu trong dịch vụ snapshot | Backup, clone volume và khôi phục |
+| EBS | Durable block volume within an AZ; can be detached/attached within service limits | Root disk or data disk that needs to exist independently of the instance |
+| Instance store | Physical storage attached to the host; data may be lost on instance stop/terminate or host failure | Cache, scratch, temporary data that can be regenerated |
+| EBS snapshot | Point-in-time copy of an EBS volume stored in the snapshot service | Backup, volume cloning, and recovery |
 
-Không đặt dữ liệu duy nhất trên instance store nếu workload cần durability. Snapshot không thay thế backup policy hoàn chỉnh: cần xác định lịch, retention, mã hóa, quyền truy cập và kiểm thử restore.
+Do not place sole copies of data on an instance store if the workload requires durability. A snapshot does not replace a complete backup policy: schedule, retention, encryption, access permissions, and restore testing must be defined.
 
-## 11. Mô hình hóa nhóm máy bằng Launch Template
+## 11. Modeling Instance Groups with a Launch Template
 
-Khi cần nhiều máy có cùng cấu hình, `aws_launch_template` mô tả cách tạo instance. Auto Scaling Group dùng template đó để duy trì số lượng máy:
+When multiple machines with the same configuration are needed, `aws_launch_template` describes how instances are launched. An Auto Scaling Group uses that template to maintain the number of machines:
 
 ```hcl
 resource "aws_launch_template" "app" {
@@ -268,11 +268,11 @@ resource "aws_launch_template" "app" {
 }
 ```
 
-Launch template tách cấu hình instance khỏi số lượng máy. Khi cập nhật image hoặc instance type, nhóm máy có thể cần instance refresh hoặc rollout để thay instance đang chạy. Thay đổi launch template không phải lúc nào cũng tự thay thế ngay toàn bộ instance hiện hữu.
+A launch template separates instance configuration from machine count. When updating the image or instance type, the instance group may require an instance refresh or rollout to replace running instances. Updating a launch template does not always immediately replace all existing instances.
 
-## 12. Tạo Auto Scaling Group
+## 12. Creating an Auto Scaling Group
 
-Auto Scaling Group (ASG) duy trì số lượng instance trong giới hạn min/desired/max và có thể phân bố qua nhiều subnet:
+An Auto Scaling Group (ASG) maintains the number of instances within min/desired/max bounds and can distribute across multiple subnets:
 
 ```hcl
 resource "aws_autoscaling_group" "app" {
@@ -298,17 +298,17 @@ resource "aws_autoscaling_group" "app" {
 }
 ```
 
-Trong hệ thống production, thường cân nhắc dùng version cụ thể của launch template thay vì `$Latest`, hoặc có quy trình promote version được phê duyệt. Cần hiểu cách Terraform và ASG phối hợp khi có autoscaling policy thay đổi desired capacity ngoài Terraform để tránh drift hoặc ghi đè thay đổi runtime.
+In production systems, consider using a specific launch template version instead of `$Latest`, or having an approved version promotion workflow. Understand how Terraform and the ASG interact when autoscaling policies modify desired capacity outside Terraform to avoid drift or overwriting runtime changes.
 
-Nếu ASG phục vụ load balancer, khai báo target group attachment và health check phù hợp. Nên phân bố subnet ở ít nhất hai AZ cho workload cần khả năng chịu lỗi, đồng thời kiểm tra quota và capacity từng AZ.
+If the ASG serves a load balancer, declare appropriate target group attachments and health checks. Distribute subnets across at least two AZs for workloads requiring fault tolerance, while checking quotas and capacity per AZ.
 
-## 13. Scaling policy và desired capacity
+## 13. Scaling Policies and Desired Capacity
 
-Nhóm máy có thể mở rộng theo lịch, theo metric hoặc theo target tracking policy. Terraform quản lý policy và alarm, còn ASG thay đổi số lượng instance trong runtime.
+An instance group can scale on a schedule, metrics, or target tracking policies. Terraform manages the policies and alarms, while the ASG adjusts the instance count at runtime.
 
-Khi autoscaler tự điều chỉnh số lượng máy, `desired_capacity` trong HCL có thể không còn là giá trị runtime hiện tại. Nếu Terraform liên tục đưa desired capacity về một giá trị cố định, có thể xung đột với autoscaling controller. Cân nhắc `ignore_changes` cho `desired_capacity` khi ASG được autoscaler điều khiển, đồng thời ghi rõ ai là owner của thuộc tính này.
+When the autoscaler adjusts the machine count automatically, `desired_capacity` in HCL may no longer match the current runtime value. If Terraform continuously resets desired capacity to a fixed value, it can conflict with the autoscaling controller. Consider `ignore_changes` for `desired_capacity` when the ASG is driven by an autoscaler, and clearly document who owns this attribute.
 
-Ví dụ minh họa policy:
+Example policy illustration:
 
 ```hcl
 resource "aws_autoscaling_policy" "cpu_target" {
@@ -326,11 +326,11 @@ resource "aws_autoscaling_policy" "cpu_target" {
 }
 ```
 
-Chỉ bật scaling theo CPU nếu metric phản ánh đúng nhu cầu workload. Một số ứng dụng cần scale theo request count, queue depth, latency hoặc metric nghiệp vụ. Đặt min/max và cooldown theo thử nghiệm tải, tránh scale dao động hoặc vượt ngân sách.
+Enable CPU-based scaling only if the metric accurately reflects workload demand. Some applications need to scale on request count, queue depth, latency, or business metrics. Set min/max and cooldowns based on load testing to avoid scaling oscillation or exceeding budgets.
 
-## 14. Object storage với S3 bucket
+## 14. Object Storage with S3 Buckets
 
-Object storage lưu dữ liệu theo bucket và object key, phù hợp với file tĩnh, artifact, log, backup và dữ liệu trao đổi. Bucket là resource riêng với các cấu hình bảo mật và vòng đời riêng.
+Object storage stores data by bucket and object key, suited for static files, artifacts, logs, backups, and data exchange. A bucket is a separate resource with its own security and lifecycle configurations.
 
 ```hcl
 resource "aws_s3_bucket" "artifacts" {
@@ -362,11 +362,11 @@ resource "aws_s3_bucket_server_side_encryption_configuration" "artifacts" {
 }
 ```
 
-Public access block và encryption là các guardrail cơ bản. Bucket policy, IAM policy, access point và KMS key policy vẫn cần được thiết kế theo yêu cầu. Không coi tên bucket khó đoán là biện pháp bảo mật.
+Public access blocks and encryption are basic guardrails. Bucket policies, IAM policies, access points, and KMS key policies still need to be designed per requirements. Do not treat a hard-to-guess bucket name as a security measure.
 
-## 15. Versioning và lifecycle cho object storage
+## 15. Versioning and Lifecycle for Object Storage
 
-Versioning giúp giữ các phiên bản object khi bị ghi đè hoặc xóa theo cơ chế S3. Lifecycle policy giúp chuyển storage class hoặc hết hạn phiên bản cũ theo retention.
+Versioning preserves object versions when overwritten or deleted under S3 semantics. Lifecycle policies transition storage classes or expire old versions according to retention rules.
 
 ```hcl
 resource "aws_s3_bucket_versioning" "artifacts" {
@@ -391,13 +391,13 @@ resource "aws_s3_bucket_lifecycle_configuration" "artifacts" {
 }
 ```
 
-Retention 90 ngày chỉ là ví dụ. Hãy chọn theo chính sách pháp lý, khôi phục, chi phí và yêu cầu lưu trữ. Versioning không tự tạo backup độc lập nếu actor có quyền xóa version hoặc xóa bucket; cần bảo vệ quyền và cân nhắc replication/backup phù hợp.
+90-day retention is just an example. Choose retention according to legal policy, recovery needs, cost, and storage requirements. Versioning does not automatically provide an independent backup if an actor has permissions to delete versions or delete the bucket; permissions must be protected and appropriate replication/backup considered.
 
-## 16. Shared file storage với EFS
+## 16. Shared File Storage with EFS
 
-Shared file system phù hợp khi nhiều máy cần truy cập cùng filesystem qua network. Với AWS, EFS có thể được mount bởi nhiều EC2 instance trong cùng VPC hoặc qua kết nối mạng được hỗ trợ.
+A shared file system is suitable when multiple machines need to access the same filesystem over the network. On AWS, EFS can be mounted by multiple EC2 instances in the same VPC or over supported network connections.
 
-Ví dụ tạo file system và mount target:
+Example creating a file system and mount targets:
 
 ```hcl
 resource "aws_efs_file_system" "shared" {
@@ -420,45 +420,45 @@ resource "aws_efs_mount_target" "shared" {
 }
 ```
 
-Map `private_subnet_ids_by_az` được giả định là input map với key theo AZ. Thực tế cần bảo đảm mount target và security group cho phép NFS (TCP 2049) từ đúng workload, không mở rộng ra toàn mạng nếu không cần.
+The map `private_subnet_ids_by_az` is assumed to be an input map keyed by AZ. In practice, ensure mount targets and security groups allow NFS (TCP 2049) only from the appropriate workloads, without opening it to the entire network unnecessarily.
 
-EFS có mô hình hiệu năng và chi phí khác EBS. Cần xác định access pattern, throughput, số client đồng thời, lifecycle tier và backup. Nếu workload cần block device gắn riêng từng máy, EFS không phải thay thế trực tiếp cho EBS.
+EFS has a different performance and cost model than EBS. Determine access patterns, throughput, concurrent client count, lifecycle tiers, and backups. If a workload needs a block device attached per machine, EFS is not a direct replacement for EBS.
 
-## 17. Backup và phục hồi
+## 17. Backup and Recovery
 
-Backup là một phần của thiết kế storage, không phải bước tùy chọn sau khi tạo volume. Cần xác định:
+Backup is part of storage design, not an optional step after creating a volume. Define:
 
-- RPO: lượng dữ liệu tối đa có thể mất theo thời gian.
-- RTO: thời gian mục tiêu để khôi phục dịch vụ.
-- Lịch snapshot/backup và retention.
-- Encryption key và quyền restore.
-- Vùng/account đích cho bản sao khi cần disaster recovery.
-- Quy trình kiểm thử restore định kỳ.
+- RPO: maximum tolerable data loss measured in time.
+- RTO: target time to restore the service.
+- Snapshot/backup schedule and retention.
+- Encryption keys and restore permissions.
+- Target region/account for copies when disaster recovery is required.
+- Periodic restore testing procedures.
 
-EBS snapshot có thể dùng để tạo volume mới; object storage có thể dùng versioning/replication; EFS có thể tích hợp dịch vụ backup phù hợp. Backup cần được bảo vệ khỏi quyền xóa của workload và pipeline thông thường.
+EBS snapshots can be used to create new volumes; object storage can use versioning/replication; EFS can integrate with appropriate backup services. Backups should be protected from deletion permissions of regular workloads and pipelines.
 
-Không coi `prevent_destroy` là backup. Nó chỉ chặn một số thao tác destroy do Terraform lập kế hoạch trong khi resource block còn hiện diện; không bảo vệ dữ liệu trước lỗi ứng dụng, thao tác thủ công hoặc sự cố account.
+Do not treat `prevent_destroy` as a backup. It only blocks certain Terraform-planned destroy operations while the resource block remains present; it does not protect data from application bugs, manual operations, or account incidents.
 
-## 18. Chọn lifecycle phù hợp cho compute và storage
+## 18. Choosing the Right Lifecycle for Compute and Storage
 
-Compute stateless thường có thể thay thế khi image hoặc launch template thay đổi. Storage chứa dữ liệu bền vững cần vòng đời độc lập và quy trình migration rõ ràng.
+Stateless compute can usually be replaced when the image or launch template changes. Storage holding persistent data requires an independent lifecycle and an explicit migration procedure.
 
-| Tài nguyên | Hành vi lifecycle thường gặp | Điều cần kiểm soát |
+| Resource | Common Lifecycle Behavior | What to Control |
 | --- | --- | --- |
-| Stateless EC2 instance | Có thể replace khi thay AMI/thuộc tính immutable | Health check, rollout, drain traffic và capacity |
-| Root EBS volume | Thường xóa cùng instance nếu `delete_on_termination` bật | Image rebuild và backup nếu có dữ liệu cần giữ |
-| Data EBS volume | Có thể tồn tại độc lập với instance | Attachment, filesystem, snapshot và AZ |
-| ASG instance | Có thể bị thay bởi autoscaling/health replacement | Launch template version, desired capacity và lifecycle hooks |
-| S3 bucket | Thường cần giữ lâu dài, destroy có thể bị chặn khi còn object | Versioning, retention, empty/delete policy và backup |
-| EFS file system | Có thể chứa dữ liệu dùng chung lâu dài | Backup, mount targets, access policy và retention |
+| Stateless EC2 instance | Can be replaced when AMI/immutable attributes change | Health checks, rollout, traffic draining, and capacity |
+| Root EBS volume | Usually deleted with the instance if `delete_on_termination` is enabled | Image rebuild and backup if any data must be kept |
+| Data EBS volume | Can exist independently of the instance | Attachment, filesystem, snapshots, and AZ |
+| ASG instance | Can be replaced by autoscaling/health replacement | Launch template version, desired capacity, and lifecycle hooks |
+| S3 bucket | Usually long-lived; destruction may be blocked when objects remain | Versioning, retention, empty/delete policy, and backup |
+| EFS file system | May contain long-lived shared data | Backup, mount targets, access policy, and retention |
 
-Không áp dụng cùng một `lifecycle` cho mọi resource. `create_before_destroy`, `prevent_destroy` và `ignore_changes` có tác động khác nhau; chỉ dùng khi hiểu rõ semantics provider và hậu quả đối với dữ liệu.
+Do not apply the same `lifecycle` block to every resource. `create_before_destroy`, `prevent_destroy`, and `ignore_changes` have different effects; use them only when you understand provider semantics and consequences for data.
 
-## 19. Tách module compute và storage
+## 19. Separating Compute and Storage Modules
 
-Module nên có trách nhiệm rõ ràng. Một module compute có thể nhận subnet, security group, image và cấu hình scaling; module storage có thể quản lý volume/bucket/file system, encryption và backup.
+Modules should have clear responsibilities. A compute module can accept subnets, security groups, image, and scaling settings; a storage module can manage volumes/buckets/file systems, encryption, and backups.
 
-Ví dụ root module kết nối hai module:
+Example root module connecting the two modules:
 
 ```hcl
 module "compute" {
@@ -477,76 +477,76 @@ module "storage" {
 }
 ```
 
-Nếu compute cần mount EFS hoặc attach EBS, module root có thể điều phối liên kết qua output/input rõ ràng. Tránh để module storage tự tạo compute chỉ để gắn volume, vì điều đó làm mờ ownership và tái sử dụng.
+If compute needs to mount EFS or attach EBS, the root module can coordinate the linkage via clear outputs/inputs. Avoid letting the storage module create compute just to attach a volume, as that blurs ownership and reusability.
 
-Outputs nên công bố các thuộc tính cần thiết như volume ID, bucket ARN, filesystem ID hoặc mount target DNS. Không xuất toàn bộ resource object hoặc secret không cần thiết.
+Outputs should expose needed attributes such as volume ID, bucket ARN, filesystem ID, or mount target DNS. Do not export entire resource objects or unnecessary secrets.
 
-## 20. Kiểm tra và review plan trước khi apply
+## 20. Checking and Reviewing the Plan Before Apply
 
-Compute và storage có thể phát sinh chi phí, downtime hoặc mất dữ liệu. Trước khi apply:
+Compute and storage can incur costs, downtime, or data loss. Before applying:
 
-1. Chạy `terraform fmt -check` và `terraform validate`.
-2. Chạy test module với mock provider hoặc sandbox khi phù hợp.
-3. Tạo `terraform plan` và lưu plan theo quy trình bảo mật.
-4. Kiểm tra resource create/update/replace/destroy.
-5. Xem riêng các thay đổi root/data volume, bucket, snapshot, encryption và retention.
-6. Xác nhận account, region, subnet/AZ và backend state đúng môi trường.
-7. Review IAM, security group, KMS key policy và quyền backup/restore.
-8. Apply đúng plan đã duyệt theo change window.
-9. Xác minh instance health, disk mount, application I/O và storage policy.
+1. Run `terraform fmt -check` and `terraform validate`.
+2. Run module tests with mock providers or in a sandbox when appropriate.
+3. Generate `terraform plan` and store the plan securely per security procedures.
+4. Inspect resource creates/updates/replaces/destroys.
+5. Separately review changes to root/data volumes, buckets, snapshots, encryption, and retention.
+6. Verify account, region, subnet/AZ, and state backend match the target environment.
+7. Review IAM, security groups, KMS key policies, and backup/restore permissions.
+8. Apply the exact approved plan within the change window.
+9. Verify instance health, disk mounts, application I/O, and storage policies.
 
-Đặc biệt chú ý các plan có destroy/replacement đối với resource lưu dữ liệu. Nếu chưa rõ dữ liệu có thể khôi phục hay không, dừng và làm rõ backup/restore trước khi apply.
+Pay special attention to plans with destroys/replacements on data-holding resources. If it is unclear whether data can be recovered, stop and clarify backup/restore before applying.
 
-## 21. Quan sát và vận hành sau triển khai
+## 21. Post-Deployment Observability and Operations
 
-Sau khi triển khai, theo dõi cả compute và storage:
+After deployment, monitor both compute and storage:
 
-- CPU, memory, network throughput và instance health.
+- CPU, memory, network throughput, and instance health.
 - ASG desired/in-service/pending/terminating capacity.
-- Disk utilization, IOPS, throughput, queue length và latency.
-- Snapshot/backup job success và tuổi của bản backup gần nhất.
-- S3 request, storage size, lifecycle transition và access denied.
-- EFS throughput, client connections và burst/elastic throughput behavior.
-- Encryption status, public access, policy changes và audit events.
-- Drift trên resource đang được Terraform quản lý.
+- Disk utilization, IOPS, throughput, queue length, and latency.
+- Snapshot/backup job success and age of the latest backup.
+- S3 requests, storage size, lifecycle transitions, and access denied events.
+- EFS throughput, client connections, and burst/elastic throughput behavior.
+- Encryption status, public access, policy changes, and audit events.
+- Drift on Terraform-managed resources.
 
-Terraform quản lý desired configuration và có thể phát hiện một số drift qua plan. Monitoring và cloud service metrics mới phản ánh hiệu năng/runtime. Cần kết hợp cả hai để biết tài nguyên vừa đúng cấu hình vừa đáp ứng SLO.
+Terraform manages desired configuration and can detect some drift via plan. Monitoring and cloud service metrics reflect runtime performance. Both must be combined to verify that resources are both properly configured and meeting SLOs.
 
-## 22. Các lỗi thường gặp
+## 22. Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | How to Address |
 | --- | --- | --- |
-| Đặt dữ liệu duy nhất trên root disk có delete-on-termination | Mất dữ liệu khi instance bị terminate | Tách data volume hoặc dùng storage bền vững và backup |
-| Gắn EBS volume khác AZ | Không attach được theo thiết kế thông thường | Tạo/restore volume trong AZ phù hợp |
-| Quản lý cùng disk bằng nhiều resource pattern | Drift hoặc xung đột ownership | Chọn một cơ chế quản lý block device/attachment |
-| Cho rằng ASG update launch template sẽ thay instance ngay | Instance cũ vẫn chạy cấu hình cũ | Thiết kế instance refresh/rollout và kiểm tra trạng thái |
-| Đặt desired capacity cố định khi autoscaler điều khiển | Terraform có thể ghi đè số lượng runtime | Xác định owner và cân nhắc `ignore_changes` có chủ đích |
-| Bật public access cho bucket để tiện thử nghiệm | Dữ liệu có thể bị công khai | Public access block, bucket policy và review IAM |
-| Có versioning nhưng không có retention/backup policy | Chi phí tăng và chưa bảo đảm khôi phục | Định nghĩa lifecycle, bảo vệ version và test restore |
-| Dùng prevent_destroy như backup | Không phục hồi được khi dữ liệu hỏng/xóa ngoài Terraform | Có snapshot/backup và kiểm tra restore |
-| Dùng một EFS cho mọi workload mà không đánh giá | Hiệu năng/chi phí hoặc phân quyền không phù hợp | Phân tích access pattern, throughput và isolation |
-| Không review replacement/destroy trong plan | Downtime hoặc mất dữ liệu ngoài ý muốn | Review plan và backup trước apply |
+| Storing sole data on a root disk with delete-on-termination | Data loss when the instance is terminated | Separate data volumes or use durable storage and backups |
+| Attaching an EBS volume from a different AZ | Cannot attach under standard design | Create/restore the volume in the matching AZ |
+| Managing the same disk via multiple resource patterns | Drift or ownership conflicts | Pick one mechanism for managing block devices/attachments |
+| Assuming updating an ASG launch template replaces instances immediately | Old instances continue running old configuration | Design instance refresh/rollout and verify status |
+| Fixing desired capacity when driven by an autoscaler | Terraform may overwrite runtime capacity | Define ownership and deliberately consider `ignore_changes` |
+| Enabling public access on a bucket for testing convenience | Data may become publicly exposed | Public access block, bucket policy, and IAM review |
+| Enabling versioning without retention/backup policies | Growing costs and unverified recovery | Define lifecycle, protect versions, and test restores |
+| Treating prevent_destroy as a backup | Cannot recover from data corruption or out-of-band deletion | Maintain snapshots/backups and test restores |
+| Using one EFS for all workloads without evaluation | Unsuitable performance/cost or access isolation | Analyze access patterns, throughput, and isolation |
+| Failing to review replacement/destroy in plans | Unintended downtime or data loss | Review plan and take backups before applying |
 
-## 23. Checklist mô hình hóa compute và storage
+## 23. Compute and Storage Modeling Checklist
 
-- [ ] Workload đã được phân loại stateless/stateful.
-- [ ] Instance type, image và kiến trúc CPU phù hợp.
-- [ ] Compute được triển khai trong subnet/AZ đúng thiết kế.
-- [ ] IMDSv2 và security group được cấu hình theo tiêu chuẩn.
-- [ ] Root disk có encryption và delete behavior rõ ràng.
-- [ ] Data disk được tách riêng khi cần tồn tại qua replacement.
-- [ ] EBS volume và instance ở cùng AZ; attachment được quản lý rõ.
-- [ ] ASG min/desired/max, launch template và scaling policy được review.
-- [ ] S3 bucket có public access block, encryption, versioning và lifecycle phù hợp.
-- [ ] Shared file system có mount target, network rule và backup.
-- [ ] Snapshot/backup có RPO, RTO, retention và restore test.
-- [ ] Lifecycle guardrail không bị xem nhầm là backup.
-- [ ] Module compute/storage có ownership và interface rõ.
-- [ ] Plan được review kỹ cho mọi destroy/replacement liên quan dữ liệu.
-- [ ] Monitoring, audit và drift detection đã được thiết lập.
+- [ ] Workloads are classified as stateless or stateful.
+- [ ] Instance type, image, and CPU architecture are suitable.
+- [ ] Compute is deployed in subnets/AZs matching the design.
+- [ ] IMDSv2 and security groups are configured per standards.
+- [ ] Root disk has explicit encryption and delete behavior.
+- [ ] Data disks are separated when they must survive replacement.
+- [ ] EBS volumes and instances are in the same AZ; attachments are explicitly managed.
+- [ ] ASG min/desired/max, launch template, and scaling policies are reviewed.
+- [ ] S3 buckets have appropriate public access blocks, encryption, versioning, and lifecycle rules.
+- [ ] Shared file systems have mount targets, network rules, and backups.
+- [ ] Snapshots/backups define RPO, RTO, retention, and restore tests.
+- [ ] Lifecycle guardrails are not mistaken for backups.
+- [ ] Compute/storage modules have clear ownership and interfaces.
+- [ ] Plans are thoroughly reviewed for all data-related destroys/replacements.
+- [ ] Monitoring, auditing, and drift detection are established.
 
-## 24. Kết luận
+## 24. Conclusion
 
-Terraform mô hình hóa compute và storage bằng các resource có vòng đời khác nhau. Máy chủ đơn có thể dùng `aws_instance`; workload cần mở rộng thường dùng launch template và Auto Scaling Group. Root disk thường đi cùng instance, còn data volume cần được quản lý độc lập nếu phải tồn tại qua replacement. EBS phù hợp với block storage theo AZ, S3 phù hợp với object storage và EFS phù hợp với shared file storage.
+Terraform models compute and storage using resources with distinct lifecycles. Single servers can use `aws_instance`; scalable workloads typically use launch templates and Auto Scaling Groups. Root disks usually follow the instance, while data volumes must be managed independently if they must survive replacement. EBS fits AZ-scoped block storage, S3 fits object storage, and EFS fits shared file storage.
 
-Hãy xác định rõ ownership, encryption, backup, retention và lifecycle cho từng loại dữ liệu. Dùng reference để biểu diễn dependency giữa compute, disk và storage; tránh quản lý cùng một tài nguyên qua nhiều cơ chế. Trước apply, review replacement/destroy, dung lượng, AZ, quyền và chi phí; sau triển khai, xác minh health, mount, I/O và khả năng restore. Cách mô hình hóa tách bạch giúp nhóm mở rộng compute mà vẫn giữ dữ liệu bền vững và có thể phục hồi.
+Clearly define ownership, encryption, backup, retention, and lifecycle for each data type. Use references to express dependencies between compute, disks, and storage; avoid managing the same resource through multiple mechanisms. Before applying, review replacements/destroys, capacity, AZs, permissions, and costs; after deployment, verify health, mounts, I/O, and restore capability. Clean separation in modeling lets teams scale compute while keeping data durable and recoverable.

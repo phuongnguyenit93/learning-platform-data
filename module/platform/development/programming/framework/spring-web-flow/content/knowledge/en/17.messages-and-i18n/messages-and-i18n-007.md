@@ -1,74 +1,74 @@
-# Hiển thị lỗi binding và validation trong view
+# Displaying Binding and Validation Errors in Views
 
-Một form đặt phòng yêu cầu ngày nhận phòng, ngày trả phòng và số khách. Người dùng có thể nhập chữ vào trường ngày, bỏ trống số khách hoặc chọn ngày trả phòng sớm hơn ngày nhận phòng. Spring Web Flow cần nhận ra từng lỗi, giữ người dùng ở đúng màn hình và đưa thông báo tới đúng vị trí để họ sửa dữ liệu.
+A hotel booking form requires a check-in date, check-out date, and guest count. A user might type letters into the date field, leave guest count blank, or pick a check-out date earlier than check-in. Spring Web Flow must detect each mistake, keep the user on the right screen, and place the message in the right spot so they can fix the input.
 
-Trong Spring Web Flow, lỗi phát sinh khi chuyển dữ liệu từ request vào model được ghi nhận như **binding errors**; lỗi do quy tắc dữ liệu được ghi nhận như **validation errors**. Cả hai có thể được hiển thị trong view thông qua mô hình lỗi mà Web Flow cung cấp cho Spring MVC view, qua `MessageContext` hoặc qua cơ chế riêng của JSF. Muốn hiển thị đúng, cần hiểu lỗi thuộc về field nào, mã thông báo được phân giải ra sao và công nghệ view đang dùng cách truy cập lỗi nào.
+In Spring Web Flow, errors raised when converting request parameters into the model are recorded as **binding errors**; errors caused by data rules are recorded as **validation errors**. Both can be rendered in the view via the error model Web Flow exposes to Spring MVC views, via `MessageContext`, or via JSF's native mechanism. To render them accurately, you need to understand which field an error belongs to, how message codes resolve, and how your view technology accesses errors.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt binding/conversion error, validation error và lỗi nghiệp vụ.
-2. Giải thích cách `view-state model` kích hoạt binding và validation khi người dùng gửi event.
-3. Hiển thị lỗi theo field và lỗi tổng thể trong JSP bằng Spring form tags.
-4. Hiển thị lỗi trong Thymeleaf bằng `th:errors` và `#fields`.
-5. Hiển thị thông báo bằng `h:message` và `h:messages` trong JSF.
-6. Ghi lỗi từ validator vào `MessageContext` và gắn lỗi với đúng property.
-7. Tùy biến thông báo binding bằng flow-specific `messages.properties`.
-8. Giữ người dùng ở view hiện tại khi dữ liệu không hợp lệ và cho phép họ sửa.
-9. Kiểm thử cả trạng thái flow, message code và HTML hiển thị.
+1. Distinguish binding/conversion errors, validation errors, and business errors.
+2. Explain how `view-state model` triggers binding and validation when a user submits an event.
+3. Display field-level and overall errors in JSP using Spring form tags.
+4. Display errors in Thymeleaf using `th:errors` and `#fields`.
+5. Display messages with `h:message` and `h:messages` in JSF.
+6. Record errors from a validator into `MessageContext` and attach them to the right property.
+7. Customize binding error messages using flow-specific `messages.properties`.
+8. Keep users on the current view when data is invalid and let them fix inputs.
+9. Test flow state, message codes, and rendered HTML together.
 
-## 2. Phân biệt ba loại lỗi
+## 2. Distinguishing Three Types of Errors
 
-Không phải mọi thông báo trên form đều xuất phát từ cùng một giai đoạn.
+Not every message on a form originates from the same phase.
 
-| Loại lỗi | Thời điểm phát sinh | Ví dụ | Nơi xử lý |
+| Error type | When it occurs | Example | Where handled |
 | --- | --- | --- | --- |
-| Binding/conversion error | Khi chuyển request parameter thành property của model | Nhập `abc` vào trường ngày | Web Flow binding và ConversionService |
-| Validation error | Sau khi binding thành công, khi kiểm tra ràng buộc | Ngày trả phòng trước ngày nhận phòng | Bean Validation hoặc validator |
-| Lỗi nghiệp vụ | Khi action/service thực hiện một thao tác nghiệp vụ | Phòng vừa được người khác đặt | Action/service ghi message hoặc trả kết quả lỗi |
+| Binding/conversion error | When converting request parameters into model properties | Typing `abc` in a date field | Web Flow binding and `ConversionService` |
+| Validation error | After binding succeeds, when checking constraints | Check-out date before check-in date | Bean Validation or validator |
+| Business error | When an action/service performs a business operation | Room was just booked by someone else | Action/service records message or returns error result |
 
-Ba loại lỗi có thể cùng xuất hiện trên một view nhưng có nguyên nhân khác nhau:
+All three can appear on the same view, yet they have different causes:
 
 ```mermaid
 flowchart TD
-    A["Người dùng gửi event"] --> B["Bind request vào model"]
-    B --> C{"Chuyển kiểu và binding thành công?"}
-    C -->|Không| D["Ghi binding error"]
-    D --> R["Render lại view và hiển thị lỗi"]
-    C -->|Có| E["Chạy model validation"]
-    E --> F{"Model hợp lệ?"}
-    F -->|Không| G["Ghi validation error"]
+    A["User submits event"] --> B["Bind request into model"]
+    B --> C{"Conversion and binding succeed?"}
+    C -->|No| D["Record binding error"]
+    D --> R["Re-render view and display errors"]
+    C -->|Yes| E["Run model validation"]
+    E --> F{"Model valid?"}
+    F -->|No| G["Record validation error"]
     G --> R
-    F -->|Có| H["Tiếp tục transition/action"]
-    H --> I{"Nghiệp vụ thành công?"}
-    I -->|Không| J["Ghi business message hoặc trả error result"]
+    F -->|Yes| H["Proceed with transition/action"]
+    H --> I{"Business operation succeeds?"}
+    I -->|No| J["Record business message or return error result"]
     J --> R
-    I -->|Có| K["Chuyển tới state tiếp theo"]
+    I -->|Yes| K["Transition to next state"]
 ```
 
-### 2.1. Binding error: dữ liệu không thể đưa vào model
+### 2.1. Binding Error: Data Cannot Enter the Model
 
-HTTP request gửi dữ liệu dưới dạng chuỗi. Nếu property `checkinDate` có kiểu `LocalDate` nhưng người dùng nhập `abc`, bộ chuyển đổi không thể tạo một ngày hợp lệ. Web Flow ghi nhận lỗi chuyển kiểu cho property đó.
+HTTP requests send parameters as strings. If `checkinDate` has type `LocalDate` and the user enters `abc`, the converter cannot produce a valid date. Web Flow records a type conversion error on that property.
 
-Khi view-state có thuộc tính `model`, Web Flow thực hiện view-to-model binding khi xử lý event. Nếu binding thất bại, flow không tạo event để transition tiếp tục; view được render lại để người dùng sửa dữ liệu.
+When a `view-state` specifies `model`, Web Flow performs view-to-model binding while processing events. If binding fails, the flow does not fire the transition event to move on; the view re-renders so the user can correct the input.
 
-### 2.2. Validation error: model đã nhận dữ liệu nhưng vi phạm quy tắc
+### 2.2. Validation Error: Model Received Data That Violates Rules
 
-Ví dụ, hai giá trị ngày đều chuyển kiểu thành công:
+For example, both dates convert cleanly:
 
-- Ngày nhận phòng: 2026-12-20.
-- Ngày trả phòng: 2026-12-18.
+- Check-in date: 2026-12-20.
+- Check-out date: 2026-12-18.
 
-Binding thành công, nhưng quy tắc nghiệp vụ yêu cầu ngày trả phòng phải sau ngày nhận phòng. Validator ghi lỗi vào model/message context. Flow giữ người dùng ở màn hình hiện tại thay vì đi tiếp tới bước xem lại.
+Binding succeeds, but business rules require check-out to be after check-in. The validator records an error on the model/message context. The flow keeps the user on the current screen instead of advancing to review.
 
-### 2.3. Business error: thao tác không thể hoàn tất
+### 2.3. Business Error: Operation Cannot Complete
 
-Người dùng nhập form hợp lệ nhưng phòng vừa hết khi service xác nhận đặt chỗ. Đây là lỗi nghiệp vụ xảy ra sau validation. Action có thể thêm thông báo vào `MessageContext` và ngăn transition, để view hiển thị lỗi mà không làm người dùng mất dữ liệu đã nhập.
+The user submits a valid form, but the room runs out just as the service confirms the booking. This is a business error occurring after validation. The action can add a message to `MessageContext` and block the transition so the view displays the error without losing the user's entered data.
 
-## 3. Khai báo model cho view-state
+## 3. Declaring a Model on a view-state
 
-Khi một view cần nhận dữ liệu form, khai báo model bằng thuộc tính `model`:
+When a view needs to receive form data, declare the model with the `model` attribute:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -102,36 +102,36 @@ Khi một view cần nhận dữ liệu form, khai báo model bằng thuộc tí
 </flow>
 ```
 
-Trong ví dụ:
+In this example:
 
-- `booking` là model mà view chỉnh sửa.
-- `model="booking"` bật quy trình binding và validation của Web Flow.
-- `<binder>` giới hạn những property được nhận từ form.
-- Event `proceed` chỉ đi tiếp nếu binding và validation hoàn tất.
-- Event `cancel` bỏ qua binding và validation để người dùng có thể hủy ngay cả khi form đang sai.
+- `booking` is the model edited by the view.
+- `model="booking"` enables Web Flow's binding and validation pipeline.
+- `<binder>` restricts which properties can be populated from the form.
+- The `proceed` event advances only if binding and validation pass.
+- The `cancel` event skips binding and validation so the user can cancel even when form data is invalid.
 
-Khai báo `binder` tường minh giúp giới hạn field được phép binding. Nếu không cấu hình binder, mặc định các public property của model có thể đủ điều kiện nhận dữ liệu từ view; điều này cần được cân nhắc về bảo mật mass assignment.
+Explicitly declaring `<binder>` limits which fields allow binding. Without a binder configuration, public properties on the model may by default be eligible to receive view data, which must be evaluated for mass-assignment security.
 
-## 4. Spring BindingModel đưa lỗi tới Spring view
+## 4. Spring BindingModel Bridges Errors to Spring Views
 
-Khi Spring Web Flow render một view MVC có model, nó cung cấp một đối tượng binding cho model. Trong API Web Flow, `BindingModel` triển khai Spring `BindingResult`/`Errors`. Nó giữ:
+When Spring Web Flow renders an MVC view with a model, it supplies a binding wrapper for that model. In Web Flow's API, `BindingModel` implements Spring's `BindingResult`/`Errors`. It holds:
 
-- Model object đang được bind.
-- Kết quả mapping từ request sang model.
-- Các field error và object/global error.
-- Message được ghi trong `MessageContext` cho model đó.
+- The model object being bound.
+- Mapping results from request to model.
+- Field errors and object/global errors.
+- Messages recorded in `MessageContext` for that model.
 
-Nhờ adapter này, các công cụ view của Spring MVC có thể sử dụng cách hiển thị lỗi quen thuộc. Với JSP, đó là Spring form tags. Với Thymeleaf Spring integration, đó là `th:errors` và `#fields`.
+Thanks to this adapter, Spring MVC view tools can use familiar error-rendering patterns. With JSP, that is Spring form tags. With Thymeleaf Spring integration, that is `th:errors` and `#fields`.
 
-Điều quan trọng là tên model phải nhất quán. Nếu flow dùng `model="booking"`, form view cần bind tới object `booking`; đừng khai báo form object thành `reservation` rồi mong Spring tự nối lỗi của `booking` sang đó.
+Model names must stay consistent. If the flow uses `model="booking"`, the form view must bind to object `booking`; never declare the form object as `reservation` and expect Spring to attach `booking`'s errors to it automatically.
 
-## 5. Hiển thị lỗi trong JSP bằng Spring form tags
+## 5. Displaying Errors in JSP with Spring Form Tags
 
-Spring Web Flow cung cấp BindingModel tương thích Spring BindingResult để Spring form tags đọc dữ liệu và lỗi.
+Spring Web Flow exposes a `BindingModel` compatible with Spring `BindingResult` so Spring form tags can read values and errors.
 
-### 5.1. Hiển thị lỗi tổng thể và lỗi theo field
+### 5.1. Displaying Overall and Field-Level Errors
 
-Ví dụ `enterBookingDetails.jsp`:
+Example `enterBookingDetails.jsp`:
 
 ```jsp
 <%@ taglib prefix="form" uri="http://www.springframework.org/tags/form" %>
@@ -145,7 +145,7 @@ Ví dụ `enterBookingDetails.jsp`:
     </div>
 
     <div class="field">
-        <form:label path="checkinDate">Ngày nhận phòng</form:label>
+        <form:label path="checkinDate">Check-in date</form:label>
         <form:input path="checkinDate"
                     cssErrorClass="input-invalid" />
         <form:errors path="checkinDate"
@@ -154,7 +154,7 @@ Ví dụ `enterBookingDetails.jsp`:
     </div>
 
     <div class="field">
-        <form:label path="checkoutDate">Ngày trả phòng</form:label>
+        <form:label path="checkoutDate">Check-out date</form:label>
         <form:input path="checkoutDate"
                     cssErrorClass="input-invalid" />
         <form:errors path="checkoutDate"
@@ -163,7 +163,7 @@ Ví dụ `enterBookingDetails.jsp`:
     </div>
 
     <div class="field">
-        <form:label path="guestCount">Số khách</form:label>
+        <form:label path="guestCount">Guests</form:label>
         <form:input path="guestCount"
                     cssErrorClass="input-invalid" />
         <form:errors path="guestCount"
@@ -172,48 +172,48 @@ Ví dụ `enterBookingDetails.jsp`:
     </div>
 
     <button type="submit" name="_eventId_proceed">
-        Tiếp tục
+        Continue
     </button>
     <button type="submit" name="_eventId_cancel">
-        Hủy
+        Cancel
     </button>
 </form:form>
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `modelAttribute="booking"` liên kết form với model trong flow.
-- `path="*"` hiển thị các lỗi của object, hữu ích cho phần tóm tắt lỗi đầu form.
-- `path="checkinDate"` chỉ hiển thị lỗi của một property.
-- `cssErrorClass` thêm class khi field có lỗi.
-- `element` xác định phần tử HTML bao quanh thông báo.
+- `modelAttribute="booking"` links the form to the flow model.
+- `path="*"` displays errors across the object, useful for a top-of-form error summary.
+- `path="checkinDate"` displays errors for only that single property.
+- `cssErrorClass` adds a CSS class when the field has an error.
+- `element` specifies the HTML element wrapping the message.
 
-Nếu không có lỗi tương ứng, thẻ `form:errors` không tạo thông báo. Có thể đặt một vùng summary có điều kiện hiển thị bằng CSS/logic view để tránh tạo một hộp trống.
+When there are no matching errors, `<form:errors>` outputs nothing. You can conditionally render a summary container via CSS/view logic to avoid leaving an empty box.
 
-### 5.2. Tập trung lỗi ở đầu form
+### 5.2. Centralizing Errors at the Top of the Form
 
-Một form dài nên có vùng tóm tắt để người dùng biết cần sửa gì:
+A long form benefits from a summary area so users know what to fix:
 
 ```jsp
 <div class="error-summary" role="alert" aria-live="polite">
-    <strong>Vui lòng kiểm tra thông tin:</strong>
+    <strong>Please check your information:</strong>
     <form:errors path="*" element="ul" />
 </div>
 ```
 
-Nếu muốn hiển thị từng lỗi gần field, giữ các thẻ `form:errors` theo field như phần trên. Hai cách có thể được kết hợp: summary ở đầu form và thông báo ngắn cạnh trường sai.
+If you also want each error beside its input, keep the per-field `<form:errors>` tags as shown above. Both patterns can be combined: a summary at the top and a short message next to the invalid field.
 
-### 5.3. Không tự dựng tên BindingResult
+### 5.3. Do Not Manually Construct Fake BindingResult Attributes
 
-Với Spring MVC thông thường, Spring form tags dựa vào model attribute và binding result tương ứng. Trong flow, để Web Flow cung cấp BindingModel cho đúng tên `model`; không tạo một object lỗi giả trong request scope rồi gắn nhầm vào form.
+In standard Spring MVC, Spring form tags rely on a model attribute and matching `BindingResult`. In a flow, let Web Flow supply `BindingModel` under the exact `model` name; do not craft a dummy error object in request scope and attach it manually to the form.
 
-## 6. Hiển thị lỗi trong Thymeleaf
+## 6. Displaying Errors in Thymeleaf
 
-Với Thymeleaf Spring integration, `th:object` xác định model object và các tiện ích `#fields` đọc lỗi gắn với object đó.
+With Thymeleaf Spring integration, `th:object` selects the model object and `#fields` utilities read errors bound to that object.
 
-### 6.1. Hiển thị lỗi theo field
+### 6.1. Displaying Field-Level Errors
 
-Ví dụ `enterBookingDetails.html`:
+Example `enterBookingDetails.html`:
 
 ```html
 <form th:object="${booking}"
@@ -223,17 +223,17 @@ Ví dụ `enterBookingDetails.html`:
     <div th:if="${#fields.hasAnyErrors()}"
          class="error-summary"
          role="alert">
-        <strong>Vui lòng kiểm tra thông tin:</strong>
+        <strong>Please check your information:</strong>
         <ul>
             <li th:each="error : ${#fields.detailedErrors()}"
                 th:text="${error.message}">
-                Nội dung lỗi
+                Error message
             </li>
         </ul>
     </div>
 
     <div class="field">
-        <label for="checkinDate">Ngày nhận phòng</label>
+        <label for="checkinDate">Check-in date</label>
         <input id="checkinDate"
                type="date"
                th:field="*{checkinDate}"
@@ -241,12 +241,12 @@ Ví dụ `enterBookingDetails.html`:
         <p th:if="${#fields.hasErrors('checkinDate')}"
            th:errors="*{checkinDate}"
            class="field-error">
-            Lỗi ngày nhận phòng
+            Check-in date error
         </p>
     </div>
 
     <div class="field">
-        <label for="checkoutDate">Ngày trả phòng</label>
+        <label for="checkoutDate">Check-out date</label>
         <input id="checkoutDate"
                type="date"
                th:field="*{checkoutDate}"
@@ -254,56 +254,56 @@ Ví dụ `enterBookingDetails.html`:
         <p th:if="${#fields.hasErrors('checkoutDate')}"
            th:errors="*{checkoutDate}"
            class="field-error">
-            Lỗi ngày trả phòng
+            Check-out date error
         </p>
     </div>
 
     <button type="submit" name="_eventId_proceed">
-        Tiếp tục
+        Continue
     </button>
     <button type="submit" name="_eventId_cancel">
-        Hủy
+        Cancel
     </button>
 </form>
 ```
 
-Các biểu thức chính:
+Key expressions:
 
-- `th:object="${booking}"` chọn form-backing object.
-- `th:field="*{checkinDate}"` liên kết input với property.
-- `#fields.hasErrors('checkinDate')` kiểm tra field có lỗi không.
-- `th:errors="*{checkinDate}"` hiển thị message của field.
-- `#fields.detailedErrors()` cho phép lặp qua danh sách lỗi để xây dựng summary.
+- `th:object="${booking}"` selects the form-backing object.
+- `th:field="*{checkinDate}"` binds the input to the property.
+- `#fields.hasErrors('checkinDate')` checks whether the field has errors.
+- `th:errors="*{checkinDate}"` renders the field's messages.
+- `#fields.detailedErrors()` iterates over error details to build a summary.
 
-### 6.2. Phân biệt field error và global error
+### 6.2. Distinguishing Field Errors and Global Errors
 
-`#fields.detailedErrors()` trả về các thông tin lỗi chi tiết, trong đó có cờ `global` để phân biệt lỗi gắn với field và lỗi toàn object. Ví dụ:
+`#fields.detailedErrors()` returns detailed error descriptors, including a `global` flag to distinguish field-level errors from object-wide errors. Example:
 
 ```html
 <ul th:if="${#fields.hasAnyErrors()}">
     <li th:each="error : ${#fields.detailedErrors()}"
         th:class="${error.global} ? 'global-error' : 'field-error'">
         <span th:text="${error.global} ? '*' : error.fieldName">
-            Trường
+            Field
         </span>
-        <span th:text="${error.message}">Thông báo</span>
+        <span th:text="${error.message}">Message</span>
     </li>
 </ul>
 ```
 
-Nếu cần hiển thị lỗi ngoài form, Thymeleaf hỗ trợ biểu thức variable thay cho selection:
+If you need to display errors outside a `<form>`, Thymeleaf supports variable expressions instead of selection expressions:
 
 ```html
-<div th:errors="${booking}">Lỗi của toàn object</div>
-<div th:errors="${booking.checkinDate}">Lỗi của ngày nhận phòng</div>
-<div th:errors="${booking.*}">Tất cả lỗi của booking</div>
+<div th:errors="${booking}">Object-level errors</div>
+<div th:errors="${booking.checkinDate}">Check-in date errors</div>
+<div th:errors="${booking.*}">All errors on booking</div>
 ```
 
-Hãy giữ cùng tên object giữa `model="booking"` và `th:object="${booking}"` để tránh đọc nhầm binding errors.
+Keep the exact same object name between `model="booking"` and `th:object="${booking}"` to avoid reading the wrong binding errors.
 
-## 7. Hiển thị lỗi trong JSF/Facelets
+## 7. Displaying Errors in JSF/Facelets
 
-Với JSF, Spring Web Flow tích hợp `MessageContext` với hệ thống message của JSF. Có thể dùng component chuẩn:
+With JSF, Spring Web Flow integrates `MessageContext` with JSF's messaging system. You can use standard components:
 
 ```xml
 <h:form id="bookingForm">
@@ -313,7 +313,7 @@ Với JSF, Spring Web Flow tích hợp `MessageContext` với hệ thống messa
                 styleClass="error-summary" />
 
     <h:outputLabel for="checkinDate"
-                   value="Ngày nhận phòng" />
+                   value="Check-in date" />
     <h:inputText id="checkinDate"
                  value="#{booking.checkinDate}">
         <f:convertDateTime pattern="yyyy-MM-dd" />
@@ -322,7 +322,7 @@ Với JSF, Spring Web Flow tích hợp `MessageContext` với hệ thống messa
                styleClass="field-error" />
 
     <h:outputLabel for="checkoutDate"
-                   value="Ngày trả phòng" />
+                   value="Check-out date" />
     <h:inputText id="checkoutDate"
                  value="#{booking.checkoutDate}">
         <f:convertDateTime pattern="yyyy-MM-dd" />
@@ -330,31 +330,31 @@ Với JSF, Spring Web Flow tích hợp `MessageContext` với hệ thống messa
     <h:message for="checkoutDate"
                styleClass="field-error" />
 
-    <h:commandButton value="Tiếp tục" action="proceed" />
+    <h:commandButton value="Continue" action="proceed" />
 </h:form>
 ```
 
-- `h:message` hiển thị message gắn với một component.
-- `h:messages` hiển thị danh sách message; `globalOnly="false"` cho phép hiển thị cả message không phải global.
-- Message được thêm vào `MessageContext` của Web Flow có thể xuất hiện cùng message JSF trong vùng `h:messages` khi tích hợp đúng.
+- `h:message` displays messages attached to a specific component.
+- `h:messages` displays a list of messages; `globalOnly="false"` allows showing non-global messages too.
+- Messages added to Web Flow's `MessageContext` can appear alongside JSF messages inside `h:messages` when properly integrated.
 
-Không áp dụng Spring form taglib hoặc Thymeleaf `#fields` cho Facelets. Mỗi view technology có cơ chế render lỗi riêng, nhưng dữ liệu lỗi vẫn có thể được quản lý tập trung bởi Web Flow.
+Do not apply Spring form taglibs or Thymeleaf `#fields` to Facelets. Each view technology has its own error-rendering mechanism, while error data can still be managed centrally by Web Flow.
 
-## 8. Ghi lỗi vào MessageContext từ validator
+## 8. Recording Errors into MessageContext from a Validator
 
-`MessageContext` là nơi Web Flow lưu thông báo trong suốt quá trình thực thi flow. Nó hỗ trợ ba mức độ:
+`MessageContext` is where Web Flow stores messages throughout flow execution. It supports three severities:
 
-| Severity | Dùng khi |
+| Severity | When used |
 | --- | --- |
-| `error` | Dữ liệu không hợp lệ hoặc thao tác không thể tiếp tục |
-| `warning` | Có cảnh báo nhưng người dùng có thể tiếp tục |
-| `info` | Thông tin kết quả hoặc hướng dẫn |
+| `error` | Invalid data or operation cannot proceed |
+| `warning` | Advisory condition, though the user can still proceed |
+| `info` | Informational result or guidance |
 
-Message có thể gắn với một property bằng `source` hoặc là message chung nếu không chỉ rõ source.
+A message can be tied to a property via `source`, or left as a general message by omitting `source`.
 
-### 8.1. Validator theo view-state
+### 8.1. Per-View-State Validator
 
-Với model tên `booking` và view-state `enterBookingDetails`, Web Flow có thể tự tìm bean `bookingValidator` và gọi phương thức `validateEnterBookingDetails`:
+With model name `booking` and view-state `enterBookingDetails`, Web Flow can automatically discover bean `bookingValidator` and call `validateEnterBookingDetails`:
 
 ```java
 package com.example.booking;
@@ -382,7 +382,7 @@ public class BookingValidator {
                     .error()
                     .source("checkinDate")
                     .code("booking.checkinDate.notFuture")
-                    .defaultText("Ngày nhận phòng phải sau hôm nay.")
+                    .defaultText("Check-in date must be after today.")
                     .build());
         }
 
@@ -394,18 +394,18 @@ public class BookingValidator {
                     .error()
                     .source("checkoutDate")
                     .code("booking.checkoutDate.afterCheckin")
-                    .defaultText("Ngày trả phòng phải sau ngày nhận phòng.")
+                    .defaultText("Check-out date must be after check-in date.")
                     .build());
         }
     }
 }
 ```
 
-Web Flow gọi validator sau khi binding model, trừ khi validation bị tắt trên transition. Tên bean tuân theo quy ước `${model}Validator`; tên phương thức tuân theo `validate${state}`.
+Web Flow invokes the validator after model binding, unless validation is disabled on the transition. Bean names follow the `${model}Validator` convention; method names follow `validate${state}`.
 
-### 8.2. Validator đặt trong model
+### 8.2. Validator Placed Inside the Model
 
-Nếu quy tắc gắn chặt với model, có thể định nghĩa phương thức validation ngay trong model:
+When rules belong tightly to the model, you can define the validation method directly on the model class:
 
 ```java
 public void validateEnterBookingDetails(ValidationContext context) {
@@ -417,37 +417,37 @@ public void validateEnterBookingDetails(ValidationContext context) {
         messages.addMessage(new MessageBuilder()
                 .error()
                 .source("checkoutDate")
-                .defaultText("Ngày trả phòng phải sau ngày nhận phòng.")
+                .defaultText("Check-out date must be after check-in date.")
                 .build());
     }
 }
 ```
 
-Web Flow tự gọi phương thức có tên `validate${state}` khi model được validate ở state tương ứng. Nếu model có cả phương thức mặc định `validate` và phương thức riêng cho state, phương thức theo state chạy trước rồi tới phương thức mặc định.
+Web Flow automatically invokes `validate${state}` when validating the model in the matching state. If the model defines both a default `validate` method and a state-specific method, the state-specific method runs first, followed by the default method.
 
-### 8.3. Ghi lỗi tổng thể
+### 8.3. Recording Overall Object Errors
 
-Khi lỗi không thuộc riêng một field, bỏ `source`:
+When an error does not belong to a single field, omit `source`:
 
 ```java
 messages.addMessage(new MessageBuilder()
         .error()
         .code("booking.policy.notAllowed")
-        .defaultText("Yêu cầu đặt phòng không đáp ứng chính sách hiện tại.")
+        .defaultText("This booking request does not meet the current policy.")
         .build());
 ```
 
-Thông báo này là lỗi ở cấp object/flow. Dùng nó trong summary đầu form hoặc vùng thông báo chung thay vì gắn vào một input không liên quan.
+This message is an object/flow-level error. Display it in the top-of-form summary or global message area rather than attaching it to an unrelated input.
 
-### 8.4. Dùng Spring Validator hiện có
+### 8.4. Reusing Existing Spring Validators
 
-Một validator theo quy ước của Web Flow có thể nhận thêm Spring MVC `Errors`. Điều này hữu ích khi muốn tái sử dụng validator đang dùng trong Spring MVC. `MessageContextErrors` là adapter cho phép Spring `Errors` ghi lỗi vào MessageContext của Web Flow.
+A Web Flow convention validator can also accept Spring MVC `Errors`. This helps when reusing validators already written for Spring MVC. `MessageContextErrors` is the adapter letting Spring `Errors` write errors into Web Flow's `MessageContext`.
 
-Không tạo song song hai nguồn lỗi độc lập nếu không cần thiết. Hãy để validator nhận `Errors` do Web Flow cung cấp, hoặc chuyển lỗi từ validator vào MessageContext qua cơ chế tích hợp.
+Avoid maintaining two separate, independent error pipelines when unnecessary. Let the validator accept the `Errors` provided by Web Flow, or bridge errors from the validator into `MessageContext` via the built-in integration.
 
-## 9. Dùng Bean Validation cho lỗi field
+## 9. Using Bean Validation for Field Errors
 
-Với các ràng buộc đơn giản, có thể đặt annotation trên model:
+For straightforward constraints, place annotations on the model:
 
 ```java
 import jakarta.validation.constraints.Min;
@@ -473,38 +473,38 @@ public class BookingForm {
 }
 ```
 
-Spring Web Flow hỗ trợ Bean Validation (JSR-303/Jakarta Bean Validation) khi validation provider được cấu hình trong ứng dụng. Annotation kiểm tra từng thuộc tính; quy tắc liên thuộc tính như ngày trả phòng phải sau ngày nhận phòng thường cần class-level constraint hoặc programmatic validator.
+Spring Web Flow supports Bean Validation (JSR-303/Jakarta Bean Validation) when a validation provider is configured in the application. Annotations validate individual properties; cross-property rules such as check-out after check-in typically require a class-level constraint or programmatic validator.
 
-Nếu dùng validation groups, có thể chỉ định `validation-hints` trên view-state để chọn nhóm phù hợp với từng bước. Ví dụ bước nhập cơ bản chỉ kiểm tra trường bắt buộc; bước xác nhận chạy thêm nhóm kiểm tra chính sách.
+When using validation groups, you can specify `validation-hints` on a `view-state` to select the right group for each step. For example, an initial entry step validates only required fields; the confirmation step adds policy validation groups.
 
-## 10. Tùy biến message code cho binding errors
+## 10. Customizing Message Codes for Binding Errors
 
-Khi binding thất bại do chuyển kiểu, Web Flow tự tạo message code. Với model class `BookingForm` (tên class ngắn trong ví dụ là `bookingForm`) và property `checkinDate`, key cụ thể có dạng:
+When binding fails due to type conversion, Web Flow automatically generates message codes. With model class `BookingForm` (whose short name in this example is `bookingForm`) and property `checkinDate`, keys follow this pattern:
 
 ```properties
-bookingForm.checkinDate.typeMismatch=Ngày nhận phòng phải theo định dạng yyyy-MM-dd.
-typeMismatch=Trường {0} không đúng định dạng.
+bookingForm.checkinDate.typeMismatch=Check-in date must follow the yyyy-MM-dd format.
+typeMismatch=Field {0} has an invalid format.
 ```
 
-Web Flow tìm key đặc thù trước:
+Web Flow looks up the specific key first:
 
 ```text
 <model>.<property>.<errorCode>
 bookingForm.checkinDate.typeMismatch
 ```
 
-Nếu không tìm thấy, nó thử key chung theo error code:
+If not found, it tries the generic key by error code:
 
 ```text
 <errorCode>
 typeMismatch
 ```
 
-Trong message tổng quát, tên field được truyền như đối số `{0}`. Nhờ vậy, ứng dụng có thể có thông báo chung cho mọi lỗi chuyển kiểu và thông báo riêng cho những field quan trọng.
+In the generic message, the field name is passed as argument `{0}`. This lets an application provide one general fallback for all type conversion errors while overriding specific high-value fields.
 
-### 10.1. Đặt message bundle cạnh flow
+### 10.1. Placing Message Bundles Next to the Flow
 
-Có thể đặt các file bundle trong thư mục chứa flow definition:
+You can place bundle files inside the flow definition directory:
 
 ```text
 booking/
@@ -515,7 +515,7 @@ booking/
 └── enterBookingDetails.html
 ```
 
-Ví dụ `messages_vi.properties`:
+Example `messages_vi.properties`:
 
 ```properties
 bookingForm.checkinDate.typeMismatch=Ngày nhận phòng phải theo định dạng yyyy-MM-dd.
@@ -525,7 +525,7 @@ booking.policy.notAllowed=Yêu cầu đặt phòng không đáp ứng chính sá
 typeMismatch=Trường {0} không đúng định dạng.
 ```
 
-Ví dụ `messages_en.properties`:
+Example `messages_en.properties`:
 
 ```properties
 bookingForm.checkinDate.typeMismatch=Enter the check-in date as yyyy-MM-dd.
@@ -535,32 +535,32 @@ booking.policy.notAllowed=This booking request does not meet the current policy.
 typeMismatch=The {0} field has an invalid format.
 ```
 
-Flow-specific message bundle giúp thông báo gắn với một hành trình không làm phình message catalog toàn ứng dụng. Với message dùng chung giữa nhiều flow, có thể đặt ở application-level `MessageSource`.
+Flow-specific message bundles keep journey-scoped messages from bloating the application-wide catalog. For messages shared across flows, place them in the application-level `MessageSource`.
 
-### 10.2. Code và defaultText
+### 10.2. Code and defaultText
 
-Khi dùng:
+When writing:
 
 ```java
 new MessageBuilder()
     .error()
     .source("checkinDate")
     .code("booking.checkinDate.notFuture")
-    .defaultText("Ngày nhận phòng phải sau hôm nay.")
+    .defaultText("Check-in date must be after today.")
     .build();
 ```
 
-- `code` là khóa được dùng để phân giải message theo locale.
-- `defaultText` là nội dung dự phòng nếu không tìm thấy message code.
-- `source` gắn thông báo với property để view có thể hiển thị cạnh field.
+- `code` is the key used to resolve the message by locale.
+- `defaultText` is the fallback text if the message code cannot be found.
+- `source` attaches the message to a property so the view can render it beside the field.
 
-Không hard-code toàn bộ nội dung thông báo trong Java nếu ứng dụng cần hỗ trợ nhiều ngôn ngữ. Giữ code ổn định và đặt nội dung theo locale trong message bundle.
+Do not hardcode all message wording in Java if the application must support multiple languages. Keep codes stable and store localized text in message bundles.
 
-## 11. Giữ view hiện tại khi có lỗi
+## 11. Staying on the Current View When Errors Occur
 
-Nếu binding thất bại, Web Flow không phát flow event để transition tiếp tục. Nếu validator ghi error message, flow cũng không nên rời view-state theo transition yêu cầu dữ liệu hợp lệ. View được render lại cùng lỗi để người dùng sửa.
+If binding fails, Web Flow does not fire the flow event to continue the transition. If a validator records error messages, the flow likewise should not leave the `view-state` on transitions requiring valid data. The view re-renders with errors so the user can fix them.
 
-Ví dụ:
+Example:
 
 ```xml
 <view-state id="enterBookingDetails" model="booking">
@@ -570,24 +570,24 @@ Ví dụ:
 </view-state>
 ```
 
-Hành vi:
+Behavior:
 
-- `proceed`: binding và validation chạy. Nếu có lỗi, flow ở lại `enterBookingDetails` và view hiển thị lỗi.
-- `cancel`: bỏ qua binding và validation để người dùng rời form dù dữ liệu hiện tại không hợp lệ.
+- `proceed`: binding and validation run. If errors exist, the flow stays on `enterBookingDetails` and the view displays errors.
+- `cancel`: binding and validation are skipped so the user can leave the form even when current data is invalid.
 
-Chú ý: `validate="false"` chỉ tắt validation; binding vẫn chạy. `bind="false"` tắt binding cho transition đó. Với nút Hủy không cần đọc dữ liệu form, thường dùng cả hai.
+Note: `validate="false"` only disables validation; binding still runs. `bind="false"` disables binding for that transition. On a Cancel button that does not need form data, both are typically set.
 
-### 11.1. Giữ lại giá trị người dùng đã nhập
+### 11.1. Preserving Values Entered by the User
 
-Khi chuyển kiểu thất bại, model không thể nhận giá trị sai kiểu. Tuy nhiên, binding result/mapping result được Web Flow giữ để view binding có thể hiển thị lỗi và giá trị bị từ chối theo cơ chế của view technology. Vì vậy, không nên tự xóa model hoặc tạo object mới ngay sau khi nhận lỗi, nếu không người dùng có thể mất dữ liệu cần sửa.
+When type conversion fails, the model property cannot hold the invalid-type value. However, Web Flow retains the binding/mapping result so view binding can display both the error and the rejected input according to the view technology's behavior. Therefore, do not wipe the model or instantiate a fresh object immediately after an error, or users may lose data they need to edit.
 
-### 11.2. Không xóa message quá sớm
+### 11.2. Do Not Clear Messages Too Early
 
-Không gọi `messageContext.clearMessages()` trước khi view có cơ hội render lỗi. Nếu một action cần xóa thông báo cũ, hãy xác định rõ thời điểm bắt đầu thao tác mới và chỉ xóa những message không còn phù hợp.
+Do not call `messageContext.clearMessages()` before the view gets a chance to render errors. If an action needs to clear stale messages, define the exact start of a new operation and clear only messages that no longer apply.
 
-## 12. Hiển thị lỗi nghiệp vụ từ transition action
+## 12. Displaying Business Errors from a Transition Action
 
-Một số lỗi chỉ xuất hiện sau khi gọi service, ví dụ phòng đã được đặt bởi người khác. Có thể dùng transition action trả về `false` để ngăn transition và ghi message:
+Some errors appear only after calling a service, such as a room being booked by another guest. A transition action can return `false` to block the transition and record a message:
 
 ```xml
 <view-state id="reviewBooking">
@@ -608,20 +608,20 @@ public boolean confirm(BookingForm booking, MessageContext messages) {
         messages.addMessage(new MessageBuilder()
                 .error()
                 .code("booking.room.noLongerAvailable")
-                .defaultText("Phòng vừa được đặt. Vui lòng chọn phòng khác.")
+                .defaultText("This room was just booked. Please select another room.")
                 .build());
         return false;
     }
 }
 ```
 
-Với POJO action, giá trị boolean `false` ngăn transition; view được render lại và thông báo có thể hiển thị. Chuỗi `success`, `yes` hoặc `true` biểu thị cho phép transition; kết quả khác biểu thị không tiếp tục. Hãy dùng hợp đồng trả về rõ ràng và kiểm thử nó.
+With a POJO action, boolean `false` prevents the transition; the view re-renders and the message can display. Results `success`, `yes`, or `true` allow the transition; other values prevent advancing. Keep return contracts explicit and test them.
 
-Đây là lỗi nghiệp vụ, không phải binding error. Đừng gắn nó vào `checkinDate` nếu vấn đề thực sự là phòng đã hết. Có thể dùng message tổng thể ở đầu form.
+This is a business error, not a binding error. Do not attach it to `checkinDate` when the actual problem is room availability. Use a global message at the top of the form instead.
 
-## 13. Ajax: cập nhật cả vùng lỗi
+## 13. Ajax: Re-Rendering the Error Region Too
 
-Nếu form dùng Ajax để kiểm tra một trường hoặc cập nhật một vùng, fragment chứa thông báo phải được render cùng dữ liệu mới. Ví dụ:
+If a form uses Ajax to check a field or refresh a section, the fragment containing messages must be re-rendered alongside the updated data. Example:
 
 ```xml
 <view-state id="enterBookingDetails" model="booking">
@@ -632,168 +632,168 @@ Nếu form dùng Ajax để kiểm tra một trường hoặc cập nhật một
 </view-state>
 ```
 
-View cần có các fragment/DOM ID tương ứng:
+The view needs matching fragment/DOM IDs:
 
 ```html
 <div id="availabilityResult">
-    <!-- Kết quả kiểm tra phòng -->
+    <!-- Availability check result -->
 </div>
 
 <div id="bookingErrors" role="alert">
-    <!-- Lỗi validation hoặc business message -->
+    <!-- Validation or business messages -->
 </div>
 ```
 
-`<render>` yêu cầu Web Flow render lại các vùng được nêu; view technology và Ajax handler phải hỗ trợ partial rendering. Nếu chỉ render vùng kết quả mà không render vùng lỗi, người dùng có thể không nhìn thấy message mới dù MessageContext đã nhận message.
+`<render>` instructs Web Flow to re-render the listed regions; the view technology and Ajax handler must support partial rendering. If you re-render only the result region without the error region, users may never see new messages even though `MessageContext` recorded them.
 
-Với lỗi binding/validation tự động, Web Flow render lại view hiện tại theo lifecycle xử lý form. Nếu dùng custom Ajax event, cần kiểm tra response thực tế và bảo đảm fragment lỗi nằm trong danh sách cần cập nhật.
+For automatic binding/validation errors, Web Flow re-renders the current view per the form-processing lifecycle. For custom Ajax events, inspect the actual response and ensure error fragments are included in the update list.
 
-## 14. Thiết kế thông báo dễ hiểu và dễ truy cập
+## 14. Designing Clear and Accessible Messages
 
-Thông báo lỗi tốt cần chỉ rõ:
+Good error messages clearly identify:
 
-- Trường nào cần sửa.
-- Giá trị hoặc quy tắc nào không được đáp ứng.
-- Cách sửa phù hợp.
+- Which field needs fixing.
+- Which value or rule was not satisfied.
+- How to fix it.
 
-Ví dụ:
+Examples:
 
-| Không nên | Nên dùng |
+| Avoid | Prefer |
 | --- | --- |
-| `Invalid value` | `Ngày nhận phòng phải theo định dạng yyyy-MM-dd.` |
-| `Validation failed` | `Số khách phải từ 1 đến 8.` |
-| `Error 409` | `Phòng vừa được đặt. Hãy chọn phòng khác.` |
-| `Unexpected exception in BookingService` | `Chưa thể xác nhận đặt phòng. Vui lòng thử lại.` |
+| `Invalid value` | `Check-in date must follow the yyyy-MM-dd format.` |
+| `Validation failed` | `Guest count must be between 1 and 8.` |
+| `Error 409` | `This room was just booked. Please choose another room.` |
+| `Unexpected exception in BookingService` | `Unable to confirm booking yet. Please try again.` |
 
-Ngoài thông báo bằng chữ:
+Beyond wording:
 
-- Đặt lỗi cạnh field và cung cấp summary ở đầu form khi có nhiều lỗi.
-- Dùng `aria-describedby` để liên kết input với phần tử thông báo.
-- Đặt `aria-invalid="true"` khi field có lỗi.
-- Không chỉ dùng màu đỏ để biểu thị lỗi.
-- Đảm bảo thông báo có thể đọc bằng trình đọc màn hình và có thứ tự focus hợp lý.
-- Không hiển thị stack trace, tên bảng database, token hoặc dữ liệu nội bộ.
-- Để framework escape nội dung message; không ghép HTML không tin cậy vào thông báo.
+- Place errors next to fields and provide a summary at the top of the form when multiple errors occur.
+- Use `aria-describedby` to link inputs to their error elements.
+- Set `aria-invalid="true"` when a field has an error.
+- Never rely solely on red color to convey errors.
+- Ensure messages are readable by screen readers and have sensible focus order.
+- Never expose stack traces, database table names, tokens, or internal data.
+- Let the framework escape message output; never concatenate untrusted HTML into messages.
 
-## 15. Kiểm thử lỗi binding và validation
+## 15. Testing Binding and Validation Errors
 
-Kiểm thử cần chứng minh ba điều: lỗi được tạo đúng, flow không đi tiếp sai và view hiển thị message có ích.
+Tests must prove three things: errors are created accurately, the flow does not advance erroneously, and the view displays helpful messages.
 
-### 15.1. Ma trận kiểm thử
+### 15.1. Test Matrix
 
-| Dữ liệu gửi | Giai đoạn | Kết quả mong đợi |
+| Submitted input | Phase | Expected result |
 | --- | --- | --- |
-| `checkinDate=abc` | Binding/conversion | Có `typeMismatch`; giữ ở form; hiển thị lỗi ngày |
-| `checkinDate` để trống | Required/Bean Validation | Hiển thị lỗi bắt buộc |
-| Check-out trước check-in | Programmatic validation | Hiển thị lỗi ở `checkoutDate` |
-| Số khách bằng 0 | Bean Validation | Hiển thị lỗi `Min` |
-| Phòng vừa hết | Business action | Transition bị ngăn; message chung được hiển thị |
-| Nhấn Hủy khi form sai | Transition hủy | Bỏ qua binding/validation và kết thúc hủy |
-| Locale tiếng Việt | Message resolution | Chọn message tiếng Việt |
-| Locale tiếng Anh | Message resolution | Chọn message tiếng Anh |
-| Không có key đặc thù | Message fallback | Dùng key lỗi tổng quát nếu có |
+| `checkinDate=abc` | Binding/conversion | `typeMismatch` recorded; stays on form; date error shown |
+| Blank `checkinDate` | Required/Bean Validation | Required error shown |
+| Check-out before check-in | Programmatic validation | Error shown on `checkoutDate` |
+| Guest count `0` | Bean Validation | `Min` constraint error shown |
+| Room just sold out | Business action | Transition blocked; global message shown |
+| Click Cancel while form invalid | Cancel transition | Skips binding/validation and ends as cancelled |
+| Vietnamese locale | Message resolution | Picks Vietnamese message |
+| English locale | Message resolution | Picks English message |
+| Specific key absent | Message fallback | Falls back to generic error key if present |
 
-### 15.2. Kiểm thử flow
+### 15.2. Testing the Flow
 
-Với `AbstractXmlFlowExecutionTests`:
+With `AbstractXmlFlowExecutionTests`:
 
-1. Khởi động flow và xác nhận state `enterBookingDetails`.
-2. Gửi event `proceed` với request parameter không chuyển kiểu được.
-3. Xác nhận flow vẫn ở `enterBookingDetails`.
-4. Kiểm tra MessageContext có error cho đúng source/property.
-5. Gửi dữ liệu hợp lệ nhưng vi phạm quy tắc ngày.
-6. Xác nhận validator thêm message và transition chưa chạy.
-7. Gửi dữ liệu hợp lệ hoàn toàn và xác nhận flow sang `reviewBooking`.
+1. Start the flow and assert the state is `enterBookingDetails`.
+2. Send event `proceed` with an unconvertible request parameter.
+3. Assert the flow stays in `enterBookingDetails`.
+4. Check `MessageContext` has an error for the expected source/property.
+5. Submit convertible values violating the date rule.
+6. Assert the validator adds the message and the transition does not fire.
+7. Submit completely valid data and assert the flow moves to `reviewBooking`.
 
-Khi kiểm tra message, có thể truy cập `MessageContext` của request context trong fixture test và dùng `hasErrorMessages()`, `getAllMessages()` hoặc `getMessagesBySource("checkinDate")`. Cách lấy request context phụ thuộc test harness đang dùng.
+When inspecting messages, access `MessageContext` from the test fixture's request context and use `hasErrorMessages()`, `getAllMessages()`, or `getMessagesBySource("checkinDate")`. How you retrieve the request context depends on your test harness.
 
-### 15.3. Kiểm thử view
+### 15.3. Testing the View
 
-Flow execution test không chứng minh HTML đã hiển thị đúng. Bổ sung MVC/browser integration test:
+Flow execution tests do not prove HTML renders accurately. Add MVC/browser integration tests:
 
-- JSP: response có nội dung của `form:errors` ở field và summary.
-- Thymeleaf: response có `th:errors` và class lỗi.
-- JSF: response có `h:message`/`h:messages`.
-- Kiểm tra nội dung message theo locale.
-- Kiểm tra field lỗi có class/ARIA attribute phù hợp.
-- Kiểm tra request sai không gọi action lưu dữ liệu.
+- JSP: response contains `form:errors` output at fields and summary.
+- Thymeleaf: response contains `th:errors` text and error CSS classes.
+- JSF: response contains `h:message`/`h:messages` output.
+- Verify message wording by locale.
+- Verify invalid fields have expected CSS classes/ARIA attributes.
+- Verify invalid requests do not invoke persistence actions.
 
-## 16. Lỗi thường gặp khi hiển thị message
+## 16. Common Pitfalls When Displaying Messages
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Fix |
 | --- | --- | --- |
-| Flow ở lại view nhưng không thấy lỗi | View không render BindingResult/MessageContext errors | Dùng đúng Spring form tags, Thymeleaf fields hoặc JSF message component |
-| Lỗi xuất hiện ở đầu form nhưng không cạnh field | Message không có `source` hoặc source không trùng property | Gắn `source("checkinDate")` và kiểm tra tên field |
-| JSP không hiển thị form error | `modelAttribute` khác tên `model` của view-state | Đồng bộ tên `booking` |
-| Thymeleaf không tìm thấy lỗi | Thiếu `th:object` hoặc expression sai | Đặt `th:object="${booking}"` và dùng `*{field}` |
-| JSF chỉ hiện message JSF, không hiện message Web Flow | Không dùng `h:messages` hoặc integration chưa đúng | Kiểm tra Faces/Web Flow integration |
-| Binding error hiện thông báo chung | Thiếu key cụ thể trong message bundle | Thêm `bookingForm.checkinDate.typeMismatch` |
-| Message code không phân giải | Key trong bundle sai hoặc bundle chưa được nạp | Kiểm tra tên file, locale và code |
-| Lỗi biến mất ngay sau postback | Action xóa message hoặc thay model quá sớm | Không clear message trước khi render |
-| Nhấn Hủy nhưng vẫn bị validation | Transition chỉ tắt validate, binding vẫn chạy hoặc chưa tắt cả hai | Dùng `bind="false" validate="false"` khi phù hợp |
-| Lỗi Ajax không cập nhật | Fragment lỗi không được yêu cầu render | Thêm fragment thông báo vào `<render>` |
-| Thông báo lộ chi tiết hệ thống | Đưa exception message trực tiếp ra view | Ánh xạ sang message nghiệp vụ an toàn |
+| Flow stays on view but no error is visible | View does not render `BindingResult`/`MessageContext` errors | Use Spring form tags, Thymeleaf `#fields`, or JSF message components properly |
+| Error appears at top of form instead of beside field | Message lacks `source`, or `source` mismatches property | Add `source("checkinDate")` and verify field name |
+| JSP does not show form errors | `modelAttribute` differs from `view-state` `model` | Align both to `booking` |
+| Thymeleaf cannot find errors | Missing `th:object` or wrong expression | Set `th:object="${booking}"` and use `*{field}` |
+| JSF shows JSF errors but not Web Flow messages | Missing `h:messages` or broken integration | Check Faces/Web Flow integration |
+| Binding error shows only generic text | Missing specific key in message bundle | Add `bookingForm.checkinDate.typeMismatch` |
+| Message code does not resolve | Typo in bundle key or bundle not loaded | Check filename, locale, and code |
+| Errors vanish right after postback | Action clears messages or swaps model too early | Do not clear messages before rendering |
+| Clicking Cancel still triggers validation | Transition disables only validation, or disables neither | Set `bind="false" validate="false"` when appropriate |
+| Ajax errors do not update | Error fragment omitted from render list | Add error fragment ID to `<render>` |
+| Message leaks internal system details | Raw exception message passed straight to view | Map to safe business messages |
 
-## 17. Bài tập thực hành
+## 17. Practice Exercise
 
-Xây dựng form `customer-registration` với model `registration` và view-state `enterRegistration`. Form gồm:
+Build a `customer-registration` form with model `registration` and view-state `enterRegistration`. Fields:
 
-- `email`: bắt buộc và đúng định dạng.
-- `displayName`: bắt buộc.
-- `birthDate`: phải là ngày trong quá khứ.
-- `password` và `confirmPassword`: phải khớp nhau.
+- `email`: required and valid format.
+- `displayName`: required.
+- `birthDate`: must be a date in the past.
+- `password` and `confirmPassword`: must match.
 
-Yêu cầu:
+Requirements:
 
-1. Khai báo `model="registration"` và binder chỉ cho phép năm property trên.
-2. Dùng Bean Validation cho các ràng buộc đơn giản.
-3. Viết `registrationValidator.validateEnterRegistration(...)` cho quy tắc ngày sinh và so khớp mật khẩu.
-4. Gắn lỗi với đúng field bằng `MessageBuilder.source(...)`; lỗi so khớp mật khẩu nên gắn vào `confirmPassword`.
-5. Tạo `messages.properties` và `messages_vi.properties` cho message code.
-6. Hiển thị lỗi field và error summary bằng JSP hoặc Thymeleaf.
-7. Khi submit hợp lệ, gọi service tạo tài khoản; nếu email vừa được đăng ký, hiển thị business message và giữ lại form.
-8. Thêm nút Hủy bỏ qua binding/validation.
-9. Viết test cho conversion error, validation error, business error, locale và hủy.
+1. Declare `model="registration"` and a `<binder>` permitting only those five properties.
+2. Use Bean Validation for simple constraints.
+3. Write `registrationValidator.validateEnterRegistration(...)` for the birth date rule and password confirmation match.
+4. Attach errors to the right fields using `MessageBuilder.source(...)`; password mismatch error should attach to `confirmPassword`.
+5. Create `messages.properties` and `messages_vi.properties` for message codes.
+6. Render field errors and an error summary using JSP or Thymeleaf.
+7. On valid submit, call a service to create the account; if the email was just registered, display a business message and keep the form.
+8. Add a Cancel button skipping binding/validation.
+9. Write tests covering conversion errors, validation errors, business errors, locales, and cancel.
 
-**Câu hỏi tự kiểm tra:**
+**Self-check questions:**
 
-- Nếu người dùng nhập `abc` vào field `birthDate`, lỗi phát sinh ở binding hay validation?
-- Vì sao lỗi `checkinDate` cần `source("checkinDate")` để xuất hiện cạnh đúng input?
-- `BindingModel` giúp Spring form tags đọc dữ liệu gì?
-- Khi nào nên dùng `h:messages` thay vì `h:message`?
-- Vì sao transition Hủy có thể cần cả `bind="false"` và `validate="false"`?
-- Nếu Ajax cập nhật kết quả nhưng không cập nhật vùng lỗi, người dùng sẽ thấy điều gì?
+- If a user enters `abc` into `birthDate`, does the error occur in binding or validation?
+- Why does a `checkinDate` error need `source("checkinDate")` to appear beside the right input?
+- What data does `BindingModel` let Spring form tags read?
+- When should you use `h:messages` instead of `h:message`?
+- Why might a Cancel transition need both `bind="false"` and `validate="false"`?
+- If Ajax updates the result fragment without updating the error fragment, what will the user see?
 
-## 18. Checklist trước khi hoàn thành form
+## 18. Pre-Completion Form Checklist
 
-- [ ] View-state khai báo đúng model bằng `model`.
-- [ ] Binder chỉ cho phép các property cần nhận từ request.
-- [ ] Binding error và validation error được phân biệt trong thiết kế.
-- [ ] Validator gắn lỗi với đúng property hoặc tạo global error có chủ đích.
-- [ ] JSP/Thymeleaf/JSF dùng đúng cơ chế hiển thị message.
-- [ ] Error summary và field message không bị trùng lặp khó hiểu.
-- [ ] Message bundle có key cụ thể và fallback phù hợp.
-- [ ] Nội dung message được bản địa hóa theo locale.
-- [ ] Transition lỗi giữ người dùng ở view để sửa dữ liệu.
-- [ ] Transition hủy có chính sách binding/validation phù hợp.
-- [ ] Ajax fragment chứa vùng thông báo lỗi nếu cần cập nhật một phần.
-- [ ] Test cả flow state, message source/code và HTML render.
-- [ ] Không hiển thị chi tiết nội bộ hoặc dữ liệu nhạy cảm.
+- [ ] `view-state` declares the right model via `model`.
+- [ ] `<binder>` permits only properties expected from the request.
+- [ ] Binding errors and validation errors are cleanly separated in design.
+- [ ] Validators attach errors to the right properties or intentionally create global errors.
+- [ ] JSP/Thymeleaf/JSF uses the appropriate message rendering mechanism.
+- [ ] Error summaries and field messages do not create confusing duplicates.
+- [ ] Message bundles contain specific keys and sensible fallbacks.
+- [ ] Message wording is localized by locale.
+- [ ] Error transitions keep users on the view to fix inputs.
+- [ ] Cancel transitions have appropriate binding/validation settings.
+- [ ] Ajax fragments include the error message region for partial updates.
+- [ ] Tests cover flow state, message source/code, and rendered HTML.
+- [ ] No internal details or sensitive data are exposed.
 
-## 19. Ghi nhớ
+## 19. Takeaways
 
-- Binding error xảy ra khi request không thể chuyển thành property của model; validation error xảy ra khi model đã nhận dữ liệu nhưng vi phạm quy tắc.
-- Khi view-state khai báo `model`, Web Flow tự bind và validate trong quá trình xử lý event. Binding lỗi khiến view được render lại thay vì transition tiếp tục.
-- `BindingModel` triển khai Spring `BindingResult`/`Errors`, cho phép Spring form tags và các Spring view đọc lỗi.
-- JSP dùng `form:errors`; Thymeleaf dùng `th:errors` và `#fields`; JSF dùng `h:message`/`h:messages`.
-- `MessageContext` lưu error, warning và info message. Dùng `source` để gắn lỗi với field; bỏ source cho lỗi tổng thể.
-- Validator có thể nằm trong model hoặc Spring bean theo quy ước `${model}Validator` và `validate${state}`.
-- Binding conversion error có thể được phân giải bằng key `<model>.<property>.<errorCode>`, rồi fallback về error code chung.
-- Flow-specific `messages.properties` giúp thông báo theo ngữ cảnh của flow và hỗ trợ nhiều locale.
-- Transition Hủy có thể bỏ qua binding và validation để người dùng thoát khỏi form đang sai.
-- Kiểm thử cần xác minh message được tạo, flow ở đúng state và view thực sự render nội dung lỗi.
+- Binding errors happen when request inputs cannot convert to model properties; validation errors happen when the model receives values that violate rules.
+- When a `view-state` declares `model`, Web Flow binds and validates automatically during event processing. Binding failures re-render the view instead of advancing.
+- `BindingModel` implements Spring `BindingResult`/`Errors`, allowing Spring form tags and Spring views to read errors.
+- JSP uses `form:errors`; Thymeleaf uses `th:errors` and `#fields`; JSF uses `h:message`/`h:messages`.
+- `MessageContext` holds `error`, `warning`, and `info` messages. Use `source` to attach errors to fields; omit `source` for global errors.
+- Validators can live inside the model or in a Spring bean following the `${model}Validator` and `validate${state}` conventions.
+- Binding conversion errors can be resolved via `<model>.<property>.<errorCode>`, falling back to the generic error code.
+- Flow-specific `messages.properties` keep messages scoped to the flow and support multiple locales.
+- Cancel transitions can skip binding and validation so users can exit an invalid form.
+- Tests must verify that messages are created, the flow stays in the expected state, and the view actually renders the error text.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Web Flow 3.0.2 Reference Guide — Binding to a Model](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#_binding_to_a_model)
 - [Spring Web Flow 3.0.2 Reference Guide — Validating a Model](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#_validating_a_model)

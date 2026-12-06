@@ -1,30 +1,30 @@
-# Ví dụ dữ liệu hợp lệ, dữ liệu biên và dữ liệu không hợp lệ
+# Examples of Valid Data, Boundary Data, and Invalid Data
 
-## 1. Vì sao một hợp đồng schema cần cả ba nhóm ví dụ?
+## 1. Why Does a Schema Contract Need All Three Groups of Examples?
 
-Hai hệ thống có thể thống nhất “API nhận JSON” nhưng vẫn hiểu dữ liệu khác nhau. Bên gọi gửi `"quantity": "2"`, trong khi bên cung cấp cần một số nguyên; hoặc gửi `"quantity": 0`, đúng kiểu số nhưng vô nghĩa với nghiệp vụ giữ hàng. Nghiêm trọng hơn, bên gọi gửi số lượng tối đa mà tài liệu không nêu rõ và chỉ gặp lỗi khi triển khai.
+Two systems can agree "the API accepts JSON" and still interpret data differently. The caller sends `"quantity": "2"`, whereas the provider expects an integer; or sends `"quantity": 0`, which is a valid numeric type yet meaningless for inventory reservation. Worse, the caller sends a maximum quantity the documentation never stated and hits errors only at deployment time.
 
-Để API là **hợp đồng giao tiếp có thể kiểm chứng**, ngoài mô tả trường và kiểu dữ liệu, cần cung cấp ba nhóm ví dụ:
+For an API to serve as a **verifiable communication contract**, beyond listing fields and types, it should provide three groups of examples:
 
-1. **Dữ liệu hợp lệ (valid):** đúng cấu trúc, đúng các ràng buộc và đáp ứng điều kiện nghiệp vụ của tình huống.
-2. **Dữ liệu biên (boundary):** nằm tại hoặc ngay sát các giới hạn; có trường hợp vẫn hợp lệ và trường hợp phải bị từ chối.
-3. **Dữ liệu không hợp lệ (invalid):** sai cú pháp, sai schema, sai ngữ nghĩa hoặc vi phạm điều kiện nghiệp vụ; cần nêu rõ lý do và hành vi phản hồi.
+1. **Valid data:** matches structure, satisfies constraints, and meets the scenario's business conditions.
+2. **Boundary data:** sits at or right next to limits; some cases remain valid while others must be rejected.
+3. **Invalid data:** violates syntax, schema, semantics, or business conditions; clearly states the reason and expected response behavior.
 
-Một bài kiểm tra chỉ gửi “happy path” sẽ bỏ sót lỗi ở những giá trị `0`, `null`, mảng rỗng, chuỗi quá dài, ngày hết hạn, số lớn và dữ liệu bị lặp. Một bài kiểm tra chỉ dùng dữ liệu sai lại không xác nhận được các giá trị biên **đúng hợp đồng** có được chấp nhận.
+Tests that only send the "happy path" miss bugs involving `0`, `null`, empty arrays, oversized strings, expired dates, large numbers, and duplicate entries. Tests using only invalid data fail to confirm that **contract-valid boundary values** are accepted.
 
-| Nhóm | Câu hỏi cần trả lời | Ví dụ ở API giữ hàng |
+| Group | Question to answer | Example in Inventory Reservation API |
 | --- | --- | --- |
-| Hợp lệ | Server có tiếp nhận và xử lý dữ liệu đúng hợp đồng? | Giữ 2 sản phẩm với mã SKU đúng cấu trúc |
-| Biên hợp lệ | Server có chấp nhận đúng giá trị nhỏ nhất/lớn nhất? | Số lượng `1` hoặc `100` khi giới hạn là 1–100 |
-| Biên không hợp lệ | Server có từ chối ngay ngoài giới hạn? | `0` hoặc `101` |
-| Sai cấu trúc | Client có nhận lỗi có thể sửa được? | `quantity` là chuỗi, thiếu `items` |
-| Sai nghiệp vụ | Dữ liệu đúng schema nhưng không thể thực hiện? | Hàng tồn thực tế không đủ |
+| Valid | Does the server accept and process contract-compliant data? | Reserve 2 items with well-formed SKU codes |
+| Valid boundary | Does the server accept exact min/max bounds? | Quantity `1` or `100` when range is 1–100 |
+| Invalid boundary | Does the server reject immediately outside bounds? | `0` or `101` |
+| Structural error | Does the client receive an actionable error? | `quantity` as string, missing `items` |
+| Business error | Schema-valid data cannot be executed? | Actual available stock is insufficient |
 
-Trong chương **Biểu diễn dữ liệu và hợp đồng schema**, những ví dụ này nối phần biểu diễn JSON với HTTP request–response, lỗi, bảo mật, tính tương thích và việc kiểm thử tích hợp.
+In the chapter **Data Representations and Schema Contracts**, these examples connect JSON representation with HTTP request–response flows, errors, security, compatibility, and integration testing.
 
-## 2. Xây một hợp đồng mẫu để dùng xuyên suốt bài
+## 2. Building a Sample Contract Used Throughout This Lesson
 
-Giả sử một hệ thống bán hàng gọi **Inventory API** để giữ hàng cho một đơn. Hợp đồng ví dụ:
+Suppose a sales system calls the **Inventory API** to reserve stock for an order. Example contract:
 
 ```http
 POST /v1/inventory-reservations HTTP/1.1
@@ -41,39 +41,39 @@ Idempotency-Key: reserve-ORD-0001
   ],
   "requester": {
     "accountId": "ACC-091",
-    "note": "Ưu tiên kho gần khách"
+    "note": "Prefer warehouse nearest customer"
   },
   "expiresAt": "2026-11-28T10:00:00Z"
 }
 ```
 
-Giả định nghiệp vụ: client yêu cầu giữ một hoặc nhiều loại hàng cho đơn; server **kiểm tra quyền, tồn kho, trạng thái đơn và giới hạn thời gian** trước khi tạo lượt giữ. Header `Idempotency-Key` giúp chống tạo trùng nếu API triển khai cơ chế tương ứng; ở đây phạm vi và thời hạn khóa cần được công bố riêng.
+Business assumptions: the client requests reserving one or more item types for an order; the server **checks permissions, stock, order state, and time limits** before creating a reservation. The `Idempotency-Key` header prevents duplicates if the API implements idempotency; its scope and retention window must be published separately.
 
-### 2.1. Quy tắc trường và điều kiện minh họa
+### 2.1. Illustrative Field Rules and Conditions
 
-| Đường dẫn trường | Kiểu JSON | Bắt buộc? | Ràng buộc của ví dụ |
+| Field path | JSON type | Required? | Example constraints |
 | --- | --- | --- | --- |
-| `orderId` | `string` | Có | `ORD-` và 4–12 ký tự chữ hoa A–Z hoặc chữ số |
-| `items` | `array` | Có | 1–20 phần tử |
-| `items[i].sku` | `string` | Có | `SKU-` và chính xác 4 chữ số |
-| `items[i].quantity` | `integer` (theo schema) | Có | Từ `1` tới `100`, tính cả hai đầu |
-| `requester` | `object` | Có | Đối tượng đại diện ngữ cảnh yêu cầu |
-| `requester.accountId` | `string` | Có | `ACC-` và chính xác 3 chữ số |
-| `requester.note` | `string` | Không | Nếu xuất hiện: 1–200 ký tự theo quy tắc `minLength`/`maxLength` |
-| `expiresAt` | `string` | Không | Thời điểm RFC 3339, theo `format: date-time` |
+| `orderId` | `string` | Yes | `ORD-` followed by 4–12 uppercase letters A–Z or digits |
+| `items` | `array` | Yes | 1–20 elements |
+| `items[i].sku` | `string` | Yes | `SKU-` followed by exactly 4 digits |
+| `items[i].quantity` | `integer` (per schema) | Yes | From `1` to `100`, inclusive |
+| `requester` | `object` | Yes | Object representing requester context |
+| `requester.accountId` | `string` | Yes | `ACC-` followed by exactly 3 digits |
+| `requester.note` | `string` | No | If present: 1–200 characters per `minLength`/`maxLength` |
+| `expiresAt` | `string` | No | RFC 3339 instant, per `format: date-time` |
 
-Ngoài schema, hợp đồng nghiệp vụ ví dụ còn quy định:
+Beyond the schema, this example business contract states:
 
-- Người gọi chỉ được giữ hàng cho `accountId` mà token được phân quyền; **không tin giá trị accountId trong body làm bằng chứng quyền**.
-- `orderId` phải là đơn đang được phép giữ hàng; mỗi SKU chỉ xuất hiện **một lần** trong `items`.
-- Tổng số lượng và số lượng tồn khả dụng phải đáp ứng chính sách kho; giới hạn trên của từng `quantity` **không đồng nghĩa** tồn kho đủ.
-- `expiresAt`, nếu gửi, phải nằm trong tương lai và không quá 24 giờ kể từ thời điểm server kiểm tra; nếu không gửi, server áp dụng chính sách hết hạn mặc định đã công bố.
+- Callers may reserve stock only for an `accountId` authorized by their token; **never trust `accountId` in the body as proof of permission**.
+- `orderId` must belong to an order eligible for reservation; each SKU may appear **only once** in `items`.
+- Total quantities and available stock must satisfy warehouse policy; the per-item `quantity` cap **does not imply** stock is available.
+- `expiresAt`, if sent, must be in the future and no more than 24 hours after the server's evaluation time; if omitted, the server applies a published default expiration policy.
 
-Các ràng buộc như “tương lai so với đồng hồ server”, “đơn chưa bị hủy”, “SKU không lặp theo khóa” và “đủ tồn kho” **không được suy ra chỉ từ kiểu dữ liệu**. Chúng cần validation ngữ nghĩa/nghiệp vụ riêng và phải được kiểm thử.
+Constraints such as "future relative to server clock," "order not cancelled," "no duplicate SKUs by key," and "sufficient stock" **cannot be derived from data types alone**. They require separate semantic/business validation and dedicated tests.
 
-### 2.2. JSON Schema làm hợp đồng cấu trúc
+### 2.2. JSON Schema as a Structural Contract
 
-Một JSON Schema **Draft 2020-12** độc lập cho phần body:
+A standalone JSON Schema **Draft 2020-12** for the request body:
 
 ```json
 {
@@ -132,15 +132,15 @@ Một JSON Schema **Draft 2020-12** độc lập cho phần body:
 }
 ```
 
-Schema trên diễn tả **những ràng buộc của body**: trường bắt buộc, kiểu, mẫu chuỗi, số lượng phần tử và giới hạn giá trị. Nó **không mô tả** token, scope, status HTTP, tính idempotent, tồn kho hoặc chính sách retry. Những phần này thuộc hợp đồng API ở các lớp khác.
+The schema above expresses **body constraints**: required fields, types, string patterns, element counts, and value bounds. It **does not describe** tokens, scopes, HTTP status codes, idempotency, inventory levels, or retry policies. Those belong to other layers of the API contract.
 
-**Lưu ý quan trọng về `format`:** ở JSON Schema Draft 2020-12, `format` có thể chỉ là **annotation**; việc nó được thực thi như một assertion phụ thuộc vocabulary, cấu hình và thư viện validation. Nếu API bắt buộc thời điểm hợp lệ theo RFC 3339, bên cung cấp phải **bật validation phù hợp hoặc kiểm tra độc lập**; đừng giả định có `format: "date-time"` là mọi validator sẽ tự từ chối ngày sai.
+**Important note on `format`:** in JSON Schema Draft 2020-12, `format` may be only an **annotation**; whether it is enforced as an assertion depends on vocabulary, configuration, and validation library. If the API requires valid RFC 3339 timestamps, the provider must **enable format assertion or validate independently**; never assume declaring `format: "date-time"` makes every validator reject bad dates automatically.
 
-`additionalProperties: false` ở đây là **chính sách chủ ý của API ví dụ**. Trong những API cần mở rộng schema linh hoạt, từ chối mọi trường mới có thể làm giảm tương thích ngược; lựa chọn này phải được thống nhất, không áp dụng máy móc.
+`additionalProperties: false` here is an **intentional policy of the example API**. In APIs requiring flexible schema evolution, rejecting every new field can reduce backward compatibility; make this choice deliberately rather than mechanically.
 
-## 3. Dữ liệu hợp lệ: không chỉ “JSON parse được”
+## 3. Valid Data: More Than Just "Parseable JSON"
 
-### 3.1. Ví dụ tối thiểu vẫn hợp lệ
+### 3.1. Minimal Valid Example
 
 ```json
 {
@@ -154,17 +154,17 @@ Schema trên diễn tả **những ràng buộc của body**: trường bắt bu
 }
 ```
 
-Ví dụ này vượt qua ràng buộc schema vì:
+This example passes schema constraints because:
 
-- `orderId` đúng mẫu và đủ số ký tự sau tiền tố.
-- `items` chứa một phần tử, có đủ `sku` và `quantity`.
-- `quantity = 1` nằm đúng **biên dưới hợp lệ**.
-- `requester.accountId` đúng mẫu.
-- `note` và `expiresAt` **không bắt buộc**, nên được phép vắng mặt.
+- `orderId` matches the pattern and suffix length.
+- `items` contains one element with both `sku` and `quantity`.
+- `quantity = 1` sits exactly at the **valid lower bound**.
+- `requester.accountId` matches the pattern.
+- `note` and `expiresAt` are **optional**, so omitting them is valid.
 
-Đây là **hợp lệ về schema**. Để trở thành một request **thành công về nghiệp vụ**, token còn phải hợp lệ, caller có quyền với `ACC-091`, đơn `ORD-0001` được phép giữ hàng và kho còn ít nhất một sản phẩm `SKU-1024`.
+This is **schema-valid**. To become a **business-successful** request, the token must also be valid, the caller authorized for `ACC-091`, order `ORD-0001` eligible for reservation, and at least one unit of `SKU-1024` in stock.
 
-### 3.2. Ví dụ đầy đủ hợp lệ trong một bối cảnh cụ thể
+### 3.2. Full Valid Example in a Specific Context
 
 ```json
 {
@@ -175,19 +175,19 @@ Ví dụ này vượt qua ràng buộc schema vì:
   ],
   "requester": {
     "accountId": "ACC-091",
-    "note": "Giữ hàng cho đơn giao buổi sáng"
+    "note": "Reserve stock for morning delivery order"
   },
   "expiresAt": "2026-11-28T10:00:00Z"
 }
 ```
 
-Giả sử server tiếp nhận tại **09:00 UTC ngày 28/11/2026**, hai SKU đều đủ tồn, đơn đang mở và caller đủ quyền: thời điểm hết hạn cách thời điểm xử lý một giờ, nên request có thể được chấp nhận. Nếu cùng JSON này được gửi **sau** 10:00 UTC, `expiresAt` không còn thỏa điều kiện “tương lai”; hợp lệ về **hình dạng dữ liệu** nhưng không hợp lệ về **quy tắc thời điểm xử lý**.
+Suppose the server receives this at **09:00 UTC on 2026-11-28**, both SKUs have sufficient stock, the order is open, and the caller is authorized: the expiration is one hour ahead of processing time, so the request can be accepted. If the exact same JSON is sent **after** 10:00 UTC, `expiresAt` no longer satisfies the "future" rule; valid in **data shape** yet invalid under **processing-time rules**.
 
-Đây là khác biệt quan trọng: **tính hợp lệ nghiệp vụ có thể phụ thuộc thời gian và trạng thái hệ thống**, không phải chỉ phụ thuộc vào chuỗi JSON.
+This is a critical distinction: **business validity can depend on time and system state**, not only the JSON string.
 
-### 3.3. Một phản hồi thành công cũng phải có hợp đồng
+### 3.3. A Success Response Must Also Have a Contract
 
-Ví dụ API tạo lượt giữ hàng thành công có thể trả:
+For example, a successful reservation creation API can return:
 
 ```http
 HTTP/1.1 201 Created
@@ -206,43 +206,43 @@ Location: /v1/inventory-reservations/RSV-9027
 }
 ```
 
-`201 Created` cho biết đã tạo tài nguyên; `Location` cho biết URI của tài nguyên mới. Trong một quy trình bất đồng bộ, API có thể thiết kế `202 Accepted` và URI theo dõi tiến độ, **không được gọi “đã giữ hàng thành công” chỉ vì lệnh được tiếp nhận**. Kiểu, trạng thái và ý nghĩa của phản hồi cũng phải được mô tả/kiểm thử như request.
+`201 Created` indicates a resource was created; `Location` gives the new resource's URI. In an asynchronous workflow, the API might use `202 Accepted` and a progress-tracking URI, **never claiming "stock successfully reserved" merely because the command was queued**. Response types, statuses, and semantics must be documented and tested just like requests.
 
-## 4. Dữ liệu biên: giá trị ngay tại và ngay ngoài giới hạn
+## 4. Boundary Data: Values Right At and Just Outside Limits
 
-**Boundary-value analysis** chọn dữ liệu tại điểm giới hạn và các giá trị kế cận. Với một trường nguyên trong đoạn đóng `[1, 100]`, bộ kiểm thử tối thiểu thường là `0, 1, 2, 99, 100, 101`. Không cần thử mọi số từ 1 tới 100 để phát hiện phần lớn lỗi so sánh `<`/`<=` hoặc `>`/`>=`.
+**Boundary-value analysis** picks values at limits and adjacent points. For an integer field in the closed interval `[1, 100]`, a minimal test set is usually `0, 1, 2, 99, 100, 101`. You do not need to test every integer from 1 to 100 to catch most `<`/`<=` or `>`/`>=` comparison bugs.
 
-### 4.1. Biên của `quantity`
+### 4.1. Boundaries of `quantity`
 
-| Giá trị `quantity` | Kết quả schema | Lý do |
+| `quantity` value | Schema result | Reason |
 | --- | --- | --- |
-| `-1` | Không hợp lệ | Nhỏ hơn `minimum: 1` |
-| `0` | Không hợp lệ | Vượt ngoài biên dưới |
-| `1` | Hợp lệ | **Biên dưới** được bao gồm |
-| `2` | Hợp lệ | Ngay trên biên dưới |
-| `99` | Hợp lệ | Ngay dưới biên trên |
-| `100` | Hợp lệ | **Biên trên** được bao gồm |
-| `101` | Không hợp lệ | Vượt ngoài biên trên |
-| `1.5` | Không hợp lệ | Không phải giá trị nguyên |
-| `"1"` | Không hợp lệ | Kiểu `string`, không phải `integer` |
-| `null` | Không hợp lệ | Không cho phép kiểu `null` |
+| `-1` | Invalid | Below `minimum: 1` |
+| `0` | Invalid | Outside lower bound |
+| `1` | Valid | Inclusive **lower bound** |
+| `2` | Valid | Just above lower bound |
+| `99` | Valid | Just below upper bound |
+| `100` | Valid | Inclusive **upper bound** |
+| `101` | Invalid | Outside upper bound |
+| `1.5` | Invalid | Not an integer value |
+| `"1"` | Invalid | `string` type, not `integer` |
+| `null` | Invalid | `null` type not allowed |
 
-**Chi tiết dễ nhầm:** trong JSON Schema, `integer` có ý nghĩa **giá trị số không có phần thập phân**, không bắt buộc cú pháp JSON phải viết không có dấu chấm. Một số biểu diễn số như `1.0` hoặc `1e0` có giá trị toán học nguyên; cần kiểm tra cách validator xử lý theo đặc tả, không dùng biểu thức chuỗi đơn giản để phân biệt số nguyên. Khi chọn thư viện trong một ngôn ngữ cụ thể, cần để ý cách parser giữ giá trị số và tính tương thích dữ liệu.
+**Easily confused detail:** in JSON Schema, `integer` means **a numeric value with no fractional part**, not a syntactic requirement that the JSON number contain no decimal point. Representations like `1.0` or `1e0` have integer mathematical values; check how your validator handles them per spec rather than using naive string regexes to detect integers. When picking libraries in a specific language, check how parsers preserve numeric values and compatibility.
 
-### 4.2. Biên của mảng `items`
+### 4.2. Boundaries of the `items` Array
 
-Schema cho phép **1 tới 20 phần tử**:
+Schema allows **1 to 20 elements**:
 
-| Số phần tử | Kết quả schema | Lý do |
+| Element count | Schema result | Reason |
 | --- | --- | --- |
-| `0` | Không hợp lệ | `minItems: 1` |
-| `1` | Hợp lệ | Biên dưới |
-| `2` | Hợp lệ | Ngay trên biên dưới |
-| `19` | Hợp lệ | Ngay dưới biên trên |
-| `20` | Hợp lệ | Biên trên |
-| `21` | Không hợp lệ | `maxItems: 20` |
+| `0` | Invalid | `minItems: 1` |
+| `1` | Valid | Lower bound |
+| `2` | Valid | Just above lower bound |
+| `19` | Valid | Just below upper bound |
+| `20` | Valid | Upper bound |
+| `21` | Invalid | `maxItems: 20` |
 
-Không nhất thiết phải chép thủ công 20 đối tượng JSON vào tài liệu. Có thể **tạo dữ liệu biên bằng code**:
+You do not have to copy 20 JSON objects into docs manually. You can **generate boundary cases in code**:
 
 ```javascript
 function requestWithItemCount(count) {
@@ -263,23 +263,23 @@ const boundaryCases = [0, 1, 2, 19, 20, 21].map(count => ({
 }));
 ```
 
-Các SKU tạo ra đều có đúng bốn chữ số và khác nhau trong ví dụ này. Tuy nhiên, kết quả `schemaShouldAccept` chỉ là **kỳ vọng** từ số lượng phần tử; muốn xác nhận cần chạy validator thật và sau đó, nếu cần, kiểm thử điều kiện nghiệp vụ.
+All generated SKUs have four digits and are distinct in this example. However, `schemaShouldAccept` is merely an **expectation** from item count; confirmation requires running an actual validator and, where needed, testing business conditions.
 
-### 4.3. Biên của độ dài chuỗi
+### 4.3. String Length Boundaries
 
-`requester.note` là trường tùy chọn, nhưng khi hiện diện phải có từ **1 đến 200 ký tự** theo JSON Schema:
+`requester.note` is optional, yet when present must be **1 to 200 characters** under JSON Schema:
 
-| Giá trị của `note` | Kết quả schema |
+| Value of `note` | Schema result |
 | --- | --- |
-| Không có trường `note` | Hợp lệ |
-| `""` | Không hợp lệ: độ dài 0 |
-| `"A"` | Hợp lệ: độ dài 1 |
-| Chuỗi 199 ký tự | Hợp lệ |
-| Chuỗi 200 ký tự | Hợp lệ |
-| Chuỗi 201 ký tự | Không hợp lệ |
-| `null` | Không hợp lệ: không phải chuỗi |
+| `note` field omitted | Valid |
+| `""` | Invalid: length 0 |
+| `"A"` | Valid: length 1 |
+| 199-character string | Valid |
+| 200-character string | Valid |
+| 201-character string | Invalid |
+| `null` | Invalid: not a string |
 
-Ví dụ tạo chuỗi biên:
+Example generating boundary strings:
 
 ```javascript
 const noteCases = [
@@ -290,29 +290,29 @@ const noteCases = [
 ];
 ```
 
-Trong JSON Schema, `minLength` và `maxLength` đếm **ký tự Unicode theo định nghĩa của đặc tả**, không đơn thuần đếm byte UTF-8. Ví dụ chữ có dấu hoặc emoji có thể dùng nhiều byte hay nhiều code unit trong một số ngôn ngữ; việc dùng trực tiếp `string.length` của JavaScript làm validator độ dài Unicode có thể không khớp hoàn toàn với cách một JSON Schema validator chuẩn đánh giá. Cần chọn bộ kiểm tra đúng quy tắc và thống nhất cách chuẩn hóa Unicode nếu nghiệp vụ cần.
+In JSON Schema, `minLength` and `maxLength` count **Unicode characters as defined by the specification**, not simply UTF-8 bytes. For instance, accented characters or emoji can span multiple bytes or multiple UTF-16 code units in some languages; using JavaScript's `string.length` directly as a Unicode length validator may diverge from a compliant JSON Schema validator. Pick compliant validators and agree on Unicode normalization when needed by business rules.
 
-### 4.4. Biên của `orderId` và mẫu chuỗi
+### 4.4. Boundaries of `orderId` and String Patterns
 
-Regex `^ORD-[A-Z0-9]{4,12}$` cho phép từ 4 đến 12 ký tự chữ hoa/chữ số **sau** `ORD-`:
+The regex `^ORD-[A-Z0-9]{4,12}$` allows 4 to 12 uppercase alphanumeric characters **after** `ORD-`:
 
-| Giá trị | Hợp lệ theo pattern? | Giải thích |
+| Value | Pattern-valid? | Explanation |
 | --- | --- | --- |
-| `ORD-123` | Không | Chỉ 3 ký tự sau tiền tố |
-| `ORD-1234` | Có | Đủ 4 ký tự |
-| `ORD-AB12CD34EF56` | Có | Đúng 12 ký tự |
-| `ORD-AB12CD34EF567` | Không | 13 ký tự |
-| `ord-1234` | Không | Sai chữ hoa của tiền tố |
-| `ORD-12_4` | Không | Dấu gạch dưới không thuộc tập cho phép |
-| `ORD-ABCD` | Có | Đủ 4 chữ cái hợp lệ |
+| `ORD-123` | No | Only 3 characters after prefix |
+| `ORD-1234` | Yes | Meets 4 characters |
+| `ORD-AB12CD34EF56` | Yes | Exactly 12 characters |
+| `ORD-AB12CD34EF567` | No | 13 characters |
+| `ord-1234` | No | Wrong prefix casing |
+| `ORD-12_4` | No | Underscore not in allowed character set |
+| `ORD-ABCD` | Yes | 4 valid uppercase letters |
 
-**Đừng đồng nhất** “ID đúng pattern” với “ID tồn tại trong hệ thống”. `ORD-ABCD` đúng cấu trúc, nhưng có thể không có đơn hàng đó; khi ấy lỗi liên quan **tài nguyên hoặc nghiệp vụ**, không phải lỗi regex.
+**Do not equate** "pattern-valid ID" with "ID exists in the system." `ORD-ABCD` is structurally valid, yet no such order may exist; that error involves **resources or business logic**, not regex validation.
 
-## 5. Dữ liệu không hợp lệ vì sai cú pháp JSON
+## 5. Invalid Data Due to Malformed JSON Syntax
 
-Trước khi áp dụng schema, server phải đọc được body như JSON. Các ví dụ sau **không phải JSON hợp lệ**:
+Before applying a schema, the server must read the body as JSON. The examples below **are not valid JSON**:
 
-### 5.1. Thiếu dấu phẩy giữa các trường
+### 5.1. Missing Comma Between Fields
 
 ```text
 {
@@ -321,9 +321,9 @@ Trước khi áp dụng schema, server phải đọc được body như JSON. C�
 }
 ```
 
-Giữa `"ORD-0001"` và `"items"` thiếu dấu phẩy. Không thể dùng schema `required` để giải thích lỗi này vì JSON chưa parse thành một object.
+A comma is missing between `"ORD-0001"` and `"items"`. You cannot use schema `required` to report this error because the JSON could not be parsed into an object.
 
-### 5.2. Dùng cú pháp không thuộc JSON
+### 5.2. Non-JSON Syntax
 
 ```text
 {
@@ -332,23 +332,23 @@ Giữa `"ORD-0001"` và `"items"` thiếu dấu phẩy. Không thể dùng schem
 }
 ```
 
-JSON yêu cầu tên thuộc tính và chuỗi được đặt trong dấu nháy kép, đồng thời không cho phép dấu phẩy thừa cuối object/array. JSON cũng không có comment như JavaScript.
+JSON requires property names and strings in double quotes, and forbids trailing commas in objects/arrays. JSON also does not allow JavaScript comments.
 
-### 5.3. Body bị cắt giữa chừng
+### 5.3. Truncated Body
 
 ```text
 {"orderId":"ORD-0001","items":[
 ```
 
-Phải phân biệt **body nhận đủ nhưng JSON sai cú pháp** với **response/request bị gián đoạn trên mạng** khiến body không đầy đủ. Phần mềm có thể báo lỗi parse trong cả hai trường hợp, nhưng nguyên nhân, khả năng retry và cách theo dõi sự cố khác nhau.
+Distinguish a **fully received body with broken JSON syntax** from a **network-interrupted request/response** yielding an incomplete body. Software may raise a parse error in both cases, yet root causes, retry safety, and incident monitoring differ.
 
-Một API thường trả `400 Bad Request` cho body JSON có cú pháp sai. Nếu `Content-Type` không được hỗ trợ (ví dụ gửi `text/plain` vào endpoint chỉ nhận JSON), `415 Unsupported Media Type` có thể phù hợp hơn. Bộ kiểm tra không nên trả lỗi nghiệp vụ “không đủ hàng” khi chưa giải mã thành công request.
+An API typically returns `400 Bad Request` for syntactically invalid JSON bodies. If `Content-Type` is unsupported (such as sending `text/plain` to a JSON-only endpoint), `415 Unsupported Media Type` is more appropriate. Validators must never return business errors like "insufficient stock" when the request failed to decode.
 
-## 6. Dữ liệu JSON hợp lệ nhưng không khớp schema
+## 6. Valid JSON That Fails the Schema
 
-Những ví dụ dưới đây **parse JSON thành công** nhưng phải bị từ chối theo schema đã công bố.
+The examples below **parse cleanly as JSON** yet must be rejected against the published schema.
 
-### 6.1. Thiếu trường bắt buộc
+### 6.1. Missing Required Field
 
 ```json
 {
@@ -357,9 +357,9 @@ Những ví dụ dưới đây **parse JSON thành công** nhưng phải bị t�
 }
 ```
 
-Thiếu `items`. Ràng buộc `required: ["orderId", "items", "requester"]` không được thỏa. Giá trị mặc định không tự xuất hiện chỉ vì schema biết trường đó; API cần quy định rõ có tự gán trường hay không.
+Missing `items`. The `required: ["orderId", "items", "requester"]` constraint is violated. Defaults do not materialize just because the schema knows the field; the API must state explicitly whether it populates fields automatically.
 
-### 6.2. Sai kiểu dữ liệu
+### 6.2. Wrong Data Type
 
 ```json
 {
@@ -369,9 +369,9 @@ Thiếu `items`. Ràng buộc `required: ["orderId", "items", "requester"]` khô
 }
 ```
 
-`"2"` là chuỗi dù nội dung trông như số. Với schema `type: "integer"`, kiểu này không hợp lệ. Nếu server tự ép `"2"` thành `2` mà không công bố, bên gọi có thể tiếp tục gửi dữ liệu sai và các client khác có hành vi khác nhau.
+`"2"` is a string even though it looks numeric. Under `type: "integer"`, this is invalid. If the server silently coerces `"2"` into `2` without publishing that rule, callers may keep sending malformed data and different clients will behave inconsistently.
 
-### 6.3. Giá trị đúng kiểu nhưng vượt giới hạn
+### 6.3. Right Type, Exceeds Bounds
 
 ```json
 {
@@ -381,9 +381,9 @@ Thiếu `items`. Ràng buộc `required: ["orderId", "items", "requester"]` khô
 }
 ```
 
-`101` là số nguyên, nhưng lớn hơn `maximum: 100`. **Đúng kiểu không đồng nghĩa đúng toàn bộ schema**.
+`101` is an integer, yet exceeds `maximum: 100`. **Right type does not mean valid against the whole schema.**
 
-### 6.4. Mảng trống
+### 6.4. Empty Array
 
 ```json
 {
@@ -393,9 +393,9 @@ Thiếu `items`. Ràng buộc `required: ["orderId", "items", "requester"]` khô
 }
 ```
 
-`items` vẫn là array nhưng vi phạm `minItems: 1`. Khác với trường thiếu, một mảng rỗng được client **cố ý gửi** và có thể mang ngữ nghĩa riêng; API phải định nghĩa rõ nếu muốn cho phép “không giữ hàng nào”.
+`items` is still an array, yet violates `minItems: 1`. Unlike an omitted field, an empty array is **intentionally sent** by the client and can carry distinct semantics; the API must define explicitly if "reserve nothing" were ever allowed.
 
-### 6.5. Sai định dạng mã
+### 6.5. Invalid Code Format
 
 ```json
 {
@@ -405,9 +405,9 @@ Thiếu `items`. Ràng buộc `required: ["orderId", "items", "requester"]` khô
 }
 ```
 
-Cả ba ID đều sai pattern. Đây là lỗi validation về **cú pháp định danh**, không phải bằng chứng các tài nguyên không tồn tại.
+All three IDs fail their patterns. This is an **identifier syntax** validation error, not proof that the resources do not exist.
 
-### 6.6. Trường bổ sung không được chấp nhận
+### 6.6. Disallowed Additional Field
 
 ```json
 {
@@ -418,9 +418,9 @@ Cả ba ID đều sai pattern. Đây là lỗi validation về **cú pháp đị
 }
 ```
 
-`debug` không được khai báo và schema chọn `additionalProperties: false`, nên request không hợp lệ. Nếu phía cung cấp muốn cho phép client thêm metadata mở rộng, cần đổi thiết kế schema có kiểm soát và thông báo tác động tương thích.
+`debug` is undeclared and the schema sets `additionalProperties: false`, making the request invalid. If the provider wants to let clients attach extension metadata, update the schema design deliberately and communicate compatibility impacts.
 
-### 6.7. `null` không đồng nghĩa trường vắng mặt
+### 6.7. `null` Is Not Synonymous with an Absent Field
 
 ```json
 {
@@ -434,11 +434,11 @@ Cả ba ID đều sai pattern. Đây là lỗi validation về **cú pháp đị
 }
 ```
 
-Trong schema ví dụ, `note` và `expiresAt` là **tùy chọn nhưng không nullable**. Bỏ trường đi là hợp lệ; gửi `null` thì sai kiểu. Nếu API muốn nhận `null`, cần diễn tả rõ, ví dụ `"type": ["string", "null"]` đối với trường tương ứng, đồng thời định nghĩa ý nghĩa của `null` theo nghiệp vụ.
+In this example schema, `note` and `expiresAt` are **optional but not nullable**. Omitting them is valid; sending `null` is a type mismatch. If the API wants to accept `null`, declare it explicitly—for example `"type": ["string", "null"]`—while defining the business meaning of `null`.
 
-Trong các API cập nhật bằng PATCH, `null` có thể có ý nghĩa **xóa thuộc tính** tùy định dạng patch (chẳng hạn JSON Merge Patch), khác với request tạo mới. Vì vậy, không sao chép máy móc schema `POST` sang `PATCH` mà chưa xét ngữ nghĩa cập nhật.
+In `PATCH` update APIs, `null` can mean **delete property** depending on patch format (such as JSON Merge Patch), differing from creation requests. Never copy a `POST` schema mechanically to `PATCH` without reviewing update semantics.
 
-### 6.8. Ngày có hình dạng chuỗi nhưng không hợp lệ
+### 6.8. String-Shaped Date That Is Invalid
 
 ```json
 {
@@ -449,13 +449,13 @@ Trong các API cập nhật bằng PATCH, `null` có thể có ý nghĩa **xóa 
 }
 ```
 
-Đây là JSON hợp lệ, và `expiresAt` có kiểu `string`, nhưng ngày 30/02 không tồn tại. **Nếu validator thực thi `date-time` như assertion hoặc server có kiểm tra thời gian RFC 3339**, request cần bị từ chối. Nếu thư viện coi `format` chỉ là annotation và server không bổ sung kiểm tra, lỗi này có thể lọt qua schema validation. Đó là một trường hợp cần kiểm thử cấu hình validator.
+This is valid JSON and `expiresAt` is a `string`, yet February 30 does not exist. **If the validator enforces `date-time` as an assertion or the server performs RFC 3339 date validation**, the request must be rejected. If the library treats `format` purely as an annotation and the server adds no check, this bug can slip past schema validation. That makes it a crucial test case for validator configuration.
 
-## 7. Hợp lệ theo schema nhưng sai ngữ nghĩa hoặc nghiệp vụ
+## 7. Schema-Valid Yet Semantically or Business-Invalid
 
-Schema mô tả cấu trúc, nhưng một request có thể không được phép thực hiện dù đúng mọi ràng buộc ở mục 2.
+A schema describes structure, yet a request may still be disallowed despite passing every constraint in Section 2.
 
-### 7.1. Hai dòng hàng trùng SKU
+### 7.1. Duplicate SKU Across Two Lines
 
 ```json
 {
@@ -468,9 +468,9 @@ Schema mô tả cấu trúc, nhưng một request có thể không được phé
 }
 ```
 
-Mỗi phần tử đều đúng schema và mảng có hai phần tử. Nhưng **nghiệp vụ ví dụ cấm lặp `sku`**, nên request sai ngữ nghĩa. Chú ý `uniqueItems: true` của JSON Schema, nếu thêm vào, chỉ cấm **hai phần tử JSON giống hệt nhau**; nó **không** bảo đảm các object có cùng `sku` nhưng khác `quantity` được coi là trùng theo khóa SKU. Muốn kiểm tra tính duy nhất theo một trường, phải dùng logic riêng hoặc một mô hình dữ liệu/schema khác thích hợp.
+Each item satisfies the schema and the array holds two elements. Yet **this example's business rules forbid duplicate `sku` entries**, making the request semantically invalid. Note that JSON Schema's `uniqueItems: true`, if added, only forbids **two identical JSON elements**; it **does not** treat two objects with the same `sku` and different `quantity` values as duplicates by SKU key. Enforcing uniqueness on one field requires custom logic or a different data/schema model.
 
-### 7.2. Số lượng đúng giới hạn nhưng kho thiếu hàng
+### 7.2. Quantity Within Bounds, Insufficient Warehouse Stock
 
 ```json
 {
@@ -480,9 +480,9 @@ Mỗi phần tử đều đúng schema và mảng có hai phần tử. Nhưng **
 }
 ```
 
-`quantity: 100` nằm đúng biên trên schema. Nhưng nếu kho chỉ còn 20 sản phẩm khả dụng, server phải từ chối theo **quy tắc tồn kho**. Không nên đổi schema `maximum` thành 20 theo dữ liệu kho biến động; `maximum: 100` giới hạn kích thước yêu cầu, còn tồn kho thực tế là trạng thái nghiệp vụ tại thời điểm xử lý.
+`quantity: 100` sits right at the schema's upper bound. Yet if the warehouse only holds 20 available units, the server must reject it under **inventory rules**. Do not mutate schema `maximum` to 20 based on fluctuating stock; `maximum: 100` bounds request size, whereas actual stock is business state at processing time.
 
-### 7.3. `expiresAt` đã qua hoặc quá xa
+### 7.3. `expiresAt` in the Past or Too Far Ahead
 
 ```json
 {
@@ -493,44 +493,44 @@ Mỗi phần tử đều đúng schema và mảng có hai phần tử. Nhưng **
 }
 ```
 
-Giả sử server nhận lúc `2026-11-27T09:00:00Z`, thời điểm hết hạn đã nằm trong quá khứ. Chuỗi đúng RFC 3339, nhưng không hợp lệ theo quy tắc “phải ở tương lai”. Tương tự, một thời điểm cách hiện tại 25 giờ cũng không thỏa giới hạn 24 giờ dù vẫn hợp lệ về schema.
+Suppose the server receives this at `2026-11-27T09:00:00Z`: the expiration is already in the past. The string is valid RFC 3339, yet violates "must be in the future." Similarly, an instant 25 hours ahead violates the 24-hour cap even while passing schema validation.
 
-### 7.4. Đúng dữ liệu nhưng không được quyền
+### 7.4. Valid Data, Unauthorized Caller
 
-Request có `requester.accountId: "ACC-091"` đúng schema không chứng minh token có quyền thao tác cho tài khoản đó. Một caller mang token của `ACC-092` mà cố yêu cầu giữ hàng cho `ACC-091` phải bị từ chối theo chính sách phân quyền. **Trả lỗi phù hợp và không làm lộ thông tin kho hoặc đơn của tài khoản khác**.
+A request with schema-valid `requester.accountId: "ACC-091"` does not prove the token is authorized for that account. A caller holding a token for `ACC-092` attempting to reserve stock for `ACC-091` must be rejected by authorization policy. **Return an appropriate error without leaking stock or order details of another account.**
 
-### 7.5. Đúng schema nhưng trạng thái đơn không cho phép
+### 7.5. Schema-Valid, Order State Disallows Action
 
-Đơn `ORD-0001` có thể đã `CANCELLED` hoặc đã có lượt giữ hàng đang hiệu lực. API phải xác định việc tạo lượt giữ mới là hợp lệ, xung đột hay yêu cầu đối chiếu. JSON Schema không thể tự xác minh trạng thái này từ body.
+Order `ORD-0001` might already be `CANCELLED` or already have an active reservation. The API must decide whether creating a new reservation is allowed, conflicting, or requires reconciliation. JSON Schema cannot verify this state from the body alone.
 
-| Tình huống | Schema | Nguyên nhân thất bại thực |
+| Scenario | Schema | Actual failure cause |
 | --- | --- | --- |
-| Hai object cùng `sku`, số lượng khác nhau | Có thể hợp lệ | Cấm SKU trùng theo quy tắc nghiệp vụ |
-| `quantity: 100` nhưng tồn kho 20 | Hợp lệ | Không đủ hàng |
-| `expiresAt` có định dạng đúng nhưng đã qua | Hợp lệ về cấu trúc/format | Thời gian không thỏa quy tắc |
-| `accountId` của tenant khác | Hợp lệ | Caller không có quyền |
-| `orderId` đúng mẫu nhưng đơn đã hủy | Hợp lệ | Trạng thái đơn không cho phép |
+| Two objects sharing `sku`, different quantities | May pass | Duplicate SKU forbidden by business rules |
+| `quantity: 100` with stock 20 | Valid | Insufficient inventory |
+| Properly formatted `expiresAt` in the past | Structurally/format-valid | Timestamp violates time rule |
+| `accountId` of another tenant | Valid | Caller lacks permission |
+| Pattern-valid `orderId` for cancelled order | Valid | Order state disallows operation |
 
-## 8. Dữ liệu biên khác nhau ở tầng giao thức, schema và nghiệp vụ
+## 8. Boundary Data Differs Across Protocol, Schema, and Business Layers
 
-Để phân loại đúng, nên dùng một chuỗi kiểm tra logic. Thứ tự thực thi thực tế có thể khác nhau vì server/gateway thường xác thực trước khi đọc toàn bộ body; sơ đồ dưới đây mô tả **loại điều kiện**, không áp đặt thứ tự triển khai duy nhất.
+To classify cleanly, use a logical check chain. Actual runtime execution order can vary because servers/gateways often authenticate before reading the full body; the diagram below depicts **condition categories**, not a single mandatory implementation order.
 
 ```mermaid
 flowchart TD
-    A["Client gửi HTTP request"] --> B{"HTTP, media type, body có đọc/parse được?"}
-    B -->|Không| E1["Lỗi giao thức/cú pháp: thường 400 hoặc 415"]
-    B -->|Có| C{"Dữ liệu đúng JSON Schema?"}
-    C -->|Không| E2["Lỗi cấu trúc: 400 hoặc 422 theo hợp đồng"]
-    C -->|Có| D{"Danh tính và quyền hợp lệ?"}
-    D -->|Không| E3["401/403 hoặc 404 che giấu theo chính sách"]
-    D -->|Có| F{"Điều kiện nghiệp vụ và trạng thái thỏa?"}
-    F -->|Không| E4["Lỗi nghiệp vụ: ví dụ 409"]
-    F -->|Có| G["Thực thi, trả kết quả thành công theo hợp đồng"]
+    A["Client sends HTTP request"] --> B{"HTTP, media type, body readable/parseable?"}
+    B -->|No| E1["Protocol/syntax error: usually 400 or 415"]
+    B -->|Yes| C{"Data matches JSON Schema?"}
+    C -->|No| E2["Structural error: 400 or 422 per contract"]
+    C -->|Yes| D{"Identity and permissions valid?"}
+    D -->|No| E3["401/403 or 404 concealed per policy"]
+    D -->|Yes| F{"Business conditions and state satisfied?"}
+    F -->|No| E4["Business error: e.g., 409"]
+    F -->|Yes| G["Execute, return success result per contract"]
 ```
 
-**Không được suy diễn mọi lỗi 4xx là sai schema.** `401` liên quan xác thực, `403` liên quan quyền, `404` có thể là tài nguyên không tồn tại hoặc bị che theo quyền, `409` thường mô tả xung đột trạng thái, còn `429` liên quan giới hạn lưu lượng. Mã HTTP là **tín hiệu**, còn `error.code` và hợp đồng là phần giải thích máy đọc được.
+**Never assume every 4xx error is a schema error.** `401` concerns authentication, `403` concerns permissions, `404` can mean missing or permission-hidden resource, `409` usually indicates state conflict, and `429` indicates rate limiting. HTTP status codes are **signals**, while `error.code` and the contract provide the machine-readable explanation.
 
-### 8.1. Ví dụ phản hồi cho lỗi cấu trúc
+### 8.1. Example Response for Structural Error
 
 ```http
 HTTP/1.1 400 Bad Request
@@ -540,24 +540,24 @@ X-Request-Id: req-3107
 {
   "error": {
     "code": "SCHEMA_VALIDATION_FAILED",
-    "message": "Dữ liệu đầu vào không hợp lệ",
+    "message": "Invalid input data",
     "requestId": "req-3107",
     "violations": [
       {
         "path": "/items/0/quantity",
         "rule": "maximum",
-        "message": "quantity không được lớn hơn 100"
+        "message": "quantity must not exceed 100"
       }
     ]
   }
 }
 ```
 
-`path` trong ví dụ dùng cách viết kiểu **JSON Pointer** để chỉ vị trí trường; cấu trúc `error` là **quy ước ứng dụng minh họa**, không phải mẫu bắt buộc của HTTP. Một API có thể dùng `422 Unprocessable Content` cho một số dạng validation; phải công bố cách chọn mã nhất quán.
+`path` here uses **JSON Pointer**-style syntax to locate the failing field; the `error` structure is an **illustrative application convention**, not a mandatory HTTP template. An API might use `422 Unprocessable Content` for certain validation failures; publish consistent status selection rules.
 
-Phản hồi không nên echo toàn bộ body chứa dữ liệu cá nhân, secret hoặc token vào log và `violations`. Với dữ liệu nhạy cảm, có thể chỉ trả tên trường và mã quy tắc; thông tin có thể tiết lộ sự tồn tại/tồn kho cũng phải giới hạn theo quyền.
+Responses should not echo entire bodies containing personal data, secrets, or tokens into logs and `violations`. For sensitive fields, return only field names and rule codes; information that could reveal resource existence or inventory levels must also be permission-scoped.
 
-### 8.2. Ví dụ phản hồi cho xung đột nghiệp vụ
+### 8.2. Example Response for Business Conflict
 
 ```http
 HTTP/1.1 409 Conflict
@@ -567,55 +567,55 @@ X-Request-Id: req-3108
 {
   "error": {
     "code": "INSUFFICIENT_STOCK",
-    "message": "Không đủ tồn kho khả dụng",
+    "message": "Insufficient available stock",
     "requestId": "req-3108"
   }
 }
 ```
 
-Nếu hợp đồng cam kết không tạo lượt giữ mới khi trả `INSUFFICIENT_STOCK`, client có thể đưa người dùng tới hướng giảm số lượng hoặc đổi sản phẩm. **Không retry liên tục cùng request `quantity: 100`** chỉ vì response không phải 2xx. Nếu trạng thái kho thay đổi về sau, đó là một bối cảnh nghiệp vụ mới cần đánh giá riêng.
+When the contract guarantees no reservation is created upon `INSUFFICIENT_STOCK`, the client can guide the user to lower the quantity or pick another product. **Do not blindly retry the same `quantity: 100` request** merely because the status was non-2xx. If stock levels change later, that is a new business context requiring separate evaluation.
 
-## 9. Ma trận kiểm thử toàn diện cho dữ liệu mẫu
+## 9. Comprehensive Test Matrix for Sample Data
 
-Với mỗi tình huống, cần xác nhận ít nhất **kết quả validation**, **status/mã lỗi dự kiến** và **không phát sinh tác dụng phụ khi bị từ chối** nếu hợp đồng cam kết như vậy.
+For every case, verify at least **validation outcome**, **expected status/error code**, and **absence of unintended side effects on rejection** when promised by the contract.
 
-| Mã test | Dữ liệu/thao tác | Schema dự kiến | Kết quả tổng thể cần kiểm tra |
+| Test ID | Data / operation | Expected schema result | Overall outcome to verify |
 | --- | --- | --- | --- |
-| V01 | Minimal request với `quantity: 1` | Pass | Thành công nếu có quyền và đủ tồn kho |
-| V02 | Hai SKU khác nhau, `quantity: 2` và `5` | Pass | Tạo một lượt giữ đúng các dòng |
-| B01 | `quantity: 0` | Fail | Lỗi ranh giới `minimum` |
-| B02 | `quantity: 1` | Pass | Chấp nhận biên dưới |
-| B03 | `quantity: 100` | Pass | Chấp nhận schema; nghiệp vụ có thể từ chối do tồn |
-| B04 | `quantity: 101` | Fail | Lỗi ranh giới `maximum` |
-| B05 | `items: []` | Fail | Lỗi `minItems` |
-| B06 | `items` có 20 phần tử đúng mẫu | Pass | Chấp nhận biên trên |
-| B07 | `items` có 21 phần tử | Fail | Lỗi `maxItems` |
-| B08 | Bỏ `requester.note` | Pass | Trường tùy chọn |
-| B09 | `requester.note: ""` | Fail | Có mặt nhưng vi phạm `minLength` |
-| B10 | `note` dài đúng 200 ký tự | Pass | Chấp nhận biên trên |
-| B11 | `note` dài 201 ký tự | Fail | Lỗi `maxLength` |
-| B12 | `orderId: "ORD-123"` | Fail | Dưới số ký tự tối thiểu sau tiền tố |
-| B13 | `orderId` có 12 ký tự hậu tố đúng mẫu | Pass | Chấp nhận mẫu biên trên |
-| B14 | `orderId` có 13 ký tự hậu tố | Fail | Quá số ký tự cho phép |
-| I01 | JSON thiếu dấu phẩy | Không parse được | `400` cho cú pháp |
-| I02 | `quantity: "2"` | Fail | Lỗi kiểu dữ liệu |
-| I03 | `quantity: null` | Fail | Không cho phép `null` |
-| I04 | Thiếu `items` | Fail | Lỗi `required` |
-| I05 | Có trường `debug` | Fail | Lỗi `additionalProperties` |
-| I06 | `expiresAt` là 30/02 | Fail nếu kiểm tra `date-time` như assertion | Xác minh validator thực thi kiểm tra format |
-| S01 | Hai phần tử trùng `sku` | Pass | Bị từ chối theo quy tắc duy nhất nghiệp vụ |
-| S02 | Số lượng đúng schema nhưng thiếu tồn | Pass | `409 INSUFFICIENT_STOCK` theo hợp đồng ví dụ |
-| S03 | `expiresAt` trong quá khứ | Pass về cấu trúc và định dạng | Từ chối theo quy tắc thời gian |
-| S04 | Token thuộc tài khoản khác | Pass | Từ chối theo quyền; không lộ dữ liệu |
-| S05 | Đơn đã `CANCELLED` | Pass | Từ chối do trạng thái nghiệp vụ |
+| V01 | Minimal request with `quantity: 1` | Pass | Succeeds if authorized and stock is sufficient |
+| V02 | Two distinct SKUs, `quantity: 2` and `5` | Pass | Creates one reservation with accurate lines |
+| B01 | `quantity: 0` | Fail | `minimum` boundary error |
+| B02 | `quantity: 1` | Pass | Lower bound accepted |
+| B03 | `quantity: 100` | Pass | Schema accepted; business may reject on stock |
+| B04 | `quantity: 101` | Fail | `maximum` boundary error |
+| B05 | `items: []` | Fail | `minItems` error |
+| B06 | `items` with 20 valid elements | Pass | Upper bound accepted |
+| B07 | `items` with 21 elements | Fail | `maxItems` error |
+| B08 | Omit `requester.note` | Pass | Optional field |
+| B09 | `requester.note: ""` | Fail | Present yet violates `minLength` |
+| B10 | `note` exactly 200 chars | Pass | Upper bound accepted |
+| B11 | `note` 201 chars | Fail | `maxLength` error |
+| B12 | `orderId: "ORD-123"` | Fail | Below min length after prefix |
+| B13 | `orderId` with 12-char pattern-valid suffix | Pass | Pattern upper bound accepted |
+| B14 | `orderId` with 13-char suffix | Fail | Exceeds allowed length |
+| I01 | JSON missing comma | Unparseable | `400` for syntax |
+| I02 | `quantity: "2"` | Fail | Data type error |
+| I03 | `quantity: null` | Fail | `null` disallowed |
+| I04 | Missing `items` | Fail | `required` error |
+| I05 | Extra `debug` field | Fail | `additionalProperties` error |
+| I06 | `expiresAt` is Feb 30 | Fail if `date-time` enforced as assertion | Verify validator enforces format check |
+| S01 | Two items with duplicate `sku` | Pass | Rejected by business uniqueness rule |
+| S02 | Schema-valid quantity exceeding stock | Pass | `409 INSUFFICIENT_STOCK` per example contract |
+| S03 | `expiresAt` in the past | Structurally/format-valid | Rejected by timestamp rule |
+| S04 | Token belonging to another account | Pass | Rejected by authorization; no data leak |
+| S05 | Order already `CANCELLED` | Pass | Rejected due to business state |
 
-**Điều kiện cần thiết cho test:** cố định dữ liệu nền (tồn kho, trạng thái đơn, danh tính caller) và đóng băng/kiểm soát đồng hồ khi kiểm thử `expiresAt`. Nếu không, cùng bộ dữ liệu có thể cho kết quả khác nhau vì thời gian hoặc tồn kho thay đổi, khiến test thiếu ổn định.
+**Test prerequisites:** fix baseline fixtures (inventory, order states, caller identity) and freeze/control clocks when testing `expiresAt`. Otherwise, the exact same dataset can yield varying outcomes as time or stock changes, causing flaky tests.
 
-## 10. Viết test tự động thay vì sao chép hàng trăm JSON
+## 10. Writing Automated Tests Instead of Copying Hundreds of JSONs
 
-Với ứng dụng có thư viện JSON Schema validator tương thích Draft 2020-12, có thể dùng **table-driven testing**: tạo một request hợp lệ làm nền, thay đổi một thuộc tính cho mỗi case, chạy validation, so kết quả dự kiến.
+With a Draft 2020-12-compatible JSON Schema validator library, use **table-driven testing**: define one valid base request, mutate one property per test case, run validation, and compare against expected results.
 
-### 10.1. Mã giả kiểm tra schema
+### 10.1. Schema Check Pseudocode
 
 ```text
 baseRequest = {
@@ -640,17 +640,17 @@ for each testCase:
   assert actualPass == testCase.expectSchemaPass
 ```
 
-Đây là **mã giả**, không phải một chương trình chạy độc lập vì `deepCopy`, `applyChange` và `validateJsonSchema` phải được hiện thực bằng thư viện phù hợp. Phân loại riêng các test nghiệp vụ: chúng cần môi trường server mô phỏng tồn kho, xác thực/ủy quyền và trạng thái đơn hàng, không chỉ chạy JSON Schema validator.
+This is **pseudocode**, not a standalone runnable program, because `deepCopy`, `applyChange`, and `validateJsonSchema` must be implemented using suitable libraries. Separate business tests: they require a server environment simulating stock, authentication/authorization, and order state—not just running a JSON Schema validator.
 
-### 10.2. So sánh chính xác dữ liệu mong đợi
+### 10.2. Assert Exact Expected Outcomes
 
-Không nên kiểm thử mỗi việc server “trả lỗi” bằng một assert chung. Với request sai kiểu, nên xác nhận server chỉ ra `/items/0/quantity` và rule `type`; với dữ liệu biên 101, rule `maximum`. Với lỗi nghiệp vụ, assert mã ổn định như `INSUFFICIENT_STOCK` thay vì so nguyên văn chuỗi tiếng Việt có thể được dịch.
+Do not test merely that the server "returned an error" with a generic assertion. For wrong-type inputs, verify the server points to `/items/0/quantity` and rule `type`; for boundary `101`, rule `maximum`. For business errors, assert stable codes like `INSUFFICIENT_STOCK` rather than matching localized display prose verbatim.
 
-Khi gửi request không hợp lệ, còn nên kiểm tra **không tạo reservation** và không làm giảm tồn kho. Tuy vậy, phải lấy hậu điều kiện từ **hợp đồng của API cụ thể**: một giao dịch có validation nhiều bước có thể có log/audit ngay cả khi bị từ chối; điều cần tránh là các hiệu ứng nghiệp vụ trái với lời cam kết.
+When sending invalid requests, also verify **no reservation was created** and inventory did not decrease. Still, derive postconditions from **the specific API's contract**: a multi-step transaction might record audit logs even when rejected; what must be avoided are business side effects violating commitments.
 
-### 10.3. Kiểm thử response schema, không chỉ request
+### 10.3. Test Response Schemas, Not Just Requests
 
-Server có thể chấp nhận request hợp lệ nhưng trả response không phù hợp, ví dụ:
+A server might accept a valid request yet return a non-conforming response, such as:
 
 ```json
 {
@@ -662,29 +662,29 @@ Server có thể chấp nhận request hợp lệ nhưng trả response không p
 }
 ```
 
-Nếu hợp đồng response yêu cầu `reservationId` và `quantity` có kiểu khác, đây là **vi phạm hợp đồng ở phía cung cấp**. Cần kiểm tra cả body phản hồi thành công và lỗi, status HTTP, `Content-Type`, `Location` khi tạo tài nguyên, và cách xử lý body trống ở `204 No Content` nếu endpoint cho phép.
+If the response contract requires `reservationId` and `quantity` to have different types, this is a **provider-side contract violation**. Test both success and error response bodies, HTTP statuses, `Content-Type`, `Location` on resource creation, and empty-body handling on `204 No Content` if supported.
 
-## 11. Các trường hợp dễ bỏ sót khi có nhiều hệ thống và ngôn ngữ
+## 11. Edge Cases Often Missed Across Multiple Systems and Languages
 
-### 11.1. Phân biệt `0`, `false`, `""`, `null` và trường không có
+### 11.1. Distinguishing `0`, `false`, `""`, `null`, and Absent Fields
 
-Năm trường hợp này khác nhau trong JSON:
+These five cases differ in JSON:
 
-| Biểu diễn | Kiểu JSON / trạng thái | Rủi ro triển khai |
+| Representation | JSON type / state | Implementation risk |
 | --- | --- | --- |
-| `0` | `number` | Có thể là giá trị hợp lệ ở miền khác; không nên xem như trường “thiếu” vì falsy |
-| `false` | `boolean` | Có ý nghĩa phủ định rõ ràng; không nên bỏ khi serialize chỉ vì falsy |
-| `""` | `string` rỗng | Có thể sai `minLength` nhưng khác `null` |
-| `null` | Kiểu `null` | Không đồng nghĩa vắng mặt nếu schema/semantics khác |
-| Không có field | Thuộc tính vắng mặt | Hợp lệ hay sai phụ thuộc `required` và quy ước default |
+| `0` | `number` | May be valid in another domain; must not be treated as "missing" due to falsiness |
+| `false` | `boolean` | Explicit negative value; must not be omitted during serialization due to falsiness |
+| `""` | Empty `string` | May violate `minLength` yet differs from `null` |
+| `null` | `null` type | Not synonymous with absent if schema/semantics differ |
+| Field omitted | Property absent | Valid or invalid depends on `required` and default rules |
 
-Trong một số ngôn ngữ, code kiểu `if (!value)` có thể gộp nhiều giá trị ở trên và xử lý sai. Validation API cần phân biệt **trường tồn tại**, **kiểu giá trị** và **ràng buộc của giá trị**.
+In some languages, `if (!value)` conflates several of the above and misbehaves. API validation must separate **field presence**, **value type**, and **value constraints**.
 
-### 11.2. Số lớn và độ chính xác
+### 11.2. Large Numbers and Precision
 
-JSON có kiểu `number` nhưng không có kiểu số thập phân tiền tệ riêng. Những số nguyên rất lớn có thể vượt vùng biểu diễn chính xác của một số runtime sử dụng IEEE 754 binary64, ví dụ JavaScript. Cần quy định phạm vi số an toàn, và với tiền tệ thường cân nhắc **số nguyên đơn vị nhỏ nhất** kèm đơn vị tiền hoặc biểu diễn thập phân dưới dạng chuỗi có quy tắc riêng.
+JSON has a `number` type without a dedicated currency decimal type. Very large integers can exceed the exact precision range of IEEE 754 binary64 runtimes such as JavaScript. Define safe numeric bounds, and for money consider **minor-unit integers** with currency or decimal string representations with explicit rules.
 
-Ví dụ tiền được biểu diễn bằng:
+Example monetary representation:
 
 ```json
 {
@@ -693,39 +693,39 @@ Ví dụ tiền được biểu diễn bằng:
 }
 ```
 
-Trường này chỉ có nghĩa khi hợp đồng định nghĩa **`amountMinor` dùng đơn vị nào cho `currency`**. Không thể chỉ nhìn `150000` mà quyết định số tiền đúng. Trong API giữ hàng ở bài này, `quantity` là số đếm sản phẩm, không phải tiền hoặc số hộp; tên và kiểu cũng chưa đủ nếu đơn vị bị hiểu sai.
+This field makes sense only when the contract defines **which unit `amountMinor` uses for `currency`**. Looking at `150000` alone is insufficient to determine the monetary amount. In this lesson's reservation API, `quantity` is a product item count, not money or box count; name and type alone are not enough if units are misunderstood.
 
-### 11.3. Dữ liệu Unicode, khoảng trắng và chuẩn hóa
+### 11.3. Unicode Data, Whitespace, and Normalization
 
-Chuỗi tên hoặc ghi chú có thể chứa tiếng Việt, emoji, dấu cách đầu/cuối hoặc tổ hợp ký tự Unicode tương đương về hiển thị nhưng khác biểu diễn. Nếu nghiệp vụ cần trim, chuẩn hóa Unicode, cấm ký tự điều khiển hoặc giới hạn độ dài khi hiển thị, hãy **đưa quy tắc đó vào hợp đồng và test**. Không được âm thầm trim mọi trường, nhất là mật khẩu, chữ ký hoặc định danh mà whitespace có thể có ý nghĩa.
+Names or notes may contain Vietnamese diacritics, emoji, leading/trailing spaces, or visually equivalent Unicode sequences with different code-point representations. If business rules require trimming, Unicode normalization, forbidding control characters, or display length caps, **put those rules into the contract and tests**. Never silently trim every field, especially passwords, signatures, or identifiers where whitespace can be significant.
 
-### 11.4. Thuộc tính trùng tên và thứ tự khóa
+### 11.4. Duplicate Property Names and Key Order
 
-Một JSON object không được dùng thứ tự thuộc tính làm ý nghĩa nghiệp vụ. Ví dụ server không nên yêu cầu `orderId` xuất hiện trước `items` nếu schema không nói đến điều đó. Nếu request chứa **hai khóa JSON giống nhau** trong cùng object, các parser có thể xử lý khác nhau; một số lấy giá trị cuối, một số báo lỗi. Hệ thống tích hợp nên có chính sách rõ (thường từ chối đầu vào mơ hồ), nhất là trước khi xác minh chữ ký hoặc kiểm tra quyền.
+A JSON object must never use property ordering as business meaning. For example, the server should not require `orderId` to appear before `items` unless a custom contract dictates it. If a request contains **two identical JSON keys** inside the same object, parsers behave differently; some keep the last value while others error. Integrating systems should enforce a clear policy (usually rejecting ambiguous input), especially before verifying signatures or authorization.
 
-### 11.5. Metadata HTTP và kích thước request
+### 11.5. HTTP Metadata and Request Size
 
-Schema không thay thế quy tắc giao thức: `Content-Type`, encoding, giới hạn body, auth, request ID và idempotency đều phải được xử lý. Một JSON hợp lệ nhưng có body quá lớn có thể bị từ chối `413 Content Too Large`; một request đúng schema nhưng thiếu token có thể nhận `401 Unauthorized`. Không nên báo mọi trường hợp này thành `SCHEMA_VALIDATION_FAILED`.
+Schemas do not replace protocol rules: `Content-Type`, encoding, body limits, auth, request IDs, and idempotency must all be handled. Valid JSON with an oversized body may be rejected with `413 Content Too Large`; a schema-valid request missing a token may receive `401 Unauthorized`. Never label all of those as `SCHEMA_VALIDATION_FAILED`.
 
-## 12. Tương thích schema: ví dụ thay đổi có thể phá hợp đồng
+## 12. Schema Compatibility: Examples of Contract-Breaking Changes
 
-| Thay đổi từ phiên bản hiện tại | Tác động có thể xảy ra |
+| Change from current version | Possible impact |
 | --- | --- |
-| Đổi `quantity` từ integer sang string | Client gửi số đúng hợp đồng cũ có thể bị từ chối; phá tương thích |
-| Giảm `maximum` từ 100 xuống 50 | Các request hợp lệ với 51–100 trước đó trở thành không hợp lệ |
-| Đổi `items.minItems` từ 1 thành 2 | Request một SKU hợp lệ trước đây bị từ chối |
-| Biến `requester.note` từ tùy chọn thành bắt buộc | Client cũ bỏ `note` bị lỗi `required` |
-| Cho phép thêm `metadata` tùy chọn | Có thể mở rộng tương thích nếu server/client và chính sách trường bổ sung phù hợp |
-| Đổi `additionalProperties` từ `false` sang `true` | Server nới nhận input, nhưng cần cân nhắc bảo mật và xử lý dữ liệu không mong đợi |
-| Siết regex `orderId` hoặc thay không gian ID | ID hợp lệ trước đây có thể không hợp lệ |
-| Đổi ý nghĩa `expiresAt` từ UTC sang múi giờ địa phương | Rủi ro ngữ nghĩa lớn dù kiểu `string` không đổi |
-| Thêm giá trị enum vào response | Client cũ có thể không xử lý được nếu giả định danh sách enum đóng |
+| Change `quantity` from integer to string | Clients sending numbers per old contract get rejected; breaks compatibility |
+| Lower `maximum` from 100 to 50 | Previously valid requests with 51–100 become invalid |
+| Change `items.minItems` from 1 to 2 | Previously valid single-SKU requests fail |
+| Change `requester.note` from optional to required | Old clients omitting `note` hit `required` errors |
+| Allow adding optional `metadata` | Can evolve compatibly if server/client and extra-field policies align |
+| Change `additionalProperties` from `false` to `true` | Server relaxes input acceptance, yet requires security and unexpected-data review |
+| Tighten `orderId` regex or change ID space | Previously valid IDs may become invalid |
+| Change `expiresAt` meaning from UTC to local time | Severe semantic risk even though `string` type did not change |
+| Add enum value to response | Old clients may break if assuming a closed enum list |
 
-**Hợp đồng có nhiều lớp:** cú pháp/schema, ý nghĩa trường, hành vi/lỗi và bảo mật. Một thay đổi nhìn như “chỉ sửa validation” có thể phá luồng nghiệp vụ của consumer. Trước khi áp dụng, cần có bộ test valid/invalid ở hai phía, thông báo đối tác, và kế hoạch chuyển đổi nếu thay đổi không tương thích.
+**Contracts have multiple layers:** syntax/schema, field meaning, behavior/errors, and security. A change that looks like "just tightening validation" can break consumer workflows. Before rolling out, test valid/invalid sets on both sides, notify partners, and plan migrations for incompatible changes.
 
-## 13. Bài tập thực hành: thiết kế bộ ví dụ riêng
+## 13. Practice Exercise: Designing Your Own Example Set
 
-Một API giao vận nhận:
+A shipping API accepts:
 
 ```json
 {
@@ -736,46 +736,46 @@ Một API giao vận nhận:
       "fragile": false
     }
   ],
-  "deliveryNote": "Gọi trước khi giao"
+  "deliveryNote": "Call before delivery"
 }
 ```
 
-Giả sử hợp đồng quy định:
+Suppose the contract specifies:
 
-- `shipmentId` là chuỗi không rỗng theo pattern được công bố.
-- `packages` có 1–10 phần tử.
-- `weightGrams` là số nguyên từ 1 đến 30.000, tính cả hai đầu.
-- `fragile` là boolean bắt buộc.
-- `deliveryNote` tùy chọn, nếu có dài không quá 300 ký tự; chuỗi rỗng được phép trong tình huống này.
-- Tổng trọng lượng toàn kiện không vượt 50.000 gram; mỗi shipment chỉ thuộc bên gọi được phân quyền.
+- `shipmentId` is a non-empty string matching a published pattern.
+- `packages` has 1–10 elements.
+- `weightGrams` is an integer from 1 to 30,000, inclusive.
+- `fragile` is a required boolean.
+- `deliveryNote` is optional, up to 300 characters if present; an empty string is allowed in this scenario.
+- Total shipment weight cannot exceed 50,000 grams; each shipment belongs only to an authorized caller.
 
-Hãy lập **ít nhất 12 test case**, chia thành: 3 hợp lệ, 4 biên (gồm cả biên hợp lệ và vượt biên), 3 sai kiểu/schema, 2 sai nghiệp vụ hoặc quyền.
+Create **at least 12 test cases**, split into: 3 valid, 4 boundary (both valid bounds and out-of-bounds), 3 type/schema errors, and 2 business or authorization errors.
 
-Các câu hỏi kiểm tra:
+Check questions:
 
-1. `packages` có 10 phần tử, mỗi phần tử `weightGrams: 30000` có hợp lệ schema không? Có hợp lệ nghiệp vụ về **tổng trọng lượng** không?
-2. `fragile: "false"` có tương đương `false` không?
-3. `deliveryNote` vắng mặt, `null` và `""` có bắt buộc đồng nghĩa không?
-4. Với trọng lượng `0` và `30001`, nên dùng loại validation nào?
-5. Nếu token không có quyền với `shipmentId`, có thể bỏ qua kiểm tra quyền vì schema đúng không?
+1. Is `packages` with 10 elements each having `weightGrams: 30000` schema-valid? Is it business-valid for **total weight**?
+2. Is `fragile: "false"` equivalent to `false`?
+3. Must `deliveryNote` omitted, `null`, and `""` mean the same thing?
+4. For weights `0` and `30001`, which validation category applies?
+5. If the token lacks permission for `shipmentId`, can authorization be skipped because the schema passed?
 
-**Gợi ý đáp án:** mảng 10 phần tử có thể hợp lệ về số phần tử và từng trọng lượng 30.000 cũng đúng biên của mỗi phần tử, nhưng **tổng 300.000 gram vượt giới hạn 50.000**, nên không hợp lệ nghiệp vụ. `"false"` là chuỗi, không phải boolean. Trường vắng mặt chỉ tương đương `null`/`""` nếu hợp đồng nói rõ. `0`/`30001` vi phạm giới hạn số. Quyền luôn cần được xác minh độc lập với schema.
+**Suggested answers:** an array of 10 items each with weight 30,000 satisfies both element-count and per-item weight bounds, yet **the 300,000-gram total exceeds the 50,000 limit**, making it business-invalid. `"false"` is a string, not a boolean. Omitted fields equal `null`/`""` only if explicitly stated by the contract. `0`/`30001` violate numeric bounds. Authorization must always be verified independently of schemas.
 
-## 14. Checklist trước khi bàn giao hợp đồng dữ liệu
+## 14. Checklist Before Handing Over a Data Contract
 
-1. **Có ví dụ hợp lệ tối thiểu và đầy đủ:** thể hiện trường bắt buộc, trường tùy chọn, kiểu và ý nghĩa.
-2. **Có cả biên được chấp nhận lẫn biên bị từ chối:** minimum/maximum, minItems/maxItems, minLength/maxLength, pattern, ngày giờ.
-3. **Có ví dụ sai ở nhiều tầng:** cú pháp JSON, media type, schema, ngữ nghĩa, quyền và trạng thái nghiệp vụ.
-4. **Phân biệt null, thiếu field, chuỗi rỗng và giá trị 0:** không dựa vào truthiness của ngôn ngữ.
-5. **Validator thực thi đúng tiêu chuẩn và cấu hình:** đặc biệt `format`, số nguyên, Unicode, thuộc tính bổ sung và duplicate keys.
-6. **Phản hồi lỗi ổn định và có ích:** HTTP status phù hợp, mã lỗi máy đọc được, đường dẫn field nếu an toàn, request ID.
-7. **Không có hiệu ứng nghiệp vụ sai khi request bị từ chối:** kiểm tra tồn kho, trạng thái, dữ liệu liên quan và tính nguyên tử theo hợp đồng.
-8. **Bảo vệ dữ liệu nhạy cảm:** không echo token/payload vào lỗi hoặc log; kiểm tra quyền theo đối tượng.
-9. **Có ma trận test và dữ liệu nền kiểm soát:** đồng hồ, tồn kho, trạng thái, danh tính và quota.
-10. **Đánh giá tương thích khi đổi schema:** ranh giới hợp lệ hôm nay không được âm thầm biến thành lỗi cho client ngày mai.
+1. **Include minimal and full valid examples:** demonstrate required fields, optional fields, types, and meanings.
+2. **Include both accepted and rejected boundaries:** minimum/maximum, minItems/maxItems, minLength/maxLength, patterns, and timestamps.
+3. **Include invalid examples across layers:** JSON syntax, media type, schema, semantics, authorization, and business state.
+4. **Distinguish `null`, absent field, empty string, and `0`:** never rely on language truthiness.
+5. **Validators enforce standards and settings accurately:** especially `format`, integers, Unicode, additional properties, and duplicate keys.
+6. **Stable and helpful error responses:** proper HTTP status, machine-readable error code, safe field path, request ID.
+7. **No bad business side effects on rejected requests:** check stock, state, related records, and atomicity per contract.
+8. **Protect sensitive data:** never echo tokens/payloads into errors or logs; enforce object-level authorization.
+9. **Maintain a test matrix and controlled fixtures:** clock, stock, state, identities, and quotas.
+10. **Assess compatibility on schema changes:** today's valid boundary must not silently turn into tomorrow's client error.
 
-## 15. Tổng kết
+## 15. Summary
 
-**Ví dụ dữ liệu hợp lệ** chứng minh một request đáp ứng các yêu cầu đã cam kết; **dữ liệu biên** giúp tìm lỗi tại điểm chuyển giữa được phép và bị từ chối; **dữ liệu không hợp lệ** giúp xác định server phát hiện và giải thích đúng nguyên nhân. Cần phân biệt **JSON hợp lệ**, **khớp JSON Schema** và **được phép thực hiện về nghiệp vụ**: ba mức này không tự đồng nhất.
+**Valid data examples** prove a request meets committed requirements; **boundary data** uncovers bugs at the threshold between allowed and rejected; **invalid data** verifies the server detects and explains root causes accurately. Distinguish **valid JSON**, **JSON Schema compliance**, and **business-permitted execution**: these three levels are not identical.
 
-Trong API tích hợp, một hợp đồng dữ liệu tốt không chỉ liệt kê kiểu mà còn công bố giới hạn, ý nghĩa trường, quy tắc `null`/trường thiếu, thời gian, quyền, mã lỗi và hậu điều kiện xử lý. Kết hợp ví dụ thực tế với ma trận kiểm thử giúp hai hệ thống trao đổi dữ liệu đáng tin cậy, hạn chế lỗi sản xuất và quản lý thay đổi tương thích khi API phát triển.
+In integration APIs, a solid data contract not only lists types, but also publishes bounds, field meanings, `null`/missing rules, timestamps, permissions, error codes, and postconditions. Combining realistic examples with a test matrix enables two systems to exchange data reliably, limit production incidents, and manage compatible changes as the API grows.

@@ -1,61 +1,61 @@
-# Chọn context an toàn và kiểm tra cụm đích trước khi thay đổi
+# Selecting Context Safely and Verifying the Target Cluster Before Making Changes
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Bạn mở terminal, gõ `kubectl apply -f deployment.yaml` và nhận thông báo `configured`. Nhưng Deployment vừa được cập nhật ở **cluster nào**, trong **namespace nào**, dưới **danh tính có quyền gì**? Nếu máy đang lưu nhiều kubeconfig hoặc CI đang dùng một tài khoản khác, trả lời sai ba câu hỏi này có thể khiến một thay đổi vốn dành cho môi trường thử nghiệm đi vào production.
+You open a terminal, type `kubectl apply -f deployment.yaml`, and get back `configured`. But in **which cluster**, in **which namespace**, and under **which identity and permissions** was that Deployment just updated? If your machine stores multiple kubeconfigs or CI uses a different account, answering those three questions incorrectly can send a change meant for testing straight into production.
 
-Bài học thuộc chương **kubectl và kubeconfig**, trong module điều phối Kubernetes. Trọng tâm là chọn chính xác đích thao tác trước khi triển khai, cập nhật, giám sát hoặc khắc phục sự cố Pod, Deployment, Service, networking, lưu trữ, scheduling, RBAC và autoscaling.
+This lesson belongs to the **kubectl and kubeconfig** chapter in the Kubernetes orchestration module. Its focus is accurately selecting the operation target before deploying, updating, monitoring, or troubleshooting Pods, Deployments, Services, networking, storage, scheduling, RBAC, and autoscaling.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích sự liên hệ giữa **kubeconfig**, `cluster`, `user`, `context`, `current-context` và `namespace`.
-- Liệt kê context, xác định context đang chọn, tra cứu API server của cluster đích và hiểu vì sao tên context chỉ là bí danh.
-- Dùng `--context`, `--namespace`/`-n` và `--kubeconfig` để hạn chế phụ thuộc vào cấu hình mặc định.
-- Phân biệt việc chọn đúng API server với việc xác minh danh tính, quyền RBAC, namespace và tài nguyên đích.
-- Xây dựng **preflight** gồm bước đọc không gây thay đổi, xem khác biệt, server-side dry-run và kiểm tra lại trước khi áp dụng.
-- Nhận biết các lỗi thường gặp: sai context, thông tin đăng nhập hết hạn, lỗi TLS, namespace không tồn tại, thiếu quyền, kết quả rỗng do đọc sai namespace.
-- Thực hành trên cluster lab riêng và dùng một quy trình có thể lặp lại trong terminal hoặc CI/CD.
+- Explain the relationship between **kubeconfig**, `cluster`, `user`, `context`, `current-context`, and `namespace`.
+- List contexts, identify the currently selected context, look up the target cluster's API server, and understand why a context name is only an alias.
+- Use `--context`, `--namespace`/`-n`, and `--kubeconfig` to avoid relying on default configuration.
+- Distinguish selecting the right API server from verifying identity, RBAC permissions, target namespace, and target resources.
+- Build a **preflight** workflow consisting of non-mutating reads, diffs, server-side dry-run, and post-apply re-verification.
+- Recognize common errors: wrong context, expired credentials, TLS errors, nonexistent namespace, insufficient permissions, and empty output from reading the wrong namespace.
+- Practice on a dedicated lab cluster and apply a repeatable workflow in the terminal or CI/CD.
 
-**Yêu cầu nền:** biết dùng terminal, hiểu Pod/Deployment/Service và có `kubectl`. Phần lý thuyết và lệnh chỉ đọc áp dụng với một cluster bạn được cấp quyền; phần tạo/xóa tài nguyên chỉ dùng trên cluster lab thuộc quyền quản lý của bạn.
+**Prerequisites:** familiarity with the terminal, basic understanding of Pod/Deployment/Service, and `kubectl` installed. The theory and read-only commands apply to any cluster where you are granted access; resource creation and deletion apply only to a lab cluster under your own management.
 
-## 1. Vấn đề: kubectl luôn cần biết “đích” của yêu cầu
+## 1. The problem: kubectl always needs to know the request's "target"
 
-`kubectl` là **client** của Kubernetes API. Nó không tự phán đoán môi trường bạn muốn quản trị từ thư mục hiện tại, tên repo, tên file manifest hoặc biến `NODE_ENV` của ứng dụng. Nếu bạn không chỉ rõ, nó dùng cấu hình hiện hành để lựa chọn đích.
+`kubectl` is a Kubernetes API **client**. It does not guess which environment you intend to manage from your current working directory, repository name, manifest filename, or an application's `NODE_ENV` variable. If you do not specify one, it uses the active configuration to choose the target.
 
-Giả sử một kỹ sư thường làm việc trên ba cluster:
+Suppose an engineer regularly works across three clusters:
 
-| Cluster thực tế | Mục đích | Một context có thể có |
+| Actual cluster | Purpose | Possible context name |
 |---|---|---|
-| Cluster phát triển | Thử nhanh các thay đổi | `dev-orders` |
-| Cluster staging | Kiểm thử tích hợp trước phát hành | `staging-orders` |
-| Cluster production | Phục vụ người dùng | `prod-orders` |
+| Development cluster | Quick testing of changes | `dev-orders` |
+| Staging cluster | Pre-release integration testing | `staging-orders` |
+| Production cluster | Serving users | `prod-orders` |
 
-Đang xem log ở production, kỹ sư chạy `kubectl config use-context prod-orders`. Sau đó chuyển sang repo dành cho staging và chạy `kubectl apply -f deployment.yaml` mà không kiểm tra context. **Tên thư mục repo không thay đổi Kubernetes context**; lệnh có thể gửi manifest tới production nếu danh tính có quyền.
+While checking logs in production, the engineer runs `kubectl config use-context prod-orders`. Later they switch to the staging repository and run `kubectl apply -f deployment.yaml` without checking the context. **The repository folder name does not change the Kubernetes context**; the command can send the manifest to production if the identity has permission.
 
-Lỗi tương tự xảy ra khi một context dùng namespace mặc định khác kỳ vọng, khi biến môi trường `KUBECONFIG` thay đổi hoặc khi một công cụ tạo cluster local tự điều chỉnh current-context.
+Similar mistakes happen when a context uses an unexpected default namespace, when the `KUBECONFIG` environment variable changes, or when a local cluster creation tool automatically updates `current-context`.
 
-Quy trình an toàn cần trả lời năm câu hỏi trước khi thay đổi:
+A safe workflow answers five questions before making changes:
 
-1. **Cluster nào?** API endpoint và danh tính cluster có phù hợp với môi trường đã được chỉ định không?
-2. **Danh tính nào?** Thao tác đang chạy bằng tài khoản/cơ chế xác thực nào?
-3. **Namespace nào?** Tài nguyên nằm trong namespace nào, hay là tài nguyên phạm vi cluster?
-4. **Tài nguyên và tác động nào?** Lệnh sẽ tạo, sửa, xóa gì và có tác động ngoài namespace không?
-5. **Tôi có thấy kết quả dự kiến không?** Preview/diff, quyền, tình trạng API và các phụ thuộc có cho phép thực hiện thay đổi hợp lý không?
+1. **Which cluster?** Do the API endpoint and cluster identity match the designated environment?
+2. **Which identity?** Which account/authentication mechanism is the operation running as?
+3. **Which namespace?** Which namespace does the resource belong to, or is it a cluster-scoped resource?
+4. **Which resources and what impact?** What will the command create, modify, or delete, and are there effects outside the namespace?
+5. **Do I see the expected result?** Do preview/diff, permissions, API health, and dependencies support applying the change?
 
-## 2. Cấu trúc kubeconfig: cluster + user + context
+## 2. Kubeconfig structure: cluster + user + context
 
-**Kubeconfig** là tệp cấu hình mà các client Kubernetes như `kubectl` dùng để tìm địa chỉ API server, thông tin tin cậy TLS, danh tính xác thực và context. Kubeconfig thường là YAML theo `apiVersion: v1`, `kind: Config`.
+**Kubeconfig** is the configuration file Kubernetes clients like `kubectl` use to locate the API server address, TLS trust settings, authentication identity, and contexts. Kubeconfig is typically YAML with `apiVersion: v1` and `kind: Config`.
 
-Ba nhóm quan trọng:
+Three key sections (plus the active selection):
 
-| Thành phần | Chứa gì? | Trả lời câu hỏi |
+| Component | What it contains | Question it answers |
 |---|---|---|
-| `clusters` | Tên bí danh cluster, `server` URL, CA/cấu hình TLS | Tôi gửi request tới API endpoint nào và tin cậy chứng chỉ nào? |
-| `users` | Tên bí danh `authinfo` và cấu hình xác thực (token, certificate, exec plugin...) | Client dùng credential/cơ chế nào để chứng minh danh tính? |
-| `contexts` | Liên kết một `cluster` với một `user` và có thể một `namespace` mặc định | Một lựa chọn thao tác gồm cluster, authinfo, namespace nào? |
-| `current-context` | Tên context đang được chọn mặc định | Khi không có `--context`, context nào được dùng? |
+| `clusters` | Cluster alias name, `server` URL, CA/TLS configuration | Which API endpoint do I send requests to, and which certificate do I trust? |
+| `users` | `authinfo` alias name and authentication config (token, certificate, exec plugin, etc.) | Which credential/mechanism does the client use to prove identity? |
+| `contexts` | Binds one `cluster` with one `user` and optionally a default `namespace` | What cluster, authinfo, and namespace make up an operational selection? |
+| `current-context` | Name of the context selected by default | When `--context` is omitted, which context is used? |
 
-Ví dụ kubeconfig **minh họa**, không có thông tin đăng nhập thực:
+An **illustrative** kubeconfig example with no real credentials:
 
 ```yaml
 apiVersion: v1
@@ -72,8 +72,8 @@ clusters:
 users:
   - name: staging-deployer
     user:
-      # Minh họa: authinfo thực có thể dùng exec plugin,
-      # token hoặc client certificate; không ghi secret vào tài liệu.
+      # Illustrative: real authinfo may use an exec plugin,
+      # token, or client certificate; never put secrets in docs.
       token: REDACTED_EXAMPLE_ONLY
   - name: production-viewer
     user:
@@ -92,30 +92,30 @@ contexts:
 current-context: staging-orders
 ```
 
-Ở đây `staging-orders` và `production-orders-readonly` là **tên do người cấu hình đặt**, không có hiệu lực bảo mật đặc biệt. Context tên `production-orders-readonly` không tự bảo đảm read-only; quyền thực tế phụ thuộc danh tính và RBAC được API server áp dụng.
+Here `staging-orders` and `production-orders-readonly` are **names chosen by the person who wrote the config**, carrying no special security enforcement. A context named `production-orders-readonly` does not guarantee read-only access; actual permissions depend on the identity and RBAC enforced by the API server.
 
-### 2.1. Namespace trong context có tác dụng gì?
+### 2.1. What does namespace in a context do?
 
-Nếu context `staging-orders` có `namespace: orders-staging` thì lệnh namespaced như `kubectl get pods` thường truy vấn namespace đó khi không có `-n`. Nó **không** biến namespace thành một cluster riêng và **không** hạn chế phạm vi quyền của tài khoản.
+If context `staging-orders` has `namespace: orders-staging`, namespaced commands such as `kubectl get pods` normally query that namespace when `-n` is omitted. It does **not** turn a namespace into a separate cluster and does **not** restrict the account's permission scope.
 
-Ví dụ:
+Examples:
 
 ```bash
-# Dựa vào namespace mặc định của context được chọn
+# Relies on the default namespace of the selected context
 kubectl get pods
 
-# Chỉ định namespace cho riêng một lệnh
+# Specifies the namespace for a single command
 kubectl -n orders-staging get pods
 
-# Chỉ định cả context và namespace cho riêng một lệnh
+# Specifies both context and namespace for a single command
 kubectl --context staging-orders -n orders-staging get pods
 ```
 
-Các tài nguyên như Node, Namespace, ClusterRole, ClusterRoleBinding hoặc CustomResourceDefinition có **phạm vi toàn cluster**. Thêm `-n orders-staging` không biến một thao tác trên tài nguyên toàn cluster thành thay đổi chỉ trong namespace đó.
+Resources such as Node, Namespace, ClusterRole, ClusterRoleBinding, or CustomResourceDefinition are **cluster-scoped**. Adding `-n orders-staging` does not turn an operation on a cluster-scoped resource into a change limited to that namespace.
 
-### 2.2. Namespace mặc định khác với phạm vi của file YAML
+### 2.2. Default namespace vs. scope inside a YAML file
 
-Một manifest có thể khai báo sẵn:
+A manifest may explicitly declare:
 
 ```yaml
 apiVersion: apps/v1
@@ -127,66 +127,66 @@ spec:
   # ...
 ```
 
-Nếu bạn tin rằng `-n orders-staging` luôn “ép” mọi tài nguyên vào staging thì có nguy cơ hiểu sai. Với tài nguyên namespaced, `kubectl` thường kiểm tra sự nhất quán giữa namespace trong manifest và namespace đã yêu cầu; mismatch có thể bị từ chối. **Không dùng `-n` như hàng rào duy nhất.** Hãy kiểm tra cả `metadata.namespace`, các resource cluster-scoped và nội dung tệp trước khi apply.
+Believing that `-n orders-staging` always "forces" every resource into staging is risky. For namespaced resources, `kubectl` typically checks consistency between the namespace in the manifest and the requested namespace; a mismatch may be rejected. **Do not rely on `-n` as your only guardrail.** Check `metadata.namespace`, any cluster-scoped resources, and the file contents before applying.
 
-## 3. kubectl tìm kubeconfig ở đâu? Thứ tự lựa chọn và tác động phụ
+## 3. Where does kubectl look for kubeconfig? Precedence and side effects
 
-Khi không cung cấp đường dẫn cấu hình cụ thể, `kubectl` thường đọc `~/.kube/config` của người dùng hiện hành. Biến môi trường `KUBECONFIG` có thể chỉ định một hoặc nhiều tệp; Kubernetes client có quy tắc ghép cấu hình từ các nguồn đó. Cờ `--kubeconfig` cho phép chỉ định **một tệp** cụ thể cho lệnh đang chạy.
+When no specific configuration path is supplied, `kubectl` usually reads `~/.kube/config` for the current user. The `KUBECONFIG` environment variable can specify one or more files; Kubernetes clients follow merge rules across those sources. The `--kubeconfig` flag specifies **a single file** for the running command.
 
-| Cách chỉ định | Phạm vi tác động | Dùng khi nào? |
+| Specification method | Scope of effect | When to use |
 |---|---|---|
-| Không khai báo gì | Sử dụng kubeconfig mặc định/biến môi trường và `current-context` | Chỉ nên thao tác đọc khi đã hiểu cấu hình |
-| `KUBECONFIG=/path/to/file` | Ảnh hưởng các lệnh chạy trong môi trường shell đó và tiến trình con | Tách cấu hình cho một phiên hoặc job |
-| `kubectl --kubeconfig /path/to/file ...` | Chỉ lệnh `kubectl` đó sử dụng file chỉ định | CI, script cần cấu hình cố định rõ ràng |
-| `kubectl --context staging-orders ...` | Chỉ định context cho **lệnh đó**, không sửa current-context | Lệnh đọc và thay đổi có thể kiểm soát |
-| `kubectl -n orders-staging ...` | Chỉ định namespace cho lệnh áp dụng với tài nguyên namespaced | Tránh phụ thuộc namespace mặc định |
+| Nothing specified | Uses default kubeconfig/environment variable and `current-context` | Use only for read operations when you already understand the config |
+| `KUBECONFIG=/path/to/file` | Affects commands run in that shell environment and child processes | Isolating configuration for a session or job |
+| `kubectl --kubeconfig /path/to/file ...` | Only that `kubectl` command uses the specified file | CI or scripts requiring an explicit fixed configuration |
+| `kubectl --context staging-orders ...` | Specifies context for **that command only**, without changing `current-context` | Controlled read and change commands |
+| `kubectl -n orders-staging ...` | Specifies namespace for commands applying to namespaced resources | Avoiding reliance on a default namespace |
 
-**Đừng nhầm `--kubeconfig` với `--context`:** đường dẫn kubeconfig cho biết **đọc file nào**; context cho biết **chọn cặp cluster + user + namespace nào trong file đó**. Nếu file không chứa context bạn nêu, lệnh sẽ lỗi.
+**Do not confuse `--kubeconfig` with `--context`:** the kubeconfig path determines **which file to read**; the context determines **which cluster + user + namespace tuple inside that file to use**. If the file does not contain the context you named, the command will fail.
 
-### 3.1. KUBECONFIG có thể chứa nhiều đường dẫn
+### 3.1. KUBECONFIG can contain multiple paths
 
-Trên Linux/macOS, các đường dẫn trong `KUBECONFIG` thường phân cách bằng dấu hai chấm (`:`). Trên Windows, dấu phân cách thường là dấu chấm phẩy (`;`). Khi ghép file, khóa tên trùng nhau có thể ảnh hưởng lựa chọn cluster/user/context theo quy tắc merge của kubeconfig.
+On Linux/macOS, paths in `KUBECONFIG` are separated by a colon (`:`). On Windows, the separator is a semicolon (`;`). When merging files, duplicate keys can affect cluster/user/context selection according to kubeconfig merge rules.
 
-Ví dụ minh họa:
+Illustrative examples:
 
 ```bash
-# Bash, Linux/macOS; thay bằng đường dẫn file của bạn
+# Bash, Linux/macOS; replace with your file paths
 export KUBECONFIG="/path/to/team-dev.yaml:/path/to/team-staging.yaml"
 kubectl config get-contexts
 ```
 
 ```powershell
-# PowerShell, Windows; chỉ minh họa đường dẫn do bạn quản lý
+# PowerShell, Windows; illustrative paths under your control
 $env:KUBECONFIG = "C:\kube\team-dev.yaml;C:\kube\team-staging.yaml"
 kubectl config get-contexts
 ```
 
-Trong CI hoặc môi trường có nhiều file, nên dùng kubeconfig riêng cho job/môi trường để giảm khả năng tên context trùng và thay đổi ngoài ý muốn. **Không sửa/xóa những tệp kubeconfig dùng chung khi chưa biết ai phụ thuộc chúng.**
+In CI or multi-file environments, use a dedicated kubeconfig per job/environment to reduce duplicate context names and unintended changes. **Do not modify or delete shared kubeconfig files without knowing who depends on them.**
 
-### 3.2. Cẩn thận khi xem nội dung kubeconfig
+### 3.2. Be careful when viewing kubeconfig contents
 
-`kubectl config view` thường che những trường xác thực nhạy cảm, còn cờ `--raw` có thể làm lộ credential trong output. Không gửi bản kubeconfig đầy đủ, token hoặc certificate key vào log CI, issue tracker hoặc tài liệu học.
+`kubectl config view` normally redacts sensitive authentication fields, whereas `--raw` can expose credentials in the output. Never send a full kubeconfig, token, or certificate key to CI logs, issue trackers, or learning materials.
 
-Ngoài ra, kubeconfig có thể chứa **exec credential plugin**: client chạy một chương trình cục bộ để lấy credential. Vì vậy kubeconfig từ nguồn không tin cậy có thể gây rủi ro ngay khi được dùng để kết nối. Chỉ nhận kubeconfig và plugin xác thực từ nguồn đã xác minh theo chính sách tổ chức.
+In addition, kubeconfig can contain an **exec credential plugin**: the client runs a local program to obtain credentials. Therefore, a kubeconfig from an untrusted source poses a risk the moment it is used to connect. Only accept kubeconfigs and auth plugins from verified sources per organizational policy.
 
-## 4. Đọc context mà không thay đổi cluster
+## 4. Reading contexts without modifying the cluster
 
-Những lệnh dưới đây hữu ích khi mở một terminal mới, chuyển repository, thay VPN hoặc quay lại việc Kubernetes sau thời gian dài.
+The commands below are useful when opening a new terminal, switching repositories, changing VPNs, or returning to Kubernetes work after a break.
 
-### 4.1. Liệt kê toàn bộ context và context đang được chọn
+### 4.1. Listing all contexts and checking the active context
 
 ```bash
-# Liệt kê tên context, cluster alias, authinfo alias và namespace mặc định
+# List context names, cluster aliases, authinfo aliases, and default namespaces
 kubectl config get-contexts
 
-# Chỉ in tên current-context
+# Print only the current-context name
 kubectl config current-context
 
-# Xem một context cụ thể trong kubeconfig
+# Inspect a specific context in kubeconfig
 kubectl config get-contexts staging-orders
 ```
 
-Ví dụ output giả định:
+Example fictitious output:
 
 ```text
 CURRENT   NAME                       CLUSTER              AUTHINFO           NAMESPACE
@@ -194,117 +194,117 @@ CURRENT   NAME                       CLUSTER              AUTHINFO           NAM
           production-orders-readonly production-cluster   production-viewer  orders
 ```
 
-**Dấu `*` là context mặc định hiện tại của kubeconfig, không phải dấu xác nhận đó là môi trường an toàn.** Các giá trị CLUSTER và AUTHINFO đều là bí danh trong tệp. Tên context có thể bị đặt sai hoặc trỏ tới endpoint khác sau khi kubeconfig được cập nhật.
+**The `*` marks the current default context in kubeconfig, not a guarantee that the environment is safe.** `CLUSTER` and `AUTHINFO` are aliases in the file. A context name can be mislabeled or point to a different endpoint after kubeconfig is updated.
 
-### 4.2. Xem endpoint gắn với context
+### 4.2. Viewing the endpoint attached to a context
 
-Trên context hiện đang chọn, có thể xem cấu hình thu gọn:
+For the currently selected context, view its minified configuration:
 
 ```bash
 kubectl config view --minify
 
-# Chỉ lấy URL API server của context mặc định hiện tại
+# Extract only the API server URL of the current default context
 kubectl config view --minify \
   -o jsonpath='{.clusters[0].cluster.server}{"\n"}'
 ```
 
-Bạn cần hiểu khác biệt giữa **tên alias** và **API server URL**. Ví dụ alias `staging-cluster` có thể trỏ tới `https://10.0.0.20:6443` hoặc DNS phía sau load balancer; URL này nên khớp với thông tin môi trường do đội hạ tầng cung cấp.
+Understand the difference between an **alias name** and an **API server URL**. For example, alias `staging-cluster` might point to `https://10.0.0.20:6443` or a DNS name behind a load balancer; this URL should match the environment details provided by your infrastructure team.
 
-Một tên endpoint có chữ `staging` chỉ là tín hiệu tham khảo, **không phải bằng chứng tuyệt đối**. Có thể có proxy, load balancer, tunnel hoặc cấu hình lỗi. Khi môi trường có yêu cầu kiểm soát cao, đối chiếu endpoint, CA/TLS và dấu hiệu nhận diện được cung cấp qua kênh tin cậy như inventory do nhóm hạ tầng quản lý.
+An endpoint name containing `staging` is only a hint, **not absolute proof**. There may be proxies, load balancers, tunnels, or misconfigurations. In high-control environments, cross-check the endpoint, CA/TLS, and identifying attributes against a trusted source such as an infrastructure-managed inventory.
 
-### 4.3. Chọn context cho một lệnh hoặc thay đổi current-context
+### 4.3. Selecting context for one command vs. changing current-context
 
-Hai cách sau **khác nhau**:
+These two approaches are **different**:
 
 ```bash
-# Cách ưu tiên cho thao tác có thể ảnh hưởng tài nguyên:
-# Chỉ định context trên đúng lệnh này, không đổi mặc định.
+# Preferred for operations that may affect resources:
+# Specify the context on this command only, without changing the default.
 kubectl --context staging-orders -n orders-staging get deployments
 
-# Thay context mặc định được lưu trong kubeconfig:
+# Change the default context saved in kubeconfig:
 kubectl config use-context staging-orders
 ```
 
-`use-context` sửa lựa chọn hiện hành trong kubeconfig; nó **không** cập nhật cluster hay quyền, nhưng những lệnh tiếp theo không có `--context` sẽ dùng context mới. Trong công việc nhiều cluster, ưu tiên gắn `--context` cho lệnh thay đổi để ý định được hiển thị ngay tại câu lệnh.
+`use-context` modifies the active selection in kubeconfig; it does **not** update the cluster or permissions, but subsequent commands without `--context` will use the new context. When working across multiple clusters, prefer passing `--context` on mutating commands so intent is explicit in the command itself.
 
-Nếu cần đổi namespace mặc định của context:
+If you need to change a context's default namespace:
 
 ```bash
 kubectl config set-context staging-orders --namespace=orders-staging
 ```
 
-Lệnh này **chỉnh nội dung kubeconfig**, không tạo namespace mới, không đổi RBAC và không sửa workload. Trên môi trường chia sẻ, nên ưu tiên `-n` trong lệnh thay vì âm thầm thay namespace mặc định.
+This command **edits kubeconfig contents**; it does not create a new namespace, change RBAC, or modify workloads. In shared environments, prefer passing `-n` in commands instead of silently changing the default namespace.
 
-## 5. “Đúng context” chưa đủ: xác minh cluster thật sự
+## 5. "Right context" is not enough: verifying the actual cluster
 
-Một preflight tốt phân biệt ba tầng:
+A solid preflight distinguishes three layers:
 
-1. **Cấu hình client:** context trỏ cluster alias nào, authinfo alias nào, namespace mặc định nào?
-2. **Điểm cuối và tính sẵn sàng của API:** API endpoint có thể kết nối qua mạng/TLS và trả lời yêu cầu hiện tại không?
-3. **Danh tính và phạm vi quyền thực tế:** client được API nhận là ai, có quyền đọc/ghi loại đối tượng trong namespace đích không?
+1. **Client configuration:** Which cluster alias, authinfo alias, and default namespace does the context point to?
+2. **API endpoint and readiness:** Is the API endpoint reachable over the network/TLS and responding to requests right now?
+3. **Actual identity and permission scope:** Who does the API recognize the client as, and is it authorized to read/write that resource type in the target namespace?
 
 ```mermaid
 flowchart TD
-    START["Chuẩn bị thao tác thay đổi"] --> CFG["Kiểm tra kubeconfig / context<br/>cluster alias, user alias, namespace"]
-    CFG --> EP["Đối chiếu endpoint, CA và<br/>dấu hiệu cluster với inventory"]
-    EP --> NET["Kiểm tra API connectivity<br/>kubectl cluster-info / get nodes"]
-    NET --> AUTH["Xác minh danh tính và RBAC<br/>auth whoami / auth can-i"]
-    AUTH --> NS["Xác định namespace và<br/>tài nguyên cụ thể"]
-    NS --> PREVIEW["Review manifest + server dry-run<br/>+ diff trong cluster đích"]
-    PREVIEW --> DECIDE{"Mọi thông tin khớp<br/>và thao tác được phép?"}
-    DECIDE -->|Có| APPLY["Thực hiện bằng --context,<br/>-n hoặc namespace rõ ràng"]
-    DECIDE -->|Không| STOP["Dừng và xác minh nguyên nhân"]
-    APPLY --> VERIFY["Đọc lại workload, event,<br/>rollout, endpoint"]
+    START["Preparing a mutating operation"] --> CFG["Check kubeconfig / context<br/>cluster alias, user alias, namespace"]
+    CFG --> EP["Cross-check endpoint, CA, and<br/>cluster identifiers with inventory"]
+    EP --> NET["Check API connectivity<br/>kubectl cluster-info / get nodes"]
+    NET --> AUTH["Verify identity and RBAC<br/>auth whoami / auth can-i"]
+    AUTH --> NS["Confirm target namespace<br/>and specific resources"]
+    NS --> PREVIEW["Review manifest + server dry-run<br/>+ diff in target cluster"]
+    PREVIEW --> DECIDE{"Everything matches<br/>and operation is permitted?"}
+    DECIDE -->|Yes| APPLY["Apply with explicit --context,<br/>-n or explicit namespace"]
+    DECIDE -->|No| STOP["Stop and investigate cause"]
+    APPLY --> VERIFY["Re-read workload, events,<br/>rollout, endpoints"]
 ```
 
-### 5.1. Kiểm tra API endpoint và trạng thái cluster
+### 5.1. Checking the API endpoint and cluster status
 
 ```bash
-# Lệnh chỉ đọc, context được chỉ định rõ
+# Read-only commands with explicit context
 kubectl --context staging-orders cluster-info
 kubectl --context staging-orders get nodes -o wide
 kubectl --context staging-orders get namespaces
 ```
 
-`cluster-info` giúp xác định client đang liên hệ control plane nào và một số dịch vụ liên quan. `get nodes` cho thấy Node đã đăng ký và các trạng thái cơ bản. **Hai lệnh không đảm bảo toàn bộ ứng dụng, DNS, CSI, Service dataplane hoặc các Node đều khỏe.** Nếu thiếu quyền đọc Node, `get nodes` có thể bị RBAC từ chối dù cluster vẫn chạy bình thường.
+`cluster-info` helps verify which control plane and related services the client is contacting. `get nodes` shows registered Nodes and basic statuses. **Neither command guarantees that all applications, DNS, CSI, Service dataplane, or Nodes are healthy.** If Node read permission is missing, `get nodes` can be denied by RBAC even when the cluster is running normally.
 
-Để xem API server tự báo sẵn sàng, trong môi trường được cấp quyền bạn có thể thử:
+To check whether the API server reports itself ready, in an environment where you are authorized you can try:
 
 ```bash
 kubectl --context staging-orders get --raw='/readyz'
 ```
 
-Endpoint `/readyz` là tín hiệu sẵn sàng của **API server**, không phải kiểm tra end-to-end mọi workload. Một phản hồi `ok` chưa chứng minh bạn chọn đúng môi trường. Đối chiếu endpoint, chứng chỉ và thông tin inventory vẫn cần thiết.
+The `/readyz` endpoint is a readiness signal for the **API server**, not an end-to-end check of every workload. An `ok` response does not prove you chose the right environment. Cross-checking the endpoint, certificate, and inventory details is still required.
 
-### 5.2. Dùng một dấu hiệu cluster do tổ chức xác nhận
+### 5.2. Using an organization-verified cluster identifier
 
-Nhiều tổ chức duy trì bảng inventory gồm môi trường, endpoint, CA/trust, account, namespace được phép, tên cluster và các nhãn/định danh xác nhận. Bạn nên so sánh cấu hình `kubectl` với **nguồn đáng tin cậy** đó.
+Many organizations maintain an inventory table listing environment, endpoint, CA/trust, account, permitted namespaces, cluster name, and verification labels/identifiers. Compare your `kubectl` configuration against that **trusted source**.
 
-Trong môi trường lab, UID của namespace hệ thống có thể là một dấu hiệu kỹ thuật hỗ trợ phân biệt hai cluster đã tồn tại:
+In a lab environment, the UID of a system namespace can serve as a technical hint to distinguish two existing clusters:
 
 ```bash
 kubectl --context staging-orders get namespace kube-system \
   -o jsonpath='{.metadata.uid}{"\n"}'
 ```
 
-UID khác giữa những lần tạo mới namespace/cluster và không phải định danh được ký hay bảo đảm mật mã. **Đừng coi nó là bằng chứng bảo mật độc lập**, cũng đừng yêu cầu mọi người có quyền đọc namespace hệ thống; quyền RBAC có thể không cho phép. Inventory được quản lý đúng vẫn là căn cứ chính.
+The UID differs across fresh namespace/cluster creations and is not a cryptographically signed identifier. **Do not treat it as standalone security proof**, and do not require everyone to have read access to system namespaces; RBAC policies may deny it. A properly maintained inventory remains the primary authority.
 
-### 5.3. Xác minh danh tính thật và quyền RBAC
+### 5.3. Verifying actual identity and RBAC permissions
 
-Alias `user: staging-deployer` trong kubeconfig có thể đại diện cho một exec plugin, chứng chỉ hoặc token lấy khi chạy. Alias **không chắc bằng tên người dùng mà API server nhìn thấy**.
+The alias `user: staging-deployer` in kubeconfig may represent an exec plugin, certificate, or runtime-fetched token. The alias is **not guaranteed to equal the username seen by the API server**.
 
-Nếu cluster và phiên bản `kubectl` hỗ trợ:
+If supported by your cluster and `kubectl` version:
 
 ```bash
 kubectl --context staging-orders auth whoami
 ```
 
-Lệnh có thể dùng SelfSubjectReview để hỏi API server về danh tính. Nếu API phiên bản cũ hoặc quyền/chính sách không cho dùng, lệnh có thể lỗi; khi đó kiểm tra định danh qua cơ chế IAM/OIDC và công cụ quản trị được tổ chức chấp thuận. Đừng suy ra “đã được xác thực đúng” chỉ từ tên authinfo.
+This command can use SelfSubjectReview to ask the API server about your identity. On older API versions or where permissions/policies restrict it, the command may fail; in that case verify identity through your IAM/OIDC mechanism and organization-approved administrative tools. Never assume "authenticated as expected" solely from the authinfo name.
 
-Kiểm tra quyền đọc và quyền thay đổi **đúng tài nguyên, đúng namespace**:
+Check both read and write permissions for **the exact resource and namespace**:
 
 ```bash
-# Các lệnh dưới đây chỉ hỏi quyền, không tạo Deployment
+# These commands only check permissions; they do not create a Deployment
 kubectl --context staging-orders auth can-i get deployments \
   --namespace orders-staging
 kubectl --context staging-orders auth can-i create deployments \
@@ -315,67 +315,67 @@ kubectl --context staging-orders auth can-i delete deployments \
   --namespace orders-staging
 ```
 
-`auth can-i` là kiểm tra ủy quyền hữu ích, nhưng không kiểm tra hết mọi admission webhook, quota, constraint hoặc những hành động mà controller phải thực hiện sau đó. Quyền `create` không tự bảo đảm `patch` hay `delete`; `kubectl apply` thường cần quyền tạo và/hoặc cập nhật/patch tùy tài nguyên và tình trạng hiện có.
+`auth can-i` is a useful authorization check, but it does not evaluate every admission webhook, quota, constraint, or downstream action a controller must perform later. Having `create` does not guarantee `patch` or `delete`; `kubectl apply` typically requires create and/or update/patch permissions depending on the resource and existing state.
 
-**Quan trọng:** trong bài học, quyền rộng hơn chỉ để minh họa câu hỏi. Khi triển khai thực tế, nguyên tắc là **ít quyền cần thiết nhất**. Nếu người dùng không được phép sửa cluster đích, đừng dùng một kubeconfig quản trị mạnh hơn chỉ để bỏ qua quy trình.
+**Important:** broader permissions in examples are only for illustrating questions. In real deployments, follow **least privilege**. If a user is not authorized to modify the target cluster, do not use a higher-privileged admin kubeconfig just to bypass the process.
 
-## 6. Xác minh namespace và tài nguyên trước khi thay đổi
+## 6. Verifying namespace and resources before making changes
 
-Địa chỉ API đúng nhưng namespace sai vẫn có thể tác động một dịch vụ khác. Ví dụ `orders-staging` và `orders` có cùng Deployment tên `api`, nhưng tác động rất khác nhau.
+Having the right API address with the wrong namespace can still impact a different service. For example, `orders-staging` and `orders` may both have a Deployment named `api`, with very different consequences.
 
 ```bash
-# Xác nhận namespace đích tồn tại
+# Confirm target namespace exists
 kubectl --context staging-orders get namespace orders-staging
 
-# Xem tài nguyên đúng namespace
+# Inspect resources in the right namespace
 kubectl --context staging-orders -n orders-staging get deployments
 kubectl --context staging-orders -n orders-staging get services
 kubectl --context staging-orders -n orders-staging get pods -o wide
 
-# Kiểm tra một Deployment cụ thể
+# Inspect a specific Deployment
 kubectl --context staging-orders -n orders-staging \
   get deployment orders-api -o yaml
 ```
 
-Trong output Deployment, quan sát `metadata.name`, `metadata.namespace`, `spec.replicas`, image, labels và selectors, điều kiện `status` cùng thế hệ quan sát. Tài nguyên không tồn tại có thể là **trạng thái đúng trước khi tạo mới**; đừng tự chuyển sang namespace khác chỉ vì lệnh `get` báo `NotFound`.
+In the Deployment output, inspect `metadata.name`, `metadata.namespace`, `spec.replicas`, image, labels and selectors, `status` conditions, and observed generation. A resource not existing yet may be the **expected state before initial creation**; do not switch to another namespace just because `get` returns `NotFound`.
 
-### 6.1. Tránh hiểu nhầm output rỗng
+### 6.1. Avoiding misinterpretation of empty output
 
-`kubectl get pods` chỉ hiển thị Pod trong namespace mặc định hiện tại. Khi ra `No resources found`, có ít nhất ba khả năng:
+`kubectl get pods` only shows Pods in the current default namespace. When it outputs `No resources found`, there are at least three possibilities:
 
-- Không có Pod trong namespace đó.
-- Namespace đang chọn không phải namespace bạn muốn xem.
-- Bạn đang nhìn đúng namespace nhưng sai cluster/context.
+- There are no Pods in that namespace.
+- The currently selected namespace is not the one you intended to inspect.
+- You are looking at the right namespace name but in the wrong cluster/context.
 
-Lệnh `get pods -A` có thể giúp tìm rộng hơn **nếu được cho phép**, nhưng không nên biến nó thành thao tác mặc định trong script thay đổi. Cần quay về xác định rõ đối tượng và phạm vi đích.
+`get pods -A` can help search more broadly **if permitted**, but should not become the default in mutating scripts. Always return to explicitly identifying the target object and scope.
 
-### 6.2. Tệp manifest nhiều tài nguyên có thể vượt phạm vi namespace
+### 6.2. Multi-resource manifests can exceed namespace scope
 
-Một thư mục YAML có thể chứa Deployment, Service, ConfigMap và cả Namespace, ClusterRole, ClusterRoleBinding hoặc CRD. Lệnh:
+A YAML directory may contain Deployments, Services, ConfigMaps, as well as Namespaces, ClusterRoles, ClusterRoleBindings, or CRDs. The command:
 
 ```bash
 kubectl --context staging-orders -n orders-staging apply -f ./manifests/
 ```
 
-có thể chạm tới **tài nguyên phạm vi cluster**, tùy nội dung. Thêm `-n` không giới hạn tác động của tài nguyên cluster-scoped. Trước khi áp dụng, hãy xem toàn bộ file được chọn, kind, `metadata.namespace`, tên, label và các thay đổi có thể phát sinh từ Helm/Kustomize.
+can touch **cluster-scoped resources**, depending on its contents. Adding `-n` does not constrain the scope of cluster-scoped resources. Before applying, review all selected files, kinds, `metadata.namespace`, names, labels, and any changes generated by Helm/Kustomize.
 
-Đặc biệt chú ý các thao tác có tác động rộng: `delete -A`, `delete namespace`, `drain node`, `cordon`, `rollout restart` hàng loạt, `scale --replicas=0`, thay đổi StorageClass hoặc RBAC cluster-wide. Chỉ áp dụng sau khi xác nhận mục tiêu và phạm vi thực tế.
+Pay special attention to high-impact operations: `delete -A`, `delete namespace`, `drain node`, `cordon`, bulk `rollout restart`, `scale --replicas=0`, and StorageClass or cluster-wide RBAC changes. Apply them only after confirming the target and actual scope.
 
-## 7. Preflight thay đổi: xem trước rồi mới áp dụng
+## 7. Change preflight: preview before applying
 
-Khi đã xác minh cluster, danh tính và namespace, quy trình hợp lý tiếp theo là:
+Once cluster, identity, and namespace are verified, a sound workflow is:
 
-1. Đọc manifest/giá trị Helm/Kustomize dự kiến.
-2. Kiểm tra file đúng đích và những tài nguyên cluster-scoped nếu có.
-3. Dùng client dry-run khi cần kiểm tra dựng đối tượng cục bộ.
-4. Dùng **server-side dry-run** để API server/admission kiểm tra một yêu cầu mà không lưu thay đổi, khi được hỗ trợ.
-5. Xem **diff** với trạng thái hiện tại.
-6. Xác nhận quyết định thay đổi qua quy trình review rồi áp dụng với context/namespace tường minh.
-7. Đọc lại `status`, rollout, event và tín hiệu ứng dụng.
+1. Read the intended manifest or Helm/Kustomize output.
+2. Verify files target the right environment and inspect any cluster-scoped resources.
+3. Use client dry-run when needed to check local object construction.
+4. Use **server-side dry-run** so the API server/admission checks a request without persisting changes, when supported.
+5. View the **diff** against current state.
+6. Confirm the change decision via your review process, then apply with explicit context/namespace.
+7. Re-read `status`, rollout, events, and application signals.
 
-### 7.1. Ví dụ ConfigMap có namespace ghi rõ
+### 7.1. Example ConfigMap with explicit namespace
 
-Giả sử namespace `orders-staging` đã tồn tại. Lưu `example-configmap.yaml`:
+Assume namespace `orders-staging` already exists. Save `example-configmap.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -390,53 +390,53 @@ data:
   version: "1"
 ```
 
-ConfigMap chỉ lưu dữ liệu cấu hình không bí mật trong ví dụ này. Với thông tin nhạy cảm, không đặt token/password vào ConfigMap; áp dụng chính sách Secret hoặc hệ thống quản lý bí mật phù hợp.
+This ConfigMap stores only non-secret configuration data. For sensitive information, never put tokens/passwords in a ConfigMap; follow appropriate Secret policies or secret management systems.
 
-### 7.2. Kiểm tra manifest mà chưa ghi lên cluster
+### 7.2. Testing a manifest without persisting to the cluster
 
 ```bash
-# Client dry-run: kiểm tra dựng đối tượng, không lưu vào cluster
+# Client dry-run: tests object construction, does not persist to cluster
 kubectl --context staging-orders -n orders-staging \
   apply --dry-run=client -f example-configmap.yaml -o yaml
 
-# Server dry-run: API server áp dụng validation/admission phù hợp,
-# nhưng không lưu cấu hình nếu yêu cầu được hỗ trợ.
+# Server dry-run: API server runs validation/applicable admission,
+# without saving the configuration if the request is supported.
 kubectl --context staging-orders -n orders-staging \
   apply --dry-run=server -f example-configmap.yaml -o yaml
 ```
 
-**Điểm khác nhau:**
+**Key differences:**
 
-| Cách kiểm tra | Có liên hệ API server? | Điều xác minh được | Giới hạn |
+| Check method | Contacts API server? | What it verifies | Limitations |
 |---|---|---|---|
-| `--dry-run=client` | Không ghi đối tượng; mức độ liên hệ server tùy lệnh/discovery | Dựng manifest và một phần validation ở client | Không xác nhận đầy đủ RBAC, admission, quota, trạng thái thực tế |
-| `--dry-run=server` | Có | Server validation, quyền và các admission tương thích với dry-run | Có thể bị từ chối nếu webhook không hỗ trợ dry-run; không chạy các controller như một rollout thật |
-| `kubectl diff -f ...` | Có | Khác biệt mong muốn giữa đối tượng khai báo và trạng thái hiện hành | Không bảo đảm tác động phụ, dữ liệu, độ sẵn sàng hoặc kết quả cuối của rollout |
+| `--dry-run=client` | Does not persist objects; server contact varies by command/discovery | Manifest construction and partial client-side validation | Does not fully verify RBAC, admission, quota, or live state |
+| `--dry-run=server` | Yes | Server validation, permissions, and dry-run-compatible admission | May be rejected if a webhook does not support dry-run; does not run controllers like a real rollout |
+| `kubectl diff -f ...` | Yes | Intended difference between declared object and live state | Does not guarantee side effects, data integrity, readiness, or final rollout outcome |
 
-Server-side dry-run yêu cầu **namespace đích và API liên quan đã sẵn sàng**; với manifest tạo đồng thời Namespace mới và resource nằm trong namespace đó, việc dry-run cả tập có thể báo namespace chưa tồn tại. Trong trường hợp đó, không bỏ qua lỗi một cách vô điều kiện: cần chia quy trình bootstrap/đối soát theo bước phù hợp.
+Server-side dry-run requires **the target namespace and relevant APIs to be ready**; for a manifest creating both a new Namespace and resources inside it, dry-running the whole set may report that the namespace does not exist yet. In that case, do not ignore errors unconditionally: split bootstrap/reconciliation steps appropriately.
 
-Các admission webhook phải khai báo/tuân theo khả năng xử lý dry-run. Việc dry-run thành công **chưa phải cam kết rằng bước apply thực sự hay controller phía sau sẽ hoàn tất thành công**.
+Admission webhooks must declare/support dry-run handling. A passing dry-run **does not guarantee that the actual apply or downstream controllers will complete successfully**.
 
-### 7.3. Xem diff và hiểu mã thoát
+### 7.3. Viewing diff and understanding exit codes
 
 ```bash
 kubectl --context staging-orders -n orders-staging \
   diff -f example-configmap.yaml
 ```
 
-Với `kubectl diff`, quy ước thông dụng:
+For `kubectl diff`, the standard convention is:
 
-- Exit code **0**: không có khác biệt.
-- Exit code **1**: có khác biệt.
-- Exit code **lớn hơn 1**: có lỗi khi tính diff.
+- Exit code **0**: no differences.
+- Exit code **1**: differences exist.
+- Exit code **greater than 1**: an error occurred while computing the diff.
 
-Điều này quan trọng trong CI: nếu script coi mọi exit code khác 0 là hỏng, nó có thể nhầm “có thay đổi cần review” thành “lệnh lỗi”. Ngược lại, không được bỏ qua lỗi thực chỉ để pipeline tiếp tục.
+This matters in CI: if a script treats every non-zero exit code as failure, it can mistake "changes ready for review" for a "command error". Conversely, real errors must never be ignored just to let a pipeline continue.
 
-**Diff là bản xem trước, không phải quyết định thay đổi.** Kiểm tra tác động ở workload có trạng thái, volume, migration database, secret, NetworkPolicy hoặc RBAC bằng những tiêu chí bổ sung.
+**Diff is a preview, not a change decision.** Check impacts on stateful workloads, volumes, database migrations, secrets, NetworkPolicies, or RBAC using additional criteria.
 
-### 7.4. Áp dụng và xác minh sau áp dụng
+### 7.4. Applying and verifying afterward
 
-Chỉ thực hiện trên cluster/namespace được phân quyền và đã qua quy trình review:
+Execute only on an authorized cluster/namespace and after review:
 
 ```bash
 kubectl --context staging-orders -n orders-staging \
@@ -446,7 +446,7 @@ kubectl --context staging-orders -n orders-staging \
   get configmap rollout-preflight-demo -o yaml
 ```
 
-Với Deployment, cần thêm:
+For a Deployment, also run:
 
 ```bash
 kubectl --context staging-orders -n orders-staging \
@@ -459,27 +459,27 @@ kubectl --context staging-orders -n orders-staging \
   get events --sort-by=.metadata.creationTimestamp
 ```
 
-Lệnh rollout chỉ dùng khi Deployment đó tồn tại và bạn vừa có thay đổi liên quan. `rollout status` thành công nghĩa Deployment đạt tiêu chí rollout của Kubernetes, **chưa chứng minh toàn bộ request nghiệp vụ, lưu trữ, mạng hoặc dữ liệu đều đúng**. Kiểm tra health/metric và hành vi thực tế của ứng dụng.
+Use the rollout command only when that Deployment exists and you just made a relevant change. `rollout status` succeeding means the Deployment met Kubernetes rollout criteria; it **does not prove all business requests, storage, networking, or data are working properly**. Check application health/metrics and actual behavior.
 
-## 8. Tại sao nên dùng --context và -n trong lệnh thay đổi?
+## 8. Why use --context and -n in mutating commands?
 
-So sánh hai câu lệnh:
+Compare these two commands:
 
 ```bash
-# Phụ thuộc ngầm vào current-context và namespace mặc định
+# Implicitly depends on current-context and default namespace
 kubectl apply -f ./manifests/deployment.yaml
 
-# Hiển thị rõ đích cần thao tác
+# Explicitly shows the target to modify
 kubectl --context staging-orders \
   --namespace orders-staging \
   apply -f ./manifests/deployment.yaml
 ```
 
-Cách thứ hai làm ý định dễ đọc hơn trong shell history, PR script và log CI. Nó cũng giảm nguy cơ nhầm khi một thao tác khác đã đổi current-context. Nhưng **không thay thế review manifest**: nếu file chứa resource cluster-scoped, policy hoặc nhiều namespace, vẫn cần xác minh toàn bộ phạm vi.
+The second approach makes intent clearer in shell history, PR scripts, and CI logs. It also reduces the risk of error when another operation has changed `current-context`. However, it **does not replace reviewing the manifest**: if the file contains cluster-scoped resources, policies, or multiple namespaces, you still must verify the entire scope.
 
-### 8.1. Script Bash có điều kiện dừng rõ ràng
+### 8.1. Bash script with explicit stop conditions
 
-Ví dụ dưới đây chỉ **kiểm tra đích**, không tự áp dụng thay đổi. Đặt tại shell Bash của máy quản trị:
+The example below only **checks the target** and does not apply changes automatically. Run in Bash on an operator workstation:
 
 ```bash
 #!/usr/bin/env bash
@@ -490,7 +490,7 @@ TARGET_NAMESPACE="orders-staging"
 EXPECTED_CONTEXT="staging-orders"
 
 if [[ "$TARGET_CONTEXT" != "$EXPECTED_CONTEXT" ]]; then
-  echo "Context không khớp mục tiêu đã xác nhận" >&2
+  echo "Context does not match confirmed target" >&2
   exit 1
 fi
 
@@ -503,14 +503,14 @@ kubectl --context "$TARGET_CONTEXT" -n "$TARGET_NAMESPACE" \
 kubectl --context "$TARGET_CONTEXT" -n "$TARGET_NAMESPACE" \
   auth can-i patch configmaps
 
-echo "Đã chạy kiểm tra chỉ đọc; hãy đối chiếu cluster và quyền trước khi thay đổi."
+echo "Read-only checks completed; cross-check cluster and permissions before making changes."
 ```
 
-**Giới hạn quan trọng:** `TARGET_CONTEXT` và `EXPECTED_CONTEXT` ở ví dụ đều là chuỗi do tác giả đặt, nên phép so sánh chỉ chống sai biến nhập liệu; nó **không xác thực danh tính cluster**. Trong hệ thống thật, kết hợp endpoint/CA với inventory tin cậy, quyền người chạy và quy trình xác nhận ngoài script. Hơn nữa, `kubectl auth can-i` thường trả output `yes` hoặc `no`; script trên chưa tự diễn giải `no` thành lỗi buộc dừng, vì đây là bản minh họa các bước quan sát. Script tự động chặn thay đổi cần kiểm tra và xử lý output quyền rõ ràng.
+**Important limitation:** both `TARGET_CONTEXT` and `EXPECTED_CONTEXT` in the example are strings set by the author, so comparing them only guards against variable typos; it **does not authenticate the cluster identity**. In production systems, pair endpoint/CA checks against a trusted inventory, caller permissions, and an out-of-band confirmation workflow. Moreover, `kubectl auth can-i` typically outputs `yes` or `no`; the script above does not automatically treat `no` as a hard failure because it is an observational illustration. Automation scripts that gate changes must explicitly inspect and enforce authorization output.
 
-### 8.2. PowerShell: cú pháp biến khác Bash
+### 8.2. PowerShell: different variable syntax from Bash
 
-Trên Windows/PowerShell, một cách đọc đơn giản:
+On Windows/PowerShell, a simple read-only check:
 
 ```powershell
 $TargetContext = "staging-orders"
@@ -523,33 +523,33 @@ kubectl --context $TargetContext -n $TargetNamespace get deployments
 kubectl --context $TargetContext -n $TargetNamespace auth can-i create configmaps
 ```
 
-Khi viết script PowerShell chạy thật, cần kiểm tra mã thoát `$LASTEXITCODE` sau các lệnh ngoài shell và dừng khi lỗi; đừng giả định `$?` luôn biểu diễn đầy đủ ý nghĩa kết quả của một CLI bên ngoài.
+When writing production PowerShell scripts, check `$LASTEXITCODE` after external commands and abort on failure; do not assume `$?` always captures the full exit meaning of an external CLI.
 
-### 8.3. Helm và CI/CD có lựa chọn context riêng
+### 8.3. Helm and CI/CD have their own context options
 
-Khi dùng Helm:
+When using Helm:
 
 ```bash
 helm --kube-context staging-orders --namespace orders-staging \
   list
 ```
 
-Helm dùng cờ `--kube-context` thay vì `kubectl --context` trong ví dụ trên. Tương tự, GitOps/CI có thể dùng kubeconfig hoặc service account riêng; việc bạn chọn context đúng trong terminal cá nhân **không tự bảo đảm pipeline sẽ áp dụng lên cluster đó**. Cần kiểm tra cả cấu hình đích và quyền chạy thực tế của pipeline.
+Helm uses `--kube-context` instead of `kubectl --context` in the example above. Likewise, GitOps/CI may use a separate kubeconfig or service account; choosing the right context in your personal terminal **does not guarantee the pipeline will apply to that cluster**. Always check both the target configuration and the pipeline's actual execution identity/permissions.
 
-## 9. Thực hành có kiểm soát trên kind: hai context và một đích thay đổi
+## 9. Controlled practice on kind: two contexts and one change target
 
-Lab này chỉ yêu cầu **một cluster kind local được bạn tạo riêng**. Nếu đã có cluster lab riêng được cấp quyền, bạn có thể bỏ bước tạo kind và thay tên context cho phù hợp. Mục tiêu là thao tác chọn context chính xác; không cần production hoặc quyền quản trị trên cluster công ty.
+This lab only requires **a local kind cluster created by yourself**. If you already have an authorized personal lab cluster, you may skip the kind creation step and adjust the context name accordingly. The goal is accurate context selection; no production cluster or corporate admin access is needed.
 
-### 9.1. Điều kiện và lưu ý
+### 9.1. Prerequisites and notes
 
-Bạn cần:
+You need:
 
-- `kubectl` và `kind` trên máy.
-- Docker hoặc container engine được kind hỗ trợ, cùng tài nguyên CPU/RAM/đĩa cho một cluster lab.
-- Quyền tạo/xóa cluster local và khả năng kéo Node image cần thiết.
-- Không có cluster kind tên `context-safety-lab` đang được người khác dùng.
+- `kubectl` and `kind` installed locally.
+- Docker or a container engine supported by kind, along with CPU/RAM/disk resources for a lab cluster.
+- Permission to create/delete local clusters and pull the required Node image.
+- No existing kind cluster named `context-safety-lab` in use by someone else.
 
-Kiểm tra trước:
+Check beforehand:
 
 ```bash
 kubectl version --client
@@ -557,15 +557,15 @@ kind version
 kind get clusters
 ```
 
-Chỉ khi xác nhận chưa có cluster cùng tên do người khác sở hữu, tạo:
+Only after confirming no cluster with that name belongs to someone else, create it:
 
 ```bash
 kind create cluster --name context-safety-lab
 ```
 
-Sau khi tạo, kind thường thêm context `kind-context-safety-lab` vào kubeconfig và có thể đặt nó làm current-context. **Đừng dựa vào việc kind tự chọn context**; các bước sau dùng tên context rõ ràng.
+After creation, kind typically adds context `kind-context-safety-lab` to kubeconfig and may set it as `current-context`. **Do not rely on kind automatically selecting the context**; subsequent steps use explicit context names.
 
-### 9.2. Đọc và đối chiếu đích lab
+### 9.2. Inspecting and verifying the lab target
 
 ```bash
 kubectl config get-contexts
@@ -577,25 +577,25 @@ kubectl --context kind-context-safety-lab get nodes -o wide
 kubectl --context kind-context-safety-lab get namespaces
 ```
 
-Ghi lại:
+Record:
 
-- Tên context lab.
-- Alias cluster/user context dùng.
-- API endpoint mà cluster báo.
-- Node Ready hay không.
-- Namespace mặc định của context (nếu có).
+- Lab context name.
+- Cluster/user aliases used by the context.
+- API endpoint reported by the cluster.
+- Whether the Node is Ready.
+- Default namespace of the context (if any).
 
-Với một cluster khác có tên gần giống, **không lấy tên context làm căn cứ duy nhất**. Trong lab, xem thêm namespace `kube-system` và các thông tin kubeconfig của cluster bạn vừa tạo để xác nhận.
+If another cluster has a similar name, **do not use the context name as sole proof**. In the lab, also check the `kube-system` namespace and kubeconfig details of the cluster you just created to confirm.
 
-### 9.3. Chỉ tạo namespace lab khi đích đã được xác nhận
+### 9.3. Create the lab namespace only after confirming the target
 
-Namespace `context-guard-lab` dùng riêng cho bài thực hành. Trước khi tạo, kiểm tra:
+Namespace `context-guard-lab` is dedicated to this practice exercise. Before creating it, check:
 
 ```bash
 kubectl --context kind-context-safety-lab get namespace context-guard-lab
 ```
 
-Nếu thấy `NotFound` đúng như kỳ vọng và bạn chắc chắn cluster vừa tạo là lab của mình, tạo namespace:
+If you see `NotFound` as expected and are certain the cluster you created is your lab, create the namespace:
 
 ```bash
 kubectl --context kind-context-safety-lab \
@@ -605,11 +605,11 @@ kubectl --context kind-context-safety-lab \
   get namespace context-guard-lab
 ```
 
-Nếu namespace **đã tồn tại** hoặc chứa tài nguyên của người khác, không dùng nó cho lab; chọn namespace riêng khác do bạn sở hữu và thay toàn bộ ví dụ tương ứng. Lệnh `create namespace` là một thay đổi cluster, nên vẫn cần đích được xác nhận trước.
+If the namespace **already exists** or contains someone else's resources, do not use it for the lab; pick another dedicated namespace you own and update all examples accordingly. `create namespace` is a cluster mutation, so the target must still be confirmed first.
 
-### 9.4. Tạo file ConfigMap để thực hành dry-run và diff
+### 9.4. Create a ConfigMap file to practice dry-run and diff
 
-Lưu `context-guard.yaml`:
+Save `context-guard.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -624,9 +624,9 @@ data:
   owner: "kubernetes-learning-lab"
 ```
 
-Đây là ConfigMap không chứa bí mật. Đọc lại `kind`, `metadata.name` và `metadata.namespace` trước khi gửi tới cluster.
+This ConfigMap contains no secrets. Review `kind`, `metadata.name`, and `metadata.namespace` before sending it to the cluster.
 
-Kiểm tra quyền và dry-run:
+Check permissions and run dry-run/diff:
 
 ```bash
 kubectl --context kind-context-safety-lab \
@@ -639,9 +639,9 @@ kubectl --context kind-context-safety-lab -n context-guard-lab \
   diff -f context-guard.yaml
 ```
 
-Đến đây **chưa có ConfigMap nào được lưu do dry-run/diff**. `diff` có thể trả exit code 1 để báo có thay đổi — đó là kết quả bình thường cần xem. Nếu dry-run bị từ chối, dừng kiểm tra lý do trước khi quyết định tiếp.
+So far, **no ConfigMap has been persisted because of dry-run/diff**. `diff` may return exit code 1 to indicate pending changes—that is normal output to inspect. If dry-run is rejected, stop and investigate why before deciding how to proceed.
 
-Áp dụng đúng đích sau khi đã đối chiếu:
+Apply to the verified target after cross-checking:
 
 ```bash
 kubectl --context kind-context-safety-lab -n context-guard-lab \
@@ -654,209 +654,209 @@ kubectl --context kind-context-safety-lab -n context-guard-lab \
   diff -f context-guard.yaml
 ```
 
-Sau khi apply, lần diff sau thường không còn thay đổi nếu manifest và object hiện hành khớp. Nếu có hệ thống quản lý cấu hình khác đồng thời chỉnh object, kết quả có thể khác. Tình huống này minh họa nguyên tắc **đích đúng + kiểm tra trước + đối soát sau**.
+After applying, a subsequent diff usually shows no differences if the manifest and live object match. If another configuration management system modifies the object concurrently, the result may differ. This scenario illustrates **right target + preflight check + post-apply verification**.
 
-### 9.5. Thử kiểm soát khi context không tồn tại
+### 9.5. Testing behavior when a context does not exist
 
-Không cần thêm cluster thứ hai để thấy lỗi chọn context. Gọi một context cố tình không tồn tại:
+You do not need a second cluster to observe a context selection failure. Invoke a deliberately nonexistent context:
 
 ```bash
 kubectl --context context-khong-ton-tai \
   get pods -n context-guard-lab
 ```
 
-Lệnh phải báo lỗi không tìm thấy context trong kubeconfig, và **không nên lặng lẽ quay về current-context**. Trong script hoặc pipeline, lỗi này phải làm dừng thao tác thay đổi, không được tự loại bỏ cờ `--context` rồi chạy lại.
+The command must fail reporting that the context was not found in kubeconfig, and **should never silently fall back to `current-context`**. In scripts or pipelines, this error must halt mutating operations rather than stripping `--context` and retrying.
 
-Tương tự, thử truy vấn namespace sai bằng **lệnh chỉ đọc**:
+Similarly, try querying the wrong namespace using a **read-only command**:
 
 ```bash
 kubectl --context kind-context-safety-lab \
   get configmap context-guard-demo -n default
 ```
 
-Nếu nhận `NotFound`, điều đó không có nghĩa ConfigMap chưa được tạo: nó đang nằm trong `context-guard-lab`. Đây là bài học quan trọng khi xem log hoặc chẩn đoán workload.
+Receiving `NotFound` does not mean the ConfigMap was never created: it lives in `context-guard-lab`. This is an important lesson when viewing logs or diagnosing workloads.
 
-### 9.6. Dọn dẹp đúng cluster
+### 9.6. Cleaning up the right cluster
 
-Chỉ khi cluster `context-safety-lab` và namespace `context-guard-lab` đều do bạn tạo cho bài:
+Only when both cluster `context-safety-lab` and namespace `context-guard-lab` were created by you for this lesson:
 
 ```bash
-# Xác nhận lại đích trước khi xóa
+# Re-confirm target before deleting
 kubectl --context kind-context-safety-lab cluster-info
 kubectl --context kind-context-safety-lab -n context-guard-lab \
   get configmaps
 
-# Chỉ xóa ConfigMap của lab
+# Delete only the lab ConfigMap
 kubectl --context kind-context-safety-lab -n context-guard-lab \
   delete configmap context-guard-demo
 
-# Nếu namespace này chỉ phục vụ lab và không có resource khác
+# If this namespace is strictly for the lab and holds no other resources
 kubectl --context kind-context-safety-lab \
   delete namespace context-guard-lab
 
-# Chỉ xóa cluster kind nếu nó được tạo riêng cho lab và không chứa dữ liệu cần giữ
+# Delete the kind cluster only if created solely for the lab with no data to keep
 kind delete cluster --name context-safety-lab
 ```
 
-Xóa namespace xóa các tài nguyên trong phạm vi namespace đó; xóa cluster kind là hành động rộng hơn, loại bỏ **toàn bộ cluster local** có tên đó. Không dùng lệnh dọn dẹp trên cluster có người khác sử dụng.
+Deleting a namespace deletes resources within that namespace; deleting a kind cluster is a broader action that removes **the entire local cluster** of that name. Never run cleanup commands on a cluster used by others.
 
-## 10. Lỗi thường gặp khi chọn context và cách chẩn đoán
+## 10. Common context selection errors and diagnosis
 
-| Triệu chứng | Khả năng cần kiểm tra | Bước tiếp theo |
+| Symptom | Possibilities to check | Next step |
 |---|---|---|
-| `current-context is not set` | Kubeconfig chưa có lựa chọn mặc định | `kubectl config get-contexts`; chỉ định `--context` đúng |
-| `context ... does not exist` | Tên context sai hoặc file kubeconfig không chứa context | Kiểm tra `--kubeconfig`, `KUBECONFIG` và context có trong file |
-| `The connection to the server ... was refused` | API endpoint không nhận kết nối, cluster dừng hoặc proxy/VPN sai | Xem endpoint, mạng, cluster status; không tự đổi context sang môi trường khác |
-| `i/o timeout` hoặc lỗi DNS | API endpoint không truy cập được từ máy | Kiểm tra DNS, VPN, routing, firewall và địa chỉ API |
-| `x509: certificate signed by unknown authority` | Không khớp CA/TLS hoặc kết nối nhầm endpoint | Xác thực kubeconfig và CA từ nguồn tin cậy; không tắt TLS verification |
-| `Unauthorized` | Credential không hợp lệ, hết hạn hoặc thiếu xác thực | Kiểm tra plugin/IAM/session, token/certificate theo quy trình |
-| `Forbidden` | Danh tính có thể đã được xác thực nhưng RBAC/admission từ chối | `kubectl auth can-i`, Role/RoleBinding và policy theo quyền |
-| `namespace ... not found` | Namespace chưa tồn tại hoặc sai tên/cluster | Kiểm tra tên, context, namespace; không tự tạo trong production |
-| `No resources found` | Sai namespace, sai context hoặc thật sự rỗng | Kiểm tra `-n`, `get-contexts` và inventory đích |
-| `kubectl top` không có metric | Metrics API/Metrics Server chưa có hoặc lỗi | Kiểm tra add-on và APIService; không quy kết context sai ngay |
-| Manifest được apply nhưng rollout kẹt | Controller đã nhận cấu hình nhưng Pod không Ready | Xem Deployment status, Pod events, image, scheduling, readiness |
-| Thao tác đã thành công nhưng sai cluster | Context mặc định sai hoặc kubeconfig bị thay | Đối chiếu audit log/change record; xử lý sự cố theo quy trình và xác minh phạm vi tác động |
+| `current-context is not set` | Kubeconfig has no default selection | `kubectl config get-contexts`; pass explicit `--context` |
+| `context ... does not exist` | Wrong context name or kubeconfig file lacks that context | Check `--kubeconfig`, `KUBECONFIG`, and contexts inside the file |
+| `The connection to the server ... was refused` | API endpoint not accepting connections, cluster stopped, or wrong proxy/VPN | Check endpoint, network, cluster status; do not switch context to another environment automatically |
+| `i/o timeout` or DNS error | API endpoint unreachable from machine | Check DNS, VPN, routing, firewall, and API address |
+| `x509: certificate signed by unknown authority` | CA/TLS mismatch or connected to wrong endpoint | Verify kubeconfig and CA from a trusted source; do not disable TLS verification |
+| `Unauthorized` | Invalid/expired credential or missing authentication | Check plugin/IAM/session and token/certificate per procedure |
+| `Forbidden` | Identity may be authenticated but denied by RBAC/admission | `kubectl auth can-i`, Role/RoleBinding, and applicable policies |
+| `namespace ... not found` | Namespace does not exist or wrong name/cluster | Check name, context, namespace; do not auto-create in production |
+| `No resources found` | Wrong namespace, wrong context, or genuinely empty | Check `-n`, `get-contexts`, and target inventory |
+| `kubectl top` has no metrics | Metrics API/Metrics Server missing or failing | Check add-on and APIService; do not immediately blame context |
+| Manifest applied but rollout stuck | Controller accepted config but Pods are not Ready | Check Deployment status, Pod events, image, scheduling, readiness |
+| Operation succeeded on the wrong cluster | Wrong default context or kubeconfig changed | Check audit logs/change records; handle incident per runbook and assess impact scope |
 
-### 10.1. Phân biệt lỗi kết nối, xác thực và phân quyền
+### 10.1. Distinguishing connectivity, authentication, and authorization errors
 
-`kubectl cluster-info` có thể lỗi vì không liên lạc được với API; `Unauthorized` biểu thị vấn đề xác thực; `Forbidden` thường cho biết yêu cầu bị từ chối theo quyền hoặc chính sách áp dụng. Ba nhóm lỗi cần hướng xử lý khác nhau.
+`kubectl cluster-info` can fail because the API is unreachable; `Unauthorized` indicates an authentication issue; `Forbidden` usually means the request was denied by permissions or enforced policies. The three error classes require different responses.
 
-**Không bỏ qua lỗi bằng `--insecure-skip-tls-verify`.** Làm như vậy đánh mất bước xác thực danh tính API endpoint qua TLS và có thể khiến client kết nối đến một đích không tin cậy. Sửa CA, hostname hoặc endpoint theo thông tin chuẩn của môi trường.
+**Do not bypass errors with `--insecure-skip-tls-verify`.** Doing so disables TLS verification of the API endpoint's identity and can lead the client to connect to an untrusted target. Fix the CA, hostname, or endpoint using verified environment information.
 
-### 10.2. Không tự “sửa” bằng cách bỏ cờ --context
+### 10.2. Never "fix" errors by dropping --context
 
-Một script gặp lỗi `context not found` rồi chạy lại `kubectl apply` **không có `--context`** rất nguy hiểm: lệnh có thể đi tới cluster mặc định khác. Quy tắc nên áp dụng là **preflight thất bại thì dừng** và điều tra cấu hình, không tiếp tục với đích không xác định.
+A script that encounters `context not found` and retries `kubectl apply` **without `--context`** is dangerous: the command may hit a different default cluster. The rule to enforce is **stop if preflight fails** and investigate the configuration, never proceed against an unidentified target.
 
-Tương tự, nếu namespace đích không tồn tại, không tự chọn namespace `default` hay namespace có tên gần giống để “chạy cho được”. Hãy xác minh namespace từ yêu cầu thay đổi hoặc bảng inventory đã phê duyệt.
+Likewise, if the target namespace does not exist, do not pick `default` or a similarly named namespace just to "make it run". Verify the namespace from the change request or approved inventory.
 
-## 11. Hành vi bất đồng bộ: kiểm tra lại sau khi thay đổi
+## 11. Asynchronous behavior: re-checking after making changes
 
-Ngay cả khi context, namespace và RBAC đều chính xác, Kubernetes vẫn hoạt động theo **trạng thái mong muốn**. `kubectl apply` gửi cấu hình; các controller, scheduler, kubelet và thành phần networking/storage sẽ tiếp tục đối soát sau đó.
+Even when context, namespace, and RBAC are all accurate, Kubernetes still operates on **desired state**. `kubectl apply` submits configuration; controllers, the scheduler, kubelet, and networking/storage components reconcile asynchronously afterward.
 
-Ví dụ Deployment đặt `replicas: 3`:
+Example Deployment setting `replicas: 3`:
 
 ```mermaid
 sequenceDiagram
     participant O as Operator / CI
-    participant A as kube-apiserver của context đích
+    participant A as Target context kube-apiserver
     participant C as Deployment / ReplicaSet controllers
     participant S as Scheduler / kubelet
     O->>A: apply Deployment (spec.replicas=3)
-    A-->>O: API chấp nhận cấu hình
-    A-->>C: Desired state thay đổi
-    C->>A: Tạo ReplicaSet / các Pod
-    A-->>S: Pod cần gán Node và chạy
+    A-->>O: API accepts configuration
+    A-->>C: Desired state changed
+    C->>A: Create ReplicaSet / Pods
+    A-->>S: Pods need Node scheduling and execution
     S->>A: Pod status / readiness
     O->>A: get deployment, rollout status, events
-    A-->>O: Trạng thái quan sát mới nhất
+    A-->>O: Latest observed state
 ```
 
-Nếu `kubectl apply` thành công nhưng `status.readyReplicas=1`, nguyên nhân có thể là image pull lỗi, quota, CPU/RAM thiếu, readiness không đạt hoặc volume chưa mount. **Đừng coi thao tác chọn context thành công là đủ xác nhận phát hành.**
+If `kubectl apply` succeeds while `status.readyReplicas=1`, the cause may be image pull failure, quota, insufficient CPU/RAM, failed readiness, or unmounted volumes. **Do not treat successful context selection as sufficient release verification.**
 
-Các câu hỏi nên đặt sau thay đổi:
+Questions to ask after a change:
 
-- `metadata.generation` và `status.observedGeneration` cho biết controller đã quan sát phiên bản spec mới nhất chưa?
-- Số replica Ready/Available có đạt mục tiêu không?
-- Pod được scheduler gán tới Node nào? Có Pod `Pending`, `CrashLoopBackOff` hoặc `ImagePullBackOff` không?
-- Service/EndpointSlice có backend sẵn sàng? DNS, network policy và routing hoạt động không?
-- Nếu có PVC, volume đã `Bound` và mount được chưa? Dữ liệu có cần rollback hay khôi phục riêng không?
-- Tỷ lệ lỗi, latency, metric nghiệp vụ và cảnh báo có trong ngưỡng chấp nhận không?
+- Do `metadata.generation` and `status.observedGeneration` show the controller has observed the latest spec version?
+- Have Ready/Available replica counts reached the target?
+- Which Nodes did the scheduler assign Pods to? Are any Pods `Pending`, `CrashLoopBackOff`, or `ImagePullBackOff`?
+- Do Service/EndpointSlices have ready backends? Are DNS, network policies, and routing working?
+- If PVCs exist, are volumes `Bound` and mounted? Would data require separate rollback or recovery?
+- Are error rates, latency, business metrics, and alerts within acceptable thresholds?
 
-Đây là phần nối trực tiếp quy trình kubeconfig với vận hành rollout, giám sát và sửa sự cố của Kubernetes.
+This directly connects the kubeconfig workflow to Kubernetes rollout operations, monitoring, and troubleshooting.
 
-## 12. Quy trình dành cho đội nhóm và tự động hóa
+## 12. Team workflows and automation
 
-Một người có thể nhớ đổi context, nhưng môi trường nhiều nhóm hoặc CI/CD cần cơ chế dễ review và lặp lại. Một cách tổ chức:
+An individual may remember to switch contexts, but multi-team environments or CI/CD require reviewable, repeatable safeguards. One way to structure it:
 
-| Bước | Bằng chứng cần lưu/đọc | Lý do |
+| Step | Evidence to store/read | Reason |
 |---|---|---|
-| Chỉ định môi trường mục tiêu | Cluster ID/endpoint từ inventory, context hoặc kubeconfig dành riêng cho môi trường | Tránh suy luận từ tên nhánh/repo |
-| Chỉ định danh tính triển khai | ServiceAccount/IAM/OIDC principal có quyền tối thiểu | Giảm phạm vi ảnh hưởng nếu sai đích |
-| Chỉ định namespace/tài nguyên | Manifest và namespace được review, danh sách cluster-scoped resources | Tránh rơi vào `default` hoặc tác động rộng |
-| Kiểm tra môi trường trước mutation | Đọc API/Node/namespace, quyền, thông tin cluster | Phát hiện lệch cấu hình sớm |
-| Preview thay đổi | Server dry-run, diff, kết quả render Helm/Kustomize | Giúp reviewer thấy cái gì sẽ khác |
-| Áp dụng có kiểm soát | Lệnh tường minh `--context`, `-n` / kubeconfig riêng cho job | Dễ truy xuất đích và tái hiện |
-| Xác minh trạng thái | Rollout, Pod, Events, Service, metric ứng dụng | Đánh giá hành vi thực tế, không chỉ phản hồi API |
-| Ghi nhận kết quả | Audit log, phiên bản manifest, quyết định rollback nếu có | Dễ điều tra và phục hồi |
+| Specify target environment | Cluster ID/endpoint from inventory, context, or environment-specific kubeconfig | Avoid guessing from branch/repo names |
+| Specify deployment identity | Least-privilege ServiceAccount/IAM/OIDC principal | Limit blast radius if target is wrong |
+| Specify namespace/resources | Reviewed manifests and namespaces, list of cluster-scoped resources | Avoid falling into `default` or broad impact |
+| Inspect environment before mutation | Read API/Node/namespace, permissions, cluster metadata | Catch configuration drift early |
+| Preview changes | Server dry-run, diff, Helm/Kustomize rendered output | Help reviewers see what will change |
+| Controlled apply | Explicit `--context`, `-n` / job-dedicated kubeconfig | Make target traceable and reproducible |
+| Verify state | Rollout, Pods, Events, Services, application metrics | Evaluate actual behavior, not just API response |
+| Record outcome | Audit logs, manifest version, rollback decision if any | Enable investigation and recovery |
 
-### 12.1. Không để production và staging dùng chung quyền cao
+### 12.1. Do not share high privileges between production and staging
 
-Kể cả khi script có guard context, một kubeconfig có quyền cluster-admin trên nhiều cluster vẫn tạo rủi ro lớn nếu cấu hình sai. Cách giảm rủi ro:
+Even if scripts guard the context, a kubeconfig holding `cluster-admin` across multiple clusters creates severe risk if misconfigured. Risk reduction measures:
 
-- Tách credential theo môi trường, ưu tiên danh tính ngắn hạn và RBAC tối thiểu.
-- Hạn chế quyền ghi production cho pipeline/phê duyệt phù hợp, không cấp rộng cho môi trường local.
-- Dùng kubeconfig/CI secret scope riêng, tránh log token và tránh upload kubeconfig nguyên vẹn.
-- Với thao tác có rủi ro cao, yêu cầu review danh sách tài nguyên cùng namespace và diff trước khi áp dụng.
-- Kết hợp admission policy, policy-as-code hoặc quyền cluster-scoped riêng khi hệ thống cần lớp bảo vệ thêm.
+- Separate credentials by environment, preferring short-lived identities and least-privilege RBAC.
+- Restrict production write access to approved pipelines/approvals rather than granting broad local write access.
+- Use scoped kubeconfig/CI secrets; avoid logging tokens or uploading raw kubeconfigs.
+- For high-risk operations, require reviewing the resource list, namespaces, and diff before applying.
+- Combine admission policies, policy-as-code, or separate cluster-scoped permissions when defense-in-depth is needed.
 
-### 12.2. Phân biệt xác nhận của con người và xác nhận kỹ thuật
+### 12.2. Distinguishing human approval from technical verification
 
-Preflight có thể chứng minh API server nhận credential và tài nguyên tồn tại, nhưng **không thể tự chứng minh “đây chính là môi trường mà yêu cầu thay đổi đã được phê duyệt”** nếu không có nguồn đối chiếu đáng tin cậy. Vì vậy nên giữ mối liên hệ giữa ticket/PR, inventory môi trường, context/kubeconfig và danh tính triển khai.
+Preflight can prove the API server accepts credentials and resources exist, but **it cannot by itself prove "this is the exact environment the change request approved"** without a trusted reference source. Keep a clear link between tickets/PRs, environment inventory, context/kubeconfig, and deployment identity.
 
-Trong CI/CD, tránh script tự chọn context đầu tiên có tên chứa `prod` hoặc `staging`. Chỉ định chính xác cluster ID/endpoint và credential đã được gán cho job, rồi dừng nếu bất kỳ tiền điều kiện nào không khớp.
+In CI/CD, avoid scripts that automatically pick the first context whose name contains `prod` or `staging`. Specify the exact cluster ID/endpoint and assigned credential for the job, and fail closed if any precondition does not match.
 
-## 13. Tình huống tổng hợp: phát hành Deployment sang staging
+## 13. End-to-end scenario: releasing a Deployment to staging
 
-Giả sử nhóm yêu cầu cập nhật `orders-api` từ image `v2.3.0` lên `v2.3.1` trên cluster staging, namespace `orders-staging`. Workload có Deployment, Service, ConfigMap và HPA.
+Suppose the team needs to update `orders-api` from image `v2.3.0` to `v2.3.1` on the staging cluster in namespace `orders-staging`. The workload includes a Deployment, Service, ConfigMap, and HPA.
 
-**Bước 1 – Xác nhận đích:** đọc yêu cầu thay đổi, xem inventory của nhóm hạ tầng, kiểm tra `kubectl config get-contexts staging-orders` và địa chỉ API. Chỉ định `--context staging-orders` trong toàn bộ lệnh.
+**Step 1 – Confirm target:** read the change request, check the infrastructure team's inventory, inspect `kubectl config get-contexts staging-orders` and the API address. Pass `--context staging-orders` in every command.
 
-**Bước 2 – Xác nhận namespace và danh tính:** `kubectl --context staging-orders get namespace orders-staging`, `auth whoami` khi khả dụng, `auth can-i patch deployments -n orders-staging`. Nếu quyền thiếu, yêu cầu đúng quy trình cấp quyền.
+**Step 2 – Confirm namespace and identity:** run `kubectl --context staging-orders get namespace orders-staging`, `auth whoami` if available, and `auth can-i patch deployments -n orders-staging`. If permissions are missing, follow the proper access request process.
 
-**Bước 3 – Kiểm tra hệ thống hiện tại:** đọc Deployment, Pod Ready, Service, EndpointSlice, HPA và Events. Nếu workload đang lỗi trước phát hành, ghi nhận để tránh nhầm nguyên nhân với thay đổi mới.
+**Step 3 – Inspect current system state:** inspect the Deployment, Ready Pods, Service, EndpointSlices, HPA, and Events. If the workload was already failing before release, record it so pre-existing issues are not confused with the new change.
 
-**Bước 4 – Review manifest:** kiểm tra image tag/digest, requests/limits, readiness, chiến lược rollout, biến cấu hình; kiểm tra không có CRD/ClusterRole/Namespace ngoài phạm vi. Lưu ý HPA có thể quản lý số replica, vì vậy không tự ép `spec.replicas` trong pipeline theo một giá trị xung đột.
+**Step 4 – Review manifest:** check image tag/digest, requests/limits, readiness, rollout strategy, and config variables; verify no unintended CRDs/ClusterRoles/Namespaces are included. Note that an HPA may manage replica counts, so avoid forcing conflicting `spec.replicas` values in the pipeline.
 
-**Bước 5 – Preview:** chạy server dry-run và diff bằng context/namespace đích; nếu có lỗi admission hoặc schema, sửa manifest thay vì bỏ kiểm tra.
+**Step 5 – Preview:** run server dry-run and diff using the target context/namespace; if admission or schema errors appear, fix the manifest rather than skipping checks.
 
-**Bước 6 – Áp dụng và quan sát:** theo dõi `kubectl rollout status`, `get pods`, `describe deployment`, Events và metric ứng dụng. Với image không hợp lệ, Kubernetes có thể tiếp tục thử nhưng không tự “sửa” tag; cần sửa cấu hình hoặc rollback theo quy trình.
+**Step 6 – Apply and observe:** monitor `kubectl rollout status`, `get pods`, `describe deployment`, Events, and application metrics. With an invalid image, Kubernetes may keep retrying rather than auto-fixing the tag; fix the configuration or roll back per procedure.
 
-**Bước 7 – Ghi nhận:** cập nhật kết quả thay đổi, đường dẫn commit/manifest và bằng chứng rollout/kiểm tra nghiệp vụ để người khác biết chính xác cluster, namespace và phiên bản đã triển khai.
+**Step 7 – Record:** log the change outcome, commit/manifest path, and rollout/business verification evidence so others know the exact cluster, namespace, and version deployed.
 
-Chuỗi công việc này thể hiện mục đích thực sự của việc chọn context an toàn: **mỗi thay đổi tới đúng nơi, đúng quyền, đúng tài nguyên và được kiểm chứng đến khi workload đáp ứng trạng thái mong muốn**.
+This workflow demonstrates the true purpose of safe context selection: **every change reaches the right destination, with the right permissions, targeting the right resources, and is verified until the workload meets its desired state**.
 
-## 14. Tự kiểm tra
+## 14. Self-check
 
-### Câu hỏi ngắn
+### Short questions
 
-1. Một kubeconfig có hai cluster, ba user và bốn context. Context chứa những thành phần nào và `current-context` có vai trò gì?
-2. Tại sao context tên `prod-readonly` không chứng minh tài khoản không thể sửa production?
-3. `kubectl config use-context staging-orders` khác gì với `kubectl --context staging-orders get pods`?
-4. Nếu `kubectl get pods` trả `No resources found`, ba khả năng nào cần kiểm tra trước khi kết luận cluster không có Pod?
-5. Vì sao `--namespace orders-staging` không bảo vệ được một thao tác tạo ClusterRole?
-6. `kubectl auth whoami` cho biết điều gì khác với tên user alias trong kubeconfig?
-7. Vì sao `kubectl diff` trả exit code 1 không nhất thiết là lỗi?
-8. Server-side dry-run đã qua có chứng minh Deployment sẽ có đủ Pod Ready không? Vì sao?
-9. Vì sao không nên dùng `--insecure-skip-tls-verify` để “sửa nhanh” lỗi chứng chỉ?
-10. Khi context không tồn tại, script có nên bỏ `--context` và thử lại lệnh apply không?
+1. A kubeconfig has two clusters, three users, and four contexts. Which components does a context contain, and what role does `current-context` play?
+2. Why does a context named `prod-readonly` not prove the account cannot modify production?
+3. How does `kubectl config use-context staging-orders` differ from `kubectl --context staging-orders get pods`?
+4. If `kubectl get pods` returns `No resources found`, what three possibilities should you check before concluding the cluster has no Pods?
+5. Why does `--namespace orders-staging` not protect against an operation creating a ClusterRole?
+6. What does `kubectl auth whoami` reveal that differs from the user alias name in kubeconfig?
+7. Why is `kubectl diff` returning exit code 1 not necessarily an error?
+8. Does a passing server-side dry-run prove the Deployment will have enough Ready Pods? Why or why not?
+9. Why should you not use `--insecure-skip-tls-verify` as a "quick fix" for certificate errors?
+10. When a context does not exist, should a script drop `--context` and retry `apply`?
 
-### Bài tập phân tích lỗi
+### Failure analysis exercises
 
-| Tình huống | Điều cần làm trước |
+| Scenario | What to do first |
 |---|---|
-| Bạn đang ở repo staging nhưng current-context là production | Dừng mutation, chọn tường minh staging context và xác minh cluster |
-| Context `staging-orders` có cluster alias `test` | Đối chiếu API endpoint/CA với inventory; alias không đủ để kết luận |
-| `kubectl --context staging-orders get nodes` bị `Forbidden` | Kiểm tra RBAC; đừng kết luận Node hỏng hoặc tự cấp quyền cao |
-| `kubectl -n orders-staging get pods` rỗng | Xác nhận context, namespace và workload/selector đúng |
-| `kubectl apply --dry-run=server` lỗi Namespace chưa tồn tại | Xác nhận quy trình tạo Namespace trước; không áp dụng mù vào namespace khác |
-| `kubectl diff` hiển thị thay đổi ClusterRole ngoài ý định | Dừng để review phạm vi cluster-scoped và quyền phê duyệt |
-| Apply Deployment thành công nhưng Pod mới `ImagePullBackOff` | Điều tra image/registry, Events, rollout; không coi API success là rollout success |
-| HPA thay đổi replica sau khi pipeline apply Deployment | Xác định HPA đang quản lý `spec.replicas`; tránh hai nguồn ghi xung đột |
+| You are in the staging repo, but `current-context` is production | Stop mutations, pass the staging context explicitly, and verify the cluster |
+| Context `staging-orders` has cluster alias `test` | Cross-check API endpoint/CA against inventory; alias alone is inconclusive |
+| `kubectl --context staging-orders get nodes` returns `Forbidden` | Check RBAC; do not conclude Nodes are broken or self-escalate to high privileges |
+| `kubectl -n orders-staging get pods` returns empty | Confirm context, namespace, and correct workload/selector |
+| `kubectl apply --dry-run=server` fails with Namespace not found | Confirm Namespace creation workflow first; do not blindly apply to another namespace |
+| `kubectl diff` shows unintended ClusterRole changes | Stop to review cluster-scoped impact and approval authority |
+| Deployment apply succeeds, but new Pod enters `ImagePullBackOff` | Investigate image/registry, Events, rollout; do not equate API success with rollout success |
+| HPA changes replicas after pipeline applies Deployment | Identify that HPA owns `spec.replicas`; avoid conflicting writers |
 
-### Bài tập thực hành nâng cao
+### Advanced practical exercises
 
-Trong lab ở mục 9, hãy trả lời bằng lệnh và bằng chứng:
+In the lab from section 9, answer with commands and evidence:
 
-- Từ một context bất kỳ, chỉ dùng lệnh **đọc**, làm sao biết API server endpoint đang chọn?
-- Làm sao gửi `get configmap context-guard-demo` tới đúng cluster/namespace **mà không sửa current-context**?
-- Làm sao tạo một bản xem trước của ConfigMap được API server kiểm tra, chưa lưu vào cluster?
-- Làm sao phân biệt kết quả `NotFound` vì nhầm namespace với `context does not exist` vì nhầm kubeconfig?
-- Sau một lần `apply`, phải kiểm tra điều gì để chứng minh object đã tồn tại ở đúng namespace?
+- From any context, using only **read** commands, how do you inspect the currently selected API server endpoint?
+- How do you send `get configmap context-guard-demo` to the right cluster/namespace **without changing `current-context`**?
+- How do you produce a preview of a ConfigMap validated by the API server without saving it to the cluster?
+- How do you distinguish `NotFound` caused by the wrong namespace from `context does not exist` caused by the wrong kubeconfig?
+- After an `apply`, what must you inspect to prove the object exists in the right namespace?
 
-## 15. Tổng kết
+## 15. Summary
 
-**Context là lựa chọn client gồm cluster, danh tính xác thực và namespace mặc định; kubeconfig là nơi lưu các lựa chọn đó.** `kubectl` không tự hiểu môi trường từ repo hoặc tên manifest. Trước khi thay đổi, hãy xác định context/kubeconfig, đối chiếu API endpoint và danh tính cluster với nguồn tin cậy, xác minh namespace, tài nguyên và quyền thực tế.
+**A context is a client selection comprising a cluster, an authentication identity, and a default namespace; kubeconfig is where those selections are stored.** `kubectl` does not infer the environment from repositories or manifest filenames. Before making changes, identify the context/kubeconfig, verify the API endpoint and cluster identity against a trusted source, and confirm the target namespace, resources, and actual permissions.
 
-Ưu tiên **`--context` và `--namespace` tường minh** cho thao tác có thể gây thay đổi; xem manifest, chạy server-side dry-run và diff khi phù hợp, rồi xác minh trạng thái sau khi áp dụng. Hãy nhớ tên context chỉ là bí danh, `-n` không hạn chế tài nguyên cluster-scoped và việc API chấp nhận một thay đổi không đồng nghĩa Pod/Deployment/Service đã sẵn sàng.
+Prefer **explicit `--context` and `--namespace`** for mutating operations; review manifests, run server-side dry-run and diff when appropriate, and verify state after applying. Remember that a context name is only an alias, `-n` does not constrain cluster-scoped resources, and API acceptance of a change does not mean Pods, Deployments, or Services are ready.
 
-Thói quen này là nền tảng để triển khai, cập nhật, giám sát, autoscaling và khắc phục sự cố Kubernetes theo **trạng thái mong muốn**, với khả năng kiểm soát phạm vi và quyền thao tác an toàn hơn.
+This discipline forms the foundation for deploying, updating, monitoring, autoscaling, and troubleshooting Kubernetes by **desired state**, with safer control over operational scope and permissions.

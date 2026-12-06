@@ -1,111 +1,111 @@
-# Node affinity với điều kiện bắt buộc hoặc ưu tiên
+# Node Affinity With Required or Preferred Conditions
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Khi triển khai workload lên Kubernetes, chỉ yêu cầu “chạy được ở một Node bất kỳ” đôi khi chưa đủ. Một dịch vụ xử lý thời gian thực có thể muốn ưu tiên Node thuộc nhóm hiệu năng cao; một ứng dụng cần phần cứng đặc biệt phải chạy trên Node đã được gắn nhãn tương ứng; còn batch job có thể chạy ở nhiều nhóm Node nhưng ưu tiên nhóm có chi phí thấp. **Node affinity** là cơ chế diễn đạt các yêu cầu đó thông qua **nhãn của Node** và quy tắc lập lịch Pod.
+When deploying workloads on Kubernetes, asking only to "run on any Node" is sometimes not enough. A real-time service may prefer high-performance Nodes; an app needing specialized hardware must run on Nodes labeled accordingly; while a batch job may run across multiple Node pools while favoring a lower-cost pool. **Node affinity** is the mechanism for expressing those requirements using **Node labels** and Pod scheduling rules.
 
-Điểm cốt lõi là phân biệt:
+The core distinction is:
 
-- **Bắt buộc — `requiredDuringSchedulingIgnoredDuringExecution`:** Node không thỏa quy tắc sẽ **không đủ điều kiện** cho Pod khi scheduler xem xét vị trí đặt.
-- **Ưu tiên — `preferredDuringSchedulingIgnoredDuringExecution`:** Node khớp quy tắc được **cộng điểm ưu tiên**; Node không khớp vẫn có thể được chọn nếu thỏa mọi điều kiện bắt buộc khác.
-- **IgnoredDuringExecution:** sau khi Pod đã được gán Node, việc nhãn Node thay đổi **không tự khiến Pod bị eviction hoặc lập lịch lại** chỉ vì không còn khớp node affinity.
+- **Mandatory — `requiredDuringSchedulingIgnoredDuringExecution`:** Nodes that do not satisfy the rule are **ineligible** when the scheduler evaluates placement for the Pod.
+- **Preferred — `preferredDuringSchedulingIgnoredDuringExecution`:** Nodes matching the rule receive **preference score points**; non-matching Nodes can still be chosen if they satisfy all mandatory constraints.
+- **IgnoredDuringExecution:** after a Pod has been bound to a Node, changing that Node's labels **does not automatically evict or reschedule the Pod** solely because its node affinity no longer matches.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích Node affinity nằm ở đâu trong quy trình **Filter → Score → Bind** của scheduler.
-2. So sánh `nodeSelector`, required node affinity, preferred node affinity và chỉ định trực tiếp `nodeName`.
-3. Viết đúng cú pháp `spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms`.
-4. Hiểu logic **OR giữa các term**, **AND giữa các điều kiện trong cùng term**, và các toán tử `In`, `NotIn`, `Exists`, `DoesNotExist`, `Gt`, `Lt`.
-5. Đặt trọng số `weight: 1..100` trong `preferredDuringSchedulingIgnoredDuringExecution` và hiểu vì sao trọng số lớn vẫn không cam kết Pod sẽ vào một Node cụ thể.
-6. Kết hợp affinity với nhãn Node, tài nguyên CPU/memory, taint/toleration, storage topology, topology spread và các ràng buộc khác.
-7. Chẩn đoán `Pending`/`FailedScheduling`, Pod đã gán Node và lỗi rollout liên quan đến ràng buộc placement.
-8. Thực hành trên cluster kind nhiều Node, so sánh required/preferred, thay nhãn sau khi Pod chạy, phục hồi rồi dọn dẹp an toàn.
-9. Xây chính sách placement rõ ràng, quan sát được và an toàn cho workload theo **trạng thái mong muốn**.
+1. Explain where Node affinity fits in the scheduler's **Filter → Score → Bind** pipeline.
+2. Compare `nodeSelector`, required node affinity, preferred node affinity, and setting `nodeName` directly.
+3. Write valid syntax for `spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms`.
+4. Understand **OR logic across terms**, **AND logic within a term**, and operators `In`, `NotIn`, `Exists`, `DoesNotExist`, `Gt`, and `Lt`.
+5. Assign `weight: 1..100` in `preferredDuringSchedulingIgnoredDuringExecution` and understand why a high weight still does not guarantee placement on a specific Node.
+6. Combine affinity with Node labels, CPU/memory requests, taints/tolerations, storage topology, topology spread, and other constraints.
+7. Diagnose `Pending`/`FailedScheduling`, bound Pods, and rollout failures related to placement constraints.
+8. Practice on a multi-Node kind cluster, compare required vs. preferred, change labels after a Pod is running, restore them, and clean up safely.
+9. Build clear, observable, and safe placement policies aligned with **desired state**.
 
-**Ngữ cảnh module:** Bài thuộc chương *Lập lịch Pod* trong module Kubernetes về Pod, Deployment, Service, networking, lưu trữ, scheduling, RBAC và autoscaling. Các thao tác sửa nhãn Node hoặc tạo/xóa Pod trong ví dụ chỉ thực hiện trên **cluster lab riêng**. Không thử thay nhãn Node production để quan sát scheduler.
+**Module Context:** This lesson belongs to the *Pod Scheduling* chapter in the Kubernetes module covering Pods, Deployments, Services, networking, storage, scheduling, RBAC, and autoscaling. Any Node label changes or Pod creation/deletion in the examples must be performed only on a **dedicated lab cluster**. Never modify production Node labels just to observe scheduler behavior.
 
-## 1. Tình huống thực tế: “Ưu tiên Node nhanh” khác “bắt buộc Node nhanh”
+## 1. Real-World Scenario: "Prefer Fast Nodes" vs. "Require Fast Nodes"
 
-Một nhóm có hai pool Node:
+A team manages two Node pools:
 
-| Pool | Nhãn do nhóm quản lý | Khả năng |
+| Pool | Team-Managed Label | Capability |
 |---|---|---|
-| `blue` | `lab.example.com/pool=blue` | Node đáp ứng yêu cầu phần cứng hoặc chính sách đặc biệt |
-| `green` | `lab.example.com/pool=green` | Node thông thường, còn tài nguyên dự phòng |
+| `blue` | `lab.example.com/pool=blue` | Nodes meeting special hardware or policy requirements |
+| `green` | `lab.example.com/pool=green` | General-purpose Nodes with spare capacity |
 
-Giả sử có hai workload:
+Suppose there are two workloads:
 
-**Workload A — worker yêu cầu phần cứng đặc thù.** Binary chỉ hoạt động đúng trên Node có thiết bị hoặc cấu hình được xác minh. Đưa nó sang `green` có thể làm chương trình lỗi. Quy tắc placement phải là **required**.
+**Workload A — worker requiring specialized hardware.** The binary only works properly on Nodes with verified hardware or configuration. Placing it on `green` could make the program fail. The placement rule must be **required**.
 
-**Workload B — API thích Node có độ trễ thấp.** Nó chạy tốt trên cả `blue` và `green`, nhưng độ trễ dự kiến tốt hơn ở `blue`. Nếu `blue` hết chỗ, chạy ở `green` vẫn hữu ích hơn `Pending`. Quy tắc thích hợp thường là **preferred**.
+**Workload B — API favoring low-latency Nodes.** It runs fine on both `blue` and `green`, though latency is expected to be better on `blue`. If `blue` is full, running on `green` is still better than staying `Pending`. The right rule is usually **preferred**.
 
-Hai yêu cầu có thể được diễn đạt:
+These two requirements can be expressed as:
 
 ```text
 Worker A:
-  pool = blue là điều kiện KHÔNG ĐƯỢC VI PHẠM
-  blue đầy -> Pod Pending, không tự chuyển sang green
+  pool = blue is a HARD constraint
+  blue is full -> Pod stays Pending, does not fall back to green
 
 API B:
-  pool = blue là MONG MUỐN
-  blue đầy -> green vẫn có thể được chọn nếu đủ điều kiện khác
+  pool = blue is a PREFERENCE
+  blue is full -> green can still be chosen if other constraints pass
 ```
 
-Nếu thiết kế sai, bạn có thể gây ra hai loại sự cố trái ngược:
+Misdesigning this produces two opposite classes of incidents:
 
-- Dùng **required** cho sở thích không bắt buộc → Pod không schedule dù còn Node khác phù hợp.
-- Dùng **preferred** cho điều kiện cứng như thiết bị thật sự cần → Pod có thể chạy trên Node không đáp ứng yêu cầu, dẫn đến lỗi runtime hoặc vấn đề chính sách.
+- Using **required** for a non-mandatory preference → Pods stay unscheduled even when other suitable Nodes exist.
+- Using **preferred** for a true hard requirement like essential hardware → Pods can land on incompatible Nodes, leading to runtime errors or policy violations.
 
-Điều này cũng liên quan Deployment rollout: phiên bản mới có yêu cầu required quá hẹp có thể làm Pod mới `Pending` và khiến `rollout status` không đạt, trong khi Pod cũ vẫn chạy.
+This also affects Deployment rollouts: a new version with an overly strict required rule can leave new Pods `Pending` and block `rollout status`, while old Pods keep running.
 
-## 2. Node affinity nằm ở đâu trong cơ chế scheduling?
+## 2. Where Does Node Affinity Sit in the Scheduling Mechanism?
 
-Khi một Pod chưa có vị trí chạy, thành phần `kube-scheduler` thông thường xem xét nhiều Node có thể đáp ứng PodSpec.
+When a Pod has not yet been assigned a location, `kube-scheduler` normally evaluates candidate Nodes against the PodSpec.
 
 ```mermaid
 flowchart TD
-    A["Pod chưa được gán Node"] --> B["Scheduler tìm Node ứng viên"]
-    B --> C["Filter: ràng buộc bắt buộc"]
-    C --> D{"Có Node hợp lệ?"}
-    D -->|Không| E["Pod Pending<br/>FailedScheduling / Unschedulable"]
-    D -->|Có| F["Score: ưu tiên trong các Node hợp lệ"]
-    F --> G["Chọn Node phù hợp theo thuật toán scheduler"]
-    G --> H["Bind Pod vào Node"]
-    H --> I["kubelet/runtime tạo container"]
+    A["Pod not yet bound to a Node"] --> B["Scheduler finds candidate Nodes"]
+    B --> C["Filter: mandatory constraints"]
+    C --> D{"Any eligible Nodes?"}
+    D -->|No| E["Pod Pending<br/>FailedScheduling / Unschedulable"]
+    D -->|Yes| F["Score: rank among eligible Nodes"]
+    F --> G["Select best Node per scheduler algorithm"]
+    G --> H["Bind Pod to Node"]
+    H --> I["kubelet/runtime starts containers"]
 ```
 
-Sơ đồ rút gọn chu trình scheduling thông thường. Thực tế còn có các plugin scheduler, reserve/permit/pre-bind, volume binding, scheduler profiles, priority và các cơ chế khác. Điều cần nhớ:
+This is a simplified diagram of a typical scheduling cycle. In reality, there are scheduler plugins, reserve/permit/pre-bind steps, volume binding, scheduler profiles, priority, and other mechanisms. Key points to remember:
 
-**Filter** trả lời: “Node có được phép chạy Pod không?”  
-**Score** trả lời: “Trong số Node được phép, Node nào nên được ưu tiên hơn?”  
-**Bind** ghi nhận việc Pod được gán cho Node.
+**Filter** answers: "Is this Node allowed to run the Pod?"  
+**Score** answers: "Among allowed Nodes, which one should be preferred?"  
+**Bind** records the Pod assignment to the Node.
 
-### 2.1. Required node affinity tham gia Filter
+### 2.1. Required Node Affinity Participates in Filter
 
-Một Node không thỏa `requiredDuringSchedulingIgnoredDuringExecution` sẽ bị loại khỏi danh sách Node hợp lệ. Dù Node đó còn nhiều CPU/RAM, scheduler không nên chọn nó cho Pod.
+Any Node failing `requiredDuringSchedulingIgnoredDuringExecution` is eliminated from the eligible Node list. Even if that Node has plenty of free CPU/RAM, the scheduler will not select it for the Pod.
 
-Không thể bù một điều kiện required bị vi phạm bằng một preferred rule có weight cao. **Điểm số không cứu được Node đã bị loại ở bước Filter**.
+You cannot offset a violated required constraint with a high-weight preferred rule. **Score points cannot rescue a Node already eliminated in Filter.**
 
-### 2.2. Preferred node affinity tham gia Score
+### 2.2. Preferred Node Affinity Participates in Score
 
-Sau khi chỉ còn các Node thỏa điều kiện cứng, scheduler xem xét **điểm ưu tiên** từ nhiều nguồn, trong đó có các preferred node affinity term.
+Once only Nodes meeting hard constraints remain, the scheduler evaluates **preference scores** from multiple sources, including preferred node affinity terms.
 
-Nếu một Node khớp preference, nó có thể được cộng điểm. Tuy nhiên:
+If a Node matches a preference, it can earn score points. However:
 
-- Scheduler còn tính điểm từ các plugin khác, ví dụ các chính sách tài nguyên/topology.
-- Node có điểm tổng cao hơn có thể được chọn theo cách cấu hình.
-- Một preference không tạo quyền miễn trừ taint, quota, CPU, memory, volume hoặc quy tắc hard khác.
-- Nếu chỉ một Node hợp lệ sau Filter, preference không còn Node khác để so sánh.
+- The scheduler also computes scores from other plugins, such as resource and topology policies.
+- Higher total-scoring Nodes are chosen according to configuration.
+- A preference grants no exemption from taints, quotas, CPU, memory, volumes, or other hard rules.
+- If only one Node passes Filter, preferences have no other Node to compare against.
 
-### 2.3. Khi Pod đã được gán Node
+### 2.3. Once a Pod Is Bound to a Node
 
-Node affinity không chạy như một vòng lặp liên tục tự di chuyển Pod sang nơi “có nhãn tốt hơn”. Khi Pod đã bind, kubelet triển khai container trên Node đó; scheduler không tự chuyển Pod chỉ vì một Node khác có preference score cao hơn.
+Node affinity does not run as a continuous loop moving Pods to Nodes with "better labels." Once bound, kubelet runs containers on that Node; the scheduler does not relocate the Pod simply because another Node now offers a higher preference score.
 
-Để đổi placement, thường cần tạo **Pod mới** từ controller thích hợp, ví dụ rollout một Deployment, hoặc thay đổi workload theo runbook. Không tự xóa Pod có dữ liệu hay Pod quan trọng chỉ vì muốn làm mới score.
+Changing placement typically requires creating **new Pods** from an appropriate controller—such as rolling out a Deployment—or following an operational runbook. Do not delete stateful or critical Pods merely to refresh preference scores.
 
-## 3. Node labels: dữ liệu đầu vào của affinity
+## 3. Node Labels: The Input Data for Affinity
 
-Node affinity chọn Node dựa trên các **label** kiểu key-value:
+Node affinity selects Nodes using key–value **labels**:
 
 ```yaml
 metadata:
@@ -116,25 +116,25 @@ metadata:
     lab.example.com/disk: ssd
 ```
 
-Đây là ví dụ trích metadata, không phải manifest Node hoàn chỉnh để apply. Một Node có thể có nhiều label; cả nhãn chuẩn do Kubernetes/cloud provider quản lý lẫn nhãn do tổ chức tự quy định.
+This is a metadata snippet, not a full Node manifest to apply. A Node can carry many labels, both standard labels managed by Kubernetes/cloud providers and custom organization labels.
 
-### 3.1. Một số nhãn thường gặp
+### 3.1. Common Labels
 
-| Label | Ví dụ | Ý nghĩa cần xác minh |
+| Label | Example | Meaning to Verify |
 |---|---|---|
-| `kubernetes.io/os` | `linux` | Hệ điều hành Node theo nhãn chuẩn |
-| `kubernetes.io/arch` | `amd64`, `arm64` | Kiến trúc CPU theo nhãn chuẩn |
-| `kubernetes.io/hostname` | `worker-01` | Nhãn hostname; không nên giả định luôn trùng chính xác với tên Node |
-| `topology.kubernetes.io/zone` | `zone-a` | Vùng topology khi môi trường có cung cấp |
-| `topology.kubernetes.io/region` | `region-a` | Khu vực topology |
-| `lab.example.com/pool` | `blue` | Nhãn ví dụ do nhóm vận hành tự đặt |
-| `lab.example.com/disk` | `ssd` | Nhãn phân loại; phải dựa trên kiểm kê phần cứng đáng tin |
+| `kubernetes.io/os` | `linux` | Standard Node operating system label |
+| `kubernetes.io/arch` | `amd64`, `arm64` | Standard CPU architecture label |
+| `kubernetes.io/hostname` | `worker-01` | Hostname label; do not assume it always matches the Node name identically |
+| `topology.kubernetes.io/zone` | `zone-a` | Topology zone when supplied by the environment |
+| `topology.kubernetes.io/region` | `region-a` | Topology region |
+| `lab.example.com/pool` | `blue` | Sample custom label set by operations |
+| `lab.example.com/disk` | `ssd` | Classification label; must come from a reliable hardware inventory |
 
-Không được suy ra mọi kind cluster có sẵn `topology.kubernetes.io/zone` hay mọi Node được dán `ssd` đều thực sự có đĩa SSD. **Label là metadata do chủ thể có quyền đặt; nó không tự đo lường hoặc xác thực phần cứng.**
+Never assume every kind cluster includes `topology.kubernetes.io/zone` or that every Node labeled `ssd` actually has an SSD. **Labels are metadata set by authorized actors; they do not measure or validate hardware on their own.**
 
-### 3.2. Xem nhãn Node trước khi viết affinity
+### 3.2. Inspect Node Labels Before Writing Affinity
 
-Các lệnh chỉ đọc:
+Read-only commands:
 
 ```bash
 kubectl --context <CONTEXT> get nodes --show-labels
@@ -145,24 +145,24 @@ kubectl --context <CONTEXT> get nodes \
 kubectl --context <CONTEXT> describe node <NODE_NAME>
 ```
 
-Hãy thay placeholder bằng context/Node thật. Nếu viết affinity cho một nhãn không có trên bất kỳ Node nào, required rule có thể khiến Pod mãi `Pending`.
+Replace placeholders with your real context and Node names. If you write required affinity targeting a label absent from every Node, the Pod can stay `Pending` indefinitely.
 
-### 3.3. Tạo và sửa nhãn phải được kiểm soát
+### 3.3. Label Creation and Edits Must Be Controlled
 
-Trong cluster lab thuộc quyền bạn, có thể gắn nhãn:
+On a lab cluster you own, you can label a Node:
 
 ```bash
 kubectl --context <LAB_CONTEXT> label node <LAB_NODE_NAME> \
   lab.example.com/pool=blue --overwrite
 ```
 
-Không làm như vậy trên production nếu không có phê duyệt. Thay label có thể ảnh hưởng **nhiều Pod chưa schedule hoặc Pod mới sau rollout**, không chỉ Pod bạn đang học. Một thay đổi nhãn sai có thể khiến scale-up, autoscaling hoặc failover thất bại.
+Never do this in production without approval. Label changes can affect **many unscheduled Pods or new Pods during rollouts**, not just the Pod you are testing. A bad label change can break scale-ups, autoscaling, or failover.
 
-Khi dùng label để đảm bảo tuân thủ hoặc cô lập Node, hãy dùng một nguồn gắn nhãn đáng tin, quyền RBAC giới hạn và cơ chế bảo vệ nhãn thích hợp; đừng chỉ dựa vào text của nhãn làm ranh giới bảo mật.
+When using labels for compliance or Node isolation, rely on trusted labeling sources, restricted RBAC permissions, and label protection mechanisms; never treat raw label text alone as a security boundary.
 
-## 4. Từ nodeSelector đến nodeAffinity
+## 4. From nodeSelector to nodeAffinity
 
-`nodeSelector` là hình thức chọn Node đơn giản: yêu cầu Node chứa **tất cả** key-value đã khai báo:
+`nodeSelector` is the simplest form of Node selection: it requires the Node to contain **all** listed key–value pairs:
 
 ```yaml
 spec:
@@ -171,7 +171,7 @@ spec:
     lab.example.com/pool: blue
 ```
 
-Điều này có nghĩa:
+This means:
 
 ```text
 os == linux
@@ -179,18 +179,18 @@ AND
 pool == blue
 ```
 
-Nếu hai điều kiện đều cứng và là so khớp bằng nhau, `nodeSelector` dễ đọc. Khi muốn **OR**, **NotIn**, **Exists**, điều kiện số hoặc ưu tiên có trọng số, `nodeAffinity` diễn đạt linh hoạt hơn.
+When two conditions are both hard and equality-based, `nodeSelector` is concise. When you need **OR**, **NotIn**, **Exists**, numeric comparisons, or weighted preferences, `nodeAffinity` is far more expressive.
 
-| Cơ chế | Phân loại | Khả năng | Ràng buộc |
+| Mechanism | Classification | Capabilities | Constraint Behavior |
 |---|---|---|---|
-| `nodeSelector` | Bắt buộc | Key-value equality, AND | Node không khớp bị loại |
-| Node affinity `required...` | Bắt buộc | Logic OR/AND, toán tử linh hoạt | Node không khớp bị loại |
-| Node affinity `preferred...` | Ưu tiên | Nhiều term có weight | Node không khớp vẫn có thể được chọn |
-| `nodeName` | Chỉ định Node trực tiếp | Bỏ qua đường chọn Node thông thường | Không phải cơ chế affinity, không nên dùng cho workload thông thường |
+| `nodeSelector` | Mandatory | Key–value equality, AND | Non-matching Nodes are eliminated |
+| Node affinity `required...` | Mandatory | OR/AND logic, flexible operators | Non-matching Nodes are eliminated |
+| Node affinity `preferred...` | Preference | Multiple weighted terms | Non-matching Nodes can still be selected |
+| `nodeName` | Direct Node pin | Bypasses normal Node selection path | Not an affinity mechanism; avoid for normal workloads |
 
-### 4.1. Khi dùng cả nodeSelector và nodeAffinity
+### 4.1. Using Both nodeSelector and nodeAffinity Together
 
-Nếu Pod khai báo **cả `nodeSelector` và required node affinity**, Node phải thỏa **cả hai** nhóm điều kiện. Chúng không phải hai phương án thay thế nhau.
+If a Pod defines **both `nodeSelector` and required node affinity**, the Node must satisfy **both** sets of conditions. They are not alternatives that cancel each other out.
 
 ```yaml
 spec:
@@ -206,22 +206,22 @@ spec:
                 values: ["blue"]
 ```
 
-Pod chỉ được gán cho Node vừa mang nhãn OS Linux vừa có pool blue (và vẫn cần thỏa các điều kiện scheduling khác).
+The Pod can only bind to Nodes carrying both Linux OS and `blue` pool labels (while still satisfying all other scheduling constraints).
 
-### 4.2. Vì sao không nên dùng nodeName để “sửa” Pod Pending?
+### 4.2. Why Not Use nodeName to "Fix" a Pending Pod?
 
-Ví dụ:
+Example:
 
 ```yaml
 spec:
   nodeName: some-node
 ```
 
-`nodeName` chỉ định một Node cụ thể và bỏ qua quyết định đặt Pod của scheduler mặc định; nó cũng có những tương tác khác với taint, kubelet và volume. Nó **không phải fallback** cho affinity sai và có thể đặt Pod lên Node không phù hợp. Trong hệ thống sản xuất, hãy giải quyết nhãn, tài nguyên hoặc policy dẫn đến `Unschedulable` thay vì ép Node.
+`nodeName` specifies an exact Node and bypasses the default scheduler's placement decision; it also interacts differently with taints, kubelet, and volumes. It is **not a fallback** for broken affinity and can place a Pod on an unsuitable Node. In production systems, fix the labels, capacity, or policy causing `Unschedulable` rather than pinning the Node directly.
 
-## 5. Required node affinity: điều kiện bắt buộc
+## 5. Required Node Affinity: Mandatory Conditions
 
-Cú pháp quan trọng:
+Key syntax:
 
 ```yaml
 apiVersion: v1
@@ -253,33 +253,33 @@ spec:
           memory: 64Mi
 ```
 
-Với biểu thức này, scheduler chỉ coi Node có `lab.example.com/pool=blue` là ứng viên hợp lệ (trước khi xét những ràng buộc cứng khác).
+With this expression, the scheduler considers only Nodes with `lab.example.com/pool=blue` as valid candidates (before applying other hard constraints).
 
-Nếu không có Node mang nhãn blue, Pod thường ở `Pending` và Event `FailedScheduling` sẽ mô tả lý do. **Kubernetes không tự sửa nhãn Node hoặc nới điều kiện required** để giúp Pod chạy.
+If no Node carries the `blue` label, the Pod typically stays `Pending` and `FailedScheduling` Events describe why. **Kubernetes will not alter Node labels or relax required conditions** to make the Pod run.
 
-### 5.1. Required không bảo đảm Pod chạy được
+### 5.1. Required Affinity Does Not Guarantee the Pod Can Run
 
-Điều kiện required chỉ là **một trong nhiều bộ lọc**. Một Node blue vẫn có thể bị loại vì:
+A required rule is just **one of many filters**. A `blue` Node can still be eliminated due to:
 
-- CPU/memory requests không còn chỗ theo cách scheduler tính.
-- Taint `NoSchedule` không có toleration tương ứng.
-- Port hostPort đã chiếm; Node chưa Ready hoặc bị cordon.
-- PVC/PV có ràng buộc topology hoặc volume attach không phù hợp.
-- Topology spread constraints khác không thỏa.
-- Những chính sách scheduler/admission, affinity khác hoặc cấu hình quản trị.
+- Insufficient CPU/memory request headroom as calculated by the scheduler.
+- Untolerated `NoSchedule` taint.
+- Occupied `hostPort`, `NotReady` Node status, or cordoned Node.
+- PVC/PV topology constraints or incompatible volume attachment.
+- Unsatisfied topology spread constraints.
+- Other scheduler/admission policies, affinities, or admin configurations.
 
-Do đó “có Node đúng label” là điều kiện cần cho required rule nhưng **không đủ** để kết luận Pod có thể schedule.
+Therefore, "having a Node with the right label" is necessary for a required rule, yet **insufficient** to conclude the Pod will schedule.
 
-## 6. Đọc chính xác logic nodeSelectorTerms: OR ngoài, AND trong
+## 6. Reading nodeSelectorTerms Logic Accurately: OR Outside, AND Inside
 
-Một chỗ dễ cấu hình sai là cho rằng mọi biểu thức required đều được AND với nhau. Trên thực tế:
+A common misconfiguration is assuming all required expressions are ANDed together. In reality:
 
-1. Các phần tử của `nodeSelectorTerms` được kết hợp bằng **OR**.
-2. Trong một term, các `matchExpressions` được kết hợp bằng **AND**.
-3. Nếu cùng term có cả `matchExpressions` và `matchFields`, các yêu cầu này cũng phải cùng thỏa.
-4. Nếu Pod còn có `nodeSelector`, bộ điều kiện đó được **AND** với kết quả required affinity.
+1. Elements of `nodeSelectorTerms` are combined using **OR**.
+2. Within a single term, `matchExpressions` are combined using **AND**.
+3. If the same term has both `matchExpressions` and `matchFields`, both must be satisfied together.
+4. If the Pod also defines `nodeSelector`, those conditions are **ANDed** with the required affinity result.
 
-### 6.1. Ví dụ có OR giữa hai pool
+### 6.1. Example With OR Between Two Pools
 
 ```yaml
 affinity:
@@ -304,7 +304,7 @@ OR
 (pool IN {green})
 ```
 
-Hai term là hai **phương án hợp lệ**, không phải điều kiện “pool đồng thời bằng blue và green”. Trong tình huống cần chấp nhận nhiều giá trị của **cùng một key**, có thể viết ngắn hơn:
+The two terms represent two **valid options**, not "pool must equal blue and green simultaneously." When accepting multiple values for **the same key**, you can write this more concisely:
 
 ```yaml
 nodeSelectorTerms:
@@ -314,9 +314,9 @@ nodeSelectorTerms:
         values: ["blue", "green"]
 ```
 
-Hai cách trên có ý nghĩa tương đương cho ví dụ một key này. Khi có nhiều điều kiện giao nhau, cách nhóm term rất quan trọng.
+Both forms are equivalent for this single-key example. When combining multiple intersecting conditions, term grouping becomes critical.
 
-### 6.2. Ví dụ AND trong cùng term
+### 6.2. Example of AND Within One Term
 
 ```yaml
 nodeSelectorTerms:
@@ -342,11 +342,11 @@ AND
 (os == linux)
 ```
 
-Nếu một Node blue có nhãn disk=hdd, nó **không** thỏa term này. Không có cơ chế “2/3 tiêu chí là đủ” trong required affinity.
+If a `blue` Node has `disk=hdd`, it **does not** satisfy this term. There is no "2 out of 3 criteria is enough" rule in required affinity.
 
-### 6.3. Ví dụ (A AND B) OR (C AND D)
+### 6.3. Example of (A AND B) OR (C AND D)
 
-Giả sử chấp nhận Node blue có SSD **hoặc** green có nhãn `lab.example.com/approved=true`:
+Suppose you accept either `blue` Nodes with SSDs **or** `green` Nodes labeled `lab.example.com/approved=true`:
 
 ```yaml
 nodeSelectorTerms:
@@ -366,7 +366,7 @@ nodeSelectorTerms:
         values: ["true"]
 ```
 
-Biểu thức:
+Expression:
 
 ```text
 (pool=blue AND disk=ssd)
@@ -374,17 +374,17 @@ OR
 (pool=green AND approved=true)
 ```
 
-Viết nhầm cả bốn biểu thức vào **một term** sẽ yêu cầu Node vừa là blue vừa là green nếu dùng hai biểu thức `In` riêng cho cùng key, khiến quy tắc không có Node phù hợp.
+Putting all four expressions inside **one single term** would require a Node to be both blue and green if two separate `In` expressions are used for the same key, leaving no matching Nodes.
 
-### 6.4. Empty nodeSelectorTerms không phải “không ràng buộc”
+### 6.4. Empty nodeSelectorTerms Does Not Mean "No Constraints"
 
-Nếu đã khai báo required node affinity nhưng không cung cấp term nào thỏa, bạn không nên suy diễn đó là “chạy mọi Node”. Kubernetes định nghĩa selector rỗng/term rỗng trong ngữ cảnh required theo cách **không khớp Node**; cấu hình có thể bị validation từ chối hoặc khiến Pod không schedule tùy cấu trúc. Nếu muốn không áp đặt required rule, **đừng khai báo nó**.
+If you declare required node affinity without supplying any valid terms, do not assume it means "run on any Node." Kubernetes defines empty selectors/terms in required contexts to **match no Nodes**; depending on structure, validation may reject the manifest or Pods may stay unscheduled. If you want no required rule, **omit the field entirely**.
 
-Ngược lại, nếu hoàn toàn không khai báo `requiredDuringSchedulingIgnoredDuringExecution`, Pod không có bộ lọc required node affinity của trường này, nhưng vẫn chịu các ràng buộc scheduling khác.
+Conversely, omitting `requiredDuringSchedulingIgnoredDuringExecution` applies no required node affinity filter from that field, while other scheduling constraints still apply.
 
-## 7. Các toán tử matchExpressions
+## 7. matchExpressions Operators
 
-Mỗi `NodeSelectorRequirement` có:
+Each `NodeSelectorRequirement` contains:
 
 ```yaml
 - key: lab.example.com/pool
@@ -392,16 +392,16 @@ Mỗi `NodeSelectorRequirement` có:
   values: ["blue", "green"]
 ```
 
-Các toán tử cơ bản:
+Basic operators:
 
-| Operator | Ý nghĩa khi đánh giá label | Ví dụ |
+| Operator | Label Evaluation Meaning | Example |
 |---|---|---|
-| `In` | Key tồn tại và giá trị thuộc tập đã liệt kê | `pool In [blue,green]` |
-| `NotIn` | Giá trị không thuộc tập đã liệt kê; key không tồn tại cũng có thể thỏa | `pool NotIn [legacy]` |
-| `Exists` | Key có tồn tại, không cần so sánh giá trị | `accelerator Exists` |
-| `DoesNotExist` | Key hoàn toàn không tồn tại | `maintenance DoesNotExist` |
-| `Gt` | Giá trị label được diễn giải thành **số nguyên**, lớn hơn ngưỡng | `capacity-class Gt ["2"]` |
-| `Lt` | Giá trị label được diễn giải thành **số nguyên**, nhỏ hơn ngưỡng | `capacity-class Lt ["5"]` |
+| `In` | Key exists and value is in the listed set | `pool In [blue,green]` |
+| `NotIn` | Value is not in the listed set; missing key can also satisfy it | `pool NotIn [legacy]` |
+| `Exists` | Key is present, regardless of value | `accelerator Exists` |
+| `DoesNotExist` | Key is completely absent | `maintenance DoesNotExist` |
+| `Gt` | Label value parsed as an **integer** is greater than threshold | `capacity-class Gt ["2"]` |
+| `Lt` | Label value parsed as an **integer** is less than threshold | `capacity-class Lt ["5"]` |
 
 ### 7.1. In
 
@@ -411,7 +411,7 @@ Các toán tử cơ bản:
   values: ["blue", "green"]
 ```
 
-Node phải có key `lab.example.com/pool` và giá trị là `blue` hoặc `green`. Node không có key đó sẽ không khớp `In`.
+The Node must carry key `lab.example.com/pool` with value `blue` or `green`. Nodes missing that key do not match `In`.
 
 ### 7.2. NotIn
 
@@ -421,9 +421,9 @@ Node phải có key `lab.example.com/pool` và giá trị là `blue` hoặc `gre
   values: ["legacy"]
 ```
 
-Một Node có `pool=blue` thỏa yêu cầu vì blue khác legacy. **Node không có key `pool` cũng có thể thỏa `NotIn`** theo semantics Node selector. Đây là bẫy quan trọng nếu bạn định cho phép **chỉ những Node đã được phân loại rõ ràng**.
+A Node with `pool=blue` satisfies this because `blue` is not `legacy`. **A Node missing the `pool` key can also satisfy `NotIn`** under Node selector semantics. This is an important trap if you intended to allow **only explicitly classified Nodes**.
 
-Nếu phải có key tồn tại **và** giá trị không phải legacy, kết hợp hai biểu thức trong cùng term:
+If the key must exist **and** not equal `legacy`, combine two expressions in the same term:
 
 ```yaml
 matchExpressions:
@@ -434,9 +434,9 @@ matchExpressions:
     values: ["legacy"]
 ```
 
-Khi đó Node không có key pool sẽ bị loại bởi `Exists`. Tuy vậy, nếu chỉ có hai giá trị hợp lệ blue/green, `In ["blue","green"]` thường rõ ràng hơn whitelist ngầm.
+Then Nodes missing the `pool` key are eliminated by `Exists`. Still, if only two valid values (`blue`/`green`) exist, `In ["blue","green"]` is usually clearer than an implicit allowlist.
 
-### 7.3. Exists và DoesNotExist
+### 7.3. Exists and DoesNotExist
 
 ```yaml
 matchExpressions:
@@ -444,7 +444,7 @@ matchExpressions:
     operator: Exists
 ```
 
-Key có mặt, dù giá trị là chuỗi rỗng hoặc không được mô tả bằng một giá trị “true” cụ thể, vẫn được xem là tồn tại. Nếu cần giá trị chính xác, dùng `In`.
+If the key is present—even with an empty value or a non-"true" string—it counts as existing. If an exact value is required, use `In`.
 
 ```yaml
 matchExpressions:
@@ -452,17 +452,17 @@ matchExpressions:
     operator: DoesNotExist
 ```
 
-Node không được mang key `decommissioning`. Nếu Node được đánh dấu key đó sau khi Pod đã chạy, quy tắc `IgnoredDuringExecution` không tự eviction Pod; cần một cơ chế bảo trì/drain riêng.
+The Node must not carry the `decommissioning` key. If a Node is marked with that key after the Pod is already running, `IgnoredDuringExecution` does not automatically evict the Pod; a separate drain/maintenance workflow is needed.
 
-### 7.4. Gt và Lt
+### 7.4. Gt and Lt
 
-Giả sử tổ chức tự gắn label có giá trị nguyên:
+Suppose an organization applies integer-valued labels:
 
 ```text
 lab.example.com/capacity-class=4
 ```
 
-Một biểu thức:
+An expression:
 
 ```yaml
 - key: lab.example.com/capacity-class
@@ -470,9 +470,9 @@ Một biểu thức:
   values: ["2"]
 ```
 
-Chỉ khớp khi key tồn tại, giá trị có thể được diễn giải là số nguyên thích hợp và lớn hơn 2. Với `Lt`, logic ngược lại.
+Matches only if the key exists, its value parses as an appropriate integer, and it is greater than 2. `Lt` works in the opposite direction.
 
-Ví dụ giới hạn phía trên cho cùng cách phân lớp Node:
+Upper-bound example using the same Node tiering label:
 
 ```yaml
 matchExpressions:
@@ -481,23 +481,23 @@ matchExpressions:
     values: ["5"]
 ```
 
-Node có `capacity-class=4` thỏa `Lt 5`, Node có `capacity-class=5` thì không. Không dùng các toán tử so sánh chuỗi này để thay thế tính toán resource requests của scheduler.
+A Node with `capacity-class=4` matches `Lt 5`; a Node with `capacity-class=5` does not. Do not use these string-parsed comparison operators to replace the scheduler's resource request calculations.
 
-**Lưu ý:** Label **vẫn là chuỗi**, không phải hệ thống đo CPU/memory. Gắn `capacity-class=4` không có nghĩa Node đủ 4 CPU hay 4 GiB RAM; scheduler vẫn xem `resources.requests` và `allocatable`. Các ngưỡng Gt/Lt yêu cầu một giá trị so sánh nguyên đúng format; không dùng `"2Gi"` hoặc `"500m"` như ngưỡng của operator này.
+**Note:** Labels are **still strings**, not a CPU/memory accounting system. Labeling `capacity-class=4` does not mean a Node has 4 CPUs or 4 GiB RAM; the scheduler still checks `resources.requests` and `allocatable`. `Gt`/`Lt` require properly formatted integer strings—do not pass values like `"2Gi"` or `"500m"`.
 
-### 7.5. Quy tắc values theo operator
+### 7.5. Value Rules per Operator
 
-| Operator | values trong YAML |
+| Operator | `values` in YAML |
 |---|---|
-| `In` và `NotIn` | Danh sách một hoặc nhiều giá trị |
-| `Exists` và `DoesNotExist` | Không cần giá trị; để trống hoặc bỏ trường theo schema |
-| `Gt` và `Lt` | Một giá trị chuỗi biểu diễn số nguyên |
+| `In` and `NotIn` | List of one or more values |
+| `Exists` and `DoesNotExist` | No values needed; leave empty or omit field per schema |
+| `Gt` and `Lt` | Single string representing an integer |
 
-Không viết `Exists` kèm danh sách so sánh, hoặc `Gt` với nhiều ngưỡng tùy ý. API server validation có thể từ chối manifest sai định dạng.
+Do not provide a list of values with `Exists`, or multiple thresholds with `Gt`. API server validation can reject malformed manifests.
 
-### 7.6. matchFields: chọn theo Node field
+### 7.6. matchFields: Selecting by Node Field
 
-Ngoài `matchExpressions` với labels, Node affinity còn có `matchFields`. Trường thường được hỗ trợ trong ngữ cảnh này là `metadata.name` của Node:
+In addition to `matchExpressions` on labels, Node affinity supports `matchFields`. The commonly supported field in this context is the Node's `metadata.name`:
 
 ```yaml
 requiredDuringSchedulingIgnoredDuringExecution:
@@ -508,11 +508,11 @@ requiredDuringSchedulingIgnoredDuringExecution:
           values: ["worker-01"]
 ```
 
-**Không xem matchFields như một ngôn ngữ truy vấn tùy ý cho mọi field của Node.** Phạm vi field được scheduler hỗ trợ hạn chế; cần kiểm tra phiên bản/tài liệu cluster. Chọn chính xác một tên Node cũng dễ gây `Pending` khi Node đó bảo trì; ưu tiên nhãn nhóm Node khi nhu cầu mang tính chính sách thay vì định danh một máy duy nhất.
+**Do not treat `matchFields` as a general query language for arbitrary Node fields.** Supported fields are limited; verify against your cluster version and docs. Pinning a single Node name also easily causes `Pending` during Node maintenance; prefer Node pool labels when the requirement is policy-based rather than tied to one specific machine.
 
-## 8. Preferred node affinity: soft constraint và trọng số
+## 8. Preferred Node Affinity: Soft Constraints and Weights
 
-Một Pod có thể muốn chạy trên blue nhưng cho phép green:
+A Pod might prefer running on `blue` while still allowing `green`:
 
 ```yaml
 apiVersion: v1
@@ -538,16 +538,16 @@ spec:
       args: ["sleep 3600"]
 ```
 
-Ở đây:
+Here:
 
-- Node khớp `pool=blue` được tính điểm cho preference.
-- Node `pool=green` **không bị loại chỉ vì không khớp**.
-- Pod vẫn cần thỏa tài nguyên, taint, storage và điều kiện required khác.
-- `weight: 100` là mức trọng số cao cho preference, **không phải xác suất 100%** hoặc lời hứa “luôn chạy trên blue”.
+- Nodes matching `pool=blue` receive preference score points.
+- `pool=green` Nodes are **not eliminated merely for not matching**.
+- The Pod must still satisfy resources, taints, storage, and other required constraints.
+- `weight: 100` is a high preference weight, **not a 100% probability** or a promise to "always run on blue."
 
-### 8.1. Cấu trúc weight và preference
+### 8.1. Weight and Preference Structure
 
-Một phần tử preferred gồm:
+A preferred entry consists of:
 
 ```yaml
 - weight: 80
@@ -558,11 +558,11 @@ Một phần tử preferred gồm:
         values: ["ssd"]
 ```
 
-`weight` là số nguyên từ **1 đến 100**, dùng để tính điểm cộng cho Node thỏa phần `preference`. Bên trong preference, logic biểu thức hoạt động như một Node selector term: các biểu thức trong cùng term được AND.
+`weight` is an integer from **1 to 100** used to add points for Nodes matching `preference`. Inside `preference`, expression logic works like a Node selector term: expressions within the term are ANDed.
 
-### 8.2. Nhiều preference được cộng điểm
+### 8.2. Multiple Preferences Accumulate Points
 
-Ví dụ ưu tiên pool blue cao hơn SSD:
+Example preferring the `blue` pool more strongly than SSDs:
 
 ```yaml
 preferredDuringSchedulingIgnoredDuringExecution:
@@ -580,20 +580,20 @@ preferredDuringSchedulingIgnoredDuringExecution:
           values: ["ssd"]
 ```
 
-Minh họa **điểm affinity thô** trước khi scheduler chuẩn hóa/kết hợp với các plugin khác:
+Illustrative **raw affinity points** before scheduler normalization and combination with other plugins:
 
-| Node | pool | disk | Match pool blue? | Match SSD? | Điểm đóng góp minh họa |
+| Node | pool | disk | Matches pool blue? | Matches SSD? | Illustrative Score Contribution |
 |---|---|---|---|---|---:|
-| A | blue | ssd | Có (+80) | Có (+20) | 100 |
-| B | blue | hdd | Có (+80) | Không | 80 |
-| C | green | ssd | Không | Có (+20) | 20 |
-| D | green | hdd | Không | Không | 0 |
+| A | blue | ssd | Yes (+80) | Yes (+20) | 100 |
+| B | blue | hdd | Yes (+80) | No | 80 |
+| C | green | ssd | No | Yes (+20) | 20 |
+| D | green | hdd | No | No | 0 |
 
-Đây **không phải điểm tổng cuối cùng** của kube-scheduler và không được hiểu là công thức placement tuyệt đối. Scheduler còn các plugin scoring khác và có bước chuẩn hóa theo cấu hình.
+This is **not the final total score** of `kube-scheduler` and must not be treated as an absolute placement formula. Other scoring plugins and configured normalization also apply.
 
-### 8.3. Preferred không tạo “đường dự phòng” cho required sai
+### 8.3. Preferred Does Not Create a "Fallback" for a Misconfigured Required Rule
 
-Xét Pod:
+Consider this Pod:
 
 ```yaml
 affinity:
@@ -613,66 +613,66 @@ affinity:
               values: ["green"]
 ```
 
-**Node green vẫn bị loại** do required chỉ cho blue. Trọng số preferred-green không thể đưa Node green quay lại tập hợp hợp lệ. Để cho phép cả blue và green nhưng ưu tiên green, required phải cho phép **cả hai**, hoặc bỏ required nếu không cần giới hạn tập Node.
+**`green` Nodes are still eliminated** because required allows only `blue`. A preferred-green weight cannot bring `green` Nodes back into the candidate set. To allow both `blue` and `green` while preferring `green`, required must permit **both**, or omit required if no hard allowlist is needed.
 
-### 8.4. Ưu tiên không thay cho SLA hoặc cấu hình ứng dụng
+### 8.4. Preferences Do Not Replace SLAs or Application Configuration
 
-Một API thích chạy ở Node SSD không nhất thiết sẽ cải thiện latency nếu nguyên nhân nghẽn nằm ở database/network. Một Pod có preferred blue không đồng nghĩa ứng dụng luôn được đặt ở blue, nhất là khi Node blue đang đầy hoặc bị taint.
+An API that prefers SSD Nodes will not automatically see lower latency if the bottleneck is the database or network. A Pod preferring `blue` is not guaranteed to always run on `blue`, especially when `blue` Nodes are full or tainted.
 
-Vì thế định nghĩa **điều kiện cứng** từ yêu cầu kỹ thuật/tuân thủ thực sự và **điều kiện mềm** từ mục tiêu tối ưu. Đo kết quả qua latency, throughput, error rate, cost và phân bố replica sau triển khai.
+Define **hard constraints** strictly from genuine technical/compliance requirements and **soft preferences** from optimization goals. Measure outcomes using latency, throughput, error rate, cost, and replica distribution after deployment.
 
-## 9. IgnoredDuringExecution: nhãn đổi sau khi Pod chạy
+## 9. IgnoredDuringExecution: Labels Changing After a Pod Starts
 
-Cả hai tên trường đều có hậu tố `IgnoredDuringExecution`. Hãy đọc theo đúng thời điểm:
+Both field names end with `IgnoredDuringExecution`. Read the timeline carefully:
 
 ```text
-T0  Node A có pool=blue
-T1  Scheduler gán Pod required-blue vào Node A
-T2  Kubelet tạo container; Pod Running
-T3  Operator đổi label Node A thành pool=green
-T4  Pod cũ KHÔNG tự bị eviction chỉ vì node affinity không còn match
-T5  Pod MỚI yêu cầu pool=blue phải được scheduler đánh giá lại
+T0  Node A has pool=blue
+T1  Scheduler binds Pod required-blue to Node A
+T2  Kubelet starts container; Pod Running
+T3  Operator changes Node A label to pool=green
+T4  Old Pod is NOT automatically evicted just because node affinity no longer matches
+T5  NEW Pods requiring pool=blue must be re-evaluated by the scheduler
 ```
 
-**Không có nghĩa Pod cũ sẽ được giữ mãi.** Pod vẫn có thể bị dừng/eviction vì Node failure, taint `NoExecute` không được toleration, resource pressure, API deletion, rollout, lifecycle hoặc lý do khác. Chỉ riêng sự thay đổi label làm mất khớp affinity **không tự kích hoạt dời Pod**.
+**This does not mean the old Pod stays forever.** The Pod can still stop or be evicted due to Node failure, untolerated `NoExecute` taints, resource pressure, API deletion, rollouts, lifecycle events, or other reasons. Only a label change breaking affinity match **does not by itself trigger Pod relocation**.
 
-### 9.1. Một hệ quả quan trọng khi scale hoặc rollout
+### 9.1. Key Consequence During Scaling or Rollouts
 
-Một Deployment có hai Pod cũ đang Running trên Node được dán blue. Người quản trị đổi label các Node đó thành green. Các Pod cũ có thể tiếp tục phục vụ; khi HPA scale-up hoặc Deployment rollout:
+A Deployment has two older Pods Running on Nodes labeled `blue`. An administrator relabels those Nodes to `green`. Existing Pods may keep serving; when HPA scales up or a Deployment rollout starts:
 
-- Pod mới dùng **Pod template với required-blue**.
-- Scheduler không thấy Node nào còn pool=blue.
-- Pod mới Pending với `FailedScheduling`.
-- Rollout/scale-up có thể không đạt mong muốn, dù Pod cũ trông vẫn khỏe.
+- New Pods use the **Pod template with `required-blue`**.
+- The scheduler sees no Nodes left with `pool=blue`.
+- New Pods stay Pending with `FailedScheduling`.
+- The rollout or scale-up stalls, even though old Pods still look healthy.
 
-Đây là lý do phải xem **trạng thái Node labels hiện tại** khi chẩn đoán rollout thất bại, không chỉ kiểm tra các Pod cũ.
+This is why you must inspect **current Node labels** when diagnosing a failed rollout rather than looking only at existing Pods.
 
-### 9.2. Không có tự tái cân bằng theo preference
+### 9.2. No Automatic Rebalancing Based on Preferences
 
-Một Pod được đặt ở green do blue đầy. Sau đó blue có tài nguyên trống và mang preference score tốt hơn. Scheduler **không tự chuyển Pod hiện có** sang blue. Nếu cần phân bố lại, phải dùng cơ chế vận hành/controller đã được thiết kế (ví dụ thay Pod có kiểm soát), kết hợp PDB, readiness và dữ liệu.
+A Pod lands on `green` because `blue` was full. Later, `blue` frees up capacity and offers a better preference score. The scheduler **does not automatically move the existing Pod** to `blue`. If rebalancing is needed, use designed operational/controller mechanisms (such as controlled Pod replacement) respecting PDBs, readiness, and data safety.
 
-### 9.3. Không dùng xóa Pod hàng loạt để “học” cơ chế này
+### 9.3. Do Not Mass-Delete Pods to "Study" This Mechanism
 
-Trong lab ta sẽ đổi nhãn Node test và quan sát Pod. Trong production, thay nhãn Node hoặc xóa Pod có thể ảnh hưởng tài nguyên của nhiều nhóm. Với StatefulSet hay workload có PVC, việc di chuyển còn liên quan attach/detach volume, quorum, replication và data consistency; phải dùng runbook phù hợp.
+In our lab we will modify test Node labels and observe Pods. In production, changing Node labels or deleting Pods can affect resources owned by multiple teams. For StatefulSets or workloads with PVCs, moving Pods involves volume attach/detach, quorum, replication, and data consistency; always follow an approved runbook.
 
-## 10. Affinity tương tác với các ràng buộc scheduling khác như thế nào?
+## 10. How Affinity Interacts With Other Scheduling Constraints
 
-Node affinity chỉ là một phần trong bài toán placement. Một Node cần phù hợp với **tất cả những điều kiện cứng đang áp dụng**.
+Node affinity is only one piece of placement. A Node must satisfy **all active hard constraints**.
 
-### 10.1. Node affinity và taint/toleration
+### 10.1. Node Affinity and Taints/Tolerations
 
-**Node affinity** mô tả Pod muốn/chấp nhận chạy trên Node mang nhãn nào.  
-**Taint** của Node mô tả Node muốn từ chối những Pod không có toleration tương ứng trong một số tình huống.
+**Node affinity** describes which labeled Nodes a Pod wants or accepts.  
+**Node taints** describe how a Node repels Pods lacking matching tolerations in relevant cases.
 
-Ví dụ Node được gắn:
+Suppose a Node carries:
 
 ```bash
-# Chỉ minh họa lệnh, không chạy trên Node thật nếu chưa được phê duyệt.
+# Illustrative command only; do not run on real Nodes without approval.
 kubectl --context <LAB_CONTEXT> taint node <LAB_NODE_NAME> \
   dedicated=gpu:NoSchedule
 ```
 
-Pod có required affinity tới nhãn pool=gpu vẫn có thể **bị từ chối** nếu không có toleration cần thiết cho `dedicated=gpu:NoSchedule`.
+A Pod with required affinity for `pool=gpu` can still be **rejected** if it lacks a toleration for `dedicated=gpu:NoSchedule`.
 
 ```yaml
 spec:
@@ -691,19 +691,19 @@ spec:
                 values: ["gpu"]
 ```
 
-Toleration chỉ nói Pod **có thể** chịu được taint; nó **không yêu cầu** scheduler chọn Node có taint đó. Để hướng workload về pool phù hợp, thường cần phối hợp affinity/selector với taint/toleration. Ngược lại, Node affinity cũng không cấp quyền miễn trừ taint.
+A toleration only says the Pod **can** tolerate the taint; it **does not require** the scheduler to pick that tainted Node. To steer workloads onto dedicated pools, you usually combine affinity/selector with taints/tolerations. Conversely, Node affinity grants no exemption from taints.
 
-| Node | pool label | Taint | Pod yêu cầu pool=gpu, không toleration | Có toleration |
+| Node | pool label | Taint | Pod requiring pool=gpu, no toleration | With toleration |
 |---|---|---|---|---|
-| A | gpu | dedicated=gpu:NoSchedule | Không đủ điều kiện | Có thể đủ điều kiện nếu các filter khác đạt |
-| B | general | Không | Không đủ điều kiện do affinity | Không đủ điều kiện do affinity |
-| C | gpu | Không | Có thể đủ điều kiện | Có thể đủ điều kiện |
+| A | gpu | `dedicated=gpu:NoSchedule` | Ineligible | Eligible if other filters pass |
+| B | general | None | Ineligible due to affinity | Ineligible due to affinity |
+| C | gpu | None | Eligible | Eligible |
 
-Taint `NoExecute` còn có thể ảnh hưởng **Pod đang chạy** nếu không có toleration, khác với semantics `IgnoredDuringExecution` của node affinity. Đây là hai cơ chế độc lập.
+A `NoExecute` taint can also affect **already-running Pods** lacking tolerations, unlike node affinity's `IgnoredDuringExecution` semantics. These are two independent mechanisms.
 
-### 10.2. CPU, memory và tài nguyên mở rộng
+### 10.2. CPU, Memory, and Extended Resources
 
-Một Node blue có 8 CPU không có nghĩa luôn chứa thêm Pod yêu cầu 2 CPU. Scheduler so sánh **requests** với phần **allocatable** và các phần tài nguyên đã được yêu cầu; mức CPU đang sử dụng tại một thời điểm không phải phép tính duy nhất cho Filter.
+An 8-CPU `blue` Node cannot always fit another Pod requesting 2 CPUs. The scheduler compares **requests** against **allocatable** capacity and already-requested resources; point-in-time CPU usage is not the sole Filter calculation.
 
 ```yaml
 containers:
@@ -715,44 +715,44 @@ containers:
         memory: 4Gi
 ```
 
-Trích này chỉ là ví dụ. Nếu các Node blue đều không đủ 2 CPU khả dụng theo số requests đã phân bổ, Pod required-blue có thể `Pending` dù Node green còn nhiều tài nguyên. Preferred-blue có thể dùng green nếu green qua Filter.
+This snippet is illustrative only. If all `blue` Nodes lack 2 available CPU units based on allocated requests, a `required-blue` Pod can stay `Pending` even while `green` Nodes have spare capacity. A `preferred-blue` Pod can fall back to `green` if `green` passes Filter.
 
-Với GPU hoặc accelerator, node affinity có thể giúp chọn **loại pool**, nhưng ứng dụng vẫn phải khai báo extended resource/device requests khi hệ thống cung cấp, kiểm tra driver, plugin và tính tương thích image. Label “gpu=true” không tự cấp thiết bị cho container.
+For GPUs or accelerators, node affinity helps select the **pool type**, yet the application must still declare extended resource/device requests when provided by the cluster, alongside verifying drivers, plugins, and image compatibility. A `"gpu=true"` label does not grant a container access to a device.
 
-### 10.3. PVC, topology và StorageClass
+### 10.3. PVCs, Topology, and StorageClass
 
-Một StatefulSet hoặc Pod có PVC ràng buộc vào vùng/Node cụ thể có thể không chạy trên Node bạn muốn dù node affinity match.
+A StatefulSet or Pod with a PVC bound to a specific zone/Node may be unable to run on your desired Node even if node affinity matches.
 
-Ví dụ:
+Example:
 
 ```text
 Pod required: zone-a
-PV đã ràng buộc: chỉ dùng được ở zone-b
+Bound PV: usable only in zone-b
 
-Kết quả:
-  Không có Node vừa thỏa affinity
-  vừa thỏa volume topology
+Result:
+  No Node satisfies both affinity
+  and volume topology
 ```
 
-Với StorageClass `WaitForFirstConsumer`, scheduler và bộ điều khiển volume có thể phối hợp chọn nơi provision PV dựa trên Node phù hợp với Pod. Tuy nhiên, nếu selector quá hẹp hoặc capacity không tồn tại, Pod/PVC vẫn có thể kẹt. Hãy kiểm tra `kubectl describe pod`, `kubectl get pvc,pv,storageclass` và topology của storage thay vì chỉ sửa nhãn Node.
+With a `WaitForFirstConsumer` StorageClass, the scheduler and volume controller coordinate where to provision the PV based on Nodes eligible for the Pod. Even so, if selectors are too narrow or capacity does not exist, Pods/PVCs can still stall. Check `kubectl describe pod`, `kubectl get pvc,pv,storageclass`, and storage topology rather than blindly editing Node labels.
 
-**Không đổi node affinity của database stateful để “ép sang zone khác” mà không hiểu khả năng attach/detach, replication và recovery.**
+**Never alter a stateful database's node affinity to "force it into another zone" without understanding volume attach/detach, replication, and recovery.**
 
-### 10.4. Pod affinity, anti-affinity và topology spread
+### 10.4. Pod Affinity, Anti-Affinity, and Topology Spread
 
-Node affinity kiểm tra **nhãn của Node**. Những cơ chế khác giải quyết câu hỏi khác:
+Node affinity inspects **Node labels**. Other mechanisms answer different questions:
 
-| Cơ chế | Đối tượng được so khớp | Tình huống |
+| Mechanism | Target Matched | Use Case |
 |---|---|---|
-| Node affinity | Nhãn hoặc field của Node | Chỉ chạy ở pool SSD; ưu tiên Node trong khu vực |
-| Pod affinity | Nhãn của các Pod khác trong một topology domain | Muốn chạy gần cache/service cùng nhóm |
-| Pod anti-affinity | Nhãn của các Pod khác trong topology domain | Muốn tránh đặt các replica cùng một Node/zone |
-| Topology spread constraints | Số lượng Pod khớp selector theo topology | Cân bằng replica giữa Node/zone |
-| Taint/toleration | Taint của Node và toleration của Pod | Dành một nhóm Node cho workload phù hợp |
+| Node affinity | Node labels or fields | Run only on SSD pool; prefer Nodes in a zone |
+| Pod affinity | Labels of other Pods in a topology domain | Co-locate near a cache/service in the same group |
+| Pod anti-affinity | Labels of other Pods in a topology domain | Avoid placing replicas on the same Node/zone |
+| Topology spread constraints | Counts of selector-matching Pods by topology | Balance replicas across Nodes/zones |
+| Taint/toleration | Node taints and Pod tolerations | Reserve a Node pool for matching workloads |
 
-Một Deployment muốn ba replica trải đều nhiều Node có thể cần **topology spread constraints**, không chỉ preferred node affinity. Nếu chỉ tất cả replica “thích blue”, chúng vẫn có thể dồn về một Node blue nếu các điều kiện khác cho phép.
+A Deployment wanting three replicas spread across multiple Nodes may need **topology spread constraints**, not just preferred node affinity. If all replicas merely "prefer blue," they can still pile onto a single `blue` Node when other conditions permit.
 
-Ví dụ trích PodSpec dùng topology spread để **ưu tiên** phân bố Pod có nhãn `app=web` theo Node:
+Illustrative PodSpec snippet using topology spread to **prefer** distributing `app=web` Pods across Nodes:
 
 ```yaml
 spec:
@@ -765,50 +765,50 @@ spec:
           app: web
 ```
 
-Ở đây `whenUnsatisfiable: ScheduleAnyway` là một **preference** cho độ trải đều, không phải hard filter. Nếu yêu cầu hard, cần hiểu `DoNotSchedule`, `minDomains` và topology domain hợp lệ theo phiên bản. Điều kiện node affinity vẫn được đánh giá phối hợp với topology spread; spread không biến Node bị loại vì required affinity thành hợp lệ.
+Here, `whenUnsatisfiable: ScheduleAnyway` is a **preference** for even spreading, not a hard filter. If a hard requirement is needed, understand `DoNotSchedule`, `minDomains`, and eligible topology domains for your version. Node affinity continues to be evaluated alongside topology spread; spread does not make a Node eliminated by required affinity eligible.
 
-### 10.5. Khi nhiều điều kiện cứng xung đột
+### 10.5. When Multiple Hard Constraints Conflict
 
-Ví dụ Pod có:
+Suppose a Pod specifies:
 
 ```text
 nodeSelector: os=linux
 required nodeAffinity: pool=blue
-required podAntiAffinity: không cùng hostname với replica khác
-topologySpread: không được lệch quá mức cho phép
+required podAntiAffinity: not on same hostname as another replica
+topologySpread: skew must stay within limit
 PVC: zone-a
 requests: cpu=2, memory=4Gi
 ```
 
-Từng quy tắc riêng có thể hợp lý nhưng **giao của tất cả các tập Node hợp lệ có thể rỗng**. Khi đó Pod `Pending` không phải lỗi ngẫu nhiên; chính sách placement phải được đánh giá như một hệ thống điều kiện đồng thời.
+Each rule makes sense individually, yet the **intersection of all eligible Node sets can be empty**. When that happens, a `Pending` Pod is not a random glitch; placement policy must be evaluated as a simultaneous system of constraints.
 
-### 10.6. Autoscaling không tự loại bỏ ràng buộc không thể đạt
+### 10.6. Autoscaling Cannot Eliminate Unsatisfiable Constraints
 
-Cluster Autoscaler hoặc công cụ provision Node khác (nếu được cài) chỉ có thể thêm Node phù hợp với cấu hình và giới hạn của node group/provisioner. Nếu required affinity đòi một nhãn không được nhóm Node mới cung cấp, việc scale cluster có thể không giải quyết được.
+Cluster Autoscaler or other Node provisioners (if installed) can only add Nodes matching node group/provisioner configurations and limits. If required affinity demands a label no provisioned Node group supplies, scaling the cluster will not resolve it.
 
-HPA tăng replicas của Deployment cũng chỉ tạo thêm Pod theo cùng Pod template. Nếu Node affinity bắt buộc quá hẹp, tăng replicas có thể làm nhiều Pod `Pending` hơn. **Đặt nhiều replica không đồng nghĩa tăng capacity hợp lệ**.
+HPA increasing Deployment replicas also only creates more Pods with the same Pod template. If required Node affinity is too narrow, scaling replicas simply produces more `Pending` Pods. **Requesting more replicas does not increase eligible capacity.**
 
-## 11. Thiết kế một placement policy bền vững
+## 11. Designing a Resilient Placement Policy
 
-### 11.1. Phân loại “bắt buộc” và “mong muốn”
+### 11.1. Classify "Mandatory" vs. "Desired"
 
-Trước khi viết YAML, liệt kê:
+Before writing YAML, list each requirement:
 
-| Yêu cầu | Hard hay soft? | Ví dụ triển khai |
+| Requirement | Hard or Soft? | Implementation Example |
 |---|---|---|
-| OS/architecture tương thích với binary | Thường hard | `nodeSelector kubernetes.io/arch=arm64` khi image chỉ hỗ trợ arm64 |
-| Thiết bị phần cứng thật sự cần | Hard | Node affinity tới pool được xác minh + extended resource |
-| Phạm vi tuân thủ dữ liệu đã được quy định | Hard nếu chính sách bắt buộc | Label topology đã kiểm soát + policy khác |
-| Muốn chi phí thấp hơn | Soft nếu được phép chạy pool khác | preferred affinity |
-| Muốn latency tốt hơn | Soft nếu fallback chấp nhận được | preferred affinity + đo kết quả |
-| Muốn replica phân bố để tăng availability | Cần cân nhắc hard/soft của topology spread | Topology spread/anti-affinity |
-| Chỉ dành Node cho workload được chấp nhận | Kết hợp chính sách | Taint/toleration + affinity + RBAC/admission |
+| OS/architecture compatibility with binary | Usually hard | `nodeSelector kubernetes.io/arch=arm64` when image only supports arm64 |
+| Essential hardware device | Hard | Node affinity to verified pool + extended resource |
+| Regulatory data compliance boundary | Hard if mandated by policy | Controlled topology labels + additional policies |
+| Lower cost | Soft if running elsewhere is allowed | Preferred affinity |
+| Better latency | Soft if fallback is acceptable | Preferred affinity + measured results |
+| Spread replicas for availability | Weigh hard vs. soft topology spread | Topology spread / anti-affinity |
+| Dedicate Nodes to authorized workloads | Combined policy | Taints/tolerations + affinity + RBAC/admission |
 
-**Quy tắc đặt tên hữu ích:** Label phản ánh thuộc tính Node có thể xác minh, ví dụ `lab.example.com/cpu-family`, `lab.example.com/nodepool` hoặc `lab.example.com/storage-tier`; không gắn nhãn `production-safe=true` nếu không có quy trình đảm bảo ý nghĩa đó.
+**Useful naming rule:** Labels should reflect verifiable Node attributes, such as `lab.example.com/cpu-family`, `lab.example.com/nodepool`, or `lab.example.com/storage-tier`; do not attach labels like `production-safe=true` without a process enforcing that meaning.
 
-### 11.2. Chọn pool thay vì Node cố định
+### 11.2. Choose Pools Over Fixed Nodes
 
-Tránh:
+Avoid:
 
 ```yaml
 matchFields:
@@ -817,7 +817,7 @@ matchFields:
     values: ["worker-01"]
 ```
 
-trừ khi công việc thật sự bị buộc gắn với Node đó. Nếu một Node riêng bảo trì, Pod sẽ kẹt. Ưu tiên:
+unless the task is genuinely tied to that exact Node. If that single Node enters maintenance, the Pod gets stuck. Prefer:
 
 ```yaml
 matchExpressions:
@@ -826,41 +826,41 @@ matchExpressions:
     values: ["blue"]
 ```
 
-và bảo đảm **có đủ nhiều Node** trong pool để đáp ứng khả năng sẵn sàng mong muốn. “Pool blue” chỉ là tên phân loại; nếu nó có đúng một Node, đó vẫn là single point of failure về capacity.
+and ensure **enough Nodes exist** in the pool to meet availability targets. `"Pool blue"` is only a classification name; if it contains just one Node, it remains a capacity single point of failure.
 
-### 11.3. Tránh overconstraint
+### 11.3. Avoid Overconstraining
 
-Đặt required khi chỉ có một Node hiện tại thỏa; sau đó thêm required “ssd” và “zone-a” có thể làm tập Node hợp lệ bằng 0. Trước mỗi thay đổi nên trả lời:
+Setting required when only one current Node matches—and later adding required `"ssd"` and `"zone-a"`—can shrink the eligible Node set to zero. Before each change, answer:
 
-1. Có bao nhiêu Node **hiện tại** thỏa điều kiện?
-2. Khi một Node hỏng hoặc drain, còn Node dự phòng không?
-3. Node mới từ autoscaler có mang nhãn tương ứng không?
-4. Có đủ CPU/memory/GPU/PVC capacity cho `maxSurge` của rollout không?
-5. Có policy taint, PDB hoặc topology spread làm giảm số Node hợp lệ thêm không?
-6. Yêu cầu nào có thể chuyển thành preferred mà vẫn đáp ứng SLO?
+1. How many **current** Nodes satisfy the condition?
+2. If one Node fails or drains, do backup Nodes remain?
+3. Do new Nodes from the autoscaler carry the same labels?
+4. Is there enough CPU/memory/GPU/PVC capacity for rollout `maxSurge`?
+5. Do taints, PDBs, or topology spread shrink eligible Nodes further?
+6. Which requirements can become preferred while still meeting SLOs?
 
-### 11.4. Tin cậy và bảo mật của Node labels
+### 11.4. Trust and Security of Node Labels
 
-Không coi nhãn Node là bằng chứng bảo mật nếu một thành phần không đáng tin có thể tự gắn nhãn đó. Với workload cần vị trí kiểm soát nghiêm ngặt:
+Do not treat Node labels as security proof if an untrusted component can set them. For workloads requiring strict placement controls:
 
-- Chỉ cho chủ thể quản lý Node được phép gắn nhãn phân loại nhạy cảm.
-- Xem xét Node authorizer và admission plugin `NodeRestriction` cùng các **protected label key** phù hợp để hạn chế kubelet tự đánh dấu Node của nó là đủ điều kiện.
-- Dùng cơ chế phân tách Node pool, quyền cloud IAM, admission policy, runtime isolation và network policy tương ứng; **node affinity không phải biện pháp mã hóa hay sandbox**.
-- Xem audit của thao tác thay nhãn Node; kiểm tra nhãn thực tế từ nguồn đáng tin.
+- Restrict sensitive classification labels so only Node-management principals can apply them.
+- Consider the Node authorizer and `NodeRestriction` admission plugin along with appropriate **protected label keys** to prevent kubelets from self-labeling their Nodes as eligible.
+- Use Node pool separation, cloud IAM permissions, admission policies, runtime isolation, and network policies appropriately; **node affinity is neither encryption nor a sandbox**.
+- Audit Node label changes and verify labels come from trusted sources.
 
-Một key có dấu `trusted` trong tên không tự trở thành nhãn được bảo vệ. Cần cấu hình thực tế của cluster và quy trình cấp quyền.
+Having `trusted` in a key name does not automatically protect that label. Real cluster configuration and permission boundaries are required.
 
-### 11.5. Scheduler profile và addedAffinity
+### 11.5. Scheduler Profiles and addedAffinity
 
-Một số cluster có **scheduler profiles** với cấu hình `addedAffinity` cho plugin NodeAffinity. Khi đó scheduler có thể bổ sung ràng buộc mà PodSpec không hiển thị trực tiếp. Nếu Pod `Pending` dù YAML trông đúng và Node có nhãn phù hợp, đội vận hành cần kiểm tra profile/`schedulerName` cùng các plugin scheduling được bật.
+Some clusters configure **scheduler profiles** with `addedAffinity` on the NodeAffinity plugin. The scheduler can then enforce extra constraints not visible directly in the PodSpec. If a Pod stays `Pending` even though its YAML looks valid and Nodes have matching labels, operators should inspect the active profile/`schedulerName` and enabled scheduling plugins.
 
-Không giả định mọi cluster dùng duy nhất default scheduler có cấu hình giống hệt nhau; cũng không tự chỉnh scheduler production chỉ để giải quyết một Pod thử nghiệm.
+Do not assume every cluster runs a single identically configured default scheduler, and never tweak production scheduler settings just to unblock a test Pod.
 
-## 12. Ví dụ thực tế: bắt buộc pool hợp lệ, ưu tiên SSD
+## 12. Practical Example: Require Valid Pools, Prefer SSD
 
-Một hệ thống xử lý dữ liệu chỉ được phép chạy trên hai pool đã được phê duyệt `blue` và `green`. Trong đó, SSD giúp xử lý nhanh hơn nhưng không phải điều kiện bắt buộc.
+A data-processing system is allowed to run only on two approved pools: `blue` and `green`. Within them, SSDs speed up processing but are not mandatory.
 
-Trích PodSpec:
+PodSpec snippet:
 
 ```yaml
 spec:
@@ -887,29 +887,29 @@ spec:
                 values: ["blue"]
 ```
 
-Đọc policy theo thứ tự:
+Read the policy in order:
 
-1. **Filter:** Node phải có pool là blue hoặc green; Node không dán pool bị loại.
-2. **Score:** Nếu Node có disk=ssd, cộng ưu tiên weight 80; nếu blue, cộng thêm weight 20.
-3. **Chọn:** Scheduler so sánh các Node hợp lệ theo scoring tổng hợp và gán Pod.
-4. **Chạy:** Kubelet tạo container; nhãn có thể thay đổi sau đó mà không tự tái lập lịch Pod hiện hữu.
+1. **Filter:** Node must have pool `blue` or `green`; unlabeled or other-pool Nodes are eliminated.
+2. **Score:** If the Node has `disk=ssd`, add weight 80 preference; if `blue`, add weight 20.
+3. **Select:** The scheduler compares eligible Nodes using aggregate scoring and binds the Pod.
+4. **Run:** Kubelet starts containers; labels can change later without automatically rescheduling existing Pods.
 
-### 12.1. Bảng kiểm tra policy bằng tay
+### 12.1. Manual Policy Verification Table
 
-Giả sử mọi Node có tài nguyên tương đương và không bị taint:
+Assume all Nodes have equivalent resources and no taints:
 
-| Node | pool | disk | Pass required? | Điểm affinity thô minh họa |
+| Node | pool | disk | Passes Required? | Illustrative Raw Affinity Score |
 |---|---|---|---|---:|
-| node-a | blue | ssd | Có | 100 |
-| node-b | green | ssd | Có | 80 |
-| node-c | blue | hdd | Có | 20 |
-| node-d | green | hdd | Có | 0 |
-| node-e | legacy | ssd | **Không** | Không được Score như ứng viên |
-| node-f | Không có key pool | ssd | **Không** | Không được Score như ứng viên |
+| node-a | blue | ssd | Yes | 100 |
+| node-b | green | ssd | Yes | 80 |
+| node-c | blue | hdd | Yes | 20 |
+| node-d | green | hdd | Yes | 0 |
+| node-e | legacy | ssd | **No** | Not scored as a candidate |
+| node-f | Missing pool key | ssd | **No** | Not scored as a candidate |
 
-Không suy ra node-a chắc chắn được chọn, vì scheduler có thể chấm các plugin khác, và Node có thể khác nhau về tài nguyên/thời điểm. Điều bảng chứng minh là **node-e/node-f không thể được cứu bởi ưu tiên SSD**.
+Do not conclude `node-a` is guaranteed to win, because the scheduler runs other scoring plugins and Nodes vary in resources and timing. What this table proves is that **`node-e`/`node-f` cannot be rescued by SSD preference**.
 
-### 12.2. Ví dụ sai: kỳ vọng green là fallback nhưng required chỉ blue
+### 12.2. Broken Example: Expecting green as Fallback While Requiring Only blue
 
 ```yaml
 requiredDuringSchedulingIgnoredDuringExecution:
@@ -927,32 +927,32 @@ preferredDuringSchedulingIgnoredDuringExecution:
           values: ["green"]
 ```
 
-Policy này **không** dùng green làm fallback. Nếu yêu cầu là “ưu tiên blue, nhưng green vẫn chấp nhận được”, sửa required để cho phép cả hai rồi đặt preferred cho blue, hoặc bỏ required khi không có whitelist bắt buộc.
+This policy **does not** use `green` as a fallback. If the goal is "prefer blue, but green is acceptable," update required to permit both and put preferred on `blue`, or drop required if no strict allowlist is needed.
 
-## 13. Ảnh hưởng đến Deployment, Service và môi trường đa vùng
+## 13. Effects on Deployments, Services, and Multi-Zone Environments
 
-### 13.1. Deployment rollout
+### 13.1. Deployment Rollouts
 
-Một Deployment dùng required affinity trong `spec.template.spec.affinity`. Khi Pod template đổi, controller tạo Pod mới; những Pod này cần được scheduler gán Node hợp lệ. Nếu không có capacity đúng pool, rollout có thể bị chặn:
+A Deployment specifies required affinity in `spec.template.spec.affinity`. When the Pod template changes, the controller creates new Pods that must be bound to eligible Nodes. If the matching pool lacks capacity, the rollout can stall:
 
 ```text
 Deployment desired replicas: 4
 Old Pods: 4 Ready
-New Pods: 2 Pending vì required pool không còn đủ capacity
-Rollout: chưa hoàn tất
+New Pods: 2 Pending because required pool lacks capacity
+Rollout: stalled
 ```
 
-Đừng vội tăng `progressDeadlineSeconds` như cách sửa chính. Cần xem `describe pod`, Events `FailedScheduling`, requests, nhãn Node và các policy placement, cũng như capacity dự trữ cho `maxSurge`.
+Do not blindly increase `progressDeadlineSeconds` as a primary fix. Inspect `describe pod`, `FailedScheduling` Events, requests, Node labels, placement policies, and capacity reserved for `maxSurge`.
 
-### 13.2. Service không chọn Node
+### 13.2. Services Do Not Select Nodes
 
-Service thường định tuyến tới **Pod endpoint** theo selector/EndpointSlice và readiness. Việc Pod được chọn chạy trên Node blue hay green do scheduler quyết định trước đó; Service không trực tiếp thi hành `nodeAffinity`.
+A Service normally routes to **Pod endpoints** based on selectors/EndpointSlices and readiness. Whether a Pod landed on `blue` or `green` was decided earlier by the scheduler; Services do not enforce `nodeAffinity` directly.
 
-Node affinity có thể ảnh hưởng vị trí mạng và latency, nhưng **không thay thế** Service, DNS, NetworkPolicy, Ingress hoặc quy tắc phục vụ request. Nếu API ở green vẫn Ready, Service có thể route tới API đó theo semantics cấu hình.
+Node affinity can influence network locality and latency, yet it **does not replace** Services, DNS, NetworkPolicy, Ingress, or request-routing rules. If an API Pod on `green` is Ready, the Service can route traffic to it per its configuration semantics.
 
-### 13.3. Zone affinity và high availability
+### 13.3. Zone Affinity and High Availability
 
-`topology.kubernetes.io/zone` có thể được dùng như label Node:
+`topology.kubernetes.io/zone` can be used as a Node label:
 
 ```yaml
 preferredDuringSchedulingIgnoredDuringExecution:
@@ -964,36 +964,36 @@ preferredDuringSchedulingIgnoredDuringExecution:
           values: ["zone-a"]
 ```
 
-Đây là ví dụ cú pháp, không có nghĩa mọi cluster có `zone-a`. Nếu yêu cầu DR/availability đòi phân bổ replica giữa các zone, hãy dùng topology spread constraints/anti-affinity và thiết kế availability tương ứng. Chỉ đặt preference cho zone-a có thể khiến quá nhiều Pod cùng zone, làm tăng rủi ro khi zone đó mất kết nối.
+This is a syntax example; not every cluster has `zone-a`. If DR/availability requires distributing replicas across zones, use topology spread constraints/anti-affinity and design availability accordingly. Placing a preference only on `zone-a` can pack too many Pods into one zone, increasing impact if that zone goes down.
 
-### 13.4. Node có taint và vị trí nhạy cảm
+### 13.4. Tainted Nodes and Sensitive Placement
 
-Nếu một pool chỉ dành cho workload có quyền, **toleration không phải chứng chỉ truy cập** và label “secure=true” không phải bảo đảm bảo mật. Cần kết hợp RBAC, admission policy, Node isolation, ServiceAccount, Secret handling, NetworkPolicy và kiểm soát lớp hạ tầng, đặc biệt với công việc xử lý dữ liệu nhạy cảm.
+If a pool is reserved for authorized workloads, **a toleration is not an access credential** and a `"secure=true"` label is not a security guarantee. Combine RBAC, admission policies, Node isolation, ServiceAccounts, Secret handling, NetworkPolicy, and infrastructure controls, especially for sensitive data processing.
 
-## 14. Lab thực hành: required, preferred và thay đổi nhãn Node
+## 14. Hands-On Lab: Required, Preferred, and Modifying Node Labels
 
-Lab này dùng **cluster kind riêng có hai worker Node**, không cần database, PVC hay Secret và chỉ chạy các process `sleep` vô hại. Mục tiêu:
+This lab uses a **dedicated kind cluster with two worker Nodes**, requires no database, PVC, or Secret, and runs harmless `sleep` processes. Objectives:
 
-1. Kiểm tra một Pod **required-blue** chỉ được gán vào Node blue.
-2. Kiểm tra Pod **required-unmatched** vẫn Pending khi không Node nào thỏa.
-3. Quan sát Pod **preferred-blue** có thể chọn Node phù hợp nhưng không cam kết 100%.
-4. Kiểm tra Pod **preferred-absent** vẫn có thể chạy khi preference không khớp Node nào.
-5. Thử Pod kết hợp **required blue/green + preferred SSD**.
-6. Đổi nhãn Node đang chạy required Pod và quan sát **IgnoredDuringExecution**.
-7. Khôi phục nhãn để Pod Pending mới được schedule; cuối cùng dọn đúng tài nguyên lab.
+1. Verify a **`required-blue`** Pod binds only to the `blue` Node.
+2. Verify **`required-unmatched`** stays Pending when no Node satisfies it.
+3. Observe **`preferred-blue`** can choose the matching Node, without a 100% guarantee.
+4. Verify **`preferred-absent`** still runs when its preference matches no Node.
+5. Test a combined **`required blue/green + preferred SSD`** Pod.
+6. Change the label of the Node running a required Pod and observe **`IgnoredDuringExecution`**.
+7. Restore the label so a newly Pending Pod schedules, then clean up lab resources safely.
 
-**An toàn:** Không sửa nhãn Node cluster dùng chung. Nhãn Node là metadata **cấp cluster**, có thể tác động tới nhiều namespace; trong bài này chỉ dùng cluster kind do chính bạn tạo. Không chạy script thay nhãn trên production để kiểm nghiệm.
+**Safety:** Never alter Node labels on shared clusters. Node labels are **cluster-scoped metadata** that can affect multiple namespaces; in this lesson use only a kind cluster you created yourself. Never run label-changing scripts in production to test behavior.
 
-### 14.1. Chuẩn bị công cụ và nhận diện cluster
+### 14.1. Tools and Cluster Verification
 
-Cần:
+Required:
 
-- `kubectl` và `kind` tương thích.
-- Container engine được kind hỗ trợ (chẳng hạn Docker/Podman theo cách cấu hình).
-- Quyền tạo cluster kind local, Namespace, Pod và sửa label của Node trong **cluster lab**.
-- Mạng kéo được image `busybox:1.36`, đủ CPU/RAM cho hai worker và control-plane.
+- Compatible `kubectl` and `kind`.
+- A container engine supported by kind (such as Docker/Podman depending on setup).
+- Permission to create a local kind cluster, Namespaces, Pods, and edit Node labels within the **lab cluster**.
+- Network access to pull `busybox:1.36` and sufficient CPU/RAM for two workers and a control-plane.
 
-Đầu tiên kiểm tra:
+First check:
 
 ```bash
 kubectl version --client
@@ -1001,11 +1001,11 @@ kind version
 kind get clusters
 ```
 
-Nếu đã có cluster kind tên `affinity-lab` mà bạn **không chắc quyền sở hữu**, đừng chỉnh hay xóa nó. Hãy tạo một cluster tên khác, rồi thay tất cả tên cluster/context trong ví dụ.
+If a kind cluster named `affinity-lab` already exists and you **are unsure you own it**, do not modify or delete it. Create a cluster with a different name and update all cluster/context names in the examples.
 
-### 14.2. Cấu hình kind có hai worker
+### 14.2. Kind Configuration With Two Workers
 
-Tạo file cục bộ `kind-affinity.yaml` trên máy thực hành:
+Create a local file `kind-affinity.yaml` on your lab machine:
 
 ```yaml
 kind: Cluster
@@ -1016,7 +1016,7 @@ nodes:
   - role: worker
 ```
 
-Chỉ khi cluster `affinity-lab` chưa có và được phép tạo:
+Only when `affinity-lab` does not exist and creation is permitted:
 
 ```bash
 kind create cluster --name affinity-lab --config kind-affinity.yaml
@@ -1026,18 +1026,18 @@ kubectl --context kind-affinity-lab cluster-info
 kubectl --context kind-affinity-lab get nodes -o wide
 ```
 
-Trong cấu hình kind phổ biến, hai worker thường có tên:
+In typical kind setups, the two workers are usually named:
 
 ```text
 affinity-lab-worker
 affinity-lab-worker2
 ```
 
-**Hãy xác minh tên thực tế từ `get nodes` trước khi dán nhãn.** Nếu tên khác, thay đúng tên Node được trả về. Không giả định có nhãn zone/region từ cloud provider trên kind.
+**Verify the actual names from `get nodes` before labeling.** If names differ, substitute the actual returned Node names. Do not assume cloud-provider zone/region labels exist on kind.
 
-### 14.3. Gắn nhãn cho hai Node lab
+### 14.3. Label the Two Lab Nodes
 
-Trong cluster lab đã kiểm tra, dán nhãn worker thứ nhất thành blue + ssd, worker thứ hai thành green + hdd:
+On your verified lab cluster, label the first worker `blue` + `ssd`, and the second worker `green` + `hdd`:
 
 ```bash
 kubectl --context kind-affinity-lab label node affinity-lab-worker \
@@ -1050,41 +1050,41 @@ kubectl --context kind-affinity-lab get nodes \
   -L lab.example.com/pool,lab.example.com/disk
 ```
 
-Kỳ vọng:
+Expected:
 
-| Node lab | lab.example.com/pool | lab.example.com/disk |
+| Lab Node | lab.example.com/pool | lab.example.com/disk |
 |---|---|---|
 | `affinity-lab-worker` | `blue` | `ssd` |
 | `affinity-lab-worker2` | `green` | `hdd` |
-| Control-plane | Không gắn nhãn lab | Không gắn nhãn lab |
+| Control-plane | No lab labels applied | No lab labels applied |
 
-Nhãn disk=ssd ở đây chỉ là **nhãn giả phục vụ lập lịch**, không cam kết máy vật lý thật có SSD. Trong thực tế, không được dùng nhãn kiểm thử để đưa ra khẳng định phần cứng.
+The `disk=ssd` label here is strictly a **mock scheduling label**; it does not imply the physical machine actually has an SSD. In real environments, never use test labels to assert hardware properties.
 
-### 14.4. Tạo Namespace chuyên dụng
+### 14.4. Create a Dedicated Namespace
 
-Kiểm tra namespace:
+Check namespace:
 
 ```bash
 kubectl --context kind-affinity-lab get namespace affinity-lab
 ```
 
-Nếu kết quả là `NotFound` trên đúng cluster sở hữu riêng:
+If it returns `NotFound` on your owned cluster:
 
 ```bash
 kubectl --context kind-affinity-lab create namespace affinity-lab
 ```
 
-Nếu namespace đã có tài nguyên người khác, hãy đổi tên namespace trong **mọi YAML và lệnh**, không apply đè. Các Pod lab sẽ dùng nhãn:
+If the namespace already holds someone else's resources, change the namespace name across **all YAML files and commands** rather than overwriting. Lab Pods use the label:
 
 ```yaml
 app.kubernetes.io/part-of: affinity-lab
 ```
 
-để dễ lọc/dọn.
+for easy filtering and cleanup.
 
-### 14.5. Lưu file affinity-pods.yaml
+### 14.5. Save affinity-pods.yaml
 
-File này tạo **năm Pod** để so sánh. Trong lab, Pod không có controller; chạy `sleep 3600` để bạn có đủ thời gian quan sát. Tất cả container dùng CPU/memory requests thấp và không tự mount token API.
+This file creates **five Pods** for comparison. In the lab, the Pods have no controller and run `sleep 3600` to give plenty of observation time. All containers use low CPU/memory requests and disable API token automounting.
 
 ```yaml
 apiVersion: v1
@@ -1258,21 +1258,21 @@ spec:
           memory: 64Mi
 ```
 
-Phân tích trước khi apply:
+Pre-apply analysis:
 
-| Pod | Điều kiện cứng | Điều kiện mềm | Dự kiến quan sát |
+| Pod | Hard Constraint | Soft Constraint | Expected Observation |
 |---|---|---|---|
-| `affinity-required` | pool=blue | Không | Chỉ gán Node blue nếu đủ tài nguyên |
-| `affinity-unmatched` | pool=purple | Không | Pending vì không có Node purple |
-| `affinity-preferred` | Không có required node affinity | Ưu tiên pool=blue, weight 100 | Thường nghiêng về blue khi đủ điều kiện, nhưng không cam kết |
-| `affinity-prefer-absent` | Không có required node affinity | Ưu tiên pool=purple, không có Node nào khớp | Vẫn có thể schedule nhờ các filter khác |
-| `affinity-combined` | pool=blue hoặc green | Ưu tiên SSD và blue | Chỉ worker blue/green hợp lệ; blue có nhiều điểm affinity hơn |
+| `affinity-required` | `pool=blue` | None | Binds only to `blue` Node if resources suffice |
+| `affinity-unmatched` | `pool=purple` | None | Pending because no `purple` Node exists |
+| `affinity-preferred` | No required node affinity | Prefers `pool=blue`, weight 100 | Typically leans toward `blue` when eligible, not guaranteed |
+| `affinity-prefer-absent` | No required node affinity | Prefers `pool=purple`, matching no Nodes | Can still schedule per other filters |
+| `affinity-combined` | `pool=blue` or `green` | Prefers SSD and `blue` | Only `blue`/`green` workers eligible; `blue` earns higher affinity points |
 
-**Kỳ vọng có điều kiện:** Nếu cluster không thể kéo image hoặc Node hết tài nguyên, Pod có thể chưa Running dù đã được gán. Vì thế sau khi apply phải xem cả cột NODE, Pod phase và Events, không coi mọi chênh lệch so với bảng là lỗi affinity.
+**Conditional expectation:** If the cluster cannot pull images or runs out of Node resources, Pods may not reach Running even after binding. Always inspect the `NODE` column, Pod phase, and Events rather than assuming any mismatch with the table is an affinity error.
 
-### 14.6. Server-side dry-run, diff và apply
+### 14.6. Server-Side Dry-Run, Diff, and Apply
 
-Với namespace đã tồn tại:
+With the namespace existing:
 
 ```bash
 kubectl --context kind-affinity-lab -n affinity-lab \
@@ -1281,7 +1281,7 @@ kubectl --context kind-affinity-lab -n affinity-lab \
 kubectl --context kind-affinity-lab -n affinity-lab \
   diff -f affinity-pods.yaml
 
-# Chỉ thực hiện khi context, namespace và YAML đã được xem lại.
+# Run only after reviewing context, namespace, and YAML.
 kubectl --context kind-affinity-lab -n affinity-lab \
   apply -f affinity-pods.yaml
 
@@ -1289,9 +1289,9 @@ kubectl --context kind-affinity-lab -n affinity-lab \
   get pods -l app.kubernetes.io/part-of=affinity-lab -o wide
 ```
 
-`kubectl diff` có thể trả **exit code 1** để báo có khác biệt, không phải mọi exit code khác 0 đều là lỗi. Server-side dry-run kiểm tra cú pháp/admission, **không bảo đảm scheduler tìm được Node hợp lệ**; vì vậy Pod `affinity-unmatched` có thể qua dry-run nhưng vẫn Pending khi apply thật.
+`kubectl diff` may return **exit code 1** to indicate differences exist; not every non-zero exit code is a failure. Server-side dry-run validates schema/admission, **without guaranteeing the scheduler will find eligible Nodes**; thus `affinity-unmatched` passes dry-run yet remains Pending upon actual apply.
 
-### 14.7. Quan sát required chỉ vào Node blue
+### 14.7. Verify required Lands Only on the blue Node
 
 ```bash
 kubectl --context kind-affinity-lab -n affinity-lab \
@@ -1309,16 +1309,16 @@ kubectl --context kind-affinity-lab \
   -o jsonpath='{.metadata.labels.lab\.example\.com/pool}{"\n"}'
 ```
 
-**Ghi chú về JSONPath cho label có dấu chấm và dấu gạch chéo:** cú pháp escape trong lệnh cuối có thể phụ thuộc shell và cách dùng JSONPath; nếu không đọc được key, dùng cách dễ kiểm chứng hơn:
+**Note on JSONPath for labels with dots and slashes:** escaping syntax in the last command can depend on your shell and JSONPath usage; if reading the key fails, use this more reliable form:
 
 ```bash
 kubectl --context kind-affinity-lab get node affinity-lab-worker \
   -L lab.example.com/pool,lab.example.com/disk
 ```
 
-Kỳ vọng `affinity-required` nằm trên worker có pool=blue. Nếu nó Pending, xem `describe pod` và Node conditions; nếu Failed do image pull, điều đó không chứng minh Filter chọn sai Node.
+Expect `affinity-required` on the worker carrying `pool=blue`. If it stays Pending, inspect `describe pod` and Node conditions; if it fails during image pull, that does not mean Filter picked the wrong Node.
 
-### 14.8. Đọc lý do Pod required-unmatched không schedule
+### 14.8. Read Why required-unmatched Failed to Schedule
 
 ```bash
 kubectl --context kind-affinity-lab -n affinity-lab \
@@ -1331,17 +1331,17 @@ kubectl --context kind-affinity-lab -n affinity-lab \
   get events --sort-by=.metadata.creationTimestamp
 ```
 
-Kỳ vọng:
+Expected:
 
-- Pod `affinity-unmatched` ở phase `Pending`.
-- Trường `spec.nodeName` trống vì chưa bind.
-- Events có thể báo `FailedScheduling`, với nội dung kiểu “node(s) didn't match Pod's node affinity/selector”.
+- Pod `affinity-unmatched` stays in `Pending` phase.
+- `spec.nodeName` is empty because it has not bound.
+- Events report `FailedScheduling`, with text similar to "node(s) didn't match Pod's node affinity/selector".
 
-Thông báo cụ thể và số Node có thể khác theo phiên bản/scheduler. Các Node không có pool=purple **không thể trở thành ứng viên chỉ vì còn CPU/RAM**.
+Exact wording and Node counts vary by version and scheduler. Nodes without `pool=purple` **cannot become candidates simply because they have spare CPU/RAM**.
 
-Không dùng `kubectl wait --for=condition=Ready` cho Pod này như tiêu chí lab thành công, vì bài thực hành **cố ý tạo một Pod Unschedulable**.
+Do not use `kubectl wait --for=condition=Ready` on this Pod as a lab success check, because the exercise **intentionally creates an Unschedulable Pod**.
 
-### 14.9. Kiểm tra preference không phải bắt buộc
+### 14.9. Verify Preferences Are Not Mandatory
 
 ```bash
 kubectl --context kind-affinity-lab -n affinity-lab \
@@ -1354,21 +1354,21 @@ kubectl --context kind-affinity-lab -n affinity-lab \
   describe pod affinity-prefer-absent
 ```
 
-Hãy ghi lại:
+Record your observations:
 
-| Pod | Node quan sát thực tế | Có vi phạm quy tắc không? |
+| Pod | Observed Node | Does It Violate Any Rule? |
 |---|---|---|
-| `affinity-preferred` | Ghi từ `-o wide` | Nếu không ở blue vẫn có thể hợp lệ vì soft |
-| `affinity-prefer-absent` | Ghi từ `-o wide` | Vẫn có thể chạy dù không Node nào có purple |
-| `affinity-combined` | Ghi từ `-o wide` | Phải thuộc tập pool blue/green nếu được scheduler gán theo policy |
+| `affinity-preferred` | Record from `-o wide` | Even if not on `blue`, still valid since soft |
+| `affinity-prefer-absent` | Record from `-o wide` | Can still run despite no Node having `purple` |
+| `affinity-combined` | Record from `-o wide` | Must belong to `blue`/`green` pool if bound per policy |
 
-Đây là điều lab cần chứng minh: **hard rule loại Node, soft rule không loại Node**. Không đòi `affinity-preferred` chắc chắn ở blue trong mọi cluster; khả năng có taint, scoring plugin hoặc điều kiện resource khác có thể thay đổi kết quả.
+This is what the lab demonstrates: **hard rules eliminate Nodes; soft rules do not**. Do not expect `affinity-preferred` to land on `blue` in every cluster; taints, other scoring plugins, or resource conditions can change the result.
 
-### 14.10. Thí nghiệm IgnoredDuringExecution: gỡ nhãn sau khi Pod chạy
+### 14.10. IgnoredDuringExecution Experiment: Removing a Label While a Pod Runs
 
-**Điều kiện trước:** `affinity-required` đã được scheduler gán vào worker có pool=blue, đang `Running` và bạn chắc chắn đây là Node thuộc **kind lab riêng**. Nếu Pod chưa được gán, dừng ở bước chẩn đoán, không gỡ nhãn.
+**Precondition:** `affinity-required` is bound to the `pool=blue` worker, is `Running`, and you are certain the Node belongs to your **private kind lab**. If the Pod is not bound yet, stop and diagnose rather than removing labels.
 
-Ghi lại Node của Pod:
+Record the Pod's Node:
 
 ```bash
 kubectl --context kind-affinity-lab -n affinity-lab \
@@ -1379,10 +1379,10 @@ kubectl --context kind-affinity-lab get nodes \
   -L lab.example.com/pool,lab.example.com/disk
 ```
 
-Trên **worker blue của lab**, loại bỏ chỉ key pool:
+On the **lab's blue worker**, remove only the `pool` key:
 
 ```bash
-# Dấu '-' ở cuối key nghĩa là xóa label đó.
+# Trailing '-' removes that label key.
 kubectl --context kind-affinity-lab label node affinity-lab-worker \
   lab.example.com/pool-
 
@@ -1393,13 +1393,13 @@ kubectl --context kind-affinity-lab -n affinity-lab \
   get pod affinity-required -o wide
 ```
 
-Kỳ vọng Pod đã bind **tiếp tục ở Node cũ**, vì required rule chỉ được áp dụng tại thời điểm scheduling và có hậu tố `IgnoredDuringExecution`. Nó không tự nhảy sang green, và cũng không bị evict chỉ vì key pool biến mất.
+Expect the already-bound Pod to **remain on the old Node**, because the required rule applies only at scheduling time and carries the `IgnoredDuringExecution` suffix. It does not automatically hop to `green` or get evicted simply because the `pool` key disappeared.
 
-**Không hiểu nhầm** rằng nhãn Node sau đó trở thành “không quan trọng”. Với Pod mới, scheduler phải dùng **trạng thái nhãn hiện tại**; hiện không còn worker nào có pool=blue nếu lab đúng như cấu hình.
+**Do not misunderstand** this as meaning Node labels no longer matter. For new Pods, the scheduler evaluates **current label state**; currently no worker carries `pool=blue` if the lab is configured as shown.
 
-### 14.11. Tạo Pod mới khi không còn Node blue
+### 14.11. Create a New Pod When No blue Node Remains
 
-Lưu file `affinity-after-change.yaml`:
+Save `affinity-after-change.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -1434,7 +1434,7 @@ spec:
           memory: 64Mi
 ```
 
-Sau khi xác minh cluster lab và kiểm tra YAML:
+After verifying the lab cluster and reviewing the YAML:
 
 ```bash
 kubectl --context kind-affinity-lab -n affinity-lab \
@@ -1450,18 +1450,18 @@ kubectl --context kind-affinity-lab -n affinity-lab \
   describe pod affinity-after-change
 ```
 
-Kỳ vọng:
+Expected:
 
-| Pod | Thời điểm được tạo | Trạng thái mong đợi sau khi gỡ label blue |
+| Pod | Creation Time | Expected State After Removing blue Label |
 |---|---|---|
-| `affinity-required` | Trước khi gỡ nhãn | Vẫn Running trên worker cũ nếu không có sự cố khác |
-| `affinity-after-change` | Sau khi gỡ nhãn | Pending/Unschedulable vì không còn Node blue |
+| `affinity-required` | Before label removal | Remains Running on old worker unless another issue occurs |
+| `affinity-after-change` | After label removal | Pending/Unschedulable because no `blue` Node remains |
 
-Kết quả này giải thích được tình huống Deployment **Pod cũ còn khỏe nhưng rollout mới không tiến** khi nhãn Node đã thay đổi.
+This explains the Deployment situation where **old Pods remain healthy while a new rollout fails to progress** after Node labels changed.
 
-### 14.12. Khôi phục label và quan sát Pod Pending được schedule
+### 14.12. Restore the Label and Watch the Pending Pod Get Scheduled
 
-Chỉ khôi phục **nhãn của worker lab mà bạn vừa gỡ**:
+Restore only **the label of the lab worker you just removed**:
 
 ```bash
 kubectl --context kind-affinity-lab label node affinity-lab-worker \
@@ -1474,7 +1474,7 @@ kubectl --context kind-affinity-lab -n affinity-lab \
   get pod affinity-after-change -w
 ```
 
-Trong điều kiện cluster đủ tài nguyên và image pull hoạt động, scheduler sẽ có một Node blue hợp lệ để gán Pod mới. Dừng watch bằng `Ctrl+C` rồi xác minh:
+Assuming the cluster has sufficient resources and image pulls succeed, the scheduler now has an eligible `blue` Node to bind the new Pod. Stop watching with `Ctrl+C`, then verify:
 
 ```bash
 kubectl --context kind-affinity-lab -n affinity-lab \
@@ -1484,23 +1484,23 @@ kubectl --context kind-affinity-lab -n affinity-lab \
   get pods -l app.kubernetes.io/part-of=affinity-lab -o wide
 ```
 
-Việc Pod chuyển từ Pending sang được bind/Running sau khi khôi phục nhãn là **hành vi đối soát scheduling bình thường**. Không cần sửa bản thân PodSpec trong ví dụ này. Nếu Pod vẫn Pending, cần đọc Events và kiểm tra thêm tài nguyên, taint hoặc các filter khác.
+The Pod transitioning from Pending to bound/Running after restoring the label demonstrates **normal scheduling reconciliation**. No change to the PodSpec itself was required in this example. If the Pod remains Pending, inspect Events and check resources, taints, or other filters.
 
-### 14.13. Bài tập biến thể có kiểm soát
+### 14.13. Controlled Variation Exercises
 
-Khi đã hiểu kết quả chính, bạn có thể **tạo Pod mới có tên khác** trên chính cluster lab để thử các biểu thức:
+Once you understand the main results, you can **create new Pods with distinct names** on the same lab cluster to test expressions:
 
-- Required `pool In [blue,green]` và `disk In [ssd]` trong cùng term: chỉ worker blue+ssd phù hợp với cấu hình hiện có.
-- Hai term OR: một term `pool=blue`, một term `pool=green`: cả hai worker là ứng viên.
-- `pool NotIn [blue]`: worker green và Node không có nhãn pool có thể khớp yêu cầu này, trước khi xét taint/tài nguyên.
-- `pool Exists` kết hợp `pool NotIn [blue]`: Node không có pool bị loại.
-- Preferred `pool=purple`, không required: scheduler có thể chọn một Node khác.
+- Required `pool In [blue,green]` and `disk In [ssd]` in the same term: only the `blue+ssd` worker matches under the current setup.
+- Two OR terms: one term `pool=blue`, one term `pool=green`: both workers are candidates.
+- `pool NotIn [blue]`: the `green` worker and any Node lacking a `pool` label can match before taints/resources are checked.
+- `pool Exists` combined with `pool NotIn [blue]`: Nodes without `pool` are excluded.
+- Preferred `pool=purple` without required: the scheduler can pick another Node.
 
-Khi làm biến thể, dùng filename và Pod name **riêng**, kiểm tra bằng server-side dry-run rồi xóa đúng Pod biến thể. Không sửa trực tiếp các Pod đang chạy vì phần lớn PodSpec liên quan scheduling là bất biến sau khi tạo.
+When testing variations, use **separate filenames and Pod names**, validate with server-side dry-run, and delete only your variation Pods. Never try to edit running Pods directly, since most scheduling-related PodSpec fields are immutable after creation.
 
-### 14.14. Dọn dẹp an toàn
+### 14.14. Safe Cleanup
 
-Trước khi xóa, kiểm tra cluster đích:
+Before deleting, verify the target cluster:
 
 ```bash
 kubectl --context kind-affinity-lab cluster-info
@@ -1510,7 +1510,7 @@ kubectl --context kind-affinity-lab get nodes \
   -L lab.example.com/pool,lab.example.com/disk
 ```
 
-Chỉ khi bạn sở hữu **các Pod từ hai file lab**:
+Only if you own **the Pods from both lab files**:
 
 ```bash
 kubectl --context kind-affinity-lab -n affinity-lab \
@@ -1520,7 +1520,7 @@ kubectl --context kind-affinity-lab -n affinity-lab \
   delete -f affinity-pods.yaml
 ```
 
-Nếu muốn **giữ lại cluster lab** dùng cho bài khác, có thể xóa đúng các nhãn thử nghiệm bạn đã tự gắn (không xóa nhãn hạ tầng):
+If you want to **keep the lab cluster** for other lessons, remove only the test labels you applied (never delete infrastructure labels):
 
 ```bash
 kubectl --context kind-affinity-lab label node affinity-lab-worker \
@@ -1530,49 +1530,49 @@ kubectl --context kind-affinity-lab label node affinity-lab-worker2 \
   lab.example.com/pool- lab.example.com/disk-
 ```
 
-Chỉ khi Namespace và cluster thực sự được tạo **riêng cho bài này**, không còn dữ liệu hoặc tài nguyên của người khác:
+Only when the Namespace and cluster were created **exclusively for this lesson**, with no other user's data or resources remaining:
 
 ```bash
 kubectl --context kind-affinity-lab delete namespace affinity-lab
 
-# Xóa toàn bộ cluster kind local; thực hiện cuối cùng và chỉ trên cluster sở hữu riêng.
+# Deletes the entire local kind cluster; run last and only on an owned cluster.
 kind delete cluster --name affinity-lab
 ```
 
-**Cảnh báo:** `kind delete cluster` xóa **cả cluster**, không chỉ namespace lab. Không áp dụng cách dọn dẹp này cho cluster staging/prod hoặc cluster dùng chung.
+**Warning:** `kind delete cluster` removes the **entire cluster**, not just the lab namespace. Never apply this cleanup step to staging/production or shared clusters.
 
-## 15. Chẩn đoán Pod Pending do scheduling
+## 15. Diagnosing Pending Pods Caused by Scheduling
 
-Khi Pod không có Node, hãy ưu tiên thu thập **bằng chứng từ Pod, Node và scheduler Events** thay vì lập tức bỏ ràng buộc.
+When a Pod has no Node, gather **evidence from the Pod, Nodes, and scheduler Events** before removing constraints.
 
-### 15.1. Quy trình điều tra từ ngoài vào trong
+### 15.1. Outside-In Investigation Workflow
 
 ```mermaid
 flowchart TD
-    A["Pod Pending"] --> B["Xác minh cluster, namespace, tên Pod"]
-    B --> C{"Pod đã có spec.nodeName?"}
-    C -->|Chưa| D["describe pod và Events FailedScheduling"]
-    C -->|Có| E["Kubelet/runtime, image pull,<br/>volume mount, container startup"]
-    D --> F{"Node nào thỏa required affinity?"}
-    F -->|Không có| G["Kiểm tra Node labels,<br/>selector, OR/AND, operator"]
-    F -->|Có| H["CPU/memory requests,<br/>taints, topology, PVC, policy"]
-    G --> I["Sửa nhãn hoặc policy<br/>qua quy trình đã duyệt"]
+    A["Pod Pending"] --> B["Verify cluster, namespace, Pod name"]
+    B --> C{"Does Pod have spec.nodeName?"}
+    C -->|No| D["describe pod and FailedScheduling Events"]
+    C -->|Yes| E["Kubelet/runtime, image pull,<br/>volume mount, container startup"]
+    D --> F{"Do any Nodes match required affinity?"}
+    F -->|None| G["Check Node labels,<br/>selector, OR/AND, operators"]
+    F -->|Yes| H["CPU/memory requests,<br/>taints, topology, PVC, policy"]
+    G --> I["Fix labels or policy<br/>through approved process"]
     H --> I
-    E --> J["Chẩn đoán ở Node/runtime<br/>không quy chụp affinity"]
-    I --> K["Quan sát lại Pod placement"]
+    E --> J["Diagnose Node/runtime<br/>do not blame affinity"]
+    I --> K["Re-observe Pod placement"]
 ```
 
-Các bước:
+Steps:
 
-1. Xác minh `kubectl config current-context` hoặc dùng `--context` tường minh.
-2. Xem `kubectl get pod -o wide`: Node đã gán hay còn trống?
-3. Đọc `kubectl describe pod` và Events, đặc biệt `FailedScheduling`.
-4. So sánh required affinity và `nodeSelector` với **Node labels hiện tại**.
-5. Nếu có Node khớp nhãn, tiếp tục xem taint/toleration, resource requests, PVC, topology, hostPort, scheduler profile.
-6. Nếu Pod đã bind Node nhưng Waiting/ContainerCreating, chuyển hướng chẩn đoán kubelet, image, volume hoặc app.
-7. Chỉ sửa cấu hình sau khi đã xác định **điều kiện nào không thể thỏa**.
+1. Verify `kubectl config current-context` or pass `--context` explicitly.
+2. Run `kubectl get pod -o wide`: is a Node assigned or empty?
+3. Inspect `kubectl describe pod` and Events, especially `FailedScheduling`.
+4. Compare required affinity and `nodeSelector` against **current Node labels**.
+5. If matching Nodes exist, check taints/tolerations, resource requests, PVCs, topology, `hostPort`, and scheduler profiles.
+6. If the Pod is already bound to a Node but Waiting/`ContainerCreating`, pivot to kubelet, images, volumes, or app debugging.
+7. Edit configurations only after identifying **which condition cannot be satisfied**.
 
-### 15.2. Các lệnh chỉ đọc hữu ích
+### 15.2. Useful Read-Only Commands
 
 ```bash
 kubectl --context <CONTEXT> -n <NAMESPACE> \
@@ -1594,11 +1594,11 @@ kubectl --context <CONTEXT> \
   describe node <NODE_NAME>
 ```
 
-Lưu ý `get pod -o yaml` có thể chứa environment/volume references và metadata liên quan hệ thống; không dán nguyên output vào kênh công khai nếu trong PodSpec có thông tin nhạy cảm. `kubectl describe node` cũng có thể lộ metadata nội bộ; chỉ chia sẻ theo chính sách.
+Note that `get pod -o yaml` can reveal environment variables, volume references, and system metadata; do not paste raw output into public channels if the PodSpec holds sensitive info. `kubectl describe node` can also expose internal metadata; share only per policy.
 
-### 15.3. Đọc thông báo FailedScheduling
+### 15.3. Reading FailedScheduling Messages
 
-Một Event có thể có nội dung dạng:
+An Event might look like:
 
 ```text
 Warning  FailedScheduling  default-scheduler
@@ -1606,15 +1606,15 @@ Warning  FailedScheduling  default-scheduler
 3 node(s) didn't match Pod's node affinity/selector.
 ```
 
-Thông báo này là **ví dụ**, số Node và wording thay đổi theo cluster. Nó gợi ý kiểm tra:
+This message is an **example**; Node counts and wording vary across clusters. It suggests checking:
 
-- `nodeSelector` có tồn tại không? Có khóa/giá trị nào sai không?
-- Trong `nodeSelectorTerms` bạn muốn OR nhưng đã vô tình dồn biểu thức thành AND không?
-- `NotIn` có cho phép Node thiếu key mà bạn không mong muốn không?
-- Nhãn Node đã bị thay sau một đợt bảo trì hoặc autoscaling chưa?
-- Có nhầm namespace, tên Node, trường `metadata.name` hay label không?
+- Does `nodeSelector` exist? Are any keys/values misspelled?
+- Inside `nodeSelectorTerms`, did you intend OR yet accidentally put expressions in one ANDed term?
+- Does `NotIn` allow Nodes missing the key when you did not intend that?
+- Were Node labels modified after maintenance or autoscaling?
+- Did you confuse namespace, Node name, `metadata.name` field, or label?
 
-Một thông báo khác:
+Another example message:
 
 ```text
 0/3 nodes are available:
@@ -1623,70 +1623,70 @@ Một thông báo khác:
 1 node(s) didn't match Pod's node affinity/selector.
 ```
 
-Trong trường hợp này có **nhiều nguyên nhân Filter khác nhau**. Thay label trên một Node không tự giải quyết tình trạng thiếu CPU trên Node khác hoặc taint không toleration.
+Here there are **multiple distinct Filter causes**. Changing a label on one Node will not resolve insufficient CPU on another Node or an untolerated taint.
 
-### 15.4. Phân biệt FailedScheduling với trạng thái sau binding
+### 15.4. Distinguishing FailedScheduling From Post-Binding States
 
-| Tình trạng Pod | Phân lớp chẩn đoán đầu tiên |
+| Pod State | Initial Diagnostic Layer |
 |---|---|
-| `Pending`, `spec.nodeName` trống, FailedScheduling | Scheduler và ràng buộc placement |
-| `Pending` nhưng đã có `spec.nodeName` | Image, volume, kubelet/runtime và startup |
-| `ImagePullBackOff` | Registry/imagePullSecret/mạng tới registry |
-| `CreateContainerConfigError` | PodSpec, ConfigMap/Secret/key, cấu hình tạo container |
-| `CrashLoopBackOff` | Process crash, probe, config và restart; không phải bước Filter Node |
-| `Running`, `READY 0/1` | Readiness, ứng dụng/network; scheduler đã hoàn thành việc bind |
-| `Terminating` | Lifecycle, deletion, finalizers, Node/volume; không phải Node affinity đang tự đẩy Pod |
+| `Pending`, `spec.nodeName` empty, `FailedScheduling` | Scheduler and placement constraints |
+| `Pending` yet already has `spec.nodeName` | Image, volume, kubelet/runtime, and startup |
+| `ImagePullBackOff` | Registry/`imagePullSecret`/network to registry |
+| `CreateContainerConfigError` | PodSpec, ConfigMap/Secret/key, container creation config |
+| `CrashLoopBackOff` | Process crash, probe, config, and restarts; not Node Filter |
+| `Running`, `READY 0/1` | Readiness, app/network; scheduler already completed binding |
+| `Terminating` | Lifecycle, deletion, finalizers, Node/volume; not Node affinity evicting the Pod |
 
-**Node affinity chỉ giải thích Node nào được xem xét khi scheduling**, không phải mọi nguyên nhân khiến Pod không Ready.
+**Node affinity only explains which Nodes are considered during scheduling**, not every reason a Pod fails to become Ready.
 
-### 15.5. Bảng nguyên nhân thường gặp
+### 15.5. Common Cause Reference Table
 
-| Triệu chứng | Bẫy thường gặp | Hành động đúng |
+| Symptom | Common Trap | Right Action |
 |---|---|---|
-| Required-blue Pending dù green rảnh | Green không nằm trong tập hợp hợp lệ | Chỉ nới hard rule nếu green thật sự an toàn |
-| Preferred-blue chạy trên green | Preference không phải bảo đảm placement | Kiểm tra Filter/Score, capacity; không coi là vi phạm API |
-| Preferred weight 100 nhưng Node blue không được chọn | Plugin scoring khác hoặc blue không hợp lệ | Đọc Events/Node conditions và hiểu scheduler profile |
-| Required OR không khớp Node nào | Nhiều expression được đặt sai trong một term | Rà AND trong term, OR giữa term |
-| NotIn match Node không có label | Semantics NotIn cho phép key vắng mặt | Thêm Exists hoặc dùng In whitelist |
-| Pod cũ chạy dù nhãn Node đã đổi | IgnoredDuringExecution | Không xóa Pod chỉ vì nhãn không khớp; xem đợt rollout tiếp theo |
-| Pod mới Pending sau đổi nhãn | Scheduler đánh giá nhãn hiện tại | Khôi phục/sửa nhãn hoặc policy theo quy trình |
-| Node đúng nhãn nhưng Pod Pending | Taint, CPU/memory, PVC, topology, quota/placement | Xem Events đầy đủ |
-| PVC chỉ ở zone khác | Storage topology xung đột required zone | Xem PV node affinity/StorageClass, kế hoạch di chuyển dữ liệu |
-| Image chỉ hỗ trợ amd64, Pod chạy trên arm64 | Không có hard arch condition/image multiarch | Dùng image tương thích, chọn kiến trúc đúng |
-| Scale-up không ra Pod mới | Node pool/autoscaler không cung cấp required label | Kiểm tra template Node pool và capacity |
-| Rollout Pending trong khi Pod cũ Ready | Pod template mới/Node labels/capacity thay đổi | So sánh revision, Events, maxSurge và label |
-| Có tên pool nhưng không đúng phần cứng | Label không đáng tin/không được đồng bộ | Xây quy trình gắn nhãn từ nguồn kiểm kê |
+| `Required-blue` Pending even though `green` is free | `green` is outside the allowed set | Relax the hard rule only if `green` is genuinely safe |
+| `Preferred-blue` runs on `green` | Preference is not a placement guarantee | Check Filter/Score and capacity; not an API bug |
+| Preferred weight 100 yet `blue` Node not picked | Other scoring plugins or `blue` ineligible | Read Events/Node conditions and understand scheduler profile |
+| Required OR matches no Nodes | Multiple expressions mistakenly placed in one term | Check AND inside terms, OR across terms |
+| `NotIn` matches Nodes missing the label | `NotIn` semantics allow absent keys | Add `Exists` or use an `In` allowlist |
+| Old Pod keeps running despite Node label change | `IgnoredDuringExecution` | Do not delete Pods merely for label drift; inspect next rollout |
+| New Pods go Pending after label change | Scheduler evaluates current labels | Restore/fix labels or policy via approved process |
+| Node has matching label yet Pod is Pending | Taints, CPU/memory, PVCs, topology, quota/placement | Read full Events |
+| PVC exists only in another zone | Storage topology conflicts with required zone | Review PV node affinity/StorageClass and data migration plan |
+| Image supports `amd64` only, Pod runs on `arm64` | Missing hard arch condition or multi-arch image | Use a compatible image and select the right architecture |
+| Scale-up yields no new Pods | Node pool/autoscaler does not supply required label | Check Node pool templates and capacity |
+| Rollout Pending while old Pods stay Ready | New Pod template, Node labels, or capacity changed | Compare revisions, Events, `maxSurge`, and labels |
+| Pool name matches, wrong hardware underneath | Untrusted or out-of-sync labels | Build labeling workflow from authoritative inventory |
 
-### 15.6. Không vội chỉnh Production trước khi có bằng chứng
+### 15.6. Avoid Reckless Production Changes Without Evidence
 
-Các biện pháp rủi ro cao:
+High-risk actions to avoid:
 
-- Xóa required affinity để “cho Pod chạy đại”.
-- Tự dán label giả lên Node sản xuất để đáp ứng scheduler.
-- Đổi `nodeName` ép Pod sang máy cụ thể.
-- Gỡ taint/cordon của Node bảo trì không có phê duyệt.
-- Scale cluster lớn mà chưa kiểm tra giới hạn Node pool, StorageClass và chi phí.
-- Force-delete Pod/PVC của StatefulSet để thử lại scheduling.
+- Deleting required affinity "just to let the Pod run anywhere."
+- Manually attaching fake labels to production Nodes to appease the scheduler.
+- Hardcoding `nodeName` to force a Pod onto a specific host.
+- Removing taints/cordons from maintenance Nodes without authorization.
+- Scaling the cluster heavily without checking Node pool limits, StorageClass, and cost.
+- Force-deleting StatefulSet Pods/PVCs to retry scheduling.
 
-Những thao tác này có thể vi phạm chính sách dữ liệu hoặc gây mất dữ liệu/downtime. Ưu tiên sửa nguyên nhân gốc và triển khai qua GitOps/CI/CD được review.
+These actions can violate data policies or cause data loss/downtime. Fix root causes and deploy through reviewed GitOps/CI/CD pipelines.
 
-## 16. Runbook placement an toàn cho Deployment production
+## 16. Safe Placement Runbook for Production Deployments
 
-Khi muốn thay node affinity của một Deployment đang chạy, quy trình phù hợp cần tách **thiết kế chính sách**, **xem trước**, **triển khai**, **xác nhận** và **khôi phục**.
+When updating node affinity on a running Deployment, separate **policy design**, **preview**, **rollout**, **verification**, and **recovery**.
 
-### 16.1. Trước khi thay Pod template
+### 16.1. Before Editing the Pod Template
 
-1. **Xác minh đích:** context, namespace, workload, owner, môi trường dev/staging/prod và quy trình change approval.
-2. **Xác định ràng buộc thật sự:** yêu cầu nào bắt buộc, yêu cầu nào chỉ là tối ưu cost/latency?
-3. **Kiểm kê Node:** labels, taints, taint effects, Node Ready/cordon, allocatable và requests hiện hành.
-4. **Xem các ràng buộc khác:** CPU/memory, volumes/PVC, topology spread, anti-affinity, scheduler profile và node pool.
-5. **Kiểm tra khả năng failover:** nếu một Node/zone bị mất, còn đủ Node hợp lệ cho min replicas và rollout surge không?
-6. **Đánh giá phiên bản image:** đúng kiến trúc CPU/OS, driver, binary và security posture của pool đích chưa?
-7. **Dự trù cách phục hồi:** có phiên bản Pod template trước, cách rollback và giới hạn của rollback nếu Node labels cũng đã đổi.
+1. **Verify target:** context, namespace, workload, owner, dev/staging/prod environment, and change approval workflow.
+2. **Determine true constraints:** which requirements are mandatory vs. cost/latency optimizations?
+3. **Inventory Nodes:** labels, taints, taint effects, Ready/cordoned state, allocatable capacity, and current requests.
+4. **Check other constraints:** CPU/memory, volumes/PVCs, topology spread, anti-affinity, scheduler profile, and node pools.
+5. **Check failover headroom:** if a Node or zone fails, do enough eligible Nodes remain for minimum replicas and rollout surge?
+6. **Verify image compatibility:** CPU/OS architecture, drivers, binaries, and target pool security posture.
+7. **Plan recovery:** keep previous Pod template revision, rollback method, and note rollback limits if Node labels also changed.
 
-### 16.2. Ví dụ Pod template của Deployment
+### 16.2. Example Deployment Pod Template
 
-Trích đoạn dưới đây áp dụng cho container ứng dụng Linux có thể chạy ở cả hai pool, ưu tiên blue:
+The snippet below applies to a Linux application container able to run in both pools, preferring `blue`:
 
 ```yaml
 apiVersion: apps/v1
@@ -1743,30 +1743,30 @@ spec:
               memory: 256Mi
 ```
 
-**Manifest minh họa, chưa dùng được nguyên trạng:** image placeholder không tồn tại và endpoint `/ready` chỉ có ý nghĩa nếu ứng dụng triển khai nó. Nhãn `lab.example.com/pool` phải do quản trị Node chuẩn hóa; không copy tên label lab vào production mà chưa xác minh.
+**Illustrative manifest, not usable as-is:** the placeholder image does not exist and `/ready` only works if the app implements it. Labels like `lab.example.com/pool` must be standardized by Node administrators; do not copy lab labels into production without verification.
 
-Điều kiện `maxUnavailable: 0` và `maxSurge: 1` yêu cầu còn capacity tạo Pod mới trước khi giảm Pod cũ. Nếu các Node blue/green đầy hoặc Pod mới không Ready, rollout vẫn có thể bị chặn; **maxUnavailable=0 không tự tạo Node mới**.
+`maxUnavailable: 0` and `maxSurge: 1` require spare capacity to create a new Pod before terminating an old one. If `blue`/`green` Nodes are full or new Pods fail readiness, the rollout still blocks; **`maxUnavailable=0` does not create new Nodes**.
 
-### 16.3. Review và rollout
+### 16.3. Review and Rollout
 
-Ví dụ cú pháp, **không chạy trực tiếp nếu chưa được phê duyệt trên cluster thật**:
+Syntax example—**do not run directly on a real cluster without approval**:
 
 ```bash
-# Đọc trạng thái trước
+# Inspect current state first
 kubectl --context <APPROVED_CONTEXT> -n staging \
   get deployment orders-api -o wide
 
 kubectl --context <APPROVED_CONTEXT> \
   get nodes -L lab.example.com/pool
 
-# Kiểm tra manifest đã được review
+# Validate reviewed manifest
 kubectl --context <APPROVED_CONTEXT> -n staging \
   apply --dry-run=server -f orders-api.yaml -o name
 
 kubectl --context <APPROVED_CONTEXT> -n staging \
   diff -f orders-api.yaml
 
-# Chỉ sau phê duyệt change và điều kiện Go
+# Only after change approval and Go criteria
 kubectl --context <APPROVED_CONTEXT> -n staging \
   apply -f orders-api.yaml
 
@@ -1774,62 +1774,62 @@ kubectl --context <APPROVED_CONTEXT> -n staging \
   rollout status deployment/orders-api --timeout=300s
 ```
 
-Server-side dry-run kiểm tra schema/admission nhưng **không bảo đảm có Node phù hợp khi scheduler thực thi**. Sau apply, vẫn phải xem Pod Pending, Events, replica readiness và tính đúng đắn nghiệp vụ.
+Server-side dry-run checks schema/admission, yet **does not guarantee the scheduler will find eligible Nodes at runtime**. After applying, still inspect Pending Pods, Events, replica readiness, and functional correctness.
 
-### 16.4. Điều kiện Go/No-go
+### 16.4. Go/No-Go Criteria
 
-| Kiểm tra | Go khi | No-go khi |
+| Check | Go When | No-Go When |
 |---|---|---|
-| Node labels | Được gắn từ nguồn quản lý đáng tin, đúng pool | Label chưa chuẩn hoặc lệch giữa cluster |
-| Hard affinity | Có đủ Node/capacity trong trạng thái bình thường và khi có sự cố được dự tính | Chỉ một Node hợp lệ, không có phương án dự phòng |
-| Soft affinity | Fallback Node được phép về bảo mật/khả năng | Preference lỡ được dùng cho yêu cầu compliance bắt buộc |
-| Volume topology | PV/CSI hỗ trợ pool/zone đích | Pod và PV chỉ có thể ở hai zone xung đột |
-| Taint/toleration | Pod có toleration đúng khi cần | Node có taint không được toleration |
-| Rollout | Có capacity cho surge, readiness ổn | Pod mới Pending hoặc thiếu image/credential |
-| Khôi phục | Có template cũ và kế hoạch Node labels/capacity | Chỉ có `rollout undo` nhưng labels đã đổi ngoài Git |
+| Node labels | Applied from trusted management source, matching pool | Unstandardized labels or drift across clusters |
+| Hard affinity | Sufficient Nodes/capacity under normal and planned failure states | Only one eligible Node with no redundancy |
+| Soft affinity | Fallback Nodes meet security/capability rules | Preference accidentally used for mandatory compliance |
+| Volume topology | PV/CSI supports target pool/zone | Pod and PV restricted to conflicting zones |
+| Taint/toleration | Pod holds approved toleration when needed | Nodes have untolerated taints |
+| Rollout | Capacity available for surge, stable readiness | New Pods Pending or missing image/credentials |
+| Recovery | Prior template plus Node label/capacity plan ready | Relying solely on `rollout undo` when labels drifted outside Git |
 
-### 16.5. Rollback và phục hồi
+### 16.5. Rollback and Recovery
 
-`kubectl rollout undo deployment/orders-api` có thể khôi phục **Pod template revision** trước đó khi có revision phù hợp. Nhưng nó không tự phục hồi:
+`kubectl rollout undo deployment/orders-api` can restore a previous **Pod template revision** when an appropriate revision exists. However, it does not automatically restore:
 
-- Các nhãn Node đã bị gỡ hoặc đổi ngoài Pod template.
-- Taint, cordon, topology/StorageClass, Node pool hay quyền cloud đã thay.
-- Capacity Node đã bị giảm hoặc chuyển sang nhóm khác.
+- Node labels removed or changed outside the Pod template.
+- Taints, cordons, topology/StorageClass, Node pools, or cloud permissions that changed.
+- Reduced or reallocated Node capacity.
 
-Vì vậy rollback phải có cả **trạng thái hạ tầng/Node labels** cần phục hồi, không chỉ YAML của Deployment. Nếu Pod cũ không còn Node hợp lệ để chạy, rollback template vẫn có thể tạo Pod Pending.
+Therefore, rollback must include **restoring infrastructure/Node label state**, not just Deployment YAML. If the older Pod template no longer has eligible Nodes, rolling back the template can still produce Pending Pods.
 
-### 16.6. Theo dõi sau thay đổi
+### 16.6. Post-Change Monitoring
 
-Không chỉ kiểm tra `Deployment Ready=3/3`, còn cần:
+Do not check only `Deployment Ready=3/3`; also monitor:
 
-- Phân bố Pod theo `spec.nodeName` và label pool của Node.
-- Thời gian `Pending/Unschedulable` của Pod mới.
-- Số lần `FailedScheduling` theo nguyên nhân.
-- Thời gian rollout và số Pod Ready/Available.
-- SLO ứng dụng: latency, throughput, error rate.
-- Resource pressure, CPU throttling, memory/OOM, disk và network.
-- Trong đa zone: phân bố replica theo zone và hành vi khi mất một zone.
+- Pod distribution by `spec.nodeName` and Node pool labels.
+- `Pending/Unschedulable` duration for new Pods.
+- `FailedScheduling` counts broken down by cause.
+- Rollout duration and Ready/Available Pod counts.
+- Application SLOs: latency, throughput, error rate.
+- Resource pressure, CPU throttling, memory/OOM, disk, and network.
+- In multi-zone setups: replica distribution across zones and behavior during zone loss.
 
-Một Pod nằm trên Node blue có thể vẫn chậm do nghẽn database; placement đúng chỉ giải quyết phần bài toán mà chính sách đã mô tả.
+A Pod running on a `blue` Node can still be slow due to database bottlenecks; proper placement only solves the portion addressed by the scheduling policy.
 
-## 17. Tình huống tổng hợp: pipeline triển khai bị kẹt Pending
+## 17. Integrated Scenario: Deployment Pipeline Stuck Pending
 
-Một nhóm triển khai `payment-worker` trên cluster có ba nhóm Node:
+A team deploys `payment-worker` onto a cluster with three Node pools:
 
 ```text
 pool blue:  2 nodes, dedicated hardware
 pool green: 4 nodes, general-purpose
-pool batch: 5 nodes, giá thấp hơn
+pool batch: 5 nodes, lower cost
 ```
 
-Trước đây worker dùng:
+Previously, the worker used:
 
 ```yaml
 nodeSelector:
   lab.example.com/pool: blue
 ```
 
-Sau thay đổi, pipeline đặt node affinity:
+After a change, the pipeline configures node affinity:
 
 ```yaml
 affinity:
@@ -1849,15 +1849,15 @@ affinity:
               values: ["green"]
 ```
 
-Kỹ sư nghĩ green là fallback, nhưng Pod mới vẫn Pending khi blue đầy.
+The engineer assumed `green` would act as a fallback, yet new Pods stay Pending when `blue` fills up.
 
-### 17.1. Phân tích sai ở đâu
+### 17.1. Analyzing What Went Wrong
 
-**Required-blue** loại green và batch khỏi ứng viên. **Preferred-green** chỉ chấm điểm những Node còn sau Filter; vì không có Node green ở tập ứng viên nên preference không đem lại fallback.
+**Required-blue** eliminates `green` and `batch` from the candidate set. **Preferred-green** only scores Nodes left after Filter; because no `green` Nodes remain in the candidate set, the preference provides no fallback.
 
-Nếu binary worker **thật sự cần dedicated hardware** thì yêu cầu required-blue là đúng; cần thêm capacity blue hoặc giảm requests/đổi kiến trúc có căn cứ, **không nới sang green**.
+If the worker binary **genuinely requires dedicated hardware**, keeping required-blue is right; add `blue` capacity, justify request reductions, or refactor the architecture **without relaxing onto `green`**.
 
-Nếu worker **chạy được trên green** và chỉ ưu tiên blue về performance, nên chuyển:
+If the worker **can run safely on `green`** and only prefers `blue` for performance, update to:
 
 ```yaml
 requiredDuringSchedulingIgnoredDuringExecution:
@@ -1875,53 +1875,53 @@ preferredDuringSchedulingIgnoredDuringExecution:
           values: ["blue"]
 ```
 
-Tuy nhiên, **chỉ sửa YAML khi đã xác nhận green thật sự tương thích với phần cứng, security và dữ liệu**. Nếu green không đạt yêu cầu, nới điều kiện có thể biến lỗi scheduling thành lỗi nghiệp vụ/bảo mật.
+However, **modify the YAML only after confirming `green` truly meets hardware, security, and data requirements**. If `green` is unsuitable, relaxing the rule turns a scheduling error into a business or security incident.
 
-### 17.2. Nếu đã sửa nhưng Pod vẫn Pending?
+### 17.2. What If It Is Still Pending After Fixing the YAML?
 
-Kiểm tra:
+Check:
 
-1. Deployment Pod template mới có thực sự được rollout không?
-2. Node green hiện tại có đúng label và `Ready` không?
-3. Node green có taint `NoSchedule` không được toleration không?
-4. CPU/memory requests của worker có vượt capacity không?
-5. Có PV chỉ được mount ở Node blue/zone khác không?
-6. Có required pod affinity/topology spread khác hạn chế không?
-7. Scheduler profile có thêm điều kiện `addedAffinity` không?
-8. Image của worker có hỗ trợ OS/arch của green không?
+1. Did the new Deployment Pod template actually roll out?
+2. Are `green` Nodes currently labeled properly and `Ready`?
+3. Do `green` Nodes carry an untolerated `NoSchedule` taint?
+4. Do worker CPU/memory requests exceed capacity?
+5. Is a PV mountable only on `blue` Nodes or another zone?
+6. Are other required Pod affinity or topology spread constraints limiting placement?
+7. Does a scheduler profile add `addedAffinity`?
+8. Does the worker image support the OS/arch of `green`?
 
-Một Pod `Pending` có thể có **nhiều nguyên nhân**, và sửa một điều kiện có thể làm lộ điều kiện tiếp theo.
+A `Pending` Pod can have **multiple causes**, and fixing one constraint can uncover the next.
 
-### 17.3. Bài học rút ra
+### 17.3. Lessons Learned
 
-- Required là **hợp đồng khả thi/tuân thủ**; chỉ nới khi đã xác minh an toàn.
-- Preferred là **chiến lược tối ưu**; không tạo fallback khi hard filter đã loại Node.
-- Rollout/scale-up yêu cầu **capacity thật** ở những Node được phép.
-- Phải lưu và kiểm soát **Node label policy** như một phần của hạ tầng, không chỉ Pod template.
+- Required is a **feasibility/compliance contract**; relax it only after verifying safety.
+- Preferred is an **optimization strategy**; it creates no fallback when hard filters exclude Nodes.
+- Rollouts and scale-ups require **real capacity** on permitted Nodes.
+- **Node label policies** must be stored and governed as part of infrastructure, not just Pod templates.
 
-## 18. Bài tập tự kiểm tra
+## 18. Self-Check Exercises
 
-### 18.1. Câu hỏi nền tảng
+### 18.1. Foundational Questions
 
-1. Node affinity xem label của đối tượng nào: Node hay Pod?
-2. Vì sao `requiredDuringSchedulingIgnoredDuringExecution` là điều kiện hard?
-3. Vì sao `preferredDuringSchedulingIgnoredDuringExecution` không phải cam kết placement?
-4. Trong `nodeSelectorTerms`, các term được OR hay AND?
-5. Các `matchExpressions` trong **cùng một term** được kết hợp ra sao?
-6. Khi cùng khai báo `nodeSelector` và required node affinity, Node phải thỏa cái nào?
-7. Với `NotIn`, Node không có key được xử lý thế nào? Khi nào nên thêm `Exists`?
-8. `Gt` và `Lt` yêu cầu dạng giá trị nào? Chúng có đo CPU/memory thực tế không?
-9. `weight: 100` có nghĩa scheduler luôn chọn Node khớp không?
-10. Khi Node label đổi sau khi Pod đã chạy, Pod có tự bị eviction chỉ vì affinity không còn khớp không?
-11. Taint `NoSchedule` và required affinity tác động độc lập thế nào?
-12. PVC ở zone khác có thể làm Node khớp affinity vẫn không khả dụng không?
-13. Tại sao HPA tăng replicas không bảo đảm có Pod mới được schedule?
-14. Khi Pod `Running` nhưng `READY 0/1`, có nên lập tức quy kết Node affinity không?
-15. Vì sao dùng `nodeName` để “sửa” affinity Pending có thể nguy hiểm?
+1. Whose labels does Node affinity inspect: Node or Pod?
+2. Why is `requiredDuringSchedulingIgnoredDuringExecution` a hard constraint?
+3. Why is `preferredDuringSchedulingIgnoredDuringExecution` not a placement guarantee?
+4. In `nodeSelectorTerms`, are multiple terms ORed or ANDed?
+5. How are `matchExpressions` combined **within a single term**?
+6. When both `nodeSelector` and required node affinity are declared, which must the Node satisfy?
+7. With `NotIn`, how are Nodes missing the key handled? When should you add `Exists`?
+8. What value format do `Gt` and `Lt` expect? Do they measure real CPU/memory?
+9. Does `weight: 100` mean the scheduler always chooses a matching Node?
+10. When a Node label changes after a Pod starts running, is the Pod automatically evicted solely because affinity no longer matches?
+11. How do a `NoSchedule` taint and required affinity act independently?
+12. Can a PVC in another zone render an affinity-matching Node unusable?
+13. Why does HPA increasing replicas not guarantee new Pods get scheduled?
+14. When a Pod is `Running` with `READY 0/1`, should you immediately blame Node affinity?
+15. Why can using `nodeName` to "fix" an affinity Pending error be dangerous?
 
-### 18.2. Bài tập tính logic OR/AND
+### 18.2. OR/AND Logic Exercise
 
-Cho required:
+Given required:
 
 ```yaml
 nodeSelectorTerms:
@@ -1938,22 +1938,22 @@ nodeSelectorTerms:
         values: ["green"]
 ```
 
-Xác định Node nào được Filter chấp nhận:
+Determine which Nodes pass Filter:
 
-| Node | pool | disk | Có hợp lệ? |
+| Node | pool | disk | Eligible? |
 |---|---|---|---|
 | A | blue | ssd | ? |
 | B | blue | hdd | ? |
 | C | green | hdd | ? |
 | D | green | ssd | ? |
 | E | legacy | ssd | ? |
-| F | Không có pool | ssd | ? |
+| F | Missing pool | ssd | ? |
 
-**Đáp án định hướng:** A, C, D hợp lệ vì thỏa (blue AND ssd) OR green. B không đủ SSD; E/F không thuộc pool được phép.
+**Suggested Answer:** A, C, and D are eligible because they satisfy `(blue AND ssd) OR green`. B lacks SSD; E/F are not in permitted pools.
 
-### 18.3. Bài tập điểm ưu tiên
+### 18.3. Preference Score Exercise
 
-Cho:
+Given:
 
 ```yaml
 preferredDuringSchedulingIgnoredDuringExecution:
@@ -1971,13 +1971,13 @@ preferredDuringSchedulingIgnoredDuringExecution:
           values: ["ssd"]
 ```
 
-Tính điểm affinity thô cho bốn Node: blue+ssd, blue+hdd, green+ssd, green+hdd. Có thể suy ra tuyệt đối Node được chọn không? Vì sao?
+Compute raw affinity points for four Nodes: `blue+ssd`, `blue+hdd`, `green+ssd`, `green+hdd`. Can you definitively predict which Node gets selected? Why or why not?
 
-**Đáp án định hướng:** 100, 70, 30, 0 điểm thô; **không** thể khẳng định kết quả scheduling khi còn Filter và scoring plugin khác.
+**Suggested Answer:** Raw scores of 100, 70, 30, 0; you **cannot** predict the final scheduling decision with certainty because other Filters and scoring plugins still apply.
 
-### 18.4. Bài tập NotIn
+### 18.4. NotIn Exercise
 
-Pod required:
+Required Pod:
 
 ```yaml
 - key: lab.example.com/pool
@@ -1985,33 +1985,33 @@ Pod required:
   values: ["legacy"]
 ```
 
-Có Node không gắn nhãn pool. Pod có thể được gán Node đó không? Viết thêm biểu thức để **bắt buộc key phải tồn tại** và không có giá trị legacy. Nếu tổ chức chỉ chấp nhận blue/green, vì sao `In ["blue","green"]` có thể rõ ràng hơn?
+There is a Node with no `pool` label. Can the Pod be assigned to that Node? Add an expression **requiring the key to exist** and not equal `legacy`. If the organization accepts only `blue`/`green`, why is `In ["blue","green"]` clearer?
 
-### 18.5. Bài tập thay nhãn sau scheduling
+### 18.5. Post-Scheduling Label Change Exercise
 
-Một Pod required-blue đã chạy trên Node N. Người vận hành gỡ label pool=blue khỏi N:
+A `required-blue` Pod is already running on Node N. The operator removes `pool=blue` from N:
 
-1. Pod cũ có tự di chuyển sang Node khác không?
-2. Pod mới với cùng required-blue có thể gán N ngay sau thay đổi không?
-3. Nếu Deployment scale lên, điều gì có thể xảy ra với các replica mới?
-4. Taint NoExecute được thêm vào N là cùng loại cơ chế với `IgnoredDuringExecution` không?
+1. Does the old Pod automatically move to another Node?
+2. Can a new Pod with the same `required-blue` be bound to N right after the change?
+3. If the Deployment scales up, what can happen to new replicas?
+4. Is adding a `NoExecute` taint to N the same mechanism as `IgnoredDuringExecution`?
 
-### 18.6. Bài tập chọn hard hay soft
+### 18.6. Choosing Hard vs. Soft Exercise
 
-Hãy chọn nodeSelector, required affinity, preferred affinity hoặc một cơ chế bổ sung thích hợp:
+Choose `nodeSelector`, required affinity, preferred affinity, or an appropriate complementary mechanism:
 
-- Binary chỉ có image arm64, cluster gồm amd64/arm64.
-- Workload chạy được ở tất cả Node Linux nhưng muốn ưu tiên SSD.
-- Job bắt buộc đặt trên Node được phê duyệt xử lý dữ liệu đặc biệt.
-- API cần ba replica phân bố nhiều zone để tăng availability.
-- Một Node chuyên dụng có taint NoSchedule, chỉ workload GPU cần vào đó.
-- Database PVC chỉ attach được trong một topology cụ thể.
+- Binary has only an `arm64` image; cluster mixes `amd64`/`arm64`.
+- Workload runs on all Linux Nodes yet prefers SSDs.
+- Job must be placed only on Nodes approved for sensitive data processing.
+- API needs three replicas spread across multiple zones for higher availability.
+- Dedicated Node carries a `NoSchedule` taint; only GPU workloads should enter.
+- Database PVC can attach only within a specific topology.
 
-Giải thích tại sao chỉ dùng preferred affinity có thể sai trong một số yêu cầu.
+Explain why using only preferred affinity can be wrong for some of these requirements.
 
-### 18.7. Bài tập sửa YAML
+### 18.7. YAML Fix Exercise
 
-Nhóm muốn cho phép pool blue **hoặc** green nhưng ưu tiên blue. Manifest đang có:
+A team wants to allow pool `blue` **or** `green`, preferring `blue`. Current manifest:
 
 ```yaml
 requiredDuringSchedulingIgnoredDuringExecution:
@@ -2029,11 +2029,11 @@ preferredDuringSchedulingIgnoredDuringExecution:
           values: ["green"]
 ```
 
-Hãy sửa để yêu cầu hợp lệ và giải thích ý nghĩa của **hard** và **soft** sau sửa.
+Fix it so the requirement works as intended, and explain what **hard** and **soft** mean after your fix.
 
-### 18.8. Bài tập troubleshooting
+### 18.8. Troubleshooting Exercise
 
-Một Pod có Events:
+A Pod shows Events:
 
 ```text
 0/4 nodes are available:
@@ -2042,53 +2042,53 @@ Một Pod có Events:
 1 node(s) had untolerated taint.
 ```
 
-Liệt kê ba nhóm nguyên nhân và các lệnh chỉ đọc để điều tra. Có nên xóa required affinity ngay không? Nếu bạn tăng memory limit trong Pod mà giữ nguyên requests, có chắc scheduler sẽ tìm được Node không?
+List the three root-cause groups and read-only commands to investigate. Should you delete required affinity immediately? If you raise the memory limit on the Pod while keeping requests unchanged, is the scheduler guaranteed to find a Node?
 
-### 18.9. Bài tập thực hành lab
+### 18.9. Hands-On Lab Review
 
-Trên cluster kind riêng đã tạo:
+On your dedicated kind cluster:
 
-1. Liệt kê nhãn pool/disk của các Node.
-2. Kiểm tra `spec.nodeName` của `affinity-required`.
-3. Đọc Events `FailedScheduling` của `affinity-unmatched`.
-4. Giải thích vì sao `affinity-prefer-absent` vẫn có thể Running.
-5. Gỡ nhãn blue ở worker lab sau khi Pod cũ đã chạy; kiểm chứng Pod cũ tiếp tục tồn tại.
-6. Tạo Pod required-blue mới sau khi gỡ nhãn; ghi nhận Pending.
-7. Khôi phục nhãn blue và quan sát Pod mới được scheduler gán.
-8. Dọn file Pod, Namespace, Node labels và cluster đúng phạm vi sở hữu.
+1. List `pool`/`disk` labels on the Nodes.
+2. Inspect `spec.nodeName` of `affinity-required`.
+3. Read `FailedScheduling` Events on `affinity-unmatched`.
+4. Explain why `affinity-prefer-absent` can still run.
+5. Remove the `blue` label on the lab worker after old Pods are running; verify the old Pod stays alive.
+6. Create a new `required-blue` Pod after removing the label; observe Pending.
+7. Restore the `blue` label and watch the scheduler bind the new Pod.
+8. Clean up Pod files, Namespace, Node labels, and cluster within your owned scope.
 
-### 18.10. Bài tập tình huống production
+### 18.10. Production Scenario Exercise
 
-Một Deployment chỉ chạy trên pool blue. Hạ tầng định loại bỏ toàn bộ blue và thay bằng green. Hãy thiết kế kế hoạch chuyển:
+A Deployment runs exclusively on pool `blue`. Infrastructure plans to retire all `blue` Nodes and replace them with `green`. Design the migration plan:
 
-- Khi nào cần chứng minh workload **tương thích** green?
-- Có cần chuyển required từ blue sang blue/green trước rồi mới đổi các Node không?
-- Có bao nhiêu capacity cho Pod surge/replacement?
-- Có taint, PVC/zone, OS/arch hoặc policy nào cản trở?
-- Có thời gian quan sát khi Pod mới chạy green trước khi xóa blue không?
-- Nếu rollback Deployment, nhãn Node và pool blue phải được phục hồi như thế nào?
+- When must workload **compatibility** with `green` be proven?
+- Should required affinity shift from `blue` to `blue`/`green` first before changing Nodes?
+- How much capacity is available for Pod surge/replacement?
+- Do any taints, PVC/zone rules, OS/arch differences, or policies block it?
+- Is there an observation window while new Pods run on `green` before deleting `blue`?
+- If the Deployment rolls back, how must Node labels and the `blue` pool be restored?
 
-**Mục tiêu bài tập:** Không chọn một câu lệnh áp dụng ngay; xây **trình tự thay đổi có điểm dừng và bằng chứng**.
+**Exercise Goal:** Do not jump to a single apply command; build a **phased change sequence with checkpoints and evidence**.
 
-## 19. Tóm tắt nhanh các nguyên tắc
+## 19. Quick Summary of Principles
 
-| Khi cần | Chọn cách nào | Điều cần nhớ |
+| When You Need | Use | Key Point to Remember |
 |---|---|---|
-| Bắt buộc một bộ key-value bằng nhau | `nodeSelector` | AND tất cả key-value |
-| Bắt buộc logic nhóm/phủ định/tồn tại | `requiredDuringSchedulingIgnoredDuringExecution` | OR giữa term, AND trong term |
-| Muốn Node được ưu tiên nhưng cho fallback | `preferredDuringSchedulingIgnoredDuringExecution` | Weight 1–100, không cam kết Node đích |
-| Bắt buộc và ưu tiên cùng lúc | Cả required và preferred | Filter trước, Score sau |
-| Nhiều điều kiện cứng đồng thời | Phối hợp nodeSelector, affinity, taints, resource, PVC, topology | Giao tập Node hợp lệ có thể rỗng |
-| Đổi nhãn sau khi Pod đã chạy | Hiểu `IgnoredDuringExecution` | Pod cũ không tự dời; Pod mới dùng nhãn hiện hành |
-| Phân bố replica để tăng HA | Topology spread/anti-affinity phù hợp | Node affinity không tự dàn đều replica |
-| Yêu cầu bảo mật placement | Trusted labels + RBAC/admission + lớp bảo mật khác | Label không phải sandbox hay xác thực |
+| Exact mandatory key–value match | `nodeSelector` | ANDs all key–value pairs |
+| Mandatory set/negation/existence logic | `requiredDuringSchedulingIgnoredDuringExecution` | OR across terms, AND within a term |
+| Node preference with fallback allowed | `preferredDuringSchedulingIgnoredDuringExecution` | Weight 1–100, does not guarantee target Node |
+| Mandatory and preferred simultaneously | Both required and preferred | Filter first, Score second |
+| Multiple simultaneous hard constraints | Combine `nodeSelector`, affinity, taints, resources, PVC, topology | Eligible Node intersection can be empty |
+| Label changes after Pod starts | Understand `IgnoredDuringExecution` | Old Pods don't move automatically; new Pods use live labels |
+| Spread replicas for higher HA | Appropriate topology spread / anti-affinity | Node affinity does not automatically spread replicas |
+| Placement security requirements | Trusted labels + RBAC/admission + other security layers | Labels are neither a sandbox nor authentication |
 
-## 20. Tổng kết
+## 20. Summary
 
-**Node affinity** giúp Pod diễn đạt yêu cầu đặt trên Node dựa vào **nhãn và một số field được hỗ trợ**. Với `requiredDuringSchedulingIgnoredDuringExecution`, điều kiện là **bắt buộc tại thời điểm scheduling**: Node không khớp bị loại và Pod có thể `Pending` nếu không còn Node hợp lệ. Với `preferredDuringSchedulingIgnoredDuringExecution`, điều kiện là **mục tiêu ưu tiên**: scheduler cộng điểm cho Node khớp nhưng vẫn có thể chọn Node khác khi phù hợp.
+**Node affinity** allows a Pod to express Node placement rules based on **labels and a limited set of supported fields**. With `requiredDuringSchedulingIgnoredDuringExecution`, the rule is **mandatory at scheduling time**: non-matching Nodes are eliminated and Pods remain `Pending` if none qualify. With `preferredDuringSchedulingIgnoredDuringExecution`, the rule is a **preference**: the scheduler awards points to matching Nodes yet can still pick another Node when appropriate.
 
-Điều cần ghi nhớ khi đọc YAML là **OR giữa các `nodeSelectorTerms`, AND giữa các yêu cầu trong cùng term**, và trọng số preferred chỉ tác động tới scoring sau Filter. `nodeSelector`, taint/toleration, CPU/memory requests, storage topology, Pod affinity/topology spread và scheduler profile có thể kết hợp thành tập ràng buộc lớn hơn. Vì vậy, một Node có đúng label vẫn chưa chắc chạy được Pod.
+Remember when reading YAML: **OR across `nodeSelectorTerms`, AND within each term**, and preferred weights only influence post-Filter scoring. `nodeSelector`, taints/tolerations, CPU/memory requests, storage topology, Pod affinity/topology spread, and scheduler profiles all combine into a larger constraint set—meaning a matching label alone never guarantees a Pod will run.
 
-Hậu tố **`IgnoredDuringExecution`** nhấn mạnh rằng Node affinity không tự eviction hoặc dời một Pod đã chạy khi Node label thay đổi. Các Pod **mới** trong rollout, scale-up hoặc phục hồi lại phải qua scheduler với nhãn hiện hành. Đây là nguồn gốc của nhiều sự cố “Pod cũ còn Running nhưng Pod mới Pending”.
+The **`IgnoredDuringExecution`** suffix emphasizes that Node affinity does not automatically evict or relocate a running Pod when Node labels change. **New** Pods created during rollouts, scale-ups, or recovery must pass through the scheduler against current labels, which explains why "old Pods stay Running while new Pods go Pending."
 
-Khi sử dụng Node affinity cho hệ thống thật, hãy **phân biệt hard requirement với soft preference**, duy trì nguồn nhãn Node đáng tin, kiểm kê capacity và ràng buộc storage/network, xác minh context trước mọi mutation, quan sát Events/rollout và có phương án rollback bao gồm cả cấu hình Node pool. Cách làm này giúp triển khai và khắc phục sự cố Kubernetes theo **nguyên tắc trạng thái mong muốn**, an toàn và có bằng chứng.
+When using Node affinity in production, **separate hard requirements from soft preferences**, maintain trusted Node label sources, verify capacity and storage/network constraints, confirm cluster context before any mutation, inspect Events/rollouts, and prepare rollback plans that include Node pool configuration. This enables deploying and troubleshooting Kubernetes safely according to **desired-state principles** and concrete evidence.

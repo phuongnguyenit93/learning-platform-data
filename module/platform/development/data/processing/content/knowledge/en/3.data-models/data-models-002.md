@@ -1,70 +1,70 @@
-# Định danh bản ghi, khóa nghiệp vụ và khóa nhóm
+# Record Identity, Business Keys, and Grouping Keys
 
-Trong pipeline dữ liệu, các thao tác tưởng như đơn giản như lọc, `join`, `groupingBy` và tính tổng có thể trả về kết quả sai nếu không xác định rõ **bản ghi nào là bản ghi nào, hai bản ghi có cùng thực thể nghiệp vụ hay không, và những bản ghi nào phải được gom chung**. Ba quyết định này liên quan nhưng không tương đương: **định danh bản ghi**, **khóa nghiệp vụ** và **khóa nhóm**.
+In a data pipeline, seemingly simple operations such as filtering, `join`, `groupingBy`, and summation can return wrong results if you do not clearly establish **which record is which, whether two records refer to the same business entity, and which records must be grouped together**. These three decisions are related yet not equivalent: **record identity**, **business key**, and **grouping key**.
 
-Bài nằm trong chương **Mô hình dữ liệu** của module **DATA_PROCESSING**. Ta sẽ sử dụng Java Collections và Stream API để chuẩn hóa, lọc, biến đổi, join, gom nhóm và tổng hợp; đồng thời xét tác động của khóa đối với batch, streaming và xử lý phân tán, bao gồm trạng thái, cửa sổ thời gian, điều tiết tải, lỗi và kiểm chứng kết quả.
+This lesson belongs to the **Data Models** chapter of the **DATA_PROCESSING** module. We will use Java Collections and the Stream API to normalize, filter, transform, join, group, and aggregate; while also examining how keys impact batch, streaming, and distributed processing, including state, time windows, backpressure, errors, and result verification.
 
-## 1. Cùng là “khóa”, nhưng ba câu hỏi khác nhau
+## 1. All Called "Keys", Yet Three Different Questions
 
-| Khái niệm | Câu hỏi phải trả lời | Ví dụ trong hệ bán hàng | Phạm vi duy nhất |
+| Concept | Question to answer | Example in a sales system | Uniqueness scope |
 | --- | --- | --- | --- |
-| **Định danh bản ghi/sự kiện** (*record/event identity*) | *Đây có phải chính bản ghi/sự kiện đã thấy trước đó không?* | `eventId = E-101` định danh một sự kiện thay đổi trạng thái đơn | Theo hợp đồng nguồn phát sự kiện, có thể cần kèm `sourceId` hoặc `tenantId` |
-| **Khóa nghiệp vụ** (*business key*) | *Bản ghi nói về thực thể nghiệp vụ nào?* | `(tenantId, orderId) = (T1, O-42)` định danh một đơn hàng | Duy nhất cho thực thể trong miền nghiệp vụ đã xác định |
-| **Khóa nhóm** (*grouping key*) | *Những bản ghi nào thuộc cùng nhóm để tính toán?* | `(tenantId, businessDay, segment)` để tổng doanh thu theo ngày và phân khúc | Không cần duy nhất ở đầu vào; **phải lặp lại** để nhiều bản ghi có thể gom chung |
+| **Record/event identity** | *Is this the exact same record/event seen earlier?* | `eventId = E-101` identifies an order status change event | Per event source contract; may require `sourceId` or `tenantId` |
+| **Business key** | *Which business entity does this record describe?* | `(tenantId, orderId) = (T1, O-42)` identifies an order | Unique per entity within the defined business domain |
+| **Grouping key** | *Which records belong together for calculation?* | `(tenantId, businessDay, segment)` to total revenue by day and segment | Does not need to be unique in input; **must repeat** so multiple records can be grouped together |
 
-Một đơn hàng có thể phát ra nhiều sự kiện khác nhau, nên **nhiều `eventId` có thể cùng một khóa nghiệp vụ**. Hàng nghìn đơn hàng có thể thuộc cùng một ngày và phân khúc, nên **nhiều khóa nghiệp vụ có thể cùng một khóa nhóm**.
+One order can emit multiple distinct events, so **multiple `eventId`s can share the same business key**. Thousands of orders can fall into the same day and segment, so **multiple business keys can share the same grouping key**.
 
 ```mermaid
 flowchart LR
-    A["E-101: tạo đơn"] --> D["Đơn T1 / O-42"]
-    B["E-102: thanh toán"] --> D
-    C["E-103: cập nhật số tiền"] --> D
+    A["E-101: order created"] --> D["Order T1 / O-42"]
+    B["E-102: paid"] --> D
+    C["E-103: amount updated"] --> D
     D --> G["T1 / 2026-11-28 / VIP"]
-    E["Đơn T1 / O-43"] --> G
-    F["Đơn T2 / O-42"] --> H["T2 / 2026-11-28 / VIP"]
+    E["Order T1 / O-43"] --> G
+    F["Order T2 / O-42"] --> H["T2 / 2026-11-28 / VIP"]
 ```
 
-Sơ đồ minh họa quan hệ giữa các khóa, **không ngụ ý mọi sự kiện đều được cộng vào doanh thu**. Chỉ các bản ghi thỏa quy tắc nghiệp vụ và chính sách phiên bản mới được chọn để tổng hợp.
+The diagram illustrates relationships among the keys and **does not imply that every event is added into revenue**. Only records satisfying business rules and the versioning policy are selected for aggregation.
 
-## 2. Định danh bản ghi: phân biệt bản ghi mới với lần nhận lại
+## 2. Record Identity: Distinguishing a New Record from a Redelivery
 
-**Định danh** là một giá trị hoặc tổ hợp giá trị dùng để tham chiếu đến đúng một đối tượng trong một **phạm vi rõ ràng**. Với dữ liệu sự kiện, cần phân biệt ít nhất ba lớp định danh:
+An **identity** is a value or combination of values used to reference a single specific item within a **clear scope**. For event data, distinguish at least three identity layers:
 
-| Loại | Chỉ điều gì? | Có dùng để chống trùng nghiệp vụ không? |
+| Type | What does it point to? | Used for business deduplication? |
 | --- | --- | --- |
-| `eventId` / `recordId` | Một sự kiện hoặc bản ghi logic do nguồn tạo ra | Thường có, **nếu** nguồn cam kết ổn định khi gửi lại và duy nhất trong phạm vi xác định |
-| `deliveryId` / `ingestionId` | Một lần gửi, một lần nhận hoặc một hàng log do tầng thu thập tạo | Thường **không**: cùng sự kiện phát lại có thể có `deliveryId` mới |
-| `rowId` / surrogate key | Khóa nội bộ do nơi lưu trữ tự sinh cho một hàng | Hữu ích cho lưu trữ, nhưng không tự chứng minh hai lần nhập có cùng sự kiện nghiệp vụ |
+| `eventId` / `recordId` | A logical event or record generated by the source | Usually yes, **if** the source guarantees stability on resend and uniqueness within a defined scope |
+| `deliveryId` / `ingestionId` | A single delivery, receipt, or log entry generated by the ingestion layer | Usually **no**: replaying the same event may assign a new `deliveryId` |
+| `rowId` / surrogate key | An internal storage-generated key for a row | Useful for storage, but does not prove two ingestions represent the same business event |
 
-Ví dụ broker gửi sự kiện `E-102` hai lần vì consumer bị lỗi trước khi xác nhận offset. Hai lần nhận có thể có thời điểm nhận khác nhau, nhưng **vẫn là một sự kiện logic** nếu `eventId` và nội dung không thay đổi. Đếm theo số lần nhận sẽ làm tăng doanh thu sai; đếm theo `eventId` hợp lệ giúp nhận diện bản sao.
+For example, a broker delivers event `E-102` twice because the consumer failed before committing its offset. The two deliveries may have different ingestion timestamps, yet **they remain one logical event** if `eventId` and content are unchanged. Counting by delivery count will inflate revenue; counting by valid `eventId` helps identify duplicates.
 
-Tuy nhiên, không thể chỉ viết `seenIds.add(id)` rồi kết luận mọi trùng ID đều an toàn. Nếu cùng `eventId` nhưng **payload khác nhau**, cần phát hiện xung đột và có chính sách xử lý: cách ly, cảnh báo, yêu cầu nguồn sửa hoặc chặn việc công bố kết quả. Cách “giữ bản ghi đầu tiên” chỉ hợp lệ khi hợp đồng tuyên bố như vậy và có cơ chế theo dõi bản ghi bị bác bỏ.
+However, you cannot simply write `seenIds.add(id)` and assume every duplicate ID is harmless. If the same `eventId` carries **different payloads**, you must detect the conflict and apply a handling policy: quarantine, alert, ask the source to fix, or block publishing results. A "keep first record" rule is only valid when the contract declares it and tracks rejected records.
 
-### 2.1. Phạm vi duy nhất phải được nêu ra
+### 2.1. Uniqueness Scope Must Be Explicitly Stated
 
-`eventId = 123` có thể duy nhất trên toàn tổ chức, duy nhất trong một topic hoặc chỉ duy nhất bên trong một tenant. Nếu hai nguồn độc lập đều phát `123`, dùng riêng `eventId` làm khóa sẽ vô tình gộp hai sự kiện khác nhau.
+`eventId = 123` may be globally unique across the organization, unique within a topic, or only unique inside one tenant. If two independent sources both emit `123`, using `eventId` alone as the key will accidentally merge two distinct events.
 
-Một định danh toàn cục an toàn hơn có thể là `(sourceId, eventId)`. Với nguồn nhiều tenant, có thể là `(tenantId, sourceId, eventId)`. **Không tự thêm hoặc bỏ thành phần khóa**: chọn theo cam kết của nguồn, nếu không sẽ vừa có nguy cơ đếm trùng, vừa có nguy cơ loại nhầm dữ liệu hợp lệ.
+A safer global identifier may be `(sourceId, eventId)`. For multi-tenant sources, it may be `(tenantId, sourceId, eventId)`. **Do not arbitrarily add or drop key components**: follow the source's guarantees, otherwise you risk both double-counting and mistakenly dropping valid data.
 
-Một offset của broker là **vị trí đọc** và thường chỉ duy nhất trong một partition cụ thể. `(topic, partition, offset)` định danh một vị trí log; nó không luôn tương đương một sự kiện nghiệp vụ khi dữ liệu được phát lại, sao chép sang topic khác hoặc tái tạo từ nguồn.
+A broker offset is a **read position** and is typically only unique within a specific partition. `(topic, partition, offset)` identifies a log position; it does not always correspond one-to-one with a business event when data is replayed, copied to another topic, or regenerated from the source.
 
-### 2.2. Định danh ổn định khi khôi phục
+### 2.2. Stable Identity During Recovery
 
-Một yêu cầu quan trọng của pipeline là **idempotency**: xử lý lại cùng một sự kiện theo hợp đồng không làm hiệu ứng cuối thay đổi ngoài dự kiến. Để đạt điều này, định danh phải ổn định qua retry, và trạng thái nhận diện đã xử lý phải được lưu với vòng đời phù hợp. Một `HashSet` trong RAM có thể minh họa khử trùng một lô, nhưng **mất hết trạng thái khi tiến trình khởi động lại**.
+A key requirement of a pipeline is **idempotency**: reprocessing the same event under the contract does not unexpectedly alter the final effect. To achieve this, identity must remain stable across retries, and processed-tracking state must be persisted with an appropriate lifecycle. An in-memory `HashSet` can illustrate batch deduplication, yet **loses all state when the process restarts**.
 
-Trong xử lý liên tục, hệ thống thường cần thêm checkpoint/offset và cơ chế ghi sink idempotent hoặc transaction thích hợp. Lưu một `eventId` trong `Set` không tự bảo đảm kết quả *exactly-once* khi lỗi xảy ra giữa lúc cập nhật trạng thái, ghi bảng kết quả và commit offset.
+In continuous processing, the system typically also needs checkpoints/offsets and idempotent sink writes or appropriate transactions. Storing an `eventId` in a `Set` does not by itself guarantee *exactly-once* results when failures occur between updating state, writing the output table, and committing offsets.
 
-## 3. Khóa nghiệp vụ: xác định thực thể mà bản ghi mô tả
+## 3. Business Key: Identifying the Entity Described by the Record
 
-**Khóa nghiệp vụ** biểu diễn danh tính của thực thể trong thế giới nghiệp vụ, ví dụ một đơn hàng, khách hàng, hợp đồng hoặc giao dịch thanh toán. Nó có thể là khóa đơn (`customerId`) hoặc **khóa ghép** (`tenantId`, `orderId`).
+A **business key** represents the identity of an entity in the business domain, such as an order, customer, contract, or payment transaction. It can be a single key (`customerId`) or a **composite key** (`tenantId`, `orderId`).
 
-Trong hệ nhiều tenant, `O-42` ở tenant `T1` và `O-42` ở tenant `T2` **không phải cùng đơn**. Nếu dùng `orderId` đơn lẻ, mọi phép join, cập nhật trạng thái, khử trùng hoặc gom nhóm theo đơn có thể trộn dữ liệu của hai tenant.
+In a multi-tenant system, `O-42` in tenant `T1` and `O-42` in tenant `T2` are **not the same order**. Using `orderId` alone can mix the two tenants' data across every join, state update, deduplication, or per-order grouping.
 
-### 3.1. Khóa nghiệp vụ khác mã định danh hàng lưu trữ
+### 3.1. Business Keys Differ from Storage Row Identifiers
 
-Giả sử bảng `orders` có cột tự tăng `row_id = 9187`, nhưng nghiệp vụ nói đến đơn `(T1, O-42)`. `row_id` thuận tiện cho tham chiếu nội bộ, index và quan hệ khóa ngoại. Tuy nhiên, một bản ghi được nhập lại có thể được cấp `row_id` mới dù nói về **cùng đơn hàng**. Nếu mục tiêu là cập nhật thay vì chèn trùng đơn, nơi ghi phải kiểm tra khóa nghiệp vụ hoặc một khóa duy nhất tương ứng.
+Suppose the `orders` table has an auto-incrementing column `row_id = 9187`, while the business refers to order `(T1, O-42)`. `row_id` is convenient for internal references, indexes, and foreign-key relationships. However, a re-imported record can receive a new `row_id` even when describing the **same order**. If the goal is to update rather than insert duplicate orders, the writer must check the business key or a corresponding unique constraint.
 
-Ngược lại, một khóa nghiệp vụ có thể cần thêm **phiên bản** để định danh trạng thái theo thời gian. Với đơn hàng được cập nhật, cấu trúc thường gặp là:
+Conversely, a business key may require a **version** to identify state over time. For mutable orders, a common structure is:
 
 ```text
 BusinessKey = (tenantId, orderId)
@@ -72,118 +72,118 @@ VersionKey  = (tenantId, orderId, revision)
 EventKey    = (sourceId, eventId)
 ```
 
-`BusinessKey` xác định đơn; `VersionKey` xác định **một phiên bản** của đơn; `EventKey` xác định **một sự kiện** phát sinh. Ba khóa phục vụ ba nhiệm vụ khác nhau. Có thể có nhiều sự kiện cho cùng một đơn ở các revision khác nhau; việc chọn revision mới nhất không giống việc khử trùng sự kiện.
+`BusinessKey` identifies the order; `VersionKey` identifies **a version** of the order; `EventKey` identifies **an event** that occurred. Three keys serve three distinct roles. There can be multiple events for the same order across different revisions; selecting the latest revision is not the same as event deduplication.
 
-### 3.2. Cập nhật, thay thế và bản ghi lịch sử
+### 3.2. Updates, Replacements, and Historical Records
 
-Giả sử dữ liệu nhận được:
+Suppose the following data is received:
 
-| Thứ tự nhận | `eventId` | Khóa nghiệp vụ | `revision` | Số tiền | Ý nghĩa |
+| Receipt order | `eventId` | Business key | `revision` | Amount | Meaning |
 | --- | --- | --- | ---: | ---: | --- |
-| 1 | `E-1` | `(T1,O-42)` | 1 | 100.000 VND | Trạng thái thanh toán lần đầu |
-| 2 | `E-2` | `(T1,O-42)` | 2 | 120.000 VND | Điều chỉnh số tiền của cùng đơn |
-| 3 | `E-2` | `(T1,O-42)` | 2 | 120.000 VND | Gửi lại **cùng sự kiện** |
-| 4 | `E-3` | `(T2,O-42)` | 1 | 40.000 VND | Đơn khác ở tenant khác |
+| 1 | `E-1` | `(T1,O-42)` | 1 | 100.000 VND | Initial paid state |
+| 2 | `E-2` | `(T1,O-42)` | 2 | 120.000 VND | Amount adjustment for the same order |
+| 3 | `E-2` | `(T1,O-42)` | 2 | 120.000 VND | Redelivery of the **same event** |
+| 4 | `E-3` | `(T2,O-42)` | 1 | 40.000 VND | Different order in another tenant |
 
-Nếu hợp đồng tính **doanh thu theo trạng thái mới nhất của mỗi đơn**, kết quả từ `(T1,O-42)` là **120.000 VND**, không phải `100.000 + 120.000 = 220.000 VND`. Sự kiện `E-2` gửi lại cũng không được cộng thêm 120.000. Đơn `(T2,O-42)` vẫn được tính độc lập.
+If the contract calculates **revenue from the latest state of each order**, the contribution from `(T1,O-42)` is **120.000 VND**, not `100.000 + 120.000 = 220.000 VND`. The redelivered event `E-2` must also not add another 120.000. Order `(T2,O-42)` is counted independently.
 
-Đây là phép **chọn trạng thái hiện hành theo khóa nghiệp vụ và phiên bản**, không phải phép cộng tất cả các sự kiện nhận được. Nếu bài toán thực tế dùng mô hình *ledger* với các khoản điều chỉnh tăng/giảm, hợp đồng sẽ khác: mỗi dòng điều chỉnh có định danh và dấu tiền riêng, và tổng phải áp dụng đúng các khoản bút toán được phép. **Không tráo đổi hai mô hình** vì kết quả sẽ khác nhau dù cùng nhìn thấy một danh sách sự kiện.
+This is **selecting current state by business key and version**, not summing every event received. If the actual problem uses a *ledger* model with positive/negative adjustment entries, the contract differs: each adjustment entry has its own identifier and sign, and the total must apply the authorized entries. **Do not swap the two models**, because results will differ even when looking at the same list of events.
 
-### 3.3. Khi khóa nghiệp vụ thay đổi
+### 3.3. When Business Keys Change
 
-Một số thuộc tính như số điện thoại, email, tên hiển thị hoặc phân khúc khách hàng **không ổn định** và thường không phù hợp làm khóa nghiệp vụ lâu dài. Nếu cần thay đổi khóa thực sự, phải định nghĩa ánh xạ từ khóa cũ sang khóa mới, cách chuyển tham chiếu, cách phát hiện trùng và liệu dữ liệu lịch sử có được gộp hay không.
+Some attributes such as phone number, email, display name, or customer segment are **unstable** and generally unsuitable as long-term business keys. If a key truly needs to change, you must define the mapping from old key to new key, how references migrate, how duplicates are detected, and whether historical data is merged.
 
-Đối với dữ liệu nhiều phiên bản, cần xác định `revision` có tăng đơn điệu theo từng `BusinessKey`, có thể nhận sai thứ tự không và điều gì xảy ra khi **hai payload khác nhau có cùng `(BusinessKey, revision)`**. Nếu không có quy tắc phân xử có thể kiểm chứng, nên cách ly xung đột thay vì chọn tùy ý bản ghi đến trước hoặc có `eventTime` lớn hơn.
+For versioned data, determine whether `revision` increases monotonically per `BusinessKey`, whether it can arrive out of order, and what happens when **two different payloads share the same `(BusinessKey, revision)`**. Without a verifiable tie-breaking rule, quarantine the conflict rather than arbitrarily picking the first arrival or the one with a higher `eventTime`.
 
-## 4. Khóa nhóm: mô tả chiều phân tích, không định danh thực thể
+## 4. Grouping Key: Describing Analytical Dimensions, Not Entity Identity
 
-**Khóa nhóm** quyết định hai bản ghi có được đặt cùng nhóm trong `groupBy` hoặc `GROUP BY` không. Ví dụ báo cáo doanh thu theo ngày, tenant và phân khúc dùng:
+A **grouping key** determines whether two records are placed in the same bucket in `groupBy` or `GROUP BY`. For example, a revenue report by date, tenant, and segment uses:
 
 ```text
 GroupKey = (tenantId, businessDay, customerSegment)
 ```
 
-Nếu loại `tenantId` khỏi khóa nhóm, báo cáo sẽ trộn doanh thu giữa các tenant. Nếu loại `customerSegment`, số liệu trở thành tổng theo tenant và ngày. Nếu thay `businessDay` bằng `yearMonth`, số liệu trở thành tổng theo tháng. **Khóa nhóm là một phần của định nghĩa chỉ số**, không phải chi tiết triển khai không ảnh hưởng kết quả.
+If you omit `tenantId` from the grouping key, the report mixes revenue across tenants. If you omit `customerSegment`, the metric becomes totals by tenant and date. If you replace `businessDay` with `yearMonth`, the metric becomes monthly totals. **The grouping key is part of the metric definition**, not an implementation detail without effect on results.
 
-| Yêu cầu báo cáo | Khóa nhóm | Điều cần lưu ý |
+| Reporting requirement | Grouping key | Considerations |
 | --- | --- | --- |
-| Tổng doanh thu toàn hệ thống | Không có chiều nhóm; một tổng toàn cục | Cần xác định phạm vi tenant và thời gian |
-| Doanh thu mỗi ngày | `businessDay` | Ngày tính theo múi giờ nào? |
-| Doanh thu theo ngày và tenant | `(tenantId, businessDay)` | Có phân biệt tenant trong đầu vào không? |
-| Doanh thu theo ngày, tenant, phân khúc | `(tenantId, businessDay, segment)` | Bảng phân khúc lấy tại thời điểm nào? |
-| Đếm lượt thanh toán trong cửa sổ 5 phút | `(tenantId, windowStart)` | Window theo `eventTime` hay thời điểm nhận? |
+| Total system-wide revenue | No grouping dimension; one global total | Must define tenant and time scope |
+| Daily revenue | `businessDay` | Which time zone defines the day? |
+| Revenue by day and tenant | `(tenantId, businessDay)` | Are tenants distinguished in the input? |
+| Revenue by day, tenant, and segment | `(tenantId, businessDay, segment)` | At which point in time is the segment table read? |
+| Count payments in 5-minute windows | `(tenantId, windowStart)` | Window by `eventTime` or ingestion time? |
 
-### 4.1. Chuẩn hóa khóa nhóm trước khi gom
+### 4.1. Normalize Grouping Keys Before Grouping
 
-`"VIP"`, `"vip"` và `" VIP "` có thể cùng là một phân khúc trong nghiệp vụ nhưng Java coi là **ba chuỗi khác nhau** nếu dùng trực tiếp làm khóa. Tương tự, chuỗi ngày `"2026-11-28"` và thời điểm `"2026-11-27T17:00:00Z"` có thể cùng thuộc ngày Việt Nam sau khi chuyển múi giờ.
+`"VIP"`, `"vip"`, and `" VIP "` may represent the same business segment, yet Java treats them as **three distinct strings** if used directly as keys. Similarly, the date string `"2026-11-28"` and timestamp `"2026-11-27T17:00:00Z"` may both map to the same Vietnam date after time zone conversion.
 
-Hợp đồng phải xác định quy tắc chuẩn hóa. Chẳng hạn:
+The contract must define normalization rules. For example:
 
-- Chuẩn hóa mã enum bằng `trim()` và `toUpperCase(Locale.ROOT)` nếu miền nghiệp vụ chấp nhận không phân biệt hoa/thường.
-- Parse timestamp có offset thành `Instant`, rồi chuyển sang `LocalDate` ở `Asia/Ho_Chi_Minh` khi định nghĩa báo cáo theo ngày Việt Nam.
-- Dùng khóa ghép có tên trường rõ ràng (`record GroupKey(...)`) thay vì ghép chuỗi bằng dấu `|`, vì thành phần khóa có thể chứa dấu phân cách hoặc giá trị rỗng.
-- Định nghĩa rõ chính sách cho `null`, phân khúc chưa biết và giá trị mới; tránh gộp mọi dữ liệu lỗi vào nhóm `"Unknown"` rồi che mất lỗi đầu vào.
+- Normalize enum codes with `trim()` and `toUpperCase(Locale.ROOT)` when the business domain accepts case-insensitivity.
+- Parse offset timestamps into `Instant`, then convert to `LocalDate` in `Asia/Ho_Chi_Minh` when the report is defined by Vietnam calendar dates.
+- Use a composite key with explicit named fields (`record GroupKey(...)`) instead of concatenating strings with `|`, because key components might contain delimiters or empty values.
+- Explicitly define policies for `null`, unknown segments, and new values; avoid dumping all malformed data into an `"Unknown"` bucket and hiding input errors.
 
-**Không chuẩn hóa định danh một cách tùy tiện.** Nếu hệ thống phát `customerId` phân biệt hoa/thường, `c-1` và `C-1` có thể là hai khách khác nhau. Quy tắc viết hoa enum không mặc nhiên được áp dụng cho mọi ID.
+**Do not normalize identifiers arbitrarily.** If an upstream system issues case-sensitive `customerId`s, `c-1` and `C-1` may be two different customers. Uppercasing rules for enums do not apply by default to every ID.
 
-### 4.2. Khóa nhóm là kết quả của quá trình xử lý
+### 4.2. Grouping Keys Are a Product of Processing
 
-Khóa nhóm có thể chưa có sẵn trong sự kiện nguồn. Ví dụ, để tính `(tenantId, businessDay, segment)`, pipeline cần:
+A grouping key might not be present directly in the source event. For example, to compute `(tenantId, businessDay, segment)`, the pipeline must:
 
-1. Chuẩn hóa và kiểm tra `tenantId`, `customerId`, `eventTime`.
-2. Chọn đúng **một trạng thái nghiệp vụ** cho mỗi đơn theo quy tắc phiên bản.
-3. Lọc các đơn được phép tính doanh thu (`PAID`).
-4. Join `(tenantId, customerId)` với bảng tham chiếu phân khúc ở phiên bản đã định.
-5. Tạo `businessDay`, `segment` rồi mới `groupingBy` và `reducing`.
+1. Normalize and validate `tenantId`, `customerId`, and `eventTime`.
+2. Select exactly **one business state** per order according to versioning rules.
+3. Filter orders eligible for revenue (`PAID`).
+4. Join `(tenantId, customerId)` with the segment reference table at the designated version.
+5. Derive `businessDay` and `segment` before performing `groupingBy` and `reducing`.
 
-Đổi thứ tự sai có thể thay đổi kết quả. Ví dụ, **gom doanh thu trước khi khử trùng hoặc chọn trạng thái mới nhất** sẽ cộng thêm các lần gửi lại hoặc các phiên bản cũ.
+Reordering these steps can alter results. For instance, **summing revenue before deduplication or selecting the latest state** will include redeliveries or outdated revisions.
 
-## 5. Khóa join và khóa phân vùng liên quan thế nào?
+## 5. How Are Join Keys and Partition Keys Related?
 
-Khi thiết kế pipeline, còn gặp **khóa join** và **khóa phân vùng** (*partition key*). Chúng không nhất thiết giống ba khóa ở trên.
+When designing pipelines, you also encounter **join keys** and **partition keys**. They are not necessarily identical to the three keys above.
 
-| Loại khóa | Nhiệm vụ | Ví dụ |
+| Key type | Role | Example |
 | --- | --- | --- |
-| Khóa join | Chỉ ra bản ghi từ hai nguồn nào có thể ghép nhau | `(tenantId, customerId)` của đơn và bảng khách |
-| Khóa phân vùng | Xác định bản ghi đi đến partition/worker nào | Hash của `(tenantId, orderId)` để cập nhật trạng thái mỗi đơn |
-| Khóa chống trùng | Chỉ ra một lần gửi có tương ứng sự kiện đã xử lý không | `(sourceId, eventId)` |
-| Khóa nghiệp vụ | Xác định đối tượng được cập nhật | `(tenantId, orderId)` |
-| Khóa nhóm | Xác định nhóm tính kết quả | `(tenantId, businessDay, segment)` |
+| Join key | Indicates which records from two sources can be matched | `(tenantId, customerId)` between orders and customer table |
+| Partition key | Determines which partition/worker a record routes to | Hash of `(tenantId, orderId)` to update per-order state |
+| Deduplication key | Indicates whether a delivery corresponds to an already processed event | `(sourceId, eventId)` |
+| Business key | Identifies the entity being updated | `(tenantId, orderId)` |
+| Grouping key | Identifies the bucket for result calculation | `(tenantId, businessDay, segment)` |
 
-### Bội số join có thể phá hỏng tổng hợp
+### Join Multiplicity Can Corrupt Aggregations
 
-Giả sử `orders` có một hàng của khách `C-1`, nhưng bảng `customers` lại có **hai hàng cùng `(tenantId, customerId)`** không được phân biệt phiên bản. Một join một–nhiều có thể nhân đôi đơn và doanh thu. Vì vậy, trước khi join cần xác định quan hệ mong đợi: **một–một**, **nhiều–một** hay **một–nhiều**, chính sách với bản ghi không tìm thấy và cách chọn snapshot của bảng tham chiếu.
+Suppose `orders` has one row for customer `C-1`, while the `customers` table has **two rows with the same `(tenantId, customerId)`** without version disambiguation. A one-to-many join can duplicate orders and revenue. Therefore, before joining, specify the expected cardinality (**one-to-one**, **many-to-one**, or **one-to-many**), the policy for unmatched records, and how the reference table snapshot is chosen.
 
-Ở bài toán theo thời gian, phân khúc khách có thể thay đổi. Join với **phân khúc hiện tại** trả lời “phân loại doanh thu lịch sử theo nhóm hiện nay”, còn join với **phân khúc hiệu lực tại thời điểm giao dịch** trả lời “nhóm khách tại thời điểm phát sinh”. Đây là **hai chỉ số khác nhau**; cần ghi rõ trong hợp đồng và giữ phiên bản tham chiếu khi muốn tái tính được kết quả.
+In time-varying scenarios, customer segments can change. Joining against the **current segment** answers "classify historical revenue by today's segment", whereas joining against the **segment effective at transaction time** answers "customer's segment when the event occurred". These are **two different metrics**; document the choice in the contract and retain reference versions if results must be recomputable.
 
-### Phân vùng để cập nhật state
+### Partitioning for State Updates
 
-Đối với streaming, nếu muốn theo dõi **trạng thái hiện hành của từng đơn**, chia partition theo `(tenantId, orderId)` giúp các sự kiện của một đơn đi đến cùng đơn vị xử lý. Sau khi đã chọn phiên bản, nếu muốn tổng hợp theo ngày và phân khúc, hệ thống có thể phải **phân phối lại** theo `GroupKey`.
+In streaming, if you track the **current state of each order**, partitioning by `(tenantId, orderId)` ensures all events for an order reach the same processing unit. Once a revision is selected, aggregating by date and segment may require **repartitioning** by `GroupKey`.
 
 ```mermaid
 flowchart LR
-    A["Sự kiện đơn hàng"] --> B["Partition theo BusinessKey"]
-    B --> C["Chống trùng; chọn revision mới nhất"]
-    C --> D["Join phân khúc; tạo GroupKey"]
-    D --> E["Partition theo GroupKey"]
-    E --> F["Tổng hợp theo nhóm"]
-    F --> G["Lưu/hiển thị kết quả"]
+    A["Order events"] --> B["Partition by BusinessKey"]
+    B --> C["Deduplicate; pick latest revision"]
+    C --> D["Join segment; build GroupKey"]
+    D --> E["Partition by GroupKey"]
+    E --> F["Aggregate by group"]
+    F --> G["Store/display results"]
 ```
 
-Nếu một khóa nhóm rất phổ biến, worker của khóa đó có thể bị **skew** và trở thành nút nghẽn. Có thể tính tổng cục bộ rồi hợp nhất theo khóa khi phép tổng cho phép, nhưng phải bảo đảm mỗi **đơn đủ điều kiện** chỉ đóng góp đúng số lần theo hợp đồng. Với nghiệp vụ cập nhật revision, còn cần xử lý việc **rút đóng góp cũ** và cộng đóng góp mới khi bản ghi thay đổi nhóm hoặc số tiền; không thể chỉ cộng sự kiện update vào tổng.
+If a grouping key is very popular, that key's worker can suffer from **skew** and become a bottleneck. You can perform local partial aggregations and merge by key when the aggregation permits, while ensuring each **eligible order** contributes the exact number of times specified by the contract. When revisions update existing records, you must also **retract the old contribution** and add the new contribution if the group or amount changes; you cannot simply add update events onto the total.
 
-## 6. Ví dụ Java 17: từ sự kiện, qua khóa nghiệp vụ, đến khóa nhóm
+## 6. Java 17 Example: From Events, Through Business Keys, to Grouping Keys
 
-Ta xây dựng báo cáo **doanh thu từ trạng thái mới nhất của mỗi đơn**, chia theo `(tenantId, ngày Việt Nam, phân khúc)`. Quy tắc minh họa:
+We build a report of **revenue from the latest state of each order**, grouped by `(tenantId, Vietnam date, segment)`. Illustrative rules:
 
-- `eventId` duy nhất trong tập sự kiện đang xét; cùng ID và cùng nội dung chuẩn hóa là bản gửi lại; cùng ID khác nội dung bị cách ly, giữ phiên bản đã chấp nhận trước đó.
-- `BusinessKey = (tenantId, orderId)`; `revision` là số dương tăng theo một đơn. Hai sự kiện khác ID nhưng có cùng khóa nghiệp vụ và cùng `revision` là **xung đột phiên bản**, cần cách ly **cả đơn** khỏi kết quả đến khi xử lý.
-- `businessTime` là **thời điểm nghiệp vụ của đơn** được giữ ổn định giữa các revision của cùng đơn. Ngày báo cáo tính theo `Asia/Ho_Chi_Minh`.
-- Chọn revision lớn nhất cho mỗi `BusinessKey`; chỉ trạng thái `PAID` mới đóng góp doanh thu. `CANCELLED` hợp lệ nhưng không góp tổng.
-- Join khách qua `(tenantId, customerId)` theo **một snapshot phân khúc** cố định. Nếu không tìm thấy khách, cách ly đơn khỏi báo cáo, không tự gán phân khúc.
-- Tiền là số VND nguyên không âm, dùng `BigDecimal`. Các ID giữ đúng chữ hoa/thường theo hợp đồng nguồn; chỉ `status` được chuẩn hóa hoa/thường.
+- `eventId` is unique within the event set under consideration; same ID and same normalized payload is a redelivery; same ID with different payload is quarantined, keeping the previously accepted version.
+- `BusinessKey = (tenantId, orderId)`; `revision` is a positive integer increasing per order. Two distinct event IDs sharing the same business key and `revision` constitute a **version conflict**, requiring **the entire order** to be quarantined from results until resolved.
+- `businessTime` is the **business timestamp of the order**, kept invariant across revisions of the same order. Report dates use `Asia/Ho_Chi_Minh`.
+- Select the highest revision for each `BusinessKey`; only `PAID` status contributes revenue. `CANCELLED` is valid but contributes zero.
+- Join customers via `(tenantId, customerId)` against a fixed **segment snapshot**. If the customer is not found, quarantine the order from the report rather than assigning a default segment.
+- Amounts are non-negative integer VND using `BigDecimal`. IDs preserve case per the source contract; only `status` is case-normalized.
 
-Chương trình Java 17 độc lập dưới đây thể hiện cả ba loại khóa. Đây là batch hữu hạn minh họa cách xác định trạng thái; chưa có cơ chế nguồn streaming hoặc checkpoint thực tế.
+The standalone Java 17 program below demonstrates all three key types. This is a finite batch illustrating state resolution; it does not include live streaming sources or real checkpoints.
 
 ```java
 import java.math.BigDecimal;
@@ -256,7 +256,7 @@ public class DataKeysDemo {
     }
 
     public static void main(String[] args) {
-        // Snapshot bảng tham chiếu: tenant là một phần của khóa join.
+        // Reference table snapshot: tenant is part of the join key.
         Map<CustomerKey, String> segments = Map.of(
             new CustomerKey("T1", "C1"), "VIP",
             new CustomerKey("T1", "C2"), "NEW",
@@ -269,24 +269,24 @@ public class DataKeysDemo {
             new RawEvent("E-2", "T1", "O-102", "C2", "250000", "PAID",
                          "2026-11-28T10:00:00+07:00", 1),
             new RawEvent("E-3", "T1", "O-101", "C1", "120000", "PAID",
-                         "2026-11-28T09:00:00+07:00", 2), // sửa tiền
+                         "2026-11-28T09:00:00+07:00", 2), // amount correction
             new RawEvent("E-4", "T1", "O-103", "C2", "30000", "CANCELLED",
                          "2026-11-29T11:00:00+07:00", 1),
             new RawEvent("E-5", "T2", "O-101", "C1", "40000", "PAID",
-                         "2026-11-28T08:00:00+07:00", 1), // khác tenant
+                         "2026-11-28T08:00:00+07:00", 1), // different tenant
             new RawEvent("E-2", "T1", "O-102", "C2", "250000", "PAID",
-                         "2026-11-28T10:00:00+07:00", 1), // gửi lại
+                         "2026-11-28T10:00:00+07:00", 1), // redelivery
             new RawEvent("E-6", "T1", "O-102", "C2", "260000", "PAID",
-                         "2026-11-28T10:00:00+07:00", 2), // sửa tiền
+                         "2026-11-28T10:00:00+07:00", 2), // amount correction
             new RawEvent("E-7", "T1", "O-104", "C9", "50000", "PAID",
-                         "2026-11-28T11:00:00+07:00", 1), // thiếu khách
+                         "2026-11-28T11:00:00+07:00", 1), // missing customer
             new RawEvent("E-8", "T1", "O-105", "C1", "-500", "PAID",
-                         "2026-11-28T12:00:00+07:00", 1), // tiền lỗi
+                         "2026-11-28T12:00:00+07:00", 1), // invalid amount
             new RawEvent("E-3", "T1", "O-101", "C1", "999000", "PAID",
-                         "2026-11-28T09:00:00+07:00", 2)  // trùng ID khác nội dung
+                         "2026-11-28T09:00:00+07:00", 2)  // duplicate ID, different payload
         );
 
-        // A. Định danh sự kiện: một logical event chỉ nhận một lần.
+        // A. Event identity: one logical event is accepted only once.
         Map<String, OrderEvent> byEventId = new LinkedHashMap<>();
         List<String> rejected = new ArrayList<>();
         int duplicateDeliveries = 0;
@@ -308,7 +308,7 @@ public class DataKeysDemo {
             }
         }
 
-        // B. Khóa nghiệp vụ + revision: chọn trạng thái hiện hành của mỗi đơn.
+        // B. Business key + revision: pick the current state of each order.
         Map<VersionKey, OrderEvent> byVersion = new HashMap<>();
         Set<BusinessKey> conflictingBusinesses = new HashSet<>();
         Map<BusinessKey, Instant> businessTimes = new HashMap<>();
@@ -317,12 +317,12 @@ public class DataKeysDemo {
             Instant earlierTime = businessTimes.putIfAbsent(key,
                     event.businessTime());
             if (earlierTime != null && !earlierTime.equals(event.businessTime())) {
-                conflictingBusinesses.add(key); // ngày nghiệp vụ bất nhất
+                conflictingBusinesses.add(key); // inconsistent business date
             }
             VersionKey versionKey = new VersionKey(key, event.revision());
             OrderEvent prior = byVersion.putIfAbsent(versionKey, event);
             if (prior != null && !prior.equals(event)) {
-                conflictingBusinesses.add(key); // cùng revision, khác event
+                conflictingBusinesses.add(key); // same revision, different event
             }
         }
 
@@ -335,7 +335,7 @@ public class DataKeysDemo {
                             ? oldValue : newValue);
         }
 
-        // C. Join khóa khách và tạo khóa nhóm từ trạng thái đã chọn.
+        // C. Join customer key and derive grouping keys from selected states.
         List<OrderEvent> eligible = new ArrayList<>();
         int cancelled = 0;
         int missingCustomer = 0;
@@ -350,7 +350,7 @@ public class DataKeysDemo {
             }
         }
 
-        // D. Grouping key: nhiều đơn khác nhau được gom cùng một nhóm.
+        // D. Grouping key: different orders are combined into the same group.
         Map<GroupKey, BigDecimal> totals = eligible.stream()
             .collect(Collectors.groupingBy(event -> {
                 BusinessKey b = event.businessKey();
@@ -361,7 +361,7 @@ public class DataKeysDemo {
             }, TreeMap::new, Collectors.reducing(
                     BigDecimal.ZERO, OrderEvent::amountVnd, BigDecimal::add)));
 
-        // Kiểm tra các bất biến của phạm vi batch đã chốt.
+        // Verify invariants for the finalized batch scope.
         if (received.size() != byEventId.size()
                 + duplicateDeliveries + rejected.size()) {
             throw new IllegalStateException("SAI_CAN_DOI_SO_LAN_NHAN");
@@ -393,7 +393,7 @@ public class DataKeysDemo {
 }
 ```
 
-Kết quả dự kiến, đã sắp theo `GroupKey` nhờ `TreeMap`:
+Expected output, sorted by `GroupKey` via `TreeMap`:
 
 ```text
 T1 | 2026-11-28 | NEW | 260000 VND
@@ -403,128 +403,128 @@ received=10 uniqueEvents=7 duplicates=1 rejected=2
 currentOrders=5 cancelled=1 missingCustomer=1 groupedOrders=3 total=420000 VND
 ```
 
-**Đọc kết quả theo từng khóa:**
+**Reading the output by each key:**
 
-- `E-2` được gửi hai lần nhưng chỉ có một logical event được giữ. Một lượt nhận `E-3` có cùng ID nhưng số tiền khác bị cách ly; ví dụ chọn **giữ lần chấp nhận trước** theo hợp đồng minh họa.
-- `(T1,O-101)` có revision 1 và 2; chỉ revision 2 góp **120.000 VND**. `(T1,O-102)` cũng chỉ góp **260.000 VND** từ revision 2. Đây là **thay thế trạng thái**, không cộng dồn các revision.
-- `(T2,O-101)` là đơn riêng dù `orderId = O-101` giống ở `T1`, nên góp **40.000 VND** cho tenant `T2`.
-- `O-103` bị loại khỏi chỉ số vì trạng thái `CANCELLED`; `O-104` chưa có khách tham chiếu nên tạm không vào báo cáo. Bản ghi số tiền âm bị từ chối trước khi chọn khóa nghiệp vụ.
-- Bất biến số lần nhận: `10 = 7 sự kiện logic + 1 lượt gửi trùng + 2 lượt từ chối`. Bất biến số đơn đã chọn: `5 = 3 đơn được tính + 1 đơn hủy + 1 đơn thiếu tham chiếu`. Tổng các nhóm là `120000 + 260000 + 40000 = 420000 VND`.
+- `E-2` is delivered twice, but only one logical event is kept. One delivery of `E-3` shares the same ID with a different amount and is quarantined; the example **keeps the previously accepted version** per the illustrative contract.
+- `(T1,O-101)` has revisions 1 and 2; only revision 2 contributes **120.000 VND**. `(T1,O-102)` likewise contributes only **260.000 VND** from revision 2. This is **state replacement**, not summing revisions.
+- `(T2,O-101)` is a distinct order despite having the same `orderId = O-101` as in `T1`, contributing **40.000 VND** for tenant `T2`.
+- `O-103` is excluded from the metric due to status `CANCELLED`; `O-104` has no referenced customer and is temporarily omitted from the report. The negative-amount record is rejected before business-key selection.
+- Delivery count invariant: `10 = 7 logical events + 1 duplicate delivery + 2 rejections`. Selected-order invariant: `5 = 3 counted orders + 1 cancelled order + 1 missing reference`. Group sum is `120000 + 260000 + 40000 = 420000 VND`.
 
-Code trên dùng `Map`, `Set`, `record` và Stream API để minh họa. Nó giả định `eventId` duy nhất trong tập, snapshot bảng khách hàng cố định và số revision tăng có ý nghĩa nhất quán. Trong hệ thực tế, tập `byEventId` và `byVersion` không thể tăng vô hạn; cần state bền vững, hạn lưu, lưu bản ghi lỗi và chính sách phục hồi. Chương trình chưa xử lý mọi xung đột nghiệp vụ như thay đổi `customerId` giữa các revision của cùng đơn, hay thứ tự nghiệp vụ khi có hoàn tiền; phải bổ sung hợp đồng tương ứng trước khi dùng cho sản xuất.
+The code above uses `Map`, `Set`, `record`, and the Stream API for illustration. It assumes `eventId` is unique within the set, the customer table snapshot is fixed, and increasing revision numbers have consistent meaning. In a real system, `byEventId` and `byVersion` cannot grow without bound; you need persistent state, retention limits, error-record storage, and recovery policies. The program does not handle every business conflict such as `customerId` changing across revisions of the same order, or business ordering when refunds occur; corresponding contract rules must be added before production use.
 
-## 7. Những bất biến khóa cần giữ xuyên suốt pipeline
+## 7. Key Invariants to Maintain Throughout the Pipeline
 
-Để kiểm chứng các thao tác chuẩn hóa, lọc, join và tổng hợp, nên viết các điều kiện kiểm tra được ngay từ thiết kế:
+To verify normalization, filtering, join, and aggregation operations, write verifiable conditions upfront at design time:
 
-| Bất biến | Cách diễn đạt rõ ràng | Có thể hỏng khi nào? |
+| Invariant | Clear formulation | When can it break? |
 | --- | --- | --- |
-| **Tính ổn định của định danh** | Cùng logical event được phát lại vẫn mang cùng `EventKey` | Source sinh ID mới mỗi lần retry |
-| **Phạm vi duy nhất** | `EventKey` và `BusinessKey` có đủ tenant/source theo hợp đồng | Hai tenant dùng cùng mã đơn |
-| **Một phiên bản trên một khóa** | Mỗi `(BusinessKey, revision)` chỉ có một trạng thái nghiệp vụ hợp lệ | Hai bản cập nhật xung đột cùng revision |
-| **Một trạng thái hiện hành** | Sau lựa chọn revision, có tối đa một bản ghi hiện hành cho mỗi `BusinessKey` | Dùng `join` hoặc `groupBy` trước khi chọn bản mới |
-| **Không nhân bản sau join** | Join nhiều–một theo snapshot tham chiếu duy nhất | Bảng dimension có khóa trùng |
-| **Thuộc đúng nhóm** | Mỗi đơn đủ điều kiện thuộc chính xác một `GroupKey` khi dùng tumbling/daily grouping | Múi giờ sai; phân khúc chưa chuẩn hóa |
-| **Bảo toàn tổng hợp** | Tổng các nhóm bằng tổng đóng góp từ các trạng thái được chọn | Retry cộng hai lần, revision cũ chưa được rút |
-| **Idempotency đầu ra** | Ghi lại cùng một kết quả của cùng khóa không tạo bản ghi nhóm thứ hai | `INSERT` vô điều kiện mỗi lần chạy lại |
+| **Identity stability** | The same logical event replayed carries the same `EventKey` | Source generates a new ID on each retry |
+| **Uniqueness scope** | `EventKey` and `BusinessKey` include tenant/source per contract | Two tenants reuse the same order code |
+| **One version per key** | Each `(BusinessKey, revision)` has at most one valid business state | Two conflicting updates share a revision |
+| **One current state** | After revision selection, at most one current record per `BusinessKey` | Joining or grouping before selecting the latest version |
+| **No post-join duplication** | Many-to-one join against a unique reference snapshot | Dimension table contains duplicate keys |
+| **Correct group membership** | Each eligible order belongs to exactly one `GroupKey` under tumbling/daily grouping | Wrong time zone; unnormalized segment |
+| **Aggregation conservation** | Sum of groups equals sum of contributions from selected states | Retries double-count; old revision not retracted |
+| **Output idempotency** | Re-writing the same result for the same key does not create a second group record | Unconditional `INSERT` on every re-run |
 
-**Điều kiện về số lượng** cũng phải nêu phạm vi. Trong ví dụ, `received = uniqueEvents + duplicateDeliveries + rejectedDeliveries`. Sau khi chọn trạng thái: `currentOrders = groupedOrders + cancelledOrders + missingCustomerOrders` vì chưa có xung đột phiên bản ở tập ví dụ. Nếu có **đơn bị cách ly do xung đột phiên bản**, đơn đó phải được đếm trong một nhóm trạng thái riêng khi đối soát **toàn bộ khóa nghiệp vụ đã thấy**; không thể âm thầm loại khỏi mẫu số.
+**Count conditions** must also state their scope. In the example, `received = uniqueEvents + duplicateDeliveries + rejectedDeliveries`. After state selection: `currentOrders = groupedOrders + cancelledOrders + missingCustomerOrders` because the sample set had no version conflicts. If there are **orders quarantined due to version conflicts**, they must be counted in a dedicated status bucket when reconciling **all observed business keys**; they cannot be silently dropped from the denominator.
 
-Với phép tổng hợp từ những bản ghi mỗi bản ghi đóng góp đúng một lần vào một nhóm, ta có:
+For aggregations over records where each record contributes exactly once to one group:
 
 \[
 \sum_{g \in G}\mathrm{revenue}(g)
 =\sum_{b \in B_{\mathrm{eligible}}}\mathrm{amount}(b)
 \]
 
-Trong đó `G` là tập khóa nhóm của kết quả và `B_eligible` là tập **khóa nghiệp vụ hiện hành, hợp lệ, đủ điều kiện**, mỗi khóa xuất hiện một lần. Nếu dùng **sliding window** chồng nhau, một sự kiện được phép thuộc nhiều cửa sổ, nên bất biến phải được điều chỉnh theo số cửa sổ mà sự kiện đóng góp.
+Here `G` is the set of output grouping keys and `B_eligible` is the set of **current, valid, eligible business keys**, each appearing once. If using overlapping **sliding windows**, one event is permitted to belong to multiple windows, so the invariant must be adjusted by the number of windows to which the event contributes.
 
-## 8. Khi dữ liệu đến liên tục: khóa đi kèm thời gian và trạng thái
+## 8. When Data Arrives Continuously: Keys Combined with Time and State
 
-Trên tập hữu hạn, ta có thể thu thập toàn bộ rồi chọn bản mới nhất. Trong streaming, sự kiện của cùng đơn có thể đến **sai thứ tự**, bị gửi lại hoặc đến sau khi báo cáo đã phát kết quả. Hệ thống cần một quy tắc nhất quán cho khóa và phiên bản.
+On a finite dataset, you can collect everything first and pick the latest version. In streaming, events for the same order can arrive **out of order**, be redelivered, or arrive after the report has emitted results. The system needs consistent rules for keys and versions.
 
-### 8.1. Phải tách thời điểm và phiên bản
+### 8.1. Separate Time from Version
 
-Thông tin thời gian có các vai trò khác nhau:
+Time information serves different roles:
 
-- **Business/event time:** thời điểm nghiệp vụ, dùng để chia ngày hoặc cửa sổ tính chỉ số.
-- **Ingestion time:** lúc hệ thống tiếp nhận, giúp đo độ trễ.
-- **Processing time:** lúc worker xử lý, thay đổi theo tải và retry.
-- **Revision/sequence:** thứ tự thay đổi trạng thái do nguồn xác nhận cho một `BusinessKey`.
+- **Business/event time:** when the business event occurred, used to assign dates or metric windows.
+- **Ingestion time:** when the system received it, useful for measuring lag.
+- **Processing time:** when a worker processes it, varying with load and retries.
+- **Revision/sequence:** the order of state changes confirmed by the source for a `BusinessKey`.
 
-Không thể mặc định `processingTime` lớn hơn thì trạng thái nghiệp vụ mới hơn. Một sự kiện revision 1 có thể đến **sau** revision 3 do retry. Khi hợp đồng có revision tăng đơn điệu, chọn bản có revision lớn hơn; nếu revision nhảy hoặc lặp với nội dung khác, xử lý theo chính sách xung đột và tính đầy đủ của nguồn.
+Do not assume a larger `processingTime` implies newer business state. A revision 1 event can arrive **after** revision 3 due to retries. When the contract guarantees monotonically increasing revisions, choose the higher revision; if revisions skip or repeat with differing content, follow conflict-handling and source-completeness policies.
 
-### 8.2. Khóa nhóm có cửa sổ thời gian
+### 8.2. Grouping Keys with Time Windows
 
-Với phép tính doanh thu theo cửa sổ tumbling 5 phút, khóa nhóm có thể là:
+For revenue aggregation over 5-minute tumbling windows, the grouping key can be:
 
 ```text
 GroupKey = (tenantId, windowStart, segment)
-windowStart = floor(eventTime / 5 phút) * 5 phút
-window = [windowStart, windowStart + 5 phút)
+windowStart = floor(eventTime / 5 minutes) * 5 minutes
+window = [windowStart, windowStart + 5 minutes)
 ```
 
-Ký hiệu `[start, end)` nghĩa là bao gồm thời điểm đầu, không bao gồm thời điểm cuối. Sự kiện đúng 10:05 thuộc cửa sổ `[10:05,10:10)`, không thuộc `[10:00,10:05)`. Khi dùng **sliding window** chồng nhau, một sự kiện có thể thuộc nhiều khóa nhóm theo thiết kế; không được áp dụng giả định “đóng góp đúng một nhóm” của cửa sổ tumbling cho sliding window.
+The notation `[start, end)` means inclusive of the start time and exclusive of the end time. An event at exactly 10:05 belongs to `[10:05,10:10)`, not `[10:00,10:05)`. When using overlapping **sliding windows**, an event can belong to multiple grouping keys by design; do not apply the tumbling-window assumption of "contributes to exactly one group" to sliding windows.
 
-### 8.3. Watermark, dữ liệu đến muộn và thay đổi khóa nhóm
+### 8.3. Watermarks, Late Data, and Grouping Key Changes
 
-**Watermark** biểu thị tiến độ xử lý theo thời gian sự kiện, dựa trên giả định của engine và nguồn. Nó hỗ trợ xác định khi nào có thể phát một kết quả cửa sổ và dọn trạng thái; **không chứng minh tuyệt đối không còn sự kiện cũ**. Hợp đồng phải nói rõ độ trễ cho phép, cách ứng xử với dữ liệu đến muộn và liệu một nhóm có thể bị cập nhật sau khi hiển thị hay không.
+A **watermark** expresses progress in event time based on engine and source assumptions. It helps decide when to emit window results and clean up state; **it does not strictly prove no older events remain in flight**. The contract must specify allowed lateness, how late data is handled, and whether a group can be updated after display.
 
-Nếu revision mới thay đổi **số tiền**, engine phải trừ đóng góp cũ rồi cộng đóng góp mới (hoặc tái tính nhóm theo trạng thái hiện hành). Nếu revision mới thay đổi **khóa nhóm** — chẳng hạn sửa `businessDay` hoặc `segment` theo hợp đồng cho phép — phải **rút đóng góp ở nhóm cũ và thêm vào nhóm mới**. Chỉ dùng `Map.merge(newGroupKey, newAmount, BigDecimal::add)` sẽ nhân đôi doanh thu.
+If a new revision changes the **amount**, the engine must subtract the old contribution and add the new contribution (or recompute the group from current state). If a new revision changes the **grouping key** — for example modifying `businessDay` or `segment` as permitted by contract — it must **retract the contribution from the old group and add it to the new group**. Simply calling `Map.merge(newGroupKey, newAmount, BigDecimal::add)` will double-count revenue.
 
-Đối với state dài hạn, cần quy định thời gian giữ `EventKey` để chống trùng, trạng thái hiện hành theo `BusinessKey`, tổng theo `GroupKey` và dữ liệu join. **TTL chống trùng ngắn hơn khả năng replay của nguồn** có thể cho phép bản cũ được tính lại; TTL quá dài hoặc không dọn trạng thái sẽ làm bộ nhớ/dung lượng tăng không giới hạn.
+For long-lived state, define retention periods for `EventKey` deduplication, current state by `BusinessKey`, totals by `GroupKey`, and join state. A **deduplication TTL shorter than source replay capability** can allow old events to be re-counted; an overly long TTL or unbounded retention will grow memory/storage without limit.
 
-### 8.4. Điều tiết tải và phân tán không thay đổi ý nghĩa khóa
+### 8.4. Backpressure and Distribution Do Not Change Key Meaning
 
-Khi nguồn gửi nhanh hơn năng lực xử lý, hệ thống cần backpressure, giới hạn hàng đợi, tăng năng lực tiêu thụ hoặc buffer bền vững phù hợp. Không nên bỏ sự kiện tài chính âm thầm chỉ vì partition bị chậm. Partition theo khóa nghiệp vụ giúp quản lý state mỗi đơn, còn partition theo khóa nhóm giúp tổng hợp; chuyển giữa hai bước có thể phát sinh shuffle và skew.
+When the source sends faster than processing capacity, the system needs backpressure, queue bounds, increased consumer capacity, or appropriate durable buffering. Do not silently drop financial events simply because a partition is slow. Partitioning by business key helps manage per-order state, while partitioning by grouping key supports aggregation; transitioning between them can incur shuffles and skew.
 
-Nếu worker lỗi sau khi ghi tổng nhưng trước khi commit offset, cùng `eventId` có thể được phát lại. Để kết quả giữ đúng, phải phối hợp **định danh ổn định, state/checkpoint và cách ghi idempotent**. `HashSet` trong ví dụ chỉ minh họa logic, không cung cấp cơ chế exactly-once cho toàn hệ phân tán.
+If a worker fails after writing totals but before committing offsets, the same `eventId` may be redelivered. To preserve correctness, combine **stable identity, state/checkpoints, and idempotent writes**. The `HashSet` in the example only illustrates logic and does not provide end-to-end distributed exactly-once semantics.
 
-## 9. Kiểm thử khóa và kiểm chứng kết quả
+## 9. Testing Keys and Verifying Results
 
-Hãy tạo bộ dữ liệu nhỏ mà đáp án đã biết trước, rồi kiểm tra theo từng ranh giới:
+Build a small test dataset with known expected answers and verify across every boundary:
 
-| Trường hợp kiểm thử | Kết quả mong đợi |
+| Test case | Expected result |
 | --- | --- |
-| Cùng `eventId`, cùng payload, gửi hai lần | Một sự kiện logic; metric `duplicateDelivery` tăng một |
-| Cùng `eventId`, payload khác nhau | Phát hiện xung đột theo chính sách; không âm thầm cộng cả hai |
-| Cùng `orderId`, khác `tenantId` | Hai `BusinessKey` khác nhau |
-| Cùng `BusinessKey`, revision 1 và 2 | Chọn đúng revision mới nhất cho chỉ số trạng thái hiện hành |
-| Revision 2 đến trước revision 1 | Kết quả cuối vẫn chọn revision 2 |
-| Cùng `(BusinessKey, revision)` nhưng nội dung khác | Cách ly khóa nghiệp vụ hoặc giải quyết theo quy tắc xác định |
-| Cùng khách nhưng bảng tham chiếu có hai hàng | Phát hiện sai cardinality, tránh nhân đôi sau join |
-| `segment = "vip"`, `" VIP "` | Chỉ gộp nếu hợp đồng cho phép chuẩn hóa chung |
-| Event tại đúng 00:00 giờ Việt Nam | Thuộc ngày Việt Nam tương ứng, bất kể offset biểu diễn |
-| Cập nhật làm thay đổi nhóm hoặc số tiền | Rút đóng góp cũ; nhóm mới và tổng toàn cục vẫn đúng |
-| Retry ghi bảng tổng hợp | Không sinh thêm hàng cho cùng khóa kết quả |
-| Dữ liệu đến muộn hoặc worker restart | Cập nhật/checkpoint/replay đúng chính sách, không mất hoặc nhân đôi doanh thu |
+| Same `eventId`, same payload, sent twice | One logical event; `duplicateDelivery` metric increments by one |
+| Same `eventId`, different payload | Conflict detected per policy; do not silently add both |
+| Same `orderId`, different `tenantId` | Two distinct `BusinessKey`s |
+| Same `BusinessKey`, revisions 1 and 2 | Correctly pick latest revision for current-state metrics |
+| Revision 2 arrives before revision 1 | Final result still selects revision 2 |
+| Same `(BusinessKey, revision)` with differing content | Quarantine business key or resolve by deterministic rule |
+| Same customer, but reference table has two rows | Cardinality error detected, avoiding post-join duplication |
+| `segment = "vip"`, `" VIP "` | Combined only if contract permits shared normalization |
+| Event at exact 00:00 Vietnam time | Assigned to corresponding Vietnam date regardless of offset representation |
+| Update changes group or amount | Old contribution retracted; new group and global total remain accurate |
+| Aggregation sink write retry | No extra row created for the same result key |
+| Late data or worker restart | Updates/checkpoints/replays follow policy without losing or duplicating revenue |
 
-### Các phép đối soát nên triển khai
+### Recommended Reconciliations
 
-1. **Theo lượt nhận:** `received = uniqueAcceptedEvents + duplicates + rejectedDeliveries` khi các nhánh được định nghĩa loại trừ nhau và kiểm tra tại cùng mốc.
-2. **Theo thực thể:** mỗi `BusinessKey` có tối đa một trạng thái hiện hành; mọi xung đột phiên bản phải có dấu vết cách ly.
-3. **Theo phép join:** số trạng thái được phép tính trước và sau join không thay đổi nếu hợp đồng join là nhiều–một có đủ tham chiếu; bản ghi thiếu tham chiếu cần được đếm riêng.
-4. **Theo phép tổng:** tổng các nhóm bằng tổng đóng góp của các trạng thái hiện hành đã chọn; so `BigDecimal` bằng `compareTo(...) == 0` nếu thang chữ số thập phân có thể khác nhau.
-5. **Theo kết quả lưu:** một khóa đầu ra như `(tenantId, businessDay, segment, metricVersion)` chỉ có một giá trị hiện hành; chạy lại lô đã chốt không tạo bản ghi nhóm trùng.
+1. **By delivery:** `received = uniqueAcceptedEvents + duplicates + rejectedDeliveries` when branches are mutually exclusive and measured at the same checkpoint.
+2. **By entity:** each `BusinessKey` has at most one current state; every version conflict leaves an audit trail of quarantine.
+3. **By join:** the count of eligible states before and after join remains unchanged when the join contract is many-to-one with full referential coverage; records missing references must be counted separately.
+4. **By sum:** the sum across groups equals the sum of contributions from selected current states; compare `BigDecimal` using `compareTo(...) == 0` if decimal scales may differ.
+5. **By stored output:** an output key such as `(tenantId, businessDay, segment, metricVersion)` has only one current value; re-running a finalized batch does not produce duplicate group records.
 
-Với streaming, mọi phép đối soát cần gắn cùng offset/checkpoint, cùng phiên bản bảng tham chiếu và trạng thái watermark; nếu không sẽ so sánh hai tập dữ liệu khác nhau rồi kết luận sai. Nên theo dõi thêm backlog, độ trễ, số khóa state, số xung đột ID, số join không tìm thấy, số bản cập nhật hồi tố và tỷ lệ nhóm được công bố tạm thời.
+In streaming, all reconciliations must align to the same offset/checkpoint, reference table version, and watermark state; otherwise you compare two different datasets and draw false conclusions. Also monitor backlog, latency, state key count, ID conflict count, unmatched join count, retroactive update count, and proportion of provisionally published groups.
 
-## 10. Bài tập tự thực hành
+## 10. Practice Exercises
 
-**Bài 1 — Phân loại khóa.** Hệ thống có `messageId`, `eventId`, `tenantId`, `orderId`, `customerId`, `warehouseId`, `businessDate`, `status`. Hãy chọn khóa chống trùng sự kiện, khóa nghiệp vụ của đơn, khóa join với khách và khóa nhóm để báo cáo số đơn theo ngày, tenant và kho. Nêu rõ phạm vi duy nhất và trường nào có thể thay đổi qua thời gian.
+**Exercise 1 — Key classification.** A system has `messageId`, `eventId`, `tenantId`, `orderId`, `customerId`, `warehouseId`, `businessDate`, and `status`. Choose the event deduplication key, order business key, customer join key, and grouping key to report order counts by date, tenant, and warehouse. State the uniqueness scope and which fields can change over time.
 
-**Bài 2 — Tính kết quả khi cập nhật.** Với đơn `(T1,O-10)`, lần lượt nhận revision 1 (`PAID`, 100.000 VND), revision 2 (`PAID`, 130.000 VND), revision 2 gửi lại, và revision 3 (`CANCELLED`). Nếu hợp đồng tính doanh thu theo **trạng thái mới nhất**, tổng đóng góp của đơn sau mỗi bước là bao nhiêu? Vì sao không thể chỉ cộng từng sự kiện `PAID` vào một biến tổng?
+**Exercise 2 — Computing results under updates.** For order `(T1,O-10)`, you receive revision 1 (`PAID`, 100.000 VND), revision 2 (`PAID`, 130.000 VND), redelivery of revision 2, and revision 3 (`CANCELLED`). If the contract calculates revenue from **latest state**, what is the order's total contribution after each step? Why can't you just add each `PAID` event into a running sum?
 
-**Bài 3 — Khóa nhóm theo thời gian.** Hai sự kiện có thời điểm `2026-11-28T23:59:30+07:00` và `2026-11-28T17:00:10Z`. Khi chuyển về giờ Việt Nam, chúng thuộc ngày nào và có vào cùng khóa nhóm theo ngày không? Câu trả lời thay đổi thế nào nếu nhóm theo cửa sổ 5 phút?
+**Exercise 3 — Time-based grouping keys.** Two events have timestamps `2026-11-28T23:59:30+07:00` and `2026-11-28T17:00:10Z`. Converted to Vietnam time, which calendar day do they fall into, and do they share the same daily grouping key? How does the answer change when grouping by 5-minute windows?
 
-**Bài 4 — Join và phân tán.** Dữ liệu đơn chia partition theo `(tenantId, orderId)`, bảng khách có hai dòng cho `(T1,C1)` với phân khúc khác nhau. Hãy xác định vấn đề join, cách chọn phiên bản dimension và lý do có thể phải repartition theo `(tenantId, businessDay, segment)` trước khi tổng hợp.
+**Exercise 4 — Joins and distribution.** Order data is partitioned by `(tenantId, orderId)`, while the customer table has two rows for `(T1,C1)` with different segments. Identify the join issue, how to pick the dimension version, and why repartitioning by `(tenantId, businessDay, segment)` may be needed before aggregation.
 
-**Gợi ý kiểm tra:** Bài 1 cần phân biệt định danh lần nhận và logical event; Bài 2 lần lượt có đóng góp `100.000`, `130.000`, `130.000`, `0` VND; Bài 3 sự kiện đầu thuộc ngày 28/11, sự kiện sau là `00:00:10` ngày 29/11 giờ Việt Nam nên khác ngày và khác cửa sổ; Bài 4 phải xử lý tính duy nhất/phiên bản của bảng khách để join không làm nhân đôi doanh thu.
+**Verification hints:** Exercise 1 must distinguish delivery identity from logical event; Exercise 2 yields contributions of `100.000`, `130.000`, `130.000`, and `0` VND respectively; Exercise 3 has the first event on 28/11 and the second at `00:00:10` on 29/11 Vietnam time, so different days and different windows; Exercise 4 must enforce uniqueness/versioning on the customer table so the join does not duplicate revenue.
 
-### Ghi nhớ
+### Key Takeaways
 
-- **Định danh bản ghi/sự kiện** trả lời “đây có phải cùng một sự kiện đã thấy?” và thường được dùng để chống nhận lại.
-- **Khóa nghiệp vụ** trả lời “sự kiện này liên quan đến thực thể nào?” và giúp chọn trạng thái hoặc phiên bản đúng của thực thể đó.
-- **Khóa nhóm** trả lời “những thực thể đủ điều kiện nào được cộng vào cùng chỉ số?”; nó thường được tạo ra sau chuẩn hóa, lọc, chọn phiên bản và join.
-- **Khóa join**, **khóa phân vùng** và **khóa ghi kết quả** phải được chọn theo nhiệm vụ, với phạm vi duy nhất, phiên bản, múi giờ và chính sách `null` được ghi rõ.
-- Khi chuyển từ Java Collections và Stream API sang batch lớn, streaming hoặc phân tán, ý nghĩa khóa vẫn giữ nguyên; cần thêm checkpoint, state, watermark, backpressure, xử lý replay và đối soát để chứng minh kết quả không bị nhân đôi, thiếu hoặc đưa sai nhóm.
+- **Record/event identity** answers "is this the exact same event seen earlier?" and is typically used to prevent duplicate ingestion.
+- **Business key** answers "which entity does this event relate to?" and selects the right state or version of that entity.
+- **Grouping key** answers "which eligible entities are summed into the same metric?"; it is typically derived after normalization, filtering, version selection, and joins.
+- **Join keys**, **partition keys**, and **output write keys** must be chosen per task, with explicitly documented uniqueness scope, versioning, time zones, and `null` policies.
+- Moving from Java Collections and Stream API to large-scale batch, streaming, or distributed systems preserves key semantics; you must add checkpoints, state, watermarks, backpressure, replay handling, and reconciliation to prove results are neither duplicated, missing, nor misgrouped.

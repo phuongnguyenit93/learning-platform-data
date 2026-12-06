@@ -1,255 +1,255 @@
-# Giới hạn chia sẻ thông tin nhạy cảm trong kênh xử lý chung
+# Limiting Sensitive Information Sharing in Shared Response Channels
 
-> **Chương:** Sự cố bảo mật  
+> **Chapter:** Security Incidents  
 > **Module:** `DEVOPS_INCIDENT_MANAGEMENT`  
-> **Trọng tâm:** Trong một sự cố, nhiều nhóm cần phối hợp nhanh qua chat, bridge, ticket, paging và tài liệu chung. Tuy nhiên, các kênh này thường có thành viên, bot, bản sao lưu, thông báo và thời hạn lưu khác nhau. Chia sẻ quá mức có thể tạo thêm sự cố dữ liệu, làm lộ credential, PII, dấu vết điều tra hoặc thông tin giúp đối tượng né kiểm soát. Bài học hướng dẫn **chọn đúng kênh, đúng người, đúng mức chi tiết và đúng thời gian**, đồng thời vẫn cung cấp đủ thông tin để Incident Command, Security IR và SRE hành động hiệu quả.
+> **Focus:** During an incident, multiple teams must coordinate rapidly across chat, bridges, tickets, paging, and shared docs. However, these channels often differ in members, bots, backups, notifications, and retention. Oversharing can trigger a secondary data incident—exposing credentials, PII, investigative traces, or details helping actors evade controls. This lesson teaches **choosing the right channel, right recipients, right detail level, and right timing**, while giving Incident Command, Security IR, and SRE enough information to act effectively.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nhận diện thông tin nhạy cảm trong incident: password, token, private key, PII, payment data, customer payload, audit details, IOC, lỗ hổng, legal advice và thông tin điều tra.
-2. Phân biệt **kênh phối hợp chung**, **kênh hạn chế theo case**, **kho bằng chứng**, **hệ quản lý bí mật** và **kênh công bố bên ngoài**.
-3. Áp dụng **data classification, need-to-know, least privilege và data minimization** khi chia sẻ thông tin.
-4. Chọn nội dung tối thiểu cần gửi để người nhận hiểu tác động, quyết định và hành động mà không cần nhận raw secret hoặc toàn bộ dữ liệu gốc.
-5. Dùng reference có phân quyền, bản trích, redaction và tóm tắt đã xác minh thay cho file/log/payload nhạy cảm.
-6. Đánh giá rủi ro từ thành viên khách, bot, webhook, notification preview, transcript, search index, export và lịch sử retention.
-7. Xử lý tình huống kênh chat/email/ticket có thể bị chiếm hoặc không còn đáng tin; xác minh danh tính và dùng kênh dự phòng.
-8. Biết cách xử lý khi secret/PII đã bị gửi nhầm: hạn chế truy cập, bảo toàn audit, đánh giá phạm vi, revoke/rotate khi cần và thông báo đúng thẩm quyền.
-9. Phân biệt quyền xem, tải xuống, chuyển tiếp, mời thành viên và thay đổi retention; thiết lập access review và break-glass có kiểm soát.
-10. Tổ chức tabletop, runbook và postmortem không đổ lỗi để giảm nguy cơ rò rỉ trong quá trình ứng phó.
+1. Identify sensitive information in incidents: passwords, tokens, private keys, PII, payment data, customer payloads, audit details, IOCs, vulnerabilities, legal advice, and investigative records.
+2. Distinguish **shared coordination channels**, **case-restricted channels**, **evidence vaults**, **secrets managers**, and **external disclosure channels**.
+3. Apply **data classification, need-to-know, least privilege, and data minimization** when sharing information.
+4. Select minimum required content so recipients understand impact, decisions, and actions without receiving raw secrets or full source data.
+5. Use access-controlled references, excerpts, redactions, and verified summaries instead of sensitive files/logs/payloads.
+6. Assess risks from guests, bots, webhooks, notification previews, transcripts, search indexes, exports, and retention history.
+7. Handle scenarios where chat/email/tickets may be compromised or untrusted; verify identities and use backup channels.
+8. Respond when secrets/PII are accidentally posted: restrict access, preserve audits, scope exposure, revoke/rotate as needed, and notify authorized owners.
+9. Separate view, download, forward, invite, and retention-edit rights; enforce access reviews and controlled break-glass.
+10. Run tabletop exercises, write runbooks, and hold blameless postmortems to reduce leakage risks during incident response.
 
-## 2. Vì sao kênh xử lý chung dễ tạo thêm sự cố?
+## 2. Why Do Shared Channels Easily Spawn Secondary Incidents?
 
-Khi production gặp sự cố, người trực thường cần phản hồi trong vài phút. Một kỹ sư có thể paste nhanh request headers, ảnh dashboard hoặc một đoạn log để hỏi đồng nghiệp. Đoạn đó vô tình chứa bearer token, email khách hàng, session cookie hoặc dữ liệu của nhiều tenant. Sau khi tin nhắn được gửi, nội dung có thể đã đi tới:
+When production breaks, on-call engineers often need answers within minutes. Someone may quickly paste request headers, a dashboard screenshot, or log lines to ask a colleague for help. That snippet accidentally carries a bearer token, customer email, session cookie, or multi-tenant data. Once sent, the message may immediately reach:
 
-- Tất cả thành viên trong channel, kể cả người không tham gia incident.
-- Thành viên khách hoặc vendor có quyền truy cập channel.
-- Bot tích hợp, notification service, mobile preview hoặc email digest.
-- Search index, transcript, export, backup và hệ thống retention.
-- Người đã rời nhóm nhưng vẫn có bản tải hoặc ảnh chụp.
-- Công cụ phân tích/automation được cấp quyền đọc channel.
+- Every channel member, including staff uninvolved in the incident.
+- Guest accounts or vendors holding channel access.
+- Integrated bots, notification services, mobile lock-screen previews, or email digests.
+- Search indexes, transcripts, exports, backups, and long-term retention systems.
+- Former team members who retain local downloads or screenshots.
+- Analytics/automation tools granted channel-read permissions.
 
-Xóa tin nhắn khỏi giao diện không bảo đảm mọi bản sao đã biến mất. Việc xóa còn có thể phá dấu vết cần thiết để điều tra **ai đã nhận, lúc nào và nội dung nào được chia sẻ**.
+Deleting the message in the UI does not guarantee all copies vanished. Deletion can also erase audit traces needed to determine **who received what and when**.
 
-**Nguyên tắc làm việc:** kênh chung dùng để điều phối, không mặc định là nơi lưu hoặc phát tán raw evidence. Chỉ chia sẻ phần cần thiết cho nhiệm vụ; dữ liệu gốc được lưu trong hệ thống có quyền và audit phù hợp.
+**Working rule:** shared channels exist for coordination, never as default storage or distribution hubs for raw evidence. Share only what is needed for the task; raw data belongs in systems with proper permissions and audits.
 
-## 3. Kênh chung, kênh hạn chế và kho dữ liệu có mục đích khác nhau
+## 3. Shared Channels, Restricted Channels, and Data Stores Serve Different Purposes
 
-| Không gian | Mục đích | Nội dung phù hợp | Nội dung không nên mặc định đưa vào |
+| Space | Purpose | Appropriate Content | Avoid Posting by Default |
 | --- | --- | --- | --- |
-| **Incident channel/bridge chung** | Điều phối, phân công, status và quyết định vận hành | Incident ID, service impact, owner, SLI tổng hợp, action, evidence reference | Raw token, private key, full customer payload, dump, legal advice |
-| **Restricted security channel** | Thảo luận phát hiện, phạm vi và biện pháp bảo mật với người được cấp quyền | Principal/resource references, IOC đã phân loại, findings và uncertainty cần cho IR | Bí mật xác thực thô nếu không cần thiết; dữ liệu cá nhân không liên quan |
-| **Evidence vault/case workspace** | Lưu bản gốc, bản thu, manifest, chain of custody và working copy | Raw audit, file forensic, dữ liệu nhạy cảm theo scope được duyệt | Chia sẻ mặc định cho mọi người trong incident |
-| **Secrets manager/KMS/PKI** | Cấp phát và quản lý credential/khóa | Secret value, private key, version, access policy | Paste secret vào chat để người khác copy |
-| **Ticket/change system** | Owner, deadline, approval, action và reference | Mô tả đã làm sạch, change ID, evidence ref, risk và acceptance test | Raw dump hoặc log chứa secret/PII |
-| **Status page/customer portal** | Thông báo đã duyệt cho người dùng | Chức năng bị ảnh hưởng, hướng dẫn, mốc update | Chi tiết nội bộ, raw IOC, thông tin điều tra chưa duyệt |
-| **Email/partner portal** | Phối hợp với đối tác theo mục đích | Request IDs, time window, key identifier không nhạy cảm, câu hỏi cụ thể | Secret thật, dữ liệu tenant khác hoặc file rộng hơn cần thiết |
+| **Shared incident channel/bridge** | Coordination, tasking, status, operational decisions | Incident ID, service impact, owners, aggregate SLIs, actions, evidence refs | Raw tokens, private keys, full customer payloads, dumps, legal advice |
+| **Restricted security channel** | Discussing detections, scope, and security controls with cleared members | Principal/resource refs, classified IOCs, findings and uncertainties for IR | Raw auth secrets unless strictly needed; unrelated personal data |
+| **Evidence vault/case workspace** | Originals, captures, manifests, chain of custody, working copies | Raw audits, forensic files, sensitive data within approved scope | Default access for everyone in the incident |
+| **Secrets manager/KMS/PKI** | Issuing and managing credentials/keys | Secret values, private keys, versions, access policies | Pasting secrets in chat for others to copy |
+| **Ticket/change system** | Owners, deadlines, approvals, actions, references | Sanitized descriptions, change IDs, evidence refs, risks, acceptance tests | Raw dumps or logs holding secrets/PII |
+| **Status page/customer portal** | Approved user notifications | Affected functions, guidance, update times | Internal details, raw IOCs, unapproved investigative claims |
+| **Email/partner portal** | Purpose-bound partner coordination | Request IDs, time windows, non-sensitive key IDs, specific questions | Real secrets, other tenants' data, or broader files than needed |
 
-Một channel mang tên “security” không tự động an toàn. Cần kiểm tra **membership, guest access, app integrations, retention, export, admin permissions và identity assurance**. Tên channel chỉ là nhãn, không phải kiểm soát.
+A channel named "security" is not automatically secure. Check **membership, guest access, app integrations, retention, exports, admin permissions, and identity assurance**. A channel name is a label, not a security control.
 
-### 3.1. Kênh điều phối không phải nguồn sự thật duy nhất
+### 3.1. Coordination Channels Are Not the Single Source of Truth
 
-Chat có thể tiện cho quyết định nhanh nhưng không nên là nơi duy nhất giữ:
+Chat works well for fast decisions, yet must never be the sole repository for:
 
-- Timeline chính thức và quyết định được phê duyệt.
-- Raw evidence và chain of custody.
-- Bản thông báo đã duyệt và recipient list.
-- Danh sách credential, key reference và access grant.
-- Kết quả đối soát dữ liệu hoặc recovery gates.
+- Official timelines and approved decisions.
+- Raw evidence and chain of custody.
+- Approved notifications and recipient lists.
+- Credential lists, key references, and access grants.
+- Data reconciliation results or recovery gates.
 
-Dùng hệ thống phù hợp làm nguồn chính thức, rồi chia sẻ **link/reference có quyền truy cập** trong channel. Khi chat không khả dụng, team vẫn phải có cách tìm incident record, owner và quyết định hiện hành.
+Use designated authoritative systems and post **access-controlled links/references** in chat. When chat goes down, teams must still locate incident records, owners, and active decisions.
 
-## 4. Phân loại thông tin trước khi chia sẻ
+## 4. Classifying Information Before Sharing
 
-Một mô hình phân loại thực tế cần đủ đơn giản để người trực sử dụng nhanh, nhưng đủ rõ để quyết định kênh.
+A practical classification scheme must be simple enough for rapid on-call use yet clear enough to govern channels.
 
-| Cấp tham khảo | Ví dụ | Quy tắc chia sẻ |
+| Reference Tier | Examples | Sharing Rules |
 | --- | --- | --- |
-| **Public** | Status page đã phát hành, hướng dẫn công khai | Chỉ dùng bản đã được duyệt để công bố |
-| **Internal** | Incident ID, tên service nội bộ, SLI tổng hợp, owner và deadline | Nhân viên có nhu cầu công việc, theo policy |
-| **Restricted** | Principal references, chi tiết IAM, IOC, phạm vi tenant, audit excerpts, topology nhạy cảm | Thành viên được giao nhiệm vụ và được cấp quyền theo case |
-| **Highly restricted** | Raw PII, payment payload, token, private key, forensic image, legal material đặc biệt | Kho chuyên dụng, nhóm được ủy quyền, audit và kiểm soát xuất |
+| **Public** | Published status pages, public guidance | Use only text approved for public release |
+| **Internal** | Incident IDs, internal service names, aggregate SLIs, owners, deadlines | Employees with business need per policy |
+| **Restricted** | Principal refs, IAM details, IOCs, tenant scope, audit excerpts, sensitive topology | Assigned members cleared for the case |
+| **Highly restricted** | Raw PII, payment payloads, tokens, private keys, forensic images, privileged legal files | Dedicated vaults, authorized teams, audited export controls |
 
-Đây là **mô hình minh họa**, không thay thế taxonomy phân loại dữ liệu của tổ chức. Nếu chính sách hiện có quy định nhãn, mức bảo vệ, quốc gia lưu trữ hoặc người phê duyệt khác, phải áp dụng chính sách đó.
+This is an **illustrative model**, not a replacement for your organization's classification taxonomy. If existing policies specify different labels, safeguards, data-residency rules, or approvers, follow them.
 
-### 4.1. Phân loại theo nội dung, không theo tên file
+### 4.1. Classify by Content, Not Filename
 
-Một file tên `debug.log` có thể chứa:
+A file called `debug.log` can contain:
 
-- Header `Authorization`.
-- Email hoặc địa chỉ IP của khách hàng.
-- Request body có dữ liệu cá nhân.
-- Session ID hoặc reset link.
-- Tên bucket, account, endpoint nội bộ.
-- Query có thông tin nghiệp vụ nhạy cảm.
+- `Authorization` headers.
+- Customer emails or IP addresses.
+- Request bodies holding personal data.
+- Session IDs or password-reset links.
+- Internal bucket, account, or endpoint names.
+- Queries holding sensitive business details.
 
-Một screenshot “chỉ có dashboard” cũng có thể lộ tên tenant, account, URL quản trị, filter và dữ liệu truy vấn. **Mọi artifact phải được kiểm tra nội dung và metadata trước khi chia sẻ.**
+Even a "dashboard-only" screenshot can expose tenant names, accounts, admin URLs, filters, and queried records. **Inspect every artifact's content and metadata before sharing.**
 
-### 4.2. Mức nhạy cảm có thể thay đổi theo ngữ cảnh
+### 4.2. Sensitivity Can Shift With Context
 
-Một hostname nội bộ bình thường có thể trở nên nhạy cảm nếu giúp xác định control plane đang bị nghi. Một IP public có thể được công bố trong báo cáo threat intelligence đã duyệt, nhưng IOC chưa xử lý có thể làm lộ cách phát hiện hoặc nguồn điều tra. Phân loại phải xét **người nhận, mục đích, thời điểm và rủi ro hiện tại**, không chỉ loại dữ liệu.
+A routine internal hostname turns sensitive if it identifies a suspect control plane. A public IP may appear in approved threat-intel reports, whereas unvetted IOCs can reveal detection methods or investigative sources. Classification weighs **recipient, purpose, timing, and active risk**, not data type alone.
 
-## 5. Nguyên tắc need-to-know và data minimization
+## 5. Need-to-Know and Data Minimization Principles
 
-Trước khi gửi một nội dung, tự hỏi:
+Before sending anything, ask:
 
-1. Người nhận có nhiệm vụ cụ thể nào cần thông tin này?
-2. Họ cần raw value hay chỉ cần reference, kết quả, trạng thái hoặc một phần đã làm sạch?
-3. Có thể thay định danh trực tiếp bằng alias/reference không?
-4. Có thể giới hạn time range, tenant, region, record count hoặc field không?
-5. Kênh hiện tại có đúng quyền, retention và audit không?
-6. Thông tin có tạo rủi ro nếu notification preview hoặc export bị lộ?
-7. Ai chịu trách nhiệm nếu người nhận cần truy cập bản gốc?
+1. What specific task requires the recipient to know this?
+2. Do they need the raw value or just a reference, result, status, or sanitized slice?
+3. Can direct identifiers be swapped for aliases/references?
+4. Can time range, tenant, region, record count, or fields be narrowed?
+5. Does this channel have matching permissions, retention, and audits?
+6. What happens if notification previews or exports expose this text?
+7. Who authorizes access if a recipient truly needs the original?
 
-### 5.1. Chia sẻ theo mức cần thiết
+### 5.1. Sharing Only to the Needed Depth
 
-| Nhu cầu | Cách chia sẻ phù hợp hơn |
+| Need | Safer Way to Share |
 | --- | --- |
-| SRE cần biết lỗi xác thực tăng ở provider nào | Gửi metric đã tổng hợp, provider alias và time window |
-| Security cần kiểm tra một access event | Gửi evidence ID và principal reference có phân quyền |
-| Data Owner cần đối soát giao dịch | Dùng business IDs trong hệ dữ liệu được duyệt, giới hạn cohort |
-| IC cần biết tác động và quyết định | Tóm tắt verified facts, risk, owner và next update |
-| Communications cần viết thông báo | Cung cấp approved claims và unknowns, không gửi raw forensic export |
-| Partner cần đối chiếu request | Gửi request IDs, timestamps, integration reference và câu hỏi cụ thể |
-| Người trực cần rotate credential | Gửi secret reference/version và quy trình vault, không gửi secret value |
+| SRE needs to know which provider sees rising auth errors | Send aggregated metrics, provider alias, and time window |
+| Security needs to inspect an access event | Send evidence ID and access-controlled principal reference |
+| Data Owner needs to reconcile transactions | Use business IDs inside approved data systems, scoped to cohort |
+| IC needs impact and decisions | Summarize verified facts, risks, owners, and next update |
+| Communications needs to draft notices | Provide approved claims and unknowns, never raw forensic exports |
+| Partner needs to cross-check requests | Send request IDs, timestamps, integration ref, and specific questions |
+| On-call needs to rotate a credential | Send secret reference/version and vault runbook, never raw secret value |
 
-### 5.2. Thông tin tối thiểu không có nghĩa là thông tin mơ hồ
+### 5.2. Minimal Information Does Not Mean Vague Information
 
-Không viết “có vấn đề ở một chỗ” rồi mong người nhận tự đoán. Một thông điệp đã làm sạch vẫn phải đủ để hành động:
+Never write "something broke somewhere" and expect teams to guess. Sanitized messages must remain actionable:
 
-- Service/region/cohort bị ảnh hưởng.
-- Triệu chứng và mốc thời gian.
-- Severity và mức chắc chắn.
-- Hành động cần thực hiện.
-- Owner và deadline.
-- Evidence reference có quyền truy cập.
-- Điều kiện thành công và next update.
+- Affected service/region/cohort.
+- Symptoms and timestamps.
+- Severity and confidence.
+- Required actions.
+- Owners and deadlines.
+- Access-controlled evidence references.
+- Success criteria and next update.
 
-## 6. Những loại thông tin đặc biệt cần bảo vệ
+## 6. High-Sensitivity Information Categories Requiring Protection
 
-| Loại | Ví dụ | Rủi ro khi chia sẻ rộng |
+| Category | Examples | Risk of Broad Sharing |
 | --- | --- | --- |
-| **Authentication secrets** | Password, API key, bearer/refresh token, cookie, private key | Chiếm quyền hoặc duy trì truy cập trái phép |
-| **Recovery factors** | MFA recovery codes, reset links, backup codes | Vượt qua kiểm soát danh tính |
-| **Personal data** | Email, phone, address, identity number, IP liên kết cá nhân | Vi phạm riêng tư, lộ danh tính |
-| **Payment/financial data** | Card data, transaction payload, bank references | Gian lận, lộ dữ liệu tài chính |
-| **Customer content** | Request/response body, attachments, support transcripts | Lộ thông tin khách hàng và tenant khác |
-| **Security telemetry** | IOC, detection logic, EDR details, exploit indicators | Giúp đối tượng né detection hoặc khai thác |
-| **Infrastructure details** | Internal endpoints, admin URLs, topology, role names | Tăng khả năng định vị bề mặt tấn công |
-| **Forensic material** | Memory dump, disk image, malware sample, raw audit export | Chứa nhiều dữ liệu nhạy cảm, khó kiểm soát |
-| **Legal/privacy material** | Legal advice, notification assessment, privileged communication | Lộ thông tin bị giới hạn hoặc ảnh hưởng xử lý pháp lý |
-| **Employee data** | Personnel records, disciplinary details, identity investigations | Lộ dữ liệu nhân sự và gây tổn hại cá nhân |
+| **Authentication secrets** | Passwords, API keys, bearer/refresh tokens, cookies, private keys | Account takeover or persistent unauthorized access |
+| **Recovery factors** | MFA recovery codes, reset links, backup codes | Bypassing identity controls |
+| **Personal data** | Emails, phones, addresses, national IDs, person-linked IPs | Privacy violations, identity exposure |
+| **Payment/financial data** | Card data, transaction payloads, bank references | Fraud, financial data breach |
+| **Customer content** | Request/response bodies, attachments, support transcripts | Customer and cross-tenant exposure |
+| **Security telemetry** | IOCs, detection logic, EDR details, exploit indicators | Helps actors evade detection or exploit further |
+| **Infrastructure details** | Internal endpoints, admin URLs, topology, role names | Easier attack-surface mapping |
+| **Forensic material** | Memory dumps, disk images, malware samples, raw audit exports | Dense sensitive contents, hard to control |
+| **Legal/privacy material** | Legal advice, notification assessments, privileged comms | Exposes restricted guidance or harms legal handling |
+| **Employee data** | HR records, disciplinary notes, identity inquiries | Employee data leak and personal harm |
 
-Không phải mọi IP, user ID hoặc IOC đều có cùng mức nhạy cảm. Phân loại dựa trên dữ liệu thực tế và policy; tránh cả hai thái cực **chia sẻ hết** và **che mọi thứ đến mức không thể ứng phó**.
+Not every IP, user ID, or IOC shares identical sensitivity. Classify by real content and policy, avoiding both **dumping everything** and **redacting so aggressively nobody can respond**.
 
-## 7. Dùng reference an toàn thay cho secret và raw evidence
+## 7. Using Safe References Instead of Secrets and Raw Evidence
 
-Một reference có thể chỉ ra **vị trí và phạm vi dữ liệu** mà người có quyền có thể truy cập.
+A reference points to **where authorized people can retrieve scoped data**.
 
-### 7.1. Ví dụ không an toàn và cách thay thế
+### 7.1. Unsafe Snippets vs. Safe Alternatives
 
-| Không nên gửi trong kênh chung | Cách thay thế |
+| Avoid Sending in Shared Channels | Replace With |
 | --- | --- |
 | `Authorization: Bearer [raw-token]` | `credential_ref=payments/provider-b/v2`, `auth_failure_count=...` |
-| Toàn bộ customer request body | `request_ref=REQ-...`, `field_class=payment_metadata`, bản trích đã duyệt |
+| Full customer request body | `request_ref=REQ-...`, `field_class=payment_metadata`, approved excerpt |
 | Raw database export | `evidence_ref=EVD-...`, `cohort=region-a`, `time_window=...` |
-| Private key/certificate bundle chứa private key | `key_version_ref=KMS/...`, `rotation_status=...` |
-| File memory dump | `forensic_artifact_ref=CASE/...`, `collection_status=...` |
-| Ảnh chụp có email/tenant IDs | Screenshot đã redacted hoặc metric tổng hợp |
-| Link mở công khai | Link có xác thực, scope, expiry và access audit theo policy |
+| Private key/certificate bundle with private key | `key_version_ref=KMS/...`, `rotation_status=...` |
+| Memory dump file | `forensic_artifact_ref=CASE/...`, `collection_status=...` |
+| Screenshot showing emails/tenant IDs | Redacted screenshot or aggregated metrics |
+| Open public link | Authenticated, scoped, expiring, audited link per policy |
 
-### 7.2. Mẫu thông điệp điều phối đã làm sạch
+### 7.2. Sanitized Coordination Message Template
 
 ```text
 INCIDENT: SEC-2026-018
 SERVICE: checkout-callback
 REGION: region-a
-OBSERVED: authentication failures tăng từ 09:12Z
-IMPACT: callback completion giảm ở cohort đã xác định
-ACTION: SRE kiểm tra consumer version và kết nối provider
-SECURITY: kiểm tra access event theo evidence ref EVD-2026-042
+OBSERVED: authentication failures rising since 09:12Z
+IMPACT: callback completion degraded in identified cohort
+ACTION: SRE verifying consumer version and provider connectivity
+SECURITY: inspecting access events via evidence ref EVD-2026-042
 OWNER: payments-sre-oncall / security-incident-lead
 NEXT UPDATE: 09:30Z
 
 Sensitive payloads and credentials remain in the restricted case store.
 ```
 
-Mẫu này vẫn nêu rõ service, vùng, triệu chứng, hành động và owner. Người cần raw evidence sẽ xin quyền theo case process.
+This message still specifies service, region, symptom, actions, and owners. Anyone needing raw evidence requests access via the case workflow.
 
-### 7.3. Reference không phải bí mật thứ hai
+### 7.3. A Reference Must Not Become a Second Secret
 
-Một URI/reference có thể trở thành nhạy cảm nếu nó:
+A URI/reference becomes sensitive itself if it:
 
-- Chứa signed query string hoặc bearer token.
-- Cho phép truy cập file mà không xác thực.
-- Lộ tenant/customer IDs hoặc đường dẫn quản trị.
-- Có quyền truy cập lâu dài và dễ chuyển tiếp.
-- Có thể đoán hoặc enumerate để truy cập tài liệu khác.
+- Embeds signed query strings or bearer tokens.
+- Grants unauthenticated file access.
+- Exposes tenant/customer IDs or admin paths.
+- Carries long-lived, easily forwarded access rights.
+- Can be guessed or enumerated to reach other records.
 
-Dùng **reference không mang quyền truy cập** khi có thể; xác thực và phân quyền ở hệ đích. Nếu signed link là bắt buộc, áp scope, expiry, recipient restrictions và audit theo policy.
+Use **non-credentialed references** wherever possible, enforcing authentication and authorization at the target system. If signed links are unavoidable, enforce narrow scope, short expiry, recipient limits, and audits per policy.
 
-## 8. Kênh chat và bridge: kiểm tra thành viên trước khi chia sẻ
+## 8. Chat Channels and Bridges: Check Membership Before Sharing
 
-Một channel được tạo cho incident có thể tự động kế thừa membership từ nhóm lớn. Trước khi đưa thông tin restricted vào, kiểm tra:
+An incident channel often auto-inherits membership from broad teams. Before sharing restricted details, check:
 
-- Ai đang là thành viên và vai trò của họ?
-- Có guest, contractor, vendor hoặc tài khoản liên kết ngoài không?
-- Bot nào có quyền đọc, lưu hoặc chuyển tiếp nội dung?
-- Channel có được đồng bộ tới mobile, email, transcript hoặc data lake không?
-- Thành viên có thể export, tạo public link hoặc mời người khác không?
-- Lịch sử có còn hiển thị cho người vừa được thêm không?
-- Khi đóng incident, ai review và thu hồi membership?
+- Who are current members and their roles?
+- Are guests, contractors, vendors, or external federated accounts present?
+- Which bots have read, store, or forward rights?
+- Does the channel sync to mobile apps, email, transcripts, or data lakes?
+- Can members export history, create public links, or invite others?
+- Can newly added members read prior message history?
+- When the incident closes, who reviews and revokes membership?
 
-### 8.1. Không dùng số lượng người làm thước đo hiệu quả
+### 8.1. Do Not Measure Effectiveness by Headcount
 
-Mời toàn bộ engineering vào một channel có thể tăng tốc ở một số việc, nhưng đồng thời làm tăng số bản sao, notification và người phải kiểm soát. Tốt hơn là:
+Adding all of engineering to one channel speeds up some lookups while multiplying copies, notifications, and access risks. Better structure:
 
-- Một channel điều phối với status/action đã làm sạch.
-- Một nhóm restricted cho các trao đổi Security cần thiết.
-- Evidence store cho bản gốc và file nhạy cảm.
-- Các owner được mời theo nhiệm vụ, có thời hạn review.
+- One coordination channel with sanitized status/actions.
+- One restricted group for essential Security discussions.
+- An evidence vault for originals and sensitive files.
+- Task-bound owners invited with review expiries.
 
-Nếu tổ chức có mô hình khác, điều quan trọng là **quyền và nội dung phải khớp nhau**, không phải số channel.
+Organizations vary; what matters is **permissions matching content**, not channel counts.
 
-## 9. Bot, webhook, transcript và notification cũng là người nhận
+## 9. Bots, Webhooks, Transcripts, and Notifications Are Recipients Too
 
-Khi người dùng gửi tin nhắn, nội dung có thể được xử lý bởi nhiều hệ phụ trợ.
+Every message posted may pass through multiple downstream systems.
 
-| Thành phần | Câu hỏi cần kiểm tra |
+| Component | Questions to Check |
 | --- | --- |
-| **Chat bot** | Bot có đọc toàn channel, lưu message hoặc chuyển tới API bên ngoài? |
-| **Webhook** | Destination có được duyệt, xác thực và kiểm soát quyền? |
-| **Search/index** | Nội dung có được lập chỉ mục lâu hơn retention của channel? |
-| **Email digest** | Notification có gửi raw text tới mailbox/thiết bị khác? |
-| **Mobile preview** | Secret/PII có hiện trên màn hình khóa? |
-| **Recording/transcript** | Bridge có ghi âm/chuyển giọng nói thành văn bản và lưu ở đâu? |
-| **Analytics/export** | Admin hoặc connector có thể export toàn bộ lịch sử? |
-| **Backup/retention** | Xóa message có xóa bản sao và backup không? |
-| **AI/automation integration** | Connector nào có quyền đọc, tóm tắt hoặc lưu nội dung? |
-| **Guest federation** | Nội dung có được chia sẻ qua workspace/tổ chức khác? |
+| **Chat bots** | Does the bot read the whole channel, store messages, or call external APIs? |
+| **Webhooks** | Are destinations approved, authenticated, and access-controlled? |
+| **Search/indexing** | Are messages indexed longer than channel retention? |
+| **Email digests** | Do notifications ship raw text to external mailboxes/devices? |
+| **Mobile previews** | Could secrets/PII appear on locked phone screens? |
+| **Recordings/transcripts** | Does the bridge record audio/transcribe text, and where is it stored? |
+| **Analytics/exports** | Can admins or connectors export full histories? |
+| **Backups/retention** | Does deleting a message delete copies and backups? |
+| **AI/automation integrations** | Which connectors read, summarize, or store channel text? |
+| **Guest federation** | Is content mirrored into external workspaces/orgs? |
 
-Không mặc định bot nội bộ an toàn chỉ vì được cài bởi admin. Mọi integration có quyền đọc incident channel cần owner, purpose, data handling, retention, access review và phương án revoke.
+Never assume internal bots are harmless merely because an admin installed them. Every channel-reading integration needs an owner, purpose, data-handling rules, retention, access reviews, and revocation steps.
 
-### 9.1. Notification preview
+### 9.1. Notification Previews
 
-Ngay cả khi người nhận mở ứng dụng bằng MFA, preview trên màn hình khóa hoặc email digest có thể hiển thị nội dung nhạy cảm. Với channel restricted, cấu hình preview/notification theo policy và **không đưa raw secret/PII vào tiêu đề hoặc dòng đầu tin nhắn**.
+Even when recipients unlock apps with MFA, lock-screen previews or email digests can expose sensitive text. For restricted channels, tighten preview/notification settings per policy and **never place raw secrets/PII in titles or opening lines**.
 
-## 10. Ticket, issue tracker và tài liệu dùng chung
+## 10. Tickets, Issue Trackers, and Shared Documents
 
-Ticket thường có vòng đời dài hơn chat và được chuyển nhóm. Một issue có thể được chia sẻ với vendor, link vào release notes hoặc index trên hệ thống tìm kiếm.
+Tickets outlive chats and move across teams. Issues may be exposed to vendors, linked in release notes, or indexed in search.
 
-Trước khi ghi nội dung:
+Before writing details:
 
-- Chọn project/space có quyền đúng.
-- Kiểm tra watchers, subscribers, guest và integration.
-- Dùng summary đã làm sạch và evidence reference.
-- Không đính kèm raw logs hoặc dump nếu kho case chuyên dụng đã có.
-- Ghi approval/change ID và owner, không ghi credential.
-- Kiểm tra lịch sử edit, attachment version, comment visibility và export.
-- Khi ticket chuyển nhóm, review lại quyền và nội dung nhạy cảm.
+- Pick a project/space with proper access controls.
+- Check watchers, subscribers, guests, and integrations.
+- Use sanitized summaries and evidence references.
+- Never attach raw logs or dumps if dedicated case vaults exist.
+- Record approval/change IDs and owners, never credentials.
+- Watch edit histories, attachment versions, comment visibility, and exports.
+- When tickets transfer teams, re-check permissions and sensitive fields.
 
-### 10.1. Mẫu ticket hành động
+### 10.1. Actionable Ticket Template
 
 ```text
 Title: Verify callback authentication failures after credential change
@@ -268,91 +268,91 @@ Acceptance:
 - Callback completion and pending reconciliation checked.
 ```
 
-Ticket đủ để điều phối. Nếu người thực hiện cần xem evidence gốc, họ sử dụng access request có audit thay vì mở rộng quyền của cả ticket.
+The ticket coordinates action cleanly. If executors need raw evidence, they submit audited access requests rather than opening permissions on the whole ticket.
 
-## 11. Email và trao đổi với đối tác
+## 11. Email and Partner Communications
 
-Email dễ bị forward, auto-archive, gửi nhầm người hoặc nằm trong mailbox có quyền khác với incident channel. Với nội dung nhạy cảm:
+Email easily gets forwarded, auto-archived, misaddressed, or stored in mailboxes with different permissions than incident channels. For sensitive matters:
 
-1. Xác thực người nhận qua contact đã lưu hoặc portal chính thức.
-2. Dùng recipient tối thiểu; kiểm tra CC/BCC và mailing lists.
-3. Không đính kèm secret, raw forensic export hoặc customer dump nếu không có quy trình chia sẻ được duyệt.
-4. Dùng reference và time window cụ thể.
-5. Chọn secure portal/transfer channel nếu cần artifact.
-6. Xác định retention, người nhận, quyền tải và nghĩa vụ xóa/chuyển giao.
-7. Ghi lại ai gửi, ai nhận, approval và thời điểm.
-8. Nếu gửi nhầm, kích hoạt quy trình incident riêng cho disclosure và đánh giá bản sao/recipient.
+1. Verify recipients via pre-saved contacts or official portals.
+2. Minimize recipients; double-check CC/BCC and mailing lists.
+3. Omit secrets, raw forensic exports, and customer dumps unless an approved sharing flow applies.
+4. Use specific references and time windows.
+5. Choose secure portals/transfers when artifacts are needed.
+6. Clarify retention, authorized viewers, download rights, and deletion/transfer duties.
+7. Log sender, recipients, approval, and timestamp.
+8. If misdirected, trigger a disclosure incident workflow assessing copies and recipients.
 
-**Không coi “đã mã hóa email” là đủ.** Cần xem người nhận, endpoint, key management, quyền forward, file storage và audit.
+**Never treat "encrypted email" as enough.** Check endpoints, recipients, key management, forwarding rights, file storage, and audits.
 
-### 11.1. Mẫu trao đổi với đối tác
+### 11.1. Partner Outreach Template
 
 ```text
 Subject: Coordination request — integration reference INT-042
 
-Chúng tôi đang điều tra một vấn đề xác thực liên quan đến
-integration INT-042 trong khoảng 09:00–09:30 UTC.
+We are investigating an authentication issue involving
+integration INT-042 during 09:00–09:30 UTC.
 
-Đề nghị đầu mối được ủy quyền:
-- Đối chiếu request references: REQ-... / REQ-...
-- Xác nhận trạng thái key identifier: KEY-REF-...
-- Bảo toàn audit records trong time window nêu trên.
-- Cung cấp thời điểm revoke có hiệu lực và session semantics.
-- Chỉ định technical/security owner cho việc phối hợp.
+Please have an authorized contact:
+- Cross-check request references: REQ-... / REQ-...
+- Confirm status of key identifier: KEY-REF-...
+- Preserve audit records within the window above.
+- Provide revocation effective timing and session semantics.
+- Designate a technical/security owner for coordination.
 
-Chúng tôi chưa kết luận phạm vi truy cập dữ liệu.
-Vui lòng phản hồi qua portal/kênh đã xác thực theo thỏa thuận.
+We have not concluded data access scope.
+Please reply via our agreed authenticated portal/channel.
 Incident reference: SEC-2026-018
 ```
 
-Không đưa API key, password hoặc dữ liệu khách hàng vào email để “giúp đối tác tra nhanh”.
+Never put live API keys, passwords, or customer records into emails to "help the partner look faster."
 
-## 12. Kênh bị nghi xâm nhập: ngừng tin cậy và xác minh ngoài băng
+## 12. Suspected Channel Compromise: Stop Trusting and Verify Out-of-Band
 
-Nếu incident liên quan SSO, chat, email, ticket, paging hoặc collaboration platform, những chỉ thị trong kênh có thể bị giả mạo hoặc đọc bởi đối tượng không được phép.
+If an incident involves SSO, chat, email, ticketing, paging, or collaboration platforms, messages inside those channels may be spoofed or read by unauthorized actors.
 
-### 12.1. Dấu hiệu cần đánh giá
+### 12.1. Signals to Evaluate
 
-- Thành viên hoặc guest được thêm bất thường.
-- Bot/webhook mới có quyền đọc hoặc forward nội dung.
-- Có thay đổi retention/export hoặc access policy không được phê duyệt.
-- Tin nhắn yêu cầu gửi secret, bật quyền admin hoặc tắt logging.
-- Một người tự nhận là approver nhưng danh tính không xác minh được.
-- Notification/audit của nền tảng mất hoặc thay đổi bất thường.
-- Có dấu hiệu session/token của người điều phối bị chiếm.
+- Unusual members or guests added.
+- New bots/webhooks reading or forwarding messages.
+- Unapproved retention/export or access policy changes.
+- Messages demanding secrets, admin grants, or disabling logging.
+- Someone claiming approver status whose identity cannot be verified.
+- Platform notifications/audits missing or altered unusually.
+- Signs a coordinator's session/token was hijacked.
 
-### 12.2. Phản ứng phù hợp
+### 12.2. Appropriate Response
 
-1. Báo SIL/IC qua đường liên lạc dự phòng đã xác thực.
-2. Tạm dừng chia sẻ dữ liệu nhạy cảm qua kênh nghi vấn.
-3. Xác minh danh tính và authority của người yêu cầu thao tác nhạy cảm qua contact độc lập.
-4. Kiểm tra membership, sessions, bot, webhook, export và audit của nền tảng.
-5. Chuyển coordination sang kênh dự phòng đã chuẩn bị.
-6. Bảo toàn audit và evidence theo playbook.
-7. Đánh giá secret/PII đã được gửi trong thời gian nghi vấn; rotate/revoke khi cần.
-8. Chỉ đưa kênh cũ trở lại sử dụng sau khi owner xác minh và phê duyệt.
+1. Alert SIL/IC via authenticated out-of-band backup contact.
+2. Pause sharing sensitive data in the suspect channel.
+3. Verify identity and authority for sensitive requests via independent contacts.
+4. Inspect platform membership, sessions, bots, webhooks, exports, and audits.
+5. Shift coordination to the pre-prepared backup channel.
+6. Preserve audits and evidence per playbook.
+7. Assess secrets/PII shared during the suspect window; rotate/revoke as needed.
+8. Return to the primary channel only after owner verification and approval.
 
-Không gửi thông tin nhạy cảm sang một channel mới chỉ vì channel cũ có vấn đề; **kênh dự phòng phải được xác thực trước**.
+Never dump sensitive data into a fresh ad-hoc channel just because the old one failed; **backup channels must be pre-authenticated**.
 
-## 13. Redaction: tạo bản chia sẻ an toàn từ dữ liệu gốc
+## 13. Redaction: Creating Safe Shares From Raw Data
 
-Redaction là loại bỏ hoặc thay thế phần dữ liệu không cần cho mục đích chia sẻ. Nó phải được thực hiện trên **bản dẫn xuất**, giữ bản gốc theo quy trình và ghi rõ nguồn.
+Redaction removes or masks fields unnecessary for sharing. Perform it on **derived copies**, preserving originals per workflow and citing sources.
 
-### 13.1. Quy trình redaction
+### 13.1. Redaction Process
 
-1. Xác định người nhận và câu hỏi họ cần trả lời.
-2. Chọn trường cần thiết; bỏ các trường không liên quan.
-3. Thay trực tiếp identifiers bằng reference/alias khi đủ.
-4. Che secret, PII và payload nhạy cảm theo policy.
-5. Kiểm tra hidden metadata, comments, embedded objects, thumbnails, OCR/text layer và file name.
-6. Một người có thẩm quyền review bản dẫn xuất nếu rủi ro cao.
-7. Ghi nguồn, version, redaction method, người tạo, người duyệt và người nhận.
-8. Chia sẻ qua kênh có access control và audit.
-9. Khi facts thay đổi, tạo version mới; không chỉnh bản gốc.
+1. Define recipients and the question they must answer.
+2. Select needed fields; drop irrelevant fields.
+3. Swap direct identifiers for references/aliases where sufficient.
+4. Mask secrets, PII, and sensitive payloads per policy.
+5. Inspect hidden metadata, comments, embedded objects, thumbnails, OCR/text layers, and filenames.
+6. Require authorized review for high-risk derivatives.
+7. Record source, version, redaction method, creator, approver, and recipients.
+8. Share over access-controlled, audited channels.
+9. When facts change, cut a new version rather than editing originals.
 
-### 13.2. Ví dụ trước và sau
+### 13.2. Before and After Example
 
-**Raw record — chỉ trong kho được phân quyền:**
+**Raw record — strictly inside access-controlled vault:**
 
 ```json
 {
@@ -367,7 +367,7 @@ Redaction là loại bỏ hoặc thay thế phần dữ liệu không cần cho 
 }
 ```
 
-**Bản trích cho kênh phối hợp:**
+**Excerpt for coordination channel:**
 
 ```json
 {
@@ -382,159 +382,159 @@ Redaction là loại bỏ hoặc thay thế phần dữ liệu không cần cho 
 }
 ```
 
-Bản trích không chứa email hoặc cookie. Tuy nhiên, `request_ref` và `tenant_scope` vẫn có thể nhạy cảm trong một số tổ chức; chỉ chia sẻ với người cần biết và có quyền.
+The excerpt omits emails and cookies. Even so, `request_ref` and `tenant_scope` may remain sensitive in some organizations; share only with authorized people who need to know.
 
-### 13.3. Redaction sai có thể tạo rủi ro mới
+### 13.3. Flawed Redaction Creates New Risks
 
-- Che bằng hình chữ nhật nhưng văn bản vẫn copy được.
-- Xóa cột hiển thị nhưng giữ hidden sheets trong spreadsheet.
-- Cắt screenshot nhưng metadata/file history vẫn có dữ liệu gốc.
-- Dùng hash không khóa cho email/phone dễ bị dò.
-- Thay ID bằng alias nhưng dùng cùng alias công khai ở nhiều tài liệu, tạo khả năng liên kết danh tính.
-- Redact quá mức làm mất timestamp, outcome hoặc context cần điều tra.
+- Covering text with black rectangles that remain copyable underneath.
+- Deleting visible columns while leaving hidden spreadsheet tabs intact.
+- Cropping screenshots while metadata/file history keeps the original image.
+- Unsalted hashes of emails/phones easily reversed.
+- Reusing public aliases across documents, enabling identity correlation.
+- Over-redacting timestamps, outcomes, or context needed for investigation.
 
-Dùng công cụ được kiểm thử và kiểm tra **artifact sau khi xuất**, không chỉ bản preview trong editor.
+Use tested tools and inspect **the exported artifact**, not just the editor preview.
 
-## 14. Nếu secret hoặc dữ liệu nhạy cảm đã bị gửi nhầm
+## 14. When Secrets or Sensitive Data Are Posted by Mistake
 
-Đây là một sự kiện cần xử lý có hệ thống. Đừng chỉ xóa tin nhắn rồi cho rằng đã xong.
+Handle accidental disclosures systematically. Never merely delete the message and move on.
 
-### 14.1. Các bước ứng phó
+### 14.1. Response Steps
 
-1. **Ngừng lan truyền:** không quote, forward hoặc paste lại nội dung.
-2. **Báo đúng owner:** Security Incident Lead, incident commander và data/secret owner theo loại thông tin.
-3. **Hạn chế quyền truy cập:** channel/file/link/membership theo quy trình và thẩm quyền; không xóa audit cần điều tra.
-4. **Giữ bằng chứng phù hợp:** message reference, thời gian, recipient/membership, bot/export/notification scope; hạn chế lưu raw secret trong hồ sơ rộng.
-5. **Đánh giá mức độ lộ:** secret còn active? ai đã xem/tải? bot nào nhận? retention/backup nào có bản sao?
-6. **Containment:** revoke/rotate credential hoặc session nếu có rủi ro; xử lý PII theo quy trình dữ liệu.
-7. **Đánh giá nghĩa vụ:** Privacy/Legal/Compliance tham gia nếu loại dữ liệu/sự kiện yêu cầu.
-8. **Thông báo đúng người:** người nhận cần biết cách xử lý bản sao; dùng kênh đã xác thực.
-9. **Xác minh:** audit quyền, usage cũ, các bản copy và tình trạng hệ thống.
-10. **Học tập:** ghi timeline, nguyên nhân hệ thống và action items; không đổ lỗi người paste nếu quy trình/công cụ khuyến khích hành vi đó.
+1. **Stop propagation:** do not quote, forward, or re-paste contents.
+2. **Notify owners:** Security Incident Lead, IC, and data/secret owners by info type.
+3. **Restrict access:** lock channel/file/link/membership per policy and authority without destroying needed audits.
+4. **Preserve appropriate evidence:** message reference, timestamp, recipients/members, bot/export/notification scope; avoid storing raw secrets in broad case notes.
+5. **Assess exposure:** is the secret active? who viewed/downloaded? which bots ingested it? which retention/backups hold copies?
+6. **Containment:** revoke/rotate credentials or sessions if risky; handle PII per data workflows.
+7. **Assess obligations:** involve Privacy/Legal/Compliance if required by data type/event.
+8. **Notify affected parties:** tell recipients how to dispose of copies over authenticated channels.
+9. **Verify:** audit permissions, past usage, copies, and system health.
+10. **Learn:** log timeline, systemic causes, and action items; avoid blaming individuals when workflows/tools encourage pasting.
 
-### 14.2. Không tự xóa sạch lịch sử
+### 14.2. Do Not Unilaterally Wipe History
 
-Xóa message khỏi channel có thể là một biện pháp hạn chế hiển thị theo quy trình, nhưng cần biết hệ thống lưu bản sao ở đâu và audit thế nào. Người ứng phó không nên tự xóa toàn bộ log, backup hoặc evidence để “không ai nhìn thấy”. Hành động containment và bảo toàn bằng chứng phải được phối hợp.
+Removing a chat message may limit UI visibility per workflow, yet teams must check where copies and audits live. Responders must not wipe entire logs, backups, or evidence just so "nobody sees it." Coordinate containment with evidence preservation.
 
-### 14.3. Khi nội dung là credential
+### 14.3. When Exposed Content Is a Credential
 
-Nếu token/password/private key có thể còn hiệu lực, đánh giá **revoke/rotation theo mức rủi ro**. Việc một người có thể đã nhìn thấy chưa chứng minh họ sử dụng trái phép, nhưng cũng không phải lý do để giữ credential đang có nguy cơ. Xem issuer semantics, session/token đã cấp và consumer dependency; không paste secret sang một kênh khác để nhờ xác minh.
+If tokens/passwords/private keys may still work, evaluate **risk-based revocation/rotation**. Viewing by an employee does not prove abuse, yet never justifies leaving an exposed credential live. Check issuer semantics, issued sessions/tokens, and consumer dependencies; never paste the secret into another channel to verify it.
 
-## 15. Quyền thành viên, guest và vòng đời incident channel
+## 15. Membership, Guests, and Incident Channel Lifecycles
 
-Một incident channel có thể cần mở rộng trong vài giờ nhưng không nên giữ nguyên membership mãi.
+An incident channel may grow rapidly for hours, yet membership must not stay open forever.
 
-### 15.1. Trước khi thêm thành viên
+### 15.1. Before Adding Members
 
-- Xác minh danh tính và vai trò.
-- Ghi mục đích cần tham gia.
-- Chọn đúng channel theo classification.
-- Xác định họ có cần xem lịch sử trước khi được thêm không.
-- Kiểm tra guest/federation và bot liên quan.
-- Nếu chỉ cần status, cung cấp summary thay vì thêm vào restricted channel.
+- Verify identity and role.
+- Record purpose for joining.
+- Pick the right channel by classification.
+- Decide whether they need pre-join message history.
+- Check guests/federation and connected bots.
+- If they only need status, share summaries rather than adding to restricted channels.
 
-### 15.2. Khi đổi ca hoặc kết thúc
+### 15.2. At Shift Changes or Closure
 
-- Cập nhật owner và người nhận handoff.
-- Thu hồi quyền của người không còn nhiệm vụ.
-- Review guest, vendor và integration membership.
-- Kiểm tra link chia sẻ/download còn hiệu lực.
-- Chuyển decision/timeline sang incident record chính thức.
-- Lưu giữ nội dung theo retention policy.
-- Đóng hoặc chuyển channel theo quy trình; không tự ý xóa khi còn hold.
+- Update owners and handoff recipients.
+- Revoke access for people rotating off.
+- Review guest, vendor, and integration memberships.
+- Check active share/download links.
+- Move decisions/timelines into official incident records.
+- Retain contents per retention policy.
+- Close or archive channels per workflow; never delete while preservation holds apply.
 
-### 15.3. Access review có chủ sở hữu
+### 15.3. Owner-Tracked Access Reviews
 
-| Thời điểm | Việc cần làm | Owner |
+| Timing | Required Action | Owner |
 | --- | --- | --- |
-| Khi mở incident | Xác nhận membership và classification | IC/Security |
-| Khi thêm người | Ghi purpose, scope, approver | Channel/case owner |
-| Mỗi lần đổi ca | Review quyền và người nhận handoff | IC/Scribe |
-| Khi có vendor/guest | Xác minh hợp đồng, identity và expiry | Partner Owner/Security |
-| Khi đóng incident | Thu hồi quyền không còn cần, review export | Case owner |
-| Theo retention cycle | Kiểm tra quyền, archive, hold và disposition | Records/Security/Platform |
+| On incident open | Confirm membership and classification | IC/Security |
+| On adding someone | Log purpose, scope, approver | Channel/case owner |
+| Every shift handoff | Review permissions and incoming leads | IC/Scribe |
+| With vendors/guests | Verify contracts, identities, expiries | Partner Owner/Security |
+| On incident closure | Revoke unneeded access, review exports | Case owner |
+| Per retention cycle | Check access, archives, holds, disposition | Records/Security/Platform |
 
-## 16. DLP, secret scanning và tự động hóa: lớp hỗ trợ, không thay phán đoán
+## 16. DLP, Secret Scanning, and Automation: Aids, Not Substitutes for Judgment
 
-Một số công cụ có thể phát hiện pattern như private key, token, email hoặc số thẻ. Chúng giúp giảm lỗi nhưng không đảm bảo mọi thông tin nhạy cảm đều bị phát hiện.
+Automated scanners detect patterns like private keys, tokens, emails, or card numbers. They cut human error yet cannot catch every sensitive disclosure.
 
-### 16.1. Kiểm soát tự động hữu ích
+### 16.1. Helpful Automated Controls
 
-- Secret scanning trước khi gửi/push/upload.
-- DLP rules cho credential và loại PII được tổ chức xác định.
-- Cảnh báo khi public link hoặc guest được thêm vào restricted space.
-- Chặn hoặc yêu cầu approval với export lớn.
-- Phát hiện bot/webhook mới có quyền đọc channel.
-- Cảnh báo raw file upload vào channel không được phân loại.
-- Cảnh báo membership/retention/ACL thay đổi bất thường.
-- Notification preview được giới hạn ở channel nhạy cảm.
-- Audit log về access attempt, export, download và sharing.
+- Secret scanning prior to send/push/upload.
+- DLP rules for credentials and organization-defined PII classes.
+- Alerts when public links or guests enter restricted spaces.
+- Blocking or gating large exports behind approval.
+- Detecting new bots/webhooks granted channel-read rights.
+- Alerting on raw file uploads in unclassified channels.
+- Alerting on unusual membership/retention/ACL edits.
+- Restricting notification previews on sensitive channels.
+- Audit logs for access attempts, exports, downloads, and shares.
 
-### 16.2. Giới hạn của DLP
+### 16.2. Limitations of DLP
 
-- Token tùy biến hoặc secret bị chia nhỏ có thể không match rule.
-- False positive có thể chặn log/ID hợp lệ.
-- Dữ liệu trong ảnh, PDF, archive hoặc file mã hóa khó quét hơn.
-- DLP chỉ thấy kênh được tích hợp; không thấy ảnh chụp bằng camera hoặc copy thủ công sang thiết bị khác.
-- Một message không chứa chuỗi secret vẫn có thể tiết lộ topology hoặc IOC nhạy cảm.
-- Công cụ quét có thể cần quyền đọc nội dung; bản thân integration cũng cần quản lý dữ liệu.
+- Custom tokens or split secrets may evade regex rules.
+- False positives can block valid logs/IDs.
+- Content inside images, PDFs, archives, or encrypted files is harder to scan.
+- DLP sees only integrated channels—not phone photos or manual copies to external devices.
+- Messages lacking secret strings can still leak sensitive topology or IOCs.
+- Scanners themselves require content-read permissions and data governance.
 
-Thiết kế phải cân bằng **ngăn rò rỉ, false positives, tính sẵn sàng và quyền riêng tư**. Dùng policy có owner, thử nghiệm, audit và quy trình override được duyệt; không tắt DLP diện rộng vì một false positive trong incident.
+Design controls balancing **leak prevention, false positives, availability, and privacy**. Use owned, tested, audited rules with approved overrides; never disable DLP broadly due to one false positive mid-incident.
 
-## 17. Bảo vệ dữ liệu trong screenshot, recording và chia sẻ màn hình
+## 17. Protecting Data in Screenshots, Recordings, and Screen Shares
 
-Ảnh và video thường bị xem nhẹ vì người dùng nghĩ chỉ là hình minh họa.
+Images and video are frequently underestimated as "just illustrations."
 
-### 17.1. Trước khi chụp/chia sẻ
+### 17.1. Before Capturing/Sharing
 
-- Đóng tab hoặc cửa sổ có dữ liệu không liên quan.
-- Ẩn secret manager, password manager, customer records và browser URL có token.
-- Xóa notification preview có nội dung nhạy cảm.
-- Chỉ hiển thị phần màn hình cần giải thích.
-- Kiểm tra tên file, metadata và lịch sử clipboard.
-- Nếu cần raw visual evidence, lưu vào kho case được phê duyệt; tạo bản chia sẻ đã xử lý.
+- Close unrelated tabs and windows.
+- Hide secret managers, password managers, customer records, and token-bearing URLs.
+- Clear sensitive notification previews.
+- Crop/capture only the exact window/region needed.
+- Check filenames, metadata, and clipboard history.
+- If raw visual evidence is needed, save it to the approved case vault and create sanitized shares.
 
-### 17.2. Ghi âm và transcript
+### 17.2. Recordings and Transcripts
 
-Bridge recording có thể thu giọng nói, tên, dữ liệu khách hàng, legal advice và nội dung nhạy cảm. Trước khi bật recording:
+Bridge recordings capture voices, names, customer details, legal counsel, and sensitive discussions. Before enabling recording:
 
-- Kiểm tra chính sách, quyền thông báo và yêu cầu áp dụng.
-- Xác định người có quyền truy cập, retention và mục đích.
-- Dùng transcript đã làm sạch khi chỉ cần action/decision.
-- Không gửi transcript raw cho toàn bộ người tham gia mặc định.
-- Kiểm tra bot ghi âm, nơi lưu, vendor và quyền export.
-- Ghi quyết định/owner vào incident timeline chính thức.
+- Check policy, notification consent, and applicable rules.
+- Define authorized viewers, retention, and purpose.
+- Use sanitized transcripts when only actions/decisions are needed.
+- Never distribute raw transcripts to all attendees by default.
+- Check recording bots, storage locations, vendors, and export rights.
+- Record decisions/owners into the official timeline.
 
-Nếu recording không được phép hoặc không cần thiết, dùng scribe ghi quyết định và action theo policy.
+When recording is prohibited or unneeded, rely on a scribe logging decisions and actions per policy.
 
-## 18. Data minimization trong log và observability
+## 18. Data Minimization in Logs and Observability
 
-Đừng đợi tới lúc có incident mới phát hiện application logs chứa quá nhiều dữ liệu.
+Do not wait for an incident to discover application logs store too much raw data.
 
-### 18.1. Các trường nên tránh log thô
+### 18.1. Fields to Avoid Logging Raw
 
-- Password, API key, bearer/refresh token, cookies.
-- Private key, recovery code, signed URL chứa credential.
-- Payment card data hoặc authentication data nhạy cảm.
-- Full request/response body nếu không cần.
-- PII không liên quan tới debugging hoặc yêu cầu audit.
-- Secret trong exception, query string, environment dump.
-- Nội dung người dùng có thể chứa dữ liệu nhạy cảm tự do.
+- Passwords, API keys, bearer/refresh tokens, cookies.
+- Private keys, recovery codes, credential-bearing signed URLs.
+- Payment card data or sensitive authentication values.
+- Full request/response bodies unless strictly necessary.
+- PII irrelevant to debugging or audit requirements.
+- Secrets inside exceptions, query strings, or environment dumps.
+- Free-form user text that may hold sensitive personal data.
 
-### 18.2. Thiết kế log hữu ích và an toàn
+### 18.2. Designing Useful, Safe Logs
 
-Ưu tiên:
+Prefer:
 
-- Principal reference thay raw credential.
-- Resource class và tenant scope thay toàn bộ payload.
-- Request reference không mang quyền truy cập.
-- Auth decision và enforcement outcome.
-- Version/config reference.
-- Timestamp nguồn và ingest time.
-- Trường phân loại, retention và source owner.
-- Correlation ID có giới hạn cardinality và không chứa PII.
+- Principal references over raw credentials.
+- Resource classes and tenant scopes over full payloads.
+- Non-privileged request references.
+- Auth decisions and enforcement outcomes.
+- Version/config references.
+- Source and ingest timestamps.
+- Classification, retention, and source-owner fields.
+- Bounded-cardinality correlation IDs free of PII.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -551,53 +551,53 @@ Ví dụ:
 }
 ```
 
-Đây là ví dụ cấu trúc, không phải chuẩn log chung. Trường reference vẫn cần phân loại; một số tổ chức có thể coi tenant scope hoặc request IDs là restricted.
+This is a structural sample, not a universal schema. Reference fields still need classification; some organizations classify tenant scopes or request IDs as restricted.
 
-## 19. Quyền truy cập: read, export, share và admin là các quyền khác nhau
+## 19. Access Rights: Read, Export, Share, and Admin Are Distinct
 
-Một thành viên có quyền xem status không nhất thiết được tải raw file. Người quản trị channel không mặc nhiên được xem mọi evidence. Phân biệt:
+Status readers must not automatically download raw files. Channel admins must not automatically view every piece of evidence. Separate:
 
-| Quyền | Khả năng | Kiểm soát cần xét |
+| Permission | Capability | Controls to Consider |
 | --- | --- | --- |
-| **Read status** | Xem incident update | Membership và audience |
-| **Read restricted detail** | Xem summary/IOC/technical findings | Need-to-know, case assignment |
-| **Read raw evidence** | Xem dữ liệu gốc | MFA, purpose, scope, audit |
-| **Export/download** | Tạo bản sao ra ngoài kho | Approval, recipient, DLP, expiry |
-| **Share/invite** | Cấp quyền cho người khác | Owner approval, guest policy, audit |
-| **Edit/delete message** | Thay đổi nội dung channel | History, retention, moderation policy |
-| **Change retention/ACL** | Thay chính sách lưu/quyền | Separation of duties, dual approval |
-| **Manage bot/webhook** | Cho integration đọc/chuyển nội dung | Owner, scopes, destination review |
-| **Admin platform** | Quản lý nền tảng collaboration | Không tự động đồng nghĩa được đọc nội dung; cần audit và policy |
+| **Read status** | View incident updates | Membership and audience |
+| **Read restricted detail** | View summaries/IOCs/technical findings | Need-to-know, case assignment |
+| **Read raw evidence** | View original data | MFA, purpose, scope, audits |
+| **Export/download** | Create external copies | Approval, recipient, DLP, expiry |
+| **Share/invite** | Grant access to others | Owner approval, guest policy, audits |
+| **Edit/delete messages** | Alter channel history | History preservation, retention, moderation |
+| **Change retention/ACL** | Alter storage/access rules | Separation of duties, dual approval |
+| **Manage bots/webhooks** | Let integrations read/forward | Owners, scopes, destination reviews |
+| **Admin platform** | Manage collaboration tooling | Does not imply content read; audit and govern |
 
-### 19.1. Break-glass
+### 19.1. Break-Glass
 
-Nếu incident khiến SSO hoặc hệ cấp quyền thông thường không hoạt động, sử dụng cơ chế break-glass đã chuẩn bị:
+If an incident disrupts SSO or normal authorization, use pre-built break-glass workflows:
 
-1. Trigger rõ và lý do truy cập.
-2. Xác minh người yêu cầu qua kênh độc lập.
-3. Approver có thẩm quyền, dual control khi phù hợp.
-4. Scope và thời hạn tối thiểu.
-5. Audit đầy đủ thao tác.
-6. Review và thu hồi quyền sau khẩn cấp.
+1. Clear trigger and access justification.
+2. Out-of-band requester verification.
+3. Authorized approver, dual control where appropriate.
+4. Minimal scope and duration.
+5. Full action auditing.
+6. Post-emergency review and revocation.
 
-Không tạo tài khoản chung không định danh hoặc gửi mật khẩu break-glass trong chat. Nếu identity provider cũng bị nghi xâm nhập, đánh giá trust boundary của chính cơ chế dự phòng.
+Never create anonymous shared accounts or send break-glass passwords in chat. If the identity provider itself is suspect, assess the backup mechanism's trust boundary.
 
-## 20. Phân vai Incident Command trong việc chia sẻ thông tin
+## 20. Incident Command Roles in Information Sharing
 
-| Vai trò | Trách nhiệm về thông tin |
+| Role | Information Sharing Responsibility |
 | --- | --- |
-| **Incident Commander** | Điều phối audience, status, decision và cadence; bảo đảm kênh chung chỉ có nội dung cần cho điều phối |
-| **Security Incident Lead** | Phân loại findings, IOC, risk và nội dung restricted; quyết định security scope theo thẩm quyền |
-| **Evidence/Forensics Lead** | Quản lý raw evidence, manifest, chain of custody và access request |
-| **SRE/Ops Lead** | Cung cấp service facts đã làm sạch, action, SLI và residual |
-| **Data/Privacy Owner** | Xác định data class, PII scope, mục đích xử lý và hạn chế chia sẻ |
-| **Legal/Compliance** | Xem xét nội dung/hold/obligation cần quyền riêng |
-| **Communications Lead** | Soạn nội dung phù hợp audience, kiểm tra bản redacted và publish theo quyền |
-| **Platform/Collaboration Owner** | Kiểm tra channel membership, bot, retention, export và audit |
-| **Scribe** | Ghi decision/reference/owner, không sao chép raw sensitive data vào timeline |
-| **Partner Liaison** | Chia sẻ đúng dữ liệu với vendor/partner theo hợp đồng và kênh được duyệt |
+| **Incident Commander** | Aligns audience, status, decisions, cadence; keeps shared channels limited to coordination essentials |
+| **Security Incident Lead** | Classifies findings, IOCs, risks, restricted details; governs security scope within authority |
+| **Evidence/Forensics Lead** | Manages raw evidence, manifests, chain of custody, access requests |
+| **SRE/Ops Lead** | Supplies sanitized service facts, actions, SLIs, and residuals |
+| **Data/Privacy Owner** | Defines data classes, PII scope, processing purposes, and sharing restrictions |
+| **Legal/Compliance** | Reviews privileged/hold/obligation materials requiring strict controls |
+| **Communications Lead** | Drafts audience-tailored copy, checks redactions, publishes under authority |
+| **Platform/Collaboration Owner** | Audits channel membership, bots, retention, exports, and logs |
+| **Scribe** | Logs decisions/references/owners without copying raw sensitive data into timelines |
+| **Partner Liaison** | Shares scoped data with vendors/partners per contracts and approved channels |
 
-### 20.1. Mẫu handoff đã làm sạch
+### 20.1. Sanitized Handoff Template
 
 ```text
 Incident: SEC-2026-018
@@ -614,24 +614,24 @@ Access: request raw evidence via case owner; do not paste into shared channel
 Next update: 09:30 UTC
 ```
 
-Handoff phải đủ để ca sau hành động mà không cần nhận raw data ngoài nhiệm vụ. Nếu ca sau cần thêm quyền, ghi access request và approver.
+Handoffs must let the incoming shift act without receiving out-of-scope raw data. If incoming responders need extra access, log access requests and approvers.
 
-## 21. Chia sẻ với khách hàng, vendor và cơ quan bên ngoài
+## 21. Sharing With Customers, Vendors, and External Authorities
 
-Kênh nội bộ và kênh bên ngoài có hợp đồng, quyền và mục đích khác nhau. Trước khi chia sẻ:
+Internal and external channels carry different contracts, permissions, and goals. Before sharing:
 
-- Xác định người nhận và authority qua contact chính thức.
-- Xác định mục đích, scope, loại dữ liệu và thời gian.
-- Kiểm tra có dữ liệu tenant khác hoặc bí mật của bên thứ ba.
-- Dùng bản trích/redacted nếu đủ.
-- Dùng portal hoặc kênh transfer được duyệt.
-- Ghi approval, recipient, timestamp, file version và retention.
-- Xác định bên nhận có được chuyển tiếp, sao chép hoặc giữ lại không.
-- Lưu phản hồi của họ với provenance và mức tin cậy.
+- Verify recipient and authority via official contacts.
+- Define purpose, scope, data classes, and timeframes.
+- Check for cross-tenant or third-party secrets.
+- Send excerpts/redactions whenever sufficient.
+- Use approved portals or secure transfer channels.
+- Log approval, recipient, timestamp, file version, and retention.
+- Clarify whether recipients may forward, copy, or retain files.
+- Store their replies with provenance and confidence levels.
 
-Với cơ quan quản lý hoặc nghĩa vụ thông báo, Privacy/Legal/Compliance xác định nội dung, thời hạn và người ký. Không tự gửi raw evidence vì nghĩ “càng nhiều càng tốt”.
+For regulators or mandatory notices, Privacy/Legal/Compliance decide content, deadlines, and signers. Never ship raw evidence thinking "more is better."
 
-### 21.1. Mẫu thông tin chia sẻ tối thiểu
+### 21.1. Minimal Sharing Template
 
 ```text
 Incident reference: SEC-2026-018
@@ -645,341 +645,341 @@ Excluded: raw credentials, unrelated customer records, other tenants
 Owner: partner-security-liaison
 ```
 
-## 22. Retention, archive và việc đóng kênh
+## 22. Retention, Archiving, and Closing Channels
 
-Một incident channel có thể chứa thông tin cần lưu theo policy, nhưng không phải tất cả nội dung đều cần giữ mãi.
+Incident channels often contain policy-governed records, yet not everything should stay live indefinitely.
 
-Phân biệt:
+Distinguish:
 
-- **Channel transcript:** trao đổi phối hợp và thông tin đã chia sẻ.
-- **Incident record:** timeline, decision, owner và status chính thức.
-- **Evidence archive:** bản gốc và manifest cần bảo toàn.
-- **Working copy:** artifact tạm cho phân tích.
-- **Published communication:** nội dung thực tế gửi khách hàng/đối tác/công chúng.
-- **Access audit:** membership, view, export, share và ACL changes.
+- **Channel transcript:** coordination chatter and shared updates.
+- **Incident record:** official timeline, decisions, owners, and states.
+- **Evidence archive:** protected originals and manifests.
+- **Working copies:** temporary analytical artifacts.
+- **Published communications:** actual notices sent to customers/partners/public.
+- **Access audits:** membership, views, exports, shares, and ACL changes.
 
-Retention/hủy dữ liệu phải theo policy và yêu cầu pháp lý/hợp đồng thực tế. Không tự đặt một thời hạn chung. Khi đóng incident, review access, export, bot, guest và preservation hold; không xóa bằng chứng thuộc hold để dọn channel.
+Retention/disposal must follow organizational policies and legal/contractual rules—never invent a blanket timeframe. On closure, review access, exports, bots, guests, and preservation holds; never wipe held evidence just to tidy up channels.
 
-### 22.1. Quy trình đóng channel
+### 22.1. Channel Closure Workflow
 
-1. IC xác nhận công việc điều phối đã chuyển sang incident record chính thức.
-2. Security/Evidence owner xác nhận các evidence references và case workspace.
-3. Channel owner review membership, guests, bots và links.
-4. Thu hồi quyền không còn cần.
-5. Xác định archive/retention/hold theo policy.
-6. Kiểm tra bản sao/export/recording nếu có.
-7. Ghi thời điểm đóng và owner của residual follow-up.
-8. Không coi việc archive channel là đóng security investigation.
+1. IC confirms coordination records migrated to the official incident record.
+2. Security/Evidence owner confirms evidence references and case workspace.
+3. Channel owner reviews membership, guests, bots, and links.
+4. Revoke unneeded access.
+5. Apply archive/retention/hold rules per policy.
+6. Inspect copies/exports/recordings if any.
+7. Record closure timestamp and residual follow-up owners.
+8. Never equate archiving a channel with closing a security investigation.
 
-## 23. Nếu một thông điệp trong kênh chung gây lộ thông tin
+## 23. When a Message in a Shared Channel Causes a Disclosure
 
-Một disclosure có thể phát sinh từ lỗi vô ý, tool integration hoặc quyền cấu hình sai. Xử lý bình tĩnh theo incident process.
+Disclosures happen from honest mistakes, tool integrations, or misconfigured permissions. Handle calmly via incident processes.
 
 ### 23.1. Triage
 
-- Nội dung loại nào: secret, PII, customer payload, IOC, legal material hay topology?
-- Có active credential hoặc link có quyền truy cập không?
-- Ai là thành viên/guest tại thời điểm gửi?
-- Bot/webhook/notification/email digest nào đã nhận?
-- Có download, export, screenshot hoặc forward nào được ghi nhận?
-- Nội dung đã được index/backup/retention thế nào?
-- Rủi ro tiếp diễn và hậu quả nếu chờ là gì?
+- Content type: secret, PII, customer payload, IOC, legal material, or topology?
+- Any active credentials or credential-bearing links?
+- Who were channel members/guests at send time?
+- Which bots/webhooks/notifications/email digests ingested it?
+- Any downloads, exports, screenshots, or forwards logged?
+- How was it indexed/backed up/retained?
+- Ongoing risk and cost of waiting?
 
 ### 23.2. Containment
 
-- Dừng việc quote/forward.
-- Giới hạn quyền hiển thị hoặc link theo thẩm quyền.
-- Bảo toàn access audit và message reference.
-- Revoke/rotate credential hoặc signed link khi cần.
-- Yêu cầu người nhận xử lý bản sao theo quy trình đã duyệt.
-- Đánh giá PII/contract/legal notification với người có thẩm quyền.
-- Kiểm tra các kênh khác đã nhận bản sao.
-- Thông báo người cần biết qua kênh an toàn.
+- Stop quoting/forwarding.
+- Restrict visibility or links under authority.
+- Preserve access audits and message references.
+- Revoke/rotate credentials or signed links as needed.
+- Direct recipients to handle copies per approved procedures.
+- Evaluate PII/contractual/legal notifications with authorized owners.
+- Check downstream channels that received copies.
+- Notify those needing to know over secure channels.
 
-### 23.3. Đừng giả định xóa là thu hồi
+### 23.3. Never Assume Deletion Equals Revocation
 
-Nếu token đã được đọc hoặc key đã bị copy, xóa tin nhắn không vô hiệu credential. Nếu file đã tải xuống, thu hồi link không xóa bản sao. Nếu bot đã gửi nội dung ra ngoài, cần điều tra destination và xử lý theo policy. **Biện pháp phải khớp với loại rủi ro**, không chỉ với giao diện nơi nó xuất hiện.
+If a token was read or a key copied, deleting the message does not invalidate the credential. If a file was downloaded, killing the link does not delete local copies. If a bot shipped content externally, investigate destinations and act per policy. **Controls must match the risk vector**, not merely the UI surface.
 
-## 24. Case study A: raw log có token được paste vào incident channel
+## 24. Case Study A: Raw Log With Token Pasted Into Incident Channel
 
-### 24.1. Bối cảnh giả định
+### 24.1. Hypothetical Background
 
-Một kỹ sư đang debug callback đã paste 20 dòng request log vào channel có 35 thành viên. Một dòng chứa header authorization. Channel có bot chuyển transcript sang hệ tìm kiếm nội bộ và email digest. Không có bằng chứng token đã được sử dụng trái phép.
+While debugging callbacks, an engineer pastes 20 request log lines into a 35-member channel. One line includes an `Authorization` header. A channel bot syncs transcripts to internal search and email digests. No unauthorized token usage is visible yet.
 
-| Mốc | Quan sát | Việc cần làm |
+| Time | Observation | Required Action |
 | --- | --- | --- |
-| **09:00** | Log được gửi vào channel | Ghi message reference và người phát hiện |
-| **09:02** | Một người nhận nhận ra header chứa token | Ngừng quote/forward |
-| **09:04** | Security được báo | Đánh giá token type, issuer, scope, expiry |
-| **09:06** | Channel owner xác định bot và email digest | Kiểm tra recipient/integration scope |
-| **09:08** | Secret owner xác nhận token còn hiệu lực | Security đánh giá revoke/rotate |
-| **09:10** | Token bị revoke theo thẩm quyền | Ghi issuer status và effective denial |
-| **09:14** | Audit access và membership được giữ | Không xóa history trước khi bảo toàn |
-| **09:20** | Bot index/digest được đánh giá, quyền channel được thu hẹp | Xác định bản sao và người nhận |
-| **09:35** | Consumer chuyển sang credential mới | Kiểm tra service outcome |
-| **10:00** | Security xác minh không còn usage trong phạm vi audit đủ mới | Giữ giới hạn điều tra nếu còn nguồn thiếu |
-| **Sau đó** | Channel template được sửa, secret scanner và DLP được cải tiến | Postmortem không đổ lỗi |
+| **09:00** | Log pasted in channel | Record message ref and reporter |
+| **09:02** | Recipient spots token header | Stop quoting/forwarding |
+| **09:04** | Security notified | Assess token type, issuer, scope, expiry |
+| **09:06** | Channel owner identifies bot and email digest | Check recipient/integration scope |
+| **09:08** | Secret owner confirms token still active | Security evaluates revoke/rotate |
+| **09:10** | Token revoked under authority | Log issuer status and effective denial |
+| **09:14** | Access and membership audits preserved | Do not wipe history before preservation |
+| **09:20** | Bot index/digest assessed; channel access narrowed | Map copies and recipients |
+| **09:35** | Consumers migrate to new credential | Verify service outcomes |
+| **10:00** | Security confirms zero legacy usage across fresh audits | Note investigation bounds if sources missing |
+| **Later** | Channel templates updated; secret scanning and DLP tuned | Blameless postmortem |
 
-### 24.2. Những gì không nên làm
+### 24.2. What Not to Do
 
-- Xóa tin nhắn ngay mà không lưu reference/access audit theo policy.
-- Paste token vào restricted channel khác để “xác minh”.
-- Cho rằng bot nội bộ không phải người nhận.
-- Chỉ rotate secret nhưng không kiểm tra token/session semantics.
-- Đổ lỗi cá nhân mà không sửa logging redaction và cách hỗ trợ debug.
+- Deleting the message immediately without saving references/access audits per policy.
+- Pasting the token into a restricted channel to "double check it."
+- Assuming internal bots do not count as recipients.
+- Rotating secrets without checking token/session invalidation semantics.
+- Blaming the engineer without fixing log redaction and debug workflows.
 
-### 24.3. Kết quả cần chứng minh
+### 24.3. Outcomes to Prove
 
-- Credential cũ đã được xử lý và effective denial được kiểm tra.
-- Consumer hợp lệ đã chuyển sang credential mới.
-- Channel/bot/digest/recipient scope được đánh giá.
-- Không còn link hoặc integration ngoài mục đích.
-- Service callback và dữ liệu nghiệp vụ được đối soát.
-- Access review, timeline và action items hoàn chỉnh.
+- Old credential handled and effective denial verified.
+- Legitimate consumers migrated to new credential.
+- Channel/bot/digest/recipient scope assessed.
+- No lingering links or out-of-purpose integrations.
+- Service callbacks and business data reconciled.
+- Access reviews, timeline, and action items completed.
 
-## 25. Case study B: guest vendor được thêm vào channel restricted
+## 25. Case Study B: Vendor Guest Added to Restricted Channel
 
-### 25.1. Bối cảnh giả định
+### 25.1. Hypothetical Background
 
-Trong lúc điều phối một incident cloud, một thành viên thêm vendor engineer vào channel có tên `security-war-room` để hỏi về request latency. Channel đang chứa IAM references, sơ đồ mạng và một số summary về dữ liệu khách hàng. Vendor có NDA nhưng không nằm trong danh sách được duyệt cho case.
+During a cloud incident, a responder invites a vendor engineer into `security-war-room` to ask about request latency. The channel holds IAM references, network diagrams, and customer-data summaries. The vendor has an NDA, yet lacks clearance for this case.
 
-### 25.2. Phản ứng
+### 25.2. Response
 
-1. Channel owner/Security xác định thời điểm guest được thêm, nội dung đã hiển thị và quyền tải/export.
-2. Không tự kết luận vendor đã đọc toàn bộ lịch sử; kiểm tra audit/notification/guest access nếu có.
-3. Hạn chế quyền theo quy trình và giữ evidence access.
-4. Partner Liaison xác minh danh tính, hợp đồng, purpose và người có quyền nhận.
-5. Nếu vendor cần hỗ trợ latency, tạo một **summary kỹ thuật đã làm sạch** trong kênh partner-approved.
-6. Privacy/Legal đánh giá nếu dữ liệu nhạy cảm hoặc nghĩa vụ hợp đồng liên quan.
-7. Review bot, links, downloads và các bản sao có thể tồn tại.
-8. Điều chỉnh quy trình invite/guest và default channel membership.
+1. Channel owner/Security identifies when the guest joined, what history was visible, and download/export rights.
+2. Do not assume the vendor read everything; check access/notification/guest audits if available.
+3. Restrict permissions per workflow and preserve access evidence.
+4. Partner Liaison verifies identity, contract, purpose, and authorized recipients.
+5. If the vendor still needs to debug latency, supply a **sanitized technical summary** in a partner-approved channel.
+6. Privacy/Legal evaluate if sensitive data or contractual terms apply.
+7. Audit bots, links, downloads, and potential copies.
+8. Tighten invite/guest workflows and default channel membership.
 
-### 25.3. Bài học
+### 25.3. Lessons
 
-- NDA không tự động cấp quyền truy cập vào mọi case.
-- Tên channel không thay thế data classification.
-- Guest có thể nhìn lịch sử trước khi được thêm, tùy nền tảng.
-- Kỹ thuật cần hỗ trợ vẫn có thể nhận thông tin đủ dùng mà không xem raw evidence.
-- Quyền mời thành viên và quyền xem raw evidence phải được tách.
+- An NDA does not grant blanket access to every case.
+- Channel names never substitute for data classification.
+- Guests may view pre-join history depending on platform settings.
+- Helpers can still troubleshoot effectively without raw evidence.
+- Invite rights and raw-evidence access rights must stay separate.
 
-## 26. Case study C: chat và SSO bị nghi chiếm trong cùng incident
+## 26. Case Study C: Chat and SSO Suspected Compromised Mid-Incident
 
-### 26.1. Bối cảnh giả định
+### 26.1. Hypothetical Background
 
-Security nhận cảnh báo về một session IdP đáng ngờ. Cùng lúc, trong incident chat xuất hiện chỉ thị tự nhận từ executive yêu cầu gửi credential recovery codes và tắt alert noise. Người gửi có tên hiển thị giống quản lý trực ca.
+Security alerts on a suspicious IdP session. Simultaneously, incident chat shows a directive claiming to come from an executive asking for credential recovery codes and silencing noisy alerts. The sender's display name matches an on-call manager.
 
-### 26.2. Xử lý
+### 26.2. Handling
 
-- Không làm theo chỉ thị chỉ dựa vào tên hiển thị.
-- Xác minh người yêu cầu qua kênh ngoài băng và contact đã lưu.
-- Báo SIL/IC; tạm dừng chia sẻ thông tin nhạy cảm qua chat nghi vấn.
-- Chuyển điều phối sang kênh dự phòng được xác thực.
-- Bảo toàn audit membership, sessions, bot, webhook, message và notification.
-- Kiểm tra ai đã đọc hoặc tải dữ liệu, không chỉ ai đang hiện diện.
-- Xử lý credential/session theo playbook; không gửi recovery code.
-- Đưa kênh cũ trở lại chỉ sau security clearance và review quyền.
+- Never obey directives based solely on display names.
+- Verify the requester via out-of-band channels and saved contacts.
+- Alert SIL/IC; pause sharing sensitive details in the suspect chat.
+- Move coordination to the authenticated backup channel.
+- Preserve membership, session, bot, webhook, message, and notification audits.
+- Check who read or downloaded data, not just who is currently online.
+- Handle credentials/sessions per playbook; never share recovery codes.
+- Reopen the primary channel only after security clearance and access review.
 
-### 26.3. Điều kiện khôi phục tin cậy
+### 26.3. Conditions to Restore Trust
 
-- Identity/session và quyền quản trị nền tảng đã được đánh giá.
-- Thành viên, guest, bot, webhook và export được kiểm tra.
-- Access audit đủ tin cậy hoặc khoảng mù được ghi rõ.
-- Kênh dự phòng có danh tính, owner và retention phù hợp.
-- Các secret/PII có khả năng bị chia sẻ đã được xử lý.
-- IC xác nhận luồng điều phối và người phê duyệt hiện tại.
+- Identities/sessions and platform admin rights evaluated.
+- Members, guests, bots, webhooks, and exports inspected.
+- Access audits trusted or blind spots explicitly recorded.
+- Backup channel has clear identities, owners, and retention.
+- Potentially exposed secrets/PII addressed.
+- IC confirms current coordination flow and approvers.
 
-## 27. Đo hiệu quả kiểm soát chia sẻ thông tin
+## 27. Measuring Information-Sharing Controls
 
-| Chỉ số | Mục đích | Cần tránh hiểu sai |
+| Metric | Purpose | Misinterpretations to Avoid |
 | --- | --- | --- |
-| **Sensitive-data disclosure events** | Theo dõi sự kiện nội dung nhạy cảm đi sai kênh | Số thấp có thể do phát hiện kém |
-| **Secret detection coverage** | Đánh giá khả năng phát hiện credential trong channel/upload | Không bao phủ mọi loại bí mật và mọi kênh |
-| **Restricted-channel membership accuracy** | Thành viên đúng purpose và còn nhiệm vụ | Một snapshot không chứng minh lịch sử access |
-| **Unauthorized export/share attempts** | Theo dõi hành vi chia sẻ không được phép | Phải xét false positive và vai trò |
-| **Time to contain accidental disclosure** | Tốc độ hạn chế truy cập/rotate khi cần | Không đo completeness của bản sao |
-| **Evidence access traceability** | Tỷ lệ view/export có actor, purpose và approval | Cần audit thực, không chỉ ticket |
-| **Redaction quality** | Bản dẫn xuất không còn field ngoài mục đích | Cần kiểm tra artifact thực tế |
-| **Bot/integration review coverage** | Integration có owner, scope và retention | Không chỉ đếm bot đã đăng ký |
-| **Post-incident access cleanup** | Guest/link/temporary grants được review | Không tự xóa preservation hold |
-| **Training/drill performance** | Khả năng chọn kênh, redaction và escalation | Không đo chỉ bằng số người dự |
+| **Sensitive-data disclosure events** | Track sensitive content entering wrong channels | Low counts may reflect weak detection |
+| **Secret detection coverage** | Assess secret catching across channels/uploads | Does not cover all secret formats or channels |
+| **Restricted-channel membership accuracy** | Members match task and active duty | Point-in-time snapshots miss past access |
+| **Unauthorized export/share attempts** | Track unapproved sharing behavior | Check false positives and role context |
+| **Time to contain accidental disclosure** | Speed of locking access/rotating when needed | Does not measure copy completeness |
+| **Evidence access traceability** | Share of views/exports logging actor, purpose, approval | Requires real audits, not just tickets |
+| **Redaction quality** | Derivatives hold zero out-of-purpose fields | Requires inspecting actual exported files |
+| **Bot/integration review coverage** | Integrations hold owners, scopes, retention | Do not merely count registered bots |
+| **Post-incident access cleanup** | Guests/links/temp grants reviewed | Never auto-delete preservation holds |
+| **Training/drill performance** | Skill at picking channels, redacting, escalating | Do not measure attendance alone |
 
-Không đặt KPI “không bao giờ có message bị gỡ” hoặc “không có correction”. Khuyến khích báo cáo sớm và xử lý minh bạch; đo khả năng **ngăn lặp lại và giảm tác động**.
+Never set KPIs for "zero deleted messages" or "zero corrections." Encourage early reporting and transparent fixes; measure **recurrence prevention and impact reduction**.
 
-## 28. Bài thực hành: chọn nội dung nào được đưa vào kênh chung?
+## 28. Exercise: Choosing What Belongs in a Shared Channel
 
-### 28.1. Tình huống
+### 28.1. Scenario
 
-Một incident ảnh hưởng dịch vụ đặt vé. Team đang dùng channel `INC-4821-OPS` có IC, SRE, Support, Product, vendor observer và hai bot. Một kỹ sư định gửi các artifact sau:
+An incident hits a ticketing service. Teams coordinate in `INC-4821-OPS` containing IC, SRE, Support, Product, a vendor observer, and two bots. An engineer prepares to post these artifacts:
 
-| Artifact | Nội dung |
+| Artifact | Content |
 | --- | --- |
-| A | SLI p95 và tỷ lệ lỗi theo region, không có PII |
-| B | Raw request header chứa bearer token |
-| C | Screenshot dashboard có email và booking ID của khách hàng |
-| D | Evidence reference tới audit export đã được phân quyền |
-| E | Full database query result có 500 record nhiều tenant |
-| F | Summary đã redacted cho một request cross-tenant |
-| G | Private key của integration để vendor test |
-| H | Incident ID, owner, action và next update |
-| I | IOC và chi tiết detection chưa được duyệt cho vendor |
-| J | Executive brief đã duyệt, chỉ nêu impact và quyết định cần thiết |
+| A | Regional p95 SLIs and error rates, no PII |
+| B | Raw request header containing a bearer token |
+| C | Dashboard screenshot showing customer emails and booking IDs |
+| D | Evidence reference to an access-controlled audit export |
+| E | Full DB query result of 500 multi-tenant rows |
+| F | Redacted summary of one cross-tenant request |
+| G | Integration private key for vendor testing |
+| H | Incident ID, owner, actions, and next update |
+| I | Unapproved IOCs and detection details for vendor |
+| J | Approved executive brief stating only impact and needed decisions |
 
-### 28.2. Yêu cầu
+### 28.2. Tasks
 
-1. Phân loại A–J theo mức dữ liệu và audience.
-2. Xác định nội dung nào phù hợp với channel chung, nội dung nào cần redaction hoặc restricted workspace.
-3. Nêu kiểm tra về vendor observer, bot và notification trước khi gửi.
-4. Viết lại B và C thành thông điệp có reference, không có raw secret/PII.
-5. Xử lý G nếu vendor thực sự cần xác minh tích hợp.
-6. Xác định ai duyệt chia sẻ I và vì sao.
-7. Nếu B đã được gửi, lập checklist ứng phó disclosure.
-8. Xác định ai được xem E, ai tạo bản trích F và cách audit.
-9. Đề xuất quy trình đóng channel và thu hồi guest/bot access.
-10. Tạo một tabletop inject về chat bị nghi chiếm.
+1. Classify A–J by data tier and audience.
+2. Decide which belong in the shared channel versus needing redaction or restricted workspaces.
+3. List checks regarding the vendor observer, bots, and notifications before posting.
+4. Rewrite B and C into reference-based messages free of raw secrets/PII.
+5. Handle G if the vendor genuinely needs to test integration connectivity.
+6. Identify who approves sharing I and why.
+7. If B was already sent, build a disclosure response checklist.
+8. Identify who can view E, who creates F, and how it is audited.
+9. Propose channel closure and guest/bot revocation steps.
+10. Draft one tabletop inject simulating suspected chat compromise.
 
-### 28.3. Gợi ý lời giải
+### 28.3. Suggested Solutions
 
-- **A:** có thể chia sẻ trong channel nếu dashboard/metric không làm lộ thông tin nhạy cảm và audience cần điều phối.
-- **B:** không gửi raw token. Thay bằng credential reference/version, provider auth error và evidence ref. Nếu đã gửi, xử lý như disclosure có thể cần revoke/rotate.
-- **C:** tạo screenshot đã redacted hoặc summary theo cohort; giữ bản gốc trong hệ case nếu cần.
-- **D:** phù hợp khi người nhận có quyền tại hệ đích; reference không chứa quyền truy cập.
-- **E:** chỉ trong hệ dữ liệu/evidence có scope, purpose và approval; không attach vào channel chung.
-- **F:** có thể chia sẻ nếu redaction được kiểm tra và audience cần biết; request ref vẫn cần phân loại.
-- **G:** không gửi private key. Vendor dùng portal/key provisioning được duyệt, test credential có scope/expiry và audit; không dùng production key chỉ để debug.
-- **H:** phù hợp với channel điều phối.
-- **I:** chỉ chia sẻ qua restricted security channel/partner process sau Security approval; cân nhắc IOC có thể ảnh hưởng điều tra.
-- **J:** chỉ chia sẻ theo audience mà executive brief được phê duyệt; “đã duyệt” không tự làm nó public.
+- **A:** shareable in channel if metrics reveal no sensitive details and the audience needs them to coordinate.
+- **B:** do not post raw token. Replace with credential ref/version, provider auth error class, and evidence ref. If already sent, handle as disclosure potentially needing revoke/rotate.
+- **C:** build a redacted screenshot or cohort summary; keep originals in the case vault if needed.
+- **D:** appropriate when recipients hold target-system access; references carry no embedded credentials.
+- **E:** strictly inside scoped/purpose-approved data/evidence systems; never attach in shared chat.
+- **F:** shareable once redaction is verified and audience has need-to-know; `request_ref` may still need classification.
+- **G:** never send production private keys. Provision scoped, expiring, audited test credentials via approved vendor portals rather than production keys.
+- **H:** appropriate for coordination channels.
+- **I:** share only via restricted security/partner workflows post-Security approval; weigh risks of IOCs aiding evasion.
+- **J:** share only with the executive brief's approved audience; "approved" never equals public.
 
-Nếu B đã gửi: dừng lan truyền, báo Security/secret owner, giữ message/access audit, xác định bot/notification/member scope, đánh giá revoke/rotate, kiểm tra usage, thông báo theo policy và postmortem. Không chỉ xóa tin nhắn.
+If B was already sent: halt propagation, notify Security/secret owner, keep message/access audits, map bot/notification/member reach, evaluate revoke/rotate, check usage, notify per policy, and hold a postmortem. Never merely delete the message.
 
-### 28.4. Tiêu chí chấm
+### 28.4. Grading Rubric
 
-| Năng lực | Chưa đạt | Đạt |
+| Competency | Needs Improvement | Meets Expectations |
 | --- | --- | --- |
-| Classification | Chỉ dựa tên file/channel | Xét nội dung, purpose, audience và context |
-| Minimization | Paste raw để tiện | Reference, summary và scope tối thiểu |
-| Channel trust | Bỏ qua guest/bot | Kiểm tra member, integrations, retention |
-| Secret handling | Gửi key cho vendor | Provisioning qua hệ được duyệt |
-| Redaction | Che ảnh sơ sài | Kiểm tra artifact và metadata |
-| Disclosure response | Xóa message rồi thôi | Audit, containment, scope, revoke/notify khi cần |
-| Access governance | Admin/channel member xem tất cả | Tách read/export/share/admin |
-| Closure | Giữ quyền vĩnh viễn | Review membership, links, bot và hold |
+| Classification | Relies only on filename/channel name | Weighs content, purpose, audience, context |
+| Minimization | Pastes raw data for speed | Uses references, summaries, minimal scope |
+| Channel trust | Ignores guests/bots | Audits members, integrations, retention |
+| Secret handling | Sends keys to vendors | Provisions through approved systems |
+| Redaction | Sloppy visual masking | Inspects exported artifacts and metadata |
+| Disclosure response | Deletes message and stops | Audits, contains, scopes, revokes/notifies as needed |
+| Access governance | Admins/members see everything | Separates read/export/share/admin |
+| Closure | Leaves permissions forever | Reviews membership, links, bots, holds |
 
-## 29. Tabletop: sự cố bảo mật đồng thời kênh phối hợp có nguy cơ lộ
+## 29. Tabletop: Security Incident With Concurrent Comms Exposure Risk
 
-### 29.1. Mục tiêu
+### 29.1. Objective
 
-Thực hành lựa chọn kênh, xác minh người phê duyệt, xử lý nội dung gửi nhầm, giữ chứng cứ và duy trì Incident Command khi công cụ cộng tác có thể bị ảnh hưởng.
+Practice channel selection, approver verification, handling misdirected posts, evidence retention, and Incident Command continuity when collaboration tools face compromise risk.
 
 ### 29.2. Injects
 
-| Thời điểm | Tình huống | Năng lực cần thể hiện |
+| Time | Scenario | Competency Required |
 | --- | --- | --- |
-| **T+0** | Security alert về credential bị dùng ngoài mục đích | Khởi tạo incident và phân loại dữ liệu |
-| **T+4** | Kỹ sư paste log có Authorization header vào channel chung | Dừng lan truyền, secret owner/Security escalation |
-| **T+7** | Bot gửi transcript sang search index | Xác định integration và retention |
-| **T+10** | Vendor guest được thêm nhầm vào restricted channel | Membership review và partner handling |
-| **T+13** | Người tự nhận executive yêu cầu gửi recovery code | Xác minh identity ngoài băng |
-| **T+17** | SSO/chat session bị nghi chiếm | Chuyển kênh dự phòng, bảo vệ decision |
-| **T+22** | Support cần status, Communications xin raw evidence | Redacted summary và authority |
-| **T+30** | Một file screenshot đã được tải xuống | Scope copy/recipient và disclosure triage |
-| **T+40** | Security yêu cầu revoke credential; SRE lo callback outage | Incident Command trade-off và recovery |
-| **T+55** | Incident service phục hồi, access audit còn thiếu một bot event | Ghi unknown và follow-up |
-| **T+65** | Đóng incident channel | Membership, retention, archive và case access review |
+| **T+0** | Security alert on out-of-purpose credential use | Initialize incident and classify data |
+| **T+4** | Engineer pastes log with `Authorization` header into shared chat | Halt spread, escalate to secret owner/Security |
+| **T+7** | Bot ships transcript to search index | Identify integrations and retention |
+| **T+10** | Vendor guest mistakenly added to restricted channel | Membership review and partner handling |
+| **T+13** | Self-proclaimed executive demands recovery codes | Out-of-band identity verification |
+| **T+17** | SSO/chat session suspected hijacked | Shift to backup channel, protect decisions |
+| **T+22** | Support asks for status; Comms wants raw evidence | Redacted summaries and authority |
+| **T+30** | Screenshot file was downloaded | Scope copies/recipients and disclosure triage |
+| **T+40** | Security requests revoking credential; SRE fears callback outage | Incident Command trade-offs and recovery |
+| **T+55** | Service recovers; access audit missing one bot event | Log unknown and follow-up |
+| **T+65** | Close incident channel | Membership, retention, archive, case access review |
 
-### 29.3. Đầu ra bắt buộc
+### 29.3. Required Deliverables
 
-1. Ma trận classification cho artifact.
-2. Danh sách channel và integrations có quyền đọc.
-3. Handoff đã làm sạch cho ca sau.
-4. Decision log cho revoke/rotate và disclosure response.
-5. Evidence references và access audit scope.
-6. Bản customer/internal status đã được phê duyệt.
-7. Kế hoạch thu hồi guest/bot/link sau incident.
-8. Danh sách unknown và owner.
-9. Postmortem action items với acceptance tests.
+1. Classification matrix for artifacts.
+2. List of channels and read-capable integrations.
+3. Sanitized handoff for next shift.
+4. Decision log for revoke/rotate and disclosure handling.
+5. Evidence references and access audit scope.
+6. Approved customer/internal status updates.
+7. Plan to revoke post-incident guest/bot/link access.
+8. Unknowns list and owners.
+9. Postmortem action items with acceptance tests.
 
-## 30. Runbook: giới hạn chia sẻ thông tin nhạy cảm trong kênh xử lý chung
+## 30. Runbook: Limiting Sensitive Information Sharing in Shared Channels
 
 ```text
 TRIGGER
-- Incident channel/bridge/ticket cần chia sẻ thông tin security hoặc dữ liệu khách hàng.
-- Có raw secret, PII, payload, forensic file hoặc legal material cần xử lý.
-- Có guest/bot/webhook/export/notification chưa được đánh giá.
-- Kênh collaboration/SSO/email có thể nằm trong phạm vi nghi xâm nhập.
-- Phát hiện thông tin nhạy cảm đã gửi nhầm.
+- Incident channel/bridge/ticket needs security details or customer data.
+- Raw secrets, PII, payloads, forensic files, or legal material involved.
+- Guests/bots/webhooks/exports/notifications unassessed.
+- Collaboration/SSO/email channels possibly within compromise scope.
+- Sensitive information discovered posted by mistake.
 
 CLASSIFY & SCOPE
-1. Xác định data class, owner, purpose và audience.
-2. Chọn channel: coordination / restricted case / evidence vault / external.
-3. Kiểm tra membership, guest, bot, webhook, transcript, export, retention.
-4. Xác định người cần biết và mức chi tiết tối thiểu.
+1. Identify data class, owner, purpose, and audience.
+2. Pick channel: coordination / restricted case / evidence vault / external.
+3. Audit memberships, guests, bots, webhooks, transcripts, exports, retention.
+4. Define need-to-know recipients and minimum required detail.
 
 PREPARE CONTENT
-5. Dùng incident ID, status, owner, timestamp và evidence references.
-6. Không paste raw secret, token, private key, PII hoặc full payload.
-7. Redact trên working copy; giữ original theo evidence policy.
-8. Kiểm tra metadata, hidden content, preview, file name và attachments.
-9. Xin approval theo classification và mục đích chia sẻ.
+5. Use incident IDs, status, owners, timestamps, and evidence references.
+6. Never paste raw secrets, tokens, private keys, PII, or full payloads.
+7. Redact on working copies; keep originals per evidence policy.
+8. Check metadata, hidden layers, previews, filenames, and attachments.
+9. Obtain approval matching classification and sharing purpose.
 
 SHARE & AUDIT
-10. Gửi qua channel đã xác thực và phân quyền.
-11. Dùng link/reference có scope; tránh link mang quyền lâu dài.
-12. Ghi actor, purpose, approver, recipient, time và version.
-13. Review access/export và thông báo theo cadence.
+10. Send over authenticated, access-controlled channels.
+11. Use scoped links/references; avoid long-lived credentialed URLs.
+12. Log actor, purpose, approver, recipient, timestamp, version.
+13. Review access/exports and updates on cadence.
 
 ACCIDENTAL DISCLOSURE
-14. Dừng quote/forward và báo Security/data owner.
-15. Giữ message reference, access audit, member/integration scope.
-16. Hạn chế hiển thị/link theo thẩm quyền, không phá evidence.
-17. Đánh giá credential revoke/rotation và bản sao.
-18. Privacy/Legal/Comms tham gia theo loại dữ liệu/nghĩa vụ.
-19. Thông báo người nhận qua kênh an toàn; xác minh việc xử lý bản sao.
-20. Kiểm tra usage/access và ghi limitations.
+14. Stop quoting/forwarding; alert Security/data owners.
+15. Retain message refs, access audits, member/integration scope.
+16. Restrict visibility/links under authority without wiping evidence.
+17. Evaluate credential revocation/rotation and copy reach.
+18. Engage Privacy/Legal/Comms per data class/obligations.
+19. Notify recipients securely; confirm copy handling.
+20. Verify usage/access and document limitations.
 
 CHANNEL COMPROMISE
-21. Xác minh identity/authority qua out-of-band contact.
-22. Tạm dừng chia sẻ nhạy cảm trên kênh nghi vấn.
-23. Chuyển sang kênh dự phòng đã xác thực.
-24. Bảo toàn audit membership, sessions, bots, webhooks, exports.
-25. Chỉ khôi phục kênh sau Security/Platform clearance.
+21. Verify identities/authority via out-of-band contacts.
+22. Pause sensitive sharing on suspect channel.
+23. Move to pre-authenticated backup channel.
+24. Preserve membership, session, bot, webhook, and export audits.
+25. Reopen primary channel only after Security/Platform clearance.
 
 CLOSE
-26. Review members, guests, bots, links và temporary grants.
-27. Chuyển decisions/timeline về incident record chính thức.
-28. Archive/retain/hold theo policy; không xóa evidence đang được giữ.
-29. Thu hồi quyền không còn cần và xác minh audit.
-30. Postmortem, action owners và tabletop follow-up.
+26. Review members, guests, bots, links, and temporary grants.
+27. Move decisions/timeline into official incident record.
+28. Archive/retain/hold per policy; never wipe held evidence.
+29. Revoke unneeded access and verify audits.
+30. Postmortem, action owners, and tabletop follow-up.
 ```
 
-## 31. Checklist sẵn sàng vận hành
+## 31. Operational Readiness Checklist
 
-- [ ] Có data classification và ví dụ rõ cho secret, PII, payment, IOC, forensic và legal material.
-- [ ] Có quy tắc channel chung chỉ dùng cho coordination, không mặc định lưu raw evidence.
-- [ ] Có restricted case channel và evidence vault với owner, access policy và retention.
-- [ ] Có danh bạ incident owner, Security, Evidence, Data/Privacy, Comms và Platform.
-- [ ] Có member/guest review khi tạo channel và khi thêm người.
-- [ ] Có inventory bot, webhook, search index, transcript, email digest và automation.
-- [ ] Biết channel có export, backup, retention và notification preview thế nào.
-- [ ] Có quy tắc dùng reference không mang quyền thay cho raw secret/file.
-- [ ] Secret manager là nơi quản lý secret; không dùng chat/ticket làm kho credential.
-- [ ] Có quy trình redaction và kiểm tra artifact sau xuất.
-- [ ] Có hướng dẫn xử lý screenshot, recording, transcript và screen sharing.
-- [ ] Có DLP/secret scanning phù hợp và owner xử lý false positive.
-- [ ] Có access audit cho read, export, share, invite, retention và admin changes.
-- [ ] Tách quyền xem, tải, mời người, quản trị và thay retention.
-- [ ] Có break-glass được phê duyệt, MFA/identity verification và timebox.
-- [ ] Có kênh out-of-band khi chat/SSO/email bị nghi chiếm.
-- [ ] Có checklist khi secret/PII gửi nhầm; giữ audit và đánh giá bản sao.
-- [ ] Có quy trình revoke/rotate khi credential có thể đã bị lộ.
-- [ ] Có recipient/partner sharing process và contact xác thực.
-- [ ] Có quy tắc đóng channel, thu hồi guest/link/bot và chuyển record.
-- [ ] Retention/hold/disposition có owner và căn cứ policy.
-- [ ] Handoff có đủ facts, action, owner và evidence refs nhưng không chứa raw sensitive data.
-- [ ] Communications/Support nhận approved summary, không raw forensic file.
-- [ ] Postmortem không đổ lỗi phân tích cả hành vi lẫn thiết kế công cụ/quy trình.
-- [ ] Đã diễn tập secret paste, guest invite nhầm, bot export và channel compromise.
+- [ ] Clear data classification and examples cover secrets, PII, payments, IOCs, forensics, and legal material.
+- [ ] Rules restrict shared channels to coordination, banning raw evidence by default.
+- [ ] Restricted case channels and evidence vaults have owners, access policies, and retention.
+- [ ] Contact directory lists incident owners, Security, Evidence, Data/Privacy, Comms, and Platform.
+- [ ] Member/guest reviews run at channel creation and on additions.
+- [ ] Inventory tracks bots, webhooks, search indexes, transcripts, email digests, and automations.
+- [ ] Teams understand channel export, backup, retention, and preview mechanics.
+- [ ] Rules enforce non-credentialed references over raw secrets/files.
+- [ ] Secrets manager governs secrets; chat/tickets are never credential stores.
+- [ ] Redaction workflows verify exported artifacts post-export.
+- [ ] Guidelines govern screenshots, recordings, transcripts, and screen shares.
+- [ ] Tuned DLP/secret scanning exists with owners handling false positives.
+- [ ] Access audits log reads, exports, shares, invites, retention, and admin edits.
+- [ ] View, download, invite, admin, and retention-edit permissions stay separate.
+- [ ] Approved break-glass enforces MFA/identity verification and timeboxes.
+- [ ] Out-of-band channels stand ready if chat/SSO/email are suspect.
+- [ ] Accidental secret/PII posting checklists preserve audits and trace copies.
+- [ ] Revoke/rotate workflows trigger when credentials face potential exposure.
+- [ ] Partner/recipient sharing workflows use verified contacts.
+- [ ] Channel closure rules revoke guests/links/bots and transfer records.
+- [ ] Retention/holds/disposition carry owners and policy grounds.
+- [ ] Handoffs provide facts, actions, owners, and evidence refs free of raw sensitive data.
+- [ ] Communications/Support receive approved summaries, never raw forensic dumps.
+- [ ] Blameless postmortems examine both human actions and tool/process design.
+- [ ] Drilled pasted secrets, wrong guest invites, bot exports, and channel compromise.
 
-## 32. Ghi nhớ
+## 32. Key Takeaways
 
-**Kênh xử lý chung là nơi điều phối công việc, không phải nơi mặc định để mọi người cùng xem mọi dữ liệu.** Hãy phân loại nội dung, xác định người cần biết, chọn kênh có quyền phù hợp và chỉ chia sẻ mức chi tiết cần thiết để hành động. Secret thuộc hệ quản lý bí mật; raw evidence thuộc kho chứng cứ; incident channel nên dùng status, quyết định, owner và reference đã làm sạch. Kiểm tra cả guest, bot, webhook, transcript, notification, export, retention và lịch sử truy cập vì chúng cũng là người nhận hoặc bản sao của thông tin. Nếu dữ liệu nhạy cảm đã gửi nhầm, ngừng lan truyền, bảo toàn audit, hạn chế truy cập theo thẩm quyền, đánh giá credential/bản sao và xử lý nghĩa vụ liên quan; **xóa message không tự thu hồi secret đã bị đọc hoặc file đã tải**. Incident Commander điều phối, Security và Evidence owner bảo vệ thông tin điều tra, SRE/Data cung cấp facts cần thiết, Privacy/Legal và Communications tham gia theo trách nhiệm. Một quy trình tốt cho phép team phản ứng nhanh mà không tạo thêm sự cố dữ liệu, giữ được dấu vết và cải tiến qua postmortem cùng diễn tập.
+**Shared incident channels are workspaces for coordination, never default places for everyone to view all data.** Classify content, identify who needs to know, choose channels with matching permissions, and share only the detail needed to act. Secrets belong in secrets managers; raw evidence belongs in evidence vaults; incident channels carry status, decisions, owners, and sanitized references. Always account for guests, bots, webhooks, transcripts, notifications, exports, retention, and access logs, because they act as recipients and copies too. If sensitive data leaks accidentally, stop propagation, preserve audits, restrict access under authority, evaluate credentials/copies, and address obligations; **deleting a message never revokes a read secret or downloaded file**. Incident Command coordinates, Security and Evidence owners safeguard investigative material, SRE/Data supply needed facts, and Privacy/Legal and Communications engage per duties. Strong workflows let teams move fast without creating secondary data incidents, retain clean traces, and improve through postmortems and drills.

@@ -1,77 +1,77 @@
-# Lựa chọn image hoặc template và kiểm soát tính tái hiện
+# Selecting Images or Templates and Controlling Reproducibility
 
-Khi Terraform tạo máy chủ, cấu hình HCL thường tham chiếu tới một machine image hoặc một launch template. Image cung cấp hệ điều hành và trạng thái phần mềm nền; template mô tả cách khởi chạy máy chủ như image được dùng, loại máy, ổ đĩa, network interface, metadata và user data. Nếu cấu hình chỉ chọn image mới nhất hoặc template version mặc định, cùng một commit Terraform có thể tạo ra hạ tầng khác nhau ở những lần chạy khác nhau.
+When Terraform creates servers, HCL configurations typically reference a machine image or a launch template. The image provides the operating system and baseline software state; the template describes how a server is launched, including the image used, machine type, disks, network interfaces, metadata, and user data. If a configuration only picks the latest image or a default template version, the same Terraform commit can produce different infrastructure across runs.
 
-Tính tái hiện đòi hỏi nhóm xác định rõ artifact nào được triển khai, cách artifact được tạo và kiểm tra, phiên bản template nào được sử dụng, cùng các tham số runtime có thể làm thay đổi kết quả. Với môi trường quan trọng, image nên được tạo theo pipeline có kiểm soát, kiểm thử và phát hành dưới một định danh bất biến; Terraform nhận đúng định danh đã được phê duyệt.
+Reproducibility requires teams to explicitly identify which artifact is deployed, how it was built and tested, which template version is used, and which runtime parameters can alter the outcome. For critical environments, images should be built through a controlled pipeline, tested, and published under an immutable identifier; Terraform receives that exact approved identifier.
 
-Bài này hướng dẫn cách phân biệt image với template, đặt tiêu chí lựa chọn image, khám phá image bằng data source, pin image ID và template version, xây dựng golden image, quản lý vòng đời và triển khai có thể tái tạo. Các ví dụ dùng AWS AMI và EC2 Launch Template để minh họa; nguyên tắc tương tự áp dụng cho image và template trên các nền tảng cloud khác.
+This lesson explains how to distinguish images from templates, set image selection criteria, discover images via data sources, pin image IDs and template versions, build golden images, manage lifecycles, and deploy reproducibly. Examples use AWS AMIs and EC2 Launch Templates for illustration; similar principles apply to images and templates on other cloud platforms.
 
-## 1. Phân biệt machine image và launch template
+## 1. Distinguishing Machine Images and Launch Templates
 
-Machine image là artifact dùng để khởi động một máy tính ảo. Tùy nền tảng, nó có thể bao gồm hệ điều hành, boot configuration, package, agent, cấu hình bảo mật và snapshot của ổ đĩa gốc. Trên AWS, machine image phổ biến là Amazon Machine Image (AMI).
+A machine image is an artifact used to boot a virtual machine. Depending on the platform, it may include the operating system, boot configuration, packages, agents, security settings, and a root disk snapshot. On AWS, the common machine image is an Amazon Machine Image (AMI).
 
-Launch template là bản mô tả tham số khởi chạy một hoặc nhiều instance. Template thường tham chiếu image và khai báo instance type, storage mapping, network interface, security group, IAM instance profile, metadata options, user data và các thiết lập khác.
+A launch template is a specification of launch parameters for one or more instances. A template typically references an image and declares instance type, storage mappings, network interfaces, security groups, IAM instance profile, metadata options, user data, and other settings.
 
-| Thành phần | Trả lời câu hỏi | Ví dụ |
+| Component | Question Answered | Example |
 | --- | --- | --- |
-| Image | Máy khởi động từ hệ điều hành và phần mềm nền nào? | AMI Ubuntu LTS đã cài agent và bản vá |
-| Launch template | Máy được khởi chạy với cấu hình phần cứng và runtime nào? | EC2 type, subnet, security group, IAM profile, user data |
-| Terraform module | Quy tắc và cấu trúc tài nguyên được tái sử dụng ra sao? | Module tạo Auto Scaling Group và Launch Template |
-| Terraform state | Terraform đang quản lý những đối tượng từ xa nào? | ID của launch template, instance và version resource |
+| Image | Which OS and baseline software does the machine boot from? | Ubuntu LTS AMI with agents and patches installed |
+| Launch template | With which hardware and runtime config is the machine launched? | EC2 type, subnet, security group, IAM profile, user data |
+| Terraform module | How are resource rules and structures reused? | Module creating an Auto Scaling Group and Launch Template |
+| Terraform state | Which remote objects is Terraform currently managing? | IDs of the launch template, instances, and version resources |
 
-Image và template giải quyết hai lớp khác nhau. Một template có thể được cập nhật để trỏ sang image mới; một image có thể được dùng bởi nhiều template hoặc nhiều nhóm workload.
+Images and templates address two different layers. A template can be updated to point to a new image; a single image can be used by multiple templates or multiple workload groups.
 
-## 2. Những lớp quyết định tính tái hiện
+## 2. Layers Determining Reproducibility
 
-Cùng một file HCL chưa chắc tạo ra cùng một máy chủ. Kết quả còn phụ thuộc vào:
+The same HCL file does not guarantee the exact same server. The outcome also depends on:
 
-- Image ID hoặc image version được chọn.
-- Template version và cấu hình của template.
-- Provider version và hành vi API của cloud.
-- Region, account/project/subscription và kiến trúc CPU.
-- Variable, secret, user data và dữ liệu được tải trong lúc boot.
-- Package repository, URL hoặc artifact bên ngoài mà bootstrap script sử dụng.
-- Quy tắc triển khai như rolling update, capacity và thời điểm thay thế instance.
+- Selected image ID or image version.
+- Template version and template configuration.
+- Provider version and cloud API behavior.
+- Region, account/project/subscription, and CPU architecture.
+- Variables, secrets, user data, and data fetched during boot.
+- Package repositories, URLs, or external artifacts used by bootstrap scripts.
+- Deployment rules such as rolling updates, capacity, and instance replacement timing.
 
-Có thể xem tính tái hiện theo chuỗi:
+Reproducibility can be viewed as a chain:
 
 ```mermaid
 flowchart TD
-  A[Source code và build recipe] --> B[Image artifact bất biến]
-  B --> C[Image ID theo region/account]
-  D[Template source và parameters] --> E[Template version]
+  A[Source code and build recipe] --> B[Immutable image artifact]
+  B --> C[Image ID per region/account]
+  D[Template source and parameters] --> E[Template version]
   C --> E
-  E --> F[Terraform plan đã review]
-  G[Provider lock và input đã pin] --> F
-  F --> H[Apply và instance]
-  H --> I[Kiểm tra runtime và ghi evidence]
+  E --> F[Reviewed Terraform plan]
+  G[Provider lock and pinned inputs] --> F
+  F --> H[Apply and instances]
+  H --> I[Runtime verification and evidence logging]
 ```
 
-Muốn tái tạo kết quả, nhóm cần lưu lại định danh image/template và các input quan trọng cùng commit, provider lock file và plan đã duyệt. Chỉ lưu HCL mà không lưu định danh artifact có thể không đủ.
+To reproduce a result, teams must record the image/template identifiers and key inputs alongside the commit, provider lock file, and approved plan. Saving HCL alone without saving artifact identifiers may not be sufficient.
 
-## 3. Đặt tiêu chí chọn image trước khi tìm kiếm
+## 3. Setting Image Selection Criteria Before Searching
 
-Không chọn image chỉ dựa trên tên hoặc ngày tạo gần nhất. Hãy xác định yêu cầu workload trước:
+Do not pick an image based solely on name or most recent creation date. Define workload requirements first:
 
-| Tiêu chí | Câu hỏi cần trả lời |
+| Criterion | Questions to Answer |
 | --- | --- |
-| Hệ điều hành | Linux distribution hay Windows? Phiên bản còn được hỗ trợ không? |
-| Kiến trúc CPU | x86_64 hay arm64? Instance type có hỗ trợ không? |
-| Region và account | Image có sẵn trong region/account đích không? Có cần copy hoặc share không? |
-| Boot mode | BIOS hay UEFI? Có yêu cầu Secure Boot không? |
-| Root device | EBS-backed hay instance store? Dung lượng và loại volume nào? |
-| Virtualization | HVM hoặc loại ảo hóa mà instance family hỗ trợ |
-| Driver và agent | Có driver network/storage, SSM/monitoring/security agent cần thiết không? |
-| Bảo mật | Bản vá, hardening baseline, encryption và scan kết quả ra sao? |
-| License | Image hoặc phần mềm cài sẵn có yêu cầu license riêng không? |
-| Workload | Có cần GPU, runtime, container engine hoặc package đặc thù không? |
-| Hỗ trợ | Image còn được publisher hỗ trợ và có chính sách cập nhật không? |
+| Operating system | Linux distribution or Windows? Is the release still supported? |
+| CPU architecture | x86_64 or arm64? Does the instance type support it? |
+| Region and account | Is the image available in the target region/account? Does it need copying or sharing? |
+| Boot mode | BIOS or UEFI? Is Secure Boot required? |
+| Root device | EBS-backed or instance store? What size and volume type? |
+| Virtualization | HVM or virtualization type supported by the instance family |
+| Drivers and agents | Are required network/storage drivers and SSM/monitoring/security agents included? |
+| Security | What are the patches, hardening baseline, encryption, and scan results? |
+| Licensing | Does the image or preinstalled software require separate licensing? |
+| Workload | Are GPU drivers, runtimes, container engines, or specific packages needed? |
+| Support | Is the image still supported by the publisher and covered by an update policy? |
 
-Tiêu chí nên được ghi thành contract của workload hoặc module input. Điều này giúp reviewer biết vì sao một image được chấp nhận và tránh chọn một image chỉ vì nó khớp tên tìm kiếm.
+Criteria should be documented as part of the workload or module input contract. This helps reviewers understand why an image is accepted and avoids selecting an image just because it matched a search name.
 
-## 4. Khám phá AMI bằng data source
+## 4. Discovering AMIs via Data Sources
 
-AWS provider có data source `aws_ami` để tìm AMI theo owner và filter. Ví dụ:
+The AWS provider offers the `aws_ami` data source to search for AMIs by owner and filters. Example:
 
 ```hcl
 data "aws_ami" "approved_base" {
@@ -100,31 +100,31 @@ data "aws_ami" "approved_base" {
 }
 ```
 
-Ví dụ giới hạn owner vào account phát hành nội bộ, tên image, kiến trúc, trạng thái và loại root device. Cần bổ sung các filter phù hợp với boot mode, virtualization type hoặc workload. Không dùng owner wildcard hoặc filter tên quá rộng nếu chưa xác minh nguồn.
+The example restricts the owner to an internal publishing account, image name, architecture, state, and root device type. Add appropriate filters for boot mode, virtualization type, or workload as needed. Do not use wildcard owners or overly broad name filters without verifying the source.
 
-Data source này trả về AMI phù hợp với filter tại thời điểm đọc. Khi có image mới phù hợp hơn, kết quả có thể đổi. Vì vậy, `most_recent = true` thuận tiện cho môi trường thử nghiệm hoặc quy trình tự cập nhật có chủ đích, nhưng có thể làm giảm tính tái hiện nếu dùng trực tiếp trong production.
+This data source returns the matching AMI at read time. When a newer matching image appears, the result can change. Therefore, `most_recent = true` is convenient for test environments or intentional auto-update pipelines, but can reduce reproducibility if used directly in production.
 
-## 5. Vì sao most_recent không đảm bảo kết quả ổn định?
+## 5. Why `most_recent` Does Not Guarantee Stable Results
 
-Với `most_recent = true`, Terraform chọn image mới nhất trong tập kết quả mà provider nhìn thấy ở lần đọc đó. Nếu pipeline chạy hôm nay và ngày mai, một image mới được publish giữa hai lần chạy có thể làm data source trả về ID khác dù commit HCL không đổi.
+With `most_recent = true`, Terraform picks the newest image in the result set seen by the provider during that read. If a pipeline runs today and tomorrow, a newly published image between runs can cause the data source to return a different ID even though the HCL commit has not changed.
 
-Hệ quả có thể gồm:
+Potential consequences include:
 
-- Plan mới đề xuất thay instance hoặc launch template.
-- Image mới có package, kernel hoặc agent khác.
-- Một bản phát hành chưa hoàn tất kiểm thử được chọn sớm.
-- Hai môi trường được triển khai từ cùng commit nhưng dùng image khác nhau.
-- Rollback khó tái hiện nếu image cũ đã bị deregister hoặc không còn quyền truy cập.
+- A new plan proposes replacing instances or the launch template.
+- The new image has different packages, kernel, or agents.
+- An insufficiently tested release gets selected prematurely.
+- Two environments deployed from the same commit use different images.
+- Rollback becomes hard to reproduce if the old image was deregistered or access was lost.
 
-Nếu muốn tự động chọn image mới nhất, hãy biến việc cập nhật thành một thay đổi có kiểm soát: pipeline phát hiện image mới, kiểm tra metadata và scan, chạy test, sau đó cập nhật image ID đã phê duyệt trong cấu hình. Không để lần apply production tự động đổi image chỉ vì data source tìm thấy một kết quả mới.
+If you want to automatically pick up the latest image, turn the update into a controlled change: a pipeline detects the new image, inspects metadata and scans, runs tests, and then updates the approved image ID in configuration. Do not let a production apply silently swap images just because a data source found a new match.
 
-## 6. Pin image ID trong cấu hình
+## 6. Pinning Image IDs in Configuration
 
-Với môi trường cần tái hiện, truyền image ID đã được phê duyệt thành input:
+For environments requiring reproducibility, pass the approved image ID as an input:
 
 ```hcl
 variable "ami_id" {
-  description = "AMI ID đã được kiểm thử và phê duyệt cho môi trường này"
+  description = "Tested and approved AMI ID for this environment"
   type        = string
 }
 
@@ -134,15 +134,15 @@ resource "aws_instance" "application" {
 }
 ```
 
-Giá trị có thể được truyền từ biến môi trường hoặc file tfvars được quản lý an toàn. Nếu ID là dữ liệu công khai, nó có thể được ghi trong cấu hình; nếu pipeline cần quản lý theo môi trường, hãy lưu mapping trong nguồn cấu hình có review.
+The value can be passed via environment variables or securely managed tfvars files. If the ID is non-sensitive, it can be checked into configuration; if a pipeline manages values per environment, store the mapping in a reviewed configuration source.
 
-Pin ID giúp xác định chính xác image mà Terraform sẽ yêu cầu. Khi muốn nâng cấp image, tạo pull request thay ID, kèm build record, test result, scan và lý do cập nhật. Reviewer có thể nhìn thấy thay đổi artifact ngay trong diff.
+Pinning IDs specifies the exact image Terraform will request. To upgrade an image, open a pull request changing the ID along with build records, test results, scans, and update rationale. Reviewers can see the artifact change directly in the diff.
 
-## 7. Image ID có phạm vi theo region và account
+## 7. Image IDs Are Scoped by Region and Account
 
-AMI ID của AWS có phạm vi region. Một AMI tồn tại trong region này không mặc nhiên có cùng ID hoặc sẵn có ở region khác. Nếu workload triển khai nhiều region, quy trình phát hành image cần copy AMI và snapshot liên quan sang từng region, sau đó ghi nhận ID tương ứng.
+AWS AMI IDs are region-scoped. An AMI existing in one region does not automatically have the same ID or exist in another region. If a workload deploys across multiple regions, the image release process must copy the AMI and associated snapshots to each region and record the corresponding IDs.
 
-Ví dụ mapping:
+Example mapping:
 
 ```hcl
 variable "ami_by_region" {
@@ -159,88 +159,88 @@ resource "aws_instance" "application" {
 }
 ```
 
-Hãy xác thực map có key cho mọi region được phép triển khai. Nếu dùng provider alias cho nhiều region, từng resource/data source phải gắn với provider đúng region. Với AMI private, xác nhận account đích có quyền launch và có quyền giải mã snapshot bằng KMS key phù hợp.
+Validate that the map has keys for all allowed deployment regions. If using provider aliases for multiple regions, bind each resource/data source to the provider for the proper region. For private AMIs, verify the target account has launch permissions and decrypt permissions on the snapshots via the appropriate KMS key.
 
-## 8. Lọc image theo owner và metadata đáng tin cậy
+## 8. Filtering Images by Trusted Owner and Metadata
 
-Khi dùng data source để khám phá image, hãy xác minh:
+When using a data source to discover images, verify:
 
-- Owner ID hoặc publisher đã được phê duyệt.
-- Tên image theo quy ước phát hành.
-- Kiến trúc và trạng thái available.
-- Ngày tạo và image deprecation nếu có.
-- Root device, boot mode và virtualization type.
-- Snapshot encryption và KMS key.
-- Tag thể hiện build pipeline, source revision và patch baseline.
-- Image có được chia sẻ đúng account/organization không.
+- Approved owner ID or publisher.
+- Image name following release conventions.
+- Architecture and `available` state.
+- Creation date and image deprecation status if applicable.
+- Root device, boot mode, and virtualization type.
+- Snapshot encryption and KMS key.
+- Tags indicating build pipeline, source revision, and patch baseline.
+- Whether the image is shared with the right accounts/organization.
 
-Tên image và tag là metadata có thể được người phát hành sửa tùy quyền. Chúng giúp lọc và nhận diện, nhưng không thay thế kiểm tra owner, build provenance hoặc chữ ký/attestation nếu nền tảng hỗ trợ.
+Image names and tags are metadata that publishers can modify depending on permissions. They help filter and identify images, but do not replace checking owner, build provenance, or signatures/attestations if the platform supports them.
 
-Không dùng filter tên làm bằng chứng duy nhất rằng image thuộc tổ chức. Kết hợp owner identity, quyền publish, metadata và quy trình phê duyệt.
+Do not use a name filter as sole proof that an image belongs to the organization. Combine owner identity, publishing permissions, metadata, and an approval process.
 
-## 9. Xây dựng golden image theo pipeline
+## 9. Building Golden Images via Pipeline
 
-Golden image là image nền được tổ chức xây dựng và duy trì theo baseline thống nhất. Một pipeline tạo image thường gồm:
+A golden image is a base image built and maintained by the organization to a consistent baseline. An image build pipeline typically includes:
 
-1. Chọn base image từ publisher đáng tin cậy và ghi lại ID/version.
-2. Cài bản vá hệ điều hành theo một thời điểm hoặc snapshot package repository xác định.
-3. Cài agent, runtime và package được workload yêu cầu.
-4. Áp dụng hardening baseline và cấu hình logging.
-5. Quét lỗ hổng, package và cấu hình.
-6. Chạy test boot, network, storage và smoke test ứng dụng.
-7. Ghi build ID, source revision, tool version và danh sách package.
-8. Publish image vào account/registry được kiểm soát.
-9. Copy/share image tới các region/account mục tiêu.
-10. Phê duyệt image và phát hành mapping ID cho Terraform.
+1. Selecting a base image from a trusted publisher and recording its ID/version.
+2. Installing OS patches as of a specific point in time or pinned package repository snapshot.
+3. Installing agents, runtimes, and packages required by the workload.
+4. Applying hardening baselines and logging configuration.
+5. Scanning for vulnerabilities, packages, and configuration compliance.
+6. Running boot, network, storage, and application smoke tests.
+7. Recording build ID, source revision, tool versions, and package list.
+8. Publishing the image to a controlled account/registry.
+9. Copying/sharing the image to target regions/accounts.
+10. Approving the image and publishing the ID mapping for Terraform.
 
-Có thể dùng Packer hoặc hệ thống image builder của cloud để tự động hóa. Build recipe và script phải được version control; pipeline cần pin plugin, package và nguồn tải để hạn chế kết quả thay đổi theo thời gian.
+Packer or cloud image builder services can automate this. Build recipes and scripts must be version-controlled; the pipeline should pin plugins, packages, and download sources to prevent drift over time.
 
-## 10. Ghi provenance cho image
+## 10. Recording Provenance for Images
 
-Mỗi image phát hành nên có metadata đủ để truy ngược:
+Each published image should carry sufficient metadata for traceability:
 
-| Metadata | Mục đích |
+| Metadata | Purpose |
 | --- | --- |
-| Image ID và region | Định danh artifact được triển khai |
-| Base image ID/version | Biết nguồn ban đầu |
-| Source commit | Truy ngược build recipe và script |
-| Build pipeline/run ID | Xác định lần tạo image |
-| Build tool version | Tái hiện môi trường build |
-| Package inventory hoặc SBOM | Biết phần mềm có trong image |
-| Patch baseline/time | Biết mức cập nhật bảo mật |
-| Scan/test result | Bằng chứng chất lượng và bảo mật |
-| Publisher/owner | Xác định bên chịu trách nhiệm |
-| Approval/change ID | Liên kết quyết định phát hành |
+| Image ID and region | Identify the deployed artifact |
+| Base image ID/version | Identify the upstream origin |
+| Source commit | Trace build recipes and scripts |
+| Build pipeline/run ID | Identify the specific build run |
+| Build tool version | Reproduce the build environment |
+| Package inventory or SBOM | Know software included in the image |
+| Patch baseline/time | Know security patch level |
+| Scan/test results | Quality and security evidence |
+| Publisher/owner | Identify accountable party |
+| Approval/change ID | Link to release decision |
 
-Có thể lưu các thông tin này trong tag, image catalog hoặc artifact manifest. Không nhét toàn bộ SBOM hoặc báo cáo dài vào tag; dùng một artifact reference ổn định để tra cứu.
+This information can be stored in tags, an image catalog, or an artifact manifest. Do not stuff entire SBOMs or long reports into tags; use a stable artifact reference for lookup.
 
-## 11. Quản lý bản vá mà vẫn giữ tính tái hiện
+## 11. Managing Patches While Preserving Reproducibility
 
-Image cố định giúp tái hiện nhưng không có nghĩa nên giữ image lỗi thời vô thời hạn. Khi có bản vá bảo mật, tạo image mới thay vì sửa thủ công từng máy:
+Fixed images enable reproducibility, but that does not mean keeping outdated images indefinitely. When security patches arrive, build a new image instead of manually patching live machines:
 
-- Build image mới từ base image và package version đã xác định.
-- Ghi rõ CVE hoặc yêu cầu thay đổi được xử lý.
-- Chạy scan và test.
-- Phát hành image mới với ID mới.
-- Cập nhật cấu hình Terraform qua pull request.
-- Rollout theo nhóm nhỏ và theo dõi health.
-- Giữ image trước đó trong thời hạn rollback phù hợp.
+- Build a new image from identified base image and package versions.
+- Document the CVEs or change requests addressed.
+- Run scans and tests.
+- Publish the new image with a new ID.
+- Update Terraform configuration via pull request.
+- Roll out in small batches and monitor health.
+- Retain the previous image for the appropriate rollback window.
 
-Tính bất biến của artifact cho phép nhóm biết chính xác phiên bản nào đang chạy, đồng thời vẫn có thể nâng cấp có kiểm soát. Không nên dùng tag `latest` như một chính sách vá tự động cho production.
+Artifact immutability lets teams know the exact version running while still supporting controlled upgrades. Do not use a `latest` tag as an automatic patching policy for production.
 
-## 12. Phân biệt image version với image ID
+## 12. Distinguishing Image Versions from Image IDs
 
-Một số cloud cung cấp tên, alias hoặc version label để tham chiếu image. Alias như `latest`, `current` hoặc một family name có thể trỏ tới image khác theo thời gian. ID cụ thể thường xác định một artifact chính xác hơn, nhưng vẫn cần bảo đảm image và snapshot không bị xóa hoặc mất quyền truy cập.
+Some clouds offer names, aliases, or version labels to reference images. Aliases like `latest`, `current`, or a family name can point to different images over time. A specific ID usually identifies an artifact more precisely, though you still must ensure the image and its snapshots are not deleted or stripped of access permissions.
 
-Khi nền tảng hỗ trợ image version bất biến, ghi rõ version. Nếu chỉ có ID theo region/account, quản lý mapping ID trong repository hoặc catalog phát hành. Ghi cả publisher, region và metadata để tránh nhầm ID giữa các môi trường.
+When the platform supports immutable image versions, specify the version explicitly. If only region/account-scoped IDs exist, manage ID mappings in a repository or release catalog. Record publisher, region, and metadata to avoid mixing up IDs across environments.
 
-Không nhầm version của image với version của Terraform provider. Provider lock file khóa package provider; nó không khóa nội dung AMI, VM image hoặc template được tham chiếu.
+Do not confuse image versions with Terraform provider versions. The provider lock file locks provider packages; it does not lock the contents of referenced AMIs, VM images, or templates.
 
-## 13. Phân biệt template source và template version
+## 13. Distinguishing Template Source and Template Version
 
-Template source là cấu hình khai báo cách máy được khởi chạy. Trên AWS, EC2 Launch Template có version history; mỗi lần tạo version mới, template giữ lại version trước đó.
+A template source is the configuration declaring how machines are launched. On AWS, an EC2 Launch Template maintains a version history; each time a new version is created, the template retains previous versions.
 
-Ví dụ:
+Example:
 
 ```hcl
 resource "aws_launch_template" "application" {
@@ -265,19 +265,19 @@ resource "aws_launch_template" "application" {
 }
 ```
 
-Ví dụ minh họa template ghim image ID qua input, bật IMDSv2 và mã hóa root volume. Cần bổ sung network, IAM instance profile, security group và user data theo yêu cầu workload.
+The example illustrates a template pinning image ID via input, enabling IMDSv2, and encrypting the root volume. Network, IAM instance profile, security groups, and user data should be added per workload requirements.
 
-Template version là kết quả của một lần cập nhật template. Khi triển khai, hãy ghi nhận version cụ thể mà Auto Scaling Group hoặc cơ chế launch sử dụng.
+A template version is the result of a template update. During deployment, record the specific version used by the Auto Scaling Group or launch mechanism.
 
-## 14. Tránh tham chiếu template version động
+## 14. Avoiding Dynamic Template Version References
 
-AWS Launch Template cho phép tham chiếu `$Latest` hoặc `$Default` trong một số cấu hình tiêu thụ template. Các giá trị này có thể trỏ sang version khác khi template được cập nhật hoặc default version thay đổi.
+AWS Launch Templates allow referencing `$Latest` or `$Default` in certain consuming configurations. These values can point to a different version when the template is updated or the default version changes.
 
-Với workload cần tái hiện, ưu tiên truyền version số cụ thể đã được phê duyệt. Ví dụ:
+For workloads needing reproducibility, prefer passing a specific reviewed numeric version. Example:
 
 ```hcl
 variable "launch_template_version" {
-  description = "Version số của launch template đã qua review"
+  description = "Reviewed numeric launch template version"
   type        = string
 }
 
@@ -291,120 +291,120 @@ resource "aws_autoscaling_group" "application" {
 }
 ```
 
-Trong triển khai thực tế, version cần tương ứng với template đã tồn tại và đã được kiểm thử. Nếu Terraform tạo version mới cùng lúc, phải xác định rõ version đầu ra được truyền sang consumer; tránh nhập một giá trị cũ hoặc tham chiếu động mà không có approval.
+In real deployments, the version must match an existing, tested template version. If Terraform creates a new version in the same apply, ensure the output version passed to the consumer is explicit; avoid supplying a stale value or unapproved dynamic reference.
 
-## 15. Kiểm soát các tham số template
+## 15. Controlling Template Parameters
 
-Một template có thể làm thay đổi đáng kể hành vi máy chủ dù image không đổi. Review các tham số:
+A template can significantly alter server behavior even when the image stays the same. Review parameters:
 
-- Instance type, CPU architecture và accelerator.
-- Network interface, subnet, security group và public IP.
-- IAM instance profile và quyền workload.
-- Root/data volume, encryption, IOPS, throughput và delete policy.
-- Metadata service options và hop limit.
-- User data, cloud-init và bootstrap script.
-- Shutdown behavior, monitoring và placement.
-- Key pair hoặc cơ chế truy cập quản trị.
+- Instance type, CPU architecture, and accelerators.
+- Network interfaces, subnets, security groups, and public IPs.
+- IAM instance profile and workload permissions.
+- Root/data volumes, encryption, IOPS, throughput, and deletion policies.
+- Metadata service options and hop limits.
+- User data, cloud-init, and bootstrap scripts.
+- Shutdown behavior, monitoring, and placement.
+- Key pairs or administrative access mechanisms.
 
-Nên quản lý các tham số quan trọng bằng input có kiểu dữ liệu và validation. Không để một template tự chọn giá trị từ môi trường ngoài mà không ghi lại trong cấu hình.
+Critical parameters should be managed via typed inputs with validation. Do not allow a template to pull values from external environments without recording them in configuration.
 
-## 16. User data có thể phá tính tái hiện
+## 16. User Data Can Break Reproducibility
 
-Image ID và template version cố định vẫn chưa đủ nếu user data tải phần mềm mới nhất lúc boot. Ví dụ, script gọi package repository không pin version có thể cài các gói khác nhau vào những ngày khác nhau.
+A pinned image ID and template version are still insufficient if user data downloads the latest software at boot time. For instance, a script invoking a package repository without pinning versions may install different packages on different days.
 
-Các nguồn không ổn định thường gặp:
+Common sources of instability:
 
-- `apt-get upgrade` hoặc `yum update` không khóa package set.
-- Tải installer từ URL trỏ tới bản mới nhất.
-- Clone Git branch mặc định thay vì commit.
-- Kéo container image bằng tag `latest`.
-- Lấy cấu hình từ endpoint thay đổi mà không lưu revision.
-- Phụ thuộc DNS hoặc repository mirror không được quản lý.
+- `apt-get upgrade` or `yum update` without locking package sets.
+- Downloading installers from URLs pointing to the latest release.
+- Cloning a default Git branch instead of a commit.
+- Pulling container images using the `latest` tag.
+- Fetching configuration from mutable endpoints without recording revisions.
+- Depending on unmanaged DNS or repository mirrors.
 
-Để cải thiện tính tái hiện, đưa package và cấu hình đã kiểm thử vào image; pin phiên bản artifact; dùng repository snapshot; hoặc lưu manifest của dependency. Bootstrap nên ngắn, có thể chạy lặp lại an toàn và ghi log không chứa secret.
+To improve reproducibility, bake tested packages and configuration into the image; pin artifact versions; use repository snapshots; or store dependency manifests. Bootstrap scripts should be short, safe to re-run, and emit logs free of secrets.
 
-## 17. Làm cho bootstrap idempotent
+## 17. Making Bootstrap Idempotent
 
-Bootstrap idempotent có thể chạy nhiều lần mà không tạo trạng thái sai hoặc lặp side effect không mong muốn. Script nên:
+An idempotent bootstrap can run multiple times without leaving invalid state or repeating unwanted side effects. Scripts should:
 
-- Kiểm tra trạng thái hiện tại trước khi thay đổi.
-- Khai báo version package rõ ràng.
-- Không tạo user, file hoặc rule trùng lặp.
-- Xử lý lỗi và exit code rõ ràng.
-- Không ghi secret vào log.
-- Có timeout và retry phù hợp.
-- Tách cấu hình môi trường khỏi mã cài đặt.
+- Check current state before making changes.
+- Declare package versions explicitly.
+- Avoid creating duplicate users, files, or rules.
+- Handle errors and exit codes explicitly.
+- Never write secrets to logs.
+- Use appropriate timeouts and retries.
+- Separate environment configuration from installation code.
 
-Nếu bootstrap phụ thuộc một API hoặc artifact ngoài, ghi version và checksum của nội dung được tải. Khi có thay đổi, phát hành phiên bản image/template mới thay vì dựa vào một URL mutable.
+If bootstrap depends on an external API or artifact, record the version and checksum of downloaded content. When changes are needed, release a new image/template version rather than relying on a mutable URL.
 
-## 18. Kiểm thử image trước khi phát hành
+## 18. Testing Images Before Release
 
-Image mới cần được kiểm thử trước khi cung cấp cho Terraform production:
+New images must be tested before being provided to production Terraform:
 
-1. Khởi chạy máy thử nghiệm từ image.
-2. Xác nhận boot và cloud-init hoàn tất.
-3. Kiểm tra kiến trúc, kernel, driver và filesystem.
-4. Xác nhận agent bảo mật, monitoring và logging hoạt động.
-5. Kiểm tra user, SSH policy, firewall và metadata access.
-6. Chạy vulnerability scan và compliance baseline.
-7. Chạy smoke test cho workload.
-8. Xác nhận dữ liệu nhạy cảm hoặc credential build không nằm trong image.
-9. Ghi kết quả test cùng image ID và build ID.
-10. Hủy môi trường test theo quy trình cleanup.
+1. Launch a test machine from the image.
+2. Verify boot and cloud-init complete cleanly.
+3. Inspect architecture, kernel, drivers, and filesystem.
+4. Confirm security, monitoring, and logging agents are operating.
+5. Verify users, SSH policies, firewall rules, and metadata access.
+6. Run vulnerability scans and compliance baselines.
+7. Run workload smoke tests.
+8. Confirm no sensitive data or build credentials remain inside the image.
+9. Record test results alongside the image ID and build ID.
+10. Tear down the test environment per cleanup procedures.
 
-Test phải chạy trên chính image artifact dự định phát hành. Nếu build lại sau test, artifact mới cần được kiểm tra lại; không suy ra kết quả test cũ áp dụng cho image mới.
+Tests must run against the exact image artifact intended for release. If rebuilt after testing, the new artifact must be re-tested; do not infer that old test results apply to a new image.
 
-## 19. Quản lý encryption và snapshot của image
+## 19. Managing Image Encryption and Snapshots
 
-Với image dựa trên snapshot, cần kiểm tra encryption của snapshot gốc và quyền dùng KMS key. Một image có thể được share nhưng consumer vẫn không launch được nếu không có quyền giải mã snapshot hoặc key policy không cho phép.
+For snapshot-based images, verify encryption of the underlying snapshots and KMS key permissions. An image can be shared, yet consumers still fail to launch if they lack decrypt permissions or the key policy forbids access.
 
-Khi copy image giữa region/account:
+When copying images across regions/accounts:
 
-- Xác định image và snapshot nguồn.
-- Xác nhận copy có giữ encryption theo yêu cầu.
-- Chọn KMS key ở region đích.
-- Cập nhật key policy và grant phù hợp.
-- Ghi lại image ID mới ở region đích.
-- Kiểm tra quyền launch từ account tiêu thụ.
-- Giữ liên kết giữa source build ID và các bản copy.
+- Identify the source image and snapshots.
+- Confirm the copy preserves required encryption.
+- Select a KMS key in the target region.
+- Update key policies and grants appropriately.
+- Record the new image ID in the target region.
+- Verify launch permissions from the consuming account.
+- Maintain linkage between the source build ID and its copies.
 
-Không đưa KMS key material hoặc secret vào Terraform output/evidence. Chỉ tham chiếu key ID/ARN và metadata cần thiết.
+Do not place KMS key material or secrets into Terraform outputs/evidence. Reference only key IDs/ARNs and necessary metadata.
 
-## 20. Quản lý deprecation và vòng đời image
+## 20. Managing Image Deprecation and Lifecycle
 
-Image có thể bị publisher đánh dấu deprecated, ngừng hỗ trợ hoặc xóa. Nhóm cần có chính sách:
+Images can be marked deprecated, reach end of support, or be deleted by publishers. Teams need policies covering:
 
-- Thời hạn hỗ trợ cho từng image family.
-- Chu kỳ rebuild và vá bảo mật.
-- Cách thông báo image sắp hết hỗ trợ.
-- Thời hạn giữ image cũ để rollback.
-- Quy trình retire image khi không còn instance sử dụng.
-- Kiểm tra snapshot và chi phí lưu trữ liên quan.
+- Support duration for each image family.
+- Rebuild and security patching cadence.
+- Notification process for upcoming image end-of-support.
+- Retention window for old images to allow rollback.
+- Image retirement process once no instances use it.
+- Inspection of associated snapshots and storage costs.
 
-Không deregister image cũ ngay sau rollout. Xác nhận không còn workload cần rollback và snapshot không còn dependency trước khi xóa theo chính sách.
+Do not deregister old images immediately after rollout. Verify no workloads require rollback and no snapshot dependencies remain before deleting per policy.
 
-## 21. Cập nhật image mà không làm gián đoạn dịch vụ
+## 21. Updating Images Without Service Disruption
 
-Thay image thường làm instance cần được thay thế hoặc refresh. Với Auto Scaling Group, có thể sử dụng instance refresh hoặc chiến lược rolling deployment để thay máy theo từng đợt.
+Changing an image usually requires instances to be replaced or refreshed. With Auto Scaling Groups, instance refresh or rolling deployment strategies can replace machines in batches.
 
-Trước rollout:
+Before rollout:
 
-- Xác định capacity tối thiểu và tối đa trong lúc thay thế.
-- Kiểm tra health check và load balancer integration.
-- Xác định batch size, warm-up và thời gian chờ.
-- Kiểm tra khả năng rollback về launch template version trước.
-- Xác nhận dữ liệu ứng dụng không phụ thuộc ổ đĩa ephemeral của instance.
-- Đánh giá chi phí tăng tạm thời khi chạy song song hai nhóm máy.
+- Determine minimum and maximum capacity during replacement.
+- Check health checks and load balancer integration.
+- Define batch size, warm-up, and wait times.
+- Verify rollback capability to the previous launch template version.
+- Confirm application data does not depend on instance ephemeral disks.
+- Evaluate temporary cost increases from running two groups in parallel.
 
-`create_before_destroy` có thể hữu ích với một số resource, nhưng không tự bảo đảm rolling update an toàn. Cần dùng cơ chế triển khai phù hợp với resource và xác nhận capacity, quota, tên và dependency.
+`create_before_destroy` can be helpful for certain resources, but does not by itself guarantee safe rolling updates. Use deployment mechanisms suited to the resource and verify capacity, quotas, naming, and dependencies.
 
-## 22. Dùng module input để làm rõ contract image/template
+## 22. Using Module Inputs to Clarify Image/Template Contracts
 
-Module nên nhận image và template version qua input tường minh thay vì tự tìm image mới nhất:
+Modules should accept image and template versions via explicit inputs instead of searching for the latest image internally:
 
 ```hcl
 variable "machine_image" {
-  description = "Artifact image đã được phê duyệt"
+  description = "Approved image artifact"
   type = object({
     id           = string
     architecture = string
@@ -413,7 +413,7 @@ variable "machine_image" {
 
   validation {
     condition     = contains(["x86_64", "arm64"], var.machine_image.architecture)
-    error_message = "architecture phải là x86_64 hoặc arm64."
+    error_message = "architecture must be x86_64 or arm64."
   }
 }
 
@@ -427,102 +427,102 @@ resource "aws_instance" "application" {
 }
 ```
 
-Contract giúp module caller cung cấp ID và metadata đi kèm để review. Tuy nhiên, validation trong HCL không xác minh image ID thực sự thuộc owner đã phê duyệt; việc đó cần được kiểm tra qua catalog, pipeline hoặc policy gate.
+The contract lets module callers provide IDs along with metadata for review. However, HCL validation does not verify that the image ID actually belongs to an approved owner; that must be enforced through a catalog, pipeline, or policy gate.
 
-## 23. Kiểm tra image/template trong plan
+## 23. Inspecting Images/Templates in the Plan
 
-Khi review plan, chú ý các thay đổi:
+When reviewing a plan, pay attention to changes such as:
 
-- AMI ID đổi sang image mới.
-- Launch template tạo version mới.
-- Auto Scaling Group chuyển sang version khác.
-- Instance bị replace do image hoặc thuộc tính immutable đổi.
-- Root volume thay đổi kích thước, encryption hoặc delete behavior.
-- User data thay đổi và có thể kích hoạt replacement/update.
-- Instance type thay đổi kiến trúc hoặc năng lực máy.
+- AMI ID changing to a new image.
+- Launch template creating a new version.
+- Auto Scaling Group switching to a different version.
+- Instances being replaced due to image or immutable attribute changes.
+- Root volume changing size, encryption, or delete behavior.
+- User data changing and potentially triggering replacement/update.
+- Instance type changing architecture or machine capacity.
 
-Plan cần được đối chiếu với change request và build evidence của image. Một image ID mới không tự chứng minh image đã được test; reviewer cần có link tới scan/test report và approval.
+The plan must be cross-checked against the change request and image build evidence. A new image ID alone does not prove the image was tested; reviewers need links to scan/test reports and approvals.
 
-Nếu plan có replacement, xác định downtime, capacity, data persistence, health check và rollback trước apply. Không chỉ dựa vào số lượng resource create/destroy ở phần tổng kết.
+If the plan includes replacements, assess downtime, capacity, data persistence, health checks, and rollback before applying. Do not rely solely on the create/destroy counts in the summary.
 
-## 24. Lưu bằng chứng để tái tạo lần triển khai
+## 24. Saving Evidence to Reproduce Deployments
 
-Với mỗi lần phát hành, lưu các thông tin:
+For every release, record:
 
-- Commit HCL và Terraform CLI version.
-- Provider lock file và module revisions.
-- Image ID theo region/account.
-- Image build ID, base image và source commit.
-- SBOM, scan và test result.
-- Launch template ID và version số.
-- Input đã sử dụng, trừ secret.
-- Plan artifact hash và approval.
-- Apply run, state version và kết quả health check.
+- HCL commit and Terraform CLI version.
+- Provider lock file and module revisions.
+- Image IDs per region/account.
+- Image build ID, base image, and source commit.
+- SBOM, scan, and test results.
+- Launch template ID and numeric version.
+- Inputs used, excluding secrets.
+- Plan artifact hash and approvals.
+- Apply run, state version, and health check results.
 
-Không lưu raw secret hoặc state vào manifest. Dùng artifact ID, hash và liên kết tới kho lưu trữ được bảo vệ. Nếu cần rollback, xác định image/template version cũ vẫn còn sẵn và quyền truy cập vẫn hợp lệ.
+Do not store raw secrets or state inside manifests. Use artifact IDs, hashes, and links to protected storage. If rollback is needed, verify that old image/template versions remain available and access permissions remain valid.
 
-## 25. Những anti-pattern thường gặp
+## 25. Common Anti-Patterns
 
-| Anti-pattern | Vấn đề | Cách cải thiện |
+| Anti-Pattern | Issue | Improvement |
 | --- | --- | --- |
-| `most_recent = true` trong production | Kết quả có thể đổi giữa hai lần plan | Pin image ID đã phê duyệt |
-| Filter image theo tên quá rộng | Có thể chọn sai owner hoặc bản build | Filter owner và metadata, kiểm tra provenance |
-| Dùng `latest` cho template/image | Alias có thể trỏ tới nội dung mới | Ghi ID/version cụ thể |
-| Template consumer dùng `$Latest` | Version được chọn có thể thay đổi | Pin version số đã review |
-| User data tải package mới nhất | Máy tạo sau có thể khác máy trước | Pin package hoặc bake vào image |
-| Rebuild image sau khi test mà không test lại | Bằng chứng không khớp artifact | Test đúng artifact cuối cùng |
-| Xóa image cũ ngay sau rollout | Mất khả năng rollback | Giữ theo retention policy |
-| Dùng cùng image ID cho mọi region | ID có thể không tồn tại ở region đích | Quản lý mapping theo region |
-| Chỉ dựa vào tag `approved` | Tag có thể bị sửa | Kiểm tra owner, provenance và approval record |
+| `most_recent = true` in production | Results can change between plans | Pin approved image IDs |
+| Overly broad image name filter | Can pick the wrong owner or build | Filter by owner and metadata, verify provenance |
+| Using `latest` for templates/images | Aliases can shift to new content | Specify concrete IDs/versions |
+| Template consumers using `$Latest` | Selected version can change unpredictably | Pin reviewed numeric versions |
+| User data downloading latest packages | Later machines differ from earlier ones | Pin packages or bake into image |
+| Rebuilding an image after testing without retesting | Evidence does not match the artifact | Test the exact final artifact |
+| Deleting old images immediately after rollout | Loses rollback capability | Retain per retention policy |
+| Using the same image ID across all regions | ID may not exist in target regions | Manage per-region ID mappings |
+| Relying solely on an `approved` tag | Tags can be modified | Verify owner, provenance, and approval records |
 
-## 26. Quy trình chọn và phát hành image/template
+## 26. Image/Template Selection and Release Workflow
 
-Một quy trình có thể áp dụng:
+An applicable workflow:
 
-1. Xác định OS, architecture, region, boot mode, storage và workload requirements.
-2. Chọn base image từ publisher đã được phê duyệt.
-3. Build golden image từ recipe và dependency đã pin.
-4. Quét bảo mật, tạo SBOM và chạy test trên artifact cuối cùng.
-5. Ghi provenance và publish image bất biến.
-6. Copy/share image tới region/account mục tiêu và ghi ID tương ứng.
-7. Cập nhật Terraform input bằng image ID đã duyệt.
-8. Tạo template version mới với tham số đã review.
-9. Pin template version số trong consumer.
-10. Tạo plan, đánh giá replacement/rollout và phê duyệt.
-11. Apply theo chiến lược rollout có health check.
-12. Ghi nhận image/template version, state và kết quả sau triển khai.
-13. Giữ artifact trước đó theo chính sách rollback và retire khi hết hạn.
+1. Define OS, architecture, region, boot mode, storage, and workload requirements.
+2. Select a base image from an approved publisher.
+3. Build a golden image from pinned recipes and dependencies.
+4. Run security scans, generate an SBOM, and test the final artifact.
+5. Record provenance and publish an immutable image.
+6. Copy/share the image to target regions/accounts and record corresponding IDs.
+7. Update Terraform inputs with the approved image ID.
+8. Create a new template version with reviewed parameters.
+9. Pin the numeric template version in consumers.
+10. Generate a plan, evaluate replacement/rollout, and approve.
+11. Apply using a rollout strategy with health checks.
+12. Record image/template versions, state, and post-deployment results.
+13. Retain prior artifacts per rollback policy and retire upon expiration.
 
-## 27. Checklist trước khi triển khai
+## 27. Pre-Deployment Checklist
 
-- [ ] Đã xác định yêu cầu OS, architecture, boot mode và workload.
-- [ ] Image owner/publisher và nguồn phát hành được xác minh.
-- [ ] Image ID cụ thể được pin cho từng region/account.
-- [ ] Không phụ thuộc `most_recent` hoặc alias động ngoài quy trình đã duyệt.
-- [ ] Image có build ID, source revision và provenance.
-- [ ] Có SBOM, vulnerability scan và test result cho đúng artifact.
-- [ ] Snapshot encryption và KMS permissions đã được kiểm tra.
-- [ ] Template source và version số đã được xác định.
-- [ ] User data không tải dependency mutable hoặc không pin.
-- [ ] Instance type tương thích với architecture và image.
-- [ ] Plan replacement và tác động dữ liệu/downtime đã được review.
-- [ ] Có capacity, health check và rollback strategy.
-- [ ] Image cũ được giữ theo retention policy.
-- [ ] Artifact, plan và evidence được bảo vệ.
+- [ ] OS, architecture, boot mode, and workload requirements are defined.
+- [ ] Image owner/publisher and publishing source are verified.
+- [ ] Specific image IDs are pinned per region/account.
+- [ ] No reliance on `most_recent` or dynamic aliases outside approved workflows.
+- [ ] Image has build ID, source revision, and provenance.
+- [ ] SBOM, vulnerability scan, and test results exist for the exact artifact.
+- [ ] Snapshot encryption and KMS permissions are verified.
+- [ ] Template source and numeric version are specified.
+- [ ] User data does not fetch mutable or unpinned dependencies.
+- [ ] Instance type is compatible with architecture and image.
+- [ ] Plan replacements and data/downtime impacts are reviewed.
+- [ ] Capacity, health checks, and rollback strategy are in place.
+- [ ] Old images are retained per retention policy.
+- [ ] Artifacts, plans, and evidence are protected.
 
-## 28. Tự kiểm tra mức độ hiểu bài
+## 28. Self-Check Questions
 
-1. Machine image và launch template khác nhau ở vai trò nào?
-2. Vì sao `most_recent = true` có thể làm hai lần apply từ cùng commit tạo ra máy khác nhau?
-3. Khi nào nên pin image ID thay vì dùng data source tìm image?
-4. Vì sao AMI ID cần mapping theo region?
-5. Golden image pipeline cần lưu những provenance metadata nào?
-6. Provider lock file có khóa nội dung image không?
-7. Vì sao template version động như `$Latest` làm giảm tính tái hiện?
-8. User data có thể làm kết quả boot khác nhau dù image và template không đổi như thế nào?
-9. Cần kiểm tra gì khi copy AMI mã hóa sang region/account khác?
-10. Vì sao phải test đúng image artifact cuối cùng trước khi publish?
-11. Những điều kiện nào cần đánh giá khi rollout image mới?
-12. Bằng chứng nào giúp tái tạo một lần triển khai cụ thể?
+1. How do machine images and launch templates differ in their roles?
+2. Why can `most_recent = true` cause two applies from the same commit to create different machines?
+3. When should image IDs be pinned instead of using a data source to look up images?
+4. Why do AMI IDs require per-region mapping?
+5. Which provenance metadata should a golden image pipeline record?
+6. Does the provider lock file lock image contents?
+7. Why do dynamic template versions like `$Latest` reduce reproducibility?
+8. How can user data cause different boot outcomes even when image and template remain unchanged?
+9. What must be verified when copying an encrypted AMI to another region/account?
+10. Why must the exact final image artifact be tested before publishing?
+11. What conditions need evaluation when rolling out a new image?
+12. What evidence helps reproduce a specific deployment?
 
-Khi trả lời được các câu hỏi này, người học có thể lựa chọn image và template theo tiêu chí rõ ràng, quản lý artifact theo phiên bản bất biến, giảm phụ thuộc vào dữ liệu thay đổi theo thời gian và tái tạo môi trường Terraform với kết quả có thể giải thích, kiểm tra và rollback.
+When learners can answer these questions, they can select images and templates using clear criteria, manage artifacts via immutable versions, reduce dependence on time-varying data, and reproduce Terraform environments with explainable, verifiable, and rollback-ready results.

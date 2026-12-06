@@ -1,80 +1,80 @@
-# Quản lý dữ liệu kiểm thử và dọn trạng thái giữa các lần chạy
+# Managing Test Data and Cleaning Up State Between Runs
 
-## 1. Vì sao bài kiểm thử đúng hôm nay nhưng sai ở lần chạy tiếp theo?
+## 1. Why Does a Test Pass Today and Fail on the Next Run?
 
-Giả sử một ứng dụng Java quản lý đơn hàng và lưu dữ liệu vào PostgreSQL. Test `createOrder()` tạo một khách hàng với email `alice@example.test` rồi tạo đơn. Lần đầu test chạy thành công. Lần hai, database trả lỗi unique vì khách hàng cũ chưa bị xóa. Một bài test khác dự kiến có 0 đơn hàng lại nhận được 1 đơn của bài trước. Khi chạy song song, một bài test xóa toàn bộ bảng và làm bài còn lại thất bại ngẫu nhiên.
+Suppose a Java application manages orders and persists data in PostgreSQL. Test `createOrder()` creates a customer with email `alice@example.test` and then creates an order. On the first run, the test passes. On the second run, the database throws a unique constraint error because the old customer was never removed. Another test expecting 0 orders receives 1 order left over from the previous test. When run in parallel, one test wipes entire tables and causes the other test to fail randomly.
 
-Đây là những ví dụ về **rò rỉ trạng thái giữa các lần kiểm thử (test state leakage)**. Lỗi không nhất thiết nằm trong nghiệp vụ tạo đơn; nguyên nhân có thể là cách tổ chức dữ liệu đầu vào, transaction, cleanup, connection pool, cache, message queue hoặc những tác vụ chạy bất đồng bộ.
+These are examples of **test state leakage between runs**. The bug does not necessarily reside in order-creation logic; the cause can be how input data, transactions, cleanup, connection pools, caches, message queues, or asynchronous jobs are organized.
 
-Trong chương **Kiểm thử lưu trữ** của module **DATA_PERSISTENCE_FUNDAMENTALS**, bài học này tập trung vào câu hỏi: **mỗi bài kiểm thử cần sở hữu những dữ liệu nào, đưa hệ lưu trữ về trạng thái xác định bằng cách nào, và làm sao chứng minh các lần chạy không ảnh hưởng lẫn nhau?** Đây là kỹ năng nền tảng khi kiểm thử Java persistence boundary, constraint, transaction, cô lập, bảo mật đa tenant, schema migration và hiệu năng.
+Within the **Persistence Testing** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module, this lesson focuses on: **which data should each test own, how do we reset storage to a deterministic state, and how do we prove runs never interfere with each other?** This is a foundational skill when testing Java persistence boundaries, constraints, transactions, isolation, multi-tenant security, schema migrations, and performance.
 
-> **Một test đáng tin phải có đầu vào xác định và hậu điều kiện có thể kiểm chứng; chạy lại, đổi thứ tự hoặc chạy song song không được làm kết quả thay đổi ngoài những yếu tố mà test chủ động kiểm soát.**
+> **A trustworthy test must have deterministic inputs and verifiable postconditions; re-running, reordering, or running in parallel must never change results outside factors the test intentionally controls.**
 
-Mục tiêu sau bài học: người học phân biệt các cách reset dữ liệu, chọn đúng mức cô lập cho từng loại test, tạo fixture dễ hiểu, tránh xóa nhầm dữ liệu, xử lý trạng thái ngoài transaction và lập tiêu chí kiểm tra sự sạch sẽ sau test.
+Learning objective: learners can distinguish data reset strategies, choose the right isolation level per test type, build readable fixtures, avoid deleting the wrong data, handle out-of-transaction state, and define post-test cleanliness checks.
 
-## 2. Ba nguồn trạng thái phải được quản lý
+## 2. Three Sources of State That Must Be Managed
 
-Khi nói “dọn database”, nhiều nhóm chỉ nghĩ tới hàng trong bảng. Nhưng persistence test có thể để lại trạng thái ở nhiều nơi:
+When mentioning “cleaning up the database”, many teams think only of table rows. Yet persistence tests can leave state in several places:
 
-| Phạm vi | Ví dụ | Vì sao ảnh hưởng lần chạy sau? |
+| Scope | Examples | Why It Affects Subsequent Runs |
 | --- | --- | --- |
-| **Dữ liệu bền vững** | Customers, orders, outbox, unique keys, sequence, materialized view | Truy vấn và constraint nhìn thấy dữ liệu test cũ |
-| **Trạng thái transaction/session** | Connection chưa rollback, isolation level, session variable, temporary table, advisory lock | Cùng connection pool có thể tái sử dụng session còn trạng thái bất ngờ nếu không reset đúng |
-| **Trạng thái ngoài database** | Redis, search index, message broker, job scheduler, object storage, fake email server | Dọn SQL không xóa event, cache hoặc tác động bất đồng bộ |
+| **Persistent data** | Customers, orders, outbox, unique keys, sequences, materialized views | Queries and constraints observe stale test data |
+| **Transaction/session state** | Un-rolled-back connections, isolation level, session variables, temporary tables, advisory locks | Connection pools can reuse sessions carrying unexpected state if not reset cleanly |
+| **Out-of-database state** | Redis, search indexes, message brokers, job schedulers, object storage, fake email servers | SQL cleanup does not purge events, caches, or async effects |
 
-Ngoài ra còn có **thời gian và môi trường**: hệ thống clock, random ID, timezone, locale, parallel test threads, schema migration version và cấu hình PostgreSQL. Một test phụ thuộc vào `CURRENT_TIMESTAMP`, trạng thái của một tài khoản chung hoặc thứ tự chạy các lớp khác rất dễ thiếu ổn định.
+There are also **time and environment factors**: system clocks, random IDs, timezones, locales, parallel test threads, schema migration versions, and PostgreSQL configuration. A test relying on `CURRENT_TIMESTAMP`, shared account state, or class execution order easily becomes unstable.
 
-Đừng đánh đồng:
+Do not conflate:
 
-- **Isolation của transaction DB**: quy tắc các transaction thấy thay đổi của nhau.
-- **Isolation của test**: các bài kiểm thử không chia sẻ trạng thái ngoài ý muốn.
-- **Isolation của hạ tầng**: container, schema, database, tenant và tài nguyên ngoài DB được tách riêng.
+- **DB transaction isolation**: rules governing how concurrent transactions see each other's changes.
+- **Test isolation**: tests never sharing state unintentionally.
+- **Infrastructure isolation**: containers, schemas, databases, tenants, and external resources kept separate.
 
-Một transaction `SERIALIZABLE` không tự xóa dữ liệu test trước đó; một PostgreSQL container riêng cũng không tự chặn các request HTTP trỏ nhầm tới Redis hoặc queue dùng chung.
+A `SERIALIZABLE` transaction does not erase previous test data; an isolated PostgreSQL container also does not block HTTP requests pointed accidentally at a shared Redis instance or queue.
 
-## 3. Vòng đời dữ liệu của một bài kiểm thử
+## 3. Data Lifecycle of a Test Case
 
 ```mermaid
 flowchart LR
-    A["Provision môi trường test"] --> B["Migrate schema"]
-    B --> C["Seed fixture tối thiểu"]
-    C --> D["Thực thi hành vi cần test"]
-    D --> E["Assert kết quả + bất biến"]
-    E --> F["Dọn/rollback hoặc hủy môi trường"]
-    F --> G["Xác minh không rò rỉ trạng thái"]
+    A["Provision test environment"] --> B["Migrate schema"]
+    B --> C["Seed minimal fixture"]
+    C --> D["Execute behavior under test"]
+    D --> E["Assert outcome + invariants"]
+    E --> F["Clean/rollback or destroy env"]
+    F --> G["Verify zero state leakage"]
 ```
 
-Mỗi giai đoạn nên có trách nhiệm tường minh:
+Each stage should have explicit responsibilities:
 
-1. **Provision**: xác định DB/datasource test, chặn mọi endpoint production và tạo tài nguyên cô lập nếu cần.
-2. **Migration**: tạo schema bằng cùng cơ chế tiến hóa schema mà ứng dụng sử dụng, thay vì tự dựng một lược đồ khác hẳn.
-3. **Fixture**: chỉ tạo dữ liệu tối thiểu cần cho hành vi đang được test, với ID và trạng thái xác định.
-4. **Execute**: gọi repository, service, API hoặc consumer theo đúng ranh giới cần kiểm chứng.
-5. **Assert**: kiểm tra kết quả trực tiếp và trạng thái lưu trữ sau transaction, gồm trường hợp rollback/xung đột.
-6. **Cleanup**: hoàn tác transaction, xóa theo phạm vi sở hữu hoặc hủy tài nguyên test.
-7. **Verify**: nếu loại test yêu cầu, đo rằng không còn row/job/cache key thuộc bài test và không có connection/worker rò rỉ.
+1. **Provision**: locate the test DB/datasource, block any production endpoints, and spin up isolated resources if needed.
+2. **Migration**: build schemas using the same schema-evolution mechanism used by the app, rather than hand-crafting a totally different schema.
+3. **Fixture**: seed only the minimal data needed for the behavior under test, with deterministic IDs and state.
+4. **Execute**: invoke the repository, service, API, or consumer at the exact boundary being verified.
+5. **Assert**: verify direct results and post-transaction storage state, including rollback/conflict cases.
+6. **Cleanup**: roll back transactions, delete owned scope, or tear down test resources.
+7. **Verify**: where required by the test type, verify no test rows/jobs/cache keys remain and no connections/workers leaked.
 
-**Không chỉ dựa vào cleanup cuối bài**. Test có thể bị kill giữa chừng, JVM crash hoặc CI bị hủy. Với loại test có tác động ngoài transaction, tốt hơn là dùng môi trường disposable hoặc namespace riêng để lần chạy kế tiếp không bị phụ thuộc vào một `@AfterEach` trước đó đã được thực hiện thành công hay chưa.
+**Do not rely solely on end-of-test cleanup.** Tests can be killed mid-run, JVM processes can crash, or CI jobs can cancel. For tests with out-of-transaction effects, disposable environments or unique namespaces are safer so the next run never depends on whether a previous `@AfterEach` succeeded.
 
-## 4. Chọn chiến lược reset phù hợp với loại kiểm thử
+## 4. Choosing Reset Strategies Matching Test Types
 
-| Chiến lược | Cách làm | Phù hợp | Giới hạn quan trọng |
+| Strategy | How It Works | Best For | Important Limitations |
 | --- | --- | --- | --- |
-| **Rollback transaction của test** | Mỗi test chạy trong transaction rồi rollback | Repository/JPA slice, hành vi đồng bộ dùng cùng transaction | Không rollback các ghi được commit ở transaction/connection/thread khác |
-| **Xóa theo phạm vi test** | `DELETE` theo tenant/run ID và thứ tự FK | Integration test dùng một DB chia sẻ | Cleanup phải bao phủ mọi bảng, job, cache và thất bại giữa chừng |
-| **`TRUNCATE` các bảng test** | Reset toàn bộ dữ liệu thuộc database/schema test | Suite tuần tự trên DB riêng, nhanh hơn hàng loạt DELETE | Phá dữ liệu test khác khi chạy song song; cần lock và xử lý FK |
-| **Tạo schema/database cho từng test hoặc suite** | Provision namespace riêng rồi drop | Parallel tests, migration tests | Tốn thời gian/tài nguyên, phải định tuyến đúng schema |
-| **Container/database disposable** | Dựng môi trường riêng rồi hủy | Integration/e2e, kiểm chứng DBMS thật | Startup/resource cost; container dùng chung cả class vẫn cần isolation |
-| **Fixture bất biến dùng chung** | Chỉ đọc tập seed không bị sửa | Query/read-only tests | Mọi test ghi lên seed chung sẽ gây phụ thuộc thứ tự |
-| **Unique key cho từng test** | ID/tenant/namespace riêng | Tránh xung đột unique khi song song | Không thay thế cleanup hoặc isolation của thao tác đọc toàn bảng |
+| **Test transaction rollback** | Each test runs in a transaction and rolls back | Repository/JPA slices, synchronous same-transaction behavior | Does not roll back writes committed on other transactions/connections/threads |
+| **Test-scoped deletion** | `DELETE` by tenant/run ID in FK order | Integration tests sharing one DB | Cleanup must cover all tables, jobs, caches, and partial failures |
+| **`TRUNCATE` test tables** | Resets all data in test DB/schema | Sequential suites on dedicated DB, faster than bulk DELETE | Wipes other tests' data in parallel; takes strong locks and must handle FKs |
+| **Per-test or per-suite schema/DB** | Provision dedicated namespace then drop | Parallel tests, migration tests | Time/resource overhead; must route to right schema |
+| **Disposable container/database** | Spin up dedicated env then destroy | Integration/e2e, real DBMS verification | Startup/resource cost; class-shared containers still need isolation |
+| **Shared immutable fixture** | Read-only shared seed never mutated | Query/read-only tests | Any test mutating shared seed introduces order dependency |
+| **Per-test unique keys** | Dedicated IDs/tenants/namespaces | Avoiding unique collisions in parallel | Does not replace cleanup or isolation for whole-table scans |
 
-Không có một chiến lược tốt nhất cho mọi test. **Rollback** thường nhanh cho repository test; **database disposable** thường dễ chứng minh độc lập cho bài test HTTP/async; **DELETE theo tenant** có thể giảm chi phí khi nhiều test dùng chung PostgreSQL nhưng đòi kiểm soát phạm vi chặt.
+No single strategy fits every test. **Rollback** is typically fast for repository tests; **disposable databases** cleanly prove independence for HTTP/async tests; **tenant-scoped DELETE** cuts overhead when sharing PostgreSQL yet requires strict scoping discipline.
 
-Điều phải ghi trong quy ước dự án: **test nào sở hữu dữ liệu nào**, ai được quyền dọn, và kết quả được đo ở thời điểm nào.
+Document clearly in project conventions: **which test owns which data**, who cleans it up, and when outcomes are measured.
 
-## 5. Ví dụ cơ sở dữ liệu thử nghiệm có quan hệ và outbox
+## 5. Example Test Database with Relationships and Outbox
 
-Để thực hành, xét hệ thống đa tenant lưu khách hàng, đơn hàng và thông điệp outbox. Các câu SQL sau **chỉ dành cho database thử nghiệm được cấp riêng**:
+For practice, consider a multi-tenant system storing customers, orders, and outbox messages. The SQL below is **strictly for a dedicated test database**:
 
 ```sql
 CREATE TABLE test_customers (
@@ -110,26 +110,26 @@ CREATE TABLE test_order_outbox (
 );
 ```
 
-Ràng buộc ngoại khóa ghép (`tenant_id`, `customer_id`) bảo vệ việc đơn hàng không được trỏ sang khách thuộc tenant khác. Đây là một cách tăng bảo vệ ở database ngoài việc filter tenant trong repository. Các tên bảng `test_*` chỉ nhằm nhận diện dữ liệu thực hành; trong kiểm thử ứng dụng thật, schema nên được tạo từ migration production tương thích hoặc migration test có chủ đích.
+The composite foreign key (`tenant_id`, `customer_id`) ensures an order cannot reference a customer in another tenant. This reinforces database-level defense alongside repository tenant filters. The `test_*` table names merely identify practice data; in real app testing, schemas should come from production-compatible migrations or deliberate migration tests.
 
-### Những trạng thái đáng đưa vào fixture
+### States worth including in fixtures
 
-- **Đơn trống:** khách có mặt nhưng chưa có đơn.
-- **Đơn hợp lệ:** trạng thái `NEW`, tổng tiền không âm, có outbox event chưa xử lý.
-- **Đơn đã thanh toán:** trạng thái `PAID`, phục vụ các luồng kiểm tra chuyển trạng thái.
-- **Dữ liệu của tenant khác:** xác minh API và SQL không đọc/ghi lẫn.
-- **Dữ liệu cạnh tranh:** hai transaction cùng cố chuyển cùng một đơn hoặc dùng cùng unique business key.
+- **Empty orders:** customer exists with zero orders yet.
+- **Valid order:** `NEW` status, non-negative total, unprocessed outbox event.
+- **Paid order:** `PAID` status, supporting state-transition tests.
+- **Another tenant's data:** verify API and SQL do not read/write across tenants.
+- **Concurrent data:** two transactions attempting to transition the same order or use the same unique business key.
 
-Đừng nạp hàng nghìn dòng “cho giống production” trong mọi unit/integration test. Chỉ những test đo truy vấn, phân trang, hiệu năng hoặc xử lý dữ liệu lớn mới cần fixture đủ lớn và được quản lý riêng.
+Do not seed thousands of rows “to look like production” in every unit/integration test. Only query-tuning, pagination, performance, or bulk-processing tests need large, separately managed fixtures.
 
-## 6. Thiết kế fixture: tối thiểu, rõ tên, có chủ sở hữu
+## 6. Designing Fixtures: Minimal, Clearly Named, and Owned
 
-**Fixture** là dữ liệu ban đầu và điều kiện môi trường giúp test thể hiện một tình huống cụ thể. Nó có thể được tạo bằng SQL, factory/builder Java, seed migration hoặc API; nhưng kết quả nên dễ dự đoán.
+A **fixture** is the initial data and environment setup helping a test express a specific scenario. It can be built with SQL, Java factories/builders, seed migrations, or APIs; its outcome should be predictable.
 
-Một SQL fixture đơn giản:
+A simple SQL fixture:
 
 ```sql
--- Chỉ chạy trong database thử nghiệm.
+-- Run only inside a test database.
 INSERT INTO test_customers(tenant_id, id, email)
 VALUES (
     '11111111-1111-1111-1111-111111111111',
@@ -148,43 +148,43 @@ INSERT INTO test_orders(
 );
 ```
 
-Đặc điểm tốt:
+Good traits:
 
-- **ID rõ và nhất quán** giữa khóa chính/khóa ngoại giúp test dễ đọc.
-- **Timestamp cố định** giúp assert chính xác thứ tự, tránh phụ thuộc giờ máy CI.
-- **Email thử nghiệm** tránh chạm email thật và rõ ràng thuộc về môi trường test.
-- **Số tiền xác định** được biểu diễn bằng `NUMERIC`/`BigDecimal`, không dùng float để tính số tiền.
+- **Clear, consistent IDs** across primary/foreign keys keep tests readable.
+- **Fixed timestamps** allow exact ordering assertions without relying on CI host clocks.
+- **Test emails** avoid real addresses and clearly belong to test environments.
+- **Exact money amounts** represented with `NUMERIC`/`BigDecimal`, never floating-point numbers.
 
-Nhược điểm: các UUID cố định **không thể cùng được INSERT ở nhiều test song song trong cùng database** nếu không có rollback/schema/tenant tách biệt. Với test chia sẻ DB và chạy song song, dùng ID riêng cho mỗi test rồi lưu ID đó trong context của fixture; không hardcode một khóa toàn suite.
+Drawback: fixed UUIDs **cannot be INSERTed concurrently across parallel tests in the same database** without separate rollbacks/schemas/tenants. For parallel tests sharing a DB, generate test-specific IDs and retain them in the fixture context rather than hardcoding suite-wide keys.
 
-### Fixture không nên mang kiến thức của mọi bài test
+### Fixtures should not carry every test's knowledge
 
-Nếu một factory luôn tạo thêm 20 sản phẩm, 5 đơn và 3 sự kiện dù test chỉ cần một khách hàng, việc đổi factory có thể khiến hàng chục test sai theo cách khó đoán. Hãy dùng phương thức rõ nghĩa như `aCustomer()`, `aNewOrder(customerId)`, `aPaidOrder()`; thêm dữ liệu tùy từng test và kiểm tra fixture tạo được trạng thái hợp lệ.
+If a factory always creates 20 products, 5 orders, and 3 events even when a test needs only one customer, changing the factory breaks dozens of tests unpredictably. Use clear builders like `aCustomer()`, `aNewOrder(customerId)`, `aPaidOrder()`; seed only what each test needs and verify fixtures produce valid state.
 
-## 7. Quản lý định danh, thời gian, ngẫu nhiên và seed
+## 7. Managing Identifiers, Time, Randomness, and Seeds
 
-Các nguồn không xác định thường gặp:
+Common sources of non-determinism:
 
-| Nguồn | Rủi ro | Cách kiểm soát |
+| Source | Risk | How to Control |
 | --- | --- | --- |
-| `UUID.randomUUID()` | Không thể so ID cố định giữa các lần chạy | Lưu ID trả về trong fixture và assert theo ID đó; dùng ID cố định trong DB cô lập |
-| `Instant.now()` / `CURRENT_TIMESTAMP` | Test thất bại ở ranh giới ngày, timezone, DST | Inject `Clock.fixed(...)` cho quy tắc ứng dụng; cố định timestamp fixture |
-| Random data | Test lúc có collision, lúc không | Seed generator và lưu seed khi lỗi; vẫn bảo đảm uniqueness |
-| Sequence/identity | ID phụ thuộc test trước | Không assert ID tuyệt đối nếu không sở hữu sequence; reset trong DB riêng nếu cần |
-| Sort thiếu khóa phụ | Danh sách trả thứ tự khác nhau | `ORDER BY created_at, id` và assert theo hợp đồng |
-| Locale/timezone | Format/compare khác giữa dev và CI | Cấu hình explicit trong test và database |
-| Hệ ngoài | Event đến sớm/muộn khác nhau | Fake/isolated service, điều kiện chờ có timeout, correlation ID |
+| `UUID.randomUUID()` | Cannot compare hardcoded IDs across runs | Store returned ID in fixture and assert against it; use fixed IDs in isolated DBs |
+| `Instant.now()` / `CURRENT_TIMESTAMP` | Tests fail at midnight, timezone, DST boundaries | Inject `Clock.fixed(...)` for app rules; fix fixture timestamps |
+| Random data | Intermittent collisions | Seed generators and log seeds on failure; still enforce uniqueness |
+| Sequences/identities | IDs depend on previous tests | Never assert absolute IDs unless owning sequence; reset in isolated DB if needed |
+| Sorting without tie-breaker | Lists return in varying order | `ORDER BY created_at, id` and assert per contract |
+| Locale/timezone | Formatting/comparisons differ between dev and CI | Explicit configuration in tests and database |
+| External systems | Events arrive early/late unpredictably | Fakes/isolated services, bounded conditional waits, correlation IDs |
 
-Một `Clock.fixed` giúp ứng dụng sinh timestamp có thể lặp lại, nhưng nó **không thay đổi đồng hồ của PostgreSQL**. Nếu DB sử dụng default `CURRENT_TIMESTAMP`, test cần kiểm tra hợp đồng nhận thời gian từ đâu: application, DB hay cả hai.
+A `Clock.fixed` makes app timestamps repeatable, yet **does not change PostgreSQL's clock**. When the DB uses default `CURRENT_TIMESTAMP`, tests must establish the contract for time sources: application, DB, or both.
 
-**Tính xác định không đồng nghĩa mọi ID phải cố định**. Điều quan trọng là test biết nó đã tạo ID nào, không trông chờ vào số ngẫu nhiên cụ thể và không bị dữ liệu ngoài phạm vi làm đổi kết quả.
+**Determinism does not mean every ID must be hardcoded**. What matters is that the test knows which IDs it created, avoids depending on specific random numbers, and stays unaffected by out-of-scope data.
 
-## 8. Dọn đúng thứ tự khóa ngoại bằng `DELETE`
+## 8. Cleaning Up in Proper Foreign-Key Order with `DELETE`
 
-Trong schema mẫu, bảng outbox tham chiếu orders và orders tham chiếu customers. Nếu dọn riêng một tenant khi không cấu hình cascade, thứ tự hợp lý là **con trước, cha sau**:
+In the sample schema, `outbox` references `orders`, and `orders` references `customers`. When cleaning a single tenant without cascades, the right order is **children first, parents last**:
 
 ```sql
--- Các lệnh minh họa được thực hiện trong transaction cleanup của test.
+-- Illustrative commands run inside test cleanup transaction.
 BEGIN;
 
 DELETE FROM test_order_outbox
@@ -199,22 +199,22 @@ WHERE tenant_id = '11111111-1111-1111-1111-111111111111';
 COMMIT;
 ```
 
-Phép dọn có scope theo tenant làm giảm nguy cơ xóa dữ liệu của test khác. Nhưng chỉ an toàn khi **mỗi test thực sự sở hữu tenant riêng**; nếu nhiều test dùng cùng tenant, một test có thể xóa dữ liệu của test kia.
+Tenant-scoped deletion reduces the chance of wiping another test's data. Yet it is safe only when **each test truly owns a separate tenant**; if multiple tests share a tenant, one can delete the other's rows.
 
-Một transaction cleanup giúp tránh trạng thái xóa được nửa chừng nếu một lệnh `DELETE` bị từ chối. Nó **không** tự thu hồi thông điệp đã phát lên broker hoặc xóa cache đã cập nhật ở Redis.
+A cleanup transaction prevents half-completed deletions if one `DELETE` fails. It **does not** retract broker messages or clear Redis caches.
 
-### Lưu ý khi dùng `ON DELETE CASCADE`
+### Caution when using `ON DELETE CASCADE`
 
-Cascade có thể hỗ trợ dọn quan hệ, nhưng không nên bổ sung cascade chỉ để làm test dễ hơn nếu production không cần hành vi đó. Một cascade sai có thể che lỗi ownership hoặc xóa dữ liệu ngoài ý muốn.
+Cascades can simplify cleanup, yet never add cascades merely to ease testing if production does not want that behavior. An improper cascade can mask ownership bugs or delete critical data unexpectedly.
 
-Với nhiều bảng có quan hệ phức tạp, nên để cleanup logic phát biểu rõ **phạm vi sở hữu của test**. Đừng cho một script dọn `DELETE FROM orders` không có `WHERE` chạy trên một datasource mà danh tính môi trường chưa được xác minh.
+Across complex table graphs, let cleanup logic explicitly express **the test's ownership scope**. Never run an unfiltered `DELETE FROM orders` script against a datasource whose environment identity hasn't been verified.
 
-## 9. `TRUNCATE`, `RESTART IDENTITY` và `CASCADE` — nhanh nhưng nguy hiểm
+## 9. `TRUNCATE`, `RESTART IDENTITY`, and `CASCADE` — Fast Yet Dangerous
 
-Khi toàn bộ database là **disposable test database** và không có test khác dùng đồng thời, có thể reset các bảng bằng `TRUNCATE`:
+When the entire database is a **disposable test database** with no concurrent tests running, tables can be reset with `TRUNCATE`:
 
 ```sql
--- CHỈ áp dụng trên database/schema test độc quyền của suite.
+-- ONLY on the suite's exclusive test database/schema.
 TRUNCATE TABLE
     test_order_outbox,
     test_orders,
@@ -222,20 +222,20 @@ TRUNCATE TABLE
 RESTART IDENTITY;
 ```
 
-Ý nghĩa:
+Behavior:
 
-- `TRUNCATE` loại bỏ toàn bộ hàng trong những bảng được nêu, thường hiệu quả hơn `DELETE` từng hàng khi reset lớn.
-- `RESTART IDENTITY` reset các sequence thuộc những cột identity/serial liên quan theo cơ chế PostgreSQL. Schema ví dụ dùng UUID nên không có identity cần reset.
-- Nếu còn bảng khác tham chiếu các bảng này, PostgreSQL có thể từ chối `TRUNCATE` cho tới khi thêm các bảng liên quan vào danh sách hoặc dùng `CASCADE`.
-- `TRUNCATE ... CASCADE` có thể mở rộng tác động sang **các bảng không được liệt kê ban đầu**; không dùng tùy tiện trong schema chia sẻ.
+- `TRUNCATE` removes all rows from listed tables, usually faster than row-by-row `DELETE` on large resets.
+- `RESTART IDENTITY` resets sequences tied to identity/serial columns per PostgreSQL mechanics. The example schema uses UUIDs so has no identities to reset.
+- If other tables reference these tables, PostgreSQL rejects `TRUNCATE` unless referencing tables are listed or `CASCADE` is specified.
+- `TRUNCATE ... CASCADE` can expand impact to **tables not originally listed**; never use casually in shared schemas.
 
-PostgreSQL `TRUNCATE` yêu cầu khóa mạnh đối với bảng và có semantics khác `DELETE` (ví dụ không kích hoạt trigger `ON DELETE` hàng thông thường). Nó thường transactional khi chạy trong transaction PostgreSQL, nhưng vẫn không phù hợp khi một test khác đang dùng cùng bảng. Nếu cần kiểm tra trigger/cascade xóa nghiệp vụ, **dùng DELETE thật** trong test hành vi, không đánh đồng hai thao tác.
+PostgreSQL `TRUNCATE` takes strong table locks and differs semantically from `DELETE` (e.g., does not fire regular row-level `ON DELETE` triggers). It is transactional inside a PostgreSQL transaction, yet remains unsafe while another test accesses the same tables. To test business delete triggers/cascades, **use real DELETE** in behavior tests rather than equating the two.
 
-**Không nên dùng `TRUNCATE` trên production chỉ vì nó “nhanh dọn dữ liệu”.** Test harness phải xác minh environment, endpoint, schema và quyền ngay từ bước khởi tạo.
+**Never run `TRUNCATE` in production just because it “cleans fast”.** Test harnesses must verify environment, endpoints, schemas, and privileges right at initialization.
 
-## 10. Rollback transaction: rất hữu ích nhưng có ranh giới
+## 10. Transaction Rollback: Very Useful Yet Bounded
 
-Với repository integration test, một cách tổ chức phổ biến là mở transaction trước test, chạy thao tác ghi rồi rollback khi test kết thúc. Trong Spring Test, `@Transactional` trên test có thể cung cấp transaction được quản lý và rollback mặc định cho những thay đổi tham gia cùng transaction đó.
+For repository integration tests, a common pattern opens a transaction before the test, runs writes, and rolls back afterward. In Spring Test, `@Transactional` on tests provides a managed transaction that rolls back by default for operations participating in that transaction.
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -251,8 +251,8 @@ class OrderRepositorySliceTest {
 
     @Test
     void newOrderCanBeReadInsideTestTransaction() {
-        // Đây là ví dụ rút gọn: fixture khách hàng cần có trước theo
-        // schema test và phải dùng đúng datasource/transaction.
+        // Condensed example: customer fixture must exist per test schema
+        // and use the same datasource/transaction.
         Integer count = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM test_orders WHERE status = ?",
                 Integer.class, "NEW");
@@ -261,37 +261,37 @@ class OrderRepositorySliceTest {
 }
 ```
 
-Đoạn mã minh họa **phạm vi test slice**, không phải test hoàn chỉnh của nghiệp vụ tạo đơn. `@DataJpaTest` thường chạy test trong transaction rollback; nhưng database có thể được thay bằng embedded database nếu không cấu hình dùng PostgreSQL thật. Khi kiểm thử constraint, SQL và isolation đặc thù PostgreSQL, phải chọn DBMS mục tiêu rõ ràng.
+This snippet illustrates a **test slice scope**, not a full order-creation test. `@DataJpaTest` normally runs tests inside a rolling-back transaction; however, the database may be swapped for an embedded DB unless configured to use real PostgreSQL. When testing PostgreSQL-specific constraints, SQL, and isolation, explicitly select the target DBMS.
 
-### Khi rollback test không dọn được mọi thay đổi
+### When test rollback fails to clean up all changes
 
-Giả sử test gọi một HTTP API thật:
+Suppose a test invokes a real HTTP API:
 
 ```java
 @org.springframework.transaction.annotation.Transactional
 @org.junit.jupiter.api.Test
 void callingHttpEndpointIsNotAutomaticallyRolledBack() {
-    // Client chạy trong test thread.
-    // Server thực thi request trên thread/connection khác.
-    // REST call có thể COMMIT trước khi test rollback.
-    // Cần cleanup dữ liệu server đã commit hoặc môi trường disposable.
+    // Client runs on the test thread.
+    // Server executes the request on a different thread/connection.
+    // The REST call can COMMIT before the test rolls back.
+    // Need cleanup of server-committed data or a disposable environment.
 }
 ```
 
-Những trường hợp rollback không bao phủ:
+Cases not covered by test rollback:
 
-- Server HTTP chạy trên thread riêng với transaction riêng.
-- Service dùng `REQUIRES_NEW` và commit một transaction độc lập.
-- Consumer/message handler hoặc job chạy sau test và tự commit.
-- Ứng dụng ghi vào datasource khác, Redis, queue hoặc object storage.
-- Sequence và một số hiệu ứng không transactional theo DBMS có thể vẫn tiến lên.
-- Code đã phát side effect bên ngoài trước khi test rollback.
+- HTTP servers running on separate threads with separate transactions.
+- Services using `REQUIRES_NEW` and committing an independent transaction.
+- Consumers/message handlers or background jobs running after the test and committing independently.
+- Application writes to another datasource, Redis, queues, or object storage.
+- Sequences and certain non-transactional DBMS effects that still advance.
+- Code that emitted external side effects before the test rolled back.
 
-Vì vậy, **“test có `@Transactional`” không phải bằng chứng mọi dữ liệu do test gây ra đều được dọn**. Phải kiểm tra cùng connection/transaction manager/propagation và những hiệu ứng ra ngoài DB.
+Hence **“test has `@Transactional`” is not proof all test-induced data was cleaned up**. Inspect connection/transaction manager sharing, propagation, and out-of-DB effects.
 
-## 11. Testcontainers: tạo PostgreSQL thật để kiểm thử persistence
+## 11. Testcontainers: Spinning Up Real PostgreSQL for Persistence Testing
 
-Để giảm khác biệt giữa H2/in-memory và PostgreSQL, có thể dùng **Testcontainers** tạo một PostgreSQL container cho integration test. Ví dụ Spring Boot + JUnit 5:
+To eliminate discrepancies between H2/in-memory and PostgreSQL, use **Testcontainers** to spin up a PostgreSQL container for integration tests. Spring Boot + JUnit 5 example:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -321,45 +321,45 @@ class OrderPersistenceIntegrationTest {
 
     @Test
     void applicationContextStartsWithPostgres() {
-        // Thêm assertion repository/API cụ thể ở các test thực tế.
+        // Add concrete repository/API assertions in real tests.
     }
 }
 ```
 
-Đoạn mã cần các thư viện Spring Boot Test, JUnit Jupiter và module Testcontainers PostgreSQL/JUnit tương thích; nó **chỉ minh họa setup**, không phải một test nghiệp vụ hoàn chỉnh. Trong CI cần runtime hỗ trợ container. Credential ví dụ chỉ dùng cho database disposable, không dùng trong production.
+The snippet requires compatible Spring Boot Test, JUnit Jupiter, and Testcontainers PostgreSQL/JUnit libraries; it **illustrates setup only**, not a full business test. CI requires a container-capable runtime. Example credentials are strictly for disposable databases, never production.
 
-### Container riêng cho class chưa chắc là dữ liệu riêng cho từng test
+### A class-level container does not mean per-test isolated data
 
-`@Container static` thường tạo **một container dùng chung cho các test method trong class**, không phải một database mới cho từng phương thức. Nếu method A insert rồi method B chạy trên cùng container, B có thể thấy dữ liệu của A trừ khi có rollback/cleanup hoặc namespace riêng.
+`@Container static` creates **one container shared across test methods in the class**, not a fresh database per method. If method A inserts and method B runs on the same container, B sees A's data unless rollback/cleanup or separate namespaces are used.
 
-Các lựa chọn:
+Options:
 
-- **Container/DB per test method**: cô lập mạnh nhưng startup tốn kém.
-- **Container per class + rollback/DELETE**: cân bằng tốc độ và mức kiểm soát.
-- **Container dùng chung nhiều class**: nhanh hơn nhưng đòi quy ước isolation nghiêm ngặt; các context/pool có thể giữ connection tới một container đã dừng nếu lifecycle quản lý sai.
-- **Schema/tenant per test**: giảm va chạm nếu mọi truy vấn, migration và cleanup thực sự scope đúng.
+- **Container/DB per test method**: strong isolation but high startup cost.
+- **Container per class + rollback/DELETE**: balances speed and control.
+- **Container shared across classes**: faster yet demands strict isolation rules; Spring contexts/pools may hold stale connections to a stopped container if lifecycles misalign.
+- **Schema/tenant per test**: reduces collisions provided all queries, migrations, and cleanup scope properly.
 
-Không bật **container reuse** vô điều kiện nếu bài test kỳ vọng cơ sở dữ liệu sạch. Đặc biệt CI có thể tái sử dụng process/container khác với kỳ vọng của lập trình viên nếu không quản lý rõ vòng đời.
+Never enable **container reuse** unconditionally when tests expect a clean database. CI in particular can reuse processes/containers differently from developer expectations without explicit lifecycle control.
 
-## 12. Migration và seed phải được phân biệt
+## 12. Migrations and Seeds Must Be Kept Distinct
 
-**Schema migration** diễn tả cấu trúc và những thay đổi bền vững theo phiên bản; **test seed** tạo dữ liệu kịch bản. Hai thứ liên quan nhưng không nên trộn lẫn không kiểm soát:
+**Schema migrations** define versioned structural and durable evolution; **test seeds** create scenario data. They are related yet must not be mixed carelessly:
 
 ```text
-Provision PostgreSQL test
-  -> Flyway/Liquibase migrate schema phiên bản ứng dụng
-  -> Test fixture tạo customer/order/outbox cần thiết
-  -> Chạy test
-  -> Rollback/cleanup hoặc hủy DB
+Provision test PostgreSQL
+  -> Flyway/Liquibase migrates app-versioned schema
+  -> Test fixture creates needed customer/order/outbox
+  -> Run test
+  -> Rollback/cleanup or destroy DB
 ```
 
-Nếu test tự tạo một bảng khác schema production, nó có thể bỏ qua unique constraint, foreign key, index hoặc kiểu cột gây lỗi ở production. Integration test quan trọng nên chạy trên schema **gần với migration thực**.
+If tests manually create tables differing from production schemas, they miss unique constraints, foreign keys, indexes, or column types that fail in production. Key integration tests should run on schemas **matching real migrations**.
 
-Một số bài test migration lại cần cố tình tạo **schema phiên bản cũ** rồi chạy migration tiến lên. Với loại test này, rollback transaction thông thường không thể thay thế việc tạo database/schema mới ở trạng thái phiên bản cũ; phải chuẩn bị đúng mốc migration và xác minh kết quả sau nâng cấp.
+Some migration tests intentionally create an **old schema version** and migrate forward. For those tests, transaction rollback cannot replace creating a fresh database/schema at the older version; prepare the exact migration milestone and verify post-upgrade results.
 
-### Seed SQL trong Spring Test
+### SQL seeds in Spring Test
 
-Spring hỗ trợ chạy script `@Sql` theo thời điểm test. Ví dụ cú pháp minh họa:
+Spring supports running `@Sql` scripts around tests. Illustrative syntax:
 
 ```java
 @org.springframework.test.context.jdbc.Sql(
@@ -372,15 +372,15 @@ Spring hỗ trợ chạy script `@Sql` theo thời điểm test. Ví dụ cú ph
         org.springframework.test.context.jdbc.Sql.ExecutionPhase.AFTER_TEST_METHOD)
 @org.junit.jupiter.api.Test
 void orderFlow() {
-    // Gọi hành vi và assert trong cấu hình test phù hợp.
+    // Invoke behavior and assert in matching test configuration.
 }
 ```
 
-Hai đường dẫn SQL là **tên ví dụ**, không có file nào được tạo trong bài học này. `@Sql` có thể tham gia transaction hiện hành hoặc chạy theo cấu hình transaction của Spring Test; phải hiểu `SqlConfig` và thời điểm script chạy để tránh cleanup bị rollback hoặc seed được commit ngoài ý định. Các script dùng ID cố định chỉ an toàn khi test không va chạm scope với test khác.
+Both SQL paths are **example filenames**; no files are created in this lesson. `@Sql` can join the active transaction or follow Spring Test's transaction config; understand `SqlConfig` and script timing so cleanup isn't rolled back or seeds accidentally committed. Scripts with hardcoded IDs are safe only when tests never collide in scope.
 
-## 13. Dọn theo tenant hoặc run ID khi phải chia sẻ một database
+## 13. Cleaning by Tenant or Run ID When Sharing a Database
 
-Khi test parallel dùng chung PostgreSQL, một phương án là cấp **tenant ID riêng cho từng test**. Mọi fixture và truy vấn đều scope theo tenant đó, và teardown xóa đúng tenant:
+When parallel tests share PostgreSQL, one approach assigns a **dedicated tenant ID per test**. All fixtures and queries scope to that tenant, and teardown deletes only that tenant:
 
 ```java
 import java.util.UUID;
@@ -396,7 +396,7 @@ class TenantScopedPersistenceTest {
     @BeforeEach
     void allocateTenant() {
         testTenantId = UUID.randomUUID();
-        // Mọi fixture của method này dùng testTenantId.
+        // Every fixture in this method uses testTenantId.
     }
 
     @AfterEach
@@ -412,23 +412,23 @@ class TenantScopedPersistenceTest {
 }
 ```
 
-Đây là **khung minh họa**, không tự chứng minh cleanup chạy trong một transaction. Trong trường hợp có rủi ro lỗi giữa các câu `DELETE`, nên chạy cleanup qua `TransactionTemplate` hoặc một phương thức service cleanup được quản lý transaction, kiểm tra số hàng bị xóa và kết thúc thật sự. Nếu test đang chạy trong transaction rollback, chú ý thời điểm `@AfterEach` và việc thực thi cleanup so với rollback do framework quản lý.
+This is an **illustrative skeleton** and does not automatically put cleanup inside one transaction. Where mid-cleanup failures pose risks, wrap cleanup in `TransactionTemplate` or a transaction-managed cleanup method, verify affected row counts, and complete cleanly. If tests run in rolling-back transactions, pay attention to `@AfterEach` timing relative to framework-managed rollback.
 
-### Tenant riêng có đủ tránh phụ thuộc không?
+### Is a dedicated tenant enough to avoid interference?
 
-Không hoàn toàn:
+Not completely:
 
-- Một truy vấn vô tình quên `WHERE tenant_id = ?` vẫn thấy dữ liệu của test khác.
-- Một bảng dùng unique index **toàn cục** theo email có thể làm hai tenant va chạm, dù tenant ID khác.
-- Sequence, trigger, job scheduler hoặc queue có thể là tài nguyên dùng chung.
-- Một test chạy `TRUNCATE` hoặc `DELETE` thiếu `WHERE` có thể phá dữ liệu của tất cả test.
-- Connection pool/session variable có thể còn trạng thái nếu thiết lập schema/tenant ở cấp session mà không reset.
+- A query accidentally missing `WHERE tenant_id = ?` still sees other tests' data.
+- A table with a **global** unique index on email causes tenants to collide despite distinct tenant IDs.
+- Sequences, triggers, job schedulers, or queues may be shared resources.
+- One test running `TRUNCATE` or an unfiltered `DELETE` wipes every test's data.
+- Connection pools/session variables can retain state if schema/tenant settings happen at session level without reset.
 
-Khi chạy song song trên cùng DB, **phải kiểm thử chính sự giới hạn phạm vi truy cập** và đặt cảnh báo khi một đường SQL không có tenant scope, thay vì chỉ dựa vào UUID ngẫu nhiên.
+When running in parallel on one DB, **actively test access scoping** and flag unscoped SQL paths, rather than relying solely on random UUIDs.
 
-## 14. Fixture factory và quyền sở hữu dữ liệu trong Java
+## 14. Fixture Factories and Data Ownership in Java
 
-Để tránh SQL seed quá dài, có thể dùng một fixture helper chỉ tạo các thực thể được yêu cầu. Ví dụ dùng `JdbcTemplate`:
+To avoid verbose SQL seeds, use a fixture helper creating only requested entities. Example with `JdbcTemplate`:
 
 ```java
 import java.math.BigDecimal;
@@ -468,7 +468,7 @@ public final class OrderFixture {
 }
 ```
 
-Sử dụng trong một test:
+Usage in a test:
 
 ```java
 UUID tenantId = UUID.randomUUID();
@@ -476,40 +476,40 @@ OrderFixture fixture = new OrderFixture(jdbc, tenantId);
 UUID customerId = fixture.customer("test-" + tenantId + "@example.test");
 UUID orderId = fixture.newOrder(customerId, new BigDecimal("125000.00"));
 
-// Gọi repository/service để đọc orderId, assert kết quả và dọn đúng tenantId.
+// Call repository/service to read orderId, assert outcome, and clean up testTenantId.
 ```
 
-Factory giữ phần tạo dữ liệu hợp lệ rõ ràng, còn **test quyết định trạng thái nào cần có**. Với test kiểm tra constraint hoặc dữ liệu sai, hãy tạo input lỗi có chủ đích và assert SQLSTATE/exception; không bắt fixture luôn “sửa” dữ liệu khiến kịch bản vi phạm không thể xảy ra.
+The factory keeps valid data creation clean while **each test decides which states it needs**. For constraint or invalid-data tests, craft invalid inputs deliberately and assert SQLSTATE/exceptions; do not make fixtures “auto-fix” inputs in ways that prevent testing violations.
 
-**Đừng để fixture helper âm thầm commit một transaction riêng** nếu test đang kỳ vọng rollback. Fixture và hành vi cần chung ranh giới transaction trong test kiểu rollback; nếu test kiểm tra HTTP/async hoặc commit thật, fixture nên được seed có chủ đích và cleanup theo scope.
+**Never let a fixture helper silently commit its own transaction** if the test expects rollback. Fixtures and actions must share transaction boundaries in rollback-style tests; for HTTP/async or real-commit tests, seed intentionally and clean up by owner scope.
 
-## 15. Song song, chạy lại và kiểm tra tính độc lập
+## 15. Parallelism, Re-runs, and Independence Checks
 
-Một suite có thể pass khi chạy tuần tự nhưng fail khi JUnit chạy song song vì các test tranh chấp cùng bảng, key hoặc hệ ngoài. Các quy tắc:
+A suite may pass sequentially yet fail when JUnit runs in parallel because tests collide on tables, keys, or external systems. Rules:
 
-1. **Tài nguyên riêng:** mỗi test có tenant/schema/database hoặc khóa nghiệp vụ độc lập; không dùng chung email/operation ID có unique constraint.
-2. **Không xóa dữ liệu của test khác:** dọn theo owner, không `TRUNCATE` khi database đang dùng chung.
-3. **Không dựa vào thứ tự:** test B không được đòi test A đã tạo customer trước.
-4. **Không để cache chung làm mờ assertion:** key phải gắn tenant/run ID và có chính sách dọn.
-5. **Không dùng static mutable fixture chia sẻ tùy tiện:** nó có thể bị ghi đồng thời, tạo kết quả khó lặp.
-6. **Giới hạn tài nguyên:** số lượng container/DB connection phải phù hợp năng lực CI; tăng concurrency không luôn làm suite nhanh hơn.
+1. **Dedicated resources:** each test has independent tenants/schemas/databases or business keys; never share uniquely constrained emails/operation IDs.
+2. **Never delete another test's data:** clean by owner, never `TRUNCATE` on shared databases.
+3. **Zero order dependency:** test B must never require test A to have created a customer first.
+4. **Never let shared caches skew assertions:** key prefixes must include tenant/run IDs with explicit cleanup policies.
+5. **Avoid casually shared mutable static fixtures:** concurrent writes make results non-reproducible.
+6. **Bound resource usage:** container/DB connection counts must fit CI capacity; higher concurrency does not always speed up suites.
 
-### Một chuỗi kiểm tra flakiness hữu ích
+### A useful flakiness check sequence
 
 ```text
-Chạy từng test một mình
-  -> Chạy cả class nhiều lần
-  -> Đảo thứ tự method/class
-  -> Chạy song song có giới hạn
-  -> Chạy lại với container/database sạch
-  -> So số row/queue/cache key còn lại giữa các lần
+Run each test alone
+  -> Run the whole class repeatedly
+  -> Shuffle method/class execution order
+  -> Run with bounded parallelism
+  -> Re-run on a fresh container/database
+  -> Compare leftover rows/queues/cache keys between runs
 ```
 
-Nếu test chỉ sai **khi chạy sau một test khác**, đó là dấu hiệu shared-state leak hoặc cấu hình môi trường bị giữ lại. Nếu chỉ sai **khi chạy song song**, hãy xét scope cleanup, transaction visibility, lock, pool và xử lý bất đồng bộ. Dù vậy, không vội kết luận mọi flaky test là lỗi cleanup; timeout, network và clock cũng cần được phân tích.
+If a test fails **only after running after another test**, suspect shared-state leaks or lingering environment config. If it fails **only in parallel**, inspect cleanup scope, transaction visibility, locks, pools, and async handling. Still, do not blame cleanup prematurely for every flake; timeouts, networking, and clocks must also be investigated.
 
-## 16. Tác vụ bất đồng bộ và outbox: cleanup SQL có thể chạy quá sớm
+## 16. Async Tasks and Outbox: SQL Cleanup Can Run Too Early
 
-Giả sử test gọi service tạo đơn, transaction commit và một worker outbox bắt đầu phát sự kiện vài mili giây sau:
+Suppose a test calls an order-creation service, the transaction commits, and an outbox worker starts publishing events milliseconds later:
 
 ```mermaid
 sequenceDiagram
@@ -519,86 +519,86 @@ sequenceDiagram
     participant Q as Message broker
     T->>D: INSERT order + outbox, COMMIT
     T->>D: Cleanup: DELETE outbox/orders
-    W->>D: SELECT outbox hoặc UPDATE processed_at
-    W->>Q: Publish event nếu đã lấy được dữ liệu
-    Note over T,Q: Worker có thể đụng dữ liệu đã xóa hoặc tạo side effect sau test
+    W->>D: SELECT outbox or UPDATE processed_at
+    W->>Q: Publish event if data was fetched
+    Note over T,Q: Worker can hit deleted data or create post-test side effects
 ```
 
-Thứ tự thực thi có thể khác nhau; đó là vấn đề. Khi test có worker chạy nền:
+Execution ordering varies; that is the problem. When tests involve background workers:
 
-- Dùng queue/broker hoặc namespace **riêng cho test**, không dùng topic production.
-- Xác định tiêu chí **completion** của việc xử lý (ví dụ event được ghi nhận/ack hoặc trạng thái processed).
-- Chờ **điều kiện có timeout**, không chỉ `Thread.sleep(500)` vì máy CI và network có thể chậm khác nhau.
-- Nếu có thể, **dừng/quiesce worker trước cleanup** rồi xóa trạng thái theo owner.
-- Tách event đã gửi ra khỏi DB: xóa row outbox không thu hồi được một event đã publish.
-- Khi retry, dùng operation ID/event ID ổn định để xác minh **idempotency** và tránh xử lý lặp.
+- Use **test-dedicated** queues/brokers or namespaces, never production topics.
+- Define a **completion** criterion for processing (e.g. event acked or marked processed).
+- Wait for **a condition with timeout**, never `Thread.sleep(500)` since CI runners and networks vary in latency.
+- When possible, **stop/quiesce workers before cleanup**, then delete owner-scoped state.
+- Separate sent events from DB rows: deleting an outbox row does not unpublish an already-sent event.
+- On retries, use stable operation/event IDs to verify **idempotency** and avoid duplicate processing.
 
-Với framework chờ như Awaitility, một ý tưởng test:
+With a waiting library like Awaitility, a test pattern:
 
 ```java
-// Pseudocode với thư viện Awaitility, trong môi trường queue test cô lập.
+// Pseudocode with Awaitility inside an isolated test queue environment.
 await().atMost(java.time.Duration.ofSeconds(10))
        .untilAsserted(() ->
            assertThat(outboxRepository.isProcessed(eventId)).isTrue());
 
-// Sau khi xác định worker không còn thao tác thuộc test,
-// cleanup theo tenant/event ID hoặc hủy tài nguyên disposable.
+// Once confirmed the worker has no remaining test operations,
+// clean up by tenant/event ID or destroy disposable resources.
 ```
 
-Không coi việc sleep một khoảng thời gian cố định là bằng chứng event đã hoàn tất. Nếu worker có thể tiếp tục retry sau timeout, cần chặn worker/định tuyến tài nguyên trước khi dọn, hoặc hủy toàn bộ namespace/DB test.
+Never treat sleeping a fixed duration as proof an event finished. If workers may retry past timeouts, stop workers/reroute resources before cleanup, or destroy the entire test namespace/DB.
 
-## 17. Cache, search index và object storage cũng có vòng đời fixture
+## 17. Caches, Search Indexes, and Object Storage Also Have Fixture Lifecycles
 
-Một phép cập nhật đơn hàng có thể thay đổi nhiều hệ:
+One order update can touch multiple systems:
 
-| Hệ | Fixture/trạng thái test | Cleanup phù hợp |
+| System | Test Fixture/State | Appropriate Cleanup |
 | --- | --- | --- |
-| PostgreSQL | `test_orders`, outbox | Rollback, DELETE theo owner, hoặc hủy DB |
-| Redis | Cache key `orders:{tenant}:{orderId}` | Xóa đúng namespace test, TTL fallback |
-| Search engine | Document chỉ mục và refresh bất đồng bộ | Index riêng cho suite hoặc delete theo run ID, chờ hoàn tất |
-| Object storage | File hóa đơn giả | Bucket/prefix test riêng, xóa theo owner sau khi worker dừng |
-| Message broker | Topic/queue, consumer group, offsets | Topic/group riêng hoặc reset bằng cơ chế test được kiểm soát |
-| Email/payment sandbox | Danh sách outbound messages/charges giả | Sandbox riêng, kiểm tra ID và reset state theo hỗ trợ của provider |
+| PostgreSQL | `test_orders`, outbox | Rollback, owner-scoped DELETE, or destroy DB |
+| Redis | Cache key `orders:{tenant}:{orderId}` | Delete exact test namespace, fallback TTL |
+| Search engine | Indexed documents and async refresh | Suite-dedicated index or delete by run ID, wait for completion |
+| Object storage | Fake invoice files | Dedicated test bucket/prefix, delete by owner after workers stop |
+| Message broker | Topics/queues, consumer groups, offsets | Dedicated topics/groups or controlled test reset mechanisms |
+| Email/payment sandbox | Fake outbound messages/charges list | Isolated sandbox, verify IDs, reset per provider support |
 
-**Không dùng `FLUSHALL` Redis hoặc xóa toàn bucket** khi có người/test khác dùng chung. Namespace hóa key bằng run ID hoặc tenant và chỉ dọn tài nguyên thuộc mình. Nếu dùng một search index chung, refresh bất đồng bộ có thể khiến test đọc lại chưa thấy thay đổi dù SQL đã commit.
+**Never run Redis `FLUSHALL` or wipe entire buckets** when other users/tests share them. Namespace keys with run IDs or tenants and clean only your own resources. On a shared search index, async refresh lag can cause reads to miss updates even after SQL committed.
 
-Đối với test nghiệp vụ quan trọng, có thể chạy **fake/stub** cho phụ thuộc ngoài và chỉ dùng môi trường tích hợp thật trong một nhóm end-to-end test được quản lý riêng. Mục tiêu không phải giả lập tất cả cơ chế, mà là tránh để một test repository vô tình gây tác động thật ra ngoài boundary cần kiểm tra.
+For core business tests, **fakes/stubs** can isolate external dependencies, leaving real multi-system integration for a separately managed end-to-end suite. The goal is not simulating every mechanism at once, but preventing repository tests from causing real side effects outside the target boundary.
 
-## 18. Connection pool, session state và ranh giới transaction
+## 18. Connection Pools, Session State, and Transaction Boundaries
 
-DataSource pool tái sử dụng connection. Một test có thể thay `search_path`, timezone, isolation level hoặc session setting rồi không reset. Lần test sau lấy lại connection có thể đọc nhầm schema, tạo query plan khác hoặc nhận dữ liệu tenant khác.
+DataSource pools reuse connections. One test may alter `search_path`, timezone, isolation level, or session settings without resetting. The next test borrowing that connection might query the wrong schema, get different plans, or read another tenant's data.
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ```sql
--- Trong một transaction thử nghiệm cụ thể:
+-- Inside a specific test transaction:
 BEGIN;
 SET LOCAL search_path TO test_schema, public;
--- Các câu SQL test...
+-- Test SQL statements...
 ROLLBACK;
 ```
 
-`SET LOCAL` chỉ có hiệu lực theo transaction tương ứng; khác với `SET search_path` ở cấp session. Dùng `SET LOCAL` khi phù hợp có thể giảm rủi ro state leak, nhưng phải chắc connection và transaction có hiệu lực thực sự.
+`SET LOCAL` applies only to the current transaction, unlike session-scoped `SET search_path`. Using `SET LOCAL` where suitable reduces state leakage, provided connections and transactions are genuinely scoped.
 
-Các quy tắc:
+Rules:
 
-- Không chia sẻ cùng `Connection` giữa thread; đóng bằng try-with-resources hoặc framework quản lý đúng.
-- Nếu test tự đổi isolation/autocommit/read-only/schema ở mức session, **khôi phục cài đặt** hoặc để pool reset theo hợp đồng đã kiểm chứng.
-- Không giữ transaction mở trong lúc chờ network/async lâu; nó có thể giữ lock và ảnh hưởng test khác.
-- Với schema riêng, xác minh mọi migration/ORM/SQL dùng đúng schema; không mặc định `search_path` của một connection áp dụng cho mọi connection từ pool.
-- Theo dõi active/idle/waiting connections và phát hiện connection leak khi suite chạy nhiều lần.
+- Never share one `Connection` across threads; close with try-with-resources or proper framework management.
+- If a test mutates session-level isolation/autocommit/read-only/schema, **restore settings** or verify the pool resets them per contract.
+- Never hold transactions open across long network/async waits; they hold locks and affect other tests.
+- With separate schemas, verify all migrations/ORM/SQL target the right schema; never assume one connection's `search_path` carries across pooled connections.
+- Monitor active/idle/waiting connections and detect leaks across repeated suite runs.
 
-Một test pass nhờ dùng chung persistence context/cache cũ cũng có thể che lỗi SQL. Khi kiểm thử commit/rollback/visibility, nên tạo connection/transaction **độc lập có chủ đích** cho bên quan sát.
+Tests passing due to shared stale persistence contexts/caches can hide SQL bugs. When verifying commits/rollbacks/visibility, create **deliberately independent** observer connections/transactions.
 
-## 19. Kiểm thử constraint và dữ liệu sai mà không làm bẩn database
+## 19. Testing Constraints and Invalid Data Without Dirtying the Database
 
-Một số test **cần cố ý gửi dữ liệu sai** để xác minh bảo vệ ở DB:
+Some tests **must intentionally submit invalid data** to verify DB protections:
 
 ```sql
--- Chạy trong transaction riêng của test và rollback.
+-- Run in a dedicated test transaction and roll back.
 BEGIN;
 
--- Vi phạm CHECK total >= 0 của test_orders.
+-- Violates test_orders CHECK total >= 0.
 INSERT INTO test_orders(
     tenant_id, id, customer_id, status, total, created_at
 ) VALUES (
@@ -608,53 +608,53 @@ INSERT INTO test_orders(
     'NEW', -1.00, '2026-01-02T03:04:05Z'::timestamptz
 );
 
--- PostgreSQL từ chối INSERT bằng lỗi CHECK (SQLSTATE 23514).
--- Transaction đang ở trạng thái lỗi; cần ROLLBACK từ client.
+-- PostgreSQL rejects INSERT with CHECK violation (SQLSTATE 23514).
+-- Transaction is now in failed state; client must ROLLBACK.
 ROLLBACK;
 ```
 
-Trong psql/script thông thường, sau câu lệnh `INSERT` lỗi, mức xử lý tiếp tục phụ thuộc cách client dừng script và quy tắc transaction. Về ngữ nghĩa DB, transaction PostgreSQL đã bị abort và cần rollback trước khi tiếp tục dùng connection cho transaction mới.
+In regular psql/scripts, behavior after an error depends on client abort settings and transaction rules. In DB semantics, the PostgreSQL transaction is aborted and must roll back before reusing the connection for a new transaction.
 
-Một integration test JDBC nên assert:
+A JDBC integration test should assert:
 
-- SQLSTATE `23514` cho `CHECK`, `23503` cho `FOREIGN KEY`, `23505` cho `UNIQUE` hoặc `23502` cho `NOT NULL` theo constraint đang test.
-- Transaction lỗi **không commit** dữ liệu đã thực hiện trước đó.
-- Connection được rollback/đóng hoặc được framework xử lý trước khi test tiếp theo chạy.
-- Không có row sai còn sót lại sau test.
+- SQLSTATE `23514` for `CHECK`, `23503` for `FOREIGN KEY`, `23505` for `UNIQUE`, or `23502` for `NOT NULL` per constraint under test.
+- Failed transactions **do not commit** prior operations.
+- Connections are rolled back/closed or cleaned by the framework before the next test runs.
+- Zero invalid rows remain after the test.
 
-Đừng “dọn” bằng cách bỏ constraint hoặc vô hiệu hóa foreign key của DB chỉ để fixture sai đi qua; như vậy test không còn kiểm tra hành vi production thực tế.
+Never “clean up” by dropping constraints or disabling foreign keys just to make a bad fixture pass; doing so stops testing real production behavior.
 
-## 20. Khi nào phải test commit thật thay vì dựa vào rollback?
+## 20. When Must You Test Real Commits Instead of Relying on Rollbacks?
 
-Các tình huống cần quan sát kết quả **đã commit**:
+Situations requiring observation of **committed** outcomes:
 
-1. Unique constraint và xung đột giữa hai transaction độc lập.
-2. Serialization failure/deadlock và logic retry.
-3. Outbox/event listener chạy `AFTER_COMMIT`.
-4. Một reader trên connection khác nhìn dữ liệu theo isolation level cụ thể.
-5. REST API/server và consumer chạy trong transaction riêng.
-6. Migration có bước DDL không chạy trong transaction của test.
-7. Test idempotency khi client gửi lại cùng operation ID sau một commit thành công.
+1. Unique constraints and conflicts across two independent transactions.
+2. Serialization failures/deadlocks and retry logic.
+3. Outbox/event listeners running `AFTER_COMMIT`.
+4. A reader on another connection observing data under a specific isolation level.
+5. REST API/servers and consumers running in separate transactions.
+6. Migrations containing DDL that cannot run inside test transactions.
+7. Idempotency tests where clients resend the same operation ID after a successful commit.
 
-Ví dụ lịch thực thi hai connection:
+Two-connection execution schedule example:
 
 ```text
 Connection A: BEGIN
 Connection B: BEGIN
-A: INSERT cùng business key K
-B: INSERT cùng business key K (có thể chờ khóa/constraint)
+A: INSERT same business key K
+B: INSERT same business key K (may wait on lock/constraint)
 A: COMMIT
-B: nhận lỗi UNIQUE hoặc kết quả conflict theo SQL được viết
-=> Assert chỉ một thao tác được commit; cleanup K trong DB test.
+B: receives UNIQUE error or conflict outcome per written SQL
+=> Assert only one operation committed; clean up K in test DB.
 ```
 
-Nếu chỉ tạo hai đối tượng trong **cùng transaction của test**, không thể suy ra DB xử lý đúng cạnh tranh giữa hai transaction. Cần barrier/latch để kiểm soát lịch, timeout để test không treo và transaction có rollback/cleanup riêng.
+Creating two objects inside **the same test transaction** cannot prove how the DB handles contention between two transactions. Use barriers/latches to control the schedule, timeouts to avoid hangs, and dedicated transaction rollbacks/cleanup.
 
-Khi test commit thật, **không mong `@Transactional` của test rollback mọi side effect**. Dùng tenant/database riêng, cleanup theo owner hoặc môi trường disposable để đảm bảo lần chạy sau sạch.
+When testing real commits, **do not expect test `@Transactional` to roll back all side effects**. Use isolated tenants/databases, owner-scoped cleanup, or disposable environments to keep subsequent runs clean.
 
-## 21. Chứng minh test không phụ thuộc nhau bằng hậu điều kiện
+## 21. Proving Test Independence with Postconditions
 
-Một test chỉ assert “API trả 201” chưa chứng minh dữ liệu được dọn. Với bài test có owner ID, có thể assert số row còn lại:
+A test asserting only “API returned 201” does not prove data was cleaned up. For owner-ID tests, assert remaining row counts:
 
 ```sql
 SELECT COUNT(*) FROM test_order_outbox WHERE tenant_id = :tenant_id;
@@ -662,149 +662,149 @@ SELECT COUNT(*) FROM test_orders WHERE tenant_id = :tenant_id;
 SELECT COUNT(*) FROM test_customers WHERE tenant_id = :tenant_id;
 ```
 
-Ở đây `:tenant_id` biểu diễn named bind parameter của công cụ SQL; JDBC `PreparedStatement` dùng dấu `?`. Không nội suy chuỗi input thành SQL text. Các phép kiểm tra phải được thực hiện **sau khi transaction cleanup đã commit** và khi không còn worker được phép tạo dữ liệu mới cho test đó.
+Here `:tenant_id` denotes a named SQL tool bind parameter; JDBC `PreparedStatement` uses `?`. Never interpolate input strings into SQL text. Verification queries must execute **after cleanup transactions commit** and when no workers are allowed to write new data for that test.
 
-Nếu test rollback và fixture chỉ tồn tại trong transaction chưa commit, có thể kiểm tra trên connection khác rằng hàng test **không xuất hiện sau rollback**, thay vì tự kiểm tra trong transaction trước khi nó bị rollback.
+If tests roll back and fixtures exist only inside an uncommitted transaction, verify on a separate connection that test rows **do not appear post-rollback**, rather than querying inside the transaction before it rolls back.
 
-Một tiêu chí tổng hợp cho suite:
+A consolidated suite criterion:
 
 ```text
-Mỗi method:
-  - biết tenant/run ID của fixture
-  - assert dữ liệu đúng sau hành vi
-  - rollback/cleanup hoặc dispose môi trường
-  - không để event/worker còn chạy trên namespace cũ
+Each method:
+  - knows its fixture's tenant/run ID
+  - asserts correct post-action data
+  - rolls back/cleans up or disposes environment
+  - leaves no workers/events running on old namespace
 
-Cuối suite:
-  - số connection/transaction leak = 0
-  - không có resource test mồ côi trong phạm vi đang quản lý
-  - chạy lại suite với cùng môi trường theo hợp đồng vẫn PASS
-  - chạy đảo thứ tự/parallel trong cấu hình hỗ trợ vẫn PASS
+End of suite:
+  - connection/transaction leaks = 0
+  - zero orphaned test resources within managed scope
+  - re-running suite in same environment per contract PASSES
+  - shuffled order / parallel runs in supported configs PASS
 ```
 
-Không nhất thiết phải quét mọi bảng toàn cluster sau từng method; lựa chọn mức kiểm chứng tương xứng với rủi ro. Nhưng những test có lịch sử flaky hoặc chạm nhiều hệ nên có bước hậu kiểm cụ thể.
+You do not need to scan every cluster table after every single method; match verification depth to risk. However, historically flaky tests or multi-system tests deserve explicit post-checks.
 
-## 22. Khi cleanup thất bại: fail rõ, không che lỗi của test
+## 22. When Cleanup Fails: Fail Loudly, Never Mask Test Failures
 
-Một `@AfterEach` có thể ném ngoại lệ khi DB down hoặc outbox worker đang giữ khóa. Khi đó:
+An `@AfterEach` can throw when the DB is down or an outbox worker holds a lock. In that situation:
 
-- **Không báo toàn test pass** rồi chỉ ghi log cleanup failed.
-- Ghi nhận cả lỗi chính của assertion/hành vi và lỗi cleanup; tránh để lỗi dọn che mất nguyên nhân đầu tiên.
-- Nếu cleanup là bắt buộc để an toàn, đánh dấu run có **tài nguyên mồ côi** và không cho suite sau tái sử dụng cùng namespace.
-- Cơ chế tự động thu gom cần biết rõ **owner ID**, thời gian tạo và giới hạn TTL; không quét xóa theo wildcard quá rộng.
-- Với môi trường disposable, hủy container/database/namespace sau run có thể an toàn hơn cố sửa một DB chung đã ở trạng thái không xác định.
+- **Never mark the whole test pass** while merely logging cleanup failed.
+- Preserve both the primary assertion/behavior failure and the cleanup error; avoid letting cleanup errors hide the original root cause.
+- If cleanup is mandatory for safety, flag the run as having **orphaned resources** and prevent subsequent suites from reusing the same namespace.
+- Automatic garbage collectors must require explicit **owner IDs**, creation timestamps, and TTLs; never sweep-delete with overly broad wildcards.
+- In disposable environments, destroying the container/database/namespace post-run can be safer than trying to repair a shared DB left in an unknown state.
 
-Trường hợp JVM bị kill khiến teardown không chạy, tài nguyên test có thể còn lại. Vì vậy **run ID + TTL/quy trình garbage collection có kiểm soát** và tài nguyên có thể hủy là biện pháp phòng vệ, không phải chỉ thêm `finally`.
+If the JVM is killed and teardown never runs, test resources remain behind. Therefore **run IDs + TTL/controlled garbage collection** and disposable resources act as real safeguards, rather than trusting `finally` alone.
 
-Không đưa credential hay dữ liệu khách hàng vào thông báo lỗi test. Cần giữ correlation ID, SQLSTATE, tên constraint, tên môi trường và thời điểm để điều tra.
+Never include credentials or customer data in test failure messages. Retain correlation IDs, SQLSTATEs, constraint names, environment names, and timestamps for debugging.
 
-## 23. Chọn hạ tầng và chi phí kiểm thử một cách có chủ đích
+## 23. Choosing Infrastructure and Test Cost Deliberately
 
-| Loại kiểm thử | Hạ tầng thường hợp lý | Mức cleanup/isolation |
+| Test Type | Typically Appropriate Infrastructure | Cleanup/Isolation Level |
 | --- | --- | --- |
-| Unit test domain thuần | Không DB | Tạo object mới cho từng test |
-| Repository mapping/constraint | PostgreSQL Testcontainers hoặc DB test thật | Rollback per method hoặc DB riêng |
-| Integration service transaction | PostgreSQL thật và service test | Transaction phù hợp, cleanup commit nếu có `REQUIRES_NEW` |
-| HTTP/API end-to-end | App + DB + dependencies test | Namespace/container riêng, không dựa vào test rollback |
-| Async/outbox/message | DB + broker sandbox | Correlation ID, wait, drain/stop worker và cleanup đa hệ |
-| Migration/backup/restore | DB mới ở phiên bản/schema xác định | Disposable DB/cluster, không tái sử dụng trạng thái |
-| Load/performance | Dữ liệu seed lớn, môi trường gần production | Seed có mốc, reset giữa các lượt benchmark, cô lập tải |
+| Pure domain unit tests | No DB | Fresh objects per test |
+| Repository mapping/constraints | PostgreSQL Testcontainers or real test DB | Rollback per method or dedicated DB |
+| Service transaction integration | Real PostgreSQL and test services | Proper transactions, clean committed data if `REQUIRES_NEW` |
+| HTTP/API end-to-end | App + DB + test dependencies | Dedicated namespace/container, never rely on test rollback |
+| Async/outbox/messaging | DB + sandbox broker | Correlation IDs, conditional waits, drain/stop workers, multi-system cleanup |
+| Migration/backup/restore | Fresh DB at exact version/schema | Disposable DB/cluster, never reuse state |
+| Load/performance | Large seeded data, production-like env | Versioned seed, reset between benchmark runs, load isolation |
 
-Một suite nhanh nhưng không ổn định có thể gây tốn kém hơn vài giây tạo PostgreSQL container. Ngược lại, container mới cho **từng unit test domain** thường là lãng phí. Hãy dùng tầng kiểm thử phù hợp, theo dõi thời gian setup/cleanup và chỉ tối ưu sau khi có số đo.
+A fast yet flaky suite wastes more time than a few seconds spinning up a PostgreSQL container. Conversely, launching a fresh container for **every domain unit test** is wasteful. Pick the right tier, measure setup/cleanup times, and optimize only with measurements.
 
-**Không sử dụng production DB làm database test** dù “chỉ INSERT dữ liệu có prefix test”. Lỗi cấu hình kết nối hoặc cleanup thiếu `WHERE` có thể phá dữ liệu thật. Bảo vệ bằng cấu hình, credentials quyền hạn chế, network isolation và kiểm tra môi trường trước khi thực thi.
+**Never use a production DB as a test database**, even “just inserting rows with a test prefix”. A misconfigured connection or an unfiltered cleanup can destroy live data. Protect with config guards, restricted credentials, network isolation, and pre-execution environment checks.
 
-## 24. Quy trình triển khai thực tế cho một nhóm Java
+## 24. Practical Rollout Process for a Java Team
 
-**Bước 1 — Phân loại test.** Đánh dấu test rollback-only, test cần commit thật, test HTTP, test async và test migration. Xác định tài nguyên nào test được phép sở hữu.
+**Step 1 — Classify tests.** Tag rollback-only tests, real-commit tests, HTTP tests, async tests, and migration tests. Define which resources each test is allowed to own.
 
-**Bước 2 — Chuẩn hóa provisioning.** Dùng Testcontainers hoặc DB test chuyên dụng, chạy migrations đúng phiên bản, cấu hình Java DataSource không thể trỏ production. Khi cần parallel, cấp schema/database/tenant riêng.
+**Step 2 — Standardize provisioning.** Use Testcontainers or dedicated test DBs, run exact-version migrations, and prevent Java DataSources from ever targeting production. Provision dedicated schemas/databases/tenants for parallel runs.
 
-**Bước 3 — Chuẩn hóa fixture.** Dùng builders/SQL seed nhỏ, tên và ID có ý nghĩa, cố định Clock và các yếu tố thời gian cần thiết. Không phụ thuộc dữ liệu còn sót.
+**Step 3 — Standardize fixtures.** Use small builders/SQL seeds, meaningful names/IDs, fixed Clocks, and deterministic temporal values. Never rely on leftover data.
 
-**Bước 4 — Chọn cleanup.** Rollback cho code trong một transaction test; DELETE theo owner cho các commit thật trong DB chia sẻ; TRUNCATE chỉ trong DB độc quyền; dispose môi trường khi cần cô lập mạnh.
+**Step 4 — Choose cleanup.** Rollback for single-transaction synchronous code; owner-scoped DELETE for real commits in shared DBs; TRUNCATE only in exclusive DBs; disposable environments for strong isolation.
 
-**Bước 5 — Phủ trạng thái ngoài DB.** Redis, outbox, queue, object store và scheduler phải có namespace test và teardown/cơ chế hủy cụ thể.
+**Step 5 — Cover out-of-DB state.** Redis, outbox, queues, object stores, and schedulers must use test namespaces and explicit teardown/destruction.
 
-**Bước 6 — Thêm hậu kiểm.** Assert dữ liệu, số row, tài nguyên còn lại và state không rò rỉ. Với concurrency test, kiểm tra số commit thực thay vì chỉ exception.
+**Step 6 — Add post-checks.** Assert data, row counts, remaining resources, and zero leaked state. For concurrency tests, inspect committed counts rather than exceptions alone.
 
-**Bước 7 — Kiểm tra độc lập.** Chạy cả suite nhiều lần, đảo thứ tự, bật parallel trong giới hạn, thực hiện lại trên môi trường sạch.
+**Step 7 — Verify independence.** Run suites repeatedly, shuffle execution order, test bounded parallelism, and re-run on clean environments.
 
-**Bước 8 — Quan sát và cải tiến.** Ghi thời gian setup/cleanup, số failed teardown, connection leak, flaky retries và các tài nguyên mồ côi. Ưu tiên sửa nguyên nhân hơn là tăng timeout tùy tiện.
+**Step 8 — Observe and refine.** Track setup/cleanup durations, failed teardowns, connection leaks, flaky retries, and orphaned resources. Fix root causes rather than arbitrarily bumping timeouts.
 
-## 25. Những sai lầm thường gặp
+## 25. Common Mistakes
 
-1. **“Đã có `@Transactional` ở test nên mọi thay đổi sẽ rollback.”** Sai với HTTP server thread, `REQUIRES_NEW`, consumer và hệ ngoài.
-2. **“Mỗi class có một Testcontainer nên mỗi method có DB mới.”** `@Container static` thường chia sẻ container giữa methods của class.
-3. **“`TRUNCATE ... CASCADE` là cách nhanh và an toàn trong DB chung.”** Có thể xóa bảng/row của test khác và dùng lock mạnh.
-4. **“Dùng tenant ID riêng là đủ, không cần WHERE ở query.”** Một truy vấn quên scope vẫn có thể thấy dữ liệu khác tenant.
-5. **“Dọn outbox row thì event chưa từng được gửi.”** Event có thể đã tới broker hoặc consumer.
-6. **“Thêm sleep 1 giây để chắc worker chạy xong.”** Timing thay đổi theo máy và tải; cần điều kiện hoàn tất với timeout.
-7. **“Test pass lần một là đủ.”** State leak thường lộ ở lần hai, khi đổi thứ tự hoặc chạy song song.
-8. **“Reset sequence luôn là bắt buộc.”** Test nên tránh phụ thuộc ID tự sinh tuyệt đối; reset chỉ khi sở hữu DB.
-9. **“Một file SQL seed thật lớn giúp test giống production.”** Seed không tối thiểu khiến test khó hiểu và gắn kết nhau.
-10. **“Chạy H2 đã đủ xác minh PostgreSQL constraint/isolation.”** DBMS khác nhau về cú pháp, locking và transaction.
-11. **“Dọn bằng `DELETE` không cần xem thứ tự.”** Foreign key có thể chặn việc xóa cha trước con.
-12. **“Cleanup lỗi chỉ cần log cảnh báo.”** Có thể làm hỏng toàn bộ lần chạy sau; phải biểu thị trạng thái thất bại.
-13. **“`setReadOnly(true)` bảo vệ chắc chắn DB production.”** JDBC read-only không thay thế network/credential/endpoint isolation.
-14. **“Schema test chỉ cần gần giống schema thật.”** Khác migration/constraint/kiểu cột có thể che lỗi production.
-15. **“Test sau restore phải chạy tất cả job thật.”** Có thể gây email/thanh toán trùng; phải vô hiệu hóa side effect.
+1. **“Test has `@Transactional`, so every change rolls back.”** False for HTTP server threads, `REQUIRES_NEW`, consumers, and external systems.
+2. **“Each class has a Testcontainer so each method gets a fresh DB.”** `@Container static` shares one container across methods in the class.
+3. **“`TRUNCATE ... CASCADE` is fast and safe in a shared DB.”** It can wipe other tests' tables/rows and takes heavy locks.
+4. **“Using unique tenant IDs is enough; no need for WHERE clauses.”** An unscoped query still reads other tenants' rows.
+5. **“Deleting outbox rows means the event was never sent.”** The event may already have reached the broker or consumer.
+6. **“Add a 1-second sleep so workers definitely finish.”** Timings shift with load and machines; wait on conditions with timeouts.
+7. **“Passing once is enough.”** State leaks surface on second runs, reordered runs, or parallel execution.
+8. **“Resetting sequences is always mandatory.”** Tests should avoid depending on absolute auto-generated IDs; reset only when owning the DB.
+9. **“One giant SQL seed file makes tests realistic.”** Non-minimal seeds obscure test intent and couple unrelated tests.
+10. **“H2 is enough to verify PostgreSQL constraints/isolation.”** DBMSs differ in syntax, locking, and transactions.
+11. **“Deleting with `DELETE` needs no ordering.”** Foreign keys block deleting parents before children.
+12. **“Failed cleanup only needs a warning log.”** Leftover state breaks subsequent runs; signal failure explicitly.
+13. **“`setReadOnly(true)` safely protects production DBs.”** JDBC read-only never replaces network/credential/endpoint isolation.
+14. **“Test schema only needs to look roughly like prod.”** Differing migrations/constraints/column types hide production bugs.
+15. **“Post-restore tests should run all real jobs.”** Can send duplicate emails/payments; disable external side effects.
 
-## 26. Bài tập tự kiểm tra
+## 26. Self-Check Exercises
 
-**Câu 1.** Một repository test thêm khách hàng với email cố định. Lần thứ hai thất bại unique constraint. Nêu hai phương án giúp test lặp lại được.
+**Question 1.** A repository test inserts a customer with a fixed email. The second run fails with a unique constraint error. Name two ways to make the test repeatable.
 
-**Câu 2.** Một Spring test có `@Transactional`, nhưng nó gọi endpoint qua HTTP chạy trên server thread khác và endpoint đã commit. Vì sao rollback test không xóa đơn?
+**Question 2.** A Spring test uses `@Transactional`, yet calls an HTTP endpoint running on another server thread that commits. Why does test rollback fail to remove the order?
 
-**Câu 3.** Hai test chạy song song cùng database, mỗi test dùng tenant riêng. Một test thực hiện `TRUNCATE test_orders CASCADE`. Có an toàn không?
+**Question 3.** Two tests run in parallel against the same database, each using its own tenant. One executes `TRUNCATE test_orders CASCADE`. Is this safe?
 
-**Câu 4.** Vì sao cần dọn `test_order_outbox` trước `test_orders`, rồi `test_customers` nếu không dùng cascade?
+**Question 4.** Why clean `test_order_outbox` before `test_orders`, and then `test_customers` when not using cascades?
 
-**Câu 5.** Trong một integration test kiểm tra PostgreSQL `CHECK`, có nên bỏ constraint trong test fixture để insert hàng âm rồi kỳ vọng service phát hiện không?
+**Question 5.** In an integration test verifying PostgreSQL `CHECK`, should we drop the constraint in the test fixture to insert a negative row and expect the service to catch it?
 
-**Câu 6.** `@Container static PostgreSQLContainer` được khai báo trong một class có 12 methods. Có chắc 12 database độc lập không?
+**Question 6.** `@Container static PostgreSQLContainer` is declared in a class with 12 methods. Are there 12 independent databases?
 
-**Câu 7.** Test tạo đơn rồi chờ event từ worker. Dùng `Thread.sleep(200)` làm test lúc pass lúc fail. Cần thay bằng cách nào?
+**Question 7.** A test creates an order and waits for a worker event. `Thread.sleep(200)` causes flaky pass/fail results. How should this be replaced?
 
-**Câu 8.** Test fixture dùng `Instant.now()`, server và CI chạy múi giờ khác, assertion theo ngày thỉnh thoảng sai. Cần kiểm soát gì?
+**Question 8.** A test fixture uses `Instant.now()`, the server and CI run in different timezones, and date assertions occasionally fail. What must be controlled?
 
-**Câu 9.** Một test tạo event và sau đó xóa các hàng SQL. Broker vẫn còn message. Đây là loại trạng thái nào và cleanup cần bổ sung gì?
+**Question 9.** A test publishes an event and then deletes SQL rows. The broker still holds the message. What kind of state is this and what cleanup is missing?
 
-**Câu 10.** Muốn kiểm tra hai transaction cạnh tranh cùng một unique key, việc chạy hai lệnh INSERT trong cùng transaction test có đủ không?
+**Question 10.** To test two transactions racing on the same unique key, is running two INSERTs inside the same test transaction sufficient?
 
-**Câu 11.** Khi chạy Testcontainers, một Spring Context được cache giữa các class còn giữ datasource trỏ tới container đã dừng. Đây là vấn đề gì?
+**Question 11.** With Testcontainers, a cached Spring Context across classes retains a datasource pointing to a stopped container. What problem is this?
 
-**Câu 12.** Một test có tenant mới nhưng query `SELECT COUNT(*) FROM test_orders` không lọc tenant. Điều gì có thể khiến assertion dao động khi chạy parallel?
+**Question 12.** A test creates a fresh tenant yet queries `SELECT COUNT(*) FROM test_orders` without filtering tenant. Why might assertions fluctuate in parallel runs?
 
-**Câu 13.** Suite test được rerun sau khi JVM crash ở lần trước; `@AfterEach` chưa chạy, các row cũ vẫn ở DB chung. Chiến lược nào giúp không phụ thuộc cleanup của process cũ?
+**Question 13.** A test suite re-runs after the previous run crashed the JVM; `@AfterEach` never executed, leaving rows in the shared DB. Which strategy avoids relying on the old process's cleanup?
 
-**Câu 14.** Một fixture tạo thêm 50 order dù test chỉ cần kiểm tra không có order. Vì sao fixture “rộng” gây khó cho việc đọc test và tối ưu?
+**Question 14.** A fixture seeds 50 extra orders even though the test only checks zero orders. Why do “broad” fixtures hurt readability and performance?
 
-**Câu 15.** Dọn database bằng `TRUNCATE` thay cho `DELETE` trong một test kiểm tra `ON DELETE` trigger. Vì sao test không còn phản ánh hành vi cần kiểm tra?
+**Question 15.** Cleaning the database with `TRUNCATE` instead of `DELETE` in a test checking an `ON DELETE` trigger. Why does the test stop reflecting the behavior under test?
 
-**Câu 16.** Test báo PASS nhưng `@AfterEach` không xóa được outbox vì DB timeout. Có nên chấp nhận PASS và để test sau tự xử lý không?
+**Question 16.** A test reports PASS yet `@AfterEach` failed to delete outbox rows due to DB timeout. Should we accept PASS and let the next test deal with it?
 
-**Gợi ý trả lời:**
+**Suggested answers:**
 
-1. Dùng rollback per test nếu mọi thao tác chung transaction; hoặc dùng tenant/ID unique và DELETE theo owner, hay database disposable.
-2. HTTP handler commit transaction/connection riêng; test rollback không thể rollback giao dịch đã commit bên server.
-3. **Không.** TRUNCATE có thể xóa dữ liệu của test khác, kể cả có tenant riêng; chỉ dùng ở DB độc quyền.
-4. Vì khóa ngoại: outbox phụ thuộc orders, orders phụ thuộc customers; xóa cha trước con sẽ bị DB từ chối.
-5. **Không.** Giữ constraint thật và assert lỗi DB/transaction, dùng dữ liệu sai có chủ đích trong môi trường test.
-6. **Không.** Container static thường dùng chung cho methods của class; vẫn cần cleanup hoặc isolation riêng.
-7. Chờ điều kiện thực tế (event processed/received) với timeout, đồng thời bảo đảm worker và broker nằm trong namespace test.
-8. Inject Clock cố định và timezone explicit, thống nhất nguồn timestamp từ Java hay DB, không dựa vào thời gian máy.
-9. Trạng thái ngoài database; dùng queue/topic/group riêng, xác nhận completion, quiesce và cleanup hoặc dispose.
-10. **Chưa đủ.** Cần hai transaction/connection độc lập và lịch đồng thời kiểm soát được.
-11. Lifecycle mismatch giữa Spring context/pool và container, cần cấu hình vòng đời phù hợp và tránh datasource stale.
-12. Test sẽ đếm cả order của tenant khác; kết quả phụ thuộc test đang chạy và thời điểm commit.
-13. Mỗi run có database/schema/container disposable, hoặc namespace/run ID riêng với TTL/garbage collection an toàn.
-14. Tạo dữ liệu không liên quan khiến test phụ thuộc trạng thái ẩn, chậm và dễ sai khi factory thay đổi.
-15. PostgreSQL TRUNCATE không kích hoạt row-level ON DELETE trigger như DELETE; phải thực hiện đúng thao tác nghiệp vụ cần kiểm chứng.
-16. **Không.** Teardown là một phần hợp đồng isolation; báo lỗi và cách ly namespace/tài nguyên trước khi cho run tiếp.
+1. Use per-test rollback if all work shares one transaction; or use unique tenant/IDs with owner-scoped DELETE, or a disposable database.
+2. The HTTP handler commits on its own transaction/connection; test rollback cannot undo commits made on the server.
+3. **No.** TRUNCATE wipes other tests' data even with separate tenants; use only on exclusive DBs.
+4. Foreign keys: outbox depends on orders, orders depend on customers; deleting parent before child is rejected by the DB.
+5. **No.** Keep real constraints and assert DB/transaction errors using intentionally invalid data in a test environment.
+6. **No.** Static containers are normally shared across methods in the class; cleanup or separate isolation is still needed.
+7. Wait for the actual condition (event processed/received) with a timeout, keeping worker and broker inside the test namespace.
+8. Inject a fixed Clock and explicit timezone, standardizing whether timestamps come from Java or DB rather than host clocks.
+9. Out-of-database state; use dedicated queues/topics/groups, wait for completion, quiesce workers, and clean up or dispose.
+10. **No.** Two independent transactions/connections and a controlled concurrent schedule are required.
+11. Lifecycle mismatch between Spring context/pool and container; configure matching lifecycles and avoid stale datasources.
+12. The test counts other tenants' orders; outcomes depend on concurrent tests and commit timings.
+13. Disposable database/schema/container per run, or run-ID namespaces with TTL/safe garbage collection.
+14. Unrelated data introduces hidden state dependencies, slows runs, and breaks tests when factories change.
+15. PostgreSQL TRUNCATE does not fire row-level ON DELETE triggers like DELETE; execute the exact business operation under test.
+16. **No.** Teardown is part of the isolation contract; fail loudly and isolate the namespace/resources before the next run.
 
-## Kết luận
+## Conclusion
 
-**Quản lý dữ liệu kiểm thử** không chỉ là tạo vài bản ghi trước test và xóa chúng sau test. Nó là thiết kế **vòng đời trạng thái**: provision môi trường đúng, seed fixture tối thiểu, định nghĩa ownership, chọn transaction/rollback hoặc cleanup phù hợp, kiểm soát tài nguyên ngoài database và chứng minh không có rò rỉ sau khi test hoàn tất.
+**Managing test data** is more than inserting a few rows before a test and deleting them afterward. It is designing a **state lifecycle**: provisioning the right environment, seeding minimal fixtures, defining ownership, picking matching transaction/rollback or cleanup strategies, controlling out-of-database resources, and verifying zero leakage after completion.
 
-Trong **DATA_PERSISTENCE_FUNDAMENTALS**, một suite Java đáng tin phải kiểm thử cùng cơ chế lưu trữ mà ứng dụng thật dựa vào — **constraint, isolation, commit, migration, khóa ngoại và truy vấn có tenant scope** — đồng thời tránh phụ thuộc vào dữ liệu lịch sử hay thứ tự test. Hãy dùng rollback khi hiệu lực được hiểu rõ, DELETE theo owner hoặc disposable database cho commit thật, Testcontainers khi cần PostgreSQL tương thích và bộ hậu kiểm cho state async/cache/queue. Chỉ khi test **chạy lại độc lập, chạy song song trong giới hạn đã thiết kế và dọn sạch phạm vi nó sở hữu**, kết quả xanh mới là bằng chứng đáng tin về chất lượng persistence.
+In **DATA_PERSISTENCE_FUNDAMENTALS**, a trustworthy Java suite tests the exact persistence mechanisms production relies upon — **constraints, isolation, commits, migrations, foreign keys, and tenant-scoped queries** — while avoiding reliance on historical leftovers or test ordering. Use rollbacks where their scope is clear, owner-scoped DELETE or disposable databases for real commits, Testcontainers when PostgreSQL compatibility matters, and post-checks for async/cache/queue state. Only when tests **repeat independently, run safely within designed parallelism limits, and clean up what they own** does green output serve as reliable evidence of persistence quality.

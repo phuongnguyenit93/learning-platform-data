@@ -1,23 +1,23 @@
-# Selector dựa trên nhãn và điều kiện tránh chọn nhầm Pod
+# Label-Based Selectors and Conditions to Avoid Selecting the Wrong Pods
 
-Trong Kubernetes, **label selector** là một tập điều kiện dùng để tìm các đối tượng dựa trên **metadata.labels**. Selector của Service xác định Pod nào là backend; selector của Deployment/ReplicaSet tham gia cơ chế quản lý Pod; selector trong NetworkPolicy xác định những Pod chịu chính sách và những nguồn/đích lưu lượng phù hợp. Vì vậy, viết một selector đúng cú pháp chưa đủ: nó phải chọn **đúng tập Pod theo ý định**, kể cả khi ứng dụng rolling update, scale hoặc cùng namespace có nhiều workload.
+In Kubernetes, a **label selector** is a set of conditions used to find objects based on **metadata.labels**. A Service's selector determines which Pods serve as backends; a Deployment/ReplicaSet's selector participates in Pod lifecycle management; a NetworkPolicy's selector determines which Pods are governed by the policy and which traffic sources/destinations match. Writing a syntactically valid selector is therefore not enough: it must select **the exact intended set of Pods**, even during rolling updates, scaling, or when multiple workloads share the same namespace.
 
-Bài học thuộc chương **Namespace và metadata** của module **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**. Kiến thức này nối cách Kubernetes điều phối Pod, Deployment và Service với networking, scheduling, RBAC, autoscaling, lưu trữ và vận hành theo **trạng thái mong muốn** (*desired state*). Một selector quá rộng có thể đưa traffic tới worker thay vì API; selector quá hẹp có thể làm Service không có endpoint dù các Pod vẫn chạy.
+This lesson belongs to the **Namespace and Metadata** chapter of the **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES** module. This knowledge connects how Kubernetes orchestrates Pods, Deployments, and Services with networking, scheduling, RBAC, autoscaling, storage, and operations based on **desired state**. A selector that is too broad can route traffic to a worker instead of an API; a selector that is too narrow can leave a Service with zero endpoints even while Pods are running.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **labels**, **label selector**, **name**, **namespace**, **UID**, annotation và field selector.
-- Viết selector dạng **equality** và **set-based**; hiểu AND, In, NotIn, Exists, DoesNotExist và tác động của nhãn không tồn tại.
-- Phân biệt ngữ nghĩa selector của **kubectl**, **Service**, **Deployment/ReplicaSet**, **NetworkPolicy**, PDB và nodeSelector.
-- Thiết kế hệ nhãn ổn định giúp phân biệt ứng dụng, phiên bản triển khai và vai trò Pod.
-- Kiểm tra chính xác các Pod được selector chọn và các EndpointSlice/endpoint sẵn sàng trước khi thay đổi traffic.
-- Chẩn đoán các tình huống chọn nhầm Pod, thiếu endpoint, selector và Pod template không khớp, hoặc NetworkPolicy chọn sai đối tượng.
+- Distinguish **labels**, **label selectors**, **name**, **namespace**, **UID**, annotations, and field selectors.
+- Write **equality-based** and **set-based** selectors; understand AND, `In`, `NotIn`, `Exists`, `DoesNotExist`, and how missing labels behave.
+- Differentiate selector semantics across **kubectl**, **Service**, **Deployment/ReplicaSet**, **NetworkPolicy**, PDB, and `nodeSelector`.
+- Design a stable label scheme that distinguishes application, deployment instance, and Pod role.
+- Verify the exact Pods matched by a selector and the ready EndpointSlices/endpoints before changing traffic.
+- Diagnose scenarios involving wrong Pod selection, missing endpoints, mismatched selectors and Pod templates, or mis-scoped NetworkPolicies.
 
-## 2. Label và selector hoạt động như thế nào?
+## 2. How Do Labels and Selectors Work?
 
-Label là các cặp khóa–giá trị gắn trong metadata, ví dụ:
+Labels are key–value pairs attached in metadata, for example:
 
 ~~~yaml
 apiVersion: v1
@@ -36,15 +36,15 @@ spec:
       image: nginx:1.27.5
 ~~~
 
-Một label selector có thể yêu cầu:
+A label selector can require:
 
 ~~~text
 app.kubernetes.io/name=storefront,app.kubernetes.io/component=api
 ~~~
 
-Pod được chọn khi **cả hai điều kiện** khớp. Dấu phẩy giữa các điều kiện nghĩa là **AND**, thứ tự viết không quan trọng.
+A Pod is selected when **both conditions** match. A comma between conditions means **AND**, and the order written does not matter.
 
-Giả sử namespace **selector-lab** có ba Pod:
+Suppose namespace **selector-lab** has three Pods:
 
 | Pod | app.kubernetes.io/name | app.kubernetes.io/instance | app.kubernetes.io/component |
 | --- | --- | --- | --- |
@@ -52,39 +52,39 @@ Giả sử namespace **selector-lab** có ba Pod:
 | **worker-1** | storefront | lab-one | worker |
 | **api-2** | storefront | lab-two | api |
 
-| Điều kiện chọn | Pod khớp | Mức chính xác |
+| Selection Condition | Matching Pods | Precision |
 | --- | --- | --- |
-| **name=storefront** | api-1, worker-1, api-2 | Quá rộng để chỉ chọn API release lab-one |
-| **name=storefront,component=api** | api-1, api-2 | Vẫn chứa hai release |
-| **name=storefront,instance=lab-one,component=api** | api-1 | Đúng ứng dụng, release và vai trò |
-| **component=worker** | worker-1 | Chỉ worker |
-| **environment=lab** | Chưa kết luận được | Bảng chưa cho biết nhãn này |
+| **name=storefront** | api-1, worker-1, api-2 | Too broad to select only the `lab-one` API release |
+| **name=storefront,component=api** | api-1, api-2 | Still includes two releases |
+| **name=storefront,instance=lab-one,component=api** | api-1 | Exact application, release, and role |
+| **component=worker** | worker-1 | Worker only |
+| **environment=lab** | Cannot conclude | Table does not show this label |
 
-Trong bảng, **name**, **instance**, **component** là tên rút gọn để dễ đọc. Lệnh thật phải dùng **khóa label đầy đủ**, chẳng hạn **app.kubernetes.io/component**, không phải một nhãn khác tình cờ cũng tên **component**.
+In the table, **name**, **instance**, and **component** are shortened for readability. Real commands must use the **full label key**, such as **app.kubernetes.io/component**, not another key that happens to be named **component**.
 
-### 2.1. Label không phải danh tính hoặc quyền sở hữu
+### 2.1. Labels Are Not Identity or Ownership
 
-| Thông tin | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| **metadata.name** | Tên object trong phạm vi loại resource và namespace |
-| **metadata.namespace** | Phạm vi của tài nguyên có namespace |
-| **metadata.uid** | Định danh một lần tồn tại của object, do API server cấp |
-| **metadata.labels** | Phân nhóm và truy vấn đối tượng; không bắt buộc duy nhất |
-| **metadata.ownerReferences** | Quan hệ sở hữu giữa controller/owner và đối tượng phụ thuộc |
-| **Label selector** | Biểu thức tìm đối tượng theo labels |
+| **metadata.name** | Object name within its resource type and namespace |
+| **metadata.namespace** | Scope of a namespaced resource |
+| **metadata.uid** | Identifier for one lifetime of an object, assigned by the API server |
+| **metadata.labels** | Grouping and querying objects; not required to be unique |
+| **metadata.ownerReferences** | Ownership relationship between controller/owner and dependent object |
+| **Label selector** | Expression for finding objects by labels |
 
-Hai Pod có labels giống nhau có thể thuộc hai ReplicaSet khác nhau, hoặc một Pod không có owner. **Labels không chứng minh Pod thuộc Deployment nào**; cần xem **ownerReferences** và vòng đối soát của controller.
+Two Pods with identical labels can belong to two different ReplicaSets, or a Pod can have no owner. **Labels do not prove which Deployment owns a Pod**; inspect **ownerReferences** and controller reconciliation loops.
 
-Labels cũng khác **annotations**: annotations dùng cho thông tin phụ trợ, không phải khóa truy vấn qua label selector. Đừng lưu token, mật khẩu hoặc dữ liệu nhạy cảm trong labels. Với **field selector**, Kubernetes truy vấn những trường API được hỗ trợ, ví dụ **status.phase=Running**, thay vì truy vấn metadata.labels.
+Labels also differ from **annotations**: annotations hold auxiliary metadata and are not query keys for label selectors. Never store tokens, passwords, or sensitive data in labels. With **field selectors**, Kubernetes queries supported API fields such as **status.phase=Running**, rather than querying `metadata.labels`.
 
 ~~~bash
 kubectl -n selector-lab get pods -l 'environment=lab'
 kubectl -n selector-lab get pods --field-selector=status.phase=Running
 ~~~
 
-## 3. Thiết kế nhãn để tránh chọn nhầm
+## 3. Designing Labels to Avoid Selecting the Wrong Objects
 
-Các nhãn được khuyến nghị theo quy ước chung:
+Recommended labels under standard conventions:
 
 ~~~yaml
 metadata:
@@ -97,22 +97,22 @@ metadata:
     environment: staging
 ~~~
 
-| Khóa | Diễn giải | Có nên dùng làm selector ổn định? |
+| Key | Interpretation | Should It Be Used in a Stable Selector? |
 | --- | --- | --- |
-| **app.kubernetes.io/name** | Tên ứng dụng | Có, nhưng một mình có thể quá rộng |
-| **app.kubernetes.io/instance** | Phân biệt lần triển khai/release | Thường nên dùng khi nhiều release cùng namespace |
-| **app.kubernetes.io/component** | Vai trò: api, worker, cache | Thường nên dùng để tránh trộn vai trò |
-| **app.kubernetes.io/part-of** | Hệ thống lớn hơn | Thường chỉ dùng khi cần truy vấn theo hệ thống |
-| **app.kubernetes.io/version** | Phiên bản của ứng dụng | Cẩn trọng: có thể làm mất backend khi rollout |
-| **environment** | Môi trường theo quy ước tổ chức | Tùy thiết kế; namespace có thể đã tách môi trường |
+| **app.kubernetes.io/name** | Application name | Yes, though alone it may be too broad |
+| **app.kubernetes.io/instance** | Distinguishes deployment/release instances | Usually recommended when multiple releases share a namespace |
+| **app.kubernetes.io/component** | Role: api, worker, cache | Usually recommended to avoid mixing roles |
+| **app.kubernetes.io/part-of** | Larger system | Usually only for system-wide queries |
+| **app.kubernetes.io/version** | Application version | Use caution: can drop backends during rollouts |
+| **environment** | Environment per organization convention | Depends on design; namespaces may already separate environments |
 
-Tên label có thể kèm tiền tố DNS, ví dụ **platform.example.com/team**. Tránh tạo các khóa dưới tiền tố dành cho hệ thống **kubernetes.io/** hoặc **k8s.io/** nếu không được định nghĩa cho người dùng. Kubernetes kiểm tra độ dài và ký tự hợp lệ của key/value; giá trị có thể là chuỗi rỗng.
+Label names can include a DNS prefix, such as **platform.example.com/team**. Avoid creating keys under the system-reserved **kubernetes.io/** or **k8s.io/** prefixes unless defined for user use. Kubernetes validates key/value length and allowed characters; values may be empty strings.
 
-**Quy tắc thực tế:** chọn các nhãn đủ ổn định để bao quát Pod phiên bản cũ và mới trong rolling update, đồng thời đủ cụ thể để loại những Pod khác role hoặc release. Nếu cần canary hoặc blue/green, selector theo version/release có thể có chủ đích nhưng phải đi kèm kế hoạch traffic và rollout rõ ràng.
+**Practical rule:** choose labels stable enough to cover both old and new Pod versions during a rolling update, yet specific enough to exclude Pods of other roles or releases. If canary or blue/green routing is needed, selecting by version/release can be intentional, but must be paired with an explicit traffic and rollout plan.
 
-## 4. Cú pháp selector trong kubectl
+## 4. Selector Syntax in `kubectl`
 
-### 4.1. Equality-based
+### 4.1. Equality-Based
 
 ~~~bash
 kubectl get pods -A -l 'environment=staging'
@@ -121,18 +121,18 @@ kubectl get pods -A -l 'environment!=staging'
 kubectl -n selector-lab get pods -l 'app.kubernetes.io/name=storefront,app.kubernetes.io/component=api'
 ~~~
 
-| Toán tử | Ý nghĩa |
+| Operator | Meaning |
 | --- | --- |
-| **=** và **==** | Khớp chính xác giá trị |
-| **!=** | Khớp khi giá trị khác hoặc **không có khóa label** |
+| **=** and **==** | Exact value match |
+| **!=** | Matches when value differs or **the label key is absent** |
 
-Điểm nguy hiểm: **environment!=production** có thể trả các Pod **không mang label environment**. Nếu muốn chỉ lấy Pod **có environment** và không phải production, hãy yêu cầu thêm điều kiện tồn tại:
+Subtle pitfall: **environment!=production** can return Pods **that have no `environment` label at all**. If you only want Pods **that have `environment`** and are not production, add an existence condition:
 
 ~~~bash
 kubectl get pods -A -l 'environment,environment!=production'
 ~~~
 
-### 4.2. Set-based
+### 4.2. Set-Based
 
 ~~~bash
 kubectl get pods -A -l 'environment in (staging,production)'
@@ -142,18 +142,18 @@ kubectl get pods -A -l '!app.kubernetes.io/component'
 kubectl get pods -A -l 'environment,environment notin (development,test)'
 ~~~
 
-| Cú pháp | Điều kiện tồn tại label | Kết quả |
+| Syntax | Label Presence Requirement | Result |
 | --- | --- | --- |
-| **k in (a,b)** | Phải có **k** | Giá trị thuộc tập a,b |
-| **k notin (a,b)** | Có hoặc không | Nếu có thì khác a,b; **thiếu k cũng khớp** |
-| **k** | Phải có **k** | Bất kỳ giá trị, kể cả rỗng |
-| **!k** | Không có **k** | Chỉ đối tượng thiếu khóa |
+| **k in (a,b)** | Must have **k** | Value is in `{a, b}` |
+| **k notin (a,b)** | Present or absent | If present, not in `{a, b}`; **missing `k` also matches** |
+| **k** | Must have **k** | Any value, including empty string |
+| **!k** | Must not have **k** | Only objects missing the key |
 
-Các điều kiện phân tách bằng dấu phẩy kết hợp theo **AND**. **In** cho phép “a hoặc b” là các giá trị của **cùng một khóa**, nhưng chuỗi selector thông thường không hỗ trợ tùy ý biểu thức OR giữa hai nhóm điều kiện độc lập.
+Comma-separated conditions combine with **AND**. **In** allows "a or b" as values for the **same key**, while standard selector strings do not support arbitrary OR expressions across two independent condition groups.
 
-### 4.3. matchLabels và matchExpressions
+### 4.3. `matchLabels` and `matchExpressions`
 
-Một số tài nguyên dùng kiểu **LabelSelector** của Kubernetes:
+Some resources use Kubernetes' **LabelSelector** type:
 
 ~~~yaml
 selector:
@@ -168,13 +168,13 @@ selector:
       values: ["production"]
 ~~~
 
-Các điều kiện trong **matchLabels** và **matchExpressions** đều kết hợp bằng **AND**. Các toán tử có thể dùng trong LabelSelector là **In**, **NotIn**, **Exists**, **DoesNotExist**. Với Exists/DoesNotExist, trường values phải rỗng hoặc không khai báo theo schema phù hợp.
+Conditions in **matchLabels** and **matchExpressions** all combine via **AND**. Valid operators in a LabelSelector are **In**, **NotIn**, **Exists**, and **DoesNotExist**. For `Exists`/`DoesNotExist`, `values` must be empty or omitted per schema.
 
-**Không phải mọi selector đều là LabelSelector**: **Service.spec.selector** chỉ là một map nhãn bằng nhau, không có matchExpressions. Đây là điểm phải đối chiếu schema trước khi sao chép YAML giữa các kind.
+**Not every selector is a LabelSelector**: **Service.spec.selector** is just a flat map of equality pairs and does not support `matchExpressions`. Always check the schema before copying YAML across kinds.
 
-## 5. Service selector: chọn đúng Pod nhận traffic
+## 5. Service Selectors: Routing Traffic to the Right Pods
 
-Giả sử các Pod cùng namespace có nhãn:
+Suppose Pods in the same namespace have these labels:
 
 ~~~text
 api-1:    name=storefront, instance=lab-one, component=api
@@ -182,7 +182,7 @@ api-2:    name=storefront, instance=lab-one, component=api
 worker-1: name=storefront, instance=lab-one, component=worker
 ~~~
 
-Service sau quá rộng:
+The following Service is too broad:
 
 ~~~yaml
 spec:
@@ -190,9 +190,9 @@ spec:
     app.kubernetes.io/name: storefront
 ~~~
 
-Nó có thể chọn **worker-1** cùng với các Pod API. Nếu worker không mở đúng cổng hoặc không phục vụ cùng giao thức, ứng dụng có thể lỗi ngẫu nhiên theo endpoint mà traffic được đưa tới.
+It can select **worker-1** alongside the API Pods. If the worker does not listen on the expected port or speak the same protocol, requests can fail intermittently depending on which backend endpoint receives traffic.
 
-Selector an toàn hơn cho trường hợp này:
+A safer selector for this case:
 
 ~~~yaml
 spec:
@@ -202,40 +202,40 @@ spec:
     app.kubernetes.io/component: api
 ~~~
 
-Ba điều kiện kết hợp AND, giúp chỉ chọn các Pod API của release **lab-one**.
+The three conditions combine via AND, selecting only the API Pods of release **lab-one**.
 
-### 5.1. Service chỉ tự chọn Pod trong cùng namespace
+### 5.1. Services Only Auto-Select Pods in the Same Namespace
 
-**Service selector** thường chỉ lấy các Pod trong **namespace của Service**. Một Pod ở namespace **production** có labels trùng với Service thuộc **staging** không tự trở thành endpoint của Service staging. Lệnh **kubectl get pods -A -l ...** có thể truy vấn xuyên namespace để kiểm tra, nhưng cơ chế này không làm Service tự chọn backend ở namespace khác.
+A **Service selector** normally only selects Pods in the **Service's own namespace**. A Pod in namespace **production** whose labels match a Service in **staging** does not become an endpoint of the staging Service. Running **kubectl get pods -A -l ...** can query across namespaces for inspection, but that does not make a Service select cross-namespace backends.
 
-### 5.2. Selector khớp chưa có nghĩa endpoint đã Ready
+### 5.2. A Matching Selector Does Not Mean Endpoints Are Ready
 
 ~~~mermaid
 flowchart LR
     S["Service storefront-api"] --> Q["Selector: name + instance + component=api"]
     Q --> A["Pod api-1"]
     Q --> B["Pod api-2"]
-    Q -. "Không chọn" .-> W["Pod worker-1"]
+    Q -. "Not selected" .-> W["Pod worker-1"]
     A --> E["EndpointSlice"]
     B --> E
-    E --> R["Điều kiện endpoint / readiness"]
-    R --> N["Traffic đến backend"]
+    E --> R["Endpoint conditions / readiness"]
+    R --> N["Traffic reaches backend"]
 ~~~
 
-Kiểm tra cả bốn yếu tố:
+Check all four factors:
 
-1. **Service.spec.selector** khớp đúng tập Pod mong muốn.
-2. Pod ở **cùng namespace**.
-3. Cấu hình **port/targetPort** tương thích với container.
-4. Pod/endpoint có điều kiện **Ready/serving** phù hợp với luồng traffic.
+1. **Service.spec.selector** matches the exact intended Pod set.
+2. Pods are in the **same namespace**.
+3. **port/targetPort** configuration is compatible with the container.
+4. Pods/endpoints have **Ready/serving** conditions suitable for traffic.
 
-Kubernetes theo dõi các Pod và cập nhật EndpointSlice; các endpoint có thể có điều kiện **ready**, **serving**, **terminating** tùy trạng thái và API. Do đó, kết quả từ **kubectl get pods -l** không thay thế việc xem EndpointSlice hoặc Pod readiness.
+Kubernetes watches Pods and updates EndpointSlices; endpoints can have **ready**, **serving**, or **terminating** conditions depending on status and API. Consequently, output from **kubectl get pods -l** does not replace checking EndpointSlices or Pod readiness.
 
-**Lưu ý về selector rỗng:** Với Service, thiếu selector hoặc selector rỗng có nghĩa controller không tự sinh EndpointSlice từ Pod theo cách thông thường; hệ thống có thể dùng EndpointSlice quản lý riêng. **Service selector rỗng không có nghĩa chọn tất cả Pod**.
+**Note on empty selectors:** For a Service, omitting the selector or leaving it empty means the controller will not auto-generate EndpointSlices from Pods in the usual way; an external system may manage EndpointSlices separately. **An empty Service selector does not mean selecting all Pods.**
 
-## 6. Deployment và ReplicaSet: selector để quản lý vòng đời
+## 6. Deployment and ReplicaSet: Selectors for Lifecycle Management
 
-Deployment dùng **spec.selector** để ràng buộc Pod template và quản lý các ReplicaSet liên quan. Ví dụ:
+A Deployment uses **spec.selector** to bind to its Pod template and manage related ReplicaSets. Example:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -262,27 +262,27 @@ spec:
           image: nginx:1.27.5
 ~~~
 
-Với **apps/v1 Deployment**, selector là trường bắt buộc, không rỗng và **immutable sau khi tạo**. Nhãn trong **spec.template.metadata.labels** phải khớp **spec.selector**. Nếu sửa template nhưng làm mất nhãn bắt buộc, API có thể từ chối manifest.
+In an **apps/v1 Deployment**, `selector` is required, non-empty, and **immutable after creation**. Labels in **spec.template.metadata.labels** must satisfy **spec.selector**. If you edit the template and drop a required label, the API rejects the manifest.
 
-### Những sai lầm dễ xảy ra
+### Common Mistakes
 
-- **Hai Deployment có selector chồng lấn:** có thể dẫn tới cạnh tranh hoặc tương tác khó lường khi các controller/ReplicaSet quản lý Pod. Nên tách rõ **instance** và **component**.
-- **Sửa metadata.labels của Deployment nhưng không sửa Pod template:** Service chọn nhãn **của Pod**, không đọc nhãn trên object Deployment để tìm backend.
-- **Sửa trực tiếp nhãn của Pod do ReplicaSet quản lý:** có thể khiến Pod rời khỏi Service, policy hoặc tập lựa chọn của controller; thao tác đó không sửa nguồn desired state của Deployment.
-- **Dùng pod-template-hash trong Service selector:** Pod của ReplicaSet mới có hash khác khi rollout, nên backend phiên bản mới có thể không được chọn.
+- **Two Deployments with overlapping selectors:** can lead to contention or unpredictable interactions as controllers/ReplicaSets manage Pods. Separate **instance** and **component** clearly.
+- **Editing Deployment's `metadata.labels` without editing the Pod template:** Services match labels **on Pods**, not labels on the Deployment object, to find backends.
+- **Directly editing labels on a ReplicaSet-managed Pod:** can drop the Pod out of Services, policies, or the controller's selection set; this does not update the Deployment's desired state source.
+- **Using `pod-template-hash` in a Service selector:** Pods of a new ReplicaSet get a different hash during rollout, so new-version backends will not be selected.
 
-Quan hệ owner vẫn được xác định qua **metadata.ownerReferences**, không tự phát sinh chỉ vì nhãn trùng. ReplicaSet có thể xử lý những Pod không có owner mà khớp selector theo quy tắc adoption; khi điều tra, xem cả labels lẫn ownerReferences.
+Ownership is still tracked via **metadata.ownerReferences**, not created automatically just because labels match. A ReplicaSet may adopt orphaned Pods that match its selector under adoption rules; when investigating, check both labels and `ownerReferences`.
 
-## 7. NetworkPolicy: chọn sai có thể gây vấn đề bảo mật mạng
+## 7. NetworkPolicy: Selecting the Wrong Pods Can Cause Security Issues
 
-**NetworkPolicy.spec.podSelector** xác định những Pod trong namespace của policy mà policy áp dụng. **podSelector** hoặc **namespaceSelector** ở phần **ingress/egress peer** lại xác định tập nguồn/đích lưu lượng.
+**NetworkPolicy.spec.podSelector** identifies which Pods in the policy's namespace the policy applies to. **podSelector** or **namespaceSelector** inside **ingress/egress peers** identifies allowed traffic sources or destinations.
 
-Khác biệt quan trọng:
+Important distinction:
 
-- **NetworkPolicy.spec.podSelector: {}** chọn **mọi Pod trong namespace chứa policy**.
-- **Service.spec.selector: {}** không khiến Service tự chọn mọi Pod.
+- **NetworkPolicy.spec.podSelector: {}** selects **every Pod in the policy's namespace**.
+- **Service.spec.selector: {}** does not make a Service select every Pod.
 
-Ví dụ một policy chỉ áp dụng cho Pod API và cho phép nguồn **gateway** cùng namespace:
+Example policy applying only to API Pods and allowing **gateway** sources in the same namespace:
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -307,13 +307,13 @@ spec:
           port: 80
 ~~~
 
-Ở cấp spec, podSelector chỉ **đối tượng được bảo vệ**. Bên trong ingress.from, podSelector chỉ **Pod nguồn được phép**. Không được nhầm hai vị trí.
+At the `spec` level, `podSelector` specifies the **protected targets**. Inside `ingress.from`, `podSelector` specifies **allowed source Pods**. Never confuse the two positions.
 
-### 7.1. AND và OR phụ thuộc indentation của YAML
+### 7.1. AND vs. OR Depends on YAML Indentation
 
-Giả sử cho phép nguồn là các Pod **role=gateway** thuộc namespace có nhãn **access=storefront**.
+Suppose you want to allow source Pods with **role=gateway** located in namespaces labeled **access=storefront**.
 
-**Cùng một phần tử from**, hai selector kết hợp **AND**:
+**Within the same `from` list item**, the two selectors combine with **AND**:
 
 ~~~yaml
 from:
@@ -325,7 +325,7 @@ from:
         role: gateway
 ~~~
 
-Nếu chuyển thành **hai phần tử from**, kết quả trở thành **OR**:
+If split into **two separate `from` items**, the result becomes **OR**:
 
 ~~~yaml
 from:
@@ -337,32 +337,32 @@ from:
         role: gateway
 ~~~
 
-Đoạn thứ hai cho phép **mọi Pod** thuộc các namespace có **access=storefront**, **hoặc** Pod **role=gateway** trong namespace của policy. Phạm vi khác đáng kể chỉ vì cách lùi dòng và dấu **-**. **namespaceSelector: {}** có thể khớp mọi namespace; cần kiểm tra ý định trước khi áp dụng.
+The second snippet allows **any Pod** in namespaces with **access=storefront**, **or** **role=gateway** Pods in the policy's own namespace. The scope changes drastically simply due to indentation and a `-` dash. **namespaceSelector: {}** can match every namespace; double-check intent before applying.
 
-Các NetworkPolicy có hiệu lực theo cơ chế cho phép cộng dồn; một policy khác có thể mở thêm traffic. Việc enforcement thực tế còn tùy CNI hỗ trợ NetworkPolicy.
+NetworkPolicies take effect additively; another policy can open additional traffic. Actual enforcement also depends on a CNI that supports NetworkPolicy.
 
-## 8. Selector trong các cơ chế khác
+## 8. Selectors in Other Mechanisms
 
-| Vị trí | Đối tượng được chọn | Rủi ro nếu chọn sai |
+| Location | Selected Objects | Risk If Misconfigured |
 | --- | --- | --- |
-| **kubectl get pods -l** | Pod để liệt kê/truy vấn | Báo cáo sai hoặc bỏ sót Pod |
-| **Service.spec.selector** | Backend trong cùng namespace | Mất endpoint, chuyển traffic nhầm |
-| **Deployment/ReplicaSet.spec.selector** | Pod trong vòng điều khiển workload | Quản lý nhầm Pod, template không khớp |
-| **NetworkPolicy.spec.podSelector** | Pod chịu chính sách mạng | Bảo vệ sai nhóm hoặc chọn quá rộng |
-| **NetworkPolicy peer selector** | Nguồn/đích lưu lượng | Cho phép quá rộng/hẹp |
-| **PodDisruptionBudget.spec.selector** | Pod tính vào ngân sách gián đoạn tự nguyện | PDB bảo vệ nhầm hoặc thiếu Pod |
-| **topologySpreadConstraints.labelSelector** | Pod được tính khi phân bố topology | Scheduler cân bằng sai tập Pod |
-| **Pod.spec.nodeSelector** | **Node**, không phải Pod | Pod Pending nếu không có node phù hợp |
+| **kubectl get pods -l** | Pods to list/query | Inaccurate reporting or missed Pods |
+| **Service.spec.selector** | Backends in the same namespace | Missing endpoints or traffic sent to wrong Pods |
+| **Deployment/ReplicaSet.spec.selector** | Pods in the workload control loop | Managing wrong Pods, template mismatch |
+| **NetworkPolicy.spec.podSelector** | Pods subject to network policy | Protecting wrong group or overly broad selection |
+| **NetworkPolicy peer selector** | Traffic sources/destinations | Overly permissive or overly restrictive rules |
+| **PodDisruptionBudget.spec.selector** | Pods counted toward voluntary disruption budget | PDB protects wrong or insufficient Pods |
+| **topologySpreadConstraints.labelSelector** | Pods counted when spreading across topology | Scheduler balances wrong Pod set |
+| **Pod.spec.nodeSelector** | **Nodes**, not Pods | Pods stay `Pending` if no matching Node exists |
 
-Với **PodDisruptionBudget policy/v1**, selector rỗng có thể chọn tất cả Pod cùng namespace; không nên mặc định rỗng nghĩa là không chọn gì. **HPA** điều chỉnh workload dựa trên **scaleTargetRef** và metrics, không dùng label selector để tự tìm một Deployment đích như Service tìm Pod; dù vậy, Pod template labels sai vẫn có thể làm Service không thấy Pod mới khi HPA scale.
+With **PodDisruptionBudget `policy/v1`**, an empty selector can match all Pods in the namespace; do not assume empty means selecting nothing. **HPA** scales workloads using **scaleTargetRef** and metrics rather than using a label selector to find a target Deployment like a Service finds Pods; still, wrong Pod template labels can prevent a Service from seeing new Pods when HPA scales up.
 
-## 9. Lab: hai Deployment cùng ứng dụng nhưng khác vai trò
+## 9. Lab: Two Deployments of the Same App with Different Roles
 
-Lab mô phỏng một ứng dụng có API và worker. Cả hai dùng nginx cho bài tập đơn giản, nhưng trong thực tế hai thành phần có thể chạy image và giao thức khác nhau. Ta sẽ chứng minh selector chỉ dựa trên **name** rộng hơn dự kiến.
+This lab simulates an application with an API and a worker. Both use `nginx` to keep the exercise simple, though in practice the two components would run different images and protocols. We will demonstrate that a selector based solely on **name** is broader than intended.
 
-**Điều kiện:** kubectl trỏ đến cluster thử nghiệm; có quyền tạo namespace, Deployment và Service, hoặc có namespace lab được cấp. Kiểm tra context trước các lệnh ghi.
+**Prerequisites:** `kubectl` pointing to a test cluster; permissions to create namespaces, Deployments, and Services, or an assigned lab namespace. Verify context before mutating commands.
 
-### Bước 1 — Chuẩn bị namespace
+### Step 1 — Prepare the Namespace
 
 ~~~bash
 kubectl config current-context
@@ -372,9 +372,9 @@ kubectl auth can-i create deployments -n selector-lab
 kubectl auth can-i create services -n selector-lab
 ~~~
 
-Nếu namespace đã tồn tại, xác minh đây là môi trường lab của bạn. Nếu không thể tạo namespace, dùng namespace được cấp và sửa thống nhất trường metadata.namespace cùng các lệnh **-n**.
+If the namespace already exists, verify it is your lab environment. If you cannot create namespaces, use your assigned namespace and update `metadata.namespace` and `-n` flags consistently.
 
-### Bước 2 — Lưu manifest selector-demo.yaml
+### Step 2 — Save Manifest `selector-demo.yaml`
 
 ~~~yaml
 apiVersion: apps/v1
@@ -462,9 +462,9 @@ spec:
       protocol: TCP
 ~~~
 
-API Deployment và worker Deployment không chồng lấn selector vì **component** khác nhau. Service cũng yêu cầu **component=api**, do đó không chọn worker.
+The API Deployment and worker Deployment have non-overlapping selectors because **component** differs. The Service also requires **component=api**, so it does not select the worker.
 
-### Bước 3 — Kiểm tra manifest và rollout
+### Step 3 — Validate Manifest and Rollout
 
 ~~~bash
 kubectl apply --dry-run=server -f selector-demo.yaml
@@ -473,9 +473,9 @@ kubectl -n selector-lab rollout status deployment/storefront-api --timeout=120s
 kubectl -n selector-lab rollout status deployment/storefront-worker --timeout=120s
 ~~~
 
-**--dry-run=server** kiểm tra nhiều quy tắc API và admission nhưng không chứng minh những Pod thực tế sẽ khớp đúng ý định. **rollout status** báo tiến độ Deployment; nếu Pod chưa Ready do image, resource hoặc node, cần kiểm tra events.
+**--dry-run=server** validates many API and admission rules, but does not prove the resulting Pods will match your exact intent. **rollout status** reports Deployment progress; if Pods are not Ready due to images, resources, or nodes, inspect events.
 
-### Bước 4 — Chứng minh selector rộng có thể chọn nhầm
+### Step 4 — Demonstrate How a Broad Selector Can Pick the Wrong Pods
 
 ~~~bash
 kubectl -n selector-lab get pods --show-labels
@@ -484,9 +484,9 @@ kubectl -n selector-lab get pods \
   -o wide
 ~~~
 
-Khi ba Pod đã được tạo, lệnh thứ hai dự kiến thấy **cả hai Pod API và một Pod worker**. Đây là tập backend giả định nếu Service chỉ dùng một khóa **name**.
+Once all three Pods are created, the second command is expected to show **both API Pods and the worker Pod**. That would be the backend set if a Service only used the **name** key.
 
-### Bước 5 — Chứng minh selector chính xác
+### Step 5 — Demonstrate the Precise Selector
 
 ~~~bash
 kubectl -n selector-lab get pods \
@@ -494,7 +494,7 @@ kubectl -n selector-lab get pods \
   --show-labels
 ~~~
 
-Lệnh này dự kiến chỉ có hai Pod API. Nếu số lượng khác, xem rollout, labels và trạng thái Pod, không đổi selector mù quáng.
+This command should return only the two API Pods. If the count differs, inspect rollout, labels, and Pod status rather than blindly changing the selector.
 
 ~~~bash
 kubectl -n selector-lab get service storefront-api -o yaml
@@ -504,11 +504,11 @@ kubectl -n selector-lab get endpointslices \
   -o yaml
 ~~~
 
-Trong EndpointSlice, xem **endpoints[*].targetRef.name**, **endpoints[*].conditions.ready**, ports và địa chỉ. Tập endpoint Ready có thể tạm thời ít hơn số Pod mong muốn khi pull image, scheduling hoặc readiness chưa hoàn tất.
+In the EndpointSlice, inspect **endpoints[*].targetRef.name**, **endpoints[*].conditions.ready**, ports, and addresses. Ready endpoints may temporarily be fewer than desired Pods while image pulls, scheduling, or readiness checks are still in progress.
 
-Không cần sửa Service thật thành selector quá rộng để minh họa lỗi. Chỉ cần chạy **kubectl get pods -l** với cùng điều kiện là thấy nó sẽ khớp những Pod nào.
+You do not need to break the live Service with an overly broad selector to demonstrate the bug. Running **kubectl get pods -l** with that condition already reveals which Pods it would match.
 
-### Bước 6 — Thử điều kiện set-based
+### Step 6 — Try Set-Based Conditions
 
 ~~~bash
 kubectl -n selector-lab get pods \
@@ -518,21 +518,21 @@ kubectl -n selector-lab get pods \
   -l 'app.kubernetes.io/component,app.kubernetes.io/component notin (worker)'
 ~~~
 
-Lệnh thứ nhất chọn cả API và worker; lệnh thứ hai yêu cầu khóa component tồn tại và khác worker, nên tránh chọn Pod không có khóa.
+The first command selects both API and worker; the second requires the `component` key to exist and differ from `worker`, avoiding Pods missing that key.
 
-### Bước 7 — Dọn tài nguyên
+### Step 7 — Clean Up Resources
 
 ~~~bash
 kubectl -n selector-lab delete -f selector-demo.yaml
 ~~~
 
-Chỉ xóa namespace selector-lab nếu bạn đã tạo riêng cho bài tập và nó không chứa tài nguyên của người khác.
+Only delete the `selector-lab` namespace if you created it specifically for this exercise and it contains no one else's resources.
 
-## 10. Kiểm tra selector trước khi thay đổi production
+## 10. Verifying Selectors Before Changing Production
 
-Hãy phân biệt **tập Pod dự kiến**, **tập Pod đang khớp** và **tập endpoint sẵn sàng**.
+Distinguish the **intended Pod set**, the **currently matched Pod set**, and the **ready endpoint set**.
 
-### Bước A — Viết rõ mục tiêu
+### Step A — State the Target Explicitly
 
 ~~~text
 Cluster context: staging
@@ -543,9 +543,9 @@ Component: api
 Desired replicas: 3
 ~~~
 
-Số replicas là mục tiêu của controller, không phải điều kiện label selector. Một selector trả đúng ba Pod vẫn có thể sai nếu hai Pod đúng và một Pod khác vai trò.
+The replica count is a controller target, not a label selector condition. A selector returning exactly three Pods can still be wrong if two are right and one belongs to a different role.
 
-### Bước B — Xem labels thực tế
+### Step B — Inspect Actual Labels
 
 ~~~bash
 kubectl config current-context
@@ -555,9 +555,9 @@ kubectl -n checkout get pods \
   -o wide
 ~~~
 
-So cả **labels**, **ownerReferences**, **UID**, trạng thái Ready và namespace. Xem các Pod khác đang khớp điều kiện rộng hơn để phát hiện nguy cơ trộn release/role.
+Compare **labels**, **ownerReferences**, **UID**, Ready status, and namespace. Inspect other Pods matched by a broader condition to spot any risk of mixing releases or roles.
 
-### Bước C — Đọc selector của các object liên quan
+### Step C — Read Selectors of Related Objects
 
 ~~~bash
 kubectl -n checkout get service storefront-api -o yaml
@@ -567,100 +567,100 @@ kubectl -n checkout get endpointslices \
   -o yaml
 ~~~
 
-Đối chiếu:
+Cross-check:
 
-- **Service.spec.selector** với **Pod.metadata.labels**.
-- **Deployment.spec.selector** với **Deployment.spec.template.metadata.labels**.
-- **EndpointSlice** với Pod thực tế và điều kiện readiness.
-- **ownerReferences** để xác định Pod thuộc controller nào.
+- **Service.spec.selector** against **Pod.metadata.labels**.
+- **Deployment.spec.selector** against **Deployment.spec.template.metadata.labels**.
+- **EndpointSlice** against actual Pods and readiness conditions.
+- **ownerReferences** to confirm which controller owns each Pod.
 
-Đừng nhầm **Deployment.metadata.labels** với labels của Pod template.
+Do not confuse **Deployment.metadata.labels** with labels in the Pod template.
 
-### Bước D — Xem thay đổi trước khi ghi
+### Step D — Preview Changes Before Applying
 
 ~~~bash
 kubectl diff -f storefront.yaml
 kubectl apply --dry-run=server -f storefront.yaml
 ~~~
 
-Mã thoát **1** của **kubectl diff** có thể chỉ có nghĩa là có khác biệt, không nhất thiết lỗi. Dry-run không thực hiện toàn bộ vòng đối soát của controller và không tự xác nhận tập backend. Với GitOps/Helm/operator, hãy sửa nguồn cấu hình chịu trách nhiệm và xem cách quản lý field để tránh hệ thống đổi ngược lại.
+Exit code **1** from **kubectl diff** usually only means differences exist, not necessarily an error. Dry-run does not execute full controller reconciliation and does not verify backend sets by itself. With GitOps/Helm/operators, edit the authoritative configuration source and check field management so the system does not revert your change.
 
-Sau khi áp dụng, kiểm tra rollout, Service endpoints, readiness, traffic metrics và events. **API chấp nhận selector hợp lệ không chứng minh selector đúng ý định nghiệp vụ.**
+After applying, verify rollout, Service endpoints, readiness, traffic metrics, and events. **API acceptance of a valid selector does not prove the selector matches business intent.**
 
-## 11. Khi labels thay đổi, selector có thể đổi kết quả ngay
+## 11. When Labels Change, Selector Results Can Change Immediately
 
-Labels của nhiều API object có thể cập nhật mà không cần chạy lại container. Ví dụ, nếu Pod worker bị đổi nhãn thành **app.kubernetes.io/component=api**, các controller theo dõi API có thể đưa Pod đó vào tập backend của Service chọn component api sau khi cập nhật EndpointSlice. Tương tự, NetworkPolicy có thể áp dụng hoặc ngừng áp dụng lên Pod đó.
+Labels on many API objects can be updated without restarting containers. For example, if a worker Pod's label is changed to **app.kubernetes.io/component=api**, controllers watching the API can add that Pod to the Service's backend set once EndpointSlice updates. Likewise, a NetworkPolicy may immediately begin or stop applying to that Pod.
 
-Vì vậy:
+Therefore:
 
-- Tránh cập nhật trực tiếp nhãn dùng cho routing/policy trên Pod đang chạy mà không có quy trình kiểm soát.
-- Thay đổi nhãn Pod thuộc Deployment qua **spec.template.metadata.labels** trong cấu hình nguồn và kiểm tra selector vẫn khớp.
-- Đừng dùng labels thay cho hệ thống phân quyền: ai có quyền sửa Pod labels có thể ảnh hưởng selector của các tài nguyên khác.
-- Khi nhiều hệ thống tự động hóa cùng ghi manifest, xác định field manager và chủ sở hữu desired state để hạn chế drift.
+- Avoid directly updating routing/policy labels on running Pods without a controlled process.
+- Change labels on Deployment-managed Pods via **spec.template.metadata.labels** in source config and confirm selectors still match.
+- Never use labels as an authorization substitute: anyone permitted to edit Pod labels can affect selectors of other resources.
+- When multiple automation tools write manifests, identify field managers and the desired-state owner to prevent drift.
 
-**Scheduler và Service giải quyết hai bài toán riêng.** Pod **spec.nodeSelector** chọn Node theo labels của Node; Service **spec.selector** chọn Pod. Một Pod Pending vì không có Node phù hợp không thể được sửa bằng cách nới Service selector.
+**The scheduler and Services solve separate problems.** Pod **spec.nodeSelector** picks a Node using Node labels; Service **spec.selector** picks Pods. A Pod `Pending` because no Node matches cannot be fixed by loosening a Service selector.
 
-## 12. Các lỗi phổ biến và cách chẩn đoán
+## 12. Common Errors and How to Diagnose Them
 
-| Triệu chứng | Nguyên nhân thường gặp | Kiểm tra |
+| Symptom | Common Cause | Check |
 | --- | --- | --- |
-| Service không có endpoint | Selector quá hẹp, Pod khác namespace hoặc chưa tồn tại | get pods -l, get svc -o yaml, EndpointSlice |
-| Endpoint tồn tại nhưng không Ready | Readiness probe, Pod đang chấm dứt, container lỗi | Pod conditions, describe pod, EndpointSlice conditions |
-| Traffic tới sai ứng dụng | Selector quá rộng hoặc các release dùng chung nhãn | Xem toàn bộ Pod đang khớp; thêm instance/component |
-| Deployment bị API từ chối | Selector không khớp Pod template hoặc sửa field immutable | So spec.selector với template.labels |
-| Controller quản lý Pod bất thường | Selector chồng lấn, ownerReferences hoặc labels sai | get rs/pods -o yaml, events |
-| NetworkPolicy bảo vệ sai nhóm | podSelector rỗng hoặc peer selector lồng YAML sai | Kiểm tra namespace labels, policy và CNI |
-| kubectl -l trả 0 Pod | Sai namespace, key/value hoặc viết hoa/thường khác | --show-labels, -n, get pods -A |
-| Selector **!=** trả Pod ngoài dự kiến | Thiếu label vẫn khớp điều kiện phủ định | Thêm điều kiện Exists |
-| Pod mới không được Service chọn sau rollout | Service selector chọn version/hash cũ | So labels cả ReplicaSet cũ/mới |
-| HPA tăng replica nhưng Service không có backend mới | Template thiếu nhãn hoặc Pod chưa Ready | Xem HPA, labels, events, EndpointSlice |
-| PDB hoặc topology spread hoạt động lạ | Selector chọn nhầm tập Pod | Xem spec.selector, template labels và Pod thực tế |
+| Service has no endpoints | Selector too narrow, Pods in wrong namespace, or not created yet | `get pods -l`, `get svc -o yaml`, EndpointSlice |
+| Endpoint exists but not Ready | Readiness probe, Pod terminating, container failing | Pod conditions, `describe pod`, EndpointSlice conditions |
+| Traffic reaches wrong app | Selector too broad or releases share labels | Inspect all matching Pods; add `instance`/`component` |
+| Deployment rejected by API | Selector mismatches Pod template or immutable field edited | Compare `spec.selector` with `template.labels` |
+| Controller manages Pods unexpectedly | Overlapping selectors, wrong `ownerReferences` or labels | `get rs/pods -o yaml`, events |
+| NetworkPolicy protects wrong group | Empty `podSelector` or mis-indented YAML peer selector | Check namespace labels, policy, and CNI |
+| `kubectl -l` returns 0 Pods | Wrong namespace, key/value, or case mismatch | `--show-labels`, `-n`, `get pods -A` |
+| Selector **!=** returns unexpected Pods | Missing label still satisfies negation | Add an `Exists` condition |
+| New Pods not picked by Service after rollout | Service selector pins old version/hash | Compare labels across old and new ReplicaSets |
+| HPA scales replicas but Service gets no new backends | Template lacks labels or Pods not Ready | Check HPA, labels, events, EndpointSlice |
+| PDB or topology spread behaves oddly | Selector picks wrong Pod set | Check `spec.selector`, template labels, and actual Pods |
 
-Một cây quyết định ngắn:
+A short decision tree:
 
 ~~~mermaid
 flowchart TD
-    A["Service chưa đưa traffic tới Pod mong muốn"] --> B{"Có Pod trong đúng namespace?"}
-    B -->|Không| C["Kiểm tra Deployment và scheduling"]
-    B -->|Có| D{"Labels khớp Service selector?"}
-    D -->|Không| E["Kiểm tra nguồn nhãn, selector và Pod template"]
-    D -->|Có| F{"Có EndpointSlice phản ánh Pod?"}
-    F -->|Không| G["Kiểm tra Service và endpoint controller"]
-    F -->|Có| H{"Endpoint Ready và port hợp lệ?"}
-    H -->|Không| I["Kiểm tra readiness, targetPort, Events"]
-    H -->|Có| J["Kiểm tra CNI, NetworkPolicy và ứng dụng"]
+    A["Service is not routing traffic to expected Pods"] --> B{"Pods exist in the right namespace?"}
+    B -->|No| C["Check Deployment and scheduling"]
+    B -->|Yes| D{"Labels match Service selector?"}
+    D -->|No| E["Check label source, selector, and Pod template"]
+    D -->|Yes| F{"EndpointSlice reflects Pods?"}
+    F -->|No| G["Check Service and endpoint controller"]
+    F -->|Yes| H{"Endpoints Ready and ports valid?"}
+    H -->|No| I["Check readiness, targetPort, Events"]
+    H -->|Yes| J["Check CNI, NetworkPolicy, and application"]
 ~~~
 
-**Không nên quy mọi lỗi truy cập Service về label selector.** Khi selector đúng và endpoint Ready, vấn đề có thể thuộc DNS, CNI, NetworkPolicy, dataplane, container hoặc ứng dụng.
+**Do not blame every Service access failure on label selectors.** Once the selector matches and endpoints are Ready, the issue may lie in DNS, CNI, NetworkPolicy, dataplane, containers, or the application itself.
 
-## 13. Những nhầm lẫn cần tránh
+## 13. Misconceptions to Avoid
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 | --- | --- |
-| “Cùng app label thì tất cả đều là API backend” | Worker và các release khác có thể dùng cùng app label |
-| “Selector chỉ được xét khi Pod được tạo” | Label thay đổi có thể làm tập được chọn thay đổi |
-| “Service hỗ trợ matchExpressions” | Service.spec.selector là map equality, không phải LabelSelector đầy đủ |
-| “**!=production** chỉ chọn object có environment khác production” | Object thiếu environment cũng có thể khớp |
-| “Service selector rỗng nghĩa là mọi Pod” | Service không tự chọn Pod khi không có selector |
-| “NetworkPolicy podSelector rỗng nghĩa là không Pod nào” | Selector rỗng ở vị trí này khớp mọi Pod trong namespace |
-| “namespaceSelector và podSelector luôn OR” | Cùng một peer là AND; hai peer riêng là OR |
-| “Service chọn được Pod cùng nhãn ở namespace khác” | Service thông thường chỉ chọn backend cùng namespace |
-| “Nhãn trên Deployment tự áp dụng cho Pod” | Pod sử dụng labels trong **spec.template.metadata.labels** |
-| “Có label khớp nghĩa là Pod đã nhận traffic” | Phải kiểm tra endpoint readiness, port và networking |
-| “Hai Pod có cùng label thì có cùng owner” | Owner được xác định qua ownerReferences và controller |
-| “Sửa Deployment selector sau khi tạo để mở rộng nhóm Pod” | apps/v1 Deployment.spec.selector là immutable |
+| "Same app label means they are all API backends" | Workers and other releases can share the same app label |
+| "Selectors are only evaluated when a Pod is created" | Label changes can immediately change which objects match |
+| "Service supports `matchExpressions`" | `Service.spec.selector` is an equality map, not a full `LabelSelector` |
+| "**!=production** only selects objects with `environment` other than production" | Objects missing `environment` also match |
+| "An empty Service selector means all Pods" | A Service does not auto-select Pods without a selector |
+| "An empty NetworkPolicy `podSelector` means no Pods" | An empty selector here matches every Pod in the namespace |
+| "`namespaceSelector` and `podSelector` are always OR" | Within one peer item they are AND; as two separate peer items they are OR |
+| "A Service can select matching-labeled Pods in another namespace" | Standard Services only select backends in the same namespace |
+| "Labels on Deployment automatically apply to Pods" | Pods use labels from **spec.template.metadata.labels** |
+| "Matching labels means the Pod already receives traffic" | You must check endpoint readiness, ports, and networking |
+| "Two Pods with identical labels have the same owner" | Ownership is determined by `ownerReferences` and controllers |
+| "Edit Deployment selector after creation to broaden the Pod group" | `apps/v1` `Deployment.spec.selector` is immutable |
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. Vì sao Service chỉ có **app.kubernetes.io/name=storefront** có thể chọn nhầm worker?
-2. Muốn phân biệt hai release cùng namespace, nhãn nào trong quy ước **app.kubernetes.io/** thường hữu ích nhất?
-3. Sự khác nhau giữa **environment!=production** và **environment,environment!=production** là gì?
-4. Tại sao **Service.spec.selector** không dùng được **matchExpressions** nhưng Deployment lại có thể?
-5. **NetworkPolicy.spec.podSelector: {}** khác **Service.spec.selector: {}** ở điểm nào?
-6. Trong NetworkPolicy, một peer chứa cả namespaceSelector và podSelector khác hai peer riêng như thế nào?
-7. Vì sao Service selector chọn cứng **app.kubernetes.io/version** hoặc **pod-template-hash** có thể làm mất backend khi rolling update?
-8. Khi Service có Pod khớp nhãn nhưng không có endpoint Ready, nên kiểm tra các thành phần nào?
-9. Vì sao việc sửa **Deployment.metadata.labels** chưa chắc thay đổi nhãn của các Pod mới?
-10. Trước khi thay selector production, bạn cần so sánh tập Pod nào và quan sát thông tin nào từ EndpointSlice?
+1. Why might a Service with only **app.kubernetes.io/name=storefront** accidentally select a worker?
+2. To distinguish two releases in the same namespace, which label in the **app.kubernetes.io/** convention is usually most useful?
+3. What is the difference between **environment!=production** and **environment,environment!=production**?
+4. Why cannot **Service.spec.selector** use **matchExpressions** while a Deployment can?
+5. How does **NetworkPolicy.spec.podSelector: {}** differ from **Service.spec.selector: {}**?
+6. In NetworkPolicy, how does a single peer containing both `namespaceSelector` and `podSelector` differ from two separate peers?
+7. Why can hardcoding **app.kubernetes.io/version** or **pod-template-hash** in a Service selector drop backends during a rolling update?
+8. When a Service has Pods matching its selector but no Ready endpoints, which components should you inspect?
+9. Why does editing **Deployment.metadata.labels** not necessarily change labels on new Pods?
+10. Before changing a production selector, which Pod sets should you compare and what fields should you inspect in EndpointSlices?
 
-**Ghi nhớ:** Label selector giúp Kubernetes tìm đúng nhóm đối tượng nhưng không tự bảo đảm đúng ý định nghiệp vụ. Hãy thiết kế nhãn ổn định, bổ sung **name + instance + component** khi cần phân biệt release/vai trò, hiểu semantics riêng của Service, Deployment và NetworkPolicy, rồi kiểm chứng trực tiếp tập Pod khớp, EndpointSlice và readiness trước và sau khi triển khai.
+**Key takeaway:** Label selectors help Kubernetes find the right object groups, but do not guarantee business intent on their own. Design stable labels, include **name + instance + component** when distinguishing releases/roles, understand the distinct semantics of Service, Deployment, and NetworkPolicy, and verify matched Pods, EndpointSlices, and readiness directly before and after deploying.

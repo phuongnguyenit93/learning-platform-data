@@ -1,93 +1,93 @@
-# Chuẩn bị phương án khôi phục và đánh giá giới hạn hạ phiên bản state
+# Preparing recovery plans and evaluating state downgrade limits
 
-**Chương: Quản lý phiên bản**
+**Chapter: Version Management**
 
-Trong module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, người học thực hành quản lý hạ tầng bằng Terraform và HCL, từ provider, resource, module đến quy trình plan/apply và đồ thị phụ thuộc. Khi nâng cấp Terraform CLI hoặc provider, cấu trúc state có thể được cập nhật để phù hợp với phiên bản mới. Nếu sau đó cần quay lại phiên bản cũ, việc khôi phục không đơn giản là cài lại binary cũ hoặc chép một file state cũ vào backend.
+In the **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM** module, learners practice managing infrastructure with Terraform and HCL—from providers, resources, and modules to `plan`/`apply` workflows and dependency graphs. When upgrading the Terraform CLI or providers, state structures can be updated to match the new version. If you later need to revert to an older version, recovery is not as simple as reinstalling an older binary or copying an old state file into the backend.
 
-Một kế hoạch khôi phục cần phân biệt ba đối tượng: mã cấu hình HCL, phiên bản Terraform/provider và state snapshot. Mỗi đối tượng có vòng đời và giới hạn tương thích riêng. Rollback mã cấu hình có thể đưa hệ thống về một phiên bản HCL trước đó; downgrade CLI hoặc provider có thể bị giới hạn bởi định dạng state và schema đã được nâng cấp; restore state snapshot chỉ khôi phục dữ liệu Terraform ghi nhớ, không tự đưa tài nguyên cloud trở lại trạng thái cũ.
+A recovery plan must distinguish three objects: HCL configuration code, Terraform/provider versions, and state snapshots. Each object has its own lifecycle and compatibility limits. Rolling back configuration code can return the repo to an earlier HCL version; downgrading the CLI or provider may be blocked by upgraded state formats and schemas; restoring a state snapshot only recovers what Terraform remembers, and does not automatically return cloud resources to their prior state.
 
-Bài học này trình bày cách chuẩn bị snapshot trước nâng cấp, hiểu lineage và serial, đánh giá khả năng tương thích khi hạ phiên bản, khôi phục state từ backend hoặc bản sao, và xác minh hạ tầng sau khi phục hồi.
+This lesson covers preparing snapshots before upgrading, understanding lineage and serial, evaluating downgrade compatibility, restoring state from backends or copies, and verifying infrastructure after recovery.
 
-## 1. Phân biệt rollback cấu hình, downgrade công cụ và restore state
+## 1. Distinguishing configuration rollback, tool downgrade, and state restore
 
-Ba thao tác thường bị gọi chung là rollback nhưng giải quyết các vấn đề khác nhau:
+Three operations are often lumped together as "rollback," yet they solve different problems:
 
-| Thao tác | Thành phần được đưa về trước | Điều không tự động xảy ra |
+| Operation | Component reverted | What does NOT happen automatically |
 |---|---|---|
-| Revert cấu hình | HCL, module source, biến và lock file trong repository | Không tự khôi phục state hoặc tài nguyên đã thay đổi |
-| Downgrade Terraform/provider | Binary Terraform CLI hoặc provider plugin | Không bảo đảm phiên bản cũ đọc được state/schema mới |
-| Restore state | State snapshot đã lưu trước đó | Không đảo ngược thay đổi đã thực hiện trên cloud |
+| Revert configuration | HCL, module sources, variables, and lock file in repository | Does not restore state or modified resources |
+| Downgrade Terraform/provider | Terraform CLI binary or provider plugin | Does not guarantee the older version can read newer state/schemas |
+| Restore state | Previously saved state snapshot | Does not reverse changes already applied on the cloud |
 
-Ví dụ, một lần apply đã thay đổi loại instance và cập nhật state. Revert commit HCL chỉ đưa cấu hình về giá trị cũ; plan tiếp theo có thể đề xuất thay đổi instance trở lại. Nếu muốn dùng Terraform CLI cũ, còn phải kiểm tra state format và provider schema. Nếu restore state snapshot trước lần apply, hạ tầng vẫn có thể đang ở loại instance mới, do đó state và thực tế có thể lệch nhau.
+For example, an `apply` changed an instance type and updated state. Reverting the HCL commit only sets configuration back to the old value; the next plan may propose changing the instance back. To use an older Terraform CLI, you also must check state formats and provider schemas. If you restore the pre-apply state snapshot, live infrastructure may still be on the new instance type, leaving state and reality out of sync.
 
-Trước khi chọn phương án, cần xác định mục tiêu phục hồi: đưa mã nguồn về bản ổn định, khôi phục khả năng chạy Terraform, khôi phục dữ liệu state bị hỏng hay đưa hạ tầng thực tế về trạng thái trước sự cố.
+Before picking an approach, clarify the recovery objective: restoring code to a stable release, restoring the ability to run Terraform, recovering corrupted state data, or returning live infrastructure to its pre-incident state.
 
-## 2. State snapshot lưu những gì?
+## 2. What does a state snapshot store?
 
-Terraform State là dữ liệu Terraform dùng để ghi nhớ binding giữa resource address và đối tượng thực tế, cùng các thuộc tính và metadata cần thiết để lập kế hoạch. Một snapshot có thể chứa:
+Terraform State is the data Terraform uses to track bindings between resource addresses and real-world objects, along with attributes and metadata needed for planning. A snapshot can contain:
 
-- Resource instances và module instances đang được quản lý.
-- Định danh do provider trả về, như VPC ID, instance ID hoặc database identifier.
-- Thuộc tính resource đã được đọc hoặc ghi nhận.
-- Provider configuration association cần cho vòng đời resource.
+- Managed resource instances and module instances.
+- Identifiers returned by providers, such as VPC IDs, instance IDs, or database identifiers.
+- Resource attributes read or recorded.
+- Provider configuration associations needed for resource lifecycles.
 - Root module outputs.
-- Metadata về định dạng state, lineage và serial.
+- Metadata about state format, lineage, and serial.
 
-State không phải bản sao đầy đủ của hạ tầng cloud. Nó cũng không phải bản backup của dữ liệu ứng dụng, volume hay database. Khôi phục state không đồng nghĩa khôi phục dữ liệu nghiệp vụ hoặc cấu hình dịch vụ bên ngoài Terraform.
+State is not a full copy of cloud infrastructure. Nor is it a backup of application data, volumes, or databases. Restoring state does not equal restoring business data or service configurations outside Terraform.
 
-State có thể chứa thông tin nhạy cảm, kể cả thuộc tính được đánh dấu sensitive. Mọi bản sao state, file pull, backup và artifact khôi phục cần được bảo vệ như dữ liệu nhạy cảm.
+State can contain sensitive information, including attributes marked `sensitive`. All state copies, pulled files, backups, and recovery artifacts must be protected as sensitive data.
 
-## 3. State format version, Terraform version, lineage và serial
+## 3. State format version, Terraform version, lineage, and serial
 
-Một state snapshot có metadata giúp Terraform xác định định dạng và lịch sử của nó:
+A state snapshot carries metadata that helps Terraform identify its format and history:
 
-| Metadata | Vai trò |
+| Metadata | Role |
 |---|---|
-| State format version | Cho biết phiên bản định dạng dữ liệu state |
-| Terraform version | Phiên bản Terraform đã ghi snapshot |
-| Lineage | Định danh dòng lịch sử của state |
-| Serial | Số thứ tự snapshot trong cùng lineage |
+| State format version | Indicates the state data format version |
+| Terraform version | Terraform version that wrote the snapshot |
+| Lineage | Identifier for the state's history line |
+| Serial | Snapshot sequence number within the same lineage |
 
-**Lineage** giúp phân biệt các state độc lập. Khi phục hồi hoặc đẩy state, cần chắc chắn snapshot thuộc đúng state và workspace. Không lấy state từ một môi trường khác chỉ vì tên resource giống nhau.
+**Lineage** distinguishes independent states. When restoring or pushing state, confirm the snapshot belongs to the exact state and workspace. Never take state from another environment simply because resource names match.
 
-**Serial** giúp nhận biết snapshot nào mới hơn trong cùng lineage. Một snapshot cũ có thể có serial thấp hơn state hiện tại. Terraform sử dụng lineage và serial như một phần của các kiểm tra bảo vệ khi ghi state.
+**Serial** identifies which snapshot is newer within the same lineage. An older snapshot can have a lower serial than the current state. Terraform uses lineage and serial as part of safety checks when writing state.
 
-Không sửa thủ công các trường metadata này để vượt qua lỗi tương thích hoặc ghi đè. Thay đổi sai có thể khiến Terraform chấp nhận một snapshot không đúng nguồn hoặc từ chối thao tác cần thiết.
+Do not manually edit these metadata fields to bypass compatibility errors or force overwrites. Incorrect edits can cause Terraform to accept a snapshot from the wrong source or reject needed operations.
 
-## 4. Vì sao hạ phiên bản Terraform có thể không khả thi?
+## 4. Why might downgrading Terraform not be feasible?
 
-Terraform CLI mới có thể ghi state theo định dạng hoặc metadata mà CLI cũ không hiểu. Một CLI cũ có thể từ chối đọc state được ghi bởi phiên bản mới hơn. Việc hạ binary không tự chuyển state về định dạng cũ.
+A newer Terraform CLI can write state in a format or with metadata that an older CLI does not understand. An older CLI may refuse to read state written by a newer version. Downgrading the binary does not automatically convert state back to an older format.
 
-Các giới hạn cần đánh giá:
+Limits to evaluate:
 
-- State format mới có thể không được CLI cũ hỗ trợ.
-- Một số tính năng cấu hình hoặc cú pháp HCL mới có thể không tồn tại trong CLI cũ.
-- Provider plugin mới có thể ghi schema state mà provider cũ không đọc được.
-- Module hoặc provider source có thể yêu cầu Terraform version cao hơn.
-- Lock file và các ràng buộc phiên bản có thể không phù hợp với toolchain cũ.
+- Newer state formats may be unsupported by older CLIs.
+- Newer configuration features or HCL syntax may not exist in older CLIs.
+- Newer provider plugins may write state schemas unreadable by older providers.
+- Module or provider sources may require a higher Terraform version.
+- Lock files and version constraints may not fit older toolchains.
 
-Không giả định rằng mọi phiên bản Terraform có thể đọc state của mọi phiên bản khác. Khả năng tương thích cần được xác minh theo phiên bản cụ thể, tài liệu phát hành và thử nghiệm trên bản sao state trong môi trường cô lập.
+Never assume every Terraform version can read state from every other version. Compatibility must be verified per specific versions, release documentation, and testing against a state copy in an isolated environment.
 
-## 5. Provider schema có thể khiến downgrade khó hơn
+## 5. Provider schemas can make downgrades harder
 
-Provider định nghĩa schema cho resource và data source. Khi nâng cấp provider, provider mới có thể thay đổi cách biểu diễn thuộc tính hoặc thực hiện state migration để chuyển dữ liệu cũ sang schema mới.
+Providers define schemas for resources and data sources. When upgrading a provider, the newer version may change attribute representations or execute state migrations converting old data to the new schema.
 
-Một số thay đổi tương thích ngược; một số thay đổi cần migration; một số phiên bản provider cũ không thể hiểu state đã được provider mới ghi lại.
+Some changes are backward compatible; some require migrations; some older provider versions cannot understand state already written by a newer provider.
 
-Ví dụ về rủi ro:
+Example risk:
 
-1. Provider phiên bản cũ lưu thuộc tính theo schema A.
-2. Provider mới nâng cấp state sang schema B khi đọc hoặc ghi resource.
-3. Sau đó người vận hành khôi phục lock file để dùng provider cũ.
-4. Provider cũ không hiểu schema B và có thể báo lỗi khi refresh, plan hoặc thao tác resource.
+1. An older provider version stores an attribute under schema A.
+2. A newer provider upgrades state to schema B when reading or writing the resource.
+3. Later, an operator restores the lock file to use the older provider.
+4. The older provider does not understand schema B and may fail during refresh, plan, or resource operations.
 
-Không phải mọi provider upgrade đều thay đổi schema state, nhưng cần xem changelog và migration notes trước khi nâng cấp. Không dựa vào việc provider cũ vẫn cài được để kết luận nó có thể quản lý state hiện tại.
+Not every provider upgrade changes state schemas, but read changelogs and migration notes before upgrading. Do not assume that because an older provider still installs, it can manage current state.
 
-## 6. Lock file và ràng buộc phiên bản
+## 6. Lock files and version constraints
 
-File **.terraform.lock.hcl** ghi nhận phiên bản provider đã được chọn cùng checksum của package. Nó giúp các lần khởi tạo trong cùng cấu hình dùng provider nhất quán.
+The **.terraform.lock.hcl** file records selected provider versions and package checksums. It helps initializations of the same configuration use providers consistently.
 
-Ví dụ ràng buộc provider:
+Example provider constraint:
 
 ~~~hcl
 terraform {
@@ -100,28 +100,28 @@ terraform {
 }
 ~~~
 
-Ràng buộc trên cho phép các phiên bản tương thích trong nhánh 5.x theo quy tắc pessimistic constraint. Lock file ghi nhận phiên bản cụ thể được chọn trong quá trình khởi tạo.
+The constraint above allows compatible releases in the 5.x branch under pessimistic constraint rules. The lock file records the specific version picked during initialization.
 
-Khi nâng cấp có chủ đích, **terraform init -upgrade** có thể chọn phiên bản provider mới thỏa mãn constraint và cập nhật lock file. Đây không phải lệnh rollback. Nếu cần quay về provider version trước đó, cần xác định constraint cho phép phiên bản đó, khôi phục hoặc cập nhật lock file có kiểm soát, rồi xác minh state schema có tương thích.
+During an intentional upgrade, **terraform init -upgrade** can select a newer provider version satisfying constraints and update the lock file. This is not a rollback command. To return to an earlier provider version, verify constraints allow that version, restore or update the lock file in a controlled manner, and verify state schema compatibility.
 
-Không xóa lock file để xử lý lỗi downgrade. Xóa file có thể khiến Terraform chọn phiên bản provider khác và làm tăng số biến cần kiểm tra.
+Do not delete the lock file to work around downgrade errors. Deleting the file can cause Terraform to pick a different provider version and increase the number of variables to verify.
 
-## 7. Chuẩn bị trước khi nâng cấp Terraform hoặc provider
+## 7. Preparing before upgrading Terraform or providers
 
-Một phương án phục hồi nên được chuẩn bị trước khi chạy nâng cấp:
+A recovery plan should be prepared before running upgrades:
 
-1. Ghi nhận Terraform CLI version hiện tại.
-2. Ghi nhận provider versions từ lock file.
-3. Ghi nhận module source và version/ref.
-4. Xác định backend, workspace và state key đang sử dụng.
-5. Chạy plan và lưu kết quả review theo quy trình.
-6. Tạo state snapshot hoặc backup trước nâng cấp.
-7. Xác minh bản backup đọc được và thuộc đúng lineage/workspace.
-8. Đọc changelog, deprecation và state migration notes của Terraform/provider.
-9. Kiểm tra phiên bản cũ có thể đọc state sau nâng cấp hay không.
-10. Xác định người chịu trách nhiệm và điều kiện dừng/khôi phục.
+1. Record the current Terraform CLI version.
+2. Record provider versions from the lock file.
+3. Record module sources and versions/refs.
+4. Identify the backend, workspace, and state key in use.
+5. Run `plan` and save review output per workflow.
+6. Create a pre-upgrade state snapshot or backup.
+7. Verify the backup is readable and belongs to the right lineage/workspace.
+8. Read changelogs, deprecations, and state migration notes for Terraform/providers.
+9. Check whether older versions can read state after the upgrade.
+10. Identify the accountable owner and stop/recovery criteria.
 
-Ví dụ ghi nhận toolchain:
+Example toolchain recording commands:
 
 ~~~bash
 terraform version
@@ -130,103 +130,103 @@ terraform workspace show
 terraform state list
 ~~~
 
-Lưu ý rằng các lệnh đọc state có thể hiển thị dữ liệu nhạy cảm. Không đưa output đầy đủ vào log công khai hoặc ticket có quyền truy cập rộng.
+Note that commands reading state can expose sensitive data. Do not put full outputs into public logs or broadly accessible tickets.
 
-## 8. Tạo bản sao state trước thay đổi
+## 8. Creating a state copy before changes
 
-Với state có thể truy cập qua Terraform CLI, có thể xuất snapshot hiện tại:
+For state accessible via Terraform CLI, export the current snapshot:
 
 ~~~bash
 terraform state pull > state-before-upgrade.tfstate
 ~~~
 
-File tạo ra chứa state snapshot và có thể bao gồm secret hoặc thuộc tính nhạy cảm. Lưu file trong kho backup riêng tư, mã hóa theo chính sách, giới hạn quyền truy cập và đặt thời hạn lưu.
+The resulting file contains the state snapshot and may include secrets or sensitive attributes. Store the file in a private backup vault, encrypted per policy, with restricted access and a retention period.
 
-Với remote backend, nên bật versioning hoặc state history theo khả năng dịch vụ:
+For remote backends, enable versioning or state history features supported by the service:
 
-| Backend | Cơ chế lưu phiên bản cần xem xét |
+| Backend | Versioning mechanism to check |
 |---|---|
-| Amazon S3 | Bucket versioning và quyền truy cập object versions |
-| Google Cloud Storage | Object versioning và retention |
-| Azure Blob Storage | Blob versioning, soft delete hoặc snapshot theo dịch vụ |
-| HCP Terraform/Terraform Enterprise | State version history và quyền restore |
-| Local backend | Bản sao state được bảo vệ và file backup do quy trình quản lý |
+| Amazon S3 | Bucket versioning and object version access permissions |
+| Google Cloud Storage | Object versioning and retention |
+| Azure Blob Storage | Blob versioning, soft delete, or service snapshots |
+| HCP Terraform/Terraform Enterprise | State version history and restore permissions |
+| Local backend | Protected state copies and workflow-managed backup files |
 
-Không mặc định các tính năng versioning đã bật. Cần kiểm tra cấu hình backend, quyền đọc/khôi phục và thử nghiệm quy trình phục hồi trước khi dựa vào chúng.
+Never assume versioning features are enabled by default. Verify backend configuration, read/restore permissions, and test recovery procedures before relying on them.
 
-## 9. Khác biệt giữa backup state và backup dữ liệu hạ tầng
+## 9. Difference between backing up state and backing up infrastructure data
 
-Backup state bảo vệ dữ liệu Terraform dùng để theo dõi resource. Nó không backup dữ liệu trong database, file system, object storage hoặc hệ thống ứng dụng.
+Backing up state protects the data Terraform uses to track resources. It does not back up data inside databases, filesystems, object storage, or application systems.
 
-| Loại backup | Phục hồi được gì? | Ví dụ |
+| Backup type | What can it recover? | Example |
 |---|---|---|
-| Terraform state snapshot | Binding, thuộc tính và outputs mà Terraform đã ghi nhận | State trước lần nâng cấp |
-| Backup cấu hình | HCL, module source, biến và lock file | Git commit hoặc release tag |
-| Backup dữ liệu dịch vụ | Dữ liệu ứng dụng và nội dung lưu trữ | Database snapshot, object version, volume backup |
-| Backup backend | State object và lịch sử phiên bản theo dịch vụ | S3 object version hoặc HCP state version |
+| Terraform state snapshot | Bindings, attributes, and outputs recorded by Terraform | Pre-upgrade state |
+| Configuration backup | HCL, module sources, variables, and lock file | Git commit or release tag |
+| Service data backup | Application data and stored contents | Database snapshot, object version, volume backup |
+| Backend backup | State objects and service version history | S3 object version or HCP state version |
 
-Một kế hoạch rollback database cần backup dữ liệu database và quy trình restore riêng. Khôi phục Terraform state cũ không thể khôi phục bản ghi đã bị xóa khỏi database.
+A database rollback plan requires database data backups and its own restore workflow. Restoring an old Terraform state cannot recover rows deleted from a database.
 
-## 10. Phục hồi state từ remote backend
+## 10. Restoring state from a remote backend
 
-Nếu state bị hỏng hoặc một lần nâng cấp ghi snapshot không mong muốn, có thể cần khôi phục phiên bản trước từ backend. Trình tự tổng quát:
+If state is corrupted or an upgrade wrote an unwanted snapshot, you may need to restore a previous version from the backend. General sequence:
 
-1. Dừng các pipeline và thao tác Terraform đang ghi vào state.
-2. Xác nhận đúng backend, workspace và state key.
-3. Ghi lại state hiện tại để có điểm phục hồi nếu cần.
-4. Chọn snapshot trước sự cố dựa trên thời điểm, lineage và serial.
-5. Thực hiện restore bằng cơ chế được backend hỗ trợ.
-6. Xác minh quyền truy cập, version và trạng thái khóa.
-7. Chạy plan để so sánh state đã phục hồi với hạ tầng hiện tại.
-8. Chỉ tiếp tục apply sau khi hiểu mọi thay đổi mà plan đề xuất.
+1. Stop pipelines and Terraform operations writing to the state.
+2. Confirm the right backend, workspace, and state key.
+3. Save the current state so you have a fallback recovery point if needed.
+4. Pick the pre-incident snapshot based on timestamp, lineage, and serial.
+5. Perform the restore using mechanisms supported by the backend.
+6. Verify permissions, version, and lock status.
+7. Run `plan` to compare restored state against current infrastructure.
+8. Continue to `apply` only after understanding every change proposed by the plan.
 
-Với S3, có thể cần khôi phục object version đã chọn theo quy trình quản trị bucket. Với GCS hoặc Azure Blob, dùng cơ chế khôi phục object/blob version tương ứng. Với HCP Terraform, sử dụng state version history theo quyền và quy trình của workspace.
+With S3, you may need to restore the chosen object version per bucket governance procedures. With GCS or Azure Blob, use the corresponding object/blob version restore mechanism. With HCP Terraform, use workspace state version history per permissions and workflow.
 
-Không thay object state trong khi một apply khác đang chạy. State locking giúp phối hợp các thao tác Terraform, nhưng thao tác khôi phục trực tiếp qua storage console/API cũng phải được điều phối để tránh ghi đè state mới.
+Never swap state objects while another `apply` is running. State locking coordinates Terraform operations, but direct restores via storage consoles/APIs must also be coordinated to avoid overwriting newer state.
 
-## 11. Khôi phục local state
+## 11. Restoring local state
 
-Với local backend, state thường nằm trong file **terraform.tfstate**. Tùy thao tác, Terraform có thể tạo file backup **terraform.tfstate.backup**. Người vận hành cũng có thể lưu bản sao riêng trước khi nâng cấp.
+With a local backend, state usually resides in **terraform.tfstate**. Depending on operations, Terraform may create **terraform.tfstate.backup**. Operators can also save separate copies prior to upgrades.
 
-Quy trình khôi phục local:
+Local restore workflow:
 
-1. Dừng mọi tiến trình Terraform đang dùng thư mục làm việc.
-2. Sao lưu file state hiện tại trước khi thay đổi.
-3. Xác định bản backup đúng root module và workspace.
-4. Đối chiếu thời điểm, lineage và serial nếu có.
-5. Khôi phục file theo quy trình nội bộ.
-6. Chạy lệnh đọc state và plan để xác minh.
+1. Stop any Terraform processes using the working directory.
+2. Back up the current state file before making changes.
+3. Identify the backup matching the exact root module and workspace.
+4. Cross-check timestamp, lineage, and serial if available.
+5. Restore the file according to internal procedures.
+6. Run state inspection commands and `plan` to verify.
 
-Không dùng một file state lấy từ máy khác hoặc workspace khác nếu chưa xác minh nguồn gốc. File cùng tên không có nghĩa là cùng state.
+Never use a state file taken from another machine or another workspace without verifying its origin. Identical filenames do not mean the same state.
 
-## 12. Dùng terraform state push một cách thận trọng
+## 12. Using terraform state push carefully
 
-Terraform có lệnh **terraform state push** để ghi state file vào state hiện tại. Đây là thao tác nhạy cảm vì có thể thay thế snapshot đang được backend quản lý.
+Terraform provides **terraform state push** to write a state file into current state. This is a sensitive operation because it can replace the snapshot managed by the backend.
 
-Ví dụ cú pháp:
+Example syntax:
 
 ~~~bash
 terraform state push recovered.tfstate
 ~~~
 
-Terraform thực hiện các kiểm tra bảo vệ, bao gồm kiểm tra lineage và serial trong những tình huống tương ứng. Nếu dữ liệu không phù hợp, lệnh có thể bị từ chối để tránh ghi đè state mới hơn hoặc state thuộc một lineage khác.
+Terraform performs safety checks, including checking lineage and serial where applicable. If metadata does not match, the command can reject the push to prevent overwriting newer state or state from a different lineage.
 
-Tùy chọn **-force** bỏ qua một số kiểm tra bảo vệ. Không dùng tùy chọn này như cách xử lý lỗi thông thường. Chỉ cân nhắc trong quy trình phục hồi được phê duyệt, sau khi đã xác minh nguồn snapshot, backend, workspace, lineage, serial và đã sao lưu state hiện tại.
+The **-force** flag bypasses certain safety checks. Never use this flag as routine error handling. Consider it only inside an approved recovery procedure, after verifying snapshot origin, backend, workspace, lineage, serial, and backing up current state.
 
-State push không thay đổi tài nguyên cloud. Sau khi ghi state, luôn cần plan và đối chiếu với thực tế trước khi apply.
+State push does not alter cloud resources. After writing state, always run `plan` and compare with live reality before running `apply`.
 
-## 13. Đánh giá khả năng hạ Terraform CLI
+## 13. Evaluating Terraform CLI downgrade feasibility
 
-Trước khi chạy CLI cũ, hãy kiểm tra:
+Before running an older CLI, check:
 
-- Phiên bản cũ có hỗ trợ state format hiện tại không?
-- Cấu hình HCL có dùng cú pháp hoặc tính năng chỉ có ở phiên bản mới không?
-- Provider requirements có cho phép chạy với CLI cũ không?
-- Các module được gọi có khai báo required_version cao hơn không?
-- Provider versions trong lock file có tương thích với CLI cũ không?
-- Có thể thử trên bản sao state và backend cô lập không?
+- Does the older version support the current state format?
+- Does the HCL configuration use syntax or features only available in the newer version?
+- Do provider requirements allow running with the older CLI?
+- Do any called modules declare a higher `required_version`?
+- Are provider versions in the lock file compatible with the older CLI?
+- Can it be tested on a state copy and isolated backend?
 
-Ràng buộc **required_version** giúp khai báo phiên bản Terraform mà cấu hình hỗ trợ:
+The **required_version** constraint declares which Terraform versions the configuration supports:
 
 ~~~hcl
 terraform {
@@ -234,122 +234,122 @@ terraform {
 }
 ~~~
 
-Ràng buộc này là kiểm tra tương thích của cấu hình; nó không tự cài đặt đúng binary và không chuyển state về định dạng cũ.
+This constraint is a configuration compatibility check; it does not install the right binary and does not convert state back to an older format.
 
-Nếu CLI cũ từ chối state do phiên bản mới ghi, không cố sửa trường version trong JSON hoặc ép lệnh ghi state. Hãy dùng phiên bản Terraform tương thích để phục hồi, hoặc khôi phục snapshot được tạo trước lần nâng cấp và xác minh trên môi trường cô lập.
+If an older CLI rejects state written by a newer version, do not attempt to edit the version field in JSON or force state writes. Use a compatible Terraform version to recover, or restore a snapshot taken before the upgrade and verify in an isolated environment.
 
-## 14. Đánh giá khả năng downgrade provider
+## 14. Evaluating provider downgrade feasibility
 
-Để quay lại provider version cũ:
+To revert to an older provider version:
 
-1. Xác định provider version trước nâng cấp từ lock file hoặc commit đã phát hành.
-2. Kiểm tra constraint trong root và child modules có cho phép phiên bản đó không.
-3. Đọc changelog của các phiên bản liên quan để tìm state migration hoặc breaking changes.
-4. Khôi phục lock file hoặc điều chỉnh constraint trong một thay đổi được review.
-5. Chạy init trong môi trường thử nghiệm với provider version dự kiến.
-6. Kiểm tra provider có đọc được state snapshot hiện tại không.
-7. Chạy plan và xác định mọi thay đổi bất thường.
+1. Identify the pre-upgrade provider version from the lock file or released commit.
+2. Check whether constraints in root and child modules permit that version.
+3. Read changelogs of relevant versions for state migrations or breaking changes.
+4. Restore the lock file or adjust constraints in a reviewed change.
+5. Run `init` in a test environment with the target provider version.
+6. Verify the provider can read the current state snapshot.
+7. Run `plan` and inspect any abnormal changes.
 
-Khôi phục lock file chỉ chọn lại provider package; nó không tự đảo ngược state schema đã được nâng cấp. Nếu provider mới đã chuyển state sang schema mà bản cũ không hỗ trợ, có thể cần phục hồi state snapshot trước lần migration, sau khi đánh giá tác động lên hạ tầng thực tế.
+Restoring a lock file only re-selects the provider package; it does not automatically reverse an upgraded state schema. If the newer provider converted state to a schema unsupported by the older version, you may need to restore the pre-migration state snapshot after evaluating impact on live infrastructure.
 
-Không downgrade provider chỉ vì một resource có lỗi. Xác định lỗi do cấu hình, API, quyền, provider bug hay schema trước khi quyết định.
+Do not downgrade a provider just because a single resource errored. Determine whether the error stems from configuration, APIs, permissions, provider bugs, or schemas before deciding.
 
-## 15. Vì sao restore state cũ có thể tạo drift?
+## 15. Why can restoring old state create drift?
 
-Giả sử state S0 ghi nhận instance có loại **t3.small**. Một lần apply sau đó đổi instance thành **t3.medium** và ghi state S1. Nếu khôi phục S0, state lại ghi nhận giá trị cũ trong khi cloud vẫn đang chạy **t3.medium**.
+Suppose state S0 records an instance of type **t3.small**. A subsequent `apply` changes the instance to **t3.medium** and writes state S1. If you restore S0, state records the old value while the cloud is still running **t3.medium**.
 
-Khi chạy plan, Terraform refresh có thể đọc giá trị thực tế và đề xuất thay đổi để đưa hạ tầng về cấu hình hiện tại. Tùy cấu hình, provider và hành động đã xảy ra, plan có thể đề xuất update, replacement hoặc những thay đổi khác.
+When running `plan`, Terraform refresh may read the real value and propose changes to align infrastructure with current configuration. Depending on configuration, provider, and what occurred, `plan` may propose updates, replacements, or other changes.
 
-Điều này cho thấy:
+This demonstrates:
 
-- Restore state không phải rollback tài nguyên.
-- Snapshot cũ có thể không phản ánh các thay đổi cloud đã xảy ra sau đó.
-- Một plan sau restore là bắt buộc để xác định chênh lệch.
-- Không apply tự động chỉ vì state đã được khôi phục thành công.
+- Restoring state is not rolling back resources.
+- Old snapshots may not reflect subsequent cloud changes.
+- A post-restore `plan` is mandatory to detect discrepancies.
+- Never auto-apply simply because state restoration succeeded.
 
-Nếu hạ tầng thực tế là trạng thái mong muốn, có thể cần cập nhật HCL hoặc dùng quy trình refresh-only đã review để ghi nhận thực tế. Nếu muốn đưa hạ tầng về trạng thái trước sự cố, phải lập kế hoạch thay đổi cloud riêng, có đánh giá downtime và dữ liệu.
+If live infrastructure represents the desired state, you may need to update HCL or use a reviewed refresh-only workflow to record reality. To return infrastructure to its pre-incident state, plan a dedicated cloud change evaluating downtime and data impact.
 
-## 16. Phân biệt phục hồi state và phục hồi hạ tầng
+## 16. Distinguishing state recovery from infrastructure recovery
 
-| Mục tiêu | Hành động chính | Bằng chứng cần kiểm tra |
+| Goal | Primary action | Evidence to verify |
 |---|---|---|
-| State snapshot bị hỏng | Restore snapshot hợp lệ | Lineage, serial, state list và plan |
-| HCL phát hành lỗi | Revert commit hoặc release cấu hình | Diff, validate và plan |
-| Provider mới gây lỗi | Đánh giá downgrade hoặc bản vá provider | Changelog, lock file và plan trên bản sao |
-| Terraform CLI mới không tương thích công cụ cũ | Giữ toolchain tương thích hoặc khôi phục snapshot phù hợp | CLI version và state format |
-| Cloud resource bị thay đổi ngoài ý muốn | Kế hoạch khôi phục tài nguyên qua provider/API | Backup dịch vụ, plan, health check |
-| Dữ liệu ứng dụng bị mất | Restore backup dữ liệu của dịch vụ | Kiểm tra tính toàn vẹn và RPO/RTO |
+| Corrupted state snapshot | Restore valid snapshot | Lineage, serial, `state list`, and `plan` |
+| Buggy HCL release | Revert commit or configuration release | Diff, `validate`, and `plan` |
+| New provider causes errors | Evaluate provider downgrade or patch | Changelogs, lock file, and `plan` on a copy |
+| New Terraform CLI incompatible with old tools | Keep compatible toolchain or restore fitting snapshot | CLI version and state format |
+| Cloud resource altered unintentionally | Resource recovery plan via provider/API | Service backups, `plan`, health checks |
+| Application data lost | Restore service data backups | Integrity checks and RPO/RTO |
 
-Trong một sự cố thực tế, có thể cần phối hợp nhiều hành động. Hãy xác định thứ tự để state, HCL và hạ tầng cuối cùng hội tụ về cùng một trạng thái được chấp nhận.
+In a real incident, multiple actions may need coordination. Establish the sequence so state, HCL, and live infrastructure ultimately converge to an accepted state.
 
-## 17. Quy trình khôi phục sau một lần nâng cấp thất bại
+## 17. Recovery workflow after a failed upgrade
 
-Một quy trình có kiểm soát có thể thực hiện như sau:
+A controlled workflow can proceed as follows:
 
-1. **Đóng băng thay đổi:** tạm dừng các pipeline apply và thao tác thủ công trên state.
-2. **Xác định phạm vi:** ghi nhận root module, workspace, backend, Terraform version và provider versions.
-3. **Thu thập bằng chứng:** giữ log, plan artifact, commit, lock file và state snapshot hiện tại.
-4. **Chọn mục tiêu:** quyết định cần revert HCL, downgrade CLI/provider, restore state hay phục hồi tài nguyên cloud.
-5. **Kiểm tra tương thích:** đánh giá state format, provider schema và module constraints.
-6. **Khôi phục trên bản sao:** thử toolchain và snapshot trong môi trường cô lập trước khi thay production state.
-7. **Thực hiện phục hồi:** dùng quy trình backend hoặc Terraform phù hợp, có người chịu trách nhiệm.
-8. **Plan và review:** đọc toàn bộ create/update/delete/replace và xác minh account, region, workspace.
-9. **Apply có kiểm soát:** chỉ apply khi plan phản ánh đúng mục tiêu phục hồi và được phê duyệt.
-10. **Xác minh sau phục hồi:** kiểm tra tài nguyên, dữ liệu dịch vụ, outputs, log và state mới.
-11. **Mở lại pipeline:** cập nhật toolchain pinning và ghi nhận quyết định phục hồi.
+1. **Freeze changes:** pause apply pipelines and manual state operations.
+2. **Scope the incident:** record root module, workspace, backend, Terraform version, and provider versions.
+3. **Collect evidence:** preserve logs, plan artifacts, commits, lock files, and current state snapshots.
+4. **Pick target:** decide whether to revert HCL, downgrade CLI/providers, restore state, or recover cloud resources.
+5. **Check compatibility:** evaluate state format, provider schemas, and module constraints.
+6. **Test recovery on a copy:** test the toolchain and snapshot in an isolated environment before altering production state.
+7. **Execute recovery:** use the appropriate backend or Terraform workflow with an accountable owner.
+8. **Plan and review:** inspect all creates/updates/deletes/replaces and verify account, region, and workspace.
+9. **Controlled apply:** apply only when the plan matches the recovery goal and is approved.
+10. **Verify post-recovery:** inspect resources, service data, outputs, logs, and the new state.
+11. **Reopen pipelines:** update toolchain pinning and record the recovery decision.
 
 ~~~mermaid
 flowchart TD
-    A[Upgrade thất bại] --> B[Đóng băng apply và giữ bằng chứng]
-    B --> C{Mục tiêu phục hồi?}
-    C -->|HCL hoặc module| D[Revert cấu hình và review plan]
-    C -->|CLI hoặc provider| E[Kiểm tra tương thích phiên bản và state]
-    C -->|State snapshot| F[Chọn snapshot đúng backend và workspace]
-    C -->|Tài nguyên hoặc dữ liệu| G[Phục hồi dịch vụ theo backup riêng]
-    E --> H[Thử trên môi trường cô lập]
+    A[Upgrade failed] --> B[Freeze apply and preserve evidence]
+    B --> C{Recovery goal?}
+    C -->|HCL or module| D[Revert configuration and review plan]
+    C -->|CLI or provider| E[Check version and state compatibility]
+    C -->|State snapshot| F[Select snapshot for right backend and workspace]
+    C -->|Resources or data| G[Recover services via separate backups]
+    E --> H[Test in isolated environment]
     F --> H
-    D --> I[Plan và review toàn bộ tác động]
+    D --> I[Plan and review full impact]
     G --> I
     H --> I
-    I --> J[Apply có phê duyệt nếu cần]
-    J --> K[Xác minh state và hạ tầng]
+    I --> J[Approved apply if needed]
+    J --> K[Verify state and infrastructure]
 ~~~
 
-## 18. Những sai lầm thường gặp khi downgrade hoặc restore
+## 18. Common mistakes during downgrades or restores
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 |---|---|---|
-| Cài Terraform CLI cũ rồi chạy ngay trên state mới | CLI cũ có thể không đọc được state format | Kiểm tra tương thích trên bản sao trước |
-| Nghĩ restore state sẽ rollback cloud | State và tài nguyên thực tế lệch nhau | Plan và phục hồi hạ tầng riêng |
-| Dùng state backup của workspace khác | Binding có thể trỏ sai tài nguyên | Xác minh backend, key, workspace và lineage |
-| Dùng provider cũ sau khi state đã migration | Provider cũ có thể không hiểu schema mới | Kiểm tra changelog và thử state copy |
-| Xóa lock file để downgrade | Terraform có thể chọn provider khác ngoài dự kiến | Khôi phục lock file có kiểm soát |
-| Dùng init -upgrade khi muốn quay về bản cũ | Provider có thể được nâng cấp tiếp | Pin version và quản lý lock file |
-| Dùng state push -force để vượt mọi lỗi | Có thể ghi đè state đúng hoặc sai lineage | Chỉ dùng quy trình phục hồi được phê duyệt |
-| Chỉnh tay state JSON để đổi format version | Làm sai cấu trúc và metadata | Dùng Terraform/backend recovery được hỗ trợ |
-| Không dừng pipeline trước khi restore | Một apply khác có thể ghi đè snapshot vừa phục hồi | Đóng băng thao tác và điều phối lock |
-| Không chạy plan sau restore | Bỏ sót drift và replacement | Review plan trước mọi apply |
-| Chỉ backup state mà không backup dữ liệu | Không khôi phục được nội dung ứng dụng | Dùng backup riêng cho dịch vụ dữ liệu |
+| Installing an older Terraform CLI and running immediately on new state | Older CLI may fail to read the state format | Test compatibility on a copy first |
+| Thinking restoring state rolls back cloud | State and live resources diverge | Plan and recover infrastructure separately |
+| Using a state backup from another workspace | Bindings can point to wrong resources | Verify backend, key, workspace, and lineage |
+| Using an older provider after state migration | Older provider may not understand new schema | Check changelogs and test on a state copy |
+| Deleting the lock file to downgrade | Terraform may pick unexpected providers | Restore lock file in a controlled way |
+| Using `init -upgrade` when trying to revert to an old version | Providers may upgrade further instead | Pin versions and manage the lock file |
+| Using `state push -force` to bypass all errors | Can overwrite valid state or wrong lineage | Use only in approved recovery procedures |
+| Manually editing state JSON to change format version | Breaks structure and metadata | Use supported Terraform/backend recovery |
+| Not pausing pipelines before restoring | Another apply can overwrite the restored snapshot | Freeze operations and coordinate locks |
+| Skipping `plan` after restoring | Misses drift and replacements | Review plan before every `apply` |
+| Backing up only state without data backups | Cannot restore application contents | Maintain separate backups for data services |
 
-## 19. Checklist trước khi phê duyệt downgrade hoặc restore
+## 19. Checklist before approving a downgrade or restore
 
-- [ ] Đã xác định mục tiêu là revert HCL, downgrade CLI/provider, restore state hay rollback hạ tầng.
-- [ ] Đã ghi nhận Terraform version, provider versions và module source/ref.
-- [ ] Đã xác nhận backend, workspace và state key.
-- [ ] Đã có bản sao state hiện tại được bảo vệ.
-- [ ] Snapshot phục hồi thuộc đúng lineage và workspace.
-- [ ] Đã đánh giá state format compatibility với Terraform CLI dự kiến.
-- [ ] Đã kiểm tra provider schema migration và khả năng đọc state của provider cũ.
-- [ ] Lock file và version constraints đã được review.
-- [ ] Các pipeline apply khác đã dừng hoặc được điều phối.
-- [ ] Đã thử phục hồi trên bản sao hoặc môi trường cô lập khi có thể.
-- [ ] Đã xác định riêng backup dữ liệu dịch vụ nếu cần rollback dữ liệu.
-- [ ] Đã chạy plan sau restore và review mọi hành động.
-- [ ] Có người chịu trách nhiệm xác minh sau phục hồi.
-- [ ] Có audit record cho snapshot, quyết định và kết quả phục hồi.
+- [ ] Goal clarified as reverting HCL, downgrading CLI/providers, restoring state, or rolling back infrastructure.
+- [ ] Terraform version, provider versions, and module sources/refs recorded.
+- [ ] Backend, workspace, and state key confirmed.
+- [ ] Current state copy saved and protected.
+- [ ] Recovery snapshot belongs to the exact lineage and workspace.
+- [ ] State format compatibility evaluated against the target Terraform CLI.
+- [ ] Provider schema migrations and old provider state readability checked.
+- [ ] Lock file and version constraints reviewed.
+- [ ] Other apply pipelines paused or coordinated.
+- [ ] Recovery tested on a copy or isolated environment when feasible.
+- [ ] Separate service data backups identified if data rollback is needed.
+- [ ] `plan` executed after restore and all actions reviewed.
+- [ ] Accountable owner assigned for post-recovery verification.
+- [ ] Audit record kept for snapshot, decisions, and recovery outcomes.
 
-## 20. Kết luận
+## 20. Conclusion
 
-Hạ phiên bản Terraform hoặc provider có thể bị giới hạn bởi state format, HCL features, provider schema migration và yêu cầu của module. Lock file giúp tái lập provider version nhưng không tự đảo ngược state migration. Restore state snapshot cũng chỉ khôi phục dữ liệu Terraform ghi nhớ, không tự đưa tài nguyên cloud hoặc dữ liệu ứng dụng về trạng thái cũ.
+Downgrading Terraform or providers can be limited by state formats, HCL features, provider schema migrations, and module requirements. Lock files help reproduce provider versions, but do not reverse state migrations automatically. Restoring a state snapshot only recovers what Terraform remembers, and does not return cloud resources or application data to prior states.
 
-Hãy chuẩn bị snapshot trước nâng cấp, ghi nhận lineage/serial, bảo vệ bản sao state và xác minh khả năng tương thích trên môi trường cô lập. Khi cần phục hồi, dừng các thao tác ghi, xác định đúng backend/workspace, chọn snapshot hợp lệ, chạy plan và đối chiếu với hạ tầng thực tế trước khi apply. Tách rõ phục hồi state, rollback cấu hình và phục hồi dữ liệu giúp giảm nguy cơ làm sai lệch state hoặc gây thêm gián đoạn trong quá trình xử lý sự cố.
+Prepare snapshots before upgrading, record lineage/serial, protect state copies, and verify compatibility in an isolated environment. When recovery is required, halt write operations, confirm the right backend/workspace, select a valid snapshot, run `plan`, and cross-check with live infrastructure before applying. Separating state recovery, configuration rollback, and data recovery reduces the risk of corrupting state or causing further outages during incident handling.

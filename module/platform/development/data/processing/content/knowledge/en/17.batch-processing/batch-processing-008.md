@@ -1,57 +1,57 @@
-# Phân biệt chạy lại cùng lần xử lý với tạo lần chạy mới
+# Distinguishing Retrying the Same Run vs. Creating a New Run
 
-## 1. Vì sao hai cách “chạy lại” không giống nhau?
+## 1. Why Are These Two "Reruns" Not the Same?
 
-Trong module **DATA_PROCESSING**, một pipeline theo lô có thể đọc collection, tệp, truy vấn hoặc tập sự kiện có ranh giới xác định; tiếp đó chuẩn hóa, lọc, biến đổi, khử trùng, join, gom nhóm và tổng hợp bằng Java Collections, Stream API hoặc hệ thống phân tán. Khi một worker bị lỗi, người vận hành thường nói “chạy lại job”. Nhưng câu này có thể có hai nghĩa rất khác nhau:
+In the **DATA_PROCESSING** module, a batch pipeline may read collections, files, queries, or bounded event sets; then normalize, filter, transform, deduplicate, join, group, and aggregate using Java Collections, the Stream API, or a distributed system. When a worker fails, operators often say "rerun the job." Yet that phrase can mean two very different actions:
 
-- **Chạy lại cùng lần xử lý** (*retry/resume the same run*): thử thêm để hoàn thành **cùng một mục tiêu**, cùng định danh lần chạy, cùng tập dữ liệu và chính sách đã cố định. Có thể đọc lại một phần hoặc toàn bộ nguồn, nhưng không được tạo kết quả nghiệp vụ mới ngoài mục tiêu ban đầu.
-- **Tạo lần chạy mới** (*new run/rerun*): mở **một thực thể thực thi độc lập** để xử lý kỳ dữ liệu mới, snapshot mới, logic đã sửa, backfill hoặc tạo kết quả đối chiếu. Lần chạy mới cần lịch sử và định danh đầu ra riêng, ngay cả khi đầu vào tình cờ giống lần trước.
+- **Retrying/resuming the same run**: making another attempt to fulfill the **same target**, keeping the same run identity, dataset, and frozen policies. It may reread part or all of the source, yet must not produce a new business output beyond the original objective.
+- **Creating a new run/rerun**: launching an **independent execution entity** for a new data period, new snapshot, fixed logic, backfill, or reconciliation comparison. A new run needs its own execution history and output identity, even if the input happens to match the previous run.
 
-Nếu nhầm hai hành động, hệ thống có thể **cộng doanh thu hai lần**, dùng checkpoint không thuộc phiên bản nguồn hiện tại, công bố báo cáo chưa hoàn chỉnh hoặc lặng lẽ ghi đè kết quả đã phê duyệt.
+Confusing the two can cause the system to **double-count revenue**, apply a checkpoint from the wrong source version, publish an incomplete report, or silently overwrite approved results.
 
-### 1.1. Tình huống xuyên suốt
+### 1.1. Running Scenario
 
-Job `daily-payments` xử lý snapshot `payments-2026-11-29-s42`:
+Job `daily-payments` processes snapshot `payments-2026-11-29-s42`:
 
-| Vị trí | eventId | customerId | amount (USD) | Phân loại |
+| Position | eventId | customerId | amount (USD) | Classification |
 | ---: | --- | --- | ---: | --- |
-| 1 | `e-1` | A | 10.00 | Giữ |
-| 2 | `e-2` | A | 5.00 | Giữ |
+| 1 | `e-1` | A | 10.00 | Keep |
+| 2 | `e-2` | A | 5.00 | Keep |
 | 3 | `e-2` | A | 5.00 | Duplicate |
-| 4 | `e-3` | B | 7.50 | Giữ |
+| 4 | `e-3` | B | 7.50 | Keep |
 
-Sau khử trùng theo `eventId`, có **4 lần xuất hiện**, **3 sự kiện duy nhất**, **1 duplicate**. Tổng theo khách hàng là **A = 15.00 USD**, **B = 7.50 USD**; tổng là **22.50 USD**.
+After deduplicating by `eventId`, there are **4 occurrences**, **3 unique events**, and **1 duplicate**. Customer totals are **A = 15.00 USD**, **B = 7.50 USD**; grand total is **22.50 USD**.
 
-Giả sử `run-42/attempt-1` ghi thành công hai summary xuống sink nhưng crash trước khi cập nhật trạng thái run. `run-42/attempt-2` là **retry của cùng run**: kiểm chứng đầu ra đã commit và tiếp tục mà không cộng thêm 22.50 USD. Ngược lại, `run-43` là **run mới**. Dù chạy trên cùng snapshot và tính ra 22.50 USD, đó là một **bộ kết quả tính toán khác**, không phải doanh thu mới phát sinh.
+Suppose `run-42/attempt-1` successfully writes both summaries to the sink, then crashes before updating run status. `run-42/attempt-2` is a **retry of the same run**: it verifies the committed output and finishes without adding another 22.50 USD. By contrast, `run-43` is a **new run**. Even if run on the same snapshot yielding 22.50 USD, it is a **separate computation result set**, not newly accrued revenue.
 
-### 1.2. Mục tiêu học tập
+### 1.2. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt `jobId`, `runId`, `attemptId`, `stageId`, `partitionId` và `outputVersion`.
-2. Quyết định khi nào retry/resume **cùng run**, khi nào tạo **run mới**.
-3. Khóa snapshot, schema, policy, code artifact và mốc nguồn để retry tái lập được.
-4. Thiết kế checkpoint, staging, manifest và idempotent sink để chịu lỗi trước/sau commit.
-5. Viết ví dụ Java 17 về quản lý run/attempt và tổng hợp dữ liệu không nhân đôi.
-6. Hiểu ranh giới giữa **full rerun**, **incremental delta**, **publish** và **business side effect**.
-7. Xây dựng ma trận kiểm thử, đối soát và quy trình khôi phục trong batch/streaming phân tán.
+1. Distinguish `jobId`, `runId`, `attemptId`, `stageId`, `partitionId`, and `outputVersion`.
+2. Decide when to retry/resume the **same run** vs. create a **new run**.
+3. Pin snapshot, schema, policy, code artifact, and source positions so retries are reproducible.
+4. Design checkpoints, staging, manifests, and idempotent sinks to survive crashes before/after commit.
+5. Write a Java 17 example managing runs/attempts and non-duplicating data aggregation.
+6. Understand the boundaries between **full rerun**, **incremental delta**, **publish**, and **business side effects**.
+7. Build test matrices, reconciliation checks, and recovery procedures in distributed batch/streaming.
 
-## 2. Các cấp định danh không được trộn lẫn
+## 2. Identifier Levels That Must Not Be Mixed Up
 
-| Định danh | Ý nghĩa | Retry cùng run | Tạo run mới |
+| Identifier | Meaning | Retry Same Run | Create New Run |
 | --- | --- | --- | --- |
-| `jobId` | Công việc logic, ví dụ `daily-payments` | Thường giữ | Thường giữ |
-| `runId` | Một lần xử lý logic cụ thể | **Giữ nguyên** | **Tạo mới** |
-| `attemptId` | Một lượt thử trong run | **Tạo mới** | Bắt đầu lượt thử riêng |
-| `stageId` | READ, VALIDATE, DEDUP, AGGREGATE, SINK | Giữ chức năng | Có thể cùng tên |
-| `partitionId` | Phân vùng công việc/nguồn | Giữ khi checkpoint cần | Theo kế hoạch của run mới |
-| `taskAttemptId` | Lượt thử cho một stage/partition | Tăng khi retry task | Thuộc namespace run mới |
-| `snapshotId` | Phiên bản nguồn được cố định | **Không tự đổi** | Có thể giữ/đổi có chủ đích |
-| `policyVersion` | Quy tắc chuẩn hóa, dedup, join, rounding | **Không tự đổi** | Có thể cập nhật |
-| `outputVersion` | Phiên bản bộ kết quả | Thường giữ | Quản lý riêng |
-| `eventId` | Định danh sự kiện nghiệp vụ | Giữ | Không đổi chỉ vì chạy lại |
+| `jobId` | Logical job, e.g., `daily-payments` | Usually kept | Usually kept |
+| `runId` | One specific logical execution | **Keep unchanged** | **Create new** |
+| `attemptId` | One execution try within a run | **Create new** | Start fresh attempt sequence |
+| `stageId` | READ, VALIDATE, DEDUP, AGGREGATE, SINK | Keep functional role | May share name |
+| `partitionId` | Work/source partition | Keep when checkpoint needs it | Per new run's plan |
+| `taskAttemptId` | Execution try for one stage/partition | Increments on task retry | Scoped to new run namespace |
+| `snapshotId` | Frozen source version | **Never change silently** | May intentionally keep or change |
+| `policyVersion` | Normalization, dedup, join, rounding rules | **Never change silently** | May update |
+| `outputVersion` | Result set version | Usually kept | Managed separately |
+| `eventId` | Business event identity | Kept | Does not change on rerun |
 
-Ví dụ:
+Example:
 
 ~~~text
 jobId = daily-payments
@@ -61,7 +61,7 @@ policyVersion = revenue-v1
 outputVersion = report-2026-11-29-v1
 
 attemptId = run-42/attempt-1
-attemptId = run-42/attempt-2   <- retry cùng run
+attemptId = run-42/attempt-2   <- retry same run
 
 runId = run-43                   <- new run
 attemptId = run-43/attempt-1
@@ -70,11 +70,11 @@ policyVersion = revenue-v2
 outputVersion = report-2026-11-29-v2
 ~~~
 
-Tên gọi trong từng framework có thể khác nhau. Có hệ gọi một lần chạy là *job execution* và retry là *task attempt*; có hệ dùng *run attempt*. Điều quan trọng là phải ghi rõ **một lần chạy logic được định danh ra sao** và **lượt thử được tính riêng thế nào**.
+Naming varies across frameworks. Some call a logical execution a *job execution* and retries *task attempts*; others use *run attempts*. What matters is explicitly documenting **how a logical run is identified** and **how individual attempts are tracked**.
 
-### 2.1. RunSpec: hợp đồng bất biến trong cùng run
+### 2.1. RunSpec: Immutable Contract Within the Same Run
 
-Một run nên có một bản đặc tả được ghi bền vững:
+A run should have a durably persisted specification:
 
 ~~~text
 RunSpec {
@@ -90,13 +90,13 @@ RunSpec {
 }
 ~~~
 
-Một attempt mới phải xác nhận RunSpec giống bản đã được nhận lúc khởi tạo. Nếu cùng `runId` mà thay nguồn, đổi thuật toán dedup hoặc đổi timezone, đó **không còn là cùng bài toán**. Hãy từ chối retry hoặc tạo run mới theo quy trình.
+A new attempt must validate that `RunSpec` matches what was captured at creation. If the same `runId` changes sources, swaps dedup algorithms, or changes timezone, it is **no longer the same problem**. Reject the retry or create a new run per procedure.
 
-Các tham số vận hành như timeout, số thread hoặc batch size có thể được điều chỉnh **chỉ khi** chúng không phá vỡ ngữ nghĩa, thứ tự cần bảo toàn và ranh giới checkpoint/output. Đổi batch size không có nghĩa được phép thay đổi thứ tự first-wins theo cách làm kết quả khác nhau.
+Operational parameters such as timeouts, thread count, or batch size may be adjusted **only if** they do not break semantics, required ordering, or checkpoint/output boundaries. Changing batch size must never alter first-wins tie-breaking in a way that changes results.
 
-## 3. Retry và resume trong cùng run
+## 3. Retry and Resume Within the Same Run
 
-**Retry** là thử lại một thao tác sau lỗi. **Resume** là bắt đầu từ một ranh giới tiến độ đã được xác nhận. Cả hai có thể tạo thêm attempt **bên trong cùng run**.
+**Retry** means reattempting an operation after a failure. **Resume** means continuing from a confirmed progress boundary. Both can create additional attempts **within the same run**.
 
 ~~~text
 run-42:
@@ -106,17 +106,17 @@ run-42:
     AGGREGATE -> SUCCEEDED
     WRITE     -> UNKNOWN (request timeout)
   attempt-2:
-    kiểm chứng output đã commit hay chưa
-    ghi lại chỉ phần cần thiết qua idempotent sink
+    verify whether output already committed
+    write only missing parts via idempotent sink
     VERIFY -> SUCCEEDED
   run-42 status -> COMPLETED
 ~~~
 
-Attempt 2 có thể đọc lại toàn bộ snapshot nếu mất bộ nhớ tạm, nhưng vẫn phải tạo **cùng kết quả được nhận diện bởi run-42**, không thêm một báo cáo độc lập vì số attempt tăng.
+Attempt 2 may reread the whole snapshot if ephemeral memory was lost, yet must still produce the **exact same result identified by run-42**, never adding a separate report because the attempt number incremented.
 
-### 3.1. Khi nào được resume từ checkpoint?
+### 3.1. When Is Resuming from a Checkpoint Valid?
 
-Một checkpoint có thể lưu:
+A checkpoint may record:
 
 ~~~json
 {
@@ -131,59 +131,59 @@ Một checkpoint có thể lưu:
 }
 ~~~
 
-Chỉ được resume từ vị trí đó nếu:
+Resuming from that position is valid only if:
 
-- Checkpoint tương thích với snapshot và policy hiện tại.
-- Kết quả của các bản ghi trước vị trí đó **đã commit** hoặc có thể retry idempotent.
-- Không có lỗ hổng trong phạm vi đã hoàn thành.
-- Output manifest/transaction ID còn truy xuất được để đối chiếu.
-- Stage/partition owner và attempt mới được điều phối đúng.
+- The checkpoint is compatible with the current snapshot and policy.
+- Results for records before that position **are already committed** or can be idempotently retried.
+- There are no gaps in the completed range.
+- Output manifest/transaction IDs remain accessible for reconciliation.
+- Stage/partition ownership and the new attempt are properly coordinated.
 
-**Checkpoint sau khi đọc** không nhất thiết là **checkpoint sau khi ghi bền vững**. Nếu nguồn phát lại vì crash trước commit tiến độ, sink phải đủ khả năng tránh double count.
+**A checkpoint after reading** is not necessarily a **checkpoint after durable writing**. If the source replays due to a crash before persisting progress, the sink must prevent double-counting.
 
-### 3.2. Retry từ đầu cũng có thể là cùng run
+### 3.2. Retrying from the Beginning Can Still Be the Same Run
 
-Nếu không có checkpoint khả dụng nhưng snapshot vẫn bất biến, có thể tính lại từ dòng đầu, miễn những output đã commit được kiểm tra/ghi đè an toàn. **Tính lại từ đầu** là lựa chọn phục hồi kỹ thuật; nó không tự động biến tác vụ thành run mới.
+If no checkpoint is usable while the snapshot remains immutable, you can recompute from the first row provided committed outputs are safely checked/overwritten. **Recomputing from scratch** is a technical recovery option; it does not automatically make the work a new run.
 
-## 4. Khi nào phải tạo một run mới?
+## 4. When Must a New Run Be Created?
 
-| Tình huống | Hành động điển hình | Lý do |
+| Scenario | Typical Action | Reason |
 | --- | --- | --- |
-| Crash lúc run chưa hoàn tất | Retry cùng run, attempt mới | Mục tiêu chưa đổi |
-| Một partition timeout | Retry task của cùng run | Giữ các output part hợp lệ |
-| Ngày/kỳ báo cáo kế tiếp | Run mới | Phạm vi dữ liệu mới |
-| Sửa nguồn và có snapshot mới | Run mới | Input contract khác |
-| Đổi cách làm tròn/dedup | Run mới | Processing policy khác |
-| Backfill một tháng lịch sử | Run mới | Cần provenance riêng |
-| Tính lại để đối chiếu run đã hoàn tất | Run đối chiếu mới | Không viết đè lịch sử |
-| Báo cáo đã xuất bản cần sửa | Run sửa chữa/version mới | Có quan hệ supersedes/approval |
-| Attempt cũ đã commit nhưng status cập nhật lỗi | Reconcile trong run cũ | Không tạo run mới để né trạng thái UNKNOWN |
+| Crash while run is incomplete | Retry same run, new attempt | Objective unchanged |
+| One partition times out | Retry task of same run | Preserve valid output parts |
+| Next reporting day/period | New run | New data scope |
+| Source amended with a new snapshot | New run | Different input contract |
+| Rounding/dedup rule changed | New run | Different processing policy |
+| Backfill a historical month | New run | Needs separate provenance |
+| Recompute to audit a completed run | New verification run | Do not overwrite history |
+| Published report needs correction | Correction run/new version | Carries supersedes/approval relationship |
+| Old attempt committed but status update failed | Reconcile within old run | Do not create a new run to dodge UNKNOWN state |
 
-Một số orchestration system cho phép reopen hoặc reset run. Điều này chỉ an toàn khi có **hợp đồng rõ về tính bất biến, lịch sử, phiên bản output và quyền thao tác**. Thiết kế thông thường nên tránh âm thầm chuyển một run terminal `COMPLETED` trở lại `RUNNING` rồi ghi đè đầu ra cũ.
+Some orchestration systems allow reopening or resetting a run. This is safe only with **explicit contracts for immutability, history, output versioning, and permissions**. Standard designs avoid silently flipping a terminal `COMPLETED` run back to `RUNNING` and overwriting old outputs.
 
-### 4.1. Cùng snapshot, cùng policy, nhưng run mới
+### 4.1. Same Snapshot, Same Policy, Yet a New Run
 
-Người vận hành có thể tạo `run-43` dùng lại snapshot `s42` và policy `v1` để kiểm chứng. Kết quả vẫn **22.50 USD**. Tuy nhiên:
+An operator might launch `run-43` reusing snapshot `s42` and policy `v1` for verification. The result is still **22.50 USD**. However:
 
-- Run có định danh và lịch sử attempt riêng.
-- Có thể lưu output đối chiếu chưa được publish.
-- Không tạo lại sự kiện thanh toán.
-- Không cộng `22.50 + 22.50` thành 45.00 USD.
-- Muốn thay báo cáo công khai phải có quyết định publish rõ.
+- The run gets its own identity and attempt history.
+- Its comparison output can be saved unpublished.
+- It must not regenerate payment events.
+- It must not add `22.50 + 22.50` to get 45.00 USD.
+- Replacing the public report requires an explicit publish decision.
 
-### 4.2. Snapshot đã thay đổi
+### 4.2. Snapshot Has Changed
 
-Nếu `s43` bổ sung một giao dịch 2.50 USD, kết quả snapshot mới là **25.00 USD**.
+If `s43` adds a 2.50 USD transaction, the new snapshot's result is **25.00 USD**.
 
-- **Full replacement:** thay báo cáo 22.50 bằng báo cáo 25.00.
-- **Incremental delta:** áp dụng **+2.50** nếu chứng minh được đó là đúng phần thay đổi.
-- **Compare only:** giữ hai phiên bản để đối chiếu, chưa thay kết quả công bố.
+- **Full replacement:** replace the 22.50 report with the 25.00 report.
+- **Incremental delta:** apply **+2.50** if proven to be the exact net change.
+- **Compare only:** keep both versions for comparison without switching the published result.
 
-Sai lầm là `22.50 + 25.00 = 47.50` vì coi **toàn bộ snapshot của run mới** như một delta. Với UPDATE/DELETE hay đổi khóa nhóm, phép delta phải tính từ `before/after` theo từng thực thể, không chỉ lấy tổng trừ tổng một cách tùy tiện.
+A fatal bug is computing `22.50 + 25.00 = 47.50` by treating the **entire snapshot of the new run** as a delta. With UPDATEs/DELETEs or group key changes, deltas must be computed from per-entity `before/after` states rather than blindly subtracting totals.
 
-## 5. Máy trạng thái của run và lịch sử attempt
+## 5. Run State Machine and Attempt History
 
-Một state machine tham khảo:
+A reference state machine:
 
 ~~~mermaid
 stateDiagram-v2
@@ -202,126 +202,126 @@ stateDiagram-v2
     CANCELLED --> [*]
 ~~~
 
-Đây là trạng thái **run**. Attempt có thể có `PENDING`, `RUNNING`, `SUCCEEDED`, `FAILED`, `TIMED_OUT`. Một run có hai attempt, trong đó attempt 1 lỗi và attempt 2 thành công, **vẫn có thể hoàn tất**.
+These are **run** states. Attempts can have `PENDING`, `RUNNING`, `SUCCEEDED`, `FAILED`, `TIMED_OUT`. A run with two attempts, where attempt 1 failed and attempt 2 succeeded, **can still complete**.
 
-Không ghi đè attempt 1 bằng attempt 2. Lịch sử attempt cần giữ `attemptId`, worker, thời điểm, stage, lỗi và checkpoint để truy vết.
+Never overwrite attempt 1 with attempt 2. Attempt history should retain `attemptId`, worker, timestamps, stage, errors, and checkpoints for traceability.
 
-### 5.1. COMMITTING và kết quả không rõ
+### 5.1. COMMITTING and Unknown Outcomes
 
-Một request đến database có thể thành công, nhưng phản hồi bị mất. Worker nhận timeout **không chứng minh transaction chưa commit**.
+A database request may succeed while the response gets lost. A worker receiving a timeout **does not prove the transaction rolled back**.
 
-Trong `RECOVERING`:
+In `RECOVERING`:
 
-1. Tra output manifest/transaction ledger/unique key.
-2. Nếu đã commit đúng payload và version, công nhận kết quả cũ.
-3. Nếu chưa commit, retry bằng khóa idempotency phù hợp.
-4. Nếu đã commit payload khác dưới cùng identity, báo **CONFLICT**.
-5. Chỉ chuyển run sang `COMPLETED` khi đã xác minh các đầu ra bắt buộc.
+1. Inspect output manifest/transaction ledger/unique key.
+2. If already committed with matching payload and version, recognize the prior result.
+3. If uncommitted, retry with appropriate idempotency keys.
+4. If committed with a different payload under the same identity, raise **CONFLICT**.
+5. Transition the run to `COMPLETED` only after verifying mandatory outputs.
 
-## 6. Khóa đầu vào để retry tái lập
+## 6. Locking Inputs for Reproducible Retries
 
-Nếu retry cùng SQL trên bảng đang thay đổi, attempt 2 có thể nhận dữ liệu khác attempt 1 dù `runId` không đổi.
+If you retry the same SQL query on a mutating table, attempt 2 may read different rows than attempt 1 even with the same `runId`.
 
-| Nguồn | Cách cố định phạm vi | Nguy cơ |
+| Source | How Scope Is Fixed | Hazard |
 | --- | --- | --- |
-| CSV/Parquet | Manifest file version, checksum, row range | Tên file không chứng minh nội dung bất biến |
-| Object storage | Object version/digest và manifest | Listing/sửa file giữa các attempt |
-| Database | Snapshot isolation, export hoặc snapshot ID | Query “dữ liệu hiện tại” trả kết quả khác |
-| Broker | Topic/partition và offset ranges | “N bản ghi gần nhất” đổi theo thời gian |
-| Java Collection | Bản sao bất biến hoặc dữ liệu đã cố định | Collection mutable bị sửa khi retry |
-| API phân trang | Snapshot token/next cursor có cam kết | Trang thuộc các phiên bản khác nhau |
+| CSV/Parquet | Manifest file versions, checksums, row ranges | Filenames do not prove immutable content |
+| Object storage | Object version/digest and manifest | Listing/editing files between attempts |
+| Database | Snapshot isolation, export, or snapshot ID | Querying "current data" returns shifting results |
+| Broker | Topic/partition and offset ranges | "Latest N records" shifts over time |
+| Java Collection | Immutable copy or frozen dataset | Mutable collection edited during retry |
+| Paginated API | Committed snapshot token/next cursor | Pages coming from different versions |
 
-Để job có nhiều nguồn join, phải xem xét **tính nhất quán liên nguồn**. Một snapshot database và một tệp tham chiếu có thể thuộc hai thời điểm khác nhau; cần công bố đúng mốc dữ liệu hoặc đánh dấu giới hạn tính tái lập.
+For jobs joining multiple sources, consider **cross-source consistency**. A database snapshot and a reference file may reflect different instants; publish the exact data cutoffs or document reproducibility bounds.
 
-### 6.1. Khóa quy tắc xử lý và nguồn tham chiếu
+### 6.1. Versioning Processing Rules and Reference Sources
 
-Nên version hóa các yếu tố ảnh hưởng tới kết quả:
+Version every factor affecting outputs:
 
-- Schema parser, Unicode normalization, canonical key.
-- Filter, dedup policy, conflict rules và join semantics.
+- Schema parser, Unicode normalization, canonical keys.
+- Filters, dedup policies, conflict rules, and join semantics.
 - Rounding, units, currency, `BigDecimal` scale.
-- Business date/timezone, event-time window và tie-breaker.
-- Reference data như bảng tỷ giá hoặc dimension snapshot.
-- Code artifact của phép tính và state schema.
+- Business date/timezone, event-time windows, and tie-breakers.
+- Reference data such as FX rate tables or dimension snapshots.
+- Computation code artifact and state schema.
 
-Nếu attempt 1 sử dụng tỷ giá hôm qua còn attempt 2 đọc tỷ giá hôm nay, retry không còn tái tạo cùng kết quả. **Tách metadata attempt** như `startedAt`, duration, workerId khỏi **business output**; không dùng `Instant.now()` thay event time.
+If attempt 1 uses yesterday's FX rate while attempt 2 reads today's, retries no longer reproduce the same result. **Separate attempt metadata** like `startedAt`, duration, and `workerId` from **business output**; never substitute `Instant.now()` for event time.
 
-## 7. Đầu ra theo run và staging theo attempt
+## 7. Per-Run Output and Per-Attempt Staging
 
-Một thiết kế file/object sink:
+A file/object sink layout:
 
 ~~~text
 /jobs/daily-payments/run-42/
   run-spec.json
   attempts/
-    attempt-1/parts/...    <- có thể ghi dở
-    attempt-2/parts/...    <- candidate khác
+    attempt-1/parts/...    <- may be incomplete
+    attempt-2/parts/...    <- another candidate
   commits/
-    manifest-v1.json       <- danh sách part được công nhận
+    manifest-v1.json       <- list of accepted parts
 
 /reports/daily-payments/2026-11-29/
   current-version -> report-v1
 ~~~
 
-Đường dẫn chỉ minh họa. Mục đích:
+Paths are illustrative. Goals:
 
-- Attempt có vùng output tạm riêng, tránh hai lần thử ghi chồng.
-- Manifest theo run chỉ tới **một bộ part đầy đủ**.
-- Bộ kết quả có checksum, row count, version và provenance.
-- Con trỏ publish riêng, để một run đối chiếu chưa tự thay báo cáo công khai.
+- Attempts have isolated temp output areas, preventing two attempts from overwriting each other.
+- The run manifest points to **one complete set of parts**.
+- Result sets carry checksums, row counts, versions, and provenance.
+- A separate publish pointer prevents comparison runs from prematurely replacing public reports.
 
-**Đừng mặc định rename nhiều object là giao dịch nguyên tử**. Cần kiểm tra khả năng commit marker, conditional write, manifest và tính nhất quán của storage thực tế.
+**Never assume renaming multiple objects is an atomic transaction.** Verify commit markers, conditional writes, manifests, and consistency guarantees of your actual storage system.
 
-### 7.1. Commit và publish không phải một việc
+### 7.1. Commit and Publish Are Not One Step
 
-`READY_TO_COMMIT` có thể nghĩa đã tính xong trong RAM. `COMMITTED` nghĩa kết quả đã bền vững theo hợp đồng. `PUBLISHED` nghĩa phiên bản đã được chọn làm kết quả có hiệu lực.
+`READY_TO_COMMIT` may mean computation finished in RAM. `COMMITTED` means results are durable per contract. `PUBLISHED` means that version is selected as the active effective result.
 
-Một run có thể **tính và commit xong** nhưng chưa được phê duyệt publish. Cần mô hình trạng thái đủ tường minh, không dùng một cờ `done=true` cho cả ba điều kiện.
+A run can be **computed and committed** yet still awaiting publication approval. Model these states explicitly instead of overloading one `done=true` flag for all three.
 
-### 7.2. Hai run cùng businessDate
+### 7.2. Two Runs for the Same `businessDate`
 
-Nếu `run-42` và `run-43` cùng tạo báo cáo ngày 2026-11-29, cần một quy tắc chọn phiên bản công bố. Có thể dùng `expectedCurrentVersion` và compare-and-set: run cũ không được ghi đè run mới khi đến sau. Việc rollback sang phiên bản cũ cũng cần một thao tác có audit, không phải sửa output gốc.
+If both `run-42` and `run-43` generate a report for `2026-11-29`, you need a rule for choosing the published version. Use `expectedCurrentVersion` with compare-and-set so an older run arriving late cannot overwrite a newer run. Rolling back to an older version also requires an audited action, not editing original output.
 
-## 8. Idempotency ở ba cấp
+## 8. Idempotency at Three Levels
 
-**Idempotency** là việc lặp lại cùng thao tác logic không tạo thêm tác động ngoài ý muốn.
+**Idempotency** means repeating the same logical operation creates no unintended extra effects.
 
-| Cấp | Khóa minh họa | Mục tiêu |
+| Level | Illustrative Key | Goal |
 | --- | --- | --- |
-| Business event | `(sourceSystem,eventId)` | Không ghi tiền/ghi sổ hai lần qua nhiều run |
-| Run output | `(runId,partitionId,outputVersion)` | Retry không nhân đôi part hoặc summary |
-| Attempt | `(runId,attemptId,stageId)` | Truy vết lượt thử, không nhầm với bản ghi nghiệp vụ |
+| Business event | `(sourceSystem,eventId)` | Prevent double-charging/double-booking across runs |
+| Run output | `(runId,partitionId,outputVersion)` | Prevent retries from duplicating parts or summaries |
+| Attempt | `(runId,attemptId,stageId)` | Trace execution attempts; never treat as business record |
 
-`runId` là khóa tốt để phân biệt **hai bộ báo cáo**, nhưng không đủ bảo đảm một `PaymentCaptured` không bị xử lý như hai thanh toán khi hai run đọc cùng event.
+`runId` is a solid key to distinguish **two report sets**, yet insufficient to stop one `PaymentCaptured` from being processed as two payments when two runs read the same event.
 
-### 8.1. Upsert và increment khác nhau
+### 8.1. Upsert vs. Increment Differ
 
 ~~~text
 UPSERT report(run-42,A,USD) = 15.00
 INCREMENT total_revenue(A,USD) BY 15.00
 ~~~
 
-Lệnh UPSERT vào khóa được version hóa có thể idempotent nếu cùng payload. Lệnh INCREMENT có thể thực hiện nhiều lần nếu retry; nó chỉ an toàn khi được bảo vệ bởi transaction hoặc idempotency ledger theo đúng delta/event.
+An `UPSERT` on a versioned key can be idempotent when the payload is identical. An `INCREMENT` can run multiple times on retry; it is safe only when protected by a transaction or an idempotency ledger keyed to the exact delta/event.
 
-Không tự dùng `INSERT ... ON CONFLICT DO NOTHING` để che payload mâu thuẫn: cùng khóa nhưng khác dữ liệu phải phát hiện conflict.
+Never blindly use `INSERT ... ON CONFLICT DO NOTHING` to hide conflicting payloads: the same key with differing data must raise a conflict.
 
-### 8.2. Đổi kích thước batch không đổi danh tính event
+### 8.2. Changing Batch Size Does Not Change Event Identity
 
-Attempt 1 chia 1.000 record/lô, attempt 2 chia 500 record/lô. Nếu khóa chống trùng chỉ là `batchNumber`, các lô mới không còn ứng với lô cũ. Cần event identity hoặc source range/manifest đã được định nghĩa ổn định. Thay đổi tham số kỹ thuật không nên làm source event xuất hiện như một giao dịch mới.
+Attempt 1 splits into 1,000-record batches while attempt 2 uses 500. If the dedup key is `batchNumber`, new batches no longer align with old ones. You need stable event identities or pre-defined source ranges/manifests. Changing technical tuning parameters must never make a source event appear as a brand-new transaction.
 
-### 8.3. Exactly-once phải có phạm vi
+### 8.3. Exactly-Once Must Have a Scope
 
-Broker, framework và sink có thể hỗ trợ transaction ở những phạm vi khác nhau. Không tự suy ra **exactly-once end-to-end** từ việc một thành phần có checkpoint. Với external DB/HTTP, cần transaction, idempotent write, outbox hoặc reconciliation phù hợp.
+Brokers, frameworks, and sinks support transactions over differing scopes. Never deduce **end-to-end exactly-once** merely because one component has checkpoints. External DBs/HTTP services need transactions, idempotent writes, outboxes, or matching reconciliation.
 
-## 9. Ví dụ Java 17: hai attempt cùng run và một run mới
+## 9. Java 17 Example: Two Attempts of the Same Run and a New Run
 
-Ví dụ sau là **mô phỏng trong RAM** để giải thích danh tính run và idempotency. Nó không phải hệ thống checkpoint bền vững. Hợp đồng:
+The following is an **in-RAM simulation** illustrating run identity and idempotency. It is not a durable checkpoint system. Contract:
 
-- `eventId` duy nhất cho một giao dịch; duplicate cùng payload chỉ tính một lần.
-- Amount là USD, không âm, scale 2.
-- `RunSpec` bất biến; retry không được thay snapshot/policy/output version.
-- Output ledger keyed theo `runId`: cùng result thì ghi lại vô hại, khác result báo conflict.
-- Run mới có ID và output riêng; publish là bước ngoài ví dụ.
+- `eventId` is unique per transaction; duplicates with matching payload count once.
+- Amount is USD, non-negative, scale 2.
+- `RunSpec` is immutable; retries may not alter snapshot/policy/output version.
+- Output ledger is keyed by `runId`: identical result rewrites harmlessly; different result throws conflict.
+- A new run has its own ID and output; publishing sits outside the example.
 
 ~~~java
 import java.math.BigDecimal;
@@ -379,7 +379,7 @@ public class BatchRunRetryExample {
                 throw new IllegalStateException(
                     "Cannot retry a completed run");
             }
-            // Demo tuần tự; production cần lease/fencing.
+            // Sequential demo; production needs lease/fencing.
             String id = spec.runId() + "/attempt-"
                 + (attemptIds.size() + 1);
             attemptIds.add(id);
@@ -483,8 +483,8 @@ public class BatchRunRetryExample {
         System.out.println(run42.beginAttempt(spec42));
         // run-42/attempt-1
         ledger.commit("run-42", aggregate(sourceSnapshot));
-        // Mô phỏng mất phản hồi/status sau khi đã ghi
-        // trong bộ nhớ. Chưa gọi markCompleted().
+        // Simulate lost response/status after in-memory write.
+        // markCompleted() has not been called yet.
 
         System.out.println(run42.beginAttempt(spec42));
         // run-42/attempt-2
@@ -504,7 +504,7 @@ public class BatchRunRetryExample {
             new GroupKey("B", "USD")));
         // Summary[count=1, total=7.50]
 
-        // Run mới độc lập trên cùng dữ liệu:
+        // Independent new run on the same data:
         RunSpec spec43 = new RunSpec(
             "daily-payments", "run-43", "payments-s42",
             "policy-v1", "report-v2");
@@ -514,29 +514,29 @@ public class BatchRunRetryExample {
         run43.markCompleted(ledger);
 
         System.out.println(ledger.committedRunCount()); // 2
-        // Hai kết quả tính, KHÔNG phải doanh thu cộng đôi.
+        // Two computation results, NOT doubled revenue.
     }
 }
 ~~~
 
-### 9.1. Điều mẫu Java chứng minh
+### 9.1. What the Java Sample Demonstrates
 
-- Attempt 1 và 2 có **cùng `runId=run-42`**, nhưng attempt ID khác.
-- Nếu ghi lại **đúng cùng kết quả** vào ledger, `run-42` chỉ có một mục committed.
-- Ghi nội dung khác cho cùng run sẽ ném lỗi **conflict**.
-- New run `run-43` tạo mục committed khác, dù input giống.
-- Dedup theo `eventId` chỉ tính một lần bản `e-2`.
-- Nhóm A = 15.00, B = 7.50; không cộng hai kết quả của hai run.
+- Attempt 1 and 2 share the **same `runId=run-42`**, with distinct attempt IDs.
+- Writing the **exact same result** again to the ledger leaves `run-42` with a single committed entry.
+- Writing different content for the same run throws a **conflict**.
+- New run `run-43` creates a separate committed entry even with identical input.
+- Dedup by `eventId` counts `e-2` only once.
+- Group A = 15.00, B = 7.50; results of two runs are never summed together.
 
-### 9.2. Những điều mã chưa làm
+### 9.2. What the Code Does Not Do
 
-`OutputLedger` là `HashMap` trong RAM, **không tồn tại sau khi JVM crash thật**. “Mô phỏng” chỉ bỏ qua một lời gọi trong cùng tiến trình để minh họa logic; hệ thống sản xuất phải lưu `RunSpec`, trạng thái, transaction IDs và output manifest **bền vững**, sau restart nạp lại và đối chiếu.
+`OutputLedger` is an in-RAM `HashMap` that **vanishes on a real JVM crash**. "Simulating" only skips one call in the same process to illustrate logic; production systems must persist `RunSpec`, statuses, transaction IDs, and output manifests **durably**, reloading and reconciling on restart.
 
-`HashMap.putIfAbsent` **không phải** transaction cross-JVM; khi hai worker chạy đồng thời, cần unique constraint, compare-and-swap, lock/lease hoặc fencing ở nơi commit. `markCompleted` trong ví dụ chỉ kiểm tra có output, còn production phải xác nhận **đầy đủ partition, đúng snapshot/policy và các đầu ra bắt buộc**.
+`HashMap.putIfAbsent` is **not** a cross-JVM transaction; when two workers run concurrently, you need unique constraints, compare-and-swap, locks/leases, or fencing at the commit store. `markCompleted` here checks only for an entry's presence, whereas production must verify **complete partitions, matching snapshot/policy, and all mandatory outputs**.
 
-### 9.3. Stream API để đối soát kết quả
+### 9.3. Stream API for Reconciling Results
 
-Trong cùng phạm vi lớp `BatchRunRetryExample` sau khi lấy `output42`:
+Within the same `BatchRunRetryExample` class after retrieving `output42`:
 
 ~~~java
 long uniqueCount = output42.values().stream()
@@ -551,11 +551,11 @@ System.out.println(uniqueCount); // 3
 System.out.println(total);       // 22.50
 ~~~
 
-Kết quả đúng về số học **không chứng minh** output đã ghi bền vững. Với nhiều currency, phải đối soát riêng theo currency thay vì cộng các đơn vị tiền khác nhau.
+Arithmetically correct outputs **do not prove** durable writes. Across multiple currencies, reconcile per currency rather than summing mixed currency units.
 
-## 10. Retry trên nhiều partition và stage
+## 10. Retrying Across Multiple Partitions and Stages
 
-Một batch lớn có thể chia snapshot thành 4 partition:
+A large batch may divide a snapshot into 4 partitions:
 
 ~~~text
 run-42 / AGGREGATE
@@ -565,59 +565,59 @@ run-42 / AGGREGATE
   p3: input 3000..3999  output part-3 committed
 ~~~
 
-Nếu checkpoint đáng tin, retry p2 **trong cùng run** rồi công bố bộ part p0/p1/p2/p3. Không được chọn đồng thời cả hai output p2 từ hai attempt nếu chúng biểu diễn cùng phạm vi.
+With reliable checkpoints, retry p2 **within the same run** and then publish `{p0,p1,p2,p3}`. Never select both p2 outputs from two attempts if they cover the same range.
 
-### 10.1. Chứng cứ cần lưu theo partition
+### 10.1. Evidence to Persist per Partition
 
 - `runId`, `stageId`, `partitionId`, source range.
 - `snapshotId`, `policyVersion`, checkpoint/state schema version.
-- `attemptId` đã ghi candidate output.
+- `attemptId` that wrote the candidate output.
 - `outputPartRef`, row count, checksum, transaction/manifest ID.
-- `lastDurablePosition` và trạng thái commit.
-- Fencing generation để tránh stale worker ghi muộn.
+- `lastDurablePosition` and commit status.
+- Fencing generation to block late writes from stale workers.
 
-Nếu 3/4 partition xong, stage **chưa hoàn tất**. Coordinator chỉ được publish khi có đủ các part bắt buộc, không overlap/missing range và đạt đối soát.
+If 3/4 partitions finish, the stage is **not complete**. The coordinator may publish only when all mandatory parts exist with no overlapping/missing ranges and reconciliation passes.
 
-### 10.2. Đổi partition plan có thể không an toàn
+### 10.2. Changing the Partition Plan May Be Unsafe
 
-Attempt 1 chia lô 1.000 record, attempt 2 dùng 500. Điều này có thể thay ranh giới output. Nếu checkpoint gắn theo **partition ranges cũ**, phải giữ plan hoặc thiết kế retry có thể chứng minh từng record/partial được áp dụng một lần. Không thể chỉ đổi `batchSize` rồi tái sử dụng mọi checkpoint theo chỉ số batch.
+Attempt 1 batches 1,000 records; attempt 2 uses 500. That can shift output boundaries. If checkpoints bind to **old partition ranges**, retain the plan or ensure retries apply each record/partial exactly once. You cannot simply alter `batchSize` and reuse batch-index checkpoints.
 
-### 10.3. Stale worker và fencing token
+### 10.3. Stale Workers and Fencing Tokens
 
-Một task attempt 1 mất kết nối nhưng vẫn tiếp tục chạy; coordinator cấp p2 cho attempt 2. Khi attempt 1 trở lại, nó có thể ghi output cũ. **AttemptId khác nhau tự nó không ngăn được race**.
+Task attempt 1 disconnects yet keeps running; the coordinator assigns p2 to attempt 2. When attempt 1 comes back, it can write stale output. **Different `attemptId`s alone do not prevent races.**
 
-Cần cơ chế owner lease/fencing generation, conditional commit hoặc staging riêng theo attempt và chọn winner có transaction. Worker cũ sau khi mất quyền phải bị từ chối ở bước commit.
+You need owner leases/fencing generations, conditional commits, or attempt-isolated staging with transactional winner selection. An expired worker must be rejected at commit time.
 
-## 11. Lỗi ở đâu thì khôi phục thế nào?
+## 11. Recovery Actions by Failure Point
 
-| Thời điểm lỗi | Điều có thể đã xảy ra | Hành động cùng run |
+| Failure Point | What May Have Happened | Action Within Same Run |
 | --- | --- | --- |
-| Trước khi đọc | Chưa có tác dụng phụ | Attempt mới |
-| Đọc xong, chỉ tính trong RAM | State tạm có thể mất | Resume/tính lại |
-| File staging mới ghi một phần | Candidate chưa đầy đủ | Bỏ qua/đọc và xác minh file dở |
-| Transaction rollback đã xác nhận | Chưa commit transaction | Retry an toàn theo transaction |
-| Request timeout | Có thể đã commit | Tra transaction/unique key trước retry |
-| Sink commit xong, checkpoint chưa ghi | Source có thể phát lại | Reconcile + idempotency |
-| Manifest publish, run status chưa đổi | Output có thể đã có hiệu lực | Xác minh manifest, hoàn tất metadata |
-| Một partition lỗi | Output toàn job chưa đủ | Retry partition lỗi |
-| Attempt cũ ghi sau attempt mới | Có thể chồng output | Reject bằng fencing/conditional write |
-| Snapshot nguồn thay đổi | Input không còn giống | Dừng retry, phục hồi snapshot hoặc run mới |
-| Policy thay đổi | Tính cùng run có thể ra kết quả khác | Run mới với policyVersion mới |
-| Run cũ đã COMPLETED | Kết quả cần được bảo toàn | Rerun/backfill thành run độc lập |
+| Before reading | No side effects | New attempt |
+| Read finished, computed only in RAM | Ephemeral state lost | Resume/recompute |
+| Staging file half-written | Incomplete candidate | Ignore/detect and replace incomplete file |
+| Confirmed transaction rollback | Transaction uncommitted | Safe transactional retry |
+| Request timeout | May already have committed | Query transaction/unique key before retry |
+| Sink committed, checkpoint unwritten | Source may redeliver | Reconcile + idempotency |
+| Manifest published, run status un-updated | Output already active | Verify manifest, finalize metadata |
+| One partition failed | Whole-job output incomplete | Retry failed partition |
+| Old attempt writes after new attempt | Risk of overlapping output | Reject via fencing/conditional write |
+| Source snapshot changed | Input no longer identical | Halt retry, restore snapshot or start new run |
+| Policy changed | Same run would yield different output | New run with new `policyVersion` |
+| Old run already COMPLETED | Results must be preserved | Independent rerun/backfill run |
 
-### 11.1. Phân loại lỗi
+### 11.1. Error Classification
 
-- **Transient:** timeout, throttling, kết nối, deadlock — thường retry có backoff/giới hạn.
-- **Data contract:** thiếu khóa, sai schema, cùng eventId khác payload — quarantine hoặc sửa nguồn.
-- **RunSpec mismatch:** chính sách/snapshot đổi — không retry cùng run.
-- **Commit ambiguous:** tra cứu thực trạng đã commit.
-- **Resource exhaustion:** điều chỉnh concurrency, queue, batching trong giới hạn semantic contract.
+- **Transient:** timeouts, throttling, network blips, deadlocks — usually bounded retry with backoff.
+- **Data contract:** missing keys, bad schema, same `eventId` with differing payload — quarantine or fix source.
+- **RunSpec mismatch:** policy/snapshot changed — do not retry same run.
+- **Commit ambiguous:** inspect actual commit state.
+- **Resource exhaustion:** tune concurrency, queues, batching within semantic contract bounds.
 
-Không tạo run mới mỗi lần gặp một timeout; điều đó có thể che một lỗi nguồn/sink dai dẳng và làm phát sinh nhiều bản output cùng kỳ.
+Never create a new run every time a timeout hits; that masks persistent source/sink errors and spawns multiple conflicting outputs for the same period.
 
-## 12. Lưu metadata bằng database và quản lý publish
+## 12. Storing Metadata in a Database and Managing Publication
 
-Một schema logic có thể gồm:
+A logical schema might contain:
 
 ~~~sql
 CREATE TABLE batch_run (
@@ -647,9 +647,9 @@ CREATE TABLE report_result (
 );
 ~~~
 
-Câu lệnh minh họa, chưa có đầy đủ khóa ngoại, transaction, chỉ mục và logic publication. Tạo run mới bằng **INSERT runId mới**. Retry cùng run thì đọc metadata cũ, xác minh spec và tạo **attempt record mới**.
+Statements are illustrative, omitting full foreign keys, transactions, indexes, and publication logic. Create a new run by **INSERTing a new `runId`**. To retry the same run, read old metadata, verify the spec, and insert a **new attempt record**.
 
-### 12.1. Conditional update
+### 12.1. Conditional Update
 
 ~~~sql
 UPDATE batch_run
@@ -660,11 +660,11 @@ WHERE run_id = :run_id
   AND fencing_version = :expected_version;
 ~~~
 
-Cần kiểm tra số hàng được cập nhật; 0 nghĩa run status hoặc generation đã thay. **Câu SQL này không tự chứng minh output durable**; caller phải xác minh manifest và các đầu ra trước khi chuyển status.
+Check updated row count: 0 means status or generation changed. **This SQL alone does not prove outputs are durable**; callers must verify manifests and outputs before transitioning status.
 
-### 12.2. Quan hệ giữa run cũ và run mới
+### 12.2. Relationship Between Old and New Runs
 
-Có thể ghi:
+Record lineage:
 
 ~~~text
 run-43:
@@ -677,137 +677,137 @@ run-43:
   publicationStatus = PENDING_APPROVAL
 ~~~
 
-Một lần chạy đối chiếu có thể để `reason=VERIFY` và không publish. Một backfill có thể đề xuất `report-v2` nhưng cần phê duyệt/đối soát trước khi đổi con trỏ current. **Tái sử dụng cache/partial** từ run cũ có thể hợp lệ nếu chứng minh cùng input/policy và lineage; nhưng không được coi việc tái sử dụng artifact là tái sử dụng run identity.
+A verification run might set `reason=VERIFY` and never publish. A backfill may propose `report-v2` while awaiting approval/reconciliation before flipping the current pointer. **Reusing caches/partials** from an old run can be valid if identical input/policy and lineage are proven; never confuse reusing an artifact with reusing a run identity.
 
-## 13. Batch, streaming, CDC và side effects
+## 13. Batch, Streaming, CDC, and Side Effects
 
-### 13.1. Full snapshot khác incremental delta
+### 13.1. Full Snapshot vs. Incremental Delta
 
-New run trên snapshot `s43` có thể tính **đầy đủ 25.00 USD**. Một job incremental chỉ đọc event mới có thể tạo **delta +2.50 USD** nếu source chứng minh không có sửa/xóa khác. Phải định nghĩa rõ input là snapshot hay changelog.
+A new run on snapshot `s43` may compute the **full 25.00 USD**. An incremental job reading only new events may emit a **+2.50 USD delta** if the source proves no other edits/deletes occurred. Clearly define whether input is a snapshot or changelog.
 
-Nếu có UPDATE/DELETE, có thể cần retract old contribution rồi apply new contribution theo entity key; không coi kết quả full recompute là một sự kiện cộng thêm.
+With UPDATEs/DELETEs, you may need to retract the old contribution and apply the new one per entity key; never treat a full recompute result as an additive delta event.
 
-### 13.2. Backfill song song với live streaming
+### 13.2. Backfill Running Alongside Live Streaming
 
-Khi backfill đọc lịch sử mà live consumer vẫn xử lý sự kiện mới:
+When a backfill reads history while live consumers process fresh events:
 
-- Khóa cutoff/snapshot + CDC position nhất quán.
-- Dùng output version riêng cho backfill, không ghi đè live state một cách mù quáng.
-- Có rule publish/cutover sau khi bắt kịp source position.
-- Chống trùng business event giữa backfill và live.
-- Dùng transaction/version guard nếu hai luồng có thể cùng sửa projection.
+- Pin a consistent cutoff/snapshot + CDC position.
+- Write backfill to a separate output version instead of blindly overwriting live state.
+- Define a publish/cutover rule once source positions catch up.
+- Deduplicate business events across backfill and live paths.
+- Use transactions/version guards whenever both paths can touch the same projection.
 
-Streaming job chạy liên tục có thể ở `RUNNING` rất lâu; retry offset hoặc khôi phục checkpoint **không đồng nghĩa tạo một run báo cáo mới**. Micro-batch ID và event-time watermark cũng không phải `runId` hoặc `eventId`.
+A long-running streaming job stays `RUNNING` indefinitely; retrying offsets or restoring checkpoints **does not mean creating a new reporting run**. Micro-batch IDs and event-time watermarks are not `runId` or `eventId`.
 
-### 13.3. Bút toán và thanh toán
+### 13.3. Accounting Entries and Payments
 
-Tạo `run-43` không cho phép charge cùng `eventId` lần nữa. Event-level idempotency phải bảo vệ side effect có ý nghĩa tiền tệ, còn run-level idempotency bảo vệ **bộ kết quả tính toán**. Hai lớp có mục đích khác nhau và đều cần khi pipeline phát sinh business action.
+Creating `run-43` does not authorize charging the same `eventId` again. Event-level idempotency must protect monetary side effects, whereas run-level idempotency protects **computation result sets**. Both layers serve distinct goals and are needed whenever pipelines trigger business actions.
 
-## 14. Metric, lineage và đối soát giữa các attempt
+## 14. Metrics, Lineage, and Cross-Attempt Reconciliation
 
-| Chỉ số / thuộc tính | Phạm vi | Ý nghĩa |
+| Metric / Attribute | Scope | Meaning |
 | --- | --- | --- |
-| `job_id`, `run_id` | Run | Danh tính lần xử lý |
-| `attempt_id`, `task_attempt_id` | Attempt | Lần thử nào phát sinh lỗi |
-| `run_status`, `attempt_status` | Riêng từng cấp | Không nhầm run lỗi với attempt lỗi |
-| `snapshot_id`, `policy_version` | Run | Có cùng hợp đồng khi retry không |
-| `output_version`, `manifest_id` | Run/output | Bộ kết quả nào đã commit |
-| `committed_partitions`, `pending_partitions` | Stage | Đã đủ partition chưa |
-| `source_occurrences`, `unique_events`, `duplicates` | Dữ liệu | Phân loại nguồn theo run |
-| `commit_unknown_count` | Sink | Cần kiểm tra kết quả timeout |
-| `stale_attempt_rejected` | Coordinator | Fencing hoạt động ra sao |
-| `retry_attempt_count`, `retry_delay` | Vận hành | Chi phí phục hồi |
-| `reconciliation_mismatch` | Run | Độ đúng của kết quả |
-| `publish_conflict`, `superseded_run` | Publication | Quản lý phiên bản báo cáo |
+| `job_id`, `run_id` | Run | Execution identity |
+| `attempt_id`, `task_attempt_id` | Attempt | Which attempt encountered errors |
+| `run_status`, `attempt_status` | Separate per level | Avoid confusing attempt failure with run failure |
+| `snapshot_id`, `policy_version` | Run | Verify contract consistency across retries |
+| `output_version`, `manifest_id` | Run/output | Which result set committed |
+| `committed_partitions`, `pending_partitions` | Stage | Whether all partitions exist |
+| `source_occurrences`, `unique_events`, `duplicates` | Data | Source classification per run |
+| `commit_unknown_count` | Sink | Needs timeout outcome inspection |
+| `stale_attempt_rejected` | Coordinator | Fencing activity |
+| `retry_attempt_count`, `retry_delay` | Operations | Recovery cost |
+| `reconciliation_mismatch` | Run | Result correctness |
+| `publish_conflict`, `superseded_run` | Publication | Report version management |
 
-Không dùng `eventId` hay `customerId` làm metric label cho mọi record: cardinality và dữ liệu nhạy cảm có thể làm hệ giám sát quá tải. Lineage chi tiết nên nằm trong kho audit có quyền truy cập phù hợp.
+Never put `eventId` or `customerId` as metric labels for every record: cardinality and sensitive data will overload monitoring. Detailed lineage belongs in access-controlled audit stores.
 
-### 14.1. Đối soát số lượng không nhân theo attempt
+### 14.1. Reconciling Counts Without Multiplying by Attempts
 
-Với ví dụ bốn occurrence:
+In the four-occurrence example:
 
 \[
 N_{\mathrm{source}}=N_{\mathrm{unique}}+N_{\mathrm{duplicate}}=3+1=4.
 \]
 
-Nếu mỗi unique event thuộc đúng một nhóm:
+If each unique event belongs to exactly one group:
 
 \[
 N_{\mathrm{unique}}=\sum_{g}count(g)=2+1=3.
 \]
 
-Theo USD:
+In USD:
 
 \[
 \sum_{\mathrm{unique}} amount
 =\sum_g total(g)=15.00+7.50=22.50.
 \]
 
-Attempt 1 và 2 có thể **mỗi attempt đọc 4 occurrence**, nhưng unique committed events của run vẫn là **3**, không phải 6. Metric `processing_attempts` được phép tăng khi retry; metric `logical_events_committed` không được tăng theo số lần thử.
+Attempt 1 and attempt 2 may **each read 4 occurrences**, yet unique committed events for the run remain **3**, not 6. `processing_attempts` may increment on retry; `logical_events_committed` must not increment with retries.
 
-### 14.2. Điều kiện hoàn thành run
+### 14.2. Run Completion Conditions
 
-Một run `COMPLETED` cần có:
+A `COMPLETED` run requires:
 
-1. Snapshot và policy đã được xác định.
-2. Mọi stage/partition bắt buộc có output hoàn tất.
-3. Manifest/transaction ghi bền vững với checksum/count đúng.
-4. Audit, quarantine và ngoại lệ được giải quyết theo ngưỡng hợp đồng.
-5. Tổng hợp số record và giá trị nghiệp vụ khớp nguồn logic.
-6. Không còn commit ambiguous chưa được kiểm chứng.
-7. Publication status được quản lý riêng nếu bước publish cần phê duyệt.
+1. Frozen snapshot and policy.
+2. Complete outputs for every mandatory stage/partition.
+3. Durable manifest/transaction with verified checksums/counts.
+4. Audits, quarantines, and exceptions resolved within contract thresholds.
+5. Record counts and business values reconciled against the logical source.
+6. Zero unverified ambiguous commits remaining.
+7. Publication status managed separately when publishing requires approval.
 
-## 15. Ma trận kiểm thử và fault injection
+## 15. Test Matrix and Fault Injection
 
-| Test | Tình huống | Kỳ vọng |
+| Test | Scenario | Expected Behavior |
 | --- | --- | --- |
-| T01 | Tạo run đầu tiên | Có runId, snapshot, policy, attempt-1 |
-| T02 | Retry run chưa hoàn tất | Giữ runId, tăng attemptId |
-| T03 | Retry nhưng đổi snapshot | Từ chối RunSpec mismatch |
-| T04 | Retry nhưng đổi policy/rounding | Từ chối, tạo run mới |
-| T05 | Fail trước khi đọc | Có thể retry cùng run |
-| T06 | Fail sau khi tính trong RAM | Có thể replay/tính lại |
-| T07 | File staging ghi dở | Không công bố part dở |
-| T08 | Sink đã commit, status còn RUNNING | Reconcile rồi hoàn tất |
-| T09 | Sink timeout chưa biết commit | Kiểm tra ledger/unique key trước retry |
-| T10 | Ghi cùng result vào runId cũ | Idempotent |
-| T11 | Ghi result khác vào runId cũ | Conflict, không ghi đè |
-| T12 | p2 lỗi, p0/p1/p3 đã commit | Retry p2, chưa COMPLETED |
-| T13 | Attempt cũ ghi sau attempt mới | Fencing từ chối |
-| T14 | Đổi batch size giữa attempt | Không đổi event identity hoặc output đúng |
-| T15 | Duplicate event ở hai batch | Dedup xuyên batch |
-| T16 | New run cùng snapshot | Hai output run, không double count doanh thu |
-| T17 | New snapshot thêm 2.50 | Replacement 25.00, không cộng 25.00 vào 22.50 |
-| T18 | New run đổi policy | Có version và đối soát |
-| T19 | New run đã tính xong nhưng chưa publish | Current report không đổi |
-| T20 | Hai run cạnh tranh publish | Conditional publish, không overwrite sai |
-| T21 | Backfill và live xử lý cùng event | Event-level idempotency |
-| T22 | Tệp đầu vào bị thay nội dung | Digest/snapshot mismatch |
-| T23 | JDBC partial commit | Rollback/reconcile theo contract |
-| T24 | Restart JVM thật sau commit | Recovery từ durable ledger/state |
-| T25 | Mẫu bốn occurrence | Unique=3, duplicate=1, USD=22.50 |
-| T26 | Hai attempt đọc cùng bốn occurrence | Chỉ một bộ output committed cho run |
-| T27 | Input invalid/conflict | Quarantine và điều kiện hoàn thành rõ |
-| T28 | Hủy run khi còn staging files | Không publish output dở |
-| T29 | Retry run đã COMPLETED | Từ chối hoặc workflow new run có audit |
-| T30 | Recompute nhiều partition | Bằng kết quả chuẩn trên cùng snapshot |
+| T01 | Create initial run | Has `runId`, snapshot, policy, attempt-1 |
+| T02 | Retry incomplete run | Keeps `runId`, increments `attemptId` |
+| T03 | Retry with altered snapshot | Reject `RunSpec` mismatch |
+| T04 | Retry with altered policy/rounding | Reject; create new run |
+| T05 | Fail before reading | Can retry same run |
+| T06 | Fail after in-RAM computation | Can replay/recompute |
+| T07 | Half-written staging file | Never publish partial part |
+| T08 | Sink committed, status still RUNNING | Reconcile then complete |
+| T09 | Sink timeout, commit unknown | Check ledger/unique key before retry |
+| T10 | Write identical result to existing `runId` | Idempotent |
+| T11 | Write differing result to existing `runId` | Conflict, no overwrite |
+| T12 | p2 failed, p0/p1/p3 committed | Retry p2, not yet COMPLETED |
+| T13 | Stale attempt writes after new attempt | Fencing rejects |
+| T14 | Change batch size across attempts | Event identity and output unaffected |
+| T15 | Duplicate event across two batches | Cross-batch dedup |
+| T16 | New run on same snapshot | Two run outputs, no revenue double-counting |
+| T17 | New snapshot adds 2.50 | Replace with 25.00, do not add 25.00 to 22.50 |
+| T18 | New run updates policy | Versioned and reconciled |
+| T19 | New run computed but unpublished | Current report unchanged |
+| T20 | Two runs race to publish | Conditional publish, no bad overwrite |
+| T21 | Backfill and live process same event | Event-level idempotency |
+| T22 | Input file content mutated | Digest/snapshot mismatch |
+| T23 | JDBC partial commit | Rollback/reconcile per contract |
+| T24 | Real JVM restart after commit | Recover from durable ledger/state |
+| T25 | Four-occurrence fixture | Unique=3, duplicate=1, USD=22.50 |
+| T26 | Two attempts read same four occurrences | Only one committed output set for the run |
+| T27 | Invalid/conflicting inputs | Quarantine and clear completion rules |
+| T28 | Cancel run while staging files exist | Never publish partial output |
+| T29 | Retry already COMPLETED run | Reject or audited new-run workflow |
+| T30 | Recompute across multiple partitions | Matches baseline on same snapshot |
 
-### 15.1. Kiểm thử máy trạng thái
+### 15.1. State Machine Tests
 
-Nên kiểm thử thêm:
+Also test:
 
-- Không trực tiếp chuyển `CREATED → COMPLETED` khi chưa có manifest.
-- Attempt lỗi không nhất thiết làm run `FAILED` nếu còn retry hợp lệ.
-- Không cho thay input spec của run đang thực thi.
-- Không cho stale worker commit sau khi mất quyền.
-- Lặp lại sự kiện `COMMIT_SUCCEEDED` không publish hai lần.
-- Run mới không kế thừa `COMPLETED` hoặc checkpoint cũ một cách mù quáng.
+- Never transition directly `CREATED → COMPLETED` without a manifest.
+- A failed attempt does not force the run to `FAILED` while valid retries remain.
+- Never allow mutating input spec of an executing run.
+- Never allow a stale worker to commit after losing ownership.
+- Duplicate `COMMIT_SUCCEEDED` events do not publish twice.
+- A new run never blindly inherits `COMPLETED` or old checkpoints.
 
-## 16. Bài tập thực hành: khôi phục batch 12 triệu giao dịch
+## 16. Practical Exercise: Recovering a 12-Million-Transaction Batch
 
-Một job `daily-revenue` xử lý **12 triệu bản ghi** từ file lịch sử và một ranh giới CDC đã cố định, tính doanh thu theo `(customerId,currency,businessDate)` rồi ghi ra database và object storage.
+A `daily-revenue` job processes **12 million records** from historical files and a frozen CDC boundary, computing revenue by `(customerId,currency,businessDate)` and writing to a database and object storage.
 
-Run đang xử lý:
+Active run:
 
 ~~~text
 jobId: daily-revenue
@@ -818,52 +818,52 @@ outputVersion: report-2026-11-29-v1
 partitions: 20
 ~~~
 
-Tại phút thứ 12, stage WRITE đã commit 18/20 partition; worker p19 nhận timeout rồi crash trước khi coordinator ghi status.
+At minute 12, the WRITE stage has committed 18/20 partitions; worker p19 times out and crashes before the coordinator saves status.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Xác định `runId`, `attemptId`, `partitionId` và các trường checkpoint.
-2. Giải thích vì sao nên retry p19 trong **r-100**, không lập tức tạo r-101.
-3. Cần bằng chứng gì để giữ 18 output part đã commit?
-4. Nếu p19 timeout nhưng thực tế đã ghi, phục hồi thế nào để không ghi trùng?
-5. Đề xuất staging riêng theo attempt và manifest cuối theo run.
-6. Xác định khi nào `r-100` được đánh dấu `COMPLETED`.
-7. Ngày hôm sau nguồn thay đổi, tạo r-101 với snapshot s101: phân biệt full replacement và delta.
-8. Nếu r-101 là backfill đổi rounding policy, thiết kế báo cáo so sánh và publish có kiểm soát.
-9. Thử cố ý đổi partition plan giữa attempt 1 và 2; đánh giá có thể resume hay phải thiết kế lại.
-10. Tạo dashboard gồm commit status theo partition, attempt failures, output manifest và reconciliation.
+1. Identify `runId`, `attemptId`, `partitionId`, and checkpoint fields.
+2. Explain why p19 should retry inside **r-100** instead of immediately creating r-101.
+3. What evidence is needed to preserve the 18 already-committed output parts?
+4. If p19 timed out yet actually wrote, how do you recover without double-writing?
+5. Design attempt-isolated staging and run-level final manifests.
+6. Define when `r-100` may be marked `COMPLETED`.
+7. Next day the source changes, creating r-101 with snapshot s101: contrast full replacement vs. delta.
+8. If r-101 is a backfill changing rounding policy, design a comparison report and controlled publish.
+9. Deliberately change the partition plan between attempts 1 and 2; evaluate whether resume works or redesign is needed.
+10. Design a dashboard showing per-partition commit status, attempt failures, output manifest, and reconciliation.
 
-**Gợi ý giải:** giữ run identity r-100; ghi task attempt mới cho partition thất bại; tra manifest/transaction trước khi retry; chỉ công bố khi đủ 20/20 partition và khớp đối soát. Run r-101 là thực thể khác, có provenance và output version riêng. Nếu side effect là charge tiền, phải chống trùng theo eventId xuyên run.
+**Solution hints:** keep run identity r-100; create a new task attempt for the failed partition; inspect manifests/transactions before retrying; publish only when all 20/20 partitions exist and reconcile. Run r-101 is a separate entity with its own provenance and output version. If side effects charge money, enforce cross-run dedup by `eventId`.
 
-### 16.1. Bài tập mở rộng Java
+### 16.1. Java Extension Exercises
 
-Từ `BatchRunRetryExample`:
+Starting from `BatchRunRetryExample`:
 
-1. Bổ sung `RECOVERING`, `READY_TO_COMMIT` và attempt status.
-2. Mô phỏng sink timeout **sau khi** ledger đã ghi map. Đọc lại ledger trước khi retry.
-3. Lưu cả RunSpec trong ledger, không chỉ runId.
-4. Bổ sung checksum/count/total validation trước `markCompleted`.
-5. Thử gọi `beginAttempt` với RunSpec khác: phải bị từ chối.
-6. Thử gọi `beginAttempt` sau `COMPLETED`: phải bị từ chối.
-7. Tạo run mới cùng source và một con trỏ `publishedRunId` riêng. Chỉ khi được phê duyệt mới đổi con trỏ.
-8. Thêm một giao dịch 2.50 USD ở snapshot mới: chứng minh replacement là 25.00 USD.
+1. Add `RECOVERING`, `READY_TO_COMMIT`, and attempt statuses.
+2. Simulate a sink timeout **after** the ledger has persisted the map. Read the ledger back before retrying.
+3. Store `RunSpec` inside the ledger as well, not just `runId`.
+4. Add checksum/count/total validation before `markCompleted`.
+5. Call `beginAttempt` with a differing `RunSpec`: verify rejection.
+6. Call `beginAttempt` after `COMPLETED`: verify rejection.
+7. Create a new run on the same source with a separate `publishedRunId` pointer. Switch the pointer only upon approval.
+8. Add a 2.50 USD transaction in a new snapshot: prove full replacement equals 25.00 USD.
 
-## 17. Checklist trước khi triển khai
+## 17. Pre-Deployment Checklist
 
-- [ ] Đã phân biệt `jobId`, `runId`, `attemptId`, `stage/partition` và `outputVersion`.
-- [ ] RunSpec bất biến: nguồn, snapshot, schema, policy, artifact, timezone và reference data.
-- [ ] Retry/resume cùng run không tự tạo sự kiện nghiệp vụ hoặc bộ báo cáo độc lập.
-- [ ] New run có danh tính, lịch sử, lý do và output version riêng.
-- [ ] Checkpoint/manifest lưu theo stage/partition và source range đáng tin.
-- [ ] Có bằng chứng phân biệt READ, COMPUTED, STAGED, COMMITTED và PUBLISHED.
-- [ ] Sink có idempotency cấp event và cấp run/partition phù hợp.
-- [ ] Có reconciliation cho commit timeout/UNKNOWN và partial success.
-- [ ] Có fencing/conditional commit ngăn attempt cũ ghi muộn.
-- [ ] Full replacement không bị nhầm với incremental delta.
-- [ ] New run không tự động thay current output không có chính sách.
-- [ ] Retry policy phân biệt lỗi transient, data contract và RunSpec mismatch.
-- [ ] Đã đối soát record count, duplicate, sum/currency và đủ partitions.
-- [ ] Có fault injection ở ranh giới trước/sau sink commit và source checkpoint.
-- [ ] Có audit/metric/provenance cho run, attempt, snapshot và publish.
+- [ ] Distinguished `jobId`, `runId`, `attemptId`, `stage/partition`, and `outputVersion`.
+- [ ] Immutable `RunSpec`: source, snapshot, schema, policy, artifact, timezone, and reference data.
+- [ ] Retrying/resuming the same run never creates duplicate business events or independent report sets.
+- [ ] New runs carry distinct identities, histories, reasons, and output versions.
+- [ ] Checkpoints/manifests persist per stage/partition and reliable source ranges.
+- [ ] Evidence distinguishes READ, COMPUTED, STAGED, COMMITTED, and PUBLISHED.
+- [ ] Sink supports event-level and run/partition-level idempotency as needed.
+- [ ] Reconciliation handles commit timeouts/UNKNOWN and partial success.
+- [ ] Fencing/conditional commits prevent late writes by stale attempts.
+- [ ] Full replacement is never confused with incremental delta.
+- [ ] New runs do not automatically replace active outputs without policy approval.
+- [ ] Retry policy separates transient errors, data contract errors, and `RunSpec` mismatches.
+- [ ] Reconciled record counts, duplicates, sums/currencies, and partition completeness.
+- [ ] Tested fault injection right before/after sink commit and source checkpoint.
+- [ ] Audits/metrics/provenance cover runs, attempts, snapshots, and publication.
 
-**Kết luận:** **Chạy lại cùng run** là tiếp tục hoàn thành một mục tiêu batch đã xác định, giữ nguyên `runId`, snapshot, chính sách và danh tính đầu ra, nhưng có thể thêm attempt. **Tạo run mới** là một phép thực thi độc lập với lịch sử và phiên bản kết quả riêng, kể cả khi đọc lại đúng dữ liệu cũ. Trong DATA_PROCESSING, tách đúng hai trường hợp này giúp sử dụng Java Collections, Stream API, checkpoint, idempotency và manifest mà không mất, nhân đôi hoặc âm thầm ghi đè dữ liệu khi retry, backfill và xử lý phân tán.
+**Conclusion:** **Retrying the same run** continues toward completing an already-defined batch target, preserving `runId`, snapshot, policies, and output identity while potentially adding attempts. **Creating a new run** starts an independent execution with its own history and result version, even when rereading old data. In DATA_PROCESSING, separating these two cases lets you combine Java Collections, Stream API, checkpoints, idempotency, and manifests without dropping, duplicating, or silently overwriting data across retries, backfills, and distributed runs.

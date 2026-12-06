@@ -1,14 +1,14 @@
-# Lưu trữ bằng tệp và thư mục
+# Storing with Files and Directories
 
-Một ứng dụng Java có thể lưu dữ liệu bền vững mà không cần bắt đầu bằng cơ sở dữ liệu: ghi tệp cấu hình, tài liệu, ảnh, dữ liệu import, bản xuất CSV hoặc trạng thái công việc vào hệ thống tệp. Cách làm này dễ hiểu, có sẵn trong hệ điều hành và phù hợp với nhiều loại dữ liệu. Tuy nhiên, khi dữ liệu tăng, cần tìm kiếm theo nhiều thuộc tính, có nhiều người ghi đồng thời hoặc phải cập nhật nhất quán nhiều đối tượng, mô hình tệp và thư mục bộc lộ các giới hạn đáng kể.
+A Java application can persist data without starting with a database: writing configuration files, documents, images, import data, CSV exports, or job state to the filesystem. This approach is easy to understand, built into the operating system, and suitable for many types of data. However, as data grows, requires searching across multiple attributes, involves multiple concurrent writers, or requires consistent updates across multiple objects, the file-and-directory model reveals significant limitations.
 
-Bài học thuộc chương **Mô hình lưu trữ** trong module **DATA_PERSISTENCE_FUNDAMENTALS**. Mục tiêu là hiểu tệp và thư mục như một mô hình persistence: dữ liệu nằm ở đâu, được định danh và truy xuất thế nào, điều gì xảy ra khi ghi hoặc khôi phục thất bại, và ứng dụng Java phải chịu trách nhiệm gì về lược đồ, đồng thời, bảo mật, sao lưu và hiệu năng.
+This lesson belongs to the **Storage Models** chapter in the **DATA_PERSISTENCE_FUNDAMENTALS** module. The goal is to understand files and directories as a persistence model: where data resides, how it is identified and retrieved, what happens when writes or recovery fail, and what responsibilities a Java application must assume for schema, concurrency, security, backup, and performance.
 
-## 1. Tệp và thư mục là một mô hình lưu trữ
+## 1. Files and Directories as a Storage Model
 
-**Tệp (file)** là một đối tượng lưu trữ có nội dung byte và các thuộc tính do hệ thống tệp quản lý. **Thư mục (directory)** tổ chức tên và liên kết đến các đối tượng trong một cây đường dẫn. Ứng dụng thao tác qua API của hệ điều hành hoặc các lớp Java như `Path`, `Files` và `FileChannel`.
+A **file** is a storage object with byte contents and attributes managed by the filesystem. A **directory** organizes names and links to objects within a path tree. Applications interact with them through operating system APIs or Java classes such as `Path`, `Files`, and `FileChannel`.
 
-Ví dụ một ứng dụng quản lý chứng từ:
+Example of a document management application:
 
 ```text
 app-data/
@@ -27,48 +27,48 @@ app-data/
     └── temporary/
 ```
 
-Trong cây này, tên tệp và vị trí thư mục đã mang một phần **ý nghĩa truy xuất**: dữ liệu thuộc loại nào, được tạo trong kỳ nào hoặc đang ở giai đoạn xử lý nào. Nhưng hệ thống tệp không tự hiểu khái niệm “chứng từ hợp lệ”, “đã thanh toán” hay “người này được xem tài liệu”. Ứng dụng phải triển khai những quy tắc đó.
+In this tree, file names and directory locations already carry part of the **access semantics**: what type of data it is, which period it was created in, or which processing stage it is at. However, the filesystem does not inherently understand concepts such as "valid document", "paid", or "this user is allowed to view the document". The application must enforce those rules.
 
-### Hệ thống tệp không đồng nghĩa với một ổ đĩa đơn lẻ
+### A Filesystem Is Not Synonymous with a Single Local Disk
 
-Cùng API đọc/ghi có thể trỏ đến các môi trường rất khác:
+The same read/write APIs can point to very different environments:
 
-- Ổ đĩa cục bộ (SSD/HDD) trên một máy.
-- Volume bền vững được gắn vào máy ảo hoặc container.
-- Thiết bị/lớp lưu trữ được mã hóa.
-- Hệ thống tệp mạng như NFS/SMB.
-- Hệ thống tệp phân tán hoặc mount do dịch vụ đám mây cung cấp.
+- A local disk (SSD/HDD) on a single machine.
+- A persistent volume attached to a virtual machine or container.
+- An encrypted storage device/layer.
+- A network filesystem such as NFS/SMB.
+- A distributed filesystem or mount provided by a cloud service.
 
-Các môi trường này có thể khác nhau về **độ bền, atomicity, quyền truy cập, khóa tệp, tính nhất quán cache, tốc độ và khả năng dùng chung giữa nhiều máy**. Không được suy rằng API Java giống nhau thì bảo đảm vận hành cũng giống nhau.
+These environments can differ in **durability, atomicity, access permissions, file locking, cache consistency, speed, and multi-machine sharing capabilities**. You must not assume that identical Java APIs imply identical operational guarantees.
 
-## 2. Các thành phần cốt lõi
+## 2. Core Components
 
-| Thành phần | Ý nghĩa | Ảnh hưởng đến ứng dụng |
+| Component | Meaning | Impact on the Application |
 | --- | --- | --- |
-| **Path** | Chuỗi hoặc đối tượng biểu diễn đường dẫn | Cần chuẩn hóa, kiểm tra quyền và không ghép trực tiếp đầu vào chưa tin cậy |
-| **Directory entry** | Ánh xạ tên trong thư mục đến đối tượng hệ thống tệp | Đổi tên, di chuyển và xóa ảnh hưởng cách tìm dữ liệu |
-| **Nội dung tệp** | Dãy byte được ứng dụng diễn giải | Cần định dạng, mã hóa ký tự, phiên bản schema và kiểm tra lỗi |
-| **Metadata hệ thống tệp** | Kích thước, thời gian, thuộc tính quyền, một số cơ chế liên kết | Không đủ làm toàn bộ metadata nghiệp vụ |
-| **File descriptor/handle** | Tài nguyên hệ điều hành đang mở | Phải đóng đúng; số handle hữu hạn |
-| **Buffer và page cache** | Lớp đệm giữa ứng dụng và thiết bị lưu trữ | Ghi thành công vào buffer chưa nhất thiết có nghĩa đã bền vững sau mất điện |
-| **Mount/volume** | Phạm vi thiết bị hoặc hệ thống tệp | Ảnh hưởng đến atomic move, backup và giới hạn dung lượng |
-| **Lock** | Cơ chế phối hợp truy cập | Semantics thay đổi theo hệ điều hành, filesystem và tiến trình |
+| **Path** | String or object representing a location | Must be normalized, permission-checked, and never concatenated directly from untrusted input |
+| **Directory entry** | Maps a name in a directory to a filesystem object | Renaming, moving, and deleting affect how data is located |
+| **File content** | Sequence of bytes interpreted by the application | Requires format, character encoding, schema versioning, and error checking |
+| **Filesystem metadata** | Size, timestamps, permission attributes, and certain link mechanisms | Insufficient to serve as complete business metadata |
+| **File descriptor/handle** | Open operating system resource | Must be closed properly; the number of handles is finite |
+| **Buffers and page cache** | Caching layer between the application and storage device | A successful write to a buffer does not necessarily mean it is durable after power loss |
+| **Mount/volume** | Device or filesystem boundary | Affects atomic moves, backups, and capacity limits |
+| **Lock** | Access coordination mechanism | Semantics vary across operating systems, filesystems, and processes |
 
-**Đường dẫn không phải định danh vĩnh viễn của nội dung.** Khi đổi tên tệp, cùng dữ liệu có thể chuyển sang đường dẫn khác. Khi xóa một tệp và tạo tệp mới với cùng tên, đường dẫn giống nhau nhưng đó có thể là đối tượng nghiệp vụ khác. Nếu nghiệp vụ cần ID bền vững, hãy định nghĩa ID riêng và quản lý việc ánh xạ ID sang path.
+**A path is not a permanent identifier for content.** When a file is renamed, the same data can move to a different path. When a file is deleted and a new file is created with the same name, the path is identical, but it may represent a different business object. If the business logic needs a stable ID, define a separate ID and manage the mapping from ID to path.
 
-### Tệp văn bản và tệp nhị phân
+### Text Files and Binary Files
 
-- **Văn bản**: JSON, CSV, YAML, XML, Markdown. Dễ đọc khi chẩn đoán lỗi nhưng cần quy tắc mã hóa, escape và xử lý schema.
-- **Nhị phân**: PDF, ảnh, âm thanh, định dạng tự thiết kế. Có thể nhỏ và nhanh hơn cho dữ liệu nhất định nhưng phải kiểm soát cấu trúc và tương thích.
-- **Tệp log/record**: một tệp chứa nhiều sự kiện/khung bản ghi. Phù hợp ghi nối tiếp nhưng cần cơ chế xác định ranh giới bản ghi và phục hồi sau ghi dở.
+- **Text:** JSON, CSV, YAML, XML, Markdown. Easy to read when diagnosing issues, but requires rules for encoding, escaping, and schema handling.
+- **Binary:** PDF, images, audio, custom formats. Can be smaller and faster for certain data, but requires strict control over structure and compatibility.
+- **Log/record files:** a single file containing multiple events/record frames. Suitable for append-only writes, but requires mechanisms to delimit record boundaries and recover from partial writes.
 
-Chọn định dạng theo yêu cầu truy cập, khả năng trao đổi, kích thước, công cụ hỗ trợ và nhu cầu tiến hóa; không chọn chỉ vì đuôi tệp quen thuộc.
+Choose the format based on access requirements, interoperability, size, tooling support, and evolution needs; do not choose merely because of a familiar file extension.
 
-## 3. Các cách ánh xạ dữ liệu nghiệp vụ vào tệp
+## 3. Ways to Map Business Data to Files
 
-Có ba mô hình cơ bản; cũng có thể kết hợp chúng.
+There are three basic models, and they can also be combined.
 
-### 3.1. Một thực thể trên một tệp
+### 3.1. One Entity per File
 
 ```text
 orders/
@@ -78,13 +78,13 @@ orders/
     └── b7c1...-order.json
 ```
 
-Mỗi đơn hàng có tệp riêng. Dùng một ID ổn định để tạo đường dẫn, có thể chia các thư mục theo vài ký tự đầu của ID nhằm tránh dồn quá nhiều tệp vào một thư mục.
+Each order has its own file. Use a stable ID to construct the path, optionally sharding directories by the first few characters of the ID to avoid placing too many files in a single directory.
 
-**Ưu điểm:** dễ đọc/ghi một thực thể, phục hồi một bản ghi, xuất hoặc chuyển một đối tượng.
+**Advantages:** easy to read/write a single entity, recover a single record, or export/transfer a single object.
 
-**Giới hạn:** khó truy vấn “mọi đơn ở trạng thái PAID trong 30 ngày”; số tệp rất lớn gây áp lực lên metadata, inode, thư mục và thao tác backup; cập nhật hai thực thể đồng thời khó bảo đảm giao dịch.
+**Limitations:** difficult to query "all orders in PAID status over the last 30 days"; a very large number of files puts pressure on metadata, inodes, directories, and backup operations; updating two entities simultaneously is hard to make transactional.
 
-### 3.2. Nhiều bản ghi trong một tệp
+### 3.2. Multiple Records in One File
 
 ```text
 logs/
@@ -92,94 +92,94 @@ logs/
 └── orders-2026-11-21.log
 ```
 
-Mỗi tệp chứa nhiều dòng JSON hoặc bản ghi nhị phân có đánh dấu độ dài. Phù hợp với luồng ghi nối tiếp, audit hoặc export theo kỳ.
+Each file contains multiple JSON lines or length-prefixed binary records. Suitable for append-only streams, audits, or periodic exports.
 
-**Ưu điểm:** ít tệp hơn, đọc/ghi tuần tự hiệu quả, thuận tiện cho xử lý batch.
+**Advantages:** fewer files, efficient sequential reads/writes, convenient for batch processing.
 
-**Giới hạn:** tìm một bản ghi cần quét hoặc xây chỉ mục riêng; ghi dở ở cuối tệp phải được phát hiện; thay đổi hay xóa riêng một bản ghi có thể cần ghi lại đoạn dữ liệu lớn.
+**Limitations:** finding a single record requires scanning or building a separate index; partial writes at the end of the file must be detected; modifying or deleting an individual record may require rewriting a large chunk of data.
 
-### 3.3. Tệp dữ liệu và chỉ mục/manifest
+### 3.3. Data Files and an Index/Manifest
 
-Một hệ thống có thể lưu blob trong tệp, còn bảng chỉ mục hoặc manifest ánh xạ `document_id` tới tên tệp, kích thước, checksum, phiên bản, chủ sở hữu và trạng thái.
+A system can store blobs in files while an index table or manifest maps `document_id` to file name, size, checksum, version, owner, and status.
 
 ```mermaid
 flowchart LR
-    A["Request lấy document_id"] --> B[("Metadata / index")]
-    B --> C["Kiểm tra quyền và trạng thái"]
-    C --> D[("Tệp nội dung / volume")]
-    D --> E["Trả dữ liệu"]
+    A["Request to get document_id"] --> B[("Metadata / index")]
+    B --> C["Check permissions and status"]
+    C --> D[("Content file / volume")]
+    D --> E["Return data"]
 ```
 
-Manifest cũng là **dữ liệu cần bảo vệ**: nếu file còn nhưng mapping mất, hệ thống không biết đối tượng nào thuộc về ai; nếu mapping đã commit mà file chưa có, tham chiếu bị hỏng. Khi cần cập nhật **cả metadata và blob** một cách đáng tin cậy, thường nên dùng database giao dịch cho metadata và một vùng lưu tệp/object có trạng thái chuyển giao rõ ràng.
+The manifest is also **data that must be protected**: if the file remains but the mapping is lost, the system does not know who owns which object; if the mapping is committed before the file exists, the reference is broken. When you need to update **both metadata and blob** reliably, it is usually better to use a transactional database for metadata and a file/object storage area with explicit transition states.
 
-## 4. Thiết kế cấu trúc thư mục
+## 4. Designing Directory Structure
 
-Một cấu trúc tốt phải trả lời được: tìm tệp bằng gì, ai có quyền, dữ liệu có thể đổi tên hay chuyển chỗ không, số tệp dự báo bao nhiêu và dọn theo vòng đời ra sao?
+A good structure must answer: what is used to locate a file, who has permissions, can data be renamed or moved, how many files are projected, and how is lifecycle cleanup handled?
 
-### 4.1. Các cách chia cây thư mục
+### 4.1. Ways to Partition the Directory Tree
 
-| Cách chia | Ví dụ | Khi phù hợp | Điểm cần lưu ý |
+| Partitioning Strategy | Example | When Appropriate | Points to Note |
 | --- | --- | --- | --- |
-| Theo loại dữ liệu | `/documents/`, `/exports/` | Các nhóm có retention và quyền riêng | Không tự giải quyết tìm kiếm trong mỗi nhóm |
-| Theo tenant | `/tenants/{id}/documents/` | Cần phân tách về tổ chức, quota, sao lưu | Cần xác thực tenant; không lấy ID từ client rồi ghép đường dẫn |
-| Theo thời gian | `/2026/11/21/` | Log, dữ liệu tạo theo ngày, archive/retention | Truy xuất theo ID cần biết ngày hoặc có index |
-| Theo hash/ID | `/ab/cd/{uuid}.bin` | Khối lượng tệp lớn, tra cứu theo ID | Đường dẫn khó đọc, cần hàm ánh xạ thống nhất |
-| Theo trạng thái xử lý | `/pending/`, `/complete/` | Quy trình staging hoặc batch | Di chuyển path không thay thế một transaction trạng thái nhiều bước |
+| By data type | `/documents/`, `/exports/` | Groups with separate retention and permissions | Does not solve searching within each group |
+| By tenant | `/tenants/{id}/documents/` | Needs isolation for organization, quotas, backups | Must authenticate tenant; never take client-supplied IDs directly to build paths |
+| By time | `/2026/11/21/` | Logs, daily generated data, archive/retention | Lookup by ID requires knowing the date or having an index |
+| By hash/ID | `/ab/cd/{uuid}.bin` | Large file volumes, lookup by ID | Paths are hard to read; requires a consistent mapping function |
+| By processing state | `/pending/`, `/complete/` | Staging or batch workflows | Moving paths does not replace a multi-step state transaction |
 
-Ví dụ: nếu ID của tài liệu là UUID, có thể dùng hai ký tự đầu của dạng chuẩn hóa làm bucket. **Không** dùng thông tin nhạy cảm như email hoặc mã truy cập làm tên thư mục khi không cần thiết.
+For example, if a document ID is a UUID, you can use the first two characters of its canonical form as a bucket. **Do not** use sensitive information such as email addresses or access tokens as directory names when unnecessary.
 
-### 4.2. Đặt tên và định danh
+### 4.2. Naming and Identification
 
-Một tên tệp cần tránh phụ thuộc vào thuộc tính thường thay đổi như tên khách hàng hay tiêu đề tài liệu. Có thể lưu tên gốc như metadata phục vụ hiển thị, trong khi tên vật lý dựa trên `document_id` bất biến.
+A file name should avoid depending on frequently changing attributes such as customer name or document title. You can store the original name as metadata for display purposes while basing the physical name on an immutable `document_id`.
 
-Không được coi `fileName == entityId` là quy tắc đủ để nhận diện nếu ID có thể trùng giữa tenant hoặc namespace. Tùy thiết kế, khóa logic có thể là `(tenantId, documentId, version)`.
+Do not treat `fileName == entityId` as a sufficient identification rule if IDs can collide across tenants or namespaces. Depending on the design, the logical key might be `(tenantId, documentId, version)`.
 
-Các ràng buộc đặt tên nên xác định:
+Naming constraints should define:
 
-- Ký tự hợp lệ, độ dài tối đa, mã hóa Unicode và trường hợp tên chỉ khác chữ hoa/chữ thường.
-- Tránh tên đặc biệt, dấu `..`, dấu phân cách đường dẫn và tên dành riêng của hệ điều hành.
-- Không phụ thuộc vào thứ tự liệt kê tệp làm thứ tự nghiệp vụ.
-- Tránh tạo quá nhiều tệp nhỏ nếu workload chủ yếu quét toàn bộ tập dữ liệu.
-- Khi cần phiên bản bất biến, đặt phiên bản vào ID/path hoặc dùng manifest trỏ đến bản mới.
+- Allowed characters, maximum length, Unicode encoding, and case-insensitive collisions.
+- Avoiding special names, `..`, path separators, and OS-reserved names.
+- Not relying on directory listing order as business order.
+- Avoiding creating too many small files if the workload mainly scans the entire dataset.
+- When immutable versions are needed, putting the version in the ID/path or using a manifest pointing to the new version.
 
-### 4.3. Directory listing không phải truy vấn nghiệp vụ
+### 4.3. Directory Listing Is Not a Business Query
 
-`Files.list` hoặc `DirectoryStream` giúp liệt kê tên trong một thư mục nhưng không hỗ trợ sẵn việc lọc, JOIN, sort nghiệp vụ và phân trang ổn định như database. Việc quét hàng triệu đường dẫn có thể gây tải metadata rất lớn.
+`Files.list` or `DirectoryStream` lists names in a directory, but they do not natively support filtering, JOINs, business sorting, and stable pagination like a database. Scanning millions of paths can impose massive metadata load.
 
-Nếu yêu cầu “tìm mọi hóa đơn của khách A, trạng thái đã trả, từ tháng 3 đến tháng 6”, một **bảng chỉ mục có ràng buộc** hoặc DB thường phù hợp hơn. Không biến cây folder thành một bộ máy truy vấn SQL tự xây nếu các truy vấn đã có độ phức tạp của database.
+If a requirement says "find all invoices for customer A, status paid, from March to June", an **indexed table with constraints** or a DB is usually more appropriate. Do not turn a folder tree into a homegrown SQL query engine once queries reach database-level complexity.
 
-## 5. Vòng đời một tệp trong ứng dụng
+## 5. Lifecycle of a File in an Application
 
-Tệp có thể trải qua các trạng thái:
+A file may go through the following states:
 
 ```mermaid
 flowchart TD
-    A["Đầu vào / request"] --> B["Staging tạm"]
-    B --> C{"Kiểm tra hợp lệ?"}
-    C -->|Sai| X["Quarantine / xóa có kiểm soát"]
-    C -->|Đúng| D["Ghi nội dung hoàn chỉnh"]
-    D --> E["Công bố đường dẫn/metadata"]
-    E --> F["Đọc và khai thác"]
-    F --> G["Tạo phiên bản mới / archive"]
-    G --> H["Xóa khi hết hạn và được phép"]
+    A["Input / request"] --> B["Temporary staging"]
+    B --> C{"Valid check?"}
+    C -->|Invalid| X["Quarantine / controlled deletion"]
+    C -->|Valid| D["Write complete content"]
+    D --> E["Publish path/metadata"]
+    E --> F["Read and serve"]
+    F --> G["Create new version / archive"]
+    G --> H["Delete when expired and authorized"]
 ```
 
-Ví dụ import CSV:
+CSV import example:
 
-1. Nhận upload vào tệp tạm với tên do server tạo.
-2. Giới hạn kích thước và quota; kiểm tra định dạng, checksum và quyền xử lý.
-3. Parse và xác thực nội dung. Dữ liệu chưa qua kiểm tra không được công bố như dữ liệu nghiệp vụ.
-4. Sau khi hoàn tất, chuyển tệp vào vùng lưu phù hợp hoặc ghi dữ liệu hợp lệ vào DB.
-5. Ghi metadata về nguồn, phiên bản, kết quả và thời hạn lưu.
-6. Dọn tệp staging kể cả khi job lỗi, với quy trình retry/checkpoint phù hợp.
+1. Receive upload into a temporary file with a server-generated name.
+2. Enforce size limits and quotas; verify format, checksum, and processing permissions.
+3. Parse and validate content. Unvalidated data must not be published as business data.
+4. Once complete, move the file to the appropriate storage area or write valid data to the DB.
+5. Record metadata about source, version, outcome, and retention period.
+6. Clean up staging files even when the job fails, with appropriate retry/checkpoint procedures.
 
-Cần phân biệt **tệp tạm thời** với **tệp quan trọng**. Một tệp staging có thể phải sống qua restart nếu job dài cần tiếp tục; một báo cáo đã sinh ra có thể tái tạo từ dữ liệu nguồn nhưng vẫn cần lưu theo SLA để tránh tốn thời gian tính lại. Chính sách persistence phụ thuộc hậu quả khi mất dữ liệu, không chỉ thư mục đặt nó.
+Distinguish **temporary files** from **critical files**. A staging file may need to survive restarts if a long-running job must resume; a generated report might be reproducible from source data yet still need to be retained per SLA to avoid expensive recomputation. Persistence policy depends on the consequence of data loss, not just the directory where the file sits.
 
-## 6. Java NIO.2: đọc, ghi và thao tác đường dẫn
+## 6. Java NIO.2: Reading, Writing, and Path Operations
 
-Java hiện đại ưu tiên các API trong `java.nio.file` và `java.nio.channels` hơn các thao tác cũ với `java.io.File` cho nhiều yêu cầu về đường dẫn, tùy chọn I/O và xử lý lỗi.
+Modern Java prefers APIs in `java.nio.file` and `java.nio.channels` over legacy `java.io.File` operations for many path, I/O option, and error-handling needs.
 
-### 6.1. Đọc một tệp văn bản nhỏ bằng UTF-8
+### 6.1. Reading a Small Text File as UTF-8
 
 ```java
 import java.io.IOException;
@@ -190,16 +190,16 @@ import java.nio.file.Path;
 public final class DocumentReader {
     public static String readSmallText(Path storageRoot, String fileName)
             throws IOException {
-        // Chỉ minh họa khi fileName do server tạo và đã được xác thực.
+        // Illustrative only when fileName is server-generated and validated.
         Path file = storageRoot.resolve(fileName);
         return Files.readString(file, StandardCharsets.UTF_8);
     }
 }
 ```
 
-`Files.readString` đọc toàn bộ nội dung vào bộ nhớ: phù hợp với tệp có kích thước nhỏ và đã được giới hạn. Với tệp lớn, dùng stream hoặc `FileChannel`/`InputStream` và xử lý theo khối để tránh sử dụng RAM tỷ lệ với toàn bộ kích thước tệp.
+`Files.readString` loads the entire content into memory: suitable for small, size-bounded files. For large files, use streams or `FileChannel`/`InputStream` and process in chunks to avoid consuming RAM proportional to the full file size.
 
-### 6.2. Ghi tệp mới đơn giản
+### 6.2. Simple New File Creation
 
 ```java
 import java.io.IOException;
@@ -223,11 +223,11 @@ public final class NewFileWriter {
 }
 ```
 
-`CREATE_NEW` làm thao tác tạo mới thất bại nếu đích tồn tại, thay vì vô tình ghi đè. Đây là công cụ hữu ích cho trường hợp tạo một tên mới, nhưng **không phải** giao thức “ghi bản hoàn chỉnh rồi công bố”: một reader khác vẫn có thể thấy tệp đã tạo trong khi writer chưa ghi xong. Để công bố nội dung nhất quán theo một đường dẫn, cần thiết kế staging rồi chuyển tên.
+`CREATE_NEW` fails creation if the target already exists rather than silently overwriting it. This is useful when creating a new name, but it is **not** a "write complete copy then publish" protocol: another reader can still observe the created file before the writer finishes writing. To publish consistent content at a path, design a staging write followed by a rename.
 
-### 6.3. Ghi qua tệp tạm và chuyển tên nguyên tử
+### 6.3. Writing via a Temporary File and Atomic Rename
 
-Một phương án thường dùng là ghi nội dung hoàn chỉnh vào tệp tạm **trong cùng thư mục/tệp hệ thống** rồi thử chuyển bằng `ATOMIC_MOVE`.
+A common pattern is writing complete content to a temporary file **in the same directory/filesystem** and then attempting to move it with `ATOMIC_MOVE`.
 
 ```java
 import java.io.IOException;
@@ -243,8 +243,8 @@ import java.util.Objects;
 public final class SnapshotFileWriter {
     private SnapshotFileWriter() {}
 
-    // Đòi hỏi thư mục đã được ứng dụng bảo vệ và chỉ một writer
-    // được phép công bố cùng một tên tệp.
+    // Requires an application-protected directory and only one writer
+    // permitted to publish the same file name.
     public static void publish(
             Path trustedDirectory,
             String serverGeneratedFileName,
@@ -271,8 +271,8 @@ public final class SnapshotFileWriter {
                 channel.force(true);
             }
 
-            // Không hạ cấp âm thầm sang một move không nguyên tử.
-            // Nếu không được hỗ trợ, ngoại lệ sẽ đi lên caller.
+            // Do not silently fall back to a non-atomic move.
+            // If unsupported, the exception propagates to the caller.
             Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE);
             moved = true;
         } catch (AtomicMoveNotSupportedException e) {
@@ -286,18 +286,18 @@ public final class SnapshotFileWriter {
 }
 ```
 
-**Phạm vi bảo đảm và giới hạn của ví dụ:**
+**Guarantee scope and limitations of the example:**
 
-- Tệp tạm được tạo cùng thư mục với đích để giảm nguy cơ chuyển qua hai filesystem, nhưng **không bảo đảm mọi provider hỗ trợ `ATOMIC_MOVE`**.
-- Với `ATOMIC_MOVE`, cách xử lý **nếu đích đã tồn tại** có thể phụ thuộc filesystem/provider; không được xem ví dụ này là giao thức “không bao giờ overwrite” hoặc CAS. Ứng dụng phải quy định rõ writer duy nhất, chính sách cập nhật và kiểm tra provider đích.
-- `FileChannel.force(true)` yêu cầu đẩy nội dung và metadata tệp xuống thiết bị theo bảo đảm mà hệ điều hành/provider hỗ trợ; **không tự bảo đảm thay đổi entry của thư mục đã bền vững** sau mất điện.
-- Java chuẩn không cung cấp một giao thức `fsync` thư mục thống nhất cho mọi nền tảng. Khi cần cam kết chống mất dữ liệu ở mức cao, phải kiểm chứng trên hệ điều hành/filesystem mục tiêu hoặc dùng tầng lưu trữ có giao thức durability rõ ràng.
-- Đọc từ đường dẫn đích khi `ATOMIC_MOVE` thành công thường thấy một phiên bản hoàn chỉnh ở phía trước hoặc phía sau move; điều đó **không tạo transaction nguyên tử qua hai hay nhiều tệp**.
-- Hàm này chỉ thực hiện thao tác với nội dung tệp. Nó không xử lý quyền truy cập nghiệp vụ, quota, lock writer, checksum, version hay cập nhật metadata ngoài tệp.
+- The temporary file is created in the same directory as the target to reduce the risk of moving across two filesystems, though **not every provider is guaranteed to support `ATOMIC_MOVE`**.
+- With `ATOMIC_MOVE`, behavior **when the target already exists** can depend on the filesystem/provider; do not treat this example as a "never overwrite" or CAS protocol. The application must clearly define a single writer, update policy, and test the target provider.
+- `FileChannel.force(true)` requests flushing file contents and metadata to the device according to OS/provider guarantees; it **does not automatically guarantee that directory entry changes are durable** after a power loss.
+- Standard Java does not provide a uniform cross-platform directory `fsync` API. When strong data-loss prevention is required, verify on the target OS/filesystem or use a storage layer with an explicit durability protocol.
+- Reading from the target path when `ATOMIC_MOVE` succeeds typically observes either a complete pre-move or post-move version; that **does not create an atomic transaction across two or more files**.
+- This method only operates on file contents. It does not handle business authorization, quotas, writer locks, checksums, versions, or external metadata updates.
 
-Một lần `Files.writeString(path, newContent)` trực tiếp lên tệp hiện có có thể để reader nhìn thấy nội dung một phần hoặc tệp bị truncate nếu tiến trình chết giữa chừng. Vì thế, khi reader cần xem snapshot nhất quán, phải cân nhắc cách công bố phiên bản mới thay vì sửa tại chỗ.
+Calling `Files.writeString(path, newContent)` directly on an existing file can expose partial content or a truncated file to readers if the process crashes midway. Therefore, when readers require a consistent snapshot, consider publishing a new version instead of mutating in place.
 
-### 6.4. Đọc dữ liệu lớn theo luồng
+### 6.4. Streaming Large Data
 
 ```java
 import java.io.IOException;
@@ -320,52 +320,52 @@ public final class StreamReader {
 }
 ```
 
-Phần lớn API stream không bảo đảm các thay đổi đồng thời ở writer sẽ được reader nhìn thấy theo một snapshot nhất quán. Nếu dữ liệu không bất biến, cần giao thức phiên bản, lock phù hợp hoặc chuyển tệp mới rồi công bố theo quy tắc.
+Most streaming APIs do not guarantee that concurrent writer modifications will be seen by readers as a consistent snapshot. If data is not immutable, you need a versioning protocol, appropriate locking, or publishing a new file according to defined rules.
 
-Để đọc một thư mục cực lớn, cân nhắc `DirectoryStream` thay vì `Files.list` rồi gom tất cả vào bộ nhớ; luôn đóng `DirectoryStream` và stream từ `Files.list`. Khi dùng `Files.walk` cũng phải đóng stream và tránh tải toàn bộ cây nếu không cần.
+To read an extremely large directory, consider `DirectoryStream` instead of `Files.list` collected into memory; always close `DirectoryStream` and streams returned by `Files.list`. When using `Files.walk`, close the stream as well and avoid traversing the whole tree if unnecessary.
 
-## 7. Atomicity, durability và nhất quán: ba câu hỏi khác nhau
+## 7. Atomicity, Durability, and Consistency: Three Distinct Questions
 
-**Atomicity:** reader có thấy tệp hoàn chỉnh hay một phần? Có thể cập nhật nhiều tệp cùng lúc như một đơn vị không?
+**Atomicity:** does a reader see a complete file or a partial one? Can multiple files be updated together as a single unit?
 
-**Durability:** nếu API báo ghi thành công rồi mất điện, dữ liệu có chắc chắn tồn tại sau khởi động lại không?
+**Durability:** if an API reports a successful write and power fails, is the data guaranteed to survive after restart?
 
-**Consistency:** nội dung và các tham chiếu nghiệp vụ có hợp lệ với nhau không, kể cả khi nhiều người/tiến trình ghi đồng thời?
+**Consistency:** are the contents and business references valid with respect to each other, even under concurrent writers/processes?
 
-Một thao tác đổi tên nguyên tử có thể giúp reader không thấy nội dung đang ghi dở, nhưng chưa đồng nghĩa với commit bền vững hay với giao dịch ACID giữa các tệp.
+An atomic rename can prevent readers from seeing partially written content, but it does not equal a durable commit or an ACID transaction across files.
 
-| Tình huống | Khả năng xảy ra | Thiết kế cần xem xét |
+| Scenario | Likely Outcome | Design Consideration |
 | --- | --- | --- |
-| Tiến trình chết khi ghi trực tiếp | Tệp bị cắt hoặc chứa dữ liệu một phần | Ghi staging và công bố bản hoàn chỉnh |
-| Tiến trình chết trước atomic move | Tệp đích cũ còn, tệp tạm bị bỏ lại | Dọn staging theo quy trình recovery |
-| Tiến trình chết sau move nhưng trước khi ổn định metadata | Khả năng phục hồi phụ thuộc filesystem/durability | Phối hợp flush nội dung và metadata theo bảo đảm nền tảng |
-| Hai writer cùng cập nhật một path | Writer sau có thể ghi đè tác dụng writer trước | Single writer, khóa hoặc version/CAS |
-| Đổi hai tệp `order` và `inventory` | Chỉ một tệp được cập nhật khi lỗi giữa hai bước | Database transaction hoặc log phục hồi |
-| File có nhưng index/DB metadata chưa ghi | Dữ liệu mồ côi, khó truy xuất | Quy trình reconciliation và dọn file mồ côi |
-| DB metadata có nhưng file chưa tồn tại | Broken reference | Công bố file trước khi commit tham chiếu hoặc dùng trạng thái pending |
+| Process crashes during direct write | File truncated or contains partial data | Write to staging and publish complete copy |
+| Process crashes before atomic move | Old target remains; temp file left behind | Clean up staging via recovery procedure |
+| Process crashes after move but before metadata stabilizes | Recoverability depends on filesystem/durability | Coordinate content and metadata flushing per platform guarantees |
+| Two writers update the same path | Later writer may overwrite earlier writer's changes | Single writer, locking, or version/CAS |
+| Updating two files `order` and `inventory` | Only one file updated if failure occurs between steps | Database transaction or recovery log |
+| File exists but index/DB metadata not written | Orphaned data, hard to locate | Reconciliation and orphan-file cleanup process |
+| DB metadata exists but file does not | Broken reference | Publish file before committing reference or use pending state |
 
-### Không có transaction đa tệp mặc định
+### No Default Multi-File Transactions
 
-Giả sử chức năng chuyển tiền lưu hai file:
+Suppose a funds transfer feature stores two files:
 
 ```text
 accounts/A.json : balance = 100
 accounts/B.json : balance =  50
 
-Chuyển 20 từ A sang B:
-    ghi A: 80
-    ghi B: 70
+Transfer 20 from A to B:
+    write A: 80
+    write B: 70
 ```
 
-Nếu crash giữa hai bước, tổng tiền sai. Hai lần move nguyên tử độc lập **không tạo thành một transaction**. Để đạt bảo đảm tương đương, ta phải thiết kế write-ahead log, protocol commit, khôi phục và kiểm soát cạnh tranh — phần lớn là công việc mà một hệ quản trị giao dịch đã giải quyết.
+If a crash occurs between the two steps, the total balance is wrong. Two independent atomic moves **do not form a transaction**. To achieve equivalent guarantees, you must design a write-ahead log, commit protocol, recovery, and concurrency control—most of which a transactional database management system already solves.
 
-**Kết luận thiết kế:** dữ liệu như số dư, thanh toán, tồn kho hoặc ràng buộc qua nhiều bản ghi thường phù hợp hơn với cơ sở dữ liệu có transaction. Lưu file vẫn hữu ích cho snapshot, blob, report, batch và artifact nếu ranh giới nhất quán được xác định rõ.
+**Design takeaway:** data such as balances, payments, inventory, or multi-record constraints usually fit a transactional database better. File storage remains useful for snapshots, blobs, reports, batches, and artifacts when consistency boundaries are clearly defined.
 
-## 8. File append-only: hiệu quả ghi và bài toán phục hồi
+## 8. Append-Only Files: Write Efficiency and Recovery Challenges
 
-Thay vì sửa lại tệp, ứng dụng có thể **nối thêm** sự kiện. Cách này hợp với log audit, ingestion hoặc các luồng dữ liệu tuần tự.
+Instead of modifying files in place, an application can **append** events. This fits audit logs, ingestion, or sequential data streams.
 
-Ví dụ một event log:
+Example event log:
 
 ```text
 seq=1001 | order=O-41 | type=CREATED | payload=...
@@ -373,7 +373,7 @@ seq=1002 | order=O-41 | type=PAID    | payload=...
 seq=1003 | order=O-42 | type=CREATED | payload=...
 ```
 
-Nhưng log thực tế cần một **định dạng bản ghi có ranh giới chắc chắn**:
+However, a production log needs a **record format with explicit boundaries**:
 
 ```text
 [magic][format_version][payload_length][sequence][payload][checksum]
@@ -381,46 +381,46 @@ Nhưng log thực tế cần một **định dạng bản ghi có ranh giới ch
 ...
 ```
 
-Khi khởi động lại:
+On restart:
 
-1. Quét từ checkpoint hoặc đoạn đã xác nhận.
-2. Xác thực header, độ dài và checksum của từng record.
-3. Nếu record cuối bị cắt do crash, chỉ công nhận các record hoàn chỉnh theo quy tắc.
-4. Xác định offset hợp lệ cuối và xử lý đoạn tail chưa hoàn tất.
-5. Phát lại event theo sequence với consumer có khả năng idempotent.
+1. Scan from a checkpoint or already-confirmed segment.
+2. Validate the header, length, and checksum of each record.
+3. If the last record was truncated by a crash, accept only complete records according to the rules.
+4. Identify the last valid offset and handle the incomplete tail.
+5. Replay events in sequence order with an idempotent consumer.
 
-**Không** mặc định mỗi câu gọi `APPEND` là một record nguyên tử đối với mọi filesystem và mọi kích thước ghi. Có thể xảy ra partial write, dữ liệu đến từ nhiều writer xen kẽ hoặc log bị lỗi do sự cố thiết bị.
+**Do not** assume every `APPEND` call writes an atomic record across all filesystems and write sizes. Partial writes, interleaved data from multiple writers, or log corruption from device failures can occur.
 
-Để vận hành lâu dài cần thêm:
+Long-term operation also requires:
 
-- Rotation theo kích thước/thời gian và quy ước tên segment.
-- Checkpoint hoặc snapshot để không phải replay từ đầu vĩnh viễn.
-- Cơ chế phát hiện record trùng và version schema.
-- Giới hạn số tệp, quota và retention.
-- Kiểm soát số writer; một writer tuần tự thường dễ bảo đảm thứ tự hơn.
-- Backup/copy nhất quán các segment và checkpoint đi kèm.
+- Size/time-based rotation and segment naming conventions.
+- Checkpoints or snapshots to avoid replaying from the beginning forever.
+- Duplicate-record detection and schema versioning.
+- File count limits, quotas, and retention policies.
+- Controlling the number of writers; a single sequential writer usually makes ordering easier to guarantee.
+- Consistent backups/copies of segments alongside their corresponding checkpoints.
 
-Nếu ứng dụng bắt đầu tự xây index, transaction, compaction, concurrency và recovery phức tạp trên một log, nên đánh giá liệu một database hoặc event platform có phù hợp hơn.
+If the application starts building custom indexes, transactions, compaction, concurrency control, and complex recovery on top of a log, evaluate whether a database or event platform is a better fit.
 
-## 9. Đồng thời và khóa truy cập
+## 9. Concurrency and Access Locking
 
-**Nhiều reader, một writer** là tình huống tương đối dễ: writer xuất bản snapshot mới, reader dùng phiên bản đã hoàn chỉnh. **Nhiều writer cùng một tệp** phức tạp hơn nhiều.
+**Multiple readers, single writer** is relatively straightforward: the writer publishes a new snapshot, and readers consume the completed version. **Multiple writers to the same file** is much more complex.
 
-### 9.1. Khóa tệp trong Java
+### 9.1. File Locking in Java
 
-Java có `FileChannel.lock()` và `tryLock()` để yêu cầu lock vùng tệp. Tuy nhiên:
+Java provides `FileChannel.lock()` and `tryLock()` to request file region locks. However:
 
-- Lock có thể mang tính tư vấn (*advisory*) hoặc chịu quy định đặc biệt của hệ điều hành/provider.
-- Không phải mọi tiến trình hoặc thư viện đều bắt buộc tôn trọng lock như nhau.
-- Semantics trên network filesystem và giữa các máy có thể khác local filesystem.
-- Lock của file không tự động bảo đảm nhất quán của metadata bên trong một DB khác.
-- Nếu crash, hệ điều hành thường giải phóng lock của process, nhưng trạng thái nghiệp vụ vẫn có thể ghi dở.
+- Locks may be *advisory* or subject to OS/provider-specific rules.
+- Not all processes or libraries are forced to honor locks in the same way.
+- Semantics on network filesystems and across machines can differ from local filesystems.
+- A file lock does not automatically guarantee consistency with metadata inside a separate DB.
+- On crash, the OS typically releases the process's lock, but business state may still be partially written.
 
-Với nhiều JVM hoặc nhiều máy cùng xử lý một tài liệu, cần xác định cơ chế sở hữu writer có thể kiểm chứng, chẳng hạn một service duy nhất sở hữu việc ghi, queue tuần tự, hay hệ quản trị có transaction/conditional update. Không xem `synchronized` trong một JVM là khóa toàn hệ thống.
+With multiple JVMs or machines processing the same document, establish a verifiable writer-ownership mechanism, such as a single owning writer service, a sequential queue, or a storage system with transactions/conditional updates. Do not treat `synchronized` inside one JVM as a system-wide lock.
 
-### 9.2. Optimistic concurrency với version
+### 9.2. Optimistic Concurrency with Versions
 
-Một tệp JSON có thể mang `version`:
+A JSON file can carry a `version`:
 
 ```json
 {
@@ -431,145 +431,145 @@ Một tệp JSON có thể mang `version`:
 }
 ```
 
-Khi client đọc version 7 và muốn ghi version 8, server phải bảo đảm **không ai đã commit version khác** giữa lúc kiểm tra và lúc công bố. Chỉ so sánh version rồi `Files.move` không đủ ngăn race của hai writer. Một **compare-and-swap** đáng tin cậy đòi hỏi khóa phù hợp hoặc cơ chế lưu trữ hỗ trợ điều kiện cập nhật nguyên tử.
+When a client reads version 7 and wants to write version 8, the server must guarantee **no one else committed another version** between the check and publication. Simply comparing the version and calling `Files.move` does not prevent a race between two writers. A reliable **compare-and-swap** requires proper locking or a storage mechanism that supports atomic conditional updates.
 
-Khi có hai cập nhật hợp lệ nhưng trái thứ tự, cần phân biệt `entityId` (cùng bản ghi), `version` (trạng thái mới hơn) và `messageId` (sự kiện giao lại). Một event log chỉ chứa cùng `entityId` không được bỏ toàn bộ các sự kiện sau của thực thể đó.
+When two valid updates arrive out of order, distinguish `entityId` (same record), `version` (newer state), and `messageId` (redelivered event). An event log containing only `entityId` must not discard all subsequent events for that entity.
 
-### 9.3. Tệp trên nhiều máy
+### 9.3. Files Across Multiple Machines
 
-Nếu nhiều instance Java dùng thư mục local riêng, chúng **không chia sẻ dữ liệu**. Nếu chuyển sang shared filesystem, phải đánh giá:
+If multiple Java instances use separate local directories, they **do not share data**. If moving to a shared filesystem, evaluate:
 
-- Cache consistency của client, lock và thứ tự nhìn thấy thay đổi.
-- Hành vi khi một node mất mạng hoặc mount bị lỗi.
-- Sự khác nhau giữa xử lý lỗi tạm thời và lỗi ghi chưa rõ kết quả.
-- Giới hạn IOPS, throughput và số connection/client.
-- Cơ chế split-brain khi hai instance đều nghĩ mình là writer hợp lệ.
+- Client cache consistency, locking, and visibility order of changes.
+- Behavior when a node loses network connectivity or a mount fails.
+- The difference between handling transient errors and writes with unknown outcomes.
+- IOPS, throughput, and connection/client limits.
+- Split-brain handling when two instances both believe they are valid writers.
 
-Chọn shared mount vì “cùng đường dẫn trên mọi máy” không tự giải quyết đồng thời hay độ bền của nghiệp vụ.
+Choosing a shared mount simply for "the same path on every machine" does not solve concurrency or business durability by itself.
 
-## 10. Bảo vệ đường dẫn và nội dung
+## 10. Protecting Paths and Content
 
-Lưu tệp là một bề mặt tấn công phổ biến. Người dùng có thể kiểm soát tên upload, tên export, file path hoặc nội dung tệp.
+File storage is a common attack surface. Users may control upload names, export names, file paths, or file contents.
 
-### 10.1. Path traversal và liên kết tượng trưng
+### 10.1. Path Traversal and Symbolic Links
 
-Không làm thế này với đầu vào chưa tin cậy:
+Never do this with untrusted input:
 
 ```java
 Path destination = Path.of("/srv/app-data/uploads", userSuppliedName);
 Files.write(destination, bytes);
 ```
 
-Một tên như `../../secrets.txt` hoặc đường dẫn tuyệt đối có thể thoát khỏi thư mục lưu trữ dự kiến, tùy API và cách ghép path. Giải pháp nền tảng:
+A name such as `../../secrets.txt` or an absolute path can escape the intended storage directory depending on the API and path joining. Fundamental defenses:
 
-1. Đặt **storage root đáng tin cậy** ngoài vùng web được phục vụ trực tiếp.
-2. Dùng ID do server cấp làm tên vật lý; lưu tên gốc như metadata đã kiểm tra.
-3. Xác thực hoặc allowlist ký tự/định dạng, chuẩn hóa path và kiểm tra path nằm trong root.
-4. Không đi theo symlink do bên không tin cậy kiểm soát; chú ý hard link và cuộc đua **time-of-check/time-of-use**.
-5. Giới hạn quyền của tiến trình và filesystem; không cho user thao túng cấu trúc thư mục gốc.
-6. Với mức bảo mật cao hoặc đối thủ có quyền chỉnh sửa cây thư mục, dùng cơ chế thao tác dựa trên directory handle/`SecureDirectoryStream` nếu provider hỗ trợ hoặc dùng tầng lưu trữ được thiết kế riêng.
+1. Place the **trusted storage root** outside directly served web directories.
+2. Use server-generated IDs as physical names; store original names as validated metadata.
+3. Validate or allowlist characters/formats, normalize paths, and verify the path stays within the root.
+4. Do not follow symlinks controlled by untrusted parties; watch out for hard links and **time-of-check/time-of-use** races.
+5. Restrict process and filesystem permissions; do not allow users to manipulate the root directory structure.
+6. For high security or adversaries with directory-tree modification access, use directory-handle-based operations/`SecureDirectoryStream` if supported by the provider, or a dedicated storage layer.
 
-`Path.normalize()` và `startsWith(root)` giúp chặn nhiều trường hợp traversal ở mức chuỗi, **nhưng không tự ngăn** một symlink bên dưới root trỏ ra ngoài hoặc bị thay đổi sau kiểm tra. `toRealPath` cũng có giới hạn nếu thực hiện check rồi thao tác ở bước khác. Cần kết hợp kiểm soát quyền và cơ chế truy cập phù hợp.
+`Path.normalize()` and `startsWith(root)` block many string-level traversal cases, **but do not by themselves prevent** a symlink under the root from pointing outside or changing after the check. `toRealPath` also has limits if checking and acting happen in separate steps. Combine permission controls with appropriate access mechanisms.
 
-### 10.2. Giới hạn tài nguyên của upload
+### 10.2. Upload Resource Limits
 
-- Xác định size cap **trước và trong** quá trình stream; không tin chỉ vào `Content-Length`.
-- Giới hạn quota theo tenant/job và số tệp được phép.
-- Kiểm tra định dạng từ nội dung khi cần; không tin đuôi `.pdf` hoặc MIME client khai báo.
-- Cảnh giác file nén có thể giải nén thành dữ liệu rất lớn; xử lý ZIP entry path an toàn.
-- Quét/kiểm tra tệp theo yêu cầu sản phẩm trước khi công bố.
-- Không log nội dung nhạy cảm hoặc đường dẫn chứa thông tin định danh không cần thiết.
+- Enforce size caps **before and during** streaming; do not trust `Content-Length` alone.
+- Limit quotas per tenant/job and maximum file counts.
+- Inspect file format from actual content when needed; do not trust `.pdf` extensions or client-declared MIME types.
+- Beware compressed archives that decompress into huge data; validate ZIP entry paths safely.
+- Scan/inspect files per product requirements before publishing.
+- Do not log sensitive contents or paths containing unnecessary identifying information.
 
-### 10.3. Quyền truy cập và mã hóa
+### 10.3. Access Control and Encryption
 
-Ứng dụng phải thực thi quyền ở **cả tầng nghiệp vụ và hệ thống tệp**. Một đường dẫn có thể đoán không đồng nghĩa được phép đọc. Với tệp có dữ liệu cá nhân hoặc thanh toán, xem xét mã hóa lưu trữ, mã hóa truyền tải, vòng đời khóa, audit, quyền tối thiểu và chính sách retention.
+Applications must enforce authorization at **both the business layer and filesystem layer**. A guessable path does not imply read permission. For files containing personal or payment data, consider encryption at rest, encryption in transit, key lifecycle, auditing, least privilege, and retention policies.
 
-Khi phục vụ file download, server nên tra cứu metadata và kiểm tra quyền với `documentId` trước khi mở file; không cung cấp cơ chế tải một đường dẫn tự do từ phía client.
+When serving file downloads, the server should look up metadata and verify authorization by `documentId` before opening the file; never expose an endpoint that downloads an arbitrary client-supplied path.
 
-## 11. Hiệu năng, mở rộng và chi phí
+## 11. Performance, Scaling, and Cost
 
-Hệ thống tệp có thể rất nhanh cho **đọc/ghi tuần tự tệp lớn**, nhưng không phải mọi kiểu truy cập đều có chi phí như nhau.
+Filesystems can be very fast for **sequential reads/writes of large files**, but not all access patterns have equal cost.
 
-| Mẫu truy cập | Điểm mạnh | Rủi ro thường gặp |
+| Access Pattern | Strengths | Common Risks |
 | --- | --- | --- |
-| Đọc một tệp lớn tuần tự | Throughput tốt, hỗ trợ stream | Tốn I/O và bandwidth nếu đọc quá nhiều không cần thiết |
-| Nhiều tệp nhỏ, mở/đóng liên tục | Dễ tổ chức theo object | Metadata lookup, inode, file handle và latency tăng |
-| Tìm theo thuộc tính bên trong file | Đơn giản khi ít file | Phải quét toàn bộ hoặc tự xây index |
-| Ghi nối tiếp một log | Ít seek hơn nhiều ghi rời rạc | Ghi dở, chia segment, đồng thời, recovery |
-| Cập nhật ngẫu nhiên file lớn | Có thể hỗ trợ qua channel | Khó giữ snapshot nhất quán, write amplification |
-| Liệt kê thư mục cực lớn | Có API directory iteration | Latency và chi phí metadata lớn; không có query index tự nhiên |
-| Ghi qua mạng | Có thể chia sẻ dữ liệu giữa máy | Latency mạng, lock, retry và trạng thái ghi không chắc chắn |
+| Sequential read of one large file | Good throughput, streaming friendly | Wastes I/O and bandwidth if reading too much unnecessarily |
+| Many small files, frequent open/close | Easy object-like organization | Metadata lookups, inodes, file handles, and latency grow |
+| Searching by attributes inside files | Simple when file count is small | Must scan everything or build custom indexes |
+| Appending to a log | Fewer seeks than scattered writes | Partial writes, segment splitting, concurrency, recovery |
+| Random updates to a large file | Supported via channels | Hard to keep consistent snapshots, write amplification |
+| Listing huge directories | Directory iteration APIs exist | High latency and metadata cost; no native query index |
+| Writing over the network | Enables sharing across machines | Network latency, locking, retries, and uncertain write outcomes |
 
-Các chỉ số nên đo:
+Metrics to measure:
 
-- Kích thước tệp trung bình, p95 và phân bố tệp rất nhỏ/rất lớn.
-- Số lượng file trên mỗi directory; số file được mở đồng thời.
-- IOPS, throughput, latency đọc/ghi/fsync và % dung lượng đĩa đã dùng.
-- CPU và thời gian serialize/deserialize; chi phí nén/mã hóa.
-- Thời gian scan, backup, restore và số tệp cần kiểm tra sau lỗi.
-- Tốc độ tạo/xóa file và độ trễ của job dọn.
-- Với hệ thống tệp mạng: latency, thời gian treo I/O, lỗi mount và cache consistency.
+- Average and p95 file size, and distribution of very small/very large files.
+- Files per directory; concurrently open files.
+- IOPS, throughput, read/write/fsync latency, and % disk usage.
+- CPU and serialization/deserialization time; compression/encryption overhead.
+- Scan, backup, and restore times, and number of files requiring verification after failures.
+- File creation/deletion rate and cleanup job lag.
+- For network filesystems: latency, I/O stalls, mount errors, and cache consistency.
 
-### Khi dung lượng tăng
+### As Storage Grows
 
-Dung lượng lưu thực tế bao gồm không chỉ payload mà còn metadata filesystem, bản tạm, phiên bản cũ, index tự quản lý, snapshot/backup và dự phòng thao tác rewrite. Với nhiều tệp nhỏ, metadata có thể là phần đáng kể. Một cấu trúc tệp trên SSD vẫn cần headroom cho ghi mới, rotation, compaction, staging và khôi phục.
+Actual storage consumption includes not just payload bytes, but also filesystem metadata, temporary copies, old versions, self-managed indexes, snapshots/backups, and headroom for rewrite operations. With many small files, metadata can become a significant fraction. A file layout on SSD still needs headroom for new writes, rotation, compaction, staging, and recovery.
 
-Ví dụ nếu mỗi ngày tạo 100.000 tệp nhỏ, sau một năm sẽ có khoảng **36,5 triệu tệp** trước khi xóa. Tổ chức theo bucket giảm số entry trong một thư mục nhưng **không xóa chi phí tổng số đối tượng**, thời gian backup hay yêu cầu tìm kiếm.
+For instance, creating 100,000 small files per day yields roughly **36.5 million files** after one year before deletion. Bucketing reduces entries per directory, **but does not eliminate total object overhead**, backup duration, or search requirements.
 
-### Chọn tệp riêng hay gói nhiều bản ghi
+### Choosing Individual Files vs. Packing Multiple Records
 
-- Nhiều tệp riêng: cập nhật từng đối tượng đơn giản hơn, nhưng có overhead mở/đóng và metadata.
-- Một tệp lớn: đọc/ghi batch thuận lợi, nhưng sửa một bản ghi có thể cần tái ghi hoặc duy trì index.
-- Segment log cố định kích thước: cân bằng quản lý file với đọc/ghi tuần tự; thêm compaction/replay.
-- Blob trong database: được quản lý gần metadata transaction, nhưng ảnh hưởng dung lượng DB, replication và backup.
-- Object storage: thích hợp cho file lớn hoặc số lượng object rất lớn, nhưng có mô hình API, consistency và phí GET/PUT/egress khác filesystem.
+- Many individual files: simpler per-object updates, but open/close and metadata overhead.
+- One large file: favorable for batch reads/writes, but editing one record may require rewriting or maintaining an index.
+- Fixed-size log segments: balances file management with sequential I/O; adds compaction/replay.
+- Blobs in a database: managed close to transactional metadata, but impacts DB size, replication, and backups.
+- Object storage: well suited for large files or huge object counts, but has a different API, consistency model, and GET/PUT/egress pricing than a filesystem.
 
-Quyết định nên dựa trên workload thực, retention, SLO, khả năng phục hồi và tổng chi phí vận hành, không chỉ số byte lưu được.
+Base the decision on actual workload, retention, SLOs, recoverability, and total operational cost—not just stored bytes.
 
-## 12. Backup, phục hồi và tính toàn vẹn
+## 12. Backup, Recovery, and Integrity
 
-Copy toàn bộ một cây thư mục đang có writer hoạt động **không mặc định tạo snapshot nhất quán**. Giữa lúc copy hai tệp, writer có thể đã cập nhật bản thứ nhất và chưa cập nhật bản thứ hai. Vì vậy, chiến lược backup phải phù hợp với cách file được công bố và quan hệ metadata.
+Copying an entire directory tree while writers are active **does not automatically produce a consistent snapshot**. Between copying two files, a writer may update the first and not yet update the second. Backup strategies must match how files are published and how metadata relates to them.
 
-### 12.1. Các lựa chọn sao lưu
+### 12.1. Backup Options
 
-| Phương án | Ưu điểm | Giới hạn |
+| Option | Advantages | Limitations |
 | --- | --- | --- |
-| Tạm dừng writer rồi copy | Trạng thái dễ xác định | Tạo gián đoạn, không phù hợp với dữ liệu lớn |
-| Snapshot ở tầng filesystem/volume | Có thể chụp trạng thái tại một thời điểm | Cần kiểm tra tính nhất quán ứng dụng và flushing |
-| Lưu immutable file/version | Backup phần mới, có thể đối chiếu checksum | Phải quản lý manifest, retention và garbage collection |
-| Ghi log và checkpoint | Có thể replay sự kiện và khôi phục theo đoạn | Giao thức phức tạp, cần bảo vệ log/checkpoint đồng bộ |
-| Backup qua dịch vụ chuyên dụng | Theo lịch, mã hóa, version, chính sách giữ | Phải kiểm tra quyền, giới hạn và restore thực tế |
+| Pause writers then copy | Well-defined state | Causes downtime; unsuitable for large datasets |
+| Filesystem/volume-level snapshot | Can capture point-in-time state | Must verify application consistency and flushing |
+| Store immutable files/versions | Incremental backups, checksum verification | Must manage manifests, retention, and garbage collection |
+| Log and checkpointing | Can replay events and recover by segment | Complex protocol; logs and checkpoints must be protected together |
+| Dedicated backup service | Scheduled, encrypted, versioned, retention policies | Must verify permissions, limits, and actual restores |
 
-Nếu metadata nằm trong database còn nội dung nằm trên filesystem, cần xác định **điểm nhất quán giữa hai kho**. Có thể dùng trạng thái `PENDING → AVAILABLE`, đối soát và dọn object mồ côi, hoặc checkpoint/snapshot có sự phối hợp của cả hai.
+If metadata lives in a database and content lives on a filesystem, define the **consistency point between both stores**. You can use states like `PENDING → AVAILABLE`, reconciliation and orphan cleanup, or coordinated checkpoints/snapshots across both.
 
-### 12.2. Checksum và kiểm chứng
+### 12.2. Checksums and Verification
 
-Có thể tính checksum (ví dụ SHA-256) của nội dung khi ghi và lưu cùng metadata. Khi đọc hoặc di chuyển, dùng checksum để phát hiện dữ liệu bị thay đổi ngoài ý muốn. Cần phân biệt:
+Compute checksums (e.g., SHA-256) on write and store them with metadata. On read or migration, verify checksums to detect unintended corruption. Distinguish:
 
-- **Checksum** phát hiện sai khác dữ liệu nhưng không bảo đảm người sửa dữ liệu là ai.
-- **Chữ ký số/HMAC** có thể hỗ trợ xác thực nguồn/tính toàn vẹn chống sửa có chủ đích khi khóa được quản lý an toàn.
-- **Mã hóa** bảo vệ bí mật dữ liệu; tùy phương án, cần thêm xác thực tính toàn vẹn bằng authenticated encryption.
+- **Checksum:** detects data alteration, but does not prove who modified the data.
+- **Digital signature/HMAC:** supports origin authenticity and tamper resistance when keys are securely managed.
+- **Encryption:** protects confidentiality; depending on the scheme, add integrity authentication via authenticated encryption.
 
-Checksum không thay thế backup: khi file mất hoàn toàn, checksum chỉ cho biết có sự cố chứ không khôi phục được nội dung.
+Checksums do not replace backups: if a file is completely lost, a checksum only tells you there is a problem—it cannot restore the content.
 
-### 12.3. Recovery sau sự cố
+### 12.3. Post-Failure Recovery
 
-Một quy trình khởi động có thể:
+A startup procedure might:
 
-1. Quét tệp staging còn lại, phân loại theo job/TTL và trạng thái đã ghi.
-2. Kiểm tra các file đã công bố với metadata và checksum khi cần.
-3. Phát hiện tham chiếu đến file không tồn tại và file mồ côi.
-4. Nếu có append-only log, xác định record cuối hợp lệ và checkpoint tương ứng.
-5. Đối soát với nguồn nghiệp vụ, replay hoặc restore theo quy tắc.
-6. Ghi log audit phục hồi và báo lỗi khi không thể xác định trạng thái chính xác.
+1. Scan remaining staging files and classify them by job/TTL and recorded state.
+2. Verify published files against metadata and checksums as needed.
+3. Detect broken references to missing files and orphaned files.
+4. If an append-only log exists, identify the last valid record and corresponding checkpoint.
+5. Reconcile against business sources, replay, or restore according to policy.
+6. Write recovery audit logs and raise errors when exact state cannot be determined.
 
-**RPO** là mức mất dữ liệu tối đa chấp nhận được; **RTO** là thời gian khôi phục tối đa chấp nhận được. Backup mỗi ngày không đủ để cam kết RPO vài phút nếu không có cơ chế ghi liên tục bổ sung. Muốn đáp ứng RTO phải thử restore trên khối lượng dữ liệu thực; thời gian copy hàng triệu file nhỏ có thể khác đáng kể so với một file có cùng tổng byte.
+**RPO** is the maximum acceptable data loss; **RTO** is the maximum acceptable recovery time. Daily backups cannot meet an RPO of a few minutes without supplemental continuous recording. To meet RTO, test restores on realistic data volumes; copying millions of small files can take dramatically longer than copying one file of the same total byte size.
 
-## 13. Tiến hóa định dạng và schema trong tệp
+## 13. Format and Schema Evolution in Files
 
-Khi ứng dụng mới đọc tệp do phiên bản cũ tạo, phải có cơ chế nhận biết định dạng. Không nên đổi tên trường JSON hoặc thay cách mã hóa rồi giả định mọi file cũ sẽ tự tương thích.
+When a new application reads files produced by an older version, it must have a mechanism to identify the format. Do not rename JSON fields or change encoding and assume old files remain compatible automatically.
 
-Ví dụ snapshot JSON:
+Example JSON snapshot:
 
 ```json
 {
@@ -583,139 +583,139 @@ Ví dụ snapshot JSON:
 }
 ```
 
-Trong hệ thống thực, `contentSha256` phải là hash thực của file và `blobPath` cần được xác thực theo root tin cậy, hoặc được tạo từ ID thay vì nhận tự do từ client. Đường dẫn lưu trong metadata có thể là một tham chiếu tương đối để hỗ trợ di chuyển volume.
+In a real system, `contentSha256` must be the real hash of the file and `blobPath` must be validated against a trusted root or derived from the ID rather than accepted freely from a client. Paths stored in metadata can be relative references to support volume migration.
 
-Một chiến lược nâng cấp:
+An upgrade strategy:
 
-1. Đọc `schemaVersion` rồi chọn parser/adapter thích hợp.
-2. Migrate khi đọc hoặc chạy batch chuyển đổi có checkpoint.
-3. Ghi tệp mới dưới version mới, dùng staging và kiểm tra checksum.
-4. Duy trì khả năng rollback hoặc đọc phiên bản cũ trong thời gian triển khai.
-5. Sau khi kiểm chứng, dọn bản cũ theo retention; không xóa bản gốc trước khi xác nhận việc chuyển đổi.
+1. Read `schemaVersion` and select the appropriate parser/adapter.
+2. Migrate on read or run a checkpointed batch conversion.
+3. Write new files under the new version using staging and checksum verification.
+4. Maintain rollback capability or read compatibility for old versions during rollout.
+5. After verification, clean up old versions per retention policy; never delete originals before confirming conversion.
 
-Nếu dữ liệu pháp lý hoặc kế toán yêu cầu giữ bản đã ký/đã chốt, không nên âm thầm sửa nội dung cũ để “migrate” mà không có bằng chứng và chính sách được phê duyệt.
+If legal or accounting data requires retaining signed/finalized copies, do not silently modify old contents to "migrate" them without an audit trail and approved policy.
 
-## 14. So sánh lưu tệp với các mô hình persistence khác
+## 14. Comparing File Storage with Other Persistence Models
 
-| Tiêu chí | File + directory | Relational database | Object storage |
+| Criterion | File + Directory | Relational Database | Object Storage |
 | --- | --- | --- | --- |
-| Đơn vị lưu | Byte/file và path | Row/table/transaction | Object và key |
-| Truy vấn theo nhiều thuộc tính | Cần scan/index riêng | SQL, index, join | Thường qua key hoặc metadata/index bổ sung |
-| Cập nhật nhiều thực thể atomically | Không có mặc định | Có transaction ACID trong phạm vi hỗ trợ | Thường không có transaction đa object theo kiểu SQL |
-| Truy cập tuần tự file lớn | Thuận lợi | Có thể làm, tùy schema và engine | Phù hợp stream/download object |
-| Nhiều máy truy cập | Cần shared filesystem và semantics rõ | Qua server/cluster DB | Qua API dịch vụ, phù hợp phân tán |
-| Schema validation | Tự triển khai | DDL, constraints, transaction | Tự triển khai hoặc dựa vào metadata |
-| Backup/restore | Phụ thuộc snapshot/chiến lược ứng dụng | Có công cụ phục hồi riêng của DB | Có versioning/lifecycle tùy dịch vụ |
-| Concurrent writes | Cần lock/giao thức riêng | Có isolation và concurrency control | Phụ thuộc ETag/precondition và tính năng provider |
-| Phí vận hành | Rẻ khi đơn giản; có thể tốn khi tự xây DB | Compute, storage, tuning, vận hành | Storage, requests, network, retrieval |
+| Storage unit | Bytes/file and path | Row/table/transaction | Object and key |
+| Multi-attribute queries | Requires scans/custom indexes | SQL, indexes, joins | Typically by key or supplemental metadata/index |
+| Atomic multi-entity updates | Not provided by default | ACID transactions within supported scope | Typically no SQL-style multi-object transactions |
+| Sequential large-file access | Favorable | Possible, depending on schema and engine | Well suited for streaming/downloading objects |
+| Multi-machine access | Requires shared filesystem with clear semantics | Via DB server/cluster | Via service API, suited for distributed access |
+| Schema validation | Self-implemented | DDL, constraints, transactions | Self-implemented or metadata-driven |
+| Backup/restore | Depends on snapshots/application strategy | Dedicated DB recovery tools | Versioning/lifecycle depending on service |
+| Concurrent writes | Requires custom locks/protocols | Isolation and concurrency control | Depends on ETags/preconditions and provider features |
+| Operational cost | Cheap when simple; expensive if rebuilding DB features | Compute, storage, tuning, operations | Storage, requests, network, retrieval |
 
-Không có mô hình nào “tốt nhất” trong mọi hoàn cảnh. Có thể giữ **metadata và trạng thái nghiệp vụ trong database**, còn file nhị phân trong object storage hoặc volume; cache/index/report có vòng đời riêng. Quan trọng là xác định **nguồn chân lý**, ranh giới transaction và cách sửa sai khi một hệ thống cập nhật thành công còn hệ khác thất bại.
+No single model is "best" in all scenarios. You can keep **metadata and business state in a database** and binary files in object storage or a volume; caches, indexes, and reports have their own lifecycles. What matters is defining the **source of truth**, transaction boundaries, and remediation when one system succeeds and another fails.
 
-### Khi nào file/directory là lựa chọn hợp lý?
+### When Is File/Directory a Reasonable Choice?
 
-- Tệp cấu hình, artifact build, export, snapshot hoặc dữ liệu nhập theo batch.
-- Sản phẩm nhỏ với một writer và mô hình truy xuất chủ yếu theo tên/ID.
-- File kích thước lớn được xử lý theo luồng.
-- Dữ liệu staging hay kết quả sinh ra có thể tái tạo.
-- Ứng dụng offline hoặc công cụ nội bộ cần dễ kiểm tra nội dung.
+- Configuration files, build artifacts, exports, snapshots, or batch import data.
+- Small products with a single writer and access patterns primarily by name/ID.
+- Large files processed via streaming.
+- Staging data or reproducible generated outputs.
+- Offline applications or internal tools needing easy inspection of contents.
 
-### Khi nào cần cân nhắc database?
+### When Should You Consider a Database?
 
-- Nhiều người ghi và thay đổi trạng thái liên quan nhau.
-- Ràng buộc duy nhất, khóa ngoại và giao dịch nhiều bản ghi là thiết yếu.
-- Truy vấn phức tạp, tìm kiếm theo nhiều cột, phân trang và tổng hợp thường xuyên.
-- Cần khóa, isolation, kiểm soát đồng thời và lịch sử thay đổi có quy tắc.
-- Phục hồi theo thời điểm, replication và quyền truy cập ở cấp dữ liệu được yêu cầu.
+- Multiple writers mutating interrelated state.
+- Unique constraints, foreign keys, and multi-record transactions are essential.
+- Complex queries, multi-column search, pagination, and frequent aggregations.
+- Locking, isolation, concurrency control, and structured change history are required.
+- Point-in-time recovery, replication, and data-level access control are needed.
 
-Có thể bắt đầu với file nếu yêu cầu đơn giản, nhưng cần nhận biết dấu hiệu phải chuyển kiến trúc **trước** khi tích tụ hàng loạt chỉ mục và cơ chế transaction tự xây.
+You can start with files when requirements are simple, but recognize the signs to evolve the architecture **before** accumulating custom indexes and homegrown transaction mechanisms.
 
-## 15. Tình huống thiết kế: quản lý tài liệu đính kèm cho đơn hàng Java
+## 15. Design Scenario: Managing Order Attachments in Java
 
-Yêu cầu: khách hàng tải lên hóa đơn PDF, chỉ chủ đơn hoặc nhân viên có quyền mới xem được; ứng dụng có nhiều instance; cần chống file trùng, có khả năng dọn dữ liệu dở dang và backup.
+Requirements: customers upload PDF invoices; only the order owner or authorized staff may view them; the application runs multiple instances; duplicate files must be prevented; incomplete data cleanup and backups are needed.
 
-Thiết kế một phương án có thể xem xét:
+One design option to consider:
 
 ```text
-1. API nhận upload:
-   - xác thực người dùng và quyền trên order_id
-   - cấp document_id do server tạo
-   - stream vào vùng staging có giới hạn dung lượng
+1. Upload API:
+   - authenticate user and authorize access to order_id
+   - assign server-generated document_id
+   - stream into size-bounded staging area
 
-2. Worker kiểm tra:
-   - MIME/content hợp lệ, giới hạn kích thước, mã độc nếu cần
-   - tính checksum và ghi metadata trạng thái PENDING
+2. Validation worker:
+   - verify MIME/content, size limits, malware scan if needed
+   - compute checksum and record metadata with PENDING status
 
-3. Công bố nội dung:
-   - publish thành một blob bất biến theo document_id + revision
-   - kiểm tra kết quả ghi/độ bền theo contract của storage
-   - cập nhật metadata trong DB sang AVAILABLE
+3. Content publication:
+   - publish as an immutable blob by document_id + revision
+   - verify write outcome/durability per storage contract
+   - update DB metadata to AVAILABLE
 
 4. Download:
-   - tra cứu document_id, kiểm tra quyền nghiệp vụ
-   - stream blob tới client hoặc cấp quyền truy cập tạm thời có hạn
-   - ghi audit theo chính sách
+   - look up document_id, verify business authorization
+   - stream blob to client or grant short-lived scoped access
+   - record audit log per policy
 
 5. Recovery & lifecycle:
-   - đối soát PENDING quá hạn và blob mồ côi
-   - archive/xóa theo retention của đơn và quyền riêng tư
-   - backup metadata và blob với điểm nhất quán phù hợp
+   - reconcile expired PENDING records and orphaned blobs
+   - archive/delete per order retention and privacy rules
+   - back up metadata and blobs at coordinated consistency points
 ```
 
-Mô hình này không tuyên bố commit DB và publish blob là một transaction ACID. Nó xử lý **trạng thái trung gian và đối soát** để khôi phục khi một bước thành công còn bước kia lỗi. Nếu tệp được lưu trên volume cục bộ, mỗi instance có thể không nhìn thấy cùng dữ liệu; cần dùng storage dùng chung với semantics rõ ràng hoặc bố trí một service sở hữu việc ghi.
+This design does not claim that committing the DB and publishing the blob form one ACID transaction. It uses **intermediate states and reconciliation** to recover when one step succeeds and the other fails. If files were stored on local volumes, separate instances would not see the same data; use shared storage with clear semantics or designate a single owning writer service.
 
-### Một số câu hỏi cần trả lời trước triển khai
+### Questions to Answer Before Implementation
 
-| Câu hỏi | Tại sao quan trọng |
+| Question | Why It Matters |
 | --- | --- |
-| File có thể thay đổi sau khi AVAILABLE? | Quyết định immutable blob, revision và cache invalidation |
-| Khi DB commit nhưng file thất bại? | Cần trạng thái PENDING/FAILED và retry |
-| Khi file thành công nhưng DB lỗi? | Cần dọn orphan hoặc tìm lại bằng document ID |
-| Khi nhiều instance cùng upload cùng tài liệu? | Cần idempotency và ràng buộc nghiệp vụ, không chỉ tên file |
-| Khi file chứa thông tin nhạy cảm? | Cần authz, mã hóa, audit, retention và xử lý xóa |
-| Khi dữ liệu tăng lên hàng triệu file? | Cần partition/bucket, metadata index, backup và chi phí inode |
-| Khi restore metadata và blob từ hai thời điểm khác nhau? | Cần quy trình reconciliation và điểm khôi phục nhất quán |
+| Can a file change after becoming `AVAILABLE`? | Determines immutable blobs, revisions, and cache invalidation |
+| What if DB commits but file write fails? | Requires `PENDING`/`FAILED` states and retries |
+| What if file succeeds but DB fails? | Requires orphan cleanup or lookup by `document_id` |
+| What if multiple instances upload the same document? | Requires idempotency and business constraints, not just file names |
+| What if files contain sensitive data? | Requires authz, encryption, audit, retention, and deletion handling |
+| What if data grows to millions of files? | Requires partitioning/bucketing, metadata indexes, backups, and inode management |
+| What if metadata and blobs are restored from different timestamps? | Requires reconciliation and consistent recovery points |
 
-## 16. Những sai lầm thường gặp
+## 16. Common Pitfalls
 
-**1. Dùng đường dẫn do người dùng nhập trực tiếp.** Dễ gây path traversal, ghi đè tài liệu hoặc tiết lộ dữ liệu. Hãy dùng server-generated ID và ranh giới quyền truy cập.
+**1. Using user-supplied paths directly.** Leads to path traversal, overwriting documents, or data leaks. Use server-generated IDs and strict access boundaries.
 
-**2. Xem “đã gọi write” là đã bền vững.** Buffered I/O, page cache và crash khiến kết quả khác mong đợi. Xác định mức durability và kiểm chứng `force`/snapshot trên storage thực tế.
+**2. Treating "write returned" as durable.** Buffered I/O, page cache, and crashes defy expectations. Define durability requirements and verify `force`/snapshots on actual storage.
 
-**3. Coi `ATOMIC_MOVE` là transaction toàn bộ hệ thống.** Nó chỉ có phạm vi một thao tác move và phụ thuộc provider; không cam kết nhất quán hai tệp hoặc metadata ở DB.
+**3. Treating `ATOMIC_MOVE` as a system-wide transaction.** It only scopes a single move operation and depends on the provider; it does not guarantee consistency across two files or DB metadata.
 
-**4. Kiểm tra file không tồn tại rồi mới tạo mà thiếu cơ chế cạnh tranh.** Hai writer có thể cùng vượt qua bước kiểm tra. Dùng `CREATE_NEW` cho tạo mới khi phù hợp; với update cần lock hoặc version/CAS đáng tin cậy.
+**4. Checking file non-existence before creating without concurrency control.** Two writers can pass the check simultaneously. Use `CREATE_NEW` for new files where appropriate; for updates use reliable locks or version/CAS.
 
-**5. Lưu một thực thể bằng tên có thể thay đổi.** Đổi tên khách hàng làm mất liên kết hoặc tạo bản sao. Dùng ID ổn định và metadata riêng.
+**5. Keying an entity by a mutable name.** Renaming a customer breaks links or creates duplicates. Use stable IDs and separate metadata.
 
-**6. Dùng một thư mục chứa hàng triệu tệp rồi quét khi tìm kiếm.** Metadata và thao tác backup có thể trở thành nút thắt. Chia bucket và duy trì index theo nhu cầu.
+**6. Placing millions of files in one directory and scanning to search.** Metadata and backups become bottlenecks. Use buckets and maintain indexes as needed.
 
-**7. Không đóng stream hoặc channel.** Rò rỉ handle, khóa và tài nguyên. Dùng `try-with-resources`, giới hạn truy cập đồng thời.
+**7. Failing to close streams or channels.** Leaks handles, locks, and resources. Use `try-with-resources` and bound concurrent access.
 
-**8. Sao lưu bằng cách copy khi writer đang sửa file mà không có snapshot nhất quán.** Kết quả có thể chứa các phiên bản lệch nhau. Cần checkpoint/ảnh chụp và diễn tập restore.
+**8. Backing up by copying while writers mutate files without a consistent snapshot.** Produces skewed, mismatched versions. Use checkpoints/snapshots and rehearse restores.
 
-**9. Coi mọi filesystem có lock và rename giống nhau.** Mount mạng và OS có thể khác rõ rệt; phải kiểm thử đúng môi trường.
+**9. Assuming all filesystems behave identically for locking and renames.** Network mounts and OSes differ substantially; test on the real target environment.
 
-**10. Xem checksum là bảo mật đầy đủ.** Hash kiểm tra nội dung, nhưng không xác thực người gửi hoặc thay thế mã hóa/ủy quyền.
+**10. Treating checksums as complete security.** Hashes verify content integrity against accidental corruption, but do not authenticate senders or replace encryption/authorization.
 
-**11. Sửa file JSON lịch sử theo schema mới mà không lưu version.** Có thể mất khả năng đọc dữ liệu cũ hoặc đổi ý nghĩa chứng từ. Thiết kế migration có version và kiểm chứng.
+**11. Modifying historical JSON files to fit new schemas without versioning.** Can break old readers or alter legal/business meaning of documents. Design versioned, verified migrations.
 
-**12. Không tính chi phí vận hành.** Một giải pháp “chỉ là ghi file” có thể dần cần index, lock, log, backup, recovery và cơ chế tìm kiếm phức tạp hơn một DB được quản lý tốt.
+**12. Ignoring operational cost.** A "just write files" solution can gradually accumulate indexes, locks, logs, backups, recovery, and search logic more complex than a well-managed database.
 
-## 17. Câu hỏi tự kiểm tra và bài tập
+## 17. Self-Check Questions and Exercises
 
-1. Tại sao đường dẫn file không phải định danh nghiệp vụ ổn định của một thực thể?
-2. Khi nào nên chọn một thực thể trên một file, khi nào nên chọn append-only log có nhiều record?
-3. Vì sao một lần ghi tệp trực tiếp có thể để lại nội dung không hoàn chỉnh khi tiến trình chết?
-4. `Files.move(..., ATOMIC_MOVE)` có và không có những bảo đảm gì?
-5. Tại sao `FileChannel.force(true)` chưa đủ để kết luận một lần rename chắc chắn sống qua mất điện?
-6. Nếu hai writer cùng đọc version 7 rồi đều ghi version 8, kiểm tra version đơn giản có ngăn lost update không?
-7. Vì sao `Path.normalize()` và `startsWith(root)` vẫn chưa đủ để chống một cây symlink do attacker kiểm soát?
-8. Một bộ backup chứa tệp và metadata nhưng được sao từ hai thời điểm khác nhau có thể gây lỗi gì?
-9. Tại sao giữ hàng triệu tệp vài KB có thể khác về chi phí và hiệu năng so với vài tệp lớn có cùng tổng byte?
-10. Những trường hợp nào buộc bạn chọn transactional database thay vì xây nhiều giao thức ghi file?
-11. Khi phục hồi event log, làm thế nào xác định record cuối hợp lệ và xử lý đuôi bị ghi dở?
-12. Nếu một hệ thống phải hỗ trợ cả file đính kèm và trạng thái đơn hàng, nên xác định nguồn chân lý ở đâu và cách đối soát thế nào?
+1. Why is a file path not a stable business identifier for an entity?
+2. When should you choose one entity per file vs. an append-only log with multiple records?
+3. Why can a direct file write leave incomplete content if the process crashes?
+4. What guarantees does `Files.move(..., ATOMIC_MOVE)` provide, and what does it not guarantee?
+5. Why is `FileChannel.force(true)` insufficient to conclude that a rename will survive power loss?
+6. If two writers both read version 7 and write version 8, does a naive version check prevent a lost update?
+7. Why are `Path.normalize()` and `startsWith(root)` insufficient against a symlink tree controlled by an attacker?
+8. What errors can occur if a backup contains files and metadata copied at two different points in time?
+9. Why can storing millions of multi-kilobyte files differ in cost and performance from a few large files with the same total bytes?
+10. Which scenarios compel you to choose a transactional database rather than building multiple file-writing protocols?
+11. When recovering an event log, how do you identify the last valid record and handle a partially written tail?
+12. If a system must support both attached files and order status, where should the source of truth live and how should reconciliation work?
 
-**Bài tập thực hành:** thiết kế một ứng dụng Java xuất báo cáo PDF theo yêu cầu. Dùng `reportId` do server sinh, phân chia thư mục theo ngày hoặc ID, tệp tạm, trạng thái job, giới hạn lưu trữ, cơ chế tải theo quyền và quy tắc dọn sau 30 ngày. Viết bảng xử lý cho các sự cố: crash khi đang ghi, writer trùng job, mất tệp nhưng metadata còn, và backup phục hồi lệch thời điểm. Sau đó nêu lý do liệu metadata job nên được quản lý trong một DB hay trong các tệp manifest.
+**Hands-on exercise:** design a Java application that exports PDF reports on demand. Use a server-generated `reportId`, partition directories by date or ID, use temporary files, track job states, enforce storage limits, provide authorized downloads, and clean up after 30 days. Write a failure-handling matrix for: crash during write, duplicate job writer, missing file with metadata present, and time-skewed backup restore. Then explain why job metadata should be managed in a DB vs. manifest files.
 
-Lưu trữ bằng tệp và thư mục là một mô hình persistence thực dụng khi **đơn vị truy cập rõ ràng**, quy tắc ghi đơn giản và cơ chế khôi phục có thể kiểm chứng. Khi bài toán mở rộng sang cập nhật nhiều thực thể, tìm kiếm phức tạp, nhiều writer, giao dịch hay phục hồi chính xác theo thời điểm, ứng dụng phải bổ sung những bảo đảm mà hệ thống tệp không cung cấp mặc định. Hiểu ranh giới này giúp thiết kế Java chọn đúng chỗ cho tệp, metadata, chỉ mục và dữ liệu nghiệp vụ, đồng thời kiểm soát bảo mật, hiệu năng, chi phí và độ bền dữ liệu.
+Storing with files and directories is a pragmatic persistence model when **the unit of access is clear**, write rules are simple, and recovery mechanisms are verifiable. When the problem expands to multi-entity updates, complex searches, multiple writers, transactions, or precise point-in-time recovery, the application must add guarantees that the filesystem does not provide by default. Understanding this boundary helps Java designs place files, metadata, indexes, and business data in the right places while controlling security, performance, cost, and data durability.

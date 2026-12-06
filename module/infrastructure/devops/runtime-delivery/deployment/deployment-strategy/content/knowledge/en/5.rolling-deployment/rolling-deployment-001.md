@@ -1,80 +1,80 @@
-# Hiểu cơ chế thay từng nhóm instance bằng Rolling Update
+# Understanding Instance Group Replacement with Rolling Update
 
-Trong module `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`, Rolling Update là chiến lược thay thế phiên bản đang chạy theo từng nhóm nhỏ. Thay vì dừng toàn bộ phiên bản cũ rồi mới khởi động phiên bản mới, hệ thống lần lượt tạo instance mới, kiểm tra khả năng phục vụ, đưa chúng vào nhận lưu lượng rồi mới giảm số instance cũ.
+In the `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY` module, Rolling Update is a strategy that replaces running instances in small batches. Instead of stopping the entire old version before starting the new version, the system sequentially creates new instances, verifies their ability to serve traffic, brings them into rotation, and only then scales down the old instances.
 
-Cơ chế này giúp duy trì năng lực phục vụ trong suốt quá trình phát hành nếu nhóm cấu hình đủ replica, tài nguyên, health check và giới hạn rollout phù hợp. Nó cũng tạo khoảng thời gian phiên bản cũ và mới cùng tồn tại. Vì vậy, ứng dụng, API và dữ liệu phải tương thích trong giai đoạn chuyển tiếp; chỉ có Pod mới ở trạng thái `Ready` chưa đủ để chứng minh bản phát hành an toàn.
+This mechanism helps maintain serving capacity throughout the release if the team configures sufficient replicas, resources, health checks, and appropriate rollout limits. It also creates a period where the old and new versions coexist. Therefore, the application, API, and data must remain compatible during the transition; having new Pods in the `Ready` state alone is not enough to prove that a release is safe.
 
-Bài học tập trung vào cách controller thay từng nhóm instance, ý nghĩa của `maxSurge` và `maxUnavailable`, cách Kubernetes đưa Pod vào hoặc rút Pod khỏi luồng lưu lượng, cách theo dõi tiến trình và xử lý khi rollout không đạt yêu cầu. Các nguyên tắc tương tự cũng được áp dụng khi thay VM hoặc instance trong nhóm máy chủ trên cloud.
+This lesson focuses on how the controller replaces instance groups, the meaning of `maxSurge` and `maxUnavailable`, how Kubernetes adds Pods to or removes Pods from the traffic path, how to monitor progress, and how to handle rollouts that fail to meet requirements. Similar principles also apply when replacing VMs or instances in a cloud server group.
 
-## 1. Rolling Update hoạt động như thế nào?
+## 1. How Does Rolling Update Work?
 
-Rolling Update (triển khai cuốn chiếu) chia quá trình cập nhật thành nhiều đợt. Trong một đợt, hệ thống tạo một số instance chạy phiên bản mới, chờ chúng vượt qua điều kiện sức khỏe, sau đó mới loại bỏ một số instance cũ. Chu trình tiếp tục cho đến khi toàn bộ instance chạy phiên bản mới.
+Rolling Update divides the update process into multiple batches. In each batch, the system creates a number of instances running the new version, waits for them to pass health conditions, and only then removes a number of old instances. This cycle continues until all instances are running the new version.
 
-Trong Kubernetes, đối tượng `Deployment` quản lý các `ReplicaSet`. Khi cập nhật Pod template, Deployment tạo ReplicaSet mới cho phiên bản mới và điều chỉnh số replica giữa ReplicaSet mới với các ReplicaSet cũ. ReplicaSet mới tạo Pod mới; ReplicaSet cũ giảm dần số Pod. Controller liên tục đối chiếu trạng thái thực tế với trạng thái mong muốn, nên rollout là một quá trình bất đồng bộ chứ không phải một lệnh thay thế tất cả Pod ngay lập tức.
+In Kubernetes, a `Deployment` object manages `ReplicaSet` objects. When the Pod template is updated, the Deployment creates a new ReplicaSet for the new version and adjusts replica counts between the new ReplicaSet and the old ReplicaSets. The new ReplicaSet creates new Pods; the old ReplicaSet gradually scales down its Pods. The controller continuously reconciles the actual state with the desired state, so a rollout is an asynchronous process rather than an immediate command to replace all Pods at once.
 
-Ví dụ một dịch vụ có sáu replica `v1`. Khi phát hành `v2`, quá trình có thể diễn ra như sau:
+Consider a service with six `v1` replicas. When releasing `v2`, the process can proceed as follows:
 
-1. Deployment tạo ReplicaSet cho `v2` và khởi động một nhóm Pod mới.
-2. Pod mới tải image, khởi động ứng dụng và thực hiện startup/readiness check.
-3. Khi Pod đạt trạng thái đủ điều kiện phục vụ, nó được đưa vào danh sách endpoint phù hợp của Service.
-4. Controller giảm một phần Pod `v1` theo giới hạn rollout.
-5. Các bước tạo Pod mới, chờ sẵn sàng và giảm Pod cũ lặp lại theo từng đợt.
-6. Khi hoàn tất, ReplicaSet `v2` có đủ sáu replica mong muốn và các ReplicaSet cũ được scale về 0.
+1. The Deployment creates a ReplicaSet for `v2` and starts a batch of new Pods.
+2. New Pods pull the image, start the application, and run startup/readiness checks.
+3. Once a Pod meets the serving conditions, it is added to the matching endpoint list of the Service.
+4. The controller scales down a portion of `v1` Pods according to the rollout limits.
+5. The steps of creating new Pods, waiting for readiness, and scaling down old Pods repeat in batches.
+6. Upon completion, the `v2` ReplicaSet has all six desired replicas and the old ReplicaSets are scaled down to 0.
 
 ```mermaid
 flowchart TD
-    A[Deployment nhận Pod template mới] --> B[Tạo hoặc scale ReplicaSet mới]
-    B --> C[Khởi động nhóm Pod phiên bản mới]
-    C --> D{Pod vượt startup và readiness?}
-    D -- Chưa --> E[Giữ Pod cũ, điều tra lỗi]
+    A[Deployment receives new Pod template] --> B[Create or scale new ReplicaSet]
+    B --> C[Start new version Pod batch]
+    C --> D{Do Pods pass startup and readiness?}
+    D -- Not yet --> E[Keep old Pods, investigate errors]
     E --> D
-    D -- Rồi --> F[Đưa Pod mới vào endpoint phục vụ]
-    F --> G[Giảm một phần Pod phiên bản cũ]
-    G --> H{Đã thay hết Pod cũ?}
-    H -- Chưa --> C
-    H -- Rồi --> I[Hoàn tất rollout]
+    D -- Yes --> F[Add new Pods to serving endpoints]
+    F --> G[Scale down a portion of old version Pods]
+    G --> H{Are all old Pods replaced?}
+    H -- Not yet --> C
+    H -- Yes --> I[Rollout complete]
 ```
 
-Điểm quan trọng là Pod mới phải sẵn sàng trước khi hệ thống loại bỏ quá nhiều năng lực cũ. Nếu Pod mới không thể khởi động, không vượt qua readiness probe hoặc không được scheduler đặt lên node, rollout có thể dừng ở trạng thái một phần. Đây là hành vi bảo vệ: controller không cần tiếp tục thay instance khi điều kiện tiến triển chưa đạt.
+The key point is that new Pods must be ready before the system removes too much old capacity. If new Pods fail to start, fail the readiness probe, or cannot be scheduled onto nodes, the rollout can pause in a partial state. This is protective behavior: the controller does not continue replacing instances when progression conditions are not met.
 
-## 2. Hai tham số quyết định kích thước mỗi đợt
+## 2. Two Parameters That Determine Batch Size
 
-Với Deployment dùng chiến lược `RollingUpdate`, hai tham số điều khiển mức song song và mức thiếu hụt năng lực là:
+For a Deployment using the `RollingUpdate` strategy, the two parameters controlling concurrency and capacity deficit are:
 
-- `maxSurge`: số Pod tối đa được phép vượt quá số replica mong muốn trong quá trình cập nhật. Giá trị này cho phép tạo Pod mới trước khi xóa Pod cũ.
-- `maxUnavailable`: số Pod tối đa có thể không khả dụng so với số replica mong muốn trong quá trình cập nhật. Giá trị này xác định mức năng lực phục vụ có thể tạm thời thiếu hụt.
+- `maxSurge`: the maximum number of Pods allowed above the desired replica count during an update. This value allows creating new Pods before deleting old Pods.
+- `maxUnavailable`: the maximum number of Pods that can be unavailable relative to the desired replica count during an update. This value determines how much serving capacity can be temporarily missing.
 
-Giả sử Deployment có `replicas: 6`, `maxSurge: 2` và `maxUnavailable: 1`:
+Suppose a Deployment has `replicas: 6`, `maxSurge: 2`, and `maxUnavailable: 1`:
 
-| Giới hạn | Cách hiểu trong rollout | Giá trị ví dụ |
+| Limit | Meaning during rollout | Example value |
 |---|---|---:|
-| Replica mong muốn | Số Pod cần có khi rollout hoàn tất | 6 |
-| Tổng Pod tối đa | Replica mong muốn cộng `maxSurge` | 8 |
-| Số Pod khả dụng tối thiểu theo giới hạn rollout | Replica mong muốn trừ `maxUnavailable` | 5 |
+| Desired replicas | Number of Pods required when the rollout completes | 6 |
+| Maximum total Pods | Desired replicas plus `maxSurge` | 8 |
+| Minimum available Pods under rollout limit | Desired replicas minus `maxUnavailable` | 5 |
 
-Controller có thể tạo tối đa tám Pod trong giai đoạn chuyển tiếp, đồng thời phải giữ ít nhất năm Pod khả dụng theo giới hạn của Deployment. Con số này là giới hạn rollout, không phải cam kết rằng mọi request đều thành công: ứng dụng vẫn có thể trả lỗi, Pod có thể quá tải hoặc một phụ thuộc như database có thể gặp sự cố.
+The controller can create up to eight Pods during the transition while keeping at least five Pods available under the Deployment's limits. This number is a rollout limit, not a guarantee that every request succeeds: the application may still return errors, Pods may become overloaded, or a dependency such as a database may fail.
 
-### 2.1. Chọn `maxSurge`
+### 2.1. Choosing `maxSurge`
 
-`maxSurge` càng lớn thì có thể tạo nhiều Pod mới cùng lúc, nhờ đó rút ngắn thời gian rollout. Đổi lại, cluster phải có đủ CPU, memory, IP, quota và dung lượng node cho các Pod tăng thêm. Pod mới cũng có thể làm tăng kết nối database, tải cache hoặc số request đến dịch vụ phụ thuộc.
+A larger `maxSurge` allows creating more new Pods concurrently, thereby shortening rollout duration. In return, the cluster must have enough CPU, memory, IPs, quotas, and node capacity for the extra Pods. New Pods can also increase database connections, cache load, or requests to dependent services.
 
-Nếu cluster chỉ vừa đủ chỗ cho sáu Pod mà cấu hình `maxSurge: 2`, hai Pod mới có thể ở trạng thái `Pending`. Rollout sẽ chậm hoặc không tiến triển cho đến khi có tài nguyên. Cần tính cả `requests`, giới hạn node, quota namespace, khả năng autoscale và thời gian node mới sẵn sàng.
+If the cluster only has room for six Pods and `maxSurge: 2` is configured, two new Pods may remain in the `Pending` state. The rollout will slow down or fail to progress until resources become available. You must account for `requests`, node limits, namespace quotas, autoscaling capability, and the time required for new nodes to become ready.
 
-### 2.2. Chọn `maxUnavailable`
+### 2.2. Choosing `maxUnavailable`
 
-`maxUnavailable` càng lớn thì controller càng có thể giảm Pod cũ sớm hơn, giảm nhu cầu chạy thêm Pod mới nhưng cũng làm giảm năng lực phục vụ trong quá trình cập nhật. Giá trị `0` yêu cầu giữ đủ số Pod khả dụng theo replica mong muốn; khi đó cần có khả năng tạo Pod mới trước khi giảm Pod cũ, thường phải đặt `maxSurge` lớn hơn 0.
+A larger `maxUnavailable` allows the controller to scale down old Pods earlier, reducing the need to run extra new Pods, but it also reduces serving capacity during the update. A value of `0` requires maintaining the full desired number of available Pods; in that case, the system must be able to create new Pods before scaling down old ones, which usually requires setting `maxSurge` greater than 0.
 
-Nếu đặt `maxUnavailable` cao, dịch vụ có thể còn quá ít Pod để đáp ứng tải đỉnh dù rollout vẫn tuân thủ cấu hình. Hãy chọn giá trị dựa trên năng lực dự phòng, SLO, lưu lượng thực tế và thời gian khởi động của ứng dụng.
+If `maxUnavailable` is set too high, the service may have too few Pods left to handle peak load even though the rollout complies with the configuration. Choose the value based on headroom capacity, SLOs, actual traffic, and application startup time.
 
-### 2.3. Dùng số nguyên hay phần trăm?
+### 2.3. Using Integers or Percentages?
 
-Kubernetes cho phép khai báo số nguyên hoặc phần trăm. Khi dùng phần trăm, `maxSurge` được làm tròn lên, còn `maxUnavailable` được làm tròn xuống. Với sáu replica, `maxSurge: 25%` tương đương tối đa hai Pod tăng thêm; `maxUnavailable: 25%` tương đương một Pod không khả dụng.
+Kubernetes supports specifying integers or percentages. When using percentages, `maxSurge` is rounded up, while `maxUnavailable` is rounded down. With six replicas, `maxSurge: 25%` equals at most two additional Pods; `maxUnavailable: 25%` equals one unavailable Pod.
 
-Không được đặt cả `maxSurge` và `maxUnavailable` bằng 0 vì controller sẽ không có cách tạo Pod mới hoặc giải phóng chỗ để tiến trình cập nhật đi tiếp. Hãy xem cấu hình thực tế sau khi tính làm tròn, nhất là với workload có ít replica.
+Both `maxSurge` and `maxUnavailable` cannot be set to 0 simultaneously because the controller would have no way to create new Pods or free up capacity to advance the update. Review the effective numbers after rounding, especially for workloads with few replicas.
 
-## 3. Ví dụ cấu hình Kubernetes Deployment
+## 3. Kubernetes Deployment Configuration Example
 
-Manifest sau minh họa một dịch vụ có sáu replica, cập nhật tối đa hai Pod vượt mức mong muốn và cho phép tối đa một Pod không khả dụng. Các probe giúp phân biệt khởi động, khả năng nhận lưu lượng và tình trạng tiến trình.
+The following manifest illustrates a service with six replicas, updating with at most two Pods above the desired count and allowing at most one Pod to be unavailable. Probes distinguish startup, traffic readiness, and process health.
 
 ```yaml
 apiVersion: apps/v1
@@ -132,186 +132,186 @@ spec:
               memory: 512Mi
 ```
 
-Các trường cần hiểu:
+Key fields to understand:
 
-- `strategy.type: RollingUpdate` chọn cơ chế thay thế cuốn chiếu.
-- `maxSurge` và `maxUnavailable` đặt giới hạn cho số Pod tăng thêm và số Pod không khả dụng.
-- `minReadySeconds` yêu cầu Pod duy trì trạng thái Ready liên tục trong khoảng thời gian chỉ định trước khi được tính là Available cho tiến trình rollout.
-- `progressDeadlineSeconds` đặt thời gian tối đa Deployment được phép không có tiến triển trước khi báo điều kiện `ProgressDeadlineExceeded`.
-- `revisionHistoryLimit` quy định số ReplicaSet revision cũ được giữ lại để hỗ trợ xem lịch sử và rollback.
-- `terminationGracePeriodSeconds` cho ứng dụng thời gian kết thúc có kiểm soát khi Pod bị dừng.
-- `startupProbe`, `readinessProbe` và `livenessProbe` có mục đích khác nhau, không nên dùng thay thế lẫn nhau.
+- `strategy.type: RollingUpdate` selects the rolling replacement mechanism.
+- `maxSurge` and `maxUnavailable` set the limits for extra Pods and unavailable Pods.
+- `minReadySeconds` requires a Pod to remain Ready continuously for the specified duration before being counted as Available for rollout progression.
+- `progressDeadlineSeconds` sets the maximum time a Deployment is allowed to make no progress before reporting the `ProgressDeadlineExceeded` condition.
+- `revisionHistoryLimit` specifies how many old ReplicaSet revisions are retained to support history inspection and rollback.
+- `terminationGracePeriodSeconds` gives the application time to shut down gracefully when a Pod is stopped.
+- `startupProbe`, `readinessProbe`, and `livenessProbe` serve distinct purposes and should not be used interchangeably.
 
-Đây là cấu hình minh họa. Đường dẫn health endpoint, số replica, tài nguyên, thời gian probe và giới hạn rollout phải được điều chỉnh theo ứng dụng. Không sao chép các con số vào production khi chưa kiểm tra thời gian khởi động và năng lực thực tế.
+This is an illustrative configuration. Health endpoint paths, replica counts, resources, probe timings, and rollout limits must be tuned to the application. Do not copy these numbers into production without verifying actual startup time and capacity.
 
-## 4. Health check quyết định Pod mới có được nhận lưu lượng
+## 4. Health Checks Determine Whether New Pods Receive Traffic
 
-Rolling Update dựa vào trạng thái khả dụng của Pod để quyết định có thể tiếp tục giảm Pod cũ hay chưa. Ba loại probe thường dùng trong Kubernetes có vai trò riêng:
+Rolling Update relies on Pod availability status to decide whether it can continue scaling down old Pods. The three probe types commonly used in Kubernetes each have a specific role:
 
-| Probe | Câu hỏi nó trả lời | Khi thất bại |
+| Probe | Question it answers | On failure |
 |---|---|---|
-| Startup | Ứng dụng đã khởi động xong chưa? | Kubernetes tiếp tục thử trong giới hạn cấu hình; khi vượt giới hạn, container bị khởi động lại |
-| Readiness | Pod có thể nhận request tại thời điểm này không? | Pod bị loại khỏi endpoint phục vụ cho đến khi readiness thành công trở lại |
-| Liveness | Tiến trình có còn hoạt động đúng hay cần khởi động lại? | Container được khởi động lại sau số lần thất bại theo cấu hình |
+| Startup | Has the application finished starting up? | Kubernetes keeps retrying within configured limits; once exceeded, the container is restarted |
+| Readiness | Can the Pod accept requests right now? | The Pod is removed from serving endpoints until readiness succeeds again |
+| Liveness | Is the process still functioning properly or does it need a restart? | The container is restarted after the configured number of failures |
 
-Readiness là tín hiệu quan trọng nhất đối với việc đưa Pod vào Service. Không nên trả trạng thái Ready chỉ vì tiến trình HTTP đã mở cổng; ứng dụng cần sẵn sàng xử lý request, nạp cấu hình và kết nối các phụ thuộc bắt buộc theo thiết kế.
+Readiness is the most critical signal for adding a Pod to a Service. Do not return Ready merely because the HTTP process has opened its port; the application should be ready to handle requests, have loaded configuration, and have connected to required dependencies as designed.
 
-Liveness probe không nên phụ thuộc quá nhạy vào một database hoặc dịch vụ ngoài. Nếu database gặp sự cố diện rộng, mọi Pod có thể bị liveness fail và restart đồng loạt, làm tình hình nghiêm trọng hơn. Hãy phân biệt khả năng tiến trình tự phục hồi với khả năng tạm thời phục vụ request.
+Liveness probes should not be overly sensitive to an external database or service. If a database experiences a widespread outage, every Pod could fail liveness and restart simultaneously, worsening the incident. Distinguish between a process's ability to self-recover and its temporary ability to serve requests.
 
-Với ứng dụng khởi động lâu, startup probe ngăn liveness kiểm tra quá sớm. `minReadySeconds` giúp tránh coi một Pod vừa chuyển Ready trong chốc lát là đã ổn định. Tuy nhiên, các probe vẫn cần được bổ sung bằng metric và kiểm thử nghiệp vụ; một Pod có thể Ready nhưng trả lỗi ở một luồng nghiệp vụ cụ thể.
+For slow-starting applications, a startup probe prevents liveness from checking too early. `minReadySeconds` helps avoid treating a Pod that briefly transitions to Ready as stable. However, probes must still be supplemented by metrics and business-flow checks; a Pod can be Ready yet return errors on a specific business path.
 
-## 5. Service chuyển lưu lượng như thế nào trong lúc thay Pod?
+## 5. How Does a Service Shift Traffic While Replacing Pods?
 
-Trong Kubernetes, Service chọn các Pod bằng label selector. EndpointSlice phản ánh những endpoint đủ điều kiện phục vụ; các thành phần mạng trong cluster cập nhật đường đi đến những endpoint đó. Khi Pod mới đạt readiness, nó có thể bắt đầu nhận request. Khi Pod cũ bị đánh dấu không còn sẵn sàng hoặc kết thúc, nó dần được rút khỏi luồng lưu lượng.
+In Kubernetes, a Service selects Pods using a label selector. An EndpointSlice reflects the endpoints eligible to serve traffic; cluster networking components update routes to those endpoints. When a new Pod passes readiness, it can start receiving requests. When an old Pod is marked not ready or terminated, it is gradually removed from the traffic path.
 
-Rolling Update không mặc định chia request theo tỷ lệ phần trăm chính xác giữa `v1` và `v2`. Nếu hai phiên bản cùng là endpoint của một Service, request được phân phối theo hành vi của kube-proxy, network dataplane, kết nối và client. Tỷ lệ thực tế có thể khác tỷ lệ số Pod do keep-alive, session affinity, request dài, kết nối gộp hoặc tải không đồng đều.
+Rolling Update does not by default split requests by an exact percentage between `v1` and `v2`. When both versions are endpoints of the same Service, requests are distributed according to kube-proxy, network dataplane, connection, and client behavior. The actual traffic ratio may differ from the Pod count ratio due to keep-alive, session affinity, long-lived requests, connection pooling, or uneven load.
 
-Vì vậy, Rolling Update phù hợp với việc thay dần các endpoint nhưng không tự nó tạo ra Canary có trọng số. Nếu yêu cầu chỉ 5% request đi đến phiên bản mới, cần ingress controller, service mesh hoặc công cụ rollout có hỗ trợ weighted routing và quan sát tỷ lệ thực tế.
+Therefore, Rolling Update works well for gradually replacing endpoints, but it does not by itself create weighted Canary routing. If a requirement mandates sending only 5% of requests to the new version, you need an ingress controller, service mesh, or rollout tool that supports weighted routing and observes actual traffic ratios.
 
-### 5.1. Kết thúc Pod cũ một cách an toàn
+### 5.1. Terminating Old Pods Safely
 
-Khi Pod cũ bị kết thúc, ứng dụng cần ngừng nhận request mới và xử lý các request đang chạy theo chính sách graceful shutdown. Nếu ứng dụng đóng listener quá sớm, request đang xử lý có thể bị ngắt. Nếu kết thúc quá chậm, tiến trình có thể bị buộc dừng khi hết thời gian grace period.
+When an old Pod is terminated, the application must stop accepting new requests and drain in-flight requests according to its graceful shutdown policy. If the application closes its listener too early, in-flight requests may be dropped. If it exits too slowly, the process may be forcefully killed when the grace period expires.
 
-Các điểm cần phối hợp:
+Coordination points include:
 
-1. Readiness chuyển sang trạng thái không nhận lưu lượng khi Pod bắt đầu shutdown.
-2. Endpoint và bộ định tuyến có thời gian cập nhật để ngừng gửi request mới.
-3. Ứng dụng ngừng nhận kết nối mới, hoàn tất hoặc hủy có kiểm soát các request đang chạy.
-4. Worker dừng nhận job mới và xử lý hoặc đưa job đang làm về trạng thái an toàn.
-5. Tiến trình thoát trước khi hết `terminationGracePeriodSeconds`; nếu không, container có thể bị kill.
+1. Readiness transitions to not receiving traffic when the Pod begins shutting down.
+2. Endpoints and routers have time to update and stop sending new requests.
+3. The application stops accepting new connections and completes or cleanly cancels in-flight requests.
+4. Workers stop picking up new jobs and complete or safely hand off in-progress jobs.
+5. The process exits before `terminationGracePeriodSeconds` expires; otherwise, the container may be killed.
 
-`preStop` hook có thể hỗ trợ trình tự shutdown nhưng thời gian hook cũng nằm trong thời gian kết thúc Pod. Cần thử nghiệm với request dài, WebSocket, gRPC stream, tác vụ nền và connection pool thay vì chỉ kiểm tra request HTTP ngắn.
+A `preStop` hook can assist the shutdown sequence, but hook execution time counts toward the Pod termination window. Test with long-lived requests, WebSockets, gRPC streams, background tasks, and connection pools rather than testing only short HTTP requests.
 
-## 6. Theo dõi tiến trình và phát hiện rollout bị kẹt
+## 6. Monitoring Progress and Detecting a Stalled Rollout
 
-Trong khi rollout, cần quan sát đồng thời trạng thái Kubernetes và chất lượng dịch vụ. Các lệnh thường dùng:
+During a rollout, monitor both Kubernetes state and service quality simultaneously. Common commands include:
 
 ```bash
-# Theo dõi tiến trình rollout
+# Monitor rollout progress
 kubectl rollout status deployment/checkout
 
-# Xem số replica của Deployment và ReplicaSet
+# View replica counts of Deployment and ReplicaSet
 kubectl get deployment,replicaset -l app=checkout
 
-# Theo dõi Pod và trạng thái Ready
+# Watch Pods and Ready status
 kubectl get pods -l app=checkout -w
 
-# Xem sự kiện và nguyên nhân Pod chưa sẵn sàng
+# View events and reasons why Pods are not ready
 kubectl describe deployment checkout
 kubectl describe pod <pod-name>
 
-# Xem lịch sử các revision
+# View revision history
 kubectl rollout history deployment/checkout
 ```
 
-Dashboard nên tách metric theo phiên bản hoặc ReplicaSet để nhóm có thể so sánh:
+Dashboards should separate metrics by version or ReplicaSet so the team can compare:
 
-- Số replica mong muốn, số replica updated, ready, available và unavailable.
-- Số Pod mới tạo, Pod cũ còn lại, Pod Pending, CrashLoopBackOff và restart count.
-- Tỷ lệ request thành công/lỗi, độ trễ p50/p95/p99 và throughput theo phiên bản.
-- CPU, memory, throttling, network, số kết nối database, thời gian truy vấn và queue lag.
-- Chỉ số nghiệp vụ như thanh toán thành công, tạo đơn, đăng nhập hoặc xử lý job.
+- Desired, updated, ready, available, and unavailable replica counts.
+- Newly created Pods, remaining old Pods, Pending Pods, CrashLoopBackOff, and restart counts.
+- Request success/error rates, p50/p95/p99 latency, and throughput per version.
+- CPU, memory, throttling, network, database connection count, query duration, and queue lag.
+- Business metrics such as successful checkouts, order creation, logins, or job processing.
 
-`ProgressDeadlineExceeded` cho biết Deployment không đạt tiến triển trong khoảng `progressDeadlineSeconds`. Trạng thái này giúp phát hiện rollout bị kẹt nhưng không tự động rollback Deployment. Nhóm cần đọc sự kiện và log để xác định nguyên nhân, sau đó quyết định tiếp tục, sửa lỗi hoặc rollback theo runbook.
+`ProgressDeadlineExceeded` indicates that the Deployment made no progress within `progressDeadlineSeconds`. This status helps detect a stalled rollout, but it does not automatically roll back the Deployment. The team must inspect events and logs to identify the root cause, then decide whether to continue, fix, or roll back according to the runbook.
 
-Một số nguyên nhân phổ biến:
+Common causes include:
 
-| Dấu hiệu | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | Investigation approach |
 |---|---|---|
-| Pod mới `Pending` | Thiếu CPU/memory, quota, IP hoặc node; node affinity/taint không phù hợp | `kubectl describe pod`, events, quota và năng lực node |
-| `ImagePullBackOff` | Sai image tag, registry không truy cập được hoặc thiếu quyền kéo image | Image reference, secret registry và log sự kiện |
-| `CrashLoopBackOff` | Lỗi cấu hình, secret, startup hoặc ứng dụng crash | Container logs, config map, secret và exit code |
-| Pod `Running` nhưng chưa `Ready` | Readiness endpoint lỗi, phụ thuộc chưa sẵn sàng hoặc probe cấu hình sai | Probe events, log ứng dụng và health endpoint |
-| Rollout không giảm Pod cũ | Pod mới chưa Available, giới hạn rollout hoặc tài nguyên không đủ | ReplicaSet counts, `maxSurge`, `maxUnavailable`, `minReadySeconds` |
-| Request lỗi khi Pod cũ kết thúc | Graceful shutdown hoặc connection draining chưa đúng | Log termination, thời gian request, hook và grace period |
+| New Pod `Pending` | Insufficient CPU/memory, quota, IPs, or nodes; incompatible node affinity/taints | `kubectl describe pod`, events, quotas, and node capacity |
+| `ImagePullBackOff` | Wrong image tag, unreachable registry, or missing pull permissions | Image reference, registry secret, and event logs |
+| `CrashLoopBackOff` | Configuration/secret error, startup failure, or application crash | Container logs, config map, secret, and exit code |
+| Pod `Running` but not `Ready` | Readiness endpoint failing, dependency not ready, or misconfigured probe | Probe events, application logs, and health endpoint |
+| Rollout not scaling down old Pods | New Pods not yet Available, rollout limits, or insufficient resources | ReplicaSet counts, `maxSurge`, `maxUnavailable`, `minReadySeconds` |
+| Request errors when old Pods terminate | Improper graceful shutdown or connection draining | Termination logs, request duration, hooks, and grace period |
 
-## 7. Tài nguyên và giới hạn vận hành
+## 7. Resources and Operational Limits
 
-Rolling Update thường cần ít tài nguyên bổ sung hơn Blue-Green vì chỉ duy trì một phần instance mới trong lúc thay thế. Tuy nhiên, dung lượng đỉnh không chỉ bằng số replica mong muốn. Cần tính phần surge và các tài nguyên dùng chung.
+Rolling Update generally requires fewer additional resources than Blue-Green because it only runs a fraction of new instances during replacement. However, peak capacity is not simply the desired replica count. You must account for the surge overhead and shared resources.
 
-Ví dụ, sáu Pod có `maxSurge: 2` có thể tạm thời cần tài nguyên cho tám Pod. Nếu mỗi Pod có CPU request 250m và memory request 256Mi, phần hai Pod surge cần thêm tối thiểu 500m CPU request và 512Mi memory request, chưa tính overhead hệ thống và tải thực tế. Nếu node không còn chỗ, Pod mới không được schedule và rollout sẽ chậm.
+For example, six Pods with `maxSurge: 2` may temporarily require resources for eight Pods. If each Pod has a 250m CPU request and a 256Mi memory request, the two surge Pods require at least an extra 500m CPU request and 512Mi memory request, excluding system overhead and actual load. If nodes lack space, new Pods will not be scheduled and the rollout will slow down.
 
-Ngoài CPU và memory, hãy kiểm tra:
+In addition to CPU and memory, check:
 
-- Số IP Pod còn trống trong dải mạng hoặc giới hạn CNI.
-- Namespace quota, giới hạn số Pod và giới hạn tài nguyên của cluster.
-- Kết nối tối đa đến database, cache, message broker và API phụ thuộc.
-- Autoscaler có đủ thời gian bổ sung node trước khi rollout chạm deadline không.
-- Tải tăng đột biến khi phiên bản mới khởi động, warm cache hoặc chạy migration.
-- Năng lực phục vụ khi một số Pod cũ đã dừng nhưng Pod mới chưa ổn định.
+- Available Pod IPs in the network range or CNI limits.
+- Namespace quotas, Pod count limits, and cluster resource limits.
+- Maximum connections to databases, caches, message brokers, and dependent APIs.
+- Whether the autoscaler has enough time to provision new nodes before the rollout hits its deadline.
+- Load spikes when the new version starts up, warms caches, or runs migrations.
+- Serving capacity when some old Pods have stopped while new Pods are not yet stable.
 
-PodDisruptionBudget (PDB) có thể bảo vệ số Pod khả dụng trong các hoạt động eviction tự nguyện như drain node. PDB không thay thế `maxUnavailable` của Deployment và không phải cơ chế đặt giới hạn cho chính quá trình rollout của Deployment; hãy cấu hình cả hai theo đúng mục đích.
+A PodDisruptionBudget (PDB) can protect the number of available Pods during voluntary evictions such as node drains. A PDB does not replace a Deployment's `maxUnavailable` and is not a mechanism to limit the Deployment's own rollout process; configure both according to their intended purpose.
 
-## 8. Tương thích dữ liệu trong thời gian `v1` và `v2` cùng chạy
+## 8. Data Compatibility While `v1` and `v2` Run Concurrently
 
-Trong Rolling Update, Pod cũ và mới thường truy cập cùng database, cache, queue hoặc API. Do đó, phiên bản mới phải tương thích với phiên bản cũ trong toàn bộ khoảng chuyển tiếp. Nếu `v2` xóa cột mà `v1` còn đọc, đổi định dạng message hoặc ghi dữ liệu mà `v1` không hiểu, rollout có thể gây lỗi ngay cả khi tất cả Pod mới vượt qua readiness.
+During a Rolling Update, old and new Pods often access the same database, cache, queue, or API. Consequently, the new version must remain compatible with the old version throughout the entire transition window. If `v2` drops a column that `v1` still reads, changes a message format, or writes data that `v1` cannot understand, the rollout can cause failures even when all new Pods pass readiness.
 
-Một cách triển khai migration thường dùng mẫu **Expand-Migrate-Contract**:
+A common approach to implementing migrations is the **Expand-Migrate-Contract** pattern:
 
-1. **Expand:** thêm cột hoặc bảng theo hướng tương thích, giữ nguyên cấu trúc cũ.
-2. **Deploy:** phát hành mã có thể đọc dữ liệu cũ và mới; nếu cần, ghi đồng bộ theo quy tắc đã kiểm thử.
-3. **Migrate:** chuyển dữ liệu theo lô và xác minh tính toàn vẹn.
-4. **Complete rollout:** chờ tất cả Pod, worker và consumer cũ được thay thế.
-5. **Contract:** trong một lần phát hành sau, mới loại bỏ cấu trúc cũ khi không còn client phụ thuộc.
+1. **Expand:** add columns or tables in a backward-compatible way while keeping the old structure intact.
+2. **Deploy:** release code that can read both old and new data; if needed, write synchronously according to tested rules.
+3. **Migrate:** backfill data in batches and verify integrity.
+4. **Complete rollout:** wait until all old Pods, workers, and consumers have been replaced.
+5. **Contract:** in a subsequent release, remove the old structure once no clients depend on it.
 
-Rollback image không tự hoàn tác migration hoặc dữ liệu mà `v2` đã ghi. Trước khi triển khai, phải kiểm tra `v1` có đọc được dữ liệu mới hay không và cách phục hồi dữ liệu nếu migration thất bại. Với message queue, cần kiểm tra producer và consumer khác phiên bản có cùng hiểu schema message hay không; với worker, tránh chạy hai phiên bản cùng xử lý một tác vụ không idempotent.
+Rolling back an image does not automatically undo migrations or data written by `v2`. Before deploying, verify whether `v1` can read the new data and establish how to recover data if the migration fails. For message queues, verify whether producers and consumers of different versions understand the same message schema; for workers, avoid having two versions concurrently process a non-idempotent task.
 
-## 9. Dừng, tiếp tục và rollback
+## 9. Pausing, Resuming, and Rolling Back
 
-Nếu rollout gặp lỗi, trước tiên xác định phạm vi ảnh hưởng và dừng việc tăng thêm Pod mới khi cần. Tùy nguyên nhân, có thể sửa cấu hình rồi tiếp tục hoặc đưa Deployment về revision trước.
+If a rollout encounters errors, first determine the blast radius and stop creating additional new Pods when necessary. Depending on the root cause, you can fix the configuration and resume, or revert the Deployment to a previous revision.
 
 ```bash
-# Tạm dừng tiến trình rollout
+# Pause rollout progression
 kubectl rollout pause deployment/checkout
 
-# Tiếp tục sau khi đã xác minh điều kiện
+# Resume after verifying conditions
 kubectl rollout resume deployment/checkout
 
-# Rollback về revision trước
+# Roll back to the previous revision
 kubectl rollout undo deployment/checkout
 
-# Hoặc chọn revision cụ thể sau khi xem rollout history
+# Or select a specific revision after checking rollout history
 kubectl rollout undo deployment/checkout --to-revision=3
 ```
 
-Chỉ dùng revision còn được lưu trong lịch sử. `revisionHistoryLimit` quá thấp có thể khiến revision cần thiết không còn sẵn để rollback. Sau rollback, tiếp tục theo dõi trạng thái Pod, endpoint và metric; không coi lệnh trả về thành công là bằng chứng dịch vụ đã phục hồi.
+Only use revisions still retained in history. Setting `revisionHistoryLimit` too low can make a needed revision unavailable for rollback. After rolling back, continue monitoring Pod status, endpoints, and metrics; do not treat a successful command return as proof that the service has recovered.
 
-Các câu hỏi cần trả lời trước khi rollback:
+Questions to answer before rolling back:
 
-- Phiên bản trước có còn tương thích với schema và dữ liệu hiện tại không?
-- Có migration nào đã thay đổi dữ liệu theo cách không thể đảo ngược không?
-- Phiên bản trước còn image, secret, config và tài nguyên phụ thuộc cần thiết không?
-- Tất cả Pod mới đã dừng nhận lưu lượng chưa? Request đang chạy có được kết thúc an toàn không?
-- Ai xác nhận tỷ lệ lỗi, độ trễ và chỉ số nghiệp vụ đã trở lại mức chấp nhận được?
+- Is the previous version still compatible with the current schema and data?
+- Has any migration altered data irreversibly?
+- Does the previous version still have its required image, secrets, configs, and dependent resources?
+- Have all new Pods stopped receiving traffic? Are in-flight requests drained safely?
+- Who confirms that error rates, latency, and business metrics have returned to acceptable levels?
 
-Rollback khôi phục phiên bản workload theo revision; nó không khôi phục tự động database, message đã phát, file đã ghi hoặc side effect ở hệ thống bên ngoài. Những phần đó cần kế hoạch phục hồi riêng.
+A rollback restores the workload version to a prior revision; it does not automatically revert databases, emitted messages, written files, or external side effects. Those require a separate recovery plan.
 
-## 10. Áp dụng nguyên tắc Rolling Update trên cloud
+## 10. Applying Rolling Update Principles in the Cloud
 
-Với nhóm VM hoặc instance trong cloud, khái niệm tương tự là thay thế máy theo từng batch. Một nhóm máy mới được tạo, đưa qua health check, đăng ký vào load balancer rồi mới deregister và kết thúc một nhóm máy cũ. Tên tham số khác nhau tùy nền tảng, nhưng các câu hỏi vận hành tương tự Kubernetes:
+For cloud VM or instance groups, the analogous concept is replacing machines in batches. A new group of machines is created, passed through health checks, registered with the load balancer, and only then is a group of old machines deregistered and terminated. Parameter names vary by platform, but the operational questions are similar to Kubernetes:
 
-- Có bao nhiêu instance mới được tạo vượt quá số lượng mong muốn?
-- Có thể giảm tối đa bao nhiêu instance cũ trong một batch?
-- Hệ thống yêu cầu tối thiểu bao nhiêu instance khỏe trước khi sang batch tiếp theo?
-- Load balancer mất bao lâu để cập nhật target và drain kết nối đang mở?
-- Nếu batch mới không khỏe, có tự dừng rollout hay cần người vận hành quyết định?
-- Có thể giữ image hoặc launch template trước đó để rollback không?
+- How many new instances are created above the desired count?
+- How many old instances can be scaled down at most in a batch?
+- How many healthy instances does the system require before proceeding to the next batch?
+- How long does the load balancer take to update targets and drain open connections?
+- If a new batch is unhealthy, does the rollout stop automatically or require an operator decision?
+- Can the previous image or launch template be retained for rollback?
 
-Health check của cloud cần kiểm tra khả năng phục vụ thật. Một VM báo trạng thái `running` chưa chắc ứng dụng đã sẵn sàng nhận traffic. Nên dùng health check ở tầng ứng dụng hoặc load balancer, thời gian deregistration/draining phù hợp và giám sát riêng từng nhóm instance. Trước khi xóa instance cũ, cần chắc chắn batch mới đáp ứng năng lực và không có lỗi tăng bất thường.
+Cloud health checks must verify real serving capability. A VM reporting `running` does not guarantee the application is ready for traffic. Use application-layer or load-balancer health checks, appropriate deregistration/draining timeouts, and per-instance-group monitoring. Before deleting old instances, ensure the new batch meets capacity needs and shows no abnormal error spike.
 
-## 11. Thực hành: theo dõi một lần Rolling Update
+## 11. Practice: Monitoring a Rolling Update
 
-Giả sử dịch vụ `checkout` có sáu replica `v1`. Nhóm chuẩn bị phát hành `v2` với manifest đã đặt `maxSurge: 2`, `maxUnavailable: 1`.
+Assume the `checkout` service has six `v1` replicas. The team is preparing to release `v2` with a manifest configured with `maxSurge: 2` and `maxUnavailable: 1`.
 
-**Bước 1 — Kiểm tra trước rollout.** Xác nhận Deployment đang có sáu Pod Available, image `v1` ổn định, dashboard có baseline và cluster đủ tài nguyên cho tối đa hai Pod surge. Kiểm tra `v2` tương thích với schema hiện tại.
+**Step 1 — Pre-rollout checks.** Confirm the Deployment has six Available Pods, the `v1` image is stable, dashboards have a baseline, and the cluster has enough resources for up to two surge Pods. Verify that `v2` is compatible with the current schema.
 
-**Bước 2 — Bắt đầu cập nhật.** Cập nhật image hoặc áp dụng manifest mới:
+**Step 2 — Start the update.** Update the image or apply the new manifest:
 
 ```bash
 kubectl set image deployment/checkout checkout=registry.example.com/checkout:v2
 ```
 
-**Bước 3 — Quan sát batch.** Mở các lệnh theo dõi ở các terminal riêng:
+**Step 3 — Observe batches.** Open watch commands in separate terminals:
 
 ```bash
 kubectl rollout status deployment/checkout
@@ -319,24 +319,24 @@ kubectl get deployment,replicaset -l app=checkout -w
 kubectl get pods -l app=checkout -w
 ```
 
-Quan sát Pod `v2` được tạo, vượt readiness, trở thành Available rồi Pod `v1` giảm dần. Kiểm tra Service vẫn có đủ endpoint và metric không vượt ngưỡng.
+Observe `v2` Pods being created, passing readiness, becoming Available, and `v1` Pods gradually scaling down. Verify that the Service maintains sufficient endpoints and metrics stay within thresholds.
 
-**Bước 4 — Xử lý khi rollout dừng.** Nếu Pod mới Pending do thiếu tài nguyên, kiểm tra node và quota trước khi tăng surge. Nếu readiness thất bại, kiểm tra log và health endpoint. Nếu tỷ lệ lỗi tăng, dừng tiến trình, báo người điều phối và thực hiện rollback theo runbook đã được duyệt.
+**Step 4 — Handle a stalled rollout.** If new Pods remain Pending due to resource shortages, inspect nodes and quotas before increasing surge. If readiness fails, inspect logs and health endpoints. If error rates spike, pause progression, notify the coordinator, and execute a rollback per the approved runbook.
 
-**Bước 5 — Xác nhận hoàn tất.** Khi rollout báo hoàn tất, xác minh sáu replica mới Available, ReplicaSet cũ đã giảm về 0, không còn endpoint cũ ngoài dự kiến và các chỉ số ứng dụng ổn định. Kiểm tra cả luồng nghiệp vụ và dữ liệu đã được ghi bởi `v2`.
+**Step 5 — Verify completion.** Once the rollout reports completion, verify that six new replicas are Available, the old ReplicaSet has scaled down to 0, no unexpected old endpoints remain, and application metrics are stable. Verify both business flows and data written by `v2`.
 
-## 12. Checklist thiết kế Rolling Update
+## 12. Rolling Update Design Checklist
 
-- [ ] Đã xác định số replica mong muốn và năng lực tối thiểu cần duy trì.
-- [ ] `maxSurge` phù hợp với CPU, memory, IP, quota và dung lượng node.
-- [ ] `maxUnavailable` phù hợp với SLO và tải đỉnh của dịch vụ.
-- [ ] Readiness, startup và liveness probe được thiết kế đúng mục đích.
-- [ ] `minReadySeconds` và `progressDeadlineSeconds` phù hợp với thời gian khởi động, warm-up và rollout.
-- [ ] Ứng dụng xử lý graceful shutdown, request dài và worker đang chạy.
-- [ ] Service/Load Balancer cập nhật endpoint và drain kết nối đúng cách.
-- [ ] `v1` và `v2` tương thích với database, API, cache, message và dữ liệu dùng chung.
-- [ ] Dashboard theo dõi được metric theo phiên bản, replica và chỉ số nghiệp vụ.
-- [ ] Có runbook dừng, tiếp tục và rollback; revision trước còn khả dụng.
-- [ ] Đã diễn tập rollback trên dữ liệu có thay đổi từ phiên bản mới.
+- [ ] Desired replica count and minimum required serving capacity have been defined.
+- [ ] `maxSurge` fits available CPU, memory, IPs, quotas, and node capacity.
+- [ ] `maxUnavailable` aligns with the service's SLO and peak load.
+- [ ] Readiness, startup, and liveness probes are designed for their distinct purposes.
+- [ ] `minReadySeconds` and `progressDeadlineSeconds` match startup, warm-up, and rollout durations.
+- [ ] The application handles graceful shutdown, long-lived requests, and active workers.
+- [ ] Service/Load Balancer updates endpoints and drains connections properly.
+- [ ] `v1` and `v2` are compatible across databases, APIs, caches, messages, and shared data.
+- [ ] Dashboards track metrics by version, replica, and business indicators.
+- [ ] Runbooks for pause, resume, and rollback exist; prior revisions remain available.
+- [ ] Rollback has been rehearsed against data modified by the new version.
 
-Rolling Update phát huy hiệu quả khi mỗi batch mới chỉ được đưa vào phục vụ sau khi đạt điều kiện sức khỏe, đồng thời hệ thống vẫn giữ đủ năng lực cho tải thực tế. Chất lượng triển khai phụ thuộc vào việc phối hợp đúng giữa controller, tài nguyên, định tuyến, graceful shutdown, tương thích dữ liệu và quyết định vận hành ở từng checkpoint.
+Rolling Update works effectively when each new batch is admitted into service only after passing health conditions while the system retains sufficient capacity for real load. Deployment quality depends on proper coordination across the controller, resources, routing, graceful shutdown, data compatibility, and operational decisions at each checkpoint.

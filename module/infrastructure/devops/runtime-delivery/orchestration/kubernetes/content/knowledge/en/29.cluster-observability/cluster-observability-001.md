@@ -1,72 +1,72 @@
-# Theo dõi trạng thái cluster, node, workload và ứng dụng theo các lớp
+# Monitoring Cluster, Node, Workload, and Application Status Across Layers
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Một Deployment có thể hiển thị `READY 3/3` nhưng người dùng vẫn nhận HTTP 500. Ngược lại, một API trả lời bình thường trong vài phút dù một Node đã `NotReady`, bởi các Pod còn lại vẫn phục vụ lưu lượng. Hai ví dụ này cho thấy một tín hiệu **không đủ đại diện cho sức khỏe toàn hệ thống**. Quan sát Kubernetes cần kết hợp trạng thái của **cluster/control plane, node, workload và ứng dụng**, sau đó liên hệ với trải nghiệm người dùng, phụ thuộc bên ngoài và mục tiêu dịch vụ.
+A Deployment can display `READY 3/3` while users still receive HTTP 500. Conversely, an API may respond normally for several minutes even when one Node is `NotReady`, because the remaining Pods continue serving traffic. These two examples show that a single signal **is not enough to represent overall system health**. Kubernetes observability must combine the state of the **cluster/control plane, nodes, workloads, and applications**, then correlate them with user experience, external dependencies, and service objectives.
 
-Bài thuộc chương **Quan sát hệ thống** của module **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**. Trong phạm vi học điều phối Pod, Deployment, Service, networking, lưu trữ, scheduling, RBAC và autoscaling, ta cần biết **xem trạng thái mong muốn ở Kubernetes API, xem trạng thái quan sát được ở controller/runtime và đo hành vi thật của ứng dụng**. Mục tiêu không phải dựng một dashboard thật nhiều màu, mà là tìm đúng tín hiệu, phát hiện thay đổi, khoanh vùng nguyên nhân và xác minh phục hồi an toàn.
+This lesson belongs to the **Cluster Observability** chapter of the **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES** module. Within the scope of orchestrating Pods, Deployments, Services, networking, storage, scheduling, RBAC, and autoscaling, you need to **inspect desired state in the Kubernetes API, inspect observed state in controllers/runtime, and measure real application behavior**. The goal is not building a flashy dashboard, but finding the right signals, spotting changes, isolating root causes, and verifying safe recovery.
 
-Sau khi hoàn thành, bạn có thể:
+After completing this lesson, you can:
 
-1. Giải thích mô hình quan sát **bốn lớp**: cluster/control plane, node/runtime, workload/Kubernetes objects và ứng dụng/người dùng; nhận diện ranh giới và tín hiệu giao nhau.
-2. Phân biệt **metrics, logs, traces, Kubernetes Events, audit records và profiles**; biết mỗi tín hiệu trả lời loại câu hỏi nào và giới hạn retention/sampling của nó.
-3. Đọc `NodeConditions`, `Capacity/Allocatable`, resource requests, usage, taints và Node Leases mà không nhầm một Node có CPU thấp với Node đủ capacity cho workload.
-4. Theo dõi `PodPhase`, Pod conditions, container states, `restartCount`, `lastState`, exit codes, `OOMKilled`, readiness/liveness/startup probes và Events.
-5. Đọc tình trạng Deployment, ReplicaSet, StatefulSet, DaemonSet, Job, CronJob, HPA, Service/EndpointSlice, PVC/CSI và network/DNS theo **chuỗi phụ thuộc**.
-6. Dùng các lệnh `kubectl get/describe/logs/events/top/rollout` đúng namespace, context, container và cửa sổ thời gian; hiểu khi nào `kubectl top` không khả dụng.
-7. Phân biệt Metrics Server, kube-state-metrics, kubelet/cAdvisor, node exporter, Prometheus, OpenTelemetry, log pipeline và tracing backend.
-8. Thiết kế SLI/SLO phù hợp dịch vụ, đo **latency, traffic, errors, saturation**, các phương pháp RED/USE và cảnh báo ưu tiên người dùng bị ảnh hưởng.
-9. Dùng PromQL mẫu để quan sát requests, resource usage, lỗi ứng dụng, restart và latency histogram, đồng thời tránh kết luận sai từ thiếu dữ liệu hoặc độ trễ scrape.
-10. Thực hành một lab kind cô lập: triển khai ứng dụng demo có `/healthz`, `/readyz`, `/metrics`, structured logs, kiểm tra API state và sinh response 503 có chủ đích để đối chiếu trạng thái Kubernetes với SLI.
-11. Chẩn đoán theo lớp từ triệu chứng → xác nhận phạm vi → kiểm tra bằng chứng → giả thuyết → hành động có giới hạn → xác minh hồi phục, có runbook và rollback.
-12. Nhận diện rủi ro quyền truy cập, cardinality, chi phí lưu trữ, thông tin nhạy cảm và các lỗi observability thường gặp.
+1. Explain the **four-layer observability model**: cluster/control plane, node/runtime, workload/Kubernetes objects, and application/user experience; identify boundaries and overlapping signals.
+2. Distinguish **metrics, logs, traces, Kubernetes Events, audit records, and profiles**; know which questions each signal answers and its retention/sampling limits.
+3. Read `NodeConditions`, `Capacity/Allocatable`, resource requests, usage, taints, and Node Leases without mistaking a low-CPU Node for one with enough scheduling capacity for a workload.
+4. Track `PodPhase`, Pod conditions, container states, `restartCount`, `lastState`, exit codes, `OOMKilled`, readiness/liveness/startup probes, and Events.
+5. Read the status of Deployments, ReplicaSets, StatefulSets, DaemonSets, Jobs, CronJobs, HPAs, Services/EndpointSlices, PVCs/CSI, and network/DNS along the **dependency chain**.
+6. Use `kubectl get/describe/logs/events/top/rollout` with the right namespace, context, container, and time window; understand when `kubectl top` is unavailable.
+7. Distinguish Metrics Server, kube-state-metrics, kubelet/cAdvisor, node exporter, Prometheus, OpenTelemetry, log pipelines, and tracing backends.
+8. Design service-appropriate SLIs/SLOs, measure **latency, traffic, errors, saturation**, apply RED/USE methods, and prioritize alerts for affected users.
+9. Use sample PromQL queries to monitor requests, resource usage, app errors, restarts, and latency histograms while avoiding false conclusions from missing data or scrape lag.
+10. Practice an isolated kind lab: deploy a demo app with `/healthz`, `/readyz`, `/metrics`, and structured logs, inspect API state, and induce intentional 503 responses to compare Kubernetes state against SLIs.
+11. Diagnose layer by layer from symptom → confirm blast radius → verify evidence → hypothesis → bounded action → verify recovery, with runbooks and rollbacks.
+12. Identify risks around access permissions, cardinality, storage cost, sensitive data, and common observability pitfalls.
 
-**Nguyên tắc an toàn:** Các lệnh thăm dò production trong bài chủ yếu **read-only**; không chạy stress test, drain Node, xóa Pod/PVC hay thay Prometheus configuration trên cluster dùng chung chỉ để tạo biểu đồ. Lab sử dụng cluster kind và namespace thuộc riêng người học, không dùng dữ liệu nhạy cảm. Khi thiếu RBAC hoặc metrics backend, ghi nhận đúng giới hạn quan sát thay vì xin quyền cluster-admin không cần thiết.
+**Safety principles:** Production inspection commands in this lesson are primarily **read-only**; never run stress tests, drain Nodes, delete Pods/PVCs, or alter Prometheus configuration on a shared cluster just to generate charts. The lab uses a dedicated kind cluster and namespace belonging to the learner, with no sensitive data. When RBAC or a metrics backend is unavailable, document the exact observability limit instead of requesting unnecessary `cluster-admin` privileges.
 
-## 1. Vì sao phải quan sát Kubernetes theo các lớp?
+## 1. Why must Kubernetes be observed across layers?
 
-### 1.1. Một hệ thống có nhiều trạng thái đúng cùng lúc
+### 1.1. A system can have multiple valid states simultaneously
 
-Giả sử:
+Suppose:
 
 ```text
-Control plane:  API server đáp ứng
+Control plane:  API server responding
 Node:           3/3 Ready
 Deployment:     4/4 Ready
-Service:        có EndpointSlices và endpoints
-Application:    20% HTTP 500 khi gọi database
-User:           không hoàn thành giao dịch
+Service:        has EndpointSlices and endpoints
+Application:    20% HTTP 500 when calling database
+User:           unable to complete transactions
 ```
 
-Từ góc nhìn API Kubernetes, nhiều đối tượng đang trong trạng thái **Ready**, nhưng yêu cầu nghiệp vụ vẫn thất bại. Không thể kết luận “hệ thống khỏe” chỉ từ `kubectl get pods`.
+From the Kubernetes API perspective, many objects are **Ready**, yet business requests still fail. You cannot conclude "the system is healthy" from `kubectl get pods` alone.
 
-Ngược lại:
+Conversely:
 
 ```text
-Control plane:  API server có lỗi tạm thời
-Node:           một worker NotReady
-Deployment:     vẫn có 3 replicas trên workers khác
-Application:    99.99% requests thành công trong cửa sổ đo
-User:           chưa thấy gián đoạn
+Control plane:  API server experiencing transient errors
+Node:           one worker NotReady
+Deployment:     still has 3 replicas on other workers
+Application:    99.99% requests succeeding in the measurement window
+User:           no disruption seen yet
 ```
 
-Đó vẫn là **rủi ro hạ tầng nghiêm trọng** cần xử lý, nhưng mức ưu tiên và thông báo sự cố phải dựa trên cả **tác động người dùng** lẫn **khả năng chịu lỗi còn lại**.
+That is still a **serious infrastructure risk** requiring attention, but incident priority and communications must account for both **user impact** and **remaining fault tolerance**.
 
-### 1.2. Mô hình bốn lớp chính
+### 1.2. The four-layer core model
 
-**Lớp 1 — Cluster/control plane:** Kubernetes API server, scheduler, controller managers, etcd và khả năng điều phối trạng thái mong muốn. Câu hỏi: các yêu cầu có được chấp nhận, điều khiển và lưu trạng thái không?
+**Layer 1 — Cluster/control plane:** Kubernetes API server, scheduler, controller managers, etcd, and ability to reconcile desired state. Question: are requests accepted, reconciled, and persisted?
 
-**Lớp 2 — Node/runtime:** kubelet, container runtime, Node condition, OS, filesystem, CPU/memory, network interfaces và cơ sở hạ tầng máy ảo/host. Câu hỏi: Node có đủ sức chạy Pod và duy trì tiến trình không?
+**Layer 2 — Node/runtime:** kubelet, container runtime, Node conditions, OS, filesystem, CPU/memory, network interfaces, and underlying VM/host infrastructure. Question: does the Node have enough health and resources to run Pods and sustain processes?
 
-**Lớp 3 — Workload/Kubernetes objects:** Deployment/ReplicaSet/StatefulSet/Job, Pod conditions, HPA, Service/EndpointSlice, PVC/PV/CSI, CNI/DNS. Câu hỏi: các controller đã tạo và kết nối đúng số lượng workload theo spec chưa?
+**Layer 3 — Workload/Kubernetes objects:** Deployment/ReplicaSet/StatefulSet/Job, Pod conditions, HPA, Service/EndpointSlice, PVC/PV/CSI, CNI/DNS. Question: have controllers created and wired up the right number of workloads per spec?
 
-**Lớp 4 — Application/user experience:** HTTP/gRPC requests, nghiệp vụ, DB queries, dependencies, latency, error rate, queue lag, SLI/SLO và distributed traces. Câu hỏi: **dịch vụ có phục vụ đúng, nhanh và đủ tin cậy với người sử dụng không?**
+**Layer 4 — Application/user experience:** HTTP/gRPC requests, business logic, DB queries, dependencies, latency, error rate, queue lag, SLI/SLO, and distributed traces. Question: **is the service serving users accurately, quickly, and reliably enough?**
 
-### 1.3. Sơ đồ phụ thuộc
+### 1.3. Dependency diagram
 
 ```mermaid
 flowchart TB
-    U["Người dùng / synthetic probe"] --> APP["Ứng dụng<br/>success, latency, traffic"]
+    U["Users / synthetic probes"] --> APP["Application<br/>success, latency, traffic"]
     APP --> W["Workload<br/>Deployment, Pods, probes, Service"]
     W --> N["Nodes<br/>kubelet, CRI, CPU/RAM/disk/network"]
     N --> CP["Control plane<br/>apiserver, scheduler, controllers, etcd"]
@@ -76,13 +76,13 @@ flowchart TB
     CP -.-> N
 ```
 
-Mũi tên mô tả **liên hệ vận hành**, không phải đồ thị gói tin hay thứ tự bắt buộc khi xử lý một HTTP request. Một application request thông thường **không phải** đi qua Kubernetes API server. Vì vậy lỗi control plane có thể xảy ra mà lưu lượng Service tới Pods đang chạy vẫn tiếp tục.
+Arrows show **operational relationships**, not a packet flow diagram or a mandatory hop order when handling an HTTP request. A typical application request **does not** pass through the Kubernetes API server. Hence, control-plane issues can occur while Service traffic to already-running Pods continues uninterrupted.
 
-### 1.4. Từ desired state sang observed state
+### 1.4. From desired state to observed state
 
-Kubernetes dựa trên cơ chế đối soát: trong spec người dùng nêu **muốn gì**, controller/kubelet ghi **đã quan sát gì** ở status.
+Kubernetes operates on reconciliation: in `spec` the user states **what is wanted**, while controllers/kubelet record **what has been observed** in `status`.
 
-Ví dụ Deployment:
+Example Deployment:
 
 ```yaml
 spec:
@@ -94,49 +94,49 @@ status:
   updatedReplicas: 3
 ```
 
-Đây là dữ liệu minh họa. Ý nghĩa:
+This is illustrative data. Meaning:
 
-- `spec.replicas=3`: mong muốn ba Pod replicas.
-- `status.updatedReplicas=3`: số Pod mới theo template revision đã được tính trong status.
-- `status.readyReplicas=2`: chỉ hai Pods thỏa readiness.
-- `status.availableReplicas=2`: chỉ hai Pods thỏa điều kiện available, có thể bị ảnh hưởng bởi `minReadySeconds`.
+- `spec.replicas=3`: three Pod replicas are desired.
+- `status.updatedReplicas=3`: number of new Pods matching the updated template revision counted in status.
+- `status.readyReplicas=2`: only two Pods currently satisfy readiness.
+- `status.availableReplicas=2`: only two Pods satisfy availability, which can be affected by `minReadySeconds`.
 
-**Đừng suy** ba replicas được cập nhật đồng nghĩa ba Pods đang phục vụ. Cần kiểm tra Pod conditions, Service endpoints và request metrics để biết tình trạng thực tế.
+**Do not infer** that three updated replicas mean three Pods are actively serving. Check Pod conditions, Service endpoints, and request metrics to verify actual service state.
 
-### 1.5. Status có thể trễ và có thể không đầy đủ
+### 1.5. Status can lag and can be incomplete
 
-API status được cập nhật bất đồng bộ. Các tình huống:
+API status updates happen asynchronously. Common cases:
 
-- `metadata.generation` đã tăng, nhưng `status.observedGeneration` còn nhỏ: controller **chưa quan sát/xử lý** spec mới theo điều kiện của resource đó.
-- Kubelet chưa gửi heartbeat/Node Lease, Node condition có thể bị chuyển `Unknown` sau timeout.
-- Metrics scraper chưa lấy sample mới, biểu đồ đang hiển thị giá trị cũ.
-- Log pipeline bị trễ hoặc drop, trace bị sampling nên không thấy request cụ thể.
+- `metadata.generation` increased, while `status.observedGeneration` is still lower: the controller **has not yet observed/processed** the new spec for that resource's conditions.
+- Kubelet stops sending heartbeats/Node Leases, so Node conditions may transition to `Unknown` after timeout.
+- The metrics scraper has not collected fresh samples yet, so charts display stale values.
+- The log pipeline is lagging or dropping records, or traces are sampled so a specific request is missing.
 
-Một bảng tổng hợp phải nêu **timestamp, nguồn, đơn vị và mức độ tin cậy**, không chỉ màu xanh/đỏ.
+A summary view must state **timestamp, source, unit, and confidence level**, not just red/green colors.
 
-### 1.6. Một “healthy cluster” không có nghĩa “healthy business”
+### 1.6. A "healthy cluster" does not mean a "healthy business"
 
-Ví dụ một checkout API có:
+For example, a checkout API has:
 
 - Deployment 5/5 Available.
-- Node Ready và CPU thấp.
-- Service EndpointSlice có đủ endpoints.
-- 15% checkout request thất bại do payment gateway timeouts.
+- Nodes Ready with low CPU.
+- Service EndpointSlice populated with endpoints.
+- 15% of checkout requests failing due to payment gateway timeouts.
 
-Người dùng vẫn không thanh toán được. Thứ tự quan sát nên là:
+Users still cannot check out. The right observation order is:
 
-1. Xác nhận **tỷ lệ thành công** checkout giảm.
-2. Tách theo endpoint/operation, version, zone và dependency.
-3. Dùng traces/logs xác minh bước gọi payment gateway chậm/lỗi.
-4. Kiểm tra workload, Node, DNS/network xem có dấu hiệu hạ tầng gây lỗi hay không.
+1. Confirm checkout **success rate** dropped.
+2. Slice by endpoint/operation, version, zone, and dependency.
+3. Use traces/logs to verify the payment gateway call is slow/failing.
+4. Check workloads, Nodes, and DNS/network for any infrastructure signs contributing to errors.
 
-**Đừng ép mọi incident vào Node/Pod** chỉ vì chương trình đang chạy trên Kubernetes.
+**Do not force every incident into Nodes/Pods** merely because the app runs on Kubernetes.
 
-## 2. Các tín hiệu observability: metrics, logs, traces, Events
+## 2. Observability signals: metrics, logs, traces, Events
 
-### 2.1. Metrics: biến số đo theo thời gian
+### 2.1. Metrics: numeric measurements over time
 
-**Metrics** là các chuỗi số theo timestamp và labels:
+**Metrics** are numeric series indexed by timestamp and labels:
 
 ```text
 http_requests_total{service="checkout",code="200"} 10452
@@ -144,36 +144,36 @@ http_requests_total{service="checkout",code="500"} 152
 container_memory_working_set_bytes{pod="checkout-abc"} 73400320
 ```
 
-Các giá trị trên chỉ để minh họa, không phải số liệu từ cluster nào. Chúng hỗ trợ đo:
+The values above are illustrative only, not measurements from any real cluster. They help measure:
 
-- Lưu lượng, error rate, throughput.
-- Latency p50/p95/p99 từ histogram phù hợp.
-- CPU/memory, disk I/O, filesystem và network.
-- Replicas, trạng thái readiness, restart counts.
-- SLO/error budget và alert thresholds.
+- Traffic, error rate, throughput.
+- p50/p95/p99 latency from proper histograms.
+- CPU/memory, disk I/O, filesystem, and network.
+- Replicas, readiness status, restart counts.
+- SLOs/error budgets and alert thresholds.
 
-Một metric không thể luôn cho biết **vì sao** request lỗi; cần thêm logs/traces và điều kiện của dependencies.
+A metric alone cannot always explain **why** requests failed; combine it with logs/traces and dependency conditions.
 
-### 2.2. Logs: bản ghi sự kiện của tiến trình
+### 2.2. Logs: process event records
 
-**Logs** là sự kiện riêng lẻ được process/runtime ghi:
+**Logs** are discrete event records emitted by a process/runtime:
 
 ```json
 {"timestamp":"2026-11-29T04:17:01Z","level":"ERROR","service":"checkout","request_id":"demo-r1","event":"payment_failed","error_type":"gateway_timeout","duration_ms":1302}
 ```
 
-Ví dụ đã dùng giá trị giả. Logs phù hợp để biết:
+The example uses synthetic values. Logs are well-suited to show:
 
-- Request/action cụ thể đã xử lý ở bước nào.
+- Which step a specific request/action reached.
 - Exceptions, stack traces, error types.
-- Config/version/feature flag khi được log an toàn.
-- Context liên quan giữa app và dependencies.
+- Config/version/feature flags when logged safely.
+- Contextual details between the app and dependencies.
 
-Nhược điểm: có thể rất nhiều, không đầy đủ nếu process chết trước flush, có thể lộ dữ liệu nhạy cảm và cần index/retention policy.
+Drawbacks: high volume, incomplete if a process crashes before flushing, risk of leaking sensitive data, and need for indexing/retention policies.
 
-### 2.3. Traces: đường đi của một yêu cầu
+### 2.3. Traces: the path of a single request
 
-Distributed trace theo dõi các **spans** trong một giao dịch:
+A distributed trace follows **spans** within one transaction:
 
 ```text
 Trace T-123
@@ -184,13 +184,13 @@ Trace T-123
        └─ external gateway     1.21 s  timeout
 ```
 
-Trace giúp xác định bước nào tạo latency hoặc lỗi **theo đường nhân quả** tốt hơn một dashboard chung. Nó vẫn có giới hạn: sampling, propagation breaks, spans thiếu instrumentation, clock skew và attribution.
+Traces pinpoint which step caused latency or failure **along the causal path** better than an aggregate dashboard. They still have limits: sampling, propagation breaks, uninstrumented spans, clock skew, and attribution gaps.
 
-**Một Pod Ready không chứng minh dependency span khỏe**. Kết nối traces với service/namespace/pod/version giúp khoanh vùng.
+**A Ready Pod does not prove a dependency span is healthy.** Linking traces with service/namespace/pod/version speeds up isolation.
 
-### 2.4. Kubernetes Events: ghi nhận điều kiện điều phối
+### 2.4. Kubernetes Events: orchestration condition records
 
-Các Events thường cho biết:
+Events typically report:
 
 ```text
 Scheduled
@@ -203,73 +203,73 @@ FailedMount
 Killing
 ```
 
-Events là dữ liệu **trạng thái chuyển đổi/hoạt động của Kubernetes controllers/kubelet**. Chúng có thể bị tổng hợp/rate limited và có retention ngắn, không phải kho audit hoặc log ứng dụng bền vững.
+Events record **state transitions/activities of Kubernetes controllers and kubelet**. They can be aggregated/rate-limited and have short retention—not an audit store or durable application log.
 
-Ví dụ:
+Example:
 
 ```bash
 kubectl --context <APPROVED_CONTEXT> -n <NAMESPACE> \
   get events --sort-by=.metadata.creationTimestamp
 ```
 
-Khi không thấy Event, **không khẳng định một sự kiện đã không xảy ra**: Events có thể bị hết TTL, API rate limit, collector chưa lấy được hoặc RBAC không cho xem.
+When no Event appears, **do not state an event never happened**: Events may have passed TTL, hit API rate limits, not yet been collected, or be hidden by RBAC.
 
-### 2.5. Kubernetes audit records là tín hiệu khác
+### 2.5. Kubernetes audit records are a distinct signal
 
-API server audit records trả lời:
+API server audit records answer:
 
-> Ai đã gửi yêu cầu API nào, tới object nào, khi nào, với kết quả gì?
+> Who sent which API request, to which object, when, and with what result?
 
-Ví dụ: ai cập nhật Deployment, sửa RBAC, xóa PVC hoặc thay Namespace label. Audit giúp phân tích **thay đổi quản trị và an ninh**, khác với log stdout/stderr của app và Kubernetes Events.
+For example: who updated a Deployment, modified RBAC, deleted a PVC, or changed a Namespace label. Auditing supports **governance and security change analysis**, distinct from app stdout/stderr logs and Kubernetes Events.
 
-API audit thường được đội platform/cloud provider quản lý; nhiều người dùng namespace **không thể tự đọc**. Việc không có quyền audit không phải lý do xin cluster-admin để điều tra một lỗi HTTP thông thường.
+API audits are usually managed by platform teams/cloud providers; many namespace users **cannot read them directly**. Lacking audit access is not a valid reason to request `cluster-admin` while debugging an ordinary HTTP error.
 
-### 2.6. Continuous profiling và crash data
+### 2.6. Continuous profiling and crash data
 
-Profiles (CPU/heap/allocations/locks) có thể chỉ ra hàm nào tiêu tốn tài nguyên, còn heap dumps/core dumps giúp debug sâu. Nhưng:
+Profiles (CPU/heap/allocations/locks) identify which functions consume resources, while heap/core dumps aid deep debugging. However:
 
-- Có thể chứa credentials, user data và object contents.
-- Có overhead và tác động hiệu năng.
-- Cần toolchain/permission tương ứng.
-- Không nên bật runtime profiling toàn production không có phê duyệt.
+- They can contain credentials, user data, and object contents.
+- They add overhead and performance impact.
+- They require matching toolchains/permissions.
+- Always-on production runtime profiling should never be enabled without approval.
 
-Đối với bài cơ bản, metrics/logs/traces/Events là nền tảng; profiles dùng khi có **giả thuyết rõ** và chính sách bảo vệ dữ liệu.
+For foundational observability, metrics/logs/traces/Events form the core; use profiles only with a **clear hypothesis** and data-protection policies.
 
-### 2.7. Bảng chọn tín hiệu
+### 2.7. Signal selection table
 
-| Câu hỏi | Tín hiệu ưu tiên | Tín hiệu bổ sung |
-|---|---|---|
-| Người dùng có gặp lỗi tăng? | Error-rate metric/SLI | Logs theo request, traces |
-| Endpoint nào chậm? | Latency histogram theo route | Trace spans, DB metrics |
-| Vì sao Pod Pending? | Pod Events/describe | Scheduler logs và Node capacity |
-| Vì sao container restart? | LastState/restartCount | Previous logs, kubelet Events, memory |
-| Node có thiếu RAM? | Node memory metrics/conditions | Process/containers breakdown |
-| Ai đổi image lúc xảy ra lỗi? | API audit/change record | Deployment history, GitOps revisions |
-| Service có backend nào Ready? | EndpointSlice + Pod Ready | CNI/DNS probe, request metrics |
-| Volume mount chậm/lỗi? | Pod FailedMount events | CSI logs/storage metrics |
-| API server có đang chậm? | API server request latency/error metrics | etcd/control plane metrics |
-| DB timeout do mạng hay DB? | Traces + dependency metrics | Network/DNS, app logs |
+| Question | Priority signal | Supplementary signal |
+| --- | --- | --- |
+| Are users seeing increased errors? | Error-rate metric/SLI | Per-request logs, traces |
+| Which endpoint is slow? | Latency histogram by route | Trace spans, DB metrics |
+| Why is a Pod Pending? | Pod Events/describe | Scheduler logs and Node capacity |
+| Why did a container restart? | LastState/restartCount | Previous logs, kubelet Events, memory |
+| Is a Node running out of RAM? | Node memory metrics/conditions | Process/container breakdown |
+| Who changed the image when errors began? | API audit/change record | Deployment history, GitOps revisions |
+| Does the Service have Ready backends? | EndpointSlice + Pod Ready | CNI/DNS probes, request metrics |
+| Is volume mounting slow/failing? | Pod FailedMount events | CSI logs/storage metrics |
+| Is the API server slow? | API server request latency/error metrics | etcd/control plane metrics |
+| Is DB timeout caused by network or DB? | Traces + dependency metrics | Network/DNS, app logs |
 
-**Không chọn một tín hiệu duy nhất cho mọi loại sự cố.** Câu hỏi vận hành quyết định loại dữ liệu phải lấy.
+**Never pick one signal for every incident type.** The operational question dictates which data to collect.
 
-## 3. Quan sát lớp cluster và control plane
+## 3. Observing the cluster and control plane layer
 
-### 3.1. Những thành phần cần hiểu
+### 3.1. Components to understand
 
-Ở cluster tự quản lý, người vận hành có thể quan sát:
+In self-managed clusters, operators can observe:
 
-- **kube-apiserver:** phục vụ các API requests, authentication/authorization/admission và đọc/ghi trạng thái.
-- **etcd:** kho trạng thái nhất quán được API server sử dụng; latency, quorum, dung lượng, compaction/defragmentation có quy trình riêng.
-- **kube-scheduler:** chọn Node cho Pod chưa được gán dựa trên constraints/capacity.
-- **kube-controller-manager:** chứa các controller reconcile desired/observed state.
-- **Cloud controller manager** nếu cluster dùng cloud integration; cấp phát Node/LoadBalancer và một số chức năng provider-specific.
-- **CoreDNS và add-ons:** tuy không đồng nhất với control plane core, chúng ảnh hưởng name resolution và hoạt động của workloads.
+- **kube-apiserver:** serves API requests, authn/authz/admission, and reads/writes state.
+- **etcd:** consistent state store backing the API server; latency, quorum, storage size, compaction/defragmentation follow dedicated procedures.
+- **kube-scheduler:** selects Nodes for unassigned Pods based on constraints/capacity.
+- **kube-controller-manager:** runs controllers reconciling desired/observed state.
+- **Cloud controller manager** when cloud-integrated; provisions Nodes/LoadBalancers and provider-specific functions.
+- **CoreDNS and add-ons:** though not core control plane, they govern name resolution and workload connectivity.
 
-Trên managed Kubernetes, provider có thể **ẩn Pods/metrics/control plane logs** hoặc xuất chúng qua cloud service riêng. Không thể giả định bạn sẽ thấy kube-apiserver/etcd trong `kubectl -n kube-system get pods`.
+On managed Kubernetes, providers may **hide control-plane Pods/metrics/logs** or expose them via separate cloud services. Never assume kube-apiserver/etcd will show up in `kubectl -n kube-system get pods`.
 
-### 3.2. Cluster liveness khác khả năng thao tác API
+### 3.2. Cluster liveness differs from API operability
 
-Lệnh nhanh:
+Quick checks:
 
 ```bash
 kubectl config get-contexts
@@ -281,31 +281,31 @@ kubectl --context <APPROVED_CONTEXT> \
   get --raw='/readyz'
 ```
 
-**Diễn giải:**
+**Interpretation:**
 
-- `cluster-info` kiểm tra endpoint thông tin kết nối, nhưng không chứng minh tất cả controllers và workloads khỏe.
-- `/readyz` phản ánh readiness checks của API server ở thời điểm gọi, không đo độ sẵn sàng người dùng cuối.
-- Nếu `get --raw` bị `Forbidden`, có thể là thiếu RBAC/non-resource URL permission; không khẳng định control plane down.
-- Nếu TLS/connection timeout, cần phân biệt kubeconfig/context sai, local DNS/proxy/VPN, network hoặc API server thực sự lỗi.
+- `cluster-info` checks endpoint connectivity info, not that all controllers and workloads are healthy.
+- `/readyz` reflects API server readiness checks at call time, not end-user service readiness.
+- If `get --raw` returns `Forbidden`, that may be missing RBAC/non-resource URL permission; do not assume the control plane is down.
+- On TLS/connection timeouts, distinguish wrong kubeconfig/context, local DNS/proxy/VPN, network issues, or an actual API server outage.
 
-**Không dùng `kubectl get --raw='/metrics'` trên production chỉ để xem dữ liệu thô khi không có quyền hoặc metric có chứa labels nhạy cảm.** Dùng hệ thống metrics được platform vận hành.
+**Do not run `kubectl get --raw='/metrics'` in production** just to read raw telemetry when lacking permission or when metrics carry sensitive labels. Use the platform-operated metrics system.
 
-### 3.3. Câu hỏi cho kube-apiserver
+### 3.3. Questions for kube-apiserver
 
-Các tín hiệu quan trọng:
+Key signals:
 
-1. **Availability:** tỷ lệ requests thành công, lỗi 5xx, admission failures và tình trạng quá tải.
-2. **Latency:** phân bố độ trễ request theo verb/resource/subresource; phân biệt p50 với p99.
-3. **Traffic:** số requests/giây theo method, resource và client khi available.
-4. **Saturation:** inflight requests, API Priority and Fairness (APF) queues, flow-control drops/rejections, CPU/memory/network của control plane.
-5. **Health:** readiness/liveness checks và lỗi kết nối etcd.
-6. **Audit/change correlation:** thay đổi AdmissionPolicy, RBAC, CRDs, webhook configurations.
+1. **Availability:** request success rate, 5xx errors, admission failures, and overload state.
+2. **Latency:** request latency distribution by verb/resource/subresource; distinguish p50 from p99.
+3. **Traffic:** requests/second by method, resource, and client where available.
+4. **Saturation:** inflight requests, API Priority and Fairness (APF) queues, flow-control drops/rejections, control-plane CPU/memory/network.
+5. **Health:** readiness/liveness checks and etcd connection errors.
+6. **Audit/change correlation:** changes to AdmissionPolicies, RBAC, CRDs, webhook configurations.
 
-Một metrics backend có thể cung cấp các chuỗi như `apiserver_request_total` hoặc latency histograms, nhưng **tên metric/labels có thể thay đổi theo release và provider**. Kiểm tra chính metric exposition, recording rules và dashboard đang được hỗ trợ.
+A metrics backend may expose series such as `apiserver_request_total` or latency histograms, though **metric names and labels can change across releases and providers**. Check actual metric exposition, recording rules, and supported dashboards.
 
-### 3.4. Scheduler: Pod Pending có thật do scheduling?
+### 3.4. Scheduler: is Pod Pending really due to scheduling?
 
-Nếu nhiều Pods Pending:
+If multiple Pods are Pending:
 
 ```bash
 kubectl --context <APPROVED_CONTEXT> -n <NAMESPACE> \
@@ -318,106 +318,106 @@ kubectl --context <APPROVED_CONTEXT> -n <NAMESPACE> \
   get events --sort-by=.metadata.creationTimestamp
 ```
 
-Tìm `FailedScheduling`, ví dụ:
+Look for `FailedScheduling`, e.g.:
 
 ```text
 0/3 nodes are available: 2 Insufficient memory, 1 node(s) had untolerated taint
 ```
 
-Đó là **bằng chứng scheduler không tìm thấy Node phù hợp** theo constraints ở thời điểm đó. Pod Pending cũng có thể do volume binding hay image setup; không gán mọi Pending cho scheduler nếu `spec.nodeName` đã có Node hoặc Events đang chỉ lỗi khác.
+That is **evidence the scheduler could not find a suitable Node** given constraints at that moment. Pending Pods can also stem from volume binding or image setup; do not blame the scheduler for every Pending if `spec.nodeName` is already set or Events indicate another error.
 
-Kiểm tra cùng:
+Check alongside:
 
-- `requests` CPU/memory/ephemeral storage và tài nguyên đặc biệt.
-- nodeSelector/affinity/anti-affinity, topologySpreadConstraints.
-- taints/tolerations và Node readiness.
-- PVC volume topology, storage capacity.
-- Pod density/node allocatable.
-- CA/Karpenter provisioning decisions nếu cluster dùng.
+- CPU/memory/ephemeral-storage `requests` and extended resources.
+- `nodeSelector`/affinity/anti-affinity, `topologySpreadConstraints`.
+- Taints/tolerations and Node readiness.
+- PVC volume topology and storage capacity.
+- Pod density / node allocatable limits.
+- CA/Karpenter provisioning decisions if used by the cluster.
 
-**Không xóa taint hoặc đổi hard affinity thành preferred trong production chỉ để Pod hết Pending.** Ràng buộc có thể bảo vệ tính sẵn sàng, dữ liệu hoặc isolation.
+**Never delete taints or relax hard affinity to preferred in production just to clear Pending.** Constraints may protect availability, data integrity, or isolation.
 
-### 3.5. Controller lag và observedGeneration
+### 3.5. Controller lag and observedGeneration
 
-Để đánh giá controller đã nhận spec mới chưa, xem:
+To assess whether a controller picked up a new spec, check:
 
 ```bash
 kubectl --context <APPROVED_CONTEXT> -n <NAMESPACE> \
   get deployment <DEPLOYMENT_NAME> -o yaml
 ```
 
-Chú ý:
+Note:
 
 ```text
 metadata.generation = 12
 status.observedGeneration = 11
 ```
 
-Đây là dấu hiệu controller status chưa phản ánh spec generation 12 tại thời điểm đọc. Tuy nhiên, không phải mọi resource có cùng field/semantics, và trạng thái có độ trễ tự nhiên. **Đánh giá theo cửa sổ thời gian và workload conditions**, không alert tức thì mỗi lần generation vượt observedGeneration vài giây.
+This signals controller status did not yet reflect spec generation 12 at read time. However, not all resources share identical fields/semantics, and status updates carry natural lag. **Evaluate over a time window alongside workload conditions** rather than paging instantly every time generation exceeds `observedGeneration` for a few seconds.
 
-### 3.6. etcd: phụ thuộc sống còn nhưng không truy cập tùy ý
+### 3.6. etcd: critical dependency, not for arbitrary direct access
 
-etcd là kho trạng thái của control plane. Tín hiệu cần platform quan sát:
+etcd is the control plane's state store. Signals platform teams monitor:
 
-- Member/quorum health và leader changes.
+- Member/quorum health and leader elections.
 - Backend commit/WAL fsync latency.
-- Disk capacity/fragmentation và free space.
-- Network latency giữa etcd members.
-- Request timeouts, storage errors và snapshot/restore readiness.
+- Disk capacity, fragmentation, and free space.
+- Network latency between etcd members.
+- Request timeouts, storage errors, and snapshot/restore readiness.
 
-Trong managed services, bạn có thể chỉ thấy tổng hợp qua provider metrics/support. **Không chạy `etcdctl snapshot restore`, defrag hoặc chỉnh quorum trên cluster production chỉ vì một dashboard báo chậm**. Đây là thao tác có rủi ro cao, cần runbook platform riêng.
+In managed services, you may see only summaries via provider metrics/support. **Never run `etcdctl snapshot restore`, defrag, or quorum edits on a production cluster** simply because a dashboard looks slow. Those are high-risk operations requiring dedicated platform runbooks.
 
-### 3.7. API availability không đồng nghĩa workload availability
+### 3.7. API availability does not equal workload availability
 
-Trong một control-plane partition ngắn, các Pod đã chạy vẫn có thể phục vụ qua dataplane, còn:
+During a brief control-plane partition, already-running Pods can keep serving on the dataplane, while:
 
-- New Pods không được schedule.
-- Controllers không reconcile thay đổi.
-- `kubectl apply`/HPA/controller updates bị ảnh hưởng.
-- Node status thông báo chậm hoặc unknown.
+- New Pods cannot be scheduled.
+- Controllers cannot reconcile changes.
+- `kubectl apply`, HPA, and controller updates stall.
+- Node statuses report slowly or go `Unknown`.
 
-Phải có hai nhóm alert riêng:
+Maintain two separate alert groups:
 
-1. **Control-plane health:** để bảo vệ khả năng điều phối/khôi phục.
-2. **Service SLO:** để đo tác động giao dịch và người dùng.
+1. **Control-plane health:** protects orchestration and self-healing capability.
+2. **Service SLOs:** measures transaction and user impact.
 
-Một alert “API server down” nghiêm trọng nhưng **không tự chứng minh checkout error rate đang cao**; và checkout 5xx tăng có thể do DB dù API server hoàn toàn khỏe.
+An "API server down" alert is critical, yet **does not prove checkout error rate is elevated**; conversely, checkout 5xx can spike due to DB issues even when the API server is completely healthy.
 
-### 3.8. Điều kiện thay đổi cluster-wide
+### 3.8. Cluster-wide change conditions
 
-Khi thấy latency API tăng đột ngột, đối chiếu với:
+When API latency jumps abruptly, correlate against:
 
-- Số Controllers/operators vừa được cài đặt hoặc nâng version.
-- Webhook timeouts, admission policies mới, API Priority and Fairness queues.
+- Controllers/operators recently installed or upgraded.
+- Webhook timeouts, new admission policies, API Priority and Fairness queues.
 - CRD update/list/watch load.
-- Event storm hoặc Pod churn do deployment/health checks.
-- Cloud control plane limits và maintenance events.
+- Event storms or Pod churn from deployments/health checks.
+- Cloud control-plane limits and maintenance events.
 
-**Chỉ xem dashboard không đủ kết luận**; cần audit/change log, metrics theo resource/verb và thời điểm trước/sau thay đổi.
+**Viewing dashboards alone is not conclusive**; combine audit/change logs, per-resource/verb metrics, and before/after timelines.
 
-## 4. Quan sát lớp Node, kubelet và container runtime
+## 4. Observing the Node, kubelet, and container runtime layer
 
-### 4.1. Phân biệt Capacity, Allocatable, Requests và Usage
+### 4.1. Distinguishing Capacity, Allocatable, Requests, and Usage
 
-Một Node có:
+A Node shows:
 
 ```text
 Capacity CPU:               4 vCPU
 Allocatable CPU:            3800m
-Tổng Pod CPU requests:      3300m
-CPU usage tức thời:         700m
+Total Pod CPU requests:     3300m
+Instantaneous CPU usage:    700m
 ```
 
-Các giá trị này **không mâu thuẫn**:
+These numbers **do not contradict each other**:
 
-- `Capacity`: tài nguyên vật lý/ảo Node báo có.
-- `Allocatable`: phần Node có thể dành cho Pods sau khi trừ lượng dự trữ/eviction constraints theo kubelet/platform.
-- **Requests**: số scheduler tính khi quyết định Pod có fit Node không.
-- **Usage**: lượng dùng thực đo theo khoảng thời gian/sample, không phải cam kết năng lực cho Pod mới.
+- `Capacity`: physical/virtual resources reported by the Node.
+- `Allocatable`: portion available for Pods after subtracting system/kubelet reservations and eviction headroom per platform config.
+- **Requests**: figures the scheduler counts when deciding whether a Pod fits on the Node.
+- **Usage**: actual measured consumption over a sampling interval, not reserved capacity for new Pods.
 
-CPU usage 700m không có nghĩa scheduler có thể nhận Pod request 2000m: theo requests, Node chỉ còn 500m allocatable trừ phần đã request. Thêm Pod quá lớn có thể Pending dù biểu đồ CPU còn thấp.
+700m CPU usage does not mean the scheduler can place a Pod requesting 2000m: by requests, only 500m allocatable remains unrequested. Adding an oversized Pod can stay Pending even when CPU usage graphs look low.
 
-### 4.2. Lệnh đọc Node inventory
+### 4.2. Commands to inspect Node inventory
 
 ```bash
 kubectl --context <APPROVED_CONTEXT> \
@@ -430,32 +430,32 @@ kubectl --context <APPROVED_CONTEXT> \
   get node <NODE_NAME> -o yaml
 ```
 
-Đọc:
+Read:
 
-- `metadata.labels` và `spec.taints`.
-- `spec.unschedulable`: Node có đang cordon không?
-- `status.conditions` và thời gian cập nhật.
+- `metadata.labels` and `spec.taints`.
+- `spec.unschedulable`: is the Node cordoned?
+- `status.conditions` and update timestamps.
 - `status.capacity`, `status.allocatable`.
-- Phần **Allocated resources** của `describe node`: requests/limits tổng hợp.
-- Non-terminated Pods trên Node và các namespace liên quan.
+- The **Allocated resources** section of `describe node`: aggregated requests/limits.
+- Non-terminated Pods on the Node and their namespaces.
 
-**Không coi `SchedulingDisabled` đồng nghĩa `NotReady`.** Một Node Ready nhưng cordoned không được scheduler chọn cho Pod mới theo thông lệ, nhưng các Pod đang chạy có thể tiếp tục phục vụ.
+**Do not equate `SchedulingDisabled` with `NotReady`.** A Ready yet cordoned Node will not normally be picked by the scheduler for new Pods, while running Pods can continue serving.
 
-### 4.3. Những Node Conditions thường gặp
+### 4.3. Common Node Conditions
 
-| Condition | `True` thường có ý nghĩa | Điều cần làm |
-|---|---|---|
-| `Ready` | Kubelet/Node có thể được coi Ready | Kiểm tra thật trạng thái Pod/runtime và network |
-| `MemoryPressure` | Node chịu áp lực memory | Xem usage/evictions và container OOM |
-| `DiskPressure` | Node chịu áp lực disk hoặc filesystem theo kubelet | Xem ephemeral storage, image/container logs, inode |
-| `PIDPressure` | Áp lực số process IDs | Xem Pod churn/process leak và Node limits |
-| `NetworkUnavailable` | Network chưa sẵn theo Node/network integration | Xem CNI/Node network và route |
+| Condition | `True` typically means | Action needed |
+| --- | --- | --- |
+| `Ready` | Kubelet/Node can be considered Ready | Verify actual Pod/runtime health and network |
+| `MemoryPressure` | Node is under memory pressure | Check usage/evictions and container OOMs |
+| `DiskPressure` | Node is under disk or filesystem pressure per kubelet | Check ephemeral storage, image/container logs, inodes |
+| `PIDPressure` | Process ID pressure | Check Pod churn/process leaks and Node limits |
+| `NetworkUnavailable` | Network not ready per Node/network integration | Check CNI/Node network and routes |
 
-Đối với `Ready=False/Unknown`, xem taints `node.kubernetes.io/not-ready`/`unreachable`, kubelet heartbeat và provider events. Condition `Unknown` thường là **mất khả năng quan sát Node** theo timeout, không chứng minh máy ảo đã bị xóa.
+For `Ready=False/Unknown`, inspect `node.kubernetes.io/not-ready`/`unreachable` taints, kubelet heartbeats, and provider events. `Unknown` usually means **loss of Node visibility** after timeout, not proof the VM was deleted.
 
-### 4.4. Node Lease và heartbeat
+### 4.4. Node Leases and heartbeats
 
-Kubernetes có cơ chế Lease cho Node heartbeats bên cạnh cập nhật NodeStatus:
+Kubernetes uses Lease objects for Node heartbeats alongside NodeStatus updates:
 
 ```bash
 kubectl --context <APPROVED_CONTEXT> \
@@ -465,53 +465,53 @@ kubectl --context <APPROVED_CONTEXT> \
   get lease <NODE_NAME> -n kube-node-lease -o yaml
 ```
 
-**Chỉ chạy nếu RBAC cho phép.** Thời điểm `renewTime` giúp đánh giá lần cập nhật gần nhất; nhưng cần hiểu time skew, controller timeout, kubelet status semantics và tình trạng network. Một Lease vừa được renew không chứng minh mọi container trên Node đều Ready hoặc CPU/memory không chịu pressure.
+**Run only if RBAC permits.** `renewTime` helps gauge the latest heartbeat; still consider clock skew, controller timeouts, kubelet status semantics, and network state. A recently renewed Lease does not prove every container on the Node is Ready or free of CPU/memory pressure.
 
-### 4.5. Kubelet và CRI runtime
+### 4.5. Kubelet and CRI runtime
 
-Kubelet phụ trách duy trì containers/Pod volume setup trên Node. CRI runtime (containerd, CRI-O hoặc runtime khác) tạo và quản lý containers. Khi Pod không chạy:
+Kubelet manages container lifecycles and Pod volume setup on the Node. The CRI runtime (containerd, CRI-O, or another runtime) creates and runs containers. When a Pod fails to run:
 
 ```text
-API scheduler đã gán Node
+API scheduler assigned Node
     ↓
-kubelet nhận PodSpec
+kubelet receives PodSpec
     ↓
 image pull / sandbox / CNI / volumes
     ↓
-runtime tạo container
+runtime creates container
     ↓
-process start / probes
+process starts / probes
 ```
 
-Lỗi có thể nằm ở:
+Failures can arise at:
 
-- ImagePullBackOff: image, registry, credentials, network.
-- CreateContainerConfigError: Secret/ConfigMap/key/UID hoặc securityContext không hợp lệ.
-- ContainerCreating kéo dài: CNI sandbox, CSI volume mount, runtime.
-- CrashLoopBackOff: app exit liên tiếp, restart/backoff.
-- OOMKilled: process bị kill do memory limit/cgroup hoặc pressure theo điều kiện.
+- `ImagePullBackOff`: image, registry, credentials, network.
+- `CreateContainerConfigError`: invalid Secret/ConfigMap/key/UID or `securityContext`.
+- Prolonged `ContainerCreating`: CNI sandbox, CSI volume mount, runtime.
+- `CrashLoopBackOff`: repeated app exits, restarts/backoff.
+- `OOMKilled`: process killed due to memory limit/cgroup or pressure conditions.
 
-**Không cố xem container logs nếu container chưa được tạo**. Bắt đầu bằng Pod Events và `containerStatuses` trước; với lỗi image pull không có application stdout để đọc.
+**Do not try to read container logs before a container has been created.** Start with Pod Events and `containerStatuses`; image pull errors have no application stdout to read.
 
-### 4.6. Tài nguyên CPU/memory có nhiều góc đo
+### 4.6. CPU and memory have multiple measurement dimensions
 
 CPU:
 
-- **Usage**: lượng CPU tiêu thụ theo thời gian.
-- **Requests**: cơ sở scheduling và chia sẻ tài nguyên.
-- **Limits**: giới hạn runtime/throttling theo cgroups.
-- **Throttling**: giới hạn CPU có thể làm latency tăng dù Node còn capacity.
+- **Usage**: CPU consumed over time.
+- **Requests**: basis for scheduling and CPU share allocation.
+- **Limits**: cgroup runtime enforcement/throttling cap.
+- **Throttling**: CPU limits can spike latency even when the Node has idle capacity.
 
 Memory:
 
-- **Working set/RSS/cache** không đồng nhất; backend đo có semantics khác nhau.
-- **Request** là tài nguyên scheduler bảo đảm ở mức admission/scheduling, không phải minimum app thực dùng.
-- **Limit** có thể dẫn tới OOMKilled nếu container vượt giới hạn tương ứng.
-- **Node MemoryPressure** có thể gây evictions theo kubelet policy ngay cả khi một container chưa vượt limit của chính nó.
+- **Working set/RSS/cache** are not identical; monitoring backends use differing semantics.
+- **Request** is what the scheduler guarantees for placement, not the minimum the app actually uses.
+- **Limit** triggers `OOMKilled` if the container exceeds its configured boundary.
+- **Node MemoryPressure** can trigger kubelet evictions even if a container has not breached its own limit.
 
-Đừng so sánh các số có đơn vị/sampling khác nhau như thể tương đương. Một dashboard “Memory 80%” phải nói rõ **80% của gì: allocatable, limit, request hay tổng machine capacity?**
+Never compare metrics with different units or sampling methods as equivalent. A dashboard showing "Memory 80%" must state **80% of what: allocatable, limit, request, or total machine capacity?**
 
-### 4.7. kubectl top dùng khi nào?
+### 4.7. When to use `kubectl top`
 
 ```bash
 kubectl --context <APPROVED_CONTEXT> \
@@ -524,19 +524,19 @@ kubectl --context <APPROVED_CONTEXT> -n <NAMESPACE> \
   top pods --containers
 ```
 
-Các lệnh này cần **Metrics API**, thường do Metrics Server cung cấp. Trong nhiều cluster kind trống, **Metrics Server không được cài sẵn**, nên `kubectl top` có thể báo:
+These commands require the **Metrics API**, usually served by Metrics Server. In many bare kind clusters, **Metrics Server is not pre-installed**, so `kubectl top` may report:
 
 ```text
 error: Metrics API not available
 ```
 
-Đây là **thiếu nguồn metrics hoặc quyền/API**, không phải bằng chứng Node không có CPU usage hay cluster down.
+This indicates a **missing metrics source or API/permission issue**, not proof that Nodes have zero CPU usage or that the cluster is down.
 
-**kubectl top không phải hệ thống metrics lịch sử**: chỉ cho số gần thời điểm hiện tại, không phù hợp tính p99 latency, error budgets hoặc truy vết quá khứ. Dùng Prometheus/managed metrics backend cho timeseries/alerting nếu tổ chức có.
+**`kubectl top` is not a historical metrics system**: it provides near-current snapshots only, unsuitable for p99 latency, error budgets, or historical postmortems. Use Prometheus or a managed metrics backend for time series and alerting if available.
 
-### 4.8. Khi Node DiskPressure
+### 4.8. When a Node hits `DiskPressure`
 
-Đừng vội xóa image/cache/logs trên host bằng lệnh không rõ tác động. Đọc:
+Do not hastily delete images/caches/logs on hosts with commands whose impact is unclear. Inspect:
 
 ```bash
 kubectl --context <APPROVED_CONTEXT> \
@@ -546,73 +546,73 @@ kubectl --context <APPROVED_CONTEXT> \
   get pods -A -o wide --field-selector spec.nodeName=<NODE_NAME>
 ```
 
-Khả năng:
+Possibilities:
 
-- Container logs tăng mạnh, node filesystem đầy.
-- Image layers hoặc container writable layers chiếm disk.
-- `emptyDir`/ephemeral storage của Pod vượt budget.
-- Inode exhaustion dù dung lượng còn.
-- CSI mount/backend có lỗi riêng.
+- Container logs growing rapidly, filling the node filesystem.
+- Image layers or writable container layers consuming disk.
+- Pod `emptyDir`/ephemeral storage exceeding budgets.
+- Inode exhaustion despite free byte capacity.
+- CSI mount/backend issues.
 
-Với managed Node, cần Node/infra owner xử lý cleanup theo policy. **Không chạy `rm -rf` trên host/container runtime directories** nếu chưa hiểu dữ liệu và quy trình kubelet GC.
+On managed Nodes, Node/infra owners must handle cleanup per policy. **Never run `rm -rf` inside host/container runtime directories** without understanding the data and kubelet GC behavior.
 
-### 4.9. Node Ready nhưng một Pod vẫn bị lỗi
+### 4.9. Node Ready yet one Pod still failing
 
-Node Ready chỉ xác nhận khả năng hạ tầng theo Node condition. Một container có thể vẫn:
+Node Ready confirms infrastructure health only per Node conditions. A container can still:
 
-- Không pull được image private.
-- Mount Secret/PVC thất bại.
-- OOMKilled vì limit thấp.
-- Không Ready do probe timeout.
-- Ứng dụng lỗi database connection.
+- Fail to pull a private image.
+- Fail mounting a Secret/PVC.
+- Get OOMKilled from a low limit.
+- Fail Ready due to probe timeouts.
+- Hit application database connection errors.
 
-Quan sát theo lớp giúp **không quy một lỗi của Pod thành sự cố toàn Node**, và ngược lại tránh bỏ qua Node pressure khi nhiều Pods trên cùng Node cùng bị ảnh hưởng.
+Layered observability prevents **blaming the entire Node for a single Pod's bug**, while also preventing you from missing Node pressure when multiple Pods on the same Node fail together.
 
-### 4.10. Điều tra khi nhiều Pods cùng Node bị restart
+### 4.10. Investigating when multiple Pods on one Node restart
 
-Giả sử năm Pods từ nhiều namespace trên Node A cùng restart trong khoảng vài phút:
+Suppose five Pods across different namespaces on Node A restart within a few minutes:
 
-1. Kiểm tra Node Ready/MemoryPressure/DiskPressure/PIDPressure và Events.
-2. Đối chiếu container `lastState.terminated.reason` (OOMKilled, Error, Completed…).
-3. Kiểm tra thời điểm kubelet/runtime/Node maintenance, CNI/CSI errors.
-4. So sánh Pods trên các Nodes khác có cùng image/version hay không.
-5. Liên hệ deployment/change events và app request metrics.
+1. Check Node `Ready`/`MemoryPressure`/`DiskPressure`/`PIDPressure` and Events.
+2. Compare container `lastState.terminated.reason` (`OOMKilled`, `Error`, `Completed`, ...).
+3. Check timestamps for kubelet/runtime/Node maintenance and CNI/CSI errors.
+4. Compare Pods on other Nodes running the same image/version.
+5. Correlate deployment/change events and app request metrics.
 
-Nếu chỉ một image revision lỗi trên mọi Nodes, nghiêng về app/deployment. Nếu nhiều workloads không liên quan chỉ trên một Node đồng thời lỗi, tăng ưu tiên node/runtime/network investigation. **Đây là giả thuyết, không phải kết luận tự động**.
+If only one image revision fails across all Nodes, suspect the app/deployment. If unrelated workloads on a single Node fail simultaneously, prioritize node/runtime/network investigation. **Treat this as a hypothesis, not an automatic conclusion.**
 
-### 4.11. Thu thập theo quyền tối thiểu
+### 4.11. Collecting evidence with least privilege
 
-Node-level logs/profiles/host filesystem là vùng nhạy cảm. Người vận hành ứng dụng thường chỉ cần Pod status, Events, metrics và logs trong namespace. Với lỗi thuộc kubelet, CRI hay kernel, nên chuyển ticket cho platform kèm **Node, Pod, timestamp, điều kiện và evidence**, thay vì tự chạy Pod privileged mount host.
+Node-level logs, profiles, and host filesystems are sensitive areas. App operators typically need only Pod status, Events, metrics, and namespace logs. For kubelet, CRI, or kernel faults, escalate to the platform team with **Node, Pod, timestamp, conditions, and redacted evidence**, rather than launching privileged host-mount Pods yourself.
 
-## 5. Quan sát lớp workload: Pod và các controllers
+## 5. Observing the workload layer: Pods and controllers
 
-### 5.1. Pod Phase chỉ là thông tin tổng quát
+### 5.1. Pod Phase is only a high-level summary
 
-Những giá trị Pod Phase:
+Pod Phase values:
 
-| Phase | Diễn giải ngắn | Không được suy diễn |
-|---|---|---|
-| `Pending` | Pod được chấp nhận nhưng chưa có tất cả containers sẵn sàng/chạy | Không chắc do thiếu Node |
-| `Running` | Pod đã được gán Node, ít nhất một container đang chạy/khởi động/thay đổi | Không chắc app Ready hoặc HTTP 200 |
-| `Succeeded` | Tất cả containers đã kết thúc thành công và không restart | Không phải lỗi vì Job đã xong |
-| `Failed` | Ít nhất một container kết thúc lỗi hoặc Pod không thể hoàn tất | Cần xem exit code/reason |
-| `Unknown` | Không lấy được tình trạng Pod đáng tin, thường do mất liên lạc Node | Không chứng minh Pod đã biến mất khỏi host |
+| Phase | Brief interpretation | Do not infer |
+| --- | --- | --- |
+| `Pending` | Pod accepted, not all containers ready/running yet | Not necessarily lack of Nodes |
+| `Running` | Pod bound to Node, at least one container running/starting/restarting | Not guaranteed app Ready or HTTP 200 |
+| `Succeeded` | All containers exited successfully and will not restart | Not an error when a Job finished |
+| `Failed` | At least one container failed or Pod could not complete | Check exit code/reason |
+| `Unknown` | Reliable Pod status unavailable, often due to lost Node contact | Does not prove Pod vanished from host |
 
-**CrashLoopBackOff, ImagePullBackOff và ContainerCreating không phải Pod Phase**. Đó là trạng thái/nhãn hiển thị liên quan container hoặc lý do đang chờ, thường xuất hiện ở cột `STATUS` của `kubectl get pods`.
+**`CrashLoopBackOff`, `ImagePullBackOff`, and `ContainerCreating` are not Pod Phases.** They are container-related waiting statuses/display reasons typically shown in the `STATUS` column of `kubectl get pods`.
 
-### 5.2. Pod Conditions quan trọng hơn màu cột STATUS
+### 5.2. Pod Conditions matter more than STATUS column colors
 
-Các điều kiện thường gặp:
+Common conditions:
 
-- `PodScheduled`: scheduler đã gán Node, hoặc có lý do không schedule.
-- `Initialized`: init containers đã chạy đủ theo semantics Pod.
-- `ContainersReady`: các containers liên quan đã Ready.
-- `Ready`: Pod sẵn sàng phục vụ theo readiness gates/containers.
-- `PodReadyToStartContainers` trong các phiên bản/kubelet hỗ trợ: tình trạng sandbox/network setup và khả năng start containers.
+- `PodScheduled`: scheduler bound a Node, or recorded why scheduling failed.
+- `Initialized`: init containers completed per Pod semantics.
+- `ContainersReady`: relevant containers are Ready.
+- `Ready`: Pod is ready to serve traffic per readiness gates and containers.
+- `PodReadyToStartContainers` in supporting kubelet/Kubernetes versions: sandbox/network setup and container start readiness.
 
-Một Pod `Running` nhưng `Ready=False` không nhất thiết có lỗi runtime: readiness probe có thể từ chối nhận traffic khi dependency chưa sẵn. Ngược lại, Pod `Ready=True` vẫn có thể trả HTTP 500 cho một endpoint nghiệp vụ **không được probe kiểm tra**.
+A Pod `Running` with `Ready=False` does not always indicate a runtime crash: a readiness probe may intentionally refuse traffic while a dependency is unavailable. Conversely, `Ready=True` can still return HTTP 500 on a business endpoint **not exercised by the probe**.
 
-### 5.3. Đọc trạng thái Pod đầy đủ
+### 5.3. Reading full Pod state
 
 ```bash
 kubectl --context <APPROVED_CONTEXT> -n <NAMESPACE> \
@@ -625,19 +625,19 @@ kubectl --context <APPROVED_CONTEXT> -n <NAMESPACE> \
   get pod <POD_NAME> -o yaml
 ```
 
-Đọc:
+Read:
 
-1. `metadata.ownerReferences`: Pod do Deployment/ReplicaSet, StatefulSet, Job hay Pod trực tiếp tạo?
-2. `spec.nodeName` và affinity/taints.
-3. `status.phase` và `conditions[].type/status/reason/message`.
+1. `metadata.ownerReferences`: was the Pod created by a Deployment/ReplicaSet, StatefulSet, Job, or directly?
+2. `spec.nodeName` and affinity/taints.
+3. `status.phase` and `conditions[].type/status/reason/message`.
 4. `status.containerStatuses[]`: ready, started, restartCount, imageID, state, lastState.
-5. `status.initContainerStatuses[]`: init step nào đang lỗi?
-6. `status.startTime` và container terminated timestamps.
-7. Events cuối Pod do kubelet/scheduler/CSI/CNI phát.
+5. `status.initContainerStatuses[]`: which init step is failing?
+6. `status.startTime` and container terminated timestamps.
+7. Recent Pod Events emitted by kubelet/scheduler/CSI/CNI.
 
-**Không copy toàn bộ `kubectl get pod -o yaml` vào ticket công khai** khi spec có env values, secretRefs, token metadata hoặc cấu hình nội bộ. Có thể chụp các trường tối thiểu và redact theo chính sách.
+**Do not paste full `kubectl get pod -o yaml` output into public tickets** when specs contain env values, secretRefs, token metadata, or internal configs. Capture minimal fields and redact per policy.
 
-### 5.4. JSONPath đọc Pod condition
+### 5.4. JSONPath for reading Pod conditions
 
 ```bash
 kubectl --context <APPROVED_CONTEXT> -n <NAMESPACE> \
@@ -645,11 +645,11 @@ kubectl --context <APPROVED_CONTEXT> -n <NAMESPACE> \
   -o jsonpath='{range .status.conditions[*]}{.type}{"="}{.status}{" reason="}{.reason}{"\n"}{end}'
 ```
 
-JSONPath trên in những điều kiện hiện có; không phải API nào cũng có đủ các conditions ở mọi Kubernetes version. Một condition bị thiếu **khác** với `False`: cần xem Pod API schema/phase và version.
+This JSONPath prints currently present conditions; not every API/Kubernetes version populates every condition. A missing condition **differs** from `False`: verify against Pod API schema, phase, and cluster version.
 
-### 5.5. Container state, lastState và restartCount
+### 5.5. Container state, lastState, and restartCount
 
-Ví dụ:
+Example:
 
 ```yaml
 status:
@@ -666,39 +666,39 @@ status:
           reason: OOMKilled
 ```
 
-Đây là **trích status minh họa**, không dùng như manifest đầu vào. Container đang chờ backoff sau một lần kết thúc vì OOMKilled. Tuy nhiên, không đủ để biết:
+This is an **illustrative status snippet**, not an input manifest. The container is waiting in backoff after terminating due to `OOMKilled`. Still, this alone does not tell you:
 
-- Tại sao memory tăng (memory leak, load, cache, config?).
-- Pod có bị Node MemoryPressure chung không.
-- Limit quá thấp hay app dùng memory bất thường.
-- Có sự thay đổi image/traffic cùng thời điểm không.
+- Why memory climbed (leak, load, cache, config?).
+- Whether the Pod hit Node-wide `MemoryPressure`.
+- Whether the limit is too low or the app is consuming abnormal memory.
+- Whether an image/traffic change happened at the same time.
 
-Xem resource limits, container metrics theo thời gian, app logs gần trước crash, Node conditions và rollout history trước khi tăng memory limit.
+Inspect resource limits, container metrics over time, app logs right before crash, Node conditions, and rollout history before raising memory limits.
 
-### 5.6. Exit codes giúp xác định hướng chẩn đoán
+### 5.6. Exit codes guide diagnostic direction
 
-| Dấu hiệu | Ý nghĩa có thể có | Cần xác minh |
-|---|---|---|
-| `exitCode: 0`, reason Completed | Process kết thúc bình thường | Job hoàn tất hay Deployment app thoát quá sớm? |
-| `exitCode: 1` | Lỗi ứng dụng chung | Logs/stack trace/arguments |
-| `exitCode: 137` | Thường liên quan SIGKILL; có thể do OOM | `reason: OOMKilled`, cgroups, Node memory |
-| `exitCode: 143` | Thường liên quan SIGTERM | Rollout, drain, shutdown path |
-| `CrashLoopBackOff` | Kubernetes đang delay restart sau thất bại lặp | LastState, previous logs, Events |
-| `ImagePullBackOff` | Retry kéo image thất bại | Registry, image name, credentials, network |
+| Indicator | Possible meaning | Verify |
+| --- | --- | --- |
+| `exitCode: 0`, reason Completed | Process exited normally | Did a Job finish, or did a Deployment app exit prematurely? |
+| `exitCode: 1` | General application error | Logs/stack trace/arguments |
+| `exitCode: 137` | Often related to SIGKILL; may be OOM | `reason: OOMKilled`, cgroups, Node memory |
+| `exitCode: 143` | Often related to SIGTERM | Rollout, drain, graceful shutdown path |
+| `CrashLoopBackOff` | Kubernetes delaying restarts after repeated failures | LastState, previous logs, Events |
+| `ImagePullBackOff` | Retrying failed image pull | Registry, image name, credentials, network |
 
-**Không suy “137 luôn là OOM”**: SIGKILL có nhiều nguyên nhân. Dựa vào termination reason/Node Events/container runtime evidence và application timeline.
+**Never assume "137 is always OOM"**: SIGKILL has multiple causes. Rely on termination reason, Node Events, runtime evidence, and application timelines.
 
-### 5.7. Liveness, readiness và startup probes
+### 5.7. Liveness, readiness, and startup probes
 
-Ba probe trả lời những câu khác nhau:
+The three probes answer different questions:
 
-**Liveness:** process có cần restart vì không còn tiến triển hay không? Khi liveness fail đủ ngưỡng, kubelet có thể restart container.
+**Liveness:** does the process need restarting because it stopped making progress? When liveness fails past threshold, kubelet may restart the container.
 
-**Readiness:** Pod hiện có nên được coi là backend sẵn sàng nhận traffic thông qua Service endpoint selection hay không? Khi readiness fail, Pod có thể vẫn Running nhưng không Ready.
+**Readiness:** should this Pod currently be treated as a ready backend for Service endpoint selection? When readiness fails, the Pod can stay Running while marked not Ready.
 
-**Startup:** ứng dụng đã hoàn thành giai đoạn khởi động chưa? Dùng cho startup dài để tránh liveness/readiness xử lý app quá sớm theo các semantics probe.
+**Startup:** has the application finished initializing? Protects slow-starting apps so liveness/readiness probes do not act prematurely.
 
-Ví dụ:
+Example:
 
 ```yaml
 startupProbe:
@@ -721,25 +721,25 @@ readinessProbe:
   failureThreshold: 2
 ```
 
-Đây là các **trích fields trong container**. Chọn ngưỡng dựa startup/latency thực và timeout phù hợp; không sao chép giá trị cứng cho mọi app.
+These are **container field excerpts**. Tune thresholds based on real startup times, latency, and timeouts rather than copying hardcoded values for every app.
 
-**Lỗi thiết kế điển hình:** readiness kiểm tra một external dependency quá nhạy khiến toàn bộ Pods cùng NotReady khi dependency trục trặc, trong khi app vẫn có thể phục vụ những chức năng không phụ thuộc nó. SLO và traffic behavior phải quyết định readiness contract.
+**Classic design flaw:** a readiness probe checks an overly sensitive external dependency, causing all Pods to go NotReady together during a brief dependency hiccup even when the app could still serve independent functionality. SLOs and traffic behavior should drive the readiness contract.
 
-### 5.8. Restart loop khác deployment rollout
+### 5.8. Restart loops differ from deployment rollouts
 
-Một Pod bị restartCount tăng do liveness fail; một Pod khác bị xóa và thay bằng Pod tên mới trong rollout. Cột restartCount của Pod mới có thể là 0, nhưng **service đã trải qua disruption**.
+One Pod's `restartCount` increments from a liveness failure; another Pod is deleted and replaced by a newly named Pod during a rollout. The new Pod's `restartCount` may read `0`, yet **the service experienced disruption**.
 
-Vì vậy giám sát:
+Therefore monitor:
 
-- Tổng số Pod restarts trên các replicas hiện còn.
-- Số Pod mới/churn events/deletions.
-- Deployment revisions và rollout duration.
-- Readiness/available count theo thời gian.
-- Error-rate/latency ở ứng dụng.
+- Total Pod restarts across remaining replicas.
+- New Pods created / churn events / deletions.
+- Deployment revisions and rollout duration.
+- Readiness/available counts over time.
+- Application error rates and latency.
 
-**Không dùng tổng restartCount hiện tại làm chỉ số duy nhất của reliability**: khi Pod bị thay, bộ đếm cũ có thể biến mất khỏi nguồn kube-state-metrics.
+**Never use current `restartCount` sum as your sole reliability metric**: when Pods are replaced, old counters disappear from `kube-state-metrics`.
 
-### 5.9. Deployment trạng thái mong muốn và rollout
+### 5.9. Deployment desired state and rollouts
 
 ```bash
 kubectl --context <APPROVED_CONTEXT> -n <NAMESPACE> \
@@ -758,18 +758,18 @@ kubectl --context <APPROVED_CONTEXT> -n <NAMESPACE> \
   rollout history deployment/<DEPLOYMENT_NAME>
 ```
 
-`rollout status` có thể đợi rồi timeout. Timeout **không tự nói nguyên nhân**; cần xem Deployment conditions, ReplicaSets, Pods, Events và images.
+`rollout status` can wait and time out. A timeout **does not explain the cause by itself**; inspect Deployment conditions, ReplicaSets, Pods, Events, and images.
 
-Quan sát:
+Observe:
 
-- `spec.replicas`, `status.replicas`, `updatedReplicas`, `readyReplicas`, `availableReplicas` và `unavailableReplicas` khi có.
-- Conditions `Available`, `Progressing` và lý do `ProgressDeadlineExceeded`.
-- `maxSurge`/`maxUnavailable` và `minReadySeconds`.
-- HPA/Deployment controller có đang đồng thời cập nhật replicas?
+- `spec.replicas`, `status.replicas`, `updatedReplicas`, `readyReplicas`, `availableReplicas`, and `unavailableReplicas` where present.
+- `Available`, `Progressing` conditions and `ProgressDeadlineExceeded` reasons.
+- `maxSurge`/`maxUnavailable` and `minReadySeconds`.
+- Is HPA or another controller concurrently modifying replicas?
 
-**Không chạy `kubectl rollout undo` trên production chỉ vì một command timeout**; cần xác định revision, readiness, data compatibility và change owner.
+**Do not run `kubectl rollout undo` in production just because a command timed out**; verify revisions, readiness, data compatibility, and change ownership first.
 
-### 5.10. StatefulSet: ordinal, PVC và an toàn dữ liệu
+### 5.10. StatefulSet: ordinals, PVCs, and data safety
 
 ```bash
 kubectl --context <APPROVED_CONTEXT> -n <NAMESPACE> \
@@ -785,19 +785,19 @@ kubectl --context <APPROVED_CONTEXT> -n <NAMESPACE> \
   get pvc -o wide
 ```
 
-Ngoài Ready count, quan sát:
+Beyond Ready counts, monitor:
 
-- Pod ordinals và identities/hostnames.
-- PVC per ordinal, volume topology và CSI attach.
-- Readiness của từng member, leader/quorum, replication lag.
-- Update strategy và rollout order.
+- Pod ordinals and stable identities/hostnames.
+- PVC per ordinal, volume topology, and CSI attach state.
+- Per-member readiness, leader/quorum, replication lag.
+- Update strategy and rollout ordering.
 - Application state recovery time.
 
-**StatefulSet 3/3 Ready không tự chứng minh database đã đồng bộ dữ liệu và đáp ứng quorum nghiệp vụ**. Các metrics của DB/replication/operator phải được xem cùng.
+**StatefulSet 3/3 Ready does not prove the database is synchronized or meets business quorum.** DB/replication/operator metrics must be reviewed alongside it.
 
-### 5.11. DaemonSet: coverage trên những Nodes hợp lệ
+### 5.11. DaemonSet: coverage across eligible Nodes
 
-DaemonSet quản lý agent chạy trên Node:
+DaemonSets manage Node-level agents:
 
 ```bash
 kubectl --context <APPROVED_CONTEXT> -n <NAMESPACE> \
@@ -807,16 +807,16 @@ kubectl --context <APPROVED_CONTEXT> -n <NAMESPACE> \
   describe daemonset <DAEMONSET_NAME>
 ```
 
-Đọc desiredNumberScheduled, currentNumberScheduled, numberReady, numberAvailable, numberMisscheduled và updatedNumberScheduled theo phiên bản. Số Ready thấp có thể do:
+Read `desiredNumberScheduled`, `currentNumberScheduled`, `numberReady`, `numberAvailable`, `numberMisscheduled`, and `updatedNumberScheduled` per version. Low Ready counts can stem from:
 
-- Node selectors/taints/tolerations thay đổi.
-- ImagePullBackOff trên một kiến trúc/zone.
-- CNI/CSI/host resources lỗi.
-- Node NotReady hoặc Pod đang update.
+- Changed Node selectors/taints/tolerations.
+- `ImagePullBackOff` on a specific architecture or zone.
+- CNI/CSI/host resource errors.
+- Node `NotReady` or Pod mid-update.
 
-Một lỗi DaemonSet của CNI/CSI/log collector có thể ảnh hưởng **nhiều workloads trên Node cùng lúc**; liên hệ với Node condition và pod Events.
+A failing CNI/CSI/log-collector DaemonSet can affect **multiple workloads on the same Node simultaneously**; correlate with Node conditions and Pod Events.
 
-### 5.12. Job và CronJob: hoàn tất không phải uptime
+### 5.12. Job and CronJob: completion is not uptime
 
 ```bash
 kubectl --context <APPROVED_CONTEXT> -n <NAMESPACE> \
@@ -829,22 +829,22 @@ kubectl --context <APPROVED_CONTEXT> -n <NAMESPACE> \
   get pods -l job-name=<JOB_NAME>
 ```
 
-Với Job:
+For Jobs:
 
-- Conditions Complete/Failed, succeeded/failed/active counts.
-- Duration so với SLA xử lý.
-- Retries/backoffLimit, podFailurePolicy, resource/time constraints.
-- Output artifacts thực sự được ghi đầy đủ chưa?
+- `Complete`/`Failed` conditions, succeeded/failed/active counts.
+- Duration vs. processing SLA.
+- Retries/`backoffLimit`, `podFailurePolicy`, resource/time constraints.
+- Were output artifacts actually written completely?
 
-Với CronJob:
+For CronJobs:
 
-- Lịch chạy, timezone, `concurrencyPolicy`, suspend, startingDeadlineSeconds.
-- Jobs đã được tạo đúng hạn không?
-- Tỉ lệ Job thành công và thời gian hoàn thành.
+- Schedule, timezone, `concurrencyPolicy`, `suspend`, `startingDeadlineSeconds`.
+- Were Jobs created on schedule?
+- Job success ratio and completion time.
 
-**Một Job Pod ở phase Succeeded là trạng thái tốt khi tác vụ đã hoàn tất**. Không xây alert “mọi Pod không Running đều lỗi”. Với batch, SLI thường là **tỷ lệ hoàn thành đúng hạn và tính đúng của output**, không phải Pod uptime.
+**A Job Pod in `Succeeded` phase is healthy when its task finished.** Do not build an alert claiming "every non-Running Pod is broken". For batch jobs, SLIs measure **on-time completion rate and output correctness**, not Pod uptime.
 
-### 5.13. HPA: desired/current và chất lượng metrics
+### 5.13. HPA: desired/current and metric quality
 
 ```bash
 kubectl --context <APPROVED_CONTEXT> -n <NAMESPACE> \
@@ -854,27 +854,27 @@ kubectl --context <APPROVED_CONTEXT> -n <NAMESPACE> \
   describe hpa <HPA_NAME>
 ```
 
-Kiểm tra:
+Inspect:
 
-- Current/desired replicas và minReplicas/maxReplicas.
+- Current/desired replicas and `minReplicas`/`maxReplicas`.
 - Current metrics, target metrics, missing/unavailable metrics.
-- ScalingLimited/AbleToScale/ScalingActive conditions theo status.
+- `ScalingLimited`/`AbleToScale`/`ScalingActive` status conditions.
 - Stabilization policies/cooldowns.
-- Pod requests và metrics availability (CPU utilization tính tương quan với requests).
+- Pod requests and metrics availability (CPU utilization is computed relative to requests).
 
-Nếu HPA không scale, có thể do:
+If HPA does not scale, causes may include:
 
-- Metrics API/adapter không sẵn.
-- CPU requests thiếu hoặc zero.
-- maxReplicas đã chạm giới hạn.
-- Scale target không cho phép hay conflict với controller khác.
-- Scheduler/cluster autoscaler không cung cấp Nodes cho Pods mới.
+- Metrics API/adapter unavailable.
+- Missing or zero CPU requests.
+- `maxReplicas` already reached.
+- Scale target disallowed or conflicting with another controller.
+- Scheduler/Cluster Autoscaler unable to provision Nodes for new Pods.
 
-**Không nhầm HPA desired replicas tăng với Pods Ready tăng**. HPA có thể yêu cầu thêm replicas, Deployment tạo Pods, nhưng scheduling/storage/image pull vẫn làm chúng Pending.
+**Do not confuse rising HPA desired replicas with rising Ready Pods.** HPA may ask for more replicas and the Deployment creates Pods, yet scheduling, storage, or image pulls keep them Pending.
 
-### 5.14. PDB và Availability trong maintenance
+### 5.14. PDB and availability during maintenance
 
-PodDisruptionBudget giới hạn **voluntary evictions** theo budget, không tự bảo đảm app không lỗi:
+PodDisruptionBudgets bound **voluntary evictions** within a budget, without guaranteeing app health:
 
 ```bash
 kubectl --context <APPROVED_CONTEXT> -n <NAMESPACE> \
@@ -884,40 +884,40 @@ kubectl --context <APPROVED_CONTEXT> -n <NAMESPACE> \
   describe pdb <PDB_NAME>
 ```
 
-Quan sát `currentHealthy`, `desiredHealthy`, `disruptionsAllowed`, selectors và số replicas thực. PDB `ALLOWED=0` có thể là chủ đích để bảo vệ quorum, nhưng cũng có thể chặn drain khi pods NotReady. **Không hạ PDB chỉ để node bảo trì đi nhanh hơn** nếu chưa xem SLO và dữ liệu.
+Observe `currentHealthy`, `desiredHealthy`, `disruptionsAllowed`, selectors, and actual replica counts. `ALLOWED=0` may intentionally protect quorum, or may block node drains when Pods are NotReady. **Never lower a PDB just to speed up node maintenance** without checking SLOs and data safety.
 
-### 5.15. Status table cho các loại workload
+### 5.15. Status table by workload type
 
-| Workload | Desired/observed state cần theo dõi | Application signal phải thêm |
-|---|---|---|
+| Workload | Desired/observed state to watch | Application signal to add |
+| --- | --- | --- |
 | Deployment | updated/ready/available replicas, rollout conditions | HTTP/gRPC success, latency |
 | StatefulSet | ordinals Ready, PVC attachment, update revisions | DB quorum, replication lag, durability |
-| DaemonSet | coverage/ready theo eligible Nodes | Agent heartbeat/collector drops |
+| DaemonSet | coverage/ready across eligible Nodes | Agent heartbeats / collector drops |
 | Job | completions, failed/active, duration, retries | Output correctness, deadline success |
-| CronJob | schedule → Job creation, missed schedules | Business outcome và SLA đúng giờ |
-| HPA | current/desired replicas, metrics, scaling conditions | Service saturation và demand |
-| Service | EndpointSlices/address/port/readiness | Synthetic request success |
-| PDB | available budget, selected Pods | Maintenance safety/app SLO |
+| CronJob | schedule → Job creation, missed schedules | Business outcome and on-time SLA |
+| HPA | current/desired replicas, metrics, scaling conditions | Service saturation and demand |
+| Service | EndpointSlices/addresses/ports/readiness | Synthetic request success |
+| PDB | available budget, selected Pods | Maintenance safety / app SLO |
 
-Một resource type không nên được giám sát bằng cùng một ngưỡng “Ready replicas = desired” nếu bản chất là Job chạy xong hoặc DaemonSet chỉ cần có mặt trên những Node đủ điều kiện.
+Resource types should not share a single naive threshold like "Ready replicas = desired" when a Job is meant to exit or a DaemonSet targets only eligible Nodes.
 
-## 6. Các phụ thuộc giữa workload, network, DNS và storage
+## 6. Dependencies across workloads, networking, DNS, and storage
 
-### 6.1. Service không chạy process
+### 6.1. A Service runs no process
 
-Kubernetes Service là điểm truy cập/abstraction tới tập backend Pods. Để xử lý `Service trả lỗi`, cần xem:
+A Kubernetes Service is an access abstraction pointing to backend Pods. To debug "Service returning errors", inspect:
 
 1. Service name/namespace/type/port/targetPort.
-2. Selector có match Pod labels?
-3. EndpointSlices có đúng Pod addresses/ports/ready conditions?
-4. App process có listen đúng interface/port?
-5. CNI/kube-proxy hoặc dataplane tương ứng có xử lý đường kết nối?
-6. NetworkPolicy/firewall/mesh có cho phép traffic?
-7. App có trả 2xx/5xx theo request?
+2. Does selector match Pod labels?
+3. Do EndpointSlices list accurate Pod addresses, ports, and ready conditions?
+4. Is the app process listening on the right interface/port?
+5. Are CNI/kube-proxy or the dataplane handling the connection path?
+6. Do NetworkPolicies/firewalls/meshes permit the traffic?
+7. Is the app returning 2xx or 5xx to requests?
 
-**Service tồn tại và có ClusterIP không chứng minh có một backend Ready**.
+**A Service existing with a ClusterIP does not prove a Ready backend exists.**
 
-### 6.2. Lệnh đọc Service và EndpointSlice
+### 6.2. Commands to inspect Service and EndpointSlice
 
 ```bash
 kubectl --context <APPROVED_CONTEXT> -n <NAMESPACE> \
@@ -933,9 +933,9 @@ kubectl --context <APPROVED_CONTEXT> -n <NAMESPACE> \
   get pods --show-labels -o wide
 ```
 
-Trên các cluster hiện đại, **EndpointSlice** là nguồn quan sát backend endpoints nên ưu tiên hơn cách dựa độc nhất vào Endpoints API cũ. Nhưng sự tồn tại endpoint chỉ cho thấy controller đã công bố backend; **khả năng kết nối thực tế** cần đo bằng request phù hợp.
+On modern clusters, **EndpointSlice** is preferred over relying solely on the legacy Endpoints API. Still, having an endpoint only shows the controller published backends; **actual connectivity** must be verified with appropriate requests.
 
-### 6.3. Cách đọc chuỗi từ Pod tới Service
+### 6.3. Tracing the chain from Pod to Service
 
 ```mermaid
 flowchart LR
@@ -949,33 +949,33 @@ flowchart LR
     S --> CL["Client"]
 ```
 
-Trong ví dụ Pod B NotReady nên không được dùng như một backend Ready thông thường, tùy Service settings và endpoint conditions. **Không mặc định mọi endpoint sẽ chỉ bao gồm Ready**: xem `publishNotReadyAddresses`, terminating/serving/ready conditions và các khác biệt của headless/StatefulSet Service.
+In this example, Pod B is NotReady so it is excluded from normal Ready backend selection, depending on Service settings and endpoint conditions. **Do not assume every endpoint includes only Ready Pods**: check `publishNotReadyAddresses`, `terminating`/`serving`/`ready` conditions, and headless/StatefulSet Service differences.
 
-### 6.4. DNS: phân biệt resolution và application failure
+### 6.4. DNS: distinguishing resolution from application failure
 
-Một client báo:
+A client reports:
 
 ```text
 temporary failure in name resolution
 ```
 
-Hãy kiểm tra:
+Check:
 
-- Pod DNS policy và resolver configuration.
-- CoreDNS availability/logs/metrics theo quyền.
-- Service name, namespace và FQDN đúng không.
-- Network path tới DNS Service, CNI và NetworkPolicy.
-- Node resolver/upstream DNS có vấn đề không.
+- Pod `dnsPolicy` and resolver configuration.
+- CoreDNS availability/logs/metrics within permissions.
+- Accuracy of Service name, namespace, and FQDN.
+- Network path to DNS Service, CNI, and NetworkPolicies.
+- Node resolver / upstream DNS health.
 
-Với Service `api` ở namespace `shop`, hostname nội bộ thường dạng `api.shop.svc.cluster.local`, nhưng **cluster domain có thể khác**. Không hard-code `cluster.local` như một chân lý toàn cluster.
+For Service `api` in namespace `shop`, internal hostnames often take the form `api.shop.svc.cluster.local`, though **cluster domain can differ**. Never hardcode `cluster.local` as a universal truth.
 
-Nếu DNS resolve thành công nhưng kết nối TCP timeout, vấn đề có thể ở network policy, endpoints, route hoặc app. Không sửa CoreDNS config chỉ vì một HTTP endpoint trả 500.
+If DNS resolves properly yet TCP connections time out, look at network policies, endpoints, routing, or the app. Never edit CoreDNS configuration because an HTTP endpoint returned 500.
 
-### 6.5. NetworkPolicy là ý định, CNI mới thực thi
+### 6.5. NetworkPolicy is intent; the CNI enforces it
 
-Kubernetes NetworkPolicy mô tả ingress/egress rules. Enforcement phụ thuộc **network plugin/CNI và khả năng hỗ trợ**. Các cluster không có CNI hỗ trợ NetworkPolicy có thể chấp nhận object nhưng không thực thi như mong đợi.
+Kubernetes NetworkPolicy describes ingress/egress rules. Enforcement depends on the **network plugin/CNI and its capabilities**. Clusters whose CNI does not enforce NetworkPolicy may accept the object without enforcing rules as expected.
 
-Để chẩn đoán:
+To diagnose:
 
 ```bash
 kubectl --context <APPROVED_CONTEXT> -n <NAMESPACE> \
@@ -985,13 +985,13 @@ kubectl --context <APPROVED_CONTEXT> -n <NAMESPACE> \
   describe networkpolicy <POLICY_NAME>
 ```
 
-Không suy `NetworkPolicy tồn tại = chắc chắn đã chặn traffic`; cần test mạng được phê duyệt, quan sát CNI/flow logs hoặc network policy reports.
+Do not assume `NetworkPolicy exists = traffic is definitely blocked`; verify via approved network tests, CNI/flow logs, or network policy reports.
 
-**Không thử vượt NetworkPolicy bằng Pod privileged/hostNetwork** trong môi trường chia sẻ. Đây là hành vi có thể phá isolation và khác với debugging được phép.
+**Never attempt to bypass NetworkPolicy with privileged or `hostNetwork` Pods** in shared environments. That breaks isolation and violates authorized debugging boundaries.
 
-### 6.6. PVC/CSI: Pod có thể schedule mà vẫn không Ready
+### 6.6. PVC/CSI: a Pod can be scheduled and still stay NotReady
 
-Nếu Pod đã được gán Node nhưng ở `ContainerCreating` lâu, xem:
+If a Pod has a Node assigned yet lingers in `ContainerCreating`, check:
 
 ```bash
 kubectl --context <APPROVED_CONTEXT> -n <NAMESPACE> \
@@ -1004,19 +1004,19 @@ kubectl --context <APPROVED_CONTEXT> -n <NAMESPACE> \
   describe pvc <PVC_NAME>
 ```
 
-Dấu hiệu:
+Indicators:
 
 - `FailedMount`, `FailedAttachVolume`, Multi-Attach.
-- PVC Pending do StorageClass/provisioner/volume binding.
-- PV nodeAffinity/zone không fit target Node.
-- CSI driver/backend outage hoặc credential/secret issues.
-- File permissions/fsGroup ownership làm app không ghi được sau khi mount.
+- PVC `Pending` due to StorageClass/provisioner/volume binding.
+- PV `nodeAffinity`/zone mismatching the target Node.
+- CSI driver/backend outage or credential/secret errors.
+- File permissions/`fsGroup` ownership blocking app writes after mount.
 
-**Pod Pending với FailedScheduling khác Pod đã schedule nhưng mount lỗi**. Hãy dựa vào Pod events và `spec.nodeName` để chọn đường điều tra.
+**A Pod Pending with `FailedScheduling` differs from a scheduled Pod failing mount.** Use Pod events and `spec.nodeName` to choose the right investigation path.
 
-### 6.7. PV và StorageClass là cluster-scoped
+### 6.7. PVs and StorageClasses are cluster-scoped
 
-Một số lệnh đọc sâu:
+Read-only deep checks:
 
 ```bash
 kubectl --context <APPROVED_CONTEXT> \
@@ -1026,237 +1026,237 @@ kubectl --context <APPROVED_CONTEXT> \
   get storageclasses
 ```
 
-Chỉ thực hiện nếu RBAC cho phép. Nếu thiếu quyền, nhờ storage/platform owner cung cấp topology/CSI events. **Không sửa `PV.nodeAffinity`, reclaim policy hoặc xóa PVC** để “test” lỗi mount; có nguy cơ mất dữ liệu.
+Run only if RBAC permits. Otherwise, ask storage/platform owners for topology/CSI events. **Never edit `PV.nodeAffinity`, reclaim policies, or delete a PVC** to "test" a mount error; that risks data loss.
 
-### 6.8. Dependency health là lớp ngang
+### 6.8. Dependency health is a horizontal layer
 
-Một request thất bại có thể do:
+A failing request can stem from:
 
-- Database pool cạn connections.
-- Queue backlog, consumer lag.
-- Cache hit rate giảm.
-- DNS/upstream timeout.
+- Exhausted database connection pools.
+- Queue backlogs and consumer lag.
+- Falling cache hit rates.
+- DNS/upstream timeouts.
 - External payment/auth provider latency.
-- Cloud disk/network service degradation.
+- Cloud disk/network degradation.
 
-Những phụ thuộc này giao nhau giữa workload và application. Xem **dependency latency/error signals** song song với Pods Ready/Node status. Một hệ thống observability tốt liên kết cùng request/trace ID, service version, namespace, vùng địa lý và deployment change ID khi phù hợp.
+These dependencies intersect workloads and applications. Inspect **dependency latency/error signals** alongside Pod Ready and Node status. Good observability links request/trace IDs, service versions, namespaces, regions, and deployment change IDs where appropriate.
 
-### 6.9. Thử connectivity an toàn
+### 6.9. Safe connectivity testing
 
-Khi có quyền và được owner đồng ý, có thể dùng:
+With permission and owner consent, you can use:
 
 ```bash
 kubectl --context <APPROVED_CONTEXT> -n <NAMESPACE> \
   port-forward service/<SERVICE_NAME> 18080:<SERVICE_PORT>
 ```
 
-Sau đó trong **terminal riêng** trên máy người thực hành:
+Then in a **separate terminal** on the practitioner's machine:
 
 ```bash
 curl -i --max-time 5 http://127.0.0.1:18080/healthz
 ```
 
-**Không giả định mọi Service có `/healthz`**, và không chọn một Service production chứa dữ liệu nhạy cảm để test tùy tiện. Port-forward kiểm tra **một đường kết nối cụ thể**, có thể bypass một số thành phần (Ingress, external LB, chính sách egress từ workload khác). Nó không thay end-to-end probe qua đường đi người dùng thực.
+**Do not assume every Service exposes `/healthz`**, and never target production Services handling sensitive data for ad-hoc testing. Port-forwarding tests **one specific path**, bypassing components like Ingress, external LBs, and egress policies from other workloads. It does not substitute for end-to-end probes along real user paths.
 
-### 6.10. E2E probe cần độc lập với đường theo dõi
+### 6.10. E2E probes must be independent of the observed path
 
-Nếu probe chạy **chỉ bên trong cluster**, một sự cố toàn cluster có thể khiến cả app lẫn probe biến mất, tạo lỗ hổng quan sát. Với SLO công khai, cân nhắc **synthetic probes từ ngoài cluster**, các vùng khác nhau và dependency isolation.
+If probes run **only inside the cluster**, a cluster-wide failure can knock out both the app and the probe, leaving a blind spot. For public SLOs, consider **external synthetic probes** across multiple regions with isolated dependencies.
 
-Tuy nhiên, external probe cũng có false positives vì DNS, Internet transit hoặc probe provider. Kết hợp nhiều nguồn độc lập và giữ **runbook kiểm chứng** trước khi tuyên bố dịch vụ thật sự down.
+External probes can also produce false positives from DNS, Internet transit, or probe-provider issues. Combine multiple independent sources and keep a **verification runbook** before declaring a service down.
 
-## 7. Lớp ứng dụng: đo điều người dùng thực sự trải nghiệm
+## 7. Application layer: measuring what users actually experience
 
-### 7.1. Health endpoint và business success khác nhau
+### 7.1. Health endpoints and business success differ
 
-Một app có thể cung cấp:
+An application might expose:
 
 ```text
-/healthz   → process chưa bị deadlock, có thể chạy
-/readyz    → sẵn sàng nhận request theo contract
-/metrics   → số liệu nội bộ để scrape
-/checkout  → giao dịch thật với DB và payment provider
+/healthz   → process is not deadlocked, able to run
+/readyz    → ready to accept requests per contract
+/metrics   → internal telemetry for scraping
+/checkout  → real transaction with DB and payment provider
 ```
 
-Không nên tạo một `/healthz` kiểm mọi external dependency một cách blocking khiến liveness restart liên tục khi DB bảo trì. Ngược lại, một `/readyz` luôn trả 200 bất chấp app chưa load config/sẵn sàng nhận lưu lượng sẽ báo sai khả năng phục vụ.
+Never build a blocking `/healthz` checking every external dependency, or liveness will restart all Pods continuously during DB maintenance. Conversely, a `/readyz` that always returns 200 before configs load will falsely advertise readiness.
 
-**Tùy ứng dụng và SLO**, readiness nên phản ánh điều kiện cần thiết để phục vụ **loại traffic đi qua backend đó**, còn synthetic/business probes đo logic nghiệp vụ ngoài khái niệm Pod Ready.
+**Depending on the app and SLO**, readiness should reflect preconditions to serve **traffic routed to that backend**, while synthetic/business probes measure business logic beyond Pod readiness.
 
 ### 7.2. Golden signals
 
-Bốn tín hiệu thường áp cho hệ thống phục vụ request:
+Four signals commonly applied to request-serving systems:
 
-1. **Latency:** thời gian hoàn thành một request hoặc transaction, gồm phân bố p50/p95/p99.
-2. **Traffic:** tốc độ requests/giây, transactions/giây, messages/giây.
-3. **Errors:** tỷ lệ requests thất bại theo contract, không chỉ HTTP 500.
-4. **Saturation:** mức độ gần giới hạn tài nguyên, queue length, concurrency, thread pool, DB pool, rate limits.
+1. **Latency:** time to complete a request or transaction, including p50/p95/p99 distributions.
+2. **Traffic:** rate of requests/s, transactions/s, or messages/s.
+3. **Errors:** rate of requests failing the service contract, not HTTP 500 alone.
+4. **Saturation:** proximity to resource limits—queue length, concurrency, thread pools, DB pools, rate limits.
 
-Ví dụ một gateway có 200 req/s, p95 latency 150ms và errors 0,1% có thể vẫn bị **saturation** khi DB pool gần cạn vào peak hour. Theo dõi cả lead signals (queue depth) lẫn lagging signals (5xx).
+For example, a gateway handling 200 req/s with 150ms p95 and 0.1% errors can still be experiencing **saturation** as the DB pool nears exhaustion at peak hour. Monitor both leading signals (queue depth) and lagging signals (5xx).
 
-### 7.3. RED và USE
+### 7.3. RED and USE
 
-**RED** phù hợp cho services:
+**RED** suits request-driven services:
 
 - **Rate**: request rate.
 - **Errors**: error rate.
 - **Duration**: latency distribution.
 
-**USE** phù hợp tài nguyên:
+**USE** suits resources:
 
-- **Utilization**: mức sử dụng trong thời gian đo.
-- **Saturation**: queue/throttling/áp lực khi tài nguyên gần hoặc vượt khả năng phục vụ.
-- **Errors**: lỗi tài nguyên/disk/network/device.
+- **Utilization**: usage during the measurement period.
+- **Saturation**: queuing, throttling, or pressure as resources near or pass capacity.
+- **Errors**: resource/disk/network/device errors.
 
-Áp dụng:
+Application:
 
-| Thành phần | RED | USE |
-|---|---|---|
+| Component | RED | USE |
+| --- | --- | --- |
 | HTTP API | req/s, 5xx, p95 | CPU/throttling, thread/DB pool saturation |
-| Database | query/s, timeout/error, query latency | Connections, disk I/O wait, buffer pool |
-| Queue consumer | message rate, failed messages, processing duration | Backlog, consumer lag, workers busy |
-| Node | Ít phù hợp trực tiếp nếu không là service | CPU/memory/disk/network usage, pressure, errors |
-| Kubernetes API server | API req/s, errors, latency | APF queue, inflight requests, CPU/memory |
+| Database | query/s, timeouts/errors, query latency | Connections, disk I/O wait, buffer pool |
+| Queue consumer | message rate, failed messages, processing duration | Backlog, consumer lag, busy workers |
+| Node | Less directly applicable if not a service | CPU/memory/disk/network usage, pressure, errors |
+| Kubernetes API server | API req/s, errors, latency | APF queues, inflight requests, CPU/memory |
 
-**Không dùng RED của API để thay USE của Node**, hoặc lấy một chỉ số CPU 20% để suy API p99 thấp.
+**Never substitute API RED for Node USE**, or infer low API p99 from a 20% CPU reading.
 
-### 7.4. Định nghĩa SLI theo contract
+### 7.4. Defining SLIs by service contract
 
-**SLI (Service Level Indicator)** là phép đo định lượng của dịch vụ, ví dụ:
+An **SLI (Service Level Indicator)** is a quantitative measurement of service behavior, e.g.:
 
 ```text
 Availability SLI =
-  số yêu cầu hợp lệ thành công / tổng yêu cầu hợp lệ
+  valid successful requests / total valid requests
 
 Latency SLI =
-  số yêu cầu hợp lệ hoàn thành dưới 300ms / tổng yêu cầu hợp lệ
+  valid requests completed under 300ms / total valid requests
 
 Batch success SLI =
-  số job hoàn thành đúng SLA / tổng job đến hạn
+  jobs completed within SLA / total due jobs
 ```
 
-Định nghĩa “yêu cầu hợp lệ” là quan trọng:
+Defining "valid request" is crucial:
 
-- Lỗi HTTP 4xx do client gửi request sai có được tính là lỗi service?
-- Một request retry thành công sau 3 lần có tính là một hay ba attempts?
-- Lỗi từ dependency được ghi nhận như thế nào?
-- Các endpoint `/healthz` hoặc `/metrics` có nên bị loại khỏi SLI người dùng?
-- Với gRPC, phải xem status codes và application error contract, không chỉ HTTP transport status.
+- Do client-side HTTP 4xx errors count as service errors?
+- Does a request succeeding on its 3rd retry count as one attempt or three?
+- How are dependency errors accounted for?
+- Should `/healthz` or `/metrics` endpoints be excluded from user SLIs?
+- For gRPC, examine gRPC status codes and app error contracts, not HTTP transport codes alone.
 
-**Không mặc định tất cả 4xx là lỗi server hoặc mọi 2xx là giao dịch nghiệp vụ thành công**.
+**Never assume all 4xx are server errors or all 2xx represent successful business transactions.**
 
-### 7.5. SLO và error budget
+### 7.5. SLOs and error budgets
 
-**SLO (Service Level Objective)** là mục tiêu cho SLI trong một cửa sổ, ví dụ:
+An **SLO (Service Level Objective)** sets a target for an SLI over a window, e.g.:
 
-> Trong 30 ngày, ít nhất 99,9% yêu cầu checkout hợp lệ phải thành công.
+> Over 30 days, at least 99.9% of valid checkout requests must succeed.
 
-Error budget tương ứng là 0,1% các yêu cầu hợp lệ trong cửa sổ. Nếu dùng mô hình thời gian downtime liên tục và có lưu lượng đều, 0,1% của 30 ngày tương ứng **43,2 phút**, nhưng đây chỉ là cách quy đổi trực giác; request-based SLO thật cần tính bằng **số lượng events và distribution traffic**.
+The matching error budget is 0.1% of valid requests over that window. Under a continuous-time model with uniform traffic, 0.1% of 30 days equals **43.2 minutes**, though that is only an intuitive conversion; true request-based SLOs must be calculated from **event counts and traffic distributions**.
 
-**SLA** là cam kết dịch vụ theo hợp đồng với điều kiện/đền bù; không đồng nhất mọi SLO nội bộ với SLA pháp lý.
+An **SLA** is a contractual commitment with terms/penalties; never conflate internal SLOs with legal SLAs.
 
-### 7.6. Burn rate và multi-window alerts
+### 7.6. Burn rate and multi-window alerts
 
-Một dịch vụ có SLO 99,9%, error-budget ratio là 0,001. Nếu error ratio gần đây là 0,0144 thì mức tiêu thụ budget theo tốc độ (burn rate) xấp xỉ **14,4 lần** so với tốc độ cho phép nếu kéo dài.
+A service with a 99.9% SLO has an allowed error-budget ratio of 0.001. If the recent error ratio hits 0.0144, the budget consumption rate (**burn rate**) is roughly **14.4x** the sustainable rate.
 
-Nên phân biệt:
+Distinguish:
 
-- **Tấn công nhanh/incident lớn:** error rate cao trong cửa sổ ngắn.
-- **Suy giảm kéo dài:** error rate vừa nhưng tồn tại nhiều giờ/ngày.
-- **Noise:** một vài request lỗi trong phút ít traffic có thể làm tỷ lệ dao động mạnh.
+- **Fast outage/major incident:** high error rate over a short window.
+- **Sustained degradation:** moderate error rate persisting over hours/days.
+- **Noise:** a few errors during a low-traffic minute swinging ratios sharply.
 
-Multi-window, multi-burn-rate alerting dùng các cặp cửa sổ ngắn/dài để giảm báo động giả nhưng vẫn phát hiện biến cố nghiêm trọng. **Threshold và window phải được thiết kế theo SLO/cỡ mẫu**, không copy một công thức của dịch vụ khác rồi coi là chuẩn.
+Multi-window, multi-burn-rate alerting pairs short and long windows to suppress false alarms while catching severe incidents. **Thresholds and windows must be tailored to each SLO and sample size**, never copied blindly from another service.
 
-### 7.7. Percentile và giá trị trung bình
+### 7.7. Percentiles vs. averages
 
-Giả sử 100 requests:
+Suppose 100 requests:
 
-- 95 requests dưới 100ms.
-- 5 requests mất 5 giây.
+- 95 requests take under 100ms.
+- 5 requests take 5 seconds.
 
-Average và p95/p99 cho các góc nhìn khác nhau; một giá trị trung bình có thể che long tail latency. Với histogram:
+Averages and p95/p99 tell very different stories; averages hide long-tail latency. With histograms:
 
-- Buckets phải bao phủ các ngưỡng latency quan trọng.
-- Cần đủ samples trong cửa sổ.
-- Ưu tiên aggregate buckets theo dimensions phù hợp trước `histogram_quantile`.
-- Không tính trung bình đơn giản của p99 từng Pod để ra p99 toàn Service.
+- Buckets must span critical latency thresholds.
+- Windows need enough samples.
+- Aggregate buckets across appropriate dimensions before calling `histogram_quantile`.
+- Never take a simple arithmetic mean of per-Pod p99s to estimate Service p99.
 
-**Nếu metrics backend chỉ thu thập averages mà không có histogram hoặc distribution**, không tự tạo “p99” từ một số trung bình.
+**If the metrics backend records only averages without histograms or distributions**, never fabricate a "p99" from an average.
 
-### 7.8. Metrics của queue và batch
+### 7.8. Queue and batch metrics
 
-Các hệ thống async cần chỉ số khác HTTP API:
+Async systems need metrics distinct from HTTP APIs:
 
-- Message enqueue rate và dequeue/processing rate.
-- Queue backlog, age of oldest message.
-- Consumer lag, retry/dlq counts.
-- Business event completion rate, deadline misses.
-- Idempotency/conflict rate, data processing accuracy.
+- Enqueue rate and dequeue/processing rate.
+- Queue backlog and age of oldest message.
+- Consumer lag, retry counts, and DLQ counts.
+- Business event completion rate and missed deadlines.
+- Idempotency/conflict rate and data processing accuracy.
 
-Kubernetes Pod Ready/CPU có thể ổn khi queue backlog vẫn tăng nhanh. Một batch Job Succeeded cũng chưa chắc tạo **đúng** báo cáo hoặc dữ liệu đủ completeness. Dùng SLI nghiệp vụ.
+Kubernetes Pod Ready/CPU can look completely fine while queue backlogs surge. A `Succeeded` batch Job can still produce **incorrect** reports or incomplete data. Use business SLIs.
 
 ### 7.9. Dependency correlation
 
-Khi latency tăng, đặt câu hỏi:
+When latency rises, ask:
 
-1. Endpoint nào, user segment nào, region nào?
-2. Thay đổi bắt đầu ở thời điểm nào? Có rollout/feature flag/network change?
-3. Pod versions/Nodes/zones nào bị ảnh hưởng?
-4. Trace nào chứa spans chậm và dependency nào?
-5. Dependency metrics xác nhận lỗi độc lập không?
-6. Lỗi có tương quan với CPU throttling, DB pool exhaustion, DNS/CSI events không?
+1. Which endpoint, user segment, or region?
+2. When did the change begin? Any rollout, feature flag, or network change?
+3. Which Pod versions, Nodes, or zones are affected?
+4. Which traces show slow spans and which dependencies?
+5. Do dependency metrics independently confirm degradation?
+6. Does the failure correlate with CPU throttling, DB pool exhaustion, or DNS/CSI events?
 
-Một timeline có **thời gian đồng bộ, timezone và request IDs** giúp giảm suy đoán. Correlation không tự chứng minh quan hệ nhân quả; cần phép thử hoặc bằng chứng bổ sung.
+A timeline with **synchronized clocks, consistent timezones, and request IDs** reduces guesswork. Correlation does not prove causation; confirm with tests or additional evidence.
 
-### 7.10. Đặt alert theo hành động, không theo số lượng dashboard
+### 7.10. Alert on actionable impact, not dashboard counts
 
-Một cảnh báo tốt cần có:
+A good alert specifies:
 
-- **Triệu chứng có ý nghĩa:** SLO burn rate cao, 5xx tăng, job deadline missed, Node DiskPressure ảnh hưởng workloads.
-- **Cửa sổ** và điều kiện tránh noise.
-- **Owner/team on-call** và mức độ ưu tiên.
-- **Runbook**: những lệnh và dashboard cần xem.
-- **Actionability**: người nhận có thể thực hiện hoặc chuyển đúng owner.
-- **Labels giới hạn cardinality** để không tạo hàng nghìn alerts riêng cho mỗi request ID.
+- **Meaningful symptom:** high SLO burn rate, rising 5xx, missed job deadlines, Node `DiskPressure` affecting workloads.
+- **Evaluation window** and noise guards.
+- **Owner/on-call team** and priority tier.
+- **Runbook:** commands and dashboards to inspect.
+- **Actionability:** the recipient can act directly or route cleanly to the owner.
+- **Bounded-cardinality labels** so it does not fire thousands of separate alerts per request ID.
 
-Không alert paging vì **CPU vượt 60% trong 30 giây** nếu ứng dụng vẫn khỏe và auto-scaling có headroom; đó có thể là tải hợp lệ.
+Never page on-call because **CPU crossed 60% for 30 seconds** if the app remains healthy and autoscaling has headroom; that may be normal valid load.
 
-## 8. Kiến trúc thu thập dữ liệu observability
+## 8. Observability collection architecture
 
-### 8.1. Các nguồn dữ liệu không giống nhau
+### 8.1. Data sources are not identical
 
 ```mermaid
 flowchart LR
-    AP["Kubernetes API<br/>object statuses / Events"] --> KSM["kube-state-metrics<br/>(nếu cài)"]
+    AP["Kubernetes API<br/>object statuses / Events"] --> KSM["kube-state-metrics<br/>(if installed)"]
     KL["kubelet / cAdvisor"] --> SCR["Metrics scraper"]
-    N["Node OS"] --> NE["node exporter / agent<br/>(nếu cài)"]
+    N["Node OS"] --> NE["node exporter / agent<br/>(if installed)"]
     APP["App /metrics"] --> SCR
     KSM --> SCR
     NE --> SCR
     SCR --> TS["Prometheus / managed TSDB"]
     APP --> OT["OTel SDK/Collector<br/>traces/metrics/logs"]
     APP --> LG["stdout/stderr → log agent"]
-    OT --> BK["Backend OTLP / tracing"]
+    OT --> BK["OTLP / tracing backend"]
     LG --> LB["Log backend"]
     TS --> DASH["Dashboards/alerts"]
     BK --> DASH
     LB --> DASH
 ```
 
-Sơ đồ là **kiến trúc có thể chọn**, không khẳng định tất cả components tồn tại trong mọi cluster. Một managed provider có thể thay nhiều thành phần bằng dịch vụ riêng. Kubernetes mặc định **không cấp sẵn đầy đủ Prometheus, log retention và tracing backend**.
+This diagram shows a **selectable architecture**, not a claim that every cluster runs every component. Managed providers often substitute their own services. Kubernetes out of the box **does not automatically provide full Prometheus, log retention, and tracing backends**.
 
-### 8.2. Metrics Server phục vụ gì?
+### 8.2. What does Metrics Server serve?
 
-**Metrics Server** thu gom resource usage metrics gần hiện tại từ kubelet và cung cấp metrics API (thường `metrics.k8s.io`) để:
+**Metrics Server** collects near-real-time resource usage metrics from kubelet and serves the metrics API (typically `metrics.k8s.io`) to power:
 
 - `kubectl top node/pod`.
-- HPA sử dụng resource metrics như CPU/memory theo cấu hình.
+- HPA scaling on CPU/memory resource metrics.
 
-Nó **không** là hệ thống timeseries lưu dữ liệu dài hạn, không tự cung cấp HTTP request error rate hoặc tracing và không thay Prometheus.
+It is **not** a long-term time-series database, does not automatically provide HTTP error rates or tracing, and does not replace Prometheus.
 
-Nếu kind lab chưa có Metrics Server, **không cần cài một add-on kém kiểm soát** chỉ để bài học hoàn thành. Có thể quan sát kube objects, logs và app metrics trực tiếp.
+If a kind lab lacks Metrics Server, **do not install an unvetted add-on** just to complete an exercise. You can observe kube objects, logs, and app metrics directly.
 
-### 8.3. kube-state-metrics không đo CPU thực
+### 8.3. kube-state-metrics does not measure live CPU
 
-**kube-state-metrics (KSM)** xuất metrics từ trạng thái Kubernetes API objects:
+**kube-state-metrics (KSM)** exposes metrics derived from Kubernetes API object states:
 
 ```text
 kube_deployment_spec_replicas
@@ -1266,11 +1266,11 @@ kube_pod_container_status_restarts_total
 kube_node_status_condition
 ```
 
-Đây là **ví dụ họ metric**, phụ thuộc phiên bản KSM, collectors, enabled resources và label conventions. KSM không phải nơi đo CPU usage thực hay p99 HTTP latency. Nó quan sát **desired/observed API state**.
+These are **example metric families**, varying by KSM version, enabled collectors, and label conventions. KSM does not measure live CPU usage or HTTP p99 latency; it observes **desired/observed API state**.
 
-### 8.4. Kubelet/cAdvisor và node exporter
+### 8.4. Kubelet/cAdvisor and node exporter
 
-Kubelet/cAdvisor có thể xuất container resource metrics, ví dụ:
+Kubelet/cAdvisor can export container resource metrics such as:
 
 ```text
 container_cpu_usage_seconds_total
@@ -1278,7 +1278,7 @@ container_memory_working_set_bytes
 container_network_receive_bytes_total
 ```
 
-Node exporter hoặc Node-level telemetry đưa ra:
+Node exporter or Node-level telemetry provides:
 
 ```text
 node_cpu_seconds_total
@@ -1286,46 +1286,46 @@ node_filesystem_avail_bytes
 node_network_receive_errs_total
 ```
 
-**Không chắc tên metric, label và bộ lọc nào có sẵn ở stack cụ thể.** Container metrics có thể thiếu cgroup hierarchy, bị relabel/drop hoặc khác khi runtime/cgroup v2 thay đổi. Tránh xem container ID ngắn hoặc pod name là identity ổn định qua rollout.
+**Never assume exact metric names, labels, or filters exist in a given stack.** Container metrics may differ in cgroup hierarchies, relabeling drops, or runtime/cgroup v2 changes. Avoid treating short container IDs or Pod names as durable identities across rollouts.
 
-### 8.5. Prometheus và scraping
+### 8.5. Prometheus and scraping
 
-Prometheus thường thu thập metric endpoints theo lịch:
+Prometheus typically polls metric endpoints on a schedule:
 
 ```text
 Target /metrics
-    ↓ scrape mỗi N giây
-Time series gắn labels
-    ↓ rule / query
-Dashboard, alerting, recording rules
+    ↓ scrape every N seconds
+Time series with labels
+    ↓ rules / queries
+Dashboards, alerting, recording rules
 ```
 
-Tín hiệu quan trọng cho sức khỏe **quan sát được**:
+Key signals for **observability health**:
 
-- `up` của từng target theo config scrape.
-- Scrape duration và scrape samples/errors.
-- Ingestion rate, TSDB disk/retention, remote write queue.
-- Recording/alert rule evaluations.
-- Target discovery/ServiceMonitor/PodMonitor khi cluster cài CRDs tương ứng.
+- `up` per target in scrape config.
+- Scrape duration and scrape sample counts/errors.
+- Ingestion rate, TSDB disk/retention, remote-write queue.
+- Recording/alert rule evaluation status.
+- Target discovery / `ServiceMonitor` / `PodMonitor` when CRDs are installed.
 
-**`up=1` chỉ nói Prometheus scrape target thành công**, không chứng minh service đáp ứng mọi API hoặc traces/logs đang được thu. `up=0` có thể do auth/network/endpoint scrape lỗi dù app vẫn phục vụ request.
+**`up=1` only states that Prometheus scraped the target successfully**, not that the service returns 200 on business endpoints or that logs/traces are flowing. `up=0` can result from auth/network/scrape-endpoint errors while the app still serves requests.
 
-### 8.6. Prometheus Operator CRDs không phải Kubernetes built-in
+### 8.6. Prometheus Operator CRDs are not built into Kubernetes
 
-Một số stack dùng:
+Some stacks use:
 
 ```yaml
 apiVersion: monitoring.coreos.com/v1
 kind: ServiceMonitor
 ```
 
-hoặc `PodMonitor` để mô tả scrape targets. Chúng **không phải Kubernetes core API**; chỉ tồn tại nếu Prometheus Operator/stack tương ứng đã cài CRDs.
+or `PodMonitor` to declare scrape targets. These **are not Kubernetes core APIs**; they exist only if Prometheus Operator/stack installed those CRDs.
 
-Nếu `kubectl get servicemonitors` báo “server doesn't have a resource type”, **đó không phải cluster broken**. Dùng discovery/đọc kiến trúc monitoring hiện có thay vì tự cài Operator production.
+If `kubectl get servicemonitors` reports "the server doesn't have a resource type", **the cluster is not broken**. Use existing discovery or monitoring architecture instead of deploying a production Operator yourself.
 
 ### 8.7. Structured application logs
 
-Một record JSON hữu ích:
+A useful JSON record:
 
 ```json
 {
@@ -1341,20 +1341,20 @@ Một record JSON hữu ích:
 }
 ```
 
-Thiết kế:
+Design rules:
 
-- Timestamp chuẩn hóa UTC và định dạng có thể parse.
-- Severity/structured event name thống nhất.
-- Service/version/namespace/pod khi collector gắn metadata.
-- Route template thay raw URL có IDs (giảm cardinality và lộ PII).
-- Trace ID/request ID **chỉ khi được phát hành đúng**; không tự gọi chuỗi ngẫu nhiên là trace.
-- Có retention và quyền đọc hạn chế, tránh secrets/password/access tokens.
+- Normalized UTC timestamps in a parseable format.
+- Consistent severity and structured event names.
+- Service/version/namespace/pod enriched by the collector.
+- Route templates instead of raw URLs with IDs (limits cardinality and PII leaks).
+- Trace ID/request ID **only when legitimately propagated**; never call random strings traces.
+- Defined retention and restricted read access, excluding secrets/passwords/access tokens.
 
-### 8.8. Log pipeline không đồng nghĩa kubectl logs
+### 8.8. Log pipelines are not the same as `kubectl logs`
 
-Container ghi stdout/stderr → CRI/kubelet quản lý log files → agent/collector ship về log backend (nếu có). `kubectl logs` thường đọc log container **còn được Node/runtime lưu**, không thay kho log trung tâm sau Pod deletion/rotation.
+Containers write stdout/stderr → CRI/kubelet manage log files → agents/collectors ship to a log backend (if deployed). `kubectl logs` reads container logs **still retained by the Node/runtime**, and does not substitute for centralized logs after Pod deletion/rotation.
 
-Khi crash nhanh, xem:
+On fast crashes, run:
 
 ```bash
 kubectl --context <APPROVED_CONTEXT> -n <NAMESPACE> \
@@ -1362,11 +1362,11 @@ kubectl --context <APPROVED_CONTEXT> -n <NAMESPACE> \
   --timestamps --tail=100
 ```
 
-`--previous` chỉ hữu ích khi có instance container trước đó còn được runtime giữ log. Nếu Pod đã bị xóa và GC, có thể không xem được; cần log backend nếu đã thu từ trước.
+`--previous` only helps when a prior container instance's logs are still retained by the runtime. If the Pod was deleted and garbage-collected, query the log backend if collected earlier.
 
-### 8.9. OpenTelemetry, context propagation và tracing
+### 8.9. OpenTelemetry, context propagation, and tracing
 
-**OpenTelemetry (OTel)** cung cấp SDK/instrumentation conventions/protocols (OTLP) và Collector để xử lý telemetry. Một pipeline có thể:
+**OpenTelemetry (OTel)** provides SDKs, instrumentation conventions, protocols (OTLP), and the Collector to process telemetry. A typical pipeline:
 
 ```text
 App SDK / auto-instrumentation
@@ -1376,13 +1376,13 @@ OTel Collector agent/gateway
 Tracing backend / metrics backend / log backend
 ```
 
-Để ghép spans xuyên services cần truyền **trace context** qua HTTP/gRPC/message headers (ví dụ W3C `traceparent`). Nếu service A không propagate context sang B, một giao dịch có thể bị chia thành nhiều traces không nối được.
+Connecting spans across services requires propagating **trace context** over HTTP/gRPC/message headers (e.g., W3C `traceparent`). If service A fails to propagate context to B, one transaction splits into disconnected traces.
 
-Trace sampling có thể là head-based/tail-based theo backend; **không thấy span** không chứng minh request không xảy ra. Đừng sample bỏ toàn bộ lỗi quan trọng mà chưa có chính sách/đánh giá chi phí.
+Trace sampling can be head-based or tail-based depending on backend; **missing spans** do not prove a request never occurred. Never sample away all critical errors without a clear policy and cost evaluation.
 
-### 8.10. Service metadata và correlation
+### 8.10. Service metadata and correlation
 
-Gắn các thông tin có cấu trúc:
+Attach structured attributes:
 
 ```text
 service.name
@@ -1395,73 +1395,73 @@ trace_id
 span_id
 ```
 
-Tên thuộc tính trên phản ánh các conventions OTel thường dùng; **vẫn cần kiểm tra version của semantic conventions và collector mappings**.
+These names reflect common OTel conventions; **still verify your exact semantic convention versions and collector mappings**.
 
-Nguyên tắc:
+Principles:
 
-- Dùng route template `/orders/{id}` thay raw URL có hàng triệu IDs.
-- Tránh labels theo user ID, session ID, IP tùy ý hoặc full stack trace trong metrics.
-- Tách high-cardinality correlation IDs sang logs/traces với storage thích hợp.
-- Không cho metadata nhạy cảm vào một backend công khai.
+- Use route templates `/orders/{id}` rather than raw URLs with millions of IDs.
+- Avoid user IDs, session IDs, arbitrary IPs, or full stack traces as metric labels.
+- Keep high-cardinality correlation IDs in logs/traces with suitable storage.
+- Never push sensitive metadata into publicly accessible backends.
 
-### 8.11. Observability pipeline cũng có thể hỏng
+### 8.11. Observability pipelines can break too
 
-Trong incident:
+During an incident:
 
 ```text
-App tiếp tục xử lý 1000 req/s
-Prometheus target up=0 vì scraper network
-Log collector đang backpressure
-Trace sampling quá thấp
-Dashboard: trống, không có lỗi
+App keeps serving 1000 req/s
+Prometheus target up=0 due to scraper network
+Log collector experiencing backpressure
+Trace sampling too low
+Dashboard: blank, zero errors shown
 ```
 
-**Dashboard trống không phải trạng thái khỏe**. Cần quan sát **bản thân pipeline**: scrape/ingest lag, dropped samples, exporter queues, remote write failures, log agent drops và telemetry gaps.
+**An empty dashboard is not a healthy state.** Monitor **the pipeline itself**: scrape/ingest lag, dropped samples, exporter queues, remote-write failures, log agent drops, and telemetry gaps.
 
-Nên có cảnh báo về mất nguồn dữ liệu quan trọng, nhưng tránh nhầm mất metric với ứng dụng down nếu chưa có synthetic probes độc lập.
+Alert on loss of critical data sources, while avoiding confusing missing metrics with application downtime when independent synthetic probes remain healthy.
 
-### 8.12. Quy hoạch retention, cardinality và chi phí
+### 8.12. Planning retention, cardinality, and cost
 
-Các yếu tố làm tăng chi phí:
+Cost drivers include:
 
-- Scrape interval quá dày cho mọi metric.
-- Labels có giá trị duy nhất cho từng request/pod ID/token/user.
-- Histograms nhiều buckets và dimensions.
-- Logs ở DEBUG mọi request trong production.
-- Traces 100% sampling ở traffic lớn.
-- Retention quá dài không có tiering/privacy review.
+- Overly frequent scrape intervals on every metric.
+- Labels with unique values per request, Pod ID, token, or user.
+- Histograms with excessive buckets and dimensions.
+- Production-wide DEBUG logging on every request.
+- 100% trace sampling on high-traffic services.
+- Excessively long retention without tiering or privacy reviews.
 
-Chọn retention theo nhu cầu điều tra/SLO/compliance. Hạn chế labels, logs và trace attributes có PII/secret. **Quan sát được phải bền vững và an toàn**, không phải thu mọi byte rồi mới tính chuyện quản trị dữ liệu.
+Set retention based on investigation, SLO, and compliance needs. Keep PII/secrets out of labels, logs, and trace attributes. **Observability must be sustainable and secure**, rather than collecting every byte first and worrying about governance later.
 
-## 9. Query metrics: PromQL mẫu và cách diễn giải
+## 9. Querying metrics: sample PromQL and interpretation
 
-**Điều kiện áp dụng:** Những ví dụ dưới đây **chỉ chạy được khi cluster có Prometheus/managed PromQL-compatible backend và đã scrape nguồn metrics cần thiết**. Kubernetes không bảo đảm các metric names hay labels sẽ xuất hiện trong mọi cluster. Thay `namespace`, `job`, `service`, `route` theo **labels thật** được instrumentation/collector cung cấp, không mặc định chúng tồn tại.
+**Preconditions:** The examples below **work only when the cluster runs Prometheus or a PromQL-compatible backend scraping the necessary sources**. Kubernetes does not guarantee these exact metric names or labels appear in every cluster. Substitute `namespace`, `job`, `service`, and `route` with **actual labels** emitted by your instrumentation/collector rather than assuming they exist.
 
-### 9.1. Kiểm tra target scrape
+### 9.1. Checking scrape targets
 
 ```promql
 up{job="kubernetes-pods"}
 ```
 
-Ý nghĩa phổ biến: target trả scrape thành công gần nhất thì value=1, thất bại thì 0. Không thấy series có thể do **job name khác, target chưa được discover, relabel drop hoặc metrics pipeline lỗi**.
+Common meaning: `1` if the last scrape succeeded, `0` if it failed. A missing series can mean a **different job name, target not discovered, relabel drop, or broken metrics pipeline**.
 
-**Không kết luận `up=1` nghĩa application endpoint trả 200**, bởi exporter sidecar có thể vẫn trả metrics khi app bên trong lỗi.
+**Do not conclude `up=1` means application endpoints return 200**, as an exporter sidecar can still serve metrics while the main app fails.
 
-### 9.2. Deployment desired vs available
+### 9.2. Deployment desired vs. available
 
-Nếu KSM xuất:
+If KSM exports:
 
 ```promql
 kube_deployment_spec_replicas{namespace="shop", deployment="checkout"}
 ```
 
-và:
+and:
 
 ```promql
 kube_deployment_status_replicas_available{namespace="shop", deployment="checkout"}
 ```
 
-So sánh hai series để biết desired và available. Một cách tính gap đơn giản:
+Compare both series for desired vs. available. A simple gap expression:
 
 ```promql
 kube_deployment_spec_replicas{namespace="shop", deployment="checkout"}
@@ -1469,7 +1469,7 @@ kube_deployment_spec_replicas{namespace="shop", deployment="checkout"}
 kube_deployment_status_replicas_available{namespace="shop", deployment="checkout"}
 ```
 
-**Giới hạn:** KSM scrape có độ trễ; absence of metrics không tự là 0 replicas. Có thể có labels như cluster/instance ảnh hưởng vector matching, nên test query thực tế và aggregate theo labels thích hợp.
+**Limits:** KSM scrapes have lag; absent metrics do not automatically equal 0 replicas. Extra labels such as `cluster` or `instance` can affect vector matching, so test against real series and aggregate by appropriate labels.
 
 ### 9.3. Node Ready condition
 
@@ -1477,19 +1477,19 @@ kube_deployment_status_replicas_available{namespace="shop", deployment="checkout
 kube_node_status_condition{condition="Ready", status="true"} == 1
 ```
 
-Đây là tín hiệu Node Ready từ KSM nếu metric tồn tại. Với biểu thức trên, series không thỏa filter bị loại; **không thấy Node trong query không phân biệt Node NotReady với Node không có metric**. Dùng phép truy vấn đầy đủ các giá trị status/condition hoặc absence alerts để xác định.
+This reflects Node Ready from KSM if present. With this filter, non-matching series are dropped; **a missing Node in the output does not distinguish `NotReady` from a Node lacking metrics**. Query all status/condition values or add absence alerts to be certain.
 
-Đọc thêm:
+Read further:
 
 ```promql
 kube_node_status_condition{condition=~"Ready|MemoryPressure|DiskPressure|PIDPressure"}
 ```
 
-Giải thích đầy đủ phải xét `status=true/false/unknown` cho từng condition, không chỉ graph một line.
+Full interpretation checks `status=true/false/unknown` per condition rather than plotting a single line.
 
 ### 9.4. Container CPU usage rate
 
-Ví dụ từ kubelet/cAdvisor:
+Example from kubelet/cAdvisor:
 
 ```promql
 sum by (namespace, pod) (
@@ -1501,11 +1501,11 @@ sum by (namespace, pod) (
 )
 ```
 
-Counter `container_cpu_usage_seconds_total` đo tổng CPU seconds tích lũy; `rate(...[5m])` xấp xỉ lượng CPU cores đã sử dụng bình quân theo thời gian.
+Counter `container_cpu_usage_seconds_total` tracks cumulative CPU seconds; `rate(...[5m])` approximates average CPU cores consumed over that window.
 
-Nếu kết quả `0.7`, đó gần 0,7 CPU core tương đương trên khoảng đo, **không phải 70% Node CPU** trừ khi Node có capacity 1 core và các điều kiện so sánh phù hợp.
+A value of `0.7` means roughly 0.7 CPU cores over the window, **not 70% of Node CPU** unless the Node happens to have 1 core and matching basis.
 
-**Giới hạn:** Labels và các pseudo-containers khác nhau giữa exporters; kiểm tra actual series trước khi lọc, và không nhầm rate 5m với instantaneous peak.
+**Limits:** labels and pseudo-containers vary across exporters; inspect actual series before filtering, and do not confuse a 5m rate with instantaneous spikes.
 
 ### 9.5. Container memory working set
 
@@ -1519,19 +1519,19 @@ sum by (namespace, pod) (
 )
 ```
 
-Đây là một **gauge** theo sample, không dùng `rate` như counter. Working set khác RSS, total usage và limit. Muốn đánh giá nguy cơ OOM, đối chiếu:
+This is a point-in-time **gauge**, so do not wrap it in `rate()` like a counter. Working set differs from RSS, total usage, and limits. To assess OOM risk, compare against:
 
 - Cgroup memory limit/usage semantics.
-- Process/heap metrics và GC behavior.
-- Node MemoryPressure.
-- Termination reason OOMKilled.
-- Container memory spikes trong khoảng scrape bị bỏ lỡ.
+- Process/heap metrics and GC behavior.
+- Node `MemoryPressure`.
+- Termination reason `OOMKilled`.
+- Short memory spikes falling between scrape intervals.
 
-**Memory working set cao không tự chứng minh memory leak**; có thể do cache/active workload.
+**High working-set memory alone does not prove a memory leak**; it may reflect caches or active workload demand.
 
-### 9.6. RestartCount theo thời gian
+### 9.6. RestartCount over time
 
-KSM có thể xuất:
+KSM may export:
 
 ```promql
 increase(kube_pod_container_status_restarts_total{
@@ -1539,13 +1539,13 @@ increase(kube_pod_container_status_restarts_total{
 }[15m])
 ```
 
-Query này muốn đo số lần restart **của các container series còn trong phạm vi quan sát** trong 15 phút. Tuy nhiên, Pod churn làm series biến mất/tạo mới, nên nó **không đếm hoàn hảo tất cả restart của Pods đã bị xóa**. Để phát hiện Pod replacement do rollout hoặc node failures, kết hợp Events, Deployment status và logs lịch sử.
+This query estimates restarts over 15 minutes **for container series still in view**. However, Pod churn causes series to appear and vanish, so it **does not capture every restart across deleted Pods**. To catch Pod replacement during rollouts or node failures, combine Events, Deployment status, and historical logs.
 
-Với tên metric/labels khác, điều chỉnh theo KSM version. Cần tránh báo động giả khi các Jobs dự kiến restart theo policy hoặc Pod được thay hợp lệ.
+Adjust metric/label names for your KSM version. Avoid false alarms on Jobs expected to restart per policy or normal Pod replacements.
 
 ### 9.7. Application request rate
 
-Giả sử app instrument:
+Assuming app instrumentation:
 
 ```promql
 sum by (route) (
@@ -1553,13 +1553,13 @@ sum by (route) (
 )
 ```
 
-Đây là **request throughput theo route** nếu series/labels như ví dụ tồn tại. `http_requests_total` là tên minh họa phổ biến, **không phải metric mặc định do Kubernetes tạo ra**.
+This computes **request throughput by route** if matching series/labels exist. `http_requests_total` is a common illustrative name, **not a metric built into Kubernetes**.
 
-Không dùng raw URL chứa user/customer/order IDs làm label `route`; nên dùng `/orders/{id}` để hạn chế cardinality.
+Never place raw URLs containing user/customer/order IDs into the `route` label; use `/orders/{id}` to control cardinality.
 
-### 9.8. Error ratio theo code
+### 9.8. Error ratio by status code
 
-Nếu app instrument `http_requests_total` có label `code` và HTTP 5xx được tính là errors:
+If the app instruments `http_requests_total` with label `code` and HTTP 5xx counts as errors:
 
 ```promql
 sum(rate(http_requests_total{
@@ -1572,13 +1572,13 @@ sum(rate(http_requests_total{
 }[5m]))
 ```
 
-Đây là tỷ lệ 5xx trên request rate trong cửa sổ. **Chỉ là proxy SLI** nếu business error definition khác với HTTP 5xx. Với gRPC, business errors/timeout có thể không tương đương HTTP status.
+This gives the 5xx share of request rate in the window. **It is only an SLI proxy** if business failure definitions differ from HTTP 5xx. With gRPC, business errors/timeouts may not match HTTP status codes.
 
-Nếu không có traffic (denominator=0), kết quả có thể không hữu ích/NaN/NoData. **Không đổi missing data thành success=100%**. Nên có quy tắc NoData và minimum traffic volume cho alert.
+When traffic is zero (`denominator=0`), the result may be empty/NaN/NoData. **Never replace missing data with 100% success.** Define explicit `NoData` rules and minimum traffic guards for alerts.
 
-### 9.9. Latency p95 qua histogram
+### 9.9. p95 latency via histograms
 
-Giả sử app xuất classic histogram `http_server_request_duration_seconds_bucket` với labels `route` và `le`:
+Assuming the app exports classic histogram `http_server_request_duration_seconds_bucket` with labels `route` and `le`:
 
 ```promql
 histogram_quantile(
@@ -1591,48 +1591,48 @@ histogram_quantile(
 )
 ```
 
-Ý nghĩa: ước lượng p95 theo route từ buckets sau aggregation. Những lưu ý:
+Meaning: estimates p95 per route from aggregated buckets. Watch for:
 
-- Buckets phải phù hợp với latency thresholds cần đánh giá.
-- Cửa sổ quá ngắn và traffic thấp làm quantile rung lắc.
-- Classic và native histograms có query/capability khác.
-- Không cộng p95 của từng Pod; tổng hợp buckets trước rồi tính quantile.
-- Không coi p95 của một route là độ trễ mọi giao dịch nghiệp vụ.
+- Buckets must cover the latency thresholds being evaluated.
+- Overly short windows or low traffic cause noisy quantiles.
+- Classic vs. native histograms have differing query syntax and capabilities.
+- Never average per-Pod p95s; aggregate buckets first, then compute the quantile.
+- Do not treat one route's p95 as the latency of all business transactions.
 
-### 9.10. Tính success theo HTTP status đúng contract
+### 9.10. Measuring success per business contract, not just HTTP status
 
-Một ứng dụng có thể trả HTTP 200 với JSON:
+An app may return HTTP 200 with JSON:
 
 ```json
 {"result":"declined","reason":"payment-provider-unavailable"}
 ```
 
-Nếu business yêu cầu thanh toán thành công, một HTTP 200 không đủ. Cần instrument:
+If business logic requires payment completion, HTTP 200 is not enough. Instrument:
 
 ```text
 checkout_attempts_total{result="success"}
 checkout_attempts_total{result="payment_failed"}
 ```
 
-Trong production phải phân loại failure theo **nguyên nhân/business contract**, tránh metric “success” bị overcount vì client retry hoặc success của một giai đoạn trước khi transaction commit.
+In production, classify failures by **cause/business contract**, avoiding overcounting "success" from client retries or intermediate steps before transaction commit.
 
-### 9.11. Counter vs gauge vs histogram
+### 9.11. Counter vs. gauge vs. histogram
 
-| Loại | Đặc điểm | Query thường dùng |
-|---|---|---|
-| Counter | Tăng theo sự kiện, reset khi process restart | `rate`, `increase` |
-| Gauge | Có thể tăng/giảm | giá trị hiện tại, `avg_over_time`, `max_over_time` |
-| Classic histogram | Các bucket counters + sum/count | `rate` buckets rồi `histogram_quantile` |
-| Native histogram | Kiểu histogram mới theo backend hỗ trợ | Hàm native histogram tương ứng |
-| Summary | Client-side quantiles/sum/count tùy library | Không aggregate quantile trực tiếp giữa Pods |
+| Type | Characteristics | Common queries |
+| --- | --- | --- |
+| Counter | Increments on events, resets on process restart | `rate`, `increase` |
+| Gauge | Can go up or down | current value, `avg_over_time`, `max_over_time` |
+| Classic histogram | Bucket counters + sum/count | `rate` on buckets then `histogram_quantile` |
+| Native histogram | Newer histogram representation per backend support | Corresponding native histogram functions |
+| Summary | Client-side quantiles/sum/count per library | Cannot aggregate quantiles directly across Pods |
 
-**Không lấy `rate` của memory gauge** hoặc `sum` trực tiếp p99 từ nhiều replicas. Chọn phép tính dựa trên **metric type**.
+**Never apply `rate` to a memory gauge** or `sum` per-replica p99 values directly. Pick operations matching the **metric type**.
 
-### 9.12. Rates và counter resets
+### 9.12. Rates and counter resets
 
-Container/app restart có thể reset counter về 0. Hàm `rate`/`increase` có cơ chế xử lý counter resets trong time range; nhưng nếu series identity thay hoàn toàn hoặc scrape bị gap lớn, số liệu vẫn có thể thiếu.
+Container/app restarts reset counters to 0. `rate`/`increase` handle counter resets within a range; however, if series identity changes completely or scrapes have wide gaps, data can still be missing.
 
-Ví dụ:
+Example:
 
 ```text
 t=0  counter=100
@@ -1641,46 +1641,46 @@ t=2  process restart, counter=0
 t=3  counter=10
 ```
 
-Đừng tính requests bằng `counter(t3)-counter(t0)` rồi nhận -90 như một tín hiệu “âm traffic”. Hãy dùng metric functions tương ứng và kiểm tra restart/churn.
+Never compute requests as `counter(t3) - counter(t0)` and get `-90` as "negative traffic". Use proper range functions and watch restarts/churn.
 
-### 9.13. Label matching và aggregation
+### 9.13. Label matching and aggregation
 
-Một metric có thêm label `cluster`, metric khác không có. Phép trừ trực tiếp có thể trả empty vì label sets không match. Cần:
+One metric may carry a `cluster` label while another lacks it. Direct subtraction can return empty due to mismatched label sets. Always:
 
-- Quan sát actual labels/series.
-- Chọn grouping `by (cluster,namespace,deployment)` khi phù hợp.
-- Dùng PromQL vector matching `on()/ignoring()/group_left` **chỉ sau khi hiểu cardinality**.
-- Không bỏ cluster label khiến data từ hai clusters bị trộn nhầm.
+- Inspect actual labels and series.
+- Group with `by (cluster,namespace,deployment)` where appropriate.
+- Use PromQL vector matching `on()/ignoring()/group_left` **only after understanding cardinality**.
+- Never drop `cluster` labels in a way that merges production and staging data together.
 
-**Trộn nhiều môi trường production/staging trong một recording rule** có thể làm alert sai hoặc bỏ sót incident.
+**Mixing multiple production/staging environments in one recording rule** can trigger false alerts or hide incidents.
 
-### 9.14. Alert missing metrics
+### 9.14. Alerting on missing metrics
 
-Một biểu đồ không trả data vì:
+A chart may show no data because:
 
-- Target scrape fail hoặc exporter không lên.
-- Metric đổi tên/label trong upgrade.
-- Query filter sai namespace/job.
-- Resource đã bị xóa.
-- Collector pipeline lag hoặc remote write drop.
+- Target scrapes failed or the exporter is down.
+- Metric names/labels changed during an upgrade.
+- Query filters the wrong namespace/job.
+- The resource was deleted.
+- Collector pipeline lag or remote-write drops.
 
-Không coi empty vector là giá trị 0 mặc định cho mọi metric. Với một số tín hiệu, **absence chính là sự cố** (mất probe/collector); với tín hiệu khác, series không tồn tại là hợp lệ (Pod đã scale xuống 0).
+Never treat an empty vector as zero by default for every metric. For some signals, **absence itself is the incident** (probe/collector outage); for others, absent series are normal (Pods scaled to 0).
 
-### 9.15. Từ PromQL đến hành động an toàn
+### 9.15. From PromQL to safe action
 
-Một alert “container CPU usage tăng” nên dẫn đến:
+A "container CPU usage rising" alert should lead to:
 
-1. Kiểm tra app request rate/latency và SLO.
-2. Xem CPU throttling, CPU requests/limits và Node allocatable.
-3. Đối chiếu new deployment/traffic patterns.
-4. Tìm hiểu CPU hotspots nếu có quyền profiling.
-5. Thay đổi config/scale theo owner/runbook, xác minh metric sau đó.
+1. Checking app request rate/latency and SLOs.
+2. Inspecting CPU throttling, CPU requests/limits, and Node allocatable.
+3. Correlating against new deployments or traffic patterns.
+4. Investigating CPU hotspots if profiling permissions exist.
+5. Adjusting config/scale via owner/runbook and verifying metrics afterward.
 
-**Không tự tăng CPU limits/replicas hoặc xóa Pod production** chỉ từ một đồ thị CPU cao.
+**Never bump CPU limits/replicas or delete production Pods** based solely on a high CPU graph.
 
-## 10. Lệnh kubectl thực dụng và cách dùng đúng thời điểm
+## 10. Practical `kubectl` commands and when to use them
 
-### 10.1. Xác minh context trước mọi truy vấn
+### 10.1. Verify context before every query
 
 ```bash
 kubectl config get-contexts
@@ -1692,9 +1692,9 @@ kubectl --context <APPROVED_CONTEXT> \
   get namespaces
 ```
 
-**Trong production, đọc đúng context là bước bắt buộc.** Không dựa vào tên context đang active hay terminal prompt; nhiều clusters có namespace/workload names trùng nhau.
+**In production, specifying the right context is mandatory.** Never rely on whichever context happens to be active or shown in a terminal prompt; multiple clusters often share identical namespace and workload names.
 
-### 10.2. Snapshot tổng quan namespace
+### 10.2. Namespace overview snapshot
 
 ```bash
 kubectl --context <APPROVED_CONTEXT> -n <NAMESPACE> \
@@ -1707,9 +1707,9 @@ kubectl --context <APPROVED_CONTEXT> -n <NAMESPACE> \
   get endpointslices -o wide
 ```
 
-Đây là một **snapshot**, không đảm bảo mọi resource type đều được RBAC cho phép và không thể thay long-term trend. Một số CRDs như custom autoscalers/operators không nằm trong danh sách này.
+This provides a **snapshot**, does not guarantee RBAC allows every resource type, and cannot replace long-term trends. Custom CRDs such as custom autoscalers/operators will not appear in this list.
 
-### 10.3. Xem lịch sử events có thứ tự
+### 10.3. Viewing ordered Event history
 
 ```bash
 kubectl --context <APPROVED_CONTEXT> -n <NAMESPACE> \
@@ -1719,9 +1719,9 @@ kubectl --context <APPROVED_CONTEXT> -n <NAMESPACE> \
   describe pod <POD_NAME>
 ```
 
-Phân biệt time object được tạo và last observed occurrence của Event; Events có thể được aggregate/expire. Đọc Events **cùng** hiện trạng Pod và controller; không dựa vào một dòng Event cũ để kết luận lỗi vẫn còn.
+Distinguish object creation time from last observed occurrence of an Event; Events may be aggregated or expired. Read Events **together with** current Pod and controller status rather than relying on one stale Event line to claim a failure is still active.
 
-### 10.4. Xem logs của một Pod/container
+### 10.4. Viewing logs for a Pod/container
 
 ```bash
 kubectl --context <APPROVED_CONTEXT> -n <NAMESPACE> \
@@ -1729,16 +1729,16 @@ kubectl --context <APPROVED_CONTEXT> -n <NAMESPACE> \
   --since=15m --timestamps --tail=200
 ```
 
-Đặc điểm:
+Flags:
 
-- `-c` chỉ rõ container khi Pod có sidecar/init.
-- `--since=15m` giới hạn cửa sổ, tránh đổ hàng triệu dòng.
-- `--timestamps` thêm timestamp của log stream.
-- `--tail` lấy đoạn gần nhất, không phải tất cả logs trong 15 phút nếu quá dài.
+- `-c` specifies the container when a Pod has sidecars or init containers.
+- `--since=15m` bounds the window, avoiding streaming millions of lines.
+- `--timestamps` prepends log stream timestamps.
+- `--tail` returns the most recent lines, not necessarily everything from the last 15 minutes if output is large.
 
-**Đừng dùng lệnh logs không giới hạn trên production** với Pod ghi dữ liệu nhạy cảm/khổng lồ; có thể gây tải và để lộ dữ liệu.
+**Never run unbounded `logs` commands in production** on Pods emitting massive or sensitive output; it adds load and risks exposing data.
 
-### 10.5. Xem logs instance container trước
+### 10.5. Viewing logs from the previous container instance
 
 ```bash
 kubectl --context <APPROVED_CONTEXT> -n <NAMESPACE> \
@@ -1746,9 +1746,9 @@ kubectl --context <APPROVED_CONTEXT> -n <NAMESPACE> \
   --previous --timestamps --tail=200
 ```
 
-Hữu ích với CrashLoopBackOff có previous container instance; không luôn tồn tại. Nếu Pod đã bị xóa và runtime GC, cần log backend đã thu trước đó.
+Helpful for `CrashLoopBackOff` when a previous container instance exists; not always available. If the Pod was deleted and garbage-collected by the runtime, use the centralized log backend if collected earlier.
 
-### 10.6. Follow logs trên lab hoặc khi được duyệt
+### 10.6. Following logs in labs or when approved
 
 ```bash
 kubectl --context <APPROVED_CONTEXT> -n <NAMESPACE> \
@@ -1756,18 +1756,18 @@ kubectl --context <APPROVED_CONTEXT> -n <NAMESPACE> \
   --since=1m --timestamps
 ```
 
-Lệnh follow tạo stream lâu dài; kết thúc bằng Ctrl+C. Chỉ dùng khi có mục tiêu debug rõ và quyền. **Không mở hàng trăm follow streams trên API server** trong incident.
+Following opens a long-lived stream; stop with Ctrl+C. Use only with clear debugging intent and authorization. **Never open hundreds of follow streams against the API server** during an incident.
 
-### 10.7. Quan sát các thay đổi Pod theo thời gian
+### 10.7. Watching Pod changes over time
 
 ```bash
 kubectl --context <APPROVED_CONTEXT> -n <NAMESPACE> \
   get pods --watch
 ```
 
-Watch giúp thấy transition trong thời gian theo dõi nhưng **không phải timeline đầy đủ lịch sử**; có thể bị disconnect/compaction, và sự kiện trước khi watch bắt đầu không được tái hiện đầy đủ.
+Watch shows transitions while active, **not a complete historical timeline**; disconnects/compaction can occur, and events prior to starting watch are not fully replayed.
 
-### 10.8. Đọc revisions thay vì tự động rollback
+### 10.8. Inspecting revisions instead of rolling back blindly
 
 ```bash
 kubectl --context <APPROVED_CONTEXT> -n <NAMESPACE> \
@@ -1780,31 +1780,31 @@ kubectl --context <APPROVED_CONTEXT> -n <NAMESPACE> \
   get replicasets -o wide
 ```
 
-Nếu `updatedReplicas` tăng cùng lúc error rate tăng, đây là **bằng chứng tương quan** để điều tra revision. Rollback cần change approval, tránh đảo ngược DB schema migration hoặc đổi image tương thích dữ liệu.
+If `updatedReplicas` increased at the same time error rates spiked, that is **correlative evidence** to investigate the revision. Rollbacks require change approval to avoid breaking DB schema migrations or data compatibility.
 
-### 10.9. Khi kubectl top không chạy
+### 10.9. When `kubectl top` fails
 
 ```bash
 kubectl --context <APPROVED_CONTEXT> \
   get apiservices | grep metrics
 ```
 
-Lệnh trên có thể cần `grep` của môi trường shell; khi không có, bỏ lọc và xem `get apiservices`. Không bắt buộc. Cũng có thể xem:
+The command above relies on shell `grep`; where unavailable, omit filtering and inspect `get apiservices`. Optional check:
 
 ```bash
 kubectl --context <APPROVED_CONTEXT> \
   api-resources --api-group=metrics.k8s.io
 ```
 
-API service tồn tại nhưng không healthy hoặc quyền bị hạn chế vẫn khiến `top` lỗi. **Không tự deploy Metrics Server vào production** để sửa một lệnh read-only, vì nó liên quan cấu hình kubelet TLS/network và tài nguyên cluster.
+An API service can exist yet be unhealthy or restricted by RBAC, causing `top` to fail. **Never deploy Metrics Server into production yourself** just to fix a read-only command, as it touches kubelet TLS/network settings and cluster resources.
 
-### 10.10. Xuất bằng chứng tối thiểu trong ticket
+### 10.10. Capturing minimal evidence in a ticket
 
-Một incident ticket tốt có:
+A solid incident ticket records:
 
 ```text
 UTC timestamp and local timezone:
-Cluster/context (không bao gồm credentials):
+Cluster/context (excluding credentials):
 Namespace / workload / owner:
 Service SLI/error/latency symptom:
 Affected replicas / pods / nodes / zones:
@@ -1817,28 +1817,28 @@ Rollback/verification plan:
 Links to authorized dashboards/traces/logs:
 ```
 
-**Không copy kubeconfig, Bearer token, Secret values hoặc user PII** vào ticket. Nếu cần chia sẻ log, redact và giới hạn retention/quyền xem theo policy.
+**Never paste kubeconfigs, Bearer tokens, Secret values, or user PII** into tickets. When sharing logs, redact sensitive fields and apply policy-compliant retention/access limits.
 
-## 11. Lab kind: đối chiếu Kubernetes Ready với ứng dụng trả 503
+## 11. Kind lab: contrasting Kubernetes Ready with an app returning 503
 
-### 11.1. Mục tiêu và nguyên tắc
+### 11.1. Objectives and principles
 
-Trong lab này người học dựng một ứng dụng HTTP tối giản trong **cluster kind riêng**, với:
+In this lab, the learner deploys a minimal HTTP app inside a **dedicated kind cluster** with:
 
-- `/healthz`: trả 200 cho liveness.
-- `/readyz`: trả 200 cho readiness.
-- `/`: trả 200 cho request thành công.
-- `/fail`: **cố ý trả 503**, chỉ để quan sát tín hiệu lỗi cấp ứng dụng, **không** khiến readiness fail.
-- `/metrics`: xuất một Prometheus-style counter theo HTTP status cho **requests nghiệp vụ demo**.
-- Structured JSON log cho mỗi request demo ngoài health/ready/metrics.
+- `/healthz`: returns 200 for liveness.
+- `/readyz`: returns 200 for readiness.
+- `/`: returns 200 for successful requests.
+- `/fail`: **intentionally returns 503** solely to observe application-level failure signals, **without** failing readiness.
+- `/metrics`: exposes a Prometheus-style counter by HTTP status for **demo business requests**.
+- Structured JSON logs for each demo request excluding health/ready/metrics.
 
-Kết quả cần chứng minh:
+Key takeaway to demonstrate:
 
-> Pod có thể `Ready=True` và Deployment `READY 1/1`, nhưng một request nghiệp vụ `/fail` vẫn trả 503. Vì vậy cần cả **Kubernetes workload status** và **ứng dụng success/SLI**.
+> A Pod can report `Ready=True` and a Deployment `READY 1/1` while a business request to `/fail` returns 503. Both **Kubernetes workload status** and **application success/SLI** are needed.
 
-**Lab không có Prometheus/OTel collector mặc định**; người học đọc `/metrics` trực tiếp qua port-forward. Điều này chứng minh instrumented endpoint, **không chứng minh metrics đã được scrape/lưu/alert**.
+**The lab includes no Prometheus or OTel collector by default**; you read `/metrics` directly via port-forward. This verifies an instrumented endpoint, **not scraping, storage, or alerting**.
 
-### 11.2. Ranh giới an toàn
+### 11.2. Safety boundaries
 
 ```text
 kind cluster:         observe-lab
@@ -1847,16 +1847,16 @@ namespace:            observability-lab
 Deployment:           demo-web
 Service:              demo-web (ClusterIP)
 HTTP port:            8080
-Image:                python:3.12-alpine (demo; production cần pin digest)
-App:                  Python standard library, không gọi DB/external APIs
-Data:                 only in-memory counters
-Secrets/PVC/hostPath: không có
-Stress/load:          không yêu cầu
+Image:                python:3.12-alpine (demo; production requires digest pinning)
+App:                  Python standard library, no DB or external API calls
+Data:                 in-memory counters only
+Secrets/PVC/hostPath: none
+Stress/load:          not required
 ```
 
-**Không chạy trên production hay cluster nhiều người dùng**, và không dùng app này làm một dịch vụ public. Chỉ cần vài request qua `localhost` để tạo tín hiệu; không tạo traffic storm hoặc dùng `kubectl delete pod` để cố gây lỗi.
+**Never run on production or multi-user clusters**, and never expose this app publicly. Send only a few requests via `localhost` to generate signals; never generate traffic storms or run `kubectl delete pod` to manufacture failures.
 
-### 11.3. Kiểm tra công cụ và cluster sở hữu
+### 11.3. Checking tools and cluster ownership
 
 ```bash
 kubectl version --client
@@ -1864,7 +1864,7 @@ kind version
 kind get clusters
 ```
 
-Nếu tên `observe-lab` đã tồn tại nhưng không biết owner, **dừng và chọn tên cluster khác**; đừng xóa cluster để sử dụng lại tên. Với một cluster riêng chưa tồn tại:
+If `observe-lab` already exists and you do not know its owner, **stop and pick a different cluster name**; never delete an unknown cluster to reuse the name. For a new dedicated cluster:
 
 ```bash
 kind create cluster --name observe-lab
@@ -1876,29 +1876,29 @@ kubectl --context kind-observe-lab cluster-info
 kubectl --context kind-observe-lab get nodes -o wide
 ```
 
-Lệnh `kind create cluster` tạo tài nguyên hạ tầng local và có thể cần container engine/kubeconfig. Đây là thao tác **người học tự chạy**; tác giả bài không xác nhận lab đã được thực thi.
+`kind create cluster` provisions local infrastructure and requires a container engine and kubeconfig. This step is **executed by the learner**; the lesson text does not claim the lab has already been run.
 
-Nếu container engine không sẵn, không có quyền tạo cluster hoặc thiếu CPU/RAM, vẫn có thể làm các bài tập **đọc manifest và suy đoán output** mà không đụng cluster chia sẻ.
+If no container engine is available, cluster creation is restricted, or CPU/RAM is limited, you can still complete exercises by **reading manifests and predicting outputs** without touching shared clusters.
 
-### 11.4. Tạo namespace riêng
+### 11.4. Creating an isolated namespace
 
 ```bash
 kubectl --context kind-observe-lab \
   get namespace observability-lab
 ```
 
-Chỉ khi namespace chưa có và cluster là của bạn:
+Only if the namespace does not exist and you own the cluster:
 
 ```bash
 kubectl --context kind-observe-lab \
   create namespace observability-lab
 ```
 
-Không dùng namespace `default` làm nơi thử khi cluster có workloads khác. Kiểm tra context trước mọi lệnh write.
+Never use the `default` namespace for experiments when a cluster hosts other workloads. Verify context before every write command.
 
-### 11.5. Manifest demo-app.yaml
+### 11.5. `demo-app.yaml` manifest
 
-Lưu file local `demo-app.yaml`:
+Save locally as `demo-app.yaml`:
 
 ```yaml
 apiVersion: apps/v1
@@ -2049,22 +2049,22 @@ spec:
       targetPort: http
 ```
 
-**Giải thích thiết kế:**
+**Design notes:**
 
-- Đây là **image public phục vụ lab**, tag mutable và không pin digest: production cần image scanning, signature/trust và digest pinning.
-- `python:3.12-alpine` chạy một process HTTP bằng Python standard library; không gọi external DB hay chứa credentials.
-- SecurityContext non-root, drop capabilities, seccomp RuntimeDefault, rootfs read-only để tránh cần privileged Pod.
-- `PYTHONDONTWRITEBYTECODE=1` tránh tạo bytecode cache trong root filesystem chỉ đọc.
-- API probes chỉ gọi `/healthz` và `/readyz`; endpoint `/fail` **không tham gia** probe evaluation.
-- App **không tính probe/metrics requests vào counter nghiệp vụ demo**, tránh để health checks làm sai success ratio.
-- Metrics chỉ có label `code` với ba giá trị cố định: giảm cardinality và dễ diễn giải.
-- Biến `counts` chỉ lưu trong memory của **một process**; restart/Pod replacement làm counter reset.
-- `ThreadingHTTPServer` và mutex giúp cập nhật counter an toàn hơn khi có vài requests đồng thời.
-- NGINX/service mesh/Ingress/OTel không được triển khai trong lab này; mục tiêu là học phân biệt layers.
+- This is a **public learning image** with a mutable tag and no digest pin: production requires image scanning, signature/trust checks, and digest pinning.
+- `python:3.12-alpine` runs a single HTTP process using the Python standard library; it makes no external DB calls and stores no credentials.
+- Non-root `securityContext`, dropped capabilities, `RuntimeDefault` seccomp, and read-only rootfs avoid needing a privileged Pod.
+- `PYTHONDONTWRITEBYTECODE=1` avoids creating bytecode caches inside the read-only root filesystem.
+- API probes call only `/healthz` and `/readyz`; `/fail` is **excluded** from probe checks.
+- The app **excludes probe and `/metrics` calls from demo business counters** so health checks do not skew success ratios.
+- Metrics use only a fixed three-value `code` label: keeps cardinality minimal and interpretation clear.
+- `counts` lives solely in **one process's** memory; restarts or Pod replacements reset the counters.
+- `ThreadingHTTPServer` and a mutex keep concurrent counter updates safe across a few simultaneous requests.
+- NGINX, service mesh, Ingress, and OTel are omitted from this lab to focus cleanly on distinguishing layers.
 
-**Rủi ro compatibility:** Các image/runtime/platform policies có thể khác; nếu Pod không Ready, đọc Events/Pod logs/Node trước khi nới quyền. Không biến bài thành thử nghiệm tắt SecurityContext hoặc cài monitoring stack ngoài phạm vi.
+**Compatibility risks:** image/runtime/platform policies may differ; if the Pod does not become Ready, inspect Events, Pod logs, and Node before relaxing policies. Never turn this lab into disabling `SecurityContext` or installing out-of-scope monitoring stacks.
 
-### 11.6. Kiểm tra dry-run và apply
+### 11.6. Dry-run and apply
 
 ```bash
 kubectl --context kind-observe-lab -n observability-lab \
@@ -2074,9 +2074,9 @@ kubectl --context kind-observe-lab -n observability-lab \
   diff -f demo-app.yaml
 ```
 
-`kubectl diff` có thể trả exit code 1 chỉ vì có khác biệt. Server dry-run xác nhận API admission/schema, **không chứng minh image pull/process runtime thành công**.
+`kubectl diff` can exit with code `1` simply because differences exist. Server dry-run validates API admission/schema, **not image pulls or process runtime success**.
 
-Sau khi xác minh cluster/context và namespace:
+After confirming cluster/context and namespace:
 
 ```bash
 kubectl --context kind-observe-lab -n observability-lab \
@@ -2089,9 +2089,9 @@ kubectl --context kind-observe-lab -n observability-lab \
   get deployment,pods,service -o wide
 ```
 
-Nếu rollout timeout, **không tuyên bố lab thành công**. Tiếp tục xem describe Events/logs theo phần troubleshooting; không chạy stress/load.
+If rollout times out, **do not claim the lab succeeded**. Inspect `describe` Events and logs per the troubleshooting steps; never run stress/load tests.
 
-### 11.7. Quan sát từ Deployment xuống Pod
+### 11.7. Observing from Deployment down to Pod
 
 ```bash
 kubectl --context kind-observe-lab -n observability-lab \
@@ -2108,16 +2108,16 @@ kubectl --context kind-observe-lab -n observability-lab \
   get events --sort-by=.metadata.creationTimestamp
 ```
 
-Kỳ vọng khi image pull thành công:
+Expected once the image pulls successfully:
 
 - Deployment `READY 1/1`.
-- Một Pod Running/Ready.
-- Pod có Node được gán.
-- Events có thể có Scheduled, Pulling/Pulled, Created/Started; không bắt buộc có đủ Events nếu retention/aggregation khác.
+- One Pod Running/Ready.
+- Pod bound to a Node.
+- Events may include `Scheduled`, `Pulling`/`Pulled`, `Created`/`Started`; not all Events are guaranteed depending on retention/aggregation.
 
-**Không kết luận ứng dụng SLI tốt chỉ từ 1/1 Ready**. Tiếp theo ta cố tình gọi một endpoint lỗi.
+**Do not conclude application SLIs are healthy just from `1/1 Ready`.** Next we intentionally hit a failing endpoint.
 
-### 11.8. Kiểm tra EndpointSlice
+### 11.8. Checking EndpointSlice
 
 ```bash
 kubectl --context kind-observe-lab -n observability-lab \
@@ -2127,20 +2127,20 @@ kubectl --context kind-observe-lab -n observability-lab \
   describe service demo-web
 ```
 
-Kỳ vọng EndpointSlice có endpoint phù hợp Pod demo. Nếu không có, đọc Pod readiness, selectors/labels, Service targetPort và namespace. **Service tồn tại không tự bảo đảm endpoints Ready**.
+Expect an EndpointSlice listing the demo Pod's endpoint. If empty, check Pod readiness, selectors/labels, Service `targetPort`, and namespace. **A Service existing does not guarantee Ready endpoints.**
 
-### 11.9. Mở port-forward, không expose Internet
+### 11.9. Opening port-forward without exposing to the Internet
 
-Ở **terminal A**:
+In **terminal A**:
 
 ```bash
 kubectl --context kind-observe-lab -n observability-lab \
   port-forward service/demo-web 18080:8080
 ```
 
-Giữ terminal A chạy; `kubectl port-forward` là một kết nối tạm, không tạo Ingress hoặc LoadBalancer public. Không thay bằng `--address 0.0.0.0` nếu không có yêu cầu; dùng localhost an toàn hơn.
+Keep terminal A running; `kubectl port-forward` opens a temporary tunnel rather than creating an Ingress or public LoadBalancer. Do not switch to `--address 0.0.0.0` unless required; localhost is safer.
 
-Ở **terminal B** trên cùng máy:
+In **terminal B** on the same machine:
 
 ```bash
 curl -sS -i --max-time 5 http://127.0.0.1:18080/healthz
@@ -2150,17 +2150,17 @@ curl -sS -i --max-time 5 http://127.0.0.1:18080/readyz
 curl -sS -i --max-time 5 http://127.0.0.1:18080/
 ```
 
-Kỳ vọng các endpoint trên trả 200 khi app healthy. Nếu port 18080 trên máy local đã bị chiếm, chọn một port local khác và cập nhật lệnh curl; không kill process khác chỉ để giải phóng port.
+Expect 200 responses when the app is healthy. If local port 18080 is already taken, pick another free local port and update `curl` commands rather than killing other processes.
 
-### 11.10. Tạo một lỗi ứng dụng có kiểm soát
+### 11.10. Inducing a controlled application error
 
-Vẫn tại terminal B:
+Still in terminal B:
 
 ```bash
 curl -sS -i --max-time 5 http://127.0.0.1:18080/fail
 ```
 
-Kỳ vọng:
+Expected:
 
 ```text
 HTTP/1.0 503 Service Unavailable
@@ -2168,17 +2168,17 @@ HTTP/1.0 503 Service Unavailable
 {"route": "/fail", "status": 503}
 ```
 
-**Đây là lỗi có chủ đích ở demo endpoint**, không phải Node/Service/PSA/CSI outage. Đường `/fail` trả 503 nhưng `/healthz`/`/readyz` vẫn 200, nên Pod có thể tiếp tục Ready. Đó là bài học trung tâm: **workload health không đồng nghĩa mọi request business thành công**.
+**This is an intentional demo-endpoint error**, not a Node, Service, PSA, or CSI outage. `/fail` returns 503 while `/healthz` and `/readyz` stay 200, so the Pod stays Ready. That is the core lesson: **workload health does not mean every business request succeeds**.
 
-Không chạy `/fail` trên service production bất kỳ; endpoint này chỉ có trong mã lab.
+Never hit `/fail` on any production service; this endpoint exists only in the lab code.
 
-### 11.11. Đọc trực tiếp metrics của ứng dụng
+### 11.11. Reading application metrics directly
 
 ```bash
 curl -sS --max-time 5 http://127.0.0.1:18080/metrics
 ```
 
-Ví dụ sau một request `/` và một `/fail`:
+Example after one `/` request and one `/fail` request:
 
 ```text
 # HELP demo_http_requests_total Demo HTTP requests
@@ -2188,47 +2188,47 @@ demo_http_requests_total{code="404"} 0
 demo_http_requests_total{code="503"} 1
 ```
 
-**Số thực tế có thể khác** nếu bạn đã gọi endpoints thêm hoặc process bị restart. Cách đọc:
+**Actual counts may differ** if you made extra calls or the process restarted. How to read:
 
-- Counter 200 tăng theo requests demo thành công.
-- Counter 503 tăng khi gọi `/fail`.
-- Health checks và metrics scrapes **không** làm tăng counters trong mã demo.
-- Đây là metrics **ở một process/Pod**, chưa phải aggregate toàn Service hoặc một Prometheus timeseries.
+- Counter 200 increments on successful demo requests.
+- Counter 503 increments when calling `/fail`.
+- Health checks and metric scrapes **do not** increment demo counters in the code.
+- These are **single-process/Pod** metrics, not Service-wide aggregates or Prometheus time series.
 
-Nếu counter reset về 0, kiểm tra Pod replacement/restart; **không kết luận traffic đã biến mất** mà quên process memory không bền vững.
+If counters reset to 0, check Pod replacements/restarts; **do not conclude traffic vanished** while forgetting in-memory counters are ephemeral.
 
-### 11.12. Đọc JSON logs cùng request
+### 11.12. Reading JSON logs for the requests
 
 ```bash
 kubectl --context kind-observe-lab -n observability-lab \
   logs deployment/demo-web -c app --since=10m --timestamps --tail=100
 ```
 
-Khi chỉ một Pod, `logs deployment/demo-web` có thể chọn Pod phù hợp. Nếu nhiều Pods, cần chọn **Pod name cụ thể** để tránh hiểu nhầm đã thu tất cả logs.
+With one Pod, `logs deployment/demo-web` picks that Pod cleanly. With multiple Pods, target **a specific Pod name** to avoid thinking you retrieved all logs.
 
-Log mẫu:
+Sample log:
 
 ```json
 {"ts_unix":1795926000.0,"level":"ERROR","event":"demo_request","route":"/fail","status_code":503,"duration_ms":0.324}
 ```
 
-Thời gian, duration và số liệu trong log trên chỉ minh họa. Đối chiếu:
+Timestamp, duration, and numbers above are illustrative. Correlation summary:
 
-| Nguồn | Điều nhìn thấy | Kết luận |
-|---|---|---|
-| Deployment | 1/1 Ready | Kubernetes workload đã đáp ứng readiness |
-| Pod | Running, Ready | Process/Pod đang phục vụ theo probe |
-| EndpointSlice | Có backend | Service có endpoint được công bố |
-| curl /healthz | HTTP 200 | Health endpoint còn hoạt động |
-| curl /fail | HTTP 503 | Một request ứng dụng bị lỗi có chủ đích |
-| /metrics | Counter 503 tăng | Application error signal đã được instrument |
-| stdout log | event demo_request, status=503 | Có context của request bị lỗi |
+| Source | Observed | Conclusion |
+| --- | --- | --- |
+| Deployment | 1/1 Ready | Kubernetes workload satisfied readiness |
+| Pod | Running, Ready | Process/Pod serving per probes |
+| EndpointSlice | Backend present | Service has published endpoints |
+| curl /healthz | HTTP 200 | Health endpoint responding |
+| curl /fail | HTTP 503 | Intentional application request failure |
+| /metrics | Counter 503 incremented | Application error signal instrumented |
+| stdout log | `demo_request` event, status=503 | Failing request context captured |
 
-**Đừng nói “Kubernetes health checks sai”**: chúng đang trả lời câu hỏi healthz/readyz được ứng dụng định nghĩa. Khi cần business success, phải tạo SLI/probe phù hợp.
+**Do not say "Kubernetes health checks are broken"**: they are answering the `/healthz`/`/readyz` questions defined by the app. For business success, build proper SLIs/probes.
 
-### 11.13. Có cần kubectl top trong lab không?
+### 11.13. Is `kubectl top` needed in the lab?
 
-Có thể thử **chỉ đọc**:
+You can try **read-only**:
 
 ```bash
 kubectl --context kind-observe-lab top nodes
@@ -2236,13 +2236,13 @@ kubectl --context kind-observe-lab top nodes
 kubectl --context kind-observe-lab -n observability-lab top pods
 ```
 
-Trong kind cluster trống, Metrics Server thường không có sẵn, nên lệnh có thể báo Metrics API not available. **Đây là một finding đúng**: bạn đã xác định giới hạn nguồn telemetry.
+In a bare kind cluster, Metrics Server is usually absent, so the command may report `Metrics API not available`. **That is a valid finding**: you verified telemetry limits.
 
-Không tự cài Metrics Server dùng cấu hình bỏ qua TLS verification/permission rộng chỉ để “làm bài pass”. Bài đã có app metrics/Pod state/logs mà không cần metrics-server.
+Do not install Metrics Server with TLS verification disabled or overly broad permissions just to "pass". The lesson already covers app metrics, Pod state, and logs without needing `metrics-server`.
 
-### 11.14. Tùy chọn: so sánh replicas trước/sau scale
+### 11.14. Optional: comparing replicas before and after scaling
 
-Nếu muốn minh họa desired state reconciliation, có thể thực hiện **chỉ trong cluster kind lab**:
+To observe desired-state reconciliation, **only inside the kind lab cluster**:
 
 ```bash
 kubectl --context kind-observe-lab -n observability-lab \
@@ -2255,14 +2255,14 @@ kubectl --context kind-observe-lab -n observability-lab \
   get pods -l app=demo-web -o wide
 ```
 
-Khi có hai replicas:
+With two replicas:
 
-- Deployment có thể đạt `2/2 Ready`.
-- Mỗi Pod có **counter in-memory riêng**.
-- Port-forward tới Service có thể đi tới **một backend**; gọi /metrics vài lần không tự aggregate counters giữa hai Pods.
-- Metrics backend thực cần scrape cả Pods/targets rồi sum theo nhãn phù hợp để đo Service aggregate.
+- Deployment can reach `2/2 Ready`.
+- Each Pod maintains **its own in-memory counters**.
+- Port-forwarding to the Service connects to **one backend**; hitting `/metrics` repeatedly does not aggregate counters across both Pods.
+- A real metrics backend must scrape all Pods/targets and sum across appropriate labels to measure Service totals.
 
-Hoàn nguyên lab:
+Restore lab scale:
 
 ```bash
 kubectl --context kind-observe-lab -n observability-lab \
@@ -2272,11 +2272,11 @@ kubectl --context kind-observe-lab -n observability-lab \
   rollout status deployment/demo-web --timeout=180s
 ```
 
-**Scale xuống có thể xóa Pod chứa counters**: chúng chỉ ở memory, không persist. Đó là khác biệt giữa API state, app local metrics và long-term observability backend.
+**Scaling down deletes a Pod along with its counters**: they live in memory only, unpersisted. That illustrates the gap between API state, local app metrics, and long-term observability backends.
 
-### 11.15. Cleanup an toàn
+### 11.15. Safe cleanup
 
-Ngừng port-forward ở terminal A bằng **Ctrl+C**. Trên **kind cluster thuộc riêng bạn**, xác minh:
+Stop `port-forward` in terminal A with **Ctrl+C**. On **your own kind cluster**, verify:
 
 ```bash
 kubectl --context kind-observe-lab cluster-info
@@ -2285,107 +2285,107 @@ kubectl --context kind-observe-lab -n observability-lab \
   get deployment,service,pods
 ```
 
-Xóa đúng hai objects trong manifest:
+Delete the two objects in the manifest:
 
 ```bash
 kubectl --context kind-observe-lab -n observability-lab \
   delete -f demo-app.yaml
 ```
 
-Nếu namespace chỉ thuộc lab và không còn dữ liệu/tài nguyên khác:
+If the namespace belongs exclusively to the lab and holds no other data/resources:
 
 ```bash
 kubectl --context kind-observe-lab \
   delete namespace observability-lab
 ```
 
-Chỉ khi **cả cluster kind** là tài nguyên disposable do chính bạn tạo:
+Only when the **entire kind cluster** is your own disposable resource:
 
 ```bash
 kind delete cluster --name observe-lab
 ```
 
-Lệnh cuối xóa toàn bộ cluster kind, không chỉ namespace. **Không làm vậy với cluster dùng chung hoặc chưa xác minh ownership.**
+The last command deletes the entire kind cluster, not just a namespace. **Never run it on shared clusters or without confirming ownership.**
 
-### 11.16. Lab chứng minh điều gì, và chưa chứng minh gì?
+### 11.16. What the lab proves, and what it does not prove
 
-Lab **chứng minh trong phạm vi được thực thi thành công**:
+When executed successfully, the lab **proves**:
 
-- Desired replicas và observed Pod readiness được xem từ Kubernetes API.
-- Service/EndpointSlice cho thấy backend gắn với Pod.
-- HTTP 503 có thể xuất hiện khi Pod vẫn Ready.
-- Structured app logs và app counters mô tả cùng lỗi nghiệp vụ.
-- Metrics Server có thể không có trong kind, nhưng observability không giới hạn ở `kubectl top`.
+- Desired replicas and observed Pod readiness are visible from the Kubernetes API.
+- Service/EndpointSlice shows backends linked to Pods.
+- HTTP 503 can occur while a Pod remains Ready.
+- Structured app logs and app counters capture the same business error.
+- Metrics Server may be absent in kind, yet observability extends well beyond `kubectl top`.
 
-Lab **không chứng minh**:
+The lab **does not prove**:
 
-- Prometheus/OTel đã scrape/ship metrics/traces.
-- SLO/availability production và error budget.
-- Ingress/LB/network path người dùng thực.
-- Multi-zone HA, HPA/Cluster Autoscaler.
-- Control plane/etcd latency và cloud provider metrics.
-- NetworkPolicy/CSI/Security telemetry đã được enforce.
+- Prometheus/OTel is scraping or shipping metrics/traces.
+- Production SLOs, availability, or error budgets.
+- Real user Ingress/LB/network paths.
+- Multi-zone HA, HPA, or Cluster Autoscaler.
+- Control-plane/etcd latency or cloud provider metrics.
+- Enforced NetworkPolicy, CSI, or security telemetry.
 
-Ghi rõ output thực tế và những bước chưa chạy. **Không báo “lab đã pass” nếu chỉ đọc manifest**.
+Document actual outputs and skipped steps honestly. **Never mark "lab passed" after only reading the manifest.**
 
-## 12. Quy trình chẩn đoán sự cố theo lớp
+## 12. Layered incident troubleshooting workflow
 
-### 12.1. Từ triệu chứng người dùng tới giả thuyết hạ tầng
+### 12.1. From user symptom to infrastructure hypothesis
 
-Khi nhận cảnh báo “checkout lỗi” hoặc “Pods Pending tăng”, trước tiên:
+Upon receiving "checkout errors" or "Pending Pods rising", first:
 
-1. **Xác nhận tác động:** error rate/latency/failed transactions đang tăng thật hay chỉ mất telemetry?
-2. **Xác định phạm vi:** một route, một version, một namespace, một Node/zone hay toàn cluster?
-3. **Đặt mốc thời gian:** lỗi bắt đầu khi nào, so với deployments/infra changes/traffic peaks?
-4. **Quan sát từ ngoài vào trong:** user/app → Service/Pod/workload → Node/CSI/CNI → control plane, hoặc bắt đầu từ lớp có symptom rõ.
-5. **Xây giả thuyết có thể bác bỏ:** bằng chứng nào xác nhận/làm yếu giả thuyết?
-6. **Hành động nhỏ, có owner và rollback:** không thay đổi nhiều controls cùng lúc.
-7. **Xác minh hồi phục ở cả app SLO và workload/hạ tầng**.
+1. **Confirm impact:** are error rate, latency, or failed transactions actually rising, or is telemetry simply missing?
+2. **Determine scope:** one route, one version, one namespace, one Node/zone, or cluster-wide?
+3. **Pinpoint timeline:** when did errors start relative to deployments, infra changes, or traffic peaks?
+4. **Inspect outside-in:** user/app → Service/Pod/workload → Node/CSI/CNI → control plane, or start from the layer with clear symptoms.
+5. **Form falsifiable hypotheses:** what evidence supports or weakens each hypothesis?
+6. **Take small, owned, reversible actions:** never change multiple controls at once.
+7. **Verify recovery across both app SLOs and workload/infrastructure.**
 
-**Đừng bắt đầu incident bằng “xóa tất cả Pods để thử lại”**. Điều đó phá bằng chứng, có thể xóa ephemeral data và tăng disruption.
+**Never open an incident by "deleting all Pods to retry".** That destroys evidence, risks losing ephemeral state, and increases disruption.
 
-### 12.2. Cây quyết định tổng quát
+### 12.2. General decision tree
 
 ```mermaid
 flowchart TD
-    A["Alert hoặc user báo lỗi"] --> B{"App SLI và synthetic probe<br/>có xác nhận vấn đề?"}
-    B -->|"Không / thiếu data"| C["Kiểm tra telemetry gap,<br/>scope và timestamp"]
-    B -->|"Có"| D{"Ảnh hưởng một service<br/>hay nhiều service?"}
-    D -->|"Một service"| E["Deployment revision, Pods Ready,<br/>Service endpoints, app traces/logs"]
-    D -->|"Nhiều service"| F["Shared Node/zone/CNI/DNS/CSI,<br/>control plane, external deps"]
-    E --> G{"Pod không Ready<br/>hoặc bị restart?"}
-    G -->|"Có"| H["Pod conditions, lastState,<br/>events, previous logs, limits"]
-    G -->|"Không"| I["App endpoint/DB/queue,<br/>errors, latency, traces"]
-    F --> J{"Nhiều Pod cùng Node<br/>và pressure?"}
-    J -->|"Có"| K["Node kubelet/CRI, disk/memory,<br/>platform investigation"]
-    J -->|"Không"| L["Shared network, provider,<br/>DNS, storage, dependency"]
-    C --> M["Xác minh nguồn metric/log/tracing<br/>và fallback observation"]
-    H --> N["Giả thuyết → hành động duyệt → kiểm chứng"]
+    A["Alert or user error report"] --> B{"Do app SLIs and synthetic probes<br/>confirm the issue?"}
+    B -->|"No / missing data"| C["Check telemetry gaps,<br/>scope, and timestamps"]
+    B -->|"Yes"| D{"Affects one service<br/>or multiple services?"}
+    D -->|"One service"| E["Deployment revision, Ready Pods,<br/>Service endpoints, app traces/logs"]
+    D -->|"Multiple services"| F["Shared Node/zone/CNI/DNS/CSI,<br/>control plane, external deps"]
+    E --> G{"Pods NotReady<br/>or restarting?"}
+    G -->|"Yes"| H["Pod conditions, lastState,<br/>events, previous logs, limits"]
+    G -->|"No"| I["App endpoints/DB/queues,<br/>errors, latency, traces"]
+    F --> J{"Multiple Pods on same Node<br/>with pressure?"}
+    J -->|"Yes"| K["Node kubelet/CRI, disk/memory,<br/>platform investigation"]
+    J -->|"No"| L["Shared network, provider,<br/>DNS, storage, dependencies"]
+    C --> M["Verify metric/log/tracing sources<br/>and fallback observations"]
+    H --> N["Hypothesis → approved action → verify"]
     I --> N
     K --> N
     L --> N
     M --> N
 ```
 
-Cây này không khẳng định mọi lỗi chỉ có một root cause. Ví dụ Node DiskPressure và ứng dụng write errors có thể đồng thời xuất phát từ log volume tăng mạnh; việc xử lý sai log retention có thể tái diễn sự cố.
+This tree does not imply every incident has a single root cause. For example, Node `DiskPressure` and application write errors can both stem from surging log volume; fixing log retention poorly can trigger a repeat incident.
 
-### 12.3. P0/P1: ảnh hưởng người dùng lớn
+### 12.3. P0/P1: major user impact
 
-Khi SLO burn rate cao:
+When SLO burn rate spikes:
 
-- Xác minh **nguồn cảnh báo** và request volume.
-- Kiểm tra có đang deploy/rollout/config change song song không.
-- Đọc số Pods Ready/Service endpoints, hạ tầng shared.
-- Xác định on-call của app, platform, storage/network/dependency khi cần.
-- Ưu tiên khôi phục dịch vụ theo runbook có phê duyệt.
-- Đóng băng thay đổi không thiết yếu nếu được incident commander chỉ đạo.
-- Lưu bằng chứng tối thiểu trước khi các Pods biến mất.
+- Verify the **alert source** and request volume.
+- Check for concurrent deploys, rollouts, or config changes.
+- Check Ready Pods, Service endpoints, and shared infrastructure.
+- Engage app, platform, storage/network/dependency on-call as needed.
+- Prioritize restoring service per approved runbooks.
+- Freeze non-essential changes if directed by the incident commander.
+- Save minimal evidence before failing Pods disappear.
 
-**Không chờ thu đủ mọi metric mới bắt đầu hành động an toàn rõ ràng** khi user impact lớn. Quan sát hỗ trợ quyết định, không trở thành trở ngại kéo dài phục hồi.
+**Do not wait to gather every possible metric before taking an obviously safe mitigating action** during severe user impact. Observability informs decisions—it must not delay recovery.
 
-### 12.4. Pod Pending: tách scheduling khỏi runtime
+### 12.4. Pod Pending: separating scheduling from runtime
 
-Trình tự:
+Sequence:
 
 ```bash
 kubectl --context <APPROVED_CONTEXT> -n <NAMESPACE> \
@@ -2396,13 +2396,13 @@ kubectl --context <APPROVED_CONTEXT> -n <NAMESPACE> \
   -o jsonpath='{.spec.nodeName}{"\n"}{.status.phase}{"\n"}'
 ```
 
-- **Không có Node, FailedScheduling:** resource requests, taints, affinity, topology spread, volume binding.
-- **Đã có Node, ContainerCreating:** image pull, CNI/sandbox, volume attach/mount, runtime.
-- **Đã start rồi CrashLoop:** process exit, config, probes, OOM, app dependency.
+- **No Node, `FailedScheduling`:** check resource requests, taints, affinity, topology spread, volume binding.
+- **Node assigned, `ContainerCreating`:** check image pull, CNI/sandbox, volume attach/mount, runtime.
+- **Started then `CrashLoop`:** check process exit, config, probes, OOM, app dependencies.
 
-**Không tăng Node count** nếu Pod Pending vì PVC chỉ bind ở zone không có eligible Nodes, hoặc required affinity không cho vào Node mới.
+**Never add Nodes blindly** if Pods are Pending because a PVC only binds in a zone lacking eligible Nodes, or required affinity blocks placement on new Nodes.
 
-### 12.5. Pod CrashLoopBackOff: lộ trình rõ
+### 12.5. Pod CrashLoopBackOff: clear diagnostic path
 
 ```bash
 kubectl --context <APPROVED_CONTEXT> -n <NAMESPACE> \
@@ -2413,53 +2413,53 @@ kubectl --context <APPROVED_CONTEXT> -n <NAMESPACE> \
   --previous --timestamps --tail=200
 ```
 
-Đọc:
+Read:
 
 - `lastState.terminated.reason/exitCode/finishedAt`.
-- OOMKilled vs app error vs liveness kill.
-- Environment/config/Secret mounts đúng chưa (không in giá trị Secret).
-- Startup/readiness/liveness thresholds và logs.
-- Image version/command/workingDirectory, filesystem permissions.
-- Node pressure và deployment events.
+- `OOMKilled` vs. app error vs. liveness kill.
+- Environment/config/Secret mounts (without printing Secret values).
+- Startup/readiness/liveness thresholds and logs.
+- Image version/command/workingDirectory and filesystem permissions.
+- Node pressure and deployment events.
 
-Lỗi `CrashLoopBackOff` có thể là **hậu quả**: Pod restart vì liveness probe đang kiểm DB ngoài cluster, trong khi DB mới là root cause.
+`CrashLoopBackOff` can be a **downstream symptom**: Pods restart because a liveness probe checks an external DB while the DB is the true root cause.
 
-### 12.6. ImagePullBackOff: ứng dụng chưa chạy
+### 12.6. ImagePullBackOff: application has not started
 
-Nếu Events nói registry auth/manifest not found/rate limit/network timeout:
+When Events report registry auth, manifest not found, rate limit, or network timeout:
 
-- Kiểm tra image repository/tag/digest trong spec.
-- Xác minh imagePullSecret tồn tại và ServiceAccount/Pod references đúng (không in secret).
-- Xem registry availability/proxy/DNS/network.
-- Phân biệt image architecture mismatch/node OS.
-- Liên hệ image promotion pipeline và deployment revision.
+- Check image repository/tag/digest in spec.
+- Verify `imagePullSecret` exists and ServiceAccount/Pod references match (without printing secrets).
+- Check registry availability, proxies, DNS, and network.
+- Check image architecture vs. node OS mismatches.
+- Correlate with image promotion pipelines and deployment revisions.
 
-**Không xem app logs như nguồn chính** khi container chưa được pull hoặc chưa được tạo.
+**Do not look to app logs as a primary source** when the container could not be pulled or created.
 
-### 12.7. OOMKilled và Node MemoryPressure
+### 12.7. OOMKilled and Node MemoryPressure
 
-Quan sát một OOM:
+Observed OOM:
 
 ```text
 Pod lastState: reason=OOMKilled
 Container limit: 128Mi
-Usage trước khi chết: 120Mi, sample cách nhau 30s
+Usage before death: 120Mi, sampled every 30s
 Node Ready, MemoryPressure=False
 ```
 
-Kết luận đúng: container đã bị OOM kill theo runtime/kubelet evidence. **Không thể loại trừ spike vượt 128Mi nằm giữa samples**. Nên:
+Valid conclusion: the container was OOM-killed per runtime/kubelet evidence. **You cannot rule out a spike past 128Mi between samples.** Next:
 
-1. Xem memory profile/GC/heap/caches theo app.
-2. So requests/limits/actual peaks.
-3. Xem request rate/traffic spikes.
-4. Đánh giá cần sửa leak, giảm concurrency hay điều chỉnh limits.
-5. Test canary và theo dõi p95/error rate sau thay đổi.
+1. Review app memory profiles, GC, heaps, and caches.
+2. Compare requests, limits, and actual peaks.
+3. Check request rate / traffic spikes.
+4. Decide whether to fix a leak, lower concurrency, or adjust limits.
+5. Canary test and monitor p95 and error rate post-change.
 
-Nếu Node MemoryPressure=True và nhiều Pods bị evict, phạm vi điều tra rộng hơn container limit.
+If `Node MemoryPressure=True` and multiple Pods are evicted, expand investigation beyond a single container's limit.
 
-### 12.8. Service có endpoints nhưng HTTP lỗi
+### 12.8. Service has endpoints yet HTTP returns errors
 
-Quan sát:
+Observed:
 
 ```text
 Deployment: 3/3 Ready
@@ -2467,88 +2467,88 @@ Service: 3 ready endpoints
 Client: 10% HTTP 503
 ```
 
-Ưu tiên:
+Prioritize:
 
-- Phân loại 503 do app, gateway/mesh hay external LB.
-- Xem per-route/per-version/per-zone error rate.
-- Đối chiếu trace spans và app logs.
-- Xem timeout/retry policies, connection pool saturation, queues.
-- Kiểm tra có endpoint mới liên quan rollout chưa warm up.
-- Test đường **người dùng thật**, không chỉ port-forward.
+- Classify whether 503 comes from the app, gateway/mesh, or external LB.
+- Inspect error rates by route, version, and zone.
+- Cross-check trace spans and app logs.
+- Check timeout/retry policies, connection pool saturation, and queues.
+- Check whether newly rolled-out endpoints have not warmed up yet.
+- Test along the **real user path**, not just `port-forward`.
 
-Không tự restart toàn bộ Pods chỉ vì Service có lỗi; nếu root cause DB pool, restart đồng loạt có thể làm connection storm.
+Never restart all Pods solely because a Service errors; if root cause is DB pool saturation, mass restarts trigger a connection storm.
 
 ### 12.9. DNS failures
 
-Nếu nhiều applications cùng báo resolve timeout:
+If multiple applications report resolution timeouts:
 
-1. Kiểm tra CoreDNS endpoints/Pods và health metrics theo quyền.
-2. Xem NetworkPolicy/CNI changes gần thời điểm lỗi.
-3. Xác minh DNS upstream/Node resolver và network.
-4. Phân biệt FQDN sai của một service với lỗi DNS chung.
-5. Xem latency/error của DNS requests và retries trong app.
+1. Check CoreDNS endpoints/Pods and health metrics within permissions.
+2. Check recent NetworkPolicy/CNI changes around failure onset.
+3. Check upstream DNS / Node resolvers and network reachability.
+4. Distinguish one service's typoed FQDN from cluster-wide DNS errors.
+5. Check DNS request latency/errors and app retry behavior.
 
-Nếu chỉ một Pod có DNS config khác, kiểm tra `dnsPolicy`/`dnsConfig` của Pod đó trước khi thay CoreDNS cluster-wide.
+If only one Pod has unusual DNS settings, inspect its `dnsPolicy`/`dnsConfig` before altering CoreDNS cluster-wide.
 
-### 12.10. Volume mount và data corruption là hai lớp
+### 12.10. Volume mounts and data corruption are separate layers
 
-Một Pod ContainerCreating vì `FailedAttachVolume` có thể do CSI/backend, topology hoặc volume còn attached nơi cũ. **Đừng force detach RWO volume** khi writer cũ có thể còn hoạt động.
+A Pod stuck in `ContainerCreating` with `FailedAttachVolume` may stem from CSI/backend issues, topology, or a volume still attached elsewhere. **Never force-detach an RWO volume** while the prior writer may still be active.
 
-Một Pod Running nhưng DB không thể đọc data files có thể do **permissions, filesystem corruption hoặc application schema**. Volume mount success không chứng minh dữ liệu toàn vẹn. Cần storage/app owner và backup/restore plan riêng.
+A `Running` Pod whose DB cannot read data files may hit **permissions, filesystem corruption, or schema mismatches**. Successful volume mounting does not guarantee data integrity; engage storage/app owners and follow backup/restore procedures.
 
-### 12.11. Kube-apiserver lỗi nhưng app vẫn phục vụ
+### 12.11. kube-apiserver failing while the app keeps serving
 
-Nếu `kubectl get pods` timeout trong một phút nhưng synthetic probes từ ngoài vẫn thành công:
+If `kubectl get pods` times out for a minute while external synthetic probes stay green:
 
-- Kiểm tra kubeconfig/VPN/client network vs API server availability.
-- Dùng platform monitoring của API server/admission/etcd.
-- Theo dõi app SLO độc lập để biết user impact.
-- Xem khả năng controller reconcile/scale/replace Pod trong giai đoạn lỗi.
+- Distinguish kubeconfig/VPN/client network issues from API server outages.
+- Use platform monitoring for the API server, admission webhooks, and etcd.
+- Track independent app SLIs for user impact.
+- Watch controller ability to reconcile, scale, or replace Pods during the disruption.
 
-**Không tuyên bố “không có incident” chỉ vì user chưa thấy lỗi**, bởi mất control plane có thể làm cluster không tự chữa sự cố mới.
+**Never declare "no incident" just because users see no errors yet**, as control-plane loss strips away the cluster's self-healing ability.
 
-### 12.12. Có dashboard nhưng query mất data
+### 12.12. Dashboard exists yet queries return no data
 
-Nếu biểu đồ hôm nay trống:
+If today's charts go blank:
 
-- Kiểm tra query labels/metric name/schema thay sau nâng cấp.
-- Kiểm tra target `up`, scrape failures, collector logs.
-- Kiểm tra retention/remote write/TSDB capacity.
-- Xác minh timestamp/time range của dashboard.
-- So với Kubernetes API read-only commands và synthetic probes.
+- Check whether metric names, labels, or schemas changed after an upgrade.
+- Check target `up`, scrape errors, and collector logs.
+- Check retention, remote-write backlogs, and TSDB capacity.
+- Verify dashboard timestamps and time range.
+- Cross-check with read-only Kubernetes API commands and synthetic probes.
 
-**Không điền số 0 tùy tiện** vào trống dữ liệu, vì có thể biến mất telemetry thành “traffic/latency=0” giả.
+**Never fill missing gaps with zeros**, as that turns lost telemetry into fake "zero traffic / zero latency".
 
-### 12.13. Phân loại theo phạm vi lỗi
+### 12.13. Classifying by blast radius
 
-| Phạm vi | Nghi vấn ưu tiên | Evidence |
-|---|---|---|
-| Một endpoint, nhiều Pods | App code/dependency/feature flag | Traces/route metrics/logs |
-| Một image revision | Rollout/config/image regression | ReplicaSet/deployment history |
-| Một Pod | Crash/OOM/config/volume/local dependency | LastState, previous logs, Pod events |
-| Một Node, nhiều namespaces | kubelet/CRI/Node pressure/CNI/CSI | Node conditions, co-located Pod events |
-| Một zone | Capacity, PV topology, provider network | Node labels/zone, CSI/storage |
-| Nhiều namespaces cùng DB | Shared dependency outage | DB metrics, tracing |
-| Toàn cluster API lỗi | API server/etcd/admission/APF | Control plane metrics/audit |
-| Dashboard mất dữ liệu, app vẫn khỏe | Collector/scrape/TSDB | up, ingest lag, synthetic probe |
+| Scope | Priority suspect | Evidence |
+| --- | --- | --- |
+| One endpoint, multiple Pods | App code/dependency/feature flag | Traces, route metrics, logs |
+| One image revision | Rollout/config/image regression | ReplicaSet/deployment history |
+| One Pod | Crash/OOM/config/volume/local dependency | LastState, previous logs, Pod events |
+| One Node, multiple namespaces | kubelet/CRI/Node pressure/CNI/CSI | Node conditions, co-located Pod events |
+| One zone | Capacity, PV topology, provider network | Node labels/zone, CSI/storage |
+| Multiple namespaces sharing a DB | Shared dependency outage | DB metrics, tracing |
+| Entire cluster API failing | API server/etcd/admission/APF | Control-plane metrics/audit |
+| Dashboard blank, app healthy | Collector/scrape/TSDB | `up`, ingest lag, synthetic probes |
 
-**Bảng chỉ giúp lập giả thuyết**, không thay bằng chứng. Một lỗi network global có thể xuất hiện như lỗi của một route duy nhất nếu chỉ route đó gọi dependency bị ảnh hưởng.
+**Tables generate hypotheses, not proof.** A global network fault can look like a single-route failure if only that route calls the impacted dependency.
 
-## 13. Alerting, dashboard và các mối liên hệ hữu ích
+## 13. Alerting, dashboards, and useful correlations
 
-### 13.1. Ba tầng cảnh báo
+### 13.1. Three alerting tiers
 
-Thiết kế alert nên phân loại:
+Classify alerts into:
 
-1. **User-impact paging:** SLO burn rate, checkout error ratio, latency vượt objective có traffic đủ lớn.
-2. **Risk/capacity alerts:** Node DiskPressure, PDB budget cạn trước maintenance, HPA đạt maxReplicas trong tải tăng, PVC gần đầy.
-3. **Telemetry health alerts:** mất scrape targets trọng yếu, log collector drops, trace ingestion lỗi, API audit pipeline không còn ghi.
+1. **User-impact paging:** SLO burn rate, checkout error ratio, objective-breaching latency with sufficient traffic.
+2. **Risk/capacity alerts:** Node `DiskPressure`, PDB budget exhausted before maintenance, HPA pinned at `maxReplicas` under rising load, PVC nearing full.
+3. **Telemetry health alerts:** critical scrape target loss, log collector drops, trace ingestion failures, API audit pipeline stalled.
 
-Ba tầng có urgency và người nhận khác nhau. **Không page on-call ứng dụng mỗi lần một Pod restart một lần** khi Deployment có replicas thay thế và SLO vẫn ổn.
+Each tier has different urgency and recipients. **Never page app on-call every time a single Pod restarts once** when the Deployment has healthy replacements and SLOs hold.
 
-### 13.2. Dashboard theo luồng quyết định
+### 13.2. Decision-flow dashboard layout
 
-Một dashboard dịch vụ nên từ trên xuống:
+Order a service dashboard top to bottom:
 
 ```text
 Top row: SLO / user impact
@@ -2558,7 +2558,7 @@ Second row: application internals
   endpoint breakdown, dependency latency, queue lag
 
 Third row: Kubernetes workload
-  desired/ready/available replicas, Pod restarts, rollout
+  desired/ready/available replicas, Pod restarts, rollouts
 
 Fourth row: infrastructure
   Node pressure, CPU/memory/disk, CSI/CNI metrics
@@ -2567,83 +2567,83 @@ Fifth row: telemetry integrity
   scrape health, ingest lag, missing signals
 ```
 
-Không xếp mọi thông số hạ tầng lên đầu làm che triệu chứng user-facing. Khi đi từ user SLO xuống Node metrics, ta giải thích **tại sao một thay đổi hạ tầng liên quan trải nghiệm người dùng**.
+Do not stack infrastructure graphs at the top, burying user-facing symptoms. Moving from user SLIs down to Node metrics clarifies **how an infrastructure shift affects user experience**.
 
-### 13.3. Khi nào dùng threshold resource?
+### 13.3. When to alert on resource thresholds
 
-Resource alerts nên có ngưỡng phản ánh hậu quả:
+Resource alerts should reflect concrete consequences:
 
-- NodeDiskPressure=True kéo dài và có Pods bị ảnh hưởng.
-- PVC free space thấp **và** dự báo cạn trước thời gian phản ứng.
-- HPA at maxReplicas **và** latency/errors/saturation tăng.
-- CPU throttling tăng cùng tail latency, không chỉ CPU usage cao.
+- `NodeDiskPressure=True` persisting with Pods affected.
+- Low PVC free space **and** projected exhaustion faster than response time.
+- HPA at `maxReplicas` **and** rising latency, errors, or saturation.
+- Rising CPU throttling alongside tail latency, not raw CPU usage alone.
 
-Một ngưỡng 80% memory không áp dụng đồng nhất cho **RSS, working set, JVM heap, Node memory, cgroup memory**. Xác định denominator và metric semantics trước khi alert.
+A flat 80% memory threshold cannot apply uniformly across **RSS, working set, JVM heap, Node memory, and cgroup memory**. Define denominator and metric semantics before alerting.
 
-### 13.4. Alert routing và inhibition
+### 13.4. Alert routing and inhibition
 
-Một sự cố CNI có thể tạo hàng trăm Pod warnings. Hệ thống alert nên:
+A CNI failure can generate hundreds of Pod warnings. Alerting systems should:
 
-- Gộp nhóm alerts theo cluster/zone/service/root symptom.
-- Ưu tiên một alert nguyên nhân/hạ tầng khi đã đủ bằng chứng và có owner.
-- Inhibit các alerts phụ thuộc rõ khi có alert cha đang active, nhưng không che user SLO.
-- Dùng silence có thời hạn và audit during planned maintenance.
-- Gửi kèm dashboard/runbook, không chỉ “FIRING”.
+- Group alerts by cluster/zone/service/root symptom.
+- Surface one root-cause infrastructure alert when evidence and ownership are clear.
+- Inhibit clearly dependent alerts when a parent alert fires, without suppressing user SLO alerts.
+- Use time-bounded, audited silences during planned maintenance.
+- Include dashboard and runbook links, not just "FIRING".
 
-**Không silence toàn bộ production alerts vô thời hạn** chỉ để giảm noise; sẽ làm mất khả năng phát hiện sự cố thật.
+**Never silence all production alerts indefinitely** to cut noise; that blinds you to real outages.
 
-### 13.5. Triển khai thay đổi observability cũng phải có rollout
+### 13.5. Observability changes require controlled rollouts too
 
-Thay scrape interval, histogram buckets, labels hoặc OTel sampling có thể:
+Changing scrape intervals, histogram buckets, labels, or OTel sampling can:
 
-- Tăng ingest/storage cost.
-- Làm alert rules/query cũ mất dữ liệu.
-- Gây collector CPU/memory pressure.
-- Thay đổi ý nghĩa SLI vì route/status cardinality.
-- Làm mất correlation với traces/logs.
+- Spike ingest/storage costs.
+- Break existing alert rules or dashboard queries.
+- Exhaust collector CPU/memory.
+- Alter SLI meanings via route/status cardinality changes.
+- Break correlation with traces and logs.
 
-Quy trình: review source → staging/canary → đo dữ liệu và chi phí → rollout có version → kiểm tra alerts → rollback nếu mất signals. Observability là **hạ tầng sản xuất** chứ không phải chỉ là trang dashboard.
+Process: source review → staging/canary → measure volume and cost → versioned rollout → verify alerts → rollback if signals drop. Observability is **production infrastructure**, not just a dashboard page.
 
-### 13.6. Bảo vệ tính riêng tư
+### 13.6. Protecting privacy
 
-Tránh:
+Avoid:
 
-- Raw URL chứa customer ID/phone/email làm Prometheus label.
-- Query parameters, Authorization header hoặc Secret values trong logs.
-- Trace attributes chứa token/bank details.
-- Heap dumps không có encryption/access/retention.
-- Node-wide log access cho người chỉ phụ trách một namespace.
+- Raw URLs containing customer IDs, phone numbers, or emails in Prometheus labels.
+- Query parameters, Authorization headers, or Secret values in logs.
+- Trace attributes holding tokens or banking details.
+- Unencrypted/unrestricted/unexpired heap dumps.
+- Node-wide log access for users responsible for one namespace.
 
-Dùng route templates, redact, attribute filtering, RBAC, encryption và retention. Incident analysis không được trở thành nguyên nhân rò rỉ dữ liệu.
+Enforce route templates, redaction, attribute filtering, RBAC, encryption, and retention. Incident analysis must never cause a data breach.
 
-### 13.7. Bằng chứng hồi phục phải có hai tầng
+### 13.7. Two-layer recovery verification
 
-Sau sửa sự cố, xác nhận:
+After fixing an incident, verify both:
 
-**Kubernetes:** Pod Ready/Available counts, Node conditions, EndpointSlices, CSI/CNI, controllers ổn định.
+**Kubernetes:** Pod Ready/Available counts, Node conditions, EndpointSlices, CSI/CNI, and controllers stable.
 
-**Ứng dụng/người dùng:** error ratio/latency trở lại SLO, synthetic transactions thành công, queue lag giảm, DB replication/quorum hồi phục và không còn backlog nguy hiểm.
+**Application/user:** error ratios and latency back within SLO, synthetic transactions succeeding, queue lag falling, DB replication/quorum healthy, and no dangerous backlog remaining.
 
-Nếu Pods 3/3 Ready nhưng payment errors vẫn 10%, **chưa thể tuyên bố incident resolved**.
+If Pods show 3/3 Ready while payment errors remain 10%, **you cannot declare the incident resolved**.
 
-## 14. Runbook production: kiểm tra sức khỏe theo từng lớp
+## 14. Production runbook: layer-by-layer health check
 
-### 14.1. Điều kiện trước khi đọc thông tin
+### 14.1. Preconditions before inspecting data
 
-Runbook này chủ yếu dành cho **quan sát read-only**, không phải hướng dẫn thay đổi trạng thái cluster tùy tiện. Trước khi dùng:
+This runbook focuses on **read-only observation**, not arbitrary cluster mutations. Before starting:
 
-- Xác nhận cluster/context, environment và namespace.
-- Xác nhận bạn có quyền đọc đúng resources/logs; không nâng lên cluster-admin nếu thiếu.
-- Xác định thời gian sự cố theo UTC và timezone của dashboard.
-- Biết owner của workload và hệ thống monitoring.
-- Ghi lại user impact nếu có: success ratio, latency, failed business operations.
-- Kiểm tra data sensitivity trước khi chia sẻ PodSpec/logs/traces.
+- Confirm cluster/context, environment, and namespace.
+- Confirm you hold read permissions for the right resources/logs; never escalate to `cluster-admin` simply because access is narrow.
+- Align incident time in UTC and dashboard timezone.
+- Identify workload and monitoring owners.
+- Capture user impact if known: success ratio, latency, failed business operations.
+- Check data sensitivity before sharing PodSpecs, logs, or traces.
 
-**Mọi hành động thay đổi** như scale, rollout undo, uncordon, xóa Pod/PVC, sửa probes hoặc policy đều cần change/incident owner theo quy trình. Không tự chạy từ tài liệu học.
+**Any mutating action**—scaling, `rollout undo`, uncordon, deleting Pods/PVCs, editing probes, or changing policies—requires a change/incident owner following established procedures. Never execute mutations blindly from learning materials.
 
-### 14.2. Bước 1 — Kiểm tra SLI và dấu hiệu bên ngoài
+### 14.2. Step 1 — Check SLIs and external signals
 
-Điền:
+Fill in:
 
 ```text
 Service / route / business transaction:
@@ -2657,9 +2657,9 @@ Start time and duration:
 Recent changes:
 ```
 
-Nếu error rate tăng ở một route duy nhất, không vội kết luận cluster toàn vùng bị lỗi. Nếu dashboard không có data, kiểm tra collector pipeline và probe độc lập.
+If error rate spikes on a single route, do not assume the entire region's cluster is broken. If dashboards lack data, inspect collector pipelines and independent probes.
 
-### 14.3. Bước 2 — Snapshot Kubernetes workload
+### 14.3. Step 2 — Snapshot Kubernetes workloads
 
 ```bash
 kubectl --context <APPROVED_CONTEXT> -n <NAMESPACE> \
@@ -2672,9 +2672,9 @@ kubectl --context <APPROVED_CONTEXT> -n <NAMESPACE> \
   get endpointslices -o wide
 ```
 
-Không phải resource nào cũng có trong mọi namespace; `No resources found` cho một loại không nhất thiết là lỗi. Nếu `Forbidden`, ghi nhận RBAC limitation thay vì kết luận resource down.
+Not every resource type exists in every namespace; `No resources found` for one type is not automatically an error. On `Forbidden`, record the RBAC limit rather than claiming the resource is down.
 
-### 14.4. Bước 3 — Deployment, ReplicaSet và revisions
+### 14.4. Step 3 — Deployment, ReplicaSets, and revisions
 
 ```bash
 kubectl --context <APPROVED_CONTEXT> -n <NAMESPACE> \
@@ -2687,16 +2687,16 @@ kubectl --context <APPROVED_CONTEXT> -n <NAMESPACE> \
   rollout history deployment/<DEPLOYMENT_NAME>
 ```
 
-Trả lời:
+Answer:
 
-- Spec replicas so với Ready/Available khác nhau thế nào?
-- Update revision nào đang triển khai?
-- Có Pod mới bị probe fail/image pull/OOM không?
-- Có `ProgressDeadlineExceeded` hay `minReadySeconds` gây chậm?
-- HPA có điều chỉnh replicas cùng lúc?
-- Có GitOps/Helm/operator reconcile thay đổi lại không?
+- How do spec replicas compare to Ready/Available?
+- Which update revision is rolling out?
+- Are new Pods hitting probe failures, image pull errors, or OOMs?
+- Is `ProgressDeadlineExceeded` or `minReadySeconds` slowing convergence?
+- Is HPA adjusting replicas concurrently?
+- Is GitOps/Helm/an operator reconciling changes back?
 
-### 14.5. Bước 4 — Điều tra Pod/container
+### 14.5. Step 4 — Pod/container investigation
 
 ```bash
 kubectl --context <APPROVED_CONTEXT> -n <NAMESPACE> \
@@ -2710,11 +2710,11 @@ kubectl --context <APPROVED_CONTEXT> -n <NAMESPACE> \
   get events --sort-by=.metadata.creationTimestamp
 ```
 
-Nếu container restart, thử `logs ... --previous` nếu còn instance. Đối chiếu Pod conditions, `lastState`, `restartCount`, image/version, volumeMounts, probes và Node assignment.
+If a container restarted, try `logs ... --previous` if retained. Cross-check Pod conditions, `lastState`, `restartCount`, image/version, `volumeMounts`, probes, and Node assignment.
 
-**Đừng tìm app stack trace trong một container chưa bao giờ tạo thành công.** Lỗi ImagePullBackOff/FailedMount cần Events/runtime/registry/CSI evidence.
+**Do not hunt for app stack traces in a container that never started.** `ImagePullBackOff`/`FailedMount` require Events, runtime, registry, and CSI evidence.
 
-### 14.6. Bước 5 — Node và tài nguyên
+### 14.6. Step 5 — Nodes and resources
 
 ```bash
 kubectl --context <APPROVED_CONTEXT> \
@@ -2727,17 +2727,17 @@ kubectl --context <APPROVED_CONTEXT> \
   top nodes
 ```
 
-Lệnh `top` chỉ khả dụng nếu Metrics API được cung cấp. Nếu không có, dùng dashboard/resource metrics backend của platform hoặc chỉ ghi rõ “không đo được usage từ metrics.k8s.io”. Không coi lỗi top là Node chết.
+`top` works only when the Metrics API is available. If absent, check the platform's resource metrics dashboard or note "cannot read usage from metrics.k8s.io". Do not mistake a `top` error for a dead Node.
 
-So sánh:
+Compare:
 
 - Node pressure, readiness, taints, maintenance state.
-- Capacity/Allocatable vs Pod requests.
-- Usage CPU/memory theo thời gian.
+- `Capacity`/`Allocatable` vs. Pod requests.
+- CPU/memory usage over time.
 - Disk/storage saturation, PID pressure.
-- Pods cùng Node có pattern lỗi chung không.
+- Whether co-located Pods share the failure pattern.
 
-### 14.7. Bước 6 — Network/Service và storage
+### 14.7. Step 6 — Network/Service and storage
 
 ```bash
 kubectl --context <APPROVED_CONTEXT> -n <NAMESPACE> \
@@ -2753,44 +2753,44 @@ kubectl --context <APPROVED_CONTEXT> -n <NAMESPACE> \
   get pvc -o wide
 ```
 
-Câu hỏi:
+Questions:
 
-- Service có đúng ready backends không?
-- Có port/targetPort mismatch không?
-- CNI/NetworkPolicy/mesh policy thay đổi gần lúc sự cố không?
-- DNS resolution có lỗi hay chỉ app timeout?
-- PVC Bound/mount có ổn, driver/backend có Multi-Attach/FailedMount không?
+- Does the Service have valid ready backends?
+- Is there a `port`/`targetPort` mismatch?
+- Did CNI/NetworkPolicy/mesh rules change near incident onset?
+- Is DNS resolution failing or is the app timing out?
+- Is the PVC `Bound`/mounted cleanly, or are driver/backend reporting `Multi-Attach`/`FailedMount`?
 
-**Không thay policy mạng hoặc xóa PVC trên production để thử một giả thuyết chưa xác minh.**
+**Never alter network policies or delete PVCs in production to test an unverified hypothesis.**
 
-### 14.8. Bước 7 — Application request và dependency signals
+### 14.8. Step 7 — Application request and dependency signals
 
-Xem:
+Inspect:
 
-- Error ratio/latency theo **route và phiên bản**.
-- Trace IDs của một nhóm requests bị lỗi.
-- Structured app logs gắn request IDs, không lộ secrets.
-- Dependency error/latency: DB, cache, queue, external provider.
-- Thread pool/concurrency/connection pool/queue depth.
-- Response distributions, đặc biệt tail latency.
+- Error ratio and latency by **route and version**.
+- Trace IDs for a sample of failing requests.
+- Structured app logs with request IDs, without exposing secrets.
+- Dependency errors/latency: DB, cache, queue, external providers.
+- Thread pools, concurrency, connection pools, queue depth.
+- Response distributions, especially tail latency.
 
-Nếu error chỉ trên một route sau một feature flag update, Kubernetes infrastructure có thể chỉ là nền không liên quan trực tiếp. Điều tra code/config/dependency trước khi restart Pods.
+If errors occur on just one route after a feature flag toggle, Kubernetes infrastructure is likely unrelated background. Investigate code/config/dependencies before restarting Pods.
 
-### 14.9. Bước 8 — So sánh với control plane
+### 14.9. Step 8 — Compare with control plane
 
-Nếu nhiều namespaces/Nodes bị ảnh hưởng:
+If multiple namespaces or Nodes are impacted:
 
-- Kubernetes API server errors/latency/admission status.
-- Scheduler Pending/FailedScheduling trend.
-- Controllers observedGeneration lag và reconciliation errors.
-- etcd health qua platform.
-- API audit/config changes khi được phép.
+- Kubernetes API server errors, latency, and admission status.
+- Scheduler `Pending`/`FailedScheduling` trends.
+- Controller `observedGeneration` lag and reconciliation errors.
+- etcd health via platform dashboards.
+- API audit/config changes when authorized.
 
-Trong managed Kubernetes, chỉ đọc thông tin provider được cấp; không giả định quyền vào etcd/kube-apiserver host.
+In managed Kubernetes, read only provider-exposed telemetry; never assume access to etcd or control-plane hosts.
 
-### 14.10. Bước 9 — Xây giả thuyết và hành động có kiểm soát
+### 14.10. Step 9 — Build a hypothesis and take controlled action
 
-Mẫu:
+Template:
 
 ```text
 Symptom:
@@ -2806,250 +2806,250 @@ Rollback:
 Verification SLI and Kubernetes status:
 ```
 
-Nếu cần sửa, **chỉ một thay đổi rõ nguyên nhân một lần** theo runbook đã duyệt. Ví dụ hạ một image revision có thể là phương án rollback, nhưng không làm nếu image cũ không tương thích schema dữ liệu mới.
+If remediation is needed, make **one clear, targeted change at a time** per approved runbooks. Rolling back an image revision may help, unless the older image is incompatible with a newer database schema.
 
-### 14.11. Bước 10 — Xác minh thật sự phục hồi
+### 14.11. Step 10 — Verify true recovery
 
-Điều kiện kết thúc:
+Closure criteria:
 
-- Ứng dụng user-facing success/latency ổn định đủ cửa sổ quan sát.
-- Queue/dependency backlog và retries về mức chấp nhận.
-- Deployment/StatefulSet desired vs available ổn, Pod restarts không tăng bất thường.
-- Node pressure/CSI/CNI/DNS ổn theo evidence.
-- Telemetry pipeline hoạt động; không phải “mọi chart trống”.
-- Nếu rollback, source of truth/GitOps/Helm nhất quán với trạng thái đã chạy.
-- Có postmortem/learning actions để tránh tái diễn.
+- User-facing app success and latency stable across an adequate observation window.
+- Queue/dependency backlogs and retries back to acceptable levels.
+- Deployment/StatefulSet desired vs. available stable, Pod restarts normal.
+- Node pressure, CSI, CNI, and DNS confirmed stable by evidence.
+- Telemetry pipeline operating normally—not "blank charts".
+- If rolled back, source of truth (GitOps/Helm) reconciled with running state.
+- Postmortem/follow-up actions recorded to prevent recurrence.
 
-**Không đóng incident chỉ vì lệnh `kubectl get pods` hiện toàn Running** nếu request errors hoặc nghiệp vụ chưa hồi phục.
+**Never close an incident just because `kubectl get pods` shows all `Running`** if request errors or business failures continue.
 
-### 14.12. Quy trình riêng cho thiếu telemetry
+### 14.12. Dedicated workflow for missing telemetry
 
-Nếu Prometheus/log backend down:
+If Prometheus or the log backend is down:
 
-1. Xác minh đây là collector outage hay application outage bằng synthetic probe/kubectl.
-2. Kiểm tra target discovery/scrape/ingest/remote-write metrics nếu có.
-3. Giữ những sources khác: Events, API status, provider health, app logs, external probes.
-4. Không tự gắn `NoData = OK` cho SLO alerts.
-5. Theo incident process của observability platform; cần khôi phục telemetry và đánh dấu vùng dữ liệu bị mất.
+1. Distinguish a collector outage from an application outage via synthetic probes and `kubectl`.
+2. Check target discovery, scrape, ingest, and remote-write metrics if available.
+3. Rely on surviving sources: Events, API status, provider health, app logs, external probes.
+4. Never let `NoData` evaluate to `OK` on SLO alerts.
+5. Follow the observability platform's incident process; restore telemetry and mark the blind-spot gap.
 
-**Đừng tạo “success” giả bằng cách nội suy khoảng trống mà không gắn chú thích**. Sau incident, báo cáo mức độ thiếu dữ liệu trong timeline.
+**Never fabricate fake "success" by interpolating over gaps without annotation.** Document data coverage gaps in the post-incident timeline.
 
-### 14.13. Checklist bàn giao on-call
+### 14.13. On-call handoff checklist
 
-| Mục | Đã xác minh | Người sở hữu |
-|---|---|---|
-| Cluster/context đúng | Context và namespace được chỉ định | On-call app |
-| Business SLI bị ảnh hưởng? | SLO/error/latency/traffic | Service owner |
+| Item | Verified | Owner |
+| --- | --- | --- |
+| Right cluster/context | Exact context and namespace recorded | App on-call |
+| Business SLI impacted? | SLO/error/latency/traffic | Service owner |
 | Deployment rollout state | Revisions, ready/available | App owner |
 | Pod/container failures | LastState/Events/logs | App + platform |
 | Node conditions | Ready/pressure/requests/usage | Platform |
 | Service endpoints | EndpointSlice/port readiness | App/network |
-| DNS/CNI | Resolution/policy/connectivity | Network/platform |
+| DNS/CNI | Resolution/policies/connectivity | Network/platform |
 | PVC/CSI | Mount/data integrity | Storage |
 | Dependencies | DB/queue/external calls | Dependency owner |
 | Control plane | API/scheduler/controller/etcd | Platform/provider |
 | Telemetry health | Scrape/ingest/logs/traces | Observability |
 | Recovery verification | User SLI + workload state | Incident commander |
 
-## 15. Tình huống vận hành theo các lớp
+## 15. Operational scenarios across layers
 
-### 15.1. Tình huống A — Pod Running nhưng readiness false
+### 15.1. Scenario A — Pod Running yet readiness false
 
-Deployment `READY 0/3`, các Pods vẫn ở phase Running. Liveness vẫn pass, readiness probe `/readyz` trả 503 vì app chưa load cấu hình.
+Deployment `READY 0/3` while Pods stay in `Running` phase. Liveness passes, while readiness probe `/readyz` returns 503 because the app failed to load configuration.
 
-**Phân tích:** Process sống nhưng không sẵn sàng nhận traffic; ứng dụng có thể thiếu config/secret/dependency. Đọc Pod conditions, readiness failure Events và logs. **Không tự tăng liveness threshold để “sửa readiness”** nếu nguyên nhân không liên quan.
+**Analysis:** The process is alive yet unready for traffic; it may be missing a ConfigMap, Secret, or dependency. Read Pod conditions, readiness failure Events, and logs. **Never raise liveness thresholds to "fix readiness"** when the causes are unrelated.
 
-### 15.2. Tình huống B — Deployment 3/3 nhưng lỗi checkout
+### 15.2. Scenario B — Deployment 3/3 yet checkout errors
 
-Mọi Pods Ready, EndpointSlices đầy đủ, nhưng checkout error ratio 15%. Traces cho thấy payment provider latency tăng.
+All Pods are Ready and EndpointSlices full, yet checkout error ratio is 15%. Traces show rising payment provider latency.
 
-**Phân tích:** Kubernetes healthy không chứng minh business success. SLI/tracing/dependency metrics dẫn tới root cause; restart Deployment không tự sửa provider.
+**Analysis:** Kubernetes health does not guarantee business success. SLIs, tracing, and dependency metrics lead to root cause; restarting the Deployment will not fix the provider.
 
-### 15.3. Tình huống C — Node Ready nhưng Pod Pending
+### 15.3. Scenario C — Node Ready yet Pod Pending
 
-Node reports Ready, CPU usage thấp. Pod mới request 4 CPU trong khi Node chỉ còn 1 CPU Allocatable trừ requests; `FailedScheduling: Insufficient cpu`.
+Node reports Ready with low CPU usage. A new Pod requests 4 CPU while the Node has only 1 CPU Allocatable left after requests; `FailedScheduling: Insufficient cpu`.
 
-**Phân tích:** Scheduler dùng requests/allocatable và constraints, không phải chỉ instantaneous CPU usage. Cần sizing/capacity plan, không sửa fake resource requests tùy tiện.
+**Analysis:** The scheduler evaluates requests vs. allocatable and constraints, not instantaneous CPU usage. Plan sizing and capacity properly rather than faking smaller resource requests arbitrarily.
 
-### 15.4. Tình huống D — Pod CrashLoopBackOff do process exit 1
+### 15.4. Scenario D — Pod CrashLoopBackOff from process exit 1
 
-Container repeatedly exits 1 vì thiếu ENV var, Pod restartCount tăng. App previous logs ghi config validation failed.
+Container repeatedly exits with code 1 due to a missing env var, increasing Pod `restartCount`. Previous app logs report `config validation failed`.
 
-**Phân tích:** Đây là vấn đề app/config ở container startup, không phải Node NotReady. Xem ConfigMap/Secret references **không in values** và source manifest.
+**Analysis:** This is an app/config startup failure, not a `NotReady` Node. Inspect ConfigMap/Secret references (without printing values) and source manifests.
 
-### 15.5. Tình huống E — Exit 137 không phải lúc nào cũng OOM
+### 15.5. Scenario E — Exit 137 is not always OOM
 
-Container terminated exit 137; người trực kết luận memory leak. Nhưng `reason` không phải OOMKilled, và Pod bị force terminated trong maintenance.
+Container terminated with exit code 137; responder assumes a memory leak. Yet `reason` is not `OOMKilled`, and the Pod was force-terminated during maintenance.
 
-**Phân tích:** Exit code 137 thường liên quan SIGKILL, cần thêm termination reason/Events/Node timeline. Không khẳng định OOM chỉ từ số.
+**Analysis:** Exit code 137 typically indicates SIGKILL; confirm with termination reason, Events, and Node timeline. Never assume OOM from exit code alone.
 
-### 15.6. Tình huống F — OOMKilled lặp dù Node còn memory
+### 15.6. Scenario F — Repeated OOMKilled even though Node has free memory
 
-Container limit 128Mi, Node có hàng GiB RAM trống, app dùng 200Mi rồi OOMKilled.
+Container limit is 128Mi; Node has gigabytes of free RAM, yet the app consumes 200Mi and gets OOMKilled.
 
-**Phân tích:** Container memory limit vẫn được thực thi dù Node còn RAM. Cần app memory profiling/limit sizing, không lấy Node total capacity làm ngưỡng cho container.
+**Analysis:** Container memory limits are enforced regardless of idle Node RAM. Profile app memory or right-size limits instead of judging by total Node capacity.
 
-### 15.7. Tình huống G — Liveness restart app khi DB unavailable
+### 15.7. Scenario G — Liveness restarts app when DB is unavailable
 
-Mọi Pods liveness kiểm DB; DB tạm downtime khiến tất cả Pods restart, làm recovery khó hơn.
+Every Pod's liveness probe queries the DB; a brief DB outage restarts every Pod, slowing recovery.
 
-**Phân tích:** Probe contract sai có thể biến dependency outage thành restart storm. Cần phân biệt liveness (process tiến triển) với readiness (có thể phục vụ) và business SLI.
+**Analysis:** Misdesigned probe contracts turn dependency hiccups into restart storms. Separate liveness (process progress) from readiness (ability to serve) and business SLIs.
 
-### 15.8. Tình huống H — Readiness quá dễ khiến app 500
+### 15.8. Scenario H — Overly permissive readiness causes 500s
 
-Probe `/readyz` luôn 200 trước khi app load routes/cache. EndpointSlice đánh Pod Ready, client gọi endpoint thật nhận 500.
+`/readyz` always returns 200 before routes and caches load. EndpointSlice marks the Pod Ready, and client calls hit HTTP 500.
 
-**Phân tích:** Phải điều chỉnh readiness theo điều kiện app sẵn sàng, thêm synthetic business probes; không đổ lỗi cho Kubernetes vì probe logic do app định nghĩa.
+**Analysis:** Tie readiness to actual app readiness conditions and add synthetic business probes; do not blame Kubernetes for app-defined probe logic.
 
-### 15.9. Tình huống I — Kube API chậm, Service vẫn phản hồi
+### 15.9. Scenario I — Kube API slow while Service keeps responding
 
-`kubectl get pods` mất 10 giây, nhưng traffic qua Ingress tới Pod ổn định.
+`kubectl get pods` takes 10 seconds, while Ingress traffic to Pods stays smooth.
 
-**Phân tích:** Control plane và dataplane khác nhau. Kiểm tra apiserver latency/APF/etcd, đồng thời giám sát user-facing SLI và khả năng autoscale/reconcile.
+**Analysis:** Control plane and dataplane are decoupled. Check apiserver latency/APF/etcd while monitoring user SLIs and autoscaling/reconciliation responsiveness.
 
-### 15.10. Tình huống J — Một Node NotReady, app vẫn còn 4/5 Pods
+### 15.10. Scenario J — One Node NotReady while app keeps 4/5 Pods
 
-Node A mất heartbeat; một Pod trên A Unknown, còn 4 Pods trên B/C Ready, SLI chưa lỗi.
+Node A loses heartbeats; one Pod on A goes `Unknown`, while 4 Pods on B/C stay Ready and SLIs show no errors.
 
-**Phân tích:** Hạ tầng có rủi ro và khả năng chịu lỗi giảm, dù user chưa bị ảnh hưởng. Theo dõi Node recovery/Pod rescheduling/PDB/capacity và chuẩn bị nếu load tăng.
+**Analysis:** Infrastructure carries risk and reduced redundancy even before users feel impact. Watch Node recovery, Pod rescheduling, PDBs, and capacity ahead of traffic growth.
 
-### 15.11. Tình huống K — Node DiskPressure do container logs
+### 15.11. Scenario K — Node DiskPressure from container logs
 
-Node filesystem gần đầy, Pod evictions xuất hiện. Logs của một service rất lớn sau khi bật DEBUG.
+Node filesystem nears full and Pod evictions begin. One service's logs surged after enabling DEBUG.
 
-**Phân tích:** Observability có thể trở thành nguồn áp lực hạ tầng. Giảm log volume bằng config/rotation theo quy trình, không xóa runtime directories thủ công.
+**Analysis:** Observability can create infrastructure pressure. Reduce log volume via controlled config/rotation changes rather than deleting runtime directories manually.
 
-### 15.12. Tình huống L — kubectl top báo Metrics API not available
+### 15.12. Scenario L — `kubectl top` reports Metrics API not available
 
-Trong kind, `kubectl get pods` hoạt động nhưng `kubectl top pod` lỗi.
+In kind, `kubectl get pods` works while `kubectl top pod` errors.
 
-**Phân tích:** Có thể chưa cài Metrics Server hoặc metrics API không healthy/RBAC hạn chế. Không kết luận cluster không có tài nguyên hay workload không chạy; dùng status/logs/synthetic app probes.
+**Analysis:** Metrics Server may be missing, unhealthy, or blocked by RBAC. Do not conclude the cluster lacks resources or workloads aren't running; inspect statuses, logs, and synthetic probes.
 
-### 15.13. Tình huống M — Prometheus target up=1, app trả HTTP 500
+### 15.13. Scenario M — Prometheus target `up=1` yet app returns HTTP 500
 
-Exporter trả metrics bình thường, `up=1`, nhưng service request metric có 5xx tăng.
+Exporter serves metrics normally (`up=1`), while service request metrics show surging 5xx.
 
-**Phân tích:** Scrape health không đồng nghĩa application health. Cần SLI metrics và traces; exporter có thể sống độc lập với app.
+**Analysis:** Scrape health does not equal application health. Rely on SLI metrics and traces; an exporter can stay alive independently of failing business handlers.
 
-### 15.14. Tình huống N — Dashboard trống nhưng service phục vụ bình thường
+### 15.14. Scenario N — Blank dashboard while service serves normally
 
-Prometheus remote write queue bị backpressure, dashboard không có samples trong 15 phút, nhưng synthetic probes bên ngoài vẫn 200.
+Prometheus remote-write queue suffers backpressure, leaving dashboards empty for 15 minutes while external synthetic probes still return 200.
 
-**Phân tích:** Ưu tiên điều tra telemetry pipeline; ghi lại khoảng trống dữ liệu. Không kết luận service khỏe tuyệt đối chỉ từ probes, nhưng cũng không báo user outage không có bằng chứng.
+**Analysis:** Prioritize fixing the telemetry pipeline and document the data gap. Probes alone don't guarantee perfection, nor should you declare a user outage without evidence.
 
-### 15.15. Tình huống O — Pod restartCount=0 nhưng service đã bị gián đoạn
+### 15.15. Scenario O — Pod `restartCount=0` yet service suffered disruption
 
-Deployment rollout thay toàn bộ Pods, Pod names mới đều restartCount=0, nhưng user errors tăng khi rollout vì warmup chậm.
+A Deployment rollout replaces all Pods; every new Pod shows `restartCount=0`, yet user errors spiked during rollout due to slow warmup.
 
-**Phân tích:** Restart counter tính trên lifetime container/Pod; cần Pod churn, EndpointSlice readiness, rollout history và SLI theo thời gian.
+**Analysis:** `restartCount` tracks within a single container/Pod lifetime; track Pod churn, EndpointSlice readiness, rollout history, and SLIs over time.
 
-### 15.16. Tình huống P — Kubernetes Events đã hết TTL
+### 15.16. Scenario P — Kubernetes Events past TTL
 
-Sáng hôm sau, một Pod từng FailedScheduling nhưng Events không còn. Operator kết luận chưa hề có lỗi scheduler.
+The next morning, a Pod that hit `FailedScheduling` has no Events left. An operator concludes no scheduling failure ever happened.
 
-**Phân tích:** Events có retention giới hạn và có thể bị aggregate; cần long-term event collection/audit/metrics nếu yêu cầu incident review nhiều ngày.
+**Analysis:** Events have limited retention and aggregation; use long-term event collection, audits, and metrics for multi-day postmortems.
 
-### 15.17. Tình huống Q — StatefulSet 3/3 nhưng DB replication lag lớn
+### 15.17. Scenario Q — StatefulSet 3/3 yet heavy DB replication lag
 
-Ba Pods Ready, PVC Bound, nhưng follower sau 10 phút vẫn lag 10GB so với leader.
+Three Pods are Ready and PVCs Bound, yet a follower lags 10GB behind the leader after 10 minutes.
 
-**Phân tích:** Pod Ready không thay application consistency. Cần DB quorum/replication metrics, lag alerts và operational runbook. Không roll hoặc delete PVC chỉ để giảm lag.
+**Analysis:** Pod Ready does not replace application-level consistency. Track DB quorum/replication metrics, lag alerts, and runbooks; never roll or delete PVCs just to shrink lag.
 
-### 15.18. Tình huống R — Job Succeeded nhưng dữ liệu xuất thiếu
+### 15.18. Scenario R — Job Succeeded yet output data incomplete
 
-Kubernetes Job Complete=1, exit 0, nhưng CSV thiếu 20% records do app bỏ qua batch errors.
+Kubernetes Job shows `Complete=1`, exit 0, yet the output CSV misses 20% of records because the app swallowed batch errors.
 
-**Phân tích:** Job status chỉ là process completion. Business success SLI cần output correctness/completeness và validation logic.
+**Analysis:** Job completion measures process exit only. Business SLIs must verify output correctness, completeness, and validation checks.
 
-### 15.19. Tình huống S — HPA tăng desired nhưng Pods Pending
+### 15.19. Scenario S — HPA raises desired replicas while Pods stay Pending
 
-Traffic tăng, HPA desired=12, Deployment ready=6, Pods mới Pending vì nodeAffinity/requests thiếu Nodes phù hợp.
+Traffic climbs; HPA sets desired=12, Deployment ready=6, and 6 new Pods sit Pending due to `nodeAffinity`/requests lacking matching Nodes.
 
-**Phân tích:** HPA đưa ra desired replicas, scheduler/Cluster Autoscaler/CSI còn phải cung cấp placement; theo dõi SLO và topology. Không coi HPA hoạt động là scaling thành công.
+**Analysis:** HPA requests desired replicas, while scheduler/Cluster Autoscaler/CSI provide placement; watch SLOs and topology. Never equate HPA activity with successful scaling.
 
-### 15.20. Tình huống T — Service có ClusterIP nhưng không có endpoints
+### 15.20. Scenario T — Service has ClusterIP yet zero endpoints
 
-Service selector `app=api`, Pods có label `app=api-v2`. Service tồn tại nhưng EndpointSlice không có ready backends.
+Service selector `app=api` while Pods carry `app=api-v2`. The Service exists, yet EndpointSlice has zero ready backends.
 
-**Phân tích:** So Service selector và Pod labels, readiness conditions, không sửa DNS vì ClusterIP không có endpoint.
+**Analysis:** Compare Service selectors against Pod labels and readiness conditions rather than debugging DNS over missing endpoints.
 
-### 15.21. Tình huống U — DNS resolution fail ở một namespace
+### 15.21. Scenario U — DNS resolution fails in a single namespace
 
-Chỉ một namespace mới triển khai egress NetworkPolicy deny DNS, còn các namespaces khác vẫn resolve.
+One namespace recently applied an egress NetworkPolicy denying DNS, while other namespaces resolve normally.
 
-**Phân tích:** Có thể network policy egress chặn DNS trên CNI hỗ trợ; kiểm rule/namespace selectors/ports. Không restart CoreDNS cluster-wide khi bằng chứng chỉ giới hạn một namespace.
+**Analysis:** Egress network policy on an enforcing CNI likely blocks DNS; inspect policy rules, namespace selectors, and ports. Never restart CoreDNS cluster-wide when evidence isolates one namespace.
 
-### 15.22. Tình huống V — PVC Bound nhưng Pod ContainerCreating
+### 15.22. Scenario V — PVC Bound yet Pod stuck in ContainerCreating
 
-PVC Bound tới RWO disk zone A, Pod được schedule ở Node A2 nhưng backend volume chưa detach từ Node A1; Pod báo Multi-Attach/FailedAttachVolume.
+PVC Bound to an RWO disk in zone A; Pod scheduled onto Node A2 while the volume has not detached from Node A1, reporting `Multi-Attach`/`FailedAttachVolume`.
 
-**Phân tích:** Scheduling đã xảy ra, CSI attach/detach mới là blocker; không force detach khi writer cũ có thể còn hoạt động.
+**Analysis:** Scheduling succeeded; CSI attach/detach is the blocker. Never force-detach while the previous writer might still be running.
 
-### 15.23. Tình huống W — Zone-specific error sau rollout
+### 15.23. Scenario W — Zone-specific errors after rollout
 
-App revision mới chỉ chạy ở zone B do topology. Error rate zone B cao, zone A bình thường, toàn Service error 3%.
+A new app revision runs only in zone B due to topology. Zone B error rate spikes while zone A stays healthy, leaving overall Service error rate at 3%.
 
-**Phân tích:** Aggregate SLI che khu vực ảnh hưởng. Phân nhóm theo zone/revision trong phạm vi cardinality hợp lý, đối chiếu Node/CNI/CSI/dependency metrics.
+**Analysis:** Aggregate SLIs mask localized failures. Slice by zone/revision within reasonable cardinality and compare Node/CNI/CSI/dependency metrics.
 
-### 15.24. Tình huống X — Histogram p99 sai khi cộng từng Pod
+### 15.24. Scenario X — Histogram p99 wrong from averaging Pods
 
-Dashboard lấy trung bình p99 của 10 Pods, nhưng một Pod nhận 90% traffic.
+A dashboard averages the p99s of 10 Pods when one Pod receives 90% of traffic.
 
-**Phân tích:** Percentiles không cộng/average trực tiếp để ra global percentile. Aggregate histogram buckets/appropriate distributions trước khi tính quantile.
+**Analysis:** Percentiles do not aggregate linearly by averaging. Aggregate histogram buckets/distributions first before computing quantiles.
 
-### 15.25. Tình huống Y — Counter giảm sau restart
+### 15.25. Scenario Y — Counter drops after restart
 
-App `http_requests_total` từ 10.000 về 0 sau Pod restart, dashboard lấy delta thô thấy requests=-10.000.
+App `http_requests_total` drops from 10,000 to 0 on Pod restart; a dashboard taking raw end-minus-start reports `-10,000` requests.
 
-**Phân tích:** Counter reset cần `rate/increase`, và churn/series identity vẫn cần xử lý. Không lấy giá trị tuyệt đối cuối trừ đầu như một phép đo chính xác khi restart.
+**Analysis:** Counter resets require `rate`/`increase`, plus handling churn/series identity. Never subtract raw start/end counter snapshots across restarts.
 
-### 15.26. Tình huống Z — Metrics cardinality bùng nổ
+### 15.26. Scenario Z — Metric cardinality explosion
 
-Developer dùng raw `user_id` và `request_id` làm Prometheus labels. TSDB tăng hàng triệu series, Prometheus lag.
+A developer adds raw `user_id` and `request_id` as Prometheus labels. TSDB swells by millions of series and Prometheus lags.
 
-**Phân tích:** Dùng route templates/low-cardinality labels cho metrics, correlation IDs trong logs/traces; áp budgets và label filtering, không ném toàn bộ yêu cầu nghiệp vụ vào metrics labels.
+**Analysis:** Use route templates and low-cardinality labels for metrics, keeping correlation IDs in logs/traces; enforce budgets and label filtering instead of dumping every request attribute into metric labels.
 
-### 15.27. Tình huống AA — Trace missing vì propagation đứt
+### 15.27. Scenario AA — Missing trace due to broken propagation
 
-Trace từ API gateway dừng ở service A, nhưng service B có logs lỗi cùng khoảng thời gian. HTTP client giữa A/B không truyền `traceparent`.
+Trace from API gateway stops at service A, while service B logs errors at the same time. The HTTP client between A and B did not forward `traceparent`.
 
-**Phân tích:** Distributed tracing cần instrumentation và context propagation. Không thấy span B chưa có nghĩa B không được gọi; đối chiếu logs, request IDs và network evidence.
+**Analysis:** Distributed tracing requires end-to-end instrumentation and context propagation. Missing span B does not mean B wasn't called; cross-check logs, request IDs, and network evidence.
 
-### 15.28. Tình huống AB — Alert cả nghìn Pod restarts sau Node outage
+### 15.28. Scenario AB — Thousand Pod restart alerts after a Node outage
 
-Một Node fail làm hàng trăm Pods bị reschedule. Alert per-Pod tạo spam dù root cause chung là Node/CNI incident.
+One Node fails, rescheduling hundreds of Pods. Per-Pod alerts flood channels despite a single shared Node/CNI root cause.
 
-**Phân tích:** Group/inhibit alerts theo root cause, nhưng vẫn giữ user SLO alert; không silence toàn bộ notifications hoặc che một incident độc lập.
+**Analysis:** Group/inhibit alerts by root cause while keeping user SLO alerts active; never silence all notifications or mask independent outages.
 
-### 15.29. Tình huống AC — API audit cho thấy cấu hình thay đổi
+### 15.29. Scenario AC — API audit reveals config change
 
-Error rate tăng sau khi Service targetPort đổi. API audit cho thấy một pipeline cập nhật Service lúc 12:05.
+Error rate jumps after Service `targetPort` changed. API audit shows a pipeline updated the Service at 12:05.
 
-**Phân tích:** Thời điểm thay đổi là bằng chứng tương quan mạnh; xác minh actual Service endpoints/ports, app listener và rollback plan. Không tự gán lỗi cho cá nhân khi chưa phân tích change process.
+**Analysis:** Change timestamp is strong correlative evidence; verify actual Service endpoints/ports, app listeners, and rollback plans without blaming individuals prior to reviewing the change process.
 
-### 15.30. Tình huống AD — Synthetic probe xanh nhưng khách hàng báo lỗi
+### 15.30. Scenario AD — Synthetic probe green while customers report errors
 
-Probe chỉ gọi `GET /healthz`, trong khi request thật `POST /checkout` cần database và payment gateway.
+The probe calls only `GET /healthz`, whereas real `POST /checkout` requests require the database and payment gateway.
 
-**Phân tích:** Probe không bao phủ business path. Thiết kế synthetic journey với data cô lập/có kiểm soát, không dùng tài khoản thanh toán thật hoặc tạo side effects ngoài ý muốn.
+**Analysis:** The probe does not exercise the real business path. Build isolated, controlled synthetic journeys without using real payment accounts or triggering unintended side effects.
 
-## 16. Bài tập thực hành, phân tích và thiết kế
+## 16. Practice, analysis, and design exercises
 
-### 16.1. Bài 1 — Vẽ sơ đồ bốn lớp
+### 16.1. Exercise 1 — Draw the four-layer diagram
 
-Vẽ một sơ đồ cho service `orders`:
+Draw a diagram for the `orders` service:
 
-- Client gọi `GET /orders/{id}` qua Ingress/LB.
-- Service định tuyến tới hai Pods Deployment.
-- Pods chạy trên Nodes khác nhau.
-- Ứng dụng gọi database và queue.
-- Control plane quản lý Pods/Nodes.
+- Clients call `GET /orders/{id}` through Ingress/LB.
+- Service routes to two Deployment Pods.
+- Pods run on different Nodes.
+- The app calls a database and a queue.
+- Control plane manages Pods/Nodes.
 
-Ghi **một tín hiệu metrics, một log/Event và một phép kiểm tra trạng thái** ở mỗi lớp phù hợp. Tại sao bạn không vẽ Kubernetes API server như một thành phần phải đi qua của **mỗi HTTP request**?
+List **one metric signal, one log/Event, and one status check** at each relevant layer. Why should you not draw the Kubernetes API server as an inline hop traversed by **every HTTP request**?
 
-### 16.2. Bài 2 — Phân loại signals
+### 16.2. Exercise 2 — Classify signals
 
-Hãy phân loại:
+Classify:
 
 ```text
 kube_node_status_condition
@@ -3061,20 +3061,20 @@ OpenTelemetry span payment-service
 heap profile
 ```
 
-Tín hiệu nào trả lời “có lỗi”, “lỗi ở đâu”, “ai đã thay đổi”, “hàm nào tiêu tốn CPU”? Tín hiệu nào không có retention dài mặc định?
+Which signal answers "are there errors", "where is the error", "who made the change", and "which function uses CPU"? Which signals lack long default retention?
 
-### 16.3. Bài 3 — Running khác Ready
+### 16.3. Exercise 3 — Running differs from Ready
 
-Pod phase `Running`, `ContainersReady=False`, Deployment `READY 1/2`. App có readiness probe gọi `/readyz`.
+Pod phase `Running`, `ContainersReady=False`, Deployment `READY 1/2`. The app configures a readiness probe hitting `/readyz`.
 
-1. Có thể có bao nhiêu container đang chạy?
-2. Cần xem fields nào trong Pod conditions?
-3. Service endpoints có chắc gồm cả hai Pods không?
-4. Nếu app `/healthz` trả 200, điều đó có giải thích readiness false không?
+1. How many containers could currently be running?
+2. Which fields in Pod conditions should you inspect?
+3. Are Service endpoints guaranteed to include both Pods?
+4. If `/healthz` returns 200, does that explain why readiness is false?
 
-### 16.4. Bài 4 — Deployment desired vs available
+### 16.4. Exercise 4 — Deployment desired vs. available
 
-Cho:
+Given:
 
 ```yaml
 spec:
@@ -3086,34 +3086,34 @@ status:
   updatedReplicas: 5
 ```
 
-Hãy giải thích số nào biểu diễn:
+Identify which number represents:
 
 - Desired.
 - New template Pods.
 - Ready.
 - Available.
 
-Vì sao `updatedReplicas=5` không chứng minh rollout đã hoàn thành tốt? Nếu có `minReadySeconds`, tại sao Ready và Available có thể khác nhau?
+Why does `updatedReplicas=5` not prove the rollout succeeded cleanly? If `minReadySeconds` is configured, why can Ready and Available differ?
 
-### 16.5. Bài 5 — ObservedGeneration
+### 16.5. Exercise 5 — ObservedGeneration
 
-Deployment metadata.generation=17, status.observedGeneration=16. Đây có thể là dấu hiệu gì? Tại sao một khoảng trễ ngắn chưa chắc là incident? Khi nào bạn cần xem controller metrics/logs?
+Deployment `metadata.generation=17`, `status.observedGeneration=16`. What can this indicate? Why is a brief lag not necessarily an incident? When should you inspect controller metrics/logs?
 
-### 16.6. Bài 6 — Resource requests vs usage
+### 16.6. Exercise 6 — Resource requests vs. usage
 
-Node có:
+A Node has:
 
 ```text
-CPU capacity:       8 cores
-CPU allocatable:    7500m
-Current requests:   6800m
-CPU usage:          2100m
+CPU capacity:        8 cores
+CPU allocatable:     7500m
+Current requests:    6800m
+CPU usage:           2100m
 Pending Pod request: 1000m
 ```
 
-Nếu không còn constraints khác, CPU requests có fit không? Vì sao “CPU usage chỉ 2100m nên chắc đủ” là suy luận thiếu? Điều gì khác ngoài CPU có thể tiếp tục chặn Pod?
+Assuming no other constraints, do CPU requests fit? Why is "CPU usage is only 2100m so it must fit" flawed reasoning? What else besides CPU could still block the Pod?
 
-### 16.7. Bài 7 — Phân tích Node conditions
+### 16.7. Exercise 7 — Analyzing Node conditions
 
 Node A:
 
@@ -3125,17 +3125,17 @@ PIDPressure=False
 spec.unschedulable=False
 ```
 
-Hãy xác định các Pod risks, phần nào cần platform owner xử lý và những lệnh read-only cần xem. Vì sao không chạy ngay `rm -rf /var/lib/containerd`?
+Identify Pod risks, what platform owners need to handle, and which read-only commands to run. Why must you not immediately run `rm -rf /var/lib/containerd`?
 
-### 16.8. Bài 8 — Node Ready nhưng cordoned
+### 16.8. Exercise 8 — Node Ready yet cordoned
 
-Một Node Ready=True và `SchedulingDisabled`. Pod cũ tiếp tục phục vụ, Pod mới không được schedule tới đó.
+A Node is `Ready=True` and `SchedulingDisabled`. Existing Pods keep serving while new Pods do not schedule onto it.
 
-Giải thích khác biệt giữa `NodeCondition Ready` và `spec.unschedulable`. Tình huống maintenance nào khiến trạng thái này hợp lý? Khi nào không được tự `uncordon`?
+Explain the difference between `NodeCondition Ready` and `spec.unschedulable`. In what maintenance scenario does this state make sense? When must you not `uncordon` it yourself?
 
-### 16.9. Bài 9 — Exit 137, 143 và OOMKilled
+### 16.9. Exercise 9 — Exit 137, 143, and OOMKilled
 
-Cho ba Pod terminations:
+Given three Pod terminations:
 
 ```text
 Pod A: exitCode=137, reason=OOMKilled
@@ -3143,102 +3143,102 @@ Pod B: exitCode=137, reason=Error
 Pod C: exitCode=143, reason=Error
 ```
 
-Tình huống nào cung cấp bằng chứng OOM rõ nhất? Hai Pod còn lại cần thêm Events/Node/rollout timeline gì? Vì sao exit code không đủ để xác định nguyên nhân tuyệt đối?
+Which case provides the clearest OOM evidence? What additional Events, Node details, or rollout timelines are needed for the other two? Why is an exit code alone insufficient to determine absolute root cause?
 
-### 16.10. Bài 10 — Readiness, liveness, startup
+### 16.10. Exercise 10 — Readiness, liveness, startup
 
-Một app cần 90 giây load model khi khởi động, sau đó xử lý HTTP.
+An app needs 90 seconds to load a model at startup before serving HTTP.
 
-Thiết kế startup/liveness/readiness probes để không restart liên tục trước khi app ready. Có nên dùng DB readiness check cho liveness không? Viết lý do theo mục đích của từng probe và workload SLO.
+Design `startup`/`liveness`/`readiness` probes so it does not restart repeatedly before becoming ready. Should liveness probe DB readiness? Explain using each probe's purpose and workload SLOs.
 
-### 16.11. Bài 11 — CrashLoopBackOff không có previous logs
+### 16.11. Exercise 11 — CrashLoopBackOff with no previous logs
 
-Pod đang CrashLoopBackOff, lệnh `kubectl logs --previous` trả lỗi vì previous container instance không có log được giữ.
+A Pod is in `CrashLoopBackOff`, and `kubectl logs --previous` errors because the prior container instance has no retained logs.
 
-Hãy nêu các bước tiếp theo:
+List the next steps:
 
-- Pod describe/lastState.
-- Events và image/config.
-- Log backend nếu đã thu trước.
-- Kubelet/runtime observations qua platform.
-- Phân biệt thiếu log với app không bị lỗi.
+- Pod `describe`/`lastState`.
+- Events and image/config.
+- Log backend if collected beforehand.
+- Kubelet/runtime observations via platform.
+- Distinguishing missing logs from an error-free app.
 
-### 16.12. Bài 12 — Service không có backend Ready
+### 16.12. Exercise 12 — Service with zero Ready backends
 
-Service selector `app=orders`, Pods labels `app=orders-v2`.
+Service selector `app=orders`, Pod labels `app=orders-v2`.
 
-1. Bạn sẽ dùng lệnh nào đọc Service selector?
-2. Lệnh nào liệt kê EndpointSlices?
-3. Lệnh nào cho biết Pod Ready?
-4. Tại sao Service ClusterIP vẫn tồn tại?
-5. Sửa nhãn/selector ở nơi nào theo source of truth và approval?
+1. Which command inspects the Service selector?
+2. Which command lists EndpointSlices?
+3. Which command checks Pod readiness?
+4. Why does the Service ClusterIP still exist?
+5. Where should the label/selector fix be applied per source of truth and approvals?
 
-### 16.13. Bài 13 — Phân biệt networking và application timeout
+### 16.13. Exercise 13 — Distinguishing networking from app timeouts
 
-Client báo:
+A client reports:
 
 ```text
 name resolution failed
 ```
 
-ở một namespace; các namespace khác không lỗi. Liệt kê năm nguyên nhân cần xem trước khi thay CoreDNS (dnsPolicy, NetworkPolicy, Service FQDN, CNI, Node DNS). Chỉ ra lệnh read-only nào hỗ trợ mỗi bước.
+in one namespace while other namespaces succeed. List five causes to verify before altering CoreDNS (`dnsPolicy`, `NetworkPolicy`, Service FQDN, CNI, Node DNS). Identify a read-only command supporting each check.
 
-### 16.14. Bài 14 — PVC Pending và FailedMount
+### 16.14. Exercise 14 — PVC Pending vs. FailedMount
 
-Hai Pods:
+Two Pods:
 
 ```text
 A: Pending, spec.nodeName empty, Event FailedScheduling due volume binding
 B: spec.nodeName=worker-b, ContainerCreating, Event FailedMount
 ```
 
-Vì sao hai Pods cần điều tra khác nhau? Bạn sẽ đọc PVC/PV/StorageClass/CSI Events thế nào với quyền tối thiểu? Vì sao không force detach hoặc xóa PVC ngay?
+Why do these two Pods require different investigations? How do you inspect PVC/PV/StorageClass/CSI Events with least privilege? Why must you not force-detach or delete the PVC immediately?
 
-### 16.15. Bài 15 — HPA desired không bằng app capacity
+### 16.15. Exercise 15 — HPA desired does not equal app capacity
 
-HPA desired=10, current=6, Deployment available=6, bốn Pods Pending do `Insufficient memory`.
+HPA `desired=10`, `current=6`, Deployment `available=6`, four Pods Pending due to `Insufficient memory`.
 
-Giải thích các controller/metrics liên quan và cách đo user impact. Nếu Node CPU usage thấp nhưng requests cao, điều đó ảnh hưởng việc schedule Pods mới thế nào?
+Explain the controllers/metrics involved and how to measure user impact. If Node CPU usage is low while requests are high, how does that affect scheduling new Pods?
 
-### 16.16. Bài 16 — Job Complete nhưng SLA thất bại
+### 16.16. Exercise 16 — Job Complete yet SLA failed
 
-CronJob chạy hằng giờ, Job Complete=True nhưng hoàn thành sau deadline 45 phút và output thiếu records.
+A CronJob runs hourly; the Job hits `Complete=True` yet finishes 45 minutes past deadline with incomplete output records.
 
-Đề xuất ba SLIs phù hợp Job và business pipeline. Vì sao không page alert “Pod phase Succeeded” như một lỗi?
+Propose three SLIs suited for Jobs and business pipelines. Why should you not page on "Pod phase Succeeded" as an error?
 
-### 16.17. Bài 17 — SLI và SLO
+### 16.17. Exercise 17 — SLIs and SLOs
 
-Một API có:
+An API records:
 
 ```text
-10,000 requests hợp lệ trong cửa sổ
-9,950 success
+10,000 valid requests in window
+9,950 successes
 50 failures
 SLO success target: 99.9%
 ```
 
-Hãy tính:
+Compute:
 
 - Success ratio.
 - Error ratio.
-- Error budget được phép trong 10,000 requests theo SLO.
-- Budget vượt bao nhiêu requests.
+- Allowable error budget across 10,000 requests per SLO.
+- By how many requests the budget was exceeded.
 
-Nêu cách diễn giải nếu 50 failures tập trung trong một phút và traffic phân bổ không đều.
+Explain how to interpret this if all 50 failures happened in one minute and traffic is unevenly distributed.
 
-### 16.18. Bài 18 — HTTP status khác business success
+### 16.18. Exercise 18 — HTTP status vs. business success
 
-Ứng dụng trả HTTP 200 cho một request nhưng payload:
+An application returns HTTP 200 with payload:
 
 ```json
 {"state":"failure","reason":"inventory_unavailable"}
 ```
 
-Nếu business yêu cầu order được đặt thành công, SLI nào phù hợp? Có nên coi HTTP 200 là thành công vô điều kiện không? Làm sao instrument counter mà không đưa order ID vào metric label?
+If business requires successful order placement, which SLI fits? Should HTTP 200 unconditionally count as success? How do you instrument a counter without putting order IDs into metric labels?
 
-### 16.19. Bài 19 — PromQL counter và gauge
+### 16.19. Exercise 19 — PromQL counters and gauges
 
-Phân loại:
+Classify:
 
 ```text
 http_requests_total
@@ -3248,11 +3248,11 @@ kube_deployment_status_replicas_available
 http_server_request_duration_seconds_bucket
 ```
 
-Metric nào cần `rate/increase`, metric nào là gauge? Vì sao không áp `rate` cho memory working set như cho CPU seconds counter?
+Which metrics need `rate`/`increase`, and which are gauges? Why must you not apply `rate` to working-set memory like you do to CPU seconds?
 
-### 16.20. Bài 20 — Error rate query
+### 16.20. Exercise 20 — Error rate query
 
-Cho:
+Given:
 
 ```promql
 sum(rate(http_requests_total{service="orders",code=~"5.."}[5m]))
@@ -3260,41 +3260,41 @@ sum(rate(http_requests_total{service="orders",code=~"5.."}[5m]))
 sum(rate(http_requests_total{service="orders"}[5m]))
 ```
 
-Giải thích tử/mẫu, ý nghĩa no traffic (denominator=0) và vì sao không coi mọi 4xx là application errors. Nếu app dùng gRPC, cần lưu ý gì?
+Explain numerator/denominator, zero traffic (`denominator=0`), and why not all 4xx count as app errors. If the app uses gRPC, what must be watched?
 
-### 16.21. Bài 21 — p95 latency và histograms
+### 16.21. Exercise 21 — p95 latency and histograms
 
-Bạn có 3 Pods với traffic phân bố 10%, 20%, 70%. Một dashboard lấy trung bình p95 của ba Pods.
+You have 3 Pods receiving 10%, 20%, and 70% of traffic. A dashboard averages their three p95 values.
 
-Tại sao phép trung bình này không đại diện p95 toàn Service? Nêu cách dùng `histogram_quantile` sau aggregate buckets theo `le` và route.
+Why does that average fail to represent Service-wide p95? Explain how to compute `histogram_quantile` after aggregating buckets by `le` and `route`.
 
-### 16.22. Bài 22 — Missing metrics
+### 16.22. Exercise 22 — Missing metrics
 
-Prometheus dashboard `container_cpu_usage_seconds_total` trống sau nâng version kubelet.
+A Prometheus dashboard for `container_cpu_usage_seconds_total` goes blank after a kubelet upgrade.
 
-Liệt kê:
+Checklist:
 
-- Kiểm tra target up/scrape errors.
-- Kiểm tra metric name và labels đã thay đổi.
-- Kiểm tra relabel/drop rules/remote write.
-- Kiểm tra quyền access/endpoint availability.
-- So với kubectl status và synthetic probes.
+- Check target `up`/scrape errors.
+- Check changed metric names and labels.
+- Check relabel/drop rules and remote write.
+- Check access permissions and endpoint availability.
+- Cross-check with `kubectl` status and synthetic probes.
 
-Vì sao `NoData = 0 CPU` là cách diễn giải nguy hiểm?
+Why is interpreting `NoData = 0 CPU` dangerous?
 
-### 16.23. Bài 23 — Logs, traces và request correlation
+### 16.23. Exercise 23 — Logs, traces, and request correlation
 
-Một giao dịch gọi:
+A transaction calls:
 
 ```text
 gateway → orders → inventory → payment
 ```
 
-Viết những fields cần có trong structured logs/traces để nối các spans mà không lộ PII. W3C `traceparent` có vai trò gì? Vì sao sampling có thể làm thiếu một span?
+List fields needed in structured logs/traces to connect spans without leaking PII. What role does W3C `traceparent` play? Why can sampling omit a span?
 
-### 16.24. Bài 24 — Metrics cardinality
+### 16.24. Exercise 24 — Metric cardinality
 
-Developer thêm nhãn:
+A developer adds labels:
 
 ```text
 user_id
@@ -3303,252 +3303,252 @@ url_full_path
 pod_uid
 ```
 
-vào mỗi request counter. Hãy xác định labels nào cardinality nguy hiểm và đề xuất alternative route/service/status/cluster/namespace labels. Nên đưa correlation IDs vào lớp nào?
+to every request counter. Identify which labels pose cardinality risks and propose alternative `route`/`service`/`status`/`cluster`/`namespace` labels. Which layer belongs for correlation IDs?
 
-### 16.25. Bài 25 — Kịch bản app HTTP 503 trong lab
+### 16.25. Exercise 25 — Lab HTTP 503 scenario
 
-Theo §11, hãy ghi:
+Following §11, record:
 
-1. Cluster/context/namespace thực sự được dùng.
-2. Deployment desired/Ready trước test.
-3. Pod conditions và Node assignment.
-4. EndpointSlice sẵn hay không.
-5. Output `/healthz` và `/readyz`.
-6. Output `/fail` có HTTP 503.
-7. Counter trên `/metrics` tăng ở `code="503"`.
-8. JSON log tương ứng với route/status.
-9. Pod vẫn Ready hay không sau request lỗi.
-10. Cleanup đúng cluster riêng.
+1. Actual cluster/context/namespace used.
+2. Deployment desired/Ready before testing.
+3. Pod conditions and Node assignment.
+4. Whether EndpointSlice is populated.
+5. Output of `/healthz` and `/readyz`.
+6. Output of `/fail` returning HTTP 503.
+7. `/metrics` counter incrementing for `code="503"`.
+8. Matching JSON log with route/status.
+9. Whether the Pod remained Ready after the failing request.
+10. Cleanup on the dedicated cluster.
 
-**Không ghi test PASS nếu chưa chạy cluster thực.** Giải thích vì sao HTTP 503 ở đây là **ứng dụng demo chủ đích**, không phải một tình trạng cluster down.
+**Never mark test PASS without running on a real cluster.** Explain why HTTP 503 here is an **intentional demo app response**, not a cluster-down condition.
 
-### 16.26. Bài 26 — Hai replicas, counters per process
+### 16.26. Exercise 26 — Two replicas, per-process counters
 
-Sau scale Deployment demo từ một lên hai Pods:
+After scaling the demo Deployment from one to two Pods:
 
-- Port-forward tới Service chọn một backend như thế nào?
-- Vì sao hai lần gọi `/metrics` có thể cho counts khác nhau?
-- Một Prometheus scrape toàn Service qua một endpoint duy nhất có thể bỏ sót backend nào?
-- Thiết kế target discovery/aggregation để đo tổng số requests toàn Deployment?
+- How does `port-forward` to the Service pick a backend?
+- Why can two calls to `/metrics` return different counts?
+- Which backend can a Prometheus scraping the Service via one endpoint miss?
+- Design target discovery/aggregation to measure total requests across the entire Deployment.
 
-Không coi cộng các counter values hiện tại của Pods đang sống là chính xác nếu Pod churn/restarts chưa được xử lý.
+Never assume summing raw live-Pod counters is exact unless Pod churn/restarts are handled.
 
-### 16.27. Bài 27 — User impact vs infra risk
+### 16.27. Exercise 27 — User impact vs. infra risk
 
-Node A NotReady nhưng SLO success 99.99%, traffic đang đi tới Pods trên B/C. Hãy xác định:
+Node A is `NotReady`, yet SLO success is 99.99% with traffic served by Pods on B/C. Determine:
 
-- Có user outage đã chứng minh chưa?
-- Rủi ro headroom/HA còn lại là gì?
-- Nên alert team nào ở mức nào?
-- Theo dõi Node recovery, rescheduling, PDB và available replicas ra sao?
+- Is a user outage proven yet?
+- What headroom/HA risks remain?
+- Which team should be alerted at what severity?
+- How to monitor Node recovery, rescheduling, PDBs, and available replicas?
 
-### 16.28. Bài 28 — Một sự cố có nhiều lớp
+### 16.28. Exercise 28 — Multi-layer incident
 
-Sau rollout:
+After a rollout:
 
 ```text
 Deployment desired=6, Ready=4
-2 Pods Pending do PVC zone topology
+2 Pods Pending due to PVC zone topology
 HTTP 5xx: 8%
 Node B: DiskPressure=True
 Prometheus target: up=1
 ```
 
-Lập ba giả thuyết có thể kiểm chứng. Chỉ ra dữ liệu app, workload, Node và storage cần xem trước khi sửa. Tại sao `up=1` không phủ nhận user outage?
+Formulate three falsifiable hypotheses. Specify what app, workload, Node, and storage data to inspect before making edits. Why does `up=1` not disprove a user outage?
 
-### 16.29. Bài 29 — Thiết kế alert ưu tiên người dùng
+### 16.29. Exercise 29 — Designing user-first alerts
 
-Thiết kế ba alerts:
+Design three alerts:
 
-1. Checkout error-budget burn rate nhanh.
-2. Queue backlog tăng liên tục nhưng chưa vượt SLA.
-3. Log collector mất kết nối với backend trên một Node.
+1. Fast checkout error-budget burn rate.
+2. Queue backlog rising steadily without yet breaching SLA.
+3. Log collector losing connection to the backend on one Node.
 
-Mỗi alert cần metric, scope, window, threshold có rationale, owner, severity và runbook. Nêu cách tránh alert storm khi Node outage tạo hàng trăm Pod alerts.
+Each alert needs metric, scope, window, rationale for threshold, owner, severity, and runbook. Explain how to prevent alert storms when a Node outage fires hundreds of Pod alerts.
 
-### 16.30. Bài 30 — Báo cáo incident theo timeline
+### 16.30. Exercise 30 — Timeline-based incident report
 
-Giả sử:
+Suppose:
 
 ```text
-10:00 Deployment revision tăng
-10:03 Error rate từ 0.1% lên 12%
-10:04 Ready replicas từ 5 xuống 3
+10:00 Deployment revision incremented
+10:03 Error rate jumped from 0.1% to 12%
+10:04 Ready replicas dropped from 5 to 3
 10:05 Two Pods CrashLoopBackOff
-10:06 Previous logs ghi missing config
-10:12 Owner rollback theo change plan
-10:18 Ready 5/5, Error rate về 0.1%
+10:06 Previous logs report missing config
+10:12 Owner rolls back per change plan
+10:18 Ready 5/5, Error rate back to 0.1%
 ```
 
-Viết báo cáo ngắn gồm:
+Write a concise report covering:
 
-- Trigger/timeline/timezone.
-- User impact và window.
-- Evidence từ SLI, Deployment, Pods và logs.
-- Root cause hypothesis và xác minh.
-- Action/rollback/verification.
-- Các follow-up như canary config validation, rollout monitoring và alert improvements.
+- Trigger, timeline, and timezone.
+- User impact and window.
+- Evidence from SLIs, Deployment, Pods, and logs.
+- Root-cause hypothesis and verification.
+- Action, rollback, and verification.
+- Follow-ups such as canary config validation, rollout monitoring, and alert improvements.
 
-**Không đồng nhất thời điểm correlation với root cause được chứng minh nếu chưa xem image/config change và logs chi tiết.**
+**Do not equate timestamp correlation with proven root cause without inspecting the actual image/config diff and detailed logs.**
 
-## 17. Những nhầm lẫn phổ biến về quan sát Kubernetes
+## 17. Common misconceptions about Kubernetes observability
 
-**Sai:** “Cluster Healthy thì mọi ứng dụng chắc chắn khỏe.”  
-**Đúng:** Control plane/Nodes/Pods có thể Ready trong khi business requests lỗi do dependencies, code hoặc dữ liệu.
+**False:** "Healthy cluster means every application is definitely healthy."  
+**True:** Control plane, Nodes, and Pods can all be Ready while business requests fail due to dependencies, code, or data.
 
-**Sai:** “Deployment `READY 3/3` là bằng chứng 100% request thành công.”  
-**Đúng:** Ready count phản ánh probes và controller status; cần success ratio, latency và synthetic transactions.
+**False:** "Deployment `READY 3/3` proves 100% of requests succeed."  
+**True:** Ready counts reflect probes and controller state; verify success ratios, latency, and synthetic transactions.
 
-**Sai:** “Pod phase Running nghĩa container không lỗi.”  
-**Đúng:** Pod Running có thể không Ready, có container restart và application 5xx.
+**False:** "Pod phase `Running` means containers have no errors."  
+**True:** A Running Pod can still be NotReady, have restarting containers, and serve HTTP 5xx.
 
-**Sai:** “CrashLoopBackOff là một Pod Phase.”  
-**Đúng:** Đây là trạng thái chờ/backoff liên quan containers, không nằm trong nhóm Pod phase chuẩn.
+**False:** "`CrashLoopBackOff` is a Pod Phase."  
+**True:** It is a container waiting/backoff state, not one of the standard Pod phases.
 
-**Sai:** “Một Pod không Running luôn là incident.”  
-**Đúng:** Job Pod Succeeded là kết quả bình thường; cần xét workload/controller semantics.
+**False:** "A non-Running Pod is always an incident."  
+**True:** A Job Pod in `Succeeded` is normal completion; interpret relative to workload/controller semantics.
 
-**Sai:** “Pod exit code 137 luôn chứng minh memory leak.”  
-**Đúng:** Cần `reason: OOMKilled`, Node/cgroup status, memory usage và timeline.
+**False:** "Pod exit code 137 always proves a memory leak."  
+**True:** Verify `reason: OOMKilled`, Node/cgroup status, memory usage, and timeline.
 
-**Sai:** “Container OOMKilled nghĩa Node đã hết RAM.”  
-**Đúng:** Container có memory limit riêng, có thể OOM dù Node còn memory.
+**False:** "Container `OOMKilled` means the Node ran out of RAM."  
+**True:** Containers enforce their own memory limits and can OOM even with plenty of free Node RAM.
 
-**Sai:** “Node Ready nghĩa scheduler có thể đặt mọi Pod lên đó.”  
-**Đúng:** Node có thể cordoned, thiếu allocatable requests, vướng taints/affinity/volume topology.
+**False:** "Node Ready means the scheduler can place any Pod on it."  
+**True:** The Node could be cordoned, lack allocatable requests, or fail taints/affinity/volume topology.
 
-**Sai:** “Node CPU usage 10% thì đủ sức schedule Pod 4 cores.”  
-**Đúng:** Scheduler dựa resource requests/allocatable và các constraints, không chỉ usage tức thời.
+**False:** "Node CPU usage at 10% leaves plenty of room to schedule a 4-core Pod."  
+**True:** The scheduler checks resource requests vs. allocatable and constraints, not instantaneous usage alone.
 
-**Sai:** “SchedulingDisabled và NotReady là một trạng thái.”  
-**Đúng:** Cordon/unschedulable và Node readiness độc lập về ý nghĩa.
+**False:** "`SchedulingDisabled` and `NotReady` are the same state."  
+**True:** Cordon/unschedulable and Node readiness have independent meanings.
 
-**Sai:** “Node Lease gần đây chứng minh tất cả Pods Ready.”  
-**Đúng:** Heartbeat Node chỉ là một phần Node health, không xác nhận business/path-level readiness.
+**False:** "A recent Node Lease proves all Pods are Ready."  
+**True:** Node heartbeats reflect only Node liveness, not application/path-level readiness.
 
-**Sai:** “kubectl top lỗi là cluster down.”  
-**Đúng:** Metrics Server/Metrics API có thể chưa được cài, bị lỗi hoặc không được RBAC cho phép.
+**False:** "`kubectl top` errors mean the cluster is down."  
+**True:** Metrics Server/Metrics API may be missing, unhealthy, or blocked by RBAC.
 
-**Sai:** “Metrics Server là Prometheus.”  
-**Đúng:** Metrics Server chủ yếu cung cấp near-real-time resource metrics API, không tự là timeseries backend/tracing.
+**False:** "Metrics Server is Prometheus."  
+**True:** Metrics Server mainly serves a near-real-time resource metrics API, not a time-series history or tracing backend.
 
-**Sai:** “kube-state-metrics đo CPU usage thật.”  
-**Đúng:** KSM chuyển Kubernetes API object states thành metrics; CPU usage thường từ kubelet/cAdvisor hoặc nguồn tài nguyên khác.
+**False:** "kube-state-metrics measures live CPU usage."  
+**True:** KSM turns Kubernetes API object state into metrics; live CPU usage comes from kubelet/cAdvisor or other resource collectors.
 
-**Sai:** “Prometheus `up=1` nghĩa app 100% success.”  
-**Đúng:** `up` phản ánh scrape target, không đo transaction thành công.
+**False:** "Prometheus `up=1` means the app has 100% success."  
+**True:** `up` reflects scrape target reachability, not transaction success.
 
-**Sai:** “Không có metric trong dashboard nghĩa giá trị bằng 0.”  
-**Đúng:** Có thể query sai, exporter lỗi, remote write delay hoặc time series đã biến mất.
+**False:** "Missing metric on a dashboard means the value is 0."  
+**True:** It can mean bad queries, failing exporters, remote-write lag, or vanished time series.
 
-**Sai:** “Lấy trung bình p99 từng Pod sẽ ra p99 toàn Service.”  
-**Đúng:** Percentiles không aggregate tuyến tính; dùng histogram/distribution aggregation hợp lệ.
+**False:** "Averaging each Pod's p99 produces the Service p99."  
+**True:** Percentiles do not aggregate linearly; use proper histogram/distribution aggregation.
 
-**Sai:** “Counter luôn tăng nên phép trừ đầu/cuối không cần xét restart.”  
-**Đúng:** Counter reset, Pod churn và scrape gaps phải được xử lý bằng hàm/dữ liệu phù hợp.
+**False:** "Counters always increase, so end-minus-start needs no restart handling."  
+**True:** Counter resets, Pod churn, and scrape gaps must be handled with proper range functions and data.
 
-**Sai:** “Kubernetes Events là kho log lịch sử vĩnh viễn.”  
-**Đúng:** Events có TTL/aggregation/rate limits; cần pipeline riêng nếu muốn phân tích dài hạn.
+**False:** "Kubernetes Events are a permanent historical log archive."  
+**True:** Events have short TTLs, aggregation, and rate limits; build a dedicated pipeline for long-term retention.
 
-**Sai:** “API audit records và application stdout logs là cùng loại.”  
-**Đúng:** Audit phản ánh yêu cầu quản trị API, app logs phản ánh quá trình ứng dụng xử lý.
+**False:** "API audit records and application stdout logs are the same thing."  
+**True:** Audit logs record API control operations; app logs record application execution.
 
-**Sai:** “Service có ClusterIP nên client có thể truy cập thành công.”  
-**Đúng:** Có thể không có Ready endpoints hoặc bị network policy, port mismatch, app errors.
+**False:** "Service has a ClusterIP, so clients can reach it successfully."  
+**True:** Ready endpoints may be missing, or NetworkPolicies, port mismatches, or app errors may break traffic.
 
-**Sai:** “EndpointSlice có endpoint nghĩa request path không thể lỗi.”  
-**Đúng:** Còn CNI/network/mesh/TLS/app/dependency, và endpoint Ready không đo business success.
+**False:** "EndpointSlice has endpoints, so the request path cannot fail."  
+**True:** CNI, network, mesh, TLS, app, and dependencies can still fail, and Ready endpoints do not measure business success.
 
-**Sai:** “PVC Bound nghĩa app chắc chắn đọc/ghi dữ liệu.”  
-**Đúng:** CSI mount, filesystem permissions, topology và dữ liệu application vẫn có thể lỗi.
+**False:** "PVC Bound means the app can definitely read/write data."  
+**True:** CSI mounts, filesystem permissions, topology, and app schemas can still fail.
 
-**Sai:** “NetworkPolicy YAML tồn tại nghĩa CNI chắc chắn enforce.”  
-**Đúng:** Phụ thuộc plugin và cấu hình; cần test/traces/flow logs phù hợp.
+**False:** "NetworkPolicy YAML exists, so the CNI definitely enforces it."  
+**True:** Enforcement depends on the CNI plugin and configuration; verify via tests, traces, or flow logs.
 
-**Sai:** “Liveness probe nên gọi tất cả dependencies để bảo đảm dịch vụ khỏe.”  
-**Đúng:** Một dependency outage có thể làm restart storm; thiết kế probes theo mục đích rõ.
+**False:** "Liveness probes should check every dependency to guarantee health."  
+**True:** One dependency outage would trigger a restart storm; design probes around their specific purpose.
 
-**Sai:** “Readiness=TRUE chứng minh endpoint checkout hoạt động.”  
-**Đúng:** Chỉ nếu readiness contract thật sự bao phủ điều kiện đó, và thường vẫn cần SLI nghiệp vụ riêng.
+**False:** "`Readiness=True` proves the checkout endpoint works."  
+**True:** Only if the readiness contract genuinely covers it, and business SLIs are still usually required.
 
-**Sai:** “Có traces thì mọi request đều có span đầy đủ.”  
-**Đúng:** Sampling, propagation breaks và instrumentation gaps làm traces thiếu.
+**False:** "With tracing enabled, every request has a complete span tree."  
+**True:** Sampling, propagation breaks, and instrumentation gaps leave traces incomplete.
 
-**Sai:** “Mọi request ID nên là Prometheus label để dễ tìm.”  
-**Đúng:** Cardinality bùng nổ; correlation IDs phù hợp logs/traces với storage/filtering đúng.
+**False:** "Every `request_id` belongs in a Prometheus label for easy search."  
+**True:** Causes cardinality explosions; keep correlation IDs in logs/traces with appropriate storage and filtering.
 
-**Sai:** “Càng nhiều alerts càng tốt.”  
-**Đúng:** Alert fatigue che incident; ưu tiên actionable SLO alerts và route theo owner.
+**False:** "More alerts are always better."  
+**True:** Alert fatigue hides real incidents; prioritize actionable SLO alerts routed to clear owners.
 
-**Sai:** “CPU cao tự động cần scale, không cần xem errors.”  
-**Đúng:** Tải hợp lệ có thể làm CPU cao; đánh giá saturation, throttling, SLO và headroom.
+**False:** "High CPU automatically means scale out, no need to check errors."  
+**True:** Legitimate load raises CPU; evaluate saturation, throttling, SLOs, and headroom first.
 
-**Sai:** “Bật DEBUG cho mọi Pod vô thời hạn giúp điều tra nhanh hơn.”  
-**Đúng:** Chi phí logs/Node disk/privacy có thể gây sự cố; dùng logging levels/retention theo yêu cầu.
+**False:** "Leaving DEBUG on indefinitely across all Pods speeds up troubleshooting."  
+**True:** Log costs, Node disk pressure, and privacy risks can cause incidents; scope levels and retention carefully.
 
-**Sai:** “kubectl port-forward localhost chứng minh đường Internet tới Ingress hoạt động.”  
-**Đúng:** Port-forward dùng một đường nội bộ khác và có thể bỏ qua external load balancer, WAF, DNS và một số NetworkPolicy behaviors.
+**False:** "`kubectl port-forward localhost` proves Internet traffic to Ingress works."  
+**True:** Port-forward uses a separate internal path, bypassing external load balancers, WAFs, DNS, and some NetworkPolicy rules.
 
-**Sai:** “Đã khôi phục 3/3 Ready thì incident resolved.”  
-**Đúng:** Cần kiểm SLO, queue lag, dependency, dữ liệu và telemetry integrity.
+**False:** "Restoring 3/3 Ready means the incident is resolved."  
+**True:** Verify SLOs, queue lag, dependencies, data consistency, and telemetry integrity.
 
-**Sai:** “Đọc một Event cảnh báo cũ đủ kết luận lỗi vẫn đang xảy ra.”  
-**Đúng:** Cần timestamp, current state, occurrence count và các signals mới.
+**False:** "Seeing an old warning Event proves the error is still happening."  
+**True:** Verify timestamps, current state, occurrence counts, and fresh signals.
 
-**Sai:** “Một lần metrics scrape là dữ liệu đủ để đánh giá xu hướng.”  
-**Đúng:** Phần lớn rate/quantile/SLO cần time window và đủ samples.
+**False:** "One metric scrape provides enough data to judge trends."  
+**True:** Most rates, quantiles, and SLOs require time windows and sufficient samples.
 
-**Sai:** “Thiếu RBAC thì cứ bật cluster-admin để debug.”  
-**Đúng:** Giữ least privilege, nhờ đúng owner truy xuất Nodes/control plane/audit data.
+**False:** "Lacking RBAC? Just enable `cluster-admin` to debug."  
+**True:** Maintain least privilege and collaborate with owners to retrieve Node, control-plane, or audit data.
 
-## 18. Checklist nghiệm thu hệ thống quan sát theo lớp
+## 18. Acceptance checklist for layered observability
 
-### 18.1. Bảng kiểm chức năng
+### 18.1. Functional verification table
 
-| Lớp | Cần quan sát được | Dấu hiệu xác minh |
-|---|---|---|
-| Control plane | API errors/latency/availability | API metrics/provider dashboard, health checks |
-| Controllers | Desired vs observed reconciliation, lag | Conditions, observedGeneration, events |
-| Scheduler | Pending/FailedScheduling reasons | Pod Events, resource fit |
-| Node | Ready/pressure/allocatable/taints | Node conditions, describe, time series |
-| Runtime | Container lifecycle/restarts/OOM | ContainerStatuses, previous logs |
-| Workload | Replicas, rollout, job outcomes | Deployment/StatefulSet/Job status |
-| HPA | Desired/current, metrics errors | HPA conditions, adapter metrics |
+| Layer | Must be observable | Verification signals |
+| --- | --- | --- |
+| Control plane | API errors/latency/availability | API metrics/provider dashboards, health checks |
+| Controllers | Desired vs. observed reconciliation, lag | Conditions, `observedGeneration`, events |
+| Scheduler | `Pending`/`FailedScheduling` reasons | Pod Events, resource fit |
+| Node | `Ready`/pressure/allocatable/taints | Node conditions, `describe`, time series |
+| Runtime | Container lifecycle/restarts/OOM | `ContainerStatuses`, previous logs |
+| Workload | Replicas, rollouts, job outcomes | Deployment/StatefulSet/Job status |
+| HPA | Desired/current, metric errors | HPA conditions, adapter metrics |
 | Network | Service/EndpointSlice/Policy | Ready backends, CNI/DNS/connectivity tests |
-| Storage | PVC Bound/CSI mount/data integrity | PVC/PV/Events + app storage metrics |
-| Application | Rate/errors/latency/saturation | RED/Golden signals |
+| Storage | PVC Bound/CSI mounts/data integrity | PVC/PV/Events + app storage metrics |
+| Application | Rate/errors/latency/saturation | RED / Golden signals |
 | Dependencies | DB/queue/cache/external latency/errors | Traces/metrics/health checks |
-| User | Success ratio/SLO/synthetic journey | External/user-facing SLI |
-| Telemetry itself | Scrape/ingest/logs/traces health | up, queue/drop/latency metrics |
+| User | Success ratio/SLO/synthetic journeys | External/user-facing SLIs |
+| Telemetry itself | Scrape/ingest/logs/traces health | `up`, queue/drop/latency metrics |
 | Security | Data access/audit/retention | RBAC, redaction, audit policy |
 
-### 18.2. Go/No-go khi khẳng định “observability đã đủ”
+### 18.2. Go/No-go for declaring "observability is sufficient"
 
-**Go** khi:
+**Go** when:
 
-1. Có SLI/alert đo **tác động người dùng**, không chỉ Node/Pod health.
-2. Biết source/owner/retention của metrics, logs, traces, Events.
-3. Dashboard phân biệt desired/observed Kubernetes state và app behavior.
-4. Có Node pressure, scheduler, rollout, HPA và CSI/CNI data phù hợp hạ tầng.
-5. Kết nối context qua service/namespace/version/trace ID mà không làm metric cardinality vô hạn.
-6. Alerting ưu tiên actionable symptoms, có owner/runbook và window phù hợp.
-7. Có cảnh báo mất telemetry để không coi NoData là healthy.
-8. Đã kiểm RBAC, log redaction, sensitive attributes và retention.
-9. Có lộ trình xử lý khi Metrics API/backend không sẵn.
-10. Có bằng chứng trên staging/lab chứng minh dashboard/query/alert phản ánh đúng events cần đo.
+1. User-impact SLIs/alerts measure **real user experience**, not just Node/Pod health.
+2. Sources, owners, and retention of metrics, logs, traces, and Events are documented.
+3. Dashboards separate desired/observed Kubernetes state from app behavior.
+4. Node pressure, scheduler, rollouts, HPA, and CSI/CNI data match infrastructure needs.
+5. Context links across service/namespace/version/trace ID without unbounded metric cardinality.
+6. Alerting prioritizes actionable symptoms with clear owners, runbooks, and windows.
+7. Alerts catch missing telemetry so `NoData` is never mistaken for healthy.
+8. RBAC, log redaction, sensitive attributes, and retention are audited.
+9. Fallback procedures exist when Metrics API/backends are unavailable.
+10. Staging/lab evidence confirms dashboards, queries, and alerts track real events accurately.
 
-**No-go** khi:
+**No-go** when:
 
-- Tất cả dashboards chỉ có CPU/memory nhưng không có application success/latency.
-- Mọi Pod Running được tô xanh bất chấp Ready=False và 5xx.
-- Không có cách phân biệt Pod restart, Pod replacement và Job completed.
-- Pipeline logs/traces có thể drop mà không ai theo dõi.
-- Metric labels chứa request/customer IDs tạo chi phí và privacy risk.
-- Không có change timeline/audit khi một policy/Deployment rollout gây lỗi.
-- Không rõ context/environment đang được dashboard truy vấn.
-- Team dự định “fix” mọi outage bằng restart Pods khi chưa có giả thuyết.
+- Dashboards show only CPU/memory without application success/latency.
+- Every `Running` Pod displays green regardless of `Ready=False` and 5xx.
+- No way to tell Pod restarts, Pod replacements, and completed Jobs apart.
+- Log/trace pipelines can drop data silently with no monitoring.
+- Metric labels carry request/customer IDs creating cost and privacy risks.
+- No change timeline/audit exists when a policy or Deployment rollout breaks things.
+- Unclear which cluster context or environment a dashboard is querying.
+- The team plans to "fix" every outage by restarting Pods without a hypothesis.
 
-### 18.3. Checklist riêng cho một service
+### 18.3. Service-specific checklist
 
 ```text
 Service name, owner, environment, namespace
@@ -3569,44 +3569,44 @@ Runbook and tested rollback
 Privacy/retention/RBAC controls
 ```
 
-Không dùng một dashboard chung với labels tùy ý làm thay thế **service ownership** và **contract kinh doanh** của từng ứng dụng.
+Never let a generic dashboard with arbitrary labels replace **service ownership** and each application's **business contract**.
 
-### 18.4. Bốn câu hỏi xác minh nhanh trong incident
+### 18.4. Four quick verification questions during an incident
 
-1. **Người dùng có bị ảnh hưởng thật không?** Xem SLI/synthetic probe/request volume, không chỉ Kubernetes status.
-2. **Lỗi tập trung ở đâu?** Một route/version/Pod/Node/zone/dependency hay tất cả?
-3. **Nguồn bằng chứng nào đáng tin tại thời điểm này?** Metrics còn scrape không, logs/traces đầy đủ không, Events còn retention không?
-4. **Thao tác khôi phục tối thiểu và cách chứng minh kết quả là gì?** Có owner/rollback và cả Kubernetes + SLO verification không?
+1. **Are users truly impacted?** Check SLIs, synthetic probes, and request volume—not Kubernetes status alone.
+2. **Where are errors concentrated?** One route, version, Pod, Node, zone, dependency, or everywhere?
+3. **Which evidence sources are trustworthy right now?** Are metrics scraping, logs/traces complete, and Events still within retention?
+4. **What is the minimal recovery action and how will we prove it worked?** Do we have an owner, rollback plan, and both Kubernetes + SLO verification?
 
-Nếu câu hỏi thứ ba chưa trả lời được vì telemetry pipeline đang lỗi, **ghi rõ độ không chắc chắn** và dùng nguồn độc lập thay vì suy rằng không có lỗi.
+If question 3 cannot be answered because the telemetry pipeline is failing, **explicitly document the uncertainty** and rely on independent sources instead of assuming zero errors.
 
-### 18.5. Checklist bàn giao và cải tiến dài hạn
+### 18.5. Post-incident handoff and long-term improvement checklist
 
-Sau một incident, xem lại:
+After an incident, review:
 
-- Alarm nào phát hiện đầu tiên, có quá trễ/noise không?
-- Có thời gian nào dashboard NoData nhưng không ai biết?
-- Có thiếu Pod restart history hoặc Events vì retention?
-- Có thiếu route-level SLI hoặc trace propagation?
-- Có label nào gây cardinality quá cao?
-- Có privileged access quá rộng chỉ để debug?
-- Có query/alert nào trộn nhiều clusters/versions?
-- Có thiếu canary/rollout annotations khiến root cause khó xác định?
-- Có cần test synthetic user journey qua đường thật?
-- Có bản runbook được cập nhật, ai sở hữu và khi nào diễn tập lại?
+- Which alarm caught it first—was it too slow or noisy?
+- Did any dashboard go `NoData` unnoticed?
+- Were Pod restart histories or Events lost due to retention?
+- Did we lack route-level SLIs or trace propagation?
+- Did any label cause excessive cardinality?
+- Was overly broad privileged access used just to debug?
+- Did any query/alert mix multiple clusters or versions?
+- Did missing canary/rollout annotations obscure root cause?
+- Should synthetic user journeys test the real path?
+- Is the runbook updated, owned, and scheduled for re-drilling?
 
-**Observability được cải thiện qua vòng phản hồi sau mỗi sự cố**; không phải công việc hoàn tất một lần khi cài Prometheus dashboard.
+**Observability improves through post-incident feedback loops**; it is never a one-time checkbox finished when Prometheus dashboards are installed.
 
-## 19. Tổng kết
+## 19. Summary
 
-**Theo dõi Kubernetes cần đi từ hệ thống tới trải nghiệm người dùng, đồng thời liên kết các lớp với nhau**. Ở lớp cluster/control plane, quan sát API server, scheduler, controllers và etcd để biết khả năng điều phối và cập nhật trạng thái mong muốn. Ở lớp Node, xem kubelet/runtime, Ready/Pressure, Capacity/Allocatable, requests, usage và disk/network. Ở lớp workload, đọc controller statuses, Pod conditions/container states, probes, rollout, HPA, Service/EndpointSlice và PVC/CSI. Ở lớp ứng dụng, đo **traffic, errors, latency, saturation, SLI/SLO và dependency outcomes**.
+**Observing Kubernetes must span from infrastructure up to user experience while linking every layer together.** At the cluster/control-plane layer, watch the API server, scheduler, controllers, and etcd to verify orchestration and desired-state updates. At the Node layer, inspect kubelet/runtime, `Ready`/Pressure conditions, `Capacity`/`Allocatable`, requests, usage, and disk/network health. At the workload layer, read controller statuses, Pod conditions/container states, probes, rollouts, HPA, Services/EndpointSlices, and PVCs/CSI. At the application layer, measure **traffic, errors, latency, saturation, SLIs/SLOs, and dependency outcomes**.
 
-**Metrics, logs, traces, Kubernetes Events, audit records và profiles có vai trò khác nhau**. Metrics giúp phát hiện xu hướng/SLO, logs cho bối cảnh lỗi, traces mô tả đường request, Events cho biết quyết định của Kubernetes controllers/kubelet, audit theo dõi thay đổi API. Một tín hiệu có thể bị thiếu do RBAC, retention, sampling, scrape errors hoặc collector backlog; **không biến thiếu dữ liệu thành kết luận hệ thống khỏe**.
+**Metrics, logs, traces, Kubernetes Events, audit records, and profiles each play distinct roles.** Metrics catch trends and SLO breaches, logs supply error context, traces follow request paths, Events record controller/kubelet decisions, and audits track API changes. Any signal can go missing due to RBAC, retention, sampling, scrape errors, or collector backlogs; **never turn missing data into a healthy conclusion**.
 
-Các công cụ thường gặp cũng khác mục đích: `kubectl get/describe/events/logs/rollout` đọc trạng thái và evidence gần hiện tại, `kubectl top` cần Metrics Server, kube-state-metrics xuất object states, kubelet/cAdvisor và node exporter cho resource usage, Prometheus giữ/query time series và OpenTelemetry hỗ trợ instrumentation/telemetry pipelines. Không cluster nào mặc định có toàn bộ stack; cần xác minh API/resources, exporters, labels, retention và quyền.
+Common tools also serve distinct purposes: `kubectl get/describe/events/logs/rollout` read current state and recent evidence, `kubectl top` relies on Metrics Server, `kube-state-metrics` exposes object states, kubelet/cAdvisor and node exporter report resource usage, Prometheus stores/queries time series, and OpenTelemetry handles instrumentation/telemetry pipelines. No cluster includes the entire stack by default; verify APIs, resources, exporters, labels, retention, and permissions.
 
-Lab kind cho thấy một ứng dụng vẫn có Deployment/Pod **Ready** trong khi endpoint nghiệp vụ cố ý trả **HTTP 503**, có JSON log và counter riêng ghi lại lỗi. Đây là bằng chứng thực hành về sự khác biệt giữa **trạng thái Kubernetes** và **chất lượng dịch vụ**; lab không giả định Prometheus/OTel đã được cài hoặc metrics đã được lưu dài hạn.
+The kind lab demonstrated an app whose Deployment and Pod stayed **Ready** while a business endpoint intentionally returned **HTTP 503**, captured in dedicated JSON logs and counters. This offers practical proof of the distinction between **Kubernetes state** and **service quality**; the lab neither assumes Prometheus/OTel is installed nor implies long-term metric retention.
 
-Vận hành an toàn là **xác minh user impact → khoanh vùng → đọc evidence theo lớp → lập giả thuyết → thay đổi tối thiểu có owner/rollback → xác nhận cả hạ tầng và SLO hồi phục**. Không dùng restart, xóa Pod/PVC, thay Node/policy hoặc cấp cluster-admin làm phép thử mặc định; và không kết luận incident hoàn tất chỉ vì `READY 3/3`.
+Safe operations follow **verify user impact → isolate blast radius → read layered evidence → form hypothesis → apply minimal owned/reversible change → verify both infrastructure and SLO recovery**. Never use restarts, deleting Pods/PVCs, changing Nodes/policies, or requesting `cluster-admin` as default guesswork; and never declare an incident over solely because `READY 3/3`.
 
-**Kết luận:** Một hệ thống Kubernetes được quan sát tốt không chỉ cho biết **cái gì đang chạy**, mà còn cho biết **điều gì người dùng nhận được, tại sao nó thay đổi và cách khôi phục một cách có kiểm chứng**. Kết nối đúng cluster, node, workload và application signals là nền tảng để triển khai, cập nhật, giám sát và khắc phục sự cố workload an toàn theo nguyên tắc trạng thái mong muốn.
+**Conclusion:** A well-observed Kubernetes system does not just show **what is running**, but also **what users experience, why it changed, and how to recover verifiably**. Connecting cluster, node, workload, and application signals properly is the foundation for deploying, updating, monitoring, and troubleshooting workloads safely under desired-state principles.

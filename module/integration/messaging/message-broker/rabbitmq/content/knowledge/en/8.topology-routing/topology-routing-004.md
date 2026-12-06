@@ -1,39 +1,39 @@
-# Nhiều consumer cùng queue khác nhiều queue cùng exchange
+# Multiple Consumers on One Queue vs. Multiple Queues on One Exchange
 
-Trong hệ thống nhắn tin bất đồng bộ với RabbitMQ, hai sơ đồ nhìn qua khá giống nhau nhưng mang ý nghĩa hoàn toàn khác: **nhiều consumer cùng đọc một queue** và **nhiều queue cùng được bind vào một exchange**. Mô hình đầu tiên thường dùng để **chia việc giữa các worker** (*competing consumers*). Mô hình thứ hai thường dùng để **phân phối cùng sự kiện tới nhiều nhóm xử lý độc lập** (*publish/subscribe*, *fan-out*). Nhầm hai mô hình có thể khiến một service bỏ lỡ sự kiện, xử lý trùng nghiệp vụ, sai thứ tự hoặc tích lũy backlog ngoài dự kiến.
+In asynchronous messaging with RabbitMQ, two diagrams look fairly similar at first glance yet carry completely different semantics: **multiple consumers reading the same queue** and **multiple queues bound to the same exchange**. The first pattern is typically used to **distribute work among workers** (*competing consumers*). The second pattern is typically used to **distribute the same event to multiple independent processing groups** (*publish/subscribe*, *fan-out*). Confusing the two patterns can cause a service to miss events, perform duplicate business processing, break ordering, or accumulate unexpected backlogs.
 
-Bài thuộc chương **Topology và định tuyến** của module `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ`. Ta sẽ đi từ exchange, queue, binding và routing key đến cách tổ chức publisher/consumer bằng Java hoặc Spring AMQP, rồi phân tích publisher confirms, consumer acknowledgements, prefetch, retry/dead-letter, quorum queue và vận hành cụm.
+This lesson belongs to the **Topology and Routing** chapter of the `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ` module. We will go from exchanges, queues, bindings, and routing keys to organizing publishers/consumers in Java or Spring AMQP, and then analyze publisher confirms, consumer acknowledgements, prefetch, retry/dead-letter, quorum queues, and cluster operations.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Đọc một topology và xác định mỗi lần publish sẽ vào **queue nào**, rồi **consumer nào có thể nhận**.
-- Phân biệt một message được phân phối cho **một worker trong nhóm** với một event được gửi tới **nhiều nhóm subscriber**.
-- Giải thích các tình huống redelivery, message trùng và thứ tự xử lý khi tăng consumer hoặc tăng queue.
-- Cấu hình hai mô hình bằng RabbitMQ Java Client và Spring AMQP, kể cả publisher confirm và manual/automatic acknowledgement.
-- Chọn cấu trúc phù hợp theo mục tiêu scale, độ tin cậy, cô lập lỗi, giới hạn tải và quyền truy cập.
+- Read a topology and determine **which queue(s)** each publish enters, and then **which consumer(s)** can receive it.
+- Distinguish a message delivered to **one worker in a group** from an event sent to **multiple subscriber groups**.
+- Explain scenarios involving redelivery, duplicate messages, and processing order when scaling consumers or queues.
+- Configure both patterns using RabbitMQ Java Client and Spring AMQP, including publisher confirms and manual/automatic acknowledgement.
+- Choose the right structure based on scaling goals, reliability, fault isolation, load limits, and access permissions.
 
-## 1. Exchange quyết định queue; queue quyết định consumer
+## 1. Exchange Decides the Queue; Queue Decides the Consumer
 
-Một publisher gửi `basic.publish` với **exchange name**, **routing key**, message properties và body. Exchange dựa vào **loại exchange** cùng các **binding** để quyết định **tập queue đích**. Mỗi queue được route tới sẽ quản lý một bản message theo trạng thái riêng; sau đó RabbitMQ phân phối các delivery cho những consumer đang đăng ký trên **queue cụ thể** đó.
+A publisher sends `basic.publish` with an **exchange name**, **routing key**, message properties, and body. The exchange uses the **exchange type** and **bindings** to determine the **set of destination queues**. Each queue routed to manages its own copy of the message independently; RabbitMQ then distributes deliveries to consumers registered on that **specific queue**.
 
 ```mermaid
 flowchart LR
     P["Publisher"] -->|"basic.publish"| E["Exchange"]
-    E -->|"Routing bằng binding"| Q["Queue"]
+    E -->|"Routing via binding"| Q["Queue"]
     Q -->|"basic.deliver"| C["Consumer"]
     C -->|"basic.ack / basic.nack"| Q
 ```
 
-Hai quyết định khác nhau cần tách biệt:
+Two distinct decisions must be separated:
 
-1. **Routing:** message có đi vào queue A, queue B hay cả hai không? Điều này phụ thuộc exchange type, binding key, routing key/headers.
-2. **Delivery:** nếu queue A có nhiều consumer đang hoạt động, broker giao một delivery cho consumer nào? Điều này phụ thuộc trạng thái đăng ký, prefetch, credit/khả năng nhận và điều kiện xử lý thực tế.
+1. **Routing:** does the message go into queue A, queue B, or both? This depends on exchange type, binding key, and routing key/headers.
+2. **Delivery:** if queue A has multiple active consumers, which consumer does the broker hand a delivery to? This depends on registration state, prefetch, credit/readiness to receive, and actual processing conditions.
 
-**RabbitMQ không tự nhân một message thành một message cho mỗi consumer cùng queue.** Ngược lại, **một exchange có thể route cùng một lần publish tới nhiều queue**, khi các binding phù hợp. Mỗi queue khi đó có backlog, delivery, acknowledgement và lỗi xử lý riêng.
+**RabbitMQ does not automatically multiply one message into one message per consumer on the same queue.** Conversely, **one exchange can route a single publish to multiple queues** when bindings match. Each queue then has its own backlog, deliveries, acknowledgements, and error handling.
 
-### Nhìn nhanh hai topology
+### Quick Look at Both Topologies
 
-### Trường hợp A — Ba consumer cùng một queue
+### Case A — Three Consumers on One Queue
 
 ```mermaid
 flowchart LR
@@ -44,9 +44,9 @@ flowchart LR
     Q --> C3["Billing worker 3"]
 ```
 
-Với một lần publish `orders.created` được route tới `billing.jobs`, **một bản message** vào queue và thông thường được giao cho **một trong ba worker** tại một thời điểm. Worker nào nhận không được bảo đảm cố định.
+With a single publish of `orders.created` routed to `billing.jobs`, **one message** enters the queue and is normally delivered to **one of the three workers** at a time. Which worker receives it is not rigidly guaranteed.
 
-### Trường hợp B — Ba queue cùng một exchange
+### Case B — Three Queues on One Exchange
 
 ```mermaid
 flowchart LR
@@ -59,35 +59,35 @@ flowchart LR
     QN --> N["Analytics consumer"]
 ```
 
-Với publish `orders.created`, cả ba binding đều khớp, do đó **cả ba queue nhận một bản message riêng**. Billing ACK không làm message trên Audit hoặc Analytics được ACK theo.
+When publishing `orders.created`, all three bindings match, so **all three queues receive a separate copy of the message**. Billing ACKing does not ACK the message on Audit or Analytics.
 
-## 2. So sánh bản chất hai mô hình
+## 2. Comparing the Nature of Both Patterns
 
-| Tiêu chí | Nhiều consumer cùng một queue | Nhiều queue cùng một exchange |
+| Criterion | Multiple consumers on one queue | Multiple queues on one exchange |
 | --- | --- | --- |
-| Đơn vị được nhân lên | Consumer/worker | Queue hoặc nhóm subscriber |
-| Một lần publish đến một queue cụ thể | Thường có một delivery đang được xử lý tại một thời điểm; có thể redeliver | Mỗi queue khớp binding nhận một bản độc lập |
-| Mục đích phổ biến | **Chia tải công việc** giữa các instance cùng trách nhiệm | **Phân phối sự kiện** đến các trách nhiệm nghiệp vụ khác nhau |
-| ACK/NACK | Các worker chia sẻ trạng thái message của **cùng queue** | Mỗi queue có vòng đời ACK/NACK **riêng** |
-| Backlog | Chung một queue, chung lượng message chờ | Mỗi queue có backlog và tốc độ xử lý độc lập |
-| Scaling | Tăng consumer để tăng số công việc xử lý song song, trong giới hạn queue/CPU/downstream | Thêm queue để thêm subscriber, đồng thời tăng lưu trữ/routing/delivery |
-| Khi một consumer dừng | Consumer khác của **cùng queue** có thể nhận message tiếp | Chỉ nhóm consumer của queue tương ứng bị ảnh hưởng |
-| Khi một service subscriber dừng | Nếu các worker khác còn hoạt động, queue vẫn được xử lý | Queue của service đó tích backlog nếu vẫn tồn tại và nhận publish |
-| Tính độc lập nghiệp vụ | Các worker nên làm **cùng loại việc**, tương đương khả năng xử lý | Mỗi queue có thể thực hiện **việc khác nhau**, với contract riêng |
-| Thứ tự xử lý | Song song thường khiến thứ tự **hoàn thành** không bảo đảm | Mỗi queue có dòng delivery riêng; không có thứ tự toàn cục xuyên queue |
-| Rủi ro điển hình | Xử lý lặp sau redelivery, phân phối không đều, race condition | Fan-out ngoài ý muốn, nhiều bản lưu, tăng quyền truy cập dữ liệu |
+| Unit being multiplied | Consumer/worker | Queue or subscriber group |
+| One publish to a specific queue | Normally one active delivery at a time; may be redelivered | Each queue matching a binding receives an independent copy |
+| Common purpose | **Share workload** across instances with the same responsibility | **Distribute events** to different business responsibilities |
+| ACK/NACK | Workers share message state for **the same queue** | Each queue has its **own** ACK/NACK lifecycle |
+| Backlog | Shared queue, shared waiting messages | Each queue has independent backlog and processing rate |
+| Scaling | Add consumers to increase parallel jobs, within queue/CPU/downstream limits | Add queues to add subscribers, while increasing storage/routing/delivery |
+| When one consumer stops | Other consumers on the **same queue** can keep taking messages | Only the consumer group on that specific queue is affected |
+| When a subscriber service stops | If other workers remain active, the queue keeps draining | That service's queue accumulates backlog if it still exists and receives publishes |
+| Business independence | Workers should do **the same type of work**, with equivalent capability | Each queue can perform **different work**, with its own contract |
+| Processing order | Parallelism usually means **completion** order is not guaranteed | Each queue has its own delivery stream; no global ordering across queues |
+| Typical risks | Duplicate processing after redelivery, uneven distribution, race conditions | Unintended fan-out, multiple stored copies, broader data access exposure |
 
-Một quy tắc thực hành: nếu **bất kỳ worker nào** trong nhóm đều có thể hoàn thành cùng một nhiệm vụ thay cho worker khác, cân nhắc **một queue, nhiều consumer**. Nếu **các nhóm nghiệp vụ khác nhau đều phải thấy sự kiện**, dùng **những queue riêng**, bind cùng exchange phù hợp.
+A practical rule of thumb: if **any worker** in the group can complete the same task on behalf of another worker, consider **one queue, multiple consumers**. If **different business groups must all see the event**, use **separate queues** bound to the appropriate exchange.
 
-## 3. Mô hình một queue và nhiều consumer: competing consumers
+## 3. One Queue with Multiple Consumers: Competing Consumers
 
-Giả sử Order Service phát một event yêu cầu tạo hóa đơn. Billing Service có ba instance `billing-1`, `billing-2`, `billing-3` cùng consume queue `billing.jobs`. RabbitMQ có thể giao mỗi message đang chờ cho một instance có khả năng nhận; các instance **cạnh tranh** để lấy việc.
+Suppose Order Service emits an event requesting invoice creation. Billing Service has three instances `billing-1`, `billing-2`, `billing-3` all consuming queue `billing.jobs`. RabbitMQ can hand each waiting message to an available instance; the instances **compete** for work.
 
-### Đường đi của 6 message
+### Path of 6 Messages
 
-Một kết quả **minh họa**, không phải lịch phân phối được bảo đảm:
+An **illustrative** outcome, not a guaranteed delivery schedule:
 
-| Message | Worker được giao | ACK cuối cùng |
+| Message | Assigned worker | Final ACK |
 | --- | --- | --- |
 | M1 | billing-1 | ACK |
 | M2 | billing-2 | ACK |
@@ -96,80 +96,80 @@ Một kết quả **minh họa**, không phải lịch phân phối được b�
 | M5 | billing-2 | ACK |
 | M6 | billing-3 | ACK |
 
-Lịch này trông như **round-robin**, nhưng **không nên coi round-robin tuyệt đối là một bảo đảm của RabbitMQ**. Nếu `billing-1` xử lý chậm, đã nhận nhiều message chưa ACK hoặc có prefetch khác, broker có thể giao message mới cho những consumer khác đang có khả năng nhận. Phân phối thực tế còn phụ thuộc số consumer, channel, prefetch, thời điểm ACK và tốc độ publish.
+This schedule looks like **round-robin**, but **strict round-robin should not be treated as a RabbitMQ guarantee**. If `billing-1` processes slowly, already holds many unacked messages, or has a different prefetch, the broker may hand new messages to other consumers ready to receive. Actual distribution also depends on consumer count, channels, prefetch, ACK timing, and publish rate.
 
-### Một worker lỗi giữa chừng thì sao?
+### What If a Worker Fails Mid-Flight?
 
-Nếu worker nhận M3, đã bắt đầu xử lý nhưng kết nối/channel đóng **trước khi broker ghi nhận ACK**, M3 có thể được **requeue/redeliver** cho một worker khác (ví dụ `billing-2`), tùy chính sách queue và trạng thái broker. Lúc này **cùng event nghiệp vụ có thể đã tạo side effect ở worker cũ** trước khi ACK mất.
+If a worker receives M3, begins processing, and the connection/channel closes **before the broker records the ACK**, M3 may be **requeued/redelivered** to another worker (e.g., `billing-2`), depending on queue policy and broker state. At that moment, **the same business event may already have produced side effects on the old worker** before the ACK was lost.
 
-Do đó:
+Therefore:
 
-- Mỗi message cần **event ID/task ID ổn định**.
-- Consumer cần **idempotency**, ví dụ lưu dấu event đã xử lý trong transaction phù hợp trước khi ACK.
-- Không ACK trước khi dữ liệu nghiệp vụ phải lưu đã được commit.
-- Khi lỗi tạm thời, dùng retry có backoff/giới hạn; tránh `nack(requeue=true)` liên tục tạo vòng lặp nóng.
-- Khi dữ liệu sai không thể xử lý, cân nhắc reject không requeue và DLX/quarantine đã cấu hình.
+- Each message needs a **stable event ID/task ID**.
+- Consumers need **idempotency**, e.g., recording processed events in the appropriate transaction before ACKing.
+- Never ACK before required business data has been committed.
+- On transient errors, use retry with backoff/limits; avoid continuous `nack(requeue=true)` creating a hot loop.
+- On permanently invalid data, consider rejecting without requeue and using a configured DLX/quarantine.
 
-### Prefetch và giới hạn tải
+### Prefetch and Load Limits
 
-`basic.qos`/prefetch đặt giới hạn delivery chưa ACK đối với consumer/channel theo cách RabbitMQ và client áp dụng. Trong RabbitMQ AMQP 0-9-1, giới hạn thường được áp dụng **theo consumer** khi gọi `basic.qos` với `global=false`, khác với một số cách diễn giải mặc định trong tài liệu AMQP chung. Ví dụ có ba consumer, mỗi consumer prefetch 10 thì hệ thống có thể giữ nhiều delivery đang xử lý/chờ ACK trên các consumer đó.
+`basic.qos`/prefetch sets a limit on unacked deliveries per consumer/channel according to how RabbitMQ and the client apply it. In RabbitMQ AMQP 0-9-1, limits are typically applied **per consumer** when calling `basic.qos` with `global=false`, differing from some default interpretations in generic AMQP specs. For example, with three consumers each having prefetch 10, the system can hold multiple in-flight/unacked deliveries across those consumers.
 
-| Prefetch | Ưu điểm | Nguy cơ |
+| Prefetch | Advantage | Risk |
 | --- | --- | --- |
-| `1` | Một consumer chỉ nhận việc mới sau khi ACK/NACK việc đang giữ; dễ quan sát | Thông lượng thấp nếu thời gian xử lý dài và RTT lớn |
-| `10` | Có thể xử lý/pipeline nhiều delivery, tận dụng worker tốt hơn | Một worker chậm có thể giữ nhiều message chưa ACK |
-| `100+` | Có thể phù hợp workload rất nhanh và đo kiểm đủ | Tăng số message unacked và tài nguyên phía client, dễ phân phối lệch |
+| `1` | A consumer only takes new work after ACKing/NACKing its current job; easy to observe | Low throughput when processing time and RTT are high |
+| `10` | Can process/pipeline multiple deliveries, utilizing workers better | A slow worker can hold several unacked messages |
+| `100+` | May suit very fast, thoroughly benchmarked workloads | Increases unacked count and client-side memory, prone to skewed distribution |
 
-Prefetch cần dựa trên thời gian xử lý, mức độ song song thật sự của ứng dụng, memory, downstream rate limits và giới hạn thời gian acknowledgement. **Tăng prefetch không đồng nghĩa tăng số thread xử lý**, và **tăng consumer không bảo đảm tăng throughput vô hạn** khi một queue, leader, disk hoặc database đang là nút nghẽn.
+Prefetch must be based on processing time, true application parallelism, memory, downstream rate limits, and acknowledgement timeouts. **Increasing prefetch does not mean increasing processing threads**, and **adding consumers does not guarantee unlimited throughput** when a single queue, leader, disk, or database is the bottleneck.
 
-### Khi yêu cầu thứ tự nghiêm ngặt
+### When Strict Ordering Is Required
 
-Một queue có thứ tự message được broker quản lý theo ngữ nghĩa queue, nhưng **thứ tự xử lý xong nghiệp vụ** có thể thay đổi khi có nhiều consumer xử lý song song. Với M1 và M2, M2 có thể hoàn tất trước M1 dù được giao sau. Redelivery, requeue, ưu tiên message và nhiều publisher cũng có thể làm thứ tự quan sát phức tạp hơn.
+A queue has broker-managed message order per queue semantics, but **business completion order** can change when multiple consumers process in parallel. With M1 and M2, M2 can finish before M1 despite being delivered later. Redeliveries, requeues, message priorities, and multiple publishers can also complicate observed ordering.
 
-Nếu thứ tự theo từng đối tượng là yêu cầu cứng, hãy cân nhắc partition theo khóa như `accountId` vào các queue thích hợp, hoặc dùng **single active consumer** (`x-single-active-consumer`) nếu loại queue/phiên bản hỗ trợ và chấp nhận giới hạn throughput. Single active consumer chọn một consumer hoạt động tại một thời điểm và có thể chuyển sang consumer khác khi cần; **nó không tự xử lý idempotency** và cũng không đảm bảo thứ tự commit nếu ứng dụng song song hóa nội bộ không kiểm soát.
+If per-entity ordering is a hard requirement, consider partitioning by a key such as `accountId` across appropriate queues, or using **single active consumer** (`x-single-active-consumer`) if supported by the queue type/version and the throughput limit is acceptable. Single active consumer picks one active consumer at a time and can fail over to another when needed; **it does not handle idempotency automatically** and cannot guarantee commit order if the app parallelizes internally without control.
 
-## 4. Mô hình nhiều queue chung một exchange: fan-out cho nhiều subscriber
+## 4. Multiple Queues Sharing One Exchange: Fan-Out to Multiple Subscribers
 
-Giả sử Order Service phát sự kiện `orders.created`. Billing Service cần tạo hóa đơn, Audit Service cần ghi dấu vết, Analytics Service cần cập nhật thống kê. **Cả ba phải biết một đơn hàng được tạo** nên mỗi service sở hữu queue riêng:
+Suppose Order Service emits `orders.created`. Billing Service needs to generate an invoice, Audit Service needs to record an audit trail, and Analytics Service needs to update statistics. **All three must know an order was created**, so each service owns its own queue:
 
-- `billing.jobs`: nhận `orders.created`.
-- `audit.jobs`: nhận các sự kiện `orders.*` (đúng một cấp sau `orders`).
-- `analytics.jobs`: nhận `orders.#` (từ 0 cấp trở lên sau `orders`).
+- `billing.jobs`: receives `orders.created`.
+- `audit.jobs`: receives `orders.*` events (exactly one level after `orders`).
+- `analytics.jobs`: receives `orders.#` (0 or more levels after `orders`).
 
-Khi publisher gửi `orders.created` vào topic exchange `orders.events`, các binding này đều khớp. RabbitMQ đưa cùng nội dung publish vào **ba queue**; mỗi queue có thể lưu/giao message theo tốc độ và chính sách riêng.
+When the publisher sends `orders.created` to topic exchange `orders.events`, all these bindings match. RabbitMQ routes the same published content into **three queues**; each queue can store/deliver messages at its own rate and policy.
 
-### Các routing key khác nhau đi đâu?
+### Where Do Different Routing Keys Go?
 
-Giả sử chỉ có ba binding trên:
+Assuming only the three bindings above exist:
 
 | Routing key | billing.jobs (`orders.created`) | audit.jobs (`orders.*`) | analytics.jobs (`orders.#`) |
 | --- | :---: | :---: | :---: |
-| `orders.created` | Có | Có | Có |
-| `orders.cancelled` | Không | Có | Có |
-| `orders.created.eu` | Không | Không | Có |
-| `payments.completed` | Không | Không | Không |
+| `orders.created` | Yes | Yes | Yes |
+| `orders.cancelled` | No | Yes | Yes |
+| `orders.created.eu` | No | No | Yes |
+| `payments.completed` | No | No | No |
 
-**Tập queue đích phụ thuộc bindings và exchange type.** Cùng tên exchange không có nghĩa mọi queue đều nhận mọi message. Với **fanout exchange**, tất cả queue bind vào fanout được xem là đích cho mỗi publish, không lọc theo routing key. Với **direct exchange**, binding key phải trùng chính xác routing key. Với **headers exchange**, broker đánh giá các điều kiện header/binding arguments tương ứng.
+**The set of destination queues depends on bindings and exchange type.** Sharing an exchange name does not mean every queue receives every message. With a **fanout exchange**, all queues bound to the fanout exchange are destinations for every publish without filtering by routing key. With a **direct exchange**, the binding key must match the routing key exactly. With a **headers exchange**, the broker evaluates header conditions/binding arguments accordingly.
 
-### Mỗi queue lưu trạng thái độc lập
+### Each Queue Stores Independent State
 
-Giả sử publisher gửi 1.000 sự kiện `orders.created` và cả ba queue đều khớp:
+Suppose a publisher sends 1,000 `orders.created` events and all three queues match:
 
-- Billing ACK nhanh, queue `billing.jobs` có thể giảm về 0.
-- Audit chậm, queue `audit.jobs` có thể còn 400 message `ready` hoặc `unacknowledged`.
-- Analytics ngừng hoạt động, queue `analytics.jobs` có thể tích đủ 1.000 message chờ nếu queue còn tồn tại, không có message trước đó và không áp dụng TTL/limit/drop.
+- Billing ACKs quickly; `billing.jobs` may drop back to 0.
+- Audit is slow; `audit.jobs` may still hold 400 `ready` or `unacknowledged` messages.
+- Analytics stops running; `analytics.jobs` can accumulate all 1,000 waiting messages if the queue still exists, had no prior messages, and no TTL/limit/drop applies.
 
-Con số là ví dụ minh họa; **không phải cùng một backlog được chia đều cho ba queue**. Một queue hỏng/chậm có thể không chặn trực tiếp ACK của queue khác; nhưng tất cả vẫn chia sẻ **tài nguyên broker/cluster** và một queue backlog quá lớn vẫn có thể gây memory/disk alarm, ảnh hưởng publisher hoặc toàn node.
+These numbers are illustrative; **the same backlog is not being split across three queues**. One broken/slow queue may not directly block another queue's ACKs; however, all queues still share **broker/cluster resources**, and an overly large backlog in one queue can trigger memory/disk alarms, affecting publishers or the whole node.
 
-### Một queue có hai binding đều khớp thì sao?
+### What If One Queue Has Two Matching Bindings?
 
-Ví dụ `analytics.jobs` được bind vào cùng exchange bằng `orders.#` **và** `orders.created`. Cùng một lần publish `orders.created` có hai đường binding khớp tới **cùng queue**. RabbitMQ không vì thế enqueue hai bản message vào **cùng queue** chỉ do hai binding khớp. Ngược lại, nếu có **hai queue khác nhau**, mỗi queue phù hợp nhận bản riêng.
+Suppose `analytics.jobs` is bound to the same exchange using both `orders.#` **and** `orders.created`. A single publish of `orders.created` has two matching binding paths to the **same queue**. RabbitMQ does not enqueue two copies into the **same queue** simply because two bindings match. Conversely, if there are **two different queues**, each matching queue receives its own copy.
 
-Điểm này khác tình huống publisher thực hiện **hai lần publish** hoặc consumer nhận lại message chưa ACK: đó là những nguồn tạo message/delivery trùng riêng biệt, vẫn cần idempotency.
+This differs from a publisher performing **two separate publishes** or a consumer receiving a redelivery of an unacked message: those are separate sources of duplicate messages/deliveries, so idempotency is still needed.
 
-## 5. Hai mô hình có thể kết hợp
+## 5. Both Patterns Can Be Combined
 
-Một kiến trúc phổ biến là **một exchange có nhiều queue**, còn **mỗi queue có nhiều consumer cùng nhiệm vụ**.
+A common architecture is **one exchange with multiple queues**, while **each queue has multiple consumers sharing the same task**.
 
 ```mermaid
 flowchart LR
@@ -183,17 +183,17 @@ flowchart LR
     AQ --> A2["Audit worker 2"]
 ```
 
-Một event `orders.created` được route đến **cả `billing.jobs` và `audit.jobs`**. Sau đó trong nhóm Billing, một trong ba worker nhận delivery từ `billing.jobs`; trong nhóm Audit, một trong hai worker nhận delivery từ `audit.jobs`. **Cả hai nhóm xử lý cùng event nhưng thực hiện hai trách nhiệm khác nhau.**
+An `orders.created` event is routed to **both `billing.jobs` and `audit.jobs`**. Then within the Billing group, one of the three workers receives the delivery from `billing.jobs`; within the Audit group, one of the two workers receives the delivery from `audit.jobs`. **Both groups process the same event, but carry out two different responsibilities.**
 
-Chọn topology theo **đơn vị sở hữu nghiệp vụ**:
+Choose topology by **business ownership unit**:
 
-- Các instance Billing nên dùng chung queue Billing để một nghiệp vụ Billing không được xử lý đồng thời như ba job khác nhau chỉ vì chạy ba instance.
-- Audit nên có queue riêng, bởi Billing ACK thành công không thay thế việc Audit cần thấy và xử lý sự kiện.
-- Khi cần triển khai service mới `Notification`, tạo queue Notification và binding phù hợp thay vì thêm Notification consumer vào queue Billing. Nếu dùng chung queue Billing, hai loại service sẽ **cạnh tranh**, dẫn đến chỉ một trong hai nhận mỗi event.
+- Billing instances should share the Billing queue so one Billing operation is not processed simultaneously as three separate jobs just because three instances are running.
+- Audit should have its own queue, because Billing ACKing successfully does not replace Audit needing to observe and process the event.
+- When deploying a new `Notification` service, create a Notification queue and matching binding instead of adding a Notification consumer to the Billing queue. Sharing the Billing queue would make the two service types **compete**, so only one of them would receive each event.
 
-## 6. Ví dụ RabbitMQ Java Client: khai báo hai queue và nhiều consumer
+## 6. RabbitMQ Java Client Example: Declaring Two Queues and Multiple Consumers
 
-Mẫu sau minh họa **khai báo topology** một topic exchange với hai queue. Nó chạy trên broker thử nghiệm có AMQP 0-9-1 và tài khoản đủ quyền `configure`/`write`/`read`. Để tránh xung đột với tài nguyên production, hãy chọn vhost/names riêng khi thực hành.
+The sample below illustrates **declaring a topology** with one topic exchange and two queues. It runs on a test broker supporting AMQP 0-9-1 and an account with sufficient `configure`/`write`/`read` permissions. To avoid conflicting with production resources, choose separate vhosts/names when practicing.
 
 ```java
 import com.rabbitmq.client.AMQP;
@@ -207,7 +207,7 @@ import java.nio.charset.StandardCharsets;
 public class MultiQueuePublisher {
     public static void main(String[] args) throws Exception {
         ConnectionFactory factory = new ConnectionFactory();
-        factory.setHost("localhost"); // Thay host/credentials/TLS/vhost phù hợp.
+        factory.setHost("localhost"); // Adjust host/credentials/TLS/vhost as needed.
 
         try (Connection connection = factory.newConnection();
              Channel channel = connection.createChannel()) {
@@ -239,55 +239,55 @@ public class MultiQueuePublisher {
 }
 ```
 
-Mã sử dụng **Java text block** (Java 15 trở lên) và thư viện RabbitMQ Java Client. Nếu dự án chạy phiên bản Java cũ hơn, thay text block bằng chuỗi JSON thông thường.
+The code uses a **Java text block** (Java 15+) and the RabbitMQ Java Client library. If the project runs an older Java version, replace the text block with a standard JSON string.
 
-Điểm cần hiểu:
+Points to understand:
 
-1. `exchangeDeclare` tạo/chứng thực exchange; `queueDeclare` tạo/chứng thực queue theo các thuộc tính. Cùng tên tài nguyên mà khai báo khác thuộc tính có thể bị `406 PRECONDITION_FAILED`.
-2. Hai `queueBind` khiến message `orders.created` được route vào **hai queue**, không phải hai bản trong một queue.
-3. `deliveryMode(2)` mô tả yêu cầu xử lý message persistent; còn độ bền thực tế cần xét durable queue, loại queue, lưu trữ và confirm.
-4. `confirmSelect` và `waitForConfirmsOrDie` kiểm tra kết quả publish theo cơ chế confirm, **không xác nhận hai consumer đã xử lý**.
-5. Ví dụ dùng `mandatory=false` cho ngắn gọn. Với publish production cần phát hiện message không route đến queue nào, cấu hình `mandatory=true` cùng **return listener/callback** và publisher confirms. `basic.return` có thể xảy ra ngay cả khi broker gửi confirm cho publish.
+1. `exchangeDeclare` creates/verifies the exchange; `queueDeclare` creates/verifies queues with the given attributes. Declaring an existing resource name with different attributes can raise `406 PRECONDITION_FAILED`.
+2. Two `queueBind` calls cause `orders.created` to be routed into **two queues**, not two copies in one queue.
+3. `deliveryMode(2)` requests persistent message handling; actual durability also depends on durable queues, queue type, storage, and confirms.
+4. `confirmSelect` and `waitForConfirmsOrDie` check publish results via confirms, **not whether both consumers processed it**.
+5. The example uses `mandatory=false` for brevity. For production publishes needing detection of messages routed to no queue, configure `mandatory=true` with a **return listener/callback** and publisher confirms. `basic.return` can still happen even when the broker sends a confirm for the publish.
 
-### Các consumer cạnh tranh trên cùng queue
+### Competing Consumers on the Same Queue
 
-Chạy nhiều instance của **cùng chương trình** subscribe `billing.jobs`, mỗi instance mở connection/channel phù hợp. Phần callback minh họa quy tắc ACK:
+Run multiple instances of the **same program** subscribing to `billing.jobs`, with each instance opening its own managed connection/channel. The callback illustrates ACK rules:
 
 ```java
-// Mỗi worker tạo channel riêng từ connection mà worker quản lý.
+// Each worker creates its own channel from a connection managed by the worker.
 channel.basicQos(10);
 boolean autoAck = false;
 
 channel.basicConsume("billing.jobs", autoAck, (consumerTag, delivery) -> {
     long deliveryTag = delivery.getEnvelope().getDeliveryTag();
     try {
-        // Phải tự triển khai: xác thực schema, kiểm tra eventId trùng,
-        // commit nghiệp vụ trước khi gửi ACK.
+        // Must implement yourself: validate schema, check duplicate eventId,
+        // commit business transaction before sending ACK.
         processIdempotently(delivery.getBody());
         channel.basicAck(deliveryTag, false);
     } catch (InvalidMessageException invalid) {
-        // Message cố định không hợp lệ: không requeue nóng.
-        // Đi DLX nếu queue được cấu hình tương ứng.
+        // Permanently invalid message: do not hot-requeue.
+        // Goes to DLX if the queue is configured accordingly.
         channel.basicNack(deliveryTag, false, false);
     } catch (TransientProcessingException retryable) {
-        // Ví dụ chọn tạm thời không requeue trực tiếp để tránh hot loop.
-        // Hệ thống thực phải có retry/DLX/quarantine đã thiết kế.
+        // Example chooses not to requeue immediately to avoid a hot loop.
+        // Real systems must have designed retry/DLX/quarantine.
         channel.basicNack(deliveryTag, false, false);
     }
 }, consumerTag -> {
-    // Callback khi consumer bị hủy.
+    // Callback when consumer is cancelled.
 });
 ```
 
-Đoạn callback chỉ minh họa **luồng điều khiển**, cần định nghĩa `processIdempotently`, `InvalidMessageException` và `TransientProcessingException` ở code nghiệp vụ. Phải cấu hình DLX/retry đúng để `requeue=false` không vô tình làm mất message cần retry. Mỗi delivery tag có **phạm vi channel**: không ACK delivery của channel A trên channel B, không ACK lại tag đã ACK. Trong Java Client, tránh chia sẻ một `Channel` không được quản lý đồng bộ giữa nhiều publisher thread.
+This callback only illustrates **control flow**; `processIdempotently`, `InvalidMessageException`, and `TransientProcessingException` must be defined in business code. Proper DLX/retry must be configured so `requeue=false` does not accidentally drop messages needing retry. Each delivery tag is **channel-scoped**: never ACK a delivery from channel A on channel B, and never ACK an already-ACKed tag. In Java Client, avoid sharing an unsynchronized `Channel` across multiple concurrent publisher threads.
 
-Khi chạy ba process worker giống nhau, mỗi process dùng `basicConsume("billing.jobs", ...)`; RabbitMQ sẽ coi đó là ba consumer của **cùng một queue**. Nếu chạy Audit worker, nó phải subscribe `audit.jobs`, không subscribe `billing.jobs`.
+When three identical worker processes run, each calls `basicConsume("billing.jobs", ...)`; RabbitMQ treats them as three consumers on **the same queue**. If an Audit worker runs, it must subscribe to `audit.jobs`, not `billing.jobs`.
 
-## 7. Cấu hình bằng Spring AMQP
+## 7. Configuration with Spring AMQP
 
-Trong Spring Boot, `RabbitTemplate` giúp publish; `Queue`, `TopicExchange`, `Binding` và `RabbitAdmin` hỗ trợ khai báo topology; `@RabbitListener` đăng ký consumer. Hai mô hình thể hiện rõ trong cấu hình:
+In Spring Boot, `RabbitTemplate` helps publish; `Queue`, `TopicExchange`, `Binding`, and `RabbitAdmin` support declaring topology; `@RabbitListener` registers consumers. Both patterns show clearly in the configuration:
 
-### 7.1. Hai queue được bind cùng một topic exchange
+### 7.1. Two Queues Bound to the Same Topic Exchange
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -337,9 +337,9 @@ class OrderRoutingConfiguration {
 }
 ```
 
-Nếu Spring có `RabbitAdmin` tự khai báo đúng cấu hình, các bean topology sẽ được dùng để khai báo exchange, queue và binding. Trong môi trường nhiều service, hãy thống nhất **một nguồn định nghĩa topology chính thức** hoặc cùng dùng contract giống nhau; khai báo queue trùng tên nhưng khác `durable`/arguments có thể gây `406 PRECONDITION_FAILED`.
+If Spring has `RabbitAdmin` auto-declaration properly configured, the topology beans are used to declare the exchange, queues, and bindings. In a multi-service environment, standardize on **one authoritative topology definition source** or share the exact same contract; declaring the same queue name with different `durable`/arguments can trigger `406 PRECONDITION_FAILED`.
 
-### 7.2. Ba instance Billing tiêu thụ chung queue
+### 7.2. Three Billing Instances Consuming a Shared Queue
 
 ```java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -356,16 +356,16 @@ class BillingJobListener {
 
     @RabbitListener(queues = "billing.jobs", concurrency = "3")
     public void handleBillingEvent(String json) {
-        // Cần parse/validate JSON, kiểm tra eventId,
-        // commit giao dịch và xử lý lỗi theo chính sách đã thống nhất.
+        // Must parse/validate JSON, check eventId,
+        // commit transaction, and handle errors per agreed policy.
         billingService.processIdempotently(json);
     }
 }
 ```
 
-Với một application instance, `concurrency="3"` yêu cầu listener container tạo số consumer song song theo cấu hình hỗ trợ. Nếu triển khai **ba pod**, mỗi pod cũng có `concurrency="3"`, tổng cộng có thể có **chín consumer** cùng queue `billing.jobs`. Điều này tăng tính song song nhưng cũng có thể gây vượt giới hạn database/HTTP downstream. Cần tính đồng thời **số replica × concurrency × prefetch** và đo hiệu quả thực tế.
+Within one application instance, `concurrency="3"` tells the listener container to create concurrent consumers per supported settings. If **three pods** are deployed, each with `concurrency="3"`, a total of **nine consumers** can share queue `billing.jobs`. That boosts parallelism but can also overwhelm downstream databases/HTTP APIs. Always calculate **replicas × concurrency × prefetch** and measure actual performance.
 
-Audit có listener riêng:
+Audit has its own listener:
 
 ```java
 @Component
@@ -383,9 +383,9 @@ class AuditEventListener {
 }
 ```
 
-`BillingService` và `AuditService` là lớp nghiệp vụ người học tự triển khai. Hai listener này không có nghĩa Billing/Audit phải nằm trong cùng JVM; thông thường chúng thuộc **hai dịch vụ triển khai độc lập**. Code chỉ ghép trong một ví dụ để thấy rõ mối quan hệ giữa queue và consumer.
+`BillingService` and `AuditService` are business classes implemented by the learner. Having two listeners does not imply Billing and Audit belong in the same JVM; normally they are **two independently deployed services**. Placing them together in one example merely shows the relationship between queues and consumers.
 
-### 7.3. Prefetch và ACK trong Spring AMQP
+### 7.3. Prefetch and ACK in Spring AMQP
 
 ```yaml
 spring:
@@ -399,170 +399,170 @@ spring:
     publisher-returns: true
 ```
 
-Đây là ví dụ cấu hình chung, cần chỉnh theo Spring Boot/Spring AMQP phiên bản đang dùng. `acknowledge-mode: auto` của Spring **không phải AMQP `autoAck=true`**: container thường ACK sau khi listener hoàn thành thành công, còn lỗi sẽ được xử lý theo cấu hình container/error handler. Nếu chọn `MANUAL`, chính ứng dụng phải gửi `basicAck/basicNack` trên đúng channel và đúng delivery tag.
+This is a generic configuration example; adjust it to match your Spring Boot/Spring AMQP version. Spring's `acknowledge-mode: auto` **is not AMQP `autoAck=true`**: the container typically ACKs after the listener completes normally, while errors are handled by container/error-handler configuration. With `MANUAL`, the application itself must invoke `basicAck/basicNack` on the right channel and delivery tag.
 
-`publisher-confirm-type: correlated` không tự tạo queue hoặc đảm bảo consumer đã commit. Muốn biết publish không route được, cần cấu hình mandatory returns và callback xử lý phù hợp.
+`publisher-confirm-type: correlated` does not create queues or guarantee consumers have committed. To detect unroutable publishes, configure mandatory returns and an appropriate return handler callback.
 
-## 8. Điều gì xảy ra khi consumer hoặc queue gặp lỗi?
+## 8. What Happens When a Consumer or Queue Fails?
 
-### 8.1. Một consumer trong nhóm worker bị mất connection
+### 8.1. One Consumer in a Worker Group Loses Connection
 
-Giả sử có ba Billing consumer trên `billing.jobs`. Khi một consumer mất connection:
+Suppose three Billing consumers read `billing.jobs`. When one consumer loses its connection:
 
-- Broker dừng giao mới cho consumer đó; các consumer khác còn khỏe có thể tiếp tục nhận việc từ queue.
-- Delivery chưa được broker ghi nhận ACK trên connection/channel bị mất có thể được **redeliver**.
-- Message đã được xử lý ở database nhưng ACK bị mất có thể được xử lý lại bởi consumer khác, vì vậy cần **idempotency**.
-- Nếu toàn bộ consumer Billing đều mất, queue tiếp tục giữ backlog theo chính sách lưu trữ/TTL/length limit, còn Audit queue có thể vẫn hoạt động.
+- The broker stops handing new deliveries to that consumer; other healthy consumers can keep taking work from the queue.
+- Deliveries whose ACKs were not recorded by the broker before the connection/channel closed can be **redelivered**.
+- Messages already processed in the database whose ACKs were lost can be processed again by another consumer, hence the need for **idempotency**.
+- If all Billing consumers go down, the queue retains its backlog per storage/TTL/length-limit policies, while the Audit queue can continue operating.
 
-Với một queue, **thêm consumer giúp tăng khả năng tiếp tục xử lý khi worker hỏng** nhưng không thay thế replication của queue hoặc khôi phục dữ liệu khi node chứa queue gặp sự cố.
+On one queue, **adding consumers increases processing continuity when a worker crashes**, but does not replace queue replication or data recovery if the node hosting the queue fails.
 
-### 8.2. Một queue subscriber tạm ngừng tiêu thụ
+### 8.2. One Subscriber Queue Pauses Consumption
 
-Nếu Audit consumer dừng, message vẫn có thể được route vào `audit.jobs` nếu queue còn tồn tại và binding khớp. Billing tiếp tục ACK trên `billing.jobs`. Tuy nhiên, audit backlog tăng dần và có thể chạm giới hạn queue hoặc resource alarm của node. Cần quản lý **TTL, giới hạn backlog, memory/disk monitoring và khả năng drain** của từng queue subscriber.
+If the Audit consumer stops, messages can still be routed to `audit.jobs` as long as the queue exists and bindings match. Billing keeps ACKing on `billing.jobs`. However, the audit backlog grows and may hit queue limits or node resource alarms. Manage **TTL, backlog limits, memory/disk monitoring, and drain capability** per subscriber queue.
 
-Một queue `autoDelete` hoặc `exclusive` có vòng đời khác queue durable bình thường; **không dùng queue tạm** nếu subscriber cần bắt kịp sự kiện phát sinh trong thời gian offline mà không có cơ chế khác.
+An `autoDelete` or `exclusive` queue has a different lifecycle than a standard durable queue; **do not use temporary queues** if a subscriber must catch up on events emitted while offline without another mechanism.
 
-### 8.3. Dead-letter và retry theo từng queue
+### 8.3. Dead-Letter and Retry Per Queue
 
-RabbitMQ chỉ dead-letter message từ **queue** khi điều kiện tương ứng xảy ra, chẳng hạn consumer reject với `requeue=false` hoặc TTL/length/delivery-limit theo cấu hình. Vì Billing và Audit dùng queue riêng, mỗi queue có thể có **dead-letter exchange**, retry policy và lịch xử lý khác nhau.
+RabbitMQ only dead-letters messages from a **queue** when relevant conditions occur, such as a consumer rejecting with `requeue=false` or TTL/length/delivery-limit rules per configuration. Because Billing and Audit use separate queues, each queue can have its own **dead-letter exchange**, retry policy, and handling schedule.
 
-Ví dụ:
+For example:
 
-- Billing không thể truy cập database: retry có kiểm soát, tránh hot loop.
-- Audit gặp schema sai: đưa vào DLQ/quarantine riêng để điều tra.
-- Billing ACK thành công không khiến lỗi Audit tự được khắc phục và cũng không xóa message khỏi Audit queue.
+- Billing cannot reach its database: controlled retry, avoiding a hot loop.
+- Audit encounters invalid schema: send to a dedicated DLQ/quarantine for investigation.
+- Billing ACKing successfully does not fix Audit's error and does not remove messages from the Audit queue.
 
-**Đừng nhầm việc một exchange route tới nhiều queue với việc broker tự retry cho mọi queue.** Routing xảy ra khi publish; retry/redelivery xảy ra theo kết quả delivery hoặc policy của từng queue.
+**Do not confuse an exchange routing to multiple queues with the broker automatically retrying across queues.** Routing happens at publish time; retry/redelivery happens per queue's delivery results or policies.
 
-### 8.4. Publisher confirm khác consumer ACK
+### 8.4. Publisher Confirm Differs from Consumer ACK
 
-| Tín hiệu | Thời điểm và bên phát | Cho biết điều gì? | Không bảo đảm |
+| Signal | Timing and sender | What it indicates | Does not guarantee |
 | --- | --- | --- | --- |
-| Publisher confirm | Broker → channel publisher | Kết quả broker xử lý publish theo semantics của queue/đường dữ liệu | Mọi consumer ở mọi queue đã hoàn tất |
-| `basic.return` khi mandatory | Broker → publisher | Message không route được tới queue theo điều kiện mandatory | Consumer đã xử lý nghiệp vụ |
-| Consumer ACK | Consumer → broker | Delivery tương ứng trên một queue đã được consumer xác nhận | Delivery ở queue khác cũng đã ACK |
-| Consumer NACK/reject | Consumer → broker | Consumer từ chối delivery với lựa chọn requeue hoặc không | Message tự động đến DLQ nếu không có DLX/binding phù hợp |
+| Publisher confirm | Broker → publisher channel | Result of broker handling the publish per queue/data-path semantics | All consumers on all queues have finished |
+| `basic.return` when mandatory | Broker → publisher | Message could not be routed to a queue per mandatory conditions | Consumer completed business processing |
+| Consumer ACK | Consumer → broker | That delivery on one queue was acknowledged by the consumer | Deliveries in other queues were also ACKed |
+| Consumer NACK/reject | Consumer → broker | Consumer rejected delivery with requeue or non-requeue option | Message automatically reaches a DLQ if no matching DLX/binding exists |
 
-Một lần publish fan-out tới ba queue có thể nhận **một dòng publisher confirm theo publish**, thay vì ba xác nhận nghiệp vụ của ba consumer. Muốn biết cả Billing, Audit, Analytics đã xử lý xong, ứng dụng phải thiết kế **theo dõi kết quả nghiệp vụ** riêng cho từng subscriber; publisher confirm không cung cấp “business completion barrier”.
+One fan-out publish to three queues can yield **one publisher confirm stream per publish**, rather than three business confirmations from three consumers. To know whether Billing, Audit, and Analytics have all completed, the application must implement **business completion tracking** per subscriber; publisher confirms do not provide a "business completion barrier".
 
-## 9. Hiệu năng, thứ tự, quorum queue và vận hành cụm
+## 9. Performance, Ordering, Quorum Queues, and Cluster Operations
 
-### 9.1. Tăng consumer và tăng queue có chi phí khác nhau
+### 9.1. Adding Consumers and Adding Queues Have Different Costs
 
-**Tăng consumer cùng queue** thường tăng khả năng xử lý đồng thời và số connection/channel/consumer; queue vẫn cần phục vụ nhiều delivery trên đường dữ liệu của nó. Khi queue leader, disk, network hoặc downstream bị nghẽn, tăng worker có thể không giúp thêm.
+**Adding consumers to one queue** generally increases concurrency and connection/channel/consumer counts; the queue still serves deliveries along its own data path. When the queue leader, disk, network, or downstream service is bottlenecked, adding workers may not help further.
 
-**Tăng queue cùng exchange** tạo thêm bản message lưu/giao cho mỗi binding khớp, nghĩa là tăng message count, ổ đĩa, replication traffic và các consumer riêng. Điều này cho phép cô lập nhu cầu Billing/Audit/Analytics, nhưng có thể làm tăng tải RabbitMQ. Không nên tạo một queue cho **mỗi instance** của cùng một dịch vụ khi mục tiêu chỉ là chia việc, bởi như vậy mỗi instance có thể xử lý cùng event một lần.
+**Adding queues to one exchange** creates extra stored/delivered message copies for each matching binding, increasing message counts, disk usage, replication traffic, and dedicated consumers. This isolates Billing/Audit/Analytics needs, but increases RabbitMQ load. Do not create one queue **per instance** of the same service when the goal is simply sharing work, because each instance would process the same event once.
 
-### 9.2. Một queue và thứ tự xử lý
+### 9.2. One Queue and Processing Order
 
-Nếu yêu cầu **đơn hàng cùng `orderId` phải xử lý đúng thứ tự**, nhiều consumer trên cùng queue có thể gây tranh chấp. Dù queue giao M1 trước M2, M2 vẫn có thể hoàn thành sớm. Biện pháp có thể gồm single active consumer, prefetch được kiểm soát, partition theo khóa nghiệp vụ và kiểm tra version/sequence trên consumer.
+If orders with the same `orderId` must be **processed strictly in order**, multiple consumers on the same queue can race. Even if the queue delivers M1 before M2, M2 can still finish first. Mitigations may include single active consumer, controlled prefetch, partitioning by business key, and checking version/sequence in the consumer.
 
-Trong mô hình **nhiều queue**, Billing và Analytics có thể nhìn cùng event nhưng hoàn tất **ở thời điểm khác nhau**. Không có thứ tự toàn cục giữa các queue; tránh thiết kế trong đó Audit bắt buộc ghi xong trước khi Billing tiếp tục chỉ bằng việc hai queue cùng nhận một event.
+In the **multiple queues** model, Billing and Analytics may see the same event yet finish **at different times**. There is no global order across queues; avoid designs that assume Audit finishes writing before Billing proceeds merely because both queues received the same event.
 
-### 9.3. Cluster không đồng nghĩa mọi queue có bản sao dữ liệu
+### 9.3. A Cluster Does Not Automatically Replicate Every Queue's Data
 
-RabbitMQ cluster gồm nhiều node và chia sẻ thông tin topology theo kiến trúc broker, nhưng dữ liệu message **không tự nhân bản tới mọi node** chỉ vì có nhiều node.
+A RabbitMQ cluster spans multiple nodes and shares topology metadata across the broker architecture, yet message data is **not automatically replicated to every node** just because multiple nodes exist.
 
-- **Classic queue** thông thường lưu dữ liệu của queue tại một node theo triển khai và cấu hình liên quan.
-- **Quorum queue** dùng replication/đồng thuận Raft giữa các thành viên, cần **đa số thành viên** hoạt động cho các thao tác yêu cầu quorum; có chi phí CPU/network/disk khác classic queue.
-- **Thêm consumer** không biến classic queue thành replicated queue.
-- **Thêm nhiều queue cùng exchange** không làm các queue đó tự chia sẻ cùng một bản dữ liệu replicated.
+- **Classic queues** normally store queue data on a single node depending on deployment and related settings.
+- **Quorum queues** use Raft replication/consensus among members, requiring a **majority of members** online for quorum operations; they carry different CPU/network/disk costs than classic queues.
+- **Adding consumers** does not turn a classic queue into a replicated queue.
+- **Adding multiple queues on one exchange** does not make those queues share a single replicated dataset.
 
-Ví dụ Billing dùng quorum queue ba thành viên và Audit dùng classic queue. Khi một node lỗi, **khả năng phục vụ của hai queue có thể khác nhau**. Cần quan sát leader, vị trí thành viên, quorum health, disk alarms và trạng thái reconnect, thay vì chỉ kiểm tra số consumer.
+For example, suppose Billing uses a three-member quorum queue and Audit uses a classic queue; if one node fails, **the availability of the two queues can differ**. Monitor leaders, member placement, quorum health, disk alarms, and reconnect state instead of checking only consumer counts.
 
-### 9.4. Bảo mật và phạm vi nhận dữ liệu
+### 9.4. Security and Data Exposure Scope
 
-Một binding mới đến queue Audit có thể khiến **thêm nhóm người/dịch vụ tiếp cận body và headers** của event. Không gửi mật khẩu, token hoặc dữ liệu cá nhân không cần thiết vào message; tách user/vhost/permissions theo yêu cầu và giới hạn quyền `configure`, `write`, `read` phù hợp.
+A new binding to an Audit queue can expose message bodies and headers to **another team or service**. Do not send passwords, tokens, or unnecessary personal data in messages; separate users/vhosts/permissions as required and restrict `configure`, `write`, and `read` permissions appropriately.
 
-Đặc biệt, một fanout exchange có thể khiến mọi queue đã bind nhận **tất cả message**, kể cả sự kiện không thuộc phạm vi xử lý dự kiến. Nếu dữ liệu có độ nhạy cao, dùng topic/direct với binding chặt chẽ, kiểm tra contract trước khi thêm subscriber và bảo vệ DLQ, log, backup của từng queue.
+In particular, a fanout exchange can send **all messages** to every bound queue, including events outside an intended processing scope. For sensitive data, use topic/direct with tight bindings, verify contracts before adding subscribers, and protect each queue's DLQ, logs, and backups.
 
-## 10. Runbook quan sát topology và xử lý sự cố
+## 10. Runbook for Observing Topology and Troubleshooting
 
-Các lệnh sau chạy tại môi trường có RabbitMQ CLI và quyền phù hợp:
+Run these commands in an environment with RabbitMQ CLI and appropriate permissions:
 
 ```bash
-# Danh sách exchange và loại exchange trong vhost mặc định.
+# List exchanges and types in the default vhost.
 rabbitmqctl list_exchanges -p / name type durable
 
-# Kiểm tra source, destination và routing key của binding.
+# Inspect binding sources, destinations, and routing keys.
 rabbitmqctl list_bindings -p / source_name destination_name destination_kind routing_key
 
-# Đếm backlog và consumer của TỪNG queue.
+# Count backlog and consumers for EACH queue.
 rabbitmqctl list_queues -p / name messages_ready messages_unacknowledged consumers
 
-# Kiểm tra kết nối và số channel.
+# Inspect connections and channel counts.
 rabbitmqctl list_connections name state channels
 
-# Kiểm tra node/cluster khi có lỗi tải hoặc failover.
+# Inspect node/cluster status during load issues or failover.
 rabbitmq-diagnostics status
 rabbitmqctl cluster_status
 ```
 
-Các cột CLI có thể thay đổi theo RabbitMQ release; hãy đối chiếu lệnh của phiên bản đang chạy. Công cụ Management (nếu được bật) có thể hiển thị số consumer, queue depth, throughput, bindings, redelivery và resource alarms. **Không cần đọc toàn bộ payload production** chỉ để xác định số queue hay số consumer.
+CLI columns can vary across RabbitMQ releases; verify against the commands for your running version. The Management UI (if enabled) displays consumer counts, queue depth, throughput, bindings, redeliveries, and resource alarms. **You do not need to read production payloads** just to inspect queue or consumer counts.
 
-### Khi publisher gửi nhưng Billing không nhận
+### When the Publisher Sends but Billing Does Not Receive
 
-1. Xác định publisher gửi đúng **exchange**, **routing key** và **vhost** chưa.
-2. Đọc loại exchange và **binding tới `billing.jobs`**. Với topic, kiểm tra `orders.*` khác `orders.#`.
-3. Kiểm tra `billing.jobs` có tồn tại, có consumer, có backlog `ready` hay `unacknowledged`.
-4. Kiểm tra listener log, decode/validation, ACK, DLQ/retry. Một queue có `messages_ready=0` có thể là do consumer xử lý rất nhanh.
-5. Kiểm tra publisher return và confirms: không nên suy ra routing thành công chỉ vì method publish trả về.
+1. Verify the publisher used the right **exchange**, **routing key**, and **vhost**.
+2. Check the exchange type and **bindings to `billing.jobs`**. With topic, remember `orders.*` differs from `orders.#`.
+3. Verify `billing.jobs` exists, has consumers, and check `ready` or `unacknowledged` backlog.
+4. Check listener logs, decoding/validation, ACKs, and DLQ/retries. A queue showing `messages_ready=0` may simply mean consumers process very quickly.
+5. Check publisher returns and confirms: do not conclude routing succeeded simply because the publish method returned.
 
-### Khi mỗi instance xử lý cùng event, dù mong mỗi event chỉ một worker xử lý
+### When Every Instance Processes the Same Event Despite Expecting Only One Worker to Handle Each
 
-Kiểm tra các instance có **đang subscribe các queue riêng** cùng bind tới exchange không. Nếu mỗi pod tạo `billing.jobs.pod-1`, `billing.jobs.pod-2`, `billing.jobs.pod-3` và ba queue đều nhận `orders.created`, thì **đây là fan-out tới ba queue**, không phải competing consumers.
+Check whether instances are **subscribing to separate queues** all bound to the exchange. If each pod creates `billing.jobs.pod-1`, `billing.jobs.pod-2`, `billing.jobs.pod-3` and all three queues receive `orders.created`, then **this is fan-out to three queues**, not competing consumers.
 
-Giải pháp thường là để tất cả Billing instance subscribe **cùng một queue ổn định** `billing.jobs`; vẫn cần idempotency vì redelivery/publisher retry.
+The usual fix is to have all Billing instances subscribe to **one stable shared queue** `billing.jobs`; idempotency is still required for redelivery/publisher retries.
 
-### Khi một queue đầy làm cả broker chậm
+### When One Full Queue Slows Down the Entire Broker
 
-Với nhiều queue subscriber, một queue tồn đọng có thể làm tăng disk/memory pressure, áp dụng flow control hoặc gây resource alarms. Xác định queue có tốc độ publish lớn hơn tốc độ ACK, queue nào thiếu consumer, queue nào có `unacknowledged` tăng, và policy TTL/length phù hợp. Có thể cần scale đúng nhóm consumer, tối ưu downstream hoặc áp dụng giới hạn tải, không mặc định thêm queue sẽ giải quyết nghẽn.
+With multiple subscriber queues, one backed-up queue can increase disk/memory pressure, trigger flow control, or raise resource alarms. Identify which queue has publish rate exceeding ACK rate, lacks consumers, or has growing `unacknowledged`, and check appropriate TTL/length policies. You may need to scale that specific consumer group, optimize downstream calls, or enforce load limits—do not assume adding more queues solves congestion.
 
-## 11. Chọn topology bằng một số tình huống
+## 11. Choosing a Topology Across Scenarios
 
-| Nhu cầu | Topology thường phù hợp | Lý do |
+| Requirement | Typically suitable topology | Reason |
 | --- | --- | --- |
-| 8 worker xử lý các job tạo thumbnail giống nhau | **Một queue, 8 consumer** | Mỗi job thường chỉ cần một worker xử lý tại một thời điểm |
-| Billing, Audit và Analytics đều cần event đơn hàng | **Ba queue cùng exchange**, mỗi nhóm có consumer riêng | Mỗi subscriber cần nhận và ACK độc lập |
-| Billing cần tăng từ 2 lên 6 pod | Giữ **một queue Billing**, tăng consumer | Scale năng lực xử lý mà không fan-out sáu lần |
-| Notification cần theo dõi `orders.created` mà không ảnh hưởng Billing | **Queue Notification mới**, binding thích hợp | Thêm trách nhiệm độc lập |
-| Cần xử lý sự kiện theo thứ tự từng tài khoản | Partition theo khóa / single active consumer hoặc kiểm soát concurrency | Giảm race condition và bảo vệ thứ tự theo hợp đồng |
-| Audit có nguy cơ backlog lớn hơn các nhóm khác | Queue Audit riêng, giới hạn backlog và scale Audit | Cô lập tốc độ xử lý và chính sách retry/DLQ |
-| Cần chịu lỗi node khi lưu tác vụ quan trọng | Chọn loại queue phù hợp, ví dụ **quorum queue** | Năng lực chịu lỗi dữ liệu được xác định ở tầng queue, không chỉ số worker |
+| 8 workers processing identical thumbnail jobs | **One queue, 8 consumers** | Each job normally needs only one worker at a time |
+| Billing, Audit, and Analytics all need order events | **Three queues on one exchange**, each with its own consumers | Each subscriber needs independent receipt and ACK |
+| Billing needs to scale from 2 to 6 pods | Keep **one Billing queue**, add consumers | Scale processing capacity without six-fold fan-out |
+| Notification needs to track `orders.created` without affecting Billing | **New Notification queue**, appropriate binding | Add an independent responsibility |
+| Need per-account ordered event processing | Partition by key / single active consumer or control concurrency | Reduce race conditions and protect contract ordering |
+| Audit risks larger backlogs than other groups | Separate Audit queue, cap backlog, and scale Audit | Isolate processing rate and retry/DLQ policies |
+| Need node fault tolerance for critical tasks | Choose suitable queue type, e.g., **quorum queue** | Data fault tolerance is decided at the queue layer, not worker count |
 
-## 12. Bài tập tình huống
+## 12. Scenario Exercises
 
-**Tình huống A — Ba pod Billing:** ba pod cùng gọi `basicConsume("billing.jobs", false, ...)`. Order Service publish một event và binding đưa message tới `billing.jobs`. Có bao nhiêu queue nhận message? Có bao nhiêu pod thường xử lý một delivery? Nếu pod đang xử lý bị mất kết nối trước ACK, điều gì có thể xảy ra?
+**Scenario A — Three Billing pods:** three pods call `basicConsume("billing.jobs", false, ...)`. Order Service publishes an event and a binding routes it to `billing.jobs`. How many queues receive the message? How many pods normally process one delivery? If the processing pod disconnects before ACK, what can happen?
 
-**Tình huống B — Ba queue Billing:** mỗi pod Billing có queue riêng và cả ba queue bind với routing key `orders.created`. Tại sao một event được xử lý tại cả ba pod? Nên đổi gì nếu yêu cầu là “mỗi event tạo hóa đơn đúng một lần ở cấp nghiệp vụ”?
+**Scenario B — Three Billing queues:** each Billing pod has its own queue and all three bind with routing key `orders.created`. Why is one event processed by all three pods? What should change if the requirement is "each event creates an invoice once at the business level"?
 
-**Tình huống C — Audit chậm:** Billing ACK xong 10.000 event, Audit không có consumer trong một giờ. Backlog của Billing và Audit có phải cùng một bộ đếm không? Khi Audit bắt đầu lại, message có còn không nếu queue durable, message persistent và không vi phạm TTL/limit?
+**Scenario C — Slow Audit:** Billing ACKs 10,000 events, while Audit has no consumers for an hour. Do Billing and Audit share the same backlog counter? When Audit resumes, are the messages still there if the queue is durable, messages are persistent, and no TTL/limit was breached?
 
-**Tình huống D — Topic binding:** Analytics queue bind `orders.#`, Billing bind `orders.created`. Publisher gửi `orders.created.eu`. Queue nào nhận? Có thể sửa routing bằng cách tăng consumer Billing không?
+**Scenario D — Topic binding:** Analytics queue binds `orders.#`, Billing binds `orders.created`. Publisher sends `orders.created.eu`. Which queue receives it? Can routing be fixed by adding more Billing consumers?
 
-**Tình huống E — Không có duplicate từ binding nhưng vẫn có duplicate delivery:** một queue có hai binding đều khớp. Consumer nhận cùng event hai lần khi publisher mất connection và retry. Phân biệt nguồn trùng do nhiều binding với do hai lần publish hoặc redelivery.
+**Scenario E — No duplicate from bindings, yet duplicate delivery occurs:** a queue has two matching bindings. A consumer sees the same event twice when the publisher loses connection and retries. Distinguish duplicates caused by multiple bindings from those caused by two publishes or redeliveries.
 
-**Tình huống F — Cluster 3 node:** Billing có quorum queue ba thành viên, Audit có classic queue; một node mất. Vì sao trạng thái Billing/Audit có thể khác dù cả hai nhận từ cùng exchange? Thêm consumer Audit có khắc phục việc node giữ classic queue hỏng không?
+**Scenario F — 3-node cluster:** Billing uses a 3-member quorum queue, Audit uses a classic queue; one node fails. Why can Billing and Audit availability differ even though both receive from the same exchange? Does adding Audit consumers recover the node holding the failed classic queue?
 
-**Tình huống G — Bảo mật:** queue Notification mới được bind bằng `orders.#` để gửi SMS, nhưng publisher đồng thời phát các event đơn hàng có dữ liệu không cần cho Notification. Bạn cần thay đổi contract, binding và quyền thế nào để tránh mở rộng bề mặt lộ dữ liệu?
+**Scenario G — Security:** a new Notification queue is bound with `orders.#` to send SMS, while the publisher also emits order events containing data Notification does not need. How should you change the contract, bindings, and permissions to avoid widening data exposure?
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-1. Vì sao **một queue với bốn consumer** không giống **bốn queue với mỗi queue một consumer**?
-2. Ai quyết định message vào queue nào: exchange/binding hay consumer? Ai quyết định worker nào nhận delivery từ queue?
-3. Trong topic exchange, `orders.*` và `orders.#` có khác nhau thế nào?
-4. Có chắc RabbitMQ giao message **round-robin** đều tuyệt đối cho các consumer cùng queue không? Prefetch ảnh hưởng ra sao?
-5. Khi cùng một message được route vào hai queue, ACK ở queue A có xóa message khỏi queue B không?
-6. Vì sao message được route qua hai binding khác nhau tới **cùng một queue** không nhất thiết tạo hai bản trong queue?
-7. Publisher confirm, mandatory return và consumer ACK giải quyết những bài toán riêng nào?
-8. Trong Spring AMQP, `concurrency=3` trên ba pod tạo bao nhiêu consumer nếu mỗi pod đều chạy cùng listener?
-9. Tăng số queue cùng exchange giúp scale loại công việc nào, và khiến resource usage tăng như thế nào?
-10. Khi thứ tự xử lý là ràng buộc nghiệp vụ, nên cân nhắc những giới hạn nào trước khi tăng concurrency?
-11. Quorum queue giải quyết rủi ro nào mà nhiều consumer hoặc nhiều binding không giải quyết được?
-12. Retry, dead-letter, TTL và consumer idempotency cần gắn với **queue** hay với **exchange** trong vận hành?
+1. Why is **one queue with four consumers** not the same as **four queues with one consumer each**?
+2. Who decides which queue a message enters: the exchange/binding or the consumer? Who decides which worker receives a delivery from a queue?
+3. In a topic exchange, how do `orders.*` and `orders.#` differ?
+4. Is RabbitMQ guaranteed to distribute messages in strict **round-robin** across consumers on the same queue? How does prefetch affect this?
+5. When one message is routed into two queues, does ACKing on queue A remove the message from queue B?
+6. Why does a message routed via two different bindings to the **same queue** not necessarily create two copies in the queue?
+7. What distinct problems do publisher confirms, mandatory returns, and consumer ACKs solve?
+8. In Spring AMQP, how many consumers does `concurrency=3` across three pods create if each pod runs the same listener?
+9. What kinds of work does adding queues to an exchange scale, and how does it increase resource usage?
+10. When processing order is a business constraint, what limits should be considered before increasing concurrency?
+11. What risk does a quorum queue solve that multiple consumers or multiple bindings cannot?
+12. In operations, should retry, dead-letter, TTL, and consumer idempotency be attached to the **queue** or the **exchange**?
 
-## 14. Ghi nhớ
+## 14. Key Takeaway
 
-**Nhiều consumer cùng một queue** là mô hình **chia một luồng công việc** cho các worker có trách nhiệm tương đương; mỗi lần delivery được gửi tới một consumer, nhưng message có thể được giao lại nên vẫn cần idempotency. **Nhiều queue cùng một exchange** là mô hình **phân phối sự kiện đến các nhóm subscriber độc lập**; mỗi queue có backlog, ACK, retry/DLQ và giới hạn tải của riêng mình nếu binding khớp. Hai mô hình có thể kết hợp: **mỗi nhóm nghiệp vụ sở hữu queue riêng, mỗi queue được scale bằng nhiều consumer**.
+**Multiple consumers on one queue** is the pattern for **splitting one work stream** among workers with equivalent responsibilities; each delivery goes to one consumer, though messages can be redelivered so idempotency is still required. **Multiple queues on one exchange** is the pattern for **distributing events to independent subscriber groups**; each queue has its own backlog, ACKs, retry/DLQ, and load limits when bindings match. Both patterns can be combined: **each business group owns its own queue, and each queue scales with multiple consumers**.
 
-Thiết kế đúng phải bắt đầu từ trách nhiệm xử lý và hợp đồng event, sau đó mới chọn exchange type, routing key, binding, số queue và mức độ song song. Publisher confirms, consumer acknowledgements, prefetch, idempotency, dead-letter, quorum queue, phân quyền và giám sát giúp hệ thống RabbitMQ duy trì độ tin cậy khi thực tế xuất hiện lỗi mạng, retry, backlog hoặc node failover.
+Good design starts with processing responsibilities and event contracts, then selects exchange type, routing keys, bindings, queue count, and concurrency. Publisher confirms, consumer acknowledgements, prefetch, idempotency, dead-lettering, quorum queues, permissions, and monitoring keep a RabbitMQ system reliable when real-world network errors, retries, backlogs, or node failovers occur.

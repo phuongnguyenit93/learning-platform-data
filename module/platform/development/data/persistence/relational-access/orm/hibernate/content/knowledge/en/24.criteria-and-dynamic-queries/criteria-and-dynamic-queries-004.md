@@ -1,20 +1,20 @@
-# Join, fetch, truy vấn con và điều kiện tồn tại
+# Joins, Fetching, Subqueries, and Existence Conditions
 
-Jakarta Persistence Criteria API cho phép xây dựng truy vấn bằng Java object thay vì ghép chuỗi JPQL/HQL. Khi bộ lọc của màn hình tìm kiếm thay đổi theo đầu vào người dùng, Criteria API giúp tạo các điều kiện có kiểm soát, phối hợp **join**, **fetch plan**, **subquery**, `exists` và `not exists`, đồng thời sử dụng parameter binding và metadata entity.
+The Jakarta Persistence Criteria API allows constructing queries using Java objects instead of concatenating JPQL/HQL strings. When search screen filters vary with user input, the Criteria API helps build controlled conditions combining **joins**, **fetch plans**, **subqueries**, `exists`, and `not exists`, while using parameter binding and entity metadata.
 
-Điểm quan trọng không phải chỉ học cách gọi `root.join()` hoặc `query.subquery()`, mà là phân biệt những ý định:
+The crucial skill is not merely knowing how to call `root.join()` or `query.subquery()`, but distinguishing these intentions:
 
-- **Join**: nối bảng/association để lọc, chọn, sắp xếp hoặc nhóm dữ liệu.
-- **Fetch**: chỉ định association nào cần được khởi tạo khi entity được trả về, tránh lazy load không mong muốn.
-- **Subquery**: biểu diễn một truy vấn lồng bên trong truy vấn khác.
-- **`EXISTS` / `NOT EXISTS`**: kiểm tra sự tồn tại hoặc không tồn tại của hàng thỏa điều kiện, thường không cần đưa các hàng con vào kết quả.
-- **Dynamic predicates**: chỉ thêm điều kiện khi người dùng thực sự cung cấp bộ lọc, thay vì tạo nhiều query string khác nhau.
+- **Join**: links tables/associations to filter, select, sort, or group data.
+- **Fetch**: specifies which associations should be initialized when entities are returned, avoiding unwanted lazy loading.
+- **Subquery**: represents a nested query inside another query.
+- **`EXISTS` / `NOT EXISTS`**: checks for the existence or non-existence of matching rows, usually without needing child rows in the result.
+- **Dynamic predicates**: adds conditions only when the user actually supplies a filter, rather than maintaining many separate query strings.
 
-Một `Join` và một `Fetch` không phải cùng một loại Java object trong Criteria API. Một `LEFT JOIN` cũng không tự bảo đảm giữ mọi entity gốc nếu sau đó `WHERE` có điều kiện loại `NULL`. Khi join collection, một order có thể xuất hiện trên nhiều SQL rows; khi fetch collection cùng pagination, kết quả có thể không còn phân trang hiệu quả ở database. Bài học đi từ mô hình cơ sở đến các tổ hợp truy vấn và kiểm thử để tránh những lỗi này.
+A `Join` and a `Fetch` are not the same Java object type in the Criteria API. Nor does a `LEFT JOIN` automatically guarantee all root entities are preserved if `WHERE` subsequently contains a `NULL`-excluding condition. When joining collections, one order can appear across multiple SQL rows; when fetching collections alongside pagination, database-level pagination may no longer apply effectively. This lesson moves from the baseline model through query combinations and testing to avoid those pitfalls.
 
-## 1. Mô hình ví dụ: đơn hàng, khách hàng và dòng hàng
+## 1. Example Model: Orders, Customers, and Order Lines
 
-Giả sử hệ thống bán hàng có:
+Suppose a sales system has:
 
 ```text
 Customer 1 ───── 0..* PurchaseOrder
@@ -24,14 +24,14 @@ Customer 1 ───── 0..* PurchaseOrder
                     optional customer
 ```
 
-Quy tắc nghiệp vụ:
+Business rules:
 
-- Một `PurchaseOrder` có thể chưa gán `Customer`; `customer_id` được phép `NULL`.
-- Một order có nhiều `OrderLine`.
-- Mỗi `OrderLine` thuộc một order.
-- Màn hình tìm kiếm có thể lọc theo trạng thái, khoảng ngày, tên khách hàng, sản phẩm, tổng tiền và việc có/không có dòng hàng phù hợp.
+- A `PurchaseOrder` may not yet be assigned a `Customer`; `customer_id` is allowed to be `NULL`.
+- An order has many `OrderLine` items.
+- Each `OrderLine` belongs to one order.
+- The search screen can filter by status, date range, customer name, product, total amount, and whether matching line items exist or not.
 
-Entity mẫu:
+Sample entities:
 
 ```java
 import jakarta.persistence.*;
@@ -127,11 +127,11 @@ public class OrderLine {
 }
 ```
 
-Các code fragment về query phía dưới giả định có `EntityManager em` đang mở trong phạm vi transaction hoặc unit of work phù hợp. Ví dụ không bao gồm toàn bộ bootstrapping `EntityManagerFactory`, migration hay dữ liệu seed.
+The query code fragments below assume an `EntityManager em` open within an appropriate transaction or unit of work. The examples omit full `EntityManagerFactory` bootstrapping, migrations, and seed data.
 
-## 2. Dữ liệu mẫu để phân tích kết quả
+## 2. Sample Data for Analyzing Results
 
-Giả sử database có:
+Suppose the database contains:
 
 **customers**
 
@@ -158,19 +158,19 @@ Giả sử database có:
 | 103 | 12 | SKU-A | 4 |
 | 104 | 13 | SKU-C | 3 |
 
-Khi hỏi “tất cả order”, kỳ vọng có bốn bản ghi: 10, 11, 12, 13.
+When asking for "all orders", we expect four records: 10, 11, 12, 13.
 
-Khi hỏi “order có ít nhất một dòng SKU-A”, kỳ vọng có order 10 và 12.
+When asking for "orders with at least one SKU-A line", we expect orders 10 and 12.
 
-Khi hỏi “order không có dòng hàng”, kỳ vọng order 11.
+When asking for "orders with no line items", we expect order 11.
 
-Khi hỏi “order không có khách hàng”, kỳ vọng order 11 và 13.
+When asking for "orders with no customer", we expect orders 11 and 13.
 
-Dữ liệu này giúp phát hiện các sai lệch về `INNER JOIN`, `LEFT JOIN`, `WHERE`, row duplication và điều kiện tồn tại.
+This dataset makes it easy to catch discrepancies with `INNER JOIN`, `LEFT JOIN`, `WHERE`, row duplication, and existence conditions.
 
-## 3. Cấu trúc nền tảng của một CriteriaQuery
+## 3. Core Structure of a CriteriaQuery
 
-Một query lấy tất cả order:
+A query fetching all orders:
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -191,22 +191,22 @@ cq.select(root)
 List<PurchaseOrder> result = em.createQuery(cq).getResultList();
 ```
 
-Các thành phần:
+Components:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| `CriteriaBuilder` | Factory tạo `Predicate`, `Expression`, query và các phép toán |
-| `CriteriaQuery<T>` | Mô tả query trả kiểu `T` |
-| `Root<T>` | Entity gốc trong `FROM` |
-| `Path<T>` | Đường dẫn thuộc tính từ root hoặc join |
-| `Expression<T>` | Biểu thức có kiểu kết quả |
-| `Predicate` | Điều kiện boolean/logic query |
-| `Join<Z, X>` | Association join từ `Z` sang `X` |
-| `Fetch<Z, X>` | Yêu cầu fetch một association |
-| `Subquery<T>` | Truy vấn con trả biểu thức kiểu `T` |
-| `TypedQuery<T>` | Query có thể bind parameter và thực thi |
+| `CriteriaBuilder` | Factory creating `Predicate`, `Expression`, queries, and operations |
+| `CriteriaQuery<T>` | Describes a query returning type `T` |
+| `Root<T>` | Root entity in `FROM` |
+| `Path<T>` | Attribute path from a root or join |
+| `Expression<T>` | Typed expression |
+| `Predicate` | Boolean/logical query condition |
+| `Join<Z, X>` | Association join from `Z` to `X` |
+| `Fetch<Z, X>` | Request to fetch an association |
+| `Subquery<T>` | Subquery returning an expression of type `T` |
+| `TypedQuery<T>` | Query capable of binding parameters and executing |
 
-Tương đương JPQL:
+JPQL equivalent:
 
 ```jpql
 select o
@@ -214,15 +214,15 @@ from PurchaseOrder o
 order by o.id
 ```
 
-Trong Criteria, `root.get("id")` trỏ đến tên **property Java**, không phải bắt buộc là tên cột SQL.
+In Criteria, `root.get("id")` points to the **Java property** name, not necessarily the SQL column name.
 
-### 3.1. Dynamic query không có nghĩa SQL miễn phí
+### 3.1. Dynamic Queries Do Not Mean Free SQL
 
-Criteria API vẫn được Hibernate phân tích và dịch sang SQL. Nếu ứng dụng tạo một query có 20 joins và vài correlated subqueries, database vẫn phải thực hiện các phép nối/lọc đó. Criteria cung cấp cách xây dựng và type model; nó không tự tối ưu mọi query.
+The Criteria API is still analyzed and translated to SQL by Hibernate. If an application builds a query with 20 joins and several correlated subqueries, the database still has to execute all those joins and filters. Criteria provides a structured construction model and type model; it does not automatically optimize every query.
 
-## 4. `Join` tường minh trong Criteria
+## 4. Explicit `Join` in Criteria
 
-Để nối `PurchaseOrder.customer`:
+To join `PurchaseOrder.customer`:
 
 ```java
 import jakarta.persistence.criteria.Join;
@@ -242,7 +242,7 @@ cq.select(order)
 List<PurchaseOrder> result = em.createQuery(cq).getResultList();
 ```
 
-JPQL tương đương:
+JPQL equivalent:
 
 ```jpql
 select o
@@ -251,7 +251,7 @@ join o.customer c
 where c.name = 'An'
 ```
 
-SQL minh họa:
+Illustrative SQL:
 
 ```sql
 select o.*
@@ -260,49 +260,49 @@ join customers c on c.id = o.customer_id
 where c.name = ?;
 ```
 
-`JoinType.INNER` loại các order không có customer row phù hợp.
+`JoinType.INNER` excludes orders that have no matching customer row.
 
-### 4.1. Chọn loại join
+### 4.1. Choosing the Join Type
 
-Jakarta Criteria định nghĩa `JoinType.INNER`, `JoinType.LEFT` và `JoinType.RIGHT`.
+Jakarta Criteria defines `JoinType.INNER`, `JoinType.LEFT`, and `JoinType.RIGHT`.
 
 ```java
 order.join("customer", JoinType.INNER);
 order.join("customer", JoinType.LEFT);
 ```
 
-`RIGHT` được API mô tả nhưng tính portable và mức hỗ trợ không đồng đều giữa provider; trong query nghiệp vụ thường dễ thay bằng việc đổi root hoặc dùng `LEFT JOIN`.
+`RIGHT` is defined by the API, but portability and support vary unevenly across providers; in business queries it is usually simpler to swap the root or use `LEFT JOIN`.
 
-Để join một collection:
+To join a collection:
 
 ```java
 Join<PurchaseOrder, OrderLine> line =
     order.join("lines", JoinType.INNER);
 ```
 
-Mỗi hàng line được nối tới owner tương ứng, vì thế một order có nhiều lines có thể xuất hiện trên nhiều SQL result rows.
+Each line row is joined to its owning order, so an order with multiple lines can appear across multiple SQL result rows.
 
-### 4.2. `root.join("customer")` mặc định là inner
+### 4.2. `root.join("customer")` Defaults to Inner
 
 ```java
 Join<PurchaseOrder, Customer> customer =
     order.join("customer");
 ```
 
-Theo Criteria API, overload không chỉ định `JoinType` dùng **inner join**.
+Per the Criteria API, the overload without `JoinType` uses an **inner join**.
 
-Nếu association có thể null và yêu cầu giữ các order không có customer, phải yêu cầu `JoinType.LEFT` một cách tường minh.
+If the association is nullable and orders without a customer must be retained, explicitly specify `JoinType.LEFT`.
 
-## 5. Association tùy chọn và `LEFT JOIN`
+## 5. Optional Associations and `LEFT JOIN`
 
-Mapping:
+The mapping:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY, optional = true)
 private Customer customer;
 ```
 
-cho phép một order không có customer. Nhưng query cần quyết định có giữ nó hay không.
+allows an order to have no customer. However, the query must decide whether to retain it.
 
 ```java
 Join<PurchaseOrder, Customer> customer =
@@ -311,13 +311,13 @@ Join<PurchaseOrder, Customer> customer =
 cq.multiselect(order, customer);
 ```
 
-Đoạn code `multiselect` phù hợp khi `CriteriaQuery` được khai báo với kiểu tuple/`Object[]` tương ứng; với `CriteriaQuery<PurchaseOrder>` chỉ cần:
+That `multiselect` snippet applies when `CriteriaQuery` is declared with an appropriate tuple/`Object[]` type; for `CriteriaQuery<PurchaseOrder>`, simply write:
 
 ```java
 cq.select(order);
 ```
 
-Một ví dụ đầy đủ trả `Tuple`:
+A complete example returning `Tuple`:
 
 ```java
 CriteriaQuery<Tuple> cq = cb.createTupleQuery();
@@ -335,19 +335,19 @@ List<Tuple> rows = em.createQuery(cq).getResultList();
 
 for (Tuple row : rows) {
     PurchaseOrder o = row.get("order", PurchaseOrder.class);
-    Customer c = row.get("customer", Customer.class); // Có thể null.
+    Customer c = row.get("customer", Customer.class); // Can be null.
 }
 ```
 
-Với dữ liệu mẫu, bốn order đều có thể xuất hiện. Order 11 và 13 có `customer = null`.
+With the sample data, all four orders appear. Orders 11 and 13 have `customer = null`.
 
-**`optional = true` không tự chọn `LEFT JOIN` trong mọi Criteria query.** Nó mô tả khả năng association bị thiếu; query phải biểu đạt có giữ root row hay không.
+**`optional = true` does not automatically pick `LEFT JOIN` in every Criteria query.** It describes that the association may be missing; the query itself must express whether to preserve root rows.
 
-## 6. Bẫy `LEFT JOIN` kết hợp `WHERE`
+## 6. The `LEFT JOIN` Combined with `WHERE` Trap
 
-Giả sử cần trả tất cả order, nhưng chỉ gắn thông tin customer nếu customer tên “An”.
+Suppose you need to return all orders, but attach customer information only if the customer's name is "An".
 
-Viết:
+Writing:
 
 ```java
 Join<PurchaseOrder, Customer> customer =
@@ -357,9 +357,9 @@ cq.select(order)
   .where(cb.equal(customer.get("name"), "An"));
 ```
 
-Dù join là LEFT, `WHERE c.name = 'An'` loại những hàng mà c.name null hoặc khác “An”. Kết quả chỉ còn order 10.
+Even though the join is LEFT, `WHERE c.name = 'An'` drops rows where `c.name` is null or different from "An". Only order 10 remains.
 
-SQL tương đương:
+Equivalent SQL:
 
 ```sql
 select o.*
@@ -368,9 +368,9 @@ left join customers c on c.id = o.customer_id
 where c.name = 'An';
 ```
 
-Các order không customer tạo row có `c.name = NULL`; biểu thức `NULL = 'An'` cho UNKNOWN, nên bị `WHERE` loại.
+Orders without a customer produce rows with `c.name = NULL`; the expression `NULL = 'An'` evaluates to UNKNOWN, so `WHERE` filters them out.
 
-### 6.1. Đặt điều kiện vào `ON` nếu muốn giữ root
+### 6.1. Put Conditions in `ON` If You Want to Keep the Root
 
 ```java
 Join<PurchaseOrder, Customer> customer =
@@ -381,16 +381,16 @@ customer.on(cb.equal(customer.get("name"), "An"));
 cq.multiselect(order, customer);
 ```
 
-Với `CriteriaQuery<Tuple>` thích hợp, kết quả có thể là:
+With an appropriate `CriteriaQuery<Tuple>`, the result can be:
 
 | Order | Customer alias |
 | --- | --- |
 | 10 | An |
 | 11 | null |
-| 12 | null (Bình không thỏa điều kiện ON) |
+| 12 | null (Bình does not satisfy the ON condition) |
 | 13 | null |
 
-SQL minh họa:
+Illustrative SQL:
 
 ```sql
 select o.*, c.*
@@ -400,14 +400,14 @@ left join customers c
  and c.name = 'An';
 ```
 
-**Phân biệt hai yêu cầu nghiệp vụ:**
+**Distinguish two business requirements:**
 
-- “Chỉ lấy order có customer tên An” → `INNER JOIN` hoặc `LEFT JOIN` + `WHERE` (nếu cố ý).
-- “Lấy mọi order, nhưng chỉ nối customer tên An” → `LEFT JOIN` + điều kiện `ON`.
+- "Fetch only orders whose customer is named An" → `INNER JOIN` or `LEFT JOIN` + `WHERE` (if intentional).
+- "Fetch every order, but only join customer when named An" → `LEFT JOIN` + `ON` condition.
 
-Không chuyển mọi predicate từ WHERE sang ON theo thói quen; phải xác định điều kiện lọc **root** hay điều kiện lọc **phía phải của join**.
+Do not move every predicate from WHERE to ON out of habit; determine whether the condition filters the **root** or the **right side of the join**.
 
-### 6.2. `OR customer IS NULL` không hoàn toàn tương đương ON
+### 6.2. `OR customer IS NULL` Is Not Quite Equivalent to ON
 
 ```java
 cq.where(cb.or(
@@ -416,18 +416,18 @@ cq.where(cb.or(
 ));
 ```
 
-Câu này giữ order không có customer và order có customer An, nhưng **không giữ order có customer Bình**. Ngược lại, `ON c.name = 'An'` vẫn giữ order Bình, chỉ không nối customer alias đó.
+This keeps orders without a customer and orders with customer An, but **does not keep orders with customer Bình**. By contrast, `ON c.name = 'An'` keeps Bình's order while leaving its customer alias unjoined.
 
-## 7. Join nhiều tầng
+## 7. Multi-Level Joins
 
-Giả sử Customer có `Address address` tùy chọn:
+Suppose Customer has an optional `Address address`:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY, optional = true)
 private Address address;
 ```
 
-Muốn giữ mọi order, bất kể thiếu customer hoặc address:
+To retain all orders regardless of missing customer or address:
 
 ```java
 Join<PurchaseOrder, Customer> customer =
@@ -437,38 +437,38 @@ Join<Customer, Address> address =
     customer.join("address", JoinType.LEFT);
 ```
 
-Nếu viết:
+If written as:
 
 ```java
 Join<Customer, Address> address =
     customer.join("address", JoinType.INNER);
 ```
 
-thì phép inner join ở tầng sau có thể làm những order không có address bị loại. Một left join ở tầng đầu không tự khiến những join tiếp theo thành left join.
+then the inner join at the second level can exclude orders that lack an address. A left join at the first hop does not automatically make subsequent joins left joins.
 
-### 7.1. Điều hướng path có thể tạo join ngầm định
+### 7.1. Path Navigation Can Create Implicit Joins
 
 ```java
 order.get("customer").get("name")
 ```
 
-là điều hướng qua association. Hibernate/JPA có thể cần tạo implicit join để truy cập thuộc tính `name`. Đường dẫn đó có thể mang inner semantics, nên không phải cách phù hợp nếu cần kiểm soát rõ optional association.
+is navigation across an association. Hibernate/JPA may need to create an implicit join to reach the `name` attribute. That path can carry inner-join semantics, making it unsuitable when explicit control over optional associations is required.
 
-Khi null behavior quan trọng, ưu tiên explicit `join("customer", JoinType.LEFT)` và dùng alias `customer.get("name")`.
+When null behavior matters, prefer explicit `join("customer", JoinType.LEFT)` and use the alias `customer.get("name")`.
 
-### 7.2. Đọc khóa ngoại không luôn cần join bảng đích
+### 7.2. Reading a Foreign Key Does Not Always Require Joining the Target Table
 
-Để so với một customer entity hoặc identifier, Hibernate có thể tận dụng FK được ánh xạ mà không phải join đầy đủ tới bảng customers:
+When comparing against a customer entity or identifier, Hibernate can use the mapped FK without fully joining the `customers` table:
 
 ```java
 cq.where(cb.equal(order.get("customer"), customerEntity));
 ```
 
-Kết quả SQL phụ thuộc mapping, dialect và provider. Đừng suy số JOIN từ số dấu chấm trong source; xem SQL thực tế khi cần tối ưu.
+The resulting SQL depends on the mapping, dialect, and provider. Do not deduce JOIN counts from the number of dots in source code; inspect actual SQL when optimizing.
 
-## 8. Join collection và hiện tượng trùng root
+## 8. Collection Joins and Root Duplication
 
-Một order có hai lines. Khi join:
+An order has two lines. When joining:
 
 ```java
 Join<PurchaseOrder, OrderLine> line =
@@ -478,9 +478,9 @@ cq.select(order)
   .where(cb.equal(line.get("sku"), "SKU-A"));
 ```
 
-Nếu một order có nhiều lines cùng thỏa điều kiện, SQL có thể trả **nhiều rows cho cùng order**.
+If an order has multiple lines satisfying the condition, SQL can return **multiple rows for the same order**.
 
-Với dữ liệu mẫu:
+With the sample data:
 
 ```sql
 select o.*
@@ -489,11 +489,11 @@ join order_lines l on l.order_id = o.id
 where l.sku = 'SKU-A';
 ```
 
-kỳ vọng có order 10 và 12. Nếu order 10 có hai dòng SKU-A, SQL result có thể lặp order 10.
+orders 10 and 12 are expected. If order 10 had two SKU-A lines, the SQL result could repeat order 10.
 
 ### 8.1. `distinct(true)`
 
-Khi chỉ muốn root entity duy nhất:
+When you only want unique root entities:
 
 ```java
 cq.select(order)
@@ -501,13 +501,13 @@ cq.select(order)
   .where(cb.equal(line.get("sku"), "SKU-A"));
 ```
 
-`distinct(true)` yêu cầu query result loại trùng theo semantics Criteria. Hình dạng SQL, cơ chế lọc trùng khi fetch entity và tác động pagination phụ thuộc provider, query shape và version.
+`distinct(true)` requests deduplication of query results per Criteria semantics. The SQL shape, entity deduplication mechanism, and pagination impact depend on the provider, query shape, and version.
 
-Không hiểu `distinct(true)` như bảo đảm “database không bao giờ xử lý row trùng”. Join to-many vẫn có thể tạo nhiều SQL rows trước khi được rút gọn.
+Do not interpret `distinct(true)` as guaranteeing "the database never processes duplicate rows." A to-many join can still generate multiple SQL rows before reduction.
 
-### 8.2. `countDistinct` cho count query
+### 8.2. `countDistinct` for Count Queries
 
-Khi cần tổng số order thỏa điều kiện join collection:
+When you need the total number of orders matching a collection join condition:
 
 ```java
 CriteriaQuery<Long> countQuery = cb.createQuery(Long.class);
@@ -520,37 +520,37 @@ countQuery.select(cb.countDistinct(order.get("id")))
           .where(cb.equal(line.get("sku"), "SKU-A"));
 ```
 
-`cb.count(order)` sau join có thể đếm **số rows đã join**, không phải số order duy nhất. Nếu một order có nhiều lines, tổng số sẽ sai cho pagination.
+`cb.count(order)` after a join can count **joined rows**, not unique orders. If one order has multiple lines, the total count will be wrong for pagination.
 
-### 8.3. Đếm distinct không miễn phí
+### 8.3. Counting Distinct Is Not Free
 
-`COUNT(DISTINCT ...)` có thể khiến database phải deduplicate. Nếu câu hỏi chỉ là “order có tồn tại một line phù hợp không?”, correlated `EXISTS` thường biểu đạt đúng ý định và tránh làm phình root rows.
+`COUNT(DISTINCT ...)` can force the database to deduplicate. If the question is merely "does an order have at least one matching line?", correlated `EXISTS` usually expresses the intent properly and avoids inflating root rows.
 
-## 9. `Join` và `Fetch` là hai API khác nhau
+## 9. `Join` and `Fetch` Are Two Different APIs
 
-Một điểm hay gây nhầm lẫn:
+A frequent point of confusion:
 
 ```java
 Join<PurchaseOrder, Customer> customer =
     order.join("customer", JoinType.LEFT);
 ```
 
-và:
+and:
 
 ```java
 Fetch<PurchaseOrder, Customer> customerFetch =
     order.fetch("customer", JoinType.LEFT);
 ```
 
-không tương đương về API và ý nghĩa.
+are not equivalent in API or meaning.
 
-- `Join` là một phần **query từ đó có thể điều hướng thuộc tính**, dùng trong predicate, selection và order.
-- `Fetch` biểu diễn **fetch plan**: yêu cầu association được khởi tạo cùng entity owner khi query trả về.
-- Interface `Fetch` **không kế thừa `Path`** và không có API `.get("name")` giống `Join`.
-- Không dùng cast `((Join<?, ?>) root.fetch(...))` như giải pháp portable; đó là phụ thuộc implementation.
-- Một join thông thường không phải cam kết `customer` đã được fetched; còn fetch join có mục tiêu tải association.
+- `Join` is a part of the **query from which you can navigate attributes**, used in predicates, selections, and ordering.
+- `Fetch` expresses a **fetch plan**: requesting that an association be initialized alongside its owning entity when the query returns.
+- The `Fetch` interface **does not extend `Path`** and lacks `.get("name")` like `Join`.
+- Do not cast `((Join<?, ?>) root.fetch(...))` as a portable solution; that relies on implementation specifics.
+- A normal join does not promise `customer` has been fetched; a fetch join specifically aims to load the association.
 
-### 9.1. Ví dụ `fetch()` cho to-one
+### 9.1. `fetch()` Example for To-One
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -566,7 +566,7 @@ cq.select(order)
 List<PurchaseOrder> orders = em.createQuery(cq).getResultList();
 ```
 
-HQL tương đương về ý nghĩa:
+Equivalent in HQL meaning:
 
 ```hql
 select o
@@ -575,9 +575,9 @@ left join fetch o.customer
 where o.status = :status
 ```
 
-Order không có customer vẫn được giữ. Với order có customer, association được fetch theo kế hoạch; không cần lazy SELECT riêng chỉ để đọc `customer.name` trong kịch bản bình thường.
+Orders without a customer are still retained. For orders with a customer, the association is fetched per the plan; no separate lazy SELECT is needed merely to read `customer.name` in normal scenarios.
 
-### 9.2. Không fetch khi chỉ dùng association để lọc
+### 9.2. Do Not Fetch When Only Using an Association to Filter
 
 ```java
 Join<PurchaseOrder, Customer> customer =
@@ -586,22 +586,22 @@ Join<PurchaseOrder, Customer> customer =
 cq.where(cb.equal(customer.get("email"), emailParam));
 ```
 
-Nếu query chỉ cần lọc theo email nhưng trả DTO không dùng các field customer, `join()` thường đủ. Fetch thêm có thể tốn băng thông/heap.
+If the query only filters by email and returns a DTO that does not use customer fields, `join()` is typically sufficient. Fetching unnecessarily wastes bandwidth and heap.
 
-### 9.3. Không coi `fetch()` là `join()` để lọc
+### 9.3. Do Not Treat `fetch()` as `join()` for Filtering
 
-Một số code cố:
+Some code tries:
 
 ```java
 Join<PurchaseOrder, Customer> customer =
     (Join<PurchaseOrder, Customer>) order.fetch("customer");
 ```
 
-Việc cast có thể hoạt động hoặc không tùy provider implementation, nhưng **không phải hợp đồng chuẩn của Criteria API**. Để lọc, dùng `join`. Để fetch, dùng `fetch`. Nếu cần cả hai, có thể cần hai cấu trúc hoặc chọn giải pháp khác như `EntityGraph`/query thiết kế lại; kiểm tra SQL để tránh join trùng.
+This cast may or may not work depending on the provider implementation, but it is **not part of the standard Criteria API contract**. To filter, use `join`. To fetch, use `fetch`. If you need both, you may need two constructs or another approach like an `EntityGraph`/redesigned query; inspect the SQL to avoid duplicate joins.
 
-## 10. Fetch collection và N+1
+## 10. Collection Fetching and N+1
 
-Giả sử lấy 50 order, sau đó lặp:
+Suppose you fetch 50 orders and then iterate:
 
 ```java
 List<PurchaseOrder> orders = em.createQuery(cq).getResultList();
@@ -611,9 +611,9 @@ for (PurchaseOrder order : orders) {
 }
 ```
 
-Nếu `lines` là LAZY và chưa được initialized, Hibernate có thể gửi thêm SELECT cho từng order: **N+1**.
+If `lines` is LAZY and uninitialized, Hibernate may emit an extra SELECT per order: **N+1**.
 
-Có thể fetch collection:
+You can fetch the collection:
 
 ```java
 CriteriaQuery<PurchaseOrder> cq =
@@ -625,7 +625,7 @@ order.fetch("lines", JoinType.LEFT);
 cq.select(order).distinct(true);
 ```
 
-HQL tương đương:
+HQL equivalent:
 
 ```hql
 select distinct o
@@ -633,35 +633,35 @@ from PurchaseOrder o
 left join fetch o.lines
 ```
 
-Fetch collection giúp nạp dữ liệu con trong query ban đầu, nhưng có trade-off:
+Fetching collections loads child data in the initial query, but comes with trade-offs:
 
-- Một order có nhiều lines có thể tạo nhiều SQL rows.
-- Fetch nhiều collections cùng lúc có thể gây Cartesian multiplication.
-- `distinct(true)` giúp xử lý duplicate root result, không làm giảm mọi row truyền qua network.
-- Pagination trực tiếp trên fetch collection có thể bị xử lý trong memory/cảnh báo/exception tùy Hibernate setting và version.
-- Với collection lớn, hydrate toàn bộ lines chỉ để đếm có thể rất tốn.
+- One order with many lines produces many SQL rows.
+- Fetching multiple collections simultaneously can cause Cartesian multiplication.
+- `distinct(true)` deduplicates root results, without reducing all rows transferred over the network.
+- Direct pagination on collection fetches may be performed in memory, trigger warnings, or fail depending on Hibernate settings and version.
+- For large collections, hydrating all lines just to count them can be very expensive.
 
-### 10.1. Fetch to-one khác fetch to-many
+### 10.1. To-One Fetching Differs from To-Many Fetching
 
-Fetch một to-one như `customer` thường không làm nhân số rows theo một owner, nên dễ kết hợp pagination hơn.
+Fetching a to-one like `customer` generally does not multiply row counts per owner, making it easier to combine with pagination.
 
-Fetch to-many như `lines` tạo nhiều rows cho mỗi order; phải cân nhắc cardinality và phân trang.
+Fetching a to-many like `lines` produces multiple rows per order; you must consider cardinality and pagination.
 
-### 10.2. Không dùng fetch để thay thế mọi query projection
+### 10.2. Do Not Use Fetching to Replace Every Query Projection
 
-Nếu API chỉ cần:
+If the API only needs:
 
 ```text
 orderId, orderNumber, customerName, lineCount
 ```
 
-thì một query DTO/projection có `LEFT JOIN`, aggregate/grouping hoặc subquery có thể rẻ hơn việc fetch toàn bộ entity graph.
+then a DTO/projection query using `LEFT JOIN`, aggregation/grouping, or a subquery can be cheaper than fetching the whole entity graph.
 
-## 11. Fetch plan bằng EntityGraph
+## 11. Fetch Plans with EntityGraph
 
-Ngoài `root.fetch(...)`, Jakarta Persistence có `EntityGraph` để chỉ định association cần tải.
+Beyond `root.fetch(...)`, Jakarta Persistence offers `EntityGraph` to specify associations to load.
 
-Ví dụ:
+Example:
 
 ```java
 EntityGraph<PurchaseOrder> graph =
@@ -674,19 +674,19 @@ List<PurchaseOrder> orders = em.createQuery(cq)
     .getResultList();
 ```
 
-Entity graph và Criteria predicates có thể kết hợp: Criteria chọn **bản ghi nào**, graph gợi ý/yêu cầu **association nào cần fetch**.
+Entity graphs and Criteria predicates compose cleanly: Criteria chooses **which records**, while the graph hints/requests **which associations to fetch**.
 
-Lợi ích:
+Benefits:
 
-- Không cần ép `Fetch` thành `Join`.
-- Fetch plan có thể được chọn theo use case.
-- Có thể tái sử dụng một Criteria query với các graph khác nhau.
+- No need to force `Fetch` into `Join`.
+- Fetch plans can be chosen per use case.
+- A single Criteria query can be reused with different graphs.
 
-Tuy vậy, không giả định mọi graph luôn tạo SQL JOIN duy nhất; provider có thể lựa chọn secondary select hoặc chiến lược fetch phù hợp. Hãy xem SQL trên đúng Hibernate version.
+Still, do not assume every graph always emits a single SQL JOIN; the provider may choose secondary selects or an appropriate fetch strategy. Inspect SQL on your exact Hibernate version.
 
-## 12. Pagination: vì sao join fetch collection là bẫy
+## 12. Pagination: Why Collection Join Fetch Is a Trap
 
-Giả sử màn hình hiển thị 20 order mỗi trang. Nếu viết:
+Suppose a screen shows 20 orders per page. If you write:
 
 ```java
 Root<PurchaseOrder> order = cq.from(PurchaseOrder.class);
@@ -698,13 +698,13 @@ List<PurchaseOrder> page = em.createQuery(cq)
     .getResultList();
 ```
 
-Một order có thể tương ứng nhiều SQL rows. Nếu database `LIMIT 20` theo SQL rows, một order với 30 lines có nguy cơ chiếm quá số dòng và làm thiếu collection hoặc thiếu số root mong muốn. Hibernate có thể tránh làm hỏng graph bằng cách xử lý pagination trong memory hoặc theo hành vi/version-specific khác.
+One order can correspond to multiple SQL rows. If the database applies `LIMIT 20` on SQL rows, one order with 30 lines risks consuming the row limit and truncating the collection or returning fewer roots than expected. To avoid corrupting the graph, Hibernate may perform pagination in memory or use other version-specific behavior.
 
-**Không nên dùng fetch collection trực tiếp trong pageable query mà không xác minh behavior thực tế.**
+**Do not use collection fetch directly in a pageable query without verifying actual behavior.**
 
-### 12.1. Cách hai pha: phân trang IDs rồi fetch dữ liệu
+### 12.1. Two-Phase Approach: Paginate IDs Then Fetch Data
 
-**Pha 1:** tìm ID order trong page, chỉ join những gì cần để lọc/sắp xếp.
+**Phase 1:** find order IDs for the page, joining only what is needed for filtering/sorting.
 
 ```java
 CriteriaQuery<Long> idQuery = cb.createQuery(Long.class);
@@ -722,7 +722,7 @@ List<Long> ids = em.createQuery(idQuery)
     .getResultList();
 ```
 
-**Pha 2:** fetch order và lines theo tập IDs:
+**Phase 2:** fetch orders and lines for that set of IDs:
 
 ```java
 if (ids.isEmpty()) {
@@ -743,13 +743,13 @@ List<PurchaseOrder> pageData =
     em.createQuery(dataQuery).getResultList();
 ```
 
-Pha hai không tự giữ thứ tự của danh sách `ids`; nếu UI cần đúng thứ tự page, hãy reorder các kết quả trong Java theo vị trí ID từ pha một hoặc tạo ORDER BY phù hợp.
+Phase two does not automatically preserve the order of `ids`; if the UI needs exact page order, reorder results in Java by the ID positions from phase one or add an appropriate ORDER BY.
 
-Ngoài ra, cần áp dụng bộ lọc nghiệp vụ, quyền truy cập và tenant conditions nhất quán giữa các pha, sử dụng transaction/isolation phù hợp nếu yêu cầu snapshot nhất quán giữa query ID và query dữ liệu.
+Also apply business filters, access permissions, and tenant conditions consistently across both phases, using appropriate transaction/isolation if a consistent snapshot between the ID query and data query is required.
 
-### 12.2. Batch fetching cũng là lựa chọn
+### 12.2. Batch Fetching Is Also an Option
 
-Nếu không muốn fetch toàn bộ collection ngay:
+If you do not want to fetch the entire collection immediately:
 
 ```java
 @OneToMany(mappedBy = "order", fetch = FetchType.LAZY)
@@ -757,11 +757,11 @@ Nếu không muốn fetch toàn bộ collection ngay:
 private List<OrderLine> lines;
 ```
 
-Batch fetching có thể gom các lazy collection cùng role trong persistence context, giảm N+1 mà không đưa collection vào SQL của query phân trang root.
+Batch fetching can group lazy collections of the same role in the persistence context, reducing N+1 without pulling collections into the root pagination SQL.
 
-## 13. Dynamic predicates: chỉ thêm bộ lọc khi được cung cấp
+## 13. Dynamic Predicates: Add Filters Only When Provided
 
-Giả sử màn hình có các bộ lọc:
+Suppose a screen has these filters:
 
 ```java
 public record OrderFilter(
@@ -775,9 +775,9 @@ public record OrderFilter(
 ) {}
 ```
 
-Các trường có thể null, nghĩa là người dùng không bật bộ lọc đó.
+Fields can be null, meaning the user did not enable that filter.
 
-Cách xây:
+Construction:
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -831,32 +831,32 @@ cq.select(order)
 List<PurchaseOrder> result = em.createQuery(cq).getResultList();
 ```
 
-Đây là nền tảng của dynamic Criteria query. Các điều kiện join và subquery sẽ được thêm khi cần.
+This is the foundation of a dynamic Criteria query. Join and subquery conditions are added when needed.
 
-### 13.1. `cb.conjunction()` và `cb.disjunction()`
+### 13.1. `cb.conjunction()` and `cb.disjunction()`
 
-- `cb.conjunction()` là predicate luôn TRUE khi chưa có điều kiện con.
-- `cb.disjunction()` là predicate luôn FALSE khi chưa có điều kiện con.
-- `cb.and()` với mảng rỗng có semantics TRUE theo JPA.
-- `cb.or()` với mảng rỗng có semantics FALSE.
+- `cb.conjunction()` is a predicate always TRUE when it has no child conditions.
+- `cb.disjunction()` is a predicate always FALSE when it has no child conditions.
+- `cb.and()` with an empty array has TRUE semantics per JPA.
+- `cb.or()` with an empty array has FALSE semantics.
 
-Khi người dùng chưa chọn bộ lọc nào, `cb.and(empty)` cho phép trả tất cả bản ghi **nếu business policy cho phép**. Với màn hình cần tenant isolation, phải luôn bổ sung tenant predicate bắt buộc, không được mặc định query toàn hệ thống.
+When the user has selected no filters, `cb.and(empty)` permits returning all records **if business policy allows**. For screens requiring tenant isolation, always add a mandatory tenant predicate and never default to querying the whole system.
 
-### 13.2. `NULL` và “không có bộ lọc” khác nhau
+### 13.2. `NULL` and "No Filter" Are Different
 
-Nếu `filter.customerName() == null`, có thể hiểu là **không lọc theo tên**.
+If `filter.customerName() == null`, it can mean **do not filter by name**.
 
-Nếu người dùng muốn tìm order **không có customer**, cần một lựa chọn lọc riêng, ví dụ:
+If the user wants to find orders **without a customer**, a separate filter option is required, e.g.:
 
 ```java
 predicates.add(cb.isNull(order.get("customer")));
 ```
 
-Không dùng cùng một `null` parameter vừa đại diện “bỏ qua filter” vừa đại diện “IS NULL”, vì hai ý định truy vấn khác nhau.
+Do not use the same `null` parameter to represent both "skip filter" and "IS NULL", as those are two distinct query intents.
 
-## 14. Dynamic join khi có bộ lọc theo khách hàng
+## 14. Dynamic Joins When Filtering by Customer
 
-Khi người dùng cung cấp `customerName`, query cần join Customer:
+When the user supplies `customerName`, the query must join Customer:
 
 ```java
 if (filter.customerName() != null
@@ -871,17 +871,17 @@ if (filter.customerName() != null
 }
 ```
 
-Ở đây dùng `INNER` vì yêu cầu là **chỉ lấy order có customer đúng tên**. Order không có customer đương nhiên không match.
+Here `INNER` is used because the requirement is **only fetch orders whose customer has this exact name**. Orders without a customer naturally do not match.
 
-Nếu UI muốn giữ mọi order và chỉ hiển thị customer name khi phù hợp, đó là projection join với `LEFT + ON`, không phải predicate lọc root.
+If the UI wants to keep all orders and only show customer name when matching, that is a projection join with `LEFT + ON`, not a root-filtering predicate.
 
-### 14.1. Không join nếu không cần
+### 14.1. Do Not Join Unnecessarily
 
-Nếu `filter.customerName()` rỗng, không nhất thiết tạo `join("customer")`. Một query nhỏ hơn sẽ dễ hiểu hơn và có thể tiết kiệm chi phí DB.
+If `filter.customerName()` is blank, there is no need to create `join("customer")`. A smaller query is easier to understand and can save database cost.
 
-Một query builder tốt không tạo mọi association join sẵn rồi mới quyết định có dùng hay không, trừ khi fetch/projection thực sự cần.
+A good query builder does not eagerly create every association join upfront and only decide later whether to use them, unless fetching/projection genuinely needs them.
 
-### 14.2. Với LIKE cần phân biệt wildcard và input nguyên văn
+### 14.2. With LIKE, Distinguish Wildcards from Literal Input
 
 ```java
 ParameterExpression<String> namePattern =
@@ -892,7 +892,7 @@ predicates.add(
 );
 ```
 
-Sau đó bind:
+Then bind:
 
 ```java
 query.setParameter(
@@ -901,11 +901,11 @@ query.setParameter(
 );
 ```
 
-Đây là tìm kiếm chứa chuỗi, trong đó `%` và `_` là wildcard SQL. Nếu muốn coi `%`/`_` trong input là ký tự bình thường, cần escape theo quy tắc `LIKE`/dialect và overload escape character phù hợp. Parameter binding ngăn injection qua giá trị nhưng không tự escape wildcard semantics.
+This is substring matching where `%` and `_` act as SQL wildcards. If you want `%`/`_` in input treated as literal characters, escape them per `LIKE`/dialect rules and use the appropriate escape-character overload. Parameter binding prevents value injection but does not automatically escape wildcard semantics.
 
-## 15. Tái sử dụng join thay vì tạo trùng
+## 15. Reusing Joins Instead of Creating Duplicates
 
-Một câu query có thể cần nhiều điều kiện trên cùng association:
+A query may need multiple conditions on the same association:
 
 ```java
 Join<PurchaseOrder, Customer> customer =
@@ -915,26 +915,26 @@ predicates.add(cb.equal(customer.get("name"), name));
 predicates.add(cb.equal(customer.get("email"), email));
 ```
 
-Đây là cùng một join có alias được tái sử dụng.
+This reuses the same aliased join.
 
-Nếu mỗi helper lại gọi:
+If each helper instead calls:
 
 ```java
 order.join("customer", JoinType.INNER);
 ```
 
-thì Criteria tree có thể chứa nhiều joins của cùng association. Hibernate có thể tối ưu một số trường hợp, nhưng không nên phụ thuộc vào việc provider luôn hợp nhất những join có semantics khác nhau.
+the Criteria tree can contain multiple joins of the same association. Hibernate may optimize some cases, but you should not rely on the provider always merging joins with differing semantics.
 
-Một query builder lớn có thể truyền `Join` qua helper hoặc lưu map theo association path + join type + ON-condition policy. Không tái sử dụng một `INNER` join cho nhu cầu `LEFT` nếu điều đó làm sai null semantics.
+A large query builder can pass `Join` through helpers or keep a map keyed by association path + join type + ON-condition policy. Never reuse an `INNER` join for a `LEFT` requirement if doing so breaks null semantics.
 
-### 15.1. Join cùng collection với nhiều điều kiện có thể thay đổi ý nghĩa
+### 15.1. Joining the Same Collection with Multiple Conditions Can Change Meaning
 
-Giả sử muốn order có:
+Suppose you want orders with:
 
-- Một line SKU-A.
-- Một line quantity lớn hơn 3.
+- One line having SKU-A.
+- One line having quantity greater than 3.
 
-Một join duy nhất:
+A single join:
 
 ```java
 Join<PurchaseOrder, OrderLine> line =
@@ -944,17 +944,17 @@ predicates.add(cb.equal(line.get("sku"), "SKU-A"));
 predicates.add(cb.greaterThan(line.get("quantity"), 3));
 ```
 
-yêu cầu **cùng một line** vừa có SKU-A vừa quantity trên 3.
+requires **the same line** to have both SKU-A and quantity over 3.
 
-Nếu nghiệp vụ cho phép hai điều kiện nằm ở **hai line khác nhau**, một join duy nhất là sai. Cần hai joins độc lập hoặc hai EXISTS subqueries với ngữ nghĩa rõ ràng.
+If business rules allow the two conditions to match **two different lines**, a single join is wrong. You need two independent joins or two EXISTS subqueries with explicit semantics.
 
-Đây là điểm đặc biệt quan trọng khi xây filter động theo nhiều thuộc tính collection.
+This is particularly important when building dynamic filters across multiple collection attributes.
 
-## 16. Subquery trong Criteria API
+## 16. Subqueries in the Criteria API
 
-Subquery là một truy vấn lồng trong query lớn. Nó có thể trả scalar hoặc được dùng trong `EXISTS`, `IN`, `ANY`, `ALL` và biểu thức khác theo quy tắc JPA/provider.
+A subquery is a query nested inside a larger query. It can return a scalar or be used in `EXISTS`, `IN`, `ANY`, `ALL`, and other expressions per JPA/provider rules.
 
-Ví dụ: tìm order có tổng tiền lớn hơn **trung bình của tất cả order**.
+Example: find orders whose total exceeds the **average of all orders**.
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -977,29 +977,29 @@ cq.select(order)
   ));
 ```
 
-Đây là **minh họa về scalar subquery và type conversion**; `AVG` đối với `BigDecimal` thường được CriteriaBuilder thể hiện qua `Expression<Double>`, nhưng database/Hibernate type derivation và cast có thể khác. Với phép so tiền tệ cần giữ precision, có thể dùng subquery tính ngưỡng với kiểu phù hợp hoặc truyền ngưỡng `BigDecimal` đã được xác định trước. Không dùng ví dụ này như công thức tài chính bắt buộc.
+This is an **illustration of a scalar subquery and type conversion**; `AVG` over `BigDecimal` is typically represented by CriteriaBuilder via `Expression<Double>`, though database/Hibernate type derivation and casting can vary. For currency comparisons needing strict precision, consider computing the threshold with an appropriate type or passing a precomputed `BigDecimal` threshold. Do not use this example as a mandatory financial formula.
 
-Subquery được khai báo từ `CriteriaQuery` hoặc một subquery cha:
+A subquery is declared from `CriteriaQuery` or a parent subquery:
 
 ```java
 Subquery<Long> sub = cq.subquery(Long.class);
 ```
 
-Nó có root, joins, selection, predicates và có thể tham chiếu/correlate root của query ngoài theo API phù hợp.
+It has its own root, joins, selection, predicates, and can reference/correlate outer query roots via the appropriate API.
 
-### 16.1. Subquery trong JPQL/Criteria có giới hạn vị trí
+### 16.1. Subqueries in JPQL/Criteria Have Placement Limits
 
-Jakarta Persistence truyền thống hỗ trợ subquery chủ yếu trong `WHERE` và `HAVING`; các khả năng subquery trong `SELECT`/`FROM` có thể được HQL/Hibernate mở rộng nhưng không portable cho mọi provider.
+Traditional Jakarta Persistence supports subqueries mainly in `WHERE` and `HAVING`; subqueries in `SELECT`/`FROM` may be extended by HQL/Hibernate but are not portable across all providers.
 
-Nếu cần bảng dẫn xuất trong FROM hoặc lateral join, hãy kiểm tra Hibernate version/query language, hoặc dùng native SQL có mapping phù hợp thay vì giả định Criteria JPA chuẩn luôn hỗ trợ.
+If you need a derived table in FROM or a lateral join, verify your Hibernate version/query language, or use mapped native SQL rather than assuming standard JPA Criteria supports it.
 
-## 17. `EXISTS`: tìm order có ít nhất một dòng hàng phù hợp
+## 17. `EXISTS`: Finding Orders with at Least One Matching Line
 
-Yêu cầu: tìm mọi order có ít nhất một line với `sku = :sku`.
+Requirement: find all orders having at least one line with `sku = :sku`.
 
-Có thể join collection, nhưng join tạo một row cho mỗi line match. `EXISTS` tập trung đúng câu hỏi **“có tồn tại không?”**.
+You could join the collection, but joining produces a row per matching line. `EXISTS` focuses directly on the question **"does one exist?"**.
 
-Cách 1: dùng root độc lập trong subquery và so FK/association với root ngoài:
+Approach 1: use an independent root inside the subquery and compare FK/association against the outer root:
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -1029,7 +1029,7 @@ List<PurchaseOrder> results = em.createQuery(cq)
     .getResultList();
 ```
 
-HQL tương đương:
+HQL equivalent:
 
 ```hql
 select o
@@ -1043,7 +1043,7 @@ where exists (
 order by o.id
 ```
 
-SQL minh họa:
+Illustrative SQL:
 
 ```sql
 select o.*
@@ -1057,21 +1057,21 @@ where exists (
 order by o.id;
 ```
 
-Kết quả với dữ liệu mẫu: order 10 và 12.
+Result with sample data: orders 10 and 12.
 
-### 17.1. Vì sao dùng `select 1`?
+### 17.1. Why Use `select 1`?
 
-Trong `EXISTS`, database chỉ cần biết subquery có trả ít nhất một hàng hay không. Giá trị của biểu thức select thường không quan trọng. `cb.literal(1)` là cách viết ngắn gọn, rõ ý định.
+In `EXISTS`, the database only needs to know whether the subquery returns at least one row. The value of the selected expression usually does not matter. `cb.literal(1)` is a concise, clear idiom.
 
-`EXISTS` không yêu cầu trả từng `OrderLine` ra kết quả chính. Database optimizer có thể sử dụng chiến lược semi-join hoặc dừng tìm sau match đầu tiên, nhưng kế hoạch thực tế phụ thuộc DBMS, index, thống kê và query shape.
+`EXISTS` does not require returning individual `OrderLine` items to the main result. The database optimizer may use a semi-join strategy or stop after the first match, though the actual plan depends on the DBMS, indexes, statistics, and query shape.
 
-### 17.2. `EXISTS` không tự làm query nhanh hơn trong mọi trường hợp
+### 17.2. `EXISTS` Does Not Automatically Make Every Query Faster
 
-Trong một số database, `JOIN + DISTINCT`, `IN` và `EXISTS` được optimizer biến đổi thành kế hoạch tương đương. Đừng khẳng định `EXISTS` luôn nhanh hơn; lợi thế đầu tiên của nó là **đúng semantics và không nhân root result theo số child match**.
+In some databases, `JOIN + DISTINCT`, `IN`, and `EXISTS` are transformed into similar plans by the optimizer. Never claim `EXISTS` is always faster; its primary advantage is **correct semantics without multiplying root results by matching child counts**.
 
-## 18. Correlated subquery bằng `correlate()`
+## 18. Correlated Subqueries Using `correlate()`
 
-Criteria API có thể **correlate** root hoặc join từ query ngoài vào subquery:
+The Criteria API can **correlate** a root or join from the outer query into the subquery:
 
 ```java
 CriteriaQuery<PurchaseOrder> cq =
@@ -1095,7 +1095,7 @@ cq.select(order)
   .where(cb.exists(sub));
 ```
 
-Mô hình:
+Model:
 
 ```text
 Outer query:
@@ -1110,23 +1110,23 @@ Subquery:
                    WHERE line.sku = 'SKU-A'
 ```
 
-Cách này biểu đạt trực tiếp “với từng order ở query ngoài, có một line phù hợp không?”.
+This directly expresses "for each order in the outer query, is there a matching line?".
 
-### 18.1. Correlate không phải copy query độc lập
+### 18.1. Correlate Does Not Copy an Independent Query
 
-`sub.correlate(order)` tạo correlated root trong phạm vi subquery, liên kết với outer root. Không đồng nghĩa “copy toàn bộ result list order vào subquery” ở Java. Hibernate dịch nó thành SQL correlated predicate/join theo semantics cần thiết.
+`sub.correlate(order)` creates a correlated root within the subquery scope, linked to the outer root. It does not mean "copy the entire order result list into the subquery" in Java. Hibernate translates it into SQL correlated predicates/joins per required semantics.
 
-Có thể correlate các thành phần như `Root`, `Join`, `CollectionJoin`, `SetJoin`, `ListJoin`, `MapJoin` qua overload tương ứng trong Criteria API.
+You can correlate `Root`, `Join`, `CollectionJoin`, `SetJoin`, `ListJoin`, and `MapJoin` through their corresponding overloads in the Criteria API.
 
-### 18.2. Khi nào dùng `correlate()`?
+### 18.2. When to Use `correlate()`?
 
-Dùng khi subquery cần đi theo association bắt đầu từ một root/join đã có ở query ngoài. Nó giúp code phản ánh cấu trúc domain mà không phải tự so hai root bằng `cb.equal(line.get("order"), order)`.
+Use it when the subquery needs to traverse associations starting from an existing outer root/join. It lets the code mirror domain structure without manually comparing two roots via `cb.equal(line.get("order"), order)`.
 
-Hai cách thường có thể đạt semantics giống nhau, nhưng SQL shape/optimization có thể khác theo provider.
+Both approaches generally achieve identical semantics, though SQL shape/optimization may vary by provider.
 
-## 19. `NOT EXISTS`: tìm order không có dòng hàng
+## 19. `NOT EXISTS`: Finding Orders Without Line Items
 
-Yêu cầu: tìm order chưa có `OrderLine`.
+Requirement: find orders with no `OrderLine`.
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -1145,7 +1145,7 @@ cq.select(order)
   .where(cb.not(cb.exists(sub)));
 ```
 
-HQL tương đương:
+HQL equivalent:
 
 ```hql
 select o
@@ -1157,25 +1157,25 @@ where not exists (
 )
 ```
 
-Kết quả dữ liệu mẫu: order 11.
+Sample data result: order 11.
 
-### 19.1. `NOT EXISTS` khác `NOT IN` khi có null
+### 19.1. `NOT EXISTS` Differs from `NOT IN` When Nulls Are Present
 
-Trong SQL, `NOT IN (subquery)` có thể tạo kết quả không mong đợi nếu tập giá trị chứa `NULL`, do logic ba giá trị.
+In SQL, `NOT IN (subquery)` can produce unexpected results if the value set contains `NULL`, due to three-valued logic.
 
-Ví dụ:
+For example:
 
 ```sql
 where o.id not in (select l.order_id from order_lines l)
 ```
 
-nếu `order_id` có null (trong schema khác), kết quả có thể bị ảnh hưởng khác với trực giác.
+if `order_id` contains null (in another schema), results may deviate from intuition.
 
-`NOT EXISTS` với predicate tương quan thường biểu đạt rõ ý định “không có hàng con match” và ít gặp bẫy null hơn.
+`NOT EXISTS` with a correlated predicate clearly expresses "no matching child row exists" and avoids null traps.
 
-Tuy nhiên, vẫn phải xác định đúng correlation; một `NOT EXISTS` subquery **không correlate** có thể trả cùng một boolean cho mọi order, làm sai hoàn toàn bộ lọc.
+Still, always verify correlation; an **uncorrelated `NOT EXISTS` subquery** can evaluate to the same boolean for every order, completely breaking the filter.
 
-### 19.2. Left join + `IS NULL` là lựa chọn khác
+### 19.2. Left Join + `IS NULL` Is Another Option
 
 ```java
 Join<PurchaseOrder, OrderLine> line =
@@ -1184,11 +1184,11 @@ Join<PurchaseOrder, OrderLine> line =
 cq.where(cb.isNull(line.get("id")));
 ```
 
-Có thể biểu đạt order không có lines, nhưng với điều kiện join bổ sung hoặc schema phức tạp cần thận trọng. `NOT EXISTS` thường rõ hơn khi điều kiện là absence của **một tập child rows thỏa tiêu chí**.
+This can express orders without lines, though caution is needed with extra join conditions or complex schemas. `NOT EXISTS` is usually clearer when the condition is the absence of **a set of child rows matching criteria**.
 
-## 20. Tìm order không có dòng SKU bị cấm
+## 20. Finding Orders Without Any Banned SKU Lines
 
-Yêu cầu: không có line nào dùng SKU thuộc danh sách cấm.
+Requirement: no line uses a SKU in the banned list.
 
 ```java
 Subquery<Integer> sub = cq.subquery(Integer.class);
@@ -1203,7 +1203,7 @@ sub.select(cb.literal(1))
 Predicate noBannedSku = cb.not(cb.exists(sub));
 ```
 
-Điểm quan trọng: `NOT EXISTS` kiểm tra toàn bộ các child rows có thuộc tính phù hợp. Nó **khác**:
+Key point: `NOT EXISTS` checks across all child rows for the disallowed property. It **differs** from:
 
 ```java
 Join<PurchaseOrder, OrderLine> line =
@@ -1212,24 +1212,24 @@ Join<PurchaseOrder, OrderLine> line =
 cb.notEqual(line.get("sku"), "SKU-X");
 ```
 
-Một order có cả SKU-X và SKU-A vẫn có line SKU-A thỏa `<> SKU-X`, nên query với join và `notEqual` có thể **trả order chứa SKU-X**, sai ý định.
+An order containing both SKU-X and SKU-A still has the SKU-A line satisfying `<> SKU-X`, so the join + `notEqual` query can **return an order containing SKU-X**, violating the intent.
 
-Muốn phủ định “tồn tại bất kỳ line xấu nào”, dùng `NOT EXISTS` trên tập line xấu.
+To negate "any bad line exists", use `NOT EXISTS` over the set of bad lines.
 
-### 20.1. Danh sách `IN` rỗng
+### 20.1. Empty `IN` Lists
 
-Nếu `bannedSkus` rỗng, application nên xác định semantics:
+If `bannedSkus` is empty, the application must define semantics:
 
-- Không có SKU nào bị cấm → bỏ qua filter, mọi order đều hợp lệ.
-- Nếu UI coi danh sách trống là input lỗi → trả validation error.
+- No SKUs are banned → skip the filter, every order is valid.
+- If the UI treats an empty list as invalid input → return a validation error.
 
-Không truyền collection rỗng vào `IN` rồi mặc định mọi DBMS/provider xử lý giống nhau; SQL `IN ()` có thể không hợp lệ ở một số dialect/version.
+Never pass an empty collection into `IN` assuming every DBMS/provider handles it identically; SQL `IN ()` can be invalid in some dialects/versions.
 
-## 21. Hai điều kiện tồn tại trên hai line khác nhau
+## 21. Two Existence Conditions Across Two Different Lines
 
-Yêu cầu: order có ít nhất một line SKU-A **và** ít nhất một line SKU-B.
+Requirement: orders having at least one SKU-A line **and** at least one SKU-B line.
 
-Một join duy nhất với:
+A single join with:
 
 ```java
 cb.and(
@@ -1238,9 +1238,9 @@ cb.and(
 )
 ```
 
-không thể đúng cho một line có một giá trị `sku` duy nhất.
+cannot be true for one line with a single `sku` value.
 
-Cách dùng hai subqueries độc lập:
+Approach using two independent subqueries:
 
 ```java
 Subquery<Integer> hasA = cq.subquery(Integer.class);
@@ -1269,13 +1269,13 @@ cq.where(
 );
 ```
 
-Như vậy hai điều kiện có thể được thỏa bởi **hai dòng hàng khác nhau**.
+This allows the two conditions to be satisfied by **two different line items**.
 
-Nếu nghiệp vụ muốn một line duy nhất thỏa cả hai điều kiện khác nhau, dùng một join/một EXISTS kết hợp predicates trên cùng alias mới đúng.
+If business rules require a single line to satisfy two different conditions, only then is one join or one EXISTS combining predicates on the same alias right.
 
-## 22. So sánh `EXISTS`, join và `COUNT`
+## 22. Comparing `EXISTS`, Joins, and `COUNT`
 
-Ba cách diễn đạt một nhu cầu tồn tại:
+Three ways to express an existence requirement:
 
 **Join + DISTINCT:**
 
@@ -1317,15 +1317,15 @@ sub.select(cb.count(line))
 cq.where(cb.greaterThan(sub, 0L));
 ```
 
-`EXISTS` thường biểu đạt ý định tốt nhất nếu chỉ cần boolean có/không. `COUNT` phù hợp khi cần **bao nhiêu** phần tử; join phù hợp khi cần **truy xuất thuộc tính của child** hoặc lọc/sắp xếp theo child.
+`EXISTS` usually expresses the intent best when you only need a yes/no boolean. `COUNT` fits when you need **how many** items; joins fit when you need to **project child attributes** or filter/sort by children.
 
-Database có thể tối ưu các dạng này thành kế hoạch gần nhau. Chọn semantics đúng trước, đo performance sau.
+Databases may optimize these forms into similar plans. Choose the right semantics first, then measure performance.
 
-## 23. Truy vấn con với scalar aggregate
+## 23. Subqueries with Scalar Aggregates
 
-Yêu cầu: tìm order có tổng tiền **lớn hơn giá trị trung bình đơn hàng**.
+Requirement: find orders whose total is **greater than the average order total**.
 
-Ví dụ với query scalar trên kiểu số:
+Example with a scalar query on numeric types:
 
 ```java
 CriteriaQuery<PurchaseOrder> cq =
@@ -1345,13 +1345,13 @@ cq.select(order)
   ));
 ```
 
-`cb.gt(Expression<? extends Number>, Expression<? extends Number>)` thích hợp cho numeric expressions. Hàm `AVG` trong Criteria trả `Expression<Double>`, dù cột tiền dùng `BigDecimal`; nếu nghiệp vụ tài chính nhạy với precision, cần cân nhắc cách tính ngưỡng/kiểu số ở DB. Không chuyển tùy tiện toàn bộ money fields sang `double`.
+`cb.gt(Expression<? extends Number>, Expression<? extends Number>)` works for numeric expressions. `AVG` in Criteria returns `Expression<Double>` even when the money column uses `BigDecimal`; if financial logic is sensitive to precision, consider how the threshold/numeric type is computed in the DB. Do not arbitrarily convert all money fields to `double`.
 
-### 23.1. Subquery theo từng customer
+### 23.1. Per-Customer Subquery
 
-Yêu cầu: tìm order có tổng tiền lớn nhất trong các order của cùng customer.
+Requirement: find the order with the largest total among each customer's orders.
 
-Một dạng correlated query so sánh tổng tiền với `max(total)`:
+A correlated query comparing total to `max(total)`:
 
 ```java
 Subquery<BigDecimal> maxSub =
@@ -1371,18 +1371,18 @@ cq.where(
 );
 ```
 
-Cần cân nhắc:
+Considerations:
 
-- Order có `customer = NULL` không nên vô tình bị gộp thành một nhóm customer giả.
-- Nếu có hai order cùng tổng tiền lớn nhất, query có thể trả cả hai.
-- Nếu cần đúng một order mới nhất theo customer, cần tie-breaker như `createdAt`/`id`, hoặc dùng window function phù hợp.
-- Database optimizer cần index theo customer/total nếu query chạy trên dữ liệu lớn.
+- Orders with `customer = NULL` must not accidentally be grouped into a synthetic null customer group.
+- If two orders tie for the highest total, the query may return both.
+- If you need exactly one latest order per customer, add tie-breakers such as `createdAt`/`id`, or use an appropriate window function.
+- The database optimizer will need an index on customer/total if run on large datasets.
 
-Đây là ví dụ so sánh aggregate tương quan; không phải lời hứa một SQL plan tối ưu cho mọi DBMS.
+This is an example of correlated aggregate comparison, not a promise of an optimal SQL plan on every DBMS.
 
-## 24. Subquery với `IN`
+## 24. Subqueries with `IN`
 
-Yêu cầu: lấy order có customer thuộc tập khách hàng có email theo domain.
+Requirement: fetch orders whose customer belongs to the set of customers with emails under a given domain.
 
 ```java
 CriteriaQuery<PurchaseOrder> cq =
@@ -1406,21 +1406,21 @@ cq.select(order)
   .where(order.get("customer").get("id").in(customerIds));
 ```
 
-Ví dụ mang tính minh họa. Điều hướng `order.get("customer").get("id")` có thể được provider tối ưu theo FK, nhưng cũng có thể có semantics join. Với association nullable, order không customer không match tập ID.
+Illustrative example. Navigating `order.get("customer").get("id")` may be optimized by the provider using the FK, or may carry join semantics. For nullable associations, orders without a customer do not match the ID set.
 
-Nếu cần chắc chắn về join semantics và portability, dùng explicit join hoặc so sánh association với subquery/entity IDs theo mapping phù hợp.
+If you need certainty about join semantics and portability, use an explicit join or compare the association against subquery/entity IDs per the mapping.
 
-### 24.1. `IN` hay `EXISTS`?
+### 24.1. `IN` or `EXISTS`?
 
-- `IN`: biểu đạt membership trong tập giá trị.
-- `EXISTS`: biểu đạt có ít nhất một hàng thỏa tương quan.
-- `JOIN`: đưa entity liên quan vào query và có thể chọn/sắp xếp thuộc tính của nó.
+- `IN`: expresses membership in a set of values.
+- `EXISTS`: expresses at least one row matching a correlation.
+- `JOIN`: brings related entities into the query and allows selecting/sorting their attributes.
 
-Kết quả có thể tương đương trong nhiều trường hợp nhưng `NULL` và duplicate semantics khác nhau. Đừng thay `NOT EXISTS` bằng `NOT IN` mà không xét null.
+Results may be equivalent in many cases, but `NULL` and duplicate semantics differ. Never replace `NOT EXISTS` with `NOT IN` without accounting for nulls.
 
-## 25. Các hàm collection chuẩn: `isEmpty`, `isMember`, `size`
+## 25. Standard Collection Functions: `isEmpty`, `isMember`, `size`
 
-CriteriaBuilder có các biểu thức cho collection association:
+CriteriaBuilder has expressions for collection associations:
 
 ```java
 cb.isEmpty(order.get("lines"))
@@ -1428,37 +1428,37 @@ cb.isNotEmpty(order.get("lines"))
 cb.size(order.get("lines"))
 ```
 
-Tùy overload/typing, với static metamodel sẽ dễ type-check hơn:
+Depending on overloads/typing, the static metamodel makes type checking easier:
 
 ```java
 cb.isEmpty(order.get(PurchaseOrder_.lines));
 ```
 
-Trong Criteria string-based, nếu compiler không suy luận được kiểu `Expression<Collection<E>>`, cần khai báo path có generic type phù hợp hoặc dùng join/subquery.
+In string-based Criteria, if the compiler cannot infer `Expression<Collection<E>>`, declare a properly generic path or use a join/subquery.
 
-Ví dụ:
+Example:
 
 ```java
 cq.where(cb.isEmpty(order.get("lines")));
 ```
 
-ý định là tìm order không có lines. Provider có thể dịch thành `NOT EXISTS` hoặc SQL tương đương.
+The intent is finding orders with no lines. The provider may translate it to `NOT EXISTS` or equivalent SQL.
 
 ### 25.1. `isMember`
 
-Nếu có entity `OrderLine targetLine`:
+If you have an `OrderLine targetLine` entity:
 
 ```java
 cb.isMember(targetLine, order.get("lines"))
 ```
 
-biểu đạt phần tử thuộc collection. Nhưng phải hiểu semantics của managed/detached entity identity và kiểu collection. Trong nhiều trường hợp, query theo FK/order ID hoặc `EXISTS` sẽ rõ hơn.
+expresses element membership in the collection. However, you must understand managed/detached entity identity semantics and collection types. In many cases, querying by FK/order ID or `EXISTS` is clearer.
 
-### 25.2. Khi nào dùng collection function thay subquery?
+### 25.2. When to Use Collection Functions vs. Subqueries?
 
-`isEmpty` rất gọn để kiểm tra collection rỗng. `EXISTS` hữu ích khi cần predicate trên child, ví dụ line có SKU-A và quantity trên 2. `size` hữu ích khi cần số lượng nhưng có thể tạo correlated count; nếu cần paging/count/aggregate trên nhiều hàng, hãy xem SQL và query plan.
+`isEmpty` is very concise for checking empty collections. `EXISTS` is useful when predicates are needed on the child, e.g., lines with SKU-A and quantity over 2. `size` is useful when needing counts, though it can generate correlated counts; if paging, counting, or aggregating across many rows, check the SQL and query plan.
 
-## 26. Static Metamodel giúp kiểm tra tên thuộc tính lúc biên dịch
+## 26. Static Metamodel Enables Compile-Time Attribute Name Checking
 
 String-based Criteria:
 
@@ -1468,9 +1468,9 @@ order.get("status")
 order.join("lines")
 ```
 
-dễ lỗi nếu rename field Java mà quên sửa string.
+is error-prone if a Java field is renamed and a string is missed.
 
-Jakarta Persistence Static Metamodel có thể được sinh bởi annotation processor:
+The Jakarta Persistence Static Metamodel can be generated by an annotation processor:
 
 ```java
 Root<PurchaseOrder> order = cq.from(PurchaseOrder.class);
@@ -1485,23 +1485,23 @@ Join<PurchaseOrder, OrderLine> line =
     order.join(PurchaseOrder_.lines, JoinType.INNER);
 ```
 
-Các class `PurchaseOrder_`, `Customer_`, `OrderLine_` là metamodel được generate, không xuất hiện tự nhiên nếu project chưa cấu hình annotation processor.
+Classes `PurchaseOrder_`, `Customer_`, and `OrderLine_` are generated metamodel classes; they do not appear automatically if the project has not configured the annotation processor.
 
-Ví dụ với Hibernate annotation processor, artifact và cấu hình Gradle/Maven phải tương thích đúng phiên bản Hibernate/Jakarta Persistence. Không yêu cầu ai cũng phải dùng static metamodel, nhưng trong codebase có nhiều dynamic queries nó giúp refactor an toàn hơn.
+With Hibernate's annotation processor, artifacts and Gradle/Maven setup must match your Hibernate/Jakarta Persistence version. Not everyone has to use the static metamodel, but in codebases with many dynamic queries it makes refactoring safer.
 
-### 26.1. Static metamodel không đổi SQL semantics
+### 26.1. Static Metamodel Does Not Change SQL Semantics
 
-Ngay cả với type-safe join:
+Even with a type-safe join:
 
 ```java
 order.join(PurchaseOrder_.customer, JoinType.LEFT);
 ```
 
-đặt predicate lên thuộc tính customer trong WHERE vẫn có thể loại hàng null. Type safety không bảo đảm đúng ý định nghiệp vụ.
+placing a predicate on customer attributes in WHERE can still exclude null rows. Type safety does not guarantee business intent.
 
-## 27. Composition bằng `Specification` trong Spring Data JPA
+## 27. Composition with `Specification` in Spring Data JPA
 
-Spring Data JPA có interface `Specification<T>` giúp đóng gói Criteria predicates thành những phần tái sử dụng:
+Spring Data JPA provides the `Specification<T>` interface to package Criteria predicates into reusable pieces:
 
 ```java
 import org.springframework.data.jpa.domain.Specification;
@@ -1559,7 +1559,7 @@ public final class OrderSpecs {
 }
 ```
 
-Kết hợp:
+Combining them:
 
 ```java
 Specification<PurchaseOrder> spec =
@@ -1568,9 +1568,9 @@ Specification<PurchaseOrder> spec =
         .and(OrderSpecs.hasSku(sku));
 ```
 
-**Cảnh báo phiên bản:** Một số API composition như `Specification.where(...)` đã thay đổi/deprecate qua các phiên bản Spring Data JPA. Với version hiện tại, có thể dùng `Specification.allOf(...)` hoặc cách composition được tài liệu version đó khuyến nghị.
+**Version warning:** Some composition APIs like `Specification.where(...)` have changed or been deprecated across Spring Data JPA versions. In current versions, you can use `Specification.allOf(...)` or the composition style recommended by your version's documentation.
 
-Một ví dụ Spring Data JPA mới hơn:
+A newer Spring Data JPA example:
 
 ```java
 Specification<PurchaseOrder> spec =
@@ -1581,28 +1581,28 @@ Specification<PurchaseOrder> spec =
     );
 ```
 
-`Specification` thuộc Spring Data JPA, không phải phần của Jakarta Persistence chuẩn. Nó đóng gói Criteria predicate nhưng vẫn chịu mọi quy tắc JOIN, DISTINCT, fetch, count và SQL của JPA/Hibernate.
+`Specification` belongs to Spring Data JPA, not standard Jakarta Persistence. It wraps Criteria predicates, yet remains subject to all JPA/Hibernate rules for JOINs, DISTINCT, fetching, counts, and SQL.
 
-### 27.1. Chú ý count query của Spring Data
+### 27.1. Watch Out for Spring Data's Count Query
 
-Khi gọi repository pagination, Spring Data có thể tạo query đếm riêng. Một `Specification` vừa thêm `root.fetch("lines")` vừa phục vụ count query có thể gây lỗi semantic:
+When calling repository pagination, Spring Data may generate a separate count query. A `Specification` that both adds `root.fetch("lines")` and serves the count query can cause semantic errors:
 
 ```text
-query count không select owner entity
-nhưng lại fetch association của owner
+count query does not select the owner entity
+yet fetches an association of the owner
 ```
 
-Hướng tốt hơn:
+Better approach:
 
-- Để `Specification` chủ yếu mô tả **điều kiện lọc**.
-- Tách fetch plan của data query bằng EntityGraph hoặc query riêng.
-- Dùng count query riêng khi join collection làm trùng root rows.
-- Kiểm tra API `findAll(spec, countSpec, pageable)` nếu phiên bản Spring Data JPA đang dùng hỗ trợ.
-- Tránh cast `Fetch` sang `Join` trong Specification.
+- Let `Specification` primarily describe **filter conditions**.
+- Separate the data query's fetch plan via EntityGraph or a dedicated query.
+- Use a separate count query when collection joins duplicate root rows.
+- Check APIs such as `findAll(spec, countSpec, pageable)` if supported by your Spring Data JPA version.
+- Avoid casting `Fetch` to `Join` inside Specifications.
 
-## 28. `Predicate` động, AND, OR và dấu ngoặc logic
+## 28. Dynamic `Predicate`s, AND, OR, and Logical Parentheses
 
-Giả sử filter yêu cầu:
+Suppose a filter requires:
 
 ```text
 status = PAID
@@ -1640,24 +1640,24 @@ cq.where(
 );
 ```
 
-Dùng cấu trúc `cb.and`/`cb.or` đúng nhóm, không giả định Java boolean operator precedence khi ghép các Predicate theo danh sách.
+Use `cb.and`/`cb.or` with proper grouping; do not assume Java boolean operator precedence when combining Predicates in a list.
 
-### 28.1. Null semantics trong OR
+### 28.1. Null Semantics in OR
 
-Với order không có customer:
+For orders without a customer:
 
 ```text
 customer.name = 'An' → UNKNOWN
-total >= 500        → TRUE hoặc FALSE
+total >= 500        → TRUE or FALSE
 ```
 
-Nếu total trên 500, biểu thức OR có thể TRUE và order được giữ. Nếu total thấp hơn 500, UNKNOWN OR FALSE cho UNKNOWN, bị WHERE loại. Đây là semantics mong muốn nếu bộ lọc là “customer An hoặc total cao”.
+If total is 500 or more, the OR expression evaluates to TRUE and the order is kept. If total is below 500, UNKNOWN OR FALSE yields UNKNOWN, which WHERE excludes. That is the desired semantics when the filter means "customer An or high total".
 
-Nếu business yêu cầu giữ mọi order không có customer, phải thêm điều kiện `isNull(customer)` rõ ràng, không chỉ dùng LEFT JOIN.
+If business rules require keeping every order without a customer, add an explicit `isNull(customer)` condition rather than relying solely on LEFT JOIN.
 
-## 29. Sort theo thuộc tính association tùy chọn
+## 29. Sorting by Optional Association Attributes
 
-Muốn sắp order theo tên khách hàng nhưng giữ order không customer:
+To sort orders by customer name while keeping orders without a customer:
 
 ```java
 Join<PurchaseOrder, Customer> customer =
@@ -1669,9 +1669,9 @@ cq.orderBy(
 );
 ```
 
-LEFT JOIN giữ root. Tuy nhiên vị trí của `NULL` trong ORDER BY có thể khác nhau giữa DBMS/dialect.
+LEFT JOIN retains the root. However, where `NULL` appears in ORDER BY varies across DBMSs/dialects.
 
-Nếu UI cần null cuối cùng, có thể dùng `CASE`:
+If the UI needs nulls last, you can use `CASE`:
 
 ```java
 Expression<Integer> nullRank =
@@ -1686,20 +1686,20 @@ cq.orderBy(
 );
 ```
 
-Điều này biểu đạt:
+This expresses:
 
 ```text
-Có customer → rank 0
-Không customer → rank 1
+Has customer → rank 0
+No customer  → rank 1
 ```
 
-Cột `id` là tie-breaker để pagination có thứ tự xác định, tránh bản ghi thay đổi vị trí giữa page do cùng tên.
+The `id` column serves as a tie-breaker so pagination order is deterministic, preventing records from shifting between pages when names match.
 
-## 30. DTO projection từ join và aggregate
+## 30. DTO Projections from Joins and Aggregates
 
-Không phải truy vấn nào cũng cần entity graph managed.
+Not every query needs a managed entity graph.
 
-Ví dụ màn hình tổng quan chỉ cần ID order, tên customer và tổng tiền:
+For example, an overview screen only needs order ID, customer name, and total:
 
 ```java
 public record OrderRow(
@@ -1731,25 +1731,25 @@ cq.select(
 );
 ```
 
-Nếu customer null, `customerName` có thể null trong record.
+If customer is null, `customerName` can be null in the record.
 
-`cb.construct` yêu cầu constructor phù hợp với types và thứ tự các expressions. Với record, canonical constructor có thể được Hibernate gọi theo mapping tương ứng. Nếu kiểu DB/JPA của aggregate không khớp constructor, query có thể lỗi runtime.
+`cb.construct` requires a constructor matching the types and order of the expressions. For a record, Hibernate can invoke the canonical constructor according to the mapping. If the DB/JPA type of an aggregate does not match the constructor, the query can fail at runtime.
 
-### 30.1. Không fetch association trong DTO projection nếu không cần
+### 30.1. Do Not Fetch Associations in DTO Projections Unnecessarily
 
-Một query projection đã chọn cụ thể cột customer name:
+A projection query that explicitly selects the customer name column:
 
 ```java
 customer.get("name")
 ```
 
-không cần `order.fetch("customer")`. Fetch join liên quan tới khởi tạo association của owner entity được trả về; DTO projection không sử dụng managed root entity theo cùng cách.
+does not need `order.fetch("customer")`. Fetch joins govern initializing associations on returned owner entities; DTO projections do not return managed root entities in the same way.
 
-## 31. Grouping, HAVING và count line
+## 31. Grouping, HAVING, and Line Counts
 
-Yêu cầu: lấy các order có từ hai lines trở lên.
+Requirement: retrieve orders with two or more lines.
 
-Một cách dùng join + group:
+An approach using join + group:
 
 ```java
 CriteriaQuery<Tuple> cq = cb.createTupleQuery();
@@ -1767,20 +1767,20 @@ cq.multiselect(
   .having(cb.ge(cb.count(line), 2L));
 ```
 
-Kết quả với dữ liệu mẫu: order 10 (hai lines).
+Sample data result: order 10 (two lines).
 
-Nếu chỉ cần tìm root entity thỏa số lượng, correlated count subquery hoặc `cb.size(collection)` có thể gọn hơn, tránh `GROUP BY` toàn bộ các thuộc tính entity.
+If you only need root entities matching a count threshold, a correlated count subquery or `cb.size(collection)` can be cleaner, avoiding `GROUP BY` over all entity attributes.
 
-### 31.1. `HAVING` khác `WHERE`
+### 31.1. `HAVING` vs. `WHERE`
 
-- `WHERE` lọc individual joined rows trước grouping.
-- `HAVING` lọc groups theo aggregate.
+- `WHERE` filters individual joined rows before grouping.
+- `HAVING` filters groups based on aggregates.
 
-Ví dụ “order có ít nhất hai lines SKU-A” khác với “order có ít nhất hai lines bất kỳ và có một line SKU-A”. Phải đặt predicate SKU và aggregate count ở đúng nơi.
+For example, "orders with at least two SKU-A lines" differs from "orders with at least two lines of any kind and one SKU-A line". Place the SKU predicate and aggregate count in the right clauses.
 
-## 32. Security: tenant filter và dữ liệu người dùng
+## 32. Security: Tenant Filters and User Data
 
-Dynamic query có thể chứa các bộ lọc tùy chọn, nhưng **tenant/security scope không được tùy chọn**.
+Dynamic queries may contain optional filters, but **tenant/security scope must never be optional**.
 
 ```java
 Predicate tenantScope =
@@ -1790,23 +1790,23 @@ List<Predicate> predicates = new ArrayList<>();
 predicates.add(tenantScope);
 ```
 
-Nếu filter `status`, `sku`, `customerName` không được cung cấp, tenant scope vẫn phải áp dụng.
+If `status`, `sku`, and `customerName` filters are omitted, the tenant scope must still apply.
 
-Một subquery trên `OrderLine` cũng cần bảo đảm rằng nó không vô tình truy cập dữ liệu cross-tenant theo một association/mapping không an toàn. Nếu `OrderLine` liên kết chặt tới order qua FK và tenant isolation được đảm bảo ở mapping/database, vẫn nên test boundary; trong hệ thống multi-tenant phức tạp có thể cần explicit tenant predicate trong subquery.
+A subquery on `OrderLine` must also ensure it cannot accidentally access cross-tenant data through an unsafe association/mapping. Even if `OrderLine` is tightly linked to an order via FK and tenant isolation is enforced in the schema/mapping, test the boundary; in complex multi-tenant systems, an explicit tenant predicate inside the subquery may be needed.
 
-**Parameter binding** bảo vệ giá trị đầu vào, nhưng không tự thực hiện authorization. Một query đúng cú pháp vẫn có thể trả dữ liệu không được phép nếu thiếu predicate quyền truy cập.
+**Parameter binding** protects input values, but it does not perform authorization. A syntactically valid query can still return unauthorized data if access-control predicates are missing.
 
-### 32.1. Không dùng tên attribute do user gửi trực tiếp
+### 32.1. Never Use User-Supplied Attribute Names Directly
 
-Nếu một endpoint cho phép sort/filter tùy ý:
+If an endpoint allows arbitrary sorting/filtering:
 
 ```java
 order.get(requestedField)
 ```
 
-mà `requestedField` đến trực tiếp từ client, có thể dẫn tới truy vấn không mong muốn, lỗi runtime hoặc lộ metadata.
+where `requestedField` comes directly from the client, it can trigger unintended queries, runtime errors, or metadata leakage.
 
-Dùng whitelist:
+Use a whitelist:
 
 ```java
 String sortProperty = switch (requestedSort) {
@@ -1816,72 +1816,72 @@ String sortProperty = switch (requestedSort) {
 };
 ```
 
-Dù Criteria API không ghép SQL literal dễ dàng như chuỗi, nó không thay thế việc kiểm soát field mà user được phép query.
+Although the Criteria API does not easily concatenate raw SQL literals like strings, it does not replace controlling which fields users are permitted to query.
 
-## 33. Performance: chọn JOIN hay EXISTS bằng query plan
+## 33. Performance: Choosing JOIN vs. EXISTS via Query Plans
 
-Một query có thể được viết bằng nhiều dạng SQL. Hiệu năng phụ thuộc:
+A query can be expressed in several SQL forms. Performance depends on:
 
-- Số lượng order và lines.
-- Cardinality của association.
-- Index trên `order_lines.order_id`, `sku`, status, date.
-- Độ chọn lọc của predicates.
-- Thống kê/cost model của database.
-- SQL optimizer có biến `EXISTS` thành semi-join hay không.
-- Số rows phải sort/deduplicate và fetch.
-- Pagination và phương án kế hoạch truy vấn.
+- Order and line counts.
+- Association cardinality.
+- Indexes on `order_lines.order_id`, `sku`, status, date.
+- Predicate selectivity.
+- Database statistics/cost model.
+- Whether the SQL optimizer converts `EXISTS` into a semi-join.
+- Number of rows to sort/deduplicate and fetch.
+- Pagination and query plan strategy.
 
-Chỉ số nên xem:
+Metrics to inspect:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Số SQL statements | N+1 hoặc query lặp |
-| Tổng SQL rows | Join to-many có nhân dữ liệu không |
+| Number of SQL statements | N+1 or repeated queries |
+| Total SQL rows | Whether to-many joins multiply data |
 | Execution plan | Index scan, nested-loop, hash/semi-join, sort |
-| Actual row counts | Ước lượng optimizer có sát thực tế không |
-| DB execution time | Cost truy vấn thật |
-| JVM heap/GC | Fetch entity graph có tạo nhiều object không |
-| Connection/transaction duration | Có giữ tài nguyên DB lâu không |
+| Actual row counts | Whether optimizer estimates match reality |
+| DB execution time | Real query cost |
+| JVM heap/GC | Whether fetching entity graphs allocates excessive objects |
+| Connection/transaction duration | Whether DB resources are held too long |
 
-Ví dụ index PostgreSQL phù hợp với EXISTS SKU:
+Example PostgreSQL index suited for EXISTS SKU:
 
 ```sql
 CREATE INDEX idx_order_lines_order_sku
 ON order_lines (order_id, sku);
 ```
 
-Với truy vấn chủ yếu lọc SKU trước rồi tìm owner, thứ tự cột `(sku, order_id)` có thể phù hợp hơn. Phải kiểm tra workload/query plan thực tế, không áp một index cứng cho mọi hệ thống.
+For queries that mainly filter SKU first and then find owners, column order `(sku, order_id)` may fit better. Always examine real workloads and query plans instead of forcing one fixed index for all systems.
 
-### 33.1. Tránh dùng function trên cột lọc một cách vô ý
+### 33.1. Avoid Accidentally Applying Functions to Filtered Columns
 
 ```java
 cb.equal(cb.lower(customer.get("email")), normalizedEmail)
 ```
 
-có thể làm index thường trên email kém hiệu quả. Cân nhắc normalized column, expression index, collation hoặc kiểu dữ liệu case-insensitive tùy DBMS.
+can reduce the effectiveness of a regular index on email. Consider a normalized column, expression index, collation, or case-insensitive data type depending on the DBMS.
 
-## 34. Logging và đo SQL
+## 34. Logging and Measuring SQL
 
-Bật logging trong môi trường phát triển:
+Enable logging in development:
 
 ```properties
 hibernate.show_sql=true
 hibernate.format_sql=true
 ```
 
-Với Spring Boot:
+With Spring Boot:
 
 ```properties
 logging.level.org.hibernate.SQL=DEBUG
 ```
 
-Có thể bật Hibernate Statistics:
+You can enable Hibernate Statistics:
 
 ```properties
 hibernate.generate_statistics=true
 ```
 
-Ví dụ:
+Example:
 
 ```java
 org.hibernate.SessionFactory sf =
@@ -1896,24 +1896,24 @@ System.out.println(stats.getEntityFetchCount());
 System.out.println(stats.getCollectionFetchCount());
 ```
 
-Statistics ở phạm vi SessionFactory có thể bị ảnh hưởng bởi các test chạy song song. Nếu cần biết SQL cho một use case cụ thể, hãy cô lập test hoặc dùng `StatementInspector`/datasource proxy.
+SessionFactory-scoped statistics can be affected by tests running in parallel. To inspect SQL for a specific use case, isolate the test or use a `StatementInspector`/datasource proxy.
 
-Không bật bind parameter logging ở production khi dữ liệu có thể chứa thông tin riêng tư, email, token hoặc số tiền nhạy cảm.
+Do not enable bind parameter logging in production when data can contain private info, emails, tokens, or sensitive amounts.
 
-## 35. Integration test: JOIN, EXISTS và kết quả cụ thể
+## 35. Integration Tests: JOIN, EXISTS, and Concrete Results
 
-Một integration test đúng phải seed những trường hợp biên:
+A proper integration test must seed edge cases:
 
-- Order có customer và không có customer.
-- Customer match và không match điều kiện ON.
-- Order không có line.
-- Order có một line phù hợp.
-- Order có nhiều line cùng phù hợp.
-- Order có line bị cấm và line hợp lệ.
-- Hai điều kiện lọc đòi hỏi hai line khác nhau.
-- Nhiều order có cùng ngày/total để kiểm tra sort và pagination.
+- Orders with and without a customer.
+- Customers matching and not matching ON conditions.
+- Orders without any lines.
+- Orders with one matching line.
+- Orders with multiple matching lines.
+- Orders with both a banned line and a valid line.
+- Two filter conditions requiring two different lines.
+- Multiple orders sharing the same date/total to verify sorting and pagination.
 
-### 35.1. Test LEFT JOIN giữ order null
+### 35.1. Testing That LEFT JOIN Keeps Null-Customer Orders
 
 ```java
 @Test
@@ -1939,9 +1939,9 @@ void leftJoinRetainsOrdersWithoutCustomer() {
 }
 ```
 
-Test body giả định `emf` đã được fixture tạo, database được seed đúng dữ liệu mẫu và các import JUnit/Jakarta đã có. Nếu test chỉ assert `size() == 4`, một tập kết quả sai tình cờ cũng có thể có bốn rows; so ID cụ thể đáng tin cậy hơn.
+The test body assumes `emf` is provided by a fixture, the database is seeded with the sample data, and JUnit/Jakarta imports are present. If a test only asserts `size() == 4`, a wrong result set could coincidentally have four rows; comparing exact IDs is far more reliable.
 
-### 35.2. Test EXISTS tránh duplicate root
+### 35.2. Testing That EXISTS Avoids Duplicate Roots
 
 ```java
 @Test
@@ -1975,9 +1975,9 @@ void existsFindsOrdersContainingSku() {
 }
 ```
 
-Nếu thêm một line SKU-A khác cho order 10, kết quả EXISTS vẫn chỉ có order 10 một lần. Đây là một kiểm thử quan trọng cho semantics semi-join.
+If another SKU-A line is added to order 10, the EXISTS result still contains order 10 only once. This is an important test for semi-join semantics.
 
-### 35.3. Test NOT EXISTS tìm collection rỗng
+### 35.3. Testing NOT EXISTS for Empty Collections
 
 ```java
 Subquery<Integer> sq = cq.subquery(Integer.class);
@@ -1989,80 +1989,80 @@ sq.select(cb.literal(1))
 cq.where(cb.not(cb.exists(sq)));
 ```
 
-Kỳ vọng chỉ order 11.
+Expected: only order 11.
 
-### 35.4. Test ON khác WHERE
+### 35.4. Testing ON vs. WHERE
 
-Với dữ liệu mẫu:
+With the sample data:
 
-- `LEFT JOIN` + `ON customer.name = 'An'` giữ bốn order, customer alias của order 12 là null.
-- `LEFT JOIN` + `WHERE customer.name = 'An'` chỉ giữ order 10.
+- `LEFT JOIN` + `ON customer.name = 'An'` keeps all four orders, with order 12's customer alias null.
+- `LEFT JOIN` + `WHERE customer.name = 'An'` keeps only order 10.
 
-Kiểm tra cả `orderId` và `customerId`/alias để không nhầm hai semantics.
+Verify both `orderId` and `customerId`/alias so the two semantics are never confused.
 
-## 36. Các lỗi thường gặp
+## 36. Common Pitfalls
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Likely Cause | Resolution |
 | --- | --- | --- |
-| Order không customer biến mất | Dùng inner join hoặc điều hướng association ngầm | `JoinType.LEFT` khi cần giữ root |
-| Đã dùng LEFT nhưng order null vẫn mất | Predicate phía phải nằm trong WHERE | Đưa điều kiện lọc join sang ON nếu đúng nghiệp vụ |
-| `Root.fetch()` không `.get()` được | `Fetch` không phải `Path` | Dùng `Join` để lọc; fetch riêng/EntityGraph nếu cần |
-| Cast Fetch sang Join hoạt động cục bộ nhưng lỗi provider khác | Dựa vào implementation | Tránh cast, tách fetch/filter rõ |
-| Kết quả có order lặp | Join collection one-to-many | `distinct(true)` hoặc EXISTS |
-| Count page lớn hơn số order thật | `count(root)` sau to-many join | `countDistinct(id)` hoặc count bằng EXISTS |
-| Pagination collection fetch chậm | Nhân SQL rows/in-memory pagination | Tách page IDs rồi fetch, hoặc batch fetching |
-| `exists` trả toàn bộ hoặc không row nào | Quên correlation tới outer root | `sub.correlate(root)` hoặc predicate `line.order = root` |
-| `NOT IN` cho kết quả lạ | NULL trong tập con | Cân nhắc `NOT EXISTS` với correlation rõ |
-| Chỉ một line phải thỏa hai filter độc lập | Tái sử dụng cùng Join khi nghiệp vụ cần hai child | Dùng hai EXISTS hoặc hai joins có semantics riêng |
-| Subquery scalar type lỗi | `AVG`, `MAX`, cast và type inference không khớp | Kiểm tra Java/SQL type, dùng generic đúng |
-| `Specification` chạy data query được nhưng count lỗi | Fetch join trong Specification | Tách fetch plan và count logic |
-| Sort theo customer làm mất order null | Inner join khi sort | LEFT join và xử lý NULL order |
-| SQL nhiều join trùng | Helper tạo lại join cùng path | Tái sử dụng join đã tạo, xem SQL |
-| Truy vấn rất chậm dù Criteria ngắn | DB plan/index/cardinality không phù hợp | `EXPLAIN`, đo rows và indexes |
-| Query trả dữ liệu tenant khác | Scope filter bị coi là optional | Thêm tenant/security predicate bắt buộc |
-| Query chạy với H2 nhưng lỗi production DB | Dialect/isolation/SQL optimization khác | Integration test trên DBMS thật |
+| Orders without customers vanish | Inner join or implicit association navigation | `JoinType.LEFT` when root must be kept |
+| Already used LEFT yet null orders still disappear | Right-side predicate placed in WHERE | Move join filter to ON if matching business intent |
+| `Root.fetch()` cannot call `.get()` | `Fetch` is not a `Path` | Use `Join` to filter; separate fetch/EntityGraph if needed |
+| Casting Fetch to Join works locally but fails on other providers | Relies on implementation details | Avoid cast; separate fetch and filter clearly |
+| Results contain duplicate orders | Joining a one-to-many collection | `distinct(true)` or EXISTS |
+| Page count is larger than actual order count | `count(root)` after to-many join | `countDistinct(id)` or count via EXISTS |
+| Collection fetch pagination is slow | SQL row multiplication / in-memory pagination | Fetch page IDs first then fetch, or batch fetching |
+| `exists` returns all rows or zero rows | Forgot correlation to outer root | `sub.correlate(root)` or predicate `line.order = root` |
+| `NOT IN` gives strange results | NULL in the subset | Consider `NOT EXISTS` with explicit correlation |
+| Single line forced to match two independent filters | Reused same Join when business requires two children | Use two EXISTS or two joins with distinct semantics |
+| Subquery scalar type error | `AVG`, `MAX`, cast, and type inference mismatch | Check Java/SQL types, use proper generics |
+| `Specification` works for data query but fails on count | Fetch join inside Specification | Separate fetch plan and count logic |
+| Sorting by customer drops null-customer orders | Inner join when sorting | LEFT join and handle NULL ordering |
+| SQL has repeated joins | Helpers recreate joins on same path | Reuse created join, inspect SQL |
+| Query is very slow despite short Criteria | Unsuitable DB plan/index/cardinality | `EXPLAIN`, measure rows and indexes |
+| Query returns another tenant's data | Scope filter treated as optional | Add mandatory tenant/security predicate |
+| Query passes on H2 but fails in production DB | Different dialect/isolation/SQL optimization | Integration test on target DBMS |
 
-## 37. Quy trình thiết kế một Criteria query động
+## 37. Design Workflow for a Dynamic Criteria Query
 
-**Bước 1 — Chốt tập root cần trả.** Root là `PurchaseOrder` hay `OrderLine`? Nếu cần một hàng mỗi order, ưu tiên truy vấn bắt đầu từ order.
+**Step 1 — Lock down the returned root set.** Is the root `PurchaseOrder` or `OrderLine`? If you need one row per order, prefer querying starting from order.
 
-**Bước 2 — Phân loại điều kiện.** Điều kiện scalar trên root, điều kiện trên to-one, điều kiện tồn tại child, điều kiện aggregate hay điều kiện vắng mặt child?
+**Step 2 — Categorize conditions.** Scalar conditions on root, to-one conditions, child existence conditions, aggregate conditions, or child absence conditions?
 
-**Bước 3 — Xác định join type.** Association optional có phải giữ root khi null không? Nếu có, dùng LEFT và kiểm tra vị trí ON/WHERE.
+**Step 3 — Determine join types.** For optional associations, must null roots be retained? If yes, use LEFT and check ON vs. WHERE placement.
 
-**Bước 4 — Tách join khỏi fetch.** Join để lọc/projection; fetch để khởi tạo association. Không ép `Fetch` sang `Join` vì tiện tay.
+**Step 4 — Separate joins from fetches.** Joins are for filtering/projection; fetches are for initializing associations. Never cast `Fetch` to `Join` out of convenience.
 
-**Bước 5 — Kiểm tra nhân row.** Nếu join to-many, có cần `distinct(true)`, count distinct hoặc EXISTS?
+**Step 5 — Check row multiplication.** If joining to-many, do you need `distinct(true)`, count distinct, or EXISTS?
 
-**Bước 6 — Xây predicate động.** Chỉ thêm filter khi được cung cấp, nhưng luôn thêm tenant/security scope bắt buộc. Nhóm AND/OR chính xác.
+**Step 6 — Build dynamic predicates.** Add optional filters only when provided, while always adding mandatory tenant/security scope. Group AND/OR accurately.
 
-**Bước 7 — Dùng EXISTS/NOT EXISTS cho điều kiện tồn tại.** Đảm bảo subquery correlate theo root; khi cần hai child khác nhau, dùng hai điều kiện tồn tại riêng.
+**Step 7 — Use EXISTS/NOT EXISTS for existence conditions.** Ensure subqueries correlate to the root; when two distinct children are required, use two separate existence conditions.
 
-**Bước 8 — Chọn fetch plan.** Nếu trả entity cần to-one, fetch join có thể hợp lý. Nếu collection lớn và có pagination, cân nhắc hai pha hoặc batch fetching.
+**Step 8 — Choose the fetch plan.** If returning entities needing a to-one association, a fetch join can make sense. For large collections with pagination, consider two-phase fetching or batch fetching.
 
-**Bước 9 — Viết count query riêng.** Đừng tái sử dụng fetch joins trong count; nếu to-many join, đếm distinct root hoặc đổi điều kiện sang EXISTS.
+**Step 9 — Write a separate count query.** Do not reuse fetch joins in counts; if joining to-many, count distinct roots or switch the condition to EXISTS.
 
-**Bước 10 — Xác định thứ tự pagination.** Thêm tie-breaker unique, ví dụ `createdAt DESC, id DESC`; không phụ thuộc thứ tự tự nhiên của database.
+**Step 10 — Define pagination ordering.** Add a unique tie-breaker, e.g., `createdAt DESC, id DESC`; never depend on the database's natural order.
 
-**Bước 11 — Bind parameter và kiểm soát field.** Không ghép raw user input thành tên property/query string; dùng whitelist và validation.
+**Step 11 — Bind parameters and restrict fields.** Never concatenate raw user input into property names/query strings; use whitelists and validation.
 
-**Bước 12 — Kiểm thử và đo.** Seed optional/null, empty collections, duplicate children, filters chồng nhau, nhiều tenant, pagination và dữ liệu lớn. Xem generated SQL cùng `EXPLAIN`.
+**Step 12 — Test and measure.** Seed optional/null associations, empty collections, duplicate children, overlapping filters, multiple tenants, pagination, and large volumes. Inspect generated SQL and `EXPLAIN`.
 
-## 38. Bài tập tình huống
+## 38. Scenario Exercises
 
-### Bài 1 — Inner hay left?
+### Exercise 1 — Inner or Left?
 
-Một order có `customer = null`. Query:
+An order has `customer = null`. Does the query:
 
 ```java
 order.join("customer");
 ```
 
-có giữ order đó không?
+keep that order?
 
-**Đáp án:** Không. Overload không nêu `JoinType` mặc định INNER, nên order không có customer match bị loại.
+**Answer:** No. The overload without `JoinType` defaults to INNER, so orders without a matching customer are dropped.
 
-### Bài 2 — LEFT join và WHERE
+### Exercise 2 — LEFT Join and WHERE
 
 ```java
 Join<PurchaseOrder, Customer> c =
@@ -2071,15 +2071,15 @@ Join<PurchaseOrder, Customer> c =
 cq.where(cb.equal(c.get("name"), "An"));
 ```
 
-Order không customer có xuất hiện không?
+Do orders without a customer appear?
 
-**Đáp án:** Không. WHERE loại các rows có `c.name` null.
+**Answer:** No. WHERE excludes rows where `c.name` is null.
 
-### Bài 3 — ON
+### Exercise 3 — ON
 
-Muốn lấy mọi order nhưng chỉ nối customer nếu tên “An”. Viết thế nào?
+You want all orders, joining customer only if named "An". How do you write it?
 
-**Đáp án:**
+**Answer:**
 
 ```java
 Join<PurchaseOrder, Customer> c =
@@ -2087,99 +2087,99 @@ Join<PurchaseOrder, Customer> c =
 c.on(cb.equal(c.get("name"), "An"));
 ```
 
-Chọn projection `(order, c)` để quan sát alias customer có thể null.
+Select a `(order, c)` projection to observe that the customer alias can be null.
 
-### Bài 4 — Join hay fetch?
+### Exercise 4 — Join or Fetch?
 
-Muốn lọc theo email customer: dùng `join` hay `fetch`?
+You want to filter by customer email: use `join` or `fetch`?
 
-**Đáp án:** Dùng `join` để lấy `customer.get("email")` tạo predicate. Chỉ dùng fetch nếu kết quả entity cần association được khởi tạo.
+**Answer:** Use `join` so you can get `customer.get("email")` to build the predicate. Only use fetch if the returned entities need the association initialized.
 
-### Bài 5 — Vì sao `Fetch` không có `.get()`?
+### Exercise 5 — Why Doesn't `Fetch` Have `.get()`?
 
-**Đáp án:** `Fetch` mô tả fetch plan, không phải subtype `Path`. Không cast sang `Join` theo implementation; dùng `root.join(...)` hoặc EntityGraph/fetch riêng.
+**Answer:** `Fetch` describes a fetch plan, not a `Path` subtype. Do not cast it to `Join` based on provider implementation; use `root.join(...)` or a separate EntityGraph/fetch.
 
-### Bài 6 — Duplicate root
+### Exercise 6 — Duplicate Roots
 
-Một order có ba line cùng SKU-A. `join("lines")` kết hợp `where sku = 'SKU-A'` có thể tạo mấy SQL rows cho order đó?
+An order has three lines with SKU-A. How many SQL rows can `join("lines")` combined with `where sku = 'SKU-A'` produce for that order?
 
-**Đáp án:** Ba. Nếu chỉ cần order duy nhất, dùng `distinct(true)` hoặc correlated EXISTS.
+**Answer:** Three. If you only need the unique order, use `distinct(true)` or correlated EXISTS.
 
-### Bài 7 — NOT EXISTS
+### Exercise 7 — NOT EXISTS
 
-Muốn tìm order không có bất kỳ line nào. Viết điều kiện?
+You want to find orders with no lines at all. How do you write the condition?
 
-**Đáp án:** Correlated subquery trên `OrderLine` với `line.order = order`, rồi `cb.not(cb.exists(sub))`.
+**Answer:** A correlated subquery on `OrderLine` with `line.order = order`, then `cb.not(cb.exists(sub))`.
 
-### Bài 8 — Hai SKU độc lập
+### Exercise 8 — Two Independent SKUs
 
-Muốn order có cả SKU-A và SKU-B trên **hai line có thể khác nhau**. Có dùng một join và AND hai equality được không?
+You want orders having both SKU-A and SKU-B on **possibly two different lines**. Can you use one join and AND two equality checks?
 
-**Đáp án:** Không. Một line không thể có hai SKU khác nhau. Dùng hai EXISTS subqueries hoặc cấu trúc joins riêng có semantics tương ứng.
+**Answer:** No. One line cannot have two different SKUs. Use two EXISTS subqueries or separate joins with the appropriate semantics.
 
-### Bài 9 — Count pagination
+### Exercise 9 — Pagination Count
 
-Dùng join lines, một order có năm lines. `cb.count(order)` đếm được bao nhiêu contribution cho order đó?
+Using a join on lines, an order has five lines. How much does `cb.count(order)` count for that order?
 
-**Đáp án:** Có thể năm SQL joined rows. Dùng `cb.countDistinct(order.get("id"))` hoặc count bằng EXISTS nếu mục tiêu là số order.
+**Answer:** Potentially five joined SQL rows. Use `cb.countDistinct(order.get("id"))` or count using EXISTS if the goal is order count.
 
-### Bài 10 — Specification fetch
+### Exercise 10 — Specification Fetch
 
-`Specification` gọi `root.fetch("lines")`, sau đó Spring Data chạy count query và báo lỗi. Nguyên nhân?
+A `Specification` calls `root.fetch("lines")`, then Spring Data runs the count query and throws an error. Why?
 
-**Đáp án:** Fetch join yêu cầu owner entity trong selection, nhưng count query không select owner. Tách fetch plan và count predicate.
+**Answer:** A fetch join requires the owner entity in the selection, whereas the count query does not select the owner. Separate the fetch plan and count predicates.
 
-### Bài 11 — Page IDs
+### Exercise 11 — Paging IDs
 
-Tại sao tách query trang ID rồi query fetch collections?
+Why separate a query for the page of IDs from a query fetching collections?
 
-**Đáp án:** Pagination được thực hiện ở mức root rows trước, tránh collection fetch join nhân SQL rows làm lệch page hoặc buộc Hibernate phân trang trong memory.
+**Answer:** Pagination runs at the root-row level first, preventing collection fetch joins from multiplying SQL rows, skewing page sizes, or forcing Hibernate into in-memory pagination.
 
-### Bài 12 — Security
+### Exercise 12 — Security
 
-Filter của user trống, builder dùng `cb.conjunction()` và trả tất cả orders mọi tenant. Sai ở đâu?
+The user's filters are empty, so the builder uses `cb.conjunction()` and returns orders across all tenants. What went wrong?
 
-**Đáp án:** Tenant/security predicate bắt buộc đã bị bỏ qua. Dynamic filters có thể trống, nhưng scope truy cập dữ liệu không được trống.
+**Answer:** The mandatory tenant/security predicate was skipped. Dynamic filters can be empty, but data access scope must never be empty.
 
-### Bài 13 — Correlation
+### Exercise 13 — Correlation
 
-Subquery EXISTS không tham chiếu outer order. Điều gì xảy ra?
+An EXISTS subquery does not reference the outer order. What happens?
 
-**Đáp án:** Nó có thể trả cùng một điều kiện “có bất kỳ line nào trong hệ thống” cho mọi root, thay vì kiểm tra line của từng order.
+**Answer:** It can evaluate the same condition "is there any line in the system?" for every root instead of checking lines belonging to each order.
 
-### Bài 14 — Null sort
+### Exercise 14 — Null Sort
 
-Muốn sort theo customer name và giữ order không có customer. Dùng loại join nào?
+You want to sort by customer name while retaining orders without a customer. Which join type should you use?
 
-**Đáp án:** LEFT JOIN, sau đó xác định NULL ordering/tie-breaker theo yêu cầu.
+**Answer:** LEFT JOIN, then define NULL ordering/tie-breakers as required.
 
-### Bài 15 — Count hay EXISTS?
+### Exercise 15 — Count or EXISTS?
 
-Chỉ cần biết một order có ít nhất một line quantity trên 10. Nên ưu tiên cách biểu đạt nào?
+You only need to know whether an order has at least one line with quantity over 10. Which expression should you prefer?
 
-**Đáp án:** EXISTS với correlated predicate `line.quantity > 10`; nó nêu đúng ý định boolean và không cần nhân root rows.
+**Answer:** EXISTS with correlated predicate `line.quantity > 10`; it expresses the boolean intent directly and avoids multiplying root rows.
 
-## 39. Tài liệu tham khảo chính thức
+## 39. Official References
 
-- [Jakarta Persistence 3.2 Specification](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html): Criteria API, joins, subqueries, outer join semantics, entity graphs, grouping và query execution.
-- [Jakarta Persistence 3.2 — `CriteriaBuilder`](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/criteria/CriteriaBuilder.html): tạo predicates, `exists`, `countDistinct`, `isEmpty`, `like`, `construct`.
+- [Jakarta Persistence 3.2 Specification](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html): Criteria API, joins, subqueries, outer join semantics, entity graphs, grouping, and query execution.
+- [Jakarta Persistence 3.2 — `CriteriaBuilder`](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/criteria/CriteriaBuilder.html): building predicates, `exists`, `countDistinct`, `isEmpty`, `like`, `construct`.
 - [Jakarta Persistence 3.2 — `CriteriaQuery`](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/criteria/CriteriaQuery.html): `select`, `multiselect`, `where`, `groupBy`, `having`, `distinct`, `orderBy`.
-- [Jakarta Persistence 3.2 — `From`](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/criteria/From.html): tạo root joins và typed joins.
-- [Jakarta Persistence 3.2 — `Join`](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/criteria/Join.html): `on` và join type.
-- [Jakarta Persistence 3.2 — `Fetch`](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/criteria/Fetch.html): fetch association, khác `Join`.
-- [Jakarta Persistence 3.2 — `Subquery`](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/criteria/Subquery.html): correlated roots/joins và query con.
-- [Hibernate ORM User Guide — Criteria](https://docs.hibernate.org/stable/orm/userguide/html_single/#criteria): ví dụ Hibernate Criteria, typed queries, joins, subqueries và query semantics.
-- [Hibernate ORM User Guide — Fetching](https://docs.hibernate.org/stable/orm/userguide/html_single/#fetching): N+1, join fetching, batch fetching và collection loading.
-- [Hibernate ORM HQL Reference — Subqueries](https://docs.hibernate.org/stable/orm/querylanguage/html_single/#hql-subqueries): EXISTS, correlated subquery, lateral và derived-table features của HQL.
-- [Spring Data JPA Reference — Specifications](https://docs.spring.io/spring-data/jpa/reference/jpa/specifications.html): `Specification`, composition, Criteria và repository queries.
-- [PostgreSQL Documentation — Subquery Expressions](https://www.postgresql.org/docs/current/functions-subquery.html): `EXISTS`, `IN`, `NOT IN`, `ANY`, `ALL` và null semantics.
+- [Jakarta Persistence 3.2 — `From`](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/criteria/From.html): creating root joins and typed joins.
+- [Jakarta Persistence 3.2 — `Join`](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/criteria/Join.html): `on` and join types.
+- [Jakarta Persistence 3.2 — `Fetch`](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/criteria/Fetch.html): association fetching, distinct from `Join`.
+- [Jakarta Persistence 3.2 — `Subquery`](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/criteria/Subquery.html): correlated roots/joins and nested queries.
+- [Hibernate ORM User Guide — Criteria](https://docs.hibernate.org/stable/orm/userguide/html_single/#criteria): Hibernate Criteria examples, typed queries, joins, subqueries, and query semantics.
+- [Hibernate ORM User Guide — Fetching](https://docs.hibernate.org/stable/orm/userguide/html_single/#fetching): N+1, join fetching, batch fetching, and collection loading.
+- [Hibernate ORM HQL Reference — Subqueries](https://docs.hibernate.org/stable/orm/querylanguage/html_single/#hql-subqueries): EXISTS, correlated subqueries, lateral, and derived-table features of HQL.
+- [Spring Data JPA Reference — Specifications](https://docs.spring.io/spring-data/jpa/reference/jpa/specifications.html): `Specification`, composition, Criteria, and repository queries.
+- [PostgreSQL Documentation — Subquery Expressions](https://www.postgresql.org/docs/current/functions-subquery.html): `EXISTS`, `IN`, `NOT IN`, `ANY`, `ALL`, and null semantics.
 
-**Phạm vi phiên bản:** Ví dụ dùng `jakarta.persistence.criteria.*` và Hibernate/JPA hiện đại. Một số API mở rộng như HQL lateral joins, derived roots, `Specification` composition overloads hoặc SQL rendering của `JOIN FETCH` phụ thuộc phiên bản Hibernate/Spring Data/DBMS. Hãy đối chiếu đúng stack và generated SQL của dự án.
+**Version scope:** Examples use `jakarta.persistence.criteria.*` and modern Hibernate/JPA. Some extensions such as HQL lateral joins, derived roots, `Specification` composition overloads, or SQL rendering of `JOIN FETCH` depend on Hibernate/Spring Data/DBMS versions. Cross-check against your project's actual stack and generated SQL.
 
-## Kết luận
+## Conclusion
 
-**Join, fetch, subquery và `EXISTS` giải quyết những câu hỏi khác nhau** trong Criteria API. `Join` nối association để lọc/chọn dữ liệu; `Fetch` quy định association nào cần được tải cùng entity; subquery biểu đạt một truy vấn lồng; `EXISTS`/`NOT EXISTS` biểu đạt điều kiện có hoặc không có hàng con phù hợp mà không buộc nhân root result.
+**Joins, fetches, subqueries, and `EXISTS` answer different questions** in the Criteria API. `Join` connects associations for filtering/selecting data; `Fetch` specifies which associations to load with an entity; subqueries represent nested queries; and `EXISTS`/`NOT EXISTS` express the presence or absence of matching child rows without forcing root result multiplication.
 
-Khi association tùy chọn, chọn INNER hay LEFT theo việc cần giữ root, và nhớ rằng predicate ở WHERE có thể loại hàng null dù đã LEFT JOIN. Khi join to-many, chú ý duplicate roots/count; khi fetch collection, tránh pagination trực tiếp không kiểm soát. Với filter động, chỉ tạo join/predicate cần thiết, tái sử dụng join đúng semantics, luôn giữ tenant/security scope và phân biệt điều kiện trên **cùng một child** với điều kiện trên **những child khác nhau**.
+For optional associations, choose INNER or LEFT depending on whether roots must be kept, and remember that predicates in WHERE can drop null rows despite a LEFT JOIN. With to-many joins, watch out for duplicate roots and counts; with collection fetching, avoid uncontrolled direct pagination. For dynamic filters, create only the joins and predicates needed, reuse joins with compatible semantics, always enforce tenant/security scope, and distinguish conditions on **the same child** from conditions across **different children**.
 
-Trong ứng dụng thực, cách viết Criteria tốt không phải cách có ít dòng Java nhất, mà là cách biểu đạt đúng invariant và tập kết quả, tạo SQL có thể đo/giải thích, và có integration tests kiểm chứng null associations, empty collections, tương quan subquery, số lượng root, thứ tự phân trang và hiệu năng.
+In real applications, good Criteria code is not the code with the fewest Java lines, but the code that accurately expresses invariants and result sets, generates measurable and explainable SQL, and has integration tests verifying null associations, empty collections, subquery correlation, root counts, pagination order, and performance.

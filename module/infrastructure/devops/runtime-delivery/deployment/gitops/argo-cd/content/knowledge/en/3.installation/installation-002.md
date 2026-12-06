@@ -1,54 +1,54 @@
-# Chuẩn bị cluster thử nghiệm, namespace và công cụ truy cập
+# Preparing a Lab Cluster, Namespaces, and Access Tools
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể chuẩn bị một môi trường Kubernetes thử nghiệm có tên rõ ràng, xác nhận context và quyền cài đặt, tạo namespace quản lý Argo CD, kiểm tra công cụ truy cập và xác định các đường mạng cần thiết trước khi cài thành phần Argo CD.
+After this lesson, you will be able to prepare a clearly named Kubernetes lab environment, verify the context and installation permissions, create the Argo CD management namespace, check access tools, and identify required network paths before installing Argo CD components.
 
-Bài thuộc chương **Cài đặt** của module `DEVOPS_ARGO_CD`. Kết quả cần đạt là một nền tảng sẵn sàng cho các bài thực hành Application, Helm/Kustomize và GitOps. Các lệnh dưới đây là hướng dẫn để người học chạy trong môi trường của mình; ví dụ chính dùng kind và Docker, với cluster tên `argocd-lab`.
+This lesson belongs to the **Installation** chapter of the `DEVOPS_ARGO_CD` module. The desired outcome is a ready foundation for hands-on Application, Helm/Kustomize, and GitOps labs. The commands below are guides for learners to run in their own environments; the primary examples use kind and Docker, with a cluster named `argocd-lab`.
 
-## 1. Chọn mô hình lab vừa đủ cho mục tiêu
+## 1. Choosing a Lab Model Sufficient for the Goal
 
-Ở giai đoạn đầu, một cluster có thể đồng thời là nơi cài Argo CD và nơi chạy ứng dụng thử nghiệm. Tách namespace giúp phân biệt thành phần quản lý với workload.
+Initially, a single cluster can serve as both the place where Argo CD is installed and where test applications run. Separating namespaces distinguishes management components from workloads.
 
 ```mermaid
 flowchart LR
-    HOST[Máy thực hành: kubectl, argocd CLI, trình duyệt] --> API[Kubernetes API của lab]
+    HOST[Workstation: kubectl, argocd CLI, browser] --> API[Lab Kubernetes API]
     subgraph LAB[Cluster argocd-lab]
-        API --> NSARGO[Namespace argocd: nơi sẽ cài Argo CD]
-        API --> NSAPP[Namespace demo-app: nơi sẽ chạy ứng dụng]
+        API --> NSARGO[Namespace argocd: where Argo CD will be installed]
+        API --> NSAPP[Namespace demo-app: where applications will run]
     end
-    NSARGO -->|Sau khi cài: đọc cấu hình| GIT[Git repository thử nghiệm]
-    LAB -->|Tải image khi cần| REG[Container registry]
+    NSARGO -->|After installation: reads configs| GIT[Lab Git repository]
+    LAB -->|Pulls images as needed| REG[Container registry]
 ```
 
-Chỉ cần chọn một môi trường phù hợp:
+You only need to choose one suitable environment:
 
-| Lựa chọn | Phù hợp khi | Điều cần chuẩn bị |
+| Option | Suitable When | What to Prepare |
 | --- | --- | --- |
-| kind | Muốn cluster local dễ tạo lại bằng container | Container runtime và công cụ kind |
-| minikube | Muốn môi trường local có nhiều tùy chọn driver/add-on | Driver được hỗ trợ và tài nguyên máy |
-| Kubernetes local của công cụ desktop | Đã có sẵn môi trường hoạt động | Xác nhận context và phiên bản |
-| Cluster sandbox từ tổ chức | Cần thực hành trong mạng hoặc hạ tầng dùng chung | Quyền được cấp và ranh giới tài nguyên rõ ràng |
+| kind | You want a local cluster easy to recreate using containers | Container runtime and kind tool |
+| minikube | You want a local environment with flexible driver/add-on options | Supported driver and machine resources |
+| Desktop tool's local Kubernetes | You already have a working local environment | Verify context and version |
+| Organization sandbox cluster | You need to practice inside a shared network or infrastructure | Granted permissions and clear resource boundaries |
 
-Không cần tạo tất cả các loại cluster. Các bước từ kiểm tra `kubectl` trở đi vẫn có thể áp dụng cho sandbox khác, sau khi thay context đúng.
+You do not need to create every type of cluster. Steps from checking `kubectl` onward also apply to other sandboxes after substituting the proper context.
 
-Lab ban đầu có thể dùng kiểu cài Argo CD không HA. Đây là lựa chọn để học và đánh giá; cấu hình production cần thiết kế sẵn sàng cao và vận hành riêng. [Các kiểu cài Argo CD](https://argo-cd.readthedocs.io/en/stable/operator-manual/installation/).
+An initial lab can use a non-HA Argo CD installation. This is a choice for learning and evaluation; production setups require dedicated high-availability design and operations. [Argo CD Installation Types](https://argo-cd.readthedocs.io/en/stable/operator-manual/installation/).
 
-## 2. Chuẩn bị công cụ và xác định vai trò
+## 2. Preparing Tools and Identifying Their Roles
 
-| Công cụ | Vai trò | Mức cần thiết trong bài |
+| Tool | Role | Requirement Level in Lesson |
 | --- | --- | --- |
-| `kubectl` | Truy cập Kubernetes API, tạo namespace và kiểm tra tài nguyên | Bắt buộc |
-| kind | Tạo cluster cho luồng ví dụ | Bắt buộc nếu chọn kind |
-| Docker | Chạy các node container của ví dụ kind | Bắt buộc cho luồng kind/Docker |
-| `argocd` CLI | Truy cập API Argo CD sau khi cài server | Chuẩn bị sẵn để dùng tiếp |
-| Trình duyệt | Truy cập giao diện Argo CD | Cần cho bài thực hành UI |
-| Git | Quản lý cấu hình và kiểm tra source ở máy người học | Cần cho các bước làm việc local với repository |
-| Helm/Kustomize | Render hoặc kiểm tra cấu hình local | Cài khi đi tới bài tương ứng |
+| `kubectl` | Access Kubernetes API, create namespaces, and inspect resources | Required |
+| kind | Create cluster for the example workflow | Required if choosing kind |
+| Docker | Run node containers for the kind example | Required for kind/Docker workflow |
+| `argocd` CLI | Access Argo CD API after installing the server | Prepare in advance for upcoming lessons |
+| Browser | Access the Argo CD UI | Needed for UI labs |
+| Git | Manage configs and inspect sources locally | Needed for local repository tasks |
+| Helm/Kustomize | Render or inspect configs locally | Install when reaching those lessons |
 
-Cài binary đúng hệ điều hành và kiến trúc CPU từ nguồn chính thức, đặt trong `PATH`, rồi mở terminal mới nếu vừa đổi `PATH`. Tài liệu Kubernetes có hướng dẫn riêng cho Windows, macOS và Linux. [Cài công cụ Kubernetes](https://kubernetes.io/docs/tasks/tools/), [cài kind](https://kind.sigs.k8s.io/docs/user/quick-start/).
+Install binaries matching your OS and CPU architecture from official sources, place them in `PATH`, and open a new terminal if you just modified `PATH`. Kubernetes documentation provides separate instructions for Windows, macOS, and Linux. [Install Kubernetes Tools](https://kubernetes.io/docs/tasks/tools/), [Install kind](https://kind.sigs.k8s.io/docs/user/quick-start/).
 
-Kiểm tra công cụ:
+Verify tools:
 
 ```bash
 kubectl version --client
@@ -58,58 +58,58 @@ git --version
 argocd version --client
 ```
 
-Nếu chưa dùng Git hoặc Argo CD CLI trong bước hiện tại, có thể hoàn thiện hai công cụ này trước bài cần đến chúng. `argocd version --client` chỉ kiểm tra client, không yêu cầu đã có Argo CD server hoặc đã đăng nhập. [Tham chiếu lệnh version](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_version/).
+If you are not using Git or the Argo CD CLI in the current step yet, you can finish setting up those two tools before the lessons that need them. `argocd version --client` checks only the client and does not require an Argo CD server or active login. [version command reference](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_version/).
 
-Với Windows và Docker Desktop, ví dụ kind cần môi trường container Linux phù hợp. Nếu làm việc qua WSL, cần thống nhất terminal nào chứa binary, kubeconfig và kết nối runtime; không suy rằng binary cài ở một môi trường chắc chắn xuất hiện trong mọi terminal khác.
+On Windows with Docker Desktop, the kind example requires an appropriate Linux container environment. If working through WSL, standardize which terminal holds the binaries, kubeconfig, and runtime connection; do not assume a binary installed in one environment automatically appears in every other terminal.
 
-## 3. Chọn phiên bản trước khi tạo cluster
+## 3. Selecting Versions Before Creating the Cluster
 
-Có ba phiên bản cần ghi nhận:
+There are three versions to record:
 
 ```text
-Kubernetes của cluster
-kubectl trên máy thực hành
-Argo CD dự định cài, cùng CLI phù hợp
+Cluster Kubernetes version
+kubectl on the workstation
+Planned Argo CD version, plus a matching CLI
 ```
 
-Kubernetes hỗ trợ `kubectl` lệch tối đa một minor version so với `kube-apiserver`, với điều kiện bổ sung khi API server có nhiều phiên bản. [Version Skew Policy](https://kubernetes.io/releases/version-skew-policy/).
+Kubernetes supports `kubectl` within at most one minor version skew from `kube-apiserver`, with additional rules when multiple API server versions exist. [Version Skew Policy](https://kubernetes.io/releases/version-skew-policy/).
 
-Argo CD công bố bảng Kubernetes được kiểm thử cho từng dòng phiên bản. Hãy chọn một tổ hợp trong tài liệu của bản Argo CD dự định dùng. Không mặc định rằng bản Kubernetes mới nhất bất kỳ đều là lựa chọn thích hợp cho một bản Argo CD cũ. [Tested versions của Argo CD](https://argo-cd.readthedocs.io/en/stable/operator-manual/installation/).
+Argo CD publishes a tested Kubernetes table for each release line. Choose a combination documented for the Argo CD version you plan to use. Do not assume that any latest Kubernetes version is suitable for an older Argo CD release. [Argo CD Tested Versions](https://argo-cd.readthedocs.io/en/stable/operator-manual/installation/).
 
-Với kind, node image xác định phiên bản Kubernetes. Luồng nhanh có thể dùng image mặc định của bản kind đã chọn nếu tổ hợp đó phù hợp. Khi cần tái tạo chính xác, ghi lại bản kind, node image và phiên bản Argo CD; nếu chỉ dùng tham chiếu di động thì lần tạo sau có thể khác lần trước.
+With kind, the node image determines the Kubernetes version. A quick workflow can use the default image of your chosen kind version if that combination fits. When exact reproducibility is needed, record the kind version, node image, and Argo CD version; using moving references can cause subsequent cluster creations to differ.
 
-Các lệnh tạo cluster trong bài dùng mặc định của kind để tránh gắn tài liệu với một node image đã cũ. Trước khi thực hành, đối chiếu image đó với tổ hợp bạn đã chọn; có thể thêm `--image` bằng node image hợp lệ theo release của kind. [Chọn image cho cluster kind](https://kind.sigs.k8s.io/docs/user/quick-start/).
+Cluster creation commands in this lesson use kind's default to avoid tying the docs to an outdated node image. Before practicing, verify that image against your chosen combination; you can pass `--image` with a valid node image for your kind release. [Selecting a kind cluster image](https://kind.sigs.k8s.io/docs/user/quick-start/).
 
-## 4. Tạo cluster local bằng kind
+## 4. Creating a Local Cluster with kind
 
-Trước tiên kiểm tra Docker đã chạy được ở terminal hiện tại:
+First check that Docker works in the current terminal:
 
 ```bash
 docker info
 kind get clusters
 ```
 
-`docker version` chỉ hiển thị được phần client nhưng báo không kết nối được daemon thì chưa đủ để tạo cluster. Hãy xử lý runtime trước khi đi tiếp.
+If `docker version` prints client details only and reports it cannot connect to the daemon, that is not sufficient to create a cluster. Resolve the runtime issue before proceeding.
 
-Nếu chưa có cluster tên `argocd-lab`, tạo bằng:
+If a cluster named `argocd-lab` does not yet exist, create it with:
 
 ```bash
 kind create cluster --name argocd-lab --wait 120s
 ```
 
-Lệnh tạo tài nguyên local và cập nhật cấu hình truy cập cluster. `--wait` yêu cầu chờ control plane sẵn sàng trong khoảng thời gian chỉ định; thời gian tải image và tốc độ máy có thể khiến quá trình thực tế khác nhau. [Tạo cluster kind](https://kind.sigs.k8s.io/docs/user/quick-start/).
+The command creates local resources and updates cluster access configuration. `--wait` waits for the control plane to become ready within the specified timeout; image pull speed and machine performance can affect actual timing. [Create a kind cluster](https://kind.sigs.k8s.io/docs/user/quick-start/).
 
-Tên context thông dụng được kind tạo cho cluster này là:
+The standard context name created by kind for this cluster is:
 
 ```text
 kind-argocd-lab
 ```
 
-Nếu cluster đã tồn tại, kiểm tra và sử dụng lại khi phù hợp với bài học; không cần tạo một cluster thứ hai cùng mục đích. Nếu dùng sandbox khác, ghi nhận context thay cho `kind-argocd-lab` trong các lệnh tiếp theo.
+If the cluster already exists, inspect and reuse it when suitable for the lesson; there is no need to create a second cluster for the same purpose. If using another sandbox, record its context in place of `kind-argocd-lab` in subsequent commands.
 
-## 5. Xác nhận context và tình trạng cluster
+## 5. Verifying Context and Cluster Health
 
-Chạy các lệnh chỉ đọc:
+Run read-only checks:
 
 ```bash
 kubectl config get-contexts
@@ -119,61 +119,61 @@ kubectl --context kind-argocd-lab get nodes -o wide
 kubectl --context kind-argocd-lab get pods -A
 ```
 
-Tiêu chí cơ bản:
+Baseline criteria:
 
-- API cluster phản hồi.
-- Các node cần sử dụng có trạng thái `Ready`.
-- Những thành phần hệ thống thiết yếu đang hoạt động, không lặp lỗi kéo dài.
-- Bạn nhận diện được cluster này qua context và API endpoint.
+- The cluster API responds.
+- Nodes to be used are in `Ready` state.
+- Essential system components are running without sustained crash loops.
+- You can identify this cluster by its context and API endpoint.
 
-Có thể chờ node sẵn sàng bằng:
+You can wait for nodes to become ready with:
 
 ```bash
 kubectl --context kind-argocd-lab wait --for=condition=Ready nodes --all --timeout=120s
 ```
 
-`Ready` của node là điều kiện cần, chưa chứng minh mọi luồng mạng, quyền và cấu hình cài đặt đều đúng. Vì vậy vẫn cần các bước tiếp theo.
+Node `Ready` status is a necessary condition, not proof that all network paths, permissions, and installation configs are valid. Therefore, the next checks are still required.
 
-Bài dùng `--context` rõ ràng để các lệnh không phụ thuộc vào context vừa được một công cụ khác thay đổi. Nếu muốn đổi context mặc định cho phiên làm việc, có thể dùng `kubectl config use-context`, nhưng vẫn cần nhận diện đúng cluster trước thao tác ghi.
+This lesson uses `--context` explicitly so commands do not depend on a default context changed by another tool. If you want to change the default context for a session, you can use `kubectl config use-context`, but still verify the target cluster before write operations.
 
-## 6. Kiểm tra tài nguyên còn khả dụng
+## 6. Checking Available Resources
 
-Argo CD cần tài nguyên cho các thành phần quản lý, bên cạnh control plane, thành phần hệ thống và ứng dụng demo. Kích thước cần thiết thay đổi theo kiểu cài, resource requests, số ứng dụng và mức độ render; không có một con số máy tối thiểu áp dụng cho mọi lab.
+Argo CD requires resources for its management components alongside the control plane, system components, and demo apps. Required sizing varies by installation type, resource requests, application count, and rendering load; no single minimum hardware number fits every lab.
 
-Với cluster kind một node, có thể kiểm tra:
+For a single-node kind cluster, you can inspect:
 
 ```bash
 kubectl --context kind-argocd-lab describe node argocd-lab-control-plane
 kubectl --context kind-argocd-lab get events -A --sort-by=.lastTimestamp
 ```
 
-Đọc các phần Capacity/Allocatable, tài nguyên đã được yêu cầu và điều kiện như MemoryPressure hoặc DiskPressure nếu xuất hiện. Nếu dùng tên node khác, lấy tên từ `get nodes` thay vì sao chép nguyên ví dụ.
+Read Capacity/Allocatable, already requested resources, and conditions such as MemoryPressure or DiskPressure if present. If your node has a different name, get it from `get nodes` instead of copying the example literally.
 
-Khi chạy local, phải xét cả tài nguyên được cấp cho container runtime hoặc máy ảo của nó. Máy host còn RAM không có nghĩa môi trường chạy node container đã được cấp đủ RAM. Đừng tiếp tục cài khi node đang chịu áp lực tài nguyên rõ ràng rồi quy mọi lỗi Pending/OOM về Argo CD.
+When running locally, also consider resources allocated to the container runtime or its VM. Free RAM on the host machine does not guarantee the node container environment has enough RAM allocated. Do not proceed with installation while the node is under obvious resource pressure and blame every Pending/OOM error on Argo CD.
 
-Lệnh `kubectl top` chỉ dùng được khi có hệ thống metrics phù hợp; không cần cài thêm metrics-server chỉ để chạy các bước chuẩn bị cơ bản trong bài.
+`kubectl top` only works when a suitable metrics pipeline is installed; there is no need to install metrics-server just for these basic preparation steps.
 
-## 7. Tạo namespace quản lý và namespace workload
+## 7. Creating the Management and Workload Namespaces
 
-Dùng `argocd` làm namespace cài đặt giúp các ví dụ ban đầu nhất quán. Dùng namespace `demo-app` cho workload để phân biệt nơi chạy ứng dụng với nơi chạy bộ điều khiển.
+Using `argocd` as the installation namespace keeps initial examples consistent. Using `demo-app` for workloads separates where applications run from where the controller runs.
 
-Trước khi tạo, kiểm tra:
+Check before creating:
 
 ```bash
 kubectl --context kind-argocd-lab get namespace argocd
 kubectl --context kind-argocd-lab get namespace demo-app
 ```
 
-Nếu một namespace chưa tồn tại, tạo namespace đó:
+If a namespace does not exist yet, create it:
 
 ```bash
 kubectl --context kind-argocd-lab create namespace argocd
 kubectl --context kind-argocd-lab create namespace demo-app
 ```
 
-Nếu nhận `AlreadyExists`, kiểm tra lại đối tượng hiện có thay vì xóa nó để lệnh chạy lại thành công. Xóa namespace có tác động tới các tài nguyên bên trong, không phải cách làm sạch vô hại.
+If you get `AlreadyExists`, inspect the existing object rather than deleting it just to make the command succeed on retry. Deleting a namespace affects resources inside it and is not a harmless cleanup step.
 
-Có thể thể hiện cùng ý định bằng manifest trong repository lab:
+The same intent can be expressed as manifests in a lab repository:
 
 ```yaml
 apiVersion: v1
@@ -187,21 +187,21 @@ metadata:
   name: demo-app
 ```
 
-Chọn cách khai báo phù hợp quy trình học; không cần tạo hai lần. Namespace tổ chức tài nguyên có namespace, nhưng không phải mọi tài nguyên Kubernetes đều nằm trong namespace. CRD và ClusterRole là ví dụ tài nguyên cluster scoped. [Namespaces Walkthrough](https://kubernetes.io/docs/tutorials/cluster-management/namespaces-walkthrough/).
+Choose the declarative approach matching your workflow; do not create them twice. Namespaces organize namespaced resources, though not all Kubernetes resources live in namespaces. CRDs and ClusterRoles are examples of cluster-scoped resources. [Namespaces Walkthrough](https://kubernetes.io/docs/tutorials/cluster-management/namespaces-walkthrough/).
 
-Kiểm tra kết quả:
+Verify the result:
 
 ```bash
 kubectl --context kind-argocd-lab get namespace argocd demo-app
 ```
 
-Hai namespace cần ở trạng thái thích hợp để tạo tài nguyên, không đang `Terminating` từ một lần thực hành dở trước đó.
+Both namespaces must be in a healthy state to hold resources, not stuck in `Terminating` from an earlier incomplete lab.
 
-## 8. Kiểm tra quyền trước khi cài Argo CD
+## 8. Checking Permissions Before Installing Argo CD
 
-Có namespace chưa có nghĩa bạn có đủ quyền cài mọi thành phần. Kiểu cài tiêu chuẩn có thể bao gồm CRD, RBAC cluster scoped và tài nguyên trong namespace. Tài khoản chỉ được tạo Deployment ở một namespace thường chưa đủ.
+Having a namespace does not mean you have permission to install every component. A standard installation can include CRDs, cluster-scoped RBAC, and namespaced resources. An account permitted only to create Deployments in a single namespace is usually insufficient.
 
-Các kiểm tra quyền ban đầu:
+Initial permission checks:
 
 ```bash
 kubectl --context kind-argocd-lab auth can-i create namespaces
@@ -213,108 +213,108 @@ kubectl --context kind-argocd-lab -n argocd auth can-i create services
 kubectl --context kind-argocd-lab -n argocd auth can-i create secrets
 ```
 
-`kubectl auth can-i` kiểm tra một hành động theo cơ chế phân quyền Kubernetes. [Tham chiếu auth can-i](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/).
+`kubectl auth can-i` evaluates an action against Kubernetes authorization rules. [auth can-i reference](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/).
 
-Đây là các phép kiểm tra sơ bộ, không phải chứng minh toàn bộ manifest sẽ được chấp nhận: quá trình apply còn cần những verb khác, quyền bind/escalate khi liên quan và phải qua admission policy. Nếu dùng sandbox của tổ chức, xác định phần nào được quản trị viên chuẩn bị và phần nào bạn được cài.
+These are preliminary checks, not proof that every manifest will be accepted: applying manifests also requires other verbs, bind/escalate permissions where applicable, and passing admission policies. If using an organization sandbox, clarify which parts are pre-provisioned by administrators and which parts you are permitted to install.
 
-Đối với cluster local do chính bạn tạo, quyền thường thuận tiện cho việc học. Cần giữ ranh giới giữa quyền của tài khoản cài đặt và quyền vận hành lâu dài khi học tới môi trường dùng chung.
+On a local cluster you created yourself, permissions are usually permissive for learning. Keep a clear boundary between installer permissions and long-term operational permissions when moving to shared environments.
 
-## 9. Chuẩn bị các đường mạng và nguồn dữ liệu
+## 9. Preparing Network Paths and Data Sources
 
-| Thành phần cần kết nối | Mục đích |
+| Required Connection Path | Purpose |
 | --- | --- |
-| Máy thực hành → Kubernetes API | `kubectl`, kiểm tra và cài tài nguyên |
-| Máy thực hành → nơi phát hành công cụ/manifests | Tải binary và dữ liệu cài đặt |
-| Node/runtime → registry | Tải image của Argo CD và ứng dụng |
-| Pod repo-server sau khi cài → Git/chart/dependency | Đọc cấu hình và sinh manifest |
-| Trình duyệt/CLI → Argo CD API sau khi cài | Quan sát và thao tác Application |
+| Workstation → Kubernetes API | `kubectl`, inspecting and installing resources |
+| Workstation → tool/manifest release hosts | Downloading binaries and installation artifacts |
+| Node/runtime → registry | Pulling Argo CD and application images |
+| repo-server Pod (after install) → Git/charts/dependencies | Reading configs and rendering manifests |
+| Browser/CLI → Argo CD API (after install) | Observing and managing Applications |
 
-Các kết nối này xuất phát từ môi trường khác nhau. Clone Git thành công trên máy host không chứng minh Pod repo-server sau này cũng truy cập được cùng địa chỉ.
+These connections originate from different environments. Successfully cloning Git on your host machine does not prove the repo-server Pod will later reach the same address.
 
-Trước khi cài, ghi nhận các yếu tố của môi trường:
+Before installing, document environment factors:
 
-- Có proxy hoặc CA nội bộ không, và chúng được cấu hình ở host, runtime và Pod như thế nào?
-- Registry cần xác thực không?
-- Repository dùng HTTPS hay SSH, có thể dùng một repository lab dễ kiểm tra trước không?
-- DNS của cluster có hoạt động và các Pod hệ thống liên quan có sẵn sàng không?
+- Is there a proxy or internal CA, and how is it configured on the host, runtime, and Pods?
+- Does the registry require authentication?
+- Does the repository use HTTPS or SSH, and can you use an easily testable lab repository first?
+- Is cluster DNS working and are relevant system Pods ready?
 
-Nếu nguồn nằm trên `localhost` của máy host, cần thiết kế địa chỉ mà Pod có thể truy cập. `localhost` trong container không mặc định là máy host. Tránh dùng một URL chỉ hoạt động trên laptop rồi xem lỗi kết nối của repo-server là lỗi manifest.
+If a source lives on the host's `localhost`, design an address reachable by Pods. `localhost` inside a container does not default to the host machine. Avoid using a URL that works only on your laptop and then mistaking repo-server connectivity errors for manifest errors.
 
-Thông tin xác thực thật cần được quản lý bằng cơ chế phù hợp; phần chuẩn bị chỉ cần xác định nguồn và quyền cần thiết, không đưa token vào ghi chú công khai hoặc repository lab.
+Real credentials should be managed through an appropriate mechanism; preparation only requires identifying required sources and permissions without putting tokens into public notes or lab repositories.
 
-## 10. Chọn cách truy cập Argo CD cho bài đầu tiên
+## 10. Choosing an Access Method for the First Lesson
 
-Với lab local, có thể chuẩn bị dùng port-forward để truy cập API/UI mà chưa cần triển khai ingress hoặc LoadBalancer. Hướng dẫn khởi đầu Argo CD hỗ trợ cách này. [Các phương thức truy cập Argo CD](https://argo-cd.readthedocs.io/en/stable/getting_started/).
+For a local lab, you can plan to use port-forward to access the API/UI without deploying an ingress or LoadBalancer yet. The Argo CD getting started guide supports this approach. [Argo CD Access Methods](https://argo-cd.readthedocs.io/en/stable/getting_started/).
 
-Sau khi bước cài đặt sau đã tạo Service `argocd-server` và Pod phù hợp hoạt động, có thể dùng:
+Once the later installation step has created the `argocd-server` Service and a healthy Pod, you can run:
 
 ```bash
 kubectl --context kind-argocd-lab -n argocd port-forward --address 127.0.0.1 svc/argocd-server 8080:443
 ```
 
-Khi đó địa chỉ truy cập dự kiến là `https://127.0.0.1:8080`. Lệnh cần tiếp tục chạy trong terminal; đây không phải cấu hình Service được công khai lâu dài. Nếu cổng 8080 đang được dùng, chọn cổng local khác và cập nhật địa chỉ truy cập tương ứng. [Tham chiếu port-forward](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_port-forward/).
+The expected access URL is then `https://127.0.0.1:8080`. The command must remain running in the terminal; this is not a permanent public Service exposure. If port 8080 is already in use, pick another local port and update the URL accordingly. [port-forward reference](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_port-forward/).
 
-Ở thời điểm chuẩn bị trước cài đặt, Service này chưa tồn tại nên chưa cần chạy lệnh. Việc biết trước phương thức truy cập giúp không phải cài ingress, DNS ngoài và chứng chỉ ngay trong bài đầu tiên. Phần đăng nhập và kiểm tra chứng chỉ sẽ thực hiện sau khi server được cài.
+During pre-install preparation, this Service does not exist yet so you do not run the command yet. Knowing the access method upfront avoids having to set up ingress, external DNS, and certificates in the very first lesson. Login and certificate checks happen after the server is installed.
 
-Đừng nhầm địa chỉ API Kubernetes từ `cluster-info` với địa chỉ API Argo CD. Hai client `kubectl` và `argocd` truy cập hai lớp quản lý khác nhau.
+Do not confuse the Kubernetes API address from `cluster-info` with the Argo CD API address. The two clients, `kubectl` and `argocd`, target two different management layers.
 
-## 11. Xác nhận sẵn sàng bằng bằng chứng cụ thể
+## 11. Confirming Readiness with Concrete Evidence
 
-Trước khi chuyển sang cài Argo CD, hoàn thành các tiêu chí sau:
+Before moving on to installing Argo CD, verify the following criteria:
 
-| Tiêu chí | Bằng chứng |
+| Criterion | Evidence |
 | --- | --- |
-| Biết cluster lab và context | Có tên cluster, context và API endpoint đúng |
-| Client hoạt động | `kubectl version --client` thành công |
-| API truy cập được | `cluster-info` và `get nodes` phản hồi |
-| Node sẵn sàng | Node cần dùng có điều kiện Ready |
-| Có dung lượng để học tiếp | Đã xem allocatable, requests và không có áp lực rõ ràng chưa xử lý |
-| Namespace quản lý sẵn sàng | `argocd` tồn tại và không Terminating |
-| Namespace demo được tách | `demo-app` tồn tại hoặc đã có kế hoạch tạo theo bài workload |
-| Quyền cài đặt đã rõ | Kiểm tra RBAC phù hợp kiểu cài hoặc đã xác định phần được chuẩn bị sẵn |
-| Phiên bản đã chọn | Có tổ hợp Kubernetes/Argo CD tương thích và CLI phù hợp |
-| Cách truy cập đã chọn | Biết sẽ dùng port-forward hoặc phương thức của sandbox |
+| Know lab cluster and context | Correct cluster name, context, and API endpoint |
+| Client works | `kubectl version --client` succeeds |
+| API reachable | `cluster-info` and `get nodes` respond |
+| Node ready | Target nodes show Ready condition |
+| Capacity to continue | Allocatable and requests checked, no obvious unaddressed pressure |
+| Management namespace ready | `argocd` exists and is not Terminating |
+| Demo namespace separated | `demo-app` exists or is planned in the workload lesson |
+| Install permissions clear | RBAC checked for install type or pre-provisioned scope identified |
+| Versions chosen | Compatible Kubernetes/Argo CD combination and matching CLI |
+| Access method chosen | Clear plan for port-forward or sandbox access method |
 
-Nếu chưa cài server, `kubectl get pods -n argocd` không có Pod là bình thường. Tương tự, chưa có CRD Application trước cài đặt không phải bằng chứng Kubernetes bị lỗi.
+Before server installation, `kubectl get pods -n argocd` returning no Pods is normal. Likewise, the absence of the Application CRD before installation is not evidence of a broken Kubernetes cluster.
 
-Một bản ghi lab ngắn có thể chứa:
+A brief lab record can contain:
 
 ```text
 Cluster: argocd-lab
 Context: kind-argocd-lab
-Namespace Argo CD: argocd
-Namespace workload: demo-app
-Kubernetes: ghi phiên bản thực tế
-Argo CD dự định cài: ghi phiên bản đã chọn
-Truy cập dự kiến: port-forward cổng local 8080 tới Service 443
+Argo CD Namespace: argocd
+Workload Namespace: demo-app
+Kubernetes: record actual version
+Planned Argo CD: record chosen version
+Planned Access: local port-forward 8080 to Service 443
 ```
 
-Không ghi kubeconfig chứa credential hoặc token vào bản ghi này.
+Do not store kubeconfigs containing credentials or tokens in this record.
 
-## 12. Xử lý những lỗi chuẩn bị thường gặp
+## 12. Troubleshooting Common Preparation Issues
 
-| Hiện tượng | Hướng kiểm tra |
+| Symptom | Where to Check |
 | --- | --- |
-| Terminal không tìm thấy binary | Đúng file theo OS/CPU, quyền chạy và `PATH` chưa? |
-| kind không kết nối được runtime | Docker/engine đã chạy và terminal có quyền truy cập chưa? |
-| `kubectl` báo connection refused | Context/endpoint đúng chưa, cluster đã khởi động chưa? |
-| `Unauthorized` hoặc `Forbidden` | Phân biệt credential không hợp lệ với thiếu quyền |
-| Node NotReady | Xem điều kiện node, Pod hệ thống và sự kiện |
-| Pod hệ thống không tải image | Kiểm tra registry, DNS, proxy và kết nối từ runtime/node |
-| Namespace đã tồn tại | Xem tài nguyên hiện có, không xóa để xử lý lỗi tạo lặp |
-| Có cluster nhưng cài đặt bị từ chối CRD/RBAC | Đối chiếu quyền của kiểu cài và admission policy |
-| Port-forward lỗi Service không tồn tại | Server đã được cài và namespace có đúng chưa? |
+| Terminal cannot find binary | Right file for OS/CPU, executable bit, and `PATH`? |
+| kind cannot connect to runtime | Is Docker/engine running and does the terminal have access? |
+| `kubectl` reports connection refused | Is context/endpoint right, has the cluster started? |
+| `Unauthorized` or `Forbidden` | Distinguish invalid credentials from missing RBAC permissions |
+| Node NotReady | Inspect node conditions, system Pods, and events |
+| System Pods fail to pull images | Check registry, DNS, proxy, and runtime/node connectivity |
+| Namespace already exists | Inspect existing resources rather than deleting to fix repeat creation |
+| Cluster exists but install rejects CRDs/RBAC | Compare required install permissions and admission policies |
+| Port-forward error: Service not found | Has the server been installed and is the namespace correct? |
 
-Nếu cần điều tra cluster kind sâu hơn, có thể xuất logs vào một thư mục chẩn đoán được chọn bằng công cụ kind theo tài liệu. Không cần xóa cluster ngay khi gặp một lỗi truy cập; trước hết cần xác định đó là lỗi client, runtime, Kubernetes hay cấu hình quyền.
+If deeper kind cluster investigation is needed, you can export logs to a chosen diagnostic folder using kind's tool per the docs. Do not delete the cluster immediately on an access error; first determine whether it is a client, runtime, Kubernetes, or permission configuration issue.
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercise
 
-1. Vì sao biết `kubectl` đã được cài chưa đủ để kết luận sẵn sàng cài Argo CD?
-2. Namespace `argocd` và namespace `demo-app` có vai trò khác nhau thế nào?
-3. Nếu hiện tại chưa có Service `argocd-server`, lỗi port-forward có phải lỗi chuẩn bị cluster không?
-4. Nếu laptop đọc được Git nhưng Pod không đọc được, cần xem lại những môi trường kết nối nào?
-5. Vì sao phải ghi lại node image hoặc phiên bản Kubernetes của lab?
+1. Why is knowing `kubectl` is installed insufficient to conclude the cluster is ready for Argo CD?
+2. How do the roles of the `argocd` namespace and `demo-app` namespace differ?
+3. If the `argocd-server` Service does not exist yet, is a port-forward error a cluster preparation failure?
+4. If your laptop can read Git but a Pod cannot, which connectivity environments must be re-examined?
+5. Why should you record the lab's node image or Kubernetes version?
 
-Gợi ý: còn context, API, node, quyền và mạng; hai namespace tách lớp quản lý/workload; Service chỉ có sau cài; host/runtime/Pod có đường mạng và trust khác nhau; ghi phiên bản giúp tái tạo và chẩn đoán tổ hợp tương thích.
+Hint: context, API, nodes, permissions, and networking also matter; the two namespaces separate management and workload layers; the Service only exists post-install; host/runtime/Pod have distinct network paths and trust stores; recording versions supports reproducibility and compatibility troubleshooting.
 
-Sau khi có bằng chứng cluster, namespace và công cụ đều sẵn sàng, bạn có thể chuyển sang cài Argo CD trên một nền tảng đã xác định rõ. Cách chuẩn bị này giúp các lỗi ở bài tiếp theo được phân loại nhanh thành lỗi cài đặt, lỗi truy cập hoặc lỗi cấu hình GitOps.
+Once you have evidence that the cluster, namespaces, and tools are ready, you can proceed to installing Argo CD on a well-defined foundation. This preparation ensures errors in subsequent lessons are quickly classified as installation errors, access errors, or GitOps configuration errors.

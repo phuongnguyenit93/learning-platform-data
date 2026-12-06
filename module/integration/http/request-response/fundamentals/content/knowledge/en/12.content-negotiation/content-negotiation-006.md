@@ -1,21 +1,21 @@
-# Content-Type mô tả dữ liệu hiện có và Accept nêu dữ liệu mong muốn
+# Content-Type Describes Available Data and Accept States Desired Data
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau khi học xong, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Phân biệt **`Content-Type`: dữ liệu đang được gửi là loại gì** với **`Accept`: bên gọi muốn nhận loại dữ liệu nào**.
-- Xác định ý nghĩa hai header trong **request** và **response**, kể cả khi request và response có định dạng khác nhau.
-- Đọc media type, tham số `charset`, danh sách media range, wildcard và trọng số ưu tiên `q`.
-- Phân tích cách server chọn biểu diễn, vì sao có thể gặp `200 OK`, `406 Not Acceptable` hoặc `415 Unsupported Media Type`.
-- Kiểm tra tính nhất quán giữa `Accept`, `Content-Type`, body thực tế và `Vary` khi server có nhiều biểu diễn.
-- Đọc ví dụ HTTP, chạy thử bằng `curl` và vận dụng hai header trong mã Java HTTP client.
+- Distinguish **`Content-Type`: what type of data is currently being sent** from **`Accept`: what type of data the caller wants to receive**.
+- Determine the meaning of both headers in **requests** and **responses**, including when request and response use different formats.
+- Read media types, `charset` parameters, lists of media ranges, wildcards, and priority weights `q`.
+- Analyze how the server selects a representation, and why `200 OK`, `406 Not Acceptable`, or `415 Unsupported Media Type` can occur.
+- Check consistency among `Accept`, `Content-Type`, the actual body, and `Vary` when the server has multiple representations.
+- Read HTTP examples, test with `curl`, and apply both headers in Java HTTP client code.
 
-Đây là bài học thuộc chương **Thương lượng nội dung** của module **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS**. Module tập trung vào toàn bộ hành trình HTTP request–response qua URL, method, status code, header, body, phiên bản giao thức và kết nối. Bài này đi sâu vào một điểm rất dễ nhầm khi tích hợp client–server: **thông tin về dữ liệu *được gửi đi* khác với yêu cầu về dữ liệu *muốn nhận về*.**
+This lesson belongs to the **Content Negotiation** chapter of module **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS**. The module focuses on the entire HTTP request–response journey across URL, method, status code, headers, body, protocol version, and connection. This lesson dives into a point that is very easy to confuse during client–server integration: **information about data *being sent* differs from a request about data *wanted back*.**
 
-## 1. Câu hỏi gốc: đang gửi gì và muốn nhận gì?
+## 1. The Root Question: What Is Being Sent and What Is Wanted?
 
-Giả sử một ứng dụng gọi API để lấy bài học:
+Suppose an application calls an API to fetch a lesson:
 
 ```http
 GET /lessons/42 HTTP/1.1
@@ -23,7 +23,7 @@ Host: learn.example.test
 Accept: application/json
 ```
 
-Client muốn server cung cấp biểu diễn JSON. Nếu server có JSON và chọn cách đáp ứng đó, response có thể là:
+The client wants the server to provide a JSON representation. If the server has JSON and chooses that option, the response might be:
 
 ```http
 HTTP/1.1 200 OK
@@ -32,28 +32,28 @@ Content-Type: application/json
 {"id":42,"title":"Hành trình HTTP"}
 ```
 
-Hai header trả lời **hai câu hỏi khác nhau**:
+The two headers answer **two different questions**:
 
-| Câu hỏi | Header | Ai nói? | Ví dụ |
+| Question | Header | Who Says It? | Example |
 | --- | --- | --- | --- |
-| **Tôi muốn nhận loại dữ liệu nào?** | `Accept` | Client (bên yêu cầu response) | `Accept: application/json` |
-| **Dữ liệu tôi đang gửi thuộc loại nào?** | `Content-Type` | Bên gửi biểu diễn (server hoặc client) | `Content-Type: application/json` |
+| **What type of data do I want to receive?** | `Accept` | Client (party requesting the response) | `Accept: application/json` |
+| **What type of data am I currently sending?** | `Content-Type` | Sender of the representation (server or client) | `Content-Type: application/json` |
 
-Đây là quy tắc cốt lõi:
+Here is the core rule:
 
-> **`Accept` nói về biểu diễn bên nhận muốn có. `Content-Type` mô tả định dạng của biểu diễn thực tế đang được gửi.**
+> **`Accept` speaks about the representation the receiver wants. `Content-Type` describes the format of the actual representation currently being sent.**
 
-Để hiểu chính xác, cần phân biệt **tài nguyên** với **biểu diễn**:
+To understand accurately, distinguish **resource** from **representation**:
 
-- **Resource**: đối tượng được nhận diện bởi URI, ví dụ bài học số 42.
-- **Representation**: dữ liệu và metadata thể hiện trạng thái của resource, ví dụ bài học số 42 ở dạng JSON hoặc HTML.
-- **Media type**: định dạng dữ liệu của representation, ví dụ `application/json` hoặc `text/html`.
+- **Resource**: object identified by a URI, e.g., lesson 42.
+- **Representation**: data and metadata expressing the resource's state, e.g., lesson 42 in JSON or HTML form.
+- **Media type**: data format of the representation, e.g., `application/json` or `text/html`.
 
-Một resource có thể có nhiều representation, nhưng cũng có thể chỉ hỗ trợ một định dạng. HTTP không bắt buộc mọi endpoint phải cung cấp nhiều media type.
+A resource can have multiple representations, or it may support only a single format. HTTP does not require every endpoint to provide multiple media types.
 
-### Cùng URI, hai loại biểu diễn
+### Same URI, Two Representation Types
 
-Nếu `GET /lessons/42` có cả JSON và HTML, server có thể trả khác nhau tùy `Accept`:
+If `GET /lessons/42` has both JSON and HTML, the server can return different responses depending on `Accept`:
 
 ```mermaid
 sequenceDiagram
@@ -65,24 +65,24 @@ sequenceDiagram
     S-->>C: 200 + Content-Type: text/html + HTML body
 ```
 
-Ở đây **URI và method giữ nguyên**; server chọn biểu diễn khác nhau. Đây là một dạng **content negotiation** theo media type.
+Here **URI and method stay the same**; the server picks different representations. This is a form of **content negotiation** by media type.
 
-## 2. Đặt hai header vào đúng hướng của thông điệp
+## 2. Placing Both Headers on the Right Message Direction
 
-Với HTTP, request và response đều có thể mang dữ liệu biểu diễn. `Content-Type` là metadata về dữ liệu, nên có thể xuất hiện ở **cả hai hướng**. Trong ngữ cảnh phổ biến, `Accept` được client gửi trong **request** để thương lượng kiểu biểu diễn của **response**.
+In HTTP, both requests and responses can carry representation data. `Content-Type` is metadata about data, so it can appear in **both directions**. In the common context, `Accept` is sent by the client in a **request** to negotiate the representation type of the **response**.
 
-| Vị trí | Header | Ý nghĩa |
+| Location | Header | Meaning |
 | --- | --- | --- |
-| Request từ client | `Accept: application/json` | Client mong muốn response là JSON |
-| Request có body từ client | `Content-Type: application/json` | Body mà client đang gửi là JSON |
-| Response từ server | `Content-Type: text/html` | Dữ liệu response đang được gửi là HTML |
-| Response từ server | `Content-Type: application/problem+json` | Body thông báo lỗi có media type `application/problem+json` |
+| Request from client | `Accept: application/json` | Client wants the response to be JSON |
+| Request with body from client | `Content-Type: application/json` | The body the client is sending is JSON |
+| Response from server | `Content-Type: text/html` | The response data being sent is HTML |
+| Response from server | `Content-Type: application/problem+json` | Error message body has media type `application/problem+json` |
 
-Ví dụ đơn giản với `GET` thường **không có request body**, vì thế client chỉ cần `Accept` nếu muốn khai báo định dạng response. Trong khi đó, `POST` hoặc `PUT` thường mang dữ liệu đầu vào và có thể dùng **cả hai header**.
+A simple `GET` example usually **has no request body**, so the client only needs `Accept` if it wants to declare a response format. Meanwhile, `POST` or `PUT` typically carries input data and can use **both headers**.
 
-### Ví dụ quan trọng: gửi JSON nhưng muốn nhận HTML
+### Important Example: Sending JSON While Wanting HTML Back
 
-Giả sử API tạo bản xem trước báo cáo. Client gửi thông số ở dạng JSON và muốn server trả HTML để hiển thị:
+Suppose an API generates a report preview. The client sends parameters as JSON and wants the server to return HTML for display:
 
 ```http
 POST /reports/preview HTTP/1.1
@@ -93,7 +93,7 @@ Accept: text/html
 {"title":"Báo cáo tuần","includeCharts":true}
 ```
 
-Server hỗ trợ hợp đồng đó có thể trả:
+A server supporting that contract can return:
 
 ```http
 HTTP/1.1 200 OK
@@ -105,47 +105,47 @@ Content-Type: text/html; charset=utf-8
 </html>
 ```
 
-**Không hề mâu thuẫn** khi request có `Content-Type: application/json` còn response có `Content-Type: text/html`.
+**There is no contradiction whatsoever** when a request has `Content-Type: application/json` while the response has `Content-Type: text/html`.
 
-Lý do:
+Reason:
 
-- `Content-Type` trong **request** mô tả JSON client **gửi lên**.
-- `Accept` trong **request** nêu HTML mà client **muốn nhận về**.
-- `Content-Type` trong **response** xác nhận HTML mà server **đã gửi về**.
+- `Content-Type` in the **request** describes the JSON the client **sent up**.
+- `Accept` in the **request** states the HTML the client **wants back**.
+- `Content-Type` in the **response** confirms the HTML the server **sent back**.
 
-Các thông điệp HTTP/1.1 trong tài liệu là ví dụ rút gọn nhằm tập trung vào media type; chúng bỏ qua một số chi tiết framing như `Content-Length` hoặc cách kết thúc body trên kết nối thực tế.
+The HTTP/1.1 messages in this document are abbreviated examples to focus on media types; they omit some framing details such as `Content-Length` or body termination on an actual connection.
 
-## 3. Đọc `Content-Type`: định dạng của biểu diễn thực tế
+## 3. Reading `Content-Type`: Format of the Actual Representation
 
-Cấu trúc thường gặp:
+Common structure:
 
 ```text
 Content-Type: type/subtype; parameter=value
 ```
 
-Trong đó:
+Where:
 
-- `type/subtype` định danh **media type**.
-- Phần `; parameter=value` (nếu có) bổ sung thông tin do media type đó định nghĩa.
-- Media type không đồng nghĩa với tên tệp, phần mở rộng URL hay ngôn ngữ tự nhiên.
+- `type/subtype` identifies the **media type**.
+- The `; parameter=value` part (if present) adds information defined by that media type.
+- Media type is not synonymous with filename, URL extension, or natural language.
 
-Ví dụ:
+Examples:
 
-| `Content-Type` | Cách hiểu |
+| `Content-Type` | Interpretation |
 | --- | --- |
-| `application/json` | Dữ liệu biểu diễn ở định dạng JSON |
-| `text/html; charset=utf-8` | Nội dung HTML có tham số mã hóa ký tự UTF-8 |
-| `text/plain; charset=utf-8` | Văn bản thuần; không phải HTML |
-| `application/xml` | Dữ liệu XML |
-| `application/pdf` | Dữ liệu PDF |
-| `image/png` | Dữ liệu ảnh PNG |
-| `application/octet-stream` | Dãy byte nhị phân chung, không khai báo định dạng đặc thù hơn |
-| `multipart/form-data; boundary=...` | Dữ liệu biểu mẫu nhiều phần; `boundary` xác định ranh giới từng phần |
-| `application/problem+json` | Dữ liệu mô tả vấn đề/lỗi theo định dạng Problem Details |
+| `application/json` | Representation data in JSON format |
+| `text/html; charset=utf-8` | HTML content with UTF-8 character encoding parameter |
+| `text/plain; charset=utf-8` | Plain text; not HTML |
+| `application/xml` | XML data |
+| `application/pdf` | PDF data |
+| `image/png` | PNG image data |
+| `application/octet-stream` | Generic binary byte stream, declaring no more specific format |
+| `multipart/form-data; boundary=...` | Multipart form data; `boundary` defines the delimiter between parts |
+| `application/problem+json` | Problem/error description data in Problem Details format |
 
-### Media type và dữ liệu phải khớp
+### Media Type and Data Must Match
 
-Nếu server khai báo:
+If the server declares:
 
 ```http
 Content-Type: application/json
@@ -153,7 +153,7 @@ Content-Type: application/json
 {"success":true}
 ```
 
-thì body là JSON hợp lệ. Nhưng nếu server gửi HTML mà vẫn ghi `Content-Type: application/json`:
+then the body is valid JSON. But if the server sends HTML while still writing `Content-Type: application/json`:
 
 ```http
 Content-Type: application/json
@@ -161,104 +161,104 @@ Content-Type: application/json
 <html><body>Server error</body></html>
 ```
 
-client cố parse JSON sẽ gặp lỗi. **Chỉ ghi đúng header chưa đủ; byte body thực tế cũng phải đúng định dạng.**
+a client attempting to parse JSON will fail. **Writing the right header alone is not enough; the actual body bytes must also match the format.**
 
-Với request, tình huống tương tự: nếu client khai báo `Content-Type: application/json` nhưng gửi một chuỗi không phải JSON hợp lệ, server có thể báo lỗi cú pháp payload (thường `400 Bad Request` theo hợp đồng API). Lỗi này **khác** với việc endpoint không hỗ trợ media type đã khai báo.
+For requests, the situation is similar: if a client declares `Content-Type: application/json` yet sends a string that is not valid JSON, the server may report a payload syntax error (typically `400 Bad Request` per API contract). This error is **different** from the endpoint not supporting the declared media type.
 
-### `Content-Type` không phải danh sách lựa chọn
+### `Content-Type` Is Not a List of Choices
 
-`Content-Type` mô tả **một media type** của biểu diễn đang gửi. Đừng viết:
+`Content-Type` describes **one media type** of the representation being sent. Do not write:
 
 ```http
 Content-Type: application/json, text/html
 ```
 
-để nói rằng server hỗ trợ cả JSON và HTML. Cú pháp đó không phải cách khai báo các biến thể được hỗ trợ. Nếu muốn client nói “tôi chấp nhận JSON hoặc HTML”, cần dùng `Accept` trong request. Server sau đó chọn **một biểu diễn** và khai báo `Content-Type` tương ứng trong response.
+to say the server supports both JSON and HTML. That syntax is not how supported variants are declared. If the client wants to say "I accept JSON or HTML," it must use `Accept` in the request. The server then picks **one representation** and declares the corresponding `Content-Type` in the response.
 
-### Khi nào không có `Content-Type`?
+### When Is `Content-Type` Absent?
 
-HTTP không yêu cầu mọi thông điệp đều có body. Chẳng hạn:
+HTTP does not require every message to have a body. For instance:
 
-- Response `204 No Content` không có response content để phân tích.
-- Response cho method `HEAD` không chứa response body, dù có thể có metadata giống response `GET` tương ứng.
-- Response `304 Not Modified` không mang response content; các header metadata có thể được sử dụng để cập nhật response đã lưu trong cache.
+- A `204 No Content` response has no response content to parse.
+- A response to the `HEAD` method contains no response body, even though it may carry metadata similar to the corresponding `GET` response.
+- A `304 Not Modified` response carries no response content; metadata headers may be used to update a cached response.
 
-Vì thế, **đừng kết luận rằng không có `Content-Type` là lỗi ở mọi response**. Tuy nhiên, khi thực sự gửi nội dung có định dạng biết trước, server nên công bố media type chính xác để client xử lý an toàn.
+Therefore, **do not conclude that omitting `Content-Type` is an error in every response**. However, when actually sending content of a known format, the server should advertise an accurate media type so clients can process it safely.
 
-## 4. Đọc `Accept`: danh sách media type mà client muốn nhận
+## 4. Reading `Accept`: List of Media Types the Client Wants to Receive
 
-`Accept` có thể chứa **một media range**:
+`Accept` can contain **one media range**:
 
 ```http
 Accept: application/json
 ```
 
-hoặc một **danh sách lựa chọn**:
+or a **list of choices**:
 
 ```http
 Accept: application/json, text/html;q=0.6, */*;q=0.1
 ```
 
-Trong ví dụ thứ hai:
+In the second example:
 
-1. JSON được chấp nhận với trọng số mặc định `q=1`.
-2. HTML được chấp nhận với trọng số `q=0.6`.
-3. Media type khác có thể được chấp nhận nhờ `*/*` với `q=0.1`.
+1. JSON is accepted with default weight `q=1`.
+2. HTML is accepted with weight `q=0.6`.
+3. Other media types can be accepted via `*/*` with `q=0.1`.
 
-Một vài dạng thường gặp:
+Some common forms:
 
-| Media range trong `Accept` | Phạm vi |
+| Media Range in `Accept` | Scope |
 | --- | --- |
-| `application/json` | Chỉ media type JSON tương ứng |
-| `text/html` | Media type HTML |
-| `text/*` | Các subtype thuộc nhóm `text` |
-| `application/*` | Các subtype thuộc nhóm `application` |
-| `*/*` | Mọi media type |
+| `application/json` | Only the corresponding JSON media type |
+| `text/html` | HTML media type |
+| `text/*` | Subtypes in the `text` group |
+| `application/*` | Subtypes in the `application` group |
+| `*/*` | Any media type |
 
-Một media type cụ thể vẫn có thể chứa **media parameter**, ví dụ:
+A specific media type can still contain **media parameters**, e.g.:
 
 ```http
 Accept: text/html;level=1, text/html;q=0.6
 ```
 
-Ở đây `level=1` là tham số của media type trong ví dụ, còn `q=0.6` là **trọng số thương lượng**. Việc ứng dụng có hỗ trợ tham số `level` hay không phụ thuộc vào media type và hợp đồng thực tế.
+Here `level=1` is a parameter of the media type in the example, whereas `q=0.6` is the **negotiation weight**. Whether an application supports the `level` parameter depends on the media type and actual contract.
 
-### Trọng số `q`
+### The `q` Weight
 
-`q` là một **quality value** thuộc khoảng `0` đến `1`. Nếu mục không ghi `q` thì mặc định là `1`. Theo cú pháp HTTP, phần thập phân có tối đa **ba chữ số**.
+`q` is a **quality value** in the range `0` to `1`. If an item omits `q`, it defaults to `1`. Under HTTP syntax, the fractional part has at most **three digits**.
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 | --- | --- |
-| `application/json` | JSON có `q=1` theo mặc định |
-| `application/json;q=1` | JSON được chấp nhận với trọng số cao nhất |
-| `text/html;q=0.5` | HTML được chấp nhận với trọng số thấp hơn |
-| `application/xml;q=0` | XML **không được chấp nhận** |
-| `*/*;q=0.1` | Các media type khớp wildcard có mức ưu tiên thấp |
-| `q=1.2` hoặc `q=0.1234` | Không hợp lệ theo cú pháp chuẩn |
+| `application/json` | JSON has `q=1` by default |
+| `application/json;q=1` | JSON is accepted with highest weight |
+| `text/html;q=0.5` | HTML is accepted with lower weight |
+| `application/xml;q=0` | XML is **not acceptable** |
+| `*/*;q=0.1` | Wildcard-matched media types have low priority |
+| `q=1.2` or `q=0.1234` | Invalid under standard syntax |
 
-Trọng số là **sở thích tương đối**, không phải xác suất. `q=0.8` không có nghĩa 80% request sẽ nhận được kiểu dữ liệu đó. Server chỉ có thể chọn từ những biểu diễn mà nó **thực sự cung cấp** hoặc tạo được.
+Weight is a **relative preference**, not a probability. `q=0.8` does not mean 80% of requests will receive that data type. The server can only choose from representations it **actually provides** or can generate.
 
-### Độ cụ thể quan trọng hơn việc đọc mỗi `q` riêng lẻ
+### Specificity Matters More Than Reading Each `q` in Isolation
 
-Giả sử:
+Suppose:
 
 ```http
 Accept: application/json;q=0, application/*;q=0.8, */*;q=0.2
 ```
 
-Server có các biểu diễn:
+Server has representations:
 
-| Biểu diễn server có | Mục khớp cụ thể nhất | Trọng số áp dụng |
+| Representation Server Has | Most Specific Matching Item | Applicable Weight |
 | --- | --- | --- |
-| `application/json` | `application/json;q=0` | `0`: JSON bị loại |
+| `application/json` | `application/json;q=0` | `0`: JSON is excluded |
 | `application/xml` | `application/*;q=0.8` | `0.8` |
 | `text/html` | `*/*;q=0.2` | `0.2` |
 
-**Đừng chọn JSON với `q=0.8` chỉ vì JSON cũng khớp `application/*`.** Media range cụ thể hơn quyết định độ ưu tiên hiệu lực khi so sánh một biểu diễn tương ứng. Quy tắc này ngăn wildcard ghi đè việc loại trừ rõ ràng bằng `q=0`.
+**Do not select JSON with `q=0.8` just because JSON also matches `application/*`.** The more specific media range determines the effective priority when comparing a matching representation. This rule prevents wildcards from overriding an explicit `q=0` exclusion.
 
-Nếu server chỉ có JSON, không có lựa chọn nào khớp và chấp nhận được trong ví dụ này. Khi đó có thể xét `406 Not Acceptable` tùy chính sách.
+If the server only has JSON, no matching acceptable option exists in this example. Depending on policy, `406 Not Acceptable` can then be considered.
 
-### Không gửi `Accept` thì sao?
+### What If `Accept` Is Not Sent?
 
 Request:
 
@@ -267,38 +267,38 @@ GET /lessons/42 HTTP/1.1
 Host: learn.example.test
 ```
 
-Không khai báo `Accept` nghĩa là **client không đặt giới hạn media type qua header này**. Server thường chọn biểu diễn mặc định dựa trên hợp đồng endpoint hoặc chính sách của ứng dụng.
+Omitting `Accept` means **the client places no media type restriction via this header**. The server usually chooses a default representation based on the endpoint contract or application policy.
 
-Đừng tự diễn giải “không có `Accept`” thành “chỉ chấp nhận JSON” hoặc “chỉ chấp nhận HTML”.
+Do not automatically interpret "no `Accept`" as "only accepts JSON" or "only accepts HTML."
 
-## 5. Hành trình lựa chọn biểu diễn từ request đến response
+## 5. Representation Selection Journey from Request to Response
 
-Một server hỗ trợ nhiều media type có thể thực hiện quá trình sau:
+A server supporting multiple media types can perform the following steps:
 
-1. **Tìm tài nguyên** theo URI và method, ví dụ `GET /lessons/42`.
-2. **Xác định các biểu diễn có thể cung cấp**, chẳng hạn JSON và HTML.
-3. **Đọc `Accept`** nếu client đã gửi, gồm media range, `q`, wildcard và độ cụ thể.
-4. **Loại các biểu diễn không được chấp nhận** theo thông tin thương lượng.
-5. **Chọn biểu diễn** từ những biến thể còn phù hợp theo chính sách server.
-6. **Tạo body** và đặt `Content-Type` chính xác với biểu diễn đã chọn.
-7. **Đặt `Vary: Accept`** khi lựa chọn response thực sự phụ thuộc `Accept` và response có thể được cache.
-8. **Gửi status, header và body** để client kiểm chứng.
+1. **Locate the resource** by URI and method, e.g., `GET /lessons/42`.
+2. **Determine available representations**, such as JSON and HTML.
+3. **Read `Accept`** if sent by the client, including media ranges, `q`, wildcards, and specificity.
+4. **Filter out unacceptable representations** per negotiation information.
+5. **Select a representation** from the remaining suitable variants per server policy.
+6. **Generate body** and set `Content-Type` accurately for the chosen representation.
+7. **Set `Vary: Accept`** when response selection actually depends on `Accept` and the response can be cached.
+8. **Send status, headers, and body** for the client to verify.
 
 ```mermaid
 flowchart TD
-    A[Client gửi request và Accept] --> B[Server xác định resource]
-    B --> C[Liệt kê biểu diễn có sẵn]
-    C --> D{Có biểu diễn phù hợp?}
-    D -- Có --> E[Chọn một biểu diễn]
-    E --> F[Đặt Content-Type đúng với body]
-    F --> G[Trả response]
-    D -- Không --> H[Áp dụng chính sách fallback hoặc 406]
+    A[Client sends request and Accept] --> B[Server identifies resource]
+    B --> C[List available representations]
+    C --> D{Suitable representation exists?}
+    D -- Yes --> E[Select one representation]
+    E --> F[Set Content-Type matching body]
+    F --> G[Return response]
+    D -- No --> H[Apply fallback policy or 406]
     H --> G
 ```
 
-Đây là quy trình **minh họa**. HTTP không áp một thuật toán duy nhất buộc mọi server phải chọn chính xác biến thể có `q` cao nhất trong mọi tình huống. Hợp đồng API, khả năng tạo dữ liệu và chính sách ứng dụng cũng quan trọng.
+This is an **illustrative** workflow. HTTP does not impose a single algorithm forcing every server to strictly select the variant with the highest `q` in every situation. API contract, data generation capabilities, and application policy also matter.
 
-### Ví dụ A: client ưu tiên JSON
+### Example A: Client Prefers JSON
 
 ```http
 GET /lessons/42 HTTP/1.1
@@ -306,7 +306,7 @@ Host: learn.example.test
 Accept: application/json;q=1, text/html;q=0.3
 ```
 
-Server có cả hai định dạng và chọn JSON:
+Server has both formats and chooses JSON:
 
 ```http
 HTTP/1.1 200 OK
@@ -316,7 +316,7 @@ Vary: Accept
 {"id":42,"title":"HTTP Fundamentals"}
 ```
 
-### Ví dụ B: client ưu tiên HTML
+### Example B: Client Prefers HTML
 
 ```http
 GET /lessons/42 HTTP/1.1
@@ -324,7 +324,7 @@ Host: learn.example.test
 Accept: text/html;q=1, application/json;q=0.3
 ```
 
-Server chọn HTML:
+Server chooses HTML:
 
 ```http
 HTTP/1.1 200 OK
@@ -337,28 +337,28 @@ Vary: Accept
 </html>
 ```
 
-Hai response có thể khác về body và `Content-Type`, dù cùng URI và `GET`. Client nên đọc **status và response header thực tế** để quyết định parse JSON hay render HTML.
+The two responses can differ in body and `Content-Type`, despite the same URI and `GET`. The client should read the **actual status and response headers** to decide whether to parse JSON or render HTML.
 
-### Có `Accept` không bảo đảm server trả đúng định dạng đó
+### Having `Accept` Does Not Guarantee the Server Returns That Format
 
-Giả sử server chỉ có HTML mà client gửi:
+Suppose the server only has HTML while the client sends:
 
 ```http
 Accept: application/json
 ```
 
-Tùy ngữ nghĩa và hợp đồng API, server có thể:
+Depending on semantics and the API contract, the server can:
 
-- Trả `406 Not Acceptable` vì không có biểu diễn phù hợp.
-- Bỏ qua sở thích này và trả HTML mặc định, nếu thiết kế server cho phép và hành vi đã được tính đến trong client.
+- Return `406 Not Acceptable` because no suitable representation exists.
+- Ignore this preference and return default HTML, if server design allows and the behavior is accounted for in the client.
 
-Không được mặc định rằng `Accept` là yêu cầu có hiệu lực bắt buộc ở mọi endpoint. Nếu ứng dụng **chỉ xử lý JSON**, nó phải kiểm tra response `Content-Type` để tránh parse nhầm HTML thành JSON.
+Do not assume `Accept` is a mandatory enforceable command at every endpoint. If an application **only processes JSON**, it must check the response `Content-Type` to avoid mistakenly parsing HTML as JSON.
 
-## 6. Hai loại lỗi rất dễ lẫn: `406` và `415`
+## 6. Two Easily Confused Error Types: `406` and `415`
 
-**`406 Not Acceptable`** thường liên quan đến việc server **không có biểu diễn response** phù hợp với những định dạng client muốn nhận.
+**`406 Not Acceptable`** usually relates to the server **having no response representation** matching the formats the client wants to receive.
 
-Ví dụ server chỉ có JSON, client yêu cầu XML:
+Example: server only has JSON, client requests XML:
 
 ```http
 GET /lessons/42 HTTP/1.1
@@ -366,7 +366,7 @@ Host: learn.example.test
 Accept: application/xml
 ```
 
-Server có thể phản hồi:
+Server might respond:
 
 ```http
 HTTP/1.1 406 Not Acceptable
@@ -375,9 +375,9 @@ Content-Type: text/plain; charset=utf-8
 No acceptable response representation is available.
 ```
 
-**`415 Unsupported Media Type`** thường liên quan đến **dữ liệu client đang gửi lên** có media type hoặc content coding mà endpoint không hỗ trợ.
+**`415 Unsupported Media Type`** usually relates to **data the client is sending up** having a media type or content coding that the endpoint does not support.
 
-Ví dụ endpoint tạo bài học chỉ nhận request body JSON, nhưng client gửi XML:
+Example: lesson creation endpoint only accepts a JSON request body, while client sends XML:
 
 ```http
 POST /lessons HTTP/1.1
@@ -388,7 +388,7 @@ Accept: application/json
 <lesson><title>HTTP</title></lesson>
 ```
 
-Server có thể trả:
+Server might return:
 
 ```http
 HTTP/1.1 415 Unsupported Media Type
@@ -397,21 +397,21 @@ Content-Type: application/json
 {"error":"This endpoint accepts application/json request bodies."}
 ```
 
-Bảng so sánh:
+Comparison table:
 
-| Tình huống | Header liên quan trực tiếp | Kết quả thường gặp | Bản chất |
+| Situation | Directly Related Header | Typical Result | Nature |
 | --- | --- | --- | --- |
-| Client muốn JSON nhưng server chỉ có XML/HTML | `Accept` trong request | Có thể `406` | Không có **response representation** phù hợp |
-| Client gửi XML nhưng endpoint chỉ nhận JSON | `Content-Type` trong request | `415` | Không hỗ trợ định dạng **request body** |
-| Client khai báo JSON nhưng body là JSON sai cú pháp | `Content-Type` và body trong request | Thường `400` | Định dạng được hỗ trợ nhưng nội dung cú pháp sai |
-| Client gửi JSON hợp lệ về cú pháp nhưng sai dữ liệu theo hợp đồng | Body và quy tắc API | Có thể `400` hoặc `422` | Dữ liệu vi phạm ràng buộc ứng dụng |
-| URI không tồn tại | URI | `404` | Không tìm thấy tài nguyên |
+| Client wants JSON but server only has XML/HTML | `Accept` in request | Possibly `406` | No suitable **response representation** |
+| Client sends XML but endpoint only accepts JSON | `Content-Type` in request | `415` | Unsupported **request body** format |
+| Client declares JSON but body is malformed JSON | `Content-Type` and body in request | Usually `400` | Format supported, but syntax of content is invalid |
+| Client sends syntactically valid JSON that violates contract data rules | Body and API rules | Possibly `400` or `422` | Data violates application constraints |
+| URI does not exist | URI | `404` | Resource not found |
 
-**Không có một thứ tự xử lý lỗi bắt buộc cho mọi server** nếu request đồng thời có `Content-Type` không được hỗ trợ và `Accept` không thể đáp ứng: endpoint có thể kiểm tra đầu vào trước hoặc chọn cách trả lỗi khác theo thiết kế. Khi gỡ lỗi, đọc status thực tế và hợp đồng API.
+**There is no mandatory error-handling order for every server** if a request simultaneously has an unsupported input `Content-Type` and an unsatisfiable `Accept`: an endpoint might validate input first or choose another error order per its design. When debugging, read the actual status and API contract.
 
-### Response lỗi có thể dùng media type khác response thành công
+### Error Responses Can Use a Different Media Type from Success Responses
 
-Một API trả JSON khi thành công có thể dùng `application/problem+json` để mô tả lỗi:
+An API returning JSON on success can use `application/problem+json` to describe errors:
 
 ```http
 HTTP/1.1 400 Bad Request
@@ -420,18 +420,18 @@ Content-Type: application/problem+json
 {"type":"about:blank","title":"Bad Request","status":400}
 ```
 
-`application/problem+json` là **media type riêng**, không tự động được coi là `application/json` chỉ vì hậu tố `+json`. Client nên có logic xử lý response lỗi và media type thực tế, thay vì parse mọi response theo giả định của trường hợp thành công.
+`application/problem+json` is a **separate media type**, not automatically treated as `application/json` just because of the `+json` suffix. Clients should have logic to handle error responses and actual media types, rather than parsing every response under assumptions of the success case.
 
-## 7. `Content-Type` có thể xuất hiện ở request lẫn response
+## 7. `Content-Type` Can Appear in Both Requests and Responses
 
-Một mẫu kiểm tra hữu ích cho mọi method có body:
+A useful check pattern for every method with a body:
 
-| Hướng truyền | `Content-Type` mô tả | `Accept` mô tả |
+| Direction | `Content-Type` Describes | `Accept` Describes |
 | --- | --- | --- |
-| Client → Server | Dữ liệu client đã gửi trong request body | Kiểu dữ liệu client muốn **nhận trong response** |
-| Server → Client | Dữ liệu server đã gửi trong response body | Thông thường không cần server dùng `Accept` để mô tả response đã gửi |
+| Client → Server | Data the client sent in the request body | Data type the client wants to **receive in the response** |
+| Server → Client | Data the server sent in the response body | Server normally does not need `Accept` to describe the sent response |
 
-Ví dụ API nhận JSON và trả JSON:
+Example of an API accepting JSON and returning JSON:
 
 ```http
 POST /lessons HTTP/1.1
@@ -450,19 +450,19 @@ Content-Type: application/json
 {"id":43,"title":"HTTP cơ bản"}
 ```
 
-Ở đây request body và response body **đều là JSON** nhưng đó là **hai biểu diễn khác nhau**, phục vụ hai mục đích khác nhau. Vì vậy cả hai hướng có thể có `Content-Type: application/json` mà không phải là một header được "nhắc lại" máy móc.
+Here both request body and response body **are JSON**, yet they are **two different representations** serving two different purposes. Therefore both directions can have `Content-Type: application/json` without being a mechanical "echo" of a single header.
 
-Cũng có thể xảy ra:
+It can also happen that:
 
-- **Client gửi JSON, muốn nhận HTML**: `Content-Type: application/json` + `Accept: text/html`.
-- **Client tải tệp lên, muốn nhận JSON kết quả**: `Content-Type: image/png` + `Accept: application/json`.
-- **Client gửi biểu mẫu nhiều phần, muốn nhận JSON**: `Content-Type: multipart/form-data; boundary=...` + `Accept: application/json`.
+- **Client sends JSON, wants HTML**: `Content-Type: application/json` + `Accept: text/html`.
+- **Client uploads a file, wants JSON result**: `Content-Type: image/png` + `Accept: application/json`.
+- **Client sends multipart form, wants JSON**: `Content-Type: multipart/form-data; boundary=...` + `Accept: application/json`.
 
-Server phải hỗ trợ đúng kết hợp đó theo hợp đồng endpoint; việc client khai báo `Accept` không làm thay đổi loại dữ liệu nó đang gửi.
+The server must support that exact combination per the endpoint contract; the client declaring `Accept` does not alter the type of data it is sending.
 
-## 8. Phân biệt định dạng, ngôn ngữ, charset và content coding
+## 8. Distinguishing Format, Language, Charset, and Content Coding
 
-Các header HTTP có thể đứng cạnh nhau nhưng mô tả các khía cạnh khác nhau:
+HTTP headers can sit side by side yet describe different aspects:
 
 ```http
 HTTP/1.1 200 OK
@@ -471,47 +471,47 @@ Content-Language: vi
 Content-Encoding: gzip
 Vary: Accept, Accept-Language, Accept-Encoding
 
-[body là các byte HTML tiếng Việt được nén gzip]
+[body is gzip-compressed Vietnamese HTML bytes]
 ```
 
-| Trường | Câu hỏi trả lời | Ví dụ |
+| Field | Question Answered | Example |
 | --- | --- | --- |
-| `Accept` | Client nhận **media type** nào? | `text/html` |
-| `Content-Type` | Biểu diễn được gửi có **media type** gì? | `text/html` |
-| `charset` thuộc `Content-Type` | Văn bản dùng **mã hóa ký tự** gì? | `utf-8` |
-| `Accept-Language` | Client ưu tiên **ngôn ngữ** nào? | `vi, en;q=0.7` |
-| `Content-Language` | Biểu diễn hướng tới người đọc **ngôn ngữ** nào? | `vi` |
-| `Accept-Encoding` | Client nhận được **content coding** nào? | `gzip, br;q=0.8` |
-| `Content-Encoding` | Biểu diễn đã được **mã hóa/nén** ra sao? | `gzip` |
+| `Accept` | Which **media type** does the client accept? | `text/html` |
+| `Content-Type` | What **media type** does the sent representation have? | `text/html` |
+| `charset` in `Content-Type` | What **character encoding** does the text use? | `utf-8` |
+| `Accept-Language` | Which **language** does the client prefer? | `vi, en;q=0.7` |
+| `Content-Language` | Which **language** audience is the representation intended for? | `vi` |
+| `Accept-Encoding` | Which **content coding** can the client receive? | `gzip, br;q=0.8` |
+| `Content-Encoding` | How has the representation been **encoded/compressed**? | `gzip` |
 
-Để xử lý response trong ví dụ:
+To process the response in the example:
 
-1. Client nhận byte body.
-2. Giải mã gzip theo `Content-Encoding` (nhiều HTTP client làm tự động).
-3. Diễn giải dữ liệu sau giải nén theo `Content-Type: text/html; charset=utf-8`.
-4. Hiển thị nội dung, có thể dùng thông tin ngôn ngữ từ `Content-Language` và thuộc tính `lang` trong HTML.
+1. Client receives body bytes.
+2. Decodes gzip per `Content-Encoding` (many HTTP clients do this automatically).
+3. Interprets decompressed data per `Content-Type: text/html; charset=utf-8`.
+4. Displays content, possibly using language info from `Content-Language` and the HTML `lang` attribute.
 
-**JSON/HTML là media type; gzip là content coding; UTF-8 là mã hóa ký tự; `vi` là ngôn ngữ nội dung.** Bốn lớp không thay thế cho nhau.
+**JSON/HTML are media types; gzip is content coding; UTF-8 is character encoding; `vi` is content language.** The four layers do not substitute for one another.
 
-Trong HTTP/1.1 còn có `Transfer-Encoding` như `chunked` phục vụ framing thông điệp. Nó không cho biết JSON hay HTML và không thay cho `Content-Encoding`. HTTP/2 và HTTP/3 có framing khác, nhưng ý nghĩa của `Accept` và `Content-Type` về media type vẫn giữ nguyên.
+In HTTP/1.1 there is also `Transfer-Encoding` such as `chunked` for message framing. It does not indicate JSON or HTML and does not replace `Content-Encoding`. HTTP/2 and HTTP/3 use different framing, yet the meanings of `Accept` and `Content-Type` regarding media types remain unchanged.
 
-## 9. `Vary: Accept` và việc cache đúng biểu diễn
+## 9. `Vary: Accept` and Caching the Right Representation
 
-Giả sử cùng URI `/lessons/42` được chọn JSON hay HTML dựa trên `Accept`:
+Suppose the same URI `/lessons/42` selects JSON or HTML based on `Accept`:
 
-1. Client A gửi `Accept: application/json`, nhận JSON.
-2. Cache lưu response JSON.
-3. Client B gửi `Accept: text/html` tới cùng URI.
+1. Client A sends `Accept: application/json`, receives JSON.
+2. Cache stores the JSON response.
+3. Client B sends `Accept: text/html` to the same URI.
 
-Nếu cache chỉ xét URI mà không biết định dạng được chọn theo `Accept`, client B có thể nhận **nhầm JSON**. Server cần khai báo:
+If the cache only examines the URI without knowing the format was selected based on `Accept`, client B may **mistakenly receive JSON**. The server needs to declare:
 
 ```http
 Vary: Accept
 ```
 
-cho các response mà lựa chọn biểu diễn **thực sự phụ thuộc** vào `Accept`. Cache phải kiểm tra giá trị của request header được nêu trong `Vary` trước khi tái sử dụng response đã lưu.
+for responses whose representation selection **actually depends** on `Accept`. Caches must inspect the value of the request header listed in `Vary` before reusing a stored response.
 
-Một response JSON có thể như sau:
+A JSON response might look like:
 
 ```http
 HTTP/1.1 200 OK
@@ -522,24 +522,24 @@ Vary: Accept
 {"id":42,"title":"Hành trình HTTP"}
 ```
 
-Nếu cùng URI còn chọn ngôn ngữ hoặc cách nén dựa trên header tương ứng, server có thể cần:
+If the same URI also chooses language or compression based on the corresponding headers, the server may need:
 
 ```http
 Vary: Accept, Accept-Language, Accept-Encoding
 ```
 
-Chỉ liệt kê các trường **thực sự ảnh hưởng đến lựa chọn biểu diễn**; thêm trường không cần thiết sẽ làm giảm khả năng cache tái sử dụng response.
+Only list fields that **actually affect representation selection**; adding unnecessary fields reduces a cache's ability to reuse responses.
 
-Hai lưu ý quan trọng:
+Two important notes:
 
-- `Content-Type` là metadata **biểu diễn đã được gửi**, không thay thế nhiệm vụ của `Vary` trong điều kiện cache chọn biến thể.
-- `Vary` không tự cho phép cache lưu response; còn cần xét `Cache-Control`, status code, method và những quy tắc caching khác.
+- `Content-Type` is metadata of the **sent representation**, not a substitute for `Vary`'s job in cache variant selection conditions.
+- `Vary` does not by itself allow a cache to store a response; `Cache-Control`, status code, method, and other caching rules must also be considered.
 
-Nếu một endpoint **luôn chỉ trả JSON**, không sử dụng `Accept` để chọn biểu diễn, thì không nên đặt `Vary: Accept` chỉ để trang trí.
+If an endpoint **always only returns JSON** and does not use `Accept` to pick a representation, do not set `Vary: Accept` just for decoration.
 
-## 10. Dùng hai header đúng trong Java HTTP client
+## 10. Using Both Headers Properly in a Java HTTP Client
 
-Ví dụ Java `HttpClient` gọi server thử nghiệm. Mã chỉ minh họa cách **gửi sở thích** và **đọc media type thực tế**; giả sử endpoint có tồn tại và hỗ trợ JSON:
+Java `HttpClient` example calling a test server. The code only illustrates how to **send preferences** and **read the actual media type**; it assumes the endpoint exists and supports JSON:
 
 ```java
 import java.net.URI;
@@ -574,9 +574,9 @@ public class ReadLesson {
 }
 ```
 
-Điểm mấu chốt: khai báo `Accept: application/json` **không biến response thành object Java**. Trong ví dụ, `BodyHandlers.ofString()` lấy body làm chuỗi. Muốn parse JSON thành object cần dùng thư viện JSON và chỉ parse khi status/body/media type phù hợp. Trong ứng dụng thực tế, nên phân tích media type cùng tham số bằng parser/library thay vì so sánh chuỗi tuyệt đối một cách cứng nhắc.
+Key point: declaring `Accept: application/json` **does not turn the response into a Java object**. In the example, `BodyHandlers.ofString()` retrieves the body as a string. To parse JSON into an object, use a JSON library and only parse when status/body/media type are appropriate. In real applications, parse media types and parameters with a parser/library rather than rigid exact-string comparisons.
 
-Với request `POST` gửi JSON:
+For a `POST` request sending JSON:
 
 ```java
 import java.net.URI;
@@ -611,13 +611,13 @@ public class CreateLesson {
 }
 ```
 
-Trong request này, `Content-Type` mô tả chuỗi JSON **đang gửi**, còn `Accept` công bố mong muốn **nhận JSON**. Server vẫn quyết định status, body và `Content-Type` của response.
+In this request, `Content-Type` describes the JSON string **being sent**, while `Accept` announces the wish to **receive JSON**. The server still decides the response's status, body, and `Content-Type`.
 
-## 11. Thực hành với `curl`
+## 11. Practice with `curl`
 
-Các lệnh sau áp dụng cho **API thử nghiệm do bạn triển khai** tại `http://localhost:8080`. Chúng không khẳng định API này có sẵn. `-i` hiển thị response header cùng body để bạn kiểm tra.
+The following commands apply to a **test API you deploy yourself** at `http://localhost:8080`. They do not assert that this API is running. `-i` shows response headers along with the body for you to inspect.
 
-### Yêu cầu JSON
+### Request JSON
 
 ```bash
 curl -i \
@@ -625,9 +625,9 @@ curl -i \
   http://localhost:8080/lessons/42
 ```
 
-Kiểm tra: server trả status gì, `Content-Type` có phải JSON không, body có parse được theo JSON không?
+Check: what status did the server return, is `Content-Type` JSON, and does the body parse as JSON?
 
-### Yêu cầu HTML tại cùng URI
+### Request HTML at the Same URI
 
 ```bash
 curl -i \
@@ -635,9 +635,9 @@ curl -i \
   http://localhost:8080/lessons/42
 ```
 
-Nếu server có hai biểu diễn và thương lượng theo `Accept`, so sánh `Content-Type` và body với ví dụ trước. Nếu server chỉ có JSON, xác định chính sách fallback hoặc `406`.
+If the server has two representations and negotiates on `Accept`, compare `Content-Type` and body with the previous example. If the server only has JSON, check the fallback or `406` policy.
 
-### Gửi JSON và yêu cầu nhận HTML
+### Send JSON and Request HTML Back
 
 ```bash
 curl -i \
@@ -648,9 +648,9 @@ curl -i \
   http://localhost:8080/reports/preview
 ```
 
-Với `curl --data`, hãy **đặt rõ `Content-Type`** cho payload JSON; nếu không, curl có thể dùng mặc định `application/x-www-form-urlencoded` cho chế độ gửi form data. Đây là một nguồn lỗi `415` phổ biến.
+With `curl --data`, **explicitly set `Content-Type`** for JSON payloads; otherwise, curl may default to `application/x-www-form-urlencoded` for form-data sending mode. This is a common source of `415` errors.
 
-### Cố ý gửi media type không được hỗ trợ
+### Intentionally Send an Unsupported Media Type
 
 ```bash
 curl -i \
@@ -661,9 +661,9 @@ curl -i \
   http://localhost:8080/lessons
 ```
 
-Nếu endpoint chỉ nhận JSON, quan sát hành vi lỗi `415`; đừng hiểu `Accept: application/json` là bằng chứng request body đã ở dạng JSON.
+If the endpoint only accepts JSON, observe the `415` error behavior; do not interpret `Accept: application/json` as proof that the request body was in JSON format.
 
-### Cố ý yêu cầu response XML
+### Intentionally Request an XML Response
 
 ```bash
 curl -i \
@@ -671,38 +671,38 @@ curl -i \
   http://localhost:8080/lessons/42
 ```
 
-Nếu server chỉ có JSON/HTML, kiểm tra hợp đồng endpoint xem trả `406` hay chọn biểu diễn mặc định. So sánh cả status, `Content-Type` lẫn body thực tế.
+If the server only has JSON/HTML, check the endpoint contract to see whether it returns `406` or chooses a default representation. Compare status, `Content-Type`, and actual body.
 
-### Bảng ghi nhận khi kiểm thử
+### Testing Checklist Table
 
-| Thay đổi trong request | Điều cần kiểm tra ở server và response |
+| Change in Request | What to Check on Server and Response |
 | --- | --- |
-| Đổi `Accept` JSON → HTML | Có chọn đúng biểu diễn, đặt `Content-Type` chính xác không? |
-| Đổi `Content-Type` của request JSON → XML | Endpoint có hỗ trợ input XML không; nếu không, xử lý `415` thế nào? |
-| Gửi JSON không hợp lệ dù khai báo JSON | Có kiểm tra cú pháp, phản hồi lỗi phù hợp không? |
-| Gửi `Accept: application/json;q=0, text/html;q=1` | Có tôn trọng việc từ chối JSON theo chính sách không? |
-| Bỏ `Accept` | Server dùng biểu diễn mặc định nào? |
-| Gọi qua cache với `Accept` khác nhau | `Vary` có tránh trả nhầm biến thể không? |
+| Switch `Accept` JSON → HTML | Does it select the right representation and set `Content-Type` accurately? |
+| Switch request `Content-Type` JSON → XML | Does the endpoint support XML input; if not, how does it handle `415`? |
+| Send invalid JSON despite declaring JSON | Does it validate syntax and return an appropriate error? |
+| Send `Accept: application/json;q=0, text/html;q=1` | Does it respect rejecting JSON per policy? |
+| Omit `Accept` | Which default representation does the server use? |
+| Call via cache with different `Accept` | Does `Vary` prevent returning the wrong variant? |
 
-## 12. Những hiểu nhầm thường gặp
+## 12. Common Misconceptions
 
-| Hiểu nhầm | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 | --- | --- |
-| “`Content-Type` cho biết client muốn nhận định dạng nào.” | `Content-Type` mô tả dữ liệu **đang được gửi**; `Accept` nêu dữ liệu client muốn nhận. |
-| “`Accept` chỉ dùng khi gửi request body.” | `GET` không có body vẫn có thể dùng `Accept` để thương lượng response. |
-| “`Accept: application/json` thì server bắt buộc trả JSON.” | Server còn tùy biểu diễn có sẵn và chính sách; có thể trả `406` hoặc fallback. |
-| “`Content-Type` trong request và response phải giống nhau.” | Input và output là hai biểu diễn độc lập, có thể JSON → HTML. |
-| “`Content-Type: application/json` bảo đảm body JSON hợp lệ.” | Header chỉ khai báo định dạng; body vẫn cần kiểm tra/parse. |
-| “`q=0` nghĩa là ít ưu tiên nhưng vẫn chấp nhận.” | `q=0` nghĩa là không chấp nhận media range khớp. |
-| “Wildcard `*/*` luôn ghi đè media type cụ thể.” | Với `Accept`, độ cụ thể khi khớp có ý nghĩa; ngoại lệ cụ thể `q=0` không được bỏ qua. |
-| “`Content-Type` chứa `charset=utf-8` tức là nội dung tiếng Việt.” | Charset nói về mã hóa ký tự; ngôn ngữ có metadata riêng như `Content-Language`. |
-| “`Content-Encoding: gzip` đổi media type thành gzip.” | Gzip là content coding; media type vẫn là JSON/HTML sau khi giải mã. |
-| “`Content-Type` đủ để cache biết chọn biến thể.” | Nếu server chọn theo `Accept`, cache cần `Vary: Accept` và chính sách cache thích hợp. |
-| “Hai media type có đuôi `+json` đều tương đương `application/json`.” | Chúng là các media type khác nhau; không tự đồng nhất khi khớp `Accept`. |
+| "`Content-Type` indicates which format the client wants to receive." | `Content-Type` describes data **being sent**; `Accept` states data the client wants to receive. |
+| "`Accept` is only used when sending a request body." | `GET` without a body can still use `Accept` to negotiate the response. |
+| "`Accept: application/json` forces the server to return JSON." | The server also depends on available representations and policy; it may return `406` or fall back. |
+| "`Content-Type` in request and response must be identical." | Input and output are two independent representations, which can be JSON → HTML. |
+| "`Content-Type: application/json` guarantees valid JSON body." | The header only declares format; the body still needs validation/parsing. |
+| "`q=0` means low priority but still acceptable." | `q=0` means the matching media range is not acceptable. |
+| "Wildcard `*/*` always overrides specific media types." | For `Accept`, match specificity matters; specific `q=0` exclusions must not be ignored. |
+| "`Content-Type` containing `charset=utf-8` means Vietnamese content." | Charset refers to character encoding; language has its own metadata like `Content-Language`. |
+| "`Content-Encoding: gzip` changes the media type to gzip." | Gzip is content coding; media type remains JSON/HTML after decoding. |
+| "`Content-Type` is enough for caches to pick variants." | If the server selects by `Accept`, caches need `Vary: Accept` and appropriate caching policies. |
+| "Two media types ending in `+json` are equivalent to `application/json`." | They are distinct media types; not automatically equated when matching `Accept`. |
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-**Câu 1.** Client gửi:
+**Question 1.** Client sends:
 
 ```http
 GET /lessons/42 HTTP/1.1
@@ -710,46 +710,46 @@ Host: learn.example.test
 Accept: text/html
 ```
 
-Server trả `Content-Type: application/json`. Hãy nêu header nào thể hiện **mong muốn của client** và header nào thể hiện **kết quả thực tế**.
+Server returns `Content-Type: application/json`. State which header expresses the **client's wish** and which expresses the **actual result**.
 
-**Câu 2.** Một request `POST` có:
+**Question 2.** A `POST` request has:
 
 ```http
 Content-Type: application/json
 Accept: text/html
 ```
 
-Điều đó có nghĩa request phải chứa HTML, JSON hay cả hai? Server có thể trả HTML không?
+Does this mean the request must contain HTML, JSON, or both? Can the server return HTML?
 
-**Câu 3.** Nếu `Accept: application/json;q=0, */*;q=1`, JSON có bị từ chối không? Vì sao?
+**Question 3.** If `Accept: application/json;q=0, */*;q=1`, is JSON rejected? Why?
 
-**Câu 4.** Server chỉ hỗ trợ JSON response; client chỉ chấp nhận XML. Mã `406` liên quan đến hướng dữ liệu nào?
+**Question 4.** Server only supports JSON responses; client only accepts XML. Which data direction does status `406` relate to?
 
-**Câu 5.** Endpoint chỉ hỗ trợ JSON input; client gửi body XML cùng `Content-Type: application/xml` và `Accept: application/json`. Vì sao có thể gặp `415` dù client muốn nhận JSON?
+**Question 5.** Endpoint only supports JSON input; client sends an XML body with `Content-Type: application/xml` and `Accept: application/json`. Why might `415` occur even though the client wants JSON back?
 
-**Câu 6.** Cùng URI có HTML và JSON; response thay đổi theo `Accept`. Vì sao chỉ đặt `Content-Type` đúng chưa giải quyết xong vấn đề cache?
+**Question 6.** Same URI has HTML and JSON; response changes by `Accept`. Why does setting `Content-Type` accurately not solve caching on its own?
 
-**Câu 7.** Trong response `Content-Type: text/html; charset=utf-8` và `Content-Encoding: gzip`, client cần làm gì để nhận nội dung HTML đọc được?
+**Question 7.** In a response with `Content-Type: text/html; charset=utf-8` and `Content-Encoding: gzip`, what must the client do to obtain readable HTML content?
 
-**Câu 8.** Một response `204 No Content` không có `Content-Type`. Đó có nhất thiết là lỗi không?
+**Question 8.** A `204 No Content` response has no `Content-Type`. Is that necessarily an error?
 
-### Gợi ý trả lời
+### Answer Hints
 
-1. `Accept: text/html` là mong muốn; `Content-Type: application/json` mô tả dữ liệu server đã gửi. Client cần xử lý sự khác biệt theo hợp đồng.
-2. Request body là JSON; client mong muốn response HTML; server có thể trả HTML nếu endpoint hỗ trợ.
-3. Có. Mục `application/json;q=0` cụ thể hơn wildcard nên JSON bị loại.
-4. Hướng **response**, vì server không có biểu diễn đầu ra phù hợp.
-5. `415` liên quan đến **request body XML không được endpoint hỗ trợ**; `Accept` chỉ mô tả mong muốn về response.
-6. Cache phải xét giá trị `Accept` của request khi tái sử dụng response; server nên khai báo `Vary: Accept` tương ứng.
-7. Giải mã gzip trước, sau đó xử lý dữ liệu theo media type HTML và tham số charset.
-8. Không. `204` không có response content; không phải mọi response đều phải có body hoặc `Content-Type`.
+1. `Accept: text/html` is the wish; `Content-Type: application/json` describes the data the server sent. The client needs to handle the difference per the contract.
+2. The request body is JSON; the client wants an HTML response; the server can return HTML if the endpoint supports it.
+3. Yes. `application/json;q=0` is more specific than the wildcard, so JSON is excluded.
+4. The **response** direction, because the server has no suitable output representation.
+5. `415` relates to the **XML request body unsupported by the endpoint**; `Accept` only describes the response wish.
+6. Caches must evaluate the request's `Accept` value when reusing a response; the server should declare `Vary: Accept` accordingly.
+7. Decode gzip first, then process data according to HTML media type and charset parameter.
+8. No. `204` has no response content; not every response must have a body or `Content-Type`.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **`Accept` = “Tôi muốn nhận loại biểu diễn nào?”** Đây là sở thích từ client, có thể chứa nhiều media range, wildcard và trọng số `q`.
-- **`Content-Type` = “Biểu diễn tôi đang gửi thuộc định dạng nào?”** Header này dùng được trong request có body và trong response; phải phù hợp với dữ liệu thực tế.
-- **Input và output không nhất thiết cùng media type.** Một request `POST` có thể gửi JSON nhưng yêu cầu và nhận HTML.
-- **`406` gắn với biểu diễn response khó đáp ứng; `415` gắn với media type hoặc content coding của request không được hỗ trợ.** Khi body đúng loại nhưng sai cú pháp, cần xét lỗi cú pháp riêng.
-- **Khi thương lượng theo `Accept`, kiểm tra `Content-Type` và `Vary: Accept`** để client parse đúng và cache không trả nhầm biến thể.
+- **`Accept` = "What type of representation do I want to receive?"** This is a client preference, which can contain multiple media ranges, wildcards, and `q` weights.
+- **`Content-Type` = "What format does the representation I am sending have?"** This header works in both requests with a body and responses; it must match actual data.
+- **Input and output do not have to share the same media type.** A `POST` request can send JSON yet request and receive HTML.
+- **`406` ties to an unsatisfiable response representation; `415` ties to an unsupported request media type or content coding.** When the body has the right type but invalid syntax, evaluate syntax errors separately.
+- **When negotiating by `Accept`, check `Content-Type` and `Vary: Accept`** so clients parse properly and caches do not return the wrong variant.
 
-Khi đọc hoặc debug HTTP, hãy lần theo **URI + method → `Content-Type` của request body (nếu có) → `Accept` của client → status + `Content-Type` của response → body thực tế → điều kiện cache**. Cách đọc này giữ đúng ngữ nghĩa giao tiếp client–server ở cả HTTP/1.1, HTTP/2 và HTTP/3.
+When reading or debugging HTTP, trace **URI + method → request body `Content-Type` (if any) → client `Accept` → response status + `Content-Type` → actual body → cache conditions**. This reading approach preserves accurate client–server communication semantics across HTTP/1.1, HTTP/2, and HTTP/3.

@@ -1,43 +1,43 @@
-# Phần tử toàn cục, kiểu có tên và phạm vi tái sử dụng
+# Global Elements, Named Types, and Reuse Scope
 
-## 1. Vì sao phải phân biệt phần tử toàn cục với kiểu dữ liệu?
+## 1. Why Must You Distinguish Global Elements from Data Types?
 
-Trong **Spring Web Services (Spring-WS)**, cách phát triển **contract-first** thường bắt đầu từ XSD: xác định XML request, XML response và các ràng buộc dữ liệu trước khi triển khai endpoint và SOAP client. XSD cho phép khai báo một **phần tử** (element) hoặc một **kiểu dữ liệu** (type). Chúng liên quan nhưng không thay thế nhau.
+In **Spring Web Services (Spring-WS)**, the **contract-first** approach usually starts from an XSD: defining the XML request, XML response, and data constraints before implementing the endpoint and SOAP client. XSD lets you declare an **element** or a **data type**. They are related, but not interchangeable.
 
-Xét bài toán hệ thống quản lý đơn hàng: client gửi `CreateOrderRequest`, hệ thống trả `CreateOrderResponse`; các thao tác khác có thể dùng lại thông tin khách hàng, dòng hàng hoặc trạng thái đơn hàng. Chúng ta muốn:
+Consider an order management system: the client sends `CreateOrderRequest`, the system returns `CreateOrderResponse`; other operations may reuse customer details, order lines, or order statuses. We want to:
 
-- Giữ **tên phần tử gốc** của từng thông điệp SOAP rõ ràng và ổn định.
-- Định nghĩa **cấu trúc chung** một lần rồi tái sử dụng mà không nhân bản các trường.
-- Kiểm soát namespace, thứ tự, số lần xuất hiện, tính bắt buộc và định dạng dữ liệu.
-- Đảm bảo WSDL, lớp JAXB sinh ra, `@PayloadRoot` và SOAP client cùng hiểu một contract.
+- Keep the **root element name** of each SOAP message clear and stable.
+- Define **common structures** once and reuse them without duplicating fields.
+- Control namespaces, ordering, occurrences, requiredness, and data formats.
+- Ensure WSDL, generated JAXB classes, `@PayloadRoot`, and SOAP clients share the exact same contract.
 
-Điểm cốt lõi:
+Core principle:
 
-> **Phần tử toàn cục** định nghĩa một tên phần tử XML có thể được tham chiếu từ nơi khác trong schema. **Kiểu có tên** định nghĩa cấu trúc hoặc miền giá trị có thể áp dụng cho **nhiều** phần tử. Một kiểu có tên tự nó **không** khai báo phần tử XML gốc nào.
+> A **global element** defines an XML element name that can be referenced elsewhere in the schema. A **named type** defines a structure or value domain that can be applied to **multiple** elements. A named type by itself **does not** declare any root XML element.
 
-Trong module `SPRING_WEB_SERVICES`, kiến thức này là nền tảng để thiết kế XSD/WSDL, ánh xạ JAXB, xây dựng endpoint, SOAP client, phát hiện SOAP Fault do vi phạm contract và kiểm thử tương thích tích hợp doanh nghiệp. Các phần về interceptor, XML security, WS-Security và chứng chỉ sử dụng thông điệp SOAP được định hình bởi những contract này, nhưng không thay đổi quy tắc khai báo phần tử/kiểu của XSD.
+In the `SPRING_WEB_SERVICES` module, this knowledge underpins designing XSDs/WSDLs, JAXB mapping, building endpoints and SOAP clients, diagnosing SOAP Faults from contract violations, and testing enterprise integration compatibility. Topics on interceptors, XML security, WS-Security, and certificates use SOAP messages shaped by these contracts, without changing XSD element/type declaration rules.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `xs:element` toàn cục, `xs:element` cục bộ, `xs:complexType` có tên, `xs:simpleType` có tên và kiểu vô danh.
-2. Dùng `type="tns:..."` để tái sử dụng một **kiểu** và `ref="tns:..."` để tái sử dụng một **khai báo phần tử**.
-3. Xác định namespace, phạm vi hiệu lực, giới hạn tái sử dụng và các quy tắc `minOccurs`/`maxOccurs`.
-4. Thiết kế XSD theo hợp đồng SOAP document/literal và liên hệ nó với WSDL, JAXB, `@PayloadRoot`.
-5. Nhận ra những thay đổi schema ảnh hưởng tới khả năng tương thích của client.
+1. Distinguish global `xs:element`, local `xs:element`, named `xs:complexType`, named `xs:simpleType`, and anonymous inline types.
+2. Use `type="tns:..."` to reuse a **type** and `ref="tns:..."` to reuse an **element declaration**.
+3. Identify namespaces, effective scope, reuse boundaries, and `minOccurs`/`maxOccurs` rules.
+4. Design XSDs for document/literal SOAP contracts and connect them to WSDL, JAXB, and `@PayloadRoot`.
+5. Recognize schema changes that affect client compatibility.
 
-## 2. Năm khái niệm không nên trộn lẫn
+## 2. Five Concepts That Should Not Be Confused
 
-| Khái niệm | Khai báo XSD | Có tên dùng để tham chiếu từ nơi khác? | Chức năng chính |
+| Concept | XSD Declaration | Named for External Reference? | Primary Role |
 | --- | --- | --- | --- |
-| **Phần tử toàn cục** (*global element declaration*) | `<xs:element name="CreateOrderRequest" type="tns:CreateOrderRequestType"/>` trực tiếp dưới `xs:schema` | Có, qua QName của phần tử và `ref` hoặc WSDL `element` | Xác định tên phần tử XML được công bố trong schema |
-| **Phần tử cục bộ** (*local element declaration*) | `<xs:element name="customer" type="tns:CustomerType"/>` trong nội dung một kiểu | Không thể được tham chiếu trực tiếp như một khai báo toàn cục | Xác định phần tử con ở vị trí cụ thể |
-| **Kiểu phức có tên** (*named complex type*) | `<xs:complexType name="CustomerType">...` trực tiếp dưới `xs:schema` | Có, qua `type="tns:CustomerType"` hoặc `base` | Mô tả cấu trúc phần tử con, thuộc tính và nội dung phức |
-| **Kiểu đơn có tên** (*named simple type*) | `<xs:simpleType name="OrderIdType">...` trực tiếp dưới `xs:schema` | Có, qua `type="tns:OrderIdType"` | Giới hạn miền giá trị, ví dụ enumeration hoặc pattern |
-| **Kiểu vô danh** (*anonymous inline type*) | `<xs:complexType>...` nằm trong một khai báo `xs:element`, không có `name` | Không tham chiếu lại được bằng QName kiểu | Mô tả cấu trúc chỉ dành cho một khai báo phần tử |
+| **Global element** (*global element declaration*) | `<xs:element name="CreateOrderRequest" type="tns:CreateOrderRequestType"/>` directly under `xs:schema` | Yes, via the element's QName and `ref` or WSDL `element` | Defines an XML element name exposed by the schema |
+| **Local element** (*local element declaration*) | `<xs:element name="customer" type="tns:CustomerType"/>` inside a type's content model | Cannot be referenced directly as a global declaration | Defines a child element at a specific position |
+| **Named complex type** (*named complex type*) | `<xs:complexType name="CustomerType">...` directly under `xs:schema` | Yes, via `type="tns:CustomerType"` or `base` | Describes child element structure, attributes, and complex content |
+| **Named simple type** (*named simple type*) | `<xs:simpleType name="OrderIdType">...` directly under `xs:schema` | Yes, via `type="tns:OrderIdType"` | Restricts a value domain, such as an enumeration or pattern |
+| **Anonymous inline type** (*anonymous inline type*) | `<xs:complexType>...` nested inside an `xs:element` without a `name` | Cannot be referenced elsewhere by a type QName | Describes structure dedicated to a single element declaration |
 
-Sơ đồ quan hệ:
+Relationship diagram:
 
 ```mermaid
 flowchart TD
@@ -50,11 +50,11 @@ flowchart TD
     T2 -->|local child, type| T4
 ```
 
-Hai phần tử toàn cục `GetOrderResponse` và `OrderSnapshot` có thể dùng **cùng** `OrderType`. Chúng có nội dung cùng hình dạng theo type nhưng **khác QName phần tử gốc**, nên không phải một XML message giống hệt nhau đối với WSDL hay `@PayloadRoot`.
+Two global elements `GetOrderResponse` and `OrderSnapshot` can use the **same** `OrderType`. Their inner contents share the same shape defined by the type, but they have **different root element QNames**, so they are not identical XML messages to WSDL or `@PayloadRoot`.
 
-## 3. XSD hoàn chỉnh: contract đơn hàng có khả năng tái sử dụng
+## 3. Complete XSD: A Reusable Order Contract
 
-Ví dụ dưới đây là một **XSD 1.0 độc lập** minh họa các kiểu có tên và phần tử toàn cục. Giả sử lưu vào `orders-v1.xsd`:
+The example below is a **standalone XSD 1.0** demonstrating named types and global elements. Suppose it is saved as `orders-v1.xsd`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -65,7 +65,7 @@ Ví dụ dưới đây là một **XSD 1.0 độc lập** minh họa các kiểu
     elementFormDefault="qualified"
     attributeFormDefault="unqualified">
 
-    <!-- 1. Kiểu đơn có tên: một mã đơn hàng được chuẩn hóa. -->
+    <!-- 1. Named simple types: standardized order ID and status. -->
     <xs:simpleType name="OrderIdType">
         <xs:restriction base="xs:string">
             <xs:pattern value="ORD-[0-9]{6}"/>
@@ -80,7 +80,7 @@ Ví dụ dưới đây là một **XSD 1.0 độc lập** minh họa các kiểu
         </xs:restriction>
     </xs:simpleType>
 
-    <!-- 2. Kiểu phức có tên dùng lại trong nhiều message. -->
+    <!-- 2. Named complex types reused across messages. -->
     <xs:complexType name="CustomerType">
         <xs:sequence>
             <xs:element name="customerId" type="xs:string"/>
@@ -106,7 +106,7 @@ Ví dụ dưới đây là một **XSD 1.0 độc lập** minh họa các kiểu
         </xs:sequence>
     </xs:complexType>
 
-    <!-- 3. Các kiểu request/response có tên. -->
+    <!-- 3. Named request/response types. -->
     <xs:complexType name="CreateOrderRequestType">
         <xs:sequence>
             <xs:element name="customer" type="tns:CustomerType"/>
@@ -130,7 +130,7 @@ Ví dụ dưới đây là một **XSD 1.0 độc lập** minh họa các kiểu
         </xs:sequence>
     </xs:complexType>
 
-    <!-- 4. Các phần tử toàn cục: điểm vào XML của thông điệp. -->
+    <!-- 4. Global elements: XML entry points for messages. -->
     <xs:element name="CreateOrderRequest"
                 type="tns:CreateOrderRequestType"/>
     <xs:element name="CreateOrderResponse"
@@ -140,13 +140,13 @@ Ví dụ dưới đây là một **XSD 1.0 độc lập** minh họa các kiểu
     <xs:element name="GetOrderResponse"
                 type="tns:OrderType"/>
 
-    <!-- Một phần tử khác cùng dùng lại OrderType. -->
+    <!-- Another element also reusing OrderType. -->
     <xs:element name="OrderSnapshot" type="tns:OrderType"/>
 
 </xs:schema>
 ```
 
-### 3.1. Cách đọc phần đầu schema
+### 3.1. Reading the Schema Header
 
 ```xml
 targetNamespace="urn:example:orders:v1"
@@ -154,14 +154,14 @@ elementFormDefault="qualified"
 attributeFormDefault="unqualified"
 ```
 
-- `targetNamespace` định danh namespace của **các khai báo toàn cục** và **các kiểu có tên** trong schema này.
-- `xmlns:tns` khai báo prefix để tham chiếu đúng namespace đích trong các thuộc tính như `type="tns:OrderType"`; `tns` chỉ là bí danh.
-- `elementFormDefault="qualified"` quy định **phần tử cục bộ** mặc định nằm trong namespace đích. Nó không phải điều kiện để phần tử toàn cục được qualified: khai báo toàn cục vốn đã nằm trong `targetNamespace`.
-- `attributeFormDefault="unqualified"` quy định **thuộc tính cục bộ** mặc định không có namespace. Vì vậy `requestId` trên request sẽ viết **không có prefix**.
+- `targetNamespace` identifies the namespace of **global declarations** and **named types** in this schema.
+- `xmlns:tns` declares a prefix to reference that target namespace in attributes like `type="tns:OrderType"`; `tns` is just an alias.
+- `elementFormDefault="qualified"` specifies that **local elements** belong to the target namespace by default. It is not what makes global elements qualified: global declarations already live in `targetNamespace`.
+- `attributeFormDefault="unqualified"` specifies that **local attributes** have no namespace by default. Therefore `requestId` on the request is written **without a prefix**.
 
-Namespace URI không cần truy cập bằng HTTP. Giá trị `urn:example:orders:v1` được dùng như một định danh: mọi hệ thống phải so khớp chính xác URI và local name.
+A namespace URI does not need to be reachable over HTTP. The value `urn:example:orders:v1` acts as an identifier: all systems must match the exact URI and local name.
 
-### 3.2. XML instance đúng với `CreateOrderRequest`
+### 3.2. Valid XML Instance for `CreateOrderRequest`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -170,7 +170,7 @@ Namespace URI không cần truy cập bằng HTTP. Giá trị `urn:example:order
     requestId="req-2026-001">
     <customer>
         <customerId>C-100</customerId>
-        <displayName>Khách hàng A</displayName>
+        <displayName>Customer A</displayName>
     </customer>
     <line>
         <sku>SKU-001</sku>
@@ -183,20 +183,20 @@ Namespace URI không cần truy cập bằng HTTP. Giá trị `urn:example:order
 </CreateOrderRequest>
 ```
 
-Phân tích:
+Breakdown:
 
-| Nút XML | Vì sao hợp lệ? |
+| XML Node | Why Is It Valid? |
 | --- | --- |
-| `CreateOrderRequest` | Tồn tại khai báo **toàn cục** `{urn:example:orders:v1}CreateOrderRequest` |
-| `customer` | Phần tử cục bộ trong `CreateOrderRequestType`, lấy nội dung từ `CustomerType` |
-| `customerId` | Phần tử cục bộ của `CustomerType`, thuộc namespace đích |
-| Hai phần tử `line` | `maxOccurs="unbounded"` trên khai báo cục bộ cho phép nhiều dòng |
-| `quantity` là 2 hoặc 1 | `xs:positiveInteger` yêu cầu số nguyên lớn hơn 0 |
-| Thuộc tính `requestId` | Bắt buộc (`use="required"`), không prefix vì thuộc tính cục bộ là unqualified |
+| `CreateOrderRequest` | A **global** declaration `{urn:example:orders:v1}CreateOrderRequest` exists |
+| `customer` | Local element in `CreateOrderRequestType`, taking content from `CustomerType` |
+| `customerId` | Local element of `CustomerType`, belonging to the target namespace |
+| Two `line` elements | `maxOccurs="unbounded"` on the local declaration allows multiple lines |
+| `quantity` is 2 or 1 | `xs:positiveInteger` requires an integer greater than 0 |
+| `requestId` attribute | Required (`use="required"`), unprefixed because local attributes are unqualified |
 
-Các tên phần tử không có prefix trong tài liệu này nhận namespace mặc định `urn:example:orders:v1`; riêng tên thuộc tính `requestId` không có namespace.
+Unprefixed element names in this document inherit the default namespace `urn:example:orders:v1`; the `requestId` attribute name itself has no namespace.
 
-Nếu thay toàn bộ cách viết phần tử bằng prefix `ord:` trỏ tới cùng URI, các phần tử vẫn có QName tương đương. Ví dụ:
+If you rewrite all elements using a prefix `ord:` bound to the same URI, the elements still have equivalent QNames. For example:
 
 ```xml
 <ord:CreateOrderRequest
@@ -212,9 +212,9 @@ Nếu thay toàn bộ cách viết phần tử bằng prefix `ord:` trỏ tới 
 </ord:CreateOrderRequest>
 ```
 
-Đây cũng là request hợp lệ với cùng XSD. `displayName` không xuất hiện vì có `minOccurs="0"`.
+This is also a valid request against the same XSD. `displayName` is absent because it has `minOccurs="0"`.
 
-### 3.3. XML response hợp lệ và tên gốc có ý nghĩa riêng
+### 3.3. Valid XML Response and Root Name Significance
 
 ```xml
 <CreateOrderResponse xmlns="urn:example:orders:v1">
@@ -223,7 +223,7 @@ Nếu thay toàn bộ cách viết phần tử bằng prefix `ord:` trỏ tới 
 </CreateOrderResponse>
 ```
 
-Response này có kiểu `CreateOrderResponseType`. Một thông điệp khác, dùng lại `OrderType`:
+This response has type `CreateOrderResponseType`. Another message, reusing `OrderType`:
 
 ```xml
 <GetOrderResponse xmlns="urn:example:orders:v1">
@@ -239,41 +239,41 @@ Response này có kiểu `CreateOrderResponseType`. Một thông điệp khác, 
 </GetOrderResponse>
 ```
 
-Có thể thay tên gốc thành `OrderSnapshot` mà phần nội dung con vẫn hợp lệ vì hai **khai báo phần tử toàn cục** này cùng dùng `OrderType`. Tuy nhiên, QName gốc đã đổi từ `{urn:example:orders:v1}GetOrderResponse` sang `{urn:example:orders:v1}OrderSnapshot`. Trong SOAP contract, **cùng kiểu dữ liệu không đồng nghĩa cùng thông điệp**.
+You can change the root name to `OrderSnapshot` and the child content remains valid because these two **global element declarations** share `OrderType`. However, the root QName changed from `{urn:example:orders:v1}GetOrderResponse` to `{urn:example:orders:v1}OrderSnapshot`. In a SOAP contract, **the same data type does not mean the same message**.
 
-## 4. Phần tử toàn cục: tên XML được công bố ở cấp schema
+## 4. Global Elements: XML Names Exposed at Schema Level
 
-### 4.1. Quy tắc khai báo và nhận diện
+### 4.1. Declaration Rules and Identification
 
 ```xml
 <xs:element name="CreateOrderRequest"
             type="tns:CreateOrderRequestType"/>
 ```
 
-Khai báo này nằm trực tiếp dưới `xs:schema`, do đó là **phần tử toàn cục**. Nó có:
+This declaration sits directly under `xs:schema`, making it a **global element**. It has:
 
 - **QName** `{urn:example:orders:v1}CreateOrderRequest`.
-- **Kiểu** `{urn:example:orders:v1}CreateOrderRequestType`.
-- Một tên có thể dùng làm **phần tử gốc của tài liệu XML** hoặc tham chiếu trong content model/WSDL.
+- **Type** `{urn:example:orders:v1}CreateOrderRequestType`.
+- A name usable as an **XML document root element** or referenced from a content model/WSDL.
 
-Trong XSD có `targetNamespace`, phần tử toàn cục thuộc namespace đích. `elementFormDefault` dành cho cách xác định namespace của **phần tử cục bộ**, không thay đổi nguyên tắc này.
+In an XSD with `targetNamespace`, global elements belong to the target namespace. `elementFormDefault` governs how namespaces are determined for **local elements** and does not alter this rule.
 
-Các khai báo phần tử toàn cục thường làm **ranh giới công khai của SOAP message**: `CreateOrderRequest`, `CreateOrderResponse`, `GetOrderRequest`, `GetOrderResponse`. Nhưng **không phải** mọi phần tử toàn cục đều tự động trở thành một SOAP operation. Operation và message thực sự được xác định ở WSDL/binding và triển khai tương ứng.
+Global element declarations typically act as the **public message boundaries of SOAP**: `CreateOrderRequest`, `CreateOrderResponse`, `GetOrderRequest`, `GetOrderResponse`. However, **not** every global element automatically becomes a SOAP operation. Operations and messages are actually defined by the WSDL/binding and corresponding implementation.
 
-### 4.2. Không đặt `minOccurs` hoặc `maxOccurs` lên phần tử toàn cục
+### 4.2. Do Not Put `minOccurs` or `maxOccurs` on Global Elements
 
-Ví dụ **không hợp lệ**:
+**Invalid** example:
 
 ```xml
-<!-- Sai: phần tử toàn cục không có minOccurs/maxOccurs. -->
+<!-- Wrong: global elements do not accept minOccurs/maxOccurs. -->
 <xs:element name="CreateOrderRequest"
             type="tns:CreateOrderRequestType"
             minOccurs="0"/>
 ```
 
-`minOccurs` và `maxOccurs` điều khiển số lần xuất hiện của **particle trong content model**, thường là phần tử cục bộ hoặc tham chiếu `ref` bên trong `xs:sequence`/`xs:choice`. Chúng không dùng trên khai báo phần tử toàn cục trực tiếp dưới `xs:schema`.
+`minOccurs` and `maxOccurs` control the occurrence count of a **particle in a content model**, typically a local element or a `ref` reference inside `xs:sequence`/`xs:choice`. They are not used on global element declarations directly under `xs:schema`.
 
-Ví dụ **đúng** khi muốn cho một phần tử con xuất hiện nhiều lần:
+**Valid** example when allowing a child element to repeat:
 
 ```xml
 <xs:complexType name="CreateOrderRequestType">
@@ -284,11 +284,11 @@ Ví dụ **đúng** khi muốn cho một phần tử con xuất hiện nhiều l
 </xs:complexType>
 ```
 
-Đoạn trên chỉ trích một phần để minh họa quy tắc số lần xuất hiện; **không thay thế** toàn bộ định nghĩa `CreateOrderRequestType` trong XSD ở mục 3.
+This snippet extracts only part of the type to illustrate occurrence rules; it **does not replace** the full `CreateOrderRequestType` definition in Section 3.
 
-## 5. Kiểu có tên: tái sử dụng cấu trúc và ràng buộc dữ liệu
+## 5. Named Types: Reusing Structures and Data Constraints
 
-### 5.1. `xs:complexType` có tên
+### 5.1. Named `xs:complexType`
 
 ```xml
 <xs:complexType name="CustomerType">
@@ -300,20 +300,20 @@ Ví dụ **đúng** khi muốn cho một phần tử con xuất hiện nhiều l
 </xs:complexType>
 ```
 
-`CustomerType` có tên đầy đủ `{urn:example:orders:v1}CustomerType`, nhưng bản thân khai báo này **không tạo ra** thẻ `<CustomerType>`, `<Customer>` hay `<customer>` trong XML instance.
+`CustomerType` has the full name `{urn:example:orders:v1}CustomerType`, yet this declaration by itself **does not generate** a `<CustomerType>`, `<Customer>`, or `<customer>` tag in an XML instance.
 
-Khi muốn dùng nó trong hai nơi khác nhau:
+When you want to use it in two different places:
 
 ```xml
 <xs:element name="customer" type="tns:CustomerType"/>
 <xs:element name="recipient" type="tns:CustomerType"/>
 ```
 
-Hai khai báo **cục bộ** trên (đặt trong hai content model tương ứng) quy định hai tên phần tử khác nhau nhưng cùng chia sẻ cấu trúc của `CustomerType`. Khi serialise XML, tên là `customer` hoặc `recipient`, **không phải** tên kiểu `CustomerType`.
+These two **local** declarations (inside their respective content models) define two distinct element names that share the structure of `CustomerType`. When XML is serialized, the tag name is `customer` or `recipient`, **not** the type name `CustomerType`.
 
-Điều này cho phép dùng chung một kiểu khách hàng ở request tạo đơn, response truy vấn đơn hay thông điệp vận chuyển mà không ép chúng sử dụng cùng tên phần tử.
+This lets you share one customer type across create-order requests, order-query responses, or shipping messages without forcing them to use the same element name.
 
-### 5.2. `xs:simpleType` có tên
+### 5.2. Named `xs:simpleType`
 
 ```xml
 <xs:simpleType name="OrderStatusType">
@@ -325,29 +325,29 @@ Hai khai báo **cục bộ** trên (đặt trong hai content model tương ứng
 </xs:simpleType>
 ```
 
-Ví dụ này giới hạn giá trị hợp lệ của mọi phần tử/thuộc tính dùng `OrderStatusType`. Có thể tái sử dụng ở `CreateOrderResponseType` và `OrderType`:
+This example restricts valid values for any element or attribute using `OrderStatusType`. It can be reused in `CreateOrderResponseType` and `OrderType`:
 
 ```xml
 <xs:element name="status" type="tns:OrderStatusType"/>
 ```
 
-Ví dụ dữ liệu:
+Data examples:
 
-| Giá trị `status` | Kết quả theo schema |
+| `status` Value | Schema Result |
 | --- | --- |
-| `CREATED` | Hợp lệ |
-| `SHIPPED` | Hợp lệ |
-| `CANCELLED` | Hợp lệ |
-| `PENDING` | Không hợp lệ vì chưa được khai báo trong enumeration |
-| `created` | Không hợp lệ vì giá trị enumeration phân biệt chữ hoa/chữ thường |
+| `CREATED` | Valid |
+| `SHIPPED` | Valid |
+| `CANCELLED` | Valid |
+| `PENDING` | Invalid because it is not listed in the enumeration |
+| `created` | Invalid because enumeration values are case-sensitive |
 
-`OrderIdType` trong schema ở mục 3 cũng là một kiểu đơn có tên, nhưng dùng `xs:pattern` để ràng buộc mã như `ORD-000123`.
+`OrderIdType` in the Section 3 schema is also a named simple type, using `xs:pattern` to constrain codes like `ORD-000123`.
 
-**Lưu ý:** XSD mô tả giới hạn cấu trúc và miền giá trị; không thay cho mọi kiểm tra nghiệp vụ. Ví dụ `xs:positiveInteger` ngăn số lượng không dương, nhưng không kiểm chứng một SKU thực sự tồn tại trong kho.
+**Note:** XSD describes structural and value-domain constraints; it does not replace all business validations. For instance, `xs:positiveInteger` prevents non-positive quantities, but does not verify whether a SKU actually exists in inventory.
 
-### 5.3. Một kiểu có tên có thể dùng trong phần tử hoặc thuộc tính
+### 5.3. A Named Simple Type Can Be Used in Elements or Attributes
 
-Kiểu đơn thường có thể dùng cho cả hai:
+A simple type can usually be used for both:
 
 ```xml
 <xs:element name="orderId" type="tns:OrderIdType"/>
@@ -355,11 +355,11 @@ Kiểu đơn thường có thể dùng cho cả hai:
               type="tns:OrderIdType"/>
 ```
 
-Trong khi đó, kiểu phức như `CustomerType` quy định nội dung phần tử và các thuộc tính, nên không dùng làm kiểu của một thuộc tính XML thông thường. Thuộc tính XML mang một giá trị đơn theo kiểu đơn.
+By contrast, a complex type like `CustomerType` specifies child element content and attributes, so it cannot serve as the type of an ordinary XML attribute. An XML attribute holds a single simple-typed value.
 
-## 6. Kiểu vô danh: lựa chọn tốt cho cấu trúc chỉ dùng một lần
+## 6. Anonymous Types: A Good Choice for Single-Use Structures
 
-Không phải cấu trúc nào cũng cần tên riêng. Khi một kiểu chỉ phục vụ một phần tử, có thể khai báo **inline**:
+Not every structure needs its own name. When a type serves only one element, it can be declared **inline**:
 
 ```xml
 <xs:element name="PingRequest">
@@ -373,9 +373,9 @@ Không phải cấu trúc nào cũng cần tên riêng. Khi một kiểu chỉ p
 </xs:element>
 ```
 
-Đây là **phần tử toàn cục** `PingRequest` có kiểu phức **vô danh**. Không có QName kiểu nào tương đương để nơi khác viết `type="tns:PingRequestType"`, vì `PingRequestType` chưa từng được khai báo.
+This is the **global element** `PingRequest` with an **anonymous** complex type. There is no type QName allowing another place to write `type="tns:PingRequestType"`, because `PingRequestType` was never declared.
 
-Nếu muốn tái sử dụng về sau, có thể tách kiểu có tên:
+If you want to reuse it later, you can extract a named type:
 
 ```xml
 <xs:complexType name="PingRequestType">
@@ -388,47 +388,47 @@ Nếu muốn tái sử dụng về sau, có thể tách kiểu có tên:
 <xs:element name="PingRequest" type="tns:PingRequestType"/>
 ```
 
-Khi đặt hai khối ở cùng schema có `targetNamespace="urn:example:orders:v1"`, XML instance vẫn có thể sử dụng `PingRequest` như trước; khác biệt nằm ở khả năng **tham chiếu lại kiểu**.
+When both blocks sit in the same schema with `targetNamespace="urn:example:orders:v1"`, XML instances can still use `PingRequest` identically; the difference lies in **reusability of the type reference**.
 
-| Tiêu chí | Kiểu vô danh | Kiểu có tên |
+| Criterion | Anonymous Type | Named Type |
 | --- | --- | --- |
-| Độ gọn của contract rất nhỏ | Ít khai báo hơn | Nhiều khai báo hơn |
-| Tái sử dụng ở nhiều phần tử | Không trực tiếp được bằng `type` | Dùng được bằng QName kiểu |
-| Phát triển thư viện kiểu dùng chung | Hạn chế | Phù hợp |
-| Dễ đọc phần tử cụ thể | Cấu trúc nằm ngay dưới phần tử | Cần truy cập khai báo kiểu |
-| Thay đổi loại dữ liệu trong nhiều chỗ | Phải chỉnh nhiều khai báo nếu bị nhân bản | Chỉnh một kiểu có thể tác động mọi nơi dùng nó |
+| Compactness for very small contracts | Fewer declarations | More declarations |
+| Reuse across multiple elements | Not directly possible via `type` | Reusable via type QName |
+| Building a shared type library | Limited | Well suited |
+| Readability for a specific element | Structure sits directly under the element | Requires looking up the type declaration |
+| Changing data shape across multiple places | Must edit multiple declarations if duplicated | Editing one type affects everywhere it is used |
 
-**Nguyên tắc thiết kế:** đặt tên cho kiểu khi có khả năng được dùng lại, có ngữ nghĩa miền nghiệp vụ riêng, hoặc cần giữ quy tắc thống nhất. Với một trường đơn giản chỉ xuất hiện đúng một lần, kiểu vô danh có thể đủ rõ ràng. Không cần đặt tên cho mọi chi tiết nhỏ chỉ để tăng số lượng kiểu.
+**Design guideline:** name a type when it is likely to be reused, represents a distinct business domain concept, or needs consistent rules. For a simple single-use wrapper, an anonymous type can be clear enough. Do not name every tiny detail just to inflate the type count.
 
-## 7. `type` và `ref`: hai cách tái sử dụng khác nhau
+## 7. `type` and `ref`: Two Different Ways to Reuse
 
-Đây là điểm quan trọng nhất khi đọc XSD.
+This is the most important distinction when reading XSDs.
 
-### 7.1. `type` tái sử dụng định nghĩa **kiểu**, giữ quyền chọn tên phần tử
+### 7.1. `type` Reuses a **Type** Definition While Keeping Freedom to Choose Element Names
 
 ```xml
 <xs:element name="customer" type="tns:CustomerType"/>
 <xs:element name="recipient" type="tns:CustomerType"/>
 ```
 
-Hai phần tử có **local name khác nhau**, dù nội dung có cùng kiểu. Với `elementFormDefault="qualified"`, tên của chúng lần lượt là:
+The two elements have **different local names**, even though their content shares the same type. With `elementFormDefault="qualified"`, their names are respectively:
 
 ```text
 {urn:example:orders:v1}customer
 {urn:example:orders:v1}recipient
 ```
 
-`type` trỏ tới QName của kiểu, không trỏ tới phần tử gốc hay operation. Đây là cách thường dùng để tái sử dụng cấu trúc dữ liệu bên trong các message khác nhau mà vẫn đặt tên phần tử phù hợp từng ngữ cảnh.
+`type` points to a type QName, not to a root element or operation. This is the standard way to reuse data structures inside different messages while giving each element a context-appropriate name.
 
-### 7.2. `ref` tái sử dụng một **phần tử toàn cục**, gồm cả tên phần tử đó
+### 7.2. `ref` Reuses a **Global Element**, Including Its Element Name
 
-Giả sử trong cùng schema, ta có khai báo:
+Suppose the same schema contains the declaration:
 
 ```xml
 <xs:element name="Customer" type="tns:CustomerType"/>
 ```
 
-Muốn chèn chính **phần tử Customer** vào một content model:
+To insert that exact **Customer element** into a content model:
 
 ```xml
 <xs:complexType name="TransferType">
@@ -438,7 +438,7 @@ Muốn chèn chính **phần tử Customer** vào một content model:
 </xs:complexType>
 ```
 
-XML tương ứng sẽ phải có:
+The corresponding XML must contain:
 
 ```xml
 <Transfer xmlns="urn:example:orders:v1">
@@ -448,24 +448,24 @@ XML tương ứng sẽ phải có:
 </Transfer>
 ```
 
-Trong ví dụ này, giả sử đã khai báo thêm phần tử toàn cục `Transfer` với `type="tns:TransferType"` nếu muốn xác thực `<Transfer>` làm root. Các đoạn `Customer`/`TransferType` là **tình huống mở rộng**, không nằm trong schema hoàn chỉnh ở mục 3.
+In this example, assume a global element `Transfer` with `type="tns:TransferType"` is also declared if you want to validate `<Transfer>` as root. The `Customer`/`TransferType` snippets are an **extended scenario**, not part of the complete schema in Section 3.
 
-Với `ref="tns:Customer"`, tên của phần tử được tái sử dụng là `{urn:example:orders:v1}Customer`, không thể tùy tiện đổi thành `<customer>` chỉ bởi vì type bên trong vẫn là `CustomerType`.
+With `ref="tns:Customer"`, the reused element name is `{urn:example:orders:v1}Customer`; you cannot arbitrarily rename it to `<customer>` merely because its underlying type is `CustomerType`.
 
-### 7.3. Bảng chọn `type` hay `ref`
+### 7.3. Choosing Between `type` and `ref`
 
-| Mục tiêu | Cách viết | Kết quả |
+| Goal | Syntax | Result |
 | --- | --- | --- |
-| Dùng cấu trúc của `CustomerType` cho phần tử tên `customer` | `<xs:element name="customer" type="tns:CustomerType"/>` | Tên XML là `customer` |
-| Dùng cấu trúc đó cho phần tử tên `recipient` | `<xs:element name="recipient" type="tns:CustomerType"/>` | Tên XML là `recipient` |
-| Chèn nguyên khai báo phần tử toàn cục `Customer` | `<xs:element ref="tns:Customer"/>` | Tên XML là `Customer` |
-| Định nghĩa root request cho SOAP | `<xs:element name="CreateOrderRequest" type="tns:CreateOrderRequestType"/>` | Công bố QName gốc rõ ràng |
+| Use `CustomerType`'s structure for an element named `customer` | `<xs:element name="customer" type="tns:CustomerType"/>` | XML tag is `customer` |
+| Use that structure for an element named `recipient` | `<xs:element name="recipient" type="tns:CustomerType"/>` | XML tag is `recipient` |
+| Insert the global `Customer` element declaration itself | `<xs:element ref="tns:Customer"/>` | XML tag is `Customer` |
+| Define a SOAP root request | `<xs:element name="CreateOrderRequest" type="tns:CreateOrderRequestType"/>` | Exposes a clear root QName |
 
-Không được viết một khai báo `xs:element` vừa có `name`, `type`, lại vừa có `ref` với ý định “đặt tên mới cho phần tử tham chiếu”. Trong XSD 1.0, khi dùng `ref` để tham chiếu khai báo phần tử, các thuộc tính `name` và `type` không dùng cùng trên khai báo đó.
+Never write an `xs:element` with `name`, `type`, and `ref` together intending to "give a new name to the referenced element." In XSD 1.0, when `ref` references a global element declaration, `name` and `type` cannot appear on that same declaration.
 
-**Chú ý vị trí:** `ref` tham chiếu phần tử toàn cục tại **vị trí sử dụng** trong content model (ví dụ bên trong `xs:sequence`), không phải là cách tạo ra một alias toàn cục mới bằng `<xs:element ref="..."/>` trực tiếp dưới `xs:schema`.
+**Watch the placement:** `ref` references a global element at the **point of use** inside a content model (e.g., inside `xs:sequence`); it is not a way to create a new global alias via `<xs:element ref="..."/>` directly under `xs:schema`.
 
-### 7.4. `ref` vẫn có thể giới hạn số lần xuất hiện tại nơi sử dụng
+### 7.4. `ref` Can Still Constrain Occurrences at the Point of Use
 
 ```xml
 <xs:complexType name="BatchType">
@@ -476,11 +476,11 @@ Không được viết một khai báo `xs:element` vừa có `name`, `type`, l�
 </xs:complexType>
 ```
 
-`minOccurs`/`maxOccurs` ở đây thuộc **vị trí tham chiếu trong content model**. Nó không chỉnh sửa định nghĩa toàn cục `Customer` và không thay đổi cách xuất hiện của phần tử đó ở những kiểu khác.
+`minOccurs`/`maxOccurs` here belong to the **reference site in the content model**. They do not alter the global `Customer` definition or how it appears in other types.
 
-### 7.5. Thuộc tính có `ref` cũng cần chú ý namespace
+### 7.5. Attributes Using `ref` Also Require Namespace Attention
 
-XSD còn cho phép khai báo **thuộc tính toàn cục** rồi tham chiếu ở nơi khác:
+XSD also lets you declare a **global attribute** and reference it elsewhere:
 
 ```xml
 <xs:attribute name="traceId" type="xs:string"/>
@@ -490,28 +490,28 @@ XSD còn cho phép khai báo **thuộc tính toàn cục** rồi tham chiếu �
 </xs:complexType>
 ```
 
-Nếu schema có namespace đích `urn:example:orders:v1`, thuộc tính toàn cục `traceId` **nằm trong namespace đích**, nên XML instance muốn dùng nó phải có prefix, ví dụ `ord:traceId="abc"` với `xmlns:ord="urn:example:orders:v1"`. Khác với `requestId` ở mục 3, đó là **thuộc tính cục bộ unqualified**.
+If the schema has target namespace `urn:example:orders:v1`, the global attribute `traceId` **belongs to the target namespace**, so an XML instance using it must prefix it, e.g., `ord:traceId="abc"` with `xmlns:ord="urn:example:orders:v1"`. Unlike `requestId` in Section 3, which is an **unqualified local attribute**.
 
-Đây là một lý do phải thận trọng khi thay khai báo thuộc tính cục bộ bằng thuộc tính toàn cục dùng `ref`: QName trên wire có thể thay đổi.
+This is one reason to be careful before replacing a local attribute declaration with a global attribute referenced via `ref`: the QName on the wire can change.
 
-## 8. Phạm vi tái sử dụng: toàn cục, cục bộ và liên tài liệu
+## 8. Reuse Scope: Global, Local, and Cross-Document
 
-### 8.1. Phạm vi trong một schema
+### 8.1. Scope Within a Schema
 
-| Thành phần | Phạm vi định nghĩa | Có thể được các thành phần khác tham chiếu trực tiếp? |
+| Component | Definition Scope | Directly Referenceable by Other Components? |
 | --- | --- | --- |
-| Phần tử toàn cục | Trực tiếp dưới `xs:schema` | Có, qua `ref` ở vị trí cục bộ và qua QName khi WSDL tham chiếu element |
-| Kiểu có tên toàn cục | Trực tiếp dưới `xs:schema` | Có, qua `type` hoặc `base` khi quy tắc cho phép |
-| Phần tử cục bộ | Nằm trong content model của một kiểu | Không phải khai báo toàn cục độc lập để tham chiếu bằng QName |
-| Kiểu vô danh | Nằm trong phần tử/thuộc tính dùng nó | Không có tên kiểu để tham chiếu trực tiếp |
-| Nhóm phần tử có tên `xs:group` | Trực tiếp dưới schema | Có thể tham chiếu nhóm qua `xs:group ref` |
-| Nhóm thuộc tính có tên `xs:attributeGroup` | Trực tiếp dưới schema | Có thể tham chiếu nhóm qua `xs:attributeGroup ref` |
+| Global element | Directly under `xs:schema` | Yes, via `ref` locally and via QName when WSDL references an element |
+| Global named type | Directly under `xs:schema` | Yes, via `type` or `base` where allowed |
+| Local element | Inside a type's content model | Not a standalone global declaration referenceable by QName |
+| Anonymous type | Inside the element/attribute using it | Has no type name to reference directly |
+| Named element group `xs:group` | Directly under schema | Can be referenced via `xs:group ref` |
+| Named attribute group `xs:attributeGroup` | Directly under schema | Can be referenced via `xs:attributeGroup ref` |
 
-**Không nên nhầm phạm vi với quyền truy cập mã Java.** “Global” ở XSD nghĩa là component được khai báo ở cấp schema và có QName trong namespace, không liên quan đến từ khóa `public` của Java.
+**Do not confuse schema scope with Java access modifiers.** "Global" in XSD means a component declared at schema level with a QName in a namespace; it has nothing to do with Java's `public` keyword.
 
-### 8.2. Tách nhiều file cùng namespace với `xs:include`
+### 8.2. Splitting Multiple Files in the Same Namespace with `xs:include`
 
-Một module lớn thường tách định nghĩa kiểu và message thành nhiều file:
+Large modules often split type and message definitions across multiple files:
 
 ```text
 schemas/
@@ -520,7 +520,7 @@ schemas/
 └── order-messages-v1.xsd
 ```
 
-Ví dụ trong `orders-v1.xsd`:
+Example in `orders-v1.xsd`:
 
 ```xml
 <xs:schema
@@ -532,13 +532,13 @@ Ví dụ trong `orders-v1.xsd`:
 </xs:schema>
 ```
 
-`xs:include` dùng để kết hợp các schema có **cùng `targetNamespace`** (và XSD cũng có quy tắc áp dụng cho schema không có `targetNamespace` trong tình huống *chameleon*). Nếu các file được tổ chức như ví dụ này, mỗi file cùng namespace có thể chứa các định nghĩa kiểu hoặc phần tử riêng. Không sao chép cùng một tên toàn cục vào nhiều file gây xung đột.
+`xs:include` combines schemas that share the **same `targetNamespace`** (and XSD also defines rules for schemas without a `targetNamespace` in *chameleon* scenarios). When structured like this example, each same-namespace file can hold distinct type or element definitions. Do not duplicate the same global name across multiple files and cause collisions.
 
-*Đây là ví dụ tổ chức file,* không phải bộ ba file thực tế đã được tạo sẵn. Các file được include cần tồn tại, có XML/XSD hợp lệ và cấu hình namespace phù hợp.
+*This is a file-organization example,* not a pre-created trio of files. Included files must exist, contain valid XML/XSD, and have matching namespace configuration.
 
-### 8.3. Tái sử dụng từ namespace khác với `xs:import`
+### 8.3. Reusing from Another Namespace with `xs:import`
 
-Giả sử kiểu địa chỉ thuộc schema đối tác trong namespace `urn:example:common:v1`. Trong schema đơn hàng:
+Suppose an address type belongs to a partner schema in `urn:example:common:v1`. In the orders schema:
 
 ```xml
 <xs:schema
@@ -558,44 +558,44 @@ Giả sử kiểu địa chỉ thuộc schema đối tác trong namespace `urn:e
 </xs:schema>
 ```
 
-`xs:import` dùng để làm việc với component từ **namespace khác**; định nghĩa `common:AddressType` phải có trong schema được import và khả dụng với trình xử lý. Khi triển khai, nên đóng gói tài nguyên XSD hoặc cấu hình resolver đáng tin cậy thay vì phụ thuộc một URL mạng luôn sẵn sàng.
+`xs:import` brings in components from **another namespace**; `common:AddressType` must exist in the imported schema and be resolvable by the processor. In deployment, bundle XSD resources or configure a reliable resolver rather than relying on a live network URL.
 
-| Cơ chế | Phạm vi điển hình | Mục đích |
+| Mechanism | Typical Scope | Purpose |
 | --- | --- | --- |
-| Dùng `type`, `ref` | Trong tập schema hiện có | Tái sử dụng kiểu hoặc khai báo phần tử |
-| `xs:include` | Cùng namespace (hoặc trường hợp chameleon theo XSD) | Tách component của cùng contract vào nhiều file |
-| `xs:import` | Khác namespace | Sử dụng component của namespace contract khác |
-| `xs:redefine` (XSD 1.0) | Cơ chế định nghĩa lại trong điều kiện giới hạn | Nâng cao, dễ tạo phụ thuộc; không cần cho thiết kế cơ bản |
+| `type`, `ref` | Within the current schema set | Reuse a type or element declaration |
+| `xs:include` | Same namespace (or XSD chameleon cases) | Split components of the same contract across files |
+| `xs:import` | Different namespace | Use components from another contract namespace |
+| `xs:redefine` (XSD 1.0) | Redefinition under restricted conditions | Advanced, creates tight coupling; unnecessary for basic design |
 
-## 9. Tái sử dụng kiểu không làm mất những quy tắc tại nơi sử dụng
+## 9. Reusing a Type Preserves Usage-Site Rules
 
-Một kiểu có thể mô tả thứ tự phần tử, giá trị và thuộc tính. Nhưng khi đặt một phần tử cục bộ dùng kiểu đó vào parent, các ràng buộc **vị trí xuất hiện** vẫn thuộc về khai báo của parent.
+A type can describe child element order, values, and attributes. But when placing a local element of that type inside a parent, **occurrence constraints** still belong to the parent's declaration.
 
-### 9.1. `minOccurs`/`maxOccurs` thuộc phần tử cục bộ
+### 9.1. `minOccurs`/`maxOccurs` Belong to the Local Element
 
 ```xml
 <xs:element name="line" type="tns:OrderLineType"
             minOccurs="1" maxOccurs="unbounded"/>
 ```
 
-Ở trong `CreateOrderRequestType`, khai báo này yêu cầu ít nhất một `line`; mỗi `line` mang nội dung của `OrderLineType`. Bản thân `OrderLineType` không nói rằng “kiểu này có thể xuất hiện vô hạn lần”; số lần xuất hiện gắn với **phần tử tại vị trí này**.
+Inside `CreateOrderRequestType`, this declaration requires at least one `line`; each `line` carries the content of `OrderLineType`. `OrderLineType` itself does not say "this type can repeat infinitely"; multiplicity is bound to **the element at this site**.
 
-Ở một schema khác, cùng kiểu có thể dùng cho một phần tử chỉ xuất hiện một lần:
+Elsewhere in a schema, the same type can be used for a single-occurrence element:
 
 ```xml
 <xs:element name="mainLine" type="tns:OrderLineType"/>
 ```
 
-Ở đây `mainLine` mặc định xuất hiện đúng một lần khi nằm trong một `xs:sequence` bắt buộc.
+Here `mainLine` occurs exactly once by default inside a required `xs:sequence`.
 
-### 9.2. `minOccurs="0"` khác `nillable="true"`
+### 9.2. `minOccurs="0"` vs. `nillable="true"`
 
 ```xml
 <xs:element name="displayName" type="xs:string"
             minOccurs="0"/>
 ```
 
-Trường này có thể **vắng mặt**. Vắng mặt khác với một phần tử có mặt nhưng đánh dấu nil. Nếu khai báo thêm `nillable="true"`, một XML instance có thể sử dụng `xsi:nil="true"` theo quy tắc XSD, ví dụ:
+This field may be **omitted**. Absence differs from an element that is present but marked nil. If `nillable="true"` is also declared, an XML instance can use `xsi:nil="true"` per XSD rules, for example:
 
 ```xml
 <displayName
@@ -604,11 +604,11 @@ Trường này có thể **vắng mặt**. Vắng mặt khác với một phần
     xsi:nil="true"/>
 ```
 
-Chỉ bổ sung `xsi:nil` là chưa đủ nếu schema không cho phép `nillable="true"`; request có thể không qua validation. Khi ánh xạ JAXB, vắng mặt và nil có thể khác nhau theo kiểu Java, binding và cách serialize; phải kiểm thử nhu cầu thực tế.
+Simply adding `xsi:nil` is not enough if the schema does not allow `nillable="true"`; the request may fail validation. In JAXB mapping, omitted vs. nil can differ depending on Java types, bindings, and serialization; test your actual requirements.
 
-### 9.3. `xs:sequence` áp đặt thứ tự
+### 9.3. `xs:sequence` Enforces Element Order
 
-Trong `OrderLineType`:
+In `OrderLineType`:
 
 ```xml
 <xs:sequence>
@@ -617,49 +617,49 @@ Trong `OrderLineType`:
 </xs:sequence>
 ```
 
-Vì dùng `xs:sequence`, thứ tự đúng là `sku` trước `quantity`. Một phần tử `line` chứa `quantity` trước `sku` sẽ không hợp lệ với schema này dù cả hai tên và giá trị đều đúng. Tái sử dụng `OrderLineType` cũng tái sử dụng **quy tắc thứ tự** đó.
+Because `xs:sequence` is used, the valid order is `sku` before `quantity`. A `line` element with `quantity` before `sku` is invalid against this schema even if both names and values are right. Reusing `OrderLineType` also reuses that **ordering rule**.
 
-### 9.4. Kiểu dùng chung tạo phụ thuộc thay đổi
+### 9.4. Shared Types Create Change Coupling
 
-Nếu `CustomerType` được dùng tại năm nơi, việc thêm một trường **bắt buộc** vào `CustomerType` ảnh hưởng đến cả năm nơi cùng lúc. Đây vừa là lợi ích nhất quán vừa là rủi ro tương thích.
+If `CustomerType` is used in five places, adding a **required** field to `CustomerType` impacts all five places at once. This is both the benefit of consistency and a compatibility risk.
 
-Đặc biệt:
+In particular:
 
-- Thêm phần tử mới với `minOccurs="1"` vào một `xs:sequence` thường làm các instance cũ thiếu trường trở nên không hợp lệ.
-- Thêm phần tử với `minOccurs="0"` cho phép instance cũ tiếp tục hợp lệ theo schema mới trong nhiều trường hợp, nhưng client cũ vẫn có thể không xử lý phần tử mới trong response; cần kiểm tra khả năng tương thích ở cả hai chiều.
-- Đổi tên phần tử, đổi namespace hoặc đổi thứ tự thường là thay đổi không tương thích với message cũ.
-- Siết `xs:pattern`, enumeration hoặc ràng buộc số có thể loại bỏ dữ liệu trước đây hợp lệ.
+- Adding a new element with `minOccurs="1"` to an `xs:sequence` usually makes old instances missing that field invalid.
+- Adding an element with `minOccurs="0"` often lets old instances pass the new schema, but old clients may still fail to handle the new element in responses; check compatibility in both directions.
+- Renaming elements, changing namespaces, or altering element order are usually incompatible changes for existing messages.
+- Tightening `xs:pattern`, enumerations, or numeric bounds can reject previously valid data.
 
-Kiểu dùng chung nên biểu diễn một **khái niệm nghiệp vụ thực sự chung**, không chỉ vì hai thông điệp tình cờ có hai hoặc ba trường giống nhau ở thời điểm hiện tại.
+A shared type should represent a **genuinely shared business concept**, not just two messages that happen to share two or three fields at the moment.
 
-## 10. Khi nào nên tái sử dụng kiểu, khi nào nên tách riêng?
+## 10. When to Reuse a Type vs. When to Separate It?
 
-Hãy đặt câu hỏi: *Nếu cấu trúc này thay đổi, tất cả nơi sử dụng có thật sự phải thay đổi cùng nhau không?*
+Ask: *If this structure changes, should every place using it really change together?*
 
-### 10.1. Những trường hợp tái sử dụng hợp lý
+### 10.1. Reasonable Cases for Reuse
 
-| Tình huống | Thiết kế thường phù hợp | Lý do |
+| Scenario | Typically Appropriate Design | Reason |
 | --- | --- | --- |
-| Mã đơn hàng có cùng quy tắc ở mọi operation | `OrderIdType` kiểu đơn có tên | Một chỗ quản lý pattern/ràng buộc |
-| Cấu trúc dòng đơn hàng thống nhất | `OrderLineType` kiểu phức có tên | Tránh nhân bản `sku` và `quantity` |
-| Các response mô tả cùng entity đơn hàng | `OrderType` được nhiều phần tử toàn cục sử dụng | Bảo đảm cấu trúc snapshot giống nhau |
-| Root SOAP có tên nghiệp vụ riêng nhưng cùng nội dung | Hai `xs:element` toàn cục khác tên, cùng `type` | Giữ QName message riêng biệt |
-| Một phần tử con vừa có tên vừa có kiểu dùng chung | `<xs:element name="customer" type="tns:CustomerType"/>` | Tái sử dụng cấu trúc, tự chọn tên theo ngữ cảnh |
+| Order ID follows the same format across operations | Named simple type `OrderIdType` | Single place to manage pattern/constraints |
+| Uniform order line structure | Named complex type `OrderLineType` | Avoid duplicating `sku` and `quantity` |
+| Responses describing the same order entity | `OrderType` used by multiple global elements | Guarantees identical snapshot structure |
+| SOAP roots with distinct business names but identical body | Two global `xs:element`s with different names, same `type` | Keeps message QNames distinct |
+| Child elements with contextual names and shared structure | `<xs:element name="customer" type="tns:CustomerType"/>` | Reuses structure while picking contextual names |
 
-### 10.2. Những trường hợp nên cân nhắc tách kiểu
+### 10.2. Cases Where You Should Consider Separating Types
 
-| Tình huống | Rủi ro nếu dùng một kiểu duy nhất |
+| Scenario | Risk of Sharing a Single Type |
 | --- | --- |
-| `CustomerType` trong public API khác dữ liệu nội bộ | Rò rỉ trường, khó giới hạn quyền truy cập dữ liệu |
-| Create request và Detail response có vòng đời khác nhau | Thêm trường chỉ phục vụ response có thể làm client tạo request phải cập nhật |
-| Hai đối tác dùng quy tắc validation khác nhau | Một thay đổi ở kiểu dùng chung gây lỗi phía còn lại |
-| Có nhu cầu version độc lập | Sửa một type làm tăng phạm vi ảnh hưởng ngoài dự định |
+| Public API `CustomerType` differs from internal data | Field leakage, hard to restrict data exposure |
+| Create request and Detail response have different lifecycles | Adding a response-only field forces request-sending clients to update |
+| Two partners enforce different validation rules | A change to the shared type breaks the other partner |
+| Independent versioning is needed | Modifying one type creates unintended blast radius |
 
-Không nên chọn “tái sử dụng tối đa” làm mục tiêu duy nhất. Mục tiêu của thiết kế contract là **tái sử dụng ở đúng ranh giới ổn định**.
+Do not make "maximum reuse" your sole goal. The goal of contract design is **reuse along stable boundaries**.
 
-### 10.3. Có thể mở rộng kiểu có tên, nhưng cần thận trọng
+### 10.3. Extending Named Types Is Possible, with Caution
 
-XSD cho phép dẫn xuất kiểu phức với `xs:extension`, ví dụ một kiểu biểu diễn đơn hàng có thêm mã vận chuyển:
+XSD allows deriving complex types using `xs:extension`, for example an order type adding a shipping tracking code:
 
 ```xml
 <xs:complexType name="ShippedOrderType">
@@ -673,15 +673,15 @@ XSD cho phép dẫn xuất kiểu phức với `xs:extension`, ví dụ một ki
 </xs:complexType>
 ```
 
-Đoạn này minh họa một khai báo bổ sung đặt trong cùng schema. Nó không làm thay đổi `OrderType`; `ShippedOrderType` có nội dung cơ sở của `OrderType` cộng phần tử `trackingCode` ở phía sau theo thứ tự XSD.
+This snippet illustrates an additional declaration placed in the same schema. It does not modify `OrderType`; `ShippedOrderType` contains `OrderType`'s base content followed by `trackingCode` in XSD sequence order.
 
-Đừng mặc định JAXB client hoặc SOAP stack xử lý mọi thay đổi kiểu dẫn xuất bằng `xsi:type` một cách tương thích. Nếu contract yêu cầu polymorphism, cần công bố rõ kiểu được phép, cấu hình binding, bảo mật và test với đối tác.
+Do not assume every JAXB client or SOAP stack handles derived type substitution via `xsi:type` compatibly. If a contract relies on polymorphism, explicitly document allowed types, configure bindings, verify security implications, and test with partners.
 
-## 11. Từ XSD sang WSDL document/literal
+## 11. From XSD to Document/Literal WSDL
 
-Đối với SOAP contract-first, WSDL dùng **QName của phần tử toàn cục** làm nội dung request/response trong mô hình document/literal thông dụng.
+In contract-first SOAP, WSDL uses the **QName of a global element** as the request/response payload in the common document/literal model.
 
-Ví dụ một đoạn WSDL 1.1:
+Example WSDL 1.1 snippet:
 
 ```xml
 <wsdl:definitions
@@ -689,8 +689,8 @@ Ví dụ một đoạn WSDL 1.1:
     xmlns:tns="urn:example:orders:v1"
     targetNamespace="urn:example:orders:v1">
 
-    <!-- Các khai báo XSD phải được đưa vào wsdl:types
-         hoặc tham chiếu/import từ contract tương ứng. -->
+    <!-- XSD declarations must be embedded in wsdl:types
+         or imported/referenced from the corresponding contract. -->
 
     <wsdl:message name="CreateOrderInput">
         <wsdl:part name="parameters"
@@ -705,32 +705,32 @@ Ví dụ một đoạn WSDL 1.1:
 </wsdl:definitions>
 ```
 
-Đây là đoạn **minh họa message**, chưa phải WSDL hoàn chỉnh: cần `types`, `portType`, `binding` và `service` để triển khai service.
+This is a **message-only snippet**, not a complete WSDL: `types`, `portType`, `binding`, and `service` are required to deploy a service.
 
-Ý nghĩa:
+Meaning:
 
-- `element="tns:CreateOrderRequest"` trỏ tới **khai báo phần tử toàn cục** trong XSD, không trỏ tới tên kiểu `CreateOrderRequestType`.
-- Phần tử toàn cục xác định **tên payload root** mà SOAP client phải gửi.
-- `CreateOrderRequestType` xác định **cấu trúc bên trong** payload đó.
+- `element="tns:CreateOrderRequest"` points to the **global element declaration** in the XSD, not to the type name `CreateOrderRequestType`.
+- The global element determines the **root payload name** the SOAP client must send.
+- `CreateOrderRequestType` determines the **internal structure** of that payload.
 
-Trong WSDL 1.1 còn tồn tại trường hợp `wsdl:part type="..."`, thường gặp với những cách tổ chức interface/binding khác. Tuy nhiên, khi thiết kế document/literal theo phần tử toàn cục, thông lệ an toàn là dùng `element="tns:..."` và công bố rõ request/response global elements.
+WSDL 1.1 also supports `wsdl:part type="..."`, encountered with other interface/binding styles. However, when designing document/literal around global elements, the safe convention is `element="tns:..."` with clearly published request/response global elements.
 
-### 11.1. Phần tử root khác nhau dù dùng chung kiểu
+### 11.1. Different Root Elements Even When Sharing a Type
 
-Giả sử:
+Suppose:
 
 ```xml
 <xs:element name="GetOrderResponse" type="tns:OrderType"/>
 <xs:element name="OrderSnapshot" type="tns:OrderType"/>
 ```
 
-Một `wsdl:message` tham chiếu `tns:GetOrderResponse` không tự động chấp nhận `tns:OrderSnapshot` chỉ vì cả hai có `OrderType`. Các message và bộ định tuyến SOAP thường căn cứ vào **QName của phần tử gốc**.
+A `wsdl:message` referencing `tns:GetOrderResponse` does not automatically accept `tns:OrderSnapshot` just because both use `OrderType`. SOAP messages and routers typically dispatch on the **root element's QName**.
 
-## 12. Tác động đến JAXB và Spring-WS endpoint
+## 12. Impact on JAXB and Spring-WS Endpoints
 
-### 12.1. JAXB ánh xạ phần tử và kiểu thành các thành phần khác nhau
+### 12.1. JAXB Maps Elements and Types to Different Constructs
 
-Với contract ở mục 3, công cụ JAXB/XJC có thể sinh lớp cho các kiểu có tên như:
+For the Section 3 contract, JAXB/XJC tools can generate classes for named types such as:
 
 ```text
 CustomerType
@@ -741,9 +741,9 @@ CreateOrderResponseType
 GetOrderRequestType
 ```
 
-Đồng thời, công cụ có thể biểu diễn **phần tử toàn cục** bằng `@XmlRootElement` trên một lớp, hoặc bằng các factory method trong `ObjectFactory` tạo `JAXBElement<T>`. Cách sinh cụ thể phụ thuộc phiên bản công cụ, schema và cấu hình binding; **không được giả định mỗi phần tử toàn cục luôn có một Java class riêng**.
+Meanwhile, the tool may represent **global elements** either via `@XmlRootElement` on a class or via factory methods in `ObjectFactory` producing `JAXBElement<T>`. Exact output depends on the tool version, schema, and binding configuration; **never assume every global element always gets its own Java class**.
 
-Ví dụ về **ý nghĩa** của factory method (minh họa hình thức mã sinh):
+Example showing the **intent** of a factory method (illustrating generated code structure):
 
 ```java
 @XmlElementDecl(
@@ -761,11 +761,11 @@ public JAXBElement<CreateOrderRequestType> createCreateOrderRequest(
 }
 ```
 
-QName của `JAXBElement` là `CreateOrderRequest` trong namespace contract. `CreateOrderRequestType.class` chỉ mô tả phần dữ liệu Java. Cùng một class kiểu có thể được bọc bằng nhiều QName phần tử gốc khác nhau nếu XSD có nhiều khai báo toàn cục dùng type đó.
+The `JAXBElement`'s QName is `CreateOrderRequest` in the contract namespace. `CreateOrderRequestType.class` only describes the Java data type. The same type class can be wrapped in multiple different root element QNames if the XSD declares multiple global elements using that type.
 
-Đoạn trên là ví dụ trích về cơ chế, cần có `ObjectFactory`, `QName` và các import/annotation JAXB tương ứng khi sử dụng trong dự án. Trên Spring/JAXB hiện đại có thể gặp `jakarta.xml.bind.*`, còn nền tảng cũ có thể dùng `javax.xml.bind.*`; đây là khác biệt API Java, không phải khác biệt ở XSD.
+This snippet illustrates the mechanism and requires `ObjectFactory`, `QName`, and appropriate JAXB imports/annotations in a project. Modern Spring/JAXB uses `jakarta.xml.bind.*`, whereas older platforms use `javax.xml.bind.*`; this is a Java API difference, not an XSD difference.
 
-### 12.2. `@PayloadRoot` khớp QName của element, không khớp tên type
+### 12.2. `@PayloadRoot` Matches the Element QName, Not the Type Name
 
 ```java
 @Endpoint
@@ -780,18 +780,18 @@ public class OrderEndpoint {
 
         CreateOrderRequestType request = payload.getValue();
 
-        // Gọi service nghiệp vụ, tạo CreateOrderResponseType.
+        // Call business service, create CreateOrderResponseType.
         CreateOrderResponseType response = orderService.create(request);
 
-        // ObjectFactory wrap kiểu response vào QName CreateOrderResponse.
+        // ObjectFactory wraps the response type in the CreateOrderResponse QName.
         return objectFactory.createCreateOrderResponse(response);
     }
 }
 ```
 
-Đây là **minh họa cách viết endpoint**, giả định đã có `orderService`, `objectFactory`, các lớp JAXB và cấu hình adapter/marshaller phù hợp. Dự án thực tế cần constructor injection, import và có thể điều chỉnh method signature theo cách JAXB generator biểu diễn root elements.
+This **illustrates how an endpoint is written**, assuming `orderService`, `objectFactory`, JAXB classes, and matching adapter/marshaller configuration exist. Real projects require constructor injection, imports, and potentially adjusted method signatures depending on how the JAXB generator represents root elements.
 
-Phần định tuyến:
+The routing part:
 
 ```java
 @PayloadRoot(
@@ -800,99 +800,99 @@ Phần định tuyến:
 )
 ```
 
-so khớp với phần tử XML:
+matches the XML element:
 
 ```text
 {urn:example:orders:v1}CreateOrderRequest
 ```
 
-Nó **không** so khớp với tên kiểu `{urn:example:orders:v1}CreateOrderRequestType`. Nếu client gửi `<CreateOrderRequestType>...` dù phần tử con có nội dung giống nhau, request sẽ không có đúng QName được contract công bố.
+It **does not** match the type name `{urn:example:orders:v1}CreateOrderRequestType`. If a client sends `<CreateOrderRequestType>...` even with identical child elements, the request will not have the QName published in the contract.
 
-### 12.3. Khi client dùng `WebServiceTemplate`
+### 12.3. When Clients Use `WebServiceTemplate`
 
-Với SOAP client dùng JAXB marshalling:
+For a SOAP client using JAXB marshaling:
 
-1. Tạo dữ liệu Java tương ứng kiểu `CreateOrderRequestType`.
-2. Đảm bảo root object được marshal thành **phần tử toàn cục `CreateOrderRequest`** (trực tiếp qua `@XmlRootElement` hoặc bọc trong `JAXBElement` từ `ObjectFactory`).
-3. Gửi SOAP message tới endpoint bằng `WebServiceTemplate` với message sender và SOAP version đúng cấu hình.
-4. Unmarshal response dựa trên QName `CreateOrderResponse` và ràng buộc XSD tương ứng.
+1. Create Java data corresponding to `CreateOrderRequestType`.
+2. Ensure the root object marshals as the **global element `CreateOrderRequest`** (directly via `@XmlRootElement` or wrapped in a `JAXBElement` from `ObjectFactory`).
+3. Send the SOAP message to the endpoint using `WebServiceTemplate` with the proper message sender and SOAP version configured.
+4. Unmarshal the response based on the `CreateOrderResponse` QName and corresponding XSD constraints.
 
-Nếu gửi một đối tượng `CreateOrderRequestType` mà marshaller không có thông tin phần tử gốc, có thể gặp lỗi JAXB không biết marshal root element. Đây là vấn đề **mapping element với type**, không nhất thiết là lỗi HTTP hay kết nối.
+If you send a `CreateOrderRequestType` instance without root element metadata on the marshaler, JAXB may fail because it does not know which root element to marshal. That is an **element-vs-type mapping** issue, not necessarily an HTTP or connectivity error.
 
-### 12.4. Lỗi XSD có thể thành SOAP Fault nhưng tùy pipeline
+### 12.4. XSD Errors Can Become SOAP Faults Depending on the Pipeline
 
-Khi client gửi sai QName root, sai thứ tự con, hoặc vi phạm `OrderIdType`, lỗi có thể được phát hiện tại lớp schema validation, JAXB unmarshalling hay endpoint dispatch, tùy cấu hình Spring-WS. Có hệ thống ánh xạ nó thành SOAP Fault, có hệ thống từ chối trước khi vào method endpoint. Do đó, cần log và kiểm tra các tầng xử lý thay vì dự đoán một mã HTTP/SOAP Fault cố định.
+When a client sends a wrong root QName, wrong child order, or violates `OrderIdType`, the failure may be caught at schema validation, JAXB unmarshaling, or endpoint dispatch depending on Spring-WS configuration. Some setups map it to a SOAP Fault; others reject it before entering the endpoint method. Therefore, log and inspect each processing layer rather than assuming a fixed HTTP code or SOAP Fault.
 
-Trong môi trường có **interceptor**, có thể dùng `PayloadValidatingInterceptor` hoặc cơ chế validation phù hợp để kiểm tra XSD trên thông điệp. Cần xác định nó được đặt ở đâu trong chuỗi xử lý và cách xử lý lỗi. Với WS-Security, chữ ký XML cũng phụ thuộc vào QName/nội dung được ký; thay đổi schema, tên phần tử hoặc namespace mà không thỏa thuận có thể làm message không còn tương thích hoặc gây lỗi xác minh chữ ký.
+In environments using **interceptors**, you can use `PayloadValidatingInterceptor` or an appropriate validation mechanism to enforce XSD on messages. Check where it sits in the processing chain and how errors are handled. With WS-Security, XML signatures also depend on QNames and signed content; changing schemas, element names, or namespaces without coordination can break message compatibility or signature verification.
 
-## 13. Quản lý phiên bản và thiết kế thư viện type dùng chung
+## 13. Versioning and Managing a Shared Type Library
 
-### 13.1. Không sửa kiểu dùng chung khi tác động chưa được đánh giá
+### 13.1. Do Not Modify Shared Types Before Assessing Impact
 
-Giả sử `OrderType` được dùng bởi hai phần tử:
+Suppose `OrderType` is used by two elements:
 
 ```xml
 <xs:element name="GetOrderResponse" type="tns:OrderType"/>
 <xs:element name="OrderSnapshot" type="tns:OrderType"/>
 ```
 
-Thêm một phần tử bắt buộc `warehouseCode` vào `OrderType` khiến **cả hai XML instance** đều phải có trường mới. Một nhóm làm integration có thể chỉ muốn mở rộng `GetOrderResponse`; nếu sửa type dùng chung, `OrderSnapshot` của đối tác khác cũng bị ảnh hưởng ngoài ý định.
+Adding a required `warehouseCode` element to `OrderType` forces **both XML instances** to include the new field. One integration team might only want to extend `GetOrderResponse`; editing the shared type unintentionally impacts the other partner's `OrderSnapshot`.
 
-Các hướng cân nhắc:
+Options to consider:
 
-- Nếu hai thông điệp thực sự phải tiến hóa cùng nhau, tiếp tục dùng chung `OrderType` và quản lý tương thích cẩn thận.
-- Nếu vòng đời khác nhau, tách `OrderSummaryType`, `OrderDetailType` hoặc tạo type riêng cho response tương ứng.
-- Khi thay đổi phá vỡ hợp đồng, cân nhắc phiên bản namespace/endpoint/binding mới theo chính sách công bố API. Việc đổi URI namespace cũng là thay đổi QName và ảnh hưởng endpoint/client.
+- If the two messages truly must evolve together, keep sharing `OrderType` and manage compatibility carefully.
+- If their lifecycles differ, split into `OrderSummaryType`, `OrderDetailType`, or create separate types for each response.
+- When making a breaking contract change, consider versioning the namespace/endpoint/binding per your API publishing policy. Changing the namespace URI also changes QNames and affects endpoints/clients.
 
-### 13.2. Bảng đánh giá thay đổi
+### 13.2. Change Impact Assessment Table
 
-| Thay đổi XSD | Ảnh hưởng có thể xảy ra | Cách kiểm tra |
+| XSD Change | Potential Impact | How to Verify |
 | --- | --- | --- |
-| Thêm phần tử tùy chọn `minOccurs="0"` vào kiểu dùng chung | Instance cũ thường vẫn qua schema mới; consumer cũ có thể không xử lý response mới | Kiểm thử client cũ với XML mới và ngược lại |
-| Thêm phần tử bắt buộc `minOccurs="1"` | Instance cũ thường thiếu trường | Validation với các fixture từ client cũ |
-| Đổi tên phần tử toàn cục | Đổi QName root của message | WSDL, `@PayloadRoot`, JAXB, SOAP client |
-| Đổi `targetNamespace` | Đổi QName của thành phần toàn cục và tên qualified | Kiểm tra tất cả contract, binding và SOAP payload |
-| Đổi `type="tns:OrderType"` trên một root | Có thể đổi cấu trúc payload dù QName root giữ nguyên | So schema và thử marshal/unmarshal |
-| Đổi enumeration/pattern | Có thể làm giá trị hợp lệ cũ bị từ chối | Bộ dữ liệu test hợp lệ/không hợp lệ |
-| Thay local `name/type` bằng global `ref` | Có thể đổi QName phần tử con hoặc thuộc tính | Diff XML instance và validation trước/sau |
-| Thay đổi thứ tự trong `xs:sequence` | Có thể phá client có serialization cố định | Test request/response theo đúng thứ tự |
+| Add optional element `minOccurs="0"` to shared type | Old instances usually still pass the new schema; old consumers may not handle the new field in responses | Test old clients with new XML and vice versa |
+| Add required element `minOccurs="1"` | Old instances usually fail for missing the field | Validate against fixtures from old clients |
+| Rename global element | Changes message root QName | Check WSDL, `@PayloadRoot`, JAXB, SOAP clients |
+| Change `targetNamespace` | Changes QNames of global components and qualified names | Check all contracts, bindings, and SOAP payloads |
+| Change `type="tns:OrderType"` on a root | Can alter payload structure even when root QName stays the same | Diff schemas and test marshal/unmarshal |
+| Modify enumeration/pattern | Can reject previously valid values | Run valid/invalid test datasets |
+| Replace local `name/type` with global `ref` | Can change child element or attribute QNames | Diff XML instances and validate before/after |
+| Reorder elements in `xs:sequence` | Can break clients with fixed serialization order | Test request/response in exact sequence |
 
-### 13.3. Tránh mô hình hóa kiểu dùng chung quá rộng
+### 13.3. Avoid Overly Broad Shared Types
 
-Một `CommonObjectType` chứa hàng chục trường tùy chọn có thể làm contract khó hiểu: client không biết trường nào thực sự có nghĩa trong từng operation. Nên ưu tiên type phản ánh miền nghiệp vụ rõ ràng, ví dụ `OrderLineType`, `CustomerReferenceType` hoặc `MoneyType` khi có đơn vị tiền tệ/ràng buộc phù hợp.
+A `CommonObjectType` with dozens of optional fields makes a contract hard to understand: clients cannot tell which fields actually apply to each operation. Prefer types reflecting clear domain concepts, such as `OrderLineType`, `CustomerReferenceType`, or `MoneyType` with appropriate currency units and constraints.
 
-Không dùng `xs:any` hoặc `xs:anyType` tràn lan chỉ để “dễ mở rộng”; khả năng kiểm tra contract và sinh kiểu Java sẽ suy giảm. Nếu cần vùng mở rộng, phải định nghĩa quy tắc namespace, validation và compatibility rõ ràng.
+Do not sprinkle `xs:any` or `xs:anyType` everywhere just for "easy extensibility"; contract validation and Java type generation degrade. If extension points are needed, define explicit namespace, validation, and compatibility rules.
 
-## 14. Những lỗi thiết kế thường gặp
+## 14. Common Design Mistakes
 
-| Triệu chứng | Nguyên nhân | Hướng xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| WSDL không tìm thấy `tns:CreateOrderRequestType` như một request element | Dùng QName **kiểu** thay vì QName **phần tử toàn cục** trong `wsdl:part element` | Khai báo `<xs:element name="CreateOrderRequest" type="tns:CreateOrderRequestType"/>` rồi tham chiếu element đó |
-| XML gửi `<CreateOrderRequestType>` và endpoint không nhận | Dùng tên type làm root | Marshal đúng `CreateOrderRequest` |
-| XSD báo không tìm thấy `tns:CustomerType` | Sai namespace, quên khai báo/import/include hoặc kiểu không có tên | Kiểm tra component QName và tài nguyên schema |
-| Viết `ref="tns:CustomerType"` trên `xs:element` | `ref` trỏ tới **element declaration**, không phải type | Dùng `type="tns:CustomerType"` hoặc khai báo global element `Customer` rồi `ref="tns:Customer"` |
-| Thêm `minOccurs="0"` vào global `xs:element` | Thuộc tính occurrence đặt sai vị trí | Đưa ràng buộc vào particle tại vị trí sử dụng |
-| `requestId` được gửi có prefix trong khi schema yêu cầu unqualified | Nhầm namespace của attribute cục bộ với global | Dùng attribute không prefix theo `attributeFormDefault="unqualified"` |
-| JAXB không marshal được object làm root | Class thể hiện type nhưng chưa có root element binding | Dùng `JAXBElement` do `ObjectFactory` tạo hoặc root annotation hợp lệ |
-| Client cũ bị lỗi sau khi thêm trường mới | Thay kiểu dùng chung ở nơi client cũ không hỗ trợ | Đánh giá ảnh hưởng ở tất cả nơi dùng type; version nếu cần |
-| Hai schema include có component global trùng QName | Định nghĩa chồng chéo không được xử lý đúng | Chia ownership của global component rõ ràng, kiểm tra bộ schema |
+| WSDL cannot find `tns:CreateOrderRequestType` as a request element | Used a **type** QName instead of a **global element** QName in `wsdl:part element` | Declare `<xs:element name="CreateOrderRequest" type="tns:CreateOrderRequestType"/>` and reference that element |
+| XML sends `<CreateOrderRequestType>` and the endpoint rejects it | Used type name as root | Marshal `CreateOrderRequest` properly |
+| XSD reports `tns:CustomerType` not found | Wrong namespace, missing declaration/import/include, or unnamed type | Check component QName and schema resources |
+| Wrote `ref="tns:CustomerType"` on `xs:element` | `ref` points to an **element declaration**, not a type | Use `type="tns:CustomerType"` or declare global element `Customer` and use `ref="tns:Customer"` |
+| Added `minOccurs="0"` to global `xs:element` | Occurrence attribute placed at wrong level | Move constraint to the particle at the point of use |
+| `requestId` sent with a prefix while schema expects unqualified | Confused local attribute namespace with global attribute | Use unprefixed attribute per `attributeFormDefault="unqualified"` |
+| JAXB cannot marshal object as root | Class represents a type without root element binding | Use `JAXBElement` from `ObjectFactory` or a valid root annotation |
+| Legacy clients break after adding a new field | Changed a shared type where legacy clients do not support it | Assess impact across all sites using the type; version if needed |
+| Two included schemas define global components with duplicate QNames | Overlapping definitions not cleanly resolved | Separate global component ownership cleanly and validate the schema set |
 
-## 15. Quy trình thiết kế XSD contract-first cho SOAP service
+## 15. Contract-First XSD Design Workflow for a SOAP Service
 
-Giả sử cần bổ sung operation `CancelOrder` cho hệ thống đơn hàng:
+Suppose we need to add a `CancelOrder` operation to the order system:
 
-1. **Định nghĩa XML message trước:** muốn root là `CancelOrderRequest` và `CancelOrderResponse`, thuộc namespace contract đã công bố hoặc một namespace phiên bản mới có chủ đích.
-2. **Xác định kiểu chung:** có thể tái sử dụng `OrderIdType` và `OrderStatusType` nếu cùng ý nghĩa và quy tắc.
-3. **Định nghĩa kiểu request/response:** ví dụ `CancelOrderRequestType` có `orderId` và `reason`; `CancelOrderResponseType` có `orderId` và `status`.
-4. **Công bố global elements:** `<xs:element name="CancelOrderRequest" type="tns:CancelOrderRequestType"/>` và response tương ứng.
-5. **Chọn `type`/`ref` hợp lý:** dùng type có tên khi muốn tái sử dụng cấu trúc với tên phần tử khác nhau; dùng `ref` khi muốn chèn nguyên một global element với QName không đổi.
-6. **Cập nhật WSDL:** `wsdl:part element` phải trỏ đúng global elements; thêm operation, binding và địa chỉ service theo thiết kế.
-7. **Sinh JAXB và triển khai Spring-WS:** kiểm tra các QName root, wrapper `JAXBElement`/`ObjectFactory` và `@PayloadRoot`.
-8. **Kiểm thử cả hai chiều:** validate XML với XSD, marshal/unmarshal, gửi SOAP request, đối chiếu response/Fault, và thử client phiên bản trước để nhận diện breaking change.
+1. **Define XML messages first:** decide on roots `CancelOrderRequest` and `CancelOrderResponse`, in the published contract namespace or an intentionally versioned new namespace.
+2. **Identify shared types:** reuse `OrderIdType` and `OrderStatusType` if they share the exact same semantics and rules.
+3. **Define request/response types:** e.g., `CancelOrderRequestType` with `orderId` and `reason`; `CancelOrderResponseType` with `orderId` and `status`.
+4. **Publish global elements:** `<xs:element name="CancelOrderRequest" type="tns:CancelOrderRequestType"/>` and the corresponding response.
+5. **Choose `type`/`ref` appropriately:** use a named type when reusing structure under different element names; use `ref` when inserting an existing global element with its fixed QName.
+6. **Update WSDL:** `wsdl:part element` must point to the global elements; add operation, binding, and service address per design.
+7. **Generate JAXB and implement Spring-WS:** verify root QNames, `JAXBElement`/`ObjectFactory` wrappers, and `@PayloadRoot`.
+8. **Test in both directions:** validate XML against XSD, marshal/unmarshal, send SOAP requests, inspect responses/Faults, and test prior client versions to catch breaking changes.
 
-### 15.1. Ví dụ mở rộng kiểu cho `CancelOrder`
+### 15.1. Example Type Extension for `CancelOrder`
 
-Đoạn sau có thể bổ sung vào **bên trong** `xs:schema` của mục 3, trước thẻ đóng:
+The following snippet can be added **inside** `xs:schema` from Section 3, before the closing tag:
 
 ```xml
 <xs:complexType name="CancelOrderRequestType">
@@ -915,22 +915,22 @@ Giả sử cần bổ sung operation `CancelOrder` cho hệ thống đơn hàng:
             type="tns:CancelOrderResponseType"/>
 ```
 
-Với schema minh họa, một request:
+With this illustrative schema, a request:
 
 ```xml
 <CancelOrderRequest xmlns="urn:example:orders:v1">
     <orderId>ORD-000123</orderId>
-    <reason>Khách yêu cầu hủy</reason>
+    <reason>Customer requested cancellation</reason>
 </CancelOrderRequest>
 ```
 
-phù hợp kiểu dữ liệu request mới. Tuy nhiên, việc một đơn hàng đang ở trạng thái `SHIPPED` có được hủy hay không là **quy tắc nghiệp vụ**, cần được kiểm tra tại service và có thể trả SOAP Fault theo contract lỗi đã công bố; XSD alone không giải quyết điều kiện trạng thái này.
+conforms to the new request type. However, whether an order in `SHIPPED` status is allowed to be cancelled is a **business rule** that must be checked in the service and may return a SOAP Fault per the published error contract; XSD alone does not enforce stateful transitions.
 
-## 16. Bài luyện tập có đáp án
+## 16. Practice Exercises with Answers
 
-### Bài 1. Phân loại khai báo
+### Exercise 1. Classify the Declarations
 
-Xét:
+Consider:
 
 ```xml
 <xs:complexType name="AddressType">
@@ -949,19 +949,19 @@ Xét:
 </xs:element>
 ```
 
-Giả sử các khai báo nằm trực tiếp trong `xs:schema` có `targetNamespace="urn:example:orders:v1"` và `elementFormDefault="qualified"`.
+Assume these declarations sit directly under `xs:schema` with `targetNamespace="urn:example:orders:v1"` and `elementFormDefault="qualified"`.
 
-**Câu hỏi:** `AddressType`, `DeliveryRequest`, `shippingAddress` là những thành phần nào?
+**Question:** What kind of components are `AddressType`, `DeliveryRequest`, and `shippingAddress`?
 
-**Đáp án:** `AddressType` là **kiểu phức có tên**. `DeliveryRequest` là **phần tử toàn cục** với **kiểu phức vô danh** nằm bên trong nó. `shippingAddress` là **phần tử cục bộ** dùng kiểu `tns:AddressType`.
+**Answer:** `AddressType` is a **named complex type**. `DeliveryRequest` is a **global element** with an **anonymous complex type** nested inside it. `shippingAddress` is a **local element** using type `tns:AddressType`.
 
-### Bài 2. Chọn `type` hay `ref`
+### Exercise 2. Choose `type` or `ref`
 
-Cần tạo hai phần tử con có tên `billingCustomer` và `shippingCustomer`, cùng cấu trúc `CustomerType` nhưng có thể xuất hiện với `minOccurs` khác nhau.
+You need to create two child elements named `billingCustomer` and `shippingCustomer`, sharing `CustomerType` structure but allowed to have different `minOccurs` values.
 
-**Câu hỏi:** Nên dùng gì?
+**Question:** What should you use?
 
-**Đáp án:** Dùng hai khai báo cục bộ với `name` riêng và `type="tns:CustomerType"`. Ví dụ:
+**Answer:** Use two local declarations with distinct `name` attributes and `type="tns:CustomerType"`. For example:
 
 ```xml
 <xs:element name="billingCustomer"
@@ -971,20 +971,20 @@ Cần tạo hai phần tử con có tên `billingCustomer` và `shippingCustomer
             minOccurs="0"/>
 ```
 
-Các khai báo này thuộc một content model phù hợp. Không dùng `ref="tns:CustomerType"` vì đó là QName **kiểu**, không phải QName **phần tử toàn cục**.
+These declarations belong inside an appropriate content model. Do not use `ref="tns:CustomerType"` because that is a **type** QName, not a **global element** QName.
 
-### Bài 3. Vì sao hai root không hoán đổi được?
+### Exercise 3. Why Are Two Roots Not Interchangeable?
 
 ```xml
 <xs:element name="GetOrderResponse" type="tns:OrderType"/>
 <xs:element name="OrderSnapshot" type="tns:OrderType"/>
 ```
 
-WSDL mong nhận `tns:GetOrderResponse`, nhưng client gửi `tns:OrderSnapshot` với phần tử con giống hệt.
+The WSDL expects `tns:GetOrderResponse`, yet the client sends `tns:OrderSnapshot` with identical child elements.
 
-**Đáp án:** Hai phần tử toàn cục có QName khác nhau, dù `type` giống nhau. WSDL document/literal và endpoint mapping nhìn vào **element QName**. Client cần gửi đúng `GetOrderResponse` trong ngữ cảnh contract yêu cầu; không thể thay bằng `OrderSnapshot` chỉ vì cùng cấu trúc.
+**Answer:** The two global elements have different QNames, even though their `type` is the same. Document/literal WSDL and endpoint mapping inspect the **element QName**. The client must send `GetOrderResponse` in the contract context requiring it; it cannot substitute `OrderSnapshot` merely because the structure matches.
 
-### Bài 4. Tìm lỗi trong XSD
+### Exercise 4. Spot the Error in XSD
 
 ```xml
 <xs:element name="CreateOrderRequest"
@@ -993,44 +993,44 @@ WSDL mong nhận `tns:GetOrderResponse`, nhưng client gửi `tns:OrderSnapshot`
             minOccurs="1"/>
 ```
 
-Giả sử dòng này nằm trực tiếp dưới `xs:schema`.
+Assume this sits directly under `xs:schema`.
 
-**Đáp án:** Khai báo đang trộn `name`/`type` với `ref` sai mục đích; `ref` không dùng để tạo alias phần tử toàn cục. `minOccurs` cũng không hợp lệ trên khai báo global element. Cách đúng để công bố root mới là:
+**Answer:** The declaration wrongly mixes `name`/`type` with `ref`; `ref` is not used to create global element aliases. `minOccurs` is also invalid on a global element declaration. The correct way to declare a new root is:
 
 ```xml
 <xs:element name="CreateOrderRequest"
             type="tns:CreateOrderRequestType"/>
 ```
 
-### Bài 5. Dự đoán ảnh hưởng của thay đổi
+### Exercise 5. Predict Change Impact
 
-`OrderLineType` hiện yêu cầu `sku` và `quantity`. Nhóm phát triển định thêm `warehouseCode` bắt buộc trực tiếp vào type này. Nó đang được dùng ở `CreateOrderRequestType` và `OrderType`.
+`OrderLineType` currently requires `sku` and `quantity`. The team plans to add a required `warehouseCode` directly to this type. It is used in both `CreateOrderRequestType` and `OrderType`.
 
-**Câu hỏi:** Những luồng nào có nguy cơ bị ảnh hưởng?
+**Question:** Which flows are at risk of being affected?
 
-**Đáp án:** Cả request tạo đơn lẫn response tra cứu đơn (và bất kỳ component nào khác dùng `OrderLineType`) đều có thể cần gửi/nhận thêm `warehouseCode`. Phải xem xét client cũ, thông điệp lưu trữ và các test schema. Nếu trường chỉ cần ở một luồng, cân nhắc type riêng hoặc thiết kế extension/version rõ ràng thay vì ép mọi nơi dùng một kiểu mới.
+**Answer:** Both create-order requests and order-lookup responses (plus any other component using `OrderLineType`) may need to send/receive `warehouseCode`. Existing clients, stored sample payloads, and schema tests must be reviewed. If the field is only needed in one flow, consider a separate type or an explicit extension/version rather than forcing a new shared shape everywhere.
 
-### Bài 6. Chọn cơ chế chia sẻ giữa hai schema
+### Exercise 6. Choose a Sharing Mechanism Across Two Schemas
 
-`orders-v1.xsd` thuộc `urn:example:orders:v1`. `customer-common.xsd` thuộc `urn:example:common:v1` và công bố `CustomerReferenceType`.
+`orders-v1.xsd` belongs to `urn:example:orders:v1`. `customer-common.xsd` belongs to `urn:example:common:v1` and exposes `CustomerReferenceType`.
 
-**Câu hỏi:** Dùng `xs:include` hay `xs:import`?
+**Question:** Should you use `xs:include` or `xs:import`?
 
-**Đáp án:** Dùng `xs:import namespace="urn:example:common:v1"` với `schemaLocation` phù hợp. Trong schema đơn hàng, khai báo `xmlns:common="urn:example:common:v1"` rồi tham chiếu `type="common:CustomerReferenceType"`. `xs:include` không phải cách thông thường để nối hai target namespace khác nhau.
+**Answer:** Use `xs:import namespace="urn:example:common:v1"` with an appropriate `schemaLocation`. In the orders schema, declare `xmlns:common="urn:example:common:v1"` and reference `type="common:CustomerReferenceType"`. `xs:include` is not the standard way to connect two different target namespaces.
 
-## 17. Tổng kết kiến thức cần ghi nhớ
+## 17. Key Takeaways
 
-- **Global element** có QName dùng để nhận diện phần tử XML; nó có thể là root của SOAP payload và được tham chiếu bằng `wsdl:part element` trong contract document/literal.
-- **Named type** mô tả cấu trúc hoặc miền giá trị; có thể dùng lại bởi nhiều phần tử với **tên phần tử khác nhau**.
-- **Local element** mô tả phần tử con ở vị trí cụ thể; `minOccurs`, `maxOccurs` và thứ tự `xs:sequence` thuộc cấu trúc tại nơi sử dụng.
-- **Anonymous type** chỉ phục vụ khai báo bao quanh, không có QName để dùng lại bằng `type`.
-- **`type`** trỏ tới kiểu; **`ref`** trỏ tới một khai báo phần tử toàn cục và giữ nguyên QName của phần tử đó.
-- **`targetNamespace`**, `elementFormDefault` và `attributeFormDefault` cần được đọc đúng để XML instance có namespace hợp lệ.
-- **`xs:include`** chủ yếu kết hợp schema cùng namespace; **`xs:import`** cho phép tham chiếu thành phần từ namespace khác.
-- Trong Spring-WS, `@PayloadRoot` khớp **QName phần tử payload root**, còn JAXB có thể biểu diễn **kiểu có tên** và **khai báo phần tử toàn cục** bằng những thành phần Java khác nhau.
-- Kiểu được tái sử dụng tạo ra **phụ thuộc thay đổi**: chỉnh một type có thể ảnh hưởng nhiều request/response. Thiết kế tốt phải cân bằng tính nhất quán với khả năng tiến hóa từng contract.
+- A **global element** has a QName used to identify XML elements; it can serve as a SOAP payload root and be referenced by `wsdl:part element` in document/literal contracts.
+- A **named type** describes structure or value domains; it can be reused by multiple elements with **different element names**.
+- A **local element** describes a child element at a specific site; `minOccurs`, `maxOccurs`, and `xs:sequence` order belong to the structure at the usage site.
+- An **anonymous type** serves only its enclosing declaration and has no QName for reuse via `type`.
+- **`type`** points to a type; **`ref`** points to a global element declaration and preserves that element's QName.
+- **`targetNamespace`**, `elementFormDefault`, and `attributeFormDefault` must be read accurately so XML instances carry valid namespaces.
+- **`xs:include`** primarily combines same-namespace schemas; **`xs:import`** allows referencing components from another namespace.
+- In Spring-WS, `@PayloadRoot` matches the **payload root element QName**, while JAXB may represent **named types** and **global element declarations** using different Java constructs.
+- Reused types introduce **change coupling**: editing one type can affect multiple requests/responses. Good design balances consistency with independent contract evolution.
 
-### Tài liệu tham khảo
+### References
 
 - [W3C — XML Schema Part 1: Structures (XSD 1.0)](https://www.w3.org/TR/xmlschema-1/).
 - [W3C — XML Schema Part 2: Datatypes (XSD 1.0)](https://www.w3.org/TR/xmlschema-2/).

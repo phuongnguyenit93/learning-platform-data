@@ -1,75 +1,75 @@
-# Chuẩn hóa khoảng trắng và cách biểu diễn chuỗi
+# Normalizing Whitespace and String Representations
 
-> **Chuẩn hóa dữ liệu · DATA_PROCESSING** — Trước khi lọc, biến đổi, join, gom nhóm và tổng hợp, pipeline phải thống nhất cách hiểu những chuỗi đến từ CSV, JSON, database, API hoặc sự kiện. Hai giá trị nhìn giống nhau có thể chứa **khoảng trắng hoặc mã Unicode khác nhau**; hai giá trị nhìn khác nhau đôi khi lại mang cùng một mã nghiệp vụ. Bài này hướng dẫn xây dựng quy tắc chuẩn hóa **theo từng thuộc tính**, sử dụng Java Collections và Stream API, đồng thời giữ được khả năng kiểm chứng trong xử lý batch, streaming và phân tán.
+> **Data Normalization · DATA_PROCESSING** — Before filtering, transforming, joining, grouping, and aggregating, a pipeline must standardize how it interprets strings arriving from CSV, JSON, databases, APIs, or events. Two values that look identical may contain **different whitespace or Unicode code points**; two values that look different may sometimes carry the same business code. This lesson guides you through building **per-attribute** normalization rules using Java Collections and the Stream API while preserving verifiability in batch, streaming, and distributed processing.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao khoảng trắng đầu/cuối, khoảng trắng liên tiếp, ký tự điều khiển và các biến thể Unicode ảnh hưởng tới `equals`, `HashMap`, `join` và `groupingBy`.
-2. Phân biệt `trim()`, `strip()`, `stripLeading()`, `stripTrailing()`, `isBlank()` và việc thay thế khoảng trắng bằng regex trong Java.
-3. Phân biệt chuẩn hóa Unicode **NFC/NFD** với **NFKC/NFKD**, đồng thời biết trường hợp không nên tự động đổi cách biểu diễn.
-4. Đặt chính sách chuẩn hóa riêng cho **mã định danh, trạng thái, nhãn hiển thị, nội dung tự do, dữ liệu nhạy cảm**, thay vì dùng một hàm cho tất cả.
-5. Tạo pipeline Java 17 thực hiện **chuẩn hóa → kiểm tra hợp lệ → khử trùng → lọc → join → tổng hợp**, thống kê mọi chặng.
-6. Thiết kế quy tắc nhất quán cho batch, streaming và phân tán, kể cả khi đổi phiên bản chuẩn hóa, chạy lại hay xử lý sự kiện đến trễ.
+1. Explain why leading/trailing whitespace, consecutive whitespace, control characters, and Unicode variants affect `equals`, `HashMap`, `join`, and `groupingBy`.
+2. Distinguish `trim()`, `strip()`, `stripLeading()`, `stripTrailing()`, `isBlank()`, and whitespace replacement with regex in Java.
+3. Distinguish Unicode normalization **NFC/NFD** from **NFKC/NFKD**, and know when not to automatically change representations.
+4. Define separate normalization policies for **identifiers, statuses, display labels, free text, and sensitive data**, instead of using one function for everything.
+5. Build a Java 17 pipeline that executes **normalize → validate → deduplicate → filter → join → aggregate**, collecting metrics for every stage.
+6. Design consistent rules for batch, streaming, and distributed processing, including when changing normalization versions, re-running, or handling late events.
 
-## 2. Vấn đề: bằng nhau về hiển thị chưa chắc bằng nhau về dữ liệu
+## 2. The Problem: Visual Equality Does Not Guarantee Data Equality
 
-Hãy xem các chuỗi biểu diễn mã khách hàng:
+Consider these strings representing a customer ID:
 
 ```text
 "C01"
 " C01 "
 "c01"
-"C01\u00A0"          (có U+00A0 ở cuối: NO-BREAK SPACE)
-"C\u200B01"          (có U+200B ở giữa: ZERO WIDTH SPACE)
+"C01\u00A0"          (has trailing U+00A0: NO-BREAK SPACE)
+"C\u200B01"          (has U+200B in the middle: ZERO WIDTH SPACE)
 ```
 
-Con người có thể nghĩ chúng cùng một mã. Nhưng chương trình so sánh `String.equals()` theo nội dung chuỗi nên chúng khác nhau. Ví dụ:
+A human might think they are the same code. However, the program compares `String.equals()` by string content, so they are different. For example:
 
 ```java
-Map<String, String> regionByCustomer = Map.of("C01", "Bắc");
+Map<String, String> regionByCustomer = Map.of("C01", "North");
 
-regionByCustomer.get("C01");   // "Bắc"
+regionByCustomer.get("C01");   // "North"
 regionByCustomer.get(" C01 "); // null
 regionByCustomer.get("c01");   // null
 ```
 
-Nếu dữ liệu đơn hàng dùng `" c01 "` còn bảng tham chiếu dùng `"C01"`, phép join bằng khóa chuỗi sẽ không khớp. Nếu nhóm theo trường `region` mà có `"Miền Bắc"`, `" Miền Bắc "` và `"Miền  Bắc"`, hệ thống có thể tạo **ba nhóm** thay vì một nhóm như yêu cầu.
+If order data uses `" c01 "` while the reference table uses `"C01"`, a string-key join will not match. If grouping by the `region` field produces `"Miền Bắc"`, `" Miền Bắc "`, and `"Miền  Bắc"`, the system may create **three groups** instead of one group as required.
 
-Tuy nhiên, không phải mọi chuỗi trông giống nhau đều được phép gộp:
+However, not every pair of visually similar strings is allowed to be merged:
 
-- Mã `"AB-01"` và `"AB01"` có thể đại diện hai mặt hàng khác nhau.
-- Hai tên người chỉ khác dấu hoặc cách viết hoa có thể cần được giữ nguyên.
-- Dấu cách trong văn bản tự do, địa chỉ, biểu thức hoặc mật khẩu có thể mang ý nghĩa.
-- Ký tự vô hình trong mã định danh có thể do lỗi nhập liệu hoặc do hành vi giả mạo; không nên âm thầm xóa nếu chưa có quy tắc nghiệp vụ.
+- Codes `"AB-01"` and `"AB01"` may represent two different items.
+- Two person names that differ only in diacritics or capitalization may need to be preserved.
+- Spaces in free text, addresses, expressions, or passwords can carry meaning.
+- Invisible characters in identifiers may be caused by input errors or spoofing behavior; they should not be silently stripped without a business rule.
 
-**Chuẩn hóa** là áp dụng một tập quy tắc có công bố để biến các biểu diễn tương đương về **dạng chuẩn (*canonical representation*)**. Quy tắc phải bảo toàn ý nghĩa của trường và ghi nhận các giá trị không thể chuẩn hóa an toàn.
+**Normalization** is applying a published set of rules to transform equivalent representations into a **canonical representation**. Rules must preserve field semantics and record values that cannot be safely normalized.
 
-## 3. Những loại khoảng trắng cần nhận biết
+## 3. Types of Whitespace to Recognize
 
-Trong Java, chuỗi là dãy đơn vị mã UTF-16. Các ký tự được người dùng nhìn như “khoảng trắng” không phải lúc nào cũng là cùng một mã Unicode.
+In Java, a string is a sequence of UTF-16 code units. Characters that look like "whitespace" to users are not always the same Unicode code point.
 
-| Ký tự | Unicode | Ví dụ nguồn | Lưu ý |
+| Character | Unicode | Example source | Notes |
 |---|---|---|---|
-| SPACE thông thường | `U+0020` | `" A "` | Dấu cách thường thấy |
-| TAB | `U+0009` | `"A\tB"` | Xuất hiện khi đọc TSV, copy/paste |
-| LF / CR | `U+000A` / `U+000D` | Dữ liệu nhiều dòng | Có thể là dấu ngắt dòng có ý nghĩa |
-| NO-BREAK SPACE | `U+00A0` | Copy từ web hoặc trình soạn thảo | `strip()` không loại bỏ ký tự này ở rìa trong Java |
-| NARROW NO-BREAK SPACE | `U+202F` | Khoảng trắng không ngắt dòng hẹp | Cũng cần chính sách riêng |
-| IDEOGRAPHIC SPACE | `U+3000` | Văn bản Đông Á | Có thể được xử lý bằng `strip()` |
-| ZERO WIDTH SPACE | `U+200B` | Một số nội dung sao chép từ web | Là ký tự định dạng vô hình, không phải space thông thường |
-| ZERO WIDTH NO-BREAK SPACE/BOM | `U+FEFF` | Đôi khi ở đầu văn bản | Cần phân biệt BOM của tệp với ký tự trong dữ liệu |
+| Regular SPACE | `U+0020` | `" A "` | Standard space |
+| TAB | `U+0009` | `"A\tB"` | Appears when reading TSV, copy/paste |
+| LF / CR | `U+000A` / `U+000D` | Multi-line data | May be meaningful line breaks |
+| NO-BREAK SPACE | `U+00A0` | Copied from web or editors | `strip()` does not remove this at boundaries in Java |
+| NARROW NO-BREAK SPACE | `U+202F` | Narrow non-breaking space | Also needs a dedicated policy |
+| IDEOGRAPHIC SPACE | `U+3000` | East Asian text | Can be handled by `strip()` |
+| ZERO WIDTH SPACE | `U+200B` | Some content copied from the web | Invisible formatting character, not a regular space |
+| ZERO WIDTH NO-BREAK SPACE/BOM | `U+FEFF` | Sometimes at the start of text | Distinguish file BOM from characters inside data |
 
-**Ba câu hỏi cần quyết định riêng:**
+**Three questions to decide separately:**
 
-1. Có **bỏ khoảng trắng đầu/cuối** không? Thường có với mã định danh và trường chọn sẵn.
-2. Có **gộp khoảng trắng liên tiếp trong chuỗi** thành một dấu cách không? Có thể phù hợp với nhãn hiển thị, nhưng không nhất thiết với mã, tên hoặc văn bản tự do.
-3. Có **xóa ký tự vô hình, khoảng trắng không ngắt hoặc dấu điều khiển** không? Chỉ khi đã có quy tắc và kiểm tra việc đó không làm gộp nhầm hai giá trị khác nhau.
+1. Should **leading/trailing whitespace be removed**? Usually yes for identifiers and enumerated/selected fields.
+2. Should **consecutive internal whitespace be collapsed** into a single space? May be appropriate for display labels, but not necessarily for codes, names, or free text.
+3. Should **invisible characters, non-breaking spaces, or control characters be removed**? Only when a rule exists and you have verified it does not accidentally merge two distinct values.
 
-### `trim()` khác `strip()`
+### `trim()` vs `strip()`
 
-Trong Java:
+In Java:
 
 ```java
 String text = "\u00A0  C01  \u00A0";
@@ -78,18 +78,18 @@ System.out.println("[" + text.trim() + "]");
 System.out.println("[" + text.strip() + "]");
 ```
 
-Ở ví dụ này, cả hai phương thức đều **giữ `U+00A0` ở hai đầu**. Nguyên nhân khác nhau:
+In this example, both methods **keep `U+00A0` at both ends**. The reasons differ:
 
-- `trim()` loại các đơn vị mã ở đầu/cuối có giá trị không lớn hơn `U+0020`; đây là quy tắc lịch sử và không phải xử lý toàn bộ khoảng trắng Unicode.
-- `strip()` (Java 11+) dùng `Character.isWhitespace` theo Unicode, xử lý nhiều loại dấu cách hơn `trim()` nhưng **không bao gồm** một số khoảng trắng không ngắt như `U+00A0` và `U+202F`.
-- `stripLeading()` và `stripTrailing()` chỉ xử lý một phía, hữu ích khi định dạng quy định chỉ được bỏ bên trái hoặc bên phải.
-- `isBlank()` kiểm tra chuỗi rỗng hoặc toàn ký tự được `Character.isWhitespace` công nhận; một chuỗi chỉ chứa `U+00A0` không nhất thiết được coi là blank.
+- `trim()` removes leading/trailing code units with values no greater than `U+0020`; this is a legacy rule and does not handle all Unicode whitespace.
+- `strip()` (Java 11+) uses `Character.isWhitespace` per Unicode, handling more whitespace types than `trim()` but **excluding** some non-breaking spaces such as `U+00A0` and `U+202F`.
+- `stripLeading()` and `stripTrailing()` handle only one side, useful when a format specifies removing only left or right padding.
+- `isBlank()` checks whether a string is empty or consists solely of characters recognized by `Character.isWhitespace`; a string containing only `U+00A0` is not necessarily considered blank.
 
-Để xử lý `U+00A0` tại ranh giới, có thể **chuyển có chủ đích** sang dấu cách thường rồi gọi `strip()`, nhưng cần quy định cách xử lý cả khi nó nằm **giữa** hai ký tự.
+To handle `U+00A0` at boundaries, you can **intentionally convert** it to a regular space and then call `strip()`, while also defining how to handle it when it appears **between** two characters.
 
-### Regex và khoảng trắng Unicode
+### Regex and Unicode Whitespace
 
-`String.replaceAll("\\s+", " ")` thường được dùng để gộp khoảng trắng. Trong Java regex, `\\s` mặc định có phạm vi chủ yếu là khoảng trắng ASCII; để dùng lớp ký tự Unicode có thể bật cờ `UNICODE_CHARACTER_CLASS`:
+`String.replaceAll("\\s+", " ")` is often used to collapse whitespace. In Java regex, `\\s` defaults primarily to ASCII whitespace; to use Unicode character classes, you can enable the `UNICODE_CHARACTER_CLASS` flag:
 
 ```java
 String input = "  Miền\u00A0   Bắc\t";
@@ -97,20 +97,20 @@ String cleaned = input.replaceAll("(?U)\\s+", " ").strip();
 System.out.println(cleaned); // Miền Bắc
 ```
 
-`(?U)` kích hoạt chế độ lớp ký tự Unicode cho biểu thức chính quy. Quy tắc này **có thể thay cả dấu xuống dòng**, nên chỉ sử dụng khi hợp đồng cho phép làm phẳng nội dung thành một dòng. Đặc biệt, việc gộp khoảng trắng phải thực hiện trước/sau xử lý Unicode và validation theo thứ tự đã công bố; không tùy tiện “làm sạch tất cả”.
+`(?U)` enables Unicode character class mode for the regular expression. This rule **can also replace line breaks**, so use it only when the contract permits flattening content into a single line. In particular, whitespace collapsing must run before/after Unicode handling and validation in the published order; do not arbitrarily "clean everything."
 
-## 4. Chuẩn hóa Unicode: chữ trông giống nhau có thể có mã khác nhau
+## 4. Unicode Normalization: Visually Identical Characters May Have Different Codes
 
-Một ký tự có dấu có thể được mã hóa bằng **một code point có sẵn** hoặc **chữ cơ sở + dấu kết hợp**. Ví dụ:
+An accented character can be encoded as **one precomposed code point** or **base letter + combining mark(s)**. For example:
 
 ```text
-"Café"       : chữ é có thể là U+00E9
-"Cafe\u0301" : chữ e (U+0065) + dấu sắc kết hợp (U+0301)
+"Café"       : the character é may be U+00E9
+"Cafe\u0301" : the letter e (U+0065) + combining acute accent (U+0301)
 ```
 
-Hai chuỗi thường hiển thị giống nhau, nhưng không nhất thiết bằng nhau theo `String.equals()` trước khi chuẩn hóa Unicode.
+The two strings usually display identically, yet they are not necessarily equal under `String.equals()` before Unicode normalization.
 
-Java hỗ trợ `java.text.Normalizer`:
+Java provides `java.text.Normalizer`:
 
 ```java
 import java.text.Normalizer;
@@ -125,92 +125,92 @@ System.out.println(
 ); // true
 ```
 
-| Dạng | Ý nghĩa | Khi nào cân nhắc |
+| Form | Meaning | When to consider |
 |---|---|---|
-| **NFC** | Dạng tổng hợp chuẩn tắc nếu có thể | Phù hợp để thống nhất biểu diễn Unicode của văn bản hợp lệ |
-| **NFD** | Dạng phân rã chuẩn tắc | Khi cần xử lý theo ký tự cơ sở và dấu kết hợp |
-| **NFKC** | Chuẩn hóa tương thích và tổng hợp | Có thể gộp các ký tự tương thích về biểu diễn khác; chỉ dùng nếu nghiệp vụ cho phép |
-| **NFKD** | Phân rã tương thích | Phù hợp với một số tác vụ tìm kiếm/biến đổi đặc thù, không mặc định cho dữ liệu gốc |
+| **NFC** | Canonical composition where possible | Suitable for unifying Unicode representations of valid text |
+| **NFD** | Canonical decomposition | When needing to process base characters and combining marks separately |
+| **NFKC** | Compatibility decomposition followed by canonical composition | Can merge compatibility characters into another representation; use only if business rules allow |
+| **NFKD** | Compatibility decomposition | Suitable for specific search/transformation tasks, not the default for raw data |
 
-**NFC** là lựa chọn khởi đầu hợp lý cho nhiều chuỗi Unicode cần bảo toàn chữ có dấu. **NFKC/NFKD** có thể thay đổi những khác biệt về kiểu chữ, ký hiệu, độ rộng hoặc biểu diễn tương thích và vì thế có thể tạo **va chạm khóa**. Không được áp dụng NFKC cho mã định danh, tên riêng hoặc dữ liệu pháp lý khi chưa có quyết định của chủ sở hữu dữ liệu.
+**NFC** is a reasonable starting choice for many Unicode strings that must preserve accented characters. **NFKC/NFKD** can alter differences in font styling, symbols, width, or compatibility forms and thus can create **key collisions**. Do not apply NFKC to identifiers, proper names, or legal data without a decision from the data owner.
 
-**Không tự bỏ dấu tiếng Việt** để tạo dạng chuẩn cho tên người hoặc địa danh. Ví dụ `"Hòa"` và `"Hoa"` không nhất thiết chỉ là hai cách viết của một giá trị. Việc tìm kiếm không phân biệt dấu có thể là một **chỉ mục tìm kiếm riêng**, trong khi giá trị gốc vẫn được lưu.
+**Do not automatically strip Vietnamese diacritics** to create canonical forms for person names or place names. For example, `"Hòa"` and `"Hoa"` are not merely two spellings of the same value. Diacritic-insensitive search can be a **separate search index**, while the original value remains stored.
 
-### Viết hoa, viết thường và locale
+### Case Conversion and Locale
 
-`toUpperCase()`/`toLowerCase()` nếu không truyền `Locale` có thể phụ thuộc locale mặc định của môi trường. Với **mã kỹ thuật ASCII** mà hợp đồng quy định không phân biệt hoa thường:
+Calling `toUpperCase()`/`toLowerCase()` without passing a `Locale` can depend on the environment's default locale. For **ASCII technical codes** whose contract specifies case-insensitivity:
 
 ```java
 String normalizedId = "c01".toUpperCase(Locale.ROOT); // C01
 ```
 
-`Locale.ROOT` giúp quy tắc ổn định giữa các máy. Tuy nhiên, chuyển hoa/thường **không phải phép biến đổi một-một với mọi ký tự Unicode**; có ký tự khi đổi chữ hoa có thể mở rộng thành nhiều ký tự. Vì thế, nếu mã được phép chứa **chỉ ASCII chữ/số/gạch nối**, nên kiểm tra tập ký tự cho phép trước khi đổi hoa/thường, tránh tự tạo một mã mới từ chuỗi ngoài miền hợp lệ.
+`Locale.ROOT` keeps the rule stable across machines. However, case conversion **is not a one-to-one transformation for all Unicode characters**; some characters expand into multiple characters when uppercased. Therefore, if a code is allowed to contain **only ASCII letters/digits/hyphens**, validate the allowed character set before changing case to avoid turning an out-of-domain string into a valid-looking new code.
 
-Dùng `equalsIgnoreCase()` không tự giải quyết đồng nhất Unicode, chuẩn hóa tổ hợp hay mọi quy tắc chữ hoa/thường theo ngôn ngữ. Cần chọn rõ **so sánh mã định danh** hay **so sánh ngôn ngữ tự nhiên**.
+Using `equalsIgnoreCase()` does not automatically solve Unicode equivalence, combining-mark normalization, or all language-specific casing rules. You must explicitly choose between **identifier comparison** and **natural-language comparison**.
 
-## 5. Một hàm chuẩn hóa không phù hợp cho mọi trường
+## 5. One Normalization Function Does Not Fit All Fields
 
-Hợp đồng nên chỉ rõ **cột nào được đổi**, **đổi thế nào**, **điều kiện từ chối** và **nên giữ bản gốc hay không**.
+The contract should specify **which columns are modified**, **how they are modified**, **rejection conditions**, and **whether to retain the original value**.
 
-| Loại trường | Quy tắc đề xuất trong ví dụ | Những điều không nên tự làm |
+| Field type | Suggested rule in example | What not to do automatically |
 |---|---|---|
-| `orderId`, `customerId` | Chuyển khoảng trắng không ngắt đã liệt kê thành dấu cách, bỏ biên, yêu cầu ASCII `[A-Za-z0-9-]+`, rồi viết hoa `Locale.ROOT` | Xóa toàn bộ khoảng trắng bên trong, tự chuyển ký tự ngoài ASCII thành mã hợp lệ |
-| `status` | Bỏ khoảng trắng biên, viết hoa `Locale.ROOT`, kiểm tra thuộc tập cho phép | Thay trạng thái lạ bằng `PAID` hoặc bỏ qua lỗi |
-| Nhãn khu vực | Bỏ khoảng trắng biên, gộp khoảng trắng Unicode liên tiếp, áp dụng NFC | Tự bỏ dấu, dịch ngôn ngữ hoặc biến nhãn thành khóa định danh |
-| Tên người/tên công ty | Có thể áp dụng NFC và kiểm tra Unicode, nhưng chính sách khoảng trắng cần được chủ dữ liệu duyệt | Tự bỏ dấu, gộp các từ hoặc đổi cách viết mà không lưu giá trị gốc |
-| Địa chỉ nhiều dòng | Quy tắc riêng cho dấu xuống dòng và dấu cách | Gộp mọi newline thành một khoảng trắng nếu cần giữ cấu trúc |
-| Văn bản tự do | Ưu tiên giữ nguyên, có thể tạo bản hiển thị/tìm kiếm phụ | Xóa dấu câu, thay mọi khoảng trắng hoặc “sửa chính tả” một cách ngầm định |
-| Mật khẩu, chữ ký, token, mã xác thực | Giữ nguyên byte/chuỗi theo giao thức bảo mật tương ứng | Áp dụng `strip()` hoặc case folding tùy tiện |
-| Số tiền/ngày dạng chuỗi | Bỏ biên theo định dạng nguồn rồi parse sang kiểu được quy định | Gộp hoặc xóa mọi dấu cách làm số/giờ đổi nghĩa |
+| `orderId`, `customerId` | Map listed non-breaking spaces to space, strip boundaries, require ASCII `[A-Za-z0-9-]+`, then uppercase with `Locale.ROOT` | Delete all internal spaces, convert non-ASCII characters into valid codes |
+| `status` | Strip boundary whitespace, uppercase with `Locale.ROOT`, check membership in allowed set | Replace unknown statuses with `PAID` or ignore errors |
+| Region label | Strip boundary whitespace, collapse consecutive Unicode whitespace, apply NFC | Strip diacritics, translate languages, or turn labels into identifier keys |
+| Person/company name | May apply NFC and Unicode checks, but whitespace policy must be approved by the data owner | Strip diacritics, merge words, or alter spelling without keeping the original value |
+| Multi-line address | Dedicated rules for newlines and spaces | Collapse all newlines into one space if structure must be preserved |
+| Free text | Prefer preserving as-is; optionally create a secondary display/search copy | Delete punctuation, replace all whitespace, or implicitly "spell-check" |
+| Passwords, signatures, tokens, auth codes | Preserve exact bytes/strings per the corresponding security protocol | Arbitrarily apply `strip()` or case folding |
+| String-formatted money/dates | Strip boundaries per source format then parse into the designated type | Collapse or remove all spaces if doing so changes number/time meaning |
 
-Một thiết kế thường lưu đồng thời:
+A common design stores simultaneously:
 
-- **`rawValue`**: giá trị nhận được ban đầu, phục vụ đối soát và sửa dữ liệu.
-- **`canonicalValue`**: giá trị đã chuẩn hóa theo một quy tắc cụ thể, dùng cho join/khóa nhóm.
-- **`normalizationVersion`**: phiên bản của quy tắc đã áp dụng.
-- **`validationResult`**: chấp nhận, từ chối hoặc cần xem xét với mã lỗi cụ thể.
+- **`rawValue`**: the original value received, for reconciliation and data remediation.
+- **`canonicalValue`**: the value normalized under a specific rule, used for joins and grouping keys.
+- **`normalizationVersion`**: the version of the rule applied.
+- **`validationResult`**: accepted, rejected, or needing review with a specific error code.
 
-Không phải hệ thống nào cũng phải lưu mọi bản gốc vĩnh viễn. Thời hạn lưu và quyền truy cập phải phù hợp với loại dữ liệu; mục tiêu là **có đường truy nguyên**, không làm lộ dữ liệu không cần thiết.
+Not every system must store every raw value forever. Retention periods and access permissions must match the data classification; the goal is **traceability**, without unnecessarily exposing data.
 
-## 6. Thứ tự các bước trong pipeline
+## 6. Step Order in the Pipeline
 
-Một trình tự tham khảo cho **mã đơn và mã khách**:
+A reference sequence for **order IDs and customer IDs**:
 
 ```mermaid
 flowchart LR
-    A["Nguồn: CSV / JSON / API / event"] --> B["Kiểm tra kiểu và giá trị null"]
-    B --> C["Chuẩn hóa khoảng trắng theo trường"]
-    C --> D["Chuẩn hóa biểu diễn Unicode nếu cho phép"]
-    D --> E["Kiểm tra tập ký tự/miền giá trị"]
-    E --> F["Tạo khóa chuẩn"]
-    F --> G["Phát hiện trùng hoặc xung đột"]
-    G --> H["Lọc, join, gom nhóm, tổng hợp"]
-    E -->|không hợp lệ| Q["Bản ghi lỗi + mã nguyên nhân"]
-    G -->|xung đột| Q
+    A["Source: CSV / JSON / API / event"] --> B["Check type and null values"]
+    B --> C["Normalize whitespace per field"]
+    C --> D["Normalize Unicode form if allowed"]
+    D --> E["Validate character set / value domain"]
+    E --> F["Produce canonical key"]
+    F --> G["Detect duplicates or conflicts"]
+    G --> H["Filter, join, group, aggregate"]
+    E -->|invalid| Q["Error record + reason code"]
+    G -->|conflict| Q
 ```
 
-Một vài lựa chọn thứ tự quan trọng:
+Several important ordering choices:
 
-1. **Kiểm tra `null` trước:** gọi `strip()` trực tiếp trên `null` gây `NullPointerException`.
-2. **Đổi khoảng trắng có chủ đích rồi mới `strip()`:** với `U+00A0` ở đầu/cuối, `strip()` đơn thuần chưa đủ.
-3. **Kiểm tra ID trong miền cho phép trước khi đổi chữ hoa:** tránh sự thay đổi ngoài ý muốn của ký tự Unicode không thuộc định nghĩa mã.
-4. **Chống trùng trên khóa đã chuẩn hóa:** `" o-01 "` và `"O-01"` cần được phát hiện là trùng nếu hợp đồng coi chúng cùng ID.
-5. **Chuẩn hóa hai phía của join cùng quy tắc:** chỉ sửa khóa phía đơn hàng mà không sửa khóa bảng khách có thể vẫn không khớp.
-6. **Giữ bằng chứng trước khi tổng hợp:** sau khi `groupingBy`, thông tin từng giá trị thô có thể không còn; khó truy nguyên bản ghi bị mất hoặc bị nhân.
+1. **Check `null` first:** calling `strip()` directly on `null` throws a `NullPointerException`.
+2. **Convert targeted whitespace before `strip()`:** for leading/trailing `U+00A0`, `strip()` alone is not enough.
+3. **Validate ID against the allowed domain before uppercasing:** prevents unintended transformation of Unicode characters outside the code definition.
+4. **Deduplicate on the normalized key:** `" o-01 "` and `"O-01"` must be detected as duplicates if the contract treats them as the same ID.
+5. **Normalize both sides of a join with the same rule:** fixing only the order-side key without fixing the customer table key can still cause join misses.
+6. **Preserve evidence before aggregating:** after `groupingBy`, individual raw values may no longer be visible; it becomes hard to trace dropped or multiplied records.
 
-### Ba tính chất nên kiểm tra của hàm chuẩn hóa
+### Three Properties to Verify in a Normalization Function
 
-- **Tính xác định:** cùng giá trị và cùng version của chính sách tạo cùng giá trị chuẩn, không phụ thuộc locale mặc định hay đồng hồ hệ thống.
-- **Tính lặp ổn định (*idempotence*):** lý tưởng là `N(N(x)) = N(x)` đối với mọi giá trị đã chuẩn hợp lệ. Điều này giúp chạy lại không tự làm biến dạng dữ liệu.
-- **Không gộp nhầm:** nếu hai giá trị thô khác nhau sau chuẩn hóa trở thành cùng khóa, phải có chính sách xác định đó là **hai biểu diễn tương đương**, **bản ghi trùng** hay **xung đột cần xử lý**.
+- **Determinism:** the same value and the same policy version produce the same canonical value, independent of default locale or system clock.
+- **Idempotence:** ideally `N(N(x)) = N(x)` for all valid canonical values. This ensures re-runs do not distort data.
+- **No accidental merges:** if two distinct raw values normalize to the same key, there must be a policy determining whether they are **equivalent representations**, **duplicate records**, or **conflicts requiring handling**.
 
-Không thể chỉ nhìn vào ba tính chất để kết luận quy tắc đúng nghiệp vụ. Ví dụ hàm xóa mọi dấu cách có thể xác định và idempotent nhưng lại biến `"AB 01"` thành `"AB01"`, gây trùng ngoài ý muốn.
+You cannot judge business correctness by these three properties alone. For example, a function that deletes all spaces is deterministic and idempotent, yet it turns `"AB 01"` into `"AB01"`, causing unintended collisions.
 
-## 7. Java 17: chuẩn hóa chuỗi trước khi lọc, join và tổng hợp
+## 7. Java 17: Normalizing Strings Before Filtering, Joining, and Aggregating
 
-Ví dụ dưới đây mô phỏng một lô đơn hàng và bảng khách hàng trong bộ nhớ. Các hàm chuẩn hóa không đọc database, không ghi log và không sửa trực tiếp bản ghi gốc; kết quả lỗi được ghi riêng tại bước điều phối.
+The example below simulates an in-memory batch of orders and a customer lookup table. Normalization functions do not read the database, write logs, or mutate raw records in place; errors are recorded separately in the orchestration step.
 
-**Hợp đồng mẫu:** `orderId`/`customerId` là mã ASCII chữ/số/gạch nối không phân biệt hoa thường; chấp nhận `U+00A0` và `U+202F` như dấu cách ở biên; không tự xóa `U+200B` bên trong mã. Nhãn khu vực là văn bản Unicode, được chuẩn hóa khoảng trắng và NFC nhưng **giữ nguyên dấu và cách viết hoa**. Tiền là VND nguyên dương; ngày theo `yyyy-MM-dd`; trạng thái chỉ có `PAID`/`CANCELLED`. Bản trùng `orderId` trong lô được giữ một bản nếu nội dung chuẩn hóa giống hệt; bản xung đột cần xử lý riêng.
+**Sample contract:** `orderId`/`customerId` are case-insensitive ASCII alphanumeric/hyphen codes; `U+00A0` and `U+202F` are accepted as boundary spaces; internal `U+200B` is not silently removed. Region labels are Unicode text, normalized for whitespace and NFC while **preserving diacritics and casing**. Amounts are positive integer VND; dates follow `yyyy-MM-dd`; statuses are only `PAID`/`CANCELLED`. Duplicate `orderId` records in the batch keep one record if normalized contents match identically; conflicting duplicates require separate handling.
 
 ```java
 import java.math.BigDecimal;
@@ -234,7 +234,7 @@ public class StringNormalizationDemo {
     record Accepted(Order order) implements ParseResult {}
     record Rejected(String code) implements ParseResult {}
 
-    // Chỉ thay 2 ký tự không ngắt đã công bố; sau đó strip khoảng trắng biên.
+    // Only replace the 2 published non-breaking characters; then strip boundary whitespace.
     static String stripKnownBoundarySpaces(String input) {
         if (input == null) return null;
         return input.replace('\u00A0', ' ')
@@ -242,7 +242,7 @@ public class StringNormalizationDemo {
                     .strip();
     }
 
-    // Khóa định danh: kiểm tra ASCII trước khi đổi sang chữ hoa.
+    // Identifier key: check ASCII before converting to uppercase.
     static String normalizeId(String raw) {
         String value = stripKnownBoundarySpaces(raw);
         if (value == null || !value.matches("[A-Za-z0-9-]+"))
@@ -250,7 +250,7 @@ public class StringNormalizationDemo {
         return value.toUpperCase(Locale.ROOT);
     }
 
-    // Nhãn hiển thị: gộp khoảng trắng Unicode, dùng dạng NFC, giữ nguyên dấu.
+    // Display label: collapse Unicode whitespace, use NFC form, preserve diacritics.
     static String normalizeRegion(String raw) {
         String value = stripKnownBoundarySpaces(raw);
         if (value == null) return null;
@@ -298,7 +298,7 @@ public class StringNormalizationDemo {
     }
 
     public static void main(String[] args) {
-        // Cùng một quy tắc được áp dụng cho khóa của bảng tham chiếu.
+        // The same rule is applied to keys in the reference table.
         Map<String, String> rawRegions = Map.of(
             " c01\u00A0", " Miền\u00A0   Bắc ",
             "C02", "Nam"
@@ -405,7 +405,7 @@ public class StringNormalizationDemo {
 }
 ```
 
-**Kết quả dự kiến:**
+**Expected output:**
 
 ```text
 raw=8 valid=6 invalid=2 duplicate=1 conflict=0 unique=5
@@ -416,16 +416,16 @@ row=5 INVALID_CUSTOMER_ID
 row=6 INVALID_AMOUNT
 ```
 
-Giải thích theo từng bước:
+Step-by-step explanation:
 
-1. **`raw=8`:** có tám bản ghi đầu vào, gồm cả dữ liệu thừa khoảng trắng, khác chữ hoa/thường và một bản trùng.
-2. **`valid=6`, `invalid=2`:** `O-05` chứa `U+200B` bên trong `customerId` nên bị từ chối; `O-06` chứa tiền `"abc"` nên bị từ chối.
-3. **`duplicate=1`:** bản ghi cuối có ID `" O-01\u00A0"` được chuẩn hóa thành `O-01` và trùng hoàn toàn về nội dung với bản ghi đầu, do đó không được cộng hai lần.
-4. **`unique=5`:** còn năm đơn hợp lệ duy nhất; trong đó một đơn `CANCELLED`, còn bốn đơn `PAID`.
-5. **`unmatched=1`:** `O-04` mang khách hàng `C99` không tồn tại trong bảng tham chiếu, nên bị loại khỏi kết quả inner join.
-6. **`included=3`:** ba đơn còn lại được tính thành hai nhóm, tổng doanh thu `120000 + 60000 = 180000` VND.
+1. **`raw=8`:** there are eight input records, including extra whitespace, differing casing, and one duplicate.
+2. **`valid=6`, `invalid=2`:** `O-05` contains `U+200B` inside `customerId` and is rejected; `O-06` contains amount `"abc"` and is rejected.
+3. **`duplicate=1`:** the last record has ID `" O-01\u00A0"`, normalized to `O-01`, and matches the first record identically in content, so it is not added twice.
+4. **`unique=5`:** five valid unique orders remain; one is `CANCELLED` and four are `PAID`.
+5. **`unmatched=1`:** `O-04` has customer `C99` which does not exist in the reference table, so it is excluded from the inner join result.
+6. **`included=3`:** the remaining three orders are aggregated into two groups, with total revenue `120000 + 60000 = 180000` VND.
 
-**Đẳng thức đối soát theo nhánh:**
+**Branch reconciliation invariant:**
 
 ```text
 raw = invalid + duplicate + conflict + businessFiltered
@@ -437,129 +437,129 @@ SUM(group.count) = included = 3
 SUM(group.revenue) = 120000 + 60000 = 180000
 ```
 
-Số tiền của các đơn `PAID` hợp lệ sau khử trùng nhưng **trước join** là `200000` VND; chênh lệch `20000` là đơn `O-04` thiếu khách hàng tham chiếu. Đây là điều cần ghi rõ khi công bố báo cáo, vì phép chuẩn hóa đúng vẫn không tự đảm bảo bảng tham chiếu đầy đủ.
+The amount of valid deduplicated `PAID` orders **before joining** is `200000` VND; the `20000` difference is order `O-04`, which lacks a matching reference customer. This must be documented when publishing the report, because correct normalization alone does not guarantee reference table completeness.
 
-**Giới hạn của ví dụ:** chính sách “giữ bản đầu tiên theo `orderId`, loại bản trùng y hệt, cách ly bản trùng xung đột” phù hợp với một snapshot đơn giản. Nếu có phiên bản đơn hàng hoặc sự kiện sửa/hủy, phải dùng `version`, thời gian hiệu lực và quy tắc điều chỉnh tiền. Bảng tham chiếu ở đây kiểm tra xung đột khóa sau chuẩn hóa; hệ thống thật nên đưa bản tham chiếu lỗi vào luồng xử lý riêng thay vì chỉ ném exception.
+**Example limitations:** the policy "keep first by `orderId`, drop identical duplicates, isolate conflicting duplicates" fits a simple snapshot. If order versions or update/cancellation events exist, you must use `version`, effective timestamps, and adjustment rules. Here the reference table checks key conflicts after normalization; a production system should route invalid reference records to a dedicated handling stream rather than merely throwing an exception.
 
-## 8. Chuẩn hóa chuỗi và tính đúng của phép join, group
+## 8. String Normalization and Correctness of Joins and Grouping
 
-### 8.1. Hai phía của join phải dùng cùng hợp đồng
+### 8.1. Both Sides of a Join Must Use the Same Contract
 
-Giả sử phía đơn hàng áp dụng `strip().toUpperCase(Locale.ROOT)`, còn phía khách hàng chỉ giữ nguyên chuỗi đầu vào. Khóa `" c01 "` có thể trở thành `"C01"` ở một phía nhưng vẫn là `" c01 "` ở phía kia; phép join vẫn thất bại.
+Suppose the order side applies `strip().toUpperCase(Locale.ROOT)`, while the customer side keeps the raw input string. Key `" c01 "` becomes `"C01"` on one side but remains `" c01 "` on the other; the join still fails.
 
-Quy tắc phải xác định **đúng phạm vi khóa**: cùng thuật toán cho cùng loại mã và cùng phiên bản. Nếu các nguồn có ý nghĩa ID khác nhau, nên có adapter chuyển đổi mã nguồn sang **khóa chung** được kiểm soát, không gộp tùy tiện.
+Rules must specify the **exact key scope**: the same algorithm for the same code type and the same version. If sources assign different meanings to IDs, there should be an adapter converting source codes to a **controlled common key**, rather than merging arbitrarily.
 
-### 8.2. Chuẩn hóa có thể làm giảm số khóa phân biệt
+### 8.2. Normalization Can Reduce the Number of Distinct Keys
 
-Ví dụ:
+For example:
 
-| Giá trị thô | Mã chuẩn theo hợp đồng | Hệ quả |
+| Raw value | Canonical code per contract | Consequence |
 |---|---|---|
-| `" O-01 "` | `O-01` | Trùng với bản đã có `O-01` |
-| `"o-01"` | `O-01` | Cần kiểm tra duplicate/phiên bản |
-| `"O 01"` | Bị từ chối | Hợp đồng không cho khoảng trắng trong ID |
-| `"O\u200B-01"` | Bị từ chối | Không âm thầm xóa ký tự vô hình |
-| `"O-01\u00A0"` | `O-01` | Dấu không ngắt được xử lý rõ ràng ở biên |
+| `" O-01 "` | `O-01` | Duplicates an existing `O-01` |
+| `"o-01"` | `O-01` | Requires duplicate/version check |
+| `"O 01"` | Rejected | Contract disallows spaces in ID |
+| `"O\u200B-01"` | Rejected | Do not silently strip invisible characters |
+| `"O-01\u00A0"` | `O-01` | Non-breaking space handled explicitly at boundaries |
 
-Nếu chuẩn hóa cho hai giá trị thành cùng `canonicalId`, đó là một **collision cần có chính sách**. Có thể là bản gửi lặp hợp lệ, hai nguồn dùng chung ID hoặc bản ghi xung đột. Đơn thuần gọi `distinct()` hoặc `Collectors.toMap(..., (a,b)->a)` sẽ ẩn mất điều gì đã xảy ra nếu không có bộ đếm và log lỗi thích hợp.
+If normalization maps two values to the same `canonicalId`, that is a **collision requiring a policy**. It could be a valid redelivery, two sources sharing an ID, or conflicting records. Simply calling `distinct()` or `Collectors.toMap(..., (a,b)->a)` hides what happened without proper counters and error logs.
 
-### 8.3. Phân biệt khóa chuẩn và nhãn hiển thị
+### 8.3. Distinguish Canonical Keys from Display Labels
 
-Một khu vực có thể có `regionCode="NORTH"` và `regionName="Miền Bắc"`. Nếu nghiệp vụ cho phép, nên dùng **mã ổn định** làm khóa join/group, còn tên hiển thị là thuộc tính có thể thay đổi. Nếu dùng tên khu vực làm khóa nhóm, cần xử lý việc thay tên, dấu, khoảng trắng và quy tắc Unicode thật chặt.
+A region might have `regionCode="NORTH"` and `regionName="Miền Bắc"`. When business rules allow, use the **stable code** as the join/group key, while the display name is a mutable attribute. If using the region name as the grouping key, you must strictly govern renames, diacritics, whitespace, and Unicode rules.
 
-Một báo cáo được tính bằng `regionCode` có thể trình bày bằng nhãn theo version tham chiếu, tránh phải tính lại chỉ vì một tên khu vực được sửa định dạng.
+A report computed by `regionCode` can be presented using labels from a reference version, avoiding recomputation just because a region name's formatting was corrected.
 
-## 9. Khi nào cần giữ khoảng trắng nguyên trạng?
+## 9. When Should Whitespace Be Preserved As-Is?
 
-Không phải cứ thấy hai dấu cách liên tiếp là lỗi. Hãy xét:
+Two consecutive spaces are not automatically an error. Consider:
 
-- **Dữ liệu định dạng cố định:** một số giao thức dùng vị trí ký tự để phân tách các trường.
-- **Văn bản nhiều dòng:** dấu xuống dòng phân chia đoạn hoặc ý nghĩa, việc thay thành một space làm mất thông tin.
-- **Địa chỉ hoặc mô tả pháp lý:** cách viết và dấu câu có thể là một phần của hồ sơ đã được phê duyệt.
-- **Mã và thông tin bảo mật:** chữ ký số, token hay mật khẩu phải giữ chính xác theo hợp đồng xác thực.
-- **Ngôn ngữ tự nhiên:** khoảng trắng đặc biệt, dấu kết hợp và hình thức chữ có thể mang ý nghĩa trong một số ngữ cảnh.
+- **Fixed-width formatted data:** some protocols use character positions to delimit fields.
+- **Multi-line text:** newlines separate paragraphs or meaning; replacing them with one space loses information.
+- **Addresses or legal descriptions:** spelling and punctuation may be part of an approved record.
+- **Security codes and credentials:** digital signatures, tokens, or passwords must be preserved exactly per the authentication contract.
+- **Natural language:** special whitespace, combining marks, and glyph forms may carry meaning in certain contexts.
 
-Với các trường này, có thể thiết kế **hai biểu diễn**: bản gốc để lưu/hiển thị chính thức và bản chuẩn cho tìm kiếm hoặc đối sánh. Cần kiểm tra người dùng có được phép tìm kiếm bỏ dấu, không phân biệt hoa thường hay thu gọn khoảng trắng hay không; các tính năng đó thường thuộc **chính sách tìm kiếm**, không phải quy tắc thay đổi dữ liệu gốc.
+For these fields, you can design **two representations**: the original for storage/official display and a canonical form for search or matching. Verify whether users are allowed diacritic-insensitive, case-insensitive, or whitespace-collapsed search; those features usually belong to **search policy**, not rules that mutate original data.
 
-## 10. Batch, streaming và phân tán: thay đổi cách xử lý nhưng giữ nguyên hợp đồng
+## 10. Batch, Streaming, and Distributed: Execution Differs, Contract Stays the Same
 
-| Khía cạnh | Batch | Streaming | Xử lý phân tán |
+| Aspect | Batch | Streaming | Distributed Processing |
 |---|---|---|---|
-| **Nguồn** | File, snapshot hoặc truy vấn hữu hạn | Sự kiện tiếp tục đến, có thể phát lại | Nhiều partition/worker/nút |
-| **Chuẩn hóa chuỗi** | Áp dụng trước khử trùng và join trong một lô | Áp dụng trước chọn khóa, phân vùng và cập nhật state | Mọi worker phải dùng cùng version/quy tắc |
-| **Khử trùng** | Có thể kiểm tra toàn snapshot | State theo `eventId` hoặc khóa nghiệp vụ; retention/TTL | Cùng khóa cần được định tuyến nhất quán |
-| **Khóa nhóm** | Một tập nhóm hữu hạn theo lô | Key + window theo event time | Phân phối/shuffle theo khóa chuẩn |
-| **Lỗi** | Tệp/bảng lỗi gắn `runId` | Dead-letter/side output, retry có giới hạn | Tổng hợp lỗi từ tất cả worker |
-| **Kiểm chứng** | Snapshot + tổng đối soát | Replay, late events, watermark, checkpoint | Kiểm tra kết quả sau partition và merge |
+| **Source** | Files, snapshots, or bounded queries | Continuous events, possibly replayable | Multiple partitions/workers/nodes |
+| **String normalization** | Applied before deduplication and join within a batch | Applied before key selection, partitioning, and state updates | Every worker must use the same version/rules |
+| **Deduplication** | Can inspect entire snapshot | State by `eventId` or business key; retention/TTL | Same key must be routed consistently |
+| **Grouping key** | Finite set of groups per batch | Key + window by event time | Partition/shuffle by canonical key |
+| **Errors** | Error file/table tagged with `runId` | Dead-letter/side output, bounded retries | Aggregate errors across all workers |
+| **Verification** | Snapshot + reconciliation totals | Replay, late events, watermarks, checkpoints | Verify results after partitioning and merging |
 
-### 10.1. Streaming: chuẩn hóa trước khi phân vùng theo khóa
+### 10.1. Streaming: Normalize Before Partitioning by Key
 
-Nếu sự kiện của cùng khách hàng có `customerId=" C01 "` và `"c01"`, phân vùng trên chuỗi thô có thể đưa chúng tới **hai partition khác nhau**. Hệ thống có thể giữ hai state riêng, làm sai tổng khi cần một khóa khách hàng duy nhất.
+If events for the same customer have `customerId=" C01 "` and `"c01"`, partitioning on the raw string may route them to **two different partitions**. The system may maintain two separate states, corrupting totals when a single customer key is required.
 
-Một luồng xử lý theo khóa nên được thiết kế như:
+A keyed stream should be structured as:
 
 ```text
-Event thô
-  -> parse + canonicalize customerId (contractVersion cố định)
+Raw event
+  -> parse + canonicalize customerId (fixed contractVersion)
   -> validate / quarantine
-  -> deduplicate theo eventId hoặc khóa nghiệp vụ
+  -> deduplicate by eventId or business key
   -> keyBy(canonicalCustomerId)
-  -> join / window / aggregate với state theo khóa chuẩn
-  -> sink idempotent + đối soát
+  -> join / window / aggregate with state keyed by canonical key
+  -> idempotent sink + reconciliation
 ```
 
-State chống trùng và số liệu tích lũy phải được quản lý theo chính sách thời gian. Nếu nguồn gửi lại sự kiện sau checkpoint, chỉ chuẩn hóa khóa vẫn chưa đủ chống cộng trùng. Cần điều phối tiến độ đọc, state và sink; tuyên bố `exactly-once` phải xét phạm vi engine và kết nối thực tế.
+Deduplication state and accumulated metrics must be managed under a time policy. If the source replays events after a checkpoint, normalizing the key alone is not enough to prevent double-counting. Reading progress, state, and sink must be coordinated; claiming `exactly-once` requires checking actual engine and connector guarantees.
 
-### 10.2. Thay version chuẩn hóa có thể thay đổi vị trí state
+### 10.2. Changing Normalization Version Can Shift State Placement
 
-Giả sử phiên bản V1 coi `" C01 "` và `"C01"` là hai khóa khác nhau, còn V2 gộp chúng. Khi nâng cấp một streaming job đang giữ state:
+Suppose V1 treats `" C01 "` and `"C01"` as two distinct keys, while V2 merges them. When upgrading a stateful streaming job:
 
-- Một số khóa cũ có thể cần **di chuyển và hợp nhất state**.
-- `groupBy` hoặc join trước/sau nâng cấp có thể cho số nhóm khác nhau.
-- Dữ liệu trong message log đã lưu vẫn mang biểu diễn cũ; replay với luật mới có thể tạo báo cáo khác.
-- Nếu có thay đổi phân vùng theo hash, các sự kiện của cùng khách có thể chuyển sang worker khác.
+- Some old keys may require **state migration and merging**.
+- `groupBy` or joins before/after the upgrade may produce different group counts.
+- Stored data in the message log still carries the old representation; replaying under the new rules may produce different reports.
+- If hash partitioning changes, events for the same customer may move to a different worker.
 
-Vì vậy phải **version hóa chính sách**, quyết định migration hoặc xây dựng lại state từ nguồn/snapshot xác định, kiểm tra tổng trước/sau và có kế hoạch hiệu chỉnh báo cáo đã công bố. Đây là vấn đề về **hợp đồng dữ liệu và trạng thái**, không chỉ thay một lời gọi `strip()`.
+Therefore, you must **version the policy**, decide on migration or state rebuild from a defined source/snapshot, check before/after totals, and plan revisions to published reports. This is a **data contract and state** concern, not merely changing a `strip()` call.
 
-### 10.3. Backpressure và chi phí của phép chuẩn hóa
+### 10.3. Backpressure and the Cost of Normalization
 
-Chuẩn hóa chuỗi thường có chi phí CPU, cấp phát đối tượng và có thể tốn bộ nhớ, nhất là khi xử lý Unicode trên dữ liệu lớn. Khi tốc độ nguồn vượt tốc độ xử lý, streaming engine cần **backpressure**, giới hạn đồng thời và theo dõi lag; trong batch cần đo throughput, heap/GC và số bản ghi lỗi.
+String normalization incurs CPU cost, object allocation, and potentially memory overhead, especially when processing Unicode at scale. When source throughput exceeds processing capacity, the streaming engine needs **backpressure**, concurrency limits, and lag monitoring; in batch, measure throughput, heap/GC, and error counts.
 
-Có thể tránh thao tác lặp bằng cách chuẩn hóa **một lần tại ranh giới hợp lý** rồi truyền bản ghi chuẩn đến các phép join/group, thay vì gọi `strip()`/regex nhiều lần trong mọi toán tử. Với nguồn lớn hơn RAM, đọc tuần tự hoặc theo chunk và chỉ giữ state cần thiết; việc dùng `Stream API` không tự giảm bộ nhớ của những `List` đã được nạp toàn bộ.
+You can avoid redundant work by normalizing **once at an appropriate boundary** and passing the canonical record to downstream joins/groups, rather than calling `strip()`/regex repeatedly across operators. For inputs larger than RAM, read sequentially or in chunks and retain only required state; using the `Stream API` does not by itself reduce the memory of `List` collections already loaded in full.
 
-## 11. Thiết kế kiểm chứng cho chuẩn hóa chuỗi
+## 11. Designing Verification for String Normalization
 
-Chỉ kiểm tra rằng một chuỗi đầu vào “trông đẹp hơn” là chưa đủ. Bộ kiểm tra nên bao gồm:
+Checking only that an input string "looks cleaner" is insufficient. A test suite should cover:
 
-1. **Khoảng trắng biên:** thử SPACE, TAB, `U+00A0`, `U+202F` và một số ký tự Unicode khác theo hợp đồng.
-2. **Khoảng trắng giữa từ:** thử nhiều SPACE, TAB và newline; xác minh những trường được phép gộp, những trường phải giữ nguyên.
-3. **Biểu diễn Unicode:** thử `"Café"` và `"Cafe\u0301"`; cả hai về NFC như nhau, không làm mất dấu.
-4. **Không gộp nhầm:** `"AB 01"`, `"AB01"`, `"AB\u200B01"` phải được xử lý đúng như chính sách, không âm thầm thành một ID.
-5. **Kiểm tra `null` và rỗng:** `null`, `""`, `"   "` và NBSP toàn chuỗi cần có kết quả rõ ràng.
-6. **Collision:** hai bản ghi khác nhau có cùng ID sau chuẩn hóa phải được thống kê; xung đột dữ liệu phải được xử lý theo quy tắc.
-7. **Tính lặp ổn định:** chạy lại chuẩn hóa trên chính giá trị chuẩn không làm thay đổi nó.
-8. **Join hai phía:** chuẩn hóa cùng hợp đồng ở đơn hàng và bảng khách; kiểm tra số bản ghi không khớp và phát hiện khóa tham chiếu trùng sau chuẩn hóa.
-9. **Nhóm và tổng:** `SUM(group.count)` bằng số dòng được nhận, `SUM(revenue)` bằng tổng tiền của đúng tập đó.
-10. **Version và replay:** cùng snapshot cùng version cho cùng kết quả; đổi version có báo cáo ảnh hưởng trước khi công bố.
+1. **Boundary whitespace:** test SPACE, TAB, `U+00A0`, `U+202F`, and other Unicode characters per the contract.
+2. **Inter-word whitespace:** test multiple SPACEs, TABs, and newlines; verify which fields may collapse whitespace and which must preserve it.
+3. **Unicode representations:** test `"Café"` and `"Cafe\u0301"`; both normalize to identical NFC without stripping diacritics.
+4. **No accidental merges:** `"AB 01"`, `"AB01"`, `"AB\u200B01"` must be handled per policy, never silently becoming one ID.
+5. **`null` and empty checks:** `null`, `""`, `"   "`, and all-NBSP strings must yield clear outcomes.
+6. **Collisions:** two different records yielding the same post-normalization ID must be counted; data conflicts must be handled per rule.
+7. **Idempotence:** running normalization again on an already-canonical value does not change it.
+8. **Two-sided joins:** apply the same normalization contract to orders and customer table; track unmatched count and detect duplicate reference keys post-normalization.
+9. **Grouping and totals:** `SUM(group.count)` equals accepted row count, `SUM(revenue)` equals the sum of amounts for that exact set.
+10. **Versions and replay:** same snapshot and same version yield identical results; version changes produce an impact report prior to publication.
 
-### Đo lường chất lượng dữ liệu
+### Measuring Data Quality
 
-Nên theo dõi các chỉ số có thể giải thích:
+Track explainable metrics:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| `input_count` | Số bản ghi nhận được |
-| `normalized_key_changed_count` | Bao nhiêu khóa thay đổi sau chuẩn hóa |
-| `invalid_unicode_or_id_count` | Bao nhiêu bản ghi vi phạm tập ký tự hoặc quy tắc định danh |
-| `normalization_collision_count` | Số lần hai biểu diễn hoặc dòng khác nhau cùng rơi vào một khóa |
-| `duplicate_identical_count` | Bản lặp hoàn toàn giống sau chuẩn hóa |
-| `conflicting_duplicate_count` | Bản có cùng khóa nhưng khác nội dung |
-| `unmatched_join_count` | Khóa đã chuẩn hóa nhưng vẫn không có bản tham chiếu |
-| `output_group_count` / `output_revenue` | Quy mô và tổng kết quả sau xử lý |
+| `input_count` | Number of records received |
+| `normalized_key_changed_count` | How many keys changed after normalization |
+| `invalid_unicode_or_id_count` | How many records violated character set or identifier rules |
+| `normalization_collision_count` | How many times different representations or rows mapped to the same key |
+| `duplicate_identical_count` | Identical repeats after normalization |
+| `conflicting_duplicate_count` | Records with the same key but different content |
+| `unmatched_join_count` | Keys normalized yet still missing a reference record |
+| `output_group_count` / `output_revenue` | Output scale and totals after processing |
 
-Gắn metric với `sourceVersion`, `normalizationVersion`, `runId` hoặc khoảng thời gian. Nếu cần lưu ví dụ giá trị lỗi, tránh đưa thông tin nhạy cảm vào log công khai; dùng định danh nguồn/offset hoặc kho cách ly có quyền truy cập phù hợp.
+Tag metrics with `sourceVersion`, `normalizationVersion`, `runId`, or time window. When storing sample invalid values, avoid leaking sensitive information into public logs; use source/offset identifiers or an appropriately access-controlled quarantine store.
 
-### Ví dụ phép kiểm tra trong Java
+### Example Verification Checks in Java
 
 ```java
 String once = normalizeRegion("  Miền\u00A0  Bắc ");
@@ -577,33 +577,33 @@ if (normalizeId("C\u200B01") != null) {
 }
 ```
 
-Đoạn này dùng các phương thức đã định nghĩa trong lớp `StringNormalizationDemo` ở phần trước (khi đặt vào cùng lớp hoặc truy cập đúng tên lớp). Chúng chỉ kiểm tra **một số trường hợp đã chọn**, không thay thế bộ kiểm thử cho toàn bộ miền Unicode hoặc hợp đồng của hệ thống thực tế.
+This snippet uses methods defined in `StringNormalizationDemo` above (when placed in the same class or accessed with the proper class qualifier). These test only **a few selected cases** and do not replace a full test suite covering the Unicode domain or production contract.
 
-## 12. Lỗi thiết kế thường gặp
+## 12. Common Design Mistakes
 
-- Dùng `trim()` và nghĩ rằng mọi khoảng trắng Unicode đã biến mất.
-- Gọi `strip()` trên `null` và để một bản ghi lỗi làm dừng cả lô.
-- Xóa toàn bộ khoảng trắng trong ID, khiến hai mã nghiệp vụ khác nhau trở thành một.
-- Dùng regex `\\s+` mà không xác định có xử lý Unicode, TAB, NBSP hoặc newline hay không.
-- Bỏ toàn bộ dấu tiếng Việt để “chuẩn hóa”, làm thay đổi tên riêng hoặc nhãn nghiệp vụ.
-- Dùng NFKC trên mọi trường mà không kiểm tra nguy cơ gộp những ký tự tương thích.
-- Chuyển hoa/thường phụ thuộc locale mặc định, khiến hai máy chuẩn hóa khác nhau.
-- Chuẩn hóa chỉ một phía của join, hoặc chỉ chuẩn hóa dữ liệu mới mà quên dữ liệu lịch sử.
-- Dùng `distinct()` để xóa trùng mà không phân biệt bản giống hệt và bản cùng khóa nhưng xung đột.
-- Đổi quy tắc chuẩn hóa trong streaming nhưng không migrate state hoặc đánh giá tác động lên khóa phân vùng.
-- Bỏ bản ghi lỗi im lặng; báo cáo vẫn chạy nhưng doanh thu thiếu mà không rõ nguyên nhân.
-- Chuẩn hóa văn bản tự do, mật khẩu hoặc chữ ký số theo quy tắc dành cho mã định danh.
+- Using `trim()` and assuming all Unicode whitespace has been removed.
+- Calling `strip()` on `null` and letting one malformed record crash the entire batch.
+- Deleting all spaces inside IDs, causing two distinct business codes to become one.
+- Using regex `\\s+` without specifying whether Unicode, TAB, NBSP, or newlines are included.
+- Stripping all Vietnamese diacritics to "normalize," altering proper names or business labels.
+- Applying NFKC across all fields without checking the risk of merging compatibility characters.
+- Performing case conversion dependent on the default locale, causing two machines to normalize differently.
+- Normalizing only one side of a join, or normalizing only new data while forgetting historical data.
+- Using `distinct()` to deduplicate without distinguishing identical records from same-key conflicting records.
+- Changing normalization rules in streaming without migrating state or evaluating partition-key impact.
+- Silently dropping invalid records; reports still run while revenue is missing without clear cause.
+- Normalizing free text, passwords, or digital signatures using rules meant for identifiers.
 
-## 13. Bài tập tự luyện
+## 13. Self-Practice Exercises
 
-1. Phân biệt `trim()` và `strip()` khi đầu vào có `U+00A0`, `U+3000` hoặc TAB. Tại sao vẫn cần quy tắc theo thuộc tính?
-2. Chuỗi `"Miền\u00A0   Bắc"` nên được chuẩn hóa ra sao nếu là **nhãn khu vực**? Còn nếu là **văn bản người dùng cần lưu nguyên vẹn**?
-3. Tại sao `"Café"` và `"Cafe\u0301"` có thể không bằng nhau trước khi NFC nhưng bằng nhau sau NFC? Có nên bỏ dấu để làm cho `"Cafe"` cũng bằng chúng không?
-4. Với hai `orderId` `" AB-01 "` và `"AB-01"`, cần phân biệt bản lặp hoàn toàn giống với bản cùng khóa nhưng khác `amount` như thế nào?
-5. Vì sao chuẩn hóa khóa chỉ tại phía đơn hàng chưa đủ khi bảng khách hàng cũng nhận dữ liệu thô từ nguồn khác?
-6. Nếu chuẩn hóa theo V2 gộp thêm các dạng khoảng trắng mà V1 không gộp, điều gì có thể xảy ra với các state/window đã tồn tại trong streaming?
-7. Hãy mở rộng `StringNormalizationDemo` để lưu `normalizationVersion` và thống kê `normalized_key_changed_count` mà vẫn giữ khả năng chạy lại có thể đối soát.
-8. Một nguồn gửi 1 triệu bản ghi nhưng chỉ có 20 khu vực. Bạn sẽ tổ chức chuẩn hóa rồi gom nhóm thế nào để tránh giữ toàn bộ `List` trong bộ nhớ? Những thông tin lỗi nào vẫn phải được lưu?
-9. Nếu pipeline phân tán dùng hai phiên bản ICU/Unicode hoặc quy tắc chuẩn hóa khác nhau giữa các worker, làm sao phát hiện chênh lệch và bảo vệ tính đúng của join, group và tổng hợp?
+1. Distinguish `trim()` and `strip()` when input contains `U+00A0`, `U+3000`, or TAB. Why are per-attribute rules still necessary?
+2. How should `"Miền\u00A0   Bắc"` be normalized if it is a **region label**? What if it is **user text that must be stored verbatim**?
+3. Why might `"Café"` and `"Cafe\u0301"` not be equal before NFC yet equal after NFC? Should diacritics be stripped so `"Cafe"` also equals them?
+4. Given two `orderId`s `" AB-01 "` and `"AB-01"`, how should you distinguish an identical duplicate from a same-key record with a different `amount`?
+5. Why is normalizing the key only on the order side insufficient when the customer table also receives raw data from another source?
+6. If V2 normalization collapses additional whitespace forms that V1 did not, what can happen to existing state/windows in streaming?
+7. Extend `StringNormalizationDemo` to store `normalizationVersion` and track `normalized_key_changed_count` while preserving reconcilable re-runs.
+8. A source sends 1 million records across only 20 regions. How would you organize normalization and grouping to avoid holding the entire `List` in memory? Which error details must still be stored?
+9. If a distributed pipeline runs two different ICU/Unicode versions or normalization rules across workers, how do you detect discrepancies and protect the correctness of joins, grouping, and aggregation?
 
-**Ghi nhớ:** Chuẩn hóa khoảng trắng và cách biểu diễn chuỗi là một phần của **hợp đồng dữ liệu**, ảnh hưởng trực tiếp đến khóa, join, chống trùng, số nhóm và kết quả tổng hợp. Trong Java, hãy dùng `strip`, regex Unicode, `Normalizer` và `Locale.ROOT` theo **quy tắc riêng cho từng trường**; kiểm tra và ghi nhận giá trị không hợp lệ thay vì xóa ký tự một cách mù quáng. Khi mở rộng sang batch, streaming và phân tán, phải giữ cùng phiên bản chuẩn hóa và kiểm chứng cả trạng thái, cửa sổ thời gian, điều tiết tải, xử lý lỗi và khả năng chạy lại.
+**Key takeaway:** Normalizing whitespace and string representations is part of the **data contract**, directly affecting keys, joins, deduplication, group counts, and aggregation results. In Java, apply `strip`, Unicode regex, `Normalizer`, and `Locale.ROOT` under **per-field rules**; validate and record invalid values rather than blindly deleting characters. When scaling to batch, streaming, and distributed processing, keep the normalization version consistent and verify state, time windows, backpressure, error handling, and replayability.

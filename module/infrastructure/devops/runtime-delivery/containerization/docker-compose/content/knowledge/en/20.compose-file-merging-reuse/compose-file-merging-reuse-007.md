@@ -1,28 +1,28 @@
-# Tái sử dụng service bằng `extends` và kiểm tra tài nguyên liên quan
+# Reusing Services with `extends` and Verifying Related Resources
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích `extends` dùng để **kế thừa các thuộc tính của một service Docker Compose**, không phải nhập nguyên ứng dụng hoặc tự tạo các tài nguyên mà service tham chiếu.
-- Khai báo `extends.service` khi service mẫu nằm cùng file và `extends.file` khi mẫu nằm ở file khác.
-- Dự đoán kết quả merge mapping, scalar và sequence; phân biệt các ngoại lệ như `command`, `entrypoint`, `healthcheck.test` và mount có cùng `target`.
-- Kiểm tra những tài nguyên được một service kế thừa nhắc tới: service `depends_on`, named volumes, networks, configs, secrets, `links`, `volumes_from` và các tham chiếu namespace.
-- Phát hiện lỗi thiếu tài nguyên được tham chiếu, sai đường dẫn tới service mẫu, tên service sai, vòng kế thừa và cấu hình bảo mật được kế thừa ngoài ý muốn.
-- Dùng `docker compose config` và các tùy chọn `--quiet`, `--services`, `--volumes`, `--images` để kiểm tra mô hình cuối trước `up`.
-- Chọn hợp lý giữa `extends`, ghép nhiều file bằng `-f`, `include` và YAML anchors/`x-`.
-- Thực hành stack Alpine + Redis có healthcheck, network, named volume, config và secret để chứng minh phải khai báo **đầy đủ tài nguyên liên quan**.
+- Explain that `extends` **inherits attributes from a Docker Compose service**, rather than importing an entire application or automatically creating resources that the referenced service uses.
+- Declare `extends.service` when the template service is in the same file and `extends.file` when the template lives in another file.
+- Predict merge outcomes for mappings, scalars, and sequences; distinguish exceptions such as `command`, `entrypoint`, `healthcheck.test`, and mounts sharing the same `target`.
+- Inspect all resources referenced by an inherited service: `depends_on` services, named volumes, networks, configs, secrets, `links`, `volumes_from`, and namespace references.
+- Detect errors caused by missing referenced resources, wrong template file paths, wrong service names, circular inheritance, and unintentionally inherited security settings.
+- Use `docker compose config` with `--quiet`, `--services`, `--volumes`, and `--images` to validate the final model before `up`.
+- Choose appropriately among `extends`, multi-file `-f` merging, `include`, and YAML anchors/`x-`.
+- Practice with an Alpine + Redis stack using healthchecks, networks, named volumes, configs, and secrets to prove that **all related resources must be declared**.
 
-Bài thuộc chương **Ghép và tái sử dụng cấu hình** trong module **DEVOPS_DOCKER_COMPOSE**. Module hướng dẫn sử dụng Docker Compose để khai báo và vận hành ứng dụng nhiều container với service, network, volume, biến môi trường và healthcheck; dựng stack phát triển hoặc kiểm thử tích hợp có thể tái tạo; quản lý phụ thuộc, secrets, dữ liệu bền vững và sự cố. Tái sử dụng cấu hình giúp giảm trùng lặp nhưng có thể khiến ứng dụng dùng nhầm volume, lộ cổng hoặc thiếu dependency nếu không xem mô hình đã được Compose resolve.
+This lesson belongs to the **Configuration Merging and Reuse** chapter of the **DEVOPS_DOCKER_COMPOSE** module. The module teaches how to use Docker Compose to declare and run multi-container applications with services, networks, volumes, environment variables, and healthchecks; build reproducible development or integration-test stacks; and manage dependencies, secrets, persistent data, and failures. Reusing configurations reduces duplication, yet it can also lead applications to mount wrong volumes, expose unintended ports, or miss dependencies if you fail to inspect Compose's resolved model.
 
-## 1. `extends` kế thừa service, không nhập toàn bộ Compose file
+## 1. `extends` Inherits a Service, Not an Entire Compose File
 
-Một ứng dụng có thể dùng cùng image cho `api` và `worker` nhưng khác command. Sao chép toàn bộ cấu hình giữa chúng khiến giá trị chung như `LOG_LEVEL`, user, network hay restart policy dễ lệch theo thời gian.
+An application may use the same image for `api` and `worker` with different commands. Copy-pasting the whole configuration between them causes shared values like `LOG_LEVEL`, user, network, or restart policy to drift over time.
 
-`extends` cho phép tạo service dựa trên một **service mẫu** và ghi đè những trường cần khác:
+`extends` allows defining a service based on a **template service** and overriding fields that need to differ:
 
 ```yaml
-# compose.yaml: ví dụ cấu trúc trong một file
+# compose.yaml: same-file structure example
 services:
   base:
     image: alpine:3.20
@@ -38,11 +38,11 @@ services:
     command: ["sh", "-c", "echo worker-started"]
 ```
 
-Sau kế thừa, service `worker` có `image: alpine:3.20`, `LOG_LEVEL=info`, `APP_MODE=worker` và command riêng. Nhưng **`base` cũng là service được khai báo trực tiếp dưới `services` của file chính**. Khi chạy toàn bộ project, Compose có thể cố chạy cả `base` và `worker`. `extends` **không tự biến** một service cùng file thành template ẩn.
+After inheritance, `worker` has `image: alpine:3.20`, `LOG_LEVEL=info`, `APP_MODE=worker`, and its own command. However, **`base` is also a service declared directly under `services` in the main file**. When starting the whole project, Compose can attempt to run both `base` and `worker`. `extends` **does not automatically turn** a same-file service into a hidden template.
 
-Nếu muốn lấy cấu hình mẫu mà không để service mẫu thành một service được chạy trong project, cách đơn giản là đặt mẫu ở **file riêng**.
+If you want to pull template settings without turning the template into a running project service, the simplest approach is placing the template in a **separate file**.
 
-### 1.1. Hai trường của `extends`
+### 1.1. The Two Fields of `extends`
 
 ```yaml
 services:
@@ -54,17 +54,17 @@ services:
       APP_MODE: development
 ```
 
-| Trường | Chức năng |
+| Field | Function |
 | --- | --- |
-| `extends.service` | **Bắt buộc**: tên service mẫu. |
-| `extends.file` | **Tùy chọn**: file Compose chứa service mẫu. Nếu không có, tìm mẫu trong file đang tham chiếu. |
-| Các trường khác của `api` | Giá trị riêng của service con, có thể bổ sung/ghi đè trường ở mẫu. |
+| `extends.service` | **Required**: name of the template service. |
+| `extends.file` | **Optional**: Compose file containing the template service. If omitted, searches the current file. |
+| Other fields on `api` | Child service's own settings, adding to or overriding template fields. |
 
-File và tên service phải tồn tại. Kế thừa nhiều cấp như `A → B → C` có thể dùng nếu hợp lệ, nhưng **tham chiếu vòng tròn `A → B → A` bị cấm**.
+Both the file and service name must exist. Multi-level inheritance like `A → B → C` works when valid, while **circular references `A → B → A` are forbidden**.
 
-### 1.2. Mẫu trong file riêng
+### 1.2. Template in a Separate File
 
-Cấu trúc:
+Layout:
 
 ```text
 example/
@@ -99,7 +99,7 @@ services:
     command: ["sh", "-c", "echo app-started"]
 ```
 
-Chạy:
+Run:
 
 ```bash
 docker compose config --quiet
@@ -107,24 +107,24 @@ docker compose config --services
 docker compose config
 ```
 
-Kỳ vọng:
+Expected:
 
-- `config --services` chỉ liệt kê `app` nếu file chính không khai báo service nào khác.
-- `app` kế thừa `image: alpine:3.20`, `working_dir: /work`, `LOG_LEVEL=info`.
-- `APP_MODE` trở thành `integration` từ service con.
-- `app_base` trong `common.yaml` **không tự xuất hiện** như service của project cuối.
+- `config --services` lists only `app` if the main file declares no other services.
+- `app` inherits `image: alpine:3.20`, `working_dir: /work`, and `LOG_LEVEL=info`.
+- `APP_MODE` becomes `integration` from the child service.
+- `app_base` in `common.yaml` **does not automatically appear** as a service in the final project.
 
-Đây là điểm khác với lệnh `docker compose -f compose.yaml -f common.yaml config`: khi bạn **chủ động ghép** cả hai file bằng `-f`, các định nghĩa service/top-level nằm trong những file được chọn có thể được đưa vào mô hình. `extends.file` không phải thao tác merge toàn bộ file.
+This differs from running `docker compose -f compose.yaml -f common.yaml config`: when you **explicitly merge** both files with `-f`, services and top-level definitions across the selected files enter the model. `extends.file` is not a full-file merge operation.
 
-Nguồn: [Docker Docs — extends](https://docs.docker.com/reference/compose-file/services/#extends) và [Extend your Compose file](https://docs.docker.com/compose/how-tos/multiple-compose-files/extends/).
+References: [Docker Docs — extends](https://docs.docker.com/reference/compose-file/services/#extends) and [Extend your Compose file](https://docs.docker.com/compose/how-tos/multiple-compose-files/extends/).
 
-## 2. Compose ghép thuộc tính service như thế nào?
+## 2. How Does Compose Merge Service Attributes?
 
-Không nên hiểu kế thừa như phép nối văn bản YAML. Compose có quy tắc theo **kiểu dữ liệu và thuộc tính**.
+Do not think of inheritance as YAML text concatenation. Compose applies rules based on **data type and attribute**.
 
-### 2.1. Mapping: cùng tên khóa thì service con thắng
+### 2.1. Mappings: Child Service Wins on Matching Keys
 
-Mẫu:
+Template:
 
 ```yaml
 services:
@@ -139,7 +139,7 @@ services:
       training.stage: base
 ```
 
-Service kế thừa:
+Inheriting service:
 
 ```yaml
 services:
@@ -154,7 +154,7 @@ services:
       training.stage: ci
 ```
 
-Các trường có kết quả tương đương:
+The resulting fields are equivalent to:
 
 ```yaml
 environment:
@@ -166,17 +166,17 @@ labels:
   training.stage: ci
 ```
 
-`environment` và `labels` thường được merge theo khóa; khóa trong mẫu không bị ghi đè vẫn còn. Cần kiểm tra biến môi trường nhạy cảm trong mẫu để tránh kế thừa vào service không nên có quyền truy cập.
+`environment` and `labels` normally merge by key; un-overridden template keys remain. Inspect sensitive environment variables in templates so they are not inherited by services that should not have access.
 
-### 2.2. Scalar: lấy giá trị của service con nếu đã khai báo
+### 2.2. Scalars: Child Value Wins When Declared
 
-`image`, `working_dir`, `restart` và nhiều thuộc tính scalar lấy giá trị của service con khi cả hai bên đều có. Nếu service con **không khai báo**, giá trị từ mẫu vẫn được giữ.
+`image`, `working_dir`, `restart`, and other scalar properties take the child service's value when both define them. If the child service **omits them**, the template value is kept.
 
-Ví dụ mẫu `restart: "no"`, con `restart: unless-stopped` thì con dùng `unless-stopped`. Không xem các giá trị kế thừa về giới hạn tài nguyên, quyền container hoặc restart policy là mặc nhiên an toàn cho mọi môi trường.
+For example, if template has `restart: "no"` and child has `restart: unless-stopped`, child uses `unless-stopped`. Never assume inherited resource limits, container privileges, or restart policies are automatically safe for every environment.
 
-### 2.3. `command`, `entrypoint` và `healthcheck.test` không phải nối mảng
+### 2.3. `command`, `entrypoint`, and `healthcheck.test` Do Not Concatenate Arrays
 
-Mẫu:
+Template:
 
 ```yaml
 services:
@@ -185,7 +185,7 @@ services:
     command: ["sh", "-c", "echo base"]
 ```
 
-Con:
+Child:
 
 ```yaml
 services:
@@ -196,45 +196,45 @@ services:
     command: ["sh", "-c", "echo child"]
 ```
 
-`app.command` cuối chỉ là lệnh `echo child`, **không** phải nối sáu phần tử từ hai command. `entrypoint` và `healthcheck.test` cũng có quy tắc override đặc biệt. Với `healthcheck.disable`, việc một service con chuyển healthcheck từ bật sang tắt còn có hạn chế theo Compose Specification; không giả định mọi tổ hợp override đều được phép.
+The final `app.command` is only `echo child`, **not** a six-element list combining both commands. `entrypoint` and `healthcheck.test` follow special override rules too. For `healthcheck.disable`, toggling a child service's healthcheck from enabled to disabled also has constraints under the Compose Specification; do not assume every override combination is permitted.
 
-### 2.4. Sequence và các resource có khóa duy nhất
+### 2.4. Sequences and Uniquely Keyed Resources
 
-Một số danh sách như `dns` hoặc `cap_add` có quy tắc kết hợp theo chuỗi. Nhưng với mount và port, Compose sử dụng khóa duy nhất:
+Some lists such as `dns` or `cap_add` combine sequentially. For mounts and ports, however, Compose uses unique keys:
 
-| Thuộc tính trong service | Khóa xác định phần tử trùng |
+| Service Attribute | Key Identifying Duplicate Items |
 | --- | --- |
-| `volumes` | Đường dẫn đích `target` trong container. |
-| `configs` | Đường dẫn đích `target`. |
-| `secrets` | Đường dẫn đích `target`. |
-| `ports` | Bộ `ip, target, published, protocol`. |
+| `volumes` | Mount `target` path inside the container. |
+| `configs` | `target` path. |
+| `secrets` | `target` path. |
+| `ports` | Tuple `ip, target, published, protocol`. |
 
-Ví dụ mẫu có:
+Suppose the template has:
 
 ```yaml
 volumes:
   - old_data:/data
 ```
 
-Service con có:
+And the child service has:
 
 ```yaml
 volumes:
   - new_data:/data
 ```
 
-Hai mount dùng **cùng target `/data`**, nên entry mới được merge/ghi đè theo target: kết quả dùng `new_data` tại `/data`. Phải khai báo top-level `volumes.new_data` ở model cuối.
+Both mounts use the **same `target` `/data`**, so the new entry merges/overrides by target: the result uses `new_data` at `/data`. Top-level `volumes.new_data` must be declared in the final model.
 
-Với port, mẫu publish `8080:80` còn service con thêm `18080:80`: vì hai mục có khóa published khác nhau, **cả hai port có thể cùng tồn tại**. Không nghĩ service con tự thay toàn bộ danh sách port; đây là rủi ro mở cổng không cần thiết.
+For ports, if the template publishes `8080:80` and the child adds `18080:80`, because the two entries have different published keys, **both ports can coexist**. Never assume the child automatically replaces the whole port list; this risks leaving unneeded ports open.
 
-**Nguyên tắc vận hành:** luôn xem `docker compose config` sau merge, nhất là khi template chứa `volumes`, `ports`, `configs`, `secrets`, `network_mode` hoặc bind mount. Tham khảo [Compose Merge Specification](https://docs.docker.com/reference/compose-file/merge/).
+**Operational principle:** always inspect `docker compose config` after merging, especially when templates contain `volumes`, `ports`, `configs`, `secrets`, `network_mode`, or bind mounts. See [Compose Merge Specification](https://docs.docker.com/reference/compose-file/merge/).
 
-## 3. Quan trọng nhất: `extends` không nhập tài nguyên liên quan
+## 3. Most Important Rule: `extends` Does Not Import Related Resources
 
-Xét service mẫu:
+Consider this template service:
 
 ```yaml
-# common.yaml — chỉ là service fragment
+# common.yaml — service fragment only
 services:
   app_base:
     image: alpine:3.20
@@ -252,32 +252,32 @@ services:
         condition: service_healthy
 ```
 
-Khi service `app` kế thừa `app_base`, các **trường tham chiếu** trên có thể trở thành một phần của `app`. Nhưng `extends` **không tự khai báo hoặc nhập**:
+When `app` extends `app_base`, those **reference fields** become part of `app`. However, `extends` **does not automatically declare or import**:
 
 - Top-level `networks.backend`.
 - Top-level `volumes.shared_data`.
 - Top-level `configs.app_settings`.
 - Top-level `secrets.demo_token`.
-- Service `cache` được nhắc trong `depends_on`.
+- The `cache` service referenced in `depends_on`.
 
-Ngay cả nếu `common.yaml` cũng có thêm các definitions khác ở ngoài `services.app_base`, việc dùng `extends` để lấy `app_base` **không đồng nghĩa import nguyên mô hình đó**.
+Even if `common.yaml` also contained those top-level definitions outside `services.app_base`, using `extends` for `app_base` **does not import the rest of that model**.
 
-### 3.1. Bảng kiểm tài nguyên sau kế thừa
+### 3.1. Resource Checklist After Inheritance
 
-| Trường kế thừa | Được sao chép vào cấu hình service con? | Cần bảo đảm riêng |
+| Inherited Field | Copied into Child Service Config? | Must Be Provided Separately |
 | --- | --- | --- |
-| `depends_on: cache` | Quan hệ với `cache`. | Service `cache` phải có trong model cuối; nếu chờ `service_healthy`, cache cần healthcheck. |
-| `networks: [backend]` | Service con tham gia `backend`. | Top-level `networks.backend` hoặc network hợp lệ phải được cung cấp. |
-| `volumes: [shared_data:/data]` | Mount tên logic `shared_data` ở `/data`. | Top-level `volumes.shared_data` và đúng lifecycle dữ liệu. |
-| `secrets: [demo_token]` | Quyền mount secret cho service con. | Top-level `secrets.demo_token`, nguồn secret thật và quyền file. |
-| `configs: [app_settings]` | Quyền mount config cho service con. | Top-level `configs.app_settings`, nguồn config. |
-| `links` hoặc `volumes_from` | Tham chiếu tới service/tài nguyên khác có thể nằm trong cấu hình. | Kiểm tra target service và semantics của công cụ/runtime. |
-| `network_mode: service:sidecar` | Tham chiếu network namespace service khác. | Service `sidecar` hiện diện và cơ chế chia sẻ tương thích. |
-| `pid: service:...` hoặc `ipc: service:...` | Tham chiếu namespace của service khác. | Service được tham chiếu phải có trong project; đánh giá rủi ro cô lập. |
+| `depends_on: cache` | Dependency relation on `cache`. | Service `cache` must exist in the final model; if waiting for `service_healthy`, `cache` needs a healthcheck. |
+| `networks: [backend]` | Child service joins `backend`. | Top-level `networks.backend` or a valid network must be provided. |
+| `volumes: [shared_data:/data]` | Logical volume mount `shared_data` at `/data`. | Top-level `volumes.shared_data` and proper data lifecycle management. |
+| `secrets: [demo_token]` | Secret mount grant for child service. | Top-level `secrets.demo_token`, real secret source, and file permissions. |
+| `configs: [app_settings]` | Config mount grant for child service. | Top-level `configs.app_settings` and config source. |
+| `links` or `volumes_from` | References to other services/resources may remain in config. | Verify target services and tool/runtime semantics. |
+| `network_mode: service:sidecar` | References another service's network namespace. | Service `sidecar` must exist and share mode must be compatible. |
+| `pid: service:...` or `ipc: service:...` | References another service's namespace. | Referenced service must exist in the project; evaluate isolation risks. |
 
-Việc có **tên** tài nguyên trong cấu hình service không đồng nghĩa Compose đã có **định nghĩa** tài nguyên đó. Nếu thiếu, `docker compose config --quiet` thường sẽ báo lỗi mô hình tham chiếu không hợp lệ.
+Having a resource **name** inside a service configuration does not mean Compose has the **definition** of that resource. If missing, `docker compose config --quiet` usually fails with an invalid-reference error.
 
-### 3.2. Ví dụ sai: model cuối thiếu resource
+### 3.2. Broken Example: Final Model Missing Resources
 
 `compose.yaml`:
 
@@ -289,28 +289,28 @@ services:
       service: app_base
 ```
 
-Giả sử `common.yaml` chứa mẫu `app_base` tham chiếu tới `backend`, `shared_data`, `demo_token`, `app_settings` và `cache` như ở trên. Khi chạy:
+Suppose `common.yaml` holds `app_base` referencing `backend`, `shared_data`, `demo_token`, `app_settings`, and `cache` as above. Running:
 
 ```bash
 docker compose config --quiet
 ```
 
-Compose có thể từ chối mô hình vì service `cache` chưa được khai báo hoặc top-level resources còn thiếu. Không giải quyết lỗi bằng cách xóa hết security/secret/dependency bắt buộc chỉ để YAML qua validation; phải khai báo đúng resource trong model chính.
+causes Compose to reject the model because `cache` is undeclared or top-level resources are missing. Never fix this error by stripping out required security, secret, or dependency fields just to pass YAML validation; declare the required resources properly in the main model.
 
-### 3.3. Bài học về biên trách nhiệm
+### 3.3. Lesson on Responsibility Boundaries
 
-| Lớp | Compose làm được | Điều vẫn phải kiểm tra |
+| Layer | What Compose Handles | What You Still Must Verify |
 | --- | --- | --- |
-| **Kế thừa service** | Ghép thuộc tính từ `app_base` sang `app`. | Service có thừa port, quyền, mount hoặc biến không cần thiết không? |
-| **Định nghĩa tài nguyên** | Nhận top-level `volumes`, `networks`, `configs`, `secrets` và services trong mô hình chính. | Tham chiếu tới đúng tài nguyên và đúng môi trường không? |
-| **Tạo runtime** | Tạo container/network/volume, mount config/secret theo cấu hình hỗ trợ. | File, quyền, image, Docker context có sẵn không? |
-| **Ứng dụng** | Có thể chờ dependency healthy khi `depends_on` yêu cầu. | Ứng dụng có đọc secret, kết nối Redis, retry sau outage và lưu dữ liệu đúng không? |
+| **Service inheritance** | Merges properties from `app_base` onto `app`. | Does the service inherit unneeded ports, privileges, mounts, or variables? |
+| **Resource definitions** | Reads top-level `volumes`, `networks`, `configs`, `secrets`, and services in main model. | Do references point to the right resources and right environment? |
+| **Runtime creation** | Creates containers/networks/volumes and mounts configs/secrets as configured. | Are files, permissions, images, and Docker context available? |
+| **Application** | Can wait for healthy dependencies when `depends_on` specifies it. | Does the app read secrets, connect to Redis, retry outages, and persist data properly? |
 
-`docker compose config` kiểm tra mô hình, **không chứng minh** mọi thao tác runtime đều hoạt động được.
+`docker compose config` validates the model; **it does not prove** runtime operations will succeed.
 
-### 3.4. Tài nguyên `external`: khai báo không đồng nghĩa Docker sẽ tạo
+### 3.4. `external` Resources: Declaring Them Does Not Make Docker Create Them
 
-Nếu mô hình chính khai báo một volume hoặc network là `external: true`, Compose hiểu rằng tài nguyên đã được chuẩn bị và quản lý **bên ngoài project**. Ví dụ độc lập với lab phía dưới:
+If the main model declares a volume or network as `external: true`, Compose expects that resource to be provisioned and managed **outside the project**. Standalone example independent of the lab below:
 
 ```yaml
 volumes:
@@ -319,19 +319,19 @@ volumes:
     name: organization-shared-data
 ```
 
-Với trường hợp này, `extends` vẫn chỉ kế thừa mount `shared_data:/data`; định nghĩa `volumes.shared_data` phải nằm trong model chính, và **volume vật lý `organization-shared-data` phải tồn tại trên Docker daemon đích**. Compose không tự tạo external volume bị thiếu. Tương tự, `networks.backend.external: true` yêu cầu network đã được cấp trước. `docker compose config --quiet` có thể kiểm tra cú pháp và tham chiếu, nhưng không thay thế kiểm tra sự tồn tại, quyền sử dụng và nội dung dữ liệu của external resource khi runtime.
+Here, `extends` still only inherits the `shared_data:/data` mount; `volumes.shared_data` must be declared in the main model, and the **physical volume `organization-shared-data` must already exist on the target Docker daemon**. Compose does not auto-create missing external volumes. Likewise, `networks.backend.external: true` requires the network to exist beforehand. `docker compose config --quiet` checks syntax and references, not whether external resources exist, are accessible, or contain valid data at runtime.
 
-**Không đổi volume lab thành `external: true`** nếu chưa tự chuẩn bị tài nguyên tương ứng. External volume không bị Compose tự xóa qua `docker compose down -v`, nhưng vẫn cần backup và quy trình quản trị riêng.
+**Do not change lab volumes to `external: true`** unless you provision the matching resource manually. External volumes are not deleted by `docker compose down -v`, yet they still require backups and separate administration.
 
-## 4. Bài thực hành: mẫu có đủ dependency, network, volume, config và secret
+## 4. Lab: Template with Dependencies, Network, Volume, Config, and Secret
 
-Bài lab có chủ đích sử dụng `extends` trên một service fragment **có nhiều tham chiếu** để chứng minh trách nhiệm khai báo resource ở project chính. Sử dụng Alpine + Redis, không có mật khẩu thật và không publish cổng Redis ra host.
+This lab intentionally uses `extends` on a service fragment **with multiple references** to demonstrate the main project's responsibility for declaring resources. It uses Alpine + Redis, with no real passwords and no Redis port published to the host.
 
-### 4.1. Chuẩn bị
+### 4.1. Preparation
 
-Điều kiện: Docker Engine hoặc Docker Desktop đang chạy Linux containers, có Compose plugin và có thể tải `alpine:3.20` và `redis:7-alpine`.
+Prerequisites: running Docker Engine or Docker Desktop using Linux containers, Compose plugin installed, and ability to pull `alpine:3.20` and `redis:7-alpine`.
 
-Tạo cấu trúc:
+Create the layout:
 
 ```text
 compose-extends-lab/
@@ -343,9 +343,9 @@ compose-extends-lab/
     └── demo-token.txt
 ```
 
-Các file lab chỉ có dữ liệu giả, không dùng repository production hoặc credential thật. File `common.yaml` nằm cùng thư mục chính để loại bỏ sự mơ hồ về đường dẫn tương đối.
+Lab files use dummy data only—never production repositories or real credentials. `common.yaml` sits in the same main directory to avoid relative-path ambiguity.
 
-### 4.2. File mẫu `common.yaml`
+### 4.2. Template File `common.yaml`
 
 ```yaml
 services:
@@ -370,9 +370,9 @@ services:
         condition: service_healthy
 ```
 
-Mẫu chỉ chứa **service `app_base`**, không phải stack có thể chạy độc lập. Nó tham chiếu tên network `backend`, named volume `shared_data`, config `app_settings`, secret `demo_token` và dependency `cache`, nhưng chưa định nghĩa các tài nguyên tương ứng.
+The template contains **only the `app_base` service**, not a standalone runnable stack. It references network `backend`, named volume `shared_data`, config `app_settings`, secret `demo_token`, and dependency `cache`, without defining any of those resources.
 
-### 4.3. File chính `compose.yaml`
+### 4.3. Main File `compose.yaml`
 
 ```yaml
 name: compose-extends-lab
@@ -422,18 +422,18 @@ secrets:
     file: ./secrets/demo-token.txt
 ```
 
-**Từng tài nguyên đã được khai báo rõ:**
+**Every resource is explicitly declared:**
 
-1. Service `cache` tồn tại và có Redis healthcheck; `depends_on.cache.condition: service_healthy` được kế thừa.
-2. Top-level `networks.backend` để `app` và `cache` có thể cùng tham gia network.
-3. Top-level `volumes.shared_data` để mount vào `/data` cho `app`.
-4. Top-level `configs.app_settings` từ file `config/settings.ini`.
-5. Top-level `secrets.demo_token` từ file `secrets/demo-token.txt`.
-6. Service `app` ghi đè `APP_MODE=integration`; `LOG_LEVEL=info` vẫn kế thừa từ mẫu.
+1. Service `cache` exists with a Redis healthcheck; `depends_on.cache.condition: service_healthy` is inherited.
+2. Top-level `networks.backend` lets `app` and `cache` share the network.
+3. Top-level `volumes.shared_data` provides the volume mounted at `/data` on `app`.
+4. Top-level `configs.app_settings` loads from `config/settings.ini`.
+5. Top-level `secrets.demo_token` loads from `secrets/demo-token.txt`.
+6. Service `app` overrides `APP_MODE=integration`; `LOG_LEVEL=info` stays inherited from the template.
 
-**Dấu `$$` trong command:** trong YAML, `$${APP_MODE}` ngăn Compose nội suy trên máy gọi CLI và giữ biểu thức `${APP_MODE}` cho shell chạy **trong container**. Đây là cách quan sát biến môi trường runtime thay vì giá trị shell trên host.
+**Using `$$` in `command`:** inside YAML, `$${APP_MODE}` stops Compose from interpolating on the CLI host and passes `${APP_MODE}` through to the shell running **inside the container**. This lets us observe container runtime variables rather than host shell values.
 
-### 4.4. File config và secret thử nghiệm
+### 4.4. Test Config and Secret Files
 
 `config/settings.ini`:
 
@@ -449,11 +449,11 @@ feature_enabled = false
 demo-only-not-a-real-token
 ```
 
-Đây là **chuỗi demo công khai**, không phải token thật. Trong dự án thực, secret phải được cấp từ nguồn có kiểm soát, không commit, không đưa vào Docker build context và không in nội dung ra log/CI artifact.
+This is a **public demo string**, not a real token. In real projects, secrets must come from controlled sources, never be committed, never enter Docker build contexts, and never be printed to logs or CI artifacts.
 
-### 4.5. Bước 1 — Kiểm tra tĩnh trước `up`
+### 4.5. Step 1 — Static Validation Before `up`
 
-Đứng tại `compose-extends-lab`:
+From inside `compose-extends-lab`:
 
 ```bash
 docker compose version
@@ -463,39 +463,39 @@ docker compose config --services
 docker compose config --volumes
 ```
 
-Kỳ vọng:
+Expected results:
 
-| Kiểm tra | Kết quả dự kiến |
+| Check | Expected Result |
 | --- | --- |
-| `config --quiet` | Thành công nếu các file nguồn, YAML và tham chiếu hợp lệ. |
-| `config --services` | Có `app`, `cache`, **không có `app_base`**. |
-| `config --volumes` | Có `shared_data`. |
+| `config --quiet` | Succeeds if source files, YAML, and references are valid. |
+| `config --services` | Contains `app`, `cache`, **and NOT `app_base`**. |
+| `config --volumes` | Contains `shared_data`. |
 | `app.environment.APP_MODE` | `integration`. |
 | `app.environment.LOG_LEVEL` | `info`. |
 | `app.environment.CACHE_HOST` | `cache`. |
 | `app.depends_on.cache.condition` | `service_healthy`. |
-| `app.networks` | Có `backend`. |
-| `app.volumes` | Có named volume `shared_data` tại `/data`. |
-| `app.configs` | Có target `/etc/settings.ini`. |
-| `app.secrets` | Có secret `demo_token`. |
+| `app.networks` | Contains `backend`. |
+| `app.volumes` | Contains named volume `shared_data` at `/data`. |
+| `app.configs` | Contains target `/etc/settings.ini`. |
+| `app.secrets` | Contains secret `demo_token`. |
 
-Với lab **không có giá trị nhạy cảm**, có thể xem thêm:
+Because this lab has **no sensitive values**, you can also view:
 
 ```bash
 docker compose config
 ```
 
-Đừng lưu nguyên output cấu hình trong CI khi mô hình thật có biến nội suy, config hoặc secret nhạy cảm. Dùng `config --quiet` cho bước validation thường xuyên.
+Do not save raw full config output in CI when real models contain interpolated variables, configs, or secrets. Use `config --quiet` for routine validation.
 
-### 4.6. Bước 2 — Chứng minh thiếu resource gây lỗi
+### 4.6. Step 2 — Prove Missing Resources Cause Errors
 
-Trên **bản sao riêng của lab**, thử bỏ top-level `networks.backend` trong `compose.yaml` mà không sửa `common.yaml`, rồi chạy `docker compose config --quiet`. Kỳ vọng báo thiếu network dù `app_base` vẫn có `networks: [backend]`.
+On **a separate copy of the lab**, temporarily remove top-level `networks.backend` in `compose.yaml` without editing `common.yaml`, then run `docker compose config --quiet`. Expect a missing-network error even though `app_base` still has `networks: [backend]`.
 
-Thử tương tự với `volumes.shared_data`, `configs.app_settings` hoặc `secrets.demo_token`. Khi bỏ service `cache`, `depends_on.cache` của `app` có thể khiến mô hình không hợp lệ.
+Repeat with `volumes.shared_data`, `configs.app_settings`, or `secrets.demo_token`. Removing the `cache` service will make `app`'s `depends_on.cache` fail validation too.
 
-Các phép thử này là lỗi **cố ý** để hiểu giới hạn `extends`. Đừng xóa resource trên project đang có dữ liệu. Khôi phục model hoàn chỉnh trước khi gọi `up`.
+These are **intentional** errors to demonstrate `extends`'s boundaries. Never delete resources in projects holding real data. Restore the full model before running `up`.
 
-### 4.7. Bước 3 — Khởi chạy và kiểm tra runtime
+### 4.7. Step 3 — Start and Verify Runtime
 
 ```bash
 docker compose up -d
@@ -504,17 +504,17 @@ docker compose logs --tail=30 app
 docker compose logs --tail=30 cache
 ```
 
-Sau khi Redis healthy, Compose có thể start `app`. `app` kiểm tra khả năng đọc secret/config và thư mục data, sau đó in thông điệp:
+Once Redis is healthy, Compose starts `app`. `app` checks that the secret, config, and `/data` directory are readable, then prints:
 
 ```text
 app-ready:integration:info
 ```
 
-Lệnh `sleep 600` giữ container hoạt động để bạn dùng `exec` quan sát. Khi khoảng ngủ kết thúc, container thoát bình thường; đây **không phải** ví dụ daemon production.
+`sleep 600` keeps the container alive so you can inspect it with `exec`. When the sleep ends, the container exits normally; this is **not** a production daemon pattern.
 
-Nếu `app` thoát mã `10`, `11` hoặc `12`, xem lại đường dẫn secret, config hoặc volume theo điều kiện tương ứng, không vội kết luận kế thừa sai.
+If `app` exits with code `10`, `11`, or `12`, check the secret, config, or volume paths respectively rather than jumping to conclusions about inheritance.
 
-### 4.8. Bước 4 — Xác minh các mount mà không in bí mật
+### 4.8. Step 4 — Verify Mounts Without Printing Secrets
 
 ```bash
 docker compose exec app sh -c 'test -f /run/secrets/demo_token && echo secret-mounted'
@@ -524,7 +524,7 @@ docker compose exec app sh -c 'printf "mode=%s level=%s\n" "$APP_MODE" "$LOG_LEV
 docker compose exec cache redis-cli ping
 ```
 
-Kỳ vọng các dòng:
+Expected lines:
 
 ```text
 secret-mounted
@@ -534,21 +534,21 @@ mode=integration level=info
 PONG
 ```
 
-Đây là kiểm tra đường dẫn và biến **không nhạy cảm**, không in giá trị secret. Tồn tại một file secret không tự chứng minh ứng dụng biết sử dụng nó, cũng như lệnh `PING` chưa chứng minh mọi truy vấn nghiệp vụ Redis thành công.
+These checks test paths and **non-sensitive** variables without printing secret values. Having a secret file present does not prove the app knows how to use it, just as `PING` does not prove all Redis business queries succeed.
 
-### 4.9. Bước 5 — Dọn lab
+### 4.9. Step 5 — Clean Up the Lab
 
 ```bash
 docker compose down
 ```
 
-`down` mặc định giữ named volume `shared_data`. Chỉ dùng `down -v` nếu bạn đã xác nhận toàn bộ dữ liệu trong volume **thật sự có thể xóa** và chọn đúng project/context. Không đem thói quen này sang database test có dữ liệu cần giữ.
+`down` keeps the named volume `shared_data` by default. Only run `down -v` once you have verified all data in the volume **can truly be deleted** and that you have targeted the right project and context. Never bring that habit to test databases holding data you need to keep.
 
-## 5. Đường dẫn và phạm vi tham chiếu file
+## 5. Paths and File Reference Scope
 
-### 5.1. Vị trí của `extends.file`
+### 5.1. Location of `extends.file`
 
-Ví dụ:
+Example:
 
 ```text
 repository/
@@ -568,11 +568,11 @@ services:
       service: api_base
 ```
 
-Theo Compose Specification, `extends.file` dạng tương đối được xác định trong quan hệ với **Compose file chính**. Nếu chuyển file template sang đường dẫn khác, lệnh có thể lỗi không tìm thấy file hoặc không tìm thấy service mẫu.
+Under the Compose Specification, a relative `extends.file` is resolved relative to the **main Compose file**. Moving the template file elsewhere can break file or service lookup.
 
-### 5.2. Đường dẫn bên trong file mẫu cần kiểm tra riêng
+### 5.2. Paths Inside the Template File Require Separate Checking
 
-Giả sử `templates/services.yaml` có:
+Suppose `templates/services.yaml` contains:
 
 ```yaml
 services:
@@ -582,34 +582,34 @@ services:
       - ./runtime.env
 ```
 
-Tài liệu Docker mô tả đường dẫn tương đối của các thuộc tính được kế thừa có thể được điều chỉnh để vẫn trỏ tới nguồn tương ứng khi template ở thư mục khác. Đồng thời, với **merge bằng nhiều `-f`**, quy tắc đường dẫn gắn với file cơ sở đầu tiên.
+Docker docs describe that relative paths for inherited attributes can be adjusted so they continue pointing to the corresponding source when templates live in another directory. Meanwhile, when **merging via multiple `-f` flags**, relative path resolution ties to the first base file.
 
-Để tránh suy đoán sai giữa hai cơ chế, hãy chạy:
+To avoid guessing wrong between the two mechanisms, run:
 
 ```bash
 docker compose -f compose.yaml config
 ```
 
-Rồi kiểm tra đường dẫn đã resolve trong mô hình, xác minh file có tồn tại và có thể truy cập trên môi trường daemon đích. Tránh đường dẫn tuyệt đối gắn với home directory của một người phát triển.
+and inspect the resolved paths in the model, confirming files exist and are accessible on the target daemon host. Avoid absolute paths tied to one developer's home directory.
 
-### 5.3. Remote Docker daemon khác laptop chạy CLI
+### 5.3. Remote Docker Daemon Differs from the Laptop Running CLI
 
-Trong Docker Desktop, source file có thể được chia sẻ qua VM của Desktop. Với remote Docker context, daemon có thể chạy trên máy khác, nên **bind mount host path** phải có ý nghĩa trên máy chạy daemon chứ không tự được copy từ laptop.
+Under Docker Desktop, source files can be shared into Desktop's VM. With a remote Docker context, the daemon may run on another machine, so **bind mount host paths** must make sense on the daemon machine rather than being copied automatically from your laptop.
 
-`docker compose config --quiet` hợp lệ **không chứng minh** remote daemon mount được source file hay secret đúng quyền. Với CI, xác định runner/daemon, file provisioning và Docker context trước khi `up`.
+A passing `docker compose config --quiet` **does not prove** a remote daemon can mount source files or read secrets with valid permissions. For CI, verify runner/daemon topology, file provisioning, and Docker context before `up`.
 
-## 6. `extends` khác `-f`, `include` và YAML anchor thế nào?
+## 6. How `extends` Differs from `-f`, `include`, and YAML Anchors
 
-| Cơ chế | Tái sử dụng đơn vị nào? | Tác động tới top-level resources/service |
+| Mechanism | What Unit Does It Reuse? | Impact on Top-Level Resources/Services |
 | --- | --- | --- |
-| **`extends`** | Thuộc tính của **một service mẫu**. | **Không tự nhập** dependencies/resources được tham chiếu. |
-| **`docker compose -f base.yaml -f ci.yaml`** | Toàn bộ các file được ghép theo thứ tự. | Có thể thêm/merge service và top-level definitions từ các file được chọn. |
-| **`include`** | Một mô hình Compose khác có project directory riêng. | Copy definitions từ model được include; xung đột tên có cảnh báo/xử lý theo quy tắc include. |
-| **YAML anchors và `x-`** | Fragment YAML trong cùng tài liệu. | Là cách tái sử dụng cấu trúc YAML; không tự tạo dependency runtime hoặc nhập file khác. |
+| **`extends`** | Properties of **one template service**. | **Does not import** referenced dependencies/resources. |
+| **`docker compose -f base.yaml -f ci.yaml`** | Entire files merged in order. | Can add/merge services and top-level definitions across selected files. |
+| **`include`** | Another Compose model with its own project directory. | Copies definitions from included model; name collisions emit warnings/errors per include rules. |
+| **YAML anchors and `x-`** | YAML fragments within the same document. | Reuses YAML structure only; creates no runtime dependencies or cross-file imports. |
 
-### 6.1. Khi nào nên dùng `extends`?
+### 6.1. When Is `extends` Appropriate?
 
-Khi API và worker dùng cùng image hoặc nhiều runtime options nhưng có command khác nhau:
+When API and worker share the same image or many runtime options yet run different commands:
 
 ```yaml
 # common.yaml
@@ -637,23 +637,23 @@ services:
     command: ["/app/worker"]
 ```
 
-Đây là cấu hình **khái niệm**, không thể chạy nếu chưa có image và executable tương ứng. Nếu cả hai cần service `cache`, bạn còn phải khai báo nó trong project chính.
+This is a **conceptual** configuration—not runnable without the image and executables. If both services need `cache`, you must also declare `cache` in the main project.
 
-### 6.2. Khi nào `-f` phù hợp hơn?
+### 6.2. When Is `-f` More Suitable?
 
-Khi cần base + override cho dev/CI:
+When you need base + overrides for dev/CI:
 
 ```bash
 docker compose -f compose.yaml -f compose.ci.yaml config
 ```
 
-Các file được merge **theo thứ tự**, file sau có thể ghi đè hoặc bổ sung. Cần chú ý sequence có thể được append chứ không phải thay toàn bộ, đặc biệt `ports` và một số mounts.
+Files merge **in order**, allowing later files to override or add. Remember that sequences can append rather than replace whole lists, especially `ports` and mounts.
 
-`-f` thích hợp khi yêu cầu thêm service CI, đổi port và môi trường ở cấp mô hình, không chỉ kế thừa thuộc tính một service.
+`-f` fits when you want to add CI services or alter ports and environment at the model level rather than inheriting a single service's properties.
 
-### 6.3. Khi nào dùng `include`?
+### 6.3. When to Use `include`
 
-Nếu muốn nhập **cả sub-project database** bao gồm PostgreSQL service, network, volume, config và secret, `extends` không đủ. `include` có thể là lựa chọn vì nó tải một Compose model và copy các definitions vào model lớn hơn.
+If you want to import **an entire database sub-project**—including PostgreSQL service, network, volume, config, and secret—`extends` is not enough. `include` is designed for loading a Compose model and copying its definitions into a larger model.
 
 ```yaml
 include:
@@ -664,9 +664,9 @@ services:
     image: example/api:1.0
 ```
 
-File module và image là minh họa. Docker Docs yêu cầu Compose CLI hỗ trợ `include` (tính năng được bổ sung từ **2.20.3**); không dùng tính năng này nếu công cụ triển khai đích không hỗ trợ.
+Module file and image are illustrative. Docker Docs note that `include` requires a supporting Compose CLI (**2.20.3** and later); do not use it if your target deployment tool lacks support.
 
-### 6.4. YAML anchor: tái sử dụng fragment trong cùng tài liệu
+### 6.4. YAML Anchors: Reusing Fragments Within One Document
 
 ```yaml
 x-common-env: &common-env
@@ -687,22 +687,22 @@ services:
       ROLE: worker
 ```
 
-Anchor `&common-env` và alias `*common-env` chỉ là cơ chế YAML trong cùng tài liệu; không phải cách tham chiếu xuyên file Compose tùy ý. `x-` là namespace extension thường dùng để giữ fragment.
+Anchor `&common-env` and alias `*common-env` are YAML mechanisms inside a single document, not cross-file Compose references. `x-` is an extension namespace commonly used to hold fragments.
 
-### 6.5. Không dùng `extends` với `docker stack deploy`
+### 6.5. Do Not Use `extends` with `docker stack deploy`
 
-Theo Docker Docs, `extends` **không được hỗ trợ khi dùng `docker stack deploy`**. Bài này nói về Docker Compose CLI `docker compose`. Nếu môi trường production sử dụng Swarm stack, phải chọn mô hình cấu hình và công cụ phù hợp thay vì mong tệp Compose hoạt động giống hệt.
+According to Docker Docs, `extends` **is not supported with `docker stack deploy`**. This lesson covers the Docker Compose CLI `docker compose`. If production uses Swarm stacks, choose an appropriate deployment configuration model and tool rather than expecting Compose files to behave identically.
 
-## 7. Tài nguyên kế thừa cũng là một vấn đề bảo mật
+## 7. Inherited Resources Are Also a Security Concern
 
-Khi sửa `common.yaml`, thay đổi có thể lan sang mọi service kế thừa nó.
+When you edit `common.yaml`, changes propagate to every service extending it.
 
-### 7.1. Đừng đặt mọi quyền vào một template “chung”
+### 7.1. Never Put Elevated Privileges into a "Shared" Template
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ```yaml
-# Chỉ minh họa thiết kế KHÔNG nên dùng cho template chung
+# Illustrates a design NOT to use for shared templates
 services:
   app_base:
     image: alpine:3.20
@@ -713,47 +713,47 @@ services:
       - production_token
 ```
 
-Nếu `api` và `worker` đều kế thừa mẫu, cả hai có thể thừa hưởng cấu hình cấp quyền rộng hoặc file nhạy cảm không cần thiết. Đừng chỉ kiểm tra `config --quiet` rồi kết luận an toàn: nó chủ yếu đánh giá mô hình hợp lệ, không đánh giá toàn bộ security posture.
+If both `api` and `worker` extend this template, both inherit wide privileges or sensitive files they do not need. Never rely solely on `config --quiet` to call a config safe: it checks model validity, not security posture.
 
-Nên tách:
+Instead, separate:
 
-- Template runtime **không nhạy cảm**: image, log level, resource defaults.
-- Mount/secret/port theo nhu cầu của **từng service cụ thể**.
-- Network/volume dùng chung nếu có thiết kế rõ về owner, quyền và data lifecycle.
-- Kiểm tra diff của model cuối cho mỗi service khi cập nhật template.
+- **Non-sensitive** runtime templates: image, log level, resource defaults.
+- Mounts, secrets, and ports tailored to **each specific service**.
+- Shared networks/volumes only with clear ownership, permissions, and data lifecycles.
+- Diff reviews of the final model for every affected service whenever templates change.
 
-### 7.2. Cẩn thận với volumes và ports
+### 7.2. Watch Out for `volumes` and `ports`
 
-Một named volume chứa dữ liệu database không nên được kế thừa vô tình bởi hai database instance độc lập: nhiều tiến trình cùng ghi một data directory có thể gây **hỏng dữ liệu**.
+A named volume holding database data must never be accidentally inherited by two independent database instances: multiple processes writing to the same data directory can cause **data corruption**.
 
-`ports` được merge theo khóa duy nhất. Khi mẫu publish `0.0.0.0:8080:80`, service con có thể giữ port đó dù tác giả chỉ muốn publish cổng riêng của service con. Với local dev, bind `127.0.0.1` khi chỉ cần host truy cập, đồng thời review mô hình cuối và host firewall.
+`ports` merges by unique key. When a template publishes `0.0.0.0:8080:80`, a child service can retain that port even if the author only intended to publish the child's own port. For local dev, bind `127.0.0.1` when only host access is needed, and review both the final model and host firewall.
 
-### 7.3. Bảo vệ secret và config
+### 7.3. Protect Secrets and Configs
 
-Một file mẫu từ nguồn khác có thể tham chiếu `env_file`, `secrets.file`, `configs.file` hoặc bind mount host path. Các đường dẫn này có thể khiến Compose đọc file trên máy host và cấp dữ liệu vào container. Trước khi chạy `up`, hãy đánh giá:
+A template from another source might reference `env_file`, `secrets.file`, `configs.file`, or host bind mounts. Those paths make Compose read files from the host and pass data into containers. Before running `up`, evaluate:
 
-- File nào được đọc?
-- Service nào nhận file/biến đó?
-- Đường dẫn có thể trỏ vào tài liệu cá nhân hoặc secret do người khác cấp không?
-- Output `docker compose config` có thể làm lộ dữ liệu nhạy cảm khi chia sẻ không?
-- Có service nào được phép truy cập Docker socket, host network hay quyền đặc biệt không?
+- Which files are read?
+- Which services receive those files/variables?
+- Could paths point to personal documents or secrets provided by someone else?
+- Could `docker compose config` output expose sensitive data if shared?
+- Does any service gain access to the Docker socket, host network, or elevated privileges?
 
-Đừng đưa token thật vào YAML, dùng file mẫu có giá trị công khai cho lab và secret manager/CI secret store cho môi trường thật.
+Never store real tokens in YAML; use public dummy values in labs and secret managers/CI secret stores in real environments.
 
-## 8. Quy trình kiểm tra trước khi chạy và trong CI
+## 8. Pre-Run and CI Verification Workflow
 
-Một quy trình DevOps thực tế nên có:
+A practical DevOps workflow should follow these steps:
 
-1. **Khóa đầu vào:** chọn đúng main Compose file, template file, các override `-f`, `--env-file`, project name và Docker context.
-2. **Kiểm tra tĩnh:** dùng `docker compose ... config --quiet` để bắt lỗi cấu trúc, vòng kế thừa, tham chiếu và nguồn file mà Compose kiểm tra được.
-3. **Kiểm tra services:** `config --services` xem service mẫu có vô tình được đưa vào model như container chạy thực không.
-4. **Kiểm tra network/volume:** xem top-level definitions và mounts thực tế sau kế thừa; không coi tên trong template là resource đã được tạo.
-5. **Kiểm tra config/secret:** cấp nguồn file đúng quyền, đúng service; không đưa nội dung bí mật vào log.
-6. **Kiểm tra security:** review `ports`, `privileged`, `cap_add`, `network_mode`, bind mounts, `secrets` và image cuối.
-7. **Kiểm thử runtime:** chạy trên môi trường thử nghiệm, xem `ps`/healthcheck/logs và kiểm tra kết nối service, config/secret file, data persistence.
-8. **Dọn đúng project:** dùng cùng `-f`, `-p`, Docker context; không dùng `down -v` trên volume có dữ liệu cần giữ.
+1. **Lock inputs:** pick the main Compose file, template file, `-f` overrides, `--env-file`, project name, and Docker context.
+2. **Static check:** run `docker compose ... config --quiet` to catch syntax errors, circular inheritance, invalid references, and missing source files detectable by Compose.
+3. **Inspect services:** `config --services` to ensure template services were not accidentally included as running containers.
+4. **Inspect networks/volumes:** check top-level definitions and actual mounts after inheritance; never mistake a name in a template for an already-created resource.
+5. **Inspect configs/secrets:** verify source files, permissions, and per-service grants; keep secret contents out of logs.
+6. **Security review:** review `ports`, `privileged`, `cap_add`, `network_mode`, bind mounts, `secrets`, and final images.
+7. **Runtime testing:** start in a test environment, check `ps`/healthchecks/logs, and test service connectivity, config/secret files, and data persistence.
+8. **Clean up the right project:** use matching `-f`, `-p`, and Docker context; never run `down -v` on volumes holding data to preserve.
 
-Ví dụ lệnh CI **khi các file đó đã tồn tại**:
+Example CI commands **when those files already exist**:
 
 ```bash
 docker compose \
@@ -771,35 +771,35 @@ docker compose \
   config --services
 ```
 
-Nếu pipeline dùng `up`, cần dùng **đúng bộ file và nguồn biến đã validation**. Không kiểm tra một cấu hình rồi chạy một bộ file khác.
+If the pipeline runs `up`, use **the exact same file set and variable source that were validated**. Never validate one configuration and deploy a different file set.
 
-**Nội suy:** Các giá trị như `image: "example/app:${IMAGE_TAG:-dev}"` được Compose nội suy dựa trên shell/`.env`/`--env-file`; với nhiều Compose files, nội suy diễn ra theo từng file trước khi merge. Luôn xem mô hình sau resolve bằng đúng môi trường của CI.
+**Interpolation:** expressions like `image: "example/app:${IMAGE_TAG:-dev}"` are interpolated by Compose from shell/`.env`/`--env-file`; with multiple Compose files, interpolation occurs per file before merging. Always inspect the resolved model using the exact CI environment.
 
-## 9. Những lỗi thường gặp
+## 9. Common Errors
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| Không tìm thấy `extends.file` | Đường dẫn sai hoặc file bị di chuyển. | Kiểm tra main file và template path, chạy `config --quiet`. |
-| Không tìm thấy `extends.service` | Tên `app_base` không tồn tại trong file mẫu. | Kiểm tra tên chính xác dưới `services` của template. |
-| `Circular reference` | `A extends B` và `B extends A` trực tiếp/gián tiếp. | Tổ chức lại chuỗi kế thừa một chiều. |
-| `app_base` xuất hiện trong `config --services` | Template được định nghĩa trong file chính hoặc file template được ghép bằng `-f`. | Tách template ra file chỉ được tham chiếu bằng `extends.file` nếu không muốn chạy nó. |
-| `undefined network backend` | Service con kế thừa network nhưng project thiếu top-level khai báo. | Bổ sung `networks.backend` trong model chính. |
-| `undefined volume shared_data` | Có mount named volume nhưng không có top-level `volumes`. | Khai báo volume đúng và kiểm tra target dữ liệu. |
-| Secret/config chưa được khai báo | Service con kế thừa `secrets`/`configs`, nhưng model thiếu definitions. | Bổ sung top-level resource và chuẩn bị file nguồn an toàn. |
-| `depends_on` trỏ tới service thiếu | Template nhắc `cache` nhưng project không khai báo cache. | Bổ sung service cache và healthcheck nếu dùng `service_healthy`. |
-| Port bất ngờ bị publish | `ports` của mẫu và service con được merge chứ không phải luôn thay hết. | Xem model cuối; bỏ port khỏi template nếu không dùng chung. |
-| Lệnh chạy khác dự kiến | `command` bị override, không nối mảng như tưởng. | Kiểm tra `command` trong `config` và runtime logs. |
-| Volume `/data` trỏ nhầm source | Mount của mẫu và con trùng target, con ghi đè source. | Kiểm tra `services.<name>.volumes` và `docker inspect` khi chạy. |
-| File config/secret không mount được trong CI | Source chưa được tạo, sai đường dẫn, runner/daemon khác máy dev. | Provision file đúng job; kiểm tra context, quyền và path. |
-| Model hợp lệ nhưng app không kết nối Redis | Validation không thay smoke test, DNS/network/runtime/logic retry. | Xem `ps`, healthcheck, logs và kiểm thử qua service DNS. |
-| Service kế thừa quyền quá rộng | Template chứa mount Docker socket, `privileged` hoặc token không cần thiết. | Review security diff và tách cấu hình nhạy cảm khỏi mẫu dùng chung. |
-| `docker stack deploy` báo thuộc tính cấm | `extends` không hỗ trợ trên Swarm stack deploy. | Chọn cấu trúc/công cụ triển khai tương thích. |
+| `extends.file` not found | Wrong path or moved file. | Check main file and template path; run `config --quiet`. |
+| `extends.service` not found | `app_base` does not exist in template file. | Verify exact name under `services` in the template. |
+| `Circular reference` | `A extends B` and `B extends A` directly or indirectly. | Refactor into a unidirectional inheritance chain. |
+| `app_base` appears in `config --services` | Template defined in main file or template file was passed via `-f`. | Move template to a separate file referenced only via `extends.file` if it should not run. |
+| `undefined network backend` | Child inherited network, but project lacks top-level declaration. | Add `networks.backend` to the main model. |
+| `undefined volume shared_data` | Service mounts named volume without top-level `volumes` entry. | Declare volume properly and check target data usage. |
+| Undeclared secret/config | Child inherited `secrets`/`configs`, yet main model lacks definitions. | Add top-level resources and provision secure source files. |
+| `depends_on` points to missing service | Template references `cache` not declared in main project. | Add `cache` service and healthcheck if using `service_healthy`. |
+| Unexpected port published | `ports` from template and child merged rather than replacing completely. | Inspect final model; keep ports out of shared templates. |
+| Command behaves unexpectedly | `command` was overridden rather than appended as expected. | Check `command` in `config` and runtime logs. |
+| `/data` volume points to wrong source | Template and child mounts share target; child overrode source. | Inspect `services.<name>.volumes` and `docker inspect` at runtime. |
+| Config/secret file fails to mount in CI | Source not created, wrong path, or runner/daemon differs from dev laptop. | Provision files in the job; check context, permissions, and paths. |
+| Model valid yet app fails to reach Redis | Validation does not replace smoke tests, DNS/network, or retry logic. | Check `ps`, healthcheck, logs, and test over service DNS. |
+| Service inherits overly broad privileges | Template includes Docker socket mount, `privileged`, or unneeded tokens. | Review security diffs and separate sensitive settings from shared templates. |
+| `docker stack deploy` rejects property | `extends` is unsupported in Swarm stack deploy. | Choose a compatible deployment structure/tool. |
 
-## 10. Bài tập tự đánh giá
+## 10. Self-Assessment Exercises
 
-### Câu 1 — Service mẫu có tự chạy không?
+### Question 1 — Does the Template Service Run Automatically?
 
-`compose.yaml` dùng:
+`compose.yaml` uses:
 
 ```yaml
 services:
@@ -809,72 +809,72 @@ services:
       service: app_base
 ```
 
-`common.yaml` chỉ có `services.app_base.image: alpine:3.20`.
+`common.yaml` has only `services.app_base.image: alpine:3.20`.
 
-**Đáp án:** `app_base` không tự được nhập thành service của project chỉ vì `api` kế thừa nó. `docker compose config --services` sẽ chỉ liệt kê những service thực trong model chính, ví dụ `api`.
+**Answer:** `app_base` is not automatically imported as a project service just because `api` extends it. `docker compose config --services` lists only actual services in the main model, such as `api`.
 
-### Câu 2 — Mapping merge
+### Question 2 — Mapping Merge
 
-Mẫu đặt `LOG_LEVEL=info`, `APP_MODE=base`; service con chỉ đặt `APP_MODE=ci`.
+Template sets `LOG_LEVEL=info`, `APP_MODE=base`; child sets only `APP_MODE=ci`.
 
-**Đáp án:** Service con có `LOG_LEVEL=info` và `APP_MODE=ci`. Những khóa mapping không bị ghi đè vẫn được giữ.
+**Answer:** Child gets `LOG_LEVEL=info` and `APP_MODE=ci`. Un-overridden mapping keys are preserved.
 
-### Câu 3 — Command có được nối không?
+### Question 3 — Does `command` Concatenate?
 
-Mẫu: `command: ["echo", "base"]`. Con: `command: ["echo", "child"]`.
+Template: `command: ["echo", "base"]`. Child: `command: ["echo", "child"]`.
 
-**Đáp án:** Con có command `["echo", "child"]`, không phải mảng bốn phần tử.
+**Answer:** Child gets `["echo", "child"]`, not a four-element array.
 
-### Câu 4 — Named volume có cùng mount target
+### Question 4 — Named Volumes with the Same Mount Target
 
-Mẫu mount `old_data:/data`, con mount `new_data:/data`.
+Template mounts `old_data:/data`; child mounts `new_data:/data`.
 
-**Đáp án:** Mount `/data` được merge theo target và dùng source `new_data`. Top-level `volumes.new_data` phải có trong model cuối nếu đây là named volume.
+**Answer:** The `/data` mount merges by target and uses `new_data`. Top-level `volumes.new_data` must exist in the final model if it is a named volume.
 
-### Câu 5 — `depends_on` có tạo dependency không?
+### Question 5 — Does `depends_on` Create the Dependency Service?
 
-Mẫu có `depends_on.cache.condition: service_healthy`. File chính kế thừa mẫu nhưng không định nghĩa `cache`.
+Template has `depends_on.cache.condition: service_healthy`. Main file extends the template without defining `cache`.
 
-**Đáp án:** Không. `extends` chỉ mang quan hệ tham chiếu; service `cache` phải được khai báo trong project. Nếu đợi healthy, cache phải có healthcheck phù hợp.
+**Answer:** No. `extends` only carries the reference; `cache` must be declared in the main project. When waiting for healthy status, `cache` also needs an appropriate healthcheck.
 
-### Câu 6 — Có secret trong mẫu là đủ chưa?
+### Question 6 — Is Having `secrets` in the Template Enough?
 
-Mẫu có `secrets: [api_token]` và file chính chỉ dùng `extends`.
+Template has `secrets: [api_token]` and main file only uses `extends`.
 
-**Đáp án:** Chưa đủ. File chính phải cung cấp top-level `secrets.api_token`, nguồn credential có kiểm soát và service phải được cấp quyền theo mô hình. Không dùng secret thật trong bài lab hoặc commit YAML/`.env` chứa token.
+**Answer:** Not enough. The main file must provide top-level `secrets.api_token`, a controlled credential source, and appropriate service grants in the model. Never use real secrets in labs or commit YAML/`.env` files containing tokens.
 
-### Câu 7 — Nên chọn `extends` hay `include`?
+### Question 7 — `extends` vs. `include`?
 
-Nhóm muốn tái sử dụng một template app cho web/worker và **nhập toàn bộ module database** gồm service, network và volume.
+A team wants to reuse an app template for web/worker and **import an entire database module** including service, network, and volume.
 
-**Đáp án:** Dùng `extends` cho template service app; cân nhắc `include` hoặc ghép `-f` khi cần nhập cả module database. `extends` không tự mang mọi resource liên quan vào project.
+**Answer:** Use `extends` for the app service template; consider `include` or `-f` merging to import the entire database module. `extends` does not automatically bring related resources into the project.
 
-### Câu 8 — Lỗi security lan từ mẫu
+### Question 8 — Security Bug Propagating from Template
 
-Template chung được sửa để thêm `privileged: true` và mount `/var/run/docker.sock`, các service con không chỉnh gì.
+A shared template is edited to add `privileged: true` and mount `/var/run/docker.sock`, while child services make no changes.
 
-**Đáp án:** Cấu hình nhạy cảm có thể được kế thừa sang mọi service con. Cần review model cuối từng service và tách quyền đó khỏi template chung, không coi `config --quiet` thành công là bằng chứng an toàn.
+**Answer:** Sensitive configurations propagate to every child service. Review the final model per service and remove elevated privileges from shared templates rather than treating a passing `config --quiet` as proof of security.
 
-### Checklist hoàn thành
+### Completion Checklist
 
-- Tôi hiểu `extends` kế thừa **một service**, không nhập cả Compose file.
-- Tôi biết `extends.service` bắt buộc, `extends.file` tùy chọn và phân biệt mẫu cùng file/khác file.
-- Tôi dự đoán được merge mapping, scalar, command và mount/port theo khóa duy nhất.
-- Tôi chủ động khai báo dependencies, network, volumes, configs, secrets và namespace references sau kế thừa.
-- Tôi biết tại sao file mẫu không tự tạo service `cache` hoặc top-level resource.
-- Tôi kiểm tra `docker compose config --quiet` và mô hình đầy đủ trước `up`.
-- Tôi xem các trường bảo mật được thừa hưởng như port, bind mount, privileges và secrets.
-- Tôi biết lựa chọn giữa `extends`, `-f`, `include` và YAML anchor.
-- Tôi có thể hoàn thành lab Alpine + Redis và kiểm chứng cả cấu hình lẫn runtime.
+- I understand `extends` inherits **a single service**, not an entire Compose file.
+- I know `extends.service` is required, `extends.file` is optional, and how same-file vs. external templates behave.
+- I can predict merges for mappings, scalars, `command`, and unique-key mounts/ports.
+- I explicitly declare dependencies, networks, volumes, configs, secrets, and namespace references after inheritance.
+- I know why a template file does not automatically create `cache` or top-level resources.
+- I verify `docker compose config --quiet` and the full model before `up`.
+- I audit inherited security-sensitive fields such as ports, bind mounts, privileges, and secrets.
+- I know how to choose among `extends`, `-f`, `include`, and YAML anchors.
+- I can complete the Alpine + Redis lab and verify both configuration and runtime.
 
-## Tài liệu tham khảo
+## References
 
-- [Docker Docs — Define services: extends](https://docs.docker.com/reference/compose-file/services/#extends) — cú pháp, merge, giới hạn resource references và circular references.
-- [Docker Docs — Extend your Compose file](https://docs.docker.com/compose/how-tos/multiple-compose-files/extends/) — dịch vụ mẫu trong/ngoài file và đường dẫn tương đối.
-- [Docker Docs — Compose Merge Specification](https://docs.docker.com/reference/compose-file/merge/) — mapping, sequence, command và unique resources.
-- [Docker Docs — Merge multiple Compose files](https://docs.docker.com/compose/how-tos/multiple-compose-files/merge/) — thứ tự `-f` và path resolution của base file.
-- [Docker Docs — Include Compose applications](https://docs.docker.com/compose/how-tos/multiple-compose-files/include/) — nhập sub-model và tài nguyên liên quan.
-- [Docker Docs — Compose volumes](https://docs.docker.com/reference/compose-file/volumes/) và [networks](https://docs.docker.com/reference/compose-file/networks/) — khai báo tài nguyên ở top-level.
-- [Docker Docs — Compose secrets](https://docs.docker.com/reference/compose-file/secrets/) và [configs](https://docs.docker.com/reference/compose-file/configs/) — quyền cấp file dữ liệu và bảo mật.
-- [Docker Docs — docker compose config](https://docs.docker.com/reference/cli/docker/compose/config/) — kiểm tra cấu hình được Compose resolve trước runtime.
-- [Docker Docs — Trust model for Compose files](https://docs.docker.com/compose/trust-model/) — đánh giá rủi ro host paths, privileges, secrets và templates.
+- [Docker Docs — Define services: extends](https://docs.docker.com/reference/compose-file/services/#extends) — syntax, merging, resource reference limits, and circular references.
+- [Docker Docs — Extend your Compose file](https://docs.docker.com/compose/how-tos/multiple-compose-files/extends/) — internal/external template services and relative paths.
+- [Docker Docs — Compose Merge Specification](https://docs.docker.com/reference/compose-file/merge/) — mappings, sequences, commands, and unique resources.
+- [Docker Docs — Merge multiple Compose files](https://docs.docker.com/compose/how-tos/multiple-compose-files/merge/) — `-f` order and base-file path resolution.
+- [Docker Docs — Include Compose applications](https://docs.docker.com/compose/how-tos/multiple-compose-files/include/) — importing submodels and related resources.
+- [Docker Docs — Compose volumes](https://docs.docker.com/reference/compose-file/volumes/) and [networks](https://docs.docker.com/reference/compose-file/networks/) — top-level resource declarations.
+- [Docker Docs — Compose secrets](https://docs.docker.com/reference/compose-file/secrets/) and [configs](https://docs.docker.com/reference/compose-file/configs/) — file grants and security.
+- [Docker Docs — docker compose config](https://docs.docker.com/reference/cli/docker/compose/config/) — verifying Compose's resolved configuration before runtime.
+- [Docker Docs — Trust model for Compose files](https://docs.docker.com/compose/trust-model/) — evaluating risks of host paths, privileges, secrets, and templates.

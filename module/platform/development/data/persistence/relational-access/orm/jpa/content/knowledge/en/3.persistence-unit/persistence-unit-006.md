@@ -1,35 +1,35 @@
-# Tiêm `EntityManager` bằng `@PersistenceContext` trong môi trường quản lý
+# Injecting `EntityManager` with `@PersistenceContext` in Managed Environments
 
-Trong một ứng dụng Jakarta Persistence (JPA), ta có thể tự tạo `EntityManager` từ `EntityManagerFactory`. Tuy nhiên, khi chạy trong **môi trường được quản lý** như Jakarta EE hoặc một ứng dụng Spring có tích hợp JPA, cách làm phổ biến hơn là yêu cầu container cung cấp `EntityManager` thông qua annotation **`@PersistenceContext`**.
+In a Jakarta Persistence (JPA) application, you can create an `EntityManager` manually from an `EntityManagerFactory`. However, when running in a **managed environment** such as Jakarta EE or a Spring application with JPA integration, the more common approach is asking the container to supply an `EntityManager` via the **`@PersistenceContext`** annotation.
 
-Việc tiêm này không chỉ giúp giảm mã khởi tạo. Container còn phối hợp `EntityManager` với **persistence unit**, **persistence context**, **transaction** và vòng đời của component. Vì vậy, muốn sử dụng đúng `@PersistenceContext`, cần hiểu đối tượng được tiêm đại diện cho điều gì, context được tạo vào lúc nào, nó hoạt động ra sao trong mỗi transaction và ai chịu trách nhiệm đóng tài nguyên.
+This injection does more than reduce initialization boilerplate. The container also coordinates the `EntityManager` with the **persistence unit**, **persistence context**, **transaction**, and component lifecycle. Therefore, to use `@PersistenceContext` properly, you need to understand what the injected object represents, when the context is created, how it behaves in each transaction, and who is responsible for closing resources.
 
-## 1. Ba khái niệm cần phân biệt trước khi tiêm
+## 1. Three Concepts to Distinguish Before Injecting
 
-Trong JPA, ba khái niệm sau có liên hệ chặt chẽ nhưng không đồng nhất:
+In JPA, these three concepts are closely related yet distinct:
 
-| Khái niệm | Ý nghĩa | Vòng đời điển hình |
+| Concept | Meaning | Typical Lifecycle |
 |---|---|---|
-| **Persistence unit** | Đơn vị cấu hình persistence: tên unit, tập entity, provider, datasource và thuộc tính runtime | Được xác lập khi ứng dụng khởi tạo/deploy |
-| **`EntityManager`** | Giao diện thao tác với entity: `persist`, `find`, `merge`, `remove`, tạo truy vấn, `flush`... | Phụ thuộc cách tạo: do ứng dụng hoặc container quản lý |
-| **Persistence context** | Tập các entity đang được quản lý cùng cơ chế bảo đảm đồng nhất định danh và theo dõi thay đổi | Thường gắn với một transaction; có thể kéo dài hơn trong extended context |
+| **Persistence unit** | Persistence configuration unit: unit name, entity set, provider, datasource, and runtime properties | Established when the application initializes/deploys |
+| **`EntityManager`** | Interface for operating on entities: `persist`, `find`, `merge`, `remove`, creating queries, `flush`, etc. | Depends on how it is created: application- or container-managed |
+| **Persistence context** | Set of currently managed entities along with identity guarantees and change tracking | Usually bound to a transaction; can last longer in an extended context |
 
-**Persistence unit** xác định *cấu hình nào* được dùng. **`EntityManager`** là API để *làm việc* với dữ liệu. **Persistence context** là môi trường theo dõi *những entity nào đang được quản lý*.
+A **persistence unit** specifies *which configuration* is used. **`EntityManager`** is the API to *work* with data. A **persistence context** is the environment tracking *which entities are currently managed*.
 
-Ví dụ, với cùng một entity `Book` và cùng persistence unit `libraryPU`, hai transaction khác nhau vẫn có thể làm việc với hai persistence context khác nhau. Một biến `EntityManager` được tiêm vào service không có nghĩa tất cả lời gọi service trong suốt thời gian ứng dụng chạy đều chia sẻ một persistence context.
+For example, with the same `Book` entity and the same persistence unit `libraryPU`, two different transactions can still work with two different persistence contexts. Having an injected `EntityManager` field in a service does not mean all service calls throughout the application's runtime share one persistence context.
 
-### JPA API và container có vai trò gì?
+### What Roles Do the JPA API and Container Play?
 
-- **JPA specification** định nghĩa `@PersistenceContext`, `EntityManager`, persistence context và các quy tắc tích hợp.
-- **JPA provider** như Hibernate ORM hoặc EclipseLink hiện thực việc ánh xạ entity, theo dõi thay đổi, tạo SQL và giao tiếp với JDBC.
-- **Container/framework** xác định component được quản lý, xử lý việc tiêm, tổ chức transaction và phối hợp provider với tài nguyên của ứng dụng.
-- **JDBC driver và RDBMS** thực hiện phần giao tiếp và lưu trữ ở tầng cơ sở dữ liệu.
+- **JPA specification** defines `@PersistenceContext`, `EntityManager`, persistence context, and integration rules.
+- **JPA provider** such as Hibernate ORM or EclipseLink implements entity mapping, change tracking, SQL generation, and JDBC communication.
+- **Container/framework** identifies managed components, handles injection, manages transactions, and coordinates the provider with application resources.
+- **JDBC driver and RDBMS** execute communication and storage at the database tier.
 
-Trong Jakarta EE, `@PersistenceContext` là cơ chế tiêm **container-managed entity manager**. Trong Spring, annotation này cũng được hỗ trợ bởi hạ tầng tích hợp JPA, thường thông qua một đối tượng đại diện liên kết `EntityManager` với transaction hiện tại.
+In Jakarta EE, `@PersistenceContext` is the mechanism for injecting a **container-managed entity manager**. In Spring, this annotation is also supported by the JPA integration infrastructure, typically through a proxy delegating the `EntityManager` to the active transaction.
 
-## 2. `@PersistenceContext` có tác dụng gì?
+## 2. What Does `@PersistenceContext` Do?
 
-Annotation nằm trong gói `jakarta.persistence`:
+The annotation resides in the `jakarta.persistence` package:
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -39,31 +39,31 @@ import jakarta.persistence.PersistenceContext;
 private EntityManager entityManager;
 ```
 
-Đoạn khai báo gửi một yêu cầu tới môi trường quản lý:
+This declaration sends a request to the managed environment:
 
-> Hãy cung cấp cho component này một `EntityManager` thuộc persistence unit `libraryPU`, sử dụng cách quản lý persistence context tương ứng với cấu hình được yêu cầu.
+> Provide this component with an `EntityManager` belonging to persistence unit `libraryPU`, using the persistence context management mode matching the requested configuration.
 
-Container/framework xử lý yêu cầu khi tạo hoặc cấu hình component. Nó có thể tiêm một đối tượng trung gian (proxy/delegate) thay vì một `EntityManager` vật lý cố định. Khi ứng dụng gọi `entityManager.find(...)`, hạ tầng sẽ chuyển tiếp tới `EntityManager` và persistence context thích hợp với transaction hiện tại.
+The container/framework handles the request when creating or configuring the component. It may inject an intermediary object (proxy/delegate) rather than a fixed physical `EntityManager`. When the application calls `entityManager.find(...)`, the infrastructure forwards the call to the `EntityManager` and persistence context appropriate for the current transaction.
 
-Điều này mang lại những thuận lợi chính:
+This provides several key benefits:
 
-1. Component không phải tự gọi `Persistence.createEntityManagerFactory(...)` hoặc `createEntityManager()` cho mỗi lần thực hiện nghiệp vụ.
-2. `EntityManager` tham gia transaction được container/framework quản lý đúng theo mô hình tích hợp.
-3. Persistence context có thể được chia sẻ và lan truyền giữa các lời gọi thuộc **cùng một transaction**, theo quy tắc của JPA và môi trường chạy.
-4. Vòng đời các tài nguyên do container quản lý không phải được đóng thủ công trong mỗi service method.
-5. Code nghiệp vụ làm việc với API `EntityManager` chuẩn mà không cần trực tiếp gọi API của provider.
+1. Components do not have to call `Persistence.createEntityManagerFactory(...)` or `createEntityManager()` for every business operation.
+2. `EntityManager` participates in transactions managed by the container/framework according to the integration model.
+3. The persistence context can be shared and propagated across calls within **the same transaction**, per JPA and runtime rules.
+4. Lifecycles of container-managed resources do not have to be closed manually inside every service method.
+5. Business code works against the standard `EntityManager` API without directly calling provider-specific APIs.
 
-Sơ đồ logic:
+Logical diagram:
 
 ```mermaid
 flowchart TB
-    A["Component được quản lý: BookService"]
-    B["@PersistenceContext: điểm tiêm EntityManager"]
-    C["Container / framework: injection và transaction"]
-    D["EntityManager + persistence context phù hợp"]
+    A["Managed component: BookService"]
+    B["@PersistenceContext: EntityManager injection point"]
+    C["Container / framework: injection and transactions"]
+    D["EntityManager + appropriate persistence context"]
     E["JPA provider: Hibernate / EclipseLink"]
     F["DataSource / JDBC"]
-    G["Cơ sở dữ liệu quan hệ"]
+    G["Relational database"]
     H["Persistence unit: libraryPU"]
 
     A --> B
@@ -72,17 +72,17 @@ flowchart TB
     D --> E
     E --> F
     F --> G
-    H -. "cấu hình" .-> C
+    H -. "configuration" .-> C
     H -. "mapping" .-> E
 ```
 
-**Cần lưu ý:** field được tiêm không phải bằng chứng rằng một transaction đã bắt đầu. Việc tiêm và việc mở transaction là hai trách nhiệm khác nhau. Chẳng hạn, một transaction có thể được bắt đầu tự động khi lời gọi đi qua phương thức EJB hoặc Spring service đã được khai báo transaction.
+**Note:** An injected field is not proof that a transaction has already started. Injection and opening a transaction are two separate responsibilities. For example, a transaction may be started automatically when a call enters an EJB method or a Spring service configured for transactions.
 
-## 3. Chuẩn bị persistence unit trong Jakarta EE
+## 3. Preparing a Persistence Unit in Jakarta EE
 
-Để minh họa, giả sử ứng dụng quản lý sách và triển khai trong một Jakarta EE runtime có hỗ trợ Jakarta Persistence, transaction JTA và một `DataSource` tên `java:app/jdbc/LibraryDS`.
+For illustration, assume a book management application deployed in a Jakarta EE runtime supporting Jakarta Persistence, JTA transactions, and a `DataSource` named `java:app/jdbc/LibraryDS`.
 
-Một cấu trúc tối thiểu có thể gồm:
+A minimal structure might include:
 
 ```text
 src/main/
@@ -97,9 +97,9 @@ src/main/
         └── persistence.xml
 ```
 
-### 3.1. Khai báo persistence unit
+### 3.1. Declaring the Persistence Unit
 
-Ví dụ cấu hình `META-INF/persistence.xml` theo namespace Jakarta Persistence:
+Example `META-INF/persistence.xml` configuration using the Jakarta Persistence namespace:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -116,17 +116,17 @@ Ví dụ cấu hình `META-INF/persistence.xml` theo namespace Jakarta Persisten
 </persistence>
 ```
 
-Giải thích:
+Explanation:
 
-- `name="libraryPU"` định danh persistence unit. Đây là giá trị mà `@PersistenceContext(unitName = "libraryPU")` tham chiếu.
-- `transaction-type="JTA"` cho biết persistence unit sử dụng transaction được điều phối theo JTA.
-- `<jta-data-source>` tham chiếu `DataSource` do môi trường chạy cung cấp. Datasource đó phải thật sự được cấu hình và truy cập được.
-- `<class>example.domain.Book</class>` liệt kê entity mà provider quản lý trong ví dụ.
-- `schema-generation.database.action=none` tránh để JPA tự tạo/xóa bảng. Cần chuẩn bị schema tương ứng qua migration hoặc DBA.
+- `name="libraryPU"` identifies the persistence unit. This is the value referenced by `@PersistenceContext(unitName = "libraryPU")`.
+- `transaction-type="JTA"` indicates the persistence unit uses transactions coordinated via JTA.
+- `<jta-data-source>` references the `DataSource` supplied by the runtime environment. That datasource must actually be configured and accessible.
+- `<class>example.domain.Book</class>` lists the entity managed by the provider in the example.
+- `schema-generation.database.action=none` avoids having JPA automatically create/drop tables. The corresponding schema must be prepared via migrations or a DBA.
 
-Trong ứng dụng thực tế, Jakarta EE container có thể hỗ trợ thêm cách phát hiện entity, chọn provider và quản lý cấu hình khác nhau. Ví dụ không bắt buộc một nhà cung cấp JPA cụ thể; runtime phải có provider tương thích với phiên bản Jakarta Persistence được sử dụng.
+In real applications, a Jakarta EE container may support different ways to discover entities, select providers, and manage configuration. The example does not mandate a specific JPA vendor; the runtime must include a provider compatible with the Jakarta Persistence version used.
 
-### 3.2. Định nghĩa entity
+### 3.2. Defining the Entity
 
 ```java
 package example.domain;
@@ -153,7 +153,7 @@ public class Book {
     private long version;
 
     protected Book() {
-        // Constructor không đối số dành cho JPA.
+        // No-arg constructor for JPA.
     }
 
     public Book(String title) {
@@ -174,11 +174,11 @@ public class Book {
 }
 ```
 
-Entity chỉ chứa annotation và Java code theo chuẩn JPA. Provider đọc mapping, ánh xạ lớp `Book` vào bảng `books` và chịu trách nhiệm đồng bộ giá trị cột với các đối tượng managed. Vì đang đặt `schema-generation` thành `none`, ví dụ giả định bảng `books` có cột khóa chính `id`, `title` và `version` phù hợp với cách sinh khóa của cơ sở dữ liệu.
+The entity contains only standard JPA annotations and Java code. The provider reads the mapping, maps the `Book` class to the `books` table, and synchronizes column values with managed objects. Because `schema-generation` is set to `none`, the example assumes the `books` table has primary key `id`, `title`, and `version` columns matching the database's key-generation setup.
 
-## 4. Tiêm `EntityManager` trong một EJB do Jakarta EE quản lý
+## 4. Injecting `EntityManager` in a Jakarta EE-Managed EJB
 
-Một cách minh họa rõ ràng nhất là dùng **stateless session bean**. EJB container quản lý đối tượng này và mặc định áp dụng container-managed transaction cho các business method với thuộc tính transaction `REQUIRED`.
+One of the clearest illustrations is a **stateless session bean**. The EJB container manages this object and by default applies container-managed transactions to business methods with the `REQUIRED` transaction attribute.
 
 ```java
 package example.service;
@@ -210,7 +210,7 @@ public class BookService {
         }
 
         book.rename(newTitle);
-        // Provider tự phát hiện thay đổi của entity managed.
+        // Provider automatically detects changes on the managed entity.
     }
 
     public void deleteBook(Long id) {
@@ -222,18 +222,18 @@ public class BookService {
 }
 ```
 
-Ở đây, `@Stateless` và `@PersistenceContext` làm hai việc khác nhau:
+Here, `@Stateless` and `@PersistenceContext` perform two distinct jobs:
 
-- `@Stateless` khai báo một EJB được container quản lý; với cấu hình mặc định, EJB transaction `REQUIRED` tạo hoặc tham gia transaction JTA cho business method.
-- `@PersistenceContext` yêu cầu container tiêm `EntityManager` thuộc persistence unit `libraryPU`.
+- `@Stateless` declares a container-managed EJB; with default configuration, EJB transaction `REQUIRED` creates or joins a JTA transaction for business methods.
+- `@PersistenceContext` asks the container to inject an `EntityManager` belonging to persistence unit `libraryPU`.
 
-Khi `createBook` được gọi thông qua EJB container, transaction được thiết lập theo metadata EJB; provider theo dõi `book` sau `persist` và đồng bộ với CSDL theo quy tắc flush/commit. Trong `renameBook`, `book` được trả về bởi `find` là managed nếu tìm thấy; sửa thuộc tính trên đối tượng đó đủ để provider phát hiện thay đổi khi đồng bộ. Trong `deleteBook`, `remove` đánh dấu entity để xóa.
+When `createBook` is called through the EJB container, the transaction is established per EJB metadata; the provider tracks `book` after `persist` and synchronizes with the DB per flush/commit rules. In `renameBook`, the `book` returned by `find` is managed if found; modifying properties on that object is enough for the provider to detect changes during synchronization. In `deleteBook`, `remove` marks the entity for deletion.
 
-Đoạn code **không gọi** `em.getTransaction().begin()`, `commit()` hoặc `em.close()`, bởi `EntityManager` được container quản lý và transaction do EJB container điều phối. Việc gọi các phương thức quản lý transaction resource-local đối với container-managed JTA entity manager không phù hợp với mô hình này.
+The code **does not call** `em.getTransaction().begin()`, `commit()`, or `em.close()`, because `EntityManager` is container-managed and transactions are coordinated by the EJB container. Calling resource-local transaction methods on a container-managed JTA entity manager does not fit this model.
 
-### Tiêm tại field và tại setter
+### Field Injection and Setter Injection
 
-`@PersistenceContext` có thể được đặt trên field hoặc setter của một component được hỗ trợ:
+`@PersistenceContext` can be placed on a field or setter of a supported component:
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -249,15 +249,15 @@ public class ReportService {
 }
 ```
 
-`ReportService` phải được môi trường có cơ chế injection thích hợp tạo và quản lý; khai báo setter một mình không khiến một đối tượng khởi tạo bằng `new ReportService()` được tiêm tự động. Mọi ví dụ nghiệp vụ cần đặt class trong loại component được container/framework hỗ trợ.
+`ReportService` must be created and managed by an environment with an appropriate injection mechanism; declaring a setter alone does not automatically inject into an object instantiated via `new ReportService()`. Every business example must place the class inside a container/framework-supported component type.
 
-### Thuộc tính `unitName` và `name`
+### `unitName` and `name` Attributes
 
-Ví dụ `@PersistenceContext(unitName = "libraryPU")` định danh **persistence unit** mà entity manager cần sử dụng. Annotation còn có thuộc tính `name`, liên quan đến tên tham chiếu trong môi trường đặt tên của component; nó không thay thế trực tiếp cho `unitName`.
+For example, `@PersistenceContext(unitName = "libraryPU")` identifies the **persistence unit** that the entity manager should use. The annotation also has a `name` attribute, related to a reference name in the component's naming environment; it does not directly substitute for `unitName`.
 
-Khi ứng dụng chỉ có một persistence unit và môi trường có thể chọn được unit duy nhất, có thể gặp cú pháp `@PersistenceContext` không có `unitName`. Nhưng ở hệ thống có nhiều unit, chỉ rõ `unitName` giúp tránh nhầm giữa các cơ sở dữ liệu hoặc nhóm entity.
+When an application has only one persistence unit and the environment can resolve that unique unit, you may see `@PersistenceContext` without `unitName`. However, in systems with multiple units, specifying `unitName` prevents mixing up databases or entity groups.
 
-Ví dụ:
+Example:
 
 ```java
 @PersistenceContext(unitName = "catalogPU")
@@ -267,43 +267,43 @@ private EntityManager catalogEm;
 private EntityManager billingEm;
 ```
 
-Hai field đại diện cho các persistence unit khác nhau. Entity của unit này không mặc nhiên thuộc mô hình ánh xạ của unit kia, dù cả hai đều được khai báo trong cùng ứng dụng.
+The two fields represent different persistence units. An entity from one unit does not automatically belong to the other unit's mapping model, even though both are declared in the same application.
 
-## 5. Điều gì thực sự xảy ra khi gọi service?
+## 5. What Actually Happens When Calling a Service?
 
-Với **transaction-scoped persistence context** (giá trị mặc định của `@PersistenceContext`), một chuỗi gọi điển hình là:
+With a **transaction-scoped persistence context** (the default for `@PersistenceContext`), a typical call sequence is:
 
 ```mermaid
 sequenceDiagram
-    actor Caller as Thành phần gọi
+    actor Caller as Caller
     participant Container as EJB container
     participant Service as BookService
-    participant EM as EntityManager được tiêm
+    participant EM as Injected EntityManager
     participant Provider as JPA provider
     participant DB as RDBMS
 
-    Caller->>Container: Gọi createBook(...)
-    Container->>Container: Bắt đầu/tham gia JTA transaction
-    Container->>Service: Gọi business method
+    Caller->>Container: Call createBook(...)
+    Container->>Container: Start/join JTA transaction
+    Container->>Service: Invoke business method
     Service->>EM: persist(book)
-    EM->>Provider: Quản lý entity trong context của transaction
-    Provider-->>EM: Hoàn tất thao tác JPA
-    Service-->>Container: Trả kết quả
-    Container->>Provider: Đồng bộ context khi thích hợp
-    Provider->>DB: INSERT qua JDBC khi cần
-    Container->>DB: Commit transaction qua hạ tầng transaction
-    Container-->>Caller: Trả kết quả
+    EM->>Provider: Manage entity in transaction context
+    Provider-->>EM: Complete JPA operation
+    Service-->>Container: Return result
+    Container->>Provider: Synchronize context when appropriate
+    Provider->>DB: INSERT via JDBC when needed
+    Container->>DB: Commit transaction via transaction infrastructure
+    Container-->>Caller: Return result
 ```
 
-Sơ đồ chỉ mô tả **trách nhiệm và luồng logic**. Thời điểm phát SQL phụ thuộc provider và chiến lược sinh khóa; với `GenerationType.IDENTITY`, `INSERT` có thể cần thực thi sớm để lấy id. Container/provider phối hợp commit thông qua hạ tầng transaction thực tế, không nhất thiết thực hiện đúng từng bước theo thứ tự giản lược của sơ đồ.
+The diagram only describes **responsibilities and logical flow**. Exact SQL emission timing depends on the provider and key-generation strategy; with `GenerationType.IDENTITY`, `INSERT` may need to execute early to retrieve the ID. Container/provider coordinate commit through the actual transaction infrastructure rather than necessarily executing step by step in the simplified sequence shown.
 
-Nếu một EJB method dùng transaction `REQUIRED` gọi một EJB method khác cũng dùng `REQUIRED`, lời gọi thứ hai thường tham gia **cùng transaction JTA**. Trong trường hợp các entity manager tương thích với cùng persistence unit và cùng cơ chế context propagation, hai phương thức có thể dùng chung persistence context gắn với transaction đó.
+If an EJB method using `REQUIRED` calls another EJB method also using `REQUIRED`, the second call typically joins **the same JTA transaction**. When entity managers are compatible with the same persistence unit and context propagation rules, both methods can share the persistence context bound to that transaction.
 
-Điều này giải thích vì sao một entity có thể được nhìn thấy dưới dạng managed ở nhiều lời gọi nghiệp vụ trong cùng transaction, ngay cả khi các component có những field `EntityManager` được tiêm riêng. **Identity của field được tiêm không quyết định identity của persistence context.**
+This explains why an entity can be seen as managed across multiple business calls within the same transaction, even when components have separate injected `EntityManager` fields. **The identity of the injected field does not determine the identity of the persistence context.**
 
-## 6. Persistence context mặc định: `TRANSACTION`
+## 6. Default Persistence Context: `TRANSACTION`
 
-Mặc định, `@PersistenceContext` dùng `PersistenceContextType.TRANSACTION`:
+By default, `@PersistenceContext` uses `PersistenceContextType.TRANSACTION`:
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -317,49 +317,49 @@ import jakarta.persistence.PersistenceContextType;
 private EntityManager em;
 ```
 
-Không cần khai báo `type` nếu muốn dùng mặc định.
+You do not need to declare `type` if you want the default.
 
-**Transaction-scoped persistence context** liên kết vòng đời managed entity với transaction hiện hành:
+A **transaction-scoped persistence context** binds the lifecycle of managed entities to the active transaction:
 
-1. Khi transaction bắt đầu và entity manager tham gia, provider thiết lập/sử dụng persistence context cho transaction.
-2. Những entity truy vấn hoặc được `persist` trong transaction trở thành managed trong context tương ứng.
-3. Thay đổi trên entity managed được đồng bộ theo chế độ flush và transaction.
-4. Khi transaction hoàn tất, context theo transaction kết thúc; các đối tượng Java vẫn có thể còn trong bộ nhớ nhưng không còn được context cũ quản lý.
+1. When the transaction begins and the entity manager participates, the provider sets up/uses a persistence context for the transaction.
+2. Entities queried or passed to `persist` within the transaction become managed in that context.
+3. Changes on managed entities are synchronized according to flush mode and transaction rules.
+4. When the transaction finishes, the transaction-scoped context ends; Java objects may still remain in memory, but they are no longer managed by the old context.
 
-Ví dụ:
+Example:
 
 ```text
 Transaction A:
-    em.find(Book.class, 1L) -> Book A (managed trong context A)
-    sửa Book A
-    commit -> context A kết thúc
+    em.find(Book.class, 1L) -> Book A (managed in context A)
+    modify Book A
+    commit -> context A ends
 
 Transaction B:
-    em.find(Book.class, 1L) -> Book B (managed trong context B)
-    commit -> context B kết thúc
+    em.find(Book.class, 1L) -> Book B (managed in context B)
+    commit -> context B ends
 ```
 
-Hai đối tượng `Book A` và `Book B` có thể đại diện cho **cùng hàng dữ liệu** nhưng thuộc hai persistence context khác nhau. Không nên dựa vào phép so sánh tham chiếu `==` giữa entity nhận từ các transaction khác nhau để kết luận chúng có cùng bản ghi hay không.
+Both `Book A` and `Book B` may represent **the same data row** but belong to different persistence contexts. Do not rely on reference equality `==` between entities received from different transactions to determine whether they refer to the same record.
 
-### Vì sao context theo transaction quan trọng?
+### Why Does Transaction-Scoped Context Matter?
 
-Một transaction tạo ra ranh giới rõ ràng cho việc theo dõi thay đổi, rollback, locking và đồng bộ dữ liệu. Đối với các request hoặc business operation độc lập, mỗi transaction thường có context riêng, tránh giữ quá nhiều đối tượng managed trong bộ nhớ.
+A transaction establishes a clear boundary for change tracking, rollback, locking, and data synchronization. For independent requests or business operations, giving each transaction its own context avoids holding too many managed objects in memory.
 
-Nếu một entity đã **detached** sau khi context kết thúc và ứng dụng muốn cập nhật bằng transaction mới, một hướng làm thông dụng là tải lại entity trong transaction mới rồi thay đổi nó. Trong những trường hợp cần xử lý trạng thái detached, `em.merge(detachedEntity)` sao chép trạng thái vào **một đối tượng managed được trả về**; đối tượng detached ban đầu không tự biến thành managed.
+If an entity becomes **detached** after a context ends and the application wants to update it in a new transaction, a common approach is reloading the entity in the new transaction and updating it there. In cases where detached state must be handled directly, `em.merge(detachedEntity)` copies state into **a returned managed object**; the original detached argument does not become managed itself.
 
-### Truy vấn ngoài transaction có gì khác?
+### How Do Queries Outside a Transaction Differ?
 
-Một số thao tác đọc có thể được phép thực hiện ngoài transaction, nhưng transaction-scoped container-managed context không tồn tại xuyên suốt nhiều business method không có transaction. Entity trả về có thể tách khỏi context sau thao tác và các thay đổi không tự được lưu.
+Some read operations may be permitted outside a transaction, but a transaction-scoped container-managed context does not persist across multiple business methods without a transaction. Returned entities may become detached immediately after the operation, and changes are not automatically saved.
 
-Các thao tác cần transaction, chẳng hạn cập nhật/xóa và đồng bộ dữ liệu, có thể gây `TransactionRequiredException` nếu được gọi trong hoàn cảnh không có transaction phù hợp. Khi nghiệp vụ cần đọc và sửa entity, hãy xác định transaction boundary rõ ràng.
+Operations requiring a transaction, such as updates/deletes and data synchronization, can throw `TransactionRequiredException` if called without an active suitable transaction. When a business flow needs to read and modify entities, define clear transaction boundaries.
 
-## 7. Extended persistence context: dùng khi cần giữ entity managed lâu hơn
+## 7. Extended Persistence Context: When Entities Must Stay Managed Longer
 
-Ngoài `TRANSACTION`, JPA còn định nghĩa `PersistenceContextType.EXTENDED`. Extended context có vòng đời dài hơn một transaction, thường phục vụ một **conversation** gồm nhiều bước tương tác.
+Besides `TRANSACTION`, JPA defines `PersistenceContextType.EXTENDED`. An extended context outlives a single transaction, typically serving a multi-step **conversation**.
 
-Trong Jakarta EE, extended container-managed persistence context được gắn với **stateful session bean**; không áp dụng nó tùy ý cho stateless bean.
+In Jakarta EE, an extended container-managed persistence context is tied to a **stateful session bean**; it is not applied arbitrarily to stateless beans.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```java
 package example.service;
@@ -399,23 +399,23 @@ public class BookEditingSession {
 }
 ```
 
-Mã này minh họa mục đích của extended context: entity có thể vẫn được theo dõi giữa các lời gọi vào cùng một stateful bean. **Không được hiểu rằng thay đổi sẽ luôn chỉ ghi xuống CSDL ở `finish()`.** Với transaction JTA được container cấp cho từng lời gọi, extended context có thể tham gia transaction và được đồng bộ ở ranh giới transaction của những lời gọi trước đó. Nếu muốn một quy trình nhiều bước chỉ ghi dữ liệu sau khi người dùng xác nhận, phải thiết kế transaction boundary và luồng lưu nháp/chốt dữ liệu phù hợp; extended context tự nó không tạo cơ chế “commit tất cả ở cuối”.
+This code illustrates the purpose of an extended context: the entity can remain tracked across calls to the same stateful bean. **Do not assume changes will always be written to the DB only at `finish()`.** With container-supplied JTA transactions per call, the extended context can join a transaction and be synchronized at the transaction boundaries of earlier calls. If a multi-step workflow must persist data only when the user confirms, design appropriate transaction boundaries and draft/commit flows; an extended context by itself does not provide a "commit everything at the end" mechanism.
 
-So sánh nhanh:
+Quick comparison:
 
-| Tiêu chí | `TRANSACTION` | `EXTENDED` |
+| Criterion | `TRANSACTION` | `EXTENDED` |
 |---|---|---|
-| Phạm vi context | Gắn với transaction | Gắn với vòng đời stateful conversation |
-| Entity sau khi transaction kết thúc | Không còn managed bởi context cũ | Có thể vẫn managed trong extended context |
-| Đối tượng sử dụng điển hình | Stateless EJB, nghiệp vụ request/transaction | Stateful session bean nhiều bước |
-| Nguy cơ vận hành | Lazy access ngoài scope; entity detached giữa transaction | Giữ nhiều entity lâu, dữ liệu cũ, xung đột đồng thời, tài nguyên lớn |
-| Khi nên chọn | Phần lớn nghiệp vụ CRUD thông thường | Chỉ khi thực sự cần persistence context dài hạn |
+| Context scope | Bound to a transaction | Bound to a stateful conversation lifecycle |
+| Entity after transaction ends | No longer managed by old context | Can remain managed in the extended context |
+| Typical component | Stateless EJB, request/transaction operations | Multi-step stateful session bean |
+| Operational risks | Lazy access out of scope; detached entities between transactions | Retaining many entities long, stale data, concurrency conflicts, large resource footprint |
+| When to choose | Most ordinary CRUD operations | Only when a long-lived persistence context is genuinely required |
 
-Trong hệ thống API stateless phổ biến, transaction-scoped context thường là lựa chọn đơn giản hơn. Extended context đòi hỏi cân nhắc cách quản lý vòng đời stateful bean, bộ nhớ, tính nhất quán dữ liệu và tính đồng thời.
+In common stateless API systems, transaction-scoped context is usually the simpler choice. Extended context requires considering stateful bean lifecycle management, memory, data consistency, and concurrency.
 
-## 8. Đồng bộ persistence context với JTA transaction
+## 8. Synchronizing the Persistence Context with JTA Transactions
 
-Annotation `@PersistenceContext` còn có thuộc tính `synchronization`, sử dụng `SynchronizationType`:
+The `@PersistenceContext` annotation also has a `synchronization` attribute using `SynchronizationType`:
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -429,7 +429,7 @@ import jakarta.persistence.SynchronizationType;
 private EntityManager em;
 ```
 
-`SYNCHRONIZED` là chế độ thông thường: persistence context đồng bộ với transaction mà nó đã tham gia. Khi cần một context chưa tham gia đồng bộ ngay, JPA hỗ trợ `UNSYNCHRONIZED` trong mô hình JTA:
+`SYNCHRONIZED` is the standard mode: the persistence context synchronizes with the transaction it has joined. When a context should not join synchronization immediately, JPA supports `UNSYNCHRONIZED` in the JTA model:
 
 ```java
 @PersistenceContext(
@@ -439,27 +439,27 @@ private EntityManager em;
 private EntityManager em;
 
 public void submitChanges() {
-    // Phương thức phải thực thi trong một JTA transaction phù hợp.
+    // Method must execute inside an appropriate JTA transaction.
     em.joinTransaction();
     em.flush();
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `UNSYNCHRONIZED` cho phép persistence context tồn tại/chứa thay đổi mà chưa tự động đồng bộ với transaction JTA đang diễn ra.
-- `joinTransaction()` yêu cầu context tham gia transaction hiện tại, sau đó có thể đồng bộ thay đổi theo quy tắc JPA.
-- Không thể dùng chế độ này như một cơ chế thay thế transaction để ghi dữ liệu an toàn. Thao tác `flush` cần context tham gia transaction tương ứng.
+- `UNSYNCHRONIZED` allows a persistence context to exist/hold changes without automatically synchronizing with an ongoing JTA transaction.
+- `joinTransaction()` instructs the context to join the current transaction, after which changes can synchronize per JPA rules.
+- This mode cannot be used as a substitute for transactions to write data safely. `flush` requires the context to have joined a matching transaction.
 
-Đây là khả năng nâng cao, chủ yếu hữu ích khi cần kiểm soát chính xác thời điểm một context được đồng bộ với transaction. Với CRUD thông thường, nên bắt đầu từ `SYNCHRONIZED` mặc định.
+This is an advanced capability, primarily useful when exact control over when a context synchronizes with a transaction is needed. For normal CRUD, start with the default `SYNCHRONIZED`.
 
-## 9. Quản lý transaction: container chịu trách nhiệm đến đâu?
+## 9. Transaction Management: How Far Does the Container's Responsibility Go?
 
-Điểm cốt lõi của injection trong môi trường quản lý là sự phối hợp giữa **entity manager** và **transaction manager**.
+The core of injection in managed environments is coordination between the **entity manager** and the **transaction manager**.
 
-### 9.1. Transaction trong Jakarta EE EJB
+### 9.1. Transactions in Jakarta EE EJBs
 
-EJB có thể khai báo thuộc tính transaction:
+An EJB can declare transaction attributes:
 
 ```java
 import jakarta.ejb.Stateless;
@@ -479,14 +479,14 @@ public class LendingService {
         if (book == null) {
             throw new IllegalArgumentException("Book not found");
         }
-        // Thao tác cập nhật entity hoặc tạo Loan ở đây.
+        // Perform entity updates or create Loan here.
     }
 }
 ```
 
-`REQUIRED` nghĩa là tham gia transaction hiện tại nếu có; nếu không có thì container bắt đầu một transaction mới cho lời gọi qua EJB container. Các thuộc tính `REQUIRES_NEW`, `MANDATORY`, `SUPPORTS`, `NOT_SUPPORTED`, `NEVER` cũng có ngữ nghĩa riêng. Việc thay thuộc tính transaction có thể làm thay đổi persistence context và thời điểm dữ liệu được đồng bộ.
+`REQUIRED` means join the current transaction if one exists; otherwise, the container starts a new transaction for calls entering through the EJB container. `REQUIRES_NEW`, `MANDATORY`, `SUPPORTS`, `NOT_SUPPORTED`, and `NEVER` each have their own semantics. Changing the transaction attribute can change persistence context scope and when data synchronizes.
 
-Nếu dùng CDI-managed bean trong Jakarta EE, có thể gặp `jakarta.transaction.Transactional` để khai báo transaction boundary trên phương thức được interceptor quản lý:
+When using CDI-managed beans in Jakarta EE, you may encounter `jakarta.transaction.Transactional` to declare transaction boundaries on interceptor-managed methods:
 
 ```java
 import jakarta.enterprise.context.ApplicationScoped;
@@ -510,19 +510,19 @@ public class InventoryService {
 }
 ```
 
-Ví dụ này giả định Jakarta EE runtime hỗ trợ injection và transactional interceptor cho component nêu trên. Khác với EJB `@Stateless`, khai báo CDI scope như `@ApplicationScoped` **không tự đồng nghĩa** với việc mọi phương thức đều có transaction: phương thức cần được gọi thông qua cơ chế quản lý/interceptor tương ứng.
+This example assumes a Jakarta EE runtime supporting injection and transactional interceptors for the component above. Unlike EJB `@Stateless`, a CDI scope such as `@ApplicationScoped` **does not automatically mean** every method is transactional: the method must be invoked through the corresponding managed/interceptor mechanism.
 
-### 9.2. Rollback không giống `clear()` hay `close()`
+### 9.2. Rollback Is Not `clear()` or `close()`
 
-Khi một transaction thất bại, container/transaction manager chịu trách nhiệm rollback dựa trên các quy tắc áp dụng. EntityManager và provider điều chỉnh trạng thái persistence context theo ngữ nghĩa JPA. Trong môi trường EJB container-managed transaction, quy tắc rollback khi xảy ra system exception và application exception có thể khác nhau; nếu muốn rollback chủ động, hãy dùng cơ chế transaction phù hợp của container.
+When a transaction fails, the container/transaction manager handles rollback based on applicable rules. The EntityManager and provider adjust persistence context state per JPA semantics. In EJB container-managed transactions, rollback rules for system exceptions versus application exceptions can differ; if you want explicit rollback, use the container's transaction mechanism.
 
-Không nên gọi `em.clear()` hoặc `em.close()` để “rollback”. `clear()` chỉ tách các entity khỏi persistence context; `close()` quản lý vòng đời entity manager trong mô hình application-managed, không phải thao tác kết thúc transaction.
+Do not call `em.clear()` or `em.close()` to "roll back". `clear()` only detaches entities from the persistence context; `close()` manages entity manager lifecycle in the application-managed model and is not a transaction-termination operation.
 
-### 9.3. `flush()` khác `commit()`
+### 9.3. `flush()` Differs from `commit()`
 
-`em.flush()` yêu cầu provider đồng bộ trạng thái entity đang quản lý với cơ sở dữ liệu trong phạm vi transaction. `commit` là bước chấp nhận transaction do hạ tầng transaction thực hiện. SQL có thể đã được gửi xuống cơ sở dữ liệu trước commit nhưng vẫn bị rollback nếu transaction kết thúc không thành công.
+`em.flush()` asks the provider to synchronize managed entity state with the database within the transaction. `commit` is the step confirming the transaction, performed by the transaction infrastructure. SQL may have already been sent to the database before commit and still be rolled back if the transaction ends unsuccessfully.
 
-Ví dụ:
+Example:
 
 ```java
 @Stateless
@@ -536,18 +536,18 @@ public class BookCommandService {
             throw new IllegalArgumentException("Book not found");
         }
         book.rename(title);
-        em.flush(); // Đồng bộ SQL trong transaction, chưa phải commit.
+        em.flush(); // Synchronizes SQL in the transaction; not a commit yet.
     }
 }
 ```
 
-`flush()` hữu ích khi cần phát hiện một số lỗi ràng buộc CSDL sớm trong transaction, nhưng không nên gọi ở mọi bước nếu không có mục đích rõ ràng.
+`flush()` is useful when you need to catch certain DB constraint errors early in a transaction, but should not be called at every step without a clear reason.
 
-## 10. Spring hỗ trợ `@PersistenceContext` như thế nào?
+## 10. How Does Spring Support `@PersistenceContext`?
 
-Trong ứng dụng Spring tích hợp JPA, `@PersistenceContext` cũng được hỗ trợ cho bean do Spring quản lý. Thông thường, Spring tiêm một **shared EntityManager proxy**; khi phương thức được gọi trong transaction, proxy chuyển thao tác tới `EntityManager` gắn với transaction đó.
+In Spring applications integrating JPA, `@PersistenceContext` is also supported on Spring-managed beans. Typically, Spring injects a **shared EntityManager proxy**; when a method is invoked inside a transaction, the proxy delegates operations to the `EntityManager` bound to that transaction.
 
-Ví dụ:
+Example:
 
 ```java
 package example.service;
@@ -586,27 +586,27 @@ public class SpringBookService {
 }
 ```
 
-Điểm khác cần nhận biết:
+Differences to recognize:
 
-- `@PersistenceContext` vẫn thuộc `jakarta.persistence`, nhưng cơ chế tiêm do Spring hỗ trợ.
-- `@Transactional` trong ví dụ thuộc `org.springframework.transaction.annotation.Transactional`, không phải annotation EJB.
-- Spring Boot có thể tự cấu hình `EntityManagerFactory`, `DataSource` và JPA provider từ dependency cùng application configuration; nhiều dự án không cần viết `persistence.xml`.
-- Trong các cấu hình dùng nhiều `EntityManagerFactory`, việc lựa chọn đúng persistence unit/`EntityManagerFactory` và transaction manager phải được cấu hình rõ ràng.
+- `@PersistenceContext` still belongs to `jakarta.persistence`, though the injection mechanism is handled by Spring.
+- `@Transactional` in the example belongs to `org.springframework.transaction.annotation.Transactional`, not the EJB annotation.
+- Spring Boot can auto-configure `EntityManagerFactory`, `DataSource`, and the JPA provider from dependencies and application configuration; many projects do not need to write `persistence.xml`.
+- In configurations with multiple `EntityManagerFactory` beans, selecting the right persistence unit/`EntityManagerFactory` and transaction manager must be configured explicitly.
 
-Với Spring sử dụng proxy-based transaction, gọi một phương thức `@Transactional` từ một phương thức khác **bên trong chính cùng instance** có thể không đi qua transaction proxy. Nếu transaction không được thiết lập như mong đợi, lỗi xuất hiện ở thao tác JPA là hệ quả của cách gọi, không nhất thiết do `@PersistenceContext` thất bại.
+With Spring using proxy-based transactions, calling a `@Transactional` method from another method **within the same instance** may bypass the transaction proxy. If a transaction is not established as expected, the error during JPA operations is a consequence of how the call was made, not necessarily a `@PersistenceContext` failure.
 
-Spring Data JPA cung cấp tầng repository thuận tiện hơn nhưng vẫn sử dụng provider JPA ở bên dưới. Tiêm `EntityManager` trực tiếp phù hợp khi cần thao tác JPQL, Criteria, truy vấn động hoặc xử lý persistence context một cách có chủ đích.
+Spring Data JPA offers a more convenient repository layer while still using the JPA provider underneath. Injecting `EntityManager` directly makes sense when you need JPQL, Criteria, dynamic queries, or intentional persistence context management.
 
-## 11. Phân biệt `@PersistenceContext` và `@PersistenceUnit`
+## 11. Distinguishing `@PersistenceContext` and `@PersistenceUnit`
 
-Hai annotation dễ bị nhầm vì tên tương tự nhau:
+Two annotations are easily confused because of their similar names:
 
-| Annotation | Đối tượng thường được tiêm | Vai trò |
+| Annotation | Object Typically Injected | Role |
 |---|---|---|
-| `@PersistenceContext` | `EntityManager` | Thao tác với persistence context do môi trường quản lý |
-| `@PersistenceUnit` | `EntityManagerFactory` | Truy cập factory của persistence unit, có thể tạo `EntityManager` trong mô hình phù hợp |
+| `@PersistenceContext` | `EntityManager` | Operates against an environment-managed persistence context |
+| `@PersistenceUnit` | `EntityManagerFactory` | Accesses the persistence unit's factory; can create `EntityManager` in an appropriate model |
 
-Ví dụ:
+Example:
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -623,13 +623,13 @@ public class ExampleComponent {
 }
 ```
 
-Khi dùng `@PersistenceContext`, container sở hữu vòng đời của container-managed `EntityManager`. Khi **ứng dụng tự tạo** `EntityManager` thông qua `emf.createEntityManager()`, instance đó là **application-managed entity manager**; ứng dụng cần đóng nó và quản lý transaction theo mô hình đang dùng.
+When using `@PersistenceContext`, the container owns the lifecycle of the container-managed `EntityManager`. When **the application creates** an `EntityManager` itself via `emf.createEntityManager()`, that instance is an **application-managed entity manager**; the application must close it and manage transactions according to the active model.
 
-Đây là khác biệt về quyền sở hữu tài nguyên và vòng đời, không chỉ là khác biệt về cú pháp.
+This is a difference in resource ownership and lifecycle, not merely syntax.
 
-### Không tự đóng `EntityManager` được tiêm
+### Do Not Manually Close an Injected `EntityManager`
 
-Không viết:
+Do not write:
 
 ```java
 @PersistenceContext(unitName = "libraryPU")
@@ -637,15 +637,15 @@ private EntityManager em;
 
 public void doWork() {
     // ...
-    em.close(); // Sai cách đối với container-managed EntityManager.
+    em.close(); // Incorrect for a container-managed EntityManager.
 }
 ```
 
-Container quản lý tài nguyên được tiêm và sẽ xử lý vòng đời thích hợp. Trong môi trường quản lý, tự tạo/đóng entity manager cũng có thể phá vỡ khả năng tham gia và chia sẻ context theo transaction nếu làm không đúng.
+The container manages the injected resource and handles its lifecycle appropriately. In a managed environment, manually creating/closing entity managers can also break context participation and transaction propagation if done improperly.
 
-### Không tự dùng `EntityTransaction` cho JTA entity manager
+### Do Not Manually Use `EntityTransaction` for a JTA Entity Manager
 
-Đoạn sau phù hợp với một số chương trình Java SE sử dụng resource-local `EntityManager`, **không phải** mẫu giao dịch mặc định trong Jakarta EE JTA:
+The following snippet fits some Java SE programs using a resource-local `EntityManager`, **not** the default transaction pattern in Jakarta EE JTA:
 
 ```java
 EntityManager em = emf.createEntityManager();
@@ -658,52 +658,52 @@ try {
 }
 ```
 
-Nếu persistence unit được cấu hình JTA và entity manager được container quản lý, hãy để EJB transaction, JTA hoặc hạ tầng transaction của framework điều phối.
+If the persistence unit is configured for JTA and the entity manager is container-managed, let EJB transactions, JTA, or the framework's transaction infrastructure coordinate it.
 
-## 12. Vòng đời và tính an toàn khi sử dụng đồng thời
+## 12. Lifecycle and Concurrency Safety
 
-Một số class managed có thể tồn tại lâu, thậm chí có phạm vi application, nhưng điều đó **không đồng nghĩa** một persistence context được duy trì suốt vòng đời class.
+Some managed classes can be long-lived, even application-scoped, but that **does not mean** a single persistence context is kept for the entire lifetime of the class.
 
-Trong mô hình transaction-scoped, container/framework có thể tiêm một proxy ổn định. Mỗi thread hoặc transaction được định tuyến tới entity manager/persistence context thích hợp. **`EntityManager` thực tế và entity managed không được xem là đối tượng thread-safe để chia sẻ tùy ý giữa các thread.**
+In the transaction-scoped model, the container/framework can inject a stable proxy. Each thread or transaction is routed to the appropriate entity manager/persistence context. **Actual `EntityManager` instances and managed entities must not be treated as thread-safe objects to share arbitrarily across threads.**
 
-Ví dụ một `@ApplicationScoped` bean hoặc Spring singleton service có thể giữ field `EntityManager` được tiêm do hạ tầng cung cấp, nhưng không nên:
+For instance, an `@ApplicationScoped` bean or Spring singleton service can hold an infrastructure-injected `EntityManager` field, but should not:
 
-- Lưu một instance `EntityManager` tự tạo vào biến `static` rồi gọi đồng thời từ nhiều thread.
-- Giữ entity managed để dùng như trạng thái toàn cục giữa các HTTP request độc lập.
-- Truyền một entity manager đang tham gia transaction sang thread tự tạo rồi tiếp tục sử dụng.
-- Coi một đối tượng entity đã được đọc trong transaction trước là tự động managed ở transaction sau.
+- Store a self-created `EntityManager` instance in a `static` variable and call it concurrently from multiple threads.
+- Keep managed entities as global state shared across independent HTTP requests.
+- Pass an entity manager participating in a transaction to a manually spawned thread and keep using it.
+- Treat an entity read in a prior transaction as automatically managed in a later transaction.
 
-Để tránh nhầm lẫn, hãy hiểu field `EntityManager` được tiêm là một **điểm truy cập** tới dịch vụ persistence do môi trường quản lý, còn ngữ cảnh dữ liệu thực tế phụ thuộc transaction và phạm vi context.
+To avoid confusion, treat an injected `EntityManager` field as an **entry point** to the environment-managed persistence service, while the actual data context depends on the transaction and context scope.
 
-## 13. Những lỗi thường gặp và cách nhận diện
+## 13. Common Errors and How to Identify Them
 
-| Biểu hiện | Nguyên nhân khả dĩ | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Field `em` bằng `null` | Component được tạo bằng `new`, chưa tham gia cơ chế injection; loại component không được runtime hỗ trợ | Để container/framework tạo component và kiểm tra cấu hình injection |
-| Không tìm thấy persistence unit | `unitName` sai hoặc cấu hình unit không được nạp vào runtime | Đối chiếu tên `libraryPU` với khai báo persistence unit, kiểm tra package/deployment |
-| Không tìm thấy `DataSource` | JNDI name không khớp, datasource chưa được cấu hình | Kiểm tra tài nguyên JDBC trong runtime và tên `<jta-data-source>` |
-| Không có transaction khi ghi | Method được gọi ngoài transaction boundary; interceptor/proxy không được kích hoạt | Thiết lập EJB/JTA/Spring transaction đúng cách |
-| `TransactionRequiredException` | Thao tác yêu cầu transaction nhưng hiện không có transaction thích hợp | Đặt thao tác trong transaction được quản lý |
-| Lỗi khi gọi `em.close()` | Đang cố đóng container-managed entity manager | Bỏ thao tác đóng thủ công; để container quản lý |
-| Thay đổi entity không được lưu | Entity đã detached, transaction bị rollback, hoặc context không đồng bộ | Xem trạng thái entity, transaction, `merge`/tải lại và chế độ synchronization |
-| Truy cập quan hệ lazy gây lỗi | Entity đã ngoài persistence context cần thiết | Lấy đủ dữ liệu trong transaction bằng fetch join/entity graph/DTO |
-| Cùng khóa nhưng đối tượng Java không giống nhau | Các lần tải xảy ra ở các persistence context khác nhau | So sánh định danh nghiệp vụ/khóa chính theo thiết kế, không phụ thuộc `==` |
-| Cấu hình nhiều unit nhưng lấy nhầm dữ liệu | Injection chọn sai persistence unit hoặc transaction manager | Chỉ rõ `unitName` và kiểm tra hạ tầng gắn đúng datasource |
+| `em` field is `null` | Component was created with `new`, bypassing injection; component type not supported by runtime | Let container/framework create the component and verify injection config |
+| Persistence unit not found | Wrong `unitName` or unit config not loaded into runtime | Match `libraryPU` name against persistence unit declaration; check packaging/deployment |
+| `DataSource` not found | Mismatched JNDI name; datasource not configured | Check JDBC resource in runtime and `<jta-data-source>` name |
+| No transaction during write | Method called outside transaction boundary; interceptor/proxy not triggered | Set up EJB/JTA/Spring transactions properly |
+| `TransactionRequiredException` | Operation requires a transaction, but none is currently active | Place operation inside a managed transaction |
+| Error when calling `em.close()` | Attempting to close a container-managed entity manager | Remove manual close; let container manage it |
+| Entity changes not saved | Entity is detached, transaction rolled back, or context unsynchronized | Check entity state, transaction, `merge`/reload, and synchronization mode |
+| Accessing lazy relationship fails | Entity is outside the required persistence context | Load needed data inside transaction using fetch join/entity graph/DTO |
+| Same key but Java objects are not identical | Loads occurred in different persistence contexts | Compare business/primary identifiers by design rather than relying on `==` |
+| Multiple units configured, wrong data accessed | Injection selected wrong persistence unit or transaction manager | Specify `unitName` and verify infrastructure links the right datasource |
 
-### Ví dụ lỗi: tự tạo service bằng `new`
+### Error Example: Creating a Service Manually with `new`
 
 ```java
 BookService service = new BookService();
 service.createBook("JPA");
 ```
 
-Nếu `BookService` là EJB ví dụ ở trên, lời gọi này tạo ra một đối tượng Java thông thường, bỏ qua container. Field `em` không được tiêm và transaction của EJB cũng không được thiết lập. Client phải lấy tham chiếu EJB bằng cơ chế được container hỗ trợ, chẳng hạn injection vào một component quản lý khác.
+If `BookService` is the EJB from the example above, this call creates an ordinary Java object, bypassing the container. The `em` field is not injected and EJB transactions are not established. Clients must obtain the EJB reference via a container-supported mechanism, such as injection into another managed component.
 
-### Ví dụ lỗi: coi detached entity là managed
+### Error Example: Treating a Detached Entity as Managed
 
-Giả sử `findBook` được gọi trong transaction A, trả về `Book`, rồi caller lưu đối tượng đó và sửa ở transaction B mà không đưa nó vào persistence context của B. Việc sửa Java object đơn thuần không buộc provider cập nhật CSDL.
+Suppose `findBook` was called in transaction A, returned a `Book`, and the caller kept that object and modified it in transaction B without bringing it into B's persistence context. Simply modifying a Java object does not force the provider to update the DB.
 
-Một cách xử lý trong transaction B là đọc lại:
+One way to handle this in transaction B is reloading:
 
 ```java
 @Stateless
@@ -721,59 +721,59 @@ public class BookUpdater {
 }
 ```
 
-Mẫu này cũng cho phép quyết định rõ cần đọc, khóa và kiểm tra phiên bản nào trong transaction cập nhật.
+This pattern also lets you explicitly decide what to read, lock, and version-check inside the update transaction.
 
-## 14. Ví dụ luồng hoàn chỉnh: hai lời gọi, hai transaction
+## 14. Complete Flow Example: Two Calls, Two Transactions
 
-Giả sử ứng dụng nhận hai yêu cầu HTTP riêng biệt để tạo sách rồi đổi tên sách. Ở tầng persistence, hai lời gọi được xử lý như sau:
+Suppose an application receives two separate HTTP requests to create a book and then rename it. At the persistence tier, the two calls are handled as follows:
 
 ```text
-Yêu cầu HTTP 1
-  -> Container gọi BookService.createBook("JPA")
+HTTP Request 1
+  -> Container calls BookService.createBook("JPA")
   -> JTA Transaction T1
-  -> @PersistenceContext truy cập context C1 của libraryPU
+  -> @PersistenceContext accesses context C1 of libraryPU
   -> persist(Book)
-  -> provider INSERT và transaction commit
-  -> context C1 kết thúc
+  -> provider INSERTs and transaction commits
+  -> context C1 ends
 
-Yêu cầu HTTP 2
-  -> Container gọi BookService.renameBook(id, "Jakarta Persistence")
+HTTP Request 2
+  -> Container calls BookService.renameBook(id, "Jakarta Persistence")
   -> JTA Transaction T2
-  -> @PersistenceContext truy cập context C2 của libraryPU
-  -> find(Book, id), rồi rename(...)
-  -> provider UPDATE và transaction commit
-  -> context C2 kết thúc
+  -> @PersistenceContext accesses context C2 of libraryPU
+  -> find(Book, id), then rename(...)
+  -> provider UPDATEs and transaction commits
+  -> context C2 ends
 ```
 
-Ở cả hai yêu cầu, business code có thể dùng cùng một field tên `em` của `BookService`. Song **C1** và **C2** là các persistence context khác nhau. Việc context tồn tại trong T1 không gây ra một “bộ nhớ entity toàn cục” giữ nguyên qua T2.
+Across both requests, business code can use the same `em` field of `BookService`. Yet **C1** and **C2** are different persistence contexts. The context existing in T1 does not create a "global entity memory" surviving across T2.
 
-Trong từng transaction, provider theo dõi các entity managed, kiểm tra `@Version` khi cần và đồng bộ SQL. Nếu một transaction thất bại, container/transaction manager xử lý rollback theo quy tắc áp dụng. Với cách tổ chức này, service tập trung vào logic nghiệp vụ; container quản lý vòng đời và transaction; provider thực thi ORM.
+In each transaction, the provider tracks managed entities, checks `@Version` when needed, and synchronizes SQL. If a transaction fails, the container/transaction manager handles rollback per applicable rules. Organized this way, the service focuses on business logic; the container manages lifecycle and transactions; and the provider executes ORM work.
 
-## 15. Khi nào nên tiêm `EntityManager` trực tiếp?
+## 15. When Should You Inject `EntityManager` Directly?
 
-Tiêm trực tiếp thường hợp lý khi service cần kiểm soát truy vấn hoặc persistence context rõ hơn mức mà một lớp repository sẵn có cung cấp. Ví dụ:
+Direct injection usually makes sense when a service needs finer control over queries or the persistence context than a pre-built repository layer provides. For example:
 
-- Viết JPQL hoặc Criteria API động theo nhiều bộ lọc.
-- Gọi `flush()` tại thời điểm có chủ đích trong transaction.
-- Dùng `lock()` với lock mode chuẩn để giải quyết yêu cầu đồng thời.
-- Truy vấn bằng entity graph, projection, pagination và thao tác bulk query.
-- Dùng các thao tác `detach()`, `clear()`, `refresh()`, `merge()` khi quản lý trạng thái entity một cách rõ ràng.
+- Writing dynamic JPQL or Criteria API queries across many filters.
+- Calling `flush()` at an intentional point inside a transaction.
+- Using `lock()` with standard lock modes to address concurrency requirements.
+- Querying with entity graphs, projections, pagination, and bulk queries.
+- Using `detach()`, `clear()`, `refresh()`, and `merge()` when managing entity state explicitly.
 
-Tuy nhiên, tiêm `EntityManager` không làm cho transaction boundary, lazy loading hay hiệu năng truy vấn tự động đúng. Các quyết định đó vẫn thuộc trách nhiệm thiết kế của ứng dụng. Đối với ứng dụng Spring Data JPA, có thể bắt đầu với repository và chỉ dùng `EntityManager` trong những phần cần thiết.
+However, injecting `EntityManager` does not automatically make transaction boundaries, lazy loading, or query performance correct. Those decisions remain the application's design responsibility. For Spring Data JPA applications, you can start with repositories and use `EntityManager` directly only where needed.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. **`@PersistenceContext(unitName = "libraryPU")` chọn điều gì?** Nó tham chiếu persistence unit có tên `libraryPU` và yêu cầu môi trường quản lý cung cấp `EntityManager` liên quan đến unit đó.
-2. **Có phải một field `EntityManager` được tiêm tương ứng một context tồn tại mãi không?** Không. Với transaction-scoped context mặc định, context thường gắn với transaction hiện tại.
-3. **Ai gọi `begin()`, `commit()` và `close()` trong mẫu `@Stateless` + `@PersistenceContext`?** Container/transaction manager điều phối giao dịch và vòng đời của entity manager được quản lý; business method không đóng hay tự dùng `EntityTransaction`.
-4. **Vì sao `em.find(...)` rồi sửa thuộc tính có thể tạo `UPDATE`?** Vì entity đang managed, provider có thể phát hiện thay đổi và đồng bộ khi flush/commit.
-5. **Khác nhau chính giữa `TRANSACTION` và `EXTENDED`?** Transaction-scoped context gắn với transaction; extended context được duy trì theo stateful conversation và có thể vượt qua nhiều transaction.
-6. **Vì sao `new BookService()` làm injection thất bại?** Vì bỏ qua khâu tạo và xử lý injection của container.
-7. **`@PersistenceUnit` tiêm gì so với `@PersistenceContext`?** Annotation đầu tiên tiêm `EntityManagerFactory`; annotation thứ hai tiêm `EntityManager` được môi trường quản lý.
-8. **`flush()` có phải là `commit()` không?** Không. Flush đồng bộ thay đổi trong transaction; commit xác nhận kết quả transaction.
+1. **What does `@PersistenceContext(unitName = "libraryPU")` select?** It references the persistence unit named `libraryPU` and asks the managed environment to supply an `EntityManager` associated with that unit.
+2. **Does an injected `EntityManager` field correspond to a single permanent context?** No. With the default transaction-scoped context, the context is normally bound to the active transaction.
+3. **Who calls `begin()`, `commit()`, and `close()` in the `@Stateless` + `@PersistenceContext` pattern?** The container/transaction manager coordinates transactions and the managed entity manager's lifecycle; business methods neither close it nor use `EntityTransaction` themselves.
+4. **Why can `em.find(...)` followed by editing a property generate an `UPDATE`?** Because the entity is managed, so the provider can detect changes and synchronize them on flush/commit.
+5. **What is the main difference between `TRANSACTION` and `EXTENDED`?** A transaction-scoped context is bound to a transaction; an extended context is maintained across a stateful conversation and can span multiple transactions.
+6. **Why does `new BookService()` cause injection to fail?** Because it bypasses the container's instantiation and injection processing.
+7. **What does `@PersistenceUnit` inject compared to `@PersistenceContext`?** The first injects `EntityManagerFactory`; the second injects an environment-managed `EntityManager`.
+8. **Is `flush()` the same as `commit()`?** No. Flush synchronizes changes within the transaction; commit confirms the transaction's outcome.
 
-## Kết luận
+## Conclusion
 
-`@PersistenceContext` là cơ chế nối mã nghiệp vụ với một **container-managed `EntityManager`** trong kiến trúc JPA. Nó giúp component làm việc với entity thông qua API chuẩn, trong khi container/framework quản lý injection và phối hợp transaction, còn provider quản lý persistence context, mapping và SQL.
+`@PersistenceContext` is the mechanism connecting business code with a **container-managed `EntityManager`** in JPA architecture. It lets components work with entities through a standard API, while the container/framework handles injection and transaction coordination, and the provider handles persistence context, mapping, and SQL.
 
-Nắm chắc sự khác biệt giữa **persistence unit**, **`EntityManager`**, **persistence context** và **transaction** là chìa khóa để sử dụng annotation này chính xác. Trong phần lớn nghiệp vụ CRUD, hãy dùng transaction-scoped context mặc định, xác định rõ transaction boundary và để môi trường quản lý sở hữu vòng đời của entity manager được tiêm. Chỉ chuyển sang extended hoặc unsynchronized context khi bài toán thực sự cần đến ngữ nghĩa nâng cao của chúng.
+Mastering the differences between **persistence unit**, **`EntityManager`**, **persistence context**, and **transaction** is key to using this annotation correctly. For most CRUD logic, use the default transaction-scoped context, define clear transaction boundaries, and let the managed environment own the injected entity manager's lifecycle. Switch to extended or unsynchronized contexts only when the problem genuinely requires their advanced semantics.

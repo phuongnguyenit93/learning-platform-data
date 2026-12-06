@@ -1,82 +1,82 @@
-# Tài nguyên, biểu diễn, client và server liên hệ với nhau thế nào
+# How Resources, Representations, Clients, and Servers Relate to Each Other
 
-Khi một ứng dụng gọi `GET /orders/ord_42` và nhận về JSON, điều gì đang diễn ra? Đơn hàng không được chuyển từ server sang máy người dùng. Server gửi một **biểu diễn của tài nguyên đơn hàng** để client có thể hiểu trạng thái hiện tại và quyết định bước tiếp theo.
+When an application calls `GET /orders/ord_42` and receives JSON, what is actually happening? The order is not being moved from the server to the user's machine. The server sends a **representation of the order resource** so the client can understand the current state and decide on the next step.
 
-Đây là nền tảng của module **INTEGRATION_API_REST**: thiết kế API dựa trên tài nguyên, URI, phương thức HTTP, mã trạng thái và hợp đồng dữ liệu rõ ràng. Hiểu đúng mối liên hệ này giúp việc học phân trang, cache, idempotency, OpenAPI, xác thực, phân quyền, xử lý lỗi và kiểm thử API có một mô hình chung để dựa vào.
+This is the foundation of the **INTEGRATION_API_REST** module: designing APIs based on resources, URIs, HTTP methods, status codes, and clear data contracts. Properly understanding this relationship provides a common model to rely on when learning pagination, caching, idempotency, OpenAPI, authentication, authorization, error handling, and API testing.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt tài nguyên, URI, biểu diễn và thông điệp HTTP.
-- Xác định vai trò client và server trong từng lần tương tác.
-- Giải thích vì sao cùng một tài nguyên có thể có nhiều biểu diễn.
-- Theo dõi một vòng tạo, đọc và thay đổi tài nguyên mà không đồng nhất API với bảng cơ sở dữ liệu.
-- Áp dụng mô hình đó vào một API Java/Spring đơn giản.
+- Distinguish between resources, URIs, representations, and HTTP messages.
+- Identify the roles of client and server in each interaction.
+- Explain why the same resource can have multiple representations.
+- Trace a cycle of creating, reading, and modifying a resource without equating an API to a database table.
+- Apply this model to a simple Java/Spring API.
 
-## 1. Bốn khái niệm cần phân biệt
+## 1. Four concepts to distinguish
 
-| Khái niệm | Ý nghĩa | Ví dụ trong hệ thống đặt hàng |
+| Concept | Meaning | Example in an ordering system |
 | --- | --- | --- |
-| Tài nguyên — resource | Khái niệm có thể được định danh và tương tác thông qua API | Một đơn hàng; tập đơn hàng; thông tin giao hàng của một đơn |
-| Biểu diễn — representation | Dữ liệu mô tả tài nguyên trong một dạng mà hai bên hiểu được | JSON mô tả đơn hàng; bản HTML để hiển thị cùng đơn hàng |
-| Client | Thành phần khởi tạo yêu cầu trong một tương tác | Ứng dụng web, ứng dụng di động, chương trình kiểm thử, dịch vụ khác |
-| Server | Thành phần tiếp nhận, hiểu yêu cầu và cung cấp phản hồi | Dịch vụ quản lý đơn hàng cung cấp API HTTP |
+| Resource | A concept that can be identified and interacted with through an API | An order; a collection of orders; shipping details of an order |
+| Representation | Data describing a resource in a format understood by both parties | JSON describing an order; an HTML document to display the same order |
+| Client | The component that initiates a request in an interaction | Web application, mobile app, test runner, another service |
+| Server | The component that receives, interprets requests, and provides responses | Order management service providing an HTTP API |
 
-Hai khái niệm đi kèm cần nhớ:
+Two accompanying concepts to remember:
 
-- **URI** xác định tài nguyên mà yêu cầu hướng đến, chẳng hạn `https://api.example.test/orders/ord_42`.
-- **Thông điệp HTTP** mang phương thức, URI đích, header, mã trạng thái và body khi có. Biểu diễn có thể được truyền trong body, nhưng thông điệp còn chứa nhiều thông tin điều khiển khác.
+- A **URI** identifies the resource toward which a request is directed, such as `https://api.example.test/orders/ord_42`.
+- An **HTTP message** carries a method, target URI, headers, status code, and body when present. A representation can be transferred in the body, but the message also contains many other control details.
 
-Có thể hình dung như sau:
+You can visualize it as follows:
 
 ```text
-Client -- yêu cầu HTTP hướng đến URI --> Server
-Client <-- phản hồi HTTP, có thể kèm biểu diễn -- Server
+Client -- HTTP request targeting URI --> Server
+Client <-- HTTP response, possibly with representation -- Server
                                            |
-                                  quản lý tài nguyên
+                                  manages resources
                                            |
-                            dữ liệu và quy tắc nghiệp vụ
+                             data and business rules
 ```
 
-Tài nguyên là đối tượng mà hai bên đang nói đến. Biểu diễn là thông tin về đối tượng đó được truyền đi. Client và server là hai vai trò tham gia cuộc trao đổi.
+The resource is the object both parties are talking about. The representation is the information about that object being transmitted. The client and server are the two roles participating in the exchange.
 
-## 2. Tài nguyên không đồng nghĩa với một dòng trong cơ sở dữ liệu
+## 2. A resource is not synonymous with a database row
 
-Xét đơn hàng `ord_42`. Trong nghiệp vụ, đơn hàng có danh tính, người mua, các dòng hàng, trạng thái và vòng đời. Đó là tài nguyên mà API có thể công khai tại:
+Consider order `ord_42`. In business terms, an order has an identity, a buyer, line items, a status, and a lifecycle. That is the resource the API can expose at:
 
 ```text
 /orders/ord_42
 ```
 
-Ở bên trong, server có thể ghép thông tin từ các bảng `orders`, `order_items`, từ dịch vụ giá và từ hệ thống vận chuyển. Client không cần biết những chi tiết đó để đọc đơn hàng.
+Internally, the server may assemble information from the `orders` and `order_items` tables, from a pricing service, and from a shipping system. The client does not need to know those details to read the order.
 
-Một tài nguyên cũng có thể là:
+A resource can also be:
 
-- Một tập hợp: `/orders`.
-- Một tài nguyên liên quan: `/orders/ord_42/shipment`.
-- Một kết quả được tính toán: `/products/prd_7/availability`.
-- Một tiến trình xử lý có thể theo dõi: `/export-jobs/job_9`.
+- A collection: `/orders`.
+- A related resource: `/orders/ord_42/shipment`.
+- A computed result: `/products/prd_7/availability`.
+- A trackable processing job: `/export-jobs/job_9`.
 
-Không phải mỗi tài nguyên đều cần một bảng riêng. Ngược lại, không phải mỗi bảng nội bộ đều cần một endpoint công khai.
+Not every resource requires a separate table. Conversely, not every internal table needs a public endpoint.
 
-### Danh tính và trạng thái là hai chuyện khác nhau
+### Identity and state are two different things
 
-Đơn hàng `ord_42` có thể đi từ `DRAFT` sang `CONFIRMED`, nhưng vẫn là cùng một đơn hàng. URI ổn định giúp client tiếp tục tìm đến tài nguyên qua nhiều lần thay đổi trạng thái.
+Order `ord_42` can transition from `DRAFT` to `CONFIRMED`, yet it remains the same order. A stable URI allows the client to continue locating the resource across multiple state changes.
 
 ```text
-Danh tính: ord_42
+Identity: ord_42
 URI:      /orders/ord_42
 
-Trạng thái lúc t1: DRAFT
-Trạng thái lúc t2: CONFIRMED
+State at t1: DRAFT
+State at t2: CONFIRMED
 ```
 
-Tên khách hàng, tổng tiền hoặc trạng thái xuất hiện trong JSON không tự trở thành định danh. Khi chọn URI, cần dựa vào cách nhận diện tài nguyên trong hợp đồng API, không dựa vào dữ liệu dễ thay đổi.
+Customer names, total amounts, or statuses appearing in JSON do not automatically become identifiers. When choosing a URI, rely on how a resource is identified in the API contract, not on mutable data.
 
-URI và tài nguyên cũng không nhất thiết có quan hệ một-một tuyệt đối: một hệ thống có thể cung cấp nhiều URI dẫn tới cùng một tài nguyên. Trong thiết kế thực tế, xác định một URI chuẩn thường giúp liên kết và cache dễ quản lý hơn.
+URIs and resources also do not necessarily have a strict one-to-one relationship: a system may provide multiple URIs leading to the same resource. In practical design, defining a canonical URI usually makes links and caching easier to manage.
 
-## 3. Biểu diễn là cách mô tả tài nguyên khi trao đổi
+## 3. A representation is how a resource is described during exchange
 
-Một biểu diễn JSON của đơn hàng có thể là:
+A JSON representation of an order might look like:
 
 ```json
 {
@@ -93,69 +93,69 @@ Một biểu diễn JSON của đơn hàng có thể là:
 }
 ```
 
-JSON này mô tả một số khía cạnh của đơn hàng tại thời điểm tạo phản hồi. Nó không phải toàn bộ trạng thái nội bộ của server. Server có thể còn lưu lịch sử thay đổi, thông tin chống gian lận hoặc ghi chú nội bộ mà hợp đồng API không công khai.
+This JSON describes certain aspects of the order at the time the response is generated. It is not the server's entire internal state. The server may also store change history, fraud prevention details, or internal notes that the API contract does not expose.
 
-Vì thế, cần phân biệt ba lớp:
-
-```text
-Tài nguyên trong nghiệp vụ
-          |
-          | chọn thông tin được công khai
-          v
-Mô hình dữ liệu trao đổi, ví dụ OrderResponse
-          |
-          | mã hóa theo media type
-          v
-Các byte JSON/HTML/... trong thông điệp HTTP
-```
-
-### Cùng tài nguyên, nhiều biểu diễn
-
-Một đơn hàng có thể được trình bày dưới dạng JSON cho ứng dụng di động và HTML cho trình duyệt. Đó là hai biểu diễn của cùng tài nguyên nếu API thiết kế chúng theo cách này.
-
-Biểu diễn cũng có thể khác nhau theo:
-
-- Ngôn ngữ được chọn.
-- Bộ trường được yêu cầu, nếu API hỗ trợ lựa chọn trường.
-- Quyền của người gọi.
-- Thời điểm đọc, vì trạng thái tài nguyên có thể đã thay đổi.
-
-Ví dụ, nhân viên hỗ trợ có thể được thấy thêm thông tin liên hệ; người chưa được cấp quyền có thể bị từ chối toàn bộ yêu cầu. Biến thể theo quyền không có nghĩa server được tùy tiện trả dữ liệu nhạy cảm: việc kiểm tra quyền diễn ra trước khi tạo biểu diễn phù hợp.
-
-Client nhận dữ liệu rồi sửa một thuộc tính trong bộ nhớ của mình cũng chưa làm tài nguyên trên server thay đổi. Muốn thay đổi, client phải gửi một yêu cầu được server chấp nhận.
-
-## 4. Client và server là vai trò trong một tương tác
-
-Client không chỉ là giao diện người dùng. Một chương trình Java dùng HTTP client để gọi API cũng là client. Tương tự, server không đồng nghĩa với cơ sở dữ liệu hoặc một máy vật lý duy nhất.
-
-Giả sử có luồng:
+Therefore, three layers must be distinguished:
 
 ```text
-Ứng dụng di động ---> Dịch vụ đơn hàng ---> Dịch vụ thanh toán
+Resource in the business domain
+          |
+          | select exposed information
+          v
+Exchange data model, e.g., OrderResponse
+          |
+          | encode according to media type
+          v
+JSON/HTML/... bytes in the HTTP message
 ```
 
-- Khi ứng dụng di động gọi dịch vụ đơn hàng, ứng dụng là client và dịch vụ đơn hàng là server.
-- Khi dịch vụ đơn hàng gọi dịch vụ thanh toán, dịch vụ đơn hàng trở thành client của dịch vụ thanh toán.
+### Same resource, multiple representations
 
-Một thành phần có thể đồng thời đảm nhiệm hai vai trò trong các tương tác khác nhau.
+An order can be presented as JSON for a mobile app and as HTML for a browser. Those are two representations of the same resource if the API designs them that way.
 
-### Trách nhiệm của mỗi bên
+Representations can also vary by:
+
+- Selected language.
+- Requested set of fields, if the API supports field selection.
+- Caller permissions.
+- Time of reading, because the resource state may have changed.
+
+For example, support staff might see additional contact information; an unauthorized caller might have the entire request rejected. Varying by permissions does not mean the server can arbitrarily return sensitive data: authorization checks happen before creating the appropriate representation.
+
+When a client receives data and modifies a property in its own memory, the resource on the server has not changed yet. To change it, the client must send a request accepted by the server.
+
+## 4. Client and server are roles in an interaction
+
+A client is not just a user interface. A Java program using an HTTP client to call an API is also a client. Similarly, a server is not synonymous with a database or a single physical machine.
+
+Suppose there is a flow:
+
+```text
+Mobile app ---> Order service ---> Payment service
+```
+
+- When the mobile app calls the order service, the app is the client and the order service is the server.
+- When the order service calls the payment service, the order service becomes a client of the payment service.
+
+A single component can simultaneously fulfill both roles in different interactions.
+
+### Responsibilities of each side
 
 | Client | Server |
 | --- | --- |
-| Chọn tài nguyên cần tương tác | Nhận diện tài nguyên đích |
-| Chọn phương thức phù hợp với ý định | Thực hiện đúng ngữ nghĩa của phương thức |
-| Gửi header, dữ liệu đầu vào và thông tin xác thực cần thiết | Xác thực, phân quyền và kiểm tra dữ liệu |
-| Hiểu mã trạng thái và hợp đồng phản hồi | Áp dụng quy tắc nghiệp vụ và tạo phản hồi |
-| Quản lý luồng tương tác, ví dụ màn hình đang mở | Quản lý trạng thái tài nguyên và việc lưu trữ |
+| Choose the resource to interact with | Identify the target resource |
+| Choose the method matching the intent | Execute the semantics of the method properly |
+| Send required headers, input data, and credentials | Authenticate, authorize, and validate data |
+| Interpret status codes and the response contract | Apply business rules and construct the response |
+| Manage the interaction flow, e.g., the currently open screen | Manage resource state and persistence |
 
-Client không quyết định kết quả cuối cùng chỉ bằng cách gửi `"status": "CONFIRMED"`. Server vẫn phải kiểm tra đơn hàng có đủ điều kiện xác nhận hay không. Tương tự, `"totalAmount"` do client gửi không buộc server phải tin vào giá trị đó nếu tổng tiền là dữ liệu server chịu trách nhiệm tính.
+The client does not determine the final outcome simply by sending `"status": "CONFIRMED"`. The server must still verify whether the order meets the conditions for confirmation. Likewise, `"totalAmount"` sent by the client does not obligate the server to trust that value if the total amount is data the server is responsible for calculating.
 
-## 5. Đọc tài nguyên qua một vòng HTTP
+## 5. Reading a resource over an HTTP round trip
 
-Các ví dụ HTTP dưới đây lược bỏ một số header vận chuyển để tập trung vào nội dung trao đổi. `api.example.test` là tên miền minh họa.
+The HTTP examples below omit some transport headers to focus on the exchange content. `api.example.test` is an illustrative domain name.
 
-Client yêu cầu một biểu diễn JSON:
+The client requests a JSON representation:
 
 ```http
 GET /orders/ord_42 HTTP/1.1
@@ -163,7 +163,7 @@ Host: api.example.test
 Accept: application/json
 ```
 
-Server phản hồi:
+The server responds:
 
 ```http
 HTTP/1.1 200 OK
@@ -179,41 +179,41 @@ ETag: "order-42-v3-json"
 }
 ```
 
-Tách các thành phần của cuộc trao đổi:
+Breaking down the components of the exchange:
 
-| Thành phần | Vai trò trong ví dụ |
+| Component | Role in the example |
 | --- | --- |
-| `GET` | Yêu cầu đọc biểu diễn của tài nguyên đích |
-| `/orders/ord_42` | Định danh đích của yêu cầu trên server này |
-| `Accept: application/json` | Cho biết client chấp nhận biểu diễn JSON |
-| `200 OK` | Cho biết yêu cầu đã được xử lý thành công theo ngữ nghĩa tương ứng |
-| `Content-Type: application/json` | Mô tả kiểu dữ liệu thực tế của body phản hồi |
-| Body JSON | Biểu diễn đơn hàng được gửi cho client |
-| `Cache-Control` | Chính sách cache mà server công bố cho phản hồi này |
-| `ETag` | Bộ xác thực cho biểu diễn được chọn, có thể dùng trong yêu cầu có điều kiện |
+| `GET` | Requests to read a representation of the target resource |
+| `/orders/ord_42` | Target identifier of the request on this server |
+| `Accept: application/json` | Indicates the client accepts a JSON representation |
+| `200 OK` | Indicates the request was processed successfully according to its semantics |
+| `Content-Type: application/json` | Describes the actual data type of the response body |
+| JSON body | Order representation sent to the client |
+| `Cache-Control` | Caching policy declared by the server for this response |
+| `ETag` | Validator for the selected representation, usable in conditional requests |
 
-`Cache-Control` ở đây chỉ là chính sách minh họa, không phải giá trị mặc định phù hợp cho mọi API đơn hàng. Dữ liệu nhạy cảm hoặc yêu cầu độ mới khác nhau cần chính sách tương ứng.
+`Cache-Control` here is only an illustrative policy, not a suitable default for every order API. Sensitive data or different freshness requirements need corresponding policies.
 
-### `Accept` và `Content-Type` trả lời hai câu hỏi khác nhau
+### `Accept` and `Content-Type` answer two different questions
 
-- `Accept`: bên gửi yêu cầu có thể nhận những media type nào trong phản hồi?
-- `Content-Type`: body đang được gửi có media type nào?
+- `Accept`: which media types can the request sender receive in the response?
+- `Content-Type`: which media type does the body currently being sent have?
 
-Nếu một request tạo đơn có body JSON, request thường cần `Content-Type: application/json`. Nếu client cũng muốn phản hồi JSON, nó gửi thêm `Accept: application/json`. Header của request và header của response mô tả các body theo từng chiều trao đổi.
+If an order-creation request has a JSON body, the request typically needs `Content-Type: application/json`. If the client also wants a JSON response, it additionally sends `Accept: application/json`. Request headers and response headers describe bodies in each respective direction of exchange.
 
-Khi server thực sự lựa chọn JSON hoặc HTML theo `Accept`, phản hồi có thể cần:
+When the server actually selects JSON or HTML based on `Accept`, the response may need:
 
 ```http
 Vary: Accept
 ```
 
-Header này giúp cache biết rằng lựa chọn biểu diễn phụ thuộc vào `Accept`. Nó không tự cấp quyền cache, cũng không thay cho chính sách `Cache-Control`.
+This header informs caches that representation selection depends on `Accept`. It does not grant caching permission by itself, nor does it replace a `Cache-Control` policy.
 
-Nếu server không hỗ trợ media type của request, `415 Unsupported Media Type` là phản hồi liên quan. Nếu không thể cung cấp biểu diễn mà client chấp nhận, server có thể trả `406 Not Acceptable` theo chính sách thương lượng nội dung của API.
+If the server does not support the request's media type, `415 Unsupported Media Type` is the relevant response. If it cannot provide a representation the client accepts, the server may return `406 Not Acceptable` according to the API's content negotiation policy.
 
-## 6. Tạo tài nguyên: dữ liệu gửi vào và tài nguyên được tạo ra
+## 6. Creating a resource: submitted data vs. created resource
 
-Client có thể đề nghị tạo đơn hàng bằng cách gửi yêu cầu đến tập đơn hàng:
+The client can request creating an order by sending a request to the orders collection:
 
 ```http
 POST /orders HTTP/1.1
@@ -231,13 +231,13 @@ Accept: application/json
 }
 ```
 
-Trong ví dụ này:
+In this example:
 
-1. Tài nguyên đích của request là tập đơn hàng `/orders`.
-2. Body chứa dữ liệu đầu vào cho việc tạo một đơn hàng mới.
-3. Server xác thực người gọi, kiểm tra sản phẩm, số lượng và các điều kiện nghiệp vụ.
-4. Server quyết định định danh, trạng thái ban đầu và tổng tiền theo hợp đồng.
-5. Server tạo tài nguyên mới và trả kết quả.
+1. The target resource of the request is the orders collection `/orders`.
+2. The body contains input data for creating a new order.
+3. The server authenticates the caller, validates products, quantities, and business conditions.
+4. The server determines the identifier, initial status, and total amount according to the contract.
+5. The server creates the new resource and returns the result.
 
 ```http
 HTTP/1.1 201 Created
@@ -252,66 +252,66 @@ Content-Type: application/json
 }
 ```
 
-`Location` cho client biết URI của tài nguyên mới trong ví dụ này. Giá trị bắt đầu bằng `/` là một tham chiếu tương đối được giải theo URI của yêu cầu; nó không cần lặp lại toàn bộ hostname.
+`Location` tells the client the URI of the new resource in this example. A value starting with `/` is a relative reference resolved against the request URI; it does not need to repeat the entire hostname.
 
-Body tạo đơn không nhất thiết giống body đọc đơn. Client chưa có `id`, còn tổng tiền có thể là dữ liệu do server tính. Bởi vậy, các mô hình như `CreateOrderRequest` và `OrderResponse` thường có trách nhiệm khác nhau.
+The creation body does not necessarily match the read body. The client does not yet have an `id`, and the total amount may be server-calculated data. Therefore, models such as `CreateOrderRequest` and `OrderResponse` typically have different responsibilities.
 
-### Không phải body nào cũng là toàn bộ biểu diễn của tài nguyên đích
+### Not every body is the full representation of the target resource
 
-Body của `POST /orders` là dữ liệu phục vụ việc xử lý của tập đơn hàng; nó không phải toàn bộ tập đơn hàng. Tương tự, body của một yêu cầu `PATCH` có thể là tài liệu mô tả các thay đổi, theo media type đã chọn.
+The body of `POST /orders` is data for processing by the orders collection; it is not the entire orders collection. Similarly, the body of a `PATCH` request may be a document describing changes, according to the chosen media type.
 
-Do đó, khi đọc API, hãy hỏi đồng thời:
+Thus, when reading an API, ask simultaneously:
 
-- URI đang hướng tới tài nguyên nào?
-- Phương thức có ý nghĩa gì?
-- Hợp đồng quy định body mang dữ liệu gì?
+- Which resource is the URI targeting?
+- What does the method mean?
+- What data does the contract specify the body carries?
 
-Chỉ nhìn JSON sẽ không đủ để trả lời cả ba câu hỏi.
+Looking at the JSON alone will not be enough to answer all three questions.
 
-## 7. Phương thức và mã trạng thái làm rõ cách tương tác
+## 7. Methods and status codes clarify how interaction works
 
-URI trả lời “tương tác với tài nguyên nào”; phương thức giúp trả lời “tương tác theo cách nào”.
+The URI answers "which resource to interact with"; the method helps answer "in what way to interact."
 
-| Yêu cầu | Ý định thông thường | Phản hồi có thể gặp |
+| Request | Typical intent | Possible responses |
 | --- | --- | --- |
-| `GET /orders/ord_42` | Đọc biểu diễn đơn hàng | `200` kèm biểu diễn; `404` khi không tìm thấy tài nguyên theo cách API công bố |
-| `POST /orders` | Nhờ tập đơn hàng xử lý việc tạo đơn | `201` và URI tài nguyên mới khi tạo thành công |
-| `PUT /profiles/me/preferences` | Tạo hoặc thay thế trạng thái của tài nguyên tùy chọn theo biểu diễn được gửi | `201` nếu tạo mới; `200` hoặc `204` khi cập nhật thành công |
-| `PATCH /orders/ord_42` | Áp dụng thay đổi được mô tả trong tài liệu patch | `200` kèm phản hồi hoặc `204` khi thành công và không gửi nội dung |
-| `DELETE /orders/ord_42` | Yêu cầu loại bỏ liên kết giữa URI đích và chức năng hiện tại của tài nguyên, nếu API cho phép | `204` khi đã thực hiện thành công và không gửi nội dung; có thể có kết quả khác theo hợp đồng |
+| `GET /orders/ord_42` | Read order representation | `200` with representation; `404` when the resource is not found as exposed by the API |
+| `POST /orders` | Ask the orders collection to process order creation | `201` and URI of the new resource upon successful creation |
+| `PUT /profiles/me/preferences` | Create or replace the state of the preferences resource with the submitted representation | `201` if newly created; `200` or `204` on successful update |
+| `PATCH /orders/ord_42` | Apply changes described in the patch document | `200` with response or `204` on success with no content |
+| `DELETE /orders/ord_42` | Request removing the association between the target URI and the resource's current functionality, if allowed by the API | `204` when successfully executed with no content; other results possible per contract |
 
-Đây là ví dụ, không phải danh sách đầy đủ mọi kết quả hợp lệ. Quy tắc nghiệp vụ có thể không cho phép xóa hoặc cập nhật một đơn đã xác nhận.
+These are examples, not an exhaustive list of all valid outcomes. Business rules might prohibit deleting or updating a confirmed order.
 
-`PUT` mang ý nghĩa thay thế trạng thái theo hợp đồng của tài nguyên. Điều đó không có nghĩa client được ghi đè mọi cột dữ liệu nội bộ hoặc được thay đổi các trường do server quản lý.
+`PUT` means replacing state according to the resource's contract. That does not mean the client gets to overwrite every internal database column or alter server-managed fields.
 
-`DELETE` cũng không cam kết dữ liệu vật lý đã bị xóa sạch khỏi mọi nơi lưu trữ. Hệ thống có thể cần giữ lịch sử theo nghiệp vụ; hợp đồng API phải làm rõ hành vi quan sát được của tài nguyên.
+`DELETE` also does not guarantee that all physical data has been wiped from every storage location. The system may need to retain history for business reasons; the API contract must clarify the observable behavior of the resource.
 
-### Tài nguyên tồn tại không có nghĩa mọi phản hồi đều có JSON
+### Resource existence does not mean every response has JSON
 
-Một phản hồi `204 No Content` không có body. Một yêu cầu `HEAD` cũng nhận phản hồi không có body dù tài nguyên có thể tồn tại và `GET` có thể trả biểu diễn của nó.
+A `204 No Content` response has no body. A `HEAD` request also receives a response without a body even though the resource may exist and `GET` may return its representation.
 
-Nếu `GET` không thành công và server trả body mô tả lỗi, body đó mô tả vấn đề của yêu cầu, không phải một đơn hàng thành công có thêm trường `error`. Client cần xem mã trạng thái và kiểu nội dung trước khi giải mã dữ liệu theo `OrderResponse`.
+If `GET` fails and the server returns a body describing the error, that body describes the request's problem, not a successful order with an added `error` field. The client must inspect the status code and content type before decoding data as `OrderResponse`.
 
-## 8. Trạng thái tài nguyên và trạng thái tương tác của client
+## 8. Resource state and client interaction state
 
-Hai loại trạng thái thường bị nhầm:
+Two types of state are frequently confused:
 
-| Loại trạng thái | Ví dụ | Thành phần thường chịu trách nhiệm |
+| Type of state | Example | Typically responsible component |
 | --- | --- | --- |
-| Trạng thái tài nguyên | Đơn hàng đang `DRAFT`, địa chỉ giao hàng đã lưu | Server quản lý theo quy tắc nghiệp vụ |
-| Trạng thái tương tác của ứng dụng client | Người dùng đang mở tab nào, đang chọn bộ lọc nào, sẽ mở liên kết nào tiếp theo | Client quản lý luồng tương tác |
+| Resource state | Order is `DRAFT`, saved shipping address | Server manages according to business rules |
+| Client application interaction state | Which tab the user has open, which filter is selected, which link will be opened next | Client manages the interaction flow |
 
-Với cách tương tác stateless của REST, mỗi request cần mang đủ thông tin để server hiểu và xử lý mà không phụ thuộc vào việc ghi nhớ các bước hội thoại trước đó của client.
+With REST's stateless interaction style, each request must carry enough information for the server to understand and process it without relying on remembering previous conversational steps of the client.
 
-Ví dụ, request đọc đơn cần có URI của đơn và thông tin xác thực nếu API yêu cầu. Client không nên chỉ gửi “đọc đơn vừa chọn ở bước trước” rồi trông chờ server nhớ màn hình trước của mình.
+For example, a request to read an order must include the order's URI and authentication credentials if required by the API. The client should not simply send "read the order selected in the previous step" and expect the server to remember its previous screen.
 
-Stateless không có nghĩa server không được dùng cơ sở dữ liệu. Server vẫn lưu đơn hàng, quyền truy cập và các dữ liệu nghiệp vụ cần thiết. Điểm phân biệt là trạng thái của tài nguyên được quản lý lâu dài và ngữ cảnh hội thoại mà một request phải dựa vào để được hiểu.
+Stateless does not mean the server cannot use a database. The server still stores orders, access permissions, and required business data. The distinction lies between durably managed resource state and conversational context that a request depends on to be understood.
 
-Một giỏ hàng cũng có thể là tài nguyên lưu trên server nếu có định danh và hợp đồng rõ ràng. Việc lưu giỏ hàng không tự làm API mất tính stateless; cần xét các request có tự mang đủ ngữ cảnh tương tác hay không.
+A shopping cart can also be a resource stored on the server if it has a clear identifier and contract. Storing the cart does not automatically make the API lose statelessness; one must examine whether requests themselves carry sufficient interaction context.
 
-## 9. Liên kết giữa tài nguyên giúp client đi tiếp
+## 9. Links between resources help the client proceed
 
-Một biểu diễn có thể chứa liên kết đến các tài nguyên liên quan:
+A representation can contain links to related resources:
 
 ```json
 {
@@ -324,15 +324,15 @@ Một biểu diễn có thể chứa liên kết đến các tài nguyên liên 
 }
 ```
 
-Client có thể dùng liên kết `shipment` để lấy thông tin giao hàng. Cách này giúp diễn đạt quan hệ giữa tài nguyên thay vì buộc client suy ra mọi URI từ các mã định danh rời rạc.
+The client can use the `shipment` link to fetch shipping information. This approach expresses relationships between resources instead of forcing the client to deduce every URI from scattered identifiers.
 
-Trong ví dụ, `links`, `self` và `shipment` là quy ước của hợp đồng minh họa. JSON thông thường không tự định nghĩa ý nghĩa của những tên này. API cần mô tả quan hệ liên kết, cách phân giải URI và các tương tác được hỗ trợ, hoặc dùng media type có quy ước phù hợp.
+In the example, `links`, `self`, and `shipment` are conventions of the illustrative contract. Plain JSON does not inherently define the meaning of these names. The API needs to document link relations, how URIs are resolved, and supported interactions, or use a media type with suitable conventions.
 
-Trong REST, hypermedia còn có vai trò hướng dẫn các bước tương tác khả dụng qua biểu diễn. Chỉ thêm một trường `links` chưa đủ để kết luận một API đã đáp ứng toàn bộ các ràng buộc REST.
+In REST, hypermedia also plays the role of guiding available interaction steps through representations. Merely adding a `links` field is not enough to conclude that an API satisfies all REST constraints.
 
-### Tập tài nguyên cũng có biểu diễn riêng
+### Resource collections also have their own representations
 
-Một yêu cầu đọc tập đơn hàng có thể trả về:
+A request to read the orders collection might return:
 
 ```http
 GET /orders?status=DRAFT&page=0&size=2 HTTP/1.1
@@ -361,13 +361,13 @@ Accept: application/json
 }
 ```
 
-Đây là biểu diễn của kết quả truy vấn trên tập đơn hàng, không phải biểu diễn đầy đủ của một đơn hàng riêng lẻ. Tham số truy vấn là một phần của URI; bộ lọc và phân trang giúp xác định kết quả được yêu cầu. API vẫn cần quy định rõ cách đánh số trang, thứ tự sắp xếp và cấu trúc phản hồi.
+This is a representation of a query result over the orders collection, not the full representation of an individual order. Query parameters are part of the URI; filtering and pagination help specify the requested result. The API still needs to clearly define page numbering, sort order, and response structure.
 
-Biểu diễn tóm tắt trong danh sách có thể ít trường hơn biểu diễn chi tiết. Client không nên mặc định rằng mọi mục trong danh sách chứa đủ dữ liệu cho màn hình chi tiết.
+Summary representations in a list may contain fewer fields than detail representations. Clients should not assume that every item in a list contains enough data for a detail screen.
 
-## 10. Minh họa bằng Java/Spring
+## 10. Illustration with Java/Spring
 
-Ở phía server, có thể tách lớp xử lý HTTP khỏi dịch vụ nghiệp vụ và mô hình trả ra ngoài. Ví dụ dưới đây giả định một ứng dụng Spring MVC đã được cấu hình, dùng Java hỗ trợ `record` và có bộ chuyển đổi JSON. Các kiểu được trình bày gọn trong cùng đoạn mã để minh họa quan hệ; khi triển khai có thể tách chúng thành các tệp Java phù hợp.
+On the server side, the HTTP handling layer can be separated from business services and external response models. The example below assumes a configured Spring MVC application, using Java with `record` support and a JSON converter. Types are shown concisely in the same code snippet to illustrate relationships; during implementation they can be separated into appropriate Java files.
 
 ```java
 import java.net.URI;
@@ -421,66 +421,66 @@ class OrderController {
 }
 ```
 
-Mối liên hệ giữa mã và mô hình:
+Relationship between the code and the model:
 
-| Thành phần trong mã | Ý nghĩa |
+| Code element | Meaning |
 | --- | --- |
-| `/orders/{orderId}` | Mẫu URI để định danh tài nguyên đơn hàng |
-| `@GetMapping` | Ánh xạ tương tác đọc bằng `GET` |
-| `OrderQueryService` | Ranh giới gọi nghiệp vụ và lấy dữ liệu phù hợp |
-| `OrderResponse` | Mô hình biểu diễn công khai cho trường hợp đọc đơn |
-| Bộ chuyển đổi JSON của Spring | Mã hóa đối tượng phản hồi thành body JSON |
-| `ResponseEntity.ok(...)` | Tạo phản hồi thành công với mã `200` |
+| `/orders/{orderId}` | URI template for identifying an order resource |
+| `@GetMapping` | Maps read interaction via `GET` |
+| `OrderQueryService` | Boundary for calling business logic and fetching appropriate data |
+| `OrderResponse` | Public representation model for reading an order |
+| Spring's JSON converter | Encodes the response object into a JSON body |
+| `ResponseEntity.ok(...)` | Creates a success response with code `200` |
 
-Đoạn mã chưa cung cấp phần triển khai `OrderQueryService`. Phần triển khai phải phối hợp với cơ chế xác thực, kiểm tra quyền và nguồn dữ liệu thực tế; tên `findVisibleOrder` không tự tạo ra các kiểm tra đó. Cách tạo body lỗi thống nhất cũng cần được thiết kế riêng.
+The snippet does not provide an implementation of `OrderQueryService`. The implementation must coordinate with authentication, authorization checks, and actual data sources; the name `findVisibleOrder` does not automatically create those checks. Consistent error body generation also needs to be designed separately.
 
-Trường `totalAmount` dùng số nguyên trong ví dụ với hợp đồng biểu diễn tiền theo đơn vị đã quy định cho VND. Với hệ thống đa tiền tệ, phải mô tả rõ đơn vị và quy tắc tính, không suy ra chúng chỉ từ kiểu `long`.
+The `totalAmount` field uses an integer in the example under a contract representing money in the specified unit for VND. For multi-currency systems, units and calculation rules must be explicitly documented rather than inferred solely from the `long` type.
 
-Không trả trực tiếp entity lưu trữ ra ngoài giúp hạn chế việc vô tình công khai cột nội bộ hoặc để thay đổi cấu trúc cơ sở dữ liệu làm thay đổi hợp đồng API. DTO là một lựa chọn triển khai cho mục tiêu đó, không phải một điều kiện riêng của REST.
+Not returning persistence entities directly helps prevent accidentally exposing internal columns or letting database schema changes alter the API contract. A DTO is an implementation choice for that goal, not a specific requirement of REST.
 
-## 11. Những nhầm lẫn dễ làm thiết kế lệch hướng
+## 11. Misconceptions that easily lead design astray
 
-### “Resource chính là JSON nhận được”
+### "The resource is the JSON received"
 
-JSON là một biểu diễn. Tài nguyên có danh tính và trạng thái trong mô hình nghiệp vụ; có thể được mô tả bằng các dạng dữ liệu khác.
+JSON is a representation. A resource has an identity and state in the business model; it can be described using other data formats.
 
-### “URI phải cho biết controller hoặc bảng nào đang xử lý”
+### "The URI must reveal which controller or table is handling it"
 
-URI là định danh công khai. Việc đổi tên controller, chia lại dịch vụ hoặc thay cơ sở dữ liệu không nên buộc client thay URI nếu hợp đồng công khai không đổi.
+A URI is a public identifier. Renaming a controller, splitting services, or changing databases should not force clients to change URIs if the public contract has not changed.
 
-### “Client gửi trường nào thì server lưu trường đó”
+### "Whatever field the client sends, the server saves"
 
-Request là đề nghị tương tác theo hợp đồng. Server quyết định trường nào được ghi, trường nào tự tính và thao tác nào hợp lệ. Ví dụ, người mua không được tự xác nhận đã thanh toán bằng cách sửa JSON.
+A request is an interaction proposal according to the contract. The server decides which fields are writable, which fields are computed, and which operations are valid. For example, a buyer cannot mark an order as paid simply by editing JSON.
 
-### “HTTP 200 nghĩa là dữ liệu vẫn mới ở mọi thời điểm sau đó”
+### "HTTP 200 means the data remains fresh at all times afterward"
 
-Biểu diễn phản ánh dữ liệu tại thời điểm được tạo hoặc được lấy từ cache theo chính sách. Một client khác có thể cập nhật tài nguyên ngay sau đó. Cache validator và cơ chế kiểm soát cập nhật đồng thời giúp xử lý vấn đề này khi cần.
+A representation reflects data at the time it was generated or retrieved from cache per policy. Another client could update the resource immediately afterward. Cache validators and concurrent update controls help address this when needed.
 
-### “Client và server luôn là hai chương trình cố định”
+### "Client and server are always two fixed programs"
 
-Vai trò được xác định theo từng tương tác. Một dịch vụ nhận request từ bên ngoài vẫn có thể đóng vai client khi gọi hệ thống khác.
+Roles are determined per interaction. A service receiving external requests can still act as a client when calling another system.
 
-### “Có endpoint HTTP trả JSON thì đã đủ mọi đặc tính của REST”
+### "Having HTTP endpoints returning JSON satisfies all characteristics of REST"
 
-HTTP và JSON là phương tiện triển khai phổ biến. Khi đánh giá REST còn cần xem cách tổ chức giao diện thống nhất, tính stateless, khả năng cache, phân lớp và cách biểu diễn hỗ trợ tương tác. Bài này tập trung vào các khái niệm đầu vào để hiểu những ràng buộc đó.
+HTTP and JSON are common implementation vehicles. Evaluating REST also requires examining how uniform interface, statelessness, caching, layering, and interaction-guiding representations are organized. This lesson focuses on the foundational concepts for understanding those constraints.
 
-## 12. Bài tập tự thực hành
+## 12. Self-practice exercise
 
-Giả sử cần thiết kế API thư viện với thao tác xem một cuốn sách và tạo lượt mượn.
+Suppose you need to design a library API with operations to view a book and create a loan.
 
-1. Đề xuất URI cho cuốn sách, tập lượt mượn và một lượt mượn cụ thể.
-2. Viết một biểu diễn JSON tóm tắt cho cuốn sách và một biểu diễn chi tiết có thêm thông tin.
-3. Xác định client và server khi ứng dụng thư viện gọi dịch vụ mượn sách, rồi dịch vụ mượn sách gọi dịch vụ thông báo.
-4. Viết request tạo lượt mượn và response thành công có `Location`.
-5. Chỉ ra những trường client được gửi và những trường server phải tự quyết định.
-6. Giải thích vì sao thay `status` trong JSON trên trình duyệt chưa làm lượt mượn trên server thay đổi.
+1. Propose URIs for a book, the loans collection, and a specific loan.
+2. Write a summary JSON representation for a book and a detailed representation with additional information.
+3. Identify the client and server when the library app calls the lending service, and then when the lending service calls the notification service.
+4. Write a request to create a loan and a success response containing `Location`.
+5. Indicate which fields the client is allowed to send and which fields the server must decide itself.
+6. Explain why changing `status` in JSON in the browser does not change the loan on the server.
 
-Một hướng triển khai để đối chiếu:
+One direction for comparison:
 
-- Cuốn sách: `/books/book_7`.
-- Tập lượt mượn: `/loans`; lượt mượn mới: `/loans/loan_12`.
-- `POST /loans` nhận mã sách và thông tin đầu vào được hợp đồng cho phép; server xác định người mượn từ ngữ cảnh xác thực khi thích hợp, kiểm tra điều kiện và cấp mã lượt mượn.
-- Khi tạo thành công, phản hồi có thể là `201 Created`, `Location: /loans/loan_12` và biểu diễn lượt mượn.
-- Client không được tự quyết định tình trạng sách còn khả dụng hay kết quả cấp quyền mượn chỉ bằng một thuộc tính trong request.
+- Book: `/books/book_7`.
+- Loans collection: `/loans`; new loan: `/loans/loan_12`.
+- `POST /loans` receives the book ID and input fields permitted by the contract; the server determines the borrower from the authentication context when appropriate, validates conditions, and issues the loan ID.
+- On successful creation, the response can be `201 Created`, `Location: /loans/loan_12`, and the loan representation.
+- The client cannot unilaterally determine book availability or loan approval simply via a property in the request.
 
-Khi đọc hoặc thiết kế một endpoint, hãy tự diễn đạt trọn vẹn: **client nào đang gửi phương thức gì đến tài nguyên nào, body mang ý nghĩa gì, server kiểm tra điều kiện nào và phản hồi mô tả kết quả ra sao**. Nếu diễn đạt rõ được câu đó, mối liên hệ giữa tài nguyên, biểu diễn, client và server đã trở nên cụ thể.
+When reading or designing an endpoint, articulate it completely: **which client is sending which method to which resource, what the body means, which conditions the server checks, and how the response describes the outcome**. Once you can state that sentence clearly, the relationship between resource, representation, client, and server becomes concrete.

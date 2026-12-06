@@ -1,268 +1,268 @@
-# Phối hợp thay đổi với sao chép dữ liệu và dịch vụ dùng chung
+# Coordinating Changes With Data Replication and Shared Services
 
-## 1. Vì sao triển khai đa vùng cần phối hợp nhiều hơn một lần rollout?
+## 1. Why Does Multi-Region Deployment Require Coordinating More Than a Single Rollout?
 
-Trong hệ thống multi-region, mỗi region có thể chạy một cụm ứng dụng, gateway, cache và worker riêng, nhưng các region thường cùng phục vụ một sản phẩm và chia sẻ một phần dữ liệu hoặc dịch vụ nền tảng. Một bản phát hành vì thế không chỉ thay image ở từng cluster. Nó có thể đồng thời ảnh hưởng tới:
+In a multi-region system, each region may run its own application cluster, gateway, cache, and workers, yet the regions typically serve one product together and share portions of data or platform services. A release therefore does not merely swap images in each cluster. It can simultaneously impact:
 
-- Ứng dụng đang chạy ở nhiều region và các phiên bản còn phục vụ request.
-- Database primary/replica, cơ chế replication và quyền ghi.
-- Event broker, queue, schema registry và consumer ở các region.
-- Cache, session store, object storage và search index.
-- Identity provider, secret manager, certificate, DNS, global load balancer và service mesh.
-- Các dịch vụ dùng chung như payment, notification, audit, feature flag và telemetry.
+- Applications running across multiple regions and versions still serving requests.
+- Database primaries/replicas, replication mechanisms, and write authority.
+- Event brokers, queues, schema registries, and consumers across regions.
+- Caches, session stores, object storage, and search indexes.
+- Identity providers, secret managers, certificates, DNS, global load balancers, and service meshes.
+- Shared services such as payments, notifications, auditing, feature flags, and telemetry.
 
-Nếu mỗi region được cập nhật độc lập mà không có quy tắc tương thích, một region có thể phát message theo schema mới trong khi consumer ở region khác chỉ hiểu schema cũ. Một ứng dụng mới có thể ghi dữ liệu mà replica chưa nhận kịp; khi traffic chuyển sang region dự phòng, ứng dụng ở đó có thể đọc dữ liệu chưa đồng bộ. Một thay đổi credential hoặc API dùng chung có thể làm nhiều region mất kết nối cùng lúc.
+If each region is updated independently without compatibility rules, one region may emit messages using a new schema while consumers in another region only understand the old schema. A new application may write data before replicas receive it; when traffic shifts to a backup region, applications there might read unsynchronized data. A shared credential or API change can break connectivity in multiple regions simultaneously.
 
-Mục tiêu của phối hợp thay đổi đa vùng là bảo đảm **mọi tổ hợp phiên bản, dữ liệu và dịch vụ phụ thuộc có thể cùng tồn tại an toàn trong suốt cửa sổ rollout và rollback**. Cần xác định thứ tự triển khai, quyền ghi, mức replication lag chấp nhận được, health gate theo region và cách xử lý khi một region lỗi giữa chừng.
+The goal of multi-region change coordination is to ensure **every combination of versions, data, and dependent services can coexist safely throughout the rollout and rollback window**. You must define deployment order, write authority, acceptable replication lag, per-region health gates, and how to handle mid-flight regional failures.
 
-## 2. Xác định topology và phạm vi dùng chung
+## 2. Identifying Topology and Shared Scope
 
-### 2.1. Các mô hình dữ liệu phổ biến
+### 2.1. Common Data Models
 
-| Mô hình | Cách hoạt động | Điểm cần phối hợp khi phát hành |
+| Model | How it works | Coordination points during release |
 | --- | --- | --- |
-| **Active-Passive** | Một region chính nhận ghi; region dự phòng giữ bản sao và sẵn sàng được promote | Không để ứng dụng ở standby tự nhận ghi; kiểm tra replication lag, writer promotion và fencing |
-| **Single-Writer, Multi-Reader** | Một writer phục vụ nhiều region đọc từ primary hoặc replica | Thay đổi schema phải tương thích với writer và reader ở mọi region; đo read lag |
-| **Active-Active** | Nhiều region cùng nhận request và có thể cùng ghi | Cần ownership, conflict resolution, idempotency hoặc mô hình dữ liệu phân vùng rõ ràng |
-| **Cell/Regional Data** | Mỗi region/cell sở hữu một phần tenant hoặc dữ liệu | Phải xác định tenant/record thuộc region nào và cách chuyển ownership khi failover |
-| **Shared Global Service** | Nhiều region cùng dùng một database, queue, identity hoặc dịch vụ trung tâm | Thay đổi có thể tác động toàn hệ thống; cần kiểm tra capacity và compatibility trước rollout |
+| **Active-Passive** | One primary region accepts writes; a backup region holds a copy and stands ready to be promoted | Prevent standby apps from accepting writes autonomously; check replication lag, writer promotion, and fencing |
+| **Single-Writer, Multi-Reader** | One writer serves multiple regions reading from the primary or replicas | Schema changes must stay compatible with writers and readers in all regions; measure read lag |
+| **Active-Active** | Multiple regions receive requests and can write concurrently | Requires clear ownership, conflict resolution, idempotency, or partitioned data modeling |
+| **Cell/Regional Data** | Each region/cell owns a subset of tenants or data | Must identify which region owns which tenant/record and how ownership transfers on failover |
+| **Shared Global Service** | Multiple regions share a central database, queue, identity, or service | Changes can affect the whole system; check capacity and compatibility before rollout |
 
-Không suy luận mô hình dữ liệu chỉ từ sơ đồ network. Một hệ thống có nhiều database endpoint chưa chắc là active-active; có thể chỉ có một writer và nhiều read replica. Ghi rõ nơi nhận ghi, nơi đọc, nơi xử lý event và cách chuyển writer khi failover.
+Do not infer the data model solely from a network diagram. A system with multiple database endpoints is not necessarily active-active; it may have only one writer and multiple read replicas. Document where writes go, where reads go, where events are processed, and how writer authority transfers during failover.
 
-### 2.2. Lập bản đồ thành phần theo region
+### 2.2. Mapping Components per Region
 
-Trước khi phát hành, lập inventory:
+Before releasing, compile an inventory:
 
-| Thành phần | Region A | Region B | Region C | Dùng chung hay riêng? |
+| Component | Region A | Region B | Region C | Shared or dedicated? |
 | --- | --- | --- | --- | --- |
-| API/worker Deployment | Phiên bản và replica | Phiên bản và replica | Phiên bản và replica | Thường riêng theo cluster |
-| Gateway/load balancer | Listener và route | Listener và route | Listener và route | Global policy có thể dùng chung |
-| Database | Writer/reader/replica | Writer/reader/replica | Writer/reader/replica | Phải mô tả replication topology |
-| Queue/event | Broker, topic, consumer | Broker, topic, consumer | Broker, topic, consumer | Có thể local hoặc global |
-| Cache/session | Endpoint và namespace | Endpoint và namespace | Endpoint và namespace | Cần xác định consistency |
-| Secret/certificate | Version và identity | Version và identity | Version và identity | Nguồn quản lý có thể dùng chung |
-| Feature flags | Provider/cache/revision | Provider/cache/revision | Provider/cache/revision | Phải biết propagation |
-| Observability | Agent và dashboard | Agent và dashboard | Agent và dashboard | Cần nhãn region/release thống nhất |
+| API/worker Deployment | Version and replicas | Version and replicas | Version and replicas | Usually dedicated per cluster |
+| Gateway/load balancer | Listeners and routes | Listeners and routes | Listeners and routes | Global policies may be shared |
+| Database | Writer/reader/replica | Writer/reader/replica | Writer/reader/replica | Must describe replication topology |
+| Queue/event | Brokers, topics, consumers | Brokers, topics, consumers | Brokers, topics, consumers | Can be local or global |
+| Cache/session | Endpoints and namespaces | Endpoints and namespaces | Endpoints and namespaces | Must define consistency |
+| Secret/certificate | Versions and identities | Versions and identities | Versions and identities | Management source may be shared |
+| Feature flags | Provider/cache/revision | Provider/cache/revision | Provider/cache/revision | Must know propagation behavior |
+| Observability | Agents and dashboards | Agents and dashboards | Agents and dashboards | Needs unified region/release labels |
 
-Đối với mỗi thành phần, ghi owner, endpoint, version, dependency, failure domain, quy trình thay đổi và phương án khôi phục. Đặc biệt đánh dấu dịch vụ có blast radius toàn cầu như identity, DNS, schema registry, payment routing và secret distribution.
+For each component, record owner, endpoint, version, dependencies, failure domain, change procedure, and recovery plan. Especially flag services with global blast radius such as identity, DNS, schema registry, payment routing, and secret distribution.
 
-### 2.3. Phân biệt thay đổi regional và global
+### 2.3. Distinguishing Regional and Global Changes
 
-- **Regional change:** chỉ tác động một cluster, một region hoặc một cell. Ví dụ thay image của Deployment tại Region A.
-- **Global change:** ảnh hưởng nhiều region hoặc tất cả region. Ví dụ thay event schema dùng chung, certificate root, API contract hoặc DNS policy.
-- **Coordinated change:** gồm nhiều regional change nhưng phải theo thứ tự và cùng một release record. Ví dụ triển khai consumer mới ở mọi region trước khi producer bắt đầu phát event mới.
+- **Regional change:** affects only one cluster, region, or cell. For example, changing the image of a Deployment in Region A.
+- **Global change:** affects multiple regions or all regions. For example, changing a shared event schema, root certificate, API contract, or DNS policy.
+- **Coordinated change:** consists of multiple regional changes that must follow an order under one release record. For example, deploying new consumers in all regions before producers begin emitting new events.
 
-Global change thường cần kiểm tra compatibility trước và rollout có kiểm soát riêng. Không để một pipeline chạy đồng thời mọi thay đổi chỉ vì chúng nằm trong cùng một release.
+Global changes typically require upfront compatibility checks and separate controlled rollouts. Do not let a pipeline execute all changes concurrently just because they belong to the same release.
 
-## 3. Thiết kế ma trận tương thích phiên bản
+## 3. Designing a Version Compatibility Matrix
 
-### 3.1. Tại sao version skew là vấn đề?
+### 3.1. Why Is Version Skew a Problem?
 
-Trong thời gian rollout, các region hiếm khi chuyển phiên bản cùng một thời điểm. Region A có thể chạy v2 trong khi Region B vẫn chạy v1; một số consumer đã nâng cấp còn producer chưa đổi; replica database có thể nhận schema hoặc dữ liệu mới chậm hơn ứng dụng.
+During rollout, regions rarely switch versions at the exact same moment. Region A may run v2 while Region B still runs v1; some consumers may be upgraded while producers have not changed; database replicas may receive schemas or new data slower than application instances.
 
-Do đó, release phải định nghĩa các tổ hợp được hỗ trợ:
+Therefore, the release must define supported combinations:
 
-| Thành phần | Tổ hợp cần kiểm tra |
+| Component | Combinations to verify |
 | --- | --- |
-| Application | v1/v2 có thể cùng chạy trong thời gian rollout không? |
-| API | Client/consumer cũ có gọi được API mới không và ngược lại? |
-| Database schema | Schema mở rộng có phục vụ được cả v1 và v2 không? |
-| Event/message | Producer cũ/mới và consumer cũ/mới có hiểu contract không? |
-| Cache/session | Key, serialization và session format có tương thích không? |
-| Config/secret | Các region có thể dùng revision khác nhau trong cửa sổ chuyển tiếp không? |
-| Feature flag | Flag state có đồng nhất hoặc có chủ đích khác nhau theo region/cohort không? |
+| Application | Can v1/v2 coexist during the rollout period? |
+| API | Can old clients/consumers call the new API and vice versa? |
+| Database schema | Can the expanded schema serve both v1 and v2? |
+| Event/message | Do old/new producers and old/new consumers understand the contract? |
+| Cache/session | Are keys, serialization, and session formats compatible? |
+| Config/secret | Can regions run different revisions during the transition window? |
+| Feature flag | Is flag state uniform or intentionally different by region/cohort? |
 
-Tạo một **compatibility matrix** trước khi rollout. Nếu một tổ hợp không được hỗ trợ, phải có thứ tự chuyển đổi bảo đảm tổ hợp đó không xuất hiện trong production.
+Build a **compatibility matrix** before rollout. If a combination is unsupported, establish a transition order ensuring that combination never appears in production.
 
-### 3.2. Expand-Migrate-Contract cho schema dùng chung
+### 3.2. Expand-Migrate-Contract for Shared Schemas
 
-Khi nhiều region cùng truy cập database hoặc schema, không nên thực hiện một migration phá hủy ngay trước khi cập nhật tất cả ứng dụng. Dùng quy trình ba giai đoạn:
+When multiple regions access a shared database or schema, do not execute a destructive migration right before updating all applications. Use the three-phase workflow:
 
-1. **Expand:** thêm cột, bảng, index hoặc field mới theo cách không làm phiên bản hiện tại ngừng hoạt động.
-2. **Migrate:** backfill/chuyển đổi dữ liệu theo lô, có thể chạy lại, theo dõi lock, replication lag và kiểm tra invariant.
-3. **Contract:** chỉ xóa cấu trúc cũ sau khi tất cả region, worker, client và đường rollback không còn cần đến nó.
+1. **Expand:** add new columns, tables, indexes, or fields without breaking the current version.
+2. **Migrate:** backfill/transform data in rerunnable batches, monitoring locks, replication lag, and invariants.
+3. **Contract:** remove old structures only after all regions, workers, clients, and rollback paths no longer need them.
 
-Ví dụ, v2 cần cột delivery_window. Trước tiên thêm cột nullable và để v1 tiếp tục chạy. Sau đó deploy code có thể đọc cả dữ liệu cũ lẫn mới. Backfill dữ liệu, bật tính năng theo region khi phù hợp, rồi chỉ đặt NOT NULL hoặc bỏ cột cũ trong một release sau khi mọi consumer đã chuyển.
+For example, v2 needs a `delivery_window` column. First add it as nullable and let v1 keep running. Next deploy code able to read both old and new data. Backfill data, enable the feature per region where appropriate, and only set `NOT NULL` or drop the old column in a later release after all consumers have transitioned.
 
-Không chạy migration đồng thời ở từng region nếu migration đó thay đổi cùng một database. Chọn một migration owner, có lock/leader election, timeout và ghi nhận schema revision để tránh hai pipeline cùng chạy.
+Do not run migrations concurrently in each region if those migrations modify the same database. Designate one migration owner with locking/leader election, timeouts, and recorded schema revisions so two pipelines do not execute simultaneously.
 
-### 3.3. Tương thích API và event schema
+### 3.3. API and Event Schema Compatibility
 
-Với API:
+For APIs:
 
-- Thêm field tùy chọn trước khi yêu cầu client gửi field mới.
-- Không đổi nghĩa field hiện có trong khi phiên bản cũ vẫn sử dụng.
-- Duy trì endpoint/version cũ trong cửa sổ chuyển tiếp.
-- Kiểm tra timeout, retry, authentication và authorization giữa các region.
+- Add optional fields before requiring clients to send new fields.
+- Do not change the meaning of existing fields while old versions still use them.
+- Maintain old endpoints/versions during the transition window.
+- Verify timeouts, retries, authentication, and authorization across regions.
 
-Với event:
+For events:
 
-- Consumer mới nên đọc được event cũ.
-- Consumer cũ phải bỏ qua field mới nếu contract cho phép, hoặc producer phải giữ format cũ cho đến khi mọi consumer được nâng cấp.
-- Dùng schema version và compatibility rule trong schema registry.
-- Theo dõi consumer lag, dead-letter và tỷ lệ deserialize failure.
+- New consumers should read old events.
+- Old consumers must ignore new fields if the contract allows, or producers must preserve the old format until all consumers are upgraded.
+- Use schema versions and compatibility rules in the schema registry.
+- Monitor consumer lag, dead-letter queues, and deserialization failure rates.
 
-Không phát event mới chỉ vì producer ở một region đã nâng cấp nếu consumer tại region khác chưa sẵn sàng.
+Do not emit new events simply because a producer in one region has upgraded if consumers in other regions are not ready yet.
 
-### 3.4. Cache, session và object format
+### 3.4. Caches, Sessions, and Object Formats
 
-Các thay đổi dễ bị bỏ sót:
+Frequently overlooked changes:
 
-- Cache key đổi prefix hoặc serialization format.
-- Session cookie/token thay đổi claim hoặc signing key.
-- Object storage chuyển path, metadata hoặc encryption key.
-- Search index đổi mapping nhưng query service ở region khác chưa cập nhật.
-- File hoặc blob được ghi bởi v2 nhưng worker v1 không đọc được.
+- Cache keys changing prefixes or serialization formats.
+- Session cookies/tokens changing claims or signing keys.
+- Object storage changing paths, metadata, or encryption keys.
+- Search indexes changing mappings while query services in other regions have not updated.
+- Files or blobs written by v2 that v1 workers cannot read.
 
-Trong cửa sổ rollout, duy trì khả năng đọc format cũ và mới nếu các region có thể cùng truy cập. Với signing key/certificate, triển khai trust key mới trước khi bắt đầu ký bằng key đó; chỉ thu hồi key cũ sau khi hết thời gian overlap và đã xác minh mọi region.
+During the rollout window, maintain the ability to read both old and new formats if regions share access. For signing keys/certificates, deploy trust for the new key before signing with it; revoke the old key only after the overlap period expires and all regions are verified.
 
-## 4. Phối hợp với replication và quyền ghi
+## 4. Coordinating With Replication and Write Authority
 
-### 4.1. Đo replication lag trước và trong rollout
+### 4.1. Measuring Replication Lag Before and During Rollout
 
-Replication lag là độ trễ giữa dữ liệu được commit ở nguồn và dữ liệu có thể đọc ở replica. Lag có thể tăng khi:
+Replication lag is the delay between data committed at the source and data readable at a replica. Lag can spike when:
 
-- Backfill hoặc migration tạo lượng ghi lớn.
-- Phiên bản mới tăng write rate hoặc phát nhiều event.
-- Network giữa các region chậm hoặc mất kết nối.
-- Replica thiếu CPU, I/O hoặc băng thông.
-- Consumer xử lý chậm hoặc backlog tăng.
+- Backfills or migrations generate heavy write volume.
+- The new version increases write rates or emits more events.
+- Cross-region networking slows down or disconnects.
+- Replicas lack CPU, I/O, or bandwidth.
+- Consumers process slowly or backlogs grow.
 
-Theo dõi các tín hiệu phù hợp với công nghệ dữ liệu:
+Track signals suited to the data technology:
 
-- Database replication delay/seconds behind source.
-- WAL/binlog/LSN hoặc replication slot lag.
-- Replica apply queue và transaction replay rate.
-- Event broker consumer lag và dead-letter count.
-- Object replication backlog và thời điểm object cuối cùng được đồng bộ.
-- Search index refresh/replication delay.
+- Database replication delay / seconds behind source.
+- WAL/binlog/LSN or replication slot lag.
+- Replica apply queues and transaction replay rates.
+- Event broker consumer lag and dead-letter counts.
+- Object replication backlogs and last-synchronized object timestamps.
+- Search index refresh/replication delays.
 
-Định nghĩa ngưỡng lag theo RPO, yêu cầu nghiệp vụ và khả năng failover. Không dùng một ngưỡng chung cho mọi hệ thống. Nếu lag vượt ngưỡng, dừng promotion hoặc chuyển ghi theo runbook đã kiểm chứng.
+Define lag thresholds based on RPO, business requirements, and failover capability. Do not apply a universal threshold across all systems. If lag exceeds thresholds, halt promotion or shift writes per verified runbook.
 
-### 4.2. Không thay đổi writer tùy tiện
+### 4.2. Do Not Change Writers Arbitrarily
 
-Trong active-passive hoặc single-writer topology, cần một writer có thẩm quyền tại một thời điểm. Trước khi promote region dự phòng:
+In active-passive or single-writer topologies, there must be one authoritative writer at a time. Before promoting a backup region:
 
-1. Xác định writer hiện tại và trạng thái replication.
-2. Ngăn writer cũ tiếp tục ghi nếu có nguy cơ partition.
-3. Dùng fencing token/epoch hoặc cơ chế tương đương để từ chối writer cũ.
-4. Promote replica theo quy trình của database.
-5. Cập nhật endpoint/secret/connection routing cho ứng dụng.
-6. Xác minh write/read consistency trước khi mở traffic ghi.
+1. Identify the current writer and replication state.
+2. Prevent the old writer from continuing writes if partition risks exist.
+3. Use a fencing token/epoch or equivalent mechanism to reject the old writer.
+4. Promote the replica following database procedures.
+5. Update application endpoints/secrets/connection routing.
+6. Verify write/read consistency before opening write traffic.
 
-Chỉ đổi DNS hoặc connection string mà không fencing writer cũ có thể tạo split-brain: hai region cùng nhận ghi và tạo xung đột dữ liệu.
+Changing DNS or connection strings alone without fencing the old writer can cause split-brain: two regions accepting writes concurrently and creating data conflicts.
 
-### 4.3. Active-active cần quy tắc conflict rõ ràng
+### 4.3. Active-Active Requires Clear Conflict Rules
 
-Nếu nhiều region cùng ghi, phải có chiến lược xử lý xung đột:
+If multiple regions write concurrently, a conflict-handling strategy is mandatory:
 
-- Data ownership theo tenant/partition/region.
-- Version vector, logical clock hoặc timestamp có quy tắc xác định.
-- Conflict-free data type hoặc merge function khi phù hợp.
-- Idempotency key và deduplication cho giao dịch.
-- Quy trình reconciliation và phát hiện ghi trùng/mất cập nhật.
+- Data ownership by tenant/partition/region.
+- Version vectors, logical clocks, or timestamps with deterministic rules.
+- Conflict-free data types or merge functions where suitable.
+- Idempotency keys and deduplication for transactions.
+- Reconciliation processes and detection of duplicate writes/lost updates.
 
-Không giả định last-write-wins luôn an toàn. Đồng hồ lệch, thứ tự event và nghiệp vụ như thanh toán có thể khiến dữ liệu mới nhất theo timestamp không phải kết quả đúng.
+Do not assume last-write-wins is always safe. Clock skew, event ordering, and business domains such as payments can mean the newest timestamp is not the correct outcome.
 
-### 4.4. Read-after-write và chuyển region
+### 4.4. Read-After-Write and Region Switching
 
-Sau khi user ghi dữ liệu tại Region A rồi chuyển request đọc sang Region B, replica B có thể chưa nhận commit. Cần chọn semantics:
+After a user writes data in Region A and the next read routes to Region B, B's replica may not have received the commit yet. Choose semantics:
 
-- Định tuyến session về writer/region sở hữu dữ liệu trong một khoảng thời gian.
-- Dùng consistency token hoặc commit position để đợi replica bắt kịp.
-- Đọc từ writer cho các thao tác cần read-after-write.
-- Chấp nhận eventual consistency và thể hiện rõ trong sản phẩm.
+- Route the session back to the writer/data-owning region for a period.
+- Use consistency tokens or commit positions to wait for replicas to catch up.
+- Read from the writer for operations requiring read-after-write.
+- Accept eventual consistency and reflect it clearly in the product.
 
-Không dùng read replica chưa đồng bộ để xác nhận một giao dịch vừa commit là thất bại, vì người dùng có thể thử lại và tạo giao dịch trùng.
+Do not use an unsynchronized read replica to confirm a recently committed transaction failed, as the user may retry and create duplicate transactions.
 
-## 5. Phối hợp với dịch vụ dùng chung
+## 5. Coordinating With Shared Services
 
-### 5.1. Lập dependency graph và thứ tự cập nhật
+### 5.1. Building a Dependency Graph and Update Order
 
-Một release có thể phụ thuộc vào nhiều dịch vụ dùng chung. Xác định thứ tự theo quan hệ tương thích:
+A release may depend on multiple shared services. Determine ordering from compatibility relationships:
 
-| Thành phần | Thứ tự chuẩn bị thường gặp | Rủi ro nếu cập nhật sai thứ tự |
+| Component | Common preparation order | Risk if updated out of order |
 | --- | --- | --- |
-| Schema/database | Expand trước app; contract sau cùng | App cũ hoặc region chưa nâng cấp không đọc được schema |
-| Consumer/event schema | Consumer tương thích trước producer phát event mới | Message vào dead-letter hoặc bị bỏ |
-| Identity/certificate | Phân phối trust/credential mới trước khi chuyển sang sử dụng | TLS/auth lỗi diện rộng |
-| Cache/session | Hỗ trợ format mới và cũ trong cửa sổ overlap | User bị logout hoặc dữ liệu cache không đọc được |
-| API dùng chung | Backend/provider tương thích trước client/consumer mới | Request từ region cũ bị lỗi |
-| Feature flag | Provider/rule sẵn sàng trước khi enable | Region đánh giá flag khác nhau hoặc fail open ngoài ý muốn |
-| Telemetry | Dashboard/alert và release labels trước rollout | Không xác định được region/version gây lỗi |
+| Schema/database | Expand before app; contract last | Old apps or un-upgraded regions cannot read schema |
+| Consumer/event schema | Compatible consumers before producers emit new events | Messages go to dead-letter or get dropped |
+| Identity/certificate | Distribute new trust/credentials before switching usage | Widespread TLS/auth failures |
+| Cache/session | Support new and old formats during overlap window | Users logged out or cached data unreadable |
+| Shared API | Compatible backend/provider before new client/consumer | Requests from old regions fail |
+| Feature flag | Provider/rules ready before enabling | Regions evaluate flags differently or fail open unexpectedly |
+| Telemetry | Dashboards/alerts and release labels before rollout | Unable to identify failing region/version |
 
-Thứ tự cụ thể phụ thuộc dependency graph. Có thể deploy một adapter tương thích trước, sau đó mới chuyển consumer và producer. Ghi rõ dependency nào phải đạt toàn cầu trước khi bất kỳ region nào mở tính năng.
+Specific ordering depends on the dependency graph. You may deploy a compatibility adapter first, then switch consumers and producers. Explicitly note which dependencies must be ready globally before any region enables a feature.
 
-### 5.2. Dịch vụ dùng chung là một blast radius riêng
+### 5.2. Shared Services Are a Separate Blast Radius
 
-Một service global có thể ảnh hưởng mọi region dù ứng dụng chỉ được deploy ở một region. Ví dụ:
+A global service can impact every region even if an application is deployed in only one region. Examples:
 
-- Secret manager đổi policy có thể khiến tất cả Pod không lấy được credential.
-- Feature flag provider outage có thể làm nhiều region dùng default khác nhau.
-- Global rate limit thay đổi có thể chặn request từ các region cùng lúc.
-- Schema registry đổi compatibility mode có thể chặn producer/consumer ở mọi nơi.
-- Payment gateway hoặc identity provider có quota dùng chung.
+- A secret manager policy change preventing all Pods from fetching credentials.
+- A feature flag provider outage causing multiple regions to fall back to different defaults.
+- A global rate limit change blocking requests from multiple regions at once.
+- A schema registry compatibility mode change blocking producers/consumers everywhere.
+- A payment gateway or identity provider with shared quotas.
 
-Đối với thay đổi global, cần rollout riêng, canary chính dịch vụ đó nếu có thể, và có kế hoạch rollback không phụ thuộc vào cùng control plane đang gặp lỗi.
+For global changes, run separate rollouts, canary the service itself if possible, and maintain a rollback plan that does not depend on the same failing control plane.
 
-### 5.3. Capacity tổng và capacity theo region
+### 5.3. Aggregate Capacity and Per-Region Capacity
 
-Một dependency dùng chung có thể chịu tải tăng đột ngột khi nhiều region cùng rollout:
+A shared dependency can experience sudden load spikes when multiple regions roll out together:
 
-- Database connection pool tăng do Pod mới khởi động đồng thời.
-- Cache cold làm tăng query tới database.
-- Queue consumer mới tạo backlog hoặc reprocess message.
-- Identity/payment API nhận burst token/authorization request.
-- Telemetry pipeline nhận lượng log/trace tăng do debug mode.
+- Database connection pools growing as new Pods start concurrently.
+- Cold caches increasing queries to the database.
+- New queue consumers creating backlogs or reprocessing messages.
+- Identity/payment APIs receiving bursts of token/authorization requests.
+- Telemetry pipelines receiving extra logs/traces from debug modes.
 
-Giới hạn concurrency của rollout theo region và theo dependency. Không chỉ kiểm tra capacity của từng cluster; phải kiểm tra quota và capacity tổng của dịch vụ dùng chung.
+Limit rollout concurrency by region and by dependency. Do not check only individual cluster capacities; inspect total quotas and capacity of shared services.
 
-## 6. Lập kế hoạch rollout theo region và wave
+## 6. Planning Rollouts by Region and Wave
 
-### 6.1. Không chọn region đầu tiên chỉ vì ít traffic
+### 6.1. Do Not Pick the First Region Solely for Low Traffic
 
-Region canary cần đủ nhỏ để giới hạn blast radius nhưng phải đại diện cho các khác biệt có ý nghĩa. Chọn region đầu theo:
+The canary region must be small enough to bound blast radius yet representative of meaningful differences. Select the first region based on:
 
-- Kiến trúc và dependency tương tự những region còn lại.
-- Có đủ traffic/workload để tạo tín hiệu trong thời gian quan sát.
-- Có khả năng kiểm tra các luồng dữ liệu và tích hợp quan trọng.
-- Có đội vận hành và phương án hỗ trợ trong cửa sổ phát hành.
-- Không nằm trong thời điểm nghiệp vụ nhạy cảm hoặc batch quan trọng.
+- Architecture and dependencies similar to remaining regions.
+- Enough traffic/workloads to generate signal within the observation window.
+- Ability to verify critical data flows and integrations.
+- Available operations team and support plan during the release window.
+- Not coinciding with sensitive business periods or critical batch runs.
 
-Sau đó phải đưa các region có đặc thù khác vào wave tiếp theo: latency cao, luật dữ liệu riêng, cloud quota khác, traffic lớn, client mix khác hoặc dependency local. Một region ít traffic có thể hữu ích cho smoke test nhưng không chứng minh được khả năng chịu tải hoặc compatibility toàn cầu.
+Next, include regions with distinct characteristics in subsequent waves: high latency, strict data laws, different cloud quotas, heavy traffic, different client mixes, or local dependencies. A tiny-traffic region may help with smoke tests yet fail to prove load handling or global compatibility.
 
-### 6.2. Ví dụ wave rollout
+### 6.2. Example Wave Rollout
 
 ~~~text
 Wave 0: Lab / pre-production
         |
-Wave 1: Một region canary có traffic đại diện
+Wave 1: One canary region with representative traffic
         |
-Wave 2: Một nhóm region cùng topology nhưng khác workload
+Wave 2: A group of regions with same topology but different workloads
         |
-Wave 3: Region có traffic lớn hoặc dependency/latency đặc thù
+Wave 3: High-traffic regions or unique dependency/latency traits
         |
-Wave 4: Các region còn lại
+Wave 4: Remaining regions
         |
-Wave 5: Hoàn tất, giữ rollback window, sau đó mới contract
+Wave 5: Complete, hold rollback window, then contract
 ~~~
 
-Wave là nhóm triển khai, không nhất thiết đồng nghĩa một region. Có thể rollout tuần tự từng region hoặc song song một số region có blast radius độc lập. Chỉ tăng concurrency khi global dependencies đủ capacity và có thể dừng từng region riêng.
+A wave is a deployment group, not necessarily a single region. You can roll out one region sequentially or multiple regions with independent blast radii in parallel. Increase concurrency only when global dependencies have enough capacity and each region can be halted individually.
 
-### 6.3. Release manifest theo region
+### 6.3. Per-Region Release Manifest
 
-Mỗi region cần có record:
+Each region needs a record containing:
 
-- Release ID, image digest và build provenance.
-- App version và config revision.
-- Schema revision và event schema version.
-- Secret/certificate reference và version.
-- Feature flag state và cohort.
-- Region/cluster, wave, thời điểm deploy và người phê duyệt.
-- Replication lag, health gate và kết quả smoke test.
-- Route revision và rollback target.
+- Release ID, image digest, and build provenance.
+- App version and config revision.
+- Schema revision and event schema version.
+- Secret/certificate references and versions.
+- Feature flag state and cohort.
+- Region/cluster, wave, deployment timestamp, and approver.
+- Replication lag, health gates, and smoke test results.
+- Route revision and rollback target.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ~~~yaml
 release:
@@ -281,63 +281,63 @@ release:
       state: pending
 ~~~
 
-Đây là metadata minh họa, không phải manifest để apply trực tiếp. Không ghi secret value vào release record. Cần lưu record trong hệ thống có audit và liên kết tới pipeline run.
+This is illustrative metadata, not a manifest to apply directly. Do not record secret values in release records. Store records in an audited system linked to pipeline runs.
 
-### 6.4. Quy trình phối hợp từng wave
+### 6.4. Per-Wave Coordination Workflow
 
-1. Kiểm tra dependency global và compatibility matrix.
-2. Xác minh region mục tiêu có quota, capacity, route và credential.
-3. Deploy app với tính năng mới OFF nếu có feature flag.
-4. Kiểm tra readiness, synthetic request và dependency local.
-5. Xác nhận replication lag, consumer lag và schema compatibility.
-6. Mở cohort/traffic nhỏ trong region.
-7. So sánh metrics theo region, version và business flow.
-8. Chỉ promotion khi regional và global gates cùng đạt.
-9. Ghi trạng thái wave và chuẩn bị wave tiếp theo.
+1. Check global dependencies and compatibility matrix.
+2. Verify target region has quotas, capacity, routes, and credentials.
+3. Deploy app with new features OFF if behind a feature flag.
+4. Check readiness, synthetic requests, and local dependencies.
+5. Confirm replication lag, consumer lag, and schema compatibility.
+6. Open a small cohort/traffic share in the region.
+7. Compare metrics by region, version, and business flow.
+8. Promote only when both regional and global gates pass.
+9. Record wave state and prepare the next wave.
 
-Nếu một wave HOLD, các wave phụ thuộc phải dừng. Không để pipeline tiếp tục theo lịch trong khi một region chưa có đủ bằng chứng.
+If a wave enters HOLD, dependent waves must stop. Do not let a pipeline continue on schedule while a region lacks sufficient evidence.
 
-## 7. Health gate ở cấp region và toàn hệ thống
+## 7. Regional and System-Wide Health Gates
 
-### 7.1. Regional gate
+### 7.1. Regional Gate
 
-Mỗi region cần kiểm tra:
+Each region must verify:
 
-- Pod/instance Ready, restart, scheduling và resource saturation.
-- Gateway route, TLS, DNS và synthetic request từ đúng region.
-- API error rate, p95/p99 latency và throughput.
-- Database connection, local replica lag và read/write consistency.
-- Queue lag, consumer health, event deserialize failure.
-- Dependency local và external API có quota/latency phù hợp.
-- Business KPI và data integrity của cohort trong region.
+- Pod/instance Ready, restarts, scheduling, and resource saturation.
+- Gateway routes, TLS, DNS, and synthetic requests originating from that region.
+- API error rate, p95/p99 latency, and throughput.
+- Database connections, local replica lag, and read/write consistency.
+- Queue lag, consumer health, and event deserialization failures.
+- Local dependencies and external APIs within quota/latency bounds.
+- Business KPIs and data integrity for the region's cohort.
 
-### 7.2. Global gate
+### 7.2. Global Gate
 
-Một region có thể healthy riêng lẻ nhưng toàn hệ thống vẫn suy giảm. Theo dõi:
+An individual region can look healthy while the overall system degrades. Monitor:
 
-- Global request success và latency theo user origin.
-- Tổng write rate, database primary load và replication lag liên vùng.
-- Tổng queue lag, event throughput và duplicate event.
-- Shared API quota, rate limit, identity/payment error.
-- Global load balancer distribution và tỷ lệ failover.
-- Dữ liệu trùng/xung đột hoặc reconciliation mismatch giữa region.
-- Tổng capacity dự phòng nếu một region phải nhận traffic của region khác.
+- Global request success and latency by user origin.
+- Total write rate, database primary load, and cross-region replication lag.
+- Total queue lag, event throughput, and duplicate events.
+- Shared API quotas, rate limits, and identity/payment errors.
+- Global load balancer distribution and failover rates.
+- Duplicate/conflicting data or cross-region reconciliation mismatches.
+- Total reserve capacity if one region must absorb another region's traffic.
 
-### 7.3. PASS, HOLD và ABORT
+### 7.3. PASS, HOLD, and ABORT
 
-| Trạng thái | Điều kiện | Hành động |
+| State | Condition | Action |
 | --- | --- | --- |
-| **PASS** | Regional và global metrics đạt; replication/data compatibility đạt; đủ mẫu | Promotion wave kế tiếp |
-| **HOLD** | Thiếu telemetry, replication lag tăng, một dependency chưa ổn định hoặc chưa đủ sample | Giữ wave hiện tại, không mở rộng |
-| **ABORT/ROLLBACK** | Mất dữ liệu, split-brain, lỗi auth diện rộng, SLO vi phạm nghiêm trọng hoặc side effect không kiểm soát | Dừng promotion, cô lập region và chạy recovery runbook |
+| **PASS** | Regional and global metrics pass; replication/data compatibility pass; sufficient samples | Promote to next wave |
+| **HOLD** | Missing telemetry, rising replication lag, unstable dependency, or insufficient sample size | Hold current wave, do not expand |
+| **ABORT/ROLLBACK** | Data loss, split-brain, widespread auth errors, critical SLO breach, or uncontrolled side effects | Stop promotion, isolate region, and run recovery runbook |
 
-Đặt ngưỡng theo SLO, RPO/RTO và baseline của từng hệ thống. Không dùng một ngưỡng latency hoặc replication lag chung cho tất cả region.
+Set thresholds based on SLOs, RPO/RTO, and each system's baseline. Do not apply one latency or replication lag threshold across all regions.
 
-## 8. Điều phối triển khai trên Kubernetes và cloud
+## 8. Orchestrating Deployments on Kubernetes and Cloud
 
-### 8.1. Tách context và release theo cluster
+### 8.1. Separating Contexts and Releases per Cluster
 
-Với nhiều Kubernetes cluster, pipeline phải xác định rõ context/cluster trước mỗi thao tác. Ví dụ lệnh đọc:
+With multiple Kubernetes clusters, pipelines must explicitly target context/cluster before every operation. Example read commands:
 
 ~~~bash
 kubectl config get-contexts
@@ -347,11 +347,11 @@ kubectl --context=cluster-eu-west-1 -n prod rollout status deployment/orders --t
 kubectl --context=cluster-eu-west-1 -n prod get pods -l app=orders -o wide
 ~~~
 
-Tên context là ví dụ; thay bằng context đã được xác nhận. Không dựa vào context mặc định của shell cho thao tác production. Mỗi bước cần ghi cluster, namespace, release ID và người thực hiện.
+Context names are examples; substitute verified contexts. Do not rely on the shell's default context for production operations. Every step must log cluster, namespace, release ID, and operator.
 
-### 8.2. Kustomize overlay theo region
+### 8.2. Per-Region Kustomize Overlays
 
-Một cách quản lý cấu hình là dùng base chung và overlay riêng cho từng region:
+One way to manage configuration is a shared base with per-region overlays:
 
 ~~~text
 deploy/
@@ -365,9 +365,9 @@ deploy/
       kustomization.yaml
 ~~~
 
-Overlay có thể thay endpoint, replica, resource, topology spread, storage class hoặc region label. Không copy toàn bộ manifest thành nhiều bản độc lập nếu có thể dùng base chung; drift giữa region sẽ khó phát hiện. Tuy nhiên, mọi khác biệt theo region cần được khai báo rõ và review.
+Overlays can customize endpoints, replicas, resources, topology spread, storage classes, or region labels. Do not copy full manifests into independent copies when a shared base works; drift across regions becomes hard to detect. Still, every regional difference must be explicitly declared and reviewed.
 
-Ví dụ phần image trong overlay:
+Example image section in an overlay:
 
 ~~~yaml
 images:
@@ -376,11 +376,11 @@ images:
     digest: sha256:REPLACE_WITH_APPROVED_DIGEST
 ~~~
 
-Digest giữ chỗ cần thay bằng digest đã phê duyệt. Kiểm tra output render cho từng overlay trước khi GitOps controller đồng bộ.
+Replace the placeholder digest with the approved digest. Inspect rendered output for each overlay before the GitOps controller syncs.
 
-### 8.3. Điều phối bằng pipeline/GitOps
+### 8.3. Orchestration via Pipeline/GitOps
 
-Pipeline nên có state machine hoặc release controller ghi trạng thái từng region:
+Pipelines should use a state machine or release controller recording per-region states:
 
 ~~~text
 PENDING
@@ -391,264 +391,264 @@ PENDING
   -> PROMOTED
   -> COMPLETE
 
-Các nhánh ngoại lệ:
+Exception branches:
   HEALTHY -> HOLD
   CANARY -> ABORTED
   PROMOTED -> ROLLBACK_REQUIRED
 ~~~
 
-Chỉ cho phép chuyển trạng thái khi gate tương ứng đạt. Cần idempotency để pipeline retry không deploy/migrate hai lần. Giới hạn số region chạy đồng thời và khóa release để hai pipeline không sửa cùng tài nguyên hoặc cùng schema.
+Allow state transitions only when corresponding gates pass. Ensure idempotency so pipeline retries do not deploy or migrate twice. Limit concurrent region rollouts and lock the release so two pipelines cannot modify the same resource or schema simultaneously.
 
-### 8.4. Không để control plane trở thành điểm lỗi chung
+### 8.4. Do Not Let the Control Plane Become a Single Point of Failure
 
-Nếu một release orchestrator hoặc GitOps control plane ở một region điều phối tất cả region, lỗi của nó có thể chặn hoặc làm sai rollout toàn hệ thống. Cần:
+If a release orchestrator or GitOps control plane in one region coordinates all regions, its failure can block or corrupt system-wide rollouts. Ensure:
 
-- Lưu release state bền vững và có audit.
-- Có cơ chế pause/freeze toàn bộ wave.
-- Tách quyền regional deploy và global promotion.
-- Có cách xác minh trạng thái thực tế khi control plane mất kết nối.
-- Tránh tự động retry vô hạn các thay đổi không idempotent.
+- Durable, audited release state storage.
+- A mechanism to pause/freeze all waves.
+- Separation of regional deploy permissions and global promotion permissions.
+- A way to verify actual state if the control plane loses connectivity.
+- Avoiding infinite automatic retries of non-idempotent changes.
 
-## 9. Xử lý khi một region lỗi giữa rollout
+## 9. Handling a Regional Failure Mid-Rollout
 
-### 9.1. Đóng băng promotion trước khi sửa
+### 9.1. Freeze Promotion Before Fixing
 
-Khi một region gặp lỗi:
+When one region fails:
 
-1. Pause wave hiện tại và các wave phụ thuộc.
-2. Ghi lại release ID, app/config/schema revision của từng region.
-3. Xác định traffic và dữ liệu đã đi qua region lỗi.
-4. Xác định writer/consumer ownership hiện tại.
-5. Kiểm tra region còn lại có đủ capacity nếu cần chuyển traffic.
-6. Chọn rollback, roll forward hoặc cô lập region theo nguyên nhân.
+1. Pause the current wave and dependent waves.
+2. Record release ID and app/config/schema revisions for every region.
+3. Determine what traffic and data passed through the failed region.
+4. Identify current writer/consumer ownership.
+5. Check whether remaining regions have capacity if traffic must shift.
+6. Choose rollback, roll forward, or isolating the region based on root cause.
 
-Không vội rollback toàn bộ region nếu lỗi chỉ do một route local. Ngược lại, nếu lỗi ở schema hoặc shared service, không giới hạn xử lý trong một region.
+Do not rush to roll back every region if the fault is confined to one local route. Conversely, if the fault lies in a schema or shared service, do not restrict mitigation to one region.
 
-### 9.2. Failover trong lúc rollout
+### 9.2. Failover During Rollout
 
-Nếu region primary lỗi và region standby đang chạy phiên bản cũ:
+If the primary region fails while the standby region runs an older version:
 
-- Xác minh standby có schema/API/event compatibility với dữ liệu hiện tại.
-- Kiểm tra replication lag và xác định lượng dữ liệu có thể chưa được sao chép.
-- Fencing writer cũ trước khi promote writer mới.
-- Cập nhật routing và connection endpoint theo runbook.
-- Theo dõi request retry, idempotency và giao dịch chưa rõ kết quả.
-- Dừng rollout phiên bản mới cho đến khi topology ổn định.
+- Verify standby has schema/API/event compatibility with current data.
+- Check replication lag and determine how much data may not be replicated yet.
+- Fence the old writer before promoting the new writer.
+- Update routing and connection endpoints per runbook.
+- Monitor request retries, idempotency, and ambiguous transactions.
+- Halt rollout of the new version until topology stabilizes.
 
-Không đồng thời failover database, đổi route và tiếp tục rollout app nếu chưa xác định thứ tự phụ thuộc. Thay nhiều lớp cùng lúc làm khó xác định nguyên nhân và tăng nguy cơ split-brain.
+Do not concurrently fail over the database, switch routes, and keep rolling out the app without establishing dependency order. Changing multiple layers at once obscures root causes and raises split-brain risk.
 
-### 9.3. Region bị cô lập mạng
+### 9.3. Network-Isolated Region
 
-Khi mất kết nối giữa các region:
+When connectivity breaks between regions:
 
-- Xác định region nào còn quyền ghi và chính sách consistency đang áp dụng.
-- Tránh để hai phía cùng nhận ghi nếu hệ thống không hỗ trợ multi-writer conflict resolution.
-- Có thể giới hạn một số thao tác hoặc chuyển sang read-only nếu nghiệp vụ cho phép.
-- Theo dõi queue/outbox để replay sau khi kết nối phục hồi.
-- Khi reconnect, đối soát replication, event ordering và duplicate trước khi mở lại traffic đầy đủ.
+- Determine which region retains write authority and active consistency policy.
+- Prevent both sides from accepting writes if the system lacks multi-writer conflict resolution.
+- Restrict certain operations or switch to read-only if business rules permit.
+- Monitor queues/outboxes for replay after connectivity returns.
+- Upon reconnection, reconcile replication, event ordering, and duplicates before reopening full traffic.
 
-### 9.4. Failback sau sự cố
+### 9.4. Failback After an Incident
 
-Failback không đơn giản là đổi DNS về region cũ. Cần:
+Failback is not simply pointing DNS back to the old region. Perform:
 
-1. Xác minh region cũ đã phục hồi và chạy phiên bản/config phù hợp.
-2. Đồng bộ dữ liệu từ writer hiện tại về region cũ.
-3. Kiểm tra replication lag bằng 0 hoặc trong ngưỡng đã phê duyệt.
-4. Fencing và chuyển writer ownership theo quy trình.
-5. Chuyển traffic từng bước, kiểm tra session và read-after-write.
-6. Theo dõi business KPI và giữ đường quay lại nếu failback không đạt.
+1. Verify the old region has recovered and runs the right version/config.
+2. Synchronize data from the current writer back to the old region.
+3. Check replication lag is 0 or within approved thresholds.
+4. Fence and transfer writer ownership per procedure.
+5. Shift traffic incrementally, verifying sessions and read-after-write.
+6. Monitor business KPIs and retain a fallback path if failback fails.
 
-## 10. Rollback đa vùng: ứng dụng, route và dữ liệu là ba việc khác nhau
+## 10. Multi-Region Rollback: App, Routing, and Data Are Three Separate Actions
 
-### 10.1. Rollback ứng dụng theo region
+### 10.1. Per-Region Application Rollback
 
-Có thể đưa một region về image/config trước đó nếu:
+You can revert one region to the previous image/config if:
 
-- Artifact cũ còn sẵn sàng.
-- Schema và dữ liệu hiện tại tương thích với code cũ.
-- Event producer/consumer vẫn tương thích.
-- Secret/certificate cũ chưa bị thu hồi.
-- Region đó không đang giữ writer ownership cần thiết.
+- The old artifact remains available.
+- Current schema and data are compatible with old code.
+- Event producers/consumers remain compatible.
+- Old secrets/certificates have not been revoked.
+- That region does not hold exclusive writer ownership needed differently.
 
-Rollback một region có thể tạo version skew lâu hơn dự kiến. Ghi rõ thời gian và giới hạn phiên bản được hỗ trợ; không để region cũ chạy vô thời hạn nếu contract đã bị loại bỏ.
+Rolling back one region can extend version skew longer than planned. Document supported duration and version bounds; do not leave an old region running indefinitely once a contract is retired.
 
-### 10.2. Rollback routing
+### 10.2. Routing Rollback
 
-Chuyển traffic khỏi region lỗi chỉ thay đổi đường đi. Nó không tự dừng worker, hoàn tác message hoặc khôi phục dữ liệu. Cần kiểm tra:
+Shifting traffic away from a failed region only changes the path. It does not automatically stop workers, undo messages, or restore data. Inspect:
 
-- Request đang xử lý và connection draining.
-- CronJob, scheduler và consumer ở region bị cô lập.
-- Session, cache và client retry.
-- Route revision, DNS TTL và global load balancer health.
+- In-flight requests and connection draining.
+- CronJobs, schedulers, and consumers in the isolated region.
+- Sessions, caches, and client retries.
+- Route revisions, DNS TTL, and global load balancer health.
 
-### 10.3. Rollback schema và dữ liệu
+### 10.3. Schema and Data Rollback
 
-Migration phá hủy có thể không đảo ngược an toàn. Nếu dữ liệu đã được ghi theo format mới:
+Destructive migrations cannot always be reversed safely. If data has been written in a new format:
 
-- Ưu tiên roll forward nếu có thể sửa code tương thích với dữ liệu hiện tại.
-- Dùng backup/PITR chỉ sau khi đánh giá RPO, dữ liệu phát sinh và ảnh hưởng tới region khác.
-- Đối soát queue/event và hệ thống ngoài sau restore.
-- Không restore một replica cũ lên writer mới nếu chưa hiểu replication lineage.
+- Prefer rolling forward if code can be fixed to handle current data.
+- Use backups/PITR only after assessing RPO, newly created data, and cross-region impact.
+- Reconcile queues/events and external systems after restore.
+- Do not restore an old replica over a new writer without understanding replication lineage.
 
-### 10.4. Giữ rollback window đủ lâu
+### 10.4. Keeping the Rollback Window Long Enough
 
-Rollback window phải bao phủ:
+The rollback window must cover:
 
-- Thời gian triển khai tất cả region.
-- Chu kỳ batch, billing, reconciliation và event replay.
-- Thời gian phát hiện lỗi hiếm.
-- Thời gian replication bắt kịp và kiểm tra consistency.
-- Thời gian khôi phục region hoặc dependency.
+- Deployment time across all regions.
+- Batch, billing, reconciliation, and event replay cycles.
+- Detection time for rare bugs.
+- Time for replication to catch up and verify consistency.
+- Recovery time for regions or dependencies.
 
-Chỉ contract schema, xóa artifact cũ hoặc thu hồi credential cũ khi mọi region đã hoàn tất và owner dữ liệu xác nhận không còn phụ thuộc.
+Contract schemas, delete old artifacts, or revoke old credentials only after all regions are complete and data owners confirm zero remaining dependencies.
 
-## 11. Case study: phát hành orders v2.8 trên ba region
+## 11. Case Study: Releasing orders v2.8 Across Three Regions
 
-**Bối cảnh:** orders chạy ở ap-southeast-1, eu-west-1 và us-east-1. Database có writer tại ap-southeast-1 và read replica ở hai region còn lại. Queue có consumer tại từng region. v2.8 thêm field delivery_window và event schema revision 7.
+**Context:** `orders` runs in `ap-southeast-1`, `eu-west-1`, and `us-east-1`. The database has a writer in `ap-southeast-1` and read replicas in the other two regions. Queues have consumers in each region. v2.8 adds the `delivery_window` field and event schema revision 7.
 
-### 11.1. Trước phát hành
+### 11.1. Pre-Release
 
-1. Xác nhận v1 đọc được schema sau khi thêm delivery_window ở trạng thái nullable.
-2. Deploy consumer có khả năng đọc cả event schema cũ và mới tới các region.
-3. Xác minh registry, secret, certificate, feature flag và telemetry ở cả ba region.
-4. Kiểm tra database replication lag và queue consumer lag.
-5. Ghi release manifest theo region và chỉ định migration owner.
-6. Chốt RPO/RTO, ngưỡng HOLD/ABORT và người có quyền dừng wave.
+1. Confirm v1 reads the schema after adding `delivery_window` as nullable.
+2. Deploy consumers capable of reading both old and new event schemas across all regions.
+3. Verify registries, secrets, certificates, feature flags, and telemetry in all three regions.
+4. Check database replication lag and queue consumer lag.
+5. Record per-region release manifests and designate the migration owner.
+6. Finalize RPO/RTO, HOLD/ABORT thresholds, and wave stop authority.
 
-### 11.2. Triển khai theo wave
+### 11.2. Wave Deployment
 
-| Wave | Region | Phạm vi | Điều kiện trước khi sang wave sau |
+| Wave | Region | Scope | Condition before next wave |
 | --- | --- | --- | --- |
-| 0 | Pre-production | Test migration, event, failover và rollback | Compatibility matrix đạt |
-| 1 | ap-southeast-1 | Canary một phần traffic, vì đây là writer region | Write/read, queue, latency và data integrity đạt |
-| 2 | eu-west-1 | Deploy v2, kiểm tra read replica và consumer | Replication lag trong ngưỡng, read path đúng |
-| 3 | us-east-1 | Deploy v2 và kiểm tra latency/consumer | Regional/global gates đạt |
-| 4 | Cả ba | Bật feature theo cohort rồi mở rộng | Business KPI và reconciliation đạt |
+| 0 | Pre-production | Test migrations, events, failover, and rollback | Compatibility matrix passes |
+| 1 | ap-southeast-1 | Canary fraction of traffic, as this is the writer region | Write/read, queues, latency, and data integrity pass |
+| 2 | eu-west-1 | Deploy v2, check read replica and consumers | Replication lag within threshold, read path accurate |
+| 3 | us-east-1 | Deploy v2 and verify latency/consumers | Regional/global gates pass |
+| 4 | All three | Enable feature by cohort then expand | Business KPIs and reconciliation pass |
 
-Thứ tự region chỉ là ví dụ. Nếu writer region không phải nơi có blast radius nhỏ nhất, có thể chọn region khác làm canary trước, nhưng phải kiểm tra topology và quyền ghi. Không chọn region đầu chỉ dựa trên traffic thấp.
+Region ordering is illustrative. If the writer region does not have the smallest blast radius, another region may serve as canary first, provided topology and write authority are checked. Do not pick the first region solely based on low traffic.
 
-### 11.3. Nếu Region B lỗi sau khi đã deploy
+### 11.3. If Region B Fails After Deployment
 
-1. Dừng promotion các region còn lại.
-2. Xác định Region B lỗi ở app, consumer, route hay replica.
-3. Nếu chỉ app lỗi và schema vẫn tương thích, rollback app Region B.
-4. Nếu consumer lỗi, pause consumer và giữ message trong queue.
-5. Nếu replication lag vượt ngưỡng, không chuyển traffic ghi sang B.
-6. Kiểm tra dữ liệu và event đã xử lý trước khi resume.
-7. Chỉ tiếp tục wave sau khi regional/global gates đạt lại.
+1. Halt promotion of remaining regions.
+2. Determine whether Region B failed in app, consumer, routing, or replica.
+3. If only the app failed and schema stays compatible, roll back Region B's app.
+4. If consumers failed, pause consumers and retain messages in the queue.
+5. If replication lag breaches thresholds, do not route write traffic to B.
+6. Verify already-processed data and events before resuming.
+7. Continue waves only after regional/global gates pass again.
 
-## 12. Runbook phối hợp release đa vùng
+## 12. Multi-Region Release Coordination Runbook
 
-### Giai đoạn A – Chuẩn bị
+### Phase A – Preparation
 
-- Chốt release ID, digest, config, schema và event schema.
-- Lập dependency graph, compatibility matrix và ownership.
-- Xác nhận replication topology, writer và failover/fencing.
-- Kiểm tra quota/capacity từng region và shared services.
-- Định nghĩa wave, guardrail, sample size, RPO/RTO và rollback window.
+- Lock release ID, digest, config, schema, and event schema.
+- Build dependency graph, compatibility matrix, and ownership.
+- Confirm replication topology, writer, and failover/fencing.
+- Check quotas/capacities per region and shared services.
+- Define waves, guardrails, sample size, RPO/RTO, and rollback window.
 
-### Giai đoạn B – Mở rộng tương thích
+### Phase B – Compatibility Expansion
 
-- Deploy consumer/API tương thích trước producer/client nếu cần.
-- Expand schema và xác minh tất cả replica.
-- Phân phối secret/certificate trust mới trước khi chuyển credential.
-- Cập nhật cache/session reader có khả năng đọc format cũ và mới.
-- Xác minh telemetry, dashboard và alert theo region/release.
+- Deploy compatible consumers/APIs before producers/clients if needed.
+- Expand schemas and verify all replicas.
+- Distribute new secret/certificate trust before switching credentials.
+- Update cache/session readers to read both old and new formats.
+- Verify telemetry, dashboards, and alerts by region/release.
 
-### Giai đoạn C – Rollout từng wave
+### Phase C – Wave-by-Wave Rollout
 
-- Deploy candidate với feature OFF hoặc traffic nhỏ.
-- Kiểm tra readiness, smoke test và dependency.
-- Theo dõi replication lag, event lag và regional/global metrics.
-- Bật feature hoặc tăng traffic theo gate.
-- Ghi release state từng region; không promotion khi một gate HOLD.
+- Deploy candidate with features OFF or small traffic.
+- Check readiness, smoke tests, and dependencies.
+- Monitor replication lag, event lag, and regional/global metrics.
+- Enable features or ramp traffic per gates.
+- Record release state per region; do not promote when any gate holds.
 
-### Giai đoạn D – Hoàn tất và contract
+### Phase D – Completion and Contract
 
-- Xác nhận tất cả region đã đạt release target.
-- Đối soát dữ liệu, event, queue và business KPI.
-- Giữ phiên bản/config/credential cũ trong rollback window.
-- Chỉ contract schema và xóa compatibility code sau phê duyệt.
-- Cập nhật release record và post-deployment review.
+- Confirm all regions reached release targets.
+- Reconcile data, events, queues, and business KPIs.
+- Retain old versions/configs/credentials throughout the rollback window.
+- Contract schemas and remove compatibility code only after approval.
+- Update release records and post-deployment review.
 
-## 13. Bài thực hành: phối hợp thay đổi với replication và dịch vụ dùng chung
+## 13. Practice: Coordinating Changes With Replication and Shared Services
 
-**Bối cảnh:** dịch vụ orders chạy ba region, dùng chung một database writer và hai read replica. Release mới thay schema, event contract và credential của payment adapter. Người học phải lập thứ tự triển khai để không làm region cũ mất khả năng phục vụ.
+**Context:** An `orders` service runs in three regions sharing one database writer and two read replicas. The new release changes schema, event contract, and payment adapter credentials. Learners must design the deployment sequence so old regions do not lose serving capability.
 
-### Phần A – Lập bản đồ
+### Part A – Mapping
 
-1. Vẽ topology active-passive/single-writer và đường replication.
-2. Liệt kê app, database, queue, consumer, payment, identity, secret và routing theo region.
-3. Đánh dấu global dependency và owner.
-4. Xác định các phiên bản đang tồn tại và tổ hợp cần hỗ trợ.
+1. Diagram the active-passive/single-writer topology and replication paths.
+2. List app, database, queue, consumer, payment, identity, secrets, and routing per region.
+3. Flag global dependencies and owners.
+4. Identify existing versions and combinations that must be supported.
 
-**Kết quả cần ghi:** topology map, dependency graph và compatibility matrix.
+**Deliverables to record:** topology map, dependency graph, and compatibility matrix.
 
-### Phần B – Lập thứ tự thay đổi
+### Part B – Ordering Changes
 
-1. Xác định migration nào cần Expand trước.
-2. Xác định consumer nào phải hiểu event schema mới trước producer.
-3. Xác định thời điểm phân phối credential/certificate mới.
-4. Chọn migration owner và cơ chế lock.
-5. Xây dựng wave rollout theo region, có lý do về tính đại diện và blast radius.
+1. Identify which migrations must Expand first.
+2. Identify which consumers must understand the new event schema before producers.
+3. Determine when to distribute new credentials/certificates.
+4. Choose migration owner and locking mechanism.
+5. Build regional wave rollouts justified by representativeness and blast radius.
 
-**Kết quả cần ghi:** change sequence, owner, gate và rollback target cho từng bước.
+**Deliverables to record:** change sequence, owner, gates, and rollback target per step.
 
-### Phần C – Diễn tập rollout và replication
+### Part C – Rehearsing Rollout and Replication
 
-1. Deploy candidate ở region canary với feature OFF.
-2. Theo dõi replication lag, read-after-write và consumer lag.
-3. Mở traffic nhỏ và kiểm tra business KPI.
-4. Mô phỏng replication lag vượt ngưỡng hoặc consumer lỗi.
-5. Pause wave và xác định điều kiện để tiếp tục.
+1. Deploy candidate in the canary region with feature OFF.
+2. Monitor replication lag, read-after-write, and consumer lag.
+3. Open small traffic and verify business KPIs.
+4. Simulate replication lag breaching thresholds or consumer failures.
+5. Pause the wave and define conditions to resume.
 
-**Kết quả cần ghi:** metric trước/sau, thời gian propagation, trạng thái từng region và quyết định PASS/HOLD.
+**Deliverables to record:** before/after metrics, propagation times, per-region states, and PASS/HOLD decisions.
 
-### Phần D – Diễn tập failover và rollback
+### Part D – Rehearsing Failover and Rollback
 
-1. Mô phỏng region writer mất kết nối.
-2. Xác định fencing, promote standby và route update.
-3. Kiểm tra phiên bản ứng dụng ở standby đọc được schema/event hiện tại.
-4. Mô phỏng rollback một region và đối soát dữ liệu.
-5. Viết failback plan và điều kiện mở lại rollout.
+1. Simulate the writer region losing connectivity.
+2. Define fencing, standby promotion, and route updates.
+3. Verify the standby's app version can read current schemas/events.
+4. Simulate single-region rollback and reconcile data.
+5. Write a failback plan and conditions to reopen rollout.
 
-**Tiêu chí hoàn thành:** người học chứng minh được thứ tự phối hợp app/schema/event/shared services; phân biệt regional và global gate; kiểm soát writer ownership và replication lag; và xử lý được trường hợp một region lỗi giữa rollout mà không tạo split-brain hoặc làm mất dữ liệu.
+**Completion criteria:** learners demonstrate the coordination order across app/schema/event/shared services; distinguish regional and global gates; control writer ownership and replication lag; and handle mid-rollout regional failure without causing split-brain or data loss.
 
-## 14. Checklist trước khi triển khai đa vùng
+## 14. Pre-Deployment Multi-Region Checklist
 
-### Topology và compatibility
+### Topology and Compatibility
 
-- [ ] Đã xác định active-passive, single-writer, active-active hoặc cell ownership.
-- [ ] Có inventory theo region và dependency graph.
-- [ ] Compatibility matrix bao phủ app/API/schema/event/cache/session.
-- [ ] Có version skew budget và thời hạn loại bỏ phiên bản cũ.
-- [ ] Migration có owner, lock và kế hoạch Expand-Migrate-Contract.
+- [ ] Active-passive, single-writer, active-active, or cell ownership identified.
+- [ ] Per-region inventory and dependency graph exist.
+- [ ] Compatibility matrix covers app/API/schema/event/cache/session.
+- [ ] Version skew budget and old-version deprecation deadline exist.
+- [ ] Migrations have an owner, locking, and an Expand-Migrate-Contract plan.
 
-### Replication và dữ liệu
+### Replication and Data
 
-- [ ] Đã xác định writer và quyền ghi tại từng region.
-- [ ] Replication lag và consumer lag có metric/alert.
-- [ ] Có fencing/epoch để ngăn split-brain khi promote writer.
-- [ ] Read-after-write và consistency behavior đã được định nghĩa.
-- [ ] Có idempotency, deduplication và reconciliation cho event/giao dịch.
-- [ ] Backup/PITR, RPO/RTO và restore test đã được kiểm chứng.
+- [ ] Writers and write authority per region are defined.
+- [ ] Replication lag and consumer lag have metrics/alerts.
+- [ ] Fencing/epoch exists to prevent split-brain on writer promotion.
+- [ ] Read-after-write and consistency behaviors are defined.
+- [ ] Idempotency, deduplication, and reconciliation exist for events/transactions.
+- [ ] Backup/PITR, RPO/RTO, and restore tests have been verified.
 
-### Dịch vụ dùng chung
+### Shared Services
 
-- [ ] API, identity, payment, secret, certificate, cache và telemetry đã được đánh giá.
-- [ ] Shared service có capacity cho rollout đồng thời và traffic failover.
-- [ ] Consumer tương thích trước khi producer phát contract mới.
-- [ ] Feature flag/config propagation theo region được quan sát.
-- [ ] Thay đổi global có rollout/rollback riêng.
+- [ ] APIs, identity, payments, secrets, certificates, caches, and telemetry are evaluated.
+- [ ] Shared services have capacity for concurrent rollout and failover traffic.
+- [ ] Consumers are compatible before producers emit new contracts.
+- [ ] Feature flag/config propagation per region is observable.
+- [ ] Global changes have dedicated rollout/rollback plans.
 
-### Rollout và recovery
+### Rollout and Recovery
 
-- [ ] Có wave, release manifest và trạng thái từng region.
-- [ ] Region canary đủ đại diện; các region đặc thù có wave kiểm chứng.
-- [ ] Regional và global health gates đã định nghĩa.
-- [ ] Có cơ chế pause/freeze promotion toàn hệ thống.
-- [ ] Failover/failback được diễn tập và không tạo split-brain.
-- [ ] Rollback ứng dụng, route và dữ liệu được xem là các hành động riêng.
-- [ ] Rollback window đủ dài trước khi contract hoặc thu hồi artifact/credential cũ.
+- [ ] Waves, release manifests, and per-region states exist.
+- [ ] Canary region is representative; unique regions have verification waves.
+- [ ] Regional and global health gates are defined.
+- [ ] System-wide promotion pause/freeze mechanism exists.
+- [ ] Failover/failback are rehearsed without causing split-brain.
+- [ ] App, routing, and data rollbacks are treated as separate actions.
+- [ ] Rollback window is long enough before contracting or revoking old artifacts/credentials.
 
-**Ghi nhớ:** triển khai đa vùng an toàn phụ thuộc vào thứ tự thay đổi và khả năng tương thích trong suốt thời gian các phiên bản cùng tồn tại. Hãy chuẩn bị schema, event consumer và dịch vụ dùng chung trước khi mở tính năng; đo replication lag và giữ quyền ghi rõ ràng; rollout theo wave có cả regional lẫn global gate; và chỉ contract khi mọi region đã hoàn tất, dữ liệu đã đối soát và cửa sổ rollback đã kết thúc.
+**Key takeaway:** safe multi-region deployment depends on change ordering and compatibility for as long as multiple versions coexist. Prepare schemas, event consumers, and shared services before enabling features; measure replication lag and keep write authority unambiguous; roll out in waves with both regional and global gates; and contract only once all regions finish, data is reconciled, and the rollback window closes.

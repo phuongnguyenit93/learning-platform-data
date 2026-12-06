@@ -1,136 +1,136 @@
-# Đọc dữ liệu trong nhiều yêu cầu trước khi xác nhận
+# Reading Data Across Multiple Requests Before Confirming
 
-> **Chương:** Dữ liệu và giao dịch  
+> **Chapter:** Data and Transactions  
 > **Module:** SPRING_WEB_FLOW  
-> **Mục tiêu:** Thiết kế flow đọc dữ liệu qua nhiều HTTP request trước khi người dùng xác nhận; hiểu dữ liệu nào nên giữ trong flow scope, cách quản lý transaction ngắn, cách phát hiện dữ liệu đã thay đổi, và cách bảo vệ thao tác xác nhận bằng optimistic locking, reservation hold, transaction và idempotency.
+> **Goal:** Design a flow that reads data across multiple HTTP requests before the user confirms; understand which data belongs in flow scope, how to manage short transactions, how to detect changed data, and how to protect confirmation with optimistic locking, reservation holds, transactions, and idempotency.
 
-## 1. Bài toán: dữ liệu đã đọc có thể thay đổi trước lúc xác nhận
+## 1. The problem: previously read data can change before confirmation
 
-Một người dùng mở flow đặt lịch và chọn khung giờ 10:00. Ứng dụng đọc lịch trống rồi hiển thị trang review. Người dùng kiểm tra email, gọi điện hỏi đồng nghiệp và quay lại sau vài phút mới nhấn **Xác nhận**.
+A user opens a scheduling flow and picks the 10:00 time slot. The application reads availability and renders the review page. The user checks email, calls a colleague, and returns several minutes later to click **Confirm**.
 
-Trong khoảng thời gian đó, một người khác có thể đã đặt cùng khung giờ. Dữ liệu ở trang review lúc này không còn phản ánh trạng thái mới nhất.
+During that interval, someone else may have booked the same time slot. The data shown on the review page no longer reflects the latest state.
 
 ~~~text
 Request 1: GET /booking
-  -> đọc slot 10:00 còn trống
-  -> hiển thị chooseSlot
+  -> read slot 10:00 as available
+  -> render chooseSlot
 
 Request 2: POST /booking (next)
-  -> đọc giá, chính sách, thông tin khách hàng
-  -> hiển thị review
+  -> read price, policies, customer details
+  -> render review
 
-... người dùng suy nghĩ ...
+... user thinks ...
 
 Request 3: POST /booking (confirm)
-  -> dữ liệu có thể đã thay đổi
-  -> phải xác minh lại trước khi ghi
+  -> data may have changed
+  -> must re-verify before writing
 ~~~
 
-Đây là đặc điểm quan trọng của ứng dụng nhiều bước: **một flow execution có thể kéo dài qua nhiều request, nhưng một transaction database không nên kéo dài theo flow execution**.
+This is a core characteristic of multi-step applications: **a flow execution can span multiple requests, whereas a database transaction must not span the entire flow execution**.
 
-Người dùng có thể mất vài phút hoặc vài giờ giữa hai lần submit. Không giữ transaction và database lock trong toàn bộ khoảng thời gian đó. Thay vào đó, mỗi request thực hiện một đơn vị đọc/ghi ngắn; khi xác nhận, service kiểm tra lại các điều kiện nghiệp vụ trong transaction mới.
+Users may take minutes or hours between submissions. Never hold transactions and database locks open across that entire interval. Instead, each request executes a short unit of read/write work; on confirmation, the service re-checks business conditions in a new transaction.
 
-## 2. Hai vòng đời khác nhau: flow execution và database transaction
+## 2. Two distinct lifecycles: flow execution and database transaction
 
-Spring Web Flow duy trì trạng thái điều hướng của một lần chạy flow qua nhiều request. Transaction quản lý tính nguyên tử của một nhóm thao tác dữ liệu trong database.
+Spring Web Flow preserves the navigation state of a flow run across multiple requests. A transaction manages the atomicity of a group of data operations in the database.
 
-| Khái niệm | Vòng đời | Mục đích |
+| Concept | Lifecycle | Purpose |
 | --- | --- | --- |
-| FlowExecution | Qua nhiều HTTP request | Giữ state, event, scope và tiến trình của flow |
-| Database transaction | Thường trong một lần gọi service | Đảm bảo nhóm thao tác dữ liệu nhất quán |
-| Flow scope | Trong flow execution | Giữ lựa chọn/draft cần dùng ở state sau |
-| Persistence context | Thường gắn với transaction/session ORM | Quản lý entity đang được theo dõi |
-| Reservation hold | Theo chính sách nghiệp vụ và hạn dùng | Tạm giữ tài nguyên trong lúc người dùng xác nhận |
+| FlowExecution | Across multiple HTTP requests | Holds flow states, events, scopes, and progress |
+| Database transaction | Typically within a single service call | Ensures a group of data operations is consistent |
+| Flow scope | Within a flow execution | Holds selections/drafts needed in later states |
+| Persistence context | Usually tied to an ORM transaction/session | Manages tracked entities |
+| Reservation hold | Governed by business rules and expiration | Temporarily reserves a resource while the user confirms |
 
 ~~~mermaid
 sequenceDiagram
-    actor U as Người dùng
+    actor U as User
     participant W as Spring Web Flow
     participant S as BookingService
     participant DB as Database
-    U->>W: Request 1: chọn khung giờ
+    U->>W: Request 1: select time slot
     W->>S: loadAvailability()
-    S->>DB: SELECT trong transaction ngắn
-    DB-->>S: dữ liệu khả dụng
+    S->>DB: SELECT in short transaction
+    DB-->>S: available data
     S-->>W: DTO + version
     W-->>U: Render review
-    Note over U,DB: Người dùng suy nghĩ; transaction đọc đã kết thúc
+    Note over U,DB: User thinks; read transaction has ended
     U->>W: Request 2: confirm
     W->>S: confirm(requestId, slotId, expectedVersion)
-    S->>DB: Kiểm tra lại + ghi trong transaction mới
-    DB-->>S: commit hoặc conflict
-    S-->>W: confirmed hoặc unavailable
-    W-->>U: Kết quả
+    S->>DB: Re-check + write in a new transaction
+    DB-->>S: commit or conflict
+    S-->>W: confirmed or unavailable
+    W-->>U: Result
 ~~~
 
-Flow execution giữ dữ liệu cần cho trải nghiệm người dùng. Database transaction chỉ bao quanh thao tác cần bảo vệ tại thời điểm request đó.
+The flow execution holds data required for the user experience. The database transaction wraps only the operation that needs protection at that request's moment.
 
-### 2.1. Không mở transaction trong lúc người dùng xem trang
+### 2.1. Do not hold a transaction open while the user views a page
 
-Thiết kế sai:
+Wrong design:
 
 ~~~text
 BEGIN TRANSACTION
-  đọc danh sách chỗ trống
+  read available slots
   render review
-  chờ người dùng nhấn confirm trong 5 phút
-  ghi booking
+  wait 5 minutes for user to click confirm
+  write booking
 COMMIT
 ~~~
 
-Transaction dài có thể giữ connection, row lock hoặc version snapshot; làm tăng contention, nguy cơ timeout và cạn connection pool. Với flow web nhiều bước, transaction không nên bao phủ thời gian tương tác của con người.
+Long transactions can hold connections, row locks, or version snapshots; they increase contention, timeout risk, and connection pool exhaustion. In multi-step web flows, a transaction must never cover human interaction time.
 
-Thiết kế phù hợp:
+Proper design:
 
 ~~~text
 Request A:
   BEGIN
-    đọc dữ liệu cần hiển thị
+    read data needed for display
   COMMIT
 
-  người dùng xem trang và suy nghĩ
+  user views page and thinks
 
 Request B:
   BEGIN
-    đọc lại điều kiện quan trọng
-    kiểm tra version/availability
-    ghi booking
+    re-read critical conditions
+    verify version/availability
+    write booking
   COMMIT
 ~~~
 
-## 3. Dữ liệu nào nên giữ qua các request?
+## 3. Which data should be kept across requests?
 
-Không phải mọi dữ liệu đọc ở request đầu đều nên lưu vào flow scope.
+Not all data read on the initial request should be stored in flow scope.
 
-| Loại dữ liệu | Cách xử lý phù hợp |
+| Data type | Suitable handling |
 | --- | --- |
-| ID của slot, sản phẩm hoặc khách hàng | Có thể giữ trong flow scope; kiểm tra quyền và tồn tại lại khi dùng |
-| Lựa chọn người dùng đã nhập | Giữ trong form DTO/draft thuộc flow scope |
-| Giá/availability có thể thay đổi | Đọc lại hoặc xác minh version khi xác nhận |
-| Entity ORM đang được quản lý | Không giữ kỳ vọng entity vẫn managed qua nhiều request |
-| Dữ liệu lớn hoặc nhạy cảm | Tránh lưu nguyên object trong execution snapshot; lưu ID và tải lại khi cần |
-| Kết quả đã commit | Lưu ID nghiệp vụ và đọc từ database khi hiển thị |
-| Thông tin chỉ phục vụ một lần render | Dùng request/view scope hoặc tính lại |
+| Slot, product, or customer IDs | Can be kept in flow scope; re-verify permissions and existence on use |
+| User-entered choices | Keep in form DTO/draft in flow scope |
+| Mutable price/availability | Re-read or verify version on confirmation |
+| Managed ORM entity | Do not assume the entity remains managed across requests |
+| Large or sensitive data | Avoid storing full objects in execution snapshots; store IDs and reload as needed |
+| Committed results | Store business ID and read from database for display |
+| Single-render-only info | Use request/view scope or recompute |
 
-### 3.1. Giữ ID và dữ liệu nhập, không giữ một entity managed
+### 3.1. Keep IDs and user input, not a managed entity
 
-Flow scope tồn tại lâu hơn một transaction. Entity JPA/Hibernate được tải trong một persistence context có thể trở thành detached sau khi transaction/request kết thúc.
+Flow scope outlives a single transaction. A JPA/Hibernate entity loaded inside one persistence context can become detached after the transaction/request finishes.
 
-Ví dụ không nên dựa vào:
+Example not to rely on:
 
 ~~~java
-// Không nên coi entity này vẫn managed ở request sau.
+// Do not treat this entity as still managed in a later request.
 flowScope.put("product", managedProductEntity);
 ~~~
 
-Ở request sau:
+On the next request:
 
-- Entity có thể đã detached.
-- Quan hệ lazy có thể không tải được khi persistence context đã đóng.
-- Dữ liệu entity có thể đã cũ so với database.
-- Snapshot serialization có thể gặp vấn đề nếu object graph phức tạp.
+- The entity may already be detached.
+- Lazy associations may fail to load once the persistence context has closed.
+- Entity data may be stale compared to the database.
+- Snapshot serialization can fail or bloat if the object graph is complex.
 
-Thay vào đó, giữ ID và một DTO nhỏ:
+Instead, keep IDs and a small DTO:
 
 ~~~java
 public class BookingDraft implements Serializable {
@@ -144,23 +144,23 @@ public class BookingDraft implements Serializable {
 }
 ~~~
 
-Ở request xác nhận, service tải lại entity bằng ID và kiểm tra trạng thái hiện tại. DTO chỉ chứa dữ liệu cần để mô tả ý định của người dùng.
+On the confirm request, the service reloads the entity by ID and checks current state. The DTO holds only what is needed to express the user's intent.
 
-### 3.2. Không tin dữ liệu từ flow scope như dữ liệu đã được xác thực
+### 3.2. Do not trust flow-scope data as validated truth
 
-Flow scope là nơi giữ dữ liệu trong execution, không phải ranh giới bảo mật hay nguồn dữ liệu chuẩn.
+Flow scope stores execution state, not a security boundary or authoritative source of truth.
 
-Trước khi dùng ID, giá hoặc số lượng để ghi dữ liệu, service phải:
+Before using an ID, price, or quantity to write data, the service must:
 
-- Xác minh người dùng hiện tại có quyền thao tác trên tài nguyên.
-- Tải dữ liệu authoritative từ database.
-- Tính lại giá/tổng tiền từ nguồn tin cậy.
-- Kiểm tra trạng thái và điều kiện hiện tại.
-- Bỏ qua các giá trị client có thể sửa trái phép.
+- Verify the current user has permission to act on the resource.
+- Load authoritative data from the database.
+- Recalculate prices/totals from a trusted source.
+- Check current status and preconditions.
+- Ignore any client-tamperable values.
 
-## 4. Đọc dữ liệu ở từng state
+## 4. Reading data at individual states
 
-Một flow đặt lịch có thể đọc dữ liệu ở các thời điểm khác nhau:
+A scheduling flow can read data at different points:
 
 ~~~xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -199,23 +199,23 @@ Một flow đặt lịch có thể đọc dữ liệu ở các thời điểm kh
 </flow>
 ~~~
 
-Đây là flow minh họa. Các bean và view phải được đăng ký trong ứng dụng; tên event và transition phải khớp với kết quả Action.
+This is an illustrative flow. Beans and views must be registered in the application; event and transition names must match Action outcomes.
 
-### 4.1. Đọc danh sách để hiển thị
+### 4.1. Reading lists for display
 
-`loadOptions` có thể truy vấn các slot đang mở và trả về DTO cho view. Transaction đọc kết thúc sau khi service trả kết quả.
+`loadOptions` can query open slots and return DTOs to the view. The read transaction ends once the service returns.
 
-### 4.2. Đọc lại trước khi review
+### 4.2. Re-reading before review
 
-Khi người dùng chọn một slot, `loadReview` tải lại chi tiết slot, giá và điều kiện. Nếu slot đã không còn khả dụng, flow quay về bước chọn.
+Once the user selects a slot, `loadReview` reloads slot details, pricing, and conditions. If the slot is no longer available, the flow returns to selection.
 
-### 4.3. Xác nhận là một thao tác kiểm tra và ghi mới
+### 4.3. Confirming is a fresh verification and write operation
 
-Không dùng dữ liệu availability từ `loadOptions` làm bằng chứng rằng slot vẫn trống ở request confirm. `confirmBooking` phải gọi service có transaction mới, kiểm tra điều kiện và ghi kết quả nguyên tử.
+Never use availability data from `loadOptions` as proof that the slot is still free on the confirm request. `confirmBooking` must call a service with a fresh transaction, verify conditions, and write the outcome atomically.
 
-## 5. Thiết kế service đọc dữ liệu với transaction ngắn
+## 5. Designing data-reading services with short transactions
 
-Một service có thể dùng `@Transactional(readOnly = true)` cho truy vấn chỉ đọc:
+A service can use `@Transactional(readOnly = true)` for read-only queries:
 
 ~~~java
 @Service
@@ -242,11 +242,11 @@ public class BookingQueryService {
 }
 ~~~
 
-`readOnly = true` là metadata/hint cho transaction manager và persistence provider. Nó không thay thế kiểm tra quyền, không đảm bảo mọi database cấm ghi, và không tự tạo snapshot nhất quán xuyên nhiều request.
+`readOnly = true` is metadata/a hint for the transaction manager and persistence provider. It does not replace authorization checks, does not guarantee every database blocks writes, and does not create a consistent snapshot across requests.
 
-### 5.1. Dùng DTO/projection để đọc vừa đủ
+### 5.1. Using DTOs/projections to read just enough
 
-Không cần tải toàn bộ entity graph nếu trang review chỉ hiển thị giờ, giá và trạng thái:
+There is no need to load an entire entity graph when the review page only shows time, price, and status:
 
 ~~~java
 public record SlotReviewDto(
@@ -258,23 +258,23 @@ public record SlotReviewDto(
 }
 ~~~
 
-DTO giúp giảm dữ liệu đọc và truyền qua flow, tránh phụ thuộc lazy association sau transaction, tách model giao diện khỏi entity persistence và ghi nhận version để phát hiện thay đổi sau đó.
+DTOs reduce data fetched and passed through the flow, avoid depending on lazy associations after the transaction, separate UI models from persistence entities, and capture the version to detect later changes.
 
-Nếu dự án dùng Java trước record, có thể tạo class DTO thông thường.
+If the project uses a Java version prior to records, create a regular DTO class.
 
-## 6. Xác minh dữ liệu lại khi người dùng xác nhận
+## 6. Re-verifying data when the user confirms
 
-Ví dụ trang review hiển thị:
+For example, the review page displays:
 
 ~~~text
-Khung giờ: 10:00 - 10:30
-Giá: 250.000 VND
-Trạng thái: Còn chỗ
+Time slot: 10:00 - 10:30
+Price: 250,000 VND
+Status: Available
 ~~~
 
-Đây là dữ liệu được đọc tại thời điểm render. Nó có thể thay đổi trước khi người dùng submit.
+This data was read at render time. It may change before the user submits.
 
-Service xác nhận phải tự tải lại dữ liệu:
+The confirmation service must reload data itself:
 
 ~~~java
 @Service
@@ -316,21 +316,21 @@ public class BookingCommandService {
 }
 ~~~
 
-Ví dụ này minh họa luồng kiểm tra. Trong ứng dụng có concurrency thực, chỉ đọc version rồi kiểm tra trong Java vẫn chưa đủ nếu một transaction khác có thể ghi giữa bước đọc và commit. Cần optimistic locking ở ORM, conditional update hoặc pessimistic lock phù hợp để phép kiểm tra và ghi được bảo vệ.
+This example illustrates the verification flow. In applications with real concurrency, reading the version and checking it in Java alone is insufficient if another transaction can write between the read and the commit. You need ORM optimistic locking, a conditional update, or an appropriate pessimistic lock to protect the check-and-write.
 
-### 6.1. Tính lại giá ở server
+### 6.1. Recalculating prices on the server
 
-Nếu người dùng gửi giá từ browser hoặc flow scope, service không được tin giá đó khi tạo booking. Hãy tải bảng giá hiện hành từ database hoặc pricing service, tính lại tổng và lưu snapshot giá được áp dụng trong booking.
+If the user sends a price from the browser or flow scope, the service must never trust that price when creating the booking. Fetch current pricing from the database or pricing service, recalculate the total, and store the applied price snapshot on the booking.
 
-Nếu giá thay đổi, trả outcome như `priceChanged` để flow hiển thị mức giá mới và yêu cầu người dùng xác nhận lại.
+If the price changed, return an outcome like `priceChanged` so the flow shows the new price and asks the user to re-confirm.
 
-### 6.2. Kiểm tra ownership và quyền
+### 6.2. Checking ownership and permissions
 
-Không chỉ xác minh slot còn trống. Service cần xác minh customer/draft thuộc principal hiện tại. Không cho phép sửa customer ID trong form để đặt lịch thay người dùng khác nếu nghiệp vụ không cho phép.
+Do not verify only slot availability. The service must verify the customer/draft belongs to the current principal. Do not allow altering customer ID in the form to book on behalf of another user unless business rules permit it.
 
-## 7. Optimistic locking với version
+## 7. Optimistic locking with version
 
-Khi nhiều người đọc cùng một dữ liệu và xác suất xung đột thấp, optimistic locking là lựa chọn phù hợp. Entity có version:
+When many users read the same data and conflict probability is low, optimistic locking is a suitable choice. The entity carries a version:
 
 ~~~java
 @Entity
@@ -353,35 +353,35 @@ public class Slot {
 }
 ~~~
 
-Khi ORM cập nhật entity, version được dùng để phát hiện một transaction khác đã sửa bản ghi. Nếu có xung đột, persistence provider có thể ném optimistic locking exception khi flush/commit.
+When the ORM updates the entity, the version detects whether another transaction modified the record. If a conflict occurs, the persistence provider can throw an optimistic locking exception at flush/commit.
 
-### 7.1. Vì sao version phải được kiểm tra ở lúc ghi?
+### 7.1. Why must the version be checked at write time?
 
-Giả sử hai transaction cùng đọc:
+Suppose two transactions read the same record:
 
 ~~~text
 Slot 10:00, version = 7, available = true
 ~~~
 
-Hai người cùng xác nhận:
+Two users confirm concurrently:
 
 ~~~text
-Transaction A: đọc version 7
-Transaction B: đọc version 7
-Transaction A: reserve và commit version 8
-Transaction B: cố cập nhật với version 7
+Transaction A: reads version 7
+Transaction B: reads version 7
+Transaction A: reserves and commits version 8
+Transaction B: attempts update with version 7
 Transaction B: optimistic lock conflict
 ~~~
 
-Chỉ một transaction có thể cập nhật theo version cũ. Request còn lại cần xử lý conflict và yêu cầu người dùng chọn lại.
+Only one transaction can update against the old version. The other request must handle the conflict and prompt the user to choose again.
 
-### 7.2. Không giữ entity/version như sự thật duy nhất
+### 7.2. Do not treat entity/version in flow scope as the sole source of truth
 
-Flow scope có thể giữ `expectedVersion` để phát hiện trang review đã cũ. Nhưng việc lưu version trong DTO không tự bảo vệ database. Bảo vệ thực sự phải nằm ở câu lệnh update/flush/commit có điều kiện.
+Flow scope can hold `expectedVersion` to detect that the review page became stale. However, storing a version in a DTO does not protect the database by itself. Real protection must live in the conditional update/flush/commit statement.
 
-### 7.3. Xử lý conflict thành Event
+### 7.3. Converting conflicts into an Event
 
-Action có thể chuyển optimistic locking conflict thành một outcome nghiệp vụ có thể hiển thị:
+An Action can translate an optimistic locking conflict into a displayable business outcome:
 
 ~~~java
 public String confirm(BookingDraft draft) {
@@ -399,9 +399,9 @@ public String confirm(BookingDraft draft) {
 }
 ~~~
 
-Đây là ví dụ khái niệm. Cần bắt đúng exception thực tế của persistence provider/Spring Data và bảo đảm transaction đã rollback trước khi flow tiếp tục. Nếu transaction đã đánh dấu rollback-only, không tiếp tục dùng cùng transaction để ghi thêm dữ liệu.
+This is a conceptual example. Catch the exact exceptions thrown by your persistence provider/Spring Data and ensure the transaction has rolled back before the flow proceeds. If a transaction is marked rollback-only, do not continue using that same transaction to write more data.
 
-Flow có thể:
+The flow can route:
 
 ~~~xml
 <action-state id="confirmBooking">
@@ -411,11 +411,11 @@ Flow có thể:
 </action-state>
 ~~~
 
-Khi conflict, `loadReview` tải lại giá và availability. View cần giải thích điều gì đã thay đổi và yêu cầu người dùng xác nhận lại nếu cần.
+On conflict, `loadReview` reloads price and availability. The view should explain what changed and ask the user to re-confirm if needed.
 
-## 8. Pessimistic locking khi cần bảo vệ tài nguyên ngắn hạn
+## 8. Pessimistic locking when short-lived resource protection is required
 
-Với tài nguyên khan hiếm hoặc xung đột thường xuyên, có thể dùng pessimistic lock trong transaction xác nhận:
+For scarce resources or frequent contention, you can use a pessimistic lock inside the confirmation transaction:
 
 ~~~java
 public interface SlotRepository extends JpaRepository<Slot, String> {
@@ -444,29 +444,29 @@ public BookingConfirmation confirm(String slotId, String requestId) {
 }
 ~~~
 
-Pessimistic lock giữ row lock trong transaction hiện tại. Transaction phải ngắn, không chờ người dùng hoặc remote API trong lúc giữ khóa.
+A pessimistic lock holds a row lock during the active transaction. The transaction must stay short—never wait on the user or remote APIs while holding the lock.
 
-### 8.1. Không khóa row khi render review rồi giữ qua request sau
+### 8.1. Never lock a row while rendering review and hold it across the next request
 
-Không mở transaction để lấy `PESSIMISTIC_WRITE`, render view và chờ người dùng nhấn Confirm. Làm vậy sẽ giữ khóa trong thời gian không xác định.
+Never open a transaction to acquire `PESSIMISTIC_WRITE`, render a view, and wait for the user to click Confirm. Doing so holds the lock indefinitely.
 
-Nếu cần đảm bảo một slot được giữ trong vài phút, hãy dùng reservation hold có trạng thái và thời hạn trong database, không dùng transaction dài.
+If you need to guarantee a slot stays reserved for a few minutes, use a stateful, expiring reservation hold in the database—not a long transaction.
 
-### 8.2. Chọn optimistic hay pessimistic
+### 8.2. Choosing optimistic vs. pessimistic
 
-| Tiêu chí | Optimistic locking | Pessimistic locking |
+| Criterion | Optimistic locking | Pessimistic locking |
 | --- | --- | --- |
-| Xung đột | Phát hiện khi ghi | Chặn transaction khác |
-| Phù hợp | Đọc nhiều, ghi ít, xung đột thấp | Tài nguyên nóng, cần serialize ngắn |
-| Tác động | Có thể rollback và yêu cầu thử lại | Có thể tăng wait/deadlock |
-| Thời gian giữ khóa | Không giữ row lock xuyên toàn bộ lần đọc | Giữ trong transaction |
-| Yêu cầu | Version hoặc conditional update | Database hỗ trợ locking semantics |
+| Conflict handling | Detected at write time | Blocks competing transactions |
+| Best suited for | Read-heavy, write-light, low contention | Hot resources needing short serialization |
+| Impact | May roll back and ask to retry | Can increase lock waits/deadlocks |
+| Lock duration | No row lock held across read phase | Held during the transaction |
+| Requirement | Version column or conditional update | Database supporting locking semantics |
 
-Không có lựa chọn luôn tốt hơn. Đo tỷ lệ conflict, latency và tải database để chọn.
+Neither option is universally better. Measure conflict rates, latency, and database load to choose.
 
-## 9. Reservation hold khi cần giữ tài nguyên trong lúc người dùng xác nhận
+## 9. Reservation holds when resources must be held while the user confirms
 
-Đôi khi nghiệp vụ yêu cầu không chỉ đọc availability mà còn giữ chỗ tạm thời. Ví dụ người dùng cần 5 phút để hoàn tất thanh toán.
+Sometimes business rules require not only reading availability but also placing a temporary hold—for example, giving the user 5 minutes to complete payment.
 
 ~~~text
 AVAILABLE
@@ -480,7 +480,7 @@ HELD (expiresAt)
 CONFIRMED          AVAILABLE
 ~~~
 
-Hold là một bản ghi nghiệp vụ có thời hạn:
+A hold is a time-bounded business record:
 
 ~~~java
 public class ReservationHold {
@@ -492,101 +492,101 @@ public class ReservationHold {
 }
 ~~~
 
-Khi người dùng chọn slot:
+When the user selects a slot:
 
-1. Service tạo hold trong transaction ngắn.
-2. Database đánh dấu slot hoặc capacity đã được giữ.
-3. Flow scope lưu `holdId`, không giữ row lock.
-4. Người dùng xem review và hoàn tất bước tiếp theo.
-5. Khi confirm, service kiểm tra hold còn hiệu lực và thuộc owner.
-6. Nếu hợp lệ, chuyển hold thành confirmed trong transaction.
-7. Nếu hết hạn, trả outcome `holdExpired` để người dùng chọn lại.
+1. Service creates a hold in a short transaction.
+2. Database marks the slot or capacity as reserved.
+3. Flow scope stores `holdId`, holding no row lock.
+4. User reviews and completes the next step.
+5. On confirm, service verifies the hold is still valid and belongs to the owner.
+6. If valid, transitions the hold to confirmed inside a transaction.
+7. If expired, returns a `holdExpired` outcome so the user can choose again.
 
-### 9.1. Hold cần được kiểm soát nguyên tử
+### 9.1. Holds must be controlled atomically
 
-Không tạo hold bằng cách SELECT số chỗ còn, tăng biến đếm trong Java rồi INSERT mà không có constraint/locking. Hai request đồng thời có thể cùng nhìn thấy một chỗ còn trống. Cần update có điều kiện, unique constraint, row lock hoặc chiến lược atomic phù hợp để tổng số hold/booking không vượt capacity.
+Never create a hold by SELECTing remaining spots, incrementing a counter in Java, and INSERTing without constraints or locking. Two concurrent requests can both observe one available spot. Use a conditional update, unique constraint, row lock, or suitable atomic strategy so total holds/bookings never exceed capacity.
 
-### 9.2. Hold cần hết hạn và được dọn dẹp
+### 9.2. Holds must expire and be cleaned up
 
-Một hold có thể bị bỏ dở khi người dùng đóng browser. Hệ thống cần:
+A hold can be abandoned when a user closes the browser. The system needs:
 
-- `expiresAt` rõ ràng.
-- Kiểm tra hết hạn ngay tại thao tác confirm.
-- Job dọn hold hết hạn hoặc logic giải phóng khi truy cập.
-- Xử lý trường hợp job chạy trễ.
-- Đảm bảo hold hết hạn không còn chiếm capacity theo quy tắc database.
+- Explicit `expiresAt`.
+- Expiration check right inside the confirm operation.
+- Cleanup job for expired holds or release-on-access logic.
+- Handling for delayed cleanup jobs.
+- Database-enforced rules ensuring expired holds no longer consume capacity.
 
-Không chỉ dựa vào scheduler để xác định hold còn hiệu lực. Confirm phải tự kiểm tra thời hạn trong transaction.
+Do not rely solely on a scheduler to determine hold validity. Confirm must check expiration itself inside the transaction.
 
-### 9.3. Thời hạn hiển thị không thay thế thời hạn ở server
+### 9.3. Displayed countdown does not replace server expiration
 
-Countdown trên browser chỉ là gợi ý giao diện. Đồng hồ client có thể sai hoặc bị sửa. Server/database mới quyết định hold còn hiệu lực dựa trên thời gian tin cậy.
+A browser countdown is purely a UI hint. Client clocks can drift or be tampered with. Only the server/database decides whether a hold is still valid using trusted time.
 
-## 10. Transaction boundary khi đọc nhiều nguồn dữ liệu
+## 10. Transaction boundaries when reading multiple data sources
 
-Một trang review có thể cần dữ liệu từ nhiều service: slot/availability, giá, thông tin khách hàng, chính sách hủy, thuế/phí. Không phải lúc nào cũng cần một transaction database duy nhất cho mọi nguồn. Cần xác định yêu cầu nhất quán.
+A review page may need data from multiple services: slots/availability, pricing, customer profile, cancellation policy, taxes/fees. A single database transaction across all sources is not always required. Define consistency requirements clearly.
 
-### 10.1. Dữ liệu chỉ để hiển thị
+### 10.1. Display-only data
 
-Có thể đọc từng nguồn bằng query ngắn và tạo Review DTO. Trang review nên thể hiện thời điểm hoặc phiên bản dữ liệu khi điều đó có ý nghĩa.
+Each source can be read via short queries to assemble a Review DTO. The review page should indicate the timestamp or data version when meaningful.
 
-### 10.2. Dữ liệu quyết định quyền ghi
+### 10.2. Data governing write validity
 
-Availability, capacity, giá được áp dụng và trạng thái account cần được xác minh lại trong transaction xác nhận hoặc bằng một snapshot/version có hợp đồng rõ.
+Availability, capacity, applied pricing, and account status must be re-verified inside the confirmation transaction or backed by a snapshot/version with an explicit contract.
 
-### 10.3. Dữ liệu đến từ remote service
+### 10.3. Data from remote services
 
-Không giữ transaction database trong khi gọi remote API lâu. Nếu phải phối hợp nhiều hệ thống, cân nhắc lưu yêu cầu pending rồi xử lý nền, reservation/hold có hạn dùng, saga/workflow nghiệp vụ, outbox/inbox hoặc reconciliation khi timeout khiến kết quả chưa rõ.
+Never hold a database transaction open while calling a slow remote API. When coordinating across systems, consider saving a pending request for background processing, expiring holds/reservations, business sagas/workflows, outbox/inbox patterns, or reconciliation when timeouts leave outcomes uncertain.
 
-Một transaction database cục bộ không thể tự đảm bảo atomicity với một HTTP API bên ngoài.
+A local database transaction cannot guarantee atomicity with an external HTTP API on its own.
 
-## 11. Isolation level và ý nghĩa khi đọc qua nhiều request
+## 11. Isolation levels and their meaning across requests
 
-Isolation level quy định transaction đồng thời nhìn thấy thay đổi của nhau ra sao. Nhưng transaction isolation không kéo dài qua hai HTTP request độc lập.
+Isolation levels govern how concurrent transactions observe each other's changes. However, transaction isolation does not span across two independent HTTP requests.
 
-| Isolation | Khái quát |
+| Isolation | Overview |
 | --- | --- |
-| READ_UNCOMMITTED | Có thể đọc dữ liệu chưa commit nếu database hỗ trợ |
-| READ_COMMITTED | Chỉ đọc dữ liệu đã commit; mỗi query có thể thấy commit mới |
-| REPEATABLE_READ | Trong một transaction, lần đọc lặp có thể thấy cùng giá trị theo semantics database |
-| SERIALIZABLE | Cung cấp mức cô lập mạnh hơn, có thể tăng contention/retry |
+| READ_UNCOMMITTED | May read uncommitted data if supported by the database |
+| READ_COMMITTED | Reads only committed data; each query may see newer commits |
+| REPEATABLE_READ | Within one transaction, repeated reads see consistent values per DB semantics |
+| SERIALIZABLE | Provides stronger isolation, may increase contention/retries |
 
-Ngay cả khi request A chạy ở `REPEATABLE_READ`, request B sau vài phút là transaction mới. Nó không tự dùng snapshot của transaction A.
+Even if request A runs under `REPEATABLE_READ`, request B several minutes later is a new transaction. It does not inherit transaction A's snapshot.
 
-### 11.1. Không dùng isolation level để giữ dữ liệu nhất quán xuyên thời gian người dùng suy nghĩ
+### 11.1. Never use isolation levels to keep data consistent across user think time
 
-Muốn giữ một giá trị đã được chốt, hãy tạo snapshot nghiệp vụ rõ ràng:
+To lock in a quoted value, create an explicit business snapshot:
 
-- Báo giá có `quoteId`, version và hạn hiệu lực.
-- Reservation hold có `holdId` và `expiresAt`.
-- Đơn hàng lưu giá/thuế được áp dụng tại thời điểm xác nhận.
+- A price quote with `quoteId`, version, and validity window.
+- A reservation hold with `holdId` and `expiresAt`.
+- An order storing the exact prices/taxes applied at confirmation time.
 
-Snapshot nghiệp vụ có quy tắc và vòng đời; nó khác với transaction snapshot của database.
+A business snapshot has explicit rules and a lifecycle; it is distinct from a database transaction snapshot.
 
-### 11.2. Chọn isolation theo invariant
+### 11.2. Choose isolation according to invariants
 
-Ví dụ invariant “không được đặt vượt capacity” phải được bảo vệ bằng cơ chế database/transaction phù hợp, không chỉ bằng việc đọc số chỗ còn trống. Có thể dùng conditional update, unique constraint, row lock hoặc serializable transaction tùy mô hình dữ liệu.
+For example, an invariant such as "never book beyond capacity" must be enforced via appropriate database/transaction mechanisms—not solely by reading available count. Use conditional updates, unique constraints, row locks, or serializable transactions depending on the data model.
 
-## 12. Idempotency khi người dùng xác nhận nhiều lần
+## 12. Idempotency when the user confirms multiple times
 
-Người dùng có thể double-click, refresh sau khi response mất, nhấn Back rồi submit lại, mở hai tab cùng một draft hoặc gửi lại request sau timeout.
+A user may double-click, refresh after a dropped response, hit Back and resubmit, open two tabs on the same draft, or retry after a timeout.
 
-Một request có thể đã commit dù browser không nhận được response. Nếu Action gọi lại service mà không có idempotency, hệ thống có thể tạo booking/order thứ hai.
+A request may have already committed even if the browser never received the response. If the Action invokes the service again without idempotency, the system may create a second booking/order.
 
-### 12.1. Tạo request ID cho ý định nghiệp vụ
+### 12.1. Creating a request ID for business intent
 
-Khi bắt đầu draft, tạo một request ID ổn định:
+When initializing a draft, generate a stable request ID:
 
 ~~~java
 String requestId = UUID.randomUUID().toString();
 draft.setRequestId(requestId);
 ~~~
 
-Request ID phải gắn với một ý định nghiệp vụ, được giữ qua các request và không được tạo lại mỗi lần nhấn Confirm.
+The request ID must correspond to one business intent, persist across requests, and never be regenerated on each Confirm click.
 
-### 12.2. Unique constraint là lớp bảo vệ cuối
+### 12.2. Unique constraint as the final safeguard
 
-Ví dụ schema:
+Schema example:
 
 ~~~sql
 CREATE TABLE booking (
@@ -599,51 +599,51 @@ CREATE TABLE booking (
 );
 ~~~
 
-Khi hai request cùng insert request ID, database chỉ cho phép một bản ghi. Service bắt duplicate-key theo đúng transaction/provider và đọc lại booking đã tạo để trả cùng kết quả.
+When two requests try to insert the same request ID, the database permits only one row. The service catches duplicate-key errors appropriately for its transaction/provider and reads back the existing booking to return the same result.
 
-### 12.3. Không dùng execution key làm request ID
+### 12.3. Do not use the execution key as a request ID
 
-Flow execution có thể kết thúc hoặc được khởi tạo lại. Request ID nghiệp vụ cần tồn tại qua retry và có thể được tra cứu độc lập với flow. Hai loại key có vòng đời khác nhau.
+A flow execution can finish or be restarted. A business request ID needs to survive across retries and be queryable independently of the flow. The two keys have different lifecycles.
 
-## 13. Dữ liệu thay đổi và trải nghiệm người dùng
+## 13. Changed data and user experience
 
-Nếu xác nhận phát hiện dữ liệu đã thay đổi, không nên chỉ trả lỗi kỹ thuật chung chung.
+If confirmation detects that data changed, do not merely throw a generic technical error.
 
 ~~~text
-Trang review:
+Review page:
   10:00 - 10:30
-  250.000 VND
+  250,000 VND
 
-Khi xác nhận:
-  slot đã được người khác đặt
+At confirm time:
+  slot was booked by someone else
 
-Kết quả:
-  "Khung giờ này vừa không còn trống.
-   Vui lòng chọn một khung giờ khác."
+Result:
+  "This time slot is no longer available.
+   Please select another time slot."
 ~~~
 
-Các outcome có thể:
+Possible outcomes:
 
-| Outcome | Hành vi flow |
+| Outcome | Flow behavior |
 | --- | --- |
-| confirmed | Đi tới trang hoàn tất |
-| slotUnavailable | Quay về chọn slot |
-| priceChanged | Tải lại giá và yêu cầu xác nhận lại |
-| holdExpired | Giải thích hold hết hạn và chọn lại |
-| customerChanged | Làm mới thông tin khách hàng |
-| conflict | Tải lại review và cho người dùng quyết định |
+| confirmed | Transition to completion page |
+| slotUnavailable | Return to slot selection |
+| priceChanged | Reload price and ask for re-confirmation |
+| holdExpired | Explain hold expired and choose again |
+| customerChanged | Refresh customer information |
+| conflict | Reload review and let user decide |
 
-### 13.1. Không tự động chấp nhận thay đổi giá
+### 13.1. Do not silently accept price changes
 
-Nếu giá tăng sau khi review, không tự động tạo booking với giá mới mà không thông báo. Hiển thị giá mới và yêu cầu người dùng xác nhận lại theo quy tắc sản phẩm.
+If the price increases after review, do not automatically create the booking at the new price without notice. Display the updated price and require the user to confirm again per product rules.
 
-### 13.2. Không khôi phục form bằng dữ liệu cũ một cách mù quáng
+### 13.2. Do not blindly restore stale form data
 
-Khi quay lại review, giữ lựa chọn người dùng còn hợp lệ, nhưng tải lại dữ liệu authoritative. Phân biệt dữ liệu người dùng nhập cần giữ, dữ liệu hệ thống cần làm mới và dữ liệu đã hết hiệu lực cần loại bỏ.
+When returning to review, preserve valid user selections while reloading authoritative data. Distinguish user input to keep, system data to refresh, and invalidated data to discard.
 
-## 14. Action điều phối việc đọc và xác nhận
+## 14. Action orchestrating reads and confirmation
 
-POJO action có thể gọi query service và command service:
+A POJO action can call the query service and command service:
 
 ~~~java
 public class BookingAction {
@@ -683,34 +683,34 @@ public class BookingAction {
 }
 ~~~
 
-Đây là ví dụ cấu trúc; cần bổ sung kiểm tra principal/ownership và xử lý idempotency ở service. Không coi việc Action nhận BookingDraft từ flow scope là bằng chứng draft hợp lệ.
+This is a structural example; add principal/ownership checks and idempotency handling in the service. Do not treat the Action receiving `BookingDraft` from flow scope as proof the draft is valid.
 
-### 14.1. Action không sở hữu transaction dài
+### 14.1. Actions do not own long transactions
 
-Query service có transaction đọc riêng; command service có transaction ghi riêng. Action chỉ gọi các phương thức này và ánh xạ kết quả thành Event. Tránh đặt transaction trên một phương thức điều phối kéo dài qua nhiều thao tác hoặc cố giữ transaction trong flow execution.
+The query service has its own read transaction; the command service has its own write transaction. The Action only calls these methods and maps results to Events. Avoid placing a transaction on an orchestrating method spanning multiple operations or trying to hold a transaction across a flow execution.
 
-### 14.2. Tránh gọi service từ biểu thức view nhiều lần
+### 14.2. Avoid calling services repeatedly from view expressions
 
-Nếu biểu thức EL trong view hoặc on-render gọi query nặng, mỗi lần render/refresh có thể lặp truy vấn. Tập trung đọc ở action phù hợp hoặc dùng cache có invalidation rõ, và đo số query trên mỗi request.
+If EL expressions in views or `on-render` invoke heavy queries, every render/refresh repeats the query. Centralize reads in appropriate actions or use caches with clear invalidation, and measure query counts per request.
 
-## 15. Kiểm thử dữ liệu qua nhiều request
+## 15. Testing data across multiple requests
 
-Một unit test service xác minh transaction logic chưa đủ. Cần kiểm thử toàn bộ khoảng cách giữa request đọc và request ghi.
+A service unit test verifying transaction logic is not enough. Test the full gap between the read request and the write request.
 
-| Kịch bản | Điều cần xác minh |
+| Scenario | What to verify |
 | --- | --- |
-| Đọc slot rồi xác nhận ngay | Booking được tạo khi điều kiện vẫn đúng |
-| Đọc slot, người khác đặt trước | Confirm trả conflict, không ghi trùng |
-| Giá thay đổi giữa review và confirm | Người dùng thấy giá mới và xác nhận lại |
-| Hold hết hạn trước confirm | Confirm từ chối hold cũ |
-| Hai request confirm cùng request ID | Chỉ một booking được tạo |
-| Hai request confirm khác request ID cùng slot | Capacity không bị vượt |
-| Session/flow execution hết hạn | Không làm mất dữ liệu nghiệp vụ đã commit |
-| Customer ID bị sửa trong request | Ownership check từ chối |
-| Remote service timeout | Trạng thái pending/unknown được đối soát |
-| Entity lazy được dùng ở request sau | Không phụ thuộc persistence context cũ |
+| Read slot then confirm immediately | Booking created when preconditions still hold |
+| Read slot, someone else books first | Confirm returns conflict, no duplicate write |
+| Price changes between review and confirm | User sees new price and re-confirms |
+| Hold expires before confirm | Confirm rejects stale hold |
+| Two confirm requests with same request ID | Only one booking is created |
+| Two confirm requests with different request IDs on same slot | Capacity is never exceeded |
+| Session/flow execution expires | Committed business data is never lost |
+| Customer ID tampered with in request | Ownership check rejects |
+| Remote service timeout | Pending/unknown state is reconciled |
+| Lazy entity accessed in later request | Does not rely on old persistence context |
 
-### 15.1. Integration test hai request
+### 15.1. Two-request integration test
 
 ~~~text
 start booking flow
@@ -727,63 +727,63 @@ assert:
   flow returns to a state that can reload availability
 ~~~
 
-Test phải sử dụng database transaction độc lập cho external actor; nếu test giữ một transaction cha chưa commit, request flow có thể không nhìn thấy thay đổi theo isolation của test.
+The test must use an independent database transaction for the external actor; if the test holds an uncommitted outer transaction, the flow request may not observe the change under the test's isolation settings.
 
-### 15.2. Test optimistic locking
+### 15.2. Testing optimistic locking
 
-1. Hai transaction cùng tải một entity version N.
-2. Transaction A cập nhật và commit.
-3. Transaction B cập nhật entity cũ.
-4. Xác minh B gặp optimistic locking conflict.
-5. Xác minh transaction B rollback.
-6. Xác minh Action chuyển conflict thành Event phù hợp.
+1. Two transactions load the same entity at version N.
+2. Transaction A updates and commits.
+3. Transaction B updates the stale entity.
+4. Verify B hits an optimistic locking conflict.
+5. Verify transaction B rolls back.
+6. Verify the Action translates the conflict into the appropriate Event.
 
-### 15.3. Test reservation hold
+### 15.3. Testing reservation holds
 
-- Hold được tạo và gắn owner.
-- Hold còn hiệu lực thì confirm thành công.
-- Hold hết hạn thì confirm không tạo booking.
-- Hai request cùng confirm một hold chỉ tạo một booking.
-- Job cleanup không giải phóng hold đã confirmed.
+- Hold is created and bound to an owner.
+- Active hold allows confirm to succeed.
+- Expired hold prevents confirm from creating a booking.
+- Two concurrent confirm requests for one hold create only one booking.
+- Cleanup job does not release an already-confirmed hold.
 
-## 16. Chẩn đoán lỗi thường gặp
+## 16. Diagnosing common failures
 
-| Triệu chứng | Nguyên nhân có thể | Hướng điều tra |
+| Symptom | Possible cause | Investigation path |
 | --- | --- | --- |
-| Trang review hiển thị availability cũ | Không đọc lại trước confirm | Kiểm tra thời điểm query và version |
-| LazyInitializationException | Entity detached sau request | Dùng DTO/ID và tải lại trong service |
-| Optimistic lock conflict | Entity đã bị transaction khác sửa | Đọc version, retry/reload có giới hạn |
-| Đặt vượt capacity | Chỉ kiểm tra bằng Java trước khi insert | Conditional update/constraint/lock |
-| Transaction timeout | Transaction quá dài hoặc lock wait | Đo transaction duration và DB wait |
-| Giá bị sửa từ client | Tin giá trong flow/request | Tính lại giá ở server |
-| Booking bị tạo trùng | Thiếu idempotency | Request ID + unique constraint |
-| Hold vẫn chiếm chỗ sau timeout | Cleanup/expiry không nhất quán | Kiểm tra expiresAt và trạng thái |
-| Flow scope quá lớn | Lưu entity graph hoặc dữ liệu không cần | Giữ DTO/ID tối thiểu |
-| Request sau không thấy dữ liệu mới | Cách hiểu sai transaction snapshot/cache | Kiểm tra transaction mới, cache và isolation |
+| Review page shows stale availability | Not re-read before confirm | Check query timing and version |
+| `LazyInitializationException` | Entity detached after request | Use DTO/ID and reload in service |
+| Optimistic lock conflict | Entity modified by another transaction | Read version, bounded retry/reload |
+| Overbooking past capacity | Checked only in Java before insert | Conditional update/constraint/lock |
+| Transaction timeout | Transaction too long or lock wait | Measure transaction duration and DB waits |
+| Price modified by client | Trusted price in flow/request | Recalculate price on server |
+| Duplicate bookings created | Missing idempotency | Request ID + unique constraint |
+| Hold still blocks capacity after timeout | Inconsistent cleanup/expiry | Check `expiresAt` and status |
+| Flow scope too large | Storing entity graphs or unneeded data | Keep minimal DTO/ID |
+| Subsequent request misses new data | Misunderstood transaction snapshots/cache | Check fresh transactions, caches, and isolation |
 
-### 16.1. Phân biệt dữ liệu cũ và transaction rollback
+### 16.1. Distinguishing stale data from transaction rollback
 
-Một trang review hiển thị giá cũ không có nghĩa transaction xác nhận đã rollback. Có thể trang chỉ đang dùng DTO đã lưu trong flow scope. Tải lại từ service để xác định giá hiện hành.
+A review page displaying an old price does not mean the confirm transaction rolled back. The page may simply be reading a DTO cached in flow scope. Reload from the service to confirm the current price.
 
-### 16.2. Không retry mù khi commit chưa rõ
+### 16.2. Do not blindly retry when commit status is unknown
 
-Nếu client timeout sau khi gửi confirm, không biết chắc server đã commit hay chưa. Tra cứu theo request ID trước khi retry. Service idempotent sẽ trả lại kết quả đã có nếu thao tác trước đó thành công.
+If the client times out after sending confirm, it is unknown whether the server committed. Look up by request ID before retrying. An idempotent service returns the existing result if the prior attempt succeeded.
 
-## 17. Vận hành và quan sát transaction
+## 17. Operations and transaction observability
 
-Theo dõi:
+Monitor:
 
-- Thời gian query ở mỗi state.
-- Số lần đọc lặp lại cùng dữ liệu.
-- Transaction duration của query/command service.
-- Tỷ lệ optimistic lock conflict.
-- Tỷ lệ slot unavailable tại bước confirm.
-- Số hold được tạo, xác nhận và hết hạn.
-- Số duplicate request ID.
-- Connection pool utilization và database lock wait.
-- Tỷ lệ request timeout sau khi command đã được gửi.
+- Query duration per state.
+- Repeated reads of the same data.
+- Transaction duration of query/command services.
+- Optimistic lock conflict rate.
+- Slot unavailable rate at the confirm step.
+- Number of holds created, confirmed, and expired.
+- Number of duplicate request IDs.
+- Connection pool utilization and database lock waits.
+- Rate of request timeouts after command submission.
 
-### 17.1. Log theo correlation ID
+### 17.1. Logging with correlation IDs
 
 ~~~text
 flowId=booking
@@ -795,17 +795,17 @@ outcome=conflict
 correlationId=...
 ~~~
 
-Không log thông tin cá nhân, token hoặc toàn bộ flow scope. Request ID nên là mã kỹ thuật không chứa dữ liệu khách hàng.
+Do not log personal information, tokens, or the entire flow scope. Request IDs should be technical identifiers containing no customer data.
 
-### 17.2. Cảnh báo conflict tăng cao
+### 17.2. Alerting on elevated conflict rates
 
-Nếu conflict tăng, có thể có nhiều người cùng chọn một tài nguyên nóng, review tồn tại quá lâu trước khi confirm, cache availability quá lâu, action đọc dữ liệu không đúng thời điểm hoặc một tác vụ nền cập nhật cùng entity thường xuyên.
+If conflicts spike, multiple users may be targeting a hot resource, reviews may linger too long before confirm, availability caches may live too long, actions may read data at the wrong time, or a background job may update the same entity frequently.
 
-Không tắt optimistic locking để giảm số lỗi hiển thị. Xác định nguyên nhân cạnh tranh và cải thiện trải nghiệm chọn lại/hold.
+Do not disable optimistic locking to lower error counts. Identify the source of contention and improve the re-selection/hold experience.
 
-## 18. Bài thực hành: xác nhận một slot sau nhiều request
+## 18. Hands-on exercise: confirming a slot across multiple requests
 
-Xây dựng flow:
+Build the flow:
 
 ~~~text
 loadOptions → chooseSlot → loadReview → review → confirmBooking
@@ -816,59 +816,59 @@ loadOptions → chooseSlot → loadReview → review → confirmBooking
                                              +→ back → chooseSlot
 ~~~
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Tạo BookingDraft chỉ giữ ID, lựa chọn người dùng, request ID và expected version.
-2. Tạo query service dùng transaction đọc ngắn và trả SlotReviewDto.
-3. Tạo command service dùng transaction ghi riêng.
-4. Dùng @Version hoặc conditional update để bảo vệ slot.
-5. Xử lý conflict thành Event conflict.
-6. Khi conflict, tải lại review và hiển thị thay đổi cho người dùng.
-7. Không giữ JPA entity managed trong flow scope qua các request.
-8. Tạo request ID ổn định và unique constraint chống booking trùng.
-9. Nếu nghiệp vụ cần giữ chỗ, tạo ReservationHold có expiresAt.
-10. Kiểm thử một actor khác đặt slot giữa hai request.
-11. Kiểm thử hai request confirm đồng thời.
-12. Kiểm thử timeout sau commit bằng cách tra cứu request ID.
-13. Đo transaction duration, query count và conflict rate.
+1. Create `BookingDraft` holding only IDs, user choices, request ID, and expected version.
+2. Create a query service using short read transactions returning `SlotReviewDto`.
+3. Create a command service using dedicated write transactions.
+4. Use `@Version` or a conditional update to guard the slot.
+5. Translate conflicts into the `conflict` Event.
+6. On conflict, reload review and display what changed to the user.
+7. Do not retain managed JPA entities in flow scope across requests.
+8. Generate a stable request ID and add a unique constraint to prevent duplicate bookings.
+9. If business rules require holding inventory, create `ReservationHold` with `expiresAt`.
+10. Test another actor booking the slot between two requests.
+11. Test two concurrent confirm requests.
+12. Test timeout after commit by querying by request ID.
+13. Measure transaction duration, query count, and conflict rate.
 
-**Bảng kết quả:**
+**Results table:**
 
-| Hạng mục | Kết quả mong đợi |
+| Item | Expected outcome |
 | --- | --- |
-| Dữ liệu trong flow scope | DTO/ID tối thiểu |
-| Transaction đọc | Ngắn, kết thúc trước khi render/chờ người dùng |
-| Transaction xác nhận | Kiểm tra và ghi trong cùng ranh giới bảo vệ |
-| Dữ liệu thay đổi | Conflict/priceChanged/slotUnavailable rõ ràng |
-| Optimistic locking | Phát hiện cập nhật cạnh tranh |
-| Idempotency | Một request ID chỉ tạo một booking |
-| Reservation hold | Có owner, expiresAt và cleanup |
-| Retry sau timeout | Tra cứu kết quả trước, không ghi trùng |
+| Data in flow scope | Minimal DTO/ID |
+| Read transaction | Short, ends before rendering/waiting on user |
+| Confirmation transaction | Checks and writes inside the same protective boundary |
+| Changed data | Explicit `conflict`/`priceChanged`/`slotUnavailable` |
+| Optimistic locking | Detects concurrent modifications |
+| Idempotency | One request ID creates at most one booking |
+| Reservation hold | Has owner, `expiresAt`, and cleanup |
+| Retry after timeout | Looks up prior result first, never writes duplicates |
 
-**Tiêu chí đạt:** dữ liệu được đọc lại ở thời điểm cần thiết; transaction không kéo dài qua thời gian người dùng suy nghĩ; tài nguyên không bị đặt vượt capacity; dữ liệu flow không chứa entity managed cũ; người dùng nhận được thông báo rõ khi điều kiện thay đổi.
+**Success criteria:** data is re-read when necessary; transactions never span human think time; resources are never overbooked past capacity; flow state holds no stale managed entities; users receive clear messages when conditions change.
 
-## 19. Tổng kết và câu hỏi tự kiểm tra
+## 19. Summary and self-check questions
 
-Một flow nhiều bước có thể đọc dữ liệu trong request đầu, giữ lựa chọn trong flow scope và xác nhận trong request sau. Vì thời gian giữa hai request không bị giới hạn, dữ liệu đọc trước có thể đã cũ. Hãy giữ DTO/ID nhỏ trong flow scope, tải lại dữ liệu authoritative ở service và kiểm tra quyền, availability, giá và version tại thời điểm xác nhận.
+A multi-step flow can read data on the initial request, preserve user choices in flow scope, and confirm in a later request. Because the gap between requests is unbounded, previously read data can become stale. Keep small DTOs/IDs in flow scope, reload authoritative data in services, and verify permissions, availability, pricing, and version at confirmation time.
 
-Mỗi request nên có transaction ngắn. Dùng optimistic locking hoặc conditional update để phát hiện xung đột; dùng pessimistic lock trong transaction ngắn khi cần; dùng reservation hold có hạn dùng nếu nghiệp vụ thực sự cần giữ tài nguyên trong lúc người dùng suy nghĩ. Idempotency và unique constraint bảo vệ thao tác ghi khi request bị gửi lại. Transaction isolation không giữ snapshot xuyên nhiều HTTP request, và entity ORM không nên được coi là managed qua các request.
+Each request should execute short transactions. Use optimistic locking or conditional updates to detect conflicts; use pessimistic locks inside short transactions when warranted; use expiring reservation holds if business rules genuinely require reserving resources while the user thinks. Idempotency and unique constraints protect writes when requests are retried. Transaction isolation does not preserve snapshots across separate HTTP requests, and ORM entities must not be assumed to remain managed across requests.
 
-**Câu hỏi tự kiểm tra:**
+**Self-check questions:**
 
-1. Vì sao không nên giữ một database transaction trong toàn bộ flow execution?
-2. Flow scope và persistence context có vòng đời khác nhau như thế nào?
-3. Vì sao nên giữ ID/DTO thay vì entity ORM trong flow scope?
-4. Dữ liệu nào cần được đọc lại khi người dùng nhấn Confirm?
-5. @Transactional(readOnly = true) có bảo đảm dữ liệu không thay đổi giữa các request không?
-6. Optimistic locking phát hiện xung đột bằng cách nào?
-7. Vì sao kiểm tra version trong Java mà không có cơ chế bảo vệ lúc ghi vẫn có race condition?
-8. Khi nào nên dùng pessimistic lock?
-9. Reservation hold khác việc giữ transaction/row lock trong lúc người dùng suy nghĩ ra sao?
-10. Vì sao transaction isolation không tạo snapshot chung cho hai request cách nhau vài phút?
-11. Idempotency key khác execution key ở điểm nào?
-12. Cần kiểm thử những tình huống nào để chứng minh confirm không dùng dữ liệu cũ và không tạo booking trùng?
+1. Why should a single database transaction not span the entire flow execution?
+2. How do flow scope and persistence context lifecycles differ?
+3. Why keep IDs/DTOs instead of ORM entities in flow scope?
+4. What data must be re-read when the user clicks Confirm?
+5. Does `@Transactional(readOnly = true)` guarantee data does not change between requests?
+6. How does optimistic locking detect conflicts?
+7. Why does checking the version in Java without write-time protection still suffer from race conditions?
+8. When should pessimistic locking be used?
+9. How does a reservation hold differ from holding a transaction/row lock while the user thinks?
+10. Why does transaction isolation not share a snapshot across two requests minutes apart?
+11. How does an idempotency key differ from an execution key?
+12. Which test cases prove confirm neither relies on stale data nor creates duplicate bookings?
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Framework Reference — Declarative Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative.html)
 - [Spring Data JPA — Locking](https://docs.spring.io/spring-data/jpa/reference/jpa/locking.html)

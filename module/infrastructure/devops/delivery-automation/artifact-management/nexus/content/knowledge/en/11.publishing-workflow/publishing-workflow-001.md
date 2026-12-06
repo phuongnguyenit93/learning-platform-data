@@ -1,60 +1,60 @@
-# Phân biệt tạo artifact, tải lên và công bố cho bên sử dụng
+# Distinguishing Artifact Creation, Upload, and Publication for Consumers
 
-> **Chương:** Quy trình xuất bản  
+> **Chapter:** Publishing Workflow  
 > **Module:** `DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS`  
-> **Phạm vi:** Sonatype Nexus Repository 3 trong chuỗi build và phát hành cho Maven, npm, Docker/OCI; áp dụng tư duy hosted/proxy/group, quyền truy cập, kiểm thử, giữ bản, sao lưu và xử lý sự cố.  
-> **Lưu ý:** Các hostname, tên repo, version và tên tổ chức bên dưới đều là ví dụ. Khi triển khai thực tế phải kiểm tra edition, Nexus version, quyền, cấu hình client và API của instance.
+> **Scope:** Sonatype Nexus Repository 3 in the build and release pipeline for Maven, npm, and Docker/OCI; applying hosted/proxy/group concepts, access control, verification, retention, backup, and troubleshooting.  
+> **Note:** All hostnames, repository names, versions, and organization names below are examples. In actual implementation, you must verify the edition, Nexus version, permissions, client configuration, and API of your instance.
 
-## 1. Ba hành động thường bị gọi chung là “publish”
+## 1. Three Actions Commonly Lumped Together as "Publish"
 
-Trong dự án phần mềm, một yêu cầu như “build xong rồi publish lên Nexus” thường nhập nhằng giữa **ba mốc độc lập về ý nghĩa vận hành**:
+In software projects, a request like "build it and publish it to Nexus" often conflates **three operationally independent milestones**:
 
-1. **Tạo artifact (build/package):** biên dịch, kiểm thử, đóng gói hoặc xây container image thành sản phẩm đầu ra có thể định danh.
-2. **Tải lên Nexus (upload/deploy/push):** truyền artifact cùng metadata vào một **hosted repository** hoặc endpoint writable được hỗ trợ, để Nexus quản lý và phục vụ qua HTTP/registry API.
-3. **Công bố cho bên sử dụng (release/expose/announce):** quyết định artifact nào **được phép tiêu thụ**, ở **URL/group/registry nào**, với **version hoặc digest nào**, quyền gì, sau khi những kiểm tra/phê duyệt nào và thông báo tới ai.
+1. **Artifact creation (build/package):** compiling, testing, packaging, or building a container image into an identifiable output product.
+2. **Uploading to Nexus (upload/deploy/push):** transmitting the artifact along with metadata to a **hosted repository** or a supported writable endpoint, so Nexus manages and serves it via HTTP/registry API.
+3. **Publishing for consumers (release/expose/announce):** deciding which artifact is **allowed to be consumed**, at which **URL/group/registry**, with which **version or digest**, under what permissions, after which checks/approvals, and announced to whom.
 
-**Điểm mấu chốt:** ba mốc này phân biệt về *mục đích*, **không nhất thiết là ba nút bấm hoặc ba lệnh riêng biệt**. Ví dụ `mvn deploy` kích hoạt các phase build rồi deploy; `npm publish` có thể vừa đóng gói vừa upload; `docker build` và `docker push` là các lệnh khác nhau. Tùy cấu hình, artifact vừa tải lên hosted có thể **đã đọc được ngay** qua group. Một bước “công bố” riêng chỉ có hiệu lực kiểm soát nếu được thiết kế bằng repository/phân quyền/gate hoặc công cụ staging.
+**Key takeaway:** these three milestones differ in *purpose*, and are **not necessarily three separate buttons or three separate commands**. For example, `mvn deploy` triggers the build phases followed by deploy; `npm publish` can both package and upload; `docker build` and `docker push` are different commands. Depending on the configuration, an artifact just uploaded to a hosted repository may **immediately become readable** through a group. A separate "publish" step only has real enforcement control if designed via repositories/permissions/gates or staging tooling.
 
-### 1.1. Bảng so sánh ngắn
+### 1.1. Quick Comparison Table
 
-| Khía cạnh | Tạo artifact | Tải lên Nexus | Công bố để sử dụng |
+| Aspect | Artifact Creation | Upload to Nexus | Publication for Consumption |
 |---|---|---|---|
-| **Câu hỏi chính** | “Đã tạo được sản phẩm nào?” | “Nexus đã nhận và lưu sản phẩm đó chưa?” | “Ai được dùng bản nào, vào lúc nào?” |
-| **Nơi diễn ra** | Build agent, máy developer, Docker daemon/build service | Client giao tiếp với Nexus hosted hoặc writable group | Nexus repository/group, CI/CD release manager, hệ thống phê duyệt và thông báo |
-| **Đầu ra** | JAR/POM, npm tarball, OCI image, metadata kiểm thử | Component/asset trong Nexus, version/tag/manifest, URL | Release được duyệt; endpoint đọc, version/digest, quyền, release notes |
-| **Bằng chứng đạt** | Build/test thành công, checksum, SBOM/provenance theo policy | Upload thành công, Nexus Browse/API thấy đúng component; đọc lại trực tiếp được | Consumer được ủy quyền tải đúng binary; trạng thái release được ghi nhận |
-| **Có đồng nghĩa với production ready?** | Không | Không | Chỉ khi quality gate và quy trình release xác nhận |
-| **Nhóm chịu trách nhiệm** | Developer, build engineer | CI publisher, repository admin | Release manager, security/QA, CD owner |
-| **Nếu thất bại** | Sửa source/build/test rồi tạo artifact mới | Kiểm tra credential, version, policy, network/storage | Giữ candidate cách ly, không công bố, rollback hoặc phát hành bản sửa mới |
+| **Core question** | "What product was built?" | "Did Nexus receive and store that product?" | "Who can use which version, and when?" |
+| **Where it happens** | Build agent, developer machine, Docker daemon/build service | Client communicating with Nexus hosted or writable group | Nexus repository/group, CI/CD release manager, approval and notification systems |
+| **Output** | JAR/POM, npm tarball, OCI image, test metadata | Component/asset in Nexus, version/tag/manifest, URL | Approved release; read endpoint, version/digest, permissions, release notes |
+| **Passing evidence** | Successful build/test, checksum, SBOM/provenance per policy | Successful upload, Nexus Browse/API shows exact component; direct readback succeeds | Authorized consumer downloads the exact binary; release status is recorded |
+| **Means production ready?** | No | No | Only when quality gates and release process confirm |
+| **Responsible team** | Developer, build engineer | CI publisher, repository admin | Release manager, security/QA, CD owner |
+| **On failure** | Fix source/build/test and create a new artifact | Check credentials, version, policy, network/storage | Keep candidate isolated, do not publish, roll back or release a new fix |
 
-Không dùng thông báo “BUILD SUCCESS” hoặc “HTTP 201 Created” làm bằng chứng cuối cùng rằng bên sử dụng đã nhận được đúng phiên bản.
+Do not use "BUILD SUCCESS" or "HTTP 201 Created" as final proof that consumers received the exact right version.
 
-## 2. Đường đi artifact qua Nexus Repository
+## 2. Artifact Path Through Nexus Repository
 
 ```mermaid
 flowchart LR
   SRC["Source + lockfile\ncommit SHA"] --> B["Build & test\nJAR / .tgz / OCI image"]
-  B --> Q["Kiểm tra quality\nchecksum · SBOM · scan"]
-  Q --> UP["Upload tới hosted\nNexus nhận binaries"]
-  UP --> V["Xác minh đã lưu\nGAV · version · digest · API"]
-  V --> GATE{"Đủ điều kiện release?"}
-  GATE -->|Chưa| HOLD["Giữ candidate hạn chế quyền\nhoặc từ chối"]
-  GATE -->|Có| REL["Promote / mở quyền / expose group\nhoặc công bố phiên bản"]
+  B --> Q["Quality checks\nchecksum · SBOM · scan"]
+  Q --> UP["Upload to hosted\nNexus receives binaries"]
+  UP --> V["Verify stored\nGAV · version · digest · API"]
+  V --> GATE{"Ready for release?"}
+  GATE -->|No| HOLD["Keep candidate restricted\nor reject"]
+  GATE -->|Yes| REL["Promote / grant access / expose group\nor announce version"]
   REL --> C["Consumer: Maven / npm / Docker / CD"]
 ```
 
-Sơ đồ là **workflow đề xuất**, không biểu thị một tính năng “publish approval” mặc định của mọi Nexus.
+This diagram is a **recommended workflow**, not a built-in "publish approval" feature present in every Nexus instance.
 
-- **Hosted:** nơi tổ chức upload artifact nội bộ; có blob store, metadata, quyền và deployment/cleanup policy.
-- **Proxy:** cache artifact từ remote public/private registry, **không** là đích publish sản phẩm nội bộ.
-- **Group:** URL logic để client đọc từ nhiều hosted/proxy member theo thứ tự; **group không tạo bản copy đầy đủ** của binaries ở các thành viên.
+- **Hosted:** where the organization uploads internal artifacts; has a blob store, metadata, permissions, and deployment/cleanup policies.
+- **Proxy:** caches artifacts from remote public/private registries; **not** a publish target for internal products.
+- **Group:** logical URL for clients to read from multiple hosted/proxy members in order; **a group does not create a full copy** of the binaries in its members.
 
-Ví dụ:
+Example:
 
 ```text
 CI publisher --> maven-releases-incoming (hosted, private)
                          |
-                         | QA + approval + promotion (nếu được hỗ trợ)
+                         | QA + approval + promotion (if supported)
                          v
                  maven-releases-prod (hosted)
                          |
@@ -62,39 +62,39 @@ CI publisher --> maven-releases-incoming (hosted, private)
                  maven-prod (group, read)
                          |
                          v
-                Consumer Maven/Gradle
+                Maven/Gradle consumer
 ```
 
-Nếu `maven-releases-incoming` đã nằm trong `maven-prod` và consumer có quyền đọc, **candidate có thể đã lộ qua group trước khi được duyệt**. Để có gate thật, phải kiểm soát **group membership và quyền đọc** ngay từ thiết kế; “đặt tên incoming” không tự ngăn ai truy cập.
+If `maven-releases-incoming` is already a member of `maven-prod` and consumers have read access, **the candidate may already be exposed via the group before approval**. For a real gate, you must control **group membership and read permissions** by design; simply naming a repository "incoming" does not block access by itself.
 
-## 3. Giai đoạn 1 — Tạo artifact đúng và có thể kiểm chứng
+## 3. Stage 1 — Creating a Correct and Verifiable Artifact
 
-Tạo artifact là hoạt động của **toolchain build**, không phải thao tác “lưu trữ lên Nexus”. Đầu vào cần được quản lý: source revision, dependency lock/pinning, JDK/Node/Docker toolchain, environment, build flags và các bí mật cần thiết.
+Artifact creation is a **build toolchain** activity, not an operation of "storing in Nexus." Inputs must be controlled: source revision, dependency locking/pinning, JDK/Node/Docker toolchain, environment, build flags, and required secrets.
 
-### 3.1. Maven/Gradle: tạo JAR và POM
+### 3.1. Maven/Gradle: Creating JAR and POM
 
-Với Maven:
+With Maven:
 
 ```bash
-# Build và chạy các kiểm tra gắn trong Maven lifecycle.
+# Build and run checks bound to the Maven lifecycle.
 mvn -B -ntp clean verify
-# Artifact thường nằm trong target/, tùy packaging/plugins.
+# Artifacts usually reside in target/, depending on packaging/plugins.
 ```
 
-Các phase chính của Maven:
+Main Maven phases:
 
-| Phase | Ý nghĩa |
+| Phase | Meaning |
 |---|---|
-| `compile` | Biên dịch source |
-| `test` | Chạy unit tests theo cấu hình |
-| `package` | Đóng gói JAR/WAR hoặc artifact tương ứng |
-| `verify` | Chạy các kiểm tra chất lượng và integration checks được gắn với lifecycle |
-| `install` | Cài artifact vào **local Maven repository** (`~/.m2/repository`), không phải Nexus |
-| `deploy` | Gửi artifact tới **remote repository** đã cấu hình, ví dụ Nexus hosted |
+| `compile` | Compile source code |
+| `test` | Run unit tests as configured |
+| `package` | Package the JAR/WAR or corresponding artifact |
+| `verify` | Run quality and integration checks bound to the lifecycle |
+| `install` | Install the artifact into the **local Maven repository** (`~/.m2/repository`), not Nexus |
+| `deploy` | Send the artifact to the configured **remote repository**, e.g., Nexus hosted |
 
-**Lưu ý:** lệnh `mvn deploy` sẽ chạy các phase đứng trước trong cùng default lifecycle nếu chưa được thực hiện theo cách phù hợp; không có nghĩa chỉ có một hành động upload. `mvn install` thành công chỉ xác nhận artifact vào **.m2 của runner**, chưa được chia sẻ qua Nexus. Với multi-module, release cần POM và metadata/classifier đầy đủ, không chỉ mỗi JAR.
+**Note:** `mvn deploy` runs preceding phases in the same default lifecycle unless executed otherwise; it does not mean only a single upload action occurs. A successful `mvn install` only confirms the artifact entered **the runner's `.m2`**, not that it has been shared via Nexus. For multi-module projects, a release requires the POM and full metadata/classifiers, not just the JAR alone.
 
-Ví dụ ghi nhận bằng chứng:
+Example evidence record:
 
 ```text
 GAV: com.acme.platform:billing-api:1.4.2
@@ -102,14 +102,14 @@ Source commit: <git-sha>
 JDK / Maven version: <toolchain>
 Build job/run: <ci-run>
 POM + JAR SHA-256: <checksum>
-Tests/quality policy: <pass/fail và link report>
+Tests/quality policy: <pass/fail and report link>
 ```
 
-**Tính bất biến phải được thiết kế từ đây:** cùng một version release phải biểu thị **cùng một nội dung**. Nếu sửa source, cấu hình hoặc dependency làm bytes thay đổi, phát hành version khác, không âm thầm ghi đè release cũ.
+**Immutability must be designed from here:** the same release version must represent **the exact same content**. If changing source, configuration, or dependencies alters the bytes, release a different version rather than silently overwriting the old release.
 
-### 3.2. npm: pack khác publish
+### 3.2. npm: `pack` Differs from `publish`
 
-Build ứng dụng Node.js hoặc library rồi xem nội dung package:
+Build a Node.js application or library and inspect package contents:
 
 ```bash
 npm ci
@@ -118,51 +118,51 @@ npm pack --dry-run
 npm pack
 ```
 
-- `npm run build` là script của project, chưa tự tạo bản publish nếu chưa cấu hình.
-- `npm pack --dry-run` giúp thấy file nào **dự kiến** nằm trong package (theo rules `files`, `.npmignore` và mặc định npm).
-- `npm pack` tạo file tarball `.tgz` trên máy, **chưa tải lên Nexus**.
-- `npm publish` có thể tự chạy lifecycle scripts và đóng gói trước khi upload, tùy package/CLI; không coi “publish” là thao tác thuần truyền file.
+- `npm run build` is a project script; it does not automatically create a publishable package unless configured.
+- `npm pack --dry-run` shows which files are **expected** in the package (based on `files`, `.npmignore`, and npm defaults).
+- `npm pack` creates a `.tgz` tarball locally; it **has not uploaded to Nexus**.
+- `npm publish` may automatically run lifecycle scripts and package before uploading, depending on the package/CLI; do not treat "publish" as a pure file transfer.
 
-Cần bảo đảm không vô tình đóng gói `.env`, secret, khóa ký hoặc file build chứa credentials. Kiểm tra package scope `@acme/*`, version SemVer và `publishConfig.registry` để tránh publish nhầm npm public.
+Ensure you do not accidentally package `.env`, secrets, signing keys, or build files containing credentials. Check the package scope `@acme/*`, SemVer version, and `publishConfig.registry` to avoid accidentally publishing to public npm.
 
-### 3.3. Docker/OCI: build, tag, push là ba thao tác khác nhau
+### 3.3. Docker/OCI: `build`, `tag`, and `push` Are Three Different Operations
 
 ```bash
-# Tạo image ở môi trường build (chưa nằm trong Nexus).
+# Build image in the build environment (not yet in Nexus).
 docker build --tag billing-api:1.4.2 .
 
-# Tag image với registry đích (vẫn chưa gửi dữ liệu).
+# Tag image with the target registry (still no data sent).
 docker tag billing-api:1.4.2 \
   nexus.example.internal/docker-hosted/team/billing-api:1.4.2
 ```
 
-`docker build` tạo image/layers/manifest trong local daemon hoặc build service, `docker tag` gán một tham chiếu khác vào image đã có. Chỉ **`docker push`** mới truyền dữ liệu tới registry. Với BuildKit/buildx, một số chế độ builder có thể build **và push** trong cùng invocation như `docker buildx build --push`; đó là automation gộp bước chứ không làm mất khác biệt giữa “tạo” và “tải lên”.
+`docker build` creates the image/layers/manifest in the local daemon or build service; `docker tag` assigns another reference to an existing image. Only **`docker push`** transmits data to the registry. With BuildKit/buildx, some builder modes can build **and push** in a single invocation like `docker buildx build --push`; that is step-combining automation, not eliminating the distinction between "create" and "upload."
 
-Nên lưu version, image digest, SBOM và kết quả scan. Image tag có thể được trỏ lại nếu policy cho phép; **digest** (`sha256:...`) là định danh nội dung phù hợp cho triển khai cần độ chính xác cao.
+Store the version, image digest, SBOM, and scan results. An image tag can be repointed if policy allows; **digest** (`sha256:...`) is the content identifier suited for high-precision deployments.
 
-## 4. Giai đoạn 2 — Upload: Nexus nhận được những gì?
+## 4. Stage 2 — Upload: What Does Nexus Receive?
 
-Một artifact được coi là upload xong khi client gửi đúng endpoint, server chấp nhận và hoàn tất metadata/binaries mà format yêu cầu. Upload không đơn thuần là `cp` file vào filesystem của Nexus.
+An artifact is considered uploaded when the client sends to the right endpoint, the server accepts it, and the metadata/binaries required by the format are completed. Uploading is not simply `cp`-ing files into Nexus's filesystem.
 
-### 4.1. Endpoint ghi là hosted (thông thường)
+### 4.1. Write Endpoints Are Typically Hosted
 
-| Format | Client thao tác ghi | Đích ví dụ | Lưu ý |
+| Format | Client write operation | Example target | Notes |
 |---|---|---|---|
-| Maven | `mvn deploy`, Maven Deploy Plugin hoặc Gradle `publish` | `https://nexus.example.internal/repository/maven-releases/` | Chọn hosted **Release** hay **Snapshot** theo version |
-| npm | `npm publish` hoặc `npm publish <tgz>` | `https://nexus.example.internal/repository/npm-hosted/` | Registry đúng, scope/version/credential đúng |
-| Docker | `docker push` hoặc buildx push | `nexus.example.internal/docker-hosted/team/billing-api:1.4.2` | Cú pháp **image reference** phụ thuộc Docker routing |
-| NuGet | `dotnet nuget push` | NuGet hosted v3 endpoint | API/authorization khác Maven |
-| PyPI | `twine upload` | PyPI hosted | Upload endpoint khác Simple API của `pip` |
+| Maven | `mvn deploy`, Maven Deploy Plugin, or Gradle `publish` | `https://nexus.example.internal/repository/maven-releases/` | Choose **Release** or **Snapshot** hosted according to version |
+| npm | `npm publish` or `npm publish <tgz>` | `https://nexus.example.internal/repository/npm-hosted/` | Correct registry, scope/version/credentials |
+| Docker | `docker push` or buildx push | `nexus.example.internal/docker-hosted/team/billing-api:1.4.2` | **Image reference** syntax depends on Docker routing |
+| NuGet | `dotnet nuget push` | NuGet hosted v3 endpoint | API/authorization differs from Maven |
+| PyPI | `twine upload` | PyPI hosted | Upload endpoint differs from `pip`'s Simple API |
 
-Các tên repository là ví dụ; không khẳng định chúng có trên mọi Nexus. **Đừng push vào proxy**. Với edition được cấp phép, **npm/Docker group** có thể cấu hình **Writable Repository** để nhận ghi và chuyển vào hosted member. **Maven group không có cơ chế writable tương đương**. Phải kiểm tra version/edition, endpoint và quyền trước khi cho CI sử dụng.
+Repository names are examples; do not assume they exist on every Nexus instance. **Do not push to a proxy.** On licensed editions, an **npm/Docker group** can be configured with a **Writable Repository** to accept writes and route them into a hosted member. **Maven groups do not have an equivalent writable mechanism.** Always verify the version/edition, endpoint, and permissions before letting CI use them.
 
-### 4.2. Maven deploy: repo trong POM và credential trong settings
+### 4.2. Maven Deploy: Repo in POM and Credentials in Settings
 
-Ví dụ `pom.xml` cho release và snapshot:
+Example `pom.xml` for release and snapshot:
 
 ```xml
 <project>
-  <!-- Các trường POM khác -->
+  <!-- Other POM fields -->
   <distributionManagement>
     <repository>
       <id>nexus-release-publisher</id>
@@ -176,7 +176,7 @@ Ví dụ `pom.xml` cho release và snapshot:
 </project>
 ```
 
-Trong `settings.xml` do CI cấp bằng secrets:
+In `settings.xml` provided by CI via secrets:
 
 ```xml
 <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0">
@@ -195,18 +195,18 @@ Trong `settings.xml` do CI cấp bằng secrets:
 </settings>
 ```
 
-`server.id` **phải trùng** `distributionManagement.repository.id` hoặc `snapshotRepository.id`; Maven `mirrorOf` dành cho dependency **đọc**, không biến group thành điểm publish.
+`server.id` **must match** `distributionManagement.repository.id` or `snapshotRepository.id`; Maven `mirrorOf` is for **reading** dependencies, not for turning a group into a publish target.
 
 ```bash
-# Chạy trên build runner đã có POM/settings hợp lệ và quyền phát hành.
+# Run on a build runner with valid POM/settings and publish permissions.
 mvn -B -ntp -s ci-settings.xml deploy
 ```
 
-Khi Maven deploy thành công, Nexus hosted nhận POM, artifact chính và các classifier/metadata do project phát hành. **Tình trạng Nexus lưu thành công** cần được kiểm tra bằng Browse hoặc GET artifact; dòng log của plugin không thay thế kiểm tra đầu cuối.
+When Maven deploy succeeds, Nexus hosted receives the POM, main artifact, and project-published classifiers/metadata. **Successful storage in Nexus** must be verified via Browse or GET on the artifact; plugin log lines do not replace end-to-end verification.
 
-### 4.3. npm publish tới hosted
+### 4.3. npm Publish to Hosted
 
-Có thể khai báo cố định trong `package.json`:
+Can be declared statically in `package.json`:
 
 ```json
 {
@@ -218,119 +218,119 @@ Có thể khai báo cố định trong `package.json`:
 }
 ```
 
-Hoặc override trực tiếp:
+Or overridden directly:
 
 ```bash
-# Có tác động GHI, chỉ chạy với quyền và version được phép.
+# Has WRITE impact; run only with authorized permissions and version.
 npm publish --registry=https://nexus.example.internal/repository/npm-hosted/
 ```
 
-**Quan trọng:** nếu `.npmrc` trỏ tới `npm-group` để install, điều đó không có nghĩa `npm publish` mặc nhiên sẽ được chuyển vào hosted. Trên CE, dùng hosted URL. Trên Pro/Pro+/Enterprise, phải bật tùy chọn **Writable Repository** của npm group nếu muốn một endpoint chung. Sau upload, package có thể được truy cập **ngay** qua group nếu hosted đã là member và quyền cho phép.
+**Important:** if `.npmrc` points to `npm-group` for installing, that does not mean `npm publish` will automatically route into a hosted repository. On CE, use the hosted URL. On Pro/Pro+/Enterprise, the **Writable Repository** option on the npm group must be enabled to use a single shared endpoint. After upload, the package may be accessible **immediately** via the group if the hosted repo is already a member and permissions allow.
 
-### 4.4. Docker push tới registry
+### 4.4. Docker Push to Registry
 
-Trên Nexus bản hỗ trợ **Docker path-based routing** (từ 3.83.0) và đã cấu hình chế độ này:
+On Nexus versions supporting **Docker path-based routing** (from 3.83.0) with this mode configured:
 
 ```bash
-# Registry host dùng cho login, không có /repository/ ở đây.
+# Registry host used for login; no /repository/ here.
 docker login nexus.example.internal
 
-# Image đã được build và tag ở bước 3.
+# Image built and tagged in step 3.
 docker push nexus.example.internal/docker-hosted/team/billing-api:1.4.2
 ```
 
-Đường `nexus.example.internal/docker-hosted/team/billing-api:1.4.2` là **image reference**, không phải HTTP URL `https://nexus.example.internal/repository/docker-hosted/...`. Triển khai self-hosted cũ có thể dùng port connector, ví dụ `nexus.example.internal:5002/team/billing-api:1.4.2`; xác nhận port và TLS trên Nexus.
+`nexus.example.internal/docker-hosted/team/billing-api:1.4.2` is an **image reference**, not an HTTP URL like `https://nexus.example.internal/repository/docker-hosted/...`. Older self-hosted deployments may use port connectors, e.g., `nexus.example.internal:5002/team/billing-api:1.4.2`; verify the port and TLS setup on Nexus.
 
-Với Docker, push có thể gửi nhiều layers và manifests; khi hoàn tất, cần kiểm tra image reference **và digest**. Một push thành công lên hosted không đồng nghĩa group dùng cho CD có hosted đó trong member list.
+With Docker, a push may send multiple layers and manifests; upon completion, verify both the image reference **and digest**. A successful push to hosted does not guarantee the group used by CD includes that hosted repo in its member list.
 
-### 4.5. Xác minh Nexus đã lưu đúng
+### 4.5. Verifying Nexus Stored It Correctly
 
-Trước khi gọi release manager phê duyệt, ghi rõ:
+Before asking the release manager for approval, record explicitly:
 
-- **Format/repo:** đúng hosted (không phải proxy hoặc group sai).
-- **Tọa độ:** Maven GAV, npm scope/name/version hoặc Docker repo/image/tag/digest.
-- **Binaries và metadata:** Browse/API hoặc GET thành công; Maven POM/JAR, npm package version, Docker manifest/layers.
-- **Checksum/integrity:** so SHA-256/digest khi có cách đo và chuẩn hóa; không so size để kết luận chính xác nội dung.
-- **Danh tính CI:** upload bằng service account đúng role; bí mật không xuất hiện trong log.
-- **Policy:** release immutable, không vô tình redeploy cùng version; blob store writable và còn dung lượng.
-- **Trạng thái kiểm thử:** test/scan/signature/SBOM và release candidate ID được ghi lại bên ngoài hoặc bằng cơ chế metadata/tag hỗ trợ.
+- **Format/repo:** exact hosted repo (not a proxy or wrong group).
+- **Coordinates:** Maven GAV, npm scope/name/version, or Docker repo/image/tag/digest.
+- **Binaries and metadata:** Browse/API or GET succeeds; Maven POM/JAR, npm package version, Docker manifest/layers.
+- **Checksum/integrity:** compare SHA-256/digest when measurable and standardized; do not compare file size alone to conclude content accuracy.
+- **CI identity:** uploaded using a service account with the right role; secrets do not appear in logs.
+- **Policy:** immutable release, no accidental redeploy of the same version; blob store is writable and has free capacity.
+- **Verification status:** tests/scans/signatures/SBOM and release candidate ID recorded externally or via supported metadata/tag mechanisms.
 
-**Không chỉnh sửa trực tiếp blob store bằng filesystem command** để “upload” hoặc thay binary; Nexus cần metadata/database phù hợp và hỗ trợ thao tác qua API/protocol.
+**Do not modify the blob store directly using filesystem commands** to "upload" or replace binaries; Nexus requires matching metadata/database state and supported API/protocol operations.
 
-## 5. Giai đoạn 3 — “Công bố” nghĩa là gì trên Nexus?
+## 5. Stage 3 — What Does "Publication" Mean in Nexus?
 
-**Công bố** là một quyết định sử dụng: một consumer xác định được phiên bản đã duyệt và tải đúng nội dung từ **endpoint đọc** hợp lệ. Nó có thể bao gồm **thay đổi trạng thái release**, **chuyển artifact giữa hosted repositories**, **mở quyền đọc**, **bổ sung repository vào group**, **chuyển dist-tag**, **phát hành release notes** hoặc cập nhật manifest/deployment.
+**Publication** is a consumption decision: a consumer identifies an approved version and downloads the exact content from a valid **read endpoint**. It may include **changing release status**, **moving artifacts between hosted repositories**, **opening read permissions**, **adding a repository to a group**, **moving a dist-tag**, **publishing release notes**, or updating manifests/deployments.
 
-Nhưng không phải tất cả các hành động đó đều cần hoặc đều nên thực hiện trong một hệ thống.
+However, not all of those actions are needed or should be performed in every system.
 
-### 5.1. Upload có thể đã khiến artifact đọc được ngay
+### 5.1. Uploading May Already Make the Artifact Readable
 
-Nếu `maven-public` đã chứa `maven-releases`, và build/CD có quyền đọc `maven-public`, Maven release vừa deploy vào `maven-releases` **có thể resolve ngay**. Tương tự, package npm mới publish lên `npm-hosted` sẽ có thể được lấy từ `npm-group` khi hosted là member, và Docker image mới push vào `docker-hosted` có thể pull qua `docker-group` nếu cấu hình đúng.
+If `maven-public` already contains `maven-releases`, and build/CD has read access to `maven-public`, a Maven release just deployed to `maven-releases` **can be resolved immediately**. Similarly, a newly published npm package in `npm-hosted` will be installable from `npm-group` when hosted is a member, and a Docker image pushed to `docker-hosted` can be pulled via `docker-group` if configured accordingly.
 
-Vì vậy ba khái niệm **không tự tạo ba lớp cách ly**. Nếu bắt buộc candidate chưa được phê duyệt không được người dùng tiêu thụ, hãy thiết kế repository/role/group theo các **giai đoạn visibility** ngay từ đầu.
+Therefore, the three concepts **do not automatically create three isolation layers**. If unapproved candidates must not be consumed by users, design repositories/roles/groups around **visibility stages** from the start.
 
-### 5.2. “Công bố” có thể chỉ là ghi nhận release
+### 5.2. "Publication" Can Simply Be Recording the Release
 
-Một team không có yêu cầu staging riêng có thể dùng:
+A team without separate staging requirements might use:
 
 ```text
-Build/test thành công
-    -> mvn deploy release vào maven-releases (hosted)
-    -> verify checksum + GET qua maven-public
-    -> release approval / tạo changelog, version tag, thông báo
-    -> CD đổi version sử dụng
+Build/test passes
+    -> mvn deploy release to maven-releases (hosted)
+    -> verify checksum + GET via maven-public
+    -> release approval / generate changelog, version tag, announcement
+    -> CD updates consumed version
 ```
 
-**Rủi ro:** khi upload ở bước hai, artifact đã có khả năng được nhìn thấy qua group. Phê duyệt sau đó là một **quy tắc quy trình** và yêu cầu consumer không tự dùng version chưa duyệt, **không phải rào kỹ thuật của Nexus**. Nếu cần bảo vệ nghiêm ngặt, đừng cấu hình group production chứa repository incoming.
+**Risk:** upon upload in step two, the artifact is already potentially visible via the group. Subsequent approval is a **process rule** requiring consumers not to use unapproved versions prematurely, **not a technical barrier in Nexus**. If strict protection is needed, do not include the incoming repository in the production group.
 
-### 5.3. Công bố có kiểm soát bằng hosted và group tách biệt
+### 5.3. Controlled Publication Using Separate Hosted and Group Repositories
 
-Kiến trúc có cổng chất lượng thật có thể dùng:
+An architecture with real quality gates can use:
 
-| Giai đoạn | Nơi lưu trữ | Endpoint đọc | Ai được đọc? |
+| Stage | Storage location | Read endpoint | Who can read? |
 |---|---|---|---|
-| **Incoming / candidate** | `maven-incoming` hosted | `maven-qa` group riêng hoặc direct hosted | CI/QA/nhóm thử nghiệm |
-| **Accepted / UAT** | `maven-uat` hosted | `maven-uat-public` group | Tester/staging deployments |
-| **Production release** | `maven-prod-releases` hosted | `maven-prod` group | Consumer/CD production |
+| **Incoming / candidate** | `maven-incoming` hosted | Dedicated `maven-qa` group or direct hosted | CI/QA/testing teams |
+| **Accepted / UAT** | `maven-uat` hosted | `maven-uat-public` group | Testers/staging deployments |
+| **Production release** | `maven-prod-releases` hosted | `maven-prod` group | Production consumers/CD |
 
-Thứ tự group member, quyền và content selectors phải đủ để **QA chỉ thấy candidate còn production chỉ thấy accepted**. Quyền đọc group áp dụng cho member khi truy cập **qua group**; direct hosted URL phải được bảo vệ riêng. Không công bố toàn bộ incoming chỉ bằng cách thêm nó vào group production vì sẽ lộ cả candidate chưa duyệt.
+Group member ordering, permissions, and content selectors must ensure **QA sees only candidates while production sees only accepted artifacts**. Group read permissions apply to members when accessed **through the group**; direct hosted URLs must be protected separately. Do not expose the entire incoming repository by adding it to the production group, as that exposes unapproved candidates as well.
 
-### 5.4. Staging/promotion tích hợp cần edition có license
+### 5.4. Built-In Staging/Promotion Requires a Licensed Edition
 
-Nexus Repository **Pro/Pro+/Enterprise** cung cấp chức năng **Staging** hỗ trợ quy trình upload candidate vào hosted, kiểm thử, **move/promote** theo component tags thông qua REST API, sau đó đưa tới hosted production. Các format được Sonatype mô tả có hỗ trợ staging gồm Maven, npm, Docker, Helm, NuGet, PyPI, Raw và một số format khác.
+Nexus Repository **Pro/Pro+/Enterprise** provides **Staging** capabilities supporting uploading candidates to hosted, testing, **moving/promoting** via component tags through the REST API, and then moving them to production hosted. Formats Sonatype documents as supporting staging include Maven, npm, Docker, Helm, NuGet, PyPI, Raw, and several others.
 
-Điều kiện và giới hạn quan trọng:
+Important conditions and limitations:
 
-- Phải có **entitlement/license**; đừng viết pipeline gọi staging API rồi giả định CE hỗ trợ.
-- Staging dùng các **hosted repositories** và có thể gắn **component tags** để gom asset của một build; chính CI/release manager thường điều phối approval/gates.
-- **Chỉ move giữa repository có cùng version policy**: không move trực tiếp từ hosted Snapshot sang hosted Release. Vì thế release candidate kiểu Maven phải được đóng gói với version phù hợp cho workflow dự định.
-- Sonatype không hỗ trợ staging move khi hosted là **writable member của Docker group** theo điều kiện đã công bố.
-- Move/promotion không nên được hiểu là build lại: cần bảo toàn định danh và kiểm tra bytes/digest cùng metadata sau mỗi lần chuyển.
+- Requires an **entitlement/license**; do not write pipelines calling staging APIs assuming CE supports them.
+- Staging uses **hosted repositories** and can attach **component tags** to group assets from a build; CI/release managers typically orchestrate approvals/gates.
+- **Move only between repositories with the same version policy**: cannot move directly from a Snapshot hosted repo to a Release hosted repo. Thus, Maven-style release candidates must be packaged with a version suited to the intended workflow.
+- Sonatype does not support staging moves when a hosted repo is a **writable member of a Docker group** under published conditions.
+- Move/promotion should not be treated as a rebuild: preserve identity and verify bytes/digest plus metadata after every move.
 
-Tham khảo [Staging](https://help.sonatype.com/en/staging.html) và [Staging Concepts](https://help.sonatype.com/en/staging-concepts.html). Tài liệu Sonatype có ví dụ luồng **incoming → UAT → production**. Trên CE, hãy **thiết kế quy trình riêng** bằng hosted/role/group và CI approval; không mô tả nhầm thao tác move tích hợp như tính năng có sẵn.
+Refer to [Staging](https://help.sonatype.com/en/staging.html) and [Staging Concepts](https://help.sonatype.com/en/staging-concepts.html). Sonatype documentation illustrates an **incoming → UAT → production** flow. On CE, **design your own workflow** using hosted/role/group and CI approvals; do not misrepresent built-in moves as an out-of-the-box feature.
 
-### 5.5. Điểm công bố khác nhau theo giao thức
+### 5.5. Publication Points Differ by Protocol
 
-| Format | Bản đã upload | Hành động công bố bổ sung thường dùng | Bẫy |
+| Format | Uploaded unit | Common additional publication actions | Pitfalls |
 |---|---|---|---|
-| **Maven** | GAV release trong hosted | Chuyển vào repo production (nếu dùng staging), mở qua group production, thông báo GAV | Đừng redeploy cùng GAV; `mvn install` chỉ cục bộ |
-| **npm** | Package/version đã publish trong hosted | Công bố version, cập nhật dist-tag như `latest` sau phê duyệt hoặc mở nhóm consumer | **dist-tag không phải ACL**: version có thể install trực tiếp nếu repo đã truy cập được |
-| **Docker** | Manifest/layers + image tag trong hosted | Promote image, kiểm tra digest, đưa image vào registry/group production, cập nhật deployment digest | **Tag không bảo đảm bất biến**; lưu digest để CD dùng đúng bytes |
-| **NuGet** | Package ID/version trên hosted | Expose qua NuGet group/source v3 và release notes | NuGet client cần endpoint v3 phù hợp |
-| **PyPI** | Wheel/sdist trên hosted | Expose qua PyPI group Simple API; thông báo version/requirements | `pip` đọc `/simple`; `twine` upload sang endpoint hosted khác |
+| **Maven** | Release GAV in hosted | Move to production repo (if using staging), expose via production group, announce GAV | Do not redeploy the same GAV; `mvn install` is local only |
+| **npm** | Published package/version in hosted | Announce version, update dist-tag like `latest` after approval, or open consumer group | **dist-tag is not an ACL**: a version can be installed directly if the repo is accessible |
+| **Docker** | Manifest/layers + image tag in hosted | Promote image, verify digest, place image in production registry/group, update deployment digest | **Tags do not guarantee immutability**; store the digest so CD uses exact bytes |
+| **NuGet** | Package ID/version on hosted | Expose via NuGet v3 group/source and release notes | NuGet clients require the appropriate v3 endpoint |
+| **PyPI** | Wheel/sdist on hosted | Expose via PyPI group Simple API; announce version/requirements | `pip` reads `/simple`; `twine` uploads to a different hosted endpoint |
 
-Ví dụ chuyển npm dist-tag **sau approval**, chỉ trên môi trường và package được phép:
+Example moving an npm dist-tag **after approval**, only on authorized environments and packages:
 
 ```bash
 npm dist-tag add @acme/billing-client@1.4.2 latest \
   --registry=https://nexus.example.internal/repository/npm-hosted/
 ```
 
-Thay đổi dist-tag là **thay đổi metadata về version mặc định**, không che giấu version cũ hoặc chặn `npm install @acme/billing-client@1.4.2` nếu consumer đã có quyền đọc. Quy trình cần cách ly bằng role/repository nếu yêu cầu “chưa duyệt thì tuyệt đối không được đọc”.
+Changing a dist-tag is a **metadata change for the default version**; it does not hide old versions or block `npm install @acme/billing-client@1.4.2` if the consumer already has read access. Workflows requiring "strictly unreadable until approved" need isolation via roles/repositories.
 
-## 6. Tính nhất quán: một artifact, nhiều môi trường
+## 6. Consistency: One Artifact, Multiple Environments
 
-Một lỗi kiến trúc thường gặp là **mỗi giai đoạn tự build lại** từ cùng commit:
+A common architectural mistake is **rebuilding at every stage** from the same commit:
 
 ```text
 dev: docker build --> :1.4.2 (digest A)
@@ -338,66 +338,66 @@ qa:  docker build --> :1.4.2 (digest B)
 prod: docker build --> :1.4.2 (digest C)
 ```
 
-Dù tên version giống nhau, thời gian build, dependency không pin, base image mutable và compiler environment có thể tạo ra ba binary khác nhau. Các bài test QA không chắc đã kiểm thử đúng bytes đang chạy production.
+Even with the same version name, build timestamps, unpinned dependencies, mutable base images, and compiler environments can produce three different binaries. QA tests may not have verified the exact bytes running in production.
 
-**Nguyên tắc ưu tiên:** *build once, verify once, promote the same content*. Nếu hệ thống bắt buộc tái build để phát hành, phải có chính sách reproducible builds và đối chiếu checksum/digest trước khi chấp nhận.
+**Preferred principle:** *build once, verify once, promote the same content*. If the system must rebuild to release, it must enforce reproducible builds and compare checksums/digests before acceptance.
 
-### 6.1. Bằng chứng định danh cần lưu
+### 6.1. Identity Evidence to Store
 
-| Định dạng | Định danh logic | Định danh nội dung nên giữ |
+| Format | Logical identifier | Content identifier to keep |
 |---|---|---|
-| Maven | `groupId:artifactId:version[:classifier]` | SHA-256 của POM/JAR/asset chính và signature nếu có |
-| npm | `@scope/name@version` | Tarball SHA-256/integrity trong metadata/lockfile, provenance nếu có |
-| Docker | `registry/repository/image:tag` | Manifest/index digest `sha256:...`, cân nhắc platform-specific manifest |
-| NuGet | Package ID + version | Package checksum và chữ ký nếu áp dụng |
-| PyPI | Distribution name + version + wheel tag | Hash của từng wheel/sdist |
+| Maven | `groupId:artifactId:version[:classifier]` | SHA-256 of POM/JAR/main asset and signature if present |
+| npm | `@scope/name@version` | Tarball SHA-256/integrity in metadata/lockfile, provenance if present |
+| Docker | `registry/repository/image:tag` | Manifest/index digest `sha256:...`, accounting for platform-specific manifests |
+| NuGet | Package ID + version | Package checksum and signature if applicable |
+| PyPI | Distribution name + version + wheel tag | Hash of each wheel/sdist |
 
-Không so sánh Docker image digest với SHA-256 của file tar tải thủ công như hai đại lượng mặc định tương đương; mỗi hệ thống định nghĩa object/digest riêng. Với OCI multi-platform image, **manifest list/index digest** có thể khác digest manifest của từng architecture. CD nên dùng đúng digest có ý nghĩa cho nguồn registry và platform.
+Do not compare a Docker image digest with the SHA-256 of a manually downloaded tar file as equivalent quantities by default; each system defines its own objects/digests. For OCI multi-platform images, the **manifest list/index digest** may differ from each architecture's manifest digest. CD should use the exact digest meaningful for the registry source and platform.
 
-### 6.2. Các quality gate nên có trước khi công bố
+### 6.2. Quality Gates to Have Before Publication
 
-- Unit/integration tests, kiểm tra API compatibility và migration.
-- SCA/container vulnerability scan theo policy và license compliance; không giả định Nexus Repository mặc định thực hiện mọi bước security scan.
-- SBOM, chữ ký, provenance/attestation phù hợp với tiêu chuẩn tổ chức.
-- Đủ metadata release: source SHA, build ID, version, owner, changelog, checksum/digest.
-- Kiểm tra checksum và **readback** trực tiếp từ Nexus bằng danh tính được cấp quyền.
-- Đối chiếu retention/backup và khả năng rollback; không xóa candidate quá sớm.
-- Approval từ QA, product owner hoặc release manager tùy tác động.
+- Unit/integration tests, API compatibility, and migration checks.
+- SCA/container vulnerability scanning per policy and license compliance; do not assume Nexus Repository performs all security scans by default.
+- SBOM, signatures, provenance/attestation meeting organizational standards.
+- Complete release metadata: source SHA, build ID, version, owner, changelog, checksum/digest.
+- Checksum verification and direct **readback** from Nexus using an authorized identity.
+- Retention/backup and rollback readiness check; do not delete candidates too early.
+- Approval from QA, product owner, or release manager depending on impact.
 
-Nếu quality gate không đạt, **dừng công bố**. Không tự đổi policy hosted để chấp nhận upload trùng version; phải xử lý nguyên nhân hoặc tạo release candidate mới.
+If a quality gate fails, **stop publication**. Do not alter hosted policy to allow duplicate version uploads; fix the root cause or create a new release candidate.
 
-## 7. Phân quyền theo ba giai đoạn
+## 7. Access Control Across the Three Stages
 
-| Danh tính | Build | Upload candidate | Đọc candidate | Công bố production |
+| Identity | Build | Upload candidate | Read candidate | Publish to production |
 |---|---|---|---|---|
-| Developer | Được tạo artifact local | Không nhất thiết được publish prod | Theo repo dev/QA | Không |
-| CI builder | Build/test | Chỉ `add` vào hosted incoming/test | Theo nhu cầu test | Không tự động |
-| QA / tester | Không cần xây lại | Không cần ghi | Read group QA | Chỉ xác nhận gate |
-| Release manager / promotion job | Không cần build lại | Quyền move/promote có kiểm soát (edition hỗ trợ) hoặc thao tác quy trình | Có quyền kiểm tra | Quyền phát hành đã được phê duyệt |
-| CD consumer | Không cần build | Không cần ghi | Read group production | Pull/install version/digest được duyệt |
-| Nexus admin | Quản trị theo nhiệm vụ | Có quyền cấu hình | Theo nhiệm vụ | Không nên dùng tài khoản admin cho pipeline thường ngày |
+| Developer | Can create local artifacts | Not necessarily allowed to publish prod | Per dev/QA repo | No |
+| CI builder | Build/test | `add` only to incoming/test hosted | Per test needs | Not automatic |
+| QA / tester | No need to rebuild | No write needed | Read QA group | Gate confirmation only |
+| Release manager / promotion job | No need to rebuild | Controlled move/promote permission (supported editions) or workflow action | Inspection access | Permission to release approved artifacts |
+| CD consumer | No need to build | No write needed | Read production group | Pull/install approved version/digest |
+| Nexus admin | Administer per duties | Configuration rights | Per duties | Should not use admin account for routine pipelines |
 
-Trong Nexus, quyền repository thường bao gồm `browse`, `read`, `add`, `edit`, `delete` và quyền quản trị. Tên quyền thực tế cần kiểm tra theo format, repository và content selector. **Không dùng tài khoản `admin` cho CI build**; tách credential theo role, môi trường và tự động thu hồi/rotate theo quy trình.
+In Nexus, repository privileges typically include `browse`, `read`, `add`, `edit`, `delete`, and administrative privileges. Actual privilege names must be checked by format, repository, and content selector. **Do not use the `admin` account for CI builds**; separate credentials by role and environment, and automatically revoke/rotate them per policy.
 
-**Cẩn trọng với anonymous access:** một hosted candidate có thể vô tình truy cập được nếu anonymous role được cấp read/browse rộng. Để có embargo/release gate, thử cả quyền direct hosted URL lẫn group URL bằng tài khoản **được** và **không được** phép.
+**Be careful with anonymous access:** a candidate hosted repo can become accidentally accessible if the anonymous role is granted broad read/browse privileges. For an embargo/release gate, test both direct hosted URLs and group URLs using both **authorized** and **unauthorized** accounts.
 
-## 8. Ví dụ end-to-end: Maven release từ CI tới consumer
+## 8. End-to-End Example: Maven Release from CI to Consumer
 
-Một team xây thư viện Java `com.acme.platform:billing-api:1.4.2`.
+A team builds the Java library `com.acme.platform:billing-api:1.4.2`.
 
-### 8.1. Tạo artifact
+### 8.1. Creating the Artifact
 
-Build/test trong CI:
+Build/test in CI:
 
 ```bash
 mvn -B -ntp -s ci-settings.xml clean verify
 ```
 
-Lưu báo cáo unit/integration tests, POM, JAR, SHA-256 và source commit. Nếu kiểm thử chất lượng chưa đạt, không tiếp tục upload.
+Save unit/integration test reports, POM, JAR, SHA-256, and source commit. If quality checks fail, do not proceed to upload.
 
-### 8.2. Upload đến Maven hosted
+### 8.2. Uploading to Maven Hosted
 
-Khi pipeline dùng `distributionManagement` phù hợp, chạy `mvn deploy`. Cần nhớ: chạy `mvn deploy` sau `verify` có thể **thực hiện lại các phase trước deploy**, tùy cấu hình build. Để thực hành “build once”, nên thiết kế cùng build job/chuỗi lifecycle hoặc dùng cơ chế deploy đúng artifact đã kiểm chứng; không tự lấy mỗi file JAR deploy rời khỏi POM/SBOM.
+When the pipeline uses the appropriate `distributionManagement`, run `mvn deploy`. Remember: running `mvn deploy` after `verify` may **re-execute phases preceding deploy**, depending on build configuration. To practice "build once," design it within the same build job/lifecycle chain or use a mechanism that deploys the exact verified artifact; do not manually grab just a JAR file and deploy it detached from its POM/SBOM.
 
 ```xml
 <distributionManagement>
@@ -408,9 +408,9 @@ Khi pipeline dùng `distributionManagement` phù hợp, chạy `mvn deploy`. C�
 </distributionManagement>
 ```
 
-Trong `ci-settings.xml`, `servers/server/id = nexus-release-candidate` phải khớp với `repository/id`. Secret lấy từ CI secret store. `maven-incoming` trong ví dụ là **hosted có Version Policy Release**, không phải snapshot; điều đó cho phép staging chuyển sang hosted release khác **cùng version policy** nếu entitlement hỗ trợ.
+In `ci-settings.xml`, `servers/server/id = nexus-release-candidate` must match `repository/id`. Secrets come from the CI secret store. In this example, `maven-incoming` is a **hosted repository with Version Policy Release**, not snapshot; this allows staging to move it to another release hosted repo **with the same version policy** if entitlements support it.
 
-Sau upload, kiểm tra một POM đã có bằng tài khoản read-only của QA:
+After upload, verify a POM exists using QA's read-only account:
 
 ```bash
 curl --fail --silent --show-error \
@@ -420,84 +420,84 @@ curl --fail --silent --show-error \
   "$NEXUS_URL/repository/maven-incoming/com/acme/platform/billing-api/1.4.2/billing-api-1.4.2.pom"
 ```
 
-Chỉ thành công khi repo đã chứa đúng artifact và account có quyền. Nếu GET 200 nhưng checksum khác bản đã build, phải điều tra ngay, không công bố.
+This succeeds only when the repo holds the right artifact and the account has permission. If GET returns 200 but the checksum differs from the built artifact, investigate immediately and do not publish.
 
-### 8.3. Công bố sau approval
+### 8.3. Publication After Approval
 
-Trên **licensed edition có Staging**, một pipeline promotion có thể chuyển components được tag từ `maven-incoming` sang `maven-prod-releases` sau khi QA duyệt; việc cấu hình và REST request thực tế phải dựa trên Swagger/tài liệu phiên bản đang chạy.
+On a **licensed edition with Staging**, a promotion pipeline can move tagged components from `maven-incoming` to `maven-prod-releases` after QA approval; actual configuration and REST requests must follow the Swagger/documentation for the running version.
 
-Với workflow không có staging tích hợp, đừng giả định có một lệnh `promote` mặc định của Maven/Nexus CE. Có thể giữ release trong **hosted đã được duyệt** và chỉ công bố tọa độ + quyền/group consumer sau approval, hoặc xây workflow riêng có kiểm soát. Nếu bản candidate đã nằm trong group production trước approval, không gọi việc đổi trạng thái trong ticket là “cách ly an toàn”.
+For workflows without built-in staging, do not assume a default Maven/Nexus CE `promote` command exists. You can keep the release in an **approved hosted repo** and expose coordinates + consumer permissions/groups only after approval, or build a controlled custom workflow. If the candidate is already in the production group before approval, do not call changing a ticket status "safe isolation."
 
-Ví dụ group đọc chính thức:
+Example official read group:
 
 ```text
 https://nexus.example.internal/repository/maven-prod/
 ```
 
-Sau phê duyệt, consumer thử lại Maven resolution bằng account CD và một **local Maven repository mới** hoặc kiểm chứng HTTP GET đối với đúng POM/JAR. Ghi rõ version release và SHA-256 đã duyệt trong release record.
+After approval, the consumer retries Maven resolution using the CD account and a **fresh local Maven repository** or verifies HTTP GET on the exact POM/JAR. Record the approved release version and SHA-256 in the release record.
 
-## 9. Ví dụ ngắn cho npm và Docker
+## 9. Short Examples for npm and Docker
 
-### 9.1. npm: package → upload → chọn version chính thức
+### 9.1. npm: Package → Upload → Choose Official Version
 
 ```bash
-# 1) Tạo và kiểm tra gói
+# 1) Build and inspect package
 npm ci
 npm run build
 npm pack --dry-run
 
-# 2) Upload tới hosted theo policy (CHỈ môi trường được phép)
+# 2) Upload to hosted per policy (authorized environments ONLY)
 npm publish --tag next \
   --registry=https://nexus.example.internal/repository/npm-hosted/
 ```
 
-`--tag next` có thể cập nhật dist-tag `next` mà không đổi `latest` ngay. Sau QA/approval, release manager có thể chuyển `latest` sang version đã duyệt, nhưng hãy lưu ý **version đã upload vẫn có thể install trực tiếp** nếu repo accessible. Dist-tag chỉ là định hướng tiêu thụ version, không phải một security gate.
+`--tag next` updates the `next` dist-tag without changing `latest` right away. After QA/approval, the release manager can move `latest` to the approved version, but note that **an uploaded version can still be installed directly** if the repo is accessible. A dist-tag only guides default version consumption, not a security gate.
 
-Nếu cần cách ly package chưa duyệt, dùng repository incoming/production với quyền và visibility riêng; tính năng staging move phụ thuộc license và format/policy theo tài liệu Sonatype.
+If unapproved packages must be isolated, use separate incoming/production repositories with distinct permissions and visibility; staging move support depends on license and format/policy per Sonatype documentation.
 
-### 9.2. Docker: image → push → công bố digest
+### 9.2. Docker: Image → Push → Publish Digest
 
 ```bash
-# 1) Build image local
+# 1) Build local image
 docker build --tag billing-api:1.4.2 .
 
-# 2) Tag và push vào hosted (path-based routing đã cấu hình)
+# 2) Tag and push to hosted (path-based routing configured)
 docker tag billing-api:1.4.2 \
   nexus.example.internal/docker-incoming/team/billing-api:1.4.2
 docker login nexus.example.internal
 docker push nexus.example.internal/docker-incoming/team/billing-api:1.4.2
 ```
 
-Đường image reference trên dùng Docker **path-based routing** của Nexus 3.83.0+ (cần bật đúng trên self-hosted). Triển khai dùng port connector sẽ có tham chiếu khác; không dùng `/repository/docker-incoming/` như image prefix.
+The image reference above uses Nexus 3.83.0+ Docker **path-based routing** (must be properly enabled on self-hosted). Deployments using port connectors will have different references; do not use `/repository/docker-incoming/` as an image prefix.
 
-Sau khi qua gate và image được đưa vào nguồn prod phù hợp, CD pull bằng tham chiếu chính xác, ưu tiên digest đã kiểm chứng:
+After passing gates and placing the image in the appropriate prod source, CD pulls using the exact reference, preferring the verified digest:
 
 ```bash
-# <digest> thay bằng giá trị do registry trả sau khi phát hành.
+# Replace <digest> with the value returned by the registry after release.
 docker pull nexus.example.internal/docker-prod/team/billing-api@sha256:<digest>
 ```
 
-Đây là ví dụ **placeholder**, không chạy trực tiếp nếu chưa có digest thật. Không coi thao tác `docker tag` là công bố lên Nexus: nó chỉ gán nhãn local. Nếu staging Docker dùng writable member của Docker group, phải kiểm tra hạn chế staging move của Sonatype trước khi thiết kế promotion.
+This is a **placeholder** example; do not run directly without a real digest. Do not treat `docker tag` as publishing to Nexus: it only assigns a local label. If Docker staging uses a writable member of a Docker group, check Sonatype's staging move limitations before designing promotion.
 
-## 10. Thiết kế pipeline CI/CD có cổng rõ ràng
+## 10. Designing a CI/CD Pipeline with Clear Gates
 
-Pipeline có thể được tổ chức theo các stage logic sau:
+A pipeline can be organized into these logical stages:
 
-| Stage | Điều kiện vào | Kết quả | Khi lỗi |
+| Stage | Entry criteria | Outcome | On failure |
 |---|---|---|---|
-| **Checkout & resolve** | Source SHA đã chọn, dependencies pin | Build context xác định | Dừng, không release |
-| **Build** | Compiler/Node/Docker toolchain hợp lệ | JAR/tarball/image và metadata | Dừng |
-| **Verify** | Tests, scan, SBOM/signature theo policy | Quality evidence và hash | Dừng hoặc mở ticket |
-| **Upload candidate** | Verify pass, publisher role | Nexus hosted chứa candidate | Retry có kiểm soát nếu tải chưa hoàn tất; không ghi đè release bất biến |
-| **Readback** | Artifact có URL/coordinates | Đọc được đúng bytes từ Nexus | Dừng, khoanh vùng URL/quyền/checksum |
-| **Approval** | QA/security/release manager đồng ý | Release decision được ghi nhận | Giữ candidate cách ly |
-| **Promote / expose** | Có quyền và entitlement hỗ trợ phương án đã chọn | Artifact có ở hosted/group production dự kiến | Dừng CD, không tự mở quyền rộng |
-| **Consumer smoke test** | Reader role, môi trường CD test | Maven/npm/Docker tải đúng version/digest | Rollback thay đổi visibility hoặc giữ consumer bản trước |
-| **Announce / deploy** | Gate cuối đạt, release notes sẵn sàng | Người dùng/CD biết tọa độ chính thức | Theo dõi và rollback triển khai nếu cần |
+| **Checkout & resolve** | Selected source SHA, pinned dependencies | Deterministic build context | Stop, do not release |
+| **Build** | Valid compiler/Node/Docker toolchain | JAR/tarball/image and metadata | Stop |
+| **Verify** | Tests, scans, SBOM/signature per policy | Quality evidence and hash | Stop or open ticket |
+| **Upload candidate** | Verify passed, publisher role | Nexus hosted holds candidate | Controlled retry if upload incomplete; do not overwrite immutable release |
+| **Readback** | Artifact has URL/coordinates | Exact bytes read back from Nexus | Stop, isolate URL/permissions/checksum |
+| **Approval** | QA/security/release manager sign-off | Release decision recorded | Keep candidate isolated |
+| **Promote / expose** | Permissions and entitlement supporting chosen approach | Artifact present in target production hosted/group | Stop CD, do not broadly open permissions |
+| **Consumer smoke test** | Reader role, CD test environment | Maven/npm/Docker pulls exact version/digest | Roll back visibility change or keep consumer on prior version |
+| **Announce / deploy** | Final gate passed, release notes ready | Users/CD know official coordinates | Monitor and roll back deployment if needed |
 
-**Đây là flow độc lập với vendor CI**. Jenkins/GitLab/GitHub Actions có lệnh và approval semantics khác nhau; Nexus không tự biến một job CI thành được phê duyệt. Tính năng staging tích hợp không thay thế kiểm tra chất lượng hoặc quyết định kinh doanh.
+**This flow is CI-vendor-agnostic.** Jenkins/GitLab/GitHub Actions have different commands and approval semantics; Nexus does not automatically turn a CI job into an approved release. Built-in staging features do not replace quality checks or business decisions.
 
-### 10.1. Biểu đồ trình tự và visibility
+### 10.1. Sequence and Visibility Diagram
 
 ```mermaid
 sequenceDiagram
@@ -523,9 +523,9 @@ sequenceDiagram
   end
 ```
 
-Thao tác “Promote/make visible” có thể là **move** bằng Staging licensed, hoặc một quy trình có kiểm soát tại hệ thống khác. **Không tự viết script delete/copy blob files**. Với quy trình dùng cùng hosted cho mọi trạng thái, visibility đã tồn tại trước approval và biểu đồ phải được hiểu là gate **theo quy trình**, không phải ACL vật lý.
+The "Promote/make visible" step may be a **move** using licensed Staging, or a controlled workflow in another system. **Do not write scripts to delete/copy blob files directly.** In workflows using the same hosted repo for all states, visibility already exists prior to approval, and the diagram must be understood as a **process** gate, not a physical ACL.
 
-### 10.2. Thông tin phải đưa vào release record
+### 10.2. Information to Include in the Release Record
 
 ```text
 Product / environment: _____________________________________
@@ -547,121 +547,121 @@ Rollback target and last known good artifact: _______________
 Backup/retention policy and owner: __________________________
 ```
 
-## 11. Release, rollback và retention sau khi công bố
+## 11. Release, Rollback, and Retention After Publication
 
-**Công bố không phải kết thúc vòng đời artifact.** Nexus hosted giữ dữ liệu để consumer tiếp tục tải, CI/CD cần monitor và backup; cleanup phải tránh xóa release đang dùng.
+**Publication is not the end of the artifact lifecycle.** Nexus hosted retains data so consumers can continue downloading, CI/CD needs monitoring and backups; cleanup must avoid deleting releases still in use.
 
-- **Release immutable:** không dùng cùng một GAV/version/npm version để thay bytes; với Docker, đừng chỉ dựa vào mutable tag cho production.
-- **Rollback:** ưu tiên deploy lại **bản version/digest cũ còn được bảo toàn**, không tạo “release cũ” bằng cách re-build source cũ rồi gán lại cùng version.
-- **Retention:** candidate có thể dọn ngắn hạn nếu đã được copy/move và không còn cần; bản production, SBOM, signatures và dữ liệu phục hồi có thể phải giữ lâu hơn.
-- **Backup và restore:** backup đồng bộ database metadata, blob store, cấu hình và thông tin cần thiết; kiểm thử restore, không coi việc thấy file JAR trên đĩa là đủ.
-- **Monitoring:** theo dõi số component, dung lượng blob, rate upload/download, lỗi 401/403/404/409/5xx, certificate, backend latency, kết quả promotion và consumer smoke test.
-- **Governance:** thay đổi group membership, quyền và cleanup policy đều có thể ảnh hưởng nhiều người tiêu thụ cùng một lúc, nên cần đánh giá và audit.
+- **Immutable releases:** never use the same GAV/version/npm version to swap bytes; with Docker, do not rely solely on mutable tags for production.
+- **Rollback:** prefer redeploying a **preserved old version/digest**, rather than creating an "old release" by rebuilding old source and reusing the same version.
+- **Retention:** candidates can be cleaned up short-term if already copied/moved and no longer needed; production releases, SBOMs, signatures, and recovery data may need much longer retention.
+- **Backup and restore:** back up database metadata, blob stores, configuration, and required data consistently; test restores—do not treat seeing JAR files on disk as sufficient.
+- **Monitoring:** track component counts, blob capacity, upload/download rates, 401/403/404/409/5xx errors, certificates, backend latency, promotion results, and consumer smoke tests.
+- **Governance:** changes to group membership, permissions, and cleanup policies can affect many consumers simultaneously, so they require review and auditing.
 
-Nếu bản sai đã được công bố, lựa chọn sửa phù hợp có thể là **rút quyền truy cập** đến candidate, dừng release hoặc đưa consumer trở lại version/digest đã duyệt. Không chỉnh trực tiếp blob store và không tái sử dụng version release bất biến.
+If a faulty version was published, appropriate remediation may be **revoking access** to the candidate, halting the release, or returning consumers to a previously approved version/digest. Do not edit blob stores directly and do not reuse immutable release versions.
 
-## 12. Sai lầm và cách nhận diện
+## 12. Common Misconceptions and How to Spot Them
 
-| Phát biểu/sự cố | Nhận định chính xác | Cách sửa |
+| Statement / Incident | Accurate Assessment | Remediation |
 |---|---|---|
-| “Maven `package` thành công nên người khác đã dùng được.” | `package` tạo file ở local build agent | Cần upload và cấp đường tiêu thụ |
-| “Đã chạy `mvn install` nên artifact nằm trên Nexus.” | `install` ghi vào `~/.m2/repository` | Dùng `deploy` vào remote hosted |
-| “Nexus Browse thấy artifact tức đã approved.” | Browse cho biết dữ liệu đã lưu, không chứng minh gate | Kiểm tra release decision/quality evidence |
-| “Upload vào hosted thì chưa ai đọc được.” | Có thể đọc ngay nếu ACL/group cho phép | Thiết kế repo candidate tách biệt nếu cần embargo |
-| “Đặt tên repo incoming đủ để cấm dùng sớm.” | Tên repo không phải cơ chế phân quyền | Phân quyền direct URL và group members |
-| “Maven group là đích upload release.” | Maven group phục vụ resolve; hosted nhận deploy | Sửa `distributionManagement` vào hosted |
-| “npm `pack` đã gửi tarball cho mọi người.” | `pack` tạo gói ở local | Chạy `npm publish` đúng registry khi được phép |
-| “npm dist-tag `next` che được gói chưa duyệt.” | Người có quyền vẫn cài version cụ thể | Cách ly repository/role nếu cần |
-| “`docker tag` đưa image lên Nexus.” | Tag chỉ tạo reference local | Phải `docker push` |
-| “Docker tag là immutable digest.” | Tag có thể trỏ lại, digest xác định nội dung | Record digest và dùng khi CD |
-| “Có license Pro thì tự động có approval workflow.” | Staging cung cấp thao tác; gate do CI/quy trình thiết kế | Tạo phê duyệt rõ ràng và audit |
-| “CE có thể gọi staging move API như Pro.” | Staging tích hợp là licensed feature | Dùng phương án được hỗ trợ, không tự thao tác blob |
-| “Staging tự đổi Maven SNAPSHOT thành Release.” | Không move giữa hosted khác Version Policy | Tạo version release hợp lệ, thiết kế luồng riêng |
-| “Promote Docker image nào cũng được.” | Docker group writable hosted có hạn chế staging move | Kiểm tra topology và entitlement |
-| “Cần fix lỗi deploy trùng thì bật Allow redeploy.” | Có thể phá build reproducibility | Sửa version/idempotency, giữ immutable |
-| “Consumer pull được nhưng bytes khác cũng coi là đạt.” | Status 200 không chứng minh integrity | So checksum/digest, version và provenance |
-| “Xóa candidate ngay sau approval luôn an toàn.” | Có thể còn cần audit, rollback và restore | Áp retention theo vòng đời đã duyệt |
+| "Maven `package` succeeded so others can use it." | `package` creates files on the local build agent | Upload and provide a consumption path |
+| "Ran `mvn install` so the artifact is in Nexus." | `install` writes to `~/.m2/repository` | Use `deploy` to a remote hosted repo |
+| "Artifact shows in Nexus Browse so it is approved." | Browse shows data is stored, not that gates passed | Check release decision/quality evidence |
+| "Uploading to hosted means no one can read it yet." | Immediately readable if ACL/group permits | Design separate candidate repos if embargo is required |
+| "Naming a repo incoming prevents early use." | Repo name is not an access control mechanism | Restrict direct URLs and group membership |
+| "Maven group is a release upload target." | Maven groups serve resolution; hosted receives deploys | Point `distributionManagement` to hosted |
+| "npm `pack` sent the tarball to everyone." | `pack` creates a local archive | Run `npm publish` to the right registry when authorized |
+| "npm dist-tag `next` hides unapproved packages." | Authorized users can still install the specific version | Isolate repositories/roles if needed |
+| "`docker tag` pushes the image to Nexus." | Tag only creates a local reference | Must run `docker push` |
+| "Docker tag is an immutable digest." | Tags can be repointed; digests identify content | Record digests and use them in CD |
+| "Having a Pro license gives an automatic approval workflow." | Staging provides operations; gates are designed by CI/process | Establish explicit approvals and audits |
+| "CE can call the staging move API like Pro." | Built-in staging is a licensed feature | Use supported workflows; never manipulate blobs directly |
+| "Staging converts Maven SNAPSHOT to Release." | Cannot move across hosted repos with different Version Policies | Create a valid release version and design separate flows |
+| "Any Docker image can be promoted." | Docker group writable hosted repos have staging move limits | Verify topology and entitlements |
+| "Fix duplicate deploy errors by enabling Allow redeploy." | Can break build reproducibility | Fix versioning/idempotency; keep immutability |
+| "Consumer pulled it, so differing bytes are fine." | Status 200 does not prove integrity | Compare checksum/digest, version, and provenance |
+| "Deleting candidates right after approval is always safe." | May still be needed for audit, rollback, and restore | Apply retention matching the approved lifecycle |
 
-## 13. Các tình huống đánh giá thực tế
+## 13. Practical Evaluation Scenarios
 
-### Tình huống A — Maven artifact chưa xuất hiện ở downstream
+### Scenario A — Maven Artifact Not Appearing Downstream
 
-CI tạo `billing-api-1.4.2.jar`, `mvn verify` pass và artifact có trong `target/`, nhưng team khác không resolve được.
+CI builds `billing-api-1.4.2.jar`, `mvn verify` passes, and the artifact is in `target/`, but other teams cannot resolve it.
 
-Cách phân tích:
+Analysis steps:
 
-1. Kiểm tra có chạy `mvn deploy` (khác `install`) không?
-2. Xác minh `distributionManagement` trỏ hosted, account có `add` và version Release hợp lệ.
-3. Trong Nexus Browse/API, artifact có đúng GAV, POM/JAR và checksum không?
-4. Hosted có là member của group client dùng không? Có quyền đọc qua group không?
-5. Có approval/visibility gate nào chưa hoàn tất không?
-6. Thử resolve bằng account consumer từ local Maven repo mới, ghi lại dependency version và checksum.
+1. Check whether `mvn deploy` (not `install`) was executed.
+2. Verify `distributionManagement` points to hosted, the account has `add`, and the Release version is valid.
+3. In Nexus Browse/API, check if the artifact has the right GAV, POM/JAR, and checksum.
+4. Is the hosted repo a member of the group clients use? Do clients have read permission via the group?
+5. Are any approval/visibility gates incomplete?
+6. Try resolving with a consumer account from a clean local Maven repo, recording dependency version and checksum.
 
-Kết luận: nếu artifact chỉ nằm trong `target/` hoặc `.m2`, đó là **chưa upload**. Nếu đã ở hosted nhưng không có trong group production, đó là **chưa công bố tới endpoint tiêu thụ** hoặc group/permission sai.
+Conclusion: if the artifact is only in `target/` or `.m2`, it was **not uploaded**. If it is in hosted but missing from the production group, it has **not been published to the consumption endpoint** or group/permissions are misconfigured.
 
-### Tình huống B — npm version được cài trước khi duyệt
+### Scenario B — npm Version Installed Before Approval
 
-CI publish `@acme/ui@2.0.0-rc.1` vào `npm-hosted`, repo nằm trong `npm-group` và cả team có quyền đọc. Release manager chưa duyệt nhưng developer chạy `npm install @acme/ui@2.0.0-rc.1` thành công.
+CI publishes `@acme/ui@2.0.0-rc.1` to `npm-hosted`, which is in `npm-group` where the whole team has read access. The release manager hasn't approved yet, but a developer runs `npm install @acme/ui@2.0.0-rc.1` and it succeeds.
 
-Đây không phải bug: version đã **truy cập được**. `--tag next` chỉ ngăn thay đổi dist-tag `latest` trong một số luồng mặc định, không chặn cài version cụ thể. Nếu quy định cấm hoàn toàn, phải tách incoming group hoặc ACL để chưa duyệt không truy cập được.
+This is not a bug: the version is already **accessible**. `--tag next` only prevents changing the `latest` dist-tag in certain default flows; it does not block installing a specific version. If policy strictly forbids this, separate the incoming group or ACL so unapproved versions are inaccessible.
 
-### Tình huống C — Docker push xong nhưng Kubernetes deploy sai bytes
+### Scenario C — Docker Push Succeeded, Kubernetes Deployed Wrong Bytes
 
-CI push `team/api:1.4.2`; QA kiểm thử manifest digest `sha256:A`. Sau đó tag `1.4.2` được push lại và trỏ tới `sha256:B`. Kubernetes pull theo tag nên có thể chạy ảnh khác với QA.
+CI pushes `team/api:1.4.2`; QA tests manifest digest `sha256:A`. Later, tag `1.4.2` is pushed again pointing to `sha256:B`. Kubernetes pulls by tag and runs a different image than QA tested.
 
-Khắc phục: chính sách tag immutable cho release khi phù hợp, ghi digest approved, trỏ deployment đến `registry/group/team/api@sha256:<digest>` và xác minh digest trên registry production sau promotion. Không coi “tên tag giống nhau” là bằng chứng content giống nhau.
+Fix: enforce immutable tag policies for releases where appropriate, record the approved digest, point deployments to `registry/group/team/api@sha256:<digest>`, and verify the digest on the production registry after promotion. Do not treat "same tag name" as proof of identical content.
 
-### Tình huống D — Promotion không khả dụng
+### Scenario D — Promotion Unavailable
 
-Team dùng Nexus Community Edition và mong đợi workflow `incoming → UAT → prod` tự move components bằng API staging. Chức năng này thuộc **licensed entitlements**. Team phải xác định license/edition, chọn quy trình được hỗ trợ hoặc dùng một hosted riêng cùng **gate ngoài**. Không tự viết script di chuyển blob files vì database và blob metadata sẽ mất nhất quán.
+A team uses Nexus Community Edition and expects an `incoming → UAT → prod` workflow to automatically move components via the staging API. That feature belongs to **licensed entitlements**. The team must check their license/edition, choose a supported process, or use a dedicated hosted repo with an **external gate**. Never write scripts to move blob files directly, as database and blob metadata will lose consistency.
 
-## 14. Bài thực hành
+## 14. Hands-On Lab
 
-**Bài lab — một release đi qua ba mốc**
+**Lab Exercise — One Release Across Three Milestones**
 
-Giả sử hai team dùng Maven và Docker, Nexus có hai môi trường logic candidate và production.
+Assume two teams use Maven and Docker, and Nexus has two logical environments: candidate and production.
 
-1. **Thiết kế:** vẽ sơ đồ hosted incoming/prod và group đọc cho QA/CD, kiểm tra role đọc/ghi và khả năng staging theo edition.
-2. **Build:** từ commit cố định, build Java library `com.acme.training:demo-api:0.1.0` và Docker image `demo-api:0.1.0`; lưu test result, Maven asset SHA-256 và Docker digest.
-3. **Upload:** dùng Maven Deploy Plugin tới Maven hosted **lab** và Docker push tới registry **lab**; không đụng repo production. Kiểm tra Browse, manifest/POM và identity upload.
-4. **Quality gate:** viết checklist QA, security scan, SBOM, license và người phê duyệt; thử case bị reject và chứng minh consumer production chưa thấy candidate.
-5. **Công bố:** trên licensed edition có Staging, dùng luồng staging được tài liệu phiên bản hỗ trợ; nếu không có, mô phỏng approval/visibility bằng repo và quyền trong lab, **không** giả lập API Pro.
-6. **Đọc lại:** bằng account CD read-only, resolve Maven từ group production và Docker pull image prod; so tọa độ và checksum/digest với bản QA đã duyệt.
-7. **Rollback:** mô tả cách đổi CD về release/digest trước còn tồn tại, và cách tránh republish bytes lên cùng version.
-8. **Bàn giao:** điền release record mục 10.2, ghi rõ thành công của từng mốc, không chỉ ghi “publish OK”.
+1. **Design:** diagram incoming/prod hosted repos and read groups for QA/CD; check read/write roles and staging capabilities by edition.
+2. **Build:** from a fixed commit, build Java library `com.acme.training:demo-api:0.1.0` and Docker image `demo-api:0.1.0`; record test results, Maven asset SHA-256, and Docker digest.
+3. **Upload:** use Maven Deploy Plugin to the **lab** Maven hosted repo and Docker push to the **lab** registry; do not touch production repos. Check Browse, manifest/POM, and upload identity.
+4. **Quality gate:** write a checklist for QA, security scan, SBOM, license, and approver; test a rejected case and prove production consumers cannot see the candidate.
+5. **Publish:** on a licensed edition with Staging, follow the version-supported staging flow; otherwise, simulate approval/visibility with repos and permissions in the lab, **without** mocking Pro APIs.
+6. **Readback:** using a read-only CD account, resolve Maven from the production group and Docker pull the prod image; compare coordinates and checksum/digest against what QA approved.
+7. **Rollback:** describe how to switch CD back to a previous existing release/digest, and how to avoid republishing bytes under the same version.
+8. **Handover:** fill in the release record from Section 10.2, clearly recording the success of each milestone rather than just "publish OK."
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. `mvn package`, `mvn install` và `mvn deploy` khác nhau ở đâu? Tại sao `deploy` có thể bao gồm những phase trước?
-2. Artifact được thấy trong Nexus Browse nhưng không trong group consumer. Nó đã upload chưa? Đã công bố chưa?
-3. Khi hosted incoming nằm trong group production, liệu tên “incoming” đủ bảo đảm embargo không?
-4. npm `pack` so với `publish` khác nhau thế nào? `--tag next` có phải cơ chế hạn chế quyền không?
-5. Vì sao `docker tag` không thay thế `docker push`? Khi nào Docker build có thể push luôn?
-6. Maven `distributionManagement` nên trỏ hosted hay group? Tại sao?
-7. Nêu cách xác minh consumer đã nhận **đúng binary** chứ không chỉ nhận HTTP 200.
-8. Khi nào chức năng Staging tích hợp của Nexus dùng được? Giới hạn chuyển SNAPSHOT/Release là gì?
-9. Vì sao không được coi Docker writable member group là điểm có thể staging move tùy ý?
-10. Nếu release đã publish nhưng QA fail, cách ngăn CD dùng version đó là gì trong hai mô hình: cùng hosted/group và hosted riêng?
-11. Vì sao “build once, promote same content” có giá trị hơn rebuild theo môi trường?
-12. Bạn sẽ ghi những trường nào trong release record để hỗ trợ audit, rollback và khôi phục?
-13. Vì sao không nên bật Allow redeploy để sửa nhầm một release đã được tiêu thụ?
-14. Cho một pipeline có ba thông báo `BUILD SUCCESS`, `Upload OK`, `Release Approved`: mỗi thông báo chứng minh điều gì và chưa chứng minh điều gì?
+1. How do `mvn package`, `mvn install`, and `mvn deploy` differ? Why might `deploy` include preceding phases?
+2. An artifact is visible in Nexus Browse but not in the consumer group. Has it been uploaded? Has it been published?
+3. When an incoming hosted repo is inside the production group, is naming it "incoming" enough to enforce an embargo?
+4. How does npm `pack` differ from `publish`? Is `--tag next` a permission restriction mechanism?
+5. Why does `docker tag` not replace `docker push`? When can a Docker build push directly?
+6. Should Maven `distributionManagement` point to a hosted repo or a group? Why?
+7. State how to verify consumers received the **exact binary**, not just an HTTP 200.
+8. When is Nexus's built-in Staging feature usable? What is the SNAPSHOT/Release move limitation?
+9. Why shouldn't a Docker group writable member be assumed to support arbitrary staging moves?
+10. If a release was published but failed QA, how do you prevent CD from using that version under two models: shared hosted/group vs. separate hosted?
+11. Why is "build once, promote same content" more valuable than rebuilding per environment?
+12. Which fields would you record in a release record to support auditing, rollback, and recovery?
+13. Why shouldn't Allow redeploy be enabled to accidentally overwrite an already-consumed release?
+14. Given a pipeline with three messages—`BUILD SUCCESS`, `Upload OK`, `Release Approved`—what does each prove, and what does each fail to prove?
 
-## 15. Nguồn chính thức
+## 15. Official Sources
 
-Các URL sau dùng để đối chiếu khái niệm và thao tác theo phiên bản, đặc biệt vì staging, Docker routing và writable group phụ thuộc edition/entitlement.
+Use these URLs to verify concepts and operations by version, especially because staging, Docker routing, and writable groups depend on edition/entitlement.
 
-1. [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle) — khác biệt `package`, `verify`, `install` và `deploy`.
-2. [Apache Maven Deploy Plugin — Usage](https://maven.apache.org/plugins/maven-deploy-plugin/usage.html) — `distributionManagement`, Maven Deploy Plugin và deploy-file.
-3. [Sonatype — Creating Repositories](https://help.sonatype.com/en/creating-repositories.html) — hosted/proxy/group và thao tác tạo repo.
-4. [Sonatype — Repository Types](https://help.sonatype.com/en/repository-types.html) — group member/order và quyền truy cập qua group.
-5. [Sonatype — Staging](https://help.sonatype.com/en/staging.html) — licensed staging, incoming/UAT/prod, component tagging, move và giới hạn.
-6. [Sonatype — Staging Concepts](https://help.sonatype.com/en/staging-concepts.html) — chuyển trạng thái artifact và quyền theo môi trường.
-7. [Sonatype — Publishing npm Packages](https://help.sonatype.com/en/publishing-npm-packages.html) — npm hosted/group writable, registry và publish.
-8. [Sonatype — Pushing Images](https://help.sonatype.com/en/pushing-images.html) — Docker tag/push tới hosted.
-9. [Sonatype — Pushing Images to a Group Repository](https://help.sonatype.com/en/pushing-images-to-a-group-repository.html) — điều kiện licensed writable group và hạn chế staging move.
-10. [Sonatype — Docker Registry](https://help.sonatype.com/en/docker-registry.html) — routing Docker registry.
-11. [Sonatype — Configurable Repository Fields](https://help.sonatype.com/en/configurable-repository-fields.html) — version/write policy, group membership và quyền.
-12. [Sonatype — Administration Best Practices](https://help.sonatype.com/en/administration-best-practices.html) — release/snapshot, cleanup và quản trị kho.
+1. [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle) — differences between `package`, `verify`, `install`, and `deploy`.
+2. [Apache Maven Deploy Plugin — Usage](https://maven.apache.org/plugins/maven-deploy-plugin/usage.html) — `distributionManagement`, Maven Deploy Plugin, and deploy-file.
+3. [Sonatype — Creating Repositories](https://help.sonatype.com/en/creating-repositories.html) — hosted/proxy/group and repository creation.
+4. [Sonatype — Repository Types](https://help.sonatype.com/en/repository-types.html) — group members/order and access through groups.
+5. [Sonatype — Staging](https://help.sonatype.com/en/staging.html) — licensed staging, incoming/UAT/prod, component tagging, moves, and limitations.
+6. [Sonatype — Staging Concepts](https://help.sonatype.com/en/staging-concepts.html) — transitioning artifact states and environment permissions.
+7. [Sonatype — Publishing npm Packages](https://help.sonatype.com/en/publishing-npm-packages.html) — npm hosted/writable group, registry, and publishing.
+8. [Sonatype — Pushing Images](https://help.sonatype.com/en/pushing-images.html) — Docker tag/push to hosted.
+9. [Sonatype — Pushing Images to a Group Repository](https://help.sonatype.com/en/pushing-images-to-a-group-repository.html) — licensed writable group conditions and staging move limitations.
+10. [Sonatype — Docker Registry](https://help.sonatype.com/en/docker-registry.html) — Docker registry routing.
+11. [Sonatype — Configurable Repository Fields](https://help.sonatype.com/en/configurable-repository-fields.html) — version/write policy, group membership, and permissions.
+12. [Sonatype — Administration Best Practices](https://help.sonatype.com/en/administration-best-practices.html) — release/snapshot, cleanup, and repository administration.
 
-> **Tiêu chí hoàn thành:** Phân biệt được **artifact đã tạo**, **artifact đã có trong Nexus**, và **artifact được cho phép bên tiêu thụ sử dụng**. Mỗi mốc phải có bằng chứng, owner và xử lý khi thất bại. Một release chỉ được coi là hoàn thành sau khi consumer dùng đúng endpoint/role và xác minh đúng version/digest đã phê duyệt.
+> **Completion Criterion:** Be able to distinguish **artifact created**, **artifact present in Nexus**, and **artifact authorized for consumers**. Each milestone must have evidence, an owner, and failure handling. A release is considered complete only after consumers use the right endpoint/role and verify the exact approved version/digest.

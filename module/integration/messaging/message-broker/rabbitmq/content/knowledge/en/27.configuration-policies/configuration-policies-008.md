@@ -1,27 +1,27 @@
-# Giới hạn connection, channel, queue theo tài khoản hoặc virtual host trong RabbitMQ
+# Limiting Connections, Channels, and Queues per User or Virtual Host in RabbitMQ
 
-Một cụm RabbitMQ có thể phục vụ nhiều ứng dụng, mỗi ứng dụng sử dụng nhiều kết nối AMQP, channel và queue. Nếu một service mở connection mới cho mỗi HTTP request hoặc tạo queue tạm nhưng không dọn dẹp, tài nguyên của broker có thể bị chiếm hết và ảnh hưởng những ứng dụng khác. **Resource limits** giúp quản trị viên đặt giới hạn nhằm ngăn sai sót của một tenant lan rộng.
+A RabbitMQ cluster may serve multiple applications, each opening multiple AMQP connections, channels, and queues. If a service opens a new connection per HTTP request or creates temporary queues without cleaning them up, broker resources can be exhausted and impact other applications. **Resource limits** enable administrators to set caps that prevent one tenant's bugs from spreading.
 
-Bài học thuộc chương **Cấu hình và chính sách** của module RabbitMQ, tập trung vào **giới hạn số lượng** connection, channel, queue theo **tài khoản (user)**, **virtual host (vhost)** và những mức trần khác có liên quan. Ta sẽ phân biệt chúng với policy giới hạn **độ dài queue**, kiểm tra bằng lệnh `rabbitmqctl`/HTTP API và thực hành bằng Java Client hoặc Spring AMQP. Nội dung chính áp dụng cho RabbitMQ AMQP 0-9-1; các giao thức khác có thể có giới hạn kết nối/phiên riêng.
+This lesson belongs to the **Configuration and Policies** chapter of the RabbitMQ module, focusing on **count limits** for connections, channels, and queues per **user**, **virtual host (vhost)**, and related ceilings. We will distinguish them from **queue length** policies, inspect them via `rabbitmqctl`/HTTP API, and practice with the Java Client or Spring AMQP. The primary scope applies to RabbitMQ AMQP 0-9-1; other protocols may have separate connection/session limits.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Giải thích mối quan hệ giữa RabbitMQ user, vhost, connection, channel và queue.
-- Phân biệt chính xác quota `max-connections`, `max-channels` và `max-queues` theo phạm vi.
-- Cấu hình, đọc lại và gỡ giới hạn bằng `rabbitmqctl` hoặc HTTP Management API.
-- Phân biệt per-user limits với per-vhost limits, per-connection channel cap và per-node/cluster caps.
-- Tính nhu cầu quota dựa trên số replica, listener concurrency, channel pool và số queue dự kiến.
-- Tạo bài lab chứng minh kết nối, channel mới và queue declaration bị từ chối khi vượt ngưỡng.
-- Xử lý lỗi vượt quota mà không retry vô hạn hoặc xóa queue chứa dữ liệu.
-- Biết vì sao quota chỉ tạo **soft isolation**, không thay thế quyền truy cập, monitoring và bảo vệ tài nguyên hệ thống.
+- Explain the relationships among RabbitMQ users, vhosts, connections, channels, and queues.
+- Precisely distinguish `max-connections`, `max-channels`, and `max-queues` quotas by scope.
+- Configure, inspect, and clear limits using `rabbitmqctl` or the Management HTTP API.
+- Distinguish per-user limits from per-vhost limits, per-connection channel caps, and per-node/cluster caps.
+- Calculate quota budgets from replica counts, listener concurrency, channel pools, and expected queue counts.
+- Build lab exercises proving that new connections, channels, and queue declarations are rejected once thresholds are exceeded.
+- Handle quota-exceeded errors without infinite retries or deleting queues containing data.
+- Understand why quotas provide only **soft isolation**, and do not replace permissions, monitoring, or system resource protection.
 
-## 2. Nhìn tổng thể: cái gì thuộc user, cái gì thuộc vhost?
+## 2. Big Picture: What Belongs to a User vs. a Vhost?
 
-RabbitMQ là hệ thống multi-tenant. **Vhost** là không gian tên logic của exchange, queue, binding và quyền truy cập. Khi tạo AMQP 0-9-1 connection, client chọn **một vhost**; connection đó không thể trực tiếp khai báo queue trong vhost khác. **User** là danh tính xác thực, có thể được cấp quyền vào nhiều vhost.
+RabbitMQ is a multi-tenant system. A **vhost** is a logical namespace for exchanges, queues, bindings, and permissions. When opening an AMQP 0-9-1 connection, the client chooses **one vhost**; that connection cannot directly declare queues in another vhost. A **user** is an authentication identity that may hold permissions across multiple vhosts.
 
-Trên mỗi AMQP 0-9-1 connection, ứng dụng có thể mở nhiều **channel**. Channel là phiên logic để publish, consume hoặc khai báo topology. Queue nằm trong một vhost, không phải thuộc riêng một user theo nghĩa quota số lượng.
+Over each AMQP 0-9-1 connection, an application can open multiple **channels**. A channel is a logical session for publishing, consuming, or declaring topology. Queues reside in a vhost, rather than belonging to a specific user in terms of queue-count quotas.
 
 ```mermaid
 flowchart TB
@@ -39,212 +39,212 @@ flowchart TB
     N -.-> V2
 ```
 
-**Điểm mấu chốt:** Một connection của `orders_app` vào `/billing` được tính vào quota connection của **user orders_app**, đồng thời vào quota connection của **vhost /billing**. Nhiều channel trong connection đó dùng quota channel của user và chịu trần channel **trên connection**. Queue được tạo tại `/billing` dùng quota queue của vhost bất kể user nào tạo nó.
+**Key point:** A connection from `orders_app` into `/billing` counts toward the connection quota of **user `orders_app`** and also toward the connection quota of **vhost `/billing`**. Channels on that connection consume the user's channel quota and are subject to the **per-connection** channel cap. Queues created in `/billing` consume the vhost's queue quota regardless of which user created them.
 
-### Bảng phạm vi giới hạn
+### Limit Scope Table
 
-| Giới hạn | Phạm vi tính | Tên cấu hình | Có phải quota số lượng queue/user? |
+| Limit | Calculation Scope | Configuration Name | Is It a Per-User Queue Count Quota? |
 | --- | --- | --- | --- |
-| Connection của **user** | Các connection mà user mở, kể cả trên các vhost được cấp quyền | `rabbitmqctl set_user_limits ... max-connections` | Không |
-| Channel của **user** | Tổng channel đang mở trên **mọi connection của user** theo tài liệu RabbitMQ hiện hành | `rabbitmqctl set_user_limits ... max-channels` | Không |
-| Connection của **vhost** | Tổng client connection vào vhost, từ **mọi user** | `rabbitmqctl set_vhost_limits ... max-connections` | Không |
-| Queue của **vhost** | Tổng queue được tạo trong vhost, không phân biệt người tạo | `rabbitmqctl set_vhost_limits ... max-queues` | **Có, nhưng là theo vhost, không phải từng user** |
-| Channel **trên một connection** | Số AMQP channel multiplex trên connection đó | `max_channels_per_connection` (alias cũ: `channel_max`) | Không |
-| Connection **trên node** | Số client connection đến một RabbitMQ node | `max_connections` (alias cũ: `connection_max`) | Không |
-| Channel **trên node** | Tổng channel trên mọi connection ở node | `channel_max_per_node` | Không |
-| Queue **trên cluster** | Tổng số queue toàn cụm | `cluster_queue_limit` | Không |
+| **User** connections | Connections opened by the user across all authorized vhosts | `rabbitmqctl set_user_limits ... max-connections` | No |
+| **User** channels | Total open channels across **all connections of the user** per current RabbitMQ docs | `rabbitmqctl set_user_limits ... max-channels` | No |
+| **Vhost** connections | Total client connections into the vhost from **all users** | `rabbitmqctl set_vhost_limits ... max-connections` | No |
+| **Vhost** queues | Total queues created in the vhost, regardless of creator | `rabbitmqctl set_vhost_limits ... max-queues` | **Yes, but per vhost, not per user** |
+| Channels **per connection** | AMQP channels multiplexed over that connection | `max_channels_per_connection` (legacy alias: `channel_max`) | No |
+| Connections **per node** | Client connections to a single RabbitMQ node | `max_connections` (legacy alias: `connection_max`) | No |
+| Channels **per node** | Total channels across all connections on a node | `channel_max_per_node` | No |
+| Queues **per cluster** | Total queues across the whole cluster | `cluster_queue_limit` | No |
 
-**Lưu ý theo phiên bản:** Tài liệu *Per-user Resource Limits* của RabbitMQ 4.4 nêu rõ `max-channels` tính **tổng channel qua tất cả connection của user**. Một số đoạn ví dụ trong trang manpage dùng cách diễn đạt ngắn \"on a connection\" dễ gây nhầm. Khi vận hành, ưu tiên trang hướng dẫn per-user của **version RabbitMQ đang triển khai** và kiểm thử trên chính phiên bản đó. Không đồng nhất giới hạn per-user channel với `max_channels_per_connection`. 
+**Version note:** Current RabbitMQ 4.4 *Per-user Resource Limits* documentation explicitly states that `max-channels` counts **total channels across all connections of a user**. Some older manpage snippets use shorter phrasing ("on a connection") that can mislead. In operations, prioritize the per-user guide for your **exact deployed RabbitMQ version** and test on that version. Never equate per-user channel limits with `max_channels_per_connection`.
 
-## 3. Giới hạn có ích trong trường hợp nào?
+## 3. When Is Each Limit Useful?
 
-| Vấn đề | Giới hạn phù hợp | Tại sao |
+| Problem | Appropriate Limit | Why |
 | --- | --- | --- |
-| Một service quên đóng TCP connection | User `max-connections` | Ngăn user đó mở connection mới không giới hạn |
-| Nhiều service trên cùng vhost mở quá nhiều connection | Vhost `max-connections` | Bảo vệ vhost bất kể user nào gây tải |
-| Một user mở nhiều channel trên nhiều connection | User `max-channels` | Giảm nguy cơ channel leak và tăng RAM/CPU |
-| Một connection mở quá nhiều channel | `max_channels_per_connection` | Giới hạn mức multiplex của từng connection |
-| Một tenant tạo hàng nghìn queue tạm | Vhost `max-queues` | Chặn số queue mới vượt ngân sách vhost |
-| Nhiều tenant cộng dồn làm quá tải một node | Node `max_connections` / `channel_max_per_node` | Bảo vệ tài nguyên toàn node |
-| Tổng queue toàn cụm tăng ngoài kế hoạch | `cluster_queue_limit` | Guardrail ở cấp cluster |
-| Một queue tích lũy quá nhiều message | Policy `max-length` hoặc `max-length-bytes` | Đây là **giới hạn độ dài queue**, không phải số queue |
+| One service forgets to close TCP connections | User `max-connections` | Stops that user from opening unbounded new connections |
+| Multiple services on the same vhost open too many connections | Vhost `max-connections` | Protects the vhost regardless of which user generates load |
+| One user opens many channels across many connections | User `max-channels` | Limits channel leaks and RAM/CPU growth |
+| One connection opens too many channels | `max_channels_per_connection` | Caps multiplexing per individual connection |
+| One tenant creates thousands of temporary queues | Vhost `max-queues` | Blocks new queues beyond the vhost budget |
+| Combined tenants overload a node | Node `max_connections` / `channel_max_per_node` | Protects overall node resources |
+| Cluster-wide queue count grows unexpectedly | `cluster_queue_limit` | Cluster-level guardrail |
+| One queue accumulates too many messages | Policy `max-length` or `max-length-bytes` | That is a **queue length limit**, not a queue count limit |
 
-Không có một quota mặc định tên `max-queues-per-user` tương đương `max-queues` trên vhost trong nhóm lệnh chuẩn đang xét. Nếu muốn chia ngân sách queue theo từng team, nên cấp **vhost riêng cho team**, áp dụng vhost quota và quyền riêng. Regex `configure` trong permissions có thể giới hạn tên tài nguyên mà user được tạo, nhưng **không thay thế quota đếm số lượng**.
+There is no default `max-queues-per-user` quota analogous to `max-queues` per vhost in this standard command group. To allocate queue budgets per team, give each team **its own vhost** with dedicated vhost quotas and permissions. A `configure` permission regex can restrict resource names a user may create, yet **cannot replace numeric count quotas**.
 
-## 4. Ví dụ tổng hợp: hai ngưỡng cùng áp dụng lên một kết nối
+## 4. Combined Example: Two Thresholds Applying to One Connection
 
-Giả sử:
+Suppose:
 
-- User `orders_app`: tối đa **3 connection** trên các vhost có quyền, tối đa **8 channel tổng**.
-- Vhost `limits_lab`: tối đa **2 connection của mọi user**, tối đa **2 queue**.
-- Broker đặt `max_channels_per_connection=6`.
+- User `orders_app`: max **3 connections** across authorized vhosts, max **8 total channels**.
+- Vhost `limits_lab`: max **2 connections from all users**, max **2 queues**.
+- Broker sets `max_channels_per_connection=6`.
 
-| Hành động | Kết quả dự kiến | Nguyên nhân |
+| Action | Expected Outcome | Reason |
 | --- | --- | --- |
-| `orders_app` mở connection 1 và 2 vào `limits_lab` | Cho phép nếu còn quota node | User 2/3, vhost 2/2 |
-| User khác thử mở connection 3 vào `limits_lab` | Bị từ chối | Vhost đã đủ 2 connection |
-| `orders_app` mở connection vào **vhost khác** còn quyền | Có thể cho phép | Vhost khác có ngân sách riêng, user chưa quá 3 |
-| `orders_app` đã mở tổng 8 channel qua các connection | Không mở thêm channel thứ 9 | Chạm quota channel theo user |
-| Một connection muốn mở channel thứ 7 | Không được nếu trần negotiated là 6 | Chạm trần channel **của connection** |
-| Trong `limits_lab` đã có 2 queue, bất kỳ user nào khai báo queue mới | Bị từ chối | Vhost đã đủ `max-queues=2` |
-| Publish vào queue đã tồn tại, khi quota queue đã đầy | Không bị chặn **chỉ vì max-queues** | Giới hạn này chặn **tạo queue mới**, không phải số message |
+| `orders_app` opens connections 1 and 2 to `limits_lab` | Allowed if node quota remains | User 2/3, vhost 2/2 |
+| Another user tries opening connection 3 to `limits_lab` | Rejected | Vhost already has 2 connections |
+| `orders_app` opens a connection to **another authorized vhost** | May be allowed | Different vhost has its own budget; user is under 3 |
+| `orders_app` already has 8 channels open across connections | Cannot open a 9th channel | Hit user channel quota |
+| One connection tries to open a 7th channel | Denied if negotiated cap is 6 | Hit **per-connection** channel cap |
+| `limits_lab` already has 2 queues; any user declares a new queue | Rejected | Vhost reached `max-queues=2` |
+| Publishing to an existing queue when queue quota is full | Not blocked **solely by `max-queues`** | This limit blocks **creating new queues**, not messages |
 
-Đây là ví dụ lý thuyết; hành vi lỗi, exception và thời điểm client phát hiện phụ thuộc protocol/client và phiên bản broker. Việc đặt quota thấp **không phải thao tác tự động xóa queue** hay phục hồi broker. Đừng coi hai lớp quota đơn giản là một phép `min(...)` duy nhất cho mọi tình huống: user quota trải qua nhiều vhost; vhost quota cộng mọi user.
+This is a conceptual example; exact errors, exceptions, and detection timing depend on protocol/client and broker version. Setting a low quota **does not automatically delete existing queues** or heal an overloaded broker. Do not reduce two quota layers to a simple single `min(...)` across all scenarios: user quotas span multiple vhosts, while vhost quotas sum across all users.
 
-## 5. Chuẩn bị vhost và tài khoản kiểm thử
+## 5. Preparing a Test Vhost and Account
 
-Những ví dụ bên dưới giả định admin đang dùng `rabbitmqctl` trên máy có quyền quản trị RabbitMQ. Chỉ thực hiện trên **broker/vhost lab**, không áp thẳng quota 2 connection/2 queue lên production.
+The examples below assume an administrator runs `rabbitmqctl` with RabbitMQ admin privileges. Practice only on a **lab broker/vhost**—never apply 2-connection/2-queue quotas to production.
 
-### 5.1. Tạo tài nguyên lab
+### 5.1. Create Lab Resources
 
 ```bash
-# Thực hiện bằng tài khoản quản trị RabbitMQ trên node lab.
+# Run with a RabbitMQ admin account on the lab node.
 rabbitmqctl add_vhost limits_lab
 
-# Thay mật khẩu mẫu bằng secret thử nghiệm riêng; tránh dùng mật khẩu thật
-# trên terminal history, log CI hoặc repository.
+# Replace sample password with a private test secret; avoid real passwords
+# in terminal history, CI logs, or repositories.
 rabbitmqctl add_user quota_lab_user 'LAB_PASSWORD_CHANGE_ME'
 
-# Quyền rộng chỉ dành cho vhost cách ly trong lab.
-# Ba biểu thức lần lượt là configure, write và read regex.
+# Broad permissions solely for an isolated lab vhost.
+# The three regexes are configure, write, and read respectively.
 rabbitmqctl set_permissions -p limits_lab quota_lab_user '.*' '.*' '.*'
 ```
 
-Trên Windows khi dùng `rabbitmqctl.bat`, cú pháp quote chuỗi JSON và password khác Bash/PowerShell; các phần tiếp theo sẽ trình bày lệnh dưới dạng Bash/Linux rồi đưa thêm ví dụ Windows.
+On Windows with `rabbitmqctl.bat`, quoting JSON strings and passwords differs from Bash/PowerShell; subsequent sections present Bash/Linux commands first and then Windows examples.
 
-**Không tạo thêm admin tag** cho `quota_lab_user`: đây là user thử nghiệm chỉ cần quyền khai báo queue và publish/consume trong `limits_lab`. Quản trị giới hạn là thao tác riêng của admin, không trao cho user ứng dụng.
+**Do not add admin tags** to `quota_lab_user`: it is a test user needing only queue declaration and publish/consume rights in `limits_lab`. Managing limits is an admin task, not given to application users.
 
-### 5.2. Phân biệt quyền với quota
+### 5.2. Distinguishing Permissions from Quotas
 
-Một user có thể đăng nhập thành công nhưng không có quyền trên vhost, dẫn đến `ACCESS_REFUSED` hoặc lỗi authorization. Ngược lại, một user **đủ quyền** có thể bị từ chối tạo connection/queue vì quota.
+A user can authenticate successfully yet lack vhost permissions, yielding `ACCESS_REFUSED` or an authorization error. Conversely, a **fully authorized** user can be denied creating connections/queues due to quotas.
 
-| Khía cạnh | Quyền truy cập | Resource limits |
+| Aspect | Access Permissions | Resource Limits |
 | --- | --- | --- |
-| Mục tiêu | Ai được thao tác trên tài nguyên nào? | Tối đa bao nhiêu tài nguyên được sử dụng? |
-| Cấu hình | `set_permissions -p ...`, topic permissions | `set_user_limits` / `set_vhost_limits` |
-| Có thể cùng xảy ra? | Có | Có |
-| Cách kiểm tra | `list_permissions -p limits_lab` | `list_user_limits`, `list_vhost_limits` |
-| Khi có lỗi | Đối chiếu regex/name/vhost | Đếm connection/channel/queue và quota |
+| Goal | Who can act on which resources? | At most how many resources can be used? |
+| Configuration | `set_permissions -p ...`, topic permissions | `set_user_limits` / `set_vhost_limits` |
+| Can both occur together? | Yes | Yes |
+| How to inspect | `list_permissions -p limits_lab` | `list_user_limits`, `list_vhost_limits` |
+| On error | Check regex/name/vhost | Count connections/channels/queues vs. quota |
 
-Vhost cung cấp **cách ly logic**, không cách ly tài nguyên vật lý tuyệt đối: CPU, RAM, disk, file descriptors và broker nodes vẫn được chia sẻ. Nếu tenant không tin cậy nhau, quota và permission không thay thế cluster riêng.
+Vhosts provide **logical isolation**, not strict physical resource isolation: CPU, RAM, disk, file descriptors, and broker nodes are still shared. For mutually untrusted tenants, quotas and permissions do not replace separate clusters.
 
-## 6. Đặt quota theo tài khoản bằng `set_user_limits`
+## 6. Setting Per-User Quotas with `set_user_limits`
 
-RabbitMQ hỗ trợ hai giới hạn chính cho user:
+RabbitMQ supports two main per-user limits:
 
-1. `max-connections`: số connection mà user có thể mở.
-2. `max-channels`: số channel user có thể mở **tổng cộng** trên các connection của user (theo tài liệu hiện hành).
+1. `max-connections`: number of connections the user can open.
+2. `max-channels`: **total** channels the user can open across their connections (per current docs).
 
-Lệnh minh họa:
+Illustrative command:
 
 ```bash
-# User tối đa 3 connection và 8 channel tổng.
+# User allowed max 3 connections and 8 total channels.
 rabbitmqctl set_user_limits quota_lab_user \
   '{"max-connections": 3, "max-channels": 8}'
 
-# Kiểm tra cấu hình được broker lưu.
+# Verify the setting saved by the broker.
 rabbitmqctl list_user_limits quota_lab_user
 ```
 
-Khi chọn `max-channels`, cần tính tổng channel do listener, publisher, publisher confirms, RPC, administration và các tác vụ AMQP khác sử dụng. Với Spring AMQP, connection factory và listener container có thể tự tạo/giữ nhiều channel; đặt `max-channels=1` cho một service nhiều consumer thường là quá thấp.
+When sizing `max-channels`, sum channels used by listeners, publishers, publisher confirms, RPC, administration, and other AMQP tasks. With Spring AMQP, connection factories and listener containers can create/hold multiple channels; setting `max-channels=1` for a multi-consumer service is usually far too low.
 
-### 6.1. Một số tính chất không được nhầm lẫn
+### 6.1. Properties Not to Confuse
 
-- Nếu user được cấp quyền nhiều vhost, **cùng user** chia sẻ quota của user. Mở connection vào vhost B có thể bị chặn vì user đã đạt giới hạn từ vhost A.
-- `max-channels` của user không phải giới hạn số **consumer**. Một channel có thể có consumer, publisher hoặc thao tác topology; con số cần quan sát là **channel đang mở**.
-- RabbitMQ còn trần channel do connection negotiate, vì vậy user còn quota 8 channel chưa chắc một connection được mở đủ 8 nếu `max_channels_per_connection=6`.
-- Per-user quota không tạo ra giới hạn số queue riêng cho user. Queue count là chuyện của vhost quota.
-- Lệnh thay đổi quota **không tự tăng capacity của node** và không sửa lỗi leak trong ứng dụng.
+- If a user has permissions on multiple vhosts, the **same user** shares their user quota. Opening a connection to vhost B can be blocked because the user exhausted their quota on vhost A.
+- User `max-channels` is not a **consumer** count limit. A channel may host consumers, publishers, or topology actions; the metric to watch is **open channels**.
+- RabbitMQ also negotiates a per-connection channel ceiling, so even with 8 user-quota channels remaining, one connection cannot open 8 channels if `max_channels_per_connection=6`.
+- Per-user quotas do not create a per-user queue-count limit. Queue count is governed by vhost quotas.
+- Changing quotas **does not increase node capacity** or fix application leaks.
 
-### 6.2. Kiểm tra và gỡ giới hạn của user
+### 6.2. Inspecting and Clearing User Limits
 
 ```bash
-# Xem cấu hình:
+# Inspect configuration:
 rabbitmqctl list_user_limits quota_lab_user
 
-# Gỡ lần lượt những giới hạn đã áp dụng trong lab.
+# Clear individual limits applied in the lab.
 rabbitmqctl clear_user_limits quota_lab_user max-connections
 rabbitmqctl clear_user_limits quota_lab_user max-channels
 
-# Hoặc gỡ tất cả giới hạn của user lab:
+# Or clear all limits for the lab user:
 rabbitmqctl clear_user_limits quota_lab_user all
 ```
 
-**Không lạm dụng giá trị `0` để \"tắt\" mọi quota:** tài liệu CLI và hướng dẫn hiện hành có những cách diễn đạt dễ gây hiểu lầm về giá trị đặc biệt của user limit. Khi mục đích là **gỡ** user limit, sử dụng `clear_user_limits` hoặc HTTP `DELETE` rõ nghĩa. Với vhost, tài liệu chính thức nêu rõ `max-connections=0` **chặn kết nối mới** và `-1` biểu thị không giới hạn.
+**Do not abuse `0` to "disable" all quotas:** current CLI docs and guides contain phrasing around special user-limit values that is easy to misread. When your intent is to **remove** user limits, use explicit `clear_user_limits` or HTTP `DELETE`. For vhosts, official docs explicitly state `max-connections=0` **blocks new connections** while `-1` represents unlimited.
 
-## 7. Đặt quota theo virtual host bằng `set_vhost_limits`
+## 7. Setting Per-Vhost Quotas with `set_vhost_limits`
 
-Per-vhost hỗ trợ:
+Per-vhost supports:
 
-- `max-connections`: **tổng** AMQP client connection vào vhost từ nhiều user.
-- `max-queues`: **tổng** queue được khai báo trong vhost, bất kể user khai báo. Không phải số message, số binding hay số consumer.
+- `max-connections`: **total** AMQP client connections into the vhost across all users.
+- `max-queues`: **total** queues declared in the vhost, regardless of which user declared them. Not message count, binding count, or consumer count.
 
 ```bash
-# 2 connection và 2 queue tối đa trong vhost test.
+# Max 2 connections and 2 queues in the test vhost.
 rabbitmqctl set_vhost_limits -p limits_lab \
   '{"max-connections": 2, "max-queues": 2}'
 
-# Đọc lại giới hạn đang áp dụng.
+# Read back active limits.
 rabbitmqctl list_vhost_limits -p limits_lab
 ```
 
-Ví dụ: một queue `orders.inbox` và một queue `orders.dlq` đã sử dụng đủ ngân sách 2 queue. Khi một ứng dụng cố khai báo `orders.retry` mới, broker có thể từ chối khai báo. **Không nên xóa DLQ đang giữ message lỗi** để tạo chỗ cho queue mới: hãy đánh giá quota/kiến trúc và thay đổi có kiểm soát.
+Example: `orders.inbox` and `orders.dlq` already consume the 2-queue budget. When an app tries to declare a new `orders.retry`, the broker can reject it. **Never delete a DLQ holding failed messages** just to free up a slot for a new queue: evaluate quotas/architecture and adjust intentionally.
 
-### 7.1. Gỡ hoặc thay đổi giới hạn vhost
+### 7.1. Clearing or Adjusting Vhost Limits
 
 ```bash
-# -1 biểu thị không giới hạn đối với từng thuộc tính.
+# -1 indicates unlimited for each attribute.
 rabbitmqctl set_vhost_limits -p limits_lab \
   '{"max-connections": -1, "max-queues": -1}'
 
 rabbitmqctl list_vhost_limits -p limits_lab
 ```
 
-Với RabbitMQ Management HTTP API, có thể dùng `DELETE /api/vhost-limits/{vhost}/{name}` để **xóa định nghĩa giới hạn**, rõ ràng hơn là gán giá trị không giới hạn. Khi thay đổi quota thật, ghi lại giá trị trước/sau, người phê duyệt và đường khôi phục.
+With the RabbitMQ Management HTTP API, you can use `DELETE /api/vhost-limits/{vhost}/{name}` to **remove limit definitions**, which is clearer than assigning unlimited values. When changing real quotas, record before/after values, approver, and rollback path.
 
-### 7.2. Điều gì xảy ra khi vhost có nhiều loại queue?
+### 7.2. What Happens When a Vhost Has Multiple Queue Types?
 
-Trong RabbitMQ hiện đại, classic queue, quorum queue và stream đều xuất hiện dưới dạng tài nguyên queue trong vhost, có những yêu cầu broker/replication khác nhau. `max-queues` là **giới hạn số lượng queue của vhost**, không phải giới hạn memory/disk/retention của một queue. Một quorum queue có nhiều replica vẫn là **một logical queue** trong namespace, dù dùng tài nguyên trên nhiều node.
+In modern RabbitMQ, classic queues, quorum queues, and streams all count as queue resources in the vhost, each with distinct broker/replication requirements. `max-queues` caps **queue count in the vhost**, not memory/disk/retention of an individual queue. A quorum queue with multiple replicas is still **one logical queue** in the namespace even though it consumes resources across multiple nodes.
 
-Đừng coi queue tự đặt tên hoặc temporary queue là miễn quota. Những ứng dụng RPC tạo một exclusive callback queue cho **mỗi request** có thể gặp hạn mức queue rất nhanh; cần đo số queue thực tế và dọn lifecycle phù hợp hoặc cân nhắc Direct Reply-To khi phù hợp yêu cầu tin cậy.
+Never treat auto-named or temporary queues as exempt from quotas. RPC apps creating an exclusive callback queue for **every request** can hit queue limits rapidly; measure actual queue counts and clean up lifecycles properly, or consider Direct Reply-To when reliability requirements allow.
 
-## 8. Giới hạn theo connection, node và cluster — không nhầm với user/vhost
+## 8. Connection, Node, and Cluster Limits — Not to Be Confused with User/Vhost Quotas
 
-Ngoài quota gắn vào danh tính/vhost, RabbitMQ có cấu hình bảo vệ ở phạm vi rộng hơn trong `rabbitmq.conf`. Theo tài liệu RabbitMQ hiện hành, các tên mới rõ nghĩa hơn:
+Besides identity/vhost quotas, RabbitMQ provides broader protective settings in `rabbitmq.conf`. Current RabbitMQ documentation uses clearer key names:
 
 ```ini
-# rabbitmq.conf trên broker lab (một số thay đổi cần restart node).
+# rabbitmq.conf on a lab broker (some changes require node restart).
 
-# Không quá 32 AMQP 0-9-1 channel trên một connection.
+# Max 32 AMQP 0-9-1 channels per connection.
 max_channels_per_connection = 32
 
-# Không quá 1000 client connection đến node.
+# Max 1000 client connections to this node.
 max_connections = 1000
 
-# Không quá 8000 channel trên node.
+# Max 8000 channels on this node.
 channel_max_per_node = 8000
 
-# Không quá 10000 queue trong toàn cluster.
+# Max 10000 queues across the cluster.
 cluster_queue_limit = 10000
 ```
 
-Đây là **giá trị minh họa**, không phải khuyến nghị áp dụng đồng loạt. Chọn ngưỡng theo số replica, số consumer, queue topology, memory, file descriptors, CPU, disk và benchmark thực tế.
+These are **illustrative values**, not universal recommendations. Choose thresholds based on replicas, consumers, queue topology, memory, file descriptors, CPU, disk, and real benchmarks.
 
-| Key | Phạm vi | Điều cần nhớ |
+| Key | Scope | Things to Remember |
 | --- | --- | --- |
-| `max_channels_per_connection` | Một connection AMQP 0-9-1 | Client/server thương lượng channel max khi kết nối; alias cũ `channel_max` |
-| `max_connections` | RabbitMQ node | Alias cũ `connection_max`; tính tổng client connections node đó nhận |
-| `channel_max_per_node` | RabbitMQ node | Cộng các channel của nhiều connection |
-| `cluster_queue_limit` | RabbitMQ cluster | Giới hạn tổng số queue, cần cấu hình nhất quán trên các node |
-| `vhost_max` | RabbitMQ cluster | Giới hạn số lượng vhost, không phải queue/vhost |
-| `max-length` trong policy | **Một queue** | Giới hạn message count; không đếm số queue trong vhost |
-| `max-length-bytes` trong policy | **Một queue** | Giới hạn dung lượng message của queue; không giới hạn số queue |
+| `max_channels_per_connection` | One AMQP 0-9-1 connection | Client/server negotiate channel max at connect time; legacy alias `channel_max` |
+| `max_connections` | RabbitMQ node | Legacy alias `connection_max`; counts total client connections accepted by that node |
+| `channel_max_per_node` | RabbitMQ node | Sums channels across multiple connections |
+| `cluster_queue_limit` | RabbitMQ cluster | Caps total queues; configure consistently across nodes |
+| `vhost_max` | RabbitMQ cluster | Caps vhost count, not queues per vhost |
+| `max-length` in policy | **One queue** | Caps message count; does not count queues in a vhost |
+| `max-length-bytes` in policy | **One queue** | Caps message body size in a queue; does not limit queue count |
 
-Các giới hạn theo cluster tuy cấu hình trong `rabbitmq.conf` của từng node nhưng phải đồng nhất theo hướng dẫn vận hành. Thay đổi một số giới hạn broker đòi quy trình cập nhật cấu hình/restart và theo dõi cluster; lệnh `set_user_limits`/`set_vhost_limits` là công cụ khác, không nên coi là sửa `rabbitmq.conf`.
+Even though cluster-wide limits are configured in each node's `rabbitmq.conf`, they must be consistent per operational guidelines. Changing some broker limits requires config-update/restart procedures and cluster monitoring; `set_user_limits`/`set_vhost_limits` are separate tools and should not be mistaken for editing `rabbitmq.conf`.
 
-### 8.1. Channel max được thương lượng như thế nào?
+### 8.1. How Is Channel Max Negotiated?
 
-Nếu broker đặt `max_channels_per_connection=32` và Java Client yêu cầu tối đa 16 channel thì connection sẽ sử dụng trần phù hợp với **mức thấp hơn**. Phía Java Client:
+If the broker sets `max_channels_per_connection=32` and the Java Client requests at most 16 channels, the connection uses the **lower** negotiated cap. On the Java Client side:
 
 ```java
 import com.rabbitmq.client.ConnectionFactory;
@@ -252,75 +252,75 @@ import com.rabbitmq.client.ConnectionFactory;
 ConnectionFactory factory = new ConnectionFactory();
 factory.setHost("localhost");
 factory.setPort(5672);
-factory.setRequestedChannelMax(16); // Theo yêu cầu của Java Client.
+factory.setRequestedChannelMax(16); // Requested by Java Client.
 ```
 
-Client không thể yêu cầu 500 channel để vượt qua trần 32 mà broker đặt. Trần thương lượng per-connection và quota `max-channels` per-user là **hai lớp độc lập**. Nếu vượt trần connection đã thương lượng, lỗi có thể dẫn đến **đóng connection**; nếu vượt quota user, broker có thể từ chối/đóng channel theo hành vi của phiên bản/protocol.
+The client cannot ask for 500 channels to bypass the broker's cap of 32. The negotiated per-connection ceiling and the per-user `max-channels` quota are **two independent layers**. Exceeding the negotiated connection ceiling can **close the connection**; exceeding a user quota can reject/close channels depending on broker version/protocol semantics.
 
-**Không đặt `max_channels_per_connection=0` chỉ để \"thoải mái\"**: trong AMQP nó biểu thị không giới hạn; channel leak có thể tăng đến mức broker kiệt tài nguyên.
+**Never set `max_channels_per_connection=0` just for "convenience"**: in AMQP that means unlimited; a channel leak can grow until the broker runs out of resources.
 
-### 8.2. Quota số queue khác policy của từng queue
+### 8.2. Queue Count Quota vs. Per-Queue Policy
 
-Ví dụ:
+Example:
 
 ```bash
-# Giới hạn tổng queue được tạo trong vhost:
+# Limit total queues created in the vhost:
 rabbitmqctl set_vhost_limits -p limits_lab '{"max-queues": 100}'
 
-# Một policy riêng có thể giới hạn số message giữ trong MỖI queue:
+# A separate policy can limit messages held in EACH queue:
 rabbitmqctl set_policy -p limits_lab bounded \
   '^task\.' '{"max-length": 10000, "overflow": "reject-publish"}' \
   --apply-to queues
 ```
 
-Hai cấu hình có mục đích khác nhau:
+These two settings serve different goals:
 
-- `max-queues=100` không cấm một queue nhận nhiều message.
-- `max-length=10000` không giới hạn vhost chỉ có 10.000 queue.
-- Queue TTL, message TTL, dead-lettering, quorum delivery limit cũng là những cấu hình **theo queue/message**, không phải quota số queue của user/vhost.
+- `max-queues=100` does not stop a single queue from receiving many messages.
+- `max-length=10000` does not limit the vhost to 10,000 queues.
+- Queue TTL, message TTL, dead-lettering, and quorum delivery limits are also **per-queue/message** settings, not user/vhost queue count quotas.
 
-Không dùng `overflow=drop-head` bừa bãi với sự kiện nghiệp vụ quan trọng. Thay đổi policy cần hiểu loại queue và tác động của việc vượt giới hạn.
+Never use `overflow=drop-head` carelessly for critical business events. Policy edits require understanding the queue type and overflow consequences.
 
-## 9. Cấu hình bằng RabbitMQ Management HTTP API
+## 9. Configuring via RabbitMQ Management HTTP API
 
-Khi quản lý RabbitMQ bằng automation, có thể dùng Management HTTP API. API cần `rabbitmq_management` và quyền phù hợp. Các ví dụ dùng biến môi trường cho admin credentials:
+For automated RabbitMQ management, you can use the Management HTTP API. The API requires `rabbitmq_management` and appropriate permissions. Examples use environment variables for admin credentials:
 
 ```bash
-# Thay bằng URL HTTPS của Management API thực tế và tài khoản admin.
-# Không đưa password vào Git, lịch sử shell hoặc log CI.
+# Replace with real Management API HTTPS URL and admin account.
+# Never put passwords in Git, shell history, or CI logs.
 export RABBITMQ_API='https://rabbitmq.example.internal:15671'
-# RABBITMQ_ADMIN_USER và RABBITMQ_ADMIN_PASS được cung cấp từ secret store.
+# RABBITMQ_ADMIN_USER and RABBITMQ_ADMIN_PASS come from a secret store.
 
-# Đặt user connection limit.
+# Set user connection limit.
 curl --fail-with-body -u "$RABBITMQ_ADMIN_USER:$RABBITMQ_ADMIN_PASS" \
   -H 'content-type: application/json' \
   -X PUT "$RABBITMQ_API/api/user-limits/quota_lab_user/max-connections" \
   -d '{"value":3}'
 
-# Đặt user channel limit.
+# Set user channel limit.
 curl --fail-with-body -u "$RABBITMQ_ADMIN_USER:$RABBITMQ_ADMIN_PASS" \
   -H 'content-type: application/json' \
   -X PUT "$RABBITMQ_API/api/user-limits/quota_lab_user/max-channels" \
   -d '{"value":8}'
 
-# Đặt vhost queue limit.
+# Set vhost queue limit.
 curl --fail-with-body -u "$RABBITMQ_ADMIN_USER:$RABBITMQ_ADMIN_PASS" \
   -H 'content-type: application/json' \
   -X PUT "$RABBITMQ_API/api/vhost-limits/limits_lab/max-queues" \
   -d '{"value":2}'
 ```
 
-### Đọc và gỡ cấu hình qua HTTP API
+### Reading and Clearing Limits via HTTP API
 
 ```bash
-# Đọc tất cả limit của user/vhost:
+# Read all user/vhost limits:
 curl --fail -u "$RABBITMQ_ADMIN_USER:$RABBITMQ_ADMIN_PASS" \
   "$RABBITMQ_API/api/user-limits/quota_lab_user"
 
 curl --fail -u "$RABBITMQ_ADMIN_USER:$RABBITMQ_ADMIN_PASS" \
   "$RABBITMQ_API/api/vhost-limits/limits_lab"
 
-# Gỡ hai limit đã thử:
+# Clear two tested limits:
 curl --fail -u "$RABBITMQ_ADMIN_USER:$RABBITMQ_ADMIN_PASS" \
   -X DELETE "$RABBITMQ_API/api/user-limits/quota_lab_user/max-channels"
 
@@ -328,75 +328,75 @@ curl --fail -u "$RABBITMQ_ADMIN_USER:$RABBITMQ_ADMIN_PASS" \
   -X DELETE "$RABBITMQ_API/api/vhost-limits/limits_lab/max-queues"
 ```
 
-Nếu vhost là tên đặc biệt như `/`, trong HTTP API phải **URL-encode** thành `%2F`, ví dụ `GET /api/vhost-limits/%2F`. Mặt khác, lệnh `rabbitmqctl -p /` dùng vhost name trực tiếp trong shell.
+If a vhost has a special name such as `/`, it must be **URL-encoded** as `%2F` in the HTTP API, e.g., `GET /api/vhost-limits/%2F`. By contrast, `rabbitmqctl -p /` takes the vhost name directly in the shell.
 
-**Tránh lưu admin password trong shell history:** Ví dụ `curl -u` với chuỗi user/password mở rộng có thể lộ thông tin qua danh sách tiến trình trên một số môi trường. Trên production, dùng secret file/config được cấp quyền chặt, short-lived credentials hoặc cơ chế xác thực an toàn phù hợp, hạn chế `-v`/debug output. Chỉ gọi API qua TLS tin cậy.
+**Avoid keeping admin passwords in shell history:** `curl -u` with expanded credentials can also expose secrets in process lists on some systems. In production, use tightly permissioned secret files/configs, short-lived credentials, or appropriate secure authentication, avoiding `-v`/debug output. Call APIs only over trusted TLS.
 
-### 9.1. Linux/Bash và Windows quoting
+### 9.1. Linux/Bash and Windows Quoting
 
-Khi chạy `rabbitmqctl` trực tiếp, JSON cần đi qua shell mà không bị hỏng dấu nháy. Ví dụ trên **Bash**:
+When invoking `rabbitmqctl` directly, JSON must survive shell quoting intact. In **Bash**:
 
 ```bash
 rabbitmqctl set_user_limits quota_lab_user \
   '{"max-connections": 3, "max-channels": 8}'
 ```
 
-Với `rabbitmqctl.bat` được gọi từ **Windows PowerShell**, tài liệu RabbitMQ minh họa cách escape JSON theo cú pháp Windows:
+For `rabbitmqctl.bat` called from **Windows PowerShell**, RabbitMQ docs illustrate Windows JSON escaping:
 
 ```powershell
 rabbitmqctl.bat set_user_limits quota_lab_user "{""max-connections"": 3, ""max-channels"": 8}"
 rabbitmqctl.bat set_vhost_limits -p limits_lab "{""max-connections"": 2, ""max-queues"": 2}"
 ```
 
-Việc truyền JSON từ PowerShell qua chương trình `.bat` có thể khác khi đi qua `cmd.exe` hoặc các phiên bản PowerShell; nếu lỗi parse JSON, dùng công cụ `rabbitmqadmin` hay HTTP API để tách khỏi quoting của shell. **Luôn đọc lại limit sau mỗi thao tác.**
+Passing JSON from PowerShell to `.bat` can behave differently across `cmd.exe` or PowerShell versions; if JSON parsing fails, use `rabbitmqadmin` or the HTTP API to bypass shell quoting. **Always read limits back after every change.**
 
-## 10. Kiểm tra quota bằng lệnh quan sát broker
+## 10. Inspecting Quotas via Broker Observation Commands
 
-Trước khi viết test Java, lấy ảnh chụp trạng thái hiện có trên broker lab:
+Before writing Java tests, capture a snapshot of current state on the lab broker:
 
 ```bash
-# Cấu hình giới hạn:
+# Limit configurations:
 rabbitmqctl list_user_limits quota_lab_user
 rabbitmqctl list_vhost_limits -p limits_lab
 
-# Các connection đang mở và số channel trên mỗi connection:
+# Open connections and channel counts per connection:
 rabbitmqctl list_connections name user vhost channels channel_max
 
-# Channel đang mở: chủ sở hữu, vhost và connection:
+# Open channels: owner, vhost, and connection:
 rabbitmqctl list_channels name user vhost connection
 
-# Các queue của vhost test:
+# Queues in the test vhost:
 rabbitmqctl list_queues -p limits_lab name durable
 
-# Quyền cho vhost test:
+# Permissions for the test vhost:
 rabbitmqctl list_permissions -p limits_lab
 ```
 
-Quan sát trên **RabbitMQ Management UI**:
+Observe in the **RabbitMQ Management UI**:
 
-- **Connections**: xem user, vhost, client name, state và channel count; tìm connection churn/leak.
-- **Channels**: xem số channel, user và consumer/publisher liên quan; phát hiện channel mở liên tục.
-- **Queues and Streams**: xem số queue, queue type và những queue bị quên dọn.
-- **Overview/metrics**: tổng connections/channels/queues, áp lực tài nguyên, file descriptors và resource alarms.
+- **Connections**: inspect user, vhost, client name, state, and channel count; spot connection churn/leaks.
+- **Channels**: inspect channel count, user, and associated consumers/publishers; detect continuously opening channels.
+- **Queues and Streams**: inspect queue count, queue types, and forgotten temporary queues.
+- **Overview/metrics**: total connections/channels/queues, resource pressure, file descriptors, and resource alarms.
 
-**Không dựa vào phép đếm một node khi quota tổng cần đánh giá trên cluster.** Có thể ứng dụng mở connection vào nhiều node. Kết hợp management metrics và CLI theo phạm vi đúng; kiểm tra version broker và sự khác nhau giữa global/per-node columns.
+**Do not rely on single-node counts when quotas apply across a cluster.** Applications may open connections to multiple nodes. Combine management metrics and CLI at the right scope; verify broker version and differences between global and per-node columns.
 
-### 10.1. Vì sao không có một chỉ số duy nhất báo \"quota sắp đầy\"?
+### 10.1. Why Is There No Single Metric Saying "Quota Almost Full"?
 
-Ví dụ user còn 2/3 connection, nhưng vhost đã 2/2 connection; user vẫn bị từ chối mở connection vào vhost đó. Ngược lại, số connection trên vhost còn rất ít nhưng node đã chạm `max_connections`. Do đó, dashboard cần so **current usage với limit ở từng phạm vi**.
+For instance, a user might be at 2/3 connections while the vhost is already at 2/2 connections; the user will still be blocked from opening a connection to that vhost. Conversely, vhost connections may be low while the node has hit `max_connections`. Therefore, dashboards must compare **current usage against limits at every scope**.
 
-Một số giới hạn chỉ chi phối hành động mở mới; giảm quota trên hệ thống đang hoạt động không nên bị coi là lệnh tự động thu hồi connection/queue đã tồn tại. Khi cần giảm tải hiện có, thực hiện quy trình riêng và xác nhận tác động trước khi đóng client hoặc xóa tài nguyên.
+Some limits govern only new creations; lowering a quota on a running system should not be expected to automatically terminate existing connections or delete existing queues. To reduce active usage, follow an explicit operational procedure and confirm impact before closing clients or deleting resources.
 
-## 11. Sizing quota theo cấu hình ứng dụng
+## 11. Sizing Quotas Based on Application Configuration
 
-Giả sử một Spring Boot service chạy **4 replica** và mỗi replica:
+Suppose a Spring Boot service runs **4 replicas**, and each replica:
 
-- Có một connection chính phục vụ listener và publisher.
-- Có thể mở thêm một publisher connection riêng nếu bật tính năng tách producer khỏi consumer.
-- Có 6 consumer đồng thời ở peak.
-- Có thêm các channel publish, publisher confirm, RPC hoặc topology operations.
+- Maintains one primary connection serving listeners and publishers.
+- May open a separate publisher connection if producer/consumer connection separation is enabled.
+- Runs 6 concurrent consumers at peak.
+- Uses additional channels for publishing, publisher confirms, RPC, or topology operations.
 
-Ước lượng ban đầu:
+Initial budget estimate:
 
 ```text
 connection_budget ≈ replicas × connections_per_replica + headroom
@@ -409,24 +409,24 @@ queue_budget(vhost) =
   business_queues + DLQs + retry_queues + temporary_queues + headroom
 ```
 
-Các công thức chỉ là **cách lập ngân sách**, không phải cam kết đúng số connection/channel do framework mở. Ví dụ minh họa:
+These formulas are **budgeting estimates**, not guarantees of exact connection/channel counts opened by a framework. Illustrative example:
 
-| Thành phần | Ước lượng |
+| Component | Estimate |
 | --- | ---: |
-| Replica | 4 |
-| Connection/replica | 2 |
-| Tổng connection cơ bản | 8 |
+| Replicas | 4 |
+| Connections/replica | 2 |
+| Baseline total connections | 8 |
 | Consumer channels/replica | 6 |
 | Publisher/other channels/replica | 5 |
-| Tổng channel cơ bản | 44 |
-| Headroom channel ví dụ | 30% |
-| Ngân sách channel sơ bộ | Khoảng 58 |
+| Baseline total channels | 44 |
+| Example channel headroom | 30% |
+| Preliminary channel budget | Around 58 |
 
-Nếu có nhiều service **dùng chung user**, `max-channels` của user phải tính cả các service khác. Nếu nhiều user **dùng chung vhost**, `max-connections`/`max-queues` của vhost phải tính cả chúng. Đặt quota vừa đủ cho peak hợp lý, lưu headroom cho rolling deployment, scale-out, reconnect storms và thao tác bảo trì.
+If multiple services **share a user**, user `max-channels` must sum across all of them. If multiple users **share a vhost**, vhost `max-connections`/`max-queues` must include all of them. Size quotas for reasonable peaks with headroom for rolling deployments, scale-outs, reconnect storms, and maintenance.
 
-### 11.1. Spring AMQP `CachingConnectionFactory` ảnh hưởng quota thế nào?
+### 11.1. How Spring AMQP `CachingConnectionFactory` Affects Quotas
 
-Khi dùng Spring Boot starter AMQP, `CachingConnectionFactory` tái sử dụng connection và channel:
+With the Spring Boot AMQP starter, `CachingConnectionFactory` reuses connections and channels:
 
 ```yaml
 spring:
@@ -434,7 +434,7 @@ spring:
     host: rabbitmq.internal
     port: 5672
     virtual-host: limits_lab
-    # username/password đưa qua secret/env, không hard-code trong Git.
+    # Supply username/password via secret/env; never hard-code in Git.
     cache:
       connection:
         mode: channel
@@ -448,66 +448,66 @@ spring:
         prefetch: 20
 ```
 
-Hai điểm quan trọng:
+Two critical points:
 
-1. Với `channelCheckoutTimeout=0` (mặc định phổ biến), `channelCacheSize` **chỉ giới hạn số channel rảnh được cache**, không phải giới hạn cứng số channel đang hoạt động. Nếu tải tăng, Spring có thể mở nhiều channel hơn cache size trước khi broker chặn.
-2. Khi `channelCheckoutTimeout > 0`, `channelCacheSize` trở thành giới hạn số channel được cấp **trên một connection**; khi hết channel, thread có thể chờ rồi gặp `AmqpTimeoutException`. Đây là giới hạn ở phía application, **không thay quota broker**.
+1. With `channelCheckoutTimeout=0` (a common default), `channelCacheSize` **only limits the number of idle cached channels**, not a hard cap on active open channels. Under load spikes, Spring can open more channels than cache size until the broker blocks it.
+2. When `channelCheckoutTimeout > 0`, `channelCacheSize` becomes a limit on channels leased **per connection**; once exhausted, threads wait and may hit `AmqpTimeoutException`. This is an application-side limit, **not a replacement for broker quotas**.
 
-Tùy cấu hình, `RabbitTemplate` có thể dùng publisher connection riêng và `@RabbitListener` giữ channel trong thời gian dài. Nếu user `max-channels=8` nhưng có 6 listener consumer và nhiều publisher đồng thời, rất dễ chạm quota; cần đo trực tiếp channel count. Quota broker thấp không sửa channel leak, và cache size cao không có quyền vượt quota broker.
+Depending on configuration, `RabbitTemplate` may use a separate publisher connection while `@RabbitListener` holds channels long-term. If user `max-channels=8` while running 6 listener consumers plus concurrent publishers, quota exhaustion is easy; measure open channel counts directly. Low broker quotas do not fix channel leaks, and a large cache size does not grant permission to exceed broker quotas.
 
-### 11.2. Quy hoạch số queue theo topology
+### 11.2. Planning Queue Counts by Topology
 
-Đừng chỉ đếm queue nghiệp vụ chính:
+Do not count only main business queues:
 
-- Mỗi consumer group nhận bản sự kiện độc lập thường cần queue riêng.
-- Retry queue, delayed queue và DLQ cũng chiếm ngân sách queue của vhost.
-- RPC callback queue tạo động có thể làm tăng queue count nhanh.
-- Quorum queue có replicated data và yêu cầu CPU/disk lớn hơn một queue classic đơn giản; **đếm số queue thôi chưa đủ để tính tài nguyên node**.
-- Đừng tạo queue mới cho mỗi customer/request nếu có thể dùng routing key/headers và queue ổn định.
+- Each consumer group receiving an independent copy of events generally needs its own queue.
+- Retry queues, delayed queues, and DLQs also consume the vhost's queue budget.
+- Dynamically created RPC callback queues can spike queue counts quickly.
+- Quorum queues replicate data and require more CPU/disk than simple classic queues; **counting queues alone is insufficient for node capacity planning**.
+- Never create a new queue per customer/request when routing keys/headers and stable queues suffice.
 
-Nếu ứng dụng cần 50 queue nghiệp vụ, 50 DLQ, 50 retry queue và 10 queue phụ trợ, vhost `max-queues=100` sẽ không đủ dù số queue nghiệp vụ chính chỉ là 50.
+If an app needs 50 business queues, 50 DLQs, 50 retry queues, and 10 auxiliary queues, `max-queues=100` will fail even though there are only 50 main business queues.
 
-## 12. Khi vượt quota, client và broker phản ứng thế nào?
+## 12. How Clients and the Broker React When Quotas Are Exceeded
 
-Không phải mọi quota phát sinh cùng một kiểu exception. Một số lỗi xảy ra trong quá trình **thiết lập connection**, một số lỗi khi **mở channel**, một số lỗi khi **declare queue**. Một thao tác có thể gây lỗi AMQP bất đồng bộ và channel/connection chỉ báo đóng sau đó.
+Not every quota triggers the same exception type. Some fail during **connection establishment**, some when **opening a channel**, and some when **declaring a queue**. An operation can trigger an asynchronous AMQP error so the channel/connection reports closure slightly later.
 
-| Hành động vượt ngưỡng | Mức giới hạn | Biểu hiện thường gặp | Điều cần làm |
+| Over-Limit Action | Limit Tier | Typical Symptom | Action Needed |
 | --- | --- | --- | --- |
-| Mở connection thứ 4 của user giới hạn 3 | User `max-connections` | Connection setup thất bại hoặc bị broker từ chối | Kiểm tra user, vhost, quota, số connection thật |
-| Mở connection thứ 3 vào vhost giới hạn 2 | Vhost `max-connections` | Connection bị từ chối dù user vẫn còn quota | Đếm connection của **tất cả user** trong vhost |
-| Mở thêm channel khi user đã đủ `max-channels` | User `max-channels` | Broker từ chối channel mới/đóng connection hoặc channel theo semantics/version | Kiểm tra channel count qua tất cả connection user |
-| Mở channel vượt trần negotiated `channel_max` | Per-connection | Protocol-level exception, có thể đóng connection | Giảm channel pool/concurrency hoặc điều chỉnh trần có kiểm soát |
-| Khai báo queue thứ 3 khi vhost `max-queues=2` | Vhost `max-queues` | Queue declaration bị từ chối, có thể gây đóng channel | Không retry vô hạn; điều tra queue đang có và quota |
-| Node chạm số connection/channel toàn node | Node limit | Client thất bại dù quota user/vhost còn | Xem tình trạng toàn node/cluster, tránh tăng quota chỉ của user |
+| Opening 4th connection for user capped at 3 | User `max-connections` | Connection setup fails or rejected by broker | Check user, vhost, quota, and actual connections |
+| Opening 3rd connection into vhost capped at 2 | Vhost `max-connections` | Connection rejected even though user has quota left | Count connections from **all users** in that vhost |
+| Opening another channel when user is at `max-channels` | User `max-channels` | Broker rejects new channel or closes channel/connection per version semantics | Check channel count across all user connections |
+| Opening channel above negotiated `channel_max` | Per-connection | Protocol-level exception, may close connection | Reduce channel pool/concurrency or raise cap cleanly |
+| Declaring 3rd queue when vhost `max-queues=2` | Vhost `max-queues` | Queue declaration rejected, may close channel | Do not retry infinitely; inspect existing queues and quota |
+| Node hits node-wide connection/channel cap | Node limit | Clients fail even with user/vhost quota remaining | Check node/cluster status instead of raising just user quota |
 
-**Không cố định một mã lỗi AMQP/Java exception duy nhất cho mọi giới hạn và mọi bản RabbitMQ.** Ví dụ Java Client có thể nhận `IOException`, `ShutdownSignalException` hoặc callback shutdown sau khi broker gửi lỗi; Spring AMQP có thể bọc lỗi trong `AmqpIOException`/`AmqpConnectException`. Dựa vào **broker log**, shutdown reason và loại thao tác vừa thực hiện để xác định chính xác.
+**Do not hard-code expectations for a single AMQP/Java exception across all limits and RabbitMQ versions.** The Java Client may receive `IOException`, `ShutdownSignalException`, or a shutdown callback after a broker error; Spring AMQP may wrap errors in `AmqpIOException`/`AmqpConnectException`. Rely on **broker logs**, shutdown reasons, and the exact operation attempted to diagnose accurately.
 
-### 12.1. Connection quota và reconnect storm
+### 12.1. Connection Quotas and Reconnect Storms
 
-Khi nhiều replica mất connection cùng lúc, ứng dụng thường cố reconnect. Nếu quota user/vhost thấp hơn số connection mà các replica cần sau khi recover, một số replica có thể thất bại liên tục. Dùng **retry có giới hạn/backoff + jitter**, giữ connection lâu dài, giảm connection churn; đừng chỉ giảm thời gian reconnect xuống vài mili-giây.
+When multiple replicas lose connections simultaneously, apps try to reconnect. If user/vhost quotas are tighter than the connections needed once replicas recover, some replicas fail repeatedly. Use **bounded retries with backoff + jitter**, maintain long-lived connections, and minimize connection churn—never just shrink reconnect intervals to a few milliseconds.
 
-Quotas giúp chặn bùng nổ tài nguyên, nhưng đặt thấp quá có thể tạo lỗi tự gây ra khi rolling deployment hoặc failover. Cần quan sát số replica cũ và mới cùng tồn tại trong giai đoạn rollout.
+Quotas prevent resource explosions, yet setting them too tight can trigger self-inflicted outages during rolling deployments or failovers. Account for old and new replicas coexisting during rollouts.
 
-### 12.2. Channel quota và channel lifecycle
+### 12.2. Channel Quotas and Channel Lifecycle
 
-Nếu ứng dụng mở channel mỗi khi publish rồi quên đóng, chỉ tăng `max-channels` sẽ **trì hoãn** lỗi chứ không khắc phục leak. Nên:
+If an application opens a channel per publish and forgets to close it, raising `max-channels` merely **delays** failure instead of fixing the leak. Best practices:
 
-- Tái sử dụng một connection lâu dài thay vì tạo connection trên mỗi message.
-- Dùng channel có vòng đời rõ ràng, mỗi thread hoặc công việc đồng thời không chia sẻ native `Channel` bừa bãi.
-- Với Spring AMQP, để `RabbitTemplate` và listener container quản lý channel; không tự đóng channel do container sở hữu.
-- Theo dõi **channel open/close rate**, số channel rảnh/bận và shutdown logs.
+- Reuse a long-lived connection rather than creating a connection per message.
+- Manage channel lifecycles clearly, and never share a native `Channel` carelessly across concurrent threads.
+- With Spring AMQP, let `RabbitTemplate` and listener containers manage channels; never manually close container-owned channels.
+- Monitor **channel open/close rates**, idle/busy channel counts, and shutdown logs.
 
-### 12.3. Queue quota và topology declaration
+### 12.3. Queue Quotas and Topology Declaration
 
-`RabbitAdmin` của Spring Boot có thể tự declare exchange, queue và binding lúc kết nối. Nếu vhost quota đã đủ, quá trình declare có thể thất bại khiến application không hoạt động như kỳ vọng dù connection đã được thiết lập.
+Spring Boot's `RabbitAdmin` may auto-declare exchanges, queues, and bindings on connect. If the vhost queue quota is full, declaration fails and leaves the application unable to function properly even though the connection succeeded.
 
-Kiểm tra tên queue, queue type, số queue hiện có, quyền configure và trạng thái vhost. Đừng tạo vòng lặp bootstrap liên tục, đừng xóa queue production chứa dữ liệu để vượt qua quota. Nếu cần tăng `max-queues`, phải kiểm tra memory/disk/cluster capacity và lý do xuất hiện số queue bất thường.
+Verify queue names, queue types, current queue count, `configure` permissions, and vhost state. Avoid infinite bootstrap retry loops and never delete production queues holding data to bypass quotas. Before raising `max-queues`, check memory/disk/cluster capacity and investigate why queue counts grew unusually.
 
-## 13. Java Client: kiểm chứng quota với hai connection
+## 13. Java Client: Verifying Quotas with Two Connections
 
-Đoạn code sau chỉ dùng RabbitMQ Java Client, không yêu cầu Spring. Nó chứng minh rằng cùng một user có thể mở nhiều channel trên các connection khác nhau, và lỗi có thể xảy ra khi yêu cầu vượt giới hạn.
+The snippet below uses only the RabbitMQ Java Client, without Spring. It proves that one user can open channels across multiple connections and that exceeding limits triggers failures.
 
-**Điều kiện:** Tạo sẵn vhost/user lab; user có `max-connections=3`, `max-channels=8`; vhost có `max-connections=2` và broker cho phép ít nhất 4 channel/connection. Các test queue ở phần sau là kịch bản độc lập.
+**Prerequisites:** Prepare the lab vhost/user; user has `max-connections=3`, `max-channels=8`; vhost has `max-connections=2` and the broker allows at least 4 channels/connection. Queue tests later are separate scenarios.
 
 ```java
 import com.rabbitmq.client.Channel;
@@ -520,9 +520,9 @@ import java.util.List;
 public final class QuotaChannelProbe {
 
     public static void main(String[] args) throws Exception {
-        // Ví dụ URI: amqp://quota_lab_user:<password>@localhost:5672/limits_lab
-        // Đặt LAB_AMQP_URI trong môi trường test/secret store;
-        // không đưa credential thực vào source.
+        // Example URI: amqp://quota_lab_user:<password>@localhost:5672/limits_lab
+        // Set LAB_AMQP_URI in test environment/secret store;
+        // never put real credentials into source.
         String uri = System.getenv("LAB_AMQP_URI");
         if (uri == null || uri.isBlank()) {
             throw new IllegalArgumentException("LAB_AMQP_URI is required");
@@ -540,7 +540,7 @@ public final class QuotaChannelProbe {
             connection2.addShutdownListener(
                     reason -> System.err.println("conn2 shutdown: " + reason));
 
-            // 4 channel trên connection thứ nhất.
+            // 4 channels on the first connection.
             for (int i = 0; i < 4; i++) {
                 Channel ch = connection1.createChannel();
                 if (ch == null) {
@@ -549,7 +549,7 @@ public final class QuotaChannelProbe {
                 opened.add(ch);
             }
 
-            // 4 channel trên connection thứ hai -> tổng 8 channel user.
+            // 4 channels on the second connection -> 8 user channels total.
             for (int i = 0; i < 4; i++) {
                 Channel ch = connection2.createChannel();
                 if (ch == null) {
@@ -560,7 +560,7 @@ public final class QuotaChannelProbe {
 
             System.out.println("Requested 8 channels across 2 connections");
 
-            // Vượt quota user; kết quả lỗi có thể bất đồng bộ.
+            // Exceed user quota; error outcome may be asynchronous.
             try {
                 Channel extra = connection2.createChannel();
                 if (extra == null) {
@@ -575,23 +575,23 @@ public final class QuotaChannelProbe {
                         expectedInQuotaLab.getClass().getSimpleName());
             }
 
-            // Giữ tài nguyên đang mở khi quan sát trong debugger/log.
-            // Không dựa vào việc catch exception là assertion duy nhất.
+            // Keep resources open while observing in debugger/logs.
+            // Do not rely solely on catching an exception as the only assertion.
         }
     }
 }
 ```
 
-**Lưu ý:** `createChannel()` có thể trở về trong khi broker chưa gửi lỗi bất đồng bộ; đừng test bằng một `assertThrows(...)` duy nhất. Hãy kiểm tra channel có được broker chấp nhận, callback shutdown, logs, `rabbitmqctl list_channels` và số connection trước/sau. Nếu lỗi broker khiến connection bị đóng, `try-with-resources` vẫn giúp release tài nguyên.
+**Note:** `createChannel()` may return before the broker delivers an asynchronous error; do not test with only a single `assertThrows(...)`. Check whether the broker accepted the channel, shutdown listeners, logs, `rabbitmqctl list_channels`, and before/after connection counts. Even if a broker error closes the connection, `try-with-resources` ensures resources are released.
 
-Không dùng cùng `Channel` từ nhiều worker thread để cố tạo race; mục tiêu lab là đếm quota, không kiểm thử thread safety.
+Do not use the same `Channel` from multiple worker threads to create races; the goal of this lab is counting quotas, not testing thread safety.
 
-### 13.1. Kiểm thử vhost connection quota riêng
+### 13.1. Testing Vhost Connection Quota Separately
 
-Khi đã mở **hai connection** `connection1` và `connection2` vào `limits_lab`, mở connection thứ ba vào cùng vhost bằng cùng user hoặc một user khác được phép:
+While `connection1` and `connection2` are open to `limits_lab`, open a third connection to the same vhost with the same user or another authorized user:
 
 ```java
-// Thêm vào khi hai connection trước vẫn đang mở.
+// Add while the two previous connections are still open.
 try (Connection third = factory.newConnection("quota-probe-3")) {
     System.out.println("Third connection open attempt; inspect status");
 } catch (Exception expectedInQuotaLab) {
@@ -600,33 +600,33 @@ try (Connection third = factory.newConnection("quota-probe-3")) {
 }
 ```
 
-Do vhost đã đủ `max-connections=2`, lần kết nối thứ ba **không được phép hoạt động như một connection bình thường** theo quota đã cấu hình. Nếu test không thấy lỗi, kiểm tra vhost trong URI, trạng thái hiện tại của hai connection, connection có bị broker đóng trước đó không, và liệu quota đã được áp dụng đúng chưa.
+Because the vhost already has `max-connections=2`, the third connection **is not permitted to operate normally** under the configured quota. If the test shows no error, verify the vhost in the URI, confirm the first two connections are actually open (not already closed by the broker), and check that the quota was applied.
 
-Trong các bài lab, nên dùng một trường hợp **mỗi lần chỉ đổi một giới hạn**, để tránh kết luận sai rằng user quota chặn khi thực ra vhost quota đã đạt.
+In labs, change **only one limit per test case**, avoiding false conclusions that a user quota blocked you when the vhost quota was actually reached.
 
-## 14. Thực hành: kiểm chứng từng quota một cách có kiểm soát
+## 14. Practice: Verifying Each Quota in a Controlled Way
 
-### Chuẩn bị
+### Preparation
 
-1. Dùng broker test có `rabbitmq_management` hoặc chạy RabbitMQ container riêng; không thao tác cluster production.
-2. Tạo `limits_lab` và user `quota_lab_user`, cấp quyền đúng vhost.
-3. Đọc tất cả limit đang có bằng `list_user_limits`/`list_vhost_limits`.
-4. Bảo đảm vhost test **chưa chứa queue dữ liệu quan trọng**. Không đặt limit thấp trong vhost chia sẻ.
-5. Giữ một phiên CLI admin sẵn sàng gỡ quota, để không bị khóa đường ứng dụng test.
+1. Use a test broker with `rabbitmq_management` or run a standalone RabbitMQ container; never touch production clusters.
+2. Create `limits_lab` and user `quota_lab_user`, granting permissions on the exact vhost.
+3. Read all existing limits via `list_user_limits`/`list_vhost_limits`.
+4. Ensure the test vhost **contains no important data queues**. Never set tight limits in a shared vhost.
+5. Keep an admin CLI session ready to clear quotas so test apps aren't locked out.
 
-### Lab A — giới hạn connection của user
+### Lab A — User Connection Limit
 
 ```bash
-# Trên broker test:
+# On test broker:
 rabbitmqctl set_user_limits quota_lab_user \
   '{"max-connections": 2, "max-channels": 16}'
 rabbitmqctl set_vhost_limits -p limits_lab \
   '{"max-connections": 10, "max-queues": 20}'
 ```
 
-Mở connection 1, 2, 3 bằng user lab tới `limits_lab`. **Kỳ vọng:** Hai connection đầu được chấp nhận nếu không có limit khác cản trở; connection thứ ba bị từ chối. Đóng connection thứ nhất rồi thử lại: một slot có thể được dùng lại. Nếu vẫn lỗi, xem broker log, thời gian giải phóng connection và limit khác.
+Open connections 1, 2, and 3 using the lab user to `limits_lab`. **Expected:** First two succeed if no other limit interferes; third is rejected. Close the first connection and retry: a slot should become available. If it still fails, check broker logs, connection cleanup delay, and other limits.
 
-### Lab B — giới hạn connection của vhost
+### Lab B — Vhost Connection Limit
 
 ```bash
 rabbitmqctl set_user_limits quota_lab_user \
@@ -635,9 +635,9 @@ rabbitmqctl set_vhost_limits -p limits_lab \
   '{"max-connections": 2, "max-queues": 20}'
 ```
 
-Mở hai connection vào `limits_lab`. Dùng user **khác** có quyền trên cùng vhost thử connection thứ ba: **vẫn bị chặn**, chứng minh quota **cộng tất cả user của vhost**. Nếu không có user thứ hai, có thể dùng cùng user để kiểm tra ngưỡng, nhưng sẽ kém rõ việc quota là per-vhost.
+Open two connections into `limits_lab`. Using a **different** authorized user on the same vhost, try a third connection: **still blocked**, proving the quota **sums across all users in the vhost**. If you lack a second user, you can test with the same user, though that less clearly demonstrates per-vhost scope.
 
-### Lab C — giới hạn channel của user
+### Lab C — User Channel Limit
 
 ```bash
 rabbitmqctl set_user_limits quota_lab_user \
@@ -646,179 +646,179 @@ rabbitmqctl set_vhost_limits -p limits_lab \
   '{"max-connections": 2, "max-queues": 20}'
 ```
 
-Chạy `QuotaChannelProbe`: hai connection, bốn channel mỗi connection; thử mở channel thứ chín. Quan sát từ Management UI hoặc `rabbitmqctl list_channels name user vhost connection`. Để kiểm tra riêng trần per-connection, đặt thêm `max_channels_per_connection` nhỏ trong broker lab **sau khi cân nhắc restart**, rồi kiểm tra lỗi khác về negotiated channel max.
+Run `QuotaChannelProbe`: two connections, four channels each; attempt opening a ninth channel. Observe via Management UI or `rabbitmqctl list_channels name user vhost connection`. To separately test the per-connection cap, set a small `max_channels_per_connection` on the lab broker **after accounting for a restart**, and observe the distinct error for negotiated channel max.
 
-### Lab D — giới hạn số queue của vhost
+### Lab D — Vhost Queue Count Limit
 
 ```bash
-# Đóng các connection/channel của lab A-C trước khi kiểm thử queue.
+# Close connections/channels from labs A–C before testing queues.
 rabbitmqctl set_user_limits quota_lab_user \
   '{"max-connections": 5, "max-channels": 32}'
 rabbitmqctl set_vhost_limits -p limits_lab \
   '{"max-connections": 5, "max-queues": 2}'
 
-# Đảm bảo vhost hiện có ít hơn 2 queue.
+# Ensure the vhost currently has fewer than 2 queues.
 rabbitmqctl list_queues -p limits_lab name durable
 ```
 
-Với một Java `Channel` trên **connection lab**, thử lần lượt:
+With a Java `Channel` over the **lab connection**, try in order:
 
 ```java
 channel.queueDeclare("lab.quota.q1", false, false, false, null);
 channel.queueDeclare("lab.quota.q2", false, false, false, null);
 
-// Kỳ vọng từ chối khi đã có đủ hai queue:
+// Expected rejection once two queues already exist:
 channel.queueDeclare("lab.quota.q3", false, false, false, null);
 ```
 
-Nếu queue thứ ba bị từ chối và broker đóng channel, **không tiếp tục dùng channel đã đóng** để xóa queue. Tạo channel mới sau khi xác nhận connection còn hợp lệ, hoặc sử dụng Management UI/CLI có quyền để dọn **chính hai queue lab**. Đừng xóa queue thật của ứng dụng khác.
+If the third queue is rejected and the broker closes the channel, **do not reuse that closed channel** to delete queues. Open a new channel after verifying the connection is valid, or use the Management UI/CLI with admin permissions to clean up **only those two lab queues**. Never delete queues belonging to other applications.
 
-**Kỳ vọng:** `max-queues=2` chặn việc **tạo queue mới**, không chặn publish tới `lab.quota.q1` đã tồn tại. Lệnh declare cùng tên queue đã tồn tại, với thuộc tính trùng khớp, là trường hợp **không tạo queue mới**; nhưng nếu thuộc tính khác, sẽ có lỗi `PRECONDITION_FAILED` độc lập với quota.
+**Expected:** `max-queues=2` blocks **creating new queues**, not publishing to existing `lab.quota.q1`. Declaring an existing queue name with matching properties **does not create a new queue**; if properties differ, `PRECONDITION_FAILED` occurs independently of quotas.
 
-### Lab E — gỡ quota, phục hồi
+### Lab E — Clear Quotas and Recover
 
 ```bash
-# User lab:
+# Lab user:
 rabbitmqctl clear_user_limits quota_lab_user all
 
-# Bỏ các giới hạn vhost lab:
+# Clear lab vhost limits:
 rabbitmqctl clear_vhost_limits -p limits_lab
 
-# Kiểm tra đã gỡ giới hạn:
+# Verify limits are removed:
 rabbitmqctl list_user_limits quota_lab_user
 rabbitmqctl list_vhost_limits -p limits_lab
 ```
 
-Lệnh `clear_vhost_limits -p limits_lab` theo tài liệu CLI RabbitMQ hiện hành gỡ cấu hình giới hạn của vhost đó. Việc dọn user/vhost lab là thao tác khác và có thể làm mất tài nguyên thử nghiệm; **chỉ xóa khi chắc chắn không chứa dữ liệu cần giữ**.
+`clear_vhost_limits -p limits_lab` clears the vhost's limit configuration per current RabbitMQ CLI docs. Deleting the lab user/vhost is a separate action that deletes test resources; **only delete when certain no data needs to be kept**.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- Có ảnh/chứng cứ thực tế về user quota connection và channel.
-- Có bằng chứng vhost quota connection áp dụng cho **mọi user**.
-- Có bằng chứng vhost `max-queues` chặn queue mới, không đồng nghĩa chặn message mới vào queue cũ.
-- Đã đọc lại quota và ghi nhận hướng khôi phục; lab không để lại resource leak.
-- Giải thích được lỗi nào đến từ quyền, lỗi nào đến từ quota, và lỗi nào đến từ negotiated channel max.
+- Actual evidence/screenshots of user connection and channel quotas.
+- Evidence that vhost connection quota applies across **all users**.
+- Evidence that vhost `max-queues` blocks new queues without blocking new messages to existing queues.
+- Read back quotas and documented recovery steps; no resource leaks left in lab.
+- Can explain which errors stem from permissions, which from quotas, and which from negotiated channel max.
 
-## 15. Troubleshooting: phân biệt quota, permissions và sự cố khác
+## 15. Troubleshooting: Distinguishing Quotas, Permissions, and Other Failures
 
-Khi ứng dụng báo lỗi kết nối hoặc channel, không nên ngay lập tức nới tất cả quota. Các trường hợp dưới đây có nguyên nhân khác nhau:
+When an app reports connection or channel errors, never immediately raise all quotas. These cases have different root causes:
 
-| Triệu chứng | Có thể do | Nên kiểm tra |
+| Symptom | Possible Cause | What to Check |
 | --- | --- | --- |
-| `ACCESS_REFUSED` khi mở vhost/queue | User không đủ quyền, vhost sai, credentials sai | `list_permissions -p ...`, auth logs, vhost trong URI |
-| Mở connection mới thất bại nhưng connection cũ vẫn chạy | User/vhost/node connection limit hoặc network | `list_user_limits`, `list_vhost_limits`, `list_connections`, broker logs |
-| User A không mở được connection vào vhost X, vhost Y vẫn vào được | Vhost X đã chạm connection quota | Tổng connection **tất cả user** vào X |
-| Mở channel mới thất bại trên một connection | Negotiated channel max hoặc quota user/node | `list_connections ... channels channel_max` và `list_channels` |
-| Kết nối bị đóng sau lỗi channel max | Trần channel per-connection bị vượt | Negotiated `channel_max`, cách mở channel, broker logs |
-| `queueDeclare` thứ N bị từ chối | Vhost `max-queues` hoặc quyền configure | `list_vhost_limits`, danh sách queue, shutdown reason |
-| `queueDeclare` bị `406 PRECONDITION_FAILED` | Queue đã tồn tại nhưng arguments/durable/type không tương thích | Thuộc tính queue thực tế; không đổ lỗi cho quota |
-| Có nhiều queue `amq.gen-...` | Ứng dụng tạo queue tạm; RPC callback hoặc subscriber lifecycle | Ai sở hữu connection, exclusive/auto-delete, cần Direct Reply-To không |
-| Channel count tăng khi Spring listener scale | Consumer concurrency/publisher parallelism tăng | `@RabbitListener` config, `CachingConnectionFactory` metrics |
-| Quorum queue tốn tài nguyên dù queue count thấp | Replication, disk I/O, backlog, leader/follower | Metrics theo queue/node, chứ không chỉ `max-queues` |
-| Consumer chậm và `messages_ready` tăng | Handler, prefetch, downstream chậm hoặc resource alarms | Rate, unacked, disk/memory alarms, retry; không tự động tăng quota |
+| `ACCESS_REFUSED` opening vhost/queue | Insufficient user permissions, wrong vhost, wrong credentials | `list_permissions -p ...`, auth logs, vhost in URI |
+| New connections fail while old connections stay up | User/vhost/node connection limit or network | `list_user_limits`, `list_vhost_limits`, `list_connections`, broker logs |
+| User A cannot connect to vhost X, can connect to vhost Y | Vhost X hit its connection quota | Total connections from **all users** into X |
+| Opening a new channel fails on a connection | Negotiated channel max or user/node quota | `list_connections ... channels channel_max` and `list_channels` |
+| Connection closed after channel max error | Per-connection channel ceiling exceeded | Negotiated `channel_max`, channel-opening logic, broker logs |
+| Nth `queueDeclare` rejected | Vhost `max-queues` or missing `configure` permission | `list_vhost_limits`, queue list, shutdown reason |
+| `queueDeclare` fails with `406 PRECONDITION_FAILED` | Queue exists with incompatible arguments/durable/type | Actual queue properties; do not blame quotas |
+| Many `amq.gen-...` queues exist | App creates temporary queues; RPC callbacks or subscriber lifecycle | Who owns the connection, exclusive/auto-delete, consider Direct Reply-To |
+| Channel count spikes as Spring listeners scale | Higher consumer concurrency/publisher parallelism | `@RabbitListener` config, `CachingConnectionFactory` metrics |
+| Quorum queues consume heavy resources despite low queue count | Replication, disk I/O, backlog, leader/follower load | Per-queue/node metrics, not just `max-queues` |
+| Slow consumers and growing `messages_ready` | Slow handler, prefetch, slow downstream, or resource alarms | Rates, unacked, disk/memory alarms, retries; do not blindly raise quotas |
 
-### Các bước chẩn đoán theo thứ tự
+### Diagnostic Steps in Order
 
-1. **Xác minh nguồn lỗi:** connection handshake, channel open, queue declaration, publish hay consume?
-2. **Xác nhận danh tính:** user, vhost, RabbitMQ node, protocol và thời điểm lỗi.
-3. **Đọc quota thực tế:** `list_user_limits`, `list_vhost_limits`; khi cần, cấu hình node `rabbitmq.conf`.
-4. **Đếm tài nguyên:** connections theo user/vhost, channels theo user/connection, queues theo vhost.
-5. **Đọc logs:** xác định authorization failure, resource limit, protocol exception, resource alarm hoặc network failure.
-6. **Sửa đúng nguyên nhân:** đóng leak, giảm cấu hình tạo động, điều chỉnh application pooling hoặc tăng quota có kiểm soát.
-7. **Kiểm tra lại:** kết nối mới hoạt động, queue có đủ chỗ cho DLQ/retry, channel churn giảm, các service còn lại không bị ảnh hưởng.
+1. **Pinpoint failure stage:** connection handshake, channel open, queue declaration, publish, or consume?
+2. **Confirm identity:** user, vhost, RabbitMQ node, protocol, and timestamp of error.
+3. **Inspect active quotas:** `list_user_limits`, `list_vhost_limits`; if needed, node config `rabbitmq.conf`.
+4. **Count resources:** connections per user/vhost, channels per user/connection, queues per vhost.
+5. **Read logs:** identify authorization failure, resource limit, protocol exception, resource alarm, or network failure.
+6. **Fix the root cause:** plug leaks, curb dynamic creation, tune application pooling, or raise quotas deliberately.
+7. **Re-verify:** new connections succeed, queue headroom covers DLQs/retries, channel churn drops, and other services stay healthy.
 
-**Lưu ý:** Một lỗi permission hay topology không thể chữa bằng tăng quota. Tương tự, tăng quota không tạo thêm file descriptors, disk hay CPU cho node đã quá tải.
+**Note:** A permission or topology error cannot be fixed by raising quotas. Likewise, raising quotas does not add file descriptors, disk, or CPU to an overloaded node.
 
-## 16. Checklist vận hành và bảo mật
+## 16. Operations and Security Checklist
 
-### Trước khi đặt quota
+### Before Setting Quotas
 
-- Đã xác định những service/user/vhost dùng chung RabbitMQ cluster.
-- Đã thống kê **peak concurrent connections**, **channels**, **queue count** và độ dài queue, có headroom cho deployment/failover.
-- Đã tách test, staging và production thành vhost phù hợp; không mặc định vhost là ranh giới cô lập vật lý tuyệt đối.
-- Đã đánh giá nhu cầu DLQ, retry queue, callback queue và queue động do framework tạo.
-- Đã ghi rõ ai quản trị quota, ai có quyền configure topology, và giới hạn có thể tác động service nào.
+- Identify all services/users/vhosts sharing the RabbitMQ cluster.
+- Measure **peak concurrent connections**, **channels**, **queue counts**, and queue depths, adding headroom for deployments/failovers.
+- Separate test, staging, and production into proper vhosts; never treat vhosts as absolute physical isolation boundaries.
+- Account for DLQs, retry queues, callback queues, and framework-created dynamic queues.
+- Document who administers quotas, who holds topology `configure` permissions, and which services limits can affect.
 
-### Khi triển khai
+### During Rollout
 
-- Áp dụng quota trong giai đoạn ít tải, có đường rollback.
-- Đối chiếu lệnh với version RabbitMQ đang triển khai và xác minh JSON/shell quoting.
-- Đọc lại limit sau mỗi thay đổi, ghi dấu thời gian và bản cấu hình trước đó.
-- Không lưu mật khẩu admin trong source, shell history, CI log hoặc message.
-- Không thay đổi `max-queues` quá thấp khi broker đang có nhiều queue cần bootstrap/redeclare.
-- Cảnh báo sớm trước khi sử dụng đạt ngưỡng; theo dõi connection/channel churn, resource alarms và queue growth.
+- Apply quotas during low-traffic windows with a rollback plan ready.
+- Verify commands against your exact RabbitMQ version and validate JSON/shell quoting.
+- Read back limits after every change, recording timestamps and prior configuration.
+- Never store admin passwords in source, shell history, CI logs, or messages.
+- Never set `max-queues` too low while a broker still needs to bootstrap/redeclare many queues.
+- Alert early before usage hits thresholds; monitor connection/channel churn, resource alarms, and queue growth.
 
-### Khi sự cố xảy ra
+### During Incidents
 
-- Đừng xóa queue chứa message để giảm quota nếu chưa có kế hoạch backup/migration.
-- Đừng tăng `max-connections` không giới hạn khi thực sự có connection leak.
-- Đừng bật retry reconnect/queue declaration không backoff khiến broker thêm quá tải.
-- Đừng kết luận broker đã mất message chỉ vì listener không kết nối được; cần kiểm tra queue, delivery, acknowledgements và DLQ.
-- Không đồng nhất quota số lượng queue với policy TTL hoặc max-length; hai lớp hạn chế bảo vệ các mục tiêu khác nhau.
+- Never delete queues holding messages to free quota without a backup/migration plan.
+- Never raise `max-connections` indefinitely when there is an active connection leak.
+- Never enable reconnect/declaration retries without backoff, which compounds broker overload.
+- Never assume the broker lost messages merely because listeners cannot connect; check queues, deliveries, acknowledgements, and DLQs.
+- Never equate queue count quotas with TTL or `max-length` policies; these two limit tiers protect different things.
 
-### 16.1. Provisioning vhost theo nhóm bằng cấu hình mặc định
+### 16.1. Provisioning Vhost Groups with Default Limits
 
-Khi vận hành nhiều vhost được tạo động, RabbitMQ hỗ trợ mẫu giới hạn mặc định theo tên vhost trong `rabbitmq.conf`:
+When managing many dynamically created vhosts, RabbitMQ supports default limit patterns by vhost name in `rabbitmq.conf`:
 
 ```ini
-# Minh họa, chỉ dùng khi đã đọc tài liệu đúng phiên bản broker.
+# Illustrative only; use after reading docs for your exact broker version.
 default_limits.vhosts.1.pattern = ^tenant_
 default_limits.vhosts.1.max_connections = 20
 default_limits.vhosts.1.max_queues = 200
 
-# Mẫu fallback cho những vhost còn lại:
+# Fallback pattern for remaining vhosts:
 default_limits.vhosts.2.pattern = .*
 default_limits.vhosts.2.max_connections = 50
 default_limits.vhosts.2.max_queues = 500
 ```
 
-Đây là cơ chế **mặc định khi pre-provision theo pattern**, không thay việc kiểm tra limit cụ thể của vhost đã tồn tại. Nếu có nhiều pattern overlap, cần xem quy tắc precedence theo version RabbitMQ; tránh dựa vào giả định \"dòng trên luôn thắng\" khi chưa xác minh. Trong quản trị production, lưu mẫu cấu hình dưới kiểm soát phiên bản và có thay đổi được phê duyệt.
+This is a **pattern-based pre-provisioning default**, and does not replace checking explicit limits on existing vhosts. If patterns overlap, verify precedence rules for your RabbitMQ version instead of assuming "top line always wins" unverified. In production governance, store templates under version control with change approval.
 
-### 16.2. Hạn mức là guardrail, không phải bằng chứng an toàn tuyệt đối
+### 16.2. Limits Are Guardrails, Not Absolute Safety Guarantees
 
-Một vhost chỉ có 20 queue vẫn có thể chiếm nhiều disk nếu queue chứa rất nhiều message. Một user chỉ có vài connection vẫn có thể publish lượng dữ liệu lớn. Vì vậy cần kết hợp:
+A vhost with only 20 queues can still consume huge disk space if queues hold massive backlogs. A user with only a few connections can still publish huge data volumes. Combine controls:
 
-| Nhóm kiểm soát | Mục tiêu |
+| Control Group | Goal |
 | --- | --- |
-| User/vhost quotas | Chặn tạo quá nhiều connection/channel/queue |
-| Permissions/TLS | Hạn chế ai được kết nối và thao tác tài nguyên nào |
-| Queue policies/TTL/DLX | Điều khiển retention, backlog và đường lỗi |
-| Resource alarms/flow control | Bảo vệ node khi RAM/disk bị áp lực |
-| Metrics và alerting | Phát hiện lỗi cấu hình, leaks, capacity và tăng trưởng bất thường |
-| Cluster isolation thực sự | Phục vụ tenant không tin cậy nhau khi yêu cầu cách ly mạnh |
+| User/vhost quotas | Block creating excessive connections/channels/queues |
+| Permissions/TLS | Restrict who can connect and which resources they can touch |
+| Queue policies/TTL/DLX | Govern retention, backlogs, and error paths |
+| Resource alarms/flow control | Protect nodes under RAM/disk pressure |
+| Metrics and alerting | Catch misconfigurations, leaks, capacity gaps, and abnormal growth |
+| True cluster isolation | Serve mutually untrusted tenants requiring strong isolation |
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. Một user kết nối tới hai vhost: `max-connections` của user có được áp dụng riêng cho mỗi vhost không?
-2. Vhost `max-connections=10` có nghĩa mỗi user được mở tối đa 10 connection trong vhost đó không?
-3. `max-channels` của user khác `max_channels_per_connection` ở phạm vi nào?
-4. Vì sao user còn quota channel nhưng một connection vẫn có thể bị từ chối mở channel mới?
-5. Muốn giới hạn **số queue tạo ra trong vhost**, dùng key nào?
-6. Có lệnh quota queue **theo user** tương đương `set_user_limits ... max-queues` trong nhóm giới hạn được trình bày không?
-7. Một queue có DLQ và hai retry queue riêng sẽ tiêu tốn bao nhiêu vị trí trong `max-queues`?
-8. Vì sao đặt `max-queues=2` không có nghĩa một queue chỉ nhận tối đa hai message?
-9. `max-length=10000` của queue policy khác `max-queues=10000` của vhost như thế nào?
-10. Lệnh nào dùng để đọc giới hạn user? Lệnh nào đọc giới hạn của vhost?
-11. Khi cần **gỡ** giới hạn của user, vì sao `clear_user_limits` rõ nghĩa hơn việc tự chọn `0`?
-12. `max-connections=0` ở vhost có tác dụng gì với việc mở connection mới?
-13. Spring `channelCacheSize=16` có luôn là hard limit 16 channel không?
-14. Vì sao một RPC service tạo callback queue cho mỗi request có thể đụng `max-queues`?
-15. Một application báo `406 PRECONDITION_FAILED` khi declare queue: có chắc đang chạm queue quota không?
-16. Vì sao cần đo connection/channel trên cả cluster, thay vì chỉ đọc một connection đang có?
-17. Nếu broker node bị memory alarm, tăng user max-channels có khắc phục vấn đề không?
-18. Hãy đề xuất quota sơ bộ cho một service 4 replica, mỗi replica có 2 connection và 6 consumer, có headroom khi rolling update.
+1. A user connects to two vhosts: does user `max-connections` apply separately per vhost?
+2. Does vhost `max-connections=10` mean each user gets up to 10 connections in that vhost?
+3. How does user `max-channels` differ in scope from `max_channels_per_connection`?
+4. Why can a user with remaining channel quota still be denied opening a new channel on a connection?
+5. To limit **how many queues can be created in a vhost**, which key do you use?
+6. Is there a **per-user** queue count command like `set_user_limits ... max-queues` in the limit group presented here?
+7. How many slots out of `max-queues` does one queue with a DLQ and two separate retry queues consume?
+8. Why doesn't `max-queues=2` mean a queue accepts at most two messages?
+9. How does queue policy `max-length=10000` differ from vhost `max-queues=10000`?
+10. Which command reads user limits? Which command reads vhost limits?
+11. When **removing** user limits, why is `clear_user_limits` clearer than choosing `0`?
+12. What effect does vhost `max-connections=0` have on opening new connections?
+13. Is Spring `channelCacheSize=16` always a hard limit of 16 channels?
+14. Why can an RPC service creating a callback queue per request hit `max-queues`?
+15. An application throws `406 PRECONDITION_FAILED` on queue declare: is it definitely hitting the queue quota?
+16. Why should connections/channels be measured across the entire cluster rather than on a single node or connection?
+17. If a broker node hits a memory alarm, will increasing user `max-channels` solve the problem?
+18. Propose preliminary quotas for a 4-replica service, where each replica uses 2 connections and 6 consumers, with headroom for rolling updates.
 
-## Tài liệu tham khảo
+## References
 
-- [RabbitMQ — Per-user Resource Limits](https://www.rabbitmq.com/docs/user-limits): `max-connections`, `max-channels`, tổng channel theo user, lệnh set/list/clear và HTTP API.
-- [RabbitMQ — Virtual Hosts](https://www.rabbitmq.com/docs/vhosts): không gian tên vhost, giới hạn `max-connections`/`max-queues`, soft isolation, cấu hình mặc định theo pattern.
-- [RabbitMQ — Limits and Timeouts](https://www.rabbitmq.com/docs/limits): giới hạn per-connection, per-node, per-cluster, queue policy và các cấu hình alias.
-- [RabbitMQ — Channels](https://www.rabbitmq.com/docs/channels): channel max negotiation, tài nguyên channel, channel churn và quan sát.
-- [RabbitMQ — Connections](https://www.rabbitmq.com/docs/connections): connection lifecycle, multiplex AMQP channel, resource usage và best practices.
-- [RabbitMQ — rabbitmqctl manual](https://www.rabbitmq.com/docs/man/rabbitmqctl.8): cú pháp `set_user_limits`, `list_user_limits`, `set_vhost_limits`, `list_vhost_limits`, `clear_vhost_limits`.
-- [RabbitMQ — HTTP API Reference](https://www.rabbitmq.com/docs/http-api-reference): `/api/user-limits`, `/api/vhost-limits` và thao tác GET/PUT/DELETE.
-- [RabbitMQ — Queue Length Limit](https://www.rabbitmq.com/docs/maxlength): phân biệt queue length/overflow policy với quota số queue.
-- [Spring AMQP — Connections and Resource Management](https://docs.spring.io/spring-amqp/reference/amqp/connections.html): `CachingConnectionFactory`, channel cache và checkout timeout.
-- [Spring Boot — AMQP](https://docs.spring.io/spring-boot/reference/messaging/amqp.html): cấu hình client, listener và connection factory.
+- [RabbitMQ — Per-user Resource Limits](https://www.rabbitmq.com/docs/user-limits): `max-connections`, `max-channels`, per-user channel totals, set/list/clear commands, and HTTP API.
+- [RabbitMQ — Virtual Hosts](https://www.rabbitmq.com/docs/vhosts): vhost namespaces, `max-connections`/`max-queues` limits, soft isolation, and pattern-based defaults.
+- [RabbitMQ — Limits and Timeouts](https://www.rabbitmq.com/docs/limits): per-connection, per-node, per-cluster limits, queue policies, and configuration aliases.
+- [RabbitMQ — Channels](https://www.rabbitmq.com/docs/channels): channel max negotiation, channel resources, channel churn, and observation.
+- [RabbitMQ — Connections](https://www.rabbitmq.com/docs/connections): connection lifecycle, AMQP channel multiplexing, resource usage, and best practices.
+- [RabbitMQ — rabbitmqctl manual](https://www.rabbitmq.com/docs/man/rabbitmqctl.8): syntax for `set_user_limits`, `list_user_limits`, `set_vhost_limits`, `list_vhost_limits`, `clear_vhost_limits`.
+- [RabbitMQ — HTTP API Reference](https://www.rabbitmq.com/docs/http-api-reference): `/api/user-limits`, `/api/vhost-limits`, and GET/PUT/DELETE operations.
+- [RabbitMQ — Queue Length Limit](https://www.rabbitmq.com/docs/maxlength): distinguishing queue length/overflow policies from queue-count quotas.
+- [Spring AMQP — Connections and Resource Management](https://docs.spring.io/spring-amqp/reference/amqp/connections.html): `CachingConnectionFactory`, channel cache, and checkout timeout.
+- [Spring Boot — AMQP](https://docs.spring.io/spring-boot/reference/messaging/amqp.html): client, listener, and connection factory configuration.
 
-**Ghi nhớ:** Quota `max-connections` theo user và vhost có **phạm vi khác nhau**, `max-channels` của user không phải trần channel **trên từng connection**, và `max-queues` là quota **tổng số queue trong vhost** chứ không phải giới hạn số message. Hãy kiểm soát từng lớp riêng, đọc lại cấu hình sau thay đổi, quan sát usage thực tế và bảo đảm phương án gỡ quota trước khi triển khai production.
+**Key takeaway:** User and vhost `max-connections` quotas have **different scopes**, user `max-channels` is not the **per-connection** channel cap, and `max-queues` caps **total queues in a vhost** rather than message counts. Manage each layer individually, read back settings after changes, monitor actual usage, and verify your quota-removal plan before production rollout.

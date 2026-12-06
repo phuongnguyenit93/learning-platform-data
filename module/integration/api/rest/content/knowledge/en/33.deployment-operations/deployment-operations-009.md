@@ -1,88 +1,88 @@
-# Migration dữ liệu theo thứ tự mở rộng rồi thu hẹp
+# Expand-and-Contract Data Migrations
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-Trong module **INTEGRATION_API_REST**, một REST API phải duy trì tính đúng đắn của resource, URI, phương thức, status HTTP, hợp đồng dữ liệu, cache, idempotency và phân quyền **cả khi đang triển khai phiên bản mới**. Migration schema DB chạy thành công chưa đồng nghĩa các ứng dụng cũ, workers và clients cũ vẫn hoạt động.
+In the **INTEGRATION_API_REST** module, a REST API must maintain the correctness of resources, URIs, methods, HTTP statuses, data contracts, caching, idempotency, and authorization **even while a new version is rolling out**. A DB schema migration completing cleanly does not automatically mean older apps, workers, and clients continue working.
 
-Xét Order API viết bằng **Java 17+, Spring Boot 3 và PostgreSQL**, gồm **POST /api/v1/orders**, **GET /api/v1/orders/{id}**, **PATCH /api/v1/orders/{id}**, cùng các job/export và event consumers. Bảng orders đang có cột **total_vnd INTEGER NOT NULL** biểu diễn số tiền bằng VND. Thiết kế mới muốn dùng **amount_minor BIGINT** và **currency VARCHAR(3)** để chuẩn hóa money model.
+Consider an Order API built with **Java 17+, Spring Boot 3, and PostgreSQL**, exposing **POST /api/v1/orders**, **GET /api/v1/orders/{id}**, **PATCH /api/v1/orders/{id}**, along with jobs/exports and event consumers. The `orders` table currently has **total_vnd INTEGER NOT NULL** representing amounts in VND. The new design wants **amount_minor BIGINT** and **currency VARCHAR(3)** to standardize the money model.
 
-Với các đơn VND cũ, dữ liệu có thể ánh xạ **amount_minor = total_vnd, currency = 'VND'** vì đồng VND có zero decimal places theo ISO 4217. Nhưng khi code cũ còn tồn tại, **không được bật ghi các currency khác VND**: code cũ không biết biểu diễn số tiền mới và rollback có thể làm sai nghiệp vụ.
+For existing VND orders, data maps cleanly as **amount_minor = total_vnd, currency = 'VND'** because VND has zero decimal places per ISO 4217. Yet while older code still exists, **do not enable writing currencies other than VND**: old code does not understand the new money representation and a rollback could corrupt business state.
 
-Đổi tên cột ngay là sai trong rolling deployment:
+Renaming the column immediately is unsafe in a rolling deployment:
 
 ~~~sql
--- KHÔNG AN TOÀN khi còn instance cũ.
+-- UNSAFE while old instances remain.
 ALTER TABLE orders RENAME COLUMN total_vnd TO amount_minor;
 ~~~
 
-Các instances A0 cũ đang query **total_vnd** sẽ lỗi; một rollback chỉ đổi Docker image không thể khôi phục schema đã mất.
+Older A0 instances querying **total_vnd** fail immediately; rolling back only the Docker image cannot restore the lost schema.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-1. Giải thích **Expand → Migrate → Contract** và đường đi của các phiên bản code/schema.
-2. Chọn thay đổi DB và REST API tương thích với **old/new readers, writers và consumers**.
-3. Viết dual-write, backfill theo batch, reconcile và read cutover không làm mất dữ liệu.
-4. Dùng Spring/Java, PostgreSQL, migration tools và deployment flags đúng trách nhiệm.
-5. Kiểm tiền, tenant/ACL, optimistic locking, ETag, idempotency và contract HTTP trong migration.
-6. Lập rollback window, go/no-go, test matrix, observability và runbook vận hành.
+1. Explain **Expand → Migrate → Contract** and the progression of code/schema versions.
+2. Design DB and REST API changes compatible with **old/new readers, writers, and consumers**.
+3. Write dual-writes, batched backfills, reconciliation, and read cutovers without losing data.
+4. Use Spring/Java, PostgreSQL, migration tools, and deployment flags within their proper responsibilities.
+5. Verify money invariants, tenant/ACL rules, optimistic locking, ETags, idempotency, and HTTP contracts during migrations.
+6. Establish rollback windows, go/no-go gates, test matrices, observability, and operational runbooks.
 
-**Nguyên tắc:** chỉ xóa cấu trúc cũ khi không còn actor nào phụ thuộc và bằng chứng dữ liệu đã đồng bộ đầy đủ; không nhầm **schema compatible** với **public API compatible**.
+**Principle:** drop legacy structures only when zero actors depend on them and data evidence proves full synchronization; never confuse **schema compatibility** with **public API compatibility**.
 
-## 2. Ba pha Expand, Migrate, Contract
+## 2. The Three Phases: Expand, Migrate, Contract
 
 ~~~mermaid
 flowchart LR
- A[S0: total_vnd] --> B[EXPAND: thêm amount_minor và currency]
- B --> C[Code A1: đọc cũ, dual-write]
- C --> D[MIGRATE: backfill và reconcile]
- D --> E[Code A2: chuyển nguồn đọc có flag]
+ A[S0: total_vnd] --> B[EXPAND: add amount_minor and currency]
+ B --> C[Code A1: read old, dual-write]
+ C --> D[MIGRATE: backfill and reconcile]
+ D --> E[Code A2: switch read source via flag]
  E --> F[Retire old apps, workers, clients]
- F --> G[CONTRACT: constraints và bỏ total_vnd]
+ F --> G[CONTRACT: enforce constraints and drop total_vnd]
 ~~~
 
-| Pha | Việc được phép | Việc chưa được làm |
+| Phase | Permitted actions | Deferred actions |
 | --- | --- | --- |
-| **Expand** | Thêm cột nullable, index cần thiết, code tương thích | Không drop/rename cột cũ, không thêm constraint phá old writer |
-| **Migrate** | Ghi đồng bộ, backfill lịch sử, kiểm tính khớp, switch readers | Không cho reader dùng new fields chưa đầy đủ/đồng bộ |
-| **Contract** | Bỏ legacy code, siết constraints, xóa old column sau grace period | Không contract khi còn old worker, rollback image hoặc event consumer |
+| **Expand** | Add nullable columns, needed indexes, compatible code | Do not drop/rename old columns; do not add constraints breaking old writers |
+| **Migrate** | Dual-write, backfill historical rows, verify parity, switch readers | Do not let readers rely on new fields before completeness/sync |
+| **Contract** | Remove legacy code, tighten constraints, drop old column after grace window | Do not contract while old workers, rollback images, or event consumers remain |
 
-**Expand không tự zero-lock.** PostgreSQL có thể lấy table/metadata locks cho DDL. Mức ảnh hưởng phụ thuộc DB version, default, bảng, locks và workload. Test trên staging gần production, đặt lock timeout phù hợp và đo replication lag trước rollout.
+**Expand is not automatically zero-lock.** PostgreSQL can acquire table/metadata locks during DDL. Impact depends on DB version, defaults, table size, active locks, and workload. Test on production-like staging, set appropriate lock timeouts, and monitor replication lag before rollout.
 
-**Contract là điểm rủi ro rollback lớn nhất.** Nếu đã drop cột cũ, rollback bằng binary A0 thường không còn khả thi. Phải ưu tiên forward-fix hoặc restore theo runbook được duyệt; **restore backup không phải rollback tức thời không mất dữ liệu**.
+**Contract carries the greatest rollback risk.** Once the old column is dropped, rolling back to binary A0 is usually impossible. Favor forward-fixes or restores under an approved runbook; **restoring a backup is not an instant zero-data-loss rollback**.
 
-### 2.1. Ma trận tương thích binary × schema
+### 2.1. Binary × Schema Compatibility Matrix
 
-| Binary | S0: chỉ cột cũ | S1: cả cũ+mới | S2: chỉ cột mới |
+| Binary | S0: old column only | S1: both old+new | S2: new columns only |
 | --- | --- | --- | --- |
-| **A0**: chỉ dùng total_vnd | Hoạt động | Hoạt động nếu nullable mới | Hỏng |
-| **A1**: đọc cũ, ghi cũ+mới | Hỏng khi SQL cần cột mới | Hoạt động | Hỏng do còn đọc/ghi cũ |
-| **A2**: đọc mới, vẫn dual-write để rollback | Hỏng | Hoạt động khi new data đầy đủ | Có thể hỏng nếu còn ghi cũ |
-| **A3**: chỉ dùng cấu trúc mới | Hỏng | Chỉ ghi được trên S1 sau khi bỏ NOT NULL của total_vnd; mọi old reader đã ngừng | Hoạt động |
+| **A0**: uses total_vnd only | Works | Works if new columns nullable | Breaks |
+| **A1**: reads old, writes old+new | Breaks when SQL references new columns | Works | Breaks because it reads/writes old |
+| **A2**: reads new, still dual-writes for rollback | Breaks | Works once new data is complete | Can break if still writing old |
+| **A3**: uses new structure only | Breaks | Writes on S1 only after dropping NOT NULL on total_vnd; zero old readers left | Works |
 
-Do đó phải **expand S1 trước khi deploy A1**. Không đưa A2 vào đọc new fields trước khi đã xử lý mọi old writer. Trong rolling deployment, database, pods, queue workers, cron jobs, Kafka consumers và rollback image có thể cùng sử dụng schema.
+Therefore, **expand to S1 before deploying A1**. Never let A2 read new fields before retiring all old writers. During rolling deployments, databases, pods, queue workers, cron jobs, Kafka consumers, and rollback images may all touch the schema simultaneously.
 
-### 2.2. DB, REST API và event schema là ba hợp đồng riêng
+### 2.2. DB, REST API, and Event Schemas Are Three Distinct Contracts
 
-- DB có thể thêm cột mới mà **GET /orders/{id}** vẫn trả **totalVnd** cho client cũ.
-- REST response có thể thêm object **amount: {minor, currency}** nhưng **không xóa totalVnd** cho đến khi xác minh client support.
-- Event/outbox có thể thêm **amount**; consumer cũ vẫn cần **totalVnd** hoặc một event version cũ.
-- Search index, CSV exports, BI reports, cache và webhook cũng là consumers cần được thống kê.
+- The DB can add new columns while **GET /orders/{id}** continues returning **totalVnd** to old clients.
+- The REST response may add an **amount: {minor, currency}** object while **keeping totalVnd** until client support is verified.
+- Events/outboxes may add **amount**; old consumers still expect **totalVnd** or a legacy event version.
+- Search indexes, CSV exports, BI reports, caches, and webhooks are also consumers that must be inventoried.
 
-Một client strict JSON schema có thể bị phá bởi field mới **dù đây là additive change**. Dùng consumer contract tests/OpenAPI compatibility checks, không giả định mọi client đều bỏ qua unknown fields.
+A client with a strict JSON schema can break on a new field **even though it is an additive change**. Run consumer contract tests and OpenAPI compatibility checks rather than assuming every client ignores unknown fields.
 
-## 3. Chốt bất biến tiền và quyền trước khi chuyển dữ liệu
+## 3. Lock Money and Authorization Invariants Before Moving Data
 
-Bất biến cho giai đoạn VND-only:
+Invariants for the VND-only phase:
 
-- **total_vnd >= 0** và phù hợp range INTEGER cũ; **amount_minor** phải bằng total_vnd và **currency='VND'**.
-- Giá/tiền đến từ pricing domain đáng tin; client không thể tự gửi một số tiền khác để tạo order.
-- **tenant_id, owner_id, resource ACL** không đổi; không đọc/ghi order tenant khác trong migration.
-- **Một Idempotency-Key** gắn tenant + actor + operation + fingerprint không tạo hai đơn hoặc charge hai lần khi retry.
-- **Version/ETag** phản ánh business resource state; backfill cột nội bộ không tự làm mọi If-Match của client trở nên stale nếu public representation chưa đổi.
-- Trong khi old code vẫn hoạt động, không ghi đa tiền tệ hoặc giá trị vượt range INTEGER; đó là **feature rollout khác** sau contract.
-- Dữ liệu null/âm/outliers phải được điều tra; không mặc định chuyển null thành 0 hoặc đoán currency.
+- **total_vnd >= 0** and within legacy INTEGER bounds; **amount_minor** must equal total_vnd and **currency='VND'**.
+- Prices/amounts come from the trusted pricing domain; clients cannot supply arbitrary amounts to create orders.
+- **tenant_id, owner_id, and resource ACLs** never change; migrations must never read/write another tenant's orders.
+- **An Idempotency-Key** scoped to tenant + actor + operation + fingerprint never creates two orders or double-charges on retries.
+- **Version/ETag** reflects business resource state; backfilling internal columns must not invalidate all client If-Match tokens when the public representation has not changed.
+- While old code runs, never write multi-currency rows or values exceeding INTEGER bounds; that is a **separate feature rollout** after contract.
+- Null/negative/outlier legacy data must be investigated; never silently turn nulls into 0 or guess currencies.
 
-Ví dụ schema ban đầu:
+Initial schema example:
 
 ~~~sql
 CREATE TABLE orders (
@@ -96,7 +96,7 @@ CREATE TABLE orders (
 );
 ~~~
 
-Response cũ:
+Legacy response:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -108,9 +108,9 @@ Cache-Control: private, no-store
  "totalVnd":2590000,"status":"CREATED"}
 ~~~
 
-Một migration đúng phải bảo vệ **cả giá trị DB và representation REST client đang phụ thuộc**.
+A sound migration protects **both DB values and the REST representation clients rely on**.
 
-## 4. Expand schema: thêm nhưng chưa ràng buộc quá sớm
+## 4. Expand Schema: Add Without Premature Constraints
 
 ~~~sql
 -- Flyway V100__expand_order_money.sql
@@ -119,29 +119,29 @@ ALTER TABLE orders
     ADD COLUMN currency VARCHAR(3);
 ~~~
 
-**Chưa đặt NOT NULL** vì A0 vẫn INSERT chỉ cột cũ. Chưa drop/rename total_vnd. Tránh default giá 0 giả; nếu đặt default currency='VND' vẫn phải kiểm tất cả dữ liệu nghiệp vụ, không coi default thay logic migration.
+**Do not add NOT NULL yet** because A0 still INSERTs only the old column. Do not drop/rename total_vnd. Avoid fake 0 defaults; even if setting a default `currency='VND'`, still validate all business data rather than treating defaults as migration logic.
 
-Điều kiện vận hành:
+Operational preconditions:
 
-1. Kiểm schema/data profiling, row count và những giá trị bất thường trước khi thao tác.
-2. Dry-run trên staging có kích thước dữ liệu, index, write rate gần production; đo DDL lock.
-3. Có lock timeout và retry **có giám sát**, không để process deploy chờ khóa vô hạn.
-4. Chạy migration **trước** binary A1 và xác nhận mọi DB read replicas/CDC phù hợp.
-5. Không chỉnh sửa file versioned Flyway đã apply vì sẽ gây checksum mismatch; tạo version migration kế tiếp khi sửa.
-6. Chỉ tạo index nếu có truy vấn thực sự dùng; CREATE INDEX CONCURRENTLY của PostgreSQL **không chạy trong transaction block**.
+1. Run schema/data profiling, row counts, and anomaly checks before touching production.
+2. Dry-run on staging matching production data volume, indexes, and write rates; measure DDL locks.
+3. Configure lock timeouts and **monitored** retries so deploy processes never wait indefinitely on locks.
+4. Apply the migration **before** binary A1 and confirm all DB read replicas/CDC handle it cleanly.
+5. Never edit an already-applied versioned Flyway file (causes checksum mismatch); add a new migration version for fixes.
+6. Create indexes only if real queries use them; PostgreSQL `CREATE INDEX CONCURRENTLY` **cannot run inside a transaction block**.
 
 ~~~sql
--- Chỉ khi query theo currency/tenant thực sự có lợi từ index.
--- Với Flyway, cấu hình executeInTransaction=false cho lệnh này.
+-- Only when queries by currency/tenant genuinely benefit from an index.
+-- In Flyway, set executeInTransaction=false for this migration.
 CREATE INDEX CONCURRENTLY idx_orders_tenant_currency
     ON orders (tenant_id, currency);
 ~~~
 
-Index concurrently thất bại có thể để lại invalid index; cần runbook kiểm catalog index, cleanup/retry. Không dùng lệnh này vô điều kiện trên mọi DB vendor.
+A failed concurrent index build can leave an invalid index; keep a runbook to inspect index catalogs and clean up/retry. Do not use this statement blindly across other DB vendors.
 
-## 5. Deploy A1: đọc cũ, dual-write nguyên tử
+## 5. Deploy A1: Read Old, Atomic Dual-Write
 
-Sau expand, **A1** vẫn đọc total_vnd như A0 nhưng ghi đồng thời ba cột. Điều này cho phép các old pods và new pods cùng hoạt động trong rollout.
+After expand, **A1** still reads total_vnd like A0 while writing all three columns atomically. This allows old and new pods to coexist during rollout.
 
 ~~~sql
 INSERT INTO orders (
@@ -155,7 +155,7 @@ INSERT INTO orders (
 );
 ~~~
 
-Khi cập nhật số tiền hợp lệ, dùng một UPDATE có transaction và optimistic lock:
+When updating a valid amount, use a transactional UPDATE with optimistic locking:
 
 ~~~sql
 UPDATE orders
@@ -166,13 +166,13 @@ UPDATE orders
  WHERE id = :id
    AND tenant_id = :trustedTenant
    AND version = :expectedVersion
-   -- Thêm owner/ACL/action/state checks của policy thực.
+   -- Add owner/ACL/action/state checks from real policy.
 RETURNING id, version;
 ~~~
 
-**Tenant predicate không thay object ACL.** Service phải kiểm authorization theo order và policy, trong khi UPDATE có điều kiện bảo vệ race/version. Nếu row count=0, phân loại 404/403/412 theo phạm vi caller được biết, không query toàn DB để lộ order khác tenant.
+**A tenant predicate does not replace object ACLs.** The service must enforce per-order authorization and policy, while the conditional UPDATE prevents race/version conflicts. If row count = 0, return 404/403/412 within the caller's authorized scope without querying globally to leak cross-tenant orders.
 
-### 5.1. Ví dụ Spring transaction cho dual-write
+### 5.1. Spring Transaction Example for Dual-Write
 
 ~~~java
 public record MoneyVnd(long amountMinor) {
@@ -219,29 +219,29 @@ public class OrderWriteService {
 }
 ~~~
 
-**Caller/CreateOrder/OrderPolicy là domain abstractions cần triển khai.** Transaction này chỉ đồng bộ **các cột trong một DB**, không tự tạo distributed transaction giữa Inventory/Payment/DB. Việc POST retry vẫn cần idempotency store, một business operation ID và downstream dedup.
+**Caller/CreateOrder/OrderPolicy are domain abstractions to implement.** This transaction synchronizes only **columns within one DB**, not a distributed transaction across Inventory/Payment/DB. POST retries still need an idempotency store, a business operation ID, and downstream deduplication.
 
-### 5.2. Điều gì xảy ra nếu A0 còn ghi?
+### 5.2. What Happens If A0 Still Writes?
 
-A0 sẽ tạo/cập nhật row chỉ có **total_vnd**; new fields có thể null hoặc lệch. **Không chuyển new readers sang đọc amount_minor khi A0 còn ghi mà không có cơ chế đồng bộ bảo đảm.**
+A0 inserts/updates rows setting only **total_vnd**; new fields remain null or drift stale. **Never switch new readers to `amount_minor` while A0 still writes unless a guaranteed synchronization mechanism exists.**
 
-Các lựa chọn:
+Options:
 
-| Biện pháp | Lợi ích | Rủi ro |
+| Strategy | Benefit | Risk |
 | --- | --- | --- |
-| Đợi A0 và toàn bộ old workers ngừng, sau đó backfill/reconcile | Đơn giản, dễ xác minh | Phải kiểm deployment, queue, cron, retry |
-| Trigger DB tự đồng bộ old write | Bao phủ A0 trong transition | Logic ẩn, locking, overhead, recursion |
-| CDC/outbox dual pipeline | Phù hợp khi thay bảng hoặc service khác | Lag, ordering, duplicate events |
-| Dual-read fallback tạm thời | Giảm lỗi khi new fields chưa đủ | Có thể che dữ liệu lệch và kéo dài migration |
+| Wait for A0 and all old workers to drain, then backfill/reconcile | Simple, easy to verify | Must audit deployments, queues, crons, retries |
+| DB trigger syncing old writes | Covers A0 during transition | Hidden logic, locking, overhead, recursion |
+| CDC/outbox dual pipeline | Fits table splits or cross-service moves | Lag, ordering, duplicate events |
+| Temporary dual-read fallback | Reduces errors while new fields lag | Can mask data drift and prolong migration |
 
-Với ví dụ một bảng, chọn **đợi A0 drain + A1 dual-write + reconciliation** là phương án dễ kiểm soát. Nếu vẫn cần A0 chạy lâu, phải đầu tư trigger/CDC có test nhất quán thay vì kỳ vọng một lần backfill chữa mọi write.
+For a single-table change, **waiting for A0 drain + A1 dual-write + reconciliation** is easiest to control. If A0 must stay live longer, invest in well-tested triggers/CDC for consistency instead of expecting one backfill pass to catch every write.
 
-## 6. Backfill: theo batch, idempotent và không giữ lock dài
+## 6. Backfill: Batched, Idempotent, Without Long Locks
 
-Một UPDATE duy nhất trên hàng triệu rows có thể tăng WAL, row locks, replication lag, bloat, vacuum pressure và thời gian phục hồi. Backfill nên có batch size, rate cap, transaction ngắn, checkpoint, pause/resume, retries và audit theo migration ID.
+A single UPDATE over millions of rows spikes WAL, row locks, replication lag, bloat, vacuum pressure, and recovery time. Backfills need bounded batch sizes, rate caps, short transactions, checkpoints, pause/resume, retries, and migration-ID audits.
 
 ~~~sql
--- PostgreSQL: mỗi batch chạy trong một transaction riêng.
+-- PostgreSQL: each batch runs in its own transaction.
 WITH target AS (
     SELECT id
       FROM orders
@@ -258,33 +258,33 @@ UPDATE orders AS o
 RETURNING o.id;
 ~~~
 
-**FOR UPDATE SKIP LOCKED** tránh chờ những rows đang bị khóa; một batch không đảm bảo đã thấy tất cả rows. Worker lặp đến khi số rows cần backfill bằng 0, có thể phân nhiều workers theo policy. Commit từng batch, không giữ transaction qua network calls.
+**FOR UPDATE SKIP LOCKED** avoids blocking on currently locked rows; one batch does not guarantee seeing every row. Workers loop until rows needing backfill hit 0, scaling workers cautiously per policy. Commit each batch; never hold transactions open across network calls.
 
-Không dùng **OFFSET tăng dần** cho tập rows đang co lại sau UPDATE: có thể bỏ sót rows khi những rows đầu không còn thỏa WHERE. Dùng predicate **needs_backfill** + batch locking hoặc keyset checkpoint với reconciliation bổ sung.
+Never use **increasing OFFSET** on a shrinking set of unmigrated rows: it skips rows as earlier rows drop out of the WHERE clause. Use a **needs_backfill** predicate + batch locking or keyset checkpoints plus follow-up reconciliation.
 
-SQL trên chỉ sửa null; **không sửa amount_minor đã có nhưng khác total_vnd** do A0 cập nhật sau batch trước. Do đó **count NULL = 0 chưa đủ để chuyển nguồn đọc**. Sau khi old writers thực sự ngừng, phải chạy reconciliation so giá trị, sửa dưới transaction có kiểm soát và xác nhận không còn divergence.
+The SQL above fixes only nulls; it **does not fix non-null `amount_minor` values left stale** when A0 updated `total_vnd` after an earlier batch. Therefore, **NULL count = 0 is not enough to switch readers**. Once old writers genuinely stop, run reconciliation comparing values, repair under controlled transactions, and confirm zero divergence.
 
-### 6.1. Backfill không được tăng business version tùy tiện
+### 6.1. Backfills Must Not Arbitrarily Bump Business Versions
 
-Nếu chỉ ghi thêm cột kỹ thuật mà REST representation chưa đổi, việc tự tăng version trên hàng triệu rows có thể khiến tất cả client gửi **If-Match** với ETag cũ nhận 412. Nên tách version nghiệp vụ và migration metadata; nếu trigger/@Version vẫn tăng version, cần thiết kế/test tác động lên optimistic locking và cache trước khi chạy.
+If backfilling only populates technical columns without changing the REST representation, incrementing `version` across millions of rows can cause all clients sending **If-Match** with older ETags to receive 412. Separate business versions from migration metadata; if triggers/`@Version` bump versions anyway, design and test the impact on optimistic locking and caches beforehand.
 
-### 6.2. Retry, audit và lỗi mapping
+### 6.2. Retries, Audits, and Mapping Errors
 
-Nếu worker chết sau commit trước khi checkpoint được lưu, chạy lại phép gán **new=old** phải an toàn. Không nhân đôi amount hay tạo order mới. Đánh dấu lỗi dữ liệu bất thường để xử lý, không tự bỏ qua. Metrics gồm rows/sec, lag, mismatch, retries, lock wait, WAL/replication pressure và elapsed time; log không chứa PII/số thẻ/token. Actor cho thay đổi schema/internal fields là **system migration**, không giả user cuối.
+If a worker crashes post-commit before saving its checkpoint, re-running **new=old** assignment must be safe—never double amounts or create new orders. Flag anomalous data for review rather than silently skipping it. Emit metrics for rows/sec, lag, mismatches, retries, lock waits, WAL/replication pressure, and elapsed time; keep PII/card numbers/tokens out of logs. Attribute schema/internal updates to **system migration**, never impersonating end users.
 
-## 7. Reconciliation: chứng minh dữ liệu mới khớp trước khi đọc
+## 7. Reconciliation: Prove Parity Before Switching Reads
 
-Backfill chạy hết các rows NULL chưa đủ nếu old writer có thể cập nhật **total_vnd** sau khi một row đã được backfill. Trước read cutover, xác minh mọi old-only writer đã drain, cả **web pods, scheduled workers, delayed jobs và CDC consumers**.
+Zero NULL rows does not prove parity if an old writer updated **total_vnd** after a row was backfilled. Before read cutover, verify every old-only writer has drained—including **web pods, scheduled workers, delayed jobs, and CDC consumers**.
 
-Các truy vấn PostgreSQL minh họa:
+Illustrative PostgreSQL queries:
 
 ~~~sql
--- Rows còn thiếu trường mới.
+-- Rows still missing new fields.
 SELECT count(*) AS incomplete_count
 FROM orders
 WHERE amount_minor IS NULL OR currency IS NULL;
 
--- Rows khác giá trị VND authoritative cũ.
+-- Rows differing from authoritative legacy VND value.
 SELECT count(*) AS mismatch_count
 FROM orders
 WHERE amount_minor IS DISTINCT FROM CAST(total_vnd AS BIGINT)
@@ -295,9 +295,9 @@ FROM orders
 WHERE total_vnd < 0 OR amount_minor < 0;
 ~~~
 
-**IS DISTINCT FROM** khác toán tử không bằng thông thường ở chỗ xử lý đúng cả NULL. Với bảng lớn, full count/scan có thể tốn IO: chạy incremental reconciliation theo keyset, canary sampling để phát hiện sớm, rồi full verification ở cửa sổ kiểm soát. **Không báo 100% nếu chỉ kiểm sample.**
+**IS DISTINCT FROM** differs from standard `<>` by handling NULLs properly. On large tables, full scans are I/O-heavy: run keyset-based incremental reconciliation, canary sampling for early detection, and full verification within a controlled window. **Never claim 100% parity from sampling alone.**
 
-Nếu lệch và **total_vnd còn là nguồn sự thật**, có thể sửa theo batch, lock rows ngắn:
+When mismatches occur and **total_vnd remains the source of truth**, repair in batches with short row locks:
 
 ~~~sql
 WITH target AS (
@@ -317,17 +317,17 @@ WHERE o.id = t.id
 RETURNING o.id;
 ~~~
 
-**Không chạy chiều old → new này sau khi amount_minor đã trở thành authoritative source**, vì có thể ghi đè tiền mới bằng giá trị cũ. Muốn backfill/reconcile, phải định nghĩa source of truth **theo từng pha** và xác minh không có writers cạnh tranh ngoài mô hình.
+**Never run this old → new overwrite once `amount_minor` has become authoritative**, or you risk overwriting new amounts with stale legacy values. Define the authoritative source of truth **per phase** and confirm zero rogue writers outside the model.
 
-Gate để chuyển nguồn đọc: old-only writers và consumers bằng 0; backfill NULL bằng 0; mismatches bằng 0 trên population theo yêu cầu; new writes đồng bộ; replication lag/lock/error và latency trong ngưỡng; rollback path còn dùng được.
+Gates to switch read source: zero active old-only writers/consumers; zero backfill NULLs; zero mismatches across the required population; new writes in sync; replication lag/locks/errors/latencies within bounds; working rollback path.
 
-### 7.1. Shadow-read trước khi read-new
+### 7.1. Shadow Reads Before Switching Reads
 
-Ở A2 có thể đọc cả hai định dạng trong background và so sánh, nhưng **trả authoritative old value** cho client cho đến khi gate PASS. Ghi metric mismatch theo route/tenant group chứ không log tên khách hàng, giá tiền hay PII. Nếu có mismatch, giữ flag readNew OFF, phân tích điều kiện đua và reconcile; không tự đổi nguồn theo từng request để che lỗi.
+In A2, read both formats in the background and compare, while **returning the authoritative old value** to clients until the gate PASSes. Record mismatch metrics by route/tenant cohort without logging customer names, prices, or PII. On any mismatch, keep `readNew` OFF, debug race conditions, and reconcile; never flip sources per request to hide bugs.
 
-Không làm lazy backfill ngay trong GET handler: GET được thiết kế safe; một read storm không được biến thành hàng nghìn UPDATE không kiểm soát. Migration dữ liệu nên do **job rate-limited, checkpointed và audit được** thực hiện.
+Never perform lazy backfills inside GET handlers: GETs are meant to be safe, and a read storm must not unleash thousands of uncontrolled UPDATEs. Data migration belongs in a **rate-limited, checkpointed, auditable job**.
 
-## 8. Chuyển nguồn đọc theo feature flag
+## 8. Switching Reads Behind a Feature Flag
 
 ~~~mermaid
 sequenceDiagram
@@ -347,20 +347,20 @@ sequenceDiagram
   A-->>C: Contract-preserving response
 ~~~
 
-Rollout đề xuất:
+Proposed rollout:
 
-1. Deploy A2 với **readNew flag OFF**; dual-write vẫn hoạt động.
-2. Chạy **shadow comparison** trên canary và thống kê mismatch/latency.
-3. Khi có sign-off, bật readNew theo tenant/canary có kiểm soát.
-4. Kiểm HTTP status, tiền/currency, authorization, cache, p95, ETag, Idempotency-Key.
-5. Mở rộng traffic từ canary sang toàn bộ khi dữ liệu và SLO ổn định.
-6. Duy trì dual-write trong **rollback window** trước khi bỏ legacy readers/writers.
+1. Deploy A2 with **readNew flag OFF**; dual-writes remain active.
+2. Run **shadow comparisons** on canary traffic and track mismatches/latency.
+3. With sign-off, enable `readNew` progressively per tenant/canary.
+4. Verify HTTP statuses, money/currency accuracy, authorization, caches, p95, ETags, and Idempotency-Keys.
+5. Expand from canary to 100% once data and SLOs hold steady.
+6. Maintain dual-writes throughout the **rollback window** before retiring legacy readers/writers.
 
-Feature flag không thể khôi phục schema đã drop, không làm dữ liệu tự đồng bộ, và không biến client cũ thành client mới. Ghi owner, thời điểm bật, scope, kill switch và tiêu chí rollback.
+Feature flags cannot restore dropped schemas, sync stale data automatically, or turn old clients into new ones. Record owner, activation time, scope, kill switch, and rollback criteria.
 
-## 9. REST contract: chuyển DB không đồng nghĩa thay JSON ngay
+## 9. REST Contract: Switching DB Does Not Mean Changing JSON Immediately
 
-Trong pha quá độ, API v1 có thể tiếp tục trả **totalVnd** trong khi DB dùng new fields. Chỉ thêm **amount** nếu contract/consumer test cho phép:
+During transition, API v1 can keep returning **totalVnd** while reading the new DB fields. Add **amount** only when contract/consumer tests allow it:
 
 ~~~http
 GET /api/v1/orders/11111111-1111-4111-8111-111111111111 HTTP/1.1
@@ -382,33 +382,33 @@ Cache-Control: private, no-store
 }
 ~~~
 
-**Additive response chưa chắc backward-compatible** nếu old SDK/schema validator từ chối unknown properties. Nếu không chứng minh được client tolerate, giữ JSON v1 y nguyên và phát hành **/api/v2/orders/{id}** hoặc một media type version rõ. V1 có thể suy ra totalVnd từ amount_minor **chỉ khi currency là VND và value nằm trong range legacy**.
+**Additive responses are not guaranteed backward-compatible** if old SDKs/schema validators reject unknown properties. If client tolerance is unproven, leave v1 JSON untouched and release **/api/v2/orders/{id}** or an explicit media-type version. V1 can derive `totalVnd` from `amount_minor` **only when currency is VND and the value fits legacy range**.
 
-| HTTP operation | Bất biến trong migration |
+| HTTP operation | Migration invariant |
 | --- | --- |
-| **POST /orders** | 201 + Location khi đã commit; retry cùng key không tạo duplicate |
-| **GET /orders/{id}** | 200 với selected representation đúng; không lộ tenant khác |
-| **PATCH /orders/{id}** | If-Match/CAS và 412 khi stale; validate tiền/currency |
-| **GET collection** | limit/cursor/filter/sort đều tenant/ACL scoped |
-| **Authn/authz** | 401/403/404 đúng policy; không fallback dữ liệu bị cấm |
-| **ETag / If-None-Match** | 304 chỉ sau kiểm quyền và validator đúng representation |
-| **Errors** | Problem Details RFC 9457, không lộ DB schema/host/stack |
-| **Cache** | Không dùng cache JSON v1/v2/tenant này cho tenant khác |
+| **POST /orders** | 201 + Location on commit; retries with same key create zero duplicates |
+| **GET /orders/{id}** | 200 with accurate selected representation; no cross-tenant leak |
+| **PATCH /orders/{id}** | If-Match/CAS and 412 when stale; validate money/currency |
+| **GET collection** | limit/cursor/filter/sort remain tenant/ACL scoped |
+| **AuthN/AuthZ** | 401/403/404 follow policy; never fall back to unauthorized data |
+| **ETag / If-None-Match** | 304 only after authorization and matching representation validator |
+| **Errors** | RFC 9457 Problem Details, leaking no DB schema/host/stack |
+| **Caching** | Never serve v1/v2 or one tenant's cached JSON to another tenant |
 
-**ETag** là validator của selected representation: thêm amount field có thể đổi bytes và strong ETag. Ngược lại, backfill hai cột nội bộ mà JSON không đổi không nhất thiết phải tăng business version và làm stale mọi If-Match. Phân biệt **migration metadata, business version và representation validator**.
+**ETag** validates the selected representation: adding an `amount` field changes response bytes and strong ETags. Conversely, backfilling two internal columns without changing JSON need not bump business versions or invalidate all `If-Match` tokens. Distinguish **migration metadata, business versions, and representation validators**.
 
-**Idempotency:** nếu client cũ gửi totalVnd và client mới gửi amount, server phải có fingerprint policy rõ: cùng key + cùng ý nghĩa business replay ra cùng outcome; cùng key + nội dung business khác phải conflict. Fingerprint phải scoped theo tenant, actor, method/resource và TTL; không tạo order mới do chỉ thay tên trường. Không cho client tự gửi amount không qua pricing authorization.
+**Idempotency:** if old clients send `totalVnd` and new clients send `amount`, define a clear fingerprint policy: same key + same business intent replays the same outcome; same key + different business meaning triggers conflict. Scope fingerprints by tenant, actor, method/resource, and TTL; never create a second order solely due to field renaming. Never let clients submit unverified amounts bypassing pricing authorization.
 
-### 9.1. Event contract và worker cũ
+### 9.1. Event Contracts and Old Workers
 
-Một outbox event có thể được consumer cũ xử lý sau khi DB đã migrate. Trong giai đoạn đó, event có thể giữ **totalVnd** và thêm amount, hoặc phát event version rõ với consumer compatibility tests. Không xóa topic/field cũ khi DLQ/retries/outstanding messages vẫn phụ thuộc. Nếu consumer nhận sự kiện at-least-once, phải dedup và bảo toàn ordering theo aggregate/business key.
+An outbox event may reach an old consumer after the DB migrated. During that window, events can carry both **totalVnd** and `amount`, or emit explicitly versioned events backed by consumer compatibility tests. Never remove old topics/fields while DLQs/retries/in-flight messages depend on them. Under at-least-once delivery, consumers must deduplicate and preserve ordering per aggregate/business key.
 
-## 10. Contract: constraints và drop sau gate hoàn tất
+## 10. Contract: Enforcing Constraints and Dropping Only After Gates Pass
 
-Sau khi **backfill toàn bộ, old writers ngừng và không còn rows sai**, có thể tăng ràng buộc. Với PostgreSQL:
+Once **backfill is 100%, old writers are gone, and zero invalid rows exist**, tighten constraints. In PostgreSQL:
 
 ~~~sql
--- Lúc này mọi insert/update mới phải có fields hợp lệ.
+-- From here on, all new inserts/updates must supply valid fields.
 ALTER TABLE orders
 ADD CONSTRAINT orders_new_money_valid
 CHECK (
@@ -418,153 +418,153 @@ CHECK (
 ) NOT VALID;
 ~~~
 
-**NOT VALID** bỏ qua bước scan lịch sử lúc thêm constraint, **nhưng vẫn enforce trên rows được INSERT/UPDATE sau đó**. Nếu còn old writer hoặc rows lịch sử thiếu new fields được UPDATE, operations có thể thất bại. Không thêm constraint này quá sớm.
+**NOT VALID** skips scanning historical rows when adding the constraint, **yet enforces it on subsequent INSERTs/UPDATEs**. If any old writer remains or an UPDATE touches an unmigrated historical row, operations fail. Never add this constraint prematurely.
 
 ~~~sql
 ALTER TABLE orders
     VALIDATE CONSTRAINT orders_new_money_valid;
 ~~~
 
-Sau đó nếu cần, dùng **ALTER COLUMN SET NOT NULL** cho amount_minor và currency, cân nhắc phiên bản PostgreSQL, table locks, duration và replication. Test trên staging; không mặc định đây là metadata-only.
+Afterward, if needed, apply **ALTER COLUMN SET NOT NULL** to `amount_minor` and `currency`, accounting for PostgreSQL version, table locks, duration, and replication. Test on staging; never assume it is metadata-only.
 
-**Trước khi deploy A3 chỉ ghi cột mới trên schema S1**, phải xử lý ràng buộc legacy: cột **total_vnd INTEGER NOT NULL** ban đầu sẽ từ chối INSERT của A3 nếu A3 không ghi giá trị cũ. Sau khi **hết rollback window yêu cầu A0/A1/A2**, không còn old reader và đã xác nhận tất cả new writers hoạt động, có thể thực hiện migration trung gian:
+**Before deploying A3 writing only new columns on schema S1**, address the legacy constraint: the original **total_vnd INTEGER NOT NULL** column rejects A3 INSERTs that omit the old value. Once **the rollback window needing A0/A1/A2 closes**, zero old readers exist, and all new writers are verified, apply an intermediate migration:
 
 ~~~sql
--- Chỉ sau khi không còn old readers và được duyệt mất rollback cũ.
+-- Only after zero old readers remain and dropping legacy rollback is approved.
 ALTER TABLE orders ALTER COLUMN total_vnd DROP NOT NULL;
 ~~~
 
-Kể từ khi A3 ghi rows mới với **total_vnd = NULL**, rollback về A2 đọc cột cũ không còn an toàn chỉ bằng đổi image, dù chưa DROP COLUMN. Cần forward-fix hoặc kế hoạch reverse-backfill/compatibility được kiểm chứng nếu muốn quay lại. Trình tự khác cũng có thể giữ A3 dual-write đến tận lúc DROP, rồi mới phát hành binary new-only; không được tự ý bỏ qua ràng buộc NOT NULL.
+From the moment A3 writes rows with **total_vnd = NULL**, rolling back to A2 reading the old column via an image swap is no longer safe, even before DROP COLUMN. Returning requires a forward-fix or a verified reverse-backfill/compatibility plan. Alternatively, keep A3 dual-writing right up until DROP, then release a new-only binary; never bypass `NOT NULL` constraints casually.
 
-Chỉ khi **code A3, workers, consumers, rollback plan** không dùng total_vnd, mới contract:
+Only when **A3 code, workers, consumers, and rollback plans** stop referencing `total_vnd`, contract:
 
 ~~~sql
 ALTER TABLE orders DROP COLUMN total_vnd;
 ~~~
 
-Cần kiểm cả **views, materialized views, triggers, stored procedures, BI exports, CDC connectors, cached DTOs và jobs**. Từ thời điểm này, A0 không còn chạy được. Việc bật multi-currency thuộc release riêng sau khi legacy code đã hết; không nhồi thêm thay đổi nghiệp vụ vào cutover schema.
+Check **views, materialized views, triggers, stored procedures, BI exports, CDC connectors, cached DTOs, and jobs**. From this point forward, A0 can no longer run. Multi-currency activation belongs in a separate release after legacy code is gone; never bundle new business behavior into the schema cutover.
 
-## 11. Flyway và Spring Boot: ai chạy migration?
+## 11. Flyway and Spring Boot: Who Runs Migrations?
 
-| Giai đoạn | Mục đích |
+| Stage | Purpose |
 | --- | --- |
-| **V100 expand** | Add two nullable columns, giữ schema cũ |
+| **V100 expand** | Add two nullable columns, preserve legacy schema |
 | **Deploy A1** | Read-old/dual-write |
-| **Backfill job** | Batch+checkpoint+reconciliation, old writer drained |
+| **Backfill job** | Batched+checkpointed+reconciled, old writers drained |
 | **Deploy A2** | Shadow compare/readNew flag |
-| **V101 validate constraints** | Sau dữ liệu sạch, writer đủ fields |
-| **V101b legacy compatibility boundary** | Hết rollback window/old readers; bỏ NOT NULL ở total_vnd trước new-only writes |
-| **Deploy A3** | New-only readers/writers, adapter v1 nếu cần; rollback A2 không còn đơn giản |
-| **V102 contract** | Drop old column sau sign-off |
+| **V101 validate constraints** | After data is clean and writers populate new fields |
+| **V101b legacy compatibility boundary** | Rollback window/old readers gone; drop NOT NULL on total_vnd before new-only writes |
+| **Deploy A3** | New-only readers/writers, v1 adapter if needed; A2 rollback no longer trivial |
+| **V102 contract** | Drop old column after sign-off |
 
-**Flyway versioned migrations** phù hợp với DDL được quản lý bằng commit/version. Đừng sửa migration đã apply; tạo migration mới để sửa. Backfill lớn thường nên là **job riêng có rate limit/pause/resume**, tránh giữ startup pod chờ một migration transaction nhiều giờ.
+**Flyway versioned migrations** fit commit/version-controlled DDL. Never edit an applied migration; create a new version to fix issues. Large backfills belong in a **dedicated rate-limited/pausable/resumable job**, avoiding blocking pod startup for hours in a migration transaction.
 
-Nếu Flyway chạy khi app startup, bảo đảm DB migration **có một owner/lock đúng** và schema expand được apply trước khi A1 pods ready. Tránh để nhiều pods đồng thời chạy backfill lớn. PostgreSQL **CREATE INDEX CONCURRENTLY** phải thực hiện ngoài transaction block và có cấu hình migration tool phù hợp.
+If Flyway runs at app startup, ensure DB migrations have **proper single ownership/locking** and expand runs before A1 pods go ready. Never let every starting pod run massive backfills. PostgreSQL **CREATE INDEX CONCURRENTLY** must run outside transaction blocks with migration tools configured appropriately.
 
-**Readiness:** A1 có thể ready với columns mới nullable; A2 chỉ route readNew khi data gate đạt; A3 không được chạy khi schema còn thiếu. Workers/cron cũng cần cùng compatibility management, không chỉ web pods.
+**Readiness:** A1 can go ready with nullable new columns; A2 routes `readNew` only after data gates pass; A3 must fail startup if the schema is missing. Workers/crons require the same compatibility governance, not just web pods.
 
-## 12. Rollback theo giai đoạn và điểm không thể đảo ngược bằng code
+## 12. Phased Rollbacks and Points of No Code-Only Return
 
-| Điểm lỗi | Cách xử lý khả dĩ | Giới hạn |
+| Failure point | Possible recovery | Limitation |
 | --- | --- | --- |
-| DDL expand thất bại | Giữ A0, sửa DDL/retry an toàn | Không tự drop bảng/cột đã chứa writes |
-| A1 dual-write lỗi | Rollback A0 khi S1 còn đủ | Không bật new currency |
-| Backfill quá tải/sai | Pause, xác định authoritative old, reconcile | Không đảo tiền tùy ý |
-| A2 read-new mismatch | Tắt readNew, quay read-old | Cần sửa nguồn lệch trước lần switch tiếp |
-| Sau NOT NULL constraint | Rollback chỉ tới binary vẫn ghi đủ new fields | A0 thường không compatible |
-| Sau khi bỏ legacy NOT NULL và A3 ghi new-only | Forward-fix hoặc reverse-backfill có kiểm chứng | Rows mới có total_vnd=NULL; không thể chỉ đổi image về A2 |
-| Sau DROP total_vnd | Forward-fix hoặc restore có runbook | Chỉ rollback Docker image không đủ |
+| Expand DDL fails | Keep A0, fix DDL/retry safely | Never drop tables/columns holding live writes |
+| A1 dual-write fails | Roll back to A0 while S1 stays intact | Do not enable new currencies |
+| Backfill overloads/corrupts | Pause, confirm authoritative old source, reconcile | Never transform amounts arbitrarily |
+| A2 read-new mismatches | Flip readNew OFF, return to read-old | Fix drift source before retrying switch |
+| Post-NOT NULL constraint | Roll back only to binaries writing all new fields | A0 is usually incompatible |
+| Post-dropping legacy NOT NULL with A3 new-only writes | Forward-fix or verified reverse-backfill | New rows have total_vnd=NULL; cannot simply swap image back to A2 |
+| Post-DROP total_vnd | Forward-fix or runbook restore | Swapping Docker image is insufficient |
 
-**Rollback window** nghĩa là giữ được **schema cũ, semantics VND-only, event/consumer compatibility, idempotency và dữ liệu legacy** trong khoảng thời gian được duyệt. Một Docker image cũ không phải rollback nếu cột đã mất.
+**Rollback window** means preserving **legacy schema, VND-only semantics, event/consumer compatibility, idempotency, and legacy data** for the approved duration. An old Docker image cannot roll back once the column is gone.
 
-**Backup/PITR** không phải nút undo tức thời: restore tới trước migration có thể làm mất orders vừa commit. Cần RPO/RTO, plan replay CDC/outbox và đối soát payment/charges. Với schema đã contract, **roll-forward fix** đôi khi an toàn hơn khôi phục cột cũ.
+**Backup/PITR** is not an instant undo button: restoring to pre-migration loses orders committed afterward. Define RPO/RTO, CDC/outbox replay plans, and payment/charge reconciliation. After contraction, a **roll-forward fix** is often safer than recreating old columns.
 
-## 13. Runbook triển khai: rõ owner, gate và tín hiệu dừng
+## 13. Deployment Runbook: Explicit Owners, Gates, and Stop Signals
 
-Một thay đổi schema có rollback khó cần **runbook có checkpoints**, không dựa vào trí nhớ người trực vận hành. Ví dụ lộ trình cho Order API:
+Schema changes with hard rollbacks need **checkpointed runbooks**, never operator memory. Example sequence for Order API:
 
-| Mốc | Hành động | Gate để tiếp tục |
+| Milestone | Action | Gate to proceed |
 | --- | --- | --- |
-| **T0 – Baseline** | Snapshot schema/metrics/backup readiness, kiểm tiền và row count | Không có dữ liệu nguồn vi phạm policy, đủ quyền vận hành |
-| **T1 – Expand** | Apply V100 nullable columns; A0 vẫn chạy | DDL xong, app cũ không 5xx, DB lock/replication bình thường |
-| **T2 – Compatible writers** | Deploy A1 canary rồi toàn traffic | Mọi new writes đồng bộ, không tăng conflict/latency |
-| **T3 – Drain A0** | Loại old pods, cron, workers, in-flight jobs | Không còn old-only writer thực tế |
-| **T4 – Backfill** | Batch copy, pause khi lag/lock vượt ngưỡng | Backlog về 0, reconciliation mismatch=0 |
-| **T5 – Read switch** | A2 shadow compare, canary readNew rồi toàn phần | Money chính xác, REST response/ETag/ACL và SLO đúng |
-| **T6 – Compatibility window** | Tiếp tục dual-write, theo dõi rollback readiness | Không còn downstream dùng legacy; hết rollback window |
-| **T7 – Contract** | Constraint/validate; A3 new-only; drop cũ sau sign-off | Test A3 và toàn downstream; rollback dạng forward-fix sẵn |
+| **T0 – Baseline** | Snapshot schema/metrics/backup readiness, audit money and row counts | Zero policy-violating source data, operational permissions verified |
+| **T1 – Expand** | Apply V100 nullable columns; A0 keeps running | DDL finishes, zero old-app 5xx, normal DB locks/replication |
+| **T2 – Compatible writers** | Deploy A1 canary then full traffic | All new writes synced, no conflict/latency spikes |
+| **T3 – Drain A0** | Retire old pods, crons, workers, in-flight jobs | Zero live old-only writers remaining |
+| **T4 – Backfill** | Batched copy, pause if lag/locks exceed caps | Backlog hits 0, reconciliation mismatch = 0 |
+| **T5 – Read switch** | A2 shadow compare, canary readNew then 100% | Accurate money, REST responses/ETags/ACLs and SLOs healthy |
+| **T6 – Compatibility window** | Keep dual-writing, monitor rollback readiness | Zero downstream legacy consumers; rollback window elapsed |
+| **T7 – Contract** | Constraints/validate; A3 new-only; drop old column after sign-off | A3 and all downstreams tested; forward-fix rollback ready |
 
-Mốc trên là **thứ tự logic**, không phải thời lượng được đảm bảo. Một số hệ thống cần giữ dual-write nhiều ngày trước T7; nếu DB traffic quá cao, backfill phải chậm lại. **Không xóa schema cũ chỉ vì dashboard có một phút không lỗi.**
+Milestones describe **logical order**, not guaranteed durations. Many systems keep dual-writes for days before T7; under high DB traffic, throttle backfills. **Never drop old schemas simply because dashboards looked clean for one minute.**
 
-### 13.1. Abort conditions và canary
+### 13.1. Abort Conditions and Canaries
 
-Một policy vận hành có thể đưa các ngưỡng **minh họa**:
+An operational policy can set **illustrative** thresholds:
 
-- Bất kỳ sai lệch số tiền thực tế hoặc cross-tenant exposure → **dừng rollout ngay**, bảo toàn dữ liệu và điều tra.
-- Mismatch >0 sau reconciliation toàn population của VND legacy → không bật readNew.
-- Replication lag, DB lock wait, p95/p99 và 5xx vượt error budget → pause backfill/canary.
-- Có old-only writer/consumer hoặc pending DLQ không tương thích → không contract.
-- Flyway schema version thiếu/không đồng nhất giữa các DB target → không đẩy A2/A3.
-- Không còn rollback/forward-fix plan phù hợp → không sign-off drop column.
+- Any real monetary discrepancy or cross-tenant exposure → **halt rollout immediately**, preserve data, investigate.
+- Mismatch > 0 across full legacy VND population reconciliation → do not enable `readNew`.
+- Replication lag, DB lock waits, p95/p99, or 5xx breaching error budget → pause backfill/canary.
+- Any lingering old-only writer/consumer or incompatible DLQ items → block contract.
+- Missing or inconsistent Flyway schema versions across target DBs → block A2/A3 push.
+- No viable rollback/forward-fix plan → deny sign-off for column drop.
 
-Canary nên dùng dữ liệu nhiều tenant/role và cả orders cũ lẫn mới. Kiểm **không chỉ request GET 200** mà còn POST 201, PATCH 412, idempotency, cache, metrics và downstream consumers.
+Canaries must exercise multiple tenants/roles plus both legacy and new orders. Verify **not only 200 GETs**, but also 201 POSTs, 412 PATCHes, idempotency, caches, metrics, and downstream consumers.
 
-## 14. Observability và audit trong migration
+## 14. Migration Observability and Auditing
 
-| Thành phần | Metric / log cần có | Ý nghĩa |
+| Area | Required metrics / logs | Purpose |
 | --- | --- | --- |
-| **Schema state** | Flyway version, column/constraint/index readiness | Biết binary nào có thể chạy |
-| **Writers** | A0/A1/A2/A3 pod/worker versions, old write count | Chứng minh old-only writers đã drain |
-| **Backfill** | Rows remaining, rows/sec, batch duration, error/retry | Dự đoán progress, pause khi quá tải |
-| **Consistency** | Missing/mismatch count, sampled shadow differences | Quyết định read switch |
-| **Database** | Lock wait, deadlocks, WAL/replication lag, pool active | Không làm sập DB vì migrate |
-| **HTTP API** | RPS, p95/p99, 4xx/5xx, ETag/412/429 | Hợp đồng REST không bị suy giảm |
-| **Domain money** | Invalid currency, negative/overflow, mismatch per segment | Kiểm toàn vẹn tài chính |
-| **Idempotency** | Duplicate prevented, key conflicts, pending operations | Không tạo đơn trùng |
-| **Security** | Auth denies, tenant mismatch, field exposure incidents | Migration không mở quyền |
-| **Downstream** | Event schema errors, DLQ, worker backlog, export mismatches | Consumer không bị bỏ quên |
+| **Schema state** | Flyway version, column/constraint/index readiness | Knows which binaries can safely run |
+| **Writers** | A0/A1/A2/A3 pod/worker versions, old-write counts | Proves old-only writers drained |
+| **Backfill** | Remaining rows, rows/sec, batch duration, errors/retries | Estimates progress, pauses on overload |
+| **Consistency** | Missing/mismatch counts, sampled shadow diffs | Gates read switch |
+| **Database** | Lock waits, deadlocks, WAL/replication lag, active pools | Prevents migration from taking down DB |
+| **HTTP API** | RPS, p95/p99, 4xx/5xx, ETag/412/429 | Ensures REST contract stays intact |
+| **Domain money** | Invalid currency, negative/overflow, per-segment mismatch | Protects financial integrity |
+| **Idempotency** | Duplicates prevented, key conflicts, pending ops | Prevents duplicate orders |
+| **Security** | Auth denials, tenant mismatches, field exposure incidents | Ensures migration opens no access gaps |
+| **Downstream** | Event schema errors, DLQ, worker backlogs, export mismatches | Ensures no consumer is forgotten |
 
-Labels nên là **release, route template, phase, job ID, tenant cohort** có cardinality hạn chế, không dùng raw orderId hoặc toàn bộ tenant/user IDs làm metric labels. Log audit lưu operation ID, migration version, actor service, outcome và correlation ID nhưng không dump tên/địa chỉ/số thẻ/secret.
+Keep labels low-cardinality—**release, route template, phase, job ID, tenant cohort**—never raw orderIds or unbounded tenant/user IDs. Audit logs capture operation ID, migration version, actor service, outcome, and correlation ID without dumping names, addresses, card numbers, or secrets.
 
-**Quan sát và quyết định rollback theo dữ liệu**, không chỉ mức sử dụng CPU hoặc việc container chuyển READY. DB migration có thể không gây 500 nhưng làm sai tiền trên export hoặc event; cần đối soát các đầu ra ấy.
+**Observe and decide rollbacks based on data**, not solely CPU usage or containers reporting READY. A DB migration might emit zero 500s while corrupting amounts in exports or events; reconcile those outputs too.
 
-## 15. Kiểm thử tương thích và toàn vẹn trước contract
+## 15. Compatibility and Integrity Testing Before Contracting
 
-Dùng **PostgreSQL Testcontainers** với dataset đại diện, Spring Security filter thật, các binary/version test jobs và API contract tests. Môi trường thử phải mô phỏng **mixed-version deployment**, không chỉ khởi động bản mới trên DB sạch.
+Use **PostgreSQL Testcontainers** with representative datasets, real Spring Security filters, multi-version test jobs/binaries, and API contract tests. Test environments must simulate **mixed-version deployments**, not merely booting new code against an empty DB.
 
-### 15.1. Ma trận kiểm thử
+### 15.1. Test Matrix
 
-| ID | Kịch bản | Kỳ vọng |
+| ID | Scenario | Expectation |
 | --- | --- | --- |
-| M01 | A0 chạy trên S1 ngay sau expand | Đọc/ghi total_vnd bình thường |
-| M02 | A1 trên S0 | Bị chặn bởi deployment gate, không cho production startup sai schema |
-| M03 | A0/A1 đồng thời tạo đơn VND | Không 5xx, new fields nullable trong transition |
-| M04 | A1 tạo order | Ba cột đúng, cùng một DB commit |
-| M05 | A1 cập nhật amount với If-Match | CAS đúng, 412 khi stale |
-| M06 | Old writer cập nhật order sau backfill | Reconciliation phát hiện lệch |
-| M07 | Backfill chạy lại cùng batch | Không nhân tiền, không sinh order mới |
-| M08 | Worker chết sau commit trước checkpoint | Rerun idempotent |
-| M09 | Multiworker SKIP LOCKED | Không deadlock/lost rows; cuối cùng backlog=0 |
-| M10 | Dữ liệu âm/null/overflow legacy | Quarantine/report, không tự convert 0 |
-| M11 | Backfill và read traffic đồng thời | p95/lock/replica lag trong ngân sách |
-| M12 | Shadow compare A2 | Phát hiện mọi mismatch ở fixture |
-| M13 | Switch readNew rồi rollback flag | REST result theo business value đúng |
-| M14 | POST retry Idempotency-Key | Chỉ một order/charge per operation |
-| M15 | Tenant A đọc order tenant B | 403/404, không leak |
-| M16 | GET v1 với strict client schema | JSON cũ vẫn hợp lệ hoặc version riêng |
-| M17 | GET v2 money object | Currency/range/shape/ETag đúng |
-| M18 | List/filter/sort và export CSV | Không thiếu data, không rò tenant |
-| M19 | Job/event legacy message sau deploy | Consumer vẫn xử lý hoặc được drain/translate |
-| M20 | CHECK NOT VALID khi old writer còn hoạt động | Test chứng minh có thể fail; gate chặn áp sớm |
-| M21 | Constraint validation trên dữ liệu lịch sử | Chỉ PASS khi toàn population đúng |
-| M22 | Rollback A2 sang A1 khi S1 còn nguyên | Chạy lại an toàn, không mất tiền |
-| M23 | Rollback A0 sau DROP | Test chứng minh không compatible, yêu cầu forward-fix |
-| M24 | Bật multi-currency trong rollback window | Bị feature gate ngăn |
-| M25 | CDC/index/cache lag | Không đọc representation tiền không nhất quán |
+| M01 | A0 runs on S1 right after expand | Reads/writes `total_vnd` normally |
+| M02 | A1 on S0 | Blocked by deployment gate; prevented from unhealthy production startup |
+| M03 | Concurrent A0/A1 creating VND orders | Zero 5xx, new fields nullable during transition |
+| M04 | A1 creates order | All three columns match in one DB commit |
+| M05 | A1 updates amount with If-Match | Proper CAS, 412 when stale |
+| M06 | Old writer updates order post-backfill | Reconciliation detects divergence |
+| M07 | Backfill reruns same batch | Never doubles money or creates new orders |
+| M08 | Worker crashes post-commit pre-checkpoint | Idempotent rerun |
+| M09 | Multi-worker SKIP LOCKED | Zero deadlocks/lost rows; backlog hits 0 |
+| M10 | Legacy negative/null/overflow data | Quarantined/reported, never coerced to 0 |
+| M11 | Concurrent backfill and read traffic | p95/locks/replica lag within budget |
+| M12 | A2 shadow compare | Detects every seeded mismatch |
+| M13 | Toggle readNew on then roll back flag | REST outputs match true business values |
+| M14 | POST retry with Idempotency-Key | Exactly one order/charge per operation |
+| M15 | Tenant A reads Tenant B's order | 403/404, zero leak |
+| M16 | GET v1 with strict client schema | Legacy JSON valid or cleanly versioned |
+| M17 | GET v2 money object | Accurate currency/range/shape/ETag |
+| M18 | List/filter/sort and CSV export | No missing data, no tenant leaks |
+| M19 | Legacy job/event post-deploy | Consumer still processes or drains/translates cleanly |
+| M20 | CHECK NOT VALID while old writer active | Test demonstrates failure; gate blocks early enforcement |
+| M21 | Constraint validation on historical data | Passes only when entire population is clean |
+| M22 | Rollback A2 to A1 while S1 intact | Runs safely with zero monetary loss |
+| M23 | Rollback A0 after DROP | Test proves incompatibility, requiring forward-fix |
+| M24 | Enable multi-currency inside rollback window | Blocked by feature gate |
+| M25 | CDC/index/cache lag | Never serves inconsistent money representations |
 
-**Kiểm riêng dữ liệu đã có và dữ liệu mới được tạo**. Đừng chỉ seed database ở schema S2 hoàn chỉnh rồi kết luận backward compatibility PASS. Test cần đưa **A0-generated rows còn NULL new fields**, chạy job backfill, rồi kiểm A1/A2 và REST clients.
+**Test both existing and newly created data.** Never seed a clean S2 schema and declare backward compatibility PASSED. Tests must insert **A0-generated rows with NULL new fields**, run the backfill job, then verify A1/A2 and REST clients.
 
-### 15.2. JUnit với JDBC cho dual-write và reconciliation
+### 15.2. JUnit with JDBC for Dual-Write and Reconciliation
 
 ~~~java
 @Test
@@ -586,7 +586,7 @@ void compatibleWriteStoresSameVndInOldAndNewColumns() {
 }
 ~~~
 
-Đây là test skeleton: **Caller, validOrderCommand, fixtures, JDBC và token/tenant** cần khai báo từ test project. Kiểm HTTP auth/ACL bằng **REST Assured hoặc MockMvc** đi qua SecurityFilterChain, không chỉ gọi thẳng service như đoạn JDBC trên.
+This is a test skeleton: **Caller, validOrderCommand, fixtures, JDBC, and token/tenant** must be supplied by the test project. Test HTTP auth/ACLs via **REST Assured or MockMvc** through the `SecurityFilterChain`, not only direct service calls like the JDBC test above.
 
 ~~~java
 @Test
@@ -597,29 +597,29 @@ void migrationDoesNotExposeOtherTenantOrder() {
     .when()
         .get("/orders/{id}", orderTenantB)
     .then()
-        .statusCode(404); // Chính sách che tồn tại.
+        .statusCode(404); // Existence-hiding privacy policy.
 }
 ~~~
 
-**404** là ví dụ privacy policy, không phải bắt buộc mọi hệ thống; có nơi chọn 403 khi caller được biết tài nguyên tồn tại. Điều quan trọng là không lộ order/money hoặc side effect. Với rolling deployment, nên chạy smoke test **thông qua gateway**, vì route/binary cũ và mới có thể không phân bố đồng đều.
+**404** illustrates a privacy policy, not a universal rule; some systems return 403 when callers may know the resource exists. What matters is leaking zero order/money data or side effects. During rolling deployments, run smoke tests **through the gateway**, as old and new binaries may not balance evenly.
 
-### 15.3. Kiểm thử race và rollback thật
+### 15.3. Testing Races and Real Rollbacks
 
-- Cho A0 sửa total_vnd khi backfill đang chạy: chứng minh mismatch được phát hiện/reconcile sau khi A0 drain.
-- Hai PATCH cùng ETag: chỉ một business mutation commit theo optimistic locking.
-- POST timeout sau DB commit: replay cùng Idempotency-Key không tạo order trùng; không suy outcome từ HTTP exception.
-- Toggle readNew OFF/ON khi A2 đang chạy: không chuyển tenant/row sang nguồn cũ thiếu đồng bộ.
-- Bật constraint trên dữ liệu còn null trong staging: gate phải từ chối, không kéo lỗi này sang production.
-- Restore/rollback drill có dataset thay đổi sau snapshot để đo RPO/RTO, tránh kết luận restore mất dữ liệu bằng 0 mà chưa đối soát.
+- Have A0 update `total_vnd` while backfill runs: prove reconciliation catches and repairs the drift after A0 drains.
+- Two PATCHes with the same ETag: only one mutation commits under optimistic locking.
+- POST timeout after DB commit: replaying the same Idempotency-Key creates no duplicate order; never infer outcomes from HTTP exceptions.
+- Flip `readNew` OFF/ON while A2 runs: never route tenants/rows back to an unsynced old source.
+- Enforce constraints with remaining nulls on staging: gate must reject, preventing the failure from reaching production.
+- Rehearse restore/rollback drills on datasets modified after the snapshot to measure real RPO/RTO rather than assuming zero data loss without reconciliation.
 
-## 16. OpenAPI và security tại thời điểm bỏ field cũ
+## 16. OpenAPI and Security When Removing Legacy Fields
 
-**Không gỡ totalVnd khỏi schema v1 hoặc xóa route cũ chỉ vì DB đã drop cột.** Hai quyết định khác nhau:
+**Never remove `totalVnd` from the v1 schema or delete old routes merely because the DB dropped the column.** Those are two separate decisions:
 
-1. **DB contract:** nguồn lưu là amount_minor/currency.
-2. **Public API contract:** liệu khách hàng còn hợp đồng totalVnd? Nếu có, adapter v1 vẫn phải trả giá trị chính xác khi currency='VND'. Nếu multi-currency khiến không thể chuyển ngược, yêu cầu version/cutover client trước.
+1. **DB contract:** storage uses `amount_minor`/`currency`.
+2. **Public API contract:** do clients still rely on `totalVnd`? If so, the v1 adapter must continue returning accurate values when `currency='VND'`. When multi-currency makes reverse mapping impossible, require client versioning/cutover first.
 
-Ví dụ OpenAPI 3.1 cho API v2:
+OpenAPI 3.1 example for API v2:
 
 ~~~yaml
 openapi: 3.1.0
@@ -638,13 +638,13 @@ paths:
           schema: { type: string, format: uuid }
       responses:
         '200':
-          description: Order với money representation mới
+          description: Order with new money representation
           content:
             application/json:
               schema: { $ref: '#/components/schemas/OrderV2' }
-        '401': { description: Chưa xác thực }
-        '403': { description: Không có quyền }
-        '404': { description: Order không được công bố }
+        '401': { description: Unauthenticated }
+        '403': { description: Forbidden }
+        '404': { description: Order not disclosed }
 components:
   securitySchemes:
     bearerAuth: { type: http, scheme: bearer }
@@ -664,62 +664,62 @@ components:
         status: { type: string }
 ~~~
 
-OpenAPI chỉ mô tả hợp đồng HTTP, không chứng minh DB copy đúng, resource ACL đúng hay old consumer đã được retire. Kèm test compatibility với real clients và policy deprecation/sunset riêng nếu API v1 thực sự ngừng hoạt động. **Không đột ngột trả 410/404 cho v1 trước khi khách hàng được chuyển đổi theo cam kết.**
+OpenAPI describes only the HTTP contract; it does not prove DB copies are right, resource ACLs hold, or old consumers retired. Pair with real-client compatibility tests and formal deprecation/sunset policies if retiring API v1. **Never abruptly return 410/404 for v1 before committed client migration windows close.**
 
-## 17. Anti-pattern khi chuyển schema
+## 17. Schema Migration Anti-Patterns
 
-| Sai lầm | Rủi ro | Cách khắc phục |
+| Mistake | Risk | Remediation |
 | --- | --- | --- |
-| Rename/drop trước rolling deploy | A0 SQL hỏng | Expand add columns trước |
-| Thêm NOT NULL khi old writers chưa dual-write | INSERT/UPDATE cũ fail | Nullable → backfill → validate → tighten |
-| Backfill 1 transaction hàng triệu rows | Lock/WAL/replication lag | Batches có pause/rate limit |
-| Dùng OFFSET trên rows cần migration đang co lại | Bỏ sót rows | Predicate batch/keyset + reconcile |
-| Chỉ check NULL count | Bỏ sót giá trị lệch | Reconcile bằng equality/invariants |
-| New readers trước old writer drain | Dữ liệu thiếu/không nhất quán | Shadow read, cutover gate |
-| Read fallback mãi không đo mismatch | Che bug dữ liệu | Metrics và deadline loại fallback |
-| Gộp đổi business semantics và schema | Rollback không biểu diễn được tiền | Tách multi-currency rollout |
-| Bỏ permission khi backfill | Lộ dữ liệu tenant khác | Trusted tenant, ACL và data ownership |
-| Chỉ rollback Docker image sau drop | Binary cũ không còn tương thích | Compatibility window, forward-fix |
-| Chạy backfill từ mỗi pod startup | Tranh lock, tăng tải, duplicate work | Single owner/lease hoặc workers có idempotency |
-| Tự coi client bỏ qua field mới | Strict SDK có thể fail | Contract test/versioning |
-| Không kiểm jobs/events ngoài HTTP | Consumer cũ vẫn hỏng | Inventory dependencies, DLQ drain |
-| Test DB S2 sạch thay vì S0→S1→S2 | Không phát hiện đường chuyển lỗi | Test mixed versions và dữ liệu lịch sử |
+| Rename/drop before rolling deploy | A0 SQL breaks | Expand by adding columns first |
+| Add NOT NULL before all writers dual-write | Legacy INSERT/UPDATE fails | Nullable → backfill → validate → tighten |
+| Backfill millions of rows in 1 transaction | Locks/WAL/replication lag | Rate-limited batches with pause |
+| Use OFFSET on shrinking migration rows | Skips rows | Batch predicate/keyset + reconcile |
+| Check only NULL count | Misses drifted values | Reconcile by equality/invariants |
+| Switch readers before old writers drain | Missing/inconsistent data | Shadow reads, cutover gates |
+| Keep read fallback forever without mismatch metrics | Masks data bugs | Track metrics and set removal deadlines |
+| Bundle business-semantic changes with schema move | Rollbacks cannot express amounts | Separate multi-currency rollout |
+| Skip authorization during backfill | Cross-tenant data exposure | Trusted tenant, ACLs, data ownership |
+| Roll back Docker image alone after drop | Old binary incompatible | Compatibility windows, forward-fix |
+| Run backfill on every pod startup | Lock contention, overload, duplicate work | Single owner/lease or idempotent workers |
+| Assume clients ignore new fields | Strict SDKs can fail | Contract tests/versioning |
+| Ignore non-HTTP jobs/events | Old consumers still break | Inventory dependencies, DLQ drain |
+| Test fresh S2 DB instead of S0→S1→S2 | Misses broken transition paths | Test mixed versions and historical data |
 
-## 18. Bài tập thực hành: triển khai money migration không downtime
+## 18. Hands-On Exercise: Zero-Downtime Money Migration
 
-**Bối cảnh:** Order API có 2 triệu orders VND; PostgreSQL, Spring Boot, workers xử lý thanh toán và export, các pod A0 sẽ được rolling update. Hệ thống cần giữ REST v1 trong ít nhất một thời gian chuyển đổi, sau đó mở v2 money object. SLO đọc đơn không được giảm vượt budget đã công bố.
+**Scenario:** Order API holds 2 million VND orders; PostgreSQL, Spring Boot, payment workers, and exports run across rolling-updated A0 pods. REST v1 must remain supported through a transition period, followed by launching the v2 money object. Order-read SLOs must stay within budget.
 
-**Yêu cầu (100 điểm):**
+**Tasks (100 points):**
 
-1. **Phân tích – 20 điểm:** lập compatibility matrix A0/A1/A2/A3 với S0/S1/S2, xác định authoritative source và rollback window.
-2. **SQL – 25 điểm:** viết V100 expand nullable, batch backfill với SKIP LOCKED, reconciliation bằng IS DISTINCT FROM, constraints NOT VALID/VALIDATE và contract drop.
-3. **Java/Spring – 25 điểm:** viết dual-write @Transactional, caller/tenant ACL, idempotent POST và If-Match/CAS PATCH; dùng feature flag chuyển read source.
-4. **HTTP/OpenAPI – 15 điểm:** đưa ví dụ GET v1 totalVnd, GET v2 amount object, status/error/ETag và giải thích client backward compatibility.
-5. **Vận hành/kiểm thử – 15 điểm:** thiết kế cutover gates, metrics, kịch bản race với old writer, lỗi DB, rollback và test cross-tenant.
+1. **Analysis – 20 points:** build the A0/A1/A2/A3 × S0/S1/S2 compatibility matrix, defining authoritative sources and rollback windows.
+2. **SQL – 25 points:** write V100 nullable expand, SKIP LOCKED batch backfill, `IS DISTINCT FROM` reconciliation, `NOT VALID`/`VALIDATE` constraints, and contract drop.
+3. **Java/Spring – 25 points:** write `@Transactional` dual-write, caller/tenant ACLs, idempotent POST, and `If-Match`/CAS PATCH; switch read source via feature flag.
+4. **HTTP/OpenAPI – 15 points:** provide examples of GET v1 `totalVnd`, GET v2 `amount` object, statuses/errors/ETags, and explain client backward compatibility.
+5. **Operations/Testing – 15 points:** design cutover gates, metrics, old-writer race tests, DB failures, rollbacks, and cross-tenant tests.
 
-**Hướng giải:** mở schema trước; A1 đọc old/dual-write; drain A0; backfill từng batch rồi reconcile đến mismatch=0; A2 shadow compare/readNew có guard; giữ cột cũ tới khi rollback/consumers đã retire; mới siết constraints và drop. API v1 có thể được adapter từ new storage nếu VND-only; đừng bật multi-currency khi còn yêu cầu rollback sang legacy.
+**Guidance:** expand schema first; A1 reads old/dual-writes; drain A0; batch-backfill and reconcile to mismatch=0; A2 shadow compares/gates `readNew`; retain old column until rollbacks/consumers retire; only then tighten constraints and drop. API v1 can adapt from new storage while VND-only; never enable multi-currency while legacy rollback remains required.
 
-## 19. Checklist vận hành và tài liệu tham khảo
+## 19. Operations Checklist and References
 
-- [ ] Thống kê đủ app binaries, jobs, cron, event consumers, exports, BI và client contracts.
-- [ ] DDL expand thêm nullable fields **trước** khi deploy binary cần field mới.
-- [ ] Dual-write nguyên tử trong một DB transaction, nguồn authoritative rõ theo phase.
-- [ ] Không bật new reader khi còn old-only writer không có đồng bộ đáng tin.
-- [ ] Backfill batch nhỏ, idempotent, checkpoint, rate-limit và pause/resume.
-- [ ] Reconcile NULL và mismatches, không chỉ dựa vào phần trăm progress.
-- [ ] Siết constraints chỉ sau khi data sạch và old writers hết.
-- [ ] Bảo vệ tenant/ACL, price invariants, If-Match, idempotency, JSON/ETag/cache.
-- [ ] Có compatibility tests với A0/A1/A2/A3 và old/new REST clients.
-- [ ] Có cutover sign-off, rollback window, backup/PITR/forward-fix plan.
-- [ ] Contract drop khi không còn dependency cũ, không đồng nhất DB drop với API field removal.
-- [ ] Theo dõi DB locks, replication, mismatch, HTTP SLO, event backlog và domain audit.
+- [ ] Inventoried all app binaries, jobs, crons, event consumers, exports, BI, and client contracts.
+- [ ] Expand DDL adds nullable fields **before** deploying binaries needing new fields.
+- [ ] Atomic dual-write within one DB transaction; authoritative source explicit per phase.
+- [ ] Never enable new readers while old-only writers lack reliable synchronization.
+- [ ] Small, idempotent, checkpointed, rate-limited, pausable/resumable backfill batches.
+- [ ] Reconcile both NULLs and value mismatches rather than trusting percentage progress.
+- [ ] Tighten constraints only after data is clean and old writers are gone.
+- [ ] Protect tenant/ACL boundaries, price invariants, If-Match, idempotency, JSON/ETag/caching.
+- [ ] Compatibility tests covering A0/A1/A2/A3 and old/new REST clients.
+- [ ] Cutover sign-off, rollback windows, and backup/PITR/forward-fix plans ready.
+- [ ] Contract drop executes only once zero old dependencies remain, without conflating DB drops with API field removal.
+- [ ] Monitor DB locks, replication, mismatches, HTTP SLOs, event backlogs, and domain audits.
 
-**Ghi nhớ:** an toàn trong migration không phải là một câu ALTER TABLE chạy thành công; đó là **chuỗi trạng thái trung gian có thể kiểm chứng**, cho phép old/new code đồng tồn tại, dữ liệu lịch sử được chuyển đúng và contract được thu hẹp **chỉ sau khi** không còn ai cần nó.
+**Remember:** migration safety is not a single `ALTER TABLE` succeeding; it is a **verifiable sequence of intermediate states** enabling old/new code to coexist, historical data to migrate accurately, and contracts to narrow **only after** zero callers still depend on them.
 
-### Nguồn học tập
+### Learning Resources
 
-- **PostgreSQL Documentation**: ALTER TABLE, locking, CHECK NOT VALID/VALIDATE CONSTRAINT, CREATE INDEX CONCURRENTLY, transaction và FOR UPDATE SKIP LOCKED.
-- **Flyway Documentation**: versioned migrations, checksums, transaction handling và deployment ordering.
-- **Spring Boot/Spring Data/Spring Transactions**: JDBC, @Transactional, optimistic locking và application lifecycle.
+- **PostgreSQL Documentation**: ALTER TABLE, locking, CHECK NOT VALID/VALIDATE CONSTRAINT, CREATE INDEX CONCURRENTLY, transactions, and FOR UPDATE SKIP LOCKED.
+- **Flyway Documentation**: versioned migrations, checksums, transaction handling, and deployment ordering.
+- **Spring Boot/Spring Data/Spring Transactions**: JDBC, `@Transactional`, optimistic locking, and application lifecycle.
 - **RFC 9110 – HTTP Semantics**, **RFC 9457 – Problem Details**, **OpenAPI Specification 3.1**.
-- **OWASP API Security Top 10**: BOLA/BOPLA, resource consumption và authentication; tài liệu vận hành về zero-downtime deploy, backfill và data integrity.
+- **OWASP API Security Top 10**: BOLA/BOPLA, resource consumption, and authentication; operational practices for zero-downtime deploys, backfills, and data integrity.

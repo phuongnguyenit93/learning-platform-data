@@ -1,68 +1,68 @@
-# Tạo, đọc, cập nhật và xóa trong vòng đời một bản ghi
+# Create, Read, Update, and Delete in the Lifecycle of a Record
 
-## 1. Nhìn CRUD như một vòng đời dữ liệu
+## 1. Viewing CRUD as a Data Lifecycle
 
-Trong ứng dụng Java, CRUD là bốn thao tác nền tảng đối với dữ liệu bền vững:
+In Java applications, CRUD represents the four foundational operations on persistent data:
 
-- **Create (tạo):** sinh một bản ghi hợp lệ và lưu lại để những phiên làm việc khác có thể dùng.
-- **Read (đọc):** truy xuất bản ghi hiện có theo một định danh hoặc tiêu chí tìm kiếm.
-- **Update (cập nhật):** thay đổi trạng thái có kiểm soát mà vẫn giữ danh tính của bản ghi.
-- **Delete (xóa):** loại bản ghi khỏi tập dữ liệu đang hoạt động, hoặc xóa vật lý khỏi kho lưu trữ nếu chính sách cho phép.
+- **Create:** generate a valid record and store it so other sessions can use it.
+- **Read:** retrieve an existing record by an identifier or search criteria.
+- **Update:** change state in a controlled manner while preserving the record's identity.
+- **Delete:** remove the record from the active dataset, or physically delete it from storage if policy allows.
 
-Điểm quan trọng: bốn thao tác này là **các hành động**, còn *vòng đời dữ liệu* là toàn bộ quá trình một bản ghi được tạo ra, sử dụng, thay đổi, ngừng sử dụng và cuối cùng được lưu trữ lâu dài hoặc loại bỏ. Một ứng dụng tốt phải giải thích được trạng thái của bản ghi **trước và sau mỗi hành động**, cũng như hành vi khi yêu cầu thất bại, trùng lặp hay được thực hiện đồng thời.
+Key point: these four operations are **actions**, whereas the *data lifecycle* is the entire process by which a record is created, used, modified, retired, and eventually archived long-term or removed. A sound application must be able to explain the state of a record **before and after each action**, as well as its behavior when requests fail, are duplicated, or execute concurrently.
 
-Bài học thuộc chương **Vòng đời dữ liệu** của module `DATA_PERSISTENCE_FUNDAMENTALS`. Từ ví dụ CRUD tối thiểu, người học sẽ nhìn thấy mối liên hệ với lựa chọn mô hình dữ liệu và lược đồ, truy vấn và chỉ mục, ranh giới persistence trong Java, giao dịch, cô lập, đồng thời, lỗi kết nối, tiến hóa schema, bảo mật, sao lưu và hiệu năng. Các phần này xuất hiện tại đúng nơi chúng ảnh hưởng đến vòng đời của **một bản ghi**.
+This lesson belongs to the **Data Lifecycle** chapter of the `DATA_PERSISTENCE_FUNDAMENTALS` module. Starting from a minimal CRUD example, learners will see how it connects to data modeling and schema choices, queries and indexes, persistence boundaries in Java, transactions, isolation, concurrency, connection failures, schema evolution, security, backups, and performance. These aspects appear at the exact points where they affect the lifecycle of **a single record**.
 
-### Ví dụ xuyên suốt: công việc trong ứng dụng quản lý nhiệm vụ
+### Running Example: A Task in a Task Management Application
 
-Một công việc có tiêu đề, mô tả, trạng thái và thời gian cập nhật. Người dùng có thể tạo công việc, xem lại, đổi tiêu đề, đánh dấu hoàn thành và xóa. Hệ thống cần trả lời:
+A task has a title, description, status, and update timestamp. Users can create tasks, view them, rename them, mark them as completed, and delete them. The system needs to answer:
 
-1. Khi tạo, làm cách nào để hai yêu cầu khác nhau không vô tình có cùng khóa chính?
-2. Khi đọc, công việc đã xóa mềm có được trả về hay không?
-3. Khi hai người sửa cùng công việc, làm thế nào tránh người đến sau ghi đè thay đổi của người trước?
-4. Nếu việc xóa chỉ là đánh dấu, dữ liệu nào vẫn còn trong cơ sở dữ liệu?
-5. Nếu mất kết nối ngay sau thao tác ghi, client có chắc thao tác thất bại không?
+1. On create, how do we ensure two different requests do not accidentally get the same primary key?
+2. On read, should a soft-deleted task be returned or not?
+3. When two people edit the same task, how do we prevent the later writer from overwriting the earlier writer's changes?
+4. If deletion is only a marker, what data still remains in the database?
+5. If the connection drops right after a write operation, can the client be certain the operation failed?
 
-Ta sẽ dùng cơ sở dữ liệu quan hệ, SQL gần với **PostgreSQL** và Java/JDBC để trả lời. Các cú pháp như `GENERATED ALWAYS AS IDENTITY`, `TIMESTAMPTZ`, `RETURNING` và chỉ mục có điều kiện có thể khác ở hệ quản trị khác.
+We will use a relational database, SQL close to **PostgreSQL**, and Java/JDBC to answer these questions. Syntax such as `GENERATED ALWAYS AS IDENTITY`, `TIMESTAMPTZ`, `RETURNING`, and partial indexes may differ in other database management systems.
 
-## 2. Trạng thái nghiệp vụ và trạng thái lưu trữ là hai chiều khác nhau
+## 2. Business State and Storage State Are Two Different Dimensions
 
-Một bản ghi công việc có thể đi qua các trạng thái nghiệp vụ:
-
-```text
-TODO ──bắt đầu──> IN_PROGRESS ──hoàn tất──> DONE
-  └────────────────đánh dấu hoàn tất─────────┘
-```
-
-Trong khi đó, bản ghi có vòng đời lưu trữ:
+A task record can move through business states:
 
 ```text
-Chưa tồn tại --CREATE--> Đang hoạt động --DELETE mềm--> Đã ẩn
-                            ^                         |
-                            └---------khôi phục-------┘
-                                  (nếu chính sách cho phép)
-
-Đã ẩn --xóa vĩnh viễn theo chính sách--> Không còn bản ghi trong bảng
+TODO ──start──> IN_PROGRESS ──complete──> DONE
+  └────────────────mark complete──────────┘
 ```
 
-Một công việc có `status = 'DONE'` **không đồng nghĩa** với đã bị xóa. Công việc đã hoàn tất vẫn có thể được tìm thấy, thống kê và chỉnh sửa theo quyền hạn. Ngược lại, `deleted_at IS NOT NULL` thường có nghĩa nó bị ẩn khỏi những truy vấn nghiệp vụ bình thường, dù vẫn còn trên ổ đĩa.
+Meanwhile, the record has a storage lifecycle:
 
-Để thiết kế CRUD chính xác, hãy xác định trước:
+```text
+Does not exist --CREATE--> Active --soft DELETE--> Hidden
+                             ^                       |
+                             └---------restore-------┘
+                                 (if policy allows)
 
-| Khía cạnh | Câu hỏi cần chốt |
+Hidden --permanent delete per policy--> No record remains in the table
+```
+
+A task with `status = 'DONE'` **does not mean** it has been deleted. A completed task can still be searched, included in statistics, and edited according to permissions. Conversely, `deleted_at IS NOT NULL` typically means it is hidden from normal business queries, even though it still remains on disk.
+
+To design CRUD accurately, define the following upfront:
+
+| Aspect | Questions to Finalize |
 | --- | --- |
-| Danh tính | Khóa định danh nào không thay đổi khi sửa tên/trạng thái? |
-| Dữ liệu bắt buộc | Trường nào không thể để trống, giá trị nào bị cấm? |
-| Trạng thái | Những chuyển trạng thái nghiệp vụ nào được phép? |
-| Quyền truy cập | Ai được tạo, xem, sửa, xóa hay khôi phục? |
-| Xóa | Xóa mềm hay xóa vật lý; có thời hạn giữ dữ liệu không? |
-| Đồng thời | Cập nhật được bảo vệ bằng khóa, phiên bản hay điều kiện nào? |
-| Truy vết | Cần biết ai làm gì, lúc nào, với dữ liệu nào? |
-| Lỗi | Khi một thao tác không hoàn tất rõ ràng, client phải làm gì? |
+| Identity | Which identifier remains unchanged when the name/status is edited? |
+| Required data | Which fields cannot be empty, and which values are forbidden? |
+| State | Which business state transitions are allowed? |
+| Access control | Who is allowed to create, view, edit, delete, or restore? |
+| Deletion | Soft delete or hard delete; is there a data retention period? |
+| Concurrency | Which lock, version, or condition protects updates? |
+| Auditability | Do we need to know who did what, when, and to which data? |
+| Failures | When an operation does not complete cleanly, what must the client do? |
 
-## 3. Thiết kế bảng và các bất biến ngay từ đầu
+## 3. Designing the Table and Invariants from the Start
 
-Lược đồ dưới đây giữ một hàng cho mỗi công việc. `id` là khóa chính; `version` phục vụ kiểm soát cập nhật đồng thời; `deleted_at` phục vụ xóa mềm.
+The schema below holds one row per task. `id` is the primary key; `version` supports concurrent update control; `deleted_at` supports soft deletion.
 
 ```sql
 CREATE TABLE tasks (
@@ -83,55 +83,55 @@ CREATE TABLE tasks (
 );
 ```
 
-Đây là những nguyên tắc nền:
+These are the foundational principles:
 
-- **Khóa chính bất biến:** dùng `id` để nhận diện bản ghi. Tiêu đề có thể bị đổi hoặc trùng giữa nhiều công việc nên không phù hợp làm định danh.
-- **Quy tắc ngay trong DB:** `NOT NULL`, `CHECK` và khóa chính bảo vệ dữ liệu kể cả khi một luồng ghi không đi qua giao diện Java.
-- **Mặc định có chủ đích:** trạng thái mới là `TODO`; phiên bản mới bằng `0`; thời gian tạo/cập nhật được khởi tạo từ DB.
-- **Xóa mềm là một trạng thái dữ liệu:** `deleted_at` rỗng nghĩa là đang hoạt động; có giá trị nghĩa là đã xóa mềm.
-- **Dấu thời gian không thay thế phiên bản:** `updated_at` giúp quan sát, nhưng so sánh thời gian có thể không đủ tin cậy để phát hiện mọi xung đột; `version` là tín hiệu chuyên dụng.
-- **Ràng buộc bảng chưa đủ cho mọi luật:** `CHECK` xác nhận giá trị `status` hợp lệ, nhưng không thể tự xác nhận liệu chuyển từ `DONE` về `TODO` có được nghiệp vụ cho phép hay không. Quy tắc chuyển trạng thái phải được thực thi bởi logic thích hợp, có xét đến đồng thời.
+- **Immutable primary key:** use `id` to identify the record. Titles can be changed or duplicated across multiple tasks, making them unsuitable as identifiers.
+- **Rules directly in the DB:** `NOT NULL`, `CHECK`, and the primary key protect data even when a write path bypasses the Java interface.
+- **Intentional defaults:** a new status is `TODO`; a new version is `0`; creation/update timestamps are initialized by the DB.
+- **Soft delete as a data state:** an empty `deleted_at` means active; a populated value means soft-deleted.
+- **Timestamps do not replace versions:** `updated_at` aids observability, but timestamp comparisons may not be reliable enough to detect all conflicts; `version` is the dedicated signal.
+- **Table constraints alone are not enough for all rules:** `CHECK` validates allowed `status` values, but cannot by itself validate whether transitioning from `DONE` back to `TODO` is permitted by business rules. Transition rules must be enforced by appropriate logic, taking concurrency into account.
 
-Với hệ thống nhiều người dùng, có thể cần thêm `owner_id` hoặc `tenant_id` và bộ lọc/kiểm soát quyền tương ứng. Ví dụ này lược bớt để tập trung vào vòng đời một bản ghi; mã thật phải đưa phạm vi người dùng vào truy vấn hoặc dùng cơ chế kiểm soát truy cập nhất quán.
+In multi-user systems, `owner_id` or `tenant_id` and corresponding filters/access controls may be required. This example omits them to focus on the lifecycle of a single record; real code must include user scoping in queries or use a consistent access control mechanism.
 
-## 4. Create — tạo bản ghi mới
+## 4. Create — Creating a New Record
 
-### Đầu vào, kiểm tra và kết quả
+### Input, Validation, and Result
 
-Khi nhận yêu cầu tạo, ứng dụng nên:
+When receiving a create request, the application should:
 
-1. Xác thực quyền tạo công việc và kiểm tra tiêu đề không rỗng, đúng độ dài.
-2. Chuẩn hóa dữ liệu nếu nghiệp vụ yêu cầu, ví dụ loại bỏ khoảng trắng thừa ở đầu/cuối tiêu đề.
-3. Chỉ cho phép client đưa vào các trường hợp lệ như `title` và `description`. Không để client tự đặt `id`, `version`, `created_at` hay `deleted_at`.
-4. Ghi một hàng qua câu lệnh tham số hóa.
-5. Nhận khóa định danh do DB sinh, trả về tài nguyên đã được tạo hoặc ít nhất là `id`.
+1. Verify permission to create a task and validate that the title is non-blank and within length limits.
+2. Normalize data if required by business rules, such as trimming leading/trailing whitespace from the title.
+3. Only allow the client to supply valid fields such as `title` and `description`. Do not let the client set `id`, `version`, `created_at`, or `deleted_at`.
+4. Insert one row using a parameterized statement.
+5. Retrieve the DB-generated identifier and return the created resource or at least its `id`.
 
-Ví dụ với PostgreSQL:
+Example with PostgreSQL:
 
 ```sql
 INSERT INTO tasks (title, description)
-VALUES ('Viết tài liệu JDBC', 'Hoàn thiện ví dụ CRUD cho nhóm')
+VALUES ('Write JDBC documentation', 'Complete CRUD examples for the team')
 RETURNING id, title, status, version, created_at;
 ```
 
-Bản ghi sau khi tạo có `status = 'TODO'`, `version = 0` và `deleted_at = NULL`. Vì DB sinh ID, hai yêu cầu tạo độc lập không được dựa vào một biến đếm trong bộ nhớ Java. Khi cần **một yêu cầu logic chỉ tạo một bản ghi**, ID duy nhất là chưa đủ: client retry có thể tạo hai hàng khác ID. Hãy dùng khóa chống lặp yêu cầu (`idempotency_key`) có ràng buộc `UNIQUE` và lưu kết quả trong cùng phạm vi giao dịch nếu nghiệp vụ cần chống tạo trùng.
+After creation, the record has `status = 'TODO'`, `version = 0`, and `deleted_at = NULL`. Because the DB generates the ID, two independent create requests must not rely on an in-memory counter in Java. When **one logical request must create only one record**, a unique ID alone is insufficient: a client retry could create two rows with different IDs. Use an idempotency key (`idempotency_key`) with a `UNIQUE` constraint and store the result within the same transaction scope if the business requires duplicate-creation prevention.
 
-### Các lỗi cần tính đến
+### Failures to Account For
 
-| Trường hợp | Cách xử lý |
+| Scenario | How to Handle |
 | --- | --- |
-| Tiêu đề rỗng hoặc quá dài | Trả lỗi dữ liệu đầu vào; DB vẫn là lớp bảo vệ sau cùng |
-| Vi phạm ràng buộc DB | Dịch thành lỗi có ý nghĩa, không trả nguyên câu SQL/bí mật cho client |
-| Không lấy được kết nối | Trả lỗi tạm thời, theo dõi pool/DB; chỉ retry có kiểm soát |
-| Mất phản hồi sau khi DB ghi thành công | Xem kết quả là có thể chưa xác định; đối chiếu bằng khóa chống lặp hoặc mã nghiệp vụ |
+| Blank or overly long title | Return an input validation error; the DB remains the final line of defense |
+| DB constraint violation | Translate into a meaningful error; do not return raw SQL or secrets to the client |
+| Unable to acquire a connection | Return a transient error, monitor the pool/DB; retry only in a controlled manner |
+| Lost response after DB write succeeds | Treat the outcome as potentially unknown; reconcile via idempotency key or business code |
 
-**Thực hành:** tạo hai công việc có cùng tiêu đề. Xác nhận chúng có hai `id` khác nhau và cùng phiên bản ban đầu là `0`.
+**Practice:** create two tasks with the same title. Verify that they have two different `id` values and both have an initial version of `0`.
 
-## 5. Read — đọc đúng bản ghi, đúng phạm vi và đúng trạng thái
+## 5. Read — Reading the Right Record, Scope, and State
 
-Có hai dạng đọc thường gặp:
+There are two common read patterns:
 
-**Đọc theo định danh:** trả về một công việc cụ thể.
+**Read by identifier:** returns a specific task.
 
 ```sql
 SELECT id, title, description, status, version, created_at, updated_at
@@ -139,7 +139,7 @@ FROM tasks
 WHERE id = 42 AND deleted_at IS NULL;
 ```
 
-**Đọc danh sách:** áp dụng bộ lọc, thứ tự ổn định và phân trang.
+**List read:** applies filters, stable ordering, and pagination.
 
 ```sql
 SELECT id, title, status, version, updated_at
@@ -150,38 +150,38 @@ ORDER BY updated_at DESC, id DESC
 LIMIT 20;
 ```
 
-Một bản ghi không xuất hiện có thể do nhiều nguyên nhân: không tồn tại, đã bị xóa mềm hoặc người dùng không có quyền xem. API có thể cố ý trả cùng một phản hồi `404` cho các trường hợp này để tránh tiết lộ sự tồn tại của tài nguyên.
+A record may not appear for several reasons: it does not exist, it has been soft-deleted, or the user lacks permission to view it. An API may intentionally return the same `404` response for these cases to avoid disclosing the existence of the resource.
 
-**Đọc không nên gây tác dụng phụ đối với bản ghi được đọc.** Nếu nghiệp vụ thực sự cần ghi nhận lần xem, hãy gọi đó là một hành vi ghi riêng, tránh để một thao tác `getById` âm thầm thay đổi trạng thái.
+**Reads should not cause side effects on the record being read.** If the business genuinely needs to record views, treat that as a separate write action rather than letting a `getById` operation silently mutate state.
 
-Các điểm cần lưu ý:
+Key points to note:
 
-- Truy vấn phải lọc đúng phạm vi quyền; riêng `WHERE id = ?` là không đủ trong hệ thống nhiều tài khoản.
-- Chỉ lấy các cột cần dùng. Dữ liệu nhạy cảm không nên được trả về chỉ vì tồn tại trong bảng.
-- Đặt `LIMIT` và thứ tự rõ ràng cho danh sách; đối với dữ liệu lớn nên cân nhắc phân trang theo con trỏ, ví dụ dựa trên cặp `(updated_at, id)`.
-- Khóa chính thường đã có chỉ mục; bộ lọc danh sách có thể cần chỉ mục riêng nếu đã đo được truy vấn chậm.
-- Một lần đọc chỉ phản ánh trạng thái mà mức cô lập của DB cho phép tại thời điểm đọc. Dữ liệu có thể thay đổi ngay sau khi câu `SELECT` kết thúc.
+- Queries must filter by the proper permission scope; `WHERE id = ?` alone is insufficient in a multi-account system.
+- Fetch only the columns needed. Sensitive data should not be returned merely because it exists in the table.
+- Set an explicit `LIMIT` and deterministic ordering for lists; for large datasets, consider cursor-based pagination, for example using the `(updated_at, id)` pair.
+- The primary key typically already has an index; list filters may need a dedicated index once slow queries are measured.
+- A read reflects only the state permitted by the DB's isolation level at the moment of the read. Data may change immediately after the `SELECT` statement finishes.
 
-**Thực hành:** đọc công việc vừa tạo theo `id`, đọc danh sách `TODO`, rồi kiểm tra phản hồi đối với `id` không tồn tại.
+**Practice:** read the newly created task by `id`, read the `TODO` list, and check the response for a nonexistent `id`.
 
-## 6. Update — thay đổi dữ liệu mà không ghi đè ngoài ý muốn
+## 6. Update — Changing Data Without Unintended Overwrites
 
-### Thay đổi có điều kiện
+### Conditional Modification
 
-Lệnh cập nhật đơn giản:
+A simple update statement:
 
 ```sql
 UPDATE tasks
-SET title = 'Viết tài liệu JDBC hoàn chỉnh',
+SET title = 'Write complete JDBC documentation',
     updated_at = CURRENT_TIMESTAMP
 WHERE id = 42;
 ```
 
-Lệnh này hợp lệ về cú pháp nhưng chưa giải quyết hai vấn đề: nó có thể sửa bản ghi đã xóa mềm và có thể **ghi đè** thay đổi của người khác. Một bản ghi được đọc ở phiên bản `3` nên chỉ được cập nhật khi DB vẫn đang giữ phiên bản đó.
+This statement is syntactically valid, but it fails to solve two problems: it can modify a soft-deleted record, and it can **overwrite** someone else's changes. A record read at version `3` should only be updated if the DB still holds that version.
 
 ```sql
 UPDATE tasks
-SET title = 'Viết tài liệu JDBC hoàn chỉnh',
+SET title = 'Write complete JDBC documentation',
     version = version + 1,
     updated_at = CURRENT_TIMESTAMP
 WHERE id = 42
@@ -190,32 +190,32 @@ WHERE id = 42
 RETURNING id, version, updated_at;
 ```
 
-Nếu một hàng được cập nhật, thao tác thành công và phiên bản trở thành `4`. Nếu không có hàng nào:
+If one row is updated, the operation succeeded and the version becomes `4`. If zero rows are updated:
 
-- Bản ghi có thể không tồn tại.
-- Bản ghi có thể đã bị xóa mềm.
-- Một yêu cầu khác có thể đã thay đổi phiên bản.
+- The record may not exist.
+- The record may have been soft-deleted.
+- Another request may have changed the version.
 
-Ứng dụng nên kiểm tra thêm theo quyền và chính sách để phân biệt `404` với lỗi xung đột `409` (hoặc `412 Precondition Failed` nếu dùng HTTP `If-Match`). **Đừng coi kết quả 0 hàng là thành công** khi hợp đồng API yêu cầu phát hiện xung đột.
+The application should perform further checks according to permissions and policy to distinguish `404` from a `409` conflict error (or `412 Precondition Failed` when using HTTP `If-Match`). **Do not treat a 0-row result as success** when the API contract requires conflict detection.
 
-### Vì sao cần `version`?
+### Why Is `version` Needed?
 
-Giả sử A và B cùng đọc bản ghi `version = 3`:
+Suppose A and B both read the record at `version = 3`:
 
 ```text
-A đọc v3: title = "Viết hướng dẫn"
-B đọc v3: title = "Viết hướng dẫn"
-A đổi title -> "Viết hướng dẫn JDBC", UPDATE WHERE version = 3 -> thành công, v4
-B đổi title -> "Viết hướng dẫn JPA",  UPDATE WHERE version = 3 -> 0 hàng
-B nhận thông báo dữ liệu đã thay đổi, phải đọc lại và quyết định
+A reads v3: title = "Write guide"
+B reads v3: title = "Write guide"
+A changes title -> "Write JDBC guide", UPDATE WHERE version = 3 -> succeeds, v4
+B changes title -> "Write JPA guide",  UPDATE WHERE version = 3 -> 0 rows
+B is notified that the data has changed, and must re-read and decide
 ```
 
-Đây là **optimistic locking**: không khóa hàng suốt thời gian người dùng chỉnh sửa, nhưng bắt buộc kiểm tra phiên bản tại thời điểm ghi. Kiểm tra phiên bản bằng một câu `SELECT` riêng rồi chạy `UPDATE` không điều kiện là chưa đủ, vì dữ liệu có thể thay đổi giữa hai câu lệnh. Điều kiện `version = ?` phải nằm trong chính câu ghi (hoặc dùng một cơ chế khóa/giao dịch tương đương).
+This is **optimistic locking**: it does not lock the row while the user is editing, but it requires checking the version at write time. Checking the version with a separate `SELECT` and then running an unconditional `UPDATE` is not enough, because the data can change between the two statements. The `version = ?` condition must be part of the write statement itself (or use an equivalent locking/transaction mechanism).
 
-Nếu cần chuyển trạng thái có luật nghiệp vụ, hãy kiểm tra trạng thái đầu vào **cùng với thao tác cập nhật**:
+When a state transition has business rules, check the input state **together with the update operation**:
 
 ```sql
--- Chỉ cho phép bắt đầu công việc đang ở TODO, phiên bản 4.
+-- Only allow starting a task currently in TODO at version 4.
 UPDATE tasks
 SET status = 'IN_PROGRESS',
     version = version + 1,
@@ -226,25 +226,25 @@ WHERE id = 42
   AND deleted_at IS NULL;
 ```
 
-Thứ tự các trạng thái và những bước được phép bỏ qua là quyết định nghiệp vụ. Mã ví dụ cho phép đi từ `TODO` sang `IN_PROGRESS`; ứng dụng thực tế cần định nghĩa những chuyển đổi khác một cách tường minh.
+The order of states and which steps may be skipped are business decisions. The example code allows moving from `TODO` to `IN_PROGRESS`; real applications need to define other transitions explicitly.
 
-### Cập nhật toàn bộ hay từng phần?
+### Full or Partial Update?
 
-Với API, cần phân biệt:
+For APIs, distinguish between:
 
-- `PUT` thường biểu diễn **thay thế biểu diễn tài nguyên** theo hợp đồng API; client phải gửi đầy đủ các trường mà API coi là có thể thay thế.
-- `PATCH` biểu diễn **thay đổi một phần**; trường vắng mặt và trường được gửi với giá trị `null` có thể mang ý nghĩa khác nhau.
-- `UPDATE tasks SET title = ?` là cập nhật một trường trong DB; nó không tự quyết định phương thức HTTP hay ý nghĩa `null`.
+- `PUT` typically represents **replacing the resource representation** according to the API contract; the client must send all fields that the API considers replaceable.
+- `PATCH` represents a **partial modification**; an omitted field and a field sent with `null` may carry different meanings.
+- `UPDATE tasks SET title = ?` updates a single column in the DB; it does not by itself dictate the HTTP method or the meaning of `null`.
 
-Không biến đối tượng request thành một danh sách cột cập nhật tùy ý. Chỉ chấp nhận các trường cho phép sửa và kiểm tra quy tắc nghiệp vụ; tránh lỗi *mass assignment* khiến client sửa được quyền sở hữu, phiên bản hoặc dấu xóa.
+Do not turn a request object into an arbitrary list of updated columns. Only accept allowed editable fields and validate business rules; avoid *mass assignment* vulnerabilities that let a client modify ownership, version, or deletion markers.
 
-**Thực hành:** đọc một công việc ở `version = 0`, sửa thành `version = 1` rồi cố cập nhật lần nữa với `version = 0`. Lần thứ hai phải không làm thay đổi bản ghi.
+**Practice:** read a task at `version = 0`, update it to `version = 1`, and then attempt to update it again using `version = 0`. The second attempt must not modify the record.
 
-## 7. Delete — xóa mềm, xóa vật lý và khôi phục
+## 7. Delete — Soft Delete, Hard Delete, and Restore
 
-### Xóa mềm
+### Soft Delete
 
-Xóa mềm giữ hàng trong DB nhưng loại nó khỏi truy vấn hoạt động thông thường:
+Soft deletion keeps the row in the DB while excluding it from normal active queries:
 
 ```sql
 UPDATE tasks
@@ -256,15 +256,15 @@ WHERE id = 42
   AND deleted_at IS NULL;
 ```
 
-Với xóa mềm:
+With soft deletion:
 
-- Truy vấn đọc/danh sách phải **nhất quán** lọc `deleted_at IS NULL`.
-- Cập nhật hoạt động bình thường cũng cần từ chối bản ghi đã xóa.
-- Chỉ người có quyền thích hợp mới được đọc bản ghi đã xóa hoặc khôi phục.
-- Dữ liệu vẫn còn trong DB, vẫn chiếm dung lượng và vẫn chịu các quy định bảo mật/giữ dữ liệu.
-- Ràng buộc duy nhất cần được thiết kế có chủ đích: bản ghi xóa mềm vẫn có thể chiếm giá trị `UNIQUE`. Một số DB hỗ trợ chỉ mục duy nhất có điều kiện cho các hàng chưa xóa; phải kiểm tra tác động nếu cho phép tạo lại dữ liệu cùng khóa nghiệp vụ.
+- Read/list queries must **consistently** filter `deleted_at IS NULL`.
+- Normal active updates must also reject deleted records.
+- Only users with appropriate permissions may read deleted records or restore them.
+- The data still remains in the DB, still consumes storage, and is still subject to security/data retention rules.
+- Unique constraints must be designed intentionally: a soft-deleted record can still occupy a `UNIQUE` value. Some DBs support partial unique indexes for non-deleted rows; you must examine the impact if recreating data with the same business key is allowed.
 
-Khôi phục (nếu yêu cầu nghiệp vụ cho phép) là một thay đổi trạng thái lưu trữ riêng:
+Restoring (if business requirements allow) is a separate storage-state change:
 
 ```sql
 UPDATE tasks
@@ -276,42 +276,42 @@ WHERE id = 42
   AND deleted_at IS NOT NULL;
 ```
 
-Ứng dụng phải kiểm tra xem việc khôi phục có vi phạm ràng buộc với những dữ liệu được tạo sau khi xóa hay không.
+The application must verify whether restoring violates constraints with data created after the deletion.
 
-### Xóa vật lý
+### Hard Delete
 
 ```sql
 DELETE FROM tasks
 WHERE id = 42;
 ```
 
-Sau xóa vật lý, hàng không còn nằm trong bảng. Tuy nhiên, điều đó **không đồng nghĩa** mọi bản sao của dữ liệu đã lập tức biến mất: bản sao lưu, nhật ký, replica, cache hay hệ thống nhận dữ liệu có thể vẫn giữ thông tin theo cơ chế riêng. Nếu bảng khác tham chiếu đến bản ghi, khóa ngoại có thể chặn xóa hoặc áp dụng hành vi `ON DELETE` đã định nghĩa. Chọn `CASCADE` phải dựa trên quan hệ sở hữu dữ liệu và tác động nghiệp vụ, không dùng tùy tiện để “xóa cho được”.
+After a hard delete, the row is no longer in the table. However, that **does not mean** every copy of the data has immediately vanished: backups, logs, replicas, caches, or downstream systems may still retain the information according to their own mechanisms. If other tables reference the record, foreign keys may block the delete or apply the defined `ON DELETE` behavior. Choosing `CASCADE` must be based on data ownership relationships and business impact, not used indiscriminately just to "make the delete go through."
 
-Xóa mềm phù hợp khi cần hiển thị thùng rác, khôi phục hoặc điều tra thay đổi; xóa vật lý phù hợp khi thực sự phải loại bản ghi theo chính sách hoặc khi đã hết thời gian lưu giữ. Thời hạn lưu và quy trình dọn dẹp phải xuất phát từ yêu cầu cụ thể, không tự áp một con số mặc định.
+Soft deletion fits scenarios requiring a trash bin, restore capability, or change investigation; hard deletion fits cases where records must actually be removed per policy or when retention periods expire. Retention periods and cleanup procedures must originate from specific requirements, not an arbitrary default number.
 
-### Idempotency của Delete
+### Idempotency of Delete
 
-Lặp lại yêu cầu xóa một tài nguyên đã xóa không nên gây xóa nhầm đối tượng khác. Một API có thể trả `204` cho cả yêu cầu xóa lần đầu và yêu cầu xóa lặp lại, hoặc trả `404` cho lần sau theo hợp đồng; tính idempotent nói về **trạng thái cuối**, không yêu cầu mọi phản hồi HTTP phải giống nhau. Với optimistic locking, yêu cầu có phiên bản cũ có thể bị trả xung đột để báo client biết bản ghi đã thay đổi.
+Repeating a request to delete an already deleted resource should not accidentally delete a different object. An API may return `204` for both the first delete request and repeated delete requests, or return `404` on subsequent calls depending on its contract; idempotency is about the **final state**, not requiring every HTTP response to be identical. With optimistic locking, a request carrying an old version may receive a conflict response to inform the client that the record has changed.
 
-**Thực hành:** xóa mềm công việc, xác nhận API đọc thông thường không trả về nó nhưng truy vấn dành cho quản trị vẫn thấy `deleted_at`. Sau đó thử khôi phục theo phiên bản phù hợp.
+**Practice:** soft-delete a task, verify that the normal read API does not return it while an admin query still sees `deleted_at`. Then try restoring it with the matching version.
 
-## 8. Đưa CRUD vào Java qua ranh giới persistence
+## 8. Implementing CRUD in Java Across the Persistence Boundary
 
-Ứng dụng Java thường tách ít nhất ba trách nhiệm:
+Java applications typically separate at least three responsibilities:
 
 ```text
 Controller / API
-    ↓ nhận yêu cầu, xác thực, kiểm tra đầu vào
+    ↓ receives request, authenticates, validates input
 Application service
-    ↓ luật nghiệp vụ, quyền, transaction boundary
+    ↓ business rules, permissions, transaction boundary
 TaskRepository (persistence boundary)
-    ↓ JDBC, SQL, ánh xạ hàng, lỗi DB
+    ↓ JDBC, SQL, row mapping, DB errors
 DataSource / Connection pool
     ↓
-Cơ sở dữ liệu
+Database
 ```
 
-Ví dụ JDBC sau sử dụng `DataSource`, `PreparedStatement` và optimistic locking. Đây là một repository tối giản để thấy thao tác và kết quả; mã ứng dụng cần bổ sung xác thực, phân quyền, DTO, phân loại lỗi và transaction manager khi một luồng nghiệp vụ gồm nhiều bước.
+The following JDBC example uses `DataSource`, `PreparedStatement`, and optimistic locking. This is a minimal repository to illustrate operations and results; production code must add authentication, authorization, DTOs, error classification, and a transaction manager when a business flow involves multiple steps.
 
 ```java
 import java.sql.Connection;
@@ -339,11 +339,11 @@ public final class TaskRepository {
             statement.setString(1, title);
             statement.setString(2, description);
             if (statement.executeUpdate() != 1) {
-                throw new SQLException("Không tạo được bản ghi");
+                throw new SQLException("Failed to create record");
             }
             try (ResultSet keys = statement.getGeneratedKeys()) {
                 if (!keys.next()) {
-                    throw new SQLException("DB không trả khóa của bản ghi mới");
+                    throw new SQLException("DB did not return generated key for new record");
                 }
                 return keys.getLong(1);
             }
@@ -401,20 +401,20 @@ public final class TaskRepository {
 }
 ```
 
-**Đọc mã theo hợp đồng, không chỉ theo câu lệnh:**
+**Read the code by contract, not just by statements:**
 
-- `create` trả về ID do DB cấp. Ví dụ giả định driver hỗ trợ lấy generated keys và mỗi lần tạo một hàng. Một số hệ quản trị/driver cần cách lấy khóa khác.
-- `findActive` trả `Optional.empty()` khi không có hàng đang hoạt động; không nên biến tình huống bình thường này thành lỗi kết nối.
-- `rename` và `softDelete` trả `false` khi không cập nhật được hàng nào. **Service phải phân loại** không tồn tại, đã xóa hoặc sai phiên bản trước khi trả kết quả API; Boolean không tự nêu nguyên nhân.
-- `PreparedStatement` truyền giá trị như tham số, tránh chắp chuỗi đầu vào trực tiếp vào SQL.
-- `try-with-resources` bảo đảm đóng `ResultSet`, statement và trả kết nối về pool khi hoạt động hoàn tất.
-- Với một lệnh ghi đơn lẻ và chế độ auto-commit do kết nối cung cấp, DB xử lý lệnh như một đơn vị giao dịch. Khi luồng nghiệp vụ gồm nhiều bước ghi liên quan, service phải điều phối **cùng một transaction** và rollback khi cần; gọi các hàm repository mỗi hàm tự lấy kết nối sẽ không tự tạo thành một giao dịch chung.
+- `create` returns the DB-assigned ID. The example assumes the driver supports retrieving generated keys and creates one row at a time. Some DBMSs/drivers require a different key-retrieval approach.
+- `findActive` returns `Optional.empty()` when no active row exists; do not turn this normal case into a connection error.
+- `rename` and `softDelete` return `false` when no row is updated. **The service must distinguish** nonexistent, already deleted, or version mismatch before returning an API result; a boolean alone does not state the reason.
+- `PreparedStatement` passes values as parameters, avoiding direct string concatenation of inputs into SQL.
+- `try-with-resources` guarantees closing `ResultSet` and statements and returning the connection to the pool when the operation finishes.
+- For a single write statement with auto-commit enabled on the connection, the DB treats the statement as a single transaction unit. When a business flow involves multiple related write steps, the service must coordinate **the same transaction** and roll back when needed; calling repository methods that each acquire their own connection will not automatically form a shared transaction.
 
-Có thể dùng JPA/Hibernate thay JDBC, nhưng hợp đồng và các bất biến vẫn phải rõ: bản ghi nào được phép đọc, điều kiện phiên bản khi cập nhật và chính sách xóa. Nếu dùng ORM, cần hiểu cách nó sinh SQL, flush, ánh xạ `@Version` và giữ transaction.
+JPA/Hibernate can be used instead of JDBC, but the contract and invariants must still be explicit: which records are allowed to be read, version conditions on updates, and deletion policy. When using an ORM, you must understand how it generates SQL, flushes, maps `@Version`, and manages transactions.
 
-## 9. Giao dịch, lỗi kết nối và tính nhất quán trong CRUD
+## 9. Transactions, Connection Failures, and Consistency in CRUD
 
-Một câu `INSERT` hoặc `UPDATE` có thể trông độc lập, nhưng luồng nghiệp vụ thường cần thêm bảng nhật ký thay đổi, thông tin người thực hiện hoặc thông báo để hệ thống khác xử lý. Nếu yêu cầu “tạo công việc” phải vừa thêm `tasks` vừa thêm `task_audit`, hai thay đổi nên nằm **trong cùng giao dịch** nếu đều ở một DB:
+An `INSERT` or `UPDATE` may look standalone, yet a business flow often requires updating a change log table, actor details, or notifications for other systems to process. If a "create task" request must insert into both `tasks` and `task_audit`, both changes should reside **in the same transaction** if both are in a single DB:
 
 ```text
 BEGIN
@@ -423,50 +423,50 @@ BEGIN
 COMMIT
 ```
 
-Nếu thao tác thứ hai lỗi, rollback tránh tạo công việc mà thiếu sự kiện audit bắt buộc. Ngược lại, gửi email hay gọi dịch vụ ngoài DB **không** tự được rollback cùng giao dịch DB; có thể dùng cơ chế outbox và người nhận chống xử lý trùng khi cần độ tin cậy cao.
+If the second operation fails, rolling back avoids creating a task without its mandatory audit event. By contrast, sending an email or calling an external service outside the DB **is not** automatically rolled back with the DB transaction; an outbox mechanism and an idempotent consumer can be used when high reliability is needed.
 
-Cần phân biệt kết quả thao tác:
+Distinguish operation outcomes:
 
-| Kết quả quan sát được | Diễn giải và phản ứng |
+| Observed Outcome | Interpretation and Response |
 | --- | --- |
-| `INSERT` trả khóa, `commit` được xác nhận | Có thể trả thông tin bản ghi đã tạo |
-| `SELECT` không có hàng | Trả kết quả không tìm thấy theo hợp đồng và phạm vi truy cập |
-| `UPDATE` có điều kiện tác động 0 hàng | Kiểm tra không tồn tại/đã xóa/xung đột phiên bản |
-| SQL vi phạm `CHECK` hoặc ràng buộc khác | Lỗi dữ liệu; phản ánh thành thông điệp nghiệp vụ |
-| Deadlock hoặc serialization failure | Có thể thử lại **toàn bộ giao dịch** khi nghiệp vụ cho phép và có giới hạn |
-| Timeout/mất kết nối lúc `commit` | Trạng thái ghi có thể chưa xác định; cần cơ chế đối chiếu/idempotency |
-| DB tạm không truy cập được | Giới hạn timeout và số lần retry; không tạo vòng lặp vô hạn |
+| `INSERT` returns key, `commit` is confirmed | Safe to return the created record information |
+| `SELECT` returns no rows | Return not-found according to contract and access scope |
+| Conditional `UPDATE` affects 0 rows | Check nonexistent / already deleted / version conflict |
+| SQL violates `CHECK` or another constraint | Data error; translate into a business error message |
+| Deadlock or serialization failure | May retry the **entire transaction** if business logic allows, with a bounded limit |
+| Timeout/connection drop at `commit` | Write state may be unknown; require reconciliation/idempotency mechanism |
+| DB temporarily unreachable | Bound timeouts and retry counts; never create an infinite loop |
 
-**Điểm dễ nhầm:** một HTTP request trả lỗi hoặc timeout không bảo đảm DB đã rollback. Có thể DB đã commit nhưng phản hồi trên mạng bị mất. Đặc biệt với Create, retry mù có thể sinh thêm bản ghi. Với Update kiểu `SET title = ?`, lặp lại trên một phiên bản cũ sẽ bị chặn nhờ điều kiện `version`, nhưng client cần đọc lại để hiểu kết quả cuối.
+**Common pitfall:** an HTTP request returning an error or timeout does not guarantee the DB rolled back. The DB may have committed while the response was lost on the network. Especially with Create, blind retries can produce duplicate records. With an Update like `SET title = ?`, repeating on an old version is blocked by the `version` condition, though the client still needs to re-read to understand the final outcome.
 
-## 10. Cô lập và đồng thời: bản ghi không đứng yên giữa các thao tác
+## 10. Isolation and Concurrency: Records Do Not Stand Still Between Operations
 
-Các thao tác có thể xen kẽ theo thứ tự:
+Operations can interleave in sequence:
 
 ```text
-Thời gian →
-A: READ(v7) ---------------- UPDATE WHERE version = 7 → 1 hàng, v8
-B: ------- READ(v7) -------- UPDATE WHERE version = 7 → 0 hàng
+Time →
+A: READ(v7) ---------------- UPDATE WHERE version = 7 → 1 row, v8
+B: ------- READ(v7) -------- UPDATE WHERE version = 7 → 0 rows
 ```
 
-Nhờ điều kiện phiên bản trong câu ghi, ứng dụng phát hiện thay đổi đồng thời và tránh *lost update*. Nếu không có điều kiện hoặc cơ chế khóa tương đương, người B có thể vô tình ghi đè sửa đổi của người A.
+Thanks to the version condition in the write statement, the application detects concurrent modifications and avoids *lost updates*. Without that condition or an equivalent locking mechanism, user B could inadvertently overwrite user A's edit.
 
-Các cách bảo vệ cần chọn theo tình huống:
+Choose protection mechanisms based on the scenario:
 
-| Cách | Ý nghĩa | Phù hợp khi |
+| Mechanism | Meaning | Suitable When |
 | --- | --- | --- |
-| Optimistic locking (`version`) | Phát hiện xung đột khi ghi; client quyết định thử lại hay hợp nhất | Nhiều người đọc, ít người sửa cùng bản ghi |
-| Cập nhật có điều kiện trong một SQL | DB kiểm tra bất biến ngay trong lệnh ghi | Trạng thái/đếm/số lượng thuộc một hàng |
-| Khóa bi quan như `SELECT ... FOR UPDATE` | Giữ khóa hàng trong giao dịch khi ra quyết định | Cần phối hợp nhiều bước và chấp nhận chờ khóa |
-| Mức cô lập cao hơn | Hạn chế một số hiện tượng khi giao dịch đồng thời | Luật đa hàng phức tạp, phải đánh giá chi phí và retry |
+| Optimistic locking (`version`) | Detects conflicts at write time; client decides whether to retry or merge | Many readers, few concurrent writers on the same record |
+| Conditional update in a single SQL | DB checks invariants directly inside the write statement | State/counters/quantities belonging to a single row |
+| Pessimistic locking such as `SELECT ... FOR UPDATE` | Holds row lock within the transaction while deciding | Multi-step coordination is required and waiting on locks is acceptable |
+| Higher isolation level | Prevents certain anomalies under concurrent transactions | Complex multi-row rules, requiring evaluation of cost and retries |
 
-Mức cô lập của hệ quản trị cụ thể ảnh hưởng những gì một transaction nhìn thấy, nhưng không tự thay thế thiết kế điều kiện cập nhật. Không dựa vào việc “mới đọc xong” để giả định bản ghi vẫn y nguyên.
+A specific DBMS's isolation level affects what a transaction sees, but it does not automatically replace well-designed update conditions. Do not rely on having "just read it" to assume the record is still unchanged.
 
-## 11. Chỉ mục, audit, bảo mật và sự tiến hóa của bản ghi
+## 11. Indexes, Auditing, Security, and Record Evolution
 
-### Tối ưu truy vấn đúng nhu cầu
+### Optimizing Queries for Actual Needs
 
-Tìm theo `id` thường tận dụng chỉ mục của khóa chính. Danh sách theo trạng thái và thời gian cập nhật có thể cân nhắc chỉ mục sau trên PostgreSQL khi kiểm tra `EXPLAIN` cho thấy cần:
+Lookup by `id` usually leverages the primary key index. Lists filtered by status and update time can consider the following index on PostgreSQL when `EXPLAIN` shows it is needed:
 
 ```sql
 CREATE INDEX idx_tasks_active_status_updated
@@ -474,67 +474,67 @@ ON tasks (status, updated_at DESC, id DESC)
 WHERE deleted_at IS NULL;
 ```
 
-Chỉ mục này phù hợp hơn với truy vấn lọc công việc đang hoạt động theo `status`, sắp xếp `updated_at` và `id`. Tuy nhiên, nó chiếm dung lượng và làm tăng chi phí `INSERT`/`UPDATE`/`DELETE`; mỗi lần đổi `updated_at` có thể phải cập nhật chỉ mục. Đo cả tải đọc lẫn tải ghi trước/sau khi thêm.
+This index better matches queries filtering active tasks by `status`, sorted by `updated_at` and `id`. However, it consumes disk space and adds overhead to `INSERT`/`UPDATE`/`DELETE`; every change to `updated_at` may require updating the index. Measure both read and write workloads before and after adding it.
 
-### Audit không đồng nghĩa với một cột thời gian
+### Auditing Is Not Just a Timestamp Column
 
-`created_at` và `updated_at` mô tả thời điểm; chúng không cho biết ai đã sửa trường nào, giá trị cũ là gì và vì sao. Nếu nghiệp vụ yêu cầu lịch sử, thiết kế bảng audit hoặc cơ chế sự kiện phù hợp với chính sách lưu trữ, quyền truy cập và giao dịch. Không coi việc ghi log ứng dụng là một lịch sử dữ liệu đáng tin cậy khi log có thể mất hoặc không giao dịch cùng bản ghi.
+`created_at` and `updated_at` describe points in time; they do not tell who modified which field, what the old value was, or why. If business requirements demand history, design an audit table or event mechanism aligned with retention policy, access permissions, and transactions. Do not treat application logging as a reliable data history when logs can be lost or are not transactional with the record.
 
-### Bảo mật trong từng bước CRUD
+### Security at Every CRUD Step
 
-- **Create/Update:** giới hạn trường được phép ghi, dùng tham số hóa, kiểm tra dữ liệu đầu vào và quyền theo vai trò.
-- **Read:** lọc theo chủ sở hữu/tenant khi có, chỉ trả trường cần thiết, tránh lộ sự tồn tại của bản ghi không có quyền xem.
-- **Delete:** phân quyền xóa/khôi phục/xóa vĩnh viễn rõ ràng; cân nhắc nghĩa vụ giữ và xóa dữ liệu.
-- **Kết nối:** cấp quyền DB tối thiểu, bảo vệ thông tin xác thực, thiết lập TLS và theo dõi lỗi bất thường.
+- **Create/Update:** restrict writable fields, use parameterization, validate input data, and enforce role-based permissions.
+- **Read:** filter by owner/tenant where applicable, return only necessary fields, and avoid leaking the existence of unauthorized records.
+- **Delete:** clearly separate permissions for delete/restore/permanent purge; consider data retention and deletion obligations.
+- **Connections:** grant least-privilege DB permissions, protect credentials, configure TLS, and monitor abnormal errors.
 
-### Thay đổi schema khi có dữ liệu cũ
+### Changing the Schema When Old Data Exists
 
-Ví dụ bổ sung cột `priority`. Một thay đổi an toàn phải tính đến phiên bản ứng dụng cũ, giá trị mặc định, dữ liệu đã tồn tại và cách triển khai:
+For example, adding a `priority` column. A safe change must account for older application versions, default values, existing data, and deployment strategy:
 
-1. Thêm cột tương thích với phiên bản cũ, có thể tạm cho phép `NULL`.
-2. Cập nhật ứng dụng mới để ghi/đọc cột mới; bổ sung dữ liệu cho hàng cũ theo lô.
-3. Kiểm tra dữ liệu và chuyển hết ứng dụng sang phiên bản mới.
-4. Sau khi bảo đảm tương thích, mới siết `NOT NULL`, ràng buộc hoặc bỏ cấu trúc cũ.
+1. Add the column in a backward-compatible way with older application versions, potentially allowing `NULL` temporarily.
+2. Update the new application to write/read the new column; backfill old rows in batches.
+3. Verify the data and transition all application instances to the new version.
+4. Once compatibility is guaranteed, tighten `NOT NULL`, add constraints, or drop old structures.
 
-Đây là tiến hóa schema theo hướng mở rộng rồi thu hẹp. Với bảng lớn, thời gian khóa và chi phí backfill phải được kiểm tra trên DB tương ứng môi trường thực tế.
+This is expand-and-contract schema evolution. For large tables, lock duration and backfill cost must be tested on a DB matching the production environment.
 
-### Sao lưu và khôi phục
+### Backups and Recovery
 
-Xóa nhầm hoặc migration lỗi có thể cần phục hồi. Xác định mục tiêu mất dữ liệu cho phép (**RPO**) và thời gian phục hồi (**RTO**), sao lưu theo chính sách và **thử khôi phục** bằng quy trình lặp lại được. Xóa mềm là một tính năng nghiệp vụ, không thay thế cho backup; backup cũng không thay thế cho quyền truy cập và kiểm soát tính đúng đắn của thao tác.
+Accidental deletions or faulty migrations may require recovery. Define acceptable data loss (**RPO**) and recovery time (**RTO**) targets, perform backups according to policy, and **test restores** using a repeatable procedure. Soft deletion is a business feature, not a substitute for backups; backups likewise do not replace access control and operation correctness checks.
 
-## 12. Ánh xạ CRUD vào hợp đồng API
+## 12. Mapping CRUD to an API Contract
 
-Nếu triển khai REST, một cách thiết kế nhất quán có thể là:
+If implementing REST, a consistent design choice could be:
 
-| Mục đích | Phương thức và đường dẫn | Kết quả thành công thường gặp | Điều kiện quan trọng |
+| Purpose | Method and Path | Common Success Result | Key Conditions |
 | --- | --- | --- | --- |
-| Tạo công việc | `POST /tasks` | `201 Created`, trả `id`/Location | Xác thực đầu vào; hỗ trợ chống lặp nếu cần |
-| Đọc một công việc | `GET /tasks/{id}` | `200 OK` hoặc `404` | Không lộ bản ghi đã xóa/người dùng không được xem |
-| Liệt kê công việc | `GET /tasks?status=TODO` | `200 OK`, danh sách có phân trang | Bộ lọc và thứ tự ổn định |
-| Sửa từng phần | `PATCH /tasks/{id}` | `200 OK` hoặc `204` | Dùng phiên bản/`If-Match` để chống ghi đè |
-| Xóa mềm | `DELETE /tasks/{id}` | `204 No Content` | Quyền xóa, idempotency, chính sách phiên bản |
-| Khôi phục | `POST /tasks/{id}/restore` | Theo hợp đồng | Quyền và bất biến khi khôi phục |
+| Create task | `POST /tasks` | `201 Created`, returns `id`/Location | Input validation; idempotency support if needed |
+| Read single task | `GET /tasks/{id}` | `200 OK` or `404` | Do not expose deleted/unauthorized records |
+| List tasks | `GET /tasks?status=TODO` | `200 OK`, paginated list | Filters and stable ordering |
+| Partial update | `PATCH /tasks/{id}` | `200 OK` or `204` | Use version/`If-Match` to prevent overwrites |
+| Soft delete | `DELETE /tasks/{id}` | `204 No Content` | Delete permission, idempotency, version policy |
+| Restore | `POST /tasks/{id}/restore` | Per contract | Permissions and invariants upon restoration |
 
-Bảng trên là một lựa chọn thiết kế, không phải quy tắc bắt buộc cho mọi API. Đặc biệt, hãy thống nhất mã lỗi không tìm thấy/xung đột/đầu vào không hợp lệ, và cách client mang phiên bản bản ghi (ví dụ trường `version` hoặc HTTP `ETag` và `If-Match`).
+The table above is one design choice, not a mandatory rule for every API. In particular, standardize error codes for not-found/conflict/invalid-input, and how clients pass record versions (for example, a `version` field or HTTP `ETag` and `If-Match`).
 
-## 13. Bài thực hành tổng hợp: đi trọn vòng đời một công việc
+## 13. Comprehensive Lab: Walking Through a Task's Full Lifecycle
 
-Thực hiện trên một DB thử nghiệm thật với một ứng dụng Java nhỏ. Tối thiểu cần có các thao tác tạo, đọc, sửa và xóa mềm, kèm truy vấn quản trị xem hàng đã xóa.
+Execute this on a real test DB with a small Java application. At minimum, implement create, read, update, and soft-delete operations, plus an admin query to inspect deleted rows.
 
-| Bước | Thao tác | Kết quả cần kiểm chứng |
+| Step | Action | Expected Verification |
 | --- | --- | --- |
-| 1 | Tạo công việc hợp lệ | Có `id`, `status = TODO`, `version = 0`, thời gian tạo |
-| 2 | Tạo công việc tiêu đề rỗng | Bị từ chối, không sinh hàng không hợp lệ |
-| 3 | Đọc theo `id` và liệt kê | Đúng dữ liệu, đúng bộ lọc, có phân trang |
-| 4 | Hai client đọc cùng phiên bản rồi sửa | Chỉ một `UPDATE WHERE version` thành công |
-| 5 | Thử sửa bằng phiên bản cũ | Không thay đổi bản ghi; service trả lỗi xung đột |
-| 6 | Xóa mềm theo phiên bản đúng | `deleted_at` có giá trị, `version` tăng |
-| 7 | Đọc/cập nhật bình thường sau xóa mềm | Không đọc/sửa được hàng đã ẩn |
-| 8 | Khôi phục theo chính sách | Hàng trở lại danh sách hoạt động, phiên bản tăng |
-| 9 | Mô phỏng lỗi kết nối hoặc timeout | Ứng dụng phân loại được lỗi; không retry vô hạn |
-| 10 | Kiểm tra chỉ mục và sao lưu | Có bằng chứng đo truy vấn và thử đọc từ bản khôi phục |
+| 1 | Create a valid task | Has `id`, `status = TODO`, `version = 0`, creation timestamp |
+| 2 | Create a task with a blank title | Rejected; no invalid row is inserted |
+| 3 | Read by `id` and list | Accurate data, accurate filters, pagination applied |
+| 4 | Two clients read the same version and edit | Only one `UPDATE WHERE version` succeeds |
+| 5 | Attempt to edit with an old version | Record unchanged; service returns a conflict error |
+| 6 | Soft-delete with the correct version | `deleted_at` is populated, `version` increments |
+| 7 | Normal read/update after soft delete | Hidden row cannot be read or modified |
+| 8 | Restore per policy | Row returns to active list, version increments |
+| 9 | Simulate connection drop or timeout | Application classifies error; does not retry infinitely |
+| 10 | Verify indexes and backups | Evidence of query measurement and reading from a restored backup |
 
-Để kiểm tra dữ liệu, ngoài phản hồi API hãy truy vấn trực tiếp bảng thử nghiệm:
+To verify data, in addition to API responses, query the test table directly:
 
 ```sql
 SELECT id, title, status, version, created_at, updated_at, deleted_at
@@ -542,17 +542,17 @@ FROM tasks
 ORDER BY id;
 ```
 
-Đừng đánh giá thành công chỉ vì nhận HTTP `200`. Hãy so sánh dữ liệu trước và sau từng thao tác, đặc biệt sau lỗi, xung đột hoặc thử lại.
+Do not judge success solely by receiving HTTP `200`. Compare data before and after each operation, especially after errors, conflicts, or retries.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Tại sao `title` không phải là lựa chọn tốt để làm khóa chính của công việc?
-2. Vì sao xóa mềm phải được thể hiện nhất quán trong `SELECT` lẫn `UPDATE`?
-3. Hai người cùng đọc `version = 5`. Câu SQL nào giúp ngăn cập nhật cũ ghi đè cập nhật mới?
-4. Vì sao một `UPDATE` tác động 0 hàng có thể mang nhiều ý nghĩa khác nhau?
-5. Khi `POST` trả timeout, dựa vào đâu để biết có được tạo bản ghi lần nữa hay không?
-6. `updated_at` có thay thế được audit trail hoặc `version` không? Vì sao?
-7. Khi nào nên dùng xóa vật lý và cần cân nhắc điều gì với bản sao lưu, khóa ngoại và dữ liệu liên quan?
-8. Một chỉ mục có thể làm truy vấn đọc nhanh hơn nhưng khiến thao tác ghi chậm hơn như thế nào?
+1. Why is `title` not a good choice for a task's primary key?
+2. Why must soft deletion be enforced consistently in both `SELECT` and `UPDATE`?
+3. Two users both read `version = 5`. Which SQL statement prevents a stale update from overwriting the newer update?
+4. Why can an `UPDATE` affecting 0 rows carry multiple different meanings?
+5. When `POST` times out, what do you rely on to know whether it is safe to create the record again?
+6. Can `updated_at` replace an audit trail or `version`? Why or why not?
+7. When should hard deletion be used, and what must be considered regarding backups, foreign keys, and related data?
+8. How can an index make read queries faster while making write operations slower?
 
-Nếu giải thích được mỗi bước bằng **điều kiện trước → thao tác → điều kiện sau**, chỉ ra cách DB giữ bất biến và tự tái hiện được trường hợp lỗi/đồng thời, người học đã có nền tảng vững để đi từ CRUD sang các chủ đề persistence sâu hơn: thiết kế giao dịch, kiểm soát đồng thời nhiều bản ghi, schema migration và vận hành hệ thống dữ liệu đáng tin cậy.
+If you can explain each step in terms of **precondition → action → postcondition**, point out how the DB preserves invariants, and independently reproduce failure/concurrency cases, you have a solid foundation to move from CRUD to deeper persistence topics: transaction design, multi-record concurrency control, schema migrations, and operating reliable data systems.

@@ -1,34 +1,34 @@
-# Xác minh các tổ hợp profile không tạo cấu hình thiếu dependency
+# Verifying Profile Combinations Do Not Create Missing-Dependency Configurations
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong chương **Profiles và dịch vụ tùy chọn** thuộc module **DEVOPS_DOCKER_COMPOSE**, nhiều stack phát triển và kiểm thử tích hợp không cần chạy tất cả service ở mọi thời điểm. Redis và API có thể luôn hoạt động; công cụ debug chỉ cần khi điều tra lỗi; bộ kiểm thử chỉ cần trong CI; thành phần quan sát có thể chỉ bật khi cần phân tích hiệu năng.
+In the **Profiles and Optional Services** chapter of the **DEVOPS_DOCKER_COMPOSE** module, many development and integration testing stacks do not need every service running at all times. Redis and the API may always run; debug tools are only needed when investigating errors; test suites only during CI; observability components only when profiling performance.
 
-Docker Compose giải quyết bài toán chọn service bằng thuộc tính **`profiles`**. Tuy nhiên, **lọc service theo profile có thể khiến dependency không còn trong mô hình đang chạy**. Một file `compose.yaml` hợp lệ về cú pháp chưa chắc hợp lệ cho mọi tổ hợp profile:
+Docker Compose solves service selection with the **`profiles`** attribute. However, **filtering services by profile can leave dependencies missing from the running model**. A syntactically valid `compose.yaml` file is not guaranteed to be valid for every profile combination:
 
-- Profile `test` bật một service kiểm thử, nhưng service này phụ thuộc vào service chỉ thuộc profile `monitoring`.
-- Lệnh `docker compose --profile test up` không tự bật profile `monitoring` chỉ vì có `depends_on`.
-- Nếu một service luôn bật phụ thuộc vào service tùy chọn, chạy Compose không có profile có thể tạo mô hình thiếu dependency.
-- Gọi đích danh một service có profile có quy tắc riêng, khác với việc bật toàn bộ nhóm profile.
+- The `test` profile enables a test service, yet that service depends on a service belonging solely to the `monitoring` profile.
+- `docker compose --profile test up` does not automatically enable `monitoring` merely because `depends_on` exists.
+- If an always-on service depends on an optional service, running Compose with no profiles can produce a missing-dependency model.
+- Explicitly targeting a profiled service follows its own rules, distinct from enabling an entire profile group.
 
-Bài này hướng dẫn kiểm tra **tính đóng của đồ thị phụ thuộc** với từng tập profile, phát hiện lỗi **trước khi tạo container**, sau đó kiểm chứng hành vi thực tế bằng một stack Python API + Redis + các service tùy chọn.
+This lesson walks through checking **dependency graph closure** for each profile set, catching errors **before creating containers**, and verifying actual behavior with a Python API + Redis + optional services stack.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích profile quyết định service nào được đưa vào mô hình Compose đang hoạt động.
-2. Phân biệt service **không có profile**, service **có một/nhiều profile**, và service được **chỉ định trực tiếp trên CLI**.
-3. Dự đoán điều gì xảy ra khi `depends_on` trỏ tới một service bị loại bởi bộ lọc profile.
-4. Kiểm tra các tổ hợp bằng `docker compose config --quiet`, `--services`, `--profiles` trước khi `up`.
-5. Thiết kế dependency graph hợp lệ với `debug`, `test`, `monitoring` độc lập hoặc chạy kết hợp.
-6. Nhận diện tình huống mà `docker compose up SERVICE` **không tự bật tất cả service cùng profile**.
-7. Tách lỗi **mô hình thiếu dependency** khỏi lỗi **dependency chưa healthy** hoặc kết nối ứng dụng bị hỏng.
-8. Áp dụng kiểm tra ma trận profile vào CI mà không phải khởi động tất cả container cho mọi trường hợp.
+1. Explain how profiles decide which services are included in the active Compose model.
+2. Distinguish services **without profiles**, services **with one or more profiles**, and services **directly targeted on the CLI**.
+3. Predict what happens when `depends_on` points to a service excluded by profile filtering.
+4. Validate combinations with `docker compose config --quiet`, `--services`, and `--profiles` before `up`.
+5. Design valid dependency graphs where `debug`, `test`, and `monitoring` work independently or together.
+6. Recognize cases where `docker compose up SERVICE` **does not automatically enable every service in the same profile**.
+7. Separate **missing-dependency model** errors from **unhealthy dependency** or broken application connectivity errors.
+8. Integrate profile-matrix validation into CI without having to start every container for every case.
 
-**Nguyên tắc:** Một profile được bật không đồng nghĩa những profile khác tự bật theo `depends_on`. Hãy kiểm chứng rằng **mọi service đang được chọn đều có đầy đủ dependency bắt buộc trong mô hình tương ứng**.
+**Principle:** Enabling one profile does not mean other profiles turn on automatically via `depends_on`. Verify that **every selected service has all its required dependencies present in that combination's model**.
 
-## 1. Profile lọc service, không tạo Docker project mới
+## 1. Profiles Filter Services, Not Create a New Docker Project
 
-Ví dụ:
+Example:
 
 ~~~yaml
 services:
@@ -51,78 +51,78 @@ services:
     command: ["sh", "-c", "echo test-ok"]
 ~~~
 
-Ở trạng thái mặc định **không bật profile nào**:
+In the default state **with no profiles enabled**:
 
 ~~~bash
 docker compose up -d
 ~~~
 
-Compose chọn hai service lõi `cache` và `api`, không tự tạo `debug_shell` hoặc `smoke_test`.
+Compose selects the two core services `cache` and `api`, without automatically creating `debug_shell` or `smoke_test`.
 
-Bật `debug`:
+Enabling `debug`:
 
 ~~~bash
 docker compose --profile debug up -d
 ~~~
 
-Mô hình đang hoạt động có `cache`, `api`, `debug_shell`; service `smoke_test` vẫn bị lọc.
+The active model contains `cache`, `api`, and `debug_shell`; `smoke_test` remains filtered out.
 
-Bật nhiều profile:
+Enabling multiple profiles:
 
 ~~~bash
 docker compose --profile debug --profile test up -d
 ~~~
 
-Mô hình có cả bốn service. Có thể dùng `COMPOSE_PROFILES=debug,test` để chọn danh sách profile qua biến môi trường, nhưng không nên để biến này được đặt ngoài ý muốn khi đang thử nghiệm.
+The model includes all four services. You can use `COMPOSE_PROFILES=debug,test` to select profiles via an environment variable, though avoid leaving it set unintentionally during testing.
 
-### Đặc điểm cần nhớ
+### Key Characteristics to Remember
 
-| Thành phần | Hành vi |
+| Element | Behavior |
 | --- | --- |
-| Service **không có** `profiles` | Luôn thuộc tập service được chọn theo cách kích hoạt profile thông thường |
-| Service có `profiles: [debug]` | Được chọn khi profile `debug` active hoặc service được target trực tiếp |
-| Service có `profiles: [debug, test]` | Được chọn khi **ít nhất một** trong hai profile active |
-| Top-level `volumes`, `networks`, `secrets`, `configs` | Không bị lọc chỉ vì service sử dụng chúng có profile |
-| `depends_on` | Mô tả dependency và thứ tự/chờ điều kiện; **không phải lệnh bật tất cả profile** |
-| Project name `-p` | Tách định danh project; **không thay thế** chọn profile hoặc sửa dependency |
-| `--profile "*"` | Bật tất cả profile được khai báo để kiểm tra/chạy toàn bộ phạm vi, **không đủ để chứng minh từng tập con hợp lệ** |
+| Service **without** `profiles` | Always belongs to the selected set under standard profile activation |
+| Service with `profiles: [debug]` | Selected when `debug` is active or when directly targeted |
+| Service with `profiles: [debug, test]` | Selected when **at least one** of the two profiles is active |
+| Top-level `volumes`, `networks`, `secrets`, `configs` | Not filtered out merely because services using them are profiled |
+| `depends_on` | Describes dependencies and ordering/wait conditions; **not an instruction to enable all profiles** |
+| Project name `-p` | Separates project identity; **does not replace** profile selection or fix dependencies |
+| `--profile "*"` | Enables all declared profiles to inspect/run full scope; **insufficient to prove each subset is valid** |
 
-Các tên profile đơn giản như `debug`, `test`, `monitoring` là lựa chọn dễ đọc. Theo Compose Specification, tên phải tuân thủ mẫu định danh hợp lệ (chữ/số mở đầu, các ký tự tiếp theo từ chữ, số, gạch dưới, gạch ngang hoặc dấu chấm).
+Simple profile names such as `debug`, `test`, `monitoring` are easy to read. Per the Compose Specification, names must follow valid identifier rules (starting with a letter/digit, followed by letters, digits, underscores, hyphens, or dots).
 
-**Cần tránh nhầm lẫn:** profile không tự cấp network, bí mật hoặc quyền truy cập container. Một service debug được bật có thể nhận những network, volume và secrets mà chính cấu hình của service cho phép; việc bật/tắt nó là quyết định triển khai, **không phải ranh giới bảo mật đầy đủ**.
+**Avoid confusion:** profiles do not grant networks, secrets, or container privileges on their own. An enabled debug service can still receive whatever networks, volumes, and secrets its own config permits; toggling it is a deployment choice, **not a complete security boundary**.
 
-## 2. Mô hình hợp lệ phải “đóng” theo dependency
+## 2. A Valid Model Must Be "Closed" Under Dependencies
 
-Xét các service như những nút và `depends_on` như những cạnh có hướng. Nếu `report` phụ thuộc `metrics`, ta viết:
+Think of services as nodes and `depends_on` as directed edges. If `report` depends on `metrics`, we write:
 
 ~~~text
 metrics  ->  report
 ~~~
 
-Với tập profile đang bật `P`, ký hiệu `S(P)` là tập service được chọn:
+Given an active profile set `P`, let `S(P)` be the selected service set:
 
-- Service không có profile luôn ở trong `S(P)`.
-- Service có profile thuộc `S(P)` khi **ít nhất một** profile của nó nằm trong `P`.
-- Khi chỉ định **đích danh** service trên lệnh CLI, Compose có quy tắc chọn service đó và các dependency phù hợp; cần xét riêng thay vì dùng công thức đơn giản của cả stack.
+- Services without profiles are always in `S(P)`.
+- Profiled services belong to `S(P)` when **at least one** of their profiles is in `P`.
+- When **explicitly targeting** a service on the CLI, Compose applies rules for selecting that service and appropriate dependencies; analyze that separately rather than applying the full-stack formula blindly.
 
-Điều kiện dễ nhớ:
+Easy-to-remember condition:
 
-> Với mỗi service **đang active**, các dependency **bắt buộc** mà nó tham chiếu phải hiện diện/được giải quyết hợp lệ trong mô hình của tổ hợp đó.
+> For every **active** service, every **required** dependency it references must be present/validly resolved in that combination's model.
 
-Nếu `report` active nhưng `metrics` bị profile loại bỏ, lệnh tạo mô hình có thể báo service thiếu dependency hoặc profile không tương thích.
+If `report` is active while `metrics` is excluded by profiles, the model-building command may report a missing-dependency or incompatible-profile error.
 
 ~~~mermaid
 flowchart TB
-    P["Chọn tập profile P"] --> S["Lọc ra các service active S(P)"]
-    S --> D{"Mỗi service active có đủ<br/>dependency bắt buộc?"}
-    D -->|"Có"| C["Model hợp lệ về dependency"]
-    D -->|"Không"| E["Model không nhất quán<br/>Sửa cấu hình hoặc tập profile"]
-    C --> R["Kiểm tra healthcheck, image,<br/>network và runtime sau đó"]
+    P["Select profile set P"] --> S["Filter active services S(P)"]
+    S --> D{"Does each active service have<br/>all required dependencies?"}
+    D -->|"Yes"| C["Dependency-valid model"]
+    D -->|"No"| E["Inconsistent model<br/>Fix config or profile set"]
+    C --> R["Check healthchecks, images,<br/>networks, and runtime next"]
 ~~~
 
-Phép kiểm tra này **không đảm bảo ứng dụng chạy thành công**. Sau khi đồ thị hợp lệ, Redis vẫn có thể unhealthy, API có thể dùng sai hostname hoặc published host port có thể bị trùng. Nhưng kiểm tra graph sớm giúp loại một lớp lỗi trước khi kéo image hoặc tạo container.
+This check **does not guarantee the application runs successfully**. Even with a valid graph, Redis can still be unhealthy, the API can use the wrong hostname, or published host ports can collide. However, early graph validation catches an entire class of errors before pulling images or creating containers.
 
-### Ví dụ sai: `test` cần một dependency chỉ thuộc `monitoring`
+### Broken Example: `test` Needs a Dependency Belonging Only to `monitoring`
 
 ~~~yaml
 services:
@@ -143,24 +143,24 @@ services:
       - metrics
 ~~~
 
-Hãy phân tích:
+Let's analyze:
 
-| Tập profile | `api` | `metrics` | `report` | Kết quả dependency |
+| Profile set | `api` | `metrics` | `report` | Dependency outcome |
 | --- | --- | --- | --- | --- |
-| Không profile | Có | Không | Không | Hợp lệ: chỉ `api` |
-| `monitoring` | Có | Có | Không | Hợp lệ |
-| **`test`** | Có | **Không** | **Có** | **Lỗi:** `report` cần `metrics` bị lọc |
-| `test` + `monitoring` | Có | Có | Có | Hợp lệ về mặt dependency |
+| No profile | Yes | No | No | Valid: `api` only |
+| `monitoring` | Yes | Yes | No | Valid |
+| **`test`** | Yes | **No** | **Yes** | **Error:** `report` needs filtered-out `metrics` |
+| `test` + `monitoring` | Yes | Yes | Yes | Dependency-valid |
 
-Trường hợp này rất dễ bị bỏ sót nếu chỉ kiểm tra `docker compose --profile "*" config --quiet`: **bật tất cả** làm `metrics` xuất hiện và che đi việc riêng profile `test` vẫn không hợp lệ.
+This bug is very easy to miss if you only run `docker compose --profile "*" config --quiet`: **enabling everything** brings in `metrics` and masks the fact that `test` alone is still invalid.
 
-## 3. Cách khắc phục thiếu dependency do profile
+## 3. How to Fix Missing Dependencies Caused by Profiles
 
-Có ba hướng giải quyết phổ biến; chọn theo **quan hệ nghiệp vụ thật**.
+There are three common solutions; choose based on **real business relationships**.
 
-### Cách A: Dependency bắt buộc cho lõi thì để luôn active
+### Approach A: Keep Core-Required Dependencies Always Active
 
-Nếu `api` cần Redis trong mọi môi trường, đừng đặt Redis sau profile tùy chọn:
+If `api` needs Redis in every environment, never put Redis behind an optional profile:
 
 ~~~yaml
 services:
@@ -177,9 +177,9 @@ services:
     profiles: [debug]
 ~~~
 
-Khi chạy không profile hoặc bật `debug`, `cache` luôn thuộc model. Đây là hướng đơn giản nhất cho **database/cache bắt buộc của core**.
+When running with no profile or with `debug`, `cache` is always in the model. This is the simplest approach for **mandatory core databases/caches**.
 
-**Ví dụ lỗi ngược cần tránh:**
+**Reverse error to avoid:**
 
 ~~~yaml
 services:
@@ -193,11 +193,11 @@ services:
       - cache
 ~~~
 
-Nếu `api` không có profile, nó luôn active, nhưng `cache` biến mất trong trạng thái mặc định. Nếu Redis thực sự bắt buộc, hãy **gỡ `profiles: [data]` khỏi cache** hoặc tái thiết kế cả nhóm service thành một tùy chọn thực sự.
+Because `api` has no profile, it is always active, yet `cache` vanishes in the default state. If Redis is truly required, **remove `profiles: [data]` from `cache`** or redesign the whole group as truly optional.
 
-### Cách B: Một dependency cần cho nhiều profile thì gán nhiều profile
+### Approach B: Assign Multiple Profiles to a Dependency Needed by Multiple Profiles
 
-Sửa ví dụ `report`/ `metrics`:
+Fixing the `report`/`metrics` example:
 
 ~~~yaml
 services:
@@ -214,13 +214,13 @@ services:
       - metrics
 ~~~
 
-Bây giờ **bật `test` cũng bật `metrics`**, còn `monitoring` vẫn có thể bật metrics độc lập. Nhớ rằng **`profiles: [monitoring, test]` là OR, không phải AND**; chỉ cần một profile trùng là service được chọn.
+Now **enabling `test` also enables `metrics`**, while `monitoring` can still enable `metrics` independently. Remember **`profiles: [monitoring, test]` is OR, not AND**; matching one profile suffices to select the service.
 
-Cách này đúng khi metrics **thực sự là điều kiện cần** cho report/test. Nếu nó chỉ giúp debug hoặc thu thập số liệu tùy chọn, việc buộc test luôn chạy metrics có thể gây tốn tài nguyên không cần thiết.
+This is right when `metrics` is **genuinely required** by `report`/`test`. If it is only for debugging or optional telemetry, forcing `test` to always run `metrics` can waste resources unnecessarily.
 
-### Cách C: Loại bỏ dependency không cần thiết hoặc thiết kế fallback thật
+### Approach C: Remove Unnecessary Dependencies or Implement Real Fallbacks
 
-Nếu `report` chỉ **có thể** xuất metrics khi có service đó, nhưng kết quả test không phụ thuộc metrics, đừng ép `depends_on` bắt buộc:
+If `report` only **optionally** emits metrics when that service exists, yet test results do not depend on metrics, do not force a mandatory `depends_on`:
 
 ~~~yaml
 services:
@@ -230,36 +230,36 @@ services:
     command: ["sh", "-c", "echo test-without-metrics"]
 ~~~
 
-Ứng dụng phải có logic tương ứng: có metrics thì sử dụng, không có thì chạy đúng chức năng bắt buộc. Chỉ xóa cạnh `depends_on` **không tự sửa** lệnh/kết nối đang gọi metrics.
+The application must implement matching logic: use metrics if present, and run its required task cleanly if absent. Simply deleting the `depends_on` edge **does not automatically fix** commands/connections calling metrics.
 
-Compose dạng dài hỗ trợ `depends_on.required: false` ở các phiên bản mới, nhưng đó **không phải lệnh kích hoạt profile của dependency** và không nên dùng như mẹo hợp thức hóa đồ thị sai. Khi dùng dependency tùy chọn, cần kiểm thử trên phiên bản Compose cụ thể và xác nhận ứng dụng xử lý việc thiếu service đúng cách.
+Long-form Compose syntax supports `depends_on.required: false` in newer versions, yet that **is not a command to activate the dependency's profile** and should not be used as a trick to rubber-stamp a flawed graph. When using optional dependencies, test on your exact Compose version and verify the application handles the missing service gracefully.
 
-### Quy tắc chọn giải pháp
+### Guide for Choosing a Solution
 
-| Quan hệ thật | Thiết kế nên chọn |
+| Real relationship | Recommended design |
 | --- | --- |
-| Core API luôn cần database | Database **không có profile** |
-| Công cụ debug cần core API | Debug tool có profile; API không có |
-| Test luôn cần cả reporter và metrics | Cả hai cùng active với profile `test` |
-| Metrics chỉ hữu ích khi quan sát | Metrics có `monitoring`; test **không phụ thuộc bắt buộc** vào nó |
-| Worker tùy chọn cần service cùng nhóm | Hai service có ít nhất một profile chung hoặc dependency luôn active |
-| Phải chạy một tổ hợp chỉ trên CI | Đặt profile và kiểm tra tổ hợp đó trong pipeline, không chỉ trên máy dev |
+| Core API always needs database | Database **has no profile** |
+| Debug tool needs core API | Debug tool has a profile; API does not |
+| Tests always need both reporter and metrics | Both active under the `test` profile |
+| Metrics only useful during observation | Metrics has `monitoring`; tests **do not requiredly depend** on it |
+| Optional worker needs a group-mate service | Both share at least one profile, or the dependency is always active |
+| A combination must run only in CI | Set profiles and validate that combination in the pipeline, not just on a dev laptop |
 
-## 4. Target service trực tiếp không giống bật cả profile
+## 4. Targeting a Service Directly Differs from Enabling the Whole Profile
 
-Theo Docker Docs, khi chỉ định trực tiếp một service đang gắn profile, Compose có thể chạy service đó mà **không phải gõ `--profile`**:
+Per Docker Docs, when explicitly specifying a profiled service, Compose can run that service **without typing `--profile`**:
 
 ~~~bash
 docker compose up -d debug_shell
 docker compose run --rm smoke_test
 ~~~
 
-Nhưng có hai giới hạn:
+However, there are two limits:
 
-1. **Chỉ service được target và dependency được khai báo của nó** được tự xử lý; những service khác chỉ vì **cùng profile** không mặc nhiên được khởi động bởi lệnh target.
-2. Nếu dependency nằm sau **profile khác không được bật** và không có cơ sở active hợp lệ, model vẫn có thể báo lỗi. Target một service `test` **không tự bật mọi profile khác** chỉ vì nó có `depends_on`.
+1. **Only the targeted service and its declared dependencies** are handled; other services sharing only **the same profile** do not automatically start from a targeted command.
+2. If a dependency sits behind **another inactive profile** and has no valid active basis, the model can still error. Targeting a `test` service **does not automatically turn on all other profiles** just because it declares `depends_on`.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 services:
@@ -280,21 +280,21 @@ services:
     profiles: [debug]
 ~~~
 
-Nếu chạy:
+If you run:
 
 ~~~bash
 docker compose up -d debug_shell
 ~~~
 
-Compose sẽ xử lý `debug_shell` và `api`, nhưng **không tự khởi động `debug_dashboard` chỉ vì dashboard cũng có profile `debug`**. Ngược lại:
+Compose resolves `debug_shell` and `api`, yet **does not automatically start `debug_dashboard` just because the dashboard also has the `debug` profile**. Conversely:
 
 ~~~bash
 docker compose --profile debug up -d
 ~~~
 
-lựa chọn này dùng toàn profile `debug` và bao gồm cả `debug_dashboard`.
+selects the entire `debug` profile, including `debug_dashboard`.
 
-### Ví dụ target vẫn có thể lỗi
+### Example Where Targeting Can Still Fail
 
 ~~~yaml
 services:
@@ -308,45 +308,45 @@ services:
     depends_on: [metrics]
 ~~~
 
-Lệnh:
+The command:
 
 ~~~bash
 docker compose up report
 ~~~
 
-không nên được coi là cách thay thế cho việc sửa profile của `metrics`. Phải đảm bảo dependency hợp lệ, chẳng hạn kích hoạt profile `monitoring` khi thật sự cần:
+should not be treated as a substitute for fixing `metrics`'s profile. Ensure dependencies are valid, such as activating `monitoring` when genuinely needed:
 
 ~~~bash
 docker compose --profile monitoring up report
 ~~~
 
-Nhưng nếu nhu cầu là chạy profile `test` độc lập trên CI, việc yêu cầu `monitoring` trong tài liệu **chưa giải quyết tận gốc**. Hãy chọn cách A/B/C ở phần 3 để đồ thị đúng với môi trường đó.
+Yet if the goal is running the `test` profile standalone in CI, requiring `monitoring` in documentation **does not solve the root cause**. Use Approach A/B/C from section 3 so the graph matches that environment.
 
-## 5. Chọn profile trên CLI và qua biến môi trường
+## 5. Selecting Profiles on the CLI and via Environment Variables
 
-Các dạng phổ biến:
+Common forms:
 
 ~~~bash
-# Không bật profile nào tường minh:
+# Explicitly enable no profile:
 docker compose up -d
 
-# Bật một profile:
+# Enable one profile:
 docker compose --profile debug up -d
 
-# Bật nhiều profile:
+# Enable multiple profiles:
 docker compose --profile debug --profile test up -d
 
-# Bật tất cả profile (dấu * phải được quote trong shell):
+# Enable all profiles (* must be quoted in the shell):
 docker compose --profile "*" up -d
 ~~~
 
-Qua biến môi trường ở shell POSIX:
+Via environment variable in a POSIX shell:
 
 ~~~bash
 COMPOSE_PROFILES=debug,test docker compose up -d
 ~~~
 
-Qua PowerShell:
+Via PowerShell:
 
 ~~~powershell
 $env:COMPOSE_PROFILES = "debug,test"
@@ -354,13 +354,13 @@ docker compose up -d
 Remove-Item Env:COMPOSE_PROFILES
 ~~~
 
-**Bẫy cấu hình:** `COMPOSE_PROFILES` có thể đến từ môi trường shell hoặc cấu hình môi trường mà Compose sử dụng. Nếu máy dev/CI đang đặt biến này, lệnh `docker compose config --quiet` không có `--profile` **chưa chắc đại diện cho “không profile”**. Trong phép thử ma trận, hãy đặt profile set một cách tường minh và kiểm tra các nguồn biến.
+**Configuration trap:** `COMPOSE_PROFILES` can come from the shell environment or environment configuration Compose uses. If a dev/CI machine has this variable set, `docker compose config --quiet` without `--profile` **does not necessarily represent "no profile."** During matrix tests, set the profile set explicitly and check variable sources.
 
-Một lưu ý khác: top-level `profiles` không phải cách bật profile; `profiles` thường đặt tại **service** (và các loại workload được hỗ trợ theo Compose Specification). Còn tập profile active được chọn **qua CLI hoặc biến môi trường**.
+Another note: top-level `profiles` is not how you activate profiles; `profiles` normally lives on a **service** (and workload types supported by the Compose Specification). Active profiles are chosen **via the CLI or environment variables**.
 
-## 6. Kiểm chứng tất cả tổ hợp trước khi khởi động
+## 6. Validating Every Combination Before Starting
 
-Có ba lệnh đặc biệt hữu ích:
+Three commands are especially useful:
 
 ~~~bash
 docker compose config --profiles
@@ -368,19 +368,19 @@ docker compose config --services
 docker compose config --quiet
 ~~~
 
-- `config --profiles`: liệt kê các **tên profile được khai báo** để xác định những tổ hợp cần thử.
-- `config --services`: giúp quan sát các service thuộc mô hình đã được Compose tính cho ngữ cảnh chọn profile hiện tại.
-- `config --quiet`: xác thực mô hình mà **không in toàn bộ YAML**, thường được dùng làm bước gate trong CI.
+- `config --profiles`: lists **declared profile names** to identify which combinations must be tested.
+- `config --services`: shows services belonging to the model Compose computed for the current profile selection context.
+- `config --quiet`: validates the model **without printing full YAML**, commonly used as a gate step in CI.
 
-**Không nhầm `config --profiles` với bật các profile.** Đây là lệnh liệt kê tên, không tự thực thi `up` cho tất cả.
+**Do not confuse `config --profiles` with enabling profiles.** It only lists names; it does not run `up` for all of them.
 
-### Vì sao cần ma trận?
+### Why Do You Need a Matrix?
 
-Với ba profile độc lập `debug`, `test`, `monitoring`, có thể có **8 tập con**:
+With three independent profiles—`debug`, `test`, `monitoring`—there are **8 subsets**:
 
-| Tổ hợp | Các profile active |
+| Combination | Active profiles |
 | --- | --- |
-| 1 | Không profile |
+| 1 | No profile |
 | 2 | `debug` |
 | 3 | `test` |
 | 4 | `monitoring` |
@@ -389,47 +389,47 @@ Với ba profile độc lập `debug`, `test`, `monitoring`, có thể có **8 t
 | 7 | `test` + `monitoring` |
 | 8 | `debug` + `test` + `monitoring` |
 
-Về lý thuyết, `n` profile độc lập tạo **`2^n` tập con**, kể cả tập rỗng. Với nhiều profile, kiểm tra đủ mọi tổ hợp có thể tốn chi phí; hãy ưu tiên các tập được hỗ trợ trong sản phẩm, những cạnh dependency giao giữa profile, rồi dùng kiểm tra tự động để tránh bỏ sót.
+In theory, `n` independent profiles produce **`2^n` subsets**, including the empty set. With many profiles, checking every subset can become expensive; prioritize product-supported sets, profile pairs with cross-dependencies, and automate validation to prevent regressions.
 
-**Kiểm tra `--profile "*"` chỉ là một trường hợp cuối bảng**, không thay cho kiểm tra các tập con.
+**Testing `--profile "*"` is only the final row of the table**, not a replacement for testing subsets.
 
-### Cách đọc kết quả
+### How to Read Results
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker compose --profile test config --quiet
 ~~~
 
-Nếu lệnh thất bại với thông báo về service thiếu dependency, lỗi xảy ra **ở mô hình**, chưa cần kết nối Redis hay kéo image. Nếu lệnh qua nhưng khi `up` có container unhealthy, đó là **lỗi runtime/readiness** khác.
+If the command fails with a message about a missing dependency service, the error occurs **in the model**, before connecting to Redis or pulling images. If it passes yet `up` yields an unhealthy container, that is a separate **runtime/readiness error**.
 
-Đừng dùng `docker compose config --no-consistency` để “qua bài test” khi graph đang thiếu dependency. Tùy chọn này bỏ lớp kiểm tra tính nhất quán và có thể tạo kết quả không phù hợp cho vận hành.
+Do not use `docker compose config --no-consistency` to "pass the test" when the graph lacks a dependency. That flag skips consistency validation and can produce operationally invalid configs.
 
-## 7. Lab A: một mô hình hợp lệ cho 8 tổ hợp profile
+## 7. Lab A: One Model Valid Across All 8 Profile Combinations
 
-Lab sử dụng sáu service:
+The lab uses six services:
 
-- **`cache`**: Redis không có profile, có healthcheck và named volume `redis_data`.
-- **`api`**: Python HTTP API không có profile; chờ Redis healthy; có endpoint `/healthz`, `/readyz` và `/`.
-- **`debug_shell`**: công cụ tùy chọn thuộc profile `debug`, phụ thuộc API healthy.
-- **`checks`**: kiểm thử một lần thuộc profile `test`, phụ thuộc API healthy, thoát với exit code 0 hoặc 1.
-- **`metrics_view`**: mô phỏng một công cụ quan sát thuộc profile `monitoring`, phụ thuộc API healthy.
-- **`toolbox`**: service tùy chọn thuộc **cả `debug` và `test`**, phụ thuộc API healthy; active khi bật một trong hai profile.
+- **`cache`**: unprofiled Redis, with a healthcheck and named volume `redis_data`.
+- **`api`**: unprofiled Python HTTP API; waits for Redis healthy; exposes `/healthz`, `/readyz`, and `/`.
+- **`debug_shell`**: optional tool in the `debug` profile, depends on healthy API.
+- **`checks`**: one-shot check in the `test` profile, depends on healthy API, exits 0 or 1.
+- **`metrics_view`**: simulates an observability tool in the `monitoring` profile, depends on healthy API.
+- **`toolbox`**: optional service belonging to **both `debug` and `test`**, depends on healthy API; active when either profile is enabled.
 
-Mục tiêu: **mọi service tùy chọn chỉ phụ thuộc vào service lõi luôn active**, vì vậy tập con profile nào cũng có đủ dependency bắt buộc.
+Goal: **every optional service depends only on always-active core services**, so every profile subset has all its mandatory dependencies.
 
 ~~~mermaid
 flowchart TD
-    C["cache<br/>không profile"] --> A["api<br/>không profile"]
+    C["cache<br/>no profile"] --> A["api<br/>no profile"]
     A --> D["debug_shell<br/>profile debug"]
     A --> T["checks<br/>profile test"]
     A --> M["metrics_view<br/>profile monitoring"]
-    A --> X["toolbox<br/>profile debug HOẶC test"]
+    A --> X["toolbox<br/>profile debug OR test"]
 ~~~
 
-### Bước 1: Tạo file `compose.yaml`
+### Step 1: Create `compose.yaml`
 
-Trong thư mục lab riêng, tạo `compose.yaml`:
+In a dedicated lab directory, create `compose.yaml`:
 
 ~~~yaml
 name: profiles-deps-lab
@@ -585,19 +585,19 @@ volumes:
   redis_data:
 ~~~
 
-**Thiết kế có chủ đích:**
+**Intentional design choices:**
 
-- `cache` và `api` **không có `profiles`**; chúng là lõi trong mọi tổ hợp.
-- Tất cả service tùy chọn chỉ khai báo `depends_on: api`. API luôn active và đã được điều phối chờ Redis healthy.
-- `toolbox` có `[debug, test]` nghĩa là **OR**: `debug` hoặc `test` đều chọn nó, không cần cả hai.
-- `checks` là kiểm thử một lần nên sẽ **thoát thành công** sau khi in `test_pass`. Khi `up` có profile test, `checks` có thể hiện `Exited (0)`; điều này **không đồng nghĩa** mô hình profile bị lỗi.
-- `metrics_view` chỉ là **stub minh họa** để kiểm thử tổ hợp; nó chưa phải Prometheus/exporter thực sự.
-- Redis không publish cổng 6379 lên host; API dùng `cache:6379` trong Docker network. Chỉ API publish host loopback `18186` để kiểm tra HTTP.
-- Named volume Redis được giữ khi `down` thông thường; không dùng `down -v` nếu muốn giữ dữ liệu.
+- `cache` and `api` **have no `profiles`**; they are core in every combination.
+- All optional services declare only `depends_on: api`. The API is always active and already coordinated to wait for Redis healthy.
+- `toolbox` has `[debug, test]` meaning **OR**: either `debug` or `test` selects it, without needing both.
+- `checks` is a one-shot check, so it **exits cleanly** after printing `test_pass`. During `up` with the `test` profile, `checks` may show `Exited (0)`; this **does not mean** the profile model is broken.
+- `metrics_view` is only an **illustrative stub** for testing combinations; it is not a real Prometheus/exporter.
+- Redis does not publish port 6379 to the host; the API uses `cache:6379` on the Docker network. Only the API publishes host loopback `18186` for HTTP testing.
+- The Redis named volume is preserved across normal `down`; never use `down -v` if you want to keep data.
 
-**Yêu cầu:** Docker Engine/Desktop và `docker compose` đang hoạt động; có thể tải `redis:7-alpine`, `python:3.12-alpine`; host TCP port 18186 còn trống. Tạo một thư mục lab riêng và không dùng dữ liệu production.
+**Requirements:** Working Docker Engine/Desktop and `docker compose`; ability to pull `redis:7-alpine`, `python:3.12-alpine`; free host TCP port 18186. Create a dedicated lab directory and use no production data.
 
-### Bước 2: Kiểm tra các profile được khai báo
+### Step 2: Check Declared Profiles
 
 ~~~bash
 docker compose version
@@ -606,16 +606,16 @@ docker compose config --quiet
 docker compose config --services
 ~~~
 
-Kết quả `--profiles` dự kiến có **`debug`**, **`test`**, **`monitoring`** (thứ tự hiển thị có thể khác). Không có profile nào tên `toolbox`; tên service và tên profile là hai khái niệm khác nhau.
+`--profiles` is expected to show **`debug`**, **`test`**, **`monitoring`** (display order may vary). There is no profile named `toolbox`; service names and profile names are two different concepts.
 
-Nếu không có biến `COMPOSE_PROFILES` được đặt từ shell hoặc nguồn môi trường, `config --services` theo ngữ cảnh không profile thường phản ánh hai service lõi `cache`, `api`. Nếu kết quả khác, **kiểm tra nguồn kích hoạt profile và version Compose**, không tự cho rằng Compose đã bỏ qua khai báo.
+If no `COMPOSE_PROFILES` variable is set in the shell or environment source, `config --services` in the unprofiled context normally reflects the two core services `cache` and `api`. If the output differs, **check profile activation sources and Compose version**, rather than assuming Compose ignored your declarations.
 
-### Bước 3: Kiểm tra toàn bộ 8 tổ hợp bằng `config`
+### Step 3: Validate All 8 Combinations with `config`
 
-Các lệnh sau **không tạo container**:
+These commands **create no containers**:
 
 ~~~bash
-# 1. Không profile
+# 1. No profile
 docker compose config --quiet
 
 # 2. debug
@@ -640,22 +640,22 @@ docker compose --profile test --profile monitoring config --quiet
 docker compose --profile debug --profile test --profile monitoring config --quiet
 ~~~
 
-**Kỳ vọng cả tám lệnh trả exit code 0.** Để phép thử “không profile” có ý nghĩa, cần chắc chắn `COMPOSE_PROFILES` không đang bật profile ngoài ý muốn; trong CI có thể đặt biến này thành chuỗi rỗng ngay tại invocation.
+**Expect all eight commands to return exit code 0.** For the "no profile" check to be meaningful, ensure `COMPOSE_PROFILES` is not enabling profiles unintentionally; in CI you can set it to an empty string right on the invocation.
 
-Bảng tập service kỳ vọng theo thiết kế:
+Expected service set table by design:
 
-| Profile active | Service được chọn |
+| Active profile(s) | Selected services |
 | --- | --- |
-| Không profile | `cache`, `api` |
+| No profile | `cache`, `api` |
 | `debug` | `cache`, `api`, `debug_shell`, `toolbox` |
 | `test` | `cache`, `api`, `checks`, `toolbox` |
 | `monitoring` | `cache`, `api`, `metrics_view` |
 | `debug` + `test` | `cache`, `api`, `debug_shell`, `checks`, `toolbox` |
 | `debug` + `monitoring` | `cache`, `api`, `debug_shell`, `toolbox`, `metrics_view` |
 | `test` + `monitoring` | `cache`, `api`, `checks`, `toolbox`, `metrics_view` |
-| Cả ba | **Cả sáu** service |
+| All three | **All six** services |
 
-Dùng thêm `--services` để kiểm tra chi tiết từng trường hợp:
+Use `--services` as well to inspect each case in detail:
 
 ~~~bash
 docker compose --profile debug config --services
@@ -664,11 +664,11 @@ docker compose --profile monitoring config --services
 docker compose --profile debug --profile test config --services
 ~~~
 
-**Cảnh báo:** nếu lệnh `config` hiển thị toàn bộ mô hình có thông tin bí mật từ environment hoặc biến đã nội suy, không gửi output nguyên văn lên log CI công khai. Ở đây dùng giá trị demo không nhạy cảm.
+**Warning:** if `config` prints the full model containing sensitive data from environment or interpolated variables, do not post verbatim output to public CI logs. Here only non-sensitive demo values are used.
 
-### Bước 4: Chạy mặc định không có profile
+### Step 4: Default Run Without Profiles
 
-Bảo đảm `COMPOSE_PROFILES` đã được dọn trong phiên shell kiểm thử, rồi:
+Ensure `COMPOSE_PROFILES` is cleared in the test shell session, then:
 
 ~~~bash
 docker compose up -d
@@ -676,24 +676,24 @@ docker compose ps -a
 docker compose exec cache redis-cli PING
 ~~~
 
-Kết quả mong đợi:
+Expected results:
 
-- `cache` healthy sau khi Redis trả `PONG`.
-- `api` healthy sau khi gọi `/readyz` kết nối được Redis.
-- `debug_shell`, `checks`, `metrics_view`, `toolbox` **không được tạo bởi lần `up` không profile này**.
+- `cache` becomes healthy after Redis replies `PONG`.
+- `api` becomes healthy after `/readyz` connects to Redis.
+- `debug_shell`, `checks`, `metrics_view`, and `toolbox` **are not created by this unprofiled `up` run**.
 
-Thử HTTP từ Docker host:
+Test HTTP from the Docker host:
 
 ~~~bash
 curl -i http://127.0.0.1:18186/readyz
 curl -i http://127.0.0.1:18186/
 ~~~
 
-Kết quả dự kiến HTTP 200 với body `ready` và `api=ok`/`cache=+PONG`.
+Expect HTTP 200 with body `ready` and `api=ok`/`cache=+PONG`.
 
-**Phân biệt:** `config --quiet` xác nhận mô hình hợp lệ, còn `ps`, Redis `PING` và HTTP endpoint xác nhận **runtime**. Một graph có đủ dependency vẫn có thể hỏng do lỗi image, network, port host hoặc ứng dụng.
+**Distinction:** `config --quiet` confirms the model is valid, whereas `ps`, Redis `PING`, and HTTP endpoints confirm **runtime**. A graph with complete dependencies can still break due to image, network, host port, or application issues.
 
-### Bước 5: Bật profile `debug`
+### Step 5: Enable the `debug` Profile
 
 ~~~bash
 docker compose --profile debug up -d
@@ -701,23 +701,23 @@ docker compose --profile debug ps -a
 docker compose --profile debug logs --tail=20 debug_shell toolbox
 ~~~
 
-Kỳ vọng `debug_shell` và `toolbox` được tạo, vì cả hai active dưới `debug`; `cache` và `api` vẫn chạy. `checks` và `metrics_view` không được chọn **trong lần up này**.
+Expect `debug_shell` and `toolbox` to be created, since both are active under `debug`; `cache` and `api` remain running. `checks` and `metrics_view` are not selected **in this `up` run**.
 
-Nếu bạn đã từng bật profile khác trước đó, đừng suy luận một container không được chọn sẽ tự biến mất; chạy `ps -a` và quản lý vòng đời đúng project. Bật/tắt profile không phải thao tác `down` tự động cho các service đã được tạo trước.
+If you enabled another profile earlier, never assume an unselected container automatically vanishes; run `ps -a` and manage lifecycles for the right project. Toggling profiles is not an automatic `down` for previously created services.
 
-### Bước 6: Target service `checks` mà không bật `test`
+### Step 6: Target `checks` Without Enabling `test`
 
-Chạy một lần:
+Run once:
 
 ~~~bash
 docker compose run --rm checks
 ~~~
 
-Kết quả dự kiến `test_pass` rồi kết thúc với exit code 0 khi API healthy. Vì `checks` được **nêu đích danh**, Compose có thể thực thi nó dù profile `test` chưa được bật tường minh; các dependency `api` và `cache` được xử lý theo model.
+Expect `test_pass` followed by exit code 0 when the API is healthy. Because `checks` is **explicitly named**, Compose can execute it even if `test` is not explicitly enabled; dependencies `api` and `cache` are resolved per the model.
 
-Lệnh này **không mặc nhiên khởi động `toolbox` chỉ vì `toolbox` cùng có profile `test`**. Nếu `toolbox` đã chạy từ bước 5, nó có thể vẫn còn; đừng nhầm “đã có từ trước” với “được target kéo lên trong lần chạy này”.
+This command **does not automatically start `toolbox` merely because `toolbox` also carries the `test` profile**. If `toolbox` was already running from step 5, it may still exist; do not confuse "already existed from earlier" with "pulled in by targeting in this run."
 
-Để thấy cả nhóm `test`, dùng:
+To see the whole `test` group, run:
 
 ~~~bash
 docker compose --profile test up -d
@@ -725,9 +725,9 @@ docker compose --profile test ps -a
 docker compose --profile test logs --tail=20 checks toolbox
 ~~~
 
-`checks` là task một lần và có thể `Exited (0)`; đó là kết quả dự kiến. Dạng `run --rm checks` phù hợp khi CI muốn exit code trực tiếp của phép thử. Khi dùng `up -d`, phải kiểm tra **exit code/log của test container** thay vì chỉ xem `up` thành công.
+`checks` is a one-shot task and may show `Exited (0)`; that is expected. `run --rm checks` fits when CI wants the check's direct exit code. When using `up -d`, verify **the test container's exit code/logs** instead of merely seeing `up` succeed.
 
-### Bước 7: Bật `monitoring` và kiểm tra độc lập
+### Step 7: Enable `monitoring` and Verify Independently
 
 ~~~bash
 docker compose --profile monitoring up -d
@@ -735,31 +735,31 @@ docker compose --profile monitoring ps -a
 docker compose --profile monitoring logs --tail=20 metrics_view
 ~~~
 
-`metrics_view` được chọn và chạy; nó phụ thuộc API là service lõi, không phụ thuộc `checks` hoặc `debug_shell`. Vì thế bật một mình `monitoring` không tạo đồ thị thiếu dependency.
+`metrics_view` is selected and running; it depends on core `api`, not on `checks` or `debug_shell`. Thus enabling `monitoring` alone causes no missing-dependency graph.
 
-**Lưu ý vận hành:** do lab đã bật nhiều tập profile ở các bước trước, container có thể còn tồn tại từ lần chạy trước. Phép thử `config --services` được dùng để dự đoán **model cho profile đang chọn**, còn `ps -a` phản ánh **trạng thái thực của project**, bao gồm container có thể được tạo từ lần chạy khác. Không cần xóa volume chỉ để đổi profile.
+**Operational note:** because the lab activated multiple profile sets in earlier steps, containers may linger from previous runs. `config --services` predicts **the model for the selected profiles**, while `ps -a` reflects **actual project state**, including containers possibly created by other runs. Never delete volumes just to switch profiles.
 
-### Bước 8: Dọn đúng project sau khi thử nhiều profile
+### Step 8: Clean Up the Project After Testing Multiple Profiles
 
-Nếu bạn đã bật nhiều nhóm trong một project, lựa chọn cleanup rõ ràng là chỉ định **tất cả các profile liên quan**:
+When multiple groups have been enabled in a project, the clear cleanup choice is specifying **all relevant profiles**:
 
 ~~~bash
 docker compose --profile debug --profile test --profile monitoring down
 ~~~
 
-Lệnh `down` gỡ container/network của mô hình được chọn. Theo Docker Docs, profile cũng ảnh hưởng phạm vi service được xét khi `down`; vì vậy **không mặc định rằng `docker compose down` không profile sẽ luôn gỡ cả những service tùy chọn đã chạy**.
+`down` removes containers/networks of the selected model. Per Docker Docs, profiles also affect which services are considered during `down`; therefore **do not assume unprofiled `docker compose down` will always remove running optional services**.
 
-Named volume `redis_data` được giữ mặc định. Chỉ khi xác nhận đây là lab không còn dữ liệu cần giữ:
+Named volume `redis_data` is kept by default. Only after confirming this is a lab with no data worth keeping:
 
 ~~~bash
 docker compose --profile debug --profile test --profile monitoring down --volumes
 ~~~
 
-`--volumes` có thể xóa named volume chứa dữ liệu Redis. Không thêm tùy chọn này vì muốn sửa lỗi profile hoặc chỉ để dừng service debug.
+`--volumes` can delete the named volume containing Redis data. Never add this option to fix a profile error or merely to stop a debug service.
 
-## 8. Lab B: tạo cấu hình thiếu dependency và kiểm chứng lỗi
+## 8. Lab B: Creating a Missing-Dependency Configuration and Verifying the Error
 
-Để chứng minh tại sao phải kiểm tra tổ hợp, tạo **file độc lập** `compose.broken.yaml` trong thư mục lab (không dùng để ghi đè file đang chạy):
+To prove why combinations must be checked, create a **separate file** `compose.broken.yaml` in the lab directory (do not overwrite the working file):
 
 ~~~yaml
 name: profiles-broken-demo
@@ -783,7 +783,7 @@ services:
         condition: service_started
 ~~~
 
-### Bước 1: Xem tập profile và thử từng tổ hợp
+### Step 1: View Profiles and Test Each Combination
 
 ~~~bash
 docker compose -f compose.broken.yaml config --profiles
@@ -793,39 +793,39 @@ docker compose -f compose.broken.yaml --profile test config --quiet
 docker compose -f compose.broken.yaml --profile test --profile monitoring config --quiet
 ~~~
 
-Kết quả kỳ vọng:
+Expected results:
 
-| Lệnh/tập profile | Có `report`? | Có `metrics`? | Hợp lệ? |
+| Command / profile set | Has `report`? | Has `metrics`? | Valid? |
 | --- | --- | --- | --- |
-| Không profile | Không | Không | Có |
-| `monitoring` | Không | Có | Có |
-| **`test`** | **Có** | **Không** | **Không** |
-| `test` + `monitoring` | Có | Có | Có |
+| No profile | No | No | Yes |
+| `monitoring` | No | Yes | Yes |
+| **`test`** | **Yes** | **No** | **No** |
+| `test` + `monitoring` | Yes | Yes | Yes |
 
-Ở dòng **chỉ `test`**, lỗi xảy ra **ngay khi Compose kiểm tra tính nhất quán mô hình** vì `report` cần `metrics` nhưng metrics bị profile loại bỏ. Không cần chạy Redis hay container nào để phát hiện.
+In the **`test` only** row, the error occurs **right when Compose checks model consistency** because `report` needs `metrics`, yet `metrics` was excluded by profiles. No Redis or container needs to run to catch it.
 
-**Đây là lỗi cố ý.** Nếu lệnh trả non-zero trong một shell có `set -e`, script có thể dừng ngay; điều đó đúng với test phát hiện cấu hình không hợp lệ. Trong bài học, hãy quan sát thông báo, không coi đó là lý do để vô hiệu hóa consistency check.
+**This error is intentional.** If a command returns non-zero in a shell with `set -e`, the script may halt immediately; that is proper for tests catching invalid configurations. In this lesson, observe the message rather than treating it as a reason to disable consistency checks.
 
-### Bước 2: Thử target đích danh và phân biệt auto profile
+### Step 2: Test Explicit Targeting and Distinguish Auto-Profiles
 
 ~~~bash
 docker compose -f compose.broken.yaml up report
 ~~~
 
-`report` được target trực tiếp nên Compose xét nó dù `test` chưa bật, nhưng **không tự bật `monitoring`**. Model có thể báo `metrics` không có trong tập service hợp lệ.
+`report` is directly targeted so Compose evaluates it even though `test` is off, yet it **does not automatically enable `monitoring`**. The model may report `metrics` is missing from the valid service set.
 
-Để chạy tổ hợp có đầy đủ dependency:
+To run the combination with complete dependencies:
 
 ~~~bash
 docker compose -f compose.broken.yaml --profile monitoring config --quiet
 docker compose -f compose.broken.yaml --profile monitoring up report
 ~~~
 
-Lệnh thứ hai chỉ nên dùng trong **lab**, vì nó có thể tạo container; `report` in `report-ready` rồi thoát. Lệnh đầu chỉ kiểm tra model `monitoring`, **không thay cho việc kiểm tra đúng ngữ cảnh target `report`**. Muốn chắc chắn trước khi chạy, dùng `docker compose ... config` với các profile `test` + `monitoring`.
+The second command should only be run in the **lab**, because it can create containers; `report` prints `report-ready` and exits. The first command only validates the `monitoring` model, **not the exact `report`-targeted context**. To be sure before running, run `docker compose ... config` with both `test` and `monitoring` profiles.
 
-### Bước 3: Sửa thiết kế để `test` tự đầy đủ dependency
+### Step 3: Fix the Design So `test` Is Self-Contained for Dependencies
 
-Nếu `metrics` thật sự là thành phần bắt buộc mỗi khi chạy `report` trong CI, sửa định nghĩa của nó:
+If `metrics` is genuinely required every time `report` runs in CI, update its definition:
 
 ~~~yaml
   metrics:
@@ -834,35 +834,35 @@ Nếu `metrics` thật sự là thành phần bắt buộc mỗi khi chạy `rep
     profiles: [monitoring, test]
 ~~~
 
-Sau đó kiểm tra:
+Then verify:
 
 ~~~bash
 docker compose -f compose.broken.yaml --profile test config --quiet
 docker compose -f compose.broken.yaml --profile test config --services
 ~~~
 
-Bây giờ riêng `test` đã chọn cả `report` và `metrics`, nên dependency được thỏa mãn.
+Now `test` alone selects both `report` and `metrics`, satisfying the dependency.
 
-**Không nhất thiết phải chọn cách sửa này.** Nếu metrics thực tế là tùy chọn, sửa `report` để không phụ thuộc bắt buộc và có fallback phù hợp sẽ tốt hơn. Nếu metrics là lõi hệ thống, bỏ profile khỏi metrics. Quy tắc là **mô hình phải phản ánh nhu cầu thật**, không chỉ tìm cách làm `config --quiet` xanh.
+**This fix is not always the one to pick.** If `metrics` is actually optional, modifying `report` so it has no hard dependency and uses a proper fallback is better. If `metrics` is system-core, remove its profile. The rule is **the model must reflect real requirements**, not merely seek ways to make `config --quiet` green.
 
-### Bước 4: Dọn lab lỗi nếu đã tạo container
+### Step 4: Clean Up the Broken Lab If Containers Were Created
 
 ~~~bash
 docker compose -f compose.broken.yaml --profile test --profile monitoring down
 ~~~
 
-Không dùng `--volumes` nếu file thực tế có database hoặc volume cần giữ. Trong ví dụ tối giản này không có named volume, nhưng thói quen cleanup phải giữ nguyên cho môi trường thật.
+Do not use `--volumes` if a real file has databases or volumes to keep. In this minimal example there is no named volume, yet good cleanup habits must be preserved for real environments.
 
-## 9. Tự động kiểm tra ma trận profile trong CI
+## 9. Automating Profile Matrix Validation in CI
 
-Dưới đây là ví dụ shell POSIX chạy trong thư mục có `compose.yaml` của Lab A. Nó **chỉ kiểm tra model**, không tạo container, không mở port và không cần kéo image:
+Below is a POSIX shell example run inside the directory containing Lab A's `compose.yaml`. It **validates only the model**, creates no containers, opens no ports, and needs no image pulls:
 
 ~~~sh
 #!/bin/sh
 set -eu
 
-# Không để profile cũ từ shell/.env làm sai tổ hợp đang kiểm tra.
-# Đặt COMPOSE_PROFILES rỗng ngay trên từng invocation.
+# Do not let old profiles from shell/.env skew the combination under test.
+# Set COMPOSE_PROFILES empty directly on each invocation.
 echo "validate: none"
 COMPOSE_PROFILES= docker compose config --quiet
 
@@ -890,55 +890,55 @@ COMPOSE_PROFILES= docker compose --profile debug --profile test --profile monito
 echo "all profile combinations have consistent models"
 ~~~
 
-**Vì sao `set -eu`?** Nếu một lệnh `config --quiet` thất bại, pipeline trả mã lỗi và không thông báo giả rằng cả ma trận đều hợp lệ. `COMPOSE_PROFILES=` đặt rỗng chỉ cho invocation tương ứng; các `--profile` vẫn chọn tập mục tiêu.
+**Why `set -eu`?** If any `config --quiet` command fails, the pipeline exits with an error rather than falsely claiming the whole matrix is valid. `COMPOSE_PROFILES=` clears the variable solely for that invocation; the `--profile` flags still choose the target set.
 
-**Không cần tạo file script trên project để làm bài học này**; bạn có thể sao chép nội dung sang job shell của CI theo quy trình của nhóm. Trong môi trường Windows/PowerShell, dùng cú pháp biến môi trường phù hợp hoặc gọi từng lệnh trực tiếp.
+**You do not need to create a script file in the project for this lesson**; you can copy the snippet into a CI shell job per your team's workflow. On Windows/PowerShell, use matching environment variable syntax or call each command directly.
 
-### Khi có nhiều hơn ba profile
+### When There Are More Than Three Profiles
 
-Số tổ hợp là `2^n`, nên không phải dự án nào cũng cần chạy đủ tất cả **trong runtime**. Một chiến lược thực dụng:
+The number of combinations is `2^n`, so not every project needs to run every one **at runtime**. A pragmatic strategy:
 
-1. **Kiểm tra config** cho mọi tổ hợp được sản phẩm hỗ trợ.
-2. Đảm bảo có các tổ hợp **chỉ một profile**, đặc biệt nếu service của nó phụ thuộc profile khác.
-3. Kiểm tra các tổ hợp giao nhau của profile có dependency chéo.
-4. Kiểm tra **không profile** để bảo đảm core hoạt động độc lập.
-5. Kiểm tra **tất cả profile** nhằm phát hiện trùng cổng/tài nguyên dễ thấy ở model.
-6. Chọn một số kịch bản runtime tiêu biểu cho test tích hợp thực sự; các phép kiểm tra model không thể thay test kết nối, secrets, readiness hoặc dữ liệu bền vững.
+1. **Validate config** for every combination supported by the product.
+2. Ensure **single-profile** combinations are included, especially if their services depend on another profile.
+3. Check intersecting combinations of profiles that have cross-dependencies.
+4. Check **no profile** to ensure core operates independently.
+5. Check **all profiles** to catch obvious port/resource collisions in the model.
+6. Select a few representative runtime scenarios for real integration testing; model checks cannot replace connectivity, secrets, readiness, or persistent data tests.
 
-Nếu tổ hợp nào không được hỗ trợ về mặt nghiệp vụ, ghi rõ **ràng buộc lựa chọn** trong tài liệu/CI thay vì để người vận hành tự đoán. Một ma trận mô tả các tập được hỗ trợ nên nằm cạnh quy trình khởi động.
+If a combination is unsupported for business reasons, document **selection constraints** clearly in docs/CI rather than letting operators guess. A matrix listing supported sets should live beside startup procedures.
 
-## 10. Đừng nhầm “dependency bị lọc” với “dependency chưa ready”
+## 10. Do Not Confuse "Filtered-Out Dependency" with "Unready Dependency"
 
-Hai tình huống khác nhau:
+Two different situations:
 
-### Lỗi cấu hình
+### Configuration Error
 
 ~~~text
-Profile test bật report
+Profile test enables report
 report depends_on metrics
-metrics chỉ có profile monitoring
-monitoring chưa bật
-=> mô hình thiếu dependency
+metrics only has profile monitoring
+monitoring is not enabled
+=> model is missing a dependency
 ~~~
 
-Thường phát hiện bởi:
+Normally caught by:
 
 ~~~bash
 docker compose --profile test config --quiet
 ~~~
 
-Không giải quyết bằng cách tăng healthcheck retries. Trước hết phải sửa **cấu trúc profile/dependency** hoặc tập profile được phép chạy.
+Do not try to solve this by increasing healthcheck retries. First fix the **profile/dependency structure** or allowed profile set.
 
-### Lỗi runtime/readiness
+### Runtime / Readiness Error
 
 ~~~text
-Profile đúng; cache và api đều hiện diện
-cache chạy nhưng chưa trả PONG hoặc đang down
+Profiles are right; cache and api are both present
+cache is running yet has not replied PONG or is down
 api depends_on cache: service_healthy
-=> Compose chờ/không thể start api theo điều kiện
+=> Compose waits / cannot start api per condition
 ~~~
 
-Cần kiểm tra:
+Check instead:
 
 ~~~bash
 docker compose ps -a
@@ -946,31 +946,31 @@ docker compose logs --tail=40 cache api
 docker compose exec cache redis-cli PING
 ~~~
 
-Đây là vấn đề **healthcheck, network, ứng dụng hoặc dữ liệu**, không nhất thiết là lỗi chọn profile.
+This is a **healthcheck, network, application, or data issue**, not necessarily a profile selection error.
 
-| Quan sát | Lớp lỗi | Nên kiểm tra |
+| Observation | Error layer | What to check |
 | --- | --- | --- |
-| `config --quiet` báo thiếu `metrics` | Thiếu service trong model active | `profiles`, `depends_on`, tập active |
-| `config` hợp lệ nhưng `up` báo port allocated | Runtime host port | `ports`, container khác, tiến trình host |
-| Service có trong `config` nhưng container unhealthy | Healthcheck/runtime | `ps`, health log, network, database |
-| API không kết nối `cache` dù hai service active | Network/port/application | Shared network, DNS, container port, retries |
-| Test runner `Exited (0)` | Tác vụ one-off đã xong | Đây có thể là **thành công**, kiểm tra log/exit code |
-| Debug tool không được start khi target checks | Target chỉ kéo dependency của checks | Dùng `--profile debug` nếu muốn cả nhóm |
-| Bật profile khác nhưng container cũ vẫn hiện trong `ps` | Vòng đời container còn từ lệnh trước | Không xem profile là cơ chế tự cleanup |
+| `config --quiet` reports missing `metrics` | Missing service in active model | `profiles`, `depends_on`, active set |
+| `config` is valid yet `up` reports port allocated | Runtime host port | `ports`, other containers, host processes |
+| Service appears in `config` yet container is unhealthy | Healthcheck/runtime | `ps`, health logs, network, database |
+| API cannot reach `cache` despite both being active | Network/port/application | Shared network, DNS, container port, retries |
+| Test runner `Exited (0)` | One-off task finished | This can be **success**; check logs/exit code |
+| Debug tool not started when targeting `checks` | Targeting only pulls dependencies of `checks` | Use `--profile debug` if you want the whole group |
+| Switched profiles yet old container still appears in `ps` | Container lifecycle left over from earlier command | Do not treat profiles as auto-cleanup |
 
-## 11. Các tham chiếu ngoài `depends_on` cũng cần kiểm tra
+## 11. References Beyond `depends_on` Must Also Be Checked
 
-Một thiết kế Compose có thể tham chiếu service khác qua các cơ chế như:
+A Compose design may reference other services through mechanisms such as:
 
-- `links` hoặc những tham chiếu legacy được hỗ trợ;
-- `network_mode: "service:ten-service"`;
-- `pid: "service:ten-service"` hoặc `ipc: "service:ten-service"` khi được hỗ trợ;
-- `volumes_from` theo ngữ cảnh service;
-- `extends` và các tham chiếu mô hình khác.
+- `links` or supported legacy references;
+- `network_mode: "service:service-name"`;
+- `pid: "service:service-name"` or `ipc: "service:service-name"` where supported;
+- `volumes_from` in service contexts;
+- `extends` and other model references.
 
-Theo Compose Specification, những tham chiếu đến service bị profile loại bỏ **không tự kích hoạt service bị loại**. Cách báo lỗi và khả năng hỗ trợ một số thuộc tính có thể khác theo phiên bản/nền tảng, nên cần kiểm tra **mô hình cuối đúng phiên bản Compose**.
+Per the Compose Specification, references to a service excluded by profiles **do not automatically activate the excluded service**. Error reporting and support for some attributes may vary by version/platform, so validate **the final model on your exact Compose version**.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~yaml
 services:
@@ -985,15 +985,15 @@ services:
     command: ["sleep", "3600"]
 ~~~
 
-Khi không bật `debug`, `core` vẫn active nhưng tham chiếu `service:debug_tool` không còn hợp lệ. Không nên hy vọng Docker Compose tự bật `debug` chỉ vì `core` cần network namespace từ `debug_tool`.
+When `debug` is not enabled, `core` remains active while the `service:debug_tool` reference becomes invalid. Never expect Docker Compose to turn on `debug` automatically just because `core` wants `debug_tool`'s network namespace.
 
-**Thiết kế tốt hơn:** nếu `debug_tool` thật sự là dependency bắt buộc của `core`, nó không nên là service tùy chọn; nếu chỉ phục vụ debug, thiết kế để **debug tool phụ thuộc core**, không phải core phụ thuộc debug tool.
+**Better design:** if `debug_tool` is genuinely a mandatory dependency of `core`, it must not be an optional service; if it is strictly for debugging, design it so **the debug tool depends on core**, not core on the debug tool.
 
-## 12. Profiles với `-f`, `include` và biến nội suy
+## 12. Profiles with `-f`, `include`, and Variable Interpolation
 
-Khi một project sử dụng nhiều Compose file hoặc `include`, dịch vụ và profile có thể được bổ sung từ nhiều nguồn. Thứ cần xác minh không phải chỉ là nội dung của một file, mà là **mô hình cuối sau merge/include và sau khi chọn profile**.
+When a project uses multiple Compose files or `include`, services and profiles can come from multiple sources. What must be verified is not just one file's contents, but **the final model after merge/include and after profile selection**.
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker compose -f compose.yaml -f compose.dev.yaml config --profiles
@@ -1001,152 +1001,154 @@ docker compose -f compose.yaml -f compose.dev.yaml --profile debug config --quie
 docker compose -f compose.yaml -f compose.dev.yaml --profile test config --quiet
 ~~~
 
-Cần dùng cùng:
+Use the exact same:
 
-- Tập file `-f` và **thứ tự file**;
-- `--env-file` hoặc nguồn biến nội suy;
-- Project name `-p`;
-- Tập profile `--profile`;
-- Phiên bản Docker Compose trong CI và môi trường runtime.
+- `-f` file set and **file order**;
+- `--env-file` or interpolation variable sources;
+- `-p` project name;
+- `--profile` profile set;
+- Docker Compose version in CI and runtime environments.
 
-**Lưu ý về cú pháp:** `--profile` và `-f` là các tùy chọn toàn cục của `docker compose`; chúng có thể xuất hiện trước lệnh con `config`/ `up`.
+**Syntax note:** `--profile` and `-f` are global `docker compose` options; they can appear before the `config`/`up` subcommand.
 
-`include` có quy tắc project directory riêng cho mô hình con; nhưng cuối cùng service được include vẫn thuộc một mô hình triển khai Compose khi root `up`. Một service đến từ include cũng có thể tham chiếu service bị lọc bởi profile, nên vẫn cần kiểm tra cùng ma trận.
+`include` has its own project directory rules for sub-models, yet ultimately included services still belong to one Compose deployment model when the root runs `up`. An included service can also reference a service filtered out by profiles, so it must still be checked against the same matrix.
 
-Nếu file override thay đổi `profiles:` hoặc `depends_on:` của service, **ma trận từng được kiểm tra trên base không còn đủ**. Hãy chạy lại validation với đúng tổ hợp file sẽ triển khai.
+If an override file alters a service's `profiles:` or `depends_on:`, **the matrix validated on the base file alone is no longer sufficient**. Re-run validation with the exact combination of files to be deployed.
 
-## 13. Profiles không thay thế quản lý secrets, network và dữ liệu
+## 13. Profiles Do Not Replace Secrets, Network, or Data Management
 
-Một service debug thường có rủi ro lớn hơn service thông thường vì nó có thể được thêm công cụ shell, network riêng hoặc mount để quan sát hệ thống. Nếu chỉ dựa vào `profiles: [debug]` để bảo mật, người có quyền chạy Compose vẫn có thể bật nó.
+A debug service typically carries higher risk than normal services because it may include shell tools, extra networks, or mounts for observing the system. Relying solely on `profiles: [debug]` for security still lets anyone with Compose permissions enable it.
 
-Hướng thực hành an toàn:
+Safe practices:
 
-1. **Không mount Docker socket vào service debug** nếu không thật sự cần; quyền điều khiển Docker Engine là đặc quyền cao.
-2. **Không cho debug tool nhận mọi secret** từ API/database chỉ vì nó nằm cùng project. Secret cần được cấp có chọn lọc theo service.
-3. **Không publish port debug/database ra host mặc định**. Nếu bắt buộc, giới hạn host IP và chính sách firewall.
-4. **Tách network khi có lý do bảo mật**; profile không làm hai service trên cùng network mất khả năng liên lạc.
-5. **Không chạy test profile bằng credential production**. Dùng dữ liệu test và quyền nhỏ nhất có thể.
-6. **Không coi `down --volumes` là bước bắt buộc để đổi profile**: named volume Redis/database có thể chứa dữ liệu cần giữ.
-7. **Kiểm tra host port khi chạy nhiều project**: `-p` giúp tách tên tài nguyên, nhưng không cho phép hai project bind cùng host IP/port/protocol.
-8. **Không đưa secrets vào `docker compose config`/log CI** khi có biến môi trường đã nội suy hoặc command chứa credential.
+1. **Never mount the Docker socket into a debug service** unless genuinely needed; control over the Docker Engine is high privilege.
+2. **Never give a debug tool all secrets** from API/database just because it is in the same project. Secrets must be granted selectively per service.
+3. **Never publish debug/database ports to the host by default**. When mandatory, restrict host IPs and firewall policies.
+4. **Separate networks when security requires it**; profiles do not prevent two services on the same network from talking.
+5. **Never run a `test` profile with production credentials**. Use test data and least privilege.
+6. **Never treat `down --volumes` as a required step to switch profiles**: Redis/database named volumes can hold data that must be kept.
+7. **Check host ports when running multiple projects**: `-p` separates resource names, yet cannot let two projects bind the same host IP/port/protocol.
+8. **Never expose secrets in `docker compose config`/CI logs** when interpolated env vars or commands contain credentials.
 
-Top-level volumes, networks, configs và secrets vẫn được định nghĩa trong mô hình, ngay cả khi không có service đang active sử dụng. Điều đó **không có nghĩa** mọi volume đã được tạo hoặc secret đã được cấp cho tất cả container. Cần phân biệt **định nghĩa trong model**, **tài nguyên được tạo ở runtime** và **quyền được cấp theo service**.
+Top-level volumes, networks, configs, and secrets remain defined in the model even when no active service uses them. That **does not mean** every volume has been created or every secret has been granted to all containers. Distinguish **model definitions**, **runtime-created resources**, and **per-service grants**.
 
-## 14. Những lỗi phổ biến và hướng xử lý
+## 14. Common Errors and Remedies
 
-| Triệu chứng | Nguyên nhân | Cách khắc phục |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| `--profile test config --quiet` lỗi thiếu service `metrics` | Test service phụ thuộc vào metrics chỉ thuộc `monitoring` | Sửa profile của metrics, sửa dependency hoặc công bố tổ hợp bắt buộc |
-| `--profile "*"` hợp lệ nhưng riêng `--profile test` lỗi | Kiểm tra all đã vô tình bật dependency còn thiếu ở tập con | Test riêng mọi tập con profile được hỗ trợ |
-| Chạy `up` không profile vẫn lỗi dependency | Core service phụ thuộc vào service gắn profile tùy chọn | Đưa dependency bắt buộc về core hoặc gate consumer đúng cách |
-| `docker compose up debug_shell` không khởi động dashboard khác | Target không tương đương bật mọi service cùng profile | Dùng `--profile debug up` khi muốn cả nhóm |
-| `COMPOSE_PROFILES` ở shell khiến mặc định có thêm service | Biến môi trường kích hoạt profile ngầm | Xem `COMPOSE_PROFILES`, xóa/ghi đè trong phiên kiểm thử |
-| `config --profiles` liệt kê debug nhưng debug không chạy | Lệnh chỉ liệt kê tên, không bật profile | Dùng `--profile debug` hoặc target service |
-| Service có hai profile không được chọn như dự kiến | Hiểu nhầm OR thành AND | Chỉ cần một profile tương ứng active |
-| `config --quiet` qua nhưng API không healthy | Lỗi readiness/runtime, không phải thiếu tên service | Đọc `ps`, `logs`, healthcheck và Docker network |
-| Test container `Exited (0)` bị coi là lỗi | Test là tác vụ một lần | Đọc exit code 0 và log `test_pass` |
-| Bật profile A rồi đổi sang B vẫn thấy container A | Container tạo trước không được tự dọn theo thay đổi profile | Quản lý `stop`/`down` với phạm vi chính xác |
-| `down` không profile không gỡ hết optional containers | Tập active khi dọn khác khi khởi động | Dùng các `--profile` đã chạy, tránh xóa nhầm project |
-| Bỏ qua consistency bằng `--no-consistency` khiến lỗi muộn | Che giấu missing dependency ở model | Dùng validation chuẩn và sửa nguyên nhân |
-| CI khác dev dù cùng YAML | Phiên bản Compose, env, `-f`, profile hoặc project name khác | Pin phiên bản và ghi chính xác invocation |
-| Core service dùng `network_mode: service:debug_tool` | Debug tool bị lọc khi không bật debug | Loại tham chiếu bắt buộc vào service tùy chọn |
-| Tăng `depends_on.retries` để sửa thiếu service | Nhầm model validation với healthcheck | Sửa profile graph; retries chỉ dành cho readiness |
-| Bật profile test làm mở cổng database ngoài ý muốn | Test service hoặc override thêm `ports` | Review model cuối, network và host publishing |
-| Debug tool đọc được secret ngoài dự kiến | Cấp secrets/mount quá rộng | Thu hẹp service secrets/volume và quyền container |
+| `--profile test config --quiet` fails with missing `metrics` | Test service depends on `metrics` belonging solely to `monitoring` | Fix `metrics` profiles, fix dependency, or document required combination |
+| `--profile "*"` is valid yet `--profile test` fails | Testing all accidentally enabled a dependency missing in the subset | Test every supported profile subset separately |
+| Running unprofiled `up` still errors on dependency | Core service depends on a service with an optional profile | Move mandatory dependency to core or gate the consumer properly |
+| `docker compose up debug_shell` does not start another dashboard | Targeting is not equivalent to enabling every service in that profile | Use `--profile debug up` when you want the whole group |
+| `COMPOSE_PROFILES` in shell adds services to default | Environment variable activates profiles implicitly | Check `COMPOSE_PROFILES`; unset/override in test sessions |
+| `config --profiles` lists `debug` yet `debug` does not run | Command only lists names, does not enable profiles | Pass `--profile debug` or target the service |
+| Two-profile service does not get selected as expected | Confused OR with AND | Enabling just one matching profile suffices |
+| `config --quiet` passes yet API is unhealthy | Readiness/runtime failure, not missing service name | Read `ps`, `logs`, healthchecks, and Docker networks |
+| `Exited (0)` test container treated as an error | Test is a one-shot task | Read exit code 0 and log `test_pass` |
+| Switched from profile A to B yet container A still shows | Previously created container was not auto-cleaned by changing profiles | Manage `stop`/`down` with accurate scope |
+| Unprofiled `down` fails to remove all optional containers | Active set during cleanup differs from startup | Pass the `--profile` flags that were run; avoid deleting the wrong project |
+| Bypassing consistency with `--no-consistency` causes late failure | Masked missing dependency in the model | Use standard validation and fix the root cause |
+| CI differs from dev despite same YAML | Different Compose version, env, `-f`, profiles, or project name | Pin version and record exact invocation |
+| Core service uses `network_mode: service:debug_tool` | `debug_tool` excluded when `debug` is off | Remove mandatory references to optional services |
+| Increasing `depends_on.retries` to fix missing service | Confused model validation with healthchecks | Fix profile graph; retries apply only to readiness |
+| Enabling `test` profile exposes database port unintentionally | Test service or override added `ports` | Review final model, networks, and host publishing |
+| Debug tool reads unexpected secrets | Overly broad secret/mount grants | Narrow service secrets/volumes and container privileges |
 
-### Quy trình chẩn đoán theo lớp
+### Layered Diagnostic Procedure
 
 ~~~bash
-# 1. Đúng Compose version và profile names?
+# 1. Right Compose version and profile names?
 docker compose version
 docker compose config --profiles
 
-# 2. Model đang chọn có hợp lệ không?
+# 2. Is the selected model valid?
 docker compose --profile test config --quiet
 docker compose --profile test config --services
 
-# 3. Model đã hợp lệ: container có chạy/healthy không?
+# 3. Model valid: are containers running/healthy?
 docker compose --profile test ps -a
 docker compose --profile test logs --tail=30
 
-# 4. Redis và API có đáp ứng không?
+# 4. Are Redis and API responding?
 docker compose exec cache redis-cli PING
 curl -i http://127.0.0.1:18186/readyz
 ~~~
 
-Nếu `cache` không running, `exec cache` sẽ thất bại — đó là thông tin quan sát cần thiết, không phải lý do để tự dọn volume hoặc cho thêm mọi profile vào môi trường production.
+If `cache` is not running, `exec cache` will fail—that is essential observational data, not a reason to wipe volumes or enable every profile in production.
 
-## 15. Checklist review trước khi triển khai
+## 15. Pre-Deployment Review Checklist
 
-1. **Liệt kê profile thật:** `docker compose config --profiles`, bao gồm profile từ file override/include.
-2. **Đánh dấu service lõi:** không gắn profile cho database/API bắt buộc ở mọi môi trường.
-3. **Vẽ dependency graph:** với mỗi service tùy chọn, ghi rõ các dependency của nó thuộc profile nào.
-4. **Kiểm tra các tập đơn:** không profile, từng profile riêng biệt.
-5. **Kiểm tra tổ hợp chéo:** đặc biệt cặp profile có quan hệ `depends_on` lẫn nhau.
-6. **Không chỉ kiểm tra all:** vì `--profile "*"` có thể che lỗi thiếu dependency trong tập con.
-7. **Kiểm tra target đích danh:** `up SERVICE`/`run SERVICE` không tương đương `--profile NAME up`.
-8. **Phân biệt lỗi cấu hình và lỗi runtime:** `config --quiet` trước, healthcheck/kết nối sau.
-9. **Ghi rõ ngữ cảnh CI:** phiên bản Compose, `-f`, `--env-file`, `-p`, `COMPOSE_PROFILES`.
-10. **Review network và secrets:** profile không tự cô lập truy cập hoặc che dữ liệu bí mật.
-11. **Quản lý cleanup:** dùng đúng profile/project để `down`; tránh `down -v` nếu dữ liệu cần giữ.
-12. **Lưu ma trận hợp lệ trong tài liệu:** người vận hành không phải tự đoán tổ hợp nào được hỗ trợ.
+1. **List actual profiles:** `docker compose config --profiles`, including profiles from overrides/includes.
+2. **Identify core services:** never attach profiles to databases/APIs required in every environment.
+3. **Map the dependency graph:** for each optional service, record which profiles its dependencies belong to.
+4. **Validate single sets:** no profile, and each individual profile separately.
+5. **Validate cross combinations:** especially profile pairs with `depends_on` edges between them.
+6. **Do not check only all:** because `--profile "*"` can mask missing dependencies in subsets.
+7. **Check explicit targets:** `up SERVICE`/`run SERVICE` is not equivalent to `--profile NAME up`.
+8. **Separate config errors from runtime errors:** `config --quiet` first, healthchecks/connectivity next.
+9. **Record CI context:** Compose version, `-f`, `--env-file`, `-p`, `COMPOSE_PROFILES`.
+10. **Review networks and secrets:** profiles do not isolate access or hide sensitive data.
+11. **Manage cleanup:** use the right profiles/project for `down`; avoid `down -v` if data must stay.
+12. **Document valid matrix:** operators should never have to guess which combinations are supported.
 
-Một cấu hình tốt không nhất thiết phải hỗ trợ **mọi** tập profile nếu nghiệp vụ có ràng buộc rõ, nhưng **mọi tổ hợp được công bố là hợp lệ phải được kiểm chứng tự động**.
+A good configuration does not have to support **every** profile set if business rules restrict them, yet **every combination declared valid must be verified automatically**.
 
-## 16. Tự kiểm tra kiến thức
+## 16. Knowledge Self-Check
 
-**Câu 1.** Khi không bật profile, service nào được Compose chọn theo mặc định?  
-**Đáp án:** Các service **không có `profiles`**; service có profile thường bị lọc trừ trường hợp target trực tiếp.
+**Question 1.** When no profile is enabled, which services does Compose select by default?  
+**Answer:** Services **without `profiles`**; profiled services are normally filtered out unless directly targeted.
 
-**Câu 2.** `profiles: [debug, test]` có nghĩa cả `debug` và `test` đều phải được bật mới chạy service không?  
-**Đáp án:** Không. Đây là quan hệ **OR**; chỉ một trong hai active là đủ.
+**Question 2.** Does `profiles: [debug, test]` mean both `debug` and `test` must be enabled for the service to run?  
+**Answer:** No. This is an **OR** relationship; having just one active suffices.
 
-**Câu 3.** Service `report` thuộc `test`, phụ thuộc `metrics` chỉ thuộc `monitoring`. Nếu bật riêng `test`, model có chắc hợp lệ không?  
-**Đáp án:** Không. `metrics` bị lọc, nên `report` thiếu dependency bắt buộc.
+**Question 3.** Service `report` belongs to `test`, depending on `metrics` belonging solely to `monitoring`. If only `test` is enabled, is the model guaranteed valid?  
+**Answer:** No. `metrics` is filtered out, leaving `report` missing a required dependency.
 
-**Câu 4.** Bật `--profile "*"` và thấy model hợp lệ có chứng minh profile `test` chạy độc lập được không?  
-**Đáp án:** Không. Bật tất cả có thể che thiếu dependency khi chỉ bật một tập con.
+**Question 4.** Does enabling `--profile "*"` and seeing a valid model prove the `test` profile runs standalone?  
+**Answer:** No. Enabling everything can mask a missing dependency when only a subset is enabled.
 
-**Câu 5.** Cách sửa tốt nhất nếu `api` luôn cần Redis nhưng Redis đang có profile `data`?  
-**Đáp án:** Thông thường bỏ profile của Redis để nó trở thành core service, hoặc tái thiết kế toàn nhóm nếu đây thật sự là chức năng tùy chọn.
+**Question 5.** What is the best fix if `api` always needs Redis yet Redis has profile `data`?  
+**Answer:** Normally remove the profile from Redis so it becomes a core service, or redesign the whole group if that capability is genuinely optional.
 
-**Câu 6.** `docker compose up debug_shell` có tự start mọi service cùng profile `debug` không?  
-**Đáp án:** Không. Nó target service cụ thể và dependency phù hợp, không phải bật toàn bộ nhóm debug.
+**Question 6.** Does `docker compose up debug_shell` automatically start every service in the `debug` profile?  
+**Answer:** No. It targets that specific service and appropriate dependencies, rather than enabling the entire `debug` group.
 
-**Câu 7.** Có thể kiểm tra các tổ hợp mà không pull image và không tạo container bằng lệnh nào?  
-**Đáp án:** `docker compose [--profile ...] config --quiet`; dùng `config --services` để xem tập service.
+**Question 7.** Which command lets you validate combinations without pulling images or creating containers?  
+**Answer:** `docker compose [--profile ...] config --quiet`; use `config --services` to inspect the service set.
 
-**Câu 8.** Lệnh `docker compose config --profiles` có bật các profile được liệt kê không?  
-**Đáp án:** Không. Nó chỉ liệt kê tên profile.
+**Question 8.** Does `docker compose config --profiles` enable the listed profiles?  
+**Answer:** No. It only lists profile names.
 
-**Câu 9.** Nếu `config --quiet` thành công nhưng Redis unhealthy, có phải lỗi thiếu dependency do profile không?  
-**Đáp án:** Không nhất thiết. Service hiện diện trong model nhưng chưa sẵn sàng ở runtime; kiểm tra healthcheck và ứng dụng.
+**Question 9.** If `config --quiet` succeeds yet Redis is unhealthy, is that a missing-dependency error caused by profiles?  
+**Answer:** Not necessarily. The service is present in the model yet unready at runtime; inspect healthchecks and the application.
 
-**Câu 10.** Một service kiểm thử chạy xong với `Exited (0)` có được xem là thành công không?  
-**Đáp án:** Có thể có. Với phép thử một lần, exit code 0 thường là thành công; cần đọc log và kết quả test.
+**Question 10.** Can a test service finishing with `Exited (0)` be considered a success?  
+**Answer:** Possibly yes. For a one-shot test, exit code 0 normally means success; inspect logs and test output.
 
-**Câu 11.** Dùng `COMPOSE_PROFILES=debug,test` có khác về ý tưởng so với bật hai `--profile` không?  
-**Đáp án:** Cả hai chọn tập profile; nhưng cần chú ý ưu tiên giữa biến môi trường và cờ CLI cùng ngữ cảnh gọi Compose.
+**Question 11.** Does `COMPOSE_PROFILES=debug,test` differ conceptually from passing two `--profile` flags?  
+**Answer:** Both choose the profile set; however, pay attention to precedence between environment variables, CLI flags, and the Compose invocation context.
 
-**Câu 12.** Một tool debug cùng network với API có tự bị giới hạn quyền chỉ vì nằm trong profile `debug` không?  
-**Đáp án:** Không. Profile điều khiển service có được chọn hay không; bảo vệ quyền cần network, secrets, user/capabilities và chính sách khác.
+**Question 12.** Is a debug tool sharing a network with the API automatically restricted in permissions just by sitting in the `debug` profile?  
+**Answer:** No. Profiles govern whether a service is selected; protecting access requires networks, secrets, user/capabilities, and other policies.
 
-**Câu 13.** Vì sao cần dùng đúng `-f` khi chạy profile matrix trong CI?  
-**Đáp án:** Override có thể thay đổi `profiles` hoặc `depends_on`; chỉ kiểm tra base không đại diện cho model cuối.
+**Question 13.** Why must the exact `-f` flags be used when running the profile matrix in CI?  
+**Answer:** Overrides can alter `profiles` or `depends_on`; validating only the base file does not represent the final model.
 
-**Câu 14.** Khi dọn stack đã từng bật `debug`, `test`, `monitoring`, có nên tự động gọi `down -v` không?  
-**Đáp án:** Không. Hãy dọn đúng project và những profile đã dùng; `-v` có thể xóa volume Redis/database.
+**Question 14.** When cleaning up a stack that enabled `debug`, `test`, and `monitoring`, should you automatically run `down -v`?  
+**Answer:** No. Clean up using the right project and used profiles; `-v` can wipe Redis/database volumes.
 
-**Ghi nhớ:** Chọn profile là chọn **tập service**. Mỗi tập hợp lệ cần có **đủ dependency bắt buộc**. Kiểm tra `config --quiet` cho từng tổ hợp quan trọng, sau đó mới kiểm tra healthcheck, mạng và hành vi ứng dụng trong runtime.
+**Remember:** Selecting profiles means selecting **a set of services**. Every valid set must have **all required dependencies**. Validate `config --quiet` for every important combination before checking healthchecks, networking, and application behavior at runtime.
 
-## Tài liệu tham khảo
+## References
 
-- Docker Docs — [Using profiles with Compose](https://docs.docker.com/compose/how-tos/profiles/): chọn profile, `--profile`, `COMPOSE_PROFILES`, service target, dependency và hành vi khi `down`.
-- Docker Docs — [Compose Specification: Profiles](https://docs.docker.com/reference/compose-file/profiles/): mô hình active/inactive, ví dụ thiếu dependency khi profile không trùng, tham chiếu service.
-- Docker Docs — [Compose Services: `profiles`](https://docs.docker.com/reference/compose-file/services/#profiles): cú pháp, tên profile hợp lệ.
-- Docker Docs — [`docker compose config`](https://docs.docker.com/reference/cli/docker/compose/config/): `--quiet`, `--services`, `--profiles` và kiểm tra model.
-- Docker Docs — [`docker compose` CLI reference](https://docs.docker.com/reference/cli/docker/compose/): chọn profile và project, môi trường CLI.
-- Docker Docs — [Control startup/shutdown order](https://docs.docker.com/compose/how-tos/startup-order/): `depends_on`, healthcheck và phạm vi điều phối startup.
-- Docker Docs — [Workload Specification: `depends_on`](https://docs.docker.com/reference/compose-file/workload-spec/#depends_on): dạng ngắn/dài, `service_healthy` và `required`.
-- Docker Docs — [`docker compose run`](https://docs.docker.com/reference/cli/docker/compose/run/): chạy service one-off và dependency.
-- Docker Docs — [`docker compose down`](https://docs.docker.com/reference/cli/docker/compose/down/): dọn tài nguyên và tác động `--volumes`.
+- Docker Docs — [Using profiles with Compose](https://docs.docker.com/compose/how-tos/profiles/): selecting profiles, `--profile`, `COMPOSE_PROFILES`, service targeting, dependencies, and `down` behavior.
+- Docker Docs — [Compose Specification: Profiles](https://docs.docker.com/reference/compose-file/profiles/): active/inactive model, missing dependency examples on mismatched profiles, service references.
+- Docker Docs — [Compose Services: `profiles`](https://docs.docker.com/reference/compose-file/services/#profiles): syntax, valid profile names.
+- Docker Docs — [`docker compose config`](https://docs.docker.com/reference/cli/docker/compose/config/): `--quiet`, `--services`, `--profiles`, and model validation.
+- Docker Docs — [`docker compose` CLI reference](https://docs.docker.com/reference/cli/docker/compose/): profile and project selection, CLI environment.
+- Docker Docs — [Control startup/shutdown order](https://docs.docker.com/compose/how-tos/startup-order/): `depends_on`, healthchecks, and startup orchestration scope.
+- Docker Docs — [Workload Specification: `depends_on`](https://docs.docker.com/reference/compose-file/workload-spec/#depends_on): short/long form, `service_healthy`, and `required`.
+- Docker Docs — [`docker compose run`](https://docs.docker.com/reference/cli/docker/compose/run/): running one-off services and dependencies.
+- Docker Docs — [`docker compose down`](https://docs.docker.com/reference/cli/docker/compose/down/): resource cleanup and `--volumes` impact.
+
+By verifying **both the selected service set and `depends_on` edges** for every profile combination, you prevent errors like "enabling only `test` misses `debugger`" right at model-building time instead of confusing them with network or healthcheck issues. That is the foundation for Compose to manage optional services proactively, reproducibly, and more safely.

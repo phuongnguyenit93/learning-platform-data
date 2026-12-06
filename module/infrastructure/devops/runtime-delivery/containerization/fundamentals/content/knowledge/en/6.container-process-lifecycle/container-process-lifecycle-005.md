@@ -1,120 +1,120 @@
-# Bắt đầu lại container đã dừng và phân biệt với tạo container mới
+# Restarting a Stopped Container vs. Creating a New Container
 
-Một container đã dừng vẫn có thể được khởi động lại nếu đối tượng container còn tồn tại. Lệnh **docker start** chạy lại tiến trình được cấu hình trong container hiện có, giữ nguyên container ID và writable layer của nó. Ngược lại, **docker run** tạo một container mới từ image rồi khởi chạy container đó; container mới có ID, trạng thái ghi và cấu hình lúc tạo riêng. Phân biệt hai thao tác giúp tránh tạo nhiều container ngoài ý muốn, hiểu dữ liệu nào còn sau khi dừng và biết khi nào cần khởi động lại hay tạo lại container.
+A stopped container can still be started again if the container object still exists. The **docker start** command re-runs the configured process in an existing container, preserving its container ID and writable layer. Conversely, **docker run** creates a new container from an image and starts it; the new container gets its own ID, writable state, and creation-time configuration. Distinguishing these two operations helps avoid creating unintended containers, clarifies what data survives a stop, and guides when to restart versus recreate a container.
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách container đóng gói và cô lập ứng dụng qua image, layers, runtime, namespaces và cgroups, đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Bài này tập trung vào vòng đời tiến trình: cách nhận diện container đã dừng, dùng start để chạy lại, dùng run để tạo instance mới, đọc trạng thái và quản lý dữ liệu khi container được dừng hoặc xóa.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners study how containers package and isolate applications via images, layers, runtimes, namespaces, and cgroups, and practice building, distributing, and running images while managing networking, storage, resources, security, and deployment lifecycles. This lesson focuses on the process lifecycle: identifying stopped containers, using `start` to re-run them, using `run` to create new instances, reading states, and managing data when containers are stopped or removed.
 
-## 1. Container là một đối tượng có vòng đời riêng
+## 1. Containers Are Objects with Their Own Lifecycle
 
-Image là khuôn bất biến dùng để tạo container. Container là một đối tượng runtime được tạo từ image, gồm cấu hình lúc tạo, filesystem writable layer, các mount và trạng thái tiến trình. Khi container chạy, tiến trình chính được khởi động trong môi trường cô lập. Khi tiến trình chính kết thúc hoặc container bị dừng, container chuyển sang trạng thái không chạy nhưng đối tượng container vẫn có thể còn trong Docker Engine.
+An image is an immutable template used to create containers. A container is a runtime object created from an image, consisting of creation-time configuration, a filesystem writable layer, mounts, and process state. When a container runs, its main process is launched in an isolated environment. When the main process exits or the container is stopped, the container moves to a non-running state, while the container object may still remain in Docker Engine.
 
-Các trạng thái thường gặp:
+Common states:
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| **created** | Đối tượng container đã được tạo nhưng tiến trình chưa chạy |
-| **running** | Tiến trình chính của container đang chạy |
-| **paused** | Các tiến trình trong container tạm thời bị đóng băng |
-| **restarting** | Engine đang thực hiện chu trình khởi động lại |
-| **exited** | Tiến trình chính đã kết thúc hoặc container đã được dừng |
-| **dead** | Container gặp trạng thái lỗi nghiêm trọng và không thể được quản lý như bình thường |
+| **created** | Container object has been created, but its process has not run yet |
+| **running** | Container's main process is running |
+| **paused** | Processes inside the container are temporarily frozen |
+| **restarting** | Engine is performing a restart cycle |
+| **exited** | Main process has terminated or the container was stopped |
+| **dead** | Container encountered a critical error state and cannot be managed normally |
 
-Lệnh **docker ps** chỉ hiển thị container đang chạy. Để thấy cả container đã dừng, dùng:
+The **docker ps** command displays only running containers. To view stopped containers as well, run:
 
 ~~~bash
 docker ps -a
 ~~~
 
-Container ở trạng thái **exited** vẫn có thể được start lại nếu chưa bị xóa. Container ở trạng thái **paused** cần được unpause bằng **docker unpause**, vì tiến trình vẫn tồn tại nhưng đang bị đóng băng. Container đã bị xóa không còn đối tượng để start.
+A container in the **exited** state can still be started again if it has not been removed. A container in the **paused** state must be unpaused using **docker unpause**, because its processes still exist in a frozen state. A removed container no longer has an object to start.
 
-## 2. Phân biệt create, start và run
+## 2. Distinguishing create, start, and run
 
-Ba lệnh có vai trò khác nhau:
+These three commands have distinct roles:
 
-- **docker create** tạo đối tượng container từ image và cấu hình được cung cấp, nhưng không khởi chạy tiến trình.
-- **docker start** khởi động một container đã tồn tại ở trạng thái phù hợp như created hoặc exited.
-- **docker run** tạo một container mới rồi khởi chạy nó. Có thể hiểu đây là thao tác kết hợp create và start trong một lệnh.
+- **docker create** creates a container object from an image and supplied configuration without starting the process.
+- **docker start** starts an existing container in an eligible state such as `created` or `exited`.
+- **docker run** creates a new container and starts it. It can be thought of as combining `create` and `start` in one command.
 
-| Lệnh | Có tạo container mới? | Có khởi chạy tiến trình? | Khi nào dùng |
+| Command | Creates a New Container? | Starts the Process? | When to Use |
 |---|---:|---:|---|
-| **docker create** | Có | Không | Chuẩn bị container trước, sau đó mới start |
-| **docker start** | Không | Có | Chạy lại container đã tạo và còn tồn tại |
-| **docker run** | Có | Có | Tạo một instance mới từ image và chạy ngay |
-| **docker restart** | Không | Có, sau khi dừng rồi khởi động | Khởi động lại container hiện có, kể cả khi nó đang chạy |
+| **docker create** | Yes | No | Stage a container first, then start it later |
+| **docker start** | No | Yes | Re-run a previously created, still-existing container |
+| **docker run** | Yes | Yes | Create a new instance from an image and run it immediately |
+| **docker restart** | No | Yes, after stopping then starting | Restart an existing container, even while it is running |
 
-Ví dụ tạo container nhưng chưa chạy:
+Example creating a container without running it:
 
 ~~~bash
 docker create --name batch-job alpine:3.20 sh -c 'echo "job started"; date'
 docker ps -a --filter name=batch-job
 ~~~
 
-Container **batch-job** được tạo ở trạng thái created. Khởi chạy đối tượng đó:
+The **batch-job** container is created in the `created` state. Start that object:
 
 ~~~bash
 docker start -a batch-job
 ~~~
 
-Lệnh start dùng cấu hình command đã lưu khi create. Nó không tạo một container mới và không yêu cầu image reference như docker run.
+`start` uses the command configuration saved during `create`. It does not create a new container and does not take an image reference like `docker run`.
 
-Nếu chạy:
+If you run:
 
 ~~~bash
 docker run --name batch-job alpine:3.20 sh -c 'echo "another job"'
 ~~~
 
-Docker sẽ cố tạo container mới có tên **batch-job**. Vì tên đó đã được dùng bởi container hiện có, lệnh sẽ báo xung đột tên. Muốn tạo instance mới, hãy dùng tên khác hoặc xóa container cũ sau khi đã xác định không còn cần nó.
+Docker attempts to create a new container named **batch-job**. Because that name is already taken by the existing container, the command reports a name conflict. To create a new instance, use a different name or remove the old container after confirming it is no longer needed.
 
-## 3. Bắt đầu lại container đã dừng bằng docker start
+## 3. Restarting a Stopped Container with docker start
 
-Sau khi container dừng, xem danh sách:
+After a container stops, inspect the list:
 
 ~~~bash
 docker ps -a
 ~~~
 
-Khởi động lại bằng tên hoặc ID:
+Start it again by name or ID:
 
 ~~~bash
 docker start batch-job
 ~~~
 
-Nếu cần xem stdout và stderr trong terminal hiện tại, dùng tùy chọn attach:
+To view stdout and stderr in the current terminal, use the attach option:
 
 ~~~bash
 docker start -a batch-job
 ~~~
 
-Với container cần giữ stdin mở, có thể kết hợp interactive:
+For containers needing stdin kept open, combine with interactive:
 
 ~~~bash
 docker start -ai interactive-shell
 ~~~
 
-Tùy chọn **-a** attach đầu ra của container vào terminal. **-i** giữ stdin mở. Nếu không attach, tiến trình vẫn chạy theo cấu hình đã lưu; có thể đọc đầu ra bằng **docker logs** nếu ứng dụng ghi log vào stdout/stderr.
+The **-a** option attaches container output to the terminal. **-i** keeps stdin open. Without attach, the process still runs according to its saved configuration; output can be read via **docker logs** if the application logs to stdout/stderr.
 
-Kiểm tra trạng thái sau khi start:
+Check status after starting:
 
 ~~~bash
 docker ps --filter name=batch-job
 docker inspect --format 'status={{.State.Status}} exit={{.State.ExitCode}} started={{.State.StartedAt}}' batch-job
 ~~~
 
-Nếu tiến trình chính chạy xong nhanh, container có thể trở lại trạng thái exited trước khi bạn kịp xem bằng **docker ps**. Điều này bình thường với batch job hoặc lệnh ngắn. Dùng **docker ps -a**, **docker inspect** và **docker logs** để xem kết quả.
+If the main process completes quickly, the container may return to `exited` before you catch it with **docker ps**. This is normal for batch jobs or short commands. Use **docker ps -a**, **docker inspect**, and **docker logs** to examine the outcome.
 
-## 4. Bắt đầu lại có giữ nguyên container và dữ liệu không?
+## 4. Does Starting Again Preserve the Container and Its Data?
 
-Khi start một container đã dừng, Docker sử dụng lại đối tượng container hiện có. Các đặc điểm quan trọng:
+When starting a stopped container, Docker reuses the existing container object. Important characteristics:
 
-- **Container ID giữ nguyên:** đây vẫn là cùng một container object.
-- **Writable layer được giữ:** các thay đổi filesystem đã ghi vào lớp ghi của container vẫn tồn tại sau khi stop và start.
-- **Mount được gắn lại:** volume hoặc bind mount được cấu hình cho container được sử dụng khi container chạy lại.
-- **Cấu hình lúc tạo được giữ:** environment, command, user, port mapping, network mode và các lựa chọn cấu hình khác vẫn là cấu hình của container đó.
-- **Tiến trình được tạo lại:** tiến trình chính chạy lại từ đầu theo cấu hình Entrypoint/Cmd; tiến trình cũ không được tiếp tục từ đúng dòng lệnh hoặc trạng thái bộ nhớ trước khi dừng.
+- **Container ID stays the same:** it remains the exact same container object.
+- **Writable layer is preserved:** filesystem changes written to the container's writable layer persist across stop and start.
+- **Mounts are reattached:** volumes or bind mounts configured for the container are used when the container starts again.
+- **Creation-time configuration is preserved:** environment variables, command, user, port mappings, network mode, and other options remain part of that container's configuration.
+- **Process is recreated:** the main process starts fresh from the beginning per `Entrypoint`/`Cmd`; the old process does not resume from the exact instruction or memory state prior to stopping.
 
-Start không khôi phục trạng thái RAM của tiến trình đã kết thúc. Nếu ứng dụng cần tiếp tục công việc đang dang dở, bản thân ứng dụng phải lưu checkpoint hoặc trạng thái bền vững ở nơi phù hợp.
+`start` does not restore the RAM state of a terminated process. If an application needs to resume interrupted work, the application itself must persist checkpoints or durable state in an appropriate store.
 
-Ví dụ ghi tệp vào writable layer rồi stop/start:
+Example writing a file to the writable layer across stop/start:
 
 ~~~bash
 docker create --name counter-demo alpine:3.20 sh -c 'echo "started" >> /tmp/start-count; cat /tmp/start-count'
@@ -123,86 +123,86 @@ docker start -a counter-demo
 docker start -a counter-demo
 ~~~
 
-Lần chạy đầu tiên in một dòng **started**. Lần chạy thứ hai in hai dòng vì tệp **/tmp/start-count** vẫn nằm trong writable layer của cùng container. Container ID không đổi.
+The first run prints one **started** line. The second run prints two lines because **/tmp/start-count** remains in the same container's writable layer. The container ID does not change.
 
-Kiểm tra ID và trạng thái:
+Inspect ID and state:
 
 ~~~bash
 docker inspect --format 'id={{.Id}} status={{.State.Status}}' counter-demo
 ~~~
 
-## 5. Tạo container mới bằng docker run khác gì?
+## 5. How Is Creating a New Container with docker run Different?
 
-Mỗi lần gọi **docker run** thành công sẽ tạo một đối tượng container mới từ image reference và cấu hình truyền vào. Container mới có:
+Each successful **docker run** invocation creates a new container object from the supplied image reference and configuration. The new container has:
 
-- Container ID mới.
-- Writable layer mới, ban đầu được tạo dựa trên filesystem image.
-- Trạng thái tiến trình mới.
-- Cấu hình lúc tạo có thể khác container cũ.
-- Các mount và network attachment mới theo tùy chọn đã cung cấp.
+- A new container ID.
+- A fresh writable layer initialized from the image filesystem.
+- Fresh process state.
+- Creation-time configuration that may differ from the old container.
+- New mounts and network attachments according to the provided flags.
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker run --name counter-new alpine:3.20 sh -c 'echo "started" >> /tmp/start-count; cat /tmp/start-count'
 ~~~
 
-Lệnh trên tạo container **counter-new**. Tệp **/tmp/start-count** bắt đầu từ filesystem của image nên lần chạy này chỉ in một dòng. Nó không nhìn thấy writable layer của **counter-demo**.
+This creates the **counter-new** container. **/tmp/start-count** starts from the image's filesystem, so this run prints only one line. It does not see **counter-demo**'s writable layer.
 
-So sánh hai trường hợp:
+Comparison of the two cases:
 
-| Hành động | ID | Writable layer | Cấu hình lúc tạo |
+| Action | ID | Writable Layer | Creation-Time Configuration |
 |---|---|---|---|
-| Stop rồi start cùng container | Giữ nguyên | Giữ nguyên | Giữ nguyên |
-| Restart cùng container | Giữ nguyên | Giữ nguyên | Giữ nguyên |
-| Xóa rồi run lại từ image | Mới | Mới | Lấy từ tùy chọn của lần tạo mới |
-| Run thêm container khác từ cùng image | Mới | Mới | Có thể khai báo khác |
+| Stop then start same container | Preserved | Preserved | Preserved |
+| Restart same container | Preserved | Preserved | Preserved |
+| Remove then run again from image | New | New | Taken from the new creation options |
+| Run another container from same image | New | New | Can be declared differently |
 
-Image nền có thể giống nhau nhưng container là các instance độc lập. Thay đổi ghi trong writable layer của một container không tự được đưa vào image và không xuất hiện trong container mới.
+The underlying image may be identical, yet containers are independent instances. Writes inside one container's writable layer are not automatically saved into the image and do not appear in a new container.
 
-## 6. Dừng, restart và kill container
+## 6. Stopping, Restarting, and Killing Containers
 
-Các lệnh dừng có hành vi khác nhau:
+Stop commands behave differently:
 
-| Lệnh | Hành vi |
+| Command | Behavior |
 |---|---|
-| **docker stop** | Gửi tín hiệu dừng mềm (mặc định SIGTERM), chờ grace period rồi gửi SIGKILL nếu tiến trình chưa thoát |
-| **docker kill** | Gửi tín hiệu đến tiến trình; mặc định là SIGKILL, có thể chọn tín hiệu khác |
-| **docker restart** | Dừng container rồi khởi động lại cùng đối tượng container |
-| **docker pause** | Đóng băng tiến trình mà không kết thúc chúng |
-| **docker unpause** | Tiếp tục các tiến trình đang bị pause |
+| **docker stop** | Sends graceful stop signal (default SIGTERM), waits for grace period, then sends SIGKILL if the process has not exited |
+| **docker kill** | Sends a signal to the process; defaults to SIGKILL, though another signal can be chosen |
+| **docker restart** | Stops the container and starts the same container object again |
+| **docker pause** | Freezes processes without terminating them |
+| **docker unpause** | Resumes paused processes |
 
-Dừng một container đang chạy:
+Stopping a running container:
 
 ~~~bash
 docker stop --time 10 web-api
 ~~~
 
-Docker gửi SIGTERM và chờ tối đa 10 giây. Ứng dụng có thể xử lý tín hiệu để đóng kết nối, flush dữ liệu và thoát có trật tự. Nếu hết thời gian mà tiến trình chưa thoát, engine gửi SIGKILL.
+Docker sends `SIGTERM` and waits up to 10 seconds. The application can handle the signal to close connections, flush data, and exit orderly. If time expires before the process exits, the engine sends `SIGKILL`.
 
-Khởi động lại container đang chạy hoặc đã dừng:
+Restarting a running or stopped container:
 
 ~~~bash
 docker restart --time 10 web-api
 ~~~
 
-Restart thực hiện chu trình dừng và khởi động lại cùng container. Nó không tạo ID mới và không làm mới writable layer. Nếu container đã dừng, restart sẽ khởi động lại nó.
+`restart` performs a stop-and-start cycle on the same container. It does not create a new ID or reset the writable layer. If the container is already stopped, `restart` starts it again.
 
-Không dùng **docker kill** như lựa chọn mặc định cho quy trình dừng ứng dụng bình thường vì SIGKILL không cho tiến trình cơ hội xử lý dọn dẹp. Lệnh này hữu ích khi cần kết thúc tiến trình không phản hồi hoặc gửi một tín hiệu cụ thể.
+Avoid using **docker kill** as the default way to stop normal applications, because `SIGKILL` gives processes no chance to clean up. It is useful for terminating unresponsive processes or sending a specific signal.
 
-## 7. Vì sao container đã start lại rồi vẫn thoát?
+## 7. Why Does a Container Exit Again After Being Started?
 
-Start chỉ khởi chạy command đã cấu hình. Nếu tiến trình chính hoàn tất hoặc lỗi, container sẽ lại chuyển sang exited. Các nguyên nhân thường gặp:
+`start` simply launches the configured command. If the main process finishes or errors out, the container transitions back to `exited`. Common causes:
 
-- Lệnh chạy trong container là tác vụ một lần và đã hoàn tất.
-- Entrypoint hoặc Cmd sai đường dẫn hay tham số.
-- Ứng dụng thiếu biến môi trường hoặc cấu hình bắt buộc.
-- Dependency bên ngoài chưa sẵn sàng, ví dụ database hoặc message broker.
-- Ứng dụng không thể đọc/ghi đường dẫn do quyền hoặc mount.
-- Tiến trình bị OOM killer kết thúc vì vượt giới hạn bộ nhớ hoặc host thiếu RAM.
-- Ứng dụng nhận tín hiệu kết thúc hoặc tự thoát khi gặp lỗi.
+- The container command is a one-off task that completed.
+- Wrong `Entrypoint` or `Cmd` path or arguments.
+- Missing required environment variables or configuration.
+- External dependencies are not ready, such as a database or message broker.
+- Application cannot read/write a path due to permissions or mounts.
+- Process was terminated by the OOM killer after exceeding memory limits or host RAM exhaustion.
+- Application received a termination signal or exited on error.
 
-Xem trạng thái và exit code:
+Inspect state and exit code:
 
 ~~~bash
 docker inspect --format \
@@ -210,13 +210,13 @@ docker inspect --format \
   web-api
 ~~~
 
-Đọc log:
+Read logs:
 
 ~~~bash
 docker logs --tail 100 --timestamps web-api
 ~~~
 
-Xem các thời điểm bắt đầu và kết thúc:
+Inspect start and finish timestamps:
 
 ~~~bash
 docker inspect --format \
@@ -224,13 +224,13 @@ docker inspect --format \
   web-api
 ~~~
 
-Exit code 0 thường biểu thị tiến trình kết thúc thành công, nhưng với một dịch vụ cần chạy liên tục, thoát mã 0 ngay sau start vẫn có thể là hành vi không đúng mục tiêu. Exit code khác 0 thường báo lỗi, nhưng cần đọc log và hiểu hợp đồng của ứng dụng để xác định nguyên nhân.
+Exit code `0` normally indicates successful termination, yet for a continuous service, exiting with `0` immediately after start can still be unintended behavior. Non-zero exit codes normally indicate errors, though logs and the application's contract must be checked to determine the exact cause.
 
-## 8. Thay đổi cấu hình: khi nào start, khi nào phải tạo lại?
+## 8. Changing Configuration: When to Start vs. Recreate?
 
-Container lưu cấu hình lúc tạo. Lệnh **docker start** không nhận lại toàn bộ tùy chọn tạo container như environment, port mapping, volume mount hoặc network mode. Nếu cần thay đổi các cấu hình đó, thường phải tạo container mới từ image với tùy chọn mới.
+A container stores its creation-time configuration. **docker start** does not accept arbitrary creation flags like environment variables, port mappings, volume mounts, or network mode. To change those settings, you generally must create a new container from the image with the new options.
 
-Ví dụ, container được tạo với:
+For example, suppose a container was created with:
 
 ~~~bash
 docker run -d --name web-api \
@@ -239,7 +239,7 @@ docker run -d --name web-api \
   my-web-image:1.0
 ~~~
 
-Nếu cần đổi **APP_MODE** hoặc ánh xạ cổng, dừng và xóa container cũ sau khi xử lý dữ liệu cần giữ, rồi tạo container mới:
+To change **APP_MODE** or the port mapping, stop and remove the old container after handling any data to retain, then create a new container:
 
 ~~~bash
 docker stop web-api
@@ -250,24 +250,24 @@ docker run -d --name web-api \
   my-web-image:1.0
 ~~~
 
-Trước khi xóa container, xác nhận dữ liệu cần giữ đã nằm trên volume hoặc bind mount. Một số giới hạn tài nguyên và restart policy có thể được cập nhật bằng **docker update**, nhưng các cấu hình tạo nền tảng như image, command, port binding và mount không thể được thay đổi tùy ý bằng start.
+Before removing a container, verify that data to preserve resides in a volume or bind mount. Certain resource limits and restart policies can be updated using **docker update**, whereas core creation settings such as image, command, port bindings, and mounts cannot be arbitrarily changed via `start`.
 
-Khi image reference có tag được cập nhật trên registry, container hiện tại vẫn dựa trên image ID mà nó được tạo từ đó. Start container cũ không tự tải image mới hoặc đổi container sang image mới. Để triển khai image mới, pull image mong muốn rồi tạo container mới từ reference/digest đã chọn.
+When an image tag is updated on a registry, existing containers remain bound to the image ID they were created from. Starting an old container does not pull a new image or switch the container to a newer image. To deploy a new image, pull the desired image and create a new container from the chosen reference/digest.
 
-## 9. Restart policy không giống lệnh docker restart
+## 9. Restart Policies Are Not the Same as docker restart
 
-Docker hỗ trợ restart policy để engine tự động quyết định có khởi động lại container sau khi tiến trình kết thúc hoặc daemon khởi động lại hay không. Policy được cấu hình lúc tạo container hoặc cập nhật bằng **docker update**.
+Docker supports restart policies so the engine automatically decides whether to restart a container after its process exits or the daemon restarts. Policies are configured at container creation or updated via **docker update**.
 
-Các giá trị phổ biến:
+Common values:
 
-| Policy | Hành vi |
+| Policy | Behavior |
 |---|---|
-| **no** | Không tự động khởi động lại; đây là mặc định |
-| **on-failure[:max-retries]** | Khởi động lại khi tiến trình thoát với mã lỗi khác 0; có thể giới hạn số lần thử |
-| **always** | Luôn cố gắng khởi động lại khi container dừng; cũng áp dụng khi daemon khởi động lại |
-| **unless-stopped** | Tự khởi động lại trừ khi container đã được người vận hành chủ động dừng |
+| **no** | Does not restart automatically; this is the default |
+| **on-failure[:max-retries]** | Restarts when the process exits with a non-zero error code; retries can be capped |
+| **always** | Always attempts to restart when the container stops; also applies when the daemon restarts |
+| **unless-stopped** | Automatically restarts unless the container was intentionally stopped by an operator |
 
-Ví dụ tạo dịch vụ với policy:
+Example creating a service with a policy:
 
 ~~~bash
 docker run -d --name api-service \
@@ -275,31 +275,31 @@ docker run -d --name api-service \
   my-api:1.0
 ~~~
 
-Kiểm tra policy đã cấu hình:
+Inspect configured policy:
 
 ~~~bash
 docker inspect --format '{{.HostConfig.RestartPolicy.Name}}' api-service
 ~~~
 
-Có thể thay policy của container hiện có:
+Update the policy of an existing container:
 
 ~~~bash
 docker update --restart on-failure:5 api-service
 ~~~
 
-Restart policy là cơ chế tự động của engine, còn **docker restart** là lệnh thủ công yêu cầu thực hiện chu trình dừng và khởi động lại ngay. Policy không thay thế health check, giám sát hoặc xử lý lỗi ở cấp ứng dụng. Nếu ứng dụng lỗi lặp lại, policy có thể khiến container khởi động liên tục; cần đọc log và khắc phục nguyên nhân.
+A restart policy is an automatic engine mechanism, whereas **docker restart** is a manual command requesting an immediate stop-and-start cycle. Policies do not replace health checks, monitoring, or application-level error handling. If an application fails repeatedly, a policy can cause continuous restarts; read logs and resolve the root cause.
 
-## 10. Container có --rm thì sao?
+## 10. What About Containers with --rm?
 
-Tùy chọn **--rm** yêu cầu Docker tự xóa container sau khi tiến trình kết thúc. Đây là lựa chọn phù hợp cho tác vụ ngắn, container kiểm thử hoặc lệnh tiện ích:
+The **--rm** option tells Docker to remove the container automatically once its process ends. This suits short tasks, test containers, or utility commands:
 
 ~~~bash
 docker run --rm alpine:3.20 echo "one-time task"
 ~~~
 
-Khi lệnh kết thúc, container object và writable layer được dọn dẹp. Vì đối tượng đã bị xóa, không thể dùng **docker start** để chạy lại container đó. Muốn thực hiện tác vụ lần nữa, chạy lại **docker run** để tạo container mới.
+Once the command finishes, the container object and writable layer are cleaned up. Because the object is gone, **docker start** cannot be used to re-run that container. To run the task again, execute **docker run** to create a new container.
 
-Với dữ liệu cần giữ lâu dài, gắn volume:
+For data needing persistence, attach a volume:
 
 ~~~bash
 docker volume create job-data
@@ -307,69 +307,69 @@ docker run --rm -v job-data:/data alpine:3.20 \
   sh -c 'date >> /data/runs.log; cat /data/runs.log'
 ~~~
 
-Container có thể bị xóa sau khi chạy nhưng volume vẫn tồn tại theo vòng đời riêng. Cần quản lý và sao lưu volume theo yêu cầu ứng dụng; **--rm** không có nghĩa dữ liệu trong named volume cũng tự bị xóa.
+The container may be deleted after running, yet the volume persists under its own lifecycle. Manage and back up volumes according to application requirements; **--rm** does not mean data inside named volumes is automatically deleted.
 
-## 11. Quy trình thực hành so sánh start và run
+## 11. Hands-On Workflow Comparing start and run
 
-Thực hành sau cho thấy start giữ lại writable layer còn run tạo layer mới. Chạy trong môi trường lab có Docker Engine:
+The following lab demonstrates that `start` preserves the writable layer while `run` creates a fresh layer. Run in a lab environment with Docker Engine:
 
-### Bước 1: Tạo container nhưng chưa chạy
+### Step 1: Create a Container Without Running It
 
 ~~~bash
 docker create --name lifecycle-demo alpine:3.20 \
   sh -c 'echo started >> /tmp/count.txt; cat /tmp/count.txt'
 ~~~
 
-Kiểm tra trạng thái:
+Inspect status:
 
 ~~~bash
 docker inspect --format '{{.State.Status}}' lifecycle-demo
 ~~~
 
-Kết quả mong đợi là **created**.
+Expected result is **created**.
 
-### Bước 2: Start hai lần
+### Step 2: Start Twice
 
 ~~~bash
 docker start -a lifecycle-demo
 docker start -a lifecycle-demo
 ~~~
 
-Lần đầu in một dòng **started**, lần thứ hai in hai dòng. Điều này cho thấy cùng container object và writable layer được sử dụng lại qua hai lần chạy.
+The first run prints one line **started**; the second prints two lines. This shows the same container object and writable layer are reused across runs.
 
-### Bước 3: Tạo container mới từ cùng image
+### Step 3: Create a New Container from the Same Image
 
 ~~~bash
 docker run --name lifecycle-demo-new alpine:3.20 \
   sh -c 'echo started >> /tmp/count.txt; cat /tmp/count.txt'
 ~~~
 
-Container mới chỉ in một dòng vì writable layer của nó mới được tạo từ image. Nó không kế thừa tệp **/tmp/count.txt** của container cũ.
+The new container prints only one line because its writable layer was freshly created from the image. It does not inherit **/tmp/count.txt** from the old container.
 
-### Bước 4: So sánh ID và dọn dẹp
+### Step 4: Compare IDs and Clean Up
 
 ~~~bash
 docker inspect --format '{{.Name}} {{.Id}}' lifecycle-demo lifecycle-demo-new
 docker rm lifecycle-demo lifecycle-demo-new
 ~~~
 
-Hai container có ID khác nhau. Lặp lại start trên **lifecycle-demo** không làm thay đổi ID; run tạo **lifecycle-demo-new** là tạo instance mới. Sau khi đã quan sát xong, xóa các container lab để giải phóng đối tượng và writable layer.
+The two containers have different IDs. Repeatedly calling `start` on **lifecycle-demo** does not change its ID; `run` creating **lifecycle-demo-new** creates a new instance. After observing, remove the lab containers to release the objects and writable layers.
 
-## 12. Checklist chọn thao tác phù hợp
+## 12. Checklist for Choosing the Right Operation
 
-Trước khi chạy lệnh, hãy xác định mục tiêu:
+Before running a command, identify the goal:
 
-- Container đã dừng và cần chạy lại đúng cấu hình cũ: dùng **docker start**.
-- Container đang chạy nhưng cần dừng rồi chạy lại cùng cấu hình: dùng **docker restart**.
-- Cần một instance mới từ image: dùng **docker run**.
-- Cần tạo trước nhưng chưa chạy: dùng **docker create**, sau đó **docker start**.
-- Container đang paused: dùng **docker unpause**.
-- Cần đổi environment, port mapping, mount hoặc command: tạo lại container với cấu hình mới.
-- Container dùng **--rm** và đã kết thúc: tạo container mới bằng **docker run**.
-- Cần giữ dữ liệu qua lần xóa/tạo lại: lưu trên volume hoặc storage bền vững.
-- Container start rồi thoát: kiểm tra State, ExitCode, OOMKilled và logs trước khi thử lại.
-- Cần tự phục hồi sau khi tiến trình thoát: chọn restart policy phù hợp và theo dõi vòng lặp lỗi.
+- Container is stopped and needs to run again with the exact same configuration: use **docker start**.
+- Container is running and needs a stop-and-start cycle with the same configuration: use **docker restart**.
+- Need a fresh instance from an image: use **docker run**.
+- Need to stage a container without starting it yet: use **docker create**, then **docker start**.
+- Container is paused: use **docker unpause**.
+- Need to change environment variables, port mappings, mounts, or command: recreate the container with the new settings.
+- Container used **--rm** and finished: create a new container with **docker run**.
+- Need data to survive removal/recreation: store it in a volume or durable storage.
+- Container starts and exits immediately: check `State`, `ExitCode`, `OOMKilled`, and logs before retrying.
+- Need automatic recovery after process exit: select an appropriate restart policy and monitor for crash loops.
 
-## Kết luận
+## Conclusion
 
-**docker start** khởi chạy lại container object đã tồn tại, giữ nguyên ID, cấu hình lúc tạo và writable layer; tiến trình chính được chạy lại từ đầu. **docker run** tạo một container mới từ image rồi khởi chạy, vì vậy có ID và writable layer mới. **docker restart** dừng rồi khởi động lại cùng container, còn restart policy điều khiển hành vi tự động của engine. Khi cần thay đổi cấu hình nền tảng hoặc chuyển sang image mới, hãy tạo container mới và bảo đảm dữ liệu cần giữ được đặt trên volume hoặc storage có vòng đời độc lập.
+**docker start** re-launches an existing container object, keeping its ID, creation-time configuration, and writable layer while starting the main process anew. **docker run** creates a new container from an image and launches it, resulting in a new ID and a new writable layer. **docker restart** stops and starts the same container, whereas restart policies control automatic engine behavior. When core settings change or a newer image is needed, create a new container and ensure persistent data lives on volumes or storage with an independent lifecycle.

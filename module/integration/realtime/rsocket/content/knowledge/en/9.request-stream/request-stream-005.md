@@ -1,80 +1,80 @@
-# Hủy đăng ký từ phía nhận và dừng nguồn phát ở phía gửi
+# Canceling Subscription on the Receiver Side and Stopping the Emitter on the Sender Side
 
-RSocket request-stream cho phép một requester mở stream và nhận nhiều payload từ responder theo thời gian. Stream có thể kéo dài trong vài giây, vài phút hoặc suốt vòng đời của một phiên realtime. Khi người dùng rời màn hình, thiết bị không còn được theo dõi hoặc client đã có đủ dữ liệu, requester cần hủy đăng ký. Việc hủy phải được truyền đến responder để nguồn phát dừng công việc dành riêng cho stream đó và giải phóng tài nguyên.
+RSocket request-stream allows a requester to open a stream and receive multiple payloads from a responder over time. A stream may last for a few seconds, several minutes, or the entire lifetime of a real-time session. When a user leaves a screen, a device is no longer monitored, or the client has enough data, the requester needs to cancel the subscription. The cancellation must be propagated to the responder so the emitter stops work dedicated to that stream and releases resources.
 
-Trong RSocket, frame `CANCEL` biểu diễn việc hủy một stream đang hoạt động. Ở tầng ứng dụng, Reactive Streams biểu diễn thao tác này bằng `Subscription.cancel()`. Adapter RSocket nối hai cơ chế: subscriber hủy subscription, RSocket gửi `CANCEL` trên stream tương ứng, responder nhận frame và hủy subscription của Publisher nguồn. Khi thiết kế đúng, việc hủy đi xuyên suốt từ client đến nguồn dữ liệu, thay vì chỉ ngừng hiển thị dữ liệu ở giao diện.
+In RSocket, the `CANCEL` frame represents canceling an active stream. At the application layer, Reactive Streams expresses this operation with `Subscription.cancel()`. The RSocket adapter connects both mechanisms: the subscriber cancels the subscription, RSocket sends `CANCEL` on the corresponding stream, and the responder receives the frame and cancels the source Publisher's subscription. When designed properly, cancellation travels all the way from the client to the data source, rather than merely hiding updates in the UI.
 
-## 1. Vì sao cần hủy request-stream?
+## 1. Why Must a Request-Stream Be Canceled?
 
-Một stream không tự kết thúc chỉ vì client không còn quan tâm đến dữ liệu. Nếu subscriber vẫn tồn tại, nguồn phát có thể tiếp tục truy vấn database, giữ subscription đến message broker, đọc cảm biến hoặc tạo dữ liệu định kỳ. Điều này làm tăng số stream hoạt động, buffer, kết nối downstream và tài nguyên CPU/bộ nhớ.
+A stream does not end on its own just because the client no longer cares about the data. If the subscription remains active, the emitter may continue querying the database, holding a message broker subscription, polling a sensor, or generating periodic data. This increases active stream counts, buffers, downstream connections, and CPU/memory usage.
 
-Các tình huống thường cần cancellation:
+Common scenarios requiring cancellation:
 
-- Người dùng rời màn hình dashboard hoặc đóng trang theo dõi realtime.
-- Client chỉ cần một số lượng phần tử nhất định, chẳng hạn 20 sự kiện mới nhất.
-- Điều kiện nghiệp vụ đã thỏa mãn và không cần nhận thêm dữ liệu.
-- Request vượt quá deadline hoặc timeout của ứng dụng.
-- Client mất kết nối hoặc tiến trình bị dừng.
-- Một tác vụ khác thay thế stream hiện tại, ví dụ người dùng chọn thiết bị khác.
+- The user navigates away from a dashboard screen or closes a real-time monitoring page.
+- The client only needs a specific number of items, such as the latest 20 events.
+- A business condition has been satisfied and no more data is needed.
+- The request exceeds an application deadline or timeout.
+- The client loses connectivity or its process terminates.
+- Another action replaces the current stream, such as the user selecting a different device.
 
-Cancellation giúp tiết kiệm tài nguyên và giảm tải cho hệ thống. Nó cũng là một phần của contract vận hành stream: bên nhận có thể kết thúc nhu cầu bất kỳ lúc nào, vì vậy bên gửi phải thiết kế nguồn phát có khả năng phản ứng với việc hủy.
+Cancellation saves resources and reduces system load. It is also part of the stream's operational contract: the receiver can terminate demand at any time, so the sender must design emitters capable of reacting to cancellation.
 
-## 2. Vòng đời cancellation trong RSocket
+## 2. Cancellation Lifecycle in RSocket
 
-Khi requester mở request-stream, frame `REQUEST_STREAM` tạo một stream mới và mang payload đầu vào cùng initial request-N. Responder trả các frame `PAYLOAD` theo demand. Nếu requester hủy, nó gửi frame `CANCEL` có cùng stream ID. Frame này chỉ tác động đến stream đó, không đóng toàn bộ kết nối RSocket và không hủy các stream khác đang chạy trên kết nối.
+When a requester opens a request-stream, the `REQUEST_STREAM` frame creates a new stream and carries the input payload together with initial request-N. The responder returns `PAYLOAD` frames according to demand. If the requester cancels, it sends a `CANCEL` frame with the same stream ID. This frame affects only that stream; it does not close the entire RSocket connection and does not cancel other streams running on the connection.
 
 ```mermaid
 sequenceDiagram
     participant C as Requester / Client
     participant R as RSocket transport
     participant S as Responder / Server
-    participant P as Publisher nguồn
+    participant P as Source Publisher
     C->>R: REQUEST_STREAM (stream 5, initial N)
     R->>S: REQUEST_STREAM (stream 5)
     S->>P: subscribe()
     P-->>S: PAYLOAD 1, 2, 3...
     S-->>R: PAYLOAD (stream 5)
-    R-->>C: Phát dữ liệu cho subscriber
+    R-->>C: Deliver data to subscriber
     C->>R: Subscription.cancel()
     R->>S: CANCEL (stream 5)
     S->>P: cancel()
-    Note over P: Dừng nguồn riêng của stream và cleanup
-    Note over C,S: Stream 5 kết thúc; các stream khác vẫn hoạt động
+    Note over P: Stop stream-specific source and clean up
+    Note over C,S: Stream 5 ends; other streams keep running
 ```
 
-Trình tự có thể tóm tắt như sau:
+The sequence can be summarized as follows:
 
-1. Client subscribe vào `Flux` nhận từ request-stream.
-2. RSocket tạo stream và gửi `REQUEST_STREAM`.
-3. Server xử lý request và subscribe vào Publisher nguồn.
-4. Server phát `PAYLOAD` theo demand được cấp.
-5. Client không còn cần dữ liệu và gọi `cancel()` hoặc một operator kết thúc upstream.
-6. RSocket gửi `CANCEL` với stream ID tương ứng.
-7. Server hủy subscription nguồn, dừng tác vụ có thể dừng và giải phóng tài nguyên.
+1. The client subscribes to the `Flux` returned by the request-stream.
+2. RSocket creates a stream and sends `REQUEST_STREAM`.
+3. The server handles the request and subscribes to the source Publisher.
+4. The server emits `PAYLOAD` frames according to granted demand.
+5. The client no longer needs data and calls `cancel()` or an operator terminates upstream.
+6. RSocket sends `CANCEL` with the corresponding stream ID.
+7. The server cancels the source subscription, stops stoppable work, and releases resources.
 
-`CANCEL` là frame cấp stream, có stream ID dương. Nó không phải `KEEPALIVE`, không phải đóng transport và cũng không phải tín hiệu `onComplete`. Khi stream bị hủy, bên nhận không cần gửi một payload hoàn tất để xác nhận cancellation.
+`CANCEL` is a stream-level frame with a positive stream ID. It is not `KEEPALIVE`, not closing the transport, and not an `onComplete` signal. When a stream is canceled, the receiver does not need to send a completion payload to acknowledge cancellation.
 
-## 3. Phân biệt demand và cancellation
+## 3. Distinguishing Demand from Cancellation
 
-`REQUEST_N` và `CANCEL` đều là frame điều khiển stream nhưng có mục đích khác nhau:
+`REQUEST_N` and `CANCEL` are both stream-control frames, but they serve different purposes:
 
-| Cơ chế | Ý nghĩa | Stream tiếp tục hoạt động? |
+| Mechanism | Meaning | Does the Stream Stay Active? |
 |---|---|---|
-| `REQUEST_N(N)` | Cấp thêm demand để nhận tối đa N payload | Có; stream tiếp tục nếu còn dữ liệu |
-| Không cấp thêm demand | Tạm thời chưa yêu cầu thêm payload | Có; stream có thể chờ demand mới |
-| `CANCEL` | Kết thúc nhu cầu nhận dữ liệu của stream | Không; stream bị hủy |
+| `REQUEST_N(N)` | Grants additional demand to receive up to N payloads | Yes; the stream continues if more data exists |
+| Granting no more demand | Temporarily not requesting additional payloads | Yes; the stream can wait for new demand |
+| `CANCEL` | Ends the stream's demand for data | No; the stream is canceled |
 
-Không có demand không đồng nghĩa với cancellation. Một subscriber có thể tạm thời chưa yêu cầu thêm phần tử vì downstream đang bận; Publisher phải tuân thủ backpressure và chờ demand. Khi subscriber gọi `cancel()`, nó tuyên bố không cần bất kỳ phần tử nào tiếp theo trên subscription đó. Không thể dùng một `REQUEST_N(0)` để thay thế cancellation; request-N phải là số dương.
+Having zero demand does not mean cancellation. A subscriber may temporarily refrain from requesting more items because downstream is busy; the Publisher must honor backpressure and wait for demand. When the subscriber calls `cancel()`, it declares that it needs no further items on that subscription. You cannot use `REQUEST_N(0)` as a substitute for cancellation; request-N must be positive.
 
-Ví dụ, client mở stream với initial demand bằng 10. Sau khi nhận 10 payload, client chưa gửi `REQUEST_N` mới. Server không được tự phát thêm payload vượt demand, nhưng stream vẫn tồn tại. Nếu client gọi `cancel()`, RSocket gửi `CANCEL`; stream kết thúc và không còn demand nào được cấp thêm.
+For example, the client opens a stream with initial demand 10. After receiving 10 payloads, the client has not sent a new `REQUEST_N`. The server must not emit payloads beyond demand, yet the stream remains alive. If the client calls `cancel()`, RSocket sends `CANCEL`; the stream ends and no further demand will be granted.
 
-## 4. Hủy từ phía client bằng Reactor và Spring RSocket
+## 4. Canceling from the Client with Reactor and Spring RSocket
 
-Spring `RSocketRequester` trả về `Flux<T>` khi gọi `retrieveFlux`. Việc subscribe tạo nhu cầu nhận dữ liệu; hủy subscription của Flux sẽ được Reactor RSocket truyền thành cancellation của stream.
+Spring `RSocketRequester` returns a `Flux<T>` when calling `retrieveFlux`. Subscribing creates demand for data; canceling the Flux subscription is translated by Reactor RSocket into stream cancellation.
 
-### Hủy thủ công bằng Disposable
+### Manual Cancellation with Disposable
 
-Khi gọi `subscribe(...)`, Reactor trả về một `Disposable`. Gọi `dispose()` khi không còn cần stream:
+Calling `subscribe(...)` in Reactor returns a `Disposable`. Call `dispose()` when the stream is no longer needed:
 
 ```java
 import reactor.core.Disposable;
@@ -91,15 +91,15 @@ Disposable subscription = telemetry.subscribe(
     () -> showCompleted()
 );
 
-// Khi người dùng rời màn hình hoặc đổi thiết bị:
+// When the user leaves the screen or switches devices:
 subscription.dispose();
 ```
 
-`dispose()` hủy subscription hiện tại. Trong ứng dụng UI, cần gắn việc dispose với lifecycle của màn hình hoặc component. Nếu bỏ quên subscription, stream có thể tiếp tục chạy sau khi người dùng đã rời màn hình.
+`dispose()` cancels the current subscription. In UI applications, tie disposal to the lifecycle of the screen or component. If you forget a subscription, the stream can keep running after the user has left the screen.
 
-### Hủy tự động bằng operator
+### Automatic Cancellation via Operators
 
-Nhiều operator Reactor tự hủy upstream khi điều kiện đã đạt:
+Many Reactor operators automatically cancel upstream once a condition is met:
 
 ```java
 Flux<Telemetry> firstHundred = requester
@@ -109,9 +109,9 @@ Flux<Telemetry> firstHundred = requester
     .take(100);
 ```
 
-`take(100)` hoàn tất downstream sau khi nhận đủ 100 phần tử và hủy upstream để không nhận thêm dữ liệu. Tương tự, `timeout(...)` hủy upstream khi hết thời gian chờ; các operator như `takeUntil(...)` cũng có thể kết thúc luồng khi điều kiện dừng được thỏa mãn.
+`take(100)` completes downstream after receiving 100 items and cancels upstream so no more data is received. Similarly, `timeout(...)` cancels upstream when the wait time expires; operators like `takeUntil(...)` can also end the stream when a stop condition is satisfied.
 
-Ví dụ dùng timeout:
+Example using timeout:
 
 ```java
 Flux<Telemetry> idleTimeoutStream = requester
@@ -121,7 +121,7 @@ Flux<Telemetry> idleTimeoutStream = requester
     .timeout(Duration.ofSeconds(30));
 ```
 
-Với `Flux.timeout(Duration)`, thời hạn được áp dụng cho tín hiệu đầu tiên và khoảng chờ giữa các tín hiệu tiếp theo. Nếu stream không phát phần tử trong 30 giây, downstream nhận timeout error và upstream bị hủy. Nếu yêu cầu là giới hạn tổng thời gian sống của stream, dùng `take(Duration)`:
+With `Flux.timeout(Duration)`, the deadline applies to the first signal and the wait interval between subsequent signals. If the stream emits no items for 30 seconds, downstream receives a timeout error and upstream is canceled. If the requirement is to limit the total lifetime of the stream, use `take(Duration)`:
 
 ```java
 Flux<Telemetry> maxFiveMinutes = requester
@@ -131,11 +131,11 @@ Flux<Telemetry> maxFiveMinutes = requester
     .take(Duration.ofMinutes(5));
 ```
 
-Một stream telemetry có thể sống lâu nhưng phát dữ liệu không đều, vì vậy cần chọn giữa timeout theo khoảng im lặng và giới hạn tổng thời gian. Chọn operator theo đúng ý định nghiệp vụ.
+A telemetry stream can live a long time while emitting data irregularly, so choose between an idle timeout and a total duration limit. Select the operator that matches the actual business intent.
 
-## 5. Dừng nguồn phát ở responder
+## 5. Stopping the Emitter on the Responder
 
-Phía server thường trả về `Flux<T>` từ phương thức `@MessageMapping`. Khi RSocket nhận `CANCEL`, adapter hủy subscription của Publisher mà handler trả về. Publisher và các API nguồn bên dưới cần phản ứng đúng với `cancel()`.
+The server side usually returns `Flux<T>` from an `@MessageMapping` method. When RSocket receives `CANCEL`, the adapter cancels the subscription to the Publisher returned by the handler. That Publisher and the underlying source APIs must react properly to `cancel()`.
 
 ```java
 @Controller
@@ -156,15 +156,15 @@ public class TelemetryController {
 }
 ```
 
-`doOnCancel` phù hợp để ghi nhận sự kiện hủy. `doFinally` chạy khi luồng kết thúc bằng complete, error hoặc cancel, nên phù hợp cho metric vòng đời tổng quát. Các hook quan sát không thay thế việc đóng resource; việc cleanup phải được gắn trực tiếp với vòng đời của resource.
+`doOnCancel` is suitable for logging cancellation events. `doFinally` runs when the stream ends via complete, error, or cancel, making it suitable for general lifecycle metrics. Observation hooks do not replace closing resources; cleanup must be bound directly to the resource's lifecycle.
 
-Nếu nguồn là Publisher reactive có khả năng cancellation, như `Flux.interval`, driver database reactive hoặc client message broker reactive, subscription cancellation thường được truyền về nguồn để dừng lịch phát hoặc hủy thao tác đang chờ. Tuy nhiên, không phải API nào cũng hỗ trợ hủy ngay lập tức. Cần kiểm tra contract của thư viện nguồn và tránh bọc một API blocking trong Publisher rồi giả định `cancel()` sẽ ngắt được lời gọi blocking đó.
+If the source is a cancellable reactive Publisher, such as `Flux.interval`, a reactive database driver, or a reactive message broker client, subscription cancellation typically propagates to the source to stop scheduled emissions or cancel pending operations. However, not every API supports immediate cancellation. Check the source library's contract and avoid wrapping a blocking API in a Publisher assuming `cancel()` will interrupt that blocking call.
 
-## 6. Giải phóng tài nguyên khi stream bị hủy
+## 6. Releasing Resources When a Stream Is Canceled
 
-Một stream có thể giữ subscription đến broker, cursor database, listener thiết bị, file handle hoặc một tác vụ nền. Chỉ dừng phát payload mà không đóng resource vẫn gây rò rỉ tài nguyên.
+A stream may hold a broker subscription, database cursor, device listener, file handle, or background task. Stopping payload emission without closing resources still causes resource leaks.
 
-Với resource cần đóng đồng bộ, `Flux.using` gắn disposer vào vòng đời Publisher:
+For resources that need synchronous closing, `Flux.using` binds a disposer to the Publisher's lifecycle:
 
 ```java
 Flux<Telemetry> stream(String deviceId) {
@@ -176,9 +176,9 @@ Flux<Telemetry> stream(String deviceId) {
 }
 ```
 
-Resource được tạo khi có subscription. Khi stream hoàn tất, phát lỗi hoặc bị hủy, disposer được gọi để đóng subscription nguồn.
+The resource is created upon subscription. When the stream completes, emits an error, or is canceled, the disposer is invoked to close the source subscription.
 
-Nếu thao tác cleanup bất đồng bộ, dùng `usingWhen` để mô tả riêng đường hoàn tất, lỗi và cancellation:
+If cleanup is asynchronous, use `usingWhen` to specify separate handlers for completion, error, and cancellation:
 
 ```java
 Flux<Telemetry> stream(String deviceId) {
@@ -192,9 +192,9 @@ Flux<Telemetry> stream(String deviceId) {
 }
 ```
 
-Trong ví dụ, `openSubscription` trả về một Publisher chứa resource; `closeAsync()` trả về Publisher hoàn tất khi cleanup xong. Cần bảo đảm thao tác đóng có tính idempotent hoặc an toàn khi được gọi trong nhiều đường kết thúc. Nếu cleanup thất bại, hãy ghi nhận và áp dụng chính sách retry/timeout phù hợp để không giữ resource vô thời hạn.
+In this example, `openSubscription` returns a Publisher containing the resource; `closeAsync()` returns a Publisher that completes when cleanup finishes. Ensure the close operation is idempotent or safe if invoked across termination paths. If cleanup fails, log it and apply an appropriate retry/timeout policy so resources are not held indefinitely.
 
-Với nguồn tự tạo bằng `Flux.create`, có thể đăng ký callback dọn dẹp khi sink bị dispose:
+For sources created manually with `Flux.create`, you can register a cleanup callback when the sink is disposed:
 
 ```java
 Flux<Telemetry> streamFromListener(String deviceId) {
@@ -205,65 +205,65 @@ Flux<Telemetry> streamFromListener(String deviceId) {
 }
 ```
 
-`onDispose` được gọi khi sink kết thúc, bao gồm complete, error hoặc cancel. Vì vậy callback đóng listener cần an toàn nếu quá trình kết thúc đến từ nhiều nhánh. Với nguồn dùng chung cho nhiều client, phải chỉ đóng listener riêng của subscriber hiện tại; không được dừng nguồn toàn cục khi một client hủy stream của mình.
+`onDispose` is called when the sink terminates, including complete, error, or cancel. Therefore, the callback closing the listener must be safe if termination arrives from multiple paths. For sources shared by multiple clients, close only the current subscriber's listener; never shut down the global source when a single client cancels its stream.
 
-## 7. Nguồn riêng và nguồn chia sẻ cho nhiều subscriber
+## 7. Dedicated Sources vs. Sources Shared Among Multiple Subscribers
 
-Cancellation luôn tác động đến subscription cụ thể. Điều đó có hệ quả khác nhau tùy nguồn dữ liệu:
+Cancellation always applies to a specific subscription. Its effect varies depending on the data source:
 
-- **Nguồn riêng cho mỗi request:** hủy subscription có thể dừng truy vấn, timer, listener hoặc tác vụ được tạo riêng cho request đó.
-- **Nguồn chia sẻ:** hủy một subscriber chỉ nên loại subscriber đó khỏi nguồn multicast. Nguồn dùng chung tiếp tục hoạt động cho các subscriber còn lại.
-- **Nguồn nóng (hot publisher):** dữ liệu có thể được phát độc lập với subscriber. Hủy một subscription dừng việc chuyển dữ liệu đến subscriber đó, nhưng không nhất thiết dừng thiết bị, broker hoặc publisher toàn cục.
+- **Per-request dedicated source:** canceling the subscription can stop the query, timer, listener, or task created specifically for that request.
+- **Shared source:** canceling one subscriber should only remove that subscriber from the multicast source. The shared source continues running for the remaining subscribers.
+- **Hot publisher:** data may be emitted independently of subscribers. Canceling a subscription stops forwarding data to that subscriber, but does not necessarily stop the device, broker, or global publisher.
 
-Ví dụ, một `Sinks.Many<Telemetry>` được dùng chung cho 100 client. Khi một client gửi `CANCEL`, server chỉ cần loại bỏ subscriber của stream đó. Nếu callback cleanup đóng luôn sink dùng chung hoặc tắt thiết bị, 99 client còn lại cũng mất dữ liệu. Vì vậy, hãy phân định quyền sở hữu resource: ai tạo, ai dùng chung và ai được phép đóng.
+For example, a `Sinks.Many<Telemetry>` is shared across 100 clients. When one client sends `CANCEL`, the server only needs to remove that stream's subscriber. If the cleanup callback closes the shared sink or shuts down the device, the remaining 99 clients also lose data. Therefore, clearly define resource ownership: who creates, who shares, and who is allowed to close.
 
-Với nguồn dùng chung, có thể quản lý vòng đời bằng ref-count hoặc một service quản lý subscription tập trung. Chỉ dừng nguồn toàn cục khi chính sách chia sẻ xác định rằng không còn subscriber nào cần nó hoặc khi service chủ động shutdown.
+For shared sources, lifecycle can be managed via reference counting or a centralized subscription-management service. Only stop the global source when the sharing policy determines no subscribers remain or when the service intentionally shuts down.
 
-## 8. Cancellation không phải complete, error hay rollback
+## 8. Cancellation Is Not Complete, Error, or Rollback
 
-Các tín hiệu kết thúc của Reactive Streams có ý nghĩa khác nhau:
+Reactive Streams termination signals have distinct meanings:
 
-| Tín hiệu | Ý nghĩa | Phía nhận có nhận tín hiệu không? |
+| Signal | Meaning | Does the Receiver Receive a Signal? |
 |---|---|---|
-| `onComplete` | Publisher kết thúc bình thường | Có; subscriber nhận complete |
-| `onError` | Publisher kết thúc do lỗi | Có; subscriber nhận lỗi |
-| `cancel()` | Subscriber không còn yêu cầu dữ liệu | Không có `onComplete` hoặc `onError` được gửi ngược lại cho subscriber đã hủy |
+| `onComplete` | Publisher finished normally | Yes; subscriber receives complete |
+| `onError` | Publisher terminated due to error | Yes; subscriber receives error |
+| `cancel()` | Subscriber no longer requests data | No `onComplete` or `onError` is sent back to the canceled subscriber |
 
-Cancellation là hành động từ phía subscriber, không phải một tín hiệu terminal mà Publisher gửi đến subscriber. Vì vậy, không nên đợi callback `onComplete` để cleanup sau khi người dùng hủy. Dùng `doOnCancel`, `doFinally` hoặc resource operator phù hợp.
+Cancellation is an action initiated by the subscriber, not a terminal signal sent by the Publisher to the subscriber. Therefore, do not wait for an `onComplete` callback to clean up after a user cancels. Use `doOnCancel`, `doFinally`, or appropriate resource operators.
 
-Cancellation cũng không đảm bảo hoàn tác tác động phụ đã xảy ra. Ví dụ server đã ghi một bản ghi database trước khi nhận frame `CANCEL`; hủy subscription không tự rollback transaction đã commit. Với thao tác ghi, cần xác định ranh giới commit, idempotency và cách client tra cứu kết quả nếu response không đến.
+Cancellation also does not guarantee rolling back side effects that have already happened. For example, the server already wrote a database record before receiving the `CANCEL` frame; canceling the subscription does not automatically roll back a committed transaction. For write operations, define commit boundaries, idempotency, and how the client queries the result if no response arrives.
 
-## 9. Race condition và dữ liệu đang trên đường truyền
+## 9. Race Conditions and In-Flight Data
 
-Trong hệ thống phân tán, cancellation không xảy ra đồng thời tuyệt đối ở hai phía. Client có thể gọi `cancel()` tại thời điểm server vừa phát một payload. Frame `PAYLOAD` đã được gửi hoặc đang trên đường truyền có thể đến gần thời điểm frame `CANCEL` được xử lý. Khi server nhận cancellation, nó dừng việc phát tiếp theo khả năng của nguồn và transport; client không nên giả định rằng không còn byte nào đã rời server trước thời điểm đó.
+In distributed systems, cancellation does not occur instantaneously on both sides. A client may call `cancel()` at the exact moment the server emits a payload. `PAYLOAD` frames already sent or in flight may arrive around the time `CANCEL` is processed. When the server receives cancellation, it stops further emissions to the extent supported by the source and transport; the client should not assume no bytes had already left the server prior to that instant.
 
-Một số tình huống cần tính đến:
+Situations to account for:
 
-- **Payload đang bay:** một payload đã gửi trước khi server nhận `CANCEL` có thể đã nằm trong buffer hoặc mạng.
-- **Complete và cancel cùng lúc:** stream có thể hoàn tất tự nhiên trước khi cancellation được xử lý; chỉ một trạng thái kết thúc có hiệu lực đối với subscriber.
-- **Nguồn không hủy tức thời:** một truy vấn hoặc API blocking có thể tiếp tục chạy dù subscription đã bị hủy.
-- **Cleanup chậm:** callback đóng resource có thể cần thời gian hoặc có thể thất bại; cần quan sát và giới hạn thời gian cleanup.
-- **Hủy một stream trong connection nhiều stream:** không được đóng toàn bộ connection hoặc hủy các stream không liên quan.
+- **In-flight payloads:** a payload sent before the server received `CANCEL` may already sit in buffers or on the network.
+- **Simultaneous complete and cancel:** the stream may complete naturally before cancellation is processed; only one terminal state takes effect for the subscriber.
+- **Non-immediately cancellable sources:** a query or blocking API may keep running even after the subscription is canceled.
+- **Slow cleanup:** resource-closing callbacks may take time or fail; monitor and bound cleanup duration.
+- **Canceling one stream on a multi-stream connection:** must not close the entire connection or cancel unrelated streams.
 
-Với dữ liệu telemetry hoặc trạng thái mới nhất, client có thể bỏ qua payload đến sau khi UI đã kết thúc. Với lệnh ghi hoặc sự kiện có tác động phụ, cần idempotency và mã tham chiếu để tránh diễn giải cancellation thành thất bại chắc chắn.
+For telemetry or latest-state data, the client can ignore payloads arriving after the UI has closed. For write commands or events with side effects, use idempotency and reference IDs so cancellation is not mistakenly interpreted as a guaranteed failure.
 
-## 10. Cancellation và lỗi trong request-stream
+## 10. Cancellation and Errors in Request-Stream
 
-Cancellation là kết thúc có chủ đích do subscriber yêu cầu. Error là kết thúc vì Publisher không thể tiếp tục. Server nên phân biệt hai trường hợp trong log và metric:
+Cancellation is an intentional termination requested by the subscriber. An error is termination because the Publisher cannot continue. The server should distinguish these two cases in logs and metrics:
 
-- `CANCEL`: client không còn cần dữ liệu; thường không phải lỗi hệ thống.
-- `onError`: nguồn hoặc logic xử lý thất bại; cần phân loại và theo dõi nguyên nhân.
-- `onComplete`: nguồn kết thúc bình thường; đây có thể là kết thúc mong đợi của một stream hữu hạn.
+- `CANCEL`: the client no longer needs data; usually not a system error.
+- `onError`: the source or processing logic failed; must be classified and tracked for root cause.
+- `onComplete`: the source finished normally; this can be the expected end of a finite stream.
 
-Không nên ghi mọi cancellation ở mức ERROR. Tỷ lệ cancel cao có thể bình thường nếu UI thường xuyên đổi bộ lọc hoặc người dùng rời màn hình. Cần so sánh cancellation với thời lượng stream, số phần tử đã phát và nguồn tài nguyên được giải phóng để phát hiện vấn đề thực sự.
+Do not log every cancellation at ERROR level. A high cancellation rate can be normal if the UI frequently changes filters or users navigate away. Compare cancellations with stream duration, emitted item count, and released resources to spot real issues.
 
-Nếu server phát lỗi sau khi stream đã bị hủy, lỗi đó không thể được dùng để gửi một tín hiệu lỗi mới trên stream đã kết thúc. Hãy log lỗi cleanup hoặc lỗi tác vụ nền theo cơ chế giám sát nội bộ.
+If the server encounters an error after the stream has already been canceled, that error cannot be sent as a new error signal on the terminated stream. Log cleanup or background task errors through internal monitoring instead.
 
-## 11. Kiểm thử cancellation
+## 11. Testing Cancellation
 
-Kiểm thử cần xác minh cả hai điều: subscriber dừng nhận dữ liệu và nguồn upstream thực sự nhận cancellation.
+Tests should verify both conditions: the subscriber stops receiving data and the upstream source actually receives cancellation.
 
-### Unit test với StepVerifier
+### Unit Testing with StepVerifier
 
 ```java
 AtomicBoolean cancelled = new AtomicBoolean();
@@ -279,11 +279,11 @@ StepVerifier.create(source)
 assertTrue(cancelled.get());
 ```
 
-Test này xác minh Reactor gọi cancellation trên nguồn khi StepVerifier hủy subscription. Cần thêm kiểm thử cho disposer/resource để bảo đảm listener, cursor hoặc subscription ngoài được đóng.
+This test verifies that Reactor invokes cancellation on the source when StepVerifier cancels the subscription. Add tests for disposers/resources to ensure listeners, cursors, or external subscriptions are closed.
 
-### Kiểm thử tích hợp RSocket
+### RSocket Integration Testing
 
-Với requester và responder chạy thật, có thể mở stream rồi chỉ lấy một số phần tử:
+With a real running requester and responder, you can open a stream and take only a few items:
 
 ```java
 Flux<Telemetry> firstItems = requester
@@ -293,44 +293,44 @@ Flux<Telemetry> firstItems = requester
     .take(3);
 ```
 
-Sau khi `take(3)` hoàn tất, adapter phải hủy stream upstream. Phía server nên có một tín hiệu kiểm thử riêng để xác minh callback cancellation đã chạy và resource được đóng. Không nên chỉ kiểm tra rằng client nhận đúng ba phần tử; test đó chưa chứng minh nguồn server đã dừng.
+After `take(3)` completes, the adapter must cancel the upstream stream. The server side should expose a dedicated test signal to verify that the cancellation callback ran and resources were closed. Do not only assert that the client received three items; that test alone does not prove the server source stopped.
 
-Các trường hợp kiểm thử nên bao gồm:
+Test cases should include:
 
-1. Client hủy thủ công bằng `Disposable.dispose()`.
-2. Client dùng `take(n)` và upstream nhận cancellation sau phần tử thứ n.
-3. Client timeout và server cleanup resource.
-4. Client ngắt kết nối khi stream đang phát.
-5. Nguồn server hoàn tất hoặc lỗi trước khi client hủy.
-6. Hai client subscribe cùng nguồn chia sẻ; một client hủy nhưng client còn lại tiếp tục nhận dữ liệu.
-7. Nguồn blocking hoặc không hỗ trợ cancellation; xác minh cách cô lập và giới hạn tài nguyên.
-8. Một connection có nhiều stream; hủy một stream không ảnh hưởng stream khác.
+1. Client cancels manually via `Disposable.dispose()`.
+2. Client uses `take(n)` and upstream receives cancellation after the nth item.
+3. Client times out and server cleans up resources.
+4. Client disconnects while the stream is actively emitting.
+5. Server source completes or errors before the client cancels.
+6. Two clients subscribe to the same shared source; one cancels while the other continues receiving data.
+7. Blocking or non-cancellable source; verify isolation and resource limits.
+8. One connection carries multiple streams; canceling one stream does not affect others.
 
-## 12. Quan sát trong môi trường vận hành
+## 12. Production Observability
 
-Nên theo dõi vòng đời stream ở cả client, RSocket transport và nguồn dữ liệu:
+Monitor stream lifecycles across the client, RSocket transport, and data source:
 
-- Số stream đang hoạt động theo route và theo client/session.
-- Số cancellation, complete và error riêng biệt.
-- Thời gian từ lúc client hủy đến lúc server nhận `CANCEL` và cleanup hoàn tất, nếu có thể đo.
-- Số listener, cursor, broker subscription và tác vụ nền đang mở.
-- Số payload đã phát trước khi hủy và số payload đang chờ trong buffer.
-- Lỗi cleanup, timeout cleanup và nguồn không phản ứng với cancellation.
-- Tỷ lệ client disconnect và thời gian sống trung bình của stream.
+- Number of active streams per route and per client/session.
+- Separate counts for cancellations, completions, and errors.
+- Latency from client cancellation to server receiving `CANCEL` and completing cleanup, where measurable.
+- Number of open listeners, cursors, broker subscriptions, and background tasks.
+- Number of payloads emitted before cancellation and payloads queued in buffers.
+- Cleanup errors, cleanup timeouts, and sources unresponsive to cancellation.
+- Client disconnect rate and average stream lifetime.
 
-Log nên có correlation ID hoặc stream ID phù hợp để nối sự kiện mở stream, phát dữ liệu, cancel và cleanup. Không ghi payload nhạy cảm. Cancellation thường là một sự kiện vòng đời bình thường; chỉ cảnh báo khi cleanup thất bại, số stream bị bỏ lại tăng hoặc nguồn phát tiếp tục chạy sau khi stream đã kết thúc.
+Logs should include a correlation ID or stream ID to tie together stream open, emission, cancel, and cleanup events. Do not log sensitive payloads. Cancellation is typically a normal lifecycle event; alert only when cleanup fails, abandoned stream counts climb, or emitters keep running after streams end.
 
-## 13. Quy tắc thiết kế
+## 13. Design Rules
 
-1. Luôn xem cancellation là một phần của contract request-stream.
-2. Khi subscriber hủy, để RSocket gửi `CANCEL` cho đúng stream ID.
-3. Trên server, trả Publisher có khả năng truyền cancellation đến nguồn thật.
-4. Gắn cleanup resource với complete, error và cancel; không chỉ cleanup khi complete.
-5. Phân biệt nguồn riêng với nguồn chia sẻ để hủy một subscriber không dừng các subscriber khác.
-6. Không dùng cancellation như rollback cho thao tác đã commit.
-7. Tính đến payload đang bay và race giữa cancel với complete/error.
-8. Tránh API blocking hoặc không thể hủy trong nguồn phát; nếu bắt buộc, giới hạn concurrency và thời gian chờ.
-9. Kiểm thử cả frame/adapter lẫn cleanup ở nguồn; chỉ kiểm tra số payload client nhận là chưa đủ.
-10. Theo dõi số stream đang mở và thời gian giải phóng resource để phát hiện leak.
+1. Always treat cancellation as part of the request-stream contract.
+2. When a subscriber cancels, let RSocket send `CANCEL` for the right stream ID.
+3. On the server, return a Publisher capable of propagating cancellation to the real source.
+4. Bind resource cleanup to complete, error, and cancel; do not clean up only on complete.
+5. Distinguish dedicated sources from shared sources so canceling one subscriber does not stop others.
+6. Do not treat cancellation as a rollback for committed operations.
+7. Account for in-flight payloads and races between cancel and complete/error.
+8. Avoid blocking or non-cancellable APIs in emitters; if unavoidable, bound concurrency and wait times.
+9. Test both frame/adapter behavior and source cleanup; checking client-received payload count alone is insufficient.
+10. Track open stream counts and resource release times to detect leaks.
 
-Khi requester hủy một request-stream, frame `CANCEL` kết thúc stream ở tầng giao thức và `Subscription.cancel()` truyền ý định đó đến Publisher ở tầng ứng dụng. Responder cần dừng nguồn phát dành riêng cho stream, giải phóng resource và xử lý an toàn các race có thể xảy ra. Nếu nguồn dùng chung, chỉ hủy subscriber tương ứng. Thiết kế cancellation xuyên suốt giúp dịch vụ RSocket duy trì stream realtime lâu dài mà không để công việc và tài nguyên tiếp tục tồn tại sau khi người nhận đã rời đi.
+When a requester cancels a request-stream, the `CANCEL` frame ends the stream at the protocol layer and `Subscription.cancel()` propagates that intent to the Publisher at the application layer. The responder must stop stream-dedicated emitters, release resources, and safely handle potential races. If the source is shared, cancel only the corresponding subscriber. End-to-end cancellation design allows RSocket services to sustain long-lived real-time streams without leaving work and resources alive after receivers depart.

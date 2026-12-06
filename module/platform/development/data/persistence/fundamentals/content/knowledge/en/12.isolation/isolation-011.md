@@ -1,103 +1,103 @@
-# Vai trò của snapshot và kiểm soát đồng thời đa phiên bản (MVCC)
+# The Role of Snapshots and Multi-Version Concurrency Control (MVCC)
 
-Khi một ứng dụng Java có nhiều người dùng đọc và sửa cùng một dữ liệu, kết quả truy vấn phụ thuộc không chỉ vào **câu SQL** mà còn vào **thời điểm truy vấn lấy ảnh chụp dữ liệu (snapshot)** và các giao dịch đang chạy. Chẳng hạn, một khách hàng xem số dư trong khi một yêu cầu khác đang chuyển tiền: người xem có thấy số dư chưa được xác nhận không? Nếu đọc lại trong cùng giao dịch, con số có đổi không? Nếu hai bác sĩ cùng xin rời ca, vì sao mỗi người đều có thể thấy “vẫn còn bác sĩ trực” và cùng đưa hệ thống về trạng thái không ai trực?
+When a Java application has multiple users reading and modifying the same data, query results depend not only on **the SQL statement** but also on **when the query takes its data snapshot** and which transactions are currently running. For instance, a customer views a balance while another request is transferring funds: will the viewer see an unconfirmed balance? If re-read in the same transaction, does the number change? If two doctors request leave together, why can each see "another doctor is still on call" and both leave the system with nobody on call?
 
-Bài này thuộc chương **Tính cô lập** của module **DATA_PERSISTENCE_FUNDAMENTALS**, nơi người học xây dựng nền tảng persistence cho ứng dụng Java: mô hình dữ liệu, truy vấn, chỉ mục, giao dịch, mức cô lập và kiểm soát đồng thời; từ đó thiết kế ranh giới truy cập dữ liệu và tối ưu hiệu năng khi hệ thống có tải thực tế. Nội dung dùng **PostgreSQL** làm ví dụ chính vì cách triển khai MVCC của hệ này dễ quan sát. **Không suy nguyên hành vi PostgreSQL sang MySQL, Oracle, SQL Server hoặc mọi hệ thống dùng MVCC**: các mức cô lập có tên tương tự vẫn có thể khác nhau trong cách lấy snapshot, xử lý khóa và kiểm tra xung đột.
+This lesson belongs to the **Isolation** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module, where learners build the persistence foundation for Java applications: data models, queries, indexes, transactions, isolation levels, and concurrency control—thereby designing data access boundaries and tuning performance under real load. The content uses **PostgreSQL** as the primary example because its MVCC implementation is straightforward to observe. **Do not extrapolate PostgreSQL behavior directly to MySQL, Oracle, SQL Server, or every MVCC system**: isolation levels with similar names can still differ in snapshot acquisition, lock handling, and conflict checking.
 
-## 1. Người học cần hiểu được điều gì?
+## 1. What Should Learners Understand?
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích MVCC lưu và sử dụng nhiều phiên bản logic của bản ghi để giảm xung đột giữa người đọc và người ghi.
-- Phân biệt **snapshot của một câu lệnh** với **snapshot ổn định cho nhiều câu lệnh** trong cùng giao dịch.
-- Dự đoán giá trị mà hai phiên PostgreSQL sẽ đọc ở mức **READ COMMITTED** và **REPEATABLE READ**.
-- Nhận diện giới hạn của snapshot isolation, đặc biệt là **write skew** và các quy tắc nghiệp vụ xuyên nhiều hàng.
-- Chọn công cụ bổ sung khi MVCC chưa đủ: **UPDATE có điều kiện, ràng buộc, khóa hàng, kiểm soát phiên bản lạc quan hoặc SERIALIZABLE**.
-- Quản lý vòng đời giao dịch Java, tránh giữ snapshot lâu và phân tích tình huống đọc dữ liệu không nhất quán.
+- Explain how MVCC stores and uses multiple logical versions of a record to reduce contention between readers and writers.
+- Distinguish a **statement-level snapshot** from a **stable snapshot across multiple statements** within the same transaction.
+- Predict the values two PostgreSQL sessions will read at **READ COMMITTED** and **REPEATABLE READ**.
+- Identify the limits of snapshot isolation, especially **write skew** and business rules spanning multiple rows.
+- Choose supplementary tools when MVCC is not enough: **conditional UPDATEs, constraints, row locks, optimistic version checking, or SERIALIZABLE**.
+- Manage Java transaction lifecycles, avoid holding snapshots for long durations, and analyze inconsistent-read scenarios.
 
-## 2. Vấn đề mà MVCC giải quyết
+## 2. The Problem MVCC Solves
 
-Hãy tưởng tượng bảng tài khoản có một hàng:
+Imagine an accounts table with one row:
 
 ~~~text
 accounts
 id = 101, balance = 1 000
 ~~~
 
-Hai yêu cầu chạy đồng thời:
+Two requests run concurrently:
 
 ~~~text
-Thời gian --> 
+Time --> 
 
-T1 (ghi):     BEGIN --> UPDATE balance = 900 ---------> COMMIT
-T2 (đọc):                    SELECT balance
+T1 (write):   BEGIN --> UPDATE balance = 900 ---------> COMMIT
+T2 (read):                   SELECT balance
 ~~~
 
-Khi T2 đọc lúc T1 chưa commit, cơ sở dữ liệu cần trả lời hai câu hỏi:
+When T2 reads while T1 has not yet committed, the database must answer two questions:
 
-1. **T2 được phép nhìn thấy dữ liệu chưa commit của T1 không?** Nếu nhìn thấy, rồi T1 rollback, T2 đã sử dụng một giá trị chưa bao giờ trở thành trạng thái xác nhận.
-2. **T2 có phải chờ T1 kết thúc mới đọc được không?** Nếu mọi lần đọc phải khóa và chờ người ghi, hệ thống đọc nhiều sẽ mất khả năng phục vụ đồng thời.
+1. **Is T2 allowed to see T1's uncommitted data?** If it sees it and T1 rolls back, T2 has used a value that never became confirmed state.
+2. **Must T2 wait for T1 to finish before reading?** If every read had to lock and wait on writers, a read-heavy system would lose concurrency.
 
-**Multi-Version Concurrency Control (MVCC)** là một cách tổ chức quản lý đồng thời: cơ sở dữ liệu duy trì thông tin về **các phiên bản của hàng** và dùng quy tắc hiển thị để quyết định phiên bản nào một giao dịch được thấy. Nhờ đó, ở nhiều trường hợp, truy vấn đọc thông thường có thể đọc một phiên bản đã commit phù hợp với snapshot trong khi giao dịch khác đang sửa hàng đó.
+**Multi-Version Concurrency Control (MVCC)** is a way of organizing concurrency management: the database maintains information about **versions of a row** and uses visibility rules to decide which version a transaction can see. As a result, in many cases, regular read queries can read a committed version matching their snapshot while another transaction is modifying that row.
 
-Trong PostgreSQL, một truy vấn **SELECT** thường (không yêu cầu khóa) không phải chờ giao dịch đang sửa cùng hàng chỉ vì hàng ấy được cập nhật. Tuy nhiên, **MVCC không có nghĩa hệ thống không dùng khóa**: nhiều thao tác ghi, DDL và truy vấn khóa tường minh vẫn có thể chờ nhau.
+In PostgreSQL, a regular **SELECT** query (not requesting locks) does not have to wait for a transaction modifying the same row just because that row is being updated. However, **MVCC does not mean the system uses no locks**: many write operations, DDL, and explicit locking queries can still wait on each other.
 
-## 3. Phiên bản hàng, commit và snapshot
+## 3. Row Versions, Commits, and Snapshots
 
-### 3.1. Bản ghi có thể có nhiều phiên bản vật lý
+### 3.1. A Record Can Have Multiple Physical Versions
 
-Giả sử số dư đang là **1 000**. T1 cập nhật thành **900** nhưng chưa commit. Có thể hình dung:
+Suppose the balance is currently **1 000**. T1 updates it to **900** without committing yet. We can visualize:
 
 ~~~text
-Phiên bản v1                         Phiên bản v2
+Version v1                           Version v2
 balance = 1 000                      balance = 900
-đã commit trước đó                   được tạo bởi T1
+committed earlier                    created by T1
        |                                    |
-       +--------- snapshot của T2 ---------+
+       +--------- T2's snapshot ------------+
                   |
-       T2 có thể vẫn thấy v1
-       vì T1 chưa commit
+       T2 can still see v1
+       because T1 has not committed
 ~~~
 
-Sau khi T1 commit, **truy vấn mới** có snapshot phù hợp có thể nhìn thấy v2. Truy vấn trong một giao dịch giữ snapshot cũ có thể tiếp tục nhìn thấy v1, nếu mức cô lập của hệ quản trị quy định như vậy.
+After T1 commits, a **new query** with an appropriate snapshot can see v2. Queries in a transaction holding an older snapshot can continue seeing v1, if the DBMS's isolation level specifies so.
 
-Sơ đồ trên mô tả **khái niệm hiển thị**, không phải định dạng lưu trữ bắt buộc của mọi cơ sở dữ liệu. PostgreSQL lưu thông tin phiên bản trong heap tuple, trong đó có các trường hệ thống như **xmin** và **xmax**; các hệ quản trị khác có thể dùng undo log hoặc cấu trúc khác. Một phiên bản cũ còn tồn tại trên đĩa không có nghĩa mọi truy vấn đều được phép đọc nó.
+The diagram above illustrates the **visibility concept**, not a mandatory storage format across all databases. PostgreSQL stores version metadata in heap tuples, including system fields such as **xmin** and **xmax**; other DBMSs may use undo logs or other structures. The fact that an old version still exists on disk does not mean every query is permitted to read it.
 
-### 3.2. Snapshot là bộ quy tắc nhìn thấy dữ liệu
+### 3.2. A Snapshot Is a Set of Data Visibility Rules
 
-**Snapshot** là trạng thái quan sát nhất quán theo quy tắc MVCC tại thời điểm được lấy. Trong PostgreSQL, snapshot xét các transaction ID đã hoàn thành, đang hoạt động và những thông tin liên quan để xác định phiên bản nào hiển thị. Có thể hiểu theo hướng thực dụng:
+A **snapshot** is a consistent observation state under MVCC rules at the time it is taken. In PostgreSQL, a snapshot examines completed transaction IDs, active transactions, and related metadata to determine which versions are visible. Practically speaking:
 
-- Những thay đổi **đã commit trước ranh giới snapshot** có thể hiển thị, tùy quy tắc phiên bản.
-- Thay đổi của giao dịch khác **chưa commit tại ranh giới snapshot** sẽ không hiển thị trong một truy vấn snapshot thông thường, kể cả nếu giao dịch kia commit trong lúc truy vấn chạy.
-- Những thay đổi **do chính giao dịch hiện tại tạo ra** thường có thể được các câu lệnh tiếp theo trong giao dịch đó đọc thấy, theo ngữ nghĩa lệnh và mức cô lập; snapshot không làm giao dịch “mù” với dữ liệu chính nó vừa ghi.
-- Bản ghi bị **DELETE** không nhất thiết lập tức bị xóa vật lý; phiên bản có thể phải được giữ lại khi snapshot còn cần nó.
+- Changes **committed before the snapshot boundary** can be visible, per version rules.
+- Changes from another transaction **not yet committed at the snapshot boundary** are not visible in a regular snapshot query, even if that other transaction commits while the query is running.
+- Changes **created by the current transaction itself** can generally be read by subsequent statements within that transaction, per statement semantics and isolation level; a snapshot does not make a transaction "blind" to data it just wrote itself.
+- Records targeted by **DELETE** are not necessarily physically erased immediately; versions may have to be retained while snapshots still need them.
 
-**Snapshot không phải bản sao nguyên bảng**, cũng không đồng nghĩa chụp toàn bộ dữ liệu vào bộ nhớ. Nó chủ yếu là thông tin mà hệ quản trị dùng khi duyệt hàng và xác định tính hiển thị. Vì vậy, việc tạo snapshot không mặc nhiên sao chép hàng triệu bản ghi.
+**A snapshot is not a full table copy**, nor does it mean copying all data into memory. It is primarily metadata the DBMS uses while scanning rows and determining visibility. Thus creating a snapshot does not automatically copy millions of records.
 
-### 3.3. Mốc thời gian thực không đủ để mô tả một snapshot
+### 3.3. Wall-Clock Timestamps Are Insufficient to Describe a Snapshot
 
-Đừng hiểu snapshot đơn giản là “mọi hàng có timestamp trước 10:00:00”. Hai giao dịch có thể bắt đầu theo một thứ tự nhưng commit theo thứ tự khác; đồng hồ ứng dụng và đồng hồ DB cũng có thể chênh lệch. Thứ tự **commit**, tập giao dịch còn hoạt động và quy tắc cách ly của hệ quản trị mới quyết định khả năng hiển thị. Cột nghiệp vụ như **created_at** không thay thế snapshot của MVCC.
+Do not think of a snapshot simply as "all rows with a timestamp before 10:00:00." Two transactions can start in one order and commit in another; application clocks and DB clocks can also drift. **Commit order**, active transaction sets, and the DBMS's isolation rules determine visibility. Business columns like **created_at** do not replace MVCC snapshots.
 
-## 4. Hai cách quan trọng để lấy snapshot
+## 4. Two Key Ways Snapshots Are Acquired
 
-Để hiểu cơ chế cô lập, cần phân biệt thời điểm snapshot được xác lập và việc nó có được dùng lại hay không.
+To understand isolation mechanisms, distinguish when a snapshot is established and whether it is reused.
 
-| Cách lấy snapshot | Cách vận hành điển hình | Hệ quả với hai lần SELECT |
+| Snapshot mode | Typical behavior | Consequence for two SELECTs |
 | --- | --- | --- |
-| **Theo câu lệnh** | Mỗi câu SELECT dùng snapshot mới tại lúc câu lệnh bắt đầu | SELECT sau có thể thấy commit của giao dịch khác xảy ra giữa hai SELECT |
-| **Theo giao dịch** | Các lần đọc snapshot thông thường dùng cùng snapshot được xác lập sớm trong giao dịch | Hai SELECT thường tiếp tục thấy cùng trạng thái của dữ liệu do giao dịch khác thay đổi |
+| **Per statement** | Each SELECT uses a new snapshot taken when the statement begins | Later SELECT can see commits from other transactions that occurred between the two SELECTs |
+| **Per transaction** | Regular snapshot reads use the same snapshot established early in the transaction | Two SELECTs usually continue seeing the same data state despite other transactions' changes |
 
-Trong PostgreSQL:
+In PostgreSQL:
 
-- **READ COMMITTED**: mỗi câu lệnh đọc thông thường lấy snapshot mới khi bắt đầu câu lệnh.
-- **REPEATABLE READ**: các lần đọc thông thường trong giao dịch dựa trên cùng snapshot giao dịch, được thiết lập khi câu lệnh truy cập dữ liệu phù hợp đầu tiên chạy (không phải nhất thiết ngay tại lệnh **BEGIN**).
-- **SERIALIZABLE**: cũng cung cấp góc nhìn snapshot ổn định, đồng thời thêm cơ chế phát hiện các mẫu phụ thuộc nguy hiểm để bảo đảm kết quả tương đương một thứ tự chạy tuần tự nào đó của các giao dịch đã commit.
+- **READ COMMITTED**: each regular read statement takes a new snapshot when the statement begins.
+- **REPEATABLE READ**: regular reads in the transaction share the same transaction snapshot, established when the first eligible data-accessing statement runs (not necessarily immediately at the **BEGIN** command).
+- **SERIALIZABLE**: also provides a stable snapshot view, while adding detection of dangerous dependency patterns to ensure outcomes match some serial execution order of committed transactions.
 
-Tên gọi mức cô lập là một hợp đồng với **hệ quản trị cụ thể**. Ví dụ, PostgreSQL xử lý yêu cầu **READ UNCOMMITTED** như **READ COMMITTED**; không có nghĩa mọi DBMS đều làm thế. Trong MySQL InnoDB, **consistent read** và **locking/current read** có các quy tắc khác nhau; không nên dự đoán hành vi chỉ dựa trên việc mức cô lập cùng mang tên **REPEATABLE READ**.
+An isolation level name is a contract with **a specific DBMS**. For example, PostgreSQL handles a **READ UNCOMMITTED** request as **READ COMMITTED**; that does not mean every DBMS does so. In MySQL InnoDB, **consistent read** and **locking/current read** have different rules; do not predict behavior solely because isolation levels share the name **REPEATABLE READ**.
 
-## 5. Thực nghiệm hai phiên: READ COMMITTED
+## 5. Two-Session Experiment: READ COMMITTED
 
-Sử dụng hai cửa sổ SQL độc lập kết nối đến cùng một cơ sở dữ liệu PostgreSQL. Chuẩn bị dữ liệu trên môi trường thử nghiệm:
+Use two independent SQL windows connected to the same PostgreSQL database. Prepare data in a test environment:
 
 ~~~sql
 CREATE TABLE mvcc_accounts (
@@ -108,7 +108,7 @@ CREATE TABLE mvcc_accounts (
 INSERT INTO mvcc_accounts (id, balance) VALUES (101, 1000.00);
 ~~~
 
-**Phiên T1** bắt đầu giao dịch và đọc hàng:
+**Session T1** starts a transaction and reads the row:
 
 ~~~sql
 BEGIN ISOLATION LEVEL READ COMMITTED;
@@ -116,7 +116,7 @@ SELECT balance FROM mvcc_accounts WHERE id = 101;
 -- 1000.00
 ~~~
 
-Trong lúc T1 còn mở, **phiên T2** chạy:
+While T1 stays open, **Session T2** runs:
 
 ~~~sql
 BEGIN;
@@ -126,7 +126,7 @@ WHERE id = 101;
 COMMIT;
 ~~~
 
-Quay lại **T1**:
+Return to **T1**:
 
 ~~~sql
 SELECT balance FROM mvcc_accounts WHERE id = 101;
@@ -134,7 +134,7 @@ SELECT balance FROM mvcc_accounts WHERE id = 101;
 COMMIT;
 ~~~
 
-Sơ đồ thời gian:
+Timeline diagram:
 
 ~~~text
 T1 READ COMMITTED            T2
@@ -147,17 +147,17 @@ SELECT --> 900
 COMMIT
 ~~~
 
-**Tại sao T1 thấy khác nhau?** Câu SELECT thứ hai lấy snapshot mới sau khi T2 commit. Đây là một ví dụ về **non-repeatable read**: đọc lại một hàng trong cùng giao dịch nhưng nhận giá trị khác do giao dịch khác đã xác nhận thay đổi.
+**Why did T1 see different values?** The second SELECT took a new snapshot after T2 committed. This is an example of **non-repeatable read**: re-reading a row in the same transaction and getting a different value because another transaction confirmed a change.
 
-Điểm cần nhớ:
+Points to remember:
 
-- T1 **không thấy** thay đổi của T2 khi T2 chưa commit, nên ví dụ không có dirty read.
-- Mỗi câu SELECT tự nó đọc theo snapshot phù hợp; **READ COMMITTED không bảo đảm nhiều SELECT tách rời nhìn thấy cùng một trạng thái thời gian**.
-- Câu **UPDATE** ở mức READ COMMITTED có quy tắc tương tác với khóa, chờ và kiểm tra lại điều kiện sau khi giao dịch đang khóa hàng kết thúc. Không nên suy từ ví dụ SELECT rằng mọi lệnh SQL xử lý snapshot theo đúng một cách duy nhất.
+- T1 **did not see** T2's change while T2 was uncommitted, so the example has no dirty read.
+- Each SELECT on its own reads from a consistent snapshot; **READ COMMITTED does not guarantee multiple separate SELECTs see the same point-in-time state**.
+- An **UPDATE** statement at READ COMMITTED has rules for interacting with locks, waiting, and re-evaluating conditions after a lock-holding transaction finishes. Do not infer from the SELECT example that every SQL command handles snapshots in one single way.
 
-## 6. Thực nghiệm hai phiên: REPEATABLE READ
+## 6. Two-Session Experiment: REPEATABLE READ
 
-Đặt lại số dư để tái hiện cùng một kịch bản:
+Reset the balance to reproduce the same scenario:
 
 ~~~sql
 UPDATE mvcc_accounts SET balance = 1000.00 WHERE id = 101;
@@ -168,7 +168,7 @@ UPDATE mvcc_accounts SET balance = 1000.00 WHERE id = 101;
 ~~~sql
 BEGIN ISOLATION LEVEL REPEATABLE READ;
 SELECT balance FROM mvcc_accounts WHERE id = 101;
--- 1000.00: xác lập snapshot giao dịch
+-- 1000.00: establishes transaction snapshot
 ~~~
 
 **T2**:
@@ -179,15 +179,15 @@ UPDATE mvcc_accounts SET balance = 900.00 WHERE id = 101;
 COMMIT;
 ~~~
 
-Quay lại **T1**:
+Return to **T1**:
 
 ~~~sql
 SELECT balance FROM mvcc_accounts WHERE id = 101;
--- 1000.00: vẫn đọc theo snapshot trước khi T2 commit
+-- 1000.00: still reads from snapshot prior to T2's commit
 COMMIT;
 ~~~
 
-Sau khi T1 đã kết thúc, một giao dịch **mới** đọc bảng sẽ thấy **900.00** (nếu không có thay đổi khác).
+After T1 finishes, a **new** transaction reading the table sees **900.00** (assuming no other changes).
 
 ~~~text
 T1 REPEATABLE READ           T2
@@ -198,29 +198,29 @@ SELECT --> 1000
                              COMMIT
 SELECT --> 1000 (S)
 COMMIT
-Giao dịch mới --> 900
+New transaction --> 900
 ~~~
 
-Trong PostgreSQL, **REPEATABLE READ** dùng snapshot ổn định cho các lần đọc phù hợp, vì vậy tránh được non-repeatable read và hiện tượng phantom trong các truy vấn snapshot thông thường. Tuy nhiên, điều đó **chưa đủ để bảo đảm mọi quy tắc nghiệp vụ khi có hai giao dịch cùng ghi**.
+In PostgreSQL, **REPEATABLE READ** uses a stable snapshot for eligible reads, thereby avoiding non-repeatable reads and phantom phenomena in regular snapshot queries. However, that **is not enough to protect every business rule when two transactions both write**.
 
-Một chi tiết dễ nhầm: **BEGIN** không nhất thiết cố định snapshot ngay tại thời điểm gửi BEGIN. Ở PostgreSQL, với giao dịch REPEATABLE READ, snapshot được lấy khi câu lệnh thực sự cần snapshot đầu tiên chạy. Nếu T2 commit sau khi T1 BEGIN nhưng trước SELECT đầu của T1, SELECT đầu của T1 có thể thấy dữ liệu T2 đã commit.
+An easy-to-miss detail: **BEGIN** does not necessarily freeze the snapshot right when BEGIN is sent. In PostgreSQL, for a REPEATABLE READ transaction, the snapshot is taken when the first statement actually needing a snapshot runs. If T2 commits after T1 runs BEGIN but before T1's first SELECT, T1's first SELECT can see T2's committed data.
 
-## 7. Snapshot và các hiện tượng bất thường thường gặp
+## 7. Snapshots and Common Anomalies
 
-| Hiện tượng | Cách hình dung | MVCC/snapshot có tự giải quyết? |
+| Phenomenon | How to picture it | Does MVCC/snapshot solve it automatically? |
 | --- | --- | --- |
-| **Dirty read** | T1 đọc giá trị T2 vừa sửa nhưng T2 chưa commit, sau đó T2 rollback | Snapshot đã commit của PostgreSQL không cho phép kiểu đọc này ở các mức được hỗ trợ |
-| **Non-repeatable read** | T1 đọc một hàng hai lần và thấy giá trị khác sau T2 commit | Có thể xảy ra ở PostgreSQL READ COMMITTED; REPEATABLE READ ngăn trong đọc snapshot thông thường |
-| **Phantom read** | T1 chạy cùng điều kiện WHERE hai lần, lần sau có hàng mới do T2 commit | Có thể ở READ COMMITTED; PostgreSQL REPEATABLE READ tránh phantom trong đọc snapshot thông thường |
-| **Lost update** | Hai tiến trình đọc cùng giá trị cũ và ghi đè kết quả tính toán của nhau | Cần xem cách ghi, khóa và mức cô lập; snapshot không thay thế thiết kế cập nhật an toàn |
-| **Write skew** | Hai giao dịch đọc cùng điều kiện trên nhiều hàng rồi ghi hai hàng khác nhau, tạo trạng thái vi phạm quy tắc | Có thể xảy ra trong snapshot isolation; cần kiểm soát phụ thuộc nghiệp vụ |
-| **Serialization failure** | DB phát hiện giao dịch không thể cùng commit mà vẫn giữ kết quả tương đương chạy tuần tự | Giao dịch bị hủy và ứng dụng cần retry toàn bộ unit of work khi phù hợp |
+| **Dirty read** | T1 reads a value T2 just modified without committing, then T2 rolls back | PostgreSQL's committed snapshots do not permit this read under supported levels |
+| **Non-repeatable read** | T1 reads a row twice and sees a different value after T2 commits | Can occur at PostgreSQL READ COMMITTED; REPEATABLE READ prevents it in regular snapshot reads |
+| **Phantom read** | T1 runs the same WHERE condition twice; the second run includes new rows from T2's commit | Possible at READ COMMITTED; PostgreSQL REPEATABLE READ avoids phantoms in regular snapshot reads |
+| **Lost update** | Two processes read the same old value and overwrite each other's computed results | Must consider write style, locking, and isolation level; snapshots do not replace safe update design |
+| **Write skew** | Two transactions read the same multi-row condition and write two different rows, creating a rule-violating state | Can occur in snapshot isolation; requires controlling business dependencies |
+| **Serialization failure** | DB detects transactions cannot all commit while keeping outcomes equivalent to serial execution | Transaction is aborted and application must retry the entire unit of work when appropriate |
 
-Một bảng thuật ngữ không thể thay thế tài liệu isolation của DBMS cụ thể. Đặc biệt, **SQL standard** mô tả các hiện tượng cơ bản, còn PostgreSQL triển khai **REPEATABLE READ** mạnh hơn yêu cầu tối thiểu của mức có tên đó.
+A glossary table cannot replace a specific DBMS's isolation documentation. In particular, the **SQL standard** describes basic phenomena, while PostgreSQL implements **REPEATABLE READ** more strongly than the minimum required for the level of that name.
 
-## 8. Vì sao snapshot ổn định chưa đủ: write skew
+## 8. Why a Stable Snapshot Is Not Enough: Write Skew
 
-Xét quy tắc bệnh viện: **mỗi ca trực phải còn ít nhất một bác sĩ ở trạng thái on_call = true**. Ban đầu có hai bác sĩ cùng trực:
+Consider the hospital rule: **every shift must retain at least one doctor with on_call = true**. Initially two doctors are on call together:
 
 ~~~sql
 CREATE TABLE on_call_doctors (
@@ -233,24 +233,24 @@ INSERT INTO on_call_doctors (doctor_id, shift_id, on_call)
 VALUES (1, 20, TRUE), (2, 20, TRUE);
 ~~~
 
-Hai bác sĩ xin rời ca trong cùng thời gian. Ứng dụng mỗi bên làm như sau:
+Both doctors request leave at the same time. Each side's application performs:
 
-1. Đếm người đang trực trong ca 20.
-2. Nếu có từ hai người trở lên, cho phép bác sĩ hiện tại chuyển sang **on_call = false**.
+1. Count doctors currently on call in shift 20.
+2. If two or more are on call, allow the current doctor to switch to **on_call = false**.
 
-Ở PostgreSQL **REPEATABLE READ**, lịch thực thi dưới đây có thể xảy ra:
+At PostgreSQL **REPEATABLE READ**, the following schedule can occur:
 
-| Thời điểm | T1: bác sĩ 1 | T2: bác sĩ 2 |
+| Time | T1: doctor 1 | T2: doctor 2 |
 | --- | --- | --- |
 | 1 | BEGIN REPEATABLE READ | BEGIN REPEATABLE READ |
 | 2 | SELECT COUNT(*) = 2 | SELECT COUNT(*) = 2 |
-| 3 | UPDATE doctor_id = 1 thành false | UPDATE doctor_id = 2 thành false |
-| 4 | COMMIT thành công | COMMIT thành công |
-| Kết quả | Cả hai đều nghỉ | **Không còn ai trực** |
+| 3 | UPDATE doctor_id = 1 to false | UPDATE doctor_id = 2 to false |
+| 4 | COMMIT succeeds | COMMIT succeeds |
+| Outcome | Both leave | **Nobody left on call** |
 
-Hai giao dịch cùng đọc trạng thái “có hai bác sĩ” từ snapshot riêng và cập nhật **hai hàng khác nhau**. Chúng không nhất thiết tranh cùng khóa hàng, vì vậy cả hai có thể commit dưới mức REPEATABLE READ mà vi phạm quy tắc trên toàn bộ ca. Đây là **write skew**; nó không cần dirty read hay non-repeatable read.
+Both transactions read the state "two doctors on call" from their own snapshots and updated **two different rows**. They do not necessarily contend on the same row lock, so both can commit under REPEATABLE READ and violate the shift-wide rule. This is **write skew**; it requires neither dirty reads nor non-repeatable reads.
 
-Có thể thử mô phỏng trực tiếp:
+You can simulate it directly:
 
 **T1**
 
@@ -264,7 +264,7 @@ UPDATE on_call_doctors
 SET on_call = FALSE
 WHERE doctor_id = 1;
 
--- Chưa COMMIT cho tới khi T2 cũng đã đọc và cập nhật.
+-- Do not COMMIT until T2 has also read and updated.
 ~~~
 
 **T2**
@@ -281,74 +281,74 @@ WHERE doctor_id = 2;
 COMMIT;
 ~~~
 
-Sau đó T1 **COMMIT**. Cả hai giao dịch có thể thành công, để lại 0 người trực.
+Then T1 runs **COMMIT**. Both transactions can succeed, leaving 0 doctors on call.
 
-### Những cách bảo vệ quy tắc xuyên nhiều hàng
+### Ways to Protect Cross-Row Rules
 
-- **SERIALIZABLE trong PostgreSQL**: khi cả hai giao dịch thực sự đọc tập hàng rồi cập nhật như trên, cơ chế Serializable Snapshot Isolation (**SSI**) có thể phát hiện vòng phụ thuộc nguy hiểm và hủy ít nhất một giao dịch để bảo đảm tính tuần tự hóa. Ứng dụng cần xử lý **SQLSTATE 40001** bằng retry **toàn bộ giao dịch**, không chỉ câu UPDATE cuối.
-- **Khóa một hàng chung đại diện cho ca trực** trước khi đếm và quyết định, chẳng hạn hàng trong bảng **shifts** với **SELECT ... FOR UPDATE**. Tất cả đường ghi ảnh hưởng đến quy tắc phải tuân cùng giao thức khóa. Khi các lần ghi được tuần tự hóa bằng khóa chung, giao dịch kế tiếp mới đánh giá điều kiện với trạng thái phù hợp. Chọn mức cô lập và cách khóa nhất quán; tại REPEATABLE READ, nếu snapshot đã cũ, có thể phải hủy/retry thay vì mong khóa cập nhật snapshot cũ.
-- **Thiết kế ràng buộc dữ liệu hoặc mô hình lưu trữ khác** để đưa quy tắc về một thao tác có tính nguyên tử nếu khả thi. Không thể giả định một **CHECK** trên một hàng đơn lẻ sẽ kiểm tra được số bác sĩ trực trong cả bảng.
+- **SERIALIZABLE in PostgreSQL**: when both transactions genuinely read the row set and update as above, Serializable Snapshot Isolation (**SSI**) can detect the dangerous dependency cycle and abort at least one transaction to guarantee serializability. The application must handle **SQLSTATE 40001** by retrying **the entire transaction**, not just the final UPDATE.
+- **Lock a shared row representing the shift** before counting and deciding, such as a row in a **shifts** table using **SELECT ... FOR UPDATE**. All write paths affecting the rule must follow the same locking protocol. When writes are serialized by the shared lock, the next transaction evaluates the condition against current state. Choose isolation and locking consistently; at REPEATABLE READ, if the snapshot is already stale, you may need to abort/retry rather than expecting a lock to refresh an old snapshot.
+- **Design different data constraints or storage models** to reduce the rule to an atomic operation if feasible. Never assume a single-row **CHECK** constraint can validate the count of on-call doctors across the entire table.
 
-Điều cốt lõi: **snapshot ổn định là góc nhìn nhất quán, không tự động là cam kết rằng mọi quyết định đọc rồi ghi sẽ tương đương một lịch chạy tuần tự**.
+Core point: **a stable snapshot is a consistent view, not an automatic guarantee that every read-then-write decision will be equivalent to a serial schedule**.
 
-## 9. PostgreSQL SERIALIZABLE và cơ chế SSI
+## 9. PostgreSQL SERIALIZABLE and the SSI Mechanism
 
-PostgreSQL sử dụng **Serializable Snapshot Isolation (SSI)** ở mức SERIALIZABLE. Nó cho phép nhiều giao dịch tiếp tục đọc bằng snapshot, đồng thời theo dõi các quan hệ phụ thuộc cần thiết để phát hiện khi một nhóm giao dịch đã commit sẽ tạo ra kết quả không thể sắp thành thứ tự tuần tự hợp lệ.
+PostgreSQL uses **Serializable Snapshot Isolation (SSI)** at SERIALIZABLE. It lets multiple transactions keep reading via snapshots while tracking necessary dependencies to detect when a group of committed transactions would produce an outcome impossible to arrange into a valid serial order.
 
-Sơ đồ ý tưởng với quy tắc bác sĩ:
+Conceptual diagram for the doctor rule:
 
 ~~~text
-T1 đọc: cả A và B đang trực   <-- snapshot S1
-T2 đọc: cả A và B đang trực   <-- snapshot S2
+T1 reads: both A and B on call   <-- snapshot S1
+T2 reads: both A and B on call   <-- snapshot S2
 
-T1 ghi A nghỉ        T2 ghi B nghỉ
+T1 writes A off      T2 writes B off
       |                    |
-      +---- phụ thuộc -----+
+      +---- dependency ----+
                 |
-     SSI phát hiện lịch không thể
-     tuần tự hóa an toàn
+     SSI detects schedule cannot
+     be safely serialized
                 |
-     một giao dịch có thể bị hủy
+     one transaction may abort
      (serialization failure, 40001)
 ~~~
 
-Không nên hiểu SSI chỉ là “khóa toàn bảng” hoặc “luôn chặn một giao dịch trước khi ghi”. **Serializable** không mặc định làm mọi giao dịch chạy nối đuôi nhau; nó bảo đảm kết quả của những giao dịch commit tương đương một lịch tuần tự. Đổi lại, có thể xuất hiện **serialization failure**, kể cả khi không thấy tranh chấp khóa hàng trực tiếp. PostgreSQL có thể xảy ra false positive theo cơ chế theo dõi phụ thuộc, vì vậy ứng dụng phải có chiến lược retry phù hợp.
+Do not think of SSI simply as "locking the entire table" or "always blocking a transaction before writing." **Serializable** does not by default run every transaction strictly sequentially; it ensures committed transactions' outcomes match some serial schedule. In exchange, **serialization failures** can arise even without direct row-lock contention. PostgreSQL can have false positives under dependency tracking, so applications need an appropriate retry strategy.
 
-Ví dụ khai báo mức cô lập:
+Example declaring the isolation level:
 
 ~~~sql
 BEGIN ISOLATION LEVEL SERIALIZABLE;
--- Đọc điều kiện nghiệp vụ, xác nhận, cập nhật.
+-- Read business conditions, verify, update.
 COMMIT;
 ~~~
 
-Nếu bị lỗi 40001, cần chạy lại **toàn bộ logic kiểm tra và ghi** trong một giao dịch mới để các quyết định được đưa ra trên snapshot mới. Không phải mọi lỗi đều nên retry; lỗi xác thực, dữ liệu không hợp lệ hay vi phạm quy tắc nghiệp vụ có thể cần trả về người dùng.
+On error 40001, re-run **the entire check-and-write logic** in a new transaction so decisions use a fresh snapshot. Not every error should be retried; validation errors, invalid data, or business-rule violations may need to be returned to the user.
 
-## 10. MVCC và khóa: những gì có thể chạy song song
+## 10. MVCC and Locks: What Can Run in Parallel
 
-MVCC được thiết kế để giảm nhu cầu người đọc phải chờ người ghi, nhưng không thể loại bỏ việc điều phối khi nhiều giao dịch sửa cùng dữ liệu.
+MVCC is designed to reduce the need for readers to wait on writers, yet cannot eliminate coordination when multiple transactions modify the same data.
 
-| Tình huống PostgreSQL | Hành vi thường gặp |
+| PostgreSQL scenario | Typical behavior |
 | --- | --- |
-| SELECT thông thường đọc hàng mà một transaction khác đang UPDATE | Có thể đọc phiên bản đã commit phù hợp snapshot mà không đợi giao dịch ghi hoàn tất |
-| Hai transaction cùng UPDATE một hàng | Có thể chờ khóa hàng; sau khi chờ, cách tiếp tục phụ thuộc isolation và điều kiện UPDATE |
-| SELECT ... FOR UPDATE trên hàng đang bị transaction khác khóa | Có thể phải chờ hoặc thất bại nếu dùng NOWAIT; SKIP LOCKED có ngữ nghĩa riêng |
-| DDL thay đổi cấu trúc bảng khi có truy vấn hoạt động | Có thể tranh chấp khóa ở cấp quan hệ, tùy lệnh |
-| VACUUM dọn phiên bản không còn cần thiết | Phụ thuộc snapshot cũ và những cơ chế giữ lại phiên bản; không phải mọi phiên bản cũ đều được xóa ngay |
+| Regular SELECT reads a row another transaction is UPDATing | Can read the committed version matching its snapshot without waiting for the writer to finish |
+| Two transactions UPDATE the same row | May wait on a row lock; after waiting, continuation depends on isolation and UPDATE condition |
+| SELECT ... FOR UPDATE on a row locked by another transaction | May wait or fail if using NOWAIT; SKIP LOCKED has its own semantics |
+| DDL altering table structure during active queries | May contend on relation-level locks depending on the command |
+| VACUUM reclaiming unneeded versions | Depends on old snapshots and version-retention mechanisms; not every dead version is erased immediately |
 
-Ở PostgreSQL, các truy vấn **SELECT ... FOR UPDATE / FOR NO KEY UPDATE / FOR SHARE / FOR KEY SHARE** có ý nghĩa khóa khác nhau. Chỉ chọn khóa khi hiểu điều kiện tranh chấp cần phòng tránh; khóa quá rộng làm tăng thời gian chờ và khả năng deadlock.
+In PostgreSQL, **SELECT ... FOR UPDATE / FOR NO KEY UPDATE / FOR SHARE / FOR KEY SHARE** have different locking semantics. Pick locks only when understanding the contention conditions to prevent; overly broad locks increase wait times and deadlock potential.
 
-### 10.1. Tránh lost update bằng một câu UPDATE nguyên tử
+### 10.1. Avoiding Lost Updates with an Atomic UPDATE
 
-Thay vì:
+Instead of:
 
 ~~~text
 SELECT quantity --> 5
-trong Java: newQuantity = 5 - 1
+in Java: newQuantity = 5 - 1
 UPDATE quantity = 4
 ~~~
 
-hãy cân nhắc:
+consider:
 
 ~~~sql
 UPDATE inventory
@@ -357,11 +357,11 @@ WHERE product_id = 42
   AND quantity >= 1;
 ~~~
 
-Kiểm tra **số hàng cập nhật** để xác định thao tác có thành công. Cách này giảm nguy cơ hai tiến trình cùng tính từ giá trị cũ khi mục tiêu chỉ là một thay đổi đơn giản trên một hàng. Nếu còn phải tạo đơn, ghi lịch sử hoặc thay đổi nhiều hàng, vẫn cần **giao dịch** bao trùm cả đơn vị nghiệp vụ.
+Check the **updated row count** to determine whether the operation succeeded. This reduces the risk of two processes computing from a stale value when the goal is a simple change on one row. If you also need to create an order, write history, or modify multiple rows, you still need a **transaction** encompassing the entire business unit.
 
-### 10.2. Kiểm soát phiên bản lạc quan
+### 10.2. Optimistic Version Control
 
-Khi một người dùng đọc bản ghi, sửa trên giao diện rồi lưu sau một khoảng thời gian, có thể dùng một trường **version**:
+When a user reads a record, edits it in the UI, and saves after some time, a **version** field can be used:
 
 ~~~sql
 UPDATE documents
@@ -371,57 +371,57 @@ WHERE id = :document_id
   AND version = :version_read_before;
 ~~~
 
-Nếu số hàng cập nhật là **0**, bản ghi đã bị sửa hoặc không còn tồn tại: ứng dụng cần báo xung đột hoặc tải lại. Đây là **optimistic locking ở tầng ứng dụng**, bổ sung cho MVCC. Nó không tự kiểm tra được quy tắc xuyên nhiều bản ghi nếu mỗi luồng chỉ tăng version của một bản ghi riêng.
+If the updated row count is **0**, the record was modified or no longer exists: the application must report a conflict or reload. This is **application-layer optimistic locking**, complementing MVCC. It does not automatically enforce cross-record rules if each flow only increments a single individual record's version.
 
-## 11. Bảng so sánh ba mức cô lập trong PostgreSQL
+## 11. Comparison Table of Three Isolation Levels in PostgreSQL
 
-| Khía cạnh | READ COMMITTED | REPEATABLE READ | SERIALIZABLE |
+| Aspect | READ COMMITTED | REPEATABLE READ | SERIALIZABLE |
 | --- | --- | --- | --- |
-| Snapshot cho SELECT thông thường | Mới ở mỗi câu lệnh | Một snapshot cho giao dịch | Một snapshot cho giao dịch, thêm kiểm tra tính tuần tự hóa |
-| Dirty read | Không | Không | Không |
-| Non-repeatable read do transaction khác commit | Có thể | Không trong đọc snapshot thông thường | Không trong đọc snapshot thông thường |
-| Phantom read trong các SELECT thông thường | Có thể | Không theo hành vi PostgreSQL | Không theo kết quả của lịch tương đương tuần tự |
-| Write skew có thể commit | Có | Có | DB phải ngăn lịch không tuần tự hóa, có thể hủy một giao dịch |
-| Cập nhật tranh chấp | Phụ thuộc khóa và câu lệnh | Có thể phát sinh lỗi khi hàng đã thay đổi từ khi lấy snapshot | Có thể chờ hoặc bị serialization failure |
-| Việc ứng dụng cần làm | Thiết kế atomic UPDATE, khóa/ràng buộc nếu cần | Bảo vệ quy tắc nhiều hàng; xử lý xung đột ghi | Có retry toàn giao dịch và giữ transaction ngắn |
+| Snapshot for regular SELECTs | Fresh at each statement | One snapshot for the transaction | One snapshot for the transaction, plus serializability checks |
+| Dirty read | No | No | No |
+| Non-repeatable read from another commit | Possible | No in regular snapshot reads | No in regular snapshot reads |
+| Phantom read across regular SELECTs | Possible | No per PostgreSQL behavior | No per serial-equivalent schedule outcomes |
+| Write skew can commit | Yes | Yes | DB must prevent non-serializable schedules; may abort one transaction |
+| Conflicting updates | Depends on locks and statements | Can raise error when row changed since snapshot | May wait or raise serialization failure |
+| What the application must do | Design atomic UPDATEs, locks/constraints if needed | Protect multi-row rules; handle write conflicts | Implement whole-transaction retries and keep transactions short |
 
-**Đây là bảng cho PostgreSQL**, không phải định nghĩa triển khai áp dụng nguyên xi cho tất cả DBMS. Chọn isolation dựa trên bất biến nghiệp vụ cần bảo vệ, mức tranh chấp, chi phí retry và kiểm thử thực tế; **SERIALIZABLE không phải công tắc tối ưu cho mọi truy vấn**.
+**This is a table for PostgreSQL**, not an implementation definition applicable verbatim to every DBMS. Choose isolation based on business invariants to protect, contention levels, retry costs, and real testing; **SERIALIZABLE is not an optimal switch for every query**.
 
-## 12. Snapshot có liên quan gì đến thời gian sống của transaction?
+## 12. How Do Snapshots Relate to Transaction Lifetimes?
 
-Một phiên bản hàng cũ có thể vẫn cần thiết để phục vụ những transaction đang nhìn qua snapshot cũ. Do đó, MVCC phải có cơ chế **thu hồi phiên bản hết khả năng được nhìn thấy**; ở PostgreSQL, **VACUUM/autovacuum** đóng vai trò quan trọng. Cần phân biệt:
+An old row version may still be needed to serve transactions viewing through older snapshots. Consequently, MVCC needs a mechanism to **reclaim versions no longer visible**; in PostgreSQL, **VACUUM/autovacuum** plays a major role. Distinguish:
 
-- **Phiên bản logic hiện hành**: dữ liệu mới nhất mà một giao dịch mới có thể nhìn thấy theo quy tắc của nó.
-- **Phiên bản cũ vẫn có thể nhìn thấy**: phải được giữ trong một số tình huống để phục vụ transaction/snapshot cũ.
-- **Phiên bản đã chết, không còn cần**: có thể được dọn/tái sử dụng bởi cơ chế quản lý lưu trữ.
+- **Current logical version**: the latest data a new transaction can see per its rules.
+- **Old version still visible**: must be retained in certain cases to serve older transactions/snapshots.
+- **Dead version, no longer needed**: can be cleaned up/reused by the storage manager.
 
-Một giao dịch mở lâu, nhất là giao dịch giữ snapshot cũ, có thể cản trở việc thu dọn các phiên bản mà nó còn có khả năng nhìn thấy. Với PostgreSQL, ngoài giao dịch dài còn có các nguyên nhân khác giữ lại thông tin cần thiết như replication slot hay cơ chế tương tự; cần phân tích số liệu DB trước khi kết luận nguyên nhân.
+A long-open transaction, especially one holding an old snapshot, can impede cleanup of versions it might still see. In PostgreSQL, besides long transactions, other factors can retain needed metadata such as replication slots or similar mechanisms; analyze DB metrics before concluding the cause.
 
-Hậu quả vận hành có thể gồm **table/index bloat**, thêm I/O và áp lực lưu trữ, tốc độ dọn dẹp kém hoặc các vấn đề quản lý transaction ID. Không nên chỉ tập trung vào thời gian chạy từng SELECT rồi bỏ qua thời gian giữ transaction mở.
+Operational consequences can include **table/index bloat**, extra I/O and storage pressure, poor cleanup efficiency, or transaction ID management issues. Do not focus solely on how long individual SELECTs run while ignoring how long transactions stay open.
 
-### 12.1. Đọc snapshot lâu có thể gây rủi ro mà không hề ghi dữ liệu
+### 12.1. Long Snapshot Reads Can Cause Risk Without Writing Any Data
 
-Ví dụ một API mở REPEATABLE READ, đọc danh sách đơn hàng, chờ yêu cầu HTTP khác rồi mới commit:
+For example, an API opens REPEATABLE READ, reads an order list, waits on another HTTP request, and only then commits:
 
 ~~~text
 BEGIN REPEATABLE READ
    |
-SELECT danh sách đơn
+SELECT order list
    |
-Chờ gọi API ngoài / chờ người dùng / xử lý lâu
+Wait on external HTTP API / user / long processing
    |
 COMMIT
 ~~~
 
-Snapshot và các tài nguyên liên quan có thể được giữ suốt thời gian đó. Tốt hơn là tổ chức giao dịch đọc trong phạm vi ngắn, đóng connection ngay sau khi lấy dữ liệu cần thiết và xử lý phần ngoài DB sau. Nếu nghiệp vụ yêu cầu góc nhìn nhất quán cho báo cáo dài, cần lựa chọn chiến lược phù hợp về snapshot, timeout, tài nguyên và tải hệ thống.
+Snapshots and associated resources can remain held throughout that duration. It is better to keep read transactions short, close connections right after fetching needed data, and process non-DB work afterward. If business requirements demand a consistent view for a long report, select an appropriate strategy for snapshots, timeouts, resources, and system load.
 
-### 12.2. Snapshot MVCC không phải sao lưu
+### 12.2. MVCC Snapshots Are Not Backups
 
-Một snapshot phục vụ truy vấn MVCC **không phải bản backup có thể phục hồi**. Backup nhất quán, WAL/redo log, snapshot ở hệ thống file và point-in-time recovery có mục tiêu và cơ chế riêng. Snapshot truy vấn cũng không tự bảo đảm ứng dụng có thể quay lại đọc phiên bản của tuần trước. Không đánh đồng “cơ sở dữ liệu có nhiều phiên bản” với “lưu lịch sử vô hạn”.
+A snapshot serving MVCC queries **is not a restorable backup**. Consistent backups, WAL/redo logs, filesystem snapshots, and point-in-time recovery have distinct purposes and mechanisms. Query snapshots also do not guarantee an application can travel back to read last week's version. Do not equate "multi-version database" with "infinite history storage."
 
-## 13. Hai SELECT có thể mâu thuẫn về mặt nghiệp vụ như thế nào?
+## 13. How Can Two SELECTs Contradict Each Other in Business Terms?
 
-Giả sử trang quản trị cần hiển thị **số đơn** và **tổng doanh thu** theo tenant:
+Suppose an admin page needs to display **order count** and **total revenue** per tenant:
 
 ~~~sql
 SELECT count(*) AS order_count
@@ -433,11 +433,11 @@ FROM orders
 WHERE tenant_id = 10;
 ~~~
 
-Ở READ COMMITTED, giữa hai SELECT một giao dịch khác có thể thêm hoặc xóa đơn và commit. Khi đó **order_count** và **total_amount** đến từ **hai trạng thái đã commit khác nhau**, dù từng câu SELECT riêng lẻ hợp lệ.
+At READ COMMITTED, between the two SELECTs another transaction can insert or delete orders and commit. Then **order_count** and **total_amount** come from **two different committed states**, even though each individual SELECT is valid.
 
-Có ba hướng xử lý tùy yêu cầu:
+Three ways to handle depending on requirements:
 
-1. **Gộp trong một câu truy vấn** khi khả thi, để cả hai phép tính sử dụng cùng snapshot của câu lệnh:
+1. **Combine into a single query** when feasible, so both calculations use the same statement snapshot:
 
    ~~~sql
    SELECT count(*) AS order_count,
@@ -446,14 +446,14 @@ Có ba hướng xử lý tùy yêu cầu:
    WHERE tenant_id = 10;
    ~~~
 
-2. **Dùng transaction REPEATABLE READ ngắn** khi cần nhiều truy vấn riêng nhưng muốn một góc nhìn thống nhất.
-3. **Chấp nhận độ trễ/khác biệt giữa các phép đo** nếu chỉ dùng cho dashboard tham khảo, và ghi rõ ngữ nghĩa thời điểm dữ liệu.
+2. **Use a short REPEATABLE READ transaction** when multiple separate queries are needed yet a unified view is desired.
+3. **Accept lag/discrepancy between metrics** if used only as a reference dashboard, and document the point-in-time semantics clearly.
 
-Không nên mở transaction dài chỉ vì tiện gộp hai câu SQL nếu thực tế có thể viết một câu truy vấn rõ ràng hơn.
+Do not hold a long transaction open merely to group two SQL statements when a single clearer query can actually be written.
 
-## 14. JDBC: đọc nhiều câu lệnh từ một snapshot nhất quán
+## 14. JDBC: Reading Multiple Statements from One Consistent Snapshot
 
-Giả sử **orders(tenant_id, amount)** chứa đơn đã xác định ý nghĩa doanh thu; bài này tập trung vào việc **hai phép tổng hợp dùng cùng snapshot**, không tự định nghĩa quy tắc ghi nhận doanh thu. Đoạn mã dưới đây dùng JDBC với một connection và chế độ REPEATABLE READ:
+Suppose **orders(tenant_id, amount)** holds orders whose revenue meaning is already defined; this section focuses on **two aggregations sharing the same snapshot**, rather than defining revenue-recognition rules. The snippet below uses JDBC with one connection and REPEATABLE READ mode:
 
 ~~~java
 import java.math.BigDecimal;
@@ -474,7 +474,7 @@ public final class OrderReportRepository {
 
     public OrderTotals readConsistentTotals(long tenantId) throws SQLException {
         try (Connection connection = dataSource.getConnection()) {
-            // Đặt isolation trước khi bắt đầu giao dịch mới.
+            // Set isolation before starting a new transaction.
             connection.setTransactionIsolation(
                     Connection.TRANSACTION_REPEATABLE_READ);
             connection.setAutoCommit(false);
@@ -519,22 +519,22 @@ public final class OrderReportRepository {
 }
 ~~~
 
-**Vì sao cách này có ý nghĩa?**
+**Why does this make sense?**
 
-- Cả hai SELECT sử dụng **cùng connection và cùng giao dịch**.
-- Ở PostgreSQL REPEATABLE READ, cả hai SELECT thông thường quan sát một snapshot ổn định (ngoài các thay đổi do chính giao dịch tạo ra, mà ví dụ này không có).
-- SQL dùng **PreparedStatement**, nên giá trị tenant không được ghép vào chuỗi SQL.
-- Kết thúc bằng **commit** dù đây là giao dịch chỉ đọc, nhằm đóng ranh giới giao dịch một cách tường minh; nếu có lỗi, gọi **rollback** và giữ exception gốc.
+- Both SELECTs use **the same connection and the same transaction**.
+- In PostgreSQL REPEATABLE READ, both regular SELECTs observe a stable snapshot (aside from changes made by the transaction itself, of which there are none here).
+- The SQL uses **PreparedStatement**, so the tenant ID is not concatenated into the SQL string.
+- Ends with **commit** even though it is a read-only transaction, explicitly closing the transaction boundary; on error, calls **rollback** and preserves the original exception.
 
-Trong ứng dụng thực tế, truy cập tenant phải đi kèm **xác thực/ủy quyền**; snapshot không giới hạn dữ liệu mà tài khoản DB được phép đọc. Khi dùng pool, cần bảo đảm cấu hình quản lý connection khôi phục isolation và auto-commit trước khi tái sử dụng. Connection trong ví dụ do method sở hữu và được đóng ở cuối; nếu connection do framework/transaction manager quản lý thì để thành phần đó điều phối transaction. Không tự đổi isolation của một giao dịch đang chạy mà chưa nắm rõ quy tắc của driver và DBMS.
+In real applications, tenant access must be paired with **authentication/authorization**; snapshots do not restrict what rows the DB account is allowed to read. When using a pool, ensure the connection manager restores isolation and auto-commit before reuse. The connection in the example is owned and closed by the method; if a framework/transaction manager owns the connection, let that component coordinate the transaction. Never alter isolation mid-transaction without understanding driver and DBMS rules.
 
-### 14.1. Khi nào một giao dịch đọc cần retry?
+### 14.1. When Does a Read Transaction Need Retry?
 
-Ở PostgreSQL, giao dịch REPEATABLE READ **chỉ đọc** với SELECT thông thường không gặp tranh chấp cập nhật hàng như một giao dịch ghi; tuy nhiên lỗi hạ tầng, timeout, hủy truy vấn hoặc chính sách transaction khác vẫn có thể khiến thao tác thất bại. Trong SERIALIZABLE, retry có thể cần thiết cho lỗi **40001**, kể cả với hoạt động đọc tùy quan hệ phụ thuộc và cách hệ quản trị quản lý giao dịch. Không tái thực hiện hàng loạt thao tác bên ngoài (gửi email/thanh toán) chỉ vì DB trả về lỗi retryable.
+In PostgreSQL, a **read-only** REPEATABLE READ transaction with regular SELECTs does not suffer row-update contention like a write transaction; however, infrastructure errors, timeouts, query cancellations, or other transaction policies can still cause it to fail. In SERIALIZABLE, retries may be necessary for **40001** errors, even for reads depending on dependency tracking and how the DBMS manages transactions. Do not re-execute batches of external actions (sending emails/payments) simply because the DB returned a retryable error.
 
-## 15. Spring: đặt isolation ở ranh giới nghiệp vụ
+## 15. Spring: Placing Isolation at the Business Boundary
 
-Nếu ứng dụng dùng Spring transaction manager phù hợp với DataSource/JPA, mức cô lập có thể khai báo ở service:
+If the application uses a Spring transaction manager compatible with DataSource/JPA, isolation can be declared at the service layer:
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -561,20 +561,20 @@ public class OrderReportService {
 }
 ~~~
 
-Ví dụ giả định **OrderReportDao** tham gia transaction manager của Spring và **ReportSnapshot** là kiểu dữ liệu do ứng dụng định nghĩa. Annotation chỉ phát huy tác dụng nếu method được gọi qua cơ chế quản lý giao dịch đang dùng. Với **Spring proxy** thông thường, lời gọi nội bộ bằng **this.loadReport(...)** từ cùng bean không đi qua proxy; truy vấn có thể không nằm trong giao dịch kỳ vọng.
+The example assumes **OrderReportDao** participates in Spring's transaction manager and **ReportSnapshot** is an application-defined type. The annotation takes effect only if the method is invoked through the active transaction management mechanism. With standard **Spring proxies**, internal self-calls via **this.loadReport(...)** from the same bean bypass the proxy; queries may not run inside the expected transaction.
 
-Các điểm cần chú ý:
+Points to watch:
 
-- Mức cô lập mới thường được áp dụng khi **mở transaction mới**. Khi method tham gia một transaction đã tồn tại với propagation **REQUIRED**, khai báo isolation ở method bên trong có thể không thay đổi isolation của transaction cha; muốn kiểm tra sự khác biệt có thể cấu hình transaction manager để xác thực các thuộc tính transaction hiện có.
-- **readOnly = true** là một tín hiệu cho framework/driver tối ưu, có thể thay đổi flush behavior hoặc được thực thi mạnh hơn ở cấu hình nhất định; nó **không phải cơ chế phân quyền** và không đảm bảo mọi lệnh ghi đều bị DB từ chối.
-- Giao dịch phải bao phủ đúng các DAO/repository thực hiện SQL. Tránh tự mở connection không tham gia transaction ở giữa, hoặc tự commit bên trong DAO.
-- Với luồng **async**, thread mới hoặc reactive stack, context transaction có quy tắc truyền riêng. Không giả định một local transaction dựa trên thread tự động đi qua mọi ranh giới thực thi.
+- A new isolation level typically applies when **opening a new transaction**. When a method joins an existing transaction with **REQUIRED** propagation, an isolation declaration on the inner method may not alter the parent transaction's isolation; to catch mismatches, configure the transaction manager to validate existing transaction attributes.
+- **readOnly = true** is an optimization hint to the framework/driver that can change flush behavior or be enforced more strictly under certain configurations; it is **not an authorization mechanism** and does not guarantee all write statements will be rejected by the DB.
+- The transaction must cover the DAOs/repositories executing SQL. Avoid opening un-enlisted connections mid-way or calling commit manually inside a DAO.
+- For **async** flows, new threads, or reactive stacks, transaction contexts follow separate propagation rules. Do not assume a thread-local transaction automatically crosses every execution boundary.
 
-## 16. MVCC, phân trang và góc nhìn xuyên nhiều request
+## 16. MVCC, Pagination, and Cross-Request Views
 
-Một API gọi **GET /orders?page=1**, sau đó vài giây gọi **GET /orders?page=2**. Nếu mỗi request chạy giao dịch riêng, chúng có thể đọc **hai snapshot khác nhau**. Trong lúc đó, đơn mới được thêm hoặc đơn cũ bị xóa, làm cho phân trang **OFFSET/LIMIT** có thể lặp hoặc bỏ sót bản ghi.
+An API calls **GET /orders?page=1**, then a few seconds later calls **GET /orders?page=2**. If each request runs in its own transaction, they can read **two different snapshots**. Meanwhile, new orders may be inserted or old orders deleted, causing **OFFSET/LIMIT** pagination to duplicate or skip records.
 
-Phân trang theo cursor/keyset với thứ tự duy nhất, ví dụ **(created_at DESC, id DESC)**, thường giảm vấn đề trượt offset và cải thiện hiệu năng:
+Cursor/keyset pagination with a unique ordering, such as **(created_at DESC, id DESC)**, usually reduces offset drift and improves performance:
 
 ~~~sql
 SELECT id, created_at
@@ -585,14 +585,14 @@ ORDER BY created_at DESC, id DESC
 LIMIT :pageSize;
 ~~~
 
-Ở PostgreSQL, ví dụ so sánh bộ giả định **created_at, id** không NULL và cả hai sắp giảm dần. **Keyset pagination không biến nhiều request thành một snapshot duy nhất**. Bản ghi có thể thay đổi trạng thái, bị xóa hay cập nhật trường sắp xếp giữa các request. Nếu báo cáo bắt buộc phải tái hiện chính xác một tập dữ liệu, cần thiết kế snapshot/export, lưu tập ID, version dữ liệu hoặc cơ chế báo cáo phù hợp; tránh giữ transaction web mở trong toàn bộ phiên duyệt dữ liệu của người dùng.
+In PostgreSQL, the tuple comparison example assumes **created_at, id** are non-NULL and both sort descending. **Keyset pagination does not turn multiple requests into one single snapshot**. Records can still change status, get deleted, or have sort fields updated between requests. If a report strictly requires reproducing an exact dataset, design a snapshot/export, store the ID set, version data, or build an appropriate reporting flow; avoid holding a web transaction open throughout a user's browsing session.
 
-## 17. Cách quan sát và chẩn đoán trong PostgreSQL
+## 17. How to Observe and Diagnose in PostgreSQL
 
-Khi nghi ngờ câu truy vấn thấy dữ liệu cũ, giao dịch giữ snapshot quá lâu hoặc nhiều writer tranh chấp, có thể kiểm tra theo hướng sau trên môi trường được phép:
+When suspecting queries see stale data, transactions hold snapshots too long, or multiple writers contend, inspect along these lines in an authorized environment:
 
 ~~~sql
--- Xem transaction đang mở và tuổi của chúng.
+-- View open transactions and their ages.
 SELECT pid,
        state,
        xact_start,
@@ -605,80 +605,80 @@ ORDER BY xact_start;
 ~~~
 
 ~~~sql
--- Kiểm tra chỉ số dead tuples ở mức thống kê ước lượng.
+-- Check dead tuples at the level of estimated statistics.
 SELECT relname, n_live_tup, n_dead_tup,
        last_autovacuum, last_vacuum
 FROM pg_stat_user_tables
 WHERE relname = 'mvcc_accounts';
 ~~~
 
-Đây là ví dụ về cách **đọc số liệu**, không phải câu lệnh để tự động can thiệp vào transaction khác. Quyền xem thông tin phiên khác có thể bị giới hạn theo vai trò kết nối. **n_dead_tup** là số ước lượng, không phải bản kiểm kê chính xác mọi tuple chưa được dọn.
+These are examples of **reading metrics**, not commands to automatically intervene in other transactions. Visibility into other sessions may be restricted by connection role privileges. **n_dead_tup** is an estimate, not an exact inventory of every uncollected tuple.
 
-Khi phân tích cần đối chiếu:
+When analyzing, cross-check:
 
-1. **Transaction boundary:** BEGIN/COMMIT/ROLLBACK ở đâu, connection nào, có request nào giữ transaction idle lâu không?
-2. **Isolation thực tế:** driver, DataSource, ORM và transaction manager cấu hình gì; liệu method có thật sự tham gia transaction?
-3. **Snapshot được xác lập lúc nào:** ở PostgreSQL REPEATABLE READ là khi câu lệnh cần snapshot đầu tiên chạy; dữ liệu từ giao dịch khác có thể commit trước hoặc sau mốc đó.
-4. **Lệnh đọc loại nào:** SELECT thông thường hay khóa tường minh; có query từ replica hoặc cache không?
-5. **Xung đột ghi và lỗi:** có SQLSTATE **40001**, **40P01** (deadlock) hay timeout? Cần phân biệt lỗi ghi với dữ liệu snapshot nhìn thấy.
-6. **Tác động vận hành:** giao dịch dài, lưu lượng cập nhật, vacuum, dead tuples và tỷ lệ đọc/ghi ảnh hưởng hiệu năng ra sao?
+1. **Transaction boundary:** where are BEGIN/COMMIT/ROLLBACK, which connection, are any requests leaving transactions idle for long?
+2. **Actual isolation:** what did the driver, DataSource, ORM, and transaction manager configure; did the method genuinely join the transaction?
+3. **When the snapshot was established:** in PostgreSQL REPEATABLE READ it is when the first statement needing a snapshot runs; other transactions may have committed before or after that milestone.
+4. **Read statement type:** regular SELECT or explicit locking; are queries hitting a replica or cache?
+5. **Write conflicts and errors:** are there SQLSTATE **40001**, **40P01** (deadlock), or timeouts? Distinguish write errors from snapshot visibility.
+6. **Operational impact:** how do long transactions, update volume, vacuum, dead tuples, and read/write ratios affect performance?
 
-Nếu ứng dụng đọc dữ liệu từ **read replica**, độ trễ sao chép còn có thể làm kết quả khác với primary. Đó là một trục nhất quán khác với snapshot trong transaction nội bộ trên một DB; cần kiểm tra nơi thực sự thực thi truy vấn.
+If the application reads from a **read replica**, replication lag can also make results differ from the primary. That is a different consistency axis from intra-DB transaction snapshots; verify where queries actually execute.
 
-## 18. Các ngộ nhận cần tránh
+## 18. Misconceptions to Avoid
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “MVCC là không dùng khóa.” | MVCC giúp nhiều truy vấn đọc và ghi ít phải chờ nhau; writer, locking read và DDL vẫn có khóa |
-| “BEGIN là chụp ảnh tất cả bảng ngay lập tức.” | Snapshot là thông tin hiển thị, không phải sao chép toàn bộ bảng; thời điểm lấy còn tùy DBMS/isolation |
-| “READ COMMITTED bảo đảm hai SELECT trong transaction cùng thấy một trạng thái.” | PostgreSQL READ COMMITTED thường dùng snapshot mới cho mỗi câu lệnh |
-| “REPEATABLE READ bảo đảm mọi quyết định đọc rồi ghi đều đúng.” | Snapshot ổn định vẫn có thể dẫn đến write skew nếu nhiều transaction sửa các hàng khác nhau |
-| “SERIALIZABLE nghĩa là mọi giao dịch bị khóa để chạy lần lượt.” | PostgreSQL SSI cho phép đồng thời và có thể hủy giao dịch khi phát hiện lịch không thể tuần tự hóa |
-| “Snapshot là backup có thể khôi phục mọi phiên bản lịch sử.” | MVCC và cơ chế backup/PITR phục vụ mục đích khác nhau |
-| “Đã dùng @Transactional là chắc chắn cùng snapshot.” | Còn phụ thuộc mức cô lập, transaction manager, proxy và việc các DAO có thực sự tham gia giao dịch |
-| “Chỉ cần retry câu UPDATE thất bại khi gặp 40001.” | Phải chạy lại toàn bộ transaction, gồm bước đọc và quyết định nghiệp vụ |
-| “MVCC tự ngăn hai request tạo đơn trùng.” | Cần unique constraint, idempotency key hoặc biện pháp cụ thể phù hợp bất biến |
+| "MVCC means no locks are used." | MVCC lets many reads and writes avoid waiting on each other; writers, locking reads, and DDL still use locks |
+| "BEGIN immediately snapshots every table." | A snapshot is visibility metadata, not a full-table copy; acquisition timing also depends on DBMS/isolation |
+| "READ COMMITTED ensures two SELECTs in a transaction see the same state." | PostgreSQL READ COMMITTED usually uses a fresh snapshot per statement |
+| "REPEATABLE READ guarantees every read-then-write decision is right." | A stable snapshot can still lead to write skew if multiple transactions modify different rows |
+| "SERIALIZABLE means every transaction is locked to run one by one." | PostgreSQL SSI allows concurrency and may abort transactions when detecting non-serializable schedules |
+| "A snapshot is a backup that can restore any historical version." | MVCC and backup/PITR serve different purposes |
+| "Using @Transactional guarantees the same snapshot." | Still depends on isolation level, transaction manager, proxies, and DAOs actually joining the transaction |
+| "Just retry the failed UPDATE when hitting 40001." | You must re-run the entire transaction, including read and business decision steps |
+| "MVCC automatically stops two requests from creating duplicate orders." | Requires unique constraints, idempotency keys, or invariant-specific safeguards |
 
-## 19. Bài tập tự kiểm tra
+## 19. Self-Check Exercises
 
-### Bài 1. Hai lần đọc dưới READ COMMITTED
+### Exercise 1. Two Reads Under READ COMMITTED
 
-T1 mở transaction, đọc **balance = 1000**. T2 cập nhật số dư thành **900** và commit. T1 chạy lại SELECT trên cùng hàng. Với PostgreSQL READ COMMITTED, T1 đọc được gì?
+T1 opens a transaction and reads **balance = 1000**. T2 updates the balance to **900** and commits. T1 re-runs SELECT on the same row. With PostgreSQL READ COMMITTED, what does T1 read?
 
-**Gợi ý đáp án:** Thông thường là **900** vì SELECT thứ hai nhận snapshot mới khi bắt đầu, sau commit của T2. Nếu T2 chưa commit lúc SELECT bắt đầu, truy vấn vẫn không thấy phiên bản chưa commit.
+**Suggested answer:** Usually **900** because the second SELECT gets a new snapshot when it starts, after T2's commit. If T2 had not yet committed when the SELECT started, the query still would not see the uncommitted version.
 
-### Bài 2. Thời điểm lấy snapshot
+### Exercise 2. Snapshot Acquisition Time
 
-T1 gửi **BEGIN ISOLATION LEVEL REPEATABLE READ** rồi chưa truy vấn bảng. T2 thay đổi một hàng và commit. Sau đó T1 mới chạy SELECT đầu tiên. T1 có buộc phải thấy phiên bản trước T2 không?
+T1 sends **BEGIN ISOLATION LEVEL REPEATABLE READ** without querying any table yet. T2 modifies a row and commits. Only afterward does T1 run its first SELECT. Must T1 see the version before T2?
 
-**Gợi ý đáp án:** Không. Với PostgreSQL REPEATABLE READ, snapshot được lấy khi câu lệnh cần snapshot đầu tiên chạy; commit của T2 diễn ra trước đó nên có thể hiển thị.
+**Suggested answer:** No. With PostgreSQL REPEATABLE READ, the snapshot is taken when the first statement needing a snapshot runs; T2's commit happened earlier so it can be visible.
 
-### Bài 3. Hai bác sĩ cùng rời ca
+### Exercise 3. Two Doctors Leaving the Shift Together
 
-T1 và T2 đều đếm có hai bác sĩ trực từ snapshot riêng. Mỗi transaction cập nhật một hàng khác nhau thành không trực. Tại sao REPEATABLE READ có thể để lại 0 bác sĩ, và cách sửa?
+T1 and T2 both count two doctors on call from their own snapshots. Each transaction updates a different row to off call. Why can REPEATABLE READ leave 0 doctors, and how do you fix it?
 
-**Gợi ý đáp án:** Đây là **write skew**; từng transaction đọc một điều kiện trên tập hàng nhưng ghi các hàng khác nhau. Có thể dùng SERIALIZABLE với retry hoặc đồng bộ việc quyết định qua một hàng khóa chung, cộng với thiết kế ràng buộc và kiểm thử nghiệp vụ.
+**Suggested answer:** This is **write skew**; each transaction read a condition over a set of rows yet wrote different rows. You can use SERIALIZABLE with retries or synchronize decisions via a shared lock row, plus constraint design and business testing.
 
-### Bài 4. Báo cáo gồm hai phép tổng hợp
+### Exercise 4. Report with Two Aggregations
 
-Một endpoint thực hiện SELECT COUNT rồi SELECT SUM ở READ COMMITTED, giữa hai câu SQL có đơn hàng mới được commit. Tại sao số lượng và tổng tiền không khớp cùng một thời điểm?
+An endpoint runs SELECT COUNT and then SELECT SUM at READ COMMITTED; between the two SQL statements a new order is committed. Why do the count and total amount not match the same point in time?
 
-**Gợi ý đáp án:** Hai câu lệnh lấy hai snapshot khác nhau. Gộp thành một SELECT hoặc dùng transaction REPEATABLE READ ngắn nếu bắt buộc nhiều SELECT cùng một góc nhìn.
+**Suggested answer:** The two statements took two different snapshots. Combine into one SELECT or use a short REPEATABLE READ transaction if multiple SELECTs must share one view.
 
-### Bài 5. Một truy vấn chỉ đọc nhưng giao dịch mở 30 phút
+### Exercise 5. Read-Only Query Held Open for 30 Minutes
 
-Trong PostgreSQL, dịch vụ giữ một transaction REPEATABLE READ mở rất lâu dù sau SELECT không xử lý thêm SQL. Điều gì có thể bị ảnh hưởng?
+In PostgreSQL, a service leaves a REPEATABLE READ transaction open for a very long time even though no further SQL runs after SELECT. What can be impacted?
 
-**Gợi ý đáp án:** Snapshot cũ có thể làm chậm thu hồi các phiên bản cũ còn cần thiết; connection cũng bị giữ lâu, gây áp lực pool và có thể góp phần tăng bloat. Cần kết thúc transaction sớm và quan sát số liệu thực tế.
+**Suggested answer:** The old snapshot can delay reclamation of needed old versions; the connection also stays checked out, pressuring the pool and potentially contributing to bloat. End transactions early and monitor actual metrics.
 
-### Bài 6. SERIALIZABLE trả về SQLSTATE 40001
+### Exercise 6. SERIALIZABLE Returns SQLSTATE 40001
 
-Ứng dụng nhận lỗi serialization failure sau khi đọc rồi ghi dữ liệu. Có thể chỉ chạy lại UPDATE cuối mà giữ nguyên quyết định cũ không?
+An application receives a serialization failure after reading and writing data. Can it simply re-run the final UPDATE while keeping the old decision?
 
-**Gợi ý đáp án:** Không. Retry toàn bộ transaction, bao gồm đọc điều kiện và ra quyết định mới, với giới hạn số lần thử và bảo vệ idempotency cho tác dụng phụ ngoài DB.
+**Suggested answer:** No. Retry the entire transaction, including reading conditions and making a fresh decision, with bounded attempts and idempotency protection for external non-DB side effects.
 
-## 20. Ghi nhớ khi thiết kế persistence cho Java
+## 20. Takeaways for Designing Java Persistence
 
-**MVCC** cho phép một truy vấn nhìn thấy **phiên bản phù hợp của dữ liệu** thay vì buộc mọi lần đọc phải chờ mọi lần ghi. **Snapshot** là căn cứ để chọn phiên bản được thấy; **isolation level** quyết định snapshot được lấy lại theo từng câu SQL hay duy trì trong một giao dịch và DB phải ngăn những bất thường đồng thời nào. **READ COMMITTED** phù hợp nhiều tác vụ ngắn nhưng không cho góc nhìn ổn định xuyên nhiều SELECT. **REPEATABLE READ** cho snapshot ổn định trong PostgreSQL, nhưng vẫn có thể xảy ra **write skew**. **SERIALIZABLE** bổ sung bảo đảm tương đương lịch tuần tự, đổi lại có thể phải retry.
+**MVCC** lets a query see **an appropriate version of data** instead of forcing every read to wait for every write. **Snapshots** are the basis for choosing visible versions; **isolation levels** govern whether snapshots are re-acquired per SQL statement or maintained across a transaction and which concurrency anomalies the DB must prevent. **READ COMMITTED** suits many short tasks yet does not provide a stable view across multiple SELECTs. **REPEATABLE READ** gives a stable snapshot in PostgreSQL, yet **write skew** can still occur. **SERIALIZABLE** adds serial-schedule equivalence guarantees, in exchange for potential retries.
 
-Khi triển khai thực tế, luôn thiết kế **ranh giới transaction**, **bất biến nghiệp vụ**, **ràng buộc dữ liệu** và **chiến lược xử lý xung đột** cùng nhau. Giữ giao dịch ngắn, kiểm tra số hàng cập nhật, chọn khóa hoặc atomic UPDATE khi cần, và xác minh hành vi trên đúng DBMS, driver cùng transaction manager mà ứng dụng Java sử dụng.
+In real-world implementation, always design **transaction boundaries**, **business invariants**, **data constraints**, and **conflict-handling strategies** together. Keep transactions short, verify updated row counts, choose locks or atomic UPDATEs when needed, and verify behavior on the exact DBMS, driver, and transaction manager your Java application uses.

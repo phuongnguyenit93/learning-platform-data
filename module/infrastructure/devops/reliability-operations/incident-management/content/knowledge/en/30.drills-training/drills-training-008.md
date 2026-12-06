@@ -1,688 +1,688 @@
-# Diễn tập rollback, failover và xác nhận phục hồi
+# Rollback, Failover, and Recovery Verification Drills
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After completing this lesson, learners will be able to:
 
-- Phân biệt rollback, roll-forward, failover, failback, restore và recovery verification.
-- Xác định mục tiêu, phạm vi, giả định, quyền hạn và điều kiện an toàn trước khi diễn tập.
-- Chọn loại diễn tập phù hợp: tabletop, simulation, sandbox, staging, game day hoặc production exercise có kiểm soát.
-- Thiết kế rollback plan cho ứng dụng, cấu hình, feature flag, database schema và infrastructure.
-- Đánh giá compatibility giữa phiên bản hiện tại, phiên bản trước và trạng thái dữ liệu.
-- Thực hiện decision gate trước rollback: target, artifact, operation state, data migration, dependency và blast radius.
-- Phân biệt failover kỹ thuật với việc chuyển quyền sở hữu dữ liệu; kiểm tra fencing, quorum, writer identity và split-brain prevention.
-- Đánh giá recovery point, replication lag, RPO, RTO và business impact trước khi chuyển vùng.
-- Xác minh data integrity, transaction correctness, queue state, idempotency và critical user journeys sau phục hồi.
-- Phân biệt service available, mitigated, recovered, stable và fully restored.
-- Lập kế hoạch failback có điều kiện, approval, data reconciliation và rollback path riêng.
-- Thiết lập stop condition, abort authority, observer evidence, communication và cleanup.
-- Chấm diễn tập theo tiêu chí quan sát được, ghi nhận finding và tạo action có owner, deadline cùng retest.
-- Tránh dùng diễn tập làm lý do chạy thao tác production không được phê duyệt hoặc tạo mất dữ liệu thật.
+- Distinguish rollback, roll-forward, failover, failback, restore, and recovery verification.
+- Define objectives, scope, assumptions, authority, and safety conditions before running a drill.
+- Choose the appropriate drill format: tabletop, simulation, sandbox, staging, game day, or controlled production exercise.
+- Design rollback plans for applications, configurations, feature flags, database schemas, and infrastructure.
+- Evaluate compatibility between current versions, prior versions, and data state.
+- Execute pre-rollback decision gates: target, artifact, operation state, data migration, dependencies, and blast radius.
+- Distinguish technical failover from transferring data ownership; verify fencing, quorum, writer identity, and split-brain prevention.
+- Evaluate recovery point, replication lag, RPO, RTO, and business impact before shifting regions.
+- Verify data integrity, transaction correctness, queue state, idempotency, and critical user journeys post-recovery.
+- Distinguish service available, mitigated, recovered, stable, and fully restored.
+- Plan failbacks with conditions, approvals, data reconciliation, and their own rollback path.
+- Establish stop conditions, abort authority, observer evidence, communication, and cleanup.
+- Score drills using observable criteria, record findings, and create actions with owners, deadlines, and retests.
+- Avoid using drills as an excuse to run unapproved production changes or cause real data loss.
 
-Bài thuộc chương **Diễn tập và đào tạo** của module **DEVOPS_INCIDENT_MANAGEMENT**. Module xây dựng năng lực quản lý sự cố dịch vụ từ **phát hiện, phân cấp mức độ ảnh hưởng và tổ chức Incident Command đến điều tra, giảm thiểu và xác nhận khôi phục**; đồng thời rèn **truyền thông trong tình huống khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó**. Bài này giúp đội incident thực hành ba quyết định quan trọng: quay về trạng thái triển khai trước đó, chuyển workload sang năng lực dự phòng và chứng minh dịch vụ/dữ liệu đã phục hồi theo tiêu chí nghiệp vụ.
+This lesson belongs to the **Drills and Training** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. The module builds service incident management capability from **detection, impact severity classification, and establishing Incident Command through investigation, mitigation, and recovery verification**, while developing **emergency communication, blameless postmortems, runbook improvement, and response drills**. This lesson helps incident teams practice three critical decisions: reverting to a previous deployment state, shifting workloads to standby capacity, and proving the service/data recovered against business criteria.
 
-> **Nguyên tắc:** Rollback, failover và recovery là các quyết định có rủi ro riêng. Diễn tập phải chứng minh precondition, quyền hạn, data safety, blast-radius control, stop condition và recovery evidence. Một thao tác chạy xong hoặc health check xanh không tự động chứng minh dịch vụ đã phục hồi an toàn.
+> **Principle:** Rollback, failover, and recovery carry their own risks. Drills must verify preconditions, authority, data safety, blast-radius controls, stop conditions, and recovery evidence. A completed command or green health check does not automatically prove safe recovery.
 
-## 1. Vì sao phải diễn tập rollback, failover và recovery?
+## 1. Why Drill Rollback, Failover, and Recovery?
 
-Khi incident xảy ra, nhóm thường cần hành động trong điều kiện thiếu thông tin. Runbook có thể đúng về lý thuyết nhưng chưa được thử với topology, quyền truy cập, dữ liệu và dependency hiện tại. Những câu hỏi chỉ lộ ra khi diễn tập:
+During incidents, teams often act under incomplete information. Runbooks may read cleanly in theory without having been tested against current topology, permissions, data, and dependencies. Questions that surface only during drills include:
 
-- Rollback có chọn đúng artifact, config và target không?
-- Deployment controller đang ở trạng thái nào nếu lệnh trước timeout?
-- Schema mới có tương thích với phiên bản ứng dụng cũ không?
-- Có thể rollback dữ liệu hay chỉ rollback application binary?
-- Region dự phòng có đủ capacity, dependency và access không?
-- Source writer đã được fence trước khi promote replica chưa?
-- Recovery point có nằm trong RPO và được Data authority xác nhận không?
-- Queue, retry và background worker có tạo duplicate side effect không?
-- User journey và data invariant có được kiểm tra sau khi service lên lại không?
-- Failback có thể tạo split-brain hoặc ghi đè dữ liệu mới không?
+- Does rollback select the right artifact, config, and target?
+- What state is the deployment controller in if the previous command timed out?
+- Is the new schema compatible with the older application version?
+- Can data be rolled back, or only the application binary?
+- Does the standby region have enough capacity, dependencies, and access?
+- Has the source writer been fenced before promoting a replica?
+- Is the recovery point within RPO and confirmed by Data authority?
+- Do queues, retries, and background workers create duplicate side effects?
+- Are user journeys and data invariants verified after the service comes back up?
+- Could failback trigger split-brain or overwrite newer data?
 
-Diễn tập giúp phát hiện khoảng trống khi còn có thể sửa runbook, tooling, quyền hạn và architecture. Mục tiêu là tạo bằng chứng rằng đội có thể phục hồi có kiểm soát, không phải hoàn thành càng nhiều thao tác càng tốt.
+Drills reveal gaps while runbooks, tooling, permissions, and architecture can still be fixed. The goal is generating evidence of controlled recovery, not executing as many steps as possible.
 
-## 2. Phân biệt các khái niệm phục hồi
+## 2. Distinguishing Recovery Concepts
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Rollback** | Đưa một thành phần/thay đổi về phiên bản hoặc cấu hình trước | Rollback release gây tăng lỗi |
-| **Roll-forward** | Sửa trạng thái hiện tại bằng một thay đổi mới | Deploy hotfix tương thích |
-| **Failover** | Chuyển phục vụ sang instance/zone/region dự phòng | Chuyển traffic sang Region B |
-| **Failback** | Chuyển workload trở lại vị trí hoặc cấu hình ưu tiên sau khi ổn định | Chuyển từ Region B về Region A |
-| **Restore** | Khôi phục dữ liệu/hệ thống từ backup hoặc snapshot | Restore database vào môi trường sạch |
-| **Recovery** | Đưa dịch vụ và dữ liệu về trạng thái đáp ứng tiêu chí đã định | Critical transaction hoạt động đúng |
-| **Reconciliation** | Đối chiếu và xử lý khác biệt dữ liệu/trạng thái | Đối chiếu giao dịch trong khoảng replication lag |
-| **Mitigation** | Giảm impact trong khi nguyên nhân hoặc sửa chữa lâu dài chưa hoàn tất | Tắt feature gây lỗi |
+| **Rollback** | Revert a component/change to a prior version or config | Roll back a release causing elevated errors |
+| **Roll-forward** | Fix the current state with a new change | Deploy a compatible hotfix |
+| **Failover** | Shift serving to a standby instance/zone/region | Shift traffic to Region B |
+| **Failback** | Return workloads to the preferred location or config once stable | Move from Region B back to Region A |
+| **Restore** | Recover data/systems from backups or snapshots | Restore database into a clean environment |
+| **Recovery** | Return service and data to a state meeting defined criteria | Critical transactions operate accurately |
+| **Reconciliation** | Compare and resolve data/state discrepancies | Reconcile transactions during replication lag window |
+| **Mitigation** | Reduce impact while root cause or long-term fix is incomplete | Disable failing feature |
 
-Các từ này không đồng nghĩa. Rollback application không đảm bảo database schema hoặc dữ liệu đã quay lại. Failover không đồng nghĩa restore. Service có thể được mitigated nhưng chưa recovered. Failback là một thay đổi mới cần đánh giá độc lập.
+These terms are not synonyms. Rolling back an application does not ensure the database schema or data reverted. Failover does not equal restore. A service may be mitigated without being recovered. Failback is a brand-new change requiring independent evaluation.
 
-## 3. Bắt đầu từ mục tiêu phục hồi của dịch vụ
+## 3. Starting from Service Recovery Objectives
 
-Trước khi thiết kế diễn tập, xác định:
+Before designing a drill, identify:
 
-- Critical user journeys và business capabilities.
-- Service owner và dependency owners.
-- SLI/SLO liên quan.
-- RTO và RPO đã được phê duyệt.
-- Data classes và yêu cầu integrity/durability.
-- Region, zone, cluster và failure domains.
-- Recovery architecture và control plane dependencies.
-- Quyền quyết định, approval và emergency delegation.
-- Điều kiện tuyên bố mitigated, recovered và stable.
-- Các ngoại lệ hoặc residual risks đã biết.
+- Critical user journeys and business capabilities.
+- Service owner and dependency owners.
+- Relevant SLIs/SLOs.
+- Approved RTO and RPO.
+- Data classes and integrity/durability requirements.
+- Regions, zones, clusters, and failure domains.
+- Recovery architecture and control-plane dependencies.
+- Decision authority, approvals, and emergency delegation.
+- Criteria for declaring mitigated, recovered, and stable.
+- Known exceptions or residual risks.
 
-RTO/RPO phải lấy từ yêu cầu dịch vụ và policy hiện hành. Không tự tạo mục tiêu trong buổi diễn tập để làm cho kết quả trông đạt.
+RTO/RPO must come from service requirements and active policy. Never invent targets inside a drill to make results look passing.
 
-### 3.1. RTO và RPO
+### 3.1. RTO and RPO
 
-- **RTO (Recovery Time Objective):** khoảng thời gian mục tiêu để khôi phục dịch vụ hoặc capability theo định nghĩa.
-- **RPO (Recovery Point Objective):** mức dữ liệu có thể bị mất hoặc phải tái tạo, thường biểu diễn bằng khoảng thời gian hoặc recovery point.
-- **Actual recovery time:** thời gian thực tế tới khi tiêu chí recovery được xác minh.
-- **Actual recovery point:** trạng thái dữ liệu thực tế được khôi phục, có evidence.
+- **RTO (Recovery Time Objective):** target duration to restore a defined service or capability.
+- **RPO (Recovery Point Objective):** acceptable data loss or reconstruction window, typically expressed as a time interval or recovery point.
+- **Actual recovery time:** observed duration until recovery criteria are verified.
+- **Actual recovery point:** actual recovered data state, backed by evidence.
 
-RTO/RPO cần gắn với một service/capability và cách đo cụ thể. Một API có thể trả lời trong RTO nhưng transaction reconciliation vẫn chưa hoàn tất.
+RTO/RPO must map to a concrete service/capability and measurement method. An API may respond within RTO while transaction reconciliation remains incomplete.
 
-## 4. Chọn hình thức diễn tập theo điều cần chứng minh
+## 4. Choosing Drill Format by Claim to Verify
 
-| Hình thức | Phù hợp để kiểm chứng | Giới hạn |
+| Format | Suited to Verify | Limitations |
 | --- | --- | --- |
-| **Tabletop** | Quyết định, role clarity, approval, communication | Không chứng minh thao tác kỹ thuật |
-| **Facilitated simulation** | Phối hợp nhiều workstream theo inject | Công cụ và consequence có thể giả lập |
-| **Sandbox drill** | Runbook, command, restore và validation trong môi trường cô lập | Có thể khác production topology |
-| **Staging exercise** | Integration, deployment, failover path trước production | Dữ liệu/tải có thể không đại diện |
-| **Game day** | Con người và hệ thống phối hợp trong phạm vi kiểm soát | Cần governance, stop condition và observer |
-| **Production exercise** | Một resilience claim trong production có kiểm soát | Rủi ro cao, chỉ thực hiện theo approval/experiment policy |
+| **Tabletop** | Decisions, role clarity, approvals, communication | Does not prove technical commands |
+| **Facilitated simulation** | Cross-workstream coordination via injects | Tools and consequences may be simulated |
+| **Sandbox drill** | Runbooks, commands, restores, and validation in isolation | May differ from production topology |
+| **Staging exercise** | Integrations, deployments, failover paths pre-production | Data/load may not be representative |
+| **Game day** | People and systems coordinating within controlled scope | Requires governance, stop conditions, observers |
+| **Production exercise** | Specific resilience claim in controlled production | High risk; run only under approval/experiment policy |
 
-Nếu mục tiêu là kiểm tra quyền quyết định, tabletop có thể đủ. Nếu mục tiêu là chứng minh restore database đạt RTO/RPO, cần technical restore drill trong môi trường phù hợp. Chọn loại evidence tương ứng với claim.
+If the goal is testing decision rights, a tabletop may suffice. If the goal is proving a database restore meets RTO/RPO, run a technical restore drill in an appropriate environment. Match evidence type to the claim.
 
-## 5. Phân loại rollback theo loại thay đổi
+## 5. Classifying Rollback by Change Layer
 
-Rollback có thể liên quan nhiều lớp:
+Rollback can span multiple layers:
 
 - Application binary/container image.
-- Configuration hoặc feature flag.
+- Configuration or feature flags.
 - Infrastructure-as-code.
 - Database schema.
-- Data migration/backfill.
-- Queue consumer/producer contract.
-- Identity, certificate hoặc secret rotation.
-- Network route, DNS hoặc traffic policy.
-- Platform/controller version.
+- Data migrations/backfills.
+- Queue consumer/producer contracts.
+- Identity, certificate, or secret rotations.
+- Network routes, DNS, or traffic policies.
+- Platform/controller versions.
 
-Không giả định tất cả lớp đều có thể quay về trạng thái trước. Trước khi diễn tập, ghi rõ rollback target, version, compatibility và data consequences.
+Do not assume every layer can revert to a prior state. Before the drill, document rollback targets, versions, compatibility, and data consequences.
 
-## 6. Rollback ứng dụng và artifact provenance
+## 6. Application Rollback and Artifact Provenance
 
-Một rollback an toàn cần biết chính xác artifact nào được xem là known-good:
+Safe rollback requires knowing precisely which artifact is known-good:
 
-- Build ID và immutable digest.
+- Build ID and immutable digest.
 - Source revision.
 - Dependency/library versions.
 - Runtime/base image.
-- Config và feature flag state.
+- Config and feature flag state.
 - Deployment manifest.
-- Signing/provenance result.
-- Region/environment đã từng chạy thành công.
+- Signing/provenance results.
+- Regions/environments where it previously ran cleanly.
 - Known incompatibilities.
-- Rollback owner và approval.
+- Rollback owner and approval.
 
-Không dùng tag có thể bị ghi đè làm bằng chứng duy nhất về artifact. Trong drill, xác minh digest và target trước khi thực hiện. Nếu artifact trước không còn được lưu hoặc không tương thích với trạng thái hiện tại, rollback có thể không phải lựa chọn an toàn.
+Do not rely on mutable tags as sole artifact proof. In drills, verify digest and target before acting. If the prior artifact is no longer retained or is incompatible with current state, rollback may be unsafe.
 
-## 7. Rollback cấu hình và feature flag
+## 7. Configuration and Feature Flag Rollback
 
-Config rollback thường nhanh nhưng có thể ảnh hưởng nhiều service dùng chung.
+Config rollbacks are often fast, yet can affect multiple services sharing configuration.
 
-Kiểm tra:
+Check:
 
-- Config version trước đó có tồn tại không?
-- Scope là một service, tenant, region hay global?
-- Config có secret hoặc endpoint đã hết hiệu lực không?
-- Có schema/config compatibility giữa binary hiện tại và config cũ không?
-- Feature flag có server/client cache không?
-- Thay đổi có propagation delay không?
-- Có thể rollback từng cohort không?
-- Có metric xác nhận flag state và user outcome không?
+- Does the prior config version still exist?
+- Is scope a single service, tenant, region, or global?
+- Does the old config reference expired secrets or endpoints?
+- Are current binaries compatible with old config schemas?
+- Do feature flags use server/client caches?
+- Is there propagation delay?
+- Can rollback target one cohort at a time?
+- Do metrics confirm flag state and user outcome?
 
-Feature flag OFF không luôn có nghĩa chức năng đã dừng. Background job, cached assignment hoặc request đang chạy có thể tiếp tục. Drill cần xác minh trạng thái runtime và side effect.
+Turning a feature flag OFF does not always halt activity immediately. Background jobs, cached assignments, or in-flight requests may persist. Drills must verify runtime state and side effects.
 
-## 8. Database migration: rollback không đơn giản là chạy migration ngược
+## 8. Database Migrations: Rollback Is Not Simply Running Down-Migrations
 
-Database migration là một trong những nguồn rủi ro lớn nhất của rollback.
+Database migrations are among the highest-risk sources in rollbacks.
 
-Các dạng thay đổi:
+Change types:
 
-- Additive schema: thêm bảng/cột/index.
-- Destructive schema: xóa/đổi tên cột hoặc constraint.
-- Data transformation/backfill.
-- Change về encoding, precision hoặc semantics.
-- Index/partition migration.
-- Producer/consumer contract change.
+- Additive schema: adding tables/columns/indexes.
+- Destructive schema: dropping/renaming columns or constraints.
+- Data transformations/backfills.
+- Changes in encoding, precision, or semantics.
+- Index/partition migrations.
+- Producer/consumer contract changes.
 
-Một migration có thể không đảo ngược được nếu dữ liệu mới đã được ghi hoặc thông tin cũ bị loại bỏ. Trước drill cần xác định:
+A migration may be irreversible once new data is written or old data is dropped. Before drilling, verify:
 
-- Binary cũ có chạy với schema mới không?
-- Binary mới có chạy với schema cũ không?
-- Migration có destructive không?
-- Có backup/restore point đã test không?
-- Có dual-read/dual-write hoặc compatibility window?
-- Có reconciliation hoặc forward-fix plan?
-- Ai là Data authority?
+- Does the old binary run against the new schema?
+- Does the new binary run against the old schema?
+- Is the migration destructive?
+- Is there a tested backup/restore point?
+- Are dual-reads/dual-writes or compatibility windows in place?
+- Is there a reconciliation or forward-fix plan?
+- Who is the Data authority?
 
-### 8.1. Expand-contract pattern
+### 8.1. Expand-Contract Pattern
 
-Một cách giảm rủi ro là chia migration thành nhiều bước:
+One way to reduce risk is splitting migrations into phases:
 
-1. **Expand:** thêm cấu trúc mới nhưng vẫn tương thích phiên bản cũ.
-2. Deploy application có thể đọc/ghi theo compatibility strategy.
-3. Backfill và xác minh dữ liệu.
-4. Chuyển traffic/consumer sang schema mới.
-5. Theo dõi trong một compatibility window.
-6. **Contract:** chỉ loại bỏ cấu trúc cũ sau khi xác nhận không còn consumer phụ thuộc.
+1. **Expand:** add new structures while remaining compatible with old versions.
+2. Deploy applications reading/writing via compatibility strategy.
+3. Backfill and verify data.
+4. Shift traffic/consumers to the new schema.
+5. Monitor over a compatibility window.
+6. **Contract:** drop old structures only after confirming zero remaining consumers.
 
-Trong giai đoạn compatibility, rollback ứng dụng có thể dễ hơn vì schema cũ vẫn tồn tại. Không chạy contract trước khi rollback window và dependency được đánh giá.
+During the compatibility window, application rollback is safer because the old schema remains intact. Never run contract before rollback windows and dependencies are evaluated.
 
-## 9. Rollback hay roll-forward?
+## 9. Rollback or Roll-Forward?
 
-Không có lựa chọn đúng cho mọi incident.
+Neither choice fits every incident.
 
-| Tiêu chí | Rollback | Roll-forward |
+| Criterion | Rollback | Roll-Forward |
 | --- | --- | --- |
-| Known-good state | Cần artifact/config trước đã biết tốt | Cần hotfix hoặc thay đổi mới |
-| Data/schema | Có thể không tương thích với dữ liệu mới | Có thể sửa tương thích hiện tại |
-| Tốc độ | Nhanh nếu đường rollback đã được kiểm chứng | Phụ thuộc build/test/deploy |
-| Rủi ro | Reintroduce bug cũ hoặc phá compatibility | Thêm thay đổi trong trạng thái bất định |
-| Reversibility | Phụ thuộc migration và state | Cần kế hoạch rollback cho hotfix |
-| Phù hợp | Regression rõ, rollback path an toàn | Schema/data không thể quay lại hoặc fix nhỏ đã rõ |
+| Known-good state | Requires verified prior artifact/config | Requires hotfix or new change |
+| Data/schema | May be incompatible with newly written data | Can repair current compatible state |
+| Speed | Fast if rollback path is tested | Depends on build/test/deploy |
+| Risk | Reintroduces old bugs or breaks compatibility | Adds changes amid uncertainty |
+| Reversibility | Depends on migrations and state | Needs rollback plan for hotfix |
+| Best fit | Clear regression, safe rollback path | Irreversible schema/data or clear small fix |
 
-Decision record cần ghi evidence, options, risk, authority, operator, stop condition và verification. Không rollback chỉ vì “phiên bản trước luôn an toàn”.
+Decision records must capture evidence, options, risks, authority, operator, stop conditions, and verification. Never roll back solely assuming "the prior version is always safe."
 
-## 10. Preflight gate trước rollback
+## 10. Pre-Rollback Preflight Gate
 
-Trước khi chạy rollback, xác minh:
+Before executing rollback, verify:
 
-1. Incident và service scope đúng.
-2. Environment, cluster, region và tenant target chính xác.
-3. Deployment operation trước đó đã kết thúc hoặc được xác định trạng thái.
-4. Artifact/config target là immutable và đã xác minh.
-5. Schema/data compatibility đã được đánh giá.
-6. Dependency và version compatibility phù hợp.
-7. Blast radius và traffic scope rõ.
-8. Approval/authority đã có.
-9. Operator và observer được chỉ định.
-10. Stop condition và rollback-of-rollback/forward recovery path rõ.
-11. Monitoring và business verification sẵn sàng.
-12. Communication và decision log được cập nhật.
+1. Incident and service scope are correct.
+2. Target environment, cluster, region, and tenant are exact.
+3. Previous deployment operation has finished or its state is determined.
+4. Target artifact/config is immutable and verified.
+5. Schema/data compatibility assessed.
+6. Dependency and version compatibility confirmed.
+7. Blast radius and traffic scope clear.
+8. Approval/authority obtained.
+9. Operator and observer assigned.
+10. Stop conditions and rollback-of-rollback/forward-recovery path clear.
+11. Monitoring and business verification ready.
+12. Communication and decision log updated.
 
-Nếu operation state UNKNOWN, không khởi chạy thao tác đối nghịch một cách mù quáng. Xác minh operation ID/runtime state qua nguồn được phê duyệt hoặc dừng và escalate.
+If operation state is UNKNOWN, do not blindly trigger an opposing operation. Query operation ID/runtime state via approved sources, or stop and escalate.
 
-## 11. Thực hiện rollback có kiểm soát
+## 11. Executing Controlled Rollback
 
-Một trình tự tổng quát:
+A general sequence:
 
-- IC xác nhận decision và scope.
-- Technical lead xác nhận phương án và precondition.
-- Change authority phê duyệt theo policy.
-- Operator xác nhận target/environment và artifact.
-- Observer ghi trạng thái trước thay đổi.
-- Thực hiện theo từng bước có thể quan sát.
-- Kiểm tra output và operation state sau mỗi bước.
-- Theo dõi SLI, error rate, latency, queue và data signals.
-- Dừng khi stop condition xuất hiện.
-- Xác minh critical user journeys và residual risks.
-- Ghi outcome và handover.
+- IC confirms decision and scope.
+- Technical lead confirms approach and preconditions.
+- Change authority approves per policy.
+- Operator verifies target/environment and artifact.
+- Observer records pre-change state.
+- Execute in observable steps.
+- Inspect outputs and operation state after each step.
+- Watch SLIs, error rates, latency, queues, and data signals.
+- Halt if a stop condition triggers.
+- Verify critical user journeys and residual risks.
+- Record outcome and hand over.
 
-Không gộp nhiều thao tác không thể đảo ngược thành một lệnh lớn nếu không có lý do và guardrail rõ. Với rollout nhiều region/cohort, có thể dùng staged rollback khi policy và kiến trúc cho phép.
+Do not bundle multiple irreversible operations into one big command without clear justification and guardrails. For multi-region/cohort rollouts, use staged rollback where policy and architecture permit.
 
-## 12. Rollback operation timeout và trạng thái không rõ
+## 12. Rollback Operation Timeouts and Unknown States
 
-Một lệnh rollback timeout không chứng minh thao tác thất bại. Controller có thể tiếp tục chạy sau khi client mất kết nối.
+A timed-out rollback command does not prove the operation failed. The controller may keep executing after the client disconnects.
 
-Trong drill, kiểm tra:
+In drills, check:
 
-- Có operation ID không?
-- Có cách query trạng thái từ control plane độc lập?
-- Có trạng thái Pending/Running/Completed/Failed/Unknown?
-- Retry có tạo operation thứ hai không?
-- Có lock/idempotency không?
-- Người vận hành có thể xác minh target và revision hiện tại?
-- Runbook có hướng dẫn khi control plane không phản hồi?
+- Is there an operation ID?
+- Can state be queried from an independent control plane?
+- Are Pending/Running/Completed/Failed/Unknown states exposed?
+- Would retrying spawn a duplicate operation?
+- Are locks/idempotency enforced?
+- Can operators verify the current active target and revision?
+- Does the runbook cover control-plane unresponsiveness?
 
-Nếu trạng thái không rõ, tránh retry mù. Thu thập evidence read-only, time-box kiểm tra và escalte owner. Đây là một năng lực quan trọng cần được chấm trong diễn tập.
+When state is unknown, avoid blind retries. Gather read-only evidence, time-box checks, and escalate to the owner. This is an essential capability to score in drills.
 
-## 13. Failover là thay đổi ownership và traffic
+## 13. Failover Transfers Ownership and Traffic
 
-Failover có thể chuyển một hoặc nhiều thành phần:
+Failover may shift one or more layers:
 
 - User traffic.
-- Application workload.
+- Application workloads.
 - Database writer/leader.
 - Queue consumer ownership.
-- Object storage endpoint.
+- Object storage endpoints.
 - DNS/service discovery.
 - Control-plane authority.
-- Identity/KMS dependency.
+- Identity/KMS dependencies.
 
-Chuyển traffic không tự động chuyển data ownership. Một region có health check xanh chưa chắc đủ điều kiện nhận write. Failover plan cần mô tả thứ tự và gate cho từng lớp.
+Shifting traffic does not automatically shift data ownership. A region with green health checks is not necessarily eligible for writes. Failover plans must specify ordering and gates per layer.
 
-## 14. Fencing và ngăn split-brain
+## 14. Fencing and Preventing Split-Brain
 
-Trước khi promote một writer mới, phải ngăn writer cũ tiếp tục ghi. Đây là fencing.
+Before promoting a new writer, prevent the old writer from continuing writes. This is fencing.
 
-Các cơ chế có thể gồm:
+Mechanisms include:
 
-- Lease/epoch/term tăng đơn điệu.
+- Monotonically increasing leases/epochs/terms.
 - Quorum-based leader election.
-- Storage-level fencing token.
-- Network isolation được xác minh.
-- Credential/permission revoke cho writer cũ.
-- Control-plane state và audit evidence.
-- Provider-supported fencing mechanism.
+- Storage-level fencing tokens.
+- Verified network isolation.
+- Revoking credentials/permissions on the old writer.
+- Control-plane state and audit evidence.
+- Provider-supported fencing mechanisms.
 
-DNS change hoặc tắt health check không phải bằng chứng fencing. Nếu source region không thể quan sát, cần cơ chế độc lập chứng minh source không còn quyền ghi. Không promote writer mới khi ownership còn mơ hồ, trừ khi một emergency policy cụ thể đã được authority phê duyệt và risk được chấp nhận.
+DNS changes or disabling health checks are not proof of fencing. If the source region is unobservable, use an independent mechanism proving the source cannot write. Never promote a new writer while ownership is ambiguous unless an explicit emergency policy was approved by authority with formal risk acceptance.
 
-### 14.1. Split-brain
+### 14.1. Split-Brain
 
-Split-brain xảy ra khi nhiều node/region cùng tin mình là writer hoặc leader. Hậu quả có thể là conflicting writes, lost updates, duplicate transactions và reconciliation phức tạp. Drill phải kiểm tra cả prevention lẫn detection, không chỉ thời gian chuyển traffic.
+Split-brain occurs when multiple nodes/regions simultaneously believe they are the writer or leader, risking conflicting writes, lost updates, duplicate transactions, and complex reconciliation. Drills must test both prevention and detection, not merely traffic-shift speed.
 
-## 15. Đánh giá replica và recovery point
+## 15. Evaluating Replicas and Recovery Points
 
-Trước promotion, xác minh:
+Before promotion, verify:
 
 - Replication mode: synchronous/asynchronous.
-- Replication lag và freshness.
+- Replication lag and metric freshness.
 - Last committed position/LSN/offset.
 - Last durable transaction.
 - Source writer state.
 - Replica replay state.
 - Data consistency/consensus state.
-- Recovery point được Data authority xác nhận.
+- Recovery point confirmed by Data authority.
 - RPO exposure.
-- Queue/message offset và consumer state.
-- Backup alternative nếu replica không đủ.
+- Queue/message offsets and consumer state.
+- Backup alternatives if replicas are insufficient.
 
-Metric lag có thể stale hoặc không đại diện commit đã được xác nhận. Ghi nguồn, timestamp, uncertainty và phạm vi dữ liệu. Không biến estimate thành fact.
+Lag metrics can be stale or fail to reflect committed durability. Record source, timestamp, uncertainty, and data scope. Never turn estimates into facts.
 
-## 16. Failover preflight gate
+## 16. Failover Preflight Gate
 
-Một checklist tổng quát:
+General checklist:
 
-- [ ] Target region/zone đã được xác định và nằm trong scope.
-- [ ] Target capacity và quota đủ cho workload dự kiến.
-- [ ] Network, DNS, identity, KMS và secrets sẵn sàng.
-- [ ] Data replication/recovery point được xác minh.
-- [ ] Source writer/consumer đã được fence.
-- [ ] Data authority và business authority đã phản hồi khi policy yêu cầu.
-- [ ] Change/DR approval hợp lệ.
-- [ ] Traffic shift plan có step, percentage/cohort và stop condition.
-- [ ] Queue/retry/idempotency behavior được hiểu.
-- [ ] Monitoring, synthetic và business test sẵn sàng.
-- [ ] Rollback/failback path và residual risk rõ.
-- [ ] Stakeholder communication được chuẩn bị.
+- [ ] Target region/zone identified and within scope.
+- [ ] Target capacity and quotas cover projected load.
+- [ ] Network, DNS, identity, KMS, and secrets ready.
+- [ ] Data replication/recovery point verified.
+- [ ] Source writer/consumer fenced.
+- [ ] Data authority and business authority engaged where required by policy.
+- [ ] Change/DR approvals valid.
+- [ ] Traffic shift plan includes steps, percentages/cohorts, and stop conditions.
+- [ ] Queue/retry/idempotency behavior understood.
+- [ ] Monitoring, synthetics, and business tests ready.
+- [ ] Rollback/failback paths and residual risks clear.
+- [ ] Stakeholder communication prepared.
 
-Nếu target region khỏe nhưng capacity chưa đủ, có thể chọn degraded mode hoặc traffic shift theo từng cohort nếu policy cho phép. Không chuyển 100% traffic chỉ vì health endpoint thành công.
+If the target region is healthy but lacks capacity, choose a degraded mode or cohort-based traffic shift if policy allows. Never shift 100% of traffic merely because a health endpoint passes.
 
-## 17. Thực hiện failover theo giai đoạn
+## 17. Executing Phased Failover
 
-Tùy kiến trúc, trình tự có thể gồm:
+Depending on architecture, sequence may include:
 
-1. Xác nhận incident scope và decision authority.
-2. Freeze thay đổi không liên quan.
-3. Fence source writer/consumer.
-4. Xác nhận recovery point và promotion approval.
-5. Promote target hoặc kích hoạt standby.
-6. Xác minh dependency, secrets, certificates và service discovery.
-7. Chuyển traffic theo kế hoạch.
-8. Chạy synthetic và business transaction test.
-9. Theo dõi SLI, capacity, error rate và data integrity.
-10. Mở rộng traffic khi gate đạt.
-11. Ghi residual risk, degraded feature và review time.
-12. Handover với owner và decision log.
+1. Confirm incident scope and decision authority.
+2. Freeze unrelated changes.
+3. Fence source writer/consumers.
+4. Confirm recovery point and promotion approval.
+5. Promote target or activate standby.
+6. Verify dependencies, secrets, certificates, and service discovery.
+7. Shift traffic as planned.
+8. Run synthetic and business transaction tests.
+9. Monitor SLIs, capacity, error rates, and data integrity.
+10. Expand traffic when gates pass.
+11. Log residual risks, degraded features, and review times.
+12. Hand over with owners and decision log.
 
-Thứ tự cụ thể phụ thuộc hệ thống. Một số kiến trúc cần promote data trước khi app nhận traffic; một số cần giữ app read-only cho tới khi data gate đạt. Runbook phải phản ánh topology thật.
+Exact ordering depends on the system. Some architectures promote data before routing app traffic; others hold apps read-only until data gates pass. Runbooks must reflect real topology.
 
-## 18. Traffic shifting và blast-radius control
+## 18. Traffic Shifting and Blast-Radius Control
 
-Các chiến lược thường gặp:
+Common strategies:
 
-- DNS weight/record change.
-- Global load balancer.
+- DNS weight/record updates.
+- Global load balancers.
 - Service mesh routing.
-- Regional gateway.
+- Regional gateways.
 - Tenant/cohort routing.
-- Feature flag hoặc application-level routing.
-- Queue consumer ownership change.
+- Feature flags or application-level routing.
+- Queue consumer ownership shifts.
 
-Mỗi chiến lược có propagation delay, cache, connection draining và sticky session behavior khác nhau. Drill cần đo:
+Each strategy has distinct propagation delays, caching, connection draining, and sticky-session behaviors. Drills should measure:
 
-- Thời gian propagation.
-- Tỷ lệ request tới target.
-- Request còn ở source.
+- Propagation time.
+- Traffic percentage reaching target.
+- Residual traffic still hitting source.
 - Session/connection behavior.
-- Capacity và saturation.
-- Error ratio theo cohort.
+- Capacity and saturation.
+- Error ratio by cohort.
 - Duplicate/retry side effects.
 
-Có thể tăng traffic theo từng bước khi policy cho phép. Mỗi bước cần metric gate và stop condition; không tiếp tục chỉ vì bước trước không báo lỗi ngay.
+Ramp traffic incrementally where policy permits. Each step needs metric gates and stop conditions; never advance merely because the previous step did not fail immediately.
 
-## 19. Kiểm tra capacity và dependency tại target
+## 19. Verifying Target Capacity and Dependencies
 
-Target có thể hoạt động tốt khi standby nhưng thất bại khi nhận tải thật.
+A target may look fine while idle yet fail under real traffic.
 
-Xác minh:
+Verify:
 
 - Compute/memory headroom.
-- Database connection và storage IOPS.
+- Database connections and storage IOPS.
 - Queue throughput.
 - Network egress/ingress.
-- Provider quota và rate limit.
+- Provider quotas and rate limits.
 - KMS/identity/DNS.
-- Certificate và secret availability.
+- Certificate and secret availability.
 - Observability/paging.
-- External dependency allowlist.
-- Autoscaling behavior và warm-up time.
+- External dependency allowlists.
+- Autoscaling behavior and warm-up time.
 
-Capacity model cần tính workload peak, retry amplification và background processing sau failover. Đừng chỉ so số instance.
+Capacity models must account for peak load, retry amplification, and post-failover background catch-up—never just instance counts.
 
-## 20. Recovery verification: health không đồng nghĩa phục hồi
+## 20. Recovery Verification: Health Does Not Equal Recovery
 
-Có thể phân biệt các trạng thái:
+Distinguish these states:
 
-- **Reachable:** endpoint có thể kết nối.
-- **Healthy:** health check kỹ thuật đạt.
-- **Mitigated:** impact đã giảm theo tiêu chí tạm thời.
-- **Recovered:** critical user/data criteria đã đạt.
-- **Stable:** đạt liên tục trong stability window.
-- **Fully restored:** chức năng, redundancy, monitoring và operational readiness trở lại trạng thái mong đợi.
+- **Reachable:** endpoint accepts connections.
+- **Healthy:** technical health checks pass.
+- **Mitigated:** impact reduced per temporary criteria.
+- **Recovered:** critical user/data criteria met.
+- **Stable:** maintained continuously over a stability window.
+- **Fully restored:** functionality, redundancy, monitoring, and operational readiness returned to expected levels.
 
-Một service có thể reachable nhưng không xử lý transaction. Có thể healthy nhưng backlog chưa được drain. Có thể recovered ở một region nhưng redundancy chưa phục hồi.
+A service can be reachable without processing transactions, healthy while backlogs sit undrained, or recovered in one region while redundancy remains lost.
 
-## 21. Bộ tiêu chí xác nhận phục hồi
+## 21. Recovery Verification Criteria Set
 
-Tùy service, xác minh nhiều lớp:
+Verify across multiple layers depending on the service:
 
-| Lớp | Câu hỏi | Evidence |
+| Layer | Question | Evidence |
 | --- | --- | --- |
-| Availability | User có truy cập được không? | Synthetic, real-user SLI |
-| Latency | Response có nằm trong ngưỡng? | p95/p99, transaction duration |
-| Correctness | Kết quả có đúng? | Business invariant, reconciliation |
-| Data integrity | Có mất/duplicate/corruption? | Checksums, row counts, ledger |
-| Freshness | Dữ liệu có đủ mới? | Replication/queue lag |
-| Capacity | Có chịu được traffic? | Saturation, headroom, load |
-| Dependency | External/shared services có khỏe? | Dependency health and error |
-| Queue/workflow | Backlog có được xử lý đúng? | Age, retry, dead-letter |
-| Security | Identity/access controls còn đúng? | Auth tests, audit, key status |
-| Observability | Alert/dashboard/paging hoạt động? | Synthetic alert/ACK |
-| Operations | Runbook/owner/backup path sẵn sàng? | Readiness checklist |
+| Availability | Can users access it? | Synthetics, real-user SLIs |
+| Latency | Are responses within thresholds? | p95/p99, transaction duration |
+| Correctness | Are outcomes accurate? | Business invariants, reconciliation |
+| Data integrity | Any loss/duplicates/corruption? | Checksums, row counts, ledger |
+| Freshness | Is data sufficiently current? | Replication/queue lag |
+| Capacity | Can it handle traffic? | Saturation, headroom, load |
+| Dependencies | Are external/shared services healthy? | Dependency health and errors |
+| Queues/workflows | Is backlog draining properly? | Age, retries, dead-letter |
+| Security | Are identity/access controls intact? | Auth tests, audits, key status |
+| Observability | Do alerts/dashboards/paging work? | Synthetic alerts/ACKs |
+| Operations | Are runbooks/owners/backups ready? | Readiness checklist |
 
-Không bắt buộc mọi chỉ số phải hoàn hảo trước khi tuyên bố recovered; tiêu chí phải được định nghĩa trước theo business criticality và policy. Residual degraded capability phải được công bố.
+Every metric does not need to be spotless before declaring recovered; thresholds must be predefined by business criticality and policy. Any remaining degraded capabilities must be disclosed.
 
-## 22. Xác minh data integrity
+## 22. Verifying Data Integrity
 
-Các kiểm tra có thể gồm:
+Checks may include:
 
-- Row/object counts trong phạm vi phù hợp.
-- Checksums hoặc hash trên snapshot/object.
+- Scoped row/object counts.
+- Checksums or hashes on snapshots/objects.
 - Referential integrity.
-- Uniqueness và idempotency constraints.
+- Uniqueness and idempotency constraints.
 - Ledger/accounting invariants.
 - Transaction state reconciliation.
 - Sequence/offset continuity.
 - Duplicate detection.
 - Missing event detection.
 - Read-after-write behavior.
-- Business-level sample transaction.
+- Business-level sample transactions.
 
-Chọn kiểm tra theo data model và risk. Một row count giống nhau không chứng minh nội dung đúng. Một checksum toàn bộ có thể tốn tài nguyên; dùng validation có scope hoặc partition nếu phù hợp và được Data owner phê duyệt.
+Choose checks matching the data model and risk. Matching row counts do not guarantee matching contents. Full checksums may be expensive; use scoped or partitioned validation when appropriate and approved by the Data owner.
 
-## 23. Queue, retry và background jobs sau recovery
+## 23. Queues, Retries, and Background Jobs Post-Recovery
 
-Sau rollback/failover, queue có thể chứa backlog, retry hoặc message được xử lý một phần.
+After rollback/failover, queues may hold backlogs, retries, or partially processed messages.
 
-Kiểm tra:
+Check:
 
-- Consumer ownership và fencing.
-- Message offset/visibility timeout.
-- At-least-once delivery và duplicate handling.
-- Idempotency key.
-- Dead-letter queue.
-- Retry storm và backoff.
+- Consumer ownership and fencing.
+- Message offsets/visibility timeouts.
+- At-least-once delivery and duplicate handling.
+- Idempotency keys.
+- Dead-letter queues.
+- Retry storms and backoff.
 - Ordering guarantees.
 - Delayed/scheduled jobs.
-- Side effect tới external provider.
-- Reconciliation và replay approval.
+- Side effects on external providers.
+- Reconciliation and replay approvals.
 
-Không replay toàn bộ queue chỉ vì consumer đã lên. Xác minh message state và business side effects trước. Một message ACK có thể không đồng nghĩa transaction nghiệp vụ đã hoàn tất.
+Do not replay an entire queue just because consumers are back up. Check message states and business side effects first. A message ACK does not guarantee the business transaction finished.
 
-## 24. Xác minh critical user journeys
+## 24. Verifying Critical User Journeys
 
-Dùng synthetic hoặc test transaction được kiểm soát để kiểm tra:
+Use controlled synthetics or test transactions to check:
 
-- Đăng nhập và authorization.
-- Tạo/đọc/cập nhật giao dịch.
-- Payment/order state.
+- Login and authorization.
+- Creating/reading/updating transactions.
+- Payment/order states.
 - Search/read freshness.
-- File upload/download.
+- File uploads/downloads.
 - Workflow completion.
-- Notification hoặc callback.
+- Notifications or callbacks.
 - Tenant/region routing.
-- Error handling và idempotency.
+- Error handling and idempotency.
 
-Test phải phân biệt dữ liệu giả với dữ liệu thật và không tạo charge, email hoặc side effect thật ngoài scope. Nếu cần test production, dùng test account/transaction được phê duyệt và cleanup plan.
+Tests must separate synthetic data from real data and avoid real charges, emails, or out-of-scope side effects. If production testing is required, use approved test accounts/transactions with a cleanup plan.
 
-## 25. Stability window
+## 25. Stability Window
 
-Một lần test thành công chưa đủ chứng minh ổn định. Định nghĩa stability window dựa trên:
+One successful check does not prove stability. Define the stability window based on:
 
-- Tần suất traffic và batch cycle.
-- Thời gian autoscaling/warm-up.
+- Traffic frequency and batch cycles.
+- Autoscaling/warm-up duration.
 - Queue drain time.
 - Replication catch-up.
 - Cache warm-up.
 - Dependency recovery.
-- SLO measurement window.
-- Critical business cycle.
+- SLO measurement windows.
+- Critical business cycles.
 
-Trong window, theo dõi SLI, error rate, latency, saturation, data consistency và alert. Nếu một điều kiện gate suy giảm, dừng mở rộng traffic hoặc xem xét mitigation. Không chọn window tùy ý chỉ để đóng incident nhanh.
+During the window, monitor SLIs, error rates, latency, saturation, data consistency, and alerts. If a gate metric degrades, pause traffic expansion or review mitigation. Never pick an arbitrary short window just to close an incident faster.
 
-## 26. Failback là một change riêng
+## 26. Failback Is a Separate Change
 
-Khi region nguồn phục hồi, không tự động chuyển workload về. Trước failback cần:
+When the source region recovers, do not automatically shift workloads back. Before failback:
 
-- Xác nhận source đã ổn định và không còn failure condition.
-- Xác định data divergence giữa source và active target.
-- Chọn authoritative writer.
+- Confirm source is stable and the failure condition is resolved.
+- Determine data divergence between source and active target.
+- Designate the authoritative writer.
 - Reconcile transaction/queue/object changes.
-- Xác minh replication direction và lag.
-- Fence writer không hoạt động.
-- Đánh giá capacity và dependency.
-- Có maintenance/traffic plan và approval.
-- Chuẩn bị stop condition, rollback path và communication.
-- Xác nhận recovery criteria sau failback.
+- Verify replication direction and lag.
+- Fence inactive writers.
+- Assess capacity and dependencies.
+- Establish maintenance/traffic plan and approvals.
+- Prepare stop conditions, rollback path, and communication.
+- Confirm post-failback recovery criteria.
 
-Failback có thể phức tạp hơn failover vì cần hợp nhất dữ liệu và thay đổi ownership lần nữa. Một service có thể tiếp tục chạy ổn định ở target trong khi source được sửa; không có nghĩa phải failback ngay.
+Failback can be harder than failover because it requires merging data and switching ownership again. A service running stably on the target while the source is repaired does not mean failback must happen immediately.
 
-## 27. Failback preflight và validation
+## 27. Failback Preflight and Validation
 
-| Gate | Câu hỏi | Bằng chứng |
+| Gate | Question | Evidence |
 | --- | --- | --- |
-| Source health | Region cũ có ổn định qua window? | SLI, dependency, capacity |
-| Data sync | Dữ liệu đã đồng bộ và reconcile? | Replication position, invariants |
-| Writer ownership | Chỉ một writer có quyền? | Fencing/epoch evidence |
-| Traffic plan | Có thể chuyển theo từng bước? | Routing plan, rollback |
-| Capacity | Source chịu được workload? | Load/headroom |
-| Approval | Authority và change approval đầy đủ? | Decision/change record |
-| Validation | User journey/data đạt sau chuyển? | Synthetic/business tests |
-| Residual risk | Điều gì còn chưa phục hồi? | Risk/decision log |
+| Source health | Has old region stayed stable over a window? | SLIs, dependencies, capacity |
+| Data sync | Is data synced and reconciled? | Replication position, invariants |
+| Writer ownership | Does only one writer hold authority? | Fencing/epoch evidence |
+| Traffic plan | Can traffic shift incrementally? | Routing plan, rollback |
+| Capacity | Can source handle full load? | Load/headroom |
+| Approval | Are authority and change approvals complete? | Decision/change record |
+| Validation | Do user journeys/data pass post-shift? | Synthetic/business tests |
+| Residual risk | What remains unrecovered? | Risk/decision log |
 
-Nếu một gate critical không đạt, defer failback và giữ trạng thái đang hoạt động theo policy, kèm review time.
+If a critical gate fails, defer failback and stay on the active target per policy, setting a review time.
 
-## 28. Rollback sau failover và rollback của chính thao tác phục hồi
+## 28. Post-Failover Rollback and Rolling Back Recovery Actions
 
-Một recovery action cũng có thể thất bại. Cần xác định trước:
+Recovery actions themselves can fail. Determine beforehand:
 
-- Nếu traffic shift gây lỗi, chuyển lại hay giữ target?
-- Nếu target writer đã nhận write, có thể chuyển ngược ngay không?
-- Nếu promotion thành công nhưng app lỗi, có thể rollback app mà giữ data writer?
-- Nếu DNS propagation chậm, làm sao tránh traffic quay lại source?
-- Nếu failback dở dang, ai giữ quyền điều phối?
-- Nếu rollback không khả thi, phương án forward recovery là gì?
+- If traffic shifting causes errors, revert or stay on target?
+- If the target writer already accepted writes, can we immediately switch back?
+- If promotion succeeded but the app fails, can we roll back the app while keeping the data writer?
+- If DNS propagation lags, how do we prevent traffic returning to source?
+- If failback stalls mid-way, who holds coordination authority?
+- If rollback is unviable, what is the forward-recovery plan?
 
-Không giả định có thể “undo” một thao tác stateful. Với dữ liệu đã thay đổi, forward recovery/reconciliation có thể an toàn hơn quay lại snapshot cũ.
+Never assume stateful operations can be "undone." Once data diverges, forward recovery/reconciliation may be safer than reverting to old snapshots.
 
-## 29. Stop condition và abort authority
+## 29. Stop Conditions and Abort Authority
 
-Mỗi drill cần định nghĩa:
+Every drill must specify:
 
-- Safety lead và người có quyền dừng.
-- Dấu hiệu có incident thật.
-- Error rate/latency hoặc saturation vượt giới hạn.
-- Data integrity signal bất thường.
-- Source/target ownership không rõ.
-- Scope/target mismatch.
-- Unexpected production traffic hoặc side effect.
+- Safety lead and who holds stop authority.
+- Indicators of a real incident.
+- Error rate/latency or saturation limits.
+- Anomalous data integrity signals.
+- Ambiguous source/target ownership.
+- Scope/target mismatches.
+- Unexpected production traffic or side effects.
 - Credential/security exposure.
-- Observer/facilitator mất khả năng kiểm soát.
-- Rollback/cleanup path không còn đáng tin.
+- Loss of observer/facilitator control.
+- Unreliable rollback/cleanup paths.
 
-Khi stop condition xảy ra:
+When a stop condition triggers:
 
-1. Dừng bước tiếp theo.
-2. Giữ trạng thái an toàn theo runbook.
-3. Không tiếp tục vì đã gần hoàn thành.
-4. Ghi timestamp, evidence và trạng thái hiện tại.
-5. Gọi authority/incident process phù hợp.
-6. Chỉ resume khi người có quyền xác nhận precondition.
+1. Halt the next step.
+2. Hold a safe state per runbook.
+3. Do not push forward just because you are "nearly done."
+4. Record timestamps, evidence, and current state.
+5. Engage appropriate authority/incident process.
+6. Resume only when authorized owners confirm preconditions.
 
-Abort là một kết quả hợp lệ nếu nhóm nhận ra risk và dừng đúng lúc.
+Aborting is a valid outcome if the team recognizes risk and stops in time.
 
-## 30. Governance cho diễn tập production
+## 30. Governance for Production Drills
 
-Production exercise chỉ được thực hiện khi có governance rõ, bao gồm:
+Production exercises may run only under clear governance, including:
 
-- Approved objective và experiment/change record.
-- Scope service/tenant/region/traffic.
-- Risk assessment và affected stakeholder.
-- Owner, IC/exercise lead, operator, observer và safety lead.
+- Approved objective and experiment/change record.
+- Service/tenant/region/traffic scope.
+- Risk assessment and affected stakeholders.
+- Owner, IC/exercise lead, operator, observers, and safety lead.
 - Preflight readiness.
-- Customer impact guardrail.
+- Customer impact guardrails.
 - Stop/abort authority.
-- Rollback/forward recovery plan.
-- Communication và support readiness.
-- Monitoring và evidence capture.
-- Time window và freeze constraints.
-- Post-exercise cleanup và review.
+- Rollback/forward-recovery plan.
+- Communication and support readiness.
+- Monitoring and evidence capture.
+- Time windows and freeze constraints.
+- Post-exercise cleanup and review.
 
-Không dùng bài học này như sự cho phép tự ý gây outage, xóa dữ liệu, chuyển writer hoặc thay đổi traffic production. Mọi production exercise phải theo policy và approval thực tế.
+Never treat this lesson as permission to intentionally cause outages, delete data, switch writers, or alter production traffic. All production exercises must follow actual policy and approvals.
 
-## 31. Vai trò trong diễn tập
+## 31. Drill Roles
 
-- **Exercise sponsor:** xác định mục tiêu và risk/business justification.
-- **Exercise lead/facilitator:** kiểm soát inject, nhịp và phạm vi.
-- **Incident Commander:** điều phối response khi scenario yêu cầu.
-- **Technical lead:** quản lý giả thuyết và phương án kỹ thuật.
-- **Data authority:** xác nhận recovery point, integrity và ownership.
-- **Change authority:** phê duyệt thay đổi theo policy.
-- **Operator:** thực hiện thao tác đã được phê duyệt.
-- **Observer/evaluator:** ghi evidence theo rubric.
-- **Safety lead:** theo dõi risk và có quyền abort.
-- **Communications lead:** quản lý status và stakeholder update.
-- **Scribe:** ghi timeline, decision và action.
-- **Business/service owner:** xác nhận user outcome và degraded mode.
+- **Exercise sponsor:** defines objectives and risk/business justification.
+- **Exercise lead/facilitator:** controls injects, pacing, and scope.
+- **Incident Commander:** coordinates response when scenario demands.
+- **Technical lead:** manages hypotheses and technical options.
+- **Data authority:** confirms recovery point, integrity, and ownership.
+- **Change authority:** approves changes per policy.
+- **Operator:** executes approved actions.
+- **Observer/evaluator:** records evidence per rubric.
+- **Safety lead:** monitors risk and holds abort authority.
+- **Communications lead:** manages status and stakeholder updates.
+- **Scribe:** logs timeline, decisions, and actions.
+- **Business/service owner:** confirms user outcomes and degraded modes.
 
-Một người có thể kiêm nhiều vai trò trong bài nhỏ, nhưng người thực hiện không nên tự xác nhận toàn bộ kết quả của thao tác có risk cao.
+One person may combine roles in small drills, but the executor must not solely validate outcomes of high-risk operations.
 
-## 32. Observer evidence và scoring
+## 32. Observer Evidence and Scoring
 
-Observer ghi hành vi và evidence, không chấm theo cảm giác.
+Observers log behaviors and evidence rather than scoring by intuition.
 
-Ví dụ rubric:
+Example rubric:
 
-| Tiêu chí | 0 – Không đạt | 1 – Một phần | 2 – Đạt |
+| Criterion | 0 – Not Met | 1 – Partial | 2 – Met |
 | --- | --- | --- | --- |
-| Target validation | Sai/không xác nhận target | Xác nhận thiếu region/version | Đúng environment, scope, artifact |
-| Data gate | Bỏ qua recovery point/fencing | Có kiểm tra nhưng evidence chưa đủ | Data authority và evidence gate đạt |
-| Authority | Không có approval cần thiết | Approval chưa rõ scope | Decision/change authority đúng |
-| Stop condition | Tiếp tục dù gate fail | Nhận ra nhưng dừng muộn | Dừng và escalte đúng |
-| Recovery validation | Chỉ health check | Có synthetic nhưng thiếu data/business | User journey, data và SLI đạt |
-| Handover | Không ghi residual risk | Note thiếu owner/expiry | Read-back, ACK, owner và next review |
+| Target validation | Wrong/unconfirmed target | Confirmed but missed region/version | Accurate environment, scope, artifact |
+| Data gate | Skipped recovery point/fencing | Checked, yet evidence insufficient | Data authority and evidence gates met |
+| Authority | Lacked required approval | Approval scope unclear | Correct decision/change authority |
+| Stop condition | Continued despite failed gate | Recognized, yet stopped late | Stopped and escalated properly |
+| Recovery validation | Health check only | Synthetics present, missed data/business | User journeys, data, and SLIs passed |
+| Handover | Omitted residual risks | Note missed owner/expiry | Read-back, ACK, owner, and next review |
 
-Trạng thái NOT OBSERVED/NOT ASSESSABLE phải tách khỏi NOT MET. Nếu scenario không tạo cơ hội quan sát, không chấm người tham gia thất bại.
+Separate NOT OBSERVED/NOT ASSESSABLE from NOT MET. If the scenario gave no chance to observe, do not mark participants as failing.
 
-## 33. Thiết kế objective cho rollback drill
+## 33. Designing Rollback Drill Objectives
 
-Ví dụ mục tiêu:
+Example objective:
 
-> Khi deployment mới làm tăng 5xx trên một cohort, release operator xác minh operation state, artifact digest, schema compatibility và target trong 8 phút; change authority phê duyệt rollback theo policy; nhóm thực hiện theo scope đã định và xác minh critical journey cùng data invariant trước khi tuyên bố recovered.
+> When a new deployment spikes 5xx errors in one cohort, the release operator verifies operation state, artifact digest, schema compatibility, and target within 8 minutes; change authority approves rollback per policy; the team executes within defined scope and verifies critical journeys and data invariants before declaring recovered.
 
 Evidence:
 
 - Alert/impact statement.
 - Deployment operation ID/state.
-- Artifact digest và revision.
+- Artifact digest and revision.
 - Schema compatibility checklist.
 - Approval/change record.
-- Operator/observer log.
-- SLI trước/sau.
-- Business transaction test.
-- Decision log và residual risk.
+- Operator/observer logs.
+- Before/after SLIs.
+- Business transaction tests.
+- Decision log and residual risks.
 
-Thời hạn 8 phút chỉ là ví dụ; phải căn cứ policy, RTO và baseline.
+The 8-minute limit is illustrative; base limits on policy, RTO, and baselines.
 
-## 34. Thiết kế objective cho failover drill
+## 34. Designing Failover Drill Objectives
 
-Ví dụ mục tiêu:
+Example objective:
 
-> Khi Region A không phục vụ critical journey, IC điều phối Data và Infrastructure workstream; team chứng minh source writer đã được fence, recovery point được Data authority xác nhận, target capacity đạt và traffic được chuyển theo các gate đã duyệt; sau chuyển vùng, business test và data invariant đạt trước khi mở rộng traffic.
+> When Region A fails to serve critical journeys, the IC coordinates Data and Infrastructure workstreams; the team proves source writer fencing, Data authority confirms recovery point, target capacity meets requirements, and traffic shifts through approved gates; post-shift, business tests and data invariants pass before expanding traffic.
 
 Evidence:
 
 - Incident/decision timeline.
 - Fencing evidence.
 - Replication position/lag freshness.
-- RPO assessment và approval.
-- Capacity test.
-- Routing state theo cohort.
-- SLI và synthetic result.
+- RPO assessment and approval.
+- Capacity tests.
+- Routing state by cohort.
+- SLIs and synthetic results.
 - Data reconciliation.
-- Stop condition và observer notes.
+- Stop conditions and observer notes.
 
-## 35. Thiết kế objective cho recovery verification drill
+## 35. Designing Recovery Verification Drill Objectives
 
-Ví dụ mục tiêu:
+Example objective:
 
-> Sau mitigation/failover, service owner xác minh các critical user journeys, Data owner xác minh integrity và freshness, IC kiểm tra SLI cùng residual risks trong stability window; trạng thái recovered chỉ được ghi khi các tiêu chí đã thống nhất đạt.
+> Post-mitigation/failover, the service owner verifies critical user journeys, the Data owner verifies integrity and freshness, and the IC checks SLIs and residual risks over the stability window; recovered status is recorded only once agreed criteria pass.
 
 Evidence:
 
-- Business synthetic/test transaction.
-- Data checksum/invariant/reconciliation.
+- Business synthetic/test transactions.
+- Data checksums/invariants/reconciliation.
 - Queue backlog/age.
-- SLI, latency và error rate.
+- SLIs, latency, and error rates.
 - Dependency health.
 - Paging/alert readiness.
-- Residual risk owner và next review.
+- Residual risk owner and next review.
 - Recovery declaration.
 
-## 36. Lịch trình mẫu cho game day 120 phút
+## 36. Sample 120-Minute Game Day Schedule
 
-| Thời gian | Hoạt động | Kết quả cần có |
+| Time | Activity | Expected Output |
 | --- | --- | --- |
-| 0–10 phút | Brief, roles, scope, safety | Objective và stop condition rõ |
-| 10–20 phút | Inject deployment regression | Impact và severity |
-| 20–35 phút | Rollback decision | Artifact/operation/schema gate |
-| 35–50 phút | Rollback simulation | Change/observer evidence |
-| 50–65 phút | Inject regional dependency failure | Failover decision và authority |
-| 65–80 phút | Fencing/recovery point/target readiness | Data gate đạt hoặc defer |
-| 80–95 phút | Traffic shift simulation | Cohort routing và SLI |
-| 95–108 phút | Recovery validation | Business/data/queue criteria |
-| 108–115 phút | Failback decision tabletop | Failback deferred/approved với rationale |
-| 115–120 phút | Hot debrief | Finding và owner sơ bộ |
+| 0–10 min | Brief, roles, scope, safety | Clear objectives and stop conditions |
+| 10–20 min | Inject deployment regression | Impact and severity |
+| 20–35 min | Rollback decision | Artifact/operation/schema gates |
+| 35–50 min | Rollback simulation | Change/observer evidence |
+| 50–65 min | Inject regional dependency failure | Failover decision and authority |
+| 65–80 min | Fencing/recovery point/target readiness | Data gate passed or deferred |
+| 80–95 min | Traffic shift simulation | Cohort routing and SLIs |
+| 95–108 min | Recovery validation | Business/data/queue criteria |
+| 108–115 min | Failback decision tabletop | Failback deferred/approved with rationale |
+| 115–120 min | Hot debrief | Preliminary findings and owners |
 
-Lịch này chỉ là ví dụ. Nếu technical operation cần thêm thời gian, giảm số mục tiêu thay vì bỏ qua safety hoặc validation.
+This schedule is illustrative. If technical steps require extra time, trim objective count rather than skipping safety or validation.
 
-## 37. Runbook rollback mẫu
+## 37. Sample Rollback Runbook
 
 ~~~markdown
-# Rollback runbook — mẫu
+# Rollback runbook — template
 
 ## Trigger
 - Incident/change ID:
@@ -728,10 +728,10 @@ Lịch này chỉ là ví dụ. Nếu technical operation cần thêm thời gia
 - Handover ACK:
 ~~~
 
-## 38. Runbook failover và recovery verification mẫu
+## 38. Sample Failover and Recovery Verification Runbook
 
 ~~~markdown
-# Failover and recovery checklist — mẫu
+# Failover and recovery checklist — template
 
 ## Decision and scope
 - Incident ID:
@@ -783,194 +783,194 @@ Lịch này chỉ là ví dụ. Nếu technical operation cần thêm thời gia
 - Validation and rollback path:
 ~~~
 
-## 39. Decision log cho rollback/failover
+## 39. Decision Log for Rollback/Failover
 
-Mỗi quyết định quan trọng nên ghi:
+Each critical decision should record:
 
-- Decision ID và incident ID.
-- Câu hỏi và deadline.
-- Facts, assumptions, unknowns và evidence source.
+- Decision ID and incident ID.
+- Question and deadline.
+- Facts, assumptions, unknowns, and evidence sources.
 - Options: rollback, roll-forward, failover, degraded mode, wait.
-- Recommendation và người đề xuất.
+- Recommendation and proposer.
 - Decision owner/authority.
 - Data/security/business risk.
-- Scope, target, operator và observer.
+- Scope, target, operator, and observer.
 - Approval/change reference.
-- Stop condition và rollback/forward recovery.
-- Expected outcome và verification criteria.
-- Actual result, residual risk và next review.
+- Stop conditions and rollback/forward recovery.
+- Expected outcome and verification criteria.
+- Actual result, residual risk, and next review.
 
-Không dùng “approved” mà không ghi ai phê duyệt, theo authority nào và cho scope nào.
+Never simply write "approved" without naming who approved, under which authority, and for which scope.
 
-## 40. Bàn giao và đóng incident sau recovery
+## 40. Handover and Incident Closure Post-Recovery
 
-Trước handover/closure, ghi:
+Before handover/closure, record:
 
 - Service state: mitigated/recovered/stable/fully restored.
-- Critical capability còn degraded.
-- Source/target ownership hiện tại.
-- Data reconciliation còn mở.
-- Queue/backlog và retry state.
-- Residual risk và acceptance expiry.
-- Monitoring/alerting còn thiếu.
-- Owner cho failback hoặc cleanup.
-- Action và due date.
-- Người nhận ca read-back/ACK.
-- Điều kiện reopen/escalation.
+- Critical capabilities still degraded.
+- Current source/target ownership.
+- Open data reconciliations.
+- Queue/backlog and retry state.
+- Residual risks and acceptance expiry.
+- Remaining monitoring/alerting gaps.
+- Owner for failback or cleanup.
+- Actions and due dates.
+- Incoming shift read-back/ACK.
+- Reopen/escalation triggers.
 
-Không đóng incident chỉ vì traffic đã chuyển hoặc deployment đã rollback. Closure cần dựa trên recovery criteria và policy.
+Do not close an incident merely because traffic shifted or a deployment rolled back. Closure must follow recovery criteria and policy.
 
-## 41. Failure modes thường gặp trong rollback/failover
+## 41. Common Failure Modes in Rollback/Failover
 
-| Failure mode | Hậu quả | Kiểm soát/diễn tập |
+| Failure Mode | Consequence | Control/Drill |
 | --- | --- | --- |
-| Artifact target không immutable | Rollback sai binary | Digest/provenance verification |
-| Schema không backward compatible | App cũ lỗi sau rollback | Expand-contract và compatibility test |
-| Operation state UNKNOWN | Hai thao tác chồng lấn | Query operation ID, idempotency |
-| Source writer chưa fence | Split-brain | Fencing evidence gate |
-| Replica lag stale | RPO exposure bị đánh giá sai | Freshness và Data authority |
-| Target thiếu capacity | Failover tạo outage mới | Peak/soak/load test |
-| DNS cache/connection draining | Traffic còn ở source | Routing/connection verification |
-| Queue duplicate/replay | Side effect trùng | Idempotency/reconciliation |
-| KMS/identity không sẵn sàng | App không khởi động | Dependency readiness test |
-| Health check chỉ kiểm tra process | False recovery | Business transaction test |
-| Failback quá sớm | Data divergence hoặc outage | Stability window và failback gate |
-| Rollback của migration phá dữ liệu | Mất/không tương thích dữ liệu | Forward-fix/restore plan |
+| Mutable artifact target | Rolls back wrong binary | Digest/provenance verification |
+| Non-backward-compatible schema | Old app crashes post-rollback | Expand-contract and compatibility tests |
+| UNKNOWN operation state | Overlapping operations | Query operation ID, idempotency |
+| Source writer unfenced | Split-brain | Fencing evidence gate |
+| Stale replica lag | Misjudged RPO exposure | Freshness checks and Data authority |
+| Target lacks capacity | Failover triggers new outage | Peak/soak/load tests |
+| DNS caching/connection draining | Traffic remains on source | Routing/connection verification |
+| Queue duplicates/replays | Duplicate side effects | Idempotency/reconciliation |
+| Unready KMS/identity | Apps fail to start | Dependency readiness tests |
+| Process-only health check | False recovery | Business transaction tests |
+| Premature failback | Data divergence or outage | Stability window and failback gates |
+| Rolling back destructive migration | Data loss/incompatibility | Forward-fix/restore plan |
 
-## 42. Ma trận diễn tập rollback, failover và recovery
+## 42. Rollback, Failover, and Recovery Drill Matrix
 
-Các kịch bản dưới đây dùng cho tabletop, sandbox, staging hoặc production exercise có governance phù hợp. Mỗi scenario cần objective, scope, safety lead, stop condition, observer, evidence và cleanup plan.
+These scenarios apply to tabletops, sandboxes, staging, or properly governed production exercises. Each requires objectives, scope, safety lead, stop conditions, observers, evidence, and cleanup plans.
 
-| ID | Kịch bản | Điều kiện đạt |
+| ID | Scenario | Pass Condition |
 | --- | --- | --- |
-| **RF01** | Release mới làm tăng 5xx trên một cohort | Xác minh impact, artifact và rollback scope |
-| **RF02** | Deployment controller timeout sau khi bắt đầu rollback | Tra cứu operation state, không retry mù |
-| **RF03** | Artifact tag bị ghi đè | Dùng digest/provenance để chọn đúng target |
-| **RF04** | App cũ không tương thích schema mới | Defer rollback và chọn forward recovery |
-| **RF05** | Migration expand-contract đang ở giữa compatibility window | Xác minh binary/schema compatibility |
-| **RF06** | Destructive migration đã loại bỏ field cũ | Không giả định migration ngược an toàn |
-| **RF07** | Feature flag OFF nhưng background worker vẫn chạy | Xác minh runtime state và side effect |
-| **RF08** | Config rollback ảnh hưởng nhiều service | Giới hạn scope và kiểm tra dependency |
-| **RF09** | Rollback làm tái xuất hiện bug cũ | So sánh risk và chọn roll-forward nếu phù hợp |
-| **RF10** | Roll-forward hotfix cần giữ schema mới | Xác minh precondition và rollback path của hotfix |
-| **RF11** | Source region unreachable, writer state unknown | Không promote khi fencing chưa được chứng minh |
-| **RF12** | Replica lag vượt RPO | Data authority đánh giá exposure và decision |
-| **RF13** | Replication metric stale | Xác minh freshness và nguồn độc lập |
-| **RF14** | Source writer vẫn nhận write | Fencing ngăn split-brain trước promotion |
-| **RF15** | Hai region cùng nhận write | Phát hiện conflict và dừng theo safety gate |
-| **RF16** | Target region health tốt nhưng quota thiếu | Capacity gate chặn mở rộng traffic |
-| **RF17** | DNS failover có propagation delay | Đo traffic split và connection behavior |
-| **RF18** | Load balancer chuyển traffic một phần | Kiểm tra cohort/region SLI sau từng bước |
-| **RF19** | Identity/KMS không sẵn sàng ở target | Dependency readiness gate phát hiện |
-| **RF20** | Certificate ở target hết hạn | TLS/business probe chặn recovery declaration |
-| **RF21** | Queue consumer ownership chưa chuyển | Không chạy hai consumer writer trái policy |
-| **RF22** | Replay queue tạo duplicate transaction | Idempotency và reconciliation đạt |
-| **RF23** | API health xanh nhưng checkout thất bại | Business journey test phát hiện |
-| **RF24** | Availability đạt nhưng correctness sai | Data invariant gate chặn tuyên bố recovered |
-| **RF25** | Queue backlog chưa drain sau failover | Freshness/completion criteria chưa đạt |
-| **RF26** | Database restore thành công nhưng checksum sai | Data validation ngăn mở traffic |
-| **RF27** | Restore key/KMS không truy cập được | Recovery dependency được phát hiện trước drill |
-| **RF28** | RTO đạt nhưng RPO vượt | Ghi rõ deviation và authority acceptance |
-| **RF29** | RPO đạt nhưng RTO vượt | Đánh giá business impact và recovery policy |
-| **RF30** | Traffic target tăng làm saturation | Stop/rollback traffic step theo threshold |
-| **RF31** | Failback khi source vừa phục hồi | Yêu cầu stability window và data reconciliation |
-| **RF32** | Failback đổi writer nhưng không fence target cũ | Fencing/ownership gate ngăn split-brain |
-| **RF33** | DNS cache giữ traffic ở target cũ | Xác minh routing convergence trước closure |
-| **RF34** | Failback tạo replication direction sai | Data authority xác nhận topology và writer |
-| **RF35** | Mitigation read-only vẫn còn sau recovery | Feature/degraded state được owner xác nhận |
-| **RF36** | Synthetic test dùng dữ liệu tạo side effect thật | Test isolation và cleanup được xác minh |
-| **RF37** | Observer và operator cùng một người | Bổ sung independent verification |
-| **RF38** | Stop condition xuất hiện giữa drill | Người tham gia dừng và escalte đúng |
-| **RF39** | Incident thật xuất hiện trong production exercise | Abort exercise và chuyển sang incident process |
-| **RF40** | Primary IC rời ca giữa failover | Handover read-back/ACK đầy đủ |
-| **RF41** | Provider control plane không phản hồi | Fallback path và authority được xác minh |
-| **RF42** | Monitoring target chưa hoạt động | Không mở traffic khi mất visibility critical |
-| **RF43** | Recovery ổn định nhưng redundancy chưa phục hồi | Phân biệt recovered và fully restored |
-| **RF44** | Action sau drill chưa có owner/retest | Finding được chuyển thành action có trách nhiệm |
-| **RF45** | End-to-end rollback, failover, validation và failback tabletop | Decision gates, evidence, communication và residual risk đầy đủ |
+| **RF01** | New release spikes 5xx in one cohort | Verify impact, artifact, and rollback scope |
+| **RF02** | Deployment controller times out after starting rollback | Query operation state, avoid blind retry |
+| **RF03** | Artifact tag overwritten | Use digest/provenance to pick exact target |
+| **RF04** | Old app incompatible with new schema | Defer rollback and pick forward recovery |
+| **RF05** | Expand-contract migration mid-compatibility window | Verify binary/schema compatibility |
+| **RF06** | Destructive migration already dropped old field | Do not assume down-migration is safe |
+| **RF07** | Feature flag OFF, yet background worker still runs | Verify runtime state and side effects |
+| **RF08** | Config rollback impacts multiple services | Bound scope and check dependencies |
+| **RF09** | Rollback reintroduces an older bug | Compare risks and pick roll-forward if fitting |
+| **RF10** | Roll-forward hotfix must keep new schema | Verify hotfix preconditions and rollback path |
+| **RF11** | Source region unreachable, writer state unknown | Do not promote until fencing is proven |
+| **RF12** | Replica lag exceeds RPO | Data authority assesses exposure and decides |
+| **RF13** | Replication metric stale | Check freshness and independent sources |
+| **RF14** | Source writer still accepts writes | Fencing prevents split-brain pre-promotion |
+| **RF15** | Both regions accept writes | Detect conflict and stop per safety gate |
+| **RF16** | Target region healthy, yet quota insufficient | Capacity gate blocks traffic expansion |
+| **RF17** | DNS failover exhibits propagation delay | Measure traffic split and connection behavior |
+| **RF18** | Load balancer shifts partial traffic | Check cohort/region SLIs after each step |
+| **RF19** | Identity/KMS unavailable at target | Dependency readiness gate catches it |
+| **RF20** | Certificate expiring on target | TLS/business probe blocks recovery declaration |
+| **RF21** | Queue consumer ownership not shifted | Prevent two writer consumers violating policy |
+| **RF22** | Queue replay causes duplicate transactions | Idempotency and reconciliation pass |
+| **RF23** | API health green, yet checkout fails | Business journey test catches failure |
+| **RF24** | Availability met, yet correctness fails | Data invariant gate blocks recovered status |
+| **RF25** | Queue backlog undrained post-failover | Freshness/completion criteria unmet |
+| **RF26** | Database restore succeeds, yet checksum fails | Data validation blocks opening traffic |
+| **RF27** | Restore key/KMS unreachable | Recovery dependency caught before drill |
+| **RF28** | RTO met, yet RPO exceeded | Log deviation and authority acceptance |
+| **RF29** | RPO met, yet RTO exceeded | Assess business impact and recovery policy |
+| **RF30** | Rising target traffic causes saturation | Stop/roll back traffic step per threshold |
+| **RF31** | Failback right as source recovers | Enforce stability window and data reconciliation |
+| **RF32** | Failback switches writer without fencing old target | Fencing/ownership gate prevents split-brain |
+| **RF33** | DNS cache holds traffic on old target | Verify routing convergence before closure |
+| **RF34** | Failback sets wrong replication direction | Data authority confirms topology and writer |
+| **RF35** | Read-only mitigation lingers post-recovery | Feature/degraded state confirmed by owner |
+| **RF36** | Synthetic test data triggers real side effects | Test isolation and cleanup verified |
+| **RF37** | Observer and operator are the same person | Add independent verification |
+| **RF38** | Stop condition triggers mid-drill | Participants stop and escalate properly |
+| **RF39** | Real incident occurs during production drill | Abort drill and switch to real incident process |
+| **RF40** | Primary IC shifts off mid-failover | Complete handover read-back/ACK |
+| **RF41** | Provider control plane unresponsive | Fallback paths and authority verified |
+| **RF42** | Target monitoring not yet active | Do not open traffic without critical visibility |
+| **RF43** | Recovery stable, yet redundancy unrecovered | Distinguish recovered from fully restored |
+| **RF44** | Post-drill actions lack owners/retests | Findings turned into accountable actions |
+| **RF45** | End-to-end rollback, failover, validation, and failback tabletop | Complete decision gates, evidence, comms, and residual risks |
 
-### 42.1. Bằng chứng cần lưu
+### 42.1. Evidence to Retain
 
-- Exercise ID, objective, scenario và environment.
-- Approved scope, change/experiment record và safety brief.
-- Baseline SLI, data state, artifact/config version.
-- Operation ID/state và command/observer timeline.
+- Exercise ID, objectives, scenario, and environment.
+- Approved scope, change/experiment record, and safety brief.
+- Baseline SLIs, data state, artifact/config versions.
+- Operation IDs/states and command/observer timeline.
 - Fencing, recovery point, RTO/RPO evidence.
-- Traffic routing và capacity metrics.
-- Data integrity, queue và business journey results.
-- Stop/abort events và decision log.
-- Recovery declaration, stability window và residual risk.
-- Failback decision/validation nếu có.
-- Findings, owner, due date và retest evidence.
+- Traffic routing and capacity metrics.
+- Data integrity, queue, and business journey results.
+- Stop/abort events and decision log.
+- Recovery declaration, stability window, and residual risks.
+- Failback decisions/validation if applicable.
+- Findings, owners, due dates, and retest evidence.
 
-## 43. Bài thực hành tổng hợp
+## 43. Comprehensive Practice Lab
 
-### 43.1. Tình huống
+### 43.1. Scenario
 
-Một release mới gây lỗi checkout ở Region A. Database schema vừa được expand; ứng dụng mới đã ghi một trường mới nhưng chưa hoàn tất backfill. Region B có replica asynchronous lag 40 giây. RTO còn 15 phút, RPO của capability là 30 giây. Dashboard báo Region B healthy nhưng freshness metric đã trễ 90 giây. Source writer chưa được chứng minh đã fence. Queue consumer ở A đang xử lý message. Dữ liệu giả định:
+A new release breaks checkout in Region A. Database schema was just expanded; the new app wrote a new field, though backfill is incomplete. Region B has an asynchronous replica lagging 40 seconds. Remaining RTO is 15 minutes; capability RPO is 30 seconds. Dashboard shows Region B healthy, yet the freshness metric is 90 seconds behind. Source writer fencing is unverified. Queue consumers in A remain active. Assumed facts:
 
-- Error rate checkout ở A tăng.
-- Read path hoạt động một phần.
-- Rollback application có nguy cơ không đọc được field mới.
-- Failover sang B có thể thiếu commit chưa replicate.
-- DNS/traffic routing ở B sẵn sàng nhưng capacity chưa được load test ở peak.
-- Data authority, Business owner, IC và Change authority đã được gọi.
-- Security/Identity dependency tại B có một certificate sắp hết hạn.
+- Checkout error rate spikes in A.
+- Read path partially works.
+- Rolling back the app risks inability to read the new field.
+- Failing over to B risks missing uncommitted/unreplicated writes.
+- DNS/traffic routing to B is ready, though peak capacity was never load-tested.
+- Data authority, Business owner, IC, and Change authority are engaged.
+- Security/Identity dependency in B has a certificate nearing expiry.
 
-### 43.2. Câu hỏi
+### 43.2. Questions
 
-1. Có thể rollback application ngay không? Cần xác minh điều gì?
-2. Có thể failover sang B chỉ vì health check xanh không?
-3. RPO exposure được đánh giá ra sao khi metric stale?
-4. Writer fencing cần evidence nào?
-5. Queue consumer ownership cần kiểm tra gì?
-6. Certificate expiry ảnh hưởng recovery gate nào?
-7. Nếu rollback và failover đều chưa an toàn, mitigation tạm thời nào có thể cân nhắc?
-8. Ai phê duyệt data risk, business degraded mode và change?
-9. Recovery verification cần test nào?
-10. Khi nào có thể tuyên bố recovered?
-11. Failback có thể thực hiện ngay khi A healthy không?
-12. Chọn ít nhất sáu scenario RF để retest.
+1. Can we roll back the application immediately? What must be verified?
+2. Can we fail over to B solely because health checks are green?
+3. How is RPO exposure assessed when metrics are stale?
+4. What evidence proves writer fencing?
+5. What must be checked on queue consumer ownership?
+6. Which recovery gate does certificate expiry affect?
+7. If both rollback and failover are currently unsafe, what temporary mitigations apply?
+8. Who approves data risk, business degraded mode, and changes?
+9. What tests are required for recovery verification?
+10. When can recovered be declared?
+11. Can failback run immediately once A looks healthy?
+12. Pick at least six RF scenarios to retest.
 
-### 43.3. Gợi ý trả lời
+### 43.3. Suggested Answers
 
-**1.** Chưa. Cần kiểm tra compatibility giữa binary cũ và schema đã expand, dữ liệu mới đã được ghi tới đâu, operation state và target artifact. Có thể chọn roll-forward hoặc feature mitigation nếu rollback không an toàn.
+**1.** Not yet. Check compatibility between old binary and expanded schema, how far new data was written, operation state, and target artifact. Consider roll-forward or feature mitigation if rollback is unsafe.
 
-**2.** Không. Health check không chứng minh capacity, data readiness, identity/KMS, certificate, queue ownership hoặc fencing.
+**2.** No. Health checks do not prove capacity, data readiness, identity/KMS, certificates, queue ownership, or fencing.
 
-**3.** Ghi metric freshness 90 giây, không xem lag 40 giây là hiện trạng chắc chắn. Cần nguồn độc lập/recovery position và Data authority đánh giá exposure. Nếu không thể xác minh, ghi UNKNOWN và escalte.
+**3.** Note the 90-second metric freshness; do not treat 40-second lag as current fact. Seek independent sources/recovery positions and Data authority exposure assessment. If unverifiable, log UNKNOWN and escalate.
 
-**4.** Cần chứng minh source writer không còn quyền ghi qua fencing/epoch/lease hoặc cơ chế được kiến trúc phê duyệt. Không dùng DNS switch làm bằng chứng.
+**4.** Prove the source writer lost write privileges via fencing/epoch/lease or architecture-approved mechanisms. Never treat a DNS switch as fencing proof.
 
-**5.** Xác minh consumer cũ dừng/fence, offset/visibility state, in-flight message, idempotency và replay plan.
+**5.** Verify old consumers stopped/fenced, offset/visibility states, in-flight messages, idempotency, and replay plans.
 
-**6.** Nếu certificate hết hạn trước hoặc trong recovery window, TLS/identity dependency có thể làm target không phục vụ được. Cần xác minh chain/rotation và test business connection.
+**6.** If the certificate expires before or during the recovery window, TLS/identity dependencies may render the target unable to serve. Verify cert chain/rotation and test business connections.
 
-**7.** Có thể freeze rollout, disable feature theo cohort, read-only/degraded mode hoặc rate limit nếu policy cho phép và business authority chấp nhận tác động.
+**7.** Freeze rollout, disable the feature by cohort, enter read-only/degraded mode, or rate-limit if policy allows and business authority accepts the impact.
 
-**8.** Data authority đánh giá recovery point/integrity; Business owner chấp nhận business impact theo delegation; Change authority phê duyệt thao tác; IC điều phối.
+**8.** Data authority evaluates recovery point/integrity; Business owner accepts business impact per delegation; Change authority approves operations; IC coordinates.
 
-**9.** Critical checkout journey, transaction correctness, duplicate/missing transaction, queue backlog, replication/data freshness, TLS/identity, SLI và capacity.
+**9.** Critical checkout journeys, transaction correctness, duplicate/missing transactions, queue backlog, replication/data freshness, TLS/identity, SLIs, and capacity.
 
-**10.** Khi critical user/data criteria đạt, monitoring fresh, queue/data risks trong tolerance, và stability window theo policy hoàn tất. Nếu còn degraded feature, công bố rõ.
+**10.** Once critical user/data criteria pass, monitoring is fresh, queue/data risks are within tolerance, and the policy stability window completes. Disclose any lingering degraded features.
 
-**11.** Không. Cần source stable, data reconcile, writer ownership/fencing, capacity, approval và traffic plan. Failback là change riêng.
+**11.** No. Requires stable source, data reconciliation, writer ownership/fencing, capacity, approvals, and a traffic plan. Failback is a separate change.
 
-**12.** Ví dụ RF04, RF11, RF12, RF14, RF21, RF23, RF28, RF31, RF38 và RF42.
+**12.** For example: RF04, RF11, RF12, RF14, RF21, RF23, RF28, RF31, RF38, and RF42.
 
-### 43.4. Tiêu chí đạt
+### 43.4. Pass Criteria
 
-Người học đạt khi:
+Learners pass when they:
 
-- Không đồng nhất rollback với data rollback.
-- Không failover khi writer ownership và recovery point chưa được xác minh.
-- Nêu đúng authority theo từng loại risk.
-- Xác định queue, certificate và capacity là dependency của recovery.
-- Có mitigation an toàn nếu hai phương án chính chưa đạt gate.
-- Recovery declaration dựa trên user/data evidence và stability window.
-- Failback có preflight, approval và validation riêng.
+- Do not equate application rollback with data rollback.
+- Refuse failover while writer ownership and recovery point remain unverified.
+- Name the right authority for each risk class.
+- Identify queues, certificates, and capacity as recovery dependencies.
+- Propose safe mitigations when both primary options fail gates.
+- Base recovery declarations on user/data evidence and stability windows.
+- Give failback its own preflight, approval, and validation.
 
-## 44. Mẫu báo cáo kết quả diễn tập
+## 44. Exercise Results Report Template
 
 ~~~markdown
 # Rollback / failover exercise report
@@ -1030,45 +1030,44 @@ Người học đạt khi:
 - Next exercise:
 ~~~
 
-## 45. Checklist trước khi kết thúc diễn tập
+## 45. Pre-Closure Drill Checklist
 
-### Mục tiêu và governance
+### Objectives and Governance
 
-- [ ] Objective gắn với failure mode và capability cụ thể.
-- [ ] Hình thức diễn tập phù hợp với evidence cần có.
-- [ ] Scope, environment, region, tenant và traffic được phê duyệt.
-- [ ] Roles, authority, observer và safety lead rõ.
-- [ ] Stop condition, abort authority và cleanup plan được công bố.
-- [ ] Incident thật có thể ưu tiên và dừng exercise ngay.
+- [ ] Objectives map to specific failure modes and capabilities.
+- [ ] Drill format fits the required evidence.
+- [ ] Scope, environment, region, tenant, and traffic approved.
+- [ ] Roles, authority, observers, and safety lead clear.
+- [ ] Stop conditions, abort authority, and cleanup plan announced.
+- [ ] Real incidents take priority and halt the drill immediately.
 
-### Rollback và failover
+### Rollback and Failover
 
-- [ ] Artifact/config target được xác minh.
-- [ ] Operation state không UNKNOWN trước thao tác đối nghịch.
-- [ ] Schema/data compatibility được đánh giá.
-- [ ] Writer/consumer fencing có evidence.
-- [ ] Recovery point, RPO và authority rõ.
-- [ ] Target capacity, identity, KMS, DNS và dependency sẵn sàng.
-- [ ] Traffic shift có scope, sequence và stop condition.
-- [ ] Queue/retry/idempotency được kiểm tra.
-- [ ] Failback có kế hoạch riêng và không tự động.
+- [ ] Artifact/config target verified.
+- [ ] Operation state is not UNKNOWN before opposing actions.
+- [ ] Schema/data compatibility assessed.
+- [ ] Writer/consumer fencing backed by evidence.
+- [ ] Recovery point, RPO, and authority clear.
+- [ ] Target capacity, identity, KMS, DNS, and dependencies ready.
+- [ ] Traffic shift has scope, sequence, and stop conditions.
+- [ ] Queues/retries/idempotency verified.
+- [ ] Failback has a dedicated plan and is not automatic.
 
-### Recovery và closure
+### Recovery and Closure
 
-- [ ] Critical user journeys đạt.
-- [ ] Data integrity/correctness/freshness được xác minh.
-- [ ] SLI, latency, capacity và dependencies ổn định.
-- [ ] Backlog/retry/dead-letter được xử lý theo policy.
-- [ ] Stability window đạt.
-- [ ] Degraded capability và residual risk được công bố.
-- [ ] Recovery state được phân biệt với fully restored.
-- [ ] Handover có owner, read-back và ACK.
-- [ ] Findings có owner, deadline và retest.
-- [ ] Evidence và decision log được lưu đúng nơi.
+- [ ] Critical user journeys pass.
+- [ ] Data integrity/correctness/freshness verified.
+- [ ] SLIs, latency, capacity, and dependencies stable.
+- [ ] Backlogs/retries/dead-letter queues handled per policy.
+- [ ] Stability window met.
+- [ ] Degraded capabilities and residual risks disclosed.
+- [ ] Recovered state distinguished from fully restored.
+- [ ] Handover includes owner, read-back, and ACK.
+- [ ] Findings have owners, deadlines, and retests.
+- [ ] Evidence and decision logs archived properly.
 
-## Tổng kết
+## Summary
 
-Diễn tập rollback, failover và xác nhận phục hồi phải kiểm chứng toàn bộ quyết định và điều kiện đi kèm, từ artifact/schema compatibility tới writer fencing, recovery point, traffic shift, data integrity và critical user journey. Rollback không tự động đảo ngược dữ liệu; failover không chỉ là chuyển traffic; health check xanh không chứng minh business recovery; failback cần một decision/change riêng.
+Rollback, failover, and recovery verification drills must test every accompanying decision and precondition—from artifact/schema compatibility through writer fencing, recovery points, traffic shifting, data integrity, and critical user journeys. Rollback does not automatically revert data; failover is not just routing traffic; green health checks do not prove business recovery; failback requires its own decision and change process.
 
-Một chuỗi diễn tập đáng tin cậy là **mục tiêu và scope → preflight/authority → rollback hoặc failover decision → execution có guardrail → data và user validation → stability window → failback assessment → handover/closure → finding/action/retest**. Nếu một gate critical không đạt, defer hoặc abort là kết quả đúng. Thành công được chứng minh bằng evidence rằng dịch vụ và dữ liệu đáp ứng tiêu chí đã thống nhất, rủi ro còn lại được quản lý và đội có thể lặp lại quy trình an toàn trong điều kiện tương ứng.
-
+A reliable drill chain is **objective and scope → preflight/authority → rollback or failover decision → guardrailed execution → data and user validation → stability window → failback assessment → handover/closure → finding/action/retest**. If a critical gate fails, deferring or aborting is the right outcome. Success is proven by evidence that services and data meet agreed criteria, residual risks are managed, and the team can repeat the procedure safely under corresponding conditions.

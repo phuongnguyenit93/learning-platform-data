@@ -1,21 +1,21 @@
-# Kiểm chứng tính cô lập bằng nhiều kết nối độc lập
+# Verifying Isolation Using Multiple Independent Connections
 
-Trong JDBC, **tính cô lập (isolation)** quyết định một transaction quan sát được thay đổi nào từ các transaction đồng thời. Gọi `Connection.setTransactionIsolation(...)` chỉ yêu cầu driver/DBMS áp dụng một mức cô lập; để biết hệ thống thực sự hành xử thế nào, ta phải tạo **ít nhất hai kết nối độc lập**, điều phối rõ thứ tự đọc, ghi, `commit`, `rollback` và kiểm tra trạng thái cuối cùng.
+In JDBC, **isolation** determines which changes from concurrent transactions a transaction can observe. Calling `Connection.setTransactionIsolation(...)` only asks the driver/DBMS to apply an isolation level; to see how the system actually behaves, you must open **at least two independent connections**, explicitly coordinate the order of reads, writes, `commit`, and `rollback`, and inspect the final state.
 
-Bài học thuộc chương **Cô lập và khóa** của module **JDBC**. Các ví dụ dùng API chuẩn `DataSource`, `Connection`, `PreparedStatement` và `ResultSet` để kiểm chứng hiện tượng dirty read, non-repeatable read, phantom read, xung đột ghi và các trường hợp transaction bị chặn hoặc hủy do serialization.
+This lesson belongs to the **Isolation and Locking** chapter of the **JDBC** module. The examples use standard `DataSource`, `Connection`, `PreparedStatement`, and `ResultSet` APIs to verify dirty reads, non-repeatable reads, phantom reads, write conflicts, and cases where transactions block or abort due to serialization.
 
-Sau khi học, bạn có thể:
+After this lesson, you will be able to:
 
-- Thiết lập hai JDBC session độc lập, tránh dùng chung một `Connection` hoặc một transaction của framework.
-- Tạo lịch thao tác có thể lặp lại để kiểm chứng visibility giữa các transaction.
-- Phân biệt mức cô lập **được cấu hình** với hành vi quan sát được trên từng DBMS.
-- Sử dụng thread, latch/barrier và timeout khi thử nghiệm có thể bị khóa.
-- Viết kiểm thử tích hợp có fixture riêng, ranh giới transaction chính xác và dọn dẹp đáng tin cậy.
-- Diễn giải kết quả bị chặn, deadlock hoặc serialization failure như một phần hành vi isolation.
+- Set up two independent JDBC sessions, avoiding sharing one `Connection` or a framework-managed transaction.
+- Build repeatable operation schedules to verify visibility across transactions.
+- Distinguish the **configured** isolation level from observed behavior on each DBMS.
+- Use threads, latches/barriers, and timeouts when tests may encounter lock waits.
+- Write integration tests with isolated fixtures, exact transaction boundaries, and reliable cleanup.
+- Interpret blocking, deadlocks, or serialization failures as part of isolation behavior.
 
-## 1. Tại sao một connection là chưa đủ?
+## 1. Why Is One Connection Not Enough?
 
-Một `Connection` thường biểu diễn một ngữ cảnh transaction tại một thời điểm. Khi `autoCommit=false`, các câu SQL trên cùng connection tham gia cùng transaction cho tới khi `commit()` hoặc `rollback()`.
+A `Connection` normally represents one transaction context at a time. When `autoCommit=false`, SQL statements on the same connection join the same transaction until `commit()` or `rollback()`.
 
 ~~~java
 connection.setAutoCommit(false);
@@ -24,62 +24,62 @@ BigDecimal value = readAmount(connection, 9001L);
 connection.rollback();
 ~~~
 
-Nếu `value` phản ánh bản cập nhật chưa commit, đó là **transaction tự đọc thay đổi của chính nó**. Đây không phải dirty read vì không có transaction khác tham gia.
+If `value` reflects the uncommitted update, that is **a transaction reading its own changes**. This is not a dirty read because no other transaction is involved.
 
-Muốn kiểm chứng isolation cần tối thiểu hai connection đang mở đồng thời:
+Verifying isolation requires at least two concurrently open connections:
 
 ~~~mermaid
 sequenceDiagram
     participant A as Connection A / Transaction A
     participant DB as Database
     participant B as Connection B / Transaction B
-    A->>DB: SELECT amount (lần 1)
+    A->>DB: SELECT amount (read 1)
     B->>DB: UPDATE amount
     B->>DB: COMMIT
-    A->>DB: SELECT amount (lần 2)
+    A->>DB: SELECT amount (read 2)
     A->>DB: ROLLBACK
-    Note over A,B: So sánh kết quả hai lần đọc của A
+    Note over A,B: Compare A's two read results
 ~~~
 
-Trong Java:
+In Java:
 
 ~~~java
 try (Connection reader = dataSource.getConnection();
      Connection writer = dataSource.getConnection()) {
-    // Hai connection đang được mượn đồng thời.
-    // Transaction A và B phải có phiên DB độc lập.
+    // Two connections are borrowed concurrently.
+    // Transactions A and B must have independent DB sessions.
 }
 ~~~
 
-Một `DataSource` dùng connection pool phải có ít nhất hai kết nối hoạt động. `reader != writer` chỉ chứng minh hai đối tượng Java khác nhau, **không đủ để xác minh hai session vật lý** với mọi proxy/transaction manager. Nếu cần kiểm chứng sâu, tra mã session bằng câu SQL **riêng của DBMS đang thử** và kiểm tra rằng cả hai connection còn mở. Trong môi trường có transaction manager, tránh để hai lần `getConnection()` bị gắn lại vào cùng transaction theo cơ chế quản lý của framework.
+A `DataSource` using a connection pool must allow at least two active connections. `reader != writer` only proves two distinct Java objects, **not two separate physical sessions** across every proxy/transaction manager. For deep verification, query the session ID using SQL **specific to the DBMS under test** and verify both connections stay open. In environments with a transaction manager, prevent two `getConnection()` calls from enrolling in the same framework-managed transaction.
 
-**Một luồng Java cũng có thể điều phối hai connection** nếu câu SQL không chặn nhau. Đối với thao tác có khả năng chờ khóa, cần ít nhất hai luồng hoặc một cơ chế điều phối tương đương.
+**A single Java thread can coordinate two connections** if SQL statements do not block each other. For operations that may wait on locks, at least two threads or an equivalent coordination mechanism are needed.
 
-## 2. Bốn mức isolation và các hiện tượng
+## 2. Four Isolation Levels and Phenomena
 
-JDBC định nghĩa những mức thông dụng bằng hằng số trên `java.sql.Connection`:
+JDBC defines common levels via constants on `java.sql.Connection`:
 
-| Mức JDBC | Dirty read | Non-repeatable read | Phantom read | Ý nghĩa điển hình |
+| JDBC Level | Dirty read | Non-repeatable read | Phantom read | Typical meaning |
 | --- | --- | --- | --- | --- |
-| `TRANSACTION_READ_UNCOMMITTED` | Có thể | Có thể | Có thể | Có thể thấy dữ liệu chưa commit, nếu DBMS cho phép |
-| `TRANSACTION_READ_COMMITTED` | Ngăn chặn | Có thể | Có thể | Mỗi lần đọc có thể thấy bản commit mới |
-| `TRANSACTION_REPEATABLE_READ` | Ngăn chặn | Ngăn chặn | Có thể theo chuẩn truyền thống | Giữ giá trị các dòng đã đọc ổn định |
-| `TRANSACTION_SERIALIZABLE` | Ngăn chặn | Ngăn chặn | Ngăn chặn | Kết quả các giao dịch commit tương đương thứ tự tuần tự |
+| `TRANSACTION_READ_UNCOMMITTED` | Possible | Possible | Possible | May see uncommitted data, if permitted by the DBMS |
+| `TRANSACTION_READ_COMMITTED` | Prevented | Possible | Possible | Each read may see newly committed versions |
+| `TRANSACTION_REPEATABLE_READ` | Prevented | Prevented | Possible per traditional standard | Keeps values of read rows stable |
+| `TRANSACTION_SERIALIZABLE` | Prevented | Prevented | Prevented | Outcome of committed transactions is equivalent to a serial order |
 
-Đây là **mô hình khái niệm và các cam kết tối thiểu**, không phải dự đoán cứng cho mọi DBMS. PostgreSQL, MySQL InnoDB, SQL Server, Oracle và SQLite có chiến lược khóa/MVCC khác nhau. Một số mức được ánh xạ sang cơ chế mạnh hơn hoặc có thêm chế độ snapshot.
+This is a **conceptual model and minimum set of guarantees**, not a rigid prediction for every DBMS. PostgreSQL, MySQL InnoDB, SQL Server, Oracle, and SQLite have distinct locking/MVCC strategies. Some levels map to stronger mechanisms or provide additional snapshot modes.
 
-Các thuật ngữ:
+Terms:
 
-- **Dirty read:** B đọc thay đổi **chưa commit** của A. A rollback khiến B đã thấy một giá trị chưa từng được commit.
-- **Non-repeatable read:** A đọc cùng dòng hai lần trong một transaction; giữa hai lần, B commit cập nhật dòng đó; kết quả đọc của A thay đổi.
-- **Phantom read:** A chạy lại cùng câu truy vấn theo điều kiện lọc; B commit thêm/xóa hoặc đổi dòng đủ để làm **tập kết quả** của A thay đổi.
-- **Serialization anomaly:** Các transaction đồng thời tạo ra trạng thái không tương đương bất kỳ lịch chạy tuần tự hợp lệ nào. Ví dụ phổ biến là **write skew**.
+- **Dirty read:** B reads A's **uncommitted** change. A rolls back, leaving B having seen a value that was never committed.
+- **Non-repeatable read:** A reads the same row twice within one transaction; between the two reads, B commits an update to that row; A's read result changes.
+- **Phantom read:** A re-runs the same filtered query; B commits an insert/delete or modification sufficient to change A's **result set**.
+- **Serialization anomaly:** concurrent transactions produce a state not equivalent to any valid serial execution schedule. A common example is **write skew**.
 
-**“Có thể xảy ra” không đồng nghĩa “chắc chắn xảy ra”.** Không thấy dirty read tại `READ_UNCOMMITTED` chưa chắc test sai; có DBMS không cung cấp dirty read dù chấp nhận hằng số đó. Ngược lại, một số DBMS ngăn phantom cả ở `REPEATABLE_READ` nhờ snapshot.
+**"Possible" does not mean "guaranteed to happen".** Seeing no dirty reads at `READ_UNCOMMITTED` does not necessarily mean the test is wrong; some DBMSs do not allow dirty reads even when accepting that constant. Conversely, some DBMSs prevent phantoms even at `REPEATABLE_READ` using snapshots.
 
-## 3. Chuẩn bị môi trường thử nghiệm
+## 3. Preparing the Test Environment
 
-Dùng một **cơ sở dữ liệu thử nghiệm**, tốt nhất cùng DBMS/driver/version với hệ thống thực. Tạo bảng trước khi bắt đầu thí nghiệm, vì một số DBMS tự commit khi chạy DDL:
+Use a **test database**, ideally matching the production DBMS/driver/version. Create tables before beginning experiments, because some DBMSs auto-commit on DDL:
 
 ~~~sql
 CREATE TABLE isolation_probe (
@@ -88,31 +88,31 @@ CREATE TABLE isolation_probe (
 );
 ~~~
 
-Khởi tạo dữ liệu đã commit:
+Initialize committed data:
 
 ~~~sql
 INSERT INTO isolation_probe (id, amount)
 VALUES (9001, 100.00);
 ~~~
 
-Sau phép thử, đóng/rollback các transaction còn mở rồi dọn fixture:
+After the test, close/roll back any open transactions and clean up the fixture:
 
 ~~~sql
 DELETE FROM isolation_probe WHERE id = 9001;
 ~~~
 
-Mỗi phép thử nên dùng ID riêng hoặc một database/schema riêng, đồng thời reset fixture **trước** khi chạy lại. Không chạy các thí nghiệm cố tình giữ khóa trên dữ liệu production.
+Each test should use dedicated IDs or its own database/schema, and reset fixtures **before** re-running. Never run tests that intentionally hold locks on production data.
 
-Điều kiện cần kiểm tra:
+Conditions to verify:
 
-1. Hai connection cùng trỏ đến **một database/schema**, nhưng ở **hai session độc lập**.
-2. Fixture đã **commit** trước khi transaction A thực hiện lần đọc đầu tiên.
-3. Chọn isolation level **trước khi thực hiện SQL trong transaction**. Một số driver/DBMS không cho đổi isolation trong transaction đang mở.
-4. Đặt `autoCommit(false)` trước các thao tác kiểm chứng. Nếu A tự commit sau lần đọc đầu tiên, hai lần đọc không còn ở cùng transaction.
-5. Không sử dụng cache ORM/application hoặc replica có độ trễ khi muốn kiểm chứng trực tiếp database.
-6. Mỗi thí nghiệm có cleanup và timeout; test không được giữ khóa vô hạn.
+1. Both connections point to the **same database/schema**, yet on **two independent sessions**.
+2. The fixture has **committed** before transaction A performs its first read.
+3. Select the isolation level **before executing SQL in the transaction**. Some drivers/DBMSs forbid changing isolation inside an open transaction.
+4. Set `autoCommit(false)` before verification operations. If A auto-commits after its first read, the two reads are no longer in the same transaction.
+5. Do not use ORM/application caches or lagging read replicas when verifying the database directly.
+6. Every test has cleanup and timeouts; tests must never hold locks indefinitely.
 
-### Kiểm tra khả năng hỗ trợ của driver
+### Checking Driver Support
 
 ~~~java
 import java.sql.Connection;
@@ -123,14 +123,14 @@ try (Connection connection = dataSource.getConnection()) {
     DatabaseMetaData md = connection.getMetaData();
 
     if (!md.supportsTransactions()) {
-        throw new IllegalStateException("Không hỗ trợ transaction");
+        throw new IllegalStateException("Transactions not supported");
     }
 
     int requested = Connection.TRANSACTION_READ_COMMITTED;
 
     if (!md.supportsTransactionIsolationLevel(requested)) {
         throw new IllegalStateException(
-                "Không công bố hỗ trợ READ_COMMITTED");
+                "READ_COMMITTED not advertised as supported");
     }
 
     connection.setTransactionIsolation(requested);
@@ -139,13 +139,13 @@ try (Connection connection = dataSource.getConnection()) {
 }
 ~~~
 
-`getTransactionIsolation()` phản ánh cấu hình mà driver báo cáo. **Nó không tự chứng minh** khả năng thấy dữ liệu hay chiến lược khóa trong DBMS. Ta vẫn cần thí nghiệm thực tế bên dưới.
+`getTransactionIsolation()` reflects the configuration reported by the driver. **It does not by itself prove** visibility behavior or locking strategy inside the DBMS. The actual experiments below are still required.
 
-## 4. Thí nghiệm 1: Non-repeatable read
+## 4. Experiment 1: Non-Repeatable Read
 
-Giả sử fixture có `id=9001, amount=100.00`.
+Suppose the fixture has `id=9001, amount=100.00`.
 
-Lịch kiểm thử:
+Test schedule:
 
 ~~~text
 Transaction A (reader)             Transaction B (writer)
@@ -155,15 +155,15 @@ SELECT amount -> 100.00
                                    BEGIN, READ_COMMITTED
                                    UPDATE amount = 150.00
                                    COMMIT
-SELECT amount -> ? (chưa kết thúc A)
+SELECT amount -> ? (A not ended)
 ROLLBACK
 ~~~
 
-Nếu A đọc `100.00` ở lần đầu và `150.00` ở lần sau, đã **quan sát** một non-repeatable read. Việc B commit trước lần đọc thứ hai là điều kiện thiết yếu; nếu B chưa commit thì kịch bản đang thử lại là dirty read.
+If A reads `100.00` first and `150.00` next, a non-repeatable read has been **observed**. B committing before the second read is essential; if B has not committed, the scenario being tested is a dirty read instead.
 
-### 4.1. Repository thử nghiệm bằng JDBC
+### 4.1. JDBC Test Repository
 
-Đây là ví dụ Java 8+ có thể dùng với `DataSource` được cấu hình sẵn và bảng `isolation_probe` đã tạo.
+This Java 8+ example works with a preconfigured `DataSource` and the `isolation_probe` table already created.
 
 ~~~java
 import java.math.BigDecimal;
@@ -200,7 +200,7 @@ public final class IsolationProbe {
 
         Objects.requireNonNull(nextValue);
 
-        // Giữ cả A và B mở đồng thời từ đầu đến cuối phép thử.
+        // Keep both A and B open concurrently from start to finish.
         try (Connection a = dataSource.getConnection();
              Connection b = dataSource.getConnection()) {
 
@@ -208,30 +208,30 @@ public final class IsolationProbe {
             if (!a.getMetaData()
                   .supportsTransactionIsolationLevel(level)) {
                 throw new IllegalStateException(
-                        "Driver không công bố READ_COMMITTED");
+                        "Driver does not advertise READ_COMMITTED");
             }
 
-            // Đặt isolation trước khi bắt đầu transaction.
+            // Set isolation before starting transactions.
             a.setTransactionIsolation(level);
             b.setTransactionIsolation(level);
             a.setAutoCommit(false);
             b.setAutoCommit(false);
 
             try {
-                // A đọc giá trị gốc.
+                // A reads initial value.
                 BigDecimal first = readAmount(a, id);
 
-                // B ghi rồi commit trên connection riêng.
+                // B writes and commits on a separate connection.
                 int affected = updateAmount(b, id, nextValue);
                 if (affected != 1) {
                     throw new SQLException(
-                            "Fixture không có đúng một dòng");
+                            "Fixture does not have exactly one row");
                 }
                 b.commit();
 
-                // A vẫn trong transaction cũ, đọc lần hai.
+                // A, still in the old transaction, reads a second time.
                 BigDecimal second = readAmount(a, id);
-                a.rollback(); // Kết thúc transaction đọc.
+                a.rollback(); // End read transaction.
 
                 return new Observation(first, second);
 
@@ -260,11 +260,11 @@ public final class IsolationProbe {
 
             try (ResultSet rs = ps.executeQuery()) {
                 if (!rs.next()) {
-                    throw new SQLException("Thiếu fixture");
+                    throw new SQLException("Missing fixture");
                 }
                 BigDecimal value = rs.getBigDecimal("amount");
                 if (value == null) {
-                    throw new SQLException("amount NULL bất thường");
+                    throw new SQLException("Unexpected NULL amount");
                 }
                 return value;
             }
@@ -286,7 +286,7 @@ public final class IsolationProbe {
 }
 ~~~
 
-Ví dụ sử dụng sau khi fixture `(9001, 100.00)` đã commit:
+Example usage after the fixture `(9001, 100.00)` has committed:
 
 ~~~java
 IsolationProbe probe = new IsolationProbe(dataSource);
@@ -294,67 +294,67 @@ IsolationProbe.Observation observed =
         probe.observeReadCommitted(
                 9001L, new BigDecimal("150.00"));
 
-System.out.println(observed.first);  // Ví dụ: 100.00
-System.out.println(observed.second); // Ví dụ: 150.00
-System.out.println(observed.changed()); // Ví dụ: true
+System.out.println(observed.first);  // Example: 100.00
+System.out.println(observed.second); // Example: 150.00
+System.out.println(observed.changed()); // Example: true
 ~~~
 
-**Nhận xét về ví dụ:**
+**Notes on the example:**
 
-- `a` và `b` là **hai connection mở đồng thời**. Không cần hai Java thread cho kịch bản này nếu các câu SQL không chặn.
-- `a` đọc hai lần khi `autoCommit=false` và không có `commit`/`rollback` xen giữa. Đóng `ResultSet` **không** đồng nghĩa với commit transaction.
-- `b.commit()` làm thay đổi của B trở nên khả kiến theo chính sách isolation; `a.rollback()` kết thúc A mà không thay đổi dữ liệu B đã commit.
-- Phương thức **để lại bản cập nhật đã commit** trong fixture. Kiểm thử phải reset dữ liệu về `100.00` hoặc xóa fixture sau khi đóng kết nối.
-- `BigDecimal.compareTo` so sánh giá trị số; `equals` có thể cho kết quả khác nếu scale khác nhau.
-- Phương thức xử lý rollback khi có lỗi theo **best effort**. Nếu `b.commit()` đã thành công rồi A gặp lỗi, `b.rollback()` không thể hoàn tác bản cập nhật đã commit. Nếu commit gặp lỗi mạng, trạng thái commit có thể bất định và cần kiểm tra riêng.
+- `a` and `b` are **two concurrently open connections**. Two Java threads are not needed for this scenario if the SQL statements do not block.
+- `a` reads twice with `autoCommit=false` and no `commit`/`rollback` in between. Closing `ResultSet` does **not** commit the transaction.
+- `b.commit()` makes B's change visible according to isolation policy; `a.rollback()` ends A without modifying the data B committed.
+- The method **leaves a committed update** in the fixture. Tests must reset data back to `100.00` or delete the fixture after closing connections.
+- `BigDecimal.compareTo` compares numeric value; `equals` can give a different result if scales differ.
+- The method handles rollback on errors on a **best-effort** basis. If `b.commit()` already succeeded and A later fails, `b.rollback()` cannot undo the committed update. If commit encounters a network error, commit status may be undetermined and require separate verification.
 
-Một số isolation/DBMS dùng khóa đọc giữ tới cuối transaction. Khi đó B có thể bị chặn bởi A, khiến kịch bản **một luồng** không thể tiến tới `a.rollback()`. Với `REPEATABLE_READ`, `SERIALIZABLE` hoặc locking reads, dùng hai thread và timeout như phần 8.
+Some isolation levels/DBMSs use read locks held until transaction end. In that case B may be blocked by A, preventing a **single-threaded** script from reaching `a.rollback()`. For `REPEATABLE_READ`, `SERIALIZABLE`, or locking reads, use two threads and timeouts as in section 8.
 
-### 4.2. Diễn giải quan sát đúng cách
+### 4.2. Interpreting Observations Properly
 
-| Kết quả A | Diễn giải |
+| A's Outcome | Interpretation |
 | --- | --- |
-| `100.00 → 150.00` | Đã quan sát non-repeatable read |
-| `100.00 → 100.00` | Không thấy non-repeatable read trong phép thử này; có thể do snapshot/khóa/mức isolation mạnh |
-| B bị chặn trước commit | Cần đo wait/lock, thay thiết kế điều phối |
-| A/B bị hủy với lỗi serialization | DBMS có thể đã bảo vệ isolation bằng cách abort một transaction |
-| A báo lỗi kết nối/statement | Lỗi thực thi JDBC, không đủ bằng chứng về visibility |
+| `100.00 → 150.00` | Observed a non-repeatable read |
+| `100.00 → 100.00` | No non-repeatable read seen in this run; could be due to snapshots/locks/stronger isolation |
+| B blocks before commit | Measure waits/locks and change coordination design |
+| A/B aborted with serialization error | DBMS may have protected isolation by aborting a transaction |
+| A fails with connection/statement error | JDBC execution error, insufficient evidence regarding visibility |
 
-`READ_COMMITTED` thường cho phép đọc lại thấy dữ liệu mới commit, nhưng **không bắt buộc** mọi phép chạy đều trả khác nhau. Khi báo cáo, ghi lại mức isolation, driver, DBMS, dạng SQL và thời điểm commit.
+`READ_COMMITTED` generally permits re-reads to see newly committed data, yet **does not force** every run to return different values. When reporting results, record isolation level, driver, DBMS, SQL form, and commit timing.
 
-## 5. Thí nghiệm 2: Dirty read
+## 5. Experiment 2: Dirty Read
 
-Giá trị đã commit ban đầu là `100.00`. A cập nhật thành `999.00` nhưng không commit. B đọc ngay trong khoảng đó. A rollback.
+Initial committed value is `100.00`. A updates to `999.00` without committing. B reads right during that interval. A rolls back.
 
 ~~~mermaid
 sequenceDiagram
     participant A as Transaction A
     participant B as Transaction B
-    A->>A: UPDATE amount = 999.00 (chưa COMMIT)
+    A->>A: UPDATE amount = 999.00 (uncommitted)
     B->>B: SELECT amount
-    Note over B: Nếu thấy 999.00, B đã đọc dữ liệu bẩn
+    Note over B: If 999.00 is seen, B read dirty data
     A->>A: ROLLBACK
-    Note over A,B: Giá trị commit thực vẫn là 100.00
+    Note over A,B: True committed value remains 100.00
 ~~~
 
-Thiết lập B bằng `TRANSACTION_READ_UNCOMMITTED` nếu driver/DBMS hỗ trợ; A có thể dùng mức phù hợp. Đọc bằng câu SQL có tham số, không sử dụng chính connection A cho B.
+Configure B with `TRANSACTION_READ_UNCOMMITTED` if supported by the driver/DBMS; A can use an appropriate level. Read with parameterized SQL, never reusing connection A for B.
 
-**Nếu B đọc `999.00` trước khi A commit, rồi A rollback, đó là bằng chứng dirty read.** Nếu B đọc `100.00` hoặc phải chờ, không thể kết luận mức cô lập được cấu hình sai. Chẳng hạn PostgreSQL áp dụng ngữ nghĩa `READ_COMMITTED` khi yêu cầu `READ_UNCOMMITTED`.
+**If B reads `999.00` before A commits, and A then rolls back, that is proof of a dirty read.** If B reads `100.00` or must wait, you cannot conclude the isolation level was misconfigured. For example, PostgreSQL applies `READ_COMMITTED` semantics when `READ_UNCOMMITTED` is requested.
 
-Vì B có thể bị chặn bởi A, nên chạy B ở thread riêng với timeout. Nếu dùng một thread và gọi `SELECT` của B khi A đang giữ khóa ghi, không có luồng nào tiến tới `rollback()` của A, khiến phép thử có thể treo.
+Because B may be blocked by A, run B on a separate thread with a timeout. If using one thread and invoking B's `SELECT` while A holds a write lock, no thread can reach A's `rollback()`, hanging the test.
 
-## 6. Thí nghiệm 3: Phantom read
+## 6. Experiment 3: Phantom Read
 
-Phantom xảy ra khi **tập dòng thỏa điều kiện** thay đổi giữa hai lần đọc trong cùng transaction.
+A phantom occurs when **the set of rows matching a predicate** changes between two reads inside the same transaction.
 
-Thêm fixture đã commit:
+Add committed fixtures:
 
 ~~~sql
 INSERT INTO isolation_probe (id, amount)
 VALUES (9101, 100.00), (9102, 200.00);
 ~~~
 
-Kịch bản:
+Scenario:
 
 ~~~text
 Transaction A                         Transaction B
@@ -366,11 +366,11 @@ SELECT COUNT(*) WHERE amount >= 150
                                       INSERT (9103, 300.00)
                                       COMMIT
 SELECT COUNT(*) WHERE amount >= 150
-=> 2 (nếu phantom xuất hiện)
+=> 2 (if phantom appears)
 ROLLBACK
 ~~~
 
-Mẫu JDBC để đếm:
+JDBC counting helper:
 
 ~~~java
 static long countMatching(
@@ -385,7 +385,7 @@ static long countMatching(
 
         try (ResultSet rs = ps.executeQuery()) {
             if (!rs.next()) {
-                throw new SQLException("Thiếu kết quả COUNT");
+                throw new SQLException("Missing COUNT result");
             }
             return rs.getLong("total");
         }
@@ -393,24 +393,24 @@ static long countMatching(
 }
 ~~~
 
-Hai lần đếm phải chạy trên **connection A và trong cùng transaction A**, với cùng tham số `150.00`. B phải **commit** trước lần đếm thứ hai. Đừng chạy test khác đồng thời dùng chung `isolation_probe` và cùng phạm vi lọc, vì dữ liệu ngoài test có thể tạo phantom giả.
+Both counts must run on **connection A and inside the same transaction A**, with the same `150.00` parameter. B must **commit** before the second count. Never run other tests concurrently sharing `isolation_probe` and the same filter range, as external test data can create false phantoms.
 
-Một số khác biệt quan trọng:
+Important differences:
 
-- PostgreSQL `REPEATABLE_READ` dựa trên snapshot nhất quán, vì vậy hai truy vấn `SELECT` thường có thể tiếp tục thấy cùng tập kết quả.
-- MySQL InnoDB `REPEATABLE_READ` thường giữ snapshot cho `SELECT` thường; `SELECT ... FOR UPDATE` là locking read với ngữ nghĩa có thể khác.
-- SQL Server `REPEATABLE_READ` có thể giữ khóa dòng đã đọc nhưng không khóa toàn bộ khoảng giá trị; khi đó phantom có thể xuất hiện.
-- `SERIALIZABLE` có thể chặn việc chèn của B hoặc hủy một transaction. Kiểm thử phải ghi nhận kết quả commit **và lỗi**, không chỉ giá trị COUNT.
+- PostgreSQL `REPEATABLE_READ` relies on a consistent snapshot, so two `SELECT` queries typically continue seeing the same result set.
+- MySQL InnoDB `REPEATABLE_READ` typically keeps a snapshot for plain `SELECT`s; `SELECT ... FOR UPDATE` is a locking read with potentially different semantics.
+- SQL Server `REPEATABLE_READ` may hold locks on rows read without locking the entire value range; phantoms can appear in that case.
+- `SERIALIZABLE` may block B's insert or abort a transaction. Tests must record commit outcomes **and errors**, not just COUNT values.
 
-Với các mức có khóa phạm vi, dùng **hai luồng độc lập và timeout** để tránh A đợi B commit trong khi B lại đang đợi khóa A.
+For levels using range locks, use **two independent threads and timeouts** to avoid A waiting for B to commit while B waits on A's lock.
 
-## 7. Kiểm chứng xung đột ghi: lost update và write skew
+## 7. Verifying Write Conflicts: Lost Update and Write Skew
 
-Ba kiểu read anomaly ở trên chưa đủ để chứng minh hệ thống bảo vệ mọi ràng buộc nghiệp vụ.
+The three read anomalies above are not enough to prove the system protects every business constraint.
 
-### Lost update
+### Lost Update
 
-Hai transaction cùng đọc `stock=10` rồi cùng tính `stock-1` trong Java:
+Two transactions read `stock=10` and both compute `stock-1` in Java:
 
 ~~~text
 A SELECT stock -> 10
@@ -419,12 +419,12 @@ A UPDATE stock = 9
 A COMMIT
 B UPDATE stock = 9
 B COMMIT
-Kết quả cuối = 9, dù hai lần giảm tồn kho đã diễn ra.
+Final result = 9, even though two stock deductions occurred.
 ~~~
 
-Đây là ví dụ lost update **nếu DBMS cho phép cả hai commit**. Trên một số DBMS/isolation, B có thể bị chặn hoặc hủy với lỗi xung đột. Phép thử phải ghi nhận **cả kết quả ghi lẫn trạng thái commit** của hai transaction.
+This is a lost update example **if the DBMS permits both to commit**. On some DBMSs/isolation levels, B may block or abort with a conflict error. The test must capture **both the written result and commit status** of both transactions.
 
-Có thể giảm rủi ro bằng câu SQL cập nhật nguyên tử:
+Risk can be reduced with an atomic update SQL statement:
 
 ~~~sql
 UPDATE products
@@ -432,7 +432,7 @@ SET stock = stock - 1
 WHERE product_id = ? AND stock > 0;
 ~~~
 
-Hoặc dùng optimistic locking:
+Or using optimistic locking:
 
 ~~~sql
 UPDATE products
@@ -440,32 +440,32 @@ SET stock = ?, version = version + 1
 WHERE product_id = ? AND version = ?;
 ~~~
 
-Sau câu `UPDATE`, kiểm tra `executeUpdate() == 1`. Kết quả `0` nghĩa là điều kiện không còn thỏa hoặc dòng đã biến mất; tầng nghiệp vụ quyết định retry bằng cách **đọc lại và tính lại**, không ghi đè giá trị cũ vô điều kiện.
+After the `UPDATE`, check `executeUpdate() == 1`. A result of `0` means the condition no longer holds or the row disappeared; the business layer decides to retry by **re-reading and recomputing**, rather than unconditionally overwriting with stale values.
 
-### Write skew
+### Write Skew
 
-Giả sử bảng `doctor_on_call` có quy tắc **ít nhất một bác sĩ đang trực**. Ban đầu A và B đều trực.
+Suppose table `doctor_on_call` has the rule **at least one doctor on call**. Initially A and B are both on call.
 
 ~~~text
-T1 đọc: hai bác sĩ đang trực
-T2 đọc: hai bác sĩ đang trực
+T1 reads: two doctors on call
+T2 reads: two doctors on call
 
-T1 cập nhật bác sĩ A -> off duty
-T2 cập nhật bác sĩ B -> off duty
+T1 updates doctor A -> off duty
+T2 updates doctor B -> off duty
 
-Nếu T1 và T2 đều commit:
-không còn bác sĩ trực (vi phạm bất biến).
+If both T1 and T2 commit:
+no doctor remains on call (invariant violated).
 ~~~
 
-Hai transaction cập nhật **hai dòng khác nhau** nên một số cơ chế snapshot isolation có thể cho cả hai commit. Muốn kiểm chứng, sử dụng barrier để buộc cả T1 và T2 **đều đọc trạng thái cũ trước khi bên nào ghi**, sau đó thu thập kết quả commit. Ở `SERIALIZABLE` đúng nghĩa, DBMS có thể hủy một trong hai transaction thay vì chấp nhận trạng thái vi phạm.
+The two transactions update **two different rows**, so some snapshot isolation mechanisms allow both to commit. To verify, use a barrier forcing both T1 and T2 to **read the initial state before either writes**, then collect commit outcomes. Under a true `SERIALIZABLE` level, the DBMS can abort one of the two transactions instead of accepting the violating state.
 
-Kiểm soát xung đột bằng isolation mạnh, khóa một thực thể chung, ràng buộc thích hợp hoặc giao thức nghiệp vụ phải dựa trên khả năng của DBMS. Chỉ tăng isolation mà không kiểm thử lịch thao tác thực tế là chưa đủ.
+Controlling conflicts via strong isolation, locking a shared entity, appropriate constraints, or business protocols must be grounded in the DBMS's capabilities. Merely raising isolation without testing real interleaving schedules is insufficient.
 
-## 8. Điều phối đồng thời và ngăn kiểm thử bị treo
+## 8. Concurrent Coordination and Preventing Hung Tests
 
-Nếu một statement có thể phải chờ khóa, điều phối tuần tự trên một thread sẽ dễ tạo tình huống chờ vô hạn. Dùng hai worker thread, `CountDownLatch` hoặc `CyclicBarrier` để sắp thứ tự thao tác.
+If a statement might wait for a lock, sequential coordination on a single thread easily hangs indefinitely. Use two worker threads and `CountDownLatch` or `CyclicBarrier` to order operations.
 
-Ví dụ khung điều phối theo hai latch (phần helper SQL cần được hiện thực trong test):
+Example two-latch coordination skeleton (SQL helpers must be implemented in the test):
 
 ~~~java
 import java.sql.Connection;
@@ -496,7 +496,7 @@ public final class InterleavingTest {
 
                         if (!writerDone.await(10, TimeUnit.SECONDS)) {
                             throw new IllegalStateException(
-                                    "Writer chưa hoàn thành");
+                                    "Writer did not finish");
                         }
                         readFixture(c, 9001L);
                     } finally {
@@ -509,7 +509,7 @@ public final class InterleavingTest {
             Future<?> writerJob = executor.submit(() -> {
                 if (!firstRead.await(10, TimeUnit.SECONDS)) {
                     throw new IllegalStateException(
-                            "Reader chưa đọc lần đầu");
+                            "Reader did not complete first read");
                 }
 
                 try (Connection c = dataSource.getConnection()) {
@@ -540,120 +540,120 @@ public final class InterleavingTest {
         }
     }
 
-    // readFixture / updateFixture: helper JDBC sử dụng
-    // PreparedStatement và Connection được truyền vào.
+    // readFixture / updateFixture: JDBC helpers using the
+    // passed-in PreparedStatement and Connection.
 }
 ~~~
 
-Đây là **khung minh họa**, chưa phải chương trình tự chạy: người học cần bổ sung `readFixture`, `updateFixture` và ghi lại kết quả hai lần đọc. Trong test hoàn chỉnh, cần thông báo lỗi/kết thúc qua latch ở nhánh `finally` để thread còn lại không chờ vô ích khi một worker lỗi.
+This is an **illustrative skeleton**, not a runnable standalone program: you must add `readFixture`, `updateFixture`, and capture the two read outcomes. In a complete test, signal failure/completion via latches in `finally` branches so the peer thread does not wait pointlessly if a worker fails.
 
-**Quan trọng:** `Future.get(timeout)` chỉ giới hạn thời gian thread điều phối **chờ kết quả**. Nó không bảo đảm một truy vấn SQL đang chờ khóa sẽ dừng ngay khi Java thread bị interrupt. Kết hợp:
+**Important:** `Future.get(timeout)` only bounds how long the coordinator thread **waits for the result**. It does not guarantee an SQL query waiting on a lock stops immediately when the Java thread is interrupted. Combine:
 
-- `PreparedStatement.setQueryTimeout(seconds)` khi driver có hỗ trợ.
-- Timeout khóa/statement ở DBMS và giới hạn thời gian kiểm thử.
-- Cơ chế hủy câu SQL/đóng connection khi quá hạn, cùng cleanup dữ liệu.
-- Thu thập kết quả của **cả hai Future**, gồm ngoại lệ do worker ném.
+- `PreparedStatement.setQueryTimeout(seconds)` where supported by the driver.
+- DBMS lock/statement timeouts and overall test timeouts.
+- Statement cancellation/connection closure on timeout, plus data cleanup.
+- Collecting outcomes from **both Futures**, including exceptions thrown by workers.
 
-`Thread.sleep(...)` không thay thế latch/barrier: trên CI hoặc máy tải cao, thức dậy sau một khoảng thời gian không chứng minh được transaction kia đã tới bước mong muốn.
+`Thread.sleep(...)` does not replace latches/barriers: on CI or loaded machines, waking up after a fixed duration does not prove the peer transaction reached the intended step.
 
-| Mục tiêu | Primitive/chiến lược |
+| Goal | Primitive/strategy |
 | --- | --- |
-| B chỉ chạy sau lần đọc 1 của A | `CountDownLatch` |
-| A chỉ đọc lần 2 sau khi B commit | Latch báo commit của B thành công |
-| Cả A và B đều đọc trước khi ghi | `CyclicBarrier` hoặc hai latch |
-| Đo chờ khóa | Worker riêng + timeout của DBMS |
-| Đo serialization failure | Thu kết quả commit/rollback của cả hai worker |
+| B runs only after A's first read | `CountDownLatch` |
+| A runs second read only after B commits | Latch signaled upon B's successful commit |
+| Both A and B read before either writes | `CyclicBarrier` or two latches |
+| Measure lock waiting | Dedicated worker + DBMS timeout |
+| Measure serialization failures | Collect commit/rollback outcomes from both workers |
 
-## 9. Hành vi phụ thuộc DBMS
+## 9. DBMS-Dependent Behavior
 
-Khi so sánh các mức cô lập, báo cáo **hệ quản trị, phiên bản, cấu hình và dạng câu SELECT**. Không được suy kết quả từ tên mức isolation đơn thuần.
+When comparing isolation levels, report **DBMS, version, configuration, and SELECT query form**. Never infer behavior solely from an isolation level name.
 
-| DBMS | Lưu ý khi thiết kế test |
+| DBMS | Notes for test design |
 | --- | --- |
-| **PostgreSQL** | `READ_UNCOMMITTED` ứng xử như `READ_COMMITTED`. `REPEATABLE_READ` dùng snapshot nên `SELECT` thường không thấy phantom. `SERIALIZABLE` có thể báo SQLState `40001`. |
-| **MySQL InnoDB** | `REPEATABLE_READ` thường dùng snapshot cho consistent read; locking read có hành vi khác. Gap/next-key locks có thể gây chặn hoặc ngăn phantom. |
-| **SQL Server** | `READ_COMMITTED` có thể dùng khóa hoặc row versioning tùy `READ_COMMITTED_SNAPSHOT`. `SNAPSHOT` và `REPEATABLE_READ` không phải một cơ chế. `SERIALIZABLE` có thể lấy range locks. |
-| **Oracle Database** | `READ_COMMITTED` thường đọc theo snapshot từng statement. `SERIALIZABLE` có thể phát hiện xung đột và từ chối một transaction; không giả định tất cả mức JDBC đều có hỗ trợ giống nhau. |
-| **SQLite** | Journal/WAL, shared-cache và chế độ transaction chi phối khả năng đọc/ghi đồng thời. Hai connection `:memory:` thông thường có thể trỏ đến hai cơ sở dữ liệu khác nhau, làm hỏng giả định test. |
+| **PostgreSQL** | `READ_UNCOMMITTED` behaves like `READ_COMMITTED`. `REPEATABLE_READ` uses snapshots so `SELECT` normally sees no phantoms. `SERIALIZABLE` can report SQLState `40001`. |
+| **MySQL InnoDB** | `REPEATABLE_READ` typically uses snapshots for consistent reads; locking reads behave differently. Gap/next-key locks can cause blocking or prevent phantoms. |
+| **SQL Server** | `READ_COMMITTED` may use locks or row versioning depending on `READ_COMMITTED_SNAPSHOT`. `SNAPSHOT` and `REPEATABLE_READ` are not the same mechanism. `SERIALIZABLE` may take range locks. |
+| **Oracle Database** | `READ_COMMITTED` typically reads per-statement snapshots. `SERIALIZABLE` can detect conflicts and reject a transaction; do not assume all JDBC levels are supported identically. |
+| **SQLite** | Journal/WAL, shared-cache, and transaction mode govern concurrent read/write capability. Two standard `:memory:` connections may point to two separate databases, breaking test assumptions. |
 
-Cũng cần phân biệt `SELECT` thông thường với `SELECT ... FOR UPDATE`. Câu đọc có khóa có thể đợi, lấy phiên bản dữ liệu mới hơn hoặc giữ khóa đến cuối transaction tùy DBMS. Không trộn các dạng đọc này rồi kết luận mức isolation thay đổi.
+Also distinguish plain `SELECT` from `SELECT ... FOR UPDATE`. Locking reads may wait, fetch a fresher row version, or hold locks until transaction end depending on the DBMS. Never mix these read forms and conclude the isolation level changed.
 
-## 10. Đọc lỗi như một phần của kết quả isolation
+## 10. Reading Errors as Part of Isolation Results
 
-Đối với concurrency test, một transaction không thể commit cũng là thông tin có ý nghĩa:
+In concurrency tests, a transaction failing to commit is also meaningful data:
 
-| Hiện tượng | Cần kiểm tra |
+| Phenomenon | What to inspect |
 | --- | --- |
-| Query bị chặn | Ai giữ khóa? Statement timeout/lock timeout đang đặt là bao nhiêu? |
-| Deadlock | DBMS đã hủy transaction nào? SQLState và cơ chế retry ra sao? |
-| Serialization failure | Transaction nào bị từ chối? Có cần chạy lại **toàn transaction** không? |
-| Writer commit thành công | Reader nhìn thấy gì trước/sau commit? |
-| Lỗi kết nối | Kết quả commit có bất định không? Đã có idempotency chưa? |
-| Rollback thất bại | Connection có còn dùng được không? Pool có loại bỏ session lỗi không? |
+| Query blocked | Who holds the lock? What are statement timeout/lock timeout set to? |
+| Deadlock | Which transaction did the DBMS abort? What are the SQLState and retry mechanism? |
+| Serialization failure | Which transaction was rejected? Should the **entire transaction** re-run? |
+| Writer commits successfully | What does the reader see before/after commit? |
+| Connection error | Is commit outcome undetermined? Is idempotency in place? |
+| Rollback failed | Is the connection still usable? Does the pool discard broken sessions? |
 
-`SQLException.getSQLState()` hữu ích cho việc phân loại. SQLState `40001` thường liên quan serialization failure; `40P01` là mã deadlock của PostgreSQL. Không giả định tất cả driver/DBMS dùng cùng mã. Khi retry, nên **mở transaction mới, đọc lại snapshot và chạy lại toàn bộ nghiệp vụ**.
+`SQLException.getSQLState()` helps classify errors. SQLState `40001` often relates to serialization failures; `40P01` is PostgreSQL's deadlock code. Never assume all drivers/DBMSs use identical codes. When retrying, **open a new transaction, re-read the snapshot, and re-run the entire business logic**.
 
 ~~~java
 for (int attempt = 1; attempt <= 3; attempt++) {
     try {
-        // Helper mở connection, chạy transaction, commit/rollback,
-        // rồi đóng connection trước khi trả về hoặc ném lỗi.
+        // Helper opens connection, runs transaction, commits/rolls back,
+        // and closes connection before returning or throwing.
         executeCompleteBusinessTransaction(dataSource);
         break;
     } catch (SQLException ex) {
         if (!"40001".equals(ex.getSQLState()) || attempt == 3) {
             throw ex;
         }
-        // Có thể thêm backoff giới hạn ở tầng điều phối.
+        // Bounded backoff can be added in the orchestration layer.
     }
 }
 ~~~
 
-`executeCompleteBusinessTransaction` trong ví dụ là helper giả định. Nếu transaction có hành động ngoài DB như gửi email hoặc thanh toán, retry phải áp dụng idempotency và cơ chế phối hợp phù hợp. Không retry một câu `UPDATE` riêng lẻ nếu logic của nó phụ thuộc các kết quả đọc từ transaction đã thất bại.
+`executeCompleteBusinessTransaction` in the example is a hypothetical helper. If the transaction triggers external actions such as sending emails or processing payments, retries must apply idempotency and appropriate coordination. Never retry a standalone `UPDATE` if its logic depended on reads from an aborted transaction.
 
-## 11. Kiểm thử tích hợp và cách đánh giá
+## 11. Integration Testing and Evaluation
 
-Báo cáo một phép thử isolation nên ghi đầy đủ:
+An isolation test report should document:
 
-| Mục | Ví dụ |
+| Item | Example |
 | --- | --- |
-| DBMS, phiên bản và driver | PostgreSQL X, JDBC driver Y |
-| Mức yêu cầu và mức báo cáo | `TRANSACTION_READ_COMMITTED` |
-| Cấu hình snapshot/locking | Chế độ row-versioning hoặc MVCC/lock hiện hành |
-| Fixture gốc | `(9001, 100.00)` đã commit |
-| Lịch thao tác | `A.SELECT1 → B.UPDATE → B.COMMIT → A.SELECT2` |
-| Kết quả A | `100.00 → 150.00` |
-| Kết quả B | Commit, timeout, deadlock hay serialization failure |
-| Kết quả sau test | Dữ liệu đã reset, hai transaction đã kết thúc |
+| DBMS, version, and driver | PostgreSQL X, JDBC driver Y |
+| Requested and reported levels | `TRANSACTION_READ_COMMITTED` |
+| Snapshot/locking configuration | Active row-versioning or MVCC/lock mode |
+| Initial fixture | `(9001, 100.00)` committed |
+| Operation schedule | `A.SELECT1 → B.UPDATE → B.COMMIT → A.SELECT2` |
+| A's outcome | `100.00 → 150.00` |
+| B's outcome | Commit, timeout, deadlock, or serialization failure |
+| Post-test state | Data reset, both transactions ended |
 
-Một bộ kiểm thử tốt nên có các trường hợp sau:
+A solid test suite should include these cases:
 
-1. **Non-repeatable read:** đọc hai lần trong A, B commit giữa hai lần; ghi nhận cả giá trị và lock wait.
-2. **Dirty read:** B thử đọc dữ liệu chưa commit của A, sau đó A rollback; diễn giải theo DBMS.
-3. **Phantom:** lặp lại cùng predicate trong A; B chèn/xóa dòng và commit; ghi nhận tập kết quả.
-4. **Lost update:** cả hai đọc cùng giá trị cũ trước khi cập nhật; thu kết quả commit và giá trị cuối.
-5. **Write skew:** hai transaction đọc cùng bất biến nhiều dòng trước khi cập nhật hai dòng khác nhau.
-6. **Serializable conflict:** tạo lịch xung đột và xem DBMS chặn/abort để bảo vệ tính tuần tự.
-7. **Timeout/deadlock:** test hoàn tất có giới hạn, cleanup không bỏ lại transaction.
-8. **Connection pooling:** hai connection cùng được mượn, isolation/auto-commit được reset theo cấu hình khi trả về pool.
-9. **Khả năng lặp lại:** mỗi test có fixture riêng, không dựa vào lịch chạy của test khác.
-10. **Trạng thái cuối:** kiểm tra bảng sau khi cả A và B hoàn tất, không chỉ kiểm tra SELECT trung gian.
+1. **Non-repeatable read:** read twice in A, B commits in between; record both values and lock waits.
+2. **Dirty read:** B attempts to read A's uncommitted data, then A rolls back; interpret per DBMS.
+3. **Phantom:** repeat the same predicate in A; B inserts/deletes rows and commits; record result sets.
+4. **Lost update:** both read the same initial value before updating; capture commit outcomes and final value.
+5. **Write skew:** two transactions read the same multi-row invariant before updating two different rows.
+6. **Serializable conflict:** create a conflicting schedule and observe the DBMS blocking/aborting to protect serializability.
+7. **Timeout/deadlock:** tests complete within time bounds, cleanup leaves no open transactions.
+8. **Connection pooling:** two connections borrowed concurrently; isolation/auto-commit reset per configuration upon return to pool.
+9. **Repeatability:** each test uses its own fixture without relying on another test's run order.
+10. **Final state:** inspect the table after both A and B finish, not only intermediate SELECTs.
 
-### Những sai lầm thường gặp
+### Common Mistakes
 
-- **Dùng một connection:** hai biến trỏ đến cùng session; test chỉ kiểm tra read-your-writes.
-- **Bật auto-commit ở A:** hai lần đọc thuộc hai transaction khác nhau nên không thể khẳng định non-repeatable read.
-- **Cho B UPDATE nhưng quên COMMIT:** đang thử dirty read, không phải thay đổi đã commit.
-- **Không tạo fixture mới:** test cũ đã đổi dữ liệu từ `100.00` thành `150.00`.
-- **Dùng `sleep` để điều phối:** thứ tự chạy không ổn định, kết quả chập chờn.
-- **Đợi writer commit trong một thread khi reader giữ khóa:** test có thể treo.
-- **Cho rằng timeout ở Future dừng SQL:** driver có thể vẫn đang đợi khóa.
-- **Coi serialization failure là thất bại vô nghĩa:** đó có thể là cơ chế bảo đảm isolation.
-- **Kết luận mọi DBMS từ một kết quả:** cách dùng MVCC, khóa phạm vi và default isolation khác nhau.
+- **Using one connection:** two variables point to the same session; the test only checks read-your-writes.
+- **Leaving auto-commit on for A:** the two reads belong to two separate transactions, so non-repeatable read cannot be confirmed.
+- **Having B UPDATE without COMMIT:** tests dirty read, not committed changes.
+- **Reusing dirty fixtures:** a previous test already changed data from `100.00` to `150.00`.
+- **Using `sleep` for coordination:** unstable execution ordering, flaky results.
+- **Waiting on writer commit on one thread while reader holds a lock:** the test can hang.
+- **Assuming Future timeout stops SQL:** the driver may still be waiting on a lock.
+- **Treating serialization failures as meaningless failures:** they may be the mechanism enforcing isolation.
+- **Generalizing all DBMSs from one result:** MVCC usage, range locks, and default isolation differ.
 
-## 12. Câu hỏi và bài tập tự luyện
+## 12. Self-Practice Questions and Exercises
 
-**Bài 1 — Xác định lỗi trong phép thử.** Cho mã:
+**Exercise 1 — Identify the flaw in the test.** Given the code:
 
 ~~~java
 connection.setAutoCommit(false);
@@ -663,18 +663,18 @@ BigDecimal newValue = readAmount(connection, 9001L);
 connection.rollback();
 ~~~
 
-Tại sao `oldValue` khác `newValue` không chứng minh non-repeatable read?
+Why does `oldValue` differing from `newValue` not prove a non-repeatable read?
 
-**Bài 2 — Thiết kế lịch thao tác.** Với hai connection A và B, hãy mô tả đầy đủ các bước để quan sát dirty read. B phải đọc **trước hay sau** A commit? A phải làm gì sau đó để chứng minh giá trị B thấy là dữ liệu bẩn?
+**Exercise 2 — Design an execution schedule.** With two connections A and B, describe the complete steps to observe a dirty read. Must B read **before or after** A commits? What must A do afterward to prove the value B saw was dirty data?
 
-**Bài 3 — Tìm phantom.** A chạy `SELECT COUNT(*) FROM isolation_probe WHERE amount >= 150` hai lần. B thêm một dòng thỏa điều kiện. Phải đặt `B.COMMIT` ở đâu và hai lần SELECT của A phải thuộc bao nhiêu transaction?
+**Exercise 3 — Finding phantoms.** A runs `SELECT COUNT(*) FROM isolation_probe WHERE amount >= 150` twice. B inserts a matching row. Where must `B.COMMIT` be placed and how many transactions must A's two SELECTs belong to?
 
-**Bài 4 — Giải thích kết quả.** Test ở `REPEATABLE_READ` không thấy phantom nhưng test ở `READ_COMMITTED` thấy phantom. Có đủ bằng chứng để khẳng định mọi DBMS `REPEATABLE_READ` đều ngăn phantom không?
+**Exercise 4 — Explain the result.** A test at `REPEATABLE_READ` shows no phantoms while a test at `READ_COMMITTED` shows phantoms. Is this enough evidence to conclude every DBMS prevents phantoms at `REPEATABLE_READ`?
 
-**Bài 5 — Tránh deadlock trong test.** B bị chặn bởi khóa của A, nhưng chương trình lại chờ `B.commit()` trước khi kết thúc A. Tại sao chương trình có thể không tiến triển? Nên dùng gì để điều phối?
+**Exercise 5 — Avoiding test deadlocks.** B is blocked by A's lock, yet the program waits for `B.commit()` before ending A. Why might the program fail to make progress? What should be used for coordination?
 
-**Bài 6 — Bảo vệ bất biến.** Hai bác sĩ đang trực, hai transaction cùng đọc thấy đủ người và lần lượt tắt trạng thái từng bác sĩ. Làm sao thiết kế lịch test để hai transaction chắc chắn **đều đọc dữ liệu gốc** trước khi cập nhật? Vì sao chỉ kiểm tra số dòng UPDATE thành công là chưa đủ?
+**Exercise 6 — Protecting invariants.** Two doctors are on call; two transactions both read sufficient staff and each toggles off a different doctor. How do you design the test schedule so both transactions definitely **read the initial data** before updating? Why is checking only successful UPDATE row counts insufficient?
 
-**Gợi ý đáp án:** (1) Vì cùng một transaction tự đọc thay đổi của chính nó; (2) B đọc khi A chưa commit, A rollback sau đó; (3) B commit giữa hai SELECT nằm trong một transaction A; (4) Không, phải nêu DBMS, isolation và dạng SELECT; (5) Dùng hai thread, latch/barrier và timeout ở DBMS; (6) Dùng barrier sau pha đọc, rồi kiểm tra cả kết quả commit và bất biến cuối cùng.
+**Suggested answers:** (1) Because the same transaction is reading its own uncommitted modification; (2) B reads while A has not committed, and A rolls back afterward; (3) B commits between two SELECTs inside one transaction A; (4) No, you must specify the DBMS, isolation level, and SELECT form; (5) Use two threads, latches/barriers, and DBMS timeouts; (6) Use a barrier after the read phase, then check both commit outcomes and the final invariant.
 
-**Nguyên tắc ghi nhớ:** Kiểm chứng isolation trong JDBC là dựng một **lịch thực thi có kiểm soát giữa nhiều transaction trên nhiều connection độc lập**, giữ ranh giới commit/rollback rõ ràng, đo cả dữ liệu quan sát lẫn khóa và lỗi, rồi đối chiếu với ngữ nghĩa của DBMS. Một lời gọi `setTransactionIsolation` hay một truy vấn đọc lại trên cùng connection **không thay thế** được thí nghiệm này.
+**Key Principle to Remember:** Verifying isolation in JDBC means building a **controlled execution schedule across multiple transactions on multiple independent connections**, maintaining clear commit/rollback boundaries, measuring observed data as well as locks and errors, and comparing against DBMS semantics. A single `setTransactionIsolation` call or re-reading on the same connection **cannot substitute** for this experiment.

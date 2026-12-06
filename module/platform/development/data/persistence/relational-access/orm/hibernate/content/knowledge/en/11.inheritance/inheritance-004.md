@@ -1,27 +1,27 @@
-# Kế thừa thực thể với TABLE_PER_CLASS trong Hibernate
+# Entity Inheritance with TABLE_PER_CLASS in Hibernate
 
-Khi một hệ thống Java có nhiều lớp entity cùng kế thừa một lớp cha, Hibernate phải quyết định cách ánh xạ **một cây kế thừa trong bộ nhớ** xuống **các bảng quan hệ**. JPA cung cấp chiến lược `InheritanceType.TABLE_PER_CLASS`: **mỗi entity class cụ thể có bảng riêng, và bảng đó chứa cả các cột kế thừa từ lớp cha**.
+When a Java system has multiple entity classes inheriting from a parent class, Hibernate must decide how to map **an in-memory inheritance tree** to **relational tables**. JPA provides the `InheritanceType.TABLE_PER_CLASS` strategy: **each concrete entity class has its own table, and that table also contains the columns inherited from the parent class**.
 
-Chiến lược này hợp lý khi các loại thực thể có phần dữ liệu chung nhưng vẫn cần bảng độc lập cho từng loại. Đổi lại, khi truy vấn qua kiểu cha, Hibernate thường phải hợp nhất dữ liệu từ nhiều bảng bằng SQL `UNION ALL` (hoặc dạng SQL tương đương). Điều đó ảnh hưởng đến cách sinh ID, khả năng tạo foreign key chung, hiệu năng truy vấn đa hình và việc thay đổi schema.
+This strategy makes sense when entity types share some data while still needing independent tables for each type. In return, when querying through the parent type, Hibernate typically must combine data from multiple tables using SQL `UNION ALL` (or an equivalent SQL structure). That affects ID generation, the ability to create shared foreign keys, polymorphic query performance, and schema changes.
 
-Bài học phân tích đầy đủ các khía cạnh ấy với một mô hình thanh toán gồm hai loại: thanh toán bằng thẻ và chuyển khoản ngân hàng.
+This lesson analyzes all of those aspects using a payment model with two types: card payment and bank transfer.
 
-## 1. Từ kế thừa Java đến kế thừa entity
+## 1. From Java Inheritance to Entity Inheritance
 
-Giả sử hai loại thanh toán có các thuộc tính chung:
+Suppose two payment types share common attributes:
 
-- ID của lần thanh toán.
-- Mã tham chiếu nghiệp vụ.
-- Số tiền.
-- Thời điểm tạo.
-- Trạng thái thanh toán.
+- Payment ID.
+- Business reference code.
+- Amount.
+- Creation timestamp.
+- Payment status.
 
-Mỗi loại lại có dữ liệu riêng:
+Each type also has specific data:
 
-- **CardPayment**: mã chấp thuận giao dịch, bốn chữ số cuối của thẻ.
-- **BankTransferPayment**: mã giao dịch ngân hàng, mã ngân hàng.
+- **CardPayment**: transaction authorization code, last four digits of the card.
+- **BankTransferPayment**: bank transaction reference, bank code.
 
-Trong Java, có thể mô hình hóa:
+In Java, this can be modeled as:
 
 ```text
                    Payment (abstract)
@@ -31,21 +31,21 @@ Trong Java, có thể mô hình hóa:
        cardLastFour               bankCode
 ```
 
-Kế thừa giúp dùng chung thuộc tính và hành vi Java. Nhưng quan hệ cha–con của Java không có biểu diễn trực tiếp trong mô hình quan hệ. Hibernate phải chọn một **inheritance mapping strategy**.
+Inheritance enables sharing Java attributes and behavior. However, Java's parent–child relationship has no direct representation in the relational model. Hibernate must choose an **inheritance mapping strategy**.
 
-Ba chiến lược JPA phổ biến:
+Three common JPA strategies:
 
-| Chiến lược | Cấu trúc bảng | Đặc điểm nổi bật |
+| Strategy | Table Structure | Key Characteristics |
 |---|---|---|
-| `SINGLE_TABLE` | Một bảng chứa mọi loại, thường có discriminator | Truy vấn đa hình thuận tiện, nhiều cột riêng của subtype có thể NULL |
-| `JOINED` | Bảng cha cho thuộc tính chung, bảng con cho thuộc tính riêng | Chuẩn hóa dữ liệu, tải subtype thường cần JOIN |
-| `TABLE_PER_CLASS` | Mỗi lớp entity cụ thể có bảng chứa cả thuộc tính chung lẫn riêng | Truy vấn một subtype đơn giản, truy vấn kiểu cha thường cần UNION |
+| `SINGLE_TABLE` | One table containing all types, usually with a discriminator | Convenient polymorphic queries; many subtype-specific columns may be NULL |
+| `JOINED` | Parent table for shared attributes, child tables for specific attributes | Normalized data; loading a subtype typically requires a JOIN |
+| `TABLE_PER_CLASS` | Each concrete entity class has a table containing both shared and specific attributes | Querying a single subtype is simple; querying the parent type typically requires UNION |
 
-Bài này tập trung vào hàng thứ ba. Một điểm dễ nhầm: `TABLE_PER_CLASS` **không có nghĩa mỗi lớp trong hierarchy chắc chắn có bảng**, mà mỗi **concrete entity class** cần bảng lưu những instance của nó. Nếu lớp cha `Payment` là abstract, không có instance trực tiếp của lớp cha cần lưu trong bảng `payments`. Nếu lớp cha là concrete entity, nó cũng có thể có bảng riêng để lưu các bản ghi thuộc chính lớp ấy.
+This lesson focuses on the third row. A common point of confusion: `TABLE_PER_CLASS` **does not mean every class in the hierarchy necessarily has a table**; rather, every **concrete entity class** needs a table storing its instances. If the parent class `Payment` is abstract, there are no direct instances of the parent class to store in a `payments` table. If the parent class is a concrete entity, it can also have its own table to store records of that class itself.
 
-## 2. Cú pháp khai báo `@Inheritance(strategy = TABLE_PER_CLASS)`
+## 2. Declaration Syntax: `@Inheritance(strategy = TABLE_PER_CLASS)`
 
-Annotation `@Inheritance` được khai báo trên **entity gốc của hierarchy**:
+The `@Inheritance` annotation is declared on the **root entity of the hierarchy**:
 
 ```java
 import jakarta.persistence.Entity;
@@ -55,41 +55,41 @@ import jakarta.persistence.InheritanceType;
 @Entity
 @Inheritance(strategy = InheritanceType.TABLE_PER_CLASS)
 public abstract class Payment {
-    // Các thuộc tính chung của hierarchy
+    // Shared attributes of the hierarchy
 }
 ```
 
-Các subtype đánh dấu `@Entity` và kế thừa `Payment`:
+Subtypes are marked with `@Entity` and extend `Payment`:
 
 ```java
 @Entity
 @Table(name = "card_payments")
 public class CardPayment extends Payment {
-    // Thuộc tính riêng của thanh toán thẻ
+    // Attributes specific to card payments
 }
 
 @Entity
 @Table(name = "bank_transfer_payments")
 public class BankTransferPayment extends Payment {
-    // Thuộc tính riêng của chuyển khoản
+    // Attributes specific to bank transfers
 }
 ```
 
-Hibernate nhận ra đây là cùng một **entity inheritance hierarchy**. Vì thế `Payment` có thể là kiểu đầu vào của HQL, API truy vấn và association ở mức ORM, dù mỗi subtype có bảng vật lý riêng.
+Hibernate recognizes this as a single **entity inheritance hierarchy**. Therefore, `Payment` can serve as an input type in HQL, query APIs, and ORM-level associations, even though each subtype has its own physical table.
 
-**Không cần lặp `@Inheritance` ở từng subclass.** Chiến lược được quyết định ở root entity của hierarchy.
+**Do not repeat `@Inheritance` on each subclass.** The strategy is determined at the root entity of the hierarchy.
 
-### Có cần `@DiscriminatorColumn` không?
+### Is `@DiscriminatorColumn` Needed?
 
-Với `SINGLE_TABLE`, discriminator có vai trò phân biệt loại entity trong **một bảng chung**. Với `TABLE_PER_CLASS`, loại entity được nhận diện trước hết từ **bảng cụ thể** chứa hàng. Khi chạy truy vấn đa hình dạng UNION, Hibernate có thể tạo thêm cột phân biệt loại **trong kết quả SQL tổng hợp** để biết một dòng thuộc subclass nào.
+With `SINGLE_TABLE`, the discriminator distinguishes entity types within **one shared table**. With `TABLE_PER_CLASS`, the entity type is identified primarily by the **specific table** containing the row. When running a UNION-style polymorphic query, Hibernate may add a type-distinguishing column **in the combined SQL result** to know which subclass a row belongs to.
 
-Cột phân biệt đó có thể là biểu thức hay giá trị tổng hợp trong SQL, **không nên mặc định là một discriminator vật lý được lưu trong từng bảng** như thiết kế `SINGLE_TABLE`. Vì vậy thông thường không cần đặt `@DiscriminatorColumn` cho mô hình `TABLE_PER_CLASS`.
+That distinguishing column can be an expression or synthetic value in SQL; **it should not be assumed to be a physical discriminator stored in every table** like in a `SINGLE_TABLE` design. Thus, `@DiscriminatorColumn` is normally not needed for a `TABLE_PER_CLASS` model.
 
-## 3. Ví dụ entity hoàn chỉnh
+## 3. Complete Entity Example
 
-Chúng ta sẽ dùng một root entity `Payment` có ID được sinh từ **sequence chung cho toàn hierarchy**. Cách chọn sequence sẽ được giải thích kỹ ở phần định danh.
+We will use a root entity `Payment` whose ID is generated from a **shared sequence across the entire hierarchy**. Sequence selection is explained in detail in the identifier section.
 
-### 3.1. Abstract root `Payment`
+### 3.1. Abstract Root `Payment`
 
 ```java
 package com.example.billing;
@@ -166,17 +166,17 @@ enum PaymentStatus {
 }
 ```
 
-Các điểm cần chú ý:
+Key points:
 
-- `@Entity` trên `Payment` giúp Hibernate coi nó là **entity type** và hỗ trợ truy vấn đa hình theo `Payment`.
-- `abstract` có nghĩa ứng dụng không tạo trực tiếp `new Payment(...)`. Chỉ các subtype cụ thể được khởi tạo.
-- Các thuộc tính `id`, `referenceCode`, `amount`, `createdAt`, `status` và `version` là **thuộc tính kế thừa** được đưa vào mapping của bảng mỗi subtype.
-- `@Version` cho phép optimistic locking cho từng entity cụ thể khi thay đổi.
-- `@SequenceGenerator` được khai báo ở root để các subtype dùng **một nguồn sinh ID chung**.
+- `@Entity` on `Payment` lets Hibernate treat it as an **entity type** and support polymorphic queries by `Payment`.
+- `abstract` means the application does not instantiate `new Payment(...)` directly. Only concrete subtypes are instantiated.
+- The `id`, `referenceCode`, `amount`, `createdAt`, `status`, and `version` attributes are **inherited attributes** included in each subtype table's mapping.
+- `@Version` enables optimistic locking for each concrete entity on modification.
+- `@SequenceGenerator` is declared on the root so subtypes use **one shared ID generation source**.
 
-Tên bảng và cột thực tế được quyết định bởi mapping cùng naming strategy; các câu SQL minh họa trong bài cố ý dùng tên đã nêu tường minh.
+Actual table and column names are determined by mapping and naming strategies; illustrative SQL statements in this lesson intentionally use the explicit names shown.
 
-### 3.2. Subtype thanh toán thẻ
+### 3.2. Card Payment Subtype
 
 ```java
 package com.example.billing;
@@ -221,9 +221,9 @@ public class CardPayment extends Payment {
 }
 ```
 
-Bảng `card_payments` có cả các cột chung kế thừa từ `Payment` và các cột riêng `authorization_code`, `card_last_four`.
+The `card_payments` table contains both the shared columns inherited from `Payment` and the specific columns `authorization_code` and `card_last_four`.
 
-### 3.3. Subtype chuyển khoản ngân hàng
+### 3.3. Bank Transfer Payment Subtype
 
 ```java
 package com.example.billing;
@@ -268,14 +268,14 @@ public class BankTransferPayment extends Payment {
 }
 ```
 
-Bảng `bank_transfer_payments` cũng chứa các cột chung cùng các cột riêng `bank_reference` và `bank_code`. **Không có bảng `payments` bắt buộc để lưu phần chung** trong ví dụ root abstract này.
+The `bank_transfer_payments` table also contains the shared columns along with its specific `bank_reference` and `bank_code` columns. **There is no mandatory `payments` table storing shared parts** in this abstract-root example.
 
-## 4. Lược đồ quan hệ được tạo ra
+## 4. The Resulting Relational Schema
 
-Có thể hình dung Hibernate/DDL migration tạo ra:
+You can visualize Hibernate/DDL migrations creating:
 
 ```sql
--- DDL minh họa theo cú pháp gần PostgreSQL.
+-- Illustrative DDL using PostgreSQL-like syntax.
 create sequence payment_hierarchy_seq
 start with 1
 increment by 1;
@@ -303,26 +303,26 @@ create table bank_transfer_payments (
 );
 ```
 
-SQL trên chỉ giải thích **hình dạng schema**; Hibernate có thể sinh SQL khác tùy dialect, naming strategy, JDBC type mapping, timezone configuration và phiên bản. Ví dụ `Instant` có thể được ánh xạ tới kiểu timestamp với mức hỗ trợ timezone khác nhau.
+The SQL above only illustrates **schema shape**; Hibernate may generate different SQL depending on dialect, naming strategy, JDBC type mapping, timezone configuration, and version. For example, `Instant` may be mapped to timestamp types with varying timezone support.
 
-Hai bảng độc lập:
+Two independent tables:
 
-| Cột | `card_payments` | `bank_transfer_payments` |
+| Column | `card_payments` | `bank_transfer_payments` |
 |---|---|---|
 | `id` | PK | PK |
-| `reference_code` | Có | Có |
-| `amount` | Có | Có |
-| `created_at` | Có | Có |
-| `status` | Có | Có |
-| `version` | Có | Có |
-| `authorization_code` | Có | Không |
-| `card_last_four` | Có | Không |
-| `bank_reference` | Không | Có |
-| `bank_code` | Không | Có |
+| `reference_code` | Yes | Yes |
+| `amount` | Yes | Yes |
+| `created_at` | Yes | Yes |
+| `status` | Yes | Yes |
+| `version` | Yes | Yes |
+| `authorization_code` | Yes | No |
+| `card_last_four` | Yes | No |
+| `bank_reference` | No | Yes |
+| `bank_code` | No | Yes |
 
-**Các cột chung bị lặp lại ở mỗi bảng con.** Đây là bản chất của `TABLE_PER_CLASS`, không phải lỗi chuẩn hóa do code generator.
+**Shared columns are duplicated in every child table.** This is the nature of `TABLE_PER_CLASS`, not a normalization bug in the code generator.
 
-### Ví dụ dữ liệu
+### Sample Data
 
 `card_payments`:
 
@@ -338,24 +338,24 @@ Hai bảng độc lập:
 | 102 | `PAY-BANK-001` | 99000 | `COMPLETED` | `BANK-TXN-1` |
 | 104 | `PAY-BANK-002` | 499000 | `PENDING` | `BANK-TXN-2` |
 
-Giá trị ID **101, 102, 103, 104 không trùng nhau giữa các bảng**. Điều này không phải do DB có một `PRIMARY KEY` chung xuyên hai bảng; nó là một invariant thiết kế cần được hỗ trợ bởi **cơ chế sinh identifier toàn hierarchy**.
+The ID values **101, 102, 103, 104 do not collide across tables**. This is not because the DB has a single cross-table `PRIMARY KEY`; it is a design invariant that must be supported by a **hierarchy-wide identifier generation mechanism**.
 
-## 5. Vì sao `TABLE_PER_CLASS` cần ID duy nhất toàn hierarchy?
+## 5. Why Does `TABLE_PER_CLASS` Need Hierarchy-Wide Unique IDs?
 
-Trong thiết kế `SINGLE_TABLE`, chỉ một bảng có primary key. Với `JOINED`, bảng root có primary key và các bảng con chia sẻ giá trị FK/PK tương ứng. Nhưng trong `TABLE_PER_CLASS`, **mỗi bảng cụ thể có primary key riêng**.
+In a `SINGLE_TABLE` design, only one table has a primary key. With `JOINED`, the root table has the primary key and child tables share corresponding FK/PK values. In `TABLE_PER_CLASS`, however, **each concrete table has its own primary key**.
 
-Vấn đề nảy sinh nếu cả hai bảng đều có ID = 10:
+A problem arises if both tables have ID = 10:
 
 ```text
 card_payments.id = 10
 bank_transfer_payments.id = 10
 ```
 
-Khi truy vấn `Payment` theo ID, Hibernate phải biết dòng đó thuộc subtype nào. Một hierarchy có **ID trùng giữa các concrete tables** sẽ tạo ra sự mơ hồ cho định danh đa hình, dù từng bảng riêng vẫn thỏa mãn primary key của nó. Vì vậy, các entity trong hierarchy cần dùng hệ thống giá trị identifier **không trùng giữa các concrete types**.
+When querying `Payment` by ID, Hibernate must know which subtype the row belongs to. A hierarchy with **duplicate IDs across concrete tables** creates ambiguity for polymorphic identity, even though each individual table satisfies its own primary key. Therefore, entities in the hierarchy must use an identifier value space that **does not collide across concrete types**.
 
-### 5.1. Dùng một database sequence chung
+### 5.1. Using a Shared Database Sequence
 
-Với mapping `@SequenceGenerator` trên root:
+With the `@SequenceGenerator` mapping on the root:
 
 ```java
 @SequenceGenerator(
@@ -372,7 +372,7 @@ Với mapping `@SequenceGenerator` trên root:
 private Long id;
 ```
 
-mỗi lần cấp ID, các subtype sử dụng cùng nguồn:
+each time an ID is allocated, subtypes draw from the same source:
 
 ```text
 payment_hierarchy_seq
@@ -383,38 +383,38 @@ payment_hierarchy_seq
         +-- 104 → BankTransferPayment
 ```
 
-`allocationSize = 1` được chọn để ví dụ dễ theo dõi. Trong production, Hibernate có thể cấp phát trước các dải ID bằng pooled optimizer với `allocationSize` lớn hơn nhằm giảm round trip, nhưng cấu hình sequence thực tại DB phải tương thích với cách Hibernate cấp phát ID. Không được tự chỉnh increment hoặc optimizer mà không hiểu chiến lược generator.
+`allocationSize = 1` is chosen to make the example easy to follow. In production, Hibernate can pre-allocate ID ranges using a pooled optimizer with a larger `allocationSize` to reduce round trips, provided the actual DB sequence configuration matches how Hibernate allocates IDs. Never adjust increment or optimizer settings without understanding the generator strategy.
 
-### 5.2. Vì sao `GenerationType.IDENTITY` không phù hợp?
+### 5.2. Why Is `GenerationType.IDENTITY` Unsuitable?
 
-Giả sử mỗi bảng có cột auto-increment:
+Suppose each table had an auto-increment column:
 
 ```sql
 card_payments.id bigint generated always as identity
 bank_transfer_payments.id bigint generated always as identity
 ```
 
-Hai bảng có thể độc lập sinh ID = 1, ID = 2, v.v. Vì thế **không có bảo đảm duy nhất trên cả hierarchy**. Trong ánh xạ `TABLE_PER_CLASS` của Hibernate, identity-column generation nhìn chung không được hỗ trợ cho định danh chung của hierarchy (thường gặp lỗi liên quan union-subclass/identity generator nếu cố dùng).
+Both tables could independently generate ID = 1, ID = 2, etc. Thus **there is no uniqueness guarantee across the hierarchy**. In Hibernate's `TABLE_PER_CLASS` mapping, identity-column generation is generally unsupported for hierarchy-wide identifiers (attempting to use it typically causes errors related to union-subclass/identity generators).
 
-Nên dùng một **sequence chung** trên DBMS hỗ trợ, hoặc một **table-based identifier generator chung** khi môi trường đòi hỏi, với đánh đổi hiệu năng và mức độ tranh chấp.
+Use a **shared sequence** on supporting DBMSs, or a **shared table-based identifier generator** when the environment demands it, weighing performance and contention trade-offs.
 
-`GenerationType.AUTO` có thể cho phép Hibernate chọn generator tùy dialect và cấu hình, nhưng nếu cần kiểm soát chắc chắn thiết kế này, việc khai báo rõ generator chung sẽ dễ vận hành hơn.
+`GenerationType.AUTO` may let Hibernate pick a generator depending on dialect and configuration, but if strict control over this design is needed, declaring a shared generator explicitly is easier to operate.
 
-### 5.3. PK riêng không bảo vệ uniqueness xuyên bảng
+### 5.3. Individual PKs Do Not Protect Cross-Table Uniqueness
 
-Ngay cả khi mỗi bảng có:
+Even when each table has:
 
 ```sql
 primary key (id)
 ```
 
-database **không tự có một unique constraint xuyên nhiều bảng**. Một hệ thống ETL hoặc lệnh SQL trực tiếp có thể ghi duplicate ID giữa các bảng nếu không sử dụng generator hoặc quy tắc cấp ID chung.
+the database **does not inherently have a unique constraint spanning multiple tables**. An ETL job or direct SQL command can insert duplicate IDs across tables if it does not use the shared generator or ID allocation rule.
 
-Đây là lý do `TABLE_PER_CLASS` đòi hỏi kỷ luật dữ liệu: Hibernate generator có thể đảm bảo các lần insert qua ORM dùng nguồn chung, nhưng tất cả đường ghi khác cũng phải tuân thủ invariant này.
+This is why `TABLE_PER_CLASS` demands data discipline: a Hibernate generator can ensure ORM inserts use a shared source, but all other write paths must also uphold this invariant.
 
-## 6. Persist các subtype: Hibernate chọn bảng theo kiểu thực thể cụ thể
+## 6. Persisting Subtypes: Hibernate Picks the Table by Concrete Entity Type
 
-Lưu hai loại entity trong một transaction:
+Saving two entity types in one transaction:
 
 ```java
 import java.math.BigDecimal;
@@ -452,14 +452,14 @@ try (Session session = sessionFactory.openSession()) {
 }
 ```
 
-Về mặt câu SQL, Hibernate có thể thực hiện các bước tương tự:
+In SQL terms, Hibernate may perform steps similar to:
 
 ```sql
--- Tạo hai ID khác nhau từ cùng sequence.
+-- Generate two distinct IDs from the same sequence.
 select nextval('payment_hierarchy_seq');
 select nextval('payment_hierarchy_seq');
 
--- Mỗi subtype được INSERT vào bảng tương ứng.
+-- Each subtype is INSERTed into its corresponding table.
 insert into card_payments (
     id, reference_code, amount, created_at, status, version,
     authorization_code, card_last_four
@@ -471,11 +471,11 @@ insert into bank_transfer_payments (
 ) values (?, ?, ?, ?, ?, ?, ?, ?);
 ```
 
-SQL trên chỉ minh họa. Hibernate có thể dùng cú pháp lấy sequence khác theo dialect, có thể cấp phát trước ID hoặc gom lệnh insert thành batch phù hợp. Điều ổn định về mặt ý nghĩa là: **CardPayment vào `card_payments`, BankTransferPayment vào `bank_transfer_payments`, không cần insert thêm một row `payments` chung.**
+The SQL above is illustrative. Hibernate may use different sequence retrieval syntax by dialect, pre-allocate IDs, or batch inserts appropriately. What remains semantically stable is: **CardPayment goes to `card_payments`, BankTransferPayment goes to `bank_transfer_payments`, with no need to insert an additional shared `payments` row.**
 
-### Update và delete
+### Update and Delete
 
-Khi đã có ID và kiểu entity:
+Once the ID and entity type are known:
 
 ```java
 CardPayment payment =
@@ -484,18 +484,18 @@ CardPayment payment =
 payment.markCompleted();
 ```
 
-Lệnh UPDATE phát sinh khi flush thường nhắm tới **chỉ bảng `card_payments`**. Tương tự, xóa một `BankTransferPayment` cụ thể thường DELETE từ `bank_transfer_payments`.
+The UPDATE statement emitted on flush typically targets **only the `card_payments` table**. Similarly, deleting a specific `BankTransferPayment` typically DELETEs from `bank_transfer_payments`.
 
-Đối với một entity managed:
+For a managed entity:
 
-- Hibernate theo dõi state theo cơ chế persistence context.
-- `@Version` giúp optimistic locking trong bảng subtype tương ứng.
-- Rollback/commit do transaction điều phối; không có transaction vật lý riêng cho mỗi bảng chỉ vì dùng inheritance.
-- Cascade với association của subtype tuân theo mapping và thứ tự SQL cụ thể, không phải do `TABLE_PER_CLASS` tự quyết định.
+- Hibernate tracks state via the persistence context mechanism.
+- `@Version` enables optimistic locking in the corresponding subtype table.
+- Rollback/commit is coordinated by the transaction; there is no separate physical transaction per table just because inheritance is used.
+- Cascading on a subtype's associations follows specific mappings and SQL ordering, not `TABLE_PER_CLASS` itself.
 
-## 7. Truy vấn một subtype cụ thể
+## 7. Querying a Specific Subtype
 
-Khi HQL truy vấn subtype:
+When HQL queries a subtype:
 
 ```java
 List<CardPayment> cards = session.createSelectionQuery("""
@@ -508,7 +508,7 @@ List<CardPayment> cards = session.createSelectionQuery("""
     .getResultList();
 ```
 
-Hibernate biết chỉ cần bảng `card_payments`. SQL minh họa:
+Hibernate knows only the `card_payments` table is needed. Illustrative SQL:
 
 ```sql
 select
@@ -519,21 +519,21 @@ where c.status = ?
 order by c.created_at desc;
 ```
 
-Các thuộc tính kế thừa như `status` và `createdAt` vẫn có thể được tham chiếu trong HQL của subtype, vì chúng là thành phần mapping của `CardPayment`.
+Inherited attributes such as `status` and `createdAt` can still be referenced in the subtype's HQL because they are part of `CardPayment`'s mapping.
 
-Đây là trường hợp `TABLE_PER_CLASS` có thể thuận lợi: truy vấn tập trung vào một subtype thường chỉ cần **một bảng chứa toàn bộ thuộc tính của entity**, không có JOIN qua bảng cha như `JOINED`.
+This is where `TABLE_PER_CLASS` can be advantageous: queries focused on a single subtype typically need **only one table containing all attributes of the entity**, with no JOIN through a parent table as in `JOINED`.
 
-### Tải bằng ID và kiểu subtype
+### Loading by ID and Subtype Class
 
 ```java
 CardPayment card = session.find(CardPayment.class, 101L);
 ```
 
-Nếu biết cụ thể `CardPayment.class`, Hibernate có thể truy cập bảng subtype trực tiếp. Điều này cũng giải thích tại sao API và repository tách theo subtype có thể đơn giản và dễ tối ưu.
+When `CardPayment.class` is known explicitly, Hibernate can access the subtype table directly. This also explains why APIs and repositories separated by subtype can be simple and easy to optimize.
 
-## 8. Truy vấn đa hình qua root `Payment`
+## 8. Polymorphic Queries Through Root `Payment`
 
-Điểm khác biệt lớn của `TABLE_PER_CLASS` xuất hiện khi ứng dụng không biết trước một thanh toán thuộc subtype nào.
+The big difference with `TABLE_PER_CLASS` appears when the application does not know in advance which subtype a payment belongs to.
 
 HQL:
 
@@ -548,10 +548,10 @@ List<Payment> payments = session.createSelectionQuery("""
     .getResultList();
 ```
 
-Vì `Payment` là entity root abstract, Hibernate hiểu rằng câu này cần lấy **các concrete subtype** phù hợp. Nhưng không có bảng `payments` chung để SELECT. Một cách triển khai phổ biến là dùng **UNION ALL**:
+Since `Payment` is an abstract root entity, Hibernate understands that this query must fetch matching **concrete subtypes**. However, there is no shared `payments` table to SELECT from. A common implementation uses **UNION ALL**:
 
 ```sql
--- SQL mô phỏng cấu trúc để giải thích, không phải output cố định.
+-- Structural SQL simulation for explanation, not fixed output.
 select p.*
 from (
     select
@@ -588,18 +588,18 @@ where p.status = ?
 order by p.created_at desc;
 ```
 
-Các ý nghĩa cần rút ra:
+Key takeaways:
 
-1. **Mỗi nhánh SELECT đọc một bảng subtype.**
-2. **Các cột chung xuất hiện ở cả hai nhánh**, do đã được sao chép vật lý trong từng bảng.
-3. **Cột chỉ có ở subtype A** được thay bằng biểu thức `NULL` có kiểu tương thích ở nhánh subtype B, và ngược lại.
-4. Một biểu thức phân biệt subtype (ví dụ `entity_type`) giúp Hibernate biết cần dựng loại đối tượng nào từ từng dòng.
-5. `UNION ALL` ghép các dòng của các nhánh mà không thực hiện thao tác loại trùng theo toàn bộ cột như `UNION` thông thường.
-6. `where`, `order by` và phân trang có thể được dịch/đẩy xuống theo nhiều cấu trúc SQL khác nhau; database optimizer quyết định phương án thực thi.
+1. **Each SELECT branch reads one subtype table.**
+2. **Shared columns appear in both branches**, since they are physically duplicated in each table.
+3. **Columns existing only on subtype A** are replaced by type-compatible `NULL` expressions in subtype B's branch, and vice versa.
+4. A subtype-distinguishing expression (such as `entity_type`) tells Hibernate which object type to instantiate from each row.
+5. `UNION ALL` combines rows from the branches without performing full-row deduplication like plain `UNION`.
+6. `where`, `order by`, and pagination may be translated/pushed down into various SQL structures; the database optimizer decides the execution plan.
 
-Hibernate có thể render SQL khác về alias, ép kiểu `NULL`, vị trí predicate, alias của cột phân biệt loại và cú pháp pagination. Ví dụ trên giúp hình dung **bản chất hợp nhất nhiều bảng**, không dùng để kiểm thử snapshot SQL byte-for-byte.
+Hibernate may render different SQL regarding aliases, `NULL` casts, predicate placement, type-marker column aliases, and pagination syntax. The example above illustrates the **multi-table union nature**, not for byte-for-byte SQL snapshot testing.
 
-### Đối tượng Java sau khi truy vấn đa hình
+### Java Objects After a Polymorphic Query
 
 ```java
 for (Payment payment : payments) {
@@ -613,31 +613,31 @@ for (Payment payment : payments) {
 }
 ```
 
-Mỗi dòng SQL được Hibernate diễn giải thành **đúng concrete entity type** dựa trên metadata subtype. Không tạo một instance trực tiếp của lớp `Payment` abstract.
+Each SQL row is interpreted by Hibernate as the **exact concrete entity type** based on subtype metadata. No direct instance of the abstract `Payment` class is created.
 
-### Root entity không abstract thì sao?
+### What If the Root Entity Is Not Abstract?
 
-Nếu `Payment` là concrete entity (có constructor và có thể được persist), hierarchy `TABLE_PER_CLASS` có thể có **một bảng cho chính `Payment`** ngoài các bảng subtype. Khi chạy query đa hình, Hibernate phải xét cả những row thuộc root concrete. Trong bài, root abstract giúp tách hai loại thanh toán rõ và tránh một bảng root độc lập không cần thiết.
+If `Payment` is a concrete entity (has a constructor and can be persisted), a `TABLE_PER_CLASS` hierarchy can have **a table for `Payment` itself** in addition to subtype tables. When running a polymorphic query, Hibernate must include rows belonging to the concrete root as well. In this lesson, an abstract root cleanly separates the two payment types and avoids an unnecessary standalone root table.
 
-## 9. `UNION ALL` và tác động đến hiệu năng
+## 9. `UNION ALL` and Performance Impact
 
-Một truy vấn `select p from Payment p` trên hai bảng nhỏ có thể chạy rất nhanh. Nhưng khi hierarchy có 12 subtype và mỗi bảng chứa hàng triệu row, query đa hình phải đối mặt với nhiều nguồn dữ liệu hơn.
+A `select p from Payment p` query over two small tables may run very fast. However, when a hierarchy has 12 subtypes and each table holds millions of rows, polymorphic queries must contend with many more data sources.
 
-Các yếu tố ảnh hưởng:
+Influencing factors:
 
-| Tình huống | Tác động có thể xảy ra |
+| Situation | Potential Impact |
 |---|---|
-| Đọc tất cả Payment | Phải xét nhiều concrete tables |
-| Filter trên thuộc tính chung như `status` | Mỗi bảng cần xử lý điều kiện tương ứng |
-| `ORDER BY createdAt` toàn hierarchy | Có thể cần hợp nhất và sắp xếp dữ liệu từ nhiều nhánh |
-| Phân trang toàn bộ thanh toán | Database có thể phải đánh giá nhiều nhánh trước khi chọn page cuối |
-| `COUNT` tất cả Payment | Cần tổng hợp dữ liệu từ nhiều bảng, tùy SQL translator và optimizer |
-| Thêm subtype mới | Query đa hình có thể có thêm nhánh, schema/migration tăng |
-| Chỉ truy vấn CardPayment | Có thể đọc trực tiếp một bảng, không cần UNION các subtype khác |
+| Reading all Payments | Must inspect multiple concrete tables |
+| Filtering on a shared attribute like `status` | Each table must process the corresponding condition |
+| Hierarchy-wide `ORDER BY createdAt` | May require merging and sorting data across branches |
+| Paginating across all payments | Database may need to evaluate multiple branches before selecting the final page |
+| `COUNT` of all Payments | Needs to aggregate across multiple tables, depending on SQL translator and optimizer |
+| Adding a new subtype | Polymorphic queries gain another branch; schema/migrations increase |
+| Querying only CardPayment | Can read a single table directly without UNIONing other subtypes |
 
-### 9.1. Chỉ mục cho thuộc tính chung cần có trên nhiều bảng
+### 9.1. Indexes for Shared Attributes Must Exist on Multiple Tables
 
-Giả sử màn hình thường tìm thanh toán đã hoàn tất theo thời gian:
+Suppose a screen frequently searches completed payments over time:
 
 ```hql
 select p
@@ -646,10 +646,10 @@ where p.status = :status
 order by p.createdAt desc
 ```
 
-Với `TABLE_PER_CLASS`, các cột `status` và `created_at` nằm ở **mọi bảng subtype**. Nếu workload cần index, thường phải xem xét index tương ứng trên từng concrete table:
+With `TABLE_PER_CLASS`, `status` and `created_at` reside in **every subtype table**. If the workload needs indexes, you typically must consider corresponding indexes on each concrete table:
 
 ```sql
--- SQL minh họa; tối ưu index phải đo theo DBMS và dữ liệu.
+-- Illustrative SQL; index optimization must be measured per DBMS and data.
 create index idx_card_status_created
 on card_payments (status, created_at);
 
@@ -657,9 +657,9 @@ create index idx_bank_status_created
 on bank_transfer_payments (status, created_at);
 ```
 
-Không có một index chung trải xuyên hai bảng độc lập mà optimizer luôn dùng như một index của bảng `payments` đơn. Một index thích hợp cho từng bảng vẫn chưa bảo đảm query UNION có global sort rẻ; hãy phân tích execution plan.
+There is no single shared index spanning two independent tables that the optimizer can always use like an index on a single `payments` table. Per-table indexes still do not guarantee a UNION query has a cheap global sort; analyze the execution plan.
 
-### 9.2. Phân trang trên root cần thứ tự ổn định
+### 9.2. Pagination on the Root Needs a Stable Order
 
 ```java
 List<Payment> page = session.createSelectionQuery("""
@@ -672,11 +672,11 @@ List<Payment> page = session.createSelectionQuery("""
     .getResultList();
 ```
 
-Thứ tự gồm `createdAt` và `id` giúp phân biệt các thanh toán có cùng thời gian. Điều này thuận tiện vì ID được thiết kế unique trong toàn hierarchy.
+Ordering by `createdAt` and `id` disambiguates payments with the same timestamp. This is convenient because IDs are designed to be unique across the entire hierarchy.
 
-Tuy nhiên, database có thể phải xét nhiều nhánh trước khi lấy 20 dòng mới nhất. Offset pagination sâu càng có thể tốn kém. Đối với feed lớn, cân nhắc keyset pagination hoặc bảng index/registry chung nếu nghiệp vụ cần truy vấn đa hình thường xuyên; mọi lựa chọn phải được đo trên DB thật.
+However, the database may have to examine multiple branches before picking the newest 20 rows. Deep offset pagination can become increasingly expensive. For large feeds, consider keyset pagination or a shared index/registry table if polymorphic queries are frequent; every choice should be benchmarked on a real DB.
 
-### 9.3. Tổng hợp thống kê
+### 9.3. Aggregate Statistics
 
 HQL:
 
@@ -686,17 +686,17 @@ from Payment p
 where p.status = :status
 ```
 
-có thể được chuyển thành một truy vấn trên UNION hoặc phương thức tổng hợp tương đương do SQL translator tạo ra. Vì thông tin nằm ở nhiều bảng, database thường phải đọc hoặc truy cập chỉ mục liên quan tới từng subtype. Đừng giả định `COUNT` đa hình có cùng chi phí với một `COUNT(*)` trên bảng duy nhất.
+may be translated into a query over UNION or an equivalent aggregation generated by the SQL translator. Because data resides in multiple tables, the database generally must read or access indexes across each subtype. Do not assume a polymorphic `COUNT` costs the same as a `COUNT(*)` on a single table.
 
-Nếu một báo cáo chỉ cần tổng doanh thu và trạng thái thanh toán theo ngày, có thể cân nhắc thiết kế projection, reporting table hoặc vật liệu hóa dữ liệu phù hợp, thay vì luôn hydrate đầy đủ entity.
+If a report only needs daily revenue totals and payment statuses, consider a projection, reporting table, or appropriate materialization instead of always hydrating full entities.
 
-## 10. HQL `TYPE` và `TREAT` với hierarchy TABLE_PER_CLASS
+## 10. HQL `TYPE` and `TREAT` with a TABLE_PER_CLASS Hierarchy
 
-Hibernate hỗ trợ các biểu thức đa hình trong HQL/JPQL.
+Hibernate supports polymorphic expressions in HQL/JPQL.
 
-### 10.1. Lọc subtype bằng `TYPE`
+### 10.1. Filtering Subtypes with `TYPE`
 
-Có thể diễn đạt:
+You can express:
 
 ```hql
 select p
@@ -704,21 +704,21 @@ from Payment p
 where type(p) = CardPayment
 ```
 
-`type(p)` biểu diễn **kiểu entity** của biểu thức entity, không phải một cột `status` do ứng dụng định nghĩa. Hibernate có thể dùng kiến thức về hierarchy để giới hạn nhánh cần truy vấn hoặc tạo predicate tương ứng.
+`type(p)` represents the **entity type** of the entity expression, not an application-defined `status` column. Hibernate can use hierarchy knowledge to prune branches or generate corresponding predicates.
 
-Nếu biết chắc kiểu cần truy vấn là `CardPayment`, thường đơn giản hơn khi viết trực tiếp:
+If you know for certain the type to query is `CardPayment`, it is usually simpler to write directly:
 
 ```hql
 select c from CardPayment c
 ```
 
-Lúc đó kiểu trả về rõ và Hibernate thường không cần xây query đa hình qua root.
+Then the return type is explicit and Hibernate generally avoids building a polymorphic query through the root.
 
-### 10.2. Truy cập thuộc tính riêng bằng `TREAT`
+### 10.2. Accessing Specific Attributes with `TREAT`
 
-`Payment` không có thuộc tính `authorizationCode`. Chỉ `CardPayment` mới có. Khi cần biểu diễn logic subtype trong một truy vấn đa hình, HQL hỗ trợ `treat(...)` trong những dạng expression/join được phiên bản Hibernate hỗ trợ.
+`Payment` does not have an `authorizationCode` attribute. Only `CardPayment` does. When subtype logic must be expressed inside a polymorphic query, HQL supports `treat(...)` in expression/join forms supported by the Hibernate version.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ```hql
 select p
@@ -726,13 +726,13 @@ from Payment p
 where type(p) = CardPayment
 ```
 
-Sau đó ứng dụng có thể làm việc với kết quả subtype. Với truy vấn phức tạp muốn truy cập trực tiếp `authorizationCode`, có thể dùng `TREAT` theo cú pháp được phiên bản Hibernate hiện tại hỗ trợ. Tránh ép kiểu tên property bằng cách viết `p.authorizationCode` trên root `Payment` khi root không định nghĩa field đó; semantic query parser có thể báo lỗi.
+The application can then work with the subtype results. For complex queries needing direct access to `authorizationCode`, `TREAT` can be used in the syntax supported by the current Hibernate version. Avoid forcing the property name by writing `p.authorizationCode` on the root `Payment` when the root does not define that field; the semantic query parser may raise an error.
 
-Các dạng `TYPE/TREAT` nên được kiểm thử trên version/dialect thực tế, vì cách dịch subtype restriction và SQL AST có thể thay đổi theo cấu trúc hierarchy và loại truy vấn.
+Forms of `TYPE`/`TREAT` should be tested on the target version/dialect, as subtype restriction translation and SQL ASTs can vary by hierarchy structure and query type.
 
-## 11. `@MappedSuperclass` có thay thế root `@Entity` không?
+## 11. Does `@MappedSuperclass` Replace a Root `@Entity`?
 
-Một lớp cha Java có thuộc tính chung có thể được ánh xạ bằng `@MappedSuperclass`:
+A Java parent class with shared attributes can be mapped using `@MappedSuperclass`:
 
 ```java
 @MappedSuperclass
@@ -745,85 +745,85 @@ public abstract class BasePaymentFields {
 }
 ```
 
-Khi hai `@Entity` kế thừa một mapped superclass, các thuộc tính chung cũng có thể được đưa vào bảng cụ thể. **Nhưng `@MappedSuperclass` không phải entity type có identity/polymorphic query riêng.**
+When two `@Entity` classes inherit from a mapped superclass, shared attributes can also be placed into concrete tables. **However, `@MappedSuperclass` is not an entity type with its own identity/polymorphic queries.**
 
-Nghĩa là:
+This means:
 
-- Có thể ánh xạ các field chung từ mapped superclass.
-- Không thể dùng HQL `from BasePaymentFields` như truy vấn entity root đa hình chuẩn.
-- Không thể dùng `Session.find(BasePaymentFields.class, id)` như với một entity.
-- Associations target một mapped superclass không hoạt động như target một entity root.
+- Shared fields can be mapped from the mapped superclass.
+- HQL `from BasePaymentFields` cannot be used as a standard polymorphic root entity query.
+- `Session.find(BasePaymentFields.class, id)` cannot be used as with an entity.
+- Associations targeting a mapped superclass do not behave like associations targeting a root entity.
 
-Ngược lại, ở `TABLE_PER_CLASS`, `Payment` là **`@Entity` root**. Đây là lý do `select p from Payment p` có ngữ nghĩa đa hình và Hibernate có thể xây UNION các concrete entity tables.
+By contrast, in `TABLE_PER_CLASS`, `Payment` is a **root `@Entity`**. That is why `select p from Payment p` has polymorphic semantics and Hibernate can construct a UNION of concrete entity tables.
 
-### So sánh nhanh
+### Quick Comparison
 
-| Cách khai báo lớp cha | Có entity metadata? | Truy vấn đa hình theo lớp cha? | Thuộc tính chung xuất hiện ở bảng con? |
+| Parent Class Declaration | Has Entity Metadata? | Polymorphic Query by Parent Class? | Shared Attributes Appear in Child Tables? |
 |---|---|---|---|
-| `@MappedSuperclass` | Không phải entity | Không | Có |
-| `@Entity + @Inheritance(TABLE_PER_CLASS)` | Có | Có | Có |
-| Interface Java thuần | Không tự có ORM metadata | Không tự động | Phải ánh xạ ở entity cụ thể |
+| `@MappedSuperclass` | Not an entity | No | Yes |
+| `@Entity + @Inheritance(TABLE_PER_CLASS)` | Yes | Yes | Yes |
+| Plain Java interface | No automatic ORM metadata | Not automatically | Must be mapped in concrete entities |
 
-`@MappedSuperclass` phù hợp khi chỉ muốn **tái sử dụng mapping**, không cần bản thân lớp cha đóng vai trò entity đa hình. Nếu cần truy vấn và quản lý `Payment` như một family entity, `TABLE_PER_CLASS` là một lựa chọn hợp lệ nhưng có trade-off đã nêu.
+`@MappedSuperclass` fits when you only want **mapping reuse**, without needing the parent class itself to act as a polymorphic entity. If you need to query and manage `Payment` as an entity family, `TABLE_PER_CLASS` is a valid option with the trade-offs discussed.
 
-## 12. `TABLE_PER_CLASS` và tính toàn vẹn của khóa nghiệp vụ
+## 12. `TABLE_PER_CLASS` and Business Key Integrity
 
-Một cột chung như `reference_code` xuất hiện trong mọi bảng subtype. Nếu đánh dấu:
+A shared column such as `reference_code` appears in every subtype table. If marked:
 
 ```java
 @Column(name = "reference_code", unique = true)
 private String referenceCode;
 ```
 
-Hibernate có thể sinh unique constraint trên cột của **mỗi concrete table**. Nhưng unique riêng ở `card_payments.reference_code` và unique riêng ở `bank_transfer_payments.reference_code` **không cấm** cùng một mã xuất hiện ở cả hai bảng.
+Hibernate may generate a unique constraint on the column in **each concrete table**. However, a separate unique constraint on `card_payments.reference_code` and a separate unique constraint on `bank_transfer_payments.reference_code` **do not prevent** the same code from appearing in both tables.
 
-Ví dụ:
+For example:
 
 ```text
 card_payments.reference_code          = PAY-001
 bank_transfer_payments.reference_code = PAY-001
 ```
 
-Cả hai unique constraints từng bảng vẫn có thể được thỏa mãn.
+Both per-table unique constraints can still be satisfied.
 
-Nếu domain đòi hỏi `referenceCode` **duy nhất trên mọi loại Payment**, cần một cơ chế chung thực sự, chẳng hạn:
+If the domain requires `referenceCode` to be **unique across all Payment types**, a genuinely shared mechanism is needed, such as:
 
-- Bảng registry chung quản lý reference code và id bằng constraint unique, với transaction thiết kế đúng.
-- Cơ chế cấp mã toàn cục không lặp, được bảo vệ trước các đường ghi đồng thời.
-- Một inheritance strategy có bảng root chung nếu global uniqueness và referential integrity xuyên hierarchy là yêu cầu trung tâm.
+- A shared registry table managing reference codes and IDs with a unique constraint, within properly designed transactions.
+- A non-repeating global code generation mechanism protected against concurrent write paths.
+- An inheritance strategy with a shared root table if cross-hierarchy global uniqueness and referential integrity are central requirements.
 
-**Kiểm tra trùng bằng SELECT trước khi INSERT** không thay thế unique constraint trong môi trường concurrent requests. Nếu cần unique tuyệt đối, phải thiết kế bảo vệ ở tầng dữ liệu.
+**Checking for duplicates with SELECT before INSERT** does not replace a unique constraint under concurrent requests. If strict uniqueness is needed, enforce protection at the data layer.
 
-## 13. Association trỏ tới root entity gặp khó khăn gì?
+## 13. What Difficulties Arise When Associations Point to the Root Entity?
 
-Giả sử một hóa đơn cần tham chiếu một thanh toán bất kể subtype:
+Suppose an invoice needs to reference any payment regardless of subtype:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY)
 private Payment payment;
 ```
 
-Đây là mô hình **polymorphic association**. Về phía Java, Hibernate biết `Payment` là entity root, nhưng ở database không có bảng `payments` chung để làm **một mục tiêu foreign key vật lý**.
+This is a **polymorphic association** model. On the Java side, Hibernate knows `Payment` is the root entity, but in the database there is no shared `payments` table to serve as **a single physical foreign key target**.
 
-Một foreign key thông thường có dạng:
+A standard foreign key looks like:
 
 ```sql
 foreign key (payment_id) references some_table(id)
 ```
 
-Nhưng dữ liệu Payment có thể nằm ở `card_payments` **hoặc** `bank_transfer_payments`. Database không thể đặt một FK tiêu chuẩn tới “UNION của hai bảng” như một bảng duy nhất.
+Yet Payment data may reside in `card_payments` **or** `bank_transfer_payments`. A database cannot define a standard FK referencing “the UNION of two tables” like a single table.
 
-Vì vậy, nếu hệ thống cần nhiều bảng khác tham chiếu chung tới `Payment` bằng FK có thể được DBMS kiểm tra, `TABLE_PER_CLASS` có bất lợi lớn:
+Therefore, if the system needs multiple other tables to reference `Payment` with DBMS-enforced FKs, `TABLE_PER_CLASS` has a major drawback:
 
-- Không có parent table duy nhất để làm FK target.
-- Phần join/fetch đa hình có thể cần SQL phức tạp hoặc gặp giới hạn mapping tùy phiên bản.
-- Việc bảo vệ referential integrity xuyên subtype đòi hỏi cách thiết kế bổ sung.
+- No single parent table to act as an FK target.
+- Polymorphic joins/fetches may require complex SQL or hit mapping limitations depending on version.
+- Enforcing cross-subtype referential integrity requires additional design mechanisms.
 
-Không nên cứ viết `@ManyToOne Payment` rồi mặc định có một FK chuẩn được tạo. Hãy xác minh Hibernate mapping hỗ trợ đường association đang dùng và kiểm tra DDL thực. Nếu polymorphic FK thực sự quan trọng, `JOINED` hoặc `SINGLE_TABLE` thường dễ bảo vệ bằng constraint quan hệ hơn vì có bảng root chung.
+Do not simply write `@ManyToOne Payment` and assume a standard FK is created. Verify that your Hibernate mapping supports the association path in use and inspect the actual DDL. If polymorphic FKs are genuinely important, `JOINED` or `SINGLE_TABLE` are typically easier to protect with relational constraints because they have a shared root table.
 
-### Khi association chỉ hướng tới một subtype
+### When an Association Targets Only One Subtype
 
-Nếu một bảng chỉ tham chiếu `CardPayment`:
+If a table references only `CardPayment`:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY)
@@ -831,13 +831,13 @@ Nếu một bảng chỉ tham chiếu `CardPayment`:
 private CardPayment cardPayment;
 ```
 
-database có một bảng `card_payments` cụ thể để làm FK target. Điều này dễ mô hình hóa hơn so với một tham chiếu đa hình tới root `Payment`.
+the database has a concrete `card_payments` table as an FK target. This is easier to model than a polymorphic reference to the root `Payment`.
 
-## 14. Kế thừa và constraint ở từng bảng con
+## 14. Inheritance and Constraints on Individual Child Tables
 
-Một lợi ích của `TABLE_PER_CLASS` là mỗi bảng chứa tất cả cột cần thiết của subtype, nên các ràng buộc bắt buộc của subtype có thể nằm trực tiếp trong bảng đó.
+One benefit of `TABLE_PER_CLASS` is that each table contains all required columns of its subtype, so subtype-specific required constraints can sit directly on that table.
 
-Ví dụ:
+For example:
 
 ```java
 @Entity
@@ -849,9 +849,9 @@ public class CardPayment extends Payment {
 }
 ```
 
-Ở `SINGLE_TABLE`, cột `authorization_code` nằm trong bảng chung với cả những BankTransferPayment vốn không có authorization code, nên `NOT NULL` toàn cột có thể không phù hợp. Với `TABLE_PER_CLASS`, `authorization_code` chỉ tồn tại ở `card_payments` nên có thể dùng `NOT NULL` bình thường.
+In `SINGLE_TABLE`, `authorization_code` sits in the shared table alongside BankTransferPayment rows that lack an authorization code, making table-wide `NOT NULL` unsuitable. With `TABLE_PER_CLASS`, `authorization_code` exists only in `card_payments`, so `NOT NULL` works normally.
 
-Tương tự, các check constraints dành riêng cho subtype có thể đặt ở bảng tương ứng:
+Similarly, subtype-specific check constraints can be placed on the corresponding table:
 
 ```sql
 alter table card_payments
@@ -859,11 +859,11 @@ add constraint chk_card_last_four
 check (char_length(card_last_four) = 4);
 ```
 
-Đây chỉ là ví dụ ràng buộc schema; cú pháp và hàm `char_length` phụ thuộc DBMS. Phải cân nhắc business validation ở Java và migration cho DB.
+This is only a schema constraint example; syntax and the `char_length` function depend on the DBMS. Consider both Java business validation and DB migrations.
 
-### Constraint chung bị lặp giữa các bảng
+### Shared Constraints Duplicated Across Tables
 
-Nếu muốn mọi Payment có `amount >= 0`, mỗi concrete table phải được bảo vệ:
+If every Payment must have `amount >= 0`, each concrete table must be protected:
 
 ```sql
 alter table card_payments
@@ -875,18 +875,18 @@ add constraint chk_bank_amount_nonnegative
 check (amount >= 0);
 ```
 
-Một constraint trên bảng `card_payments` **không thể bảo vệ** dữ liệu trong `bank_transfer_payments`. Mỗi khi thêm subtype, migration cần tạo lại các bất biến chung thích hợp cho bảng mới.
+A constraint on `card_payments` **cannot protect** data in `bank_transfer_payments`. Whenever a subtype is added, migrations must recreate the appropriate shared invariants on the new table.
 
-## 15. Thêm thuộc tính ở lớp cha có thể thay đổi nhiều bảng
+## 15. Adding a Parent Attribute Can Alter Many Tables
 
-Giả sử đội phát triển thêm vào `Payment`:
+Suppose the development team adds to `Payment`:
 
 ```java
 @Column(name = "currency_code", nullable = false, length = 3)
 private String currencyCode;
 ```
 
-Trong `TABLE_PER_CLASS`, **mọi concrete table** cần cột `currency_code`:
+In `TABLE_PER_CLASS`, **every concrete table** needs the `currency_code` column:
 
 ```sql
 alter table card_payments
@@ -896,23 +896,23 @@ alter table bank_transfer_payments
 add column currency_code varchar(3);
 ```
 
-Nếu đã có dữ liệu lịch sử, quy trình migration có thể cần:
+If historical data already exists, the migration process may require:
 
-1. Thêm cột tạm nullable.
-2. Backfill giá trị cho các hàng cũ ở **từng bảng**.
-3. Kiểm tra không còn dữ liệu thiếu.
-4. Đổi cột sang `NOT NULL`.
-5. Cập nhật index/constraints hoặc biểu thức SQL liên quan.
+1. Adding the column temporarily as nullable.
+2. Backfilling values for legacy rows in **each table**.
+3. Verifying no missing values remain.
+4. Altering the column to `NOT NULL`.
+5. Updating relevant indexes/constraints or SQL expressions.
 
-Không thể chỉ thêm field Java rồi mặc định production đã đồng bộ schema. `hibernate.hbm2ddl.auto=update` cũng không thay thế quy trình migration có kiểm soát đối với thay đổi dữ liệu, constraint và nghiệp vụ.
+You cannot simply add a Java field and assume production schemas are automatically synced. `hibernate.hbm2ddl.auto=update` also does not replace controlled migration workflows for data, constraints, and business rules.
 
-Việc lặp cấu trúc giữa nhiều bảng là một **chi phí bảo trì dài hạn** của `TABLE_PER_CLASS`. Nếu thuộc tính chung thay đổi thường xuyên hoặc có nhiều subtype, chi phí này đáng được cân nhắc ngay khi chọn chiến lược.
+Duplicating structure across multiple tables is a **long-term maintenance cost** of `TABLE_PER_CLASS`. If shared attributes change frequently or there are many subtypes, factor this cost in early when choosing a strategy.
 
-## 16. Optimistic locking và transaction
+## 16. Optimistic Locking and Transactions
 
-`@Version` đặt ở root `Payment` được ánh xạ vào từng concrete table. Một `CardPayment` có `version` lưu tại `card_payments.version`, còn `BankTransferPayment` có `version` ở bảng chuyển khoản.
+`@Version` placed on the root `Payment` is mapped into each concrete table. A `CardPayment` stores `version` in `card_payments.version`, while a `BankTransferPayment` stores `version` in the bank transfer table.
 
-Ví dụ:
+Example:
 
 ```java
 CardPayment card =
@@ -921,7 +921,7 @@ CardPayment card =
 card.markCompleted();
 ```
 
-Hibernate có thể tạo SQL UPDATE minh họa:
+Hibernate may emit an illustrative SQL UPDATE:
 
 ```sql
 update card_payments
@@ -929,9 +929,9 @@ set status = ?, version = ?
 where id = ? and version = ?;
 ```
 
-Tác dụng: phát hiện concurrent updates tranh chấp cùng hàng CardPayment theo version. **Không có một hàng root chung chứa version của toàn Payment hierarchy**.
+Purpose: detecting concurrent updates contending over the same CardPayment row via version. **There is no single shared root row holding the version for the whole Payment hierarchy.**
 
-Transaction vẫn cần được mở/commit/rollback đúng cách:
+Transactions still must be opened/committed/rolled back properly:
 
 ```java
 try (Session session = sessionFactory.openSession()) {
@@ -952,11 +952,11 @@ try (Session session = sessionFactory.openSession()) {
 }
 ```
 
-Nếu câu query của bạn sửa nhiều loại Payment bằng bulk HQL, hãy nhớ bulk mutation có semantics khác entity dirty checking và có thể ảnh hưởng persistence context. Không coi bulk update đa hình là một UPDATE duy nhất lên bảng root vì root abstract không có bảng chung.
+If your query modifies multiple Payment types via bulk HQL, remember that bulk mutations have different semantics from entity dirty checking and can affect the persistence context. Do not treat a polymorphic bulk update as a single UPDATE on a root table, because an abstract root has no shared table.
 
-## 17. Bulk update/delete trên hierarchy cần được hiểu riêng
+## 17. Understanding Bulk Update/Delete on the Hierarchy Separately
 
-Xét một tác vụ thay đổi trạng thái nhiều Payment:
+Consider an operation changing the status of many Payments:
 
 ```hql
 update Payment p
@@ -964,29 +964,29 @@ set p.status = :status
 where p.createdAt < :cutoff
 ```
 
-Đây là HQL bulk mutation nhắm tới một root đa hình. Với `TABLE_PER_CLASS`, dữ liệu nằm ở nhiều bảng cụ thể, nên Hibernate có thể cần thực hiện **nhiều statement** hoặc áp dụng một chiến lược bulk mutation phù hợp với hierarchy và dialect. Không thể mặc định nó là SQL:
+This is a bulk HQL mutation targeting a polymorphic root. With `TABLE_PER_CLASS`, data lives across multiple concrete tables, so Hibernate may need to execute **multiple statements** or apply a bulk mutation strategy appropriate to the hierarchy and dialect. You cannot assume it produces SQL like:
 
 ```sql
 update payments set status = ...
 ```
 
-vì bảng `payments` chung có thể không tồn tại.
+because a shared `payments` table may not exist.
 
-Tương tự:
+Similarly:
 
 ```hql
 delete from Payment p where p.status = :status
 ```
 
-có thể liên quan nhiều concrete tables và các constraint/associations của từng loại. Kế hoạch thực thi phụ thuộc Hibernate version, temporary table strategy, dialect và query shape.
+may involve multiple concrete tables and each type's constraints/associations. The execution plan depends on Hibernate version, temporary table strategy, dialect, and query shape.
 
-**Bulk HQL operations không duyệt qua từng managed entity như update bằng setter**, nên có thể bỏ qua entity lifecycle callbacks và không tự đồng bộ mọi managed instance đang giữ trong Session. Nếu dùng bulk update cùng entity đã được nạp, hãy quản lý `flush()/clear()`, transaction và cache invalidation phù hợp.
+**Bulk HQL operations do not iterate through managed entities like setter updates**, so they may bypass entity lifecycle callbacks and do not automatically synchronize managed instances held in the Session. When mixing bulk updates with already loaded entities, manage `flush()/clear()`, transactions, and cache invalidation appropriately.
 
-## 18. Đọc polymorphic query kết hợp pagination, grouping và projection
+## 18. Polymorphic Queries with Pagination, Grouping, and Projection
 
-### 18.1. Projection chung
+### 18.1. Shared Projection
 
-Nếu trang báo cáo chỉ cần một vài trường chung, có thể dùng constructor projection:
+If a report page needs only a few shared fields, a constructor projection can be used:
 
 ```java
 public record PaymentRow(
@@ -1009,9 +1009,9 @@ List<PaymentRow> rows = session.createSelectionQuery("""
     .getResultList();
 ```
 
-Projection có thể giảm số cột và chi phí hydrate entity, nhưng query vẫn phải hợp nhất các concrete tables khi lấy dữ liệu đa hình. Không nên suy luận DTO projection giúp tránh hoàn toàn UNION.
+Projections can reduce column count and entity hydration cost, yet the query still must merge concrete tables when fetching polymorphic data. Do not assume a DTO projection completely avoids UNION.
 
-### 18.2. Grouping theo thuộc tính chung
+### 18.2. Grouping by a Shared Attribute
 
 HQL:
 
@@ -1021,11 +1021,11 @@ from Payment p
 group by p.status
 ```
 
-vẫn cần tổng hợp dữ liệu của mọi subtype, dù kết quả chỉ là một vài hàng. Database optimizer có thể đưa phép nhóm hoặc lọc vào các nhánh khi hợp lệ, nhưng cấu trúc SQL và cost cần được quan sát.
+still must aggregate data across all subtypes, even though the result is only a few rows. The database optimizer may push grouping or filtering into branches when valid, but SQL structure and cost must be inspected.
 
-### 18.3. Chỉ truy vấn subtype khi biết chính xác use case
+### 18.3. Querying Only the Subtype When the Use Case Is Exact
 
-Nếu màn hình chỉ hiển thị các giao dịch thẻ thất bại:
+If a screen displays only failed card transactions:
 
 ```hql
 select c
@@ -1033,72 +1033,72 @@ from CardPayment c
 where c.status = :failedStatus
 ```
 
-việc hỏi trực tiếp subtype tránh công việc đa hình không cần thiết. Đây là một lựa chọn truy vấn có cơ sở nghiệp vụ, không phải tối ưu “đổi mọi root query sang subclass” theo phản xạ.
+querying the subtype directly avoids unnecessary polymorphic work. This is a query choice grounded in business logic, not a knee-jerk “convert every root query to a subclass query” optimization.
 
-## 19. Khi nào nên chọn `TABLE_PER_CLASS`?
+## 19. When Should `TABLE_PER_CLASS` Be Chosen?
 
-Chiến lược này phù hợp hơn khi:
+This strategy is more suitable when:
 
-- Các subtype **có vòng đời và tập truy vấn khá độc lập**.
-- Ứng dụng thường biết loại entity khi đọc/ghi.
-- Thuộc tính chung tương đối ổn định, số subtype không quá lớn.
-- Mỗi subtype cần nhiều constraint riêng, schema riêng rõ ràng.
-- Ít association khác cần foreign key đa hình tới root.
-- Nhu cầu thống kê hoặc phân trang trên **toàn hierarchy** không phải hot path chính.
-- Có cơ chế sinh ID chung và migrations tin cậy.
+- Subtypes have **relatively independent lifecycles and query sets**.
+- The application usually knows the entity type on read/write.
+- Shared attributes are relatively stable and the number of subtypes is not too large.
+- Each subtype requires many specific constraints and a clean standalone schema.
+- Few other associations need polymorphic foreign keys to the root.
+- Hierarchy-wide reporting or pagination is not a primary hot path.
+- A shared ID generation mechanism and reliable migrations are in place.
 
-Ví dụ, hệ thống xử lý các loại tài liệu khác nhau mà mỗi loại được truy cập bởi module chuyên trách, có một tập field chung nhưng ít query tổng hợp, có thể cân nhắc `TABLE_PER_CLASS`.
+For instance, a system processing distinct document types where each type is accessed by a specialized module, sharing a set of common fields with few aggregated queries, may consider `TABLE_PER_CLASS`.
 
-### Khi nào nên cân nhắc chiến lược khác?
+### When Should Another Strategy Be Considered?
 
-- Dashboard phải lấy toàn bộ Payment mới nhất liên tục, có phân trang sâu và lọc nhiều chiều.
-- Có rất nhiều subtype, mỗi subtype thêm một bảng vào UNION.
-- Hầu hết association đều muốn tham chiếu một `Payment` chung bằng FK.
-- Các invariant như business key unique phải được bảo vệ xuyên mọi loại.
-- Thuộc tính chung thường xuyên thay đổi, mỗi lần phải migrate nhiều bảng.
-- Database optimizer gặp vấn đề với UNION lớn, SORT hoặc aggregate xuyên bảng.
+- A dashboard continuously fetches all latest Payments with deep pagination and multi-dimensional filters.
+- There are many subtypes, each adding another table to UNIONs.
+- Most associations need to reference a shared `Payment` via FK.
+- Invariants such as unique business keys must be enforced across all types.
+- Shared attributes change frequently, requiring migrations across many tables each time.
+- The database optimizer struggles with large UNIONs, SORTs, or cross-table aggregations.
 
-Nếu những yêu cầu đó là trọng tâm, `SINGLE_TABLE` hoặc `JOINED` có thể đơn giản hơn ở mức dữ liệu và truy vấn, mặc dù chúng có trade-off riêng.
+If those requirements are central, `SINGLE_TABLE` or `JOINED` may be simpler at the data and query levels, despite their own trade-offs.
 
-## 20. So sánh hiệu năng và thiết kế với `SINGLE_TABLE` và `JOINED`
+## 20. Performance and Design Comparison with `SINGLE_TABLE` and `JOINED`
 
-| Câu hỏi | `SINGLE_TABLE` | `JOINED` | `TABLE_PER_CLASS` |
+| Question | `SINGLE_TABLE` | `JOINED` | `TABLE_PER_CLASS` |
 |---|---|---|---|
-| Có bảng root chung? | Có, chứa mọi loại | Có, chứa thuộc tính chung | Không bắt buộc nếu root abstract |
-| Truy vấn mọi subtype | Một bảng, dùng discriminator | JOIN/hoặc cách tải theo subclass | Thường UNION các bảng subtype |
-| Truy vấn một subtype | Một bảng với filter type | JOIN root + subclass khi cần | Một bảng subtype |
-| Field chung lưu ở đâu? | Một bảng | Một bảng root | Lặp ở từng bảng subtype |
-| Field riêng subtype | Các cột có thể NULL trong bảng chung | Bảng subtype | Bảng subtype |
-| DB foreign key tới root | Thuận tiện | Thuận tiện | Khó vì không có root table |
-| PK duy nhất toàn hierarchy | Tự nhiên vì một PK bảng | Tự nhiên từ root PK | Cần generator/thiết kế chung |
-| Index field chung | Một nơi | Bảng root | Thường từng bảng subtype |
-| Thêm field chung | Thường một bảng | Thường một bảng | Mọi concrete table |
-| Tách quyền quản lý/partition theo subtype | Ít độc lập hơn | Có phần chung buộc phụ thuộc | Mỗi bảng subtype độc lập hơn |
+| Is there a shared root table? | Yes, holds all types | Yes, holds shared attributes | Not required if root is abstract |
+| Querying all subtypes | One table, using discriminator | JOINs / or subclass loading approach | Usually UNION across subtype tables |
+| Querying a single subtype | One table with type filter | JOIN root + subclass as needed | One subtype table |
+| Where are shared fields stored? | One table | One root table | Duplicated in each subtype table |
+| Subtype-specific fields | Nullable columns in shared table | Subtype table | Subtype table |
+| DB foreign key to root | Convenient | Convenient | Difficult due to no root table |
+| Hierarchy-wide unique PK | Natural via single table PK | Natural via root PK | Requires shared generator/design |
+| Indexing shared fields | One place | Root table | Usually each subtype table |
+| Adding a shared field | Usually one table | Usually one table | Every concrete table |
+| Managing/partitioning independently per subtype | Less independent | Shared part forces coupling | Each subtype table is more independent |
 
-Bảng này mô tả cấu trúc thông thường. Hiệu năng không thể so sánh chỉ bằng số bảng; phải xét kiểu truy vấn, indexes, bộ nhớ đệm, cardinality, mức phân mảnh dữ liệu và hành vi optimizer của database thật.
+This table describes typical structure. Performance cannot be compared solely by table count; evaluate query patterns, indexes, buffer caching, cardinality, data fragmentation, and real database optimizer behavior.
 
-## 21. Những nhầm lẫn thường gặp
+## 21. Common Misconceptions
 
-| Nhận định | Cách hiểu đúng |
+| Claim | Accurate Understanding |
 |---|---|
-| “TABLE_PER_CLASS tạo một bảng cha và một bảng cho mỗi con.” | Đó gần với JOINED; TABLE_PER_CLASS lặp field chung vào bảng mỗi concrete subtype. |
-| “Lớp cha abstract thì không thể viết HQL từ lớp cha.” | Root có `@Entity` nên có thể truy vấn đa hình dù abstract. |
-| “Chỉ dùng `@MappedSuperclass` cũng có polymorphic query.” | `@MappedSuperclass` không phải entity root truy vấn được. |
-| “Mọi subtype dùng IDENTITY độc lập cũng được.” | ID có thể trùng xuyên bảng và không phù hợp invariant của TABLE_PER_CLASS; Hibernate thường không hỗ trợ IDENTITY cho union-subclass mapping. |
-| “PK mỗi bảng tự đảm bảo ID unique toàn hierarchy.” | PK chỉ có phạm vi bảng; cần cơ chế cấp ID chung xuyên subtype. |
-| “Query `from Payment` chỉ đọc một bảng.” | Với root abstract TABLE_PER_CLASS, thường cần UNION các bảng subtype. |
-| “UNION luôn có nghĩa loại các dòng trùng.” | Hibernate thường dùng UNION ALL để hợp nhất subtype; nó không thực hiện distinct như UNION thường. |
-| “Subtype filter lúc nào cũng hiệu quả như truy vấn subclass trực tiếp.” | Query shape và translator quyết định; nên dùng subclass khi use case thực sự chỉ cần subclass. |
-| “`@DiscriminatorColumn` bắt buộc ở TABLE_PER_CLASS.” | Loại entity thường được suy ra từ bảng/nhánh UNION, không cần một physical discriminator trong bảng chung. |
-| “Một unique constraint trên field root bảo vệ toàn hierarchy.” | Constraint vật lý của mỗi bảng không tự bảo vệ các bảng khác. |
-| “Có thể đặt FK tới Payment abstract như tới một bảng thường.” | Không có một physical root table để FK thông thường trỏ tới; polymorphic association gặp hạn chế relational integrity. |
-| “Thêm field chung vào Payment chỉ cần một ALTER TABLE.” | Mọi concrete table cần cột tương ứng khi schema được duy trì theo TABLE_PER_CLASS. |
-| “TABLE_PER_CLASS làm mọi truy vấn chậm.” | Truy vấn một subtype có thể rất đơn giản; chi phí lớn hơn thường nằm ở truy vấn đa hình rộng. |
-| “Bulk update Payment là một UPDATE lên bảng payments.” | Không có bảng root chung; multi-table mutation cần chiến lược SQL phù hợp. |
+| “TABLE_PER_CLASS creates one parent table and one table per child.” | That describes JOINED; TABLE_PER_CLASS duplicates shared fields into each concrete subtype table. |
+| “If the parent class is abstract, you cannot write HQL against it.” | The root has `@Entity`, so it can be queried polymorphically even if abstract. |
+| “Using `@MappedSuperclass` alone enables polymorphic queries.” | `@MappedSuperclass` is not a queryable entity root. |
+| “Every subtype can just use independent IDENTITY.” | IDs can collide across tables and violate TABLE_PER_CLASS invariants; Hibernate typically does not support IDENTITY for union-subclass mappings. |
+| “Each table's PK guarantees hierarchy-wide unique IDs.” | A PK is scoped to a single table; a shared ID allocation mechanism across subtypes is required. |
+| “Querying `from Payment` reads only one table.” | With an abstract TABLE_PER_CLASS root, subtype tables usually must be UNIONed. |
+| “UNION always means deduplicating rows.” | Hibernate typically uses UNION ALL to combine subtypes; it does not perform distinct deduplication like plain UNION. |
+| “A subtype filter is always as efficient as querying the subclass directly.” | Query shape and translator determine this; query the subclass directly when the use case only needs that subclass. |
+| “`@DiscriminatorColumn` is mandatory in TABLE_PER_CLASS.” | Entity type is normally inferred from the table/UNION branch, without needing a physical discriminator in a shared table. |
+| “A unique constraint on a root field protects the entire hierarchy.” | Physical constraints on one table do not automatically protect other tables. |
+| “An FK can point to an abstract Payment just like a regular table.” | There is no single physical root table for a standard FK to reference; polymorphic associations face relational integrity limitations. |
+| “Adding a shared field to Payment requires only one ALTER TABLE.” | Every concrete table needs the corresponding column when maintaining a TABLE_PER_CLASS schema. |
+| “TABLE_PER_CLASS makes every query slow.” | Single-subtype queries can be very simple; higher costs usually lie in broad polymorphic queries. |
+| “Bulk updating Payment is one UPDATE on a payments table.” | There is no shared root table; multi-table mutations require an appropriate SQL strategy. |
 
-## 22. Một bài thực hành suy luận
+## 22. A Reasoning Exercise
 
-Giả sử có ba subtype:
+Suppose there are three subtypes:
 
 ```text
 Payment (abstract)
@@ -1107,58 +1107,58 @@ Payment (abstract)
 └── WalletPayment
 ```
 
-Mỗi loại có khoảng một triệu bản ghi. Ứng dụng có ba use case:
+Each type has roughly one million records. The application has three use cases:
 
-1. **Đọc giao dịch thẻ theo authorization code.**
-2. **Lấy 20 Payment mới nhất trên toàn hệ thống.**
-3. **Cho entity `Invoice` chứa một FK tới Payment bất kỳ.**
+1. **Read a card transaction by authorization code.**
+2. **Fetch the 20 most recent Payments system-wide.**
+3. **Allow an `Invoice` entity to hold an FK to any Payment.**
 
-### Use case 1
+### Use Case 1
 
-`CardPayment` có bảng riêng, có thể đặt unique/index trên `authorization_code`, rồi truy vấn trực tiếp `from CardPayment`. Đây là tình huống `TABLE_PER_CLASS` tương đối thuận lợi.
+`CardPayment` has its own table, can place a unique/index on `authorization_code`, and query `from CardPayment` directly. This is a scenario relatively favorable to `TABLE_PER_CLASS`.
 
-### Use case 2
+### Use Case 2
 
-`from Payment order by createdAt desc` phải xét ba bảng; nếu số subtype/dữ liệu tăng, global sorting, pagination và việc duy trì index ở mỗi bảng trở thành phần chi phí đáng kể. Cần xem SQL và `EXPLAIN` thực tế; nếu đây là hot path, cân nhắc chiến lược lưu trữ/index chung.
+`from Payment order by createdAt desc` must inspect three tables; as subtype/data counts grow, global sorting, pagination, and maintaining indexes on each table become significant cost factors. Inspect actual SQL and `EXPLAIN`; if this is a hot path, consider a shared storage/index strategy.
 
-### Use case 3
+### Use Case 3
 
-Invoice cần tham chiếu một Payment bất kỳ bằng FK. Vì không có một bảng Payment chung, việc tạo foreign key quan hệ tiêu chuẩn trở nên khó. Nếu đây là yêu cầu cốt lõi, `JOINED` hoặc `SINGLE_TABLE` đáng xem xét hơn.
+Invoice needs to reference any Payment via FK. Because there is no shared Payment table, creating a standard relational foreign key becomes difficult. If this is a core requirement, `JOINED` or `SINGLE_TABLE` is worth stronger consideration.
 
-Kết luận cho bài tập: **quyết định chiến lược kế thừa cần dựa trên truy vấn và quan hệ dữ liệu thực tế**, không chỉ dựa trên sự giống nhau của mô hình lớp Java.
+Lesson from the exercise: **inheritance strategy decisions must be based on actual queries and data relationships**, not solely on similarities in the Java class model.
 
-## 23. Cách quan sát và chẩn đoán trên ứng dụng
+## 23. Observing and Diagnosing in the Application
 
-### 23.1. Bật logging SQL ở môi trường phù hợp
+### 23.1. Enabling SQL Logging in Appropriate Environments
 
-Với Hibernate ORM 6+ trong Spring Boot, có thể dùng:
+With Hibernate ORM 6+ in Spring Boot, you can use:
 
 ```properties
 logging.level.org.hibernate.SQL=DEBUG
 logging.level.org.hibernate.orm.jdbc.bind=TRACE
 ```
 
-Mức TRACE cho bind parameters có thể ghi dữ liệu nhạy cảm, nên chỉ bật trong phạm vi debug có kiểm soát. Ở phiên bản Hibernate cũ, tên logger bind có thể khác.
+TRACE level for bind parameters can log sensitive data, so enable it only within controlled debugging scopes. In older Hibernate versions, the bind logger name may differ.
 
-### 23.2. So sánh hai truy vấn
+### 23.2. Comparing Two Queries
 
-Truy vấn subtype:
+Subtype query:
 
 ```hql
 select c from CardPayment c where c.amount > :min
 ```
 
-Truy vấn root:
+Root query:
 
 ```hql
 select p from Payment p where p.amount > :min
 ```
 
-Quan sát SQL để hiểu query root có thêm `UNION ALL` và các typed NULL cho subtype columns như thế nào. Nếu cùng workload nhưng latency khác xa, hãy kiểm tra số row mỗi bảng, index trên `amount`, sort/scan và chi phí chuyển dữ liệu.
+Observe the SQL to see how the root query adds `UNION ALL` and typed NULLs for subtype columns. If the same workload shows sharply different latency, inspect row counts per table, indexes on `amount`, sorts/scans, and data transfer costs.
 
-### 23.3. Đọc execution plan của DBMS
+### 23.3. Reading the DBMS Execution Plan
 
-Ví dụ PostgreSQL cung cấp:
+For example, PostgreSQL provides:
 
 ```sql
 EXPLAIN (ANALYZE, BUFFERS)
@@ -1173,28 +1173,28 @@ order by created_at desc
 limit 20;
 ```
 
-Đây là một truy vấn mô phỏng workload; câu SQL Hibernate tạo thực tế có thể có nhiều cột/alias và điều kiện khác. `EXPLAIN ANALYZE` có thể **thực thi truy vấn** nên với câu ghi dữ liệu phải hết sức thận trọng về transaction và tác động. Đối với SELECT minh họa, hãy xem row estimates, scans, sort, buffers và thời gian thực tế.
+This is a workload simulation query; actual Hibernate-generated SQL may have more columns/aliases and different conditions. `EXPLAIN ANALYZE` **executes the query**, so exercise extreme caution regarding transactions and impact for data-modifying statements. For the illustrative SELECT, examine row estimates, scans, sorts, buffers, and actual timing.
 
-### 23.4. Xác minh sequence và schema
+### 23.4. Verifying Sequences and Schemas
 
-Khi persist subtype thất bại do generator:
+When persisting a subtype fails due to the generator:
 
-- Xác nhận `payment_hierarchy_seq` tồn tại trong database và ứng dụng có quyền sử dụng.
-- Xác nhận mọi subclass dùng cùng generator từ root.
-- Kiểm tra `allocationSize` và mức increment ở sequence thực.
-- Kiểm tra không có job SQL bên ngoài tự sinh ID gây collision.
-- Nếu migration dữ liệu từ hệ thống cũ, bảo đảm sequence đã được điều chỉnh vượt ID lớn nhất đang tồn tại ở tất cả concrete tables.
+- Confirm `payment_hierarchy_seq` exists in the database and the application has usage privileges.
+- Confirm all subclasses use the same generator from the root.
+- Check `allocationSize` and the actual sequence increment.
+- Ensure no external SQL job generates IDs causing collisions.
+- If migrating data from a legacy system, ensure the sequence has been advanced past the maximum existing ID across all concrete tables.
 
-Khi query root sai:
+When a root query fails:
 
-- Xác nhận root `Payment` có `@Entity + @Inheritance(TABLE_PER_CLASS)`.
-- Xác nhận các lớp con cụ thể có `@Entity` và thuộc cùng hierarchy.
-- Kiểm tra cột chung và kiểu JDBC tương thích giữa bảng con.
-- Xem toàn bộ SQL/causal exception từ Hibernate và DBMS, không chỉ stack trace ở service.
+- Confirm root `Payment` has `@Entity + @Inheritance(TABLE_PER_CLASS)`.
+- Confirm concrete child classes have `@Entity` and belong to the same hierarchy.
+- Verify shared columns and compatible JDBC types across child tables.
+- Inspect full SQL/causal exceptions from Hibernate and the DBMS, not just service stack traces.
 
-## 24. Dùng TABLE_PER_CLASS trong Spring Data JPA
+## 24. Using TABLE_PER_CLASS in Spring Data JPA
 
-Một repository có thể khai báo trên root entity:
+A repository can be declared on the root entity:
 
 ```java
 public interface PaymentRepository
@@ -1202,9 +1202,9 @@ public interface PaymentRepository
 }
 ```
 
-Giả định đã có Spring Data JPA và `Payment` root mapped đúng. Các thao tác truy vấn theo root có thể sinh SQL đa hình qua UNION. Ví dụ `findAll()` trên repository root không phải SELECT từ một bảng riêng tên `payments`.
+Assuming Spring Data JPA is configured and root `Payment` is properly mapped, root query operations may generate polymorphic SQL via UNION. For example, `findAll()` on the root repository is not a SELECT from a single table named `payments`.
 
-Nếu ứng dụng cần truy vấn chuyên biệt giao dịch thẻ:
+If the application needs specialized card transaction queries:
 
 ```java
 public interface CardPaymentRepository
@@ -1215,59 +1215,59 @@ public interface CardPaymentRepository
 }
 ```
 
-Repository subtype giúp diễn đạt use case chỉ liên quan một bảng và có thể tận dụng chỉ mục subtype.
+Subtype repositories express use cases targeting a single table and can leverage subtype indexes.
 
-Khi dùng `save`, phân biệt entity mới với detached entity và transaction. Repository không sửa được hạn chế identity generation hay uniqueness toàn hierarchy; các điều đó vẫn do mapping và database quyết định.
+When calling `save`, distinguish new entities from detached entities and transactions. Repositories do not fix identity generation or hierarchy-wide uniqueness limitations; those remain governed by mapping and database design.
 
-### Phân trang với root repository
+### Pagination with a Root Repository
 
-`Page<Payment>` từ một truy vấn root có thể gây ít nhất hai loại công việc database: truy vấn page và truy vấn count (tùy API/framework). Với `TABLE_PER_CLASS`, cả hai có thể phải xét nhiều tables. Nếu dashboard phân trang lớn và gọi rất thường xuyên, cần đo cả count query, không chỉ content query.
+`Page<Payment>` from a root query can trigger at least two database operations: the page query and the count query (depending on API/framework). With `TABLE_PER_CLASS`, both may inspect multiple tables. If a large dashboard paginates frequently, measure the count query as well, not just the content query.
 
-## 25. Có nên tách mỗi subtype thành service riêng?
+## 25. Should Each Subtype Be Split into a Separate Service?
 
-Một vài hệ thống chọn mỗi loại thanh toán có logic và bảng riêng. TABLE_PER_CLASS có thể phối hợp với cách chia module đó, nhưng **inheritance mapping không tự tạo ranh giới transaction, microservice hay bounded context**.
+Some systems give each payment type its own logic and table. TABLE_PER_CLASS can align with such modularization, yet **inheritance mapping does not by itself establish transaction, microservice, or bounded context boundaries**.
 
-Nếu mỗi service độc lập triển khai, sở hữu database riêng hoặc dùng Hibernate version khác, việc cùng chia sẻ một `Payment` entity hierarchy qua một persistence unit không còn đơn giản. Khi đó interface domain, event contracts, registry và mô hình persistence riêng cho từng service có thể hợp lý hơn. Đừng dùng `TABLE_PER_CLASS` chỉ vì kiến trúc đang đặt tên các module theo subtype.
+If each service deploys independently, owns its own database, or runs a different Hibernate version, sharing a `Payment` entity hierarchy through one persistence unit is no longer straightforward. Domain interfaces, event contracts, registries, and service-specific persistence models may make more sense. Do not adopt `TABLE_PER_CLASS` solely because architectural modules are named after subtypes.
 
-Ngược lại, trong một ứng dụng monolith với một `SessionFactory` và một database, hierarchy `Payment` có thể là mô hình hợp lệ nếu các giới hạn về SQL UNION và global constraints chấp nhận được.
+Conversely, within a monolithic application sharing one `SessionFactory` and one database, a `Payment` hierarchy can be a valid model if the trade-offs around SQL UNIONs and global constraints are acceptable.
 
-## 26. Quy trình lựa chọn TABLE_PER_CLASS
+## 26. Checklist for Choosing TABLE_PER_CLASS
 
-Trước khi áp dụng chiến lược, tự trả lời:
+Before applying the strategy, ask yourself:
 
-**1. Root có cần là entity đa hình không?** Nếu không bao giờ query `Payment` hoặc target association tới `Payment`, `@MappedSuperclass` có thể đủ để tái sử dụng mapping.
+**1. Does the root need to be a polymorphic entity?** If you never query `Payment` or target associations to `Payment`, `@MappedSuperclass` may suffice for mapping reuse.
 
-**2. Tỷ lệ query subtype so với query root là bao nhiêu?** Nếu truy vấn toàn hierarchy chiếm phần lớn workload, chi phí UNION cần được cân nhắc sớm.
+**2. What is the ratio of subtype queries to root queries?** If hierarchy-wide queries dominate the workload, evaluate UNION costs early.
 
-**3. Subtype có cần bảng và constraints độc lập không?** TABLE_PER_CLASS mang lại bảng tự chứa cho mỗi concrete entity, dễ ràng buộc field riêng.
+**3. Do subtypes need independent tables and constraints?** TABLE_PER_CLASS yields self-contained tables per concrete entity, making specific field constraints easy.
 
-**4. Có reference/FK chung tới Payment không?** Nếu có nhiều, thiếu bảng root là hạn chế cấu trúc đáng kể.
+**4. Are there shared references/FKs to Payment?** If many exist, lacking a root table is a significant structural limitation.
 
-**5. ID có được cấp chung từ một nguồn không?** Tránh IDENTITY độc lập; chọn sequence/table generator chung và quản lý các đường ghi khác.
+**5. Are IDs allocated from a shared source?** Avoid independent IDENTITY; choose a shared sequence/table generator and govern other write paths.
 
-**6. Business constraints có cần unique toàn hierarchy không?** Unique riêng từng bảng không đủ.
+**6. Do business constraints require hierarchy-wide uniqueness?** Per-table unique constraints are insufficient.
 
-**7. Cột chung có thường xuyên thay đổi không?** Mỗi thay đổi có thể kéo theo migration nhiều bảng.
+**7. Do shared columns change often?** Every change may require migrating multiple tables.
 
-**8. Đã quan sát SQL/dialect thật chưa?** Một ví dụ HQL có thể sinh SQL phức tạp hơn dự kiến; đọc `EXPLAIN` và đo throughput/latency với dữ liệu thực tế.
+**8. Have you inspected actual SQL and dialect behavior?** A simple HQL query can generate more complex SQL than expected; read `EXPLAIN` and measure throughput/latency with realistic data.
 
 ```mermaid
 flowchart TD
-    A["Có kế thừa entity trong domain"] --> B{"Có cần truy vấn root đa hình?"}
-    B -->|Không| M["Cân nhắc @MappedSuperclass hoặc mapping độc lập"]
-    B -->|Có| C{"Có cần FK/unique chung ở bảng root?"}
-    C -->|Có| J["Cân nhắc JOINED hoặc SINGLE_TABLE"]
-    C -->|Không| D{"Chủ yếu truy vấn từng subtype?"}
-    D -->|Có| T["TABLE_PER_CLASS là ứng viên"]
-    D -->|Không| E["Đánh giá UNION, sorting, pagination, count"]
+    A["Entity inheritance in domain"] --> B{"Need polymorphic root queries?"}
+    B -->|No| M["Consider @MappedSuperclass or independent mappings"]
+    B -->|Yes| C{"Need shared FK/unique on root table?"}
+    C -->|Yes| J["Consider JOINED or SINGLE_TABLE"]
+    C -->|No| D{"Mostly querying individual subtypes?"}
+    D -->|Yes| T["TABLE_PER_CLASS is a candidate"]
+    D -->|No| E["Evaluate UNION, sorting, pagination, count"]
     E --> T
-    T --> G["Thiết kế ID generator chung và migration"]
-    G --> V["Đo SQL thực tế trên DBMS mục tiêu"]
+    T --> G["Design shared ID generator and migrations"]
+    G --> V["Measure actual SQL on target DBMS"]
 ```
 
-## 27. Ghi nhớ kiến trúc bằng hai truy vấn
+## 27. Remembering the Architecture Through Two Queries
 
-Với mapping:
+Given the mapping:
 
 ```java
 @Entity
@@ -1283,30 +1283,30 @@ class CardPayment extends Payment { /* authorizationCode */ }
 class BankTransferPayment extends Payment { /* bankReference */ }
 ```
 
-**Khi biết subtype:**
+**When the subtype is known:**
 
 ```hql
 from CardPayment c where c.status = :status
 ```
 
-Hibernate thường đọc **một concrete table**.
+Hibernate usually reads **one concrete table**.
 
-**Khi truy vấn đa hình:**
+**When querying polymorphically:**
 
 ```hql
 from Payment p where p.status = :status
 ```
 
-Hibernate thường phải **hợp nhất các concrete tables** thành một result set đa hình, ví dụ bằng `UNION ALL`, rồi dựng đúng subclass cho từng hàng.
+Hibernate usually must **merge the concrete tables** into a polymorphic result set, such as with `UNION ALL`, and instantiate the appropriate subclass for each row.
 
-Các nguyên tắc nền tảng:
+Foundational principles:
 
-- **Mỗi concrete entity có bảng chứa cả field kế thừa lẫn field riêng.**
-- **Root abstract có entity metadata để truy vấn đa hình nhưng không cần bảng root lưu instance riêng.**
-- **Identifier phải được cấp duy nhất xuyên hierarchy; sequence chung là lựa chọn thông dụng.**
-- **Unique, CHECK và index trên thuộc tính chung có thể cần được triển khai ở mỗi bảng.**
-- **Foreign key đa hình đến root khó hơn vì không có một physical root table.**
-- **Query subtype thường đơn giản; query root có thể chịu chi phí UNION, sort và pagination.**
-- **Metadata trong Java không thay thế schema migration và đánh giá execution plan của database.**
+- **Each concrete entity has a table containing both inherited and specific fields.**
+- **An abstract root has entity metadata for polymorphic queries without needing a root table to store standalone instances.**
+- **Identifiers must be allocated uniquely across the hierarchy; a shared sequence is a common choice.**
+- **Unique, CHECK, and index constraints on shared attributes may need to be deployed on every table.**
+- **Polymorphic foreign keys to the root are harder because there is no single physical root table.**
+- **Subtype queries are usually simple; root queries may incur UNION, sorting, and pagination costs.**
+- **Java metadata does not replace schema migrations and database execution plan evaluation.**
 
-`TABLE_PER_CLASS` là một lựa chọn ánh xạ hợp lý khi các subtype cần dữ liệu và bảng độc lập, trong khi nhu cầu tra cứu toàn hierarchy còn đủ nhỏ hoặc đã được tối ưu. Khi lựa chọn, hãy bắt đầu từ **mối quan hệ nghiệp vụ, các câu query thực tế và yêu cầu toàn vẹn của database**, rồi quyết định chiến lược kế thừa — thay vì chọn chỉ vì cây lớp Java có nhiều nhánh.
+`TABLE_PER_CLASS` is a reasonable mapping choice when subtypes require independent data and tables while hierarchy-wide lookups remain small enough or well optimized. When deciding, start from **business relationships, real query workloads, and database integrity requirements**, then choose the inheritance strategy—rather than picking one merely because a Java class tree has multiple branches.

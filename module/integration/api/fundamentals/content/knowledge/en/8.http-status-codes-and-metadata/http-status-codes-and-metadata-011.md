@@ -1,10 +1,10 @@
-# Lựa chọn response body cho thành công, kết quả rỗng và lỗi
+# Choosing Response Bodies for Success, Empty Results, and Errors
 
-## 1. Response body là một quyết định của hợp đồng API
+## 1. The response body is an API contract decision
 
-Khi tích hợp hai hệ thống, client không chỉ cần biết endpoint trả HTTP `200` hay `404`. Nó còn phải biết **có body hay không**, body chứa loại representation nào, cấu trúc dữ liệu ra sao và ý nghĩa của kết quả rỗng là gì. Nếu thiết kế thiếu nhất quán, client có thể parse lỗi, hiển thị sai trạng thái hoặc gửi lại một giao dịch đã hoàn thành.
+When integrating two systems, a client does not merely need to know whether an endpoint returned HTTP `200` or `404`. It must also know **whether a body is present**, what representation type it contains, its data schema, and what an empty result signifies. Inconsistent design causes clients to fail parsing, display wrong states, or resend an already-completed transaction.
 
-Xét một API đơn hàng với ba tình huống:
+Consider an orders API across three scenarios:
 
 ```http
 HTTP/1.1 200 OK
@@ -24,76 +24,76 @@ Content-Type: application/json
 HTTP/1.1 404 Not Found
 Content-Type: application/problem+json
 
-{"type":"https://api.example.org/problems/order-not-found","title":"Không tìm thấy đơn hàng","status":404}
+{"type":"https://api.example.org/problems/order-not-found","title":"Order not found","status":404}
 ```
 
-Ba response có thể đều hợp lệ nhưng **không thể thay thế nhau**: response đầu là một đơn hàng, response thứ hai là một tập kết quả không có phần tử, còn response thứ ba cho biết server không tìm thấy hoặc không muốn tiết lộ tài nguyên được yêu cầu.
+All three responses can be valid, yet they **are not interchangeable**: the first is a single order, the second is a result set with zero elements, and the third reports that the server did not find or chooses not to disclose the requested resource.
 
-Trong module `INTEGRATION_API_FUNDAMENTALS` và chương **Mã trạng thái HTTP và metadata của phản hồi**, mục tiêu là thiết kế API như **hợp đồng giao tiếp giữa các hệ thống**: status code, header, body và ngữ nghĩa nghiệp vụ phải nhất quán. Bài này tập trung vào việc chọn body cho **thành công có dữ liệu**, **thành công không có dữ liệu**, **kết quả rỗng**, **lỗi** và **kết quả chưa hoàn tất**, đồng thời xét đến bảo mật, độ tin cậy, hiệu năng và khả năng tương thích.
+In the `INTEGRATION_API_FUNDAMENTALS` module and the **HTTP Status Codes and Response Metadata** chapter, the goal is designing APIs as **communication contracts between systems**: status codes, headers, bodies, and business semantics must align. This lesson focuses on selecting bodies for **success with data**, **success without data**, **empty results**, **errors**, and **unfinished operations**, while weighing security, reliability, performance, and compatibility.
 
-## 2. Phân biệt HTTP status, message content và dữ liệu nghiệp vụ
+## 2. Distinguishing HTTP status, message content, and business data
 
-Một HTTP response thường có **status code**, các **header fields** và, nếu được phép và được gửi, **message content**. Trên HTTP/1.1, nội dung xuất hiện sau phần header và dòng trống; HTTP/2/3 dùng các frame/stream nhưng vẫn giữ ngữ nghĩa status, header và content.
+An HTTP response typically carries a **status code**, **header fields**, and, when permitted and sent, **message content**. In HTTP/1.1, content follows the header section and a blank line; HTTP/2 and HTTP/3 use frames/streams while preserving status, header, and content semantics.
 
-| Thành phần | Trả lời câu hỏi | Ví dụ |
+| Component | Question answered | Example |
 | --- | --- | --- |
-| **HTTP status** | Request được xử lý ở cấp HTTP theo tình huống nào? | `200 OK`, `201 Created`, `204 No Content`, `404 Not Found`. |
-| **Response headers** | Nội dung có media type nào, cache được không, tài nguyên mới ở đâu? | `Content-Type`, `Location`, `ETag`, `Cache-Control`. |
-| **Response content/body** | Dữ liệu/biểu diễn tài nguyên hoặc thông tin lỗi nào được gửi? | JSON order, JSON array, Problem Details, PDF. |
-| **Business state trong body** | Tài nguyên hoặc quy trình đang ở trạng thái nghiệp vụ gì? | `"status":"processing"`, `"status":"paid"`. |
+| **HTTP status** | Under what HTTP outcome was the request processed? | `200 OK`, `201 Created`, `204 No Content`, `404 Not Found`. |
+| **Response headers** | What media type is the content, is it cacheable, where is the new resource? | `Content-Type`, `Location`, `ETag`, `Cache-Control`. |
+| **Response content/body** | Which resource representation or error details are sent? | Order JSON, JSON array, Problem Details, PDF. |
+| **Business state in body** | What business state is the resource or workflow currently in? | `"status":"processing"`, `"status":"paid"`. |
 
-Đừng nhầm hai nghĩa của `status`: `HTTP 200` có thể mô tả một yêu cầu **đọc trạng thái job** thành công, trong khi body cho biết job `failed`. Ngược lại, nếu yêu cầu **thực hiện giao dịch** bị từ chối ngay vì dữ liệu không hợp lệ, việc trả `200` kèm `{"success":false}` có thể làm mất ngữ nghĩa lỗi HTTP mà các client và gateway cần sử dụng.
+Never confuse the two meanings of `status`: `HTTP 200` can describe a successful request to **read a job's status**, while the body reports that the job `failed`. Conversely, if a request to **execute a transaction** is rejected immediately for invalid data, returning `200` with `{"success":false}` strips away the HTTP error semantics that clients and gateways rely on.
 
-### 2.1. “Không có body” không giống một JSON rỗng
+### 2.1. “No body” is not the same as empty JSON
 
-| Kết quả nhận được | Có content? | Ý nghĩa thường gặp |
+| Received outcome | Content present? | Typical meaning |
 | --- | --- | --- |
-| `204 No Content` | **Không** | Thao tác thành công nhưng không gửi representation trong response. |
-| `200 OK` + `[]` | **Có** | Một collection/list hợp lệ có **0 phần tử**. |
-| `200 OK` + `{}` | **Có** | Một object JSON hợp lệ, không có thuộc tính; cần biết schema có cho phép không. |
-| `200 OK` + `null` | **Có** | Giá trị JSON null; cần định nghĩa rõ nó đại diện cho điều gì. |
-| `200 OK` + `""` | **Có** | Một chuỗi JSON hợp lệ với độ dài 0. |
-| `200 OK` với 0 byte body | Không có byte content để parse | Về mặt API JSON, đây **không phải** JSON `null` hay `[]`; `response.json()` có thể lỗi. |
-| `404 Not Found` + Problem Details | **Có** | Target resource không được tìm thấy/không được tiết lộ, có thông tin lỗi. |
+| `204 No Content` | **No** | Operation succeeded, yet no representation is sent in the response. |
+| `200 OK` + `[]` | **Yes** | A valid collection/list containing **0 items**. |
+| `200 OK` + `{}` | **Yes** | A valid JSON object with no properties; check whether schema permits it. |
+| `200 OK` + `null` | **Yes** | JSON null value; clearly define what it represents. |
+| `200 OK` + `""` | **Yes** | A valid JSON string of length 0. |
+| `200 OK` with 0-byte body | No content bytes to parse | For a JSON API, this is **not** JSON `null` or `[]`; `response.json()` may throw. |
+| `404 Not Found` + Problem Details | **Yes** | Target resource not found/undisclosed, accompanied by error info. |
 
-Một API không nên tự ý thay `[]` bằng `204`, hay thay `404` bằng `200` + `null`, nếu điều đó làm client phải diễn giải lại hợp đồng. **Rỗng** là đặc điểm của dữ liệu; **không có content** là đặc điểm của response; **không tồn tại** là trạng thái của tài nguyên được yêu cầu.
+An API should not arbitrarily swap `[]` for `204`, or swap `404` for `200` + `null`, if doing so forces clients to reinterpret the contract. **Empty** is a property of data; **no content** is a property of the response; **nonexistent** is the state of the requested resource.
 
-## 3. Sơ đồ lựa chọn body từ ngữ nghĩa của request
+## 3. Body selection diagram from request semantics
 
 ```mermaid
 flowchart TD
-    A["Nhận request đã được xác thực/kiểm tra"] --> B{"Kết quả xử lý HTTP?"}
-    B -->|Thành công| C{"Thao tác đã hoàn tất?"}
-    C -->|Chưa, đã tiếp nhận xử lý| D["202 Accepted + thông tin theo dõi nếu contract quy định"]
-    C -->|Có| E{"Request chỉ đọc một tập kết quả?"}
-    E -->|Có, kể cả tập rỗng| F["200 OK + collection representation, ví dụ []"]
-    E -->|Không| G{"Có representation cần trả?"}
-    G -->|Có| H["200 / 201 + body và Content-Type phù hợp"]
-    G -->|Không| I["204 No Content hoặc mã thành công khác phù hợp"]
-    B -->|Không tìm thấy tài nguyên| J["404, body lỗi nếu phù hợp"]
-    B -->|Validation/conflict/permission| K["4xx + mô tả lỗi có cấu trúc nếu phù hợp"]
-    B -->|Lỗi server/upstream| L["5xx + thông tin an toàn, có thể do gateway phát"]
+    A["Receive authenticated/validated request"] --> B{"HTTP outcome?"}
+    B -->|Succeeded| C{"Operation completed?"}
+    C -->|No, accepted for processing| D["202 Accepted + tracking info if contract specifies"]
+    C -->|Yes| E{"Request reads a result set?"}
+    E -->|Yes, even if empty| F["200 OK + collection representation, e.g. []"]
+    E -->|No| G{"Need to return a representation?"}
+    G -->|Yes| H["200 / 201 + body and appropriate Content-Type"]
+    G -->|No| I["204 No Content or other matching success code"]
+    B -->|Resource not found| J["404, error body if appropriate"]
+    B -->|Validation/conflict/permission| K["4xx + structured error info if appropriate"]
+    B -->|Server/upstream fault| L["5xx + safe info, possibly gateway-generated"]
 ```
 
-Sơ đồ là **gợi ý chọn thiết kế**, không phải thuật toán bao quát mọi status HTTP. Những response như `HEAD`, `304 Not Modified`, `206 Partial Content` và `3xx` có quy tắc riêng. Trước khi chọn body, cần xác định tài nguyên và method đã được hợp đồng mô tả như thế nào.
+This diagram is a **design guide**, not an algorithm covering every HTTP status. Responses like `HEAD`, `304 Not Modified`, `206 Partial Content`, and `3xx` follow distinct rules. Before selecting a body, clarify how the resource and method are defined in the contract.
 
-Một bảng quyết định nhanh:
+Quick decision table:
 
-| Tình huống | Status thường phù hợp | Body nên chọn | Lưu ý |
+| Scenario | Typically appropriate status | Body to choose | Notes |
 | --- | --- | --- | --- |
-| GET một tài nguyên tồn tại | `200` | Object hoặc representation theo media type | Tuân theo schema đã công bố. |
-| GET collection, không có phần tử | `200` | `[]` hoặc envelope `{"items":[]}` | Không nhầm với collection URI không tồn tại. |
-| POST tạo xong tài nguyên | `201` | Có thể trả representation; không bắt buộc | Nên công bố URI mới bằng `Location` khi phù hợp. |
-| POST nhận job chưa hoàn tất | `202` | Thông tin status/job ID nếu có thể | Không hứa công việc đã thành công. |
-| PUT/PATCH thành công, cần representation mới | `200` | Representation mới | Thích hợp khi client cần ngay dữ liệu server chuẩn hóa. |
-| PUT/PATCH/DELETE thành công, không cần representation | `204` | **Không có body** | Client không được cố parse JSON. |
-| GET một resource không tồn tại | `404` | Thông tin lỗi nếu phù hợp | Có thể có chính sách không tiết lộ tài nguyên. |
-| Request không hợp lệ, xung đột, thiếu quyền | `4xx` thích hợp | Problem Details nếu hỗ trợ | Dùng code/type ổn định. |
-| Lỗi server hoặc gateway | `5xx` thích hợp | Lỗi an toàn, có thể không đúng schema của backend | Không lộ stack trace, dữ liệu nội bộ. |
+| GET an existing resource | `200` | Object or representation per media type | Conform to published schema. |
+| GET collection with zero items | `200` | `[]` or envelope `{"items":[]}` | Never confuse with a nonexistent collection URI. |
+| POST finishes creating resource | `201` | May return representation; optional | Should advertise new URI via `Location` when appropriate. |
+| POST accepts unfinished job | `202` | Status/job ID info if possible | Never promise the job already succeeded. |
+| PUT/PATCH succeeds, need fresh representation | `200` | Updated representation | Useful when client needs server-normalized data immediately. |
+| PUT/PATCH/DELETE succeeds, no representation needed | `204` | **No body** | Client must not attempt JSON parsing. |
+| GET nonexistent resource | `404` | Error info if appropriate | May follow resource-hiding security policies. |
+| Invalid request, conflict, missing permission | Appropriate `4xx` | Problem Details if supported | Use stable code/type. |
+| Server or gateway fault | Appropriate `5xx` | Safe error, may differ from backend schema | Never expose stack traces or internal details. |
 
-## 4. Thành công khi đọc một tài nguyên: 200 + representation
+## 4. Success reading a single resource: 200 + representation
 
-Với `GET /v1/orders/ORD-1042`, client cần thông tin để hiển thị trạng thái, kiểm tra tiền và xử lý workflow. Nếu order tồn tại và caller có quyền:
+For `GET /v1/orders/ORD-1042`, the client needs data to display status, verify totals, and drive workflows. If the order exists and the caller has permission:
 
 ```http
 HTTP/1.1 200 OK
@@ -109,17 +109,17 @@ Cache-Control: private, no-store
 }
 ```
 
-**Điều nên làm:** trả một representation có ý nghĩa, với tên trường, kiểu dữ liệu, đơn vị và điều kiện nullable rõ ràng. Nếu `status` là enum, mô tả những giá trị client phải xử lý. Nếu giá tiền được lưu bằng đơn vị nhỏ nhất hoặc là số nguyên VND, nêu rõ trong contract.
+**What to do:** return a meaningful representation with clear field names, types, units, and nullability. If `status` is an enum, document which values clients must handle. If monetary amounts use minor units or integer VND, state that explicitly in the contract.
 
-**Điều không nên làm:** trả `200 OK` nhưng không gửi JSON trong khi tài liệu hứa một object bắt buộc; hoặc trả `{"error":"not-found"}` trong body `200` khi tình huống thật sự là tài nguyên không tìm thấy.
+**What not to do:** return `200 OK` without JSON when docs promise a required object; or return `{"error":"not-found"}` inside a `200` body when the resource was genuinely not found.
 
-### 4.1. Body là representation, không nhất thiết là bản ghi database
+### 4.1. A body is a representation, not necessarily a database row
 
-Provider có thể thêm trường tính toán, bỏ field nhạy cảm và chuyển model nội bộ sang model công khai. Client **không được** giả định mọi cột database đều hiện diện. Một representation tốt phù hợp nhu cầu consumer nhưng che giấu chi tiết dễ thay đổi, giúp API tiến hóa mà không phá các bên tích hợp.
+The provider may add computed fields, strip sensitive columns, and map internal models to public models. Clients **must never** assume every database column is present. A well-designed representation fits consumer needs while hiding volatile internals, allowing the API to evolve without breaking integrators.
 
-### 4.2. 200 với business status `failed` có khi vẫn đúng
+### 4.2. 200 with business status `failed` can still be right
 
-Giả sử `GET /v1/report-jobs/JOB-17`:
+Consider `GET /v1/report-jobs/JOB-17`:
 
 ```http
 HTTP/1.1 200 OK
@@ -132,11 +132,11 @@ Content-Type: application/json
 }
 ```
 
-HTTP `200` **đúng** vì request đọc resource job thành công. Job `failed` là **trạng thái nghiệp vụ của tài nguyên**; client phải đọc nó. Nếu chính request `POST /report-jobs` bị từ chối ngay do input không hợp lệ, response lỗi HTTP như `400`/`422` thường thích hợp hơn.
+HTTP `200` is **correct** because reading the job resource succeeded. Job `failed` is the **business state of the resource**; the client must read it. Had the initial `POST /report-jobs` request been rejected immediately for invalid input, an HTTP error response like `400`/`422` would have been appropriate.
 
-## 5. Kết quả danh sách rỗng: trả một collection hợp lệ
+## 5. Empty list results: return a valid collection
 
-Một trường hợp dễ nhầm lẫn là truy vấn không tìm thấy phần tử:
+A frequently confused case is a query returning zero items:
 
 ```http
 GET /v1/orders?status=cancelled HTTP/1.1
@@ -144,7 +144,7 @@ Host: api.shop.example
 Accept: application/json
 ```
 
-Nếu endpoint `/v1/orders` là collection hợp lệ và không có order nào đáp ứng bộ lọc, mô hình thường dễ dùng nhất là:
+If `/v1/orders` is a valid collection and zero orders match the filter, the easiest model is usually:
 
 ```http
 HTTP/1.1 200 OK
@@ -153,7 +153,7 @@ Content-Type: application/json
 []
 ```
 
-Hoặc một **envelope nhất quán**:
+Or a **consistent envelope**:
 
 ```http
 HTTP/1.1 200 OK
@@ -167,34 +167,34 @@ Content-Type: application/json
 }
 ```
 
-Envelope có lợi nếu client cần phân trang, links, metadata, sort và khả năng mở rộng schema. Tuy nhiên, **chỉ chọn một hợp đồng representation và giữ nhất quán**. Đừng tự động chuyển giữa `[]` và `{"items":[]}` theo số phần tử: client cần một schema dự đoán được.
+Envelopes help when clients need pagination, links, metadata, sorting, and schema extensibility. Still, **pick one representation contract and keep it consistent**. Never toggle dynamically between `[]` and `{"items":[]}` based on item count: clients require a predictable schema.
 
-### 5.1. Vì sao không mặc định trả 404?
+### 5.1. Why not return 404 by default?
 
-`GET /v1/orders?status=cancelled` hỏi **tập kết quả**; tập rỗng là một kết quả hợp lệ. Không có item không có nghĩa collection URI `/v1/orders` không tồn tại. `404` phù hợp hơn khi **target resource** không được tìm thấy/tiết lộ, ví dụ `GET /v1/orders/ID-KHONG-CO`.
+`GET /v1/orders?status=cancelled` asks for a **result set**; an empty set is a valid answer. Having zero items does not mean the collection URI `/v1/orders` does not exist. `404` fits when the **target resource** itself is not found or disclosed, such as `GET /v1/orders/NONEXISTENT-ID`.
 
-Ví dụ khác:
+Further examples:
 
-| Request | Giải thích | Hợp đồng thường hợp lý |
+| Request | Explanation | Usually sensible contract |
 | --- | --- | --- |
-| `GET /v1/products?category=unknown` | Collection tồn tại, bộ lọc cho 0 sản phẩm. | `200` + `[]`. |
-| `GET /v1/products/PR-404` | Product ID không tồn tại. | `404` + lỗi nếu phù hợp. |
-| `GET /v1/users/U-1/orders` | User có thật và có quyền, chưa có đơn. | `200` + `[]`. |
-| `GET /v1/users/U-KHONG-CO/orders` | Parent user không tồn tại hoặc không được tiết lộ. | `404` theo mô hình tài nguyên/quyền. |
-| `GET /v1/orders?page=100` | Trang nằm ngoài dữ liệu nhưng tham số hợp lệ. | Thường `200` + `[]`, trừ khi contract quy định lỗi page. |
-| `GET /v1/orders?page=-1` | Tham số không hợp lệ. | `400` hoặc lỗi validation phù hợp; không âm thầm trả `[]`. |
+| `GET /v1/products?category=unknown` | Collection exists; filter matches 0 products. | `200` + `[]`. |
+| `GET /v1/products/PR-404` | Product ID does not exist. | `404` + error if appropriate. |
+| `GET /v1/users/U-1/orders` | User exists and is permitted, has no orders yet. | `200` + `[]`. |
+| `GET /v1/users/MISSING-USER/orders` | Parent user does not exist or is undisclosed. | `404` per resource/permission model. |
+| `GET /v1/orders?page=100` | Page beyond available data yet parameter is valid. | Usually `200` + `[]`, unless contract specifies page error. |
+| `GET /v1/orders?page=-1` | Invalid parameter. | `400` or matching validation error; never silently return `[]`. |
 
-Chính sách với page ngoài phạm vi, parent không tồn tại hoặc resource ẩn cần được **viết rõ**, vì một số API chủ đích trả `404` cho tài nguyên không được phép xem để giảm rò rỉ thông tin.
+Policies for out-of-range pages, missing parents, or hidden resources must be **written down explicitly**, because some APIs intentionally return `404` for unauthorized resources to limit information leakage.
 
-### 5.2. Không trá hình lỗi thành kết quả rỗng
+### 5.2. Never disguise errors as empty results
 
-Nếu database lỗi, downstream timeout hoặc người dùng thiếu quyền, trả `200` + `[]` sẽ khiến consumer tưởng là không có dữ liệu. Điều này nguy hiểm khi dùng để quyết định hàng tồn, tài chính hoặc đồng bộ.
+If the database fails, downstream times out, or the user lacks permissions, returning `200` + `[]` tricks consumers into thinking zero records exist. That is dangerous for inventory decisions, finance, or data synchronization.
 
-**Quy tắc:** tập rỗng chỉ mô tả **truy vấn thành công nhưng không có phần tử phù hợp**. Khi hệ thống không thực hiện được truy vấn, hãy trả lỗi thích hợp hoặc trạng thái xử lý theo hợp đồng.
+**Rule:** an empty collection describes only a **successful query with zero matching items**. When the system cannot execute the query, return an appropriate error or status per contract.
 
-## 6. 204 No Content: thành công nhưng không cần trả representation
+## 6. 204 No Content: succeeded without needing a representation
 
-`204 No Content` nói rằng server đã hoàn tất request thành công và **không có content trong response**. Ví dụ:
+`204 No Content` states the server completed the request successfully and **there is no response content**. Example:
 
 ```http
 DELETE /v1/drafts/D-19 HTTP/1.1
@@ -207,40 +207,40 @@ HTTP/1.1 204 No Content
 Date: Fri, 27 Nov 2026 09:30:00 GMT
 ```
 
-**Không thêm** `{}`, `null`, chuỗi rỗng theo kiểu JSON `""`, hoặc dòng thông báo sau header. Đối với HTTP/1.1, response `204` kết thúc ở phần header, không được chứa message content. Tránh phát `Content-Length` trong `204`; HTTP cấm gửi field này cho response `204`.
+**Do not append** `{}`, `null`, JSON empty string `""`, or message lines after the headers. In HTTP/1.1, a `204` response ends at the header section and must contain no message content. Avoid sending `Content-Length` in `204`; HTTP forbids sending this field in `204` responses.
 
-### 6.1. Những lúc 204 phù hợp
+### 6.1. When 204 fits
 
-- **DELETE** hoàn tất, không cần biểu diễn dữ liệu đã bị xóa.
-- **PUT/PATCH** thành công, client đã biết trạng thái đích và không cần nhận representation mới.
-- Một thao tác theo hợp đồng được xác nhận thành công nhưng không tạo dữ liệu trả về.
+- **DELETE** finished, no need to return a representation of the deleted data.
+- **PUT/PATCH** succeeded, client already knows target state and needs no fresh representation.
+- An operation confirmed successful by contract without producing return data.
 
-Với `PUT/PATCH`, một `204` có thể mang metadata thích hợp, chẳng hạn validator nếu server hỗ trợ và giá trị tuân theo ngữ nghĩa HTTP. Nhưng `204` **không phải cách biểu diễn “không tìm thấy dữ liệu”** hay “job đang chạy”.
+With `PUT/PATCH`, a `204` can carry useful metadata such as a validator if supported by the server and compliant with HTTP semantics. Yet `204` is **not a way to express “no data found”** or “job is running”.
 
-### 6.2. 204 so với 200 và 202
+### 6.2. 204 vs. 200 and 202
 
-| Tình huống | Nên cân nhắc | Vì sao |
+| Scenario | Consider | Why |
 | --- | --- | --- |
-| PATCH cập nhật xong và trả representation server chuẩn hóa | `200` + JSON | Client cần đọc dữ liệu hiện hành. |
-| PATCH cập nhật xong, không cần representation | `204` | Không có body theo hợp đồng. |
-| DELETE được thực hiện xong, không có nội dung mới | `204` | Biểu đạt thành công không có content. |
-| DELETE được nhận xử lý sau, chưa hoàn tất | `202` + status/operation ID nếu có | `204` sẽ dễ tạo ấn tượng thao tác đã hoàn tất. |
-| GET collection có 0 phần tử | Thường `200` + `[]` | Tập rỗng vẫn là một representation của collection. |
+| PATCH finishes updating and returns server-normalized representation | `200` + JSON | Client needs current data. |
+| PATCH finishes updating, representation not needed | `204` | No body per contract. |
+| DELETE executed, no new content | `204` | Expresses success without content. |
+| DELETE accepted for later processing, unfinished | `202` + status/operation ID if present | `204` would falsely imply completion. |
+| GET collection with 0 items | Usually `200` + `[]` | An empty set is still a valid collection representation. |
 
-**Đừng dùng `204` chỉ để tiết kiệm vài byte JSON** nếu điều đó buộc mọi consumer phải thêm một nhánh xử lý đặc biệt cho collection trong khi schema `[]` ổn định hơn.
+**Do not use `204` just to save a few bytes of JSON** if it forces every consumer to add a special branch for collections when `[]` offers a stable schema.
 
-### 6.3. 205 Reset Content, HEAD và 304 cũng không có content
+### 6.3. 205 Reset Content, HEAD, and 304 also have no content
 
-- **`205 Reset Content`**: server đã hoàn tất request và mong user agent đặt lại giao diện nhập về trạng thái trước khi gửi; server **không được tạo content** trong response. Không thay bừa `204` bằng `205`; ý nghĩa chúng khác nhau.
-- **`HEAD`**: response không có content, kể cả khi status là `200`; header có thể mô tả representation mà một GET tương ứng sẽ trả.
-- **`304 Not Modified`**: response cho conditional request với cache validator, **không có content**; sử dụng representation đã cache theo quy tắc.
-- **`1xx`**: response thông tin trung gian, **không mang content** và không phải kết quả cuối.
+- **`205 Reset Content`**: server completed the request and wants the user agent to reset its input view to its pre-submission state; server **must not generate content** in the response. Never swap `204` and `205` casually; their meanings differ.
+- **`HEAD`**: response has no content, even when status is `200`; headers describe the representation a corresponding GET would return.
+- **`304 Not Modified`**: response to conditional request with cache validator, **has no content**; reuses cached representation per rules.
+- **`1xx`**: interim informational responses, **carry no content** and are not final outcomes.
 
-Một `200` cho HEAD không có body **không đồng nghĩa** một `200` cho GET được phép âm thầm bỏ representation đã cam kết.
+A bodyless `200` for HEAD **does not permit** a `200` for GET to silently drop a promised representation.
 
-## 7. POST, PUT và PATCH: lúc nào trả dữ liệu sau thành công?
+## 7. POST, PUT, and PATCH: when to return data on success?
 
-### 7.1. POST tạo tài nguyên: 201 Created
+### 7.1. POST creating a resource: 201 Created
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -262,13 +262,13 @@ Content-Type: application/json
 }
 ```
 
-`201` báo request thành công và tạo tài nguyên. Có body là **lựa chọn hợp đồng**, không phải điều kiện bắt buộc của mọi `201`. Nếu body có, nó có thể giúp client lấy ID, trạng thái và link mà không cần gọi GET lần nữa. Nếu chỉ trả `Location` mà không có body, cần tài liệu hóa điều đó.
+`201` reports the request succeeded and created a resource. Returning a body is a **contract choice**, not mandatory for every `201`. When present, a body lets the client grab IDs, status, and links without an extra GET. If returning only `Location` with no body, document it clearly.
 
-Đối với thao tác tạo có side effect, chỉ có `201` khi client nhận được response không giải quyết tình huống **response bị mất sau khi server đã commit**. Cần có cơ chế idempotency, external business reference hoặc tra cứu kết quả.
+For side-effecting creations, returning `201` when the response arrives does not solve **responses lost after server commit**. You still need idempotency, external business references, or outcome lookup.
 
-### 7.2. POST có kết quả ngay nhưng không phải tạo resource
+### 7.2. POST yielding immediate results without creating a resource
 
-`POST` có thể là thao tác tính toán hoặc thực hiện một operation do API định nghĩa. Nếu hoàn tất và trả kết quả, `200 OK` cùng representation phù hợp:
+`POST` may perform a calculation or an API-defined operation. If it completes and returns a result, `200 OK` with a fitting representation works:
 
 ```http
 HTTP/1.1 200 OK
@@ -277,9 +277,9 @@ Content-Type: application/json
 {"quotedPrice":125000,"currency":"VND","expiresAt":"2026-11-27T10:00:00Z"}
 ```
 
-Không bắt buộc mọi POST đều trả `201`; ngữ nghĩa tạo tài nguyên khác ngữ nghĩa xử lý request và trả kết quả.
+Not every POST has to return `201`; resource-creation semantics differ from request-processing-and-result semantics.
 
-### 7.3. Tác vụ chưa hoàn tất: 202 Accepted
+### 7.3. Unfinished tasks: 202 Accepted
 
 ```http
 HTTP/1.1 202 Accepted
@@ -294,57 +294,57 @@ Retry-After: 5
 }
 ```
 
-`202` nói yêu cầu **đã được chấp nhận để xử lý**, nhưng xử lý chưa hoàn tất và có thể cuối cùng thất bại. Body trạng thái là một lựa chọn hữu ích để consumer biết cách kiểm tra tiến độ; `Location` và `Retry-After` trong ví dụ là quy ước được API công bố. `Retry-After: 5` không có nghĩa job chắc chắn xong sau 5 giây.
+`202` says the request **was accepted for processing**, yet processing has not finished and might eventually fail. A status body helps consumers learn how to check progress; `Location` and `Retry-After` here are published API conventions. `Retry-After: 5` does not mean the job will definitely finish in 5 seconds.
 
-**Mẫu nên tránh:** trả `200` cùng `{"success":true}` chỉ vì đã đưa message vào queue, khiến consumer tưởng tác vụ nghiệp vụ đã hoàn tất. Nếu API chọn trả `202`, cần làm rõ state machine, thời hạn lưu job, mã lỗi cuối cùng và cách retry.
+**Anti-pattern to avoid:** returning `200` with `{"success":true}` simply for queuing a message, making consumers assume business work completed. When choosing `202`, document the state machine, job retention lifetime, terminal error codes, and retry rules.
 
-### 7.4. PUT và PATCH: 200, 201 hay 204?
+### 7.4. PUT and PATCH: 200, 201, or 204?
 
-- PUT **tạo mới** tại target URI: `201 Created` khi server thực sự tạo thành công.
-- PUT **thay thế resource hiện có** thành công: `200` nếu gửi representation trạng thái mới hoặc `204` nếu không gửi content.
-- PATCH áp dụng thành công: thường chọn `200` kèm representation hoặc `204` không content, theo hợp đồng API.
-- Khi có **conditional update** bằng `If-Match`, nếu precondition không thỏa thì `412 Precondition Failed` thay vì âm thầm ghi đè; body lỗi có thể theo Problem Details.
+- PUT **creating new** at target URI: `201 Created` when the server actually creates it.
+- PUT **replacing an existing resource** successfully: `200` if sending the new state representation or `204` if sending no content.
+- PATCH applied successfully: typically `200` with representation or `204` without content, per API contract.
+- With **conditional updates** via `If-Match`, if the precondition fails, return `412 Precondition Failed` instead of silently overwriting; error body can follow Problem Details.
 
-Thao tác PUT/PATCH có thể được xử lý bất đồng bộ nếu API thiết kế như vậy; khi chưa hoàn tất, cần mô tả rõ kết quả tạm và cách theo dõi, không tùy tiện trả success như đã commit.
+PUT/PATCH may also run asynchronously if designed that way; when unfinished, clearly document interim results and tracking instead of prematurely returning commit success.
 
-## 8. Không tồn tại, không có quyền và lỗi truy vấn: chọn status trước body
+## 8. Nonexistent, unauthorized, and query errors: pick status before body
 
-Đôi khi một response JSON trông “rỗng” nhưng nguyên nhân lại hoàn toàn khác nhau.
+Sometimes a JSON response looks “empty” when the underlying cause is completely different.
 
-| Tình huống | Status thường cân nhắc | Body |
+| Scenario | Status to consider | Body |
 | --- | --- | --- |
-| Tài nguyên cụ thể chưa tồn tại | `404 Not Found` | Thông tin lỗi nếu phù hợp. |
-| Tài nguyên đã bị gỡ và server muốn công bố tình trạng đó | `410 Gone` | Thông tin phù hợp, nếu chính sách cho phép. |
-| Dữ liệu không được phép tiết lộ | `403 Forbidden` hoặc `404` để không tiết lộ tồn tại | Không tiết lộ thông tin nhạy cảm. |
-| Thiếu hoặc sai thông tin xác thực | `401 Unauthorized` | Lỗi và `WWW-Authenticate` challenge thích hợp. |
-| Query parameter sai định dạng | `400 Bad Request` hoặc lỗi phù hợp | Chỉ ra trường không hợp lệ an toàn. |
-| Request hợp lệ cú pháp nhưng không thực hiện được theo ngữ nghĩa | `422 Unprocessable Content` khi thích hợp | Mã lỗi nghiệp vụ/validation. |
-| Trạng thái tài nguyên xung đột với thao tác | `409 Conflict` | Mã lỗi, gợi ý cách giải quyết xung đột. |
-| `If-Match` hoặc tiền điều kiện khác không thỏa | `412 Precondition Failed` | Lỗi precondition nếu phù hợp. |
+| Specific resource does not exist | `404 Not Found` | Error info if appropriate. |
+| Resource removed and server wants to publish that fact | `410 Gone` | Appropriate info, if policy permits. |
+| Data must not be disclosed | `403 Forbidden` or `404` to hide existence | Never expose sensitive info. |
+| Missing or invalid authentication | `401 Unauthorized` | Error and suitable `WWW-Authenticate` challenge. |
+| Malformed query parameter | `400 Bad Request` or matching error | Safely indicate invalid field. |
+| Syntactically valid request unprocessable semantically | `422 Unprocessable Content` when fitting | Business/validation error code. |
+| Resource state conflicts with operation | `409 Conflict` | Error code, conflict resolution hints. |
+| `If-Match` or other precondition fails | `412 Precondition Failed` | Precondition error if appropriate. |
 
-`404` không nên được hiểu quá chặt là “tên miền không tồn tại”: đó là response HTTP từ một server/gateway. Ngược lại, nếu client không resolve được DNS hoặc TLS handshake thất bại, **không có HTTP response/status để chọn body**.
+`404` should not be narrowly understood as “domain does not exist”: it is an HTTP response from a server/gateway. Conversely, if DNS resolution or TLS handshake fails, **there is no HTTP response/status to attach a body to**.
 
-### 8.1. Hai ví dụ trông giống nhau nhưng khác hợp đồng
+### 8.1. Two similar-looking requests with different contracts
 
 ```http
 GET /v1/orders?customerId=C-19 HTTP/1.1
 Host: api.shop.example
 ```
 
-Nếu khách C-19 được phép truy vấn và chưa có đơn: `200 OK` với `[]`.
+If customer C-19 is permitted to query and has no orders yet: `200 OK` with `[]`.
 
 ```http
-GET /v1/orders/ORD-KHONG-CO HTTP/1.1
+GET /v1/orders/NONEXISTENT-ORD HTTP/1.1
 Host: api.shop.example
 ```
 
-Nếu đơn không tồn tại: `404 Not Found` với thông tin lỗi nếu có. Nếu caller cố xem đơn thuộc tenant khác, API có thể cố ý trả `404` để giảm khả năng dò thông tin. Dù chọn `403` hay `404`, provider phải thực thi **object-level authorization**, không chỉ dựa vào ID khó đoán.
+If the order does not exist: `404 Not Found` with error details if any. If a caller attempts to read an order belonging to another tenant, the API may deliberately return `404` to limit information probing. Whether choosing `403` or `404`, the provider must enforce **object-level authorization**, never relying solely on hard-to-guess IDs.
 
-## 9. Body lỗi có cấu trúc: Problem Details theo RFC 9457
+## 9. Structured error bodies: Problem Details per RFC 9457
 
-Một body lỗi tốt không chỉ có chuỗi `"Something went wrong"`. Nó cần giúp consumer nhận ra loại lỗi ổn định, hiển thị thông báo phù hợp, biết có nên retry hay không và liên hệ được với request đang điều tra.
+A good error body is more than `"Something went wrong"`. It should help consumers recognize a stable error type, display an appropriate message, know whether to retry, and correlate with the investigated request.
 
-**Problem Details** được RFC 9457 định nghĩa cho HTTP API, với media type `application/problem+json`. Ví dụ:
+**Problem Details** is defined by RFC 9457 for HTTP APIs using media type `application/problem+json`. Example:
 
 ```http
 HTTP/1.1 409 Conflict
@@ -354,30 +354,30 @@ X-Request-ID: req-409-a91
 
 {
   "type": "https://api.shop.example/problems/order-state-conflict",
-  "title": "Không thể hủy đơn ở trạng thái hiện tại",
+  "title": "Cannot cancel order in current state",
   "status": 409,
-  "detail": "Đơn ORD-1042 đã được giao cho bên vận chuyển.",
+  "detail": "Order ORD-1042 has already been handed over to the carrier.",
   "instance": "/v1/operations/OP-91",
   "code": "ORDER_STATE_CONFLICT"
 }
 ```
 
-| Trường | Ý nghĩa | Lưu ý cho consumer |
+| Field | Meaning | Consumer notes |
 | --- | --- | --- |
-| `type` | URI nhận diện loại problem; có thể trỏ đến tài liệu mô tả loại lỗi. | Là khóa nhận diện loại lỗi khi được API cam kết; không dựa vào `title`. |
-| `title` | Mô tả ngắn gọn loại lỗi cho con người. | Có thể bản địa hóa/thay đổi câu chữ. |
-| `status` | HTTP status dành cho việc tham chiếu trong body. | Trạng thái **thực tế** nằm ở HTTP status của response. |
-| `detail` | Giải thích cụ thể cho trường hợp đang xảy ra. | Không parse chuỗi để quyết định logic nghiệp vụ. |
-| `instance` | URI nhận diện trường hợp lỗi cụ thể. | Không mặc định là endpoint truy cập được. |
-| `code` | **Extension riêng của API** trong ví dụ. | Có thể ổn định cho xử lý máy nếu contract công bố. |
+| `type` | URI identifying the problem type; may link to docs. | Primary type key when committed by API; never rely on `title`. |
+| `title` | Short, human-readable summary of the problem type. | May be localized/reworded. |
+| `status` | HTTP status for reference inside the body. | **Authoritative** status is the response's HTTP status. |
+| `detail` | Specific explanation for this occurrence. | Never parse strings to drive business logic. |
+| `instance` | URI identifying the specific error occurrence. | Do not assume it is a fetchable endpoint. |
+| `code` | **API-specific extension** in this example. | Can be stable for machine handling if published in contract. |
 
-Các member chuẩn là `type`, `title`, `status`, `detail`, `instance` và đều có quy tắc/khả năng tùy chọn theo RFC; `code` là phần **mở rộng do API lựa chọn**, không phải trường bắt buộc của RFC. Nếu `type` bị lược bỏ, default là `about:blank`. Với `about:blank`, `title` thường tương ứng reason phrase HTTP status theo quy tắc chuẩn.
+Standard members are `type`, `title`, `status`, `detail`, and `instance`, all governed by RFC optionality rules; `code` is an **API-chosen extension**, not mandatory per RFC. If `type` is omitted, it defaults to `about:blank`. With `about:blank`, `title` normally matches the standard HTTP reason phrase.
 
-**Quan trọng:** body Problem Details không thay thế HTTP status. Nếu HTTP response là `500` nhưng JSON chứa `"status":400`, đó là bất nhất cần điều tra; client không nên tự bỏ qua HTTP status chỉ vì body nói khác.
+**Important:** a Problem Details body never overrides the HTTP status. If the HTTP response is `500` yet JSON says `"status":400`, that is a bug to investigate; clients must not ignore the HTTP status just because the body disagrees.
 
-### 9.1. Lỗi validation với nhiều trường
+### 9.1. Multi-field validation errors
 
-Một API có thể thêm extension riêng, ví dụ `invalidParams`, để client hiển thị lỗi nhập liệu:
+An API can add a custom extension, e.g. `invalidParams`, so clients can render form/input errors:
 
 ```http
 HTTP/1.1 422 Unprocessable Content
@@ -385,72 +385,72 @@ Content-Type: application/problem+json
 
 {
   "type": "https://api.shop.example/problems/invalid-order",
-  "title": "Dữ liệu đơn hàng không hợp lệ",
+  "title": "Invalid order data",
   "status": 422,
   "code": "ORDER_VALIDATION_FAILED",
   "invalidParams": [
-    {"name":"items[0].quantity","reason":"Giá trị phải lớn hơn 0"},
-    {"name":"currency","reason":"Giá trị không được hỗ trợ"}
+    {"name":"items[0].quantity","reason":"Value must be greater than 0"},
+    {"name":"currency","reason":"Unsupported value"}
   ]
 }
 ```
 
-`invalidParams`, `name` và `reason` ở đây là **schema do API tự quy định**; RFC 9457 không ấn định chính xác các tên này như trường chuẩn. Nếu tài liệu công bố lỗi `400` cho dữ liệu thiếu/sai cú pháp và `422` cho semantic validation, phải áp dụng nhất quán và có tests.
+`invalidParams`, `name`, and `reason` here are an **API-defined schema**; RFC 9457 does not mandate these exact names as standard fields. If docs commit to `400` for missing/malformed syntax and `422` for semantic validation, apply that consistently and cover it with tests.
 
-### 9.2. Tránh lỗi vừa khó parse vừa rò dữ liệu
+### 9.2. Avoid errors that are both hard to parse and leak data
 
-Không trả trong Problem Details:
+Never return inside Problem Details:
 
-- Stack trace, câu SQL hoặc tên bảng/cột nội bộ.
-- Access token, password, private key, cookie bí mật.
-- Chi tiết tài nguyên của tenant khác hoặc cách phân quyền bị từ chối.
-- Nội dung payload nhạy cảm không cần thiết.
-- Các thông điệp lệ thuộc thứ tự ngôn ngữ làm khóa xử lý máy.
+- Stack traces, SQL queries, or internal table/column names.
+- Access tokens, passwords, private keys, secret cookies.
+- Details of another tenant's resources or how authorization rules denied access.
+- Unnecessary sensitive payload content.
+- Language-dependent phrasing used as programmatic keys.
 
-Nếu cần hỗ trợ chẩn đoán, response có thể cung cấp request/correlation ID; log phía server giữ chi tiết theo chính sách bảo vệ dữ liệu. Giới hạn độ dài `detail` và các field nhập từ client để tránh phản chiếu thông tin không an toàn.
+For diagnostics, responses may include a request/correlation ID; server logs retain details under data-protection policies. Bound the length of `detail` and echoed client inputs to prevent unsafe reflection.
 
-## 10. Header đi cùng body và status: không thể thiết kế riêng lẻ
+## 10. Headers paired with bodies and statuses: never design in isolation
 
-| Header | Khi nào cần chú ý | Sai lầm thường gặp |
+| Header | When to pay attention | Common mistake |
 | --- | --- | --- |
-| `Content-Type` | Có representation JSON/PDF/Problem Details được gửi. | Ghi JSON trong body nhưng khai sai media type, hoặc hứa JSON khi không có content. |
-| `Location` | `201 Created`, redirect, hoặc URI status job theo quy ước API. | Giả định `Location` ở `202` mặc nhiên có nghĩa “đã hoàn thành”. |
-| `ETag` | Validator để cache hoặc kiểm soát ghi đồng thời khi áp dụng. | Tách ETag thành số version nghiệp vụ dù hợp đồng không nói vậy. |
-| `Cache-Control` | Quy tắc lưu và sử dụng lại response. | Cache nhầm dữ liệu cá nhân hoặc hiểu `no-cache` là `no-store`. |
-| `Retry-After` | Tình huống `429`, `503` và ngữ cảnh khác nếu được công bố. | Hiểu là request tiếp theo chắc chắn thành công. |
-| `WWW-Authenticate` | Challenge khi `401 Unauthorized`. | Trả `401` mà không cung cấp thông tin xác thực theo quy tắc HTTP. |
-| `Allow` | Response `405 Method Not Allowed`. | Thiếu danh sách method được phép. |
-| `Content-Encoding` | Body có content coding như gzip. | Parse byte nén trực tiếp thành JSON. |
-| `Vary` | Response khác nhau theo request fields liên quan. | Cache chọn sai representation theo locale hoặc encoding. |
-| `X-Request-ID` hoặc trace context | Theo dõi request qua gateway/backend. | Coi tên field riêng này là chuẩn bắt buộc; log thông tin nhạy cảm. |
+| `Content-Type` | JSON/PDF/Problem Details representation is sent. | Sending JSON body with wrong media type, or promising JSON when there is no content. |
+| `Location` | `201 Created`, redirects, or job status URI per API convention. | Assuming `Location` on `202` defaults to “already completed”. |
+| `ETag` | Validator for caching or concurrent write control when applicable. | Parsing ETag as a business version integer without contract support. |
+| `Cache-Control` | Rules for storing and reusing responses. | Caching personal data by mistake, or confusing `no-cache` with `no-store`. |
+| `Retry-After` | `429`, `503`, and specific redirect contexts when published. | Assuming the next request is guaranteed to succeed. |
+| `WWW-Authenticate` | Challenge on `401 Unauthorized`. | Returning `401` without supplying authentication info per HTTP rules. |
+| `Allow` | `405 Method Not Allowed` responses. | Omitting the list of permitted methods. |
+| `Content-Encoding` | Body has content coding such as gzip. | Parsing compressed bytes directly as JSON. |
+| `Vary` | Response varies by relevant request fields. | Cache serving wrong representation across locales or encodings. |
+| `X-Request-ID` or trace context | Tracking requests across gateway/backend. | Treating custom field name as mandatory standard; logging secrets. |
 
-Khi body lỗi được phục vụ qua gateway, gateway có thể tự tạo `502`, `503` hoặc `504` và **không sử dụng cùng schema JSON của ứng dụng**. Client nên ưu tiên HTTP status, kiểm tra `Content-Type` rồi parse body nếu có; chuẩn bị fallback an toàn nếu response chứa HTML hay không có body.
+When errors traverse a gateway, the gateway may generate `502`, `503`, or `504` itself **without using the application's JSON schema**. Clients should inspect HTTP status first, check `Content-Type` before parsing any body, and maintain a safe fallback for HTML responses or empty bodies.
 
-### 10.1. Đừng phát header mâu thuẫn với việc không có body
+### 10.1. Never emit headers contradicting the absence of a body
 
-Không thể “chuyển `204` thành JSON” bằng cách thêm `Content-Type: application/json` rồi nhét `{}` vào body. Với status cấm content, **content không được có**. Trên HTTP/1.1, việc gửi body trái quy tắc còn có thể gây lỗi framing khi client và proxy diễn giải các byte tiếp theo.
+You cannot “turn `204` into JSON” by adding `Content-Type: application/json` and stuffing `{}` into the body. For statuses forbidding content, **content must not exist**. On HTTP/1.1, sending an illegal body can even cause framing corruption as clients and proxies parse subsequent bytes.
 
-Đối với `HEAD`, header như `Content-Type` và `Content-Length` có thể mô tả nội dung mà GET tương ứng sẽ có; không vì thế mà HEAD có message body. Cần phân biệt ngữ nghĩa theo **method + status**, không chỉ nhìn một header.
+For `HEAD`, headers like `Content-Type` and `Content-Length` describe what the corresponding GET would carry; that never gives HEAD a message body. Interpret semantics by **method + status**, not one header in isolation.
 
-## 11. Lựa chọn giữa JSON object, array, envelope và binary
+## 11. Choosing among JSON object, array, envelope, and binary
 
-Sau khi đã xác định có body, hãy chọn representation dựa trên **loại kết quả và nhu cầu consumer**.
+Once you know a body is present, pick the representation based on **outcome type and consumer needs**.
 
-| Representation | Khi thích hợp | Điều phải mô tả |
+| Representation | When suitable | What must be documented |
 | --- | --- | --- |
-| JSON object | Một resource hoặc kết quả có nhiều field. | Required/optional fields, kiểu, enum, nullable, đơn vị. |
-| JSON array | Tập phần tử đơn giản, không cần metadata bổ sung. | Item schema, cách hiểu `[]`, thứ tự và tính ổn định. |
-| JSON envelope | Collection có phân trang, tổng số, links hoặc metadata. | `items`, `page`, `nextCursor`, `total` khi có; cách biểu diễn rỗng. |
-| JSON scalar/`null` | Kết quả có kiểu primitive hoặc optional theo hợp đồng. | Phân biệt không tìm thấy resource, field vắng mặt và null. |
-| `application/problem+json` | Lỗi HTTP cần cấu trúc chuẩn theo RFC 9457. | `type`, status, extensions, thông tin an toàn. |
-| PDF, ảnh hoặc dữ liệu nhị phân | Xuất tài liệu, tải tệp, nội dung media. | `Content-Type`, `Content-Disposition`, kích thước, range khi hỗ trợ. |
-| Không có content | Một status/method không cho hoặc không cần body. | Client không được parse, response status/headers phải đủ ý nghĩa. |
+| JSON object | Single resource or multi-field outcome. | Required/optional fields, types, enums, nullability, units. |
+| JSON array | Simple item set needing no extra metadata. | Item schema, meaning of `[]`, ordering, stability. |
+| JSON envelope | Collection needing pagination, totals, links, or metadata. | `items`, `page`, `nextCursor`, `total` if present; empty representation. |
+| JSON scalar/`null` | Primitive or optional result per contract. | Distinguish resource not found, absent field, and null. |
+| `application/problem+json` | HTTP errors needing standardized RFC 9457 structure. | `type`, status, extensions, safe fields. |
+| PDF, image, or binary data | Document exports, file downloads, media content. | `Content-Type`, `Content-Disposition`, size, range support if any. |
+| No content | Status/method prohibiting or omitting body. | Client must not parse; status/headers carry full meaning. |
 
-Ví dụ endpoint xuất hóa đơn thành công có thể trả `200 OK` + `Content-Type: application/pdf` với byte PDF; client **không nên** gọi JSON parser chỉ vì các API khác trong cùng hệ thống trả JSON.
+For example, an invoice export endpoint can return `200 OK` + `Content-Type: application/pdf` with PDF bytes; the client **must not** invoke a JSON parser merely because other endpoints in the system return JSON.
 
-### 11.1. `null` khác field vắng mặt
+### 11.1. `null` differs from an absent field
 
-Xét hai JSON:
+Compare two JSON payloads:
 
 ```json
 {"customerId":"C-19","phone":null}
@@ -460,15 +460,15 @@ Xét hai JSON:
 {"customerId":"C-19"}
 ```
 
-Trường `phone: null` có thể có nghĩa “biết rõ là không có số điện thoại”, còn field vắng mặt có thể mang nghĩa “không công bố/không được phép đọc/chưa được cung cấp”, tùy contract. **Không thể suy các ý nghĩa đó chỉ từ cú pháp JSON**; phải nêu trong schema và tài liệu. Đối với partial update, một field `null` còn có thể mang ý nghĩa xóa giá trị trong một số media type như JSON Merge Patch.
+`phone: null` may mean “explicitly known to have no phone number”, whereas an omitted field may mean “undisclosed/not authorized to read/not supplied”, depending on contract. **You cannot infer these meanings from JSON syntax alone**; document them in schema and docs. For partial updates, a `null` field can also mean deleting a value in media types like JSON Merge Patch.
 
-### 11.2. Đừng dùng object rỗng để che thiếu dữ liệu
+### 11.2. Never use an empty object to hide missing data
 
-`{}` là JSON object hợp lệ, nhưng nếu contract yêu cầu `id`, `status` và `total`, response `200` + `{}` vẫn **vi phạm schema**. Tương tự, `200` + `null` không tự thay thế `404`; nếu API chủ đích dùng nullable result, phải định nghĩa rõ và kiểm tra với consumer.
+`{}` is valid JSON, yet if the contract requires `id`, `status`, and `total`, returning `200` + `{}` still **violates the schema**. Similarly, `200` + `null` does not automatically replace `404`; if an API intentionally returns nullable results, define it explicitly and verify with consumers.
 
-## 12. Cache, ETag và 304: trường hợp không trả JSON mới
+## 12. Caching, ETag, and 304: when new JSON is not returned
 
-Lần đầu client đọc sản phẩm:
+Client reads a product initially:
 
 ```http
 HTTP/1.1 200 OK
@@ -476,10 +476,10 @@ Content-Type: application/json
 Cache-Control: public, max-age=60
 ETag: "product-01-v4"
 
-{"id":"SKU-01","name":"Sách lập trình"}
+{"id":"SKU-01","name":"Programming Book"}
 ```
 
-Sau đó client gửi:
+Later, client sends:
 
 ```http
 GET /v1/products/SKU-01 HTTP/1.1
@@ -487,7 +487,7 @@ Host: api.shop.example
 If-None-Match: "product-01-v4"
 ```
 
-Nếu validator còn khớp và điều kiện phù hợp:
+If the validator still matches and conditions hold:
 
 ```http
 HTTP/1.1 304 Not Modified
@@ -495,24 +495,24 @@ ETag: "product-01-v4"
 Cache-Control: public, max-age=60
 ```
 
-**`304` không có content**, nên client/cache dùng representation cũ sau khi xác thực và cập nhật metadata theo RFC 9111. `304` không phải lỗi nghiệp vụ và cũng không phải `200` + `[]`.
+**`304` has no content**, so the client/cache reuses the stored representation after revalidating and updates metadata per RFC 9111. `304` is neither a business error nor `200` + `[]`.
 
-Lựa chọn cache phải xem dữ liệu thay đổi nhanh đến đâu, quyền và tenant: danh mục công khai khác dữ liệu đơn hàng hoặc ví tiền. `Cache-Control: private` và `no-store` có tác dụng khác nhau; với nội dung nhạy cảm, xác định rõ shared cache có được phép lưu/tái sử dụng hay không.
+Cache policies must consider data volatility, permissions, and tenants: public catalogs differ from customer orders or wallets. `Cache-Control: private` and `no-store` have different effects; for sensitive content, state explicitly whether shared caches may store/reuse entries.
 
-**Một HTTP status có thể được cache theo quy tắc cụ thể, kể cả một số lỗi như `404`**. Không giả định mọi 4xx/5xx luôn không cache. Nếu response lỗi chứa nội dung nhạy cảm hoặc có thể gây stale nguy hiểm, hãy lựa chọn chính sách cache phù hợp.
+**An HTTP status may be cacheable under specific rules, including certain errors like `404`.** Never assume all 4xx/5xx responses are inherently uncacheable. If an error response holds sensitive data or poses stale-data risks, set an appropriate cache policy.
 
-## 13. Client đọc body an toàn: kiểm tra method, status, media type
+## 13. Clients reading bodies safely: checking method, status, and media type
 
-Một HTTP client thường dễ mắc lỗi khi luôn gọi JSON parser:
+An HTTP client easily breaks if it calls a JSON parser unconditionally:
 
 ```javascript
-// Dễ lỗi với 204, HEAD, 304, content rỗng hoặc lỗi HTML từ gateway:
+// Fails on 204, HEAD, 304, empty content, or HTML gateway errors:
 const data = await response.json();
 ```
 
-Với `fetch` trong JavaScript, HTTP `404` và `500` **thường vẫn resolve thành đối tượng Response**. Promise chỉ reject trong một số lỗi mạng/abort; HTTP status cần đọc từ `response.status`. Ngoài ra, `response.ok` chỉ đúng với `2xx`, nên `304` cần nhánh riêng nếu API sử dụng conditional GET.
+In JavaScript's `fetch`, HTTP `404` and `500` **normally resolve to a Response object**. Promises reject mainly on network/abort faults; read the HTTP status from `response.status`. Also, `response.ok` is true only for `2xx`, so `304` requires a dedicated branch when conditional GETs are used.
 
-Đoạn minh họa dưới đây tập trung vào quyết định **có đọc body hay không**:
+The illustration below focuses on deciding **whether to read a body**:
 
 ```javascript
 async function requestJson(url, { method = "GET", headers = {}, ...options } = {}) {
@@ -527,8 +527,8 @@ async function requestJson(url, { method = "GET", headers = {}, ...options } = {
       },
     });
   } catch (cause) {
-    // Chưa có HTTP response để đọc status/body.
-    throw new Error("Không nhận được HTTP response", { cause });
+    // No HTTP response received to inspect status/body.
+    throw new Error("No HTTP response received", { cause });
   }
 
   if (response.status === 304) {
@@ -557,10 +557,10 @@ async function requestJson(url, { method = "GET", headers = {}, ...options } = {
         try {
           body = JSON.parse(raw);
         } catch (cause) {
-          throw new Error("Response khai JSON nhưng body không hợp lệ", { cause });
+          throw new Error("Response declared JSON yet body is invalid", { cause });
         }
       } else {
-        body = { nonJsonBody: raw.slice(0, 200) }; // Fallback demo, không log bí mật.
+        body = { nonJsonBody: raw.slice(0, 200) }; // Demo fallback; never log secrets.
       }
     }
   }
@@ -574,19 +574,19 @@ async function requestJson(url, { method = "GET", headers = {}, ...options } = {
 }
 ```
 
-**Giới hạn của ví dụ:** Đây không phải HTTP client production hoàn chỉnh. Cần thêm timeout/abort policy, giới hạn kích thước response trước khi đọc toàn bộ vào RAM, kiểm tra schema, bảo vệ secrets, xử lý `application/*+json` theo media types đã công bố, binary/stream, retry và các trường hợp request thực tế. Đặc biệt, một `200` không body chỉ được hàm trên chấp nhận về mặt cú pháp: **nếu contract yêu cầu JSON object, consumer vẫn phải báo lỗi vi phạm hợp đồng**, không âm thầm xem đó là kết quả rỗng hợp lệ.
+**Limitations of this example:** This is not a production-ready HTTP client. Add timeout/abort policies, response byte limits before buffering into RAM, schema validation, secret protection, handling `application/*+json` media types per contract, binary/streaming support, retries, and real-world edge cases. Specifically, a bodyless `200` only passes syntactically above: **if the contract requires a JSON object, the consumer must still raise a contract-violation error**, rather than quietly treating it as a valid empty result.
 
-### 13.1. Không cho JSON parser quyết định ngữ nghĩa nghiệp vụ
+### 13.1. Do not let the JSON parser dictate business semantics
 
-Việc parse `{"items":[]}` thành object thành công không chứng minh hệ thống đã tra cứu thành công với dữ liệu thật. Client còn phải đọc `response.status`, kiểm tra schema, phân biệt `job.status` và HTTP status, sau đó quyết định luồng nghiệp vụ.
+Successfully parsing `{"items":[]}` into an object does not prove the system succeeded with real data. The client must also check `response.status`, validate schema, separate `job.status` from HTTP status, and then drive business logic.
 
-### 13.2. Không tự động retry chỉ vì không có body
+### 13.2. Never auto-retry just because the body is empty
 
-Mất body do lỗi mạng **khác** với `204 No Content` hợp lệ. Khi client bị timeout sau POST tạo đơn, server có thể đã commit; thử lại mù quáng có thể tạo trùng. Với thao tác có side effect, cần idempotency key được provider hỗ trợ hoặc mã giao dịch để tra cứu/đối soát.
+Losing a body due to a network fault **differs** from a valid `204 No Content`. When a client times out after an order-creation POST, the server may have committed; blind retries risk duplicates. For side-effecting operations, use provider-supported idempotency keys or transaction IDs for lookup/reconciliation.
 
-## 14. Mô tả response có body và không body bằng OpenAPI
+## 14. Documenting responses with and without bodies in OpenAPI
 
-Đoạn OpenAPI 3.1 dưới đây mô tả tường minh các trường hợp quan trọng cho một API đơn hàng. Đây là **đặc tả rút gọn để học**, chưa bao quát auth scheme, rate limit và toàn bộ nghiệp vụ production.
+The OpenAPI 3.1 snippet below documents key cases for an orders API. This is a **condensed learning spec**, omitting auth schemes, rate limits, and full production details.
 
 ```yaml
 openapi: 3.1.0
@@ -598,10 +598,10 @@ servers:
 paths:
   /orders:
     get:
-      summary: Liệt kê đơn theo quyền của caller
+      summary: List orders visible to caller
       responses:
         "200":
-          description: Danh sách đơn; có thể rỗng
+          description: List of orders; may be empty
           content:
             application/json:
               schema:
@@ -610,13 +610,13 @@ paths:
                   $ref: "#/components/schemas/Order"
               examples:
                 empty:
-                  summary: Tập kết quả rỗng
+                  summary: Empty result set
                   value: []
     post:
-      summary: Tạo đơn
+      summary: Create order
       responses:
         "201":
-          description: Đã tạo tài nguyên
+          description: Resource created
           headers:
             Location:
               schema:
@@ -633,27 +633,27 @@ paths:
         schema:
           type: string
     get:
-      summary: Đọc một đơn
+      summary: Read a single order
       responses:
         "200":
-          description: Đơn tồn tại và caller được quyền đọc
+          description: Order exists and caller has read permission
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Order"
         "404":
-          description: Không tìm thấy hoặc không được tiết lộ
+          description: Not found or undisclosed
           content:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/Problem"
     delete:
-      summary: Xóa đơn khi nghiệp vụ cho phép
+      summary: Delete order when business rules allow
       responses:
         "204":
-          description: Đã xóa, không có response content
+          description: Deleted, no response content
         "409":
-          description: Đơn đang ở trạng thái không thể xóa
+          description: Order is in a state that cannot be deleted
           content:
             application/problem+json:
               schema:
@@ -684,110 +684,110 @@ components:
           type: string
 ```
 
-Lưu ý ở `"204"`: response **không có trường `content`**. Đây là cách mô tả ý định không trả body. `"200"` cho collection lại khai báo `array`, nên `[]` thuộc schema hợp lệ. `"404"` có `application/problem+json` để mô tả lỗi có body. Khi một status có thể trả nhiều media type, phải khai báo và làm rõ content negotiation.
+Notice `"204"`: the response **omits the `content` field**. That expresses the intent to return no body. `"200"` for the collection declares `array`, so `[]` satisfies the schema. `"404"` specifies `application/problem+json` for an error body. When one status can return multiple media types, declare them and clarify content negotiation.
 
-**Không chỉ dựa vào OpenAPI để kiểm tra đúng nghiệp vụ.** Cần test trên server/gateway thật để xác minh status, headers, body, media type, phân quyền và tác động khi retry.
+**Do not rely solely on OpenAPI to verify business behavior.** Test against the real server/gateway to verify statuses, headers, bodies, media types, authorization, and retry effects.
 
-## 15. Tính tương thích: đổi body cũng có thể là breaking change
+## 15. Compatibility: changing the body can also be a breaking change
 
-Một số thay đổi gây lỗi cho consumer dù endpoint và HTTP method không đổi:
+Changes that break consumers even when endpoint and HTTP method stay unchanged:
 
-| Thay đổi | Rủi ro |
+| Change | Risk |
 | --- | --- |
-| `GET /orders` từ `[]` đổi thành `204` khi rỗng | Client đang parse JSON array có thể gặp lỗi hoặc xử lý khác. |
-| `GET /orders` từ array sang `{"items":[]}` | Mọi consumer dùng array trực tiếp phải đổi schema. |
-| `404` chuyển thành `200` + `null` | Client/gateway/monitoring có thể hiểu lỗi thành thành công, logic retry/caching thay đổi. |
-| `201` có `Location` chuyển thành `202` không có status URL | Client không biết tài nguyên cuối cùng hoặc cách theo dõi xử lý. |
-| Lỗi `application/problem+json` đổi thành HTML | Client parse JSON thất bại; thường do proxy/gateway thay cách trả lỗi. |
-| Mã lỗi máy đọc `ORDER_NOT_FOUND` đổi tên | Consumer dựa vào `code` có thể phân nhánh sai. |
-| Response object bắt buộc chuyển một trường sang `null` | Client strict schema hoặc tính toán số có thể lỗi. |
-| Bỏ `ETag`, `Cache-Control` hoặc `Retry-After` | Thay đổi behavior của cache, optimistic concurrency và retry. |
+| Changing `GET /orders` from `[]` to `204` when empty | Clients parsing JSON arrays fail or behave differently. |
+| Changing `GET /orders` from array to `{"items":[]}` | Every consumer expecting a top-level array breaks. |
+| Switching `404` to `200` + `null` | Clients/gateways/monitoring mistake errors for success; retry/caching logic breaks. |
+| Switching `201` with `Location` to `202` without status URL | Clients lose track of final resource or how to monitor progress. |
+| Switching `application/problem+json` error to HTML | JSON parsing fails; often caused by proxy/gateway error overrides. |
+| Renaming machine-readable error code `ORDER_NOT_FOUND` | Consumers branching on `code` hit wrong paths. |
+| Changing a required object field to `null` | Strict schema clients or numeric math fails. |
+| Dropping `ETag`, `Cache-Control`, or `Retry-After` | Alters cache, optimistic concurrency, and retry behavior. |
 
-Khi cần thay hợp đồng, hãy kiểm kê consumer, dùng contract tests, có chính sách version/deprecation và phương án chuyển đổi. Thay đổi **bằng chứng về trạng thái** mà client sử dụng (status, body, metadata) quan trọng không kém thay đổi endpoint.
+When evolving a contract, inventory consumers, run contract tests, apply versioning/deprecation policies, and plan migrations. Changing **state evidence** relied on by clients (status, body, metadata) matters just as much as changing endpoints.
 
-## 16. Bảo mật, độ tin cậy và hiệu năng của body phản hồi
+## 16. Security, reliability, and performance of response bodies
 
-### 16.1. Bảo mật
+### 16.1. Security
 
-- Lỗi phân quyền không tiết lộ thông tin tài nguyên của tenant khác, kể cả qua `detail`, độ dài body hay timing dễ đoán.
-- Response dữ liệu riêng tư dùng chính sách cache phù hợp, có thể `private` hoặc `no-store` theo mức nhạy cảm và nhu cầu sử dụng; không dùng shared cache tùy tiện.
-- Không đưa token, secret, stack trace, dữ liệu thanh toán nhạy cảm vào body/log.
-- Giới hạn kích thước lỗi validation để tránh phản chiếu payload quá lớn hoặc nguy hiểm.
-- Với `401`, `WWW-Authenticate` có ý nghĩa protocol; `403` không tự động được giải quyết bằng việc retry cùng credential.
+- Authorization errors never leak details of other tenants' resources, including via `detail`, body length, or predictable timing.
+- Responses with private data use suitable cache directives, such as `private` or `no-store` per sensitivity and usage; never use shared caches carelessly.
+- Never include tokens, secrets, stack traces, or sensitive payment data in bodies/logs.
+- Bound validation error sizes to prevent reflecting oversized or dangerous payloads.
+- For `401`, `WWW-Authenticate` carries protocol meaning; `403` is not automatically resolved by retrying with the same credentials.
 
-### 16.2. Độ tin cậy
+### 16.2. Reliability
 
-- Client nhận **lỗi mạng không có HTTP response** phải xử lý khác với server trả `204` hợp lệ.
-- Với `202`, theo dõi job đến trạng thái cuối; không đếm mọi `202` là nghiệp vụ thành công.
-- Với `429`/`503`, xem `Retry-After`, backoff và deadline; với side effect, xem idempotency.
-- Với `409`/`412`, xử lý xung đột và lấy lại trạng thái mới thay vì retry nguyên request vô hạn.
-- Trên gateway, lỗi `502`/`504` có thể xuất hiện khác schema lỗi của service; cần fallback rõ và correlation ID.
+- Clients hitting **network faults without an HTTP response** must handle them separately from a valid `204`.
+- With `202`, track jobs to terminal states; never treat every `202` as business success.
+- With `429`/`503`, respect `Retry-After`, backoff, and deadlines; for side effects, verify idempotency.
+- With `409`/`412`, handle conflicts and fetch fresh state instead of endlessly retrying identical requests.
+- Behind gateways, `502`/`504` may differ from service error schemas; provide clean fallbacks and correlation IDs.
 
-### 16.3. Hiệu năng
+### 16.3. Performance
 
-- Collection lớn cần phân trang/cursor, giới hạn page size; không trả tất cả chỉ vì `200` cho phép JSON array.
-- Dữ liệu ít đổi có thể dùng `ETag` và conditional GET để giảm payload; `304` không gửi representation mới.
-- Khi phù hợp, cân nhắc nén content và truyền stream/binary; client phải xử lý `Content-Encoding` và `Content-Type` đúng.
-- Tránh trả body rất lớn cho mọi `201`/PUT nếu consumer không cần, nhưng **đừng hy sinh tính sử dụng của hợp đồng** chỉ để tiết kiệm vài byte.
+- Large collections need pagination/cursors and page size limits; never return everything just because `200` permits a JSON array.
+- Rarely changing data can use `ETag` and conditional GETs to shrink payloads; `304` sends no fresh representation.
+- Where appropriate, consider content compression and streaming/binary transfers; clients must honor `Content-Encoding` and `Content-Type`.
+- Avoid returning huge bodies on every `201`/PUT if consumers do not need them, yet **never sacrifice contract usability** merely to shave a few bytes.
 
-## 17. Bài tập tình huống
+## 17. Scenario exercises
 
-**Bài 1 — Collection rỗng.** Client gọi `GET /v1/orders?status=cancelled`. Không có đơn nào đáp ứng điều kiện, nhưng collection và tham số đều hợp lệ. Nên trả `200 []`, `204` hay `404`? Giải thích.
+**Exercise 1 — Empty collection.** Client calls `GET /v1/orders?status=cancelled`. No orders match, yet both collection and parameters are valid. Should the server return `200 []`, `204`, or `404`? Explain.
 
-**Bài 2 — Resource không tồn tại.** `GET /v1/orders/ORD-NOT-FOUND` không tìm thấy ID. Vì sao `200` + `[]` có thể làm sai nghĩa? Đề xuất status và body lỗi.
+**Exercise 2 — Nonexistent resource.** `GET /v1/orders/ORD-NOT-FOUND` finds no ID. Why can `200` + `[]` distort meaning? Propose a status and error body.
 
-**Bài 3 — Xóa tài nguyên.** `DELETE /v1/drafts/D-19` thành công, không cần trả tài nguyên. Một lập trình viên gửi `204` và `{}` sau dòng trống. Phần nào sai?
+**Exercise 3 — Resource deletion.** `DELETE /v1/drafts/D-19` succeeds without needing to return the resource. A developer sends `204` followed by `{}` after a blank line. What is wrong?
 
-**Bài 4 — HTTP status và job status.** `GET /v1/report-jobs/JOB-17` trả `200` + `{"status":"failed"}`. Đây có phải là lỗi HTTP không? Làm sao để client biết job đã thất bại?
+**Exercise 4 — HTTP status vs. job status.** `GET /v1/report-jobs/JOB-17` returns `200` + `{"status":"failed"}`. Is this an HTTP error? How does the client know the job failed?
 
-**Bài 5 — Giao dịch chưa hoàn tất.** `POST /v1/report-jobs` đưa công việc vào queue, sau đó trả `200` + `{"success":true}`. Có rủi ro gì? Nêu một response thay thế và cách lấy trạng thái cuối.
+**Exercise 5 — Incomplete transaction.** `POST /v1/report-jobs` enqueues work and then returns `200` + `{"success":true}`. What are the risks? Propose an alternative response and way to get the final outcome.
 
-**Bài 6 — Error body.** Một API trả `HTTP 409` với `Content-Type: application/problem+json`, nhưng body có `"status":200` và `"detail"` chứa stack trace/SQL. Nêu các lỗi.
+**Exercise 6 — Error body.** An API returns `HTTP 409` with `Content-Type: application/problem+json`, yet the body contains `"status":200` and `"detail"` includes a stack trace/SQL. List the bugs.
 
-**Bài 7 — Conditional GET.** Client gửi `If-None-Match`; server trả `304`. Client có nên parse JSON từ body `304` không? Dữ liệu sản phẩm lấy từ đâu?
+**Exercise 7 — Conditional GET.** Client sends `If-None-Match`; server returns `304`. Should the client parse JSON from the `304` body? Where does product data come from?
 
-**Bài 8 — Thay hợp đồng.** Endpoint trước đây trả `200 []` khi collection không có phần tử. Nhóm backend muốn đổi sang `204` “cho nhẹ”. Tại sao đây có thể là breaking change dù HTTP đều biểu đạt thành công?
+**Exercise 8 — Changing the contract.** An endpoint previously returned `200 []` for an empty collection. The backend team wants to change it to `204` “to make it lighter”. Why can this be a breaking change even though both HTTP codes denote success?
 
-**Bài 9 — Quyết định parse.** `fetch` nhận `204` và `response.json()` bị lỗi. Bạn sẽ kiểm tra điều gì trước khi quy kết backend hỏng?
+**Exercise 9 — Parsing decision.** `fetch` receives `204` and `response.json()` throws an error. What should you check before blaming a broken backend?
 
-**Bài 10 — Chẩn đoán.** Client nhận `504 Gateway Timeout` dưới dạng HTML thay vì Problem Details của ứng dụng sau một `POST /payments`. Có thể suy ra payment chưa thực hiện không? Client nên xử lý thế nào?
+**Exercise 10 — Diagnostics.** A client receives `504 Gateway Timeout` as HTML instead of the app's Problem Details after `POST /payments`. Can we conclude the payment never executed? How should the client handle it?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested answers</summary>
 
-1. Thường `200 OK` + `[]` hoặc envelope với `items: []`. Collection tồn tại và truy vấn thành công; tập kết quả rỗng là dữ liệu hợp lệ, không phải lỗi.
-2. Nên dùng `404 Not Found` theo hợp đồng, có thể kèm `application/problem+json` với type/code `ORDER_NOT_FOUND` nếu việc tiết lộ phù hợp quyền. `[]` dễ bị hiểu nhầm thành collection không có phần tử.
-3. `204` không được có response content. Không gửi `{}`; client không parse JSON và server không được phát body ẩn sau header.
-4. Không: HTTP GET đọc tài nguyên job thành công. Trường `status: "failed"` là trạng thái nghiệp vụ; client phải đọc field này và xử lý failureCode theo hợp đồng.
-5. `200 success=true` có thể khiến client hiểu công việc đã hoàn tất. `202 Accepted` kèm `jobId`, URI theo dõi trạng thái và hướng dẫn polling/callback phù hợp hơn khi chỉ tiếp nhận xử lý.
-6. HTTP status `409` không khớp field `status:200`; body lỗi chứa thông tin nội bộ nhạy cảm; cần sửa status member cho đúng và thay chi tiết bằng mã lỗi ổn định + thông điệp an toàn.
-7. Không, `304` không có content. Cache/client dùng representation đã lưu hợp lệ sau revalidation và cập nhật metadata theo quy tắc.
-8. Client parse array trên mọi `200` có thể gặp lỗi JSON khi nhận `204`; cấu trúc response và nhánh xử lý thay đổi. Cần đánh giá consumer, tài liệu và kế hoạch chuyển đổi.
-9. Kiểm tra status trước: `204` hợp lệ không có body. Hành vi `response.json()` thất bại vì không có JSON để parse là điều dự đoán được; client cần nhánh no-body.
-10. Không. `504` cho biết gateway không nhận upstream response đúng hạn, nhưng backend có thể đã xử lý payment. Cần idempotency key, operation/payment ID để tra cứu/đối soát, tránh retry mù quáng; parser lỗi HTML fallback không được che mất status.
+1. Usually `200 OK` + `[]` or an envelope with `items: []`. The collection exists and the query succeeded; an empty result set is valid data, not an error.
+2. Use `404 Not Found` per contract, optionally with `application/problem+json` and type/code `ORDER_NOT_FOUND` if disclosure fits permissions. `[]` is easily mistaken for an empty collection.
+3. `204` must contain no response content. Never send `{}`; clients must not parse JSON and servers must not emit hidden bodies after headers.
+4. No: HTTP GET succeeded in reading the job resource. `status: "failed"` is the business state; the client must inspect this field and handle `failureCode` per contract.
+5. `200 success=true` misleads clients into assuming work finished. `202 Accepted` with `jobId`, a status tracking URI, and polling/callback instructions fits acceptance much better.
+6. HTTP status `409` conflicts with `"status":200`; the error body leaks sensitive internals; align the status member and replace internals with a stable error code + safe message.
+7. No, `304` has no content. The cache/client uses the valid stored representation after revalidation and updates metadata per rules.
+8. Clients parsing arrays on every `200` will break with JSON errors on `204`; response structure and control flow change. Assess consumers, docs, and migration plans.
+9. Check status first: a valid `204` has no body. `response.json()` failing because there is no JSON to parse is expected; the client needs a no-body branch.
+10. No. `504` indicates the gateway did not receive a timely upstream response, yet the backend may have processed the payment. Use idempotency keys or operation/payment IDs to query/reconcile, avoiding blind retries; HTML fallback parsing must never mask the HTTP status.
 
 </details>
 
-## 18. Checklist cho API provider và consumer
+## 18. Checklist for API providers and consumers
 
-1. **Phân biệt tình huống:** request thành công có tài nguyên, thành công không có content, tập kết quả rỗng, resource không tồn tại, lỗi validation/quyền, tác vụ đang xử lý.
-2. **Chọn status trước body:** `200`, `201`, `202`, `204`, `304`, `4xx`, `5xx` phải phản ánh đúng ngữ nghĩa HTTP.
-3. **Body đúng media type:** JSON object, array, envelope, Problem Details, binary hay không content — không kết hợp tùy tiện.
-4. **Khai báo cả kết quả rỗng:** tập rỗng là `[]` hay `{"items":[]}`, trang rỗng và resource không tồn tại xử lý ra sao?
-5. **Tuân theo no-body semantics:** `1xx`, `204`, `205`, `304`, response cho HEAD; không parse hay phát body trái quy tắc.
-6. **Metadata đúng mục đích:** `Content-Type`, `Location`, `ETag`, `Cache-Control`, `Retry-After`, `WWW-Authenticate`, `Allow` khi áp dụng.
-7. **Lỗi đủ để xử lý máy:** mã/type ổn định, detail không nhạy cảm; phân biệt HTTP status thực và business status.
-8. **Lỗi mạng khác HTTP lỗi:** không có response khi DNS/TCP/TLS timeout; khi request có side effect, xác định kết quả trước khi retry.
-9. **Tài liệu/kiểm thử:** OpenAPI mô tả schema theo từng status; contract tests xác minh body, header, cache, proxy và lỗi ngoài happy path.
-10. **Khả năng tiến hóa:** thay `[]` thành `204`, đổi media type, bỏ body hoặc đổi mã lỗi phải được đánh giá như thay hợp đồng, không chỉ tối ưu nội bộ.
+1. **Separate scenarios:** success with resource, success without content, empty result set, nonexistent resource, validation/permission errors, in-progress tasks.
+2. **Pick status before body:** `200`, `201`, `202`, `204`, `304`, `4xx`, `5xx` must accurately reflect HTTP semantics.
+3. **Match body to media type:** JSON object, array, envelope, Problem Details, binary, or no content—never mix arbitrarily.
+4. **Declare empty outcomes:** is an empty set `[]` or `{"items":[]}`, and how are empty pages vs. missing resources handled?
+5. **Respect no-body semantics:** `1xx`, `204`, `205`, `304`, responses to HEAD; never parse or emit illegal bodies.
+6. **Purpose-built metadata:** `Content-Type`, `Location`, `ETag`, `Cache-Control`, `Retry-After`, `WWW-Authenticate`, `Allow` where applicable.
+7. **Machine-actionable errors:** stable codes/types, non-sensitive detail; separate actual HTTP status from business status.
+8. **Network faults vs. HTTP errors:** no response on DNS/TCP/TLS timeouts; for side-effecting requests, verify outcome before retrying.
+9. **Documentation/testing:** OpenAPI documents schemas per status; contract tests verify bodies, headers, caching, proxies, and off-happy-path errors.
+10. **Evolvability:** changing `[]` to `204`, altering media types, dropping bodies, or renaming error codes must be evaluated as contract changes, not just internal optimizations.
 
-## 19. Tài liệu tham khảo và kết luận
+## 19. References and conclusion
 
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): status codes, representation, content, `HEAD`, `204`, `205`, `304`, `Location` và conditional requests.
-- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111): cache policy, freshness, validators và sử dụng lại response.
-- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112): cấu trúc thông điệp, status line, header section và framing.
-- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113), [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114): cách truyền HTTP response bằng pseudo-header và frame/stream.
-- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457): `application/problem+json`, các trường chuẩn và extensions.
-- [OpenAPI Specification 3.1](https://spec.openapis.org/oas/v3.1.0.html): mô tả response theo status, media type, header và schema.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): status codes, representations, content, `HEAD`, `204`, `205`, `304`, `Location`, and conditional requests.
+- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111): cache policies, freshness, validators, and response reuse.
+- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112): message syntax, status line, header section, and framing.
+- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113), [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114): conveying HTTP responses via pseudo-headers and frames/streams.
+- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457): `application/problem+json`, standard members, and extensions.
+- [OpenAPI Specification 3.1](https://spec.openapis.org/oas/v3.1.0.html): documenting responses by status, media type, headers, and schemas.
 
-**Điểm ghi nhớ:** **`200` + `[]`** là một tập kết quả hợp lệ nhưng rỗng; **`204`** là thành công không có content; **`404`** phản ánh tài nguyên không tìm thấy hoặc không được tiết lộ; **`202`** chỉ tiếp nhận xử lý; **`4xx/5xx`** mô tả thất bại HTTP và có thể đi kèm Problem Details. Chọn response body đúng nghĩa và nhất quán giúp consumer xử lý an toàn, tránh nhầm dữ liệu rỗng với lỗi và tránh quyết định retry sai trong tích hợp thực tế.
+**Key takeaway:** **`200` + `[]`** is a valid yet empty result set; **`204`** is success with no content; **`404`** reflects an unfound or undisclosed resource; **`202`** signals acceptance for processing; **`4xx/5xx`** describe HTTP failures and may include Problem Details. Choosing response bodies accurately and consistently lets consumers handle outcomes safely, avoid confusing empty data with errors, and avoid wrong retry decisions in real integrations.

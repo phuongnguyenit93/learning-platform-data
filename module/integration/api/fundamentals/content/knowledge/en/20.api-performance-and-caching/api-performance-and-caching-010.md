@@ -1,8 +1,8 @@
-# Cache dữ liệu cá nhân và ranh giới giữa cache dùng chung với cache riêng
+# Caching Personal Data and the Boundary Between Shared and Private Caches
 
-## 1. Một response nhanh có thể trở thành sự cố rò rỉ dữ liệu
+## 1. A Fast Response Can Become a Data-Leak Incident
 
-Một ứng dụng thương mại điện tử cung cấp hai API:
+An e-commerce application provides two APIs:
 
 ```http
 GET /v1/catalog/products?category=books HTTP/1.1
@@ -10,7 +10,7 @@ Host: api.example.test
 Accept: application/json
 ```
 
-và:
+and:
 
 ```http
 GET /v1/me/orders?limit=10 HTTP/1.1
@@ -19,76 +19,76 @@ Authorization: Bearer <access_token_of_user_17>
 Accept: application/json
 ```
 
-Với catalog công khai, nhiều người nhận cùng một danh sách sản phẩm. Đặt response trong bộ nhớ đệm của CDN để dùng lại có thể giúp giảm độ trễ và tải backend. Nhưng danh sách đơn hàng mang thông tin về **người mua, địa chỉ, giá trị giao dịch và trạng thái riêng của một tài khoản**. Nếu một CDN lưu và phục vụ bản này cho người dùng khác dựa trên một cache key thiếu danh tính, một cải tiến hiệu năng có thể biến thành sự cố bảo mật nghiêm trọng.
+For the public catalog, many users receive the same product list. Placing that response in a CDN cache for reuse lowers latency and backend load. By contrast, an order list carries **buyer details, delivery addresses, transaction amounts, and account-specific states**. If a CDN stores and serves this response to another user based on a cache key lacking identity, a performance tweak turns into a severe security incident.
 
-Giả sử:
+Suppose:
 
 ```text
-User A gửi GET /v1/me/orders
-→ CDN lưu response chứa đơn của A tại cache key "/v1/me/orders"
+User A sends GET /v1/me/orders
+→ CDN caches A's orders under cache key "/v1/me/orders"
 
-User B gửi GET /v1/me/orders
-→ CDN thấy cùng URI, trả bản đã lưu của A mà không gọi origin
+User B sends GET /v1/me/orders
+→ CDN sees matching URI, returns A's stored copy without calling origin
 
-Kết quả: B đọc được dữ liệu của A dù cả hai đăng nhập hợp lệ.
+Result: B reads A's data even though both logged in validly.
 ```
 
-Vấn đề **không nằm ở tốc độ của cache**, mà ở **ranh giới chia sẻ dữ liệu và bằng chứng quyền truy cập**. Cache dùng chung phải tuân thủ semantics HTTP và chính sách quyền; cache riêng cũng cần bảo vệ khỏi người dùng tiếp theo trên cùng thiết bị hoặc cùng phiên ứng dụng.
+The bug **is not cache speed**, but **data-sharing boundaries and proof of authorization**. Shared caches must obey HTTP semantics and permission policies; private caches also need protection against subsequent users on the same device or app session.
 
-Bài **“Cache dữ liệu cá nhân và ranh giới giữa cache dùng chung với cache riêng”** thuộc chương **Hiệu năng, bộ nhớ đệm và sử dụng tài nguyên** trong module `INTEGRATION_API_FUNDAMENTALS`. Module xây dựng nền tảng thiết kế API như **hợp đồng giao tiếp giữa các hệ thống**, từ request–response, dữ liệu trao đổi và HTTP đến lỗi, phiên bản, khả năng tương thích, bảo mật, độ tin cậy và hiệu năng. Ở đây, header HTTP, cache key, thời hạn lưu, quyền và xử lý đăng xuất đều là một phần của hợp đồng đó.
+This lesson, **"Caching Personal Data and the Boundary Between Shared and Private Caches"**, belongs to the **Performance, Caching, and Resource Utilization** chapter of `INTEGRATION_API_FUNDAMENTALS`. The module establishes API design as a **communication contract between systems**, spanning request–response, exchanged data, and HTTP through errors, versioning, compatibility, security, reliability, and performance. Here, HTTP headers, cache keys, retention windows, permissions, and logout cleanup are all part of that contract.
 
-**Sau bài học**, người học có thể:
+**After this lesson**, learners can:
 
-1. Phân biệt **private cache**, **shared cache** và các bộ nhớ đệm nội bộ do ứng dụng tự quản lý.
-2. Chọn `Cache-Control` phù hợp với dữ liệu công khai, dữ liệu cá nhân ít nhạy cảm và dữ liệu nhạy cảm cao.
-3. Giải thích vì sao `Authorization`, cookie, `Set-Cookie`, `Vary`, `ETag` và `304` không tự thay thế phân quyền.
-4. Thiết kế cô lập cache theo **tenant, người dùng, ứng dụng, quyền và representation** ở từng tầng.
-5. Xử lý logout, thu hồi quyền, chỉnh sửa/xóa dữ liệu, stale cache và URL tải file có chữ ký.
-6. Kiểm thử tình huống CDN/cache trả nhầm dữ liệu qua các phiên, tenant, token hoặc thiết bị.
+1. Distinguish **private caches**, **shared caches**, and internal application-managed caches.
+2. Choose `Cache-Control` appropriately for public data, low-sensitivity personal data, and highly sensitive data.
+3. Explain why `Authorization`, cookies, `Set-Cookie`, `Vary`, `ETag`, and `304` do not automatically replace authorization.
+4. Design cache isolation across **tenant, user, app, permission, and representation** at every layer.
+5. Handle logout, permission revocation, data edits/deletions, stale caches, and signed download URLs.
+6. Test scenarios where CDNs/caches return wrong data across sessions, tenants, tokens, or devices.
 
-## 2. Cache là bản sao dữ liệu, không phải nguồn có thẩm quyền
+## 2. Caches Are Copies of Data, Not Authoritative Sources
 
-Một cache lưu kết quả đã được tạo để có thể tái sử dụng thay vì tính lại hoặc tải lại toàn bộ. Nó có thể tồn tại tại browser, ứng dụng mobile, service worker, proxy, CDN, gateway, API service hay lớp dữ liệu nội bộ.
+A cache stores previously computed outputs for reuse rather than recomputing or refetching everything. Caches can live in browsers, mobile apps, service workers, proxies, CDNs, gateways, API services, or internal data layers.
 
-### Các tầng dễ bị nhầm
+### Commonly Confused Tiers
 
-| Tầng | Ví dụ | Ai có thể dùng bản sao? | Rủi ro khi có dữ liệu cá nhân |
+| Tier | Example | Who May Reuse the Copy? | Risk with Personal Data |
 |---|---|---|---|
-| **Browser HTTP cache** | Cache của trình duyệt trên một thiết bị | Thường thuộc một profile/browsing context, nhưng người khác có thể dùng lại profile/thiết bị | Dữ liệu còn trên máy sau khi logout hoặc bị xem bằng quyền máy |
-| **Cache của mobile app** | Local database, memory, file cache | Ứng dụng và tài khoản đã dùng thiết bị | Nhầm tài khoản sau switch account, sao lưu dữ liệu nhạy cảm |
-| **Service worker / app cache** | Cache Storage hoặc state manager | Logic JavaScript của ứng dụng kiểm soát | Lưu trái `no-store` nếu code tự quản lý không đúng; phân vùng sai user |
-| **Forward proxy / corporate proxy** | Proxy trung gian có HTTP cache | Có thể phục vụ nhiều người dùng | Cache key thiếu identity hoặc response bị cho là public |
-| **CDN / reverse proxy / API gateway** | Shared HTTP cache gần client | Nhiều khách, tenant, ứng dụng | Lộ PII trên phạm vi lớn với cùng URI/khóa |
-| **Application data cache** | Redis/Memcached bên trong backend | Nhiều request, service, instance | Cache hit bỏ qua quyền, key thiếu tenant/user |
-| **Database/query cache** | Kết quả truy vấn hoặc materialized read model | Nhiều handler có thể dùng | Kết quả có dữ liệu chéo tenant hoặc sai quyền sau role change |
+| **Browser HTTP cache** | Browser cache on a device | Typically one profile/browsing context, yet others may share the profile/device | Data lingers on disk after logout or under local machine access |
+| **Mobile app cache** | Local database, memory, file cache | The app and accounts used on that device | Wrong account after switching users; unencrypted backups of sensitive data |
+| **Service worker / app cache** | Cache Storage or state managers | Application JavaScript logic | Can violate `no-store` if custom-saved carelessly; wrong user partitioning |
+| **Forward / corporate proxy** | Intermediate HTTP-caching proxy | May serve multiple users | Cache key missing identity or response treated as public |
+| **CDN / reverse proxy / API gateway** | Shared HTTP cache near clients | Many customers, tenants, and apps | Wide PII exposure on shared URIs/keys |
+| **Application data cache** | Backend Redis/Memcached | Many requests, services, and instances | Cache hits bypass authorization; keys omit tenant/user |
+| **Database/query cache** | Cached query outputs or materialized read models | Multiple handlers | Cross-tenant bleed or stale results after role changes |
 
-Một bộ nhớ đệm bên trong server **không tự là private HTTP cache theo định nghĩa giao thức**. Nếu nhiều caller cùng dùng nó, ứng dụng phải tự thiết kế partition, authorization và invalidation; không thể gắn tên “private Redis” rồi bỏ kiểm soát quyền.
+An internal server cache **is not automatically a private HTTP cache in protocol terms**. If multiple callers share it, the application must implement partitioning, authorization, and invalidation—never label Redis "private" and skip permission checks.
 
-### Định nghĩa theo HTTP
+### HTTP Definitions
 
-Theo RFC 9111:
+Under RFC 9111:
 
-- **Private cache** là HTTP cache dành riêng cho một user agent/user, ví dụ cache browser của người dùng.
-- **Shared cache** lưu response có thể phục vụ nhiều người dùng, ví dụ CDN hoặc proxy dùng chung.
+- A **private cache** is an HTTP cache dedicated to a single user agent/user, such as a user's browser cache.
+- A **shared cache** stores responses usable across multiple users, such as a CDN or shared proxy.
 
-Một CDN có bucket cache được đặt tên “private” vẫn có thể là **shared HTTP cache** nếu cơ sở hạ tầng phục vụ nhiều người dùng. Tên thương mại hay cách đặt tên bucket không làm thay đổi semantics của directive `private`.
+A CDN bucket labeled "private" can still act as a **shared HTTP cache** if the infrastructure serves multiple users. Marketing names or bucket labels never alter the semantics of the `private` directive.
 
-## 3. Phân loại dữ liệu trước khi chọn chính sách cache
+## 3. Classify Data Before Picking a Cache Policy
 
-Không phải mọi response có một user đang đăng nhập đều là dữ liệu cá nhân; ngược lại, một endpoint không yêu cầu đăng nhập cũng có thể trả dữ liệu riêng nếu được thiết kế sai. Cần xét **bản thân representation và phạm vi bên nhận**.
+Not every response to a signed-in user is personal data; conversely, an unauthenticated endpoint can still leak private data if badly designed. Evaluate **the representation itself and its intended audience**.
 
-| Nhóm dữ liệu | Ví dụ | Điều kiện chia sẻ | Chính sách thường cân nhắc |
+| Data Class | Examples | Sharing Condition | Typical Policy Options |
 |---|---|---|---|
-| **Công khai, đồng nhất** | Danh mục sản phẩm công khai, bài hướng dẫn, metadata public | Ai cũng được nhận cùng dữ liệu theo cùng biến thể | Có thể `public, max-age` và `s-maxage` |
-| **Công khai nhưng có biến thể** | Catalog theo ngôn ngữ, tiền tệ hoặc vùng hợp lệ | Có thể chia sẻ giữa các request cùng biến thể | Shared cache với cache key/`Vary` chính xác |
-| **Riêng theo tài khoản, ít nhạy cảm** | Giao diện ưu tiên sắp xếp, bộ lọc cá nhân | Chỉ user/account được phép | Private cache có hạn và tái xác thực khi phù hợp |
-| **Riêng theo tài khoản, nhạy cảm** | Đơn hàng, địa chỉ, thông tin thanh toán, giấy tờ | Không được chia sẻ cho user khác | `no-store` hoặc chính sách kiểm soát nghiêm ngặt |
-| **Riêng theo tenant/tổ chức** | Báo cáo kho, doanh thu, danh sách nhân sự | Phụ thuộc membership, role và object permission | Không shared công khai; kiểm soát partition/quyền |
-| **Tài nguyên được cấp quyền bằng link** | File báo cáo qua URL ký | Chỉ người sở hữu capability trong thời hạn/điều kiện | Kiểm soát TTL, cache key, authorization, log và thu hồi |
+| **Public, uniform** | Public product catalog, guides, public metadata | Everyone gets the same data per variant | Often `public, max-age` and `s-maxage` |
+| **Public with variants** | Catalog by language, currency, or valid region | Shareable across requests matching that variant | Shared cache with accurate key/`Vary` |
+| **Account-private, low sensitivity** | UI sort preferences, personal filters | Permitted user/account only | Bounded private cache with revalidation where fitting |
+| **Account-private, sensitive** | Orders, addresses, payment details, documents | Never shared with other users | `no-store` or tightly controlled policy |
+| **Tenant/organization-private** | Warehouse reports, revenue, staff rosters | Depends on membership, role, and object permissions | No public sharing; strict partitioning/authz |
+| **Capability-linked resources** | Report files via signed URLs | Only capability holder within validity/conditions | Control TTL, cache keys, authorization, logs, revocation |
 
-### Dữ liệu được làm mờ vẫn có thể là dữ liệu cá nhân
+### Masked Data Can Still Be Personal Data
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -98,77 +98,77 @@ Ví dụ:
 }
 ```
 
-Việc không trả số điện thoại hoặc địa chỉ đầy đủ **không có nghĩa representation đủ an toàn để public cache**. Mã định danh, tên rút gọn, giao dịch và metadata vẫn có thể liên kết tới một người.
+Omitting phone numbers or full street addresses **does not make a representation safe for public caching**. Identifiers, abbreviated names, transactions, and metadata can still link to an individual.
 
-**Câu hỏi quyết định không phải “file có chữ password không?”, mà là “hai caller khác nhau có thật sự được nhận cùng bytes và cùng ý nghĩa hay không?”.**
+**The decisive question is not "does the payload contain the word `password`?", but "are two distinct callers truly permitted to receive the exact same bytes and meaning?"**
 
-## 4. HTTP response cache được phép dùng lại khi nào?
+## 4. When May an HTTP Response Cache Reuse an Entry?
 
-Không thể lấy nguyên tắc “GET thì cache được” làm đầy đủ. Một shared HTTP cache muốn lưu và sử dụng response cần thỏa **HTTP caching rules**, phương thức/status phù hợp, cache directives, request context, biến thể `Vary` và các ràng buộc khác của RFC 9111.
+"GET is cacheable" is incomplete. For a shared HTTP cache to store and reuse a response, it must obey **HTTP caching rules**, eligible methods/statuses, directives, request context, `Vary` matching, and RFC 9111 constraints.
 
-### Cache hit không đồng nghĩa response được phép chia sẻ
+### A Cache Hit Does Not Prove Sharing Is Permitted
 
-Một shared cache có thể có bản cho:
+A shared cache might hold an entry for:
 
 ```text
 GET https://api.example.test/v1/me/profile
 ```
 
-nhưng hai user A/B gửi cùng URI **không có nghĩa** nó được phục vụ chung. `Authorization`, cookie, tenant, ngôn ngữ, quyền, server cache configuration và semantics `Cache-Control` đều ảnh hưởng.
+yet users A and B hitting the same URI **must not** share it. `Authorization`, cookies, tenant, locale, permissions, cache config, and `Cache-Control` semantics all apply.
 
-### Các câu hỏi trước khi cho phép reuse
+### Questions Before Allowing Reuse
 
-1. Response có **được phép lưu** ở loại cache này không?
-2. Cùng URI và method có đủ xác định **cùng representation** không?
-3. Những header tạo biến thể theo `Vary` có khớp không?
-4. Bản cache còn **fresh** hay cần revalidation?
-5. Request hiện tại có điều kiện buộc revalidation không?
-6. Caller có còn quyền đối với dữ liệu ở bản cache không?
-7. Có quy tắc bảo mật/riêng tư ở tầng ứng dụng nghiêm ngặt hơn HTTP cache không?
+1. Is the response **permitted to be stored** in this cache type?
+2. Do URI and method uniquely identify **the exact same representation**?
+3. Do all `Vary`-listed request headers match?
+4. Is the cached entry **fresh**, or does it require revalidation?
+5. Does the incoming request mandate revalidation?
+6. Is the caller still authorized for the cached data?
+7. Do application privacy/security rules impose stricter limits than HTTP caching?
 
-Với API có dữ liệu cá nhân, câu 6 không tự được giải quyết chỉ bằng các câu trước.
+For APIs carrying personal data, question 6 is never solved automatically by questions 1–5.
 
-## 5. Cache-Control: những directive dễ nhầm nhất
+## 5. `Cache-Control`: The Most Commonly Misunderstood Directives
 
-| Directive response | Ý nghĩa thiết yếu | Không được suy ra |
+| Response Directive | Essential Meaning | Must Not Infer |
 |---|---|---|
-| `private` | **Shared HTTP cache không được lưu** response; private cache có thể lưu nếu các điều kiện khác cho phép | “Không lưu ở đâu cả” |
-| `no-store` | Cache tuân thủ HTTP không được lưu bất kỳ phần nào của request/response theo quy định | Dữ liệu sẽ tự biến mất khỏi mọi app database/log hoặc bản sao cũ |
-| `no-cache` | Cache có thể lưu, nhưng phải **xác minh với origin trước khi sử dụng lại** | Cache hoàn toàn bị vô hiệu |
-| `public` | Cho phép shared cache lưu trong những hoàn cảnh mà thông thường bị hạn chế, theo HTTP rules | Dữ liệu chứa PII tự trở nên an toàn |
-| `max-age=N` | Giới hạn độ tươi (freshness lifetime) theo giây | Quyền truy cập vẫn hợp lệ trong N giây |
-| `s-maxage=N` | Freshness lifetime riêng cho **shared cache**, đồng thời có ảnh hưởng đặc biệt với authorized responses | Bản thân TTL tạo phân vùng theo user |
-| `must-revalidate` | Khi response stale, cache không được sử dụng lại theo cách bỏ qua revalidation trong trường hợp directive áp dụng | Không ai có thể lưu response hoặc quyền bị thu hồi lập tức |
-| `no-transform` | Cấm intermediary thay đổi representation theo directive | Cấm lưu trữ hoặc thay thế authorization |
-| `stale-while-revalidate=N` | Cho phép phục vụ stale trong những điều kiện theo extension RFC 5861 | Được phép trả PII cho caller khác hoặc bỏ quyền |
-| `stale-if-error=N` | Cho phép phục vụ stale dưới một số lỗi phù hợp | Được phép trả dữ liệu đã thu hồi quyền |
+| `private` | **Shared HTTP caches must not store** the response; private caches may if other rules permit | "Not stored anywhere" |
+| `no-store` | Compliant HTTP caches must not store any part of the request/response per rules | Data vanishes from app DBs, logs, or older copies |
+| `no-cache` | Caches may store, yet **must verify with origin before reuse** | Caching is completely disabled |
+| `public` | Allows shared storage in circumstances normally restricted by HTTP rules | PII becomes safe to share |
+| `max-age=N` | Freshness lifetime in seconds | Access rights remain valid for N seconds |
+| `s-maxage=N` | Freshness lifetime for **shared caches**, with special interaction on authorized requests | TTL alone isolates users |
+| `must-revalidate` | Once stale, caches must not skip revalidation where directive applies | Nobody can store it or permissions revoke instantly |
+| `no-transform` | Prohibits intermediaries from altering representation bytes | Prohibits storage or replaces authorization |
+| `stale-while-revalidate=N` | Allows serving stale under RFC 5861 conditions | Permitted to return PII to another caller or skip auth |
+| `stale-if-error=N` | Allows serving stale on eligible errors | Permitted to serve revoked data |
 
-**Không sử dụng `public` để sửa lỗi CDN không cache được một endpoint riêng tư.** Shared-cache optimization không phải lý do vượt qua phân loại dữ liệu.
+**Never add `public` to "fix" a CDN refusing to cache a private endpoint.** Shared-cache hit rates never override data classification.
 
-### 5.1. private không có nghĩa no-store
+### 5.1. `private` Does Not Mean `no-store`
 
 ```http
 Cache-Control: private, max-age=60
 ```
 
-Một private HTTP cache có thể lưu response và sử dụng khi còn fresh trong phạm vi đúng. Nếu người dùng đăng xuất ngay sau khi nhận, bản đã lưu có thể vẫn tồn tại trên thiết bị trong thời gian này; ứng dụng phải tính đến hành vi đó.
+A private HTTP cache can store and reuse the response while fresh within its bounds. If the user logs out right after receiving it, the copy can stay on the device for that window—apps must account for that.
 
-### 5.2. no-cache không có nghĩa cấm lưu
+### 5.2. `no-cache` Does Not Mean "Do Not Store"
 
 ```http
 Cache-Control: private, no-cache
 ETag: "opaque-user-version-v3"
 ```
 
-Private cache có thể giữ representation, nhưng khi reuse phải revalidate theo semantics. Trong thời gian đó, bản sao vẫn có thể hiện diện trên thiết bị. Với dữ liệu quá nhạy cảm để lưu, **`no-store` phù hợp hơn `no-cache`**.
+Private caches can store the representation, yet must revalidate per semantics before reuse. Meanwhile, a copy still resides on the device. When data is too sensitive to reside on disk, **`no-store` fits better than `no-cache`**.
 
-### 5.3. max-age=0 không đồng nghĩa no-store
+### 5.3. `max-age=0` Does Not Equal `no-store`
 
-`max-age=0` làm response trở nên stale ngay theo quy tắc freshness; nó không cấm việc lưu. Bản stale vẫn có cơ chế xử lý riêng, có thể bị ảnh hưởng bởi directives và chính sách cache. Không dùng `max-age=0` như “xóa mọi bản sao”.
+`max-age=0` marks the response immediately stale under freshness rules; it does not bar storage. Stale entries remain subject to revalidation or other cache directives. Never use `max-age=0` thinking it means "store nothing."
 
-## 6. Mặc định an toàn cho dữ liệu cá nhân nhạy cảm
+## 6. Safe Default for Sensitive Personal Data
 
-Giả sử `GET /v1/me/orders` trả đơn hàng, địa chỉ giao nhận và tổng tiền. Một response minh họa:
+Suppose `GET /v1/me/orders` returns orders, shipping addresses, and totals. Illustrative response:
 
 ```http
 HTTP/1.1 200 OK
@@ -181,8 +181,8 @@ X-Content-Type-Options: nosniff
   "items": [
     {
       "id": "ord_901",
-      "recipientName": "Khách hàng minh họa",
-      "deliveryAddress": "Địa chỉ được phép hiển thị cho tài khoản",
+      "recipientName": "Illustrative customer",
+      "deliveryAddress": "Address permitted for this account",
       "totalAmountMinor": 250000,
       "currency": "VND"
     }
@@ -190,26 +190,26 @@ X-Content-Type-Options: nosniff
 }
 ```
 
-Ở đây:
+Here:
 
-- `private` làm rõ response không dành cho shared HTTP cache.
-- `no-store` còn nghiêm ngặt hơn: cache tuân thủ HTTP không được lưu request/response.
-- `Vary: Accept` phản ánh biến thể media type nếu server thật sự có nhiều representation; **không phải cơ chế phân vùng người dùng**.
-- API vẫn phải thực thi **authorization trên mỗi request**, kể cả khi cache tầng application có dữ liệu cũ.
+- `private` clarifies the response is not for shared HTTP caches.
+- `no-store` goes further: compliant HTTP caches must store neither request nor response.
+- `Vary: Accept` handles media-type negotiation if multiple exist; **it never partitions users**.
+- The API still enforces **authorization on every request**, even if an app cache holds prior entries.
 
-Kết hợp `private, no-store` là hợp lệ nhưng `no-store` đã mang ý định không lưu mạnh hơn. Đội triển khai cần thống nhất cấu hình ở gateway và CDN thay vì nghĩ thêm nhiều header là đủ.
+Combining `private, no-store` is valid, with `no-store` imposing the stricter storage ban. Teams must also verify gateway and CDN configs match rather than assuming headers alone suffice.
 
-### 6.1. Không thể “thu hồi bytes đã được người dùng nhận”
+### 6.1. You Cannot "Recall Bytes Already Delivered to Users"
 
-Ngay cả với `no-store`, người dùng hoặc một ứng dụng có thể **tự lưu/ghi chép nội dung đã được phép xem** vào file, ảnh chụp, log hoặc hệ thống khác. Header điều khiển hành vi **HTTP caches tuân thủ chuẩn**, không bảo đảm xóa mọi bản sao ở mọi nơi.
+Even with `no-store`, users or client apps can **save/record authorized data** into files, screenshots, logs, or external tools. Headers govern **compliant HTTP caches**, not every copy anywhere.
 
-### 6.2. Cache-Control là một điều kiện bảo vệ, không thay mã hóa
+### 6.2. `Cache-Control` Is One Safeguard, Not Encryption
 
-Dữ liệu nhạy cảm cần HTTPS, quyền ứng dụng, quản lý storage, log/telemetry, retention và các yêu cầu privacy liên quan. `no-store` không mã hóa response, không bảo vệ token bị lộ và không thay authentication.
+Sensitive data still requires HTTPS, app-level authorization, storage governance, log/telemetry redaction, retention, and privacy controls. `no-store` neither encrypts payloads, protects leaked tokens, nor replaces authentication.
 
-## 7. Khi nào private cache được phép lưu một phần dữ liệu cá nhân?
+## 7. When May Private Caches Store Low-Sensitivity Personal Data?
 
-Không phải tất cả dữ liệu riêng đều cần cấm cache ở mọi thiết bị. Ví dụ tùy chọn giao diện ít nhạy cảm, sau khi đánh giá rủi ro, có thể lưu riêng để tăng tốc:
+Not all personal data needs an absolute ban on every device. Low-sensitivity UI preferences, after risk review, might cache privately for speed:
 
 ```http
 GET /v1/me/ui-preferences HTTP/1.1
@@ -230,34 +230,34 @@ ETag: "prefs-version-14"
 }
 ```
 
-Điều này chỉ hợp lý khi:
+This makes sense only when:
 
-- Nội dung thực sự ít nhạy cảm, cho phép bản sao trong private browser/app cache.
-- Chỉ được lưu/dùng trong **context tài khoản được phép**.
-- Hợp đồng cho phép **staleness tối đa tương ứng** và không coi response là quyết định phân quyền hiện hành.
-- Có xử lý khi chuyển tài khoản, logout, thu hồi hoặc đổi preferences.
-- Cache không trở thành shared ở CDN do một rule “cache everything”.
+- Content is genuinely low-sensitivity, safe for private browser/app cache retention.
+- Storage/reuse stays isolated to the **authorized account context**.
+- The contract accepts **bounded staleness** and never mistakes the response for current authorization state.
+- Account switching, logout, revocation, and preference updates are handled cleanly.
+- The CDN cannot override it into a shared cache via a "cache everything" rule.
 
-### 7.1. Private cache là riêng theo user agent, không nhất thiết riêng theo login account
+### 7.1. Private Caches Are Per User Agent, Not Necessarily Per Login Account
 
-Một browser profile có thể được nhiều người sử dụng luân phiên. RFC 9111 `private` nói tới **private cache**, nhưng không thay logic dọn state khi user A logout và user B login trên cùng profile.
+Multiple people can take turns on one browser profile. RFC 9111 `private` targets the **private cache** (browser/user agent), without automatically clearing app state when user A logs out and user B logs in on that same profile.
 
-Vì vậy, với application-level cache trong browser/mobile, cần tách namespace theo account, tenant và session/authorization context theo chính sách, và có đường làm sạch khi account thay đổi. Khi nội dung nhạy cảm, ưu tiên không lưu hoặc lưu an toàn ở kho phù hợp thiết bị và quy định dữ liệu.
+Therefore, browser/mobile application-level caches must namespace by account, tenant, and session/auth context per policy, and purge cleanly on account switch. For sensitive content, avoid saving locally or use secure device storage governed by data policy.
 
-### 7.2. Khi cần luôn revalidate
+### 7.2. When Every Reuse Must Revalidate
 
 ```http
 Cache-Control: private, no-cache
 ETag: "prefs-version-14"
 ```
 
-Cache có thể giữ bản để tiết kiệm bytes nhờ `304`, nhưng trước khi dùng phải liên hệ origin để xác minh. Chính sách này hợp lý khi được phép lưu bản, còn độ mới/quyền thay đổi cần kiểm tra thường xuyên.
+The cache may retain a copy to save bytes via `304`, yet must contact origin to validate before reuse. This fits when storage is permitted while freshness/permission changes need frequent checks.
 
-**Nếu một thiết bị không còn quyền nhưng đang offline**, không thể trông chờ conditional request có kết nối để thu hồi bản đã lưu. Cần quy định chính sách offline access riêng theo rủi ro.
+**If an offline device loses permissions**, conditional HTTP requests cannot revoke its locally stored copy. Define separate offline access policies per risk.
 
-## 8. Shared cache phù hợp khi mọi caller được phép nhận cùng nội dung
+## 8. Shared Caches Fit When All Callers Receive Identical Content
 
-Ví dụ danh mục sản phẩm công khai, không cá nhân hóa theo identity:
+Example public product catalog, independent of caller identity:
 
 ```http
 GET /v1/public/catalog?locale=vi-VN HTTP/1.1
@@ -281,40 +281,40 @@ ETag: "catalog-vi-v17"
 }
 ```
 
-Trong ví dụ này:
+Here:
 
-- Nội dung chỉ chứa dữ liệu công khai, được phép dùng chung.
-- `max-age=60` công bố freshness lifetime thông thường cho cache; `s-maxage=300` áp cho shared cache theo semantics của RFC 9111.
-- `Vary: Accept-Language` nói response thay đổi theo request header đó, nếu triển khai thực tế dùng nó. Nếu locale chỉ theo query `locale`, biến thể đã ở URI; cần tránh để hai cơ chế bị dùng mâu thuẫn.
-- `ETag` giúp tái xác thực khi stale.
-- Thay đổi quyền của một khách **không làm thay đổi nội dung catalog công khai**, nên shared caching có giá trị thật.
+- Only public, shareable data is returned.
+- `max-age=60` publishes general freshness; `s-maxage=300` targets shared caches per RFC 9111.
+- `Vary: Accept-Language` applies if the server reads that header. If locale is strictly driven by the `locale` query param, it's already in the URI—avoid contradictory dual mechanisms.
+- `ETag` supports revalidation when stale.
+- Changing one customer's permissions **does not alter the public catalog**, making shared caching effective.
 
-**Đừng dùng chung chính sách này cho `/v1/me/orders`** chỉ vì endpoint GET hoặc trả JSON giống catalog.
+**Never copy this policy onto `/v1/me/orders`** just because both are GETs returning JSON.
 
-### 8.1. Dữ liệu tenant-wide có phải public?
+### 8.1. Is Tenant-Wide Data "Public"?
 
-Một bảng giá nội bộ hoặc danh sách nhân viên chỉ dành cho tenant A **không phải “public” theo ý nghĩa an toàn chia sẻ giữa mọi tenant**. Muốn caching ở tầng chung cho dữ liệu tenant-restricted, phải có thiết kế quyền và phân vùng đáp ứng đầy đủ giới hạn của shared cache, hoặc giữ response không cache ở shared HTTP layer và tối ưu ở backend có kiểm soát.
+An internal price sheet or employee directory for tenant A **is not "public" in the sense of safely shareable across all tenants**. Caching tenant-restricted data at a shared tier requires verified authorization and partitioning meeting strict shared-cache limits—otherwise keep it out of shared HTTP caches and optimize safely in the backend.
 
-## 9. Authorization: access token không phải cache key bảo mật
+## 9. `Authorization`: Access Tokens Are Not Secure Cache Keys
 
-Khi request có header:
+When a request carries:
 
 ```http
 Authorization: Bearer <token>
 ```
 
-RFC 9111 áp quy tắc đặc biệt: shared cache **không được dùng** một cached response cho request mang `Authorization` trừ khi response chứa directive cho phép reuse trong các điều kiện mà RFC xác định, ví dụ `public`, `s-maxage` hoặc `must-revalidate`.
+RFC 9111 applies a special rule: a shared cache **must not reuse** a stored response for a request carrying `Authorization` unless the response includes directives explicitly permitting reuse under RFC conditions—e.g., `public`, `s-maxage`, or `must-revalidate`.
 
-**Đây là quy tắc kỹ thuật, không phải bằng chứng mọi response có `Authorization` sẽ luôn an toàn:**
+**This is a protocol rule, not proof that every authenticated response is automatically safe:**
 
-- Nếu origin nhầm dữ liệu cá nhân là `public`, nó có thể cho phép shared caching ngoài ý định.
-- Nếu CDN bị cấu hình bỏ header/override cache policy, có thể xảy ra rò dữ liệu.
-- Nếu dữ liệu dùng cookie thay cho `Authorization`, quy tắc đặc biệt này không thể được áp dụng y nguyên.
-- Nếu một API bỏ qua `Authorization` nhưng còn cá nhân hóa theo một header khác, caller có thể nhận sai representation.
+- If origin mistakenly tags personal data `public`, it can allow unintended shared caching.
+- If a CDN strips headers or overrides cache policies, leaks occur.
+- If authentication uses cookies rather than `Authorization`, this special rule does not apply identically.
+- If an API ignores `Authorization` yet personalizes via another header, callers get mismatched representations.
 
-### 9.1. Đừng “sửa cache” bằng public
+### 9.1. Never "Fix Caching" with `public`
 
-Nguy hiểm:
+Dangerous:
 
 ```http
 HTTP/1.1 200 OK
@@ -324,27 +324,27 @@ Content-Type: application/json
 {"userId":"user_17","orders":[{"id":"ord_901"}]}
 ```
 
-Một `public` trên response này truyền ý định cache không phù hợp với dữ liệu riêng. **Không dùng `public` để vượt việc shared cache không reuse request đã xác thực.**
+`public` here declares caching intent incompatible with private data. **Never add `public` to override shared-cache protections on authenticated requests.**
 
-### 9.2. Không coi token mới = người dùng mới
+### 9.2. New Token Does Not Equal New User
 
-Access token có thể được refresh/rotate trong cùng một user session. Nếu application cache key gắn với raw token, nó có thể sinh trùng bản và làm tăng chi phí; nếu key chỉ gắn với endpoint thì có nguy cơ trộn user. Hãy chọn **identity scope và permission scope đã xác minh** theo chính sách backend, không dùng raw bearer token làm quyền hoặc làm dữ liệu log.
+Access tokens refresh/rotate within the same user session. Keying application caches by raw token duplicates entries and drives up costs; keying by endpoint alone mixes users. Key by **verified identity scope and permission scope** per backend policy—never use raw bearer tokens as permission keys or log data.
 
-### 9.3. Shared edge caching cho dữ liệu được bảo vệ là ngoại lệ khó
+### 9.3. Shared Edge Caching for Protected Data Is a Hard Exception
 
-Một số kiến trúc có thể xây edge authorization và partition mạnh để chỉ reuse các representation được cấp quyền trong cùng nhóm. Khi đó vẫn phải giải quyết:
+Some architectures implement edge authorization and strict partitioning to reuse authorized representations within identical groups. Even then you must address:
 
-- HTTP caching rules được phát ra bởi origin.
-- Authentication và authorization trước khi phục vụ mỗi bản.
-- Phạm vi tenant/user/role và phiên bản permission.
-- Key/TTL/invalidations, key poisoning và log.
-- Chứng minh không có đường vòng bỏ kiểm soát trong CDN configuration.
+- Origin-emitted HTTP caching rules.
+- Authentication and authorization before serving every hit.
+- Tenant/user/role scopes and permission versions.
+- Keys, TTLs, invalidations, key poisoning, and logs.
+- Proving zero bypass paths in CDN configuration.
 
-**Đây không phải mặc định nên áp cho dữ liệu cá nhân nhạy cảm.** Một partition per-user trong một CDN dùng chung không cho phép nó phớt lờ response `private` hoặc `no-store`.
+**This should not be the default for sensitive personal data.** Even a per-user partition in a shared CDN must never ignore origin `private` or `no-store`.
 
-## 10. Cookie, Set-Cookie và shared cache: những giả định nguy hiểm
+## 10. Cookies, `Set-Cookie`, and Shared Caches: Dangerous Assumptions
 
-Nhiều ứng dụng web xác thực qua cookie:
+Many web apps authenticate via cookies:
 
 ```http
 GET /v1/me/profile HTTP/1.1
@@ -352,9 +352,9 @@ Host: api.example.test
 Cookie: session=<session_credential>
 ```
 
-Một sai lầm thường gặp là “response có `Set-Cookie` thì chắc chắn HTTP không thể cache”. Theo HTTP caching, sự hiện diện của `Set-Cookie` **không tự động cấm** lưu response; cần cache directives và chính sách bảo mật đúng. Tương tự, request có `Cookie` không tự mang đầy đủ quy tắc đặc biệt của header `Authorization`.
+A common myth is "any response with `Set-Cookie` is uncacheable in HTTP." Under HTTP caching, `Set-Cookie` **does not automatically forbid** storing the response; explicit cache directives and security rules are still required. Similarly, `Cookie` on a request does not carry the full special-case shared-cache restriction of `Authorization`.
 
-### Ví dụ cấu hình có nguy cơ
+### Risky Configuration Example
 
 ```http
 HTTP/1.1 200 OK
@@ -362,84 +362,84 @@ Set-Cookie: session=<new_value>; Secure; HttpOnly; SameSite=Lax
 Cache-Control: public, max-age=600
 Content-Type: text/html
 
-<html>Trang hồ sơ cá nhân...</html>
+<html>Personal profile page...</html>
 ```
 
-Đây là **ví dụ về cấu hình không nên dùng cho trang riêng tư**, không phải chỉ dẫn triển khai. Shared cache bị cấu hình không đúng có thể phát tán HTML cá nhân hoặc header thiết lập cookie.
+This is an **example of what NOT to do for private pages**, not an implementation guide. A misconfigured shared cache can distribute personal HTML or session-setting headers across users.
 
-### 10.1. Vary: Cookie không phải phép màu
+### 10.1. `Vary: Cookie` Is No Silver Bullet
 
 ```http
 Vary: Cookie
 ```
 
-chỉ diễn tả response phụ thuộc request header `Cookie` theo cơ chế chọn biến thể của HTTP cache. Nó **không phải một lệnh kiểm tra quyền**, và còn có những nhược điểm:
+merely signals that responses vary by the `Cookie` request header for HTTP variant selection. It is **not an authorization check**, and introduces problems:
 
-- Cookie có thể chứa nhiều giá trị không liên quan, tạo cache key cardinality lớn.
-- Session thay đổi khiến cache miss; logout/token expiry khó đồng bộ.
-- CDN có thể được cấu hình bỏ hoặc chuẩn hóa cookie sai.
-- Bản đã lưu vẫn là dữ liệu nhạy cảm trên hạ tầng dùng chung.
-- Permission theo object có thể đổi giữa hai requests dù cookie không đổi.
+- Unrelated cookies inflate cache-key cardinality.
+- Session rotation triggers cache misses; logout/expiry is hard to sync.
+- CDNs may strip or normalize cookies inconsistently.
+- Sensitive data still sits on shared infrastructure.
+- Object permissions can change between requests even while the cookie stays unchanged.
 
-Nếu response riêng, đặt `private` hoặc `no-store` phù hợp; đừng dùng `Vary: Cookie` làm cơ chế duy nhất ngăn cross-user leak.
+For private responses, emit `private` or `no-store`; never rely on `Vary: Cookie` alone to stop cross-user leaks.
 
-### 10.2. Cookie flags bảo vệ việc khác
+### 10.2. Cookie Flags Protect Different Concerns
 
-`Secure`, `HttpOnly` và `SameSite` hỗ trợ an toàn session/cookie theo mục đích tương ứng; **không thay chính sách HTTP cache**. Một cookie được bảo vệ vẫn có thể đi kèm response cá nhân bị cache sai.
+`Secure`, `HttpOnly`, and `SameSite` protect cookie transport and browser script/cross-site access; **they do not replace HTTP caching policies**. A properly flagged cookie can still ride alongside an improperly cached personal response.
 
-## 11. Vary: phân biệt biến thể, không phải phân quyền
+## 11. `Vary` Separates Variants, Not Permissions
 
-`Vary` hướng dẫn cache chọn một response đã lưu theo **giá trị request header** có ảnh hưởng đến representation.
+`Vary` tells caches to match stored entries by **request header values** that shape representations.
 
-Ví dụ:
+Example:
 
 ```http
 Vary: Accept-Language, Accept-Encoding
 ```
 
-Một shared cache có thể phải phân biệt ngôn ngữ và cách nén khi chọn bản đã lưu.
+A shared cache separates language and compression variants properly.
 
-### Điều Vary không làm
+### What `Vary` Does Not Do
 
-- Không kiểm tra người dùng hiện tại có quyền đọc một order.
-- Không buộc origin tái kiểm tra membership tenant.
-- Không giải quyết việc client tự đặt `X-Tenant-Id` giả mạo.
-- Không bảo vệ response nếu CDN được cấu hình bỏ qua header liên quan.
-- Không thay được `Cache-Control: private` / `no-store`.
+- Does not check whether the current user may read an order.
+- Does not force origin to re-verify tenant membership.
+- Does not stop clients from forging `X-Tenant-Id`.
+- Does not protect responses if a CDN ignores that header.
+- Does not replace `Cache-Control: private` / `no-store`.
 
-### 11.1. Vary: Authorization có thể giảm nhầm biến thể, nhưng không đủ
+### 11.1. `Vary: Authorization` Separates Tokens, Yet Isn't Enough
 
-Một số người đề xuất:
+Some suggest:
 
 ```http
 Vary: Authorization
 ```
 
-Điều này có thể làm mỗi giá trị token tạo biến thể riêng **khi cache thực sự tuân thủ semantics**. Tuy nhiên:
+While this separates entries per token string **when caches honor semantics**, it still fails because:
 
-- Nó không tự cấp phép shared cache lưu response bị `private`/`no-store` cấm.
-- Nó không tái kiểm tra role/permission trước khi phục vụ cached content.
-- Token rotate gây thừa bản; cùng token có thể bị lộ, hết hạn hoặc bị thu hồi.
-- Vẫn phải xem chính sách đặc biệt với authorized requests của RFC 9111.
-- Cấu hình CDN có thể không đưa Authorization vào cache variation như kỳ vọng.
+- It does not authorize shared caches to ignore `private`/`no-store`.
+- It does not recheck roles/permissions before serving cached hits.
+- Token rotation duplicates storage, while leaked, expired, or revoked tokens cause edge cases.
+- RFC 9111 special rules for authorized requests still apply.
+- CDN configs may ignore `Authorization` in cache variations.
 
-**Đừng dùng `Vary: Authorization` như biện pháp duy nhất bảo vệ PII.**
+**Never rely on `Vary: Authorization` as your sole defense for PII.**
 
-### 11.2. Query trong URI cũng tạo biến thể
+### 11.2. URI Queries Also Create Variants
 
-`GET /orders?status=READY` và `GET /orders?status=SHIPPED` có thể tạo hai representations. Cache phải tính đúng query được dùng; không được normalize bỏ `tenantId`, `fields` hoặc `cursor` theo cách khiến hai ý nghĩa khác nhau nhập thành một key.
+`GET /orders?status=READY` and `GET /orders?status=SHIPPED` produce distinct representations. Caches must include query parameters accurately; never normalize away `tenantId`, `fields`, or `cursor` in ways that collapse distinct queries into one key.
 
-## 12. Cache key ở application layer: tối thiểu phải có ranh giới tin cậy
+## 12. Application-Layer Cache Keys: Minimum Trust Boundaries
 
-Redis hoặc in-process cache thường do ứng dụng tự tạo key. Nếu một cache key chỉ có:
+Developers construct Redis or in-process keys explicitly. If a key is only:
 
 ```text
 orders:list:READY:limit20
 ```
 
-thì hai tenant có thể va chạm khi truy vấn cùng filter.
+two tenants running the same filter collide.
 
-Một thiết kế minh họa:
+An illustrative design:
 
 ```text
 namespace = {
@@ -461,69 +461,69 @@ queryIdentity = {
 cacheKey = HMAC_or_safe_encode(namespace, queryIdentity)
 ```
 
-Đây là pseudocode khái niệm. Không có yêu cầu mọi cache key phải dùng HMAC; điều quan trọng là **namespace và dữ liệu có ngữ nghĩa được encode không mơ hồ, không gây lộ thông tin**.
+This is conceptual pseudocode. HMAC is not mandatory for every key; what matters is **unambiguous encoding of namespace and semantic fields without leaking secrets**.
 
-### 12.1. Những trường cần cân nhắc
+### 12.1. Components to Consider
 
-| Thành phần | Vì sao cần? |
+| Component | Why Needed |
 |---|---|
-| Tenant ID đã xác minh | Không trả dữ liệu tenant A cho tenant B |
-| Subject/user ID khi response cá nhân | Không dùng chung representation giữa user |
-| Application/client ID nếu quyền app khác | Không gộp quyền của hai ứng dụng |
-| Role/permission version hoặc policy scope | Không dùng kết quả cũ sau khi đổi quyền |
-| Endpoint/operation | Không trộn dữ liệu của hai chức năng |
-| Filter/sort/cursor/page | Không trộn hai collection queries |
-| Projection/fields/include/locale | Không trộn hai hình dạng response |
-| Resource version và dữ liệu phụ thuộc | Giúp invalidation khi dữ liệu đổi |
-| Purpose/data classification | Tránh coi snapshot nhạy cảm như public content |
+| Verified Tenant ID | Prevents serving tenant A's data to tenant B |
+| Subject/User ID (when personal) | Prevents sharing representations across users |
+| Application/client ID (if app scopes differ) | Prevents mixing app permissions |
+| Role/permission version or policy scope | Prevents serving stale outputs after role changes |
+| Endpoint/operation | Prevents mixing outputs of distinct features |
+| Filter/sort/cursor/page | Prevents mixing distinct collection queries |
+| Projection/fields/include/locale | Prevents mixing distinct shapes |
+| Resource and dependency versions | Supports invalidation on data changes |
+| Purpose/data classification | Prevents confusing sensitive snapshots with public data |
 
-**Không phải luôn phải đưa mọi trường vào từng key.** Nếu cache lưu dữ liệu thô độc lập quyền và luôn lọc quyền **sau khi lấy từ cache**, key có thể ở mức tài nguyên, nhưng ranh giới và trình tự authorization phải được chứng minh đúng. Một cache lưu **response đã được lọc theo user** thì key buộc phản ánh scope của user.
+**Not every field must sit inside every key.** If a cache stores neutral permission-independent entities and filters permissions **after retrieval**, keys can identify the resource—provided the boundary and post-read authorization sequence are airtight. If caching **pre-filtered per-user responses**, keys must bind the user's scope.
 
-### 12.2. Không tin tenant ID trong path làm nguồn duy nhất
+### 12.2. Never Trust Path Tenant IDs Alone
 
-`GET /v1/tenants/tenant_9/orders` chỉ nói caller yêu cầu tenant_9; server phải so với danh tính đã xác thực và quyền tenant trước khi truy vấn hoặc cache. Cache key không được xây từ `tenantId` tự khai rồi dùng như bằng chứng user có quyền.
+`GET /v1/tenants/tenant_9/orders` only expresses what the caller requested; the server must validate against authenticated identity and tenant membership before querying or caching. Never build cache keys from unverified client `tenantId` inputs and treat a hit as authorization.
 
-### 12.3. Key không thể thay authorization
+### 12.3. Keys Never Replace Authorization
 
-Ngay cả key đã đủ tenant/user, một service không được trả dữ liệu cho request chưa xác thực chỉ vì hash khớp. Identity phải được xác lập và quyền phải được thực thi theo policy, kể cả cache hit.
+Even with tenant/user-scoped keys, never return cached entries to unauthenticated callers just because hashes match. Always establish identity and enforce authorization per policy, including on cache hits.
 
-## 13. Cách đi qua cache an toàn trong một API có phân quyền
+## 13. Safe Cache Traversal in an Authorized API
 
-Một pipeline khái niệm:
+Conceptual pipeline:
 
 ```mermaid
 flowchart TD
-    A[Nhận GET đã xác thực] --> B{Token/session hợp lệ?}
-    B -- Không --> X[401 hoặc lỗi xác thực theo tầng]
-    B -- Có --> C[Resolve trusted user/app + tenant]
-    C --> D[Kiểm tra quyền operation và phạm vi]
-    D --> E{Có quyền yêu cầu tài nguyên?}
-    E -- Không --> Y[403/404 theo chính sách]
-    E -- Có --> F[Tạo cache key từ verified scope + query]
-    F --> G{Cache entry hợp lệ và còn dùng được?}
-    G -- Có --> H[Kiểm tra quyền object/field khi cần]
-    G -- Không --> I[Đọc authoritative source theo chính sách]
-    I --> J[Áp authz/object filtering và projection]
-    J --> K[Cache bản được phép nếu policy cho phép]
-    K --> L[Trả representation đúng scope]
+    A[Receive authenticated GET] --> B{Valid token/session?}
+    B -- No --> X[401 or layer auth error]
+    B -- Yes --> C[Resolve trusted user/app + tenant]
+    C --> D[Check operation & scope permissions]
+    D --> E{Permitted to access resource?}
+    E -- No --> Y[403/404 per policy]
+    E -- Yes --> F[Build cache key from verified scope + query]
+    F --> G{Valid usable cache entry?}
+    G -- Yes --> H[Check object/field permissions as needed]
+    G -- No --> I[Read authoritative source per policy]
+    I --> J[Apply authz/object filtering and projection]
+    J --> K[Cache permitted copy if policy allows]
+    K --> L[Return scoped representation]
     H --> L
 ```
 
-Sơ đồ minh họa một cách triển khai phổ biến. Một số hệ thống cần **kiểm tra object authorization trước khi lookup**, một số lưu object chung và lọc sau; thứ tự chi tiết có thể khác nhưng luôn cần chứng minh:
+This illustrates a common design. Some systems **check object authorization before lookup**, while others cache neutral objects and filter afterward; exact ordering can vary, yet you must always prove:
 
-- Không có dữ liệu chéo tenant.
-- Cache hit không bỏ qua quyền hiện tại.
-- Dữ liệu private không bị phục vụ qua shared HTTP cache trái directives.
-- User không có quyền field nhạy cảm không thể lấy nó qua `fields` hoặc `include`.
-- Cache invalidation/revocation có độ trễ được biết và phù hợp rủi ro.
+- Zero cross-tenant data bleed.
+- Cache hits never skip active permissions.
+- Private data never enters shared HTTP caches against directives.
+- Users barred from sensitive fields cannot obtain them via `fields` or `include`.
+- Cache invalidation/revocation lag is known and acceptable for the risk profile.
 
-**Chỉ bảo vệ cache miss là sai.** Nhiều lỗ hổng xảy ra vì request đầu được kiểm tra quyền, còn lần sau cache hit trả response mà không đánh giá caller.
+**Protecting cache misses alone is wrong.** Many breaches happen because the initial miss checked permissions, while subsequent cache hits bypassed caller evaluation.
 
-## 14. HTTP ETag: tái xác thực nội dung khác tái xác thực danh tính
+## 14. HTTP `ETag`: Content Revalidation vs. Identity Verification
 
-`ETag` là validator của **selected representation**. Nó giúp cache/client hỏi liệu bản hiện có còn khớp không, nhưng **không phải quyền truy cập**.
+`ETag` validates **selected representations**. It lets caches/clients check whether content changed, yet **never grants access**.
 
-Một endpoint ít nhạy cảm được phép lưu ở private cache:
+Low-sensitivity endpoint permitted in private cache:
 
 ```http
 GET /v1/me/ui-preferences HTTP/1.1
@@ -541,7 +541,7 @@ ETag: "prefs-v14"
 {"defaultView":"COMPACT"}
 ```
 
-Lần sau:
+Subsequent request:
 
 ```http
 GET /v1/me/ui-preferences HTTP/1.1
@@ -550,7 +550,7 @@ Authorization: Bearer <valid_access_token>
 If-None-Match: "prefs-v14"
 ```
 
-Nếu **request hiện tại vẫn được phép** và representation chưa đổi, server có thể trả:
+If **the current request remains authorized** and unchanged, return:
 
 ```http
 HTTP/1.1 304 Not Modified
@@ -558,216 +558,215 @@ ETag: "prefs-v14"
 Cache-Control: private, no-cache
 ```
 
-`304` không có response body mới; cache đã giữ bản trước và có thể tái sử dụng theo quy tắc hợp lệ. Điều này giảm bytes, **không tự giảm số HTTP requests**.
+`304` sends no new body; the cache reuses its stored copy per rules. This saves bytes, **not HTTP request count**.
 
-### 14.1. Sai lầm nguy hiểm: kiểm tra ETag trước quyền
+### 14.1. Dangerous Bug: Checking `ETag` Before Authorization
 
 ```text
-Sai:
-  if If-None-Match khớp cached ETag:
+Wrong:
+  if If-None-Match matches cached ETag:
       return 304
   authenticate + authorize
 
-Đúng về mục tiêu:
+Right objective:
   authenticate + authorize selected resource/representation
-  chọn đúng variant cho user/tenant
-  so conditional validators
-  trả 304 chỉ khi điều kiện và quyền hợp lệ
+  pick user/tenant variant
+  evaluate conditional validators
+  return 304 only when both condition and permissions hold
 ```
 
-Nếu user mất quyền sau khi giữ cached copy, trả `304` có thể khiến client tiếp tục dùng lại nội dung cũ mà lẽ ra không còn được xem. Phải đánh giá chính sách quyền trước conditional response, và cân nhắc dữ liệu đã được lưu ở client khi quyền thay đổi.
+If a user loses permissions after caching a copy, returning `304` lets the client keep reusing data it may no longer view. Evaluate permissions before conditional responses, and address client-retained copies when access changes.
 
-### 14.2. ETag phải mô tả đúng representation
+### 14.2. ETags Must Match Exact Representations
 
-Cùng URI nhưng user, field projection, ngôn ngữ hoặc scope khác có thể có **representations khác**. Đừng tạo một ETag toàn cục rồi dùng nó như chứng cứ hai nội dung giống nhau nếu nghĩa/scope không giống.
+Same URI with different users, field projections, locales, or scopes can produce **different representations**. Never issue one global ETag across distinct meanings/scopes.
 
-### 14.3. ETag không phải mã bí mật
+### 14.3. ETags Are Not Secrets
 
-Validator có thể lộ version, lịch sử cập nhật hoặc tạo yếu tố tracking nếu được thiết kế tùy tiện. Dùng định danh opaque khi phù hợp; không nhúng email, số điện thoại hay internal access token vào ETag.
+Validators can expose update cadence or create tracking vectors if carelessly constructed. Use opaque identifiers where sensible; never embed emails, phone numbers, or internal tokens in ETags.
 
-### 14.4. Khi no-store, 304 thường không mang lợi ích HTTP cache
+### 14.4. Under `no-store`, `304` Usually Offers No HTTP Cache Gain
 
-Nếu client tuân thủ `Cache-Control: no-store` và không giữ representation, nó không có bản HTTP cache để phục hồi từ `304`. ETag vẫn có thể có công dụng khác như `If-Match` cho concurrency, nhưng đừng bật `304` chỉ để “tối ưu PII” trong khi chính sách cấm lưu nó.
+If clients obey `Cache-Control: no-store` and store nothing, they have no HTTP cached body to reuse on `304`. ETags may still serve `If-Match` concurrency control, yet never add `304` to "optimize PII" while policy forbids storage.
 
-## 15. Thu hồi quyền và thay đổi membership: TTL không phải ACL
+## 15. Permission Revocation and Membership Changes: TTL Is Not an ACL
 
-Một nhân viên `user_17` được phép xem báo cáo `tenant_9` lúc 09:00. Backend lưu kết quả trong Redis 15 phút. Đến 09:03, người này bị chuyển bộ phận và mất quyền. Lúc 09:04, một request đọc báo cáo có thể nhận lại bản cũ từ cache.
+Employee `user_17` can view `tenant_9` reports at 09:00; backend caches results in Redis for 15 minutes. At 09:03, `user_17` transfers departments and loses access. At 09:04, a read request can still hit the stale cache.
 
-Nếu hệ thống coi `TTL còn hạn` là đủ, quyền mới **không được thực thi**.
+Relying on `TTL unexpired` **fails to enforce the new permission**.
 
-### Hướng kiểm soát
+### Controls
 
-- Xác thực caller và áp policy hiện hành trước khi phục vụ dữ liệu nhạy cảm.
-- Gắn cache entry với `authorizationScopeVersion` hoặc permission revision khi phù hợp.
-- Invalidate cache liên quan khi membership/role thay đổi.
-- Với dữ liệu rất nhạy cảm, tránh lưu bản có thể bị tái sử dụng không có reauthorization.
-- Có TTL ngắn như **biện pháp bổ sung**, không coi TTL thay thế revalidation/thu hồi.
-- Thiết kế điều kiện fail closed khi policy source không khả dụng, nhất là với dữ liệu có rủi ro cao.
+- Authenticate callers and evaluate active policies before serving sensitive data.
+- Bind cache entries to `authorizationScopeVersion` or permission revisions where suitable.
+- Invalidate relevant caches on membership/role mutations.
+- For highly sensitive data, avoid caching reusable pre-authorized copies without reauthorization.
+- Keep TTLs short as a **secondary safeguard**, never as a substitute for revocation/revalidation.
+- Fail closed when policy sources are unavailable, especially for high-risk data.
 
-### 15.1. Snapshot quyền có thể stale
+### 15.1. Cached Permission Snapshots Can Go Stale
 
-Một cache lưu danh sách quyền `canViewAllOrders=true` và tự kéo dài nhiều giờ có thể nguy hiểm hơn cache dữ liệu. Quyền được thay đổi thường cần propagation/revalidation được thiết kế riêng, phù hợp mức rủi ro.
+Caching `canViewAllOrders=true` for hours can be riskier than caching business data. Permission mutations need dedicated propagation/revalidation aligned with risk.
 
-### 15.2. Người dùng có thể đã giữ bản sao cũ
+### 15.2. Users May Still Hold Old Copies
 
-Khi thu hồi quyền, backend có thể ngăn **những lần truy cập mới**, nhưng không có cơ chế giao thức đơn giản nào xóa mọi bytes người dùng đã tải xuống hợp lệ trước đó. Điều này cần được phản ánh trong phân loại dữ liệu, watermark, policy export và kiểm soát thiết bị nếu có yêu cầu.
+On revocation, the backend blocks **new accesses**, yet no simple protocol mechanism erases bytes legitimately downloaded earlier. Address this via data classification, watermarking, export policies, and device controls if required.
 
-## 16. Logout và chuyển tài khoản: cache riêng vẫn có thể lộ thông tin
+## 16. Logout and Account Switching: Private Caches Can Still Leak
 
-Một ứng dụng chạy trên cùng tablet cho hai nhân viên ca sáng và ca chiều:
+Two shift staff share one tablet:
 
 ```text
-08:00: user_17 đăng nhập → xem /me/orders
-12:00: user_17 logout
-12:05: user_28 đăng nhập trên cùng browser/profile
-12:06: ứng dụng hiện danh sách cache của user_17 trước khi request mới hoàn tất
+08:00: user_17 logs in → views /me/orders
+12:00: user_17 logs out
+12:05: user_28 logs in on same browser/profile
+12:06: app displays user_17's cached list before new request finishes
 ```
 
-Ngay cả khi API origin có authorization đúng, **state cache ở frontend** có thể vẫn trả dữ liệu sai user.
+Even with airtight API origin authorization, **frontend state caches** can display the wrong user's data.
 
-### 16.1. Các lớp state cần xem
+### 16.1. State Layers to Audit
 
 - Browser HTTP cache.
-- Framework data cache như client query store/in-memory state.
-- Service worker Cache Storage hoặc IndexedDB do app quản lý.
-- LocalStorage/sessionStorage hay local database của ứng dụng.
-- Trang/UI snapshot khi navigation, bfcache và offline mode theo hành vi nền tảng.
-- File download/temp files, bản preview và báo cáo đã mở.
-- Dữ liệu của các tab khác trong cùng browser profile.
+- Framework data caches (client query stores / in-memory state).
+- App-managed Service Worker Cache Storage or IndexedDB.
+- `localStorage`/`sessionStorage` or local app databases.
+- Page/UI navigation snapshots, bfcache, and platform offline modes.
+- Downloaded/temp files, previews, and opened reports.
+- Other open tabs in the same browser profile.
 
-### 16.2. Hành vi logout nên được công bố
+### 16.2. Logout Behavior to Specify
 
-- Hủy hoặc ngăn những request đang chạy của session cũ cập nhật UI session mới.
-- Làm sạch/invalidate **application-managed sensitive cache** trong phạm vi tài khoản/tenant.
-- Reset UI state và đảm bảo view không hiển thị dữ liệu cũ sau khi session đổi.
-- Xóa token/credential theo cơ chế lưu an toàn của ứng dụng.
-- Không dùng cùng local cache namespace cho hai user nếu dữ liệu khác nhau.
-- Với offline cache, có quy tắc xóa/khóa bản cũ khi logout.
-- Đánh giá khả năng restore màn hình từ navigation/browser snapshot trên các nền tảng được hỗ trợ.
+- Cancel or ignore in-flight requests from the old session so they never populate the new session's UI.
+- Clear/invalidate **application-managed sensitive caches** scoped to the account/tenant.
+- Reset UI state so views never display prior session data after switching.
+- Wipe tokens/credentials per secure storage rules.
+- Never share local cache namespaces across different user accounts.
+- Clear/lock offline caches on logout.
+- Evaluate navigation/bfcache screen restoration across supported browsers/platforms.
 
-`Cache-Control: no-store` giúp HTTP cache tuân thủ tránh lưu response mới, nhưng **không thể tự dọn cache do JavaScript tự viết hoặc các bản dữ liệu đã tồn tại**. Một số hành vi navigation/bfcache còn tùy browser và phiên bản; phải kiểm thử thực tế, không hứa tất cả trình duyệt tự xóa mọi màn hình sau logout.
+`Cache-Control: no-store` prevents compliant HTTP caches from storing new responses, yet **cannot wipe custom JavaScript caches or pre-existing local data**. Navigation/bfcache specifics vary by browser and version; test directly rather than assuming every browser clears screens on logout.
 
-## 17. Service worker và cache tùy biến: quyền kiểm soát thuộc code ứng dụng
+## 17. Service Workers and Custom Caches: Control Rests in App Code
 
-Service worker có thể dùng Cache Storage/IndexedDB để phục vụ dữ liệu khi offline. Đây là một **lớp cache do ứng dụng quản lý**, có thể không tuân thủ mọi hành vi HTTP cache thông thường nếu code tự lưu Response.
+Service Workers can use Cache Storage/IndexedDB for offline support. This is an **application-managed cache** that will not follow HTTP cache rules automatically if app code manually stores `Response` objects.
 
-Ví dụ rủi ro:
+Risky example:
 
 ```javascript
-// Cố tình minh họa code KHÔNG an toàn cho dữ liệu cá nhân.
+// Deliberately illustrating UNSAFE personal-data caching code.
 const cache = await caches.open("api-data");
 const cached = await cache.match("/v1/me/orders");
 if (cached) {
-  return cached; // Không xét user/tenant/session hiện tại.
+  return cached; // Ignores current user, tenant, and session.
 }
 ```
 
-Đoạn trên có thể trả bản của tài khoản trước. Thay đổi tên cache thành `private-cache` không giải quyết vấn đề.
+This can serve the previous account's orders. Renaming the bucket to `private-cache` fixes nothing.
 
-### Các quy tắc cho offline caching cá nhân nếu thật sự cần
+### Rules If Personal Offline Caching Is Genuinely Needed
 
-1. Chỉ lưu dữ liệu đã được chính sách **cho phép lưu offline**.
-2. Dùng namespace gắn tài khoản/tenant và phiên bản format/schema.
-3. Bảo vệ dữ liệu ở mức thiết bị, key management/encryption khi cần.
-4. Kiểm tra quyền khi đồng bộ; quy định rõ tình huống quyền đổi trong lúc offline.
-5. Xóa/invalidate khi logout/account switch và hết retention.
-6. Không đưa token hoặc PII vào cache key có thể bị log, không lưu signed download URL dài hạn.
-7. Có chính sách giải quyết stale data, conflict và partial synchronization.
+1. Store only data explicitly **approved for offline retention**.
+2. Namespace by account, tenant, and schema/format version.
+3. Protect device-level storage with encryption/key management where required.
+4. Re-check permissions on sync; define behavior when permissions change while offline.
+5. Wipe/invalidate on logout, account switch, and retention expiry.
+6. Never place tokens or PII into loggable cache keys, and never persist long-lived signed URLs.
+7. Define handling for stale data, conflicts, and partial syncs.
 
-Một cache offline không có kết nối **không thể xác minh quyền mới ngay lập tức**. Nếu use case yêu cầu thu hồi tức thì, không nên cung cấp offline access cho dữ liệu đó.
+An offline cache without connectivity **cannot immediately detect revoked permissions**. If instant revocation is mandatory, do not allow offline caching for that data.
 
-## 18. Lưu cache ở Redis/application server: phải tái kiểm tra quyền
+## 18. Redis / App-Server Caches: Always Re-Verify Authorization
 
-Một backend có thể cache:
+A backend might cache:
 
 ```text
 GET /v1/tenants/tenant_9/orders?status=READY
 → Redis key: tenant_9:orders:READY
 ```
 
-Nếu key chỉ theo tenant nhưng nội dung được **lọc theo user/team**, một user khác trong cùng tenant có thể nhận kết quả sai. Cần xác định cache đang lưu **dữ liệu nguồn không phân quyền** hay **representation đã lọc quyền**.
+If keyed only by tenant while contents are **filtered by user/team**, another user in the same tenant gets wrong results. Clarify whether Redis holds **unfiltered source entities** or **permission-filtered representations**.
 
-### Mô hình A: cache dữ liệu nguồn, lọc quyền sau
+### Model A: Cache Source Entities, Filter Permissions After
 
 ```text
-Cache: order entities cơ bản có version và tenant
+Cache: base order entities with version and tenant
 Request:
-  xác thực identity/tenant
-  lấy candidate records
-  kiểm tra object/field authorization hiện hành
-  lọc/projection
-  trả đúng dữ liệu
+  authenticate identity/tenant
+  fetch candidate records
+  evaluate active object/field authorization
+  filter/project
+  return accurate data
 ```
 
-Ưu điểm: có thể tái sử dụng dữ liệu nguồn giữa những người được phép, nếu ranh giới backend được kiểm soát. Rủi ro: **không được bỏ qua bước lọc quyền** và không cache dữ liệu ngoài scope một cách vô tình.
+Pros: source entities can be shared among permitted callers within controlled backend boundaries. Risk: **never skip the post-read permission filter** and never pull out-of-scope records accidentally.
 
-### Mô hình B: cache response đã lọc theo user
+### Model B: Cache Pre-Filtered Per-User Responses
 
 ```text
 Cache key:
   tenant_9:user_17:orders:READY:policy-v12
 
 Cached value:
-  list/projection mà user_17 được phép xem
+  list/projection user_17 is authorized to view
 ```
 
-Ưu điểm: nhanh trên cache hit cho cùng user/scope. Rủi ro: cache cardinality tăng, phải invalidation khi role, assignment, đơn hàng, status hoặc policy đổi.
+Pros: fast hits for that exact user/scope. Risk: higher cardinality and invalidation complexity when roles, assignments, orders, statuses, or policies change.
 
-### Không coi cả hai mô hình tương đương
+### Do Not Treat Both Models as Equivalent
 
-Nếu dữ liệu nguồn có tính riêng tư cao, việc lưu tất cả bản ghi ở một Redis dùng chung cũng cần **storage access control, encryption, TTL và tách quyền workload**. Không vì lọc quyền sau mà cho mọi service đọc raw PII trong Redis.
+When source data is highly sensitive, storing all records in a shared Redis cluster still demands **storage access controls, encryption, TTLs, and workload isolation**—never let every service read raw PII from Redis merely because filtering happens later.
 
-### Cần giám sát
+### What to Monitor
 
-- Cache hit theo scope và tỷ lệ cross-scope attempts bị chặn.
-- Permission version mismatch và invalidation lag.
-- Số bản sao PII, bytes và retention của cache.
-- Tần suất stale response và 403 sau quyền thay đổi.
-- Key cardinality/eviction và error behavior khi Redis không sẵn sàng.
+- Scoped cache hit rates and blocked cross-scope attempts.
+- Permission version mismatches and invalidation lag.
+- PII copy counts, byte footprint, and cache retention.
+- Frequency of stale responses and `403`s following permission edits.
+- Key cardinality/evictions and fallback behavior when Redis fails.
 
+## 19. Invalidation: Data Changes and Permission Changes Are Separate Triggers
 
-## 19. Invalidation: dữ liệu đổi và quyền đổi là hai nguyên nhân riêng
+A cache entry that is fresh regarding data content does not prove the caller still holds access. Separate:
 
-Một cache entry đang fresh về nội dung không có nghĩa caller hiện tại vẫn được xem. Cần phân biệt:
-
-| Sự kiện | Vấn đề cần xử lý | Hướng kiểm soát |
+| Event | Issue to Handle | Control |
 |---|---|---|
-| User đổi tên hiển thị | Dữ liệu cached không còn đúng | Invalidate/version resource hoặc revalidate |
-| Order đổi trạng thái | Summary và detail có thể stale | Event-driven invalidation, TTL và kiểm tra tại operation ghi |
-| User rời tenant | Caller không còn được xem bất kỳ resource nào của tenant | Cắt quyền tại API, invalidate theo authorization scope; tránh phục vụ từ client/edge cache cũ |
-| Nhân viên bị gỡ khỏi nhóm | Một phần danh sách đơn không còn hợp lệ | Permission revision, kiểm tra object-level auth |
-| Chủ sở hữu yêu cầu xóa dữ liệu | Không được tiếp tục phục vụ bản tồn tại ngoài chính sách | Xóa/invalidate các bản sao được quản lý và xử lý theo retention |
-| Phát hiện file tải nguy hiểm | Bản đã công bố phải bị thu hồi | Vô hiệu hóa link, cache purge, storage/version policy |
-| Schema JSON thay đổi | Một response cũ có thể không còn phù hợp với client mới | Cache namespace/representation version và migration |
-| API key bị thu hồi | Credential không còn được chấp nhận | Xác thực request mới, không coi cache key là quyền |
+| User changes display name | Cached content outdated | Invalidate/version resource or revalidate |
+| Order changes status | Summaries and details go stale | Event-driven invalidation, TTL, and write-time recheck |
+| User leaves tenant | Caller loses access to all tenant resources | Cut API access, invalidate by auth scope; prevent stale client/edge reuse |
+| Staff removed from team | Subset of order list becomes unauthorized | Permission revision, object-level auth checks |
+| Owner requests data deletion | Must stop serving deleted PII | Purge app caches/queues/indices per policy; respect retention rules |
+| Malicious uploaded file detected | Previously published link must be blocked | Revoke link, purge caches, storage/version policy |
+| JSON schema changes | Old cached response breaks new clients | Cache namespace/representation versioning and migration |
+| Revoked API key | Credential no longer accepted | Authenticate new requests; never treat cache keys as credentials |
 
-### 19.1. TTL và event invalidation bổ sung cho nhau
+### 19.1. TTL and Event Invalidation Complement Each Other
 
-TTL ngắn hạn chế thời gian giữ bản stale; invalidation dựa trên event giúp giảm độ trễ cập nhật khi có thay đổi. Nhưng **event có thể đến trễ, mất hoặc bị xử lý lại**, vì vậy không dựa vào invalidation event như **biện pháp phân quyền duy nhất**.
+Short TTLs cap stale lifetimes; event-driven invalidation speeds propagation on changes. Yet **events can lag, drop, or replay**, so never rely on invalidation events as your **sole authorization mechanism**.
 
-Với dữ liệu nhạy cảm, kiểm tra quyền tại đường phục vụ là lớp bảo vệ bắt buộc. Với catalog công khai, một TTL 5 phút cùng purge CDN khi cập nhật có thể đủ nếu yêu cầu độ mới cho phép.
+For sensitive data, enforce permissions on the serving path. For public catalogs, a 5-minute TTL plus CDN purges on update may suffice when freshness tolerances allow.
 
-### 19.2. Invalidation theo tập phụ thuộc
+### 19.2. Dependency-Based Invalidation
 
-Một order đổi trạng thái có thể ảnh hưởng:
+An order status change can affect:
 
 - `GET /v1/orders/{id}`.
-- `GET /v1/orders?status=READY` và `status=PACKING`.
+- `GET /v1/orders?status=READY` and `status=PACKING`.
 - `GET /v1/warehouse-dashboard`.
 - `GET /v1/warehouse-metrics`.
-- Export/read model được xây từ các order trong kỳ.
+- Exports/read models built from orders in that period.
 
-Xóa một cache entry chi tiết không tự làm mới mọi aggregate và collection. Cần dependency tracking, version keys, TTL phù hợp hoặc mô hình read riêng có khai báo độ trễ.
+Deleting one detail key does not refresh aggregates or collections. Use dependency tracking, versioned keys, tight TTLs, or read models with documented lag.
 
-### 19.3. Thu hồi truy cập không đồng nghĩa xóa lịch sử nghiệp vụ
+### 19.3. Access Revocation Does Not Erase Business Ledgers
 
-Khi user mất quyền, có thể không được tiếp tục tải đơn dù business ledger phải giữ bản ghi theo chính sách. Bảo vệ data access và retention nghiệp vụ là hai quyết định khác nhau.
+When a user loses access, stop letting them download orders even though the business ledger retains records per policy. Access protection and business retention are distinct decisions.
 
-## 20. Stale cache: stale-while-revalidate và stale-if-error cần được giới hạn
+## 20. Stale Caching: `stale-while-revalidate` and `stale-if-error` Must Be Bounded
 
-Với dữ liệu công khai, cho phép trả bản stale tạm thời trong lúc revalidate có thể tăng độ tin cậy. Các cơ chế như `stale-while-revalidate` và `stale-if-error` được mô tả tại RFC 5861 và được dùng trong nhiều hệ thống cache.
+For public data, serving stale briefly during revalidation improves reliability. Extensions like `stale-while-revalidate` and `stale-if-error` (RFC 5861) are widely supported.
 
-Ví dụ catalog công khai:
+Public catalog example:
 
 ```http
 HTTP/1.1 200 OK
@@ -778,41 +777,41 @@ ETag: "catalog-v17"
 {"items":[{"sku":"sku_19","name":"Hộp đựng A"}]}
 ```
 
-Theo khả năng và quy tắc của cache, sau 60 giây cache có thể phục vụ bản stale trong một khoảng được cho phép trong khi kiểm tra bản mới. **Không suy ra mọi HTTP cache bắt buộc hỗ trợ extension này**.
+Depending on cache support and rules, after 60 seconds the cache can serve stale within the permitted window while refreshing. **Never assume every HTTP cache supports these extensions.**
 
-### 20.1. Với PII, stale có thể là quyền đã hết hiệu lực
+### 20.1. For PII, Stale Can Mean Revoked Access
 
-Giả sử báo cáo nhân sự bị thu hồi ở 09:03, nhưng CDN vẫn có một bản `stale-if-error` và origin đang lỗi lúc 09:05. Nếu CDN trả bản cũ, nó có thể tiếp tục tiết lộ dữ liệu cho caller không được phép.
+Suppose an HR report is revoked at 09:03, yet a CDN holds a `stale-if-error` entry and origin errors at 09:05. Serving the stale copy exposes data to an unauthorized caller.
 
-Đối với nội dung nhạy cảm:
+For sensitive content:
 
-- Không tự gắn `stale-if-error` để tăng availability.
-- Không để stale response bypass authorization khi origin/policy service đang lỗi.
-- Nếu policy yêu cầu không lưu, dùng `no-store` và kiểm soát cả app cache.
-- Khi không thể xác minh quyền, cân nhắc fail closed theo độ nhạy cảm.
-- Không dùng stale result như bằng chứng đủ để thực hiện thao tác ghi.
+- Never attach `stale-if-error` casually to boost availability.
+- Never let stale copies bypass authorization when origin/policy services fail.
+- When storage is prohibited, use `no-store` and audit app caches too.
+- When permissions cannot be verified, prefer failing closed per sensitivity.
+- Never treat stale reads as sufficient proof for writes.
 
-### 20.2. Freshness và correctness là hai trục khác nhau
+### 20.2. Freshness and Correctness Are Distinct Axes
 
-Một bản cache có thể **fresh theo TTL** nhưng sai nghiệp vụ do dữ liệu đã thay đổi; cũng có thể **stale theo HTTP** nhưng không khác nội dung hiện tại. Cache design phải định nghĩa mức độ mới được chấp nhận cho từng tác vụ, không chỉ nói “cache 300 giây”.
+An entry can be **TTL-fresh** yet business-stale because origin mutated; or **HTTP-stale** yet still matching current source content. Define acceptable freshness per task instead of just saying "cache for 300 seconds."
 
-## 21. 401/403/404 và negative caching có thể tiết lộ thông tin
+## 21. `401`/`403`/`404` and Negative Caching Can Leak Information
 
-Các response lỗi cũng có thể bị lưu/tái sử dụng tùy status, directives và quy tắc HTTP caching. Đặc biệt, `404 Not Found` là một trong những status có thể **được cache heuristically** trong điều kiện cho phép theo HTTP.
+Error responses can also be stored/reused depending on status, directives, and HTTP caching rules. In particular, `404 Not Found` is **heuristically cacheable** under certain HTTP conditions.
 
-Giả sử:
+Suppose:
 
 ```text
-User A gọi GET /v1/attachments/att_901
-→ Server dùng 404 để che rằng A không có quyền
+User A calls GET /v1/attachments/att_901
+→ Server returns 404 to conceal that A lacks permission
 
-User B (chủ sở hữu) gọi cùng URI sau đó
-→ Một shared cache bị cấu hình sai trả lại 404 của A
+User B (owner) calls the same URI next
+→ A misconfigured shared cache returns A's cached 404
 ```
 
-Dù không lộ attachment bytes, cache sai làm người có quyền không truy cập được. Ngược lại, nếu một response `403` chứa metadata nhạy cảm rồi bị cache chung, nó có thể tạo **existence leak** hoặc rò nội dung lỗi.
+Even without leaking attachment bytes, wrong caching denies access to authorized users. Conversely, shared-caching a `403` containing sensitive metadata causes **existence leaks** or error disclosure.
 
-### Ví dụ lỗi riêng tư
+### Private Error Example
 
 ```http
 HTTP/1.1 404 Not Found
@@ -826,19 +825,19 @@ Cache-Control: no-store
 }
 ```
 
-`Cache-Control: no-store` ở đây là lựa chọn chủ động để không lưu response phụ thuộc quyền của caller.
+`Cache-Control: no-store` actively prevents storing caller-dependent permission outcomes.
 
-### 21.1. Không để cache quyết định 404 thay cho authorization
+### 21.1. Never Let Cache Decide `404` Instead of Authorization
 
-Cùng một ID có thể “không tồn tại hoặc không được phép tiết lộ” với caller A, nhưng có thật và hợp lệ với caller B. Nếu dùng negative cache ở backend, key/scope và quyền phải phản ánh sự khác biệt đó.
+The same ID may be "not found or undisclosed" to caller A, yet real and authorized for caller B. Backend negative caches must scope keys by tenant/principal/permissions—or use `no-store` and skip shared negative caching.
 
-### 21.2. Không cache nhầm lỗi đăng nhập
+### 21.2. Never Mis-Cache Login Errors
 
-`401 Unauthorized` thường có `WWW-Authenticate` phù hợp với cơ chế xác thực. Không trả một challenge/cookie hoặc thông tin tài khoản từ user khác bằng cách dùng chung response đã cache. Với lỗi cá nhân, `no-store` thường là lựa chọn thận trọng.
+`401 Unauthorized` often carries `WWW-Authenticate` matching the auth challenge. Never return another user's challenge, cookies, or account hints from cache. For personal errors, `no-store` is the safe default.
 
-## 22. File cá nhân và URL ký: cache key có thể trở thành đường vòng bảo mật
+## 22. Personal Files and Signed URLs: Cache Keys Can Become Security Bypasses
 
-Một ứng dụng tạo PDF báo cáo cho tenant A. Download API cấp liên kết có chữ ký:
+An app generates a PDF report for tenant A. The download API issues a signed link:
 
 ```json
 {
@@ -847,36 +846,36 @@ Một ứng dụng tạo PDF báo cáo cho tenant A. Download API cấp liên k�
 }
 ```
 
-URL là ví dụ giả lập. Nó có thể đóng vai trò **capability**: bên có URL hợp lệ được phép tải file trong những điều kiện được ký. Vì vậy, URL cần được bảo vệ như credential có phạm vi/hạn sử dụng.
+This URL is illustrative. It can act as a **capability**: anyone holding a valid URL can download the file under signed constraints. Protect it like a scoped, time-limited credential.
 
-### 22.1. Rủi ro loại query chữ ký khỏi cache key
+### 22.1. Risk of Stripping Signature Queries from Cache Keys
 
-Nếu một edge cache dùng:
+If an edge cache uses:
 
 ```text
 Cache key = scheme + host + path
-(bỏ qua query ?sig=...)
+(stripping ?sig=...)
 ```
 
-và **không xác minh chữ ký trên mỗi request trước cache hit**, người biết path có thể nhận bytes từ cache dù không có chữ ký hợp lệ. Một presigned URL “an toàn ở origin” không cứu được một edge cache đang cho phép bypass ở phía trước.
+and **fails to verify signatures before serving cache hits**, anyone guessing the path downloads bytes from cache without a valid signature. A presigned URL "secure at origin" cannot rescue an edge cache bypassing verification upfront.
 
-### 22.2. Ranh giới phải công bố và thực thi
+### 22.2. Boundaries to Document and Enforce
 
-- Xác thực và kiểm tra quyền khi **cấp URL ký**.
-- Chữ ký cần ràng buộc object/version, method, TTL và điều kiện phù hợp provider.
-- Đường kiểm tra chữ ký/ủy quyền không được bị skip khi CDN cache hit.
-- Cache rule không được bỏ qua thành phần request mang ý nghĩa phân quyền.
-- Không đưa URL ký nguyên vẹn vào log, analytics, email không được bảo vệ hoặc `Referer` không kiểm soát.
-- Khi thu hồi quyền hoặc file hết hạn, cần cơ chế hết hiệu lực link/cached response theo chính sách.
-- Với PII, cân nhắc response `Cache-Control: private, no-store` và điều khiển CDN bypass.
+- Authenticate and authorize before **issuing signed URLs**.
+- Bind signatures to object/version, method, TTL, and provider constraints.
+- Never let CDN cache hits skip signature/authorization checks.
+- Cache rules must never strip authorization-bearing request components.
+- Never expose full signed URLs in logs, analytics, unsecured emails, or uncontrolled `Referer` headers.
+- Provide revocation/expiry handling for links and cached responses when permissions change or files expire.
+- For PII downloads, consider `Cache-Control: private, no-store` and explicit CDN bypasses.
 
-### 22.3. Signed URL hết hạn khác file hết hạn
+### 22.3. Signed URL Expiry Differs from File Expiry
 
-Một URL có thể hết hạn sau 5 phút trong khi file còn được phép giữ 24 giờ. Client có thể xin URL mới nếu **vẫn có quyền**. Đừng coi có một cache entry hoặc link cũ là bằng chứng file còn được phép tải.
+A URL might expire after 5 minutes while the file remains valid for 24 hours; clients fetch a new URL if **still authorized**. Never treat an existing cache entry or old link as proof access remains permitted.
 
-## 23. Download, Range và cache từng phần
+## 23. Downloads, `Range`, and Partial Caching
 
-Một report PDF lớn có thể dùng HTTP range để tiếp tục tải:
+Large PDF reports can use HTTP byte ranges to resume:
 
 ```http
 GET /v1/reports/exp_901/content HTTP/1.1
@@ -886,48 +885,48 @@ Range: bytes=100000-
 If-Range: "report-v3"
 ```
 
-Nếu hợp lệ và được hỗ trợ, response có thể là `206 Partial Content` kèm `Content-Range`. Đây là ngữ nghĩa **partial byte representation**, không phải “chỉ trả dữ liệu từng phần theo quyền” hay JSON pagination.
+When valid and supported, the server returns `206 Partial Content` with `Content-Range`. This carries **partial byte representation** semantics—not "partial authorization" or JSON pagination.
 
-Với file chứa PII:
+For files containing PII:
 
-- Phân quyền trước khi trả **bất kỳ byte range nào**.
-- Không để cache fragment từ user A được ghép/đưa cho user B.
-- ETag/version phải gắn đúng bytes đã phát hành.
-- Cấm phục vụ bản cũ sau khi file bị thu hồi theo policy.
-- Áp `Content-Disposition`/`Content-Type` và cache policy phù hợp.
-- Nếu endpoint đổi từ full GET sang Range, authorization không được bị kiểm tra khác đi.
-- Không cho `HEAD`, thumbnail, preview hoặc redirect bypass quyền của full download.
+- Authorize **before returning any byte range**.
+- Never let cached fragments from user A be spliced/served to user B.
+- Bind ETags/versions accurately to published bytes.
+- Block serving stale copies once a file is revoked per policy.
+- Apply `Content-Disposition`/`Content-Type` and appropriate cache policies.
+- Switching from full GET to `Range` must never weaken authorization checks.
+- Never allow `HEAD`, thumbnails, previews, or redirects to bypass full-download permissions.
 
-**Content-Disposition: attachment** hỗ trợ hướng browser tải tệp nhưng không phải cơ chế chống chia sẻ/cache. Một PDF đã lưu vào máy người dùng vẫn cần chính sách quản lý dữ liệu ngoài HTTP nếu tổ chức có yêu cầu.
+**`Content-Disposition: attachment`** hints browsers to save the file, yet does not stop caching or sharing. Files saved locally still fall under organizational data-handling rules outside HTTP.
 
-## 24. Composite, phân trang và cache theo người dùng
+## 24. Composites, Pagination, and Per-User Caching
 
-Một màn hình tổng hợp nhiều nguồn:
+A dashboard screen aggregates multiple sources:
 
 ```text
 GET /v1/my-dashboard
-  ├── Đơn đã đặt
-  ├── Đơn đang chờ hỗ trợ
-  ├── Khuyến mãi cá nhân
-  └── Quyền hiện tại để thao tác
+  ├── Placed orders
+  ├── Pending support tickets
+  ├── Personal promotions
+  └── Current action permissions
 ```
 
-Dù chỉ là một HTTP request, response chứa **các phần có độ nhạy cảm và độ mới khác nhau**. Không nên gắn `public, s-maxage=600` lên toàn dashboard chỉ vì khuyến mãi công khai cache tốt.
+Although it is one HTTP request, the response mixes **sections with differing sensitivity and freshness**. Never slap `public, s-maxage=600` onto the whole dashboard merely because public promos cache well.
 
-### 24.1. Tách public fragment và private fragment khi cần
+### 24.1. Split Public and Private Fragments When Helpful
 
-Một thiết kế có thể cung cấp:
+One design separates:
 
 ```text
 GET /v1/public/promotions
 GET /v1/me/dashboard
 ```
 
-Public promotions có thể dùng CDN; dashboard riêng có `private`/`no-store` tùy dữ liệu. Điều này có thể tạo **hai requests thay vì một**, nhưng giúp giảm chi phí public data mà không đưa PII vào shared cache.
+Public promotions leverage the CDN; the private dashboard uses `private`/`no-store` per data sensitivity. That means **two requests instead of one**, yet cuts public-data cost without putting PII into shared caches.
 
-Một BFF cũng có thể ghép kết quả ở backend và gửi response cuối với **cache policy nghiêm ngặt nhất phù hợp toàn representation**.
+Alternatively, a BFF composes data on the backend and emits the response with **the strictest cache policy required by any contained section**.
 
-### 24.2. Filter, sort, fields, cursor và page là một phần representation
+### 24.2. Filters, Sorts, Fields, Cursors, and Pages Are Part of Representations
 
 ```text
 GET /v1/me/orders?status=READY&fields=id,status&cursor=A
@@ -935,50 +934,50 @@ GET /v1/me/orders?status=READY&fields=id,status&cursor=B
 GET /v1/me/orders?status=SHIPPED&fields=id,total&cursor=A
 ```
 
-Ba request có thể trả dữ liệu khác nhau. Cache key ở app layer phải phân biệt filter/projection/cursor, không chỉ key `me-orders`.
+These three requests return different datasets. Application cache keys must include filter, projection, and cursor—not merely `me-orders`.
 
-### 24.3. Authorization phải áp trước pagination/count
+### 24.3. Authorization Must Run Before Pagination/Counts
 
-Không được cache một page chứa dữ liệu toàn hệ thống rồi chỉ che một số trường ở frontend. Quyền tenant/object phải được áp dụng trước khi tính `items`, `hasMore` và `totalCount`, nếu không có thể rò dữ liệu qua metadata, trật tự và số lượng bản ghi.
+Never cache a system-wide page and hide fields in the frontend. Tenant/object permissions must run before computing `items`, `hasMore`, and `totalCount`, or metadata, ordering, and counts leak unauthorized existence.
 
-### 24.4. Thao tác ghi cần kiểm tra lại nguồn
+### 24.4. Write Operations Must Re-Check Authoritative State
 
-Một danh sách đơn cached có thể hiển thị `READY` dù đơn vừa được người khác nhận xử lý. Khi client gửi `POST /orders/{id}/start-packing`, backend có thẩm quyền phải kiểm tra lại trạng thái, phiên bản và quyền. **Cache đọc không phải khóa đồng thời**.
+A cached order list might display `READY` after another worker already claimed it. When a client sends `POST /orders/{id}/start-packing`, the authoritative backend must re-verify status, version, and permissions. **Read caches are never concurrency locks.**
 
-## 25. Cache poisoning, biến thể mơ hồ và những lỗi thiết kế khác
+## 25. Cache Poisoning, Ambiguous Variants, and Other Design Flaws
 
-**Cache poisoning** xảy ra khi người tấn công khiến cache giữ một response không đúng đối với những request về sau. Với API cá nhân hóa, lỗi này thường kết hợp thiếu ranh giới identity, URI normalization hoặc request headers.
+**Cache poisoning** occurs when an attacker forces a cache to store an incorrect response served to future callers. On personalized APIs, this typically combines missing identity bounds, URI normalization mismatches, or unkeyed headers.
 
-Các tình huống cần xem:
+Pitfalls to guard against:
 
-| Sai sót | Kịch bản | Hậu quả |
+| Flaw | Scenario | Consequence |
 |---|---|---|
-| Bỏ query quan trọng khỏi key | `?fields=public` và `?fields=private` dùng chung entry | Trả sai field, có thể lộ PII |
-| Tin header tenant tự khai | `X-Tenant-Id: tenant_9` không được xác minh | Trả dữ liệu sai tenant |
-| Cache response theo URI trước authz | Ai biết URL cũng nhận bản đã lưu | BOLA/cross-user leak |
-| Dùng `public` trên dữ liệu có cookie | HTML cá nhân bị shared cache lưu | Rò session/profile |
-| Không phân biệt content negotiation | JSON/XML/language variants bị dùng lẫn | Sai representation, có thể hiển thị không an toàn |
-| Lưu lỗi 404 phụ thuộc quyền | User hợp lệ thấy cache 404 của người khác | Từ chối dịch vụ và existence confusion |
-| Stale quyền admin | Role đổi nhưng cached capability vẫn true | Vượt quyền |
-| ETag dùng chung cho hai principals | Trả `304` không kiểm tra quyền | Reuse bản cá nhân cũ |
-| CDN skip chữ ký tại cache hit | Cached report được tải không cần URL ký hợp lệ | Lộ file |
-| Service worker dùng key `/me` cố định | Account B thấy dữ liệu account A | Rò dữ liệu trên cùng thiết bị |
+| Dropping critical query params from keys | `?fields=public` and `?fields=private` share an entry | Returns wrong fields, potentially leaking PII |
+| Trusting unverified tenant headers | Unchecked `X-Tenant-Id: tenant_9` | Serves wrong tenant's data |
+| Keying URI before authz | Anyone knowing the URL gets the stored copy | BOLA / cross-user leak |
+| Setting `public` on cookie-auth data | Personal HTML stored in shared cache | Session/profile exposure |
+| Ignoring content negotiation | JSON/XML/language variants mixed | Wrong representation, unsafe rendering |
+| Shared-caching permission-based 404s | Legitimate user hits someone else's cached 404 | Denial of service and existence confusion |
+| Stale admin permissions | Role removed yet cached capability stays true | Privilege escalation |
+| Sharing ETags across principals | Returns `304` before checking auth | Reuses stale personal copies |
+| CDN skips signature check on hit | Cached report downloads without valid signed URL | File leak |
+| Service Worker uses static `/me` key | Account B sees account A's orders | Cross-account leak on shared device |
 
-### Không khắc phục bằng “đưa toàn bộ token vào cache key”
+### Do Not Fix This by "Putting Full Tokens in Cache Keys"
 
-Cách này có thể giảm va chạm nhưng tăng rò credential qua keys/logs, làm bùng nổ cache trên token rotation và vẫn không bảo vệ khi quyền bị thu hồi. **Phân vùng và authorization phải dựa trên danh tính và policy đáng tin, không phải một chuỗi credential được giữ như dữ liệu thường.**
+That may reduce collisions yet leaks credentials into keys/logs, explodes cache churn on token rotation, and still fails when permissions revoke. **Partitioning and authorization must rely on trusted identity and policy—never raw credentials treated like ordinary cache data.**
 
-### CORS không phải hàng rào của cache
+### CORS Is Not a Cache Barrier
 
-`Access-Control-Allow-Origin` và `Access-Control-Allow-Credentials` điều khiển khả năng JavaScript trong browser đọc cross-origin responses theo CORS. Chúng **không thay xác thực, authorization hay `Cache-Control`**. Nếu CORS response thay đổi theo `Origin`, phải tính `Vary: Origin` theo semantics; nhưng đúng CORS vẫn không khiến PII an toàn để public cache.
+`Access-Control-Allow-Origin` and `Access-Control-Allow-Credentials` control browser cross-origin script reads under CORS. They **do not replace authentication, authorization, or `Cache-Control`**. If CORS headers vary by `Origin`, emit `Vary: Origin` properly—yet compliant CORS still never makes PII safe for public caching.
 
-## 26. Thiết kế cấu hình CDN/gateway cần làm rõ đường đi thật
+## 26. CDN/Gateway Configuration Must Map the Real Request Path
 
-Một số hệ thống có các đường:
+Many systems follow paths like:
 
 ```mermaid
 flowchart LR
-    C[Browser / mobile client] --> D[CDN hoặc Edge]
+    C[Browser / mobile client] --> D[CDN or Edge]
     D --> G[API Gateway]
     G --> A[API Service]
     A --> R[(Application Cache)]
@@ -987,54 +986,54 @@ flowchart LR
     C -. Private HTTP/app cache .-> C
 ```
 
-Cần phân biệt việc **CDN có khả năng cache** và việc **CDN được phép cache endpoint cụ thể**.
+Separate **whether a CDN *can* cache** from **whether a CDN *is permitted* to cache a specific endpoint**.
 
-### Hợp đồng cấu hình quan trọng
+### Critical Configuration Contract Items
 
-- Route nào **public**, route nào **authenticated/private**?
-- CDN có tuân thủ `Cache-Control: private`/`no-store` từ origin không?
-- Có rule “cache everything” nào override origin headers không?
-- Request có `Authorization` và `Cookie` được xử lý, forward và cache thế nào?
-- Cache key có giữ đúng host, path, query và các request headers quan trọng không?
-- Edge worker có kiểm tra authorization **trước cache hit** không?
-- Khi origin trả `304`, CDN có chọn đúng stored representation variant không?
-- TTL, stale behavior, purge và cache tagging được triển khai ra sao?
-- Các response `401`/`403`/`404` có bị cache ngoài ý định không?
-- Có vùng triển khai mới/đường fallback nào bỏ sót cấu hình bảo vệ không?
+- Which routes are **public** vs. **authenticated/private**?
+- Does the CDN honor origin `Cache-Control: private`/`no-store`?
+- Do any "cache everything" rules override origin headers?
+- How are requests with `Authorization` and `Cookie` handled, forwarded, and keyed?
+- Do cache keys preserve host, path, queries, and critical request headers?
+- Do edge workers verify authorization **before cache hits**?
+- When origin returns `304`, does the CDN serve the matching representation variant?
+- How are TTLs, stale rules, purges, and cache tags configured?
+- Are `401`/`403`/`404` responses ever cached unintentionally?
+- Do new deployment regions or fallback paths omit protective configs?
 
-**Không giả định tất cả CDN có mặc định giống nhau.** Cấu hình proxy/vendor có thể thay đổi theo sản phẩm, ruleset và đường đi request. Kiểm thử phải đi qua **đúng CDN/gateway của môi trường vận hành**, không chỉ kiểm tra API service trực tiếp.
+**Never assume every CDN shares the same defaults.** Proxy/vendor rules vary by product, rulesets, and routing paths. Test through **the exact deployed CDN/gateway**, not solely against origin directly.
 
-### 26.1. Kết nối HTTPS và proxy đáng tin
+### 26.1. HTTPS Connections and Trusted Proxies
 
-HTTPS bảo vệ một kết nối, nhưng CDN/gateway có thể **giải mã TLS rồi tạo kết nối mới tới origin** theo kiến trúc. Các lớp được trao quyền đó cần bảo vệ logs, cache storage, key và kết nối nội bộ. HTTPS không tự ngăn một shared cache được cấu hình sai phục vụ dữ liệu người khác.
+HTTPS secures individual links, yet CDNs/gateways **terminate TLS and open new upstream connections** by design. Those privileged tiers must guard logs, cache storage, keys, and internal links. HTTPS alone cannot stop a misconfigured shared cache from serving another user's data.
 
-## 27. Ma trận chọn cache policy theo loại tài nguyên
+## 27. Cache Policy Matrix by Resource Type
 
-Bảng sau đưa ra **định hướng thiết kế để phân tích rủi ro**, không phải một bộ header bắt buộc cho mọi ứng dụng.
+This table gives **risk-analysis design guidance**, not a mandatory header set for every app.
 
-| Tài nguyên | Khả năng shared cache | Private cache | Header minh họa |
+| Resource | Shared Cache Eligible? | Private Cache | Illustrative Header |
 |---|---|---|---|
-| Catalog công khai, không cá nhân hóa | Có thể | Có thể | `public, max-age=60, s-maxage=300` |
-| Tài liệu hướng dẫn công khai, versioned | Có thể | Có thể | `public, max-age=3600` |
-| Cấu hình UI riêng ít nhạy cảm | Không | Có thể theo policy | `private, max-age=30` |
-| Cấu hình riêng cần revalidation liên tục | Không | Có thể giữ bản có điều kiện | `private, no-cache` |
-| Profile người dùng chứa PII | Không | Thường tránh lưu nếu nhạy cảm | `private, no-store` |
-| Đơn hàng/địa chỉ/thanh toán | Không | Thường tránh lưu nếu nhạy cảm | `private, no-store` |
-| Báo cáo nội bộ chứa PII | Không public shared cache | Chỉ theo chính sách kiểm soát | `no-store` |
-| Danh sách nhân viên tenant | Không shared công khai | Hạn chế; tùy sensitivity | `private, no-store` hoặc policy riêng |
-| Link tải file ký chứa PII | Không mặc định | Tùy hạn sử dụng, thường tránh lưu | `private, no-store` ở API download |
-| Operation status có dữ liệu người dùng | Không shared công khai | Tùy độ nhạy và tốc độ thay đổi | `private, no-cache` hoặc `no-store` |
-| 403/404 che tài nguyên riêng | Không | Thường không lưu | `no-store` |
+| Public, unpersonalized catalog | Yes | Yes | `public, max-age=60, s-maxage=300` |
+| Versioned public documentation | Yes | Yes | `public, max-age=3600` |
+| Low-sensitivity personal UI prefs | No | Allowed per policy | `private, max-age=30` |
+| Private config needing constant validation | No | Conditional retention | `private, no-cache` |
+| User profile containing PII | No | Usually avoid storing if sensitive | `private, no-store` |
+| Orders / addresses / payments | No | Usually avoid storing if sensitive | `private, no-store` |
+| Internal reports containing PII | No public sharing | Controlled policy only | `no-store` |
+| Tenant employee directory | No public sharing | Restricted; per sensitivity | `private, no-store` or custom policy |
+| Signed file links containing PII | Not by default | Per expiry; usually avoid storing | `private, no-store` on download API |
+| Operation status carrying user data | No public sharing | Depends on sensitivity/churn | `private, no-cache` or `no-store` |
+| `403`/`404` hiding private resources | No | Usually avoid storing | `no-store` |
 
-Để quyết định, phải trả lời: **mức độ nhạy cảm**, **ai được phép dùng lại**, **độ mới cần thiết**, **khả năng thu hồi**, **tính chất thiết bị** và **khả năng kiểm chứng cấu hình cache**.
+To decide, answer: **sensitivity level**, **who may reuse**, **freshness requirement**, **revocation needs**, **device sharing model**, and **ability to verify cache configs**.
 
-### 27.1. Đừng tự suy ra từ status GET hay Content-Type
+### 27.1. Never Infer Policy from GET or `Content-Type`
 
-Một `GET` trả `application/json` có thể là catalog public hoặc báo cáo y tế/tài chính cá nhân. `Content-Type` và HTTP method không chứa thông tin đủ để quyết định policy riêng tư.
+A `GET` returning `application/json` could be a public catalog or a private medical/financial statement. Neither `Content-Type` nor HTTP method determines privacy policy.
 
-## 28. Mẫu OpenAPI 3.1: công bố response caching theo loại dữ liệu
+## 28. OpenAPI 3.1 Sample: Publishing Response Caching by Data Class
 
-OpenAPI có thể mô tả **response headers** và giúp client biết chính sách dự kiến, nhưng không thể tự chứng minh CDN, browser và ứng dụng đã tuân thủ.
+OpenAPI documents **response headers** and helps clients understand expected policies, though it cannot prove CDNs, browsers, and apps comply at runtime.
 
 ```yaml
 openapi: 3.1.0
@@ -1044,7 +1043,7 @@ info:
 paths:
   /v1/public/catalog:
     get:
-      summary: Catalog công khai, có thể shared-cache
+      summary: Public catalog, shared caching allowed
       responses:
         "200":
           description: Public catalog
@@ -1069,12 +1068,12 @@ paths:
                       type: object
   /v1/me/profile:
     get:
-      summary: Hồ sơ riêng của người dùng đã xác thực
+      summary: Private profile of authenticated user
       security:
         - bearerAuth: []
       responses:
         "200":
-          description: Profile chứa thông tin cá nhân
+          description: Profile containing personal data
           headers:
             Cache-Control:
               description: Must not be stored by HTTP caches
@@ -1096,7 +1095,7 @@ paths:
           description: Access denied
   /v1/me/ui-preferences:
     get:
-      summary: Tùy chọn riêng được cho phép private cache
+      summary: Private preferences permitted in private cache
       security:
         - bearerAuth: []
       responses:
@@ -1127,23 +1126,23 @@ components:
       scheme: bearer
 ```
 
-Đây là **schema đào tạo rút gọn**; production cần security scheme/permissions chi tiết, schemas đầy đủ, error responses, `Vary`, cache invalidation, field-level auth, 429 và tài liệu theo loại dữ liệu.
+This is an **abbreviated training schema**; production needs detailed security schemes/permissions, full schemas, error responses, `Vary`, invalidation, field-level auth, `429`, and data-classification docs.
 
-### Điều phải viết rõ ngoài OpenAPI
+### What Must Be Documented Outside OpenAPI
 
-1. Endpoint nào trả representation công khai thật sự.
-2. Những response nào phụ thuộc user, tenant, role hoặc cookie.
-3. Private cache có được lưu data loại nào, trong bao lâu.
-4. Shared cache có phải bypass cho mọi endpoint được xác thực không.
-5. Cache key và `Vary` gồm những thành phần ảnh hưởng representation.
-6. Thời điểm permission change/logout phải làm gì với cache.
-7. Khi có `If-None-Match`, server xác minh quyền ở thứ tự nào.
-8. Hành vi khi offline, edge outage, stale cache và dữ liệu bị xóa.
-9. Cơ chế kiểm thử và giám sát rò dữ liệu cross-tenant.
+1. Which endpoints return genuinely public representations.
+2. Which responses depend on user, tenant, role, or cookies.
+3. Which data private caches may retain and for how long.
+4. Whether shared caches bypass all authenticated endpoints.
+5. Every component of cache keys and `Vary`.
+6. Cache actions required on permission changes and logout.
+7. Order of permission checks vs. `If-None-Match` evaluation.
+8. Behavior during offline states, edge outages, stale caches, and data deletion.
+9. Cross-tenant leak testing and monitoring procedures.
 
-## 29. Pseudocode cho cache nội bộ có phân quyền
+## 29. Pseudocode for an Authorized Internal Cache
 
-Một mô hình tham khảo cho handler API:
+Reference model for an API handler:
 
 ```text
 handleGetOrder(request, orderId):
@@ -1188,75 +1187,75 @@ handleGetOrder(request, orderId):
     return 200 authorizedRepresentation with Cache-Control: no-store
 ```
 
-**Pseudocode chỉ minh họa ranh giới bảo mật.** Có thể tối ưu việc đọc metadata/resource trước cache nhưng không được bỏ các điều kiện bảo vệ. Nếu `Cache-Control: no-store` được dùng trong response, nó hạn chế **HTTP cache** của client/intermediary; cache nội bộ riêng do ứng dụng quản lý vẫn phải theo security/privacy policy độc lập đã được phê duyệt.
+**Pseudocode illustrates security boundaries only.** You may optimize metadata/resource lookup before caching without dropping any security checks. `Cache-Control: no-store` in the HTTP response governs client/intermediary **HTTP caches**; internal application caches still require their own approved security and privacy policies.
 
-### 29.1. Một cache hit cũng cần có chi phí phân quyền
+### 29.1. Even a Cache Hit Has an Authorization Cost
 
-Không phải cache hit luôn nên bỏ hết DB reads. Với dữ liệu nhạy cảm, có thể cần tra một permission revision/authorization policy nhanh hơn việc tải toàn bộ object. Nếu chi phí này không thể chấp nhận, cần cải tiến mô hình policy/index, **không được đổi sang “cache hit → allow”**.
+Cache hits need not eliminate all DB reads. Sensitive resources may still look up a lightweight permission revision/policy faster than loading full objects. If that lookup feels costly, optimize policy indexing—**never switch to "cache hit → allow."**
 
-### 29.2. Không lưu raw Authorization vào key hoặc log
+### 29.2. Never Store Raw `Authorization` in Keys or Logs
 
-Dùng verified principal và namespace ổn định; không ghi bearer token, cookie hoặc raw signed URL vào Redis key. Key quá dài có thể làm tăng storage và gây rủi ro log/monitoring; cần encode/băm an toàn theo threat model.
+Use verified principals and stable namespaces; never write bearer tokens, cookies, or raw signed URLs into Redis keys. Overly long keys bloat storage and risk log/monitoring exposure; encode or hash safely per threat model.
 
-## 30. Ma trận kiểm thử HTTP cache, CDN và ứng dụng
+## 30. HTTP Cache, CDN, and Application Test Matrix
 
-Kiểm thử đúng phải đi qua những tầng cache thực sự, với **hai user và hai tenant có dữ liệu khác nhau**. Chỉ xem response có header `private` là chưa đủ để chứng minh CDN đã bypass.
+Proper tests run through real cache layers using **two distinct users and two tenants with distinct data**. Checking only `Cache-Control: private` in unit tests does not prove the CDN actually bypassed caching.
 
-| Tình huống | Kết quả kỳ vọng |
+| Scenario | Expected Outcome |
 |---|---|
-| GET catalog công khai hai lần | Shared cache có thể reuse đúng variant khi còn fresh |
-| Catalog đổi `Accept-Language` | Cache chọn đúng bản ngôn ngữ; không trộn variant |
-| GET profile có `private, no-store` | Shared HTTP cache không lưu; private HTTP cache tuân thủ cũng không lưu |
-| User A GET `/me/orders` rồi user B cùng URI | B chỉ thấy dữ liệu được phép của B, bất kể cache warm |
-| Hai user có cùng token scope nhưng khác subject | Không trộn response do cache key thiếu user |
-| Hai tenant cùng filter/cursor | Không dùng chung bản query/aggregate |
-| Cùng user đổi role hoặc membership | Permission mới được áp theo policy; không phục vụ cached private data trái quyền |
-| User bị logout rồi user khác login cùng browser profile | Không hiển thị cached app state của user trước |
-| Hai tab đổi tài khoản không đồng bộ | Không cập nhật UI mới bằng response cũ của session trước |
-| Service worker offline lưu cache `/me` | Không trả data sai account; từ chối offline nếu policy không cho phép |
-| Cookie-authenticated profile + `Set-Cookie` | Không bị CDN lưu/chia sẻ chỉ vì cache rule sai |
-| `Vary: Cookie` trên response riêng | Vẫn có `private/no-store`; không coi Vary là quyền |
-| `Vary: Authorization` với token refresh | Không lộ, không coi raw token là policy, không cache quá mức |
-| `If-None-Match` của user A gửi với token user B | Không trả `304` để tái sử dụng bản A; phải kiểm tra quyền và variant |
-| User mất quyền sau lần GET 200 | Conditional GET mới không được trả `304` bỏ qua quyền |
-| Dữ liệu `no-store` nhưng SDK lưu vào custom cache | Test application-managed storage và logout policy riêng |
-| Response `404` che ID ngoài quyền | Không bị negative-cache sang caller có quyền |
-| Response `403` có PII trong lỗi | Không lưu/tiết lộ dữ liệu nhạy cảm |
-| CDN bỏ một query quan trọng | Phát hiện va chạm representation và từ chối cấu hình |
-| `fields`/`include` có quyền khác nhau | Cache key/projection và field-level auth chính xác |
-| URL ký tải report hết hạn nhưng CDN cache còn | Không cho tải trái thời hạn/chữ ký |
-| URL ký thiếu/sai chữ ký nhưng path cache hit | Không bypass kiểm tra chữ ký ở edge/origin |
-| Tải file theo `Range` | Không reuse fragment trái quyền hoặc sai object version |
-| Role service tạm outage | Không phục vụ PII stale bằng cách fail open |
-| `stale-if-error` cho catalog công khai | Có thể phục vụ stale trong phạm vi hợp đồng |
-| `stale-if-error` cho profile nhạy cảm | Không bật để bỏ qua quyền hoặc retention |
-| Purge sau yêu cầu xóa dữ liệu | Các cache do hệ thống quản lý không tiếp tục phục vụ theo policy |
-| CDN và origin có Cache-Control khác nhau | Đối chiếu header thực đến client và cấu hình override |
-| Shared cache bị warm với tenant A | Tenant B không bao giờ thấy data của A |
-| HTTP 304 sau schema/version đổi | Validator không dùng nhầm representation cũ |
-| Cache bị đầy hoặc Redis lỗi | API fallback an toàn; không bỏ authentication/authorization |
-| Request ẩn trong browser bfcache sau logout | UI thực thi logic xác minh lại session trước khi hiển thị nhạy cảm theo môi trường |
-| Token/Set-Cookie/PII trong cache logs | Kiểm tra không có secret/PII trái retention và chính sách |
+| Public catalog GET twice | Shared cache reuses matching variant while fresh |
+| Catalog switches `Accept-Language` | Cache selects matching language; zero variant mixing |
+| Profile GET with `private, no-store` | Compliant shared and private HTTP caches store nothing |
+| User A GETs `/me/orders`, then user B same URI | B sees only B's permitted orders regardless of cache warmth |
+| Two users share token scope yet differ in subject | No cross-user leak from keys missing user ID |
+| Two tenants use identical filters/cursors | Never share query or aggregate results |
+| Same user changes role or membership | New permissions apply per policy; stale private data never violates access |
+| User logs out, another logs into same browser profile | Never displays prior user's cached app state |
+| Two browser tabs switch accounts asynchronously | Old session's in-flight responses never overwrite new UI |
+| Service Worker caches `/me` offline | Never serves wrong account; blocks offline if policy forbids |
+| Cookie-authenticated profile + `Set-Cookie` | Never stored/shared by CDN due to bad cache rule |
+| `Vary: Cookie` on private response | Still emits `private`/`no-store`; `Vary` never treated as auth |
+| `Vary: Authorization` across token refreshes | No leaks, raw tokens never relied on as policy, no unbounded churn |
+| User A's `If-None-Match` sent with user B's token | Never returns `304` reusing A's copy; verifies permissions and variant |
+| User loses permissions after `200` GET | Subsequent conditional GET never returns `304` bypassing auth |
+| `no-store` data saved by SDK into custom cache | Separate tests verify app storage and logout cleanup |
+| `404` masking unauthorized ID | Never negative-cached for authorized callers |
+| `403` containing PII in error payload | Never cached or leaked |
+| CDN strips a critical query parameter | Variant-collision test fails and rejects config |
+| `fields`/`include` with differing permissions | Accurate cache keys, projections, and field auth |
+| Signed report URL expired yet cached on CDN | Download blocked past expiry/signature validity |
+| Missing/bad signature hitting cached path | Edge/origin still rejects unauthenticated request |
+| `Range` file downloads | Never reuses fragments across permissions or versions |
+| Role service temporary outage | Never serves stale PII by failing open |
+| `stale-if-error` on public catalog | Serves stale within contract bounds |
+| `stale-if-error` on sensitive profile | Disabled so permissions/retention aren't bypassed |
+| Purge after data deletion request | System caches stop serving deleted data per policy |
+| CDN vs. origin `Cache-Control` mismatch | Audited actual client headers and overrides |
+| Shared cache warmed by tenant A | Tenant B never sees A's data |
+| HTTP `304` across schema/version change | Validators never match outdated representations |
+| Cache full or Redis outage | API degrades safely without skipping authentication/authorization |
+| Browser bfcache page after logout | UI re-verifies session before showing sensitive views per platform |
+| Tokens/`Set-Cookie`/PII in cache logs | Zero secrets/PII retained beyond policy |
 
-### 30.1. Kiểm tra các header bằng curl
+### 30.1. Verifying Headers with `curl`
 
 ```bash
-# Token test của user A
+# Test token for user A
 curl -i --max-time 10 \
   -H 'Authorization: Bearer <test_token_user_A>' \
   -H 'Accept: application/json' \
   'https://api.example.test/v1/me/orders?limit=10'
 
-# Token test của user B, cùng URL
+# Test token for user B, identical URL
 curl -i --max-time 10 \
   -H 'Authorization: Bearer <test_token_user_B>' \
   -H 'Accept: application/json' \
   'https://api.example.test/v1/me/orders?limit=10'
 ```
 
-Phải so **resource IDs, tenant, field projection, trạng thái cache và dữ liệu thực tế** chứ không chỉ thấy cả hai đều trả `200`. `example.test` chỉ là miền minh họa; không dùng bearer token production trong test ghi log.
+Compare **resource IDs, tenants, field projections, cache status, and actual bodies**—never stop at seeing `200` on both. `example.test` is illustrative; never put production bearer tokens into logged commands.
 
-### 30.2. Kiểm tra conditional GET
+### 30.2. Testing Conditional GETs
 
 ```bash
 curl -i --max-time 10 \
@@ -1265,109 +1264,109 @@ curl -i --max-time 10 \
   'https://api.example.test/v1/me/ui-preferences'
 ```
 
-Sau đó thử cùng ETag với một user khác hoặc sau khi quyền bị thu hồi; kiểm tra server **không lấy validator làm bằng chứng quyền**. Để mô phỏng CDN, cần test cả cache hit ở edge và cache miss ở origin.
+Then repeat the same ETag under another user or after revoking permissions, verifying the server **never treats validators as proof of access**. Test both edge cache hits and origin misses.
 
-### 30.3. Fake clock, fake permission source
+### 30.3. Simulated Clocks and Policy Sources
 
-Dùng fake clock để đẩy dữ liệu qua mốc `max-age`, `s-maxage`, TTL signed URL và retention; dùng fake policy source để mô phỏng role bị thu hồi, issuer thay đổi hoặc authz service outage. Kết quả phải được kiểm chứng theo mức đảm bảo công bố, không đánh đồng TTL expiration với quyền bị xóa.
+Use controllable test clocks to cross `max-age`, `s-maxage`, signed-URL TTLs, and retention windows; mock policy sources to simulate revoked roles, changed issuers, and authz outages. Verify guarantees against documented contracts without equating TTL expiration with permission revocation.
 
-## 31. Bài tập tình huống: lộ đơn hàng sau khi bật CDN
+## 31. Case Exercise: Order Leak After Enabling CDN
 
-Một nhóm triển khai một hệ thống bán lẻ nhiều tenant:
+A team runs a multi-tenant retail system:
 
-- `GET /v1/public/catalog` trả cùng catalog cho mọi người dùng, ngoại trừ ngôn ngữ.
-- `GET /v1/me/orders` trả đơn của user đã đăng nhập; xác thực bằng bearer token hoặc cookie ở hai nhóm client.
-- `GET /v1/tenants/{tenantId}/orders` trả danh sách theo membership/team.
-- `GET /v1/me/ui-preferences` trả giao diện cá nhân không quá nhạy cảm.
-- Một CDN được bật rule “cache GET 5 phút” cho toàn miền `api.example.test`.
-- CDN cache key chỉ dùng host + path, bỏ query và không phân biệt `Authorization`/`Cookie`.
-- Backend trả `Cache-Control: public, max-age=300` cho mọi GET vì muốn giảm tải.
-- Frontend dùng service worker lưu response `/v1/me/orders` vào cache tên `api-data`.
-- Một nhân viên user A logout; user B login cùng browser profile và thấy đơn cũ từ app cache.
-- Khi user đổi nhóm, Redis vẫn giữ cached order list của nhóm cũ 15 phút.
-- Download API trả URL ký cho file báo cáo; CDN bỏ query chứa chữ ký khỏi cache key.
-- Một người dùng có ETag của profile cũ gửi conditional GET sau khi mất quyền và server trả `304` trước khi chạy authorization.
-- Đội vận hành lập luận rằng chỉ cần `Vary: Authorization` là đủ và muốn giữ `public` trên mọi endpoint.
+- `GET /v1/public/catalog` returns the same catalog to everyone except language.
+- `GET /v1/me/orders` returns the signed-in user's orders via bearer token or cookie across two client types.
+- `GET /v1/tenants/{tenantId}/orders` returns lists by membership/team.
+- `GET /v1/me/ui-preferences` returns low-sensitivity UI settings.
+- A CDN enables "cache GET 5 minutes" across all of `api.example.test`.
+- CDN cache key uses only host + path, stripping queries and ignoring `Authorization`/`Cookie`.
+- Backend returns `Cache-Control: public, max-age=300` on every GET to cut load.
+- Frontend Service Worker saves `/v1/me/orders` into a cache named `api-data`.
+- User A logs out; user B logs into the same browser profile and sees old orders from app cache.
+- When a user switches teams, Redis keeps the old team's order list for 15 minutes.
+- Download API issues signed report URLs; CDN strips the signature query parameter from its key.
+- A user sends a stale profile ETag after losing access, and the server returns `304` before checking authorization.
+- Operations argues `Vary: Authorization` suffices and wants to keep `public` everywhere.
 
-### Câu hỏi
+### Questions
 
-1. Chỉ ra **ít nhất tám rủi ro** về shared cache, app cache, identity, query key và file download.
-2. Phân loại bốn endpoint theo public/private/no-store và giải thích mức nhạy cảm.
-3. Thiết kế header `Cache-Control`/`Vary` cho catalog công khai và hồ sơ/đơn hàng cá nhân.
-4. Vì sao `public` trên mọi GET là sai khi response chứa PII?
-5. Vì sao `Vary: Authorization` không thay authorization hoặc giải quyết cookie-authenticated requests?
-6. CDN cần bypass những route nào và cấu hình cache key nào cần sửa trước khi bật lại?
-7. Phân biệt private HTTP cache với Service Worker Cache Storage.
-8. Khi user logout và user khác login cùng browser, những cache/state nào phải được xử lý?
-9. Khi user bị chuyển nhóm, tại sao TTL Redis chưa hết không đủ để trả data cũ?
-10. Tại sao signed URL hợp lệ ở origin vẫn có thể bị bypass ở edge nếu query signature không được kiểm?
-11. Vì sao `304 Not Modified` phải được quyết định sau authorization?
-12. Đề xuất **tối thiểu 12 contract tests**, bao gồm hai user/tenant, đổi quyền, token rotation, CDN hit, negative caching và signed URL.
-13. Lập kế hoạch khắc phục sự cố nếu đã có bằng chứng user B thấy dữ liệu của A.
+1. Identify at least **eight security risks** across shared caches, app caches, identity, query keys, and file downloads.
+2. Classify the four endpoints across `public`/`private`/`no-store` and explain their sensitivity.
+3. Design `Cache-Control`/`Vary` headers for the public catalog and personal profiles/orders.
+4. Why is `public` on every GET wrong when responses hold PII?
+5. Why doesn't `Vary: Authorization` replace authorization or solve cookie-authenticated traffic?
+6. Which routes must the CDN bypass, and what cache-key rules must be fixed before re-enabling?
+7. Distinguish browser private HTTP caches from Service Worker Cache Storage.
+8. On logout and subsequent login on the same browser, which caches/states must be handled?
+9. When a user switches teams, why isn't an unexpired Redis TTL valid justification to return old team data?
+10. Why can a signed URL secure at origin still be bypassed at the edge if query signatures go unchecked?
+11. Why must `304 Not Modified` be evaluated only after authorization?
+12. Propose **at least 12 contract tests** covering two users/tenants, permission changes, token rotation, CDN hits, negative caching, and signed URLs.
+13. Outline an incident remediation plan once evidence shows user B saw user A's data.
 
-### Gợi ý giải quyết
+### Guided Solutions
 
-- **(1)** Các rủi ro gồm public PII, cache key thiếu user/tenant/query, cookie không được phân vùng, service worker không dọn, stale role Redis, 304 bỏ quyền, download signed URL bypass, negative caching và log URL/PII.
-- **(2)** Catalog công khai có thể shared-cache; orders/profile nên no-store nếu nhạy cảm; preferences ít nhạy cảm có thể private cache trong phạm vi policy; tenant orders không được shared public.
-- **(3)** Catalog có thể dùng `public, max-age=60, s-maxage=300` và `Vary: Accept-Language` nếu representation đổi theo ngôn ngữ. Dữ liệu riêng có thể dùng `private, no-store`; không dùng public.
-- **(4)** `public` truyền ý định cho phép shared caching theo RFC, có thể làm rò dữ liệu khi key thiếu phân vùng.
-- **(5)** `Vary` chỉ chọn representation theo header và không tái xác minh permission; cookie thuộc cơ chế khác và CDN có thể cấu hình bỏ qua biến thể.
-- **(6)** Bypass authenticated/private routes; sửa query/host/header semantics cho public caching; kiểm chứng authz trước cache hit; không phát public data ngoài policy.
-- **(7)** Private HTTP cache chịu semantics caching; Service Worker dùng code ứng dụng tự quản lý Cache Storage và namespace.
-- **(8)** Invalidate application query cache, service worker/offline entries, state UI, request đang bay và credential; kiểm thử browser navigation/bfcache theo nền tảng.
-- **(9)** TTL phản ánh độ mới data, không thay quyền; cần reauthorization/revision và invalidation khi policy đổi.
-- **(10)** Edge cache hit không xác minh chữ ký và bỏ query security parameter có thể trả bản đã lưu cho người không có capability hợp lệ.
-- **(11)** Vì `304` cho phép dùng cached body; trả trước authorization có thể tái cho phép sử dụng bản đã bị thu hồi.
-- **(12)** Test đúng cả HTTP header, origin/CDN hit, hai tenants, cookie/bearer, ETag/304, 404/403, logout, role revoke, signed URL, cache stale và app-level storage.
-- **(13)** Ngừng cache các route nhạy cảm, purge và vô hiệu hóa các bản sao/URL liên quan theo khả năng, xác nhận lỗ hổng, điều tra log không sao chép PII tràn lan, khắc phục logic quyền/key và xử lý thông báo theo quy trình sự cố.
+- **(1)** Risks: public PII, keys omitting user/tenant/query, unpartitioned cookies, unpurged Service Worker, stale Redis roles, pre-auth `304`, signed-URL edge bypass, negative caching, and URL/PII logging.
+- **(2)** Public catalog may shared-cache; orders/profiles should use `no-store` if sensitive; low-sensitivity preferences may private-cache per policy; tenant orders must never be shared publicly.
+- **(3)** Catalog can use `public, max-age=60, s-maxage=300` and `Vary: Accept-Language` if language varies by header. Private data uses `private, no-store`; never `public`.
+- **(4)** `public` invites shared caching per RFC, leaking data whenever keys lack isolation.
+- **(5)** `Vary` only selects representations by header without rechecking permissions; cookies work differently and CDNs may ignore header variants.
+- **(6)** Bypass all authenticated/private routes; fix query/host/header keying for public caching; check authz before cache hits; never publish private data outside policy.
+- **(7)** Private HTTP caches follow HTTP caching semantics; Service Workers use app-written JavaScript managing Cache Storage and namespaces directly.
+- **(8)** Clear/invalidate app query caches, Service Worker/offline entries, UI state, in-flight requests, and credentials; test browser navigation/bfcache per platform.
+- **(9)** TTL tracks data freshness, not permissions; enforce reauthorization/revisions and invalidate on policy shifts.
+- **(10)** Edge cache hits skipping signature checks and stripping query security params serve stored files to unauthorized callers.
+- **(11)** Because `304` authorizes reusing a cached body; emitting it pre-auth re-enables revoked data.
+- **(12)** Test HTTP headers, origin/CDN hits, two tenants, cookie/bearer auth, ETag/`304`, `404`/`403`, logout, role revocation, signed URLs, stale data, and app-level storage.
+- **(13)** Disable caching on sensitive routes, purge/revoke exposed entries and URLs, confirm root cause, audit logs without spreading PII, fix auth/keying, and execute incident notifications per org policy.
 
-**Bài tập mở rộng:** Vẽ sơ đồ đường đi qua browser cache → CDN → gateway → backend Redis. Đối với từng cache, điền: *dữ liệu nào được phép lưu, cache key gồm gì, caller nào có thể hit, điểm nào xác minh quyền, TTL nào áp dụng và sự kiện nào làm invalidation*. Sau đó đưa ra hai thiết kế: **(A)** không cache HTTP với PII; **(B)** cho phép private client cache với UI preferences ít nhạy cảm. So sánh chi phí và rủi ro để giải thích lựa chọn.
+**Extension exercise:** Diagram the path browser cache → CDN → gateway → backend Redis. For each tier, fill in: *allowed data, cache key composition, eligible callers, authorization checkpoint, TTL, and invalidation trigger*. Then compare two designs: **(A)** no HTTP caching for PII; **(B)** private client caching for low-sensitivity UI preferences. Compare cost and risk to justify your choice.
 
-## 32. Checklist trước khi phát hành API có cache
+## 32. Pre-Release Checklist for APIs Using Caching
 
-- [ ] Đã phân loại từng representation: public, private, nhạy cảm, tenant-wide, signed capability.
-- [ ] Biết rõ cache ở browser, app, service worker, CDN, proxy, gateway, Redis và DB.
-- [ ] `private`/`no-store`/`no-cache` được dùng đúng semantics của RFC 9111.
-- [ ] Không dùng `public`/`s-maxage` vô thức trên response chứa PII.
-- [ ] Response có `Authorization` được xử lý theo quy tắc special-case shared cache.
-- [ ] Cookie và `Set-Cookie` không bị coi nhầm là lệnh tự cấm cache.
-- [ ] `Vary` dùng cho representation variants, không dùng thay authorization.
-- [ ] Public cache key phân biệt host/path/query và headers có ảnh hưởng nội dung.
-- [ ] Private/application cache key hoặc policy tách đúng tenant, user, app, role và projection.
-- [ ] Không đưa raw token, cookie hoặc signed URL nhạy cảm vào key/log.
-- [ ] Cache hit vẫn phải chịu kiểm tra quyền và policy phù hợp.
-- [ ] Conditional GET/`304` chỉ dùng khi caller còn được phép với representation đúng.
-- [ ] ETag không bị dùng chung sai scope hoặc chứa PII nhạy cảm.
-- [ ] Thay đổi quyền, membership, role và xóa dữ liệu có kế hoạch invalidation/thu hồi.
-- [ ] Không dựa vào TTL duy nhất như một ACL hay bằng chứng quyền hiện tại.
-- [ ] Logout/account switch dọn cache do ứng dụng quản lý và chặn response session cũ.
-- [ ] Offline caching được phê duyệt theo data classification và có chính sách revoke.
-- [ ] `stale-if-error`/`stale-while-revalidate` không bypass quyền với PII.
-- [ ] Error 401/403/404 cá nhân có cache policy để tránh cross-user negative caching.
-- [ ] Signed URL/Range/download không bị CDN cache hit bỏ kiểm tra capability/authorization.
-- [ ] Composite/batch/pagination lọc quyền trước khi lưu hoặc chọn representation.
-- [ ] CDN không có rule override origin cache policy trái ý định bảo mật.
-- [ ] CORS và cookie flags không bị nhầm với HTTP cache directives.
-- [ ] HTTP `no-store` không bị nhầm với việc xóa app database/log hoặc bản sao cũ.
-- [ ] Có test end-to-end qua CDN với ít nhất hai user, hai tenant và các phiên khác nhau.
-- [ ] Có monitoring cho cache hit, stale ratio, invalidation lag và sự kiện cross-scope.
-- [ ] Có quy trình incident response nếu PII đã bị cache/shared sai.
+- [ ] Classified every representation: public, private, sensitive, tenant-wide, signed capability.
+- [ ] Mapped caches in browsers, apps, Service Workers, CDNs, proxies, gateways, Redis, and DBs.
+- [ ] `private`/`no-store`/`no-cache` follow exact RFC 9111 semantics.
+- [ ] Never placed `public`/`s-maxage` carelessly on PII responses.
+- [ ] Responses with `Authorization` obey special shared-cache rules.
+- [ ] Cookies/`Set-Cookie` never mistaken for automatic cache bans.
+- [ ] `Vary` used for representation variants, never instead of authorization.
+- [ ] Public cache keys distinguish host/path/queries and content-affecting headers.
+- [ ] Private/application cache keys or policies isolate tenant, user, app, role, and projection.
+- [ ] Raw tokens, cookies, and sensitive signed URLs excluded from keys and logs.
+- [ ] Cache hits still pass active permission and policy checks.
+- [ ] Conditional GET/`304` applies only when caller remains authorized for that representation.
+- [ ] ETags never shared across scopes or embedded with sensitive PII.
+- [ ] Permission, membership, role changes, and data deletions trigger proper invalidation/revocation.
+- [ ] TTL never treated as an ACL or proof of active permissions.
+- [ ] Logout/account switch cleans app-managed caches and blocks old-session responses.
+- [ ] Offline caching approved per data classification with revocation rules.
+- [ ] `stale-if-error`/`stale-while-revalidate` never bypass PII permissions.
+- [ ] Personal `401`/`403`/`404` errors have policies preventing cross-user negative caching.
+- [ ] Signed URLs/`Range`/downloads never bypass capability/auth checks on CDN cache hits.
+- [ ] Composites, batches, and pagination authorize before storing or selecting representations.
+- [ ] CDN has no override rules breaking origin security directives.
+- [ ] CORS and cookie flags not confused with HTTP cache directives.
+- [ ] HTTP `no-store` not mistaken for wiping app databases, logs, or older copies.
+- [ ] End-to-end CDN tests cover at least two users, two tenants, and distinct sessions.
+- [ ] Monitoring tracks cache hits, stale ratios, invalidation lag, and cross-scope anomalies.
+- [ ] Incident response runbook exists for accidental PII caching/sharing.
 
-## 33. Ghi nhớ
+## 33. Key Takeaways
 
-**Cache dùng chung và cache riêng có ranh giới bảo mật khác nhau.** Một shared HTTP cache như CDN có thể phục vụ nhiều caller; `Cache-Control: private` ngăn shared cache lưu response theo semantics, nhưng không cấm private cache lưu. `Cache-Control: no-store` yêu cầu HTTP cache không lưu; `no-cache` cho phép lưu nhưng đòi revalidation trước reuse. `public` và `s-maxage` là những directive mạnh khi chủ đích cho phép dùng chung, vì vậy không được áp nhầm cho dữ liệu cá nhân.
+**Shared caches and private caches have distinct security boundaries.** A shared HTTP cache like a CDN serves many callers; `Cache-Control: private` bars shared caches per semantics yet allows private storage. `Cache-Control: no-store` bars HTTP storage; `no-cache` allows storage yet requires revalidation before reuse. `public` and `s-maxage` intentionally enable sharing—never apply them casually to personal data.
 
-**Authorization, Cookie, Vary và ETag không phải các cơ chế thay thế phân quyền.** `Vary` phân biệt representation variants; `ETag` và `304` tối ưu việc tái xác thực nội dung; cache key phân vùng các bản ghi. **Quyền hiện tại vẫn phải được kiểm tra**, nhất là khi user đổi tenant, mất vai trò hoặc dùng cùng thiết bị với người khác. Với dữ liệu nhạy cảm, ưu tiên không lưu HTTP cache; nếu cần private/offline caching cho use case phù hợp, phải có namespace, encryption, retention, logout và revocation policy.
+**`Authorization`, `Cookie`, `Vary`, and `ETag` never replace authorization.** `Vary` separates representation variants; `ETag` and `304` optimize content validation; cache keys partition entries. **Active permissions must still be verified**, especially when users switch tenants, lose roles, or share devices. For sensitive data, prefer avoiding HTTP cache storage; where private/offline caching is justified, enforce namespaces, encryption, retention, logout cleanup, and revocation policies.
 
-**Tối ưu đúng là nhanh hơn mà không mở rộng người được đọc.** Catalog công khai có thể hưởng lợi từ CDN shared cache; order, profile, báo cáo và file cá nhân phải được bảo vệ cả ở browser, service worker, gateway, edge, app cache và storage. Test phải mô phỏng cache hit dưới những danh tính khác nhau, thay quyền, conditional `304`, signed URL expiry và stale data, chứ không chỉ kiểm tra status 200 hay có header Cache-Control.
+**Good optimization speeds up delivery without expanding who can read data.** Public catalogs thrive on CDN shared caches; personal orders, profiles, reports, and files require end-to-end protection across browsers, Service Workers, gateways, edges, app caches, and storage. Test cache hits across distinct identities, permission changes, conditional `304`s, signed-URL expiries, and stale windows—not merely `200` statuses or header presence.
 
-**Tài liệu tham khảo:**
+**References:**
 
-- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111): private/shared caches, `Cache-Control`, freshness, `Vary`, authorized requests và reuse.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): GET/HEAD, `ETag`, `If-None-Match`, `304`, `206`, `401`/`403`/`404` và representation.
+- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111): private/shared caches, `Cache-Control`, freshness, `Vary`, authorized requests, and reuse.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): GET/HEAD, `ETag`, `If-None-Match`, `304`, `206`, `401`/`403`/`404`, and representations.
 - [RFC 5861 — HTTP Cache-Control Extensions for Stale Content](https://www.rfc-editor.org/rfc/rfc5861): `stale-while-revalidate`, `stale-if-error`.
-- [RFC 6266 — Content-Disposition in HTTP](https://www.rfc-editor.org/rfc/rfc6266): filename và nội dung tải xuống.
-- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457): lỗi có cấu trúc.
-- [OpenAPI Specification](https://spec.openapis.org/oas/latest.html): response headers và API contracts.
-- [OWASP API Security Top 10](https://owasp.org/API-Security/): Broken Object Level Authorization và các rủi ro quyền/tiêu thụ tài nguyên.
-- [OWASP Web Security Testing Guide](https://owasp.org/www-project-web-security-testing-guide/): kiểm thử hành vi bảo mật web, caching và session theo rủi ro.
+- [RFC 6266 — Content-Disposition in HTTP](https://www.rfc-editor.org/rfc/rfc6266): download filenames and disposition.
+- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457): structured errors.
+- [OpenAPI Specification](https://spec.openapis.org/oas/latest.html): response headers and API contracts.
+- [OWASP API Security Top 10](https://owasp.org/API-Security/): Broken Object Level Authorization and resource consumption risks.
+- [OWASP Web Security Testing Guide](https://owasp.org/www-project-web-security-testing-guide/): testing web security, caching, and session behaviors by risk.

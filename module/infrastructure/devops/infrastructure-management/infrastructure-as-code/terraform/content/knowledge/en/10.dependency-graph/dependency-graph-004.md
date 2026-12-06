@@ -1,14 +1,14 @@
-# Phân biệt phụ thuộc giữa resource, data source và module
+# Distinguishing Dependencies Among Resources, Data Sources, and Modules
 
-Terraform xây dựng đồ thị phụ thuộc (dependency graph) từ các tham chiếu và khai báo trong cấu hình để xác định thao tác nào cần thực hiện trước, thao tác nào có thể chạy song song và khi nào một giá trị có thể được đọc. Resource, data source và module đều tham gia vào đồ thị, nhưng mỗi loại đại diện cho một vai trò khác nhau.
+Terraform builds a dependency graph from references and declarations in the configuration to determine which operations must execute first, which operations can run in parallel, and when a value can be read. Resources, data sources, and modules all participate in the graph, yet each plays a distinct role.
 
-Resource mô tả đối tượng mà Terraform quản lý vòng đời. Data source truy vấn thông tin từ hệ thống hoặc đối tượng có sẵn. Module nhóm các khai báo thành một đơn vị cấu hình có giao diện input và output. Hiểu đúng sự khác nhau này giúp bạn dự đoán thứ tự plan/apply, tránh phụ thuộc dư thừa và xử lý các trường hợp Terraform trì hoãn việc đọc dữ liệu.
+A resource describes an object whose lifecycle Terraform manages. A data source queries information from a system or existing objects. A module groups declarations into a unit of configuration with an input and output interface. Understanding these differences helps you predict plan/apply ordering, avoid redundant dependencies, and handle cases where Terraform defers data reads.
 
-## 1. Đồ thị phụ thuộc mô tả điều gì?
+## 1. What Does the Dependency Graph Describe?
 
-Đồ thị phụ thuộc là mô hình các quan hệ cần thiết giữa những thành phần trong một lần chạy Terraform. Một nút có thể đại diện cho resource, data source, module, cấu hình provider hoặc một thao tác liên quan. Một cạnh thể hiện rằng một thành phần cần thành phần khác được xử lý trước.
+The dependency graph models required relationships among components in a Terraform run. A node can represent a resource, data source, module, provider configuration, or a related operation. An edge indicates that one component needs another component to be processed first.
 
-Ví dụ, subnet cần VPC ID để được tạo. Nếu cấu hình subnet tham chiếu **aws_vpc.main.id**, Terraform hiểu rằng VPC phải sẵn sàng trước subnet:
+For example, a subnet needs a VPC ID to be created. If the subnet configuration references **aws_vpc.main.id**, Terraform understands that the VPC must be ready before the subnet:
 
 ~~~hcl
 resource "aws_vpc" "main" {
@@ -21,24 +21,24 @@ resource "aws_subnet" "application" {
 }
 ~~~
 
-Quan hệ có thể biểu diễn như sau:
+The relationship can be represented as follows:
 
 ~~~mermaid
 flowchart TD
-    VPC["resource aws_vpc.main"] -->|"id được tham chiếu"| SUBNET["resource aws_subnet.application"]
+    VPC["resource aws_vpc.main"] -->|"referenced id"| SUBNET["resource aws_subnet.application"]
 ~~~
 
-Trong sơ đồ, mũi tên đi từ thành phần cần được xử lý trước tới thành phần phụ thuộc vào nó. Terraform dùng đồ thị để sắp xếp các thao tác, không dựa đơn thuần vào thứ tự các block xuất hiện trong tệp HCL.
+In the diagram, the arrow goes from the component that must be processed first to the component that depends on it. Terraform uses the graph to sequence operations rather than relying simply on the order blocks appear in HCL files.
 
-Nếu hai resource không phụ thuộc nhau, Terraform có thể thực hiện các thao tác tương ứng song song, trong giới hạn song song được cấu hình. Vì vậy, đồ thị không chỉ xác định thứ tự mà còn giúp Terraform tận dụng khả năng chạy đồng thời.
+If two resources do not depend on each other, Terraform can execute their corresponding operations in parallel, within the configured parallelism limit. Thus, the graph not only determines order but also enables Terraform to take advantage of concurrent execution.
 
-## 2. Phụ thuộc giữa các resource
+## 2. Dependencies Between Resources
 
-Resource đại diện cho đối tượng mà Terraform chịu trách nhiệm quản lý như VPC, subnet, security group, máy ảo hoặc bucket. Một resource có thể phụ thuộc vào resource khác thông qua thuộc tính đầu ra của resource đó.
+Resources represent objects Terraform is responsible for managing, such as VPCs, subnets, security groups, virtual machines, or buckets. One resource can depend on another through an output attribute of that resource.
 
-### 2.1. Phụ thuộc ngầm qua tham chiếu thuộc tính
+### 2.1. Implicit Dependencies via Attribute References
 
-Đây là cách khai báo nên ưu tiên. Khi argument của resource tham chiếu thuộc tính của resource khác, Terraform tự suy ra quan hệ phụ thuộc.
+This is the preferred way to declare dependencies. When a resource argument references an attribute of another resource, Terraform automatically infers the dependency relationship.
 
 ~~~hcl
 resource "aws_vpc" "main" {
@@ -63,14 +63,14 @@ resource "aws_instance" "application" {
 }
 ~~~
 
-Các quan hệ được suy ra:
+The inferred relationships are:
 
-- Subnet phụ thuộc VPC qua **aws_vpc.main.id**.
-- Security group phụ thuộc VPC qua **aws_vpc.main.id**.
-- EC2 instance phụ thuộc subnet qua **aws_subnet.application.id**.
-- EC2 instance phụ thuộc security group qua **aws_security_group.application.id**.
+- The subnet depends on the VPC via **aws_vpc.main.id**.
+- The security group depends on the VPC via **aws_vpc.main.id**.
+- The EC2 instance depends on the subnet via **aws_subnet.application.id**.
+- The EC2 instance depends on the security group via **aws_security_group.application.id**.
 
-Đồ thị tương ứng:
+Corresponding graph:
 
 ~~~mermaid
 flowchart TD
@@ -80,15 +80,15 @@ flowchart TD
     SG --> EC2
 ~~~
 
-Terraform có thể tạo VPC trước, sau đó tạo subnet và security group. Khi cả subnet và security group đã sẵn sàng, EC2 instance mới có đủ các giá trị cần thiết để tạo.
+Terraform can create the VPC first, then create the subnet and security group. Only once both the subnet and security group are ready does the EC2 instance have all the values needed to be created.
 
-Tham chiếu vừa cung cấp dữ liệu, vừa thể hiện quan hệ thứ tự. Nhờ vậy, cấu hình mô tả được lý do phụ thuộc thay vì chỉ ép một thứ tự chạy.
+References both supply data and express ordering relationships. Consequently, the configuration describes the reason for the dependency rather than merely forcing an execution order.
 
-### 2.2. Phụ thuộc tường minh bằng depends_on
+### 2.2. Explicit Dependencies with depends_on
 
-Có trường hợp một resource cần chờ resource khác hoàn tất nhưng không sử dụng thuộc tính của resource đó. Terraform không thể suy ra quan hệ này từ dữ liệu, vì vậy có thể khai báo **depends_on**.
+There are cases where one resource must wait for another resource to finish without using any attribute of that resource. Terraform cannot infer this relationship from data, so you can declare **depends_on**.
 
-Ví dụ, ứng dụng cần IAM policy attachment hoàn tất trước khi tạo instance, dù resource instance không tham chiếu thuộc tính của attachment:
+For example, the application needs the IAM policy attachment to finish before creating the instance, even though the instance resource does not reference any attribute of the attachment:
 
 ~~~hcl
 data "aws_iam_policy_document" "ec2_assume_role" {
@@ -128,28 +128,28 @@ resource "aws_instance" "application" {
 }
 ~~~
 
-EC2 instance tham chiếu instance profile nên Terraform đã suy ra phụ thuộc tới role thông qua profile. Tuy nhiên, tham chiếu profile không thể hiện rằng policy attachment cũng phải hoàn tất trước khi instance được tạo. **depends_on** bổ sung đúng quan hệ vận hành còn thiếu này.
+The EC2 instance references the instance profile, so Terraform has already inferred a dependency on the role through the profile. However, referencing the profile does not express that the policy attachment must also finish before the instance is created. **depends_on** adds this exact missing operational relationship.
 
-**depends_on** nhận danh sách tham chiếu tĩnh tới resource hoặc module. Không dùng nó để thay thế mọi tham chiếu thuộc tính. Khi có thể biểu diễn phụ thuộc bằng một giá trị thực sự được sử dụng, hãy dùng tham chiếu trực tiếp.
+**depends_on** accepts a list of static references to resources or modules. Do not use it to replace attribute references. Whenever a dependency can be represented by a value that is actually used, use a direct reference.
 
-### 2.3. Vì sao depends_on quá rộng gây bất lợi?
+### 2.3. Why Is an Overly Broad depends_on Disadvantageous?
 
-Một phụ thuộc tường minh có thể khiến Terraform phải chờ toàn bộ thao tác của đối tượng được tham chiếu, kể cả khi một số thao tác không ảnh hưởng trực tiếp đến giá trị cần dùng. Điều này có thể:
+An explicit dependency can force Terraform to wait on all operations of the referenced object, even when some operations do not directly affect the needed value. This can:
 
-- Làm giảm số thao tác có thể chạy song song.
-- Khiến Terraform phải chờ tới apply mới đọc được một số giá trị.
-- Làm plan xuất hiện nhiều giá trị **known after apply** hơn.
-- Che khuất quan hệ dữ liệu thực sự giữa các resource.
+- Reduce the number of operations that can run in parallel.
+- Force Terraform to wait until apply to read certain values.
+- Cause more **known after apply** values to appear in the plan.
+- Obscure the actual data relationships between resources.
 
-Hãy chỉ thêm **depends_on** khi có một quan hệ vận hành cụ thể mà tham chiếu thuộc tính không thể thể hiện.
+Only add **depends_on** when there is a specific operational relationship that attribute references cannot express.
 
-## 3. Phụ thuộc liên quan đến data source
+## 3. Dependencies Related to Data Sources
 
-Data source dùng để truy vấn dữ liệu từ hệ thống hoặc đối tượng đã có. Khác resource, khai báo data source không yêu cầu Terraform tạo, cập nhật hoặc xóa đối tượng được truy vấn. Tuy vậy, data source vẫn là một thành phần trong đồ thị vì kết quả đọc có thể là đầu vào cho resource hoặc module khác.
+Data sources are used to query data from systems or existing objects. Unlike resources, declaring a data source does not instruct Terraform to create, update, or delete the queried object. Even so, a data source is still an element in the graph because its read result can serve as input to other resources or modules.
 
-### 3.1. Resource phụ thuộc vào kết quả data source
+### 3.1. Resources Depending on Data Source Results
 
-Ví dụ, EC2 instance cần AMI ID được truy vấn từ AWS:
+For example, an EC2 instance needs an AMI ID queried from AWS:
 
 ~~~hcl
 data "aws_ami" "ubuntu" {
@@ -168,20 +168,20 @@ resource "aws_instance" "web" {
 }
 ~~~
 
-Resource **aws_instance.web** sử dụng kết quả **data.aws_ami.ubuntu.id**. Vì thế, Terraform cần có kết quả data source trước khi có thể xác định đầy đủ cấu hình instance.
+The resource **aws_instance.web** uses the result **data.aws_ami.ubuntu.id**. Therefore, Terraform needs the data source result before it can fully determine the instance configuration.
 
-Đồ thị dữ liệu và thao tác:
+Data and operation graph:
 
 ~~~mermaid
 flowchart TD
-    QUERY["data.aws_ami.ubuntu"] -->|"id của AMI"| EC2["aws_instance.web"]
+    QUERY["data.aws_ami.ubuntu"] -->|"AMI id"| EC2["aws_instance.web"]
 ~~~
 
-Data source thường được đọc trong giai đoạn plan nếu các đối số truy vấn đã biết và không có phụ thuộc đang chờ thay đổi. Khi đó, plan có thể hiển thị AMI ID cụ thể trước apply.
+Data sources are normally read during the plan stage if query arguments are known and no pending dependencies are changing. In that case, the plan can display the specific AMI ID before apply.
 
-### 3.2. Data source phụ thuộc vào resource
+### 3.2. Data Sources Depending on Resources
 
-Một data source có thể cần giá trị do resource tạo ra. Khi đó data source tham chiếu thuộc tính resource trong đối số truy vấn.
+A data source may need a value produced by a resource. In that case, the data source references the resource's attribute in its query arguments.
 
 ~~~hcl
 resource "aws_vpc" "main" {
@@ -196,25 +196,25 @@ data "aws_subnets" "in_vpc" {
 }
 ~~~
 
-Data source **aws_subnets.in_vpc** cần VPC ID do **aws_vpc.main** tạo. Trong lần triển khai đầu tiên, VPC ID chưa tồn tại ở thời điểm plan. Terraform có thể trì hoãn việc đọc data source tới apply, sau khi VPC được tạo và ID đã có.
+The data source **aws_subnets.in_vpc** needs the VPC ID created by **aws_vpc.main**. On the initial deployment, the VPC ID does not exist at plan time. Terraform may defer reading the data source until apply, after the VPC is created and the ID is available.
 
-Đây là điểm quan trọng khi đọc plan: data source có thể được đánh dấu là sẽ đọc trong apply hoặc có các thuộc tính chưa biết trước khi apply. Điều đó không nhất thiết là lỗi; nó phản ánh thứ tự dữ liệu cần được tạo ra trước khi truy vấn.
+This is an important point when reading a plan: a data source may be marked as being read during apply or have attributes that are unknown before apply. That is not necessarily an error; it reflects the order in which data must be created before being queried.
 
-### 3.3. Khi nào Terraform đọc data source ở plan hoặc apply?
+### 3.3. When Does Terraform Read a Data Source During Plan vs. Apply?
 
-Thông thường, Terraform đọc data source trong plan khi:
+Typically, Terraform reads a data source during plan when:
 
-- Tất cả đối số truy vấn đã biết.
-- Data source không phụ thuộc vào resource đang được tạo hoặc thay đổi trong cùng kế hoạch.
-- Không có phụ thuộc tường minh khiến thao tác đọc phải chờ.
+- All query arguments are already known.
+- The data source does not depend on a resource being created or modified in the same plan.
+- No explicit dependency forces the read operation to wait.
 
-Terraform có thể hoãn việc đọc tới apply khi:
+Terraform may defer reading until apply when:
 
-- Một đối số của data source phụ thuộc vào giá trị chỉ có sau khi resource được tạo.
-- Data source có **depends_on** trỏ tới resource đang thay đổi trong kế hoạch.
-- Một điều kiện hoặc tham chiếu khác làm cho việc đọc chưa thể thực hiện an toàn trong plan.
+- An argument of the data source depends on a value only available after a resource is created.
+- The data source has a **depends_on** pointing to a resource changing in the plan.
+- Another condition or reference prevents the read from being performed safely during plan.
 
-Ví dụ:
+For example:
 
 ~~~hcl
 resource "aws_vpc" "main" {
@@ -229,13 +229,13 @@ data "aws_subnets" "in_vpc" {
 }
 ~~~
 
-Ở đây, tham chiếu **aws_vpc.main.id** đã tạo phụ thuộc ngầm. Vì VPC ID chỉ có sau khi VPC được tạo, Terraform có thể trì hoãn việc đọc data source tới apply. Không cần thêm **depends_on** vì quan hệ dữ liệu đã thể hiện đầy đủ thứ tự cần thiết.
+Here, the reference **aws_vpc.main.id** already creates an implicit dependency. Because the VPC ID only exists after the VPC is created, Terraform can defer reading the data source until apply. There is no need to add **depends_on** because the data relationship already fully expresses the required order.
 
-### 3.4. Data source cũng có thể dùng depends_on
+### 3.4. Data Sources Can Also Use depends_on
 
-Data source hỗ trợ meta-argument **depends_on**. Có thể cần dùng khi việc đọc dữ liệu phải chờ một thay đổi khác dù đối số truy vấn không trực tiếp tham chiếu thuộc tính của resource đó.
+Data sources support the **depends_on** meta-argument. It may be needed when reading data must wait for another change even though query arguments do not directly reference an attribute of that resource.
 
-Ví dụ, sau khi tạo subnet, cấu hình cần truy vấn danh sách subnet theo tag. Data source dùng bộ lọc tĩnh nên không tham chiếu thuộc tính của resource; **depends_on** thể hiện rằng subnet phải được tạo trước khi truy vấn:
+For example, after creating a subnet, the configuration needs to query the subnet list by tag. The data source uses a static filter and thus does not reference an attribute of the resource; **depends_on** indicates that the subnet must be created before querying:
 
 ~~~hcl
 resource "aws_vpc" "main" {
@@ -263,29 +263,29 @@ data "aws_subnets" "application" {
 }
 ~~~
 
-Ở đây data source chờ resource subnet hoàn tất rồi mới truy vấn theo tag. Trong cấu hình thật, chỉ đặt **depends_on** nếu thao tác đọc thực sự cần chờ một thay đổi có liên quan. Không thêm phụ thuộc cho một data source chỉ vì muốn các block chạy theo thứ tự văn bản.
+Here the data source waits for the subnet resource to finish before querying by tag. In real configurations, only set **depends_on** if the read operation genuinely needs to wait for a related change. Do not add dependencies to a data source just because you want blocks to run in textual order.
 
-## 4. Phụ thuộc liên quan đến module
+## 4. Dependencies Related to Modules
 
-Module là tập hợp các tệp Terraform trong một thư mục. Root module hoặc module khác có thể gọi module đó qua block **module**. Module giúp nhóm resource, data source, biến và output thành một đơn vị có giao diện rõ ràng.
+A module is a collection of Terraform files in a directory. The root module or another module can call that module via a **module** block. Modules help group resources, data sources, variables, and outputs into a unit with a clear interface.
 
-Module không phải một resource cloud độc lập. Khi nói một module phụ thuộc vào module khác, ý nghĩa là các resource hoặc data source bên trong module gọi cần kết quả hoặc cần chờ các thành phần của module được gọi.
+A module is not an independent cloud resource. When we say one module depends on another module, it means the resources or data sources inside the calling module need results from or must wait for components of the called module.
 
-### 4.1. Phụ thuộc giữa module qua output
+### 4.1. Inter-Module Dependencies via Outputs
 
-Cách phổ biến nhất để thể hiện phụ thuộc giữa hai module là module sau tham chiếu output của module trước.
+The most common way to express a dependency between two modules is for the later module to reference an output of the earlier module.
 
-Module mạng công bố VPC ID:
+The network module exposes a VPC ID:
 
 ~~~hcl
 # modules/network/outputs.tf
 output "vpc_id" {
-  description = "ID VPC được tạo"
+  description = "Created VPC ID"
   value       = aws_vpc.main.id
 }
 ~~~
 
-Root module gọi module mạng và truyền output cho module compute:
+The root module calls the network module and passes the output to the compute module:
 
 ~~~hcl
 module "network" {
@@ -298,22 +298,22 @@ module "compute" {
 }
 ~~~
 
-Module **compute** cần giá trị **module.network.vpc_id** để cấu hình các resource bên trong. Terraform hiểu rằng giá trị đó phụ thuộc vào VPC do module network quản lý.
+Module **compute** needs the value **module.network.vpc_id** to configure its internal resources. Terraform understands that this value depends on the VPC managed by the network module.
 
-Đồ thị ở mức module và resource:
+Graph at the module and resource levels:
 
 ~~~mermaid
 flowchart TD
     N["module.network"] -->|"output vpc_id"| C["module.compute"]
-    V["aws_vpc.main trong network"] --> N
-    C --> I["resource compute dùng vpc_id"]
+    V["aws_vpc.main in network"] --> N
+    C --> I["compute resource using vpc_id"]
 ~~~
 
-Tham chiếu output thể hiện rõ dữ liệu được trao đổi giữa hai module. Nó cũng cho Terraform biết phần nào của module được sử dụng để tạo giá trị đầu vào cho module tiếp theo.
+Output references clearly express the data exchanged between two modules. They also tell Terraform which part of a module is used to produce the input value for the next module.
 
-### 4.2. Resource ở root module phụ thuộc vào output module
+### 4.2. Root Module Resources Depending on Module Outputs
 
-Không nhất thiết phải có hai module mới hình thành phụ thuộc module. Một resource ở root module có thể sử dụng output của child module:
+Two modules are not required to form a module dependency. A resource in the root module can consume an output of a child module:
 
 ~~~hcl
 module "network" {
@@ -327,13 +327,13 @@ resource "aws_instance" "application" {
 }
 ~~~
 
-Resource **aws_instance.application** phụ thuộc vào output **private_subnet_id**. Terraform sẽ chờ các thao tác bên trong module network cần thiết để tạo ra output đó.
+The resource **aws_instance.application** depends on the output **private_subnet_id**. Terraform will wait for the operations inside the network module required to produce that output.
 
-Cách này tốt hơn việc để root module tự đoán resource address bên trong module con. Output tạo thành giao diện công khai, giúp module có thể thay đổi cách triển khai nội bộ mà không buộc module gọi phải biết chi tiết.
+This is better than having the root module guess internal resource addresses inside a child module. Outputs form a public interface, allowing a module to change its internal implementation without forcing calling modules to know the details.
 
-### 4.3. Phụ thuộc module bằng depends_on
+### 4.3. Module Dependencies with depends_on
 
-Module block hỗ trợ **depends_on**. Có thể dùng khi toàn bộ module cần chờ một resource hoặc module khác hoàn tất, nhưng không có output nào được dùng trực tiếp để thể hiện quan hệ đó.
+Module blocks support **depends_on**. It can be used when an entire module must wait for another resource or module to complete, without any output being used directly to express that relationship.
 
 ~~~hcl
 module "network" {
@@ -349,13 +349,13 @@ module "application" {
 }
 ~~~
 
-Khai báo này tạo phụ thuộc tường minh từ module application tới module network. Terraform có thể phải chờ các thao tác của module network trước khi xử lý các resource và data source bên trong application.
+This declaration creates an explicit dependency from the application module to the network module. Terraform may have to wait for the network module's operations before processing resources and data sources inside application.
 
-Phụ thuộc module có phạm vi rộng hơn một tham chiếu output cụ thể. Nó có thể làm nhiều data source trong module application bị trì hoãn tới apply và khiến plan ít xác định hơn. Nếu module application chỉ cần một VPC ID hoặc subnet ID, hãy truyền output đó qua input để mô tả quan hệ chính xác hơn.
+A module dependency has a broader scope than a specific output reference. It can cause many data sources in the application module to be deferred to apply and make the plan less deterministic. If the application module only needs a VPC ID or subnet ID, pass that output through an input to describe the relationship more precisely.
 
-### 4.4. Module con có thể dùng nhiều module khác
+### 4.4. Child Modules Can Use Multiple Other Modules
 
-Một module có thể gọi nhiều module con và kết nối chúng bằng output:
+A module can call multiple child modules and connect them via outputs:
 
 ~~~hcl
 module "network" {
@@ -374,9 +374,9 @@ module "application" {
 }
 ~~~
 
-Trong ví dụ, database phụ thuộc output subnet từ network; application phụ thuộc subnet từ network và endpoint từ database. Terraform có thể suy ra các quan hệ từ input được truyền vào các module.
+In this example, database depends on the subnet output from network; application depends on the subnet from network and the endpoint from database. Terraform can infer the relationships from the inputs passed into the modules.
 
-Đồ thị ở cấp module:
+Graph at the module level:
 
 ~~~mermaid
 flowchart TD
@@ -385,38 +385,38 @@ flowchart TD
     DATABASE --> APP
 ~~~
 
-Module application phải chờ cả network và database cung cấp các output cần thiết. Network có thể được xử lý trước database và application; một số thao tác độc lập trong database và application có thể chạy song song nếu không có quan hệ dữ liệu khác.
+The application module must wait for both network and database to provide the needed outputs. Network can be processed before database and application; some independent operations in database and application can run in parallel if there are no other data relationships.
 
-## 5. So sánh phụ thuộc resource, data source và module
+## 5. Comparing Resource, Data Source, and Module Dependencies
 
-Ba loại cấu hình tham gia đồ thị theo những cách khác nhau:
+The three configuration constructs participate in the graph in different ways:
 
-| Thành phần | Vai trò trong đồ thị | Cách thể hiện phụ thuộc thường dùng | Tác động chính |
+| Component | Role in the Graph | Common Way to Express Dependencies | Primary Impact |
 |---|---|---|---|
-| Resource | Quản lý vòng đời đối tượng hạ tầng | Tham chiếu thuộc tính resource khác; **depends_on** khi cần | Xác định thứ tự tạo, cập nhật, thay thế và xóa |
-| Data source | Đọc dữ liệu từ hệ thống hoặc đối tượng có sẵn | Tham chiếu thuộc tính trong đối số truy vấn; **depends_on** khi cần | Xác định thời điểm đọc dữ liệu và khi nào kết quả có thể biết |
-| Module | Nhóm các resource/data source thành đơn vị cấu hình | Truyền output vào input module khác; **depends_on** ở module block khi cần | Điều phối phụ thuộc giữa các thành phần bên trong module |
+| Resource | Manages the lifecycle of an infrastructure object | Referencing another resource's attribute; **depends_on** when needed | Determines order of creation, update, replacement, and deletion |
+| Data source | Reads data from a system or existing object | Referencing attributes in query arguments; **depends_on** when needed | Determines when data is read and when results become known |
+| Module | Groups resources/data sources into a configuration unit | Passing outputs into another module's inputs; **depends_on** on the module block when needed | Coordinates dependencies across components inside modules |
 
-Một vài tình huống tiêu biểu:
+Some typical scenarios:
 
-| Quan hệ | Ví dụ | Kết quả |
+| Relationship | Example | Result |
 |---|---|---|
-| Resource → resource | Subnet tham chiếu VPC ID | VPC được xử lý trước subnet |
-| Data source → resource | EC2 dùng AMI ID từ data source | AMI được đọc trước khi EC2 cần giá trị |
-| Resource → data source | Data source lọc theo ID của resource mới | Data source có thể được đọc sau khi resource tạo xong |
-| Module → module | Module compute nhận VPC ID từ module network | Module network cung cấp output trước khi compute dùng |
-| Module → resource root | Resource root nhận subnet ID từ child module | Resource root chờ output module |
-| Explicit dependency | Block có **depends_on** | Terraform chờ thành phần được chỉ định, kể cả khi không có tham chiếu dữ liệu |
+| Resource → resource | Subnet references VPC ID | VPC is processed before subnet |
+| Data source → resource | EC2 uses AMI ID from data source | AMI is read before EC2 needs the value |
+| Resource → data source | Data source filters by ID of a new resource | Data source may be read after the resource finishes creating |
+| Module → module | Compute module receives VPC ID from network module | Network module supplies output before compute uses it |
+| Module → root resource | Root resource receives subnet ID from child module | Root resource waits for module output |
+| Explicit dependency | Block has **depends_on** | Terraform waits for the specified component even without a data reference |
 
-Mũi tên trong bảng thể hiện thành phần cung cấp dữ liệu hoặc phải được xử lý trước. Cần xem chính xác biểu thức để xác định chiều phụ thuộc, vì chỉ nhìn hai block đứng gần nhau trong tệp không đủ để kết luận chúng có quan hệ.
+Arrows in the table indicate the component that provides data or must be processed first. You need to inspect exact expressions to determine dependency direction, because seeing two blocks next to each other in a file is not enough to conclude they have a relationship.
 
-## 6. Phụ thuộc ảnh hưởng đến plan như thế nào?
+## 6. How Do Dependencies Affect the Plan?
 
-Plan hiển thị các thay đổi dự kiến và những giá trị Terraform chưa thể biết tại thời điểm lập kế hoạch. Quan hệ phụ thuộc quyết định khi nào Terraform có thể đọc data source hoặc xác định thuộc tính của resource.
+The plan shows proposed changes and values Terraform cannot yet know at planning time. Dependency relationships determine when Terraform can read a data source or determine resource attributes.
 
-### 6.1. Giá trị đã biết trong plan
+### 6.1. Values Known During Plan
 
-Nếu data source có đủ đầu vào và không phải chờ resource đang thay đổi, Terraform có thể đọc nó trong plan:
+If a data source has sufficient inputs and does not have to wait for a changing resource, Terraform can read it during plan:
 
 ~~~hcl
 data "aws_ami" "ubuntu" {
@@ -430,11 +430,11 @@ data "aws_ami" "ubuntu" {
 }
 ~~~
 
-Nếu truy vấn thành công, plan có thể hiển thị AMI ID cụ thể. Resource sử dụng ID đó có thể được lập kế hoạch với giá trị đã biết.
+If the query succeeds, the plan can show the specific AMI ID. Resources using that ID can be planned with a known value.
 
-### 6.2. Giá trị chỉ biết sau apply
+### 6.2. Values Known Only After Apply
 
-Nếu data source cần resource mới tạo, Terraform không thể đọc dữ liệu trước khi resource đó có ID:
+If a data source needs a newly created resource, Terraform cannot read the data before that resource has an ID:
 
 ~~~hcl
 resource "aws_vpc" "main" {
@@ -449,19 +449,19 @@ data "aws_subnets" "in_vpc" {
 }
 ~~~
 
-Trong plan, Terraform có thể đánh dấu data source sẽ được đọc trong apply và các thuộc tính của nó là chưa biết. Sau khi VPC được tạo, provider đọc danh sách subnet phù hợp và các bước tiếp theo mới dùng kết quả.
+In the plan, Terraform may mark the data source as to be read during apply and its attributes as unknown. After the VPC is created, the provider reads the matching subnet list and subsequent steps use the result.
 
-### 6.3. depends_on có thể làm plan ít cụ thể hơn
+### 6.3. depends_on Can Make Plans Less Specific
 
-Một **depends_on** ở cấp module hoặc data source có thể buộc Terraform chờ nhiều thao tác hơn mức cần thiết. Khi đó, data source vốn có thể đọc ở plan lại bị trì hoãn vì Terraform không thể khẳng định dữ liệu chưa bị ảnh hưởng bởi các thao tác đang chờ.
+A **depends_on** at the module or data source level can force Terraform to wait on more operations than necessary. Then a data source that could otherwise be read during plan is deferred because Terraform cannot be certain the data is unaffected by the pending operations.
 
-Nếu plan có nhiều giá trị **known after apply** bất thường, hãy kiểm tra các phụ thuộc tường minh, nhất là **depends_on** ở module block. Thay phụ thuộc rộng bằng việc truyền output cụ thể khi có thể.
+If a plan has an unusual number of **known after apply** values, inspect explicit dependencies, especially **depends_on** on module blocks. Replace broad dependencies with specific output passing whenever possible.
 
-## 7. Phụ thuộc trong quá trình destroy
+## 7. Dependencies During Destroy
 
-Đồ thị phụ thuộc cũng quyết định thứ tự xóa. Nếu subnet phụ thuộc VPC, Terraform cần xóa subnet trước khi xóa VPC. Nếu EC2 phụ thuộc subnet và security group, các instance cần được xử lý trước những thành phần nền tảng mà chúng sử dụng.
+The dependency graph also determines deletion order. If a subnet depends on a VPC, Terraform must delete the subnet before deleting the VPC. If an EC2 instance depends on a subnet and security group, instances need to be processed before the foundational components they use.
 
-Với quan hệ:
+Given the relationship:
 
 ~~~mermaid
 flowchart TD
@@ -469,17 +469,17 @@ flowchart TD
     SUBNET --> EC2["EC2 instance"]
 ~~~
 
-Thứ tự tạo là VPC, subnet, EC2. Thứ tự hủy đi theo hướng ngược lại: EC2, subnet, VPC.
+Creation order is VPC, subnet, EC2. Destruction order proceeds in the opposite direction: EC2, subnet, VPC.
 
-Data source không có vòng đời tạo/xóa đối tượng như resource. Nó có thể được đọc lại khi cần, nhưng Terraform không xóa đối tượng được data source truy vấn trong quá trình destroy.
+A data source does not have an object create/delete lifecycle like a resource. It can be re-read when needed, but Terraform does not delete the object queried by a data source during destroy.
 
-Module cũng không phải một tài nguyên cloud đơn lẻ cần xóa. Khi destroy, Terraform xử lý các resource bên trong module theo đồ thị phụ thuộc, với thứ tự ngược lại so với các thao tác tạo tương ứng.
+A module is also not a single cloud resource to delete. During destroy, Terraform processes resources inside the module according to the dependency graph, in the reverse order of the corresponding creation operations.
 
-## 8. Nhận diện vòng phụ thuộc
+## 8. Identifying Dependency Cycles
 
-Đồ thị phụ thuộc cần có thể sắp xếp theo thứ tự hợp lệ. Nếu A cần B trước khi thực hiện, đồng thời B lại cần A trước khi thực hiện, cấu hình tạo thành vòng phụ thuộc (dependency cycle).
+The dependency graph must be sortable into a valid order. If A needs B before executing, while B also needs A before executing, the configuration creates a dependency cycle.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~hcl
 resource "example_resource" "a" {
@@ -491,41 +491,41 @@ resource "example_resource" "b" {
 }
 ~~~
 
-Mỗi resource cần ID của resource còn lại để tạo. Nếu provider không có cơ chế cho phép tạo trước rồi cập nhật sau, Terraform không thể tìm thứ tự hợp lệ và báo lỗi cycle.
+Each resource needs the other resource's ID to be created. If the provider has no mechanism allowing creation first and updating later, Terraform cannot find a valid order and reports a cycle error.
 
-Khi gặp lỗi cycle:
+When encountering a cycle error:
 
-1. Đọc danh sách địa chỉ được nêu trong thông báo lỗi.
-2. Xác định tham chiếu nào tạo cạnh phụ thuộc.
-3. Kiểm tra **depends_on** có khai báo dư thừa hoặc tạo vòng không.
-4. Xem có thể tách thao tác thành các bước hoặc resource riêng để loại bỏ vòng hay không.
-5. Nếu API hỗ trợ tạo trước với giá trị tạm thời rồi cập nhật sau, thiết kế lại cấu hình theo đúng khả năng của provider.
+1. Read the list of addresses named in the error message.
+2. Identify which references create dependency edges.
+3. Check whether **depends_on** is declared redundantly or creates a cycle.
+4. See whether operations can be split into separate steps or resources to eliminate the cycle.
+5. If the API supports creating first with a temporary value and updating later, redesign the configuration according to the provider's capabilities.
 
-Không nên xóa tham chiếu hoặc thêm điều kiện tùy tiện để làm biến mất lỗi cycle. Cần giữ đúng quan hệ dữ liệu và bảo đảm tài nguyên vẫn được cấu hình hợp lệ.
+Do not delete references or add arbitrary conditions to make the cycle error disappear. Preserve correct data relationships and ensure resources remain validly configured.
 
-## 9. Quan sát đồ thị bằng terraform graph
+## 9. Observing the Graph with terraform graph
 
-Có thể dùng lệnh **terraform graph** để xuất đồ thị phụ thuộc dưới dạng DOT:
+You can use the **terraform graph** command to export the dependency graph in DOT format:
 
 ~~~bash
 terraform graph
 ~~~
 
-Để xem đồ thị của kế hoạch:
+To view the graph of a plan:
 
 ~~~bash
 terraform graph -type=plan
 ~~~
 
-Kết quả là văn bản DOT. Có thể dùng Graphviz để chuyển thành ảnh:
+The output is DOT text. You can use Graphviz to convert it into an image:
 
 ~~~bash
 terraform graph -type=plan | dot -Tsvg -o dependency-graph.svg
 ~~~
 
-Ảnh giúp kiểm tra những node Terraform đưa vào đồ thị và các quan hệ thứ tự. Với module lớn, đồ thị có thể chứa nhiều node nội bộ và khó đọc; hãy tập trung vào các resource address hoặc module liên quan tới thay đổi đang review.
+The image helps inspect the nodes Terraform puts into the graph and their ordering relationships. For large modules, the graph may contain many internal nodes and be hard to read; focus on the resource addresses or modules related to the change under review.
 
-Có thể kết hợp với các lệnh kiểm tra:
+You can combine it with verification commands:
 
 ~~~bash
 terraform validate
@@ -533,52 +533,52 @@ terraform plan
 terraform graph -type=plan
 ~~~
 
-Validate kiểm tra cấu hình; plan cho biết thay đổi dự kiến; graph giúp quan sát quan hệ phụ thuộc mà Terraform xây dựng. Ba công cụ trả lời các câu hỏi khác nhau và bổ sung cho nhau.
+Validate checks configuration; plan shows proposed changes; graph helps observe the dependency relationships Terraform constructs. These three tools answer different questions and complement one another.
 
-## 10. Các lỗi thường gặp khi thiết kế phụ thuộc
+## 10. Common Mistakes When Designing Dependencies
 
-### Dựa vào thứ tự block trong tệp
+### Relying on Block Order in Files
 
-Terraform không bảo đảm block khai báo trước sẽ được thực hiện trước. Hãy dùng tham chiếu thuộc tính hoặc **depends_on** khi có quan hệ thứ tự thực sự.
+Terraform does not guarantee that blocks declared earlier will execute first. Use attribute references or **depends_on** when there is a real ordering relationship.
 
-### Thêm depends_on dù đã có tham chiếu
+### Adding depends_on Despite Existing References
 
-Nếu resource đã dùng **aws_vpc.main.id**, phụ thuộc tới VPC đã được suy ra. Thêm **depends_on = [aws_vpc.main]** thường không đem lại lợi ích và có thể làm cấu hình nhiễu hơn.
+If a resource already uses **aws_vpc.main.id**, the dependency on the VPC has already been inferred. Adding **depends_on = [aws_vpc.main]** usually brings no benefit and can add noise to the configuration.
 
-### Dùng depends_on ở cấp module quá rộng
+### Using Overly Broad Module-Level depends_on
 
-Module dependency có thể ảnh hưởng tới mọi resource và data source bên trong module gọi. Nếu chỉ cần một output, truyền output qua input để Terraform suy ra quan hệ chính xác hơn.
+A module dependency can affect every resource and data source inside the calling module. If only one output is needed, pass the output through an input so Terraform infers a more accurate relationship.
 
-### Cho rằng data source luôn được đọc trước apply
+### Assuming Data Sources Are Always Read Before Apply
 
-Data source có thể bị trì hoãn nếu đối số phụ thuộc vào resource chưa được tạo hoặc có phụ thuộc tường minh tới thay đổi đang chờ. Đọc thông báo trong plan để biết data source được đọc lúc nào.
+A data source can be deferred if its arguments depend on a resource not yet created or have an explicit dependency on a pending change. Read the messages in the plan to know when a data source is read.
 
-### Nhầm module với một resource
+### Confusing a Module with a Resource
 
-Module là phạm vi tổ chức cấu hình. Các resource bên trong module mới đại diện cho đối tượng hạ tầng. Phụ thuộc module thường được thể hiện qua input/output hoặc **depends_on** trên module block.
+A module is a scope for organizing configuration. The resources inside the module represent infrastructure objects. Module dependencies are typically expressed through inputs/outputs or **depends_on** on the module block.
 
-### Tạo vòng phụ thuộc giữa các resource hoặc module
+### Creating Dependency Cycles Between Resources or Modules
 
-Các tham chiếu hai chiều hoặc phụ thuộc tường minh chéo có thể tạo cycle. Thiết kế lại luồng dữ liệu và tách các thao tác nếu cần.
+Bidirectional references or crossed explicit dependencies can create a cycle. Redesign the data flow and separate operations if necessary.
 
-### Dùng phụ thuộc để thay thế kiểm tra readiness của ứng dụng
+### Using Dependencies as a Substitute for Application Readiness Checks
 
-Terraform dependency chủ yếu điều phối thứ tự thao tác quản lý hạ tầng. Việc một resource đã được tạo không luôn đồng nghĩa dịch vụ bên trong đã sẵn sàng phục vụ request. Nếu cần kiểm tra readiness, hãy dùng health check, provisioner chỉ khi thật sự phù hợp, hoặc cơ chế triển khai/kiểm thử chuyên biệt.
+Terraform dependencies primarily coordinate the order of infrastructure management operations. That a resource has been created does not always mean the service inside it is ready to serve requests. If readiness checks are needed, use health checks, provisioners only when truly appropriate, or dedicated deployment/testing mechanisms.
 
-## 11. Nguyên tắc thiết kế đồ thị dễ hiểu
+## 11. Principles for Designing Understandable Graphs
 
-- Thể hiện phụ thuộc bằng tham chiếu thuộc tính khi có dữ liệu thực sự được truyền.
-- Dùng output làm giao diện giữa các module; tránh tham chiếu trực tiếp vào chi tiết nội bộ của module con.
-- Chỉ dùng **depends_on** khi có quan hệ thứ tự không thể thể hiện bằng dữ liệu.
-- Giữ phạm vi phụ thuộc hẹp để các thao tác độc lập vẫn có thể chạy song song.
-- Kiểm tra các data source bị trì hoãn tới apply và xác định nguyên nhân.
-- Tránh phụ thuộc vòng; tách tài nguyên hoặc giai đoạn cấu hình nếu API yêu cầu.
-- Đọc plan trước apply và kiểm tra cả thứ tự tạo, thay thế, xóa.
-- Dùng **terraform graph** khi cần quan sát quan hệ phức tạp.
-- Phân biệt thứ tự tạo tài nguyên với readiness của dịch vụ chạy bên trong tài nguyên.
+- Express dependencies with attribute references whenever actual data is passed.
+- Use outputs as the interface between modules; avoid directly referencing internal details of child modules.
+- Only use **depends_on** when an ordering relationship cannot be expressed with data.
+- Keep dependency scopes narrow so independent operations can still run in parallel.
+- Inspect data sources deferred to apply and identify the cause.
+- Avoid circular dependencies; split resources or configuration phases if required by the API.
+- Read the plan before apply and check creation, replacement, and deletion order.
+- Use **terraform graph** when inspecting complex relationships.
+- Distinguish resource creation order from readiness of services running inside resources.
 
-## 12. Ghi nhớ
+## 12. Takeaways
 
-Resource tham chiếu resource khác tạo phụ thuộc ngầm qua thuộc tính và quyết định thứ tự quản lý vòng đời. Data source là thao tác đọc; nó có thể được đọc trong plan khi dữ liệu đầu vào đã biết, hoặc bị trì hoãn tới apply khi phải chờ resource hay phụ thuộc khác. Module nhóm các thành phần cấu hình; output truyền dữ liệu giữa module thường tạo quan hệ phụ thuộc chính xác, còn **depends_on** trên module block tạo phụ thuộc rộng hơn.
+Resources referencing other resources create implicit dependencies through attributes and determine lifecycle management order. Data sources are read operations; they can be read during plan when input data is known, or deferred to apply when waiting on resources or other dependencies. Modules group configuration components; outputs passing data between modules usually create precise dependency relationships, whereas **depends_on** on a module block creates a broader dependency.
 
-Khi phân tích một đồ thị, hãy hỏi thành phần nào cung cấp dữ liệu, thành phần nào cần dữ liệu đó, dữ liệu đã biết ở plan hay chỉ có sau apply và phạm vi phụ thuộc có rộng hơn mức cần thiết không. Trả lời được những câu hỏi này giúp cấu hình Terraform có thứ tự thực thi rõ ràng, plan dễ dự đoán và ít phụ thuộc dư thừa.
+When analyzing a graph, ask which component supplies data, which component needs that data, whether the data is known at plan time or only after apply, and whether the dependency scope is broader than necessary. Answering these questions keeps Terraform configurations clear in execution order, predictable in plans, and free of redundant dependencies.

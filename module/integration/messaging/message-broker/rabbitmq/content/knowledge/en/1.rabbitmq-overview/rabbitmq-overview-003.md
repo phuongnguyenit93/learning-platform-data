@@ -1,102 +1,102 @@
-# Gửi nhận bất đồng bộ và giới hạn của gọi HTTP đồng bộ
+# Asynchronous Messaging and the Limits of Synchronous HTTP Calls
 
-Trong một hệ thống nhỏ, gọi HTTP từ dịch vụ này sang dịch vụ khác thường là cách dễ hiểu nhất để phối hợp công việc. Tuy nhiên, khi một yêu cầu phải đi qua nhiều dịch vụ, hoặc có những tác vụ kéo dài mà người dùng không cần chờ kết quả ngay, chuỗi lời gọi đồng bộ bắt đầu bộc lộ giới hạn. RabbitMQ giúp tách thời điểm **phát sinh công việc** khỏi thời điểm **xử lý công việc**, thông qua exchange, queue, binding và consumer.
+In a small system, calling HTTP from one service to another is often the easiest way to coordinate work. However, when a single request must traverse multiple services, or involves long-running tasks whose results the user does not need immediately, synchronous call chains start showing their limits. RabbitMQ helps separate the time **work is generated** from the time **work is processed**, through exchanges, queues, bindings, and consumers.
 
-Bài học này tập trung vào quyết định kiến trúc: **khi nào tiếp tục gọi HTTP đồng bộ, khi nào nên gửi thông điệp bất đồng bộ qua RabbitMQ, và điều gì phải bổ sung để hệ thống thực sự đáng tin cậy**.
+This lesson focuses on the architectural decision: **when to keep using synchronous HTTP calls, when to send asynchronous messages through RabbitMQ, and what must be added for the system to be genuinely reliable**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau khi hoàn thành bài này, người học có thể:
+After completing this lesson, learners can:
 
-- Phân biệt **giao tiếp đồng bộ/bất đồng bộ** với **giao thức HTTP/AMQP**; hiểu rằng HTTP cũng có thể được dùng cho quy trình bất đồng bộ.
-- Giải thích giới hạn của chuỗi HTTP đồng bộ về độ trễ, phụ thuộc sẵn sàng, tài nguyên, timeout và tải đột biến.
-- Mô tả luồng publisher → exchange → binding → queue → consumer trong RabbitMQ.
-- Thiết kế luồng xử lý đơn hàng mà API trả phản hồi sớm, còn các tác vụ hậu xử lý được thực hiện riêng.
-- Nhận biết các rủi ro của truyền thông điệp: gửi không thành công, định tuyến sai, xử lý lặp, xử lý chậm, thứ tự không chắc chắn và lỗi kéo dài.
-- Chọn các biện pháp căn bản như publisher confirm, consumer acknowledgement, idempotency, transactional outbox, retry có giới hạn, dead-letter queue và quan sát hàng đợi.
+- Distinguish **synchronous/asynchronous communication** from **HTTP/AMQP protocols**; understand that HTTP can also be used for asynchronous workflows.
+- Explain the limitations of synchronous HTTP chains regarding latency, availability coupling, resources, timeouts, and traffic spikes.
+- Describe the publisher → exchange → binding → queue → consumer flow in RabbitMQ.
+- Design an order-processing flow where the API returns an early response while post-processing tasks run separately.
+- Recognize messaging risks: failed sends, misrouting, duplicate processing, slow processing, uncertain ordering, and persistent errors.
+- Select fundamental safeguards such as publisher confirms, consumer acknowledgements, idempotency, transactional outbox, bounded retries, dead-letter queues, and queue monitoring.
 
-## 2. Gọi HTTP đồng bộ hoạt động như thế nào?
+## 2. How Do Synchronous HTTP Calls Work?
 
-Trong kiểu giao tiếp **request–response đồng bộ**, bên gọi gửi yêu cầu và chờ bên được gọi phản hồi trước khi tiếp tục phần công việc phụ thuộc vào kết quả đó.
+In **synchronous request–response** communication, the caller sends a request and waits for the callee to respond before continuing work that depends on that result.
 
-Ví dụ, dịch vụ đơn hàng phải lần lượt gọi dịch vụ kho và dịch vụ thông báo trước khi trả kết quả cho khách hàng:
+For example, the order service must sequentially call the inventory service and the notification service before returning a result to the customer:
 
 ```mermaid
 sequenceDiagram
-    participant C as Khách hàng
+    participant C as Customer
     participant O as Order API
     participant I as Inventory API
     participant N as Notification API
 
     C->>O: POST /orders
-    O->>I: HTTP kiểm tra/giữ hàng
-    I-->>O: Kết quả giữ hàng
-    O->>N: HTTP gửi email
-    N-->>O: Kết quả gửi
-    O-->>C: Phản hồi tạo đơn
+    O->>I: HTTP check/reserve stock
+    I-->>O: Reservation result
+    O->>N: HTTP send email
+    N-->>O: Send result
+    O-->>C: Order creation response
 ```
 
-Đây là cách hợp lý nếu **kết quả của từng bước thật sự cần thiết** để quyết định có chấp nhận yêu cầu hay không. Chẳng hạn, trước khi xác nhận một giao dịch thanh toán tức thời, API có thể cần biết ngay giao dịch đã được nhà cung cấp thanh toán chấp nhận hay từ chối.
+This is a reasonable approach if **the result of each step is truly necessary** to decide whether to accept the request. For instance, before confirming an instant payment transaction, an API may need to know immediately whether the payment provider accepted or declined the transaction.
 
-Vấn đề nảy sinh khi những công việc không cần thiết cho phản hồi ban đầu, như gửi email hoặc cập nhật phân tích, cũng nằm trong đường xử lý đồng bộ.
+The problem arises when tasks unnecessary for the initial response, such as sending emails or updating analytics, are also placed on the synchronous path.
 
-### 2.1. Độ trễ bị cộng dồn
+### 2.1. Cumulative Latency
 
-Giả sử một yêu cầu có ba bước tuần tự với thời gian minh họa như sau:
+Suppose a request has three sequential steps with the following illustrative durations:
 
-| Công việc | Thời gian giả định |
+| Task | Assumed Duration |
 |---|---:|
-| Tạo đơn hàng trong cơ sở dữ liệu | 80 ms |
-| Gọi dịch vụ kho | 220 ms |
-| Gọi dịch vụ email | 500 ms |
-| **Tổng thời gian chờ tối thiểu (chưa tính mạng và xử lý khác)** | **800 ms** |
+| Create order in the database | 80 ms |
+| Call inventory service | 220 ms |
+| Call email service | 500 ms |
+| **Minimum total wait time (excluding network and other overhead)** | **800 ms** |
 
-Nếu dịch vụ email đột ngột mất 5 giây để phản hồi, khách hàng có thể phải chờ thêm 5 giây mặc dù bản ghi đơn hàng đã tạo xong. Với các lời gọi song song, độ trễ thường phụ thuộc vào nhánh chậm nhất thay vì tổng tất cả nhánh; tuy nhiên yêu cầu vẫn phải chờ các kết quả mà API quy định là bắt buộc.
+If the email service suddenly takes 5 seconds to respond, the customer may have to wait an extra 5 seconds even though the order record is already created. With parallel calls, latency typically depends on the slowest branch rather than the sum of all branches; however, the request still has to wait for the results the API deems mandatory.
 
-Quan trọng hơn, **độ trễ ở phân vị cao** (p95, p99) của các hệ thống phụ thuộc có thể khiến một tỷ lệ nhỏ yêu cầu trở nên rất chậm, ngay cả khi thời gian trung bình có vẻ tốt.
+More importantly, **high-percentile latency** (p95, p99) of dependent systems can make a small percentage of requests very slow, even when average duration looks good.
 
-### 2.2. Sự cố lan truyền theo chuỗi phụ thuộc
+### 2.2. Failure Propagation Along Dependency Chains
 
-Khi Order API bắt buộc phải gọi Inventory API và Notification API để hoàn tất một request, lỗi hoặc timeout ở một dịch vụ có thể khiến toàn bộ request thất bại.
+When the Order API must call the Inventory API and Notification API to complete a request, an error or timeout in one service can cause the entire request to fail.
 
-Để hình dung, nếu bốn thành phần bắt buộc đều có xác suất thành công độc lập là 99% trong một yêu cầu, xác suất cả bốn cùng thành công chỉ khoảng:
+To visualize, if four mandatory components each have an independent 99% probability of succeeding for a request, the probability of all four succeeding together is only about:
 
 ```text
-0,99 × 0,99 × 0,99 × 0,99 ≈ 96,06%
+0.99 × 0.99 × 0.99 × 0.99 ≈ 96.06%
 ```
 
-Đây chỉ là **mô hình minh họa**, vì xác suất lỗi thực tế thường có tương quan và khả năng retry, cân bằng tải, dự phòng cũng ảnh hưởng kết quả. Ý chính là: thêm phụ thuộc bắt buộc trên đường phản hồi có thể làm giảm khả năng thành công của toàn bộ thao tác.
+This is only an **illustrative model**, because real-world failure probabilities are often correlated, and retries, load balancing, and fallbacks also affect the outcome. The main point is: adding mandatory dependencies on the response path can reduce the overall success rate of the operation.
 
-### 2.3. Tốn tài nguyên khi chờ và khó chịu tải đột biến
+### 2.3. Resource Consumption While Waiting and Fragility Under Spikes
 
-Một HTTP request đang chờ có thể giữ các tài nguyên như kết nối, bộ nhớ, thread hoặc slot xử lý bất đồng bộ, tùy mô hình máy chủ. Khi hàng nghìn request cùng bị chậm bởi một dịch vụ phía sau, hệ thống có nguy cơ đầy connection pool, thread pool hoặc hàng chờ nội bộ. Nếu các thành phần tiếp tục retry dồn dập, hiện tượng quá tải có thể lan rộng.
+A waiting HTTP request can hold onto resources such as connections, memory, threads, or asynchronous processing slots, depending on the server model. When thousands of requests are slowed down simultaneously by a downstream service, the system risks exhausting connection pools, thread pools, or internal queues. If components keep retrying aggressively, overload can cascade.
 
-Timeout là cần thiết để giới hạn thời gian chờ, nhưng cũng tạo ra tình huống khó xử lý:
+Timeouts are necessary to bound waiting time, but they create a tricky situation:
 
-> Client nhận timeout **không có nghĩa** thao tác ở server chắc chắn chưa diễn ra.
+> A client receiving a timeout **does not mean** the operation on the server definitely did not happen.
 
-Ví dụ, server đã tạo đơn và commit dữ liệu, nhưng kết nối bị đứt trước khi gửi phản hồi. Nếu client gửi lại `POST /orders` mà không có khóa idempotency, hệ thống có thể tạo hai đơn giống nhau.
+For example, the server may have created the order and committed the data, but the connection broke before sending the response. If the client resends `POST /orders` without an idempotency key, the system might create two identical orders.
 
-### 2.4. HTTP không đồng nghĩa với xử lý đồng bộ
+### 2.4. HTTP Does Not Equal Synchronous Processing
 
-HTTP chỉ là giao thức truyền yêu cầu và phản hồi. Một API HTTP hoàn toàn có thể:
+HTTP is merely a protocol for transferring requests and responses. An HTTP API can certainly:
 
-1. Nhận tác vụ, lưu trạng thái và phản hồi `202 Accepted`.
-2. Xử lý tác vụ ở worker riêng.
-3. Cho client kiểm tra bằng `GET /jobs/{id}`, gửi webhook hoặc thông báo khi hoàn tất.
+1. Accept a task, persist its state, and respond `202 Accepted`.
+2. Process the task in a separate worker.
+3. Let the client check via `GET /jobs/{id}`, send a webhook, or notify upon completion.
 
-Vì thế, sự khác biệt cần nhận biết là **bên gọi có phải chờ công việc nghiệp vụ hoàn thành hay không**, chứ không phải cứ dùng HTTP là đồng bộ và cứ dùng RabbitMQ là bất đồng bộ.
+Therefore, the distinction to recognize is **whether the caller must wait for the business work to finish**, not assuming that using HTTP means synchronous and using RabbitMQ means asynchronous.
 
-## 3. RabbitMQ thay đổi luồng giao tiếp ra sao?
+## 3. How Does RabbitMQ Change the Communication Flow?
 
-RabbitMQ là **message broker**: publisher gửi thông điệp đến một **exchange**; exchange áp dụng **binding** để định tuyến thông điệp đến một hoặc nhiều **queue**; consumer nhận thông điệp từ queue và xử lý.
+RabbitMQ is a **message broker**: a publisher sends messages to an **exchange**; the exchange applies **bindings** to route messages to one or more **queues**; consumers receive messages from queues and process them.
 
-Một thiết kế cho sự kiện `OrderCreated` có thể như sau:
+A design for the `OrderCreated` event might look like this:
 
 ```mermaid
 flowchart LR
-    C["Khách hàng"] -->|"POST /orders"| API["Order API"]
-    API --> DB[("Đơn hàng + outbox")]
+    C["Customer"] -->|"POST /orders"| API["Order API"]
+    API --> DB[("Orders + outbox")]
     DB --> P["Outbox publisher"]
     P -->|"order.created"| X{"Topic exchange<br/>orders.events"}
     X -->|"binding: order.created"| Q1[("inventory.reserve")]
@@ -105,39 +105,39 @@ flowchart LR
     Q2 --> N["Email consumer"]
 ```
 
-Các khái niệm trong sơ đồ:
+Concepts in the diagram:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| **Publisher / producer** | Tạo và gửi thông điệp mô tả sự kiện hoặc yêu cầu xử lý. |
-| **Exchange** | Nhận thông điệp từ publisher, xác định các queue đích theo loại exchange và binding. |
-| **Routing key** | Giá trị publisher gắn vào thông điệp, ví dụ `order.created`, để exchange sử dụng khi định tuyến. |
-| **Binding** | Quy tắc kết nối exchange với queue. Với topic exchange, binding có thể dùng mẫu như `order.*`. |
-| **Queue** | Lưu thông điệp chờ consumer nhận, trong giới hạn tài nguyên và chính sách của broker. |
-| **Consumer** | Nhận thông điệp, thực hiện nghiệp vụ và xác nhận kết quả xử lý với broker. |
+| **Publisher / producer** | Creates and sends messages describing events or processing requests. |
+| **Exchange** | Receives messages from publishers and determines destination queues based on exchange type and bindings. |
+| **Routing key** | Value attached by the publisher to a message, such as `order.created`, for the exchange to use when routing. |
+| **Binding** | Rule connecting an exchange to a queue. With topic exchanges, bindings can use patterns like `order.*`. |
+| **Queue** | Stores messages waiting for consumers to receive, within broker resource and policy limits. |
+| **Consumer** | Receives messages, executes business logic, and confirms the processing outcome to the broker. |
 
-Trong ví dụ này, hai queue khác nhau cùng được bind với routing key `order.created`. Một sự kiện tạo đơn có thể đi đến cả consumer kho lẫn consumer email. Các consumer hoạt động độc lập: email chậm không nhất thiết kéo dài thời gian Order API trả lời, và cũng không chặn việc xử lý của consumer kho.
+In this example, two different queues are both bound with routing key `order.created`. A single order-created event can go to both the inventory consumer and the email consumer. Consumers operate independently: slow email delivery does not necessarily prolong the Order API's response time, nor does it block processing by the inventory consumer.
 
-Cần phân biệt hai cách thiết kế:
+Two design patterns must be distinguished:
 
-- **Một queue, nhiều consumer cùng đọc:** thông thường mỗi thông điệp được phân phối cho một consumer trong nhóm đang cạnh tranh xử lý. Cách này phù hợp để chia tải cho **cùng một loại công việc**.
-- **Nhiều queue cùng nhận bản sao từ exchange:** mỗi queue nhận thông điệp được định tuyến đến nó, cho phép **nhiều nghiệp vụ độc lập** cùng phản ứng với sự kiện.
+- **One queue, multiple consumers reading together:** normally each message is distributed to one consumer in the competing group. This pattern suits sharing load for **the same type of work**.
+- **Multiple queues receiving copies from an exchange:** each queue receives messages routed to it, allowing **multiple independent business functions** to react to an event.
 
-RabbitMQ có các exchange kiểu `direct`, `topic`, `fanout` và `headers`. Bài này dùng `topic` để thấy rõ mối quan hệ giữa routing key và binding; lựa chọn exchange cụ thể phụ thuộc cách phân phối mong muốn.
+RabbitMQ has `direct`, `topic`, `fanout`, and `headers` exchange types. This lesson uses `topic` to clearly show the relationship between routing keys and bindings; the choice of specific exchange depends on the desired distribution pattern.
 
-## 4. Luồng xử lý đơn hàng bất đồng bộ
+## 4. Asynchronous Order Processing Flow
 
-Giả sử nghiệp vụ yêu cầu: lưu đơn hàng ngay, sau đó giữ hàng trong kho và gửi email. Việc hoàn tất gửi email **không phải** điều kiện để API xác nhận đã tạo bản ghi đơn.
+Suppose the business requirement is: save the order immediately, then reserve stock in inventory and send an email. Completing email delivery is **not** a condition for the API to confirm the order record has been created.
 
-Một luồng đáng tin cậy hơn có thể diễn ra như sau:
+A more reliable flow might proceed as follows:
 
-1. Client gửi `POST /orders`, kèm khóa idempotency nếu thao tác có nguy cơ gửi lại.
-2. Order API kiểm tra dữ liệu, ghi bản ghi đơn hàng và một bản ghi **outbox event** trong **cùng giao dịch cơ sở dữ liệu**.
-3. Khi giao dịch commit thành công, API trả kết quả tạo đơn với trạng thái nghiệp vụ phù hợp, ví dụ `PENDING_INVENTORY`.
-4. Outbox publisher đọc sự kiện chưa gửi, publish đến exchange `orders.events` với routing key `order.created`.
-5. RabbitMQ định tuyến sự kiện đến queue của kho và email qua các binding.
-6. Mỗi consumer xử lý công việc riêng, lưu kết quả nghiệp vụ rồi xác nhận (ack) thông điệp. Nếu thất bại, hệ thống áp dụng chính sách retry hoặc dead-letter đã cấu hình.
-7. Client có thể tra cứu trạng thái đơn hàng khi cần. Một sự kiện khác như `InventoryReserved` hoặc `InventoryRejected` có thể giúp dịch vụ đơn hàng cập nhật trạng thái tiếp theo.
+1. Client sends `POST /orders`, along with an idempotency key if the operation risks being resent.
+2. Order API validates the data, writes the order record and an **outbox event** record within the **same database transaction**.
+3. Once the transaction commits successfully, the API returns the order creation result with an appropriate business status, such as `PENDING_INVENTORY`.
+4. Outbox publisher reads unsent events and publishes them to the `orders.events` exchange with routing key `order.created`.
+5. RabbitMQ routes the event to the inventory and email queues via bindings.
+6. Each consumer handles its own task, persists the business outcome, and then acknowledges (`ack`) the message. If it fails, the system applies the configured retry or dead-letter policy.
+7. The client can query order status when needed. Another event such as `InventoryReserved` or `InventoryRejected` can help the order service update the subsequent status.
 
 ```mermaid
 sequenceDiagram
@@ -150,25 +150,25 @@ sequenceDiagram
     participant N as Email consumer
 
     C->>O: POST /orders
-    O->>D: Transaction: lưu order và outbox
-    D-->>O: Commit thành công
+    O->>D: Transaction: save order and outbox
+    D-->>O: Commit succeeded
     O-->>C: 201 Created, inventoryStatus=PENDING
-    P->>D: Đọc outbox chưa gửi
+    P->>D: Read unsent outbox
     P->>R: Publish OrderCreated
     R-->>P: Publisher confirm
-    R->>I: Giao thông điệp từ queue kho
-    R->>N: Giao thông điệp từ queue email
-    I->>I: Giữ hàng, chống xử lý lặp
+    R->>I: Deliver message from inventory queue
+    R->>N: Deliver message from email queue
+    I->>I: Reserve stock, prevent duplicate processing
     I-->>R: Consumer ack
-    N->>N: Gửi email, chống xử lý lặp
+    N->>N: Send email, prevent duplicate processing
     N-->>R: Consumer ack
 ```
 
-Trong sơ đồ, trình tự hai consumer chỉ mang tính mô tả; việc xử lý thực tế có thể diễn ra song song hoặc khác thứ tự. Việc publisher nhận confirm cũng **không đồng nghĩa** consumer đã hoàn tất nghiệp vụ.
+In the diagram, the sequence of the two consumers is illustrative only; actual processing may run in parallel or in a different order. The publisher receiving a confirm also **does not mean** consumers have finished the business work.
 
-### 4.1. Trả mã HTTP nào?
+### 4.1. Which HTTP Status Code to Return?
 
-Nếu tài nguyên đơn hàng **đã được tạo và lưu bền vững**, API có thể phản hồi:
+If the order resource **has been created and durably persisted**, the API can respond:
 
 ```http
 HTTP/1.1 201 Created
@@ -182,11 +182,11 @@ Content-Type: application/json
 }
 ```
 
-Nếu API **chỉ tiếp nhận yêu cầu để xử lý sau** và tài nguyên cuối cùng chưa được tạo, `202 Accepted` thường phù hợp hơn, kèm ID công việc hoặc đường dẫn để kiểm tra tiến độ. Không nên mặc định dùng `202` cho mọi hệ thống có RabbitMQ: mã HTTP phải phản ánh **điều đã hoàn tất tại thời điểm trả lời**.
+If the API **only accepts a request for later processing** and the final resource has not yet been created, `202 Accepted` is usually more appropriate, accompanied by a job ID or URL to check progress. Do not default to `202` for every system using RabbitMQ: the HTTP code must reflect **what has completed at the time of response**.
 
-### 4.2. Thiết kế nội dung thông điệp
+### 4.2. Designing Message Content
 
-Thông điệp nên đủ dữ liệu để consumer hiểu sự kiện, nhưng tránh đưa thông tin nhạy cảm hoặc toàn bộ đối tượng có thể thay đổi lớn. Ví dụ:
+Messages should contain enough data for consumers to understand the event, while avoiding sensitive information or entire objects that may change significantly. For example:
 
 ```json
 {
@@ -202,20 +202,20 @@ Thông điệp nên đủ dữ liệu để consumer hiểu sự kiện, nhưng 
 }
 ```
 
-- `eventId`: định danh duy nhất của sự kiện để phát hiện xử lý lặp.
-- `eventType` và `version`: xác định loại sự kiện và phiên bản hợp đồng thông điệp.
-- `orderId`: khóa tham chiếu đến nghiệp vụ.
-- `occurredAt`: thời điểm sự kiện phát sinh; không phải cam kết về thời điểm consumer sẽ xử lý.
-- `correlationId`: hỗ trợ truy vết xuyên các dịch vụ.
-- `items`: dữ liệu cần thiết cho consumer; chỉ đưa dữ liệu thực sự cần thiết.
+- `eventId`: unique identifier of the event to detect duplicate processing.
+- `eventType` and `version`: identify the event type and message contract version.
+- `orderId`: reference key to the business entity.
+- `occurredAt`: timestamp when the event occurred; not a guarantee of when consumers will process it.
+- `correlationId`: supports tracing across services.
+- `items`: data needed by consumers; include only what is truly necessary.
 
-Một **event** như `OrderCreated` mô tả điều đã xảy ra. Một **command** như `ReserveInventory` thể hiện yêu cầu một bên thực hiện hành động. Cả hai có thể truyền qua RabbitMQ, nhưng tên, trách nhiệm và cách xử lý thất bại cần phù hợp ngữ nghĩa nghiệp vụ.
+An **event** like `OrderCreated` describes what happened. A **command** like `ReserveInventory` represents a request for a party to perform an action. Both can be transmitted via RabbitMQ, but naming, responsibilities, and failure handling must fit the business semantics.
 
-## 5. Minh họa bằng Java và Spring AMQP
+## 5. Illustration with Java and Spring AMQP
 
-Ví dụ tối thiểu sau sử dụng Spring Boot với dependency `spring-boot-starter-amqp` và một RabbitMQ server đã cấu hình kết nối. Đoạn mã cho thấy cách khai báo exchange, queue, binding, publisher và consumer; phần xử lý nghiệp vụ, xác thực, outbox và chính sách retry sẽ do ứng dụng bổ sung.
+The minimal example below uses Spring Boot with the `spring-boot-starter-amqp` dependency and a configured RabbitMQ server connection. The code shows how to declare exchanges, queues, bindings, a publisher, and a consumer; business logic, authentication, outbox, and retry policies are left to the application to add.
 
-### 5.1. Khai báo topology
+### 5.1. Declaring Topology
 
 ```java
 import org.springframework.amqp.core.*;
@@ -263,9 +263,9 @@ public class OrderMessagingConfig {
 }
 ```
 
-Ở đây, `TopicExchange` nhận thông điệp có routing key `order.created` và định tuyến đến **hai queue**. `durable(true)` và `QueueBuilder.durable(...)` làm cho khai báo exchange/queue tồn tại qua lần khởi động lại broker theo khả năng lưu trữ của hệ thống; **chúng chưa đủ để bảo đảm mọi thông điệp được lưu bền vững**. Còn phải xét delivery mode của thông điệp, publisher confirm và cấu hình queue/broker.
+Here, `TopicExchange` receives messages with routing key `order.created` and routes them to **two queues**. `durable(true)` and `QueueBuilder.durable(...)` make the exchange/queue declarations survive broker restarts within the system's storage capabilities; **they are not sufficient on their own to guarantee all messages are durably saved**. You must also consider message delivery mode, publisher confirms, and queue/broker configuration.
 
-### 5.2. Publisher gửi sự kiện
+### 5.2. Publisher Sending the Event
 
 ```java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -289,11 +289,11 @@ public class OrderEventPublisher {
 }
 ```
 
-`eventJson` ở đây là chuỗi JSON đã được tạo và kiểm tra theo hợp đồng thông điệp. Khi truyền chuỗi như ví dụ, consumer có thể nhận `String` rồi tự parse; nếu chuyển sang gửi/nhận đối tượng Java, cần cấu hình message converter phù hợp.
+`eventJson` here is a JSON string already constructed and validated against the message contract. Passing a string as in the example lets the consumer receive a `String` and parse it; if switching to sending/receiving Java objects, configure an appropriate message converter.
 
-**Lưu ý quan trọng:** phương thức `convertAndSend(...)` không tự bảo đảm rằng một nghiệp vụ ở consumer đã xử lý xong. Ở hệ thống production, publisher cần cơ chế theo dõi **publisher confirm**, phát hiện thông điệp **không được định tuyến** bằng mandatory return hoặc phương án tương đương, và retry an toàn khi publish thất bại.
+**Important note:** `convertAndSend(...)` does not automatically guarantee that a consumer's business task has finished processing. In production systems, the publisher needs mechanisms to track **publisher confirms**, detect **unrouted** messages via mandatory returns or an equivalent approach, and safely retry when publishing fails.
 
-### 5.3. Consumer nhận và xử lý
+### 5.3. Consumer Receiving and Processing
 
 ```java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -314,202 +314,202 @@ public class InventoryConsumer {
 }
 ```
 
-`InventoryService.reserveOnce(...)` là **hàm nghiệp vụ do ứng dụng triển khai**, chịu trách nhiệm parse sự kiện, chống xử lý lặp và cập nhật kho. Với chế độ acknowledge `AUTO` thường dùng của Spring AMQP, listener container gửi acknowledgement sau khi listener xử lý thành công; nếu listener ném lỗi, hành vi từ chối, requeue hoặc dead-letter phụ thuộc cấu hình container và chính sách queue. Đừng nhầm `AUTO` của Spring container với chế độ broker `autoAck=true`, vì chúng có ý nghĩa khác nhau.
+`InventoryService.reserveOnce(...)` is an **application-implemented business method** responsible for parsing the event, preventing duplicate processing, and updating stock. Under Spring AMQP's commonly used `AUTO` acknowledge mode, the listener container sends an acknowledgement after the listener succeeds; if the listener throws an error, rejection, requeue, or dead-letter behavior depends on container configuration and queue policies. Do not confuse Spring container's `AUTO` with the broker's `autoAck=true` mode, as they have different meanings.
 
-Khi yêu cầu kiểm soát chính xác thời điểm ack, có thể cấu hình acknowledgement thủ công, xử lý lỗi và gọi `basicAck` hoặc `basicNack` thông qua RabbitMQ Java client/Channel. Chỉ ack **sau khi** thay đổi nghiệp vụ cần thiết đã được ghi thành công.
+When exact control over ack timing is required, you can configure manual acknowledgement, handle errors, and call `basicAck` or `basicNack` through the RabbitMQ Java client/`Channel`. Only ack **after** the required business changes have been successfully written.
 
-### 5.4. Ví dụ về thời điểm trả lời
+### 5.4. Example of Response Timing
 
-Ở thiết kế có outbox:
+In an outbox design:
 
-- Trong HTTP request: validate, lưu order và outbox bằng một giao dịch, rồi phản hồi.
-- Ngoài HTTP request: publisher chuyển outbox thành thông điệp, consumer kho và email xử lý.
-- Khi khách hàng hỏi trạng thái: Order API đọc dữ liệu trạng thái hiện tại; UI có thể hiển thị `PENDING`, `RESERVED` hoặc `REJECTED` theo nghiệp vụ.
+- Inside the HTTP request: validate, save order and outbox in one transaction, then respond.
+- Outside the HTTP request: publisher turns outbox into a message, inventory and email consumers process it.
+- When the customer checks status: Order API reads the current status data; UI can display `PENDING`, `RESERVED`, or `REJECTED` per business logic.
 
-Thao tác kho có thể thất bại sau khi HTTP trả `201`. Vì vậy, sản phẩm phải mô tả rõ rằng **đơn đã được tạo** chưa chắc đồng nghĩa **hàng đã được giữ thành công**.
+The inventory operation can fail after HTTP returns `201`. Therefore, the product must clearly communicate that **order created** does not necessarily mean **stock successfully reserved**.
 
-## 6. So sánh HTTP đồng bộ và xử lý bất đồng bộ qua RabbitMQ
+## 6. Comparing Synchronous HTTP and Asynchronous Processing via RabbitMQ
 
-| Tiêu chí | Gọi HTTP đồng bộ | RabbitMQ bất đồng bộ |
+| Criterion | Synchronous HTTP Call | Asynchronous RabbitMQ |
 |---|---|---|
-| Kết quả trả cho bên phát sinh | Thường nhận kết quả trực tiếp trong một request | Thường chỉ biết yêu cầu/sự kiện đã được chấp nhận ở một giai đoạn; kết quả nghiệp vụ đến sau |
-| Mức phụ thuộc thời gian | Bên gọi thường chờ bên được gọi | Producer và consumer không cần chạy cùng thời điểm |
-| Khi consumer chậm | Nếu nằm trong đường gọi, có thể làm client chậm theo | Thông điệp có thể chờ trong queue; độ trễ xử lý nghiệp vụ vẫn tăng |
-| Tải tăng đột biến | Dễ gây quá tải chuỗi dịch vụ nếu thiếu kiểm soát | Queue có thể hấp thụ tải **trong giới hạn dung lượng**; vẫn cần giới hạn và mở rộng consumer |
-| Lỗi tạm thời | Thường phải trả lỗi/timeout hoặc retry trực tiếp | Có thể retry sau, điều phối dead-letter và xử lý bù |
-| Mở rộng nhiều chức năng | Cần gọi thêm service hoặc xây cơ chế riêng | Exchange/binding có thể đưa một sự kiện đến nhiều queue độc lập |
-| Tính nhất quán | Dễ hỏi kết quả ngay hơn nhưng không tự tạo giao dịch phân tán | Thường cần chấp nhận **eventual consistency** giữa các dịch vụ |
-| Khả năng quan sát | Request trace, latency, HTTP status | Thêm queue depth, delivery rate, unacked, retry, dead-letter, consumer lag |
-| Độ phức tạp vận hành | Tập trung ở timeout, retry, circuit breaker, service discovery | Thêm broker, topology, durability, ack, publisher confirm, idempotency và quy trình xử lý backlog |
+| Result returned to initiator | Usually receives direct result within one request | Usually only knows request/event was accepted at one stage; business result arrives later |
+| Temporal coupling | Caller typically waits for callee | Producer and consumer do not need to run at the same time |
+| When consumer is slow | If on the call path, can slow down the client too | Messages can wait in the queue; business processing latency still increases |
+| Traffic spikes | Can easily overload service chain if uncontrolled | Queue can absorb load **within capacity limits**; still need throttling and consumer scaling |
+| Transient errors | Usually must return error/timeout or retry directly | Can retry later, route to dead-letter, and run compensating actions |
+| Extending to multiple functions | Must call additional services or build custom mechanisms | Exchange/binding can deliver one event to multiple independent queues |
+| Consistency | Easier to query immediate results, though does not automatically create distributed transactions | Often requires accepting **eventual consistency** across services |
+| Observability | Request trace, latency, HTTP status | Adds queue depth, delivery rate, unacked, retry, dead-letter, consumer lag |
+| Operational complexity | Centered on timeouts, retries, circuit breakers, service discovery | Adds broker, topology, durability, ack, publisher confirm, idempotency, and backlog handling |
 
-**Không có mô hình nào tốt hơn trong mọi trường hợp.** HTTP đồng bộ thường đơn giản và thích hợp khi bên gọi cần kết quả ngay; RabbitMQ hữu ích khi công việc có thể được xử lý sau, nhiều bên cần nhận sự kiện, hoặc tải cần được điều tiết giữa các hệ thống.
+**Neither model is better in all cases.** Synchronous HTTP is usually simpler and suitable when the caller needs an immediate result; RabbitMQ is helpful when work can be processed later, multiple parties need to receive events, or load needs to be regulated between systems.
 
-## 7. RabbitMQ giải quyết được gì, và giới hạn ở đâu?
+## 7. What Does RabbitMQ Solve, and Where Are Its Limits?
 
-### 7.1. Tách phụ thuộc theo thời gian
+### 7.1. Decoupling Time Dependencies
 
-Producer có thể tiếp tục sau khi thông điệp được broker chấp nhận theo mức bảo đảm đã cấu hình, thay vì chờ consumer hoàn thành. Consumer có thể tạm ngừng rồi chạy lại để xử lý phần thông điệp còn trong queue, miễn broker và queue được cấu hình, vận hành đủ bền vững.
+The producer can continue after the message is accepted by the broker under the configured guarantee level, rather than waiting for the consumer to finish. Consumers can pause and resume to process messages remaining in the queue, provided the broker and queues are configured and operated with sufficient durability.
 
-Tuy vậy, producer **vẫn có thể bị chậm hoặc lỗi** khi kết nối RabbitMQ gián đoạn, broker áp dụng flow control, queue đầy, hoặc ứng dụng chờ publisher confirm. Bất đồng bộ không làm chi phí và sự cố biến mất; nó chuyển ranh giới phụ thuộc sang một nơi khác.
+Even so, the producer **can still experience slowness or errors** when the RabbitMQ connection is disrupted, the broker applies flow control, queues fill up, or the application waits for publisher confirms. Asynchrony does not eliminate costs and failures; it shifts the dependency boundary elsewhere.
 
-### 7.2. Hấp thụ tải có giới hạn
+### 7.2. Bounded Load Absorption
 
-Ví dụ, trong 60 giây hệ thống nhận 1.000 thông điệp/giây nhưng consumer chỉ xử lý 600 thông điệp/giây. Nếu bỏ qua overhead và lỗi, backlog tăng khoảng:
+For example, for 60 seconds the system receives 1,000 messages/second while consumers only process 600 messages/second. Ignoring overhead and errors, backlog grows by approximately:
 
 ```text
-(1.000 - 600) × 60 = 24.000 thông điệp
+(1,000 - 600) × 60 = 24,000 messages
 ```
 
-Khi tải vào giảm còn 200 thông điệp/giây và consumer vẫn xử lý 600 thông điệp/giây, backlog có thể giảm với tốc độ ròng 400 thông điệp/giây, nên cần khoảng 60 giây để xử lý hết 24.000 thông điệp tồn trước đó.
+When ingress drops to 200 messages/second and consumers still process 600 messages/second, the backlog can shrink at a net rate of 400 messages/second, taking roughly 60 seconds to drain the 24,000 queued messages.
 
-Đây là tính toán gần đúng để thấy queue **đổi tải đỉnh thành thời gian chờ**. Nếu tốc độ nhận liên tục cao hơn tốc độ xử lý, queue sẽ tăng không giới hạn về mặt lý thuyết và cuối cùng chạm giới hạn bộ nhớ, đĩa hoặc chính sách. Phải thiết lập ngưỡng cảnh báo, giới hạn queue, kiểm soát tốc độ phát, độ đồng thời, prefetch và năng lực consumer.
+This rough calculation illustrates that a queue **trades peak load for wait time**. If the ingress rate continuously exceeds the processing rate, the queue will grow unbounded in theory and eventually hit memory, disk, or policy limits. You must set alert thresholds, queue limits, publish rate control, concurrency, prefetch, and consumer capacity.
 
-### 7.3. Không bảo đảm chỉ xử lý đúng một lần
+### 7.3. Does Not Guarantee Exactly-Once Processing
 
-Trong cơ chế delivery có acknowledgement, tình huống thường gặp là:
+In delivery mechanisms with acknowledgements, a common scenario is:
 
-1. Broker giao thông điệp cho consumer.
-2. Consumer đã commit thay đổi vào database.
-3. Kết nối mất trước khi broker nhận được ack.
-4. Broker giao lại thông điệp cho một consumer khác.
+1. Broker delivers message to consumer.
+2. Consumer commits changes to the database.
+3. Connection drops before the broker receives the ack.
+4. Broker redelivers the message to another consumer.
 
-Nếu consumer cứ trừ tồn kho mỗi lần nhận, một đơn có thể bị giữ hàng hai lần. Vì vậy, hệ thống thường chọn **at-least-once delivery** với xử lý **idempotent**: cùng một `eventId` được xử lý lặp vẫn chỉ tạo ra một tác động nghiệp vụ mong muốn.
+If the consumer simply deducts stock on every delivery, one order can have stock reserved twice. Consequently, systems usually choose **at-least-once delivery** with **idempotent** processing: reprocessing the same `eventId` still creates only one intended business effect.
 
-Ví dụ ở mức thiết kế:
+Design-level example:
 
 ```text
 BEGIN TRANSACTION
-  INSERT (consumer_name, event_id) vào bảng processed_events
-  nếu bản ghi đã tồn tại -> bỏ qua tác động nghiệp vụ
-  nếu bản ghi mới -> thực hiện giữ hàng cho order_id
+  INSERT (consumer_name, event_id) into processed_events table
+  if record already exists -> skip business side effect
+  if record is new -> reserve stock for order_id
 COMMIT
-ACK thông điệp
+ACK message
 ```
 
-Bảng `processed_events` phải có ràng buộc duy nhất phù hợp, và ghi dấu sự kiện cùng cập nhật kho cần được thực hiện **nguyên tử trong cùng phạm vi giao dịch** nếu dùng một cơ sở dữ liệu giao dịch. Với tác vụ bên ngoài như gửi email hay gọi cổng thanh toán, cần thêm khóa idempotency hoặc cơ chế chống lặp ở hệ thống đích. RabbitMQ tự nó không cung cấp bảo đảm **exactly-once end-to-end** cho mọi tác dụng phụ nghiệp vụ.
+The `processed_events` table must have an appropriate unique constraint, and recording the event marker plus updating inventory must happen **atomically within the same transaction scope** if using a transactional database. For external tasks like sending emails or calling payment gateways, additional idempotency keys or deduplication at the target system are required. RabbitMQ itself does not provide an **end-to-end exactly-once** guarantee for all business side effects.
 
-### 7.4. Không tự bảo đảm đúng thứ tự nghiệp vụ
+### 7.4. Does Not Automatically Guarantee Business Ordering
 
-Queue có thứ tự lưu và phân phối theo các quy tắc nhất định, nhưng nhiều consumer đồng thời, retry, redelivery và quá trình xử lý chênh lệch thời gian có thể làm **thứ tự hoàn thành** khác thứ tự phát sinh. Không nên giả định mọi sự kiện trên toàn hệ thống luôn được xử lý đúng thứ tự chỉ vì chúng đi qua RabbitMQ.
+Queues maintain storage and delivery ordering under certain rules, but concurrent consumers, retries, redeliveries, and differing processing times can make **completion order** differ from generation order. Do not assume all events across the system are always processed in order simply because they pass through RabbitMQ.
 
-Nếu nghiệp vụ bắt buộc có thứ tự theo từng đơn hàng, hãy thiết kế phiên bản/sequence theo `orderId`, kiểm tra trạng thái trước khi áp dụng sự kiện, giới hạn song song theo khóa nghiệp vụ hoặc chọn cơ chế phân vùng/tuần tự thích hợp. Thứ tự là một yêu cầu nghiệp vụ cần xử lý rõ ràng.
+If the business strictly requires per-order ordering, design version/sequence checks by `orderId`, validate state before applying events, limit parallelism per business key, or choose an appropriate partitioning/serialization mechanism. Ordering is a business requirement that must be addressed explicitly.
 
-### 7.5. Không tự bảo đảm dữ liệu không mất
+### 7.5. Does Not Automatically Guarantee Zero Data Loss
 
-Một publisher vừa commit đơn hàng vào database nhưng bị crash **trước khi publish** có thể khiến đơn tồn tại mà consumer không bao giờ nhận sự kiện. Gửi thông điệp trước khi commit database cũng có thể khiến consumer thấy sự kiện của một đơn chưa thực sự được ghi thành công.
+A publisher that commits an order to the database and crashes **before publishing** can leave an order existing while consumers never receive the event. Sending the message before committing to the database can likewise cause consumers to see an event for an order not actually persisted.
 
-Đó là lý do transactional outbox xuất hiện trong luồng ở Mục 4: order và bản ghi sự kiện được commit cùng nhau, sau đó publisher nền gửi lại an toàn. Outbox có thể gửi trùng khi chưa kịp ghi nhận confirm, vì vậy **outbox và idempotency ở consumer bổ trợ lẫn nhau**.
+That is why the transactional outbox appears in the flow in Section 4: the order and event record are committed together, then a background publisher safely sends it. The outbox may send duplicates if it crashes before recording a confirm, so **outbox and consumer idempotency complement each other**.
 
-Độ bền sau khi publish còn phụ thuộc queue durable, thông điệp persistent, publisher confirm, kiểu queue (ví dụ quorum queue), tài nguyên, chính sách broker và vận hành cụm. Quorum queue giúp tăng khả năng chịu lỗi của queue nhờ sao chép dữ liệu giữa các node đủ điều kiện, nhưng đổi lại có chi phí và không thay thế cơ chế xử lý lỗi ở ứng dụng.
+Durability after publishing also depends on durable queues, persistent messages, publisher confirms, queue type (such as quorum queues), resources, broker policies, and cluster operations. Quorum queues improve queue fault tolerance by replicating data across eligible nodes, but come with overhead and do not replace application error handling.
 
-## 8. Những cơ chế tin cậy cần phân biệt
+## 8. Reliability Mechanisms to Distinguish
 
-| Cơ chế | Giải quyết câu hỏi | Giới hạn cần nhớ |
+| Mechanism | Question Addressed | Limitation to Remember |
 |---|---|---|
-| **Publisher confirm** | Broker đã chấp nhận/xử lý publish ở mức nào? | Không xác nhận consumer đã thực hiện nghiệp vụ; confirm dương không tự chứng minh có queue phù hợp nhận message |
-| **Mandatory return / alternate exchange** | Thông điệp không được định tuyến vào queue mong muốn thì sao? | Cần bật/cấu hình và xử lý kết quả; chỉ gửi đến exchange hợp lệ chưa đủ |
-| **Durable queue + persistent message** | Dữ liệu có khả năng được lưu qua sự cố broker không? | Cần xét xác nhận publish, kiểu queue, chính sách và failure mode cụ thể |
-| **Consumer acknowledgement** | Broker có thể đánh dấu một delivery đã được xử lý và gỡ khỏi queue chưa? | Mất ack có thể dẫn đến redelivery; ack sớm có thể gây mất công việc |
-| **Retry có giới hạn** | Lỗi tạm thời có được thử lại sau không? | Retry vô hạn gây vòng lặp, tăng tải và cản trở các thông điệp khác |
-| **Dead-letter exchange/queue (DLX/DLQ)** | Thông điệp không xử lý được được chuyển đến đâu để điều tra/khắc phục? | Phải cấu hình routing và có quy trình theo dõi, xử lý hoặc phát lại |
-| **Idempotency** | Giao lại thông điệp có gây nhân đôi tác động nghiệp vụ không? | Phải được thực thi ở tầng dữ liệu/ngoại vi phù hợp |
-| **Transactional outbox** | Database đã commit nhưng publish bị lỗi thì xử lý thế nào? | Cần outbox relay, retry, cleanup, giám sát và idempotency |
+| **Publisher confirm** | To what extent has the broker accepted/processed the publish? | Does not confirm the consumer executed business logic; a positive confirm does not prove a matching queue received the message |
+| **Mandatory return / alternate exchange** | What if a message is not routed into the expected queue? | Must be enabled/configured and results handled; sending to a valid exchange alone is not enough |
+| **Durable queue + persistent message** | Can data potentially survive a broker crash/restart? | Must consider publish confirmation, queue type, policies, and specific failure modes |
+| **Consumer acknowledgement** | Can the broker mark a delivery as processed and remove it from the queue? | Missing ack can cause redelivery; early ack can lose work |
+| **Bounded retry** | Are transient errors retried later? | Infinite retries cause loops, increase load, and block other messages |
+| **Dead-letter exchange/queue (DLX/DLQ)** | Where do unprocessable messages go for investigation/remediation? | Must configure routing and have monitoring, handling, or replay procedures |
+| **Idempotency** | Will redelivering a message double business side effects? | Must be enforced at the appropriate data/external layer |
+| **Transactional outbox** | What if the database commits but publishing fails? | Requires outbox relay, retries, cleanup, monitoring, and idempotency |
 
-**Publisher confirm khác consumer ack.** Confirm là phản hồi từ broker về thao tác publish; consumer ack là phản hồi về một lần giao thông điệp cho consumer. Hai cơ chế bảo vệ hai đoạn khác nhau của luồng dữ liệu.
+**Publisher confirm is different from consumer ack.** A confirm is the broker's response about a publish operation; a consumer ack is a response about one message delivery to a consumer. The two mechanisms protect two different segments of the data flow.
 
-### 8.1. Lỗi xử lý và chiến lược retry
+### 8.1. Processing Errors and Retry Strategies
 
-Có thể phân loại:
+Errors can be categorized as:
 
-- **Lỗi tạm thời:** API kho mất kết nối, database đang quá tải, dịch vụ phụ thuộc chưa sẵn sàng. Thử lại với backoff và số lần tối đa.
-- **Lỗi lâu dài / không hợp lệ:** schema sai, đơn không tồn tại, dữ liệu không thể xử lý. Đưa vào luồng xử lý lỗi hoặc DLQ để điều tra thay vì lặp vô hạn.
-- **Lỗi nghiệp vụ dự kiến:** không đủ hàng. Có thể là kết quả hợp lệ `InventoryRejected`, cần phát sự kiện/ghi trạng thái rõ ràng thay vì coi mọi lần từ chối đều là lỗi hệ thống.
+- **Transient errors:** inventory API disconnected, database overloaded, downstream service unavailable. Retry with backoff and a maximum attempt count.
+- **Permanent / invalid errors:** invalid schema, non-existent order, unprocessable data. Route to an error flow or DLQ for investigation instead of looping forever.
+- **Expected business failures:** insufficient stock. May be a valid `InventoryRejected` outcome; emit a clear event/record state instead of treating every rejection as a system error.
 
-Nếu consumer liên tục `nack(requeue=true)` ngay khi lỗi, cùng một thông điệp có thể quay lại lập tức và tạo **vòng lặp nóng**. Retry có độ trễ có thể được xây bằng queue retry + TTL + dead-letter routing, bộ lập lịch ở ứng dụng hoặc cơ chế hỗ trợ khác; cần xác định rõ số lần thử và điểm đến cuối cùng. Dead-letter không xuất hiện tự động nếu queue chưa được cấu hình tương ứng.
+If a consumer continuously calls `nack(requeue=true)` immediately on error, the same message can return right away and create a **hot loop**. Delayed retries can be built using retry queues + TTL + dead-letter routing, an application-level scheduler, or other supporting mechanisms; clearly define attempt limits and final destination. Dead-lettering does not happen automatically unless the queue is configured accordingly.
 
-### 8.2. Mốc an toàn khi gửi và nhận
+### 8.2. Safety Checkpoints When Sending and Receiving
 
-Phác thảo một số tình huống:
+Sketch of several failure scenarios:
 
-| Sự cố | Hậu quả có thể xảy ra | Biện pháp trọng tâm |
+| Failure | Possible Consequence | Core Mitigation |
 |---|---|---|
-| Order DB commit, publisher crash | Sự kiện chưa được gửi | Transactional outbox và relay thử lại |
-| Publisher gửi, mất phản hồi confirm | Không chắc broker đã nhận hay chưa | Publish lại an toàn, eventId cố định, consumer idempotent |
-| Exchange nhận nhưng không có binding phù hợp | Không queue nào xử lý sự kiện | Kiểm tra topology, mandatory return/alternate exchange, theo dõi unroutable |
-| Consumer xử lý thành công rồi mất kết nối trước ack | Thông điệp có thể được giao lại | Idempotency và ack sau commit |
-| Consumer gặp lỗi dữ liệu liên tục | Backlog tăng hoặc thông điệp lặp vô hạn | Retry có giới hạn, DLQ, cảnh báo và công cụ replay có kiểm soát |
-| Consumer chậm hơn tốc độ publish | Queue depth và thời gian chờ tăng | Giám sát, tăng năng lực xử lý, giới hạn tải, điều chỉnh prefetch |
+| Order DB commits, publisher crashes | Event not yet sent | Transactional outbox and retrying relay |
+| Publisher sends, confirm response lost | Uncertain whether broker received it | Safe republish, stable `eventId`, idempotent consumer |
+| Exchange receives, no matching binding | No queue processes the event | Verify topology, mandatory return/alternate exchange, monitor unroutable messages |
+| Consumer processes successfully then disconnects before ack | Message may be redelivered | Idempotency and ack after commit |
+| Consumer hits persistent data error | Backlog grows or message loops infinitely | Bounded retry, DLQ, alerts, and controlled replay tooling |
+| Consumer slower than publish rate | Queue depth and wait time increase | Monitoring, scaling processing capacity, load limiting, tuning prefetch |
 
-## 9. Quan sát, bảo mật và vận hành trong thực tế
+## 9. Observability, Security, and Operations in Practice
 
-RabbitMQ có tác dụng khi đội vận hành biết **thông điệp đang ở đâu, mất bao lâu và vì sao không tiến triển**. Ít nhất nên theo dõi:
+RabbitMQ is useful when operations teams know **where messages are, how long they take, and why they are not progressing**. At a minimum, monitor:
 
-- Số thông điệp `ready` (đang chờ nhận) và `unacked` (đã giao nhưng chưa ack).
-- Tốc độ publish, deliver, ack, redelivery và tốc độ xử lý thực tế của consumer.
-- Độ tuổi thông điệp hoặc thời gian xử lý từ lúc phát sinh sự kiện đến khi nghiệp vụ hoàn tất.
-- Số lượng consumer, mức sử dụng tài nguyên của broker, cảnh báo memory/disk alarm và dấu hiệu flow control.
-- Số thông điệp vào DLQ, số lần retry, tỷ lệ lỗi nghiệp vụ và số outbox chưa gửi.
-- `eventId`, `orderId`, `correlationId` trong log/trace để nối một HTTP request với toàn bộ luồng xử lý sau đó.
+- Count of `ready` (waiting to be delivered) and `unacked` (delivered but not yet acked) messages.
+- Publish, deliver, ack, redelivery rates, and actual consumer processing throughput.
+- Message age or end-to-end processing time from event generation to business completion.
+- Consumer count, broker resource utilization, memory/disk alarms, and flow control signals.
+- Messages entering DLQ, retry counts, business failure rate, and unsent outbox records.
+- `eventId`, `orderId`, `correlationId` in logs/traces to connect an HTTP request to the entire subsequent flow.
 
-Độ sâu queue là một tín hiệu quan trọng nhưng **không đủ**: queue rỗng cũng có thể do publisher không gửi được; queue lớn có thể là tải đỉnh dự kiến hoặc consumer bị lỗi. Cần đối chiếu với tốc độ vào/ra và thời gian chờ mục tiêu.
+Queue depth is an important signal, **but not sufficient**: an empty queue could mean the publisher failed to send; a large queue could be an expected traffic peak or broken consumers. Correlate with ingress/egress rates and target wait times.
 
-Trong môi trường triển khai thực tế, cũng cần:
+In real deployments, also ensure:
 
-- Sử dụng tài khoản có quyền tối thiểu và vhost phù hợp; hạn chế truy cập management UI.
-- Bảo vệ kết nối bằng TLS khi cần, quản lý secret tập trung, không hard-code mật khẩu vào mã nguồn.
-- Đặt giới hạn queue, chính sách lưu trữ, TTL và dead-letter phù hợp với yêu cầu nghiệp vụ.
-- Hiểu sự khác nhau giữa queue truyền thống và quorum queue khi cân nhắc độ bền, khả năng chịu lỗi, chi phí lưu trữ và vận hành cụm.
-- Kiểm thử các tình huống broker mất kết nối, consumer crash, message trùng, message sai schema, backlog tăng và khởi động lại dịch vụ.
+- Use least-privilege accounts and appropriate vhosts; restrict access to the management UI.
+- Protect connections with TLS where needed, manage secrets centrally, and never hard-code passwords in source code.
+- Configure queue limits, retention policies, TTL, and dead-lettering aligned with business requirements.
+- Understand the differences between classic queues and quorum queues when weighing durability, fault tolerance, storage overhead, and cluster operations.
+- Test scenarios of broker disconnection, consumer crash, duplicate messages, malformed schema messages, growing backlog, and service restarts.
 
-## 10. Nên chọn HTTP đồng bộ hay RabbitMQ?
+## 10. Should You Choose Synchronous HTTP or RabbitMQ?
 
-Quyết định theo **yêu cầu kết quả** chứ không theo sở thích công nghệ.
+Decide based on **outcome requirements**, not technology preference.
 
-| Tình huống | Hướng tiếp cận thường phù hợp | Lý do |
+| Scenario | Usually Suitable Approach | Reason |
 |---|---|---|
-| Đăng nhập và cần biết thông tin xác thực ngay | HTTP đồng bộ | Client cần kết quả để quyết định bước tiếp theo |
-| Tra cứu sản phẩm và số dư tồn kho hiện thời | HTTP đồng bộ hoặc cơ chế truy vấn chuyên biệt | Bên gọi cần dữ liệu để hiển thị ngay; phải xác định mức nhất quán |
-| Gửi email sau khi tạo đơn | RabbitMQ bất đồng bộ | Không nên để thời gian gửi email chặn phản hồi tạo đơn |
-| Cập nhật analytics khi khách hàng xem sản phẩm | RabbitMQ bất đồng bộ | Không cần thành công trước khi trả trang |
-| Tạo đơn và giữ hàng | Kết hợp HTTP và sự kiện/command qua RabbitMQ | Có thể tạo đơn trạng thái chờ, sau đó cập nhật khi có kết quả giữ hàng |
-| Xác thực khoản thanh toán để chấp nhận giao dịch tức thời | Thường cần bước đồng bộ có kiểm soát, hoặc quy trình trạng thái chờ rõ ràng | Không được thông báo “thanh toán thành công” khi hệ thống chưa có chứng cứ nghiệp vụ |
-| Đồng bộ thay đổi sang nhiều hệ thống độc lập | RabbitMQ với queue riêng theo từng nghiệp vụ | Giảm phụ thuộc trực tiếp và cho phép mở rộng consumer |
+| Logging in and needing authentication status immediately | Synchronous HTTP | Client needs the outcome to decide the next step |
+| Looking up products and current stock balance | Synchronous HTTP or dedicated query mechanism | Caller needs data to display immediately; consistency level must be defined |
+| Sending email after order creation | Asynchronous RabbitMQ | Email sending time should not block the order creation response |
+| Updating analytics when customer views a product | Asynchronous RabbitMQ | Does not need to succeed before returning the page |
+| Creating an order and reserving stock | Combine HTTP and events/commands via RabbitMQ | Can create order in a pending state, then update when reservation result arrives |
+| Verifying payment to accept an instant transaction | Usually needs a controlled synchronous step, or a clear pending-state workflow | Must not report "payment succeeded" without business proof |
+| Syncing changes to multiple independent systems | RabbitMQ with separate queues per business domain | Reduces direct coupling and allows scaling consumers |
 
-Một ứng dụng tốt thường **kết hợp cả hai**. Client tiếp tục dùng HTTP để gửi yêu cầu và đọc trạng thái. Phần công việc độc lập hoặc có thể chờ được chuyển sang thông điệp bất đồng bộ.
+A good application often **combines both**. Clients continue using HTTP to submit requests and read state. Independent or deferrable work is moved to asynchronous messaging.
 
-### Bộ câu hỏi trước khi thiết kế
+### Pre-Design Question Set
 
-1. Kết quả nào người dùng **bắt buộc** phải biết trước khi HTTP trả lời?
-2. Nếu tác vụ phụ thất bại, tác vụ chính có còn hợp lệ không? Nếu có, trạng thái chờ/thất bại được thể hiện thế nào?
-3. Nếu cùng một thông điệp được giao hai lần, dữ liệu có bị trừ, cộng, gửi hoặc thanh toán hai lần không?
-4. Nếu publisher hoặc broker không hoạt động, thông điệp được lưu ở đâu và ai chịu trách nhiệm gửi lại?
-5. Backlog tối đa chấp nhận được là bao nhiêu, và sẽ báo động ở ngưỡng nào?
-6. Cần xử lý đúng thứ tự theo đơn hàng, tài khoản hoặc khóa nghiệp vụ nào?
-7. Ai theo dõi retry, DLQ và thực hiện replay sau khi sửa lỗi?
+1. Which results **must** the user know before HTTP responds?
+2. If a secondary task fails, is the primary task still valid? If yes, how are pending/failed states represented?
+3. If the same message is delivered twice, will data be deducted, credited, sent, or charged twice?
+4. If the publisher or broker is down, where are messages stored and who is responsible for resending?
+5. What is the maximum acceptable backlog, and at what threshold will alerts fire?
+6. Must processing preserve strict ordering per order, account, or which business key?
+7. Who monitors retries, DLQs, and performs replays after fixing bugs?
 
-Nếu chưa trả lời được các câu hỏi này, việc thêm RabbitMQ có thể chỉ chuyển lỗi đồng bộ thành lỗi khó quan sát hơn.
+If these questions cannot yet be answered, adding RabbitMQ may simply turn synchronous errors into harder-to-observe errors.
 
-## 11. Bài thực hành định hướng
+## 11. Guided Practice Exercise
 
-**Bối cảnh:** một cửa hàng đang gọi HTTP đến hệ thống email ngay trong `POST /orders`. Khi email service chậm 10 giây, khách hàng cũng chờ 10 giây.
+**Context:** an online store currently makes an HTTP call to an email system right inside `POST /orders`. When the email service slows down by 10 seconds, the customer also waits 10 seconds.
 
-Hãy thực hiện theo thứ tự:
+Proceed in order:
 
-1. **Đo luồng hiện tại:** ghi nhận thời gian phản hồi `POST /orders` khi email service bình thường, chậm và không thể kết nối. Tách thời gian lưu DB khỏi thời gian gọi email.
-2. **Chuyển email sang RabbitMQ:** tạo topic exchange `orders.events`, queue `notification.email` và binding `order.created`. Sau khi order và sự kiện outbox commit, trả HTTP response; outbox publisher gửi sự kiện cho consumer email.
-3. **Kiểm tra tách phụ thuộc:** dừng consumer email trong lúc vẫn tạo đơn. Quan sát rằng đơn hàng được lưu, queue tích lũy thông điệp, rồi consumer tiếp tục xử lý khi chạy lại.
-4. **Mô phỏng xử lý trùng:** để consumer thực hiện một phần công việc và mất kết nối trước ack. Xác minh cùng `eventId` không gây tác dụng phụ lặp nhờ idempotency.
-5. **Mô phỏng message lỗi:** gửi payload thiếu trường bắt buộc; áp dụng retry có giới hạn và đưa sang DLQ theo cấu hình; kiểm tra log có `eventId` và lý do lỗi.
-6. **Kiểm tra áp lực tải:** phát một đợt thông điệp nhanh hơn tốc độ nhận, theo dõi `ready`, `unacked`, tốc độ ack và thời gian xử lý; xác định ngưỡng cảnh báo, chính sách giới hạn và cách tăng năng lực consumer.
+1. **Measure the current flow:** record `POST /orders` response times when the email service is normal, slow, and unreachable. Separate DB save time from email call time.
+2. **Move email to RabbitMQ:** create topic exchange `orders.events`, queue `notification.email`, and binding `order.created`. After the order and outbox event commit, return the HTTP response; the outbox publisher sends the event to the email consumer.
+3. **Verify decoupling:** stop the email consumer while continuing to create orders. Observe that orders are saved, the queue accumulates messages, and the consumer resumes processing when restarted.
+4. **Simulate duplicate processing:** have the consumer perform part of the work and disconnect before acking. Verify that the same `eventId` causes no duplicate side effects thanks to idempotency.
+5. **Simulate poison messages:** send a payload missing a required field; apply bounded retries and route to DLQ as configured; verify logs include `eventId` and error reason.
+6. **Test load pressure:** emit a burst of messages faster than consumption speed, monitor `ready`, `unacked`, ack rate, and processing duration; define alert thresholds, throttling policies, and how to scale consumer capacity.
 
-**Kết quả mong đợi:** khi email bị chậm hoặc ngừng, thời gian phản hồi HTTP không còn phụ thuộc trực tiếp vào thời gian gửi email; công việc đang chờ vẫn được quan sát và xử lý khi consumer phục hồi, trong phạm vi bảo đảm và cấu hình của hệ thống. Nếu chưa có outbox, publisher confirm, xử lý trả về khi unroutable và idempotency, hãy ghi rõ đó là những khoảng trống cần khắc phục trước khi triển khai production.
+**Expected result:** when email is slow or down, HTTP response time no longer directly depends on email sending time; pending work remains observable and is processed when the consumer recovers, within the system's configured guarantees. If outbox, publisher confirms, unroutable return handling, and idempotency are not yet implemented, clearly document them as gaps to resolve before production deployment.
 
-## 12. Những điều cần ghi nhớ
+## 12. Key Takeaways
 
-- **Đồng bộ** nói về việc bên gọi phải chờ kết quả; **HTTP** là giao thức có thể phục vụ cả quy trình đồng bộ lẫn bất đồng bộ.
-- RabbitMQ tách producer khỏi consumer nhờ **exchange, binding và queue**. Producer không nhất thiết chờ consumer hoàn tất công việc.
-- Đổi sang bất đồng bộ thường làm giảm thời gian phản hồi cho các tác vụ không bắt buộc, nhưng đổi lại phải quản lý **trạng thái chờ, eventual consistency và lỗi phát sinh sau phản hồi**.
-- **Publisher confirm**, **consumer ack**, **outbox**, **retry/DLQ** và **idempotency** có trách nhiệm khác nhau; không cơ chế đơn lẻ nào bảo đảm toàn bộ luồng xử lý chính xác trong mọi tình huống.
-- Queue giúp đệm tải trong **giới hạn**. Hệ thống chỉ vận hành tốt khi có quan sát backlog, năng lực consumer, chính sách bảo mật và quy trình xử lý thông điệp thất bại.
+- **Synchronous** refers to the caller having to wait for a result; **HTTP** is a protocol that can serve both synchronous and asynchronous workflows.
+- RabbitMQ decouples producers from consumers via **exchanges, bindings, and queues**. Producers do not necessarily wait for consumers to finish work.
+- Moving to asynchronous processing typically reduces response time for non-mandatory tasks, at the cost of managing **pending states, eventual consistency, and post-response failures**.
+- **Publisher confirms**, **consumer acks**, **outbox**, **retry/DLQ**, and **idempotency** have distinct responsibilities; no single mechanism guarantees the entire processing flow is accurate under all conditions.
+- Queues help buffer load within **limits**. A system operates well only with backlog observability, consumer capacity, security policies, and failed-message handling workflows.
 
-Trong các bài tiếp theo của module RabbitMQ, những khái niệm này là nền tảng để đi sâu vào exchange, queue, binding, routing, publisher confirm, acknowledgement, retry, dead-letter, quorum queue, hiệu năng và vận hành cụm.
+In the upcoming lessons of the RabbitMQ module, these concepts serve as the foundation for diving into exchanges, queues, bindings, routing, publisher confirms, acknowledgements, retries, dead-lettering, quorum queues, performance, and cluster operations.

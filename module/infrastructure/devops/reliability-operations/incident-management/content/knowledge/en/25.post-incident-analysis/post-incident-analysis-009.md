@@ -1,402 +1,402 @@
-# Phân tích thất bại của các lớp phòng vệ và khả năng phục hồi
+# Analyzing Failures of Defense Layers and Resilience Capabilities
 
-Một hệ thống có thể có nhiều lớp phòng vệ nhưng vẫn xảy ra sự cố nghiêm trọng. Alert đã được cấu hình, circuit breaker đã tồn tại, retry có giới hạn, dashboard có đủ biểu đồ và runbook đã được phê duyệt. Tuy nhiên, khi provider chậm, các lớp retry ở client, gateway và worker khuếch đại traffic; circuit breaker dùng chung pool nên không cô lập được checkout; alert chỉ nhìn CPU nên phát hiện muộn; runbook hướng dẫn retry thủ công trong khi payment outcome chưa xác định. Mỗi control đều có vẻ hợp lý khi xem riêng, nhưng toàn bộ hệ thống vẫn thất bại.
+A system can possess multiple layers of defense and still suffer a severe incident. Alerts were configured, a circuit breaker existed, retries were capped, dashboards had plenty of charts, and runbooks were approved. Yet when the provider slowed down, retry layers across the client, gateway, and worker amplified traffic; the circuit breaker shared a pool and failed to isolate checkout; alerts watched only CPU and detected late; and the runbook instructed manual retries while payment outcomes remained unknown. Each control looked sensible in isolation, yet the overall system failed.
 
-Phân tích sau sự cố cần trả lời sâu hơn câu hỏi “điều gì gây ra incident?”. Cần hiểu **những lớp phòng vệ nào được kỳ vọng ngăn chặn, phát hiện, giới hạn hoặc phục hồi failure; chúng đã hoạt động ra sao trong điều kiện thực tế; vì sao chúng không đủ hiệu lực; và hệ thống đã thích nghi hoặc mất khả năng phục hồi ở đâu**.
+Post-incident analysis must go deeper than asking "what caused the incident?". We must understand **which defense layers were expected to prevent, detect, contain, or recover from failures; how they actually behaved under real conditions; why they lacked sufficient effectiveness; and where the system adapted or lost resilience**.
 
-Phân tích này không nhằm tìm một lớp “đáng trách”. Nó nhằm khám phá các điều kiện kỹ thuật, tổ chức và vận hành khiến nhiều hàng rào cùng suy yếu: cấu hình mặc định không an toàn, tín hiệu quan sát thiếu, quyền quyết định chậm, phụ thuộc chung, capacity margin thấp, giả định sai về dependency hoặc thiếu cơ chế phục hồi dữ liệu.
+This analysis does not seek a single layer to blame. It aims to uncover technical, organizational, and operational conditions that weaken multiple barriers together: unsafe defaults, missing observability signals, slow decision rights, shared dependencies, thin capacity margins, wrong dependency assumptions, or missing data recovery mechanisms.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you can:**
 
-- Tái dựng failure path từ trigger tới impact và recovery.
-- Lập bản đồ các lớp phòng vệ theo prevention, detection, mitigation và recovery.
-- Phân biệt control tồn tại, được thiết kế đúng, đang vận hành và thực sự hiệu quả.
-- Phân tích barrier failure, degradation, bypass và common-cause failure.
-- Dùng Swiss Cheese, Bow-Tie, fault tree và event tree có giới hạn phù hợp.
-- Đánh giá khả năng phục hồi qua anticipate, monitor, respond và learn.
-- Chuyển findings thành thay đổi ở nhiều lớp, tránh chỉ vá symptom.
+- Reconstruct the failure path from trigger to impact and recovery.
+- Map defense layers across prevention, detection, mitigation, and recovery.
+- Distinguish controls that exist, are well-designed, are operating, and are truly effective.
+- Analyze barrier failure, degradation, bypass, and common-cause failures.
+- Use Swiss Cheese, Bow-Tie, fault trees, and event trees with appropriate bounds.
+- Assess resilience across anticipate, monitor, respond, and learn.
+- Convert findings into multi-layer changes rather than patching symptoms.
 
-Nội dung thuộc chương **Phân tích sau sự cố** của module **DEVOPS_INCIDENT_MANAGEMENT**. Module xây dựng năng lực quản lý sự cố dịch vụ từ phát hiện, phân cấp mức độ ảnh hưởng và tổ chức Incident Command đến điều tra, giảm thiểu, xác nhận khôi phục, truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó.
+This content belongs to the **Post-Incident Analysis** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. The module builds service incident management capabilities from detection, impact classification, and Incident Command organization to investigation, mitigation, recovery verification, emergency communication, blameless postmortems, runbook improvement, and response drills.
 
-## 1. Tại sao cần phân tích các lớp phòng vệ?
+## 1. Why Analyze Defense Layers?
 
-Một incident hiếm khi chỉ là một lỗi đơn lẻ. Thường có chuỗi điều kiện và failure modes:
+An incident is rarely a single isolated fault. Usually a chain of conditions and failure modes aligns:
 
-1. Một trigger xuất hiện: provider latency, traffic burst, deployment, credential expiry hoặc node failure.
-2. Một weakness khiến trigger tạo ra lỗi: retry không có shared budget, queue không bounded, config không validate.
-3. Một hoặc nhiều preventive controls không ngăn được lỗi.
-4. Detection controls phát hiện muộn hoặc không chỉ ra đúng impact.
-5. Mitigation controls không cô lập được blast radius hoặc tạo side effects.
-6. Recovery controls không khôi phục được state/data đúng cách.
-7. Các điều kiện tổ chức như thiếu owner, quyền hạn hoặc capacity kéo dài thời gian impact.
+1. A trigger appears: provider latency, traffic burst, deployment, credential expiry, or node failure.
+2. A weakness turns the trigger into an error: retries lack a shared budget, queues are unbounded, configs go unvalidated.
+3. One or more preventive controls fail to block the error.
+4. Detection controls detect late or fail to pinpoint impact.
+5. Mitigation controls fail to isolate blast radius or create side effects.
+6. Recovery controls fail to restore state/data properly.
+7. Organizational conditions such as missing owners, permissions, or capacity prolong impact duration.
 
-Nếu postmortem chỉ ghi “provider timeout làm checkout lỗi” thì bỏ qua câu hỏi vì sao timeout có thể lan thành pool exhaustion, vì sao alert không báo sớm, vì sao các giao dịch không thể xác định trạng thái và vì sao mitigation chưa phục hồi hoàn toàn.
+If a postmortem merely states "provider timeout broke checkout," it skips why timeouts cascaded into pool exhaustion, why alerts missed early onset, why transaction states became indeterminable, and why mitigations fell short of full recovery.
 
-### 1.1. Bốn câu hỏi cho mỗi lớp
+### 1.1. Four Questions for Every Layer
 
-- **Designed:** Control được thiết kế để ngăn hoặc giảm failure nào?
-- **Available:** Control có tồn tại và áp dụng đúng scope/version không?
-- **Operating:** Control có thực sự chạy khi điều kiện kích hoạt xảy ra không?
-- **Effective:** Control có đạt outcome cần thiết trong incident không?
+- **Designed:** Which failure was the control designed to prevent or reduce?
+- **Available:** Did the control exist and apply to the right scope/version?
+- **Operating:** Did the control actually execute when trigger conditions occurred?
+- **Effective:** Did the control achieve the necessary outcome during the incident?
 
-### 1.2. Tồn tại không đồng nghĩa hiệu quả
+### 1.2. Existence Does Not Mean Effectiveness
 
-| Quan sát | Có thể kết luận | Chưa thể kết luận |
+| Observation | What Can Be Concluded | What Cannot Yet Be Concluded |
 |---|---|---|
-| Circuit breaker có trong code. | Có implementation. | Có trip đúng khi dependency chậm. |
-| Alert rule đã deploy. | Rule tồn tại ở environment đó. | Metric có sample và alert tới đúng người. |
-| Runbook có trang hướng dẫn. | Tài liệu tồn tại. | Người trực tìm thấy và thực hiện đúng. |
-| Backup job xanh. | Job báo thành công. | Restore được dữ liệu đúng RPO/RTO. |
-| Autoscaling bật. | Policy tồn tại. | Scale đủ nhanh trước khi queue/CPU cạn. |
+| Circuit breaker is in the code. | Implementation exists. | It trips properly when dependencies slow. |
+| Alert rule is deployed. | Rule exists in that environment. | Metric has samples and alerts reach the right person. |
+| Runbook page exists. | Documentation exists. | On-call can find and execute it accurately. |
+| Backup job is green. | Job reported success. | Data restores within RPO/RTO. |
+| Autoscaling is enabled. | Policy exists. | Scaling reacts fast enough before queues/CPU saturate. |
 
-### 1.3. Phân tích hệ thống, không chấm điểm con người
+### 1.3. System Analysis, Not Human Grading
 
-Một operator có thể không thực hiện một bước runbook vì:
+An operator might not execute a runbook step because:
 
-- Bước đó không khả thi trong tình huống thực tế.
-- Quyền truy cập chưa được cấp.
-- Dashboard không cho thấy điều kiện cần.
-- Hướng dẫn mâu thuẫn với incident commander.
-- Hệ thống quá tải khiến lệnh timeout.
-- Thời gian áp lực làm lựa chọn trở nên khó khăn.
+- That step was unfeasible in the real situation.
+- Required access permissions had not been granted.
+- Dashboards did not reveal the required condition.
+- Instructions conflicted with the Incident Commander.
+- System overload caused commands to time out.
+- Time pressure made options difficult to weigh.
 
-Hãy phân tích công cụ, quy trình, workload, decision rights và điều kiện công việc trước khi kết luận về hành vi cá nhân.
+Analyze tools, processes, workload, decision rights, and working conditions before drawing conclusions about individual behavior.
 
-## 2. Phân biệt defense-in-depth và resilience
+## 2. Distinguishing Defense-in-Depth and Resilience
 
-**Defense-in-depth** tổ chức nhiều control để một failure không dễ dàng dẫn tới hậu quả nghiêm trọng. **Resilience** mô tả khả năng hệ thống và tổ chức dự đoán, theo dõi, ứng phó và học hỏi khi điều kiện thay đổi hoặc vượt giả định.
+**Defense-in-depth** arranges multiple controls so a single failure cannot easily cause severe consequences. **Resilience** describes the ability of systems and organizations to anticipate, monitor, respond, and learn when conditions change or exceed assumptions.
 
-Hai khái niệm liên quan nhưng không giống nhau:
+The concepts relate yet differ:
 
-| Khía cạnh | Defense-in-depth | Resilience |
+| Aspect | Defense-in-Depth | Resilience |
 |---|---|---|
-| Trọng tâm | Nhiều barrier/control quanh failure path. | Duy trì/adapt chức năng khi điều kiện biến động. |
-| Câu hỏi | Các lớp nào ngăn/giới hạn sự cố? | Hệ thống nhận biết, thích nghi và phục hồi ra sao? |
-| Thành phần | Prevention, detection, mitigation, recovery controls. | Anticipate, monitor, respond, learn. |
-| Bằng chứng | Control test, coverage, trip behavior, isolation. | Adaptation, recovery, decision speed, learning loop. |
-| Rủi ro | Nhiều lớp nhưng có thể cùng phụ thuộc một điểm lỗi. | Có thể có năng lực ứng phó nhưng thiếu barrier ngăn tái diễn. |
+| Focus | Multiple barriers/controls around failure paths. | Maintaining/adapting function under shifting conditions. |
+| Question | Which layers prevent/limit incidents? | How does the system recognize, adapt, and recover? |
+| Components | Prevention, detection, mitigation, recovery controls. | Anticipate, monitor, respond, learn. |
+| Evidence | Control tests, coverage, trip behavior, isolation. | Adaptation, recovery, decision speed, learning loops. |
+| Risk | Multiple layers may still share one single point of failure. | May respond well yet lack barriers preventing recurrence. |
 
-### 2.1. Nhiều lớp không nhất thiết độc lập
+### 2.1. Multiple Layers Are Not Automatically Independent
 
-Ba alert có thể cùng đọc một metric sai. Hai region có thể cùng dùng một control plane. Hai backup có thể cùng bị mã hóa bởi cùng credential. Một retry policy ở nhiều tầng có thể khuếch đại thay vì tạo thêm bảo vệ.
+Three alerts may read the same broken metric. Two regions may share one control plane. Two backups may be encrypted by the same credential. A retry policy repeated across layers may amplify load rather than adding protection.
 
-Số lượng control không nói lên độ bền. Cần kiểm tra:
+Counting controls says nothing about durability. Check:
 
-- Các control có failure modes khác nhau không?
-- Có common dependency hoặc common configuration không?
-- Một trigger có thể vô hiệu hóa nhiều lớp cùng lúc không?
-- Các lớp có thể kiểm chứng độc lập không?
+- Do controls have different failure modes?
+- Are there shared dependencies or shared configurations?
+- Can one trigger disable multiple layers simultaneously?
+- Can layers be verified independently?
 
-### 2.2. Resilience không chỉ là failover
+### 2.2. Resilience Is More Than Failover
 
-Failover là một capability cụ thể. Resilience còn gồm:
+Failover is one specific capability. Resilience also encompasses:
 
-- Dự báo peak và dependency changes.
-- Phát hiện drift và suy giảm trước khi thành outage.
-- Điều chỉnh tải, degrade feature hoặc chuyển mode.
-- Giữ data invariants trong partial failure.
-- Khôi phục có thứ tự và xác minh user outcome.
-- Học từ near miss, exercise và incident.
+- Forecasting peaks and dependency changes.
+- Detecting drift and degradation before outages occur.
+- Shedding load, degrading features, or switching modes.
+- Preserving data invariants during partial failures.
+- Recovering in order and verifying user outcomes.
+- Learning from near misses, exercises, and incidents.
 
-## 3. Tái dựng failure path trước khi đánh giá controls
+## 3. Reconstructing the Failure Path Before Evaluating Controls
 
-Đừng bắt đầu bằng danh sách control trong architecture document. Bắt đầu từ những gì đã xảy ra trong incident.
+Do not start with the control list in an architecture doc. Start from what actually happened in the incident.
 
-### 3.1. Failure path
+### 3.1. Failure Path
 
-Một failure path có thể mô tả:
+A failure path can trace:
 
 **Trigger → local failure → propagation → user impact → detection → response → recovery.**
 
-Ví dụ payment:
+Payment example:
 
-| Giai đoạn | Quan sát |
+| Stage | Observation |
 |---|---|
-| Trigger | Provider latency tăng đột ngột. |
-| Local failure | Request timeout sau khi provider có thể đã capture. |
-| Propagation | Client, gateway và worker retry đồng thời; outbound pool bão hòa. |
-| User impact | Checkout chậm; một số payment operation ở trạng thái unknown. |
-| Detection | CPU alert phát, nhưng logical outcome alert không có. |
-| Response | Giảm concurrency, rollback config, dừng manual retry. |
-| Recovery | Checkout trở lại baseline; reconciliation cần xử lý unknown outcomes. |
+| Trigger | Sudden spike in provider latency. |
+| Local failure | Requests time out after provider may have captured. |
+| Propagation | Client, gateway, and worker retry concurrently; outbound pool saturates. |
+| User impact | Checkout slows; some payment operations enter unknown states. |
+| Detection | CPU alert fires, yet no logical-outcome alert exists. |
+| Response | Reduce concurrency, roll back config, halt manual retries. |
+| Recovery | Checkout returns to baseline; reconciliation must resolve unknown outcomes. |
 
-### 3.2. Dùng timeline có độ phân giải phù hợp
+### 3.2. Use a Timeline with Appropriate Resolution
 
-Ghi các mốc:
+Record milestones:
 
-- Trigger bắt đầu.
-- Control lẽ ra phải kích hoạt.
-- Control thực tế kích hoạt hoặc không kích hoạt.
-- Propagation sang dependency/region/tenant.
-- User impact bắt đầu.
-- Detection và declaration.
-- Mitigation được áp dụng.
-- Recovery signal đạt.
-- Data/backlog reconciliation hoàn tất.
+- Trigger began.
+- Control should have triggered.
+- Control actually triggered or failed to trigger.
+- Propagation to dependencies/regions/tenants.
+- User impact started.
+- Detection and declaration.
+- Mitigation applied.
+- Recovery signals met.
+- Data/backlog reconciliation completed.
 
-Nếu timestamp không chính xác, ghi range hoặc uncertainty; không ép timeline thành độ chính xác giả.
+If timestamps are imprecise, record intervals or uncertainty; never force false precision.
 
-### 3.3. Phân biệt trigger, contributing condition và root cause
+### 3.3. Distinguish Trigger, Contributing Condition, and Root Cause
 
-- **Trigger:** sự kiện gần thời điểm incident, ví dụ provider latency spike.
-- **Contributing condition:** điều kiện khiến tác động nặng hơn, ví dụ retry budget bị nhân lên qua nhiều tầng.
-- **Propagation mechanism:** đường lan truyền, ví dụ outbound pool dùng chung.
-- **Control failure:** barrier không ngăn/phát hiện/giới hạn được như kỳ vọng.
-- **Systemic cause:** điều kiện nền trong thiết kế, vận hành hoặc quản trị tạo ra khả năng lặp lại.
+- **Trigger:** event close to the incident, e.g., provider latency spike.
+- **Contributing condition:** condition worsening impact, e.g., retry budgets multiplying across layers.
+- **Propagation mechanism:** spread path, e.g., shared outbound pool.
+- **Control failure:** barrier failing to prevent/detect/contain as expected.
+- **Systemic cause:** underlying design, operational, or governance condition creating recurrence potential.
 
-Một incident có thể có nhiều contributing conditions và nhiều control failures. Không buộc mọi thứ vào một “root cause” duy nhất.
+An incident may have multiple contributing conditions and multiple control failures. Never force everything into one "root cause."
 
-### 3.4. Dùng counterfactual để kiểm tra barrier
+### 3.4. Use Counterfactuals to Test Barriers
 
-Hỏi:
+Ask:
 
-> Nếu control X hoạt động đúng như thiết kế, outcome nào đã khác?
+> If control X had operated as designed, which outcome would have differed?
 
-Ví dụ:
+Examples:
 
-- Nếu retry budget được chia sẻ theo logical operation, attempts có còn khuếch đại?
-- Nếu payment worker có bulkhead riêng, checkout có giữ được capacity?
-- Nếu alert oldest unknown age hoạt động, support có nhận cảnh báo sớm hơn?
-- Nếu reconciliation có stable reference, có thể xác định final state nhanh hơn không?
+- If a retry budget had been shared per logical operation, would attempts still have amplified?
+- If payment workers had a dedicated bulkhead, would checkout have kept capacity?
+- If an oldest-unknown-age alert worked, would support have been warned earlier?
+- If reconciliation used stable references, could final states have resolved faster?
 
-Counterfactual phải dựa trên cơ chế hợp lý và evidence/test; không khẳng định chắc chắn một control đơn lẻ sẽ ngăn toàn bộ incident.
+Counterfactuals must rest on plausible mechanisms and evidence/tests; never claim a single control alone guarantees preventing the entire incident.
 
-## 4. Phân loại các lớp phòng vệ
+## 4. Categorizing Defense Layers
 
-Một control có thể phục vụ nhiều mục tiêu, nhưng hãy ghi mục tiêu chính và outcome mong đợi.
+A control may serve multiple goals, yet record its primary goal and expected outcome.
 
-| Lớp | Mục tiêu | Ví dụ |
+| Layer | Objective | Examples |
 |---|---|---|
-| **Prevention** | Giảm likelihood hoặc loại bỏ weakness. | Input validation, retry budget, schema constraint, safe default. |
-| **Detection** | Nhận biết failure/impact đủ sớm. | SLI alert, synthetic check, anomaly detection, audit event. |
-| **Mitigation/containment** | Giới hạn propagation và blast radius. | Bulkhead, rate limit, circuit breaker, tenant isolation. |
-| **Recovery** | Khôi phục service/data về trạng thái đúng. | Failover, rollback, replay, backup restore, reconciliation. |
-| **Operational governance** | Bảo đảm người có quyền và năng lực hành động. | Incident Command, escalation, runbook, access policy. |
-| **Learning/adaptation** | Cập nhật controls theo evidence mới. | Game day, postmortem actions, control review. |
+| **Prevention** | Lower likelihood or remove weaknesses. | Input validation, retry budgets, schema constraints, safe defaults. |
+| **Detection** | Recognize failures/impacts early enough. | SLI alerts, synthetic checks, anomaly detection, audit events. |
+| **Mitigation/containment** | Limit propagation and blast radius. | Bulkheads, rate limits, circuit breakers, tenant isolation. |
+| **Recovery** | Restore services/data to accurate states. | Failover, rollback, replay, backup restore, reconciliation. |
+| **Operational governance** | Ensure people have authority and capability to act. | Incident Command, escalations, runbooks, access policies. |
+| **Learning/adaptation** | Update controls from new evidence. | Game days, postmortem actions, control reviews. |
 
-### 4.1. Một control có thể có nhiều vai trò
+### 4.1. One Control Can Play Multiple Roles
 
-Circuit breaker vừa mitigation, vừa tạo signal cho detection nếu trạng thái trip được quan sát. Nhưng nếu breaker mở mà không có alert, nó có thể giảm tải mà không báo cho người trực. Phân loại theo outcome, không chỉ theo tên công nghệ.
+A circuit breaker mitigates load while also supplying a detection signal if trips are observed. Yet if it trips without alerting, it might shed load silently without informing on-call. Classify by outcome, not solely by technology name.
 
-### 4.2. Phân biệt control và capability
+### 4.2. Distinguish Control from Capability
 
-- Control là cơ chế/biện pháp cụ thể.
-- Capability là năng lực tổng hợp để đạt một outcome.
+- A control is a specific mechanism or measure.
+- A capability is the combined ability to achieve an outcome.
 
-Ví dụ: dashboard, alert routing, on-call coverage và triage runbook kết hợp tạo thành detection/response capability. Một dashboard riêng không đại diện toàn bộ capability.
+For example, dashboards, alert routing, on-call coverage, and triage runbooks combine into a detection/response capability. A dashboard alone does not represent the entire capability.
 
-## 5. Lập bản đồ barrier/control
+## 5. Mapping Barriers and Controls
 
-Tạo bảng barrier map theo failure path:
+Build a barrier map along the failure path:
 
-| Failure stage | Expected barrier | Owner | Evidence | Kết quả trong incident |
+| Failure Stage | Expected Barrier | Owner | Evidence | Incident Outcome |
 |---|---|---|---|---|
-| Request burst | Admission control | API platform | Load test/config | Không giới hạn đủ theo tenant. |
-| Retry amplification | Shared retry budget | Service owners | Trace/test | Budget khác nhau ở từng layer. |
-| Provider slowdown | Circuit breaker/bulkhead | Payment platform | Trip metrics | Breaker không cô lập pool. |
-| Outcome unknown | Durable state + reconciliation | Payment/data | Ledger audit | Unknown backlog tăng. |
-| Detection | Logical outcome/oldest-age alert | SRE | Alert history | Chỉ CPU alert phát. |
-| Recovery | Status lookup/replay | Payment ops | Game day | Manual process chậm và thiếu ownership. |
+| Request burst | Admission control | API platform | Load tests/config | Insufficiently bounded per tenant. |
+| Retry amplification | Shared retry budget | Service owners | Traces/tests | Budgets differed at each layer. |
+| Provider slowdown | Circuit breaker/bulkhead | Payment platform | Trip metrics | Breaker failed to isolate pools. |
+| Outcome unknown | Durable state + reconciliation | Payment/data | Ledger audit | Unknown backlog grew. |
+| Detection | Logical outcome/oldest-age alert | SRE | Alert history | Only CPU alert fired. |
+| Recovery | Status lookup/replay | Payment ops | Game day | Manual process slow and lacked clear ownership. |
 
-### 5.1. Các trường nên ghi cho mỗi barrier
+### 5.1. Fields to Record for Every Barrier
 
-- Barrier ID và tên.
-- Failure mode nó được thiết kế để xử lý.
-- Loại: prevention/detection/mitigation/recovery.
-- Trigger và điều kiện kích hoạt.
+- Barrier ID and name.
+- Failure mode it is designed to handle.
+- Type: prevention/detection/mitigation/recovery.
+- Trigger and activation conditions.
 - Expected behavior/outcome.
-- Scope: service, region, tenant, route, data class.
-- Owner vận hành.
-- Dependency và assumption.
+- Scope: services, regions, tenants, routes, data classes.
+- Operational owner.
+- Dependencies and assumptions.
 - Test/monitoring evidence.
-- Kết quả trong incident.
-- Degradation/gap.
-- Action cần thiết.
+- Incident outcome.
+- Degradation/gaps.
+- Required actions.
 
-### 5.2. Đánh dấu barrier theo trạng thái
+### 5.2. Tagging Barriers by State
 
-Có thể dùng:
+Statuses to use:
 
-- **Worked:** đã hoạt động đúng trong scope.
-- **Partially worked:** giảm một phần impact nhưng còn gap.
-- **Failed:** không đạt behavior cần thiết.
-- **Unavailable:** không có hoặc không thể truy cập.
-- **Bypassed:** bị bỏ qua hoặc đường đi khác không qua control.
-- **Not triggered:** điều kiện kích hoạt không xảy ra.
-- **Unknown:** evidence chưa đủ để kết luận.
+- **Worked:** operated properly within scope.
+- **Partially worked:** reduced some impact, yet gaps remained.
+- **Failed:** did not achieve required behavior.
+- **Unavailable:** absent or unreachable.
+- **Bypassed:** skipped or alternate path went around the control.
+- **Not triggered:** activation condition did not occur.
+- **Unknown:** insufficient evidence to conclude.
 
-“Not triggered” không tự động là lỗi. Có thể trigger không xảy ra hoặc control không được thiết kế cho failure đó. Cần xác định bằng evidence.
+"Not triggered" is not automatically a defect. Conditions may not have met the threshold, or the control wasn't built for that failure mode. Verify with evidence.
 
-### 5.3. Tránh đánh giá chỉ theo trạng thái cuối
+### 5.3. Avoid Judging Only by Final State
 
-Một control có thể đã kích hoạt nhưng quá muộn. Ví dụ circuit breaker mở sau khi pool đã bão hòa. Ghi cả:
+A control may have triggered, yet too late. For example, a circuit breaker opened after the pool was already saturated. Record both:
 
-- Thời điểm trigger đủ điều kiện.
-- Thời điểm control kích hoạt.
-- Impact đã xảy ra trước đó.
-- Mức impact được ngăn sau khi control hoạt động.
+- When trigger conditions were met.
+- When the control actually activated.
+- Impact already incurred before activation.
+- Impact prevented after activation.
 
-## 6. Đánh giá control theo bốn tầng
+## 6. Evaluating Controls Across Four Tiers
 
-Đừng hỏi duy nhất “có control không?”. Đánh giá bốn tầng:
+Do not ask only "does a control exist?". Assess four tiers:
 
-| Tầng | Câu hỏi | Bằng chứng |
+| Tier | Question | Evidence |
 |---|---|---|
-| **Existence** | Control có tồn tại? | Code/config/policy/runbook. |
-| **Design adequacy** | Thiết kế có bao phủ failure mode và scope? | Design review, threat/failure analysis, contract. |
-| **Operational execution** | Control có chạy và có người vận hành? | Runtime metrics, audit, alert history, exercise. |
-| **Effectiveness** | Control có giảm risk/outcome theo mục tiêu? | Fault injection, game day, incident data, recovery test. |
+| **Existence** | Does the control exist? | Code/config/policy/runbook. |
+| **Design adequacy** | Does design cover the failure mode and scope? | Design reviews, threat/failure analysis, contracts. |
+| **Operational execution** | Does it run and have operators? | Runtime metrics, audits, alert history, exercises. |
+| **Effectiveness** | Does it reduce risk/outcomes as intended? | Fault injection, game days, incident data, recovery tests. |
 
-### 6.1. Ví dụ alert
+### 6.1. Alert Example
 
-- Existence: alert rule đã deploy.
-- Design: rule dùng đúng logical operation metric, threshold và cohort.
-- Execution: metric có sample; alert evaluation và routing hoạt động.
-- Effectiveness: alert phát đủ sớm để responder thực hiện containment trước khi impact vượt budget.
+- Existence: alert rule is deployed.
+- Design: rule uses proper logical operation metrics, thresholds, and cohorts.
+- Execution: metrics have samples; evaluation and routing work.
+- Effectiveness: alert fires early enough for responders to contain before breaching impact budgets.
 
-### 6.2. Ví dụ backup
+### 6.2. Backup Example
 
-- Existence: backup job có lịch.
-- Design: backup bao phủ dữ liệu cần khôi phục và retention phù hợp.
-- Execution: backup hoàn thành, integrity check chạy.
-- Effectiveness: restore drill đạt RPO/RTO và data consistency.
+- Existence: backup job is scheduled.
+- Design: backups cover required recovery data with suitable retention.
+- Execution: backups complete and integrity checks run.
+- Effectiveness: restore drills meet RPO/RTO and data consistency.
 
-### 6.3. Control drift
+### 6.3. Control Drift
 
-Control có thể từng hiệu quả nhưng suy giảm theo thời gian:
+Controls that once worked can degrade over time:
 
-- Config mới không còn áp dụng policy cũ.
-- Service mới không đăng ký alert.
-- Owner thay đổi, quyền truy cập hết hạn.
-- Traffic tăng vượt capacity assumptions.
-- Dependency/API contract đổi.
-- Runbook không cập nhật sau kiến trúc mới.
+- New configs omit old policies.
+- New services do not register alerts.
+- Owners rotate out and access permissions expire.
+- Traffic grows past capacity assumptions.
+- Dependency/API contracts shift.
+- Runbooks fall behind architectural updates.
 
-Postmortem cần xem control drift và thời điểm nó xuất hiện, không chỉ trạng thái tại ngày incident.
+Postmortems must examine control drift and when it began, not merely state on incident day.
 
-## 7. Phân tích vì sao barrier suy yếu hoặc thất bại
+## 7. Analyzing Why Barriers Weaken or Fail
 
-Một barrier có thể không hoạt động vì nhiều nhóm nguyên nhân:
+Barriers can fail across several root categories:
 
-### 7.1. Design gap
+### 7.1. Design Gaps
 
-- Failure mode chưa được nghĩ tới.
-- Trigger threshold quá muộn.
-- Control chỉ bảo vệ request, không bảo vệ logical operation.
-- Scope không bao gồm tenant/region/version mới.
-- Timeout/budget không end-to-end.
+- Failure mode was never anticipated.
+- Trigger thresholds were too late.
+- Controls protected requests, not logical operations.
+- Scope excluded new tenants/regions/versions.
+- Timeouts/budgets were not end-to-end.
 
-### 7.2. Implementation gap
+### 7.2. Implementation Gaps
 
-- Config sai hoặc chưa deploy.
-- Code path bypass control.
-- Race condition.
-- Default không an toàn.
-- Error handling không bao phủ partial failure.
+- Misconfigured or undeployed settings.
+- Code paths bypassed the control.
+- Race conditions.
+- Unsafe defaults.
+- Error handling skipped partial failures.
 
-### 7.3. Operational gap
+### 7.3. Operational Gaps
 
-- Alert không route.
-- Owner không rõ.
-- Runbook thiếu quyền hoặc bước kiểm tra.
-- Backup không được restore test.
-- Control bị tắt nhưng không có expiry.
+- Alerts unrouted.
+- Unclear ownership.
+- Runbooks lacked permissions or verification steps.
+- Backups went without restore tests.
+- Controls disabled without expiries.
 
-### 7.4. Capacity/timing gap
+### 7.4. Capacity/Timing Gaps
 
-- Control phản ứng chậm hơn tốc độ propagation.
-- Autoscaling không theo kịp queue growth.
-- Circuit breaker trip sau khi pool exhaustion.
-- Recovery throughput thấp hơn incoming backlog.
+- Controls reacted slower than failure propagation.
+- Autoscaling lagged behind queue growth.
+- Circuit breakers tripped after pool exhaustion.
+- Recovery throughput trailed incoming backlogs.
 
-### 7.5. Human-system interaction gap
+### 7.5. Human-System Interaction Gaps
 
-- Dashboard thể hiện metric không đúng câu hỏi.
-- Nhiều alert mâu thuẫn.
-- Hướng dẫn response không phù hợp với mode failure.
-- Quyền phê duyệt tạo delay.
-- Người trực không có context về state machine/data semantics.
+- Dashboards showed metrics mismatched with operational questions.
+- Conflicting alerts.
+- Response guidance mismatched the failure mode.
+- Approval gates added delays.
+- On-call lacked context on state machines/data semantics.
 
-### 7.6. External/common-cause gap
+### 7.6. External/Common-Cause Gaps
 
-- Nhiều control phụ thuộc cùng identity provider, network hoặc control plane.
-- Vendor outage ảnh hưởng cả primary và backup path.
-- Cùng một config rollout làm nhiều region mất isolation.
-- Một credential/secret bị lỗi làm cả monitoring và recovery automation mất quyền.
+- Multiple controls depended on the same identity provider, network, or control plane.
+- Vendor outages struck both primary and backup paths.
+- Single config rollouts broke isolation across regions.
+- One failing credential/secret locked out both monitoring and recovery automation.
 
-## 8. Phân biệt control failure và control degradation
+## 8. Distinguishing Control Failure from Control Degradation
 
-Không phải control chỉ có hai trạng thái hoạt động/không hoạt động.
+Controls are not binary (working vs. broken).
 
-| Trạng thái | Ví dụ | Câu hỏi phân tích |
+| State | Example | Analysis Questions |
 |---|---|---|
-| **Failed** | Alert không phát dù threshold đã vượt. | Vì sao rule/metric/routing không hoạt động? |
-| **Delayed** | Alert phát sau khi impact đã lan rộng. | Evaluation window/ingestion/threshold có quá chậm? |
-| **Partial** | Chỉ region A có alert. | Coverage theo region/cohort ra sao? |
-| **Bypassed** | Manual retry đi ngoài retry budget. | Vì sao đường bypass tồn tại và được sử dụng? |
-| **Degraded** | Autoscaling tăng capacity nhưng thiếu quota. | Assumption capacity nào không còn đúng? |
-| **Overwhelmed** | On-call nhận quá nhiều alert. | Signal/noise và prioritization có vấn đề? |
-| **Misleading** | Dashboard xanh vì metric không có sample. | No-data semantics và freshness được thiết kế thế nào? |
-| **Conflicting** | Alert báo healthy, synthetic báo fail. | Nguồn đo khác nhau ở đâu? |
+| **Failed** | Alert never fired despite breaching threshold. | Why did rule/metric/routing fail? |
+| **Delayed** | Alert fired after impact had spread. | Were evaluation windows/ingestion/thresholds too slow? |
+| **Partial** | Only region A had alerts. | How is coverage segmented by region/cohort? |
+| **Bypassed** | Manual retries went outside retry budgets. | Why did a bypass path exist and get used? |
+| **Degraded** | Autoscaling added capacity yet hit quota limits. | Which capacity assumptions broke? |
+| **Overwhelmed** | On-call flooded with alerts. | Are signal/noise and prioritization flawed? |
+| **Misleading** | Dashboard showed green because metric had no samples. | How are no-data semantics and freshness designed? |
+| **Conflicting** | Alerts looked healthy while synthetics failed. | Where do measurement sources diverge? |
 
-### 8.1. Control có thể làm việc đúng nhưng outcome vẫn xấu
+### 8.1. A Control Can Work as Configured Yet Still Yield Bad Outcomes
 
-Rate limiter có thể reject đúng theo policy, nhưng policy được đặt quá thấp khiến checkout fail. Alert có thể phát đúng khi queue age vượt threshold, nhưng threshold đã muộn so với business deadline. Hãy đánh giá cả execution và design adequacy.
+A rate limiter can reject accurately per policy, yet the policy was set too low, causing checkout failures. An alert can fire right when queue age crosses threshold, yet the threshold came too late for business deadlines. Evaluate both execution and design adequacy.
 
-### 8.2. Control có thể tạo side effect
+### 8.2. Controls Can Create Side Effects
 
-Ví dụ circuit breaker mở toàn bộ dependency:
+Example—circuit breaker opens across an entire dependency:
 
-- Giảm tải provider.
-- Nhưng chặn cả requests có thể xử lý thành công.
-- Dồn backlog sang queue khác.
-- Tạo retry burst khi breaker half-open.
+- Reduces load on the provider.
+- Yet blocks requests that could have succeeded.
+- Pushes backlogs onto other queues.
+- Causes retry bursts when the breaker goes half-open.
 
-Ghi cả lợi ích, side effects và risk mới do control tạo ra.
+Document benefits, side effects, and new risks created by the control.
 
-## 9. Common-cause failure và sự phụ thuộc giữa các lớp
+## 9. Common-Cause Failures and Inter-Layer Dependencies
 
-Nhiều barrier có thể cùng thất bại do một nguyên nhân chung. Đây là lý do “thêm một lớp nữa” chưa chắc tăng độ an toàn.
+Multiple barriers can fail together due to one common cause. That is why simply "adding another layer" does not guarantee higher safety.
 
-### 9.1. Các common causes thường gặp
+### 9.1. Common Causes Frequently Seen
 
-- Cùng metric/telemetry pipeline.
-- Cùng DNS/network/control plane.
-- Cùng identity provider hoặc credential.
-- Cùng deployment/config source.
-- Cùng vendor hoặc region.
-- Cùng resource pool.
-- Cùng assumption về timeout/retry semantics.
-- Cùng người/nhóm phải thực hiện mọi recovery steps.
+- Shared metric/telemetry pipelines.
+- Shared DNS/network/control planes.
+- Shared identity providers or credentials.
+- Shared deployment/config sources.
+- Shared vendors or regions.
+- Shared resource pools.
+- Shared timeout/retry semantic assumptions.
+- Same person/team required to execute all recovery steps.
 
-### 9.2. Ví dụ: backup không độc lập
+### 9.2. Example: Non-Independent Backups
 
-Primary database và backup replication cùng phụ thuộc một credential. Khi credential bị revoke:
+Primary database and backup replication share one credential. When the credential is revoked:
 
-- Primary service mất quyền truy cập.
-- Replication không thể ghi backup.
-- Restore automation cũng không thể authenticate.
+- Primary service loses access.
+- Replication cannot write backups.
+- Restore automation cannot authenticate either.
 
-Ba thành phần có vẻ là ba lớp, nhưng cùng một common cause làm cả ba suy yếu.
+Three components looked like three layers, yet one common cause crippled all three.
 
-### 9.3. Phân tích independence
+### 9.3. Independence Analysis
 
-Với mỗi cặp barrier, hỏi:
+For every pair of barriers, ask:
 
-- Có chung failure domain không?
-- Có chung config/credential/control plane không?
-- Có cùng data source không?
-- Có cùng operator/approval path không?
-- Có thể kiểm tra độc lập không?
-- Có degraded mode khi dependency chung mất không?
+- Do they share a failure domain?
+- Do they share configs, credentials, or control planes?
+- Do they read the same data source?
+- Do they rely on the same operator/approval path?
+- Can they be tested independently?
+- Is there a degraded mode if a shared dependency fails?
 
-### 9.4. Không giả định redundancy bằng independence
+### 9.4. Never Equate Redundancy with Independence
 
-Hai instance, hai region hoặc hai alert route chưa chắc độc lập. Phải chứng minh failure domains khác nhau và test failure của dependency chung.
+Two instances, two regions, or two alert routes are not automatically independent. You must prove distinct failure domains and test shared-dependency failures.
 
-## 10. Swiss Cheese Model: các lớp có lỗ hổng cùng thẳng hàng
+## 10. Swiss Cheese Model: Holes Aligning Across Defense Layers
 
-Swiss Cheese Model minh họa rằng mỗi lớp phòng vệ có điểm yếu riêng. Sự cố nghiêm trọng xảy ra khi các lỗ hổng ở nhiều lớp cùng tạo thành một đường đi cho hazard tới impact.
+The Swiss Cheese Model illustrates that every defense layer has its own weaknesses. Major incidents happen when holes across multiple layers align into a path from hazard to impact.
 
 ~~~mermaid
 flowchart LR
@@ -411,58 +411,58 @@ flowchart LR
     E -. "restore / ownership gap" .-> G
 ~~~
 
-### 10.1. Lỗ hổng không nhất thiết là lỗi cá nhân
+### 10.1. Holes Are Not Necessarily Human Mistakes
 
-“Lỗ hổng” có thể là:
+"Holes" can include:
 
-- Thiếu test cho partial commit.
-- Alert không bao phủ mobile cohort.
-- Retry ở nhiều tầng không chia sẻ budget.
-- Runbook cần quyền mà on-call không có.
-- Backup restore chưa từng được diễn tập.
-- Temporary control không có expiry.
-- Recovery throughput thấp hơn backlog growth.
+- Missing tests for partial commits.
+- Alerts excluding mobile cohorts.
+- Multi-tier retries lacking a shared budget.
+- Runbooks requiring permissions on-call lacks.
+- Unrehearsed backup restores.
+- Temporary controls without expiries.
+- Recovery throughput slower than backlog growth.
 
-### 10.2. Không đếm số lớp rồi kết luận an toàn
+### 10.2. Never Count Layers and Conclude Safety
 
-Một hệ thống có bốn lớp nhưng cả bốn phụ thuộc cùng telemetry pipeline có thể dễ thất bại hơn hệ thống có ba lớp độc lập và được kiểm tra thực tế. Đánh giá vị trí lỗ hổng, overlap và common causes.
+A system with four layers all relying on one telemetry pipeline can fail more easily than a system with three independent, actively tested layers. Evaluate hole locations, overlaps, and common causes.
 
-### 10.3. Swiss Cheese không phải mô hình dự đoán xác suất
+### 10.3. Swiss Cheese Is Not a Quantitative Probability Model
 
-Đây là mô hình tư duy để tìm cách failure xuyên qua barriers. Không tự gán mỗi “lỗ” một xác suất rồi nhân các xác suất nếu chưa có dữ liệu và giả định độc lập phù hợp.
+It is a mental model for tracing how failures pierce barriers. Never assign arbitrary probabilities to each "hole" and multiply them without solid data and valid independence assumptions.
 
-## 11. Bow-Tie Analysis: từ threat tới consequence
+## 11. Bow-Tie Analysis: From Threat to Consequence
 
-Bow-Tie đặt một **top event** ở giữa:
+Bow-Tie places a **top event** at the center:
 
-- Bên trái: threats và preventive barriers.
-- Bên phải: consequences và mitigative/recovery barriers.
+- Left side: threats and preventive barriers.
+- Right side: consequences and mitigative/recovery barriers.
 
-Ví dụ top event: **Payment service mất khả năng xác định final outcome của một nhóm logical operations**.
+Example top event: **Payment service loses ability to determine final outcomes for a group of logical operations**.
 
-| Trước top event — threat/prevention | Top event | Sau top event — consequence/mitigation |
+| Pre-Top-Event — Threats / Prevention | Top Event | Post-Top-Event — Consequences / Mitigation |
 |---|---|---|
-| Provider latency spike; retry budget; idempotency key; admission control. | Operation outcome trở thành unknown. | Duplicate charge, order mismatch, support escalation. |
-| Contract validation; timeout semantics; stable reference. | | Durable pending state; reconciliation; customer communication. |
-| Dependency health monitoring; bounded queue. | | Quarantine; manual review có kiểm soát; audit. |
+| Provider latency spike; retry budget; idempotency keys; admission control. | Operation outcomes become unknown. | Duplicate charges, order mismatches, support escalations. |
+| Contract validation; timeout semantics; stable references. | | Durable pending states; reconciliation; customer comms. |
+| Dependency health monitoring; bounded queues. | | Quarantine; controlled manual reviews; audits. |
 
-### 11.1. Hỏi đúng câu hỏi ở mỗi phía
+### 11.1. Asking the Right Questions on Each Side
 
 **Threat/prevention:**
 
-- Điều kiện nào có thể tạo top event?
-- Preventive barrier nào được kỳ vọng ngăn?
-- Barrier có scope và trigger đủ không?
+- What conditions can trigger the top event?
+- Which preventive barriers were expected to stop them?
+- Did barriers have sufficient scope and triggers?
 
 **Consequence/mitigation:**
 
-- Nếu top event xảy ra, hậu quả nào có thể xuất hiện?
-- Control nào giới hạn mỗi hậu quả?
-- Recovery có giữ data/business invariants không?
+- Once the top event happens, what consequences can follow?
+- Which controls limit each consequence?
+- Does recovery preserve data/business invariants?
 
-### 11.2. Một top event có nhiều consequence
+### 11.2. One Top Event Has Multiple Consequences
 
-Không gom mọi thứ vào “service outage”. Một top event có thể gây:
+Do not lump everything into "service outage." A top event can cause:
 
 - User-facing degradation.
 - Data inconsistency.
@@ -471,19 +471,19 @@ Không gom mọi thứ vào “service outage”. Một top event có thể gây
 - Backlog accumulation.
 - Operational overload.
 
-Mỗi consequence có barrier và owner khác nhau.
+Each consequence needs distinct barriers and owners.
 
-### 11.3. Bow-Tie giúp tìm action hai phía
+### 11.3. Bow-Tie Helps Balance Actions on Both Sides
 
-Nếu postmortem chỉ tạo action detection sau top event, prevention vẫn yếu. Nếu chỉ thêm prevention, response có thể vẫn chậm khi trigger vượt giả định. Một portfolio tốt cân bằng hai phía.
+If postmortems generate only post-top-event detection actions, prevention stays weak. If they add only prevention, response stays slow when triggers exceed assumptions. A strong portfolio balances both sides.
 
-## 12. Fault Tree và Event Tree
+## 12. Fault Tree and Event Tree
 
-Fault Tree phân tích các điều kiện có thể kết hợp để dẫn tới top event. Event Tree phân tích các nhánh hậu quả tùy việc barriers có hoạt động hay không.
+Fault Trees analyze combinations of conditions that can produce a top event. Event Trees trace branching consequences depending on whether barriers succeed or fail.
 
-### 12.1. Fault tree minh họa
+### 12.1. Illustrative Fault Tree
 
-Giả sử top event là checkout capacity exhaustion:
+Suppose the top event is checkout capacity exhaustion:
 
 ~~~mermaid
 flowchart TD
@@ -496,517 +496,517 @@ flowchart TD
     G2 --> E["Multiple retrying layers"]
 ~~~
 
-Sơ đồ trên minh họa một giả thuyết cấu trúc. Trong fault tree chính thức, cần xác định rõ logic AND/OR giữa các nhánh và kiểm tra evidence. Không coi các node trong sơ đồ đơn giản là một xác suất đã được tính.
+This illustrates a structural hypothesis. In formal fault trees, clearly define AND/OR logic across branches and verify with evidence. Never treat nodes in a simple sketch as calculated probabilities.
 
-### 12.2. Event tree minh họa
+### 12.2. Illustrative Event Tree
 
-| Trigger | Detection timely? | Bulkhead effective? | Recovery path works? | Possible outcome |
+| Trigger | Detection Timely? | Bulkhead Effective? | Recovery Path Works? | Possible Outcome |
 |---|---|---|---|---|
-| Provider slow | Có | Có | Có | Impact nhỏ, phục hồi nhanh. |
-| Provider slow | Có | Không | Có | Blast radius lớn hơn, nhưng có thể phục hồi. |
-| Provider slow | Không | Không | Một phần | Major incident và backlog kéo dài. |
-| Provider slow | Không | Không | Không | Impact kéo dài, cần escalation/alternate recovery. |
+| Provider slow | Yes | Yes | Yes | Small impact, fast recovery. |
+| Provider slow | Yes | No | Yes | Larger blast radius, yet recoverable. |
+| Provider slow | No | No | Partial | Major incident and prolonged backlog. |
+| Provider slow | No | No | No | Prolonged impact, needing escalation/alternate recovery. |
 
-### 12.3. Khi nào dùng mô hình định lượng?
+### 12.3. When to Use Quantitative Models?
 
-Chỉ định lượng khi:
+Quantify only when:
 
-- Có failure/event data đủ tốt.
-- Logic AND/OR và assumptions rõ.
-- Independence/common-cause được xử lý.
-- Có chuyên môn reliability/safety phù hợp.
-- Kết quả được trình bày như estimate, không phải sự thật tuyệt đối.
+- Sufficiently reliable failure/event data exists.
+- AND/OR logic and assumptions are explicit.
+- Independence/common-cause issues are addressed.
+- Appropriate reliability/safety expertise is involved.
+- Results are framed as estimates, not absolute truths.
 
-Nếu không, dùng mô hình định tính để cấu trúc câu hỏi và evidence.
+Otherwise, use qualitative models to structure questions and evidence.
 
-## 13. Đánh giá chất lượng barrier
+## 13. Evaluating Barrier Quality
 
-Không chỉ hỏi barrier có pass/fail trong incident. Đánh giá các thuộc tính:
+Do not ask solely whether a barrier passed or failed in the incident. Evaluate these attributes:
 
-| Thuộc tính | Câu hỏi |
+| Attribute | Question |
 |---|---|
-| **Coverage** | Bao phủ service, region, tenant, version và failure modes nào? |
-| **Timeliness** | Kích hoạt đủ sớm so với tốc độ impact không? |
-| **Reliability** | Có hoạt động lặp lại được và ít false negative? |
-| **Specificity** | Có chỉ đúng cohort/failure để responder hành động? |
-| **Independence** | Có chung dependency/common cause với barrier khác? |
-| **Operability** | On-call có quyền, kỹ năng và runbook để sử dụng? |
-| **Reversibility** | Có thể dừng/rollback khi control gây side effect? |
-| **Verifiability** | Có test/evidence chứng minh hiệu quả? |
-| **Maintainability** | Có owner, review cadence và chống config drift? |
+| **Coverage** | Which services, regions, tenants, versions, and failure modes are covered? |
+| **Timeliness** | Does it activate fast enough relative to impact speed? |
+| **Reliability** | Does it work repeatably with low false negatives? |
+| **Specificity** | Does it pinpoint the right cohort/failure so responders can act? |
+| **Independence** | Does it share dependencies/common causes with other barriers? |
+| **Operability** | Does on-call have permissions, skills, and runbooks to use it? |
+| **Reversibility** | Can it be halted/rolled back if the control causes side effects? |
+| **Verifiability** | Do tests/evidence prove effectiveness? |
+| **Maintainability** | Is there an owner, review cadence, and config-drift protection? |
 
 ### 13.1. Coverage
 
-Một alert chỉ bao phủ region A không bảo vệ region B. Một circuit breaker chỉ ở gateway không bảo vệ worker retry trực tiếp provider. Ghi rõ denominator và excluded paths.
+An alert covering region A does not protect region B. A circuit breaker at the gateway only does not protect workers calling the provider directly. Clearly state denominators and excluded paths.
 
 ### 13.2. Timeliness
 
-So sánh thời gian:
+Compare timestamps:
 
-- Failure signal xuất hiện.
-- Barrier đủ điều kiện kích hoạt.
-- Barrier thực sự kích hoạt.
-- User impact vượt ngưỡng.
+- Failure signal appeared.
+- Barrier became eligible to trigger.
+- Barrier actually triggered.
+- User impact crossed threshold.
 
-Một barrier đúng nhưng trễ có thể vẫn hữu ích để giảm phần impact còn lại, nhưng không nên được báo là đã ngăn incident.
+A late barrier can still reduce remaining impact, yet should not be reported as having prevented the incident.
 
-### 13.3. Specificity/actionability
+### 13.3. Specificity/Actionability
 
-Alert “CPU cao” có thể đúng nhưng không đủ cho người trực biết nên làm gì. Alert tốt cung cấp service, dependency, cohort, severity, current symptom và runbook.
+A "high CPU" alert may be accurate yet insufficient for on-call to know what to do. A good alert states service, dependency, cohort, severity, current symptom, and runbook.
 
 ### 13.4. Operability
 
-Control phụ thuộc vào thao tác thủ công cần:
+Controls relying on manual execution need:
 
-- Quyền truy cập.
-- Runbook đã exercise.
-- Safe commands/expected output.
+- Access permissions.
+- Rehearsed runbooks.
+- Safe commands/expected outputs.
 - Decision authority.
-- Escalation path.
-- Người thay thế khi owner unavailable.
+- Escalation paths.
+- Deputies when owners are unavailable.
 
 ### 13.5. Maintainability
 
-Control không có owner có thể drift hoặc bị vô hiệu hóa. Ghi owner, review date, dependency changes và test cadence.
+Unowned controls drift or get disabled. Record owners, review dates, dependency changes, and test cadences.
 
-## 14. Resilience: bốn năng lực cốt lõi
+## 14. Resilience: Four Core Capabilities
 
-Resilience có thể được xem qua bốn năng lực liên tục:
+Resilience can be viewed across four continuous capabilities:
 
-1. **Anticipate — dự đoán:** nhận biết điều kiện có thể gây stress/failure.
-2. **Monitor — theo dõi:** nhận biết trạng thái hiện tại và tín hiệu suy giảm.
-3. **Respond — ứng phó:** điều chỉnh hành động khi tình huống xảy ra.
-4. **Learn — học hỏi:** thay đổi hệ thống sau incident, near miss và exercise.
+1. **Anticipate:** recognize conditions that could trigger stress/failure.
+2. **Monitor:** track current state and degradation signals.
+3. **Respond:** adapt actions as situations unfold.
+4. **Learn:** change systems after incidents, near misses, and exercises.
 
 ~~~mermaid
 flowchart TD
-    A["Anticipate\nDự đoán thay đổi và stressors"] --> B["Monitor\nTheo dõi service và môi trường"]
-    B --> C["Respond\nĐiều chỉnh để duy trì chức năng"]
-    C --> D["Learn\nCập nhật mô hình, controls và năng lực"]
+    A["Anticipate\nPredict changes and stressors"] --> B["Monitor\nTrack services and environments"]
+    B --> C["Respond\nAdapt to maintain function"]
+    C --> D["Learn\nUpdate models, controls, and capabilities"]
     D --> A
 ~~~
 
-### 14.1. Các năng lực tương tác
+### 14.1. Capabilities Interact
 
-Monitoring tốt giúp respond đúng. Response ghi lại evidence giúp learn. Learning cập nhật threat model giúp anticipate. Nếu một năng lực yếu, các năng lực khác có thể bị giới hạn:
+Good monitoring enables right responses. Responses preserve evidence enabling learning. Learning updates threat models powering anticipation. Weakness in one limits the others:
 
-- Không anticipate peak nên capacity margin không đủ.
-- Không monitor queue age nên phát hiện muộn.
-- Không respond được do thiếu quyền.
-- Không learn từ near miss nên cùng failure path tái diễn.
+- Failing to anticipate peaks leaves thin capacity margins.
+- Failing to monitor queue age causes late detection.
+- Failing to respond due to missing permissions.
+- Failing to learn from near misses lets the same failure path recur.
 
-### 14.2. Resilience không phải “luôn luôn hoạt động”
+### 14.2. Resilience Does Not Mean "Always 100% Up"
 
-Một hệ thống resilient vẫn có thể degraded hoặc mất một số chức năng. Mục tiêu là duy trì những chức năng quan trọng, giới hạn hậu quả và phục hồi có kiểm soát, đồng thời bảo vệ invariants.
+A resilient system may still degrade or lose secondary functions. The goal is preserving critical functions, bounding consequences, and recovering under control while protecting invariants.
 
-## 15. Anticipate: dự đoán stressors và thay đổi
+## 15. Anticipate: Predicting Stressors and Changes
 
-Anticipation không phải đoán chính xác incident tiếp theo. Nó là khả năng nhận biết thay đổi và giả định dễ bị phá vỡ.
+Anticipation does not mean predicting the exact next incident. It means spotting changes and fragile assumptions.
 
-### 15.1. Nguồn stressor
+### 15.1. Sources of Stressors
 
-- Traffic peak, burst, seasonality.
-- Tenant growth/hot tenant.
-- Provider quota/latency/contract changes.
-- Deployment, schema migration, feature flag.
-- Credential/certificate expiry.
-- Region/network degradation.
-- Team/on-call/ownership changes.
-- New client versions or retry behavior.
+- Traffic peaks, bursts, seasonality.
+- Tenant growth / hot tenants.
+- Provider quota, latency, or contract changes.
+- Deployments, schema migrations, feature flags.
+- Credential/certificate expirations.
+- Region/network degradations.
+- Team/on-call/ownership shifts.
+- New client versions or retry behaviors.
 - Data volume/cardinality growth.
 
-### 15.2. Các câu hỏi anticipation
+### 15.2. Anticipation Questions
 
-- Capacity assumptions nào đang được dùng?
-- Dependency nào là shared failure domain?
-- Traffic mix có thay đổi?
-- Có control nào phụ thuộc manual action?
-- Có temporary exception/config nào sắp hết hạn?
-- Failure nào có thể vượt qua current test scenarios?
-- Có near miss hoặc signal yếu nào lặp lại?
+- Which capacity assumptions are active?
+- Which dependencies form shared failure domains?
+- Is the traffic mix shifting?
+- Which controls depend on manual actions?
+- Are any temporary exceptions/configs nearing expiry?
+- Which failures could bypass current test scenarios?
+- Are near misses or weak signals repeating?
 
-### 15.3. Evidence của anticipation
+### 15.3. Evidence of Anticipation
 
-- Capacity forecasts và headroom.
+- Capacity forecasts and headroom.
 - Dependency reviews.
 - Expiry/rotation tracking.
 - Pre-release risk reviews.
-- Threat/failure scenario register.
+- Threat/failure scenario registers.
 - Game day plans.
-- Change impact analysis.
+- Change impact analyses.
 
-### 15.4. Failure mode: chỉ dự đoán điều đã xảy ra
+### 15.4. Failure Mode: Anticipating Only What Already Happened
 
-Nếu chỉ thêm action sau mỗi incident giống hệt, hệ thống có thể bỏ qua biến thể mới. Dùng failure mechanisms để mở rộng scenario: timeout trước/sau commit, duplicate/out-of-order event, common credential failure, no-data, overload và recovery interruption.
+If teams only add actions matching past incidents verbatim, new variants slip through. Use failure mechanisms to broaden scenarios: timeouts before/after commits, duplicate/out-of-order events, shared credential failures, no-data, overload, and recovery interruptions.
 
-## 16. Monitor: nhận biết trạng thái và suy giảm
+## 16. Monitor: Recognizing State and Degradation
 
-Monitoring resilience cần đo cả trạng thái kỹ thuật lẫn khả năng thực hiện user/business function.
+Resilience monitoring must measure both technical health and user/business execution capability.
 
-### 16.1. Leading và lagging indicators
+### 16.1. Leading and Lagging Indicators
 
-| Loại | Ví dụ | Ý nghĩa |
+| Type | Examples | Meaning |
 |---|---|---|
-| **Leading** | Queue oldest age, retry amplification, pool saturation, telemetry freshness. | Cảnh báo điều kiện có thể dẫn tới impact. |
-| **Lagging** | Failed orders, payment mismatch, customer tickets, downtime. | Cho biết impact đã xảy ra. |
+| **Leading** | Oldest queue age, retry amplification, pool saturation, telemetry freshness. | Warns of conditions likely leading to impact. |
+| **Lagging** | Failed orders, payment mismatches, customer tickets, downtime. | Signals impact has already occurred. |
 
-### 16.2. Monitor theo logical operation và user journey
+### 16.2. Monitor Logical Operations and User Journeys
 
-Đừng chỉ theo request/CPU. Cần biết:
+Do not track requests/CPU alone. Know:
 
-- Logical operation có final outcome không?
-- User journey có hoàn tất trong deadline?
-- Backlog có tăng nhanh hơn tốc độ drain?
-- Tenant/region nào đang bị starvation?
-- Dependency chậm có làm core path bị ảnh hưởng?
-- Data reconciliation có đang tạo mismatch?
+- Do logical operations reach final outcomes?
+- Do user journeys complete within deadlines?
+- Are backlogs growing faster than drain rates?
+- Which tenants/regions are starving?
+- Is a slow dependency degrading core paths?
+- Is data reconciliation producing mismatches?
 
-### 16.3. Monitoring coverage là một control
+### 16.3. Monitoring Coverage Is a Control
 
-Ghi:
+Track:
 
 - Expected telemetry sources.
 - Last successful sample.
 - Missing series detection.
 - Sampling/drop rates.
-- Cardinality changes.
-- Dashboard/alert owner.
+- Cardinality shifts.
+- Dashboard/alert owners.
 - Synthetic coverage.
 
-No-data phải được thể hiện riêng, không phải healthy.
+No-data must surface explicitly, never as healthy.
 
-### 16.4. Monitor degradation trước khi outage
+### 16.4. Monitor Degradation Before Outage
 
-Theo dõi xu hướng:
+Track trends:
 
 - p95/p99 latency.
-- Retry/operation ratio.
+- Retry/operation ratios.
 - Oldest queue age.
 - Pool utilization/headroom.
-- Circuit breaker open duration.
+- Circuit breaker open durations.
 - Error budget burn.
 - Reconciliation lag.
 - Alert delivery latency.
 
-Một metric riêng lẻ không đủ; kết hợp tín hiệu để hiểu failure path.
+No single metric suffices; combine signals to see the failure path.
 
-## 17. Respond: khả năng điều chỉnh trong điều kiện thực tế
+## 17. Respond: Adapting Under Real Conditions
 
-Response không chỉ là chạy checklist. Đó là khả năng lựa chọn hành động phù hợp với tình huống đang thay đổi và giữ các invariants quan trọng.
+Response is more than running checklists. It is choosing actions fitting shifting situations while preserving key invariants.
 
-### 17.1. Năng lực response
+### 17.1. Response Capabilities
 
-- Declare severity và thiết lập Incident Command.
-- Chọn containment có blast radius giới hạn.
-- Điều chỉnh traffic/concurrency/feature mode.
-- Duy trì data correctness và user safety.
-- Gọi đúng service/vendor/data/security owners.
-- Quyết định khi evidence không đầy đủ.
-- Kiểm tra side effects và rollback.
-- Xác nhận recovery theo scope.
+- Declare severity and establish Incident Command.
+- Pick containment with bounded blast radius.
+- Adjust traffic, concurrency, or feature modes.
+- Maintain data correctness and user safety.
+- Engage appropriate service, vendor, data, and security owners.
+- Decide under incomplete evidence.
+- Verify side effects and rollbacks.
+- Confirm recovery within scope.
 
-### 17.2. Flexibility có guardrails
+### 17.2. Flexibility with Guardrails
 
-Responder có thể cần đi lệch runbook khi tình huống khác giả định. Điều đó cần:
+Responders may need to deviate from runbooks when situations break assumptions. That requires:
 
-- Nêu lý do và evidence.
-- Người có quyền quyết định.
-- Scope/time limit.
-- Safety/rollback guard.
-- Ghi lại hành động và kết quả.
-- Review sau incident.
+- Stating rationale and evidence.
+- Authorized decision-maker.
+- Scope/time limits.
+- Safety/rollback guards.
+- Logging actions and outcomes.
+- Post-incident review.
 
-### 17.3. Response capacity và quyền hạn
+### 17.3. Response Capacity and Authority
 
-Một runbook yêu cầu failover nhưng on-call không có quyền hoặc phải chờ nhiều approval có thể làm response chậm. Đánh giá decision rights, break-glass access, escalation và người thay thế.
+A runbook demanding failover while on-call lacks permissions or awaits multi-tier approvals slows response. Evaluate decision rights, break-glass access, escalation paths, and deputies.
 
-### 17.4. Không hy sinh invariants để phục hồi nhanh
+### 17.4. Never Sacrifice Invariants for Fast Recovery
 
-Ví dụ không nên hướng dẫn retry payment unknown chỉ để làm queue giảm. Recovery phải cân bằng availability, data correctness, security và customer impact.
+For example, do not instruct retrying unknown payments just to drain queues. Recovery must balance availability, data correctness, security, and customer impact.
 
-## 18. Learn: biến incident thành thay đổi bền vững
+## 18. Learn: Turning Incidents Into Durable Change
 
-Learning không dừng ở postmortem document hoặc danh sách ticket.
+Learning does not end with a postmortem doc or ticket list.
 
-### 18.1. Learning loop
+### 18.1. Learning Loop
 
-1. Thu thập evidence và timeline.
-2. Xác định failure path/barrier failures.
-3. So sánh giả định với điều thực tế.
-4. Tạo action ở đúng lớp control.
-5. Thử nghiệm/diễn tập.
-6. Đo effectiveness.
-7. Cập nhật runbook, architecture, training và risk model.
-8. Kiểm tra control drift và recurrence.
+1. Collect evidence and timelines.
+2. Identify failure paths/barrier failures.
+3. Compare assumptions against reality.
+4. Create actions at the right control layers.
+5. Test and drill.
+6. Measure effectiveness.
+7. Update runbooks, architecture, training, and risk models.
+8. Audit control drift and recurrence.
 
-### 18.2. Học từ near miss
+### 18.2. Learning from Near Misses
 
-Near miss là sự kiện mà barrier ngăn được impact hoặc impact tình cờ không xảy ra. Nó cung cấp evidence về điểm yếu trước khi có major incident.
+A near miss occurs when barriers prevented impact or impact was avoided by chance. It offers evidence of weaknesses before a major incident hits.
 
-Ví dụ: retry amplification bắt đầu nhưng bulkhead giữ checkout; alert phát trễ nhưng on-call phát hiện qua customer reports. Không chờ incident lớn mới tạo action.
+Example: retry amplification began, yet bulkheads protected checkout; alerts fired late, yet on-call spotted it via customer reports. Never wait for a major outage before taking action.
 
-### 18.3. Learning cần kiểm tra lại
+### 18.3. Learning Requires Re-Verification
 
-Một action Done chỉ là output. Đặt review:
+A ticket marked Done is just output. Schedule reviews:
 
-- Control có hoạt động trong game day?
-- Scope mới có được bao phủ?
-- Owner có duy trì?
-- Metric/alert còn sample?
-- Failure mechanism có xuất hiện ở service khác?
-- Residual risk có thay đổi?
+- Does the control work in a game day?
+- Are new scopes covered?
+- Is ownership maintained?
+- Do metrics/alerts still have samples?
+- Does this failure mechanism exist in other services?
+- Has residual risk shifted?
 
-## 19. Adaptive capacity và trade-offs
+## 19. Adaptive Capacity and Trade-Offs
 
-Resilience đòi hỏi khả năng điều chỉnh nhưng mọi điều chỉnh đều có cost và risk.
+Resilience requires adaptability, yet every adjustment carries costs and risks.
 
-### 19.1. Adaptive capacity
+### 19.1. Adaptive Capacity
 
-Ví dụ:
+Examples:
 
-- Tạm disable feature phụ để giữ core checkout.
-- Giới hạn tenant burst để bảo vệ fairness.
-- Chuyển sang degraded mode khi provider chậm.
-- Tăng manual review khi automated reconciliation không đáng tin.
-- Chuyển traffic sang region khác khi capacity và data consistency đã xác nhận.
+- Temporarily disabling secondary features to protect core checkout.
+- Limiting tenant bursts to preserve fairness.
+- Switching to degraded mode when providers slow down.
+- Increasing manual review when automated reconciliation lags.
+- Shifting traffic to another region once capacity and data consistency are verified.
 
-### 19.2. Trade-off cần được ghi
+### 19.2. Trade-Offs Must Be Recorded
 
-| Điều chỉnh | Lợi ích | Risk/chi phí mới |
+| Adjustment | Benefit | New Risk / Cost |
 |---|---|---|
-| Disable recommendation | Giữ worker cho checkout. | Giảm trải nghiệm discovery. |
-| Rate limit tenant burst | Bảo vệ tenant khác. | Rejected demand/contract impact. |
-| Manual reconciliation | Giữ correctness khi automation lỗi. | Chậm, tốn người và dễ thao tác sai. |
-| Failover region | Tránh dependency/zone lỗi. | Capacity, replication lag, split-brain risk. |
-| Serve stale cache | Giữ availability. | Freshness/data correctness risk. |
+| Disable recommendations | Preserves workers for checkout. | Degrades discovery UX. |
+| Rate-limit tenant bursts | Protects other tenants. | Rejected demand / contract impact. |
+| Manual reconciliation | Preserves correctness when automation fails. | Slow, labor-intensive, error-prone. |
+| Regional failover | Bypasses failing dependency/zone. | Capacity, replication lag, split-brain risk. |
+| Serve stale cache | Preserves availability. | Freshness/data correctness risk. |
 
-### 19.3. Degraded mode cần policy trước
+### 19.3. Degraded Modes Need Pre-Defined Policy
 
-Định nghĩa:
+Define beforehand:
 
-- Core functions phải giữ.
-- Features có thể disable.
-- Data classes nào không được stale.
-- Tenant/priority fairness.
+- Core functions that must stay up.
+- Features safe to disable.
+- Data classes forbidden from going stale.
+- Tenant/priority fairness rules.
 - Admission/rejection behavior.
 - Exit criteria.
-- Người phê duyệt và expiry.
+- Approvers and expiries.
 
-Nếu đợi incident mới nghĩ degraded mode, response có thể quá chậm hoặc chọn trade-off không an toàn.
+Waiting until an incident to invent degraded modes yields slow responses or unsafe trade-offs.
 
-## 20. Failure path khi resilience capacity suy giảm
+## 20. Failure Paths When Resilience Capacity Erodes
 
-Một hệ thống có thể vẫn phục vụ request nhưng mất dần khả năng phục hồi:
+A system can continue serving requests while quietly losing resilience capacity:
 
-- Queue backlog tăng.
-- Headroom giảm.
-- Alert noise tăng.
-- On-call mệt mỏi.
-- Temporary config tích lũy.
-- Manual reconciliation backlog tăng.
-- Vendor quota gần cạn.
+- Queue backlogs climb.
+- Headroom shrinks.
+- Alert noise grows.
+- On-call fatigue deepens.
+- Temporary configs pile up.
+- Manual reconciliation backlogs expand.
+- Vendor quotas approach limits.
 
-### 20.1. Resilience debt
+### 20.1. Resilience Debt
 
-Resilience debt là các quyết định tạm thời, gap hoặc operational burden làm giảm khả năng ứng phó về sau:
+Resilience debt consists of temporary workarounds, gaps, or operational burdens that weaken future response:
 
-- Circuit breaker bị disable để giảm false positives.
-- Runbook chứa lệnh không còn hợp lệ.
-- Manual failover chưa được diễn tập.
-- Backup restore phụ thuộc một cá nhân.
-- Temporary rate limit không có expiry.
-- Alert không có owner.
+- Circuit breakers disabled to quiet false positives.
+- Runbooks containing obsolete commands.
+- Unrehearsed manual failovers.
+- Backup restores dependent on one individual.
+- Temporary rate limits lacking expiries.
+- Unowned alerts.
 
-### 20.2. Dấu hiệu resilience debt
+### 20.2. Signs of Resilience Debt
 
-- Near miss lặp lại.
-- Recovery time tăng.
-- Action overdue/blocked.
-- Manual steps tăng.
-- Capacity headroom giảm.
-- Không thể xác minh data state nhanh.
-- Các control phụ thuộc chung ngày càng nhiều.
+- Recurring near misses.
+- Climbing recovery times.
+- Overdue/blocked actions.
+- Increasing manual steps.
+- Shrinking capacity headroom.
+- Inability to verify data state rapidly.
+- Rising shared dependencies across controls.
 
-### 20.3. Ghi debt thành risk/action
+### 20.3. Logging Debt as Risk/Action
 
-Không chỉ thêm nhãn “tech debt”. Ghi failure mechanism, consequence, owner, control hiện tại, evidence và trigger review.
+Do not merely slap on a "tech debt" label. Record the failure mechanism, consequence, owner, current controls, evidence, and review triggers.
 
-## 21. Quy trình barrier analysis sau incident
+## 21. Post-Incident Barrier Analysis Workflow
 
-Một quy trình có cấu trúc giúp tránh nhảy ngay từ symptom sang action.
+A structured workflow keeps teams from jumping straight from symptoms to actions.
 
-### 21.1. Sáu bước
+### 21.1. Six Steps
 
-1. **Chọn top event và impact:** điều gì đã xảy ra, ai/điều gì bị ảnh hưởng?
-2. **Tái dựng timeline/failure path:** trigger, propagation, detection, mitigation, recovery.
-3. **Liệt kê expected barriers:** control nào lẽ ra ngăn, phát hiện, giới hạn hoặc phục hồi?
-4. **Kiểm tra bằng evidence:** control tồn tại, thiết kế, vận hành và hiệu quả tới đâu?
-5. **Tìm interaction/common cause:** những barrier nào phụ thuộc hoặc làm suy yếu lẫn nhau?
-6. **Đề xuất thay đổi và verification:** action nào giảm risk ở từng lớp, bằng chứng gì xác nhận?
+1. **Select top event and impact:** what happened, and who/what was affected?
+2. **Reconstruct timeline/failure path:** trigger, propagation, detection, mitigation, recovery.
+3. **Inventory expected barriers:** which controls should have prevented, detected, contained, or recovered?
+4. **Verify with evidence:** how well did controls exist, fit design, execute, and perform effectively?
+5. **Find interactions/common causes:** which barriers depended on or undermined each other?
+6. **Propose changes and verification:** which actions cut risk per layer, and what evidence proves them?
 
-### 21.2. Câu hỏi phỏng vấn
+### 21.2. Interview Questions
 
-- Control được thiết kế để xử lý failure mode nào?
-- Trigger của control là gì?
-- Điều kiện trigger có thực sự xảy ra?
-- Control có được áp dụng trên đúng scope?
-- Nó kích hoạt lúc nào so với impact?
-- Có đường bypass hoặc alternate path?
-- Có dependency chung với control khác?
-- Có side effect hoặc trade-off?
-- Ai biết control đã hoạt động?
-- Có test gần đây chứng minh effectiveness?
-- Điều gì đã khiến responder phải thích nghi?
+- Which failure mode was the control designed to handle?
+- What triggers the control?
+- Did trigger conditions actually occur?
+- Was the control applied across the right scope?
+- When did it activate relative to impact?
+- Were there bypass or alternate paths?
+- Did it share dependencies with other controls?
+- Were there side effects or trade-offs?
+- Who knew the control had activated?
+- Did recent tests prove effectiveness?
+- What forced responders to adapt?
 
-### 21.3. Phân biệt evidence với hồi tưởng
+### 21.3. Separating Evidence from Recall
 
-Ký ức của responder quan trọng nhưng có thể sai lệch sau áp lực incident. Đối chiếu:
+Responder memory matters, yet stress can distort recall. Cross-check:
 
-- Event logs và timestamps.
+- Event logs and timestamps.
 - Config/deployment history.
 - Alert/notification history.
 - Trace/metric/queue data.
 - Change/approval records.
 - Chat/decision logs.
-- Interview nhiều vai trò.
+- Multi-role interviews.
 
-Nếu nguồn mâu thuẫn, ghi uncertainty và lý do; không chọn nguồn thuận tiện nhất.
+If sources conflict, note uncertainty and rationale rather than picking the easiest source.
 
-## 22. Barrier analysis worksheet
+## 22. Barrier Analysis Worksheet
 
-Mẫu sau có thể dùng trong postmortem workshop:
+This template can be used in postmortem workshops:
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Barrier ID/name | Tên control hoặc capability. |
-| Failure mode | Failure mà barrier được kỳ vọng xử lý. |
+| Barrier ID/name | Name of control or capability. |
+| Failure mode | Failure the barrier is expected to handle. |
 | Intended function | Prevent/detect/mitigate/recover. |
-| Trigger | Điều kiện kích hoạt. |
-| Expected behavior | Kết quả đúng khi hoạt động. |
+| Trigger | Activation condition. |
+| Expected behavior | Accurate outcome when operating. |
 | Scope/coverage | Services, routes, regions, tenants, versions. |
-| Owner | Người/nhóm vận hành và duy trì. |
+| Owner | Operating and maintaining person/team. |
 | Dependencies | Shared config, network, identity, telemetry, vendor. |
-| Incident evidence | Thời điểm, logs, metrics, decisions. |
+| Incident evidence | Timestamps, logs, metrics, decisions. |
 | Observed result | Worked/partial/failed/bypassed/unknown. |
 | Degradation reason | Design, implementation, operations, capacity, common cause. |
-| Side effects | Tác động phụ do control tạo ra. |
-| Improvement | Thay đổi cần làm. |
-| Verification | Test, game day, metric, owner và review date. |
+| Side effects | Unintended impacts created by the control. |
+| Improvement | Changes required. |
+| Verification | Tests, game days, metrics, owner, and review date. |
 
-### 22.1. Ví dụ worksheet rút gọn
+### 22.1. Compact Worksheet Example
 
-| Barrier | Intended behavior | Evidence | Finding |
+| Barrier | Intended Behavior | Evidence | Finding |
 |---|---|---|---|
-| Retry budget | Giới hạn attempts theo logical operation. | Attempts/op tăng lên 4,0; mỗi layer có policy riêng. | Không có shared budget end-to-end. |
-| Circuit breaker | Ngăn provider chậm chiếm pool. | Breaker mở nhưng worker pool vẫn bị giữ bởi in-flight calls. | Timeout/cancellation semantics chưa giải phóng resource kịp. |
-| Alert | Phát hiện pending payment vượt deadline. | Chỉ CPU alert phát. | Chưa có logical outcome/oldest-age signal. |
-| Reconciliation | Xác định final state sau timeout. | 640 operations pending/unknown. | Stable reference và automated status lookup thiếu. |
+| Retry budget | Cap attempts per logical operation. | Attempts/op rose to 4.0; each layer had independent policy. | No shared end-to-end budget. |
+| Circuit breaker | Stop slow provider from exhausting pool. | Breaker opened, yet worker pool stayed held by in-flight calls. | Timeout/cancellation semantics didn't free resources fast enough. |
+| Alert | Detect pending payments past deadline. | Only CPU alert fired. | Lacked logical-outcome/oldest-age signal. |
+| Reconciliation | Determine final state post-timeout. | 640 operations pending/unknown. | Lacked stable references and automated status lookups. |
 
-### 22.2. Không ép tất cả findings thành control failure
+### 22.2. Do Not Force Every Finding Into a Control Failure
 
-Một control có thể chưa được thiết kế cho failure mode này. Ghi rõ “coverage gap” hoặc “not in scope” thay vì kết luận control “failed” nếu nó chưa từng có trách nhiệm xử lý.
+A control may never have been designed for that failure mode. Record "coverage gap" or "not in scope" rather than claiming a control "failed" if it never owned that responsibility.
 
-## 23. Từ barrier findings tới improvement portfolio
+## 23. From Barrier Findings to an Improvement Portfolio
 
-Một finding tốt nên dẫn tới một hoặc nhiều actions có outcome khác nhau:
+A good finding should generate one or more actions targeting different outcomes:
 
 | Finding | Prevention | Detection | Mitigation | Recovery |
 |---|---|---|---|---|
-| Retry amplification | Shared retry budget, deadline propagation. | Attempts/logical op alert. | Bulkhead, concurrency cap. | Drain/reconcile pending work. |
-| Unknown payment outcome | Stable idempotency reference. | Oldest unknown age. | Quarantine, stop unsafe retries. | Provider status lookup/reconciliation. |
+| Retry amplification | Shared retry budget, deadline propagation. | Attempts/logical-op alert. | Bulkhead, concurrency cap. | Drain/reconcile pending work. |
+| Unknown payment outcome | Stable idempotency reference. | Oldest unknown age. | Quarantine, halt unsafe retries. | Provider status lookup/reconciliation. |
 | Tenant starvation | Fair scheduler/quotas. | Per-tenant oldest age and goodput. | Per-tenant admission control. | Rebalance/drain backlog safely. |
 | Region failover risk | Compatibility and capacity planning. | Replication lag/health signals. | Traffic shaping. | Failback with consistency checks. |
 
-### 23.1. Đừng chỉ sửa lớp đã phát hiện lỗi
+### 23.1. Do Not Fix Only the Layer That Caught the Error
 
-Nếu alert phát muộn, thêm alert có thể cần thiết nhưng chưa chắc ngăn failure. Tìm xem prevention, mitigation và recovery có gap gì. Ngược lại, nếu prevention không thể loại bỏ failure, detection/response vẫn cần đủ mạnh.
+If alerts fired late, adding alerts may help yet won't stop the failure. Inspect prevention, mitigation, and recovery gaps too. Conversely, where prevention cannot eliminate all failures, detection and response must stay strong.
 
-### 23.2. Ưu tiên theo risk reduction và dependency
+### 23.2. Prioritize by Risk Reduction and Dependencies
 
-Xem:
+Consider:
 
-- Impact nếu barrier tiếp tục yếu.
-- Likelihood/exposure và recurrence.
+- Impact if the barrier remains weak.
+- Likelihood/exposure and recurrence.
 - Blast radius.
-- Thời gian tới khi có guard.
-- Cost/dependency/operational burden.
-- Confidence rằng action thực sự cải thiện barrier.
-- Common-cause risks mới do thiết kế.
+- Time until a guard is live.
+- Cost, dependencies, and operational burden.
+- Confidence that the action actually strengthens the barrier.
+- New common-cause risks introduced by design.
 
-Một action shared platform có thể giảm risk cho nhiều services; một action cục bộ có thể giảm một failure mode nghiêm trọng. Đánh giá theo risk context thay vì số ticket.
+A shared platform action may cut risk across many services; a local fix may stop one critical failure mode. Weigh risk context rather than ticket counts.
 
-### 23.3. Interim control và systemic fix
+### 23.3. Interim Controls and Systemic Fixes
 
-Nếu systemic redesign cần nhiều tuần, tạo interim guard:
+If systemic redesign takes weeks, deploy interim guards:
 
-- Scope rõ.
-- Owner vận hành.
-- Side effects.
+- Clear scope.
+- Operational owner.
+- Documented side effects.
 - Expiry/review date.
 - Exit criteria.
 - Systemic milestone.
 
-Không để temporary mitigation tồn tại vô thời hạn.
+Never leave temporary mitigations active indefinitely.
 
-## 24. Đo lường barrier effectiveness và resilience
+## 24. Measuring Barrier Effectiveness and Resilience
 
-Không có một resilience score duy nhất phù hợp cho mọi hệ thống. Chọn metrics theo failure mechanisms và capability cần đánh giá.
+No single resilience score fits every system. Select metrics matching the failure mechanisms and capabilities under assessment.
 
-### 24.1. Barrier performance
+### 24.1. Barrier Performance
 
-| Metric | Công thức/ý nghĩa | Câu hỏi |
+| Metric | Formula / Meaning | Question |
 |---|---|---|
-| **Detection latency** | Thời gian từ impact/signal onset tới detection. | Phát hiện sớm đến đâu? |
-| **Containment latency** | Từ detection/declaration tới containment có hiệu lực. | Bao lâu mới giới hạn propagation? |
-| **Barrier coverage** | Scope được control bao phủ / scope yêu cầu. | Có cohort nào ngoài hàng rào? |
-| **Control test pass rate** | Scenario tests pass / scenarios được chạy. | Control hoạt động với failure modes đã chọn? |
-| **Restore validation rate** | Restore drills đạt criteria / restore drills. | Backup có thể khôi phục thật? |
-| **Alert delivery success** | Alerts delivered đúng route / alerts cần paging. | Detection có tới đúng người? |
-| **Residual risk trend** | Risk sau controls theo thời gian. | Exposure còn lại thay đổi ra sao? |
+| **Detection latency** | Time from impact/signal onset to detection. | How early did we detect? |
+| **Containment latency** | From detection/declaration to effective containment. | How fast did we bound propagation? |
+| **Barrier coverage** | Covered scope / required scope. | Are any cohorts outside the barrier? |
+| **Control test pass rate** | Passing scenario tests / executed scenarios. | Do controls handle selected failure modes? |
+| **Restore validation rate** | Passing restore drills / executed drills. | Can backups truly restore? |
+| **Alert delivery success** | Alerts delivered on right route / alerts needing paging. | Does detection reach the right person? |
+| **Residual risk trend** | Post-control risk over time. | How is remaining exposure changing? |
 
-### 24.2. Resilience indicators
+### 24.2. Resilience Indicators
 
 - Time to detect.
 - Time to contain.
-- Time to restore critical user journey.
+- Time to restore critical user journeys.
 - Time to reconcile data.
-- Recovery point/time objectives đạt hay không.
-- Backlog growth/drain rate.
-- Capacity headroom trong degraded mode.
-- Số lượng/manual steps cần để recover.
-- Tỷ lệ action được verify effectiveness.
-- Near miss recurrence và control drift.
+- Whether recovery point/time objectives were met.
+- Backlog growth/drain rates.
+- Capacity headroom in degraded mode.
+- Count of manual steps required to recover.
+- Share of actions with verified effectiveness.
+- Near-miss recurrence and control drift.
 
-### 24.3. Không dùng MTTR như thước đo duy nhất
+### 24.3. Do Not Use MTTR as the Sole Yardstick
 
-MTTR có thể che các khác biệt:
+MTTR can hide crucial distinctions:
 
-- Service hồi phục nhưng data chưa reconcile.
-- Một region healthy nhưng cohort khác vẫn lỗi.
-- Rollback nhanh nhưng root cause vẫn còn.
-- Incident được resolve nhanh vì impact chưa được phát hiện.
+- Service restored while data remains unreconciled.
+- One region healthy while another cohort still fails.
+- Fast rollback while root weakness stays intact.
+- Quick resolution only because impact went undetected.
 
-Tách time to contain, time to restore service, time to recover data và time to validate.
+Separate time to contain, time to restore service, time to recover data, and time to validate.
 
-### 24.4. Baseline và cohort
+### 24.4. Baselines and Cohorts
 
-Metrics cần:
+Metrics need:
 
-- Baseline/time window.
+- Baselines/time windows.
 - Service/region/tenant scope.
-- Denominator/sample.
+- Denominators/samples.
 - No-data behavior.
 - Event timestamp semantics.
-- Owner và review cadence.
+- Owners and review cadences.
 
-Không so sánh hai services nếu semantics/coverage khác nhau.
+Never compare two services whose semantics or coverage differ.
 
-### 24.5. Ví dụ PromQL minh họa
+### 24.5. Illustrative PromQL Examples
 
-Các metric là tên giả định, cần instrument/export và xác minh semantics trước khi dùng.
+Metric names are hypothetical; instrument/export and verify semantics before use.
 
 ~~~promql
-# Retry amplification theo logical operation
+# Retry amplification per logical operation
 sum by (service, dependency) (
   rate(outbound_attempts_total[5m])
 )
@@ -1034,90 +1034,90 @@ max by (service, region) (
 )
 ~~~
 
-Các query này hỗ trợ quan sát; chúng không tự chứng minh barrier effectiveness. Ví dụ retry ratio thấp có thể do traffic ngừng hoàn toàn. Luôn xem goodput, sample count và user outcomes cùng lúc.
+These queries aid observation; they do not prove barrier effectiveness on their own. For instance, a low retry ratio may occur because traffic halted entirely. Always pair with goodput, sample counts, and user outcomes.
 
-## 25. Resilience review theo service
+## 25. Service-Level Resilience Reviews
 
-Một service review định kỳ có thể dùng scorecard định tính:
+Periodic service reviews can use a qualitative scorecard:
 
 | Capability | Weak | Developing | Demonstrated |
 |---|---|---|---|
-| **Anticipate** | Không có stressor/dependency review. | Có capacity/failure scenario review nhưng chưa định kỳ. | Assumptions, changes, peak và common causes được review/diễn tập. |
-| **Monitor** | Chỉ có resource metrics, coverage không rõ. | Có SLI/alerts nhưng còn gap/no-data. | User journey, dependency, data state và telemetry freshness được bao phủ. |
-| **Respond** | Runbook/authority không rõ. | Có IC/runbook nhưng ít exercise. | Role, decision rights, safe actions và degraded modes được diễn tập. |
-| **Learn** | Actions chỉ đóng ticket. | Có postmortem và action tracking. | Barrier effectiveness, near miss, recurrence và control drift được review. |
+| **Anticipate** | No stressor/dependency reviews. | Capacity/failure scenario reviews exist, yet irregular. | Assumptions, changes, peaks, and common causes regularly reviewed/drilled. |
+| **Monitor** | Resource metrics only; unclear coverage. | SLIs/alerts exist, yet gaps/no-data issues remain. | User journeys, dependencies, data states, and telemetry freshness covered. |
+| **Respond** | Unclear runbooks/authority. | IC/runbooks exist, yet rarely drilled. | Roles, decision rights, safe actions, and degraded modes drilled. |
+| **Learn** | Actions close at ticket level. | Postmortems and action tracking exist. | Barrier effectiveness, near misses, recurrence, and control drift reviewed. |
 
-### 25.1. Scorecard không phải chứng nhận an toàn
+### 25.1. Scorecards Are Not Safety Certifications
 
-“Demonstrated” chỉ có nghĩa evidence đã được quan sát trong scope/time window đã nêu. Nó không đảm bảo không có failure modes khác. Ghi evidence và limitation cạnh mỗi rating.
+"Demonstrated" means only that evidence was observed within the stated scope and window. It does not guarantee absence of other failure modes. Record evidence and limitations beside every rating.
 
-### 25.2. Review theo failure mode trọng yếu
+### 25.2. Reviewing by Critical Failure Mode
 
-Không review resilience chỉ bằng checklist chung. Chọn các failure modes quan trọng:
+Never rely solely on generic checklists. Select critical failure modes:
 
 - Dependency outage/latency.
-- Traffic spike/tenant burst.
-- Region/network partition.
-- Data corruption/partial commit.
-- Credential/config failure.
-- Queue backlog and poison messages.
-- Telemetry/alerting failure.
-- Recovery/restore failure.
+- Traffic spikes/tenant bursts.
+- Region/network partitions.
+- Data corruption/partial commits.
+- Credential/config failures.
+- Queue backlogs and poison messages.
+- Telemetry/alerting failures.
+- Recovery/restore failures.
 
-### 25.3. Đưa capability gaps vào roadmap
+### 25.3. Feeding Capability Gaps Into Roadmaps
 
-Ví dụ:
+Examples:
 
-- Anticipate yếu → capacity forecast và dependency change review.
-- Monitor yếu → logical outcome/coverage metrics.
-- Respond yếu → safe degraded mode và game day.
-- Learn yếu → verification review và control drift audit.
+- Weak Anticipate → capacity forecasts and dependency change reviews.
+- Weak Monitor → logical-outcome and coverage metrics.
+- Weak Respond → safe degraded modes and game days.
+- Weak Learn → effectiveness verification reviews and control drift audits.
 
-## 26. Thiết kế game day để kiểm tra các lớp phòng vệ
+## 26. Designing Game Days to Test Defense Layers
 
-Game day phải kiểm tra failure path và interaction giữa controls, không chỉ xác nhận một alert có phát.
+Game days must test failure paths and cross-control interactions, not just confirm an alert fires.
 
-### 26.1. Scenario design
+### 26.1. Scenario Design
 
-- Chọn failure mechanism.
-- Xác định scope và safety guard.
-- Viết expected barrier behavior.
-- Chọn inject point và fault duration.
-- Xác định user/data invariants.
-- Giao controller, observer và incident roles.
-- Định nghĩa stop conditions.
-- Thu thập evidence và debrief.
+- Select failure mechanism.
+- Define scope and safety guards.
+- Document expected barrier behavior.
+- Choose injection point and fault duration.
+- Define user/data invariants.
+- Assign controller, observer, and incident roles.
+- Define stop conditions.
+- Gather evidence and debrief.
 
-### 26.2. Ví dụ: provider latency
+### 26.2. Example: Provider Latency
 
-| Inject | Barrier cần quan sát | Pass evidence |
+| Injection | Barrier to Observe | Passing Evidence |
 |---|---|---|
-| Provider latency tăng | Timeout/deadline budget | Attempts không khuếch đại ngoài budget. |
-| Provider trả 429 | Backoff/Retry-After | Không tạo retry storm. |
-| Response mất sau commit | Idempotency/pending state | Không duplicate effect; operation reconcile được. |
-| Queue backlog tăng | Admission/bounded queue | Core checkout giữ headroom. |
-| Alert telemetry mất | No-data detection | Coverage gap được phát hiện. |
-| Recovery provider | Reconciliation/drain | Backlog drain có giới hạn, final state đúng. |
+| Provider latency spikes | Timeout/deadline budget | Attempts do not amplify past budget. |
+| Provider returns 429 | Backoff/Retry-After | No retry storm occurs. |
+| Response lost after commit | Idempotency/pending state | No duplicate effects; operation reconciles cleanly. |
+| Queue backlog grows | Admission/bounded queue | Core checkout keeps headroom. |
+| Alert telemetry lost | No-data detection | Coverage gap is detected. |
+| Provider recovers | Reconciliation/drain | Backlog drains within bounds; final states accurate. |
 
-### 26.3. Stop conditions
+### 26.3. Stop Conditions
 
-- Data integrity bị đe dọa ngoài test scope.
-- Fault inject lan sang production cohort không được phê duyệt.
-- Kill switch/rollback không hoạt động.
-- Observability mất khiến không thể biết impact.
-- Test tạo tải hoặc chi phí vượt guard.
+- Data integrity threatened outside test scope.
+- Fault injection leaks into unapproved production cohorts.
+- Kill switch/rollback fails.
+- Observability loss obscures impact.
+- Test generates load or cost exceeding guards.
 
-### 26.4. Game day không phải diễn tập để chứng minh mọi thứ xanh
+### 26.4. Game Days Are Not Meant to Prove Everything Is Green
 
-Mục tiêu là tìm ra assumptions sai và barrier gaps trong môi trường kiểm soát. Ghi cả failure, unexpected behavior và các thao tác phải thực hiện thủ công.
+The goal is uncovering wrong assumptions and barrier gaps in a controlled setting. Record every failure, unexpected behavior, and manual intervention required.
 
-## 27. Ví dụ phân tích toàn bộ failure path
+## 27. End-to-End Failure Path Analysis Example
 
-### 27.1. Incident giả định
+### 27.1. Hypothetical Incident
 
-Payment provider latency tăng trong giờ cao điểm. Retry ở client, gateway và worker cùng hoạt động. Outbound pool cạn; checkout degraded. Provider có thể đã capture một số requests trước khi response timeout. CPU alert phát nhưng logical outcome detection không có. Sau khi giảm concurrency, checkout hồi phục; 640 operations vẫn pending/unknown.
+Payment provider latency spiked during peak hours. Retries across client, gateway, and worker all fired. Outbound pool exhausted; checkout degraded. The provider may have captured some requests before response timeouts. CPU alerts fired, yet logical-outcome detection was absent. After reducing concurrency, checkout recovered; 640 operations stayed pending/unknown.
 
-### 27.2. Failure path
+### 27.2. Failure Path
 
 ~~~mermaid
 flowchart TD
@@ -1133,65 +1133,65 @@ flowchart TD
     J --> K["Reconciliation backlog"]
 ~~~
 
-### 27.3. Barrier map
+### 27.3. Barrier Map
 
-| Lớp | Expected control | Kết quả | Finding |
+| Layer | Expected Control | Outcome | Finding |
 |---|---|---|---|
-| Prevention | Shared retry budget/deadline | Failed | Mỗi layer tự retry. |
-| Prevention | Idempotency reference | Partial | Client key không được giữ ở mọi path. |
-| Detection | Logical outcome/attempt ratio | Failed | Không có alert phù hợp. |
-| Detection | CPU/pool alert | Worked late | Phát khi saturation đã xảy ra. |
-| Mitigation | Bulkhead | Partial | Pool vẫn shared. |
-| Mitigation | Concurrency cap | Worked | Giảm propagation sau khi được áp dụng. |
-| Recovery | Reconciliation | Partial | Manual process, backlog lớn. |
-| Operations | Incident roles/runbook | Partial | Payment unknown procedure thiếu. |
+| Prevention | Shared retry budget/deadline | Failed | Each layer retried independently. |
+| Prevention | Idempotency reference | Partial | Client keys were not preserved across all paths. |
+| Detection | Logical outcome/attempt ratio | Failed | No suitable alert existed. |
+| Detection | CPU/pool alert | Worked late | Fired only after saturation hit. |
+| Mitigation | Bulkhead | Partial | Pool remained shared. |
+| Mitigation | Concurrency cap | Worked | Cut propagation once applied. |
+| Recovery | Reconciliation | Partial | Manual process, large backlog. |
+| Operations | Incident roles/runbook | Partial | Payment-unknown procedure missing. |
 
-### 27.4. Common causes
+### 27.4. Common Causes
 
-- Shared retry semantics chưa được thiết kế end-to-end.
-- Nhiều layer cùng dựa trên timeout cục bộ.
-- Metrics chủ yếu đếm HTTP request, không đếm logical operation.
-- Worker và checkout dùng chung outbound capacity.
-- Reconciliation chưa có owner/automation đủ mạnh.
+- Shared retry semantics lacked end-to-end design.
+- Multiple layers relied on local timeouts alone.
+- Metrics primarily counted HTTP requests, ignoring logical operations.
+- Workers and checkout shared outbound capacity.
+- Reconciliation lacked sufficiently strong ownership/automation.
 
-### 27.5. Actions theo resilience capability
+### 27.5. Actions by Resilience Capability
 
 | Capability | Action | Verification |
 |---|---|---|
-| Anticipate | Review dependency quota, retry semantics và peak assumptions. | Architecture/failure review. |
-| Monitor | Instrument attempts/logical op, oldest unknown age, pool headroom. | Alert test và no-data exercise. |
-| Respond | Tách payment worker pool, define safe concurrency/degraded mode. | Provider latency game day. |
-| Learn | Thêm postmortem action review và quarterly barrier test. | Evidence/recurrence review. |
+| Anticipate | Review dependency quotas, retry semantics, and peak assumptions. | Architecture/failure review. |
+| Monitor | Instrument attempts/logical op, oldest unknown age, pool headroom. | Alert test and no-data exercise. |
+| Respond | Isolate payment worker pools; define safe concurrency/degraded modes. | Provider latency game day. |
+| Learn | Add postmortem action reviews and quarterly barrier tests. | Evidence/recurrence review. |
 
-### 27.6. Recovery acceptance
+### 27.6. Recovery Acceptance
 
-Không đánh dấu incident recovered chỉ vì CPU và HTTP errors trở lại baseline. Cần xác nhận:
+Do not mark the incident recovered merely because CPU and HTTP errors return to baseline. Confirm:
 
-- Checkout logical success theo region/client cohort.
-- Outbound pool và queue backlog đã ổn định.
-- Unknown payment operations có final state.
-- Duplicate/missing effects được đối chiếu.
-- Alert/telemetry coverage hoạt động.
-- Support có wording và runbook cập nhật.
+- Checkout logical success across regional/client cohorts.
+- Outbound pools and queue backlogs stabilized.
+- Unknown payment operations reached final states.
+- Duplicate/missing effects reconciled.
+- Alert/telemetry coverage operating.
+- Support has updated wording and runbooks.
 
-## 28. Những sai lầm khi phân tích barriers và resilience
+## 28. Mistakes When Analyzing Barriers and Resilience
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| **Chỉ tìm root cause đơn lẻ.** | Bỏ qua propagation và control failures. | Tái dựng failure path nhiều điều kiện. |
-| **Đếm số controls.** | Redundancy giả do common cause. | Kiểm tra independence và shared dependencies. |
-| **Control có nghĩa là control hiệu quả.** | Không kiểm tra runtime behavior. | Existence/design/operation/effectiveness. |
-| **Đổ lỗi operator không theo runbook.** | Bỏ qua quyền, tool và điều kiện response. | Phân tích human-system interaction. |
-| **Alert phát nên detection pass.** | Có thể phát quá muộn hoặc sai cohort. | Đo timeliness, coverage và actionability. |
-| **CPU xanh nghĩa recovery.** | Data/user impact có thể còn. | Kiểm tra logical outcomes và reconciliation. |
-| **Failover đồng nghĩa resilience.** | Bỏ qua consistency/capacity/common cause. | Test end-to-end failover và failback. |
-| **Swiss Cheese dùng để tính xác suất tùy tiện.** | Tạo precision giả. | Dùng định tính nếu chưa đủ dữ liệu. |
-| **Game day chỉ test happy path.** | Bỏ qua partial failure và interaction. | Test failure combinations có guard. |
-| **Actions chỉ thêm monitoring.** | Biết lỗi sớm nhưng không giảm impact. | Cân bằng prevention/mitigation/recovery. |
-| **Temporary control không expiry.** | Resilience debt tích lũy. | Owner, review, expiry và exit criteria. |
-| **Đóng action là đã học xong.** | Không biết control có hiệu quả lâu dài. | Effectiveness review và drift monitoring. |
+| **Seeking a single root cause.** | Ignores propagation and control failures. | Reconstruct multi-condition failure paths. |
+| **Counting controls.** | False redundancy from common causes. | Check independence and shared dependencies. |
+| **Control exists means control works.** | Ignores runtime behavior. | Check existence/design/operation/effectiveness. |
+| **Blaming operators for skipping runbooks.** | Ignores permissions, tools, and response conditions. | Analyze human-system interactions. |
+| **Alert fired means detection passed.** | Might fire too late or miss cohorts. | Measure timeliness, coverage, and actionability. |
+| **Green CPU means recovery.** | Data/user impact may persist. | Verify logical outcomes and reconciliation. |
+| **Failover equals resilience.** | Ignores consistency/capacity/common causes. | Test end-to-end failover and failback. |
+| **Using Swiss Cheese for arbitrary math.** | Creates false precision. | Keep qualitative unless data supports math. |
+| **Game days testing only happy paths.** | Misses partial failures and interactions. | Test guarded failure combinations. |
+| **Actions only adding monitoring.** | Detects faster yet fails to curb impact. | Balance prevention/mitigation/recovery. |
+| **Temporary controls without expiries.** | Resilience debt piles up. | Assign owners, reviews, expiries, and exit criteria. |
+| **Closing actions means learning finished.** | Unknown long-term control efficacy. | Effectiveness reviews and drift monitoring. |
 
-## 29. Runbook nhanh cho post-incident barrier review
+## 29. Quick Runbook for Post-Incident Barrier Reviews
 
 ~~~text
 1. DEFINE TOP EVENT
@@ -1228,147 +1228,147 @@ Không đánh dấu incident recovered chỉ vì CPU và HTTP errors trở lại
     Owner, scope, config, dependency, expiry and recurring near misses.
 ~~~
 
-### Checklist cho facilitator
+### Facilitator Checklist
 
-- [ ] Top event và impact scope được định nghĩa?
-- [ ] Timeline có timestamp/source và uncertainty?
-- [ ] Failure path bao gồm trigger, propagation và recovery?
-- [ ] Expected barriers được lập bản đồ?
-- [ ] Mỗi control được xem ở bốn tầng?
-- [ ] Common causes và dependencies được kiểm tra?
-- [ ] Side effects/bypass/degradation được ghi?
-- [ ] Human-system interaction được phân tích không blame?
-- [ ] Anticipate/monitor/respond/learn có evidence?
-- [ ] Findings dẫn tới actions ở nhiều lớp?
-- [ ] Mỗi action có owner, verification và review?
-- [ ] Temporary controls có expiry/exit criteria?
+- [ ] Top event and impact scope defined?
+- [ ] Timeline includes timestamps/sources and uncertainty?
+- [ ] Failure path covers trigger, propagation, and recovery?
+- [ ] Expected barriers mapped?
+- [ ] Every control examined across all four tiers?
+- [ ] Common causes and dependencies checked?
+- [ ] Side effects, bypasses, and degradations noted?
+- [ ] Human-system interactions analyzed without blame?
+- [ ] Anticipate/monitor/respond/learn backed by evidence?
+- [ ] Findings lead to multi-layer actions?
+- [ ] Every action has owner, verification, and review?
+- [ ] Temporary controls have expiries/exit criteria?
 
-## 30. Bài tập tự kiểm tra và đáp án
+## 30. Self-Check Exercises and Answers
 
-### Bài 1 — Control existence
+### Exercise 1 — Control Existence
 
-Circuit breaker đã có trong code nhưng không mở khi provider latency tăng. Có thể kết luận hệ thống có mitigation hiệu quả không?
+A circuit breaker exists in code yet did not trip when provider latency rose. Can we conclude the system has effective mitigation?
 
-**Đáp án:** Không. Chỉ chứng minh implementation tồn tại. Cần kiểm tra design threshold, runtime trigger, dependency và effectiveness.
+**Answer:** No. That proves only implementation existence. Check design thresholds, runtime triggers, dependencies, and effectiveness.
 
-### Bài 2 — Alert phát muộn
+### Exercise 2 — Late Alert
 
-Alert phát đúng nhưng sau khi queue đã vượt business deadline. Control thuộc trạng thái nào?
+An alert fired accurately yet after the queue breached its business deadline. What state is the control in?
 
-**Đáp án:** Detection có hoạt động nhưng degraded/late về timeliness. Phân tích threshold, evaluation window, ingestion delay và leading signals.
+**Answer:** Detection operated, yet was degraded/late on timeliness. Analyze thresholds, evaluation windows, ingestion lag, and leading signals.
 
-### Bài 3 — Common cause
+### Exercise 3 — Common Cause
 
-Hai region có cùng config service. Config service lỗi làm cả hai không thể deploy mitigation. Đây là loại failure nào?
+Two regions share one config service. A config service outage blocks deploying mitigations to both. What failure type is this?
 
-**Đáp án:** Common-cause/shared dependency failure; redundancy về region không tạo independence ở control plane.
+**Answer:** Common-cause/shared-dependency failure; regional redundancy did not provide control-plane independence.
 
-### Bài 4 — Swiss Cheese
+### Exercise 4 — Swiss Cheese
 
-Có bốn lớp: retry, alert, circuit breaker, runbook. Có thể kết luận hệ thống an toàn hơn hệ thống có ba lớp không?
+There are four layers: retries, alerts, circuit breaker, runbook. Can we conclude the system is safer than a three-layer system?
 
-**Đáp án:** Không. Phải xem coverage, independence, timing, operability và effectiveness; nhiều lớp có thể cùng chung lỗ hổng.
+**Answer:** No. Check coverage, independence, timing, operability, and effectiveness; multiple layers can share identical holes.
 
-### Bài 5 — Trigger và root cause
+### Exercise 5 — Trigger vs. Root Cause
 
-Provider latency spike là trigger; retry amplification làm pool cạn. Có nên chỉ ghi root cause là provider latency?
+Provider latency spike was the trigger; retry amplification exhausted the pool. Should root cause simply say provider latency?
 
-**Đáp án:** Không. Cần ghi trigger và contributing mechanism; phân tích vì sao retry/bulkhead không giới hạn propagation.
+**Answer:** No. Record trigger and contributing mechanisms; analyze why retries/bulkheads failed to cap propagation.
 
-### Bài 6 — Counterfactual
+### Exercise 6 — Counterfactual
 
-Nếu shared retry budget tồn tại, câu hỏi kiểm tra nào cần đặt ra?
+If a shared retry budget existed, what verification question must be asked?
 
-**Đáp án:** Liệu attempts/logical operation có bị giới hạn khi client, gateway và worker cùng retry; cần trace/fault test để xác nhận, không giả định chắc chắn.
+**Answer:** Would attempts/logical operation remain bounded when client, gateway, and worker all retry; verify via traces/fault tests rather than assuming certainty.
 
-### Bài 7 — Backup
+### Exercise 7 — Backup
 
-Backup job thành công nhưng restore drill chưa từng chạy. Control đang ở tầng nào?
+Backup jobs succeeded yet restore drills have never run. Which tier is the control at?
 
-**Đáp án:** Existence/operational execution có một phần evidence; effectiveness chưa được chứng minh. Cần restore test theo RPO/RTO.
+**Answer:** Partial evidence for existence/operational execution; effectiveness remains unproven. Run restore tests against RPO/RTO.
 
-### Bài 8 — Detection vs recovery
+### Exercise 8 — Detection vs. Recovery
 
-Alert oldest queue age phát đúng nhưng backlog không thể drain trước deadline. Control nào hoạt động và gap ở đâu?
+Oldest-queue-age alerts fired on time, yet backlogs couldn't drain before deadlines. Which control worked and where is the gap?
 
-**Đáp án:** Detection hoạt động; recovery/capacity/mitigation chưa đủ. Cần bounded admission, drain capacity hoặc degraded mode.
+**Answer:** Detection worked; recovery/capacity/mitigation fell short. Need bounded admission, drain capacity, or degraded modes.
 
-### Bài 9 — Control side effect
+### Exercise 9 — Control Side Effect
 
-Circuit breaker mở toàn bộ provider calls, giảm pool saturation nhưng checkout fail nhiều hơn. Đánh giá thế nào?
+A circuit breaker tripped across all provider calls, reducing pool saturation yet causing higher checkout failures. How to evaluate?
 
-**Đáp án:** Control đạt mục tiêu giảm dependency load nhưng tạo side effect lên user journey; design policy/threshold/fallback cần được review.
+**Answer:** The control achieved dependency load reduction while causing user-journey side effects; review policy design, thresholds, and fallbacks.
 
-### Bài 10 — Bypass
+### Exercise 10 — Bypass
 
-On-call dùng manual retry ngoài retry budget vì runbook hướng dẫn như vậy. Có nên kết luận operator làm sai?
+On-call ran manual retries outside the retry budget because the runbook instructed it. Should we conclude the operator erred?
 
-**Đáp án:** Không vội. Kiểm tra runbook, quyền, state visibility, áp lực incident và vì sao đường bypass tồn tại.
+**Answer:** Do not rush. Check runbooks, permissions, state visibility, incident pressure, and why a bypass path existed.
 
-### Bài 11 — Resilience capacity
+### Exercise 11 — Resilience Capacity
 
-Service có capacity forecast tốt, alert đầy đủ, nhưng on-call không có quyền failover. Capability nào yếu?
+A service has solid capacity forecasts and thorough alerts, yet on-call lacks failover permissions. Which capability is weak?
 
-**Đáp án:** Respond, đặc biệt decision rights/operability. Anticipate và monitor có thể mạnh nhưng không chuyển thành hành động.
+**Answer:** Respond, specifically decision rights/operability. Anticipate and monitor may be strong yet fail to translate into action.
 
-### Bài 12 — Anticipate
+### Exercise 12 — Anticipate
 
-Vendor sắp thay quota nhưng không có dependency review. Đây là gap nào?
+A vendor is about to change quotas without a dependency review. What gap is this?
 
-**Đáp án:** Anticipate/change awareness. Cần contract/quota review và owner theo dõi.
+**Answer:** Anticipate/change awareness. Establish contract/quota reviews and monitoring owners.
 
-### Bài 13 — Monitor
+### Exercise 13 — Monitor
 
-Dashboard CPU/Memory xanh nhưng logical payment unknown tăng. Gap?
+CPU/Memory dashboards look green while logical payment unknowns rise. What is the gap?
 
-**Đáp án:** Monitor không đo business/data state; cần logical outcome, oldest unknown age và reconciliation lag.
+**Answer:** Monitor fails to track business/data state; add logical outcomes, oldest unknown age, and reconciliation lag.
 
-### Bài 14 — Learn
+### Exercise 14 — Learn
 
-Near miss được ghi nhận nhưng không có action/test follow-up. Capability nào chưa hoàn chỉnh?
+A near miss was logged with no follow-up actions or tests. Which capability is incomplete?
 
-**Đáp án:** Learn. Cần chuyển near miss thành barrier improvement, owner và verification.
+**Answer:** Learn. Convert near misses into barrier improvements, owners, and verification.
 
-### Bài 15 — Bow-Tie
+### Exercise 15 — Bow-Tie
 
-Top event là payment outcome unknown. Nêu một preventive barrier và một mitigative barrier.
+The top event is payment outcome unknown. Name one preventive barrier and one mitigative barrier.
 
-**Đáp án:** Preventive: stable idempotency reference và retry budget. Mitigative: durable pending state, quarantine và reconciliation.
+**Answer:** Preventive: stable idempotency references and retry budgets. Mitigative: durable pending states, quarantine, and reconciliation.
 
-### Bài 16 — Fault tree
+### Exercise 16 — Fault Tree
 
-Pool exhaustion cần provider latency cao AND retry amplification trong mô hình giả định. Có thể nhân xác suất hai event ngay không?
+Pool exhaustion requires high provider latency AND retry amplification in a hypothetical model. Can you multiply their probabilities immediately?
 
-**Đáp án:** Không nếu chưa chứng minh independence và logic. Hai event có thể phụ thuộc nhau; cần model và dữ liệu phù hợp.
+**Answer:** Not without proving independence and logic. Both events may correlate; use appropriate models and data.
 
-### Bài 17 — Resilience debt
+### Exercise 17 — Resilience Debt
 
-Temporary concurrency cap đã tồn tại sáu tháng, không owner/expiry. Rủi ro?
+A temporary concurrency cap has lingered six months with no owner or expiry. What is the risk?
 
-**Đáp án:** Resilience/operational debt. Có thể che systemic capacity weakness và tạo behavior drift; gán owner, review, expiry và systemic action.
+**Answer:** Resilience/operational debt. It can mask systemic capacity weaknesses and create behavioral drift; assign an owner, review, expiry, and systemic action.
 
-### Bài 18 — MTTR
+### Exercise 18 — MTTR
 
-Service hồi phục trong 10 phút nhưng data reconciliation mất 4 giờ. Chỉ báo MTTR 10 phút có đầy đủ không?
+Service recovered in 10 minutes while data reconciliation took 4 hours. Is a 10-minute MTTR metric sufficient?
 
-**Đáp án:** Không. Tách time to contain, service restore và data recovery/reconciliation.
+**Answer:** No. Separate time to contain, service restoration, and data recovery/reconciliation.
 
-### Bài 19 — Game day
+### Exercise 19 — Game Day
 
-Game day chỉ xác nhận alert phát. Có đủ kiểm tra resilience không?
+A game day only verified that an alert fired. Does that sufficiently test resilience?
 
-**Đáp án:** Không. Cần kiểm tra detection-to-response, mitigation, data invariants, recovery và common dependencies theo failure path.
+**Answer:** No. Test detection-to-response, mitigation, data invariants, recovery, and common dependencies along the failure path.
 
-### Bài 20 — Barrier portfolio
+### Exercise 20 — Barrier Portfolio
 
-Postmortem đề xuất thêm dashboard sau khi alert phát muộn. Còn câu hỏi nào cần đặt trước khi kết thúc?
+A postmortem proposes adding a dashboard after a late alert. What questions remain before closing?
 
-**Đáp án:** Vì sao detection trễ; prevention có giới hạn failure không; mitigation có cô lập blast radius không; recovery có đủ capacity/correctness không; dashboard mới có actionable/no-data handling và owner không.
+**Answer:** Why detection lagged; whether prevention bounds failure; whether mitigation isolates blast radius; whether recovery has capacity/correctness; and whether the new dashboard has actionability, no-data handling, and an owner.
 
-## 31. Kết luận
+## 31. Conclusion
 
-**Phân tích các lớp phòng vệ và khả năng phục hồi giúp hiểu vì sao một trigger có thể vượt qua nhiều controls và biến thành impact kéo dài.** Bắt đầu bằng failure path thực tế, xác định top event, trigger, propagation và consequences. Lập bản đồ preventive, detective, mitigative, recovery và operational barriers; đánh giá từng barrier theo existence, design, execution và effectiveness.
+**Analyzing defense layer failures and resilience capabilities reveals why a trigger could pierce multiple controls and turn into prolonged impact.** Start from the actual failure path, identifying the top event, trigger, propagation, and consequences. Map preventive, detective, mitigative, recovery, and operational barriers; evaluate each across existence, design, execution, and effectiveness.
 
-Đừng chỉ đếm control hoặc tìm một root cause duy nhất. Kiểm tra coverage, timing, operability, side effects, bypass và common-cause failures. Dùng Swiss Cheese, Bow-Tie, Fault Tree hoặc Event Tree để cấu trúc phân tích, không tạo xác suất giả khi assumptions chưa đủ. Đánh giá resilience qua khả năng anticipate, monitor, respond và learn; kiểm tra cả near miss, control drift, capacity và decision rights.
+Never stop at counting controls or hunting for a single root cause. Check coverage, timeliness, operability, side effects, bypasses, and common-cause failures. Use Swiss Cheese, Bow-Tie, Fault Trees, or Event Trees to structure analysis without fabricating probabilities when assumptions lack data. Evaluate resilience across anticipate, monitor, respond, and learn; examine near misses, control drift, capacity, and decision rights.
 
-Một postmortem tốt tạo ra improvement portfolio cân bằng nhiều lớp. Mỗi action cần outcome, owner và cách xác minh; interim control cần expiry; game day cần kiểm tra interactions và invariants; recovery phải bao gồm user journey lẫn data correctness. Mục tiêu là xây hệ thống có nhiều hàng rào thực sự độc lập và có thể vận hành, đồng thời có năng lực thích nghi và phục hồi khi các giả định ban đầu không còn đúng.
+A strong postmortem builds an improvement portfolio balanced across layers. Every action needs an outcome, owner, and verification method; interim controls need expiries; game days must probe interactions and invariants; recovery must cover both user journeys and data correctness. The goal is building systems with genuinely independent, operable barriers alongside the capacity to adapt and recover when initial assumptions break.

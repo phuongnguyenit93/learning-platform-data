@@ -1,10 +1,10 @@
-# HibernateCriteriaBuilder cùng các khả năng mở rộng theo phiên bản
+# HibernateCriteriaBuilder and Version-Specific Extensions
 
-## 1. Giới thiệu
+## 1. Introduction
 
-Jakarta Persistence có API `CriteriaBuilder` để dựng truy vấn từ các biểu thức Java thay vì ghép chuỗi JPQL. Đây là lựa chọn hữu ích cho tìm kiếm động có nhiều điều kiện tùy chọn. Hibernate còn cung cấp `org.hibernate.query.criteria.HibernateCriteriaBuilder`, một giao diện **extends `CriteriaBuilder`**, mở rộng các phép toán và kiểu query để biểu đạt khả năng HQL không có trong các phiên bản JPA Criteria chuẩn tương ứng.
+Jakarta Persistence provides the `CriteriaBuilder` API to build queries from Java expressions instead of concatenating JPQL strings. This is a useful choice for dynamic searches with many optional conditions. Hibernate also provides `org.hibernate.query.criteria.HibernateCriteriaBuilder`, an interface that **extends `CriteriaBuilder`**, adding operations and query types to express HQL capabilities absent from corresponding standard JPA Criteria versions.
 
-Ví dụ lấy builder:
+Example obtaining the builder:
 
 ```java
 import org.hibernate.SessionFactory;
@@ -17,82 +17,82 @@ HibernateCriteriaBuilder cb =
     factory.getCriteriaBuilder();
 ```
 
-Dù dùng HibernateCriteriaBuilder, code vẫn gọi được các method tiêu chuẩn như `createQuery`, `equal`, `and`, `or`, `like`, `between`, `in`, `exists` và `count`. Những tính năng bổ sung gồm window functions, CTE, set operations, các hàm chuyên biệt, SQL expression templates, INSERT Criteria và một số tiện ích chuyển đổi HQL/Criteria theo **đúng phiên bản**.
+Even when using `HibernateCriteriaBuilder`, code can still call standard methods like `createQuery`, `equal`, `and`, `or`, `like`, `between`, `in`, `exists`, and `count`. Additional features include window functions, CTEs, set operations, specialized functions, SQL expression templates, Criteria INSERT, and HQL-to-Criteria conversion utilities depending on the **exact version**.
 
-**Ba trục tương thích phải được kiểm tra riêng:**
+**Three compatibility axes must be verified separately:**
 
-1. Hibernate ORM version có method Java cần dùng không?
-2. Jakarta Persistence version hiện tại chuẩn hóa những chức năng nào?
-3. Database/Dialect có hỗ trợ SQL do Hibernate tạo ra không?
+1. Does the Hibernate ORM version have the required Java method?
+2. Which features are standardized in the current Jakarta Persistence version?
+3. Does the target Database/Dialect support the SQL Hibernate generates?
 
-Có Java method không chứng minh một DBMS cụ thể sẽ chạy được SQL sinh ra.
+Having a Java method does not prove a specific DBMS will run the generated SQL.
 
-## 2. API chuẩn và API Hibernate mở rộng
+## 2. Standard API vs. Extended Hibernate API
 
-| Tiêu chí | JPA CriteriaBuilder | HibernateCriteriaBuilder |
+| Criterion | JPA CriteriaBuilder | HibernateCriteriaBuilder |
 |---|---|---|
 | Package | `jakarta.persistence.criteria` | `org.hibernate.query.criteria` |
-| Quan hệ kế thừa | Giao diện nền | Extends CriteriaBuilder |
-| Filter động | Có | Kế thừa đầy đủ |
-| Các phép JOIN, EXISTS, GROUP BY | Có | Kế thừa đầy đủ |
-| Window functions nâng cao | Tùy phiên bản Jakarta | Có helper Hibernate riêng |
-| CTE, derived roots | Giới hạn tùy chuẩn | Có extension Hibernate |
-| Set operations | Tùy chuẩn | Có overload riêng theo release |
-| Criteria INSERT | Không có trong các bản Criteria truyền thống | Có INSERT VALUES/SELECT extension |
-| Native SQL expression | Không có helper tương đương trực tiếp | Có `sql(pattern, type, arguments)` |
-| Portability qua JPA providers | Cao hơn | Chỉ khi sử dụng Hibernate |
+| Inheritance | Base interface | Extends CriteriaBuilder |
+| Dynamic filters | Yes | Fully inherited |
+| JOIN, EXISTS, GROUP BY | Yes | Fully inherited |
+| Advanced window functions | Depends on Jakarta version | Dedicated Hibernate helpers |
+| CTEs, derived roots | Limited per standard | Hibernate extensions |
+| Set operations | Depends on standard | Release-specific overloads |
+| Criteria INSERT | Absent in traditional Criteria versions | INSERT VALUES/SELECT extensions |
+| Native SQL expressions | No direct equivalent helper | `sql(pattern, type, arguments)` |
+| Portability across JPA providers | Higher | Hibernate only |
 
-Một mô hình hiệu quả là dùng API chuẩn cho truy vấn thường ngày và giới hạn Hibernate-only functionality trong những repository cần nó.
+An effective pattern is using the standard API for everyday queries and confining Hibernate-only functionality to repositories that require it.
 
 ```mermaid
 flowchart TD
-    A["Tìm kiếm hoặc truy vấn"] --> B{"JPA Criteria đủ dùng?"}
-    B -- "Có" --> C["CriteriaBuilder chuẩn"]
-    B -- "Không" --> D{"Hibernate version có extension?"}
-    D -- "Có" --> E{"Dialect và database hỗ trợ?"}
-    E -- "Có" --> F["HibernateCriteriaBuilder"]
-    E -- "Không" --> G["Fallback / query khác / native SQL"]
-    D -- "Không" --> H["HQL hiện có hoặc lên kế hoạch nâng cấp"]
-    C --> I["Integration test + đo SQL"]
+    A["Search or query"] --> B{"Is JPA Criteria sufficient?"}
+    B -- "Yes" --> C["Standard CriteriaBuilder"]
+    B -- "No" --> D{"Does Hibernate version have an extension?"}
+    D -- "Yes" --> E{"Do Dialect and database support it?"}
+    E -- "Yes" --> F["HibernateCriteriaBuilder"]
+    E -- "No" --> G["Fallback / alternate query / native SQL"]
+    D -- "No" --> H["Existing HQL or plan upgrade"]
+    C --> I["Integration test + measure SQL"]
     F --> I
     G --> I
     H --> I
 ```
 
-## 3. Truy cập builder trong ứng dụng JPA hoặc Spring
+## 3. Accessing the Builder in JPA or Spring Applications
 
-Có ba cách phổ biến:
+There are three common ways:
 
 ```java
 // Hibernate native:
 HibernateCriteriaBuilder cb1 =
     sessionFactory.getCriteriaBuilder();
 
-// Từ EntityManagerFactory:
+// From EntityManagerFactory:
 HibernateCriteriaBuilder cb2 =
     entityManagerFactory.unwrap(SessionFactory.class)
         .getCriteriaBuilder();
 
-// Từ EntityManager:
+// From EntityManager:
 Session session = entityManager.unwrap(Session.class);
 HibernateCriteriaBuilder cb3 =
     session.getCriteriaBuilder();
 ```
 
-Imports gồm `org.hibernate.Session`, `org.hibernate.SessionFactory` và `org.hibernate.query.criteria.HibernateCriteriaBuilder`.
+Imports include `org.hibernate.Session`, `org.hibernate.SessionFactory`, and `org.hibernate.query.criteria.HibernateCriteriaBuilder`.
 
-Khi không cần extension, dùng:
+When no extensions are needed, use:
 
 ```java
 CriteriaBuilder cb =
     entityManager.getCriteriaBuilder();
 ```
 
-Khai biến là `CriteriaBuilder` giúp code không phụ thuộc method riêng Hibernate. Nếu một module phải hỗ trợ JPA provider khác, không nên cast builder sang kiểu Hibernate tùy tiện; sử dụng một repository adapter Hibernate riêng là minh bạch hơn.
+Typing the variable as `CriteriaBuilder` keeps code free from Hibernate-specific methods. If a module must support other JPA providers, do not casually cast the builder to the Hibernate type; using a separate Hibernate repository adapter is cleaner.
 
-## 4. Entity mẫu và bài toán truy vấn động
+## 4. Sample Entities and Dynamic Query Problem
 
-Giả sử có entity đơn hàng:
+Suppose we have an order entity:
 
 ```java
 @Entity
@@ -132,9 +132,9 @@ public enum OrderStatus {
 }
 ```
 
-Đây là các mapping minh họa, không phải bộ class đã đủ constructors/getters/imports và validation. Trong dự án thực tế, đặt mỗi public entity ở file riêng, chọn ID generator và kiểu cột phù hợp DBMS.
+These are illustrative mappings, not complete classes with all constructors, getters, imports, and validation. In a real project, place each public entity in its own file and choose ID generators and column types appropriate for the DBMS.
 
-Tiêu chí tìm kiếm:
+Search criteria:
 
 ```java
 public record OrderSearch(
@@ -146,9 +146,9 @@ public record OrderSearch(
 ) {}
 ```
 
-Dùng khoảng thời gian nửa mở `[fromInclusive, toExclusive)` thường rõ ràng hơn việc kết thúc ở `23:59:59.999` vì timestamp có độ chính xác khác nhau.
+Using a half-open time interval `[fromInclusive, toExclusive)` is generally clearer than ending at `23:59:59.999` because timestamp precision varies.
 
-## 5. Dựng Criteria động theo chuẩn
+## 5. Building Standard Dynamic Criteria
 
 ```java
 public List<PurchaseOrder> search(
@@ -220,21 +220,21 @@ public List<PurchaseOrder> search(
 }
 ```
 
-Các bước:
+Steps:
 
-- `CriteriaQuery` biểu diễn SELECT trả về entity.
-- `Root` là đối tượng trong FROM.
-- `Join` truy cập association.
-- `Predicate` biểu diễn điều kiện.
-- `where` kết hợp danh sách điều kiện.
-- `orderBy` tạo thứ tự, trong đó ID làm tie-breaker.
-- `TypedQuery` dùng để bind parameters và phân trang.
+- `CriteriaQuery` represents the entity-returning SELECT.
+- `Root` is the target in FROM.
+- `Join` accesses the association.
+- `Predicate` expresses conditions.
+- `where` combines the list of conditions.
+- `orderBy` sets ordering, with ID as a tie-breaker.
+- `TypedQuery` binds parameters and applies pagination.
 
-**Criteria không tự động làm SQL hiệu quả hơn.** Điều kiện hàm trên cột có thể làm index không được tận dụng; JOIN one-to-many có thể nhân row; truy cập lazy associations sau query vẫn có thể tạo N+1.
+**Criteria does not automatically make SQL more efficient.** Function expressions on columns can prevent index usage; one-to-many JOINs can multiply rows; accessing lazy associations after the query can still cause N+1.
 
-### 5.1. Type safety với static metamodel
+### 5.1. Type Safety with the Static Metamodel
 
-Thay vì các tên thuộc tính dạng chuỗi:
+Instead of string attribute names:
 
 ```java
 Path<Instant> created =
@@ -249,11 +249,11 @@ Predicate predicate = cb.like(
 );
 ```
 
-Các class `PurchaseOrder_` và `Customer_` thường được tạo bởi annotation processor như Hibernate Processor. Chúng giúp compiler phát hiện nhiều lỗi rename field, nhưng không bảo đảm mọi query hợp lệ trên DBMS.
+Classes `PurchaseOrder_` and `Customer_` are normally generated by an annotation processor such as Hibernate Processor. They help the compiler catch many field-rename mistakes, though they do not guarantee every query is valid on the DBMS.
 
-### 5.2. Input an toàn và LIKE
+### 5.2. Safe Input and LIKE
 
-Không ghép user input vào HQL/SQL text. Có thể dùng parameter:
+Do not concatenate user input into HQL/SQL text. You can use parameters:
 
 ```java
 ParameterExpression<OrderStatus> status =
@@ -267,11 +267,11 @@ List<PurchaseOrder> result =
       .getResultList();
 ```
 
-Nếu người dùng nhập `%` hoặc `_` trong phép LIKE, cần xác định đó là wildcard hay ký tự literal và escape theo yêu cầu. Bind parameter tránh SQL injection ở vị trí value, nhưng không tự thay đổi LIKE semantics.
+If a user enters `%` or `_` in a LIKE search, decide whether they are wildcards or literals and escape as required. Parameter binding prevents SQL injection at value positions, yet does not alter LIKE semantics by itself.
 
-## 6. JpaCriteriaQuery và các kiểu mở rộng
+## 6. JpaCriteriaQuery and Extended Types
 
-`HibernateCriteriaBuilder` có thể trả các kiểu cụ thể thuộc `org.hibernate.query.criteria`:
+`HibernateCriteriaBuilder` can return concrete types from `org.hibernate.query.criteria`:
 
 ```java
 HibernateCriteriaBuilder cb =
@@ -284,7 +284,7 @@ JpaRoot<PurchaseOrder> order =
     query.from(PurchaseOrder.class);
 ```
 
-`JpaCriteriaQuery<T>` extends JPA `CriteriaQuery<T>`. Nhờ return type cụ thể hơn, code có thể gọi extension như `createCountQuery()` ở Hibernate 6.4+.
+`JpaCriteriaQuery<T>` extends JPA `CriteriaQuery<T>`. With the more specific return type, code can call extensions such as `createCountQuery()` in Hibernate 6.4+.
 
 ```java
 CriteriaQuery<PurchaseOrder> portable =
@@ -294,11 +294,11 @@ JpaCriteriaQuery<PurchaseOrder> extended =
     cb.createQuery(PurchaseOrder.class);
 ```
 
-Cả hai đều là Criteria query, nhưng biến `portable` chỉ lộ methods của interface chuẩn tại compile time. Không thể giải quyết lỗi method không tồn tại bằng việc cast nếu binary Hibernate thật sự chưa có method đó.
+Both are Criteria queries, yet the `portable` variable exposes only the standard interface methods at compile time. You cannot fix a missing method error by casting if the actual Hibernate binary lacks that method.
 
 ## 7. Extension: NULLS FIRST / NULLS LAST
 
-Giá trị NULL có thứ tự mặc định khác nhau giữa DBMS. HibernateCriteriaBuilder cung cấp overload `asc`/`desc` nhận tham số null precedence ở các bản phù hợp.
+Default ordering of NULL values differs across DBMSs. `HibernateCriteriaBuilder` provides `asc`/`desc` overloads accepting a null-precedence parameter in supporting releases.
 
 ```java
 HibernateCriteriaBuilder cb =
@@ -310,29 +310,29 @@ JpaCriteriaQuery<PurchaseOrder> query =
 JpaRoot<PurchaseOrder> root =
     query.from(PurchaseOrder.class);
 
-// Trên các release có overload boolean nullsFirst:
+// On releases with the boolean nullsFirst overload:
 query.select(root).orderBy(
     cb.asc(root.get("deliveredAt"), false),
     cb.asc(root.get("id"))
 );
 ```
 
-Ý định là xếp NULL phía sau. Hibernate có thể render `NULLS LAST` hoặc biểu thức thay thế theo Dialect. Đây là ví dụ giả định entity có thuộc tính `deliveredAt`.
+The intent is sorting NULLs last. Hibernate may render `NULLS LAST` or a fallback expression depending on the Dialect. This example assumes the entity has a `deliveredAt` attribute.
 
-Với các phiên bản Jakarta Persistence mới, các khả năng về null precedence có thể được chuẩn hóa theo API riêng. Đừng sao chép một chữ ký Hibernate cụ thể sang mọi phiên bản.
+In newer Jakarta Persistence versions, null-precedence capabilities may be standardized via dedicated APIs. Do not copy one specific Hibernate signature across every version blindly.
 
-## 8. Extension: format và SQL functions
+## 8. Extension: format and SQL Functions
 
-API chuẩn đã có `lower`, `upper`, `concat`, `substring`, `coalesce` và `function`. Dùng helper chuẩn khi đủ:
+The standard API already includes `lower`, `upper`, `concat`, `substring`, `coalesce`, and `function`. Use standard helpers whenever sufficient:
 
 ```java
 Expression<String> lowerCode =
     cb.lower(order.get("orderCode"));
 ```
 
-HibernateCriteriaBuilder còn có các helper ngoài chuẩn như `format` cho temporal expression, một số hàm chuỗi/toán học/thời gian, aggregate và JSON/array functions theo release.
+`HibernateCriteriaBuilder` also has non-standard helpers such as `format` for temporal expressions and various string/math/temporal, aggregate, and JSON/array functions depending on release.
 
-Ví dụ:
+Example:
 
 ```java
 HibernateCriteriaBuilder cb =
@@ -353,11 +353,11 @@ query.multiselect(
 );
 ```
 
-Pattern trong `format` được Hibernate diễn giải theo tài liệu của nó, không mặc định giống pattern của hàm PostgreSQL `to_char` hoặc MySQL `DATE_FORMAT`. Nếu chỉ lọc các đơn trong một tháng, dùng điều kiện `createdAt >= start` và `createdAt < nextMonth` thường dễ tận dụng index hơn.
+The pattern in `format` is interpreted by Hibernate per its documentation—it does not necessarily match PostgreSQL's `to_char` or MySQL's `DATE_FORMAT`. If you are only filtering orders within a month, `createdAt >= start` and `createdAt < nextMonth` is usually much friendlier to indexes.
 
-## 9. Extension: window functions
+## 9. Extension: Window Functions
 
-Window functions thực hiện tính toán theo partition nhưng vẫn có thể trả một row cho mỗi record. Ví dụ SQL xếp hạng đơn hàng theo customer:
+Window functions perform calculations over partitions while still returning one row per record. Example SQL ranking orders per customer:
 
 ```sql
 SELECT id, customer_id,
@@ -368,7 +368,7 @@ SELECT id, customer_id,
 FROM purchase_orders;
 ```
 
-Trong Hibernate Criteria:
+In Hibernate Criteria:
 
 ```java
 HibernateCriteriaBuilder cb =
@@ -396,13 +396,13 @@ query.multiselect(
 );
 ```
 
-Các extension khác theo phiên bản gồm `rank`, `denseRank`, `firstValue`, `lastValue`, `lag`, `lead` và các aggregate window functions.
+Other version-dependent extensions include `rank`, `denseRank`, `firstValue`, `lastValue`, `lag`, `lead`, and aggregate window functions.
 
-### 9.1. Window ORDER BY và result ORDER BY
+### 9.1. Window ORDER BY vs. Result ORDER BY
 
-`window.orderBy(...)` quyết định thứ tự trong mỗi partition. Nó **không tự sắp xếp toàn bộ result set**. Nếu ứng dụng muốn danh sách trả về có thứ tự cụ thể, cần `query.orderBy(...)` riêng.
+`window.orderBy(...)` controls the order within each partition. It **does not sort the entire result set**. If the application expects the returned list in a specific order, add `query.orderBy(...)` separately.
 
-### 9.2. Frame cho tổng lũy kế
+### 9.2. Frames for Running Totals
 
 ```java
 JpaWindow running = cb.createWindow()
@@ -414,11 +414,11 @@ JpaWindow running = cb.createWindow()
     );
 ```
 
-Các DBMS có mức hỗ trợ khác nhau đối với `ROWS`, `RANGE`, `GROUPS` và frame exclusion. Có Hibernate Java method không bảo đảm DBMS cụ thể hỗ trợ cùng cú pháp/semantics.
+DBMSs vary in their support for `ROWS`, `RANGE`, `GROUPS`, and frame exclusion. Having a Hibernate Java method does not guarantee a given DBMS supports the exact syntax or semantics.
 
-## 10. Extension: filtered aggregates
+## 10. Extension: Filtered Aggregates
 
-Một số database hỗ trợ:
+Some databases support:
 
 ```sql
 SELECT customer_id,
@@ -427,7 +427,7 @@ FROM purchase_orders
 GROUP BY customer_id;
 ```
 
-HibernateCriteriaBuilder ở những release phù hợp có overload aggregate nhận `JpaPredicate` filter:
+In supporting releases, `HibernateCriteriaBuilder` has aggregate overloads taking a `JpaPredicate` filter:
 
 ```java
 JpaPredicate confirmed = cb.equal(
@@ -439,15 +439,15 @@ JpaExpression<Long> confirmedCount =
     cb.count(root.get("id"), confirmed);
 ```
 
-Các helper như `functionAggregate` và `functionWithinGroup` cho phép diễn đạt những aggregate khác. Nếu chỉ cần đếm một trạng thái, JPA Criteria `WHERE` + `COUNT` có thể đơn giản và portable hơn. FILTER hữu ích khi muốn nhiều aggregate có điều kiện khác nhau trong cùng một GROUP BY.
+Helpers like `functionAggregate` and `functionWithinGroup` express other aggregates. If you only need to count one status, standard JPA Criteria `WHERE` + `COUNT` can be simpler and more portable. FILTER is useful when you want multiple differently filtered aggregates in the same GROUP BY.
 
-Không JOIN nhiều collection rồi đếm tùy tiện: row multiplication có thể làm count bị phóng đại. Có thể cần `countDistinct` hoặc pre-aggregation.
+Never casually JOIN multiple collections and count: row multiplication can inflate counts. You may need `countDistinct` or pre-aggregation.
 
 ## 11. Extension: sql(pattern, type, arguments)
 
-`HibernateCriteriaBuilder.sql(...)` nhúng native SQL expression template. Ký tự `?` trong pattern được thay bằng các expression được truyền vào.
+`HibernateCriteriaBuilder.sql(...)` embeds a native SQL expression template. Each `?` placeholder in the pattern is substituted with the passed expressions.
 
-Ví dụ trên PostgreSQL có cài function `unaccent`:
+Example on PostgreSQL with the `unaccent` function installed:
 
 ```java
 JpaExpression<String> unaccented = cb.sql(
@@ -457,13 +457,13 @@ JpaExpression<String> unaccented = cb.sql(
 );
 ```
 
-Đây là API mạnh nhưng **phụ thuộc SQL/DBMS**. Không dùng nếu `cb.lower`, `cb.coalesce` hay `cb.function` đã giải quyết được nhu cầu.
+This is a powerful API, yet **SQL/DBMS-dependent**. Do not use it if `cb.lower`, `cb.coalesce`, or `cb.function` already covers the requirement.
 
-**Bảo mật:** pattern phải là một chuỗi do code định nghĩa, không ghép tên hàm, cột hoặc mảnh SQL từ input không đáng tin cậy. Giá trị động dùng `ParameterExpression`/bind parameter; identifier dùng allowlist.
+**Security:** the pattern must be a hardcoded string defined by the code—never concatenate function names, column names, or SQL fragments from untrusted input. Dynamic values use `ParameterExpression`/bound parameters; identifiers use an allowlist.
 
-## 12. Mốc 6.3: chuyển HQL SELECT thành Criteria
+## 12. 6.3 Milestone: Converting an HQL SELECT to Criteria
 
-Javadocs ghi overload `HibernateCriteriaBuilder.createQuery(String hql, Class<T>)` có từ Hibernate **6.3**. Nó biến một HQL SELECT query thành cây Criteria.
+Javadocs document the `HibernateCriteriaBuilder.createQuery(String hql, Class<T>)` overload as available since Hibernate **6.3**. It parses an HQL SELECT query into a Criteria tree.
 
 ```java
 HibernateCriteriaBuilder cb =
@@ -485,11 +485,11 @@ List<PurchaseOrder> orders =
         .getResultList();
 ```
 
-Tính năng này phù hợp khi đã có một HQL base query cố định và muốn dùng nó như điểm bắt đầu cho Criteria. Nó **không hợp thức hóa việc nối dữ liệu người dùng trực tiếp vào HQL string**. Trên Hibernate 6.2, phương thức này chưa có với chữ ký trên.
+This feature fits when you already have a fixed HQL base query and want to use it as a starting point for Criteria. It **does not legitimize concatenating user input directly into HQL strings**. On Hibernate 6.2, this method signature does not exist yet.
 
-## 13. Mốc 6.3: CriteriaDefinition
+## 13. 6.3 Milestone: CriteriaDefinition
 
-`org.hibernate.query.criteria.CriteriaDefinition` là một tiện ích DSL được tài liệu hóa từ Hibernate **6.3**.
+`org.hibernate.query.criteria.CriteriaDefinition` is a DSL utility documented since Hibernate **6.3**.
 
 ```java
 CriteriaDefinition<PurchaseOrder> definition =
@@ -508,13 +508,13 @@ CriteriaDefinition<PurchaseOrder> definition =
     }};
 ```
 
-Ví dụ dùng double-brace initialization để minh họa DSL. Đây không phải lý do dùng lớp ẩn danh trong mọi query. Với filter phụ thuộc từng request, dựng Criteria query mới thường rõ nghĩa và tránh shared mutable query state.
+The example uses double-brace initialization to illustrate the DSL. This is not a reason to create anonymous classes for every query. For per-request filters, constructing a fresh Criteria query is usually clearer and avoids shared mutable query state.
 
-Nếu một Criteria definition được cache, không tiếp tục sửa `where`/`orderBy` trên cùng object đồng thời từ nhiều threads.
+If a Criteria definition is cached, do not continue mutating `where`/`orderBy` on that same object concurrently from multiple threads.
 
-## 14. Mốc 6.4: JpaCriteriaQuery.createCountQuery()
+## 14. 6.4 Milestone: JpaCriteriaQuery.createCountQuery()
 
-`JpaCriteriaQuery<T>` có method `createCountQuery()` với mốc **Since: 6.4** trong Javadocs.
+`JpaCriteriaQuery<T>` provides `createCountQuery()`, marked **Since: 6.4** in Javadocs.
 
 ```java
 JpaCriteriaQuery<PurchaseOrder> query =
@@ -537,16 +537,16 @@ Long total =
         .getSingleResult();
 ```
 
-Phương thức giúp tái sử dụng cấu trúc query khi đếm kết quả, nhưng cần hiểu **đơn vị kết quả**: một query JOIN one-to-many có thể tạo nhiều hàng cho cùng root; `COUNT` JOIN rows không luôn bằng số root entities duy nhất.
+This method helps reuse query structure when counting results, but you must still understand the **result grain**: a query with a one-to-many JOIN can produce multiple rows per root; `COUNT` of joined rows does not always equal the count of unique root entities.
 
-Đối với phân trang:
+For pagination:
 
-- Nếu mục tiêu là số root IDs, dùng query đếm đúng root semantics.
-- Với `GROUP BY`, `DISTINCT` hoặc projection, kiểm tra count query sinh ra.
-- Với collection `JOIN FETCH`, không mang fetch join sang count query một cách máy móc.
-- Tạo integration test trên dữ liệu có nhiều children mỗi root.
+- If the goal is counting root IDs, use a count query with accurate root semantics.
+- With `GROUP BY`, `DISTINCT`, or projections, inspect the generated count query.
+- With collection `JOIN FETCH`, do not mechanically carry fetch joins into the count query.
+- Write integration tests with data containing multiple children per root.
 
-Nếu đang dùng Hibernate 6.3, hãy viết một Criteria COUNT riêng:
+If you are on Hibernate 6.3, write a separate Criteria COUNT query:
 
 ```java
 CriteriaQuery<Long> count =
@@ -562,9 +562,9 @@ count.where(cb.equal(
 ));
 ```
 
-## 15. CTE và derived roots
+## 15. CTEs and Derived Roots
 
-Common Table Expressions (CTE) dùng SQL `WITH`, ví dụ:
+Common Table Expressions (CTEs) use SQL `WITH`, for example:
 
 ```sql
 WITH recent_orders AS (
@@ -577,9 +577,9 @@ FROM recent_orders
 GROUP BY customer_id;
 ```
 
-Hibernate Criteria có những kiểu mở rộng như `JpaCteContainer`, `JpaCteCriteria` và các method `with(...)`, `withRecursiveUnionAll(...)` ở những phiên bản phù hợp.
+Hibernate Criteria provides extension types like `JpaCteContainer`, `JpaCteCriteria`, and methods `with(...)` and `withRecursiveUnionAll(...)` in supporting versions.
 
-Một recursive CTE có thể duyệt cây:
+A recursive CTE can traverse a tree:
 
 ```sql
 WITH RECURSIVE tree AS (
@@ -594,20 +594,20 @@ WITH RECURSIVE tree AS (
 SELECT id, depth FROM tree;
 ```
 
-Khi dựng bằng Criteria, cần kiểm tra generic types, CTE attribute definitions và callback producer theo Javadocs của bản Hibernate hiện tại. Đừng giả định mọi SQL feature như `SEARCH`/`CYCLE` hay materialization hints đều hỗ trợ trên mọi DBMS.
+When building with Criteria, check generic types, CTE attribute definitions, and producer callbacks against Javadocs for your exact Hibernate release. Do not assume SQL features like `SEARCH`/`CYCLE` or materialization hints are supported across all DBMSs.
 
-Hibernate cũng có extension cho derived root/subquery trong `FROM`. Với trường hợp đơn giản “nhóm khách có từ 5 đơn trở lên”, Criteria chuẩn `GROUP BY` + `HAVING` thường dễ dùng hơn một derived root.
+Hibernate also has extensions for derived roots/subqueries in `FROM`. For simple cases like "customer groups with 5 or more orders", standard Criteria `GROUP BY` + `HAVING` is usually easier to use than a derived root.
 
-## 16. Set operations: UNION, INTERSECT, EXCEPT
+## 16. Set Operations: UNION, INTERSECT, EXCEPT
 
-Các phép set:
+Set operators:
 
-- `UNION` hợp và loại tuple trùng.
-- `UNION ALL` hợp nhưng giữ tuple trùng.
-- `INTERSECT` lấy giao.
-- `EXCEPT` lấy các giá trị thuộc tập trái không thuộc tập phải.
+- `UNION` combines and deduplicates tuples.
+- `UNION ALL` combines while keeping duplicate tuples.
+- `INTERSECT` takes the intersection.
+- `EXCEPT` takes values from the left set not present in the right set.
 
-Ví dụ Hibernate Criteria với hai query ID:
+Hibernate Criteria example with two ID queries:
 
 ```java
 JpaCriteriaQuery<Long> q1 =
@@ -634,13 +634,13 @@ JpaCriteriaQuery<Long> combined =
     cb.unionAll(q1, q2);
 ```
 
-Đây là ví dụ mô tả API; với một status field, `WHERE status IN (...)` thường đơn giản hơn. Set operations hữu ích khi các nhánh có cấu trúc khác nhau nhưng result types tương thích.
+This example illustrates the API; on a single status field, `WHERE status IN (...)` is usually simpler. Set operations shine when branches have different structures yet compatible result types.
 
-Signatures và chuẩn hóa set operations thay đổi theo Hibernate/Jakarta Persistence version. SQL `INTERSECT ALL`/`EXCEPT ALL` có thể không portable trên các DBMS, phải kiểm tra Dialect.
+Signatures and standardization of set operations change across Hibernate/Jakarta Persistence versions. SQL `INTERSECT ALL`/`EXCEPT ALL` may not be portable across DBMSs; check your Dialect.
 
-## 17. Criteria INSERT là extension Hibernate
+## 17. Criteria INSERT Is a Hibernate Extension
 
-JPA Criteria truyền thống có SELECT, bulk UPDATE và DELETE. HibernateCriteriaBuilder còn có:
+Traditional JPA Criteria has SELECT, bulk UPDATE, and DELETE. `HibernateCriteriaBuilder` also adds:
 
 ```java
 JpaCriteriaInsertValues<ArchivedOrder> values =
@@ -650,9 +650,9 @@ JpaCriteriaInsertSelect<ArchivedOrder> select =
     cb.createCriteriaInsertSelect(ArchivedOrder.class);
 ```
 
-Hai lời gọi trên **chỉ tạo đối tượng mutation**, chưa chỉ định đủ target columns/values hoặc SELECT nguồn.
+These two calls **only create mutation objects**; they do not yet specify target columns/values or the source SELECT.
 
-Ý nghĩa SQL:
+SQL meaning:
 
 ```sql
 INSERT INTO archived_orders (id, order_code)
@@ -664,60 +664,60 @@ FROM purchase_orders
 WHERE status = 'CANCELLED';
 ```
 
-Bulk Criteria INSERT không phải vòng lặp `entityManager.persist`; nó không tự thực thi lifecycle callbacks/cascade trên từng entity. Với bulk UPDATE/DELETE tương tự, persistence context có thể giữ entity stale, và `@Version` không tự xử lý như dirty checking-managed update. Cần có transaction, khóa ngoại, auditing và cache synchronization thích hợp.
+Bulk Criteria INSERT is not a loop of `entityManager.persist`; it does not execute per-entity lifecycle callbacks or cascades. Just like bulk UPDATE/DELETE, the persistence context can retain stale entities, and `@Version` is not handled like dirty-checked managed updates. Ensure proper transactions, foreign keys, auditing, and cache synchronization.
 
-## 18. Mốc 7.0: set-returning functions
+## 18. 7.0 Milestone: Set-Returning Functions
 
-Hibernate 7.0 trở đi có những helper tạo function trả **nhiều hàng** như `setReturningFunction`, `generateSeries`, `unnestArray` và `unnestCollection`, theo Javadocs của những overload tương ứng.
+Hibernate 7.0 onward provides helpers creating functions that return **multiple rows**, such as `setReturningFunction`, `generateSeries`, `unnestArray`, and `unnestCollection`, per the Javadocs of those overloads.
 
-Ví dụ SQL:
+SQL example:
 
 ```sql
 SELECT x
 FROM generate_series(1, 10) AS x;
 ```
 
-Điểm vào API Hibernate 7.x:
+Hibernate 7.x API entry point:
 
 ```java
-// Chỉ khi version hiện tại có method:
+// Only on versions that provide this method:
 var series = cb.generateSeries(1, 10);
 
-// Dùng JpaSelectCriteria / JpaFrom.from hoặc join
-// tương ứng để xây dựng một SELECT hoàn chỉnh.
+// Use JpaSelectCriteria / JpaFrom.from or join
+// accordingly to construct a complete SELECT.
 ```
 
-Đây là ví dụ **khởi tạo expression**, không phải query thực thi hoàn chỉnh. Một DBMS có thể không hỗ trợ `generate_series` hoặc cần dialect translation. Không copy helper này vào Hibernate 6.6 và kỳ vọng compile được.
+This only shows **creating the expression**, not a complete executable query. A DBMS might not support `generate_series` or might need dialect translation. Do not copy this helper into Hibernate 6.6 expecting it to compile.
 
-## 19. Ma trận phiên bản
+## 19. Version Matrix
 
-| Mốc Hibernate | Khả năng tiêu biểu |
+| Hibernate Milestone | Notable Capabilities |
 |---|---|
-| 5.x | JPA Criteria và các API Hibernate cũ; không giả định package/signature của 6.x |
-| **6.0** | `HibernateCriteriaBuilder` có từ 6.0 |
-| **6.3** | `createQuery(String, Class)` để parse HQL SELECT sang Criteria; `CriteriaDefinition` |
+| 5.x | JPA Criteria and legacy Hibernate APIs; do not assume 6.x packages/signatures |
+| **6.0** | `HibernateCriteriaBuilder` available from 6.0 |
+| **6.3** | `createQuery(String, Class)` to parse HQL SELECT into Criteria; `CriteriaDefinition` |
 | **6.4** | `JpaCriteriaQuery.createCountQuery()` |
-| **6.5/6.6** | Các API window, CTE, aggregate, set operations được tài liệu hóa; cần kiểm tra từng overload |
-| **7.0+** | Một số set-returning function helpers, như `generateSeries`, có mốc từ 7.0 |
+| **6.5/6.6** | Window, CTE, aggregate, and set-operation APIs documented; verify individual overloads |
+| **7.0+** | Set-returning function helpers, such as `generateSeries`, starting in 7.0 |
 
-**Đây là các mốc nổi bật, không phải danh sách tất cả tính năng theo release.** Một chức năng HQL/SQL có thể tồn tại trước khi một helper Criteria tương ứng được thêm vào.
+**These are major milestones, not an exhaustive list of every release feature.** An HQL/SQL feature may exist before a corresponding Criteria helper is added.
 
-Khi nâng cấp, phải xem cả **Hibernate ORM**, **Jakarta Persistence**, **JDK**, **Spring Boot/Spring Data nếu có**, **DBMS/Dialect**. API Java biên dịch thành công vẫn có thể phát SQL không được hệ quản trị cũ hỗ trợ.
+When upgrading, evaluate **Hibernate ORM**, **Jakarta Persistence**, **JDK**, **Spring Boot/Spring Data if used**, and **DBMS/Dialect** together. A Java API that compiles can still emit SQL unsupported by an older database engine.
 
-## 20. @Incubating và chi phí bảo trì
+## 20. `@Incubating` and Maintenance Cost
 
-Nhiều Hibernate extension được gắn `@Incubating` trong Javadocs. Nó báo hiệu API có thể thay đổi, không phải cam kết chức năng sẽ bị xóa.
+Many Hibernate extensions are annotated with `@Incubating` in Javadocs. This signals the API may evolve, not a promise that the feature will be removed.
 
-Thực hành hợp lý:
+Good practices:
 
-- Ghi phiên bản Hibernate tối thiểu cho mỗi feature.
-- Giới hạn extension trong repository/adapter thay vì đưa kiểu Hibernate ra public application API.
-- Tránh gọi các lớp `internal` hoặc SPI khi public API có giải pháp.
-- Dựng Criteria mới cho từng request nếu query cần mutate.
-- Viết integration tests cho những method và SQL phụ thuộc DBMS.
-- Xem migration guides khi nâng minor/major, nhất là những API incubating.
+- Document the minimum Hibernate version for each extension used.
+- Confine extensions inside repositories/adapters instead of leaking Hibernate types into public application APIs.
+- Avoid calling `internal` or SPI classes when public APIs have solutions.
+- Build a fresh Criteria query per request if the query mutates.
+- Write integration tests for DBMS-dependent methods and SQL.
+- Review migration guides when upgrading minor/major versions, especially for incubating APIs.
 
-Ví dụ interface nghiệp vụ không lộ Hibernate types:
+Example business interface hiding Hibernate types:
 
 ```java
 public interface OrderSearchRepository {
@@ -729,73 +729,73 @@ public interface OrderSearchRepository {
 }
 ```
 
-Implementation bên trong có thể dùng HibernateCriteriaBuilder; service vẫn chỉ nhìn thấy DTO và contract nghiệp vụ.
+The internal implementation can use `HibernateCriteriaBuilder`, while services only see DTOs and business contracts.
 
-## 21. Lỗi phổ biến và cách xử lý
+## 21. Common Errors and How to Handle Them
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| `createWindow()` không được nhận diện | Biến có kiểu CriteriaBuilder chuẩn hoặc version thiếu method | Dùng HibernateCriteriaBuilder đúng version |
-| `createQuery(String, Class)` không biên dịch | Hibernate trước 6.3 | Dựng Criteria chuẩn, giữ HQL, hoặc nâng version |
-| `createCountQuery()` không biên dịch | JpaCriteriaQuery trước 6.4 | Viết count query riêng |
-| `generateSeries()` không biên dịch | Hibernate 6.x chưa có helper 7.0 | Dùng phương án SQL/HQL khác hoặc nâng có kiểm soát |
-| Function có trong Criteria nhưng SQL lỗi | Dialect/DBMS chưa hỗ trợ | Kiểm tra DB version, function registration và SQL |
-| Count sai khi JOIN collection | Một root tạo nhiều SQL rows | COUNT DISTINCT root ID/EXISTS/query đếm riêng |
-| Phân trang sai với collection fetch | JOIN nhân SQL rows | Page root IDs trước rồi fetch graph |
-| Query SQL template có rủi ro injection | Pattern ghép từ untrusted input | Pattern cố định, bind parameters, allowlist identifiers |
-| Query cùng object bị sửa từ nhiều threads | Shared mutable Criteria tree | Dựng query riêng hoặc immutable template |
-| H2 test đúng, production lỗi | SQL/dialect/locking khác DBMS | Integration test trên DBMS đích |
+| `createWindow()` not recognized | Variable typed as standard `CriteriaBuilder` or version lacks method | Use `HibernateCriteriaBuilder` on a compatible version |
+| `createQuery(String, Class)` fails to compile | Hibernate earlier than 6.3 | Build standard Criteria, keep HQL, or upgrade |
+| `createCountQuery()` fails to compile | `JpaCriteriaQuery` earlier than 6.4 | Write a separate count query |
+| `generateSeries()` fails to compile | Hibernate 6.x lacks 7.0 helpers | Use another SQL/HQL approach or upgrade intentionally |
+| Function exists in Criteria yet SQL errors | Dialect/DBMS does not support it | Check DB version, function registration, and SQL |
+| Count wrong with collection JOIN | One root produces multiple SQL rows | `COUNT DISTINCT` root ID / EXISTS / separate count query |
+| Pagination wrong with collection fetch | JOIN multiplies SQL rows | Page root IDs first then fetch graph |
+| SQL template query has injection risk | Pattern built from untrusted input | Fixed pattern, bound parameters, allowlisted identifiers |
+| Same query object modified across threads | Shared mutable Criteria tree | Build separate queries or immutable templates |
+| Passes on H2, fails in production | SQL/dialect/locking differs by DBMS | Integration test on target DBMS |
 
-Không dùng `distinct` như một miếng vá cho mọi truy vấn có JOIN collection; SQL DISTINCT không giải quyết triệt để row multiplication, cardinality của pagination hoặc multiple-bag fetching.
+Never use `distinct` as a blanket patch for every collection-JOIN query; SQL DISTINCT does not fix row multiplication, pagination cardinality, or multiple-bag fetching.
 
-## 22. Kiểm thử và quan sát SQL
+## 22. Testing and Inspecting SQL
 
-Trong Spring Boot với Hibernate 6:
+In Spring Boot with Hibernate 6:
 
 ```properties
 logging.level.org.hibernate.SQL=DEBUG
 spring.jpa.properties.hibernate.generate_statistics=true
 ```
 
-Nếu cần bind tracing:
+If bind tracing is needed:
 
 ```properties
 logging.level.org.hibernate.orm.jdbc.bind=TRACE
 ```
 
-TRACE có thể lộ dữ liệu cá nhân hoặc secrets, chỉ bật có kiểm soát.
+TRACE can expose personal data or secrets; enable only under strict control.
 
-Các integration tests quan trọng:
+Essential integration tests:
 
-1. **Dynamic filters:** thử không filter, nhiều filter, null, khoảng thời gian rỗng và điều kiện OR/AND.
-2. **Window:** thử nhiều customers, timestamp bằng nhau, kiểm tra thứ tự partition và tie-breaker.
-3. **Count:** thử JOIN one-to-many và DISTINCT; so với số root IDs thực.
-4. **CTE/recursive CTE:** thử cây nhiều tầng, cycle/depth limit và DBMS hỗ trợ.
-5. **Set operations:** kiểm tra UNION vs UNION ALL khi có giá trị trùng.
-6. **Native SQL function:** kiểm tra function đã tồn tại trên DB và xử lý null/type đúng.
-7. **Version upgrade:** chạy lại các query dùng `@Incubating`, xem SQL khác trước không.
+1. **Dynamic filters:** test no filters, multiple filters, nulls, empty intervals, and OR/AND conditions.
+2. **Windows:** test multiple customers, tied timestamps, verify partition ordering and tie-breakers.
+3. **Counts:** test one-to-many JOINs and DISTINCT; verify against actual root ID counts.
+4. **CTEs/recursive CTEs:** test multi-level trees, cycle/depth limits, and DBMS support.
+5. **Set operations:** test UNION vs. UNION ALL with duplicate values.
+6. **Native SQL functions:** verify the function exists in the DB and handles nulls/types properly.
+7. **Version upgrades:** re-run queries using `@Incubating` APIs and check whether generated SQL changed.
 
-Đo cả số query, số hàng JDBC trả về, execution plan, memory và hydration cost. Một Criteria tree nhìn gọn không đồng nghĩa SQL sinh ra tối ưu.
+Measure query counts, JDBC rows returned, execution plans, memory, and hydration cost. A concise Criteria tree does not automatically mean optimal SQL.
 
-## 23. Kết luận
+## 23. Conclusion
 
-**HibernateCriteriaBuilder là phần mở rộng của JPA CriteriaBuilder**, phù hợp khi truy vấn động cần các tính năng HQL nâng cao mà API chuẩn của phiên bản đang dùng chưa diễn đạt tốt.
+**`HibernateCriteriaBuilder` extends JPA `CriteriaBuilder`**, fitting well when dynamic queries need advanced HQL features that your current standard JPA API cannot express cleanly.
 
-- Với tìm kiếm thông thường, ưu tiên `CriteriaBuilder` chuẩn: filter, join, exists, group by và projection.
-- Với yêu cầu nâng cao, cân nhắc Hibernate extension: window, aggregate filter, CTE, set operations, Criteria INSERT và SQL expression templates.
-- Với từng extension, đối chiếu **đúng method signature và mốc phiên bản**: 6.3 cho HQL-to-Criteria, 6.4 cho `createCountQuery()`, 7.0 cho một số set-returning functions.
-- Phân biệt compile-time API compatibility với SQL dialect/database capability.
-- Đưa vendor-specific code vào adapter, bind input an toàn và kiểm thử trên hệ quản trị thực.
+- For standard searches, prefer standard `CriteriaBuilder`: filters, joins, exists, group by, and projections.
+- For advanced requirements, consider Hibernate extensions: windows, filtered aggregates, CTEs, set operations, Criteria INSERT, and SQL expression templates.
+- For each extension, verify the **exact method signature and version milestone**: 6.3 for HQL-to-Criteria, 6.4 for `createCountQuery()`, 7.0 for certain set-returning functions.
+- Separate compile-time API compatibility from SQL dialect/database capabilities.
+- Isolate vendor-specific code inside adapters, bind inputs safely, and test on the real DBMS.
 
-### Tài liệu tham khảo theo phiên bản
+### Version-Specific References
 
-- [Jakarta Persistence Specification](https://jakarta.ee/specifications/persistence/) — Criteria chuẩn.
-- [HibernateCriteriaBuilder 6.0](https://docs.hibernate.org/orm/6.0/javadocs/org/hibernate/query/criteria/HibernateCriteriaBuilder.html) — API mở rộng ban đầu.
-- [HibernateCriteriaBuilder 6.6](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/query/criteria/HibernateCriteriaBuilder.html) — các method trong dòng 6.x.
-- [JpaCriteriaQuery 6.6](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/query/criteria/JpaCriteriaQuery.html) — `createCountQuery` và CTE query extensions.
-- [CriteriaDefinition 6.6](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/query/criteria/CriteriaDefinition.html) — mốc 6.3.
-- [HibernateCriteriaBuilder 7.1](https://docs.hibernate.org/orm/7.1/javadocs/org/hibernate/query/criteria/HibernateCriteriaBuilder.html) — set-returning functions từ 7.0.
-- [Hibernate HQL Reference 6.6](https://docs.hibernate.org/orm/6.6/querylanguage/html_single/) — window, CTE, set operators, functions.
-- [Hibernate User Guide 6.6](https://docs.hibernate.org/orm/6.6/userguide/html_single/) — Criteria, mapping, SQL và performance.
+- [Jakarta Persistence Specification](https://jakarta.ee/specifications/persistence/) — standard Criteria.
+- [HibernateCriteriaBuilder 6.0](https://docs.hibernate.org/orm/6.0/javadocs/org/hibernate/query/criteria/HibernateCriteriaBuilder.html) — initial extended API.
+- [HibernateCriteriaBuilder 6.6](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/query/criteria/HibernateCriteriaBuilder.html) — methods in the 6.x line.
+- [JpaCriteriaQuery 6.6](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/query/criteria/JpaCriteriaQuery.html) — `createCountQuery` and CTE query extensions.
+- [CriteriaDefinition 6.6](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/query/criteria/CriteriaDefinition.html) — 6.3 milestone.
+- [HibernateCriteriaBuilder 7.1](https://docs.hibernate.org/orm/7.1/javadocs/org/hibernate/query/criteria/HibernateCriteriaBuilder.html) — set-returning functions from 7.0.
+- [Hibernate HQL Reference 6.6](https://docs.hibernate.org/orm/6.6/querylanguage/html_single/) — windows, CTEs, set operators, functions.
+- [Hibernate User Guide 6.6](https://docs.hibernate.org/orm/6.6/userguide/html_single/) — Criteria, mappings, SQL, and performance.
 
-Đừng dùng Javadocs `/current/` làm bằng chứng rằng một method đã có ở Hibernate bản cũ; hãy đọc tài liệu đúng artifact version đang triển khai.
+Never cite `/current/` Javadocs as proof that a method exists in an older Hibernate release; always read docs for the exact artifact version deployed.

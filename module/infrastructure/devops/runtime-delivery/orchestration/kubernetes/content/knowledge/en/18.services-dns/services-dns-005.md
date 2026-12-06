@@ -1,36 +1,36 @@
-# Service NodePort và phạm vi truy cập qua node
+# NodePort Services and Node-Based Access Scope
 
-Một API chạy dưới Deployment có ba Pod trong Kubernetes. Các Pod có IP riêng, có thể được tạo lại ở node khác và thay đổi IP sau mỗi đợt rollout. Nếu client phải nhớ từng Pod IP, việc triển khai và thay Pod sẽ làm đứt kết nối. **Service** cung cấp một điểm truy cập logic ổn định tới các Pod phù hợp. Trong những kiểu Service, **NodePort** bổ sung khả năng gửi lưu lượng tới một **cổng trên địa chỉ IP của node**, rồi chuyển tiếp tới Pod backend.
+An API runs under a Deployment with three Pods in Kubernetes. Each Pod has its own IP, can be recreated on a different node, and changes IP after each rollout. If clients had to track individual Pod IPs, deployments and Pod replacements would break connections. A **Service** provides a stable logical access point to eligible Pods. Among Service types, **NodePort** adds the ability to send traffic to a **port on a node's IP address**, forwarding onward to backend Pods.
 
-Ví dụ, client có đường mạng tới một worker node có thể thử gọi **http://NODE_IP:31234**. Tuy nhiên, **NodePort không tự biến một IP node thành địa chỉ Internet công khai**. Việc truy cập được hay không phụ thuộc routing, firewall, security group, node addresses, cơ chế Service proxy và các Pod backend sẵn sàng. Cũng không có nghĩa node nhận request bắt buộc đang chạy Pod backend.
+For example, a client with a network path to a worker node can call **http://NODE_IP:31234**. However, **NodePort does not turn a node IP into a public Internet address**. Reachability depends on routing, firewalls, security groups, node addresses, the Service proxy mechanism, and Ready backend Pods. Nor does it mean the node receiving the request must be running a backend Pod locally.
 
-Bài thuộc chương **Service và DNS** của module **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**. Nội dung gắn cơ chế điều phối Pod, Deployment, Service, networking, lưu trữ, scheduling, RBAC và autoscaling với triển khai, giám sát và xử lý sự cố an toàn theo nguyên tắc **trạng thái mong muốn**.
+This lesson belongs to the **Services and DNS** chapter of the **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES** module. It connects Pod, Deployment, Service, networking, storage, scheduling, RBAC, and autoscaling orchestration with safe deployment, monitoring, and troubleshooting under the **desired state** principle.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích Service **type: NodePort**, mối quan hệ giữa ClusterIP, Node IP, nodePort và Pod endpoint.
-- Phân biệt **port**, **targetPort**, **nodePort**, **containerPort** và **hostPort**; tránh gọi nhầm địa chỉ hoặc cổng.
-- Mô tả đường đi client → Node IP:NodePort → Service proxy/dataplane → EndpointSlice → Pod.
-- Hiểu vì sao **một NodePort có thể được truy cập trên nhiều node phù hợp**, kể cả node không chạy Pod backend cục bộ khi dùng chính sách Cluster.
-- So sánh **externalTrafficPolicy: Cluster** và **Local**, tác động tới node có/không có endpoint local và việc bảo toàn client source IP.
-- Phân biệt **DNS tên Service bên trong cluster** với việc truy cập NodePort từ mạng ngoài; hiểu các điều kiện routing, NAT, firewall và CNI.
-- Kiểm tra **Service selector**, Pod labels, readiness và EndpointSlice trước khi kết luận networking hỏng.
-- Nhận biết điểm khác nhau giữa **NodePort**, **ClusterIP**, **LoadBalancer**, **Ingress** và **Gateway API**.
-- Thực hành tạo Deployment, Service NodePort, khám phá cổng được cấp, thử DNS/ClusterIP và kết nối qua node trong môi trường an toàn.
-- Chẩn đoán lỗi connection timeout, connection refused, không có backend, sai cổng, nguồn IP thay đổi và sự cố khi node/Pod bị thay thế.
-- Áp dụng nguyên tắc bảo mật và vận hành: kiểm soát mạng truy cập, TLS/authentication, RBAC, resource requests, rolling update và giám sát.
+- Explain a **type: NodePort** Service and the relationship among ClusterIP, Node IP, `nodePort`, and Pod endpoints.
+- Distinguish **port**, **targetPort**, **nodePort**, **containerPort**, and **hostPort**, avoiding calling the wrong address or port.
+- Describe the path client → Node IP:NodePort → Service proxy/dataplane → EndpointSlice → Pod.
+- Understand why **a NodePort can be reached on multiple eligible nodes**, including nodes not running a local backend Pod when using `Cluster` policy.
+- Compare **externalTrafficPolicy: Cluster** vs. **Local**, their impact on nodes with/without local endpoints, and client source IP preservation.
+- Distinguish **in-cluster Service DNS** from accessing a NodePort from an external network; understand routing, NAT, firewall, and CNI requirements.
+- Verify **Service selector**, Pod labels, readiness, and EndpointSlices before concluding networking is broken.
+- Identify differences among **NodePort**, **ClusterIP**, **LoadBalancer**, **Ingress**, and **Gateway API**.
+- Practice creating a Deployment and NodePort Service, inspecting the allocated port, and testing DNS/ClusterIP and node connectivity in a safe environment.
+- Diagnose connection timeouts, connection refused, missing backends, wrong ports, changed source IPs, and failures when nodes or Pods are replaced.
+- Apply security and operational principles: network access control, TLS/authentication, RBAC, resource requests, rolling updates, and monitoring.
 
-## 2. Service NodePort thực sự là gì?
+## 2. What Is a NodePort Service Really?
 
-Một **Service type NodePort** có Service IP trong cluster tương tự ClusterIP và thêm **một cổng ở phạm vi node** cho mỗi Service port được yêu cầu.
+A **NodePort Service** has an in-cluster Service IP like ClusterIP and adds **a node-level port** for each requested Service port.
 
 ~~~mermaid
 flowchart LR
-    C["Client có đường mạng tới node"] --> NP["Node IP : NodePort"]
+    C["Client with network path to node"] --> NP["Node IP : NodePort"]
     NP --> S["Service routing / dataplane"]
-    S --> ES["Ready endpoints từ EndpointSlice"]
+    S --> ES["Ready endpoints from EndpointSlice"]
     ES --> P1["Pod api-a : 8080"]
     ES --> P2["Pod api-b : 8080"]
     ES --> P3["Pod api-c : 8080"]
@@ -38,29 +38,29 @@ flowchart LR
     CIP --> S
 ~~~
 
-Sơ đồ thể hiện **hai cách truy cập cùng một Service**:
+The diagram illustrates **two ways to access the same Service**:
 
-- **Bên trong cluster:** client có thể gọi **ClusterIP:port** hoặc tên DNS Service, ví dụ **api.demo.svc.cluster.local:80**.
-- **Qua địa chỉ node:** client có đường mạng phù hợp có thể gọi **NodeIP:nodePort**, ví dụ **192.0.2.10:31234**. Địa chỉ 192.0.2.10 ở đây chỉ là IP tài liệu để minh họa, không phải node IP thực.
+- **Inside the cluster:** clients can call **ClusterIP:port** or the Service DNS name, e.g., **api.demo.svc.cluster.local:80**.
+- **Via a node address:** clients with an appropriate network path can call **NodeIP:nodePort**, e.g., **192.0.2.10:31234**. The address 192.0.2.10 here is a documentation IP for illustration, not a real node IP.
 
-Kubernetes định nghĩa Service và endpoints ở control plane; dataplane có thể được thực hiện bởi **kube-proxy** qua iptables/IPVS/nftables theo môi trường, hoặc **cơ chế thay thế** như eBPF của một số CNI. Vì thế không nên kết luận NodePort không hoạt động chỉ vì lệnh **ss -lnt** không cho thấy một ứng dụng đang LISTEN trên nodePort.
+Kubernetes defines Services and endpoints in the control plane; the dataplane may be implemented by **kube-proxy** via iptables/IPVS/nftables depending on the environment, or by an **alternative mechanism** such as a CNI's eBPF dataplane. Therefore, do not conclude NodePort is broken just because **ss -lnt** does not show a process in LISTEN state on `nodePort`.
 
-### 2.1. NodePort không tạo Pod, không tạo một load balancer công khai
+### 2.1. NodePort Does Not Create Pods or a Public Load Balancer
 
-| Thành phần | Vai trò | Điều không tự làm |
+| Component | Role | What It Does Not Do Automatically |
 | --- | --- | --- |
-| Deployment | Duy trì Pod replicas | Không tự tạo địa chỉ truy cập bên ngoài |
-| Pod | Chạy container, có địa chỉ mạng của Pod | Không có IP/port ổn định qua mọi lần thay thế |
-| Service NodePort | Cung cấp ClusterIP và nodePort để định tuyến tới endpoints | Không tự cấp public IP, DNS công khai hoặc TLS |
-| EndpointSlice | Chứa các endpoints và trạng thái liên quan của Service | Không tạo routing từ Internet đến node |
-| Node/CNI/dataplane | Cung cấp đường mạng và thực thi forwarding phù hợp | Không đảm bảo firewall bên ngoài mở |
-| LoadBalancer/Ingress/Gateway | Có thể cung cấp entrypoint/routing lớp cao hơn tùy triển khai | Không thay kiểm soát bảo mật hoặc tính sẵn sàng backend |
+| Deployment | Maintains Pod replicas | Does not create external access addresses |
+| Pod | Runs containers with Pod network address | Does not have a stable IP/port across replacements |
+| NodePort Service | Provides ClusterIP and `nodePort` to route to endpoints | Does not allocate public IPs, public DNS, or TLS |
+| EndpointSlice | Holds endpoints and related status for the Service | Does not create Internet routing to nodes |
+| Node/CNI/dataplane | Provides network path and executes forwarding | Does not ensure external firewalls are open |
+| LoadBalancer/Ingress/Gateway | May provide higher-level entrypoint/routing per implementation | Does not replace security controls or backend availability |
 
-**NodePort là một thành phần kết nối**, không phải toàn bộ giải pháp phơi dịch vụ ra Internet an toàn.
+**NodePort is a connectivity building block**, not a complete solution for safely exposing services to the Internet.
 
-## 3. Bốn loại cổng rất dễ nhầm
+## 3. Four Easily Confused Port Types
 
-Một manifest tối thiểu:
+A minimal manifest:
 
 ~~~yaml
 apiVersion: v1
@@ -80,45 +80,45 @@ spec:
       nodePort: 31234
 ~~~
 
-Giả sử Pod ứng dụng lắng nghe trên TCP 8080.
+Assume the application Pod listens on TCP 8080.
 
-| Trường | Trong ví dụ | Được sử dụng ở đâu? |
+| Field | In Example | Where Is It Used? |
 | --- | --- | --- |
-| **Service.spec.ports[].port** | **80** | ClusterIP và DNS Service, ví dụ api-nodeport.demo.svc:80 |
-| **Service.spec.ports[].targetPort** | **8080** | Cổng của Pod backend mà dataplane chuyển tới |
-| **Service.spec.ports[].nodePort** | **31234** | Cổng được dùng cùng **địa chỉ node** trong đường truy cập NodePort |
-| **Pod.containerPort** | Thường khai báo **8080** | Metadata mô tả cổng container; có thể dùng tên để tham chiếu |
-| **Pod.hostPort** | Không cấu hình trong ví dụ | Cổng host được gắn cho Pod khi dùng hostPort; không phải NodePort |
+| **Service.spec.ports[].port** | **80** | ClusterIP and Service DNS, e.g., `api-nodeport.demo.svc:80` |
+| **Service.spec.ports[].targetPort** | **8080** | Port on the backend Pod that the dataplane forwards to |
+| **Service.spec.ports[].nodePort** | **31234** | Port used with a **node address** on the NodePort access path |
+| **Pod.containerPort** | Usually declared **8080** | Metadata describing container port; can be named for reference |
+| **Pod.hostPort** | Not configured in example | Host port bound for a Pod when using `hostPort`; not NodePort |
 
-Đường đi:
+Traffic paths:
 
 ~~~text
-Client ngoài cluster (đã có đường mạng):
+External client (with network path):
   http://NODE_IP:31234
 
 NodePort forwarding -> Service backend:
   PodIP:8080
 
-Client trong cluster qua Service DNS:
+In-cluster client via Service DNS:
   http://api-nodeport.demo.svc.cluster.local:80
   -> PodIP:8080
 ~~~
 
-**NodePort 31234 không phải cổng ứng dụng bắt buộc phải listen trên host process.** Container vẫn chỉ cần listen trên Pod IP/port **8080**, và Service dataplane chịu trách nhiệm chuyển tiếp.
+**NodePort 31234 is not a port the application must listen on in the host process.** The container still only needs to listen on Pod IP/port **8080**, and the Service dataplane handles forwarding.
 
-### 3.1. targetPort dùng tên của container port
+### 3.1. targetPort Using a Container Port Name
 
-Đây là cách phổ biến khi Pod khai báo cổng có tên:
+This is common when Pods declare named ports:
 
 ~~~yaml
-# Trong Deployment.spec.template.spec.containers[]
+# In Deployment.spec.template.spec.containers[]
 ports:
   - name: http
     containerPort: 8080
 ~~~
 
 ~~~yaml
-# Trong Service.spec.ports[]
+# In Service.spec.ports[]
 ports:
   - name: http
     protocol: TCP
@@ -126,29 +126,29 @@ ports:
     targetPort: http
 ~~~
 
-Khi **targetPort: http**, Kubernetes giải quyết tới cổng container mang tên **http** của các Pod được chọn. Tên cổng giúp thay đổi cổng thực tế giữa các phiên bản container mà giữ cách tham chiếu logic; phải kiểm tra các Pod thật có tên cổng hợp lệ và đúng protocol.
+With **targetPort: http**, Kubernetes resolves to the container port named **http** on selected Pods. Port names allow changing the underlying port across container versions while preserving a logical reference; ensure real Pods declare valid port names and matching protocols.
 
-**containerPort không tự mở firewall hoặc tạo Service.** Nó là một khai báo trên container. Ứng dụng phải thực sự lắng nghe cổng tương ứng; nếu không, request tới PodIP:targetPort có thể thất bại dù EndpointSlice vẫn có endpoint.
+**containerPort does not open firewalls or create a Service.** It is a declaration on the container. The app must actually listen on that port; otherwise requests to `PodIP:targetPort` fail even when EndpointSlice lists endpoints.
 
-### 3.2. hostPort khác NodePort
+### 3.2. hostPort Differs from NodePort
 
-**hostPort** gắn một cổng trên node với một Pod cụ thể và có thể ảnh hưởng khả năng xếp nhiều Pod cùng cổng lên cùng node. **NodePort** được quản lý bởi Service và dataplane, thường có thể chuyển tới **nhiều Pods ở nhiều nodes**. Không dùng hostPort như phép thay thế trực tiếp cho NodePort khi cần Service load distribution và backend động.
+**hostPort** binds a port on a node to a specific Pod and can restrict scheduling multiple Pods using the same port on one node. **NodePort** is managed by the Service and dataplane, normally routing across **multiple Pods on multiple nodes**. Never treat `hostPort` as a direct replacement for NodePort when Service load distribution and dynamic backends are required.
 
-### 3.3. port và nodePort không mặc định bằng nhau
+### 3.3. port and nodePort Are Not Equal by Default
 
-Một lỗi thường gặp là gọi:
+A common mistake is calling:
 
 ~~~text
 http://NODE_IP:80
 ~~~
 
-khi Service có **port: 80** nhưng **nodePort: 31234**. Truy cập node qua NodePort phải dùng **31234**. Cổng 80 dùng với **ClusterIP/tên DNS Service**, trừ khi có một thành phần khác trên node hoặc bên ngoài map cổng 80 tới NodePort.
+when the Service has **port: 80** and **nodePort: 31234**. Reaching the node via NodePort requires **31234**. Port 80 is for **ClusterIP/Service DNS**, unless another component on the node or outside maps port 80 to the NodePort.
 
-## 4. NodePort được cấp phát thế nào?
+## 4. How Is a NodePort Allocated?
 
-Trong cấu hình Kubernetes thông dụng, dải NodePort mặc định là **30000–32767**. Dải thực tế do API server cấu hình bằng **--service-node-port-range**, nên **không được mặc định hóa bằng suy đoán trong mọi cluster**.
+In common Kubernetes configurations, the default NodePort range is **30000–32767**. The actual range is configured on the API server via **--service-node-port-range**, so **do not hardcode assumptions across all clusters**.
 
-### 4.1. Để Kubernetes tự chọn cổng
+### 4.1. Letting Kubernetes Pick the Port Automatically
 
 ~~~yaml
 apiVersion: v1
@@ -167,9 +167,9 @@ spec:
       protocol: TCP
 ~~~
 
-Khi không khai báo **nodePort**, Kubernetes phân bổ một cổng trong dải được cấu hình, rồi lưu cổng đó trong Service object.
+When **nodePort** is omitted, Kubernetes allocates a port from the configured range and stores it in the Service object.
 
-Kiểm tra:
+Inspect it:
 
 ~~~bash
 kubectl -n demo get service api-nodeport
@@ -178,9 +178,9 @@ kubectl -n demo get service api-nodeport \
   -o jsonpath='{.spec.ports[0].nodePort}{"\n"}'
 ~~~
 
-**Không dự đoán nodePort từ tên Service hoặc port 80.** Hãy đọc giá trị đã được API server gán.
+**Do not guess the `nodePort` from the Service name or port 80.** Always read back the value assigned by the API server.
 
-### 4.2. Tự chọn nodePort khi thật sự cần
+### 4.2. Manually Specifying nodePort Only When Needed
 
 ~~~yaml
 ports:
@@ -191,30 +191,30 @@ ports:
     nodePort: 31234
 ~~~
 
-Cổng thủ công phải thuộc dải được phép và không bị Service khác giữ trong phạm vi áp dụng của cụm/protocol. Nếu không hợp lệ hoặc xung đột, API server có thể từ chối request. Kubernetes có những cơ chế cấp phát ưu tiên các vùng trong dải theo phiên bản/cấu hình, nhưng **không nên dựa vào thuật toán chọn cổng tự động như một API ổn định**.
+A manual port must lie within the permitted range and not be claimed by another Service in the cluster/protocol scope. If invalid or conflicting, the API server rejects the request. Kubernetes uses internal allocation strategies by version/config, but **never rely on automatic port selection algorithms as a stable API**.
 
-**Khuyến nghị lab:** để API server cấp cổng tự động, đọc lại từ Service rồi mới thử kết nối. Với production, quản lý cổng theo nguồn cấu hình và quy trình thay đổi mạng.
+**Lab recommendation:** let the API server auto-allocate the port, read it back from the Service, and then test connectivity. In production, manage ports via configuration sources and network change processes.
 
-### 4.3. Nhiều ports và protocols
+### 4.3. Multiple Ports and Protocols
 
-Service có thể khai báo nhiều **spec.ports**. Mỗi Service port NodePort phù hợp có thể nhận **nodePort** riêng. Protocol cần khớp luồng sử dụng: **TCP**, **UDP** và trong những môi trường hỗ trợ **SCTP** có semantics khác nhau.
+A Service can declare multiple **spec.ports**. Each eligible NodePort entry can receive its own **nodePort**. Protocols must match traffic usage: **TCP**, **UDP**, and in supported environments **SCTP** each have distinct semantics.
 
-Ví dụ API dùng HTTP trên TCP; **curl HTTP/TCP không thể kiểm tra một Service UDP**. Tên cổng và protocol trong Service/Pod phải được đặt đúng, tránh trùng lặp và nhầm listener.
+For instance, an API uses HTTP over TCP; **HTTP/TCP curl cannot test a UDP Service**. Port names and protocols across Service and Pods must be accurate, avoiding collisions and listener mismatches.
 
-### 4.4. Đổi type hoặc sửa port có hệ quả
+### 4.4. Changing Type or Modifying Ports Has Consequences
 
-- Đổi Service **NodePort → ClusterIP** sẽ bỏ đường truy cập NodePort khi controller/dataplane hội tụ, có thể làm client bên ngoài mất kết nối.
-- Đổi **nodePort** có thể yêu cầu cập nhật ACL, monitoring, reverse proxy và client config bên ngoài.
-- Xóa/tạo lại Service thay vì cập nhật có thể làm cổng được cấp phát khác đi; đừng phụ thuộc tên Service để suy cổng không thay đổi.
-- Một **LoadBalancer** Service thường có thể sử dụng NodePort trong những cách triển khai, nhưng cơ chế cấp phát có cấu hình riêng như **allocateLoadBalancerNodePorts** và phụ thuộc triển khai load balancer. Không đồng nhất LoadBalancer với NodePort thuần.
+- Changing a Service from **NodePort → ClusterIP** removes the NodePort path as controller/dataplane converge, breaking external clients.
+- Changing **nodePort** may require updating ACLs, monitoring, reverse proxies, and external client configs.
+- Deleting and recreating a Service instead of updating it may allocate a different port; do not assume the port stays identical by Service name.
+- A **LoadBalancer** Service commonly uses NodePorts in standard implementations, yet has its own allocation controls like **allocateLoadBalancerNodePorts** depending on the LB implementation. Do not equate LoadBalancer with raw NodePort.
 
-## 5. Đường đi lưu lượng qua nhiều node
+## 5. Traffic Path Across Multiple Nodes
 
-Giả sử có ba worker nodes:
+Suppose there are three worker nodes:
 
 ~~~text
 worker-a: Node IP 10.0.10.11; Pod api-1 (Ready)
-worker-b: Node IP 10.0.10.12; không có Pod api
+worker-b: Node IP 10.0.10.12; no api Pods
 worker-c: Node IP 10.0.10.13; Pod api-2 (Ready)
 
 Service:
@@ -225,7 +225,7 @@ Service:
   externalTrafficPolicy: Cluster
 ~~~
 
-Khi dataplane được cấu hình bình thường và các node có đường mạng phù hợp, cả ba địa chỉ:
+With a normally configured dataplane and valid network paths to the nodes, all three addresses:
 
 ~~~text
 10.0.10.11:31234
@@ -233,43 +233,43 @@ Khi dataplane được cấu hình bình thường và các node có đường m
 10.0.10.13:31234
 ~~~
 
-đều có thể là điểm vào NodePort. Request tới **worker-b** có thể được proxy chuyển tới **api-1** trên worker-a hoặc **api-2** trên worker-c. **Node nhận kết nối không cần có Pod backend cục bộ khi externalTrafficPolicy=Cluster**.
+can act as NodePort entry points. Requests arriving at **worker-b** can be proxied to **api-1** on worker-a or **api-2** on worker-c. **The receiving node does not need a local backend Pod when externalTrafficPolicy=Cluster.**
 
 ~~~mermaid
 sequenceDiagram
-    participant C as Client trong mạng được phép
+    participant C as Client on permitted network
     participant N as worker-b / NodePort
     participant K as Service dataplane
     participant P as Pod api-2 / worker-c
-    C->>N: TCP tới 10.0.10.12:31234
-    N->>K: Xử lý rule NodePort
-    K->>P: Forward tới PodIP:8080
-    P-->>K: Response HTTP
-    K-->>C: Response qua đường mạng phù hợp
+    C->>N: TCP to 10.0.10.12:31234
+    N->>K: Process NodePort rule
+    K->>P: Forward to PodIP:8080
+    P-->>K: HTTP response
+    K-->>C: Response via network path
 ~~~
 
-Sơ đồ là mô hình logic. Cách NAT, chọn endpoint, xử lý session và đường về phụ thuộc Service implementation, topology và mạng.
+This diagram is a logical model. NAT behavior, endpoint selection, session handling, and return paths depend on the Service implementation, topology, and network.
 
-### 5.1. Không suy rằng mọi request sẽ luân phiên đều các Pod
+### 5.1. Do Not Assume Every Request Alternates Evenly Across Pods
 
-NodePort/Service thường phân phối kết nối qua các endpoints theo dataplane. **Không có bảo đảm HTTP requests luân phiên chính xác từng Pod**, đặc biệt khi ứng dụng dùng persistent TCP connections, keep-alive, HTTP/2 hoặc session affinity.
+NodePort/Services typically distribute connections across endpoints via the dataplane. **There is no guarantee that HTTP requests alternate strictly per Pod**, especially when apps use persistent TCP connections, keep-alive, HTTP/2, or session affinity.
 
-Nếu cùng một client gửi nhiều HTTP requests trên một kết nối lâu dài, chúng có thể đến cùng backend. Để kiểm chứng readiness hoặc sự phân bố traffic, quan sát metrics/logs và nhiều kết nối thực tế, không chỉ chạy curl hai lần rồi kết luận load balancing hỏng.
+If a single client sends multiple HTTP requests over one long-lived connection, they may hit the same backend. To verify readiness or traffic distribution, inspect metrics/logs and many real connections rather than running `curl` twice and concluding load balancing is broken.
 
-### 5.2. Không phải mọi node address đều có thể truy cập
+### 5.2. Not Every Node Address Is Reachable
 
-**NodePort được định nghĩa trên các địa chỉ node phù hợp với cấu hình Service proxy**, nhưng client vẫn cần có đường mạng đến địa chỉ đó. Node có thể có:
+**NodePort is programmed on node addresses matching Service proxy configuration**, yet clients still need network reachability to those addresses. Nodes may have:
 
-- InternalIP thuộc mạng VPC/private subnet.
-- ExternalIP hoặc NAT bên ngoài, nếu nền tảng cấp.
-- Nhiều network interfaces; proxy có thể bị giới hạn địa chỉ nhận NodePort.
-- Firewall/security group/network ACL chỉ cho phép một phần lưu lượng.
+- An InternalIP inside a VPC/private subnet.
+- An ExternalIP or external NAT, if provisioned by the platform.
+- Multiple network interfaces; the proxy may restrict which addresses serve NodePort.
+- Firewalls/security groups/network ACLs allowing only certain traffic.
 
-Nếu client ngoài Internet không route được tới **10.0.10.12**, NodePort không tự biến địa chỉ private này thành public endpoint.
+If Internet clients cannot route to **10.0.10.12**, NodePort will not automatically turn that private address into a public endpoint.
 
-## 6. Service selector, EndpointSlice và readiness
+## 6. Service Selector, EndpointSlice, and Readiness
 
-NodePort **không tự quyết định Pod backend bằng tên Deployment**. Với Service thông thường có selector, Service controller theo dõi các Pod khớp nhãn và quản lý EndpointSlices tương ứng.
+NodePort **does not determine backend Pods by Deployment name**. For normal selector-based Services, the Service controller watches label-matched Pods and manages EndpointSlices accordingly.
 
 ~~~yaml
 apiVersion: v1
@@ -302,15 +302,15 @@ spec:
           containerPort: 8080
 ~~~
 
-Phải kiểm tra:
+Always check:
 
-1. **Service.spec.selector** có khớp **Pod labels** trong cùng namespace không?
-2. Container có **listen thực tế** trên targetPort?
-3. Pod có **Ready** theo readinessProbe không?
-4. EndpointSlice có endpoint hợp lệ và port backend phù hợp?
-5. Pod được network policy/dataplane cho phép nhận lưu lượng?
+1. Does **Service.spec.selector** match **Pod labels** in the same namespace?
+2. Is the container **actually listening** on `targetPort`?
+3. Is the Pod **Ready** per its `readinessProbe`?
+4. Does EndpointSlice have valid endpoints and the expected backend port?
+5. Do NetworkPolicies/dataplane allow traffic to reach the Pod?
 
-### 6.1. Xem EndpointSlice
+### 6.1. Inspecting EndpointSlices
 
 ~~~bash
 kubectl -n demo get service api-nodeport -o wide
@@ -321,32 +321,32 @@ kubectl -n demo get endpointslices \
   -l 'kubernetes.io/service-name=api-nodeport' -o yaml
 ~~~
 
-Trong EndpointSlice, xem endpoint addresses, **conditions.ready**, các condition khác nếu có, **nodeName** và ports. Với Service có selector, EndpointSlices có thể được controller cập nhật khi Pod được tạo, sẵn sàng hoặc bị xóa.
+In EndpointSlices, inspect endpoint addresses, **conditions.ready**, any other conditions present, **nodeName**, and ports. For selector-based Services, EndpointSlices are updated by the controller as Pods are created, become Ready, or are deleted.
 
-**Một Pod Running không mặc định là endpoint Ready.** Nếu readinessProbe thất bại, backend đó có thể bị loại khỏi việc chọn endpoint phục vụ traffic thông thường dù Pod còn chạy.
+**A Running Pod is not automatically a Ready endpoint.** If `readinessProbe` fails, that backend is excluded from normal traffic endpoint selection even while the Pod keeps running.
 
-### 6.2. Không có Ready endpoints thì NodePort vẫn có thể tồn tại
+### 6.2. Without Ready Endpoints, a NodePort Can Still Exist
 
 ~~~text
-Service NodePort:
+NodePort Service:
   nodePort = 31234
   selector = app=api
   Ready endpoints = 0
 ~~~
 
-Service object có thể được tạo bình thường và nodePort đã cấp phát, nhưng **không có Pod Ready phù hợp để phục vụ**. Client có thể gặp timeout, reset, từ chối kết nối hoặc lỗi tương đương tùy dataplane; không phải cứ có nodePort là request có thể thành công.
+The Service object can be created normally with an allocated `nodePort`, yet **have zero Ready Pods to serve traffic**. Clients may see timeouts, resets, connection refused, or similar errors depending on the dataplane; having a `nodePort` alone does not guarantee requests will succeed.
 
-**publishNotReadyAddresses** có những mục đích đặc biệt, nhất là một số ứng dụng peer discovery. Không bật nó để che readiness lỗi của API thông thường.
+**publishNotReadyAddresses** serves specialized needs, primarily stateful peer discovery. Never enable it to mask failing readiness on regular APIs.
 
-### 6.3. Không nhầm selector với quyền truy cập
+### 6.3. Do Not Confuse Selectors with Access Permissions
 
-Selector chọn backend, **không phải ACL**. Service được chọn đúng Pod không có nghĩa bất kỳ client nào được phép gọi. Quyền truy cập phải được thực thi bằng routing/firewall, security group, NetworkPolicy (nếu CNI hỗ trợ), authentication, TLS và chính sách nền tảng phù hợp.
+Selectors pick backends—**they are not ACLs**. A Service selecting the right Pods does not mean every client is authorized to call it. Access must be enforced using routing/firewalls, security groups, NetworkPolicies (if CNI-supported), authentication, TLS, and platform policies.
 
-## 7. externalTrafficPolicy: Cluster và Local
+## 7. externalTrafficPolicy: Cluster and Local
 
-Một cấu hình quan trọng của Service NodePort là **spec.externalTrafficPolicy**. Nó điều khiển cách xử lý **traffic từ đường truy cập bên ngoài Service** trên node khi phân phối tới backend. Hai giá trị chính là **Cluster** và **Local**.
+A key setting on NodePort Services is **spec.externalTrafficPolicy**. It governs how **external entry traffic** arriving at a node is distributed to backends. The two primary values are **Cluster** and **Local**.
 
-### 7.1. Cluster — có thể đi tới endpoint trên node khác
+### 7.1. Cluster — Can Forward to Endpoints on Other Nodes
 
 ~~~yaml
 spec:
@@ -354,25 +354,25 @@ spec:
   externalTrafficPolicy: Cluster
 ~~~
 
-Đây thường là giá trị mặc định nếu không khai báo.
+This is normally the default when omitted.
 
-- Node nhận kết nối NodePort có thể chuyển tới **Ready endpoint trên bất kỳ node phù hợp nào trong cluster**.
-- Node **không chạy Pod backend** vẫn có thể phục vụ vai trò điểm vào, nếu NodePort dataplane và network path hoạt động.
-- Có thể phát sinh **đường đi cross-node**, thêm hop hoặc network overhead.
-- Đường lưu lượng có thể liên quan SNAT để đảm bảo response quay về đúng client. **IP mà ứng dụng nhìn thấy có thể không phải IP gốc của client**, tùy dataplane và đường mạng.
-- Việc nhiều node chấp nhận NodePort không đồng nghĩa các node đó có backend Ready tại chỗ.
+- A node receiving NodePort traffic can forward it to a **Ready endpoint on any eligible node in the cluster**.
+- Nodes **not running a backend Pod** can still act as entry points if the NodePort dataplane and network paths work.
+- Can introduce a **cross-node path**, adding a hop or network overhead.
+- The traffic path often involves SNAT so return packets route back properly. **The IP seen by the application may not be the original client IP**, depending on dataplane and path.
+- Multiple nodes accepting NodePort does not imply each of those nodes hosts a local Ready backend.
 
-Sơ đồ ví dụ:
+Example diagram:
 
 ~~~mermaid
 flowchart LR
     C["Client"] --> NB["Node B : 31234"]
     NB --> PR["NodePort / Service proxy"]
-    PR --> PA["Pod Ready trên Node A : 8080"]
-    PR --> PC["Pod Ready trên Node C : 8080"]
+    PR --> PA["Ready Pod on Node A : 8080"]
+    PR --> PC["Ready Pod on Node C : 8080"]
 ~~~
 
-### 7.2. Local — chỉ sử dụng backend cục bộ cho traffic ngoài
+### 7.2. Local — Uses Only Local Backends for External Traffic
 
 ~~~yaml
 spec:
@@ -380,127 +380,127 @@ spec:
   externalTrafficPolicy: Local
 ~~~
 
-Với **Local**, node nhận lưu lượng NodePort chỉ chuyển tới các backend **Ready và được xem là local trên chính node đó** theo semantics của dataplane/controller.
+With **Local**, a node receiving NodePort traffic forwards only to backends that are **Ready and considered local on that exact node** per dataplane/controller semantics.
 
-- Nếu node có Pod backend local sẵn sàng, request có thể được chuyển tới Pod đó.
-- Nếu node **không có local endpoint phù hợp**, request NodePort thường không thể phục vụ tại node ấy, **không tự chuyển sang Pod ở node khác**.
-- Chính sách này giúp bảo toàn **địa chỉ nguồn client** trong các luồng mạng phù hợp, vì thường tránh SNAT cross-node do Service proxy.
-- **Local không thể khôi phục source IP đã bị proxy/NAT ở phía trước thay đổi.** Nếu upstream load balancer là proxy TCP/HTTP và tự NAT, ứng dụng vẫn có thể thấy IP của proxy.
-- Lưu lượng có thể **không đều giữa các Pod**: số lượng kết nối tới mỗi node do cách client/upstream chọn node quyết định, chứ không phải Service tự dàn đều mọi connection trên toàn cluster.
+- If the node has a Ready local backend Pod, requests can be forwarded to that Pod.
+- If the node **has no eligible local endpoints**, NodePort requests normally cannot be served at that node and **will not forward to Pods on other nodes**.
+- This policy helps preserve the **client source IP** in compatible network flows because cross-node Service proxy SNAT is typically avoided.
+- **Local cannot restore a source IP already rewritten by an upstream proxy/NAT.** If an upstream HTTP/TCP load balancer performs NAT, the app still sees the proxy's IP.
+- Traffic distribution can become **uneven across Pods**: connection counts per node depend on how clients or upstream LBs pick nodes rather than cluster-wide Service balancing.
 
 ~~~mermaid
 flowchart LR
     C["Client"] --> NA["Node A : 31234"]
     C --> NB["Node B : 31234"]
-    NA --> P["Pod api trên Node A"]
-    NB --> X["Không có Ready Pod local"]
-    X --> FAIL["Không có backend local để phục vụ"]
+    NA --> P["Pod api on Node A"]
+    NB --> X["No local Ready Pod"]
+    X --> FAIL["No local backend to serve traffic"]
 ~~~
 
-**Điểm dễ nhầm:** với **externalTrafficPolicy: Local**, node có thể vẫn hiển thị port/service configuration bình thường nhưng không có endpoint local; từ phía client, kết nối tới node đó có thể thất bại. Không kết luận toàn Service hỏng chỉ qua một node.
+**Common point of confusion:** with **externalTrafficPolicy: Local**, a node still displays normal Service/port configuration even with no local endpoints; from the client side, connections to that node fail. Never conclude the entire Service is broken based on one node.
 
-### 7.3. Bảng so sánh
+### 7.3. Comparison Table
 
-| Vấn đề | externalTrafficPolicy: Cluster | externalTrafficPolicy: Local |
+| Concern | externalTrafficPolicy: Cluster | externalTrafficPolicy: Local |
 | --- | --- | --- |
-| Node không có Pod backend local | Có thể forward tới Pod ở node khác | Không dùng backend ở node khác cho traffic ngoài |
-| Cross-node hop do Service proxy | Có thể có | Tránh forward cross-node theo policy này |
-| Client source IP tại Pod | Có thể bị thay qua SNAT/NAT | Có khả năng bảo toàn IP nguồn nếu upstream không NAT |
-| Cách phân phối khi upstream gọi nhiều nodes | Có thể tiếp tục chọn endpoints toàn cluster | Chỉ chọn local endpoints mỗi node |
-| Chạy sau khi Pod bị dời sang node khác | Nhiều node vẫn có thể vào Service | Node cũ không còn local endpoint sẽ không phục vụ |
-| Phù hợp | Điểm vào linh hoạt khi node nào cũng có thể nhận traffic | Yêu cầu client IP, locality hoặc kiểm soát đường đi |
-| Rủi ro | Cross-node cost, source IP mất | Một số nodes không có backend local, cần upstream chọn node đúng |
+| Node with no local backend Pod | Can forward to a Pod on another node | Does not use remote-node backends for external traffic |
+| Cross-node hop by Service proxy | Possible | Avoids cross-node forwarding under this policy |
+| Client source IP seen by Pod | May be rewritten via SNAT/NAT | Can preserve source IP if upstream does not NAT |
+| Distribution when upstream calls multiple nodes | Continues selecting endpoints cluster-wide | Selects only each node's local endpoints |
+| Behavior after Pod moves to another node | Multiple nodes can still reach the Service | Old node lacking local endpoints stops serving |
+| Best suited for | Flexible entry where any node can accept traffic | Client IP preservation, locality, or path control |
+| Risks | Cross-node overhead, source IP loss | Nodes without local backends fail; upstream must choose healthy nodes |
 
-### 7.4. healthCheckNodePort không phải sức khỏe tự động của NodePort thuần
+### 7.4. healthCheckNodePort Is Not Automatic Health Checking for Plain NodePort
 
-Với **Service type LoadBalancer** và **externalTrafficPolicy: Local**, Kubernetes có cơ chế **healthCheckNodePort** cho những triển khai load balancer phù hợp để nhận diện node có endpoint local. **Đừng giả định một Service type NodePort thuần tự sinh health check công khai để thiết bị bên ngoài biết node nào có Pod Ready.**
+For **LoadBalancer Services** with **externalTrafficPolicy: Local**, Kubernetes provides **healthCheckNodePort** for compatible LB implementations to detect nodes with local endpoints. **Do not assume a standalone NodePort Service automatically exposes a public health check so external devices know which nodes hold Ready Pods.**
 
-Nếu bạn dùng một reverse proxy hoặc load balancer tự quản để gửi traffic tới NodePort Local, hãy cấu hình **health checks, node selection và drain** cho phù hợp. Một node không có local endpoints cần được loại khỏi danh sách upstream phục vụ traffic, hoặc client phải lựa chọn node khác.
+If you place a self-managed reverse proxy or load balancer in front of a `Local` NodePort, configure **health checks, node selection, and draining** accordingly. Nodes without local endpoints must be removed from the upstream target list, or clients must pick another node.
 
-### 7.5. internalTrafficPolicy là câu chuyện khác
+### 7.5. internalTrafficPolicy Is a Separate Concern
 
-**spec.internalTrafficPolicy** điều khiển cách chọn backend khi client truy cập đường **Service nội bộ (ClusterIP)** trong những phiên bản hỗ trợ. Nó không phải tên khác của **externalTrafficPolicy**. Một Service có thể có chính sách nội bộ và bên ngoài khác nhau.
+**spec.internalTrafficPolicy** controls backend selection when clients call the **internal Service path (ClusterIP)** on supported Kubernetes versions. It is not another name for **externalTrafficPolicy**. A Service can set different internal and external policies.
 
-Không kết luận rằng đặt **internalTrafficPolicy: Local** sẽ sửa vấn đề NodePort từ một client ngoài cluster; cần đọc đúng lưu lượng đang đi theo đường nào.
+Never assume setting **internalTrafficPolicy: Local** fixes a NodePort issue for an external client; always verify which path the traffic actually takes.
 
-## 8. Phạm vi truy cập: Node IP, routing, NAT và firewall
+## 8. Access Scope: Node IP, Routing, NAT, and Firewalls
 
-NodePort thường được mô tả ngắn gọn là **NodeIP:NodePort**, nhưng client phải thực sự đến được Node IP đó.
+NodePort is commonly summarized as **NodeIP:NodePort**, yet clients must actually be able to reach that Node IP.
 
-### 8.1. InternalIP không mặc định là public IP
+### 8.1. InternalIP Is Not Public by Default
 
 ~~~text
-Cluster trong VPC:
+Cluster in a VPC:
   worker-a InternalIP: 10.10.1.21
   worker-b InternalIP: 10.10.2.32
   NodePort: 31234
 
-Client cùng VPC có routing và firewall cho phép:
-  10.10.1.21:31234 -> có thể kiểm tra
+Client in same VPC with routing and firewall allowed:
+  10.10.1.21:31234 -> testable
 
-Client ngoài Internet:
-  10.10.1.21:31234 -> private IP thường không route được công khai
+Client on Internet:
+  10.10.1.21:31234 -> private IP normally unroutable publicly
 ~~~
 
-Để client Internet tới được node, phải có kiến trúc mạng thích hợp: public IP, NAT/port forwarding, VPN/private connectivity hoặc load balancer được cấu hình cụ thể. **Kubernetes không tự cấp public endpoint chỉ vì Service type=NodePort**.
+For Internet clients to reach nodes, proper network architecture is required: public IPs, NAT/port forwarding, VPN/private connectivity, or a properly configured load balancer. **Kubernetes does not allocate a public endpoint just because Service type=NodePort.**
 
 ### 8.2. nodePortAddresses
 
-Ở những triển khai có kube-proxy, cấu hình **--nodeport-addresses** hoặc **nodePortAddresses** trong cấu hình kube-proxy có thể giới hạn **những địa chỉ node/CIDR** mà NodePort xử lý. Mặc định và cách áp dụng có thể khác theo cluster và dataplane.
+In kube-proxy setups, **`--nodeport-addresses`** or **`nodePortAddresses`** in kube-proxy configuration can restrict **which node addresses/CIDRs** handle NodePort traffic. Defaults and enforcement vary by cluster and dataplane.
 
-Ví dụ node có cả một interface private và một interface quản trị. Nền tảng có thể chỉ cho NodePort hoạt động trên dải private mà không nhận qua địa chỉ quản trị. Không suy từ output **kubectl get svc** rằng mọi interface của node đều có thể dùng NodePort.
+For example, a node may have both a private interface and a management interface. The platform may enable NodePort only on the private range and ignore management addresses. Never infer from **`kubectl get svc`** that every node interface accepts NodePort traffic.
 
-**Lưu ý:** đây là cấu hình hạ tầng cấp cluster. Bài lab không sửa kube-proxy hoặc cấu hình CNI, và không đề nghị thay những giá trị này trong production khi chưa đánh giá security và networking.
+**Note:** this is cluster-level infrastructure configuration. The lab does not alter kube-proxy or CNI settings and does not recommend changing these values in production without security and networking review.
 
-### 8.3. Các tầng thường cần cho phép
+### 8.3. Layers That Usually Need Permission
 
 ~~~mermaid
 flowchart TD
-    C["Client"] --> R["Route/VPN/LB/NAT tới Node IP"]
+    C["Client"] --> R["Route / VPN / LB / NAT to Node IP"]
     R --> F["Cloud security group / NACL / host firewall"]
     F --> NP["NodePort dataplane"]
-    NP --> N["Network policy / CNI / Pod network"]
+    NP --> N["NetworkPolicy / CNI / Pod network"]
     N --> P["Ready Pod : targetPort"]
-    P --> A["Ứng dụng listen đúng port"]
+    P --> A["App listening on right port"]
 ~~~
 
-Một TCP timeout có thể xảy ra ở bất kỳ tầng nào. Các trường hợp cần kiểm tra:
+A TCP timeout can happen at any layer. Check:
 
-- Địa chỉ client dùng là **Node InternalIP** không reachable từ nơi đang đứng.
-- Cloud security group/NACL hoặc host firewall chặn port/protocol.
-- NodePort bị giới hạn tới địa chỉ khác qua nodePortAddresses.
-- Cluster networking/CNI dataplane không hoạt động hoặc không route tới PodIP.
-- NetworkPolicy chặn traffic tới Pod (nếu CNI thực thi policy).
-- Service selector không có endpoints Ready.
-- Ứng dụng không listen đúng targetPort hoặc chỉ listen loopback trong container.
-- Node dùng **externalTrafficPolicy: Local** nhưng không có local backend.
+- The address used by the client is an unreachable **Node InternalIP**.
+- Cloud security group/NACL or host firewall blocks the port/protocol.
+- NodePort is restricted to other addresses via `nodePortAddresses`.
+- Cluster networking/CNI dataplane is broken or cannot route to PodIP.
+- NetworkPolicy blocks traffic to the Pod (when CNI enforces policies).
+- Service selector has zero Ready endpoints.
+- App is not listening on `targetPort` or binds only loopback inside the container.
+- Node uses **externalTrafficPolicy: Local** without a local backend.
 
-### 8.4. Source IP và NAT không đồng nhất giữa môi trường
+### 8.4. Source IP and NAT Vary Across Environments
 
-Ứng dụng có thể nhìn thấy client IP khác kỳ vọng vì:
+An application may see an unexpected client IP because:
 
-- Client đi qua reverse proxy/L7 LB ở phía trước.
-- NAT ở edge/VPC hoặc node.
-- Service proxy triển khai SNAT cho đường cross-node.
-- Kết nối đi qua tunnel/overlay hoặc cơ chế khác.
+- Clients pass through an upstream reverse proxy or L7 LB.
+- Edge/VPC or node NAT rewrites addresses.
+- Service proxy applies SNAT on cross-node paths.
+- Connections traverse a tunnel/overlay or another mechanism.
 
-**Không tin tưởng một HTTP header do client gửi để quyết định quyền truy cập** nếu proxy chưa thiết lập trust boundaries và ghi đè header đúng cách. Nếu ứng dụng cần client IP cho audit/rate limiting, cần kiểm chứng **source IP thật ở Pod** và cơ chế **X-Forwarded-For/Forwarded/PROXY protocol** (nếu dùng) phù hợp với hệ thống đứng trước.
+**Never trust a client-sent HTTP header for access control** unless proxies enforce trust boundaries and overwrite headers cleanly. If your app relies on client IPs for auditing or rate limiting, verify the **actual source IP at the Pod** and **X-Forwarded-For/Forwarded/PROXY protocol** handling (if used) with upstream systems.
 
-### 8.5. kind, minikube và môi trường local
+### 8.5. kind, minikube, and Local Environments
 
-Trong **kind**, nodes thường chạy trong containers của Docker; IP nội bộ của node container có thể không route trực tiếp từ host, tùy OS và network setup. Trong **minikube**, việc dùng **minikube service --url** hoặc một tunnel có thể tạo đường truy cập đặc thù cho môi trường dev.
+In **kind**, nodes run inside Docker containers; internal container node IPs may not be directly routable from your host depending on OS and network setup. In **minikube**, **`minikube service --url`** or a tunnel creates a dev-specific access path.
 
-Đừng coi lỗi không kết nối được **NodeIP:NodePort từ laptop** là bằng chứng NodePort hỏng nếu môi trường local không có route. Ngược lại, việc **kubectl port-forward** thành công chỉ chứng minh đường API/port-forward tới backend, **không kiểm thử đường NodePort qua IP node**.
+Never conclude NodePort is broken solely because **`NodeIP:NodePort` fails from your laptop** if your local environment lacks a route. Conversely, **`kubectl port-forward`** succeeding only proves the API/port-forward tunnel to the backend works—**it does not test the NodePort path through Node IPs**.
 
-## 9. NodePort và DNS Service
+## 9. NodePort and Service DNS
 
-Kubernetes thường triển khai DNS nội bộ qua CoreDNS hoặc một cơ chế DNS phù hợp. Với Service bình thường có ClusterIP, tên DNS trong cluster có dạng:
+Kubernetes typically provides internal DNS via CoreDNS or an equivalent component. For normal Services with a ClusterIP, internal DNS names take the form:
 
 ~~~text
 <service>.<namespace>.svc.<cluster-domain>
 ~~~
 
-Ví dụ khi cluster-domain là **cluster.local**:
+For example, when `cluster-domain` is **cluster.local**:
 
 ~~~text
 api-nodeport.demo.svc.cluster.local
@@ -508,11 +508,11 @@ api-nodeport.demo.svc
 api-nodeport
 ~~~
 
-Tên ngắn chỉ phân giải như dự kiến trong đúng ngữ cảnh namespace/search domains của Pod và chính sách DNS. Domain thực của cluster **không bắt buộc là cluster.local**, dù đây là cấu hình phổ biến.
+Short names resolve as expected only within the Pod's matching namespace/search domains and DNS policy. The real cluster domain **does not have to be `cluster.local`**, though that is common.
 
-### 9.1. DNS của NodePort thường trả về ClusterIP, không phải danh sách Node IP
+### 9.1. NodePort DNS Typically Returns ClusterIP, Not a List of Node IPs
 
-Ví dụ Service có:
+Suppose a Service has:
 
 ~~~yaml
 spec:
@@ -524,152 +524,152 @@ spec:
       nodePort: 31234
 ~~~
 
-Từ Pod trong cluster, truy vấn DNS **api-nodeport.demo.svc.cluster.local** thường trả về **ClusterIP 10.96.123.45** (giả sử IPv4 SingleStack và cluster DNS cấu hình bình thường).
+From a Pod inside the cluster, querying DNS **`api-nodeport.demo.svc.cluster.local`** typically returns **ClusterIP 10.96.123.45** (assuming SingleStack IPv4 and standard cluster DNS).
 
-**DNS không tự trả về mọi Node IP kèm NodePort**, và không tự tạo bản ghi DNS công khai cho Internet. Một DNS server bên ngoài có thể được cấu hình riêng để trỏ tới public IP/LB hoặc một tập node, nhưng đó là bài toán hạ tầng DNS và health checking độc lập.
+**DNS does not automatically return Node IPs with NodePorts**, nor does it create public Internet DNS records. External DNS can be configured separately to point to public IPs/LBs or a set of nodes, which is an independent external DNS and health-checking design.
 
-### 9.2. Thử DNS khác thử NodePort
+### 9.2. Testing DNS Differs from Testing NodePort
 
-Trong Pod:
+Inside a Pod:
 
 ~~~bash
 nslookup api-nodeport.demo.svc.cluster.local
 ~~~
 
-Thử qua Service DNS:
+Testing via Service DNS:
 
 ~~~text
 http://api-nodeport.demo.svc.cluster.local:80/
 ~~~
 
-Thử qua NodePort từ mạng được phép:
+Testing via NodePort from an authorized network:
 
 ~~~text
 http://REACHABLE_NODE_IP:31234/
 ~~~
 
-Ba phép thử trên kiểm tra những tầng khác nhau. DNS Service giải quyết tên; ClusterIP test Service nội bộ; NodePort test routing tới node và dataplane bên ngoài đường ClusterIP.
+These three checks verify different layers. Service DNS tests name resolution; ClusterIP tests internal Service routing; NodePort tests node reachability and the external dataplane path.
 
-### 9.3. Headless Service không giống NodePort
+### 9.3. Headless Services Are Not Like NodePort
 
-Một Service **clusterIP: None** (headless) có DNS semantics khác, thường dùng cho trực tiếp endpoints/StatefulSet discovery; nó không phải đường NodePort thông thường. Không áp dụng công thức “DNS của NodePort trỏ ClusterIP” cho headless Service hoặc những Service đặc biệt mà không kiểm tra type và spec.
+A Service with **`clusterIP: None`** (headless) has different DNS semantics, normally used for direct endpoint/StatefulSet discovery rather than standard NodePort routing. Do not apply "NodePort DNS points to ClusterIP" rules to headless or special Services without checking `type` and `spec`.
 
-## 10. So sánh NodePort với ClusterIP, LoadBalancer, Ingress và Gateway
+## 10. Comparing NodePort with ClusterIP, LoadBalancer, Ingress, and Gateway
 
-| Cơ chế | Điểm vào chủ yếu | Công dụng | Điều kiện cần |
+| Mechanism | Primary Entry Point | Purpose | Prerequisites |
 | --- | --- | --- | --- |
-| **ClusterIP** | ClusterIP hoặc DNS nội bộ | Giao tiếp Service-to-Service trong cluster | Client có đường mạng tới Service/cluster |
-| **NodePort** | Node IP : nodePort | Lộ cổng Service qua node trên mạng phù hợp | Routing, firewall, nodePort dataplane và endpoints |
-| **LoadBalancer Service** | IP/hostname LB do nền tảng cấp | Điểm vào có thể được quản lý bởi cloud/bare-metal LB | LB controller/implementation, policy mạng |
-| **Ingress** | HTTP/HTTPS qua Ingress controller | Routing host/path, TLS và reverse proxy theo tính năng controller | Ingress controller và entrypoint |
-| **Gateway API** | Các listener/routes của Gateway implementation | Mô hình routing và ownership linh hoạt | Gateway controller, GatewayClasses và cấu hình |
-| **hostPort/hostNetwork** | Port/network của Pod trên node | Trường hợp agent/workload đặc thù | Kiểm soát placement, va chạm cổng, bảo mật |
+| **ClusterIP** | ClusterIP or internal DNS | Service-to-Service communication inside cluster | Network path inside cluster |
+| **NodePort** | Node IP : nodePort | Exposes Service port across nodes on reachable networks | Routing, firewall, nodePort dataplane, and endpoints |
+| **LoadBalancer Service** | Platform-allocated LB IP/hostname | Managed cloud/bare-metal LB entrypoint | LB controller/implementation, network policies |
+| **Ingress** | HTTP/HTTPS via Ingress controller | Host/path routing, TLS, reverse proxy per controller features | Ingress controller and entrypoint |
+| **Gateway API** | Gateway implementation listeners/routes | Flexible routing and ownership model | Gateway controller, GatewayClasses, and config |
+| **hostPort/hostNetwork** | Pod port/network directly on node | Specialized agents/workloads | Placement control, port collision avoidance, security |
 
-**Ingress/Gateway không thay thế Pod Service backend**. Chúng thường route tới Service hoặc endpoints theo controller; điểm vào thực có thể dùng LoadBalancer, NodePort, hostNetwork hoặc mô hình khác. NodePort có thể là một tầng bên dưới, nhưng client bên ngoài không nhất thiết cần biết số NodePort nếu đã có reverse proxy/LB phía trước.
+**Ingress/Gateway does not replace backend Pod Services.** They usually route to Services or endpoints per controller; their actual entrypoint may use LoadBalancer, NodePort, hostNetwork, or another mechanism. NodePort may sit underneath, yet external clients do not need to know the NodePort number when a reverse proxy or LB sits in front.
 
-### 10.1. Khi nào chọn NodePort?
+### 10.1. When Should You Choose NodePort?
 
-Phù hợp để:
+Suitable for:
 
-- Thực hành cơ chế Service và forwarding trong môi trường lab.
-- Dịch vụ nội bộ có đường mạng riêng tới node và policy được kiểm soát.
-- Điểm vào phía sau thiết bị LB/reverse proxy tự quản với health checks và security rõ ràng.
-- Một thành phần tạm thời trong kiến trúc cụ thể đã đánh giá mở cổng, monitoring và node lifecycle.
+- Learning Service and forwarding mechanics in a lab.
+- Internal services with dedicated private network reachability to nodes and controlled policies.
+- Backends behind a self-managed LB or reverse proxy with explicit health checks and security.
+- A temporary component in a specific architecture after reviewing port exposure, monitoring, and node lifecycle.
 
-Không nên chọn chỉ vì “nhanh nhất để lên Internet” mà không xem authentication, TLS, DDoS/rate limiting, IP node biến động, tường lửa và vận hành khi node bị thay.
+Do not pick NodePort just because it feels "fastest to get onto the Internet" without evaluating authentication, TLS, DDoS/rate limiting, changing node IPs, firewalls, and node replacement operations.
 
-### 10.2. NodePort không tự cung cấp TLS, xác thực hay domain
+### 10.2. NodePort Does Not Provide TLS, Authentication, or Domains
 
-NodePort có thể forward **TCP bytes** của HTTPS nếu ứng dụng/proxy ở backend thực hiện TLS, nhưng Kubernetes Service không tự:
+NodePort can forward **raw TCP bytes** of HTTPS if the backend app or proxy terminates TLS, yet a Kubernetes Service does not itself:
 
-- Phát hành certificate.
-- Kiểm tra HTTP auth.
-- Chặn request theo host/path.
-- Phân tích JWT.
-- Cấp DNS tên miền công khai.
-- Rate limit người dùng.
+- Issue certificates.
+- Enforce HTTP authentication.
+- Filter requests by host/path.
+- Validate JWTs.
+- Provision public DNS domains.
+- Rate-limit users.
 
-Cần một tầng ứng dụng/proxy/controller hoặc cơ chế bảo mật nền tảng thực sự cung cấp những tính năng này.
+An application, proxy, controller, or platform security layer must actually provide these capabilities.
 
-## 11. Phân bố traffic và thay đổi Pod/node
+## 11. Traffic Distribution and Pod/Node Changes
 
-### 11.1. Pod di chuyển giữa nodes
+### 11.1. Pods Moving Between Nodes
 
-Giả sử Deployment scale hoặc rollout đưa Pod từ worker-a sang worker-c. Khi các Pod mới Ready, EndpointSlice được cập nhật và dataplane hội tụ.
+Suppose scaling or a rollout moves a Pod from worker-a to worker-c. Once new Pods are Ready, EndpointSlice updates and the dataplane converges.
 
-- Với **Cluster**, client tiếp tục gọi một node có đường mạng, kể cả nếu node đó không còn local Pod; dataplane có thể chọn endpoint ở node khác.
-- Với **Local**, nếu worker-a không còn local Ready endpoint, request tới NodePort của worker-a có thể thất bại. Client/LB cần chuyển sang node có backend local.
+- With **Cluster**, clients can keep calling any reachable node, even one without local Pods; the dataplane forwards to endpoints on other nodes.
+- With **Local**, if worker-a loses its last local Ready endpoint, NodePort requests to worker-a fail. Clients or LBs must switch to nodes hosting local backends.
 
-NodePort không tự cung cấp cho client danh sách node cần ưu tiên trong Local mode.
+NodePort does not push a list of preferred nodes to clients in `Local` mode.
 
-### 11.2. Node mất kết nối
+### 11.2. Node Disconnection
 
-Nếu node nhận traffic mất khả năng truy cập, client gọi trực tiếp **NodeIP:NodePort** đó sẽ gặp lỗi, dù Service vẫn có Pod backend trên nodes khác. Không có cơ chế NodePort tự động chuyển **địa chỉ Node IP cố định ở phía client** sang một node mới.
+If the node receiving traffic becomes unreachable, clients calling that **`NodeIP:NodePort`** directly fail, even though backend Pods still run on other nodes. NodePort does not move a **client-hardcoded Node IP** to another node automatically.
 
-Để có entrypoint chịu lỗi, cần DNS/LB/VIP hoặc cơ chế bên ngoài quản lý tập nodes và health checks phù hợp.
+Fault-tolerant entry requires DNS/LB/VIP or an external mechanism managing node pools and health checks.
 
-### 11.3. externalTrafficPolicy và khả năng cân bằng
+### 11.3. externalTrafficPolicy and Load Balancing Skew
 
-Một external LB phân phối đều số **connections tới node** không đồng nghĩa Pod endpoints nhận traffic đều:
+An external LB balancing **connections evenly across nodes** does not mean backend Pods receive equal traffic:
 
-- Ở **Cluster**, mỗi node có thể tiếp tục phân phối connections tới các endpoints toàn cluster.
-- Ở **Local**, số Pod Ready trên từng node khác nhau; một node ít Pod nhưng nhận nhiều traffic có thể làm Pod local quá tải.
-- TCP keep-alive, session affinity và backend response time cũng ảnh hưởng phân phối.
+- With **Cluster**, each node can continue distributing connections across cluster-wide endpoints.
+- With **Local**, Ready Pod counts vary per node; a node with fewer Pods receiving equal node-level traffic can overload its local Pods.
+- TCP keep-alive, session affinity, and backend response times also skew distribution.
 
-Nếu yêu cầu định tuyến tối ưu theo topology, phải đánh giá **LB policy, trafficDistribution (nếu dùng), proxy/CNI behavior, ứng dụng và metrics thực**, không suy đoán từ một giá trị externalTrafficPolicy.
+For optimal topology-aware distribution, evaluate **LB policy, `trafficDistribution` (if used), proxy/CNI behavior, application behavior, and real metrics** rather than guessing from `externalTrafficPolicy`.
 
-## 12. An toàn khi sử dụng NodePort
+## 12. Security When Using NodePort
 
-NodePort mở thêm **bề mặt truy cập mạng tới node** trên các địa chỉ mà dataplane cho phép. Rủi ro có thể tăng nếu nodes có public IP hoặc security group mở cổng rộng.
+NodePort expands the **network access surface onto nodes** across addresses allowed by the dataplane. Risk increases significantly if nodes have public IPs or overly permissive security groups.
 
-Nên áp dụng:
+Recommended practices:
 
-- **Không thử trên production hoặc cluster public** chỉ để thực hành. Dùng mạng lab/private và namespace riêng.
-- Kiểm soát **security groups, NACLs, host firewalls, network routes**; chỉ cho dải client cần thiết.
-- Dùng **TLS** và **authentication/authorization** ở ứng dụng hoặc tầng proxy, không dựa vào Service type.
-- Cấu hình **NetworkPolicy** khi CNI hỗ trợ; kiểm chứng cách NAT ảnh hưởng source CIDR matching và ingress policy.
-- Dùng **RBAC** tối thiểu cho quyền tạo/sửa Service/Deployment và quyền đọc cluster-scoped Node.
-- Không cấu hình Service selector quá rộng khiến NodePort lộ backend không mong muốn.
-- Giám sát **NodePort được cấp, số endpoints Ready, error rates, TCP resets/timeouts** và thay đổi của nodes.
-- Nếu chỉ cần truy cập debugging tạm thời, cân nhắc **kubectl port-forward** qua quyền API được kiểm soát; đừng mở NodePort ra ngoài vì tiện.
-- Đảm bảo xóa Service NodePort sau lab để giải phóng cổng và bề mặt truy cập.
+- **Never test on production or public clusters** just to practice. Use private/lab networks and dedicated namespaces.
+- Restrict **security groups, NACLs, host firewalls, and network routes** to only required client ranges.
+- Enforce **TLS** and **authentication/authorization** in the app or proxy layer, not relying on Service type.
+- Apply **NetworkPolicy** where supported by the CNI; verify how NAT affects source CIDR matching and ingress policies.
+- Apply least-privilege **RBAC** for creating/editing Services/Deployments and cluster-scoped Node reads.
+- Avoid overly broad Service selectors that could expose unintended backends via NodePort.
+- Monitor **allocated NodePorts, Ready endpoint counts, error rates, TCP resets/timeouts**, and node changes.
+- For temporary debugging access only, prefer **kubectl port-forward** via controlled API permissions instead of opening a NodePort for convenience.
+- Always delete lab NodePort Services afterward to release ports and close exposure.
 
-**NetworkPolicy không phải một tường lửa thay thế cho security group/node firewall.** Hiệu lực và địa chỉ nguồn được áp dụng phụ thuộc dataplane, CNI và NAT; cần thử từ đúng phía mạng thực tế.
+**NetworkPolicy is not a firewall replacement for security groups or node firewalls.** Its enforcement and observed source addresses depend on the dataplane, CNI, and NAT; test from actual client networks.
 
-## 13. Các tầng cần xác minh trước khi chẩn đoán
+## 13. Layers to Verify Before Diagnosing
 
-Thay vì kết luận “NodePort lỗi” sau một lần curl thất bại, hãy đi từ trong ra ngoài:
+Instead of concluding "NodePort is broken" after one failed `curl`, verify from inside out:
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng chạy và listen targetPort?"] --> B{"Pod Ready?"}
-    B -->|Không| X["Xem logs, probes, resource, startup"]
-    B -->|Có| C{"Service selector và EndpointSlice đúng?"}
-    C -->|Không| Y["Sửa labels/selector/targetPort"]
-    C -->|Có| D{"ClusterIP/DNS nội bộ gọi được?"}
-    D -->|Không| Z["Kiểm tra Cluster DNS, CNI, dataplane, policies"]
-    D -->|Có| E{"NodeIP:NodePort gọi được từ mạng phù hợp?"}
-    E -->|Không| F["Kiểm tra routing, firewall, NodePort addresses, externalTrafficPolicy"]
-    E -->|Có| G["Theo dõi latency, phân phối và source IP"]
+    A["Is app running and listening on targetPort?"] --> B{"Is Pod Ready?"}
+    B -->|No| X["Inspect logs, probes, resources, startup"]
+    B -->|Yes| C{"Are Service selector and EndpointSlice right?"}
+    C -->|No| Y["Fix labels/selector/targetPort"]
+    C -->|Yes| D{"Do internal ClusterIP/DNS calls work?"}
+    D -->|No| Z["Check Cluster DNS, CNI, dataplane, policies"]
+    D -->|Yes| E{"Does NodeIP:NodePort work from an authorized network?"}
+    E -->|No| F["Check routing, firewall, NodePort addresses, externalTrafficPolicy"]
+    E -->|Yes| G["Monitor latency, distribution, and source IP"]
 ~~~
 
-Bằng cách này, lỗi ứng dụng/backend được tách khỏi lỗi routing tới node. Nếu ClusterIP nội bộ chạy tốt nhưng NodePort không kết nối được, phạm vi điều tra sẽ hẹp hơn nhiều.
+This separates application/backend errors from node routing issues. If internal ClusterIP works while NodePort fails, the investigation scope narrows dramatically.
 
-## 14. Lab: Deployment HTTP và Service NodePort trong namespace riêng
+## 14. Lab: HTTP Deployment and NodePort Service in a Dedicated Namespace
 
-Lab tạo **Deployment hai replicas** phục vụ HTTP 8080 và **Service type NodePort** ánh xạ **port 80 → targetPort 8080**. Kubernetes tự cấp **nodePort** để tránh chọn nhầm một cổng đã được sử dụng.
+This lab deploys a **two-replica Deployment** serving HTTP on 8080 and a **NodePort Service** mapping **port 80 → targetPort 8080**. Kubernetes auto-allocates the **nodePort** to avoid colliding with an in-use port.
 
-Ứng dụng trả JSON có **Pod name**, **Node name** và **remote_addr** mà container quan sát. Điều này giúp phân biệt node nhận kết nối và Pod backend thực tế; địa chỉ remote_addr chỉ là địa chỉ sau các bước NAT/proxy đã xảy ra.
+The app returns JSON containing **Pod name**, **Node name**, and **remote_addr** observed by the container. This distinguishes the receiving node from the actual backend Pod; `remote_addr` is only the address seen after any NAT/proxy hops.
 
-**Điều kiện trước khi thử:**
+**Prerequisites before testing:**
 
-- Dùng **cluster thử nghiệm/namespace lab được cấp**, không dùng production. Nếu nodes có public IP, cần xác nhận bảo vệ mạng vì NodePort có thể tạo đường truy cập từ ngoài.
-- Có kubectl với context đúng, quyền tạo Namespace, Deployment và Service; quyền xem Pods/EndpointSlices trong namespace.
-- Nodes Linux có thể kéo image **python:3.12-alpine**; không cần xây dựng image.
-- Không cần Kubernetes cluster-admin, sửa kube-proxy, sửa Node labels/taints hoặc mở firewall toàn Internet.
-- Truy cập NodePort từ máy của bạn chỉ khả thi khi địa chỉ node thực sự reachable và ACL cho phép. Nếu không, vẫn có thể hoàn thành phần ClusterIP/DNS, rồi ghi nhận phần NodePort chưa được xác minh từ mạng đó.
+- Use an **authorized test cluster/lab namespace**, never production. If nodes have public IPs, confirm network protection because NodePort can create external exposure.
+- Working `kubectl` with the right context, permissions to create Namespaces, Deployments, and Services, and read Pods/EndpointSlices in the namespace.
+- Linux nodes able to pull **python:3.12-alpine**; no image build required.
+- No Kubernetes `cluster-admin`, kube-proxy edits, Node label/taint edits, or Internet-wide firewall openings needed.
+- Reaching NodePort from your workstation works only when node addresses are reachable and ACLs permit it. Otherwise, complete the ClusterIP/DNS checks and record the NodePort external reachability limitation for that network.
 
-### 14.1. Bước 1 — Kiểm tra context và quyền
+### 14.1. Step 1 — Check Context and Permissions
 
 ~~~bash
 kubectl config current-context
@@ -681,11 +681,11 @@ kubectl auth can-i create services -n nodeport-lab
 kubectl auth can-i get endpointslices.discovery.k8s.io -n nodeport-lab
 ~~~
 
-Nếu namespace **nodeport-lab** đã tồn tại, chỉ dùng khi được dành riêng cho lab và không có các tên object sắp tạo thuộc người khác. Nếu không có quyền tạo namespace, dùng namespace thử nghiệm được cấp và sửa toàn bộ **metadata.namespace** cùng các lệnh **-n**.
+If **nodeport-lab** already exists, use it only if dedicated to your lab and free of others' overlapping object names. If you cannot create namespaces, use an assigned test namespace and update all **metadata.namespace** fields and **`-n`** flags.
 
-**Không mở security group hoặc firewall rộng ra 0.0.0.0/0 chỉ để chạy lab.** Nếu chưa có mạng client đáng tin cậy đi được tới node, bạn có thể kiểm tra Service nội bộ trước.
+**Never open security groups or firewalls to 0.0.0.0/0 just to run a lab.** Without a trusted client network path to nodes, verify the internal Service path first.
 
-### 14.2. Bước 2 — Lưu file nodeport-demo.yaml
+### 14.2. Step 2 — Save `nodeport-demo.yaml`
 
 ~~~yaml
 apiVersion: apps/v1
@@ -804,20 +804,20 @@ spec:
       targetPort: http
 ~~~
 
-**Các chủ ý trong manifest:**
+**Design choices in the manifest:**
 
-- **Deployment replicas: 2** duy trì hai Pod nhưng không bắt buộc chúng ở hai nodes; scheduler quyết định placement.
-- **Service selector** khớp Pod label **app.kubernetes.io/name: nodeport-web**.
-- HTTP server thực sự lắng nghe **0.0.0.0:8080** bên trong container, không chỉ khai báo containerPort.
-- **targetPort: http** trỏ tới named container port 8080.
-- **Service port: 80** dùng khi client gọi ClusterIP/tên DNS Service.
-- **NodePort** được API server tự cấp vì không có field nodePort trong YAML.
-- **externalTrafficPolicy: Cluster** cho phép NodePort nhận traffic trên node không có local backend nếu mạng/dataplane hoạt động.
-- Pod không cần quyền Kubernetes API, không dùng root, host network/host path hay privileged và có requests/limits nhỏ.
-- **/readyz** và **/livez** không gọi dependency bên ngoài, giúp lab tập trung vào Service routing.
-- Ứng dụng **không cung cấp TLS/auth**, vì vậy chỉ dùng trên mạng thử nghiệm tin cậy.
+- **Deployment replicas: 2** maintains two Pods without forcing separate nodes; the scheduler decides placement.
+- **Service selector** matches Pod label **app.kubernetes.io/name: nodeport-web**.
+- The HTTP server actually listens on **0.0.0.0:8080** inside the container rather than merely declaring `containerPort`.
+- **targetPort: http** points to named container port 8080.
+- **Service port: 80** is used when clients call ClusterIP or Service DNS.
+- **NodePort** is auto-allocated by the API server because `nodePort` is omitted in YAML.
+- **externalTrafficPolicy: Cluster** lets NodePort accept traffic on nodes without a local backend if networking/dataplane work.
+- Pods need no Kubernetes API permissions, root user, hostNetwork, hostPath, or privileged mode, and use small resource requests/limits.
+- **/readyz** and **/livez** do not call external dependencies, keeping the lab focused on Service routing.
+- The app **provides no TLS/auth**, so run it only on trusted test networks.
 
-### 14.3. Bước 3 — Dry-run và triển khai
+### 14.3. Step 3 — Dry-Run and Deploy
 
 ~~~bash
 kubectl apply --dry-run=server -f nodeport-demo.yaml
@@ -827,9 +827,9 @@ kubectl -n nodeport-lab rollout status \
 kubectl -n nodeport-lab get deployments,pods,services -o wide
 ~~~
 
-**--dry-run=server** kiểm tra API validation/admission, không bảo đảm network routing hoặc backend sẽ chạy. Nếu rollout timeout, kiểm tra **describe pod**, events, image pull, node resources và readiness trước khi thử NodePort.
+**--dry-run=server** validates API schema and admission; it does not guarantee network routing or backend startup. If the rollout times out, inspect **describe pod**, events, image pulls, node resources, and readiness before testing NodePort.
 
-### 14.4. Bước 4 — Tìm NodePort thực tế
+### 14.4. Step 4 — Find the Allocated NodePort
 
 ~~~bash
 kubectl -n nodeport-lab get service nodeport-web
@@ -838,18 +838,18 @@ kubectl -n nodeport-lab get service nodeport-web \
   -o jsonpath='{.spec.clusterIP}{"\n"}{.spec.ports[0].port}{"\n"}{.spec.ports[0].targetPort}{"\n"}{.spec.ports[0].nodePort}{"\n"}'
 ~~~
 
-Ví dụ minh họa (giá trị cổng tùy cluster):
+Illustrative example (port varies by cluster):
 
 ~~~text
 ClusterIP: 10.96.123.45
 Service port: 80
-targetPort: http (named port, ánh xạ tới containerPort 8080)
+targetPort: http (named port, mapped to containerPort 8080)
 NodePort: 31234
 ~~~
 
-Đây **không phải output thực của bạn**. Hãy dùng giá trị từ API server, đặc biệt **nodePort** được cấp tự động.
+This is **not your actual output**. Use the real values returned by the API server, especially the auto-allocated **nodePort**.
 
-Đọc thêm node IP và Pod placement:
+Also check node IPs and Pod placement:
 
 ~~~bash
 kubectl get nodes -o wide
@@ -857,9 +857,9 @@ kubectl -n nodeport-lab get pods \
   -l 'app.kubernetes.io/name=nodeport-web' -o wide
 ~~~
 
-Nếu Pod chỉ nằm trên worker-a mà client gọi NodePort trên worker-b, kết nối vẫn có thể thành công vì **externalTrafficPolicy: Cluster**, miễn worker-b còn đường mạng tới backend.
+If Pods run only on worker-a while a client calls NodePort on worker-b, the connection can still succeed under **externalTrafficPolicy: Cluster**, provided worker-b has network connectivity to the backend.
 
-### 14.5. Bước 5 — Kiểm tra Service selector và EndpointSlice
+### 14.5. Step 5 — Inspect Service Selector and EndpointSlice
 
 ~~~bash
 kubectl -n nodeport-lab get pods \
@@ -872,18 +872,18 @@ kubectl -n nodeport-lab get endpointslices \
   -l 'kubernetes.io/service-name=nodeport-web' -o yaml
 ~~~
 
-Kiểm tra:
+Verify:
 
-- Endpoint addresses tương ứng Pod IPs.
-- Port endpoint là 8080 (giá trị giải quyết từ named targetPort **http**).
-- **conditions.ready** phản ánh readiness của Pod.
-- **nodeName** cho biết endpoint nằm trên node nào, giúp giải thích externalTrafficPolicy Local nếu thử bước tùy chọn.
+- Endpoint addresses match Pod IPs.
+- Endpoint port is 8080 (resolved from named `targetPort` **http**).
+- **conditions.ready** reflects Pod readiness.
+- **nodeName** shows which node hosts each endpoint, which explains `externalTrafficPolicy: Local` if you try the optional step.
 
-Nếu không có Ready endpoints, **đừng kiểm tra firewall trước**: đọc deployment/pod readiness và selector, rồi thử lại.
+If zero Ready endpoints exist, **do not troubleshoot firewalls first**: check Deployment/Pod readiness and selectors, then retry.
 
-### 14.6. Bước 6 — Kiểm tra DNS và Service nội bộ bằng Pod client riêng
+### 14.6. Step 6 — Test DNS and Internal Service via a Client Pod
 
-Tạo một Pod client ngắn hạn để kiểm tra đường ClusterIP/DNS, không phụ thuộc routing tới địa chỉ Node:
+Create a short-lived client Pod to test the ClusterIP/DNS path independently of Node IP routing:
 
 ~~~bash
 kubectl -n nodeport-lab run dns-check \
@@ -898,37 +898,37 @@ kubectl -n nodeport-lab wait \
 kubectl -n nodeport-lab logs pod/dns-check
 ~~~
 
-Kỳ vọng **nslookup** phân giải Service và HTTP request trả JSON chứa tên Pod/backend.
+Expected: **nslookup** resolves the Service and the HTTP request returns JSON containing the Pod/backend name.
 
-Nếu DNS name của cluster không dùng **cluster.local**, lệnh với tên cố định có thể không phân giải. Kiểm tra cluster DNS domain thực hoặc dùng tên ngắn **nodeport-web.nodeport-lab.svc** từ Pod trong cluster.
+If your cluster DNS domain is not **cluster.local**, the command with the hardcoded domain may fail to resolve. Check the real cluster DNS domain or use the shorter **nodeport-web.nodeport-lab.svc** from inside the cluster.
 
-Nếu image pull hoặc CNI không hoạt động, Pod client có thể chưa khởi động; kiểm tra:
+If image pull or CNI fails, the client Pod may not start; inspect:
 
 ~~~bash
 kubectl -n nodeport-lab describe pod dns-check
 kubectl -n nodeport-lab get events --sort-by=.metadata.creationTimestamp
 ~~~
 
-Dọn Pod client sau khi lấy logs:
+Clean up the client Pod after reading its logs:
 
 ~~~bash
 kubectl -n nodeport-lab delete pod dns-check --ignore-not-found
 ~~~
 
-**Phép thử này kiểm chứng DNS/ClusterIP và backend**, chưa chứng minh kết nối NodePort từ mạng client bên ngoài.
+**This test verifies DNS/ClusterIP and backends**, not NodePort reachability from an external client network.
 
-### 14.7. Bước 7 — Kiểm tra NodePort từ một client được phép
+### 14.7. Step 7 — Test NodePort from an Authorized Client
 
-Từ một máy trong **mạng quản trị/lab có route tới node** và được firewall cho phép, dùng địa chỉ node thực và cổng đã đọc ở bước 4:
+From a machine on an **authorized admin/lab network with a route to the node** and permitted by firewalls, use a real node address and the port read in Step 4:
 
 ~~~bash
 curl -v --connect-timeout 5 --max-time 10 \
   "http://REACHABLE_NODE_IP:ALLOCATED_NODE_PORT/"
 ~~~
 
-**REACHABLE_NODE_IP** và **ALLOCATED_NODE_PORT** là placeholder, phải thay bằng địa chỉ và số cổng thực. Không sao chép nguyên văn và kỳ vọng DNS tự phân giải placeholder này.
+**REACHABLE_NODE_IP** and **ALLOCATED_NODE_PORT** are placeholders—replace them with your actual address and port number. Never copy them verbatim expecting DNS to resolve placeholders.
 
-Khi thành công, API trả JSON tương tự:
+When successful, the API returns JSON like:
 
 ~~~json
 {
@@ -938,17 +938,17 @@ Khi thành công, API trả JSON tương tự:
 }
 ~~~
 
-Các giá trị là **minh họa**. **node** trong JSON là node của backend Pod, có thể khác node mà curl kết nối. **remote_addr** là địa chỉ nhìn thấy sau proxy/NAT, không nhất thiết là IP máy client.
+Values are **illustrative**. **node** in JSON is the backend Pod's node, which may differ from the node `curl` connected to. **remote_addr** is the address seen after proxy/NAT, not necessarily the client machine's IP.
 
-Nếu bạn có quyền mạng tới nhiều worker nodes, có thể thử **cùng nodePort** trên một node có Pod local và node không có Pod local. Với **Cluster**, cả hai có thể thành công nếu proxy/data plane hoạt động và node reachable.
+If you have network reachability to multiple worker nodes, test the **same nodePort** against a node with a local Pod and a node without one. With **Cluster**, both can succeed if the proxy/dataplane and node reachability work.
 
-Không mở cổng public chỉ vì một request thất bại. Nếu Node IP không reachable trên kind/minikube/VPC, ghi rõ **giới hạn môi trường lab** và hoàn tất các phép thử nội bộ trước.
+Do not open public ports simply because one request fails. If Node IPs are unreachable on kind/minikube/VPC, note the **lab environment boundary** and complete the internal checks first.
 
-### 14.8. Bước 8 — Tùy chọn: quan sát externalTrafficPolicy Local
+### 14.8. Step 8 — Optional: Observe externalTrafficPolicy Local
 
-Chỉ thử nếu cluster lab có nhiều nodes và bạn **biết node nào có/không có Ready Pod local**. Trên môi trường dùng chung hoặc public, nên bỏ qua thay đổi gây tác động tới NodePort.
+Try this only if your lab cluster has multiple nodes and you **know which nodes have/lack a local Ready Pod**. On shared or public environments, skip altering NodePort policies.
 
-Chuyển policy của **Service lab**:
+Switch the **lab Service's** policy:
 
 ~~~bash
 kubectl -n nodeport-lab patch service nodeport-web \
@@ -959,15 +959,15 @@ kubectl -n nodeport-lab get service nodeport-web \
   -o jsonpath='{.spec.externalTrafficPolicy}{"\n"}'
 ~~~
 
-Dùng cùng NodePort và thử:
+Using the same NodePort, test:
 
-- **Node có Ready Pod local:** request có thể thành công.
-- **Node không có Ready Pod local:** request thông thường không được forward sang Pod ở node khác; có thể thất bại.
-- **Node có Pod không Ready:** không coi Pod đó là backend phục vụ traffic thông thường.
+- **Node with a local Ready Pod:** requests succeed.
+- **Node without a local Ready Pod:** requests normally do not forward to Pods on other nodes and fail.
+- **Node with an unready Pod:** that Pod is not treated as an eligible normal traffic backend.
 
-Đừng chỉ dựa vào một lỗi timeout để kết luận chắc chắn do Local; đối chiếu EndpointSlice nodeName/ready, node address và firewall.
+Never rely on a single timeout alone to prove `Local` is the cause; cross-check EndpointSlice `nodeName`/`ready`, node addresses, and firewalls.
 
-Sau khi quan sát, **khôi phục policy Cluster** trong Service lab:
+After observing, **restore the Cluster policy** on the lab Service:
 
 ~~~bash
 kubectl -n nodeport-lab patch service nodeport-web \
@@ -975,9 +975,9 @@ kubectl -n nodeport-lab patch service nodeport-web \
   -p '{"spec":{"externalTrafficPolicy":"Cluster"}}'
 ~~~
 
-Nếu dùng GitOps/Helm cho một môi trường thật, cập nhật **nguồn desired state** thay vì chỉ patch tay. Lab này dùng patch ngắn hạn chỉ trong namespace đã được kiểm soát.
+For real environments managed by GitOps/Helm, update the **desired-state source** instead of only live patching. This lab uses a short-lived patch solely inside an isolated namespace.
 
-### 14.9. Bước 9 — Dọn tài nguyên và đóng cổng
+### 14.9. Step 9 — Clean Up Resources and Close the Port
 
 ~~~bash
 kubectl -n nodeport-lab delete service nodeport-web --ignore-not-found
@@ -985,63 +985,63 @@ kubectl -n nodeport-lab delete deployment nodeport-web --ignore-not-found
 kubectl -n nodeport-lab delete pod dns-check --ignore-not-found
 ~~~
 
-**Xóa Service trước** để dỡ đường NodePort. Chỉ xóa namespace nodeport-lab nếu do bạn tạo riêng và xác nhận không có tài nguyên của người khác.
+**Delete the Service first** to remove the NodePort path. Only delete namespace `nodeport-lab` if you created it exclusively and verified it contains no one else's resources.
 
-Sau cleanup, kiểm tra:
+After cleanup, verify:
 
 ~~~bash
 kubectl -n nodeport-lab get services,deployments,pods
 ~~~
 
-Đừng xem việc xóa Service thành công là bằng chứng firewall/ACL bên ngoài đã được đóng nếu trước đó bạn đã mở rule thủ công. Phải dọn các thay đổi mạng đó qua quy trình riêng.
+Do not treat Service deletion as proof that external firewalls/ACLs were closed if you previously opened rules manually. Clean up any external network changes via their own procedures.
 
-## 15. Hướng dẫn vận hành khi mở NodePort cho một ứng dụng thật
+## 15. Operational Guidelines When Exposing a Real Application via NodePort
 
-### 15.1. Kiểm soát node lifecycle
+### 15.1. Controlling Node Lifecycle
 
-Node có thể bị thay thế khi cluster autoscaler scale-down, node drain hoặc sự cố hạ tầng. Nếu client ghi cố định NodeIP trong cấu hình, việc node mất có thể khiến request thất bại dù Deployment còn replicas trên node khác.
+Nodes can be replaced during cluster autoscaler scale-downs, node drains, or infrastructure failures. If clients hardcode a single NodeIP in config, losing that node breaks requests even though Deployment replicas remain healthy on other nodes.
 
-Một kiến trúc NodePort production thường cần **LB/reverse proxy/VIP bên ngoài** quản lý địa chỉ node, kiểm tra health và tự loại node không reachable. Khi dùng **externalTrafficPolicy: Local**, health check còn phải phản ánh **endpoint local Ready** để tránh gửi traffic vào node không có backend local.
+A production NodePort architecture typically requires an **external LB/reverse proxy/VIP** managing node addresses, running health checks, and removing unreachable nodes. When using **externalTrafficPolicy: Local**, health checks must also reflect **local Ready endpoints** to avoid sending traffic to nodes with no local backend.
 
-### 15.2. Capacity và topology spread
+### 15.2. Capacity and Topology Spread
 
-Deployment có nhiều replicas nhưng toàn bộ Pod nằm trên cùng node vẫn có thể là single point of failure. Cân nhắc **topologySpreadConstraints** hoặc Pod anti-affinity để rải Pod theo node/zone, cùng requests/limits và capacity ở từng zone.
+A multi-replica Deployment whose Pods all land on a single node still creates a single point of failure. Consider **`topologySpreadConstraints`** or Pod anti-affinity to distribute Pods across nodes/zones alongside appropriate resource requests/limits and per-zone capacity.
 
-Với Local, phân tán backend còn ảnh hưởng **những node nào có thể nhận NodePort traffic**. Với Cluster, NodePort có thể nhận ở node không có local Pod, nhưng data path có thể cross-node và thêm chi phí mạng.
+With `Local`, backend placement also determines **which nodes can accept NodePort traffic**. With `Cluster`, any node can accept NodePort traffic, though the data path may cross nodes and incur extra network cost.
 
-Nếu yêu cầu chịu lỗi theo availability zone, Deployment có thể dùng **topologySpreadConstraints** với **topologyKey: topology.kubernetes.io/zone** và labelSelector khớp Pod template. Ví dụ rải Pod theo zone không làm NodePort tự có public IP hoặc DNS công khai; nó chỉ tác động vị trí backend. Với **externalTrafficPolicy: Local**, phải kiểm tra external LB thực sự gửi traffic tới những node đang có **Ready endpoint local**, kể cả khi các Pod đã được trải tốt trên nhiều zone.
+For availability-zone resilience, a Deployment can use **`topologySpreadConstraints`** with **`topologyKey: topology.kubernetes.io/zone`** and a `labelSelector` matching the Pod template. Zone spreading does not give NodePort a public IP or public DNS; it affects only Pod placement. With **externalTrafficPolicy: Local**, verify the external LB sends traffic only to nodes with **local Ready endpoints**, even when Pods are well spread across zones.
 
-### 15.3. Readiness và graceful shutdown
+### 15.3. Readiness and Graceful Shutdown
 
-Khi Pod bị thay trong RollingUpdate:
+When Pods are replaced during a RollingUpdate:
 
-1. Pod mới cần khởi động, vượt qua startup/readiness checks.
-2. EndpointSlice được cập nhật về các backend sẵn sàng.
-3. Pod cũ bước vào quá trình terminating, ứng dụng phải xử lý SIGTERM/drain phù hợp.
-4. Traffic từ client hoặc LB cần được chuyển đi đúng lúc, tránh request vào backend đã dừng.
-5. Kết nối TCP đã mở có thể vẫn chịu tác động khi backend bị thay, tùy proxy và timeout.
+1. New Pods must start and pass startup/readiness checks.
+2. EndpointSlice updates with ready backends.
+3. Old Pods enter termination; the app must handle SIGTERM/draining properly.
+4. Client or LB traffic must shift promptly to avoid hitting stopped backends.
+5. Existing open TCP connections may still be impacted during backend replacement depending on proxies and timeouts.
 
-**NodePort không thay ứng dụng xử lý graceful shutdown**. Một request dài hoặc websocket giữ kết nối cần có chiến lược retry/drain ở client, proxy và server.
+**NodePort does not handle graceful shutdown for your app.** Long-lived requests or WebSockets need client, proxy, and server retry/draining strategies.
 
-### 15.4. Quan sát ở nhiều tầng
+### 15.4. Multi-Layer Observability
 
-Theo dõi:
+Monitor:
 
-- Số **Ready endpoints** của Service và vị trí node của từng endpoint.
-- Deployment **readyReplicas/availableReplicas**, Pod restarts và reasons.
-- Request rate, HTTP 4xx/5xx, latency và timeout ở backend.
-- TCP connect errors/resets, connection tracking/NAT pressure nếu dataplane hỗ trợ metrics.
-- Số lượng request tới mỗi node/LB target và mỗi Pod.
-- Client source IP observed so với IP tại edge LB để phát hiện NAT/proxy behavior.
-- Firewall/security group changes, Node events và trạng thái CNI/kube-proxy hoặc dataplane thay thế.
+- Service **Ready endpoint** count and each endpoint's node placement.
+- Deployment **readyReplicas/availableReplicas**, Pod restarts, and reasons.
+- Request rate, HTTP 4xx/5xx, latency, and backend timeouts.
+- TCP connect errors/resets, and connection tracking/NAT pressure if the dataplane exposes metrics.
+- Request counts reaching each node/LB target and each Pod.
+- Client source IP observed by the app vs. at the edge LB to detect NAT/proxy effects.
+- Firewall/security group changes, Node events, and CNI/kube-proxy or alternative dataplane health.
 
-Không suy luận toàn bộ vấn đề từ một lệnh curl hoặc một Pod log. **Đường NodePort qua node** và **đường ClusterIP trong cluster** có thể có các điểm lỗi khác nhau.
+Never diagnose everything from a single `curl` or one Pod log. **The NodePort path through nodes** and **the internal ClusterIP path** can fail at different points.
 
-## 16. Chẩn đoán Service NodePort từ trong ra ngoài
+## 16. Diagnosing a NodePort Service from Inside Out
 
-Khi một NodePort không hoạt động, cách làm hiệu quả là **xác định phép thử gần backend nhất đang thành công**, rồi mở rộng từng tầng. Điều này tránh việc thay firewall dù lỗi thật là Service selector không có endpoint.
+When a NodePort fails, the fastest method is to **find the test closest to the backend that succeeds**, then expand layer by layer. This prevents editing firewalls when the real fault is an empty Service selector.
 
-### 16.1. Kiểm tra Deployment, Pod và ứng dụng
+### 16.1. Check Deployment, Pods, and Application
 
 ~~~bash
 kubectl -n production get deployments,pods -o wide
@@ -1051,14 +1051,14 @@ kubectl -n production logs <pod-name> -c <container-name>
 kubectl -n production get events --sort-by=.metadata.creationTimestamp
 ~~~
 
-Xác minh:
+Verify:
 
-- Container Running và **Pod Ready**? Nếu không, xem reason/liveness/readiness.
-- Ứng dụng đã **bind đúng địa chỉ và cổng** chưa? Một server chỉ listen **127.0.0.1:8080** trong container có thể không nhận request tới PodIP:8080.
-- Pod có bị **OOMKilled**, restart liên tục, image pull lỗi hoặc đang Pending?
-- ReadinessProbe có dùng cổng/đường dẫn đúng? Một Pod Ready=false sẽ không là backend phục vụ traffic bình thường.
+- Container Running and **Pod Ready**? If not, inspect reasons/liveness/readiness.
+- Has the app **bound the right address and port**? A server listening only on **127.0.0.1:8080** inside a container cannot accept traffic arriving at `PodIP:8080`.
+- Is the Pod **OOMKilled**, crash-looping, failing image pulls, or stuck Pending?
+- Does `readinessProbe` target the right port/path? A `Ready=false` Pod will not serve normal traffic.
 
-### 16.2. Kiểm tra cấu hình Service và endpoints
+### 16.2. Check Service Configuration and Endpoints
 
 ~~~bash
 kubectl -n production get service <service-name> -o yaml
@@ -1067,31 +1067,31 @@ kubectl -n production get endpointslices \
   -l 'kubernetes.io/service-name=<service-name>' -o yaml
 ~~~
 
-So trực tiếp:
+Compare directly:
 
-- **spec.type** thực sự là **NodePort**?
-- **spec.ports[].port** là Service port nào?
-- **spec.ports[].nodePort** là số cổng thực được cấp?
-- **spec.ports[].targetPort** trỏ đúng named port/port number ứng dụng không?
-- **spec.selector** có khớp labels của Pod trong namespace không?
-- EndpointSlice có addresses và **conditions.ready** hợp lệ không?
-- **externalTrafficPolicy** hiện là Cluster hay Local?
+- Is **spec.type** actually **NodePort**?
+- What is **spec.ports[].port**?
+- What is the allocated **spec.ports[].nodePort**?
+- Does **spec.ports[].targetPort** point to the app's real named port or port number?
+- Does **spec.selector** match Pod labels in the same namespace?
+- Do EndpointSlices contain valid addresses and **conditions.ready**?
+- Is **externalTrafficPolicy** `Cluster` or `Local`?
 
-**Service không có Ready endpoint** là một vấn đề khác với **node không reachable**. Đừng sửa DNS public trước khi xác minh endpoints.
+**A Service with no Ready endpoints** is a different problem from an **unreachable node**. Never edit public DNS before checking endpoints.
 
-### 16.3. Kiểm tra DNS/ClusterIP từ Pod client
+### 16.3. Test DNS/ClusterIP from a Client Pod
 
-Một phép thử từ Pod client trong namespace giúp tách đường nội bộ:
+Testing from a client Pod in the namespace isolates the internal path:
 
 ~~~text
-Pod client -> Service DNS/ClusterIP:port -> Ready PodIP:targetPort
+Client Pod -> Service DNS/ClusterIP:port -> Ready PodIP:targetPort
 ~~~
 
-Nếu đường này thất bại, xem CoreDNS, Service dataplane, NetworkPolicy, ứng dụng/backend và Pod network. Nếu đường này chạy nhưng NodePort từ mạng ngoài không chạy, tập trung vào node route, địa chỉ node, firewall, NodePort address filtering và externalTrafficPolicy.
+If this fails, inspect CoreDNS, Service dataplane, NetworkPolicies, backend app, and Pod network. If this works while external NodePort fails, focus on node routes, node addresses, firewalls, NodePort address filtering, and `externalTrafficPolicy`.
 
-**kubectl port-forward** có thể hữu ích để xác định backend app hoạt động, nhưng nó đi qua một đường khác; nó không chứng minh NodePort đã được mở/route trên node.
+**kubectl port-forward** is useful to verify the backend app responds, yet it uses a completely different path; it does not prove NodePort is open or routed on nodes.
 
-### 16.4. Kiểm tra node IP và port đang dùng
+### 16.4. Check Node IP and Port Being Used
 
 ~~~bash
 kubectl get nodes -o wide
@@ -1101,211 +1101,211 @@ kubectl -n production get service <service-name> \
   -o jsonpath='{.spec.externalTrafficPolicy}{"\n"}'
 ~~~
 
-Từ mạng được phép, thử kết nối tới **đúng Node IP reachable** và **đúng NodePort**. Một node có ExternalIP nhưng firewall chỉ cho phép các port khác vẫn có thể không truy cập được.
+From an authorized network, connect to the **actual reachable Node IP** and **exact NodePort**. A node with an ExternalIP whose firewall only allows other ports remains unreachable on NodePort.
 
-Nếu Service có nhiều ports, **spec.ports[0]** có thể không phải cổng bạn muốn. Hãy đọc cả Service YAML, tên cổng và protocol trước khi lấy bằng chỉ số.
+If the Service has multiple ports, **`spec.ports[0]`** may not be the port you want. Read the entire Service YAML, port names, and protocols before indexing.
 
-### 16.5. Kiểm tra Cluster hoặc Local đúng bối cảnh
+### 16.5. Evaluate Cluster vs. Local in Context
 
-Với **Cluster**:
+With **Cluster**:
 
-- Node không có Pod local vẫn có thể truy cập.
-- Nếu chỉ một node thất bại, nghi vấn có thể là node IP, firewall, node dataplane hoặc đường mạng trên node ấy.
-- Nếu tất cả nodes thất bại nhưng ClusterIP nội bộ chạy, xem routing/ACL/NodePort support cấp cụm.
+- Nodes without a local Pod should still accept traffic.
+- If only one node fails, suspect that node's IP, firewall, node dataplane, or network path.
+- If all nodes fail while internal ClusterIP works, check routing/ACLs/cluster-level NodePort support.
 
-Với **Local**:
+With **Local**:
 
-- Chỉ thử node có **local Ready endpoint** khi mong kết nối thành công.
-- Node không có Pod local thất bại có thể là **hành vi đúng chính sách**.
-- Nếu external LB gửi traffic tới mọi node bất kể local endpoints, cần sửa LB target health/selection, không chỉ tăng replicas.
+- Expect success only on nodes holding a **local Ready endpoint**.
+- Failure on a node without local Pods may be **expected policy behavior**.
+- If an external LB sends traffic to every node regardless of local endpoints, fix LB target health/selection rather than just adding replicas.
 
-### 16.6. Phân biệt timeout, refusal và lỗi HTTP
+### 16.6. Distinguishing Timeouts, Refusals, and HTTP Errors
 
-| Kết quả ở client | Gợi ý điều tra | Không thể kết luận ngay |
+| Client Observation | Investigation Clue | What Cannot Be Concluded Immediately |
 | --- | --- | --- |
-| **Connection timeout** | Routing/firewall, drop ở dataplane, không có backend theo policy | Chắc chắn lỗi Pod hoặc chắc chắn lỗi firewall |
-| **Connection refused/reset** | Không có listener/route/backend, dataplane hoặc ứng dụng đóng kết nối | Cổng NodePort chưa được cấp |
-| **HTTP 200 nhưng nội dung sai** | Có thể tới nhầm Service/backend hoặc app trả sai | Networking chắc chắn hỏng |
-| **HTTP 404** | App/proxy trả 404 vì path/host sai | NodePort không hoạt động |
-| **HTTP 502/503 từ proxy phía trước** | Proxy/LB có thể không tới được upstream hoặc backend lỗi | Lỗi trực tiếp do kube-proxy |
-| **Pod Ready nhưng NodePort lỗi** | Điểm vào ngoài, ACL, node route, policy Local, NAT | Readiness probe đảm bảo external access |
-| **Lúc được lúc không** | Một số nodes không reachable, Local endpoints biến động, connection timeouts | Chỉ cần tăng CPU limit |
-| **Source IP trong app khác client** | NAT, upstream proxy, externalTrafficPolicy, CNI | Kubernetes nhất định đã làm SNAT |
+| **Connection timeout** | Routing/firewall, dataplane drop, no endpoint per policy | Definitely a Pod crash or definitely a firewall |
+| **Connection refused/reset** | No listener/route/backend, or dataplane/app closed connection | NodePort wasn't allocated |
+| **HTTP 200 with wrong content** | Hit wrong Service/backend or app returned wrong response | Networking is definitely broken |
+| **HTTP 404** | App/proxy returned 404 for wrong path/host | NodePort isn't working |
+| **HTTP 502/503 from upstream proxy** | Proxy/LB cannot reach upstream or backend failed | Directly a kube-proxy bug |
+| **Pod Ready yet NodePort fails** | External entry, ACLs, node routes, Local policy, NAT | Readiness guarantees external access |
+| **Intermittent success** | Some nodes unreachable, fluctuating Local endpoints, timeouts | Just bump CPU limits |
+| **Source IP in app differs from client** | NAT, upstream proxy, externalTrafficPolicy, CNI | Kubernetes definitely performed SNAT |
 
-**HTTP response có status rõ** cho thấy yêu cầu đã tới một endpoint ứng dụng/proxy nào đó; phải xác định đúng hop và host/path trước khi quy nguyên nhân cho NodePort.
+**An HTTP response with a clear status code** proves the request reached an application or proxy endpoint; identify the exact hop and host/path before blaming NodePort.
 
-## 17. Những tình huống nâng cao
+## 17. Advanced Scenarios
 
 ### 17.1. Service sessionAffinity: ClientIP
 
-Service có thể khai báo:
+A Service can declare:
 
 ~~~yaml
 spec:
   sessionAffinity: ClientIP
 ~~~
 
-Khi được hỗ trợ bởi dataplane, điều này có thể tăng khả năng các kết nối từ cùng một client IP được gắn với backend nhất định trong thời gian affinity. Nhưng:
+When supported by the dataplane, this increases the likelihood that connections from the same client IP stick to a given backend during the affinity window. However:
 
-- Nếu nhiều clients đi qua một NAT, chúng có thể chia sẻ IP nguồn.
-- Nếu client IP bị SNAT ở phía NodePort hoặc upstream, affinity có thể dựa trên IP không phải người dùng cuối.
-- Affinity không bảo đảm backend không bao giờ đổi khi Pod bị xóa hoặc không Ready.
-- Nó không thay thế session store/chia sẻ trạng thái của ứng dụng.
+- Multiple clients behind NAT share one source IP.
+- If client IP is SNATed at NodePort or upstream, affinity keys on a non-end-user IP.
+- Affinity cannot prevent switching backends when a Pod is deleted or becomes NotReady.
+- It does not replace an application session store or shared state.
 
-Đừng dùng sessionAffinity như giải pháp thay cho authentication hoặc persistence của phiên người dùng.
+Never rely on `sessionAffinity` as a substitute for authentication or user session persistence.
 
-### 17.2. Dual-stack IPv4/IPv6
+### 17.2. Dual-Stack IPv4/IPv6
 
-Một Service có thể được cấu hình IPv4/IPv6 theo chính sách dual-stack của cluster. Khả năng truy cập NodePort qua một địa chỉ IPv6 phụ thuộc:
+Services can configure IPv4/IPv6 under cluster dual-stack policies. NodePort reachability over IPv6 depends on:
 
-- Node có địa chỉ IPv6 và đường mạng IPv6 phù hợp.
-- Service IP family/IP family policy hỗ trợ.
-- Dataplane NodePort xử lý address family đó.
-- Firewall, upstream NAT/LB và ứng dụng xử lý giao thức tương ứng.
+- Nodes having IPv6 addresses and valid IPv6 network paths.
+- Supporting Service IP family / IP family policy.
+- NodePort dataplane handling that address family.
+- Firewalls, upstream NAT/LB, and the app supporting that family.
 
-Không suy rằng curl NodePort qua IPv4 thành công có nghĩa kết nối IPv6 cũng thành công. DNS nội bộ của Service có thể trả các record tương ứng IP families của ClusterIP, nhưng đó là chuyện khác với Node IP được public qua DNS.
+Do not infer IPv6 NodePort works because IPv4 works. Internal Service DNS can return records for ClusterIP IP families, which is separate from public DNS for Node IPs.
 
-### 17.3. UDP và SCTP
+### 17.3. UDP and SCTP
 
-NodePort không chỉ có thể dùng TCP. Tuy nhiên:
+NodePort is not limited to TCP. However:
 
-- UDP không có quá trình TCP connect/HTTP response nên cần client kiểm thử giao thức đúng.
-- Firewall/NACL thường có rule tách theo protocol.
-- Application-level timeouts và packet loss gây trải nghiệm khác TCP.
-- SCTP cần hỗ trợ phù hợp của cluster, OS, CNI/dataplane và phiên bản Kubernetes.
+- UDP has no TCP handshake or HTTP response, requiring protocol-appropriate test clients.
+- Firewalls/NACLs usually separate rules by protocol.
+- Application-level timeouts and packet loss behave differently from TCP.
+- SCTP requires support across cluster, OS, CNI/dataplane, and Kubernetes version.
 
-Không dùng **curl HTTP/TCP** để xác nhận Service đã khai báo **protocol: UDP** rồi báo lỗi Service.
+Never test a **`protocol: UDP`** Service with **HTTP/TCP `curl`** and report the Service as broken.
 
-### 17.4. Service có nhiều ports
+### 17.4. Multi-Port Services
 
-Với nhiều service ports, dùng **name** khác nhau và đảm bảo từng port ánh xạ tới targetPort/NodePort/protocol đúng. Khi đọc API:
+With multiple Service ports, give each a distinct **name** and ensure every port maps to the right `targetPort`, `nodePort`, and `protocol`. When inspecting via API:
 
 ~~~bash
 kubectl -n production get service <service-name> -o yaml
 ~~~
 
-Đừng chỉ đọc **spec.ports[0]** nếu Service có http, metrics và gRPC ports. Mỗi đường đi có thể dùng port và protocol khác nhau, và nên đánh giá **có thật cần lộ metrics/admin port qua NodePort không**.
+Never inspect only **`spec.ports[0]`** if the Service exposes HTTP, metrics, and gRPC ports. Each path uses its own port and protocol, and you should evaluate **whether metrics/admin ports should even be exposed via NodePort**.
 
-### 17.5. Những NodePort được hỗ trợ bởi dataplane khác kube-proxy
+### 17.5. NodePorts Backed by Non-kube-proxy Dataplanes
 
-Khi cluster dùng eBPF service load balancing hoặc một cơ chế proxy khác, sơ đồ logic **Node IP:NodePort → Pod backend** vẫn là điểm xuất phát, nhưng các chi tiết như:
+When a cluster uses eBPF service load balancing or another proxy mechanism, the logical model **Node IP:NodePort → backend Pod** remains the starting point, yet implementation details such as:
 
-- Rule iptables có hay không.
-- Cách chọn endpoint và session affinity.
-- SNAT/client source IP.
-- Giới hạn node addresses.
-- NetworkPolicy enforcement.
-- Metrics cần xem ở thành phần nào.
+- Presence or absence of iptables rules,
+- Endpoint selection and session affinity mechanics,
+- SNAT and client source IP behavior,
+- Node address restrictions,
+- NetworkPolicy enforcement,
+- Relevant metrics components,
 
-có thể khác nhau. **Không thay iptables hoặc cài kube-proxy lại khi chưa xác nhận cluster đang dùng dataplane nào**. Với lỗi nâng cao, dùng tài liệu và quy trình quan sát của CNI/platform cụ thể.
+may differ. **Never rewrite iptables or reinstall kube-proxy without first confirming which dataplane the cluster runs.** For deep issues, follow the specific CNI/platform documentation and observability procedures.
 
-### 17.6. Service không có selector
+### 17.6. Selectorless Services
 
-Kubernetes có thể cấu hình Service không có selector và quản lý EndpointSlices theo cách thủ công, thường dành cho tích hợp đặc biệt. Khi đó, việc Service không chọn Pod theo labels là **có chủ đích**, nhưng EndpointSlice đúng, ownership và bảo mật trở thành trách nhiệm của người vận hành. Bài lab dùng **selector-based Service** để dễ quan sát và tránh cấu hình endpoints thủ công không cần thiết.
+Kubernetes supports Services without selectors and manually managed EndpointSlices for special integrations. There, a Service not selecting Pods by labels is **intentional**, while accurate EndpointSlices, ownership, and security become the operator's responsibility. This lab uses a **selector-based Service** for straightforward observation without manual endpoint management.
 
-## 18. Bảng sự cố NodePort thường gặp
+## 18. Common NodePort Troubleshooting Table
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | Check |
 | --- | --- | --- |
-| Service có NodePort nhưng không có backend | Selector sai hoặc Pod chưa Ready | Labels, readiness, EndpointSlice |
-| Client gọi NodeIP:80 không được | Nhầm Service port 80 với nodePort | Đọc spec.ports[].nodePort |
-| Từ trong cluster gọi Service DNS thành công, từ laptop lỗi | Không route tới Node IP/ACL/firewall | Node IP, VPC/VPN, security group, nodePortAddresses |
-| Node có Pod chạy được, node khác không | externalTrafficPolicy Local hoặc lỗi mạng node kia | EndpointSlice nodeName, policy và Node reachability |
-| Mọi node đều timeout từ Internet | Nodes private hoặc chặn public traffic | Kiến trúc IP/NAT/LB, firewall |
-| NodePort có trên Service nhưng ss không thấy LISTEN | Dataplane dùng rules/eBPF thay vì userspace listener | Xác nhận Service proxy implementation |
-| Pod Running nhưng EndpointSlice không Ready | ReadinessProbe không đạt | Pod conditions, logs, probe endpoint |
-| Service targetPort là http nhưng Pod không có named port | Không giải quyết được target đúng | Pod ports và Service targetPort |
-| Truy cập TCP được nhưng HTTP 404 | Đường dẫn/Host header hoặc app routing | Response headers, app/proxy logs |
-| HTTP requests không chia đều qua các Pod | Connection reuse, session affinity hoặc routing policy | Requests/connections và backend metrics |
-| Cần client IP nhưng app thấy node IP | SNAT/NAT ở Service hoặc upstream | externalTrafficPolicy, packet path, proxy config |
-| externalTrafficPolicy Local làm client timeout sau rollout | Local Ready endpoint đã chuyển sang node khác | Pod placement, health check upstream |
-| Ingress hoạt động nhưng NodePort trực tiếp lỗi | Ingress sử dụng một đường truy cập khác hoặc LB port mapping | Tách đường Ingress và NodePort |
-| Port-forward thành công nhưng NodePort không được | Port-forward bypass Node IP/port path | Test NodeIP:nodePort từ mạng phù hợp |
-| NodePort cấp phát bị từ chối | Cổng ngoài range/đã bị giữ hoặc policy API | API error, dải nodePort được cấu hình |
-| Service bị xóa/tạo lại và cổng đổi | NodePort tự cấp phát lại | Cập nhật firewall/client/LB hoặc quản lý cổng |
-| Pod mới được tạo nhưng traffic lỗi ngắn hạn | Readiness/termination/drain chưa phối hợp | EndpointSlice, probes, rollout, logs |
-| ClusterIP thành công, NodePort UDP thất bại | Firewall UDP/protocol dataplane không phù hợp | Service protocol, network ACL, CNI |
-| NetworkPolicy được tạo nhưng traffic vẫn vào | CNI không thực thi policy hoặc NAT thay source IP | CNI support, policy selection và packet path |
-| DNS Service không phân giải được từ mạng ngoài | Cluster DNS là namespace DNS nội bộ | Dùng DNS ngoài/LB entrypoint nếu cần |
-| NodePort bị quét hoặc tấn công | Port được mở trên node có public path | Thu hẹp network, auth/TLS, security monitoring |
+| Service has NodePort yet zero backends | Wrong selector or unready Pods | Labels, readiness, EndpointSlices |
+| Client calls `NodeIP:80` and fails | Confused Service port 80 with `nodePort` | Check `spec.ports[].nodePort` |
+| In-cluster Service DNS works, laptop fails | No route to Node IP, ACL/firewall | Node IP, VPC/VPN, security groups, `nodePortAddresses` |
+| Works on node with Pod, fails on others | `externalTrafficPolicy: Local` or node network error | EndpointSlice `nodeName`, policy, node reachability |
+| All nodes time out from Internet | Private nodes or blocked public traffic | IP/NAT/LB architecture, firewalls |
+| Service has NodePort yet `ss` shows no LISTEN | Dataplane uses packet rules/eBPF instead of userspace listener | Confirm Service proxy implementation |
+| Pod Running yet EndpointSlice not Ready | `readinessProbe` failing | Pod conditions, logs, probe endpoint |
+| Service `targetPort` is `http` yet Pod lacks named port | Cannot resolve right target | Pod ports and Service `targetPort` |
+| TCP connects yet returns HTTP 404 | Wrong path, Host header, or app routing | Response headers, app/proxy logs |
+| HTTP requests skew toward one Pod | Connection reuse, session affinity, routing policy | Requests/connections and backend metrics |
+| Need client IP yet app sees node IP | SNAT/NAT at Service or upstream | `externalTrafficPolicy`, packet path, proxy config |
+| `externalTrafficPolicy: Local` times out after rollout | Local Ready endpoint moved to another node | Pod placement, upstream health checks |
+| Ingress works while direct NodePort fails | Ingress uses a separate path or LB port mapping | Separate Ingress path from NodePort path |
+| Port-forward works while NodePort fails | Port-forward bypasses Node IP/port path | Test `NodeIP:nodePort` from proper network |
+| NodePort allocation rejected | Port outside range, already taken, or API policy | API error, configured `nodePort` range |
+| Service recreated and port changed | Auto-reallocated NodePort | Update firewalls/clients/LB or manage ports explicitly |
+| Brief errors when new Pods appear | Readiness/termination/draining uncoordinated | EndpointSlice, probes, rollout, logs |
+| ClusterIP works while UDP NodePort fails | UDP firewall or protocol dataplane issue | Service protocol, network ACLs, CNI |
+| NetworkPolicy exists yet traffic still enters | CNI doesn't enforce policy or NAT alters source IP | CNI support, policy selectors, packet path |
+| Service DNS does not resolve externally | Cluster DNS is internal namespace DNS | Use external DNS / LB entrypoint as appropriate |
+| NodePort scanned or attacked | Port open on nodes with public route | Restrict network, enforce auth/TLS, security monitoring |
 
-## 19. Checklist triển khai NodePort an toàn
+## 19. Safe NodePort Deployment Checklist
 
-Trước khi phát hành một Service NodePort:
+Before releasing a NodePort Service:
 
-1. **Mục đích:** Có thật cần NodePort không, hay ClusterIP/Ingress/Gateway/LoadBalancer phù hợp hơn?
-2. **Phạm vi:** Node IP nào reachable từ client? Là private/VPN hay public?
-3. **Dải cổng:** Đã xác minh **nodePort** được cấp hoặc cổng thủ công nằm trong range hợp lệ chưa?
-4. **Ánh xạ:** Đã kiểm tra **port**, **targetPort**, **nodePort**, tên cổng và protocol?
-5. **Backend:** Service selector có khớp Pod labels? EndpointSlice có Ready endpoints?
-6. **Readiness:** Pod có trả Ready đúng lúc ứng dụng thực sự phục vụ được request?
-7. **Placement:** Với Local, những nodes nhận traffic có local Ready endpoints không?
-8. **Chính sách:** Cluster hay Local phù hợp yêu cầu source IP, cross-node hop và LB health?
-9. **Firewall:** Chỉ mở NodePort cho mạng/nguồn thực sự cần, không mặc định toàn Internet?
-10. **NetworkPolicy:** CNI có thực thi, và source IP qua NAT có làm policy khác dự kiến?
-11. **TLS và auth:** Ai terminate TLS, ai xác thực và phân quyền client?
-12. **Node lifecycle:** Client/LB có cơ chế bỏ node bị lỗi hoặc được thay không?
-13. **Ingress/LB:** Nếu có upstream LB, health checks, timeouts và drain đã phù hợp chưa?
-14. **Capacity:** Pod resources và phân bố qua nodes/zones có tránh single point of failure không?
-15. **Rolling update:** Đã kiểm tra readiness, EndpointSlice và graceful shutdown khi thay Pod chưa?
-16. **Monitoring:** Có metrics/logs cho NodePort traffic, backend Ready, error rate, timeout và node reachability?
-17. **GitOps:** Thay đổi Service/port được quản lý trong nguồn desired state và có kế hoạch rollback?
-18. **RBAC:** Người tạo Service/đọc Nodes có quyền tối thiểu?
-19. **Thử nghiệm:** Đã tách phép thử Pod → ClusterIP/DNS → NodePort từ client thật?
-20. **Cleanup:** Có đóng NodePort và firewall rules tạm sau khi lab/đợt thử hoàn tất?
+1. **Purpose:** Is NodePort truly needed, or is ClusterIP/Ingress/Gateway/LoadBalancer better?
+2. **Scope:** Which Node IPs are reachable from clients—private/VPN or public?
+3. **Port range:** Verified allocated `nodePort` or manual port falls within the valid range?
+4. **Mapping:** Verified `port`, `targetPort`, `nodePort`, port names, and protocols?
+5. **Backends:** Does Service selector match Pod labels, and does EndpointSlice have Ready endpoints?
+6. **Readiness:** Do Pods report Ready only when the app can genuinely serve requests?
+7. **Placement:** For `Local`, do all traffic-receiving nodes host local Ready endpoints?
+8. **Policy:** Does `Cluster` or `Local` fit source IP, cross-node hop, and LB health needs?
+9. **Firewalls:** Is NodePort restricted strictly to required networks/sources, never open to the whole Internet by default?
+10. **NetworkPolicy:** Does CNI enforce it, and how does NAT affect source IP matching?
+11. **TLS and auth:** Who terminates TLS, and who authenticates/authorizes clients?
+12. **Node lifecycle:** Do clients/LBs automatically drop failed or replaced nodes?
+13. **Ingress/LB:** If an upstream LB exists, are health checks, timeouts, and draining tuned?
+14. **Capacity:** Do Pod resources and spread across nodes/zones avoid single points of failure?
+15. **Rolling updates:** Are readiness, EndpointSlice updates, and graceful shutdown verified across Pod replacement?
+16. **Monitoring:** Are metrics/logs tracking NodePort traffic, Ready backends, error rates, timeouts, and node reachability?
+17. **GitOps:** Are Service/port changes tracked in the desired-state repository with a rollback plan?
+18. **RBAC:** Do Service creators and Node readers follow least privilege?
+19. **Testing:** Tested Pod → ClusterIP/DNS → NodePort separately from a real client?
+20. **Cleanup:** Are temporary NodePorts and firewall rules closed once lab/testing finishes?
 
-## 20. Những hiểu lầm phổ biến
+## 20. Common Misconceptions
 
-| Hiểu lầm | Cách hiểu đúng |
+| Misconception | Reality |
 | --- | --- |
-| “NodePort là một public IP” | Nó là port truy cập qua Node IP có thể route được, không tự cấp IP công khai |
-| “NodePort dùng port=80 nên gọi NodeIP:80” | Phải gọi **NodeIP:nodePort**, thường là cổng khác 80 |
-| “targetPort là cổng mở trên node” | targetPort là cổng Pod backend |
-| “containerPort mở cổng firewall” | containerPort là khai báo container; app phải listen thực tế |
-| “NodePort giống hostPort” | NodePort thuộc Service/dataplane, có thể route nhiều endpoints |
-| “Node nào không chạy Pod thì không dùng được NodePort” | Với Cluster có thể forward tới backend trên node khác |
-| “externalTrafficPolicy Local vẫn forward cross-node khi không có Pod” | Local chỉ chọn backend local cho external traffic |
-| “externalTrafficPolicy Cluster luôn giữ client IP” | NAT/SNAT có thể thay IP nhìn thấy ở Pod |
-| “Local luôn đảm bảo IP người dùng thật” | Upstream proxy/NAT vẫn có thể đã thay nguồn |
-| “Load balancer tự có health check cho NodePort thuần” | Cần cấu hình health check/upstream; healthCheckNodePort liên quan LB phù hợp |
-| “DNS nội bộ NodePort trả về Node IP” | DNS Service thông thường trả về ClusterIP |
-| “NodePort tự tạo domain DNS public” | DNS public là hệ thống khác |
-| “Có nodePort nghĩa firewall đã mở” | ACL/routing/firewall có thể vẫn chặn |
-| “Không thấy port LISTEN trong ss nghĩa NodePort hỏng” | Service proxy có thể dùng packet rewriting/eBPF |
-| “Pod Running nghĩa NodePort có endpoint Ready” | Readiness và EndpointSlice cần được kiểm tra |
-| “Port-forward thành công chứng minh NodePort truy cập từ ngoài” | Port-forward là một đường khác |
-| “NodePort tự cấp TLS/auth” | TLS và auth do ứng dụng/proxy/controller cung cấp |
-| “Service load balance chính xác từng HTTP request” | Connection reuse và dataplane có thể tạo phân bố không đều |
-| “Tất cả Node IP đều reachable từ Internet” | InternalIP thường không có public route |
-| “NetworkPolicy luôn chặn đủ mọi đường tới NodePort” | Phụ thuộc CNI, NAT và chính sách hạ tầng |
-| “Service type NodePort là yêu cầu bắt buộc cho mọi Ingress” | Tùy Ingress/Gateway controller và kiến trúc entrypoint |
+| "NodePort is a public IP" | It is a port accessed via a routable Node IP, not a public IP allocation |
+| "NodePort uses port=80 so call NodeIP:80" | You must call **`NodeIP:nodePort`**, usually a port different from 80 |
+| "targetPort is the port opened on the node" | `targetPort` is the port on the backend Pod |
+| "containerPort opens firewall ports" | `containerPort` is a container declaration; the app must actually listen |
+| "NodePort is identical to hostPort" | NodePort belongs to a Service/dataplane and routes to multiple endpoints |
+| "A node without a Pod cannot serve NodePort" | With `Cluster`, it can forward to backends on other nodes |
+| "externalTrafficPolicy Local still forwards cross-node when empty" | `Local` selects only local backends for external traffic |
+| "externalTrafficPolicy Cluster always keeps client IP" | NAT/SNAT can replace the source IP seen at the Pod |
+| "Local always guarantees real end-user IP" | Upstream proxies/NAT can still rewrite the source IP |
+| "Load balancers get automatic health checks for plain NodePorts" | Upstream health checks must be configured; `healthCheckNodePort` applies to compatible LB Services |
+| "Internal NodePort DNS returns Node IPs" | Standard Service DNS returns the ClusterIP |
+| "NodePort creates public DNS domains" | Public DNS is a separate system |
+| "Having a nodePort means the firewall is open" | ACLs, routing, or firewalls can still block traffic |
+| "No LISTEN port in ss means NodePort is broken" | Service proxies can use packet rewriting or eBPF |
+| "Pod Running means NodePort has a Ready endpoint" | Readiness and EndpointSlices must be verified |
+| "Port-forward working proves NodePort works externally" | Port-forward uses a completely different path |
+| "NodePort automatically provides TLS/auth" | TLS and auth must be implemented by app, proxy, or controller |
+| "Services load-balance every HTTP request evenly" | Connection reuse and dataplane algorithms can skew distribution |
+| "All Node IPs are Internet-reachable" | InternalIPs usually have no public route |
+| "NetworkPolicy always blocks all paths to NodePort" | Depends on CNI enforcement, NAT, and infrastructure policies |
+| "Service type NodePort is mandatory for every Ingress" | Depends on Ingress/Gateway controller and entrypoint design |
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-Check Questions
 
-1. Service **NodePort** bổ sung khả năng nào so với **ClusterIP**?
-2. Trong manifest **port: 80, targetPort: 8080, nodePort: 31234**, client trong cluster và client qua node dùng những cổng nào?
-3. **containerPort** khác **targetPort** và **hostPort** như thế nào?
-4. NodePort có tự làm Node InternalIP trở thành public IP hay không? Vì sao?
-5. Vì sao một node không có Pod backend vẫn có thể nhận traffic NodePort khi dùng **externalTrafficPolicy: Cluster**?
-6. Khi **externalTrafficPolicy: Local**, điều gì xảy ra nếu client gọi một node không có local Ready endpoint?
-7. Vì sao Local có thể giúp giữ source IP nhưng không bảo đảm ứng dụng thấy IP client gốc khi có upstream proxy/NAT?
-8. **Service selector** và **EndpointSlice** ảnh hưởng đường NodePort ra sao?
-9. Pod đang Running nhưng readinessProbe thất bại có chắc được dùng làm endpoint phục vụ traffic không?
-10. NodePort được cấp tự động nằm trong dải nào theo cấu hình thông dụng và lấy cổng thật bằng lệnh nào?
-11. Tại sao lỗi không thấy LISTEN trên nodePort qua công cụ xem socket không phải bằng chứng chắc chắn NodePort hỏng?
-12. **nodePortAddresses** có thể ảnh hưởng những địa chỉ node nào xử lý NodePort như thế nào?
-13. Vì sao **kubectl port-forward** thành công chưa chứng minh NodePort từ ngoài cluster hoạt động?
-14. DNS tên **api.demo.svc.cluster.local** của NodePort thông thường trỏ tới loại IP nào?
-15. Khi NodePort chạy trên kind nhưng laptop không tới NodeIP, cần kiểm tra kiến trúc mạng nào?
-16. Vì sao phải phân biệt lỗi **HTTP 404** với **connection timeout** trong quá trình chẩn đoán?
-17. Một Service NodePort có hai ports TCP và UDP; vì sao curl TCP không kiểm thử được luồng UDP?
-18. Khi Deployment rollout làm Pod backend chuyển node, chính sách **Cluster/Local** tạo khác biệt gì?
-19. Nếu client cấu hình cố định NodeIP của một node rồi node đó bị xóa, Service có tự đổi NodeIP ở phía client không?
-20. Khi cần TLS, auth, host-based routing và public DNS, vì sao chỉ NodePort thường chưa đủ?
-21. NetworkPolicy có thể ảnh hưởng traffic NodePort ở mức nào, và vì sao NAT/CNI cần được xét?
-22. Trong lab, cách kiểm tra khác nhau giữa DNS/ClusterIP và NodePort là gì?
-23. Nếu EndpointSlice không có Ready endpoints, tại sao mở thêm cổng firewall không giải quyết được vấn đề?
-24. Với Local phía sau một external LB, cần chú ý health checking những node nào?
-25. Trong production, vì sao phải gắn NodePort với readiness, topology spread, node lifecycle và monitoring?
+1. What capability does a **NodePort** Service add over **ClusterIP**?
+2. Given **port: 80, targetPort: 8080, nodePort: 31234**, which ports do in-cluster clients and node-reaching clients use?
+3. How does **containerPort** differ from **targetPort** and **hostPort**?
+4. Does NodePort turn a Node InternalIP into a public IP? Why or why not?
+5. Why can a node with no local backend Pod still accept NodePort traffic under **externalTrafficPolicy: Cluster**?
+6. With **externalTrafficPolicy: Local**, what happens if a client calls a node lacking any local Ready endpoint?
+7. Why can `Local` help preserve source IP yet still not guarantee the app sees the original user IP behind an upstream proxy/NAT?
+8. How do **Service selector** and **EndpointSlice** affect the NodePort path?
+9. Is a Running Pod whose `readinessProbe` fails used as a normal traffic-serving endpoint?
+10. What is the common default range for auto-allocated NodePorts, and which command retrieves the assigned port?
+11. Why is seeing no LISTEN socket for `nodePort` not proof that NodePort is broken?
+12. How can **nodePortAddresses** restrict which node addresses serve NodePort?
+13. Why does a successful **kubectl port-forward** not prove NodePort works from outside the cluster?
+14. What type of IP does standard NodePort DNS **`api.demo.svc.cluster.local`** resolve to?
+15. When NodePort works inside kind yet a laptop cannot reach the NodeIP, which network architecture layer must you inspect?
+16. Why should you distinguish an **HTTP 404** from a **connection timeout** during diagnosis?
+17. A NodePort Service has both TCP and UDP ports; why can't TCP `curl` test the UDP flow?
+18. When a Deployment rollout moves backend Pods between nodes, what difference does **Cluster vs. Local** make?
+19. If a client hardcodes one node's NodeIP and that node is deleted, does the Service automatically update the client's IP?
+20. When you need TLS, auth, host-based routing, and public DNS, why is NodePort alone usually insufficient?
+21. At what level can NetworkPolicy affect NodePort traffic, and why must NAT/CNI be considered?
+22. In the lab, what is the difference between testing DNS/ClusterIP and testing NodePort?
+23. If EndpointSlice has zero Ready endpoints, why won't opening more firewall ports fix the issue?
+24. With `Local` behind an external LB, which nodes must health checks track?
+25. In production, why must NodePort be paired with readiness, topology spread, node lifecycle handling, and monitoring?
 
-**Ghi nhớ:** **NodePort cho phép truy cập Service qua Node IP:nodePort trong phạm vi mạng thực sự cho phép**, đồng thời vẫn giữ đường ClusterIP/DNS nội bộ của Service. **port** là cổng Service, **targetPort** là cổng backend, **nodePort** là cổng ở điểm vào node. **externalTrafficPolicy: Cluster** có thể chuyển tiếp sang Pod trên node khác, còn **Local** chỉ dùng endpoints local cho external traffic và có những hệ quả về source IP/health checking. Hãy luôn kiểm tra **route, firewall, Service selector, EndpointSlice, readiness, CNI/dataplane và bảo mật**, thay vì suy rằng tạo Service NodePort đồng nghĩa dịch vụ đã an toàn và truy cập được từ Internet.
+**Key Takeaways:** **NodePort allows accessing a Service via `Node IP:nodePort` within actually permitted network scope**, while preserving the internal ClusterIP/DNS path. **port** is the Service port, **targetPort** is the backend port, and **nodePort** is the node-entry port. **externalTrafficPolicy: Cluster** can forward to Pods on other nodes, whereas **Local** uses only local endpoints for external traffic with trade-offs for source IP and health checking. Always inspect **routing, firewalls, Service selectors, EndpointSlices, readiness, CNI/dataplane, and security**, rather than assuming creating a NodePort Service makes a service secure or Internet-reachable.

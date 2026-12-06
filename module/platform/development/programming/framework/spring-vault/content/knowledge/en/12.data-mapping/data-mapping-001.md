@@ -1,22 +1,22 @@
-# VaultResponse, VaultResponseSupport và phần dữ liệu nghiệp vụ
+# VaultResponse, VaultResponseSupport, and Business Data
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Khi một ứng dụng Java truy cập HashiCorp Vault bằng Spring Vault, kết quả trả về không chỉ có thông tin ứng dụng cần dùng (mật khẩu, khóa API, cấu hình kết nối). Vault còn trả về **thông tin bao ngoài phản hồi** như mã yêu cầu, thông tin lease, cảnh báo và đôi khi là thông tin xác thực. Hai kiểu `VaultResponse` và `VaultResponseSupport<T>` giúp Java biểu diễn các phần này mà không trộn lẫn chúng với dữ liệu nghiệp vụ.
+When a Java application accesses HashiCorp Vault using Spring Vault, the returned result contains more than just the information the application needs (passwords, API keys, connection settings). Vault also returns **response envelope metadata** such as request IDs, lease details, warnings, and sometimes authentication information. The two types `VaultResponse` and `VaultResponseSupport<T>` allow Java to represent these parts without mixing them with business data.
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `VaultResponse` với `VaultResponseSupport<T>` và xác định kiểu dữ liệu do `getData()` trả về.
-2. Tách phần dữ liệu nghiệp vụ khỏi metadata, lease và thông tin xác thực của phản hồi Vault.
-3. Đọc secrets bằng `VaultOperations`/`VaultTemplate` và `VaultKeyValueOperations`, kể cả sự khác biệt giữa KV v1 và KV v2.
-4. Ánh xạ secrets vào `Map<String, Object>` hoặc một kiểu Java cụ thể, đồng thời xử lý trường hợp dữ liệu không tồn tại hoặc không hợp lệ.
-5. Tránh ghi lộ secrets khi chẩn đoán lỗi, ghi log và kiểm thử.
+1. Distinguish `VaultResponse` from `VaultResponseSupport<T>` and determine the data type returned by `getData()`.
+2. Separate business data from metadata, lease details, and authentication information in a Vault response.
+3. Read secrets using `VaultOperations`/`VaultTemplate` and `VaultKeyValueOperations`, including the differences between KV v1 and KV v2.
+4. Map secrets into a `Map<String, Object>` or a specific Java type while handling missing or invalid data.
+5. Avoid leaking secrets during error diagnostics, logging, and testing.
 
-> **Phạm vi:** Bài tập trung vào **cấu trúc phản hồi và ánh xạ dữ liệu** trong Spring Vault. Việc thiết lập phương thức xác thực theo workload, cấp policy, gia hạn token/lease, mã hóa Transit và cấp chứng chỉ PKI được nhắc đến để đặt ngữ cảnh; mỗi nội dung đó cần quy trình riêng. Các ví dụ giả định ứng dụng đã có một `VaultOperations`/`VaultTemplate` được cấu hình hợp lệ và Vault policy cho phép đọc đường dẫn tương ứng.
+> **Scope:** This lesson focuses on **response structure and data mapping** in Spring Vault. Setting up workload authentication methods, issuing policies, renewing tokens/leases, Transit encryption, and issuing PKI certificates are mentioned for context; each of those topics requires its own workflow. The examples assume the application already has a properly configured `VaultOperations`/`VaultTemplate` and a Vault policy allowing reads on the corresponding paths.
 
-## 1. Hiểu phản hồi của Vault trước khi ánh xạ
+## 1. Understanding Vault Responses Before Mapping
 
-Vault cung cấp API qua HTTP. Phản hồi thành công từ nhiều endpoint có dạng JSON tổng quát gần như sau (các giá trị chỉ mang tính minh họa):
+Vault exposes its API over HTTP. A successful response from many endpoints has a general JSON shape similar to the following (values are illustrative only):
 
 ```json
 {
@@ -25,69 +25,69 @@ Vault cung cấp API qua HTTP. Phản hồi thành công từ nhiều endpoint c
   "renewable": false,
   "lease_duration": 0,
   "data": {
-    "apiKey": "<gia-tri-bi-mat>",
+    "apiKey": "<secret-value>",
     "endpoint": "https://payments.internal.example"
   },
   "warnings": null
 }
 ```
 
-Đọc cấu trúc trên theo **hai lớp**:
+Read the structure above in **two layers**:
 
 ```text
-Phản hồi Vault
+Vault Response
 ├── request_id, lease_id, lease_duration, renewable, warnings, ...
-│   └── Thông tin bao ngoài: theo dõi yêu cầu và vòng đời secrets
+│   └── Envelope information: request tracking and secret lifecycle
 └── data
-    └── Dữ liệu do secrets engine trả về
+    └── Data returned by the secrets engine
         ├── apiKey
         └── endpoint
 ```
 
-`data` là tên **trường trong phản hồi Vault**; nó không tự động đồng nghĩa với một đối tượng Java đã được kiểm tra tính hợp lệ. Với một số secrets engine, chính phần `data` còn chứa các lớp cấu trúc khác. Với một số API xác thực, dữ liệu quan trọng có thể nằm trong `auth`; với một số phản hồi PKI, dữ liệu lại có các trường chứng chỉ và khóa. Vì thế, cần hiểu endpoint đang gọi trước khi quyết định ánh xạ.
+`data` is the name of a **field in the Vault response**; it does not automatically equate to a validated Java object. For some secrets engines, the `data` field itself contains additional nested structural layers. For certain authentication APIs, the key payload may live under `auth`; for some PKI responses, the payload contains certificate and key fields. Therefore, you should understand the endpoint being called before deciding how to map it.
 
-Trong ví dụ dịch vụ thanh toán, dữ liệu nghiệp vụ là `apiKey` và `endpoint`. `request_id` hỗ trợ truy vết, còn `lease_id` và `lease_duration` mô tả vòng đời một secret có lease khi endpoint cung cấp những thông tin đó. Không nên đưa các trường bao ngoài vào lớp `PaymentSecret` chỉ vì chúng cùng xuất hiện trong một JSON.
+In the payment service example, the business data consists of `apiKey` and `endpoint`. `request_id` helps with tracing, while `lease_id` and `lease_duration` describe the lifecycle of a leased secret when the endpoint provides that information. Do not put envelope fields into the `PaymentSecret` class just because they appear in the same JSON response.
 
-## 2. `VaultResponseSupport<T>` và `VaultResponse` khác nhau thế nào?
+## 2. How Do `VaultResponseSupport<T>` and `VaultResponse` Differ?
 
-Hai lớp nằm trong package `org.springframework.vault.support`:
+Both classes are in the `org.springframework.vault.support` package:
 
 ```java
-public class VaultResponseSupport<T> { /* dữ liệu có kiểu T */ }
+public class VaultResponseSupport<T> { /* data of type T */ }
 
 public class VaultResponse
         extends VaultResponseSupport<Map<String, Object>> { /* ... */ }
 ```
 
-Đoạn trên mô tả **quan hệ kiểu**, không phải mã cần viết lại trong dự án. `VaultResponseSupport<T>` là kiểu tổng quát chứa dữ liệu `T` và thông tin bao ngoài của phản hồi; `VaultResponse` là biến thể chuyên biệt mà `data` được ánh xạ vào `Map<String, Object>`.
+The snippet above illustrates the **type relationship**, not code to rewrite in your project. `VaultResponseSupport<T>` is the generic type holding data of type `T` and the response envelope information; `VaultResponse` is the specialized variant where `data` is mapped into a `Map<String, Object>`.
 
-| Khía cạnh | `VaultResponse` | `VaultResponseSupport<T>` |
+| Aspect | `VaultResponse` | `VaultResponseSupport<T>` |
 |---|---|---|
-| Kiểu của `getData()` | `Map<String, Object>` | `T` |
-| Mục đích thường gặp | Đọc secrets không xác định trước schema, thao tác trực tiếp với API | Đọc secrets đã có schema Java, hoặc phản hồi của API chuyên biệt |
-| Ưu điểm | Linh hoạt với các khóa khác nhau | Dễ sử dụng thuộc tính có kiểu, giảm ép kiểu thủ công |
-| Điều cần chú ý | Phải kiểm tra khóa, kiểu giá trị và sự tồn tại của dữ liệu | Phải bảo đảm cấu trúc JSON khớp kiểu Java cần ánh xạ |
-| Thông tin bao ngoài | Có | Có |
+| Return type of `getData()` | `Map<String, Object>` | `T` |
+| Common use cases | Reading secrets without a predefined schema, working directly with the API | Reading secrets with a defined Java schema, or responses from specialized APIs |
+| Advantages | Flexible with varying keys | Easy to use typed properties, reduces manual casting |
+| What to watch out for | Must check keys, value types, and data existence | Must ensure the JSON structure matches the target Java type |
+| Envelope information | Yes | Yes |
 
-### 2.1. Các phương thức cần nhớ
+### 2.1. Key Methods to Remember
 
-| Phương thức | Ý nghĩa | Lưu ý |
+| Method | Meaning | Notes |
 |---|---|---|
-| `getData()` | Lấy phần dữ liệu phản hồi, có thể `null` | Không bảo đảm rằng secret tồn tại hoặc đủ các trường nghiệp vụ |
-| `getRequiredData()` | Lấy dữ liệu và yêu cầu nó không được `null` | Ném `IllegalStateException` nếu **phần data của phản hồi** là `null`; không xử lý trường hợp **chính phản hồi** là `null` |
-| `getRequestId()` | Lấy mã yêu cầu do Vault trả về, nếu có | Hữu ích để liên hệ log phía Vault mà không ghi giá trị secret |
-| `getLeaseId()` | Lấy ID lease, nếu có | Không phải tất cả secrets đều có lease |
-| `getLeaseDuration()` | Lấy thời lượng lease phản hồi cung cấp, theo giây | Không được coi là thời gian tồn tại của mọi giá trị KV |
-| `isRenewable()` | Cho biết lease trong phản hồi có khả năng gia hạn hay không | Không đồng nghĩa ứng dụng đã gia hạn lease thành công |
-| `getWarnings()` | Lấy các cảnh báo do Vault trả về, nếu có | Kiểm tra thông điệp trước khi đưa vào log |
-| `getAuth()` | Lấy payload xác thực, nếu endpoint trả về | Có thể chứa token hoặc dữ liệu nhạy cảm; không ghi log nguyên bản |
-| `getMetadata()` | Lấy metadata của phản hồi, nếu có | Không mặc định là metadata phiên bản KV v2 |
+| `getData()` | Gets the response data payload, which may be `null` | Does not guarantee that the secret exists or contains all business fields |
+| `getRequiredData()` | Gets the data and requires it to be non-`null` | Throws `IllegalStateException` if **the response's data payload** is `null`; does not handle the case where **the response itself** is `null` |
+| `getRequestId()` | Gets the request ID returned by Vault, if present | Useful for correlating with Vault-side logs without logging secret values |
+| `getLeaseId()` | Gets the lease ID, if present | Not all secrets have a lease |
+| `getLeaseDuration()` | Gets the lease duration provided by the response, in seconds | Should not be treated as the lifetime of every KV value |
+| `isRenewable()` | Indicates whether the lease in the response can be renewed | Does not mean the application has already renewed the lease successfully |
+| `getWarnings()` | Gets warnings returned by Vault, if any | Inspect messages before writing them to logs |
+| `getAuth()` | Gets the authentication payload, if returned by the endpoint | May contain tokens or sensitive data; do not log raw contents |
+| `getMetadata()` | Gets the response metadata, if present | Do not assume it is KV v2 version metadata |
 
-`getData()` trả `null` là một tình huống hợp lệ ở tầng đối tượng. `getRequiredData()` chỉ là một cách thể hiện giả định “phản hồi này nhất định phải có dữ liệu” và sẽ báo lỗi khi giả định đó sai. Cả hai đều **không thay thế** việc kiểm tra nghiệp vụ, ví dụ xác nhận `apiKey` không rỗng hoặc một URL có định dạng đúng.
+`getData()` returning `null` is a valid case at the object level. `getRequiredData()` is simply a way to assert the assumption that "this response must have data" and fails when that assumption does not hold. Neither method **replaces** business validation, such as verifying that `apiKey` is not blank or that a URL is properly formatted.
 
-### 2.2. Tránh nhầm dữ liệu phản hồi và dữ liệu nghiệp vụ
+### 2.2. Avoiding Confusion Between Response Metadata and Business Data
 
-Giả sử Vault trả về thông tin tài khoản cơ sở dữ liệu từ một dynamic secrets engine:
+Suppose Vault returns database account credentials from a dynamic secrets engine:
 
 ```json
 {
@@ -97,18 +97,18 @@ Giả sử Vault trả về thông tin tài khoản cơ sở dữ liệu từ m�
   "renewable": true,
   "data": {
     "username": "generated-user",
-    "password": "<gia-tri-bi-mat>"
+    "password": "<secret-value>"
   }
 }
 ```
 
-Ở đây, `username` và `password` là dữ liệu để kết nối cơ sở dữ liệu. `lease_id`, `lease_duration` và `renewable` mô tả vòng đời của bộ thông tin đăng nhập do Vault cấp. Nếu chỉ lưu hai trường nghiệp vụ mà bỏ qua lease, ứng dụng có thể tiếp tục sử dụng credentials đã hết hạn. Việc theo dõi, gia hạn và thu hồi lease cần cơ chế quản lý vòng đời phù hợp của Spring Vault, thay vì tự kết luận rằng mọi kết quả đọc đều có thời hạn giống nhau.
+Here, `username` and `password` are the data used to connect to the database. `lease_id`, `lease_duration`, and `renewable` describe the lifecycle of the credentials issued by Vault. If you only store the two business fields and ignore the lease, the application may continue using expired credentials. Tracking, renewing, and revoking leases require Spring Vault's appropriate lifecycle management mechanisms rather than assuming every read result has the same lifespan.
 
-Ngược lại, một secret lưu tĩnh bằng KV thường không có một lease có thể gia hạn như dynamic credentials. Không dùng `getLeaseDuration() == 0` để suy ra rằng secrets KV “không bao giờ cần xoay vòng”; chính sách rotation của hệ thống vẫn có thể yêu cầu thay đổi giá trị định kỳ.
+Conversely, a static secret stored in KV typically does not have a renewable lease like dynamic credentials. Do not use `getLeaseDuration() == 0` to infer that KV secrets "never need rotation"; your system's rotation policy may still require periodic value updates.
 
-## 3. Đọc dữ liệu linh hoạt bằng `VaultResponse`
+## 3. Reading Flexible Data with `VaultResponse`
 
-Khi chưa cần DTO riêng hoặc secrets có các thuộc tính linh hoạt, `VaultResponse` là điểm bắt đầu đơn giản. Đoạn mã sau sử dụng KV v1 được mount tại `legacy-kv`:
+When you do not yet need a dedicated DTO or when secrets have flexible attributes, `VaultResponse` is a straightforward starting point. The following snippet uses KV v1 mounted at `legacy-kv`:
 
 ```java
 import java.util.Map;
@@ -129,14 +129,14 @@ public final class LegacyPaymentReader {
         VaultResponse response = keyValue.get("payments/runtime");
 
         if (response == null || response.getData() == null) {
-            throw new IllegalStateException("Không tìm thấy cấu hình thanh toán");
+            throw new IllegalStateException("Payment configuration not found");
         }
 
         Map<String, Object> data = response.getRequiredData();
         Object endpoint = data.get("endpoint");
 
         if (!(endpoint instanceof String url) || url.isBlank()) {
-            throw new IllegalStateException("Thiếu endpoint hợp lệ");
+            throw new IllegalStateException("Missing valid endpoint");
         }
 
         return url;
@@ -144,31 +144,31 @@ public final class LegacyPaymentReader {
 }
 ```
 
-Ví dụ dùng cú pháp `instanceof` có binding biến của Java 16+; với Java cũ hơn, hãy kiểm tra kiểu rồi ép kiểu theo cú pháp truyền thống.
+The example uses Java 16+ pattern matching for `instanceof`; on older Java versions, check the type and cast using traditional syntax.
 
-Quy trình đọc gồm bốn bước: (1) chọn KV mount và version; (2) đọc path **tương đối với mount**; (3) kiểm tra kết quả có tồn tại; (4) lấy `data` rồi kiểm tra từng giá trị nghiệp vụ. `getRequiredData()` chỉ giúp chặn `data == null`; nó không tự bảo đảm rằng khóa `endpoint` tồn tại hoặc chứa chuỗi.
+The reading flow has four steps: (1) choose the KV mount and version; (2) read the path **relative to the mount**; (3) verify that the result exists; (4) retrieve `data` and validate each business value. `getRequiredData()` only prevents `data == null`; it does not guarantee that the `endpoint` key exists or holds a string.
 
-### Khi nào chọn `Map`?
+### When Should You Choose `Map`?
 
-- Hệ thống phải đọc secrets có bộ khóa thay đổi theo môi trường hoặc theo khách hàng.
-- Đang viết adapter chung, chưa biết trước kiểu đối tượng Java.
-- Cần quan sát cấu trúc phản hồi khi tích hợp một endpoint mới **trong môi trường thử nghiệm**, nhưng không in giá trị bí mật ra log.
+- The system must read secrets whose key sets vary by environment or by customer.
+- You are writing a generic adapter without knowing the Java object type ahead of time.
+- You need to inspect a response structure while integrating a new endpoint **in a test environment**, without printing secret values to logs.
 
-Khi cấu trúc đã ổn định, một DTO có kiểu thường giúp mã nghiệp vụ rõ ràng hơn. Với dữ liệu dạng `Map`, không nên dùng `String.valueOf(data.get("apiKey"))` để che giấu giá trị `null`: chuỗi ký tự `"null"` có thể bị hiểu nhầm là một secret hợp lệ.
+Once the structure stabilizes, a typed DTO usually makes business code clearer. With `Map` data, avoid using `String.valueOf(data.get("apiKey"))` to mask a `null` value: the literal string `"null"` could be mistaken for a valid secret.
 
-## 4. Ánh xạ có kiểu bằng `VaultResponseSupport<T>`
+## 4. Typed Mapping with `VaultResponseSupport<T>`
 
-Giả sử KV v2 được mount ở `secret`; đường dẫn logic `payments/runtime` chứa các trường sau:
+Suppose KV v2 is mounted at `secret`, and the logical path `payments/runtime` contains the following fields:
 
 ```json
 {
-  "apiKey": "<gia-tri-bi-mat>",
+  "apiKey": "<secret-value>",
   "endpoint": "https://payments.internal.example",
   "timeoutSeconds": 5
 }
 ```
 
-Ứng dụng Java 17+ có thể mô tả phần dữ liệu nghiệp vụ bằng một `record`:
+A Java 17+ application can describe the business data with a `record`:
 
 ```java
 public record PaymentSecret(
@@ -178,9 +178,9 @@ public record PaymentSecret(
 ) {}
 ```
 
-Đây là **dữ liệu nghiệp vụ**, không chứa `request_id`, `lease_id` hay các thuộc tính nội bộ khác của phản hồi. Giữ `timeoutSeconds` là `Integer` thay vì `int` trong ví dụ để có thể phát hiện trường hợp thuộc tính này bị thiếu (`null`), thay vì vô tình nhận giá trị mặc định `0`.
+This is **business data**—it does not include `request_id`, `lease_id`, or other internal response attributes. Keeping `timeoutSeconds` as `Integer` instead of `int` in this example lets you detect when the property is missing (`null`), rather than silently receiving a default value of `0`.
 
-Sử dụng overload `get(path, Class<T>)` của `VaultKeyValueOperations`:
+Use the `get(path, Class<T>)` overload on `VaultKeyValueOperations`:
 
 ```java
 import org.springframework.vault.core.VaultKeyValueOperations;
@@ -201,19 +201,19 @@ public final class PaymentSecretReader {
                 keyValue.get("payments/runtime", PaymentSecret.class);
 
         if (response == null || response.getData() == null) {
-            throw new IllegalStateException("Chưa có secret cho dịch vụ thanh toán");
+            throw new IllegalStateException("No secret found for payment service");
         }
 
         PaymentSecret secret = response.getRequiredData();
 
         if (secret.apiKey() == null || secret.apiKey().isBlank()) {
-            throw new IllegalStateException("Secret thiếu apiKey");
+            throw new IllegalStateException("Secret is missing apiKey");
         }
         if (secret.endpoint() == null || secret.endpoint().isBlank()) {
-            throw new IllegalStateException("Secret thiếu endpoint");
+            throw new IllegalStateException("Secret is missing endpoint");
         }
         if (secret.timeoutSeconds() == null || secret.timeoutSeconds() <= 0) {
-            throw new IllegalStateException("timeoutSeconds phải là số dương");
+            throw new IllegalStateException("timeoutSeconds must be a positive number");
         }
 
         return secret;
@@ -221,9 +221,9 @@ public final class PaymentSecretReader {
 }
 ```
 
-`VaultResponseSupport<PaymentSecret>` biểu diễn **cả phản hồi có metadata**; `PaymentSecret` chỉ là đối tượng trả về từ `response.getData()`. Spring Vault thực hiện chuyển đổi dữ liệu được đọc sang `PaymentSecret.class` theo cấu hình ánh xạ/JSON tương ứng. Thuộc tính trong secret phải khớp kiểu dữ liệu và cách đặt tên mà bộ ánh xạ hỗ trợ; với các phiên bản Java không hỗ trợ `record`, có thể dùng POJO với constructor và accessor thích hợp.
+`VaultResponseSupport<PaymentSecret>` represents **the entire response with metadata**; `PaymentSecret` is only the object returned from `response.getData()`. Spring Vault converts the read data into `PaymentSecret.class` according to the configured JSON/mapping settings. Properties in the secret must match the data types and naming conventions supported by the mapper; on Java versions that do not support `record`, you can use a POJO with an appropriate constructor and accessors.
 
-Phần thiết yếu cần ghi nhớ:
+Key takeaway to remember:
 
 ```text
 VaultKeyValueOperations.get("payments/runtime", PaymentSecret.class)
@@ -231,43 +231,43 @@ VaultKeyValueOperations.get("payments/runtime", PaymentSecret.class)
                 ▼
 VaultResponseSupport<PaymentSecret>
                 │
-                ├── getRequestId()      → thông tin bao ngoài (nếu có)
-                ├── getLeaseDuration()  → thông tin lease (nếu có)
+                ├── getRequestId()      → envelope information (if present)
+                ├── getLeaseDuration()  → lease information (if present)
                 └── getData()           → PaymentSecret
                                              ├── apiKey
                                              ├── endpoint
                                              └── timeoutSeconds
 ```
 
-**Ưu điểm chính của cách đọc có kiểu** là phần còn lại của ứng dụng không cần thao tác với `Map<String, Object>` và ép kiểu lặp lại. Tuy nhiên, lớp dữ liệu có kiểu không thay cho validation. Ví dụ tên trường sai, một giá trị số không chuyển đổi được, hoặc cấu trúc lồng nhau không khớp DTO có thể dẫn đến thất bại khi ánh xạ; việc có kiểu Java không chứng minh secret hợp lệ về mặt nghiệp vụ.
+**The main benefit of typed reading** is that the rest of the application does not need to work with `Map<String, Object>` and repeat manual casts. However, a typed data class does not replace validation. For example, a misspelled field name, an unconvertible numeric value, or a nested structure mismatch can cause mapping failures; having a Java type does not prove a secret is valid from a business standpoint.
 
-## 5. Điểm dễ nhầm nhất: KV v1, KV v2 và hai lớp `data`
+## 5. Most Common Pitfall: KV v1, KV v2, and the Two `data` Layers
 
-Vault KV hỗ trợ hai kiểu API. **KV v1** không lưu lịch sử phiên bản của mỗi secret. **KV v2** hỗ trợ phiên bản và trả về cấu trúc JSON lồng nhau ở endpoint dữ liệu.
+Vault KV supports two API styles. **KV v1** does not store version history for each secret. **KV v2** supports versioning and returns a nested JSON structure from its data endpoint.
 
-### 5.1. KV v1: dữ liệu nằm trực tiếp dưới `data`
+### 5.1. KV v1: Data Sits Directly Under `data`
 
-Với endpoint đại diện `secret/orders`, phản hồi KV v1 có thể trông như sau:
+For an example endpoint `secret/orders`, a KV v1 response might look like this:
 
 ```json
 {
   "data": {
-    "apiKey": "<gia-tri-bi-mat>"
+    "apiKey": "<secret-value>"
   }
 }
 ```
 
-Khi dùng `vaultOperations.read("secret/orders")`, `VaultResponse.getData()` cung cấp `Map` chứa khóa `apiKey` (giả sử secret tồn tại và Vault cho phép truy cập).
+When using `vaultOperations.read("secret/orders")`, `VaultResponse.getData()` provides a `Map` containing the `apiKey` key (assuming the secret exists and Vault permits access).
 
-### 5.2. KV v2: có thêm một `data` lồng trong lớp dữ liệu phản hồi
+### 5.2. KV v2: An Extra `data` Layer Nested Inside the Response Data Payload
 
-Với KV v2 mount `secret`, endpoint HTTP đọc secret thực tế có đường dẫn dạng `secret/data/orders`. Phản hồi rút gọn:
+With a KV v2 mount named `secret`, the actual HTTP endpoint for reading a secret has a path like `secret/data/orders`. Abbreviated response:
 
 ```json
 {
   "data": {
     "data": {
-      "apiKey": "<gia-tri-bi-mat>"
+      "apiKey": "<secret-value>"
     },
     "metadata": {
       "version": 3,
@@ -277,42 +277,42 @@ Với KV v2 mount `secret`, endpoint HTTP đọc secret thực tế có đườn
 }
 ```
 
-Vì vậy, nếu gọi API tổng quát `vaultOperations.read("secret/data/orders")`, ta cần chú ý:
+Therefore, if you call the generic `vaultOperations.read("secret/data/orders")` API, pay attention to the structure:
 
 ```text
 VaultResponse.getData()
-    └── map chứa "data" và "metadata" của KV v2
-        ├── "data"     → map chứa apiKey (dữ liệu nghiệp vụ)
-        └── "metadata" → metadata phiên bản KV v2
+    └── map containing KV v2 "data" and "metadata"
+        ├── "data"     → map containing apiKey (business data)
+        └── "metadata" → KV v2 version metadata
 ```
 
-Ví dụ đọc trực tiếp:
+Direct read example:
 
 ```java
 VaultResponse response = vaultOperations.read("secret/data/orders");
 if (response == null || response.getData() == null) {
-    throw new IllegalStateException("Không tìm thấy orders secret");
+    throw new IllegalStateException("Orders secret not found");
 }
 
 Map<String, Object> outerData = response.getRequiredData();
 Object innerData = outerData.get("data");
 if (!(innerData instanceof Map<?, ?> values)) {
-    throw new IllegalStateException("Phản hồi KV v2 thiếu data hợp lệ");
+    throw new IllegalStateException("KV v2 response is missing valid data");
 }
 
 Object key = values.get("apiKey");
 if (!(key instanceof String apiKey) || apiKey.isBlank()) {
-    throw new IllegalStateException("Thiếu apiKey hợp lệ");
+    throw new IllegalStateException("Missing valid apiKey");
 }
 
-// Dùng apiKey nội bộ; tuyệt đối không ghi trực tiếp giá trị vào log.
+// Use apiKey internally; never log the value directly.
 ```
 
-Ở ví dụ này, `outerData.get("metadata")` là metadata **của phiên bản secret KV v2**. Nó khác với việc tùy tiện giả định `response.getMetadata()` của `VaultResponseSupport` luôn chứa version. Hai cấu trúc có nguồn gốc khác nhau và phải được đọc theo đúng API đang dùng.
+In this example, `outerData.get("metadata")` is the **KV v2 secret version metadata**. This is different from arbitrarily assuming that `response.getMetadata()` on `VaultResponseSupport` always contains the version. The two structures come from different sources and must be read according to the API being used.
 
-### 5.3. Chọn `VaultKeyValueOperations` để tránh bóc lớp thủ công
+### 5.3. Choosing `VaultKeyValueOperations` to Avoid Manual Unwrapping
 
-Spring Vault cung cấp `VaultKeyValueOperations` để trừu tượng hóa cách đặt đường dẫn và cấu trúc dữ liệu của KV v1/KV v2:
+Spring Vault provides `VaultKeyValueOperations` to abstract away path construction and data structure differences between KV v1 and KV v2:
 
 ```java
 VaultKeyValueOperations kv = vaultOperations.opsForKeyValue(
@@ -320,60 +320,60 @@ VaultKeyValueOperations kv = vaultOperations.opsForKeyValue(
 
 VaultResponse response = kv.get("orders");
 if (response == null) {
-    throw new IllegalStateException("Secret orders không tồn tại");
+    throw new IllegalStateException("Orders secret does not exist");
 }
 
 Map<String, Object> businessData = response.getRequiredData();
 Object key = businessData.get("apiKey");
 ```
 
-Trong trường hợp này, `businessData` chứa các trường nghiệp vụ như `apiKey`; người gọi không cần tự thêm `data/` vào đường dẫn hoặc tự mở `data.data`. Tương tự, overload `kv.get("orders", PaymentSecret.class)` có thể trả về dữ liệu đã ánh xạ sang đối tượng Java có kiểu.
+In this case, `businessData` holds business fields such as `apiKey`; the caller does not need to prepend `data/` to the path or unwrap `data.data` manually. Similarly, the `kv.get("orders", PaymentSecret.class)` overload returns data already mapped to a typed Java object.
 
-| Cách đọc | Path truyền vào | Dữ liệu cần lấy |
+| Reading Approach | Path Passed In | Data to Extract |
 |---|---|---|
-| `vaultOperations.read(...)` với KV v1 | Đường dẫn đầy đủ, ví dụ `legacy-kv/orders` | `response.getData().get("apiKey")` |
-| `vaultOperations.read(...)` với KV v2 | Đường dẫn API đầy đủ, ví dụ `secret/data/orders` | `response.getData().get("data")`, sau đó lấy `apiKey` từ map bên trong |
-| `opsForKeyValue("secret", KV_2).get(...)` | Đường dẫn logic tương đối, ví dụ `orders` | `response.getData().get("apiKey")` |
-| `opsForKeyValue("secret", KV_2).get(..., PaymentSecret.class)` | Đường dẫn logic tương đối, ví dụ `payments/runtime` | `response.getData()` có kiểu `PaymentSecret` |
+| `vaultOperations.read(...)` with KV v1 | Full path, e.g., `legacy-kv/orders` | `response.getData().get("apiKey")` |
+| `vaultOperations.read(...)` with KV v2 | Full API path, e.g., `secret/data/orders` | `response.getData().get("data")`, then retrieve `apiKey` from the inner map |
+| `opsForKeyValue("secret", KV_2).get(...)` | Relative logical path, e.g., `orders` | `response.getData().get("apiKey")` |
+| `opsForKeyValue("secret", KV_2).get(..., PaymentSecret.class)` | Relative logical path, e.g., `payments/runtime` | `response.getData()` typed as `PaymentSecret` |
 
-Đừng gọi `opsForKeyValue("secret", KV_2).get("data/orders")`: `data/` thuộc đường dẫn API của KV v2, không thuộc đường dẫn logic truyền vào API KV của Spring Vault. Nếu cần truy vấn một **phiên bản cụ thể** hoặc thao tác metadata phiên bản một cách rõ ràng, hãy dùng API chuyên biệt `VaultVersionedKeyValueOperations`.
+Do not call `opsForKeyValue("secret", KV_2).get("data/orders")`: `data/` belongs to the KV v2 HTTP API path, not the logical path passed to Spring Vault's KV API. If you need to query a **specific version** or explicitly manipulate version metadata, use the dedicated `VaultVersionedKeyValueOperations` API.
 
-## 6. Xử lý dữ liệu thiếu, lỗi ánh xạ và giới hạn phân quyền
+## 6. Handling Missing Data, Mapping Errors, and Authorization Boundaries
 
-Một hàm đọc secrets trong ứng dụng thực tế cần phân biệt ít nhất ba tình huống:
+A secret-reading method in a real-world application should distinguish at least three scenarios:
 
-| Tình huống | Dấu hiệu có thể gặp | Xử lý đề xuất |
+| Scenario | Possible Symptoms | Recommended Handling |
 |---|---|---|
-| Không có secret ở đường dẫn được đọc | Phương thức `get(...)`/`read(...)` trả `null` khi không tìm thấy | Kiểm tra `response == null` trước; quyết định thiếu cấu hình có phải lỗi khởi động hay không |
-| Có phản hồi nhưng `data` rỗng, thiếu trường hoặc sai kiểu | `getData() == null`, thiếu khóa, giá trị không đúng kiểu; hoặc thất bại khi chuyển đổi vào DTO | Xác thực schema, kiểu dữ liệu và các trường bắt buộc; báo lỗi gắn với tên trường, không gắn với giá trị secret |
-| Không đủ quyền, không xác thực được, mất kết nối hoặc lỗi máy chủ | Vault/Spring Vault báo lỗi truy cập, xác thực hay I/O | Phân loại sự cố theo quyền, xác thực và kết nối; tránh coi mọi lỗi là “secret không tồn tại” |
+| No secret exists at the read path | `get(...)`/`read(...)` returns `null` when not found | Check `response == null` first; decide whether missing configuration is a startup failure |
+| Response exists, but `data` is empty, missing fields, or wrong type | `getData() == null`, missing keys, mismatched value types, or DTO conversion failure | Validate schema, data types, and required fields; report errors referencing the field name, not the secret value |
+| Insufficient permissions, authentication failure, lost connection, or server error | Vault/Spring Vault throws an access, authentication, or I/O exception | Categorize failures by authorization, authentication, and connectivity; avoid treating all errors as "secret does not exist" |
 
-Điểm mấu chốt: **không được tự chuyển lỗi 403 thành dữ liệu `null`** chỉ để chạy tiếp. Quyền Vault policy, identity của workload và tên mount/path cần được kiểm tra đúng nguyên nhân. Tương tự, một lỗi deserialize không được biến thành giá trị mặc định rỗng cho một credential bắt buộc.
+Key principle: **never turn a 403 error into `null` data** just to keep running. Vault policy permissions, workload identity, and mount/path names should be investigated for the root cause. Likewise, a deserialization error must not be turned into an empty default value for a required credential.
 
-Mẫu kiểm tra đọc có kiểu nên theo thứ tự:
+A typed read validation pattern should follow this sequence:
 
-1. Xác định đúng mount và engine version, sử dụng path phù hợp.
-2. Đọc secret và xử lý riêng trường hợp phản hồi không tồn tại.
-3. Kiểm tra `response.getData()` hoặc dùng `getRequiredData()` khi đã bảo đảm `response != null`.
-4. Kiểm tra giá trị nghiệp vụ (không rỗng, đúng định dạng, đúng phạm vi cho phép).
-5. Chỉ đưa đối tượng đã hợp lệ vào cấu phần cần dùng; tránh giữ secrets ở nhiều bản sao không cần thiết.
+1. Identify the correct mount and engine version, and use the appropriate path.
+2. Read the secret and handle a missing response separately.
+3. Check `response.getData()` or use `getRequiredData()` once `response != null` is guaranteed.
+4. Validate business values (non-blank, valid format, allowed range).
+5. Pass only the validated object to the consuming component; avoid keeping unnecessary copies of secrets.
 
-### Ghi log và giám sát an toàn
+### Safe Logging and Monitoring
 
-**Không** log toàn bộ `VaultResponse`, `VaultResponseSupport<T>`, `response.getData()` hoặc một DTO chứa password/token/API key. Tránh cả `toString()` tự sinh của Java `record`: nó có thể hiển thị tất cả giá trị thuộc tính, kể cả `apiKey`.
+**Do not** log the entire `VaultResponse`, `VaultResponseSupport<T>`, `response.getData()`, or a DTO containing a password/token/API key. Also avoid relying on the auto-generated `toString()` of a Java `record`: it can expose all field values, including `apiKey`.
 
-Có thể ghi những thông tin được kiểm soát như tên thao tác, tên mount/path **không nhạy cảm**, trạng thái thành công/thất bại, thời lượng truy vấn và mã yêu cầu từ `getRequestId()` nếu chính sách vận hành cho phép. Trước khi log bất kỳ metadata, warnings hoặc auth payload nào, cần cân nhắc khả năng chứa thông tin nhạy cảm. Không log `getAuth()` hay secret value nguyên bản.
+You may log controlled details such as the operation name, **non-sensitive** mount/path names, success/failure status, query duration, and request ID from `getRequestId()` if operational policy permits. Before logging any metadata, warnings, or auth payloads, consider whether they could contain sensitive information. Never log `getAuth()` or raw secret values.
 
-Nếu một secret có lease động, thông tin lease trong phản hồi hỗ trợ quan sát vòng đời. Song việc gia hạn/thu hồi thường được quản lý qua cơ chế chuyên dụng của Spring Vault, như quản lý lease và session tương ứng; không nên tự suy diễn rằng mỗi lần gọi `getData()` cũng gia hạn lease hay token.
+If a secret has a dynamic lease, the lease information in the response helps observe its lifecycle. However, renewal and revocation are usually managed through Spring Vault's dedicated mechanisms, such as lease and session management; do not assume that every call to `getData()` also renews a lease or token.
 
-## 7. Ví dụ tích hợp: chọn lớp nào trong một dịch vụ Java?
+## 7. Integration Example: Which Class Should a Java Service Choose?
 
-Giả sử một dịch vụ Spring cần lấy cấu hình để gọi cổng thanh toán:
+Suppose a Spring service needs configuration to call a payment gateway:
 
 ```text
-Ứng dụng Java
+Java Application
     │
-    ├── Xác thực với Vault bằng phương thức phù hợp workload
+    ├── Authenticate with Vault using a method suited to the workload
     │
     └── VaultOperations / VaultTemplate
             │
@@ -386,33 +386,33 @@ Giả sử một dịch vụ Spring cần lấy cấu hình để gọi cổng t
                                             └── PaymentSecret → PaymentClient
 ```
 
-`PaymentClient` chỉ cần `endpoint` và `apiKey`, không cần biết kết quả HTTP ban đầu có `request_id` hay không. Thành phần đọc Vault chịu trách nhiệm chọn đường dẫn, giải mã/ánh xạ, kiểm tra dữ liệu, và quyết định cách báo lỗi. Cách tách này giúp logic thanh toán không phụ thuộc trực tiếp vào định dạng phản hồi của Vault.
+`PaymentClient` only needs `endpoint` and `apiKey`; it does not need to know whether the raw HTTP result contained a `request_id`. The Vault reader component is responsible for choosing the path, decoding/mapping, validating data, and deciding how to report errors. This separation keeps payment logic independent of Vault's response format.
 
-Các lựa chọn thường gặp:
+Common choices:
 
-| Nhu cầu | Kiểu nên cân nhắc | Vì sao |
+| Need | Type to Consider | Why |
 |---|---|---|
-| Khám phá hoặc đọc secret với các khóa linh hoạt | `VaultResponse` | Dữ liệu là `Map<String, Object>` |
-| Dùng một cấu hình nghiệp vụ có schema ổn định | `VaultResponseSupport<YourDto>` | Mã gọi có thuộc tính và kiểu rõ ràng |
-| Đọc KV v1 hoặc KV v2 mà không muốn tự bóc cấu trúc HTTP | `VaultKeyValueOperations` | Đường dẫn và cấu trúc KV được xử lý theo phiên bản được chọn |
-| Đọc/ghi phiên bản cụ thể của KV v2 | `VaultVersionedKeyValueOperations` | Hỗ trợ `Versioned<T>` và metadata phiên bản |
-| Nhận secret động có lease | Phản hồi chuyên biệt hoặc `VaultResponseSupport<T>` cùng cơ chế quản lý lease | Phải xử lý thêm thời hạn và vòng đời secret |
+| Exploring or reading secrets with flexible keys | `VaultResponse` | Data is `Map<String, Object>` |
+| Using a business configuration with a stable schema | `VaultResponseSupport<YourDto>` | Calling code gets clear properties and types |
+| Reading KV v1 or KV v2 without manually unwrapping HTTP structures | `VaultKeyValueOperations` | Paths and KV structures are handled according to the chosen version |
+| Reading/writing specific KV v2 versions | `VaultVersionedKeyValueOperations` | Supports `Versioned<T>` and version metadata |
+| Receiving leased dynamic secrets | Specialized response or `VaultResponseSupport<T>` with lease management | Must handle expiration and secret lifecycle |
 
-Đây là tiêu chí thiết kế, không phải quy tắc cứng: lựa chọn cuối cùng phụ thuộc endpoint Vault, phiên bản Spring Vault, schema dữ liệu và yêu cầu vận hành của ứng dụng.
+These are design criteria, not rigid rules: the final choice depends on the Vault endpoint, Spring Vault version, data schema, and operational requirements of your application.
 
-## 8. Thực hành và câu hỏi tự kiểm tra
+## 8. Practice and Self-Check Questions
 
-### Bài tập 1 — Đọc secret dạng Map
+### Exercise 1 — Reading a Secret as a Map
 
-Tạo KV v1 tại mount thử nghiệm `training-kv`, với đường dẫn logic `demo/payment` và các trường `endpoint`, `timeoutSeconds`. Viết mã dùng `VaultKeyValueOperations.get(...)` để đọc và kiểm tra hai trường này. Thử xóa `endpoint` rồi quan sát cách hàm kiểm tra dữ liệu phản ứng. Không chèn token Vault hoặc secret thật vào mã nguồn hay log.
+Create KV v1 at the test mount `training-kv`, with the logical path `demo/payment` and fields `endpoint` and `timeoutSeconds`. Write code using `VaultKeyValueOperations.get(...)` to read and validate both fields. Try deleting `endpoint` and observe how your validation function reacts. Do not embed real Vault tokens or secrets in source code or logs.
 
-### Bài tập 2 — Đọc secret có kiểu từ KV v2
+### Exercise 2 — Reading a Typed Secret from KV v2
 
-Tạo KV v2 tại mount thử nghiệm `training-secret` và lưu cùng cấu trúc. Định nghĩa `PaymentSecret` phù hợp schema, rồi dùng `get("demo/payment", PaymentSecret.class)`. So sánh hai cách truy cập `response.getData()` của `VaultResponse` và `VaultResponseSupport<PaymentSecret>`. Thử ghi sai kiểu `timeoutSeconds` để quan sát lỗi ánh xạ hoặc validation.
+Create KV v2 at the test mount `training-secret` and store the same structure. Define a `PaymentSecret` matching the schema, then call `get("demo/payment", PaymentSecret.class)`. Compare the two ways of accessing `response.getData()` between `VaultResponse` and `VaultResponseSupport<PaymentSecret>`. Try writing an incompatible type for `timeoutSeconds` to observe the mapping or validation error.
 
-### Bài tập 3 — Nhận diện lớp dữ liệu
+### Exercise 3 — Identifying Data Layers
 
-Cho phản hồi KV v2 rút gọn:
+Given the abbreviated KV v2 response:
 
 ```json
 {
@@ -420,33 +420,33 @@ Cho phản hồi KV v2 rút gọn:
   "data": {
     "data": {
       "username": "app-user",
-      "password": "<gia-tri-bi-mat>"
+      "password": "<secret-value>"
     },
     "metadata": { "version": 7 }
   }
 }
 ```
 
-Hãy chỉ ra:
+Identify:
 
-1. Những trường nào là dữ liệu nghiệp vụ cần ánh xạ vào `DatabaseCredentials`?
-2. Nếu đọc bằng `vaultOperations.read("training-secret/data/demo/db")`, muốn lấy `username` phải đi qua những cấp `data` nào?
-3. Nếu đọc bằng `opsForKeyValue("training-secret", KV_2).get("demo/db", DatabaseCredentials.class)`, `getData()` trả về kiểu gì?
-4. Có thể khẳng định `lease_duration == 0` nghĩa là giá trị KV không cần rotation không?
+1. Which fields are business data to map into `DatabaseCredentials`?
+2. If reading with `vaultOperations.read("training-secret/data/demo/db")`, which `data` levels must you traverse to get `username`?
+3. If reading with `opsForKeyValue("training-secret", KV_2).get("demo/db", DatabaseCredentials.class)`, what type does `getData()` return?
+4. Can you conclude that `lease_duration == 0` means a KV value does not need rotation?
 
-**Đáp án định hướng:** (1) `username`, `password`; (2) phần `data` của phản hồi rồi tiếp tục khóa `data` chứa secret KV v2; (3) `DatabaseCredentials`, khi ánh xạ thành công và dữ liệu có mặt; (4) không, rotation là chính sách quản lý secrets riêng, không suy từ thời lượng lease của phản hồi.
+**Suggested Answers:** (1) `username`, `password`; (2) the response's `data` field, followed by the inner `data` key holding the KV v2 secret; (3) `DatabaseCredentials`, when mapping succeeds and data is present; (4) no, rotation is a separate secrets management policy and is not inferred from a response's lease duration.
 
-## 9. Những điểm cần ghi nhớ
+## 9. Key Takeaways
 
-- `VaultResponseSupport<T>` biểu diễn phản hồi Vault với phần dữ liệu kiểu `T`; `VaultResponse` là trường hợp dữ liệu kiểu `Map<String, Object>`.
-- `getData()` có thể trả `null`; `getRequiredData()` ném `IllegalStateException` khi **data** không có, nhưng không xử lý việc biến `response` là `null`.
-- Dữ liệu nghiệp vụ được lấy từ phần `data` đã xác định đúng cấp; thông tin lease, auth, warnings và request ID là thông tin bao ngoài với mục đích khác nhau.
-- KV v2 có thêm lớp `data` khi gọi endpoint trực tiếp. `VaultKeyValueOperations` giúp ứng dụng truy cập dữ liệu theo đường dẫn logic và giảm việc tự bóc cấu trúc JSON.
-- Ánh xạ có kiểu làm rõ hợp đồng dữ liệu, nhưng vẫn phải kiểm tra trường bắt buộc, lỗi quyền truy cập và tránh làm lộ secrets qua log.
+- `VaultResponseSupport<T>` represents a Vault response with a data payload of type `T`; `VaultResponse` is the case where the data type is `Map<String, Object>`.
+- `getData()` can return `null`; `getRequiredData()` throws `IllegalStateException` when **data** is absent, but it does not handle a `null` `response` variable.
+- Business data is extracted from the `data` section at the appropriate nesting level; lease, auth, warnings, and request ID fields are envelope details with distinct purposes.
+- KV v2 adds an extra `data` layer when calling the endpoint directly. `VaultKeyValueOperations` lets applications access data via logical paths and avoids manual JSON unwrapping.
+- Typed mapping clarifies the data contract, but you must still validate required fields, handle access errors properly, and avoid exposing secrets in logs.
 
-## Tài liệu đối chiếu
+## References
 
-- [Spring Vault — `VaultResponseSupport<T>` API](https://docs.spring.io/spring-vault/docs/current/api/org/springframework/vault/support/VaultResponseSupport.html): kiểu dữ liệu, metadata, lease và các accessor như `getData()`/`getRequiredData()`.
-- [Spring Vault — `VaultResponse` API](https://docs.spring.io/spring-vault/docs/current/api/org/springframework/vault/support/VaultResponse.html): quan hệ kế thừa `VaultResponseSupport<Map<String, Object>>`.
-- [Spring Vault — `VaultKeyValueOperations` API](https://docs.spring.io/spring-vault/docs/current/api/org/springframework/vault/core/VaultKeyValueOperations.html): các overload `get(String)` và `get(String, Class<T>)`.
-- [Spring Vault — Vault Secrets Engines](https://docs.spring.io/spring-vault/reference/vault/vault-secret-engines.html): phân biệt KV v1, KV v2, API có phiên bản và cách đọc KV trực tiếp.
+- [Spring Vault — `VaultResponseSupport<T>` API](https://docs.spring.io/spring-vault/docs/current/api/org/springframework/vault/support/VaultResponseSupport.html): data types, metadata, leases, and accessors such as `getData()`/`getRequiredData()`.
+- [Spring Vault — `VaultResponse` API](https://docs.spring.io/spring-vault/docs/current/api/org/springframework/vault/support/VaultResponse.html): inheritance relationship `VaultResponseSupport<Map<String, Object>>`.
+- [Spring Vault — `VaultKeyValueOperations` API](https://docs.spring.io/spring-vault/docs/current/api/org/springframework/vault/core/VaultKeyValueOperations.html): `get(String)` and `get(String, Class<T>)` overloads.
+- [Spring Vault — Vault Secrets Engines](https://docs.spring.io/spring-vault/reference/vault/vault-secret-engines.html): distinguishing KV v1, KV v2, versioned APIs, and direct KV reads.

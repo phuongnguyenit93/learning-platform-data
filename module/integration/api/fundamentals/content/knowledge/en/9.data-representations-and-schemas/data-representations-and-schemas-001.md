@@ -1,74 +1,74 @@
-# Phân biệt tài nguyên, mô hình miền và biểu diễn trao đổi qua API
+# Distinguishing Resources, Domain Models, and Exchange Representations in APIs
 
-Khi tích hợp hai hệ thống, một đối tượng quen thuộc như **đơn hàng** có thể xuất hiện dưới ba hình thức khác nhau: tài nguyên mà bên ngoài truy cập được, đối tượng nghiệp vụ mà hệ thống xử lý, và thông điệp JSON mà hai bên truyền cho nhau. Ba hình thức có liên quan nhưng **không đồng nhất**. Nhầm chúng với nhau khiến API phụ thuộc vào cấu trúc code hoặc cơ sở dữ liệu, vô tình lộ thông tin nội bộ và khó thay đổi mà không làm hỏng hệ thống tích hợp.
+When integrating two systems, a familiar concept such as an **order** can appear in three different forms: the resource accessed externally, the business object processed by the system, and the JSON message exchanged between the two parties. These three forms are related, yet **not identical**. Confusing them makes an API coupled to code or database structures, unintentionally exposes internal information, and makes it hard to change without breaking integrated systems.
 
-Bài học này thuộc chương **Biểu diễn dữ liệu và hợp đồng schema**, trong nền tảng thiết kế API như một hợp đồng giao tiếp giữa các hệ thống. Mục tiêu là hiểu:
+This lesson belongs to the chapter **Data Representations and Schema Contracts**, within the foundation of designing APIs as communication contracts between systems. The goal is to understand:
 
-- **Tài nguyên (resource):** thứ mà API cho phép client nhận diện và tương tác.
-- **Mô hình miền (domain model):** khái niệm, trạng thái và quy tắc nghiệp vụ mà hệ thống sở hữu.
-- **Biểu diễn trao đổi (representation):** dạng dữ liệu cụ thể được gửi hoặc nhận qua API, thường được mô tả bằng schema.
-- Cách ánh xạ giữa ba lớp để giữ API nhất quán, bảo mật và có thể phát triển độc lập với hệ thống nội bộ.
+- **Resource:** what the API allows clients to identify and interact with.
+- **Domain model:** the business concepts, states, and rules owned by the system.
+- **Exchange representation:** the concrete data format sent or received through the API, usually described by a schema.
+- How to map between these three layers to keep the API consistent, secure, and able to evolve independently of internal systems.
 
-## 1. Ba câu hỏi cho cùng một đơn hàng
+## 1. Three Questions for the Same Order
 
-Giả sử ứng dụng bán hàng cung cấp chức năng xem đơn:
+Suppose a sales application provides an order viewing feature:
 
-| Góc nhìn | Câu hỏi cần trả lời | Ví dụ |
+| Perspective | Question to answer | Example |
 |---|---|---|
-| Tài nguyên API | Client đang truy cập **thứ gì**, bằng định danh và thao tác nào? | `GET /v1/orders/ord_2048` |
-| Mô hình miền | Hệ thống phải hiểu và thực thi **quy tắc nghiệp vụ** nào? | Một `Order` có các dòng hàng, tổng tiền và quy tắc hủy đơn |
-| Biểu diễn trao đổi | Client nhìn thấy hoặc gửi **những trường dữ liệu nào** dưới định dạng gì? | JSON gồm `id`, `status`, `total`, `items` |
+| API resource | **What** is the client accessing, with what identifier and operation? | `GET /v1/orders/ord_2048` |
+| Domain model | What **business rules** must the system understand and enforce? | An `Order` has order lines, total amount, and cancellation rules |
+| Exchange representation | **Which data fields** does the client see or send, and in what format? | JSON containing `id`, `status`, `total`, `items` |
 
-Có thể hình dung quan hệ theo luồng:
+You can visualize the relationship as a flow:
 
 ```mermaid
 flowchart LR
-    A["Client gọi tài nguyên<br/>GET /v1/orders/{id}"] --> B["API định tuyến và phân quyền"]
-    B --> C["Ứng dụng / mô hình miền<br/>đọc trạng thái, áp dụng quy tắc"]
-    C --> D["Ánh xạ sang biểu diễn<br/>OrderResponse"]
+    A["Client calls resource<br/>GET /v1/orders/{id}"] --> B["API routing and authorization"]
+    B --> C["Application / domain model<br/>reads state, applies rules"]
+    C --> D["Maps to representation<br/>OrderResponse"]
     D --> E["HTTP response<br/>JSON + status + headers"]
 ```
 
-**Điểm then chốt:** tài nguyên là hợp đồng tương tác công khai; mô hình miền là cách hệ thống nắm giữ ý nghĩa nghiệp vụ; biểu diễn là một cách truyền tải trạng thái hoặc kết quả của tài nguyên. Một tài nguyên có thể có nhiều biểu diễn, một biểu diễn có thể tổng hợp dữ liệu từ nhiều mô hình miền, và không phải đối tượng miền nào cũng cần trở thành tài nguyên công khai.
+**Key takeaway:** a resource is the public interaction contract; a domain model is how the system holds business meaning; a representation is one way of conveying the state or outcome of a resource. One resource can have multiple representations, one representation can aggregate data from multiple domain models, and not every domain object needs to become a public resource.
 
-## 2. Tài nguyên API: danh tính và hành vi được công bố
+## 2. API Resource: Published Identity and Behavior
 
-Trong thiết kế API theo hướng tài nguyên, *tài nguyên* là một khái niệm mà client có thể nhận diện, truy vấn hoặc tác động thông qua giao diện đã công bố. Với HTTP, tài nguyên thường được định danh bởi URI, còn phương thức HTTP diễn đạt loại tương tác.
+In resource-oriented API design, a *resource* is a concept that a client can identify, query, or act upon through a published interface. With HTTP, a resource is typically identified by a URI, while the HTTP method expresses the type of interaction.
 
-Ví dụ:
+Example:
 
 ```http
 GET /v1/orders/ord_2048 HTTP/1.1
 Accept: application/json
 ```
 
-Ở đây, `/v1/orders/ord_2048` định danh tài nguyên “đơn hàng ord_2048” trong hợp đồng của API. Nó **không cho biết** đơn được lưu tại bảng nào, đang được xử lý bởi class nào, hoặc phía sau có bao nhiêu microservice.
+Here, `/v1/orders/ord_2048` identifies the resource "order ord_2048" in the API's contract. It **does not reveal** which table stores the order, which class handles it, or how many microservices sit behind it.
 
-Một API bán hàng có thể công bố:
+A sales API might publish:
 
-| Tài nguyên hoặc tập tài nguyên | URI minh họa | Ý nghĩa với client |
+| Resource or collection | Illustrative URI | Meaning to the client |
 |---|---|---|
-| Tập đơn hàng | `/v1/orders` | Tạo hoặc liệt kê đơn theo quyền truy cập |
-| Một đơn hàng | `/v1/orders/ord_2048` | Xem trạng thái và thông tin của đơn |
-| Lịch sử trạng thái của đơn | `/v1/orders/ord_2048/events` | Xem các mốc thay đổi được phép công bố |
-| Yêu cầu hủy đơn | `/v1/orders/ord_2048/cancellations` | Gửi và theo dõi yêu cầu hủy nếu nghiệp vụ hỗ trợ |
+| Orders collection | `/v1/orders` | Create or list orders according to access permissions |
+| Single order | `/v1/orders/ord_2048` | View the status and details of the order |
+| Order status history | `/v1/orders/ord_2048/events` | View published state transition milestones |
+| Order cancellation request | `/v1/orders/ord_2048/cancellations` | Submit and track a cancellation request if supported by the business logic |
 
-Không có quy tắc rằng “mỗi bảng dữ liệu phải có một endpoint” hay “mỗi class phải là một tài nguyên”. Lịch sử trạng thái có thể được tổng hợp từ nhiều nguồn; yêu cầu hủy có thể là một tài nguyên riêng dù không tồn tại một bảng tên `cancellations`.
+There is no rule stating "every database table must have an endpoint" or "every class must be a resource." Status history can be aggregated from multiple sources; a cancellation request can be a separate resource even if no table named `cancellations` exists.
 
-Một số đặc điểm quan trọng của tài nguyên:
+Several important characteristics of a resource:
 
-1. **Danh tính ổn định theo hợp đồng:** `ord_2048` nên là định danh bên ngoài ổn định; tránh buộc client phụ thuộc vào khóa hoặc cấu trúc lưu trữ nội bộ có thể đổi.
-2. **Có ngữ nghĩa tương tác:** `GET` dùng để đọc, `POST` thường tạo hoặc gửi yêu cầu xử lý, `PUT` thay thế trạng thái được phép cập nhật, `PATCH` thay đổi một phần theo quy tắc đã định, `DELETE` yêu cầu xóa nếu tài nguyên hỗ trợ. Không phải tài nguyên nào cũng phải hỗ trợ đủ các phương thức.
-3. **Có ranh giới truy cập:** cùng một URI có thể trả `403 Forbidden` khi client thiếu quyền; hoặc `404 Not Found` khi không thể tìm thấy tài nguyên theo chính sách API.
-4. **Có vòng đời nghiệp vụ:** đơn có thể chuyển từ `pending_payment` sang `confirmed`, rồi `fulfilled`; URI không nhất thiết thay đổi theo từng trạng thái.
+1. **Contract-stable identity:** `ord_2048` should be a stable external identifier; avoid forcing clients to depend on internal storage keys or structures that may change.
+2. **Interaction semantics:** `GET` is used to read, `POST` usually creates or submits a processing request, `PUT` replaces updatable state, `PATCH` performs a partial modification according to defined rules, and `DELETE` requests deletion if supported by the resource. Not every resource must support all methods.
+3. **Access boundaries:** the same URI may return `403 Forbidden` when the client lacks permissions, or `404 Not Found` when the resource cannot be found under the API's policy.
+4. **Business lifecycle:** an order can transition from `pending_payment` to `confirmed`, then `fulfilled`; the URI does not necessarily change with each state.
 
-**Lưu ý:** CRUD là một cách tổ chức tương tác, không phải định nghĩa của nghiệp vụ. Nếu hủy đơn có điều kiện như “đơn đã bàn giao vận chuyển thì không được hủy”, việc cho client tùy ý `PATCH {"status":"cancelled"}` sẽ làm mất ý nghĩa của thao tác nghiệp vụ. Có thể công bố một yêu cầu hủy riêng, rồi để miền quyết định yêu cầu có hợp lệ hay không.
+**Note:** CRUD is a way to organize interactions, not the definition of business logic. If order cancellation has conditions such as "an order handed over to shipping cannot be cancelled," allowing clients to arbitrarily send `PATCH {"status":"cancelled"}` undermines the meaning of the business operation. You can publish a dedicated cancellation request resource and let the domain decide whether the request is valid.
 
-## 3. Mô hình miền: nơi lưu giữ ý nghĩa và bất biến nghiệp vụ
+## 3. Domain Model: Where Business Meaning and Invariants Live
 
-Mô hình miền là tập hợp các khái niệm và quy tắc mô tả hoạt động của hệ thống, chẳng hạn `Order`, `OrderLine`, `Money`, `Customer` và chính sách hủy đơn. Nó có thể được hiện thực bằng class, hàm, cấu trúc dữ liệu hay dịch vụ; **domain model không đồng nghĩa với ORM entity hoặc bảng SQL**.
+The domain model is the set of concepts and rules describing how the system operates, such as `Order`, `OrderLine`, `Money`, `Customer`, and cancellation policies. It can be implemented using classes, functions, data structures, or services; **a domain model is not synonymous with an ORM entity or a SQL table**.
 
-Ví dụ mã giả:
+Pseudocode example:
 
 ```typescript
 class Order {
@@ -76,38 +76,38 @@ class Order {
   lines: OrderLine[];
   total: Money;
   status: OrderStatus;
-  fraudRiskScore: number; // Chỉ phục vụ xử lý nội bộ
+  fraudRiskScore: number; // For internal processing only
 
   cancel(now: Date): void {
     if (this.status === "fulfilled") {
-      throw new DomainRuleViolation("Đơn đã hoàn tất");
+      throw new DomainRuleViolation("Order already fulfilled");
     }
     if (!this.isWithinCancellationWindow(now)) {
-      throw new DomainRuleViolation("Đã hết thời hạn hủy");
+      throw new DomainRuleViolation("Cancellation window has expired");
     }
     this.status = "cancelled";
   }
 }
 ```
 
-Đoạn trên minh họa một ý tưởng: **không phải mọi trường hay phương thức của miền đều thuộc hợp đồng API**. `fraudRiskScore` có thể nhạy cảm; `isWithinCancellationWindow` là chi tiết thực thi; `Money` có thể là value object với nhiều thao tác nội bộ nhưng API chỉ cần công bố số tiền và đơn vị tiền tệ.
+The snippet above illustrates an important idea: **not every field or method in the domain belongs to the API contract**. `fraudRiskScore` may be sensitive; `isWithinCancellationWindow` is an implementation detail; `Money` may be a value object with many internal operations while the API only needs to expose the amount and currency.
 
-Mô hình miền giải quyết những điều mà kiểm tra cấu trúc JSON không thể quyết định đầy đủ:
+The domain model handles things that JSON structure validation cannot fully decide:
 
-- Đơn có được hủy ở trạng thái hiện tại không?
-- Giá và khuyến mãi nào có hiệu lực tại thời điểm tạo đơn?
-- Có đủ tồn kho để xác nhận số lượng đặt mua không?
-- Người đang yêu cầu thao tác có quyền hành động trên đơn này không? Quyền truy cập thường được kiểm tra ở lớp ứng dụng/chính sách bảo mật, phối hợp với quy tắc miền khi cần.
+- Can the order be cancelled in its current state?
+- Which prices and promotions are valid at the time the order is created?
+- Is there enough inventory to confirm the ordered quantity?
+- Does the requester have permission to act on this order? Access permissions are typically checked at the application/security policy layer, coordinated with domain rules when needed.
 
-Schema có thể kiểm tra `quantity` là số nguyên dương, nhưng **không chứng minh được** sản phẩm còn đủ hàng; việc đó cần trạng thái và quy tắc của hệ thống.
+A schema can verify that `quantity` is a positive integer, but it **cannot prove** that the product has enough stock; that requires system state and domain rules.
 
-Một mô hình miền cũng có thể phục vụ nhiều use case: tạo đơn, thanh toán, hoàn tiền, lập báo cáo. Vì vậy, ép toàn bộ mô hình miền vào một cấu trúc JSON duy nhất thường tạo ra một hợp đồng khó dùng và khó bảo trì.
+A domain model can also serve multiple use cases: order creation, payment, refunds, reporting. Therefore, forcing the entire domain model into a single JSON structure often creates a contract that is hard to use and maintain.
 
-## 4. Biểu diễn trao đổi: dữ liệu mà client thực sự thấy
+## 4. Exchange Representation: Data the Client Actually Sees
 
-*Representation* là dữ liệu cụ thể được gửi để mô tả trạng thái, một phần trạng thái, hoặc kết quả thao tác với tài nguyên. Với HTTP API, nó thường gồm **nội dung thông điệp** (ví dụ JSON) và metadata như `Content-Type`, status code, `Location`, `ETag`.
+A *representation* is the concrete data sent to describe the state, part of the state, or the result of an operation on a resource. With HTTP APIs, it usually consists of the **message content** (such as JSON) and metadata such as `Content-Type`, status code, `Location`, and `ETag`.
 
-Ví dụ biểu diễn của tài nguyên đơn hàng:
+Example representation of an order resource:
 
 ```http
 HTTP/1.1 200 OK
@@ -133,20 +133,20 @@ ETag: "order-2048-rev-7"
 }
 ```
 
-Đây là một **biểu diễn đọc** (`OrderResponse`), không phải ảnh chụp tự động của toàn bộ `Order` bên trong. Số tiền ở ví dụ được biểu diễn bằng số nguyên theo đơn vị VND, không dùng số thực để tính tiền.
+This is a **read representation** (`OrderResponse`), not an automatic snapshot of the entire internal `Order`. In this example, the monetary amount is represented as an integer in VND, without using floating-point numbers for currency calculations.
 
-Cũng tài nguyên đó có thể được biểu diễn khác nhau tùy nhu cầu và hợp đồng:
+The same resource can be represented differently depending on needs and the contract:
 
-- Danh sách đơn `GET /v1/orders` có thể chỉ chứa `id`, `status`, `total` và `createdAt` để giảm dữ liệu truyền đi.
-- Trang chi tiết đơn có thể bổ sung các dòng hàng, địa chỉ giao hàng đã được lọc theo quyền.
-- Một client tích hợp kho có thể nhận trạng thái giao vận và mã sản phẩm, nhưng không có thông tin thanh toán riêng tư.
-- Nếu có hỗ trợ thương lượng nội dung (content negotiation), cùng tài nguyên có thể được biểu diễn ở các media type khác nhau; JSON là lựa chọn thường gặp, không phải bản chất của tài nguyên.
+- An order list `GET /v1/orders` might include only `id`, `status`, `total`, and `createdAt` to reduce transmitted data.
+- An order detail view might include order lines and a shipping address filtered according to permissions.
+- A warehouse integration client might receive shipping status and product codes, without private payment details.
+- If content negotiation is supported, the same resource can be represented in different media types; JSON is a common choice, not the essence of the resource.
 
-Không nên suy luận rằng “có trường trong domain thì phải có trường trong JSON”, hoặc “hai response có hình dạng khác nhau thì chắc chắn là hai tài nguyên khác nhau”.
+You should not infer that "if a field exists in the domain, it must exist in JSON," or that "two responses with different shapes must represent two different resources."
 
-### Dữ liệu gửi vào khác dữ liệu trả ra
+### Input Data Differs from Output Data
 
-Khi client tạo đơn, đầu vào là **ý định yêu cầu**, chưa phải đơn hàng hợp lệ đã được miền chấp nhận:
+When a client creates an order, the input is a **request intent**, not yet a valid order accepted by the domain:
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -162,7 +162,7 @@ Content-Type: application/json
 }
 ```
 
-Client không tự quyết định `status`, `total`, `fraudRiskScore` hay `createdAt`. Server xác thực danh tính, kiểm tra quyền, lấy giá từ nguồn đáng tin cậy, áp dụng quy tắc miền, lưu đơn, rồi trả một biểu diễn phù hợp:
+The client does not decide `status`, `total`, `fraudRiskScore`, or `createdAt`. The server authenticates identity, checks permissions, retrieves prices from a trusted source, applies domain rules, persists the order, and returns an appropriate representation:
 
 ```http
 HTTP/1.1 201 Created
@@ -170,37 +170,37 @@ Location: /v1/orders/ord_2048
 Content-Type: application/json
 ```
 
-Nội dung phản hồi có thể theo cấu trúc `OrderResponse` ở trên. `201 Created` và `Location` báo cho client biết tài nguyên mới đã được tạo và cách định danh nó. Ví dụ này minh họa xử lý đồng bộ; quy trình tạo đơn bất đồng bộ có thể dùng hợp đồng phản hồi khác, chẳng hạn `202 Accepted` kèm tài nguyên theo dõi tác vụ.
+The response body can follow the `OrderResponse` structure above. `201 Created` and `Location` inform the client that a new resource was created and how to identify it. This example illustrates synchronous processing; an asynchronous order creation workflow might use a different response contract, such as `202 Accepted` with a task-tracking resource.
 
-## 5. So sánh ranh giới của ba khái niệm
+## 5. Comparing the Boundaries of the Three Concepts
 
-| Tiêu chí | Tài nguyên API | Mô hình miền | Biểu diễn trao đổi |
+| Criterion | API resource | Domain model | Exchange representation |
 |---|---|---|---|
-| Trả lời câu hỏi | Client thao tác với đối tượng/khái niệm nào? | Nghiệp vụ hoạt động theo quy tắc nào? | Các bên gửi/nhận dữ liệu gì? |
-| Phạm vi | Giao diện công khai của hệ thống | Nội bộ nghiệp vụ, có thể qua nhiều lớp | Payload và metadata của từng giao tiếp |
-| Định danh điển hình | URI, resource ID | Domain identity, value object, aggregate | Trường `id` khi cần, cùng cấu trúc dữ liệu |
-| Hình thức | Endpoint, phương thức HTTP, chính sách truy cập | Entity, value object, quy tắc, sự kiện miền | JSON/XML/... và schema hợp đồng |
-| Thay đổi cần lưu ý | URI/ngữ nghĩa thao tác có thể ảnh hưởng client | Có thể tái cấu trúc nếu giữ hành vi công bố | Tên trường, kiểu, tính bắt buộc và ý nghĩa dữ liệu ảnh hưởng client |
-| Ví dụ về đơn hàng | `/v1/orders/ord_2048` | `Order.cancel()` kiểm tra điều kiện hủy | `{"id":"ord_2048","status":"pending_payment"}` |
+| Answers the question | Which object/concept is the client interacting with? | According to what rules does the business operate? | What data do the parties send/receive? |
+| Scope | Public interface of the system | Internal business logic, possibly spanning layers | Payload and metadata of each interaction |
+| Typical identifier | URI, resource ID | Domain identity, value object, aggregate | `id` field when needed, along with data structure |
+| Form | Endpoint, HTTP methods, access policies | Entity, value object, rules, domain events | JSON/XML/... and contract schema |
+| Changes to watch out for | URI/operation semantics can affect clients | Can be refactored as long as published behavior is preserved | Field names, types, requiredness, and data meaning affect clients |
+| Order example | `/v1/orders/ord_2048` | `Order.cancel()` checks cancellation conditions | `{"id":"ord_2048","status":"pending_payment"}` |
 
-Điểm phân biệt quan trọng là **ranh giới thay đổi**. Có thể đổi tên class `OrderEntity`, tách bảng đơn hàng hoặc chuyển từ SQL sang một cơ chế lưu trữ khác mà client không cần biết. Ngược lại, đổi `status` từ chuỗi sang số trong JSON thường là thay đổi hợp đồng, dù logic miền bên trong vẫn như cũ.
+The critical distinction is the **change boundary**. You can rename the `OrderEntity` class, split the orders table, or migrate from SQL to another storage mechanism without the client needing to know. Conversely, changing `status` from a string to a number in JSON is usually a contract change, even if the internal domain logic remains identical.
 
-## 6. Ánh xạ giữa request, mô hình miền và response
+## 6. Mapping Between Request, Domain Model, and Response
 
-Thông thường, API định nghĩa các mô hình truyền dữ liệu riêng (*DTO*, request/response models). Lớp ứng dụng tiếp nhận yêu cầu, gọi xử lý nghiệp vụ và chuyển kết quả thành biểu diễn được công bố:
+Typically, an API defines separate data transfer models (*DTOs*, request/response models). The application layer receives the request, invokes business processing, and converts the result into a published representation:
 
 ```mermaid
 flowchart TD
-    A["HTTP request + JSON"] --> B["Parse và kiểm tra schema"]
-    B --> C["Xác thực, phân quyền<br/>và điều phối use case"]
-    C --> D["Mô hình miền<br/>bất biến và chuyển trạng thái"]
-    D --> E["Tải/lưu dữ liệu qua repository"]
+    A["HTTP request + JSON"] --> B["Parse and validate schema"]
+    B --> C["Authentication, authorization<br/>and use case orchestration"]
+    C --> D["Domain model<br/>invariants and state transitions"]
+    D --> E["Load/save data via repository"]
     E --> D
-    D --> F["Mapper sang response DTO"]
+    D --> F["Mapper to response DTO"]
     F --> G["HTTP status + headers + JSON"]
 ```
 
-Ở chiều vào, mapper tạo một lệnh hoặc dữ liệu đầu vào phù hợp cho use case; ở chiều ra, mapper chọn trường và chuyển kiểu theo hợp đồng công bố. Ví dụ TypeScript minh họa chiều ra:
+On the inbound side, the mapper builds a command or input data suitable for the use case; on the outbound side, the mapper selects fields and converts types according to the published contract. TypeScript example illustrating the outbound side:
 
 ```typescript
 type OrderResponse = {
@@ -228,20 +228,20 @@ function toOrderResponse(order: Order): OrderResponse {
 }
 ```
 
-Ví dụ trên giả định miền có `lines`, `createdAt` và các kiểu `OrderId`, `Money` thích hợp; đây là mã minh họa kiến trúc, không phải một class hoàn chỉnh có thể chạy độc lập. Phép ánh xạ chủ động **không trả** `fraudRiskScore`, và chuyển `Date` nội bộ thành chuỗi thời gian UTC theo ISO 8601.
+The example above assumes the domain has `lines`, `createdAt`, and suitable `OrderId` and `Money` types; this is architectural illustration code, not a standalone runnable class. The mapping intentionally **omits** `fraudRiskScore` and converts the internal `Date` into an ISO 8601 UTC timestamp string.
 
-Ánh xạ rõ ràng giúp:
+Explicit mapping helps:
 
-- Giữ cơ chế lưu trữ, tính toán và dữ liệu nhạy cảm bên trong ranh giới hệ thống.
-- Thay đổi tổ chức code, kiểu miền hoặc nhiều nguồn dữ liệu mà ít ảnh hưởng client.
-- Tối ưu response cho từng tác vụ, tránh trả dư trường và tài nguyên mạng.
-- Kiểm soát kiểu, tên trường, giá trị `null`, trường tùy chọn và thông tin tương thích phiên bản.
+- Keep storage mechanisms, calculations, and sensitive data inside the system boundary.
+- Change code organization, domain types, or multiple data sources with minimal impact on clients.
+- Optimize responses for each task, avoiding returning extra fields and wasting network resources.
+- Control types, field names, `null` values, optional fields, and version compatibility details.
 
-Không phải mọi endpoint đều cần một class mapper riêng. Với API nhỏ có thể dùng hàm thuần hoặc cách chuyển đổi đơn giản; điều bắt buộc là **ranh giới hợp đồng phải được kiểm soát**, tránh tuần tự hóa tùy ý đối tượng miền/ORM.
+Not every endpoint needs a separate mapper class. Small APIs can use pure functions or simple conversions; what is mandatory is that **the contract boundary must be controlled**, avoiding arbitrary serialization of domain/ORM objects.
 
-## 7. Schema mô tả cấu trúc trao đổi, không thay thế quy tắc miền
+## 7. Schemas Describe Exchange Structure, Not Domain Rules
 
-Schema quy định những dữ liệu nào hợp lệ trên giao diện tích hợp: tên trường, kiểu, ràng buộc, trường bắt buộc và một số định dạng. Chẳng hạn, biểu diễn đọc đơn hàng có thể được mô tả bằng JSON Schema:
+A schema specifies what data is valid across the integration interface: field names, types, constraints, required fields, and certain formats. For instance, the order read representation can be described with JSON Schema:
 
 ```json
 {
@@ -279,61 +279,61 @@ Schema quy định những dữ liệu nào hợp lệ trên giao diện tích h
 }
 ```
 
-Đây là schema **cho phản hồi**, vì vậy các trường được đánh dấu bắt buộc dựa trên những gì server cam kết trả. Schema của `CreateOrderRequest` cần được định nghĩa riêng vì client chỉ cung cấp `items` và `shippingAddressId`, không được cung cấp các trường do server quản lý. Trong hệ sinh thái HTTP API, OpenAPI 3.1 có thể mô tả phương thức, đường dẫn, phản hồi và schema dựa trên JSON Schema.
+This is a **response schema**, so the fields marked required reflect what the server guarantees to return. The schema for `CreateOrderRequest` must be defined separately because the client only supplies `items` and `shippingAddressId`, and must not supply server-managed fields. In the HTTP API ecosystem, OpenAPI 3.1 can describe methods, paths, responses, and schemas based on JSON Schema.
 
-Phân biệt ba mức kiểm tra:
+Distinguish three levels of validation:
 
-| Lớp kiểm tra | Ví dụ | Trách nhiệm |
+| Validation layer | Example | Responsibility |
 |---|---|---|
-| Cú pháp và định dạng | JSON có phân tích cú pháp được không? | Parser, `Content-Type` |
-| Cấu trúc theo hợp đồng | `quantity` là số nguyên ≥ 1? `status` có thuộc tập giá trị công bố? | Schema/validation |
-| Ngữ nghĩa nghiệp vụ | Sản phẩm còn hàng? Đơn được phép hủy? | Use case, chính sách và mô hình miền |
+| Syntax and format | Can the JSON be parsed? | Parser, `Content-Type` |
+| Contract structure | Is `quantity` an integer ≥ 1? Is `status` in the published value set? | Schema/validation |
+| Business semantics | Is the product in stock? Is the order allowed to be cancelled? | Use case, policies, and domain model |
 
-Một payload **đúng schema vẫn có thể bị từ chối** vì vi phạm quy tắc nghiệp vụ. API cần trả mã HTTP và lỗi có cấu trúc rõ ràng; ví dụ `400 Bad Request` cho đầu vào sai cú pháp/cấu trúc theo hợp đồng, `409 Conflict` cho xung đột với trạng thái hiện tại nếu thích hợp với ngữ nghĩa lỗi, và `403 Forbidden` khi không đủ quyền. Không cần cố ép tất cả lỗi nghiệp vụ vào JSON Schema.
+A payload that is **schema-valid can still be rejected** for violating business rules. The API must return clear HTTP status codes and structured errors; for example, `400 Bad Request` for syntactically or structurally invalid input under the contract, `409 Conflict` for conflicts with the current state when appropriate to error semantics, and `403 Forbidden` when permissions are insufficient. You do not need to force all business errors into JSON Schema.
 
-Khi xây dựng schema, hãy quy định cả những trường hợp dễ gây bất đồng giữa hệ thống: phân biệt **không gửi trường** với **gửi `null`**, kiểu số và đơn vị tiền, múi giờ, ý nghĩa enum, định dạng identifier và quy tắc làm tròn. Chỉ tên trường giống nhau chưa đủ để hai hệ thống hiểu giống nhau.
+When building a schema, also specify edge cases that often cause mismatches between systems: distinguishing **omitting a field** from **sending `null`**, numeric types and currency units, time zones, enum meanings, identifier formats, and rounding rules. Identical field names alone are not enough for two systems to share the same understanding.
 
-## 8. Ảnh hưởng đến phiên bản, bảo mật và hiệu năng
+## 8. Impact on Versioning, Security, and Performance
 
-Phân biệt ba lớp giúp đánh giá đúng một thay đổi:
+Distinguishing the three layers helps evaluate any change accurately:
 
-**Thay đổi nội bộ miền:** thay `Order` bằng nhiều aggregate, tối ưu tính tiền hoặc tách dữ liệu sang dịch vụ mới có thể không đòi hỏi phiên bản API mới nếu tài nguyên, hành vi công bố và biểu diễn vẫn giữ hợp đồng.
+**Internal domain changes:** replacing `Order` with multiple aggregates, optimizing price calculation, or splitting data into a new service may not require a new API version if the resource, published behavior, and representation preserve the contract.
 
-**Thay đổi biểu diễn:** thêm trường tùy chọn ở response thường có thể triển khai tương thích nếu client được thiết kế để bỏ qua trường chưa biết và hợp đồng không cấm chúng. Đổi tên trường, xóa trường bắt buộc, đổi kiểu dữ liệu, thay đổi ý nghĩa `status` hoặc yêu cầu thêm trường bắt buộc ở request có nguy cơ làm hỏng client. Cần đánh giá khả năng tương thích theo từng thay đổi thực tế; chỉ thêm phiên bản vào URL không tự giải quyết vấn đề.
+**Representation changes:** adding an optional field to a response can often be deployed compatibly if clients are designed to ignore unknown fields and the contract does not prohibit them. Renaming fields, removing required fields, changing data types, altering the meaning of `status`, or requiring new fields in a request risks breaking clients. Compatibility must be evaluated per actual change; simply adding a version to the URL does not automatically solve the problem.
 
-**Thay đổi ý nghĩa tài nguyên:** chuyển `DELETE /orders/{id}` từ “yêu cầu hủy” sang “xóa vĩnh viễn” làm thay đổi ngữ nghĩa công bố, dù JSON không đổi. Các tình huống này cũng là thay đổi hợp đồng và cần được quản trị.
+**Resource meaning changes:** changing `DELETE /orders/{id}` from "request cancellation" to "permanently delete" alters the published semantics, even if the JSON is unchanged. These situations are also contract changes and must be governed.
 
-**Bảo mật:** không để serialization tự động lộ `fraudRiskScore`, khóa truy cập, giá vốn hoặc dữ liệu cá nhân không cần thiết. Kiểm tra quyền trên cả thao tác tài nguyên và dữ liệu được chọn đưa vào representation. Schema công bố không tự động bảo đảm phân quyền; trình ánh xạ và lớp ứng dụng phải thực thi chính sách phù hợp.
+**Security:** do not let automatic serialization leak `fraudRiskScore`, access keys, cost prices, or unnecessary personal data. Enforce authorization on both resource operations and the fields selected into the representation. A published schema does not automatically enforce authorization; mappers and the application layer must enforce appropriate policies.
 
-**Hiệu năng và độ tin cậy:** biểu diễn ngắn cho danh sách có thể giảm băng thông; phân trang giúp giới hạn tải; `ETag` và yêu cầu có điều kiện như `If-None-Match` có thể hỗ trợ xác thực bộ nhớ đệm khi được thiết kế đúng. Đối với cập nhật đồng thời, `If-Match` kết hợp phiên bản/ETag có thể hỗ trợ chống ghi đè, nhưng vẫn phải kiểm tra điều kiện nghiệp vụ trong miền. Những cơ chế này tác động đến cách trao đổi với tài nguyên chứ không bắt buộc mô hình miền mang mọi chi tiết HTTP.
+**Performance and reliability:** concise representations for lists can reduce bandwidth; pagination helps limit load; `ETag` and conditional requests such as `If-None-Match` can support cache validation when designed properly. For concurrent updates, `If-Match` combined with a version/ETag can help prevent overwrites, though domain business conditions must still be checked. These mechanisms affect how resources are exchanged without forcing the domain model to carry every HTTP detail.
 
-## 9. Những cách thiết kế dễ mắc lỗi
+## 9. Common Design Pitfalls
 
-| Cách làm dễ lỗi | Vì sao nguy hiểm | Hướng xử lý |
+| Error-prone practice | Why it is dangerous | Recommended approach |
 |---|---|---|
-| Trả nguyên ORM entity dưới dạng JSON | Lộ cột nội bộ, quan hệ vòng, lỗi lazy loading; schema thay đổi theo DB | Tạo response DTO và ánh xạ các trường được phép công bố |
-| API cho client gán trực tiếp `status` hoặc `total` | Bỏ qua chuyển trạng thái, định giá và kiểm tra quyền | Dùng request biểu thị ý định; server tính và xác nhận trạng thái |
-| Mỗi bảng DB ứng với một endpoint CRUD | Buộc tích hợp phụ thuộc mô hình lưu trữ, làm mờ thao tác nghiệp vụ | Thiết kế tài nguyên từ nhu cầu và hành vi của client |
-| Dùng một schema cho cả tạo, cập nhật và đọc | Client được mời gửi trường chỉ server mới có quyền quản lý | Tách request và response theo từng use case |
-| Đổi enum, kiểu hoặc ý nghĩa trường mà không đánh giá client | Phát sinh lỗi tương thích dù URI không đổi | Xem schema và ngữ nghĩa như hợp đồng; thử nghiệm consumer |
-| Cho rằng payload hợp schema là nghiệp vụ hợp lệ | Không kiểm tra được tồn kho, trạng thái hiện tại và quyền | Áp dụng schema validation rồi kiểm tra use case/miền |
+| Returning raw ORM entities as JSON | Leaks internal columns, circular references, lazy-loading errors; schema changes with the DB | Create response DTOs and map only fields allowed to be published |
+| Allowing clients to directly set `status` or `total` | Bypasses state transitions, pricing, and permission checks | Use requests to express intent; have the server compute and validate state |
+| Mapping each DB table to a CRUD endpoint | Couples integrations to the storage model, obscuring business operations | Design resources from client needs and behaviors |
+| Using one schema for create, update, and read | Invites clients to send server-managed fields | Separate request and response schemas per use case |
+| Changing enums, types, or field meanings without evaluating clients | Causes compatibility failures even when the URI is unchanged | Treat schemas and semantics as contracts; run consumer tests |
+| Assuming schema-valid payload means business-valid | Fails to check inventory, current state, and permissions | Apply schema validation, then check use case/domain rules |
 
-## 10. Bài tập nhận diện ba lớp
+## 10. Exercise: Identifying the Three Layers
 
-Với hệ thống thư viện, xét các phát biểu sau:
+In a library system, consider the following statements:
 
-1. `GET /v1/loans/loan_87` cho người dùng xem một lượt mượn sách.
-2. `Loan.canRenew(today)` xác định lượt mượn có được gia hạn hay không.
-3. Response JSON có `{"id":"loan_87","dueAt":"2026-12-15T00:00:00Z"}`.
-4. Database được đổi từ bảng `loans` sang hai bảng `loan_headers` và `loan_events`.
-5. Client gửi `POST /v1/loans/loan_87/renewals` để yêu cầu gia hạn, server kiểm tra giới hạn số lần gia hạn.
+1. `GET /v1/loans/loan_87` lets a user view a book loan.
+2. `Loan.canRenew(today)` determines whether the loan can be renewed.
+3. The JSON response contains `{"id":"loan_87","dueAt":"2026-12-15T00:00:00Z"}`.
+4. The database is changed from the `loans` table to two tables: `loan_headers` and `loan_events`.
+5. The client sends `POST /v1/loans/loan_87/renewals` to request a renewal, and the server checks the renewal count limit.
 
-**Đáp án và diễn giải:**
+**Answers and explanations:**
 
-- (1) mô tả **tài nguyên API** và cách tương tác với nó.
-- (2) thuộc **mô hình miền** vì quyết định quy tắc gia hạn.
-- (3) là **biểu diễn trao đổi** của một tài nguyên, cần schema mô tả `id`, `dueAt` cùng ngữ nghĩa thời gian.
-- (4) là **thay đổi lưu trữ nội bộ**; client không phải thay đổi nếu hợp đồng tài nguyên và biểu diễn vẫn giữ nguyên.
-- (5) kết hợp cả ba: URI công bố **tài nguyên/yêu cầu gia hạn**; request/response là **biểu diễn**; quyết định có gia hạn được là **quy tắc miền**.
+- (1) describes the **API resource** and how to interact with it.
+- (2) belongs to the **domain model** because it decides the renewal rule.
+- (3) is the **exchange representation** of a resource, requiring a schema describing `id`, `dueAt`, and timestamp semantics.
+- (4) is an **internal storage change**; clients do not need to change if the resource and representation contracts remain intact.
+- (5) combines all three: the URI publishes the **renewal request resource**; the request/response is the **representation**; deciding whether renewal is allowed is a **domain rule**.
 
-Khi thiết kế một endpoint mới, hãy tự kiểm tra bằng ba câu: **Client cần tương tác với tài nguyên nào? Miền phải bảo vệ những quy tắc gì? Client thật sự cần gửi và nhận những dữ liệu nào?** Trả lời riêng từng câu, rồi định nghĩa phép ánh xạ và schema giữa các lớp, sẽ giúp API giữ được giá trị như một hợp đồng tích hợp ổn định khi nghiệp vụ và hệ thống bên trong tiếp tục thay đổi.
+When designing a new endpoint, check yourself with three questions: **Which resource does the client need to interact with? Which rules must the domain protect? Which data does the client genuinely need to send and receive?** Answering each question separately, then defining the mappings and schemas between layers, helps your API remain a stable integration contract as business logic and internal systems continue to evolve.

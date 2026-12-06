@@ -1,43 +1,43 @@
-# Thiết kế quyền tối thiểu và tránh wildcard rộng
+# Designing Least Privilege and Avoiding Broad Wildcards
 
-Một nhóm vận hành Kubernetes muốn cấp cho ứng dụng quyền đọc trạng thái Pod để hiển thị dashboard. Để “tránh thiếu quyền khi triển khai”, kỹ sư tạo một `ClusterRole` với `apiGroups: ["*"]`, `resources: ["*"]` và `verbs: ["*"]`, rồi bind vào ServiceAccount của dashboard. Dashboard chạy được, nhưng ServiceAccount đó có thể có quyền đọc Secret, thay đổi workload, tác động các CRD và những tài nguyên mới được thêm vào cluster. Một yêu cầu rất hẹp — đọc thông tin Pod — đã bị biến thành quyền rộng gần như quản trị.
+A Kubernetes operations team wants to give an application permission to read Pod status to display on a dashboard. To "avoid missing permissions during deployment", an engineer creates a `ClusterRole` with `apiGroups: ["*"]`, `resources: ["*"]`, and `verbs: ["*"]`, then binds it to the dashboard's ServiceAccount. The dashboard works, yet that ServiceAccount can read Secrets, modify workloads, affect CRDs, and touch new resources added to the cluster later. A very narrow requirement — reading Pod information — has been turned into near-administrative privileges.
 
-**Role-Based Access Control (RBAC)** trong Kubernetes là cơ chế **authorization** quyết định một danh tính đã được xác thực có được thực hiện một **verb** trên một **resource/subresource**, trong một **scope** nhất định hay không. RBAC của Kubernetes về cơ bản dựa trên **các rule cho phép được cộng dồn**; nó không có rule `deny` tường minh để thu hẹp một quyền đã được một Binding khác cấp.
+**Role-Based Access Control (RBAC)** in Kubernetes is the **authorization** mechanism that decides whether an authenticated identity is allowed to perform a **verb** on a **resource/subresource**, within a given **scope**. Kubernetes RBAC is fundamentally based on **additive allow rules**; it has no explicit `deny` rule to narrow permissions already granted by another Binding.
 
-Vì thế thiết kế **least privilege** không chỉ là viết một YAML với ít dòng. Cần biết **caller thực**, thao tác API thực, namespace và target resource, các RoleBindings/ClusterRoleBindings khác, đường leo thang quyền gián tiếp và cách permissions có thể tăng lên khi cluster cài thêm API/CRDs.
+Therefore, designing **least privilege** is not just writing a YAML file with few lines. You must know the **actual caller**, actual API operations, namespace and target resources, other RoleBindings/ClusterRoleBindings, indirect privilege escalation paths, and how permissions can expand when the cluster installs new APIs/CRDs.
 
-Bài thuộc chương **Phân quyền RBAC** của module `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES`. Module hướng tới khả năng triển khai và vận hành Kubernetes từ Pod, Deployment, Service tới networking, lưu trữ, scheduling, RBAC và autoscaling theo **trạng thái mong muốn**, kiểm soát thay đổi và khắc phục sự cố an toàn. Chủ đề trực tiếp ở đây là **“Thiết kế quyền tối thiểu và tránh wildcard rộng”**.
+This lesson belongs to the **RBAC Authorization** chapter of the `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES` module. The module aims at deploying and operating Kubernetes from Pods, Deployments, and Services to networking, storage, scheduling, RBAC, and autoscaling according to **desired state**, change control, and safe troubleshooting. The direct topic here is **"Designing Least Privilege and Avoiding Broad Wildcards"**.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-1. Giải thích RBAC nằm ở đâu sau authentication và trước admission trong xử lý yêu cầu API.
-2. Phân biệt `Role`, `ClusterRole`, `RoleBinding` và `ClusterRoleBinding`, kể cả ClusterRole được bind tại một namespace.
-3. Đọc chính xác `apiGroups`, `resources`, subresources, `verbs`, `resourceNames` và `nonResourceURLs`.
-4. Hiểu vì sao wildcard `"*"` gây rủi ro cho **cả API mới được bổ sung sau này**, không chỉ các resource hiện tại.
-5. Phân loại các quyền nhạy cảm như `secrets`, `pods/exec`, `pods/ephemeralcontainers`, `serviceaccounts/token`, workload creation, `bind`, `escalate`, `impersonate` và ClusterRoleBindings.
-6. Thiết kế ServiceAccount quyền hẹp, tách danh tính theo workload và tự động mount token chỉ khi thật sự cần.
-7. Dùng `kubectl auth whoami`, `kubectl auth can-i`, SelfSubjectAccessReview và RBAC object inspection một cách an toàn.
-8. Viết một bộ quyền mẫu phục vụ chỉ đọc Pod/Pod logs trong một namespace, không vô tình cấp quyền xem Secret hoặc chỉnh Deployment.
-9. Thực hành trong namespace riêng, kiểm tra positive/negative access nếu được cấp quyền impersonation hợp lệ và cleanup có kiểm soát.
-10. Đưa RBAC vào code review/GitOps, audit, vòng đời cấp quyền tạm thời và đánh giá permission drift.
+1. Explain where RBAC sits after authentication and before admission in API request processing.
+2. Distinguish `Role`, `ClusterRole`, `RoleBinding`, and `ClusterRoleBinding`, including a ClusterRole bound in a single namespace.
+3. Read `apiGroups`, `resources`, subresources, `verbs`, `resourceNames`, and `nonResourceURLs` accurately.
+4. Understand why the `"*"` wildcard poses risks for **future APIs added later**, not just current resources.
+5. Classify sensitive permissions such as `secrets`, `pods/exec`, `pods/ephemeralcontainers`, `serviceaccounts/token`, workload creation, `bind`, `escalate`, `impersonate`, and ClusterRoleBindings.
+6. Design narrow-privilege ServiceAccounts, separate identities per workload, and auto-mount tokens only when truly needed.
+7. Use `kubectl auth whoami`, `kubectl auth can-i`, `SelfSubjectAccessReview`, and RBAC object inspection safely.
+8. Write a sample permission set for read-only Pods/Pod logs in one namespace without accidentally granting Secret reads or Deployment edits.
+9. Practice in a dedicated namespace, run positive/negative checks if granted valid impersonation permission, and perform controlled cleanup.
+10. Bring RBAC into code review/GitOps, auditing, temporary grant lifecycles, and permission drift evaluation.
 
-> **Nguyên tắc chính:** **Quyền phải xuất phát từ nhu cầu API đã xác minh, giới hạn resource/verb/scope/identity và được kiểm thử cả trường hợp phải bị từ chối.** Không dùng wildcard để sửa lỗi thiếu quyền, không dùng ClusterRoleBinding thay RoleBinding chỉ vì “dễ chạy”.
+> **Core principle:** **Permissions must stem from verified API needs, restrict resource/verb/scope/identity, and be tested for cases that must be denied.** Never use wildcards to fix missing-permission errors, and never use ClusterRoleBinding instead of RoleBinding just because "it runs easily".
 
-## 1. Authentication, authorization và admission là ba việc khác nhau
+## 1. Authentication, authorization, and admission are three distinct things
 
 ~~~mermaid
 flowchart LR
-    C["kubectl / Pod / Controller"] --> TLS["HTTPS + xác minh API server"]
+    C["kubectl / Pod / Controller"] --> TLS["HTTPS + API server verification"]
     TLS --> AN["Authentication: user, groups, ServiceAccount"]
-    AN --> AZ["Authorization: RBAC và modes khác"]
+    AN --> AZ["Authorization: RBAC and other modes"]
     AZ --> AD["Admission: policy, mutation, validation"]
     AD --> OP["API operation / reconciliation"]
-    AN -.->|"Sai token/cert"| E401["401 Unauthorized"]
-    AZ -.->|"Thiếu quyền"| E403["403 Forbidden"]
-    AD -.->|"Vi phạm admission"| DENY["Admission denied"]
+    AN -.->|"Wrong token/cert"| E401["401 Unauthorized"]
+    AZ -.->|"Missing permission"| E403["403 Forbidden"]
+    AD -.->|"Admission violation"| DENY["Admission denied"]
 ~~~
 
-Một request có token ServiceAccount hợp lệ có thể được API server nhận dạng:
+A request with a valid ServiceAccount token can be identified by the API server as:
 
 ~~~text
 username: system:serviceaccount:team-a:pod-viewer
@@ -47,37 +47,37 @@ groups:
   - system:authenticated
 ~~~
 
-**Authentication** trả lời “ai đang gọi?”. **Authorization** trả lời “danh tính này có được `get pods` trong namespace team-a không?”. Admission có thể từ chối tạo Pod do Pod Security Admission, quotas hoặc validating webhook **sau khi authorization cho phép**.
+**Authentication** answers "who is calling?". **Authorization** answers "is this identity allowed to `get pods` in namespace `team-a`?". Admission can reject Pod creation due to Pod Security Admission, quotas, or validating webhooks **after authorization allows it**.
 
-Ví dụ:
+Example:
 
 ~~~text
 401 Unauthorized:
-  API server không xác thực thành công credential.
+  The API server did not successfully authenticate the credentials.
 
 403 Forbidden:
-  API server biết user nhưng không có quyền cần thiết.
+  The API server knows the user, yet they lack the required permission.
 
 Admission denied:
-  User có thể có quyền create nhưng object không hợp lệ theo policy.
+  The user may have create permission, yet the object violates policy.
 ~~~
 
-Kubernetes có thể cấu hình **nhiều authorization modes**, không chỉ RBAC (ví dụ Node authorizer hoặc webhook). RBAC là trọng tâm bài này; **một RoleBinding được viết đúng không loại bỏ** những giới hạn đến từ mode khác, admission hoặc cloud IAM.
+Kubernetes can configure **multiple authorization modes**, not just RBAC (such as Node authorizer or webhooks). RBAC is the focus of this lesson; **a correctly written RoleBinding does not override** restrictions coming from other modes, admission, or cloud IAM.
 
-### 1.1. RBAC cho phép, không có luật deny tường minh
+### 1.1. RBAC allows; it has no explicit deny rules
 
-Đối với phần RBAC, quyền của một identity là **hợp của các allow rules** mà các RoleBinding/ClusterRoleBinding áp dụng:
+For the RBAC part, an identity's permissions are the **union of allow rules** applied by RoleBindings/ClusterRoleBindings:
 
 ~~~text
 Identity S
   ├─ RoleBinding A → get/list pods
   ├─ RoleBinding B → get pods/log
-  └─ ClusterRoleBinding C → list deployments mọi namespace
+  └─ ClusterRoleBinding C → list deployments in all namespaces
        ↓
-  Quyền thực tế gồm cả ba tập allow.
+  Effective permissions include all three allow sets.
 ~~~
 
-Không có thứ tự ưu tiên kiểu:
+There is no priority ordering such as:
 
 ~~~text
 Rule #1: deny secrets
@@ -85,22 +85,22 @@ Rule #2: allow *
 => deny secrets wins
 ~~~
 
-Đây **không phải** mô hình RBAC Kubernetes. Nếu một Binding khác cấp quyền `get secrets`, tạo Role mới không cấp Secrets **không thu hồi quyền cũ**. Phải tìm và điều chỉnh đúng nguồn grant rộng, có thể là ClusterRoleBinding, group membership hay aggregated ClusterRole.
+This **is not** the Kubernetes RBAC model. If another Binding grants `get secrets`, creating a new Role without Secrets **does not revoke the old permission**. You must locate and adjust the exact source of the broad grant, whether a ClusterRoleBinding, group membership, or aggregated ClusterRole.
 
-### 1.2. “Không có RBAC allow” chưa chắc là kết quả cuối của mọi cluster
+### 1.2. "No RBAC allow" is not necessarily the final result on every cluster
 
-Khi RBAC authorizer không cho phép, những authorization modes khác đã bật có thể có logic riêng tùy cấu hình/sequence; vì vậy khi audit cluster cần biết effective authorization chain. Trong nhiều cluster thông thường, RBAC missing permissions dẫn tới Forbidden; nhưng **không kết luận chỉ từ một Role** rằng caller chắc chắn thiếu mọi quyền.
+When the RBAC authorizer does not allow a request, other enabled authorization modes may have their own logic depending on configuration/sequence; therefore, cluster audits must understand the effective authorization chain. In typical clusters, missing RBAC permissions result in Forbidden; however, **do not conclude from a single Role alone** that a caller definitely lacks all permissions.
 
-## 2. Bốn RBAC API objects và phạm vi tác dụng
+## 2. The four RBAC API objects and their scope of effect
 
-| Resource | Scope của object | Chứa rules hay references? | Công dụng |
+| Resource | Object scope | Contains rules or references? | Purpose |
 | --- | --- | --- | --- |
-| **Role** | Namespace | `rules[]` | Cấp quyền lên resources trong một namespace |
-| **ClusterRole** | Cluster | `rules[]` hoặc aggregationRule | Quyền cho cluster-scoped resources, non-resource URLs hoặc dùng lại tại namespace |
-| **RoleBinding** | Namespace | `subjects[]` + `roleRef` | Cấp Role hoặc ClusterRole **trong namespace của binding** |
-| **ClusterRoleBinding** | Cluster | `subjects[]` + `roleRef` tới ClusterRole | Cấp quyền theo ClusterRole ở **phạm vi toàn cluster** phù hợp với resource scope |
+| **Role** | Namespace | `rules[]` | Grants permissions on resources in one namespace |
+| **ClusterRole** | Cluster | `rules[]` or `aggregationRule` | Permissions for cluster-scoped resources, non-resource URLs, or reuse in namespaces |
+| **RoleBinding** | Namespace | `subjects[]` + `roleRef` | Grants a Role or ClusterRole **within the binding's namespace** |
+| **ClusterRoleBinding** | Cluster | `subjects[]` + `roleRef` to ClusterRole | Grants ClusterRole permissions **cluster-wide** matching resource scope |
 
-### 2.1. Một Role cho xem Pods trong một namespace
+### 2.1. A Role to view Pods in one namespace
 
 ~~~yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -114,9 +114,9 @@ rules:
     verbs: ["get", "list", "watch"]
 ~~~
 
-Role này **chưa cấp quyền cho bất kỳ identity nào** cho tới khi có RoleBinding thích hợp. `apiGroups: [""]` nghĩa là **core API group**, nơi có `pods`, `services`, `secrets` và `configmaps`; không phải wildcard.
+This Role **grants no permissions to any identity yet** until an appropriate RoleBinding exists. `apiGroups: [""]` means the **core API group**, where `pods`, `services`, `secrets`, and `configmaps` reside; it is not a wildcard.
 
-### 2.2. RoleBinding gắn quyền vào ServiceAccount
+### 2.2. RoleBinding attaches permissions to a ServiceAccount
 
 ~~~yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -134,9 +134,9 @@ roleRef:
   name: pod-observer
 ~~~
 
-Ý nghĩa: ServiceAccount `dashboard-reader` ở namespace `team-a` được hưởng rules của Role `pod-observer` **tại namespace của RoleBinding là team-a**. RoleBinding **không tự tạo ServiceAccount**; đối tượng ServiceAccount cần được quản lý riêng.
+Meaning: ServiceAccount `dashboard-reader` in namespace `team-a` receives the rules of Role `pod-observer` **in the RoleBinding's namespace, `team-a`**. The RoleBinding **does not create the ServiceAccount**; the ServiceAccount object must be managed separately.
 
-### 2.3. Bind một ClusterRole vào namespace bằng RoleBinding
+### 2.3. Binding a ClusterRole to a namespace via RoleBinding
 
 ~~~yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -154,11 +154,11 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
 ~~~
 
-Với **RoleBinding** trỏ ClusterRole, quyền **trên namespaced resources** của ClusterRole chỉ có hiệu lực trong **namespace team-a**. Đây là cơ chế tái sử dụng một template ClusterRole cho nhiều namespaces mà không cấp quyền toàn cluster.
+With a **RoleBinding** pointing to a ClusterRole, permissions **on namespaced resources** of the ClusterRole take effect only in **namespace `team-a`**. This lets you reuse a ClusterRole template across multiple namespaces without granting cluster-wide privileges.
 
-Một RoleBinding **không biến quyền trên cluster-scoped resources** như `nodes` thành quyền “node trong namespace”, vì node không phải namespaced. Cũng không dùng RoleBinding để cấp non-resource URL access toàn cluster. Những quyền này thường cần ClusterRoleBinding và quy trình duyệt riêng.
+A RoleBinding **does not turn permissions on cluster-scoped resources** like `nodes` into "nodes in a namespace", because nodes are not namespaced. Nor should RoleBindings be used to grant cluster-wide non-resource URL access. Those permissions normally require a ClusterRoleBinding and separate approval workflow.
 
-### 2.4. ClusterRoleBinding có phạm vi rộng hơn nhiều
+### 2.4. ClusterRoleBinding has a much broader scope
 
 ~~~yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -175,15 +175,15 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
 ~~~
 
-Giả định ClusterRole chỉ cho `get/list/watch pods`, binding này cấp quyền **đọc Pods ở tất cả namespaces** cho group. Tính toàn cluster có thể cần cho platform observability nhưng **không mặc định thích hợp với dashboard của một nhóm**. Càng nhiều namespaces, thông tin người dùng/logs/workload topology có thể càng nhạy cảm.
+Assuming the ClusterRole only grants `get/list/watch pods`, this binding grants permission to **read Pods in all namespaces** to the group. Cluster-wide scope can be appropriate for platform observability, yet **is not appropriate by default for a single team's dashboard**. Across many namespaces, user info, logs, and workload topology can be sensitive.
 
-### 2.5. Đọc scope theo resource, không theo tên object
+### 2.5. Inspect scope by rules, not by object name
 
-Tên Role `read-only`, `developer` hoặc `monitoring` **không là security guarantee**. Một ClusterRole tên `read-only` vẫn có thể chứa `secrets` hoặc `pods/exec` nếu người viết thêm sai rule. Kiểm tra **`rules[]` của role được tham chiếu**, cả ClusterRole aggregation và những Bindings khác áp dụng cho identity.
+Role names like `read-only`, `developer`, or `monitoring` **are not a security guarantee**. A ClusterRole named `read-only` could still contain `secrets` or `pods/exec` if the author added the wrong rules. Inspect **`rules[]` of the referenced role**, as well as ClusterRole aggregation and other Bindings applying to the identity.
 
-## 3. Cấu trúc PolicyRule: apiGroups, resources, verbs, resourceNames
+## 3. PolicyRule structure: apiGroups, resources, verbs, resourceNames
 
-Một rule ví dụ:
+An example rule:
 
 ~~~yaml
 rules:
@@ -192,28 +192,28 @@ rules:
     verbs: ["get", "list", "watch"]
 ~~~
 
-Nó cho đọc Deployment trong phạm vi Role/Binding; không cho sửa Deployment và cũng không cho đọc Secrets. Một permission là sự kết hợp của:
+It allows reading Deployments within the Role/Binding scope; it does not allow editing Deployments or reading Secrets. A permission is a combination of:
 
 ~~~text
 identity + verb + API group + resource[/subresource]
-         + scope (namespace / cluster) + resourceName (nếu có)
+         + scope (namespace / cluster) + resourceName (if any)
 ~~~
 
-### 3.1. apiGroups: chuỗi rỗng khác dấu sao
+### 3.1. apiGroups: empty string differs from asterisk
 
-| apiGroups | Áp dụng cho |
+| apiGroups | Applies to |
 | --- | --- |
-| `[""]` | Core group, ví dụ Pods, Services, Secrets, ConfigMaps |
+| `[""]` | Core group, e.g., Pods, Services, Secrets, ConfigMaps |
 | `["apps"]` | Deployments, StatefulSets, DaemonSets, ReplicaSets |
 | `["batch"]` | Jobs, CronJobs |
-| `["networking.k8s.io"]` | NetworkPolicies, Ingress, v.v. |
+| `["networking.k8s.io"]` | NetworkPolicies, Ingress, etc. |
 | `["rbac.authorization.k8s.io"]` | Roles, RoleBindings, ClusterRoles, ClusterRoleBindings |
-| `["example.com"]` | Các CRDs thuộc API group `example.com` nếu được cài |
-| `["*"]` | **Mọi API group**, bao gồm groups/CRDs thêm trong tương lai |
+| `["example.com"]` | CRDs belonging to API group `example.com` if installed |
+| `["*"]` | **All API groups**, including groups/CRDs added in the future |
 
-Nếu chỉ cần đọc Deployment, hãy khai báo `apiGroups: ["apps"]` thay vì `["*"]`. Sự phân biệt quan trọng: `[""]` không phải cách viết “trống nghĩa là tất cả”.
+If you only need to read Deployments, declare `apiGroups: ["apps"]` instead of `["*"]`. Important distinction: `[""]` does not mean "blank means everything".
 
-### 3.2. resources và subresources là những quyền riêng
+### 3.2. resources and subresources are distinct permissions
 
 ~~~yaml
 rules:
@@ -225,39 +225,39 @@ rules:
     verbs: ["get"]
 ~~~
 
-`pods` và `pods/log` được kiểm riêng. Có quyền `get pods` **không tự mang nghĩa** có quyền đọc log. Đọc log có thể làm lộ credentials, dữ liệu khách hàng hoặc request body mà ứng dụng ghi ra, nên không tự cấp `pods/log` cho toàn bộ thành viên nhóm.
+`pods` and `pods/log` are checked separately. Having `get pods` **does not mean** having log-reading permission. Reading logs can expose credentials, customer data, or request bodies logged by the app, so do not automatically grant `pods/log` to every team member.
 
-Một số subresources và tác động của chúng:
+Some subresources and their consequences:
 
-| Resource/subresource | Verb thường cần | Hệ quả |
+| Resource/subresource | Verb typically needed | Consequence |
 | --- | --- | --- |
-| `pods` | `get/list/watch` | Xem Pod spec, trạng thái và metadata |
-| `pods/log` | `get` | Đọc application logs, có thể chứa dữ liệu nhạy cảm |
-| `pods/exec` | Thường `create`; một số clients/transport còn có `get` | Thực thi lệnh bên trong container đang chạy |
-| `pods/attach` | Theo client/protocol thường `create` hoặc `get` | Attach vào process/streams của container |
-| `pods/portforward` | Tùy client/protocol | Mở kênh port-forward đến workload |
-| `pods/ephemeralcontainers` | `update/patch` | Thêm ephemeral debug container vào Pod |
-| `deployments/scale` | `get/update/patch` theo operation | Đọc/thay số replicas, ví dụ HPA |
-| `deployments/status` | `get/update/patch` khi cần controller cập nhật status | Không đồng nghĩa quyền sửa toàn Deployment spec |
-| `serviceaccounts/token` | `create` | Yêu cầu TokenRequest cho ServiceAccount; rất nhạy cảm |
-| `certificatesigningrequests/approval` | Theo API và verb được sử dụng | Phê duyệt CSR, có thể ảnh hưởng cấp chứng chỉ |
+| `pods` | `get/list/watch` | View Pod spec, status, and metadata |
+| `pods/log` | `get` | Read application logs, which may contain sensitive data |
+| `pods/exec` | Usually `create`; some clients/transports also use `get` | Execute commands inside a running container |
+| `pods/attach` | Per client/protocol usually `create` or `get` | Attach to container process/streams |
+| `pods/portforward` | Depends on client/protocol | Open port-forward tunnel to workload |
+| `pods/ephemeralcontainers` | `update/patch` | Add ephemeral debug container to a Pod |
+| `deployments/scale` | `get/update/patch` per operation | Read/change replica count, e.g., HPA |
+| `deployments/status` | `get/update/patch` when controller updates status | Not synonymous with editing the full Deployment spec |
+| `serviceaccounts/token` | `create` | Request TokenRequest for ServiceAccount; very sensitive |
+| `certificatesigningrequests/approval` | Per API and verb used | Approve CSRs, potentially affecting certificate issuance |
 
-**Verbs của kết nối streaming** có thể khác theo Kubernetes/client version và cơ chế transport (POST/GET, WebSocket/SPDY). Khi cấp quyền `pods/exec`, phải kiểm yêu cầu API thực và **không cấp cả `get/create pods/exec` một cách mặc định** nếu chỉ cần một đường sử dụng đã được kiểm chứng.
+**Streaming connection verbs** can vary across Kubernetes/client versions and transport mechanisms (POST/GET, WebSocket/SPDY). When granting `pods/exec`, check actual API requirements and **do not grant both `get/create pods/exec` by default** when only one verified path is needed.
 
-### 3.3. verbs là các thao tác cụ thể
+### 3.3. verbs are specific operations
 
-RBAC verbs hay gặp:
+Common RBAC verbs:
 
 ~~~text
 get, list, watch
 create, update, patch, delete, deletecollection
 ~~~
 
-`get` một object không đồng nghĩa `list` toàn namespace; `watch` có thể cung cấp luồng thay đổi liên tục. `patch` và `update` có thể sửa cấu hình hoặc mở đường đến các hành vi có đặc quyền. `deletecollection` có thể xóa nhiều đối tượng và đáng được review riêng.
+`get` on one object is not `list` across a namespace; `watch` can stream continuous updates. `patch` and `update` can alter configurations or open privileged behaviors. `deletecollection` can delete many objects and warrants dedicated review.
 
-`kubectl edit` thường dựa vào `get` rồi `update` hoặc `patch` tùy thao tác/client. `kubectl apply` có thể cần `get/create/patch` hoặc các verbs khác tùy chế độ; **lấy audit/API request thực làm căn cứ** thay vì cấp `verbs: ["*"]` để mọi lệnh của CLI đều chạy.
+`kubectl edit` typically relies on `get` followed by `update` or `patch` depending on operation/client. `kubectl apply` may need `get/create/patch` or other verbs depending on mode; **use audit/actual API requests as the basis** rather than granting `verbs: ["*"]` so every CLI command runs.
 
-### 3.4. resourceNames có thể giới hạn object đã biết
+### 3.4. resourceNames can restrict known objects
 
 ~~~yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -272,27 +272,27 @@ rules:
     verbs: ["get"]
 ~~~
 
-Rule này chỉ cho `get` ConfigMap tên `app-settings`, không cho đọc tất cả ConfigMaps. `resourceNames` là công cụ hữu ích khi biết trước tên object và không muốn cấp khả năng liệt kê rộng.
+This rule only grants `get` on ConfigMap named `app-settings`, not reading all ConfigMaps. `resourceNames` is a useful tool when object names are known upfront and broad listing should not be granted.
 
-Nhưng cần hiểu **giới hạn**:
+However, understand its **limitations**:
 
-- `create` thường **không thể giới hạn bằng resourceNames** theo ý định “chỉ tạo tên X”, vì authorization có thể xảy ra trước khi tên đối tượng được quyết định. `deletecollection` cũng không được ràng buộc bằng resourceNames.
-- `list/watch` với `resourceNames` chỉ hợp lệ khi request có field selector phù hợp **`metadata.name`**. Nếu không, nó có thể bị từ chối; không kỳ vọng `kubectl get configmaps` list mọi object nhưng chỉ trả một object.
-- `resourceNames` không phải cách lọc **labels**, không lọc contents của Secret/ConfigMap và không là row-level authorization.
-- Một object có thể bị xóa/tạo lại cùng tên theo lifecycle; quyết định dựa trên tên không cố định UID của đối tượng suốt đời.
+- `create` typically **cannot be restricted by `resourceNames`** to mean "only create name X", because authorization can occur before the object name is resolved. `deletecollection` is also not constrained by `resourceNames`.
+- `list/watch` with `resourceNames` is valid only when the request has a matching **`metadata.name` field selector**. Otherwise it may be rejected; do not expect `kubectl get configmaps` to list all objects and return just one.
+- `resourceNames` does not filter **labels**, does not filter Secret/ConfigMap contents, and is not row-level authorization.
+- An object can be deleted and recreated with the same name over its lifecycle; name-based decisions do not pin a single object UID forever.
 
-Ví dụ list tên cụ thể (nếu quyền và API operation phù hợp):
+Example listing a specific name (if permissions and API operation match):
 
 ~~~bash
 kubectl -n team-a get configmaps \
   --field-selector=metadata.name=app-settings
 ~~~
 
-Không tự cấp `list` chỉ để `get` một ConfigMap. Nếu ứng dụng chỉ cần nội dung ConfigMap, cân nhắc mount ConfigMap theo cách phù hợp thay vì cho Pod quyền gọi Kubernetes API.
+Do not grant `list` automatically just to `get` one ConfigMap. If the app only needs ConfigMap contents, consider mounting the ConfigMap rather than giving the Pod Kubernetes API call permissions.
 
-### 3.5. nonResourceURLs dành cho API endpoints không phải Kubernetes resources
+### 3.5. nonResourceURLs is for API endpoints that are not Kubernetes resources
 
-Ví dụ một **ClusterRole** cho phép đọc health endpoint không phải resource:
+Example of a **ClusterRole** allowing reading a non-resource health endpoint:
 
 ~~~yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -304,50 +304,50 @@ rules:
     verbs: ["get"]
 ~~~
 
-Non-resource URLs như `/healthz`, `/livez`, `/readyz` thuộc phạm vi truy cập API endpoints; tùy phiên bản/cấu hình một số endpoints có thể đã được cho anonymous hoặc có chính sách khác. Không dùng wildcard `nonResourceURLs: ["*"]` chỉ để một lệnh kiểm tra health chạy được.
+Non-resource URLs like `/healthz`, `/livez`, `/readyz` belong to API endpoint access; depending on version/configuration some endpoints may already allow anonymous access or follow different policies. Do not use wildcard `nonResourceURLs: ["*"]` just so a health check command works.
 
-`nonResourceURLs` có hỗ trợ một số pattern với dấu `*` ở cuối path, nhưng nó không thay schema của resource rules; kiểm tra đường dẫn cụ thể và đặt trong ClusterRole khi cần, với ClusterRoleBinding được phê duyệt.
+`nonResourceURLs` supports certain patterns with a trailing `*` in the path, yet it does not replace resource rule schemas; inspect the exact path and place it in a ClusterRole when needed, with an approved ClusterRoleBinding.
 
-## 4. Wildcard: ngắn trong YAML nhưng rộng theo thời gian
+## 4. Wildcards: short in YAML yet broad over time
 
-Đây là **ví dụ cố ý nguy hiểm**, **không áp dụng**:
+This is an **intentionally dangerous example; do not apply**:
 
 ~~~yaml
-# PHẢN VÍ DỤ — KHÔNG DÙNG TRÊN CLUSTER THẬT.
+# ANTI-PATTERN — DO NOT USE ON A REAL CLUSTER.
 rules:
   - apiGroups: ["*"]
     resources: ["*"]
     verbs: ["*"]
 ~~~
 
-Nó có thể cấp toàn quyền trên nhiều API resources trong scope của Role/Binding, tùy những authorization constraints khác. Kể cả khi chỉ gắn qua RoleBinding vào một namespace, nó vẫn mở rộng đáng kể quyền lên tài nguyên namespaced trong namespace đó và các custom resources xuất hiện sau này.
+It can grant full privileges across many API resources within the Role/Binding scope, subject to other authorization constraints. Even when attached via a RoleBinding to one namespace, it significantly widens access to namespaced resources in that namespace and any custom resources added later.
 
-### 4.1. Wildcard có ba trục độc lập
+### 4.1. Wildcards have three independent axes
 
 ~~~yaml
-# Chỉ một trục wildcard cũng cần được cân nhắc:
-apiGroups: ["*"]             # tất cả API groups
-resources: ["pods"]          # chỉ Pods (theo API group có resource này)
-verbs: ["get", "list"]       # chỉ get/list
+# Even a single wildcard axis warrants careful review:
+apiGroups: ["*"]             # all API groups
+resources: ["pods"]          # only Pods (across any API group having this resource)
+verbs: ["get", "list"]       # only get/list
 ~~~
 
 ~~~yaml
 apiGroups: [""]
-resources: ["*"]            # mọi resource và các subresources khớp policy semantics
+resources: ["*"]            # all resources and subresources matching policy semantics
 verbs: ["get"]
 ~~~
 
 ~~~yaml
 apiGroups: ["apps"]
 resources: ["deployments"]
-verbs: ["*"]                # bao gồm create/update/patch/delete...
+verbs: ["*"]                # includes create/update/patch/delete...
 ~~~
 
-**Rủi ro thay đổi theo tổ hợp**; wildcard trên API group không có nghĩa “cấp cluster-admin” ngay nếu resources/verbs hạn hẹp, nhưng nó làm ranh giới khó đọc và có thể mở quyền không chủ ý khi API mới có resource cùng tên. `resources: ["*"]` có thể bao gồm cả subresources; càng khó chứng minh không có đường leo thang.
+**Risk scales combinatorially**; a wildcard on API group does not immediately equal `cluster-admin` if resources/verbs are narrow, yet it blurs boundaries and can unexpectedly grant permissions if a new API introduces a resource with the same name. `resources: ["*"]` can cover subresources as well, making it much harder to prove no escalation paths exist.
 
-### 4.2. CRD mới có thể tự nới quyền cũ
+### 4.2. New CRDs can automatically widen old permissions
 
-Ví dụ một ClusterRole của team ứng dụng khai báo:
+Suppose an application team's ClusterRole declares:
 
 ~~~yaml
 apiGroups: ["*"]
@@ -355,52 +355,52 @@ resources: ["*"]
 verbs: ["get", "list", "watch"]
 ~~~
 
-Hôm nay, team thấy chỉ đọc được các tài nguyên đã tồn tại. Sáu tháng sau, platform cài CRD `credentials.security.example.io` hoặc một CRD chứa connection strings, keys hoặc thông tin cấu hình nhạy cảm. Do wildcard, role có thể tự có quyền đọc resource **mới** mà không sửa YAML hoặc review thêm.
+Today, the team sees it can only read existing resources. Six months later, the platform installs CRD `credentials.security.example.io` or a CRD containing connection strings, keys, or sensitive configs. Because of the wildcard, the role automatically gains read access to the **new** resource without editing YAML or triggering another review.
 
-**Rủi ro quyền tăng theo thời gian** là lý do chính để tránh `"*"` ngay cả với verbs chỉ đọc. Kubernetes CRD objects không nhất thiết chứa Secret theo tên `secrets` nhưng vẫn có thể có dữ liệu nhạy cảm ở `spec` hoặc `status`.
+**Privilege creep over time** is the primary reason to avoid `"*"` even for read-only verbs. Kubernetes CRD objects do not have to be named `secrets` to hold sensitive data in `spec` or `status`.
 
-### 4.3. Wildcard không phải cách tương thích phiên bản
+### 4.3. Wildcards are not a version-compatibility strategy
 
-“Không biết hôm sau có resource mới nào, cho `"*"` để khỏi sửa” là cách chuyển rủi ro từ triển khai sang bảo mật. Cách đúng:
+"We don't know what new resources will exist tomorrow, so grant `"*"` to avoid editing later" shifts operational inconvenience into security risk. The right approach:
 
-1. Inventory API requests thực tế theo workload/test/audit.
-2. Liệt kê chính xác apiGroups/resources/subresources/verbs.
-3. Khi thêm feature hoặc nâng API version, review RBAC diff.
-4. Dùng permission tests để phát hiện quyền mới chưa được duyệt.
-5. Nếu buộc dùng wildcard cho một controller hệ thống có lý do chuyên biệt, ghi threat model, owner, scope, thời hạn và các guardrails bổ sung.
+1. Inventory actual API requests via approved workloads/tests/audits.
+2. List exact `apiGroups`/`resources`/`subresources`/`verbs`.
+3. When adding features or upgrading API versions, review the RBAC diff.
+4. Use permission tests to catch newly introduced unapproved access.
+5. If a specialized system controller genuinely requires a wildcard, document its threat model, owner, scope, expiry, and extra guardrails.
 
-### 4.4. Đọc quyền có thể nhạy cảm
+### 4.4. Read permissions can be sensitive
 
-`get/list/watch` không mặc định vô hại:
+`get/list/watch` is not harmless by default:
 
-- `get secrets` trả dữ liệu Secret qua Kubernetes API (data thường base64-encoded, không phải bí mật được mã hóa end-to-end cho caller).
-- `get pods/log` có thể đọc bearer tokens, email hoặc kết quả truy vấn nhạy cảm nếu app log sai.
-- `list pods` có thể tiết lộ image names, command-line arguments, environment variables không được đưa qua Secret, network endpoints và topology.
-- `list customresources` có thể lộ thông tin infrastructure/passwords nếu CRD schema hoặc controller lưu sai.
-- `watch` liên tục theo dõi các thay đổi metadata/config/data trong phạm vi được cấp.
+- `get secrets` returns Secret data via the Kubernetes API (`data` is usually base64-encoded, not end-to-end encrypted for the caller).
+- `get pods/log` can read bearer tokens, emails, or sensitive query payloads if the app logs poorly.
+- `list pods` can disclose image names, command-line arguments, inline environment variables not moved to Secrets, network endpoints, and topology.
+- `list customresources` can expose infrastructure info/passwords if CRD schemas or controllers store them carelessly.
+- `watch` continuously streams metadata/config/data changes within the granted scope.
 
-Một vai trò `view` theo tên không đồng nghĩa được phép đọc mọi loại dữ liệu; hãy phân loại data exposure trước khi duyệt permissions.
+A role named `view` does not mean every data type is safe to read; classify data exposure before approving permissions.
 
-## 5. RoleBinding không thay quyền cluster, ClusterRole không tự cấp quyền
+## 5. RoleBinding does not replace cluster permissions; ClusterRole does not grant permissions by itself
 
-Ba ví dụ cần phân biệt:
+Three cases to distinguish:
 
 ~~~text
 Role [team-a] + RoleBinding [team-a]
-  → grant resources trong team-a.
+  → grants resources in team-a.
 
 ClusterRole [cluster] + RoleBinding [team-a]
-  → grant namespaced resources trong team-a.
+  → grants namespaced resources in team-a.
 
 ClusterRole [cluster] + ClusterRoleBinding [cluster]
-  → grant cluster-wide (bao gồm mọi namespaces nếu resource là namespaced).
+  → grants cluster-wide (covering all namespaces if resource is namespaced).
 ~~~
 
-Nếu bạn dùng ClusterRole vì muốn **tái sử dụng rules** ở nhiều namespaces, **đừng mặc định cần ClusterRoleBinding**. Một ClusterRole có thể được bind bằng các RoleBindings riêng ở team-a, team-b, mỗi binding được review theo owner.
+If you use a ClusterRole because you want to **reuse rules** across multiple namespaces, **you do not automatically need a ClusterRoleBinding**. One ClusterRole can be bound by separate RoleBindings in `team-a` and `team-b`, each reviewed by its owner.
 
-### 5.1. Tránh group rộng
+### 5.1. Avoid broad groups
 
-Một RoleBinding:
+A RoleBinding:
 
 ~~~yaml
 subjects:
@@ -409,13 +409,13 @@ subjects:
     apiGroup: rbac.authorization.k8s.io
 ~~~
 
-có thể ảnh hưởng **mọi caller đã được xác thực** (bao gồm người dùng/ServiceAccounts tùy scope). Chỉ dùng khi thực sự chấp nhận phạm vi ấy; không dùng `system:authenticated` để “tạm mở” mọi người xem dữ liệu nhóm.
+can affect **every authenticated caller** (including users and ServiceAccounts within scope). Use only when intentionally accepting that scope; never use `system:authenticated` to "temporarily let everyone view team data".
 
-Với IdP, phải kiểm group mapping thực tế, username/group prefixes, quyền thay đổi group membership và hoạt động offboarding. **Một Group trong RoleBinding không tự tạo user, group hoặc xác thực token**.
+With an IdP, verify actual group mappings, username/group prefixes, group membership edit permissions, and offboarding processes. **A Group in a RoleBinding does not create users, groups, or authenticate tokens.**
 
-### 5.2. Subjects cross-namespace cần đọc kỹ
+### 5.2. Read cross-namespace subjects carefully
 
-Một RoleBinding trong `team-a` có thể đặt subject là ServiceAccount `automation-runner` trong namespace `ops`. Khi ServiceAccount đó được xác thực, Binding có thể cấp quyền **trong team-a**:
+A RoleBinding in `team-a` can specify a subject ServiceAccount `automation-runner` in namespace `ops`. Once that ServiceAccount authenticates, the Binding can grant permissions **in `team-a`**:
 
 ~~~yaml
 metadata:
@@ -430,124 +430,124 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
 ~~~
 
-Điều này khác với việc phải di chuyển ServiceAccount vào team-a. **Scope của grant** đến từ namespace của RoleBinding; **identity của subject** đến từ namespace/name trong `subjects`. Một typo namespace ở đây có thể cấp quyền cho workload không dự kiến.
+This differs from moving the ServiceAccount into `team-a`. **The grant's scope** comes from the RoleBinding's namespace; **the subject's identity** comes from `namespace`/`name` in `subjects`. A namespace typo here can grant permissions to an unintended workload.
 
-### 5.3. RoleRef không phải field thường xuyên sửa
+### 5.3. RoleRef is not a field you edit frequently
 
-`roleRef` của Binding là **immutable** theo Kubernetes API. Nếu cần đổi Role mà Binding trỏ đến, thường phải tạo Binding mới/xóa tạo lại theo quy trình có kiểm soát. Không sửa RoleBinding của production bằng lệnh patch ngẫu nhiên rồi kỳ vọng controller sẽ tự cập nhật `roleRef`.
+A Binding's `roleRef` is **immutable** under the Kubernetes API. To switch which Role a Binding points to, you normally must create a new Binding or delete/recreate it under a controlled process. Never patch a production RoleBinding haphazardly expecting a controller to update `roleRef`.
 
-## 6. Quyền nhạy cảm: không phải chỉ `verbs: ["*"]` mới nguy hiểm
+## 6. Sensitive permissions: `verbs: ["*"]` is not the only danger
 
-Người thiết kế RBAC phải đánh giá **hệ quả thao tác**, không chỉ đếm số verbs. Một quyền `create` hoặc `patch` tưởng hẹp có thể trở thành quyền gián tiếp đọc credentials hoặc thay đổi workload.
+RBAC designers must evaluate **operational consequences**, not just count verbs. A seemingly narrow `create` or `patch` permission can become an indirect path to reading credentials or altering workloads.
 
-### 6.1. Quyền đọc Secrets là truy cập dữ liệu nhạy cảm
+### 6.1. Reading Secrets is sensitive data access
 
 ~~~yaml
-# PHẢN VÍ DỤ cho một dashboard chỉ cần xem Pod — KHÔNG ÁP DỤNG.
+# ANTI-PATTERN for a dashboard that only needs to view Pods — DO NOT APPLY.
 rules:
   - apiGroups: [""]
     resources: ["secrets"]
     verbs: ["get", "list", "watch"]
 ~~~
 
-`get secrets` có thể đọc nội dung một Secret, trong đó `data` thường được biểu diễn base64 trong Kubernetes API. **Base64 không phải mã hóa**. `list` hoặc `watch` có thể tiết lộ nhiều Secrets trong namespace; quyền này thường nhạy cảm hơn rất nhiều so với `get pods`.
+`get secrets` reads a Secret's contents, where `data` is normally base64-encoded in the Kubernetes API. **Base64 is not encryption.** `list` or `watch` can expose many Secrets across the namespace; this permission is usually far more sensitive than `get pods`.
 
-Để giảm rủi ro:
+To reduce risk:
 
-- Ứng dụng chỉ cần Secret khi chạy? Ưu tiên mount Secret/CSI secret store/injection có kiểm soát thay vì cấp quyền list toàn bộ Secrets qua API.
-- Chỉ cần Secret cụ thể qua API? Nếu thật sự cần, xem xét `resourceNames` với `get`, không cấp list/watch rộng.
-- Bảo vệ read path bằng RBAC, admission/service identity, Secret encryption at rest, rotation và audit phù hợp.
-- Không in Secret decode hoặc ServiceAccount token vào terminal/ticket để “kiểm tra” phân quyền.
+- App only needs a Secret at runtime? Prefer controlled Secret mounts / CSI secret stores / injection rather than granting API-wide Secret listing.
+- Only needs one specific Secret via API? If truly required, consider `resourceNames` with `get`, never broad `list`/`watch`.
+- Protect read paths with RBAC, admission/service identity, Secret encryption at rest, rotation, and auditing.
+- Never print decoded Secrets or ServiceAccount tokens to terminals/tickets to "test" authorization.
 
-### 6.2. Quyền tạo Pod có thể dẫn tới đọc Secret gián tiếp
+### 6.2. Pod creation permission can lead to indirect Secret reads
 
-**Cảnh báo:** Kubernetes RBAC thông thường **không kiểm riêng quyền `get secrets` của caller khi Pod mount một Secret cùng namespace**. Người có quyền tạo Pod có thể tạo Pod sử dụng một Secret đã tồn tại, rồi đọc dữ liệu Secret từ bên trong container nếu Pod được chạy đúng cấu hình và các guardrails khác không chặn.
+**Warning:** standard Kubernetes RBAC **does not separately check the caller's `get secrets` permission when a Pod mounts a Secret in the same namespace**. Someone with Pod creation permission can create a Pod referencing an existing Secret, then read that Secret data from inside the container if the Pod is allowed to run and no other guardrails block it.
 
 ~~~mermaid
 flowchart TD
-    USER["Caller có create pods"] --> POD["Tạo Pod mount Secret"]
-    POD --> K["Kubelet lấy/mount Secret cho Pod"]
-    K --> DATA["Process trong Pod có thể đọc secret material"]
-    NOTE["Không cần caller có quyền get secrets trực tiếp"] -.-> POD
+    USER["Caller with create pods"] --> POD["Creates Pod mounting Secret"]
+    POD --> K["Kubelet fetches/mounts Secret for Pod"]
+    K --> DATA["Process inside Pod can read secret material"]
+    NOTE["Caller does not need direct get secrets"] -.-> POD
 ~~~
 
-Điều này có nghĩa:
+This means:
 
-- Role cấp `create pods` **không tương đương** một Role chỉ đọc Pod.
-- Quyền `create deployments`/`create jobs`/`patch deployments` cũng có thể dẫn đến việc tạo/chỉnh Pod template chạy theo một ServiceAccount hoặc mount Secrets, tùy admission và quyền liên quan.
-- `PodSecurityAdmission` có thể hạn chế một số cấu hình container nguy hiểm, nhưng **không phải cơ chế tiêu chuẩn đầy đủ để giới hạn Pod được dùng ServiceAccount/Secret nào**. Với trust boundary mạnh cần admission policy/tenant isolation được thiết kế riêng.
-- Nếu namespace có nhiều teams chưa cùng mức tin cậy, cùng namespace không tự tạo cách ly RBAC/Secrets đủ mạnh. Nên dùng namespace và policy boundary phù hợp.
+- A Role granting `create pods` **is not equivalent** to a Pod-read-only Role.
+- `create deployments`/`create jobs`/`patch deployments` can also create/modify Pod templates running as a ServiceAccount or mounting Secrets, subject to admission and related permissions.
+- `PodSecurityAdmission` blocks certain dangerous container settings, yet **is not a complete standard mechanism for restricting which ServiceAccount or Secret a Pod may use**. Strong trust boundaries require dedicated admission policies/tenant isolation.
+- If a namespace hosts multiple teams with differing trust levels, sharing a namespace does not provide strong RBAC/Secrets isolation. Use appropriate namespace and policy boundaries.
 
-**Không thực hành kỹ thuật đọc Secret qua Pod** trên dữ liệu thật. Đây là cảnh báo threat model để reviewer nhận ra đường vòng quyền API, không phải thao tác nên thử trên production.
+**Do not practice Secret-reading-via-Pod techniques** on real data. This is a threat-model warning so reviewers recognize indirect API bypasses, not an action to test on production.
 
-### 6.3. Quyền tạo workload có thể sử dụng ServiceAccount mạnh hơn caller
+### 6.3. Workload creation can use a more privileged ServiceAccount than the caller
 
-Một actor được phép tạo/chỉnh Pod workload có thể chỉ định `spec.serviceAccountName` trỏ một ServiceAccount mạnh hơn trong namespace. Kubernetes RBAC cơ bản không buộc user phải có toàn bộ quyền của ServiceAccount mà Pod sẽ dùng. Nếu Pod được phép chạy, nó có thể nhận credential của ServiceAccount đó theo cấu hình và gọi API bằng identity workload.
+An actor allowed to create/modify Pod workloads can specify `spec.serviceAccountName` pointing to a stronger ServiceAccount in the namespace. Basic Kubernetes RBAC does not force the user to already possess all permissions of the ServiceAccount the Pod will run as. Once allowed to run, the Pod can receive that ServiceAccount's credentials per configuration and call the API as the workload identity.
 
 ~~~text
-Caller: chỉ được create deployments trong namespace
+Caller: only allowed create deployments in namespace
    ↓
 Deployment Pod template: serviceAccountName=privileged-operator
    ↓
-Pod nhận/đọc credential theo cấu hình phù hợp
+Pod receives/reads credentials per matching config
    ↓
-Process có thể gọi Kubernetes API bằng quyền operator
+Process can call Kubernetes API with operator permissions
 ~~~
 
-**Rủi ro:** quyền tạo/chỉnh workload trong namespace chứa ServiceAccount có quyền cao có thể trở thành đường leo thang. Cần kiểm soát **ai có quyền tạo Pod/Deployment**, namespace boundaries, serviceAccount usage bằng admission policy thích hợp, hạn chế quyền của ServiceAccounts và tắt automatic token mount khi không cần API.
+**Risk:** workload creation/editing permissions in a namespace holding high-privilege ServiceAccounts can become an escalation path. Control **who can create Pods/Deployments**, namespace boundaries, ServiceAccount usage via suitable admission policies, restrict ServiceAccount privileges, and disable automatic token mounting when the API is unneeded.
 
-### 6.4. pods/exec, attach, portforward và ephemeralcontainers
+### 6.4. pods/exec, attach, portforward, and ephemeralcontainers
 
-Không cấp `pods/exec` chỉ vì một dashboard muốn “xem thông tin Pod”. Quyền này có thể cho phép chạy lệnh trong container, đọc mounted files/Secret material, gọi internal APIs hoặc ảnh hưởng dữ liệu ứng dụng nếu process user có quyền. `pods/attach` và `pods/portforward` cũng tạo các kênh tương tác khác với workload.
+Do not grant `pods/exec` just because a dashboard wants to "view Pod info". This permission can allow running commands inside containers, reading mounted files/Secret material, calling internal APIs, or affecting application data if the process user has access. `pods/attach` and `pods/portforward` also open interactive channels to workloads.
 
-`pods/ephemeralcontainers` cho phép thêm container gỡ lỗi vào Pod qua subresource; đây không phải `pods/log`. Debug privileges, target process namespace và security context có thể làm tăng ảnh hưởng đáng kể. Quyền này nên có owner, thời hạn, audit và admission controls riêng.
+`pods/ephemeralcontainers` lets users add debugging containers to a Pod via subresource; this is not `pods/log`. Debug privileges, target process namespaces, and security contexts can significantly expand impact. Such permissions should have separate owners, time limits, audits, and admission controls.
 
-### 6.5. serviceaccounts/token rất nhạy cảm
+### 6.5. serviceaccounts/token is very sensitive
 
-`serviceaccounts/token` là subresource của ServiceAccount, thường được dùng với verb `create` để thực hiện **TokenRequest**. Cấp quyền tạo token cho ServiceAccount khác có thể giúp caller lấy credential dùng danh tính ấy, tùy scope và những ràng buộc yêu cầu.
+`serviceaccounts/token` is a ServiceAccount subresource, normally used with verb `create` for **TokenRequest**. Granting permission to mint tokens for another ServiceAccount can let callers obtain credentials acting as that identity, subject to scope and request constraints.
 
 ~~~yaml
-# PHẢN VÍ DỤ — KHÔNG dùng cho tài khoản đọc Pod:
+# ANTI-PATTERN — DO NOT use for a Pod-reading account:
 rules:
   - apiGroups: [""]
     resources: ["serviceaccounts/token"]
     verbs: ["create"]
 ~~~
 
-Không cho `serviceaccounts/token` chỉ vì client cần `get serviceaccounts` metadata. Nếu có workflow cần mint tokens, hạn chế subject, phạm vi, thời hạn/audience và thiết kế security boundary theo khả năng API + admission; một rule RBAC rộng có thể trở thành quyền mint credentials cho nhiều ServiceAccounts.
+Do not grant `serviceaccounts/token` just because a client needs `get serviceaccounts` metadata. If a workflow needs to mint tokens, restrict target subjects, scope, lifetime/audience, and design security boundaries across API + admission; a broad RBAC rule can become a credential-minting capability across many ServiceAccounts.
 
-### 6.6. Quyền sửa webhook/admission và CRD có thể phá hàng rào chính sách
+### 6.6. Webhook/admission and CRD edit permissions can break policy guardrails
 
-Một actor có quyền sửa `validatingwebhookconfigurations`, `mutatingwebhookconfigurations`, CRDs, policy CRDs hoặc namespace labels có thể làm thay đổi enforcement của toàn cluster hoặc các admission rules. Các resource này thuộc API groups riêng, có thể bị lộ qua wildcard. Quyền `patch`/`update` ít dòng nhưng impact có thể **cluster-wide**.
+An actor allowed to edit `validatingwebhookconfigurations`, `mutatingwebhookconfigurations`, CRDs, policy CRDs, or namespace labels can alter enforcement across the entire cluster or admission rules. These resources belong to separate API groups and can be exposed by wildcards. A few lines of `patch`/`update` can have **cluster-wide** impact.
 
-Đặc biệt, sửa `networkpolicies`, Pod Security labels hoặc security policy custom resources có thể nới ranh giới network/Pod behavior dù RBAC rule chỉ đề cập đúng một loại object. Khi review, đánh giá **quyền thay đổi guardrail** khác với quyền sử dụng tài nguyên được guardrail bảo vệ.
+In particular, modifying `networkpolicies`, Pod Security labels, or security policy custom resources can loosen network/Pod boundaries even though the RBAC rule names only a single object type. During review, evaluate **permission to alter guardrails** separately from permission to use resources protected by those guardrails.
 
-## 7. Các verbs leo thang RBAC: bind, escalate, impersonate
+## 7. RBAC escalation verbs: bind, escalate, impersonate
 
-Kubernetes có cơ chế **chặn leo thang thông qua RBAC role/binding management** trong nhiều trường hợp:
+Kubernetes includes mechanisms **blocking privilege escalation via RBAC role/binding management** in many cases:
 
-- Người tạo/sửa Role/ClusterRole thông thường phải đang sở hữu mọi quyền mà họ cố cấp (theo phạm vi phù hợp), trừ khi được cấp quyền đặc biệt `escalate`.
-- Người tạo/sửa RoleBinding/ClusterRoleBinding thông thường cần có quyền tương ứng với những quyền được bind, trừ khi có quyền `bind` trên role mục tiêu.
-- Việc giả danh users/groups/ServiceAccounts cần quyền `impersonate` theo API/subject được kiểm soát.
+- Someone creating/modifying a Role/ClusterRole must normally already hold every permission they attempt to grant (at the matching scope), unless granted the special `escalate` permission.
+- Someone creating/modifying a RoleBinding/ClusterRoleBinding must normally hold permissions matching what is being bound, unless granted `bind` on the target role.
+- Impersonating users/groups/ServiceAccounts requires `impersonate` permission on the controlled API/subjects.
 
-Đó là **bảo vệ quan trọng**, nhưng nó không xóa mọi đường leo thang gián tiếp qua Pod creation/Secret access hoặc các controller khác. Không xem sự tồn tại của RBAC escalation checks là lý do có thể cấp `create pods` hoặc `update deployments` bừa bãi.
+These are **important protections**, yet they do not eliminate indirect escalation paths via Pod creation, Secret access, or controllers. Never cite the existence of RBAC escalation checks as an excuse to hand out `create pods` or `update deployments` loosely.
 
-### 7.1. escalate: tạo hoặc sửa vai trò cấp quyền cao hơn
+### 7.1. escalate: create or modify roles granting higher privileges
 
 ~~~yaml
-# PHẢN VÍ DỤ — quyền nhạy cảm, KHÔNG cấp cho app user:
+# ANTI-PATTERN — sensitive permission, DO NOT grant to app users:
 rules:
   - apiGroups: ["rbac.authorization.k8s.io"]
     resources: ["clusterroles"]
     verbs: ["escalate"]
 ~~~
 
-`escalate` giúp vượt một số kiểm tra cấm caller cấp quyền mà caller chưa có khi quản lý roles. Không nhầm `escalate` với `update`: RBAC coi đây là một quyền đặc biệt phải được xem xét kỹ và chỉ cấp theo nhu cầu platform control-plane cụ thể.
+`escalate` bypasses checks forbidding callers from granting permissions they do not yet hold when managing roles. Do not confuse `escalate` with `update`: RBAC treats this as a special privilege requiring thorough review and granted only for specific platform control-plane needs.
 
-### 7.2. bind: gắn một role có quyền cao cho subject
+### 7.2. bind: attach a high-privilege role to subjects
 
 ~~~yaml
-# MẪU MINH HỌA CƠ CHẾ PHÂN QUYỀN NHẠY CẢM — KHÔNG ÁP DỤNG.
+# SAMPLE ILLUSTRATING SENSITIVE AUTHORIZATION MECHANISM — DO NOT APPLY.
 rules:
   - apiGroups: ["rbac.authorization.k8s.io"]
     resources: ["clusterroles"]
@@ -555,40 +555,40 @@ rules:
     verbs: ["bind"]
 ~~~
 
-Ngay cả `bind` vào một role cụ thể cũng đòi hỏi review người/nhóm được phép tạo binding và phạm vi binding. `bind` không tự tạo RoleBinding; nhưng khi kết hợp với quyền tạo binding, actor có thể cấp role mục tiêu mà không cần sở hữu trước toàn bộ quyền role ấy theo kiểm tra thông thường.
+Even `bind` restricted to one specific role requires reviewing who can create bindings and at what scope. `bind` does not create a RoleBinding by itself; yet combined with binding creation rights, an actor can grant the target role without first holding all of its permissions under standard checks.
 
-### 7.3. impersonate: chạy yêu cầu như danh tính khác
+### 7.3. impersonate: run requests as another identity
 
 ~~~bash
-# CHỈ KHI được cấp quyền impersonate và đã được phê duyệt:
+# ONLY WHEN granted impersonate permission and approved:
 kubectl auth can-i list pods -n team-a \
   --as=system:serviceaccount:team-a:pod-observer
 ~~~
 
-Impersonation rất hữu ích cho kiểm toán nhưng cũng có thể leo thang quyền nếu áp dụng quá rộng. Có thể cần ràng buộc `resourceNames` hoặc phạm vi phù hợp để chỉ impersonate một identity được phê duyệt; hạn chế quyền trên groups, user extra fields, UIDs và ServiceAccounts theo khả năng API.
+Impersonation is valuable for auditing yet can escalate privileges if applied too broadly. Use `resourceNames` or appropriate scope constraints to impersonate only approved identities; restrict permissions over groups, user extra fields, UIDs, and ServiceAccounts per API capabilities.
 
-Một điểm kỹ thuật: khi dùng `--as=<username>`, bạn có thể **không tự động có toàn bộ group membership** của identity đó nếu không gửi thêm groups và có quyền impersonate tương ứng. Vì vậy negative/positive test phải biết Binding đang áp dụng theo **User**, **Group** hay **ServiceAccount** trực tiếp, không coi mọi kết quả `--as` là đại diện hoàn hảo cho mọi request thật.
+Technical nuance: when using `--as=<username>`, you may **not automatically receive the full group membership** of that identity unless you also pass groups and hold matching impersonate permissions. Therefore, negative/positive tests must account for whether Bindings apply by **User**, **Group**, or direct **ServiceAccount**, rather than treating every `--as` result as a perfect proxy for real requests.
 
-### 7.4. Những đường nhạy cảm khác
+### 7.4. Other sensitive paths
 
-Quyền duyệt CSR (ví dụ `certificatesigningrequests/approval` và các quy định signer tương ứng), sửa controller cấu hình hoặc tạo token cho ServiceAccount có thể mở ra danh tính mới. Không cần dùng `verbs: ["*"]` để trở nên nguy hiểm: **một verb cụ thể trên một resource nhạy cảm** cũng đủ gây ảnh hưởng lớn.
+Permissions to approve CSRs (e.g., `certificatesigningrequests/approval` and corresponding signer rules), edit controller configs, or mint ServiceAccount tokens can open new identities. You do not need `verbs: ["*"]` to be dangerous: **a single specific verb on one sensitive resource** can cause massive impact.
 
-Trong GitOps review, phân loại quyền thành các nhóm: **read-only metadata**, **read potentially sensitive data**, **modify workload**, **execute/debug**, **manage identity/tokens**, **grant permissions**, **manage cluster guardrails**. Quy trình phê duyệt nên tăng mức kiểm tra theo khả năng thực tế, không theo số dòng rule.
+In GitOps reviews, classify permissions into categories: **read-only metadata**, **read potentially sensitive data**, **modify workload**, **execute/debug**, **manage identity/tokens**, **grant permissions**, and **manage cluster guardrails**. Approval rigor should scale with actual capability, not rule line count.
 
-## 8. Quyền mặc định và aggregated ClusterRoles: review cả quyền kế thừa
+## 8. Default roles and aggregated ClusterRoles: review inherited permissions too
 
-Kubernetes thường có các user-facing ClusterRoles như `view`, `edit` và `admin` cùng `cluster-admin`, nhưng phạm vi hiện tại phụ thuộc phiên bản, cluster add-ons và **aggregation**. Không chỉ nhìn tên rồi coi `view` vô hại hoặc `edit` tương đương “chỉ sửa Deployment”.
+Kubernetes typically provides user-facing ClusterRoles like `view`, `edit`, `admin`, and `cluster-admin`, though their live scope depends on version, cluster add-ons, and **aggregation**. Do not judge by name alone and assume `view` is harmless or `edit` equals "only edit Deployments".
 
-### 8.1. view, edit, admin không tương đương
+### 8.1. view, edit, admin are not equivalent
 
-Thông thường:
+Typically:
 
-- `view` hướng tới đọc nhiều namespaced resources; mặc định không được phép đọc Secrets theo một số thiết kế của Kubernetes vì Secrets có thể chứa credential.
-- `edit` cho sửa nhiều resources và có khả năng tác động tới Secrets/workload/serviceAccount usage, vì vậy **không mặc định là vai trò phù hợp cho developer chỉ cần deploy một image**.
-- `admin` có thêm khả năng quản lý nhiều role/binding namespaced trong giới hạn RBAC policy.
-- `cluster-admin` rộng trên cluster và cần quản lý như đặc quyền rất cao.
+- `view` targets reading many namespaced resources; by default it disallows reading Secrets in standard Kubernetes designs because Secrets can hold credentials.
+- `edit` allows modifying many resources and can impact Secrets/workloads/ServiceAccount usage, so it is **not suitable by default for a developer who only needs to deploy an image**.
+- `admin` adds ability to manage many namespaced roles/bindings within RBAC policy constraints.
+- `cluster-admin` is broad across the cluster and must be governed as a very high privilege.
 
-**Cần đọc rules thực tế**:
+**Inspect actual rules**:
 
 ~~~bash
 kubectl get clusterrole view -o yaml
@@ -597,122 +597,122 @@ kubectl get clusterrole admin -o yaml
 kubectl get clusterrole cluster-admin -o yaml
 ~~~
 
-Các lệnh có thể bị RBAC từ chối; nếu không có quyền, yêu cầu platform cung cấp bản trích **không chứa credential** hoặc kết quả permission review. Không tự xin `cluster-admin` để audit chính nó.
+These commands may be denied by RBAC; if unprivileged, request a **credential-free** excerpt or permission review output from the platform team. Do not request `cluster-admin` just to audit itself.
 
-### 8.2. Aggregated ClusterRole tự đổi effective rules
+### 8.2. Aggregated ClusterRoles change effective rules automatically
 
-Kubernetes hỗ trợ `ClusterRole.aggregationRule`: controller tổng hợp rules từ những ClusterRoles có labels phù hợp. Một add-on hoặc CRD installer có thể tạo role gắn nhãn:
+Kubernetes supports `ClusterRole.aggregationRule`: a controller aggregates rules from ClusterRoles carrying matching labels. An add-on or CRD installer can create a role labeled:
 
 ~~~yaml
-# Ví dụ NHÃN aggregation; KHÔNG phải RoleBinding.
+# Example aggregation LABEL; NOT a RoleBinding.
 metadata:
   labels:
     rbac.authorization.k8s.io/aggregate-to-view: "true"
 ~~~
 
-Khi aggregate vào user-facing `view`, quyền có thể tăng theo các rules được chọn. Vì thế quyền mà một group hưởng thông qua `view` **có thể thay đổi sau khi cài add-on** dù RoleBinding và tên ClusterRole không đổi.
+When aggregated into user-facing `view`, permissions expand with the selected rules. Thus, permissions a group receives via `view` **can change after installing an add-on**, even though neither the RoleBinding nor the ClusterRole name changed.
 
-### 8.3. Không sửa thủ công rules của aggregated ClusterRole
+### 8.3. Do not manually edit rules of an aggregated ClusterRole
 
-Với ClusterRole có `aggregationRule`, các effective rules có thể được controller quản lý; sửa `rules[]` trực tiếp có thể bị ghi đè hoặc không phải nguồn trạng thái mong muốn. Muốn thay quyền aggregate cần kiểm source roles/labels và owner của addon, thay đổi qua quy trình có kế hoạch.
+For a ClusterRole with `aggregationRule`, effective rules are controller-managed; editing `rules[]` directly can be overwritten or conflict with the desired-state source. To alter aggregated permissions, check the source roles/labels and add-on owner, making changes through a planned process.
 
-Khi audit:
+During audits:
 
 ~~~bash
 kubectl get clusterrole view -o yaml
 kubectl get clusterroles --show-labels
 ~~~
 
-Tìm những roles có `rbac.authorization.k8s.io/aggregate-to-view`, `aggregate-to-edit`, `aggregate-to-admin` và xem **quyền đã thêm**. Không tự xóa role của add-on trong production chỉ vì rule trông rộng.
+Look for roles carrying `rbac.authorization.k8s.io/aggregate-to-view`, `aggregate-to-edit`, or `aggregate-to-admin` and inspect the **added permissions**. Never delete an add-on's role in production simply because a rule looks broad.
 
-### 8.4. Default roles có thể được API server reconciled
+### 8.4. Default roles can be reconciled by the API server
 
-Một số default ClusterRoles/ClusterRoleBindings do Kubernetes quản lý có thể được **auto-reconciled** khi API server khởi động, tùy annotations và phiên bản. Sửa/xóa thủ công những vai trò hệ thống có thể bị khôi phục hoặc làm hỏng controllers. Hãy tạo RBAC objects riêng có owner rõ ràng thay vì sửa trực tiếp `system:...` roles để “cắt quyền”.
+Certain default Kubernetes-managed ClusterRoles/ClusterRoleBindings may be **auto-reconciled** on API server startup, depending on annotations and version. Manually editing or deleting system roles can be reverted or break controllers. Create your own RBAC objects with clear owners instead of editing `system:...` roles directly to "trim permissions".
 
-## 9. Thiết kế least privilege bắt đầu từ thao tác API thực tế
+## 9. Least-privilege design starts from actual API operations
 
-Không bắt đầu bằng `ClusterRole edit` rồi thu hẹp dần khi gặp sự cố. Bắt đầu bằng mô hình:
+Do not start with `ClusterRole edit` and narrow down later when something goes wrong. Start with the model:
 
 ~~~text
-Ai?              ServiceAccount dashboard-reader
-Làm gì?          Xem danh sách Pods, đọc chi tiết một Pod
-Ở đâu?          Namespace team-a
-API group?       Core (chuỗi rỗng)
+Who?             ServiceAccount dashboard-reader
+What?            List Pods, read details of one Pod
+Where?           Namespace team-a
+API group?       Core (empty string)
 Resource?        pods
 Verbs?           get, list
-Không cần?       secrets, pods/log, pods/exec, deployments/patch, cluster-scoped
-Vòng đời?        Dashboard chạy liên tục; credential projected ngắn hạn
-Owner?           Team vận hành dashboard
-Validation?      2 positive tests + các negative tests
+Not needed?      secrets, pods/log, pods/exec, deployments/patch, cluster-scoped
+Lifecycle?       Dashboard runs continuously; short-lived projected credentials
+Owner?           Dashboard operations team
+Validation?      2 positive tests + negative tests
 ~~~
 
-### 9.1. Phân rã nghiệp vụ thành verbs cụ thể
+### 9.1. Break down business actions into specific verbs
 
-| Nhu cầu | apiGroup | resource | Verbs tối thiểu thường cần |
+| Need | apiGroup | resource | Minimal verbs typically needed |
 | --- | --- | --- | --- |
-| Đọc trạng thái một Pod biết tên | `""` | `pods` | `get` |
-| Liệt kê Pods trong namespace | `""` | `pods` | `list` |
-| Theo dõi thay đổi Pod liên tục | `""` | `pods` | `watch`, thường kèm `list` |
-| Xem logs của một Pod | `""` | `pods/log` | `get` |
-| Xem Deployment | `apps` | `deployments` | `get/list` theo nhu cầu |
-| Điều chỉnh replica count qua Scale | `apps` | `deployments/scale` | `get/update` hoặc `patch` theo API calls |
-| Đọc một ConfigMap biết tên | `""` | `configmaps` + `resourceNames` | `get` |
-| Cập nhật một ConfigMap | `""` | `configmaps` + `resourceNames` | `get/update` hoặc `patch` tùy client |
-| Chạy `kubectl exec` | `""` | `pods/exec` | Thường `create`, tùy transport còn `get` |
-| Cấp quyền RBAC cho nhóm | `rbac.authorization.k8s.io` | `rolebindings` | `create` và escalation checks theo scope |
-| Đọc Nodes cluster | `""` | `nodes` | `get/list` bằng ClusterRoleBinding phù hợp |
+| Read status of a named Pod | `""` | `pods` | `get` |
+| List Pods in namespace | `""` | `pods` | `list` |
+| Watch continuous Pod changes | `""` | `pods` | `watch`, often paired with `list` |
+| View logs of one Pod | `""` | `pods/log` | `get` |
+| View Deployment | `apps` | `deployments` | `get/list` as needed |
+| Adjust replica count via Scale | `apps` | `deployments/scale` | `get/update` or `patch` per API calls |
+| Read a named ConfigMap | `""` | `configmaps` + `resourceNames` | `get` |
+| Update a ConfigMap | `""` | `configmaps` + `resourceNames` | `get/update` or `patch` depending on client |
+| Run `kubectl exec` | `""` | `pods/exec` | Usually `create`, plus `get` depending on transport |
+| Grant RBAC permissions to a team | `rbac.authorization.k8s.io` | `rolebindings` | `create` and scope-appropriate escalation checks |
+| Read cluster Nodes | `""` | `nodes` | `get/list` via appropriate ClusterRoleBinding |
 
-Mỗi hành động phải được chứng minh bằng thao tác cần thiết, không cấp cả `list/watch/patch/delete` chỉ vì client sử dụng `kubectl`.
+Every action must be justified by a required operation; never grant `list/watch/patch/delete` altogether simply because the client uses `kubectl`.
 
-### 9.2. Tách read-only monitoring khỏi debug và deploy
+### 9.2. Separate read-only monitoring from debugging and deployment
 
 ~~~mermaid
 flowchart TB
-    TEAM["Nhóm vận hành"] --> VIEW["Identity quan sát: get/list/watch pods"]
-    TEAM --> DEBUG["Identity debug có kiểm soát: get pods/log, exec nếu được duyệt"]
-    TEAM --> DEPLOY["CI/CD identity: create/patch workload theo pipeline"]
-    TEAM --> ADMIN["Break-glass: cấp quyền theo thời hạn và audit"]
+    TEAM["Operations team"] --> VIEW["Observation identity: get/list/watch pods"]
+    TEAM --> DEBUG["Controlled debug identity: get pods/log, exec if approved"]
+    TEAM --> DEPLOY["CI/CD identity: create/patch workloads per pipeline"]
+    TEAM --> ADMIN["Break-glass: time-bounded, audited grant"]
 ~~~
 
-Không dùng một kubeconfig/ServiceAccount `team-operator` có mọi quyền cho cả metrics dashboard, terminal debug, pipeline release và incident admin. **Tách identity** giúp thu hẹp blast radius khi token của một workload lộ và làm audit rõ nhiệm vụ.
+Do not use one `team-operator` kubeconfig/ServiceAccount holding every privilege for metrics dashboards, debug terminals, release pipelines, and incident admin. **Separating identities** shrinks the blast radius when one workload's token leaks and clarifies audit accountability.
 
-### 9.3. Các quyền không thể giới hạn đủ chỉ bằng RBAC
+### 9.3. Permissions that RBAC alone cannot restrict sufficiently
 
-RBAC giới hạn theo verbs/resources/namespaces/resourceNames, **không có field chuẩn để**:
+RBAC restricts by verbs/resources/namespaces/resourceNames, **with no standard fields to**:
 
-- Chỉ cho `create Pod` nếu image thuộc registry X.
-- Chỉ cho `patch Deployment` nếu không đổi `serviceAccountName`.
-- Chỉ cho `create Pod` khi không mount Secret Y.
-- Chỉ cho `update ConfigMap` một key cụ thể trong `data`.
-- Chỉ cho `create Service` loại ClusterIP, không tạo LoadBalancer.
-- Chỉ cho workload chạy khi không dùng `hostNetwork`/privileged hoặc hostPath.
-- Chỉ cho đọc một phần field của object đã được quyền `get`.
+- Allow `create Pod` only if the image comes from registry X.
+- Allow `patch Deployment` only if `serviceAccountName` is unchanged.
+- Allow `create Pod` only when Secret Y is not mounted.
+- Allow `update ConfigMap` only for one specific key inside `data`.
+- Allow `create Service` only for type `ClusterIP`, not `LoadBalancer`.
+- Allow workloads to run only without `hostNetwork`/privileged or `hostPath`.
+- Allow reading only a subset of fields on an object authorized for `get`.
 
-Các nhu cầu ấy cần **admission controls** (Pod Security Admission, ValidatingAdmissionPolicy, admission webhooks/Gatekeeper/Kyverno theo platform), namespace isolation, workload identity, Secret management và policies của hệ thống liên quan. RBAC vẫn cần hẹp, nhưng **RBAC alone không phải field-level policy engine**.
+Such requirements need **admission controls** (Pod Security Admission, ValidatingAdmissionPolicy, admission webhooks/Gatekeeper/Kyverno per platform), namespace isolation, workload identity, Secret management, and related system policies. RBAC must stay narrow, yet **RBAC alone is not a field-level policy engine**.
 
-### 9.4. Tài khoản đặc quyền phải có thời hạn và audit
+### 9.4. Privileged accounts must have expiration and auditing
 
-Khi một kỹ sư cần quyền sửa CRD hoặc `pods/exec` để xử lý sự cố, đừng thêm quyền đó vĩnh viễn vào Role dùng ngày thường. Quy trình phù hợp có thể dùng role tạm, identity riêng, time-bound approval, ticket, audit và thu hồi sau incident. Kubernetes RBAC cơ bản **không có trường expiration cho RoleBinding**; chức năng JIT/time-bound phải do IAM/workflow/operator bên ngoài triển khai.
+When an engineer needs CRD-editing or `pods/exec` permissions to handle an incident, do not add those permissions permanently to their everyday Role. Proper workflows use temporary roles, dedicated identities, time-bound approvals, tickets, audits, and post-incident revocation. Standard Kubernetes RBAC **has no expiration field on RoleBinding**; JIT/time-bound enforcement must be implemented by external IAM/workflows/operators.
 
-## 10. Thiết kế ServiceAccount và boundaries của workload
+## 10. Designing ServiceAccounts and workload boundaries
 
-### 10.1. Một ServiceAccount cho một trust/permission boundary
+### 10.1. One ServiceAccount per trust/permission boundary
 
-Nếu cùng một namespace có:
+If a single namespace contains:
 
 ~~~text
-frontend  → chỉ cần gọi HTTP backend, KHÔNG cần Kubernetes API
-observer  → cần list/watch Pods
-deployer  → cần tạo/cập nhật Deployment trong scope cụ thể
+frontend  → only needs to call HTTP backend, NO Kubernetes API needed
+observer  → needs list/watch Pods
+deployer  → needs to create/update Deployments in a specific scope
 ~~~
 
-thì không nên cho cả ba chạy theo `default` ServiceAccount với RBAC rộng. Thiết kế:
+do not run all three under the `default` ServiceAccount with broad RBAC. Design:
 
-- `frontend-sa` không cấp quyền API cần thiết nào và `automountServiceAccountToken: false` nếu không cần token.
-- `observer-sa` chỉ được `get/list/watch pods`.
-- `deployer-sa` có permissions cụ thể cho release pipeline và không được dùng làm identity của app runtime.
+- `frontend-sa` with zero API permissions and `automountServiceAccountToken: false` if no token is needed.
+- `observer-sa` with only `get/list/watch pods`.
+- `deployer-sa` with exact release pipeline permissions, never reused as the app runtime identity.
 
-### 10.2. Tắt auto-mount token khi workload không gọi API
+### 10.2. Disable token auto-mount when workloads do not call the API
 
 ~~~yaml
 apiVersion: v1
@@ -723,7 +723,7 @@ metadata:
 automountServiceAccountToken: false
 ~~~
 
-Pod có thể đặt:
+A Pod can also set:
 
 ~~~yaml
 spec:
@@ -731,55 +731,55 @@ spec:
   automountServiceAccountToken: false
 ~~~
 
-Điều này hạn chế credential API bị đưa mặc định vào container nếu app không cần. **Nó không thay authorization của ServiceAccount**: nếu Pod khác sử dụng identity ấy và nhận credential qua một nguồn được cho phép, quyền vẫn do RBAC/authorizer quyết định. Nếu app thật sự cần API, dùng projected short-lived ServiceAccount token và client library refresh phù hợp.
+This limits API credentials from being placed into containers by default when the app does not need them. **It does not alter ServiceAccount authorization**: if another Pod uses that identity and obtains credentials through an allowed source, RBAC/authorizers still govern its permissions. If an app genuinely needs the API, use projected short-lived ServiceAccount tokens and a client library that refreshes properly.
 
-### 10.3. Không cấp group system:serviceaccounts quá rộng
+### 10.3. Do not grant overly broad `system:serviceaccounts` group access
 
-RoleBinding:
+A RoleBinding:
 
 ~~~yaml
-# PHẢN VÍ DỤ cần review nghiêm ngặt.
+# ANTI-PATTERN requiring strict review.
 subjects:
   - kind: Group
     name: system:serviceaccounts
     apiGroup: rbac.authorization.k8s.io
 ~~~
 
-có thể cấp quyền cho **ServiceAccounts ở mọi namespace** trong phạm vi binding. `system:serviceaccounts:team-a` hẹp hơn theo namespace, nhưng vẫn bao phủ mọi ServiceAccounts ở team-a. Nếu chỉ một Pod cần quyền, hãy bind **ServiceAccount name** cụ thể thay vì cả nhóm.
+can grant permissions to **ServiceAccounts across all namespaces** within the binding scope. `system:serviceaccounts:team-a` is narrower by namespace, yet still covers every ServiceAccount in `team-a`. If only one Pod needs permissions, bind the **specific ServiceAccount name** instead of the whole group.
 
-### 10.4. Kết hợp namespace isolation và quyền tạo workload
+### 10.4. Combine namespace isolation with workload creation permissions
 
-Namespace là đơn vị phân quyền quan trọng, nhưng **không phải máy ảo bảo mật tuyệt đối**. Nếu có nhiều tenants với mức tin cậy khác nhau trong cùng namespace, một actor được `create pods` có thể ảnh hưởng Secret/workload của tenant khác như đã phân tích ở mục 6.
+Namespaces are an important authorization unit, yet **are not an absolute security VM**. If multiple tenants with different trust levels share a namespace, an actor with `create pods` can affect another tenant's Secrets/workloads as analyzed in Section 6.
 
-Với multi-tenant cluster:
+In multi-tenant clusters:
 
-1. Phân tách namespaces theo team/trust boundary.
-2. Hạn chế ai tạo/chỉnh workload trong namespace chứa Secrets và ServiceAccounts có đặc quyền.
-3. Dùng ServiceAccounts riêng và RBAC least-privilege.
-4. Áp admission policies cho Pod security, image provenance, allowed ServiceAccounts/Secrets khi cần.
-5. Dùng NetworkPolicy giảm lateral movement; nhớ NetworkPolicy **không mã hóa dữ liệu hay kiểm Kubernetes RBAC**.
-6. Kiểm soát namespace labels được dùng trong security policies, tránh tenant tự thay labels để được trust.
+1. Separate namespaces by team/trust boundary.
+2. Restrict who can create/modify workloads in namespaces holding sensitive Secrets and privileged ServiceAccounts.
+3. Use dedicated ServiceAccounts and least-privilege RBAC.
+4. Enforce admission policies for Pod security, image provenance, and allowed ServiceAccounts/Secrets as needed.
+5. Use NetworkPolicy to limit lateral movement; remember NetworkPolicy **neither encrypts data nor enforces Kubernetes RBAC**.
+6. Protect namespace labels used by security policies so tenants cannot alter labels to gain trust.
 
-### 10.5. Quan hệ với Secret, imagePullSecrets và cloud IAM
+### 10.5. Relationship with Secrets, imagePullSecrets, and cloud IAM
 
-Pod có thể cần `imagePullSecrets` để kéo image, hoặc CSI secrets để mount storage. Kubernetes RBAC không nhất thiết cấp container `get secrets` chỉ vì kubelet được phép fetch secrets cho Pod. Ngược lại, workload có cloud IAM identity từ federation có thể truy cập cloud API dù không có Kubernetes RoleBinding tương ứng.
+A Pod may need `imagePullSecrets` to pull images, or CSI secrets to mount storage. Kubernetes RBAC does not automatically grant containers `get secrets` merely because kubelet fetches secrets for the Pod. Conversely, a workload with a federated cloud IAM identity can access cloud APIs even without a corresponding Kubernetes RoleBinding.
 
-Phân biệt:
+Distinguish:
 
-| Quyền | Cơ chế |
+| Permission | Mechanism |
 | --- | --- |
-| Workload gọi Kubernetes API `list pods` | Kubernetes RBAC |
-| Kubelet kéo image từ private registry | Image pull auth/credential provider + cluster policy |
-| Pod gọi S3/object store/cloud database | Cloud IAM/workload identity |
-| Client ở namespace A kết nối Pod B:8080 | NetworkPolicy/CNI, khi được enforce |
-| User gọi HTTP API `POST /refund` | App authentication + authorization |
-| Container chạy privileged hoặc hostPath | Pod security admission và runtime/node policy |
+| Workload calls Kubernetes API `list pods` | Kubernetes RBAC |
+| Kubelet pulls image from private registry | Image pull auth/credential provider + cluster policy |
+| Pod calls S3/object store/cloud database | Cloud IAM/workload identity |
+| Client in namespace A connects to Pod B:8080 | NetworkPolicy/CNI, when enforced |
+| User calls HTTP API `POST /refund` | App authentication + authorization |
+| Container runs privileged or hostPath | Pod security admission and runtime/node policy |
 
-Không dùng một IAM binding rộng để thay RoleBinding hẹp, và không dùng một RoleBinding để cho phép object store vốn được kiểm soát bởi cloud IAM.
+Never use a broad IAM binding in place of a narrow RoleBinding, and never use a RoleBinding to grant access to an object store governed by cloud IAM.
 
-## 11. RBAC kiểm toán được nhưng không nên dựa vào tên Role
+## 11. RBAC is auditable, yet never rely on Role names
 
-### 11.1. Bắt đầu bằng identity thực
+### 11.1. Start with the actual identity
 
 ~~~bash
 kubectl config current-context
@@ -789,54 +789,54 @@ kubectl auth can-i get secrets -n team-a
 kubectl auth can-i create pods -n team-a
 ~~~
 
-`kubectl auth whoami` dùng SelfSubjectReview trên clusters hỗ trợ; nếu API/version/quyền không hỗ trợ, nó có thể lỗi mà không có nghĩa credential bị vô hiệu. `can-i` dùng authorization review để hỏi caller **hiện tại** được làm một operation cụ thể hay không.
+`kubectl auth whoami` uses SelfSubjectReview on supported clusters; if unsupported by API/version/permissions, it may error without implying invalid credentials. `can-i` uses an authorization review to ask whether the **current** caller can perform a specific operation.
 
-Đừng suy danh tính từ `kubeconfig.users[].name`: đây là bí danh cục bộ; API server nhận user/groups từ credential đã xác thực. Ví dụ user alias `read-only` có thể thực tế mang identity admin certificate nếu kubeconfig được cấu hình sai.
+Do not infer identity from `kubeconfig.users[].name`: that is a local alias; the API server receives user/groups from authenticated credentials. For example, a user alias named `read-only` might actually carry an admin certificate if kubeconfig is misconfigured.
 
-### 11.2. Hỏi quyền theo namespace, resource, subresource
+### 11.2. Query permissions by namespace, resource, subresource
 
 ~~~bash
-# Một Pod được đọc?
+# Can a Pod be read?
 kubectl auth can-i get pods -n team-a
 
-# Logs được đọc?
+# Can logs be read?
 kubectl auth can-i get pods --subresource=log -n team-a
 
-# Có thể chạy exec? Verb minh họa phổ biến là create.
+# Can exec run? Common illustrative verb is create.
 kubectl auth can-i create pods --subresource=exec -n team-a
 
-# Có thể scale Deployment?
+# Can Deployment be scaled?
 kubectl auth can-i patch deployments --subresource=scale -n team-a
 
-# Có thể xem Nodes cluster-scoped?
+# Can cluster-scoped Nodes be viewed?
 kubectl auth can-i list nodes
 ~~~
 
-`--subresource` availability phụ thuộc phiên bản `kubectl`; cú pháp ngắn như `pods/log` hoặc `deployments/scale` có thể tương đương trong nhiều clients:
+`--subresource` availability depends on `kubectl` version; shorthand like `pods/log` or `deployments/scale` is equivalent in many clients:
 
 ~~~bash
 kubectl auth can-i get pods/log -n team-a
 kubectl auth can-i patch deployments/scale -n team-a
 ~~~
 
-Nếu một client version không hỗ trợ syntax minh họa, dùng `kubectl auth can-i --help` và API docs đúng phiên bản, không tự suy rằng có wildcard permission.
+If a client version lacks the illustrative syntax, consult `kubectl auth can-i --help` and version-appropriate API docs instead of assuming wildcard permissions.
 
-### 11.3. `can-i --list` hữu ích nhưng không là security proof tuyệt đối
+### 11.3. `can-i --list` is helpful yet not absolute security proof
 
 ~~~bash
 kubectl auth can-i --list -n team-a
 ~~~
 
-Lệnh liệt kê các quyền mà authorization review có thể mô tả cho identity hiện tại; nó hữu ích khi audit ban đầu. Nhưng:
+The command lists permissions the authorization review can describe for the current identity; it is useful for initial audits. However:
 
-- Có thể không thể hiện đầy đủ logic của **webhook/external authorization** hoặc điều kiện runtime.
-- Không đảm bảo admission sẽ chấp nhận object dù authorization cho phép.
-- Không mô tả các đường gián tiếp như tạo Pod mount Secret hay dùng ServiceAccount mạnh.
-- Không tự chứng minh cơ chế network/cloud IAM/application permissions.
+- It may not capture the full logic of **webhooks/external authorization** or runtime conditions.
+- It does not guarantee admission will accept an object even if authorization permits it.
+- It does not reveal indirect paths like creating Pods mounting Secrets or using strong ServiceAccounts.
+- It does not verify network/cloud IAM/application permissions.
 
-Muốn đánh giá least privilege phải kết hợp **actual permissions tests**, RBAC object review, threat modeling và admission/cluster policies.
+Evaluating least privilege requires combining **actual permission tests**, RBAC object reviews, threat modeling, and admission/cluster policies.
 
-### 11.4. Đọc toàn bộ nguồn cấp quyền
+### 11.4. Read all permission sources
 
 ~~~bash
 kubectl -n team-a get roles,rolebindings
@@ -846,98 +846,98 @@ kubectl get clusterroles
 kubectl get clusterrolebindings
 ~~~
 
-Những lệnh cluster-scoped có thể cần quyền bổ sung; không xin `cluster-admin` chỉ để chạy chúng. Chủ sở hữu platform có thể cung cấp **báo cáo RBAC được phép** với các bindings chạm identity, RBAC aggregate roles, subject groups và quyền đã được cấp ở cấp cluster.
+Cluster-scoped commands may require extra permissions; do not request `cluster-admin` just to run them. Platform owners can supply an **authorized RBAC report** showing bindings touching an identity, aggregated roles, subject groups, and cluster-level grants.
 
-### 11.5. Kiểm subjects không chỉ kiểm tên serviceaccount
+### 11.5. Check subjects beyond just the ServiceAccount name
 
-Một ServiceAccount có thể được cấp quyền qua:
+A ServiceAccount can be granted permissions via:
 
 ~~~text
-RoleBinding trực tiếp ServiceAccount
-RoleBinding Group=system:serviceaccounts:<namespace>
-RoleBinding Group=system:serviceaccounts
-RoleBinding Group=system:authenticated
-ClusterRoleBinding trực tiếp hoặc qua những groups đó
+RoleBinding directly to ServiceAccount
+RoleBinding to Group=system:serviceaccounts:<namespace>
+RoleBinding to Group=system:serviceaccounts
+RoleBinding to Group=system:authenticated
+ClusterRoleBinding directly or via those groups
 ~~~
 
-Đừng chỉ tìm chuỗi `serviceAccount.name` trong YAML và kết luận chưa có quyền. Effective permissions có thể đến từ **nhóm mặc định**, IdP groups hoặc ClusterRoleBindings không nằm trong namespace.
+Do not just grep for `serviceAccount.name` in YAML and assume no permissions exist. Effective permissions can stem from **default groups**, IdP groups, or ClusterRoleBindings outside the namespace.
 
-## 12. GitOps và quy trình review RBAC
+## 12. GitOps and the RBAC review workflow
 
-### 12.1. RBAC là code cần diff, owner và approval
+### 12.1. RBAC is code requiring diffs, owners, and approvals
 
-Mỗi thay đổi Role/Binding nên trả lời:
+Every Role/Binding change should answer:
 
-- **Actor:** subject nào, namespace nào, ai sở hữu danh tính?
-- **Action:** verb gì, trên resource/subresource nào, API group nào?
-- **Scope:** RoleBinding hay ClusterRoleBinding, namespace hay toàn cluster?
-- **Data:** có đọc Secrets/logs hoặc metadata nhạy cảm không?
-- **Escalation:** có `create pods`, `pods/exec`, `serviceaccounts/token`, `bind`, `escalate`, `impersonate` không?
-- **Wildcard:** có wildcard ở API group, resource, verbs hoặc non-resource URLs không?
-- **Existing grants:** có RoleBinding/ClusterRoleBinding khác đã cho quyền rộng hơn?
-- **Lifecycle:** quyền cần vô hạn hay có thể cấp tạm và thu hồi?
-- **Verification:** positive/negative access tests cụ thể là gì?
+- **Actor:** which subject, which namespace, who owns the identity?
+- **Action:** which verb, on which resource/subresource, which API group?
+- **Scope:** RoleBinding or ClusterRoleBinding, namespace or cluster-wide?
+- **Data:** does it read Secrets/logs or sensitive metadata?
+- **Escalation:** are `create pods`, `pods/exec`, `serviceaccounts/token`, `bind`, `escalate`, or `impersonate` included?
+- **Wildcard:** are there wildcards in API groups, resources, verbs, or non-resource URLs?
+- **Existing grants:** do other RoleBindings/ClusterRoleBindings already grant broader permissions?
+- **Lifecycle:** is the permission indefinite or temporary and revocable?
+- **Verification:** what are the specific positive/negative access tests?
 
-### 12.2. Quy tắc lint/review đề xuất
+### 12.2. Recommended lint/review rules
 
-| Phát hiện trong PR | Hành động review |
+| Finding in PR | Review action |
 | --- | --- |
-| `verbs: ["*"]` | Yêu cầu tách thao tác cụ thể; chỉ ngoại lệ có lý do |
-| `resources: ["*"]` | Liệt kê resources/subresources thực sự cần |
-| `apiGroups: ["*"]` | Liệt kê groups, nhất là vì CRD future drift |
-| `nonResourceURLs: ["*"]` | Giới hạn API path cần thiết |
-| ClusterRoleBinding mới | Kiểm scope toàn cluster, owner và dữ liệu phơi bày |
-| Subject là `system:authenticated` | Đánh giá tác động lên mọi identity |
-| `get/list secrets` | Đánh giá credential access, thay bằng narrow get/mount nếu phù hợp |
-| `pods/exec` hoặc `pods/ephemeralcontainers` | Phê duyệt debug/escalation riêng |
-| `create/patch deployments/pods` | Kiểm khả năng chọn ServiceAccount, mount Secrets và admission |
-| `bind/escalate/impersonate` | Security/platform approval và audit rõ ràng |
-| `serviceaccounts/token` | Đánh giá nguy cơ mint identity credentials |
-| Aggregation labels `aggregate-to-*` | Xem tác động đến default `view/edit/admin` |
-| RoleRef thay đổi | Kiểm immutable behavior; triển khai binding mới/cleanup theo kế hoạch |
+| `verbs: ["*"]` | Require splitting into explicit operations; exceptions only with justification |
+| `resources: ["*"]` | List resources/subresources actually needed |
+| `apiGroups: ["*"]` | List groups explicitly, especially due to CRD future drift |
+| `nonResourceURLs: ["*"]` | Restrict to exact required API paths |
+| New ClusterRoleBinding | Verify cluster-wide scope, owner, and data exposure |
+| Subject is `system:authenticated` | Assess impact across all identities |
+| `get/list secrets` | Assess credential access; replace with narrow get/mount if suitable |
+| `pods/exec` or `pods/ephemeralcontainers` | Separate debug/escalation approval |
+| `create/patch deployments/pods` | Inspect ServiceAccount selection, Secret mounts, and admission |
+| `bind/escalate/impersonate` | Explicit security/platform approval and audit |
+| `serviceaccounts/token` | Assess credential-minting risk |
+| Aggregation labels `aggregate-to-*` | Check impact on default `view/edit/admin` |
+| `roleRef` changed | Check immutable behavior; roll out new binding/cleanup per plan |
 
-### 12.3. Viết test case ở cả hai chiều
+### 12.3. Write test cases in both directions
 
-Với `pod-metadata-reader`:
+For `pod-metadata-reader`:
 
 ~~~text
 ALLOW:
-  get pods trong namespace lab
-  list pods trong namespace lab
+  get pods in lab namespace
+  list pods in lab namespace
 
 DENY:
-  get/list secrets trong namespace lab
-  create/patch/delete pods trong namespace lab
-  create pods/exec hoặc patch pods/ephemeralcontainers
-  get/list pods ở namespace khác
-  list nodes cluster-scoped
+  get/list secrets in lab namespace
+  create/patch/delete pods in lab namespace
+  create pods/exec or patch pods/ephemeralcontainers
+  get/list pods in another namespace
+  list cluster-scoped nodes
   create serviceaccounts/token
   bind/escalate/impersonate
 ~~~
 
-Trong cluster có grants toàn cục đã tồn tại, một negative test có thể không fail dù Role lab không cấp quyền. Khi đó cần **tìm grant bổ sung**, không tự kết luận test vô giá trị hay đổi Role hẹp thành rộng hơn. Test authority cần phản ánh **effective identity** trong cluster mục tiêu.
+In clusters with existing global grants, a negative test might pass unexpectedly even if the lab Role does not grant the permission. When that happens, **locate the extra grant** rather than dismissing the test or broadening the narrow Role. Authority tests must reflect the **effective identity** in the target cluster.
 
-### 12.4. Tránh GitOps tự khôi phục quyền nguy hiểm
+### 12.4. Prevent GitOps from restoring dangerous permissions
 
-Nếu RBAC được quản lý bằng Argo CD/Flux/Helm hoặc operator, patch trực tiếp RoleBinding có thể bị controller khôi phục. Khi thu hồi quyền, sửa **nguồn trạng thái mong muốn**, lập kế hoạch sync/prune và kiểm tra owner; nếu cần emergency revoke, phối hợp platform/security để tạm chặn sync hoặc cập nhật nguồn song song.
+If RBAC is managed by Argo CD/Flux/Helm or an operator, patching a RoleBinding directly can be reverted by the controller. When revoking permissions, update the **desired-state source**, plan sync/prune, and verify ownership; if emergency revocation is required, coordinate with platform/security to pause sync or update the source in parallel.
 
-Không dùng lệnh xóa ClusterRoleBinding diện rộng trên production để “reset quyền”: có thể cắt đường truy cập của controllers điều phối cluster.
+Never run broad ClusterRoleBinding deletions in production to "reset permissions": it can sever access for cluster-orchestrating controllers.
 
-## 13. Lab: tạo Role quyền tối thiểu và kiểm tra allow/deny thực tế
+## 13. Lab: creating a least-privilege Role and testing real allow/deny
 
-Lab chạy **chỉ trong namespace `rbac-least-priv-lab`** trên cluster thử nghiệm. Nó cấp cho ServiceAccount `pod-metadata-reader` đúng hai verbs `get`/`list` trên `pods` trong namespace; **không cấp wildcard**, không tạo ClusterRoleBinding, không cấp `get secrets` hoặc `pods/exec`.
+The lab runs **only inside namespace `rbac-least-priv-lab`** on a test cluster. It grants ServiceAccount `pod-metadata-reader` exactly two verbs `get`/`list` on `pods` in the namespace; **no wildcards**, no ClusterRoleBinding, and no `get secrets` or `pods/exec`.
 
-Điểm đặc biệt: Pod client có một đoạn chương trình **chỉ in HTTP status codes** khi gọi Kubernetes API bằng projected ServiceAccount token; nó **không in token và không in JSON responses**, kể cả nếu API trả 200 trái kỳ vọng. Nhờ đó có thể minh họa enforcement thực tế mà không yêu cầu người học có `impersonate` permission.
+Notably, the client Pod runs a short program that **only prints HTTP status codes** when calling the Kubernetes API with its projected ServiceAccount token; **it never prints the token or JSON response bodies**, even if an API unexpectedly returns 200. That demonstrates live enforcement without requiring learners to hold `impersonate` permissions.
 
-### 13.1. Điều kiện trước lab
+### 13.1. Pre-lab prerequisites
 
-- Chỉ dùng cluster/namespace thử nghiệm được phê duyệt; có quyền tạo Namespace, ServiceAccount, Role, RoleBinding và Pods trong phạm vi lab.
-- Service `kubernetes.default.svc` truy cập được từ Pod; API server có server certificate/CA phù hợp.
-- Cluster cho phép Pod dùng projected ServiceAccount token mặc định và container image được phê duyệt có Python 3.
-- Namespace không có policy hoặc admission ngoài ý muốn chặn Pod tới API server; nếu có, **không tự vô hiệu** chính sách tổ chức.
-- Tài nguyên đủ cho hai Pods nhỏ; không có Secret/dữ liệu production trong namespace lab.
+- Use only an approved test cluster/namespace; hold permission to create Namespace, ServiceAccount, Role, RoleBinding, and Pods within lab scope.
+- Service `kubernetes.default.svc` is reachable from Pods; API server has valid server certificate/CA.
+- Cluster allows Pods to use default projected ServiceAccount tokens and an approved container image containing Python 3.
+- Namespace has no unexpected policy or admission blocking Pods from reaching the API server; if blocked, **do not disable organizational policies**.
+- Sufficient resources for two small Pods; no production Secrets/data in the lab namespace.
 
-Kiểm context:
+Check context:
 
 ~~~bash
 kubectl config current-context
@@ -946,20 +946,20 @@ kubectl auth can-i create namespaces
 kubectl get nodes
 ~~~
 
-Nếu không có quyền tạo namespaces, xin platform cấp một namespace riêng. Không dùng admin kubeconfig chia sẻ hoặc `--as=system:masters` để vượt quyền.
+If you lack permission to create namespaces, ask the platform team for a dedicated namespace. Do not use a shared admin kubeconfig or `--as=system:masters` to bypass permissions.
 
-### 13.2. Tạo namespace
+### 13.2. Create namespace
 
 ~~~bash
 kubectl create namespace rbac-least-priv-lab
 kubectl get namespace rbac-least-priv-lab
 ~~~
 
-Nếu namespace đã tồn tại và có tài nguyên của người khác, **không apply hoặc xóa**. Chọn namespace thử nghiệm mới theo quy trình và sửa tất cả references bên dưới.
+If the namespace already exists and holds someone else's resources, **do not apply or delete**. Choose a new test namespace per procedure and update all references below.
 
-### 13.3. Manifest ServiceAccount, Role và RoleBinding hẹp
+### 13.3. Narrow ServiceAccount, Role, and RoleBinding manifest
 
-Lưu `rbac-policy-lab.yaml`:
+Save `rbac-policy-lab.yaml`:
 
 ~~~yaml
 apiVersion: v1
@@ -994,12 +994,12 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
 ~~~
 
-Đọc manifest theo từng dòng:
+Read the manifest line by line:
 
-- ServiceAccount tồn tại trong namespace lab; tự động mount API token tắt theo mặc định.
-- Role chỉ có **core API group `""`, resource `pods` và verbs `get/list`**.
-- RoleBinding tham chiếu một ServiceAccount **cụ thể**, không phải nhóm `system:authenticated` hoặc mọi ServiceAccounts.
-- Không có rule `secrets`, `pods/log`, `pods/exec`, `deployments`, `roles`, `serviceaccounts/token`, ``"*"` hay ClusterRoleBinding.
+- The ServiceAccount lives in the lab namespace; automatic API token mounting is off by default.
+- The Role has only **core API group `""`, resource `pods`, and verbs `get/list`**.
+- The RoleBinding references one **specific** ServiceAccount, not `system:authenticated` or all ServiceAccounts.
+- No `secrets`, `pods/log`, `pods/exec`, `deployments`, `roles`, `serviceaccounts/token`, `"*"`, or ClusterRoleBinding rules exist.
 
 ~~~bash
 kubectl apply -f rbac-policy-lab.yaml
@@ -1009,9 +1009,9 @@ kubectl -n rbac-least-priv-lab get rolebinding \
   pod-metadata-reader-to-only-read-pods -o yaml
 ~~~
 
-### 13.4. Pod không cần Kubernetes API: không tự mount token
+### 13.4. Pod not needing the Kubernetes API: do not auto-mount token
 
-Lưu `no-api.yaml`:
+Save `no-api.yaml`:
 
 ~~~yaml
 apiVersion: v1
@@ -1051,13 +1051,13 @@ kubectl -n rbac-least-priv-lab exec no-api-token -- \
   sh -c 'if test -e /var/run/secrets/kubernetes.io/serviceaccount/token; then echo "unexpected automatic token"; else echo "automatic token absent"; fi'
 ~~~
 
-Kỳ vọng `automatic token absent`. Nếu admission/sidecar thêm một nguồn credential khác hoặc policy của cluster khác, đọc PodSpec volumes và tham khảo platform. **Không đồng nhất việc không mount token với việc ServiceAccount không có RBAC grant**: grant vẫn tồn tại, chỉ credential không được đưa tự động vào container này.
+Expected `automatic token absent`. If admission/sidecars inject another credential source or cluster policy differs, inspect PodSpec volumes and consult the platform team. **Do not equate not mounting a token with the ServiceAccount lacking RBAC grants**: the grant still exists; only the credential was not auto-placed in this container.
 
-### 13.5. Client thử thật bằng projected token nhưng không in token
+### 13.5. Real test client using projected token without printing token
 
-Để kiểm tra RBAC từ chính ServiceAccount, tạo Pod chạy một Python script nhỏ, chỉ gửi **GET** đến Kubernetes API và chỉ in **HTTP status code**. Đây là một kiểm thử **read-only**, không tạo/xóa resource hoặc in response body. Script đọc token từ file **trong process memory**, không đưa token thành shell argument, command-line option hay log.
+To test RBAC from the ServiceAccount itself, create a Pod running a small Python script that only sends **GET** requests to the Kubernetes API and only prints **HTTP status codes**. This is a **read-only** check that creates/deletes no resources and prints no response bodies. The script reads the token from the file **into process memory**, never passing the token as a shell argument, command-line option, or log.
 
-Lưu `rbac-client.yaml`:
+Save `rbac-client.yaml`:
 
 ~~~yaml
 apiVersion: v1
@@ -1068,7 +1068,7 @@ metadata:
 spec:
   restartPolicy: Never
   serviceAccountName: pod-metadata-reader
-  # Pod này THỰC SỰ cần Kubernetes API, nên ghi đè mặc định của SA.
+  # This Pod ACTUALLY needs the Kubernetes API, so it overrides the SA default.
   automountServiceAccountToken: true
   securityContext:
     runAsNonRoot: true
@@ -1094,7 +1094,7 @@ spec:
               namespace = stream.read().strip()
           tls = ssl.create_default_context(cafile=root + "/ca.crt")
           base = "https://kubernetes.default.svc"
-          # Không tự lấy HTTP(S)_PROXY từ môi trường cho API token.
+          # Do not pick up HTTP(S)_PROXY from environment for API tokens.
           opener = urllib.request.build_opener(
               urllib.request.ProxyHandler({}),
               urllib.request.HTTPSHandler(context=tls),
@@ -1137,27 +1137,27 @@ spec:
           drop: ["ALL"]
 ~~~
 
-**Vì sao không in token?** Bearer token có thể được dùng lại bởi người nhận được. Script chỉ in path/HTTP code của ba requests và không đọc/in response body. Trong image/Pod runtime phù hợp, TLS xác minh certificate bằng `ca.crt` được project bởi Kubernetes. HTTP client cũng tắt tự động sử dụng proxy từ biến môi trường để không vô tình gửi bearer token qua proxy. Script không bypass TLS hoặc tắt certificate verification.
+**Why not print the token?** A bearer token can be reused by anyone who obtains it. The script prints only paths and HTTP codes of the three requests and never reads/prints response bodies. In an appropriate image/Pod runtime, TLS verifies the certificate using `ca.crt` projected by Kubernetes. The HTTP client also disables environment proxy usage so the bearer token is never accidentally sent through a proxy. The script never bypasses TLS or disables certificate verification.
 
-**Tại sao có `automountServiceAccountToken: true`?** ServiceAccount mặc định không tự mount token trong lab, nhưng **Pod rbac-client cần API** nên ghi đè ở PodSpec. Đây là ví dụ dùng credential có chủ đích; vẫn không cấp quyền API thêm ngoài RoleBinding đã có.
+**Why set `automountServiceAccountToken: true`?** The ServiceAccount disables auto-mounting by default in the lab, yet **Pod `rbac-client` needs the API**, so it overrides it in PodSpec. This is an intentional credential usage example; it still grants no extra API permissions beyond the existing RoleBinding.
 
-**Lưu ý về môi trường:** image Python có thể bị policy chặn hoặc quá nặng cho một node nhỏ; trong môi trường doanh nghiệp cần mirror image đã được phê duyệt và pin digest. Cluster có proxy/NetworkPolicy chặn truy cập `kubernetes.default.svc` có thể báo lỗi kết nối/TLS, không phải RBAC deny. Nếu máy chủ không hỗ trợ auto-injected ServiceAccount root CA/namespace theo cấu hình, cần xác minh admission/projected volume trước; không mở network hay tắt TLS chỉ để lab chạy.
+**Environment note:** the Python image may be blocked by policy or too heavy for a tiny node; in enterprise environments use an approved mirrored image pinned by digest. Clusters with proxies/NetworkPolicies blocking access to `kubernetes.default.svc` may report connection/TLS errors, not RBAC denials. If the host does not support auto-injected ServiceAccount root CA/namespace per configuration, verify admission/projected volumes first; do not open networks or disable TLS just to make the lab run.
 
-### 13.6. Áp Pod test và xem kết quả
+### 13.6. Apply the test Pod and view results
 
 ~~~bash
 kubectl apply -f rbac-client.yaml
 kubectl -n rbac-least-priv-lab get pod rbac-client -w
 ~~~
 
-Pod test sẽ gọi API rồi **Completed** nếu cả ba status đúng; vì `restartPolicy: Never`, nó không lặp vô hạn. Dừng `get -w` bằng Ctrl+C sau khi Pod hoàn tất. Xem logs:
+The test Pod calls the API and reaches **Completed** if all three statuses match; with `restartPolicy: Never`, it does not loop indefinitely. Stop `get -w` with Ctrl+C once the Pod completes. View logs:
 
 ~~~bash
 kubectl -n rbac-least-priv-lab logs pod/rbac-client
 kubectl -n rbac-least-priv-lab describe pod rbac-client
 ~~~
 
-Kỳ vọng **nếu không có grant khác ngoài lab**:
+Expected **if no grants outside the lab apply**:
 
 ~~~text
 GET /api/v1/namespaces/rbac-least-priv-lab/pods -> HTTP 200 (expected 200)
@@ -1165,18 +1165,18 @@ GET /api/v1/namespaces/rbac-least-priv-lab/secrets -> HTTP 403 (expected 403)
 GET /api/v1/nodes -> HTTP 403 (expected 403)
 ~~~
 
-- `200` cho Pods: ServiceAccount token được xác thực, RBAC cho phép `list pods`.
-- `403` cho Secrets: token hợp lệ nhưng Role không có quyền `list secrets`.
-- `403` cho Nodes: Role namespaced không cấp quyền `list nodes` cluster-scoped.
+- `200` for Pods: ServiceAccount token authenticated, RBAC allows `list pods`.
+- `403` for Secrets: token is valid yet Role lacks `list secrets` permission.
+- `403` for Nodes: namespaced Role does not grant cluster-scoped `list nodes`.
 
-Nếu cả ba trả `401`, kiểm token projection, issuer/audience và kube-apiserver authentication. Nếu trả timeout/TLS error, kiểm network/CA path. Nếu Secrets hoặc Nodes trả `200` trái kỳ vọng, **dừng lab và kiểm tất cả ClusterRoleBindings/groups/authorizers**: có nguồn quyền khác ngoài Role lab. Không nên coi một kết quả ngoài kỳ vọng là “không vấn đề” chỉ vì Role của mình đã ít verbs.
+If all three return `401`, check token projection, issuer/audience, and `kube-apiserver` authentication. If they return timeout/TLS errors, check network/CA paths. If Secrets or Nodes return `200` unexpectedly, **stop the lab and inspect all ClusterRoleBindings/groups/authorizers**: another permission source exists outside the lab Role. Never treat an unexpected result as "no problem" just because your own Role has few verbs.
 
-### 13.7. Tùy chọn: kiểm bằng impersonation khi đã có quyền
+### 13.7. Optional: test with impersonation when already authorized
 
-Một administrator được phép dùng impersonation có thể kiểm tra cùng identity mà **không cần tạo token thủ công**:
+An administrator permitted to use impersonation can check the same identity **without manually creating tokens**:
 
 ~~~bash
-# Chỉ dùng nếu caller được phê duyệt có impersonate permission.
+# Use ONLY if the caller is approved with impersonate permission.
 kubectl auth can-i list pods -n rbac-least-priv-lab \
   --as=system:serviceaccount:rbac-least-priv-lab:pod-metadata-reader
 
@@ -1184,14 +1184,14 @@ kubectl auth can-i list secrets -n rbac-least-priv-lab \
   --as=system:serviceaccount:rbac-least-priv-lab:pod-metadata-reader
 ~~~
 
-Kỳ vọng `yes` rồi `no` trong điều kiện lab sạch. Người không có impersonation permission có thể gặp Forbidden ngay tại việc impersonate. Đó là bảo vệ đúng; **không cần xin quyền impersonate để hoàn tất lab** vì đã có kiểm thử từ Pod ở mục 13.5.
+Expected `yes` then `no` in a clean lab environment. Users lacking impersonation permission will hit Forbidden at the impersonate step itself. That is proper protection; **you do not need to request impersonate permission to finish the lab** because Section 13.5 tests from inside the Pod.
 
-### 13.8. Thử mở rộng nhu cầu mà không dùng wildcard
+### 13.8. Extending requirements without wildcards
 
-Giả sử dashboard sau đó cần **đọc logs của một Pod**, không sửa Role hiện tại thành `resources: ["*"]`. Đánh giá độ nhạy cảm của logs; nếu owner duyệt, có thể tạo một Role riêng và Binding phù hợp:
+Suppose the dashboard later needs to **read logs of a Pod**: do not modify the existing Role to `resources: ["*"]`. Assess log sensitivity; if the owner approves, create a separate Role and appropriate Binding:
 
 ~~~yaml
-# VÍ DỤ CHÍNH SÁCH BỔ SUNG, chưa được cấp cho lab theo mặc định.
+# SUPPLEMENTARY POLICY EXAMPLE, not granted to the lab by default.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -1203,24 +1203,24 @@ rules:
     verbs: ["get"]
 ~~~
 
-Chỉ khi phê duyệt việc đọc log, tạo RoleBinding riêng cho identity cần đọc. Giữ tách biệt giúp audit truy ra **quyền log xuất phát từ mục đích riêng**, không làm quyền quan sát Pod tự tăng vĩnh viễn.
+Only once log reading is approved, create a dedicated RoleBinding for the identity needing read access. Keeping them separate helps audits trace **log permissions to a distinct purpose**, rather than letting Pod observation permissions creep upward permanently.
 
-### 13.9. Dọn dẹp namespace lab
+### 13.9. Clean up the lab namespace
 
 ~~~bash
 kubectl -n rbac-least-priv-lab get pods,serviceaccounts,roles,rolebindings
 kubectl delete namespace rbac-least-priv-lab
 ~~~
 
-**Chỉ xóa nếu namespace do bạn tạo cho bài học và không chứa dữ liệu/workload của người khác.** Xóa namespace xóa các objects namespaced trong đó; không tác động ClusterRoles/ClusterRoleBindings vì lab không tạo chúng. Một token đã bị rò rỉ cần quy trình revoke/expiry/audit, không được coi là đã thu hồi tuyệt đối chỉ vì Pod hoặc namespace biến mất.
+**Only delete if you created the namespace for this lesson and it holds no one else's data/workloads.** Deleting the namespace removes all namespaced objects inside it; it leaves ClusterRoles/ClusterRoleBindings untouched because the lab created none. A leaked token requires a revocation/expiry/audit process and must never be considered completely revoked just because the Pod or namespace disappeared.
 
-## 14. Troubleshooting: xác định thiếu quyền hay quá rộng quyền
+## 14. Troubleshooting: identifying missing permissions vs. overly broad permissions
 
-Một thông báo `Forbidden` là tín hiệu cần đọc **verb, resource, API group, subresource, namespace và user** chính xác. Không mở `verbs: ["*"]` để “thử nhanh” trên production.
+A `Forbidden` message is a cue to read the exact **verb, resource, API group, subresource, namespace, and user**. Never open `verbs: ["*"]` to "test quickly" in production.
 
-### 14.1. Bắt đầu từ thông báo API server
+### 14.1. Start from the API server message
 
-Ví dụ:
+Example:
 
 ~~~text
 Error from server (Forbidden): pods is forbidden:
@@ -1229,46 +1229,45 @@ cannot list resource "pods" in API group ""
 in the namespace "payments"
 ~~~
 
-Phân rã:
+Break down:
 
-| Dữ kiện | Giá trị | Câu hỏi tiếp |
+| Fact | Value | Next question |
 | --- | --- | --- |
-| User | `system:serviceaccount:payments:metrics-reader` | Pod có dùng đúng ServiceAccount? |
-| Verb | `list` | Ứng dụng cần list thật hay chỉ get một Pod? |
-| Resource | `pods` | Có nhầm `pods/log` hoặc `deployments`? |
-| API group | `""` | Role có viết `[""]` cho core group? |
-| Namespace | `payments` | RoleBinding có ở đúng namespace? |
-| Kết quả | Forbidden | Authn thành công; kiểm authorization grants |
+| User | `system:serviceaccount:payments:metrics-reader` | Is the Pod using the right ServiceAccount? |
+| Verb | `list` | Does the app truly need `list` or just `get` on one Pod? |
+| Resource | `pods` | Was `pods/log` or `deployments` confused? |
+| API group | `""` | Does the Role write `[""]` for core group? |
+| Namespace | `payments` | Is the RoleBinding in the right namespace? |
+| Result | Forbidden | Authn succeeded; check authorization grants |
 
-Nếu lỗi là `Unauthorized`, trước hết kiểm token/certificate/issuer/audience/expiry hoặc kubeconfig; RBAC không tự biến credential invalid thành identity authenticated.
+If the error is `Unauthorized`, first check token/certificate/issuer/audience/expiry or kubeconfig; RBAC cannot turn invalid credentials into an authenticated identity.
 
-### 14.2. Bảng nguyên nhân
+### 14.2. Cause table
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution direction |
 | --- | --- | --- |
-| `kubectl get pods` Forbidden | Thiếu `list pods` ở namespace tương ứng | Kiểm current user/groups, Role/Binding, namespace |
-| `get pod x` được nhưng `get pods` không được | Có `get` nhưng không có `list` | Cấp `list` nếu thực sự cần tổng hợp, không mở `*` |
-| `get pods` được nhưng `logs` Forbidden | Chưa có `get pods/log` | Review dữ liệu log, tạo rule riêng nếu được duyệt |
-| `kubectl exec` Forbidden | Thiếu quyền `pods/exec` theo verb transport | Kiểm API verb thực, cấp debug time-bound nếu cần |
-| `kubectl rollout`/`scale` lỗi | Chưa có `deployments`/`deployments/scale` verbs cần thiết | Dùng subresource riêng nếu workflow chỉ scale |
-| `RoleBinding` tồn tại mà caller vẫn Forbidden | Subject khác namespace/name, roleRef sai, role chưa có | So sánh identity thực, subject, roleRef, rules |
-| ClusterRole + RoleBinding không cấp `list nodes` | Node là cluster-scoped | Nếu thật sự cần, dùng ClusterRoleBinding có phê duyệt |
-| `roleRef cannot be changed` | RoleRef immutable | Thay Binding theo quy trình create/delete được phê duyệt |
-| Không tạo/sửa Role có rule mới được | Escalation protection kiểm quyền người quản lý role | Điều chỉnh bằng platform owner, không tự cấp `escalate` |
-| Không tạo RoleBinding đến role mạnh | Bind protection hoặc thiếu quyền tạo binding | Review quyền thực, `bind` chỉ cho chủ thể được duyệt |
-| `--as=...` Forbidden | Caller thiếu quyền impersonate | Không xin broad impersonate để test; dùng lab in-Pod |
-| SA có Role hẹp nhưng `get secrets` vẫn OK | ClusterRoleBinding/group grants khác hoặc authorizer khác | Inventory effective permissions và revoke grant rộng |
-| User có quyền đọc CRD mới mà không thay Binding | Role wildcard/aggregation tự mở rộng | Kiểm API group/resource wildcard và labels aggregation |
-| `can-i --list` không giải thích hết access | Authorization webhook/admission/indirect capability | Kết hợp audit, effective test, API chain |
-| `get secrets` bị deny nhưng actor đọc được Secret qua Pod | Actor có quyền create/patch Pod/workload và mount Secret | Xem indirect privilege, namespace/admission boundaries |
-| App Pod gọi K8s API nhận 401 | Token projected không có hoặc sai audience/hết hạn | Kiểm ServiceAccount projection/refresh/authn, không vội cấp RBAC |
-| Pod có token nhưng app không cần K8s API | Token auto-mount dư | Đặt `automountServiceAccountToken:false` và thu hẹp quyền |
-| API thành công nhưng Pod bị reject | Admission/Pod Security/Quota deny sau RBAC | Đọc admission message; không mở RBAC vô nghĩa |
-| CI/CD apply liên tục khôi phục Role cũ | GitOps/Helm/operator sở hữu RBAC | Sửa source-of-truth, kiểm reconcile/rollback |
-| Người nghỉ việc vẫn truy cập được | Group/Token/Binding chưa revoke, credential còn hạn | IAM offboarding, mapping, RoleBindings, token revocation và audit |
-| Group `system:authenticated` được bind rộng | RoleBinding/ClusterRoleBinding tới group mặc định | Thu hẹp subject theo danh tính thực và kiểm phạm vi ảnh hưởng |
+| `kubectl get pods` Forbidden | Missing `list pods` in matching namespace | Check current user/groups, Role/Binding, namespace |
+| `get pod x` works yet `get pods` fails | Has `get` without `list` | Grant `list` if aggregation is truly needed; do not open `*` |
+| `get pods` works yet `logs` Forbidden | Missing `get pods/log` | Review log data; create a separate rule if approved |
+| `kubectl exec` Forbidden | Missing `pods/exec` per transport verb | Check actual API verb; grant time-bound debug if needed |
+| `kubectl rollout`/`scale` fails | Missing required `deployments`/`deployments/scale` verbs | Use the dedicated subresource if workflow only scales |
+| `RoleBinding` exists yet caller still Forbidden | Wrong subject namespace/name, wrong `roleRef`, role missing | Compare real identity, subject, `roleRef`, rules |
+| ClusterRole + RoleBinding does not grant `list nodes` | Node is cluster-scoped | If truly needed, use an approved ClusterRoleBinding |
+| `roleRef cannot be changed` | `roleRef` is immutable | Replace Binding via approved create/delete workflow |
+| Cannot create/edit Role with new rules | Escalation protection checking role manager's permissions | Apply via platform owner; do not grant yourself `escalate` |
+| Cannot create RoleBinding to strong role | Bind protection or missing binding creation permission | Review real permissions; `bind` only for approved principals |
+| `--as=...` Forbidden | Caller lacks impersonate permission | Do not request broad impersonate to test; use in-Pod lab |
+| SA has narrow Role yet `get secrets` still succeeds | Another ClusterRoleBinding/group grant or other authorizer | Inventory effective permissions and revoke broad grant |
+| User can read new CRD without Binding change | Wildcard role or aggregation auto-expanded | Check API group/resource wildcards and aggregation labels |
+| `can-i --list` does not explain all access | Authorization webhook/admission/indirect capability | Combine audit, effective tests, and API chain review |
+| `get secrets` denied yet actor reads Secret via Pod | Actor can create/patch Pods/workloads and mount Secrets | Review indirect privilege, namespace/admission boundaries |
+| App Pod calling K8s API gets 401 | Missing projected token, wrong audience, or expired | Check ServiceAccount projection/refresh/authn; do not rush to grant RBAC |
+| Pod has token yet app does not need K8s API | Unnecessary auto-mounted token | Set `automountServiceAccountToken: false` and narrow permissions |
+| CI/CD apply keeps restoring old Role | GitOps/Helm/operator owns RBAC | Edit source-of-truth; check reconcile/rollback |
+| Former employee still has access | Group/Token/Binding not revoked, credentials still valid | IAM offboarding, mappings, RoleBindings, token revocation, and audit |
+| Group `system:authenticated` bound broadly | RoleBinding/ClusterRoleBinding targeting default group | Narrow subject to real identities and inspect blast radius |
 
-### 14.3. Mẫu điều tra theo namespace
+### 14.3. Namespace investigation template
 
 ~~~bash
 kubectl config current-context
@@ -1280,36 +1279,36 @@ kubectl -n <NAMESPACE> get serviceaccounts
 kubectl -n <NAMESPACE> get events --sort-by=.lastTimestamp
 ~~~
 
-Lệnh `get events` đôi khi hữu ích nếu việc tạo workload bị admission/quota từ chối; RBAC denied cho caller có thể được ghi trong audit hơn là Kubernetes Event. Không mặc định “không có Event” nghĩa là không có lỗi authorization.
+`get events` can help when workload creation is rejected by admission/quota; RBAC denials for a caller are more likely recorded in audit logs than Kubernetes Events. Do not assume "no Event" means "no authorization error".
 
-### 14.4. Đọc ClusterRoleBindings với owner, không tự xóa
+### 14.4. Inspect ClusterRoleBindings with owner; do not delete arbitrarily
 
-Nếu `can-i` báo quyền **nhiều hơn Role lab**:
+If `can-i` reports **more permissions than the lab Role**:
 
-1. Tìm các ClusterRoleBindings gắn trực tiếp username/ServiceAccount hoặc groups của identity.
-2. Tìm RoleBindings cùng namespace và các subject group rộng.
-3. Nếu binding trỏ ClusterRole, đọc rules hiện tại và aggregationRule nếu có.
-4. Kiểm authorizer modes khác RBAC và provider-managed grants nếu cluster sử dụng.
-5. Lập báo cáo permission provenance: **quyền X đến từ Binding Y/Role Z**, owner và lý do.
-6. Đề xuất thu hồi/chuyển scope sau khi đánh giá ảnh hưởng workloads, không xóa tài nguyên hệ thống ngẫu nhiên.
+1. Find ClusterRoleBindings attached directly to the username/ServiceAccount or the identity's groups.
+2. Find RoleBindings in the same namespace and broad subject groups.
+3. If a binding points to a ClusterRole, read live rules and `aggregationRule` if present.
+4. Check non-RBAC authorizer modes and provider-managed grants if the cluster uses them.
+5. Produce a permission provenance report: **permission X comes from Binding Y / Role Z**, its owner, and justification.
+6. Propose revocation/scoping after assessing workload impact; never delete system resources randomly.
 
-### 14.5. Không coi mọi `403` là do RBAC
+### 14.5. Do not treat every `403` as RBAC
 
-Một số `403` đến từ admission webhooks, API proxy, cloud IAM hoặc application endpoint khác. Dựa vào **URL đang gọi và error message đầy đủ**:
+Some `403`s come from admission webhooks, API proxies, cloud IAM, or other application endpoints. Rely on the **URL called and full error message**:
 
-- `Forbidden: User "..." cannot ... resource ...`: thường từ authorization.
-- `admission webhook ... denied the request`: policy admission sau authorization.
-- `AccessDenied` từ object storage: cloud IAM, không phải Kubernetes RBAC.
-- HTTP 403 từ API đặt sau Ingress: application/Gateway auth, không phải kube-apiserver.
+- `Forbidden: User "..." cannot ... resource ...`: typically from authorization.
+- `admission webhook ... denied the request`: admission policy after authorization.
+- `AccessDenied` from object storage: cloud IAM, not Kubernetes RBAC.
+- HTTP 403 from an API behind Ingress: application/Gateway auth, not `kube-apiserver`.
 
-Không xử lý lỗi ứng dụng bằng việc cấp `cluster-admin` cho ServiceAccount: có thể mở một rủi ro mới mà chẳng sửa nguyên nhân.
+Do not handle application errors by granting `cluster-admin` to a ServiceAccount: that introduces new risk without fixing the root cause.
 
-## 15. Case study 1 — Dashboard được cấp wildcard rồi tự đọc CRD chứa credentials
+## 15. Case Study 1 — Dashboard granted wildcard later reads a CRD containing credentials
 
-**Bối cảnh:** team phát triển dashboard ban đầu chỉ đọc Pods. Để tránh phải sửa Role mỗi lần cập nhật, họ có ClusterRole:
+**Context:** A team developing a dashboard initially only read Pods. To avoid updating Roles on every release, they created a ClusterRole:
 
 ~~~yaml
-# CẤU HÌNH RỦI RO, KHÔNG ÁP DỤNG.
+# RISKY CONFIGURATION, DO NOT APPLY.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -1320,13 +1319,13 @@ rules:
     verbs: ["get", "list", "watch"]
 ~~~
 
-ClusterRole này được bind toàn cluster. Sau đó platform thêm CRD `DatabaseConnection` trong API group `database.example.io`. Custom resource chứa connection URL và một trường cấu hình nhạy cảm. Vì wildcard, dashboard ServiceAccount có thể có quyền đọc CRD **mà RBAC manifest chưa từng được sửa**.
+This ClusterRole was bound cluster-wide. Later, the platform added CRD `DatabaseConnection` in API group `database.example.io`. The custom resource held a connection URL and a sensitive configuration field. Because of the wildcard, the dashboard ServiceAccount automatically gained read access to the CRD **without the RBAC manifest ever being edited**.
 
-### Đánh giá
+### Assessment
 
-Sai lầm nằm ở “quyền đọc thì an toàn” và “wildcard chỉ bao phủ các resources hiện tại”. Nếu một CRD lưu dữ liệu nhạy cảm, quyền `get/list` đủ để làm lộ dữ liệu.
+The mistake lay in assuming "read permissions are safe" and "wildcards only cover existing resources". If a CRD stores sensitive data, `get`/`list` permissions suffice to leak it.
 
-Thiết kế thay thế:
+Alternative design:
 
 ~~~yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -1339,35 +1338,35 @@ rules:
     verbs: ["get", "list", "watch"]
 ~~~
 
-Nếu dashboard chỉ phục vụ team-a, dùng **RoleBinding ở team-a** tới ClusterRole này, không dùng ClusterRoleBinding. Nếu cần multi-namespace, cấp ở từng namespace được duyệt hoặc thiết kế platform read-only audit identity với phạm vi rõ.
+If the dashboard serves only `team-a`, use a **RoleBinding in `team-a`** pointing to this ClusterRole instead of a ClusterRoleBinding. If multi-namespace access is needed, grant it per approved namespace or design a platform read-only audit identity with explicit scope.
 
-**Bài học:** wildcard trên read roles là **future privilege creep**; phải review khi API/CRD ecosystem thay đổi.
+**Lesson:** wildcards on read roles create **future privilege creep**; review whenever the API/CRD ecosystem changes.
 
-## 16. Case study 2 — Quyền deploy được hiểu nhầm là “không thể đọc Secret”
+## 16. Case Study 2 — Deployment permission mistaken for "cannot read Secrets"
 
-**Bối cảnh:** một developer không có `get secrets` nhưng được phép `create deployments` và `create pods` trong cùng namespace với ServiceAccount vận hành database. Team tin rằng Secrets được bảo vệ vì `kubectl get secrets` của developer trả Forbidden.
+**Context:** A developer lacked `get secrets` yet was permitted `create deployments` and `create pods` in the same namespace as a database-operating ServiceAccount. The team believed Secrets were safe because `kubectl get secrets` by the developer returned Forbidden.
 
-### Đường rủi ro
+### Risk path
 
-Quyền tạo Pod hoặc chỉnh Pod template có thể dẫn đến một Pod được tạo với Secret mount hoặc sử dụng ServiceAccount có quyền cao, nếu admission không hạn chế. Developer có thể tương tác với Pod được tạo theo các phương án mà các permissions khác cho phép hoặc khiến workload chủ động gửi dữ liệu tới một đích nào đó.
+Permission to create Pods or edit Pod templates can result in a Pod created with Secret mounts or using a high-privilege ServiceAccount if admission does not restrict it. The developer can interact with the created Pod through paths permitted by other permissions or cause the workload to actively transmit data to an external destination.
 
-**Không cần thử truy xuất Secret thật** để xác nhận mô hình rủi ro; nguyên tắc RBAC/Pod security cho thấy thiếu `get secrets` không phải boundary hoàn chỉnh nếu cùng identity có quyền workload creation.
+**You do not need to attempt retrieving real Secrets** to confirm the risk model; RBAC/Pod security principles show that lacking `get secrets` is not a complete boundary if the same identity holds workload-creation permissions.
 
-### Thiết kế phù hợp
+### Appropriate design
 
-- Đặt Secrets/serviceAccounts nhạy cảm trong namespace/trust boundary không dùng chung với untrusted workload creators.
-- Hạn chế quyền deploy vào namespace production theo CI/CD identity có owner, review.
-- Dùng admission policy để kiểm allowed ServiceAccount, Secret mounts, image/privilege constraints theo yêu cầu.
-- Dùng short-lived tokens, Workload Identity và RBAC tối thiểu cho runtime ServiceAccounts.
-- Kiểm deploy permissions cùng với `pods/exec`, `serviceaccounts/token` và khả năng sửa mutating webhooks.
+- Place sensitive Secrets/ServiceAccounts in namespaces/trust boundaries not shared with untrusted workload creators.
+- Restrict deployment permissions in production namespaces to reviewed, owned CI/CD identities.
+- Use admission policies to enforce allowed ServiceAccounts, Secret mounts, and image/privilege constraints as required.
+- Use short-lived tokens, Workload Identity, and minimal RBAC for runtime ServiceAccounts.
+- Review deployment permissions alongside `pods/exec`, `serviceaccounts/token`, and mutating webhook edit rights.
 
-**Bài học:** phân quyền tối thiểu phải đánh giá **quyền gián tiếp**, không chỉ câu hỏi “có get secrets hay không?”.
+**Lesson:** least privilege must assess **indirect permissions**, not just the question "do they have `get secrets`?".
 
-## 17. Case study 3 — Một RoleBinding cấp đúng quyền, nhưng `kubectl auth can-i` trả thêm quyền
+## 17. Case Study 3 — A RoleBinding grants exact permissions, yet `kubectl auth can-i` returns extra permissions
 
-**Bối cảnh:** một Role cho `list pods` trong namespace `reports` được bind vào ServiceAccount `reports-observer`. Reviewer viết negative test `can-i list secrets --as=...` và thấy `yes`.
+**Context:** A Role for `list pods` in namespace `reports` was bound to ServiceAccount `reports-observer`. A reviewer wrote a negative test `can-i list secrets --as=...` and saw `yes`.
 
-Nhóm ban đầu nghi Role mới sai, nhưng Role chỉ có:
+The team initially suspected the new Role was wrong, yet the Role only contained:
 
 ~~~yaml
 rules:
@@ -1376,51 +1375,51 @@ rules:
     verbs: ["get", "list"]
 ~~~
 
-### Điều tra
+### Investigation
 
-Khi rà ClusterRoleBindings, platform phát hiện một ClusterRoleBinding cũ cấp quyền rộng cho nhóm `system:serviceaccounts`. ServiceAccount được xác thực thực tế thuộc nhóm đó nên hưởng quyền qua Binding ngoài namespace. Role mới không gây ra `list secrets`, nhưng **cũng không có cách deny** quyền từ Binding cũ.
+When auditing ClusterRoleBindings, the platform team found an old ClusterRoleBinding granting broad permissions to the `system:serviceaccounts` group. Once authenticated, the ServiceAccount belonged to that group and inherited permissions from the out-of-namespace Binding. The new Role did not cause `list secrets`, yet **had no way to deny** permissions from the old Binding.
 
-### Bài học
+### Lesson
 
-- Tính **hợp** của mọi allow grants quyết định quyền.
-- Khi kiểm thử với `--as`, bảo đảm truyền/đánh giá groups phù hợp và quyền impersonate hợp lệ; trong trường hợp phức tạp, dùng in-Pod test bằng credential của chính ServiceAccount như lab.
-- Thu hồi quyền đúng **nguồn grant rộng** có owner, không chỉnh Role hẹp thành cấu hình khác.
-- Kiểm permissions định kỳ, nhất là khi nhóm hệ thống/IdP membership hoặc aggregated roles thay đổi.
+- The **union** of all allow grants determines permissions.
+- When testing with `--as`, ensure matching groups and valid impersonate permissions are handled properly; in complex cases, use an in-Pod test with the ServiceAccount's own credentials as in the lab.
+- Revoke permissions at the exact **broad grant source** with its owner, rather than modifying the narrow Role into something else.
+- Periodically review permissions, especially when system groups/IdP memberships or aggregated roles change.
 
-## 18. Case study 4 — Developer được quyền sửa Role rồi bị chặn bởi escalation protection
+## 18. Case Study 4 — Developer allowed to edit Roles is blocked by escalation protection
 
-**Bối cảnh:** một user có quyền tạo RoleBinding và update Role trong namespace lab. Họ thử bổ sung rule `get secrets` cho một Role, nhưng API server từ chối vì caller chưa có quyền tương ứng.
+**Context:** A user had permission to create RoleBindings and update Roles in a lab namespace. They tried adding a `get secrets` rule to a Role, yet the API server rejected it because the caller lacked those permissions.
 
-### Phân tích
+### Analysis
 
-Kubernetes có các cơ chế ngăn một người tự cấp quyền mạnh hơn quyền họ sở hữu thông qua việc tạo/sửa Roles hoặc Bindings, trừ khi có grants đặc biệt như `escalate`/`bind`. Đây là hành vi bảo vệ đúng.
+Kubernetes includes mechanisms preventing someone from granting themselves stronger permissions than they hold via creating/modifying Roles or Bindings, unless holding special grants like `escalate`/`bind`. This is proper protective behavior.
 
-**Cách xử lý đúng:**
+**Proper handling:**
 
-1. Xác định nhu cầu `get secrets` có thực sự cần không; nhiều app chỉ cần mounted Secret, không cần API list/get.
-2. Nếu cần, security/platform owner review phạm vi object/verb, chọn Role phù hợp hoặc `resourceNames` nếu có thể.
-3. Đánh giá người có quyền sửa Role/Binding và quyền workload creation khác, không chỉ rules trực tiếp.
-4. Không cấp `escalate` hay `bind` wildcard để bỏ qua lỗi.
+1. Verify whether `get secrets` is genuinely needed; many apps only need mounted Secrets, not API list/get.
+2. If needed, have the security/platform owner review object/verb scope and choose an appropriate Role or `resourceNames` if possible.
+3. Evaluate who has Role/Binding editing rights and other workload creation rights, not just direct rules.
+4. Never grant wildcard `escalate` or `bind` just to bypass the error.
 
-**Bài học:** một lỗi `attempting to grant RBAC permissions not currently held` không phải dấu hiệu Kubernetes “bị hỏng”. Đó thường là thông báo rằng **đang vượt giới hạn cấp quyền** và cần người có thẩm quyền duyệt.
+**Lesson:** an `attempting to grant RBAC permissions not currently held` error does not mean Kubernetes "is broken". It usually signals **exceeding granting authority** and requires approval from someone authorized.
 
-## 19. Case study 5 — CI/CD cần đổi image nhưng nhận quyền chỉnh mọi Secret
+## 19. Case Study 5 — CI/CD only needs to update an image yet receives permission to edit all Secrets
 
-**Bối cảnh:** pipeline triển khai chỉ cần cập nhật `spec.template.spec.containers[].image` của Deployment `orders-api`. Role được cấp:
+**Context:** A deployment pipeline only needed to update `spec.template.spec.containers[].image` on Deployment `orders-api`. The granted Role was:
 
 ~~~yaml
-# PHẢN VÍ DỤ — không nên cấp cho pipeline đơn nhiệm.
+# ANTI-PATTERN — should not be granted to a single-purpose pipeline.
 rules:
   - apiGroups: ["*"]
     resources: ["*"]
     verbs: ["create", "update", "patch", "delete"]
 ~~~
 
-Với wildcard, pipeline có thể sửa/xóa nhiều namespaced resources khác, tác động Secrets/ConfigMaps/ServiceAccounts/NetworkPolicies và custom resources. Ngay cả khi chỉ cấp `patch deployments`, **RBAC không tự giới hạn patch đến trường image**.
+With wildcards, the pipeline could modify/delete many other namespaced resources, affecting Secrets/ConfigMaps/ServiceAccounts/NetworkPolicies and custom resources. Even with only `patch deployments`, **RBAC does not restrict patching solely to the image field**.
 
-### Thiết kế thay thế
+### Alternative design
 
-Nếu pipeline chỉ sửa một Deployment đã tồn tại và dùng API patch:
+If the pipeline only modifies an existing Deployment via the patch API:
 
 ~~~yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -1435,46 +1434,46 @@ rules:
     verbs: ["get", "patch"]
 ~~~
 
-**Giới hạn của mẫu này:** người có quyền `patch` Deployment `orders-api` vẫn có thể patch **nhiều trường** của Deployment, không chỉ image. Nếu yêu cầu “chỉ cập nhật image X”, cần **admission policy, CI signing/provenance, field restrictions trong release workflow** hoặc cơ chế GitOps duyệt patch riêng.
+**Limitation of this pattern:** someone with `patch` on Deployment `orders-api` can still patch **many fields** of the Deployment, not just the image. If policy requires "only update image X", you need **admission policies, CI signing/provenance, field restrictions in the release workflow**, or dedicated GitOps patch reviews.
 
-Thêm guardrails:
+Additional guardrails:
 
-- Dùng pipeline identity riêng, token ngắn hạn và release approvals.
-- Không chạy pipeline với ServiceAccount runtime có quyền đọc dữ liệu.
-- Kiểm soát allowed images, ServiceAccount names và volumes qua admission.
-- Audit release diffs và định kỳ kiểm quyền theo workload.
+- Use a dedicated pipeline identity, short-lived tokens, and release approvals.
+- Never run pipelines with a runtime ServiceAccount holding data-read permissions.
+- Enforce allowed images, ServiceAccount names, and volumes via admission.
+- Audit release diffs and periodically review per-workload permissions.
 
-**Bài học:** least privilege trong RBAC giới hạn resource/verb/name, **không tự giới hạn những field được sửa bên trong object**.
+**Lesson:** least privilege in RBAC restricts resource/verb/name, **not individual fields modified inside an object**.
 
-## 20. Runbook triển khai và duy trì RBAC quyền tối thiểu
+## 20. Runbook for implementing and maintaining least-privilege RBAC
 
-### Bước 1 — Xác định actor và trust boundary
+### Step 1 — Identify the actor and trust boundary
 
-Người gọi là human user qua IdP, ServiceAccount của Pod, pipeline deploy, controller/operator hay node? Xác minh danh tính thật bằng authentication/`whoami`, không dựa vào tên context. Xác định namespace, nhóm ứng dụng, dữ liệu, ServiceAccounts mạnh và các controllers có liên quan.
+Is the caller a human user via IdP, a Pod's ServiceAccount, a deploy pipeline, a controller/operator, or a node? Verify the real identity via authentication/`whoami`, not context names. Identify namespaces, app groups, data, privileged ServiceAccounts, and involved controllers.
 
-### Bước 2 — Thu thập nhu cầu API từ workflow thực
+### Step 2 — Gather API needs from real workflows
 
-Đọc yêu cầu feature và API calls qua test/audit được phê duyệt. Lập ma trận actor → verb → API group → resource/subresource → namespace/object name. Phân biệt `get` một object với `list/watch`, `pods` với `pods/log`, `deployments` với `deployments/scale`. Không bắt đầu bằng `verbs: ["*"]`.
+Read feature requirements and API calls via approved tests/audits. Map actor → verb → API group → resource/subresource → namespace/object name. Distinguish `get` one object from `list/watch`, `pods` from `pods/log`, `deployments` from `deployments/scale`. Never start with `verbs: ["*"]`.
 
-### Bước 3 — Chọn scope hẹp nhất
+### Step 3 — Choose the narrowest scope
 
-Nếu actor chỉ cần resources trong namespace `orders`, tạo `Role` + `RoleBinding` trong `orders`. Nếu nhiều namespaces dùng chung rule, có thể dùng `ClusterRole` template nhưng **bind bằng các RoleBindings** ở namespaces được duyệt. Chỉ dùng ClusterRoleBinding khi quyền **thực sự cần ở cluster scope** và có review.
+If the actor only needs resources in namespace `orders`, create `Role` + `RoleBinding` in `orders`. If multiple namespaces share rules, you can use a `ClusterRole` template **bound via RoleBindings** in approved namespaces. Only use ClusterRoleBinding when permissions are **truly needed at cluster scope** and reviewed.
 
-### Bước 4 — Tách quyền theo hành động và độ nhạy cảm
+### Step 4 — Separate permissions by action and sensitivity
 
-Giữ read-only metadata, logs, exec/debug, deployments modify, secret read, identity/token management và cluster guardrails thành các phân nhóm độc lập. Đừng cho một dashboard quyền CI/CD; đừng cho app runtime quyền thay RoleBindings.
+Keep read-only metadata, logs, exec/debug, deployment mutations, secret reads, identity/token management, and cluster guardrails as independent groupings. Do not give a dashboard CI/CD permissions; do not give an app runtime permission to alter RoleBindings.
 
-### Bước 5 — Loại wildcard và kiểm tra subresources
+### Step 5 — Remove wildcards and inspect subresources
 
-Review từng `apiGroups`, `resources`, `verbs`. Đặc biệt tránh `["*"]` ở những trục có thể tự mở quyền với CRD mới. Chỉ định `resourceNames` khi đối tượng có tên cố định và API verb có thể được ràng buộc an toàn. Kiểm `nonResourceURLs` riêng nếu có.
+Review every `apiGroups`, `resources`, and `verbs`. Especially avoid `["*"]` on axes that can auto-expand with new CRDs. Specify `resourceNames` when objects have fixed names and the API verb can be safely constrained. Inspect `nonResourceURLs` separately if present.
 
-### Bước 6 — Đánh giá indirect escalation
+### Step 6 — Evaluate indirect escalation
 
-Kiểm actor có:
+Check whether the actor has:
 
 ~~~text
 get/list/watch secrets
-create/patch pods hoặc deployments/jobs
+create/patch pods or deployments/jobs
 pods/exec, pods/attach, pods/portforward
 pods/ephemeralcontainers
 serviceaccounts/token
@@ -1483,194 +1482,188 @@ bind, escalate, impersonate
 modify admission/CRD/namespace security labels
 ~~~
 
-Không coi việc thiếu `get secrets` là đủ nếu actor có thể tạo Pod mount Secrets hoặc sử dụng một ServiceAccount có quyền cao.
+Do not treat the absence of `get secrets` as sufficient if the actor can create Pods mounting Secrets or use a high-privilege ServiceAccount.
 
-### Bước 7 — Review toàn bộ grants và groups
+### Step 7 — Review all grants and groups
 
-Xem tất cả RoleBindings/ClusterRoleBindings áp dụng trực tiếp và qua groups. Kiểm `system:authenticated`, `system:serviceaccounts`, IdP groups, aggregated roles và default role updates. Nếu cluster có authorization webhook/managed IAM, xác minh thêm các nguồn grant liên quan.
+Inspect all RoleBindings/ClusterRoleBindings applying directly and via groups. Check `system:authenticated`, `system:serviceaccounts`, IdP groups, aggregated roles, and default role updates. If the cluster uses authorization webhooks/managed IAM, verify related grant sources too.
 
-### Bước 8 — Tạo manifest có owner và nguồn GitOps rõ
+### Step 8 — Create manifests with clear owners and GitOps sources
 
-Mỗi Role/Binding cần tên rõ chức năng, scope đúng, chủ sở hữu, review, lý do tồn tại và test cases. Lưu dưới GitOps với code review, tránh patch trực tiếp ngoài ý định rồi để controller tự hoàn nguyên.
+Each Role/Binding needs a clear functional name, right scope, owner, review, justification, and test cases. Store under GitOps with code review, avoiding unintended direct patches that controllers later revert.
 
-### Bước 9 — Kiểm thử cả được phép và bị cấm
+### Step 9 — Test both allowed and forbidden actions
 
-Positive test: thao tác feature cần chạy được. Negative test: Secrets, exec, mutate, cluster nodes, token minting và role management phải bị chặn nếu không cần. Nếu dùng impersonation, phải có quyền hợp lệ và kiểm groups phù hợp; nếu không, dùng Pod test với chính credential của ServiceAccount theo mô hình **không in token** trong lab.
+Positive test: required feature operations succeed. Negative test: Secrets, exec, mutations, cluster nodes, token minting, and role management must be denied if unneeded. If using impersonation, hold valid permission and match groups; otherwise use a test Pod with the ServiceAccount's own credentials following the **never print tokens** lab pattern.
 
-### Bước 10 — Rollout theo namespace/canary
+### Step 10 — Roll out by namespace/canary
 
-Triển khai thay đổi ở staging/canary, theo dõi Forbidden/error rate, controller readiness, audit log và application SLO. Khi **thu hẹp một grant cũ**, xem consumers và hậu quả với các controllers/operator dùng ServiceAccount ấy. Không xóa toàn bộ ClusterRoleBindings làm phương án rollback.
+Deploy changes in staging/canary, monitor Forbidden/error rates, controller readiness, audit logs, and application SLOs. When **narrowing an old grant**, check consumers and impact on controllers/operators using that ServiceAccount. Never delete all ClusterRoleBindings as a rollback method.
 
-### Bước 11 — Quản lý quyền đặc biệt theo thời hạn
+### Step 11 — Manage special privileges with expiration
 
-Debug/impersonate/bind/escalate/admin privileges cần approval, session/audit và expiration theo IAM/workflow bên ngoài. RBAC object không có trường TTL chuẩn; nếu dùng automation để thu hồi, kiểm automation thực sự đã chạy.
+Debug/impersonate/bind/escalate/admin privileges require approvals, sessions/audits, and expiration via external IAM/workflows. RBAC objects have no standard TTL field; if using automation to revoke, verify the automation actually ran.
 
-### Bước 12 — Định kỳ đánh giá drift
+### Step 12 — Periodically assess drift
 
-Lên lịch rà soát khi có CRD mới, addon upgrade, team đổi quyền, user nghỉ việc, ServiceAccount không còn dùng, RoleBinding stale, default/aggregated ClusterRole thay đổi hoặc cluster nâng cấp. Quyền ít dòng hôm nay có thể rộng hơn sau sáu tháng nếu bạn dùng wildcard/aggregation mà không kiểm.
+Schedule reviews upon new CRDs, add-on upgrades, team permission changes, departures, unused ServiceAccounts, stale RoleBindings, default/aggregated ClusterRole updates, or cluster upgrades. Few lines of permissions today can become broader six months later if wildcards/aggregation went unchecked.
 
-### 20.1. Các chỉ số quan sát
+### 20.1. Observable metrics
 
-| Tín hiệu | Câu hỏi |
+| Signal | Question |
 | --- | --- |
-| Số Role/ClusterRole rules có `*` | Bao nhiêu grant dễ tăng quyền theo thời gian? |
-| Số ClusterRoleBindings tới groups rộng | Có quyền cluster-wide không cần thiết? |
-| Quyền `get/list secrets` theo actor | Ai có thể đọc sensitive resources? |
-| Quyền `create/patch pods/deployments` | Ai có thể chạy workload dưới SA mạnh? |
-| Quyền `bind/escalate/impersonate` | Ai có thể cấp hoặc mượn danh tính? |
-| RoleBindings không còn chủ sở hữu | Có grants tồn tại sau project/offboarding? |
-| Tỷ lệ API 403 do workload | Một quyền cần thiết đang thiếu hay client sai identity? |
-| Audit của Role/Binding modifications | Ai vừa thay permission boundary? |
-| Token/ServiceAccount usage | Workloads nào còn API token dù không gọi API? |
-| Admission deny của workload | Có actor cố tạo Pod vượt security policy không? |
+| Count of Role/ClusterRole rules with `*` | How many grants can expand automatically over time? |
+| Count of ClusterRoleBindings to broad groups | Are there unnecessary cluster-wide permissions? |
+| `get/list secrets` permissions by actor | Who can read sensitive resources? |
+| `create/patch pods/deployments` permissions | Who can run workloads under strong SAs? |
+| `bind/escalate/impersonate` permissions | Who can grant or assume identities? |
+| Unowned RoleBindings | Are grants lingering after projects/offboarding? |
+| Workload API 403 rate | Is a needed permission missing, or is the client using the wrong identity? |
+| Audits of Role/Binding modifications | Who just altered a permission boundary? |
+| Token/ServiceAccount usage | Which workloads still carry API tokens without calling the API? |
+| Workload admission denials | Are actors trying to create Pods violating security policies? |
 
-Không đánh giá “RBAC tốt” chỉ từ việc không có `403`. Một cluster cấp quá rộng có thể gần như **không có Forbidden errors** vì mọi thao tác đều được phép — đây không phải bằng chứng least privilege.
+Do not judge "good RBAC" simply by the absence of `403`s. An over-permissioned cluster can have nearly **zero Forbidden errors** because everything is permitted — that is not proof of least privilege.
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-check questions
 
-**1. Kubernetes RBAC có rule `deny` để ghi đè một RoleBinding khác không?**  
-Không. RBAC cho các quyền allow cộng dồn; muốn thu hồi cần sửa nguồn grant tương ứng.
+**1. Does Kubernetes RBAC have a `deny` rule to override another RoleBinding?**  
+No. RBAC provides additive allow permissions; to revoke, modify the corresponding grant source.
 
-**2. Vai trò `Role` khác `ClusterRole` thế nào?**  
-Role là namespaced và chứa rules dùng ở namespace; ClusterRole cluster-scoped, có thể dành cho cluster resources hoặc tái sử dụng rules qua RoleBinding ở một namespace.
+**2. How does a `Role` differ from a `ClusterRole`?**  
+A Role is namespaced and holds rules used in a namespace; a ClusterRole is cluster-scoped and can target cluster resources or be reused via RoleBindings in a namespace.
 
-**3. Một ClusterRole được bind bằng RoleBinding ở team-a có cấp quyền list Pods mọi namespace không?**  
-Không. Với namespaced resources, quyền chỉ nằm trong namespace của RoleBinding team-a.
+**3. Does a ClusterRole bound by a RoleBinding in `team-a` grant `list Pods` in all namespaces?**  
+No. For namespaced resources, permissions apply only within the RoleBinding's namespace `team-a`.
 
-**4. Dùng ClusterRoleBinding cho một group đọc Pods sẽ tác động thế nào?**  
-Nếu ClusterRole cho `list pods`, group có quyền tương ứng ở mọi namespace (trừ các hạn chế khác của authorization chain).
+**4. What is the effect of using a ClusterRoleBinding for a group to read Pods?**  
+If the ClusterRole grants `list pods`, the group has matching access across all namespaces (subject to other restrictions in the authorization chain).
 
-**5. `apiGroups: [""]` có đồng nghĩa tất cả API groups không?**  
-Không. `""` là core API group; wildcard `"*"` mới là mọi API groups.
+**5. Does `apiGroups: [""]` mean all API groups?**  
+No. `""` is the core API group; wildcard `"*"` means all API groups.
 
-**6. Vì sao `verbs: ["*"]` nguy hiểm?**  
-Nó có thể bao gồm update/patch/delete/create và các verbs nhạy cảm trên resources được chọn, không chỉ đọc.
+**6. Why is `verbs: ["*"]` dangerous?**  
+It can cover update/patch/delete/create and sensitive verbs on selected resources, not just reads.
 
-**7. Một Role có `apiGroups:["*"], resources:["*"], verbs:["get","list"]` có an toàn vì chỉ đọc không?**  
-Không mặc định. Nó có thể đọc Secrets, logs/custom resources và CRDs bổ sung sau này.
+**7. Is a Role with `apiGroups:["*"], resources:["*"], verbs:["get","list"]` safe because it is read-only?**  
+Not by default. It can read Secrets, logs/custom resources, and CRDs added later.
 
-**8. Có quyền `get pods` thì tự được `get pods/log` không?**  
-Không. Subresource `pods/log` là permission riêng.
+**8. Does `get pods` automatically grant `get pods/log`?**  
+No. The `pods/log` subresource is a separate permission.
 
-**9. Tại sao `pods/exec` nhạy cảm?**  
-Có thể chạy lệnh trong container, tác động runtime và đọc các mounted credentials/data tùy process permissions.
+**9. Why is `pods/exec` sensitive?**  
+It can execute commands inside containers, impact runtime, and read mounted credentials/data per process permissions.
 
-**10. `create pods` có thể gây rủi ro đọc Secret dù thiếu `get secrets` không?**  
-Có. Người tạo Pod có thể cấu hình Pod mount Secret cùng namespace theo mô hình Kubernetes, trừ các guardrails bổ sung.
+**10. Can `create pods` pose a Secret-reading risk even without `get secrets`?**  
+Yes. A Pod creator can configure a Pod to mount a Secret in the same namespace under the Kubernetes model, barring additional guardrails.
 
-**11. Một caller có thể tạo Pod chạy với ServiceAccount mạnh hơn bản thân không?**  
-Có thể nếu có quyền tạo/chỉnh workload và không có admission/policy giới hạn ServiceAccount usage; cần threat model riêng.
+**11. Can a caller create a Pod running with a stronger ServiceAccount than themselves?**  
+Possibly, if they have workload creation/editing rights and no admission/policy restricts ServiceAccount usage; requires a dedicated threat model.
 
-**12. `serviceaccounts/token` cần lưu ý điều gì?**  
-Verb `create` trên subresource này có thể cho tạo TokenRequest để lấy credential cho ServiceAccount, rất nhạy cảm.
+**12. What must be noted about `serviceaccounts/token`?**  
+The `create` verb on this subresource can issue a TokenRequest to obtain credentials for a ServiceAccount, which is very sensitive.
 
-**13. `bind` và `escalate` có giống `create rolebindings` không?**  
-Không. Đây là quyền đặc biệt liên quan bypass các kiểm tra escalation/binding; phải đánh giá riêng.
+**13. Are `bind` and `escalate` the same as `create rolebindings`?**  
+No. They are special privileges related to bypassing escalation/binding checks and must be evaluated separately.
 
-**14. `impersonate` được cấp rộng có thể dẫn tới chuyện gì?**  
-Caller có thể yêu cầu thực thi dưới danh tính khác, mở đường leo thang nếu impersonate user/group đặc quyền.
+**14. What can broadly granted `impersonate` lead to?**  
+Callers can request execution under another identity, opening escalation paths if impersonating privileged users/groups.
 
-**15. RoleBinding chỉ ghi subject ServiceAccount name, không namespace, có luôn đúng không?**  
-ServiceAccount subject cần namespace phù hợp; nhập sai namespace có thể trỏ nhầm hoặc không match identity cần cấp.
+**15. Is a RoleBinding listing only ServiceAccount name without namespace always right?**  
+A ServiceAccount subject requires the exact namespace; entering the wrong namespace can target the wrong SA or fail to match the intended identity.
 
-**16. `resourceNames` có thể giới hạn mọi thao tác `create` bằng tên object không?**  
-Không. `create` và `deletecollection` không được hạn chế bằng `resourceNames` như một hàng rào tên chuẩn.
+**16. Can `resourceNames` restrict all `create` operations by object name?**  
+No. `create` and `deletecollection` are not restricted by `resourceNames` as a standard name barrier.
 
-**17. `list/watch` kết hợp `resourceNames` cần chú ý gì?**  
-Request phải có field selector `metadata.name` phù hợp; nếu không có thể bị RBAC từ chối.
+**17. What must be noted when combining `list/watch` with `resourceNames`?**  
+The request must carry a matching `metadata.name` field selector; otherwise RBAC may deny it.
 
-**18. Một Role có `get configmaps` và `resourceNames:["app-settings"]` cho phép đọc ConfigMap nào?**  
-Chỉ `app-settings` nếu API request phù hợp và không có grant khác; không cho list toàn namespace.
+**18. Which ConfigMap can a Role with `get configmaps` and `resourceNames:["app-settings"]` read?**  
+Only `app-settings` if the API request matches and no other grants exist; it does not allow listing the whole namespace.
 
-**19. Default ClusterRole `view` có luôn giữ nguyên quyền sau khi cài CRD mới không?**  
-Không. Aggregated ClusterRole có thể nhận thêm rules từ các roles gắn nhãn aggregation.
+**19. Does the default `view` ClusterRole always keep the exact same permissions after installing a new CRD?**  
+No. Aggregated ClusterRoles can receive new rules from roles carrying aggregation labels.
 
-**20. Vì sao không nên sửa thủ công `rules[]` của ClusterRole có aggregationRule?**  
-Controller có thể quản lý/ghi đè effective rules; phải sửa đúng nguồn aggregate/labels với owner.
+**20. Why should you not manually edit `rules[]` of a ClusterRole with `aggregationRule`?**  
+The controller can manage/overwrite effective rules; edit the exact aggregate sources/labels with their owner.
 
-**21. `kubectl auth can-i --list` có chứng minh mọi đường privilege escalation đều bị chặn không?**  
-Không. Nó không đủ mô tả indirect capabilities như Pod creation, admission policies hoặc các authorizer khác.
+**21. Does `kubectl auth can-i --list` prove all privilege escalation paths are blocked?**  
+No. It does not adequately capture indirect capabilities like Pod creation, admission policies, or other authorizers.
 
-**22. `kubectl auth whoami` cho biết tên user trong kubeconfig hay identity API server nhận?**  
-Theo API SelfSubjectReview khi hỗ trợ, nó cho identity mà API server đã xác thực; alias trong kubeconfig không bắt buộc trùng.
+**22. Does `kubectl auth whoami` show the user name in kubeconfig or the identity received by the API server?**  
+Per the SelfSubjectReview API when supported, it shows the identity authenticated by the API server; local aliases in kubeconfig do not have to match.
 
-**23. Có thể xem `403 Forbidden` là lý do tự động thêm `verbs:["*"]` không?**  
-Không. Phải xác định verb/resource/subresource/API group và identity thực, rồi chỉ cấp quyền cần thiết sau review.
+**23. Can `403 Forbidden` be treated as a reason to automatically add `verbs:["*"]`?**  
+No. Identify the verb/resource/subresource/API group and real identity, then grant only the required permission after review.
 
-**24. RBAC có giới hạn một người chỉ thay field image của Deployment không?**  
-Không ở mức field chuẩn. `patch deployments` có thể sửa những field khác; cần admission/release workflow restrictions.
+**24. Does RBAC restrict someone to changing only the image field of a Deployment?**  
+Not at standard field level. `patch deployments` can edit other fields; admission/release workflow restrictions are needed.
 
-**25. Về bảo mật, `get secrets` và `get pods` có độ nhạy giống nhau không?**  
-Không. Secret data thường chứa credentials; nhưng Pod spec/logs vẫn có thể chứa thông tin nhạy cảm và cần review.
+**25. In security terms, do `get secrets` and `get pods` have the same sensitivity?**  
+No. Secret data usually holds credentials; however, Pod specs/logs can still contain sensitive info and require review.
 
-**26. Tạo ServiceAccount và Role đã đủ cấp quyền chưa?**  
-Chưa. Cần RoleBinding/ClusterRoleBinding phù hợp trỏ Role/ClusterRole và subject.
+**26. Are creating a ServiceAccount and a Role enough to grant permissions?**  
+Not yet. A matching RoleBinding/ClusterRoleBinding pointing to the Role/ClusterRole and subject is required.
 
-**27. Vì sao nên tắt automountServiceAccountToken khi app không gọi Kubernetes API?**  
-Để không tự đưa bearer credential vào container không cần, giảm blast radius khi app bị compromise.
+**27. Why disable `automountServiceAccountToken` when an app does not call the Kubernetes API?**  
+To avoid unnecessarily placing bearer credentials in containers, shrinking blast radius if the app is compromised.
 
-**28. Một RoleBinding bị xóa nhưng SA vẫn `can-i list secrets=yes` có thể vì sao?**  
-Có nguồn grant khác như ClusterRoleBinding tới SA hoặc các groups mặc định/IdP, hoặc authorizer khác.
+**28. A RoleBinding was deleted yet the SA still gets `can-i list secrets=yes`: why might that happen?**  
+Another grant source exists, such as a ClusterRoleBinding to the SA or default/IdP groups, or another authorizer.
 
-**29. Tại sao RoleRef của RoleBinding cần kế hoạch khi thay đổi?**  
-`roleRef` là immutable; thường phải thay Binding qua thao tác tạo/xóa theo workflow được duyệt.
+**29. Why does changing a RoleBinding's `roleRef` require a plan?**  
+`roleRef` is immutable; the Binding normally must be replaced via create/delete through an approved workflow.
 
-**30. RBAC có cấp quyền truy cập database qua cloud IAM hoặc quyền HTTP business endpoint không?**  
-Không. Đó là cloud IAM/application authorization, là các lớp khác.
+**30. Does RBAC grant database access via cloud IAM or HTTP business endpoint permissions?**  
+No. Those belong to cloud IAM/application authorization, which are separate layers.
 
-**31. Có nên dùng nhóm `system:authenticated` cho quyền đọc Secret của namespace?**  
-Không. Nó có thể bao trùm mọi authenticated identities và làm lộ credential.
+**31. Should group `system:authenticated` be used for reading namespace Secrets?**  
+No. It can encompass all authenticated identities and leak credentials.
 
-**32. Khi can-i trả `no` cho Pod SA, có nên xóa Pod rồi thử lại ngay không?**  
-Không cần mặc định. Kiểm RBAC bindings/identity/token/audience; Pod recreation không tự sửa authorization rule sai.
+**32. When `can-i` returns `no` for a Pod SA, should you immediately delete the Pod and retry?**  
+Not by default. Check RBAC bindings/identity/token/audience; Pod recreation will not fix a wrong authorization rule.
 
-## 22. Checklist cuối bài và tài liệu tham khảo
+## 22. End-of-lesson checklist and references
 
-| Câu hỏi review | Kết quả mong muốn |
+| Review question | Desired outcome |
 | --- | --- |
-| Identity nào thực sự gọi API? | Username/groups/ServiceAccount được xác minh |
-| Workload có cần token Kubernetes API? | Nếu không, automount false |
-| Quyền xuất phát từ đâu? | Role/ClusterRole + binding + mọi grants khác |
-| Namespace nào? | RoleBinding theo đúng namespace dữ liệu |
-| Có quyền toàn cluster cần thiết không? | ClusterRoleBinding chỉ cho chức năng thật sự cần |
-| API groups có rõ ràng? | Liệt kê groups, dùng `""` cho core |
-| Resources/subresources có cụ thể? | Không mặc định `resources:["*"]` |
-| Verbs có vừa đủ? | Không mặc định `verbs:["*"]` |
-| Có `resourceNames` khi phù hợp? | Chỉ dùng với verbs/rules hỗ trợ |
-| Có wildcard ngầm sau upgrade/CRDs? | Audit role + aggregates sau thay đổi cluster |
-| Có đọc Secrets/logs/CRDs nhạy cảm? | Phân loại dữ liệu, duyệt quyền riêng |
-| Có tạo/chỉnh Pod hoặc Deployment? | Đánh giá Secret mount và ServiceAccount indirect escalation |
-| Có `pods/exec`/debug subresources? | Quyền tạm, phê duyệt/audit |
-| Có `serviceaccounts/token`? | Chỉ actor có nhu cầu TokenRequest được duyệt |
-| Có `bind/escalate/impersonate`? | Review platform/security và scope hẹp |
-| Có subject group quá rộng? | Tránh `system:authenticated`/`system:serviceaccounts` nếu không cần |
-| Có Role/Binding trùng lặp hoặc stale? | Ghi owner, xóa sau review/impact |
-| Có GitOps reconciliation? | Sửa source-of-truth, không bị controller ghi đè |
-| Có test allow? | Feature yêu cầu vẫn hoạt động |
-| Có test deny? | Secret/exec/mutate/cluster actions không được phép khi không cần |
-| Có admission/network/cloud policy liên quan? | Defense-in-depth được kiểm tra riêng |
-| Có quy trình credential rotation/offboarding? | Token ngắn hạn, owner và revoke theo cơ chế |
-| Có cảnh báo permission drift? | Audit sau cài CRD/add-on và theo lịch |
+| Which identity actually calls the API? | Verified username/groups/ServiceAccount |
+| Does the workload need a Kubernetes API token? | If not, automount false |
+| Where do permissions come from? | Role/ClusterRole + binding + all other grants |
+| Which namespace? | RoleBinding in the exact data namespace |
+| Are cluster-wide permissions needed? | ClusterRoleBinding only for genuinely required functions |
+| Are API groups explicit? | List groups explicitly; use `""` for core |
+| Are resources/subresources specific? | Do not default to `resources:["*"]` |
+| Are verbs minimal? | Do not default to `verbs:["*"]` |
+| Is `resourceNames` used where appropriate? | Only with supported verbs/rules |
+| Any implicit wildcards after upgrades/CRDs? | Audit roles + aggregates after cluster changes |
+| Reading sensitive Secrets/logs/CRDs? | Data classification, separate permission approval |
+| Creating/editing Pods or Deployments? | Assess Secret mounts and ServiceAccount indirect escalation |
+| Any `pods/exec`/debug subresources? | Temporary permissions, approval/audit |
+| Any `serviceaccounts/token`? | Only actors with approved TokenRequest needs |
+| Any `bind/escalate/impersonate`? | Platform/security review and narrow scope |
+| Any overly broad subject groups? | Avoid `system:authenticated`/`system:serviceaccounts` unless needed |
+| Any duplicate or stale Roles/Bindings? | Assign owners; delete after review/impact check |
+| GitOps reconciliation in place? | Edit source-of-truth so controller does not overwrite |
+| Allow tests present? | Required features continue working |
+| Deny tests present? | Secret/exec/mutate/cluster actions denied when unneeded |
+| Related admission/network/cloud policies? | Defense-in-depth verified separately |
+| Credential rotation/offboarding process? | Short-lived tokens, owners, and formal revocation |
+| Permission drift alerting? | Audits after CRD/add-on installs and on schedule |
 
-Tài liệu chính thức để kiểm chứng theo **phiên bản Kubernetes, authentication/authorization mode và add-ons của cluster**:
+Official documentation for verifying against **your cluster's Kubernetes version, authentication/authorization modes, and add-ons**:
 
-- [Using RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/) — Role/ClusterRole/Bindings, rules, wildcard, aggregated roles, privilege escalation prevention.
-- [Authorization Overview](https://kubernetes.io/docs/reference/access-authn-authz/authorization/) — các authorization modes và API request decisions.
-- [Authentication](https://kubernetes.io/docs/reference/access-authn-authz/authentication/) — danh tính users/groups/ServiceAccounts.
-- [Service Accounts](https://kubernetes.io/docs/concepts/security/service-accounts/) — workload identity, projected tokens và quyền truy cập.
-- [Configure Service Accounts for Pods](https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/) — automount và token projection.
-- [Using Authorization (kubectl auth can-i)](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/) — kiểm quyền thực tế và impersonation.
-- [API Access Control](https://kubernetes.io/docs/concepts/security/controlling-access/) — authentication, authorization và admission.
-- [Pod Security Standards](https://kubernetes.io/docs/concepts/security/pod-security-standards/) — giới hạn Pod security khác với RBAC.
-- [Validating Admission Policy](https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/) — ràng buộc object field/policy khi RBAC không đủ.
-- [Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/) — phân đoạn network, không thay Kubernetes RBAC.
-- [Kubernetes Auditing](https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/) — theo dõi API request identity, verb và authorization outcome.
-- [Custom Resources](https://kubernetes.io/docs/concepts/extend-kubernetes/api-extension/custom-resources/) — API groups/CRDs và vì sao wildcard role có thể mở rộng theo thời gian.
+- [Using RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/) — Roles/ClusterRoles/Bindings, rules, wildcards, aggregated roles, privilege escalation prevention.
+- [Authorization Overview](https://kubernetes.io/docs/reference/access-authn-authz/authorization/) — authorization modes and API request decisions.
+- [Authentication](https://kubernetes.io/docs/reference/access-authn-authz/authentication/) — identities of users/groups/ServiceAccounts.
+- [Service Accounts](https://kubernetes.io/docs/concepts/security/service-accounts/) — workload identities, projected tokens, and access permissions.
+- [Configure Service Accounts for Pods](https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/) — automount and token projection.
+- [Using Authorization (kubectl auth can-i)](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/) — checking effective permissions and impersonation.
+- [API Access Control](https://kubernetes.io/docs/concepts/security/controlling-access/) — authentication, authorization, and admission.
+- [Pod Security Standards](https://kubernetes.io/docs/concepts/security/pod-security-standards/) — Pod security limits distinct from RBAC.
+- [Validating Admission Policy](https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/) — object field/policy constraints when RBAC is insufficient.
+- [Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/) — network segmentation, not a replacement for Kubernetes RBAC.
+- [Kubernetes Auditing](https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/) — tracking API request identity, verb, and authorization outcomes.
+- [Custom Resources](https://kubernetes.io/docs/concepts/extend-kubernetes/api-extension/custom-resources/) — API groups/CRDs and why wildcard roles can expand over time.
 
-**Kết luận:** RBAC trong Kubernetes không có deny rules để bù cho những quyền đã cấp quá rộng. Thiết kế **least privilege** phải xuất phát từ **identity, verb, API group, resource/subresource, scope và nhu cầu nghiệp vụ thực**, sau đó kiểm tra **tất cả Bindings** và những đường **leo thang gián tiếp** qua Pods, Secrets, ServiceAccounts, token minting, debugging và RBAC management. `apiGroups: ["*"]`, `resources: ["*"]` và `verbs: ["*"]` có thể mở quyền không chủ ý cả **trong tương lai khi CRD mới xuất hiện**. Hãy ưu tiên RoleBinding trong namespace, ServiceAccount tách theo nhiệm vụ, credential ngắn hạn, admission/network guardrails phù hợp, kiểm thử allow/deny và audit liên tục. Khi cần mở rộng quyền, **thêm đúng permission còn thiếu sau review**, không chuyển sang wildcard để làm lỗi biến mất.
-
-
-
-
-
-
+**Conclusion:** Kubernetes RBAC has no deny rules to offset overly broad permissions. Designing **least privilege** must start from **identity, verb, API group, resource/subresource, scope, and real operational needs**, then inspect **all Bindings** and **indirect escalation** paths via Pods, Secrets, ServiceAccounts, token minting, debugging, and RBAC management. `apiGroups: ["*"]`, `resources: ["*"]`, and `verbs: ["*"]` can open unintended permissions **in the future when new CRDs appear**. Prefer namespaced RoleBindings, task-separated ServiceAccounts, short-lived credentials, appropriate admission/network guardrails, allow/deny testing, and continuous auditing. When expanding permissions is necessary, **add the exact missing permission after review** instead of switching to wildcards to make errors disappear.

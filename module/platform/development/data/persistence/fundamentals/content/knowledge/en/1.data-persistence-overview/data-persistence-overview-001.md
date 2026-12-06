@@ -1,135 +1,135 @@
-# Lưu trữ bền vững (data persistence) là gì và giải quyết vấn đề nào?
+# What is Data Persistence and What Problems Does It Solve?
 
-> **Chương:** Định hướng  
-> **Phạm vi:** DATA_PERSISTENCE_FUNDAMENTALS — nền tảng lưu trữ dữ liệu bền vững trong ứng dụng, đặc biệt khi thiết kế lớp truy cập dữ liệu cho Java.
+> **Chapter:** Orientation  
+> **Scope:** DATA_PERSISTENCE_FUNDAMENTALS — foundations of persistent data storage in applications, especially when designing a data access layer for Java.
 
-## 1. Bắt đầu từ một tình huống quen thuộc
+## 1. Starting from a Familiar Scenario
 
-Giả sử một ứng dụng bán hàng có chức năng đặt mua sản phẩm. Khi khách hàng nhấn **Đặt hàng**, chương trình cần ghi nhận đơn hàng, giảm số lượng tồn kho và trả về mã đơn. Nếu mọi thông tin chỉ nằm trong biến, đối tượng Java hoặc một collection của tiến trình đang chạy, điều gì xảy ra khi ứng dụng được khởi động lại?
+Suppose a sales application has an order placement feature. When a customer clicks **Place Order**, the program needs to record the order, decrement the inventory quantity, and return an order ID. If all information lives only in variables, Java objects, or a collection inside the running process, what happens when the application restarts?
 
-- Đơn hàng vừa tạo có thể biến mất.
-- Kho hàng có thể trở về số lượng cũ, khiến hệ thống bán vượt số lượng thực.
-- Khách hàng không thể tra cứu lịch sử mua hàng.
-- Hai yêu cầu đặt hàng đến đồng thời có thể cùng nhìn thấy một sản phẩm cuối cùng và đều cho rằng mình mua thành công.
-- Nếu hệ thống báo lỗi giữa chừng, không rõ đơn hàng đã được lưu hay chưa.
+- The newly created order can disappear.
+- The inventory may revert to its old quantity, causing the system to oversell beyond actual stock.
+- Customers cannot look up their purchase history.
+- Two concurrent order requests might both see the last remaining item and both believe they purchased it successfully.
+- If the system reports an error partway through, it is unclear whether the order was saved or not.
 
-Đây là những vấn đề mà **data persistence** giúp giải quyết. Nó không chỉ trả lời câu hỏi “đưa dữ liệu vào ổ đĩa bằng cách nào?”, mà còn giúp ứng dụng quản lý dữ liệu **qua thời gian, qua sự cố và giữa nhiều phiên làm việc**.
+These are the problems that **data persistence** helps solve. It does not just answer the question “how do we put data onto a disk?”, but also helps an application manage data **across time, across failures, and across multiple sessions**.
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-1. Giải thích data persistence và phân biệt dữ liệu tạm thời với dữ liệu cần tồn tại lâu dài.
-2. Nhận diện các yêu cầu về tính đúng đắn, độ bền, truy xuất, đồng thời và phục hồi.
-3. Hiểu vai trò của mô hình dữ liệu, lược đồ, truy vấn, chỉ mục và giao dịch trong một hệ thống persistence.
-4. Phác thảo ranh giới persistence của ứng dụng Java và lựa chọn hướng lưu trữ phù hợp với bài toán.
+1. Explain data persistence and distinguish transient data from data that needs to survive long-term.
+2. Identify requirements for correctness, durability, retrieval, concurrency, and recovery.
+3. Understand the roles of data models, schemas, queries, indexes, and transactions in a persistence system.
+4. Outline the persistence boundary of a Java application and choose a storage approach suited to the problem.
 
-## 2. Data persistence là gì?
+## 2. What is Data Persistence?
 
-**Data persistence (lưu trữ bền vững)** là khả năng ghi nhận và duy trì trạng thái dữ liệu để dữ liệu vẫn có thể được truy xuất sau khi thao tác hiện tại kết thúc, đối tượng trong bộ nhớ bị hủy hoặc tiến trình ứng dụng ngừng chạy. Thông thường, dữ liệu được đặt trong hệ thống lưu trữ có khả năng tồn tại độc lập với vòng đời của tiến trình, ví dụ tệp trên thiết bị lưu trữ, cơ sở dữ liệu quan hệ hoặc kho đối tượng.
+**Data persistence** is the ability to record and maintain data state so that the data can still be retrieved after the current operation ends, in-memory objects are destroyed, or the application process stops running. Typically, data is placed in a storage system capable of existing independently of the process lifecycle, such as files on a storage device, a relational database, or an object store.
 
-Hãy phân biệt hai loại trạng thái:
+Let us distinguish two kinds of state:
 
-| Loại trạng thái | Ví dụ | Nếu tiến trình Java dừng |
+| State type | Examples | If the Java process stops |
 | --- | --- | --- |
-| **Tạm thời (transient)** | Biến cục bộ, danh sách kết quả tìm kiếm đang xử lý, bộ đệm trong RAM | Thường mất; có thể tính toán hoặc nạp lại |
-| **Cần duy trì (persistent)** | Hồ sơ người dùng, đơn hàng, hóa đơn, số dư, trạng thái công việc | Phải có cách truy xuất lại theo cam kết của hệ thống |
+| **Transient** | Local variables, in-progress search result lists, in-RAM caches | Usually lost; can be recomputed or reloaded |
+| **Persistent** | User profiles, orders, invoices, account balances, job state | Must remain retrievable according to the system's guarantees |
 
-Ví dụ, câu lệnh Java sau chỉ tạo dữ liệu trong bộ nhớ:
+For example, the following Java statements only create data in memory:
 
 ~~~java
 Map<String, String> orders = new HashMap<>();
 orders.put("ORD-1001", "CONFIRMED");
 ~~~
 
-Nếu JVM kết thúc, nội dung của map không tự chuyển thành dữ liệu bền vững. Một cơ chế persistence phải ghi trạng thái cần giữ vào nơi lưu trữ thích hợp, rồi có khả năng đọc lại để phục vụ yêu cầu tiếp theo.
+If the JVM exits, the contents of the map do not automatically become persistent data. A persistence mechanism must write the state to be retained into an appropriate storage location, and then be able to read it back to serve subsequent requests.
 
-### “Bền vững” là một cam kết có điều kiện
+### “Persistence” is a Conditional Guarantee
 
-Độ bền không có nghĩa dữ liệu **không bao giờ** mất trong mọi hoàn cảnh. Nó phụ thuộc vào khả năng của thiết bị, cách cấu hình hệ quản trị, thời điểm xác nhận ghi thành công, chính sách sao lưu và mô hình sự cố mà hệ thống dự kiến chịu được.
+Durability does not mean data can **never** be lost under any circumstances. It depends on hardware capabilities, database management system configuration, when a write is acknowledged as successful, backup policies, and the failure model the system is designed to withstand.
 
-Chẳng hạn, một cơ sở dữ liệu có thể xác nhận giao dịch sau khi ghi thông tin cần thiết vào nhật ký khôi phục (write-ahead log, nếu hệ quản trị áp dụng kỹ thuật này). Dữ liệu sau đó có thể được phục hồi khi tiến trình gặp sự cố. Tuy nhiên, nếu cả thiết bị lưu trữ bị hủy, không có bản sao hoặc bản sao lưu, dữ liệu vẫn có thể mất. Vì thế, **durability của giao dịch, replication và backup là những cơ chế có mục đích khác nhau**.
+For instance, a database may acknowledge a transaction after writing the necessary information to a recovery log (a write-ahead log, if the DBMS applies that technique). The data can then be recovered if the process crashes. However, if the entire storage device is destroyed and there are no replicas or backups, data can still be lost. Therefore, **transaction durability, replication, and backups are mechanisms with different purposes**.
 
-### Persistence không đồng nhất với những khái niệm lân cận
+### Persistence is Not Identical to Adjacent Concepts
 
-| Khái niệm | Mục đích chính | Quan hệ với persistence |
+| Concept | Primary purpose | Relationship to persistence |
 | --- | --- | --- |
-| **Serialization** | Chuyển đối tượng thành dạng byte, JSON, XML… | Là một kỹ thuật biểu diễn dữ liệu; bản thân việc chuyển đổi chưa làm dữ liệu tồn tại lâu dài |
-| **Caching** | Giảm độ trễ bằng cách giữ kết quả truy cập thường dùng | Thường có thể mất và tạo lại; một số cache có khả năng lưu bền nhưng không tự động trở thành nguồn dữ liệu chính |
-| **Replication** | Duy trì các bản sao trên nhiều nút/địa điểm | Cải thiện tính sẵn sàng và khả năng chịu lỗi; lỗi xóa hoặc ghi sai vẫn có thể lan sang các bản sao |
-| **Backup** | Lưu bản sao có thể phục hồi tại một thời điểm | Hỗ trợ khôi phục sau lỗi nghiêm trọng, thao tác nhầm hoặc mất dữ liệu |
-| **Archiving** | Giữ dữ liệu cũ để tra cứu, kiểm toán hoặc tuân thủ | Tập trung vào lưu giữ dài hạn, thường ít truy cập hơn dữ liệu vận hành |
+| **Serialization** | Convert objects into bytes, JSON, XML, etc. | A data representation technique; conversion alone does not make data persist long-term |
+| **Caching** | Reduce latency by keeping frequently accessed results | Often disposable and recomputable; some caches support durable storage, but they do not automatically become the primary data source |
+| **Replication** | Maintain copies across multiple nodes/locations | Improves availability and fault tolerance; accidental deletes or bad writes can still propagate to replicas |
+| **Backup** | Store a recoverable copy at a point in time | Supports recovery after severe failures, human mistakes, or data loss |
+| **Archiving** | Retain old data for lookup, auditing, or compliance | Focuses on long-term retention, typically accessed much less often than operational data |
 
-## 3. Persistence giải quyết những vấn đề cốt lõi nào?
+## 3. What Core Problems Does Persistence Solve?
 
-### 3.1. Duy trì dữ liệu qua vòng đời ứng dụng
+### 3.1. Retaining Data Across the Application Lifecycle
 
-Người dùng mong đợi thông tin đã lưu ngày hôm nay vẫn có sẵn ở lần đăng nhập sau. Dữ liệu phải độc lập với vòng đời của request HTTP, object Java và phiên chạy của server. Điều này cũng giúp triển khai lại ứng dụng mà không cần giữ nguyên tiến trình cũ.
+Users expect information saved today to still be available the next time they log in. Data must be independent of the lifecycle of an HTTP request, a Java object, and a server run. This also allows redeploying the application without keeping the old process alive.
 
-### 3.2. Chia sẻ trạng thái giữa các yêu cầu và phiên làm việc
+### 3.2. Sharing State Across Requests and Sessions
 
-Một đơn hàng có thể được tạo từ điện thoại, được nhân viên kho xử lý qua giao diện web và được bộ phận chăm sóc khách hàng tra cứu sau đó. Những thành phần này cần nhìn vào một nguồn dữ liệu có quy tắc xác thực, cập nhật và truy vấn rõ ràng.
+An order might be created from a mobile phone, processed by warehouse staff via a web interface, and looked up later by customer support. These components need to look at a single source of data with clear validation, update, and query rules.
 
-### 3.3. Bảo đảm các thay đổi liên quan diễn ra nhất quán
+### 3.3. Ensuring Related Changes Happen Consistently
 
-Khi đặt hàng, việc giảm tồn kho và tạo đơn là hai thay đổi có quan hệ nghiệp vụ. Nếu chỉ thực hiện thành công một thao tác, dữ liệu có thể trở nên mâu thuẫn. Giao dịch (transaction), ràng buộc dữ liệu và kiểm soát đồng thời giúp quản lý trường hợp này.
+When placing an order, decrementing inventory and creating the order are two business-related changes. If only one operation succeeds, data can become inconsistent. Transactions, data constraints, and concurrency control help manage this scenario.
 
-### 3.4. Truy vấn dữ liệu có hiệu quả
+### 3.4. Querying Data Efficiently
 
-Ứng dụng thường cần trả lời các câu hỏi như “đơn hàng gần đây nhất của khách hàng là gì?” hoặc “sản phẩm nào còn hàng?”. Lưu dữ liệu thôi chưa đủ; hệ thống còn cần cấu trúc, khóa, truy vấn và chỉ mục phù hợp để xử lý khối lượng dữ liệu ngày càng tăng.
+Applications frequently need to answer questions such as “what is the customer's most recent order?” or “which products are in stock?”. Storing data alone is not enough; the system also needs suitable structure, keys, queries, and indexes to handle growing data volumes.
 
-### 3.5. Khôi phục và kiểm soát rủi ro
+### 3.5. Recovery and Risk Control
 
-Ứng dụng phải có cách ứng phó khi kết nối mạng gián đoạn, ổ đĩa đầy, dịch vụ lưu trữ ngừng hoạt động hoặc người vận hành xóa nhầm dữ liệu. Persistence đòi hỏi xác định dữ liệu nào được bảo vệ, có thể chấp nhận mất bao nhiêu, và phục hồi trong bao lâu.
+Applications must have ways to cope when network connections drop, disks fill up, storage services go down, or operators accidentally delete data. Persistence requires defining which data is protected, how much loss is acceptable, and how quickly it must be recovered.
 
-### 3.6. Quản lý dữ liệu trong thời gian dài
+### 3.6. Managing Data Over Long Periods
 
-Quy tắc nghiệp vụ thay đổi theo phiên bản sản phẩm: một đơn hàng có thể cần thêm địa chỉ giao, mã khuyến mãi hoặc trạng thái hoàn tiền. Lược đồ và cách đọc/ghi phải được tiến hóa để phiên bản ứng dụng mới vận hành được với dữ liệu đã tồn tại.
+Business rules change across product versions: an order may need a delivery address, a promo code, or a refund status added. Schemas and read/write logic must evolve so new application versions can work with already existing data.
 
-## 4. Dữ liệu đi từ yêu cầu người dùng tới nơi lưu trữ như thế nào?
+## 4. How Does Data Travel from a User Request to Storage?
 
-Trong ứng dụng Java, một luồng xử lý điển hình có thể được hình dung như sau:
+In a Java application, a typical processing flow can be visualized as follows:
 
 ~~~mermaid
 flowchart TD
-    A["Người dùng gửi yêu cầu"] --> B["API / Controller"]
-    B --> C["Kiểm tra dữ liệu và quy tắc nghiệp vụ"]
+    A["User sends request"] --> B["API / Controller"]
+    B --> C["Validate input and business rules"]
     C --> D["Application Service"]
     D --> E["Repository / Persistence Adapter"]
-    E --> F[("Cơ sở dữ liệu")]
-    F --> G{"Giao dịch thành công?"}
-    G -- "Có, COMMIT" --> H["Trả kết quả đã ghi nhận"]
-    G -- "Không, ROLLBACK" --> I["Thông báo lỗi hoặc xử lý thử lại"]
+    E --> F[("Database")]
+    F --> G{"Transaction succeeded?"}
+    G -- "Yes, COMMIT" --> H["Return recorded result"]
+    G -- "No, ROLLBACK" --> I["Report error or handle retry"]
 ~~~
 
-Sơ đồ là mô hình khái quát. Một hệ thống thực tế còn có thể có hàng đợi, bộ nhớ đệm, nhiều kho dữ liệu và tác vụ bất đồng bộ. Điểm quan trọng là **ứng dụng cần xác định nơi nào chịu trách nhiệm ghi dữ liệu, khi nào thao tác được xem là thành công và xử lý gì khi không xác định được kết quả ghi**.
+This diagram is a conceptual model. A real system may also involve queues, caches, multiple data stores, and asynchronous tasks. The key point is that **the application must define where responsibility for writing data lies, when an operation is considered successful, and what to do when the write outcome is uncertain**.
 
-Một trình tự thường gặp:
+A common sequence:
 
-1. Nhận và kiểm tra cấu trúc dữ liệu đầu vào (ví dụ số lượng đặt phải lớn hơn 0).
-2. Kiểm tra điều kiện nghiệp vụ (ví dụ sản phẩm có thể bán).
-3. Mở giao dịch hoặc sử dụng ngữ cảnh giao dịch đã được cấu hình.
-4. Ghi các thay đổi liên quan, đồng thời kiểm tra ràng buộc và số hàng được tác động.
-5. Xác nhận giao dịch (*commit*) khi mọi thao tác hợp lệ, hoặc hủy (*rollback*) khi có lỗi.
-6. Trả kết quả cho phía gọi; trường hợp mất kết nối ở thời điểm nhạy cảm phải có cách xác định lại trạng thái thực tế.
+1. Receive and validate the input data structure (for example, order quantity must be greater than 0).
+2. Check business preconditions (for example, whether the product is sellable).
+3. Open a transaction or join an already configured transaction context.
+4. Write the related changes while verifying constraints and affected row counts.
+5. Confirm the transaction (*commit*) when all operations are valid, or cancel it (*rollback*) on error.
+6. Return the result to the caller; if the connection drops at a sensitive moment, there must be a way to determine the actual state.
 
-**Lưu ý:** “Nhận request thành công” và “ghi dữ liệu thành công” không phải cùng một sự kiện. Việc trả mã thành công quá sớm có thể làm người dùng tin rằng thông tin đã được lưu, trong khi thao tác ghi vẫn đang chờ xử lý.
+**Note:** “Request received successfully” and “data written successfully” are not the same event. Returning a success code too early can make users believe information was saved while the write operation is still pending.
 
-## 5. Năm thành phần nền tảng của một thiết kế persistence
+## 5. Five Foundational Components of a Persistence Design
 
-### 5.1. Mô hình dữ liệu: cần giữ lại những sự thật nào?
+### 5.1. Data Model: Which Facts Need to Be Retained?
 
-Trước khi chọn sản phẩm cơ sở dữ liệu, cần xác định:
+Before choosing a database product, identify:
 
-- **Thực thể:** khách hàng, sản phẩm, đơn hàng, khoản thanh toán…
-- **Thuộc tính:** mã định danh, thời gian tạo, số lượng, trạng thái…
-- **Quan hệ:** một đơn hàng gồm nhiều dòng hàng; một khách hàng có thể có nhiều đơn.
-- **Bất biến nghiệp vụ:** số lượng tồn kho không âm, mã đơn không trùng, mỗi dòng hàng có số lượng dương.
-- **Vòng đời:** dữ liệu được tạo, chỉnh sửa, chốt, lưu trữ và xóa khi nào.
+- **Entities:** customers, products, orders, payments, etc.
+- **Attributes:** identifiers, creation timestamps, quantities, statuses, etc.
+- **Relationships:** an order consists of multiple line items; a customer can have multiple orders.
+- **Business invariants:** inventory quantity is non-negative, order IDs are unique, each line item has a positive quantity.
+- **Lifecycle:** when data is created, modified, finalized, archived, and deleted.
 
-Mô hình tốt làm rõ điều gì được lưu như **sự thật gốc** và điều gì có thể tính lại. Chẳng hạn, tổng tiền đơn hàng có thể tính từ các dòng hàng, nhưng cần cân nhắc lưu giá bán tại thời điểm đặt để không bị ảnh hưởng khi giá niêm yết thay đổi.
+A good model clarifies what is stored as a **source fact** and what can be derived. For instance, an order total can be calculated from its line items, but you should consider storing the unit price at the time of ordering so historical totals are not affected when list prices change.
 
-### 5.2. Lược đồ và ràng buộc: dữ liệu hợp lệ trông như thế nào?
+### 5.2. Schema and Constraints: What Does Valid Data Look Like?
 
-Với cơ sở dữ liệu quan hệ, lược đồ (schema) định nghĩa bảng, cột, kiểu, khóa và ràng buộc. Ví dụ dưới đây dùng cú pháp PostgreSQL để minh họa mô hình đơn hàng đơn giản:
+For relational databases, a schema defines tables, columns, types, keys, and constraints. The example below uses PostgreSQL syntax to illustrate a simple order model:
 
 ~~~sql
 CREATE TABLE products (
@@ -154,15 +154,15 @@ CREATE TABLE order_items (
 );
 ~~~
 
-Ở đây, **primary key** ngăn trùng định danh, **foreign key** ngăn dòng hàng tham chiếu tới đơn hoặc sản phẩm không tồn tại, và **CHECK** chặn một số giá trị không hợp lệ ngay tại tầng dữ liệu. Nếu đã có bảng khách hàng, có thể bổ sung khóa ngoại từ **customer_id** đến bảng đó.
+Here, the **primary key** prevents duplicate identifiers, **foreign keys** prevent line items from referencing non-existent orders or products, and **CHECK** blocks invalid values right at the data layer. If a customers table already exists, a foreign key from **customer_id** to that table can be added.
 
-Trường **unit_price_minor** dùng đơn vị tiền nhỏ nhất (chẳng hạn cent với loại tiền có phần lẻ) để tránh lỗi làm tròn của số thực nhị phân khi biểu diễn tiền. Đơn vị tiền và loại tiền vẫn cần được định nghĩa rõ theo nghiệp vụ; không phải mọi loại tiền đều có hai chữ số thập phân.
+The **unit_price_minor** field uses the smallest currency unit (such as cents for currencies with fractional units) to avoid binary floating-point rounding errors when representing money. The monetary unit and currency still need to be clearly defined by the business; not every currency has two decimal places.
 
-**Ràng buộc trong database là lớp bảo vệ bổ sung**, không thay thế việc kiểm tra đầu vào và quy tắc nghiệp vụ trong Java. Nó đặc biệt hữu ích khi nhiều ứng dụng hoặc nhiều tiến trình cùng ghi vào một nguồn dữ liệu.
+**Constraints in the database are an additional layer of protection**, not a replacement for input validation and business rules in Java. They are especially valuable when multiple applications or processes write to the same data source.
 
-### 5.3. Truy vấn và chỉ mục: tìm dữ liệu bằng cách nào?
+### 5.3. Queries and Indexes: How Do We Find Data?
 
-Ví dụ yêu cầu lấy 20 đơn gần nhất của một khách hàng:
+For example, a requirement to fetch a customer's 20 most recent orders:
 
 ~~~sql
 SELECT order_id, status, created_at
@@ -172,27 +172,27 @@ ORDER BY created_at DESC, order_id DESC
 LIMIT 20;
 ~~~
 
-Khi lượng đơn tăng, chỉ mục phù hợp có thể giúp truy vấn tránh phải duyệt toàn bộ bảng:
+As order volume grows, an appropriate index can help the query avoid scanning the entire table:
 
 ~~~sql
 CREATE INDEX idx_orders_customer_created
     ON orders (customer_id, created_at DESC, order_id DESC);
 ~~~
 
-Chỉ mục giúp tăng tốc một số cách đọc, nhưng cũng chiếm dung lượng và làm phát sinh công việc khi chèn, sửa, xóa. Vì vậy, nên thiết kế dựa trên **mẫu truy vấn thực tế**, sau đó kiểm chứng bằng kế hoạch thực thi truy vấn và số liệu đo. Nếu phân trang qua nhiều lần gọi, cần quy định thứ tự ổn định để hạn chế bỏ sót hoặc lặp bản ghi.
+Indexes speed up certain read patterns, but they also consume storage and add work during inserts, updates, and deletes. Therefore, design indexes based on **actual query patterns**, then verify with query execution plans and measurements. If paginating across multiple calls, define a deterministic ordering to avoid skipping or duplicating records.
 
-### 5.4. Giao dịch: nhiều thay đổi được xem như một đơn vị
+### 5.4. Transactions: Treating Multiple Changes as One Unit
 
-Một giao dịch gom các thao tác có liên quan thành đơn vị xử lý. Trong hệ quản trị giao dịch quan hệ, bộ thuộc tính **ACID** thường được dùng để diễn giải:
+A transaction groups related operations into a single unit of work. In relational transactional systems, the **ACID** properties are commonly used to explain them:
 
-| Thuộc tính | Ý nghĩa | Ví dụ |
+| Property | Meaning | Example |
 | --- | --- | --- |
-| **Atomicity (nguyên tử)** | Các thay đổi trong giao dịch được xác nhận cùng nhau hoặc bị hủy theo cơ chế rollback | Không tạo đơn hàng nếu thao tác giảm kho thất bại |
-| **Consistency (nhất quán)** | Giao dịch hợp lệ đưa dữ liệu từ trạng thái thỏa ràng buộc sang trạng thái thỏa ràng buộc | Số lượng tồn kho không được âm |
-| **Isolation (cô lập)** | Các giao dịch đồng thời được quan sát theo mức cô lập đã chọn | Hai người không được cùng mua sản phẩm cuối do lỗi cập nhật |
-| **Durability (bền vững)** | Một khi giao dịch đã được xác nhận thành công, hệ thống phải giữ được kết quả theo cam kết độ bền của nó | Đơn đã commit vẫn truy xuất được sau khi dịch vụ ứng dụng khởi động lại |
+| **Atomicity** | Changes in the transaction are committed together or rolled back together | Do not create an order if decrementing stock fails |
+| **Consistency** | A valid transaction moves data from one constraint-satisfying state to another | Inventory quantity cannot become negative |
+| **Isolation** | Concurrent transactions observe each other according to the chosen isolation level | Two people cannot both buy the last item due to an update anomaly |
+| **Durability** | Once a transaction is committed successfully, the system preserves the outcome according to its durability guarantees | A committed order remains retrievable after the application service restarts |
 
-Ví dụ logic đặt một mặt hàng, với các tham số do ứng dụng truyền vào:
+Example logic for ordering a single item, with parameters supplied by the application:
 
 ~~~sql
 BEGIN;
@@ -202,8 +202,8 @@ SET stock_qty = stock_qty - :quantity
 WHERE product_id = :productId
   AND stock_qty >= :quantity;
 
--- Ứng dụng phải kiểm tra số hàng cập nhật bằng 1.
--- Nếu bằng 0, ROLLBACK và báo hết hàng hoặc sản phẩm không tồn tại.
+-- The application must verify that the updated row count equals 1.
+-- If it equals 0, ROLLBACK and report out-of-stock or missing product.
 
 INSERT INTO orders (order_id, customer_id, status)
 VALUES (:orderId, :customerId, 'NEW');
@@ -214,50 +214,50 @@ VALUES (:orderId, :productId, :quantity, :unitPriceMinor);
 COMMIT;
 ~~~
 
-Đây là **mã SQL minh họa luồng giao dịch**: các biến có dấu hai chấm đại diện cho tham số, không phải cú pháp có thể chạy nguyên vẹn trong mọi công cụ SQL. Nếu cập nhật tồn kho không tác động đúng một hàng hoặc bất kỳ lệnh nào lỗi, lớp truy cập dữ liệu phải rollback, không tiếp tục commit. Câu **UPDATE có điều kiện** giúp ngăn việc trừ tồn kho xuống âm ngay cả khi có nhiều giao dịch cùng cạnh tranh.
+This is **illustrative SQL for the transaction flow**: colon-prefixed variables represent parameters, not syntax runnable verbatim in every SQL tool. If the inventory update does not affect exactly one row or any statement errors, the data access layer must roll back rather than proceed to commit. The **conditional UPDATE** prevents inventory from going negative even when multiple transactions compete concurrently.
 
-Giao dịch cơ sở dữ liệu **không tự bao trùm** những tác động bên ngoài như gọi cổng thanh toán, gửi email hoặc ghi vào hệ thống khác. Khi cần kết hợp những thành phần đó, ứng dụng phải thiết kế thêm cơ chế như idempotency, thông điệp đáng tin cậy, transactional outbox hoặc quy trình bù trừ.
+A database transaction **does not automatically span** external side effects such as calling a payment gateway, sending an email, or writing to another system. When combining those components, the application must design additional mechanisms such as idempotency, reliable messaging, transactional outbox, or compensation workflows.
 
-### 5.5. Kiểm soát đồng thời: điều gì xảy ra khi nhiều người cùng sửa?
+### 5.5. Concurrency Control: What Happens When Multiple Actors Edit Together?
 
-Giả sử sản phẩm có tồn kho bằng 1. Hai request cùng đọc giá trị này, rồi mỗi request đều tính **1 - 1 = 0** và ghi kết quả. Nếu luồng xử lý chỉ dựa vào “đọc rồi ghi”, cả hai có thể cùng nhận thông báo thành công.
+Suppose a product has stock equal to 1. Two requests both read this value, and each computes **1 - 1 = 0** and writes the result. If the flow relies only on “read then write”, both may receive a success response.
 
-Một số cách xử lý:
+Several ways to handle this:
 
-- **Cập nhật có điều kiện và kiểm tra số hàng cập nhật:** như ví dụ trừ tồn kho ở trên; phù hợp với nhiều thao tác tăng/giảm đơn giản.
-- **Khóa bi quan (pessimistic locking):** khóa bản ghi trong khi quyết định cập nhật; cần quản lý thời gian giữ khóa và nguy cơ deadlock.
-- **Khóa lạc quan (optimistic locking):** lưu cột phiên bản và chỉ cập nhật nếu phiên bản chưa đổi; khi xung đột thì báo lỗi hoặc thử lại có kiểm soát.
-- **Mức cô lập giao dịch:** chọn dựa trên các bất thường cần tránh (dirty read, non-repeatable read, phantom, lost update, write skew…), cùng đặc tính cụ thể của hệ quản trị.
+- **Conditional update and row-count check:** as in the stock-decrement example above; well suited for many simple increment/decrement operations.
+- **Pessimistic locking:** lock the record while deciding on the update; requires managing lock hold duration and deadlock risk.
+- **Optimistic locking:** store a version column and update only if the version has not changed; on conflict, report an error or perform a controlled retry.
+- **Transaction isolation levels:** choose based on the anomalies to avoid (dirty read, non-repeatable read, phantom, lost update, write skew, etc.) alongside the specific DBMS's characteristics.
 
-Không nên xem việc “đã bật transaction” là bằng chứng đủ để mọi tình huống cạnh tranh đều an toàn. Một giao dịch vẫn có thể đọc dữ liệu cũ hoặc gặp xung đột tùy mức cô lập và kiểu truy vấn.
+Do not treat “transactions are enabled” as sufficient proof that every concurrency scenario is safe. A transaction can still read stale data or encounter conflicts depending on the isolation level and query pattern.
 
-## 6. Chọn nơi lưu trữ: bắt đầu từ nhu cầu, không bắt đầu từ công nghệ
+## 6. Choosing a Storage Location: Start from Needs, Not Technology
 
-Persistence có nhiều cách hiện thực; không có một loại lưu trữ tối ưu cho tất cả dữ liệu.
+Persistence has many implementations; no single storage type is optimal for all data.
 
-| Cơ chế | Điểm mạnh tiêu biểu | Phù hợp khi | Điều cần cân nhắc |
+| Mechanism | Typical strengths | Good fit when | Considerations |
 | --- | --- | --- | --- |
-| **Tệp cục bộ** (CSV, JSON, nhị phân…) | Đơn giản, dễ mang theo, dễ kiểm tra với dữ liệu nhỏ | Cấu hình, công cụ cá nhân, xuất dữ liệu, ứng dụng một tiến trình | Ghi đồng thời, khóa tệp, ghi nguyên tử, đồng bộ xuống thiết bị và sao lưu |
-| **CSDL quan hệ** (PostgreSQL, MySQL…) | Lược đồ, truy vấn linh hoạt, ràng buộc và giao dịch | Đơn hàng, tài khoản, tài chính, quan hệ dữ liệu rõ ràng | Thiết kế schema, migration, chỉ mục, chi phí vận hành |
-| **Document database** | Lưu và truy vấn tài liệu có cấu trúc lồng nhau | Dữ liệu tài liệu, mô hình đọc theo aggregate | Ràng buộc và giao dịch phụ thuộc sản phẩm; quản lý trùng lặp |
-| **Key–value store có lưu bền** | Tra cứu nhanh theo khóa | Session cần lưu giữ, cấu hình phân tán, tra cứu theo ID | Mức độ bền, khả năng truy vấn và cách cấu hình tùy sản phẩm |
-| **Object storage** | Lưu đối tượng lớn với độ bền theo dịch vụ | Ảnh, video, tài liệu, bản xuất hoặc bản sao lưu | Không thay thế truy vấn quan hệ và giao dịch nhiều bản ghi |
-| **Append-only/event log** | Giữ lịch sử sự kiện, thuận lợi cho phát lại hoặc tích hợp | Audit, xử lý sự kiện, kiến trúc event-driven | Thiết kế idempotency, thứ tự sự kiện, xây dựng trạng thái hiện tại |
+| **Local files** (CSV, JSON, binary, etc.) | Simple, portable, easy to inspect for small datasets | Configuration, personal tools, data exports, single-process apps | Concurrent writes, file locking, atomic writes, device sync, and backups |
+| **Relational DB** (PostgreSQL, MySQL, etc.) | Schemas, flexible querying, constraints, and transactions | Orders, accounts, finance, clear data relationships | Schema design, migrations, indexes, operational overhead |
+| **Document database** | Store and query nested structured documents | Document-oriented data, aggregate read models | Constraints and transactions depend on product; managing duplication |
+| **Persistent key–value store** | Fast lookup by key | Persisted sessions, distributed config, ID-based lookups | Durability level, query capabilities, and configuration vary by product |
+| **Object storage** | Store large objects with service-level durability | Images, videos, documents, exports, or backups | Does not replace relational queries and multi-record transactions |
+| **Append-only/event log** | Preserves event history, convenient for replay or integration | Auditing, event processing, event-driven architectures | Idempotency design, event ordering, building current state |
 
-Ngay cả **tệp** cũng có thể là persistence nếu được ghi đúng cách và tồn tại sau khi tiến trình dừng. Ngược lại, sử dụng một hệ quản trị cơ sở dữ liệu không bảo đảm an toàn nếu ứng dụng ghi sai giao dịch, quyền truy cập quá rộng hoặc không có chiến lược khôi phục.
+Even **files** can provide persistence if written properly and retained after the process exits. Conversely, using a DBMS does not guarantee safety if the application mismanages transactions, grants overly broad permissions, or lacks a recovery strategy.
 
-Nên bắt đầu bằng các câu hỏi:
+Start with these questions:
 
-1. Dữ liệu nào cần truy vấn? Truy vấn theo khóa hay lọc, sắp xếp, kết hợp nhiều bảng?
-2. Một thay đổi phải tác động lên bao nhiêu đối tượng cùng lúc?
-3. Mức độ nhất quán, độ trễ, thông lượng và khả năng hoạt động khi mất mạng cần đến đâu?
-4. Dự kiến có bao nhiêu dữ liệu, người ghi đồng thời và nhu cầu phân vùng hoặc mở rộng?
-5. Hệ thống được phép mất tối đa bao nhiêu dữ liệu và gián đoạn bao lâu?
-6. Ai có quyền đọc, sửa, xóa dữ liệu và dữ liệu phải được lưu giữ trong thời gian nào?
+1. What data needs to be queried? Key-based lookups, or filtering, sorting, and joining across tables?
+2. How many objects must a single change affect atomically?
+3. What levels of consistency, latency, throughput, and offline/partition tolerance are required?
+4. How much data, how many concurrent writers, and what partitioning or scaling needs are expected?
+5. How much data loss and downtime can the system tolerate at maximum?
+6. Who is allowed to read, modify, or delete the data, and how long must it be retained?
 
-## 7. Ranh giới persistence trong ứng dụng Java
+## 7. Persistence Boundaries in a Java Application
 
-Một thiết kế dễ kiểm thử thường để **logic nghiệp vụ** gọi một hợp đồng truy cập dữ liệu, trong khi lớp hạ tầng quyết định dùng JDBC, JPA hay công nghệ lưu trữ cụ thể. Ví dụ:
+A testable design typically lets **business logic** invoke a data access contract, while the infrastructure layer decides whether to use JDBC, JPA, or a specific storage technology. For example:
 
 ~~~java
 import java.sql.SQLException;
@@ -270,10 +270,10 @@ record CreateOrder(
         int quantity) {}
 
 interface OrderRepository {
-    // Lưu đơn và thay đổi tồn kho trong cùng ranh giới giao dịch.
+    // Save the order and update inventory within the same transaction boundary.
     void createAtomically(CreateOrder command) throws SQLException;
 
-    // Dùng để kiểm tra lại kết quả khi phản hồi ghi bị gián đoạn.
+    // Used to re-check the outcome when a write response is interrupted.
     boolean exists(UUID orderId) throws SQLException;
 }
 
@@ -289,7 +289,7 @@ final class CheckoutService {
                 || command.customerId() <= 0
                 || command.productId() <= 0
                 || command.quantity() <= 0) {
-            throw new IllegalArgumentException("Thông tin đặt hàng không hợp lệ");
+            throw new IllegalArgumentException("Invalid order information");
         }
 
         orders.createAtomically(command);
@@ -297,127 +297,127 @@ final class CheckoutService {
 }
 ~~~
 
-Đây là ví dụ về **ranh giới trách nhiệm**, chưa phải một chương trình thương mại điện tử hoàn chỉnh. Triển khai của **OrderRepository** có thể dùng **DataSource** và JDBC với **Connection**, **PreparedStatement**, **commit/rollback**, hoặc dùng một framework quản lý giao dịch. Điều quan trọng là nơi quyết định **giao dịch bắt đầu/kết thúc** phải bao trùm đầy đủ các ghi cần tính nguyên tử.
+This is an example of **responsibility boundaries**, not a complete e-commerce program. An **OrderRepository** implementation might use **DataSource** and JDBC with **Connection**, **PreparedStatement**, and **commit/rollback**, or use a framework transaction manager. What matters is that wherever **transaction start/end** is decided, it fully encompasses all writes that require atomicity.
 
-Một số quy tắc thiết kế hữu ích:
+Useful design rules:
 
-- Để nghiệp vụ làm việc với khái niệm đơn hàng và thao tác “tạo đơn”, hạn chế đưa SQL hoặc chi tiết kết nối vào controller.
-- Dùng truy vấn tham số hóa (**PreparedStatement** trong JDBC), không ghép chuỗi trực tiếp từ đầu vào của người dùng thành câu SQL.
-- Quản lý vòng đời kết nối bằng **try-with-resources** hoặc cơ chế tương đương; dùng connection pool khi phục vụ nhiều request.
-- Phân biệt **lỗi nghiệp vụ** (hết hàng, dữ liệu không hợp lệ) với **lỗi hạ tầng** (hết kết nối, timeout, database tạm ngừng).
-- Xác định rõ ai chịu trách nhiệm thử lại, giới hạn số lần và cách tránh tạo dữ liệu trùng.
-- Không giấu lỗi ghi bằng cách trả về thành công giả; các thao tác bị gián đoạn cần kết quả có thể kiểm tra.
+- Keep business code working with order concepts and “place order” operations, avoiding SQL or connection details in controllers.
+- Use parameterized queries (**PreparedStatement** in JDBC); never concatenate raw user input directly into SQL strings.
+- Manage connection lifecycles with **try-with-resources** or an equivalent mechanism; use a connection pool when serving multiple requests.
+- Distinguish **business errors** (out of stock, invalid input) from **infrastructure errors** (pool exhaustion, timeout, database temporarily unavailable).
+- Clearly define who is responsible for retries, retry limits, and how to prevent duplicate records.
+- Never mask write failures by returning fake success; interrupted operations need verifiable outcomes.
 
-### Nếu kết nối đứt đúng lúc commit thì sao?
+### What If the Connection Drops Right at Commit?
 
-Một trường hợp khó là ứng dụng gửi lệnh commit nhưng mất kết nối trước khi nhận câu trả lời. Lúc đó có thể xảy ra hai khả năng: giao dịch đã được database commit, hoặc chưa được commit. Chỉ từ lỗi mạng, chương trình **không thể luôn kết luận** trường hợp nào đã xảy ra.
+A tricky case is when the application sends the commit command but loses the connection before receiving the response. Two possibilities exist: the database committed the transaction, or it did not. From the network error alone, the program **cannot always conclude** which happened.
 
-Nếu cứ tạo đơn mới mỗi lần retry, khách hàng có thể có hai đơn. Một thiết kế an toàn hơn là giữ **orderId** hoặc **idempotency key** ổn định cho cùng một yêu cầu nghiệp vụ, lưu nó với ràng buộc duy nhất rồi tra cứu trạng thái trước khi quyết định thử lại. Ràng buộc duy nhất là cơ sở ngăn ghi trùng; ứng dụng vẫn phải định nghĩa cách phản hồi khi phát hiện yêu cầu đã tồn tại.
+If you blindly create a new order on every retry, the customer may end up with two orders. A safer design is to keep a stable **orderId** or **idempotency key** for the same business request, store it with a unique constraint, and query its status before deciding to retry. A unique constraint prevents duplicate writes; the application must still define how to respond when it detects the request already exists.
 
-## 8. Các sự cố cần dự liệu ngay từ đầu
+## 8. Failures to Anticipate from the Start
 
-| Tình huống | Rủi ro | Biện pháp thiết kế thường dùng |
+| Scenario | Risk | Common design countermeasures |
 | --- | --- | --- |
-| Ứng dụng restart sau khi ghi | Dữ liệu chỉ có trong RAM bị mất | Lưu tại kho bền vững; xác định rõ điểm hoàn tất ghi |
-| Một câu lệnh lỗi sau các câu lệnh khác | Đơn đã tạo nhưng kho chưa cập nhật hoặc ngược lại | Giao dịch và rollback đầy đủ |
-| Hai request sửa cùng một bản ghi | Ghi đè, bán quá số lượng, cập nhật bị mất | Ràng buộc, câu lệnh cập nhật có điều kiện, khóa/phiên bản, mức cô lập phù hợp |
-| Timeout khi ghi | Không rõ giao dịch đã commit hay chưa | Mã yêu cầu duy nhất, truy vấn trạng thái, retry có idempotency |
-| Database tạm dừng hoặc kết nối hết hạn | Request thất bại, tài nguyên bị giữ lâu | Timeout rõ ràng, pool được cấu hình, retry giới hạn cho lỗi có thể phục hồi |
-| Đĩa đầy hoặc thiết bị hỏng | Ghi thất bại, có thể mất dữ liệu | Cảnh báo dung lượng, giám sát, dự phòng, backup và diễn tập restore |
-| Thao tác xóa hoặc migration nhầm | Mất hoặc sai dữ liệu trên diện rộng | Sao lưu, kiểm soát quyền, migration có kế hoạch và phục hồi được |
-| Rò rỉ thông tin nhạy cảm | Lộ dữ liệu khách hàng | Giới hạn quyền, mã hóa phù hợp, quản lý bí mật, che dữ liệu trong log |
+| App restarts after a write | Data held only in RAM is lost | Store in durable storage; clearly define write completion points |
+| One statement fails after earlier ones | Order created without stock update, or vice versa | Transactions and full rollback |
+| Two requests edit the same record | Overwrites, overselling, lost updates | Constraints, conditional updates, locks/versions, appropriate isolation level |
+| Write timeout | Unknown whether transaction committed | Unique request key, status lookup, idempotent retry |
+| Database pause or connection expiration | Request failures, resources held too long | Explicit timeouts, properly configured pool, bounded retries for recoverable errors |
+| Disk full or hardware failure | Write failures, potential data loss | Capacity alerts, monitoring, redundancy, backups, and restore drills |
+| Accidental delete or bad migration | Widespread data loss or corruption | Backups, access control, planned and recoverable migrations |
+| Sensitive data exposure | Customer data leaked | Least-privilege access, appropriate encryption, secret management, log masking |
 
-**Retry không phải lúc nào cũng an toàn.** Với thao tác đọc thường có thể thử lại dễ dàng hơn; với thao tác tạo đơn, trừ tiền hay gửi thông báo, thử lại không kiểm soát có thể nhân đôi tác động. Ngoài ra, retry dồn dập khi database đang quá tải có thể làm sự cố nghiêm trọng hơn. Cần dùng thời gian chờ hợp lý, số lần thử giới hạn và khoảng nghỉ có điều chỉnh.
+**Retries are not always safe.** Reads can generally be retried more easily; for operations like creating orders, charging money, or sending notifications, uncontrolled retries can duplicate side effects. Moreover, aggressive retries when the database is overloaded can worsen the outage. Use sensible timeouts, bounded retry counts, and backoff intervals.
 
-## 9. Dữ liệu tồn tại lâu hơn mã nguồn: schema, bảo mật và sao lưu
+## 9. Data Outlives Source Code: Schema, Security, and Backups
 
-### 9.1. Tiến hóa schema
+### 9.1. Schema Evolution
 
-Giả sử phiên bản mới bổ sung trường **delivery_note** cho đơn hàng. Một cách triển khai tương thích với bản cũ có thể gồm:
+Suppose a new version adds a **delivery_note** field to orders. A backward-compatible rollout can include:
 
-1. Thêm cột cho phép **NULL** hoặc có giá trị mặc định phù hợp.
-2. Triển khai ứng dụng đọc được dữ liệu cũ và mới, đồng thời bắt đầu ghi trường mới.
-3. Chuyển đổi dữ liệu cũ theo lô nếu nghiệp vụ cần.
-4. Sau khi xác nhận dữ liệu và ứng dụng đều tương thích, mới siết ràng buộc hoặc loại bỏ cột cũ.
+1. Add a column allowing **NULL** or with an appropriate default value.
+2. Deploy application code that reads both old and new data while writing the new field.
+3. Backfill old data in batches if required by the business.
+4. Once both data and applications are verified compatible, tighten constraints or remove obsolete columns.
 
-Quy trình này thường gọi là **expand–migrate–contract**. Mục tiêu là tránh tình huống phiên bản ứng dụng đang chạy đọc không được schema vừa cập nhật. Migration cần được quản lý phiên bản, chạy có kiểm soát và có kế hoạch khôi phục khi thất bại.
+This workflow is often called **expand–migrate–contract**. The goal is to avoid situations where a running application version cannot read a newly updated schema. Migrations should be versioned, executed in a controlled manner, and backed by a recovery plan on failure.
 
-### 9.2. Bảo mật và quyền truy cập
+### 9.2. Security and Access Control
 
-Dữ liệu lưu bền vững thường gắn với thông tin khách hàng, giao dịch và lịch sử hoạt động. Cần xác định người và dịch vụ nào được phép đọc hoặc ghi từng nhóm dữ liệu. Một số thực hành cơ bản là:
+Persisted data often involves customer information, transactions, and activity history. You must define which users and services may read or write each data group. Baseline practices include:
 
-- Cấp **quyền tối thiểu** cho tài khoản ứng dụng và tách quyền vận hành/migration khi có thể.
-- Bảo vệ kết nối bằng TLS khi phù hợp; mã hóa dữ liệu lưu trữ và bản sao lưu theo mức nhạy cảm.
-- Lưu thông tin xác thực trong hệ thống quản lý bí mật, không ghi mật khẩu vào source code.
-- Kiểm tra dữ liệu đầu vào, sử dụng truy vấn tham số hóa và không ghi thông tin nhạy cảm nguyên văn vào log.
-- Có chính sách lưu giữ, xóa và kiểm toán phù hợp với yêu cầu nghiệp vụ và pháp lý.
+- Grant **least privilege** to application accounts and separate operational/migration privileges where possible.
+- Protect connections with TLS when appropriate; encrypt data at rest and backups according to sensitivity.
+- Store credentials in a secret management system; never hardcode passwords in source code.
+- Validate inputs, use parameterized queries, and never log sensitive values in plaintext.
+- Maintain retention, deletion, and auditing policies aligned with business and legal requirements.
 
-### 9.3. Sao lưu, khôi phục và khả năng phục vụ
+### 9.3. Backups, Recovery, and Serviceability
 
-**Backup** chỉ thật sự hữu ích khi có thể **restore**. Hai chỉ số giúp thảo luận yêu cầu phục hồi:
+**Backups** are only truly useful when they can be **restored**. Two metrics help frame recovery requirements:
 
-- **RPO (Recovery Point Objective):** mức mất dữ liệu tối đa có thể chấp nhận, thường đo bằng khoảng thời gian. Ví dụ RPO 15 phút nghĩa là kế hoạch phục hồi phải nhắm đến mất không quá khoảng 15 phút dữ liệu.
-- **RTO (Recovery Time Objective):** thời gian mục tiêu để khôi phục dịch vụ sau sự cố. Ví dụ RTO 1 giờ nghĩa là mục tiêu đưa dịch vụ vận hành lại trong vòng 1 giờ.
+- **RPO (Recovery Point Objective):** the maximum acceptable data loss, typically measured as a time interval. For example, a 15-minute RPO means the recovery plan must target losing no more than about 15 minutes of data.
+- **RTO (Recovery Time Objective):** the target time to restore service after an incident. For example, a 1-hour RTO means aiming to bring the service back online within 1 hour.
 
-Để đạt những mục tiêu này có thể cần kết hợp backup định kỳ, lưu nhật ký thay đổi, replication, hạ tầng dự phòng, giám sát và diễn tập phục hồi. Replication hỗ trợ khi nút hỏng, nhưng không thay thế bản sao lưu độc lập nếu dữ liệu bị xóa nhầm hoặc bị sửa sai rồi đồng bộ sang các nút khác.
+Meeting these targets may require combining periodic backups, change logs, replication, standby infrastructure, monitoring, and recovery drills. Replication helps when a node fails, but it does not replace independent backups if data is accidentally deleted or corrupted and synced to other nodes.
 
-## 10. Hiệu năng: lưu đúng rồi mới tối ưu cách lưu
+## 10. Performance: Store Correctly First, Then Optimize Storage Access
 
-Khi tăng quy mô, lớp persistence thường trở thành điểm nghẽn do truy vấn, kết nối hoặc cạnh tranh ghi. Những hướng quan sát và cải thiện gồm:
+At scale, the persistence layer often becomes a bottleneck due to queries, connections, or write contention. Areas to observe and improve include:
 
-| Dấu hiệu | Điều nên kiểm tra |
+| Symptom | What to inspect |
 | --- | --- |
-| Trang danh sách đơn hàng tải chậm | Điều kiện lọc, sắp xếp, kế hoạch truy vấn, chỉ mục, phân trang |
-| Một màn hình gây ra rất nhiều query nhỏ | Hiện tượng **N+1 query**; cân nhắc batch, join hoặc thay đổi cách lấy dữ liệu |
-| Hết kết nối vào giờ cao điểm | Kích thước pool, thời gian giữ connection, giao dịch quá dài, giới hạn database |
-| Ghi chậm khi có nhiều người mua | Tranh chấp trên bản ghi nóng, khóa, deadlock, chiến lược cập nhật |
-| Dữ liệu tăng nhanh | Lưu giữ, phân vùng, lưu trữ lịch sử, kích thước chỉ mục và backup |
+| Order list page loads slowly | Filter conditions, sorting, query plan, indexes, pagination |
+| One screen triggers many small queries | **N+1 query** issue; consider batching, joins, or changing the fetch strategy |
+| Connection exhaustion at peak hours | Pool size, connection hold duration, overly long transactions, database limits |
+| Slow writes under high buyer concurrency | Contention on hot records, locks, deadlocks, update strategy |
+| Rapid data growth | Retention, partitioning, historical archiving, index size, and backup size |
 
-Một chỉ mục hoặc bộ nhớ đệm có thể giúp một đường truy vấn, nhưng cũng có chi phí. Cần đo **độ trễ theo percentile**, thông lượng, tỉ lệ lỗi, thời gian chờ kết nối và các truy vấn chậm thay vì tối ưu chỉ vì dự đoán. Cache có thể làm dữ liệu trả về cũ hơn nguồn chính; phải thống nhất yêu cầu nhất quán trước khi thêm cache.
+An index or cache can help one query path, but it also carries costs. Measure **percentile latency**, throughput, error rates, connection wait times, and slow queries instead of optimizing on guesswork. Caches can return data staler than the primary source; consistency requirements must be agreed upon before adding caching.
 
-## 11. Nhìn toàn bộ vòng đời một bản ghi
+## 11. Seeing the Full Lifecycle of a Record
 
-Lấy ví dụ một đơn hàng:
+Take an order as an example:
 
 ~~~mermaid
 flowchart LR
-    A["Tạo đơn"] --> B["Ghi theo giao dịch"]
-    B --> C["Đọc và cập nhật trạng thái"]
-    C --> D["Hoàn tất / hủy"]
-    D --> E["Lưu giữ lịch sử"]
-    E --> F["Lưu trữ hoặc xóa theo chính sách"]
-    B -. "Sao lưu và phục hồi" .-> G["Bản sao phục hồi"]
-    C -. "Sao lưu và phục hồi" .-> G
-    E -. "Sao lưu và phục hồi" .-> G
+    A["Create order"] --> B["Write in transaction"]
+    B --> C["Read and update status"]
+    C --> D["Complete / cancel"]
+    D --> E["Retain history"]
+    E --> F["Archive or delete per policy"]
+    B -. "Backup and recovery" .-> G["Recovery copy"]
+    C -. "Backup and recovery" .-> G
+    E -. "Backup and recovery" .-> G
 ~~~
 
-Ở mỗi giai đoạn, hãy hỏi:
+At each stage, ask:
 
-- **Ghi:** thao tác nào phải nguyên tử, ai được phép ghi, khi nào trả thành công?
-- **Đọc:** cần xem dữ liệu mới nhất hay chấp nhận đọc chậm hơn một chút; có cần phân trang không?
-- **Cập nhật:** làm gì khi hai người thay đổi cùng một bản ghi?
-- **Lưu giữ:** dữ liệu cần tồn tại bao lâu, có cần phục vụ kiểm toán hay báo cáo?
-- **Phục hồi:** sẽ xảy ra điều gì khi dịch vụ, kết nối hoặc thiết bị gặp sự cố?
-- **Thay đổi phiên bản:** liệu ứng dụng mới và cũ có đọc được cùng dữ liệu trong giai đoạn triển khai?
+- **Writes:** which operations must be atomic, who is allowed to write, and when is success returned?
+- **Reads:** is the latest data required or is slightly stale data acceptable; is pagination needed?
+- **Updates:** what happens when two actors modify the same record?
+- **Retention:** how long must data live, and is it needed for auditing or reporting?
+- **Recovery:** what happens if a service, connection, or device fails?
+- **Version changes:** can both new and old application versions read the same data during deployment?
 
-Những câu hỏi này phản ánh phạm vi thực tế của persistence: từ **mô hình, schema, truy vấn, chỉ mục** tới **giao dịch, cô lập, xử lý kết nối, tiến hóa dữ liệu, bảo mật, sao lưu và hiệu năng**.
+These questions reflect the real scope of persistence: from **modeling, schema, queries, and indexes** to **transactions, isolation, connection handling, data evolution, security, backups, and performance**.
 
-## 12. Tự đánh giá một thiết kế persistence ban đầu
+## 12. Self-Assessment of an Initial Persistence Design
 
-Trước khi xem một chức năng là sẵn sàng vận hành, có thể dùng danh sách kiểm tra ngắn sau:
+Before considering a feature production-ready, you can use this short checklist:
 
-- [ ] Đã xác định dữ liệu nào là trạng thái cần lưu bền vững và ai là nguồn sự thật của nó.
-- [ ] Đã có định danh rõ ràng, kiểu dữ liệu hợp lý và ràng buộc ngăn trạng thái sai.
-- [ ] Đã xác định các thao tác ghi cần cùng một giao dịch và quy tắc xử lý cạnh tranh.
-- [ ] Đã phân biệt lỗi nghiệp vụ, lỗi kết nối và kết quả ghi chưa xác định.
-- [ ] Đã có chiến lược idempotency hoặc kiểm tra trạng thái cho thao tác có thể bị gửi lại.
-- [ ] Đã biết những truy vấn chính, nhu cầu phân trang và cách đo hiệu năng.
-- [ ] Đã dự kiến migration khi schema thay đổi.
-- [ ] Đã xác định quyền truy cập, bảo vệ dữ liệu nhạy cảm và chính sách lưu giữ.
-- [ ] Đã xác định mục tiêu phục hồi và kiểm chứng khả năng khôi phục từ bản sao lưu.
+- [ ] Identified which data is persistent state and where its source of truth lives.
+- [ ] Defined clear identifiers, appropriate data types, and constraints preventing invalid states.
+- [ ] Identified writes that belong in the same transaction and concurrency handling rules.
+- [ ] Distinguished business errors, connection errors, and uncertain write outcomes.
+- [ ] Defined an idempotency strategy or status check for operations that may be retried.
+- [ ] Identified primary queries, pagination needs, and how performance will be measured.
+- [ ] Planned migrations for schema changes.
+- [ ] Defined access permissions, sensitive data protection, and retention policies.
+- [ ] Defined recovery targets and verified restore capability from backups.
 
-## 13. Kết luận
+## 13. Conclusion
 
-Lưu trữ bền vững là nền tảng để một ứng dụng **nhớ được những điều đã xảy ra** và tiếp tục hoạt động đúng khi người dùng quay lại, server khởi động lại hoặc nhiều thao tác diễn ra đồng thời. Chọn được nơi ghi dữ liệu chỉ là điểm khởi đầu; một thiết kế persistence tốt còn định nghĩa dữ liệu hợp lệ, cách cập nhật nhất quán, cách đọc hiệu quả và khả năng phục hồi khi có sự cố.
+Data persistence is the foundation that enables an application to **remember what happened** and keep operating correctly when users return, servers restart, or multiple operations run concurrently. Choosing where to write data is only the starting point; a solid persistence design also defines valid data, consistent update mechanics, efficient reads, and recovery capabilities when failures occur.
 
-Với ứng dụng Java, hãy bắt đầu bằng **ranh giới nghiệp vụ và hợp đồng truy cập dữ liệu**, sau đó chọn công nghệ, schema, giao dịch và cơ chế vận hành đáp ứng các yêu cầu đó. Cách tiếp cận này giúp persistence phục vụ tính đúng đắn lâu dài của hệ thống, thay vì trở thành tập hợp các lệnh đọc và ghi rời rạc.
+For Java applications, start with **business boundaries and data access contracts**, then choose the technology, schema, transactions, and operational mechanisms that satisfy those requirements. This approach ensures persistence serves long-term system correctness rather than becoming a collection of ad-hoc reads and writes.

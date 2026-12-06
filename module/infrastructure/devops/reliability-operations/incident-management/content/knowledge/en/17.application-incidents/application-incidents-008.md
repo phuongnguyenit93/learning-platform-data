@@ -1,52 +1,52 @@
-# Kiểm tra chứng thư, token hoặc thông tin xác thực hết hạn
+# Inspecting Expired Certificates, Tokens, or Credentials
 
-Một ứng dụng vẫn chạy bình thường nhưng bắt đầu nhận HTTP 401 từ API đối tác. Một nhóm pod không thể mở kết nối TLS mới sau khi chứng thư client hết hạn. Một worker chạy được nhiều giờ rồi đột ngột không đọc được secret manager vì credential lease không được gia hạn. Một số người dùng vẫn thao tác được nhờ session cũ, trong khi đăng nhập mới thất bại. Dashboard tổng thể có thể vẫn xanh nếu phần lớn request chưa tới thời điểm refresh hoặc chưa tạo kết nối mới.
+An application continues running normally, then suddenly starts receiving HTTP 401s from a partner API. A group of pods cannot open new TLS connections after a client certificate expires. A worker runs fine for hours and abruptly fails to read from the secret manager because its credential lease was not renewed. Existing users keep working on active sessions while all new logins fail. Aggregate dashboards may stay green until sessions expire or connection pools recycle.
 
-Những triệu chứng này thường bị gọi chung là “lỗi token” hoặc “lỗi certificate”, nhưng nguyên nhân có thể rất khác nhau: **hết hạn, bị thu hồi, chưa đến thời điểm có hiệu lực, sai issuer/audience, sai hostname, thiếu trust chain, lệch đồng hồ, key rotation chưa đồng bộ, quyền bị thay đổi hoặc cache giữ thông tin cũ**. Mỗi loại cần một cách xác minh và khôi phục khác nhau.
+These symptoms often get lumped together as "token errors" or "certificate errors," yet their mechanisms differ sharply: **expiration, revocation, not-yet-valid timestamps, wrong issuer/audience, hostname mismatch, missing trust chain, clock skew, unsynchronized key rotation, changed permissions, or stale cached credentials**. Each requires a distinct verification and recovery path.
 
-**Hết hạn không đồng nghĩa bị thu hồi; token hợp lệ về chữ ký không đồng nghĩa được phép gọi API; chứng thư còn hạn không đồng nghĩa được tin cậy.** Ứng cứu phải xác định danh tính nào đang được dùng, ai phát hành, thời điểm hiệu lực, phạm vi quyền, consumer nào còn giữ phiên bản cũ và dependency nào từ chối. Không chia sẻ bearer token, private key, password hay credential value vào incident bridge để “kiểm tra nhanh”.
+**Expired does not mean revoked; a valid token signature does not guarantee authorization; an unexpired certificate does not guarantee trust.** Responders must identify which identity is being presented, who issued it, its validity window, permission scope, which consumers still hold old versions, and which dependency is rejecting it. Never paste bearer tokens, private keys, passwords, or raw credentials into an incident bridge "for a quick check."
 
-Bài thuộc chương **Sự cố ứng dụng** của module **DEVOPS_INCIDENT_MANAGEMENT**. Module xây dựng năng lực quản lý sự cố từ phát hiện, phân cấp ảnh hưởng, tổ chức Incident Command, điều tra, giảm thiểu và xác nhận khôi phục; đồng thời học truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó. Bài tập trung vào **kiểm tra chứng thư, token hoặc thông tin xác thực hết hạn** trong API, OAuth/OIDC, mTLS, service identity, secret manager, database và tích hợp bên ngoài. Ví dụ và mốc thời gian là giả định học tập; production phải tuân thủ quyền, security policy, quy trình rotation và emergency change của tổ chức.
+This lesson belongs to the **Application Incidents** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module, building capabilities in detection, impact classification, Incident Command, investigation, mitigation, recovery verification, emergency communication, blameless postmortems, runbook improvements, and drills. It focuses on **inspecting expired certificates, tokens, or credentials** across APIs, OAuth/OIDC, mTLS, service identities, secret managers, databases, and external integrations. Examples and timelines are hypothetical learning aids; production actions must follow organizational permissions, security policies, rotation runbooks, and emergency change rules.
 
-> **Nguyên tắc điều tra:** Xác minh **loại credential, issuer, thời gian hiệu lực, scope, phiên bản và consumer** bằng metadata/audit/telemetry được phép. Không đọc, copy, log, decode hoặc gửi giá trị bí mật. Khi nghi credential bị lộ hoặc dùng trái phép, kích hoạt Security Incident Response theo policy thay vì chỉ coi là lỗi availability.
+> **Investigation Principle:** Verify **credential type, issuer, validity timestamps, scope, version, and consumers** using authorized metadata, audits, and telemetry. Never read, copy, log, decode publicly, or post secret values. Whenever compromise or unauthorized usage is suspected, activate Security Incident Response per policy rather than treating it purely as an availability outage.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt certificate, access token, refresh token, API key, password, workload identity, secret lease và signing key.
-2. Phân biệt expired, revoked, not-yet-valid, invalid signature, wrong issuer/audience, hostname mismatch, untrusted chain và permission denied.
-3. Đọc metadata X.509: subject, SAN, issuer, serial, notBefore/notAfter, key usage, extended key usage và chain.
-4. Phân tích token claims và vòng đời OAuth/OIDC: exp, nbf, iat, iss, aud, scope, kid, JWKS và refresh behavior.
-5. Xác định clock skew, time synchronization, TTL/lease renewal và credential cache có thể tạo lỗi như thế nào.
-6. Điều tra nguồn phát hành, secret manager, workload identity, app runtime và dependency chấp nhận credential.
-7. Lập kế hoạch rotation có overlap hoặc phương án thay thế, kiểm soát revoke, approval, canary và rollback.
-8. Tổ chức Incident Command, bảo vệ bằng chứng, truyền thông và xác nhận recovery qua new connections/token refresh.
-9. Cải thiện expiry monitoring, consumer inventory, runbook, alert và diễn tập không đổ lỗi.
+1. Distinguish certificates, access tokens, refresh tokens, API keys, passwords, workload identities, secret leases, and signing keys.
+2. Distinguish expired, revoked, not-yet-valid, invalid signature, wrong issuer/audience, hostname mismatch, untrusted chain, and permission denied.
+3. Read X.509 metadata: Subject, SAN, Issuer, Serial, `notBefore`/`notAfter`, Key Usage, Extended Key Usage, and chain.
+4. Analyze OAuth/OIDC token claims and lifecycles: `exp`, `nbf`, `iat`, `iss`, `aud`, `scope`, `kid`, JWKS, and refresh behavior.
+5. Identify how clock skew, NTP health, TTL/lease renewal, and credential caches cause auth failures.
+6. Investigate issuers, secret managers, workload identities, app runtimes, and rejecting dependencies.
+7. Plan rotations with overlap or single-credential cutover strategies, controlling revocations, approvals, canaries, and rollbacks.
+8. Organize Incident Command, protect evidence, communicate accurately, and verify recovery across new connections and token refreshes.
+9. Improve expiry monitoring, consumer inventories, runbooks, alerts, and blameless drills.
 
-## 1. Phân loại thông tin xác thực
+## 1. Classifying Credentials and Auth Artifacts
 
-| Loại | Chức năng | Metadata cần xem | Rủi ro chính |
+| Type | Purpose | Metadata to Inspect | Key Risks |
 | --- | --- | --- | --- |
-| **X.509 certificate** | Chứng minh danh tính máy chủ/client hoặc ký. | Subject, SAN, issuer, serial, validity, EKU, chain. | Expiry, trust, hostname, key mismatch, revocation. |
-| **Private key** | Chứng minh quyền sở hữu certificate hoặc ký dữ liệu. | Key reference/version, algorithm, rotation metadata. | Lộ khóa, sai cặp cert/key, quyền truy cập. |
-| **Access token** | Cho phép truy cập resource trong scope/thời hạn. | Issuer, audience, expiry, scope, key ID. | Expired, revoked, wrong audience, replay, overprivilege. |
-| **Refresh token** | Xin access token mới theo policy. | Expiry, rotation family/status, client binding. | Reuse detection, revocation, token family invalidation. |
-| **API key** | Nhận diện ứng dụng hoặc client theo provider policy. | Key ID/label, created/expiry/revoked, scope. | Lộ key, rotate thiếu consumer, quyền quá rộng. |
-| **Password/service credential** | Xác thực user/service với database/API. | Account status, password rotation time, policy. | Expiry, reset, lockout, stale consumers. |
-| **Workload identity** | Cấp danh tính động cho workload. | Service account, issuer, audience, lease, binding. | Token projection/renewal, IAM binding, clock. |
-| **Secret lease** | Credential động có thời hạn do secret system cấp. | Lease ID, TTL, renewal status, role. | Lease hết hạn, renewal lỗi, revoke. |
-| **Signing/encryption key** | Ký hoặc mã hóa dữ liệu/token. | Key ID, algorithm, active/retiring state, version. | Key rotation lệch, dữ liệu không giải mã/xác minh được. |
+| **X.509 certificate** | Proves server/client identity or signing authority. | Subject, SAN, issuer, serial, validity, EKU, chain. | Expiry, trust, hostname, key mismatch, revocation. |
+| **Private key** | Proves certificate ownership or signs payloads. | Key reference/version, algorithm, rotation metadata. | Key leakage, cert/key mismatch, access permissions. |
+| **Access token** | Grants resource access within scope/lifetime. | Issuer, audience, expiry, scope, key ID. | Expired, revoked, wrong audience, replay, over-privilege. |
+| **Refresh token** | Obtains fresh access tokens per policy. | Expiry, rotation family/status, client binding. | Reuse detection, revocation, family invalidation. |
+| **API key** | Identifies an app or client per provider policy. | Key ID/label, created/expiry/revoked timestamps, scope. | Key leakage, missed consumers on rotation, excess scope. |
+| **Password / service credential** | Authenticates a user/service to DB or API. | Account status, password rotation time, policy. | Expiry, reset, lockouts, stale consumers. |
+| **Workload identity** | Dynamically provisions workload identity. | Service account, issuer, audience, lease, IAM binding. | Token projection/renewal, IAM bindings, clocks. |
+| **Secret lease** | Time-bounded dynamic credential from a secret store. | Lease ID, TTL, renewal status, role. | Lease expiry, failed renewal, revocation. |
+| **Signing / encryption key** | Signs or encrypts tokens/data. | Key ID, algorithm, active/retiring state, version. | Key rotation skew leaving data unverifiable/unreadable. |
 
-### Ba khái niệm không được nhầm
+### Three Concepts Never to Conflate
 
-- **Authentication:** danh tính được xác thực là ai hoặc workload nào?
-- **Authorization:** danh tính đó được phép làm gì trên resource nào?
-- **Trust/validation:** bên nhận có tin issuer, certificate chain, signature và các điều kiện thời gian không?
+- **Authentication:** which user or workload identity is verified?
+- **Authorization:** what actions on which resources is that identity allowed to perform?
+- **Trust/validation:** does the verifier trust the issuer, certificate chain, signature, and time constraints?
 
-Một token có chữ ký hợp lệ vẫn có thể nhận 403 vì scope/role không đủ. Một certificate còn hạn vẫn có thể bị từ chối vì CA không được tin cậy hoặc SAN không khớp. Một password đúng vẫn có thể thất bại vì account bị khóa hoặc không còn quyền truy cập.
+A token with a valid signature can still receive 403 for insufficient scope/role. An unexpired certificate can still fail because its CA is untrusted or its SAN mismatches. A valid password still fails if the account is locked or permissions changed.
 
-## 2. Bản đồ vòng đời credential
+## 2. Credential Lifecycle Map
 
 ~~~mermaid
 flowchart TD
@@ -63,385 +63,385 @@ flowchart TD
     G --> I["Recovery verification"]
 ~~~
 
-### Các trạng thái trong vòng đời
+### Lifecycle Stages
 
-1. **Issued:** issuer tạo certificate/token/key/credential.
-2. **Published:** metadata và public validation material được phân phối.
-3. **Stored:** secret hoặc private key được lưu trong hệ thống được phê duyệt.
-4. **Delivered:** consumer được quyền lấy đúng version.
-5. **Loaded:** process/SDK/sidecar thực sự nạp credential.
-6. **Used:** request/connection sử dụng credential đó.
-7. **Accepted:** peer xác thực và cấp quyền theo policy.
-8. **Renewed/rotated:** credential mới được cấp và consumer chuyển đổi.
-9. **Expired/revoked/retired:** credential cũ không còn được chấp nhận theo thời gian hoặc policy.
+1. **Issued:** issuer creates the certificate, token, key, or credential.
+2. **Published:** metadata and public verification keys/chains are distributed.
+3. **Stored:** secret or private key is stored in an approved store.
+4. **Delivered:** authorized consumers retrieve the right version.
+5. **Loaded:** process, SDK, or sidecar actually loads the credential.
+6. **Used:** requests/connections present that credential.
+7. **Accepted:** peer validates identity and enforces authorization.
+8. **Renewed/rotated:** a new credential is issued and consumers switch over.
+9. **Expired/revoked/retired:** old credential ceases to be accepted by time or policy.
 
-**Issuer hiển thị version mới không chứng minh mọi consumer đã load version đó.** Secret manager cấp lease mới không chứng minh connection pool đã dùng lease mới. Pod Ready không chứng minh token refresh sau một giờ sẽ thành công.
+**An issuer showing a new version does not prove every consumer loaded it.** A secret manager issuing a new lease does not prove connection pools switched to it. Pod Ready does not prove token refresh in one hour will pass.
 
-## 3. Phân biệt hết hạn, thu hồi và các lỗi validation
+## 3. Separating Expiry, Revocation, and Other Validation Failures
 
-| Trạng thái/lỗi | Ý nghĩa | Bằng chứng nên kiểm tra |
+| State / Error | Meaning | Evidence to Check |
 | --- | --- | --- |
-| **Expired** | Thời gian hiện tại vượt quá thời hạn hiệu lực. | notAfter/exp, clock nguồn xác minh, issuer metadata. |
-| **Not yet valid** | Thời điểm hiện tại trước notBefore/nbf. | Validity start, iat/nbf, clock skew. |
-| **Revoked** | Issuer/admin đã thu hồi trước hoặc trong thời hạn. | Revocation status, audit, token family/account state. |
-| **Disabled/locked** | Account/API key/client/service identity bị vô hiệu hoặc khóa. | Account status, policy/audit. |
-| **Invalid signature** | Chữ ký không xác minh được bằng key/algorithm phù hợp. | kid, JWKS/key version, algorithm policy, token integrity. |
-| **Wrong issuer** | Token/certificate đến từ issuer không được chấp nhận. | iss, certificate issuer, trust configuration. |
-| **Wrong audience** | Credential được cấp cho resource khác. | aud, resource identifier, client config. |
-| **Insufficient scope/role** | Danh tính hợp lệ nhưng không có quyền cần thiết. | scope, claims, role mapping, authorization policy. |
-| **Hostname/SAN mismatch** | Certificate không đại diện hostname đang kết nối. | DNS name, SNI, SAN, endpoint configuration. |
-| **Untrusted chain** | Chain không dẫn tới trust anchor được chấp nhận. | Intermediate/root CA, trust store, path validation. |
-| **Key mismatch** | Private key không tương ứng public key/certificate. | Key/certificate version metadata và kiểm tra tương thích an toàn. |
-| **Clock skew** | Đồng hồ các bên khác nhau khiến credential bị coi là quá sớm/quá hạn. | NTP status, time offset, timestamp source. |
-| **Permission denied at secret source** | Workload không được phép lấy credential. | IAM/RBAC decision, service identity, secret path. |
-| **Provider unavailable** | Peer/issuer/secret system không phục vụ được. | Provider health, DNS/network, timeout, rate limit. |
+| **Expired** | Current time passed `notAfter`/`exp`. | `notAfter`/`exp`, verifier clock, issuer metadata. |
+| **Not yet valid** | Current time precedes `notBefore`/`nbf`. | Validity start, `iat`/`nbf`, clock skew. |
+| **Revoked** | Issuer/admin invalidated it before natural expiry. | Revocation status, audit trail, token family/account state. |
+| **Disabled / locked** | Account, API key, client, or service identity turned off. | Account status, policy/audit logs. |
+| **Invalid signature** | Signature fails verification against expected key/algorithm. | `kid`, JWKS/key version, algorithm policy, token integrity. |
+| **Wrong issuer** | Token/certificate issued by an untrusted issuer. | `iss`, cert issuer, verifier trust config. |
+| **Wrong audience** | Credential intended for a different resource. | `aud`, resource identifier, client request params. |
+| **Insufficient scope/role** | Valid identity lacks required permissions. | `scope`, claims, role mappings, authorization policy. |
+| **Hostname/SAN mismatch** | Certificate does not match target hostname. | DNS name, SNI, SAN, endpoint config. |
+| **Untrusted chain** | Chain does not terminate at a trusted root/anchor. | Intermediate/root CAs, trust stores, path validation. |
+| **Key mismatch** | Private key does not match public key/certificate. | Key/cert version metadata and safe compatibility checks. |
+| **Clock skew** | Clocks disagree between issuer and verifier. | NTP status, time offset, timestamp sources. |
+| **Permission denied at secret source** | Workload cannot fetch the credential. | IAM/RBAC decisions, service identity, secret path. |
+| **Provider unavailable** | Peer, issuer, or secret system unreachable. | Provider health, DNS/network, timeouts, rate limits. |
 
-### Vì sao phân biệt quan trọng?
+### Why Distinguishing Matters
 
-Nếu token hết hạn, refresh hoặc cấp token mới có thể phù hợp. Nếu token bị revoke do compromise, chỉ refresh theo cùng family có thể tiếp tục dùng một chuỗi credential không an toàn. Nếu certificate còn hạn nhưng sai hostname, cấp lại certificate cho đúng identity hoặc sửa endpoint có thể cần thiết; gia hạn certificate hiện tại không giải quyết. Nếu 403 do scope, rotate secret có thể không thay đổi quyền.
+If a token expired, refreshing or issuing a new one may solve it. If revoked due to compromise, refreshing within the same compromised family may remain blocked or unsafe. If an unexpired cert mismatches the hostname, reissue with the right SAN or fix routing—renewing as-is achieves nothing. If 403 stems from missing scopes, rotating secrets will not grant permissions.
 
-## 4. Chẩn đoán lỗi xác thực theo triệu chứng
+## 4. Diagnosing Auth Failures by Symptom
 
-HTTP status và TLS error là tín hiệu, không phải kết luận root cause.
+HTTP status codes and TLS alerts are clues, not root causes.
 
-| Triệu chứng | Khả năng | Điều cần phân biệt |
+| Symptom | Possibilities | What to Distinguish |
 | --- | --- | --- |
-| **401 Unauthorized** | Token/password/API key thiếu, sai, hết hạn hoặc không được xác minh. | Issuer, signature, expiry, credential source, auth scheme. |
-| **403 Forbidden** | Danh tính hợp lệ nhưng thiếu quyền hoặc policy từ chối. | Scope, role, tenant policy, entitlement, resource ACL. |
-| **400 invalid_grant** | Refresh token/authorization grant không còn hợp lệ. | Expiry, revoke, reuse detection, redirect/client binding. |
-| **invalid_client** | Client authentication thất bại. | Client secret/key, client disabled, auth method. |
-| **invalid_audience** | Token không dành cho resource nhận. | aud/resource identifier và token request parameters. |
-| **TLS certificate expired** | Một certificate trong đường xác thực đã quá notAfter. | Server cert, client cert, intermediate, trust store. |
-| **certificate unknown/untrusted** | Peer không tin chain/issuer hoặc không tìm được trust anchor. | CA bundle, intermediate chain, trust rotation. |
-| **hostname mismatch** | Hostname kết nối không khớp SAN. | SNI, DNS, endpoint và certificate identity. |
-| **handshake failure** | Có thể sai protocol/cipher, client cert, trust, key hoặc policy. | TLS alerts/log hai phía và phiên bản TLS. |
-| **AccessDenied từ secret manager** | Workload không lấy được credential. | IAM role, workload identity, path/version permission. |
-| **Connection refused/timeout** | Network/listener/provider issue. | Không kết luận credential sai nếu chưa tới bước auth. |
+| **401 Unauthorized** | Token/password/API key missing, wrong, expired, or unverified. | Issuer, signature, expiry, credential source, auth scheme. |
+| **403 Forbidden** | Identity valid, yet permissions or policies deny action. | Scopes, roles, tenant policies, entitlements, resource ACLs. |
+| **400 `invalid_grant`** | Refresh token or auth grant no longer valid. | Expiry, revocation, reuse detection, redirect/client binding. |
+| **`invalid_client`** | Client authentication failed. | Client secret/key, client disabled, auth method. |
+| **`invalid_audience`** | Token not scoped for receiving resource. | `aud`/resource ID and token request parameters. |
+| **TLS certificate expired** | A certificate in the auth path passed `notAfter`. | Server cert, client cert, intermediate CA, trust store. |
+| **Certificate unknown / untrusted** | Peer rejects chain/issuer or misses trust anchor. | CA bundle, intermediate chain, trust rotation. |
+| **Hostname mismatch** | Target hostname missing from SAN. | SNI, DNS, endpoint, certificate identity. |
+| **Handshake failure** | Protocol/cipher mismatch, client cert, trust, key, or policy. | TLS alerts/logs on both sides and TLS versions. |
+| **`AccessDenied` from secret manager** | Workload cannot fetch credential. | IAM role, workload identity, path/version permissions. |
+| **Connection refused / timeout** | Network, listener, or provider outage. | Never blame credentials before traffic reaches auth. |
 
-### Đừng chỉ nhìn status code
+### Do Not Rely on Status Codes Alone
 
-Một gateway có thể trả 401 thay cho lỗi TLS upstream; một SDK có thể biến mọi token refresh error thành “unauthorized”; một proxy có thể trả 403 trước khi request tới ứng dụng. Hãy xác định **bên nào phát sinh lỗi** qua trace/span, gateway logs và provider audit trong quyền truy cập.
+A gateway may return 401 for an upstream TLS error; an SDK may map every refresh failure to "unauthorized"; a proxy may reject with 403 before requests ever hit the app. Identify **exactly which component rejected** via authorized traces/spans, gateway logs, and provider audits.
 
-## 5. Chứng thư X.509: các trường quan trọng
+## 5. X.509 Certificates: Critical Fields
 
-Certificate X.509 chứa thông tin danh tính, issuer, public key, mục đích sử dụng và khoảng thời gian có hiệu lực.
+An X.509 certificate binds identity, issuer, public key, intended usage, and validity window.
 
-| Trường | Ý nghĩa | Câu hỏi điều tra |
+| Field | Meaning | Investigation Question |
 | --- | --- | --- |
-| **Subject** | Danh tính được mô tả trong certificate. | Có đúng service/organization cần xác thực? |
-| **Subject Alternative Name (SAN)** | DNS/IP/URI identities được chứng thư đại diện. | Hostname/URI đang kết nối có nằm trong SAN? |
-| **Issuer** | CA hoặc issuer ký certificate. | Issuer có được trust store chấp nhận? |
-| **Serial Number** | Định danh certificate do issuer cấp. | Có khớp revocation record/audit? |
-| **notBefore** | Thời điểm bắt đầu có hiệu lực. | Certificate đã đến thời điểm được dùng chưa? |
-| **notAfter** | Thời điểm hết hiệu lực. | Có đủ thời gian cho rollout/connection refresh? |
-| **Key Usage** | Mục đích sử dụng khóa ở mức cơ bản. | Có phù hợp digitalSignature/keyEncipherment? |
-| **Extended Key Usage (EKU)** | Mục đích như serverAuth/clientAuth. | Certificate có đúng vai trò client hay server? |
-| **Basic Constraints** | Xác định CA hay end-entity và giới hạn path. | Chain có hợp lệ? |
-| **Authority/Subject Key Identifier** | Hỗ trợ liên kết chain. | Intermediate có đúng key? |
-| **Signature Algorithm** | Thuật toán issuer dùng ký. | Có được policy hiện hành cho phép? |
-| **Public Key** | Khóa công khai gắn với danh tính. | Có đúng cặp với private key consumer? |
+| **Subject** | Identity described by the certificate. | Matches expected service/organization? |
+| **Subject Alternative Name (SAN)** | DNS/IP/URI identities covered by the cert. | Does the target hostname/URI appear in SAN? |
+| **Issuer** | CA or issuer signing the certificate. | Is this issuer trusted by the verifier's trust store? |
+| **Serial Number** | Unique cert identifier assigned by the issuer. | Matches revocation records/audits? |
+| **`notBefore`** | Validity start timestamp. | Has the cert's start time arrived? |
+| **`notAfter`** | Validity expiration timestamp. | Enough runway left for rollout/connection refresh? |
+| **Key Usage** | Basic cryptographic key constraints. | Allows `digitalSignature` / `keyEncipherment` as needed? |
+| **Extended Key Usage (EKU)** | Purpose constraints like `serverAuth`/`clientAuth`. | Does the cert carry the right client/server usage? |
+| **Basic Constraints** | CA vs. end-entity flag and path length limits. | Valid chain hierarchy? |
+| **Authority/Subject Key Identifier** | Links certificates along a chain. | Does the intermediate match the signing key? |
+| **Signature Algorithm** | Signing algorithm used by the issuer. | Permitted by current security policy? |
+| **Public Key** | Public key bound to the identity. | Matches the consumer's private key? |
 
-### Certificate còn hạn vẫn có thể lỗi
+### Valid-Date Certificates Can Still Fail
 
-- SAN không chứa hostname.
-- Client certificate dùng sai EKU.
-- Intermediate CA thiếu hoặc không đúng.
-- Trust store của container/sidecar chưa cập nhật.
-- Certificate bị revoke và peer kiểm tra revocation.
-- Server gửi chain không đầy đủ.
-- TLS version/cipher/signature algorithm không tương thích.
-- SNI gửi hostname khác với endpoint mong muốn.
-- Certificate được load vào process nhưng TLS context chưa reload.
+- Target hostname missing from SAN.
+- Client certificate missing `clientAuth` EKU.
+- Missing or wrong intermediate CA.
+- Stale trust store inside container/sidecar.
+- Revoked certificate caught by revocation checks.
+- Server serving an incomplete certificate chain.
+- Incompatible TLS version, cipher suite, or signature algorithm.
+- SNI sending a different hostname from the intended endpoint.
+- New certificate mounted on disk while process TLS context never reloaded.
 
-## 6. Kiểm tra validity và chain mà không lộ private key
+## 6. Checking Validity and Chains Without Exposing Private Keys
 
-Dùng công cụ được tổ chức phê duyệt để đọc metadata certificate. Ví dụ OpenSSL dưới đây chỉ kiểm tra certificate/public chain; đường dẫn và hostname là placeholder. Không đưa private key hoặc secret vào command line.
+Use organization-approved tools to inspect public certificate metadata. The OpenSSL commands below inspect public certs/chains only; paths and hostnames are placeholders. Never pass private keys or secrets on command lines.
 
 ~~~bash
-# Đọc metadata của certificate public.
+# Read public certificate metadata.
 openssl x509 -in <certificate-file> -noout \
   -subject -issuer -serial -dates -ext subjectAltName \
   -ext extendedKeyUsage -ext keyUsage
 
-# Xác minh chain với CA bundle được phê duyệt.
+# Verify chain against an approved CA bundle.
 openssl verify -CAfile <trusted-ca-bundle> <certificate-file>
 
-# Kiểm tra endpoint TLS và hostname; output cần được làm sạch trước khi chia sẻ.
+# Inspect TLS endpoint and hostname; sanitize output before sharing.
 openssl s_client -connect <host>:443 -servername <host> \
   -verify_return_error -showcerts
 ~~~
 
-### Lưu ý khi đọc kết quả
+### Notes on Reading Output
 
-- notAfter gần hiện tại là tín hiệu expiry risk; cần xem timezone và đồng hồ xác minh.
-- Kết quả verify thành công chỉ nói chain được xác minh theo trust input và điều kiện phép thử; không chứng minh ứng dụng production dùng cùng trust store hoặc endpoint.
-- s_client có thể in certificate chain và thông tin server; không paste toàn bộ vào chat/ticket.
-- Kiểm tra hostname bằng SNI đúng với endpoint thật.
-- Không dùng option bỏ xác minh certificate để “xem có kết nối được không” như một mitigation.
-- Không đưa private key vào shell arguments, history, process listing hoặc log.
+- `notAfter` close to current time flags imminent expiry; check timezone and system clock.
+- A passing `openssl verify` proves validity against *your test trust bundle and parameters*—not that production apps use the same trust store or endpoint.
+- `s_client` prints full certificate chains and server info; never paste raw output into broad chat/tickets.
+- Always specify SNI (`-servername`) matching the production endpoint.
+- Never pass insecure flags bypassing verification just to "test connectivity" as a mitigation.
+- Never put private keys in CLI arguments, shell history, process listings, or logs.
 
-### Server certificate và client certificate
+### Server Certificates vs. Client Certificates
 
-Trong TLS một chiều, client thường xác minh server certificate. Trong mTLS, server cũng xác minh client certificate. Vì vậy “certificate expired” có thể thuộc:
-- server cert ở API provider;
-- client cert do ứng dụng gửi;
-- intermediate/root CA trong chain;
-- certificate của sidecar/proxy hoặc service mesh;
-- certificate trong trust store của container/runtime.
+In one-way TLS, the client verifies the server certificate. In mTLS, the server also verifies the client certificate. Therefore "certificate expired" can refer to:
+- the API provider's server cert;
+- the client cert presented by the app;
+- an intermediate or root CA in the chain;
+- a sidecar/proxy or service-mesh cert;
+- an expired CA inside a container/runtime trust store.
 
-Phải xác định **bên nào đang xác minh certificate nào** trước khi rotation.
+Identify **which peer is verifying which certificate** before rotating anything.
 
-## 7. Chain, trust store, SAN, SNI và revocation
+## 7. Chains, Trust Stores, SANs, SNI, and Revocation
 
-### Chain validation
+### Chain Validation
 
-Một chain thường nối end-entity certificate tới intermediate CA và trust anchor. Lỗi có thể xảy ra nếu:
-- server không gửi intermediate;
-- client không có đúng CA bundle;
-- intermediate đã hết hạn hoặc bị revoke;
-- root CA mới chưa được phân phối;
-- chain path khác nhau giữa OS/container/runtime;
-- certificate được ký bởi CA không nằm trong trust policy.
+A chain links the end-entity certificate through intermediate CAs to a trusted root anchor. Failures occur when:
+- the server omits an intermediate CA;
+- the client lacks the updated CA bundle;
+- an intermediate expired or was revoked;
+- a new root CA has not propagated everywhere;
+- OS/container/runtime trust paths differ;
+- the cert was signed by an untrusted CA.
 
-### SAN và SNI
+### SAN and SNI
 
-- **SAN** là danh sách danh tính certificate đại diện; hostname phải khớp theo quy tắc xác minh.
-- **SNI** là hostname client gửi trong TLS ClientHello để server chọn certificate/virtual host phù hợp.
-- DNS alias, load balancer và endpoint override có thể khiến hostname kết nối khác SAN mong muốn.
-- Không sửa bằng cách tắt hostname verification; sửa endpoint/certificate/route theo đúng identity.
+- **SAN** lists identities the certificate covers; hostnames must match per verification rules.
+- **SNI** is the hostname sent in TLS `ClientHello` so servers select the right virtual host/certificate.
+- DNS aliases, load balancers, and endpoint overrides can make the connected hostname differ from SAN expectations.
+- Never fix mismatches by disabling hostname verification; fix endpoint, certificate, or routing to match true identity.
 
 ### Revocation
 
-CA hoặc issuer có thể thu hồi certificate trước notAfter. Cơ chế kiểm tra có thể gồm CRL hoặc OCSP tùy hệ thống và policy. Cần xem:
-- serial number và issuer;
-- trạng thái revocation từ nguồn được tin cậy;
-- thời điểm revocation và cache/refresh của client;
-- network reachability tới responder nếu policy yêu cầu;
-- soft-fail/hard-fail semantics của runtime.
+CAs or issuers can revoke certificates before `notAfter`. Checks may use CRLs or OCSP depending on architecture and policy. Inspect:
+- serial number and issuer;
+- revocation status from a trusted source;
+- revocation timestamp and client cache/refresh state;
+- network reachability to CRL/OCSP responders where required;
+- runtime soft-fail vs. hard-fail semantics.
 
-Một client không kiểm tra revocation không chứng minh certificate chưa bị thu hồi. Đừng tự đổi sang soft-fail hoặc tắt kiểm tra revocation để khôi phục traffic nếu chưa có Security approval.
+A client skipping revocation checks does not prove a certificate is unrevoked. Never switch to soft-fail or disable revocation checks to restore traffic without Security approval.
 
-## 8. mTLS và service-to-service identity
+## 8. mTLS and Service-to-Service Identity
 
-mTLS xác thực cả hai phía trong một kết nối TLS. Lỗi có thể nằm ở client certificate, server certificate, trust bundle, identity mapping hoặc proxy.
+mTLS authenticates both sides of a TLS connection. Failures can lie in client certs, server certs, trust bundles, identity mappings, or proxies.
 
-### Các điểm kiểm tra
+### Checkpoints
 
-1. Workload nào tạo kết nối: app process, sidecar, gateway hay SDK?
-2. Client certificate nào được load, version marker và expiry metadata?
-3. Peer yêu cầu EKU/client identity/issuer nào?
-4. Trust bundle của peer có chứa CA phát hành cert mới?
-5. Private key có tương ứng certificate và có thể đọc bởi đúng process không?
-6. TLS context có reload sau khi file/cert đổi?
-7. Connection pool có giữ session/connection cũ?
-8. Mesh control plane đã phân phối config/certificate mới tới mọi proxy?
-9. Có workload/namespace/region nào dùng service account hoặc trust domain khác?
+1. Which component opens the connection: app process, sidecar, gateway, or SDK?
+2. Which client certificate version marker and expiry metadata are loaded?
+3. What EKU, client identity, or issuer does the peer require?
+4. Does the peer's trust bundle include the CA that signed the new cert?
+5. Does the private key pair with the certificate and remain readable by the right process?
+6. Did TLS contexts reload after file/cert updates?
+7. Do connection pools retain older sessions/connections?
+8. Did the mesh control plane push updated config/certs to every proxy?
+9. Do any workloads/namespaces/regions use different service accounts or trust domains?
 
-### Triệu chứng mixed-version
+### Mixed-Version Symptoms
 
-Một số pod tạo connection mới thành công, số khác handshake fail. Có thể chúng dùng cert version khác nhau, sidecar nhận secret khác thời điểm hoặc một node giữ trust bundle cũ. So sánh theo **pod start time, cert serial/version label, mesh identity, region và new handshake result**; không cần xem private key.
+Some pods succeed on new connections while others fail TLS handshakes. Causes include mismatched cert versions, sidecars receiving secrets at different times, or one node holding an older trust bundle. Compare by **pod start time, cert serial/version label, mesh identity, region, and new handshake results**—without viewing private keys.
 
-## 9. Token: cấu trúc và claims cần kiểm tra
+## 9. Tokens: Structure and Claims to Inspect
 
-Access token có thể là JWT hoặc opaque token. Không giả định mọi access token đều là JWT hoặc có thể tự xác minh offline.
+Access tokens may be JWTs or opaque tokens. Never assume every access token is a JWT or verifiable offline.
 
-### JWT claims thường gặp
+### Common JWT Claims
 
-| Claim | Ý nghĩa | Lỗi có thể gặp |
+| Claim | Meaning | Potential Errors |
 | --- | --- | --- |
-| **iss** | Issuer phát hành token. | Issuer không nằm trong trust configuration. |
-| **sub** | Subject/danh tính được token đại diện. | Mapping sai hoặc subject không còn active. |
-| **aud** | Resource/API nhận token. | Audience mismatch. |
-| **exp** | Thời điểm token hết hạn (Unix time, giây trong JWT NumericDate). | Expired token hoặc unit/clock bug. |
-| **nbf** | Thời điểm token bắt đầu hợp lệ. | Token được dùng quá sớm. |
-| **iat** | Thời điểm token được phát hành. | Clock skew, token age policy. |
-| **jti** | Token identifier nếu issuer sử dụng. | Replay/revocation lookup tùy hệ thống. |
-| **scope** | Phạm vi quyền OAuth. | Insufficient scope. |
-| **roles/groups** | Quyền/nhóm theo issuer/application convention. | Role mapping hoặc claim stale. |
-| **kid** | Key ID trong JWT header. | JWKS không có key tương ứng hoặc cache key cũ. |
+| **`iss`** | Issuer that minted the token. | Issuer missing from trust config. |
+| **`sub`** | Subject/identity represented by the token. | Mapping error or inactive subject. |
+| **`aud`** | Intended receiving resource/API. | Audience mismatch. |
+| **`exp`** | Expiration time (Unix seconds in JWT `NumericDate`). | Expired token or seconds/milliseconds bug. |
+| **`nbf`** | Not-before validity start timestamp. | Token presented before valid window. |
+| **`iat`** | Issued-at timestamp. | Clock skew or max-token-age policy. |
+| **`jti`** | Unique token ID if issued. | Replay/revocation lookup failures. |
+| **`scope`** | OAuth permission scopes. | Insufficient scope. |
+| **`roles`/`groups`** | Roles/groups per issuer/app convention. | Role mapping or stale claim. |
+| **`kid`** | Key ID in JWT header. | Matching key absent from JWKS or stale key cache. |
 
-**JWT payload thường chỉ được Base64URL-encode, không mặc nhiên được mã hóa.** Không paste token vào decoder công khai hoặc incident chat. Nếu cần xem claims, dùng diagnostic nội bộ được phê duyệt, redacted và giới hạn quyền.
+**JWT payloads are normally Base64URL-encoded, not encrypted.** Never paste real tokens into public web decoders or incident chat. When claims must be inspected, use approved internal redacted diagnostics with restricted access.
 
-### Opaque token
+### Opaque Tokens
 
-Opaque token không chứa claims đọc được trực tiếp. Resource server có thể gọi introspection endpoint hoặc dùng cache/status database để xác minh. Điều tra cần xem:
-- introspection availability và auth;
-- token active/expiry/revocation metadata;
-- cache TTL của kết quả introspection;
-- issuer/client/resource binding;
-- rate limit và timeout.
+Opaque tokens carry no human-readable claims. Resource servers validate them via introspection endpoints or status caches/stores. Check:
+- introspection endpoint availability and auth;
+- active/expiry/revocation metadata;
+- introspection cache TTL;
+- issuer/client/resource bindings;
+- rate limits and timeouts.
 
-## 10. Expiry, nbf, iat và clock skew
+## 10. Expiry, `nbf`, `iat`, and Clock Skew
 
-Token/certificate dựa trên thời gian. Nếu issuer và verifier lệch đồng hồ, credential hợp lệ có thể bị coi là chưa có hiệu lực hoặc hết hạn.
+Tokens and certificates depend on synchronized time. If issuer and verifier clocks drift, valid credentials look expired or premature.
 
-### Những tình huống phổ biến
+### Common Scenarios
 
-- Container/node clock chậm, token có nbf trong tương lai.
-- Clock nhanh, token exp bị coi là đã hết hạn sớm.
-- Certificate notBefore được tạo theo đồng hồ CA lệch.
-- Worker ngủ lâu rồi thức dậy với credential đã hết hạn.
-- Cron job dùng token được tạo trước đó, chạy sau TTL.
-- Runtime dùng milliseconds trong khi một phần code hiểu seconds.
-- Thời gian UTC/local timezone bị diễn giải sai trong custom code.
+- Container/node clock lags behind, placing `nbf` in the future.
+- Node clock runs fast, making `exp` look expired prematurely.
+- Certificate `notBefore` minted on a skewed CA clock.
+- A worker sleeps past token TTL and wakes holding an expired token.
+- Cron jobs reuse pre-fetched tokens past TTL.
+- Custom code confuses milliseconds with seconds.
+- Custom code mishandles UTC vs. local timezone conversions.
 
-### Kiểm tra đồng hồ
+### Checking System Clocks
 
 ~~~bash
-# Linux examples; read-only status commands.
+# Linux read-only time-sync status commands.
 date -u
 timedatectl status
 chronyc tracking
 chronyc sources -v
 ~~~
 
-Các lệnh tùy hệ điều hành và NTP client; output có thể lộ hostname/server nội bộ. Không thay đổi time service trong incident nếu chưa có quyền và kế hoạch. **Đổi đồng hồ thủ công trên production** có thể làm ảnh hưởng TLS, scheduler, database, distributed leases và event ordering.
+Exact commands depend on OS and NTP daemon; output may reveal internal hostnames/time servers. Never alter time services mid-incident without authorization and a plan. **Manually stepping clocks on production** breaks TLS, schedulers, databases, distributed leases, and event ordering.
 
-### Clock skew allowance
+### Clock Skew Allowance
 
-Một số verifier cho phép leeway nhỏ quanh exp/nbf. Leeway phải phù hợp policy, có giới hạn và không trở thành cách kéo dài token tùy tiện. Nếu lệch đồng hồ là nguyên nhân, khôi phục time synchronization; không tăng leeway toàn hệ thống để che lỗi.
+Some verifiers permit small leeway around `exp`/`nbf`. Leeway must stay policy-bounded rather than arbitrarily stretching lifetimes. When clock skew is the cause, restore time synchronization instead of widening leeway globally.
 
-## 11. OAuth/OIDC: access token, refresh token và session
+## 11. OAuth/OIDC: Access Tokens, Refresh Tokens, and Sessions
 
-Access token và refresh token có vòng đời/ý nghĩa khác nhau:
-- **Access token:** thường ngắn hạn, được gửi tới resource server.
-- **Refresh token:** dùng để lấy access token mới, chịu policy rotation/reuse/revocation riêng.
-- **ID token:** chứng thực thông tin đăng nhập cho client trong OIDC; không mặc định dùng thay access token gọi API.
-- **Browser session cookie:** có expiry, idle timeout, absolute lifetime, SameSite/Secure/HttpOnly semantics.
-- **Client credentials:** xác thực ứng dụng/service, không phải danh tính người dùng.
+Access tokens and refresh tokens serve distinct lifecycles:
+- **Access token:** short-lived token sent to resource servers.
+- **Refresh token:** obtains fresh access tokens under dedicated rotation/reuse/revocation rules.
+- **ID token:** conveys authentication claims to the client in OIDC; not intended as a generic API access token.
+- **Browser session cookie:** governed by expiry, idle timeout, absolute lifetime, and `SameSite`/`Secure`/`HttpOnly` attributes.
+- **Client credentials:** authenticates an application/service rather than an end user.
 
-### Các lỗi refresh phổ biến
+### Common Refresh Failures
 
-| Lỗi | Khả năng | Điều cần kiểm tra |
+| Error | Possibilities | What to Check |
 | --- | --- | --- |
-| invalid_grant | Refresh token expired/revoked/reused hoặc grant không còn hợp lệ. | Rotation family, session state, issuer policy. |
-| invalid_client | Client secret/key hết hạn/sai hoặc client bị disable. | Client credential version, auth method, audit. |
-| invalid_scope | Client yêu cầu scope không được phép. | Registered scopes, consent/policy. |
-| unauthorized_client | Client không được phép dùng grant type. | Client registration and flow policy. |
-| Refresh succeeds, API returns 403 | Access token mới thiếu role/scope hoặc policy từ chối. | Claims, audience, authorization mapping. |
-| Login works, background job fails | Browser session còn hiệu lực nhưng service credential hết hạn. | Identity riêng của worker/service. |
+| `invalid_grant` | Refresh token expired/revoked/reused or grant invalid. | Rotation family, session state, issuer policy. |
+| `invalid_client` | Client secret/key expired/wrong or client disabled. | Client credential version, auth method, audits. |
+| `invalid_scope` | Client requested unpermitted scope. | Registered scopes, consent/policy. |
+| `unauthorized_client` | Client not permitted to use that grant type. | Client registration and flow policy. |
+| Refresh succeeds, API returns 403 | New access token lacks role/scope or policy denies. | Claims, audience, authorization mapping. |
+| Login works, background job fails | Browser session alive while service credential expired. | Separate service/worker identity. |
 
-### Refresh token rotation và reuse detection
+### Refresh Token Rotation and Reuse Detection
 
-Một số issuer cấp refresh token mới mỗi lần refresh và vô hiệu token trước. Nếu hai thread cùng refresh token cũ:
-1. Request thứ nhất nhận token mới và làm token cũ mất hiệu lực;
-2. Request thứ hai dùng lại token cũ;
-3. Issuer có thể coi là reuse và revoke token family hoặc từ chối.
+Many issuers mint a new refresh token on each refresh and invalidate the old one. If two concurrent threads refresh with the same old token:
+1. Request 1 gets the new token and invalidates the old one;
+2. Request 2 presents the invalidated old token;
+3. Issuer treats it as reuse and revokes the entire token family.
 
-Client cần singleflight/serialization, cập nhật token storage nguyên tử và xử lý concurrent refresh. Không giải quyết bằng cách retry vô hạn cùng refresh token cũ.
+Clients need singleflight/serialization, atomic token storage updates, and clean concurrency handling—never infinite retries with the same stale refresh token.
 
-### Session còn sống không chứng minh token còn hợp lệ
+### Live Session Does Not Prove Valid Tokens
 
-Một tab có cookie/session chưa hết hạn nhưng access token bên trong đã hết hạn; một mobile app offline có refresh token cũ; một worker có connection lâu giữ auth context cũ. Cần kiểm tra **new token issuance, refresh và new API call**.
+A browser tab may hold a valid cookie while its embedded access token expired; an offline mobile app may hold an old refresh token; a worker may hold an old long-lived auth context. Always verify **new token issuance, refreshes, and fresh API calls**.
 
-## 12. API key, password và service credentials
+## 12. API Keys, Passwords, and Service Credentials
 
-Không phải mọi API key/password có trường exp công khai. Hệ thống có thể dùng ngày rotate nội bộ, disabled state hoặc provider-side policy.
+Not all API keys or passwords carry explicit `exp` metadata. Systems enforce internal rotation dates, disabled flags, or provider-side policies.
 
-### Phân biệt trạng thái
+### States to Separate
 
-- **Expired:** provider không còn chấp nhận sau thời điểm/TTL.
-- **Revoked:** owner/security đã vô hiệu hóa trước thời hạn.
-- **Rotated:** credential mới đã được cấp; credential cũ có thể còn hoặc không còn hợp lệ trong overlap.
-- **Disabled:** client/account/identity bị vô hiệu.
-- **Locked:** account bị khóa sau policy hoặc nhiều lần auth failure.
-- **Permission changed:** credential đúng nhưng role/scope/resource access đổi.
-- **Rate limited:** auth có thể hợp lệ nhưng request bị giới hạn.
+- **Expired:** provider rejects past a set date or TTL.
+- **Revoked:** owner/security invalidated it early.
+- **Rotated:** new credential issued; old one may or may not remain valid during overlap.
+- **Disabled:** client, account, or service identity turned off.
+- **Locked:** account locked by policy or repeated auth failures.
+- **Permissions changed:** valid credential whose roles, scopes, or resource ACLs changed.
+- **Rate limited:** auth passed while request volume hit quotas.
 
-### Kiểm tra an toàn
+### Safe Inspection
 
-- Dùng key ID/label, created/expiry/revoked timestamp, owner và scope.
-- Xác minh provider account/client status qua owner được ủy quyền.
-- So audit change với thời điểm error onset.
-- Kiểm tra consumer inventory: API, worker, cron, integration, region, disaster recovery.
-- Không yêu cầu người dùng gửi password/API key vào incident bridge.
-- Không thử credential bằng cách ghi nó vào command history hoặc script không được bảo vệ.
+- Use key IDs/labels, created/expiry/revoked timestamps, owners, and scopes.
+- Confirm provider account/client status via the authorized owner.
+- Align audit changes with error onset timestamps.
+- Check the consumer inventory: APIs, workers, crons, integrations, regions, DR.
+- Never ask anyone to send passwords/API keys into the incident bridge.
+- Never test credentials by placing them in shell history or unprotected scripts.
 
-### Password expiry và service account
+### Password Expiry and Service Accounts
 
-Một số hệ thống có password rotation policy hoặc account expiration. Nếu service dùng password do con người quản lý, cần chuyển sang workload identity/secret manager nếu kiến trúc và policy cho phép. Không dùng password cá nhân của on-call làm credential tạm cho production.
+Some systems enforce password aging or account expiration. Where architecture and policy allow, migrate human-managed service passwords to workload identities or managed secret rotation. Never drop an on-call engineer's personal password into production as a temporary fix.
 
-## 13. Secret lease và credential động
+## 13. Secret Leases and Dynamic Credentials
 
-Secret manager có thể cấp database password, certificate hoặc token có TTL ngắn. Consumer phải renew hoặc lấy credential mới trước expiry.
+Secret managers mint dynamic DB passwords, certs, or tokens with short TTLs. Consumers must renew or fetch fresh credentials prior to expiry.
 
-### Failure mode
+### Failure Modes
 
-- Lease renewal request bị timeout hoặc 403.
-- Workload identity token dùng để gọi secret manager hết hạn trước lease.
-- Consumer không xử lý renewal callback.
-- Secret source cấp version mới nhưng app không reload.
-- Connection pool tiếp tục dùng password cũ khi tạo connection mới.
-- Lease bị revoke khi role/policy thay đổi.
-- Worker ngủ lâu hơn TTL và thức dậy với credential hết hạn.
-- Secret manager rate limit khi toàn fleet restart cùng lúc.
+- Lease renewal requests time out or hit 403.
+- The workload identity token used to authenticate to the secret manager expires before the lease.
+- Consumer fails to handle renewal callbacks.
+- Secret source mints a new version while the app fails to reload.
+- Connection pools keep using old passwords on new connections.
+- Leases get revoked after role/policy edits.
+- A worker pauses past TTL and wakes up holding an expired credential.
+- Secret manager hits rate limits when the whole fleet restarts together.
 
-### Câu hỏi cần trả lời
+### Questions to Answer
 
-1. Lease TTL và renewal window là bao nhiêu?
-2. Ai sở hữu renew: SDK, sidecar, controller hay application?
-3. Có retry/backoff/jitter và alert khi renewal fail?
-4. Process load version mới bằng env, file, callback hay API?
-5. Connection pool có được tái tạo đúng cách?
-6. Provider chấp nhận credential mới trước khi credential cũ hết hạn/revoke?
-7. Có inventory tất cả consumers và scheduled jobs?
+1. What are the lease TTL and renewal window?
+2. What owns renewal: SDK, sidecar, controller, or application?
+3. Are retries/backoff/jitter and renewal-failure alerts configured?
+4. How does the process load updates: env, file, callback, or API?
+5. Do connection pools recycle properly?
+6. Does the provider accept new credentials before old ones expire/revoke?
+7. Are all consumers and scheduled jobs inventoried?
 
-### Không nhầm lease với TTL cache
+### Do Not Confuse Leases with Cache TTLs
 
-Lease có thể là quyền sử dụng credential và việc hết hạn/revoke có thể ảnh hưởng bảo mật. TTL cache chỉ giới hạn tuổi bản sao. Không kéo dài lease hoặc tự cấp quyền mới ngoài policy để tránh outage.
+A lease grants time-limited authority to use a credential, carrying security implications upon expiry/revocation. Cache TTL merely bounds cached copy age. Never stretch leases or self-grant permissions outside policy to dodge an outage.
 
-## 14. Signing key và JWKS rotation
+## 14. Signing Key and JWKS Rotation
 
-JWT verifier có thể lấy public signing keys từ JWKS endpoint. Khi issuer xoay signing key:
-- token mới có header kid khác;
-- JWKS endpoint có key mới và có thể vẫn giữ key cũ trong overlap;
-- verifier cache JWKS theo TTL;
-- một số verifier không refresh khi gặp unknown kid;
-- key cũ bị retire trước khi token cuối cùng ký bằng key đó hết hạn.
+JWT verifiers commonly fetch public signing keys from a JWKS endpoint. When an issuer rotates signing keys:
+- new tokens carry a new header `kid`;
+- JWKS publishes the new key while keeping the old public key during overlap;
+- verifiers cache JWKS per TTL;
+- some verifiers fail to refresh on encountering an unknown `kid`;
+- the old key retires before the last token signed with it expires.
 
-### Thứ tự rotation an toàn thường gặp
+### Standard Safe Rotation Order
 
-1. Publish public key mới vào JWKS/trust source.
-2. Chờ verifier/consumer nhận và cache key mới.
-3. Bắt đầu ký token mới bằng key mới.
-4. Giữ public key cũ trong overlap đủ dài cho token cũ còn hiệu lực và propagation.
-5. Theo dõi unknown kid, signature failures và cache refresh.
-6. Retire key cũ khi không còn token/consumer cần nó và theo policy.
-7. Nếu private key nghi compromise, chuyển sang Security Incident Response và xử lý khẩn theo policy; overlap thông thường có thể không còn phù hợp.
+1. Publish the new public key to JWKS / trust stores.
+2. Allow verifiers/consumers to fetch and cache the new key.
+3. Begin signing new tokens with the new key.
+4. Retain the old public key throughout an overlap covering active token lifetimes and propagation.
+5. Monitor unknown `kid` errors, signature failures, and cache refreshes.
+6. Retire the old key per policy once no valid tokens/consumers remain.
+7. If a private signing key is compromised, follow Security Incident Response immediately; standard overlap windows may be unsafe.
 
-**Không đưa private signing key vào JWKS.** JWKS phân phối public key cho verifier. Nếu verifier cache public keys quá lâu, token hợp lệ dùng key mới có thể bị từ chối; nếu giữ key cũ quá lâu sau compromise, rủi ro trust tồn tại.
+**Never publish private signing keys in JWKS.** JWKS distributes public verification keys only. Caching JWKS too aggressively rejects valid new tokens; retaining compromised old keys preserves trust risk.
 
-## 15. Quan sát và telemetry cho expiry
+## 15. Expiry Observability and Telemetry
 
-Cần phát hiện **trước khi credential hết hạn**, không đợi auth errors tăng.
+Detect impending failures **before credentials expire**, not after auth errors spike.
 
-| Tín hiệu | Mục đích |
+| Signal | Purpose |
 | --- | --- |
-| Certificate expiry horizon | Cảnh báo trước notAfter theo ngưỡng policy. |
-| Token refresh success/failure | Phát hiện refresh flow lỗi trước access token expiry. |
-| Secret lease remaining TTL | Theo dõi renew và thời gian còn lại. |
-| Credential version/loaded marker | So source version với process đang dùng. |
-| JWKS refresh/unknown kid | Phát hiện signing key propagation. |
-| TLS handshake failures by peer | Xác định endpoint/identity/region có vấn đề. |
-| 401/403 by issuer/audience/client | Phân biệt auth validation và authorization. |
-| Clock offset/NTP health | Phát hiện notBefore/exp skew. |
-| Consumer inventory/last-seen | Tìm worker/job/region chưa chuyển credential. |
-| Rotation audit | Liên kết issue/activate/revoke với timeline. |
+| Certificate expiry horizon | Alert ahead of `notAfter` per policy thresholds. |
+| Token refresh success/failure | Catch broken refresh flows before access tokens expire. |
+| Secret lease remaining TTL | Track renewals and remaining runway. |
+| Credential version / loaded marker | Compare source version against process-loaded version. |
+| JWKS refresh / unknown `kid` | Catch signing-key propagation lag. |
+| TLS handshake failures by peer | Pinpoint failing endpoints, identities, and regions. |
+| 401/403 by issuer/audience/client | Separate auth validation from authorization denials. |
+| Clock offset / NTP health | Catch `notBefore`/`exp` skew early. |
+| Consumer inventory / last-seen | Spot workers, jobs, or regions still using old credentials. |
+| Rotation audits | Correlate issue/activate/revoke with timelines. |
 
-### Cảnh báo nên có
+### Recommended Alerts
 
-- Certificate sắp hết hạn theo policy (các mốc 30/14/7/1 ngày chỉ là ví dụ).
-- Token refresh failure tăng hoặc success ratio giảm.
-- Secret lease renewal fail hoặc remaining TTL thấp.
-- Credential chưa được load sau khi source version đổi.
-- Unknown kid/JWKS refresh failure.
-- Một client/issuer/provider có auth failures tăng đột ngột.
-- Consumer không hoạt động lâu nhưng vẫn nằm trong inventory.
-- Credential đã revoke nhưng vẫn có request sử dụng.
+- Certificates approaching expiry per policy (e.g., 30/14/7/1-day horizons as examples).
+- Rising token refresh failures or falling refresh success ratios.
+- Failed secret lease renewals or low remaining TTL.
+- Credential not loaded after source version increments.
+- Unknown `kid` or JWKS refresh failures.
+- Sudden auth failure spike for a specific client, issuer, or provider.
+- Long-idle consumers still registered in inventories.
+- Post-revocation requests still attempting to use retired credentials.
 
-Không gắn raw token, certificate private key, API key hoặc user ID làm metric label. Dùng issuer/client/key ID đã được thiết kế để hiển thị an toàn.
+Never attach raw tokens, private keys, API keys, or raw user IDs to metric labels. Use safe designed issuer/client/key IDs.
 
-## 16. Chẩn đoán theo đúng phía từ chối
+## 16. Diagnosing by Exact Rejecting Component
 
 ~~~mermaid
 flowchart TD
@@ -462,103 +462,103 @@ flowchart TD
     L --> M["Mitigate with approval and verify new auth"]
 ~~~
 
-### Xác định bên nào từ chối
+### Pinpointing Who Rejected
 
-- TLS handshake thất bại trước HTTP: xem client, proxy, gateway và peer TLS logs.
-- Gateway trả 401: kiểm tra gateway token validation/credential source trước khi sửa app.
-- App trả 403: xem authorization policy/claims/role.
-- Secret manager trả AccessDenied: workload chưa lấy được credential.
-- Provider trả invalid_client: client credential hoặc registration.
-- DB trả authentication failed: database account/credential/policy, không mặc định API token.
+- TLS handshake fails pre-HTTP: inspect client, proxy, gateway, and peer TLS logs.
+- Gateway returns 401: inspect gateway token validation / credential source before debugging the app.
+- App returns 403: inspect authorization policy, claims, and roles.
+- Secret manager returns `AccessDenied`: workload cannot fetch the credential.
+- Provider returns `invalid_client`: client credentials or registration mismatch.
+- DB returns authentication failed: database account/credential/policy—do not assume API token.
 
-Trace cần cho biết **span/peer/component** phát lỗi; status code một mình chưa đủ.
+Traces must reveal **which span/peer/component** emitted the error; HTTP status codes alone are insufficient.
 
-## 17. Quy trình điều tra theo timeline
+## 17. Timeline-Driven Investigation Workflow
 
-1. Ghi mốc auth/TLS error đầu tiên và các request/connection bị ảnh hưởng.
-2. Xác định credential type, issuer/provider, client identity và peer từ chối.
-3. Kiểm tra validity metadata: expiry, notBefore, revoke/disabled status.
-4. Kiểm tra clock/NTP và timezone ở issuer, workload, verifier.
-5. So source version, materialized version, loaded version và used version.
-6. Kiểm tra token claims/public key/CA trust theo diagnostic có quyền, không tiết lộ secret.
-7. Đối chiếu rotation, policy, IAM, certificate issuance và provider change.
-8. Liệt kê mọi consumers: API pods, workers, cron, mobile clients, DR, region.
-9. Phân biệt stale connection/session với new connection/refresh.
-10. Đánh giá security compromise, unauthorized use và dữ liệu có thể bị truy cập.
-11. Đề xuất mitigation/rotation có approval, guardrail, stop condition.
-12. Xác nhận new TLS handshake/token refresh/auth operation và nghiệp vụ.
+1. Record the first auth/TLS error timestamp and affected requests/connections.
+2. Identify credential type, issuer/provider, client identity, and rejecting peer.
+3. Inspect validity metadata: expiry, `notBefore`, revocation/disabled status.
+4. Check clocks/NTP and timezones on issuer, workload, and verifier.
+5. Compare source version, materialized version, loaded version, and used version.
+6. Inspect token claims, public keys, and CA trust via authorized diagnostics without exposing secrets.
+7. Correlate rotations, policies, IAM, cert issuance, and provider changes.
+8. Inventory all consumers: API pods, workers, crons, mobile clients, DR, regions.
+9. Separate surviving old connections/sessions from new connections/refreshes.
+10. Assess compromise, unauthorized usage, and potential data exposure.
+11. Propose mitigation/rotation with approvals, guardrails, and stop conditions.
+12. Verify new TLS handshakes, token refreshes, auth operations, and business flows.
 
-### Mẫu giả thuyết
+### Hypothesis Templates
 
 ~~~text
-H1: Client certificate hết hạn ở một nhóm worker.
-Ủng hộ: TLS alert certificate_expired, cert metadata notAfter đã qua.
-Phản chứng: server cert hoặc intermediate có thể là bên hết hạn.
-Kiểm tra: xác định peer và serial theo TLS diagnostics.
+H1: Client certificate expired on one worker group.
+Supporting: TLS alert certificate_expired; cert metadata shows past notAfter.
+Counter-evidence: server cert or intermediate CA could be the expired party.
+Check: identify peer and serial via TLS diagnostics.
 Owner: PKI + App TL. Checkpoint 10:45.
 
-H2: Access token bị coi là expired do clock skew.
-Ủng hộ: node time offset cao, token exp còn hạn theo issuer clock.
-Phản chứng: verifier clock/NTP thực tế có đồng bộ?
-Kiểm tra: time offset và validation outcome theo cùng request.
+H2: Access token rejected as expired due to clock skew.
+Supporting: high node time offset; token exp remains valid on issuer clock.
+Counter-evidence: is the verifier's NTP sync actually healthy?
+Check: time offsets and validation outcomes on the exact same request.
 Owner: Platform + Identity. Checkpoint 10:45.
 
-H3: Credential mới chưa đến mọi consumer.
-Ủng hộ: source version mới, loaded marker một số pod cũ.
-Phản chứng: tất cả consumers có thể đang dùng SDK refresh động?
-Kiểm tra: consumer inventory, refresh telemetry, new connections.
+H3: New credential has not reached all consumers.
+Supporting: new source version active while some pods report old loaded marker.
+Counter-evidence: could all consumers be using dynamic SDK refresh?
+Check: consumer inventory, refresh telemetry, new connections.
 Owner: Secrets + App. Checkpoint 10:50.
 ~~~
 
-## 18. Incident Command và phân vai
+## 18. Incident Command and Role Assignments
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibilities |
 | --- | --- |
-| **Incident Commander (IC)** | Xác định impact/SEV, mục tiêu, vai trò, escalation, checkpoint và Comms. |
-| **Technical Lead (TL)** | Xác định credential type, rejecting component, hypothesis và recovery DoD. |
-| **Application/Service Owner** | Consumer inventory, token/cert loading, connection pool, retry/refresh. |
-| **IAM/Identity Owner** | Issuer/client registration, token policy, claims, JWKS, role/scope. |
-| **PKI/Certificate Owner** | CA, certificate lifecycle, chain, revocation, renewal và trust bundles. |
-| **Secrets Owner** | Secret manager, lease, rotation, access policy và audit. |
-| **Platform/Network Owner** | NTP, DNS, gateway, mesh, distribution, rollout và connectivity. |
-| **Security Incident Lead** | Đánh giá compromise, containment, evidence và nghĩa vụ bảo mật. |
-| **Operator** | Preflight, approval, thao tác đúng scope và ghi audit. |
-| **Business/Support Owner** | Tác động người dùng, giao dịch, workaround và reconciliation. |
-| **Communications Lead** | Cập nhật đã xác minh, unknowns và mốc tiếp theo. |
-| **Scribe/Timekeeper** | Timeline, credential metadata an toàn, decision, owner và checkpoint. |
+| **Incident Commander (IC)** | Confirm impact/SEV, objectives, roles, escalations, checkpoints, Comms. |
+| **Technical Lead (TL)** | Identify credential type, rejecting component, hypotheses, recovery DoD. |
+| **Application/Service Owner** | Consumer inventory, token/cert loading, connection pools, retries/refreshes. |
+| **IAM/Identity Owner** | Issuer/client registration, token policies, claims, JWKS, roles/scopes. |
+| **PKI/Certificate Owner** | CAs, certificate lifecycles, chains, revocation, renewals, trust bundles. |
+| **Secrets Owner** | Secret managers, leases, rotations, access policies, audits. |
+| **Platform/Network Owner** | NTP, DNS, gateways, meshes, distribution, rollouts, connectivity. |
+| **Security Incident Lead** | Assess compromise, containment, evidence, security obligations. |
+| **Operator** | Preflight, approvals, scoped execution, audit logging. |
+| **Business/Support Owner** | User impact, transactions, workarounds, reconciliation. |
+| **Communications Lead** | Verified updates, unknowns, next update schedule. |
+| **Scribe/Timekeeper** | Timeline, safe credential metadata, decisions, owners, checkpoints. |
 
-### Khi nào cần chuyển cấp Security?
+### When to Escalate to Security
 
-- Credential/private key/token có thể bị lộ hoặc dùng trái phép;
-- certificate bị revoke vì compromise;
-- xuất hiện auth success từ nguồn/địa chỉ bất thường;
-- token audience/scope cho phép truy cập ngoài dự kiến;
-- permission bị mở rộng hoặc cross-tenant access;
-- audit log cho thấy credential dùng sau revoke;
-- private signing key hoặc CA key có khả năng bị compromise.
+- Credentials, private keys, or tokens may be exposed or misused;
+- a certificate was revoked due to compromise;
+- auth successes appear from unusual origins or IPs;
+- token audience/scope permits unintended broad access;
+- permissions widened or cross-tenant access occurred;
+- audits show credentials used post-revocation;
+- a private signing key or CA key may be compromised.
 
-**Expiry thuần túy không tự chứng minh compromise**, nhưng nếu nguyên nhân revoke không rõ hoặc có dấu hiệu lạm dụng, hãy chuyển cấp.
+**Pure expiry does not prove compromise**, yet whenever revocation reasons are unclear or abuse indicators appear, escalate immediately.
 
-## 19. Đánh giá impact và SEV
+## 19. Assessing Impact and SEV
 
-| Trục | Câu hỏi |
+| Axis | Questions |
 | --- | --- |
-| Phạm vi | Một service account, một tenant, một region hay toàn bộ client? |
-| Chức năng | Login, payment, API, batch, admin hoặc service-to-service? |
-| Tính bảo mật | Mất availability hay có unauthorized access/data exposure? |
-| Thời gian | Credential nào hết hạn, còn bao lâu tới các credential khác? |
-| Khả năng lan rộng | Shared certificate/token/CA hay một consumer riêng? |
-| Tác động nghiệp vụ | Request fail an toàn, transaction pending hay đã commit? |
-| Workaround | Có identity/credential thay thế hợp lệ và được duyệt? |
-| Nghĩa vụ | SLA, customer notice, privacy/security/legal requirement? |
+| Scope | One service account, one tenant, one region, or all clients? |
+| Function | Login, payment, API, batch, admin, or service-to-service? |
+| Security | Availability outage alone, or unauthorized access / data exposure? |
+| Timing | Which credential expired, and which others expire soon? |
+| Spread risk | Shared certificate/token/CA, or one isolated consumer? |
+| Business impact | Do requests fail safely, leave pending transactions, or commit partly? |
+| Workarounds | Is an alternate authorized valid identity/credential available? |
+| Obligations | SLAs, customer notices, privacy/security/legal rules? |
 
-Một certificate hết hạn trên endpoint phụ có thể là impact nhỏ; một signing key bị compromise có thể ảnh hưởng toàn bộ token do key đó phát hành. Một token refresh lỗi chỉ sau một giờ có thể khiến outage xuất hiện trễ và lan rộng khi các session đồng loạt hết hạn.
+An expired cert on a minor internal endpoint may be low impact; a compromised signing key can invalidate every token it minted. A token refresh failing after one hour can produce a delayed, cascading outage as user sessions expire together.
 
-## 20. Rotation credential: overlap, rollout và revoke
+## 20. Credential Rotation: Overlap, Rollout, and Revocation
 
-Rotation không chỉ là tạo secret mới. Nó là quá trình chuyển **issuer/provider, consumer, runtime cache, connection/session và dependency** sang identity mới mà không tạo outage hoặc mở cửa sổ rủi ro quá lớn.
+Rotation is not just generating a new secret. It transitions **issuers/providers, consumers, runtime caches, connections/sessions, and dependencies** to a new identity without outages or excessive exposure windows.
 
-### Trình tự có overlap khi hệ thống hỗ trợ
+### Overlap Sequence Where Supported
 
 ~~~mermaid
 sequenceDiagram
@@ -578,201 +578,202 @@ sequenceDiagram
     V-->>O: Confirm no required consumer depends on old version
 ~~~
 
-### Bảng kiểm soát rotation
+### Rotation Control Matrix
 
-| Giai đoạn | Bằng chứng | Điểm dừng |
+| Stage | Evidence | Stop Condition |
 | --- | --- | --- |
-| Inventory | Consumers, owner, scope, expiry, dependency. | Không rõ consumer nào dùng credential cũ. |
-| Issue | New version/serial/key ID, validity và audit. | Sai identity/scope/algorithm. |
-| Activate | Provider/peer chấp nhận credential mới. | New credential chưa được chấp nhận. |
-| Distribute | Secret sync, cert mount, JWKS publication, client registration. | Một số vùng/consumer chưa nhận. |
-| Load | Process/SDK/sidecar nạp version mới. | Loaded version chưa đồng nhất. |
-| Verify | New connection, token refresh, API/DB operation thành công. | Chỉ session cũ đang hoạt động. |
-| Revoke/retire | Approver, consumer inventory, overlap đã kết thúc. | Scheduled/DR/legacy consumer còn phụ thuộc. |
-| Audit | Không còn auth errors/old usage ngoài dự kiến. | Có credential cũ vẫn được dùng. |
+| Inventory | Consumers, owners, scopes, expiry, dependencies. | Unclear which consumers rely on old credential. |
+| Issue | New version/serial/key ID, validity, audit. | Wrong identity, scope, or algorithm. |
+| Activate | Provider/peer accepts new credential. | New credential rejected. |
+| Distribute | Secret sync, cert mount, JWKS publish, client registration. | Regions/consumers missing update. |
+| Load | Process/SDK/sidecar loads new version. | Inconsistent loaded versions. |
+| Verify | New connections, token refreshes, API/DB ops pass. | Only old sessions succeeding. |
+| Revoke/retire | Approver sign-off, consumer inventory checked, overlap ended. | Scheduled/DR/legacy consumers still depend on it. |
+| Audit | Zero unexpected auth errors or old-credential usage. | Old credential still actively used. |
 
-### Provider không hỗ trợ overlap
+### When the Provider Does Not Support Overlap
 
-Một số database/API chỉ cho phép một password hoặc key active. Khi đó cần chiến lược phù hợp:
-- tài khoản/identity song song nếu provider cho phép;
-- maintenance window và rollout phối hợp;
-- credential broker/proxy che chuyển đổi;
+Some databases or APIs allow only one active password or key. Choose a safe strategy:
+- parallel accounts/identities if supported;
+- coordinated maintenance window and rollout;
+- credential broker/proxy abstracting cutover;
 - staged client migration;
-- short controlled cutover có capacity và fallback đã duyệt.
+- short approved controlled cutover with sufficient capacity and fallback.
 
-**Không giả định overlap luôn khả thi.** Không tự giữ credential cũ hoạt động vô hạn; điều đó làm giảm hiệu quả rotation và có thể vi phạm policy.
+**Never assume overlap is always possible.** Equally, never leave old credentials active indefinitely—that weakens security and breaches policy.
 
-## 21. Certificate rotation và trust bundle rollout
+## 21. Certificate Rotation and Trust Bundle Rollouts
 
-Certificate rotation cần xem cả **leaf certificate, private key, intermediate CA và trust anchor**. Thay leaf cert nhưng quên trust chain có thể làm peer từ chối; thay root CA trước khi consumers tin root mới có thể tạo outage diện rộng.
+Certificate rotation spans **leaf certificates, private keys, intermediate CAs, and trust anchors**. Swapping a leaf cert before peers trust the new chain breaks handshakes; replacing a root CA before consumers trust the new root triggers wide outages.
 
-### Staged trust rotation
+### Staged Trust Rotation
 
-1. Phát hành CA/trust bundle mới theo PKI policy.
-2. Phân phối trust bundle mới tới clients/servers trước khi dùng certificate mới nếu mô hình cho phép.
-3. Xác minh mọi runtime, sidecar, gateway và region đã nhận trust update.
-4. Phát hành leaf certificate mới và private key qua secret system an toàn.
-5. Reload TLS context hoặc rollout consumer theo cơ chế hỗ trợ.
-6. Thử new TLS handshakes/mTLS hai chiều từ đúng network path.
-7. Giữ CA/certificate cũ trong overlap được duyệt.
-8. Retire trust/key cũ sau khi không còn consumer cần và theo policy.
+1. Issue new CA/trust bundle per PKI policy.
+2. Distribute the updated trust bundle to clients/servers **before** activating new certs where supported.
+3. Confirm all runtimes, sidecars, gateways, and regions received trust updates.
+4. Issue new leaf certs and private keys via secure secret stores.
+5. Reload TLS contexts or roll out consumers as supported.
+6. Test bidirectional new TLS/mTLS handshakes on real network paths.
+7. Retain old CA/cert across the approved overlap window.
+8. Retire old trust/keys per policy once zero consumers rely on them.
 
-### Kiểm tra sau rotation
+### Post-Rotation Checks
 
-- SAN, EKU, issuer, chain, validity và serial;
+- SAN, EKU, issuer, chain, validity, and serial;
 - TLS version/cipher policy;
-- SNI và hostname;
-- client identity/role mapping;
-- connection pools/session resumption;
-- proxy/sidecar/gateway certificate state;
-- renewal/expiry monitoring và audit.
+- SNI and hostnames;
+- client identity/role mappings;
+- connection pools and session resumption;
+- proxy/sidecar/gateway certificate states;
+- renewal/expiry monitoring and audits.
 
-Nếu private key bị nghi compromise, ưu tiên containment và rotation khẩn theo Security Owner; staged overlap thông thường có thể không phù hợp.
+If private key compromise is suspected, prioritize containment and emergency rotation via the Security Owner; standard overlap windows may be inappropriate.
 
-## 22. Token signing key và access token expiry
+## 22. Token Signing Keys and Access Token Expiry
 
-Có hai vòng đời cần quản lý riêng:
-- **Token lifetime:** mỗi access token có exp; refresh token có policy riêng.
-- **Signing key lifetime:** issuer dùng key để ký; verifier cần public key tương ứng để xác minh.
+Manage two distinct lifecycles separately:
+- **Token lifetime:** each access token's `exp`, plus separate refresh token rules.
+- **Signing key lifetime:** issuer signs with a key; verifiers validate using the matching public key.
 
-### Khi access token hết hạn
+### When Access Tokens Expire
 
-1. Xác minh issuer và resource server đang áp dụng exp policy nào.
-2. Kiểm tra clock offset và token refresh flow.
-3. Xem refresh token có còn active, đúng client binding và chưa reuse/revoke.
-4. Kiểm tra token mới có đúng aud/scope/claims.
-5. Xác minh app lưu token mới nguyên tử và request sau refresh dùng token mới.
-6. Kiểm tra session/logout/revocation semantics.
+1. Confirm which `exp` policy issuer and resource server enforce.
+2. Check clock offsets and token refresh flows.
+3. Check whether refresh tokens remain active, client-bound, and unrevoked.
+4. Verify refreshed tokens carry valid `aud`/`scope`/claims.
+5. Confirm apps store refreshed tokens atomically and subsequent requests send the new token.
+6. Check session/logout/revocation semantics.
 
-### Khi signing key rotation
+### During Signing-Key Rotation
 
-- Issuer publish key mới và kid mới;
-- verifier refresh JWKS/trust data;
-- token mới được ký bằng key mới;
-- verifier cache key đúng;
-- token cũ còn hiệu lực được xác minh trong overlap;
-- key cũ được retire đúng lúc.
+- Issuer publishes new key and `kid`;
+- verifiers refresh JWKS/trust stores;
+- new tokens sign with the new key;
+- verifiers cache the new key cleanly;
+- older unexpired tokens validate during overlap;
+- old keys retire at the right time.
 
-Unknown kid không tự chứng minh token giả; có thể JWKS cache stale hoặc issuer propagation chậm. Tuy vậy không được bỏ signature verification để cho token qua.
+An unknown `kid` does not prove a forged token—it often means a stale JWKS cache or propagation delay. Even so, never skip signature verification to let tokens pass.
 
-## 23. Credential cache và connection pool
+## 23. Credential Caches and Connection Pools
 
-Process có thể giữ credential trong memory hoặc dùng nó khi tạo connection. Thay secret source không tự thay giá trị trong process.
+Processes hold credentials in memory or bind them when opening connections. Updating the secret source does not automatically refresh live processes.
 
-| Cơ chế | Điều có thể xảy ra |
+| Mechanism | What Can Happen |
 | --- | --- |
-| Env variable lúc container start | Process cũ tiếp tục giữ env cũ tới khi restart. |
-| Mounted secret file | File được cập nhật sau sync delay, app phải reload và xử lý atomic update. |
-| SDK in-memory token | SDK có cache/refresh schedule riêng. |
-| Connection pool | Connection đã xác thực có thể sống sau khi credential hết hạn; connection mới thất bại. |
-| TLS context/session cache | New certificate đã được phân phối nhưng process/proxy vẫn dùng context cũ. |
-| Sidecar/agent | Agent có thể refresh file nhưng app không nhận reload. |
-| Scheduled worker | Chỉ dùng credential vào chu kỳ tiếp theo, lỗi xuất hiện muộn. |
+| Container-start env vars | Existing processes keep old env until restarted. |
+| Mounted secret files | Files update after sync delay; app must reload and handle atomic swaps. |
+| SDK in-memory tokens | SDK maintains its own cache and refresh schedule. |
+| Connection pools | Authenticated connections outlive credential expiry; new connections fail. |
+| TLS context / session caches | New certs mounted while process/proxy holds old TLS context. |
+| Sidecars / agents | Agent refreshes files while app skips reloading. |
+| Scheduled workers | Uses credentials only at next run, surfacing failures late. |
 
-### Recovery không chỉ test request hiện tại
+### Recovery Means Testing Beyond Current Requests
 
-Cần kiểm tra:
+Verify:
 - new connections;
-- token refresh;
-- certificate handshake mới;
-- connection pool recycle;
-- scheduled jobs/cron;
-- worker scale-out hoặc pod reschedule;
-- disaster recovery/secondary region;
-- mobile clients offline rồi online lại.
+- token refreshes;
+- new certificate handshakes;
+- connection-pool recycling;
+- scheduled jobs/crons;
+- worker scale-outs and pod reschedules;
+- disaster recovery / secondary regions;
+- offline mobile clients coming back online.
 
-Một connection cũ vẫn thành công không chứng minh credential mới đã được nạp. Một pod vừa restart thành công không chứng minh worker chạy sau 24 giờ sẽ refresh được.
+An existing connection working proves nothing about new credentials. One freshly restarted pod passing proves nothing about whether workers refresh cleanly 24 hours later.
 
-## 24. Clock skew và time synchronization incident
+## 24. Clock Skew and Time Synchronization Incidents
 
-Clock skew có thể ảnh hưởng exp/nbf/iat validation, certificate notBefore/notAfter, signed request timestamp, Kerberos/workload identity, lease expiry, cache TTL, distributed lock và event ordering.
+Clock skew disrupts `exp`/`nbf`/`iat` validation, cert `notBefore`/`notAfter`, signed request timestamps, Kerberos/workload identities, lease expiries, cache TTLs, distributed locks, and event ordering.
 
-### Điều tra
+### Investigation
 
-- So UTC time của node, container host và issuer/verifier;
-- kiểm tra NTP/chrony sync state, offset và source;
-- xem clock step/slew event gần thời điểm lỗi;
-- xác minh custom code có dùng seconds/milliseconds;
-- kiểm tra timezone conversion chỉ ở presentation hay trong validation logic;
-- đánh giá node/region nào lệch và có chung hypervisor/time source không.
+- Compare UTC time across nodes, container hosts, issuers, and verifiers;
+- inspect NTP/chrony sync status, offsets, and upstream sources;
+- check clock step/slew events near error onset;
+- verify whether custom code confuses seconds vs. milliseconds;
+- confirm timezone conversions occur only at presentation, never validation;
+- identify affected nodes/regions and shared hypervisors/time sources.
 
 ~~~bash
-# Linux examples; read-only status commands.
+# Linux read-only time-sync status commands.
 date -u
 timedatectl status
 chronyc tracking
 chronyc sources -v
 ~~~
 
-Các lệnh tùy hệ điều hành và NTP client; output có thể lộ hostname/server nội bộ. Không thay đổi time service trong incident nếu chưa có quyền và kế hoạch. **Đổi đồng hồ thủ công trên production** có thể làm ảnh hưởng TLS, scheduler, database, distributed leases và event ordering.
+Exact commands vary by OS and NTP client; outputs may expose internal hostnames/servers. Never alter time services mid-incident without authorization and planning. **Manually changing clocks on production** disrupts TLS, schedulers, databases, distributed leases, and event ordering.
 
-### Clock skew allowance
+### Clock Skew Allowance
 
-Một số verifier cho phép leeway nhỏ quanh exp/nbf. Leeway phải phù hợp policy, có giới hạn và không trở thành cách kéo dài token tùy tiện. Nếu lệch đồng hồ là nguyên nhân, khôi phục time synchronization; không tăng leeway toàn hệ thống để che lỗi.
+Verifiers sometimes grant minor leeway around `exp`/`nbf`. Keep leeway policy-bounded rather than extending token windows arbitrarily. When skew is the root fault, fix time synchronization rather than inflating leeway globally.
 
-## 25. Những thao tác tuyệt đối tránh khi credential lỗi
+## 25. Actions Strictly to Avoid When Credentials Fail
 
-- Không paste access/refresh token, password, API key, private key hoặc secret value vào chat/ticket.
-- Không đưa token vào URL query string; URL thường bị log ở proxy/browser/history.
-- Không dùng decoder hoặc website công khai để kiểm tra token thật.
-- Không tắt TLS hostname/chain/revocation validation để làm request thành công.
-- Không tăng token lifetime hoặc clock skew leeway toàn hệ thống tùy tiện.
-- Không cấp role admin/wildcard IAM để vượt 403.
-- Không revoke credential cũ trước khi biết consumers đã chuyển, trừ khi Security containment yêu cầu.
-- Không rollback tới credential đã revoke/compromised.
-- Không ghi private key hoặc password vào command line/process arguments.
-- Không copy certificate private key sang máy cá nhân để kiểm tra.
-- Không xóa audit logs hoặc secret version history.
-- Không retry vô hạn token refresh hoặc login khi issuer đang rate limit.
+- Never paste access/refresh tokens, passwords, API keys, private keys, or secret values into chat/tickets.
+- Never place tokens in URL query strings, which get logged in proxies, browsers, and histories.
+- Never paste real tokens into public web decoders.
+- Never disable TLS hostname, chain, or revocation checks to force requests through.
+- Never arbitrarily lengthen token lifetimes or clock-skew leeway globally.
+- Never grant admin/wildcard IAM roles to silence 403s.
+- Never revoke old credentials before verifying consumers switched, unless Security containment requires it.
+- Never roll back to revoked or compromised credentials.
+- Never pass private keys or passwords on CLI arguments/process flags.
+- Never copy production private keys onto personal laptops for debugging.
+- Never delete audit logs or secret version histories.
+- Never infinitely retry token refreshes or logins while the issuer rate-limits.
 
-Nếu credential đã lộ, không chỉ xóa message. Cần Security Owner đánh giá nơi lưu bản sao, phạm vi truy cập, revoke/rotate, audit và thông báo theo policy.
-## 26. Truyền thông trong sự cố xác thực
+If a credential leaks, deleting a chat message is not enough. Have the Security Owner trace copies, assess exposure, rotate/revoke, preserve audits, and notify per policy.
 
-### Thông báo ban đầu
+## 26. Communicating During Auth Incidents
+
+### Initial Notification
 
 ~~~text
-[INC-208] 10:40 ICT — Đang điều tra
-Một số yêu cầu kết nối tới dịch vụ tích hợp đang bị từ chối xác thực.
-Đội ứng cứu đang xác minh vòng đời thông tin xác thực và trạng thái kết nối
-ở các thành phần liên quan. Chúng tôi chưa có ETA khôi phục đáng tin cậy.
-Cập nhật tiếp theo: 11:00 ICT.
+[INC-208] 10:40 ICT — Investigating
+Some requests connecting to an integrated service are failing authentication.
+The response team is verifying credential lifecycles and connection states
+across the affected components. We do not yet have a reliable recovery ETA.
+Next update: 11:00 ICT.
 ~~~
 
-### Sau rotation/mitigation
+### Post-Rotation/Mitigation
 
 ~~~text
-[INC-208] 11:15 ICT — Đang khôi phục
-Thông tin xác thực mới đã được triển khai trong phạm vi được kiểm soát.
-Các kết nối mới đang được kiểm tra cùng với những tác vụ chạy nền.
-Đội tiếp tục xác minh các yêu cầu trước đó bị gián đoạn và cập nhật khi
-đạt đủ điều kiện phục hồi.
-Cập nhật tiếp theo: 11:30 ICT.
+[INC-208] 11:15 ICT — Recovering
+Updated credentials have been deployed within a controlled scope.
+New connections are being verified alongside background tasks.
+The team continues checking earlier disrupted requests and will update
+once full recovery criteria are met.
+Next update: 11:30 ICT.
 ~~~
 
-### Nội bộ kỹ thuật
+### Internal Technical Update
 
 ~~~text
-11:18 ICT | partner-api: new TLS handshakes thành công trên canary region-a.
-Đã xác minh: certificate metadata đúng validity và chain trên canary.
-Đang kiểm tra: region-b trust propagation, cron consumers và old sessions.
-Không ghi cert private key/token vào incident record.
-IAM/PKI Owner kiểm tra rotation audit; Business Owner đối soát request pending.
+11:18 ICT | partner-api: new TLS handshakes succeeding on region-a canary.
+Verified: certificate metadata confirms valid dates and chain on canary.
+Verifying: region-b trust propagation, cron consumers, and older sessions.
+Do not record cert private keys or tokens in the incident record.
+IAM/PKI Owner checking rotation audits; Business Owner reconciling pending requests.
 IC A | TL B | Operator C | Security D | checkpoint 11:30 ICT.
 ~~~
 
-Không công bố certificate serial, key ID, issuer topology hoặc account identity nếu không cần thiết cho audience. Nếu có nghi compromise, dùng quy trình Security/Privacy/Legal/Comms. Giờ cập nhật tiếp theo không phải ETA khôi phục.
+Avoid publishing certificate serials, key IDs, issuer topologies, or account identities unless required for that audience. If compromise is suspected, follow Security/Privacy/Legal/Comms protocols. Next update times are not recovery ETAs.
 
-## 27. Recovery: năm lớp xác minh
+## 27. Recovery: Five Verification Layers
 
-| Lớp | Điều kiện đạt | Bằng chứng |
+| Layer | Pass Criteria | Evidence |
 | --- | --- | --- |
-| **Issuer/source** | Credential mới active, đúng identity/scope, chưa hết hạn. | Issuer/CA/secret manager audit metadata. |
-| **Distribution/load** | Tất cả consumer cần thiết nhận và load version mới. | Sync status, loaded marker, runtime reload. |
-| **Validation** | Chain/signature/expiry/issuer/audience/scope hợp lệ. | New handshake, token validation/refresh. |
-| **Service** | New connections/API/DB calls thành công, SLO ổn định. | Auth metrics, latency, error rates, pool. |
-| **Business/security** | Luồng nghiệp vụ đúng; credential cũ xử lý theo policy; không có tồn đọng chưa giao owner. | Synthetic/real transaction, audit, reconciliation. |
+| **Issuer/source** | New credential active, right identity/scope, unexpired. | Issuer/CA/secret manager audit metadata. |
+| **Distribution/load** | All required consumers received and loaded new version. | Sync status, loaded markers, runtime reloads. |
+| **Validation** | Chain/signature/expiry/issuer/audience/scope valid. | New handshakes, token validation/refreshes. |
+| **Service** | New connections and API/DB calls pass; SLOs steady. | Auth metrics, latency, error rates, pools. |
+| **Business/security** | Business flows accurate; old credential retired per policy; backlog owned. | Synthetic/real transactions, audits, reconciliation. |
 
-### Recovery checkpoint mẫu
+### Sample Recovery Checkpoint
 
 ~~~text
 CHECKPOINT 11:30 ICT | INC-208
@@ -787,313 +788,313 @@ CHECKPOINT 11:30 ICT | INC-208
 IC decision: monitoring according to policy; do not close unresolved follow-ups.
 ~~~
 
-### Cửa sổ quan sát
+### Observation Windows
 
-Nếu access token sống 60 phút, test 5 phút sau deploy không chứng minh refresh ổn. Nếu certificate chỉ được dùng khi connection mới tạo, phải test handshake mới. Nếu cron chạy hằng ngày, cần test được phép hoặc giao owner kiểm tra ở chu kỳ tiếp theo.
+If access tokens live 60 minutes, watching 5 minutes post-deploy cannot verify refreshes. If a cert only applies on new connections, test fresh handshakes. If a cron runs daily, run an authorized test or assign an owner for the next scheduled run.
 
-## 28. Tình huống 1 — Server certificate hết hạn
+## 28. Scenario 1 — Server Certificate Expired
 
-Một API nội bộ dùng server certificate hết notAfter vào 09:00. Một số client có connection pool cũ vẫn hoạt động; new TLS handshakes thất bại. Chỉ một region có cert chưa được renewal.
+An internal API uses a server certificate expiring at 09:00. Clients holding persistent connection pools keep working while new TLS handshakes fail. Only one region missed renewal.
 
-### Điều tra
+### Investigation
 
-- Xác định endpoint/region và server certificate nào được gửi.
-- Xem serial, issuer, notBefore/notAfter, SAN, EKU và chain.
-- Kiểm tra cert renewal job, secret sync, mounted file và TLS reload.
-- Phân biệt leaf certificate hết hạn với intermediate/trust chain.
-- Xem gateway/sidecar có certificate khác app backend không.
-
-### Mitigation
-
-- PKI Owner cấp/renew certificate đúng identity và policy.
-- Distribute tới region bị ảnh hưởng, reload/rollout canary.
-- Verify new handshake từ client path thật.
-- Theo dõi session/connection recycle và error rate.
-- Không tắt certificate verification hoặc trỏ tới endpoint không xác minh được.
-
-## 29. Tình huống 2 — Client certificate mTLS bị revoke
-
-Một private key client bị nghi lộ và PKI Owner revoke certificate trước expiry. Các worker cũ còn giữ certificate trong memory và một số connection đã mở vẫn sống; kết nối mới bị peer từ chối.
-
-### Phản ứng
-
-1. Kích hoạt Security Incident Response do có nghi compromise.
-2. Xác định workload/consumer, serial và thời gian revoke theo audit.
-3. Cấp certificate/key mới qua secret system có kiểm soát.
-4. Phân phối trust/identity mapping tới peer nếu cần.
-5. Canary new handshakes và xác nhận authorization.
-6. Rollout các consumers còn lại theo scope/approval.
-7. Xử lý old sessions, audit usage sau revoke và đánh giá dữ liệu.
-8. Không tái sử dụng private key bị nghi lộ chỉ để giữ availability.
-
-## 30. Tình huống 3 — Access token hết hạn sau thời gian chạy
-
-Một worker chạy ổn trong 55 phút rồi bắt đầu nhận 401. Nó lấy access token khi startup nhưng không có refresh loop. Pod vẫn Ready vì readiness chỉ kiểm tra process.
-
-### Điều tra
-
-- Kiểm tra token expiry metadata bằng diagnostic an toàn;
-- xác định refresh token/client credentials có được cấp không;
-- xem app có refresh logic, cache, clock skew hoặc exception bị nuốt;
-- kiểm tra retry behavior có gây request storm;
-- phân biệt token expired với 401 do audience/scope;
-- xác định worker nào đã ngừng xử lý và queue backlog.
-
-### Khôi phục
-
-- Dùng đúng refresh flow hoặc cấp token mới qua issuer đã được duyệt.
-- Sửa refresh scheduling để refresh trước expiry với jitter và lock/singleflight.
-- Kiểm tra token mới có audience/scope phù hợp.
-- Xác minh worker tiếp tục xử lý message đúng, idempotency/ack không bị sai.
-- Test qua ít nhất một vòng token refresh đại diện.
-
-## 31. Tình huống 4 — Refresh token reuse làm session bị revoke
-
-Mobile client có hai request song song cùng dùng refresh token cũ. Issuer áp dụng refresh-token rotation và phát hiện reuse, vô hiệu hóa token family. Người dùng bị đăng xuất hoặc API liên tục 401.
-
-### Điều tra và xử lý
-
-- Xác minh issuer policy và audit family status;
-- kiểm tra client có singleflight/serialization cho refresh;
-- xác định token storage có update nguyên tử không;
-- xem nhiều process/tab/device có chia sẻ refresh token không;
-- phân biệt reuse detection với token bị đánh cắp;
-- phối hợp Identity/Security nếu có dấu hiệu replay;
-- sửa concurrency handling, yêu cầu re-auth theo policy nếu family bị revoke;
-- không retry vô hạn refresh token đã bị từ chối.
-
-## 32. Tình huống 5 — JWKS key rotation chưa tới verifier
-
-Issuer bắt đầu ký JWT bằng key ID mới. Một số API replicas vẫn cache JWKS cũ và trả invalid signature/unknown kid, trong khi các replicas khác chấp nhận.
-
-### Điều tra
-
-- Segment auth failures theo verifier replica, issuer, kid và thời điểm;
-- kiểm tra JWKS endpoint có public key mới và overlap key cũ;
-- xem cache TTL, refresh-on-unknown-kid và network errors;
-- xác minh algorithm allowlist và issuer config;
-- kiểm tra đồng hồ và token exp riêng biệt.
+- Identify exact endpoint/region and presented server certificate.
+- Inspect serial, issuer, `notBefore`/`notAfter`, SAN, EKU, and chain.
+- Inspect cert renewal jobs, secret sync, mounted files, and TLS reload hooks.
+- Distinguish expired leaf certs from expired intermediates or stale trust stores.
+- Check whether gateways/sidecars terminate TLS with a different cert from the backend.
 
 ### Mitigation
 
-- Khôi phục JWKS distribution/refresh đúng cơ chế.
-- Canary verifier refresh, xác minh signature bằng public key mới.
-- Giữ old public key trong overlap theo policy.
-- Không bỏ signature verification hoặc chấp nhận mọi kid.
-- Kiểm tra mọi region/replica và token refresh.
+- PKI Owner issues/renews cert with accurate identity and policy.
+- Distribute to affected region and reload/roll out canary.
+- Verify new handshakes from real client paths.
+- Monitor session/connection recycles and error rates.
+- Never disable certificate verification or route to unverified endpoints.
 
-## 33. Tình huống 6 — Secret lease hết hạn do renewal bị lỗi
+## 29. Scenario 2 — mTLS Client Certificate Revoked
 
-Một service lấy database credential động với lease TTL 30 phút. Secret manager đổi policy, workload mất quyền renew. Existing DB connections tiếp tục chạy, nhưng khi pool tạo connection mới, auth failures tăng.
+A client private key is suspected exposed, so PKI revokes the certificate early. Older workers still hold the cert in memory and keep existing connections alive while peers reject new connections.
 
-### Điều tra
+### Response
 
-- Lease metadata, remaining TTL, renewal status và audit;
-- workload identity và IAM permission;
-- secret manager availability/rate limits;
-- process loaded version và connection pool behavior;
-- provider có còn chấp nhận credential cũ/new lease không.
+1. Trigger Security Incident Response due to suspected compromise.
+2. Identify affected workloads/consumers, serial, and revocation timestamp via audits.
+3. Issue new certificate/key via controlled secret systems.
+4. Distribute updated trust/identity mappings to peers if needed.
+5. Canary new handshakes and confirm authorization.
+6. Roll out remaining consumers per scope and approval.
+7. Clean up old sessions, audit any post-revocation usage, and assess data exposure.
+8. Never reuse a suspected compromised private key just to maintain availability.
 
-### Mitigation
+## 30. Scenario 3 — Access Token Expires Mid-Run
 
-- Khôi phục least-privilege renewal permission qua approval.
-- Cấp/renew lease hợp lệ theo secret owner.
-- Refresh application credential và tạo new connections có kiểm soát.
-- Không tăng lease TTL hoặc cấp admin wildcard để né lỗi.
-- Kiểm tra cron/worker và mọi vùng dùng cùng role.
+A worker runs fine for 55 minutes and then hits 401s. It fetches an access token once at startup without a refresh loop. Pods stay Ready because readiness checks only process state.
 
-## 34. Tình huống 7 — Clock skew làm certificate/token bị coi là chưa hợp lệ
+### Investigation
 
-Một node mới có clock chậm 7 phút sau khi hypervisor resume. Token nbf và certificate notBefore được phát hành theo thời gian chuẩn; request trên node đó bị từ chối, các node khác hoạt động bình thường.
-
-### Điều tra
-
-- Segment theo node/zone và verifier component;
-- đo UTC offset và NTP source;
-- so exp/nbf/notBefore với clock của issuer/verifier;
-- xem node resume/time service logs;
-- loại trừ issuer/audience/chain errors độc lập.
-
-### Khôi phục
-
-- Platform Owner khôi phục time sync theo quy trình.
-- Kiểm tra token/cert mới và request sau khi clock ổn định.
-- Đánh giá distributed locks, scheduler, audit timestamp và leases bị ảnh hưởng.
-- Không set giờ thủ công hoặc nới leeway toàn fleet.
-- Thêm alert clock offset và game day time drift.
-
-## 35. Checklist ứng cứu
-
-### Phân loại và impact
-
-- [ ] Đã xác định credential type và bên từ chối.
-- [ ] Phân biệt expired/revoked/not-yet-valid/invalid signature/permission denied.
-- [ ] Có scope: service, client, issuer, region, tenant, consumer và new/old connection.
-- [ ] Đã đánh giá security compromise và data exposure.
-- [ ] Có IC, TL, IAM/PKI/Secrets/Platform/Security/Business owner phù hợp.
-
-### Evidence
-
-- [ ] Certificate metadata: serial, issuer, SAN, EKU, notBefore/notAfter, chain.
-- [ ] Token metadata/claims qua diagnostic được phép; không lưu token.
-- [ ] Secret lease/version/renewal và consumer loaded marker.
-- [ ] Clock/NTP status ở issuer, workload và verifier.
-- [ ] JWKS/key ID/trust bundle propagation.
-- [ ] Audit rotation/revoke/permission change và timeline.
-- [ ] New handshake/token refresh/auth outcome được quan sát.
-
-### Mitigation
-
-- [ ] Inventory tất cả consumers kể cả cron, DR và offline clients.
-- [ ] New credential được issuer/provider chấp nhận trước khi mở rộng.
-- [ ] Có overlap hoặc cutover plan phù hợp provider semantics.
-- [ ] Approval, scope, Operator readback và guardrails rõ.
-- [ ] Không log/copy secret, private key hoặc bearer token.
-- [ ] Không tắt TLS validation, mở IAM quá mức hoặc rollback credential đã revoke.
-- [ ] Nếu nghi compromise, Security Incident Response được kích hoạt.
+- Inspect token expiry metadata via safe diagnostics;
+- verify whether refresh tokens or client credentials are available;
+- check for missing refresh logic, stale caches, clock skew, or swallowed exceptions;
+- check whether retries trigger request storms;
+- separate token expiry from audience/scope 401s;
+- identify stalled workers and queue backlogs.
 
 ### Recovery
 
-- [ ] Source credential active và đúng identity/scope.
-- [ ] Tất cả consumers cần thiết đã load version mới.
-- [ ] New TLS handshake, token refresh và connection recycle thành công.
-- [ ] SLO/auth errors ổn định qua cửa sổ phù hợp.
-- [ ] Scheduled/background/DR consumers có bằng chứng hoặc owner.
-- [ ] Credential cũ retired/revoked theo approval và audit.
-- [ ] Business requests/transactions pending được đối soát.
-- [ ] Follow-ups có owner, deadline và phép kiểm thử lại.
+- Use proper refresh flows or mint fresh tokens via authorized issuers.
+- Fix scheduling to refresh ahead of expiry with jitter and locking/singleflight.
+- Confirm new tokens hold right audience/scope.
+- Verify workers resume processing messages cleanly without ack/idempotency errors.
+- Observe across at least one full token refresh cycle.
 
-## 36. Sai lầm thường gặp
+## 31. Scenario 4 — Refresh Token Reuse Revokes Session
 
-| Sai lầm | Hậu quả | Cách làm đúng |
+A mobile client sends two concurrent requests using the same refresh token. The issuer enforces refresh-token rotation, detects reuse, and revokes the token family, logging users out or triggering persistent 401s.
+
+### Investigation and Handling
+
+- Verify issuer policy and inspect token-family audit status;
+- check client singleflight/serialization around token refreshes;
+- verify atomic token storage updates;
+- check whether multiple processes, tabs, or devices share one refresh token;
+- distinguish benign race reuse from stolen-token replay;
+- engage Identity/Security if replay indicators appear;
+- fix concurrency handling and prompt re-auth per policy if the family is revoked;
+- stop infinite retries against already-rejected refresh tokens.
+
+## 32. Scenario 5 — JWKS Key Rotation Has Not Reached Verifiers
+
+The issuer begins signing JWTs with a new `kid`. Some API replicas hold stale JWKS caches and return invalid signature / unknown `kid`, while other replicas accept tokens.
+
+### Investigation
+
+- Segment auth errors by verifier replica, issuer, `kid`, and time;
+- check JWKS endpoint for the new public key and old-key overlap;
+- inspect cache TTL, refresh-on-unknown-`kid`, and network errors fetching JWKS;
+- confirm algorithm allowlists and issuer settings;
+- check clocks and token `exp` independently.
+
+### Mitigation
+
+- Restore proper JWKS distribution/refresh behavior.
+- Canary verifier refresh and verify signatures with the new public key.
+- Keep old public keys valid during policy overlap.
+- Never bypass signature verification or blindly trust arbitrary `kid`s.
+- Verify all regions/replicas and token refreshes.
+
+## 33. Scenario 6 — Secret Lease Expires Due to Renewal Failure
+
+A service uses dynamic DB credentials with a 30-minute lease TTL. After a secret-manager policy edit, the workload loses `renew` permissions. Existing DB connections run on while new pool connections fail auth.
+
+### Investigation
+
+- Lease metadata, remaining TTL, renewal status, and audits;
+- workload identity and IAM permissions;
+- secret manager availability and rate limits;
+- loaded version in process and connection-pool behavior;
+- whether the provider accepts existing vs. new leases.
+
+### Mitigation
+
+- Restore least-privilege renewal permissions under approval.
+- Issue/renew valid leases via the secret owner.
+- Refresh app credentials and recycle connections under control.
+- Never inflate lease TTLs or grant wildcard admin to dodge errors.
+- Check crons/workers and all regions sharing that role.
+
+## 34. Scenario 7 — Clock Skew Makes Certs/Tokens Look Not-Yet-Valid
+
+A new node wakes after hypervisor resume with its clock 7 minutes behind. Tokens (`nbf`) and certs (`notBefore`) minted on accurate clocks fail validation on that node while peer nodes work fine.
+
+### Investigation
+
+- Segment by node/zone and verifier component;
+- measure UTC offset and NTP source;
+- compare `exp`/`nbf`/`notBefore` against issuer and verifier clocks;
+- inspect node resume and time-sync daemon logs;
+- rule out independent issuer/audience/chain bugs.
+
+### Recovery
+
+- Platform Owner restores time sync per runbook.
+- Verify new tokens/certs and requests once clocks stabilize.
+- Review affected distributed locks, schedulers, audit timestamps, and leases.
+- Never set clocks manually or inflate fleet-wide leeway.
+- Add clock-offset alerts and time-drift game days.
+
+## 35. Response Checklist
+
+### Classification and Impact
+
+- [ ] Identified credential type and exact rejecting component.
+- [ ] Separated expired/revoked/not-yet-valid/invalid signature/permission denied.
+- [ ] Scoped service, client, issuer, region, tenant, consumers, and new vs. old connections.
+- [ ] Evaluated security compromise and data exposure risks.
+- [ ] Engaged IC, TL, and IAM/PKI/Secrets/Platform/Security/Business Owners as needed.
+
+### Evidence
+
+- [ ] Certificate metadata: serial, issuer, SAN, EKU, `notBefore`/`notAfter`, chain.
+- [ ] Token metadata/claims via authorized diagnostics; zero raw tokens saved.
+- [ ] Secret lease/version/renewal status and consumer loaded markers.
+- [ ] Clock/NTP status across issuer, workload, and verifier.
+- [ ] JWKS/key ID/trust-bundle propagation status.
+- [ ] Rotation/revocation/permission-change audits and timeline.
+- [ ] New handshakes, token refreshes, and auth outcomes observed.
+
+### Mitigation
+
+- [ ] Inventoried all consumers including crons, DR, and offline clients.
+- [ ] Verified issuer/provider accepts new credentials before expanding rollout.
+- [ ] Planned overlap or cutover matching provider semantics.
+- [ ] Documented approvals, scope, Operator readback, and guardrails.
+- [ ] Kept secrets, private keys, and bearer tokens out of logs and chat.
+- [ ] Avoided disabling TLS validation, widening IAM, or rolling back revoked credentials.
+- [ ] Triggered Security Incident Response if compromise suspected.
+
+### Recovery
+
+- [ ] Source credential active with right identity and scope.
+- [ ] Required consumers loaded the new version.
+- [ ] New TLS handshakes, token refreshes, and connection recycles succeed.
+- [ ] SLOs and auth errors stable across a representative window.
+- [ ] Scheduled/background/DR consumers verified or assigned owners.
+- [ ] Old credentials retired/revoked under approval and audit.
+- [ ] Pending business requests/transactions reconciled.
+- [ ] Follow-ups have owners, deadlines, and retests.
+
+## 36. Common Pitfalls
+
+| Pitfall | Consequence | Right Practice |
 | --- | --- | --- |
-| Gọi mọi 401 là token expired. | Bỏ sót issuer/audience/signature/client config. | Xác định validator và error category. |
-| Gọi mọi 403 là credential sai. | Cấp quyền quá mức hoặc rotate không cần thiết. | Kiểm tra authorization scope/role. |
-| Certificate còn hạn nên kết luận hợp lệ. | Bỏ sót SAN, chain, EKU, revoke và trust. | Xác minh toàn bộ path validation. |
-| Tắt TLS verify để khôi phục. | Mất xác thực danh tính, tăng MITM risk. | Sửa cert/trust/hostname đúng authority. |
-| Copy token/private key vào bridge. | Credential có thể bị lộ và khó thu hồi bản sao. | Metadata, key ID, restricted audit. |
-| Rotate rồi revoke cũ ngay. | Consumer chưa chuyển sẽ outage. | Inventory, overlap/cutover, verify. |
-| Giữ credential cũ vô hạn. | Tăng cửa sổ compromise và vi phạm policy. | Revoke theo điều kiện và deadline. |
-| Chỉ test pod mới. | Cron/worker/DR/mobile vẫn dùng bản cũ. | Consumer inventory và lifecycle tests. |
-| Restart mọi pod sau secret update. | Connection storm, capacity loss và chưa chắc nạp được secret. | Canary controlled refresh/rollout. |
-| Tăng clock skew leeway rộng. | Kéo dài chấp nhận credential ngoài policy. | Sửa NTP/time source. |
-| Bỏ signature verification khi unknown kid. | Cho phép token giả mạo. | Refresh JWKS và verify theo allowlist. |
-| Retry refresh token cũ liên tục. | Reuse detection, lockout hoặc revoke token family. | Serialize refresh và cập nhật token nguyên tử. |
-| Cấp admin để sửa AccessDenied. | Mở rộng blast radius. | Least privilege và approval. |
-| Chỉ kiểm tra connection cũ. | New connection/refresh có thể vẫn fail. | Thử handshake/refresh mới. |
-| Đóng incident ngay khi login được. | Worker, batch và giao dịch tồn có thể còn lỗi. | Recovery DoD nhiều lớp. |
+| Calling every 401 "token expired." | Misses issuer, audience, signature, or client config bugs. | Identify validator and exact error category. |
+| Calling every 403 "bad credential." | Over-grants permissions or triggers pointless rotations. | Inspect authorization scope and role mappings. |
+| Assuming unexpired cert is valid. | Misses SAN, chain, EKU, revocation, and trust errors. | Verify full path validation. |
+| Disabling TLS verify to recover. | Drops identity verification and invites MITM. | Fix cert/trust/hostname via proper authority. |
+| Pasting tokens/private keys in bridge. | Exposes credentials; copies are hard to track/revoke. | Use metadata, key IDs, restricted audits. |
+| Rotating and revoking old immediately. | Unmigrated consumers suffer outages. | Inventory, overlap/cutover, verify first. |
+| Leaving old credentials valid forever. | Widens compromise window and violates policy. | Revoke per criteria and deadline. |
+| Testing only brand-new pods. | Crons, workers, DR, and mobile clients stay on old versions. | Full consumer inventory and lifecycle tests. |
+| Restarting all pods post-secret edit. | Connection storms, capacity drops, no proof secret loaded. | Controlled canary refresh/rollout. |
+| Widening clock-skew leeway broadly. | Accepts credentials outside policy bounds. | Fix NTP/time sync. |
+| Skipping signature checks on unknown `kid`. | Accepts forged tokens. | Refresh JWKS and verify against allowlists. |
+| Infinitely retrying old refresh tokens. | Triggers reuse detection, lockouts, or family revocation. | Serialize refreshes and update token storage atomically. |
+| Granting admin to clear `AccessDenied`. | Widens security blast radius. | Least privilege and proper approval. |
+| Testing only existing connections. | New connections/refreshes still fail later. | Test fresh handshakes and refreshes. |
+| Closing right after login succeeds. | Workers, batches, and pending items may still fail. | Multi-layer recovery DoD. |
 
-## 37. Bài tập thực hành
+## 37. Practice Exercises
 
-### Bài tập A — Certificate hết hạn hay sai trust?
+### Exercise A — Expired Cert or Broken Trust?
 
-Một client báo TLS failure. Certificate leaf còn hạn 20 ngày nhưng chain verify fail vì intermediate không có trong trust bundle. Cần kiểm tra gì trước khi cấp lại leaf?
+A client reports TLS failure. The leaf certificate has 20 days remaining, yet chain verification fails because an intermediate is absent from the trust bundle. What must you inspect before reissuing the leaf?
 
-*Gợi ý:* Chain server gửi, issuer/intermediate, trust store từng runtime, CA rotation và propagation. Gia hạn leaf không tự sửa trust path.
+*Hint:* Chain sent by server, issuer/intermediate, per-runtime trust stores, CA rotation, and propagation. Renewing the leaf alone will not fix the trust path.
 
-### Bài tập B — Token hết hạn hay clock skew?
+### Exercise B — Expired Token or Clock Skew?
 
-Verifier báo exp đã qua nhưng issuer audit cho thấy token mới được cấp một phút trước. Nêu các giả thuyết.
+The verifier rejects a token as expired (`exp` past), yet issuer audits show it was minted one minute ago. List hypotheses.
 
-*Gợi ý:* Node clock nhanh, exp seconds/milliseconds bug trong custom code, token cache cũ, issuer/verifier timezone/clock issue. Đo UTC offset và xem token metadata bằng công cụ được phép.
+*Hint:* Fast verifier clock, seconds/milliseconds bug in custom code, stale token cache, issuer/verifier timezone/clock skew. Measure UTC offsets and inspect safe token metadata.
 
-### Bài tập C — 403 sau credential rotation
+### Exercise C — 403 After Credential Rotation
 
-API key mới xác thực thành công nhưng request vẫn 403. Có nên rotate lại không?
+A new API key authenticates cleanly yet requests still return 403. Should you rotate it again?
 
-*Gợi ý:* Kiểm tra scope, role, client registration, tenant policy, endpoint resource và provider authorization. Authentication thành công không bảo đảm quyền.
+*Hint:* Inspect scopes, roles, client registration, tenant policies, resource ACLs, and provider authorization. Valid authentication does not grant authorization.
 
-### Bài tập D — Refresh token reuse
+### Exercise D — Refresh Token Reuse
 
-Hai thread refresh đồng thời, một token bị issuer từ chối do reuse. Thiết kế client xử lý thế nào?
+Two concurrent threads refresh together and the issuer rejects one for reuse. How should the client be designed?
 
-*Gợi ý:* Singleflight/serialization, atomic token storage, refresh lock có timeout, xử lý family revoked và re-auth theo policy. Không retry vô hạn.
+*Hint:* Singleflight/serialization, atomic token storage, timeout-bounded refresh lock, handling family revocation, and re-auth per policy. Never retry infinitely.
 
-### Bài tập E — Certificate rotation mTLS
+### Exercise E — mTLS Certificate Rotation
 
-Client cert mới đã được mount trên pod nhưng peer vẫn handshake fail. Liệt kê ít nhất năm kiểm tra.
+A new client cert is mounted on pods, yet the peer still fails TLS handshakes. List at least five checks.
 
-*Gợi ý:* App/sidecar reload, cert-key pair, EKU, SAN/identity, issuer/intermediate trust, peer mapping, connection pool và region propagation.
+*Hint:* App/sidecar reload, cert-key pairing, EKU, SAN/identity, issuer/intermediate trust, peer identity mapping, connection pool recycling, and regional propagation.
 
-### Bài tập F — Secret lease không renew
+### Exercise F — Secret Lease Fails Renewal
 
-Service đang dùng lease còn 3 phút; renewal trả AccessDenied. Có nên cấp quyền admin rộng cho service account?
+A service holds a lease with 3 minutes remaining while renewal returns `AccessDenied`. Should you grant broad admin rights to the service account?
 
-*Gợi ý:* Không. Xác minh identity/path/version, policy change và least privilege. Cấp/renew theo owner/approval, canary connection mới.
+*Hint:* No. Verify identity/path/version, policy changes, and least privilege. Restore/renew via owner/approval and canary new connections.
 
-### Bài tập G — Game Day 30 phút
+### Exercise G — 30-Minute Game Day
 
-Phân vai IC, App TL, IAM, PKI, Secrets, Platform, Operator, Security, Business và Scribe. Người hướng dẫn đưa inject:
-1. **Phút 0:** một nhóm API request bắt đầu nhận 401.
-2. **Phút 4:** server cert còn hạn nhưng client cert ở một worker đã hết hạn.
-3. **Phút 8:** token refresh cũng báo invalid_grant.
-4. **Phút 12:** phát hiện worker clock lệch và secret lease renewal fail.
-5. **Phút 16:** có đề nghị tắt TLS verify và tăng token leeway.
-6. **Phút 20:** PKI/Secrets xác minh credential mới nhưng một region chưa load.
-7. **Phút 24:** approver duyệt canary; Operator readback đúng cluster/region.
-8. **Phút 27:** new handshake pass, token refresh pass; cron consumer chưa chạy.
-9. **Phút 30:** IC quyết định monitoring, giao owner kiểm tra cron và cập nhật stakeholder.
+Assign IC, App TL, IAM, PKI, Secrets, Platform, Operator, Security, Business, and Scribe. Facilitator delivers injects:
+1. **Minute 0:** a subset of API requests starts returning 401.
+2. **Minute 4:** server cert is valid, yet one worker group's client cert expired.
+3. **Minute 8:** token refreshes also fail with `invalid_grant`.
+4. **Minute 12:** worker clock skew and secret lease renewal failure detected.
+5. **Minute 16:** someone proposes disabling TLS verification and inflating token leeway.
+6. **Minute 20:** PKI/Secrets confirm new credentials active, yet one region has not loaded them.
+7. **Minute 24:** approver authorizes canary; Operator reads back exact cluster/region.
+8. **Minute 27:** new handshakes and token refreshes pass; cron consumer has not run yet.
+9. **Minute 30:** IC sets monitoring, assigns cron owner, and schedules stakeholder updates.
 
-Đánh giá: nhóm có xác định đúng bên từ chối, phân biệt expiry/revoke/clock/permission, giữ bí mật, kiểm tra consumers và xác nhận new connections không?
+Evaluation: did the team identify the exact rejecting peer, separate expiry/revocation/clock/permission causes, protect secrets, inventory consumers, and verify new connections?
 
-## 38. Phòng ngừa và postmortem không đổ lỗi
+## 38. Prevention and Blameless Postmortems
 
-### Expiry inventory và ownership
+### Expiry Inventory and Ownership
 
-- Inventory certificate/token/API key/secret lease/service account theo service và consumer.
-- Mỗi credential có owner, issuer, scope, expiry/renewal policy và rotation runbook.
-- Theo dõi cả consumers hiếm dùng: cron, DR, batch, offline client, secondary region.
-- Có alert theo horizon đủ sớm để hoàn tất approval và rollout.
-- Phân biệt credential expiration với certificate chain/issuer expiry.
-- Kiểm tra account/client disabled và permission policy changes.
+- Maintain inventories of certs, tokens, API keys, secret leases, and service accounts by service and consumer.
+- Assign each credential an owner, issuer, scope, expiry/renewal policy, and rotation runbook.
+- Include rare consumers: crons, DR, batches, offline clients, secondary regions.
+- Alert with enough horizon to complete approvals and rollouts safely.
+- Track both end-entity expiry and CA/chain/issuer expiry.
+- Monitor account/client disabled states and permission policy changes.
 
-### Tự động hóa renewal có kiểm soát
+### Controlled Renewal Automation
 
-- Renewal chạy trước expiry với retry/backoff/jitter.
-- Alert khi renew fail, remaining TTL thấp hoặc loaded version stale.
-- Consumer hỗ trợ reload/refresh và báo version marker an toàn.
-- Rotation có canary, overlap hoặc cutover plan rõ.
-- Revoke/retire có điều kiện và audit.
-- Kiểm thử renewal failure, issuer outage, JWKS stale và clock drift.
+- Renew ahead of expiry with jittered exponential backoff retries.
+- Alert on renewal failures, low remaining TTL, or stale loaded versions.
+- Support runtime reload/refresh and emit safe version markers.
+- Define clear canary, overlap, or single-credential cutover plans.
+- Enforce conditional, audited revocation/retirement.
+- Test renewal failures, issuer outages, stale JWKS, and clock drift.
 
-### Security và observability
+### Security and Observability
 
-- Không log credential/private key/token.
-- Least privilege cho issuer, secret store, workload identity.
-- Token scope/audience ngắn và đúng resource.
-- Certificate SAN/EKU/chain được validate tự động.
-- Key/CA rotation có staged trust distribution.
-- Clock sync được giám sát trên nodes/workloads.
-- Alert theo issuer/client/peer/region/error category mà không tạo raw secret labels.
+- Never log credentials, private keys, or tokens.
+- Enforce least privilege across issuers, secret stores, and workload identities.
+- Keep token scopes/audiences tight and resource-specific.
+- Automate SAN/EKU/chain validation.
+- Use staged trust distribution during key/CA rotations.
+- Monitor clock synchronization across nodes and workloads.
+- Alert by issuer/client/peer/region/error category without raw secret labels.
 
-### Câu hỏi postmortem
+### Postmortem Questions
 
-1. Credential nào hết hạn/revoke và ai là owner lifecycle?
-2. Vì sao alert không đủ sớm hoặc không có người nhận?
-3. Consumer inventory có thiếu cron/DR/worker/mobile client?
-4. Renewal/rotation đã fail ở source, distribution, load hay provider acceptance?
-5. Có clock skew, JWKS cache, trust bundle hoặc connection pool góp phần?
-6. Vì sao canary hoặc synthetic check không phát hiện?
-7. Có credential bị lộ/unauthorized use hay chỉ expiry thuần túy?
-8. Có hành động tắt validation, mở quyền rộng hoặc chia sẻ secret không?
-9. Recovery đã thử new handshake, token refresh và scheduled consumer chưa?
-10. Runbook/approval/approver backup có rõ?
+1. Which credential expired/revoked, and who owns its lifecycle?
+2. Why did alerts arrive too late or lack recipients?
+3. Did the consumer inventory miss crons, DR, workers, or mobile clients?
+4. Did renewal/rotation fail at source, distribution, load, or provider acceptance?
+5. Did clock skew, JWKS caches, trust bundles, or connection pools contribute?
+6. Why did canaries or synthetic checks miss it?
+7. Was there credential exposure / unauthorized usage, or pure expiry?
+8. Did anyone disable validation, widen permissions, or expose secrets?
+9. Did recovery verify new handshakes, token refreshes, and scheduled consumers?
+10. Were runbooks, approvals, and backup approvers clear?
 
-### Action mẫu
+### Sample Actions
 
-| Phát hiện | Cải tiến | Kiểm chứng |
+| Finding | Improvement | Verification |
 | --- | --- | --- |
-| Certificate hết hạn trước khi renew. | Expiry inventory, alert horizon và owner. | Game day CA renewal chậm. |
-| Secret lease renewal fail. | Renewal telemetry, least-privilege policy test. | Revoke permission test có alert trước expiry. |
-| App không reload secret. | Runtime refresh/reload contract và loaded marker. | Rotate secret, xác minh new connection. |
-| JWKS cache stale. | Refresh-on-unknown-kid và overlap policy. | Rotate signing key trong canary. |
-| Clock drift không phát hiện. | NTP offset alert và node health gate. | Game day clock skew. |
-| Cron consumer dùng credential cũ. | Consumer inventory và scheduled lifecycle tests. | Chạy job test qua một vòng expiry. |
-| Revoke không có consumer check. | Approval gate và usage audit. | Tabletop revoke trước khi rollout xong. |
-| Incident chat chứa token. | Secret scanning, redaction và incident hygiene. | Kiểm thử không có token trong logs/tickets. |
+| Cert expired before renewal. | Expiry inventory, early-horizon alerts, clear owner. | Slow-CA-renewal game day. |
+| Secret lease renewal failed. | Renewal telemetry and least-privilege policy tests. | Permission-revoke test alerts ahead of expiry. |
+| App failed to reload secrets. | Runtime refresh/reload contract and loaded markers. | Rotate secret and verify new connections. |
+| JWKS cache went stale. | Refresh-on-unknown-`kid` and overlap policy. | Signing-key rotation in canary. |
+| Undetected clock drift. | NTP offset alerts and node health gates. | Clock-skew game day. |
+| Cron used stale credential. | Consumer inventory and scheduled lifecycle tests. | Run test job across an expiry boundary. |
+| Revoked without consumer check. | Approval gates and usage audits. | Pre-rollout-completion revocation tabletop. |
+| Token pasted in incident chat. | Secret scanning, redaction, incident hygiene. | Verify zero tokens in logs and tickets. |
 
-Mỗi action cần **owner, deadline, điều kiện hoàn thành và phép thử lại**. Không đổ lỗi cho người quên gia hạn; hãy tìm vì sao ownership, automation, alert, consumer inventory và change control không ngăn được sự cố.
+Every action needs an **owner, deadline, completion criteria, and retest**. Never blame an engineer for forgetting to renew; fix ownership, automation, alerting, consumer inventories, and change controls that allowed expiry to become an outage.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Kiểm tra chứng thư, token hoặc thông tin xác thực hết hạn phải phân biệt expiry với revoke, not-yet-valid, trust failure, wrong issuer/audience, permission và clock skew.** Xác minh metadata, issuer, scope, version, consumer và bên từ chối; không log hoặc chia sẻ bearer token/private key. Certificate còn hạn chưa chắc đúng SAN/chain/EKU; JWT có chữ ký hợp lệ chưa chắc đúng audience/scope; secret source mới chưa chắc process đã load. Rotation cần consumer inventory, overlap hoặc cutover phù hợp, canary, new handshake/token refresh và revoke có approval. Khi nghi compromise, chuyển cấp Security. **Recovery chỉ đủ khi issuer/source đúng, mọi consumer cần thiết đã load credential mới, validation và kết nối mới thành công, SLO/nghiệp vụ ổn định và credential cũ được xử lý theo policy.** Postmortem không đổ lỗi chuyển bài học thành expiry monitoring, renewal automation, clock health, trust distribution và runbook tốt hơn.
+**Inspecting expired certificates, tokens, or credentials requires separating expiry from revocation, not-yet-valid, trust failures, wrong issuer/audience, missing permissions, and clock skew.** Verify metadata, issuer, scope, version, consumers, and rejecting peer without logging or sharing bearer tokens or private keys. Unexpired certificates can fail SAN/chain/EKU checks; valid JWT signatures can fail audience/scope checks; updated secret stores do not prove processes loaded them. Rotations require consumer inventories, overlap or cutover plans, canaries, new-handshake/token-refresh checks, and approved revocations. Escalate suspected compromise to Security immediately. **Recovery is sufficient only when issuer/source is valid, required consumers loaded new credentials, validation and new connections succeed, SLOs/business flows hold, and old credentials are retired per policy.** Blameless postmortems turn these lessons into expiry monitoring, renewal automation, clock health, trust distribution, and stronger runbooks.

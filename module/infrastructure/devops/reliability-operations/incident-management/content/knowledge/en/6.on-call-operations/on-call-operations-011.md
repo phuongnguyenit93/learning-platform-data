@@ -1,477 +1,477 @@
-# Điều phối người thay ca trong sự cố kéo dài hoặc ngoài giờ
+# Coordinating Shift Relief During Prolonged or After-Hours Incidents
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **lịch trực nhận cảnh báo mới** với **phân công người đang tham gia một incident**; giải thích tại sao ca trực kết thúc không có nghĩa trách nhiệm ứng phó tự động chuyển hết sang người kế tiếp.
-- Nhận biết thời điểm cần **bổ sung hoặc thay responder, Incident Commander (IC), chuyên gia (SME), người ghi timeline và đầu mối truyền thông** trong một sự cố kéo dài, diễn ra ngoài giờ hoặc trùng nhiều ca.
-- Thiết kế quy trình **chọn người thay đủ điều kiện → tạo khoảng chồng lấn → bàn giao bối cảnh và thao tác → xác nhận tiếp nhận → công bố chuyển vai trò → theo dõi sau bàn giao**.
-- Bảo đảm không có khoảng trống ownership, không có hai người cùng thao tác thay đổi production xung đột và không mất khả năng nhận Sev1 mới trong lúc incident cũ còn mở.
-- Điều phối khi người trực thiếu ngủ, mất liên lạc, không đủ quyền, không có người thay hoặc nền tảng paging/incident bridge không hoạt động.
-- Sử dụng timeline, runbook, chỉ số và diễn tập để đánh giá chất lượng thay ca theo hướng **không đổ lỗi** và bảo vệ năng lực ứng phó dài hạn.
+- Distinguish **schedules for receiving new alerts** from **assignments inside an active incident**; explain why a shift ending does not automatically transfer ongoing incident roles to the next person.
+- Recognize when to **add or relieve responders, the Incident Commander (IC), specialists (SMEs), scribe, and communications lead** during prolonged, after-hours, or multi-shift incidents.
+- Design a workflow covering **selecting a qualified replacement → creating overlap → handing over context and active edits → confirming acceptance → announcing role transfer → post-handover check-in**.
+- Prevent ownership gaps, conflicting concurrent production edits, and blind spots for new Sev1s while an older incident stays open.
+- Coordinate when responders are sleep-deprived, unreachable, missing permissions, lacking immediate replacements, or when the paging/incident bridge fails.
+- Use timelines, runbooks, metrics, and drills to evaluate relief quality **blamelessly** and protect long-term response capacity.
 
-Bài thuộc chương **Trực vận hành** của module **DEVOPS_INCIDENT_MANAGEMENT**. Module hướng tới quản lý sự cố dịch vụ từ **phát hiện, phân cấp mức độ ảnh hưởng, tổ chức Incident Command, điều tra, giảm thiểu và xác nhận khôi phục** đến **truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó**. Trong một sự cố kéo dài, việc thay người không chỉ liên quan lịch làm việc: đây là **một thay đổi vận hành có rủi ro**, tác động trực tiếp đến tốc độ quyết định, khả năng phối hợp và an toàn khôi phục.
+This lesson belongs to the **On-Call Operations** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. The module covers service incident management from **detection, impact severity classification, Incident Command, investigation, mitigation, and recovery verification** through **emergency communications, blameless postmortems, runbook improvements, and response drills**. During prolonged incidents, swapping people goes beyond HR scheduling: it is a **risk-bearing operational transition** directly affecting decision speed, coordination, and safe recovery.
 
-> **Nguyên tắc:** Không ai phải duy trì một vai trò ứng phó vô thời hạn chỉ vì họ là người đầu tiên nhận cảnh báo. Nhưng cũng không được để người đó rời vị trí mà **chưa có người đủ năng lực, đã hiểu tình hình và xác nhận tiếp nhận nhiệm vụ**. Điều phối thay ca phải bảo vệ cả **tính liên tục của incident** lẫn **thời gian phục hồi của con người**.
+> **Principle:** Nobody should hold a response role indefinitely merely because they caught the first alert. Equally, nobody may walk away **without a qualified, briefed person confirming acceptance**. Relief coordination must protect both **incident continuity** and **human recovery time**.
 
-## 1. Vì sao sự cố kéo dài cần cơ chế thay người riêng?
+## 1. Why Prolonged Incidents Need a Dedicated Relief Mechanism
 
-Một sự cố nghiêm trọng có thể kéo dài qua nhiều ca trực do quá trình điều tra, kiểm tra dữ liệu, phục hồi dependency, chờ nhà cung cấp hoặc triển khai biện pháp giảm thiểu. Trong thời gian đó:
+A major incident can span multiple shifts due to investigation, data checks, dependency recovery, vendor wait times, or phased mitigations. During that span:
 
-- Người trực đã **ACK alert đầu tiên** có thể đã thức nhiều giờ, bị ngắt giấc ngủ hoặc không còn đủ tỉnh táo để làm thay đổi rủi ro cao.
-- Lịch on-call **tự động chuyển primary/backup** để nhận alert mới, nhưng incident cũ vẫn cần IC và technical lead có đầy đủ bối cảnh.
-- Phương án giảm thiểu đang áp dụng có thể là **failover, feature flag, khóa thay đổi hoặc giới hạn tải tạm**, cần người tiếp tục giám sát.
-- Nhiều team và vendor có thể đang xử lý những đầu việc khác nhau với mốc cập nhật riêng.
-- Một Sev1 mới có thể phát sinh trong lúc mọi người tập trung vào incident cũ.
-- Cập nhật khách hàng/stakeholder phải được duy trì ngay cả khi người ghi timeline hoặc communications lead đổi ca.
+- The engineer who **ACKed the first alert** may have been awake for hours, suffered broken sleep, or lost sharpness for high-risk changes.
+- On-call schedules **automatically rotate primary/backup** for new alerts, yet the older incident still needs an IC and technical lead with deep context.
+- Active mitigations such as **failover, feature flags, change freezes, or temporary load caps** require continuous monitoring.
+- Multiple teams and vendors may run parallel tracks with separate update deadlines.
+- A brand-new Sev1 can fire while everyone focuses on the existing outage.
+- Customer/stakeholder updates must keep flowing even as scribes or communications leads rotate.
 
-Nếu chỉ chuyển đổi tên trên lịch, đội dễ gặp **khoảng trống trách nhiệm**, lặp lại thao tác chẩn đoán, thất lạc quyết định, hoặc hai người tưởng người còn lại đang theo dõi một rủi ro.
+Relying solely on calendar name flips risks **ownership gaps**, repeated diagnostics, lost decisions, or two people each thinking the other watches a hazard.
 
-### 1.1. Hai “đồng hồ” hoạt động song song
+### 1.1. Three Clocks Running in Parallel
 
-| Đồng hồ | Điều nó xác định | Điều nó không tự quyết định |
+| Clock | What it governs | What it does not decide automatically |
 | --- | --- | --- |
-| **Đồng hồ lịch on-call** | Ai là primary, backup, tuyến cuối cho **alert mới** ở mỗi thời điểm | Ai đang là IC, technical lead hay SME của incident đã mở |
-| **Đồng hồ ứng phó incident** | Ai nhận từng vai trò/nhiệm vụ, các mốc cập nhật, quyết định, tiến độ giảm thiểu | Ai nhận pager của ca tương lai nếu lịch chưa cập nhật |
-| **Đồng hồ sức khỏe và nghỉ ngơi** | Khi nào cần thay người, giảm tải hoặc bố trí hồi phục theo chính sách | Không thể được suy ra chính xác chỉ từ thời gian ACK hoặc số tin nhắn |
+| **On-call schedule clock** | Who is primary, backup, final tier for **new alerts** at each time | Who serves as IC, technical lead, or SME on an already-open incident |
+| **Incident response clock** | Who holds each role/task, update deadlines, decisions, mitigation progress | Who gets paged for future unrelated alerts if schedule is unchanged |
+| **Health and rest clock** | When someone needs relief, reduced load, or recovery time per policy | Cannot be inferred reliably from ACK times or chat message counts alone |
 
-Một người có thể đã kết thúc **ca primary**, nhưng vẫn là technical lead được IC phân công trong incident. Nếu người đó cần nghỉ, phải **bàn giao vai trò technical lead** riêng. Ngược lại, primary mới có thể nhận alert mới nhưng **không tự động sở hữu** toàn bộ việc đang mở của ca cũ.
+Someone can finish their **primary shift** yet remain IC-assigned technical lead on an ongoing incident. To rest, they must **hand over the technical lead role** separately. Conversely, the incoming primary takes new alerts yet **does not automatically inherit** every open task from the prior shift.
 
-### 1.2. Thay người không phải dấu hiệu ứng phó thất bại
+### 1.2. Relief Is Not a Sign of Failed Response
 
-Một cơ chế thay ca tốt giúp:
+Effective relief coordination:
 
-1. Giữ quyết định có chất lượng khi sự cố kéo dài, tránh quá tải nhận thức.
-2. Duy trì người có quyền/kỹ năng mà không buộc một cá nhân hiện diện liên tục.
-3. Phân phối công việc và tạo chỗ để responder cũ **nghỉ và phục hồi**.
-4. Mở rộng xử lý song song khi có nhiều workstream hoặc incident.
-5. Bảo toàn timeline, bằng chứng và thông tin truyền thông để kiểm chứng khôi phục.
+1. Preserves decision quality during long outages by preventing cognitive overload.
+2. Sustains skilled/authorized coverage without trapping one individual indefinitely.
+3. Distributes work so outgoing responders can **rest and recover**.
+4. Scales parallel handling across multiple workstreams or concurrent outages.
+5. Preserves timelines, evidence, and comms context for recovery verification.
 
-Vì vậy, điều phối thay ca nên được **chuẩn bị ngay khi thấy khả năng incident kéo dài**, thay vì chỉ bắt đầu tìm người khi responder đã kiệt sức hoặc mất kết nối.
+Therefore, plan relief **as soon as an incident looks likely to drag on**, rather than waiting until responders burn out or drop offline.
 
-## 2. Phân biệt bốn hoạt động dễ nhầm lẫn
+## 2. Distinguishing Four Easily Confused Activities
 
-| Hoạt động | Mục tiêu | Ví dụ | Bằng chứng hoàn thành |
+| Activity | Goal | Example | Completion proof |
 | --- | --- | --- | --- |
-| **Thay lịch trực** | Đưa alert **mới** đến người có ca hiệu lực | An hết primary 09:00, Bình bắt đầu primary | Lịch/paging resolver đúng và Bình có thể ACK |
-| **Bổ sung responder** | Có thêm năng lực xử lý, **không nhất thiết thay owner cũ** | Chi hỗ trợ Data Platform điều tra database | Chi xác nhận nhiệm vụ, phạm vi và mốc cập nhật |
-| **Bàn giao vai trò incident** | Người mới thay IC, technical lead, communications hoặc SME | Bình nhận technical lead của Sev1 từ An | Người nhận read-back, IC công bố, timeline ghi mốc |
-| **Chuyển công việc tồn/hậu sự cố** | Đảm bảo ticket, dữ liệu, vendor follow-up không bị bỏ quên | Đội Finance nhận đối soát giao dịch vào giờ làm | Ticket có owner, hạn, tiêu chí hoàn tất |
+| **Rotating on-call schedule** | Route **new** alerts to the active shift | An finishes primary at 09:00, Binh starts primary | Schedule/resolver updated and Binh can ACK |
+| **Adding responders** | Expand capacity **without necessarily replacing old owners** | Chi joins to help Data Platform inspect DB | Chi confirms task, scope, and update time |
+| **Handing over incident roles** | Incoming replaces IC, technical lead, comms, or SME | Binh takes Sev1 technical lead from An | Receiver read-back, IC announces, timeline records timestamp |
+| **Transferring follow-ups / post-incident work** | Ensure tickets, data, vendor items do not get dropped | Finance takes transaction reconciliation during business hours | Ticket has owner, deadline, done criteria |
 
-**Không được lấy một thao tác làm bằng chứng cho thao tác khác.** Việc thay đổi schedule chỉ chứng minh đường nhận cảnh báo mới đã đổi. Việc tag Bình vào chat không chứng minh Bình đã tiếp nhận technical lead, và việc chuyển một ticket không đồng nghĩa incident đã khôi phục.
+**Never use proof of one activity as proof of another.** Updating the schedule proves only new-alert routing. @tagging Binh in chat does not prove Binh accepted technical lead, and filing a follow-up ticket does not prove the incident has recovered.
 
-### 2.1. Khác biệt giữa “relief” và “extra help”
+### 2.1. Difference Between "Relief" and "Extra Help"
 
-- **Relief/replacement (người thay nhiệm vụ):** người mới **nhận quyền sở hữu vai trò hoặc đầu việc**, người cũ có thể rời sau khi được giải phóng hợp lệ.
-- **Surge support (viện trợ tăng cường):** người mới **bổ sung năng lực** khi tải tăng; người cũ vẫn sở hữu phần việc đã được giao.
-- **Shadow/paired response:** người mới cùng quan sát hoặc thực hiện dưới hướng dẫn, **chưa được coi là người thay độc lập** nếu thiếu kỹ năng/quyền.
-- **IC handoff:** thay vai trò điều phối chung; **không mặc định** đồng thời đổi người sở hữu mọi đầu việc kỹ thuật.
+- **Relief / replacement:** incoming person **takes ownership of a role or task**, allowing the outgoing person to step off safely.
+- **Surge support:** incoming person **adds capacity** under high load while existing owners keep their assigned items.
+- **Shadow / paired response:** newcomer observes or acts under supervision; **does not count as independent relief** while lacking skills/access.
+- **IC handoff:** transfers overall command; **does not automatically** swap every technical stream owner.
 
-Quyết định dùng hình thức nào phụ thuộc **tác động, khả năng hiện tại, tính phức tạp, giới hạn thẩm quyền và mức tỉnh táo** của cả người đang ứng phó lẫn người có thể thay.
+Choosing the right mode depends on **impact, current capacity, complexity, authority limits, and fatigue levels** of both current and prospective responders.
 
-## 3. Ai chịu trách nhiệm điều phối người thay?
+## 3. Who Coordinates Relief?
 
-### 3.1. Các vai trò thường gặp
+### 3.1. Common Roles
 
-| Vai trò | Trách nhiệm khi incident kéo dài |
+| Role | Responsibility during prolonged incidents |
 | --- | --- |
-| **Incident Commander (IC)** | Giữ bức tranh chung, xác định vai trò nào cần thay, quyết định thứ tự/điểm chuyển an toàn, công bố owner mới, bảo đảm cập nhật và bàn giao |
-| **Operations/technical lead** | Mô tả kỹ thuật, trạng thái hệ thống, những thay đổi đang chạy, đề xuất người đủ kỹ năng và điều kiện bàn giao |
-| **Primary/backup theo lịch** | Tiếp nhận alert mới đúng ca; hỗ trợ hoặc thay responder incident khi được giao rõ |
-| **Schedule owner/on-call lead** | Kiểm tra coverage, người sẵn sàng, override, xung đột ca, giới hạn tải và cơ chế thay ca |
-| **SME/đội phụ thuộc** | Giữ hoặc chuyển đầu việc chuyên môn, bảo đảm quyền truy cập và tiến độ không mất |
-| **Communications lead** | Duy trì thông tin đã xác minh, người duyệt/cập nhật, nhịp truyền thông và các bên cần thông báo |
-| **Scribe/timeline owner** | Ghi quyết định, mốc chuyển vai trò, ai làm gì và thông tin chưa xác minh |
-| **Duty manager/người phân phối nguồn lực** | Huy động nhân lực hoặc quyết định vượt thẩm quyền IC theo policy; không thay IC một cách mặc định |
+| **Incident Commander (IC)** | Holds overall picture, identifies roles needing relief, picks safe transition order/points, announces new owners, protects comms and handovers |
+| **Operations / technical lead** | Summarizes tech state, system health, in-flight changes, recommends skilled replacements and handover criteria |
+| **Scheduled primary / backup** | Intakes new shift alerts; assists or relieves incident responders only when explicitly assigned |
+| **Schedule owner / on-call lead** | Checks coverage, availability, overrides, shift clashes, workload caps, and swap logistics |
+| **SME / dependency team** | Retains or transfers specialist tasks, keeps access and progress intact |
+| **Communications lead** | Maintains verified facts, approvers, update cadence, and stakeholder lists |
+| **Scribe / timeline owner** | Logs decisions, role transition timestamps, task owners, and unverified details |
+| **Duty manager / resource coordinator** | Mobilizes extra staff or rules beyond IC authority per policy; does not replace IC by default |
 
-Trong incident nhỏ, một người có thể đảm nhiệm nhiều vai trò. Khi tình hình kéo dài, nên cân nhắc **tách người điều phối khỏi người đang trực tiếp khắc phục**, nếu nguồn lực cho phép. Không chỉ định người không sẵn sàng chỉ để đủ sơ đồ tổ chức.
+In small incidents, one person may wear multiple hats. As duration grows, **separate coordination from hands-on technical fixing** whenever staffing allows. Never name unavailable people merely to fill an org chart.
 
-### 3.2. Ai có quyền quyết định chuyển?
+### 3.2. Who Holds Authority to Transfer Roles?
 
-Tổ chức nên ghi rõ chính sách:
+Organizations should clarify in policy:
 
-- Ai có quyền **thay primary/backup trong schedule**?
-- Ai có quyền **chỉ định IC mới** khi IC cũ cần nghỉ?
-- Technical lead có thể tự **bàn giao cho SME khác** hay cần IC xác nhận?
-- Khi phải huy động người ngoài giờ, **ai được phép gọi, theo tuyến nào, trong phạm vi hỗ trợ nào**?
-- Nếu không ai có thể nhận, **ai kích hoạt phương án khẩn cấp hoặc quản lý nguồn lực**?
+- Who may **edit primary/backup schedules**?
+- Who may **designate a new IC** when the active IC needs rest?
+- Can a technical lead **hand off directly to another SME**, or must the IC confirm?
+- When pulling people in after hours, **who may page whom, via which route, and under what support scope**?
+- If nobody can take over, **who triggers emergency staffing or resource management**?
 
-Không suy luận từ chức danh rằng manager được sửa mọi incident assignment hoặc tự bỏ qua quyền production. Quyền chỉ huy, quyền phê duyệt rủi ro và quyền kỹ thuật cần được phân biệt.
+Never assume from a manager's title that they can override every incident assignment or waive production privileges. Keep command, risk-approval, and technical-execution authorities distinct.
 
-## 4. Khi nào cần bổ sung hoặc thay responder?
+## 4. When to Add or Relieve Responders
 
-Không nên đợi một thời lượng cố định rồi mới thay người. Quyết định dựa trên **tác động và trạng thái người xử lý**, đồng thời theo thời hạn review do policy quy định.
+Do not wait for an arbitrary hour count before swapping people. Decide from **impact and responder condition**, alongside policy review intervals.
 
-### 4.1. Các tín hiệu kích hoạt
+### 4.1. Trigger Signals
 
-| Tín hiệu | Ý nghĩa | Hành động hợp lý |
+| Signal | Meaning | Reasonable action |
 | --- | --- | --- |
-| Incident có khả năng kéo dài qua ca kế tiếp | Sắp tới mốc lịch trực thay đổi | Lập kế hoạch relief và overlap từ sớm |
-| Responder đã tham gia nhiều giờ, bị ngắt giấc ngủ hoặc xin thay | Năng lực tiếp tục xử lý an toàn có thể giảm | Gọi người thay, bàn giao, bố trí nghỉ |
-| Người trực mất mạng, thiết bị hoặc quyền | Không thể duy trì phần việc đã nhận | Huy động backup/SME đủ quyền và chuyển ownership có xác nhận |
-| Đang có nhiều workstream hoặc incident mới | Một người không thể xử lý tất cả | Bổ sung người, chia nhiệm vụ và IC điều phối |
-| Công việc cần chuyên môn khác | Thiếu kiến thức miền hay quyền hợp lệ | Functional escalation, không đợi tới cuối ca |
-| Mốc cập nhật bị bỏ lỡ, responder không còn liên lạc | Rủi ro không có người theo dõi | Kiểm tra hiện diện, gọi backup, tái phân công khi cần |
-| Thay đổi production rủi ro cao sắp thực hiện | Cần quyết định tỉnh táo, peer review và rollback | Phân công hai người hoặc thay operator theo policy |
-| Vendor/đội khác chỉ làm trong một khung giờ | Sắp mất đầu mối phụ thuộc | Xác định người theo dõi và kế hoạch ngoài giờ |
+| Incident likely to cross shift boundary | Schedule rollover approaching | Plan relief and overlap early |
+| Responder worked many hours, lost sleep, or asks for relief | Safe sustained performance may drop | Summon replacement, hand over, arrange rest |
+| Responder loses network, device, or access | Cannot sustain assigned work | Mobilize authorized backup/SME and transfer ownership with confirmation |
+| Multiple workstreams or new incident arrives | One person cannot juggle all tracks | Add responders, split tasks, IC coordinates |
+| Different domain expertise needed | Missing domain skill or valid access | Functional escalation immediately—do not wait for shift end |
+| Missed update deadline, responder unreachable | Risk of unmonitored track | Presence check, call backup, reassign if needed |
+| High-risk production change upcoming | Needs sharp judgment, peer review, rollback | Pair two operators or swap in fresh operator per policy |
+| Vendor/other team works limited hours | Dependency contact about to go off-shift | Assign watcher and after-hours plan |
 
-**Người trực chủ động báo “tôi cần người thay” là tín hiệu vận hành hợp lệ.** Không yêu cầu người đó cung cấp thông tin sức khỏe riêng tư ngoài mức cần thiết để tổ chức coverage.
+**An on-call responder proactively stating "I need relief" is a valid operational trigger.** Never demand personal medical explanations beyond what is needed to arrange coverage.
 
-### 4.2. Trigger khẩn cấp và trigger lập kế hoạch
+### 4.2. Planned Triggers vs. Emergency Triggers
 
-- **Lập kế hoạch:** incident được dự báo kéo dài nhiều ca, cần chuẩn bị tên người thay, quyền, bối cảnh, thời điểm và overlap.
-- **Khẩn cấp:** người đang xử lý không còn khả năng phản hồi, lỗi liên lạc, sự cố bảo mật dữ liệu có tác động lớn hoặc một incident khác bắt buộc phải phân tải ngay.
+- **Planned:** incident projected to span shifts; line up replacement names, permissions, context, timing, and overlap ahead of time.
+- **Emergency:** active responder stops responding, comms fail, major data/security incident hits, or another Sev1 forces instant load splitting.
 
-Khi trigger khẩn cấp xuất hiện, **không chờ tới mốc đổi ca trên lịch**. IC hoặc tuyến điều phối phải huy động responder phù hợp ngay, ghi nhận trách nhiệm tạm thời và cập nhật kế hoạch.
+When an emergency trigger fires, **do not wait for the calendar shift boundary**. IC or coordination lead mobilizes an eligible responder right away, logs interim accountability, and adjusts plans.
 
-## 5. Lựa chọn người thay có năng lực thực sự
+## 5. Selecting a Truly Capable Replacement
 
-Một người “rảnh” không đồng nghĩa người đó có thể làm technical lead cho incident phức tạp.
+Someone being "free" does not qualify them to take over technical lead on a complex outage.
 
-### 5.1. Tiêu chí lựa chọn
+### 5.1. Selection Criteria
 
-1. **Năng lực miền:** hiểu service, phụ thuộc, runbook và các lớp rủi ro hiện hành.
-2. **Quyền phù hợp:** truy cập dashboard/log/trace, incident bridge và quyền thực hiện bước đã được duyệt khi cần.
-3. **Khả năng phản hồi:** có thiết bị, mạng, kênh dự phòng và có thể liên hệ/ACK.
-4. **Sức tải hiện tại:** không đang giữ một incident critical khác hoặc ca khác xung đột mà không có phương án chia sẻ.
-5. **Phạm vi thời gian:** biết mình nhận từ lúc nào đến lúc nào, khi nào phải bàn giao tiếp hoặc gọi hỗ trợ.
-6. **Ranh giới quyết định:** biết việc nào cần IC, Security, Data owner hoặc người có thẩm quyền phê duyệt.
-7. **Năng lực phối hợp:** dùng được kênh incident chính, ghi timeline và tuân thủ nhịp cập nhật.
-8. **Mức sẵn sàng:** đã đồng ý/được phân công có xác nhận theo chính sách; không mặc định có mặt chỉ vì được tag.
+1. **Domain competence:** knows the service, dependencies, runbooks, and current failure modes.
+2. **Valid access:** can open dashboards/logs/traces, incident bridge, and execute approved steps if needed.
+3. **Reachability:** has working device, network, fallback channel, and can receive/ACK pages.
+4. **Bandwidth:** not already holding another critical incident or clashing shift without load sharing.
+5. **Time boundary:** knows start and end expectations, when to hand over again, or when to escalate.
+6. **Decision boundaries:** knows what needs IC, Security, Data owner, or management approval.
+7. **Coordination fluency:** uses main incident channel, logs timeline, follows update cadence.
+8. **Confirmed availability:** explicitly accepted/assigned per policy; never assume availability from a chat "online" dot.
 
-### 5.2. Ba mô hình thay người
+### 5.2. Three Relief Patterns
 
-| Mô hình | Khi phù hợp | Guardrail |
+| Pattern | When it fits | Guardrail |
 | --- | --- | --- |
-| **Một người thay trực tiếp** | Phạm vi đầu việc rõ, người mới đã đủ năng lực | Handover read-back và xác nhận vai trò |
-| **Người mới + người cũ chồng lấn ngắn** | Có bối cảnh phức tạp, nhiều quyết định và thay đổi tạm | Thời gian overlap được thống nhất, người cũ được giải phóng sau xác nhận |
-| **Người mới ở chế độ paired/shadow** | Cần đào tạo hoặc chưa đủ quyền độc lập | Một responder đủ điều kiện vẫn chịu trách nhiệm; không gọi đây là relief hoàn tất |
+| **Direct single replacement** | Clear task scope, incoming already qualified | Read-back handover and confirmed role acceptance |
+| **Short overlap between incoming & outgoing** | Complex context, many rulings and temporary changes | Agreed overlap duration, outgoing released only after confirmation |
+| **Incoming in paired/shadow mode** | Training needed or lacking independent privileges | A qualified responder stays accountable; never label this full relief |
 
-IC có thể huy động **một technical lead và nhiều SME riêng**, thay vì tìm một người “biết tất cả”. Điều quan trọng là có một nơi tổng hợp tiến độ và trách nhiệm từng đầu việc.
+The IC may recruit **one technical lead plus separate SMEs** rather than hunting for one person who knows everything. What matters is one central place aggregating progress and task owners.
 
-### 5.3. Tránh biến backup thành “nguồn lực vô hạn”
+### 5.3. Avoid Treating Backup as "Infinite Capacity"
 
-Backup có thể đã bị gọi nhiều lần hoặc đang chịu một luồng công việc khác. Khi dự kiến cho backup thay primary trong incident, cần xác minh:
+Backup may already have fielded multiple pages or own another stream. Before moving backup into technical lead on an ongoing incident, verify:
 
-- Ai sẽ trở thành **backup của alert mới** nếu backup hiện tại chuyển sang technical lead?
-- Lịch trực có vô tình để cùng một người làm primary, backup và IC?
-- Backup có quyền, kinh nghiệm và khả năng tiếp tục qua phần thời gian cần thiết?
-- Nếu backup cũng cần nghỉ, tuyến **responder bổ sung hoặc escalation cuối** nào hoạt động?
+- Who becomes **backup for new alerts** if current backup steps into technical lead?
+- Did the schedule accidentally make one person primary, backup, and IC simultaneously?
+- Does backup hold permissions, skills, and stamina for the remaining duration?
+- If backup also needs rest, which **surge pool or final tier** backs them up?
 
-Nếu không bảo toàn được độ phủ cảnh báo mới, phải báo người có trách nhiệm phân phối nguồn lực, không “chấp nhận tạm lịch trống” mà không có fallback.
+If new-alert coverage cannot be preserved, escalate to resource coordination—never silently accept an unstaffed gap without fallback.
 
-## 6. Quy trình thay responder có xác nhận
+## 6. Confirmed Responder Relief Workflow
 
-### 6.1. Hai giai đoạn: chuẩn bị và chuyển quyền
+### 6.1. Two Phases: Preparation and Transfer
 
 ~~~mermaid
 flowchart TD
-    A["IC/technical lead nhận thấy cần relief"] --> B["Xác định vai trò, khung giờ, rủi ro"]
-    B --> C["Chọn người đủ quyền/kỹ năng và kiểm tra coverage"]
-    C --> D["Người thay xác nhận sẵn sàng + vào kênh incident"]
-    D --> E["Bàn giao trạng thái, quyết định, việc mở, rủi ro"]
-    E --> F{"Người nhận read-back và xác nhận nhận nhiệm vụ?"}
-    F -- "Chưa" --> G["Làm rõ hoặc tìm người thay khác"]
+    A["IC/tech lead identifies relief need"] --> B["Define role, window, and risks"]
+    B --> C["Select qualified/authorized person and check coverage"]
+    C --> D["Replacement confirms readiness + joins channel"]
+    D --> E["Hand over state, decisions, open items, risks"]
+    E --> F{"Incoming reads back and confirms task?"}
+    F -- "No" --> G["Clarify or select another replacement"]
     G --> C
-    F -- "Có" --> H["IC ghi mốc và công bố ownership mới"]
-    H --> I["Kiểm tra role/schedule và không còn thao tác trùng"]
-    I --> J["Người cũ được giải phóng / nghỉ theo chính sách"]
-    J --> K["Người mới cập nhật tiến độ theo mốc"]
+    F -- "Yes" --> H["IC logs timestamp and announces new ownership"]
+    H --> I["Verify role/schedule and zero conflicting actions"]
+    I --> J["Outgoing released / rests per policy"]
+    J --> K["Incoming updates progress at checkpoint"]
 ~~~
 
-Hình chỉ diễn tả trình tự ưu tiên. Khi cần khẩn cấp, một người có thể tạm tiếp nhận nhiệm vụ theo chỉ định IC trong khi hoàn thiện tài liệu; tuy nhiên **trạng thái ownership và rủi ro đang mở phải được nói rõ ngay**.
+This chart shows preferred order. In emergencies, IC may assign interim execution while documentation catches up, yet **ownership state and active risks must be stated immediately**.
 
-### 6.2. Bước 1 – Xác định điều gì thật sự cần thay
+### 6.2. Step 1 – Identify Exactly What Needs Relief
 
-Trước khi gọi người mới, IC trả lời:
+Before paging someone in, the IC clarifies:
 
-- Thay **IC**, **technical lead**, **người thao tác production**, **SME**, **scribe**, **communications lead**, hay chỉ **primary theo lịch**?
-- Người cũ có thể bàn giao trực tiếp không, hay đã mất liên lạc?
-- Mục tiêu là **thay hoàn toàn** để người cũ nghỉ, hay **thêm người** xử lý song song?
-- Dịch vụ vẫn cần người nhận alert mới trong khung 24×7 không?
-- Các thay đổi nguy cơ cao nào đang chạy, có thể chọn **điểm chuyển an toàn** không?
+- Are we relieving **IC**, **technical lead**, **production operator**, **SME**, **scribe**, **communications lead**, or just **scheduled primary**?
+- Can outgoing hand over live, or are they unreachable?
+- Is this **full replacement** so outgoing can rest, or **surge support** working in parallel?
+- Does the service still need 24×7 intake for new alerts?
+- Are high-risk changes mid-flight where a **safe transition point** can be chosen?
 
-### 6.3. Bước 2 – Tìm người và kiểm tra điều kiện
+### 6.3. Step 2 – Source and Verify Eligibility
 
-Dùng lịch primary/backup, roster SME hoặc tuyến điều phối đã được duyệt. Người thay cần **xác nhận sẵn sàng**, không suy ra từ trạng thái “online” trong chat. Kiểm tra quyền, công cụ, khả năng nhận page, tải công việc và điều kiện thời gian.
+Use approved primary/backup schedules, SME rosters, or coordination channels. Replacement must **confirm availability**, never inferred from chat presence. Verify permissions, tools, paging receipt, concurrent load, and time horizon.
 
-Nếu không có người đủ năng lực trong danh sách, chuyển cấp **quản lý nguồn lực/authority** theo chính sách; không gán cho người chưa được huấn luyện quyền thao tác rủi ro cao.
+If nobody eligible sits on the list, escalate to **resource management / authority** per policy; never assign high-risk production steps to untrained personnel.
 
-### 6.4. Bước 3 – Bàn giao theo rủi ro, không chỉ lịch sử
+### 6.4. Step 3 – Risk-Focused Handover, Not Just History
 
-Thông tin ngắn nhất mà người mới cần:
+Briefest essential briefing for the incoming responder:
 
-- Tác động hiện tại và bằng chứng mới nhất.
-- Severity, IC, technical lead, các đội đang tham gia.
-- Hành động nào **đang diễn ra**, ai là operator, điều kiện dừng/rollback.
-- Giả thuyết đã thử, kết quả, điều chưa rõ.
-- Rủi ro dữ liệu, bảo mật, phụ thuộc, các thay đổi tạm.
-- Mốc cập nhật, người nhận communications và các quyết định còn chờ.
-- Một đến ba bước quan trọng nhất trong khoảng thời gian tới.
-- Điều kiện nào đủ để giảm severity/khôi phục và ai xác nhận.
+- Current impact and latest verified evidence.
+- Severity, IC, technical lead, active teams.
+- **In-flight actions**, designated operator, stop/rollback conditions.
+- Hypotheses tested, outcomes, unknowns.
+- Data, security, and dependency risks plus temporary configs.
+- Update cadence, comms owner, pending approvals.
+- Top one to three priorities for the next block.
+- Criteria to lower severity / declare recovery and who confirms.
 
-Người nhận cần **read-back** những điểm tác động lớn: “Tôi nhận technical lead; chưa rollback flag; đang chờ đánh giá dữ liệu; sẽ cập nhật IC lúc 03:20; nếu saturation tăng vượt guardrail thì gọi Platform.”
+Incoming responder **reads back** high-impact points: "Taking technical lead; leaving failover flag active; awaiting data check; updating IC at 03:20; paging Platform if saturation crosses guardrail."
 
-### 6.5. Bước 4 – Chốt chuyển quyền và công bố
+### 6.5. Step 4 – Lock Transfer and Announce
 
-IC hoặc vai trò được ủy quyền ghi:
+IC or authorized role logs:
 
-- **Người giao, người nhận và vai trò cụ thể**.
-- **Thời điểm hiệu lực có timezone** và incident ID.
-- **Đầu việc đang chuyển**, ranh giới với những người vẫn xử lý.
-- **Người có quyền thao tác production** ở mỗi hạng mục.
-- **Người gửi cập nhật tiếp theo** và mốc thời gian.
-- **Trạng thái coverage alert mới** nếu lịch on-call cũng thay đổi.
+- **Outgoing, incoming, and exact role**.
+- **Effective timestamp with time zone** and incident ID.
+- **Transferred items** vs. streams staying with others.
+- **Designated production operator** per action.
+- **Next update owner** and timestamp.
+- **New-alert coverage state** if schedules also rotated.
 
-Người cũ chỉ được coi là **đã rời trách nhiệm được bàn giao** khi người mới xác nhận và kênh điều phối cập nhật. Nếu người cũ tiếp tục hỗ trợ với vai trò khác, phải ghi rõ để tránh gọi lại ngoài ý muốn.
+Outgoing responder is only **released from transferred duties** once incoming confirms and the coordination channel updates. If outgoing remains in a narrower advisory capacity, document that explicitly to avoid unexpected callbacks.
 
-### 6.6. Bước 5 – Kiểm chứng sau khi nhận
+### 6.6. Step 5 – Post-Takeover Verification
 
-Trong mốc review đầu tiên, xác minh người mới đã:
+At the first checkpoint after handover, verify incoming responder has:
 
-1. Đọc đúng SLI, dashboard và timeline.
-2. Biết các thay đổi đang hoạt động, rủi ro, quyền và người phê duyệt.
-3. Thực hiện/điều phối đầu việc tiếp theo theo runbook.
-4. Báo cập nhật đúng người, không bỏ nhịp truyền thông.
-5. Không tạo quyết định xung đột hoặc làm mất nhiệm vụ mở.
+1. Read accurate SLIs, dashboards, and timeline.
+2. Understood active changes, risks, rights, and approvers.
+3. Advanced or coordinated the next runbook step.
+4. Reported updates to the right venue on cadence.
+5. Avoided conflicting rulings or dropped open tasks.
 
-Một ACK nhận vai trò là **điểm bắt đầu trách nhiệm**, không phải bằng chứng incident đã giải quyết.
+Role acceptance ACK is **the start of accountability**, not proof the incident is solved.
 
-## 7. Thời điểm chuyển quyền khi đang thay đổi production
+## 7. Timing Transitions During Active Production Changes
 
-Đây là một trong những tình huống khó nhất. Một bước failover, migration hoặc rollback có thể ở giữa quy trình, trong khi operator cũ cần nghỉ.
+This is one of the hardest scenarios. A failover, migration, or rollback may be mid-way while the active operator needs rest.
 
-### 7.1. Những trạng thái cần phân biệt
+### 7.1. Action States to Distinguish
 
-| Trạng thái thao tác | Điều phối thay ca |
+| Action state | Relief coordination |
 | --- | --- |
-| **Chưa bắt đầu** | Giao kế hoạch, quyền, điều kiện rollback và để người mới nhận trước khi thực thi |
-| **Đang ở điểm chờ an toàn** | Cập nhật hiện trạng, kiểm tra guardrail; chuyển operator với read-back và xác nhận |
-| **Đang chạy thao tác không thể chia đôi** | IC chọn cách giữ một operator đủ khả năng đến điểm chuyển an toàn hoặc dùng quy trình thay khẩn cấp phù hợp |
-| **Đã hoàn thành nhưng chưa xác minh** | Giao nhiệm vụ kiểm chứng SLI, dữ liệu, backlog và thời gian quan sát |
-| **Có dấu hiệu nguy hiểm tức thời** | Ưu tiên hành động an toàn theo runbook, huy động người có quyền, không trì hoãn chỉ để hoàn thiện mẫu bàn giao |
+| **Not yet started** | Transfer plan, permissions, rollback criteria, and let incoming execute |
+| **At a safe pause checkpoint** | Summarize current state, check guardrails; swap operator with read-back and confirmation |
+| **Mid-atomic step that cannot split** | IC keeps qualified operator until safe pause, or executes approved emergency takeover |
+| **Completed, awaiting verification** | Hand over verification of SLIs, data, backlog, and soak time |
+| **Signs of imminent hazard** | Prioritize safe runbook action, summon authorized operator, never stall solely to polish handover notes |
 
-**Không có quy tắc chung “đóng băng mọi thay đổi trong lúc giao ca”.** Với Sev1, việc giảm thiểu khẩn cấp có thể cần tiếp tục. Mục tiêu là **một operator chịu trách nhiệm rõ ở từng thời điểm**, các quyết định/điều kiện dừng được ghi và không có hai người cùng thao tác xung đột.
+**There is no blanket rule "freeze all changes at handover."** During a Sev1, urgent mitigation may need to continue. The goal is **one accountable operator per moment**, documented rulings/stop conditions, and zero conflicting concurrent edits.
 
-### 7.2. Mẫu xác nhận quyền thao tác
+### 7.2. Sample Operator Transfer Statement
 
-> **03:12 ICT – Handover thao tác failover.** An bàn giao technical execution của bước chuyển traffic sang Bình. Trạng thái hiện tại: 30% traffic đã chuyển, dashboard X không vượt guardrail Y; lệnh chuyển tiếp chưa chạy. Bình xác nhận hiểu giới hạn 50%, cách dừng/rollback và người phê duyệt. IC xác nhận Bình là operator duy nhất từ 03:12; An không thực hiện thêm thay đổi, chuyển sang nghỉ sau khi đã ghi log.
+> **03:12 ICT – Failover execution handover.** An transfers technical execution of traffic shifting to Binh. Current state: 30% traffic shifted, Dashboard X within Guardrail Y; next shift step not yet run. Binh confirms knowing the 50% cap, stop/rollback procedure, and approver. IC confirms Binh as sole operator from 03:12; An ceases all production changes and steps off to rest after logging.
 
-Các thông số **30%, 50% và guardrail** trong ví dụ là giả định, không phải ngưỡng nên dùng cho mọi hệ thống.
+Figures **30%, 50%, and guardrail** are hypothetical examples, not universal thresholds.
 
-### 7.3. Chặn thao tác kép và mất quyền
+### 7.3. Preventing Dual Operators and Lost Privileges
 
-- Công bố operator chính cho mỗi action thay đổi trạng thái, kèm ID/ticket.
-- Duy trì nhật ký các lệnh/nhóm thay đổi đã thực hiện và trạng thái hiện tại.
-- Người mới kiểm tra quyền hợp lệ, không mượn account, token hoặc thiết bị của người cũ.
-- Nếu thiếu quyền, gọi người được cấp quyền hoặc quy trình phê duyệt; không dùng việc giao ca làm lý do bỏ qua kiểm soát.
-- Xác minh rollback/stop condition có thể được kích hoạt bởi người mới.
-- Nếu IC đổi cùng lúc, xác định rõ ai có thẩm quyền ra quyết định **trước và sau mốc giao vai trò**.
+- Announce one primary operator per state-changing action with ID/ticket.
+- Keep a live log of executed commands/changes and current state.
+- Incoming verifies personal valid rights—never borrow outgoing accounts, tokens, or devices.
+- If missing permissions, summon an authorized operator or follow approval flow; never let handover bypass controls.
+- Confirm incoming can trigger rollback/stop conditions.
+- If IC also swaps simultaneously, clarify who holds ruling authority **before and after the exact transition timestamp**.
 
-## 8. Điều phối IC, technical lead và communications qua nhiều ca
+## 8. Coordinating IC, Technical Lead, and Comms Across Shifts
 
-Một incident dài có thể cần **ba luồng bàn giao tách biệt**: điều phối, kỹ thuật và truyền thông.
+A long outage may require **three separate handover tracks**: command, technical, and communications.
 
-### 8.1. Handover IC
+### 8.1. IC Handover
 
-IC mới cần nhận:
+Incoming IC needs:
 
-- Severity, tác động, phạm vi dịch vụ, thời gian và mục tiêu ứng phó.
-- Danh sách người đang tham gia, vai trò, đầu việc, quyền quyết định và các tuyến escalation.
-- Các quyết định đã ra, phương án đã loại bỏ, điều kiện dừng/rollback và rủi ro.
-- Nhịp cập nhật nội bộ, stakeholder, khách hàng và thời điểm đã cam kết.
-- Những phụ thuộc/vendor, phê duyệt quản lý và điểm nghẽn nguồn lực.
-- Điều kiện xác minh khôi phục và việc còn mở.
+- Severity, impact, service scope, duration, and response goals.
+- Active participants, roles, workstreams, decision rights, and escalation paths.
+- Decisions made, rejected options, stop/rollback criteria, and risks.
+- Internal, stakeholder, and customer update cadence and committed times.
+- Dependencies/vendors, management approvals, and staffing bottlenecks.
+- Recovery verification criteria and open items.
 
-IC cũ công bố **IC mới đã nhận trách nhiệm** trong kênh chính; nếu chuyển ngoài giờ khi mất kênh, dùng bridge dự phòng và ghi lại khi hệ thống phục hồi. IC mới không cần thực hiện mọi thao tác kỹ thuật, nhưng phải giữ trách nhiệm phối hợp.
+Outgoing IC announces **incoming IC has taken command** in the main channel; if tools fail off-hours, use the backup bridge and backfill once tools recover. Incoming IC need not run technical commands, yet holds full orchestration accountability.
 
-### 8.2. Handover technical lead
+### 8.2. Technical Lead Handover
 
-Technical lead mới cần đặc biệt nắm:
+Incoming technical lead specifically needs:
 
-- SLI và triệu chứng; các dữ kiện chống lại giả thuyết ban đầu.
-- Topology và phụ thuộc liên quan, các công cụ/đường liên hệ SME.
-- Thao tác đã thực hiện, trạng thái thay đổi tạm và rollback.
-- Ai đang thao tác bước nào; không lặp test nguy hiểm.
-- Giới hạn quyền, rủi ro dữ liệu và điều kiện giảm thiểu.
-- Bằng chứng cần kiểm tra để xác minh phục hồi.
+- SLIs and symptoms; evidence disproving early hypotheses.
+- Topology, relevant dependencies, SME tools/contacts.
+- Executed actions, active temporary changes, and rollbacks.
+- Who operates which step; avoid repeating risky tests.
+- Privilege bounds, data risks, mitigation criteria.
+- Evidence required to verify recovery.
 
-### 8.3. Handover communications
+### 8.3. Communications Handover
 
-Communications lead mới cần biết:
+Incoming communications lead needs:
 
-- Bản cập nhật gần nhất **đã được xác minh và đã gửi**.
-- Đối tượng/kênh đã nhận, đối tượng còn cần thông báo.
-- Điều gì chưa biết, không được trình bày như nguyên nhân đã xác nhận.
-- Thời điểm cập nhật tiếp theo, người phê duyệt nội dung theo policy.
-- Khi nào thay đổi severity hoặc mốc khôi phục phải được truyền thông.
-- Phần ảnh hưởng còn tồn (retry, dữ liệu, đối soát) cần mô tả đúng.
+- Latest update **verified and already sent**.
+- Audiences/channels already notified vs. awaiting updates.
+- Known unknowns—never presented as confirmed root cause.
+- Next scheduled update time and policy content approvers.
+- Triggers requiring notice on severity changes or recovery milestones.
+- Residual impact (retries, data, reconciliation) needing accurate phrasing.
 
-**Tránh thay đồng thời cả ba vai trò mà không có overlap**, đặc biệt khi incident đang Sev1 và tác động tiếp tục tăng. Nếu bắt buộc chuyển gấp, IC hoặc đầu mối có thẩm quyền ưu tiên bảo toàn trách nhiệm điều phối và an toàn technical action.
+**Avoid swapping all three roles at once without overlap**, especially during an escalating Sev1. When forced into an urgent swap, IC or authorized leadership protects orchestration and production-action safety first.
 
-## 9. Khi incident xảy ra ngoài giờ làm việc thông thường
+## 9. When Incidents Strike Outside Normal Working Hours
 
-### 9.1. Dịch vụ hỗ trợ 24×7 và dịch vụ chỉ hỗ trợ theo giờ
+### 9.1. 24×7 Services vs. Business-Hours Services
 
-| Loại dịch vụ | Nghĩa vụ ứng phó | Cách gọi người thay |
+| Service class | Response obligation | How to summon relief |
 | --- | --- | --- |
-| **Production critical hỗ trợ 24×7** | Có primary/backup và tuyến cuối trong mọi giờ cam kết | Dùng lịch trực hợp lệ, kích hoạt relief ngoài giờ theo policy |
-| **Chỉ hỗ trợ trong giờ làm** | Incident ngoài giờ xử lý theo cam kết/ngoại lệ đã công bố | Không tự ý page nhân viên ngoài giờ nếu không có quyền; gọi tuyến emergency được thiết kế |
-| **Có đợt cao điểm/maintenance hỗ trợ tạm** | Thỏa thuận khung và người trực trước sự kiện | Roster chuyên biệt, shift overlap, kết thúc/rollback rõ |
-| **Có vendor hỗ trợ theo hợp đồng** | Khả năng liên hệ/giới hạn phản hồi tùy hợp đồng | Có owner nội bộ theo dõi, deadline và fallback khi vendor ngoài giờ |
+| **24×7 critical production** | Primary/backup and final tier across all committed hours | Use valid schedule, activate after-hours relief per policy |
+| **Business-hours support only** | After-hours incidents follow published exceptions/SLAs | Never arbitrarily page off-duty staff without authority; use designated emergency route |
+| **Planned peak / maintenance coverage** | Pre-agreed window and roster | Dedicated roster, shift overlap, clear end/rollback |
+| **Contractual vendor support** | Reachability/SLAs governed by contract | Maintain internal owner, deadlines, and fallback when vendor is off-hours |
 
-Không ghi “hỗ trợ 24×7” nếu thực tế lịch chỉ có một người không thể đáp ứng mọi giờ, không có backup hoặc quyền vận hành. Nếu nhu cầu cứu hệ thống vượt năng lực đã cam kết, báo đây là **rủi ro vận hành và quyết định ưu tiên**, không bịa ra tuyến thay người.
+Never label a service "24×7 supported" if the roster has one person unable to cover all hours or lacking backup and rights. If rescue demands exceed committed capacity, report an **operational capacity risk and priority decision** rather than inventing fake relief.
 
-### 9.2. Ngày lễ, múi giờ và follow-the-sun
+### 9.2. Holidays, Time Zones, and Follow-the-Sun
 
-- Ghi mốc nhận vai trò bằng **timestamp kèm UTC offset** hoặc UTC; không dùng “tối nay” hay “giờ bên kia”.
-- Với đội theo nhiều vùng, kiểm tra **DST, ngày lễ, lịch nghỉ, shift override** và ca kéo dài qua ngày.
-- Chú ý thời gian trùng ở thời điểm thay đổi giờ mùa hè; dùng công cụ lịch có xử lý timezone đúng và kiểm thử mốc.
-- Handover cross-region nên làm rõ **quyền truy cập, giới hạn dữ liệu theo vùng, kênh liên lạc và ngôn ngữ trao đổi**, không chỉ tên và giờ.
-- Nếu sự cố cần một đội ở vùng khác ngoài khung hỗ trợ của họ, IC phải dùng **tuyến được ủy quyền** và phân công owner cho đến khi họ nhận.
+- Record role takeovers with **timestamps plus UTC offset** or UTC; avoid "tonight" or "their local time."
+- Across multi-region teams, check **DST, holidays, vacation calendars, shift overrides**, and shifts crossing midnight.
+- Watch duplicate wall-clock hours during DST fall-back; use time-zone-aware scheduling tools and test boundaries.
+- Cross-region handovers must clarify **access rights, regional data boundaries, comms channels, and working language**, not just names and hours.
+- If an outage needs another region's team outside their support window, IC uses the **authorized escalation route** and keeps an interim owner until accepted.
 
-### 9.3. Sự cố diễn ra đúng lúc chuyển ca
+### 9.3. Incident Firing Right at Shift Change
 
-Khi Sev1 mới phát vào mốc đổi primary:
+When a new Sev1 arrives right as primary shifts:
 
-1. Đọc **alert ID, thời điểm gửi, routing policy và schedule có hiệu lực**.
-2. Xác định ai thực sự **ACK** và đang phản hồi.
-3. Nếu nhiều người cùng được page, công bố một đầu mối triage, phân việc cho người còn lại.
-4. Nếu không ai ACK, kích hoạt backup/tuyến cuối theo timer; không chờ hai người “thống nhất trên chat”.
-5. Nếu incident phức tạp, kích hoạt IC theo mức tác động, sau đó bàn giao vai trò kỹ thuật riêng.
-6. Ghi mốc và đích nhận alert mới, tránh mơ hồ khi schedule thay đổi hoặc provider gửi lại notification cũ.
+1. Check **alert ID, send timestamp, routing policy, and active schedule**.
+2. Identify who actually **ACKed** and is responding.
+3. If both got paged, announce one triage lead and assign supporting tasks to the other.
+4. If nobody ACKs, let backup/final tier trigger per timer; never wait for two people to "hash it out in chat."
+5. If complex, activate IC by impact and hand over technical lead separately afterward.
+6. Log timestamps and new-alert routing target so provider retries do not cause confusion across the boundary.
 
-## 10. Nếu không có người thay ngay
+## 10. When No Immediate Replacement Is Available
 
-**Không có người thay** là tình huống cần được **đánh dấu và chuyển cấp**, không phải lý do buộc người đang mệt mỏi phải trực vô thời hạn.
+**No available replacement** must be **flagged and escalated**, never used to trap an exhausted responder indefinitely.
 
-### 10.1. Các bước cần thực hiện
+### 10.1. Steps to Take
 
-1. **Xác định nguy cơ hiện tại:** còn tác động tới khách hàng/dữ liệu không; người cũ còn có thể làm nhiệm vụ gì một cách an toàn?
-2. **Giữ một đầu mối điều phối:** IC hoặc tuyến incident intake công bố tạm thời ai tiếp nhận và những phần nào chưa có owner.
-3. **Kích hoạt backup, SME hoặc nguồn lực ứng cứu ngoài giờ** theo chính sách đã duyệt; yêu cầu ACK nhiệm vụ rõ.
-4. **Nếu cần, chuyển cấp quản lý nguồn lực** để quyết định điều chuyển người, ưu tiên công việc và hỗ trợ nghỉ.
-5. **Giảm tải có kiểm soát:** hoãn việc không khẩn cấp, chia nhỏ đầu việc, giới hạn thay đổi production rủi ro cao khi thiếu nhân sự phù hợp.
-6. **Bảo đảm pager của alert mới vẫn có đường nhận:** nếu backup chuyển sang xử lý incident, bố trí người dự phòng khác hoặc tuyến intake được ủy quyền.
-7. **Ghi rủi ro coverage và theo dõi đến khi có người nhận hợp lệ**; không báo “đã bàn giao” nếu mới gửi lời mời.
-8. **Sau khi ổn định, rà soát lịch, staffing, runbook và khả năng gọi hỗ trợ**, làm rõ lỗ hổng bằng postmortem không đổ lỗi.
+1. **Assess immediate hazard:** are customers/data actively harmed; what safe tasks can outgoing hold briefly?
+2. **Keep one coordination anchor:** IC or incident intake announces interim owners and flags unowned items explicitly.
+3. **Activate backup, SMEs, or after-hours surge rosters** per approved policy with explicit task ACKs.
+4. **Escalate resource management if needed** to reallocate staff, reprioritize work, and protect rest.
+5. **Shed load under control:** pause non-urgent work, split small tasks, freeze high-risk changes lacking adequate staffing.
+6. **Protect new-alert paging:** if backup took the active incident, assign another backup or authorized intake tier.
+7. **Keep coverage risk visible until a valid owner confirms**; never mark "handed over" merely upon sending an invite.
+8. **Post-stabilization, audit schedules, staffing, runbooks, and escalation** via blameless postmortem.
 
-### 10.2. Nếu người cũ đã mất liên lạc
+### 10.2. If the Outgoing Responder Loses Contact
 
-Không thể chờ handover trực tiếp. IC/đội điều phối nên:
+Direct live handover is impossible. IC/coordinating team should:
 
-- Tập hợp **timeline, dashboard, ticket, log thay đổi và bản cập nhật gần nhất** từ những nguồn được phép.
-- Xác minh người cũ đang là owner của những tác vụ **đang chạy** nào và có thao tác tự động tiếp tục không.
-- Huy động responder mới có quyền, dùng cơ chế **takeover khẩn cấp** theo runbook, tránh chạy lại thao tác khi chưa biết trạng thái.
-- Ghi rõ những thông tin **chưa xác minh**; không đoán rằng lệnh cũ đã thành công.
-- Liên hệ người cũ theo kênh phù hợp nếu cần nhưng **không chặn việc giảm thiểu an toàn** vì không gặp được họ.
-- Sau khi có bối cảnh bổ sung, cập nhật timeline và điều chỉnh kế hoạch.
+- Gather **timeline, dashboards, tickets, change logs, and latest updates** from authorized sources.
+- Identify which **in-flight tasks** they owned and whether any automation is running.
+- Mobilize an authorized incoming responder using an **emergency takeover protocol** per runbook, avoiding re-running commands blindly without knowing state.
+- Explicitly flag **unverified items**; never assume prior commands succeeded.
+- Try reaching the outgoing responder via appropriate channels, yet **never block safe mitigation** waiting on them.
+- Once context returns, reconcile the timeline and adjust plans.
 
-Tình huống mất liên lạc cần xử lý như **khuyết điểm về khả năng ứng phó** bên cạnh sự cố kỹ thuật; không quy lỗi cá nhân trước khi xem chất lượng paging, mạng, quyền truy cập và điều kiện làm việc.
+Loss of contact must be handled as a **response-capacity incident** alongside the technical fault—never blame individuals before inspecting paging, network, access, and working conditions.
 
-## 11. Bảo vệ nghỉ ngơi, năng lực phán đoán và tính bền vững
+## 11. Protecting Rest, Judgment, and Sustainability
 
-### 11.1. Nghỉ phục hồi là một phần của lịch ứng phó
+### 11.1. Recovery Rest Is Part of the Response Schedule
 
-Một chính sách ứng phó có trách nhiệm nên xác định:
+A responsible policy defines:
 
-- Cách responder **yêu cầu relief** hoặc báo không còn đủ khả năng tiếp tục.
-- Ai có quyền **điều chỉnh lịch, bố trí backup và bảo đảm người thay**.
-- Các giới hạn ca/ngày nghỉ và bù thời gian phù hợp **chính sách tổ chức, quy định lao động áp dụng và điều kiện thực tế**.
-- Khi nào cần **peer review hoặc người thao tác thứ hai** cho thay đổi rủi ro cao sau một đêm thiếu ngủ.
-- Cách giảm tải cuộc họp và công việc không khẩn cấp sau incident dài.
-- Cách ghi dữ liệu vận hành mà **không thu thập chẩn đoán hay thông tin sức khỏe riêng tư không cần thiết**.
+- How responders **request relief** or report inability to continue safely.
+- Who holds authority to **adjust schedules, assign backups, and secure replacements**.
+- Shift caps, rest intervals, and time-off-in-lieu aligned with **organizational policy, applicable labor laws, and real conditions**.
+- When **peer review or a second operator** is mandatory for high-risk changes after broken sleep.
+- How to clear daytime meetings and non-urgent work after long incidents.
+- How to log operational availability **without collecting unnecessary medical diagnoses or private health info**.
 
-Không đưa ra một ngưỡng cố định “X giờ là đủ ngủ” cho mọi người và mọi tổ chức. Kế hoạch relief phải dựa trên **sự sẵn sàng và khả năng ứng phó an toàn** cùng quy tắc đã được phê duyệt.
+Never prescribe a one-size-fits-all "X hours of sleep" quota across every role and jurisdiction. Base relief plans on **safe operational readiness** and approved policies.
 
-### 11.2. Chuyển ca để nghỉ không có nghĩa “bỏ incident”
+### 11.2. Stepping Off to Rest Is Not "Abandoning the Incident"
 
-Hành động an toàn gồm:
+Safe sequence:
 
-1. Responder đang mệt báo IC/schedule owner rằng cần thay.
-2. Tìm người thay đủ năng lực và thống nhất thời điểm.
-3. Bàn giao trạng thái, thao tác, rủi ro, thời hạn cập nhật.
-4. Người mới xác nhận trách nhiệm; IC công bố.
-5. Responder cũ được giải phóng hoặc chuyển nhiệm vụ rất hạn chế nếu đã thỏa thuận.
-6. Lịch ca tiếp theo được cập nhật để tránh pager tiếp tục đánh thức người đang cần nghỉ.
+1. Fatigued responder informs IC/schedule owner they need relief.
+2. Locate eligible replacement and agree on transition time.
+3. Hand over state, in-flight steps, risks, and update deadlines.
+4. Incoming confirms accountability; IC announces transfer.
+5. Outgoing steps completely off or keeps strictly bounded agreed advisory duties.
+6. Update upcoming pager schedule so alerts do not keep waking someone resting.
 
-**Không lấy số giờ thức, số lần ACK hoặc số sự cố gánh một mình làm thước đo cống hiến.** Cần xem đây là tín hiệu để cải thiện staffing và alert quality.
+**Never measure dedication by hours awake, ACKs, or solo incident endurance.** Treat heavy endurance as a signal to fix staffing and alert quality.
 
-### 11.3. “Khoảng chồng lấn” nên dài bao lâu?
+### 11.3. How Long Should "Overlap" Be?
 
-Thời lượng overlap phụ thuộc độ phức tạp và cấp độ tác động, không có số phút chung. Ví dụ minh họa, đội có thể dành **10–15 phút** cho một bàn giao thông thường hoặc nhiều hơn khi Sev1 đang có thay đổi production. Quy tắc quan trọng hơn con số:
+Overlap duration depends on complexity and severity, not a universal minute count. Illustratively, teams may budget **10–15 minutes** for routine handovers or longer during an active Sev1 with production edits. Core principles matter more than exact minutes:
 
-- Người mới có đủ thời gian **đặt câu hỏi và read-back**.
-- Không buộc người cũ tiếp tục cho đến khi incident kết thúc nếu relief đã được sắp xếp.
-- Tránh chuyển quyền giữa thao tác không thể chia đôi khi có thể chọn điểm an toàn.
-- Có mốc chuyển vai trò chính thức và lịch kiểm tra tiếp theo.
-- Nếu khẩn cấp không có overlap, dùng **tài liệu/timeline có nguồn và takeover protocol**.
+- Incoming has time to **ask questions and read back**.
+- Outgoing is not forced to stay until closure once relief is arranged.
+- Avoid switching mid-way through indivisible steps when a safe pause exists.
+- Log formal transition timestamp and next check-in time.
+- In emergencies without overlap, rely on **sourced timelines/logs and takeover protocols**.
 
-## 12. Mẫu runbook thay người trong incident kéo dài
+## 12. Relief Handover Runbook Template for Prolonged Incidents
 
-Đoạn sau là **mẫu Markdown cấu trúc**, cần điền giá trị thật từ nguồn chính thức và không sao chép số điện thoại, token hoặc dữ liệu khách hàng vào tài liệu rộng quyền.
+Below is a **structured Markdown template**; populate from official sources and never copy phone numbers, tokens, or customer PII into broadly accessible files.
 
 ~~~markdown
 # Incident relief handover — <incident-id>
 
-## A. Phạm vi và mốc
-- Dịch vụ / môi trường / region:
-- Incident ID, severity, mốc bắt đầu:
-- Thời điểm snapshot (YYYY-MM-DD HH:mm +offset):
-- Mốc dự kiến chuyển vai trò:
-- Người điều phối/IC hiện tại:
+## A. Scope and timestamps
+- Service / environment / region:
+- Incident ID, severity, start timestamp:
+- Snapshot time (YYYY-MM-DD HH:mm +offset):
+- Planned role transition time:
+- Current coordinator / IC:
 
-## B. Vai trò đang có và cần thay
-| Vai trò | Người hiện tại | Người thay dự kiến | Trạng thái ACK |
+## B. Active roles and relief plan
+| Role | Outgoing | Planned incoming | ACK state |
 | --- | --- | --- | --- |
 | IC | ... | ... | ... |
 | Technical lead | ... | ... | ... |
-| Operator của change | ... | ... | ... |
+| Change operator | ... | ... | ... |
 | SME | ... | ... | ... |
 | Communications | ... | ... | ... |
 | Scribe | ... | ... | ... |
 
-## C. Tình trạng và bằng chứng
-- Tác động đã xác minh, SLI, phạm vi khách hàng:
+## C. State and evidence
+- Verified impact, SLIs, customer scope:
 - Dashboard/log/trace/incident links:
-- Điều đã thử, kết quả, giả thuyết chưa xác minh:
-- Thay đổi production, flag, failover, migration đang chạy:
-- Điểm dừng an toàn, rollback và rủi ro dữ liệu:
+- Attempted steps, results, unverified hypotheses:
+- Active production changes, flags, failovers, migrations:
+- Safe stop points, rollbacks, and data risks:
 
-## D. Rủi ro và việc mở
-| ID | Rủi ro/việc | Owner trước → sau | Trigger / hành động | Mốc |
+## D. Risks and open items
+| ID | Risk / task | Old → new owner | Trigger / action | Deadline |
 | --- | --- | --- | --- | --- |
 | ... | ... | ... | ... | ... |
 
-## E. Điều phối và truyền thông
-- Bridge/kênh chính; fallback nếu không thể truy cập:
-- Ai đang nhận alert mới? Primary/backup theo lịch nào?
-- Bản cập nhật stakeholder gần nhất:
-- Communications owner và mốc thông báo tiếp:
-- SME/vendor/tuyến phê duyệt cần gọi:
+## E. Coordination and communications
+- Primary bridge/channel; fallback if unreachable:
+- Who handles new alerts? Which primary/backup schedule?
+- Last stakeholder update:
+- Communications owner and next notice time:
+- SME/vendor/approval contacts needed:
 
-## F. Xác nhận chuyển quyền
-- Người nhận đã mở dashboard, timeline và runbook:
-- Read-back ba điều rủi ro chính và bước tiếp theo:
-- IC/người có thẩm quyền công bố vai trò mới:
-- Mốc hiệu lực chuyển trách nhiệm:
-- Người cũ được giải phóng khỏi nhiệm vụ nào:
-- Lịch review đầu tiên của người mới:
-- Lỗi chưa giải quyết và tuyến escalation:
+## F. Transfer confirmation
+- Incoming opened dashboards, timeline, and runbook:
+- Read-back of top three risks and next steps:
+- IC/authorized role announced new assignment:
+- Effective accountability timestamp:
+- Duties outgoing is released from:
+- Incoming responder's first review checkpoint:
+- Unresolved gaps and escalation path:
 ~~~
 
-### 12.1. Phiên bản ngắn cho sự cố rất khẩn cấp
+### 12.1. Short Version for Ultra-Urgent Transitions
 
-Nếu không thể điền toàn bộ mẫu trước khi hành động, hãy truyền **tối thiểu**:
+If unable to fill the full template before acting, pass **at minimum**:
 
-> “INC-EXAMPLE-88 Sev1 Payment API. Tôi giao vai trò technical lead từ 03:20 ICT cho Bình; IC vẫn là Hà. Hiện tỷ lệ thanh toán thành công chưa ổn định, flag failover đang bật, queue chưa đối soát. Không chạy thêm chuyển tải trước khi kiểm tra guardrail ở dashboard X. Bình xác nhận đã mở runbook và nhận nhiệm vụ; cập nhật Hà lúc 03:30. Tôi ngừng thao tác production từ mốc giao.”
+> "INC-EXAMPLE-88 Sev1 Payment API. Handing technical lead at 03:20 ICT to Binh; Ha remains IC. Payment success remains unstable, failover flag active, queue unreconciled. Do not shift more traffic without checking Guardrail on Dashboard X. Binh confirms opening runbook and taking ownership; update Ha at 03:30. I am halting all production edits at transfer time."
 
-Sau đó bổ sung timeline đầy đủ. Không coi **bản chat** là nguồn sự thật lâu dài nếu incident system có vai trò lưu bản ghi chính thức.
+Backfill the full timeline afterward. Never treat **ephemeral chat messages** as the sole permanent record where an incident system owns official logs.
 
-## 13. Ví dụ cấu hình và logic điều phối
+## 13. Illustrative Policy Configuration and Logic
 
-Ví dụ sau là **pseudo-YAML**, không phải cú pháp triển khai của công cụ paging hoặc incident management cụ thể.
+The example below is **pseudo-YAML**, not live syntax for a specific paging or incident tool.
 
 ~~~yaml
 # PSEUDO-POLICY: for training only
@@ -527,7 +527,7 @@ audit:
   link_to_incident_and_change_timeline: true
 ~~~
 
-### 13.1. Thuật toán quyết định ở mức khái niệm
+### 13.1. Conceptual Decision Algorithm
 
 ~~~text
 when incident is active:
@@ -556,291 +556,291 @@ before declaring recovery:
     make sure open follow-up work has an owner
 ~~~
 
-**Lưu ý:** “keep one confirmed IC” là trạng thái mong muốn; nếu IC mất liên lạc, phải **kích hoạt thủ tục chỉ định IC tạm hoặc thay mới**, ghi rõ thời gian chuyển. Không được giả vờ luôn có IC khi thực tế chưa ai nhận vai trò.
+**Note:** "keep one confirmed IC" is the target state; if the IC loses contact, **trigger interim or replacement IC designation immediately**, logging the exact transition time. Never pretend an IC exists when nobody holds the role.
 
-## 14. Case study: Sev1 kéo dài qua hai ca và nhiều đầu việc
+## 14. Case Study: Sev1 Spanning Two Shifts and Multiple Workstreams
 
-**Bối cảnh giả định:** Payment API production được hỗ trợ 24×7. Ca đêm primary **An** kết thúc lúc **07:00 ICT**, backup **Chi**. Ca ngày primary **Bình**, backup **Dũng**. **Hà** đang là IC của một Sev1 từ 02:10; An là technical lead. Data Platform đang điều tra database, còn nhóm nghiệp vụ sẽ đối soát giao dịch vào giờ làm.
+**Hypothetical context:** Production Payment API has 24×7 support. Night primary **An** ends at **07:00 ICT**, backup **Chi**. Day primary **Binh**, backup **Dung**. **Ha** has served as IC on a Sev1 since 02:10; An is technical lead. Data Platform is checking the database, and a business team will reconcile transactions during business hours.
 
-### 14.1. Diễn biến giả định
+### 14.1. Illustrative Progression
 
-| Thời điểm ICT | Diễn biến | Quyết định và trách nhiệm |
+| Time (ICT) | Event | Decision and accountability |
 | --- | --- | --- |
-| **02:10** | SLI thanh toán giảm mạnh; An ACK và xác nhận tác động lớn | Mở incident theo tiêu chí, gọi IC Hà |
-| **02:35** | An cùng SME khoanh vùng lỗi kết nối, giảm ảnh hưởng bằng failover có kiểm soát | Ghi thay đổi, operator và rollback |
-| **04:15** | Ảnh hưởng giảm nhưng queue còn nhiều retry, vendor chưa trả lời | Incident chưa được xác nhận khôi phục đầy đủ |
-| **05:30** | IC dự báo sẽ còn công việc sau 07:00, An đã bị gián đoạn nhiều giờ | Bắt đầu kế hoạch thay technical lead, bảo vệ nghỉ |
-| **06:20** | Bình xác nhận có quyền, xem được dashboard/incident, không vướng Sev1 khác | Chuẩn bị tiếp nhận nhiệm vụ |
-| **06:35** | An bàn giao tình trạng, failover flag, rủi ro queue, điều đã thử; Bình read-back | IC xác nhận hiểu đúng các guardrail |
-| **06:50** | Bình nhận technical lead; Hà công bố chuyển trách nhiệm | An ngừng thao tác production, còn được hỏi bổ sung ngắn nếu đã thống nhất |
-| **07:00** | Schedule ca ngày có hiệu lực: Bình primary, Dũng backup | Kiểm tra alert mới route đúng; incident roles theo timeline riêng |
-| **07:15** | Bình cập nhật SLI và mốc kiểm tra đối soát cho IC | Xác minh khả năng tiếp tục ứng phó sau handover |
-| **08:40** | Nhóm nghiệp vụ vào ca, xác nhận nhận đối soát giao dịch | Công việc dữ liệu có owner và thời hạn |
-| **09:05** | SLI đã ổn nhưng còn nghi vấn giao dịch trùng | Chưa đóng toàn bộ nghĩa vụ khôi phục chỉ dựa lỗi HTTP giảm |
-| **10:30** | Dữ liệu và backlog đạt tiêu chí giả định; IC xác nhận phục hồi theo policy | Chuyển phần hậu sự cố có owner, truyền thông và postmortem |
+| **02:10** | Payment SLI drops sharply; An ACKs and confirms high impact | Opens incident per criteria, summons IC Ha |
+| **02:35** | An and SME isolate connection error, mitigate via controlled failover | Logs change, operator, and rollback |
+| **04:15** | Impact drops yet retry queue remains high, vendor silent | Full recovery not yet confirmed |
+| **05:30** | IC projects work past 07:00; An interrupted for hours | Starts technical lead relief plan to protect rest |
+| **06:20** | Binh confirms permissions, dashboard/incident access, zero Sev1 clash | Preps to accept duty |
+| **06:35** | An hands over state, failover flag, queue risk, tried steps; Binh reads back | IC confirms guardrails understood |
+| **06:50** | Binh accepts technical lead; Ha announces role transfer | An stops production actions, available only for brief agreed questions |
+| **07:00** | Day schedule takes effect: Binh primary, Dung backup | Checks new alerts route right; incident roles stay on separate timeline |
+| **07:15** | Binh updates SLIs and reconciliation check-in to IC | Confirms post-handover continuity |
+| **08:40** | Business team starts shift, confirms taking transaction reconciliation | Data work has explicit owner and deadline |
+| **09:05** | SLIs steady yet duplicate-transaction suspicion remains | Never close full recovery merely on lower HTTP errors |
+| **10:30** | Data and backlog meet illustrative criteria; IC confirms policy recovery | Hands off owned post-incident items, comms, postmortem |
 
-**Các mốc, nhân sự và diễn biến trên đều là ví dụ đào tạo**, không phải một SLA chuẩn hoặc mô tả hệ thống thật.
+**All timestamps, names, and events are training examples**, not standard SLAs or real systems.
 
-### 14.2. Vì sao nên thay technical lead trước đúng mốc 07:00?
+### 14.2. Why Relieve Technical Lead Before 07:00 Sharp?
 
-- Bình có thời gian **học bối cảnh và hỏi về thao tác đã thử** khi An còn tham gia.
-- An được **giải phóng khỏi vai trò** một cách rõ, thay vì ở lại không thời hạn.
-- Schedule 07:00 vẫn phục vụ **alert mới**, không bị nhầm với incident hiện hữu.
-- Dũng có thể làm backup ca ngày nếu Bình bị quá tải; cần kiểm tra quyền và khả năng nhận page.
-- Hà tiếp tục IC và giữ nhịp truyền thông, tránh chuyển mọi vai trò cùng một lúc.
+- Gives Binh time to **absorb context and ask about attempted steps** while An is still present.
+- Releases An **cleanly** instead of holding An open-ended.
+- Keeps the 07:00 schedule focused on **new alerts**, avoiding confusion with the existing outage.
+- Dung can back up day shift if Binh gets swamped; verify Dung's permissions and paging readiness.
+- Ha stays IC and preserves comms cadence, avoiding swapping every role at once.
 
-### 14.3. Nhánh A: An đang chạy một thao tác failover lúc 06:50
+### 14.3. Branch A: An Is Mid-Failover at 06:50
 
-Không tự dừng giữa bước không thể chia đôi nếu việc đó làm tăng rủi ro. Hà và An xác định **điểm dừng/chuyển an toàn**; hoặc Bình được hướng dẫn và nhận quyền operator theo cơ chế phù hợp. Bản ghi phải làm rõ **ai vận hành lệnh cuối, trạng thái hiện hành, điều kiện rollback** và thời điểm chuyển. Nếu An không còn có thể làm an toàn, ưu tiên takeover khẩn cấp bởi người có quyền, không đợi đủ thời gian overlap.
+Never halt an indivisible step mid-flight if doing so adds risk. Ha and An pick a **safe pause/transition point**, or Binh is briefed and assigned operator per approved mechanism. Logs must make clear **who executes the final command, current state, rollback criteria**, and transition timestamp. If An can no longer act safely, run an immediate authorized takeover without waiting out overlap.
 
-### 14.4. Nhánh B: một Sev1 mới xuất hiện lúc 07:03
+### 14.4. Branch B: New Sev1 Fires at 07:03
 
-Bình đang vừa nhận technical lead của incident cũ vừa là primary cho alert mới. Bình đánh giá mức tác động, gọi **Dũng hoặc responder bổ sung** nhận luồng thứ hai với ACK rõ. Hà hoặc IC khác được chỉ định theo chính sách điều phối những incident cần thiết; không tự gộp hai sự cố khi chưa có bằng chứng liên hệ. Nếu không đủ nhân lực, chuyển cấp nguồn lực ngay.
+Binh now holds technical lead on the old incident while serving as scheduled primary for new alerts. Binh assesses impact and summons **Dung or extra responders** to take the second stream with explicit ACK. Ha or another policy-assigned IC coordinates as needed; never merge two incidents without evidence of a shared cause. If staffing runs out, escalate resource management right away.
 
-### 14.5. Nhánh C: Bình thiếu quyền production
+### 14.5. Branch C: Binh Lacks Production Privileges
 
-Bình không thể thay technical lead độc lập cho những bước cần đặc quyền nếu chưa có người hỗ trợ hợp lệ. IC có thể chỉ định Bình theo dõi SLI/timeline, còn một operator đủ quyền nhận thao tác theo cách được phê duyệt; đồng thời giải quyết quyền theo quy trình. Không mượn tài khoản của An để “đỡ mất thời gian”.
+Binh cannot serve as independent technical lead for privileged steps without an authorized partner. IC may assign Binh to track SLIs/timeline while an authorized operator executes changes per approved workflow; resolve missing rights through proper channels. Never borrow An's account "to save time."
 
-### 14.6. Nhánh D: Hà cũng cần nghỉ
+### 14.6. Branch D: Ha Also Needs Rest
 
-IC mới được chọn và **bàn giao vai trò điều phối riêng**: severity, mục tiêu, quyết định, đội tham gia, truyền thông, điểm nghẽn và next update. Kênh incident công bố IC mới và thời điểm có hiệu lực; không chỉ thêm một manager vào chat rồi coi là xong.
+Select an incoming IC and conduct a **dedicated command handover**: severity, goals, decisions, active teams, comms, blockers, and next update. Incident channel announces incoming IC and effective timestamp; never drop a manager into chat and call it done.
 
-## 15. Một sự cố kéo dài qua nhiều ngày: chống thất lạc bối cảnh
+## 15. Multi-Day Incidents: Preventing Context Loss
 
-Khi incident vượt qua hai hoặc ba ca, **bản bàn giao bằng trí nhớ không còn đáng tin cậy**. Cần một hệ thống ghi chép thống nhất.
+Once an outage crosses two or three shifts, **memory-based handovers fail**. Maintain a unified written record.
 
-### 15.1. Cấu trúc bối cảnh tối thiểu
+### 15.1. Minimum Context Structure
 
-| Thành phần | Nội dung | Cách dùng khi đổi người |
+| Component | Content | How incoming uses it |
 | --- | --- | --- |
-| **Incident summary** | Sự cố, tác động, severity, thời điểm bắt đầu, trạng thái hiện tại | Đọc trong vài phút đầu |
-| **Live timeline** | Dữ kiện, quyết định, hành động, ai thực hiện, kết quả | Tránh lặp việc và giúp postmortem |
-| **Decision log** | Giả thuyết, lựa chọn, rủi ro, người phê duyệt | Biết vì sao đã chọn một phương án |
-| **Action tracker** | Đầu việc, owner, deadline, blocked state | Không bỏ sót công việc mở |
-| **Risk register** | Failover, dữ liệu, headroom, bảo mật, vendor, trigger | Nhận biết khi nào phải gọi hỗ trợ |
-| **Role roster** | IC, technical lead, SME, communications, người thay, thời điểm nhận | Chống khoảng trống và thao tác xung đột |
-| **Recovery criteria** | SLI, end-to-end, dữ liệu, backlog và thời gian quan sát | Không đóng incident sai |
-| **Communication log** | Đã nói gì, với ai, khi nào, mốc tiếp theo | Tránh cập nhật mâu thuẫn |
+| **Incident summary** | Problem, impact, severity, start time, current state | Read in first few minutes |
+| **Live timeline** | Facts, decisions, actions, actors, outcomes | Avoids repeating work and feeds postmortem |
+| **Decision log** | Hypotheses, options, risks, approvers | Explains why a path was picked |
+| **Action tracker** | Tasks, owners, deadlines, blocked states | Prevents dropping open items |
+| **Risk register** | Failover, data, headroom, security, vendor, triggers | Signals when to summon help |
+| **Role roster** | IC, tech lead, SMEs, comms, relief, takeover times | Prevents gaps and clashing edits |
+| **Recovery criteria** | SLIs, end-to-end, data, backlog, soak time | Prevents premature closure |
+| **Communication log** | What was told, to whom, when, next update | Prevents contradictory notices |
 
-### 15.2. Tóm tắt thay đổi từ ca trước
+### 15.2. Delta Summary Since Last Shift
 
-Người nhận không cần nghe lại tất cả sự kiện trong hai ngày. Một mẫu hữu ích là **“delta từ lần bàn giao trước”**:
+Incoming staff need not read two days of raw events immediately. A helpful pattern is **"delta since last handover"**:
 
-- Điều gì **đã thay đổi** về tác động/SLI/severity?
-- Những giả thuyết nào **được xác nhận hoặc bị bác bỏ**?
-- Những thao tác nào **đã thực hiện**, điều kiện rollback nào thay đổi?
-- Những rủi ro mới, rủi ro đã đóng và việc mở nào cần xử lý?
-- Đầu mối IC/SME/vendor nào thay đổi, giờ cập nhật nào đã cam kết?
-- Điều gì là **ưu tiên hiện tại** so với nhiệm vụ cũ?
+- What **changed** in impact/SLIs/severity?
+- Which hypotheses were **confirmed or disproven**?
+- Which actions **executed**, and did rollback conditions shift?
+- Which new risks, closed risks, or open tasks need attention?
+- Did any IC/SME/vendor contacts change, and what updates are committed?
+- What is the **top priority now** compared to prior tasks?
 
-Tóm tắt không thay thế timeline gốc; nó là **điểm vào nhanh** cho người mới. Nếu handover mô tả khác trạng thái incident chính, phải hòa giải trước khi người nhận thực hiện thao tác nguy hiểm.
+Delta summaries never replace the canonical timeline; they serve as a **fast on-ramp** for newcomers. If handover notes contradict main incident state, reconcile before running any risky step.
 
-### 15.3. Chuyển từ ứng phó sang theo dõi hậu sự cố
+### 15.3. Transitioning From Active Response to Post-Incident Tracking
 
-Sau khi tác động khẩn cấp giảm, incident có thể vẫn cần xử lý data backlog, customer support hoặc vendor RCA. Theo chính sách, IC có thể đóng giai đoạn incident và chuyển việc còn mở sang ticket riêng, **chỉ khi tiêu chí phục hồi/đóng đã đáp ứng**. Mỗi ticket phải có owner và hạn, không ghi “ca sau kiểm tra thêm” chung chung.
+Once urgent impact subsides, data backlogs, customer support, or vendor RCAs may remain. Per policy, IC can close the active incident phase and move open items to tracked tickets **only once recovery/closure criteria pass**. Every ticket must carry an owner and due date—never generic "next shift check more."
 
-## 16. Diễn tập điều phối relief và ca ngoài giờ
+## 16. Drilling Relief Coordination and After-Hours Shifts
 
-### 16.1. Mô hình diễn tập an toàn
+### 16.1. Safe Drill Formats
 
-- **Tabletop:** giả lập Sev1 kéo dài 12 giờ, nhiều team và các mốc giao ca; người tham gia quyết định ai thay ai.
-- **Mô phỏng công cụ:** thay đổi assignment/schedule trong môi trường test, xác minh alert mới và incident cũ có owner riêng.
-- **Drill có kiểm soát:** người đã đồng ý tham gia nhận nhiệm vụ thử, làm handover read-back, check công cụ và ghi timeline.
-- **Kịch bản mất liên lạc:** người giao đột ngột không khả dụng trong simulation; người mới xây dựng bối cảnh từ nguồn sự thật.
-- **Kịch bản overload:** Sev1 thứ hai xuất hiện trong lúc chuyển vai trò; kiểm thử backup và phân bổ nguồn lực.
+- **Tabletops:** simulate a 12-hour multi-team Sev1 spanning shifts; participants choose who relieves whom.
+- **Tool simulation:** update assignments/schedules in a test environment, verifying new alerts and open incidents keep separate owners.
+- **Controlled drills:** consenting participants take mock relief roles, run read-back handovers, verify tools, and log timelines.
+- **Unreachable-responder drills:** simulate outgoing dropping offline mid-drill; incoming reconstructs context from official sources.
+- **Overload drills:** inject a second Sev1 during role transfer; test backup depth and resource reallocation.
 
-Không tạo sự cố production hoặc làm mất đường paging thật để diễn tập khi chưa có phê duyệt. Nếu incident thật xuất hiện, dừng drill theo quy trình và ưu tiên ứng phó thật.
+Never break production or disable real paging to drill without approval. If a real incident erupts, abort the drill per procedure and prioritize live response.
 
-### 16.2. Ma trận kiểm thử
+### 16.2. Test Matrix
 
-| ID | Tình huống | Tiêu chí đạt |
+| ID | Scenario | Pass criteria |
 | --- | --- | --- |
-| **RL01** | Primary đổi theo lịch nhưng IC cũ tiếp tục | Alert mới đến đúng primary; IC incident không đổi ngầm |
-| **RL02** | Technical lead cũ cần nghỉ sau nhiều giờ | Có người thay đủ năng lực, read-back và xác nhận; người cũ được giải phóng |
-| **RL03** | IC thay trong lúc incident Sev1 đang mở | Có công bố IC mới, timeline và nhịp truyền thông liên tục |
-| **RL04** | Communications lead đổi trước mốc cập nhật khách hàng | Không lỡ cập nhật; nội dung theo dữ kiện đã xác minh |
-| **RL05** | SME ngoài giờ không phản hồi | Functional escalation tới tuyến backup/đầu mối phù hợp, giữ ownership |
-| **RL06** | Người thay không có quyền production | Không gán thao tác vượt quyền; bố trí operator hợp lệ |
-| **RL07** | Một thay đổi production không thể chia đôi đang chạy | Chọn điểm chuyển an toàn, single operator và rollback rõ |
-| **RL08** | Mất liên lạc với người giao | Takeover từ timeline/log/ticket, đánh dấu điều chưa xác minh |
-| **RL09** | Không có người thay đủ điều kiện | Chuyển cấp nguồn lực, giữ rủi ro hiển thị và có fallback |
-| **RL10** | Backup được chuyển làm technical lead incident cũ | Vẫn có backup/tuyến cuối nhận alert mới |
-| **RL11** | Sev1 mới tới đúng mốc giao ca | Được ACK, triage và phân vai riêng, không bỏ trống |
-| **RL12** | Một người được giao hai Sev1 đồng thời | Có phân tải và người nhận phần việc xác nhận |
-| **RL13** | Hai người tưởng đều đang là operator | Quyền thao tác được chốt một người theo từng action |
-| **RL14** | Đổi ca giữa hai múi giờ có DST | Mốc có offset, không có lỗ hổng coverage do giờ lặp |
-| **RL15** | Incident bridge chính ngừng hoạt động | Kênh dự phòng và log tạm giúp chuyển vai trò, đối soát sau |
-| **RL16** | SLI hồi phục nhưng còn giao dịch chưa đối soát | Người theo dõi dữ liệu có owner; không đóng khôi phục sai |
-| **RL17** | Responder báo không thể tiếp tục vì mệt | Có cơ chế relief không đổ lỗi và bố trí nghỉ theo policy |
-| **RL18** | Vendor hẹn callback sau mốc đổi ca | Có người theo dõi ticket, mốc cập nhật và đường escalation |
-| **RL19** | Người nhận ACK nhưng sau đó không cập nhật | Có kiểm tra hiện diện, gọi backup/IC và chuyển lại khi cần |
-| **RL20** | Chuyển toàn bộ IC, tech lead và comms cùng lúc | Có phân lớp/overlap hoặc phương án đảm bảo không mất điều phối |
-| **RL21** | Người thay chỉ tham gia shadow | Không bị nhầm là đã nhận độc lập; còn owner đủ năng lực |
-| **RL22** | Sai đồng bộ giữa lịch và incident assignment | Bản ghi vai trò được hòa giải, đúng người nhận alert và xử lý |
+| **RL01** | Scheduled primary flips while old IC continues | New alerts hit new primary; incident IC stays unchanged |
+| **RL02** | Outgoing tech lead needs rest after hours | Qualified relief confirms with read-back; outgoing released |
+| **RL03** | IC swaps during open Sev1 | New IC announced; timeline and comms stay unbroken |
+| **RL04** | Comms lead swaps before customer update | Update delivered on time using verified facts |
+| **RL05** | After-hours SME fails to respond | Functional escalation to SME backup/tier while keeping ownership |
+| **RL06** | Replacement lacks production privileges | No out-of-scope edits; authorized operator paired |
+| **RL07** | Indivisible production change in progress | Safe pause point chosen, single operator, clear rollback |
+| **RL08** | Outgoing becomes unreachable | Takeover from timeline/logs/tickets, unverified items flagged |
+| **RL09** | Zero eligible replacement available | Resource escalation triggered, gap stays visible with fallback |
+| **RL10** | Backup becomes tech lead on old incident | Distinct backup/final tier still covers new alerts |
+| **RL11** | New Sev1 arrives right on shift boundary | ACKed, triaged, and assigned separately with no gap |
+| **RL12** | One person hits two concurrent Sev1s | Load split with confirmed owners |
+| **RL13** | Two people both think they are active operator | Execution authority locked to one operator per action |
+| **RL14** | Shift crosses two time zones with DST | Offsets clear, zero coverage holes on repeated hours |
+| **RL15** | Main incident bridge fails | Backup channel and temp log preserve role transfer and backfill |
+| **RL16** | SLIs recover yet unreconciled transactions remain | Data owner assigned; incident not prematurely closed |
+| **RL17** | Responder reports fatigue and cannot continue | Blameless relief and rest executed per policy |
+| **RL18** | Vendor callback scheduled past shift change | Ticket owner, update time, and escalation path clear |
+| **RL19** | Incoming ACKs then stops posting updates | Presence check runs, backup/IC summoned and reassigned if needed |
+| **RL20** | IC, tech lead, and comms swap together | Staggered/overlapped or structured so coordination stays intact |
+| **RL21** | Replacement only shadowing | Not treated as independent relief; qualified owner remains |
+| **RL22** | Schedule and incident assignment out of sync | Role records reconciled; right people handle alerts and incident |
 
-### 16.3. Bằng chứng một bài test đạt
+### 16.3. Evidence of a Passing Drill
 
-Bài tập cần lưu:
+Retain:
 
-- Incident/drill ID, dịch vụ, severity, thời gian với timezone.
-- Trạng thái trước/sau: lịch primary/backup và các vai trò IC, technical lead, SME, communications.
-- Trigger cần thay người, người được chọn, khả năng/ quyền được kiểm tra.
-- Nội dung bàn giao, read-back và **mốc xác nhận nhận nhiệm vụ**.
-- Ai đang giữ các thao tác chưa hoàn tất, rủi ro và người phê duyệt.
-- Kết quả alert mới được route trong thời gian chuyển.
-- Kết quả cập nhật sau handover và có hay không khoảng trống/trùng thao tác.
-- Ticket lỗi, chủ sở hữu và lần test lại nếu không đạt.
+- Incident/drill ID, service, severity, timestamps with time zone.
+- Before/after state: primary/backup schedules and IC, tech lead, SME, comms roles.
+- Relief trigger, chosen replacement, verified skills/permissions.
+- Handover summary, read-back, and **task acceptance timestamp**.
+- Who holds unfinished actions, risks, and approvers.
+- How new alerts routed during the transition window.
+- Post-handover updates and confirmation of zero gaps or duplicate edits.
+- Defect tickets, owners, and retests if any criteria failed.
 
-## 17. Đo chất lượng điều phối qua nhiều ca
+## 17. Measuring Multi-Shift Coordination Quality
 
-### 17.1. Bộ chỉ số nên xem cùng nhau
+### 17.1. Balanced Metric Set
 
-| Chỉ số | Ý nghĩa | Rủi ro khi diễn giải đơn lẻ |
+| Metric | Meaning | Risk when read alone |
 | --- | --- | --- |
-| **Handover acceptance rate** | Tỷ lệ chuyển vai trò có người nhận xác nhận | ACK có thể chỉ là hình thức nếu không có bối cảnh |
-| **Unowned incident work duration** | Thời gian một đầu việc quan trọng không có owner | Mọi khoảng trống ngắn đều cần xem tác động thực |
-| **Time to qualified relief** | Từ lúc xác định cần người thay đến khi người đủ điều kiện nhận | Phụ thuộc nguồn lực, giờ làm và kỹ năng |
-| **Coverage continuity** | Alert mới vẫn có primary/backup hợp lệ trong lúc đổi vai trò | Lịch đúng không chứng minh notification tới người thật |
-| **Duplicate/ conflicting changes** | Thao tác trùng/xung đột trong mốc handover | Phải tìm hiểu điều kiện gây ra, không chỉ phê bình cá nhân |
-| **Missed update at role transition** | Cập nhật stakeholder/IC bị lỡ vì đổi người | Có thể do thiếu communications owner hoặc dữ liệu |
-| **Incident duration / impact** | Tác động khách hàng và mốc giảm thiểu/khôi phục | Không quy hết kết quả cho thời gian handover |
-| **Rest-protection execution** | Trường hợp cần relief được đáp ứng theo chính sách | Không suy đoán sức khỏe/ngủ thực từ dữ liệu nhạy cảm |
-| **Workstream ownership coverage** | Việc mở có owner, bước tiếp và thời hạn | Nhiều ticket có owner vẫn có thể không tiến triển |
-| **Re-escalation after handoff** | Tần suất phải gọi lại người cũ vì thiếu dữ kiện | Có thể là incident quá phức tạp; cần xem tài liệu và overlap |
+| **Handover acceptance rate** | Role transfers confirmed by incoming responder | Formal ACK can lack real context transfer |
+| **Unowned incident work duration** | Time critical workstreams sat without an owner | Even brief gaps warrant checking impact |
+| **Time to qualified relief** | From recognizing relief need to eligible acceptance | Varies with staffing, time of day, and skills |
+| **Coverage continuity** | New alerts kept valid primary/backup during role swap | Right calendar alone does not prove delivery |
+| **Duplicate / conflicting changes** | Overlapping/clashing edits around handover | Inspect systemic causes rather than blaming staff |
+| **Missed update at role transition** | Stakeholder/IC updates missed due to swap | Can stem from missing comms owner or data |
+| **Incident duration / impact** | Customer impact and mitigation/recovery milestones | Never blame total duration solely on handover time |
+| **Rest-protection execution** | Relief requests honored per policy | Never infer personal sleep/health from private data |
+| **Workstream ownership coverage** | Open items carrying owner, next step, deadline | Owned tickets can still stall without progress |
+| **Re-escalation after handoff** | Callbacks to outgoing responder for missing context | May reflect complex outage; check docs and overlap |
 
-### 17.2. Công thức tham khảo
+### 17.2. Reference Formulas
 
 ~~~text
 Time to qualified relief =
-    Thời điểm người thay đủ điều kiện xác nhận nhận vai trò
-    - Thời điểm nhu cầu thay người được ghi nhận
+    Timestamp qualified replacement confirms role acceptance
+    - Timestamp relief need was logged
 
 Role handover acceptance rate (%) =
-    Số lần chuyển vai trò có read-back/ACK hợp lệ
-    --------------------------------------------- × 100
-           Tổng số lần chuyển vai trò cần xác nhận
+    Role transfers with valid read-back / ACK
+    ----------------------------------------- × 100
+     Total role transfers requiring confirmation
 
 Critical-work ownership coverage (%) =
-    Số đầu việc quan trọng có owner xác nhận và mốc tiếp theo
-    -------------------------------------------------------- × 100
-                Tổng số đầu việc quan trọng đang mở
+    Critical open items with confirmed owner and next milestone
+    ----------------------------------------------------------- × 100
+               Total critical open work items
 ~~~
 
-Không loại những trường hợp **không tìm được người thay** ra khỏi dữ liệu một cách im lặng. Cần báo riêng tỷ lệ và thời gian chưa có người nhận. Không dùng KPI để gây áp lực “ACK càng nhanh càng tốt” khi người mới chưa có đủ quyền hoặc chưa đọc guardrail.
+Never silently drop cases where **no replacement was found**. Report unstaffed rates and unowned duration explicitly. Never push KPIs demanding "fastest possible ACK" before the incoming person checks permissions and reads guardrails.
 
-### 17.3. Phân tích sau incident không đổ lỗi
+### 17.3. Blameless Post-Incident Review
 
-Khi thay ca góp phần kéo dài tác động, hỏi:
+When shift relief prolonged impact, ask:
 
-- Có dự đoán incident kéo dài và bắt đầu chuẩn bị relief đủ sớm không?
-- Người thay được chọn theo **kỹ năng và quyền thật**, hay chỉ vì đang online?
-- Bản bàn giao nêu rõ quyết định, thay đổi tạm, điều kiện rollback và dữ liệu chưa xác minh chưa?
-- Có đủ overlap và một thời điểm công bố ownership chính thức?
-- Schedule primary/backup có còn đủ coverage cho incident mới?
-- IC, technical lead và communications lead có bị đổi nhầm cùng lúc không?
-- Người trực có thể báo mệt và nhận thay an toàn không?
-- Công cụ/lịch/SSO/paging có cản người mới nhận nhiệm vụ không?
-- Có thể tự động tạo snapshot/role timeline để giảm trí nhớ thủ công không?
-- Runbook và chính sách staffing cần cải tiến thế nào để diễn tập lần sau đạt?
+- Did we anticipate a prolonged incident and prep relief early enough?
+- Were replacements picked by **real skills and permissions**, or merely who looked online?
+- Did handover cover decisions, temporary configs, rollback rules, and unverified data?
+- Was overlap sufficient with one official ownership announcement?
+- Did primary/backup schedules keep coverage for new alerts?
+- Were IC, tech lead, and comms swapped concurrently by mistake?
+- Could responders safely report fatigue and receive relief?
+- Did tools/schedules/SSO/paging block newcomers from taking tasks?
+- Can snapshots/role timelines be automated to reduce manual memory load?
+- How must runbooks and staffing policies evolve so future drills pass?
 
-Đầu ra nên là **hành động có owner, thời hạn và tiêu chí test lại**. Mục đích của postmortem là sửa điều kiện vận hành, không đánh giá đạo đức cá nhân vì họ cần nghỉ hoặc không thể tiếp tục.
+Outputs should be **owned, deadlined actions with retest criteria**. Postmortems fix operational conditions—never judge character because someone needed rest or could not continue.
 
-## 18. Bài tập tổng hợp: quyết định ai thay và khi nào
+## 18. Comprehensive Exercise: Deciding Who Relieves Whom and When
 
-### 18.1. Bối cảnh giả định
+### 18.1. Hypothetical Context
 
-Dịch vụ Checkout API production hỗ trợ 24×7 đang có incident Sev1 từ **23:40 ICT**. **Lan** là primary ca đêm đến **07:00**, **Minh** là backup. **Huy** là IC, **Phương** phụ trách truyền thông; đội Data Platform đang hỗ trợ. Đến **06:15**:
+24×7 production Checkout API has an active Sev1 since **23:40 ICT**. **Lan** is night primary until **07:00**, **Minh** is backup. **Huy** is IC, **Phuong** handles comms; Data Platform is assisting. By **06:15**:
 
-- Hệ thống đã chuyển một phần traffic, nhưng tỷ lệ thanh toán thành công chưa ổn định.
-- Còn backlog retry và nghi vấn giao dịch trùng chưa được giải quyết.
-- Lan đang là technical lead và đã xử lý liên tục trong nhiều giờ; Lan đề nghị được nghỉ sau khi bàn giao.
-- Ca ngày primary là **Nga**, backup là **Sơn**; Nga có quyền đọc monitoring nhưng chưa có quyền thực hiện rollback.
-- Huy cũng sắp cần nghỉ, nhưng chưa có IC mới xác nhận.
-- Data Platform hẹn cập nhật lúc 07:30.
-- Một alert critical mới từ dịch vụ khác có thể xảy ra trong quá trình giao ca.
+- Partial traffic has shifted, yet payment success remains unstable.
+- Retry backlog and suspected duplicate transactions remain unresolved.
+- Lan has served as technical lead continuously for hours and asks to rest after handover.
+- Day primary is **Nga**, backup is **Son**; Nga can read monitoring yet lacks rollback permissions.
+- Huy will also need rest soon, though no new IC has confirmed yet.
+- Data Platform promised an update at 07:30.
+- A new critical alert from another service could hit during handover.
 
-### 18.2. Câu hỏi
+### 18.2. Questions
 
-1. Vì sao lịch tự chuyển sang Nga lúc 07:00 **không đủ** để kết luận Nga đã nhận technical lead?
-2. Cần thay Lan bằng Nga hay phân người khác làm operator có quyền? Những điều kiện nào quyết định?
-3. IC Huy cần làm gì trước khi giao vai trò điều phối, và ai công bố IC mới?
-4. Điều gì nhất thiết phải bàn giao về failover, rollback, backlog và dữ liệu?
-5. Ai nhận alert critical **mới** lúc 07:05, và nếu Nga đang bận Sev1 cũ thì sao?
-6. Nếu không có ai đủ quyền thay Lan trước 07:00, cần escalate như thế nào mà không yêu cầu Lan trực vô hạn?
-7. Phương cần bàn giao những gì nếu mốc cập nhật khách hàng là 07:15?
-8. Hãy viết một thông điệp read-back nhận nhiệm vụ technical lead có nêu rõ điều chưa thể tự làm.
-9. Cần lưu bằng chứng nào để chứng minh người nhận đã tiếp nhận và có thể xử lý?
-10. Sự cố chưa đóng dù 5xx giảm: tiêu chí xác minh nào cần thiết?
+1. Why does the schedule rolling to Nga at 07:00 **not suffice** to show Nga took technical lead?
+2. Should Nga replace Lan, or do we need another authorized operator? Which factors decide?
+3. What must IC Huy do before transferring command, and who announces the new IC?
+4. What must be handed over regarding failover, rollback, backlog, and data?
+5. Who catches a **new** critical alert at 07:05, and what if Nga is tied up on the old Sev1?
+6. If nobody authorized can replace Lan before 07:00, how do we escalate without keeping Lan on infinitely?
+7. What must Phuong hand over with a 07:15 customer update approaching?
+8. Write a technical lead read-back confirmation explicitly stating what the receiver cannot do alone.
+9. What evidence proves the incoming person accepted and can execute?
+10. Incident stays open despite 5xx dropping: which verification criteria apply?
 
-### 18.3. Hướng giải
+### 18.3. Solution Guide
 
-**Câu 1:** Lịch mới chỉ điều khiển alert mới. Vai trò technical lead trong incident phải do IC hoặc đầu mối có thẩm quyền **chỉ định và được người nhận xác nhận**; timeline cần ghi mốc.
+**Q1:** Schedules govern new alerts only. Active incident technical lead must be **assigned by IC or authorized role and confirmed by the receiver** with timeline timestamps.
 
-**Câu 2:** Nga có thể nhận phần giám sát và điều phối kỹ thuật theo khả năng, nhưng không được tự thực hiện rollback khi thiếu quyền. Phải chọn operator đủ quyền hoặc dùng thủ tục cấp quyền/phê duyệt hợp lệ. Nếu Nga chỉ ở chế độ paired, ghi rõ người sở hữu chính.
+**Q2:** Nga can assume monitoring and technical coordination within scope, yet cannot run rollbacks without rights. Pair an authorized operator or follow valid access/approval workflows. If Nga is paired, record the primary accountable owner explicitly.
 
-**Câu 3:** Huy chuẩn bị severity, mục tiêu, vai trò, quyết định, rủi ro, nhịp cập nhật và việc còn mở; tìm IC mới đủ năng lực, nhận read-back rồi công bố trong kênh incident. Người có thẩm quyền theo policy xác nhận nếu Huy không thể tiếp tục.
+**Q3:** Huy compiles severity, goals, roles, decisions, risks, update cadence, and open work; secures a capable new IC, gets read-back, and announces in the incident channel. Policy-authorized leadership steps in if Huy cannot continue.
 
-**Câu 4:** Nêu tỷ lệ traffic đã chuyển, thao tác nào đang chạy, người phê duyệt, trạng thái flag, điều kiện dừng/rollback, SLI và dữ liệu chưa đối soát. Không bàn giao bằng câu “hệ thống gần ổn”.
+**Q4:** Detail traffic shift percentage, in-flight actions, approvers, flag states, stop/rollback rules, SLIs, and unreconciled data. Never hand over with "system looks mostly fine."
 
-**Câu 5:** Nga là primary theo lịch 07:00, Sơn là backup. Nếu Nga đang chịu tải, cần Sơn hoặc responder khác **nhận alert mới có ACK**, phân vai/IC theo tác động; không im lặng bỏ cảnh báo mới.
+**Q5:** Nga is 07:00 scheduled primary, Son is backup. If Nga is loaded, Son or another responder **ACKs and takes the new alert**, assigning roles/IC by impact; never silently ignore new alerts.
 
-**Câu 6:** Gọi SME/operator đủ quyền, backup/tuyến cuối và người điều phối nguồn lực theo chính sách; công bố các bước đang thiếu owner và guardrail, giảm tải thao tác không cần thiết; bố trí relief xác nhận để Lan có thể nghỉ an toàn.
+**Q6:** Call SMEs/authorized operators, backup/final tier, and resource coordinators per policy; flag unowned steps and guardrails, pause non-essential work, and secure confirmed relief so Lan can rest safely.
 
-**Câu 7:** Phương hoặc người thay cần truyền trạng thái đã xác minh, các bên đã thông báo, điều chưa biết, kênh và mốc 07:15; không hứa nguyên nhân/thời gian khôi phục chưa có bằng chứng.
+**Q7:** Phuong or successor passes verified state, notified audiences, unknowns, channels, and the 07:15 deadline—never promising unverified causes or recovery ETAs.
 
-**Câu 8:** Ví dụ: “Tôi, Nga, nhận technical lead của INC-EXAMPLE-99 từ 06:50 ICT. Tôi đã xem dashboard, hiểu failover đang bật và backlog chưa đối soát; sẽ cập nhật IC lúc 07:10. Tôi **không có quyền rollback**, nên operator được cấp quyền là Sơn/SME theo phân công, chưa thao tác thêm khi thiếu phê duyệt.” Tên và giờ giả định.
+**Q8:** Example: "I, Nga, accept technical lead on INC-EXAMPLE-99 at 06:50 ICT. I reviewed dashboards, note failover is active and backlog unreconciled; will update IC at 07:10. I **lack rollback privileges**, so authorized operator is Son/SME per assignment; no further changes without approval." Names and times are hypothetical.
 
-**Câu 9:** Ghi incident ID, người giao/nhận, vai trò, timestamp có timezone, read-back, quyền/tool đã xác minh, việc mở, IC công bố và mốc review đầu tiên.
+**Q9:** Log incident ID, outgoing/incoming, role, timestamp with time zone, read-back, verified access/tools, open items, IC announcement, and first review time.
 
-**Câu 10:** Kiểm tra SLI và hành trình end-to-end, giao dịch retry, dữ liệu trùng/mất, khả năng dự phòng, phạm vi khách hàng và thời gian quan sát theo policy. IC/người được ủy quyền xác nhận khôi phục khi đủ điều kiện, giao owner cho việc hậu sự cố còn mở.
+**Q10:** Check SLIs, end-to-end journeys, retry transactions, duplicate/lost data checks, fallback headroom, customer scope, and policy soak time. IC/authorized role confirms recovery when criteria pass and assigns owners for post-incident items.
 
-### 18.4. Tiêu chí đạt
+### 18.4. Pass Criteria
 
-Bài làm đạt khi người học:
+Passing responses:
 
-- Tách đúng **schedule** và **active incident assignments**.
-- Bảo vệ tính liên tục của IC, technical lead, communications và các workstream.
-- Chọn người thay theo năng lực/quyền/tải, không chỉ theo tên.
-- Có **read-back và thời điểm chuyển trách nhiệm rõ ràng**.
-- Không cho phép thao tác production xung đột hoặc vượt quyền.
-- Không làm mất coverage của alert mới.
-- Có relief/nghỉ phục hồi phù hợp cho người trực bị gián đoạn nhiều giờ.
-- Chỉ đóng incident sau khi xác minh tác động, dữ liệu và việc còn mở.
+- Properly separate **schedules** and **active incident assignments**.
+- Protect continuity for IC, technical lead, comms, and workstreams.
+- Choose replacements by skill/access/load rather than mere availability.
+- Enforce **clear read-back and transition timestamps**.
+- Prevent conflicting or unauthorized production edits.
+- Maintain new-alert coverage intact.
+- Provide policy-compliant relief/rest after multi-hour disruptions.
+- Close incidents only after verifying impact, data, and open items.
 
-## 19. Checklist điều phối người thay ca
+## 19. Relief Coordination Checklist
 
-### Trước khi mời người thay
+### Before Inviting a Replacement
 
-- [ ] Đã xác định incident ID, severity, tác động và lý do cần người thay.
-- [ ] Đã phân biệt cần thay primary schedule, IC, technical lead, operator, SME hay communications.
-- [ ] Đã kiểm tra quyền, kỹ năng, pager, tải và khả năng sẵn sàng của người được chọn.
-- [ ] Có lịch primary/backup tiếp tục nhận alert mới trong toàn bộ khoảng chuyển.
-- [ ] Đã rà soát tác vụ đang chạy, điểm chuyển an toàn, rủi ro dữ liệu và rollback.
-- [ ] Có phương án khẩn cấp nếu người cũ không thể bàn giao trực tiếp.
+- [ ] Identified incident ID, severity, impact, and relief reason.
+- [ ] Clarified whether relieving scheduled primary, IC, technical lead, operator, SME, or comms.
+- [ ] Checked candidate's access, skills, pager, current load, and availability.
+- [ ] Verified primary/backup schedule still catches new alerts across transition.
+- [ ] Reviewed in-flight tasks, safe pause points, data risks, and rollbacks.
+- [ ] Fallback ready if outgoing cannot hand over directly.
 
-### Trong lúc bàn giao
+### During Handover
 
-- [ ] Snapshot có timestamp, SLI, tác động và bằng chứng liên kết.
-- [ ] Những gì đã thử, quyết định và điều chưa xác minh được ghi rõ.
-- [ ] Rủi ro, thay đổi tạm, việc mở, owner và mốc cập nhật được chuyển đầy đủ.
-- [ ] Người nhận đọc lại ba rủi ro chính, nhiệm vụ và điều không được tự ý làm.
-- [ ] Mỗi action rủi ro cao chỉ có một operator được chỉ định tại một thời điểm.
-- [ ] IC hoặc vai trò được ủy quyền xác nhận và công bố ownership mới.
-- [ ] Communications owner, bridge, vendor và SME biết người mới cần liên hệ.
+- [ ] Snapshot includes timestamp, SLIs, impact, and linked evidence.
+- [ ] Documented tried actions, rulings, and unverified details.
+- [ ] Transferred risks, temporary configs, open items, owners, and update deadlines.
+- [ ] Receiver read back top three risks, tasks, and prohibited ad-hoc actions.
+- [ ] Every high-risk action has one designated operator at a time.
+- [ ] IC or authorized role confirmed and announced new ownership.
+- [ ] Comms owner, bridge, vendors, and SMEs know updated contacts.
 
-### Sau chuyển giao
+### After Transfer
 
-- [ ] Timeline ghi người giao/nhận, vai trò, thời điểm hiệu lực, trạng thái xác nhận.
-- [ ] Người mới truy cập được dashboard, runbook, incident system và công cụ cần thiết.
-- [ ] Đã thực hiện một lần review cập nhật sau khi người mới nhận.
-- [ ] Người cũ được giải phóng đúng phạm vi và có cơ chế nghỉ phục hồi theo policy.
-- [ ] Alert mới và escalation no-ACK vẫn route tới primary/backup phù hợp.
-- [ ] Không có ticket, rủi ro hoặc stakeholder update thiếu owner.
-- [ ] Đã chuẩn bị lần relief tiếp theo nếu sự cố còn kéo dài qua một ca nữa.
-- [ ] Sau incident có đánh giá chất lượng thay ca, staffing, runbook và postmortem không đổ lỗi khi cần.
+- [ ] Timeline records outgoing/incoming, role, effective timestamp, confirmation status.
+- [ ] Incoming can open dashboards, runbooks, incident tools, and required utilities.
+- [ ] Conducted post-takeover progress check with incoming responder.
+- [ ] Outgoing cleanly released within scope and given recovery rest per policy.
+- [ ] New alerts and no-ACK escalation still route to right primary/backup.
+- [ ] Zero tickets, risks, or stakeholder updates left unowned.
+- [ ] Prepped next relief cycle if outage will cross another shift.
+- [ ] Post-incident, evaluated relief quality, staffing, runbooks, and ran blameless postmortem when needed.
 
-## Tổng kết
+## Summary
 
-**Điều phối người thay ca trong sự cố kéo dài hoặc ngoài giờ là một hoạt động quản lý trách nhiệm, năng lực và an toàn**, không chỉ chỉnh lịch pager. Cần tách **người nhận alert mới** khỏi **IC, technical lead, operator, SME và communications lead** đang giữ vai trò trong incident. Người thay phải đủ năng lực, nhận bối cảnh bằng chứng, xác nhận qua read-back và được công bố thời điểm chuyển quyền.
+**Coordinating shift relief during prolonged or after-hours incidents governs accountability, capability, and safety**, not merely editing a pager calendar. Keep **new-alert recipients** distinct from **IC, technical lead, operators, SMEs, and communications lead** inside ongoing outages. Replacements must be qualified, receive evidence-backed context, confirm via read-back, and transition at an announced timestamp.
 
-Khi tổ chức được overlap, handover có cấu trúc, quản lý thao tác production một cách nhất quán, giữ backup cho alert mới và bảo vệ thời gian nghỉ, incident có thể tiếp tục qua nhiều ca mà không đánh mất tiến độ hoặc làm quá tải một cá nhân. Kết hợp với Incident Command, truyền thông, kiểm tra giảm thiểu/khôi phục, diễn tập và postmortem không đổ lỗi, đây là nền tảng cho khả năng ứng phó bền vững của đội trực vận hành.
+With structured overlap, disciplined handovers, single-operator production control, intact backup for new alerts, and protected recovery rest, incidents span multiple shifts smoothly without stalling progress or burning out individuals. Paired with Incident Command, communications, mitigation/recovery checks, drills, and blameless postmortems, this builds sustainable on-call operations.

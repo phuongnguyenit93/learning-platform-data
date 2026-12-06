@@ -1,71 +1,71 @@
-# Bootstrap Argo CD tự quản lý với đường phục hồi độc lập
+# Self-Managed Argo CD Bootstrap with an Independent Recovery Path
 
-Argo CD có thể dùng một Application để quản lý manifest cài đặt và cấu hình của chính nó. Cách này đưa việc nâng cấp, thay cấu hình và sửa drift vào GitOps. Tuy nhiên, nếu chính controller hoặc repo-server hỏng, không thể đặt toàn bộ kế hoạch phục hồi vào việc yêu cầu Application đó tự sync.
+Argo CD can use an Application to manage its own installation manifests and configuration. This brings upgrades, configuration changes, and drift remediation into GitOps. However, if the controller or repo-server itself breaks, you cannot stake the entire recovery plan on asking that Application to sync itself.
 
-Trong module **DEVOPS_ARGO_CD**, Git là nguồn trạng thái mong muốn và Argo CD đối soát với Kubernetes. Với hệ thống tự quản lý, cần thêm một đường vận hành độc lập: người được giao trách nhiệm dùng Kubernetes API, hiện vật đã kiểm chứng và credential được bảo vệ để khôi phục lớp điều khiển trước khi trả quyền đối soát cho GitOps.
+In the **DEVOPS_ARGO_CD** module, Git is the source of desired state and Argo CD reconciles with Kubernetes. For a self-managed system, an independent operational path is also required: an authorized operator uses the Kubernetes API, verified artifacts, and protected credentials to restore the control layer before handing reconciliation back to GitOps.
 
-Bài học thiết kế bootstrap, chuyển ownership, nâng cấp và diễn tập phục hồi trên cluster lab. Tên repo, context và phiên bản placeholder trong ví dụ phải được thay bằng thông tin môi trường thật. Không dùng diễn tập phá namespace hoặc gỡ CRD trên cluster đang quản lý workload thật.
+This lesson designs bootstrapping, ownership transfer, upgrades, and recovery drills on a lab cluster. Placeholder repo names, contexts, and versions in the examples must be replaced with real environment details. Do not run destructive namespace or CRD drills on a cluster managing production workloads.
 
-## 1. Tự quản lý không loại bỏ nhu cầu bootstrap
+## 1. Self-Management Does Not Eliminate the Need for Bootstrapping
 
-Có hai giai đoạn khác nhau:
+There are two distinct phases:
 
-1. **Bootstrap:** công cụ bên ngoài cài CRD, RBAC, workload Argo CD và cấu hình truy cập ban đầu.
-2. **Tự quản lý:** một Application đã hoạt động đọc Git và đối soát manifest Argo CD từ nguồn đã chọn.
+1. **Bootstrap:** external tooling installs CRDs, RBAC, Argo CD workloads, and initial access configuration.
+2. **Self-management:** a running Application reads Git and reconciles Argo CD manifests from the chosen source.
 
 ```mermaid
 flowchart TD
-    O[Người vận hành hoặc công cụ bootstrap] --> K[Kubernetes API quản lý]
-    K --> A[Argo CD hoạt động]
-    A --> G[Git: cấu hình Argo CD đã review]
+    O[Operator or bootstrap tool] --> K[Management Kubernetes API]
+    K --> A[Running Argo CD]
+    A --> G[Git: reviewed Argo CD config]
     G --> A
-    R[Hiện vật tốt và credential phục hồi độc lập] --> O
+    R[Known-good artifacts and independent recovery credentials] --> O
 ```
 
-Vòng tự quản lý chỉ hoạt động sau khi đã có các thành phần đủ khả năng đọc Git và gọi API. Repo credential không thể được tạo lần đầu bằng một Application chưa đọc được repo riêng chứa chính credential đó, trừ khi đã có một cơ chế bootstrap khác phá vòng phụ thuộc.
+The self-management loop only works once components capable of reading Git and calling the API are already running. Repo credentials cannot be created for the first time by an Application that cannot yet read the private repo holding those very credentials, unless another bootstrap mechanism breaks the dependency cycle.
 
-Tự quản lý cũng không phải tự phục hồi mọi loại sự cố. Deployment có thể được Kubernetes dựng lại khi Pod chết, nhưng một cấu hình repo-server sai, RBAC bị mất hay phiên bản không khởi động được có thể làm vòng đối soát ngừng hoạt động. Đường phục hồi phải được chuẩn bị lúc hệ thống còn khỏe.
+Nor does self-management automatically recover from every failure mode. A Deployment can be recreated by Kubernetes when a Pod dies, but a broken repo-server config, missing RBAC, or a version that fails to start can halt the reconciliation loop. The recovery path must be prepared while the system is healthy.
 
-Tài liệu [Manage Argo CD Using Argo CD](https://argo-cd.readthedocs.io/en/stable/operator-manual/declarative-setup/#manage-argo-cd-using-argo-cd) mô tả mô hình dùng Kustomize cùng manifest gốc và overlay cấu hình. Bài này bổ sung thiết kế vận hành độc lập quanh mô hình đó.
+The [Manage Argo CD Using Argo CD](https://argo-cd.readthedocs.io/en/stable/operator-manual/declarative-setup/#manage-argo-cd-using-argo-cd) documentation describes the pattern using Kustomize with upstream manifests and configuration overlays. This lesson adds an independent operational design around that pattern.
 
-## 2. Định nghĩa thế nào là đường phục hồi độc lập
+## 2. Defining What an Independent Recovery Path Means
 
-Một đường phục hồi độc lập không yêu cầu Argo CD UI/API, repo-server hoặc Application đang lỗi phải hoạt động trước. Nó vẫn có các phụ thuộc, nhưng những phụ thuộc đó phải được chỉ rõ và thử nghiệm.
+An independent recovery path does not require the failing Argo CD UI/API, repo-server, or Application to work first. It still has dependencies, but those dependencies must be explicitly identified and tested.
 
-| Phụ thuộc | Điều cần có khi Argo CD hỏng |
+| Dependency | What is needed when Argo CD is broken |
 |---|---|
-| Kubernetes API của cluster quản lý | Đường mạng và danh tính được giao quyền bootstrap/phục hồi |
-| Manifest phiên bản tốt | Bản render hoặc bundle có sẵn ngoài đường render Argo CD đang lỗi |
-| Image container | Registry/mirror truy cập được theo kế hoạch phục hồi |
-| Credential repo/cluster/SSO | Nguồn cấp lại hoặc backup được bảo vệ, cùng khóa giải mã cần thiết |
-| Công cụ | kubectl, Argo CD CLI phù hợp phiên bản và công cụ render nếu cần |
-| Người vận hành | Runbook, phạm vi được giao và cách nhận quyền khẩn cấp |
+| Management cluster Kubernetes API | Network path and identity granted bootstrap/recovery permissions |
+| Known-good version manifests | Rendered output or bundle available outside the failing Argo CD render path |
+| Container images | Registry/mirror reachable per the recovery plan |
+| Repo/cluster/SSO credentials | Re-provisioning source or protected backup, plus required decryption keys |
+| Tooling | `kubectl`, version-matched Argo CD CLI, and rendering tools if needed |
+| Operator | Runbook, delegated scope, and emergency privilege escalation method |
 
-Nếu backup nằm trong chính namespace sẽ mất, hoặc khóa giải mã chỉ đọc được qua dịch vụ chưa khôi phục, đường đó chưa đủ độc lập. Nếu mọi artifact chỉ tải được từ Git đang gặp sự cố, cần một bản sao/mirror khác đã được kiểm chứng.
+If the backup lives inside the very namespace that gets lost, or decryption keys can only be read through a service not yet restored, that path is not independent enough. If all artifacts can only be fetched from a Git server currently experiencing an outage, another verified copy/mirror is required.
 
-Nếu Kubernetes API của cluster quản lý không còn hoạt động, phải khôi phục lớp hạ tầng/control plane bằng cơ chế của nền tảng trước. `kubectl apply` không sửa được một API server không thể truy cập. Phục hồi Argo CD và phục hồi toàn bộ cluster là hai phạm vi cần tách rõ.
+If the management cluster's Kubernetes API itself is down, the infrastructure/control plane layer must be restored via platform mechanisms first. `kubectl apply` cannot fix an unreachable API server. Argo CD recovery and full cluster recovery are two scopes that must be kept distinct.
 
-Đường truy cập Kubernetes cũng cần được kiểm tra khi SSO thông thường không hoạt động, nếu đó là kịch bản đã chọn. Không chờ đến sự cố mới phát hiện mọi danh tính vận hành cùng phụ thuộc một nhà cung cấp đăng nhập đang hỏng.
+Kubernetes access must also be tested when normal SSO is unavailable, if that is a chosen scenario. Do not wait until an outage to discover every operational identity depends on a broken identity provider.
 
-## 3. Chuẩn bị ba nhóm hiện vật phục hồi
+## 3. Preparing Three Recovery Artifact Groups
 
-Không dùng một file duy nhất cho mọi mục đích:
+Do not use a single file for every purpose:
 
-| Nhóm | Nội dung | Điều không được suy ra |
+| Group | Contents | What must not be assumed |
 |---|---|---|
-| Runtime tốt | CRD, RBAC, Deployment/StatefulSet, Service và cấu hình runtime đã render | Không mặc nhiên chứa đầy đủ repo/cluster credential hoặc trạng thái Argo CD |
-| Backup dữ liệu Argo CD | Application, AppProject, ApplicationSet và cấu hình/secret thuộc phạm vi export thực tế | Không thay backup dữ liệu workload ở cluster đích |
-| Hồ sơ phụ thuộc | Phiên bản, digest/checksum, replica, identity, DNS/registry/secret provider và thứ tự phục hồi | Không có tác dụng nếu chưa thử lấy được khi sự cố xảy ra |
+| Known-good runtime | CRDs, RBAC, Deployments/StatefulSets, Services, and rendered runtime config | Does not automatically contain full repo/cluster credentials or Argo CD state |
+| Argo CD data backup | Applications, AppProjects, ApplicationSets, and configs/secrets within actual export scope | Does not replace workload data backups on target clusters |
+| Dependency record | Versions, digests/checksums, replicas, identities, DNS/registry/secret providers, and recovery order | Useless if untested for retrieval during an incident |
 
-Nên có runtime phục hồi ở hai dạng đã kiểm chứng: cấu hình bình thường và cấu hình **tạm giữ các controller đối soát**. Bản tạm giữ có application-controller và ApplicationSet controller ở replica 0 theo topology thật, còn những thành phần cần thiết khác được khởi động. Nó giúp kiểm tra/import cấu hình trước khi các Application restored bắt đầu tự sync.
+You should have the recovery runtime in two verified forms: normal configuration and a configuration **pausing reconciliation controllers**. The paused variant sets application-controller and ApplicationSet controller to 0 replicas matching real topology while keeping other needed components running. It lets you inspect/import configuration before restored Applications start auto-syncing.
 
-Tên `runtime-good.yaml` và `runtime-paused.yaml` trong bài chỉ là quy ước hiện vật. Bản paused phải được chuẩn bị và review từ bản tốt; không phải một manifest upstream có sẵn để tải theo tên đó. Không dừng repo-server hoặc argocd-server nếu mục tiêu của giai đoạn đó là kiểm tra render/API và phục hồi truy cập.
+The names `runtime-good.yaml` and `runtime-paused.yaml` in this lesson are artifact conventions only. The paused variant must be prepared and reviewed from the known-good variant; it is not an upstream manifest available for download under that name. Do not stop repo-server or argocd-server if that stage's goal is testing rendering/API and restoring access.
 
-Mỗi bộ artifact cần gắn với một Git commit điều khiển, phiên bản Argo CD, công cụ render và thời điểm kiểm chứng. Đặt chúng ở kho lưu trữ mà người phục hồi truy cập được ngoài Argo CD. Nếu chứa secret, áp cơ chế bảo vệ và quyền đọc tương ứng.
+Each artifact bundle should be tied to a control Git commit, Argo CD version, rendering tool, and verification timestamp. Store them where responders can access them outside Argo CD. If secrets are included, apply corresponding protection and read access controls.
 
-## 4. Cấu trúc repo và bản cài được khóa phiên bản
+## 4. Repository Structure and Version-Pinned Installation
 
-Ví dụ repo nền tảng:
+Platform repo example:
 
 ```text
 platform-gitops/
@@ -85,9 +85,9 @@ platform-gitops/
     └── runbook.md
 ```
 
-Thư mục `recovery` biểu diễn bộ hiện vật được phát hành; không buộc lưu mọi file nhạy cảm vào Git. Backup chứa secret được giữ trong kho backup bảo vệ riêng. Bản runtime render không chứa credential thật cũng cần được kiểm tra trước khi công bố.
+The `recovery` directory represents the published artifact bundle; do not force storing all sensitive files in Git. Backups containing secrets belong in a separately protected backup store. Rendered runtime manifests without real credentials also need verification before publishing.
 
-`vendor/install.yaml` là bản manifest chính thức của **một tag/revision đã được chọn và kiểm chứng**. Khi chuẩn bị, lấy từ nguồn chính thức phù hợp bản phân phối, kiểm tra checksum/nguồn gốc và ghi lại version. Không để bản phục hồi phụ thuộc một URL `stable` có thể thay nội dung về sau.
+`vendor/install.yaml` is the official manifest of **a selected and verified tag/revision**. When preparing it, fetch from the official source for your distribution, verify checksum/origin, and record the version. Do not let recovery manifests depend on a `stable` URL whose contents can change later.
 
 `platform/argocd/kustomization.yaml`:
 
@@ -115,11 +115,11 @@ data:
   url: https://argocd.example.com
 ```
 
-URL này không tự tạo Ingress, DNS hoặc certificate. Chỉ cấu hình URL thật khi các thành phần truy cập tương ứng đã được chuẩn bị. Các tùy chỉnh SSO/RBAC/HA/registry cần nằm trong overlay đã review và trong bộ phục hồi phù hợp.
+This URL does not automatically create an Ingress, DNS record, or certificate. Configure the real URL only when the corresponding access components are ready. SSO/RBAC/HA/registry customizations should live in reviewed overlays and in the appropriate recovery bundle.
 
-Bài không cố định một số phiên bản bất kỳ làm “bản mới nhất”. Chọn bản được hỗ trợ theo chính sách môi trường, đọc upgrade notes và dùng cùng bản đã kiểm chứng cho lần bootstrap/phục hồi tương ứng. Với HA, tên workload, replica và phụ thuộc Redis có thể khác ví dụ cài đặt đơn giản.
+This lesson does not pin an arbitrary version number as "latest." Choose a supported release per environment policy, read upgrade notes, and use the exact verified version for the corresponding bootstrap/recovery run. With HA, workload names, replicas, and Redis dependencies may differ from a simple installation example.
 
-## 5. Project và Application tự quản lý là cấu hình quản trị
+## 5. Self-Managing Project and Application Are Administrative Config
 
 `bootstrap/argocd-self-project.yaml`:
 
@@ -150,9 +150,9 @@ spec:
       kind: '*'
 ```
 
-Các kind cấp cluster này phản ánh một bản cài Argo CD thông thường; vẫn phải kiểm tra output của bản đã chọn. Nếu xuất hiện kind khác, đánh giá nhu cầu trước khi mở whitelist. Namespace `argocd` được bootstrap ngoài Application này, không giao mặc định vòng đời xóa namespace cho self Application.
+These cluster-scoped kinds reflect a typical Argo CD installation; you must still check the output of your selected release. If other kinds appear, evaluate the need before opening the whitelist. The `argocd` namespace is bootstrapped outside this Application; do not hand namespace deletion lifecycle to the self Application by default.
 
-Được sửa RBAC, CRD và resource trong namespace Argo CD là quyền quản trị. Whitelist không biến một nguồn cấu hình như vậy thành repo cho mọi team ứng dụng cùng ghi. Giới hạn người sửa, người review và người sync project này theo phạm vi quản trị nền tảng.
+Being able to edit RBAC, CRDs, and resources in the Argo CD namespace is an administrative privilege. A whitelist does not turn such a config source into a repo where all app teams commit together. Restrict who can edit, review, and sync this project to platform administration scope.
 
 `bootstrap/argocd-self-application.yaml`:
 
@@ -176,15 +176,15 @@ spec:
       - ServerSideApply=true
 ```
 
-Thay placeholder bằng commit thực chứa runtime đã kiểm chứng. Self Application và project nằm ngoài path `platform/argocd`, nên ví dụ không để Application tự render định nghĩa của chính nó trong cùng một vòng. Nguồn bootstrap quản lý hai object này được xác định riêng.
+Replace the placeholder with a real commit containing the verified runtime. The self Application and project sit outside `platform/argocd`, so the example avoids having the Application render its own definition in the same loop. The bootstrap source managing these two objects is defined separately.
 
-Baseline không có automated sync, prune hoặc resource deletion finalizer trên self Application. Đây là lựa chọn vận hành ban đầu để quan sát chuyển ownership và quyết định vòng đời; không phải bảo đảm rằng mọi lệnh delete có cascade đều vô hại. Một lệnh delete mặc định qua CLI có thể chọn cascade.
+The baseline has no automated sync, prune, or resource deletion finalizer on the self Application. This is an initial operational choice to observe ownership transfer and decide lifecycle; it does not guarantee every cascading delete is harmless. A default CLI delete command can still choose cascade.
 
-Tài liệu hiện hành yêu cầu `ServerSideApply=true` khi Argo CD tự quản lý. Hãy đối chiếu yêu cầu theo release, đặc biệt với kích thước CRD ApplicationSet và thay đổi phương thức apply. Xem [Server-Side Apply Requirement](https://argo-cd.readthedocs.io/en/stable/operator-manual/declarative-setup/#server-side-apply-requirement).
+Current documentation requires `ServerSideApply=true` when Argo CD self-manages. Check requirements per release, especially given the size of the ApplicationSet CRD and apply method changes. See [Server-Side Apply Requirement](https://argo-cd.readthedocs.io/en/stable/operator-manual/declarative-setup/#server-side-apply-requirement).
 
-## 6. Bootstrap lần đầu bằng Kubernetes API
+## 6. Initial Bootstrap via the Kubernetes API
 
-Thực hiện trên cluster lab sạch hoặc môi trường đã có kế hoạch chuyển ownership. Từ repo đã kiểm chứng:
+Perform on a clean lab cluster or an environment with an ownership transfer plan. From the verified repo:
 
 ```bash
 kubectl --context management config current-context
@@ -194,11 +194,11 @@ kubectl --context management apply --server-side \
   -k platform/argocd
 ```
 
-Nếu namespace đã tồn tại, kiểm tra đúng cluster và mục đích rồi bỏ qua bước tạo. Xem output render trước khi apply; bản cài có CRD và RBAC cấp cluster, nên namespace flag không giới hạn tất cả tác động vào một namespace.
+If the namespace already exists, verify the cluster and purpose, then skip creation. Inspect the rendered output before applying; the installation includes cluster-scoped CRDs and RBAC, so the namespace flag does not confine all effects to one namespace.
 
-Với chuyển từ client-side apply/Helm hoặc nâng qua mốc có hướng dẫn đặc biệt, đọc phương án field ownership trước. Một số đường nâng cấp yêu cầu `--force-conflicts`; cờ đó chuyển ownership của field và có thể ghi lại tùy chỉnh ngoài nguồn, nên không thêm như cách xử lý chung cho mọi xung đột.
+When migrating from client-side apply/Helm or upgrading across milestones with special instructions, read the field ownership plan first. Some upgrade paths require `--force-conflicts`; that flag transfers field ownership and can overwrite out-of-source customizations, so do not add it as a blanket fix for all conflicts.
 
-Chờ CRD và workload của topology đã chọn. Ví dụ tên thường gặp trong bản cài đơn giản:
+Wait for CRDs and workloads of the chosen topology. Common names in a simple installation:
 
 ```bash
 kubectl --context management wait --for=condition=Established \
@@ -212,22 +212,22 @@ kubectl --context management -n argocd rollout status \
   statefulset/argocd-application-controller --timeout=180s
 ```
 
-Bổ sung kiểm tra argocd-server, ApplicationSet controller, Redis và thành phần auth theo bản cài. Không suy mọi hệ thống đều có cùng kind/tên workload như ví dụ.
+Add checks for `argocd-server`, ApplicationSet controller, Redis, and auth components per your installation. Do not assume every system has the exact same workload kinds/names as the example.
 
-Sau khi runtime hoạt động, chuẩn bị repo credential bằng nguồn secret đã chọn. Đừng đặt credential thật vào `argocd-self-application.yaml`. Nếu dùng secret controller để cấp repo credential, cần bảo đảm controller đó có đường bootstrap/phục hồi riêng đủ sớm để self Application đọc được repo.
+After the runtime is running, provision repo credentials via your chosen secret source. Do not place real credentials into `argocd-self-application.yaml`. If using a secret controller to supply repo credentials, ensure that controller has its own independent bootstrap/recovery path early enough for the self Application to read the repo.
 
-Cuối cùng tạo project và self Application bằng Kubernetes API:
+Finally, create the project and self Application via the Kubernetes API:
 
 ```bash
 kubectl --context management apply -f bootstrap/argocd-self-project.yaml
 kubectl --context management apply -f bootstrap/argocd-self-application.yaml
 ```
 
-Giai đoạn này không cần Argo CD tự cài chính nó từ trạng thái chưa hoạt động. Người bootstrap đã tạo đủ điều kiện để vòng GitOps bắt đầu một cách có kiểm soát.
+This stage does not require Argo CD to install itself from an uninitialized state. The bootstrapper has created the conditions for the GitOps loop to begin in a controlled manner.
 
-## 7. Chuyển sang tự quản lý và kiểm tra ownership
+## 7. Transition to Self-Management and Verify Ownership
 
-Đăng nhập Argo CD theo cơ chế lab, xem diff trước lần sync tự quản lý đầu tiên:
+Log in to Argo CD per lab procedure and inspect the diff before the first self-managed sync:
 
 ```bash
 argocd app get argocd-self
@@ -236,11 +236,11 @@ argocd app sync argocd-self
 argocd app wait argocd-self --sync --health --timeout 300
 ```
 
-Diff đầu tiên cần được giải thích: có đổi image, RBAC, replica, Service selector hay cấu hình auth ngoài ý định không? Một thao tác apply bootstrap thành công không có nghĩa mọi field đã được tiếp nhận đúng bởi self Application.
+The first diff must be explained: are there unintended changes to images, RBAC, replicas, Service selectors, or auth settings? A successful bootstrap apply does not mean every field has been cleanly adopted by the self Application.
 
-Không để Helm release, pipeline kubectl định kỳ và self Application cùng liên tục quản lý một bộ runtime theo nguồn khác nhau. Chọn nguồn sở hữu sau chuyển đổi và ngừng luồng ghi cạnh tranh; vẫn giữ quyền phục hồi bên ngoài cho tình huống được giao.
+Do not leave a Helm release, periodic `kubectl` pipeline, and the self Application all continuously managing the same runtime from different sources. Choose the owning source after transfer and stop competing writers, while retaining external recovery permissions for authorized scenarios.
 
-Sau khi baseline và phục hồi đã được diễn tập, có thể cân nhắc auto-sync có kiểm soát. Fragment minh họa:
+Once baseline and recovery have been drilled, controlled auto-sync can be considered. Illustrative fragment:
 
 ```yaml
 spec:
@@ -253,57 +253,57 @@ spec:
       - ServerSideApply=true
 ```
 
-Cập nhật fragment trong nguồn bootstrap của self Application và triển khai theo quy trình. Với revision đang pin commit SHA, auto-sync không tự nhận commit mới ở repo; promotion vẫn cần cập nhật desired SHA. `prune: false` không cấm một người có quyền yêu cầu prune hoặc cascade delete qua đường khác.
+Update the fragment in the self Application's bootstrap source and deploy per workflow. With a pinned commit SHA, auto-sync will not automatically pick up new repo commits; promotions still require updating the desired SHA. `prune: false` does not forbid an authorized user from invoking prune or cascading delete through another path.
 
-Tự sửa drift có thể chống lại một patch khẩn cấp nếu self Application vẫn hoạt động với desired state cũ. Vì thế runbook cần bước kiểm soát nguồn tự ghi lại cấu hình trước khi người phục hồi can thiệp trực tiếp.
+Self-healing drift can fight an emergency patch if the self Application keeps running with the old desired state. Therefore, the runbook needs a step to control the source that overwrites configuration before responders intervene directly.
 
-## 8. Nâng cấp như thay đổi lớp điều khiển
+## 8. Upgrades as Control-Plane Changes
 
-Nâng Argo CD tự quản lý có thể thay controller, repo-server, RBAC, CRD, công cụ render và cách đánh giá trạng thái. Review một image tag chưa đủ để hiểu toàn bộ thay đổi.
+Upgrading a self-managed Argo CD can alter the controller, repo-server, RBAC, CRDs, rendering tools, and status assessment logic. Reviewing an image tag alone is not enough to understand the full change.
 
-Trước nâng cấp, cần có phiên bản đang chạy, artifact tốt, backup còn khôi phục được và runbook tương ứng. Cập nhật manifest vendor/overlay trong một thay đổi có thể xem output render. Không đồng thời đổi phiên bản, chuyển ownership từ Helm, đổi registry và đổi toàn bộ cấu hình SSO nếu không có lý do và phép thử đủ bao phủ.
+Before upgrading, have the running version recorded, known-good artifacts, restorable backups, and the corresponding runbook. Update vendor/overlay manifests in a change whose rendered output can be inspected. Do not simultaneously change versions, transfer ownership from Helm, change registries, and overhaul SSO settings without strong justification and thorough testing.
 
-| Điểm kiểm tra | Bằng chứng cần có |
+| Checkpoint | Required evidence |
 |---|---|
-| Release/upgrade notes | Các bước giữa phiên bản hiện tại và đích đã được đọc |
-| Manifest render | Image, RBAC, CRD, replica và cấu hình thay đổi đã được giải thích |
-| Server-side apply | Cơ chế field ownership phù hợp với đường nâng cấp |
-| Repo/cluster connectivity | Cấu hình xác thực vẫn hoạt động trên runtime mới |
-| App/Project/ApplicationSet | CRD và tính năng đang dùng vẫn được nhận đúng |
-| Phục hồi | Có artifact và credential để quay lại hoặc sửa tiến theo phương án đã thử |
+| Release/upgrade notes | Steps between current and target version have been read |
+| Rendered manifests | Changes to images, RBAC, CRDs, replicas, and configs are explained |
+| Server-side apply | Field ownership strategy matches the upgrade path |
+| Repo/cluster connectivity | Auth config still works on the new runtime |
+| App/Project/ApplicationSet | Used CRDs and features are still parsed properly |
+| Recovery | Artifacts and credentials exist to roll back or fix forward per tested plan |
 
-Ví dụ tài liệu nâng từ 3.2 lên 3.3 nêu CRD ApplicationSet vượt giới hạn annotation của client-side apply và yêu cầu phương thức SSA phù hợp. Đây là một mốc minh họa cho việc phải đọc hướng dẫn nâng cấp, không phải khuyến nghị chọn 3.3 làm bản hiện tại. Xem [v3.2 to 3.3](https://argo-cd.readthedocs.io/en/stable/operator-manual/upgrading/3.2-3.3/).
+For instance, upgrade docs from 3.2 to 3.3 note that the ApplicationSet CRD exceeds client-side apply annotation limits and requires proper SSA handling. That is an illustrative milestone showing why upgrade guides must be read, not a recommendation to choose 3.3 as current. See [v3.2 to 3.3](https://argo-cd.readthedocs.io/en/stable/operator-manual/upgrading/3.2-3.3/).
 
-Giữ lại output và phiên bản của cả lần tốt trước nâng cấp. Nhưng không coi “đổi image về tag cũ” là rollback hoàn chỉnh: CRD, field mới, cấu hình và trạng thái đã ghi có thể không tương thích ngược. Khi cần phục hồi, chọn artifact và phương án phiên bản đã diễn tập thay vì downgrade mù.
+Keep outputs and versions of the last known-good state before upgrading. Do not treat "switching the image back to the old tag" as a complete rollback: CRDs, new fields, configurations, and persisted state may not be backward-compatible. When recovering, use the drilled artifact bundle and version plan rather than blindly downgrading.
 
-## 9. Backup cấu hình và dữ liệu Argo CD đúng phạm vi
+## 9. Backing Up Argo CD Config and Data with the Right Scope
 
-Argo CD cung cấp `argocd admin export` và `argocd admin import` để sao lưu/khôi phục dữ liệu quản lý. Các lệnh admin dùng quyền truy cập Kubernetes phù hợp; runbook không cần phụ thuộc một phiên UI đang khỏe để đọc dữ liệu từ cluster.
+Argo CD provides `argocd admin export` and `argocd admin import` to back up/restore management data. Admin commands use appropriate Kubernetes access; the runbook does not need to rely on a healthy UI session to read data from the cluster.
 
-Ví dụ xuất vào file bằng cờ output của CLI đã kiểm tra:
+Example exporting to a file with verified CLI output flags:
 
 ```bash
 argocd admin export --help
 argocd admin export --context management -n argocd --out backup.yaml
 ```
 
-`backup.yaml` có thể chứa secret và credential. Lưu trong vùng bảo vệ, áp cơ chế mã hóa/kiểm soát truy cập của hệ thống backup và không commit bản này vào repo công khai. Không đưa toàn bộ file vào log của job hoặc báo cáo diễn tập.
+`backup.yaml` can contain secrets and credentials. Store it in a protected location, apply your backup system's encryption/access controls, and do not commit it to public repos. Do not print the entire file into job logs or drill reports.
 
-Phải chỉ định đúng context và namespace. Tài liệu lưu ý export sai namespace có thể không báo lỗi; vì vậy file tồn tại và lệnh exit thành công chưa chứng minh backup đầy đủ. Đối chiếu số lượng/loại resource mong đợi bằng một quy trình không làm lộ giá trị secret.
+You must specify the exact context and namespace. Documentation notes that exporting the wrong namespace may not fail with an error; thus, a file existing and the command exiting 0 does not prove the backup is complete. Cross-check expected resource counts/types through a process that does not expose secret values.
 
-Nếu dùng Applications/ApplicationSets ở nhiều namespace, kiểm tra cấu hình và cờ phạm vi export của đúng bản CLI. Không giả định chỉ namespace `argocd` chứa hết đối tượng. Khi import cũng cần chọn phạm vi namespace phù hợp, tránh khôi phục thiếu Application mà không nhận ra.
+If using Applications/ApplicationSets across multiple namespaces, check configuration and export scope flags for your exact CLI version. Do not assume only the `argocd` namespace holds objects. During import, also choose matching namespace scopes to avoid silently missing Applications on restore.
 
-Tài liệu hiện hành còn mô tả `--strip-status` để xuất manifest sạch không có status. Cờ này phụ thuộc phiên bản; chỉ dùng sau khi xác nhận help và mục đích backup. Status lịch sử không chứng minh trạng thái workload sau khôi phục. Loại status cũng không làm file chứa secret trở thành file an toàn để công bố.
+Current docs also describe `--strip-status` for exporting clean manifests without status. This flag depends on version; use it only after checking help and backup intent. Historical status does not prove workload state after restore. Stripping status also does not make a secret-containing file safe to publish.
 
-Tham khảo [Disaster Recovery](https://argo-cd.readthedocs.io/en/stable/operator-manual/disaster_recovery/) và [admin export](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_admin_export/). Ghi phiên bản CLI/runtime và thực hiện diễn tập import với phiên bản phù hợp thay vì chỉ tích lũy các file export chưa từng đọc lại.
+See [Disaster Recovery](https://argo-cd.readthedocs.io/en/stable/operator-manual/disaster_recovery/) and [admin export](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_admin_export/). Record CLI/runtime versions and run import drills with matching versions rather than accumulating exports that have never been read back.
 
-Backup Argo CD không thay backup database/PVC của ứng dụng, hệ thống IAM cloud, DNS, registry hay cluster quản lý. Danh sách phụ thuộc ngoài export phải được đưa vào bộ phục hồi riêng.
+Argo CD backups do not replace backups of application databases/PVCs, cloud IAM, DNS, registries, or the management cluster. External dependencies outside the export belong in a separate recovery bundle.
 
-## 10. Khi có sự cố: kiểm soát các nguồn ghi trước khi sửa
+## 10. During an Incident: Control Writers Before Fixing
 
-Bước đầu là xác định tầng lỗi: Kubernetes API, runtime Argo CD, truy cập UI/SSO, render Git hay xác thực cluster đích. Không xóa namespace để “cài lại cho nhanh” trước khi biết phần nào cần giữ.
+The first step is isolating the failure layer: Kubernetes API, Argo CD runtime, UI/SSO access, Git rendering, or target cluster authentication. Do not delete the namespace to "reinstall quickly" before knowing what must be preserved.
 
-Nếu Kubernetes API còn hoạt động, dùng danh tính phục hồi độc lập để đọc trạng thái:
+If the Kubernetes API is still up, use the independent recovery identity to read state:
 
 ```bash
 kubectl --context management -n argocd get deployments,statefulsets,pods
@@ -311,18 +311,18 @@ kubectl --context management -n argocd get applications,appprojects,applications
 kubectl --context management -n argocd get events --sort-by=.lastTimestamp
 ```
 
-Không xuất toàn bộ Secret. Đọc log đúng thành phần cần thiết và bảo vệ dữ liệu có thể nhạy cảm trong log.
+Do not dump full Secrets. Read logs from the needed components and protect potentially sensitive data in logs.
 
-Trước khi direct apply artifact tốt, kiểm soát self Application và những nguồn có thể ghi lại cấu hình. Với object còn tồn tại và bản cài hỗ trợ field tương ứng, có thể tạm tắt automated sync qua Kubernetes API:
+Before direct-applying known-good artifacts, control the self Application and sources that might overwrite config. When the object still exists and the installation supports the field, automated sync can be temporarily disabled via the Kubernetes API:
 
 ```bash
 kubectl --context management -n argocd patch application argocd-self \
   --type merge -p '{"spec":{"syncPolicy":{"automated":{"enabled":false}}}}'
 ```
 
-Patch này không hủy operation đã chạy và không ngăn một hệ thống khác ghi đè Application. Kiểm tra nguồn bootstrap, Application cha, ApplicationSet hoặc pipeline liên quan. Không xóa self Application như một cách pause vì đường xóa có thể kéo theo resource runtime.
+This patch does not cancel an in-flight operation and does not prevent another system from overwriting the Application. Check bootstrap sources, parent Applications, ApplicationSets, or related pipelines. Do not delete the self Application as a way to pause, because deletion paths can affect runtime resources.
 
-Với sự cố cần khôi phục diện rộng, có thể giữ application-controller và ApplicationSet controller ở replica 0 theo runbook để ngừng vòng ghi tự động. Việc này ảnh hưởng các Application mà instance quản lý, nên phải nằm trong phạm vi xử lý sự cố đã xác định. Ghi lại replica và topology trước thay đổi nếu còn đọc được.
+For incidents requiring wide recovery, you can hold application-controller and ApplicationSet controller at 0 replicas per runbook to halt automated reconciliation loops. This affects Applications managed by the instance, so it must fall within an approved incident scope. Record replicas and topology prior to changes if still readable.
 
 ```bash
 kubectl --context management -n argocd scale \
@@ -331,13 +331,13 @@ kubectl --context management -n argocd scale \
   deployment/argocd-applicationset-controller --replicas=0
 ```
 
-Tên/kind trên theo topology minh họa, không phải mẫu dùng nguyên cho mọi bản cài. Chặn hoặc phối hợp các tác nhân bên ngoài vẫn có thể tạo operation mới. Workload Kubernetes và operator ở cluster đích không tự dừng chỉ vì các controller Argo CD được scale xuống.
+These names/kinds follow the illustrative topology, not a universal template for every installation. Block or coordinate external actors that can still trigger new operations. Kubernetes workloads and operators on target clusters do not stop merely because Argo CD controllers are scaled down.
 
-## 11. Khôi phục runtime mà chưa bật lại đối soát hàng loạt
+## 11. Restoring the Runtime Without Re-Enabling Bulk Reconciliation
 
-Runbook nên bắt đầu bằng artifact paused đã chuẩn bị. Nó phục hồi runtime đúng phiên bản đồng thời giữ các controller đối soát ở trạng thái chưa hoạt động.
+The runbook should start with the prepared paused artifact. It restores the runtime at the exact version while keeping reconciliation controllers inactive.
 
-Có thể sinh bản paused bằng một overlay phục hồi chỉ thay replica. Ví dụ bổ sung `recovery/paused/kustomization.yaml` vào bộ chuẩn bị lúc hệ thống khỏe:
+You can generate the paused variant with a recovery overlay that changes only replicas. For example, add `recovery/paused/kustomization.yaml` to the bundle prepared while healthy:
 
 ```yaml
 apiVersion: kustomize.config.k8s.io/v1beta1
@@ -351,16 +351,16 @@ replicas:
     count: 0
 ```
 
-Xác minh overlay tác động đúng kind/tên workload và không làm mất các tùy chỉnh khác. Phát hành hai bản render từ cùng baseline đã kiểm chứng:
+Verify the overlay targets the right workload kinds/names and does not drop other customizations. Publish both rendered files from the same verified baseline:
 
 ```bash
 kubectl kustomize platform/argocd > recovery/runtime-good.yaml
 kubectl kustomize recovery/paused > recovery/runtime-paused.yaml
 ```
 
-Đây là bước chuẩn bị artifact, không phải tạo file khẩn cấp từ một checkout chưa rõ chất lượng. Các manifest runtime không chứa thay credential thật nếu thiết kế của môi trường đặt credential ở nguồn bảo vệ riêng. Kiểm tra nội dung Secret/ConfigMap đã render trước khi quyết định nơi lưu trữ.
+This is an artifact preparation step, not generating files in an emergency from an unverified checkout. Runtime manifests do not contain real credentials if the environment places credentials in a separate protected source. Inspect rendered Secret/ConfigMap contents before deciding storage location.
 
-Khi phục hồi, xác nhận context/namespace, kiểm tra artifact và apply bằng Kubernetes API:
+During recovery, verify context/namespace, check the artifact, and apply via the Kubernetes API:
 
 ```bash
 kubectl --context management apply --server-side \
@@ -368,17 +368,17 @@ kubectl --context management apply --server-side \
 kubectl --context management -n argocd get deployments,statefulsets,pods
 ```
 
-Nếu có xung đột ownership, đọc hướng dẫn phiên bản và đối chiếu field cần tiếp nhận trước khi dùng phương án force conflicts được cho phép. Không dùng thao tác xóa CRD để giải quyết lỗi apply; xóa CRD có thể làm mất các custom resource đang lưu cấu hình quản lý.
+If ownership conflicts occur, read the version guide and verify which fields to take over before using approved force-conflicts options. Do not delete CRDs to resolve apply errors; deleting CRDs can wipe custom resources holding management configuration.
 
-Với namespace đã mất, tạo lại namespace và cài CRD/runtime bằng bộ đã kiểm chứng trước khi import dữ liệu cần CRD. Với namespace còn, xem các field cấu hình/secret hiện có để tránh khôi phục nhầm dữ liệu cũ lên credential đã được xoay vì sự cố.
+For a lost namespace, recreate the namespace and install CRDs/runtime from the verified bundle before importing data requiring CRDs. When the namespace still exists, inspect existing config/secret fields to avoid accidentally restoring stale data over credentials rotated during the incident.
 
-Kiểm tra argocd-server, repo-server, Redis/auth và các phụ thuộc cần cho giai đoạn kiểm tra. Controllers đang paused là trạng thái mong muốn trong bước này; không coi replica 0 của chúng là lỗi rồi tự khởi động mọi thứ ngay.
+Verify `argocd-server`, `repo-server`, Redis/auth, and dependencies required for verification. Controllers staying paused is the expected state in this step; do not treat 0 replicas as an error and immediately start everything up.
 
-## 12. Khôi phục cấu hình, secret và bật lại theo từng bước
+## 12. Restoring Config, Secrets, and Re-Enabling Step by Step
 
-Runtime tốt chỉ là nền. Cần phục hồi repository/cluster credential, TLS/known-hosts, cấu hình SSO/RBAC, project và Application theo inventory. Nếu dùng external secret provider, phải khôi phục đường xác thực và controller/provider đó đủ sớm; không để nó chỉ được cài bằng một Application chưa đọc được repo.
+A healthy runtime is only the foundation. Restore repository/cluster credentials, TLS/known-hosts, SSO/RBAC config, projects, and Applications per inventory. If using an external secret provider, restore its auth path and controller/provider early enough; do not rely on it being installed solely by an Application that cannot read its repo yet.
 
-Có thể xem trước kế hoạch import trên bản CLI hỗ trợ:
+You can preview the import plan on CLI versions that support it:
 
 ```bash
 argocd admin import backup.yaml --context management -n argocd \
@@ -387,7 +387,7 @@ argocd admin import backup.yaml --context management -n argocd \
   --dry-run
 ```
 
-Ví dụ trên chỉ dành cho các object lab trong namespace `argocd`. Thay phạm vi theo bản backup và cấu hình thực; kiểm tra help của đúng phiên bản trước. Sau khi đối chiếu nội dung và ảnh hưởng, import không có dry-run:
+The example above is only for lab objects in the `argocd` namespace. Adjust scopes to match your actual backup and setup; check `--help` for your exact version first. After verifying contents and impact, import without dry-run:
 
 ```bash
 argocd admin import backup.yaml --context management -n argocd \
@@ -395,31 +395,31 @@ argocd admin import backup.yaml --context management -n argocd \
   --applicationset-namespaces argocd
 ```
 
-Không thêm `--prune` hoặc override conflict vào lệnh phục hồi mặc định. `--prune` có thể xóa secret/Application/project không có trong backup; một backup cũ hoặc thiếu phạm vi không nên tự quyết định xóa trạng thái hiện tại. Xem [admin import](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_admin_import/).
+Do not add `--prune` or conflict overrides to the default recovery command. `--prune` can delete secrets/Applications/projects missing from the backup; an older or narrowly scoped backup should not decide to delete current state. See [admin import](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_admin_import/).
 
-Giữ các controller đang paused trong khi kiểm tra những Application restored. Backup có thể chứa auto-sync, prune, source revision cũ và operation/status lịch sử. Tạm giữ tự động hóa của các Application chưa được duyệt, kiểm tra cả template ApplicationSet và nguồn cha để chúng không ghi lại policy ngoài dự kiến.
+Keep controllers paused while inspecting restored Applications. Backups may contain auto-sync, prune, older source revisions, and historical operations/statuses. Keep automation held on unapproved Applications, and check ApplicationSet templates and parent sources so they do not overwrite unintended policies.
 
-Khi nguồn credential bị nghi lộ, ưu tiên cấp/khôi phục credential hợp lệ theo quy trình sự cố thay vì nhập lại nguyên credential cũ. Với secret chứa cấu hình auth/ký token, hiểu tác động phiên đăng nhập và thu hồi theo hệ thống đang dùng. Không đánh đồng việc backup giải mã được với việc mọi danh tính trong đó còn nên được tin cậy.
+If credentials are suspected compromised, prioritize issuing/restoring valid credentials per incident procedure rather than re-importing old credentials verbatim. For secrets holding auth/token-signing keys, understand session impacts and revoke per your auth system. Do not equate a decryptable backup with every identity inside it still being trustworthy.
 
-Trước bật lại đối soát, cần có những điều kiện sau:
+Before re-enabling reconciliation, ensure these conditions hold:
 
-- Source/revision/path của self Application trỏ đúng baseline dự định.
-- Repo render được với công cụ runtime đã phục hồi.
-- Các đăng ký cluster và destination được đối chiếu đúng môi trường.
-- Application chưa được duyệt không tự sync/prune khi controller trở lại.
-- Không có ApplicationSet/pipeline đồng thời tạo hoặc sửa object ngoài kế hoạch.
+- Source/revision/path of the self Application point to the intended baseline.
+- Repos render cleanly with the restored runtime tooling.
+- Cluster registrations and destinations are verified against the right environments.
+- Unapproved Applications will not auto-sync/prune when controllers return.
+- No ApplicationSet/pipeline is concurrently creating or altering objects unexpectedly.
 
-Sau đó khởi động application-controller theo số replica đã ghi nhận, kiểm tra một tập Application nhỏ bằng diff/manual sync, rồi mới khôi phục ApplicationSet controller và các policy tự động theo từng phạm vi. Không dùng `replicas=1` làm giá trị phục hồi chung cho mọi topology HA hoặc shard.
+Then start `application-controller` at its recorded replica count, test a small set of Applications with diff/manual sync, and only then restore the ApplicationSet controller and automated policies scope by scope. Do not use `replicas=1` as a universal restore value for HA or sharded topologies.
 
-Nếu chỉ UI/Ingress hỏng nhưng runtime còn tốt, có thể dùng đường Kubernetes port-forward theo quy trình để truy cập argocd-server. Nó không bỏ qua xác thực hay sửa một SSO config sai; danh tính vận hành khẩn cấp và cơ chế cấp quyền vẫn phải được chuẩn bị riêng.
+If only UI/Ingress is broken while the runtime is healthy, Kubernetes port-forward can be used per procedure to reach `argocd-server`. It does not bypass auth or fix a broken SSO config; emergency operational identities and privilege-granting mechanisms must still be prepared separately.
 
-## 13. Diễn tập lỗi repo-server trong cluster lab
+## 13. Drilling a Repo-Server Failure in a Lab Cluster
 
-Diễn tập phải đo được đường độc lập, không chỉ chứng minh Argo CD đang khỏe có thể tự sync lại. Chọn cluster lab riêng, không có Application production, baseline manual sync và artifact/credential đã chuẩn bị.
+A drill must measure the independent path, not just prove a healthy Argo CD can sync itself again. Use a separate lab cluster with no production Applications, a manual-sync baseline, and prepared artifacts/credentials.
 
-Trước thử nghiệm, ghi image/digest, replica, self Application revision và kết quả một phép render/sync bình thường. Lấy được artifact bằng đường ngoài Argo CD. Không xóa namespace hoặc CRD để tạo lỗi.
+Before testing, record image/digest, replicas, self Application revision, and a normal render/sync result. Retrieve artifacts via a path outside Argo CD. Do not delete namespaces or CRDs to manufacture a failure.
 
-Một lỗi nhỏ có thể là thay image repo-server sang địa chỉ không tồn tại. Chỉ chạy sau khi đã kiểm tra đúng tên container và lựa chọn lỗi này cho lab:
+A small fault could be switching the repo-server image to a non-existent address. Run only after confirming the container name and choosing this fault for the lab:
 
 ```bash
 kubectl --context management -n argocd get deployment argocd-repo-server \
@@ -429,9 +429,9 @@ kubectl --context management -n argocd set image \
   argocd-repo-server=registry.invalid/argocd:recovery-lab
 ```
 
-Địa chỉ `.invalid` cố ý không dùng làm registry hoạt động. Tùy rolling update và replica, Pod cũ có thể vẫn phục vụ một phần; không kết luận lỗi render đã xảy ra chỉ vì lệnh set image thành công. Đọc rollout, Pod/event và thử một yêu cầu render theo phạm vi lab để quan sát tác động thật.
+The `.invalid` address is intentionally unusable as a live registry. Depending on rolling updates and replicas, old Pods may continue serving partially; do not conclude rendering has failed merely because `set image` succeeded. Inspect rollout, Pods/events, and attempt a lab-scoped render request to observe real impact.
 
-Sau khi xác nhận kịch bản, thực hiện runbook độc lập: giữ tự động hóa/nguồn ghi, pause các controller cần thiết, apply runtime-paused tốt bằng Kubernetes API và khôi phục những cấu hình cần thiết. Không dựa vào nút Sync của self Application để sửa repo-server đang không cung cấp được đường render mong muốn.
+After confirming the failure scenario, execute the independent runbook: freeze automation/writers, pause needed controllers, apply known-good `runtime-paused` via the Kubernetes API, and restore needed config. Do not rely on the self Application's Sync button to fix a repo-server unable to provide the desired render path.
 
 ```bash
 kubectl --context management -n argocd rollout status \
@@ -439,30 +439,30 @@ kubectl --context management -n argocd rollout status \
 kubectl --context management -n argocd get pods
 ```
 
-Khi repo-server và phụ thuộc khỏe, kiểm tra desired baseline rồi resume controller theo replica đã ghi. Với lab một replica và đã xác nhận đúng topology, khôi phục từng controller về một replica; với topology khác, dùng số đã ghi trong hồ sơ.
+Once repo-server and dependencies are healthy, verify the desired baseline and resume controllers at recorded replica counts. For a single-replica lab with confirmed topology, restore each controller to one replica; for other topologies, use the recorded counts.
 
-Kiểm tra self Application diff trước khi sync. Bảo đảm image live trở lại baseline và việc render repo hoạt động. Sau đó thực hiện một thay đổi ConfigMap lab ít ảnh hưởng, đi qua review/revision/sync, để chứng minh hệ thống không chỉ có Pod Running mà còn triển khai được.
+Check the self Application diff before syncing. Ensure the live image returned to baseline and repo rendering works. Then execute a low-impact lab ConfigMap change through review/revision/sync to prove the system does not merely have Running Pods, but can actually deploy.
 
-Đo thời gian từ phát hiện lỗi tới runtime truy cập được và tới khi một sync kiểm chứng thành công. Hai mốc này có thể khác nhau. Lưu bằng chứng về bước nào còn phụ thuộc Git, registry, secret provider hoặc người cấp quyền ngoài dự kiến.
+Measure time from fault detection to reachable runtime and to a successful verification sync. These two milestones can differ. Document evidence showing which steps still depended unexpectedly on Git, registries, secret providers, or approvers.
 
-Một diễn tập tiếp theo có thể kiểm tra SSO lỗi hoặc mất repo credential, nhưng nên tách kịch bản để xác định rõ nguyên nhân và phương án. Không tạo nhiều lỗi cùng lúc trước khi từng đường phục hồi riêng đã được hiểu.
+A follow-up drill can test broken SSO or lost repo credentials, but keep scenarios separate to isolate root causes and remedies clearly. Do not inject multiple simultaneous faults before each individual recovery path is understood.
 
-## 14. Tiêu chí vận hành và những điểm dễ làm mất đường phục hồi
+## 14. Operational Criteria and Common Pitfalls That Break Recovery
 
-| Vấn đề | Hệ quả | Cách kiểm chứng thiết kế |
+| Issue | Consequence | Design verification |
 |---|---|---|
-| Chỉ lưu cấu hình Git, không có credential/key phục hồi | Đọc được YAML nhưng không lấy được repo/cluster/secret | Thử lấy credential bằng đường đã định trong diễn tập |
-| Artifact tải từ một ref thay đổi | Bản phục hồi không còn trùng bản từng chạy tốt | Gắn version, commit và checksum, lưu bản đã kiểm chứng |
-| Backup ở sai namespace hoặc thiếu phạm vi | Import thành công nhưng thiếu ứng dụng/cấu hình | Đối chiếu inventory và diễn tập khôi phục |
-| Bật controller ngay sau import | Có thể tự sync/prune desired state cũ chưa review | Dùng paused artifact, kiểm tra policy trước resume |
-| Self-heal hoặc nguồn cha vẫn ghi cấu hình lỗi | Patch khẩn cấp bị ghi lại | Kiểm soát mọi nguồn sở hữu trước sửa trực tiếp |
-| Coi image rollback là đủ | CRD/config/field ownership vẫn không tương thích | Phục hồi theo bộ phiên bản và hướng dẫn đã thử |
-| Dùng một tài khoản SSO duy nhất cho mọi đường | Mất truy cập khi IdP hoặc cấu hình SSO hỏng | Có cơ chế quyền phục hồi độc lập được giao rõ |
-| Xóa namespace/CRD để cài lại | Có thể mất cấu hình và credential quan trọng | Ưu tiên sửa/apply có kiểm soát, phân loại sự cố trước |
-| Backup chưa từng được import | Không biết tương thích hoặc thiếu dữ liệu | Diễn tập restore và một lần sync kiểm chứng |
+| Storing only Git config without recovery credentials/keys | YAML is readable, but repos/clusters/secrets cannot be accessed | Test fetching credentials via the planned path during drills |
+| Artifacts pulled from a mutable ref | Recovery bundle no longer matches what ran cleanly | Pin versions, commits, and checksums; store verified bundles |
+| Backup taken in wrong namespace or narrow scope | Import succeeds yet misses apps/configs | Cross-check inventory and run restore drills |
+| Starting controllers immediately after import | Can auto-sync/prune unreviewed stale desired state | Use paused artifacts and inspect policies before resuming |
+| Self-heal or parent source still overwriting faulty config | Emergency patches get reverted | Control all owning sources before direct intervention |
+| Treating image rollback as sufficient | CRDs/configs/field ownership remain incompatible | Restore using tested version bundles and upgrade guides |
+| Single SSO account for every path | Loss of access when IdP or SSO config breaks | Maintain explicitly delegated independent recovery access |
+| Deleting namespace/CRD to reinstall | Can lose critical configuration and credentials | Prefer controlled patching/apply; triage incident first |
+| Untested backup imports | Unknown compatibility or missing data | Rehearse restore plus a verification sync |
 
-Đặt mục tiêu thời gian phục hồi và mức mất cấu hình chấp nhận được theo nhu cầu tổ chức. Ví dụ “phục hồi lớp điều khiển trong 30 phút, backup dữ liệu quản lý tối đa cách 24 giờ” chỉ là mục tiêu minh họa; phải được đo bằng diễn tập, không suy ra từ việc có file backup hằng ngày.
+Set recovery time objectives and acceptable config-loss tolerances per organizational needs. For example, "restore control layer within 30 minutes, management data backup at most 24 hours old" are illustrative targets only; they must be measured through drills, not inferred from having daily backup files.
 
-Tài liệu/runbook cần chỉ rõ người được giao quyền, nơi lấy artifact, cách giải mã backup, topology/replica, nguồn credential, bước kiểm tra trước resume và cách đưa thay đổi khẩn cấp trở lại nguồn Git. Nếu đã direct apply sửa runtime, phải cập nhật hoặc chọn lại desired source phù hợp trước khi trả quyền cho self-heal.
+Docs/runbooks must clearly specify authorized responders, artifact locations, backup decryption, topology/replicas, credential sources, pre-resume checks, and how emergency edits are reconciled back to Git. If direct-apply fixed the runtime, update or re-select the proper desired source before handing control back to self-heal.
 
-Một bootstrap tự quản lý đạt yêu cầu khi cài đặt ban đầu tái tạo được, ownership không chồng chéo, một thay đổi Git được triển khai đúng, backup khôi phục được và đường sửa độc lập hoạt động khi chính Argo CD đang lỗi. Khi đó tự quản lý giúp vận hành nhất quán mà vẫn giữ khả năng phục hồi từ bên ngoài vòng đối soát của nó.
+A self-managed bootstrap meets requirements when initial setup is reproducible, ownership does not overlap, Git changes deploy accurately, backups restore cleanly, and the independent repair path works while Argo CD itself is broken. Then self-management provides consistent operations while retaining recovery from outside its own reconciliation loop.

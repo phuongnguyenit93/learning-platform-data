@@ -1,28 +1,28 @@
-# MultiTenantConnectionProvider cho cách ly kết nối theo khả năng hỗ trợ
+# `MultiTenantConnectionProvider` for Capability-Aware Connection Isolation
 
-Trong hệ thống **multi-tenant** (nhiều tổ chức hoặc nhiều khách hàng dùng chung một ứng dụng), một yêu cầu đọc đơn hàng của tenant A **không được** vô tình chạy trên database hoặc schema của tenant B. Đây là yêu cầu cách ly dữ liệu, không đơn thuần là cách tổ chức mã nguồn.
+In a **multi-tenant** system (multiple organizations or customers sharing one application), a request to read orders for tenant A **must never** accidentally run against tenant B's database or schema. This is a data isolation requirement, not merely code organization.
 
-Hibernate ORM hỗ trợ mở rộng quá trình lấy kết nối JDBC thông qua `MultiTenantConnectionProvider`. Thành phần này giúp Hibernate lấy **kết nối phù hợp tenant** khi ứng dụng dùng mô hình **mỗi tenant một database** hoặc **mỗi tenant một schema**, tùy khả năng của database, JDBC driver và connection provider. Nó hoạt động cùng cơ chế xác định tenant identifier, vòng đời `Session`/`EntityManager`, transaction và connection pool.
+Hibernate ORM supports extending JDBC connection acquisition via `MultiTenantConnectionProvider`. This component helps Hibernate acquire a **tenant-appropriate connection** when using **database-per-tenant** or **schema-per-tenant**, depending on the capabilities of the database, JDBC driver, and connection provider. It works alongside tenant identifier resolution, `Session`/`EntityManager` lifecycles, transactions, and connection pools.
 
-Bài học tập trung vào những điểm then chốt:
+This lesson focuses on key points:
 
-- `MultiTenantConnectionProvider` thực hiện công việc gì và không làm gì?
-- Phân biệt `getAnyConnection()` với `getConnection(tenantId)`.
-- Làm sao chọn `DataSource` theo tenant hoặc đổi schema trên một connection chung?
-- Khi nào cần `CurrentTenantIdentifierResolver` và khi nào chỉ định tenant tường minh?
-- Làm sao **không trả một connection đang mang state tenant A** về pool để rồi cấp cho tenant B?
-- Vì sao `supportsAggressiveRelease()` liên quan đến transaction và tính an toàn?
-- Những khác biệt giữa schema/database multi-tenancy và cách ly theo cột `tenant_id`.
-- Những giới hạn về Dialect, schema đồng nhất, migrations, cache, audit, SQL native và bảo mật.
-- Cách kiểm thử isolation, connection cleanup, lỗi giữa chừng và chạy đồng thời.
+- What does `MultiTenantConnectionProvider` do and not do?
+- Distinguishing `getAnyConnection()` from `getConnection(tenantId)`.
+- How to choose a `DataSource` per tenant or switch schemas on a shared connection?
+- When is `CurrentTenantIdentifierResolver` needed versus specifying a tenant explicitly?
+- How to **avoid returning a connection still carrying tenant A's state** to the pool and serving it to tenant B?
+- Why does `supportsAggressiveRelease()` relate to transactions and safety?
+- Differences between schema/database multi-tenancy and `tenant_id` column isolation.
+- Limitations around Dialects, uniform schemas, migrations, caching, auditing, native SQL, and security.
+- How to test isolation, connection cleanup, mid-flight errors, and concurrency.
 
-Mục tiêu không phải chỉ có một ví dụ code “chuyển schema thành công”, mà là thiết kế một **hợp đồng cấp phát kết nối an toàn**: không chọn sai tenant, không rò rỉ context, không cho phép tenant tự chỉ định schema tùy ý và có phương án xử lý khi driver/pool không hỗ trợ khả năng cần thiết.
+The goal is not merely a code snippet showing "schema switching succeeds," but designing a **safe connection provisioning contract**: never picking the wrong tenant, never leaking context, never letting tenants specify arbitrary schemas, and handling cases where the driver/pool lacks a required capability.
 
-## 1. Multi-tenancy trong Hibernate là gì?
+## 1. What Is Multi-Tenancy in Hibernate?
 
-Một ứng dụng multi-tenant phục vụ nhiều nhóm dữ liệu độc lập, thường được gọi là tenant, organization hoặc account.
+A multi-tenant application serves multiple independent data groups, often called tenants, organizations, or accounts.
 
-Ví dụ:
+Example:
 
 ```text
                       Application
@@ -32,42 +32,42 @@ Ví dụ:
         Tenant A        Tenant B        Tenant C
          "acme"          "beta"          "gamma"
            |               |               |
-      Orders của A    Orders của B    Orders của C
+     A's Orders      B's Orders      C's Orders
 ```
 
-Các tenants có thể dùng chung entity classes và business logic, nhưng dữ liệu phải được phân vùng theo một chính sách rõ ràng.
+Tenants can share entity classes and business logic, while data must be partitioned under a clear policy.
 
-**Tenant identity** cần được xác định ở server từ thông tin đã xác thực/ủy quyền. Không nên mặc định lấy tenant ID từ query parameter rồi tin ngay rằng người gửi yêu cầu có quyền truy cập tenant đó.
+**Tenant identity** must be determined server-side from authenticated/authorized information. Never read a tenant ID from a query parameter and immediately trust that the requester is allowed to access that tenant.
 
-Multi-tenancy còn liên quan tới:
+Multi-tenancy also involves:
 
-- Phân quyền giữa tổ chức.
+- Cross-organization authorization.
 - Transaction boundaries.
-- Kết nối và connection pool.
-- Migrations khi có tenant mới.
-- Second-level/query cache.
-- Background jobs và asynchronous tasks.
-- Observability và audit trails.
-- Disaster recovery và tenant deletion.
+- Connections and connection pools.
+- Migrations when onboarding new tenants.
+- Second-level/query caching.
+- Background jobs and asynchronous tasks.
+- Observability and audit trails.
+- Disaster recovery and tenant deletion.
 
-`MultiTenantConnectionProvider` xử lý **một lát cắt cụ thể** của bài toán: chọn/chuẩn bị JDBC connection cho tenant khi Hibernate cần làm việc với database.
+`MultiTenantConnectionProvider` handles **one specific slice** of the problem: selecting/preparing the JDBC connection for a tenant when Hibernate needs to talk to the database.
 
-## 2. Ba mô hình phân vùng dữ liệu thông dụng
+## 2. Three Common Data Partitioning Models
 
-| Mô hình | Cách lưu dữ liệu | Đường chọn dữ liệu | Vai trò của `MultiTenantConnectionProvider` |
+| Model | How data is stored | Data selection path | Role of `MultiTenantConnectionProvider` |
 |---|---|---|---|
-| Database per tenant | Mỗi tenant có database riêng | Chọn connection/`DataSource` của database tenant | Trung tâm của routing |
-| Schema per tenant | Nhiều schemas trong một DB/catalog | Kết nối tới schema tenant, hoặc đặt schema trên connection | Trung tâm nếu driver/DB hỗ trợ đổi schema |
-| Shared schema, discriminator column | Chung tables có `tenant_id` | SQL predicates, ORM tenant mapping/RLS | Không tự động thêm `WHERE tenant_id = ?` |
+| Database per tenant | Each tenant has its own database | Select connection/`DataSource` for the tenant DB | Central to routing |
+| Schema per tenant | Multiple schemas in one DB/catalog | Connect to tenant schema, or set schema on connection | Central if driver/DB supports schema switching |
+| Shared schema, discriminator column | Shared tables with `tenant_id` | SQL predicates, ORM tenant mapping/RLS | Does not automatically add `WHERE tenant_id = ?` |
 
-Ví dụ database-per-tenant:
+Database-per-tenant example:
 
 ```text
 App -> tenant acme -> DataSource A -> database_acme
     -> tenant beta -> DataSource B -> database_beta
 ```
 
-Ví dụ schema-per-tenant:
+Schema-per-tenant example:
 
 ```text
 App -> common DataSource -> one database
@@ -75,7 +75,7 @@ App -> common DataSource -> one database
                            +-- schema beta
 ```
 
-Ví dụ shared schema:
+Shared-schema example:
 
 ```sql
 select *
@@ -83,20 +83,20 @@ from purchase_orders
 where tenant_id = ?;
 ```
 
-**Một MultiTenantConnectionProvider không thể tự thêm tenant predicate vào SQL.** Nếu hệ thống chọn shared-schema discriminator strategy, cần cơ chế ORM mapping/filters/`@TenantId` (theo Hibernate version), database Row-Level Security hoặc truy vấn có tenant condition được kiểm soát. Không thể trông chờ provider routing connection xử lý cách ly theo row.
+**A `MultiTenantConnectionProvider` cannot automatically inject tenant predicates into SQL.** If the system chooses a shared-schema discriminator strategy, you need ORM mappings/filters/`@TenantId` (depending on Hibernate version), database Row-Level Security, or controlled queries with tenant conditions. Do not expect a connection-routing provider to handle row-level isolation.
 
-## 3. Ranh giới của bài học: cấp kết nối không đồng nghĩa phân quyền
+## 3. Scope of the Lesson: Provisioning a Connection Is Not Authorization
 
-Giả sử server nhận request:
+Suppose the server receives:
 
 ```http
 GET /organizations/acme/orders/100
 Authorization: Bearer <access-token>
 ```
 
-Request chứa `acme` nhưng identity token chỉ có quyền trên `beta`. Nếu ứng dụng chuyển thẳng path segment `acme` vào `MultiTenantConnectionProvider`, kết nối có thể được mở đúng database acme nhưng **vi phạm bảo mật**.
+The request contains `acme`, yet the identity token only grants access to `beta`. If the application passes the `acme` path segment straight to `MultiTenantConnectionProvider`, a connection to `acme`'s database may open, **violating security**.
 
-Quy trình đúng:
+Correct workflow:
 
 ```text
 Authenticate user
@@ -112,9 +112,9 @@ MultiTenantConnectionProvider gets tenant connection
 Run domain operations within transaction
 ```
 
-Provider nên yêu cầu tenant ID đã được chuẩn hóa và được cho phép trong registry. Phân quyền thuộc application/security layer; provider là lớp phòng thủ bổ sung, không nên là tuyến kiểm soát duy nhất.
+The provider should require a canonicalized, registry-authorized tenant ID. Authorization belongs in the application/security layer; the provider is an additional defense layer, not the sole line of control.
 
-## 4. Kiến trúc tổng thể
+## 4. Overall Architecture
 
 ```mermaid
 flowchart TD
@@ -131,17 +131,17 @@ flowchart TD
     K --> E
 ```
 
-**Lưu ý:** SQL generation và connection routing là hai hoạt động khác nhau. Hibernate xác định entity/table/column mappings và tạo SQL; provider đảm nhiệm connection đúng tenant. Nếu mọi schema không đồng nhất, SQL sinh ra từ cùng entity mapping có thể chạy trên schema A nhưng lỗi ở B.
+**Note:** SQL generation and connection routing are two separate operations. Hibernate resolves entity/table/column mappings and generates SQL; the provider handles acquiring the right tenant's connection. If schemas are not uniform, SQL generated from the same entity mapping may succeed on schema A yet fail on B.
 
-## 5. Hợp đồng `MultiTenantConnectionProvider`
+## 5. The `MultiTenantConnectionProvider` Contract
 
-Trong các Hibernate versions hiện đại, interface ở:
+In modern Hibernate versions, the interface lives at:
 
 ```java
 org.hibernate.engine.jdbc.connections.spi.MultiTenantConnectionProvider
 ```
 
-Chữ ký thường gặp (minh họa cho phiên bản hỗ trợ type parameter):
+Common signature (illustrating a version supporting a type parameter):
 
 ```java
 public interface MultiTenantConnectionProvider<T> {
@@ -161,20 +161,20 @@ public interface MultiTenantConnectionProvider<T> {
 
     boolean supportsAggressiveRelease();
 
-    // Đồng thời có các phương thức unwrap /
-    // isUnwrappableAs theo service contracts.
+    // Also includes unwrap /
+    // isUnwrappableAs methods per service contracts.
 }
 ```
 
-Đây là **mô tả những phương thức quan trọng**, không phải toàn bộ source của interface. Các superclass/interfaces, generic parameter và cách bootstrap có thể khác giữa Hibernate 5, 6 và 7.
+This is a **description of key methods**, not the full interface source. Superclasses/interfaces, generic parameters, and bootstrapping can differ across Hibernate 5, 6, and 7.
 
-Trước khi sao chép implementation, phải kiểm tra Javadocs theo version cụ thể: một code snippet `MultiTenantConnectionProvider<String>` hợp lệ ở phiên bản generic có thể cần chỉnh ở version cũ không generic.
+Before copying an implementation, check the Javadocs for your specific version: a `MultiTenantConnectionProvider<String>` snippet valid on generic versions may need adjustment on older non-generic versions.
 
-## 6. `getAnyConnection()` có vai trò gì?
+## 6. What Role Does `getAnyConnection()` Play?
 
-`getAnyConnection()` cấp một connection **không gắn với tenant ID cụ thể trong call đó**. Hibernate có thể cần nó khi bootstrap `SessionFactory` để lấy JDBC metadata, xác định Dialect capabilities hoặc kiểm tra schema tùy cấu hình.
+`getAnyConnection()` provides a connection **not tied to a specific tenant ID in that call**. Hibernate may need it when bootstrapping `SessionFactory` to read JDBC metadata, determine Dialect capabilities, or validate schema depending on configuration.
 
-Ví dụ:
+Example:
 
 ```java
 @Override
@@ -184,9 +184,9 @@ public Connection getAnyConnection()
 }
 ```
 
-Tại thời điểm này chưa chắc có request user, tenant context hay HTTP authentication. Vì vậy **không triển khai `getAnyConnection()` bằng cách đọc tenant từ ThreadLocal bắt buộc phải tồn tại**.
+At this time, there may be no request user, tenant context, or HTTP authentication. Therefore, **do not implement `getAnyConnection()` by reading a required tenant from a `ThreadLocal`**.
 
-Một implementation sai về ý tưởng:
+Conceptually wrong implementation:
 
 ```java
 @Override
@@ -198,17 +198,17 @@ public Connection getAnyConnection()
 }
 ```
 
-`SessionFactory` có thể khởi động ngoài HTTP request và không có tenant context; bootstrap sẽ thất bại.
+`SessionFactory` can start outside an HTTP request with no tenant context; bootstrap will fail.
 
-### Bootstrap connection cần đại diện cái gì?
+### What Should the Bootstrap Connection Represent?
 
-Nó nên trỏ tới một database/schema có metadata tương thích với các tenants (ví dụ cùng DBMS family, version và SQL Dialect). Với database-per-tenant, bootstrap datasource có thể trỏ tới một database chuẩn hoặc một tenant mẫu đã provisioning.
+It should point to a database/schema whose metadata is compatible with the tenants (e.g., same DBMS family, version, and SQL Dialect). With database-per-tenant, the bootstrap datasource can point to a template database or a provisioned sample tenant.
 
-Đừng dùng `getAnyConnection()` để vô tình trao quyền đọc toàn bộ tenant schemas cho request bình thường.
+Never use `getAnyConnection()` to inadvertently grant normal requests read access across all tenant schemas.
 
 ## 7. `releaseAnyConnection()`
 
-Kết nối do `getAnyConnection()` trả ra phải được giải phóng đúng cách:
+Connections returned by `getAnyConnection()` must be released properly:
 
 ```java
 @Override
@@ -218,13 +218,13 @@ public void releaseAnyConnection(
 }
 ```
 
-Khi connection đến từ pool, `close()` thường có nghĩa trả logical connection về pool, không nhất thiết đóng physical TCP session.
+When a connection comes from a pool, `close()` normally returns the logical connection to the pool rather than closing the physical TCP session.
 
-Hãy bảo đảm `getAnyConnection` và `releaseAnyConnection` là một cặp nhất quán. Không dùng cách giải phóng dành cho tenant-specific connection nếu nó có protocol reset riêng mà bootstrap connection không mang.
+Ensure `getAnyConnection` and `releaseAnyConnection` form a consistent pair. Do not use a tenant-specific release path if it runs custom reset protocols that a bootstrap connection does not carry.
 
 ## 8. `getConnection(tenantIdentifier)`
 
-Đây là operation cấp connection dành cho tenant:
+This is the tenant-facing connection acquisition operation:
 
 ```java
 @Override
@@ -236,20 +236,20 @@ public Connection getConnection(String tenantId)
 }
 ```
 
-Ý tưởng:
+Idea:
 
-1. Hibernate cung cấp một tenant identifier.
-2. Provider tra registry đã kiểm soát.
-3. Registry trả datasource hoặc thông số định tuyến tương ứng tenant.
-4. Provider trả `Connection` để Hibernate dùng trong transaction.
+1. Hibernate supplies a tenant identifier.
+2. The provider looks up the controlled registry.
+3. The registry returns the datasource or routing parameters for that tenant.
+4. The provider returns a `Connection` for Hibernate to use within the transaction.
 
-**Không được âm thầm fallback về tenant mặc định nếu tenant không tồn tại.** Nếu `"acm"` bị gõ nhầm thành `"acme"`, tốt hơn thất bại rõ ràng thay vì đọc sai tổ chức.
+**Never silently fall back to a default tenant if a tenant does not exist.** If `"acm"` is mistyped for `"acme"`, failing loudly is far better than reading the wrong organization.
 
-Tenant ID cần có canonical representation: `acme`, `ACME`, `acme/` không được tự biến thành những tên schema khác nhau nếu hệ thống coi chúng là một identity.
+Tenant IDs need a canonical representation: `acme`, `ACME`, and `acme/` must not turn into different schema names if the system treats them as one identity.
 
 ## 9. `releaseConnection(tenantIdentifier, connection)`
 
-Hibernate gọi phương thức này khi trả lại connection tenant-aware:
+Hibernate calls this method when returning a tenant-aware connection:
 
 ```java
 @Override
@@ -260,21 +260,21 @@ public void releaseConnection(
 }
 ```
 
-Đối với **DataSource riêng từng tenant**, thường chỉ cần đóng logical connection đúng datasource/pool mà nó đến từ.
+With **a dedicated `DataSource` per tenant**, closing the logical connection normally returns it to its originating datasource/pool.
 
-Đối với **schema switching trên shared pool**, phải có thêm bước reset state tenant trước khi logical connection được tái sử dụng. Đây là vấn đề isolation tối quan trọng và được phân tích ở các phần tiếp theo.
+With **schema switching on a shared pool**, an additional step must reset tenant state before the logical connection is reused. This is a critical isolation concern analyzed in the sections below.
 
-### Không được đổi connection provider ngẫu nhiên lúc release
+### Never Swap Connection Providers Arbitrarily at Release Time
 
-`tenantId` và `connection` cần tương ứng. Đừng tra tenant registry mới rồi đóng connection qua một pool khác hoặc assume datasource chưa đổi trong khi tenant provisioning có thể rotate pool.
+`tenantId` and `connection` must correspond. Do not look up a fresh tenant registry entry and close the connection against a different pool, or assume the datasource has not changed while tenant provisioning rotates pools.
 
-Connection thường biết pool mà nó thuộc về thông qua wrapper. Thiết kế registry lifecycle phải xử lý pool rotation và in-flight connections rõ ràng.
+A connection wrapper typically knows which pool it belongs to. Registry lifecycle design must handle pool rotation and in-flight connections cleanly.
 
-## 10. `supportsAggressiveRelease()` có nghĩa gì?
+## 10. What Does `supportsAggressiveRelease()` Mean?
 
-Hibernate có thể áp dụng connection release modes khác nhau. Với **aggressive release**, connection có thể được trả sau một JDBC statement và reacquire về sau trong cùng session/transaction, tùy môi trường.
+Hibernate can apply different connection release modes. With **aggressive release**, a connection can be released after a JDBC statement and reacquired later in the same session/transaction, depending on the environment.
 
-Provider cần trả lời liệu việc đó có an toàn:
+The provider must answer whether that is safe:
 
 ```java
 @Override
@@ -283,24 +283,24 @@ public boolean supportsAggressiveRelease() {
 }
 ```
 
-`false` là lựa chọn thận trọng khi chưa chứng minh provider/transaction manager có khả năng reacquire một connection tương đương, đúng tenant và đúng transactional context.
+`false` is the conservative choice until the provider/transaction manager is proven capable of reacquiring an equivalent connection with the exact right tenant and transactional context.
 
-Nếu trả `true`, cần bảo đảm:
+If returning `true`, ensure:
 
-- Hibernate có thể lấy lại connection cho **cùng tenant**.
-- Transaction context vẫn chính xác.
-- Schema/catalog/role/session variables được thiết lập đúng ở mỗi lần acquire.
-- Pool/transaction manager hỗ trợ release/reacquire semantics theo integration.
-- Không vô tình mất temporary session state bắt buộc.
-- Không biến connection của tenant A thành connection tenant B.
+- Hibernate can reacquire a connection for the **same tenant**.
+- The transaction context stays accurate.
+- Schema/catalog/role/session variables are set properly on every acquisition.
+- The pool/transaction manager supports release/reacquire semantics per your integration.
+- Required temporary session state is not accidentally lost.
+- Tenant A's connection never turns into tenant B's connection.
 
-**`supportsAggressiveRelease()=true` không phải công cụ tăng performance luôn đúng.** Nó là một claim về khả năng của connection infrastructure. Chỉ bật khi được provider/transaction manager và integration tests chứng minh.
+**`supportsAggressiveRelease()=true` is not an unconditional performance booster.** It is a claim about connection infrastructure capabilities. Enable it only when proven by the provider, transaction manager, and integration tests.
 
-## 11. Một Session phải gắn với một tenant ổn định
+## 11. A Session Must Bind to One Stable Tenant
 
-Một `Session`/`EntityManager` không nên bắt đầu với tenant A rồi giữa chừng đổi sang B.
+A `Session`/`EntityManager` should never start with tenant A and switch to B mid-flight.
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ```text
 Session opened: tenant A
@@ -314,25 +314,25 @@ next SELECT uses B connection
 L1 cache still contains Order#10 from A
 ```
 
-Persistence context giữ identity map, dirty checking state và association proxies. Nếu tenant được thay đổi giữa transaction, object identities và SQL connection có thể không còn cùng phạm vi dữ liệu.
+The persistence context holds the identity map, dirty-checking state, and association proxies. If the tenant changes mid-transaction, object identities and the SQL connection may no longer belong to the same data scope.
 
-Nguyên tắc:
+Principles:
 
-- Tenant ID được xác định **trước khi Session được mở**.
-- Tenant ID được giữ ổn định suốt Session/transaction.
-- Không đổi context cho đến khi Session/transaction kết thúc.
-- Một business operation xuyên nhiều tenants cần orchestration rõ ràng qua nhiều Sessions/transactions, không “đổi tenant” trên cùng Session.
-- Khi ứng dụng dùng tenant resolver, không giả định một ThreadLocal được cập nhật sau đó sẽ làm Session hiện tại đổi tenant một cách an toàn.
+- The tenant ID is determined **before the Session opens**.
+- The tenant ID remains stable throughout the Session/transaction.
+- Never change context until the Session/transaction ends.
+- A business operation spanning multiple tenants requires explicit orchestration across multiple Sessions/transactions, not "switching tenants" on one Session.
+- When using a tenant resolver, never assume updating a `ThreadLocal` later safely switches the current Session's tenant.
 
-## 12. CurrentTenantIdentifierResolver bổ sung điều gì?
+## 12. What Does `CurrentTenantIdentifierResolver` Add?
 
-Trong Hibernate, interface thường ở:
+In Hibernate, the interface typically resides at:
 
 ```java
 org.hibernate.context.spi.CurrentTenantIdentifierResolver
 ```
 
-Với phiên bản hỗ trợ generic ID type, ví dụ:
+For versions supporting generic ID types, e.g.:
 
 ```java
 public final class TenantResolver
@@ -350,26 +350,26 @@ public final class TenantResolver
 }
 ```
 
-`TenantContext` là abstraction do ứng dụng tự định nghĩa. Nó phải trả tenant đã được xác thực và chuẩn hóa, không phải mọi input do client cung cấp.
+`TenantContext` is an application-defined abstraction. It must return an authenticated, canonicalized tenant, never raw client input.
 
-### Vai trò hai interface
+### Roles of the Two Interfaces
 
-| Thành phần | Trả lời câu hỏi |
+| Component | Question answered |
 |---|---|
-| `CurrentTenantIdentifierResolver` | “Khi mở current Session, tenant identifier nào được chọn?” |
-| `MultiTenantConnectionProvider` | “Với tenant identifier đã chọn, connection nào phù hợp?” |
+| `CurrentTenantIdentifierResolver` | "When opening the current Session, which tenant identifier is chosen?" |
+| `MultiTenantConnectionProvider` | "For the chosen tenant identifier, which connection is appropriate?" |
 
-Hai thành phần phối hợp nhưng không thay thế nhau.
+The two components collaborate without replacing each other.
 
 ### `validateExistingCurrentSessions()`
 
-Trong các Hibernate current-session contexts, setting này cho phép kiểm tra tenant ID resolver có phù hợp Session hiện có đang bound hay không, theo contract version. Nó giúp phát hiện trường hợp context tenant đã thay đổi trong khi current Session vẫn gắn tenant khác.
+In Hibernate current-session contexts, this setting enables checking whether the resolver's tenant ID matches an already bound current Session, per the version's contract. It helps catch cases where tenant context changed while a current Session remained bound to a different tenant.
 
-Không nên hiểu đây là một security policy hoàn chỉnh. Authorization phải được thực thi riêng.
+Do not treat this as a complete security policy. Authorization must be enforced separately.
 
-## 13. Tenant context trong Spring MVC blocking application
+## 13. Tenant Context in Blocking Spring MVC Applications
 
-Một mẫu ThreadLocal có thể dùng trong ứng dụng servlet đồng bộ **nếu cleanup đúng**:
+A `ThreadLocal` pattern can work in synchronous servlet applications **if cleaned up properly**:
 
 ```java
 public final class TenantContext {
@@ -402,7 +402,7 @@ public final class TenantContext {
 }
 ```
 
-Một request filter sau khi authenticate và authorize:
+A request filter after authentication and authorization:
 
 ```java
 try {
@@ -416,19 +416,19 @@ try {
 }
 ```
 
-Đây là flow minh họa; `tenantAuthorization` là component do ứng dụng định nghĩa.
+This is an illustrative flow; `tenantAuthorization` is an application-defined component.
 
-### Vì sao phải `finally remove()`?
+### Why Must `finally remove()` Be Used?
 
-Servlet thread pool tái sử dụng threads. Nếu request A set `tenant=acme` nhưng không clear, request B chạy trên cùng thread có thể kế thừa tenant cũ nếu resolver không fail closed.
+Servlet thread pools reuse threads. If request A sets `tenant=acme` without clearing it, request B running on the same thread could inherit the stale tenant if the resolver does not fail closed.
 
-Đó là lỗi **cross-tenant data leakage**, không phải chỉ là memory leak.
+That is **cross-tenant data leakage**, not merely a memory leak.
 
-## 14. ThreadLocal có giới hạn trong asynchronous/reactive code
+## 14. `ThreadLocal` Limitations in Asynchronous/Reactive Code
 
-Với `@Async`, `CompletableFuture`, virtual threads, Reactor/WebFlux hoặc message processing, request context có thể không nằm cùng thread khi Hibernate mở Session.
+With `@Async`, `CompletableFuture`, virtual threads, Reactor/WebFlux, or message processing, the request context may not reside on the same thread when Hibernate opens a Session.
 
-Ví dụ:
+Example:
 
 ```text
 HTTP thread: TenantContext = acme
@@ -440,20 +440,20 @@ worker thread: TenantContext = null / stale
     Hibernate opens Session
 ```
 
-Không khắc phục bằng cách trả tenant mặc định. Hãy dùng:
+Never work around this by returning a default tenant. Use:
 
-- Tenant ID như một tham số tường minh của job/service.
-- Security context propagation đã được kiểm soát.
-- Scoped context mechanisms phù hợp execution model.
-- Message envelope có tenant ID được xác thực/ủy quyền.
-- Reactor Context/reactive integration nếu framework hỗ trợ.
-- Cleanup trong `finally` với blocking thread-bound tasks.
+- Tenant ID as an explicit parameter to the job/service.
+- Controlled security context propagation.
+- Scoped context mechanisms suited to the execution model.
+- A message envelope carrying an authenticated/authorized tenant ID.
+- Reactor Context/reactive integration if supported by the framework.
+- Cleanup in `finally` for blocking thread-bound tasks.
 
-Tenant propagation là vấn đề application architecture; `MultiTenantConnectionProvider` không tự biết tenant của một coroutine/reactive signal.
+Tenant propagation is an application architecture concern; `MultiTenantConnectionProvider` does not inherently know the tenant of a coroutine or reactive signal.
 
-## 15. Khai báo tenant tường minh khi mở Session
+## 15. Declaring an Explicit Tenant When Opening a Session
 
-Khi có tenant ID rõ ràng, Hibernate có API kiểu:
+When an explicit tenant ID is available, Hibernate provides an API like:
 
 ```java
 try (Session session = sessionFactory
@@ -474,13 +474,13 @@ try (Session session = sessionFactory
 }
 ```
 
-Cú pháp exact builder methods phải khớp Hibernate version. Phương án này thuận lợi cho batch jobs, admin tasks hoặc services có tenant ID explicit.
+Exact builder method syntax must match your Hibernate version. This approach works well for batch jobs, admin tasks, or services with an explicit tenant ID.
 
-**Không lấy chuỗi `"acme"` từ dữ liệu client chưa được authorize.** Ví dụ chỉ minh họa phần API binding.
+**Never take `"acme"` from unauthorized client data.** The example illustrates only API binding.
 
-Trong JPA EntityManager, Hibernate cũng có tenant identifier hints/properties theo version. Nếu dùng Spring JPA, hãy kiểm tra cách transaction-scoped EntityManager được mở và tenant resolved, thay vì giả định đổi tenant ThreadLocal giữa service method làm EntityManager đang bound đổi theo.
+In JPA `EntityManager`, Hibernate also provides tenant identifier hints/properties depending on version. When using Spring JPA, inspect how transaction-scoped `EntityManager` instances are opened and tenants resolved, rather than assuming mutating a `ThreadLocal` mid-service-method switches a bound `EntityManager`.
 
-## 16. Mô hình A — database riêng cho mỗi tenant
+## 16. Model A — Separate Database per Tenant
 
 ```text
                              +-----------------------+
@@ -493,7 +493,7 @@ Trong JPA EntityManager, Hibernate cũng có tenant identifier hints/properties 
                           Database A Database B Database C
 ```
 
-Mỗi tenant có database hoặc logical JDBC endpoint riêng. Một registry có thể ánh xạ canonical tenant IDs tới `DataSource`:
+Each tenant has its own database or logical JDBC endpoint. A registry maps canonical tenant IDs to a `DataSource`:
 
 ```java
 public interface TenantDataSourceRegistry {
@@ -502,19 +502,19 @@ public interface TenantDataSourceRegistry {
 }
 ```
 
-Implementation có thể dựa trên:
+Implementations may rely on:
 
-- Cấu hình tĩnh.
+- Static configuration.
 - Service discovery/control plane.
-- Tenant metadata table ở admin database.
-- Secrets manager chứa credentials.
-- Các pools được tạo/provision theo tenant lifecycle.
+- A tenant metadata table in an admin database.
+- A secrets manager holding credentials.
+- Pools created/provisioned per tenant lifecycle.
 
-**Registry phải fail closed:** tenant không tồn tại hoặc chưa active phải bị từ chối, không tự rơi sang connection mặc định.
+**The registry must fail closed:** non-existent or inactive tenants must be rejected, never falling back to a default connection.
 
-## 17. Ví dụ provider chọn DataSource theo tenant
+## 17. Example Provider Selecting a `DataSource` per Tenant
 
-Dưới đây là một mẫu minh họa cho Hibernate version có `MultiTenantConnectionProvider<String>`:
+Below is an illustrative pattern for Hibernate versions with `MultiTenantConnectionProvider<String>`:
 
 ```java
 import java.sql.Connection;
@@ -585,15 +585,15 @@ public final class DatabaseTenantConnectionProvider
 }
 ```
 
-**Lưu ý phiên bản:** import, generic ID type và SPI wrapping contract cần xác nhận trên Hibernate major version đang dùng. Ví dụ tập trung vào trách nhiệm routing và release; một implementation production còn cần tenant registry lifecycle, monitoring, secrets rotation và error handling.
+**Version note:** imports, generic ID types, and SPI wrapping contracts must be verified on your Hibernate major version. This example focuses on routing and release responsibilities; a production implementation also requires tenant registry lifecycle management, monitoring, secrets rotation, and error handling.
 
-### Vì sao cách này dễ cách ly hơn schema switching?
+### Why Is This Easier to Isolate Than Schema Switching?
 
-Connection từ pool A luôn trỏ database A. Khi `close()`, nó quay về pool A, không cần chuyển schema qua lại trên một pool dùng chung. Nhưng số lượng pools có thể tăng rất nhanh và trở thành chi phí vận hành đáng kể.
+Connections from pool A always point to database A. On `close()`, they return to pool A without toggling schemas across a shared pool. However, pool counts can grow rapidly and become a substantial operational cost.
 
-## 18. Registry không nên tạo DataSource mới cho mỗi request
+## 18. The Registry Should Not Create a New `DataSource` per Request
 
-Một implementation sai:
+A broken implementation:
 
 ```java
 DataSource requireDataSource(String tenantId) {
@@ -603,16 +603,16 @@ DataSource requireDataSource(String tenantId) {
 }
 ```
 
-Nếu method được gọi cho mỗi statement/transaction, ứng dụng tạo pool liên tục, gây:
+If called on every statement/transaction, the application continuously creates pools, causing:
 
 - Connection explosion.
-- Không đóng pool và cạn database max connections.
-- Tăng memory/thread overhead.
-- Secrets/connection properties bị tạo lại liên tục.
-- Khó đóng pool khi tenant inactive.
-- Latency mở connection lớn.
+- Unclosed pools exhausting database max connections.
+- Elevated memory/thread overhead.
+- Repeated recreation of secrets/connection properties.
+- Difficulty closing pools when tenants go inactive.
+- High connection-opening latency.
 
-Registry nên quản lý pools theo tenant lifecycle, với bounded capacity, idle eviction và explicit shutdown:
+The registry should manage pools along the tenant lifecycle, with bounded capacity, idle eviction, and explicit shutdown:
 
 ```text
 Tenant enabled
@@ -625,32 +625,32 @@ Tenant disabled
     -> close pool and revoke credentials
 ```
 
-Nếu có hàng chục nghìn tenants, **một pool cho mỗi tenant** có thể không khả thi; cần thiết kế routing/cache pool theo quy mô hoặc chọn mô hình isolation khác.
+With tens of thousands of tenants, **one pool per tenant** may be infeasible; design pool routing/caching for scale or choose another isolation model.
 
-## 19. Metadata bootstrap trong database-per-tenant
+## 19. Metadata Bootstrap in Database-per-Tenant
 
-`getAnyConnection()` có thể trỏ tới `bootstrapDataSource`. Nhưng các tenant databases cần tương thích với Hibernate `SessionFactory` metadata và Dialect.
+`getAnyConnection()` can point to `bootstrapDataSource`. However, tenant databases must remain compatible with Hibernate `SessionFactory` metadata and Dialect.
 
-Ví dụ:
+Example:
 
-- Hibernate mapping dùng PostgreSQL JSON type.
-- Tenant A là PostgreSQL 16.
-- Tenant B lại chạy một DBMS khác không hỗ trợ cùng SQL.
-- Hibernate có thể đã bootstrap một Dialect từ database A.
+- Hibernate mapping uses PostgreSQL JSON types.
+- Tenant A runs PostgreSQL 16.
+- Tenant B runs a different DBMS that does not support the same SQL.
+- Hibernate bootstrapped a single Dialect from database A.
 
-Không nên giả định một `SessionFactory` có thể tự đổi Dialect và SQL generation cho từng tenant connection. Với single SessionFactory multi-tenancy, cần các tenants tương thích về:
+Do not assume a single `SessionFactory` can dynamically switch Dialects and SQL generation per tenant connection. With single-`SessionFactory` multi-tenancy, tenants must stay compatible on:
 
 - DBMS/dialect features.
 - Table/column names.
-- Mapping schema.
+- Schema mappings.
 - Identifier generators/sequences.
-- SQL types và custom converters.
-- Stored procedures/function availability.
-- Collation hoặc timezone behavior quan trọng.
+- SQL types and custom converters.
+- Stored procedure/function availability.
+- Important collation or timezone behavior.
 
-Nếu tenants thực sự dùng DBMS khác nhau, một `SessionFactory` per compatible group, service boundary khác, hoặc kiến trúc multi-database riêng có thể cần thiết.
+If tenants genuinely use different DBMSs, multiple `SessionFactory` instances per compatible group, separate service boundaries, or a dedicated multi-database architecture may be required.
 
-## 20. Mô hình B — schema riêng trong cùng database
+## 20. Model B — Separate Schemas Within the Same Database
 
 ```text
                   One JDBC DataSource
@@ -664,60 +664,60 @@ Nếu tenants thực sự dùng DBMS khác nhau, một `SessionFactory` per comp
           orders       orders      orders
 ```
 
-Một shared connection pool có thể được dùng để mở connections tới cùng database. Provider chọn schema tương ứng tenant bằng JDBC API hoặc database-specific session command.
+A shared connection pool can open connections to the same database. The provider selects the tenant's schema using a JDBC API or a database-specific session command.
 
-Ưu điểm:
+Advantages:
 
-- Ít DataSource/pool hơn database-per-tenant.
-- Có thể dùng chung một DBMS instance.
-- Tenant provisioning có thể tạo schema và migrations.
+- Fewer `DataSource`/pool objects than database-per-tenant.
+- Can share one DBMS instance.
+- Tenant provisioning can create schemas and run migrations.
 
-Rủi ro:
+Risks:
 
-- **Connection là stateful session.** Schema đã chọn có thể còn trên connection.
-- JDBC driver có thể không hỗ trợ `Connection.setSchema`.
-- SQL native có thể dùng fully qualified names vượt default schema.
-- Quyền DB user có thể truy cập nhiều schemas nếu không hạn chế.
-- Schema migrations phải chạy trên nhiều tenants.
-- Cross-schema FK/objects có thể gây ràng buộc phức tạp.
+- **Connections are stateful sessions.** A selected schema can linger on a connection.
+- The JDBC driver may not support `Connection.setSchema`.
+- Native SQL can use fully qualified names bypassing the default schema.
+- DB user permissions might allow accessing multiple schemas if unrestricted.
+- Schema migrations must run across many tenants.
+- Cross-schema FKs/objects can introduce complex constraints.
 
-## 21. Chọn schema bằng `Connection.setSchema()`
+## 21. Selecting a Schema with `Connection.setSchema()`
 
-JDBC có API:
+JDBC provides:
 
 ```java
 connection.setSchema("tenant_acme");
 ```
 
-Nó yêu cầu JDBC driver/database hỗ trợ chuyển default schema ở connection/session context.
+This requires the JDBC driver/database to support switching the default schema in the connection/session context.
 
-**Không phải mọi driver hoặc DBMS hỗ trợ `setSchema` với semantics giống nhau**. Trên một số hệ thống, đổi schema có thể thực hiện qua `SET search_path`, `ALTER SESSION` hoặc lệnh đặc thù khác, nhưng những lệnh đó cần quản lý injection, quoting, transactions và reset state.
+**Not every driver or DBMS supports `setSchema` with the same semantics.** On some systems, changing schemas uses `SET search_path`, `ALTER SESSION`, or another vendor command, which requires managing injection, quoting, transactions, and state resets.
 
-Không giả định chỉ vì method tồn tại trong `Connection` thì nó hoạt động đầy đủ trên database production. Kiểm tra:
+Never assume that merely because the method exists on `Connection`, it works completely against your production database. Check:
 
-- `Connection.setSchema` được implement hay ném `SQLFeatureNotSupportedException`.
-- Tác động tới statement resolution và search path.
-- Thời điểm có hiệu lực trước/sau transaction start.
-- Schema được khôi phục ra sao khi rollback/close.
-- Pool có reset schema tự động hay không.
-- Driver có giữ prepared statement/server-side statement state qua schema change không.
+- Whether `Connection.setSchema` is implemented or throws `SQLFeatureNotSupportedException`.
+- Its effect on statement resolution and `search_path`.
+- Whether it takes effect before/after transaction start.
+- How the schema is restored on rollback/close.
+- Whether the pool resets schemas automatically.
+- Whether the driver caches prepared statement/server-side statement state across schema changes.
 
-## 22. Tenant ID không được đồng nghĩa SQL schema name tùy ý
+## 22. Tenant ID Must Not Mean an Arbitrary SQL Schema Name
 
-Nếu URL request chứa:
+If a request URL contains:
 
 ```text
 tenant = acme
 ```
 
-thì registry nên ánh xạ tới schema đáng tin:
+the registry should map it to a trusted schema:
 
 ```text
 acme -> tenant_0042
 beta -> tenant_0087
 ```
 
-Không được dùng raw input như một SQL fragment:
+Never use raw input as an SQL fragment:
 
 ```java
 statement.execute(
@@ -725,20 +725,20 @@ statement.execute(
 );
 ```
 
-Đây có thể là SQL injection và privilege escalation. Identifiers thường không bind bằng `PreparedStatement.setString` theo cách bind values thông thường, nên phải dùng identifier quoting/validation đúng Dialect hoặc API driver tin cậy.
+This opens SQL injection and privilege escalation vulnerabilities. Identifiers generally cannot be bound with `PreparedStatement.setString` like ordinary values, so you must use Dialect-appropriate identifier quoting/validation or trusted driver APIs.
 
-Một giải pháp tốt hơn:
+A better solution:
 
-- Tenant ID phải được authorize và normalized.
-- Registry tra schema name từ server-owned metadata.
-- Schema name có allowlist/format kiểm soát.
-- Dùng JDBC `setSchema` nếu driver hỗ trợ đúng.
-- Nếu phải dùng SQL command, dựng identifier theo quoting rules đã được kiểm chứng, không nối request raw input.
-- DB credentials bị giới hạn quyền theo chính sách isolation.
+- Tenant ID must be authorized and normalized.
+- The registry looks up the schema name from server-owned metadata.
+- Schema names follow a controlled allowlist/format.
+- Use JDBC `setSchema` when properly supported by the driver.
+- If an SQL fallback command is unavoidable, construct identifiers with verified quoting rules, never raw request concatenation.
+- DB credentials have privileges restricted by isolation policy.
 
-## 23. Ví dụ provider đổi schema trên shared DataSource
+## 23. Example Provider Switching Schemas on a Shared `DataSource`
 
-Ví dụ sau là mô hình **tối giản để giải thích đường acquire và release**, không phải một pool-hardening implementation hoàn chỉnh.
+The following example is a **minimal model to explain the acquire and release paths**, not a complete pool-hardening implementation.
 
 ```java
 import java.sql.Connection;
@@ -832,112 +832,112 @@ public final class SchemaTenantConnectionProvider
 }
 ```
 
-`TenantSchemaRegistry` là abstraction do ứng dụng định nghĩa; nó **không** được trả schema từ raw request parameter.
+`TenantSchemaRegistry` is an application-defined abstraction; it must **not** return schemas from raw request parameters.
 
-### Cảnh báo quan trọng về lỗi reset
+### Important Warning About Reset Failures
 
-Trong đoạn code minh họa, nếu `setSchema(baselineSchema)` thất bại, `close()` vẫn được gọi. Với một số connection pools, close có thể **trả connection còn tenant schema sai** về pool. Đây là rủi ro cách ly dữ liệu.
+In the snippet above, if `setSchema(baselineSchema)` fails, `close()` is still called. With some connection pools, closing can **return a connection retaining the wrong tenant schema** back to the pool. That is a data isolation risk.
 
-Production implementation phải có **failure path để invalidate/evict physical connection thay vì tái sử dụng connection bẩn**, theo API của pool thực tế. Đồng thời nên thiết lập schema đúng **mỗi lần acquire**, không dựa riêng vào reset khi release.
+A production implementation must have a **failure path to invalidate/evict the physical connection instead of reusing a dirty connection**, using your pool's actual API. Also set the right schema **on every acquisition**, rather than relying solely on reset-on-release.
 
-Không copy nguyên ví dụ này làm giải pháp production nếu chưa tích hợp pool-specific discard/eviction và chứng minh reset semantics bằng integration tests.
+Do not copy this snippet verbatim into production without integrating pool-specific discard/eviction and proving reset semantics with integration tests.
 
-## 24. Những state khác trên connection cần xem xét
+## 24. Other Connection States to Consider
 
-Schema không phải state duy nhất có thể tồn tại trên một physical JDBC connection.
+Schema is not the only state that can persist on a physical JDBC connection.
 
-| Connection/session state | Rủi ro khi tái sử dụng |
+| Connection/session state | Risk upon reuse |
 |---|---|
-| Current schema/search path | SELECT nhắm sai tenant tables |
-| Catalog/database selection | Query sai database |
-| Current role/authorization | Quyền tenant A còn khi xử lý B |
-| Session variables | Tenant ID/RLS context cũ |
-| Auto-commit | Thao tác chạy ngoài transaction kỳ vọng |
-| Transaction isolation | Isolation sai chính sách |
-| Read-only mode | Query write fail hoặc thực thi khác kỳ vọng |
-| Timezone/date settings | Dữ liệu thời gian sai |
-| Temporary tables | Dữ liệu tenant cũ còn tồn tại |
-| Advisory locks | Lock state không được giải phóng |
-| Prepared statement/session caches | Name resolution phụ thuộc schema cũ |
-| Search path bao gồm fallback schemas | SQL không qualified có thể đọc sai object |
+| Current schema/`search_path` | `SELECT` targets the wrong tenant tables |
+| Catalog/database selection | Queries the wrong database |
+| Current role/authorization | Tenant A's privileges remain while handling B |
+| Session variables | Stale tenant ID/RLS context |
+| Auto-commit | Operations run outside expected transactions |
+| Transaction isolation | Wrong policy isolation level |
+| Read-only mode | Write queries fail or behave unexpectedly |
+| Timezone/date settings | Incorrect temporal data |
+| Temporary tables | Previous tenant's data remains |
+| Advisory locks | Unreleased lock state |
+| Prepared statement/session caches | Name resolution tied to previous schema |
+| `search_path` with fallback schemas | Unqualified SQL reads wrong objects |
 
-Một pool có thể reset vài thuộc tính chuẩn JDBC nhưng không biết custom SQL session variables hoặc `SET ROLE`. Phải xác định **ai chịu trách nhiệm khôi phục mọi state đã thay**.
+A pool may reset standard JDBC attributes without knowing about custom SQL session variables or `SET ROLE`. You must define **who is responsible for restoring every modified state**.
 
-Nguyên tắc defense in depth: reset khi trả connection, reassert tenant state khi lấy connection, và **không đưa connection không thể làm sạch về pool**.
+Defense-in-depth rule: reset on connection return, reassert tenant state on acquisition, and **never return an uncleanable connection to the pool**.
 
-## 25. Vì sao cần đặt tenant schema mỗi lần acquire?
+## 25. Why Set the Tenant Schema on Every Acquisition?
 
-Giả sử:
+Suppose:
 
 ```text
-Connection C1 lấy cho tenant A
+Connection C1 acquired for tenant A
     -> setSchema(A)
-    -> chạy SELECT
+    -> run SELECT
 
-Release xảy ra lỗi reset
-    -> C1 về pool khi còn schema A
+Release encounters reset failure
+    -> C1 returns to pool still on schema A
 
-Request tenant B lấy C1
-    -> nếu chỉ tin pool đã reset: đọc A
+Request for tenant B gets C1
+    -> if it just trusts the pool reset: reads A
 ```
 
-Một implementation an toàn hơn sẽ **setSchema(B) trước khi trả C1 cho Hibernate**. Nhưng nếu setSchema(B) thất bại, phải dừng, không chạy query trong schema A.
+A safer implementation calls **`setSchema(B)` before handing C1 to Hibernate**. And if `setSchema(B)` fails, abort—never run queries in schema A.
 
-Điều đó **không giải quyết hết vấn đề** nếu statement cache hoặc role/session state còn dư; pool-specific reset/connection eviction vẫn cần.
+This still **does not solve everything** if statement caches or role/session state remain; pool-specific resets and connection eviction are still required.
 
-Nếu infrastructure không thể bảo đảm cleanup/verification, database-per-tenant pools hoặc một kiến trúc cách ly khác có thể đáng tin cậy hơn schema-switching shared pool.
+If the infrastructure cannot guarantee cleanup/verification, database-per-tenant pools or another isolation architecture may be more trustworthy than schema-switching on a shared pool.
 
-## 26. Database-specific schema switching
+## 26. Database-Specific Schema Switching
 
-Vài cơ chế hay gặp:
+Common mechanisms:
 
-- **PostgreSQL:** `search_path` quyết định thứ tự schema khi resolve unqualified names; JDBC `setSchema`/driver behavior cần kiểm tra.
-- **Oracle:** có khái niệm current schema qua session settings; không đồng nghĩa thay đổi database user hoặc quyền được cấp.
-- **SQL Server:** schema resolution còn phụ thuộc user/default schema và cách database/catalog được chọn; chuyển schema bằng generic JDBC API có thể không giống PostgreSQL.
-- **MySQL:** “schema” thường được dùng gần nghĩa với database/catalog; `setCatalog`, JDBC URL hoặc datasource routing có thể phù hợp hơn tùy driver.
+- **PostgreSQL:** `search_path` governs schema resolution order for unqualified names; verify JDBC `setSchema`/driver behavior.
+- **Oracle:** has a current schema concept via session settings; not equivalent to changing the database user or granted privileges.
+- **SQL Server:** schema resolution also depends on user/default schema and how database/catalog is selected; generic JDBC schema switching may behave differently from PostgreSQL.
+- **MySQL:** "schema" is largely synonymous with database/catalog; `setCatalog`, JDBC URL, or datasource routing may fit better depending on the driver.
 
-Không dùng một implementation `SET SCHEMA tenant` chung cho mọi DBMS. Cần chọn approach theo driver/DBMS production, test DDL, SELECT, INSERT, transaction commit/rollback và pool reset.
+Never use one generic `SET SCHEMA tenant` implementation across all DBMSs. Pick an approach tailored to your production driver/DBMS and test DDL, `SELECT`, `INSERT`, transaction commit/rollback, and pool resets.
 
-Đặc biệt, schema-per-tenant không tự bảo đảm database account không thể dùng fully qualified SQL để đọc schema khác. Quyền SQL và application query review vẫn phải đúng.
+Notably, schema-per-tenant alone does not stop a database account from using fully qualified SQL to read another schema. SQL privileges and application query reviews must still hold.
 
-## 27. Khi nên dùng DataSource riêng cho mỗi tenant?
+## 27. When Should Each Tenant Have Its Own `DataSource`?
 
-Database-per-tenant với datasource riêng thường được xem xét khi:
+Database-per-tenant with separate datasources is typically considered when:
 
-- Tenants có data residency hoặc backup requirements khác nhau.
-- Cần tách database credentials.
-- Cần dễ di chuyển tenant sang instance khác.
-- Muốn cấp resource quotas độc lập.
-- Có ít tenants hoặc tenant population có giới hạn quản lý được.
-- Dữ liệu lớn hoặc workload có quy mô riêng.
-- Yêu cầu isolation cao hơn shared-schema model.
+- Tenants have differing data residency or backup requirements.
+- Separate database credentials are required.
+- Easy migration of a tenant to another instance is needed.
+- Independent resource quotas are desired.
+- Tenant count is small or bounded and manageable.
+- Data volume or workload has dedicated scale needs.
+- Higher isolation than shared-schema is required.
 
-Đổi lại:
+In return:
 
-- Mỗi pool tốn connections/threads/memory.
-- Migrations chạy trên nhiều databases.
-- Monitoring và disaster recovery phức tạp.
-- Hibernate SessionFactory metadata vẫn phải tương thích.
-- Tenant provisioning/rotation cần lifecycle an toàn.
+- Each pool consumes connections, threads, and memory.
+- Migrations run across many databases.
+- Monitoring and disaster recovery are more complex.
+- Hibernate `SessionFactory` metadata must remain compatible.
+- Tenant provisioning/rotation needs a safe lifecycle.
 
-**Không chọn một pool mỗi tenant chỉ vì code routing dễ viết**, khi hệ thống có thể có hàng chục nghìn tenants nhỏ.
+**Do not choose one pool per tenant merely because routing code is easy to write**, when the system could grow to tens of thousands of small tenants.
 
-## 28. Khi nên dùng shared DataSource với schema switching?
+## 28. When Should a Shared `DataSource` with Schema Switching Be Used?
 
-Schema-per-tenant có thể phù hợp khi:
+Schema-per-tenant can fit when:
 
-- DBMS hỗ trợ schemas thực sự và schema switching rõ ràng.
-- Tenants dùng cùng DDL/model.
-- Có thể giới hạn quyền, quản lý search path và kiểm thử isolation.
-- Muốn giảm số database connection pools.
-- Có quy trình migrate tất cả tenant schemas.
-- Có pool cho phép reset/evict connections lỗi.
+- The DBMS supports true schemas and clean schema switching.
+- Tenants share identical DDL/models.
+- Privileges, `search_path`, and isolation testing can be enforced.
+- Reducing the number of database connection pools is desirable.
+- A process exists to migrate all tenant schemas.
+- The pool allows resetting/evicting faulty connections.
 
-Rủi ro đặc biệt là **stateful connection reuse**. Nếu team không thể chứng minh cleanup khi release, lỗi exception, pool timeout và các concurrent requests, ưu tiên mô hình đơn giản hơn dù chi phí cao hơn.
+The special risk is **stateful connection reuse**. If the team cannot prove cleanup across releases, exceptions, pool timeouts, and concurrent requests, prefer a simpler model even at higher cost.
 
-## 29. Khi nào `MultiTenantConnectionProvider` không đủ?
+## 29. When Is `MultiTenantConnectionProvider` Not Enough?
 
-Với shared-schema row-level isolation:
+With shared-schema row-level isolation:
 
 ```sql
 create table purchase_orders (
@@ -948,21 +948,21 @@ create table purchase_orders (
 );
 ```
 
-Một connection đến đúng database vẫn có thể query mọi tenants nếu SQL thiếu tenant predicate.
+A connection to the right database can still query every tenant if SQL lacks a tenant predicate.
 
-Các lựa chọn khác:
+Other options:
 
-- Hibernate `@TenantId` ở những versions hỗ trợ discriminator multi-tenancy.
-- Hibernate filters với enable/disable lifecycle được kiểm soát.
+- Hibernate `@TenantId` in versions supporting discriminator multi-tenancy.
+- Hibernate filters with controlled enable/disable lifecycles.
 - Database Row-Level Security.
-- SQL xây bằng repository luôn có tenant condition.
-- Tenant-aware keys/unique constraints và privilege isolation.
+- Repository-built SQL always carrying a tenant condition.
+- Tenant-aware keys/unique constraints and privilege isolation.
 
-`MultiTenantConnectionProvider` chỉ thực thi **chọn kết nối**, không tự tạo `WHERE tenant_id = :tenant` cho mọi SQL, đặc biệt native SQL/stored procedures.
+`MultiTenantConnectionProvider` only performs **connection selection**; it does not automatically inject `WHERE tenant_id = :tenant` into SQL, especially native SQL/stored procedures.
 
-## 30. `@TenantId` và discriminator multi-tenancy
+## 30. `@TenantId` and Discriminator Multi-Tenancy
 
-Trong các Hibernate versions hỗ trợ `org.hibernate.annotations.TenantId`, entity có thể khai báo tenant discriminator:
+In Hibernate versions supporting `org.hibernate.annotations.TenantId`, an entity can declare a tenant discriminator:
 
 ```java
 @Entity
@@ -978,28 +978,28 @@ public class Invoice {
 }
 ```
 
-Ý tưởng là Hibernate quản lý tenant field/filtering cho các ORM operations thích hợp. Khả năng cụ thể thay đổi theo Hibernate major version, mapping và SQL path.
+The idea is that Hibernate manages the tenant field/filtering for appropriate ORM operations. Exact capabilities vary by Hibernate major version, mapping, and SQL path.
 
-Điểm quan trọng:
+Key points:
 
-- `@TenantId` không đồng nghĩa mỗi tenant có schema riêng.
-- Entity shared-table và schema routing giải quyết hai vấn đề khác nhau.
-- Native SQL, stored procedures, raw JDBC không tự được bảo vệ bởi mọi ORM tenant predicates.
-- Không dựa vào annotation này như lớp authorization duy nhất.
-- Kiểm tra key design: hai tenants có cùng ID hay cần globally unique ID.
+- `@TenantId` does not mean each tenant gets its own schema.
+- Shared-table entities and schema routing solve two different problems.
+- Native SQL, stored procedures, and raw JDBC are not automatically protected by all ORM tenant predicates.
+- Never rely on this annotation as the sole authorization layer.
+- Check key design: whether two tenants can share IDs or need globally unique IDs.
 
-Dữ liệu cần strong security có thể kết hợp ORM tenant mapping với database RLS và API-level authorization.
+Data requiring strong security can combine ORM tenant mapping with database RLS and API-level authorization.
 
-## 31. Bootstrap configuration trong Hibernate
+## 31. Bootstrap Configuration in Hibernate
 
-Một ứng dụng cần đăng ký provider bằng Hibernate setting tương ứng. Ví dụ khái niệm:
+An application must register the provider with the corresponding Hibernate settings. Conceptual example:
 
 ```properties
 hibernate.multi_tenant_connection_provider=<provider-instance-or-class>
 hibernate.tenant_identifier_resolver=<resolver-instance-or-class>
 ```
 
-Khi dùng Spring Boot, có thể đăng ký beans và gắn vào Hibernate properties:
+With Spring Boot, beans can be registered and attached to Hibernate properties:
 
 ```java
 @Configuration
@@ -1024,17 +1024,17 @@ public class TenantHibernateConfiguration {
 }
 ```
 
-Tên property và API integration cần được xác nhận theo Hibernate/Spring Boot version. Đặc biệt khi nâng Hibernate 5 lên 6/7, đừng giữ mù quáng một `MultiTenancyStrategy` enum/property cũ mà không xem migration guide: cách kích hoạt multi-tenancy trong Hibernate đã thay đổi theo versions.
+Property names and integration APIs must be verified against your Hibernate/Spring Boot version. Especially when upgrading Hibernate 5 to 6/7, do not blindly retain legacy `MultiTenancyStrategy` enums/properties without reading the migration guide: how multi-tenancy is enabled in Hibernate changed across versions.
 
-### Cảnh báo về thời điểm bean tạo
+### Warning About Bean Creation Timing
 
-Provider/tenant resolver phải sẵn sàng trước khi `EntityManagerFactory`/`SessionFactory` bootstrap. Nếu provider cần đọc tenant metadata từ chính EntityManagerFactory đang được khởi tạo, có thể gây circular dependency.
+The provider/tenant resolver must be ready before `EntityManagerFactory`/`SessionFactory` bootstraps. If the provider needs to read tenant metadata from the very `EntityManagerFactory` being initialized, a circular dependency can occur.
 
-Dùng một control-plane datasource/registry riêng hoặc bootstrap metadata mechanism không phụ thuộc SessionFactory tenant-aware đang khởi động.
+Use a separate control-plane datasource/registry or a bootstrap metadata mechanism independent of the tenant-aware `SessionFactory` starting up.
 
-## 32. Tenant resolver và SessionFactory bootstrap khác nhau
+## 32. Tenant Resolver and `SessionFactory` Bootstrap Differ
 
-Hai phương thức có ngữ cảnh khác:
+The two methods operate in different contexts:
 
 ```text
 SessionFactory startup
@@ -1049,28 +1049,28 @@ Request for tenant acme
     -> releaseConnection("acme", connection)
 ```
 
-Nếu `getAnyConnection` dựa trên request ThreadLocal, khởi động có thể lỗi. Nếu `getConnection` tự lựa chọn “default tenant” khi không có ID, request có thể truy cập nhầm.
+If `getAnyConnection` depends on a request `ThreadLocal`, startup can fail. If `getConnection` picks a "default tenant" when no ID is present, requests can hit the wrong data.
 
-Design đúng: **bootstrap path độc lập tenant**, còn runtime tenant path **bắt buộc có tenant identity hợp lệ**.
+Correct design: **bootstrap path is tenant-independent**, whereas the **runtime tenant path requires a valid tenant identity**.
 
-## 33. Một tenant nên có canonical ID riêng với schema/database name
+## 33. A Tenant Should Have a Canonical ID Separate from Schema/Database Names
 
-Tránh coupling trực tiếp:
+Avoid tight coupling:
 
 ```text
 tenantId = schemaName = databaseName
 ```
 
-Bởi vì:
+Because:
 
-- Tenant branding có thể đổi tên.
-- Schema name có giới hạn ký tự/độ dài.
-- Tenant có thể được chuyển sang database khác.
-- User nhập organization slug có thể chứa ký tự không hợp lệ SQL identifier.
-- Data residency có thể thay đổi JDBC endpoint.
-- Tenant ID xuất hiện trong logs/API, còn schema internal.
+- Tenant branding may rename.
+- Schema names have character/length limits.
+- A tenant may move to a different database.
+- User-entered organization slugs may contain invalid SQL identifier characters.
+- Data residency may change the JDBC endpoint.
+- Tenant IDs appear in logs/APIs, whereas schemas are internal.
 
-Một model tốt hơn:
+A better model:
 
 ```java
 public record TenantDescriptor(
@@ -1081,7 +1081,7 @@ public record TenantDescriptor(
 ) {}
 ```
 
-Server-owned registry tra:
+Server-owned registry lookup:
 
 ```text
 Tenant acme -> tenantId=org_42
@@ -1093,28 +1093,28 @@ Tenant beta -> tenantId=org_87
              -> datasourceKey=cluster_east_1
 ```
 
-Provider nhận `tenantId`, xác định connection route từ registry. Tenant có thể được chuyển database mà không thay đổi identity dùng trong application events.
+The provider receives `tenantId` and resolves the connection route from the registry. A tenant can migrate databases without changing the identity used in application events.
 
-## 34. Tenant registry phải kiểm tra trạng thái và giới hạn
+## 34. The Tenant Registry Must Check Status and Limits
 
-Không phải tenant nào có record trong registry cũng được phép nhận connection.
+Not every tenant with a record in the registry is allowed to receive a connection.
 
-Các trạng thái có thể gồm:
+Possible statuses include:
 
-- `PROVISIONING` — schema/database chưa sẵn sàng.
-- `ACTIVE` — cho phép runtime operations.
-- `SUSPENDED` — có thể hạn chế write hoặc toàn bộ truy cập.
-- `MIGRATING` — đang chuyển database/schema.
-- `DELETING` — không nhận request mới.
-- `DELETED` — không còn cấp connection.
+- `PROVISIONING` — schema/database not yet ready.
+- `ACTIVE` — runtime operations allowed.
+- `SUSPENDED` — may restrict writes or all access.
+- `MIGRATING` — moving database/schema.
+- `DELETING` — no new requests accepted.
+- `DELETED` — no longer issues connections.
 
-Nếu tenant không active, provider thường nên **fail closed** hoặc trả lỗi rõ theo policy. Không tự routing sang một database khác.
+If a tenant is not active, the provider should generally **fail closed** or return a clear error per policy. Never route to another database.
 
-Việc tạm khóa tenant write-only có thể yêu cầu policy ở service/DB permission, không chỉ provider, vì provider không hiểu statement sắp chạy là SELECT hay UPDATE nếu chỉ được yêu cầu Connection.
+Suspending a tenant to write-only/read-only may require service/DB permission policies rather than just the provider, because the provider does not know whether the upcoming statement is a `SELECT` or `UPDATE` when simply asked for a `Connection`.
 
-## 35. Transaction boundary và tenant isolation
+## 35. Transaction Boundaries and Tenant Isolation
 
-Một business transaction thường gồm:
+A business transaction typically follows:
 
 ```text
 BEGIN tenant A
@@ -1124,9 +1124,9 @@ BEGIN tenant A
 COMMIT tenant A
 ```
 
-Tenant phải được cố định trước khi transaction mở connection hoặc persistence context.
+The tenant must be fixed before the transaction opens a connection or persistence context.
 
-Trong Spring:
+In Spring:
 
 ```java
 @Transactional
@@ -1138,17 +1138,17 @@ public void confirmOrder(Long orderId) {
 }
 ```
 
-Nếu tenant context được set ở filter **sau** khi transaction interceptor đã mở EntityManager/Connection, có thể quá muộn. Cần kiểm tra thực tế thứ tự filters, interceptors, Open-EntityManager-in-View và transaction setup.
+If the tenant context is set in a filter **after** the transaction interceptor already opened the `EntityManager`/connection, it may be too late. Check the actual ordering of filters, interceptors, Open-EntityManager-in-View, and transaction setup.
 
-### Open Session in View và tenant context
+### Open Session in View and Tenant Context
 
-Nếu web application giữ EntityManager mở đến hết request, lazy loads có thể xảy ra khi render response. Tenant context phải vẫn chính xác và transaction/read policy vẫn hợp lệ. Vì lý do bảo mật/hiệu năng, nhiều ứng dụng chọn tắt Open Session in View và fetch đủ DTO trong service transaction.
+If a web application keeps the `EntityManager` open until the end of the request, lazy loads can fire while rendering the response. The tenant context must remain accurate and transaction/read policies must still hold. For security and performance reasons, many applications turn off Open Session in View and fetch full DTOs inside the service transaction.
 
-Không dựa vào một connection route xảy ra “một lần duy nhất” rồi quên rằng Hibernate có thể acquire connection ở thời điểm lazy query.
+Do not assume connection routing happens "once and for all" and forget that Hibernate can acquire a connection during a lazy query.
 
-## 36. Một transaction nhiều tenants có làm được không?
+## 36. Can One Transaction Span Multiple Tenants?
 
-Một `Session` của Hibernate multi-tenancy thường gắn một tenant ID. Nếu một use case cần chuyển tiền/di chuyển dữ liệu giữa A và B:
+A multi-tenant Hibernate `Session` usually binds to one tenant ID. If a use case needs to transfer funds or move data between A and B:
 
 ```text
 Read tenant A
@@ -1156,48 +1156,48 @@ Write tenant B
 Update central registry
 ```
 
-Không nên cố đổi tenant context ở giữa một `Session` đang quản lý entities của A.
+Do not attempt to change the tenant context in the middle of a `Session` managing A's entities.
 
-Các lựa chọn kiến trúc:
+Architectural options:
 
-- Hai Sessions/EntityManagers riêng, mỗi cái gắn tenant tương ứng.
-- Transaction orchestration rõ ràng.
-- Saga/outbox nếu cross-database atomicity không khả thi.
-- XA/distributed transaction chỉ khi hạ tầng và yêu cầu thật sự hỗ trợ.
-- Tenant export/import service qua API thay vì truy cập bảng trực tiếp.
+- Two separate Sessions/`EntityManager`s, each bound to its respective tenant.
+- Explicit transaction orchestration.
+- Saga/outbox when cross-database atomicity is infeasible.
+- XA/distributed transactions only when infrastructure and requirements genuinely support them.
+- Tenant export/import services via APIs instead of direct table access.
 
-Một provider route được từng connection **không tự cung cấp ACID transaction xuyên nhiều tenant databases**.
+A provider that routes individual connections **does not automatically provide ACID transactions across multiple tenant databases**.
 
-## 37. Connection pool và transaction manager
+## 37. Connection Pools and Transaction Managers
 
-Một tenant-aware provider cần hợp tác với pool/transaction manager:
+A tenant-aware provider must cooperate with the pool/transaction manager:
 
-- Nếu dùng một datasource per tenant, mỗi connection phải thuộc pool đúng tenant.
-- Nếu dùng shared pool, schema/session state phải được set/reset an toàn.
-- Nếu dùng JTA, provider phải phù hợp enlistment và connection release contract.
-- Nếu dùng local JDBC transactions, transaction/connection lifecycle phải được Hibernate quản lý nhất quán.
-- Nếu pool tự reset isolation/autocommit/schema, phải biết chính xác thuộc tính nào được reset.
-- Nếu connection trở nên broken hoặc reset thất bại, phải có đường invalidate physical resource.
+- If using one datasource per tenant, each connection must belong to the right tenant's pool.
+- If using a shared pool, schema/session state must be set/reset safely.
+- If using JTA, the provider must align with enlistment and connection release contracts.
+- If using local JDBC transactions, transaction/connection lifecycles must be consistently managed by Hibernate.
+- If the pool automatically resets isolation/autocommit/schema, verify exactly which properties it resets.
+- If a connection becomes broken or reset fails, provide a path to invalidate the physical resource.
 
-### Không tự đóng connection Hibernate đang sử dụng
+### Never Close Hibernate's Active Connection Yourself
 
-Trong application service, không gọi `connection.close()` tùy tiện sau mỗi repository operation. Hibernate/transaction manager điều phối lifecycle. `releaseConnection` của provider mới là nơi xử lý khi Hibernate trả connection.
+In application services, never call `connection.close()` arbitrarily after each repository call. Hibernate/the transaction manager coordinates the lifecycle. The provider's `releaseConnection` runs when Hibernate returns the connection.
 
-Nếu dùng `Session.doWork()`/`doReturningWork()`, connection được cho mượn để thao tác JDBC trực tiếp trong Hibernate session; không nên tự close connection đó.
+When using `Session.doWork()`/`doReturningWork()`, the connection is lent for direct JDBC work inside the Hibernate session; do not close that connection yourself.
 
-## 38. Bảo đảm schema selection khi dùng prepared statements
+## 38. Ensuring Schema Selection with Prepared Statements
 
-Trên một số DBMS/driver, prepared statement/session cache có thể phụ thuộc schema/search path ở thời điểm chuẩn bị. Nếu đổi schema trên cùng physical connection, cần xác nhận:
+On some DBMSs/drivers, prepared statement/session caches may depend on the schema/`search_path` at prepare time. When switching schemas on the same physical connection, confirm:
 
-- SQL name resolution xảy ra lúc prepare hay execute?
-- Server-side statement cache có cần invalidation khi schema đổi?
-- Driver có cache plan gắn với schema/role cũ không?
-- Các stored procedures có fully qualified object names không?
-- Native SQL có hardcode `public.` hoặc tenant schema cụ thể không?
+- Does SQL name resolution happen at prepare time or execute time?
+- Does the server-side statement cache require invalidation when the schema changes?
+- Does the driver cache plans bound to the old schema/role?
+- Do stored procedures use fully qualified object names?
+- Does native SQL hardcode `public.` or a specific tenant schema?
 
-Không thể suy từ việc `setSchema` trả về thành công rằng mọi prepared statement cache behavior đã an toàn. Test luân phiên tenant A/B trên **cùng physical connection** là cần thiết.
+You cannot infer from `setSchema` returning without error that all prepared statement cache behavior is safe. Testing alternating tenant A/B on the **same physical connection** is essential.
 
-## 39. Naming strategy và schema-per-tenant
+## 39. Naming Strategies and Schema-per-Tenant
 
 Hibernate entity mapping:
 
@@ -1210,23 +1210,23 @@ public class PurchaseOrder {
 }
 ```
 
-Khi dùng schema-per-tenant qua connection default schema, SQL có thể dùng unqualified table `purchase_orders`. Nếu annotation lại cố định:
+When using schema-per-tenant via the connection's default schema, SQL can reference the unqualified table `purchase_orders`. If an annotation hardcodes:
 
 ```java
 @Table(schema = "tenant_acme", name = "purchase_orders")
 ```
 
-thì SQL có thể nhắm cố định schema A, bỏ qua schema được chọn trên connection. Đây là rủi ro lớn.
+then SQL may always target schema A, ignoring the schema selected on the connection. This is a major hazard.
 
-Để runtime schema switching hoạt động, các mapping/table qualifiers phải được thiết kế theo chiến lược multi-tenancy thực tế. Không hardcode tenant-specific schema names trong annotations hoặc custom native queries nếu muốn một entity model phục vụ mọi schemas.
+For runtime schema switching to work, table qualifiers and mappings must match your actual multi-tenancy strategy. Never hardcode tenant-specific schema names in annotations or custom native queries if one entity model must serve all schemas.
 
-Tên sequences, functions và tables trong stored procedures cũng cần cùng nguyên tắc.
+Sequence names, functions, and tables inside stored procedures follow the same rule.
 
-## 40. Identifier generation và tenant isolation
+## 40. Identifier Generation and Tenant Isolation
 
-Database-per-tenant hoặc schema-per-tenant thường có sequences/IDENTITY generators riêng.
+Database-per-tenant or schema-per-tenant usually has separate sequences/`IDENTITY` generators.
 
-Ví dụ:
+Example:
 
 ```java
 @Id
@@ -1242,26 +1242,26 @@ Ví dụ:
 private Long id;
 ```
 
-Cần xác nhận sequence được resolve trong đúng tenant schema/database, không vô tình dùng một global sequence hoặc fully qualified schema khác.
+Confirm that the sequence resolves in the right tenant schema/database rather than accidentally hitting a global sequence or another qualified schema.
 
-Câu hỏi vận hành:
+Operational questions:
 
-- Mỗi tenant có `order_id_seq` không?
-- Sequence state có khớp bảng dữ liệu tenant đó không?
-- Hibernate optimizer/sequence allocation có caching mà cần tenant-aware behavior không?
-- Schema migration tạo sequence trước khi tenant active chưa?
-- Tên sequence có bị naming strategy đổi sau Hibernate upgrade không?
-- Hai tenants có thể dùng cùng ID mà API không bị nhầm identity không?
+- Does every tenant have `order_id_seq`?
+- Does sequence state match that tenant's data table?
+- Does Hibernate optimizer/sequence allocation cache values requiring tenant-aware behavior?
+- Did schema migrations create the sequence before the tenant went active?
+- Could naming strategies change the sequence name after a Hibernate upgrade?
+- Can two tenants share the same ID without the API confusing identities?
 
-ID `42` trong tenant A và ID `42` trong tenant B là bình thường ở nhiều mô hình. Application authorization và API references phải mang đúng tenant context.
+ID `42` in tenant A and ID `42` in tenant B is normal in many models. Application authorization and API references must carry the right tenant context.
 
-## 41. Second-level cache và tenant ID
+## 41. Second-Level Cache and Tenant ID
 
-L2 cache chia sẻ qua các Sessions trong một `SessionFactory`. Với multi-tenancy, một cache key không thể được hiểu chỉ qua `entityType + id` nếu hai tenants có thể cùng entity ID.
+The L2 cache is shared across Sessions in one `SessionFactory`. With multi-tenancy, a cache key cannot consist solely of `entityType + id` when two tenants can share entity IDs.
 
-Hibernate có cơ chế tenant-aware cache keys trong các multi-tenant configurations phù hợp, nhưng điều đó cần được kiểm chứng theo version/provider và cách bạn cấu hình L2/query cache.
+Hibernate has tenant-aware cache key mechanisms in properly configured multi-tenant setups, though this must be verified for your version/provider and how L2/query caching is configured.
 
-Test bắt buộc:
+Mandatory test:
 
 ```text
 Tenant A: PurchaseOrder#10.status = NEW
@@ -1273,13 +1273,13 @@ Read A -> NEW (even with L2 hits)
 Read B -> CANCELLED
 ```
 
-Nếu một application cache tự chế dùng:
+If a custom application cache uses:
 
 ```java
 Map<Long, PurchaseOrderDto> cache;
 ```
 
-thì **không an toàn** trong môi trường IDs có thể trùng. Key nên bao gồm canonical tenant ID:
+it is **unsafe** in an environment where IDs can collide. Keys should include the canonical tenant ID:
 
 ```java
 record TenantOrderKey(
@@ -1288,53 +1288,53 @@ record TenantOrderKey(
 ) {}
 ```
 
-Ngoài entity cache, query cache, collection cache và natural-id cache cũng cần kiểm tra tenant isolation.
+Beyond entity caching, query caches, collection caches, and natural-id caches must also be checked for tenant isolation.
 
-## 42. Query cache, Hibernate filters và native SQL
+## 42. Query Cache, Hibernate Filters, and Native SQL
 
-Một truy vấn HQL/JPQL ORM có thể dùng mapped table names và được route tới tenant connection. Nhưng các đường khác cần kiểm chứng:
+An ORM HQL/JPQL query can use mapped table names and route to the tenant connection. Other paths require verification:
 
-| Đường truy vấn | Rủi ro cần xét |
+| Query path | Risks to evaluate |
 |---|---|
-| HQL/JPQL | Table/schema qualifier, Session tenant ID |
-| Criteria API | Cùng mapping rules, join associations |
-| Native SQL | Hardcoded schema/catalog hoặc thiếu tenant filter |
-| Stored procedure | Procedure có thể dùng fixed schema hoặc dynamic SQL |
-| `Session.doWork()` | JDBC trực tiếp không tự có tenant predicates |
-| Bulk HQL DML | Cập nhật nhiều rows trong schema tenant, không tự gọi lifecycle callbacks |
-| L2/query cache | Isolation giữa cùng entity IDs của nhiều tenants |
-| Custom JDBC templates | Có thể dùng datasource không qua Hibernate provider |
+| HQL/JPQL | Table/schema qualifiers, Session tenant ID |
+| Criteria API | Same mapping rules, joined associations |
+| Native SQL | Hardcoded schema/catalog or missing tenant filter |
+| Stored procedures | Procedures may use fixed schemas or dynamic SQL |
+| `Session.doWork()` | Direct JDBC lacks automatic tenant predicates |
+| Bulk HQL DML | Updates many rows in tenant schema; bypasses lifecycle callbacks |
+| L2/query cache | Isolation when multiple tenants share entity IDs |
+| Custom JDBC templates | May use datasources bypassing Hibernate provider |
 
-Nếu ứng dụng có `JdbcTemplate` hoặc một SQL client kết nối trực tiếp tới datasource chung, nó **có thể bypass `MultiTenantConnectionProvider`**. Cần có tenant-aware JDBC routing tương ứng hoặc cấm đường này với bảng tenant.
+If the application has a `JdbcTemplate` or SQL client connecting directly to a shared datasource, it **can bypass `MultiTenantConnectionProvider`**. Implement corresponding tenant-aware JDBC routing or forbid that path for tenant tables.
 
-## 43. Database permissions là lớp bảo vệ quan trọng
+## 43. Database Privileges Are an Important Layer of Defense
 
-Schema switching chỉ thay đổi default schema cho SQL resolution; nó **không nhất thiết giảm database privileges**.
+Schema switching only changes the default schema for SQL resolution; it **does not necessarily reduce database privileges**.
 
-Nếu cùng DB user có quyền:
+If the same DB user can execute:
 
 ```sql
 select * from tenant_acme.purchase_orders;
 select * from tenant_beta.purchase_orders;
 ```
 
-thì một truy vấn fully qualified sai có thể vượt default schema selection.
+then an improperly qualified query can cross the default schema selection.
 
-Các mô hình bảo mật:
+Security models:
 
-- Một DB principal/credential per tenant, nếu hạ tầng cho phép.
-- DB roles và grants hạn chế cross-schema access.
-- Row-Level Security trong shared table model.
-- Không cho app tenant queries dùng administrator credentials.
-- Code review native SQL và stored procedures.
-- Audit database access đến cross-tenant objects.
-- Test negative paths: tenant A cố đọc B và phải bị từ chối.
+- One DB principal/credential per tenant, if infrastructure allows.
+- DB roles and grants restricting cross-schema access.
+- Row-Level Security in shared-table models.
+- Never run application tenant queries using administrator credentials.
+- Code review native SQL and stored procedures.
+- Audit database access to cross-tenant objects.
+- Test negative paths: tenant A attempting to read B must be denied.
 
-Cách ly ở application routing là cần thiết nhưng chưa đủ nếu quyền DB cho phép vượt ranh giới.
+Application routing isolation is necessary, but insufficient if DB privileges permit crossing boundaries.
 
-## 44. Schema provisioning cho tenant mới
+## 44. Schema Provisioning for a New Tenant
 
-Với schema-per-tenant:
+For schema-per-tenant:
 
 ```text
 Tenant registration
@@ -1354,26 +1354,26 @@ Health-check schema + generator
 Mark tenant ACTIVE
 ```
 
-Provider không nên cấp connection vào schema chưa được migrate đầy đủ. Nếu tenant đang `PROVISIONING`, registry nên từ chối runtime traffic hoặc route tới trạng thái chờ rõ ràng.
+The provider must not serve connections to an incompletely migrated schema. If a tenant is `PROVISIONING`, the registry should reject runtime traffic or route to an explicit pending state.
 
-### Không dùng Hibernate auto-update thay migration
+### Never Use Hibernate `auto-update` Instead of Migrations
 
-Nếu có hàng trăm tenant schemas, chạy `hbm2ddl.auto=update` tự động khi app startup dễ tạo schema drift. Flyway/Liquibase hoặc migration orchestrator có trạng thái version per tenant thường đáng kiểm soát hơn.
+With hundreds of tenant schemas, running `hbm2ddl.auto=update` at app startup easily causes schema drift. Flyway/Liquibase or a migration orchestrator tracking per-tenant versions is far more controllable.
 
-Tenant schema cần có:
+A tenant schema needs:
 
 - Tables/columns/constraints.
 - Sequences/ID generators.
 - Indexes.
-- Stored procedures/functions nếu mapping yêu cầu.
-- Grants và role policies.
-- Audit tables/Envers metadata nếu applicable.
+- Stored procedures/functions if required by mappings.
+- Grants and role policies.
+- Audit tables/Envers metadata if applicable.
 
-## 45. Migration đồng loạt nhiều tenants
+## 45. Fleet-Wide Migrations Across Many Tenants
 
-Một release mới cần thêm column `tax_code` cho mọi tenant schemas.
+A new release needs to add column `tax_code` to all tenant schemas.
 
-Nếu schema-per-tenant:
+With schema-per-tenant:
 
 ```text
 acme -> schema version 21
@@ -1381,74 +1381,74 @@ beta -> schema version 20
 gamma -> schema version 21
 ```
 
-Trong quá trình rolling migration, app mới có thể query column chưa tồn tại ở beta.
+During a rolling migration, new app code may query a column that does not yet exist in `beta`.
 
-Cần chiến lược:
+You need a strategy:
 
-1. DDL change backward-compatible trước.
-2. Migrate tenants có retry/checkpoint.
-3. Track schema version riêng từng tenant.
-4. Chỉ enable feature sau khi tenant được migrate.
-5. Rollout app tương thích cả old/new schema trong transition nếu cần.
-6. Giám sát tenant migration failures.
-7. Hạn chế tenant ACTIVE khi schema chưa đáp ứng minimum version.
+1. Backward-compatible DDL changes first.
+2. Migrate tenants with retries/checkpoints.
+3. Track schema version separately per tenant.
+4. Enable features only after the tenant is migrated.
+5. Roll out app code compatible with both old and new schemas during transitions if needed.
+6. Monitor tenant migration failures.
+7. Restrict `ACTIVE` tenants when their schema has not met the minimum version.
 
-`MultiTenantConnectionProvider` không tự giải quyết schema drift giữa tenants. Nó chỉ route connection.
+`MultiTenantConnectionProvider` does not resolve schema drift across tenants. It only routes connections.
 
-## 46. L2 cache và tenant migrations
+## 46. L2 Cache and Tenant Migrations
 
-Sau schema/data migration hoặc provisioning, caches có thể chứa stale dữ liệu tenant.
+After schema/data migrations or provisioning, caches may contain stale tenant data.
 
-Cần:
+Requirements:
 
 - Tenant-specific cache key and region strategy.
-- Eviction sau thay đổi data ngoài ORM.
-- Xác định cache warm-up theo tenant.
-- Không dùng một region name tự chế có data collisions.
-- Thận trọng với serialization khi rolling Hibernate upgrades.
-- Phân quyền API cache admin (không cho tenant A flush/inspect cache B tùy ý).
+- Eviction after out-of-band data changes outside ORM.
+- Per-tenant cache warm-up planning.
+- Never use a custom region name with data collisions.
+- Care with serialization during rolling Hibernate upgrades.
+- Authorization on cache admin APIs (never let tenant A flush/inspect B's cache).
 
-Nếu migration chạy raw SQL, Hibernate L2 cache có thể không biết dữ liệu đã đổi. Có thể cần eviction hoặc không dùng L2 cho bảng có nhiều external writes.
+If a migration executes raw SQL, Hibernate L2 cache may remain unaware that data changed. Eviction—or disabling L2 for tables with heavy external writes—may be required.
 
-## 47. Envers và nhiều tenants
+## 47. Envers and Multi-Tenancy
 
-Nếu một entity được `@Audited`, Envers audit writes cũng cần nằm trong đúng tenant database/schema.
+If an entity is `@Audited`, Envers audit writes must also land in the right tenant database/schema.
 
-Kiểm tra:
+Verify:
 
-- Audit table `*_AUD` tồn tại trong mỗi tenant.
-- Revision table/sequence có phạm vi tenant đúng.
-- AuditReader queries sử dụng Session/connection đúng tenant.
-- Revision metadata actor/tenant được ghi khi cần.
-- Native audit/reporting SQL không bypass route.
-- Retention và GDPR deletion policy áp dụng theo tenant.
-- Dữ liệu tenant A không xuất hiện khi query history tenant B cùng entity ID.
+- `*_AUD` audit tables exist in every tenant.
+- Revision tables/sequences have the right tenant scope.
+- `AuditReader` queries use a Session/connection for the right tenant.
+- Revision metadata actor/tenant is recorded when required.
+- Native audit/reporting SQL does not bypass routing.
+- Retention and GDPR deletion policies apply per tenant.
+- Tenant A's data never appears when querying history for tenant B with the same entity ID.
 
-Nếu schema-per-tenant nhưng revision metadata table nằm cố định ở một global schema, cần architecture rõ ràng và tested. Không giả định default Envers mapping tự đáp ứng mọi multi-tenant topology.
+In schema-per-tenant, if the revision metadata table sits in one fixed global schema, you need a clear, tested architecture. Do not assume default Envers mappings fit every multi-tenant topology automatically.
 
-## 48. Monitoring và logging
+## 48. Monitoring and Logging
 
-Một provider production nên có metrics như:
+A production provider should expose metrics such as:
 
-- Connection acquisition latency theo tenant hoặc nhóm tenant.
+- Connection acquisition latency per tenant or tenant tier.
 - Pool active/idle/pending connections.
-- Failed/unknown tenant lookup count.
-- Schema switch time và switch failures.
+- Failed/unknown tenant lookup counts.
+- Schema switch timing and switch failures.
 - Connection reset failures/evictions.
 - Transaction timeouts.
 - Number of active tenant pools.
 - Migration version/readiness per tenant.
 - Cross-tenant negative test/alert events.
 
-### Tránh log dữ liệu nhạy cảm
+### Avoid Logging Sensitive Data
 
-Tenant ID có thể là thông tin kinh doanh; có thể dùng opaque canonical ID hoặc hashed label trong metrics. Không log password, JDBC URL có credentials, token hoặc SQL bind values chứa PII.
+Tenant IDs can be commercially sensitive; consider opaque canonical IDs or hashed labels in metrics. Never log passwords, JDBC URLs with credentials, tokens, or SQL bind values containing PII.
 
-Metrics gắn tenant label trực tiếp có thể tạo **high cardinality** nếu có nhiều tenant. Cân nhắc sampling/aggregation theo tier/cluster, giữ logs truy vết theo correlation ID khi cần.
+Attaching tenant labels directly to metrics can create **high cardinality** with many tenants. Consider sampling/aggregating by tier/cluster while retaining traceable logs via correlation IDs when needed.
 
-## 49. Lỗi thường gặp: tenant context bị mất
+## 49. Common Pitfall: Lost Tenant Context
 
-Một request qua `@Async` bắt đầu ở tenant A nhưng job mới có ThreadLocal null. Nếu resolver tự trả `"public"`:
+A request via `@Async` starts in tenant A, but the new job has a null `ThreadLocal`. If the resolver returns `"public"`:
 
 ```java
 @Override
@@ -1458,9 +1458,9 @@ public String resolveCurrentTenantIdentifier() {
 }
 ```
 
-nó có thể đọc sai tenant mà không báo lỗi.
+it can read the wrong tenant without raising an error.
 
-Thay bằng fail-closed:
+Replace with fail-closed behavior:
 
 ```java
 @Override
@@ -1470,33 +1470,33 @@ public String resolveCurrentTenantIdentifier() {
 }
 ```
 
-Job background phải truyền tenant explicit hoặc dựng context được xác thực, sau đó cleanup.
+Background jobs must pass the tenant explicitly or establish a verified context, followed by cleanup.
 
-## 50. Lỗi thường gặp: connection còn schema cũ
+## 50. Common Pitfall: Connection Retaining Stale Schema
 
-Một test chạy tuần tự:
+A sequential test:
 
 ```text
 Request A -> schema A
 Request B -> schema B
 ```
 
-có thể pass vì pool cấp hai connections khác nhau. Trong production khi pool chỉ có một physical connection, bug hiện ra:
+might pass because the pool hands out two different connections. In production when the pool holds only one physical connection, the bug surfaces:
 
 ```text
 Borrow C -> setSchema(A)
-Return C -> reset thất bại
-Borrow C -> không setSchema(B)
+Return C -> reset fails
+Borrow C -> skips setSchema(B)
 Query -> A
 ```
 
-Test phải **cố ý ép tái sử dụng cùng physical connection**, đổi tenant nhiều lần và inject failure lúc release/reset.
+Tests must **deliberately force physical connection reuse**, switch tenants repeatedly, and inject failures during release/reset.
 
-Nếu reset thất bại, connection phải được mark unusable và evicted, không được trả lại pool như một resource sạch.
+If reset fails, the connection must be marked unusable and evicted, never returned to the pool as a clean resource.
 
-## 51. Lỗi thường gặp: sử dụng schemaName từ client
+## 51. Common Pitfall: Using `schemaName` from Client Input
 
-Sai:
+Wrong:
 
 ```java
 public Connection getConnection(String tenant) {
@@ -1506,45 +1506,45 @@ public Connection getConnection(String tenant) {
 }
 ```
 
-Vấn đề:
+Problems:
 
-- SQL injection/identifier injection.
-- Không authorization.
-- Không cleanup nếu execute lỗi.
-- Không reset state.
-- Không dùng driver-specific quoting.
-- Rủi ro cross-schema privilege abuse.
+- SQL/identifier injection.
+- No authorization.
+- No cleanup if `execute` fails.
+- No state reset.
+- No driver-specific quoting.
+- Cross-schema privilege abuse risk.
 
-Đúng hơn: registry cấp schema name đã được whitelist, dùng `Connection.setSchema` khi thực sự hỗ trợ; nếu dùng SQL fallback, identifier quoting và reset/eviction phải được thiết kế đầy đủ.
+Better: the registry supplies an allowlisted schema name, uses `Connection.setSchema` when truly supported; if an SQL fallback is used, identifier quoting and reset/eviction must be thoroughly designed.
 
-## 52. Lỗi thường gặp: trả `supportsAggressiveRelease=true` theo cảm tính
+## 52. Common Pitfall: Returning `supportsAggressiveRelease=true` by Gut Feeling
 
-Nếu Hibernate release connection sau statement, rồi reacquire trong transaction, provider cần bảo đảm connection phù hợp transactional context.
+If Hibernate releases a connection after a statement and reacquires it mid-transaction, the provider must ensure the connection preserves the right transactional context.
 
-Sai lầm:
+Mistake:
 
 ```java
 @Override
 public boolean supportsAggressiveRelease() {
-    return true; // Vì nghĩ sẽ nhanh hơn.
+    return true; // Assuming it will be faster.
 }
 ```
 
-Nếu datasource không transaction-aware hoặc schema selection state không được khôi phục, session có thể có lỗi khó tái hiện.
+If the datasource is not transaction-aware or schema selection state is not restored, the session can suffer hard-to-reproduce bugs.
 
-Lựa chọn `false` thường an toàn hơn cho custom provider cho tới khi hạ tầng chứng minh hỗ trợ aggressive release. Benchmark performance không thay thế consistency proof.
+Returning `false` is usually safer for custom providers until infrastructure proves aggressive release support. Performance benchmarks do not replace consistency proofs.
 
-## 53. Lỗi thường gặp: dùng một `SessionFactory` với tenants khác DBMS
+## 53. Common Pitfall: One `SessionFactory` with Tenants on Different DBMSs
 
-Tenant A dùng PostgreSQL, tenant B dùng SQL Server. Hibernate bootstrap Dialect từ `getAnyConnection()` rồi sinh SQL cho cả hai.
+Tenant A uses PostgreSQL; tenant B uses SQL Server. Hibernate bootstraps its Dialect from `getAnyConnection()` and generates SQL for both.
 
-Ngay cả khi provider route đúng JDBC URL, SQL có thể không tương thích dialect, identity/sequence, pagination, JSON syntax hoặc locking semantics.
+Even if the provider routes the JDBC URL correctly, SQL may be incompatible with dialects, identity/sequences, pagination, JSON syntax, or locking semantics.
 
-Giải pháp thường là phân nhóm tenants theo compatible DBMS/dialect và dùng SessionFactory/connection architecture riêng. Không coi `MultiTenantConnectionProvider` như một router SQL dialect tự động.
+The usual fix is grouping tenants by compatible DBMS/dialect with separate `SessionFactory`/connection architectures. Never treat `MultiTenantConnectionProvider` as an automatic SQL dialect router.
 
-## 54. Lỗi thường gặp: dùng fully qualified names
+## 54. Common Pitfall: Using Fully Qualified Names
 
-Mapping hoặc native SQL:
+A mapping or native SQL:
 
 ```sql
 select *
@@ -1552,20 +1552,20 @@ from tenant_acme.purchase_orders
 where id = ?;
 ```
 
-sẽ truy cập schema acme dù connection đã được setSchema beta, nếu DB user có quyền. Đây là lý do schema routing yêu cầu **SQL mapping không hardcode tenant schema**.
+will access schema `acme` even when the connection has `setSchema` set to `beta`, if the DB user has permission. This is why schema routing requires **SQL mappings that do not hardcode tenant schemas**.
 
-Kiểm tra:
+Check:
 
 - `@Table(schema=...)`.
-- `@SequenceGenerator(sequenceName=...)` với schema qualifier.
+- `@SequenceGenerator(sequenceName=...)` with schema qualifiers.
 - Named native queries.
-- Views và stored procedures.
-- DB functions gọi schema khác.
-- SQL fragments trong Hibernate custom types.
+- Views and stored procedures.
+- DB functions calling other schemas.
+- SQL fragments in Hibernate custom types.
 
-## 55. Một integration test cách ly cơ bản
+## 55. A Basic Isolation Integration Test
 
-Thiết lập cùng ID ở hai tenants:
+Set up identical IDs in two tenants:
 
 ```text
 Tenant acme:
@@ -1591,30 +1591,30 @@ void sameEntityIdIsIsolatedByTenant() {
 }
 ```
 
-`readStatusWithTenant` là helper test mở Session riêng với tenant ID explicit, bắt đầu/đóng transaction và trả scalar state.
+`readStatusWithTenant` is a test helper opening a separate Session with an explicit tenant ID, managing its own transaction, and returning scalar state.
 
-Chạy test ở cả hai directions, nhiều lần, với pool size = 1 hoặc setup buộc physical connection reuse. Chỉ test hai tenants với IDs khác nhau có thể bỏ sót cache-key collision.
+Run the test in both directions, multiple times, with pool size = 1 or a setup forcing physical connection reuse. Testing two tenants only with different IDs can miss cache-key collisions.
 
-## 56. Test connection release/reuse giữa tenants
+## 56. Testing Connection Release/Reuse Across Tenants
 
-Một test có ý nghĩa:
+A meaningful test:
 
-1. Borrow connection cho tenant A.
-2. Query bảng đặc trưng của A.
-3. Release về pool.
-4. Borrow cùng physical connection cho tenant B.
-5. Query bảng đặc trưng của B.
-6. Xác minh không thấy dữ liệu A.
-7. Lặp lại nhiều lần, xen kẽ UPDATE và rollback.
-8. Inject exception trong query A và verify cleanup.
-9. Inject failure reset schema và verify physical connection bị discard, không được reused.
-10. Thử đường `getAnyConnection/releaseAnyConnection` ngoài request context.
+1. Borrow a connection for tenant A.
+2. Query A's distinctive table.
+3. Release back to the pool.
+4. Borrow the same physical connection for tenant B.
+5. Query B's distinctive table.
+6. Verify A's data is not visible.
+7. Repeat many times, alternating `UPDATE` and rollback.
+8. Inject an exception during A's query and verify cleanup.
+9. Inject a schema-reset failure and verify the physical connection is discarded, not reused.
+10. Exercise the `getAnyConnection`/`releaseAnyConnection` path outside request context.
 
-Nếu framework/pool không cung cấp deterministic cách kiểm soát physical connection trong test, dùng datasource proxy hoặc pool-specific instrumentation.
+If the framework/pool offers no deterministic way to pin a physical connection in tests, use a datasource proxy or pool-specific instrumentation.
 
-## 57. Test transaction rollback và schema reset
+## 57. Testing Transaction Rollback and Schema Reset
 
-Ví dụ tình huống:
+Scenario:
 
 ```text
 Begin transaction for tenant A
@@ -1631,139 +1631,139 @@ Next transaction for tenant B
   -> SELECT must see only B
 ```
 
-Rollback thường phục hồi database changes, **không được giả định nó reset mọi session-level configuration**. DBMS có thể có transaction-local versus session-local settings khác nhau.
+Rollback usually reverts database data changes; **never assume it resets all session-level configuration**. DBMSs differ in transaction-local versus session-local settings.
 
-Cần test cả commit, rollback, timeout, connection broken và release khi transaction manager hủy connection.
+Test commit, rollback, timeout, broken connections, and releases when the transaction manager destroys connections.
 
-## 58. Test concurrency và thread reuse
+## 58. Testing Concurrency and Thread Reuse
 
-Một test chịu tải:
+A load test:
 
-- 20 workers gọi xen kẽ A/B/C.
-- Mỗi worker lặp 1.000 reads/writes nhỏ.
+- 20 workers alternating A/B/C.
+- Each worker loops 1,000 small reads/writes.
 - IDs intentionally overlap across tenants.
-- Tất cả operations mở/đóng tenant-bound Sessions.
-- Pool được giới hạn để buộc connection reuse.
-- Ghi correlation ID để đối chiếu expected vs actual tenant.
-- Assert không có row của tenant khác.
-- Assert số connections không tăng không kiểm soát.
-- Assert no tenant context leftover sau mỗi task.
+- All operations open/close tenant-bound Sessions.
+- Pool is constrained to force connection reuse.
+- Record correlation IDs to reconcile expected vs. actual tenant.
+- Assert zero rows from another tenant.
+- Assert connection counts do not grow uncontrollably.
+- Assert no tenant context remains after each task.
 
-Không chỉ test “200 OK” từ HTTP; phải xác minh **nội dung đúng tenant** trong database và response.
+Do not merely assert HTTP "200 OK"; verify **tenant-correct content** in the database and responses.
 
-## 59. Test negative authorization paths
+## 59. Testing Negative Authorization Paths
 
-Một số case quan trọng:
+Important cases:
 
-- User thuộc acme gửi header `X-Tenant: beta`.
-- User gửi tenant ID không tồn tại.
-- Tenant bị suspended/deleted.
-- Tenant ID có ký tự injection hoặc Unicode bất thường.
-- Background job thiếu tenant context.
-- Session đang mở A nhưng code đổi context sang B.
-- Raw JDBC query cố tham chiếu schema khác.
-- L2 cache có cùng ID nhưng tenant khác.
+- User belonging to `acme` sends header `X-Tenant: beta`.
+- User sends a non-existent tenant ID.
+- Tenant is suspended/deleted.
+- Tenant ID contains injection characters or unusual Unicode.
+- Background job missing tenant context.
+- Session already open for A while code switches context to B.
+- Raw JDBC query attempting to reference another schema.
+- L2 cache with identical IDs across different tenants.
 
-Expected outcome: từ chối rõ ràng hoặc isolation được DB enforce. Không fallback sang default tenant.
+Expected outcome: explicit rejection or DB-enforced isolation. Never fall back to a default tenant.
 
-## 60. Test schema migrations và ID generators
+## 60. Testing Schema Migrations and ID Generators
 
-Một tenant mới phải có:
+A new tenant must have:
 
 - Domain tables.
-- Audit tables nếu Envers enabled.
+- Audit tables if Envers is enabled.
 - Sequences/identities.
 - Constraints/indexes.
 - Required functions/views.
 - Permissions.
 - Schema version marker.
 
-Test provisioning → migration → activate → persist → query → delete. Với schema-per-tenant, thử tạo cùng sequence name trong hai schemas và xác minh Hibernate không dùng nhầm global sequence.
+Test provisioning → migration → activation → persist → query → deletion. With schema-per-tenant, create the same sequence name in two schemas and verify Hibernate does not accidentally hit a global sequence.
 
-Với database-per-tenant, test bootstrap connection metadata compatible với từng tenant database.
+With database-per-tenant, test that bootstrap connection metadata is compatible with every tenant database.
 
-## 61. Troubleshooting nhanh
+## 61. Quick Troubleshooting
 
-| Triệu chứng | Khả năng nguyên nhân | Hướng kiểm tra |
+| Symptom | Likely cause | Where to check |
 |---|---|---|
-| “No tenant identifier” | Resolver không có context | ThreadLocal, async propagation, session open timing |
-| Hibernate startup fail | `getAnyConnection` phụ thuộc tenant | Bootstrap datasource/metadata path |
-| Query tenant B thấy data A | Schema không set/reset đúng | Pool reuse, search_path, mapping qualifiers |
-| Table not found chỉ với tenant C | Schema chưa migrate hoặc naming drift | Tenant schema version, DDL |
-| Wrong Dialect SQL | DBMS tenant không đồng nhất | SessionFactory bootstrap/Dialect |
-| Pool exhausted | Pool per tenant quá nhiều hoặc leak | Pool sizing, release, lifecycle |
-| Transaction lỗi sau aggressive release | Reacquire không giữ tenant/tx context | `supportsAggressiveRelease` |
-| Insert sequence not found | Generator trỏ schema khác | Sequence names, schema resolution |
-| L2 trả entity sai tenant | Cache key/custom cache collision | Tenant-aware key, same IDs tests |
-| Native query leak | Hardcoded schema/bypass provider | SQL audit, permissions |
-| Async job đọc default tenant | Tenant context mất | Explicit tenant parameter, fail closed |
-| Connection reset exception | Driver không hỗ trợ hoặc pool state issue | Discard connection, integration tests |
-| Migration chạy vào schema mặc định | Runner không tenant-aware | Per-schema migration routing |
-| Envers history sai tenant | Audit table/revision routing | AuditReader Session tenant ID, qualifiers |
+| "No tenant identifier" | Resolver lacks context | `ThreadLocal`, async propagation, session open timing |
+| Hibernate startup fails | `getAnyConnection` depends on tenant | Bootstrap datasource/metadata path |
+| Query for tenant B sees A's data | Schema not set/reset properly | Pool reuse, `search_path`, mapping qualifiers |
+| Table not found only for tenant C | Schema unmigrated or naming drift | Tenant schema version, DDL |
+| Wrong Dialect SQL | Heterogeneous tenant DBMSs | `SessionFactory` bootstrap/Dialect |
+| Pool exhausted | Too many per-tenant pools or leaks | Pool sizing, release, lifecycle |
+| Transaction fails after aggressive release | Reacquire lost tenant/tx context | `supportsAggressiveRelease` |
+| Insert sequence not found | Generator points to wrong schema | Sequence names, schema resolution |
+| L2 returns wrong tenant entity | Cache key/custom cache collision | Tenant-aware keys, identical-ID tests |
+| Native query leak | Hardcoded schema/bypassed provider | SQL audit, permissions |
+| Async job reads default tenant | Lost tenant context | Explicit tenant parameter, fail closed |
+| Connection reset exception | Driver unsupported or pool state issue | Discard connection, integration tests |
+| Migration runs in default schema | Runner not tenant-aware | Per-schema migration routing |
+| Envers history wrong tenant | Audit table/revision routing | `AuditReader` Session tenant ID, qualifiers |
 
-## 62. Checklist trước khi đưa production
+## 62. Pre-Production Checklist
 
-### Isolation model
+### Isolation Model
 
-- Chọn rõ DB-per-tenant, schema-per-tenant hay shared-table.
-- Hiểu `MultiTenantConnectionProvider` chỉ route connections, không tạo tenant predicates.
-- DBMS/JDBC driver hỗ trợ cách chọn connection/schema đã chọn.
-- Có quy định database privileges và tenant isolation.
+- Explicitly choose DB-per-tenant, schema-per-tenant, or shared-table.
+- Understand `MultiTenantConnectionProvider` only routes connections, not tenant predicates.
+- DBMS/JDBC driver supports the chosen connection/schema selection method.
+- Database privileges and tenant isolation rules are defined.
 
-### Tenant identity
+### Tenant Identity
 
-- Tenant được xác thực/ủy quyền trước khi mở Session.
-- Tenant ID canonical và map qua server-owned registry.
-- Unknown/suspended tenant fail closed.
-- Không fallback tenant mặc định.
-- Không tin raw request header/path làm schema name.
+- Tenant is authenticated/authorized before opening a Session.
+- Tenant ID is canonical and mapped via a server-owned registry.
+- Unknown/suspended tenants fail closed.
+- No default tenant fallback.
+- Never trust raw request headers/paths as schema names.
 
-### Provider contract
+### Provider Contract
 
-- `getAnyConnection` hoạt động khi không có tenant context.
-- `getConnection(tenantId)` route chính xác.
-- `releaseAnyConnection` và `releaseConnection` không leak.
-- Schema switch failure không trả connection sai.
-- Reset failure làm connection bị invalidate, không tái sử dụng.
-- `supportsAggressiveRelease` phản ánh capability thực.
+- `getAnyConnection` works without a tenant context.
+- `getConnection(tenantId)` routes accurately.
+- `releaseAnyConnection` and `releaseConnection` do not leak.
+- Schema switch failure never returns a wrong connection.
+- Reset failure invalidates the connection instead of reusing it.
+- `supportsAggressiveRelease` reflects actual infrastructure capability.
 
-### Hibernate/transactions
+### Hibernate/Transactions
 
-- Tenant ID cố định suốt Session.
-- Transaction manager và pool tương thích.
-- Connection/schema state không bị đổi giữa statements ngoài ý muốn.
-- Naming/sequence/schema mappings không hardcode tenant khác.
-- Shared SessionFactory chỉ dùng compatible DBMS/schema.
-- Hibernate version/SPI signatures đã được kiểm chứng.
+- Tenant ID stays fixed throughout the Session.
+- Transaction manager and pool are compatible.
+- Connection/schema state is not unexpectedly switched between statements.
+- Naming/sequence/schema mappings never hardcode another tenant.
+- Shared `SessionFactory` only serves compatible DBMSs/schemas.
+- Hibernate version/SPI signatures are verified.
 
 ### Operations
 
-- Tenant provisioning/migration có versioning.
-- Pool capacity, idle eviction và graceful shutdown.
-- L2/query cache tenant-aware.
-- Native SQL/Stored Procedures/JDBC templates có isolation policy.
-- Audit/Envers và retention theo tenant.
-- Metrics/logs đủ quan sát mà không lộ secrets/PII.
+- Tenant provisioning/migrations are versioned.
+- Pool capacity, idle eviction, and graceful shutdown are handled.
+- L2/query caches are tenant-aware.
+- Native SQL/Stored Procedures/JDBC templates have isolation policies.
+- Audit/Envers and retention apply per tenant.
+- Metrics/logs provide observability without leaking secrets/PII.
 
 ### Testing
 
-- Cùng ID ở hai tenants cho dữ liệu khác nhau.
-- Pool reuse buộc chạy A→B→A.
-- Commit/rollback/timeout/reset failure.
+- Identical IDs in two tenants yield distinct data.
+- Pool reuse forces A→B→A execution.
+- Commit/rollback/timeout/reset failures are tested.
 - Multiple concurrent workers.
 - Missing tenant/unauthorized tenant negative tests.
 - Production-like DBMS/driver/Dialect.
 - Cache/audit/migration tests.
 
-## 63. Sơ đồ chọn mô hình cách ly
+## 63. Isolation Model Selection Diagram
 
 ```mermaid
 flowchart TD
-    A["Nhiều tenants cùng application"] --> B{"Cần tách database vật lý?"}
-    B -->|Có| C["Database-per-tenant"]
-    B -->|Không| D{"DBMS hỗ trợ schema per tenant?"}
-    D -->|Có và pool reset an toàn| E["Schema-per-tenant"]
-    D -->|Không hoặc không phù hợp| F["Shared-schema discriminator / RLS"]
+    A["Multiple tenants in one application"] --> B{"Need physical database separation?"}
+    B -->|Yes| C["Database-per-tenant"]
+    B -->|No| D{"DBMS supports schema per tenant?"}
+    D -->|Yes and safe pool reset| E["Schema-per-tenant"]
+    D -->|No or unsuitable| F["Shared-schema discriminator / RLS"]
     C --> G["MultiTenantConnectionProvider routes DataSources"]
     E --> H["MultiTenantConnectionProvider selects schema"]
     F --> I["ORM tenant predicates / @TenantId / RLS"]
@@ -1772,32 +1772,32 @@ flowchart TD
     I --> J
     J --> K["Transaction, cache, migration, testing"]
     K --> L{"Isolation tests pass?"}
-    L -->|Không| M["Fail closed / sửa kiến trúc"]
-    L -->|Có| N["Deploy + monitor"]
+    L -->|No| M["Fail closed / fix architecture"]
+    L -->|Yes| N["Deploy + monitor"]
 ```
 
-Không chọn schema-per-tenant chỉ vì DB có câu lệnh `SET search_path`. Cần chứng minh pool, session state, privileges và SQL patterns đều giữ isolation.
+Do not pick schema-per-tenant merely because the DB has a `SET search_path` command. You must prove the pool, session state, privileges, and SQL patterns all preserve isolation.
 
-## 64. Tổng kết
+## 64. Summary
 
-`MultiTenantConnectionProvider` là một SPI quan trọng của Hibernate ORM để định tuyến/chuẩn bị JDBC connections trong hệ thống đa tenant.
+`MultiTenantConnectionProvider` is a key SPI of Hibernate ORM for routing and preparing JDBC connections in multi-tenant systems.
 
-Ghi nhớ:
+Key takeaways:
 
-1. **Database-per-tenant:** provider chọn `DataSource` hoặc endpoint phù hợp cho tenant.
-2. **Schema-per-tenant:** provider chọn schema trên connection nếu DBMS/driver và pool hỗ trợ semantics đó.
-3. **Shared-table với `tenant_id`:** provider không tự thêm tenant predicates; cần ORM mapping/`@TenantId`, RLS hoặc giải pháp khác.
-4. **`getAnyConnection()`** phục vụ bootstrap/metadata khi chưa có tenant context; không được phụ thuộc HTTP request.
-5. **`getConnection(tenantId)`** phải nhận canonical tenant ID, tra server-owned registry và fail closed.
-6. **`releaseConnection()`** không chỉ trả connection; với shared pool cần cleanup tenant state và discard resource nếu reset thất bại.
-7. **`supportsAggressiveRelease()`** là tuyên bố về transaction/reacquire capability, không phải knob hiệu năng vô hại.
-8. **`CurrentTenantIdentifierResolver`** xác định tenant khi mở current Session; provider dùng ID đó để chọn connection.
-9. **Tenant ID phải ổn định suốt Session/transaction.** Không đổi tenant bằng ThreadLocal khi persistence context vẫn chứa entity của tenant cũ.
-10. **ThreadLocal cần cleanup và không tự truyền qua async/reactive tasks.** Background jobs nên truyền tenant explicit.
-11. **Database/schema privileges, native SQL, stored procedures và JDBC ngoài Hibernate** là những đường có thể vượt qua routing nếu không được kiểm soát.
-12. **Một SessionFactory thường giả định metadata/Dialect/schema mapping tương thích giữa tenants**.
-13. **Cache, Envers, ID generators và migrations** cũng phải có tenant-aware design.
-14. **Kiểm thử bằng IDs trùng, pool reuse, rollback và reset failures**, không chỉ happy-path SELECT ở hai tenants.
-15. **Không chọn solution chỉ vì code ngắn.** Chọn mô hình theo độ mạnh isolation, số tenants, tính năng DBMS/driver và khả năng vận hành thực.
+1. **Database-per-tenant:** the provider selects the appropriate `DataSource` or endpoint for the tenant.
+2. **Schema-per-tenant:** the provider selects the schema on the connection if the DBMS/driver and pool support those semantics.
+3. **Shared-table with `tenant_id`:** the provider does not add tenant predicates automatically; ORM mapping/`@TenantId`, RLS, or another solution is required.
+4. **`getAnyConnection()`** serves bootstrap/metadata when no tenant context exists; it must not depend on HTTP requests.
+5. **`getConnection(tenantId)`** must receive a canonical tenant ID, look up a server-owned registry, and fail closed.
+6. **`releaseConnection()`** does more than return a connection; with a shared pool it must clean up tenant state and discard the resource if reset fails.
+7. **`supportsAggressiveRelease()`** is a statement about transaction/reacquire capabilities, not a harmless performance knob.
+8. **`CurrentTenantIdentifierResolver`** determines the tenant when opening a current Session; the provider uses that ID to choose a connection.
+9. **The tenant ID must stay stable throughout the Session/transaction.** Never change tenants via `ThreadLocal` while the persistence context still holds entities of the old tenant.
+10. **`ThreadLocal` requires cleanup and does not auto-propagate across async/reactive tasks.** Background jobs should pass tenants explicitly.
+11. **Database/schema privileges, native SQL, stored procedures, and non-Hibernate JDBC** are paths that can bypass routing if uncontrolled.
+12. **One `SessionFactory` normally assumes compatible metadata/Dialect/schema mappings across tenants.**
+13. **Caches, Envers, ID generators, and migrations** also require tenant-aware design.
+14. **Test with duplicate IDs, pool reuse, rollbacks, and reset failures**, not just happy-path `SELECT`s across two tenants.
+15. **Never choose a solution just for short code.** Pick the model based on isolation strength, tenant count, DBMS/driver capabilities, and real operational readiness.
 
-Tư duy đúng là: **tenant identity được xác thực trước, Session gắn tenant cố định, provider cấp connection phù hợp, mọi tầng dữ liệu tôn trọng ranh giới tenant và pool không bao giờ tái sử dụng connection mang state tenant khác**. Khi hạ tầng không thể bảo đảm các điều kiện này, hãy thay đổi mô hình cách ly hoặc giới hạn capability, thay vì âm thầm dùng một fallback connection thiếu an toàn.
+The right mindset is: **tenant identity is verified upfront, the Session binds to a fixed tenant, the provider supplies a matching connection, every data layer respects tenant boundaries, and the pool never reuses a connection carrying another tenant's state**. When infrastructure cannot guarantee these conditions, change the isolation model or limit capabilities instead of silently relying on an unsafe fallback connection.

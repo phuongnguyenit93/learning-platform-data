@@ -1,16 +1,16 @@
-# Tổ chức base và overlay theo mục đích triển khai
+# Organizing Base and Overlay by Deployment Purpose
 
-Kustomize giúp giữ một bộ cấu hình Kubernetes dùng chung và mô tả phần khác biệt của từng đích triển khai. Với Argo CD, thư mục được Application trỏ đến trở thành điểm bắt đầu để tạo desired manifests. Vì vậy, cách tổ chức base và overlay ảnh hưởng trực tiếp đến phạm vi thay đổi, khả năng review và việc xác định môi trường nhận thay đổi.
+Kustomize lets you maintain a shared set of Kubernetes configurations and describe only the differences for each deployment target. With Argo CD, the directory an Application points to becomes the starting point for generating desired manifests. Therefore, how you organize bases and overlays directly affects change scope, reviewability, and determining which environments receive a change.
 
-Bài học hướng dẫn xây một base cho ứng dụng orders và hai overlay dev, prod. Bạn sẽ biết thay đổi nào thuộc base, thay đổi nào thuộc overlay, cách build từng đích và cách kết nối cấu trúc đó với Application.
+This lesson walks through building a base for the `orders` application and two overlays: `dev` and `prod`. You will learn which changes belong in the base, which belong in an overlay, how to build each target, and how to connect that structure to an Application.
 
-Các tên registry, repository và tag image là dữ liệu minh họa. Có thể build manifests mà không cần image thật; để chạy workload, cần thay bằng image phù hợp của môi trường thực hành.
+Registry names, repositories, and image tags are illustrative data. You can build manifests without real images; to run the workload, replace them with images suitable for your practice environment.
 
-## 1. Base và overlay là quan hệ tham chiếu
+## 1. Base and Overlay Are a Reference Relationship
 
-**Base** là một Kustomization được Kustomization khác tham chiếu. Nó thường chứa các tài nguyên và thiết lập dùng chung. Base không cần biết overlay nào sẽ sử dụng mình.
+A **base** is a Kustomization referenced by another Kustomization. It typically contains shared resources and settings. A base does not need to know which overlays will use it.
 
-**Overlay** là một Kustomization sử dụng base rồi bổ sung hoặc điều chỉnh cấu hình để tạo một biến thể triển khai. Một overlay cũng có thể trở thành base của lớp khác. Các định nghĩa này được trình bày trong [Kustomize Glossary](https://kubectl.docs.kubernetes.io/references/kustomize/glossary/#base).
+An **overlay** is a Kustomization that uses a base and then adds or adjusts configuration to produce a deployment variant. An overlay can also become the base for another layer. These definitions are presented in the [Kustomize Glossary](https://kubectl.docs.kubernetes.io/references/kustomize/glossary/#base).
 
 ~~~mermaid
 flowchart LR
@@ -22,34 +22,34 @@ flowchart LR
     PR --> PA["Application orders-prod"]
 ~~~
 
-Mũi tên thể hiện quan hệ sử dụng cấu hình. Dev và prod không dùng chung một Deployment trong cluster chỉ vì chúng dùng chung file base. Chúng tạo ra các tài nguyên có danh tính và đích triển khai riêng.
+The arrows represent configuration usage relationships. Dev and prod do not share a single Deployment in the cluster just because they share base files. They produce resources with separate identities and deployment targets.
 
-Tên thư mục `base` và `overlays` là quy ước dễ đọc, không phải từ khóa làm Kustomize tự suy ra quan hệ. Quan hệ thật nằm trong `kustomization.yaml`, chẳng hạn trường `resources` tham chiếu `../../base`.
+The directory names `base` and `overlays` are readable conventions, not keywords that make Kustomize infer relationships automatically. The actual relationship lives in `kustomization.yaml`, for example the `resources` field referencing `../../base`.
 
-## 2. Chọn mục đích của từng overlay trước khi chia thư mục
+## 2. Choose the Purpose of Each Overlay Before Splitting Directories
 
-Một overlay nên trả lời rõ: **bộ manifests này dành cho lần triển khai nào**?
+An overlay should clearly answer: **which deployment is this set of manifests intended for?**
 
-Mục đích có thể là:
+The purpose might be:
 
-- Một môi trường: dev, staging, prod.
-- Một cluster hoặc vùng triển khai: prod-hanoi, prod-hcm.
-- Một loại cài đặt: nội bộ, public hoặc có khả năng tích hợp riêng.
-- Một instance dành cho một nhóm sử dụng, nếu mỗi instance có vòng đời riêng.
+- An environment: dev, staging, prod.
+- A cluster or deployment region: prod-hanoi, prod-hcm.
+- An installation type: internal, public, or having specific integration capabilities.
+- An instance for a specific user group, if each instance has its own lifecycle.
 
-Không cần tạo tất cả các lớp ngay từ đầu. Với một ứng dụng chỉ có dev và prod, hai overlay ngang hàng thường dễ hiểu hơn nhiều tầng kế thừa.
+You do not need to create every layer upfront. For an application with only dev and prod, two sibling overlays are usually easier to understand than multiple inheritance tiers.
 
-| Câu hỏi | Quyết định cấu trúc |
+| Question | Structural Decision |
 | --- | --- |
-| Hai đích có chung cùng loại tài nguyên và chỉ khác một số cấu hình? | Dùng chung base, tạo overlay riêng |
-| Một thay đổi phải đi vào mọi đích cùng lúc? | Cân nhắc đặt trong base |
-| Thay đổi chỉ đúng cho một môi trường hoặc instance? | Đặt trong overlay tương ứng |
-| Hai hệ thống có vòng đời và quyền quản lý rất khác nhau? | Cân nhắc base hoặc Application riêng |
-| Một khả năng tùy chọn được nhiều overlay chọn độc lập? | Cân nhắc component sau khi nhu cầu đã rõ |
+| Do two targets share the same resource types and differ only in some settings? | Share a base, create separate overlays |
+| Must a change go to every target at the same time? | Consider placing it in the base |
+| Does the change apply only to one environment or instance? | Place it in the corresponding overlay |
+| Do two systems have very different lifecycles and management permissions? | Consider separate bases or Applications |
+| Is an optional capability selected independently by multiple overlays? | Consider a component once the need is clear |
 
-“Dùng chung” cần dựa trên ý nghĩa cấu hình. Hai YAML giống vài dòng chưa đủ để gom vào một base lớn cho mọi ứng dụng. Một base quá tổng quát có thể buộc overlay liên tục xóa và sửa phần không cần thiết.
+"Sharing" should be based on configuration semantics. Two YAML files sharing a few similar lines is not enough reason to lump them into one large base for every application. An overly generic base can force overlays to repeatedly delete and override unnecessary parts.
 
-## 3. Cấu trúc repository cho ví dụ
+## 3. Repository Structure for the Example
 
 ~~~text
 runtime-config/
@@ -70,16 +70,16 @@ runtime-config/
     └── orders-prod.yaml
 ~~~
 
-Cấu trúc phân tách hai loại thông tin:
+The structure separates two kinds of information:
 
-- `apps/orders` mô tả tài nguyên ứng dụng và các biến thể cấu hình.
-- `applications` mô tả cách Argo CD lấy nguồn và triển khai từng biến thể.
+- `apps/orders` describes the application resources and configuration variants.
+- `applications` describes how Argo CD fetches the source and deploys each variant.
 
-Bài này quy ước namespace đích do nền tảng chuẩn bị trước. Base không tạo namespace và hai overlay chỉ gán namespace cho tài nguyên namespaced.
+This lesson assumes target namespaces are pre-provisioned by the platform. The base does not create a namespace, and the two overlays only assign namespaces to namespaced resources.
 
-Đối với nhiều ứng dụng, có thể dùng cách tổ chức theo môi trường ở cấp trên. Điều cần giữ là từ một Application có thể tìm ra chính xác thư mục build, các base liên quan và chủ sở hữu thay đổi. Không có một cây thư mục duy nhất phù hợp mọi tổ chức.
+For multiple applications, you can use a top-level organization grouped by environment. What matters is being able to trace from an Application to the exact build directory, related bases, and change owners. No single directory tree fits every organization.
 
-## 4. Tạo base với tài nguyên dùng chung
+## 4. Create the Base with Shared Resources
 
 `apps/orders/base/kustomization.yaml`:
 
@@ -144,13 +144,13 @@ spec:
       targetPort: http
 ~~~
 
-Base xác định cấu trúc chung: một Deployment, một Service, selector nhất quán và cổng dùng chung. Các giá trị tài nguyên chỉ minh họa cách tổ chức; sizing thực tế cần dựa trên workload.
+The base defines the common structure: one Deployment, one Service, consistent selectors, and shared ports. Resource values only illustrate organization; actual sizing should be based on the workload.
 
-Base chưa đặt `metadata.namespace` vì đích triển khai sẽ quyết định namespace. Việc chưa có namespace không làm base tự chọn dev hay prod.
+The base does not set `metadata.namespace` because the deployment target decides the namespace. Omitting the namespace does not cause the base to automatically choose dev or prod.
 
-`kustomization.yaml` là chỉ dẫn cho Kustomize, khác với một Deployment gửi trực tiếp lên Kubernetes API. Kustomize đọc các tài nguyên được khai báo, áp dụng biến đổi rồi xuất ra manifests Kubernetes. Quy trình build được mô tả trong [Declarative Management Using Kustomize](https://kubernetes.io/docs/tasks/manage-kubernetes-objects/kustomization/).
+`kustomization.yaml` is an instruction file for Kustomize, unlike a Deployment sent directly to the Kubernetes API. Kustomize reads the declared resources, applies transformations, and outputs Kubernetes manifests. The build process is described in [Declarative Management Using Kustomize](https://kubernetes.io/docs/tasks/manage-kubernetes-objects/kustomization/).
 
-## 5. Tạo overlay dev cho thử nghiệm
+## 5. Create the dev Overlay for Testing
 
 `apps/orders/overlays/dev/kustomization.yaml`:
 
@@ -177,19 +177,19 @@ labels:
     includeTemplates: true
 ~~~
 
-Overlay dev thay ba nhóm thông tin:
+The dev overlay changes three groups of settings:
 
-1. Namespace thành `orders-dev`.
-2. Số replica thành `1` và image tag thành `1.1.0-rc1`.
-3. Thêm nhãn môi trường vào metadata và Pod template, giữ selector ứng dụng theo thiết kế base.
+1. Sets the namespace to `orders-dev`.
+2. Sets the replica count to `1` and the image tag to `1.1.0-rc1`.
+3. Adds the environment label to metadata and the Pod template, keeping the application selector as designed in the base.
 
-`resources: ../../base` là đường dẫn tính từ thư mục overlay dev. Nó không tính từ thư mục hiện tại của shell hay từ gốc repository Argo CD.
+`resources: ../../base` is a path relative to the dev overlay directory. It is not relative to the current shell working directory or the Argo CD repository root.
 
-Đây là khai báo kết quả mong muốn. Không cần sao chép toàn bộ Deployment sang dev chỉ để đổi hai trường. Các khả năng như `images` và `replicas` phù hợp khi thay đổi đúng loại trường mà transformer hỗ trợ.
+This declares the desired outcome. You do not need to copy the entire Deployment into dev just to change two fields. Capabilities like `images` and `replicas` are appropriate when modifying the exact field types supported by transformers.
 
-Nhãn môi trường trong ví dụ không được thêm vào selector vì đã đặt `includeSelectors: false`. Tùy chọn `includeTemplates` cho phép thêm vào Pod template. Đối chiếu khả năng với phiên bản Kustomize đang sử dụng; tham khảo [labels transformer](https://kubectl.docs.kubernetes.io/references/kustomize/kustomization/labels/).
+In the example, the environment label is not added to the selector because `includeSelectors: false` is set. The `includeTemplates` option enables adding it to the Pod template. Verify capability support against the Kustomize version in use; see the [labels transformer](https://kubectl.docs.kubernetes.io/references/kustomize/kustomization/labels/).
 
-## 6. Tạo overlay prod với khác biệt có chủ đích
+## 6. Create the prod Overlay with Intentional Differences
 
 `apps/orders/overlays/prod/kustomization.yaml`:
 
@@ -245,36 +245,36 @@ spec:
               memory: 512Mi
 ~~~
 
-Patch chỉ mô tả phần khác biệt về resources của container `api`. Với Deployment chuẩn trong ví dụ, tên container giúp strategic merge xác định đúng phần tử cần điều chỉnh. Không áp dụng máy móc giả định merge list này cho mọi custom resource.
+The patch describes only the resource differences for the `api` container. For standard Deployments in this example, the container name lets strategic merge identify the exact element to adjust. Do not mechanically assume this list-merging behavior applies to every custom resource.
 
-`target` giới hạn patch vào Deployment dự kiến. Tên file `patch-resources.yaml` không tự làm file trở thành patch: nó được sử dụng vì `kustomization.yaml` tham chiếu trong `patches`.
+`target` scopes the patch to the intended Deployment. Naming the file `patch-resources.yaml` does not automatically make it a patch: it is applied because `kustomization.yaml` references it under `patches`.
 
-Kustomize hỗ trợ patch dạng strategic merge và JSON patch; chọn dạng thể hiện thay đổi rõ ràng, không cần trộn cả hai cho một chỉnh sửa đơn giản. Tham khảo [patches](https://kubectl.docs.kubernetes.io/references/kustomize/kustomization/patches/).
+Kustomize supports both strategic merge patches and JSON patches; choose the format that expresses the change clearly rather than mixing both for a simple edit. See [patches](https://kubectl.docs.kubernetes.io/references/kustomize/kustomization/patches/).
 
-Prod chọn tag khác dev để minh họa hai đích có quyết định phát hành riêng. Trong vận hành, có thể chọn digest image đã kiểm chứng khi cần khóa nội dung.
+Prod selects a different tag than dev to illustrate two targets with independent release decisions. In operations, you can choose a verified image digest when you need to pin exact content.
 
-## 7. Dự đoán kết quả của từng điểm build
+## 7. Predict the Output of Each Build Target
 
-| Thuộc tính | Base | Overlay dev | Overlay prod |
+| Attribute | Base | Overlay dev | Overlay prod |
 | --- | --- | --- | --- |
-| Namespace được render | Chưa đặt | `orders-dev` | `orders-prod` |
+| Rendered namespace | Unset | `orders-dev` | `orders-prod` |
 | Deployment name | `orders-api` | `orders-api` | `orders-api` |
 | Replicas | `2` | `1` | `3` |
 | Image tag | `1.0.0` | `1.1.0-rc1` | `1.0.0` |
-| CPU request container api | `100m` | `100m` | `250m` |
-| Memory limit container api | `256Mi` | `256Mi` | `512Mi` |
-| Nhãn môi trường | Chưa đặt | `dev` | `prod` |
+| Container `api` CPU request | `100m` | `100m` | `250m` |
+| Container `api` memory limit | `256Mi` | `256Mi` | `512Mi` |
+| Environment label | Unset | `dev` | `prod` |
 | Service type | `ClusterIP` | `ClusterIP` | `ClusterIP` |
 
-Hai Deployment cùng tên `orders-api` không xung đột trong ví dụ vì nằm ở namespace khác nhau. Nếu hai overlay cùng xuất Deployment với cùng tên vào cùng cluster và namespace, tên thư mục dev/prod không tạo ra sự tách biệt.
+Two Deployments with the same name `orders-api` do not conflict in this example because they reside in different namespaces. If two overlays both output a Deployment with the same name into the same cluster and namespace, the `dev`/`prod` directory names do not provide isolation.
 
-Build base có thể hữu ích để kiểm tra cấu hình chung, nhưng kết quả đó chưa phải mục tiêu triển khai đã chọn trong bài. Dev và prod dùng kết quả build overlay tương ứng.
+Building the base can be useful to validate shared settings, but that output is not a chosen deployment target in this lesson. Dev and prod use the build results of their respective overlays.
 
-Base có khả năng được build không có nghĩa cần một Application riêng để triển khai base trước. Overlay đã đưa tài nguyên của base vào kết quả cuối.
+The fact that a base can be built does not mean you need a separate Application to deploy the base first. Each overlay already includes the base's resources in its final output.
 
-## 8. Build từng overlay trước khi nối với cluster
+## 8. Build Each Overlay Before Connecting to the Cluster
 
-Từ gốc repository:
+From the repository root:
 
 ~~~powershell
 kubectl kustomize ./apps/orders/base
@@ -282,30 +282,30 @@ kubectl kustomize ./apps/orders/overlays/dev
 kubectl kustomize ./apps/orders/overlays/prod
 ~~~
 
-Hoặc dùng binary Kustomize độc lập:
+Or using the standalone Kustomize binary:
 
 ~~~powershell
 kustomize build ./apps/orders/overlays/dev
 kustomize build ./apps/orders/overlays/prod
 ~~~
 
-Các lệnh build trên tạo manifests, không apply tài nguyên lên cluster. Kiểm tra:
+These build commands generate manifests without applying resources to the cluster. Check:
 
-- Đủ Deployment và Service.
-- Namespace, image và replicas đúng bảng dự đoán.
-- Container `api` vẫn giữ cổng cùng các trường không bị patch thay thế.
-- Service selector vẫn khớp nhãn Pod.
-- Không có tài nguyên prod lẫn trong kết quả dev hoặc ngược lại.
+- Both the Deployment and Service are present.
+- Namespace, image, and replicas match the prediction table.
+- The `api` container retains its port and unpatched fields.
+- The Service selector still matches Pod labels.
+- No prod resources leak into dev output, or vice versa.
 
-Khi so sánh hai kết quả, không coi thứ tự các đối tượng hoặc các khóa YAML là ý nghĩa triển khai duy nhất. Cần đối chiếu danh tính tài nguyên và trường cấu hình.
+When comparing two outputs, do not treat object ordering or YAML key ordering as the sole deployment meaning. Compare resource identities and configuration fields.
 
-Phiên bản Kustomize nhúng trong kubectl, binary độc lập và công cụ trên repo-server có thể khác nhau. Ghi lại công cụ dùng để kiểm tra và đối chiếu với cấu hình Argo CD nếu local build khác desired manifests.
+The Kustomize version embedded in `kubectl`, the standalone binary, and the tool on `repo-server` may differ. Record the tool used for validation and compare against the Argo CD configuration if local builds differ from desired manifests.
 
-Build thành công chưa xác nhận image tồn tại, namespace có sẵn hoặc AppProject cho phép sync. Những kiểm tra đó thuộc các lớp sau của quy trình.
+A successful build does not confirm that the image exists, the namespace is provisioned, or the AppProject permits syncing. Those checks belong to later layers of the workflow.
 
-## 9. Application phải trỏ đúng overlay
+## 9. Applications Must Point to the Right Overlay
 
-Application dev, lưu ở `applications/orders-dev.yaml`:
+Dev Application, stored in `applications/orders-dev.yaml`:
 
 ~~~yaml
 apiVersion: argoproj.io/v1alpha1
@@ -324,7 +324,7 @@ spec:
     namespace: orders-dev
 ~~~
 
-Application prod tương tự nhưng chọn đúng đích:
+The prod Application is similar, selecting its proper target:
 
 ~~~yaml
 apiVersion: argoproj.io/v1alpha1
@@ -343,81 +343,81 @@ spec:
     namespace: orders-prod
 ~~~
 
-Thay repository và destination theo môi trường thực hành. Hai Application chưa bật auto-sync trong các manifest này.
+Replace the repository and destination according to your practice environment. Neither Application has auto-sync enabled in these manifests.
 
-Khi có `kustomization.yaml` tại đường dẫn nguồn, Argo CD có thể dùng Kustomize để render. Muốn triển khai overlay, `spec.source.path` cần trỏ vào overlay đó; tham khảo [Argo CD Kustomize](https://argo-cd.readthedocs.io/en/stable/user-guide/kustomize/).
+When `kustomization.yaml` exists at the source path, Argo CD can use Kustomize to render it. To deploy an overlay, `spec.source.path` must point to that overlay; see [Argo CD Kustomize](https://argo-cd.readthedocs.io/en/stable/user-guide/kustomize/).
 
-Không trỏ Application dev vào `apps/orders/base` rồi kỳ vọng Argo CD tự chọn thư mục dev ở bên cạnh. Cũng không trỏ vào thư mục `overlays` chỉ vì nó chứa cả hai đích; điểm build phải có Kustomization mô tả kết quả bạn muốn.
+Do not point the dev Application to `apps/orders/base` and expect Argo CD to automatically select the sibling dev directory. Also do not point to the `overlays` directory just because it contains both targets; the build point must contain a Kustomization describing the output you want.
 
-Argo CD còn cho phép một số override Kustomize trực tiếp trong Application. Trong ví dụ, khác biệt môi trường được giữ trong overlay để dễ truy vết. Nếu hệ thống thật có override image, replicas hoặc patch tại Application, phải tính cả những đầu vào đó khi đối chiếu local build.
+Argo CD also allows certain Kustomize overrides directly inside the Application. In this example, environment differences are kept in overlays for traceability. If a real system has image, replicas, or patch overrides at the Application level, factor those inputs in when comparing against local builds.
 
-## 10. Giữ namespace và danh tính tài nguyên nhất quán
+## 10. Keep Namespaces and Resource Identities Consistent
 
-Trường `namespace` trong Kustomization biến đổi namespace của những tài nguyên phù hợp trong kết quả build. Nó không tự tạo một Namespace object chỉ vì bạn đặt tên ở đây. Xem [Kustomize namespace](https://kubectl.docs.kubernetes.io/references/kustomize/kustomization/namespace/).
+The `namespace` field in a Kustomization transforms the namespace of eligible resources in the build output. It does not automatically create a Namespace object just because you specified a name there. See [Kustomize namespace](https://kubectl.docs.kubernetes.io/references/kustomize/kustomization/namespace/).
 
-Trong ví dụ:
+In the example:
 
 ~~~text
 Overlay dev namespace: orders-dev
 Application destination.namespace: orders-dev
-Namespace đã được nền tảng tạo: orders-dev
+Namespace pre-created by platform: orders-dev
 ~~~
 
-Giữ ba thông tin nhất quán giúp tránh việc Application trỏ đích dev nhưng manifests đã mang namespace prod. Không dựa vào destination để “sửa lại” mọi namespace khai báo trong manifests.
+Keeping these three values consistent prevents an Application targeting dev while its manifests already carry the prod namespace. Do not rely on `destination` to "fix" every namespace declared in manifests.
 
-Có hai cách tổ chức namespace thường dùng:
+There are two common ways to organize namespaces:
 
-- Đội nền tảng quản lý namespace bằng một phạm vi riêng; overlay ứng dụng chỉ sử dụng namespace đó.
-- Overlay chứa cả Namespace resource và đội ứng dụng được giao quyền quản lý vòng đời namespace.
+- The platform team manages namespaces under a separate scope; application overlays simply use those namespaces.
+- The overlay includes the Namespace resource itself, and the application team is granted permission to manage the namespace lifecycle.
 
-Chọn rõ một cách. Nếu nhiều Application cùng khai báo một Namespace resource, cần giải quyết quyền quản lý dùng chung trước khi bật prune hay xóa ứng dụng.
+Choose one approach explicitly. If multiple Applications declare the same Namespace resource, resolve shared ownership before enabling prune or deleting an application.
 
-Các resource cluster-scoped như ClusterRole hoặc CRD không được tách biệt bằng namespace dev/prod. Đưa chúng vào base sẽ khiến mọi overlay cùng chứa chúng. Cần quyết định chúng thuộc một Application nền tảng riêng hay có cơ chế sở hữu rõ ràng.
+Cluster-scoped resources such as ClusterRoles or CRDs are not isolated by dev/prod namespaces. Putting them in a shared base causes every overlay to include them. Decide whether they belong in a separate platform Application or have an explicit ownership mechanism.
 
-`namePrefix` và `nameSuffix` có thể thay đổi tên tài nguyên, nhưng không thay thế việc chọn đúng namespace hoặc quyền. Đổi tên sau triển khai có thể tạo tài nguyên mới và khiến tên cũ trở thành đối tượng cần prune. Kiểm tra cả các trường tham chiếu trước khi thực hiện.
+`namePrefix` and `nameSuffix` can alter resource names, but they do not replace choosing the right namespace or permissions. Renaming after deployment can create new resources and mark old names for pruning. Check all referencing fields before doing so.
 
-## 11. Chọn nơi đặt thay đổi bằng phạm vi ảnh hưởng
+## 11. Place Changes Based on Blast Radius
 
-Hãy hỏi: “Thay đổi này đúng với những overlay nào, và các đích đó có nên nhận nó cùng lúc không?”
+Ask: "Which overlays does this change apply to, and should those targets receive it at the same time?"
 
-| Thay đổi | Vị trí thường phù hợp trong ví dụ |
+| Change | Typically Suitable Location in Example |
 | --- | --- |
-| Sửa tên cổng chung mà ứng dụng và Service cùng dùng | Base |
-| Đổi image dev để thử bản mới | Overlay dev |
-| Tăng replica prod | Overlay prod |
-| Bổ sung thiết lập bắt buộc cho mọi Pod orders | Base, sau khi kiểm tra tất cả overlay |
-| Thêm endpoint chỉ đúng với môi trường prod | Overlay prod hoặc cấu hình được overlay prod tham chiếu |
-| Tạo tài nguyên platform dùng chung nhiều ứng dụng | Phạm vi platform riêng, nếu vòng đời và quyền khác |
+| Rename a shared port used by both app and Service | Base |
+| Change dev image to test a new build | Overlay dev |
+| Increase prod replicas | Overlay prod |
+| Add a required setting for all orders Pods | Base, after checking all overlays |
+| Add an endpoint valid only for prod | Overlay prod or config referenced by overlay prod |
+| Create platform resources shared across many apps | Separate platform scope, if lifecycle and permissions differ |
 
-Đây là quy tắc thiết kế cho ví dụ, không phải lệnh bắt buộc của Kustomize. Nếu yêu cầu phát hành của tổ chức khác, cấu trúc cần phản ánh điều đó.
+These are design guidelines for the example, not mandatory Kustomize rules. If your organization's release requirements differ, the structure should reflect that.
 
-Cẩn thận với thay đổi base khi mọi Application cùng theo dõi branch `main`. Dù pull request chỉ sửa một file, tất cả overlay tham chiếu base đó có thể tạo desired manifests mới. Nếu prod bật auto-sync, base chung không tạo ra hàng rào chờ dev kiểm chứng.
+Be cautious with base changes when all Applications track the `main` branch. Even if a pull request edits only one file, every overlay referencing that base can generate new desired manifests. If prod has auto-sync enabled, a shared base does not act as a gate waiting for dev verification.
 
-Một số cách quản lý có chủ đích gồm pin revision cho môi trường, tách bước cập nhật reference hoặc tổ chức promotion theo cấu hình đã kiểm chứng. Cần chọn theo quy trình phát hành; chỉ chia thư mục dev/prod chưa tự tạo kiểm soát promotion.
+Intentional management approaches include pinning revisions per environment, separating reference update steps, or organizing promotion around verified configurations. Choose based on your release workflow; merely splitting `dev`/`prod` directories does not create promotion controls on its own.
 
-Trong một repository chứa cả dev và prod, sửa overlay dev không nhất thiết đổi prod. Nhưng muốn kết luận phạm vi, cần kiểm tra đồ thị tham chiếu và kết quả build, không chỉ nhìn tên file đã sửa.
+In a repository containing both dev and prod, editing the dev overlay does not necessarily change prod. However, to confirm blast radius, inspect the reference graph and build outputs rather than looking only at changed filenames.
 
-## 12. Giữ đồ thị cấu hình đơn giản và dễ đọc
+## 12. Keep the Configuration Graph Simple and Readable
 
-Tổ chức base/overlay là một đồ thị tham chiếu. Một số lựa chọn làm đồ thị khó theo dõi:
+Base/overlay organization forms a reference graph. Certain choices make that graph hard to follow:
 
-**Overlay prod kế thừa trực tiếp overlay dev.** Cách này có thể vô tình kéo image thử nghiệm, endpoint dev hoặc cấu hình debug vào prod. Nếu hai môi trường có phần chung, thường nên đặt phần chung vào base phù hợp rồi để chúng là hai đích ngang hàng.
+**Having the prod overlay inherit directly from the dev overlay.** This can accidentally pull test images, dev endpoints, or debug settings into prod. When two environments share common parts, it is usually better to place shared parts in a suitable base and keep them as sibling targets.
 
-**Đưa mọi ứng dụng vào một base lớn.** Mỗi overlay sau đó phải xóa nhiều resource không cần thiết. Dấu hiệu này cho thấy ranh giới base chưa theo mục đích chung.
+**Putting every application into one giant base.** Every overlay then has to delete many unneeded resources. This signals that base boundaries are not aligned with a shared purpose.
 
-**Một trường được sửa ở nhiều nơi.** Ví dụ replica được đặt trong manifest, nhiều patch, transformer và Application override. Dù có thể build được, việc tìm nơi có thẩm quyền trở nên khó khăn. Chọn một nơi chủ yếu để thể hiện khác biệt môi trường.
+**Modifying the same field in multiple places.** For example, setting replicas in the manifest, multiple patches, transformers, and Application overrides. Even if it builds, finding the authoritative source becomes difficult. Pick one primary place to express an environment difference.
 
-**Thêm tầng chỉ để giảm vài dòng YAML.** Kế thừa quá sâu khiến một thay đổi nhỏ đòi hỏi đọc nhiều thư mục. Chỉ tạo tầng khi nó mang ý nghĩa chung rõ ràng và có chủ sở hữu.
+**Adding layers just to save a few lines of YAML.** Deep inheritance forces reading through many directories for a small change. Only add a layer when it represents a clear shared concept with an owner.
 
-**Tham chiếu vòng hoặc đưa cùng tài nguyên vào nhiều đường.** Kết quả có thể lỗi build hoặc xuất hiện danh tính tài nguyên trùng. Không dùng việc đổi tên file để xử lý một xung đột về identity.
+**Circular references or importing the same resource via multiple paths.** This can cause build errors or duplicate resource identities. Do not rename files as a workaround for an identity conflict.
 
-Nếu một khả năng tùy chọn cần tái sử dụng, Kustomize component có thể đóng gói resource và patch để overlay lựa chọn. Nó không phải lý do tách mọi patch đơn lẻ thành component. Khả năng hỗ trợ phụ thuộc phiên bản; tham khảo [Argo CD Kustomize components](https://argo-cd.readthedocs.io/en/stable/user-guide/kustomize/#components).
+When an optional capability needs reuse, a Kustomize component can package resources and patches for overlays to opt into. That is not a reason to turn every single patch into a component. Support depends on versions; see [Argo CD Kustomize components](https://argo-cd.readthedocs.io/en/stable/user-guide/kustomize/#components).
 
-## 13. Phân biệt tái sử dụng file và quản lý tài nguyên
+## 13. Distinguish File Reuse from Resource Ownership
 
-Hai overlay cùng đọc một file base là tái sử dụng cấu hình. Hai Application cùng ghi một Deployment là xung đột quyền quản lý.
+Two overlays reading the same base file is configuration reuse. Two Applications writing the same Deployment is a management ownership conflict.
 
-Ví dụ gây xung đột:
+Conflicting example:
 
 ~~~text
 Application A:
@@ -429,49 +429,49 @@ Application B:
   destination namespace: orders-dev
 ~~~
 
-Cả hai có thể tạo Deployment `orders-api` và Service `orders-api` trong cùng đích. Application A mong replicas `2`, Application B mong replicas `1`. Chúng không phải quan hệ “base được cài trước, overlay được cài sau”.
+Both can create Deployment `orders-api` and Service `orders-api` in the same destination. Application A expects `2` replicas, while Application B expects `1`. They do not have a "base installed first, overlay installed after" relationship.
 
-Trong cách tổ chức của bài, chỉ triển khai kết quả overlay bằng Application tương ứng. Base được sử dụng trong quá trình build.
+In this lesson's structure, only overlay outputs are deployed via their respective Applications. The base is used during the build step.
 
-Argo CD có tùy chọn `FailOnSharedResource=true` giúp phát hiện tài nguyên đã được Application khác quản lý, nhưng cần hiểu phạm vi và không xem đây là cách thay thế thiết kế ownership. Xem [Sync Options — shared resource](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#fail-the-sync-if-a-shared-resource-is-found).
+Argo CD provides `FailOnSharedResource=true` to detect resources already managed by another Application, though you should understand its scope and not treat it as a substitute for ownership design. See [Sync Options — shared resource](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#fail-the-sync-if-a-shared-resource-is-found).
 
-Kubernetes controller tạo resource con là quan hệ khác. Deployment sinh ReplicaSet và Pod không có nghĩa phải đưa cả ReplicaSet, Pod vào base để Argo CD quản lý trực tiếp.
+A Kubernetes controller creating child resources is a different relationship. A Deployment creating a ReplicaSet and Pods does not mean ReplicaSets and Pods should be placed into the base for direct Argo CD management.
 
-Đối với tài nguyên dùng chung, ghi rõ Application nào quản lý vòng đời và Application nào chỉ tham chiếu. Sự phân công này đặc biệt quan trọng trước khi xóa resource khỏi base hoặc bật prune.
+For shared resources, document which Application manages their lifecycle and which Applications only reference them. This division is especially critical before removing resources from a base or enabling prune.
 
-## 14. Dùng remote base và bí mật có chủ đích
+## 14. Use Remote Bases and Secrets Deliberately
 
-Base có thể nằm trong cùng repository hoặc ở nguồn từ xa. Local base giúp mọi cấu hình trong ví dụ thay đổi cùng một Git revision và không phát sinh thêm nguồn tải trong bước build.
+A base can live in the same repository or at a remote source. A local base keeps all configuration in the example changing with a single Git revision and introduces no extra fetch sources during the build step.
 
-Với remote base, cần giữ thêm thông tin:
+With a remote base, track additional details:
 
-- Nguồn và revision cụ thể của base.
-- Ai được quyền thay đổi base đó.
-- Cách repo-server truy cập, xác thực và kiểm tra trust.
-- Những overlay chịu ảnh hưởng khi thay reference.
+- The exact source and revision of the base.
+- Who has permission to modify that base.
+- How `repo-server` accesses, authenticates, and verifies trust.
+- Which overlays are impacted when the reference changes.
 
-Một base theo branch thay đổi được là đầu vào có thể thay đổi độc lập với commit overlay. Khi cần tái tạo cấu hình, khóa reference phù hợp và kiểm tra chính sách lưu giữ nguồn.
+A base tracking a mutable branch is an input that can change independently of overlay commits. When reproducibility is needed, pin the appropriate reference and check source retention policies.
 
-Private remote base không tự được truy cập chỉ vì Argo CD đã lưu credential cho một repository khác. Tích hợp có các giới hạn về credential kế thừa; cần đối chiếu với [Private Remote Bases](https://argo-cd.readthedocs.io/en/stable/user-guide/kustomize/#private-remote-bases).
+A private remote base is not automatically accessible just because Argo CD has credentials saved for another repository. The integration has credential inheritance constraints; consult [Private Remote Bases](https://argo-cd.readthedocs.io/en/stable/user-guide/kustomize/#private-remote-bases).
 
-Đối với cấu hình nhạy cảm, overlay có thể ghi tham chiếu đến Secret do cơ chế khác quản lý. Không sao chép mật khẩu thật vào base chung chỉ vì nhiều môi trường cần cùng tên biến. Secret riêng môi trường và cơ chế bootstrap cần có phạm vi quyền phù hợp.
+For sensitive configuration, overlays can reference Secrets managed by another mechanism. Do not copy real passwords into a shared base simply because environments need the same variable names. Environment-specific Secrets and bootstrap mechanisms must have appropriate permission scopes.
 
-Kustomize tổ chức và biến đổi manifests; nó không tự biến dữ liệu Secret dạng rõ trong Git thành một quy trình bảo vệ bí mật hoàn chỉnh.
+Kustomize organizes and transforms manifests; it does not turn plaintext Secret data in Git into a complete secret-protection workflow.
 
-## 15. Kiểm tra thay đổi theo từng đích triển khai
+## 15. Validate Changes per Deployment Target
 
-Một thay đổi base cần kiểm tra mọi overlay phụ thuộc. Một thay đổi overlay prod cần kiểm tra ít nhất prod và những lớp có liên quan.
+A base change requires validating every dependent overlay. A prod overlay change requires validating at least prod and related layers.
 
-Quy trình đề xuất cho pull request:
+Recommended pull request workflow:
 
-1. Xác định những overlay phụ thuộc các file bị sửa.
-2. Build các điểm đích đó bằng phiên bản công cụ phù hợp.
-3. Xem thay đổi danh tính tài nguyên: group, kind, namespace, name.
-4. Xem thay đổi chức năng: image, replicas, selector, resources, cấu hình.
-5. Kiểm tra resource bị bỏ khỏi đầu ra và tác động prune.
-6. Đối chiếu Application path, revision cùng destination.
+1. Identify which overlays depend on the modified files.
+2. Build those targets using the appropriate tool version.
+3. Review resource identity changes: group, kind, namespace, name.
+4. Review functional changes: image, replicas, selector, resources, configuration.
+5. Check resources removed from output and prune impact.
+6. Verify Application path, revision, and destination.
 
-Có thể kiểm tra lần lượt các điểm build trong ví dụ:
+You can validate the example build targets sequentially:
 
 ~~~powershell
 $buildTargets = @(
@@ -487,9 +487,9 @@ foreach ($buildTarget in $buildTargets) {
 }
 ~~~
 
-Đây là mẫu kiểm tra build, chưa thay thế validation API hay thử hoạt động ứng dụng. Không cần tạo một bản YAML render rồi chỉnh tay làm nguồn thứ hai: thay đổi nên nằm trong base, overlay hoặc đầu vào quản lý có chủ đích.
+This is a build check pattern, not a replacement for API validation or application testing. Do not generate a rendered YAML file and hand-edit it as a second source: changes belong in the base, overlays, or intentionally managed inputs.
 
-Sau khi Application được cấu hình, kiểm tra bằng Argo CD:
+Once Applications are configured, verify with Argo CD:
 
 ~~~powershell
 argocd app get orders-dev
@@ -500,35 +500,35 @@ argocd app manifests orders-prod
 argocd app diff orders-prod
 ~~~
 
-Các lệnh trên giúp nối kết quả local với desired manifests mà Argo CD thực sự tạo. Nếu lệch nhau, điều tra revision, path, phiên bản Kustomize và Application override trước khi sửa live resources.
+These commands link local outputs to the desired manifests Argo CD actually produces. If they diverge, investigate revision, path, Kustomize version, and Application overrides before editing live resources.
 
-## 16. Bài thực hành và câu hỏi tự kiểm tra
+## 16. Lab Exercise and Self-Check Questions
 
-Với repository mẫu, hoàn thành lần lượt:
+Using the sample repository, complete in order:
 
-1. Tạo base và build thành công.
-2. Tạo overlay dev, xác nhận namespace, tag image và một replica.
-3. Tạo overlay prod, xác nhận ba replica và resource patch.
-4. Tạo Application trỏ đúng overlay trong môi trường thử nghiệm.
-5. Chỉ xem manifests và diff trước; chưa bật auto-sync.
-6. Đổi image dev và chứng minh prod không đổi trong cấu trúc hiện tại.
-7. Sửa một trường chung ở base, build cả hai overlay và giải thích phạm vi ảnh hưởng.
-8. Thực hiện sync khi đã xác nhận image thật, namespace và quyền triển khai.
+1. Create the base and build it successfully.
+2. Create the `dev` overlay, verifying namespace, image tag, and one replica.
+3. Create the `prod` overlay, verifying three replicas and the resource patch.
+4. Create Applications pointing to the right overlays in a test environment.
+5. Inspect manifests and diffs first; leave auto-sync disabled.
+6. Change the dev image and demonstrate that prod remains unchanged in the current structure.
+7. Modify a shared field in the base, build both overlays, and explain the impact scope.
+8. Perform a sync once real images, namespaces, and deployment permissions are confirmed.
 
-Thử nghiệm lỗi có kiểm soát: đổi Application dev sang path base, xem desired manifests khác dự đoán như thế nào, rồi khôi phục cấu hình qua nguồn quản lý. Không sync biến thể sai lên môi trường dùng chung.
+Controlled failure test: switch the dev Application path to the base, observe how desired manifests differ from expectations, then restore configuration via managed source. Do not sync an incorrect variant to a shared environment.
 
-Bạn cần trả lời được:
+You should be able to answer:
 
-- Base có biết danh sách overlay dùng nó không?
-- Tại sao `../../base` phải đặt trong `resources`?
-- Vì sao không cần cài base trước overlay?
-- Thay đổi base nào làm dev và prod cùng đổi?
-- Hai tài nguyên cùng tên được tách biệt bằng yếu tố nào?
-- Namespace trong Kustomization có tự tạo Namespace resource không?
-- Vì sao thư mục overlay không phải ranh giới quyền Kubernetes?
-- Ở đâu ghi lại quyết định promotion vào prod?
+- Does a base know the list of overlays using it?
+- Why must `../../base` be placed under `resources`?
+- Why is there no need to deploy the base before an overlay?
+- Which base changes affect both dev and prod?
+- What separates two resources that share the same name?
+- Does `namespace` inside a Kustomization automatically create a Namespace resource?
+- Why is an overlay directory not a Kubernetes permission boundary?
+- Where are promotion decisions into prod recorded?
 
-Mẫu mô tả một đích triển khai:
+Template to describe a deployment target:
 
 ~~~text
 Application:
@@ -545,4 +545,4 @@ Expected resource identities:
 Validation result:
 ~~~
 
-Bài thực hành đạt yêu cầu khi từ một Application bạn lần ra được các đầu vào build, dự đoán đúng khác biệt dev/prod và chỉ ra được toàn bộ đích chịu ảnh hưởng của một thay đổi base.
+The lab is complete when, starting from an Application, you can trace its build inputs, accurately predict dev/prod differences, and identify every target affected by a base change.

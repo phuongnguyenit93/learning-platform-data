@@ -1,87 +1,87 @@
-# Đọc lại dữ liệu bằng refresh và ảnh hưởng đến thay đổi chưa đồng bộ trong JPA
+# Reloading Data with refresh and Its Effect on Unsynchronized Changes in JPA
 
-Trong **Jakarta Persistence (JPA)**, một entity đã được tải vào `Persistence Context` không chỉ là một Java object bình thường. Nó thường là **managed entity**: JPA provider theo dõi trạng thái của object đó và có thể tự đồng bộ những thay đổi với cơ sở dữ liệu khi flush hoặc commit transaction.
+In **Jakarta Persistence (JPA)**, an entity loaded into a `Persistence Context` is not just an ordinary Java object. It is usually a **managed entity**: the JPA provider tracks that object's state and can automatically synchronize changes with the database on transaction flush or commit.
 
-Điều này mang lại một hành vi hữu ích nhưng cũng dễ gây nhầm lẫn: khi application gọi `entityManager.find()` lần thứ hai với cùng entity và cùng persistence context, provider có thể trả ngay object đang được quản lý mà **không đọc lại những cột mới nhất từ database**. Nếu thật sự muốn yêu cầu database cung cấp lại trạng thái cho entity managed, JPA cung cấp phương thức **`EntityManager.refresh(entity)`**.
+This yields useful yet easily misunderstood behavior: when the application calls `entityManager.find()` a second time for the same entity in the same persistence context, the provider can immediately return the currently managed object without **re-reading the latest columns from the database**. If you genuinely want to ask the database to supply the managed entity's state again, JPA provides the **`EntityManager.refresh(entity)`** method.
 
-Điểm đặc biệt quan trọng là: **`refresh()` có thể ghi đè những thay đổi trong bộ nhớ chưa được đồng bộ bằng `flush()`**. Nếu code vừa sửa một field rồi gọi `refresh()` mà chưa flush, giá trị sửa có thể biến mất vì provider lấy lại trạng thái từ database. Ngược lại, nếu đã flush thay đổi vào database trong cùng transaction, refresh thường đọc lại chính dữ liệu vừa ghi đó; **flush không đồng nghĩa commit**, nên transaction vẫn có thể rollback.
+Crucially: **`refresh()` can overwrite in-memory changes not yet synchronized via `flush()`**. If code modifies a field and then calls `refresh()` without flushing, the modified value can vanish because the provider reloads state from the database. Conversely, if changes were flushed to the database within the same transaction, refresh usually reads back that very data; **flush does not mean commit**, so the transaction can still roll back.
 
-Bài học này làm rõ:
+This lesson clarifies:
 
-- **Persistence Context** và cơ chế theo dõi entity managed.
-- Cách `refresh()` khác `find()`, `flush()`, `clear()`, `detach()`, `merge()` và rollback.
-- Vì sao refresh có thể làm mất sửa đổi chưa flush, bao gồm cả trạng thái collection và quan hệ liên quan.
-- Vai trò của **transaction isolation**, dữ liệu do transaction khác cập nhật, `@Version` và cascade `REFRESH`.
-- Cách sử dụng refresh có chủ đích để đồng bộ lại dữ liệu sau thao tác SQL ngoài JPA, hoặc khi database tự sinh/chỉnh giá trị.
+- **Persistence Context** and managed entity tracking mechanics.
+- How `refresh()` differs from `find()`, `flush()`, `clear()`, `detach()`, `merge()`, and rollback.
+- Why refresh can discard unflushed modifications, including collection state and related associations.
+- The role of **transaction isolation**, data updated by another transaction, `@Version`, and `REFRESH` cascade.
+- How to use refresh deliberately to resynchronize data after SQL operations outside JPA, or when the database generates/modifies values.
 
-Các ví dụ dùng `jakarta.persistence.*` (Jakarta Persistence). Với một ứng dụng JPA cũ dùng namespace `javax.persistence.*`, tên import và một số chi tiết tích hợp có thể khác, nhưng ý nghĩa cơ bản của persistence context và refresh tương tự.
+Examples use `jakarta.persistence.*` (Jakarta Persistence). In older JPA applications using the `javax.persistence.*` namespace, import names and some integration details may differ, yet the core meaning of persistence context and refresh is the same.
 
-## 1. Persistence Context giữ trạng thái nào?
+## 1. What State Does the Persistence Context Hold?
 
-**Persistence Context** là môi trường quản lý một tập entity instance. Một `EntityManager` hoạt động gắn với persistence context; trong một persistence context, cùng một danh tính entity được biểu diễn bởi cùng một managed instance theo mô hình identity map.
+A **Persistence Context** is an environment managing a set of entity instances. An `EntityManager` operates attached to a persistence context; within a persistence context, the same entity identity is represented by the same managed instance under the identity map model.
 
-Giả sử có bảng `inventory_items`:
+Suppose there is an `inventory_items` table:
 
 | id | sku | quantity | unit_price | version |
 | ---: | --- | ---: | ---: | ---: |
 | 10 | KEYBOARD-01 | 10 | 450000.00 | 0 |
 
-Tại thời điểm đầu, database lưu `quantity = 10`.
+Initially, the database stores `quantity = 10`.
 
-Ứng dụng tải entity:
+The application loads the entity:
 
 ```java
 InventoryItem item =
     entityManager.find(InventoryItem.class, 10L);
 ```
 
-Bây giờ trong persistence context có một instance `item` với `quantity = 10`.
+Now the persistence context contains an instance `item` with `quantity = 10`.
 
-Sau đó sửa:
+Then we modify it:
 
 ```java
 item.changeQuantity(15);
 ```
 
-Ta có thể hình dung **hai trạng thái tạm thời khác nhau**:
+You can picture **two temporary diverging states**:
 
 ```text
                   Persistence Context
                  +--------------------+
                  | InventoryItem#10   |
-                 | quantity = 15      |  <-- đã thay đổi trong Java
+                 | quantity = 15      |  <-- changed in Java
                  | version = 0        |
                  +--------------------+
                            |
-                           | chưa flush
+                           | not yet flushed
                            v
                      Database row
                  +--------------------+
                  | inventory_items    |
                  | id = 10            |
-                 | quantity = 10      |  <-- dữ liệu cũ
+                 | quantity = 10      |  <-- old data
                  | version = 0        |
                  +--------------------+
 ```
 
-Giá trị 15 có thể đang là **thay đổi chưa đồng bộ** (*unflushed change*). JPA sẽ phát hiện thay đổi bằng dirty checking và tạo SQL thích hợp khi flush/commit, miễn là transaction hợp lệ và không có thao tác nào khác ghi đè trạng thái.
+The value 15 may currently be an **unflushed change**. JPA will detect the change via dirty checking and generate appropriate SQL on flush/commit, provided the transaction is valid and no other operation overwrites the state.
 
-### 1.1. Managed entity là gì?
+### 1.1. What Is a Managed Entity?
 
-Một entity thường có các trạng thái vòng đời:
+An entity typically has these lifecycle states:
 
-| Trạng thái | Ý nghĩa | Khi gọi `refresh()` |
+| State | Meaning | When Calling `refresh()` |
 | --- | --- | --- |
-| **New/transient** | Object vừa tạo bằng `new`, chưa managed. | Không phải đối tượng hợp lệ để refresh theo hợp đồng thông thường. |
-| **Managed** | Entity đang nằm trong persistence context và được theo dõi. | Có thể refresh để lấy lại trạng thái từ database. |
-| **Detached** | Entity từng được quản lý nhưng đã tách khỏi context, ví dụ sau `close()` hoặc `detach()`. | Không thể refresh trực tiếp như một managed entity thông thường. |
-| **Removed** | Entity managed đã được yêu cầu xóa. | Không phải trạng thái thích hợp để refresh lại như một entity đang tồn tại. |
+| **New/transient** | Object just created with `new`, not yet managed. | Not a valid target for refresh under the normal contract. |
+| **Managed** | Entity currently inside the persistence context and tracked. | Can be refreshed to reload state from the database. |
+| **Detached** | Entity previously managed yet separated from the context, e.g., after `close()` or `detach()`. | Cannot be refreshed directly like a normal managed entity. |
+| **Removed** | Managed entity requested for deletion. | Not an appropriate state to refresh as an existing entity. |
 
-Cách dùng chuẩn của `refresh()` là **trên entity đang managed**, có hàng cơ sở dữ liệu tương ứng. Nếu gọi với new/detached/removed, provider có thể ném `IllegalArgumentException` hoặc một ngoại lệ theo hợp đồng JPA/phương thức. Nếu hàng tương ứng không còn tồn tại, thao tác làm mới cũng có thể thất bại.
+The standard use of `refresh()` is **on an entity currently managed** with a corresponding database row. If called on new/detached/removed, the provider may throw `IllegalArgumentException` or an exception per the JPA/method contract. If the corresponding row no longer exists, refreshing can also fail.
 
-### 1.2. Tại sao find() không mặc nhiên đọc lại?
+### 1.2. Why Does find() Not Re-Read by Default?
 
-JPA duy trì identity map trong persistence context:
+JPA maintains an identity map in the persistence context:
 
 ```java
 InventoryItem first =
@@ -90,24 +90,24 @@ InventoryItem first =
 InventoryItem second =
     entityManager.find(InventoryItem.class, 10L);
 
-System.out.println(first == second); // true trong cùng context
+System.out.println(first == second); // true in the same context
 ```
 
-Nếu entity đã được quản lý, JPA có thể dùng instance hiện có. Điều đó giữ tính nhất quán tham chiếu Java và giảm truy vấn không cần thiết.
+If the entity is already managed, JPA can reuse the existing instance. That preserves Java reference consistency and avoids unnecessary queries.
 
-Nhưng cũng đồng nghĩa:
+Yet it also means:
 
-- Lần `find()` thứ hai **không phải lời hứa** rằng database được truy vấn lại.
-- Nếu một transaction khác đã sửa hàng trong database, managed entity của ta **không tự cập nhật tức thời**.
-- Nếu chính ta đã thay đổi managed entity nhưng chưa flush, `find()` tiếp theo thường vẫn thấy giá trị đang có trong bộ nhớ, không phải giá trị cũ của database.
+- A second `find()` **is not a promise** that the database is re-queried.
+- If another transaction changed the row in the database, our managed entity **does not auto-update instantaneously**.
+- If we ourselves modified the managed entity without flushing, a subsequent `find()` usually still sees the in-memory value, not the old database value.
 
-Vì vậy, “gọi find lại cho mới” và “refresh managed entity” là **hai hành động khác nhau**.
+Therefore, "calling find again for fresh data" and "refreshing a managed entity" are **two different actions**.
 
-## 2. Entity và schema dùng trong bài
+## 2. Entity and Schema Used in This Lesson
 
-Chúng ta dùng ví dụ kho hàng: một sản phẩm có số lượng tồn, đơn giá và một trường version phục vụ optimistic locking.
+We use a warehouse example: an item with stock quantity, unit price, and a version field for optimistic locking.
 
-### 2.1. Entity InventoryItem
+### 2.1. InventoryItem Entity
 
 ```java
 package com.example.inventory;
@@ -148,7 +148,7 @@ public class InventoryItem {
     private Long version;
 
     protected InventoryItem() {
-        // Constructor cho JPA.
+        // Constructor for JPA.
     }
 
     public InventoryItem(
@@ -200,9 +200,9 @@ public class InventoryItem {
 }
 ```
 
-`@Version` giúp provider phát hiện xung đột optimistic locking theo quy tắc JPA. Nó **không phải điều kiện bắt buộc để dùng refresh**, nhưng giúp phân tích những tình huống dữ liệu đã thay đổi ở một transaction khác.
+`@Version` helps the provider detect optimistic locking conflicts under JPA rules. It is **not a prerequisite for using refresh**, yet helps analyze cases where data changed in another transaction.
 
-### 2.2. Bảng PostgreSQL minh họa
+### 2.2. Illustrative PostgreSQL Table
 
 ```sql
 CREATE TABLE inventory_items (
@@ -214,7 +214,7 @@ CREATE TABLE inventory_items (
 );
 ```
 
-Ta giả sử có hàng:
+Assume we have the row:
 
 ```text
 id         = 10
@@ -224,22 +224,22 @@ unit_price = 450000.00
 version    = 0
 ```
 
-Schema và hàng trên dùng để **minh họa logic**. SQL provider phát ra thực tế có thể khác về thứ tự cột, bind parameter, câu lệnh lấy ID hoặc câu lệnh kiểm soát version.
+The schema and row above serve to **illustrate logic**. Actual SQL emitted by the provider may differ in column ordering, bind parameters, ID retrieval statements, or version control statements.
 
-## 3. EntityManager.refresh() thực hiện điều gì?
+## 3. What Does EntityManager.refresh() Do?
 
-Cách gọi cơ bản:
+Basic call:
 
 ```java
 entityManager.refresh(item);
 ```
 
-Ý nghĩa là yêu cầu provider **đọc lại trạng thái persistent của `item` từ database** và áp dụng trạng thái được đọc vào managed instance hiện có.
+This asks the provider to **re-read the persistent state of `item` from the database** and apply the read state to the existing managed instance.
 
-Về mô hình:
+Model:
 
 ```text
-Trước refresh:
+Before refresh:
 
 Managed InventoryItem#10     Database inventory_items#10
     quantity = 15                 quantity = 10
@@ -250,7 +250,7 @@ Managed InventoryItem#10     Database inventory_items#10
                         |
                         v
 
-Sau refresh:
+After refresh:
 
 Managed InventoryItem#10     Database inventory_items#10
     quantity = 10  <----------    quantity = 10
@@ -258,11 +258,11 @@ Managed InventoryItem#10     Database inventory_items#10
     version = 0                   version = 0
 ```
 
-Nếu số lượng 15 chỉ mới tồn tại trong bộ nhớ, nó **bị thay thế bằng 10**. JPA không nhất thiết phát câu `UPDATE quantity=15` trước khi refresh; điểm cốt lõi là thao tác refresh **không có mục đích bảo toàn dirty state chưa flush**.
+If quantity 15 existed only in memory, it **gets replaced by 10**. JPA does not necessarily issue an `UPDATE quantity=15` before refreshing; the key point is that refresh **does not aim to preserve unflushed dirty state**.
 
-### 3.1. refresh() làm mới cùng một object
+### 3.1. refresh() Updates the Same Object
 
-`refresh()` khác `merge()` ở chỗ nó **không trả về một entity instance**:
+`refresh()` differs from `merge()` in that it **does not return an entity instance**:
 
 ```java
 InventoryItem item =
@@ -270,23 +270,23 @@ InventoryItem item =
 
 entityManager.refresh(item);
 
-// Vẫn sử dụng chính tham chiếu "item".
+// Still uses the exact same "item" reference.
 System.out.println(item.getQuantity());
 ```
 
-Phương thức `refresh()` trả về `void`. Managed instance hiện có được cập nhật theo database; không cần gán lại `item = ...`.
+`refresh()` returns `void`. The existing managed instance is updated from the database; there is no need to reassign `item = ...`.
 
-Điều này cũng có nghĩa nếu các phần code khác trong cùng persistence context giữ tham chiếu đến managed instance ấy, chúng có thể quan sát **giá trị mới sau refresh** khi truy cập field/getter.
+This also means if other parts of code in the same persistence context hold references to that managed instance, they will observe **the new values after refresh** when accessing fields/getters.
 
-### 3.2. refresh() không phải SELECT thuần túy
+### 3.2. refresh() Is Not a Pure SELECT
 
-Một câu SQL `SELECT` trả về dữ liệu để ứng dụng đọc. Còn `refresh(item)` **thay đổi trạng thái của chính managed object**. Nếu trước đó code đã sửa `item`, phương thức có thể xóa công sức sửa đổi của code.
+A SQL `SELECT` returns data for the application to read. `refresh(item)` **mutates the state of the managed object itself**. If code modified `item` beforehand, this method can wipe out those modifications.
 
-Vì vậy, dù refresh liên quan đến việc **đọc** database, tác động tới state Java có thể đáng kể không kém một thao tác ghi.
+Therefore, even though refresh involves **reading** the database, its impact on Java state can be as significant as a write operation.
 
-### 3.3. Cú pháp các overload của refresh
+### 3.3. Syntax of refresh Overloads
 
-JPA có những overload cho phép chỉ định lock mode hoặc hint:
+JPA has overloads allowing you to specify lock modes or hints:
 
 ```java
 entityManager.refresh(item);
@@ -312,13 +312,13 @@ entityManager.refresh(
 );
 ```
 
-Hai bản có lock mode cần một transaction phù hợp và database/provider hỗ trợ cơ chế khóa được yêu cầu. Hint không được mọi provider xử lý giống nhau; timeout cũng có thể không thực thi chính xác trên mọi DBMS/driver.
+The two overloads taking a lock mode require an appropriate transaction and database/provider support for the requested lock mechanism. Hints are not handled identically across all providers; timeouts may also not be strictly enforced across every DBMS/driver.
 
-**Mặc định nên hiểu `refresh(item)` trước**. Chỉ thêm locking khi nghiệp vụ thực sự cần kiểm soát tranh chấp và đã hiểu mức isolation/lock của database.
+**By default, understand `refresh(item)` first.** Add locking only when business logic genuinely requires contention control and you understand the database's isolation/lock behavior.
 
-## 4. Trường hợp cốt lõi: refresh ghi đè thay đổi chưa flush
+## 4. Core Scenario: refresh Overwrites Unflushed Changes
 
-Xét đoạn mã trong một transaction:
+Examine this code inside a transaction:
 
 ```java
 InventoryItem item =
@@ -334,29 +334,29 @@ entityManager.refresh(item);
 System.out.println(item.getQuantity()); // 10
 ```
 
-Ta giả định:
+We assume:
 
-- Database ban đầu có `quantity = 10`.
-- Không có transaction khác thay đổi dữ liệu.
-- Ứng dụng **chưa gọi flush** và chưa có cơ chế nào đồng bộ thay đổi `quantity = 15` trước refresh.
+- The database initially has `quantity = 10`.
+- No other transaction modified the data.
+- The application **has not called flush** and nothing synchronized the `quantity = 15` change before refresh.
 
-Khi đó, refresh đọc lại giá trị 10 từ database và ghi đè giá trị 15 đang nằm trong managed entity.
+Then refresh re-reads value 10 from the database and overwrites value 15 residing in the managed entity.
 
-### 4.1. Bảng thời gian
+### 4.1. Timeline Table
 
-| Bước | Trạng thái Java của item | Trạng thái database |
+| Step | Java State of item | Database State |
 | --- | --- | --- |
 | `find(item, 10)` | `quantity = 10` | `quantity = 10` |
 | `changeQuantity(15)` | `quantity = 15` | `quantity = 10` |
-| Chưa gọi `flush()` | `quantity = 15`, đang dirty | `quantity = 10` |
+| Before calling `flush()` | `quantity = 15`, dirty | `quantity = 10` |
 | `refresh(item)` | `quantity = 10` | `quantity = 10` |
-| `commit()` sau refresh, không sửa thêm | Không còn thay đổi 15 để ghi | Thường tiếp tục là 10 |
+| `commit()` after refresh, no further edits | No remaining change 15 to write | Usually stays 10 |
 
-Đây là một tình huống **mất thay đổi chưa lưu** (*discarding unflushed changes*), không phải lỗi JPA. Đó chính là ý nghĩa của việc yêu cầu đọc lại database và thay state hiện tại.
+This is a case of **discarding unflushed changes**, not a JPA bug. That is precisely what asking to re-read the database and replace current state means.
 
-### 4.2. Không chỉ một field
+### 4.2. Not Just a Single Field
 
-Giả sử code sửa cả số lượng và đơn giá:
+Suppose code edits both quantity and unit price:
 
 ```java
 item.changeQuantity(15);
@@ -365,32 +365,32 @@ item.changePrice(new java.math.BigDecimal("420000.00"));
 entityManager.refresh(item);
 ```
 
-Nếu chưa có flush, refresh không chỉ lấy lại `quantity` mà còn có thể đưa `unitPrice` về giá trị đã lưu trong database. Không nên kỳ vọng refresh chỉ tác động đến field mà một màn hình đang quan tâm.
+If unflushed, refresh does not only revert `quantity`, it can also revert `unitPrice` to the saved database value. Do not expect refresh to affect only the field a particular screen cares about.
 
-**`refresh()` không có tham số chọn một field riêng lẻ**. Nó làm mới **trạng thái persistent của entity** theo mapping và quy tắc provider. Nếu chỉ muốn đọc một giá trị hiện tại mà không ghi đè entity managed, cân nhắc một truy vấn scalar/projection phù hợp hoặc một persistence context độc lập.
+**`refresh()` has no parameter to pick an individual field.** It refreshes **the entity's persistent state** per mapping and provider rules. If you only want to read a current value without overwriting a managed entity, consider an appropriate scalar/projection query or an independent persistence context.
 
-### 4.3. Vì sao có thể gây lỗi nghiệp vụ?
+### 4.3. Why Can This Cause Business Bugs?
 
-Giả sử service kiểm tra tồn kho:
+Suppose a service checks stock:
 
 ```java
 item.changeQuantity(item.getQuantity() - 1);
 
-// Một phương thức tiện ích được gọi ở đây:
+// A helper method is called here:
 entityManager.refresh(item);
 
-// Kết quả: thay đổi trừ một có thể biến mất.
+// Result: the decrement-by-one change may vanish.
 ```
 
-Nếu service nghĩ refresh chỉ “xác nhận dữ liệu vừa cập nhật”, nó có thể trả về kết quả thành công nhưng database vẫn không giảm số lượng. Với ứng dụng kế toán, tồn kho, đặt hàng hoặc kiểm soát quota, lỗi này có thể tạo ra sai lệch lớn.
+If the service thinks refresh merely "verifies the just-updated data", it may return success while the database never reduced the quantity. For accounting, inventory, ordering, or quota control applications, this bug can create major discrepancies.
 
-Không nên gọi refresh như bước “an toàn mặc định” sau mỗi thay đổi trên managed entity. Chỉ gọi khi **thực sự muốn bỏ hoặc đồng bộ lại trạng thái in-memory bằng dữ liệu database**.
+Do not call refresh as a "default safety check" after every edit on a managed entity. Call it only when you **genuinely want to discard or replace in-memory state with database data**.
 
-## 5. flush() trước refresh() thay đổi điều gì?
+## 5. How Does flush() Before refresh() Change Things?
 
-`flush()` yêu cầu provider đồng bộ những thay đổi đang chờ của persistence context xuống database **trong transaction hiện tại**.
+`flush()` asks the provider to synchronize pending persistence context changes down to the database **within the current transaction**.
 
-Ví dụ:
+For example:
 
 ```java
 InventoryItem item =
@@ -402,12 +402,12 @@ entityManager.flush();
 
 entityManager.refresh(item);
 
-System.out.println(item.getQuantity()); // Thường là 15
+System.out.println(item.getQuantity()); // Usually 15
 ```
 
-Vì `flush()` đã phát SQL `UPDATE` làm database trong transaction hiện tại lưu `quantity = 15`, refresh thường đọc lại chính giá trị đó.
+Because `flush()` emitted a SQL `UPDATE` making the database inside the current transaction hold `quantity = 15`, refresh normally reads back that exact value.
 
-### 5.1. Minh họa luồng SQL
+### 5.1. Illustrating the SQL Flow
 
 ```text
 Java: quantity = 10
@@ -420,19 +420,19 @@ DB:   quantity = 10
        | flush()
        v
 Java: quantity = 15
-DB trong transaction hiện tại: quantity = 15
+DB in current transaction: quantity = 15
        |
        | refresh()
        v
 Java: quantity = 15
-DB trong transaction hiện tại: quantity = 15
+DB in current transaction: quantity = 15
        |
        | commit()
        v
-Thay đổi được cam kết nếu transaction thành công
+Change is committed if transaction succeeds
 ```
 
-SQL minh họa cho entity có `@Version`:
+Illustrative SQL for an entity with `@Version`:
 
 ```sql
 UPDATE inventory_items
@@ -440,7 +440,7 @@ SET quantity = ?, version = ?
 WHERE id = ? AND version = ?;
 ```
 
-Sau đó, provider có thể thực hiện truy vấn đọc lại:
+Afterward, the provider may execute a re-read query:
 
 ```sql
 SELECT id, sku, quantity, unit_price, version
@@ -448,17 +448,17 @@ FROM inventory_items
 WHERE id = ?;
 ```
 
-Không nên xem số lượng câu SQL trên là bất biến: dirty checking, flush mode, locking và provider có thể tạo SQL khác. Điều quan trọng là **flush đưa thay đổi xuống database trong transaction, còn refresh đọc lại từ database và áp dụng vào entity**.
+Do not treat the exact number of SQL statements above as invariant: dirty checking, flush mode, locking, and the provider can produce different SQL. What matters is that **flush pushes changes to the database within the transaction, while refresh reads back from the database and applies it to the entity**.
 
-### 5.2. Flush không phải commit
+### 5.2. Flush Is Not Commit
 
-Một nhầm lẫn phổ biến:
+A common misconception:
 
-> “Nếu `flush()` đã chạy thành công, dữ liệu chắc chắn đã lưu vĩnh viễn.”
+> "If `flush()` ran successfully, the data is definitely permanently saved."
 
-Không đúng. `flush()` có thể thực thi SQL, kiểm tra constraint và cấp ID/version, nhưng **chưa kết thúc transaction**.
+Incorrect. `flush()` can execute SQL, check constraints, and allocate IDs/versions, yet **it has not ended the transaction**.
 
-Ví dụ:
+For example:
 
 ```java
 transaction.begin();
@@ -473,34 +473,34 @@ entityManager.refresh(item);
 transaction.rollback();
 ```
 
-Sau rollback, những thay đổi SQL của transaction bị hủy theo cơ chế database transaction. Dù refresh trước rollback đã nhìn thấy giá trị 15 trong chính transaction đó, hàng database sau rollback sẽ không giữ thay đổi ấy.
+After rollback, the transaction's SQL changes are canceled per database transaction mechanics. Even though refresh before rollback saw 15 within that same transaction, the database row after rollback will not retain that change.
 
-Sau rollback, persistence context/managed instances không nên được tái sử dụng như thể mọi state Java vẫn đồng bộ với database; ứng dụng nên kết thúc transaction/context theo quy tắc runtime đang dùng và nạp lại dữ liệu nếu cần.
+After a rollback, the persistence context/managed instances should not be reused as if Java state remained synced with the database; the application should end the transaction/context according to its runtime rules and reload data if needed.
 
-### 5.3. Có nên flush chỉ để refresh không?
+### 5.3. Should You Flush Just to Refresh?
 
-Không phải luôn nên. `flush()` có thể đồng bộ **nhiều thay đổi khác** trong persistence context, không chỉ một field của một entity. Điều này có thể:
+Not always. `flush()` can synchronize **many other changes** in the persistence context, not just one field of one entity. This can:
 
-- Phát sinh nhiều câu `INSERT`/`UPDATE`/`DELETE`.
-- Kích hoạt kiểm tra ràng buộc database.
-- Gây lỗi optimistic locking hoặc constraint sớm hơn dự kiến.
-- Tăng thời gian giữ khóa trong transaction.
-- Khiến những thay đổi khác chưa hoàn chỉnh bị đồng bộ.
+- Emit multiple `INSERT`/`UPDATE`/`DELETE` statements.
+- Trigger database constraint checks.
+- Cause optimistic locking or constraint errors earlier than expected.
+- Increase lock hold duration in the transaction.
+- Cause other incomplete changes to be synchronized.
 
-Vì vậy, trước khi viết `flush(); refresh(entity);`, hãy xác định rõ mục tiêu:
+Therefore, before writing `flush(); refresh(entity);`, identify your goal clearly:
 
-- Nếu muốn **bỏ thay đổi chưa lưu**, dùng refresh *trước khi chúng bị flush* theo điều kiện phù hợp.
-- Nếu muốn **đọc giá trị do trigger/database tạo sau SQL**, có thể cần flush trước rồi refresh.
-- Nếu muốn **kiểm tra trạng thái một field** mà không ảnh hưởng managed object, đôi khi một truy vấn scalar hoặc thiết kế riêng sẽ an toàn hơn.
+- If wanting to **discard unsaved changes**, use refresh *before they are flushed* under appropriate conditions.
+- If wanting to **read values generated by triggers/database after SQL**, flushing first and then refreshing may be needed.
+- If wanting to **inspect one field's state** without affecting the managed object, sometimes a scalar query or separate design is safer.
 
-## 6. FlushModeType.AUTO và rủi ro flush xảy ra sớm
+## 6. FlushModeType.AUTO and the Risk of Early Flushing
 
-Không phải chỉ `entityManager.flush()` mới có thể dẫn đến đồng bộ SQL. JPA có **flush mode**, thường gặp:
+It is not only `entityManager.flush()` that can trigger SQL synchronization. JPA has **flush modes**, commonly:
 
-- `FlushModeType.AUTO`: provider bảo đảm kết quả truy vấn phù hợp với thay đổi liên quan đang chờ; việc flush có thể xảy ra trước các truy vấn cần thiết.
-- `FlushModeType.COMMIT`: flush liên quan tới commit; tác động chính xác của thay đổi chưa flush lên kết quả truy vấn trước commit có những giới hạn theo đặc tả.
+- `FlushModeType.AUTO`: the provider ensures query results are consistent with relevant pending changes; flushing may happen before queries that require it.
+- `FlushModeType.COMMIT`: flushing is tied to commit; the exact effect of unflushed changes on query results prior to commit has limitations under the specification.
 
-Ví dụ:
+For example:
 
 ```java
 InventoryItem item =
@@ -508,7 +508,7 @@ InventoryItem item =
 
 item.changeQuantity(15);
 
-// Một truy vấn JPQL chạy ở đây:
+// A JPQL query executes here:
 Long count = entityManager.createQuery(
         "SELECT COUNT(i) FROM InventoryItem i " +
         "WHERE i.quantity >= 15",
@@ -516,21 +516,21 @@ Long count = entityManager.createQuery(
     )
     .getSingleResult();
 
-// Sau đó mới refresh:
+// Then refresh afterward:
 entityManager.refresh(item);
 ```
 
-Với `AUTO`, provider có thể cần đồng bộ thay đổi để truy vấn quan sát kết quả đúng theo ngữ nghĩa JPA. Nếu `quantity = 15` đã được flush trước khi refresh, kết quả sẽ khác ví dụ trước: refresh có thể đọc lại 15 thay vì 10.
+With `AUTO`, the provider may need to synchronize changes so the query observes results faithful to JPA semantics. If `quantity = 15` was already flushed before refresh, the outcome differs from the earlier example: refresh may read back 15 instead of 10.
 
-Do đó, quy tắc **“refresh luôn hoàn tác tất cả thay đổi vừa làm”** là sai. Quy tắc đúng hơn là:
+Thus, the rule **"refresh always undoes all changes just made"** is wrong. A more accurate rule is:
 
-> **Refresh thay managed state bằng trạng thái database mà transaction thực sự nhìn thấy tại thời điểm refresh.** Những thay đổi chỉ nằm trong bộ nhớ có thể bị mất; những thay đổi đã được flush có thể được đọc lại từ database.
+> **Refresh replaces managed state with the database state actually visible to the transaction at refresh time.** In-memory-only changes can be lost; changes already flushed can be read back from the database.
 
-Không nên suy luận rằng provider sẽ luôn flush trước refresh hoặc sẽ không bao giờ flush trước refresh trong mọi cấu hình. Hãy kiểm soát ranh giới thao tác, truy vấn phát sinh và flush mode để tránh phụ thuộc vào một thời điểm đồng bộ ngầm.
+Do not assume the provider will always flush before refresh or will never flush before refresh in every configuration. Control operation boundaries, issued queries, and flush mode to avoid relying on implicit synchronization timing.
 
-### 6.1. Flush mode không biến refresh thành thao tác lưu
+### 6.1. Flush Mode Does Not Turn Refresh into a Save Operation
 
-Nếu đổi sang:
+If switching to:
 
 ```java
 entityManager.setFlushMode(
@@ -538,33 +538,33 @@ entityManager.setFlushMode(
 );
 ```
 
-điều đó không biến refresh thành phương thức bảo toàn dirty state. `COMMIT` chỉ điều chỉnh một khía cạnh của việc đồng bộ; refresh vẫn có mục đích đọc lại state từ database.
+that does not turn refresh into a method that preserves dirty state. `COMMIT` only adjusts one aspect of synchronization; refresh still aims to reload state from the database.
 
-Việc chọn flush mode nên xét toàn bộ transaction và truy vấn, không dùng nó như cách “chống mất dữ liệu khi refresh” khi bản thân application đang gọi sai thao tác.
+Choosing a flush mode should consider the entire transaction and all queries, not be used as a way to "prevent data loss during refresh" when the application itself is calling the wrong operation.
 
-## 7. refresh khác find, flush, clear, detach và merge như thế nào?
+## 7. How Does refresh Differ from find, flush, clear, detach, and merge?
 
-Để tránh nhầm lẫn, hãy so sánh các phương thức theo **tác động tới entity đã managed**.
+To avoid confusion, compare the methods by their **effect on an already managed entity**.
 
-| Thao tác | Mục đích | Có thể ghi SQL? | Ảnh hưởng tới thay đổi chưa flush |
-| --- | --- | --- | --- |
-| `find(Entity.class, id)` | Tìm entity theo ID; ưu tiên managed instance nếu đã có trong context. | Có thể SELECT nếu chưa managed; flushing còn tùy ngữ cảnh. | Thường **không ghi đè** state managed đã sửa. |
-| **`refresh(entity)`** | Nạp lại state persistent của managed entity từ database. | Chủ yếu đọc; có thể phát sinh thêm tác động do flush/cascade/locking tùy môi trường. | Có thể **ghi đè/bỏ** thay đổi chưa đồng bộ. |
-| `flush()` | Đồng bộ thay đổi đang chờ xuống database trong transaction. | Có, thường INSERT/UPDATE/DELETE. | Đưa thay đổi vào DB transaction; không commit. |
-| `clear()` | Tách **mọi** managed entity khỏi persistence context. | Không nhằm đồng bộ. | Thay đổi chưa flush có thể không còn được ghi tự động. |
-| `detach(entity)` | Tách **một** managed entity khỏi context, có thể cascade detach. | Không nhằm đồng bộ. | Thay đổi chưa flush của entity detached có thể bị bỏ khỏi quá trình đồng bộ. |
-| `merge(detached)` | Sao chép state của object detached/new vào instance managed. | Có thể SELECT và sau đó INSERT/UPDATE. | Không phải thao tác đọc lại để loại bỏ sửa đổi; có thể đưa dữ liệu cũ vào bản managed. |
-| `rollback()` | Hủy thay đổi database của transaction đang thực hiện. | DB thực hiện rollback. | Không tự khôi phục mọi managed object về trạng thái sạch có thể tái sử dụng. |
+| Operation | Purpose | Can Write SQL? | Effect on Unflushed Changes |
+|---|---|---|---|
+| `find(Entity.class, id)` | Find entity by ID; prefers existing managed instance in context. | May SELECT if not yet managed; flushing depends on context. | Usually **does not overwrite** edited managed state. |
+| **`refresh(entity)`** | Reload persistent state of a managed entity from database. | Mainly reads; may cause side effects from flush/cascade/locking depending on environment. | Can **overwrite/discard** unsynchronized changes. |
+| `flush()` | Synchronize pending changes to database within transaction. | Yes, usually INSERT/UPDATE/DELETE. | Pushes changes into DB transaction; does not commit. |
+| `clear()` | Detach **all** managed entities from persistence context. | Not intended to sync. | Unflushed changes may no longer be auto-written. |
+| `detach(entity)` | Detach **one** managed entity from context, possibly cascading detach. | Not intended to sync. | Unflushed changes on detached entity may be omitted from sync. |
+| `merge(detached)` | Copy state from detached/new object into a managed instance. | May SELECT and later INSERT/UPDATE. | Not a reload to discard edits; can bring stale data into managed copy. |
+| `rollback()` | Cancel database changes of active transaction. | DB performs rollback. | Does not automatically restore all managed objects to clean reusable state. |
 
-Từ bảng này, có thể chia mục tiêu thành ba loại:
+From this table, goals fall into three categories:
 
-**Muốn xem dữ liệu:** dùng `find()`, JPQL, Criteria, native query hoặc DTO phù hợp.
+**Want to view data:** use `find()`, JPQL, Criteria, native queries, or appropriate DTOs.
 
-**Muốn lưu thay đổi:** để dirty checking xử lý tại flush/commit, hoặc gọi `flush()` khi cần đồng bộ sớm.
+**Want to save changes:** let dirty checking handle it at flush/commit, or call `flush()` when early sync is needed.
 
-**Muốn thay trạng thái object managed bằng database state:** cân nhắc `refresh()` với hiểu biết rõ về hậu quả.
+**Want to replace managed object state with database state:** consider `refresh()` with a clear understanding of its consequences.
 
-### 7.1. find() sau khi sửa không đảo ngược thay đổi
+### 7.1. find() After Editing Does Not Reverse Changes
 
 ```java
 InventoryItem first =
@@ -576,12 +576,12 @@ InventoryItem again =
     entityManager.find(InventoryItem.class, 10L);
 
 System.out.println(first == again);        // true
-System.out.println(again.getQuantity());   // thường là 15
+System.out.println(again.getQuantity());   // usually 15
 ```
 
-Đây là hành vi identity map: `find()` không tự xem database là nguồn ghi đè đối với managed entity đã có.
+This is identity map behavior: `find()` does not automatically treat the database as an override source for an existing managed entity.
 
-### 7.2. clear() không giống refresh()
+### 7.2. clear() Is Not Like refresh()
 
 ```java
 InventoryItem item =
@@ -592,16 +592,16 @@ item.changeQuantity(15);
 entityManager.clear();
 ```
 
-Sau `clear()`, `item` trở thành detached; state Java có thể vẫn là 15, nhưng JPA không còn tự động theo dõi để flush. Một lần `find()` mới có thể lấy một instance managed khác từ database.
+After `clear()`, `item` becomes detached; Java state may still be 15, yet JPA stops tracking it for flush. A new `find()` can fetch another managed instance from the database.
 
-So sánh:
+Comparison:
 
-- **Refresh:** giữ entity managed và **thay giá trị của chính object đó**.
-- **Clear:** **tách tất cả object** khỏi context; object Java cũ không tự bị đặt lại giá trị.
+- **Refresh:** keeps the entity managed and **replaces values of that same object**.
+- **Clear:** **detaches all objects** from the context; old Java objects do not have their values reset automatically.
 
-Nếu ý định chỉ làm mới một entity, `clear()` có phạm vi ảnh hưởng lớn hơn nhiều. Nó cũng có thể làm mất các sửa đổi chưa flush của những entity khác.
+If the intent is only refreshing one entity, `clear()` has a much broader blast radius. It can also discard unflushed edits of other entities.
 
-### 7.3. detach() không giống refresh()
+### 7.3. detach() Is Not Like refresh()
 
 ```java
 InventoryItem item =
@@ -610,26 +610,26 @@ InventoryItem item =
 entityManager.detach(item);
 ```
 
-`item` không còn managed. `refresh(item)` trực tiếp trên instance detached không phải cách hợp lệ để đọc lại state. Nếu cần object hiện có theo database, thường nên tìm entity bằng một EntityManager phù hợp để nhận bản managed, hoặc tổ chức lại ranh giới giao dịch.
+`item` is no longer managed. Calling `refresh(item)` directly on a detached instance is not a valid way to re-read state. If an up-to-date object from the database is needed, normally look up the entity using an appropriate EntityManager to get a managed copy, or reorganize transaction boundaries.
 
-### 7.4. merge() không phải refresh của detached entity
+### 7.4. merge() Is Not a Refresh of a Detached Entity
 
 ```java
-InventoryItem detached = /* object đã tách khỏi context */;
+InventoryItem detached = /* object separated from context */;
 
 InventoryItem managed =
     entityManager.merge(detached);
 ```
 
-`merge()` **sao chép dữ liệu từ object nguồn vào managed instance**, trả về managed instance và có thể dẫn tới ghi database khi flush. Nó không có ý nghĩa “bỏ dữ liệu cũ trên detached object và đọc bản mới nhất”.
+`merge()` **copies data from the source object into a managed instance**, returns the managed instance, and can lead to database writes on flush. It does not mean "discard stale data on the detached object and read the latest copy".
 
-Nếu client gửi một entity detached đã cũ, dùng `merge()` một cách mù quáng có thể gây ghi đè dữ liệu; `@Version` giúp phát hiện xung đột theo quy tắc locking, nhưng không thay thế thiết kế update theo các field được cho phép.
+If a client sends a stale detached entity, calling `merge()` blindly can overwrite data; `@Version` helps detect conflicts per locking rules, yet does not replace designing updates around allowed fields.
 
-## 8. Refresh sau khi transaction khác cập nhật dữ liệu
+## 8. Refresh After Another Transaction Updates Data
 
-Một mục đích hợp lý của refresh là **đọc lại state do một transaction khác sửa**.
+A legitimate purpose of refresh is **re-reading state modified by another transaction**.
 
-Giả sử hai entity manager dùng hai persistence context độc lập:
+Suppose two entity managers use two independent persistence contexts:
 
 ```text
 Transaction / Context A                  Transaction / Context B
@@ -639,58 +639,58 @@ quantity = 10
 
                                         find InventoryItem#10
                                         changeQuantity(12)
-                                        commit thành công
+                                        commit succeeds
 
-A vẫn có managed item
+A still has managed item
 quantity = 10
 
-A gọi refresh(item)
-=> có thể đọc quantity = 12
-   nếu isolation cho phép nhìn thấy
-   thay đổi đã commit của B
+A calls refresh(item)
+=> may read quantity = 12
+   if isolation permits seeing
+   B's committed change
 ```
 
-**Điều kiện “nếu isolation cho phép” rất quan trọng.** Refresh không tự vượt qua quy tắc isolation của database và không bảo đảm nhìn thấy một giao dịch khác đang chưa commit.
+**The condition "if isolation permits" is crucial.** Refresh does not bypass database isolation rules and does not guarantee seeing another uncommitted transaction.
 
-### 8.1. READ COMMITTED và REPEATABLE READ
+### 8.1. READ COMMITTED and REPEATABLE READ
 
-Đây là hai mức isolation thường gặp, nhưng cách thực thi cụ thể còn tùy DBMS:
+These are two common isolation levels, though exact enforcement varies by DBMS:
 
-| Isolation | Khi A đã đọc hàng, B commit thay đổi, A refresh lại |
+| Isolation | When A Already Read Row, B Commits Change, A Refreshes |
 | --- | --- |
-| `READ COMMITTED` | Một câu SELECT mới thường có thể thấy dữ liệu B vừa commit, trừ khi có locking/cơ chế khác. |
-| `REPEATABLE READ` hoặc snapshot-based isolation | A có thể tiếp tục thấy phiên bản dữ liệu theo snapshot của transaction A; refresh không bảo đảm thấy commit mới của B. |
-| `SERIALIZABLE` | Database có thể giữ snapshot/khóa hoặc báo serialization conflict tùy engine và lịch giao dịch. |
+| `READ COMMITTED` | A new SELECT can usually see data B just committed, barring locks/other mechanisms. |
+| `REPEATABLE READ` or snapshot-based isolation | A may continue seeing the row version per A's transaction snapshot; refresh is not guaranteed to see B's new commit. |
+| `SERIALIZABLE` | Database may retain snapshots/locks or report a serialization conflict depending on engine and schedule. |
 
-Các dòng trên nêu **nguyên lý tổng quan**, không phải bảng kết quả cố định cho mọi database. Ví dụ, SQL Server, PostgreSQL, MySQL/InnoDB và các cấu hình MVCC/lock có thể có khác biệt đáng kể.
+These rows state **general principles**, not a fixed result table for every database. For example, SQL Server, PostgreSQL, MySQL/InnoDB, and MVCC/lock configurations can differ significantly.
 
-**Refresh không phải cơ chế đồng bộ toàn hệ thống theo thời gian thực.** Nếu yêu cầu dữ liệu mới nhất tuyệt đối kèm quyền ghi, thường cần thiết kế transaction, isolation và locking phù hợp thay vì chỉ gọi refresh.
+**Refresh is not a real-time system-wide synchronization mechanism.** If absolute latest data paired with write capability is required, design appropriate transactions, isolation, and locking rather than merely calling refresh.
 
-### 8.2. Thay đổi chưa commit của B không nhất thiết đọc được
+### 8.2. B's Uncommitted Changes Are Not Necessarily Readable
 
-Nếu B đã sửa `quantity = 12` nhưng chưa commit, transaction A ở isolation thông thường **không được đọc thay đổi chưa commit đó**.
+If B modified `quantity = 12` without committing yet, transaction A under normal isolation **must not read that uncommitted change**.
 
-`refresh(item)` không có nghĩa bỏ qua isolation hay bypass transaction của DB. Trong đa số ứng dụng, refresh cần được hiểu là **đọc state đang nhìn thấy được bởi transaction hiện tại**.
+`refresh(item)` does not mean ignoring isolation or bypassing DB transactions. In most applications, refresh must be understood as **reading state visible to the current transaction**.
 
-### 8.3. Lưu ý về @Version
+### 8.3. Note on @Version
 
-Nếu entity có `@Version` và B đã commit một phiên bản mới, A có thể gặp xung đột optimistic locking tùy tình huống. Một thao tác refresh có thể liên quan đến kiểm tra version hoặc lock mode; JPA provider có thể ném `OptimisticLockException` khi phát hiện điều kiện xung đột theo hợp đồng locking.
+If the entity has `@Version` and B committed a new version, A can encounter an optimistic locking conflict depending on the situation. A refresh operation may involve version checking or a lock mode; the JPA provider can throw `OptimisticLockException` when detecting conflict conditions under the locking contract.
 
-Không nên dựa vào refresh để “né” phiên bản cũ rồi ghi đè dữ liệu của B. Nếu A đã sửa một số field, việc refresh có thể **bỏ sửa đổi của A** để lấy state mới của B; đây là quyết định nghiệp vụ, không phải merge hai thay đổi một cách thông minh.
+Do not rely on refresh to "dodge" an old version and overwrite B's data. If A already edited some fields, refreshing may **discard A's edits** to take B's new state; that is a business decision, not a smart merge of two edits.
 
-Nếu hệ thống cần hỗ trợ giải quyết xung đột, quy trình thường gồm báo lỗi, nạp state mới, so sánh thay đổi và yêu cầu người dùng xác nhận hoặc tính lại thao tác.
+If the system needs conflict resolution, the flow typically involves reporting the error, loading the new state, comparing changes, and asking the user to confirm or recompute the operation.
 
-## 9. Mục đích hợp lý: đồng bộ lại sau SQL ngoài cơ chế EntityManager
+## 9. Legitimate Purpose: Resynchronizing After SQL Outside EntityManager
 
-Một tình huống phổ biến khác là ứng dụng dùng **native SQL**, JDBC trực tiếp, stored procedure hoặc bulk JPQL update để sửa dữ liệu.
+Another common case is an application using **native SQL**, direct JDBC, stored procedures, or bulk JPQL updates to modify data.
 
-Ví dụ, trong một transaction có managed entity:
+For example, inside a transaction with a managed entity:
 
 ```java
 InventoryItem item =
     entityManager.find(InventoryItem.class, 10L);
 
-// Một câu native SQL cập nhật trực tiếp bảng.
+// A native SQL statement updates the table directly.
 int updated = entityManager.createNativeQuery(
         "UPDATE inventory_items " +
         "SET quantity = :quantity " +
@@ -701,19 +701,19 @@ int updated = entityManager.createNativeQuery(
     .executeUpdate();
 ```
 
-Sau lệnh SQL đó, object `item` trong persistence context **có thể vẫn giữ quantity cũ**, vì các lệnh cập nhật trực tiếp vào database không tự điều chỉnh field Java của những entity đã managed.
+After that SQL statement, the `item` object in the persistence context **may still hold the old quantity**, because direct database updates do not automatically adjust Java fields of already-managed entities.
 
-Có thể gọi:
+You can call:
 
 ```java
 entityManager.refresh(item);
 
-System.out.println(item.getQuantity()); // Có thể thấy 20.
+System.out.println(item.getQuantity()); // May see 20.
 ```
 
-Ví dụ giả định native SQL đã chạy thành công, transaction hiện tại nhìn thấy thay đổi, và không phát sinh xung đột locking. Khi có `@Version`, native SQL không tự thực hiện quy tắc tăng version của JPA như một managed entity update; các thao tác SQL trực tiếp phải cân nhắc đồng bộ version, constraint và concurrency theo thiết kế.
+The example assumes native SQL succeeded, the current transaction sees the change, and no locking conflict occurred. When `@Version` exists, native SQL does not automatically apply JPA's version-increment rules like a managed entity update; direct SQL operations must consider version sync, constraints, and concurrency by design.
 
-### 9.1. Bulk JPQL UPDATE cũng bỏ qua state managed
+### 9.1. Bulk JPQL UPDATE Also Bypasses Managed State
 
 ```java
 InventoryItem item =
@@ -727,57 +727,57 @@ int affected = entityManager.createQuery(
     .setParameter("id", 10L)
     .executeUpdate();
 
-// item có thể vẫn giữ số lượng cũ trong bộ nhớ.
+// item may still hold the old quantity in memory.
 entityManager.refresh(item);
 ```
 
-Đối với bulk JPQL update/delete, provider thực thi tác động trên database mà không đồng bộ tự động mọi managed entity đã tải. `refresh` có thể là một cách làm mới **một entity được xác định**, còn `clear()` có thể được cân nhắc nếu muốn loại bỏ toàn bộ managed state cũ, với điều kiện đã xử lý những thay đổi chưa flush.
+For bulk JPQL updates/deletes, the provider applies changes to the database without automatically synchronizing every loaded managed entity. `refresh` can be a way to update **a specific identified entity**, while `clear()` can be considered if dropping all old managed state is desired, provided unflushed changes have been handled.
 
-### 9.2. Khi gọi SQL trực tiếp, ưu tiên kiểm soát phạm vi thay đổi
+### 9.2. When Calling Direct SQL, Prefer Controlling the Scope of Changes
 
-Trong thực tế nên cân nhắc:
+In practice, consider:
 
-1. Flush các thay đổi cần lưu **trước** bulk/native SQL nếu tính nhất quán yêu cầu, vì bulk SQL có thể đọc trạng thái database chứ không đọc các sửa đổi chỉ nằm trong managed entities.
-2. Thực thi native/bulk SQL.
-3. Làm mới **những entity chịu ảnh hưởng** bằng refresh, hoặc clear/reload trong một luồng có chủ đích.
-4. Tính tới `@Version`, cache, transaction isolation và lifecycle callbacks vốn không tự được bulk operation xử lý giống entity update.
+1. Flush changes that need saving **before** bulk/native SQL if consistency requires it, because bulk SQL reads database state rather than edits residing only in managed entities.
+2. Execute native/bulk SQL.
+3. Refresh **affected entities** using refresh, or clear/reload in an intentional flow.
+4. Account for `@Version`, caches, transaction isolation, and lifecycle callbacks, which bulk operations do not handle like entity updates.
 
-Nếu có hàng nghìn entity đang managed, refresh từng entity có thể tạo rất nhiều SQL. Không phải mọi bulk update đều nên được theo sau bởi vòng lặp gọi refresh hàng nghìn lần; đôi khi một persistence context mới sẽ rõ ràng và hiệu quả hơn.
+If thousands of entities are managed, refreshing each individually can generate many SQL statements. Not every bulk update should be followed by a loop calling refresh thousands of times; sometimes a fresh persistence context is clearer and more efficient.
 
-## 10. refresh và dữ liệu do database tự cập nhật
+## 10. refresh and Database-Updated Data
 
-Ngoài bulk update, database có thể tự sinh hoặc điều chỉnh giá trị bằng:
+Besides bulk updates, the database can generate or adjust values via:
 
-- Trigger.
-- Default expression.
-- Generated/computed column.
-- Stored procedure.
-- Quy tắc chuẩn hóa dữ liệu ở tầng database.
+- Triggers.
+- Default expressions.
+- Generated/computed columns.
+- Stored procedures.
+- Database-layer data normalization rules.
 
-Ví dụ database có một trigger sửa trường `last_restocked_at` khi số lượng hàng thay đổi. Nếu JPA entity có mapping cho trường đó nhưng provider không tự lấy lại giá trị mới sau update, ứng dụng có thể muốn:
+For instance, a database has a trigger updating `last_restocked_at` when item quantity changes. If the JPA entity maps that field yet the provider does not automatically retrieve the new value after update, the application might want:
 
 ```java
 item.changeQuantity(25);
 
-entityManager.flush();   // Đưa UPDATE xuống DB, trigger có thể chạy.
-entityManager.refresh(item); // Đọc lại giá trị DB sinh/chỉnh.
+entityManager.flush();   // Sends UPDATE to DB, trigger can run.
+entityManager.refresh(item); // Re-reads DB-generated/modified value.
 ```
 
-Điểm quyết định: **Phải có thao tác ghi thích hợp trước khi refresh** nếu giá trị mong muốn chỉ được database tạo khi thực hiện UPDATE/INSERT. Nếu refresh trước flush, những thay đổi làm trigger chạy có thể bị loại bỏ, khiến trigger chưa từng có cơ hội xử lý chúng.
+Decisive point: **An appropriate write must happen before refresh** if the desired value is only produced by the database during UPDATE/INSERT. Refreshing before flush can discard the changes that would trigger it, preventing the trigger from ever processing them.
 
-Tuy nhiên, provider như Hibernate có thể hỗ trợ những annotation/cơ chế riêng để lấy lại generated value mà không cần gọi refresh thủ công mọi lần. Khi hệ thống có yêu cầu này thường xuyên, nên nghiên cứu khả năng mapping/generated columns của provider và tránh thêm những vòng SELECT không cần thiết.
+However, providers like Hibernate may support proprietary annotations/mechanisms to fetch generated values back without calling refresh manually every time. When the system has this need frequently, study the provider's mapping/generated-column support to avoid unnecessary SELECT round-trips.
 
-### 10.1. Giá trị default lúc INSERT
+### 10.1. Default Values on INSERT
 
-Nếu một cột database có default, việc JPA gửi giá trị `NULL` rõ ràng có thể khác với việc bỏ cột khỏi INSERT; không phải mọi database đều áp dụng default theo cùng một cách trong hai trường hợp đó.
+If a database column has a default, having JPA send an explicit `NULL` may differ from omitting the column from INSERT; not every database applies defaults identically in both cases.
 
-Để dùng default/generation của database, mapping phải được thiết kế đúng. Refresh chỉ đọc trạng thái hiện có; nó không thể sửa một INSERT đã ghi giá trị không phù hợp với schema.
+To use database defaults/generation, mappings must be designed properly. Refresh only reads existing state; it cannot fix an INSERT that wrote values inconsistent with the schema.
 
-## 11. Refresh với entity có quan hệ
+## 11. Refresh on Entities with Relationships
 
-Entity thường không đứng một mình: nó có `@ManyToOne`, `@OneToMany`, `@OneToOne` hoặc `@ManyToMany`. Khi refresh một entity cha, cần phân biệt **làm mới state của cha** với **lan truyền refresh sang entity con**.
+An entity rarely stands alone: it has `@ManyToOne`, `@OneToMany`, `@OneToOne`, or `@ManyToMany`. When refreshing a parent entity, distinguish **refreshing the parent's state** from **propagating refresh to child entities**.
 
-### 11.1. Ví dụ Order và OrderLine
+### 11.1. Order and OrderLine Example
 
 ```java
 @Entity
@@ -794,7 +794,7 @@ public class PurchaseOrder {
     private java.util.List<OrderLine> lines =
         new java.util.ArrayList<>();
 
-    // Getter và các field khác được lược bớt.
+    // Getters and other fields omitted.
 }
 ```
 
@@ -810,15 +810,15 @@ public class OrderLine {
 
     private Integer quantity;
 
-    // Getter và các field khác được lược bớt.
+    // Getters and other fields omitted.
 }
 ```
 
-Hai lớp trên là **mẫu ngắn để giải thích quan hệ**, không phải một project hoàn chỉnh; ứng dụng thực tế cần constructor phù hợp, mapping khóa và validation đúng với schema.
+These two classes are **short samples to explain relationships**, not a complete project; a real application needs appropriate constructors, key mappings, and validation matching the schema.
 
-### 11.2. CascadeType.REFRESH là gì?
+### 11.2. What Is CascadeType.REFRESH?
 
-Với:
+With:
 
 ```java
 @OneToMany(
@@ -828,57 +828,57 @@ Với:
 private List<OrderLine> lines;
 ```
 
-khi gọi:
+when calling:
 
 ```java
 entityManager.refresh(order);
 ```
 
-thao tác refresh được **lan truyền** đến các entity liên quan trong association theo quy tắc JPA. Nếu `OrderLine` đã có sửa đổi chưa flush, những sửa đổi đó **cũng có thể bị ghi đè** khi refresh cascade đến nó.
+the refresh operation **propagates** to related entities in the association per JPA rules. If an `OrderLine` had unflushed edits, those edits **can also be overwritten** when refresh cascades to it.
 
-Ví dụ:
+For example:
 
 ```java
 OrderLine line = order.getLines().get(0);
-line.changeQuantity(5); // Giả sử đây là method nghiệp vụ.
+line.changeQuantity(5); // Assuming this is a business method.
 
 entityManager.refresh(order);
 
-// Với cascade REFRESH, quantity của line
-// có thể quay về dữ liệu lưu trong DB.
+// With REFRESH cascade, line's quantity
+// can revert to data saved in the DB.
 ```
 
-Đoạn trên giả định `changeQuantity` tồn tại trong entity thực tế và việc tải liên quan diễn ra trong persistence context phù hợp.
+The snippet assumes `changeQuantity` exists on the actual entity and related loading occurs inside an appropriate persistence context.
 
-**`CascadeType.ALL` cũng bao gồm `REFRESH`.** Vì vậy, nếu một association khai báo `cascade = ALL`, refresh một entity có thể ảnh hưởng đến **nhiều entity liên quan**, không chỉ object ban đầu.
+**`CascadeType.ALL` also includes `REFRESH`.** Therefore, if an association declares `cascade = ALL`, refreshing one entity can affect **multiple related entities**, not just the initial object.
 
-### 11.3. Nếu không có CascadeType.REFRESH?
+### 11.3. What If CascadeType.REFRESH Is Absent?
 
-Không nên mặc định rằng refresh entity cha sẽ thực hiện refresh đệ quy **mọi entity liên quan** trong object graph.
+Do not assume refreshing a parent entity recursively refreshes **every related entity** in the object graph.
 
 ```java
-@OneToMany(mappedBy = "order") // Không khai báo cascade.
+@OneToMany(mappedBy = "order") // No cascade declared.
 private List<OrderLine> lines;
 ```
 
-Khi gọi `refresh(order)`, thao tác không được yêu cầu cascade `REFRESH` đến tất cả child theo mapping này. Dữ liệu của các child đang managed có thể vẫn theo state riêng của chúng; kế hoạch tải và đồng bộ collection của provider còn phụ thuộc mapping và tình trạng đã khởi tạo.
+When calling `refresh(order)`, the operation is not instructed to cascade `REFRESH` to all children under this mapping. Data on managed children can remain with their own state; how the provider loads and synchronizes the collection still depends on mappings and initialization status.
 
-Cần phân biệt:
+Distinguish:
 
-- **Làm mới state/association của entity nguồn**: thuộc phạm vi refresh nguồn.
-- **Gọi refresh lên managed entity đích**: phải có cascade REFRESH tương ứng nếu muốn lan truyền theo association.
-- **Tải collection LAZY**: là chiến lược fetching, không tương đương cascade.
-- **orphanRemoval**: quy tắc xóa child bị tách khỏi quan hệ, khác với refresh và cascade.
+- **Refreshing state/associations of the source entity**: falls under source refresh scope.
+- **Calling refresh on managed target entities**: requires corresponding `REFRESH` cascade if propagation along the association is desired.
+- **Loading a LAZY collection**: is a fetching strategy, not equivalent to cascade.
+- **orphanRemoval**: is a rule deleting children removed from a relationship, distinct from refresh and cascades.
 
-### 11.4. Refresh có thể tốn nhiều truy vấn
+### 11.4. Refresh Can Cost Many Queries
 
-Nếu `Order` có 1.000 dòng và association cascade REFRESH, refresh order có thể kéo theo việc đọc lại rất nhiều entity tùy provider và fetch plan. Nó cũng có thể ghi đè 1.000 thay đổi chưa flush nếu các child bị refresh.
+If `Order` has 1,000 lines and the association cascades REFRESH, refreshing the order can trigger re-reading many entities depending on provider and fetch plan. It can also overwrite 1,000 unflushed edits if the children get refreshed.
 
-Không nên bật `CascadeType.ALL` chỉ để tiện khi lưu entity mới mà không cân nhắc tác động của `REFRESH` và `REMOVE`. Khi cần refresh một entity cụ thể, nên xác định phạm vi dữ liệu thật sự cần đọc lại.
+Do not enable `CascadeType.ALL` merely for convenience when saving new entities without considering the impact of `REFRESH` and `REMOVE`. When a specific entity needs refreshing, define the exact scope of data that actually needs reloading.
 
-## 12. Collection và @ElementCollection có thể bị ảnh hưởng thế nào?
+## 12. How Can Collections and @ElementCollection Be Affected?
 
-Một value collection như:
+A value collection such as:
 
 ```java
 @ElementCollection
@@ -886,9 +886,9 @@ private java.util.Set<String> tags =
     new java.util.HashSet<>();
 ```
 
-là **một phần trạng thái persistent của entity sở hữu**, không phải tập hợp entity độc lập để dùng `CascadeType.REFRESH` cho từng `String`.
+is **part of the owning entity's persistent state**, not a set of independent entities to apply `CascadeType.REFRESH` to per `String`.
 
-Giả sử:
+Suppose:
 
 ```java
 Project project =
@@ -896,33 +896,33 @@ Project project =
 
 project.getTags().add("urgent");
 
-// Chưa flush:
+// Before flush:
 entityManager.refresh(project);
 ```
 
-Provider có thể khôi phục trạng thái persistent của collection từ database theo hợp đồng refresh và mapping, khiến `"urgent"` mới thêm **không được lưu** nếu thay đổi chưa flush. Với collection có lazy loading, cách và thời điểm provider khởi tạo/tải lại có thể khác nhau.
+The provider can restore the collection's persistent state from the database according to the refresh contract and mapping, causing the newly added `"urgent"` **not to be saved** if unflushed. For lazy-loaded collections, how and when the provider initializes/reloads can vary.
 
-Tương tự với embeddable:
+Similarly with embeddables:
 
 ```java
 @Embedded
 private Address shippingAddress;
 ```
 
-Nếu ứng dụng sửa các thuộc tính persistent trong embedded value rồi refresh owner trước khi flush, trạng thái embedded có thể được thay thế bằng dữ liệu đã lưu.
+If the application modifies persistent properties inside the embedded value and refreshes the owner before flushing, the embedded state can be replaced by saved data.
 
-**Không xem refresh như một thao tác chỉ sửa các basic scalar fields mà an toàn với mọi embedded object hoặc collection.** Phạm vi trạng thái persistent cần được hiểu từ mapping, và hành vi chi tiết của collection có thể khác giữa provider/phiên bản.
+**Do not treat refresh as an operation that modifies only basic scalar fields while leaving every embedded object or collection untouched.** The scope of persistent state must be understood from mappings, and detailed collection behavior can vary across providers/versions.
 
-## 13. refresh với @Version và optimistic locking
+## 13. refresh with @Version and Optimistic Locking
 
-`@Version` thường được dùng để kiểm soát việc hai transaction cập nhật cùng entity:
+`@Version` is commonly used to control two transactions updating the same entity:
 
 ```java
 @Version
 private Long version;
 ```
 
-Một ví dụ:
+Example:
 
 ```text
 Transaction A                Transaction B
@@ -933,34 +933,34 @@ Read Item#10, version=0
                              Commit, version=1
 Change quantity to 15
 Attempt flush/commit
-=> Có thể bị optimistic lock conflict
+=> May hit optimistic lock conflict
 ```
 
-### 13.1. Refresh có giải quyết optimistic conflict tự động?
+### 13.1. Does Refresh Automatically Resolve Optimistic Conflicts?
 
-Không. Refresh chỉ đọc lại state DB của managed entity. Nếu A refresh sau khi B đã commit, A có thể nhận version mới và quantity mới **nếu transaction isolation và locking cho phép**. Nhưng sửa đổi `quantity = 15` của A có thể bị mất.
+No. Refresh only re-reads the managed entity's DB state. If A refreshes after B commits, A may receive the new version and new quantity **if transaction isolation and locking permit**. Yet A's edit `quantity = 15` can be lost.
 
-Đây không phải “gộp” thay đổi hai bên. Nếu muốn kiểm tra xung đột và áp dụng lại thay đổi của A, service phải có **quy tắc nghiệp vụ rõ ràng**: đọc lại, so sánh dữ liệu, tính lại số lượng hoặc từ chối thao tác.
+This is not "merging" both sides' changes. To check conflicts and re-apply A's change, the service must have **explicit business rules**: re-read, compare data, recompute quantity, or reject the operation.
 
-### 13.2. Có thể phát sinh OptimisticLockException khi refresh?
+### 13.2. Can OptimisticLockException Occur During Refresh?
 
-Trong những trường hợp liên quan tới optimistic locking và version, provider có thể phát hiện xung đột và ném `OptimisticLockException`. Ngoại lệ cụ thể còn phụ thuộc overload lock mode, trạng thái entity, transaction và cách provider thực thi.
+In scenarios involving optimistic locking and versions, the provider may detect a conflict and throw `OptimisticLockException`. Exact exceptions depend on lock-mode overloads, entity state, transactions, and provider execution.
 
-Không nên đưa ra quy tắc rằng mọi lời gọi refresh khi có version khác đều luôn thành công, hoặc luôn thất bại. **Điều phải thiết kế là handling khi dữ liệu đã thay đổi đồng thời**, kể cả khi refresh trả về thành công.
+Do not establish a rule that every refresh call when versions differ always succeeds or always fails. **What must be designed is handling when data changed concurrently**, even if refresh returns successfully.
 
-### 13.3. Không dùng refresh để lén ghi đè bản mới hơn
+### 13.3. Do Not Use Refresh to Silently Overwrite a Newer Version
 
-Ví dụ nghiệp vụ trừ tồn kho:
+Inventory deduction example:
 
-1. A đọc quantity 10.
-2. B bán 3 sản phẩm và commit quantity 7.
-3. A định bán 5 sản phẩm.
+1. A reads quantity 10.
+2. B sells 3 units and commits quantity 7.
+3. A intends to sell 5 units.
 
-Nếu A refresh thấy quantity 7, A phải kiểm tra còn đủ hàng rồi mới trừ, thay vì lấy một delta tính trên 10 và gán lại như không có thay đổi đồng thời. Nếu phải đảm bảo không bán âm kho, sử dụng optimistic locking, pessimistic locking hoặc atomic conditional update tùy thiết kế, không chỉ refresh.
+If A refreshes and sees quantity 7, A must check sufficient stock before deducting, rather than taking a delta computed on 10 and reassigning as if no concurrent change happened. If preventing negative stock is required, use optimistic locking, pessimistic locking, or atomic conditional updates by design, not merely refresh.
 
-## 14. Refresh với lock mode
+## 14. Refresh with Lock Modes
 
-JPA hỗ trợ làm mới entity và yêu cầu khóa trong một thao tác:
+JPA supports refreshing an entity and requesting a lock in one operation:
 
 ```java
 entityManager.refresh(
@@ -969,24 +969,24 @@ entityManager.refresh(
 );
 ```
 
-Trong một transaction hợp lệ, provider có thể dùng cơ chế khóa database để ngăn hoặc điều phối các update cạnh tranh trong phạm vi câu lệnh và transaction.
+In a valid transaction, the provider can use database locking mechanisms to prevent or coordinate competing updates within the statement and transaction scope.
 
-Một số chế độ cần hiểu:
+Several modes to understand:
 
-| LockModeType | Mục đích khái quát |
+| LockModeType | General Purpose |
 | --- | --- |
-| `NONE` | Không yêu cầu lock mode đặc biệt. |
-| `OPTIMISTIC` | Kiểm tra optimistic locking phù hợp với version entity. |
-| `OPTIMISTIC_FORCE_INCREMENT` | Yêu cầu version tăng theo quy tắc optimistic forced increment. |
-| `PESSIMISTIC_READ` | Yêu cầu khóa đọc pessimistic theo khả năng DB. |
-| `PESSIMISTIC_WRITE` | Yêu cầu khóa ghi pessimistic. |
-| `PESSIMISTIC_FORCE_INCREMENT` | Yêu cầu pessimistic lock và tăng version theo quy tắc hỗ trợ. |
+| `NONE` | Requests no special lock mode. |
+| `OPTIMISTIC` | Checks optimistic locking appropriate for versioned entities. |
+| `OPTIMISTIC_FORCE_INCREMENT` | Requests version increment per optimistic forced-increment rules. |
+| `PESSIMISTIC_READ` | Requests a pessimistic read lock per DB capabilities. |
+| `PESSIMISTIC_WRITE` | Requests a pessimistic write lock. |
+| `PESSIMISTIC_FORCE_INCREMENT` | Requests a pessimistic lock and increments version per supported rules. |
 
-Đây là những lựa chọn có điều kiện. Việc dùng lock mode có thể yêu cầu transaction hoạt động và có thể gặp `PessimisticLockException`, `LockTimeoutException` hoặc những ngoại lệ khác nếu lock thất bại.
+These are conditional options. Using lock modes may require an active transaction and can throw `PessimisticLockException`, `LockTimeoutException`, or other exceptions if locking fails.
 
-### 14.1. Khi nào lock phù hợp hơn refresh đơn thuần?
+### 14.1. When Is Locking More Suitable Than Plain Refresh?
 
-Giả sử việc cập nhật số lượng tồn kho phải đảm bảo một request không bị request khác chèn vào giữa kiểm tra và ghi. Nếu ứng dụng chỉ:
+Suppose updating stock quantity must ensure one request cannot slip in between check and write of another request. If the application only does:
 
 ```java
 entityManager.refresh(item);
@@ -995,9 +995,9 @@ if (item.getQuantity() >= 5) {
 }
 ```
 
-thì giữa lúc refresh và commit, transaction khác vẫn có thể sửa hàng nếu không có cơ chế kiểm soát concurrency. Refresh **không khóa hàng chỉ vì nó đọc lại dữ liệu**.
+then between refresh and commit, another transaction can still modify the row without concurrency control. Refresh **does not lock the row just because it re-reads data**.
 
-Trong những luồng cần serialization/consistency mạnh, có thể cân nhắc version check, pessimistic locking hoặc câu SQL update có điều kiện:
+In flows requiring strong serialization/consistency, consider version checks, pessimistic locking, or a conditional SQL update:
 
 ```sql
 UPDATE inventory_items
@@ -1006,51 +1006,51 @@ WHERE id = ?
   AND quantity >= 5;
 ```
 
-Sau đó cần kiểm tra số hàng được update và xem xét version/cache/transaction. Đây là một thiết kế update nguyên tử khác, không phải ví dụ thay thế trực tiếp cho toàn bộ cơ chế refresh của JPA.
+Afterward check the updated row count and consider versioning/caches/transactions. This is a different atomic update design, not a direct replacement for all JPA refresh mechanisms.
 
-## 15. Những ngoại lệ thường gặp khi refresh
+## 15. Common Exceptions During Refresh
 
-`refresh()` không bảo đảm luôn thành công. Một số tình huống đáng chú ý:
+`refresh()` is not guaranteed to always succeed. Several notable scenarios:
 
-### 15.1. Entity không managed
+### 15.1. Unmanaged Entity
 
 ```java
-InventoryItem detached = /* entity từ EntityManager đã đóng */;
+InventoryItem detached = /* entity from closed EntityManager */;
 
-entityManager.refresh(detached); // Không hợp lệ theo hợp đồng managed.
+entityManager.refresh(detached); // Invalid per managed contract.
 ```
 
-Provider có thể ném `IllegalArgumentException`. Hãy tải entity managed trong context hiện tại rồi mới refresh nếu còn cần.
+The provider may throw `IllegalArgumentException`. Load a managed entity in the current context first before refreshing if still needed.
 
-### 15.2. Hàng database đã bị xóa
+### 15.2. Database Row Deleted
 
-Nếu entity managed còn trong context nhưng hàng tương ứng đã bị transaction khác xóa và việc xóa đó nhìn thấy được, refresh có thể không tìm thấy dữ liệu. JPA có thể báo lỗi, chẳng hạn `EntityNotFoundException` theo hợp đồng phương thức hoặc ngoại lệ provider phù hợp.
+If a managed entity remains in the context while the corresponding row was deleted by another transaction and that deletion is visible, refresh may fail to find the data. JPA can report an error, such as `EntityNotFoundException` per method contract or an appropriate provider exception.
 
-Không nên viết code bắt mọi exception rồi tiếp tục dùng object như thể việc refresh đã thành công.
+Do not write code catching every exception and continuing to use the object as if refresh succeeded.
 
-### 15.3. Không có transaction phù hợp
+### 15.3. No Appropriate Transaction
 
-Với transaction-scoped persistence context và môi trường JPA/container nhất định, thao tác refresh có thể yêu cầu transaction đang hoạt động. Khi cần lock mode, việc thiếu transaction càng dễ dẫn đến `TransactionRequiredException`.
+With a transaction-scoped persistence context and certain JPA/container environments, refresh may require an active transaction. When a lock mode is needed, lacking a transaction makes `TransactionRequiredException` even more likely.
 
-Để tránh sai lệch hành vi giữa runtime, **thực hiện refresh trong ranh giới transaction phù hợp** khi thao tác thuộc luồng nghiệp vụ cần tính nhất quán.
+To avoid behavioral differences across runtimes, **perform refresh inside an appropriate transaction boundary** when the operation belongs to a business flow needing consistency.
 
-### 15.4. Xung đột locking hoặc timeout
+### 15.4. Locking Conflict or Timeout
 
-Nếu entity có version hoặc refresh yêu cầu pessimistic lock, có thể phát sinh `OptimisticLockException`, `PessimisticLockException` hoặc `LockTimeoutException` theo tình huống.
+If the entity is versioned or refresh requests a pessimistic lock, `OptimisticLockException`, `PessimisticLockException`, or `LockTimeoutException` may arise depending on the situation.
 
-Ứng dụng cần phân biệt:
+The application must distinguish:
 
-- Lỗi đòi hỏi rollback transaction.
-- Lỗi có thể retry một đơn vị công việc nếu chính sách cho phép.
-- Lỗi cần báo người dùng dữ liệu đã được cập nhật bởi người khác.
+- Errors requiring transaction rollback.
+- Errors that can retry a unit of work if policy permits.
+- Errors that must notify the user that data was updated by someone else.
 
-Không nên retry `refresh()` vô hạn hoặc nuốt exception rồi giả định state chắc chắn đồng bộ.
+Do not retry `refresh()` infinitely or swallow exceptions assuming state is definitely synchronized.
 
-## 16. refresh trong Spring Data JPA
+## 16. refresh in Spring Data JPA
 
-Spring Data JPA dùng JPA `EntityManager` ở phía dưới, nhưng `JpaRepository` **không cung cấp `refresh(entity)` như một phương thức chuẩn mặc định của repository**.
+Spring Data JPA uses JPA's `EntityManager` underneath, yet `JpaRepository` **does not provide `refresh(entity)` as a standard default repository method**.
 
-Nếu service cần refresh, có thể inject `EntityManager`:
+If a service needs refresh, inject `EntityManager`:
 
 ```java
 package com.example.inventory;
@@ -1083,17 +1083,17 @@ public class InventoryRefreshService {
 }
 ```
 
-Lưu ý:
+Notes:
 
-- `@PersistenceContext` inject EntityManager do container/Spring quản lý.
-- `@Transactional` xác định ranh giới giao dịch khi lời gọi đi qua transaction interceptor.
-- Không gọi `close()` trên EntityManager được inject.
-- Entity nhận từ `find()` ở đây là managed nên có thể refresh.
-- Phương thức trên có chủ đích làm mới dữ liệu; nó không nên được chèn vào một luồng vừa sửa item mà chưa flush nếu mục tiêu là giữ thay đổi.
+- `@PersistenceContext` injects a container/Spring-managed EntityManager.
+- `@Transactional` defines the transaction boundary when calls go through the transaction interceptor.
+- Do not call `close()` on an injected EntityManager.
+- The entity returned by `find()` here is managed and thus refreshable.
+- The method above intentionally refreshes data; it should not be inserted into a flow that just edited `item` without flushing if the goal is keeping changes.
 
-### 16.1. Một service có thể vô tình làm mất thay đổi
+### 16.1. A Service Can Accidentally Lose Changes
 
-Ví dụ:
+Example:
 
 ```java
 @Transactional
@@ -1103,19 +1103,19 @@ public void incorrectExample(Long itemId) {
 
     item.changeQuantity(15);
 
-    entityManager.refresh(item); // Có thể bỏ quantity=15.
+    entityManager.refresh(item); // May discard quantity=15.
 
-    // Transaction commit nhưng thay đổi 15 có thể đã bị mất.
+    // Transaction commits, yet the 15 change may be lost.
 }
 ```
 
-Không nên thêm refresh sau `repository.save(...)` hoặc sau một phép sửa managed entity chỉ với mục đích “đảm bảo dữ liệu mới nhất”. Cần hiểu Spring Data đã gọi `persist` hay `merge`, entity có đang managed không, dữ liệu có cần flush không và giá trị muốn đọc đến từ nguồn nào.
+Do not add refresh after `repository.save(...)` or after editing a managed entity solely aiming to "guarantee the latest data". Understand whether Spring Data called `persist` or `merge`, whether the entity is managed, whether data needs flushing, and which source the value you want to read comes from.
 
-### 16.2. Nếu dùng repository saveAndFlush?
+### 16.2. What About Using Repository saveAndFlush?
 
-`JpaRepository.saveAndFlush(entity)` được Spring Data JPA cung cấp để lưu và flush theo cơ chế repository, nhưng **không đồng nghĩa commit transaction**.
+`JpaRepository.saveAndFlush(entity)` is provided by Spring Data JPA to save and flush per repository mechanics, yet **it does not mean committing the transaction**.
 
-Nếu mục tiêu là đọc giá trị database mới sinh sau SQL, một quy trình có thể là:
+If the goal is reading database values newly generated after SQL, a workflow can be:
 
 ```java
 @Transactional
@@ -1134,108 +1134,108 @@ public InventoryItem updateThenRefresh(
 }
 ```
 
-Ví dụ trên giả định item tồn tại và transaction hợp lệ. Trả entity ra khỏi transaction có thể tạo các vấn đề lazy loading/serialization; trong API thực tế thường nên map thành DTO thích hợp trước khi trả.
+The example assumes `item` exists and the transaction is valid. Returning entities outside the transaction can create lazy loading/serialization issues; in real APIs you should usually map to an appropriate DTO before returning.
 
-Nếu cần một giá trị generated by database, provider-specific annotations hoặc query projection có thể giúp giảm việc refresh lặp lại.
+If a database-generated value is needed, provider-specific annotations or query projections can help reduce repeated refreshes.
 
-## 17. Khi nào refresh là lựa chọn hợp lý?
+## 17. When Is refresh a Reasonable Choice?
 
-Một số tình huống thường phù hợp:
+Several commonly appropriate scenarios:
 
-**Tình huống A — Đọc lại state sau native/bulk SQL**
+**Scenario A — Re-reading state after native/bulk SQL**
 
-Provider không tự đồng bộ managed instance sau câu SQL trực tiếp, nên refresh một số entity ảnh hưởng có thể đưa Java state về đúng dữ liệu nhìn thấy từ DB.
+The provider does not auto-sync managed instances after direct SQL statements, so refreshing specific affected entities aligns Java state with data visible from the DB.
 
-**Tình huống B — Đọc lại giá trị database sinh bởi trigger/default**
+**Scenario B — Re-reading database values generated by triggers/defaults**
 
-Sau khi insert/update đã thực sự xảy ra, refresh có thể nạp lại giá trị được database tính toán, nếu mapping/provider không tự lấy lại.
+After insert/update has actually occurred, refresh can reload values computed by the database if mappings/providers do not retrieve them automatically.
 
-**Tình huống C — Có chủ đích hủy chỉnh sửa chưa lưu**
+**Scenario C — Intentionally discarding unsaved edits**
 
-Trong một luồng chỉnh sửa được kiểm soát, người dùng chọn “bỏ thay đổi”. Nếu entity đang managed và trạng thái database chính là bản cần khôi phục, refresh có thể bỏ các sửa đổi chưa flush. Nhưng nếu trước đó đã flush, nó không thể thay cho rollback của transaction hoặc chức năng undo nghiệp vụ.
+In a controlled editing flow, the user chooses "discard changes". If the entity is managed and database state is the version to restore, refresh can drop unflushed edits. Yet if already flushed beforehand, it cannot replace transaction rollback or business undo functionality.
 
-**Tình huống D — Entity managed đã lỗi thời so với state mà transaction nhìn thấy**
+**Scenario D — Managed entity is stale relative to state visible to the transaction**
 
-Nếu một transaction khác đã commit và isolation cho phép nhìn thấy, refresh giúp cập nhật managed entity mà không phải đóng context. Cần xử lý locking/version và đảm bảo không có dirty state muốn giữ.
+If another transaction committed and isolation allows visibility, refresh updates the managed entity without closing the context. Handle locking/versions and ensure no dirty state needs keeping.
 
-### 17.1. Khi nào không nên refresh?
+### 17.1. When Should You Not Refresh?
 
-Không nên xem refresh là mặc định cho:
+Do not treat refresh as the default for:
 
-- Mọi lần đọc entity.
-- Mọi lần gọi `save()` hoặc `persist()`.
-- Mọi lần thay đổi một field.
-- Bài toán đồng bộ thời gian thực giữa nhiều người dùng.
-- Việc sửa một detached entity.
-- Việc giải quyết xung đột optimistic locking một cách tự động.
-- Tối ưu hiệu năng khi đang có N+1 hoặc query chậm.
-- Một công cụ “flush những gì vừa sửa”.
+- Every entity read.
+- Every call to `save()` or `persist()`.
+- Every modification to a field.
+- Real-time synchronization across multiple users.
+- Fixing a detached entity.
+- Automatically resolving optimistic locking conflicts.
+- Performance tuning when facing N+1 or slow queries.
+- A tool to "flush what was just edited".
 
-Refresh có chi phí truy vấn, có thể gây mất thay đổi chưa flush và có thể cascade. Chỉ dùng khi lợi ích đọc lại state lớn hơn những tác động đó.
+Refresh incurs query costs, can lose unflushed changes, and can cascade. Use it only when the benefit of re-reading state outweighs those effects.
 
-## 18. Thiết kế luồng nghiệp vụ để tránh mất dữ liệu ngoài ý muốn
+## 18. Designing Business Flows to Avoid Unintended Data Loss
 
-Một cách tổ chức service rõ ràng là chia luồng thành hai loại.
+A clear way to organize services is splitting flows into two kinds.
 
-### 18.1. Luồng ghi: dùng managed entity, tránh refresh tùy tiện
+### 18.1. Write Flow: Use Managed Entities, Avoid Arbitrary Refreshes
 
 ```text
 BEGIN TRANSACTION
         |
         +-- Load managed entity
         |
-        +-- Validate nghiệp vụ
+        +-- Business validation
         |
-        +-- Thay đổi các field cần cập nhật
+        +-- Modify fields to update
         |
-        +-- (Flush khi thật sự cần)
+        +-- (Flush only when genuinely needed)
         |
         +-- Commit
 ```
 
-Luồng này dựa vào dirty checking, version và transaction. Nếu cần chống xung đột, thêm optimistic/pessimistic locking hoặc thao tác update nguyên tử phù hợp.
+This flow relies on dirty checking, versioning, and transactions. If conflict protection is needed, add optimistic/pessimistic locking or appropriate atomic updates.
 
-### 18.2. Luồng đọc lại: xử lý state cũ trước khi refresh
+### 18.2. Re-Read Flow: Handle Stale State Before Refreshing
 
 ```text
 BEGIN TRANSACTION
         |
-        +-- Xác định entity nào cần reload
+        +-- Identify which entities need reloading
         |
-        +-- Kiểm tra có dirty changes cần giữ không
+        +-- Check if there are dirty changes to keep
         |       |
-        |       +-- Có -> lưu/hoàn tất, hoặc hủy có chủ đích
+        |       +-- Yes -> save/complete, or discard intentionally
         |       |
-        |       +-- Không -> tiếp tục
+        |       +-- No -> proceed
         |
         +-- refresh(managedEntity)
         |
-        +-- Đọc state mới theo DB/isolation
+        +-- Read fresh state per DB/isolation
         |
-        +-- Commit / kết thúc transaction
+        +-- Commit / end transaction
 ```
 
-Điểm quan trọng không phải thêm nhiều câu lệnh bảo vệ máy móc, mà là **đặt đúng ý nghĩa cho thao tác**: refresh là “thay state hiện có bằng state từ DB”, nên luôn cần quyết định trước về các thay đổi đang chờ.
+The key point is not mechanically adding defensive statements, but **assigning the right meaning to the operation**: refresh means "replace current state with DB state", so always decide first about pending changes.
 
-### 18.3. Nếu cần giữ cả sửa đổi local và bản database mới?
+### 18.3. What If Both Local Edits and New Database Data Must Be Kept?
 
-Ví dụ người dùng sửa `unitPrice` trên form, trong khi transaction khác cập nhật `quantity`. Refresh trực tiếp trên entity có thể làm mất đơn giá mới trên form.
+For example, a user edits `unitPrice` on a form while another transaction updates `quantity`. Refreshing directly on the entity could discard the new unit price on the form.
 
-Một lựa chọn kiến trúc là:
+One architectural option is:
 
-1. Giữ dữ liệu người dùng đang sửa trong **DTO/command** độc lập với managed entity.
-2. Tải entity managed mới trong transaction.
-3. Kiểm tra `@Version` hoặc quy tắc conflict.
-4. Chỉ áp dụng những field người dùng được phép sửa theo ý định hiện tại.
-5. Commit với kiểm soát concurrency.
+1. Hold user-edited data in a **DTO/command** separate from the managed entity.
+2. Load a fresh managed entity inside the transaction.
+3. Check `@Version` or conflict rules.
+4. Apply only the fields the user is allowed to edit per current intent.
+5. Commit with concurrency control.
 
-Nếu cần merge tự động hai phiên bản, phải có thuật toán đối chiếu trường và quy tắc ưu tiên dữ liệu rõ ràng. `EntityManager.refresh()` **không thực hiện việc gộp này**.
+If automatic merging of two versions is required, you need an explicit field-reconciliation algorithm and data precedence rules. `EntityManager.refresh()` **does not perform this merge**.
 
-## 19. Thực hành theo từng kịch bản
+## 19. Practicing by Scenario
 
-### Kịch bản 1 — Mất thay đổi chưa flush
+### Scenario 1 — Losing Unflushed Changes
 
-Trạng thái database ban đầu:
+Initial database state:
 
 ```text
 InventoryItem#10 quantity=10, unitPrice=450000.00
@@ -1250,9 +1250,9 @@ em.refresh(item);
 System.out.println(item.getQuantity());
 ```
 
-**Giải thích:** Nếu chưa có flush và database chưa đổi, kết quả thường là `10`. Giá trị `20` trong bộ nhớ bị ghi đè.
+**Explanation:** If unflushed and the database has not changed, the result is usually `10`. The in-memory `20` value is overwritten.
 
-### Kịch bản 2 — Flush rồi refresh
+### Scenario 2 — Flush Then Refresh
 
 ```java
 InventoryItem item = em.find(InventoryItem.class, 10L);
@@ -1262,9 +1262,9 @@ em.refresh(item);
 System.out.println(item.getQuantity());
 ```
 
-**Giải thích:** Nếu flush thành công, transaction hiện tại đọc được thay đổi mình vừa ghi nên thường thấy `20` sau refresh. Nhưng transaction vẫn có thể rollback.
+**Explanation:** If flush succeeds, the current transaction reads the change it just wrote, so `20` is usually seen after refresh. Yet the transaction can still roll back.
 
-### Kịch bản 3 — Find lần thứ hai
+### Scenario 3 — Calling find a Second Time
 
 ```java
 InventoryItem first = em.find(InventoryItem.class, 10L);
@@ -1274,23 +1274,23 @@ InventoryItem second = em.find(InventoryItem.class, 10L);
 System.out.println(second.getQuantity());
 ```
 
-**Giải thích:** Trong cùng context, `second` là cùng managed instance với `first`, thường thấy `20`. `find` không dùng để loại bỏ sửa đổi như refresh.
+**Explanation:** Within the same context, `second` is the same managed instance as `first`, normally showing `20`. `find` is not used to discard edits like refresh.
 
-### Kịch bản 4 — Refresh sau JDBC update
+### Scenario 4 — Refresh After JDBC Update
 
 ```java
 InventoryItem item = em.find(InventoryItem.class, 10L);
 
-// Giả sử thao tác JDBC/native SQL phù hợp trong cùng transaction
-// cập nhật quantity ở database từ 10 thành 30.
+// Suppose an appropriate JDBC/native SQL operation in the same transaction
+// updates quantity in the database from 10 to 30.
 
 em.refresh(item);
 System.out.println(item.getQuantity());
 ```
 
-**Giải thích:** Nếu transaction hiện tại nhìn thấy update 30, refresh có thể nạp 30 vào managed instance. Nếu update ở transaction khác, còn phải xét commit và isolation.
+**Explanation:** If the current transaction sees the update of 30, refresh can load 30 into the managed instance. If the update occurred in another transaction, commit and isolation also apply.
 
-### Kịch bản 5 — Refresh cascade
+### Scenario 5 — Refresh Cascade
 
 ```java
 @OneToMany(
@@ -1300,144 +1300,144 @@ System.out.println(item.getQuantity());
 private List<OrderLine> lines;
 ```
 
-Service sửa một dòng rồi refresh đơn hàng trước khi flush.
+The service edits a line and then refreshes the order before flushing.
 
-**Giải thích:** Cascade REFRESH có thể đưa state của dòng về dữ liệu đã lưu. Đừng nhầm với `FetchType.LAZY`, vì fetching và cascading giải quyết hai bài toán khác nhau.
+**Explanation:** REFRESH cascade can revert the line's state to saved data. Do not confuse it with `FetchType.LAZY`, as fetching and cascading solve two different problems.
 
-### Kịch bản 6 — Database trigger sinh giá trị
+### Scenario 6 — Database Trigger Generating a Value
 
-Service thay đổi một trường kích hoạt trigger khi SQL UPDATE chạy.
+The service modifies a field that activates a trigger when SQL UPDATE runs.
 
-**Hướng xử lý:** Khi mapping không tự đọc generated value, có thể flush để trigger chạy rồi refresh để lấy lại dữ liệu. Nếu refresh trước flush, thay đổi dẫn đến trigger có thể bị ghi đè.
+**Handling:** When mappings do not auto-read generated values, you can flush so the trigger runs and then refresh to retrieve the data. Refreshing before flush can overwrite the changes that would trigger it.
 
-### Kịch bản 7 — Transaction A muốn thấy dữ liệu vừa commit của B
+### Scenario 7 — Transaction A Wants to See B's Newly Committed Data
 
-Transaction A đang giữ managed entity, B cập nhật và commit. A gọi refresh.
+Transaction A holds a managed entity; B updates and commits. A calls refresh.
 
-**Giải thích:** A có thể thấy dữ liệu mới nếu isolation cho phép một lần đọc mới quan sát commit của B. Dưới snapshot isolation hoặc repeatable read, không nên bảo đảm refresh thấy phiên bản mới. Locking/version có thể làm thao tác thất bại.
+**Explanation:** A can see the new data if isolation allows a fresh read to observe B's commit. Under snapshot isolation or repeatable read, do not guarantee refresh sees the new version. Locking/versions can also cause the operation to fail.
 
-### Kịch bản 8 — Không có transaction
+### Scenario 8 — No Transaction
 
-Ứng dụng gọi refresh trên entity không managed hoặc trong context/lock mode cần transaction nhưng chưa có transaction.
+The application calls refresh on an unmanaged entity or in a context/lock mode requiring a transaction when none is active.
 
-**Giải thích:** Có thể gặp `IllegalArgumentException` hoặc `TransactionRequiredException` theo trường hợp. Cần nắm lifecycle entity và transaction context trước khi refresh.
+**Explanation:** May encounter `IllegalArgumentException` or `TransactionRequiredException` depending on the case. Understand entity lifecycle and transaction context before refreshing.
 
-## 20. Các lỗi tư duy thường gặp
+## 20. Common Thinking Mistakes
 
-### “refresh là cách lưu thay đổi vào database”
+### "refresh is how you save changes to the database"
 
-Sai. Đó là vai trò của **flush/commit**. Refresh đọc lại state DB và có thể ghi đè thay đổi chưa lưu.
+False. That is the role of **flush/commit**. Refresh re-reads DB state and can overwrite unsaved changes.
 
-### “Sau khi sửa entity, gọi refresh để xác nhận đã lưu”
+### "After editing an entity, call refresh to verify it was saved"
 
-Sai nếu chưa flush. Chính refresh có thể hủy sửa đổi, dẫn đến không còn gì để commit.
+False if unflushed. Refresh itself can discard the edits, leaving nothing to commit.
 
-### “Gọi find lần nữa sẽ bỏ bản cache hiện tại”
+### "Calling find again clears the current cache"
 
-Không. Trong cùng persistence context, `find` có thể trả chính managed instance đang có.
+No. Within the same persistence context, `find` can return the existing managed instance.
 
-### “Đã flush là không thể rollback”
+### "Once flushed, you cannot roll back"
 
-Không. Flush thực thi SQL trong transaction, chưa cam kết vĩnh viễn.
+No. Flush executes SQL inside the transaction, not permanently committed yet.
 
-### “refresh luôn đọc phiên bản mới nhất trên toàn hệ thống”
+### "refresh always reads the latest version across the whole system"
 
-Không. Database isolation, transaction snapshot, locking và concurrency quyết định state được nhìn thấy. Refresh không vượt qua quy tắc transaction.
+No. Database isolation, transaction snapshots, locking, and concurrency determine visible state. Refresh does not override transaction rules.
 
-### “refresh không liên quan tới quan hệ”
+### "refresh has nothing to do with relationships"
 
-Không đúng. Nó làm mới persistent state theo mapping; khi có cascade REFRESH/ALL, entity liên quan có thể bị refresh và mất dirty state.
+Incorrect. It refreshes persistent state per mapping; when REFRESH/ALL cascade is enabled, related entities can be refreshed and lose dirty state.
 
-### “refresh chỉ tác động đến field chưa thay đổi”
+### "refresh affects only unchanged fields"
 
-Không. Không có phương thức `refresh(entity, fieldName)` chuẩn để lựa chọn một field cụ thể.
+No. There is no standard `refresh(entity, fieldName)` method to select a specific field.
 
-### “Nếu entity đã detached thì refresh nó như thường”
+### "If an entity is detached, refresh it as usual"
 
-Không. Refresh yêu cầu entity managed theo hợp đồng JPA. Cần lấy lại managed instance trong context thích hợp.
+No. Refresh requires a managed entity under the JPA contract. Obtain a managed instance in an appropriate context.
 
-### “Bulk JPQL update tự sửa các managed objects đã tải”
+### "Bulk JPQL update automatically fixes loaded managed objects"
 
-Không. Bulk DML làm việc với database và bỏ qua cơ chế đồng bộ state entity theo kiểu dirty checking thông thường; cần refresh/clear/reload nếu muốn Java state được cập nhật.
+No. Bulk DML operates on the database and bypasses standard entity dirty-checking sync; refresh/clear/reload is needed to update Java state.
 
-### “refresh là cách giải quyết optimistic lock mà không mất dữ liệu”
+### "refresh solves optimistic locks without losing data"
 
-Không. Refresh có thể đọc version mới nhưng cũng có thể loại bỏ sửa đổi local; không thực hiện merge theo quy tắc nghiệp vụ.
+No. Refresh can read the new version yet can discard local edits; it does not perform business-rule merging.
 
-### “Cứ gọi refresh nhiều lần để chắc chắn an toàn”
+### "Just call refresh repeatedly to be sure it's safe"
 
-Không. Mỗi lần refresh có thể tạo truy vấn, locking, cascade và chi phí, trong khi không bảo đảm consistency cao hơn database transaction đang cung cấp.
+No. Each refresh can incur queries, locking, cascades, and cost, while providing no higher consistency than the database transaction offers.
 
-## 21. Bảng quyết định nhanh
+## 21. Quick Decision Table
 
-| Mục tiêu | Thao tác thường phù hợp | Lưu ý |
+| Goal | Typically Appropriate Operation | Notes |
 | --- | --- | --- |
-| Tải entity chưa managed trong context | `find()` | Trong context có sẵn entity thì có thể dùng bản hiện tại. |
-| Tiếp tục làm việc với managed entity đã sửa | Giữ entity và commit/flush khi phù hợp | Không refresh tùy tiện. |
-| Đồng bộ sửa đổi local xuống DB trước commit | `flush()` | Chưa commit; vẫn có thể rollback. |
-| Bỏ sửa đổi chưa flush và lấy lại DB state | `refresh(managedEntity)` | Có thể mất dirty state; xét cascade và isolation. |
-| Đọc lại sau native SQL/bulk update | `refresh()` hoặc clear/reload có chủ đích | Xử lý version, cache, trạng thái managed cũ. |
-| Đồng bộ giá trị do trigger sinh sau UPDATE | Có thể `flush()` rồi `refresh()` | Kiểm tra mapping/provider generated values. |
-| Ngừng theo dõi một entity | `detach()` | Object không tự được reset về DB state. |
-| Bỏ tất cả managed instances khỏi context | `clear()` | Ảnh hưởng rộng, thay đổi chưa flush có thể mất. |
-| Sao chép state của detached entity vào managed instance | `merge()` | Không phải reload; giá trị trả về là managed. |
-| Đảm bảo không ghi đè cập nhật đồng thời | `@Version`, locking hoặc SQL có điều kiện | Refresh riêng lẻ không đủ. |
-| Chỉ đọc một cột mới nhất trong phạm vi transaction | Truy vấn scalar/projection phù hợp | Cần hiểu auto-flush và isolation. |
+| Load an entity not yet managed in context | `find()` | If already in context, may reuse current copy |
+| Keep working with an edited managed entity | Keep entity and commit/flush when appropriate | Do not refresh arbitrarily |
+| Sync local edits to DB before commit | `flush()` | Not committed yet; can still roll back |
+| Discard unflushed edits and load DB state | `refresh(managedEntity)` | Can lose dirty state; consider cascades and isolation |
+| Re-read after native SQL/bulk update | `refresh()` or intentional clear/reload | Handle versions, caches, stale managed state |
+| Sync trigger-generated values after UPDATE | Potentially `flush()` then `refresh()` | Check mapping/provider generated values |
+| Stop tracking one entity | `detach()` | Object does not auto-reset to DB state |
+| Remove all managed instances from context | `clear()` | Broad impact; unflushed changes may be lost |
+| Copy detached entity state into managed instance | `merge()` | Not a reload; return value is managed |
+| Prevent overwriting concurrent updates | `@Version`, locking, or conditional SQL | Refresh alone is insufficient |
+| Read only one latest column within transaction | Appropriate scalar/projection query | Understand auto-flush and isolation |
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-Check Questions
 
-**1. Một entity managed có `quantity = 10` trong DB. Sau `changeQuantity(15)` nhưng trước flush, gọi `refresh(item)` sẽ làm gì?**
+**1. A managed entity has `quantity = 10` in the DB. After `changeQuantity(15)` but before flush, what will calling `refresh(item)` do?**
 
-Nó yêu cầu đọc lại state database và áp dụng lên entity. Nếu database vẫn là 10 và chưa có flush, quantity có thể quay về 10; sửa đổi 15 chưa lưu bị mất.
+It requests re-reading database state and applying it to the entity. If the database is still 10 and unflushed, quantity can revert to 10; the unsaved 15 edit is lost.
 
-**2. Gọi `find()` lần thứ hai trên cùng ID trong cùng persistence context có giống `refresh()` không?**
+**2. Is calling `find()` a second time with the same ID in the same persistence context the same as `refresh()`?**
 
-Không. `find()` có thể trả managed instance hiện có; refresh chủ động đọc lại state DB để làm mới managed entity.
+No. `find()` can return the existing managed instance; refresh actively re-reads DB state to update the managed entity.
 
-**3. Vì sao `flush()` trước `refresh()` có thể khiến thay đổi 15 vẫn còn?**
+**3. Why can calling `flush()` before `refresh()` keep the 15 change intact?**
 
-Vì flush đã cập nhật database trong transaction hiện tại; refresh đọc lại state database mà transaction nhìn thấy, bao gồm thay đổi của chính transaction.
+Because flush updated the database inside the current transaction; refresh re-reads the database state visible to the transaction, including the transaction's own changes.
 
-**4. Sau `flush()`, rollback còn tác dụng không?**
+**4. After `flush()`, does rollback still work?**
 
-Có. Flush chưa phải commit. Transaction rollback có thể hủy những câu SQL đã chạy trong transaction đó.
+Yes. Flush is not commit. Transaction rollback cancels SQL statements executed in that transaction.
 
-**5. `refresh()` có bắt buộc phải thấy commit mới nhất của một transaction khác không?**
+**5. Must `refresh()` necessarily see the latest commit of another transaction?**
 
-Không. Nó vẫn chịu database isolation/snapshot và locking. Kết quả khác nhau giữa READ COMMITTED, REPEATABLE READ và những cấu hình khác.
+No. It still obeys database isolation/snapshots and locking. Results differ across READ COMMITTED, REPEATABLE READ, and other configurations.
 
-**6. Nếu entity đã detached, có thể gọi `refresh(detached)` trực tiếp không?**
+**6. If an entity is detached, can `refresh(detached)` be called directly?**
 
-Không theo hợp đồng managed entity. Cần tải entity trở thành managed trong context phù hợp hoặc dùng quy trình khác.
+Not under the managed-entity contract. You must load the entity as managed in an appropriate context or use another flow.
 
-**7. CascadeType.REFRESH ảnh hưởng thế nào đến quan hệ cha-con?**
+**7. How does CascadeType.REFRESH affect parent-child relationships?**
 
-Nếu refresh cha được lan truyền qua association có cascade REFRESH, child có thể được làm mới và mất các sửa đổi chưa flush của chính nó.
+If refreshing the parent propagates through an association with REFRESH cascade, children can be refreshed and lose their own unflushed edits.
 
-**8. Sau native SQL UPDATE, vì sao managed entity có thể còn giá trị cũ?**
+**8. After a native SQL UPDATE, why can a managed entity still hold the old value?**
 
-Vì SQL trực tiếp tác động lên database mà không sửa ngay object trong persistence context. Refresh có thể nạp lại state vào managed instance.
+Because direct SQL acts on the database without immediately updating objects in the persistence context. Refresh can reload state into the managed instance.
 
-**9. Refresh có tự giải quyết lost update khi hai transaction cùng sửa một hàng không?**
+**9. Does refresh automatically solve lost updates when two transactions edit the same row?**
 
-Không. Cần optimistic locking, pessimistic locking hoặc cơ chế atomic update và quy tắc nghiệp vụ phù hợp.
+No. Optimistic locking, pessimistic locking, or atomic updates and proper business rules are required.
 
-**10. Nếu database trigger tạo một giá trị sau UPDATE, tại sao đôi khi cần flush trước refresh?**
+**10. If a database trigger produces a value after UPDATE, why is flush sometimes needed before refresh?**
 
-Vì trigger chỉ chạy khi UPDATE thật sự được thực hiện. Flush đưa SQL xuống DB, rồi refresh có thể đọc giá trị trigger đã sinh.
+Because the trigger runs only when UPDATE actually executes. Flush pushes SQL to the DB, then refresh can read the trigger-generated value.
 
-**11. Refresh có giống clear không?**
+**11. Is refresh the same as clear?**
 
-Không. Refresh thay state của managed entity bằng dữ liệu DB; clear tách tất cả managed instances khỏi persistence context, không tự sửa giá trị của các Java objects cũ.
+No. Refresh replaces a managed entity's state with DB data; clear detaches all managed instances from the persistence context without resetting values on old Java objects.
 
-**12. Có nên dùng refresh trong mọi phương thức đọc để tránh cache lỗi thời không?**
+**12. Should refresh be used in every read method to avoid stale caches?**
 
-Không. Điều đó làm tăng truy vấn, có thể ghi đè dirty state và không vượt qua transaction isolation. Nên chỉ refresh khi nghiệp vụ thực sự cần đọc lại state.
+No. That increases queries, can overwrite dirty state, and does not bypass transaction isolation. Refresh only when business logic genuinely needs to reload state.
 
-## 23. Ghi nhớ cốt lõi
+## 23. Core Takeaways
 
-**`EntityManager.refresh()` làm mới trạng thái persistent của một entity đang managed bằng dữ liệu database mà transaction hiện tại nhìn thấy.** Vì entity tồn tại trong persistence context và có thể đang chứa thay đổi chưa flush, thao tác này **có thể ghi đè những thay đổi trong bộ nhớ**. Nếu chưa flush, dữ liệu mới trong Java có thể biến mất; nếu đã flush, refresh thường đọc lại chính giá trị đã được ghi trong transaction, nhưng **flush vẫn chưa phải commit**.
+**`EntityManager.refresh()` refreshes the persistent state of a managed entity with the database data visible to the current transaction.** Because the entity lives in the persistence context and may hold unflushed changes, this operation **can overwrite in-memory changes**. If unflushed, new Java data can vanish; if flushed, refresh usually reads back the value written in the transaction, yet **flush is still not commit**.
 
-Refresh khác `find` (tìm và dùng identity map), `flush` (đẩy SQL xuống database), `clear`/`detach` (tách entity khỏi context) và `merge` (sao chép state vào managed instance). Khi quan hệ bật `CascadeType.REFRESH` hoặc `ALL`, thao tác làm mới còn có thể ảnh hưởng entity liên quan. Khi dữ liệu do transaction khác cập nhật, refresh vẫn chịu **transaction isolation, locking và version**.
+Refresh differs from `find` (lookup and identity map reuse), `flush` (pushing SQL to the database), `clear`/`detach` (removing entities from context), and `merge` (copying state into a managed instance). When associations enable `CascadeType.REFRESH` or `ALL`, refreshing can also affect related entities. When data is updated by other transactions, refresh remains subject to **transaction isolation, locking, and versioning**.
 
-Hãy coi refresh là một **quyết định thay thế state hiện tại bằng state database**, không phải thao tác kiểm tra hay lưu tự động. Trước khi gọi nó, cần biết: **entity có managed không, đang có dirty changes cần giữ không, có flush/auto-flush xảy ra chưa, transaction đang nhìn thấy phiên bản database nào và refresh có cascade đến đâu**. Đó là nền tảng để sử dụng Persistence Context an toàn mà không vô tình làm mất thay đổi nghiệp vụ.
+Treat refresh as a **decision to replace current state with database state**, not a verification or auto-save operation. Before calling it, know: **is the entity managed, are there dirty changes to keep, has flush/auto-flush happened, which database version does the transaction see, and how far does refresh cascade**. That is the foundation for using the Persistence Context safely without accidentally losing business changes.

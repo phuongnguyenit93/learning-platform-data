@@ -1,77 +1,77 @@
-# Xử lý tràn số và chuyển đổi giữa các kiểu số trong JDBC
+# Handling Overflow and Converting Between Numeric Types in JDBC
 
-## 1. Vì sao truy cập dữ liệu số có thể làm sai kết quả?
+## 1. Why Can Accessing Numeric Data Produce Incorrect Results?
 
-Một ứng dụng quản lý đơn hàng viết bằng Java dùng **JDBC (Java Database Connectivity)** để truy cập cơ sở dữ liệu quan hệ. Bảng sản phẩm có giá bán, số lượng tồn kho, doanh thu và ID. Khi truy vấn, chương trình phải chuyển giá trị từ kiểu SQL sang kiểu Java; khi ghi, quá trình chuyển đổi diễn ra theo chiều ngược lại.
+An order management application written in Java uses **JDBC (Java Database Connectivity)** to access a relational database. The product table stores selling prices, stock quantities, revenue, and IDs. When querying, the program must convert values from SQL types to Java types; when writing, the conversion happens in the reverse direction.
 
-Giả sử cột `order_total` lưu số tiền `123456789012.34`, còn lập trình viên đọc bằng `ResultSet.getInt(...)`. Một số nguyên `int` của Java không biểu diễn được giá trị đó. Tùy kiểu SQL, JDBC driver và phép chuyển đổi được yêu cầu, chương trình có thể nhận `SQLException`, mất phần thập phân hoặc có kết quả không như mong đợi. Nếu dùng `double` để xử lý tiền, giá trị nhị phân xấp xỉ có thể gây sai số ngay cả khi không tràn phạm vi.
+Suppose the `order_total` column stores the monetary amount `123456789012.34`, and a developer reads it using `ResultSet.getInt(...)`. A Java `int` integer cannot represent that value. Depending on the SQL type, the JDBC driver, and the requested conversion, the program might throw a `SQLException`, lose the fractional part, or produce an unexpected result. If `double` is used to handle money, binary approximation can introduce errors even without range overflow.
 
-Ba vấn đề cần tách rõ:
+Three issues must be clearly separated:
 
-1. **Tràn số (overflow):** giá trị hoặc kết quả phép tính nằm ngoài miền biểu diễn của kiểu đích.
-2. **Mất độ chính xác hoặc phần thập phân:** phép chuyển đổi giữ giá trị trong phạm vi nhưng làm tròn, cắt phần lẻ hoặc đổi từ số thập phân chính xác sang xấp xỉ nhị phân.
-3. **Sai ngữ nghĩa dữ liệu:** `NULL` bị đọc như `0`, số không dấu vượt giới hạn kiểu có dấu, hoặc phép chuyển đổi tự động phụ thuộc database/driver.
+1. **Overflow:** the value or calculation result falls outside the representable range of the target type.
+2. **Loss of precision or fractional digits:** the conversion keeps the value in range but rounds, truncates fractional digits, or converts from an exact decimal number to a binary approximation.
+3. **Incorrect data semantics:** `NULL` is read as `0`, an unsigned number exceeds the signed type limit, or an automatic conversion depends on the database/driver.
 
-Khi dùng JDBC, cần hiểu **kiểu SQL ở database, kiểu trung gian do driver xử lý và kiểu Java mà ứng dụng nhận**. Không thể kết luận an toàn chỉ vì câu SQL đã chạy thành công.
+When using JDBC, you need to understand **the SQL type in the database, the intermediate type handled by the driver, and the Java type received by the application**. You cannot conclude something is safe just because the SQL statement ran without error.
 
-## 2. Ba lớp chuyển đổi giá trị số
+## 2. Three Layers of Numeric Value Conversion
 
 ```mermaid
 flowchart LR
-    A[(Cột SQL: BIGINT / DECIMAL / DOUBLE)] --> B[JDBC driver]
+    A[(SQL Column: BIGINT / DECIMAL / DOUBLE)] --> B[JDBC driver]
     B --> C[ResultSet getter / getObject]
-    C --> D[Kiểu Java: long / BigDecimal / double]
-    D --> E[Phép tính nghiệp vụ]
+    C --> D[Java Type: long / BigDecimal / double]
+    D --> E[Business calculation]
     E --> F[PreparedStatement setter]
     F --> B
     B --> A
 ```
 
-Ở chiều đọc, `ResultSet` cung cấp các phương thức như `getInt()`, `getLong()`, `getDouble()`, `getBigDecimal()` và `getObject()`. Ở chiều ghi, `PreparedStatement` có `setInt()`, `setLong()`, `setDouble()`, `setBigDecimal()` và `setObject()`.
+On the read side, `ResultSet` provides methods such as `getInt()`, `getLong()`, `getDouble()`, `getBigDecimal()`, and `getObject()`. On the write side, `PreparedStatement` provides `setInt()`, `setLong()`, `setDouble()`, `setBigDecimal()`, and `setObject()`.
 
-Điều kiện an toàn không chỉ là getter có trả về một giá trị hay không. Một kết quả cần thỏa đồng thời **đủ phạm vi, đủ độ chính xác, đúng ý nghĩa dữ liệu và được xử lý `NULL`**.
+Safety is not merely whether a getter returns a value. A result must simultaneously satisfy **sufficient range, sufficient precision, correct data semantics, and proper `NULL` handling**.
 
-Ví dụ, giá tiền có phần lẻ thường cần cột `DECIMAL`/`NUMERIC` và `BigDecimal`. Một bộ đếm nguyên vừa trong giới hạn 32 bit có thể dùng `INTEGER`/`int`; một khóa `BIGINT` được kiểm soát trong miền signed 64-bit có thể dùng `long`.
+For example, monetary prices with fractional parts usually require a `DECIMAL`/`NUMERIC` column and `BigDecimal`. An integer counter that fits within 32-bit limits can use `INTEGER`/`int`; a `BIGINT` key controlled within the signed 64-bit range can use `long`.
 
-## 3. Các kiểu số SQL thường gặp và kiểu Java tương ứng
+## 3. Common SQL Numeric Types and Corresponding Java Types
 
-| Kiểu SQL | Kiểu Java thường dùng | Điều cần kiểm tra |
+| SQL Type | Common Java Type | What to Check |
 | --- | --- | --- |
-| `SMALLINT` | `short` hoặc `int` | Giá trị có nằm trong miền của kiểu Java không? |
-| `INTEGER` / `INT` | `int` hoặc `long` | Có nguy cơ tổng/counter lớn hơn 32 bit không? |
-| `BIGINT` | `long` | Cột có thể chứa giá trị không dấu vượt `Long.MAX_VALUE` không? |
-| `TINYINT` nếu DBMS hỗ trợ | `byte`, `short` hoặc `int` | Tính signed/unsigned phụ thuộc hệ quản trị. |
-| `DECIMAL(p,s)` / `NUMERIC(p,s)` | `BigDecimal` | Precision, scale, miền giá trị và quy tắc làm tròn. |
-| `REAL` | `float` | Là kiểu số thực xấp xỉ; có sai số nhị phân. |
-| `FLOAT` / `DOUBLE PRECISION` | `double` hoặc `float` tùy DBMS/driver | Tên kiểu, độ chính xác và phép ánh xạ có thể khác nhau. |
+| `SMALLINT` | `short` or `int` | Does the value fit within the Java type's range? |
+| `INTEGER` / `INT` | `int` or `long` | Is there a risk of sums/counters exceeding 32 bits? |
+| `BIGINT` | `long` | Can the column contain unsigned values exceeding `Long.MAX_VALUE`? |
+| `TINYINT` if supported by DBMS | `byte`, `short`, or `int` | Signed/unsigned behavior depends on the DBMS. |
+| `DECIMAL(p,s)` / `NUMERIC(p,s)` | `BigDecimal` | Precision, scale, value range, and rounding rules. |
+| `REAL` | `float` | An approximate floating-point type; has binary rounding errors. |
+| `FLOAT` / `DOUBLE PRECISION` | `double` or `float` depending on DBMS/driver | Type names, precision, and mapping may vary. |
 
-Các ánh xạ trên là **định hướng thiết kế**, không phải bảng cam kết mọi DBMS có cùng phạm vi và cách cài đặt. Chẳng hạn, MySQL có các biến thể `UNSIGNED`, trong khi PostgreSQL không áp dụng cùng mô hình kiểu số nguyên không dấu cho các cột integer thông thường. Một hệ quản trị cũng có thể mở rộng cách xử lý `NUMERIC` hoặc giá trị đặc biệt.
+The mappings above are **design guidelines**, not a guarantee that every DBMS has the same ranges and implementation. For instance, MySQL has `UNSIGNED` variants, whereas PostgreSQL does not apply the same unsigned integer type model to regular integer columns. A DBMS may also extend how it handles `NUMERIC` or special values.
 
-**Phạm vi các kiểu nguyên Java thông dụng:**
+**Ranges of common Java integer types:**
 
-| Kiểu Java | Số bit | Giá trị nhỏ nhất | Giá trị lớn nhất |
+| Java Type | Bits | Minimum Value | Maximum Value |
 | --- | ---: | ---: | ---: |
 | `byte` | 8 | -128 | 127 |
-| `short` | 16 | -32.768 | 32.767 |
-| `int` | 32 | -2.147.483.648 | 2.147.483.647 |
-| `long` | 64 | -9.223.372.036.854.775.808 | 9.223.372.036.854.775.807 |
+| `short` | 16 | -32,768 | 32,767 |
+| `int` | 32 | -2,147,483,648 | 2,147,483,647 |
+| `long` | 64 | -9,223,372,036,854,775,808 | 9,223,372,036,854,775,807 |
 
-Một con số trong cột SQL lớn hơn những giới hạn này không thể được biểu diễn chính xác bằng kiểu Java nhỏ hơn. Nếu giá trị có thể lớn hơn 64 bit, cân nhắc cột `NUMERIC`/`DECIMAL` với phạm vi đủ lớn, đọc bằng `BigDecimal`, rồi dùng `BigInteger` sau khi kiểm tra số là nguyên.
+A number in an SQL column larger than these limits cannot be represented accurately by a smaller Java type. If values can exceed 64 bits, consider a `NUMERIC`/`DECIMAL` column with a large enough range, read it with `BigDecimal`, and then use `BigInteger` after verifying the number is an integer.
 
-## 4. Tràn số có thể xảy ra ở những thời điểm nào?
+## 4. Where Can Overflow Occur?
 
-Tràn số có thể xuất hiện tại bốn điểm:
+Overflow can appear at four points:
 
-| Thời điểm | Ví dụ | Cách xử lý |
+| Point | Example | How to Handle |
 | --- | --- | --- |
-| **Tại DBMS khi ghi** | Ghi `100000` vào `DECIMAL(7,2)`, giá trị có sáu chữ số phần nguyên trong khi cột cho phép tối đa năm. | Kiểm tra precision/scale trong ứng dụng, giữ ràng buộc ở DB và xử lý lỗi SQL. |
-| **Trong biểu thức SQL** | Cộng/nhân giá trị nguyên làm kết quả vượt miền mà DBMS dùng để tính. | Dùng kiểu đủ rộng, ép kiểu có chủ đích và thử trên DBMS mục tiêu. |
-| **Khi JDBC đọc/ép kiểu** | Đọc một cột `BIGINT` có giá trị 3.000.000.000 bằng `getInt()`. | Đọc bằng `getLong()` hoặc kiểu chính xác phù hợp; không phụ thuộc hành vi chuyển đổi ngoài phạm vi. |
-| **Trong mã Java** | Cộng hai giá trị `int` lớn hoặc ép `long` sang `int`. | Dùng `Math.addExact`, `Math.multiplyExact`, `Math.toIntExact` hoặc `BigDecimal`/`BigInteger`. |
+| **At the DBMS on write** | Writing `100000` into `DECIMAL(7,2)`, where the value has six integer digits while the column allows at most five. | Validate precision/scale in the application, keep constraints in the DB, and handle SQL errors. |
+| **In an SQL expression** | Adding/multiplying integer values produces a result exceeding the range used by the DBMS for calculation. | Use sufficiently wide types, cast intentionally, and test on the target DBMS. |
+| **When JDBC reads/casts** | Reading a `BIGINT` column containing 3,000,000,000 using `getInt()`. | Read with `getLong()` or the appropriate exact type; do not rely on out-of-range conversion behavior. |
+| **In Java code** | Adding two large `int` values or casting `long` to `int`. | Use `Math.addExact`, `Math.multiplyExact`, `Math.toIntExact`, or `BigDecimal`/`BigInteger`. |
 
-Không phải driver nào cũng báo lỗi giống nhau khi gặp giá trị ngoài phạm vi ở bước chuyển đổi. Vì vậy, **tránh yêu cầu chuyển đổi mà kiểu đích không thể biểu diễn**, dù một driver thử nghiệm dường như trả được kết quả.
+Not all drivers report errors the same way when encountering out-of-range values during conversion. Therefore, **avoid requesting conversions that the target type cannot represent**, even if a test driver appears to return a result.
 
-Ví dụ SQL minh họa vấn đề:
+SQL example illustrating the issue:
 
 ```sql
 CREATE TABLE invoices (
@@ -80,15 +80,15 @@ CREATE TABLE invoices (
     amount DECIMAL(7, 2) NOT NULL
 );
 
--- DECIMAL(7,2) có tối đa 5 chữ số trước dấu thập phân.
--- 99999.99 vừa miền; 100000.00 vượt miền đó.
+-- DECIMAL(7,2) has at most 5 digits before the decimal point.
+-- 99999.99 fits the range; 100000.00 exceeds that range.
 ```
 
-DBMS có thể ném lỗi, làm tròn hoặc áp dụng một quy tắc chuyển đổi khác tùy loại phép tính và cấu hình. Ứng dụng phải có **quy tắc chấp nhận dữ liệu rõ ràng**, không dựa vào việc database tự sửa mọi giá trị không hợp lệ.
+The DBMS may throw an error, round, or apply another conversion rule depending on the operation and configuration. The application must have **explicit data acceptance rules**, rather than relying on the database to automatically fix invalid values.
 
-## 5. `getInt()` không phải lựa chọn an toàn cho mọi cột số nguyên
+## 5. `getInt()` Is Not a Safe Choice for Every Integer Column
 
-Giả sử bảng `ledger` có cột `total_units BIGINT`, và một hàng lưu `3000000000` (ba tỷ). Giá trị này nằm trong miền `long` nhưng vượt `Integer.MAX_VALUE`.
+Suppose the `ledger` table has a `total_units BIGINT` column, and one row stores `3000000000` (three billion). This value is within the `long` range but exceeds `Integer.MAX_VALUE`.
 
 ```java
 String sql = "SELECT total_units FROM ledger WHERE id = ?";
@@ -98,7 +98,7 @@ try (PreparedStatement statement = connection.prepareStatement(sql)) {
 
     try (ResultSet result = statement.executeQuery()) {
         if (result.next()) {
-            // Không nên: cột BIGINT có thể vượt miền int.
+            // Not recommended: BIGINT column can exceed int range.
             int units = result.getInt("total_units");
             System.out.println(units);
         }
@@ -106,50 +106,50 @@ try (PreparedStatement statement = connection.prepareStatement(sql)) {
 }
 ```
 
-Việc dùng `getInt()` yêu cầu driver chuyển dữ liệu nguồn về `int`. Khi giá trị vượt phạm vi, chương trình có thể gặp lỗi chuyển đổi hoặc kết quả không phù hợp tùy triển khai. Lựa chọn đúng nếu miền dữ liệu được bảo đảm trong signed 64-bit:
+Using `getInt()` asks the driver to convert the source data to `int`. When the value is out of range, the program may encounter a conversion error or an unsuitable result depending on the implementation. The right choice when the data range is guaranteed to be within signed 64-bit:
 
 ```java
 long units = result.getLong("total_units");
 ```
 
-Nếu giao diện hoặc API ngoài cần `int`, hãy kiểm tra có thể thu hẹp giá trị **sau khi đã đọc đúng**:
+If an external interface or API requires `int`, check whether the value can be narrowed **after reading it properly**:
 
 ```java
 long units = result.getLong("total_units");
 int unitsForLegacyApi = Math.toIntExact(units);
 ```
 
-`Math.toIntExact(long)` ném `ArithmeticException` nếu không biểu diễn được bằng `int`, thay vì tự cắt bớt bit. Nhờ vậy, ứng dụng có thể báo lỗi dữ liệu theo nghiệp vụ thay vì âm thầm tạo số sai.
+`Math.toIntExact(long)` throws `ArithmeticException` if the value cannot be represented as an `int`, instead of silently truncating bits. That way, the application can report a business data error instead of quietly producing an incorrect number.
 
-Ví dụ cùng giá trị:
+Example with the same value:
 
 ```java
 long large = 3_000_000_000L;
 
 int unsafe = (int) large;
-System.out.println(unsafe); // -1294967296: giá trị đã bị cắt bit.
+System.out.println(unsafe); // -1294967296: bits have been truncated.
 
 int checked = Math.toIntExact(large); // ArithmeticException.
 ```
 
-**Điểm khác nhau:** đây là phép ép kiểu **trong Java**; không nên suy rằng driver JDBC sẽ cắt bit giống biểu thức `(int)` của Java. Chi tiết chuyển đổi SQL-to-Java thuộc hợp đồng JDBC và cách triển khai của driver.
+**Difference to note:** this is a cast **in Java**; do not assume the JDBC driver will truncate bits the same way Java's `(int)` expression does. SQL-to-Java conversion details belong to the JDBC contract and the driver's implementation.
 
-## 6. Số thực nhị phân và số thập phân chính xác
+## 6. Binary Floating-Point vs. Exact Decimal Numbers
 
-Kiểu `float`/`double` dùng biểu diễn nhị phân xấp xỉ. Nhiều giá trị thập phân quen thuộc như `0.1` không thể biểu diễn chính xác dưới dạng số thực nhị phân hữu hạn.
+The `float`/`double` types use approximate binary representation. Many familiar decimal values such as `0.1` cannot be represented exactly as finite binary floating-point numbers.
 
 ```java
 double result = 0.1 + 0.2;
-System.out.println(result); // Thường là 0.30000000000000004.
+System.out.println(result); // Typically 0.30000000000000004.
 ```
 
-Nếu dùng `DOUBLE` trong database và `getDouble()` ở Java, **sai số có thể đã phát sinh ngay trong dữ liệu nguồn**, không thể khôi phục độ chính xác thập phân ban đầu bằng cách đổi sang `BigDecimal` sau khi đọc.
+If you use `DOUBLE` in the database and `getDouble()` in Java, **errors may already occur in the source data**, and original decimal precision cannot be restored by converting to `BigDecimal` after reading.
 
-Đối với số tiền, thuế hoặc tỷ lệ cần độ chính xác thập phân xác định, thường dùng:
+For monetary amounts, taxes, or rates requiring deterministic decimal precision, commonly use:
 
-- SQL: `DECIMAL(p,s)` hoặc `NUMERIC(p,s)` với precision và scale được thiết kế.
+- SQL: `DECIMAL(p,s)` or `NUMERIC(p,s)` with designed precision and scale.
 - Java: `java.math.BigDecimal`.
-- JDBC: `ResultSet.getBigDecimal(...)` và `PreparedStatement.setBigDecimal(...)`.
+- JDBC: `ResultSet.getBigDecimal(...)` and `PreparedStatement.setBigDecimal(...)`.
 
 ```java
 BigDecimal a = new BigDecimal("0.1");
@@ -159,29 +159,29 @@ BigDecimal sum = a.add(b);
 System.out.println(sum); // 0.3.
 ```
 
-Nên tạo `BigDecimal` từ **chuỗi thập phân** khi muốn bảo toàn đúng giá trị được viết ra. `new BigDecimal(0.1)` nhận giá trị nhị phân xấp xỉ của `double` và có thể cho chuỗi thập phân dài ngoài ý muốn. `BigDecimal.valueOf(0.1)` sử dụng biểu diễn chuỗi của `double`, nhưng việc tạo thẳng từ nguồn thập phân đáng tin cậy vẫn rõ ràng hơn.
+Construct `BigDecimal` from a **decimal string** when you want to preserve the exact written value. `new BigDecimal(0.1)` takes the binary approximation of `double` and can yield an unexpectedly long decimal string. `BigDecimal.valueOf(0.1)` uses the string representation of `double`, but constructing directly from a reliable decimal source is still clearer.
 
-Không dùng `double` để thay thế `BigDecimal` chỉ vì giá trị cần lưu có hai chữ số thập phân.
+Do not use `double` as a substitute for `BigDecimal` just because the value to be stored has two decimal places.
 
-## 7. Precision và scale của `DECIMAL(p,s)`
+## 7. Precision and Scale of `DECIMAL(p,s)`
 
-`DECIMAL(p,s)` mô tả một số thập phân có:
+`DECIMAL(p,s)` describes a decimal number with:
 
-- **Precision `p`:** tổng số chữ số thập phân có ý nghĩa mà kiểu cho phép.
-- **Scale `s`:** số chữ số phần thập phân theo cấu hình kiểu.
-- Với kiểu thông dụng có `0 <= s <= p`, phần nguyên có tối đa `p - s` chữ số.
+- **Precision `p`:** total number of significant decimal digits allowed by the type.
+- **Scale `s`:** number of fractional digits configured for the type.
+- For common types where `0 <= s <= p`, the integer part has at most `p - s` digits.
 
-Ví dụ:
+Examples:
 
-| Kiểu SQL | Số chữ số phần nguyên | Số chữ số phần lẻ | Ví dụ trong phạm vi | Ví dụ vượt phạm vi |
+| SQL Type | Integer Digits | Fractional Digits | In-Range Example | Out-of-Range Example |
 | --- | ---: | ---: | --- | --- |
 | `DECIMAL(7,2)` | 5 | 2 | `99999.99` | `100000.00` |
 | `DECIMAL(12,2)` | 10 | 2 | `1234567890.12` | `12345678901.12` |
 | `DECIMAL(10,4)` | 6 | 4 | `123456.7890` | `1234567.0000` |
 
-Các DBMS có thể có giới hạn khác nhau cho `p`, `s`, cách khai báo mặc định và việc làm tròn hoặc báo lỗi khi số chữ số thập phân đầu vào vượt scale. Vì vậy, không suy từ tên `DECIMAL` rằng việc ghi một giá trị bất kỳ sẽ tự được thực hiện chính xác theo ý định.
+DBMSs may have different limits for `p`, `s`, default declarations, and rounding or error behavior when input fractional digits exceed the scale. Therefore, do not infer from the name `DECIMAL` that writing any arbitrary value will automatically behave as intended.
 
-Ví dụ muốn lưu **giá không âm** trong cột `DECIMAL(7,2)`, ứng dụng có thể kiểm tra trước:
+For example, to store a **non-negative price** in a `DECIMAL(7,2)` column, the application can validate beforehand:
 
 ```java
 import java.math.BigDecimal;
@@ -196,7 +196,7 @@ public final class PriceRules {
             throw new IllegalArgumentException("Gia khong duoc null");
         }
 
-        // Chỉ chấp nhận giá trị biểu diễn chính xác với 2 chữ số lẻ.
+        // Only accept values represented exactly with 2 fractional digits.
         BigDecimal normalized =
                 value.setScale(2, RoundingMode.UNNECESSARY);
 
@@ -208,9 +208,9 @@ public final class PriceRules {
 }
 ```
 
-`RoundingMode.UNNECESSARY` yêu cầu chuyển scale mà **không phải bỏ chữ số khác 0**; nếu cần làm tròn, Java sẽ ném `ArithmeticException`. Chẳng hạn `12.345` bị từ chối vì không biểu diễn chính xác bằng hai chữ số lẻ, còn `12.340` có thể trở thành `12.34` mà không mất giá trị.
+`RoundingMode.UNNECESSARY` requires changing the scale **without discarding any non-zero digits**; if rounding is needed, Java throws `ArithmeticException`. For instance, `12.345` is rejected because it cannot be represented exactly with two fractional digits, whereas `12.340` can become `12.34` without losing value.
 
-Trong nghiệp vụ cho phép làm tròn, cần chọn quy tắc rõ ràng, ví dụ `HALF_EVEN` hoặc `HALF_UP`, thay vì tự giả định database, driver và Java có cùng cách làm tròn.
+In business cases that allow rounding, choose an explicit rule such as `HALF_EVEN` or `HALF_UP`, rather than assuming the database, driver, and Java share the same rounding behavior.
 
 ```java
 BigDecimal raw = new BigDecimal("1.005");
@@ -218,46 +218,46 @@ BigDecimal rounded = raw.setScale(2, RoundingMode.HALF_EVEN);
 System.out.println(rounded); // 1.00.
 ```
 
-Quy tắc phù hợp tùy chính sách kế toán, thuế và đơn vị tiền tệ. Mọi phép so sánh biên phải tính cả **giá trị âm, số 0 và các giá trị sau khi làm tròn** nếu trường dữ liệu cho phép.
+The appropriate rule depends on accounting policies, tax regulations, and currency units. All boundary comparisons must account for **negative values, zero, and post-rounding values** if the data field allows them.
 
-## 8. Đọc `DECIMAL` và chuyển sang kiểu nguyên có kiểm soát
+## 8. Reading `DECIMAL` and Converting to Integer Types Safely
 
-Một phép chuyển đổi từ `BigDecimal` sang kiểu nguyên có thể làm mất phần lẻ hoặc vượt phạm vi:
+Converting from `BigDecimal` to an integer type can lose fractional digits or overflow the range:
 
 ```java
 BigDecimal amount = new BigDecimal("123.99");
 
 long truncated = amount.longValue();
-System.out.println(truncated); // 123: mất phần thập phân.
+System.out.println(truncated); // 123: fractional part lost.
 
 long exact = amount.longValueExact(); // ArithmeticException.
 ```
 
-Các phương thức `longValue()`, `intValue()` **không chứng minh phép chuyển đổi chính xác**. Để chuyển có kiểm tra:
+Methods such as `longValue()` and `intValue()` **do not guarantee an exact conversion**. For checked conversions:
 
-- `intValueExact()` yêu cầu số nguyên trong miền `int`.
-- `longValueExact()` yêu cầu số nguyên trong miền `long`.
-- `toBigIntegerExact()` yêu cầu không có phần lẻ.
+- `intValueExact()` requires an integer within the `int` range.
+- `longValueExact()` requires an integer within the `long` range.
+- `toBigIntegerExact()` requires no fractional part.
 
-Ví dụ cột SQL `NUMERIC` chứa số nguyên ngoài miền signed 64-bit:
+Example of an SQL `NUMERIC` column containing an integer outside the signed 64-bit range:
 
 ```java
 BigDecimal source = new BigDecimal("9223372036854775808");
 
-// Không biểu diễn được bằng long.
+// Cannot be represented by long.
 // long invalid = source.longValueExact(); // ArithmeticException.
 
 BigInteger exactInteger = source.toBigIntegerExact();
 System.out.println(exactInteger);
 ```
 
-Ví dụ trên cần `import java.math.BigInteger;`. Tầng JDBC dùng `getBigDecimal()` để đọc một cột SQL decimal chính xác; `BigInteger` được tạo ở Java khi ứng dụng cần số nguyên tùy ý lớn và đã xác minh phần lẻ bằng `toBigIntegerExact()`.
+The example above requires `import java.math.BigInteger;`. The JDBC layer uses `getBigDecimal()` to read an exact SQL decimal column; `BigInteger` is created in Java when the application needs arbitrarily large integers and has verified the fractional part using `toBigIntegerExact()`.
 
-**Không dùng `getDouble()` rồi ép sang `long`** để đọc ID hoặc bộ đếm lớn. `double` có độ chính xác hữu hạn, nên không thể biểu diễn chính xác mọi số nguyên 64-bit; quá trình ép kiểu còn có thể mất thông tin khác.
+**Do not use `getDouble()` and then cast to `long`** to read large IDs or counters. `double` has finite precision, so it cannot accurately represent all 64-bit integers; casting can also lose other information.
 
-## 9. Ghi số qua `PreparedStatement`: chọn setter có chủ đích
+## 9. Writing Numbers via `PreparedStatement`: Choosing Setters Intentionally
 
-Với bảng:
+Given the table:
 
 ```sql
 CREATE TABLE product_prices (
@@ -266,7 +266,7 @@ CREATE TABLE product_prices (
 );
 ```
 
-Đoạn Java dưới đây cập nhật giá sản phẩm và yêu cầu giá trị thỏa quy tắc ứng dụng:
+The following Java code updates the product price and requires the value to satisfy application rules:
 
 ```java
 import java.math.BigDecimal;
@@ -294,11 +294,11 @@ public final class ProductPriceWriter {
 }
 ```
 
-`setBigDecimal()` thể hiện ý định ghi một giá trị thập phân chính xác, trong khi `setLong()` phù hợp với ID đã được xác nhận nằm trong signed 64-bit. Database vẫn phải **kiểm tra ràng buộc ở phía máy chủ**: validation phía Java không ngăn dữ liệu sai đi qua ứng dụng khác hoặc câu SQL độc lập.
+`setBigDecimal()` expresses the intent to write an exact decimal value, while `setLong()` fits an ID confirmed to be within signed 64-bit limits. The database must still **enforce constraints on the server side**: Java-side validation does not prevent invalid data coming from other applications or standalone SQL statements.
 
-`PreparedStatement.setObject(...)` cũng có thể nhận các kiểu Java số, và một số overload cho phép chỉ định `java.sql.Types`/kiểu SQL mục tiêu. Tuy nhiên, phép suy kiểu và chuyển đổi cụ thể có thể phụ thuộc driver. Với schema đã biết, **setter tường minh** giúp truyền đạt rõ ý định và tránh một số trường hợp chuyển đổi mơ hồ.
+`PreparedStatement.setObject(...)` can also accept numeric Java types, and some overloads allow specifying `java.sql.Types`/target SQL type. However, specific type inference and conversion may depend on the driver. With a known schema, **explicit setters** communicate intent clearly and avoid certain ambiguous conversions.
 
-Ví dụ với một cột decimal có thể nhận `NULL`:
+Example with a nullable decimal column:
 
 ```java
 if (price == null) {
@@ -308,31 +308,31 @@ if (price == null) {
 }
 ```
 
-Khi dùng chung đoạn mã giữa nhiều DBMS, nên kiểm tra hỗ trợ kiểu đích và cách driver ánh xạ `NUMERIC`/`DECIMAL` trên từng hệ quản trị mục tiêu.
+When sharing code across multiple DBMSs, check target type support and how the driver maps `NUMERIC`/`DECIMAL` on each target DBMS.
 
-## 10. Phép tính Java cũng có thể tràn trước khi ghi vào SQL
+## 10. Java Calculations Can Also Overflow Before Writing to SQL
 
-Ngay cả khi cột SQL đủ rộng, dữ liệu gửi xuống database có thể đã sai **ngay trong phép tính Java**:
+Even when the SQL column is wide enough, the data sent to the database may already be wrong **right inside the Java calculation**:
 
 ```java
 int max = Integer.MAX_VALUE;
 int incorrect = max + 1;
-System.out.println(incorrect); // -2147483648: tràn số nguyên có dấu.
+System.out.println(incorrect); // -2147483648: signed integer overflow.
 ```
 
-Đây là hành vi số nguyên cố định chiều rộng trong Java, không phải lỗi của JDBC. Với phép tính yêu cầu phát hiện overflow, sử dụng các hàm `Exact`:
+This is fixed-width integer behavior in Java, not a JDBC bug. For calculations that require overflow detection, use the `Exact` methods:
 
 ```java
 int checkedSum = Math.addExact(Integer.MAX_VALUE, 1);
 // ArithmeticException.
 
 long checkedTotal = Math.multiplyExact(3_000_000_000L, 4L);
-// 12000000000, nằm trong miền long.
+// 12000000000, within long range.
 ```
 
-Các hàm hữu ích khác gồm `Math.subtractExact(...)`, `Math.incrementExact(...)` và `Math.toIntExact(...)`. Chúng có thể ném `ArithmeticException`; ứng dụng nên chuyển lỗi thành thông báo nghiệp vụ phù hợp tại ranh giới cần thiết.
+Other useful methods include `Math.subtractExact(...)`, `Math.incrementExact(...)`, and `Math.toIntExact(...)`. They can throw `ArithmeticException`; the application should translate the error into an appropriate business message at the necessary boundary.
 
-Với tính toán tiền hoặc số học thập phân, dùng `BigDecimal.add()`, `subtract()`, `multiply()` và `divide()`:
+For monetary calculations or decimal arithmetic, use `BigDecimal.add()`, `subtract()`, `multiply()`, and `divide()`:
 
 ```java
 BigDecimal price = new BigDecimal("199.90");
@@ -341,11 +341,11 @@ BigDecimal total = price.multiply(quantity);
 System.out.println(total); // 599.70.
 ```
 
-`BigDecimal.divide(...)` có thể ném `ArithmeticException` nếu kết quả thập phân vô hạn và không được cấp scale hoặc `MathContext` thích hợp. Ví dụ `BigDecimal.ONE.divide(new BigDecimal("3"))` không có kết quả thập phân hữu hạn; cần chọn chính sách làm tròn nếu phép chia nghiệp vụ cho phép.
+`BigDecimal.divide(...)` can throw `ArithmeticException` if the decimal result is non-terminating and no suitable scale or `MathContext` is provided. For example, `BigDecimal.ONE.divide(new BigDecimal("3"))` has no finite decimal result; choose a rounding policy if the business division allows it.
 
-## 11. `NULL` không phải số 0
+## 11. `NULL` Is Not Zero
 
-Với các getter nguyên thủy như `getInt()` và `getLong()`, khi cột SQL là `NULL`, JDBC trả về **giá trị mặc định số 0** và cho phép kiểm tra bằng `ResultSet.wasNull()`.
+With primitive getters such as `getInt()` and `getLong()`, when the SQL column is `NULL`, JDBC returns **the default value 0** and lets you check via `ResultSet.wasNull()`.
 
 ```java
 long units = rows.getLong("reserved_units");
@@ -356,40 +356,40 @@ if (rows.wasNull()) {
 }
 ```
 
-**Gọi `wasNull()` ngay sau getter cần kiểm tra.** Một getter khác thực thi trước đó có thể cập nhật trạng thái đọc `NULL`, khiến kết luận cho cột trước không còn đáng tin.
+**Call `wasNull()` immediately after the getter being checked.** Another getter executed beforehand can update the `NULL` read state, making the conclusion for the earlier column unreliable.
 
-Với giá trị decimal, `getBigDecimal(...)` trả về `null` khi cột SQL là `NULL`:
+For decimal values, `getBigDecimal(...)` returns `null` when the SQL column is `NULL`:
 
 ```java
 BigDecimal discount = rows.getBigDecimal("discount");
 if (discount == null) {
-    // Không có mức chiết khấu được lưu trong DB.
+    // No discount level stored in the DB.
 }
 ```
 
-Phân biệt rõ ba trạng thái **không có giá trị (`NULL`)**, **giá trị 0** và **dữ liệu không hợp lệ do tràn hoặc chuyển đổi**. Việc dùng `COALESCE(col, 0)` trong SQL chỉ phù hợp nếu quy tắc nghiệp vụ thật sự coi `NULL` là 0.
+Clearly distinguish three states: **missing value (`NULL`)**, **zero value**, and **invalid data due to overflow or conversion**. Using `COALESCE(col, 0)` in SQL is only appropriate if business rules genuinely treat `NULL` as 0.
 
-## 12. Số nguyên không dấu và `BIGINT` quá lớn
+## 12. Unsigned Integers and Oversized `BIGINT`
 
-Java không có kiểu nguyên primitive **không dấu 64-bit** tương đương với toàn bộ miền của `BIGINT UNSIGNED` trong một số hệ quản trị. Giá trị lớn hơn `Long.MAX_VALUE` không thể lưu nguyên vẹn trong `long` có dấu.
+Java does not have a **64-bit unsigned** primitive integer type equivalent to the full range of `BIGINT UNSIGNED` in some DBMSs. Values larger than `Long.MAX_VALUE` cannot be stored intact in a signed `long`.
 
-Ví dụ:
+Example:
 
 ```java
 BigDecimal unsignedValue =
         new BigDecimal("18446744073709551615");
 
-// Giá trị dương này lớn hơn Long.MAX_VALUE.
+// This positive value is larger than Long.MAX_VALUE.
 BigInteger exact = unsignedValue.toBigIntegerExact();
 ```
 
-Phạm vi và cách driver báo/đọc kiểu không dấu phụ thuộc DBMS. Không giả định mọi `BIGINT` SQL đều ánh xạ trọn vẹn sang `long`. Nếu ứng dụng cần hỗ trợ các giá trị không dấu lớn, hãy thiết kế rõ kiểu miền dữ liệu, dùng `BigInteger` hoặc `BigDecimal` có kiểm soát và xác minh ánh xạ JDBC với driver đích.
+The range and how a driver reports/reads unsigned types depend on the DBMS. Do not assume every SQL `BIGINT` maps completely to `long`. If the application must support large unsigned values, explicitly design the data domain type, use `BigInteger` or `BigDecimal` with proper checks, and verify the JDBC mapping with the target driver.
 
-Không nên sử dụng `Long.parseUnsignedLong(...)` cùng với phép ép hoặc getters một cách tùy tiện để “vá” dữ liệu vượt miền; phương thức Java có thể thao tác trên biểu diễn bit không dấu, nhưng **phần lưu trữ, so sánh và truyền dữ liệu qua JDBC vẫn phải thống nhất về ngữ nghĩa**.
+Do not arbitrarily combine `Long.parseUnsignedLong(...)` with casts or getters to "patch" out-of-range data; Java methods can operate on unsigned bit representations, but **storage, comparison, and data transfer through JDBC must still remain semantically consistent**.
 
-## 13. Dùng metadata để phát hiện kiểu và giới hạn
+## 13. Using Metadata to Detect Types and Limits
 
-`ResultSetMetaData` mô tả các cột của **kết quả truy vấn**:
+`ResultSetMetaData` describes the columns of **the query result**:
 
 ```java
 import java.sql.ResultSet;
@@ -414,21 +414,21 @@ public final class NumericColumnInspector {
 }
 ```
 
-Các phương thức:
+The methods:
 
-- `getColumnType(int)` trả mã kiểu JDBC (liên hệ `java.sql.Types`).
-- `getColumnTypeName(int)` trả tên kiểu được driver/DBMS công bố.
-- `getPrecision(int)` cho biết precision theo hợp đồng metadata.
-- `getScale(int)` cho biết scale khi có ý nghĩa.
-- `isSigned(int)` cho biết cột được công bố là có dấu hay không.
+- `getColumnType(int)` returns the JDBC type code (related to `java.sql.Types`).
+- `getColumnTypeName(int)` returns the type name reported by the driver/DBMS.
+- `getPrecision(int)` reports precision according to the metadata contract.
+- `getScale(int)` reports scale when meaningful.
+- `isSigned(int)` indicates whether the column is reported as signed.
 
-Đối với toàn database, `DatabaseMetaData.getTypeInfo()` có thể cung cấp thông tin các kiểu mà driver/hệ quản trị hỗ trợ. **Metadata vẫn có giới hạn:** một biểu thức SQL như `SUM(amount)`, `CAST(...)` hay hàm số học có thể có kiểu kết quả khác kiểu cột nguồn; driver cũng có thể báo giá trị không đầy đủ tùy DBMS.
+For the whole database, `DatabaseMetaData.getTypeInfo()` can provide information about the types supported by the driver/DBMS. **Metadata still has limitations:** an SQL expression like `SUM(amount)`, `CAST(...)`, or an arithmetic function may have a result type different from the source column type; drivers may also report incomplete values depending on the DBMS.
 
-Do đó, hãy xem metadata là thông tin **khảo sát để chọn đường chuyển đổi** và dùng kiểm thử thực tế để xác nhận phạm vi, độ chính xác và hành vi của dữ liệu.
+Therefore, treat metadata as **exploratory information to choose a conversion path**, and use actual tests to confirm range, precision, and data behavior.
 
-## 14. Xử lý lỗi JDBC khi giá trị ngoài phạm vi
+## 14. Handling JDBC Errors When Values Are Out of Range
 
-Việc ghi hoặc đọc giá trị số ngoài phạm vi có thể khiến DBMS/driver ném `SQLException`. Một số lỗi chuyển đổi có thể có **SQLState `22003`** (numeric value out of range) theo quy ước SQLState, nhưng **không phải mọi driver hoặc DBMS đều báo cùng mã**. Các lỗi chuyển kiểu, làm tròn, mất dữ liệu hoặc giá trị không hợp lệ còn có thể dùng mã vendor riêng.
+Writing or reading out-of-range numeric values can cause the DBMS/driver to throw `SQLException`. Some conversion errors may carry **SQLState `22003`** (numeric value out of range) per SQLState conventions, but **not every driver or DBMS reports the same code**. Type conversion, rounding, data loss, or invalid value errors may also use vendor-specific error codes.
 
 ```java
 try (PreparedStatement statement = connection.prepareStatement(sql)) {
@@ -442,15 +442,15 @@ try (PreparedStatement statement = connection.prepareStatement(sql)) {
 }
 ```
 
-`SQLDataException` là một nhánh của `SQLException` được dùng cho một số lỗi dữ liệu. `DataTruncation` cũng biểu diễn tình huống dữ liệu bị cắt; tùy thao tác và driver, nó có thể được báo qua exception hoặc warning. Vì vậy, khi cần chẩn đoán sâu, xem exception chain (`getNextException()`), warning được driver công bố và tài liệu vendor. **Không coi việc không có exception là bằng chứng không có mất độ chính xác**.
+`SQLDataException` is a subclass of `SQLException` used for certain data errors. `DataTruncation` also represents situations where data is truncated; depending on the operation and driver, it may be reported as an exception or a warning. Therefore, when deep diagnosis is needed, inspect the exception chain (`getNextException()`), warnings reported by the driver, and vendor documentation. **Do not treat the absence of an exception as proof that no precision was lost.**
 
-Nếu đang trong transaction, xử lý lỗi theo ranh giới transaction: một câu `INSERT` hoặc `UPDATE` thất bại có thể yêu cầu rollback và thử lại toàn bộ nghiệp vụ theo quy định của DBMS. Không tiếp tục commit những cập nhật một phần nếu tính đúng đắn yêu cầu tất cả các bước thành công.
+If inside a transaction, handle errors at the transaction boundary: a failed `INSERT` or `UPDATE` may require rolling back and retrying the entire business operation as dictated by the DBMS. Do not continue committing partial updates if correctness requires all steps to succeed.
 
-Trong log, ghi đủ ngữ cảnh kỹ thuật như tên thao tác, kiểu dự kiến, precision/scale và SQLState nhưng **không ghi mật khẩu hoặc dữ liệu nhạy cảm**. Với lỗi số tiền, ưu tiên thông báo nghiệp vụ dễ hiểu thay vì trả nguyên chuỗi lỗi database cho người dùng.
+In logs, record sufficient technical context such as operation name, expected type, precision/scale, and SQLState, but **do not log passwords or sensitive data**. For monetary errors, prefer a clear business message rather than returning raw database error strings to users.
 
-## 15. Ví dụ hoàn chỉnh: đọc và cập nhật số tiền chính xác
+## 15. Complete Example: Reading and Updating Monetary Amounts Accurately
 
-Giả sử bảng sau tồn tại:
+Suppose the following table exists:
 
 ```sql
 CREATE TABLE product_prices (
@@ -462,7 +462,7 @@ INSERT INTO product_prices (product_id, unit_price)
 VALUES (1, 1250.50);
 ```
 
-Mã repository nhận `DataSource` và đọc giá bằng `BigDecimal`, giữ nguyên ý nghĩa số thập phân:
+Repository code accepts a `DataSource` and reads prices with `BigDecimal`, preserving decimal semantics:
 
 ```java
 import java.math.BigDecimal;
@@ -519,70 +519,70 @@ public final class ProductPriceRepository {
 }
 ```
 
-Ví dụ sử dụng `PriceRules` ở phần trước, bảng có ràng buộc `NOT NULL`, khóa chính duy nhất và giả định `DataSource` đã được cấu hình bằng JDBC driver phù hợp. `Optional.empty()` biểu thị **không tìm thấy hàng**, còn `NULL` của `unit_price` (trái với schema) là lỗi cần xử lý riêng. `try-with-resources` đóng kết quả, statement và connection đúng vòng đời.
+This example uses `PriceRules` from earlier; the table has a `NOT NULL` constraint, a unique primary key, and assumes `DataSource` is configured with an appropriate JDBC driver. `Optional.empty()` indicates **no row was found**, while a `NULL` `unit_price` (contradicting the schema) is an error handled separately. `try-with-resources` closes the result set, statement, and connection according to their lifecycle.
 
-Khi `DataSource` sử dụng connection pool, `Connection.close()` thường trả handle về pool. Phép validation trong Java là lớp kiểm tra bổ sung; ràng buộc precision/scale thực tế vẫn do DBMS áp dụng.
+When `DataSource` uses a connection pool, `Connection.close()` usually returns the handle to the pool. Validation in Java is an additional check layer; actual precision/scale constraints are still enforced by the DBMS.
 
-## 16. Ma trận kiểm thử chuyển đổi kiểu số
+## 16. Numeric Type Conversion Test Matrix
 
-Trước khi kết luận một mapping JDBC an toàn, hãy kiểm tra cả trường hợp bình thường và biên:
+Before concluding a JDBC mapping is safe, test both normal and boundary cases:
 
-| Trường hợp | Giá trị mẫu | Kỳ vọng cần kiểm chứng |
+| Case | Sample Value | Expectation to Verify |
 | --- | --- | --- |
-| Cột `INTEGER`, đọc `getInt()` | `2147483647` | Đọc chính xác giới hạn trên của `int`. |
-| Cột `BIGINT`, đọc `getLong()` | `3000000000` | Đọc đúng giá trị vượt `int` nhưng vừa `long`. |
-| Thu hẹp `long` → `int` | `3000000000` | `Math.toIntExact` phải từ chối. |
-| Cột `DECIMAL(7,2)` | `99999.99` | Lưu và đọc đúng trong miền. |
-| Cột `DECIMAL(7,2)` | `100000.00` | Không được lưu âm thầm thành giá trị sai. |
-| Giá có ba chữ số lẻ | `12.345` | Ứng dụng xử lý theo chính sách làm tròn hoặc từ chối đã định nghĩa. |
-| Decimal chuyển sang `long` | `123.99` | `longValueExact()` từ chối vì có phần lẻ. |
-| Cột có thể `NULL` | `NULL` | Không nhầm với số 0; dùng `wasNull()`/`getBigDecimal()`. |
-| Giá trị không dấu ngoài miền `long` | `18446744073709551615` | Dùng kiểu và đường chuyển đổi có khả năng biểu diễn; xác minh driver. |
-| Dữ liệu `DOUBLE` | `0.1 + 0.2` | Ghi nhận sai số nhị phân, không dùng cho yêu cầu tiền tệ chính xác. |
+| `INTEGER` column, read `getInt()` | `2147483647` | Accurately reads the upper bound of `int`. |
+| `BIGINT` column, read `getLong()` | `3000000000` | Correctly reads a value exceeding `int` that fits in `long`. |
+| Narrowing `long` → `int` | `3000000000` | `Math.toIntExact` must reject it. |
+| `DECIMAL(7,2)` column | `99999.99` | Stored and read accurately within range. |
+| `DECIMAL(7,2)` column | `100000.00` | Must not be silently stored as an incorrect value. |
+| Price with three fractional digits | `12.345` | Application handles it according to the defined rounding or rejection policy. |
+| Decimal converted to `long` | `123.99` | `longValueExact()` rejects it because of the fractional part. |
+| Nullable column | `NULL` | Not confused with 0; use `wasNull()`/`getBigDecimal()`. |
+| Unsigned value outside `long` range | `18446744073709551615` | Use a representable type and conversion path; verify driver behavior. |
+| `DOUBLE` data | `0.1 + 0.2` | Note binary error; do not use for exact monetary requirements. |
 
-Đây là **kế hoạch kiểm thử**, không phải kết quả PASS. Kết quả thực tế có thể khác tùy database, JDBC driver, SQL mode và schema. Với hệ thống hỗ trợ nhiều DBMS, thực hiện cùng các ca kiểm thử trên từng tổ hợp phiên bản cần hỗ trợ.
+This is a **test plan**, not a PASS result. Actual results may differ depending on the database, JDBC driver, SQL mode, and schema. For systems supporting multiple DBMSs, run the same test cases on each supported version combination.
 
-## 17. Những hiểu nhầm cần tránh
+## 17. Misconceptions to Avoid
 
-| Nhận định sai | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 | --- | --- |
-| “SQL `BIGINT` thì Java `int` luôn đọc được.” | `int` chỉ có 32 bit; giá trị `BIGINT` có thể vượt miền. |
-| “`double` đủ chính xác vì hiển thị chỉ hai chữ số lẻ.” | `double` dùng số nhị phân xấp xỉ, không bảo đảm chính xác thập phân. |
-| “Đổi `double` sang `BigDecimal` là khôi phục được dữ liệu gốc.” | Sai số có thể đã xuất hiện trước khi chuyển đổi. |
-| “`BigDecimal.longValue()` bảo đảm số nguyên không tràn.” | Có thể cắt phần lẻ hoặc thông tin; dùng `longValueExact()`. |
-| “`getLong()` trả 0 tức database chứa 0.” | Có thể là SQL `NULL`; cần `wasNull()`. |
-| “`DECIMAL(7,2)` chứa được 7 chữ số trước dấu thập phân.” | Nó có tối đa 5 chữ số phần nguyên theo cấu hình thông dụng. |
-| “Có `setBigDecimal()` thì database sẽ nhận mọi số.” | Database vẫn giới hạn precision, scale và ràng buộc. |
-| “JDBC luôn báo lỗi overflow bằng SQLState 22003.” | Cách báo lỗi và mã chi tiết phụ thuộc driver/DBMS. |
+| “SQL `BIGINT` can always be read by Java `int`.” | `int` only has 32 bits; `BIGINT` values can exceed its range. |
+| “`double` is accurate enough because display only shows two decimal digits.” | `double` uses binary approximation and does not guarantee decimal accuracy. |
+| “Converting `double` to `BigDecimal` restores the original data.” | Errors may have already occurred before the conversion. |
+| “`BigDecimal.longValue()` guarantees the integer does not overflow.” | It can truncate fractional parts or information; use `longValueExact()`. |
+| “`getLong()` returning 0 means the database stores 0.” | It could be SQL `NULL`; `wasNull()` is required. |
+| “`DECIMAL(7,2)` can hold 7 digits before the decimal point.” | It holds at most 5 integer digits in standard configurations. |
+| “Using `setBigDecimal()` means the database will accept any number.” | The database still enforces precision, scale, and constraints. |
+| “JDBC always reports overflow errors with SQLState 22003.” | Error reporting and specific codes depend on the driver/DBMS. |
 
-## 18. Bài tập thực hành và câu hỏi tự kiểm tra
+## 18. Practice Exercises and Self-Check Questions
 
-### Bài tập 1: sửa lỗi thu hẹp kiểu
+### Exercise 1: Fix Narrowing Type Bug
 
-Đoạn mã sau đọc số lượng từ một cột `BIGINT` rồi chuyển về `int`:
+The following snippet reads a quantity from a `BIGINT` column and converts it to `int`:
 
 ```java
 int count = result.getInt("total_units");
 ```
 
-Hãy thay bằng `getLong()`, dùng `Math.toIntExact()` chỉ tại nơi API bắt buộc nhận `int`, rồi xử lý `ArithmeticException` theo nghiệp vụ. Thử với các giá trị `2147483647`, `2147483648` và `3000000000`.
+Replace it with `getLong()`, use `Math.toIntExact()` only where an API strictly requires `int`, and handle `ArithmeticException` according to business logic. Test with values `2147483647`, `2147483648`, and `3000000000`.
 
-### Bài tập 2: thiết kế giá với precision/scale
+### Exercise 2: Design Prices with Precision/Scale
 
-Cho cột `DECIMAL(7,2)` và các giá trị `12.34`, `12.345`, `99999.99`, `100000.00`, `-1.00`. Viết hàm Java dùng `BigDecimal` để chấp nhận **giá không âm** và từ chối số không biểu diễn chính xác với hai chữ số lẻ. Sau đó đổi chính sách sang làm tròn `HALF_EVEN` và giải thích thay đổi về nghiệp vụ.
+Given a `DECIMAL(7,2)` column and values `12.34`, `12.345`, `99999.99`, `100000.00`, `-1.00`. Write a Java method using `BigDecimal` to accept **non-negative prices** and reject numbers not represented exactly with two fractional digits. Then change the policy to `HALF_EVEN` rounding and explain the business impact.
 
-### Bài tập 3: xử lý `NULL` và dữ liệu lớn
+### Exercise 3: Handle `NULL` and Large Data
 
-Tạo một bảng thử với cột `BIGINT` có thể `NULL` và cột `DECIMAL(20,0)`. Viết truy vấn dùng `getLong()`, `wasNull()` và `getBigDecimal().toBigIntegerExact()` đúng lúc. Kiểm thử với giá trị vượt `Long.MAX_VALUE` ở cột `DECIMAL(20,0)` trên driver mục tiêu.
+Create a test table with a nullable `BIGINT` column and a `DECIMAL(20,0)` column. Write a query that uses `getLong()`, `wasNull()`, and `getBigDecimal().toBigIntegerExact()` appropriately. Test with a value exceeding `Long.MAX_VALUE` in the `DECIMAL(20,0)` column on the target driver.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. **Tràn số có thể xuất hiện ở đâu trong luồng JDBC?** Ở phép tính SQL, chuyển đổi của driver khi đọc/ghi, và phép tính hoặc ép kiểu Java.
-2. **Khi nào nên dùng `getBigDecimal()` thay `getDouble()`?** Với dữ liệu SQL decimal cần độ chính xác thập phân như tiền, thuế hoặc số liệu kế toán.
-3. **Phân biệt `longValue()` và `longValueExact()`?** Bản `Exact` từ chối phần lẻ hoặc giá trị ngoài miền `long`, còn bản thường có thể mất thông tin.
-4. **`DECIMAL(7,2)` có tối đa bao nhiêu chữ số phần nguyên?** Năm, theo cấu hình decimal phổ biến cho precision 7 và scale 2.
-5. **Vì sao gọi `wasNull()` ngay sau `getLong()`?** Getter nguyên thủy trả 0 khi SQL `NULL`, nên cần kiểm tra trạng thái của lần đọc vừa thực hiện.
-6. **`PreparedStatement.setBigDecimal()` có bảo đảm DBMS không làm tròn hoặc báo lỗi?** Không. DBMS vẫn quyết định quy tắc chuyển đổi và giới hạn cột.
-7. **Làm sao kiểm tra metadata kiểu số?** Dùng `ResultSetMetaData.getColumnType()`, `getPrecision()`, `getScale()`, `isSigned()` và kiểm thử giá trị biên.
+1. **Where can overflow occur in a JDBC flow?** In SQL calculations, driver conversions during read/write, and Java calculations or casts.
+2. **When should you use `getBigDecimal()` instead of `getDouble()`?** For SQL decimal data requiring decimal accuracy such as money, taxes, or accounting figures.
+3. **What is the difference between `longValue()` and `longValueExact()`?** The `Exact` version rejects fractional parts or values outside the `long` range, whereas the regular version can lose information.
+4. **How many integer digits at most does `DECIMAL(7,2)` have?** Five, according to standard decimal configuration for precision 7 and scale 2.
+5. **Why call `wasNull()` immediately after `getLong()`?** Primitive getters return 0 for SQL `NULL`, so you need to check the status of the read just performed.
+6. **Does `PreparedStatement.setBigDecimal()` guarantee the DBMS will not round or throw an error?** No. The DBMS still determines conversion rules and column limits.
+7. **How can you inspect numeric type metadata?** Use `ResultSetMetaData.getColumnType()`, `getPrecision()`, `getScale()`, `isSigned()`, and test boundary values.
 
-Khi làm việc với số trong JDBC, hãy chọn **kiểu Java theo miền giá trị SQL**, dùng `BigDecimal` cho dữ liệu thập phân chính xác, kiểm tra phép chuyển đổi thu hẹp trước khi thực hiện và không gộp `NULL` với số 0. Quy tắc về precision, scale, làm tròn và lỗi tràn cần được xác định ở tầng nghiệp vụ, giữ lại dưới dạng ràng buộc database và xác minh bằng các ca kiểm thử trên driver/DBMS thực tế.
+When working with numbers in JDBC, choose **Java types matching the SQL value range**, use `BigDecimal` for exact decimal data, validate narrowing conversions before performing them, and do not conflate `NULL` with 0. Rules for precision, scale, rounding, and overflow errors must be defined at the business layer, enforced as database constraints, and verified with test cases on the actual driver/DBMS.

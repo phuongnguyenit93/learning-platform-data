@@ -1,137 +1,137 @@
-# Kiểm tra hỗ trợ kiểu số và đặc điểm của từng định dạng
+# Checking Numeric Type Support and Format-Specific Characteristics
 
-Các định dạng nhị phân không dùng chung một mô hình số. Có định dạng biểu diễn số nguyên theo độ rộng cố định, có định dạng dùng integer và floating-point theo chuẩn máy, có định dạng hỗ trợ số nguyên hoặc số thập phân độ chính xác lớn, và có định dạng yêu cầu schema mô tả kiểu trước khi đọc dữ liệu.
+Binary formats do not share a single numeric model. Some formats represent integers with fixed widths, some use machine-standard integer and floating-point types, some support arbitrary-precision integers or decimals, and some require a schema describing types before data can be read.
 
-Vì vậy, không thể kết luận một định dạng nhị phân luôn giữ số chính xác hơn JSON hoặc mọi định dạng đều hỗ trợ Java BigInteger và BigDecimal như nhau. Cần xem xét đồng thời ba lớp:
+Therefore, you cannot conclude that a binary format always preserves numbers more accurately than JSON or that every format supports Java `BigInteger` and `BigDecimal` equally. You must evaluate three layers simultaneously:
 
-1. **Chuẩn định dạng:** định dạng trên wire có những kiểu số nào, giới hạn độ rộng và cách mã hóa ra sao.
-2. **Jackson module:** module cụ thể có thể ghi, đọc và ánh xạ những kiểu Java nào; có hỗ trợ logical type, tag hoặc extension nào không.
-3. **Kiểu Java và cấu hình ứng dụng:** dữ liệu được đọc vào int, long, BigInteger, float, double hay BigDecimal; coercion, overflow và độ chính xác được xử lý thế nào.
+1. **Format specification:** what numeric types exist on the wire, their width limits, and how they are encoded.
+2. **Jackson module:** which Java types the specific module can write, read, and map; whether logical types, tags, or extensions are supported.
+3. **Java types and application configuration:** whether data is read into `int`, `long`, `BigInteger`, `float`, `double`, or `BigDecimal`; how coercion, overflow, and precision are handled.
 
-Bài này tập trung vào việc đánh giá khả năng số của các định dạng nhị phân thường gặp trong hệ sinh thái Jackson như Smile, CBOR, BSON, Avro, Protobuf và Ion. Một số module có thể thay đổi API hoặc mức hỗ trợ theo phiên bản; hãy xác nhận trên đúng dependency mà dự án đang dùng.
+This article focuses on evaluating the numeric capabilities of common binary formats in the Jackson ecosystem such as Smile, CBOR, BSON, Avro, Protobuf, and Ion. Some modules may change APIs or support levels across versions; verify against the exact dependencies used by your project.
 
-## 1. Vì sao cần kiểm tra kiểu số trước khi chọn định dạng?
+## 1. Why Check Numeric Types Before Choosing a Format?
 
-Một hệ thống có thể truyền dữ liệu mà không gặp lỗi cú pháp nhưng vẫn làm sai giá trị số. Ví dụ:
+A system can transmit data without syntax errors and still corrupt numeric values. For example:
 
-- Một số nguyên 64-bit bị đọc vào int 32-bit.
-- Một số nguyên lớn hơn Long.MAX_VALUE bị ép về long.
-- BigDecimal được chuyển qua double và mất độ chính xác thập phân.
-- Một số tiền có scale 4 bị lưu thành Decimal128 có giới hạn precision.
-- Giá trị unsigned 64-bit được diễn giải như signed long âm.
-- NaN hoặc Infinity được ghi thành một giá trị mà consumer khác không chấp nhận.
+- A 64-bit integer is read into a 32-bit `int`.
+- An integer larger than `Long.MAX_VALUE` is coerced into `long`.
+- A `BigDecimal` is passed through `double` and loses decimal precision.
+- A monetary amount with scale 4 is stored in `Decimal128` with precision limits.
+- An unsigned 64-bit value is interpreted as a negative signed `long`.
+- `NaN` or `Infinity` is written as a value that another consumer rejects.
 
-Ví dụ hai giá trị:
+Example of two values:
 
 ~~~text
 9007199254740992
 9007199254740993
 ~~~
 
-Hai số này khác nhau một đơn vị. Nếu chuyển qua kiểu double IEEE 754 binary64, chúng có thể không còn phân biệt được vì binary64 chỉ biểu diễn chính xác mọi số nguyên đến một giới hạn nhất định quanh 2^53.
+These two numbers differ by one unit. If converted through IEEE 754 binary64 `double`, they can become indistinguishable because binary64 only represents every integer exactly up to a limit around 2^53.
 
-Tương tự, decimal 0.1 không có biểu diễn nhị phân hữu hạn trong hệ cơ số 2. Nếu chuyển BigDecimal sang double rồi quay lại BigDecimal, kết quả có thể chứa phần sai số nhị phân.
+Similarly, decimal `0.1` has no finite binary representation in base 2. Converting `BigDecimal` to `double` and back to `BigDecimal` can introduce binary rounding error.
 
-Chọn định dạng phải bắt đầu từ yêu cầu dữ liệu: có cần số nguyên lớn hơn 64-bit không, có cần decimal chính xác không, có cần unsigned không, có cần schema không và consumer có dùng cùng quy tắc không.
+Format selection must start from data requirements: whether integers larger than 64-bit are needed, whether exact decimals are needed, whether unsigned integers are needed, whether a schema is needed, and whether consumers follow the same rules.
 
-## 2. Phân biệt kiểu Java với kiểu số trên wire
+## 2. Distinguishing Java Types from Wire Numeric Types
 
-Các kiểu Java thường gặp:
+Common Java types:
 
-| Kiểu Java | Đặc điểm |
+| Java type | Characteristics |
 |---|---|
-| byte | Số nguyên có dấu 8-bit |
-| short | Số nguyên có dấu 16-bit |
-| int | Số nguyên có dấu 32-bit |
-| long | Số nguyên có dấu 64-bit |
-| BigInteger | Số nguyên độ chính xác tùy ý, giới hạn thực tế bởi bộ nhớ |
+| byte | 8-bit signed integer |
+| short | 16-bit signed integer |
+| int | 32-bit signed integer |
+| long | 64-bit signed integer |
+| BigInteger | Arbitrary-precision integer, practically bounded by memory |
 | float | IEEE 754 binary32 |
 | double | IEEE 754 binary64 |
-| BigDecimal | Số thập phân có precision và scale tùy ý |
+| BigDecimal | Decimal number with arbitrary precision and scale |
 
-Không phải định dạng nào cũng có một kiểu wire riêng cho từng kiểu Java. Ví dụ, BSON không có kiểu int8 hoặc int16 độc lập; các giá trị Java byte và short thường cần được mở rộng vào kiểu integer BSON phù hợp. Avro có int và long, nhưng không có primitive unsigned hoặc BigInteger. Protobuf có nhiều biến thể integer và fixed-width, nhưng không có kiểu decimal tùy ý tích hợp sẵn.
+Not every format has a distinct wire type for every Java type. For example, BSON has no standalone `int8` or `int16` type; Java `byte` and `short` values typically need to be widened into a suitable BSON integer type. Avro has `int` and `long`, but no primitive unsigned or `BigInteger`. Protobuf has multiple integer and fixed-width variants, but no built-in arbitrary decimal type.
 
-Khi đọc dữ liệu, Jackson có thể ánh xạ một kiểu wire rộng hơn vào kiểu Java hẹp hơn. Việc chuyển đổi có thể thành công, bị từ chối hoặc phụ thuộc coercion/configuration. Không nên giả định module sẽ luôn báo overflow theo cùng một cách.
+When reading data, Jackson may map a wider wire type into a narrower Java type. The conversion may succeed, be rejected, or depend on coercion/configuration. Do not assume modules always report overflow in the same way.
 
-## 3. Những câu hỏi cần trả lời cho mỗi định dạng
+## 3. Questions to Answer for Each Format
 
-Khi đánh giá một định dạng nhị phân, hãy kiểm tra:
+When evaluating a binary format, check:
 
-1. Số nguyên có dấu được biểu diễn tối đa bao nhiêu bit?
-2. Có số nguyên unsigned không?
-3. Có BigInteger hoặc integer lớn hơn 64-bit không?
-4. Floating-point dùng binary16, binary32 hay binary64?
-5. Có NaN, positive/negative Infinity và negative zero không?
-6. Có kiểu decimal chính xác không?
-7. Decimal có giữ scale/trailing zeros không?
-8. Có giới hạn precision hoặc exponent không?
-9. Có schema bắt buộc để biết kiểu số không?
-10. Jackson module ánh xạ kiểu Java nào trực tiếp?
-11. Khi đọc vào Object hoặc Map, module trả về Number subtype nào?
-12. Có cần custom serializer, logical type hoặc wrapper class không?
+1. What is the maximum bit width for signed integers?
+2. Are unsigned integers supported?
+3. Are `BigInteger` or integers larger than 64-bit supported?
+4. Does floating-point use binary16, binary32, or binary64?
+5. Are `NaN`, positive/negative `Infinity`, and negative zero supported?
+6. Is there an exact decimal type?
+7. Does decimal preserve scale/trailing zeros?
+8. Are there precision or exponent limits?
+9. Is a schema required to know the numeric type?
+10. Which Java types does the Jackson module map directly?
+11. When reading into `Object` or `Map`, which `Number` subtype does the module return?
+12. Are custom serializers, logical types, or wrapper classes needed?
 
-Đặc biệt, phải phân biệt **định dạng có khả năng biểu diễn** với **Jackson module có hỗ trợ trực tiếp**. Một chuẩn có thể định nghĩa decimal tag nhưng module ở phiên bản đang dùng chưa ánh xạ nó thành BigDecimal theo cách ứng dụng mong muốn.
+In particular, distinguish between **what the format can represent** and **what the Jackson module directly supports**. A specification may define a decimal tag, yet the module version in use might not map it into `BigDecimal` the way your application expects.
 
-## 4. Bức tranh tổng quan về kiểu số
+## 4. Overview of Numeric Models
 
-Bảng sau tóm tắt mô hình số ở mức định dạng. Đây là đặc điểm của wire format; mức hỗ trợ thực tế trong Jackson cần được kiểm tra theo module và phiên bản:
+The following table summarizes numeric models at the format level. These are wire format characteristics; actual support in Jackson must be checked per module and version:
 
-| Định dạng | Số nguyên | Floating-point | Decimal chính xác |
+| Format | Integers | Floating-point | Exact decimal |
 |---|---|---|---|
-| Smile | Có integer/long và biểu diễn số lớn theo khả năng module | Có float/double | Có hỗ trợ biểu diễn số lớn/decimal trong hệ sinh thái Smile; kiểm tra module |
-| CBOR | Integer unsigned/negative đến 64-bit và bignum qua tag | Half, single, double | Decimal fraction qua tag |
-| BSON | int32 và int64 | double | Decimal128 |
-| Avro | int32 và int64 theo schema | float32 và float64 | Logical type decimal trên bytes/fixed |
-| Protobuf | int32/int64, unsigned, zigzag và fixed-width | float32 và float64 | Không có primitive decimal chuẩn |
-| Ion | Integer độ chính xác lớn | Float binary64 | Decimal có precision/exponent riêng |
+| Smile | Has integer/long and large number representations per module capabilities | Has float/double | Supports large numbers/decimals in the Smile ecosystem; check module |
+| CBOR | Unsigned/negative integers up to 64-bit and bignums via tags | Half, single, double | Decimal fraction via tag |
+| BSON | int32 and int64 | double | Decimal128 |
+| Avro | int32 and int64 per schema | float32 and float64 | Logical type decimal on bytes/fixed |
+| Protobuf | int32/int64, unsigned, ZigZag, and fixed-width | float32 and float64 | No standard primitive decimal |
+| Ion | Arbitrary-precision integer | Float binary64 | Decimal with separate precision/exponent |
 
-Không nên dùng bảng này để suy ra mọi module Jackson hỗ trợ mọi dạng số. Ví dụ BSON chuẩn có Decimal128 nhưng một Jackson BSON module cụ thể có thể cần kiểu BSON Decimal128 riêng hoặc custom conversion thay vì tự động chuyển BigDecimal.
+Do not use this table to infer that every Jackson module supports every numeric form. For example, standard BSON has `Decimal128`, but a specific Jackson BSON module may require a dedicated BSON `Decimal128` type or custom conversion instead of automatically converting `BigDecimal`.
 
-## 5. Smile: định dạng nhị phân được thiết kế cho dữ liệu kiểu JSON
+## 5. Smile: A Binary Format Designed for JSON-Like Data
 
-Smile là định dạng nhị phân của Jackson, được thiết kế để biểu diễn dữ liệu dạng JSON hiệu quả hơn trong nhiều trường hợp. Nó giữ cấu trúc object, array và scalar quen thuộc với Databind nhưng mã hóa thành token nhị phân.
+Smile is Jackson's binary format, designed to represent JSON-style data more efficiently in many cases. It retains object, array, and scalar structures familiar to Databind while encoding them into binary tokens.
 
-Smile có các token số chuyên biệt thay vì lưu mọi giá trị dưới dạng chuỗi ký tự thập phân. Điều này giúp parser biết giá trị là integer, long, float, double hoặc một dạng số lớn mà không cần parse chuỗi JSON text.
+Smile has dedicated numeric tokens rather than storing every value as decimal character strings. This lets the parser know whether a value is an integer, long, float, double, or large number without parsing JSON text strings.
 
-Trong ứng dụng Jackson, thường tạo mapper bằng SmileFactory:
+In Jackson applications, mappers are typically created using `SmileFactory`:
 
 ~~~java
 ObjectMapper smileMapper =
     new ObjectMapper(new SmileFactory());
 ~~~
 
-Ghi dữ liệu:
+Writing data:
 
 ~~~java
 byte[] bytes = smileMapper.writeValueAsBytes(value);
 ~~~
 
-Đọc dữ liệu:
+Reading data:
 
 ~~~java
 Measurement restored =
     smileMapper.readValue(bytes, Measurement.class);
 ~~~
 
-Smile phù hợp khi muốn một định dạng nhị phân có cách dùng gần với JSON và muốn tiếp tục dùng POJO, Map, List cùng các serializer/deserializer của Jackson.
+Smile fits when you want a binary format with usage close to JSON and want to keep using Jackson POJOs, `Map`, `List`, and serializers/deserializers.
 
-## 6. Đặc điểm số của Smile
+## 6. Numeric Characteristics of Smile
 
-Smile có token riêng cho các nhóm số thông dụng. Integer và long được mã hóa theo dạng nhị phân có độ dài biến đổi; float và double giữ kiểu floating-point tương ứng. Các dạng số lớn như BigInteger và BigDecimal có thể được xử lý qua khả năng số lớn của Smile/Jackson module.
+Smile has dedicated tokens for common numeric groups. `int` and `long` are encoded in variable-length binary form; `float` and `double` keep their corresponding floating-point types. Large numbers such as `BigInteger` and `BigDecimal` can be handled through Smile/Jackson module large-number capabilities.
 
-Những điểm cần kiểm tra:
+Points to check:
 
-- int và long có round-trip đúng ở cả biên âm và dương.
-- BigInteger có được module ghi/đọc trực tiếp trong phiên bản đang dùng không.
-- BigDecimal có giữ giá trị và scale theo yêu cầu không.
-- Float và Double có giữ được các giá trị đặc biệt như NaN hoặc Infinity theo cấu hình không.
-- Khi đọc thành Object, parser trả về kiểu Number nào.
+- Do `int` and `long` round-trip accurately at both negative and positive boundaries?
+- Does the module version in use directly read/write `BigInteger`?
+- Does `BigDecimal` preserve value and scale as required?
+- Do `Float` and `Double` preserve special values such as `NaN` or `Infinity` as configured?
+- When reading into `Object`, which `Number` type does the parser return?
 
-Không nên chỉ kiểm tra một giá trị nhỏ như 10 hoặc 1.5. Hãy kiểm tra các giá trị ở ranh giới kiểu Java và các giá trị có precision lớn.
+Do not test only small values like `10` or `1.5`. Test values at Java type boundaries and values with high precision.
 
-## 7. Smile và BigInteger
+## 7. Smile and BigInteger
 
-BigInteger dùng khi số nguyên vượt quá phạm vi long:
+`BigInteger` is used when integers exceed the `long` range:
 
 ~~~java
 BigInteger huge = new BigInteger(
@@ -139,7 +139,7 @@ BigInteger huge = new BigInteger(
 );
 ~~~
 
-Một bài test round-trip có thể kiểm tra:
+A round-trip test can verify:
 
 ~~~java
 byte[] bytes = smileMapper.writeValueAsBytes(huge);
@@ -149,67 +149,67 @@ BigInteger restored =
 assertEquals(huge, restored);
 ~~~
 
-Nếu phiên bản module không hỗ trợ kiểu BigInteger theo cách mong đợi hoặc dữ liệu được đọc vào Object thay vì BigInteger, cần kiểm tra serializer/parser và kiểu Number trả về. Không nên giả định mọi consumer Smile ở ngôn ngữ khác đều xử lý số lớn giống Jackson.
+If the module version does not support `BigInteger` as expected, or data is read into `Object` instead of `BigInteger`, inspect the serializer/parser and returned `Number` type. Do not assume Smile consumers in other languages handle large numbers identically to Jackson.
 
-## 8. Smile và BigDecimal
+## 8. Smile and BigDecimal
 
-BigDecimal có hai thành phần quan trọng:
+`BigDecimal` has two important components:
 
-- Unscaled value: số nguyên chưa áp dụng scale.
-- Scale: số chữ số thập phân được xác định bởi lũy thừa của 10.
+- Unscaled value: the integer before applying scale.
+- Scale: the number of decimal digits determined by a power of 10.
 
-Ví dụ:
+Example:
 
 ~~~java
 BigDecimal amount = new BigDecimal("123.4500");
 ~~~
 
-Giá trị có unscaled value 1234500 và scale 4. Về số học, 123.4500 bằng 123.45, nhưng BigDecimal.equals() xem scale là một phần của trạng thái nên hai object này không bằng nhau theo equals.
+This value has unscaled value `1234500` and scale `4`. Numerically, `123.4500` equals `123.45`, but `BigDecimal.equals()` treats scale as part of state, so those two objects are not equal under `equals`.
 
-Khi kiểm tra Smile, hãy quyết định yêu cầu là:
+When testing Smile, decide whether the requirement is:
 
-- Bảo toàn giá trị số học.
-- Bảo toàn scale.
-- Bảo toàn biểu diễn có trailing zero.
+- Preserving numeric value.
+- Preserving scale.
+- Preserving representation with trailing zeros.
 
-Nếu chỉ cần so sánh số học, dùng compareTo. Nếu cần bảo toàn scale cho nghiệp vụ tiền tệ hoặc dữ liệu đo lường, hãy kiểm tra equals và scale sau round-trip.
+If only numeric comparison is needed, use `compareTo`. If preserving scale is required for currency or measurement data, check `equals` and `scale` after round-trip.
 
-## 9. CBOR: mô hình số theo chuẩn Concise Binary Object Representation
+## 9. CBOR: Numeric Model Under Concise Binary Object Representation
 
-CBOR là định dạng nhị phân được chuẩn hóa, có cấu trúc dữ liệu tổng quát và được thiết kế để mã hóa gọn. CBOR có major type dành cho unsigned integer, negative integer, byte string, text string, array, map, tag và simple value.
+CBOR is a standardized binary format with a general data structure designed for compact encoding. CBOR has major types for unsigned integer, negative integer, byte string, text string, array, map, tag, and simple value.
 
-Trong Jackson, có thể tạo mapper với CBORFactory:
+In Jackson, you can create a mapper with `CBORFactory`:
 
 ~~~java
 ObjectMapper cborMapper =
     new ObjectMapper(new CBORFactory());
 ~~~
 
-CBOR không yêu cầu schema cho các cấu trúc cơ bản. Parser có thể nhận ra kiểu token từ chính dữ liệu nhị phân. Tuy nhiên, một số tag và quy ước ứng dụng vẫn cần cả hai phía hiểu giống nhau.
+CBOR does not require a schema for basic structures. Parsers can identify token types directly from the binary data. However, certain tags and application conventions still need to be understood identically by both sides.
 
-## 10. CBOR integer: unsigned và negative
+## 10. CBOR Integers: Unsigned and Negative
 
-CBOR major type 0 biểu diễn số nguyên không âm. Major type 1 biểu diễn số nguyên âm theo quy tắc giá trị âm được mã hóa từ phép biến đổi dựa trên -1-n.
+CBOR major type 0 represents non-negative integers. Major type 1 represents negative integers according to the rule where negative values are encoded via a transformation based on `-1 - n`.
 
-Phần thông tin bổ sung của CBOR có thể mã hóa giá trị đến 64-bit. Điều này tạo ra một khác biệt quan trọng so với Java signed long:
+CBOR's additional information can encode values up to 64-bit. This creates an important difference from Java signed `long`:
 
-- Java long có miền từ -2^63 đến 2^63 - 1.
-- CBOR unsigned 64-bit có thể biểu diễn đến 2^64 - 1.
+- Java `long` has a range from `-2^63` to `2^63 - 1`.
+- CBOR 64-bit unsigned can represent up to `2^64 - 1`.
 
-Một số unsigned CBOR lớn hơn Long.MAX_VALUE không thể được biểu diễn trực tiếp bằng một Java long có dấu mà vẫn giữ cùng giá trị số học. Ứng dụng cần BigInteger hoặc một quy ước unsigned riêng.
+A CBOR unsigned number greater than `Long.MAX_VALUE` cannot be directly represented by a signed Java `long` while keeping the same numeric value. Applications need `BigInteger` or a dedicated unsigned convention.
 
-Không nên đọc một giá trị CBOR unsigned lớn vào long rồi coi kết quả âm là giá trị đúng. Cần kiểm tra kiểu token và cách module biểu diễn số ngoài miền signed.
+Do not read a large CBOR unsigned value into a `long` and treat a negative result as the true value. Check token types and how the module represents numbers outside the signed range.
 
-## 11. CBOR bignum và BigInteger
+## 11. CBOR Bignums and BigInteger
 
-CBOR định nghĩa tag 2 và tag 3 cho positive bignum và negative bignum. Các tag này cho phép biểu diễn số nguyên vượt quá miền integer 64-bit cơ bản.
+CBOR defines tag 2 and tag 3 for positive bignum and negative bignum. These tags allow representing integers beyond the basic 64-bit integer range.
 
-Về nguyên tắc:
+In principle:
 
-- Tag 2 biểu diễn số nguyên dương lớn bằng byte string.
-- Tag 3 biểu diễn số nguyên âm lớn theo quy tắc bignum của CBOR.
+- Tag 2 represents a large positive integer as a byte string.
+- Tag 3 represents a large negative integer according to CBOR bignum rules.
 
-Jackson CBOR có thể hỗ trợ BigInteger qua các quy tắc bignum của module, nhưng cần xác nhận phiên bản và cách cấu hình parser/generator. Đừng chỉ dựa vào việc chuẩn CBOR có tag bignum để kết luận module đang dùng chắc chắn hỗ trợ mọi trường hợp.
+Jackson CBOR can support `BigInteger` via the module's bignum rules, but verify the version and parser/generator configuration. Do not rely solely on the fact that the CBOR standard defines bignum tags to conclude the module in use definitely supports all cases.
 
 Test:
 
@@ -225,78 +225,78 @@ BigInteger decoded =
 assertEquals(value, decoded);
 ~~~
 
-Hãy kiểm tra cả số dương lớn và số âm có độ lớn vượt 64-bit.
+Test both large positive numbers and negative numbers whose magnitude exceeds 64-bit.
 
-## 12. CBOR floating-point
+## 12. CBOR Floating-Point
 
-CBOR hỗ trợ các dạng floating-point:
+CBOR supports floating-point forms:
 
 - Half precision, binary16.
 - Single precision, binary32.
 - Double precision, binary64.
 
-Binary16 có độ chính xác và miền biểu diễn nhỏ hơn binary32/binary64. Khi chuyển một giá trị Java float hoặc double sang định dạng có thể chọn độ rộng nhỏ hơn, cần xác nhận module có làm giảm precision hay không.
+Binary16 has smaller precision and range than binary32/binary64. When writing a Java `float` or `double` to a format that may choose a narrower width, verify whether the module reduces precision.
 
-CBOR cũng có thể biểu diễn các giá trị floating-point đặc biệt như NaN và positive/negative Infinity theo quy tắc IEEE 754 được định dạng hỗ trợ.
+CBOR can also represent special floating-point values such as `NaN` and positive/negative `Infinity` per IEEE 754 rules supported by the format.
 
-Với dữ liệu khoa học, hãy kiểm tra:
+For scientific data, test:
 
-- Giá trị nhỏ nhất/lớn nhất.
+- Minimum/maximum values.
 - Subnormal values.
 - Negative zero.
-- NaN.
-- Positive và negative Infinity.
-- Sai số sau khi chuyển đổi độ rộng.
+- `NaN`.
+- Positive and negative `Infinity`.
+- Error after width conversion.
 
-Nếu hợp đồng yêu cầu binary64, đừng để một tối ưu kích thước tự động ghi binary16 hoặc binary32 mà không có test.
+If the contract requires binary64, do not let a size optimization silently write binary16 or binary32 without tests.
 
-## 13. CBOR decimal fraction
+## 13. CBOR Decimal Fraction
 
-CBOR định nghĩa tag 4 cho decimal fraction. Dữ liệu có thể được biểu diễn như một cặp gồm exponent và mantissa:
+CBOR defines tag 4 for decimal fractions. Data can be represented as a pair consisting of exponent and mantissa:
 
 ~~~text
 tag(4) [exponent, mantissa]
 ~~~
 
-Giá trị số được hiểu theo dạng mantissa nhân 10 mũ exponent. Đây là một biểu diễn decimal dựa trên số nguyên, không phải floating-point binary.
+The numeric value is interpreted as `mantissa` multiplied by `10` to the power of `exponent`. This is an integer-based decimal representation, not binary floating-point.
 
-Ví dụ một giá trị có thể được biểu diễn với mantissa 12345 và exponent -2 để cho ra 123.45.
+For example, a value can be represented with mantissa `12345` and exponent `-2` to yield `123.45`.
 
-CBOR cũng có tag liên quan đến bigfloat. Tuy nhiên, mức hỗ trợ tag và ánh xạ trực tiếp thành BigDecimal/BigInteger trong Jackson phụ thuộc module và phiên bản.
+CBOR also has a tag related to bigfloats. However, the level of tag support and direct mapping to `BigDecimal`/`BigInteger` in Jackson depends on module and version.
 
-Khi trao đổi decimal qua CBOR, hãy kiểm tra:
+When exchanging decimals over CBOR, check:
 
-- Module có ghi tag decimal fraction không.
-- Parser có trả về BigDecimal hay một cấu trúc tagged value khác.
-- Scale có được bảo toàn không.
-- Consumer ngoài Jackson có hiểu tag 4 không.
+- Does the module write the decimal fraction tag?
+- Does the parser return `BigDecimal` or another tagged value structure?
+- Is scale preserved?
+- Do non-Jackson consumers understand tag 4?
 
-## 14. BSON: kiểu số gắn với tài liệu document
+## 14. BSON: Document-Oriented Numeric Types
 
-BSON là dạng biểu diễn nhị phân của document, thường được dùng trong hệ sinh thái MongoDB. BSON có các kiểu số cụ thể được đánh dấu trong document.
+BSON is a binary document representation commonly used in the MongoDB ecosystem. BSON has specific numeric types tagged inside documents.
 
-Các kiểu số quan trọng:
+Key numeric types:
 
 - Double.
 - 32-bit integer.
 - 64-bit integer.
 - Decimal128.
 
-BSON không có các kiểu integer 8-bit và 16-bit độc lập như Java byte và short. Các kiểu này thường được ánh xạ lên integer rộng hơn.
+BSON has no standalone 8-bit or 16-bit integer types like Java `byte` and `short`. These types are usually mapped to a wider integer.
 
-Khi dùng Jackson BSON module hoặc kết hợp Jackson với BSON driver, phải xác định rõ lớp nào chịu trách nhiệm cho codec. Một BSON driver có thể hỗ trợ Decimal128 tốt hơn một Jackson module cụ thể; không nên gộp hai khả năng thành một.
+When using a Jackson BSON module or combining Jackson with a BSON driver, identify clearly which layer owns the codec. A BSON driver may support `Decimal128` better than a specific Jackson module; do not conflate the two capabilities.
 
 ## 15. BSON int32
 
-BSON có kiểu int32 cho số nguyên có dấu 32-bit:
+BSON has the `int32` type for 32-bit signed integers:
 
 ~~~text
--2,147,483,648 đến 2,147,483,647
+-2,147,483,648 to 2,147,483,647
 ~~~
 
-Java int ánh xạ tự nhiên vào kiểu này. Byte và short có thể được mở rộng thành int32 khi serialize, nhưng sau khi đọc lại cần biết target Java type để chuyển về byte/short.
+Java `int` maps naturally to this type. `byte` and `short` may be widened to `int32` during serialization, though reading back requires knowing the target Java type to narrow back to `byte`/`short`.
 
-Test biên:
+Boundary test:
 
 ~~~java
 int[] values = {
@@ -308,114 +308,114 @@ int[] values = {
 };
 ~~~
 
-Nếu một số vượt miền int32, writer hoặc driver cần dùng int64 hoặc báo lỗi tùy kiểu dữ liệu và API. Không nên giả định mọi BSON writer tự động chọn int64 cho mọi kiểu Java Number.
+If a number exceeds the `int32` range, the writer or driver must use `int64` or report an error depending on data type and API. Do not assume every BSON writer automatically chooses `int64` for every Java `Number` type.
 
 ## 16. BSON int64
 
-BSON int64 là signed 64-bit integer, tương ứng tự nhiên với Java long:
+BSON `int64` is a signed 64-bit integer, corresponding naturally to Java `long`:
 
 ~~~text
 -9,223,372,036,854,775,808
-đến
+to
  9,223,372,036,854,775,807
 ~~~
 
-Các giá trị lớn hơn phạm vi này không thể lưu trong BSON int64. Nếu cần số nguyên lớn hơn, phải dùng một biểu diễn khác như Decimal128 nếu miền giá trị phù hợp, chuỗi thập phân hoặc một schema ứng dụng riêng.
+Values outside this range cannot be stored in BSON `int64`. If larger integers are needed, you must use another representation such as `Decimal128` if the range fits, a decimal string, or a custom application schema.
 
-Decimal128 không phải thay thế hoàn hảo cho BigInteger vì nó là decimal floating-point với precision hữu hạn.
+`Decimal128` is not a drop-in replacement for `BigInteger` because it is decimal floating-point with finite precision.
 
 ## 17. BSON double
 
-BSON double là IEEE 754 binary64. Nó phù hợp với Java double và thường được dùng cho số thực gần đúng.
+BSON `double` is IEEE 754 binary64. It matches Java `double` and is typically used for approximate real numbers.
 
-Những điểm cần nhớ:
+Points to remember:
 
-- 0.1 không có biểu diễn binary64 hữu hạn chính xác.
-- Số nguyên lớn hơn 2^53 có thể mất khả năng phân biệt từng đơn vị nếu lưu bằng double.
-- NaN và Infinity có thể tồn tại trong miền IEEE 754.
-- Negative zero có thể khác positive zero ở một số phép toán/bit-level.
+- `0.1` has no exact finite binary64 representation.
+- Integers larger than 2^53 can lose unit-level distinguishability if stored as `double`.
+- `NaN` and `Infinity` can exist within IEEE 754 range.
+- Negative zero can differ from positive zero in certain bit-level operations.
 
-Không dùng BSON double cho số tiền hoặc decimal cần chính xác chỉ vì Java double dễ dùng. Nếu cần decimal, hãy đánh giá Decimal128 hoặc một biểu diễn decimal khác.
+Do not use BSON `double` for monetary values or exact decimals just because Java `double` is convenient. If exact decimal is required, evaluate `Decimal128` or another decimal representation.
 
 ## 18. BSON Decimal128
 
-Decimal128 là kiểu decimal floating-point có precision tối đa 34 chữ số có nghĩa theo định dạng IEEE 754 decimal128. Nó có miền exponent hữu hạn và không phải số thập phân precision tùy ý.
+`Decimal128` is a decimal floating-point type with a maximum precision of 34 significant digits per IEEE 754 decimal128. It has a finite exponent range and is not an arbitrary-precision decimal.
 
-So với double:
+Compared with `double`:
 
-- Decimal128 dùng cơ số thập phân cho biểu diễn decimal.
-- Nhiều giá trị decimal như 0.1 có thể được biểu diễn chính xác nếu nằm trong giới hạn precision/exponent.
-- Precision bị giới hạn ở 34 chữ số có nghĩa.
-- Một BigDecimal có precision hoặc scale ngoài miền Decimal128 có thể cần làm tròn hoặc bị từ chối.
+- `Decimal128` uses base 10 for decimal representation.
+- Many decimal values such as `0.1` can be represented exactly if within precision/exponent limits.
+- Precision is capped at 34 significant digits.
+- A `BigDecimal` with precision or scale outside `Decimal128` range may require rounding or be rejected.
 
-Ví dụ giá trị:
+Example value:
 
 ~~~text
 1234567890123456789012345678901234.56
 ~~~
 
-có nhiều hơn 34 chữ số có nghĩa và không thể được giữ nguyên hoàn toàn trong Decimal128.
+has more than 34 significant digits and cannot be preserved completely in `Decimal128`.
 
-Khi chuyển BigDecimal sang Decimal128, cần xác định chính sách rounding và overflow. Không nên âm thầm làm tròn dữ liệu tiền tệ mà không có quy tắc nghiệp vụ.
+When converting `BigDecimal` to `Decimal128`, define rounding and overflow policies. Do not silently round monetary data without business rules.
 
-## 19. BSON và BigDecimal không đồng nghĩa
+## 19. BSON and BigDecimal Are Not Synonymous
 
-Java BigDecimal có precision và scale tùy ý. BSON Decimal128 có giới hạn cụ thể. Do đó, việc ánh xạ BigDecimal sang Decimal128 là phép chuyển đổi có giới hạn.
+Java `BigDecimal` has arbitrary precision and scale. BSON `Decimal128` has concrete limits. Thus, mapping `BigDecimal` to `Decimal128` is a bounded conversion.
 
-Một số Jackson BSON module có thể:
+Some Jackson BSON modules may:
 
-- Ánh xạ BigDecimal vào BSON Decimal128.
-- Dùng string hoặc một representation khác.
-- Yêu cầu custom serializer/deserializer.
-- Không hỗ trợ BigDecimal trực tiếp ở phiên bản đang dùng.
+- Map `BigDecimal` to BSON `Decimal128`.
+- Use strings or another representation.
+- Require a custom serializer/deserializer.
+- Not support `BigDecimal` directly in the version in use.
 
-Hãy kiểm tra API thực tế của module/driver. Với MongoDB Java driver, kiểu Decimal128 thường là kiểu riêng; việc convert BigDecimal cần API chuyển đổi của driver và có thể ném lỗi nếu giá trị nằm ngoài miền.
+Check the actual API of your module/driver. With the MongoDB Java driver, `Decimal128` is typically a dedicated type; converting `BigDecimal` uses the driver's conversion API and can throw an error if the value is out of range.
 
-Nếu cần giữ BigDecimal bất kỳ precision, có thể lưu unscaled integer và scale thành hai field, hoặc lưu decimal string theo một schema rõ ràng. Hai cách này cần consumer cùng tuân thủ.
+If `BigDecimal` of arbitrary precision must be kept, you can store the unscaled integer and scale as two fields, or store a decimal string under an explicit schema. Both approaches require consumer compliance.
 
-## 20. Avro: định dạng nhị phân dựa trên schema
+## 20. Avro: Schema-Based Binary Format
 
-Avro là định dạng dữ liệu nhị phân có schema. Schema mô tả record, field và kiểu dữ liệu; binary payload thường không lặp lại toàn bộ tên field và kiểu như một định dạng self-describing.
+Avro is a schema-based binary data format. The schema describes records, fields, and data types; binary payloads typically do not repeat all field names and types like a self-describing format.
 
-Các primitive numeric của Avro:
+Avro numeric primitives:
 
-- int: số nguyên có dấu 32-bit.
-- long: số nguyên có dấu 64-bit.
-- float: IEEE 754 binary32.
-- double: IEEE 754 binary64.
+- `int`: 32-bit signed integer.
+- `long`: 64-bit signed integer.
+- `float`: IEEE 754 binary32.
+- `double`: IEEE 754 binary64.
 
-Avro không có primitive unsigned integer, BigInteger hay BigDecimal độc lập. Decimal được mô tả bằng logical type trên underlying bytes hoặc fixed.
+Avro has no standalone primitive unsigned integer, `BigInteger`, or `BigDecimal`. Decimals are described using a logical type over underlying `bytes` or `fixed`.
 
-Điều này khiến schema trở thành một phần thiết yếu của khả năng đọc dữ liệu. Reader cần writer schema hoặc cơ chế schema resolution tương ứng để diễn giải binary payload.
+This makes the schema essential for reading data. Readers need the writer schema or corresponding schema resolution mechanism to interpret binary payloads.
 
-## 21. Avro int và long
+## 21. Avro int and long
 
-Avro int là signed 32-bit; Avro long là signed 64-bit. Khi mapping Java:
+Avro `int` is signed 32-bit; Avro `long` is signed 64-bit. Java mappings:
 
-| Avro type | Java type thường dùng |
+| Avro type | Common Java type |
 |---|---|
 | int | int / Integer |
 | long | long / Long |
 
-Byte và short có thể được chuyển vào Avro int nếu giá trị nằm trong miền. Nhưng Avro schema không ghi lại rằng field ban đầu là byte hay short.
+`byte` and `short` can be passed into Avro `int` if values are within range. However, Avro schemas do not record that the field was originally `byte` or `short`.
 
-Khi đọc vào kiểu hẹp, phải kiểm tra overflow. Nếu schema là long nhưng DTO Java dùng int, một giá trị lớn hơn Integer.MAX_VALUE không thể được biểu diễn đúng.
+When reading into a narrower type, check for overflow. If the schema is `long` while the Java DTO uses `int`, a value larger than `Integer.MAX_VALUE` cannot be represented accurately.
 
-Không nên dùng Avro int cho một counter có thể tăng vượt 2^31-1 chỉ vì dữ liệu hiện tại còn nhỏ. Hãy chọn long từ đầu nếu miền nghiệp vụ yêu cầu.
+Do not use Avro `int` for a counter that may grow beyond `2^31-1` just because current values are small. Choose `long` from the start if the business domain calls for it.
 
-## 22. Avro float và double
+## 22. Avro float and double
 
-Avro float là binary32 và double là binary64. Đây là floating-point nhị phân, không phải decimal chính xác.
+Avro `float` is binary32 and `double` is binary64. These are binary floating-point, not exact decimals.
 
-Nếu schema dùng float nhưng Java model giữ double, giá trị có thể bị giảm precision khi encode. Khi schema dùng double và Java đọc vào float, giá trị có thể bị làm tròn hoặc không biểu diễn được.
+If the schema uses `float` while the Java model holds `double`, values can lose precision on encoding. When the schema uses `double` and Java reads into `float`, values can be rounded or unrepresentable.
 
-Với phép đo khoa học, tọa độ hoặc số liệu chấp nhận sai số, float/double có thể phù hợp. Với tiền tệ, thuế hoặc tỷ lệ cần decimal chính xác, nên dùng logical decimal thay vì float/double.
+For scientific measurements, coordinates, or figures tolerant of error, `float`/`double` may fit. For currency, taxes, or rates requiring exact decimals, use logical decimal instead of `float`/`double`.
 
-## 23. Avro decimal logical type
+## 23. Avro Decimal Logical Type
 
-Avro định nghĩa logical type decimal trên underlying bytes hoặc fixed. Giá trị được biểu diễn bằng unscaled integer theo two's-complement big-endian, cùng precision và scale trong schema.
+Avro defines the `decimal` logical type over underlying `bytes` or `fixed`. Values are represented by a two's-complement big-endian unscaled integer, along with `precision` and `scale` in the schema.
 
-Ví dụ schema:
+Example schema:
 
 ~~~json
 {
@@ -426,49 +426,49 @@ Ví dụ schema:
 }
 ~~~
 
-Với precision 18 và scale 2, schema mô tả số decimal có tối đa 18 chữ số có nghĩa theo quy tắc Avro decimal. Scale 2 nghĩa giá trị được diễn giải với hai chữ số thập phân.
+With `precision` 18 and `scale` 2, the schema describes a decimal with at most 18 significant digits under Avro decimal rules. `scale` 2 means the value is interpreted with two decimal places.
 
-Ví dụ unscaled value 12345 với scale 2 biểu diễn 123.45.
+For example, unscaled value `12345` with scale `2` represents `123.45`.
 
-Schema decimal phải được thống nhất giữa writer và reader. Hai schema có precision/scale khác nhau không thể được xem là tương đương chỉ vì cả hai cùng dùng bytes.
+Decimal schemas must be agreed upon between writer and reader. Two schemas with different precision/scale cannot be treated as equivalent just because both use `bytes`.
 
-## 24. Avro decimal và BigDecimal
+## 24. Avro Decimal and BigDecimal
 
-Trong Avro Java ecosystem, logical decimal thường được chuyển qua Conversion giữa Avro decimal và Java BigDecimal. Jackson Avro module có thể tham gia mapping nhưng cần schema và conversion hỗ trợ phù hợp.
+In the Avro Java ecosystem, logical decimals are typically converted via a `Conversion` between Avro decimal and Java `BigDecimal`. The Jackson Avro module can participate in mapping, but requires appropriate schema and conversion support.
 
-Hãy kiểm tra:
+Verify:
 
-- Logical type decimal có được nhận diện không.
-- Schema có precision/scale phù hợp dữ liệu không.
-- Avro conversion được đăng ký hoặc kích hoạt như thế nào trong phiên bản đang dùng.
-- BigDecimal được serialize và deserialize có giữ scale mong muốn không.
-- Consumer dùng Avro GenericRecord, SpecificRecord hay Jackson có cùng cách chuyển đổi không.
+- Is the `decimal` logical type recognized?
+- Do schema precision/scale fit the data?
+- How is the Avro conversion registered or enabled in the version in use?
+- Does `BigDecimal` preserve the desired scale across serialization and deserialization?
+- Do consumers using Avro `GenericRecord`, `SpecificRecord`, or Jackson perform the same conversion?
 
-Không nên chỉ thấy schema underlying là bytes rồi giả định BigDecimal sẽ tự động được xử lý đúng. Nếu logical type bị bỏ qua, ứng dụng có thể nhận ByteBuffer/byte[] hoặc representation khác thay vì BigDecimal.
+Do not look at an underlying `bytes` schema and assume `BigDecimal` will automatically be handled properly. If the logical type is ignored, the application may receive `ByteBuffer`/`byte[]` or another representation instead of `BigDecimal`.
 
-## 25. Avro schema evolution và kiểu số
+## 25. Avro Schema Evolution and Numeric Types
 
-Avro có quy tắc schema resolution. Việc đổi kiểu numeric cần được đánh giá theo khả năng promotion được chuẩn hỗ trợ và schema compatibility policy.
+Avro has schema resolution rules. Changing numeric types must be evaluated according to standard-supported promotions and schema compatibility policies.
 
-Một số promotion như int sang long hoặc float sang double được Avro định nghĩa trong quá trình resolution. Nhưng không phải mọi chuyển đổi đều hợp lệ hoặc không mất dữ liệu.
+Some promotions such as `int` to `long` or `float` to `double` are defined by Avro during resolution. However, not every conversion is valid or lossless.
 
-Ví dụ:
+For example:
 
-- int sang long có thể mở rộng miền số nguyên.
-- float sang double có thể giữ giá trị float ban đầu chính xác trong miền double.
-- long sang int có thể mất dữ liệu và không phải promotion an toàn.
-- double sang float có thể mất precision.
-- Thay decimal precision/scale cần kiểm tra quy tắc logical type và miền giá trị.
+- `int` to `long` can widen the integer range.
+- `float` to `double` can preserve the original `float` value accurately within `double` range.
+- `long` to `int` can lose data and is not a safe promotion.
+- `double` to `float` can lose precision.
+- Changing decimal precision/scale requires checking logical type rules and value ranges.
 
-Không nên dựa vào Jackson coercion để thay thế schema resolution của Avro. Schema là hợp đồng wire format.
+Do not rely on Jackson coercion to replace Avro schema resolution. The schema is the wire format contract.
 
-## 26. Protobuf: kiểu số khai báo trong .proto
+## 26. Protobuf: Numeric Types Declared in .proto
 
-Protocol Buffers (Protobuf) là định dạng binary dựa trên schema message. Các field có field number và type được định nghĩa trong file .proto.
+Protocol Buffers (Protobuf) is a binary format based on message schemas. Fields have field numbers and types defined in `.proto` files.
 
-Protobuf có nhiều kiểu số:
+Protobuf has several numeric types:
 
-| Nhóm | Kiểu |
+| Group | Types |
 |---|---|
 | Signed integer varint | int32, int64 |
 | Signed integer ZigZag | sint32, sint64 |
@@ -477,24 +477,24 @@ Protobuf có nhiều kiểu số:
 | Fixed-width signed | sfixed32, sfixed64 |
 | Floating-point | float, double |
 
-Protobuf không có kiểu BigInteger hoặc BigDecimal chuẩn. Nếu cần decimal chính xác, phải dùng message riêng, string hoặc một kiểu quy ước như unscaled integer cộng scale.
+Protobuf has no standard `BigInteger` or `BigDecimal` type. If exact decimals are needed, you must use a dedicated message, string, or convention such as unscaled integer plus scale.
 
-## 27. Protobuf int32 và int64
+## 27. Protobuf int32 and int64
 
-int32 và int64 là số nguyên có dấu. Dạng wire varint có hiệu quả với các giá trị nhỏ không âm, nhưng số âm của int32/int64 có thể cần nhiều byte hơn do cách mã hóa.
+`int32` and `int64` are signed integers. Varint wire encoding is efficient for small non-negative values, but negative `int32`/`int64` values can require more bytes due to encoding rules.
 
-Java mapping thường là:
+Common Java mapping:
 
 | Protobuf | Java |
 |---|---|
 | int32 | int |
 | int64 | long |
 
-Protobuf int32 có một chi tiết cần chú ý khi giá trị âm: encoding varint của int32 âm thường chiếm 10 byte. Nếu miền dữ liệu thường có số âm và kích thước quan trọng, sint32 hoặc sfixed32 có thể phù hợp hơn tùy phân phối giá trị.
+Protobuf `int32` has an important detail when values are negative: varint encoding of negative `int32` typically takes 10 bytes. If the data domain frequently contains negative numbers and size matters, `sint32` or `sfixed32` may be more suitable depending on value distribution.
 
-## 28. Protobuf sint32 và sint64 dùng ZigZag
+## 28. Protobuf sint32 and sint64 Using ZigZag
 
-ZigZag ánh xạ số nguyên có dấu thành số không âm để giá trị âm nhỏ cũng có varint ngắn:
+ZigZag maps signed integers to non-negative integers so small negative values also have short varints:
 
 - 0 → 0
 - -1 → 1
@@ -502,55 +502,55 @@ ZigZag ánh xạ số nguyên có dấu thành số không âm để giá trị 
 - -2 → 3
 - 2 → 4
 
-Do đó, sint32/sint64 thường tiết kiệm hơn int32/int64 khi giá trị âm nhỏ xuất hiện thường xuyên.
+Thus, `sint32`/`sint64` are generally more compact than `int32`/`int64` when small negative values occur frequently.
 
-Điều này là khác biệt về kích thước wire encoding, không phải khác biệt về miền giá trị. Hai kiểu vẫn biểu diễn signed integer trong độ rộng tương ứng.
+This is a difference in wire encoding size, not a difference in value range. Both types still represent signed integers of their respective widths.
 
-Không đổi field type từ int32 sang sint32 tùy tiện sau khi đã phát hành schema. Chúng có wire type tương tự nhưng cách diễn giải payload khác nhau; thay đổi có thể làm reader hiểu sai dữ liệu.
+Do not arbitrarily change a field type from `int32` to `sint32` after a schema has been published. They share a similar wire type, yet payload interpretation differs; changing it can cause readers to misinterpret data.
 
-## 29. Protobuf uint32 và uint64
+## 29. Protobuf uint32 and uint64
 
-Protobuf có unsigned integer:
+Protobuf provides unsigned integers:
 
-- uint32: 0 đến 2^32 - 1.
-- uint64: 0 đến 2^64 - 1.
+- `uint32`: `0` to `2^32 - 1`.
+- `uint64`: `0` to `2^64 - 1`.
 
-Java không có primitive unsigned 32-bit/64-bit tương ứng. Generated Java code thường dùng int và long để giữ bit pattern.
+Java has no corresponding unsigned 32-bit/64-bit primitives. Generated Java code typically uses `int` and `long` to hold the bit pattern.
 
-Với uint32, nếu giá trị lớn hơn Integer.MAX_VALUE, biến int có thể hiển thị thành số âm nếu in trực tiếp. Dùng Integer.toUnsignedLong để lấy giá trị số học không dấu.
+For `uint32`, if a value exceeds `Integer.MAX_VALUE`, the `int` variable will display as negative if printed directly. Use `Integer.toUnsignedLong` to obtain the unsigned numeric value.
 
-Với uint64, giá trị lớn hơn Long.MAX_VALUE không thể biểu diễn dưới dạng Java long có dấu theo nghĩa số học. Có thể cần logic unsigned hoặc BigInteger ở tầng ứng dụng.
+For `uint64`, values greater than `Long.MAX_VALUE` cannot be represented as a signed Java `long` numerically. Application-level unsigned logic or `BigInteger` may be required.
 
-Không nên dùng phép so sánh signed thông thường cho uint64 nếu miền giá trị có thể vượt Long.MAX_VALUE. Hãy dùng helper unsigned hoặc kiểu wrapper được thiết kế rõ.
+Do not use ordinary signed comparisons for `uint64` if values can exceed `Long.MAX_VALUE`. Use unsigned helpers or an explicitly designed wrapper type.
 
-## 30. Protobuf fixed32, fixed64, sfixed32 và sfixed64
+## 30. Protobuf fixed32, fixed64, sfixed32, and sfixed64
 
-Các kiểu fixed-width luôn dùng số byte cố định:
+Fixed-width types always use a fixed number of bytes:
 
-- fixed32: 32-bit unsigned.
-- sfixed32: 32-bit signed.
-- fixed64: 64-bit unsigned.
-- sfixed64: 64-bit signed.
+- `fixed32`: 32-bit unsigned.
+- `sfixed32`: 32-bit signed.
+- `fixed64`: 64-bit unsigned.
+- `sfixed64`: 64-bit signed.
 
-Khác với varint, kích thước không phụ thuộc giá trị. Với các số thường lớn hoặc cần đọc nhanh, fixed-width có thể phù hợp; với số nhỏ, varint thường tiết kiệm hơn.
+Unlike varints, size does not depend on value. For consistently large numbers or fast reads, fixed-width may fit; for small numbers, varint is usually more compact.
 
-Chọn kiểu dựa trên miền giá trị và phân phối dữ liệu, không chỉ dựa vào tên Java type. Field number và wire type đã công bố phải được giữ ổn định khi schema tiến hóa.
+Choose types based on value range and data distribution, not solely on Java type names. Published field numbers and wire types must remain stable as schemas evolve.
 
-## 31. Protobuf float và double
+## 31. Protobuf float and double
 
-Protobuf float là IEEE 754 binary32; double là binary64. Chúng lưu số gần đúng, không phải decimal chính xác.
+Protobuf `float` is IEEE 754 binary32; `double` is binary64. They store approximate numbers, not exact decimals.
 
-Nếu cần:
+When needed:
 
-- Số đo có sai số cho phép: float/double có thể phù hợp.
-- Số tiền: tránh float/double; dùng decimal message hoặc unscaled integer.
-- Số nguyên lớn: dùng int64/uint64 hoặc một representation BigInteger.
+- Measurements with tolerable error: `float`/`double` may fit.
+- Money: avoid `float`/`double`; use a decimal message or unscaled integer.
+- Large integers: use `int64`/`uint64` or a `BigInteger` representation.
 
-Protobuf float/double có thể biểu diễn các giá trị đặc biệt theo IEEE 754 như NaN và Infinity. Consumer phải có chính sách xử lý các giá trị này, nhất là khi dữ liệu sau đó được chuyển sang JSON, database hoặc ngôn ngữ không hỗ trợ chúng theo cùng cách.
+Protobuf `float`/`double` can represent IEEE 754 special values such as `NaN` and `Infinity`. Consumers must have a policy for handling these values, especially when data is later converted to JSON, databases, or languages that do not support them identically.
 
-## 32. Protobuf không có decimal primitive
+## 32. Protobuf Has No Decimal Primitive
 
-Một message có thể biểu diễn decimal theo cặp unscaled value và scale:
+A message can represent decimals as a pair of unscaled value and scale:
 
 ~~~proto
 message DecimalValue {
@@ -559,7 +559,7 @@ message DecimalValue {
 }
 ~~~
 
-Hoặc với miền nhỏ hơn, có thể dùng int64 unscaled value và scale:
+Or for smaller ranges, an `int64` unscaled value and scale can be used:
 
 ~~~proto
 message Money {
@@ -568,49 +568,49 @@ message Money {
 }
 ~~~
 
-Thiết kế cụ thể cần định nghĩa:
+The specific design must define:
 
-- Quy ước dấu và byte order.
-- Scale âm/dương có cho phép không.
-- Precision tối đa.
-- Overflow xử lý thế nào.
-- Có normalize trailing zeros hay giữ scale không.
+- Sign convention and byte order.
+- Whether negative/positive scales are allowed.
+- Maximum precision.
+- How overflow is handled.
+- Whether trailing zeros are normalized or scale is preserved.
 
-Một lựa chọn khác là lưu decimal dạng string. String dễ đọc và giữ chữ số nhưng cần parse/validate ở cả hai phía, đồng thời cần định nghĩa canonical representation.
+Another option is storing decimals as strings. Strings are readable and preserve digits, but require parsing/validation on both sides as well as a defined canonical representation.
 
-## 33. Protobuf JSON mapping không phải binary wire format
+## 33. Protobuf JSON Mapping Is Not the Binary Wire Format
 
-Protobuf có một JSON mapping riêng. Ví dụ, int64 và uint64 thường được biểu diễn dưới dạng JSON string trong mapping chuẩn để tránh mất precision ở các môi trường JavaScript dùng Number.
+Protobuf has a dedicated JSON mapping. For instance, `int64` and `uint64` are typically represented as JSON strings in the standard mapping to avoid precision loss in JavaScript environments using `Number`.
 
-Điều đó không có nghĩa binary Protobuf lưu int64 như chuỗi. Binary wire format vẫn dùng varint hoặc fixed-width theo field type.
+That does not mean binary Protobuf stores `int64` as strings. The binary wire format still uses varint or fixed-width according to the field type.
 
-Hãy phân biệt:
+Distinguish:
 
-- Binary Protobuf: dữ liệu nhị phân theo wire type.
-- Protobuf JSON: quy tắc chuyển message sang JSON text.
-- Jackson JSON: cách ObjectMapper serialize POJO hoặc generated class.
+- Binary Protobuf: binary data following wire types.
+- Protobuf JSON: rules converting messages to JSON text.
+- Jackson JSON: how `ObjectMapper` serializes POJOs or generated classes.
 
-Không nên dùng hành vi của Protobuf JSON để kết luận kiểu số trên binary wire format.
+Do not use Protobuf JSON behavior to infer numeric types on the binary wire format.
 
-## 34. Ion: định dạng dữ liệu có mô hình số phong phú
+## 34. Ion: Data Format with a Rich Numeric Model
 
-Amazon Ion là định dạng dữ liệu tự mô tả, có cả text và binary representation. Ion có kiểu số nguyên, float và decimal. Ion integer hỗ trợ độ chính xác lớn, còn decimal có mô hình thập phân với exponent/scale riêng.
+Amazon Ion is a self-describing data format with both text and binary representations. Ion has integer, float, and decimal types. Ion integers support arbitrary precision, while decimals have a base-10 model with separate exponent/scale.
 
-Ion phù hợp với các hệ thống cần dữ liệu có kiểu phong phú và khả năng biểu diễn số chính xác. Jackson Ion module có thể cung cấp mapper tích hợp với Databind, nhưng mức ánh xạ cụ thể phụ thuộc phiên bản module và Ion Java library.
+Ion suits systems requiring richly typed data and exact numeric representation. The Jackson Ion module can provide a mapper integrated with Databind, though exact mappings depend on the module version and Ion Java library.
 
-Khi đánh giá Ion, cần kiểm tra:
+When evaluating Ion, check:
 
-- BigInteger có được round-trip không.
-- BigDecimal có giữ precision/scale không.
-- Float có dùng binary floating-point như kỳ vọng không.
-- Timestamp và các typed value khác có ảnh hưởng schema không.
-- Consumer không dùng Jackson có đọc đúng binary Ion không.
+- Does `BigInteger` round-trip properly?
+- Does `BigDecimal` preserve precision/scale?
+- Does `Float` use binary floating-point as expected?
+- Do timestamps and other typed values affect the schema?
+- Do non-Jackson consumers read binary Ion accurately?
 
-## 35. Ion integer và BigInteger
+## 35. Ion Integer and BigInteger
 
-Ion integer có thể biểu diễn số nguyên có độ lớn tùy ý, khác với các định dạng chỉ có integer 32/64-bit cơ bản.
+Ion integers can represent integers of arbitrary magnitude, unlike formats limited to basic 32/64-bit integers.
 
-Ví dụ:
+Example:
 
 ~~~java
 BigInteger value = new BigInteger(
@@ -618,162 +618,162 @@ BigInteger value = new BigInteger(
 );
 ~~~
 
-Với Ion, khả năng biểu diễn của định dạng phù hợp với BigInteger. Tuy nhiên, cần kiểm tra Jackson Ion module có ánh xạ trực tiếp giá trị đó về BigInteger trong phiên bản sử dụng hay không.
+With Ion, the format's expressive capability matches `BigInteger`. However, check whether the Jackson Ion module maps that value directly back to `BigInteger` in the version you use.
 
-Định dạng hỗ trợ không đồng nghĩa mọi thư viện ngôn ngữ đều có API thuận tiện giống nhau. Nếu dữ liệu được trao đổi đa ngôn ngữ, cần test với Ion implementation của consumer.
+Format support does not mean every language library offers equally convenient APIs. If data is exchanged across languages, test with the consumer's Ion implementation.
 
-## 36. Ion decimal
+## 36. Ion Decimal
 
-Ion decimal là kiểu thập phân có precision tùy ý theo mô hình Ion, khác với binary floating-point. Nó phù hợp với số tiền và dữ liệu cần giữ chữ số thập phân chính xác.
+Ion decimal is an arbitrary-precision decimal type under Ion's model, distinct from binary floating-point. It suits monetary amounts and data requiring exact decimal digits.
 
-Ion decimal có thể lưu giá trị như:
+Ion decimal can store values such as:
 
 ~~~text
 123.4500
 ~~~
 
-và giữ thông tin decimal theo mô hình định dạng. Tuy nhiên, ứng dụng cần xác định có yêu cầu bảo toàn exponent/scale hay chỉ cần giá trị số học.
+and preserve decimal information per the format's model. Still, applications must decide whether preserving exponent/scale is required or only numeric value.
 
-Khi ánh xạ vào Java BigDecimal, hãy test:
+When mapping to Java `BigDecimal`, test:
 
-- Precision lớn.
-- Scale dương và âm.
+- High precision.
+- Positive and negative scales.
 - Trailing zeros.
-- Số rất nhỏ và rất lớn.
-- Giá trị âm.
-- Round-trip qua binary Ion.
+- Very small and very large numbers.
+- Negative values.
+- Round-trips through binary Ion.
 
-## 37. So sánh decimal giữa BSON, CBOR, Avro, Protobuf và Ion
+## 37. Comparing Decimals Across BSON, CBOR, Avro, Protobuf, and Ion
 
-| Định dạng | Cách biểu diễn decimal | Giới hạn/điều kiện chính |
+| Format | Decimal representation | Key limits/conditions |
 |---|---|---|
-| BSON | Decimal128 | Precision hữu hạn 34 chữ số có nghĩa; exponent hữu hạn |
-| CBOR | Decimal fraction tag, mantissa/exponent | Cần consumer hiểu tag và module hỗ trợ |
-| Avro | Logical decimal trên bytes/fixed | Precision và scale nằm trong schema |
-| Protobuf | Không có primitive decimal chuẩn | Cần custom message, integer+scale hoặc string |
-| Ion | Decimal native | Precision lớn; kiểm tra mapping Java/module |
-| Smile | Hỗ trợ số lớn theo khả năng Smile/Jackson | Kiểm tra module, scale và consumer |
+| BSON | Decimal128 | Finite precision of 34 significant digits; finite exponent |
+| CBOR | Decimal fraction tag, mantissa/exponent | Consumer must understand tags and module must support them |
+| Avro | Logical decimal on bytes/fixed | Precision and scale live in schema |
+| Protobuf | No standard primitive decimal | Requires custom message, integer+scale, or string |
+| Ion | Native decimal | Large precision; check Java/module mapping |
+| Smile | Supports large numbers per Smile/Jackson capabilities | Check module, scale, and consumers |
 
-Nếu yêu cầu tiền tệ với scale cố định và schema quản lý tập trung, Avro decimal hoặc một Protobuf Decimal message có thể phù hợp. Nếu cần decimal có precision lớn và không muốn schema định nghĩa từng field, Ion hoặc CBOR decimal tag có thể đáng xem xét. Nếu làm việc với MongoDB, Decimal128 là lựa chọn native nhưng cần chấp nhận giới hạn precision.
+If monetary values require fixed scale and centralized schema governance, Avro decimal or a Protobuf `Decimal` message may fit. If high-precision decimals are needed without defining a schema for every field, Ion or CBOR decimal tags may be worth considering. When working with MongoDB, `Decimal128` is native, provided its precision limits are acceptable.
 
-Không có một định dạng thắng trong mọi trường hợp. Hãy chọn theo precision, interoperability, schema governance và hỗ trợ thư viện.
+No single format wins in every scenario. Choose based on precision, interoperability, schema governance, and library support.
 
-## 38. Độ chính xác binary floating-point
+## 38. Binary Floating-Point Precision
 
-Float và double lưu giá trị theo hệ nhị phân. Nhiều số thập phân không có biểu diễn nhị phân hữu hạn:
+`float` and `double` store values in base 2. Many decimal numbers have no finite binary representation:
 
 ~~~java
 double value = 0.1;
 System.out.println(value);
 ~~~
 
-Giá trị lưu trong binary64 gần với 0.1 nhưng không chính xác tuyệt đối. Điều này không phải lỗi của Smile, CBOR, BSON, Avro hay Protobuf; đó là đặc tính của IEEE 754 binary floating-point.
+The value stored in binary64 is close to `0.1` but not exact. This is not a bug in Smile, CBOR, BSON, Avro, or Protobuf; it is a property of IEEE 754 binary floating-point.
 
-Nếu serialize một double sang định dạng khác rồi đọc lại double, giá trị thường có thể round-trip theo bit pattern tùy định dạng và module. Nhưng nếu convert BigDecimal thành double trước khi serialize, precision decimal đã mất từ trước.
+If a `double` is serialized to another format and read back into `double`, the value can usually round-trip at the bit pattern level depending on format and module. However, if a `BigDecimal` is converted to `double` before serialization, decimal precision is already lost beforehand.
 
-Để giữ decimal chính xác, hãy dùng decimal representation hoặc integer minor units với quy tắc scale rõ ràng.
+To preserve exact decimals, use decimal representations or integer minor units with explicit scale rules.
 
-## 39. BigDecimal.equals và compareTo trong kiểm thử
+## 39. BigDecimal.equals and compareTo in Testing
 
-BigDecimal:
+`BigDecimal`:
 
 ~~~java
 BigDecimal a = new BigDecimal("1.0");
 BigDecimal b = new BigDecimal("1.00");
 ~~~
 
-Hai giá trị có cùng giá trị số học:
+Both values have the same numeric value:
 
 ~~~java
 a.compareTo(b) == 0
 ~~~
 
-nhưng:
+but:
 
 ~~~java
 a.equals(b) == false
 ~~~
 
-vì scale khác nhau. Khi kiểm thử round-trip:
+because their scales differ. When testing round-trips:
 
-- Dùng compareTo nếu chỉ quan tâm giá trị số học.
-- Dùng equals nếu scale là một phần hợp đồng.
-- Kiểm tra scale riêng nếu cần bảo toàn định dạng decimal.
+- Use `compareTo` if only numeric value matters.
+- Use `equals` if scale is part of the contract.
+- Assert `scale` explicitly if decimal formatting must be preserved.
 
-Một test chỉ dùng compareTo có thể bỏ qua việc format scale đã bị thay đổi.
+A test using only `compareTo` can miss silent changes to scale.
 
-## 40. BigInteger và overflow
+## 40. BigInteger and Overflow
 
-BigInteger không bị giới hạn ở 64-bit, nhưng các wire format có thể có giới hạn. Trước khi chuyển:
+`BigInteger` is not limited to 64-bit, whereas wire formats may have limits. Before converting:
 
 ~~~java
 BigInteger value = new BigInteger("999999999999999999999");
 long narrowed = value.longValue();
 ~~~
 
-longValue() có thể bỏ các bit cao và không báo overflow. Nếu cần chuyển an toàn:
+`longValue()` can drop high-order bits without reporting overflow. To convert safely:
 
 ~~~java
 long exact = value.longValueExact();
 ~~~
 
-Phương thức exact ném ArithmeticException nếu giá trị không vừa long.
+The `exact` method throws `ArithmeticException` if the value does not fit in a `long`.
 
-Tương tự, khi đọc wire value vào int/long, cần kiểm tra module có từ chối giá trị ngoài miền hay có coercion. Đừng dùng một phép cast hẹp rồi giả định dữ liệu được bảo toàn.
+Similarly, when reading wire values into `int`/`long`, verify whether the module rejects out-of-range values or coerces them. Never perform a narrowing cast and assume data is preserved.
 
-## 41. Unsigned integer trong Java
+## 41. Unsigned Integers in Java
 
-Java primitive int và long là signed. Một định dạng hỗ trợ unsigned 64-bit có thể mang giá trị lớn hơn Long.MAX_VALUE.
+Java primitive `int` and `long` are signed. A format supporting 64-bit unsigned integers can carry values greater than `Long.MAX_VALUE`.
 
-Với uint32:
+For `uint32`:
 
 ~~~java
 int raw = -1;
 long unsigned = Integer.toUnsignedLong(raw);
 ~~~
 
-unsigned có giá trị 4294967295.
+`unsigned` has the value `4294967295`.
 
-Với uint64, Java cung cấp một số helper như Long.toUnsignedString và Long.compareUnsigned. Nếu cần số học tổng quát hoặc chuyển thành decimal, có thể cần BigInteger được tạo từ biểu diễn unsigned.
+For `uint64`, Java provides helpers such as `Long.toUnsignedString` and `Long.compareUnsigned`. For general arithmetic or decimal conversion, a `BigInteger` constructed from the unsigned representation may be needed.
 
-Không nên:
+Avoid:
 
-- So sánh uint64 bằng toán tử signed thông thường.
-- Ghi giá trị unsigned thành decimal string mà không định nghĩa rõ.
-- Ép uint64 vào BigInteger mà quên xử lý bit dấu.
+- Comparing `uint64` with ordinary signed operators.
+- Writing unsigned values as decimal strings without defining the convention.
+- Casting `uint64` into `BigInteger` while forgetting to handle the sign bit.
 
-Trong hệ thống đa ngôn ngữ, cần quy định rõ cách biểu diễn unsigned ở API/application layer.
+In polyglot systems, clearly specify how unsigned values are represented at the API/application layer.
 
-## 42. NaN, Infinity và negative zero
+## 42. NaN, Infinity, and Negative Zero
 
-Các kiểu float/double có giá trị đặc biệt:
+`float`/`double` types have special values:
 
-- NaN: Not a Number.
-- Positive Infinity.
-- Negative Infinity.
+- `NaN`: Not a Number.
+- Positive `Infinity`.
+- Negative `Infinity`.
 - Positive zero.
 - Negative zero.
 
-Một số định dạng nhị phân có thể biểu diễn NaN và Infinity trực tiếp theo IEEE 754. Nhưng định dạng trung gian hoặc consumer có thể không chấp nhận chúng. JSON chuẩn không có literal NaN/Infinity.
+Some binary formats can represent `NaN` and `Infinity` directly per IEEE 754. However, intermediate formats or consumers might not accept them. Standard JSON has no `NaN`/`Infinity` literals.
 
-Khi chuyển dữ liệu binary sang JSON, ứng dụng có thể:
+When converting binary data to JSON, applications can:
 
-- Từ chối giá trị đặc biệt.
-- Chuyển thành string theo quy ước.
-- Chuyển thành null.
-- Dùng một cấu trúc tagged object.
+- Reject special values.
+- Convert them to strings by convention.
+- Convert them to `null`.
+- Use a tagged object structure.
 
-Không nên để quyết định này xảy ra ngầm. Hãy xác định policy trước khi dữ liệu đi qua nhiều định dạng.
+Do not let this decision happen implicitly. Define the policy before data passes through multiple formats.
 
-Negative zero có thể so sánh bằng zero trong Java nhưng có bit pattern khác. Nếu bit-level fidelity quan trọng, test bằng raw bits:
+Negative zero compares equal to positive zero in Java, yet has a different bit pattern. If bit-level fidelity matters, test using raw bits:
 
 ~~~java
 long bits = Double.doubleToRawLongBits(value);
 ~~~
 
-## 43. Kiểu số khi deserialize vào Object hoặc Map
+## 43. Numeric Types When Deserializing into Object or Map
 
-Khi đọc vào DTO có kiểu rõ:
+When reading into a strongly typed DTO:
 
 ~~~java
 public class Measurement {
@@ -782,18 +782,18 @@ public class Measurement {
 }
 ~~~
 
-Jackson biết kiểu đích cho từng property. Khi đọc vào Object, Map hoặc List không có generic type cụ thể, parser phải chọn Number subtype theo token và cấu hình.
+Jackson knows the target type for each property. When reading into `Object`, `Map`, or `List` without concrete generic types, the parser must pick a `Number` subtype based on tokens and configuration.
 
-Ví dụ:
+Example:
 
 ~~~java
 Map<String, Object> values =
     mapper.readValue(bytes, new TypeReference<Map<String, Object>>() {});
 ~~~
 
-Một số nguyên có thể thành Integer hoặc Long; số lớn có thể thành BigInteger nếu module/cấu hình hỗ trợ; số thực có thể thành Double nếu không yêu cầu BigDecimal.
+An integer may become `Integer` or `Long`; large integers may become `BigInteger` if supported by the module/configuration; real numbers may become `Double` unless `BigDecimal` is requested.
 
-Với dữ liệu untyped, có thể cân nhắc:
+For untyped data, consider:
 
 ~~~java
 ObjectMapper mapper = new ObjectMapper(factory);
@@ -801,11 +801,11 @@ mapper.enable(DeserializationFeature.USE_BIG_INTEGER_FOR_INTS);
 mapper.enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS);
 ~~~
 
-Các feature này yêu cầu parser cung cấp token số phù hợp và module hỗ trợ conversion. Hãy test với từng format thay vì giả định mọi binary parser có cùng hành vi.
+These features require the parser to supply appropriate numeric tokens and the module to support conversion. Test with each format rather than assuming every binary parser behaves identically.
 
-## 44. Typed DTO thường an toàn hơn untyped Map cho hợp đồng số
+## 44. Typed DTOs Are Usually Safer Than Untyped Maps for Numeric Contracts
 
-Nếu schema đã biết, dùng DTO có kiểu rõ:
+When the schema is known, use a strongly typed DTO:
 
 ~~~java
 public class Invoice {
@@ -815,111 +815,111 @@ public class Invoice {
 }
 ~~~
 
-Điều này giúp Jackson biết kiểu đích và giúp code nghiệp vụ thể hiện rõ yêu cầu precision.
+This tells Jackson the exact target types and makes precision requirements explicit in business code.
 
-Map<String, Object> linh hoạt nhưng kiểu Number có thể thay đổi theo module, cấu hình hoặc kích thước giá trị. Nếu dùng Map làm boundary giữa nhiều định dạng, cần chuẩn hóa Number subtype sau deserialize.
+`Map<String, Object>` is flexible, but `Number` subtypes can vary by module, configuration, or value magnitude. If using `Map` as a boundary across multiple formats, normalize `Number` subtypes after deserialization.
 
-## 45. Cấu hình coercion và làm tròn
+## 45. Configuring Coercion and Rounding
 
-Jackson có các cơ chế coercion giữa scalar types. Tùy module và cấu hình, một giá trị số có thể được chuyển sang kiểu Java khác. Ví dụ double thành int có thể bị từ chối hoặc chuyển theo chính sách.
+Jackson has coercion mechanisms between scalar types. Depending on module and configuration, a numeric value may be converted to a different Java type. For instance, `double` to `int` may be rejected or converted according to policy.
 
-Không nên dựa vào coercion mặc định cho dữ liệu tài chính hoặc dữ liệu có miền giá trị quan trọng.
+Do not rely on default coercion for financial data or data with critical value ranges.
 
-Hãy quyết định:
+Decide:
 
-- Có cho phép string số như "123" không?
-- Có cho phép decimal vào integer không?
-- Nếu có phần thập phân, từ chối hay làm tròn?
-- Có cho phép giá trị vượt miền target không?
-- Có chấp nhận NaN/Infinity không?
+- Are numeric strings like `"123"` allowed?
+- Are decimals allowed into integers?
+- If a fractional part exists, reject or round?
+- Are values outside the target range allowed?
+- Are `NaN`/`Infinity` accepted?
 
-Coercion là quy tắc ứng dụng, không nên xem là đặc tính bảo đảm chung của mọi định dạng nhị phân.
+Coercion is an application rule, not a universal guarantee across all binary formats.
 
-## 46. Định dạng có schema và định dạng tự mô tả
+## 46. Schema-Based Formats vs. Self-Describing Formats
 
-Smile và CBOR có cấu trúc token cho biết loại dữ liệu trong payload. BSON cũng gắn type marker cho từng value. Ion có type system tự mô tả.
+Smile and CBOR have token structures indicating the data type inside the payload. BSON also attaches type markers to each value. Ion has a self-describing type system.
 
-Avro và Protobuf phụ thuộc schema để biết field nào tồn tại và kiểu số nào đang được mã hóa. Binary payload không tự mang đầy đủ tên field và schema theo cùng cách một document tự mô tả.
+Avro and Protobuf depend on schemas to know which fields exist and which numeric types are encoded. Binary payloads do not carry full field names and schemas in the same way a self-describing document does.
 
-Điều này ảnh hưởng việc kiểm tra kiểu số:
+This affects numeric type verification:
 
-| Đặc điểm | Tự mô tả hoặc token-based | Schema-based |
+| Aspect | Self-describing or token-based | Schema-based |
 |---|---|---|
-| Kiểu số tại từng value | Có thể suy ra từ token/type marker | Đọc theo schema |
-| Field name | Thường có trong payload hoặc token | Thường do schema cung cấp |
-| Đọc payload thiếu schema | Có thể đọc cấu trúc cơ bản | Thường cần writer schema/descriptor |
-| Đổi kiểu field | Reader có thể thấy kiểu wire mới | Cần schema evolution rules |
-| Kiểm tra precision | Dựa vào token và target type | Dựa vào schema và logical type |
+| Numeric type per value | Inferable from token/type marker | Read per schema |
+| Field names | Usually in payload or tokens | Usually provided by schema |
+| Reading payload without schema | Can read basic structure | Usually requires writer schema/descriptor |
+| Changing field type | Reader can see new wire type | Requires schema evolution rules |
+| Checking precision | Based on token and target type | Based on schema and logical type |
 
-Không nên đánh giá hiệu quả của format chỉ dựa vào kích thước bytes. Schema-based format có thể nhỏ hơn do không lặp field names, nhưng yêu cầu quản lý schema chặt chẽ.
+Do not judge format efficiency solely on byte size. Schema-based formats can be smaller by omitting repeated field names, yet require strict schema governance.
 
-## 47. So sánh đặc điểm tổng thể của các định dạng
+## 47. Comparing Overall Characteristics of the Formats
 
-| Định dạng | Schema | Numeric strengths | Hạn chế cần chú ý |
+| Format | Schema | Numeric strengths | Limitations to watch |
 |---|---|---|---|
-| Smile | Không bắt buộc schema ngoài model/contract | Token số phong phú, tích hợp Jackson tự nhiên | Interoperability phụ thuộc Smile implementation |
-| CBOR | Không bắt buộc cho cấu trúc cơ bản | Integer 64-bit, bignum tag, float16/32/64, decimal fraction tag | Tag cần consumer hiểu; module version matters |
-| BSON | Document có type marker | int32/int64/double/Decimal128 | BigInteger không native; Decimal128 có precision hữu hạn |
-| Avro | Có schema | int/long/float/double và logical decimal | Schema resolution; decimal precision/scale cố định |
-| Protobuf | Có .proto descriptor | Signed/unsigned, ZigZag, fixed-width, float/double | Không có decimal primitive; unsigned Java cần xử lý |
-| Ion | Type system tự mô tả | BigInteger và decimal native | Cần kiểm tra hỗ trợ module và hệ sinh thái consumer |
+| Smile | No external schema required beyond model/contract | Rich numeric tokens, natural Jackson integration | Interoperability depends on Smile implementations |
+| CBOR | Not required for basic structures | 64-bit integers, bignum tags, float16/32/64, decimal fraction tags | Tags require consumer understanding; module version matters |
+| BSON | Documents with type markers | int32/int64/double/Decimal128 | No native `BigInteger`; `Decimal128` has finite precision |
+| Avro | Has schema | int/long/float/double and logical decimal | Schema resolution; fixed decimal precision/scale |
+| Protobuf | Has `.proto` descriptor | Signed/unsigned, ZigZag, fixed-width, float/double | No decimal primitive; Java unsigned requires handling |
+| Ion | Self-describing type system | Native `BigInteger` and decimal | Verify module support and consumer ecosystem |
 
-## 48. MessagePack trong hệ sinh thái mở rộng
+## 48. MessagePack in the Extended Ecosystem
 
-MessagePack là một định dạng nhị phân kiểu JSON, có các dạng integer signed/unsigned và float32/float64. Một số Jackson module của cộng đồng hỗ trợ MessagePack, nhưng không nên mặc định nó là module chính thức hoặc có cùng mức hỗ trợ với Smile/CBOR.
+MessagePack is a JSON-like binary format with signed/unsigned integer and float32/float64 forms. Some community Jackson modules support MessagePack, though you should not assume it is an official module or has the same support level as Smile/CBOR.
 
-MessagePack có thể biểu diễn integer đến 64-bit theo các dạng của chuẩn. Nó không có kiểu BigDecimal native phổ quát tương đương BSON Decimal128 hoặc Avro logical decimal. Giá trị lớn hơn 64-bit thường cần extension type hoặc quy ước ứng dụng.
+MessagePack can represent integers up to 64-bit per the spec. It has no universal native `BigDecimal` equivalent to BSON `Decimal128` or Avro logical decimal. Values exceeding 64-bit typically require extension types or application conventions.
 
-Nếu dự án dùng MessagePack:
+If a project uses MessagePack:
 
-- Xác định module và version cụ thể.
-- Kiểm tra BigInteger/BigDecimal có dùng extension type hay string không.
-- Kiểm tra consumer ngoài Java có cùng quy ước extension không.
-- Test integer unsigned và floating-point ở biên.
+- Identify the specific module and version.
+- Check whether `BigInteger`/`BigDecimal` use extension types or strings.
+- Check whether non-Java consumers share the same extension convention.
+- Test unsigned integers and floating-point boundaries.
 
-## 49. Không nhầm kiểu số của định dạng với kiểu số của database
+## 49. Do Not Confuse Format Numeric Types with Database Numeric Types
 
-Một ứng dụng có thể đọc BSON Decimal128 rồi ghi vào database decimal khác, hoặc đọc Avro decimal rồi chuyển thành SQL DECIMAL.
+An application might read BSON `Decimal128` and write to a different database decimal type, or read Avro decimal and convert it to SQL `DECIMAL`.
 
-Mỗi hệ thống có precision/scale riêng:
+Each system has its own precision/scale:
 
-- BSON Decimal128 có precision tối đa 34 chữ số có nghĩa.
-- Avro decimal định nghĩa precision/scale trong schema.
-- SQL DECIMAL thường có precision/scale do column schema quy định.
-- Java BigDecimal không có giới hạn precision cố định ở mức kiểu.
+- BSON `Decimal128` has a maximum precision of 34 significant digits.
+- Avro decimal defines precision/scale in the schema.
+- SQL `DECIMAL` usually has precision/scale defined by column schema.
+- Java `BigDecimal` has no fixed type-level precision limit.
 
-Một phép round-trip qua nhiều hệ thống chỉ an toàn nếu giao của các miền giá trị đều bao phủ dữ liệu cần lưu.
+A round-trip across multiple systems is only safe if the intersection of their value ranges covers the data being stored.
 
-Ví dụ, BigDecimal precision 40 có thể tồn tại trong Java nhưng không vừa Decimal128 hoặc một SQL DECIMAL(34, 10). Cần kiểm tra trước khi ghi, không chờ database tự làm tròn.
+For example, a `BigDecimal` of precision 40 can exist in Java but will not fit into `Decimal128` or a SQL `DECIMAL(34, 10)`. Validate before writing instead of waiting for the database to round silently.
 
-## 50. Thiết kế decimal bằng integer minor units
+## 50. Designing Decimals with Integer Minor Units
 
-Với tiền tệ có scale cố định, có thể lưu đơn vị nhỏ nhất dưới dạng integer:
+For currencies with fixed scale, the smallest unit can be stored as an integer:
 
 ~~~java
 long amountInCents = 12345;
 ~~~
 
-Giá trị tương ứng 123.45 nếu scale là 2.
+The corresponding value is `123.45` when scale is `2`.
 
-Ưu điểm:
+Advantages:
 
-- Integer encoding thường đơn giản và chính xác.
-- Tránh sai số binary floating-point.
-- Có thể dùng Avro long hoặc Protobuf int64.
+- Integer encoding is usually simple and exact.
+- Avoids binary floating-point error.
+- Can use Avro `long` or Protobuf `int64`.
 
-Giới hạn:
+Limitations:
 
-- Phải biết scale/currency ở mọi consumer.
-- Một số tiền có thể có số chữ số thập phân khác nhau tùy currency.
-- Miền long có giới hạn.
-- Đổi scale cần migration rõ ràng.
+- Every consumer must know the scale/currency.
+- Some currencies have different numbers of decimal places.
+- `long` range is bounded.
+- Changing scale requires explicit migration.
 
-Không nên chỉ gửi integer 12345 mà không ghi rõ nó là minor units của loại tiền nào hoặc scale bao nhiêu.
+Do not send integer `12345` without specifying which currency's minor units it represents or what scale applies.
 
-## 51. Thiết kế decimal bằng unscaled value và scale
+## 51. Designing Decimals with Unscaled Value and Scale
 
-Một representation tổng quát hơn:
+A more general representation:
 
 ~~~json
 {
@@ -928,7 +928,7 @@ Một representation tổng quát hơn:
 }
 ~~~
 
-Giá trị là unscaledValue × 10^-scale. Có thể chuyển sang Java:
+The value is `unscaledValue × 10^-scale`. In Java:
 
 ~~~java
 BigDecimal value = new BigDecimal(
@@ -937,7 +937,7 @@ BigDecimal value = new BigDecimal(
 );
 ~~~
 
-Trong binary schema, unscaledValue có thể là bytes hoặc BigInteger representation; scale là integer. Cần định nghĩa:
+In a binary schema, `unscaledValue` can be bytes or a `BigInteger` representation; `scale` is an integer. Define:
 
 - Byte order.
 - Signed integer encoding.
@@ -945,11 +945,11 @@ Trong binary schema, unscaledValue có thể là bytes hoặc BigInteger represe
 - Precision limit.
 - Canonicalization.
 
-Representation này linh hoạt nhưng yêu cầu contract rõ và code chuyển đổi ở mọi ngôn ngữ.
+This representation is flexible but requires an explicit contract and conversion code in every language.
 
-## 52. Thiết kế decimal bằng string
+## 52. Designing Decimals as Strings
 
-Một lựa chọn đơn giản là serialize BigDecimal thành decimal string:
+A simple option is serializing `BigDecimal` as a decimal string:
 
 ~~~json
 {
@@ -957,24 +957,24 @@ Một lựa chọn đơn giản là serialize BigDecimal thành decimal string:
 }
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Giữ chữ số thập phân.
-- Không phụ thuộc floating-point.
-- Dễ đọc và hỗ trợ trong nhiều ngôn ngữ.
+- Preserves decimal digits.
+- Independent of floating-point.
+- Readable and supported in many languages.
 
-Nhược điểm:
+Disadvantages:
 
-- Consumer phải parse string.
-- Cần định nghĩa format/canonical form.
-- Không còn là numeric type ở tầng wire.
-- Có thể làm validation và query khó hơn.
+- Consumers must parse strings.
+- Format/canonical form must be defined.
+- No longer a numeric type at the wire layer.
+- Can complicate validation and querying.
 
-Trong một số định dạng binary, string vẫn được mã hóa thành text bytes. Điều đó không làm nó trở thành decimal native.
+In some binary formats, strings are still encoded as text bytes. That does not make them native decimals.
 
-## 53. Kiểm tra độ rộng integer bằng các giá trị biên
+## 53. Testing Integer Width with Boundary Values
 
-Tạo tập giá trị đại diện:
+Create a representative set of values:
 
 ~~~java
 List<BigInteger> integerCases = List.of(
@@ -988,19 +988,19 @@ List<BigInteger> integerCases = List.of(
 );
 ~~~
 
-Với mỗi format, xác định:
+For each format, determine:
 
-- Giá trị nào được ghi trực tiếp.
-- Giá trị nào cần bignum/tag/logical type.
-- Giá trị nào bị từ chối.
-- Giá trị nào cần custom representation.
-- Reader trả về kiểu Java nào.
+- Which values are written directly.
+- Which values need bignums/tags/logical types.
+- Which values are rejected.
+- Which values need custom representations.
+- Which Java type the reader returns.
 
-Không chỉ test round-trip với cùng mapper. Nếu dữ liệu trao đổi giữa nhiều ngôn ngữ, test bằng implementation của consumer thực tế.
+Do not only test round-trips with the same mapper. If data is exchanged across languages, test using actual consumer implementations.
 
-## 54. Kiểm tra decimal bằng bộ dữ liệu đại diện
+## 54. Testing Decimals with a Representative Dataset
 
-Một tập test hữu ích:
+A useful test set:
 
 ~~~java
 List<BigDecimal> decimalCases = List.of(
@@ -1014,20 +1014,20 @@ List<BigDecimal> decimalCases = List.of(
 );
 ~~~
 
-Các giá trị này kiểm tra:
+These values verify:
 
-- Decimal thường gặp.
-- Scale và trailing zero.
-- Giá trị âm.
-- Exponent dương.
-- Exponent âm.
-- Precision rất lớn.
+- Common decimals.
+- Scale and trailing zeros.
+- Negative values.
+- Positive exponents.
+- Negative exponents.
+- Very large precision.
 
-Với BSON Decimal128, một số giá trị có thể vượt precision/range. Test phải xác nhận việc từ chối hoặc rounding đúng chính sách thay vì loại bỏ case thất bại.
+With BSON `Decimal128`, some values may exceed precision/range. Tests must verify rejection or rounding per policy rather than removing failing cases.
 
-## 55. Kiểm tra float và double
+## 55. Testing float and double
 
-Tập test có thể gồm:
+A test set can include:
 
 ~~~java
 double[] values = {
@@ -1042,9 +1042,9 @@ double[] values = {
 };
 ~~~
 
-Không phải mọi format hoặc module đều xử lý các giá trị này giống nhau. Nếu format không hỗ trợ một giá trị hoặc module từ chối, hãy coi đó là kết quả kiểm tra quan trọng.
+Not every format or module handles these values identically. If a format does not support a value or a module rejects it, treat that as an important test finding.
 
-Đối với round-trip bit-level:
+For bit-level round-trip:
 
 ~~~java
 long before = Double.doubleToRawLongBits(value);
@@ -1052,11 +1052,11 @@ long after = Double.doubleToRawLongBits(restored);
 assertEquals(before, after);
 ~~~
 
-Chỉ dùng bit-level equality khi contract cần giữ nguyên IEEE representation. Với tính toán thông thường, có thể dùng delta/tolerance nhưng phải chọn sai số phù hợp miền nghiệp vụ.
+Use bit-level equality only when the contract requires preserving IEEE representation. For ordinary computations, delta/tolerance can be used, provided tolerance fits the business domain.
 
-## 56. Ví dụ kiểm tra round-trip Smile và CBOR
+## 56. Example Round-Trip Test for Smile and CBOR
 
-Một test có thể dùng cùng một cấu trúc dữ liệu với hai factory:
+A test can run the same data structure against both factories:
 
 ~~~java
 static void assertNumericRoundTrip(JsonFactory factory)
@@ -1090,18 +1090,18 @@ static void assertNumericRoundTrip(JsonFactory factory)
 }
 ~~~
 
-Gọi với SmileFactory và CBORFactory nếu module/phiên bản đang dùng hỗ trợ các kiểu trên:
+Invoke with `SmileFactory` and `CBORFactory` if the module/version in use supports these types:
 
 ~~~java
 assertNumericRoundTrip(new SmileFactory());
 assertNumericRoundTrip(new CBORFactory());
 ~~~
 
-Đây là khung kiểm thử; nếu module biểu diễn BigDecimal hoặc BigInteger theo một quy ước khác, hãy dùng reader/serializer tương ứng và kiểm tra representation thực tế. Không nên ép mọi format vào một kỳ vọng chung khi chuẩn của chúng khác nhau.
+This is a test skeleton; if a module represents `BigDecimal` or `BigInteger` under a different convention, use the appropriate reader/serializer and verify the actual representation. Do not force every format into one expectation when their standards differ.
 
-## 57. Ví dụ kiểm tra BigDecimal typed property
+## 57. Example Test for a Typed BigDecimal Property
 
-Khi DTO khai báo BigDecimal:
+When a DTO declares `BigDecimal`:
 
 ~~~java
 public class MoneyRecord {
@@ -1137,11 +1137,11 @@ assertEquals(
 );
 ~~~
 
-Typed property giúp tránh việc parser chọn Double cho một decimal khi đọc vào Object. Tuy nhiên, format và module vẫn phải có representation phù hợp để giữ BigDecimal.
+A typed property prevents the parser from choosing `Double` for a decimal when reading into `Object`. Still, the format and module must have a suitable representation to preserve `BigDecimal`.
 
-## 58. Kiểm tra schema Avro decimal
+## 58. Testing Avro Decimal Schemas
 
-Với Avro, test phải sử dụng writer schema có logical decimal:
+With Avro, tests must use a writer schema containing logical decimal:
 
 ~~~json
 {
@@ -1161,174 +1161,174 @@ Với Avro, test phải sử dụng writer schema có logical decimal:
 }
 ~~~
 
-Kiểm tra:
+Verify:
 
-- BigDecimal có precision không vượt schema.
-- Scale có khớp hoặc được chuyển đổi theo quy tắc được hỗ trợ.
-- Writer và reader cùng hiểu logical type.
-- Schema resolution khi thay precision/scale.
-- Consumer GenericRecord/SpecificRecord có đọc cùng giá trị không.
+- `BigDecimal` precision does not exceed the schema.
+- Scale matches or is converted per supported rules.
+- Writer and reader both understand the logical type.
+- Schema resolution when changing precision/scale.
+- Whether `GenericRecord`/`SpecificRecord` or Jackson consumers read the same value.
 
-Không nên chỉ test Jackson Avro module mà bỏ qua Avro schema resolution, vì schema là một phần của wire contract.
+Do not only test the Jackson Avro module while skipping Avro schema resolution, because the schema is part of the wire contract.
 
-## 59. Kiểm tra Protobuf unsigned và decimal message
+## 59. Testing Protobuf Unsigned and Decimal Messages
 
-Với Protobuf, tạo fixture có:
+With Protobuf, create fixtures containing:
 
-- int32 và int64 âm/dương.
-- sint32/sint64 âm nhỏ.
-- uint32 gần giới hạn 2^32-1.
-- uint64 có bit cao nhất được bật.
-- fixed32/fixed64 và sfixed32/sfixed64.
-- float/double có giá trị đặc biệt nếu ứng dụng cho phép.
+- Positive and negative `int32` and `int64`.
+- Small negative `sint32`/`sint64`.
+- `uint32` near the `2^32-1` boundary.
+- `uint64` with the highest bit set.
+- `fixed32`/`fixed64` and `sfixed32`/`sfixed64`.
+- `float`/`double` with special values if permitted by the application.
 
-Nếu dùng DecimalValue message, test:
+If using a `DecimalValue` message, test:
 
-- Unscaled integer âm và dương.
-- Scale 0, dương và âm nếu schema cho phép.
-- Precision tối đa.
-- Byte order và signed encoding.
-- Giá trị không hợp lệ hoặc scale vượt giới hạn.
+- Negative and positive unscaled integers.
+- Scale 0, positive, and negative if allowed by the schema.
+- Maximum precision.
+- Byte order and signed encoding.
+- Invalid values or out-of-range scales.
 
-Protobuf generated Java class có kiểu số cố định; không thể chỉ thay field Java thành BigInteger rồi mong wire schema tự thay đổi.
+Generated Protobuf Java classes have fixed numeric types; you cannot simply change a Java field to `BigInteger` and expect the wire schema to change automatically.
 
-## 60. Kiểm tra BSON Decimal128
+## 60. Testing BSON Decimal128
 
-Với BSON, test cần xác định rõ kiểu BSON được tạo ra:
+With BSON, tests must verify the exact BSON type produced:
 
-- Java int có thành BSON int32 không?
-- Java long có thành BSON int64 không?
-- Java double có thành BSON double không?
-- BigDecimal có thành Decimal128 hay một kiểu khác?
+- Does Java `int` become BSON `int32`?
+- Does Java `long` become BSON `int64`?
+- Does Java `double` become BSON `double`?
+- Does `BigDecimal` become `Decimal128` or another type?
 
-Nếu dùng BSON driver, kiểm tra BSON type của field trong document sau khi encode. Đừng chỉ deserialize lại bằng cùng một codec vì cả encode và decode có thể cùng áp dụng một conversion không mong muốn.
+If using the BSON driver, inspect the BSON type of the field in the document after encoding. Do not simply deserialize back using the same codec because encode and decode could both apply an unintended conversion.
 
-Với Decimal128:
+For `Decimal128`:
 
-- Test precision tối đa 34 chữ số có nghĩa.
+- Test maximum precision of 34 significant digits.
 - Test exponent/range.
-- Test số âm, zero và trailing zeros.
-- Test NaN/Infinity nếu miền dữ liệu có sử dụng Decimal128 special values.
-- Test BigDecimal vượt giới hạn và xác nhận chính sách reject/rounding.
+- Test negative numbers, zero, and trailing zeros.
+- Test `NaN`/`Infinity` if the data domain uses `Decimal128` special values.
+- Test out-of-range `BigDecimal` and verify reject/rounding policy.
 
-## 61. Kiểm tra Ion integer và decimal
+## 61. Testing Ion Integers and Decimals
 
-Với Ion, test riêng:
+With Ion, specifically test:
 
-- BigInteger vượt 64-bit.
-- BigDecimal precision lớn.
-- Decimal có scale khác nhau nhưng cùng giá trị.
-- Exponent dương/âm.
-- Float binary64.
-- Null có type nếu hợp đồng sử dụng typed null.
+- `BigInteger` beyond 64-bit.
+- High-precision `BigDecimal`.
+- Decimals with different scales but equal numeric values.
+- Positive/negative exponents.
+- Binary64 floats.
+- Typed nulls if the contract uses typed nulls.
 
-Nếu Jackson Ion module trả về một kiểu Ion-specific thay vì BigInteger/BigDecimal, cần thêm conversion ở boundary. Hãy kiểm tra cả Ion Java API và Jackson Databind mapping.
+If the Jackson Ion module returns an Ion-specific type instead of `BigInteger`/`BigDecimal`, add boundary conversions. Verify both the Ion Java API and Jackson Databind mapping.
 
-## 62. Không chỉ test cùng một serializer và parser
+## 62. Do Not Test Only with the Same Serializer and Parser
 
-Round-trip qua cùng mapper có thể che giấu một lỗi tương thích. Ví dụ writer tạo một extension tag riêng và reader cùng module hiểu tag đó, nhưng consumer khác không hiểu.
+Round-tripping through the same mapper can mask a compatibility bug. For example, a writer emits a custom extension tag and the same module's reader understands it, whereas other consumers do not.
 
-Nên có ba lớp test:
+Have three layers of testing:
 
-1. **Round-trip nội bộ:** cùng module ghi rồi đọc.
-2. **Interoperability:** một implementation độc lập đọc dữ liệu do Jackson tạo và ngược lại.
-3. **Wire inspection:** kiểm tra type marker, schema, BSON type, CBOR tag hoặc Avro/Protobuf field type.
+1. **Internal round-trip:** the same module writes and reads.
+2. **Interoperability:** an independent implementation reads data produced by Jackson and vice versa.
+3. **Wire inspection:** inspect type markers, schemas, BSON types, CBOR tags, or Avro/Protobuf field types.
 
-Nếu hệ thống chỉ giao tiếp giữa các service Java cùng version, round-trip vẫn hữu ích nhưng chưa đủ cho việc nâng cấp thư viện hoặc thêm consumer khác ngôn ngữ.
+If a system communicates only between Java services on the same version, round-trip testing is still useful, yet insufficient for library upgrades or adding non-Java consumers.
 
-## 63. Đặc điểm kích thước và hiệu năng
+## 63. Size and Performance Characteristics
 
-Khả năng số chỉ là một tiêu chí. Các định dạng còn khác nhau về:
+Numeric capability is only one criterion. Formats also differ in:
 
-- Kích thước payload.
-- Chi phí encode/decode.
-- Tự mô tả hay cần schema.
-- Khả năng stream.
-- Hỗ trợ ngôn ngữ.
-- Khả năng tương thích lâu dài.
-- Công cụ inspect/debug.
+- Payload size.
+- Encode/decode cost.
+- Self-describing vs. schema-required.
+- Streamability.
+- Language support.
+- Long-term compatibility.
+- Inspection/debugging tooling.
 
-Một số nguyên nhỏ có thể được mã hóa rất gọn bằng varint hoặc integer có độ dài biến đổi. Fixed-width có kích thước dễ dự đoán. Decimal tag có thể thêm overhead nhưng giữ semantics tốt hơn double.
+Small integers can be encoded very compactly using varint or variable-length integers. Fixed-width has predictable size. Decimal tags add overhead but preserve semantics better than `double`.
 
-Không nên kết luận format nào luôn nhỏ nhất. Kích thước phụ thuộc tên field, giá trị, schema, token distribution, compression và cách module ghi dữ liệu.
+Do not conclude which format is always smallest. Size depends on field names, values, schema, token distribution, compression, and how modules write data.
 
-## 64. Chọn format theo nhu cầu số
+## 64. Choosing a Format Based on Numeric Needs
 
-| Nhu cầu | Lựa chọn đáng cân nhắc | Lý do |
+| Need | Option worth considering | Reason |
 |---|---|---|
-| POJO kiểu JSON, muốn tích hợp Jackson đơn giản | Smile | Cấu trúc gần JSON và token nhị phân |
-| Interoperability theo chuẩn binary tổng quát, cần bignum/tag | CBOR | Có integer, tag bignum và decimal fraction |
-| Document MongoDB, cần Decimal128 | BSON | Kiểu số phù hợp hệ sinh thái MongoDB |
-| Event có schema quản lý, decimal precision/scale rõ | Avro | Schema và logical decimal |
-| RPC/message có schema, cần unsigned và wire size tối ưu | Protobuf | Nhiều kiểu integer, ZigZag, fixed-width |
-| Cần integer/decimal precision lớn trong data model tự mô tả | Ion | Mô hình số phong phú |
+| JSON-style POJOs, simple Jackson integration | Smile | Structure close to JSON and binary tokens |
+| Interoperability under a general binary standard, needing bignum/tags | CBOR | Has integers, bignum tags, and decimal fractions |
+| MongoDB documents, needing `Decimal128` | BSON | Numeric types fit the MongoDB ecosystem |
+| Schema-managed events, explicit decimal precision/scale | Avro | Schema and logical decimal |
+| Schema-backed RPC/messages, needing unsigned and optimal wire size | Protobuf | Multiple integer types, ZigZag, fixed-width |
+| Large integer/decimal precision in a self-describing data model | Ion | Rich numeric model |
 
-Đây là định hướng ban đầu. Hãy chọn sau khi xác nhận thư viện ở cả producer và consumer, khả năng schema governance và các giới hạn dữ liệu thật.
+This is initial guidance. Choose after verifying libraries in both producers and consumers, schema governance capability, and real data limits.
 
-## 65. Các sai lầm thường gặp
+## 65. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách tránh |
+| Mistake | Consequence | How to avoid |
 |---|---|---|
-| Nghĩ binary luôn chính xác hơn JSON | Vẫn có thể mất precision qua float/double | Chọn numeric representation phù hợp |
-| Lưu tiền bằng double | Sai số thập phân | Dùng decimal hoặc integer minor units |
-| Ép BigInteger thành long | Tràn hoặc mất bit | Kiểm tra miền, dùng exact conversion |
-| Dùng uint64 như signed long | Giá trị lớn hiển thị âm | Dùng unsigned helper hoặc BigInteger |
-| Nghĩ BSON Decimal128 chứa mọi BigDecimal | Precision/range bị giới hạn | Kiểm tra 34-digit precision và exponent |
-| Nghĩ Avro bytes tự động là BigDecimal | Logical type có thể bị bỏ qua | Dùng schema decimal và conversion |
-| Nghĩ Protobuf có decimal primitive | Không có kiểu decimal chuẩn | Thiết kế message hoặc string representation |
-| Đọc float thành BigDecimal rồi cho rằng chính xác | Sai số binary đã có từ trước | Ghi decimal từ nguồn chính xác |
-| Chỉ test số nhỏ | Bỏ sót overflow/precision boundary | Test min/max và giá trị vượt miền |
-| Chỉ round-trip cùng module | Không phát hiện lỗi interoperability | Test implementation độc lập |
-| Không phân biệt schema với wire bytes | Reader không thể giải mã đúng | Quản lý writer/reader schema |
+| Thinking binary is always more accurate than JSON | Precision can still be lost via float/double | Choose appropriate numeric representations |
+| Storing money as `double` | Decimal rounding errors | Use decimal or integer minor units |
+| Casting `BigInteger` to `long` | Overflow or dropped bits | Check range, use exact conversion |
+| Treating `uint64` as signed `long` | Large values display as negative | Use unsigned helpers or `BigInteger` |
+| Thinking BSON `Decimal128` holds any `BigDecimal` | Precision/range are bounded | Check 34-digit precision and exponent limits |
+| Thinking Avro `bytes` automatically means `BigDecimal` | Logical type may be ignored | Use decimal schema and conversion |
+| Thinking Protobuf has a decimal primitive | No standard decimal type | Design a message or string representation |
+| Reading `float` into `BigDecimal` and assuming exactness | Binary error already existed beforehand | Record decimals from an exact source |
+| Testing only small numbers | Misses overflow/precision boundaries | Test min/max and out-of-range values |
+| Round-tripping only within the same module | Fails to catch interoperability bugs | Test with independent implementations |
+| Not distinguishing schema from wire bytes | Readers cannot decode accurately | Manage writer/reader schemas |
 
-## 66. Checklist đánh giá một module định dạng nhị phân
+## 66. Checklist for Evaluating a Binary Format Module
 
-Trước khi dùng trong production:
+Before using in production:
 
-- Xác định module và version cụ thể.
-- Kiểm tra chuẩn định dạng hỗ trợ numeric types nào.
-- Kiểm tra module ánh xạ Java byte/short/int/long ra sao.
-- Kiểm tra BigInteger và BigDecimal trực tiếp.
-- Kiểm tra unsigned integer nếu format có hỗ trợ.
-- Kiểm tra float/double, NaN, Infinity và negative zero.
-- Kiểm tra decimal precision, scale và exponent.
-- Kiểm tra overflow và coercion.
-- Kiểm tra untyped Map/Object Number subtype.
-- Kiểm tra schema/logical type/tag nếu định dạng cần chúng.
-- Kiểm tra interoperability với consumer khác thư viện/ngôn ngữ.
-- Kiểm tra nâng cấp module có làm thay đổi wire encoding không.
-- Lưu fixture binary hoặc schema versioned để regression test.
+- Identify the exact module and version.
+- Check which numeric types the format standard supports.
+- Check how the module maps Java `byte`/`short`/`int`/`long`.
+- Test `BigInteger` and `BigDecimal` directly.
+- Test unsigned integers if the format supports them.
+- Test `float`/`double`, `NaN`, `Infinity`, and negative zero.
+- Test decimal precision, scale, and exponents.
+- Test overflow and coercion.
+- Check untyped `Map`/`Object` `Number` subtypes.
+- Check schemas/logical types/tags if the format relies on them.
+- Test interoperability with consumers using different libraries/languages.
+- Check whether module upgrades alter wire encoding.
+- Store binary fixtures or versioned schemas for regression testing.
 
-## 67. Quy trình kiểm tra thực tế
+## 67. Practical Evaluation Workflow
 
-Một quy trình đánh giá có thể thực hiện như sau:
+An evaluation workflow can proceed as follows:
 
-1. Liệt kê kiểu Java thực tế của từng field số.
-2. Ghi miền giá trị tối thiểu/tối đa theo nghiệp vụ.
-3. Ghi precision/scale cần giữ cho decimal.
-4. Chọn format và module Jackson dự kiến.
-5. Ghi dữ liệu biên thành fixture.
-6. Serialize và kiểm tra wire type/marker nếu có thể.
-7. Deserialize vào đúng kiểu Java.
-8. So sánh giá trị, scale hoặc bit pattern theo yêu cầu.
-9. Đọc dữ liệu bằng consumer độc lập.
-10. Kiểm tra schema evolution và backward compatibility.
-11. Đo kích thước và hiệu năng trên dữ liệu đại diện.
-12. Ghi rõ các giá trị không được hỗ trợ và chính sách từ chối/chuyển đổi.
+1. List the actual Java types of each numeric field.
+2. Document minimum/maximum business value ranges.
+3. Document precision/scale required for decimals.
+4. Select the candidate format and Jackson module.
+5. Record boundary data into fixtures.
+6. Serialize and inspect wire types/markers where possible.
+7. Deserialize into the exact Java types.
+8. Compare values, scales, or bit patterns as required.
+9. Read the data using an independent consumer.
+10. Test schema evolution and backward compatibility.
+11. Measure size and performance on representative data.
+12. Document unsupported values and rejection/conversion policies.
 
-Sơ đồ:
+Diagram:
 
 ~~~text
-Yêu cầu nghiệp vụ về số
+Business requirements for numbers
           |
           v
-Chọn Java numeric type
+Choose Java numeric types
           |
           v
-Chọn binary format + schema/tag
+Choose binary format + schema/tags
           |
           v
-Kiểm tra khả năng của Jackson module
+Verify Jackson module capabilities
           |
           v
 Round-trip + boundary tests
@@ -1337,27 +1337,27 @@ Round-trip + boundary tests
 Interoperability tests
           |
           v
-Chấp nhận hoặc chọn representation khác
+Accept or choose another representation
 ~~~
 
-## 68. Nguyên tắc thực hành
+## 68. Practical Principles
 
-- Đánh giá chuẩn wire format và Jackson module như hai lớp riêng.
-- Dùng int/long khi miền giá trị nằm trong giới hạn tương ứng.
-- Dùng BigInteger khi cần integer vượt 64-bit và format/module hỗ trợ hoặc có representation rõ.
-- Không dùng float/double cho tiền tệ cần decimal chính xác.
-- Dùng BigDecimal, decimal logical type, Decimal128 hoặc unscaled integer theo giới hạn của format.
-- Nhớ BSON Decimal128 chỉ có precision hữu hạn 34 chữ số có nghĩa.
-- Nhớ Avro decimal cần schema precision/scale.
-- Nhớ Protobuf không có decimal primitive và unsigned Java cần xử lý.
-- Nhớ CBOR bignum/decimal fraction là tag, consumer phải hiểu.
-- Nhớ Ion có integer/decimal phong phú nhưng vẫn cần kiểm tra mapping.
-- Kiểm tra Smile/CBOR/format-specific module trên đúng version.
-- Phân biệt giá trị số học với scale của BigDecimal.
-- Kiểm tra overflow, coercion và unsigned semantics.
-- Kiểm tra NaN, Infinity, negative zero khi miền dữ liệu cho phép.
-- Test typed DTO và untyped Map/Object riêng.
-- Không chỉ round-trip bằng cùng mapper; kiểm tra wire và consumer độc lập.
-- Chọn format dựa trên dữ liệu, schema, interoperability và yêu cầu vận hành.
+- Evaluate the wire format standard and the Jackson module as two separate layers.
+- Use `int`/`long` when value ranges fit within their bounds.
+- Use `BigInteger` when integers exceed 64-bit and the format/module supports it or has an explicit representation.
+- Do not use `float`/`double` for money requiring exact decimals.
+- Use `BigDecimal`, decimal logical types, `Decimal128`, or unscaled integers according to format limits.
+- Remember BSON `Decimal128` only has finite precision of 34 significant digits.
+- Remember Avro decimal requires schema precision/scale.
+- Remember Protobuf has no decimal primitive and Java unsigned requires handling.
+- Remember CBOR bignums/decimal fractions are tags that consumers must understand.
+- Remember Ion has rich integer/decimal types, though mapping must still be verified.
+- Test Smile/CBOR/format-specific modules on the exact version in use.
+- Distinguish numeric value from `BigDecimal` scale.
+- Verify overflow, coercion, and unsigned semantics.
+- Verify `NaN`, `Infinity`, and negative zero when permitted by the data domain.
+- Test typed DTOs and untyped `Map`/`Object` separately.
+- Do not rely solely on round-trips with the same mapper; inspect wire data and independent consumers.
+- Choose formats based on data, schema, interoperability, and operational needs.
 
-Khả năng biểu diễn số của một định dạng nhị phân không chỉ được quyết định bởi việc nó có token integer hay float. Cần biết độ rộng, signedness, decimal precision, scale, schema và cách Jackson module ánh xạ các giá trị đó vào Java. Khi kiểm tra cả chuẩn định dạng, phiên bản module, biên dữ liệu và consumer độc lập, ứng dụng mới có thể chọn representation bảo toàn giá trị thay vì chỉ tạo ra payload đọc được trong một lần round-trip nội bộ.
+The numeric expressive power of a binary format is not determined merely by having integer or float tokens. You must know bit widths, signedness, decimal precision, scale, schema, and how the Jackson module maps those values into Java. Only by testing the format standard, module version, data boundaries, and independent consumers can an application select a representation that preserves values rather than merely producing a payload readable in a single internal round-trip.

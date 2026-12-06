@@ -1,110 +1,110 @@
-# Giới hạn yêu cầu API và tổng quan API Priority and Fairness
+# API Request Rate Limiting and Overview of API Priority and Fairness
 
-> **Chương:** Vận hành control plane
+> **Chapter:** Control plane operations
 >
-> **Bối cảnh:** Kubernetes là hệ thống điều phối dựa trên trạng thái mong muốn. API server tiếp nhận yêu cầu từ `kubectl`, controller, scheduler, kubelet, operator và ứng dụng tự động hóa. Khi lưu lượng API tăng đột biến, giới hạn yêu cầu và **API Priority and Fairness (APF)** giúp phân chia tài nguyên xử lý, hạn chế một nhóm client làm ảnh hưởng các hoạt động quan trọng của cluster.
+> **Context:** Kubernetes is an orchestration system built on desired state. The API server handles requests from `kubectl`, controllers, scheduler, kubelet, operators, and automation tools. During traffic spikes, request rate limiting and **API Priority and Fairness (APF)** allocate processing capacity and prevent one group of clients from starving critical cluster operations.
 
-## 1. Vì sao phải giới hạn yêu cầu tới Kubernetes API?
+## 1. Why must requests to the Kubernetes API be rate-limited?
 
-Một cluster hoạt động bình thường có lượng request API liên tục:
+A healthy cluster sees continuous API traffic:
 
-- Controller theo dõi Pod, Deployment, Service và cập nhật trạng thái để đưa cluster về trạng thái mong muốn.
-- Kubelet đăng ký node, đọc Pod được phân công, cập nhật Pod status và node heartbeat/Lease.
-- Scheduler quan sát Pod chưa được gán node và cập nhật quyết định scheduling.
-- Công cụ GitOps, CI/CD, autoscaler, operator và giám sát gọi API theo chu kỳ.
-- Người vận hành dùng `kubectl get`, `kubectl describe`, `kubectl apply`, `kubectl logs` hoặc thao tác thay đổi workload.
+- Controllers watch Pods, Deployments, and Services and update statuses to drive the cluster toward desired state.
+- Kubelets register nodes, read assigned Pods, report Pod status, and renew node heartbeats/Leases.
+- Scheduler watches unassigned Pods and writes scheduling bindings.
+- GitOps tools, CI/CD, autoscalers, operators, and monitoring poll or call the API periodically.
+- Operators run `kubectl get`, `kubectl describe`, `kubectl apply`, `kubectl logs`, or workload updates.
 
-Nếu một operator bị lỗi và liên tục `LIST` toàn bộ Pod, hoặc hàng trăm job cùng gọi API ngay đầu mỗi phút, API server có thể gặp quá tải: request bị xếp hàng, độ trễ tăng, API trả lỗi hoặc các controller phản ứng chậm. Điều này ảnh hưởng cả rollout, scheduling, autoscaling và phục hồi sự cố.
+If a buggy operator continuously runs `LIST` on all Pods, or hundreds of jobs call the API simultaneously at the top of every minute, the API server can overload: requests queue up, latency rises, errors return, or controllers react slowly. This affects rollouts, scheduling, autoscaling, and incident recovery.
 
-Điểm quan trọng: **API server không chỉ phục vụ người chạy `kubectl`**. Đây là trung tâm điều phối của Kubernetes; giảm khả năng xử lý API có thể khiến cluster chậm hội tụ về trạng thái mong muốn, kể cả khi các Pod ứng dụng hiện tại vẫn chạy.
+Key point: **the API server does not serve only humans running `kubectl`**. It is the coordination hub of Kubernetes; degrading API throughput slows convergence toward desired state even while existing application Pods continue running.
 
-### Mục tiêu sau bài học
+### Learning objectives
 
-Bạn sẽ biết cách:
+You will learn how to:
 
-1. Phân biệt **client-side throttling**, giới hạn đồng thời tại API server và **APF**.
-2. Hiểu cách APF phân loại request bằng `FlowSchema`, phân phối năng lực xử lý qua `PriorityLevelConfiguration`, hàng đợi và các **concurrency seats**.
-3. Đọc những tín hiệu quan sát liên quan HTTP 429, hàng đợi, thời gian chờ, request latency và sự quá tải từ etcd.
-4. Tránh chỉnh cấu hình APF gây ảnh hưởng controller/kubelet hoặc mất khả dụng control plane.
-5. Thực hiện kiểm tra read-only và mô phỏng phân loại request bằng manifest minh họa trong môi trường thực hành có kiểm soát.
+1. Distinguish **client-side throttling**, API server concurrency limits, and **APF**.
+2. Understand how APF classifies requests via `FlowSchema`, allocates capacity via `PriorityLevelConfiguration`, queues, and **concurrency seats**.
+3. Interpret observability signals around HTTP 429, queues, wait durations, request latency, and overload originating from etcd.
+4. Avoid APF edits that starve controllers/kubelets or compromise control plane availability.
+5. Perform read-only inspections and simulate request classification with illustrative manifests in a controlled lab environment.
 
-## 2. Đường đi của một request API
+## 2. Lifecycle of an API request
 
-Một request tới Kubernetes API trải qua nhiều lớp, trong đó mức giới hạn khác nhau có thể xuất hiện ở những điểm khác nhau.
+A request to the Kubernetes API traverses multiple layers where limits can apply at different points.
 
 ~~~mermaid
 flowchart LR
-    C["Client: kubectl / operator / kubelet"] --> T["Giới hạn QPS/Burst<br/>phía client, nếu có"]
+    C["Client: kubectl / operator / kubelet"] --> T["Client-side QPS/Burst<br/>limit, if configured"]
     T --> L["Load balancer / API endpoint"]
     L --> A["kube-apiserver instance"]
-    A --> I["Xác thực và phân loại request"]
+    A --> I["Authentication and request classification"]
     I --> F["API Priority and Fairness<br/>FlowSchema → PriorityLevel"]
-    F -->|Được xử lý| P["API handlers / admission<br/>authorization / storage path"]
-    F -->|Chờ| Q["Queue trong APF"]
-    F -->|Quá tải hoặc policy| R["Từ chối, ví dụ HTTP 429"]
+    F -->|Admitted| P["API handlers / admission<br/>authorization / storage path"]
+    F -->|Queued| Q["Queue inside APF"]
+    F -->|Overloaded or policy| R["Rejected, e.g., HTTP 429"]
     Q --> P
-    P --> E["etcd / controllers / đối tượng API"]
+    P --> E["etcd / controllers / API objects"]
 ~~~
 
-Sơ đồ tập trung vào đường giới hạn và bỏ qua nhiều tầng xử lý nội bộ; không nên dùng nó làm thứ tự chính xác của mọi filter, middleware hoặc admission stage trong từng phiên bản API server.
+This diagram focuses on the rate-limiting path and omits many internal processing stages; do not treat it as the exact ordering of every filter, middleware, or admission stage across API server versions.
 
-**Ba tầng cần phân biệt:**
+**Three layers to distinguish:**
 
-| Tầng | Ai kiểm soát? | Vai trò | Triệu chứng khi chạm giới hạn |
+| Layer | Who controls it? | Role | Symptoms when hitting the limit |
 |---|---|---|---|
-| Client-side throttling | Thư viện client, `client-go`, công cụ tự viết | Giảm tốc độ/burst ngay trước khi gửi request | Client chờ trước khi gửi, log có thể nói “client-side throttling” |
-| API server request concurrency | kube-apiserver và cấu hình năng lực xử lý | Bảo vệ số lượng/tài nguyên request thực thi đồng thời | Độ trễ API tăng, có thể từ chối request khi quá tải |
-| API Priority and Fairness | Cấu hình flow control trên Kubernetes API | Ưu tiên và chia sẻ tài nguyên giữa các nhóm request; queue hoặc reject | Request đợi trong APF, có thể HTTP 429 khi không thể nhận thêm |
+| Client-side throttling | Client libraries, `client-go`, custom tools | Throttles rate/burst before requests even leave the client | Client waits before sending; logs may state "client-side throttling" |
+| API server request concurrency | kube-apiserver and capacity flags | Protects total concurrent request execution/resources | API latency rises; requests may be rejected under overload |
+| API Priority and Fairness | Flow-control config on the Kubernetes API | Prioritizes and shares capacity across request classes; queues or rejects | Requests wait in APF; possible HTTP 429 when capacity/queues fill |
 
-APF không thay thế CPU, RAM, storage IOPS, tình trạng etcd, network hoặc giới hạn của client. Nó là **một cơ chế điều phối lượng request cạnh tranh tài nguyên API server**.
+APF does not replace CPU, RAM, storage IOPS, etcd health, networking, or client rate limits. It is **a coordination mechanism for requests competing for API server capacity**.
 
-### 2.1. QPS, burst, concurrency và latency khác nhau
+### 2.1. QPS, burst, concurrency, and latency differ
 
-- **QPS** là số request mỗi giây. Một client có thể đặt giới hạn QPS và khả năng gửi một đợt nhanh ban đầu (*burst*).
-- **Concurrency** là số yêu cầu đang thực thi cùng lúc; APF dùng đơn vị **seat** để ước lượng phần năng lực phục vụ mà request cần.
-- **Queue length** là lượng request đang chờ lượt xử lý.
-- **Latency** là thời gian client nhìn thấy từ lúc gửi cho tới khi có kết quả, có thể gồm chờ APF, xử lý handler, admission, etcd và network.
+- **QPS** is requests per second. A client may configure a steady QPS limit plus an initial short **burst** allowance.
+- **Concurrency** is the number of requests executing simultaneously; APF uses **seats** to estimate the share of serving capacity a request consumes.
+- **Queue length** is the count of requests waiting for execution slots.
+- **Latency** is the duration observed by the client from sending until receiving a response, potentially including APF wait, handler execution, admission, etcd, and network.
 
-Ví dụ minh họa: client gửi 50 request mỗi giây, mỗi request mất 200 ms nếu xử lý bình thường. Mức đồng thời trung bình xấp xỉ:
+Illustrative example: a client sends 50 requests/second, each taking 200 ms normally. Average concurrency is roughly:
 
 ~~~text
 concurrency ≈ arrival_rate × response_time
-            ≈ 50 request/giây × 0,2 giây
-            ≈ 10 request đang xử lý
+            ≈ 50 req/sec × 0.2 sec
+            ≈ 10 inflight requests
 ~~~
 
-Đây là một cách ước lượng từ Little's Law trong trạng thái ổn định, không phải công thức APF. Nếu latency tăng vì etcd chậm, request giữ tài nguyên lâu hơn, queue có thể tăng ngay cả khi QPS không đổi.
+This is an approximation from Little's Law in steady state, not APF's formula. If latency rises because etcd slows down, requests hold capacity longer and queues can build up even when QPS stays flat.
 
-## 3. Trước APF: giới hạn số request đang xử lý
+## 3. Before APF: limiting inflight requests
 
-Kubernetes API server có các cờ cấu hình lịch sử, thường gặp:
+The Kubernetes API server has historical configuration flags, commonly seen as:
 
 ~~~text
 --max-requests-inflight
 --max-mutating-requests-inflight
 ~~~
 
-Chúng phân biệt năng lực dành cho nhóm request không thay đổi trạng thái và nhóm request thay đổi trạng thái theo cách xử lý của API server. Với APF được bật, tổng năng lực làm việc phục vụ phân bổ seats của APF có liên quan đến các cấu hình giới hạn này; **không nên cộng một cách máy móc hoặc coi đó là hai bộ giới hạn độc lập giống hệt hành vi trước APF**.
+They separate capacity for read-only (non-mutating) requests from mutating requests in the API server's handling model. With APF enabled, total execution capacity feeding APF seat allocation relates to these limit configurations; **do not sum them mechanically or treat them as two isolated limits identical to pre-APF behavior**.
 
-Một số điểm thực hành:
+Practical notes:
 
-- `GET`, `LIST` và các thao tác đọc có thể chiếm tài nguyên đáng kể, đặc biệt khi response lớn.
-- `CREATE`, `UPDATE`, `PATCH`, `DELETE` thường cần xử lý admission và storage, có thể làm tăng độ trễ khi etcd chậm.
-- Các request watch hoặc long-running connection có cách tính/tài nguyên khác với một request đọc thông thường; không được giả định một kết nối `WATCH` luôn chiếm một seat APF trong suốt thời gian mở.
-- Các endpoint và luồng đặc biệt có thể được xử lý theo quy tắc khác nhau, tùy phiên bản và cấu hình.
+- `GET`, `LIST`, and read operations can consume substantial resources, especially with large responses.
+- `CREATE`, `UPDATE`, `PATCH`, and `DELETE` typically involve admission and storage writes, increasing latency when etcd slows down.
+- `WATCH` or long-running connections account for capacity differently from ordinary short reads; never assume a `WATCH` connection holds an APF seat for its entire open lifetime.
+- Special endpoints and flows may follow distinct rules depending on version and configuration.
 
-Khi đánh giá bottleneck, phải xem **APF metrics và API request metrics của kube-apiserver đang chạy**, cùng CPU, memory, etcd latency. Không chỉ tăng hai cờ để chữa mọi biểu hiện HTTP 429.
+When evaluating bottlenecks, inspect **APF metrics and API request metrics on the running kube-apiserver**, alongside CPU, memory, and etcd latency. Never simply bump those two flags to silence every HTTP 429.
 
-## 4. API Priority and Fairness (APF) là gì?
+## 4. What is API Priority and Fairness (APF)?
 
-**API Priority and Fairness** là cơ chế flow control tích hợp trong kube-apiserver, nhằm phân loại request rồi quyết định lượng tài nguyên thực thi, cơ chế xếp hàng hoặc từ chối đối với từng nhóm.
+**API Priority and Fairness** is a built-in flow-control mechanism in kube-apiserver that classifies incoming requests and decides execution capacity, queuing, or rejection for each class.
 
-Hai loại tài nguyên API chính:
+Two primary API resource kinds:
 
-1. **`FlowSchema`**: mô tả **request nào** thuộc nhóm nào, dựa vào user/group/ServiceAccount, request resource hoặc non-resource, verb, namespace và các điều kiện liên quan.
-2. **`PriorityLevelConfiguration`**: mô tả nhóm request đó **được phân bổ năng lực xử lý thế nào**, có xếp hàng hay từ chối, và tỷ trọng so với các priority level khác.
+1. **`FlowSchema`**: describes **which requests** belong to a group, based on user/group/ServiceAccount, resource or non-resource request attributes, verb, namespace, and related rules.
+2. **`PriorityLevelConfiguration`**: describes **how processing capacity is allocated** to that request group—whether to queue or reject, and its relative weight compared to other priority levels.
 
-Các đối tượng này thuộc API group `flowcontrol.apiserver.k8s.io`; trên các cluster hỗ trợ bản API ổn định, có thể dùng `flowcontrol.apiserver.k8s.io/v1`. Cấu hình tích hợp và trường hỗ trợ có thể khác nhau theo phiên bản Kubernetes; trước khi soạn manifest cần xác minh API server thực tế.
+These objects belong to API group `flowcontrol.apiserver.k8s.io`; on clusters supporting the stable API, `flowcontrol.apiserver.k8s.io/v1` is available. Built-in configs and supported fields can vary across Kubernetes versions; verify the live API server before authoring manifests.
 
 ~~~bash
 kubectl api-resources --api-group=flowcontrol.apiserver.k8s.io
@@ -112,111 +112,111 @@ kubectl get flowschemas.flowcontrol.apiserver.k8s.io
 kubectl get prioritylevelconfigurations.flowcontrol.apiserver.k8s.io
 ~~~
 
-Khi APF được bật, Kubernetes thường có sẵn những FlowSchema và PriorityLevelConfiguration do hệ thống quản lý. Không đổi hoặc xóa các đối tượng tích hợp chỉ vì tên hoặc tham số trông khác ví dụ trong tài liệu.
+When APF is enabled, Kubernetes normally provides system-managed FlowSchemas and PriorityLevelConfigurations. Never alter or delete built-in objects merely because their names or parameters differ from documentation examples.
 
-### 4.1. APF hoạt động ở mỗi API server instance
+### 4.1. APF operates per API server instance
 
-Trong cluster HA có nhiều kube-apiserver, APF được thực thi bởi từng API server instance theo năng lực và trạng thái của instance đó. Đường load-balancing và mức tải giữa các instance có thể dẫn tới độ trễ hoặc chỉ số chờ khác nhau.
+In HA clusters with multiple kube-apiservers, APF is enforced independently by each API server instance based on its own capacity and state. Load-balancing distribution and per-instance load can produce different latencies or queue metrics across instances.
 
-Vì vậy:
+Therefore:
 
-- Đánh giá metrics theo **instance** trước khi cộng/trung bình toàn cluster.
-- Một instance quá tải có thể ảnh hưởng một phần client dù tổng metrics nhìn vẫn chấp nhận được.
-- Không hiểu cấu hình “100 seats” theo nghĩa 100 requests chạy chung cho toàn bộ control plane trong mọi trường hợp.
-- Các thành phần khác như etcd có thể vẫn là nút thắt dùng chung giữa các instance.
+- Evaluate metrics **per instance** before summing or averaging across the cluster.
+- One overloaded instance can impact a subset of clients even while cluster-wide aggregate metrics look acceptable.
+- Do not interpret a "100 seats" configuration as 100 shared requests across the entire control plane in every case.
+- Downstream shared components such as etcd can still be a common bottleneck across all instances.
 
-## 5. FlowSchema: yêu cầu nào thuộc luồng nào?
+## 5. FlowSchema: which requests go to which flow?
 
-Một `FlowSchema` xác định các điều kiện phân loại request và liên kết đến một PriorityLevelConfiguration.
+A `FlowSchema` defines request matching rules and links them to a PriorityLevelConfiguration.
 
-Các trường quan trọng:
+Key fields:
 
-| Trường | Vai trò |
+| Field | Role |
 |---|---|
-| `metadata.name` | Tên duy nhất của FlowSchema |
-| `spec.matchingPrecedence` | Thứ tự ưu tiên xét match; **số nhỏ hơn được xét trước** |
-| `spec.priorityLevelConfiguration.name` | Priority level áp dụng khi schema được chọn |
-| `spec.rules[].subjects` | User, group hoặc ServiceAccount được xét |
-| `spec.rules[].resourceRules` | Yêu cầu tài nguyên API: verb, API group, resource, namespace và clusterScope |
-| `spec.rules[].nonResourceRules` | Yêu cầu tới đường dẫn không đại diện cho resource, nếu có |
-| `spec.distinguisherMethod.type` | Phân biệt các flow bên trong schema, phổ biến `ByUser` hoặc `ByNamespace` |
+| `metadata.name` | Unique name of the FlowSchema |
+| `spec.matchingPrecedence` | Matching evaluation order; **lower numbers are evaluated first** |
+| `spec.priorityLevelConfiguration.name` | Priority level applied when this schema matches |
+| `spec.rules[].subjects` | Users, groups, or ServiceAccounts matched |
+| `spec.rules[].resourceRules` | API resource attributes: verbs, API groups, resources, namespaces, and `clusterScope` |
+| `spec.rules[].nonResourceRules` | Non-resource URL paths, if matched |
+| `spec.distinguisherMethod.type` | Separates distinct flows within the schema, commonly `ByUser` or `ByNamespace` |
 
-APF chọn FlowSchema phù hợp với request theo quy tắc ưu tiên của các FlowSchema. Khi nhiều schema có cùng `matchingPrecedence` và đều khớp, có quy tắc phân xử theo tên để có kết quả ổn định; **đừng dựa vào cấu hình trùng precedence để ngầm biểu đạt ý đồ**. Nên xác định thứ tự có chủ đích, tránh schema quá rộng vô tình “bắt” request quan trọng.
+APF selects the matching FlowSchema by precedence order. When multiple schemas share the same `matchingPrecedence` and both match, deterministic tie-breaking by name applies; **never rely on equal precedence to implicitly express intent**. Define intentional ordering and avoid overly broad schemas that accidentally capture critical requests.
 
-Ví dụ các chiều phân loại:
+Example classification dimensions:
 
-- ServiceAccount của operator `orders-controller` gọi `LIST pods` trong namespace `orders`.
-- Người vận hành thuộc group `team-ops` gọi `GET deployment` trong namespace production.
-- Một controller nội bộ thực hiện `UPDATE leases` hoặc một webhook quản trị gọi đường dẫn khác.
-- Client hỏi endpoint non-resource `/version` hoặc một đường dẫn API không phải object.
+- ServiceAccount of operator `orders-controller` calling `LIST pods` in namespace `orders`.
+- Operators in group `team-ops` calling `GET deployment` in production namespaces.
+- An internal controller calling `UPDATE leases` or an administrative webhook calling another path.
+- Clients querying non-resource endpoints such as `/version` or non-object API paths.
 
-**FlowSchema không cấp quyền.** Một request được APF phân vào priority level có mức ưu tiên cao vẫn phải đi qua các kiểm soát bảo mật phù hợp, bao gồm authorization/RBAC và admission. Ngược lại, quyền RBAC rộng không tự động cấp nhiều seats APF.
+**FlowSchema does not grant permissions.** A request assigned to a high-priority level by APF must still pass security checks including authorization/RBAC and admission. Conversely, broad RBAC permissions do not automatically grant extra APF seats.
 
-### 5.1. Flow khác FlowSchema
+### 5.1. Flows differ from FlowSchemas
 
-Một FlowSchema có thể chứa nhiều **flow**. APF dùng `distinguisherMethod` để phân tách request trong schema theo thông tin như user hoặc namespace. Điều này giúp tránh một nguồn request lớn chiếm hết hàng đợi của các nguồn khác trong cùng priority level.
+A single FlowSchema can contain many **flows**. APF uses `distinguisherMethod` to segregate requests inside the schema by attributes like user or namespace. This prevents one noisy caller from filling all queue slots for other callers sharing the same priority level.
 
-Ví dụ `ByUser` cho phép tách lưu lượng theo định danh người gọi; `ByNamespace` tách theo namespace tương ứng với request khi thích hợp. Cần chọn cách phân biệt phù hợp với loại request: với request cluster-scoped hoặc non-resource, khái niệm “namespace của request” có thể không có.
+For example, `ByUser` isolates traffic by caller identity; `ByNamespace` isolates by the request's namespace when applicable. Choose the distinguisher suited to the request type: for cluster-scoped or non-resource requests, a "request namespace" may not exist.
 
-Đừng hiểu `ByUser` là giới hạn QPS cứng cho từng user. APF phân phối cơ hội được xử lý theo flow và priority level, không bảo đảm một giá trị request/giây cố định cho từng người.
+Do not interpret `ByUser` as a hard per-user QPS cap. APF allocates fair execution opportunities across flows and priority levels rather than guaranteeing a fixed requests/second rate per caller.
 
-## 6. PriorityLevelConfiguration: phân bổ năng lực và cách phản hồi
+## 6. PriorityLevelConfiguration: capacity allocation and limit responses
 
-Một `PriorityLevelConfiguration` có thể có hai loại chính:
+A `PriorityLevelConfiguration` has two main types:
 
-- **`Exempt`**: dành cho các nhóm request cần được miễn cơ chế hạn chế APF thông thường, chẳng hạn những luồng nội bộ cực kỳ quan trọng theo cấu hình của cluster. Sử dụng không đúng có thể khiến một client gây quá tải hệ thống.
-- **`Limited`**: tham gia phân bổ concurrency, queueing và rejection; đây là loại cần xem xét khi tổ chức muốn quản lý nguồn tải API.
+- **`Exempt`**: exempts critical request groups from standard APF concurrency limits—typically essential internal cluster flows configured by the cluster. Misuse can let one client overload the API server.
+- **`Limited`**: participates in concurrency allocation, queuing, and rejection; this is the type used when managing API load sources.
 
-Với loại Limited, các trường đáng quan tâm:
+For `Limited`, key fields include:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `spec.limited.nominalConcurrencyShares` | Tỷ trọng để tính mức concurrency danh nghĩa tương đối giữa các priority level có giới hạn |
-| `spec.limited.limitResponse.type` | `Queue` hoặc `Reject` khi không thể xử lý ngay theo cơ chế của level |
-| `spec.limited.limitResponse.queuing.queues` | Số hàng đợi được cấu hình khi dùng Queue |
-| `spec.limited.limitResponse.queuing.handSize` | Số hàng đợi ứng viên cho mỗi flow trong cơ chế shuffle sharding |
-| `spec.limited.limitResponse.queuing.queueLengthLimit` | Giới hạn chiều dài cho mỗi hàng đợi theo cấu hình |
-| `spec.limited.lendablePercent` | Phần seats danh nghĩa có thể cho level khác mượn khi chưa dùng |
-| `spec.limited.borrowingLimitPercent` | Mức khả năng mượn vượt nominal limit khi cấu hình và phiên bản hỗ trợ |
+| `spec.limited.nominalConcurrencyShares` | Weight used to compute relative nominal concurrency among limited priority levels |
+| `spec.limited.limitResponse.type` | `Queue` or `Reject` when requests cannot execute immediately under the level's limits |
+| `spec.limited.limitResponse.queuing.queues` | Number of configured queues when using `Queue` |
+| `spec.limited.limitResponse.queuing.handSize` | Candidate queues assigned to each flow under shuffle sharding |
+| `spec.limited.limitResponse.queuing.queueLengthLimit` | Maximum length configured per queue |
+| `spec.limited.lendablePercent` | Percentage of nominal seats lendable to other levels when idle |
+| `spec.limited.borrowingLimitPercent` | How much capacity can be borrowed above nominal limit when supported by config/version |
 
-**Nominal concurrency shares không phải QPS.** Ví dụ hai priority level với trọng số 30 và 70 có thể nhận tỷ trọng concurrency danh nghĩa khoảng 30% và 70% trong tổng seats được phân bổ cho các limited levels. Mức cụ thể còn chịu ảnh hưởng bởi số level, làm tròn, lending/borrowing, seat cost của request và trạng thái APF động.
+**Nominal concurrency shares are not QPS.** For instance, two priority levels with shares 30 and 70 receive roughly 30% and 70% of the total seats allocated across limited levels. Exact runtime seats also depend on other levels, rounding, lending/borrowing, per-request seat cost, and dynamic APF state.
 
-### 6.1. Ví dụ phân bổ seats
+### 6.1. Seat allocation example
 
-Giả định hệ thống có 100 seats danh nghĩa được chia cho hai level, không xét những phần điều chỉnh khác:
+Assume a system has 100 nominal seats split across two levels, ignoring other adjustments:
 
 ~~~text
 PriorityLevel A: nominalConcurrencyShares=30
 PriorityLevel B: nominalConcurrencyShares=70
 
-Tỷ trọng A ≈ 30 / (30 + 70) = 30 seats
-Tỷ trọng B ≈ 70 / (30 + 70) = 70 seats
+Share A ≈ 30 / (30 + 70) = 30 seats
+Share B ≈ 70 / (30 + 70) = 70 seats
 ~~~
 
-Một request có thể cần **nhiều hơn một seat** tùy đánh giá chi phí, ví dụ một số LIST kích thước lớn hoặc yêu cầu đặc thù. Nếu level A đang có 30 seats nhưng các request của nó mỗi cái được tính 2 seats, không thể mặc định sẽ xử lý 30 request đó cùng lúc.
+A single request can consume **more than one seat** depending on cost estimation—for instance certain large `LIST` calls or special requests. If level A holds 30 seats but each of its requests costs 2 seats, do not assume 30 such requests can execute concurrently.
 
-Khi một level ít dùng năng lực còn level khác có nhu cầu, cơ chế lending/borrowing có thể điều chỉnh phân bổ. Đây là phép tính minh họa để hiểu tỷ trọng, **không phải kết quả thực tế phải xuất hiện trong metrics**.
+When one level underutilizes its capacity while another needs more, lending/borrowing can shift seats dynamically. This arithmetic illustrates proportional shares, **not exact figures guaranteed to appear in metrics**.
 
-### 6.2. Queue và Reject
+### 6.2. Queue vs. Reject
 
-Với `limitResponse.type: Queue`, request có thể được xếp hàng khi chưa có đủ seats. Điều này giúp hấp thụ burst ngắn, nhưng **không tạo thêm CPU/etcd throughput**.
+With `limitResponse.type: Queue`, requests wait in queues when seats are unavailable. This absorbs short bursts, yet **does not create extra CPU or etcd throughput**.
 
-Khi hàng đợi đầy, request chờ quá lâu hoặc có điều kiện không thể nhận thêm, API server có thể từ chối, thường là HTTP 429. Với `Reject`, request không được xếp hàng theo cấu hình level và có thể bị từ chối ngay khi không còn khả năng xử lý.
+When queues fill, wait times exceed limits, or capacity cannot accept more work, the API server rejects requests—typically with HTTP 429. With `Reject`, requests are not queued at that level and fail immediately when execution capacity is exhausted.
 
-Hệ quả:
+Trade-offs:
 
-- **Queue quá dài:** client đợi lâu, dễ timeout, các controller có thể chậm hội tụ.
-- **Queue quá ngắn:** burst bình thường dễ tạo 429.
-- **Reject:** phù hợp một số tải có khả năng retry, nhưng cần xem ảnh hưởng nếu client không xử lý 429.
-- **Thay đổi shares:** điều chỉnh tương quan giữa các nhóm; tăng một nhóm có thể thu hẹp nhóm khác.
+- **Queue too long:** clients wait too long and time out; controllers converge slowly.
+- **Queue too short:** normal bursts trigger 429s easily.
+- **Reject:** suits workloads designed to retry cleanly, though clients lacking 429 handling may fail.
+- **Changing shares:** shifts capacity relatively across groups; raising one group narrows others.
 
-Không nên chỉnh Queue/Reject chỉ để biến HTTP 429 thành một request chờ rất lâu. Cần đo SLO của API, nguyên nhân lưu lượng tăng và khả năng phục hồi của client.
+Never tweak Queue/Reject merely to turn HTTP 429s into very slow queued requests. Measure API SLOs, why traffic rose, and client resilience first.
 
-## 7. Shuffle sharding: vì sao có nhiều hàng đợi?
+## 7. Shuffle sharding: why have multiple queues?
 
-APF có thể dùng **shuffle sharding** để phân bố các flow vào các tập hàng đợi ứng viên. Ý tưởng là một flow nhiều request sẽ khó chiếm toàn bộ hàng đợi của những flow khác.
+APF can use **shuffle sharding** to map flows onto subsets of candidate queues. The goal is to make it difficult for one high-volume flow to monopolize every queue used by other flows.
 
-Giả sử một PriorityLevelConfiguration định nghĩa:
+Suppose a PriorityLevelConfiguration defines:
 
 ~~~yaml
 limitResponse:
@@ -227,21 +227,21 @@ limitResponse:
     queueLengthLimit: 50
 ~~~
 
-Có 64 hàng đợi, mỗi flow được gán một “tay bài” gồm 8 hàng đợi ứng viên theo cơ chế của APF. Khi cần xếp hàng, request được đưa vào hàng đợi phù hợp theo thuật toán. Điều này giúp cô lập tương đối burst của các flow.
+There are 64 queues, and each flow receives a "hand" of 8 candidate queues under APF's algorithm. When queuing is needed, the request enters an appropriate queue in that hand. This provides relative isolation between bursty flows.
 
-Những điểm không nên hiểu sai:
+Common pitfalls to avoid:
 
-- `handSize` không phải số request được chạy đồng thời của từng flow.
-- `queueLengthLimit` không phải một giới hạn QPS.
-- `queues × queueLengthLimit` chỉ là hình dung tổng dung lượng lý thuyết theo hàng đợi, không đảm bảo mọi flow có thể dùng hết dung lượng đó.
-- Tăng số hàng đợi không giải quyết nguồn CPU/etcd đã bị bão hòa.
-- Một FlowSchema bắt quá nhiều workload vào cùng flow sẽ làm giảm lợi ích công bằng; chọn `distinguisherMethod` cần xem kiểu tải.
+- `handSize` is not the concurrent request limit per flow.
+- `queueLengthLimit` is not a QPS limit.
+- `queues × queueLengthLimit` represents only a theoretical queue slot ceiling, not capacity every single flow can consume.
+- Adding more queues does not fix saturated CPU or etcd.
+- A FlowSchema grouping too many workloads into one flow weakens fairness isolation; choose `distinguisherMethod` based on traffic shape.
 
-## 8. Ví dụ YAML: nhóm request của một ServiceAccount lab
+## 8. YAML example: isolating requests from a lab ServiceAccount
 
-Ví dụ sau minh họa hai tài nguyên APF liên kết với nhau. Đối tượng APF là **cluster-scoped**, nên không được apply tùy tiện trên cluster đang vận hành. Tên và ServiceAccount được chọn theo một lab riêng, chỉ để mô tả cấu trúc; **không có bước thực hành nào bên dưới yêu cầu chỉnh các chính sách mặc định của cluster**.
+The example below illustrates two linked APF resources. APF objects are **cluster-scoped**, so never apply them casually to an operational cluster. Names and ServiceAccounts are chosen for an isolated lab solely to demonstrate structure; **none of the exercises below require altering default cluster policies**.
 
-### 8.1. PriorityLevelConfiguration Limited
+### 8.1. Limited PriorityLevelConfiguration
 
 ~~~yaml
 apiVersion: flowcontrol.apiserver.k8s.io/v1
@@ -260,9 +260,9 @@ spec:
         queueLengthLimit: 30
 ~~~
 
-Trong một cluster có nhiều priority level, con số `10` chỉ là **tỷ trọng**. Nếu đưa vào production, phải tính tác động với toàn bộ priority levels, kiểm tra version API và khả năng thay đổi concurrency theo nhu cầu.
+In a cluster with many priority levels, `10` is only a **relative weight**. Before introducing one in production, evaluate impact across all priority levels, verify API version, and check expected concurrency needs.
 
-### 8.2. FlowSchema trỏ đến priority level
+### 8.2. FlowSchema pointing to the priority level
 
 ~~~yaml
 apiVersion: flowcontrol.apiserver.k8s.io/v1
@@ -289,42 +289,42 @@ spec:
           clusterScope: false
 ~~~
 
-Ý nghĩa của ví dụ:
+What this example means:
 
-- Chỉ định danh ServiceAccount `lab-apf/api-observer` đáp ứng subject; người chạy `kubectl` thông thường không tự khớp.
-- Rule được giới hạn vào `GET/LIST` Pod trong namespace `lab-apf`; `WATCH` không nằm trong danh sách verb.
-- Những request khác của ServiceAccount có thể được phân loại vào FlowSchema khác tùy cấu hình.
-- `matchingPrecedence: 900` là giá trị minh họa, **không được xem là thứ tự an toàn mặc định** trong mọi cluster.
-- FlowSchema chỉ liên kết tới priority level, không cấp quyền đọc Pod. ServiceAccount vẫn cần Role/RoleBinding tương ứng nếu thực sự được sử dụng.
+- Matches only the `lab-apf/api-observer` ServiceAccount subject; regular `kubectl` users do not match.
+- Rules are scoped to `GET/LIST` Pods in namespace `lab-apf`; `WATCH` is not included.
+- Other requests from that ServiceAccount fall through to other FlowSchemas depending on cluster config.
+- `matchingPrecedence: 900` is illustrative and **must not be assumed to be a safe default order** in every cluster.
+- FlowSchema only maps to a priority level; it grants no permission to read Pods. The ServiceAccount still needs a matching Role/RoleBinding if actually used.
 
-Nếu muốn triển khai ví dụ trong cluster thử nghiệm, cần xem toàn bộ FlowSchema hiện tại và chuẩn bị phương án xóa hai object vừa tạo để khôi phục. Ưu tiên chạy bài lab ở mục 12 chỉ đọc cấu hình; tránh thử custom APF trên control plane dùng chung.
+If testing in a sandbox cluster, inspect all existing FlowSchemas first and prepare to delete both created objects to clean up. Prefer the read-only lab in Section 12; avoid testing custom APF on shared control planes.
 
-### 8.3. Vì sao nên tránh các schema quá rộng?
+### 8.3. Why avoid overly broad schemas?
 
-Ví dụ một rule chọn group `system:authenticated`, tất cả namespace và mọi verb có thể bao trùm cả controller hoặc một số tài khoản tự động hóa quan trọng. Nếu matchingPrecedence quá cao, rule có thể khiến các request đó rơi vào level hạn chế, làm chậm control plane và quá trình phục hồi sự cố.
+For instance, a rule matching group `system:authenticated`, all namespaces, and all verbs can sweep up controllers or critical automation accounts. If `matchingPrecedence` is too high (low number), that rule can push critical requests into a constrained level, slowing the control plane and incident recovery.
 
-Không gán tùy tiện `Exempt` cho tool có tải lớn để “hết 429”: exemption có thể bỏ đi lớp bảo vệ vốn dành cho nguồn tải quan trọng. Cấu hình APF phải được review bởi người quản trị control plane, có kịch bản rollback và metrics so sánh trước/sau.
+Never assign `Exempt` casually to a high-volume tool to "stop 429s": exemption strips away protection designed for essential traffic. APF changes must be reviewed by control plane administrators with rollback plans and before/after metrics.
 
-## 9. Khi client nhận HTTP 429: hiểu đúng và phản ứng đúng
+## 9. When clients receive HTTP 429: understand and respond properly
 
-HTTP `429 Too Many Requests` thường báo rằng request chưa được chấp nhận do cơ chế giới hạn hiện hành. Trong ngữ cảnh APF, nó có thể xuất hiện khi level từ chối request hoặc hàng đợi không thể nhận thêm. Tuy nhiên, một gateway, proxy, webhook hoặc hệ thống phía trước API server cũng có thể trả 429 theo chính sách riêng.
+HTTP `429 Too Many Requests` indicates a request was rejected due to active rate/flow limits. In APF, it appears when a level rejects requests or queues cannot accept more work. However, an upstream gateway, proxy, webhook, or load balancer may also return 429 under its own policy.
 
-Triệu chứng trong công cụ:
+Tooling symptom:
 
 ~~~text
 Error from server (TooManyRequests): the server has received too many requests
 HTTP 429 Too Many Requests
 ~~~
 
-Mẫu ứng xử của client khi 429:
+Proper client behavior upon receiving 429:
 
-1. Đọc HTTP status và nếu có `Retry-After`, tuân thủ hướng dẫn chờ hợp lệ.
-2. Retry với **exponential backoff + jitter**, giới hạn tổng thời gian và số lần thử.
-3. Dừng hoặc giãn các vòng poll quá dày; ưu tiên LIST/WATCH/informer khi phù hợp.
-4. Kiểm tra operation có thể retry an toàn không, nhất là thao tác ghi có tác dụng phụ.
-5. Ghi metrics/thông tin lỗi để xem 429 tập trung theo client, endpoint, verb hay thời điểm.
+1. Check HTTP status and honor any valid `Retry-After` guidance.
+2. Retry using **exponential backoff + jitter**, capping total duration and retry count.
+3. Stop or slow tight polling loops; prefer LIST/WATCH/informers where appropriate.
+4. Verify whether the operation is safe to retry, especially mutating writes with side effects.
+5. Emit metrics/error logs showing whether 429s cluster by client, endpoint, verb, or timestamp.
 
-Ví dụ ý tưởng retry:
+Conceptual retry pattern:
 
 ~~~text
 attempt = 0
@@ -340,94 +340,94 @@ while attempt < MAX_ATTEMPTS:
 fail("retry budget exhausted")
 ~~~
 
-Đây là pseudocode để minh họa, không phải chương trình hoàn chỉnh. Với request `CREATE` không có idempotency rõ ràng, retry mù quáng có thể tạo đối tượng trùng nếu client mất phản hồi sau khi server đã ghi thành công. Nên đặt tên object ổn định khi phù hợp, sử dụng phương pháp đồng bộ desired state và xử lý xung đột `409 Conflict` theo từng loại thao tác.
+This is illustrative pseudocode, not production code. For non-idempotent `CREATE` calls, blind retries can produce duplicate objects if the client loses the response after the server persisted the write. Use deterministic names where appropriate, desired-state sync patterns, and handle `409 Conflict` per operation type.
 
-### 9.1. Phân biệt 429 với những tín hiệu khác
+### 9.1. Distinguishing 429 from other signals
 
-| Tín hiệu | Giải thích thường gặp | Cách điều tra |
+| Signal | Common explanation | How to investigate |
 |---|---|---|
-| Client log “Waited … due to client-side throttling” | Client tự chờ vì rate limiter phía mình | QPS/burst của client, tần suất loop, danh sách API gọi |
-| HTTP `429` | Server/gateway từ chối do giới hạn; APF là một khả năng | Response source, APF rejection metrics, queue, priority level |
-| HTTP `503` | Dịch vụ tạm không phục vụ, quá tải hoặc dependency lỗi; không nhất thiết do APF | API server, LB, etcd, admission webhook, logs |
-| HTTP `504` hoặc client timeout | Hết thời gian chờ ở gateway/client hoặc handler | Latency từng pha, queue waiting, etcd/storage, network |
-| HTTP `409 Conflict` | Version đối tượng hoặc xung đột thay đổi | Optimistic concurrency, resourceVersion, logic cập nhật |
-| HTTP `403 Forbidden` | Authorization/RBAC hoặc cơ chế từ chối truy cập | Subject, Role/ClusterRole, policy; không chữa bằng tăng concurrency |
-| `watch closed` / reconnect | Watch có thể đóng theo timeout/network/compaction | Client reconnect, resourceVersion, watch/list behavior |
+| Client logs "Waited … due to client-side throttling" | Client pauses itself via its own rate limiter | Check client QPS/burst, loop frequency, API call list |
+| HTTP `429` | Server/gateway rejects due to limits; APF is one possibility | Response origin, APF rejection metrics, queues, priority level |
+| HTTP `503` | Service temporarily unavailable, overloaded, or dependency failed; not necessarily APF | API server, LB, etcd, admission webhooks, logs |
+| HTTP `504` or client timeout | Timeout at gateway/client or handler | Per-phase latency, queue wait, etcd/storage, network |
+| HTTP `409 Conflict` | Object version or concurrent update conflict | Optimistic concurrency, `resourceVersion`, update logic |
+| HTTP `403 Forbidden` | Authorization/RBAC or access policy denial | Subject, Role/ClusterRole, policy; cannot fix by raising concurrency |
+| `watch closed` / reconnect | Watches close on timeouts, network drops, or compaction | Client reconnects, `resourceVersion`, watch/list behavior |
 
-Khi quan sát 429, đừng vội chỉnh `--max-requests-inflight` hoặc các priority level. Trước hết xác nhận số request đầu vào, nguồn tăng tải, tầng trả lỗi và thời gian chờ APF.
+When seeing 429s, do not immediately raise `--max-requests-inflight` or alter priority levels. First confirm incoming request rate, load sources, which layer returns the error, and APF wait times.
 
-## 10. Quan sát APF và sức khỏe API server
+## 10. Observing APF and API server health
 
-### 10.1. Kiểm tra tài nguyên APF
+### 10.1. Inspecting APF resources
 
-Các lệnh read-only:
+Read-only commands:
 
 ~~~bash
 kubectl get flowschemas
 kubectl get prioritylevelconfigurations
-kubectl describe flowschema <TEN_FLOWSCHEMA>
-kubectl describe prioritylevelconfiguration <TEN_PRIORITY_LEVEL>
-kubectl get flowschema <TEN_FLOWSCHEMA> -o yaml
-kubectl get prioritylevelconfiguration <TEN_PRIORITY_LEVEL> -o yaml
+kubectl describe flowschema <FLOWSCHEMA_NAME>
+kubectl describe prioritylevelconfiguration <PRIORITY_LEVEL_NAME>
+kubectl get flowschema <FLOWSCHEMA_NAME> -o yaml
+kubectl get prioritylevelconfiguration <PRIORITY_LEVEL_NAME> -o yaml
 ~~~
 
-Cần xem `spec` và `status.conditions` nếu có, nhất là tình trạng cấu hình FlowSchema liên kết đến một priority level tồn tại và có thể được áp dụng.
+Inspect `spec` and `status.conditions` where present, especially whether the FlowSchema references an existing priority level and is properly applied.
 
-Không coi một FlowSchema có tên “global-default” hoặc một PriorityLevelConfiguration có tên “exempt” là cấu hình cần sửa ngay; các đối tượng hệ thống có thể là thành phần bắt buộc để APF hoạt động.
+Do not assume a FlowSchema named `global-default` or a PriorityLevelConfiguration named `exempt` needs editing; built-in system objects are often required for APF to operate.
 
-### 10.2. Metrics thường hữu ích
+### 10.2. Useful metrics
 
-Nếu có quyền truy cập metrics của API server, tìm các metric phù hợp phiên bản; ví dụ các họ tên hay gặp:
+If API server metrics access is permitted, look for version-appropriate metrics such as these common families:
 
-| Metric hoặc nhóm metric | Điều phản ánh | Câu hỏi vận hành |
+| Metric or family | What it reflects | Operational question |
 |---|---|---|
-| `apiserver_request_total` | Số request theo các nhãn như verb/resource/code, tùy endpoint | Có tăng 429/5xx hoặc burst theo resource không? |
-| `apiserver_request_duration_seconds` | Độ trễ tổng quát của xử lý API request | P95/p99 có tăng? Verb nào chậm? |
-| `apiserver_flowcontrol_rejected_requests_total` | Request bị APF từ chối | Rejection tập trung ở priority level/flow schema nào? |
-| `apiserver_flowcontrol_current_inqueue_requests` | Số request đang nằm trong hàng đợi APF | Có hàng đợi tồn đọng kéo dài không? |
-| `apiserver_flowcontrol_current_executing_requests` | Số request đang được thực thi dưới APF | Có nhóm đang sử dụng nhiều request đồng thời? |
-| `apiserver_flowcontrol_request_wait_duration_seconds` | Thời gian request chờ trong APF | Vấn đề do queueing hay xử lý phía sau? |
-| `apiserver_flowcontrol_nominal_limit_seats` hoặc metric seats tương ứng | Năng lực seats danh nghĩa/động được công bố theo phiên bản | Shares và phân bổ seats có giống kỳ vọng? |
-| etcd request latency, disk fsync, leader/quorum health | Nút thắt lưu trữ control plane | Có phải API chậm vì etcd chậm không? |
+| `apiserver_request_total` | Request counts by labels like verb/resource/code, per endpoint | Are 429/5xx rising or are specific resources bursting? |
+| `apiserver_request_duration_seconds` | Overall API request processing latency | Are p95/p99 climbing? Which verbs are slow? |
+| `apiserver_flowcontrol_rejected_requests_total` | Requests rejected by APF | Which priority level/flow schema sees rejections? |
+| `apiserver_flowcontrol_current_inqueue_requests` | Requests currently sitting in APF queues | Is there a sustained queue backlog? |
+| `apiserver_flowcontrol_current_executing_requests` | Requests executing concurrently under APF | Is one group consuming heavy concurrency? |
+| `apiserver_flowcontrol_request_wait_duration_seconds` | Time requests wait inside APF | Is the bottleneck queuing or downstream processing? |
+| `apiserver_flowcontrol_nominal_limit_seats` or equivalent seat metric | Nominal/dynamic seat capacity exposed per version | Do shares and seat allocations match expectations? |
+| etcd request latency, disk fsync, leader/quorum health | Control plane storage bottleneck | Is the API slow because etcd is slow? |
 
-Một số tên, nhãn và thời điểm metric được xuất có thể thay đổi theo phiên bản Kubernetes. Hãy kiểm tra trực tiếp metrics có trong cluster thay vì viết dashboard dựa trên giả định về mọi series.
+Exact names, labels, and availability vary by Kubernetes version. Verify live cluster metrics rather than building dashboards on assumed series.
 
-Nếu tài khoản có quyền đọc endpoint `/metrics`:
+If the account can read `/metrics`:
 
 ~~~bash
 kubectl get --raw /metrics
 ~~~
 
-Lệnh có thể trả ra dữ liệu rất lớn và endpoint được RBAC bảo vệ. Ở môi trường thực tế, sử dụng Prometheus/Grafana hoặc hệ thống quan sát đã cấu hình; lọc chỉ các series cần thiết thay vì sao chép toàn bộ metrics vào ticket.
+This can return a very large payload and is RBAC-protected. In real environments, use configured Prometheus/Grafana or observability systems; filter only required series rather than pasting full `/metrics` dumps into tickets.
 
-### 10.3. Đọc metrics theo mối quan hệ nhân quả
+### 10.3. Reading metrics causally
 
-Ví dụ điều tra giả định:
+Hypothetical investigation example:
 
-- `apiserver_request_total{code="429"}` tăng đột biến.
-- APF queue của priority level dành cho các tool dùng chung tăng, thời gian chờ tăng.
-- Các request `LIST pods` từ một operator gọi quá dày.
-- Đồng thời API server CPU tăng, nhưng etcd latency vẫn trong ngưỡng bình thường.
+- `apiserver_request_total{code="429"}` spikes.
+- APF queues and wait times rise on the priority level serving shared tools.
+- `LIST pods` requests from one operator fire at a high rate.
+- Simultaneously API server CPU rises, while etcd latency stays normal.
 
-Hướng xử lý hợp lý: giảm tần suất `LIST` của operator, dùng informer/watch, hạn chế client QPS/burst phù hợp và kiểm tra liệu APF đã phân loại nguồn tải đúng chưa.
+Reasonable action: reduce the operator's `LIST` frequency, use informers/watches, configure sensible client QPS/burst, and check whether APF classifies that load source properly.
 
-Nếu queue không tăng nhưng `apiserver_request_duration_seconds` và etcd request latency cùng tăng, nên điều tra đường storage/etcd và tài nguyên API server trước khi quy toàn bộ vấn đề cho APF.
+If queues remain low while `apiserver_request_duration_seconds` and etcd request latency rise together, investigate storage/etcd and API server resources before blaming APF.
 
-**Đừng so sánh tổng counter trực tiếp giữa hai thời điểm**; dùng tốc độ tăng theo cửa sổ quan sát (rate/increase) và xem nhãn chính xác. Đừng đưa user ID, token hay các giá trị không cần thiết vào label có cardinality cao trên dashboard.
+**Do not compare raw counter totals directly between two snapshots**; use rates over time windows (`rate`/`increase`) and inspect exact labels. Never place user IDs, tokens, or high-cardinality values into dashboard labels.
 
-## 11. Runbook: API server chậm hoặc trả quá nhiều 429
+## 11. Runbook: API server slow or returning excessive 429s
 
-### Giai đoạn 1 — Xác nhận phạm vi và tác động
+### Phase 1 — Confirm scope and impact
 
-Ghi lại:
+Record:
 
-- Bắt đầu lúc nào, API endpoint nào, namespace/resource nào chịu ảnh hưởng.
-- Các controller còn reconcile được không; Pod mới có schedule và rollout bình thường không.
-- Lỗi có xảy ra trên mọi API server instance hay chỉ một endpoint/zone?
-- 429 đến từ API server hay từ gateway/load balancer phía trước?
-- Có rollout GitOps, operator mới, cronjob, CI pipeline hoặc sự kiện scale đột biến cùng thời điểm không?
+- When it began, which API endpoint, and which namespaces/resources are impacted.
+- Whether controllers still reconcile; whether new Pods schedule and roll out normally.
+- Whether errors occur across all API server instances or only one endpoint/zone.
+- Whether 429s originate from the API server or an upstream gateway/load balancer.
+- Whether GitOps rollouts, new operators, CronJobs, CI pipelines, or scaling spikes coincided.
 
-Một số lệnh **read-only** khi `kubectl` còn truy cập được:
+Read-only checks when `kubectl` still responds:
 
 ~~~bash
 kubectl get --raw /readyz
@@ -437,62 +437,62 @@ kubectl get flowschemas
 kubectl get prioritylevelconfigurations
 ~~~
 
-`/readyz` và `/livez` hỗ trợ quan sát health API server theo cách mà quyền truy cập và endpoint cho phép. Kết quả OK không chứng minh toàn bộ workload/controller đã khỏe hoặc APF không có hàng đợi dài.
+`/readyz` and `/livez` provide API health signals per permissions and endpoint routing. Passing checks do not prove all workloads/controllers are healthy or that APF queues are empty.
 
-### Giai đoạn 2 — Khoanh vùng nơi request bị chặn
+### Phase 2 — Isolate where requests are throttled
 
-1. Kiểm tra log client có “client-side throttling” không; nếu có, không mặc định APF là thủ phạm.
-2. Nếu HTTP 429: đối chiếu response, API server/APF rejection metrics và khoảng thời gian.
-3. Nếu request chậm không bị reject: kiểm tra queue wait duration và số request in-queue.
-4. Nếu phần thực thi chậm: xem request duration, admission webhook latency, etcd latency, CPU/memory và network.
-5. Nếu APF từ chối tập trung ở một level, kiểm tra FlowSchema nào phân vào level ấy và nguồn tải tương ứng.
-6. Nếu một instance quá tải, kiểm tra cân bằng lưu lượng và capacity của các instance còn lại.
+1. Check client logs for "client-side throttling"; if present, do not assume APF is the culprit.
+2. On HTTP 429: inspect responses, API server/APF rejection metrics, and timing.
+3. If requests are slow without rejections: check queue wait duration and in-queue request counts.
+4. If execution is slow: inspect request duration, admission webhook latency, etcd latency, CPU/memory, and networking.
+5. If APF rejections concentrate in one level, trace which FlowSchemas feed it and which clients match.
+6. If one instance is overloaded, verify load balancing and remaining instances' capacity.
 
-**Không bật APF Exempt tùy tiện cho một client có tải lớn.** Việc miễn giới hạn có thể cải thiện request của client đó đồng thời làm controller và kubelet khác chậm hơn.
+**Never grant APF `Exempt` arbitrarily to a heavy client.** Exempting it may speed up that client's requests while slowing down controllers and kubelets.
 
-### Giai đoạn 3 — Hạ tải từ nguồn
+### Phase 3 — Shed load at the source
 
-Ưu tiên biện pháp ít tác động:
+Prefer low-impact mitigations:
 
-- Dừng hoặc giãn job polling không quan trọng gây burst.
-- Hạn chế sự đồng thời của pipeline CI/CD gọi API.
-- Với operator, sửa reconcile loop, đặt giới hạn client QPS/burst hợp lý và dùng informer/cache thay vì `LIST` liên tục.
-- Thực hiện retry/backoff có jitter để tránh nhiều client cùng retry một lúc.
-- Giảm kích thước LIST bằng namespace/fieldSelector/labelSelector nếu đúng nhu cầu; hỗ trợ pagination và tránh tải đối tượng không cần thiết.
-- Theo dõi tác động của việc giảm tải qua APF queue, rejected count và SLI.
+- Pause or stagger non-critical polling jobs causing bursts.
+- Cap concurrency of CI/CD pipelines calling the API.
+- For operators, fix tight reconcile loops, set sensible client QPS/burst, and use informers/caches instead of continuous `LIST`s.
+- Implement retry/backoff with jitter to avoid synchronized retry storms.
+- Narrow `LIST` scope with namespaces, `fieldSelector`, or `labelSelector` where valid; use pagination and avoid fetching unneeded objects.
+- Verify load-shedding effects via APF queues, rejection counts, and SLIs.
 
-Với workload cần tính nhất quán của resourceVersion, việc chuyển sang informer/watch phải tuân theo quy tắc LIST/WATCH và xử lý các lỗi reconnect/compaction; tránh tự viết cache không kiểm soát.
+For workloads requiring `resourceVersion` consistency, adopting informers/watches must follow LIST/WATCH semantics and handle reconnects/compaction properly; avoid ad-hoc custom caches.
 
-### Giai đoạn 4 — Điều chỉnh APF chỉ khi có bằng chứng
+### Phase 4 — Adjust APF only with evidence
 
-Khi cần đổi FlowSchema/PriorityLevelConfiguration:
+When FlowSchema/PriorityLevelConfiguration changes are truly warranted:
 
-1. Xác định những request đang rơi vào nhóm nào, bằng policy match và metrics.
-2. Đánh giá tác động tới controller, kubelet, scheduler và các nhóm system quan trọng.
-3. Chọn điều chỉnh nhỏ: match rules chính xác hơn, shares hoặc queueing hợp lý cho một nhóm cụ thể.
-4. Review trên môi trường tương đương và có manifest/commit rollback.
-5. Thay đổi từng bước theo quy trình vận hành control plane; quan sát trước/sau ở từng instance.
-6. Khôi phục cấu hình nếu thời gian chờ, 429 hoặc SLI hệ thống trở nên xấu hơn.
+1. Map which requests currently fall into which groups using policy rules and metrics.
+2. Evaluate impact on controllers, kubelets, scheduler, and critical system groups.
+3. Choose minimal adjustments: tighter match rules, balanced shares, or queuing parameters for a specific group.
+4. Test in an equivalent environment and keep rollback manifests/commits ready.
+5. Roll out incrementally per control plane change procedures; observe before/after per instance.
+6. Revert if wait times, 429s, or system SLIs worsen.
 
-APF mặc định có những đối tượng do Kubernetes tự quản lý/đề xuất; thay đổi chúng có thể bị controller hệ thống tác động và mang rủi ro nâng cấp. Thiết kế chính sách mở rộng thường nên dùng những tài nguyên riêng, được review và có chủ thể match hẹp.
+Default APF includes system-managed/recommended objects; modifying them can be overwritten by system controllers or introduce upgrade risks. Custom extensions should generally use separate, reviewed resources with narrow subjects.
 
-### Giai đoạn 5 — Kiểm chứng phục hồi
+### Phase 5 — Verify recovery
 
-Kết luận khi có đủ bằng chứng:
+Conclude only with sufficient evidence:
 
-- Tỷ lệ 429/5xx và queue wait giảm về mức phù hợp.
-- API p95/p99 latency trở lại ngưỡng mục tiêu.
-- Controller reconcile, workload rollout, scheduler và node health hoạt động.
-- Etcd/admission webhook không còn lỗi hoặc lag đáng kể.
-- SLI ứng dụng và giao dịch quan trọng không bị gián đoạn do control plane backlog.
+- 429/5xx rates and queue wait times return to healthy levels.
+- API p95/p99 latencies return within target thresholds.
+- Controller reconciliation, workload rollouts, scheduler, and node health operate normally.
+- Etcd and admission webhooks show no persistent errors or lag.
+- Application SLIs and critical transactions face no control plane backlog.
 
-Một queue đang trống sau khi ngừng toàn bộ client không tự chứng minh cluster đã khỏe; cần xác nhận hệ thống vẫn đáp ứng tải thật và các controller đã bắt kịp trạng thái mong muốn.
+An empty queue after shutting down all clients does not prove the cluster is healthy; confirm the system sustains real traffic and controllers have caught up with desired state.
 
-## 12. Bài thực hành read-only: đọc APF của cluster
+## 12. Read-only lab: inspecting cluster APF
 
-Bài lab này **không tạo burst API nhân tạo**, không sửa những tài nguyên hệ thống và không đổi APF trên production. Mục tiêu là đọc cấu hình, suy luận đường phân loại và giải thích một số tín hiệu. Trên cluster thực hành có quyền riêng, có thể tùy chọn triển khai manifest ở mục 8 theo runbook quản trị, nhưng không cần làm để hoàn thành bài.
+This lab **does not generate synthetic API bursts, modify system resources, or alter APF in production**. The objective is reading configs, tracing classification paths, and interpreting signals. On a dedicated sandbox cluster, you may optionally deploy the manifests from Section 8 per admin runbooks, though it is not required to complete the lab.
 
-### Bước 1 — Kiểm tra API group được hỗ trợ
+### Step 1 — Check supported API group
 
 ~~~bash
 kubectl version --client
@@ -501,60 +501,60 @@ kubectl get flowschemas
 kubectl get prioritylevelconfigurations
 ~~~
 
-Ghi lại các tên FlowSchema, priority level và API version thực tế. Nếu RBAC từ chối `get/list`, ghi nhận quyền thiếu thay vì tìm cách vượt quyền. Nếu API group không tồn tại, cần kiểm tra phiên bản và cấu hình API server với administrator; không dùng manifest `v1` khi cluster chưa phục vụ API đó.
+Record actual FlowSchema names, priority levels, and API versions. If RBAC denies `get/list`, note the permission gap rather than bypassing controls. If the API group does not exist, verify cluster version and API server config with administrators; never apply `v1` manifests to a cluster not serving that API.
 
-### Bước 2 — Chọn một FlowSchema để đọc
-
-~~~bash
-kubectl describe flowschema <TEN_FLOWSCHEMA>
-kubectl get flowschema <TEN_FLOWSCHEMA> -o yaml
-~~~
-
-Trả lời:
-
-- `matchingPrecedence` là bao nhiêu? Những schema nào có precedence thấp hơn và có thể match trước?
-- Subject là user, group hay ServiceAccount?
-- Rule áp dụng verb, API group, resource, namespace hoặc nonResource URL nào?
-- `priorityLevelConfiguration.name` trỏ đến tên nào?
-- `distinguisherMethod` dùng `ByUser`, `ByNamespace` hay không khai báo?
-
-Lưu ý một rule có thể chọn nhiều nhóm request. Đọc toàn bộ `subjects` và `resourceRules` thay vì kết luận từ dòng đầu tiên.
-
-### Bước 3 — Đọc PriorityLevelConfiguration liên quan
+### Step 2 — Inspect one FlowSchema
 
 ~~~bash
-kubectl describe prioritylevelconfiguration <TEN_PRIORITY_LEVEL>
-kubectl get prioritylevelconfiguration <TEN_PRIORITY_LEVEL> -o yaml
+kubectl describe flowschema <FLOWSCHEMA_NAME>
+kubectl get flowschema <FLOWSCHEMA_NAME> -o yaml
 ~~~
 
-Nếu `type: Limited`, ghi lại:
+Answer:
+
+- What is `matchingPrecedence`? Which schemas have lower precedence values and match earlier?
+- Are subjects users, groups, or ServiceAccounts?
+- Which verbs, API groups, resources, namespaces, or nonResource URLs do the rules match?
+- Which `priorityLevelConfiguration.name` does it point to?
+- Does `distinguisherMethod` use `ByUser`, `ByNamespace`, or stay unset?
+
+Remember a single rule can match broad request groups. Read all `subjects` and `resourceRules` rather than concluding from the first line.
+
+### Step 3 — Inspect the linked PriorityLevelConfiguration
+
+~~~bash
+kubectl describe prioritylevelconfiguration <PRIORITY_LEVEL_NAME>
+kubectl get prioritylevelconfiguration <PRIORITY_LEVEL_NAME> -o yaml
+~~~
+
+If `type: Limited`, note:
 
 - `nominalConcurrencyShares`;
-- `limitResponse.type` là Queue hay Reject;
-- nếu Queue, `queues`, `handSize`, `queueLengthLimit`;
-- các trường lending/borrowing nếu có và phiên bản hỗ trợ.
+- whether `limitResponse.type` is `Queue` or `Reject`;
+- if `Queue`, `queues`, `handSize`, and `queueLengthLimit`;
+- lending/borrowing fields if present and supported by version.
 
-Nếu `type: Exempt`, giải thích vì sao không nên đưa workload tự viết vào nhóm miễn giới hạn mà không đánh giá ảnh hưởng.
+If `type: Exempt`, explain why custom workloads should not be placed in an exempt group without impact review.
 
-### Bước 4 — Diễn giải hai tình huống giả định
+### Step 4 — Interpret two hypothetical scenarios
 
-**Tình huống 1:** một operator dùng ServiceAccount phù hợp FlowSchema A, A trỏ tới Limited level có Queue, queue chờ tăng, 429 tăng. Các controller lõi vẫn bình thường.
+**Scenario 1:** an operator uses a ServiceAccount matching FlowSchema A, which points to a `Limited` level with `Queue`. Queue waits and 429s climb while core controllers remain healthy.
 
-Phân tích: nhóm operator có khả năng đang dùng vượt năng lực tương đối; kiểm tra QPS/verb, cách polling, nhu cầu concurrency và hình thức backoff. Không mặc định hệ thống cần tăng toàn bộ giới hạn API server.
+Analysis: the operator group is likely exceeding its relative capacity allocation; check QPS/verbs, polling logic, concurrency needs, and backoff. Do not assume the entire API server needs higher global limits.
 
-**Tình huống 2:** P95 API latency tăng toàn bộ cluster, APF queue thấp, etcd read/write latency tăng cùng thời điểm.
+**Scenario 2:** cluster-wide P95 API latency rises, APF queues stay low, and etcd read/write latency spikes simultaneously.
 
-Phân tích: bottleneck có thể ở đường lưu trữ, không phải riêng APF. Cần điều tra tài nguyên etcd, disk và health trước khi điều chỉnh FlowSchema.
+Analysis: the bottleneck likely sits in the storage path rather than APF itself. Investigate etcd resources, disk, and health before tuning FlowSchemas.
 
-### Bước 5 — Kiểm tra metrics nếu được phép
+### Step 5 — Check metrics if permitted
 
-Từ hệ thống observability sẵn có, quan sát các metric APF inqueue, executing, rejected và wait duration theo priority level. Nếu môi trường không cung cấp metrics, hoàn thành bài bằng việc đọc cấu hình và lý giải hành vi; không cần tạo tải để “thấy 429”.
+In available observability tools, inspect APF inqueue, executing, rejected, and wait-duration metrics by priority level. If metrics are unavailable in your environment, complete the exercise by reading configs and reasoning through behavior; do not generate artificial load just to "see a 429."
 
-**Kết quả mong đợi:** bạn có thể giải thích một request cụ thể thuộc FlowSchema nào, PriorityLevel nào, có thể chờ ở đâu, vì sao 429 xảy ra và phải kiểm chứng thế nào trước khi đổi cấu hình.
+**Expected outcome:** you can explain which FlowSchema and PriorityLevel match a given request, where it may queue, why HTTP 429 occurs, and what must be verified before altering configurations.
 
-## 13. Ví dụ client tốt và client gây quá tải
+## 13. Examples of good vs. overloading clients
 
-### 13.1. Kiểu polling dễ gây burst
+### 13.1. Burst-prone polling pattern
 
 Pseudocode:
 
@@ -565,97 +565,97 @@ while true:
     sleep(1 second)
 ~~~
 
-Nếu nhiều operator cùng thực hiện, API server phải xử lý một lượng LIST lớn, truyền nhiều dữ liệu, tạo tải CPU/network và có thể ảnh hưởng etcd/storage. Dùng APF để ép queue không chữa nguyên nhân polling không hiệu quả.
+If many operators do this concurrently, the API server processes massive `LIST` payloads, causing heavy serialization, CPU/network load, and potential etcd/storage pressure. Using APF to force queuing does not cure inefficient polling.
 
-Cải tiến hợp lý:
+Reasonable improvements:
 
-- Dùng shared informer/cache và WATCH để nhận thay đổi từ resource cần quan tâm.
-- Giới hạn namespace hoặc selector nếu logic chỉ cần một phần tài nguyên.
-- Điều chỉnh reconcile interval, batching, concurrency và client-side QPS/burst.
-- Khi reconnect WATCH, thực hiện lại LIST/WATCH đúng nguyên tắc resourceVersion.
-- Giữ lộ trình backoff và timeout hợp lý khi API server chậm.
+- Use shared informers/caches and `WATCH` to receive changes for relevant resources.
+- Scope queries by namespace or selectors when logic needs only a subset of objects.
+- Tune reconcile intervals, batching, concurrency, and client-side QPS/burst.
+- On `WATCH` reconnects, re-sync with `LIST/WATCH` following `resourceVersion` rules.
+- Keep sensible backoff and timeouts when the API server slows down.
 
-### 13.2. Khi tăng client QPS có thể làm tình hình tệ hơn
+### 13.2. When raising client QPS makes things worse
 
-Giả sử client log:
+Suppose a client logs:
 
 ~~~text
 Waited for ... due to client-side throttling, not priority and fairness
 ~~~
 
-Thông báo này ngụ ý client đang tự chờ. Nếu người vận hành tăng QPS/burst của mọi client cùng lúc, server có thể nhận thêm tải, làm APF queue tăng và xuất hiện HTTP 429. Hãy xem lý do công việc cần nhiều request hơn, quy mô batch và tối ưu thuật toán trước khi thay giới hạn client.
+This message indicates the client is throttling itself. If operators raise QPS/burst for all clients at once, the server receives higher load, filling APF queues and triggering HTTP 429s. Examine why the workload needs more requests, batch sizes, and algorithm efficiency before raising client limits.
 
-### 13.3. WATCH hiệu quả nhưng không miễn chi phí
+### 13.3. WATCH is efficient but not free
 
-WATCH giúp tránh polling LIST liên tục, song vẫn có chi phí duy trì kết nối, truyền cập nhật, bộ nhớ cache và xử lý reconnect. Một controller tạo quá nhiều WATCH trùng lặp hoặc luôn reset từ đầu có thể gây tải. APF cũng không cho phép coi mọi WATCH là luồng “miễn phí”.
+`WATCH` avoids repeated `LIST` polling, yet still carries costs for maintaining connections, streaming updates, cache memory, and reconnect storms. A controller opening duplicate watches or resetting from scratch repeatedly still creates load. APF also does not treat every `WATCH` as completely "free."
 
-## 14. Những hiểu nhầm thường gặp
+## 14. Common misconceptions
 
-| Nhận định sai | Vì sao sai | Cách hiểu phù hợp |
+| Incorrect claim | Why it is wrong | Accurate understanding |
 |---|---|---|
-| “HTTP 429 nghĩa là API server chắc chắn hết CPU.” | 429 có thể xuất hiện do queue/priority limit hoặc gateway; CPU chưa chắc tối đa | Đọc nguồn 429 và APF/rejection metrics |
-| “Nominal shares bằng QPS tối đa.” | Shares là tỷ trọng concurrency danh nghĩa, request có seat cost khác nhau | Xem seats, request mix và latency |
-| “Tăng queueLengthLimit luôn tốt.” | Chờ lâu hơn có thể tăng timeout và đẩy backlog lớn | Quan sát queue wait, 429 và SLO |
-| “Cho client vào Exempt thì giải quyết được vấn đề.” | Mất một lớp kiểm soát, có thể gây quá tải lên thành phần quan trọng | Giảm tải tại nguồn, chỉ exemption khi có lý do hệ thống rõ ràng |
-| “RBAC cho phép là request không bị APF chặn.” | RBAC kiểm tra quyền, APF phân chia tài nguyên | Hai lớp giải quyết hai bài toán khác nhau |
-| “Mọi request WATCH chiếm một seat mãi mãi.” | APF có cơ chế xử lý riêng cho long-running watch | Kiểm tra tài liệu/metrics phiên bản, không tính 1:1 đơn giản |
-| “APF cân bằng tải giữa mọi API server replica.” | Flow control được thực thi tại từng instance | Xem metrics và load balancing theo instance |
-| “Chỉ cần nâng max-requests-inflight.” | Nút thắt có thể ở etcd, webhook, CPU, disk hoặc client polling | Đo toàn bộ request path |
-| “Client-side throttling là server trả HTTP 429.” | Client có thể chờ trước khi gửi; không có response 429 | Xem log client và HTTP status riêng |
-| “APF tự bảo vệ dữ liệu và ngăn sửa trái phép.” | APF không phải authorization/RBAC hay admission policy | Thiết kế policy bảo mật độc lập |
-| “Chỉnh một FlowSchema không ảnh hưởng người khác.” | Rule rộng hoặc precedence cao có thể bắt request quan trọng | Review subject/rules trên toàn cluster |
+| "HTTP 429 means the API server is definitely out of CPU." | 429 can stem from queue/priority limits or gateways; CPU might not be maxed | Check the 429 source and APF/rejection metrics |
+| "Nominal shares equal maximum QPS." | Shares represent relative nominal concurrency weights; requests have varying seat costs | Examine seats, request mix, and latency |
+| "Increasing `queueLengthLimit` is always better." | Longer waits raise timeouts and build large backlogs | Monitor queue wait, 429s, and SLOs |
+| "Putting a client in `Exempt` solves the issue." | Removes protection and risks overloading critical components | Reduce load at source; exempt only for clear system needs |
+| "If RBAC allows it, APF won't block it." | RBAC checks permissions; APF allocates capacity | Two layers solve two different problems |
+| "Every `WATCH` request holds one seat forever." | APF handles long-running watches specially | Check version docs/metrics; do not assume 1:1 forever |
+| "APF load-balances across all API server replicas." | Flow control is enforced per instance | Inspect per-instance metrics and load balancing |
+| "Just bump `max-requests-inflight`." | Bottlenecks may lie in etcd, webhooks, CPU, disk, or client polling | Measure the entire request path |
+| "Client-side throttling means the server returned 429." | Client waits before sending; no 429 response exists | Check client logs and HTTP status codes separately |
+| "APF protects data and prevents unauthorized writes." | APF is neither authorization/RBAC nor admission policy | Design security policies independently |
+| "Editing one FlowSchema won't affect anyone else." | Broad rules or high precedence can capture critical traffic | Review subjects/rules across the whole cluster |
 
-## 15. Checklist trước khi thay đổi cấu hình APF
+## 15. Checklist before modifying APF configuration
 
-1. **Mục tiêu đo được:** muốn giảm 429, bảo vệ controller cốt lõi hay giảm p99 API latency? Xác định SLO/SLI cụ thể.
-2. **Bằng chứng nguồn tải:** request count, code, verb, resource, client và thời điểm; xác nhận không phải lỗi từ gateway.
-3. **Phân loại hiện tại:** FlowSchema nào match, precedence và priority level nào nhận request.
-4. **Tài nguyên và số seats:** shares, actual load, queue, rejected, wait duration; xem nhiều API server instance.
-5. **Phụ thuộc:** etcd, admission webhook, CPU/RAM/network và workload controller có đang chậm không.
-6. **Giới hạn client:** đã tối ưu polling, informer, batching và retry/backoff chưa.
-7. **Rủi ro cấu hình:** có vô tình chọn `system:authenticated`, kubelet/controller hoặc nhóm mặc định quan trọng không.
-8. **Kế hoạch rollback:** manifest/commit trước thay đổi, điều kiện dừng và dashboard quan sát.
-9. **Quyền:** chỉ người quản trị có trách nhiệm mới áp dụng tài nguyên APF cluster-scoped.
-10. **Xác nhận sau thay đổi:** API latency, 429, queue, scheduler/rollout, etcd và SLI ứng dụng không suy giảm.
+1. **Measurable goal:** reduce 429s, protect core controllers, or lower p99 API latency? Define concrete SLOs/SLIs.
+2. **Load source evidence:** request counts, status codes, verbs, resources, clients, and timestamps; confirm errors are not from a gateway.
+3. **Current classification:** which FlowSchema matches, its precedence, and which priority level receives the traffic.
+4. **Capacity and seats:** shares, actual load, queued, rejected, wait duration; inspect multiple API server instances.
+5. **Dependencies:** are etcd, admission webhooks, CPU/RAM/network, or workload controllers lagging?
+6. **Client limits:** have polling, informers, batching, and retry/backoff already been optimized?
+7. **Config risks:** could the rule accidentally match `system:authenticated`, kubelets/controllers, or vital built-in groups?
+8. **Rollback plan:** pre-change manifests/commits, stop conditions, and observation dashboards.
+9. **Authorization:** only responsible administrators apply cluster-scoped APF resources.
+10. **Post-change verification:** API latency, 429s, queues, scheduler/rollouts, etcd, and application SLIs do not degrade.
 
-## 16. Tự kiểm tra kiến thức
+## 16. Knowledge self-check
 
-**Tình huống A — Client chậm từ đầu:** Tool CI in dòng “client-side throttling”, nhưng API server không thấy 429 và APF queue vẫn thấp.
+**Scenario A — Client slow from the start:** A CI tool prints "client-side throttling," yet the API server shows no 429s and APF queues remain low.
 
-**Giải thích:** client đang tự giới hạn tốc độ gọi. Cần xem tần suất request, QPS/burst của client và cách batch; không nhất thiết phải sửa APF.
+**Explanation:** the client is throttling its own call rate. Inspect request frequency, client QPS/burst, and batching; APF does not necessarily need changes.
 
-**Tình huống B — 429 tập trung ở một nhóm:** Operator liên tục LIST Pod. Rejection của PriorityLevel dành cho automation tăng, nhưng các nhóm system vẫn xử lý bình thường.
+**Scenario B — 429s concentrated on one group:** An operator continuously runs `LIST` on Pods. Rejections on the automation PriorityLevel rise, while system groups process normally.
 
-**Giải thích:** APF có thể đang cô lập nguồn tải như thiết kế. Cần giảm polling từ operator, kiểm tra FlowSchema match và retry/backoff, sau đó mới đánh giá có cần đổi chia sẻ năng lực.
+**Explanation:** APF may be isolating the noisy source as designed. Reduce operator polling, check FlowSchema matching and retry/backoff, and only then evaluate capacity shares.
 
-**Tình huống C — Queue dài nhưng không 429:** Request chờ lâu và nhiều client timeout.
+**Scenario C — Long queues without 429s:** Requests wait a long time and many clients time out.
 
-**Giải thích:** queueing làm giảm từ chối tức thì nhưng có thể tăng end-to-end latency. Tăng queue tiếp có thể làm tệ hơn; phải điều tra thời gian xử lý và năng lực thật.
+**Explanation:** queuing reduces immediate rejections at the cost of higher end-to-end latency. Lengthening queues further can worsen timeouts; investigate execution duration and true capacity.
 
-**Tình huống D — FlowSchema quá rộng:** Một FlowSchema mới chọn `system:authenticated` cho mọi resource với precedence cao và trỏ tới Limited level rất nhỏ.
+**Scenario D — Overly broad FlowSchema:** A new FlowSchema matches `system:authenticated` across all resources with high precedence (low number) pointing to a tiny `Limited` level.
 
-**Giải thích:** schema có thể hút cả request quan trọng vào nhóm chậm. Cần giới hạn subject/verb/resource, review precedence và có kế hoạch rollback.
+**Explanation:** the schema can pull critical requests into a starved tier. Narrow subjects/verbs/resources, review precedence, and keep a rollback plan ready.
 
-**Tình huống E — Etcd chậm:** API latency tăng, request wait APF thấp, disk fsync của etcd cao.
+**Scenario E — Slow etcd:** API latency climbs, APF wait times stay low, and etcd disk fsync spikes.
 
-**Giải thích:** điều tra etcd/storage trước; APF không sửa đĩa hoặc quorum.
+**Explanation:** investigate etcd/storage first; APF cannot fix slow disks or quorum.
 
-**Tình huống F — Hai level shares 20 và 80:** Người vận hành cho rằng mỗi giây A luôn được 20 request và B luôn được 80 request.
+**Scenario F — Two levels with shares 20 and 80:** An operator assumes A always gets 20 req/sec and B always gets 80 req/sec.
 
-**Giải thích:** shares là tỷ trọng concurrency danh nghĩa, không phải rate limit QPS. Request cost, latency, borrowing/lending và các level khác quyết định thực tế.
+**Explanation:** shares represent nominal concurrency weights, not QPS rate limits. Request seat cost, latency, borrowing/lending, and other levels determine actual throughput.
 
-**Tình huống G — Khách hàng gặp 409:** Một controller cập nhật cùng object bằng resourceVersion cũ.
+**Scenario G — Client gets 409:** A controller updates the same object using a stale `resourceVersion`.
 
-**Giải thích:** đây là conflict của optimistic concurrency, không phải 429 do APF. Controller cần GET lại trạng thái, merge/retry hợp lý để đưa về desired state.
+**Explanation:** this is an optimistic concurrency conflict, not an APF 429. The controller should re-GET state and merge/retry appropriately toward desired state.
 
-## 17. Nguyên tắc vận hành cần ghi nhớ
+## 17. Operational principles to remember
 
-1. **APF điều phối tài nguyên xử lý API, không thay thế quản lý tải ở client.** Tối ưu polling/informer và retry luôn là phần quan trọng.
-2. **FlowSchema trả lời “request nào”; PriorityLevelConfiguration trả lời “được xử lý và chờ ra sao”.**
-3. **Concurrency seats khác QPS.** Shares là tỷ trọng năng lực, queue là bộ đệm tạm thời; cả hai không tự tăng throughput của etcd hay CPU.
-4. **HTTP 429 cần được truy nguồn.** Phân biệt client-side throttling, APF rejection, gateway limit, timeout và 409/503.
-5. **Bảo vệ control plane là mục tiêu ưu tiên.** Cấu hình FlowSchema quá rộng hoặc cấp Exempt cho client ồn ào có thể gây ảnh hưởng controller và kubelet.
-6. **Đo theo từng API server instance và toàn bộ request path.** Kết hợp APF metrics với API latency, etcd, admission và ảnh hưởng workload.
-7. **Thay đổi an toàn, có rollback.** Đọc trước cấu hình hiện hữu, kiểm thử trên môi trường phù hợp, review và đo SLI trước/sau.
+1. **APF arbitrates API processing capacity; it does not replace client-side load management.** Optimizing polling/informers and retries always matters.
+2. **`FlowSchema` answers "which requests"; `PriorityLevelConfiguration` answers "how they are served and queued."**
+3. **Concurrency seats differ from QPS.** Shares are capacity weights and queues are temporary buffers; neither increases etcd or CPU throughput.
+4. **Trace HTTP 429 to its source.** Distinguish client-side throttling, APF rejection, gateway limits, timeouts, and 409/503.
+5. **Protecting the control plane comes first.** Overly broad FlowSchemas or granting `Exempt` to noisy clients can harm controllers and kubelets.
+6. **Measure per API server instance and across the entire request path.** Combine APF metrics with API latency, etcd, admission, and workload impact.
+7. **Make safe, reversible changes.** Read existing configs first, test in an appropriate environment, review, and compare before/after SLIs.
 
-Khi vận hành Kubernetes theo trạng thái mong muốn, API server cần đủ khả năng phục vụ cả thao tác của con người lẫn các controller tự động. Hiểu **giới hạn request, phân loại APF, concurrency seats và cơ chế queue/reject** giúp bạn xử lý quá tải có căn cứ, bảo vệ công việc quan trọng và giữ cluster hội tụ an toàn.
+When operating Kubernetes around desired state, the API server must reliably serve both human operators and automated controllers. Understanding **request limits, APF classification, concurrency seats, and queuing/rejection** helps you resolve overload systematically, protect critical work, and keep the cluster converging safely.

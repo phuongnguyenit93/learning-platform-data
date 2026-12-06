@@ -1,61 +1,61 @@
-# Diễn giải sự kiện thêm, sửa và xóa
+# Interpreting Insert, Update, and Delete Events
 
-## 1. Vì sao xử lý tăng dần phải hiểu đúng ý nghĩa của sự kiện?
+## 1. Why Must Incremental Processing Understand Event Semantics Properly?
 
-Trong module **DATA_PROCESSING**, pipeline đọc dữ liệu từ collection, tệp, truy vấn hoặc nguồn sự kiện; sau đó chuẩn hóa, lọc, biến đổi, join, gom nhóm và tổng hợp bằng Java Collections, Stream API hoặc hệ thống batch/streaming phân tán. Với dữ liệu liên tục thay đổi, việc chạy lại toàn bộ lịch sử sau mỗi lần thêm, sửa hay xóa thường tốn thời gian và tài nguyên. **Xử lý tăng dần** (*incremental processing*) thay đổi kết quả dựa trên **phần dữ liệu thay đổi** thay vì tính lại toàn bộ từ đầu.
+In the **DATA_PROCESSING** module, pipelines read data from collections, files, queries, or event sources; then normalize, filter, transform, join, group, and aggregate using Java Collections, the Stream API, or distributed batch/streaming systems. With continuously mutating data, reprocessing the entire history on every insert, update, or delete wastes time and resources. **Incremental processing** updates results based on the **changed subset of data** rather than recomputing everything from scratch.
 
-Tuy nhiên, các sự kiện thay đổi không có cùng ngữ nghĩa:
+However, change events do not share identical semantics:
 
-- **Thêm — INSERT/CREATE:** một thực thể hoặc bản ghi mới xuất hiện.
-- **Sửa — UPDATE:** trạng thái hiện tại của một thực thể chuyển từ giá trị trước sang giá trị sau.
-- **Xóa — DELETE:** thực thể không còn thuộc tập dữ liệu đang hoạt động hoặc có một dấu xóa cần duy trì theo hợp đồng.
+- **Insert — INSERT/CREATE:** a new entity or record appears.
+- **Update — UPDATE:** an entity's current state transitions from a prior value to a new value.
+- **Delete — DELETE:** the entity no longer belongs to the active dataset or carries a deletion marker retained per contract.
 
-Nếu tổng doanh thu đang có 10.00 USD cho đơn hàng A, rồi nguồn gửi `UPDATE amount = 15.00`, kết quả mới là **15.00 USD**, không phải `10.00 + 15.00 = 25.00`. Nếu sau đó có `DELETE`, phần đóng góp của đơn hàng A phải được **rút khỏi** tổng hiện hành. Nếu sự kiện xóa bị phát lại, không được trừ thêm lần nữa.
+If total revenue currently holds 10.00 USD for order A, and the source sends `UPDATE amount = 15.00`, the new result is **15.00 USD**, not `10.00 + 15.00 = 25.00`. If a `DELETE` arrives later, order A's contribution must be **retracted from** the current total. If that delete event replays, it must not be subtracted a second time.
 
-Bài học tập trung vào cách **diễn giải chính xác các sự kiện thêm, sửa, xóa**, phân biệt sự kiện nghiệp vụ với CDC (*Change Data Capture*), duy trì trạng thái, cập nhật aggregate tăng dần và kiểm chứng tính đúng đắn khi xử lý lại dữ liệu.
+This lesson focuses on **accurately interpreting insert, update, and delete events**, distinguishing domain events from CDC (*Change Data Capture*), maintaining state, updating aggregates incrementally, and verifying correctness when reprocessing data.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **snapshot hiện hành**, **event log**, **CDC changelog**, **upsert stream** và **append-only stream**.
-2. Mô tả hợp đồng sự kiện gồm khóa thực thể, thao tác, phiên bản, `before`, `after`, vị trí nguồn và thời điểm.
-3. Tính kết quả tăng dần cho INSERT, UPDATE, DELETE bằng quy tắc **retract giá trị cũ rồi apply giá trị mới**.
-4. Dùng Java 17 `record`, `Map`, `BigDecimal`, Collections và Stream API để dựng một materialized view có kiểm tra phiên bản.
-5. Xử lý duplicate, sự kiện đến muộn, mất thứ tự, tombstone, conflict và khoảng trống lịch sử.
-6. Thiết kế chuyển tiếp nhất quán từ snapshot ban đầu sang log thay đổi, checkpoint, retry và sink idempotent.
-7. Đối soát kết quả incremental với phép tính lại toàn phần (*full recomputation*) trong batch và streaming phân tán.
+1. Distinguish between **current snapshot**, **event log**, **CDC changelog**, **upsert stream**, and **append-only stream**.
+2. Describe an event contract including entity key, operation, version, `before`, `after`, source position, and timestamps.
+3. Compute incremental results for INSERT, UPDATE, and DELETE using the rule **retract old value then apply new value**.
+4. Use Java 17 `record`, `Map`, `BigDecimal`, Collections, and the Stream API to build a version-checked materialized view.
+5. Handle duplicates, late-arriving events, out-of-order arrivals, tombstones, conflicts, and history gaps.
+6. Design a consistent handoff from an initial snapshot to a change log, checkpoints, retries, and idempotent sinks.
+7. Reconcile incremental results against *full recomputation* in batch and distributed streaming.
 
-## 2. Phân biệt event log, CDC và trạng thái hiện hành
+## 2. Distinguishing Event Logs, CDC, and Current State
 
-Các từ “sự kiện” và “thay đổi” thường được sử dụng gần nhau, nhưng có thể mô tả những dữ liệu rất khác nhau.
+The words "event" and "change" are often used interchangeably, yet they describe very different datasets.
 
-| Nguồn/mô hình | Ý nghĩa bản ghi | Ví dụ | Cách dùng |
+| Source/model | Record meaning | Example | Usage |
 | --- | --- | --- | --- |
-| **Append-only event log** | Một sự kiện nghiệp vụ đã xảy ra; không nhất thiết thay thế sự kiện trước | `PaymentCaptured`, `PaymentRefunded` | Tái dựng trạng thái theo luật nghiệp vụ, phục vụ audit |
-| **CDC changelog** | Một thay đổi trên hàng dữ liệu của nguồn | `INSERT`, `UPDATE`, `DELETE` trên bảng `orders` | Đồng bộ projection, index, cache, materialized view |
-| **Snapshot** | Tập trạng thái tại một thời điểm/phiên bản xác định | Tất cả đơn hàng đang hoạt động lúc mốc LSN | Khởi tạo state và đối soát |
-| **Upsert stream** | Giá trị mới thay thế giá trị cũ của cùng khóa | `orderId=o-1, amount=15` | Dựng bảng hiện hành; có thể cần giữ old value |
-| **Changelog có retraction** | Cặp thao tác rút đóng góp cũ và thêm đóng góp mới | `UPDATE_BEFORE(10)` + `UPDATE_AFTER(15)` | Cập nhật aggregate chính xác |
-| **Tombstone stream** | Thông điệp báo khóa không còn giá trị hoặc cần compact | `key=o-1, value=null` trong một loại topic | Xóa materialized state nếu hợp đồng nguồn quy định |
+| **Append-only event log** | A business event that occurred; does not necessarily replace prior events | `PaymentCaptured`, `PaymentRefunded` | Reconstruct state per business rules; supports audits |
+| **CDC changelog** | A row-level mutation at the source | `INSERT`, `UPDATE`, `DELETE` on `orders` | Sync projections, indexes, caches, materialized views |
+| **Snapshot** | State set at a specific point/version | All active orders at an LSN cut | Initialize state and reconcile |
+| **Upsert stream** | New value replaces old value for the same key | `orderId=o-1, amount=15` | Build current table; may require retaining old value |
+| **Changelog with retractions** | Pair of actions retracting old contribution and adding new | `UPDATE_BEFORE(10)` + `UPDATE_AFTER(15)` | Update aggregates accurately |
+| **Tombstone stream** | Message indicating a key has no value or needs compaction | `key=o-1, value=null` in certain topics | Delete materialized state when source contract specifies |
 
-**Không biến mọi sự kiện nghiệp vụ thành UPDATE/DELETE một cách máy móc.** Ví dụ `PaymentCaptured(100)` và `PaymentRefunded(20)` là hai sự kiện nghiệp vụ; projection số dư có thể cộng 100 và trừ 20 theo hợp đồng. Nhưng `OrderUpdated(amount=120)` thường là trạng thái mới thay thế giá trị cũ, không phải cộng thêm 120.
+**Do not mechanically convert every domain event into UPDATE/DELETE.** For example, `PaymentCaptured(100)` and `PaymentRefunded(20)` are two business events; a balance projection may add 100 and subtract 20 per contract. By contrast, `OrderUpdated(amount=120)` is usually a replacement state overriding the prior value, not adding another 120.
 
-### 2.1. Trạng thái hiện hành là kết quả của diễn giải sự kiện
+### 2.1. Current State Is the Result of Event Interpretation
 
-Gọi `S_t` là trạng thái sau khi áp dụng các thay đổi được chấp nhận đến thời điểm logic `t`:
+Let `S_t` be the state after applying accepted changes up to logical time `t`:
 
 \[
 S_{t+1}=\operatorname{apply}(S_t,e_{t+1},policyVersion).
 \]
 
-Trong đó `e` có thể là INSERT, UPDATE hoặc DELETE; `policyVersion` xác định hợp đồng diễn giải. Công thức chỉ đơn giản về mặt hình thức: tính đúng đắn đòi hỏi có **định danh khóa**, **thứ tự/phiên bản**, **luật trùng lặp** và **ranh giới commit**.
+Where `e` can be INSERT, UPDATE, or DELETE, and `policyVersion` defines the interpretation contract. This formula looks simple formally, yet correctness demands **key identity**, **ordering/versioning**, **deduplication rules**, and **commit boundaries**.
 
-Nếu `S_t` đang được lưu trong một `HashMap` Java, nó là state trong bộ nhớ. Nếu được ghi vào database hoặc state store qua checkpoint có thể phục hồi, nó là **materialized state** ở phạm vi bền vững tương ứng. Cần phân biệt điều này với snapshot nguồn và với trạng thái thực thi của job.
+If `S_t` resides in a Java `HashMap`, it is in-memory state. If written to a database or recoverable checkpointed state store, it is **materialized state** within that durability scope. Distinguish this from source snapshots and job execution state.
 
-## 3. Hợp đồng cho một sự kiện thay đổi
+## 3. Contract for a Change Event
 
-Một envelope có cấu trúc rõ ràng giúp consumer diễn giải cùng một thay đổi nhất quán giữa batch và streaming.
+A well-structured envelope ensures consumers interpret the same change consistently across batch and streaming.
 
 ~~~json
 {
@@ -86,111 +86,111 @@ Một envelope có cấu trúc rõ ràng giúp consumer diễn giải cùng mộ
 }
 ~~~
 
-Đây là **hợp đồng minh họa**. Các hệ CDC cụ thể có thể dùng tên thao tác hoặc cấu trúc khác. Việc có `before` đầy đủ, `after` đầy đủ, thứ tự log, metadata transaction hay schema version tùy cấu hình nguồn.
+This is an **illustrative contract**. Real CDC systems may use other operation names or layouts. Whether full `before`, full `after`, log ordering, transaction metadata, or schema versions are present depends on source configuration.
 
-| Trường | Vai trò | Lưu ý |
+| Field | Role | Notes |
 | --- | --- | --- |
-| `changeId` | Định danh một thay đổi logic để nhận diện retry | Không dùng lại cho hai thay đổi khác nội dung |
-| `entityId` | Khóa hàng/thực thể có state hiện hành | Có thể cần namespace `(tenant,table,primaryKey)` |
-| `operation` | INSERT, UPDATE, DELETE | Phải thống nhất ý nghĩa với nguồn |
-| `revision` | Phiên bản trạng thái của thực thể | Chỉ được so nếu nguồn bảo đảm tính đơn điệu |
-| `before` | Nội dung trước khi sửa/xóa | Có thể thiếu ở một số CDC/upsert stream |
-| `after` | Nội dung sau khi thêm/sửa | Thường không còn ở DELETE |
-| `sourcePosition` | Vị trí trong log/cursor, phục vụ resume/audit | Chỉ so giữa các vị trí có cùng miền thứ tự |
-| `transactionId` | Liên kết thay đổi cùng giao dịch nguồn | Có ích khi cần tính nhất quán đa bảng |
-| `eventTime` | Thời gian nghiệp vụ hoặc thời gian ghi nhận sự kiện | Không mặc nhiên phản ánh thứ tự commit |
-| `schemaVersion` | Cách giải mã và diễn giải payload | Có thể đổi qua thời gian |
-| `policyVersion` | Quy tắc cập nhật state và aggregate | Cần khi replay/backfill |
+| `changeId` | Identifies one logical change to catch retries | Never reuse for two changes with different content |
+| `entityId` | Key of the row/entity holding current state | May need `(tenant,table,primaryKey)` namespace |
+| `operation` | INSERT, UPDATE, DELETE | Must align on meaning with the source |
+| `revision` | Entity state version | Comparable only if source guarantees monotonicity |
+| `before` | Content prior to edit/delete | May be absent in some CDC/upsert streams |
+| `after` | Content after insert/edit | Usually absent on DELETE |
+| `sourcePosition` | Log/cursor position for resume/audit | Compare only across positions in the same order domain |
+| `transactionId` | Links changes from the same source transaction | Useful for cross-table consistency |
+| `eventTime` | Business or recording timestamp | Does not automatically reflect commit order |
+| `schemaVersion` | How to decode and interpret payload | May evolve over time |
+| `policyVersion` | Rules for updating state and aggregates | Needed for replay/backfill |
 
-### 3.1. Không nhầm ba loại định danh
+### 3.1. Do Not Confuse Three Types of Identifiers
 
-- **`entityId`** xác định thực thể được sửa; nhiều UPDATE hợp lệ có cùng entity ID.
-- **`changeId`** xác định một lần thay đổi logic; bản tin được phát lại cần giữ cùng change ID khi hợp đồng cho phép.
-- **`sourcePosition`** xác định nơi phát hiện thay đổi trong log; cùng thay đổi có thể được xuất sang một topic mới ở offset khác.
+- **`entityId`** identifies the modified entity; multiple valid UPDATEs share the same entity ID.
+- **`changeId`** identifies one logical modification; redelivered messages retain the same change ID when contracted.
+- **`sourcePosition`** identifies where the change appeared in the log; the same change republished to a new topic gets a different offset.
 
-Ví dụ `orderId=o-1` có ba revision 1, 2, 3. Nếu khử trùng theo `orderId` đơn thuần, hệ thống sẽ **loại nhầm hai cập nhật hợp lệ**. Nếu khử trùng theo `changeId` nhưng không kiểm tra revision, sự kiện cũ đến muộn vẫn có thể ghi đè trạng thái mới.
+For instance, `orderId=o-1` has revisions 1, 2, and 3. Deduplicating solely by `orderId` **wrongly drops two valid updates**. Deduplicating by `changeId` without checking revision still lets stale events arriving late overwrite newer state.
 
-### 3.2. Phải xác định ý nghĩa của null
+### 3.2. Clarify the Meaning of Null
 
-Giá trị `null` có thể mang nhiều ý nghĩa:
+A `null` value can mean several things:
 
-- Một trường trong `after` thực sự đổi thành SQL NULL.
-- Trường không được bao gồm vì payload chỉ là **partial update/patch**.
-- Toàn `after=null` báo DELETE trong một loại changelog.
-- Một thông điệp tombstone của broker có `value=null` để xóa key trên log compacted.
+- A field in `after` genuinely changed to SQL NULL.
+- The field was omitted because the payload is a **partial update/patch**.
+- A top-level `after=null` signals DELETE in certain changelogs.
+- A broker tombstone message carrying `value=null` deletes a key in a compacted log.
 
-Các ý nghĩa này **không thể gộp chung**. Nếu một bản cập nhật chỉ gửi trường `status`, không được tự xem những trường không xuất hiện là null hoặc xóa chúng. Cần hợp đồng về **full-row image**, **partial patch** và cơ chế phân biệt *missing* với *explicit null*.
+These meanings **cannot be conflated**. If an update carries only `status`, never assume omitted fields became null or erase them. Establish an explicit contract for **full-row images**, **partial patches**, and distinguishing *missing* from *explicit null*.
 
-## 4. Diễn giải INSERT, UPDATE và DELETE
+## 4. Interpreting INSERT, UPDATE, and DELETE
 
-### 4.1. INSERT: thêm một thực thể vào state
+### 4.1. INSERT: Adding an Entity to State
 
-Với mô hình snapshot hiện hành, INSERT hợp lệ khi khóa chưa tồn tại hoặc thỏa quy tắc tái tạo sau xóa (*recreate*) được công bố.
+Under a current-snapshot model, an INSERT is valid when the key does not exist or meets published post-delete recreation rules (*recreate*).
 
 ~~~text
-Trước: state["o-1"] = absent
-Sự kiện: INSERT o-1, revision=1, amount=10.00
-Sau:   state["o-1"] = {revision=1, amount=10.00}
+Before: state["o-1"] = absent
+Event:  INSERT o-1, revision=1, amount=10.00
+After:  state["o-1"] = {revision=1, amount=10.00}
 ~~~
 
-Ảnh hưởng lên aggregate doanh thu hiện hành:
+Impact on current revenue aggregate:
 
 \[
 Total' = Total + 10.00.
 \]
 
-Nếu cùng INSERT được phát lại, consumer phải nhận diện trùng và **không cộng thêm lần nữa**.
+If the same INSERT replays, the consumer must recognize the duplicate and **avoid adding it again**.
 
-Khi INSERT đến nhưng cùng khóa đã có state đang hoạt động, đó có thể là duplicate, xung đột khóa hoặc quy tắc upsert của nguồn. **Không tự chọn hành vi** chỉ theo tên thao tác; cần dựa vào phiên bản, payload và hợp đồng.
+When an INSERT arrives for a key that already has active state, it could be a duplicate, a key conflict, or a source upsert convention. **Never pick behavior arbitrarily** from the operation name alone; check version, payload, and contract.
 
-### 4.2. UPDATE: thay thế trạng thái, không cộng chồng
+### 4.2. UPDATE: Replacing State, Not Stacking
 
 ~~~text
-Trước: state["o-1"] = {revision=1, amount=10.00}
-Sự kiện: UPDATE o-1, revision=2, before=10.00, after=15.00
-Sau:   state["o-1"] = {revision=2, amount=15.00}
+Before: state["o-1"] = {revision=1, amount=10.00}
+Event:  UPDATE o-1, revision=2, before=10.00, after=15.00
+After:  state["o-1"] = {revision=2, amount=15.00}
 ~~~
 
-Ảnh hưởng lên tổng:
+Impact on total:
 
 \[
 Total' = Total - 10.00 + 15.00 = Total + 5.00.
 \]
 
-**`before`** có thể lấy từ payload CDC đầy đủ hoặc từ bản trạng thái đã được lưu. Với partial update, cần ghép thay đổi vào bản ghi hiện hành đã xác nhận để tạo một `after` đầy đủ trước khi tính các nhóm/aggregate liên quan.
+**`before`** can come from a full CDC payload or from stored state. With partial updates, merge changes into the confirmed current row to produce a complete `after` before computing affected groups/aggregates.
 
-Nếu UPDATE đổi `customerId` từ A sang B, hệ thống không chỉ sửa amount: nó còn phải **rút đóng góp khỏi nhóm A và thêm đóng góp vào nhóm B**. Nếu UPDATE đổi currency hoặc ngày kinh doanh, cũng cần chuyển nhóm tương ứng.
+If an UPDATE moves `customerId` from A to B, the system does more than update amount: it must **retract the contribution from group A and add the contribution to group B**. If an UPDATE changes currency or business day, move groups accordingly.
 
-### 4.3. DELETE: rút đóng góp, giữ chứng cứ xóa
+### 4.3. DELETE: Retracting Contributions, Retaining Deletion Evidence
 
 ~~~text
-Trước: state["o-1"] = {revision=2, amount=15.00}
-Sự kiện: DELETE o-1, revision=3, before=15.00
-Sau:   state["o-1"] = tombstone(revision=3)
+Before: state["o-1"] = {revision=2, amount=15.00}
+Event:  DELETE o-1, revision=3, before=15.00
+After:  state["o-1"] = tombstone(revision=3)
 ~~~
 
-Ảnh hưởng lên tổng hiện hành:
+Impact on current total:
 
 \[
 Total' = Total - 15.00.
 \]
 
-Việc DELETE xóa giá trị **đang hoạt động** khỏi projection không đồng nghĩa cần xóa mọi dấu vết. Nếu xóa luôn cả revision/tombstone, một UPDATE revision 2 đến muộn có thể được hiểu nhầm là bản ghi mới và làm dữ liệu “hồi sinh”.
+Removing the **active** value from a projection upon DELETE does not mean erasing every trace. If you also wipe the revision/tombstone, a late revision-2 UPDATE may be mistaken for a new record and "resurrect" the entity.
 
-Tombstone giữ phiên bản hoặc vị trí nguồn giúp từ chối stale event. Tuy nhiên, giữ mãi tombstone cũng tốn state; cần retention và quy tắc chống replay quá thời hạn, có thể kết hợp unique/version state bền vững.
+Tombstones retaining versions or source positions reject stale events. However, keeping tombstones forever consumes state; establish retention and anti-replay bounds, potentially backed by durable unique/version stores.
 
-### 4.4. Soft delete và hard delete
+### 4.4. Soft Delete vs. Hard Delete
 
-- **Hard delete:** bản ghi không còn hiện diện trong bảng nguồn; CDC thường phát sự kiện xóa.
-- **Soft delete:** bảng vẫn giữ hàng nhưng đổi `deleted=true`, `isActive=false` hoặc `deletedAt`; về mặt CDC có thể là **UPDATE**, không phải DELETE.
+- **Hard delete:** the row disappears from the source table; CDC typically emits a delete event.
+- **Soft delete:** the table keeps the row while flipping `deleted=true`, `isActive=false`, or `deletedAt`; in CDC this may appear as an **UPDATE**, not a DELETE.
 
-Nếu báo cáo chỉ tính đơn hàng đang hoạt động, một UPDATE chuyển `deleted=false` thành `deleted=true` có thể phải **rút đóng góp** tương tự DELETE. Bộ diễn giải phải dựa trên **trạng thái nghiệp vụ sau cập nhật**, không chỉ nhãn thao tác của database.
+If a report counts only active orders, an UPDATE flipping `deleted=false` to `deleted=true` must **retract its contribution** just like a DELETE. The interpreter must rely on **post-update business state**, not merely database operation labels.
 
-## 5. Công thức cập nhật aggregate tăng dần
+## 5. Incremental Aggregate Update Formulas
 
-Với một bản ghi `r`, gọi `g(r)` là khóa nhóm, `v(r)` là đóng góp của bản ghi vào tổng. Một sự kiện được chấp nhận chuyển trạng thái từ `before` sang `after`.
+For a record `r`, let `g(r)` be its group key and `v(r)` its contribution to the aggregate. An accepted event transitions state from `before` to `after`.
 
-Quy tắc tổng quát:
+General rule:
 
 \[
 Aggregate' =
@@ -199,13 +199,13 @@ Aggregate
 + Contribution(after).
 \]
 
-Trong đó:
+Where:
 
-- INSERT: `before = absent`, chỉ thêm đóng góp `after`.
-- UPDATE: rút `before` rồi thêm `after`, kể cả khi hai bên thuộc hai nhóm khác nhau.
-- DELETE: chỉ rút đóng góp `before`.
+- INSERT: `before = absent`, add `after` contribution only.
+- UPDATE: retract `before` then add `after`, even when they fall in different groups.
+- DELETE: retract `before` contribution only.
 
-Với phép `COUNT` của tập bản ghi đang hoạt động:
+For `COUNT` over active records:
 
 \[
 count'_g = count_g
@@ -213,7 +213,7 @@ count'_g = count_g
 + \mathbf{1}[g(after)=g].
 \]
 
-Với `SUM(amount)`:
+For `SUM(amount)`:
 
 \[
 sum'_g = sum_g
@@ -221,94 +221,94 @@ sum'_g = sum_g
 + \mathbf{1}[g(after)=g]\cdot amount(after).
 \]
 
-Các công thức trên đúng khi **mỗi entity hiện hành đóng góp đúng một lần**, các thay đổi được áp dụng theo hợp đồng, và dữ liệu phản ánh snapshot/changelog phù hợp. Chúng không tự giải quyết trùng lặp, late event, xung đột thứ tự hay transaction.
+These formulas hold when **each active entity contributes exactly once**, changes apply per contract, and data reflects a valid snapshot/changelog. They do not automatically solve duplicates, late events, ordering conflicts, or transactions.
 
-### 5.1. Ví dụ chuyển nhóm
+### 5.1. Group Move Example
 
-Ban đầu:
+Initially:
 
 | Entity | Customer | Amount (USD) |
 | --- | --- | ---: |
 | `o-1` | A | 10.00 |
 | `o-2` | A | 5.00 |
 
-Aggregate: nhóm A có `count=2`, `sum=15.00`.
+Aggregate: group A has `count=2`, `sum=15.00`.
 
-Nếu `o-1` UPDATE thành 12.00, A thành 17.00. Sau đó `o-2` UPDATE chuyển `customerId` từ A sang B, amount vẫn 5.00:
+If `o-1` UPDATEs to 12.00, A becomes 17.00. Next, `o-2` UPDATEs `customerId` from A to B with amount still 5.00:
 
-| Bước | A count/sum | B count/sum |
+| Step | A count/sum | B count/sum |
 | --- | --- | --- |
-| Hai INSERT | 2 / 15.00 | Không có |
-| UPDATE `o-1` 10 → 12 | 2 / 17.00 | Không có |
+| Two INSERTs | 2 / 15.00 | None |
+| UPDATE `o-1` 10 → 12 | 2 / 17.00 | None |
 | UPDATE `o-2` A → B | 1 / 12.00 | 1 / 5.00 |
-| DELETE `o-1` | Không còn nhóm A | 1 / 5.00 |
+| DELETE `o-1` | Group A gone | 1 / 5.00 |
 
-Nếu consumer chỉ cập nhật nhóm B mà quên rút khỏi A, tổng doanh thu cuối cùng sẽ sai.
+If a consumer updates group B yet forgets to retract from A, final revenue will be wrong.
 
-### 5.2. Không phải phép aggregate nào cũng có phép nghịch đảo đơn giản
+### 5.2. Not Every Aggregate Has a Simple Inverse
 
-| Aggregate | Khi thêm bản ghi | Khi sửa/xóa bản ghi |
+| Aggregate | On insert | On update/delete |
 | --- | --- | --- |
-| `COUNT` | +1 | −1 nếu bản ghi cũ từng được tính |
+| `COUNT` | +1 | −1 if old record was previously counted |
 | `SUM` | +amount | −oldAmount, +newAmount |
-| `AVG` | Cập nhật `sum` và `count` | Rút old sum/count rồi thêm new; chia ở cuối |
-| `MIN/MAX` | So với ứng viên hiện hành | Nếu bản ghi bị xóa là min/max, có thể cần tìm ứng viên thay thế |
-| `DISTINCT COUNT` | Thêm giá trị mới nếu chưa có | Cần theo dõi multiplicity/reference count hoặc cấu trúc phù hợp |
-| `MEDIAN` / percentile chính xác | Cần cấu trúc thứ tự thống kê | Xóa/sửa có thể cần cấu trúc hỗ trợ delete hoặc tính lại |
-| `TOP-K` | Có thể cập nhật thứ hạng | Khi ứng viên trong top bị xóa, phải tìm ứng viên dự phòng |
+| `AVG` | Update `sum` and `count` | Retract old sum/count then add new; divide at the end |
+| `MIN/MAX` | Compare against current candidate | If deleted record is min/max, must find replacement candidate |
+| `DISTINCT COUNT` | Add new value if absent | Must track multiplicity/reference count or suitable structure |
+| `MEDIAN` / exact percentile | Maintain order statistics structure | Delete/edit requires deletion-capable structure or recompute |
+| `TOP-K` | Update ranking | When top candidate is deleted, must pull reserve candidate |
 
-`SUM` và `COUNT` dễ hỗ trợ retraction vì có thể trừ đóng góp cũ. `MIN/MAX` không thể chỉ giữ **một giá trị min** rồi suy ra min mới khi chính giá trị đó bị xóa. Với phép không có inverse thuận tiện, cần state bổ sung, index có thứ tự, multiset hoặc recompute phạm vi ảnh hưởng.
+`SUM` and `COUNT` support retraction cleanly because old contributions subtract directly. `MIN/MAX` cannot store just **one min value** and deduce the new min when that value is deleted. Operations without easy inverses need auxiliary state, ordered indexes, multisets, or scoped recomputation.
 
-## 6. Phiên bản, thứ tự và dữ liệu đến muộn
+## 6. Versions, Ordering, and Late Data
 
-Một nguồn có thể phát các thay đổi của cùng entity theo thứ tự 1, 2, 3, nhưng consumer quan sát chúng theo thứ tự 1, 3, 2 do transport, retry hoặc phân tán. Nếu áp dụng UPDATE revision 2 sau DELETE revision 3, dữ liệu đã xóa có thể sống lại.
+A source may emit changes for an entity in order 1, 2, 3, yet consumers observe 1, 3, 2 due to transport, retries, or distribution. Applying UPDATE revision 2 after DELETE revision 3 resurrects deleted data.
 
-### 6.1. Revision và source position
+### 6.1. Revision vs. Source Position
 
-**Revision** đáng tin khi nguồn bảo đảm:
+A **revision** is trustworthy when the source guarantees:
 
-- Tăng đơn điệu theo **đúng entity key**.
-- Không có hai nội dung khác nhau cùng revision mà không bị coi là conflict.
-- Có quy tắc khi reset/recreate entity.
-- Có cách xử lý các revision thiếu hoặc đến không theo thứ tự.
+- Monotonic increase per **exact entity key**.
+- No two differing payloads share the same revision without being treated as a conflict.
+- Explicit rules for entity resets/recreations.
+- Handling for missing or out-of-order revisions.
 
-**Source position** như LSN, binlog offset hay Kafka offset có thể xác định thứ tự log trong **phạm vi của nguồn/partition**. Không được so hai offset thuộc hai partition rồi suy ra thứ tự tuyệt đối của sự kiện nghiệp vụ.
+A **source position** such as LSN, binlog offset, or Kafka offset establishes log order within **the source/partition scope**. Never compare two offsets from two different partitions to infer global business event order.
 
-`eventTime` mô tả thời điểm nghiệp vụ; không phải lúc nào cũng là thứ tự commit của thay đổi trạng thái. Một bản ghi có event time cũ vẫn có thể được nguồn commit sau để hiệu chỉnh dữ liệu. Vì vậy, việc chọn “state hiện hành” nên ưu tiên **quy tắc version/commit order có thẩm quyền**, không mặc định `max(eventTime)`.
+`eventTime` describes business occurrence time; it is not always the commit order of state changes. A record with an older event time may be committed later to correct data. Thus selecting "current state" should prioritize **authoritative version/commit order rules**, rather than defaulting to `max(eventTime)`.
 
-### 6.2. Chính sách khi nhận sự kiện trùng, cũ, mới hoặc thiếu lịch sử
+### 6.2. Policies for Duplicate, Stale, New, or Missing History
 
-| Tình huống | Hành động tham khảo |
+| Situation | Reference action |
 | --- | --- |
-| Cùng revision, cùng changeId và nội dung | **DUPLICATE**, không apply lại |
-| Cùng revision nhưng payload mâu thuẫn | **CONFLICT**, cách ly/cảnh báo |
-| Revision thấp hơn state hiện hành | **STALE**, không ghi đè; lưu audit nếu cần |
-| Revision cao hơn đúng một đơn vị | Apply sau khi kiểm tra before/after |
-| Revision nhảy cóc, thiếu sự kiện giữa | Buffer có hạn, truy hồi/snapshot lại hoặc quarantine tùy hợp đồng |
-| State đã tombstone, nhận UPDATE cũ | Không hồi sinh |
-| State đã tombstone, nhận INSERT mới có revision hợp lệ | Chỉ cho phép khi quy tắc recreate công bố |
-| Không có revision đáng tin | Dùng thứ tự log, transaction sequence hoặc chiến lược reconcile phù hợp |
+| Same revision, same changeId and content | **DUPLICATE**, do not reapply |
+| Same revision, conflicting payload | **CONFLICT**, quarantine/alert |
+| Revision lower than current state | **STALE**, do not overwrite; audit if needed |
+| Revision higher by exactly 1 | Apply after checking before/after |
+| Revision jumps ahead, intermediate missing | Bounded buffer, fetch/resnapshot, or quarantine per contract |
+| State tombstoned, stale UPDATE arrives | Do not resurrect |
+| State tombstoned, new INSERT with valid revision | Allow only if recreate rules are published |
+| No trustworthy revision | Use log order, transaction sequence, or suitable reconciliation |
 
-**Không có một chính sách “bỏ qua revision thiếu” đúng cho mọi hệ CDC.** Một số nguồn có revision không liên tiếp hoặc không có revision. Trong trường hợp đó, cần diễn giải theo thứ tự nguồn và khả năng tái dựng state, không ép giả định `revision+1`.
+**No single "drop/skip missing revisions" policy fits every CDC system.** Some sources have non-contiguous or absent revisions. In those cases, interpret using source order and state reconstruction ability rather than forcing a `revision+1` assumption.
 
-### 6.3. Có nên dùng last-write-wins theo timestamp?
+### 6.3. Should You Use Timestamp-Based Last-Write-Wins?
 
-Chỉ dùng nếu nguồn xác nhận timestamp là tiêu chí quyết định và đã có tie-breaker. Đồng hồ hệ thống có thể lệch; hai update có thể cùng timestamp; một sửa lỗi được commit muộn nhưng mang event time cũ. “Nhận sau cùng” trong worker không phải bằng chứng “mới nhất” về nghiệp vụ.
+Use it only if the source confirms timestamps are decisive and provides a tie-breaker. System clocks skew; two updates can share a timestamp; a late-committed fix may bear an old event time. "Received last" at a worker is never proof of "newest" in business logic.
 
-## 7. Java 17: mô hình trạng thái và phép cập nhật tăng dần
+## 7. Java 17: State Model and Incremental Updates
 
-Ví dụ sau **độc lập, có thể chạy bằng Java 17+** và mô phỏng materialized state trong RAM. Nó cố tình chọn hợp đồng đơn giản để người học kiểm tra kết quả:
+The following example is **standalone, runnable on Java 17+**, and simulates materialized state in RAM. It intentionally adopts a simple contract so learners can verify outcomes:
 
-- Mỗi entity `orderId` có revision bắt đầu từ 1 và **tăng liên tiếp từng đơn vị**.
-- INSERT chỉ được dùng khi chưa có entity hoặc khi tái tạo sau tombstone theo phiên bản mới.
-- UPDATE/DELETE bắt buộc có `before` đầy đủ khớp với state hiện hành.
-- INSERT/UPDATE có `after` đầy đủ; DELETE có `after=null`.
-- `amount` là USD, không âm và có scale 2.
-- Một entity đang hoạt động đóng góp một lần vào nhóm `(customerId,currency)`.
-- Cùng revision và cùng toàn bộ nội dung sự kiện là replay trùng; cùng revision khác payload là conflict.
-- `revision` thấp hơn state hiện hành bị bỏ qua như stale, không sửa state.
+- Each `orderId` has a revision starting at 1 and **incrementing contiguously by 1**.
+- INSERT is allowed only when absent or recreating after a tombstone with a new version.
+- UPDATE/DELETE must supply full `before` matching current state.
+- INSERT/UPDATE carry full `after`; DELETE has `after=null`.
+- `amount` is USD, non-negative, with scale 2.
+- Each active entity contributes once to `(customerId,currency)`.
+- Same revision and identical full content is a duplicate replay; same revision with different payload is a conflict.
+- Lower `revision` than current state is ignored as stale without modifying state.
 
-Hệ thống thực cần điều chỉnh các quy tắc này nếu CDC không có `before`, revision có khoảng trống hoặc đơn hàng có nhiều dòng và nhiều loại tiền.
+Production systems must adapt these rules if CDC omits `before`, revisions have gaps, or orders span multiple line items and currencies.
 
 ~~~java
 import java.math.BigDecimal;
@@ -341,7 +341,7 @@ public class IncrementalChangesExample {
 
     record Summary(long count, BigDecimal sum) {}
 
-    // Giữ cả revision cuối và sự kiện cuối dù entity đã bị xóa.
+    // Retains last revision and last event even when entity is deleted.
     record Applied(long revision, Change lastChange, OrderData value) {}
 
     record State(
@@ -476,7 +476,7 @@ public class IncrementalChangesExample {
             }
         }
 
-        // Tạo candidate state; chỉ trả về khi toàn bộ phép toán hợp lệ.
+        // Build candidate state; return only when all operations succeed.
         Map<String, Applied> nextOrders =
             new HashMap<>(original.orders());
         Map<GroupKey, Summary> nextTotals =
@@ -489,7 +489,7 @@ public class IncrementalChangesExample {
             adjust(nextTotals, change.after(), +1);
         }
 
-        // DELETE giữ value=null nhưng vẫn có revision và lastChange.
+        // DELETE stores value=null yet keeps revision and lastChange.
         nextOrders.put(change.orderId(),
             new Applied(change.revision(), change, change.after()));
 
@@ -521,8 +521,8 @@ public class IncrementalChangesExample {
 
         List<Change> changes = List.of(
             insert1, insert2, update1, move2, delete1,
-            delete1, // Replay cùng revision và nội dung: DUPLICATE.
-            update1  // Revision 2 đến sau DELETE revision 3: STALE.
+            delete1, // Replay with same revision and content: DUPLICATE.
+            update1  // Revision 2 arriving after DELETE revision 3: STALE.
         );
 
         State state = State.empty();
@@ -556,40 +556,40 @@ public class IncrementalChangesExample {
 }
 ~~~
 
-### 7.1. Tại sao ví dụ giữ tombstone thay vì xóa map entry?
+### 7.1. Why Does the Example Keep a Tombstone Instead of Removing the Map Entry?
 
-Sau `DELETE o-1 rev3`, state có:
+After `DELETE o-1 rev3`, state holds:
 
 ~~~text
 orders["o-1"] = {revision=3, value=null, lastChange=DELETE rev3}
 totals = { (B,USD) -> (count=1, sum=5.00) }
 ~~~
 
-Khi `UPDATE o-1 rev2` đến muộn, bộ xử lý biết đó là revision cũ và bỏ qua. Nếu gọi `orders.remove("o-1")` mà không giữ version ở nơi khác, sự kiện cũ có thể bị hiểu nhầm là đầu vào của thực thể chưa tồn tại. Đối với ứng dụng phải xóa dấu vết sau retention, cần thiết kế **ranh giới replay, unique/version store và purge policy** riêng.
+When `UPDATE o-1 rev2` arrives late, the processor sees it is an older revision and ignores it. Calling `orders.remove("o-1")` without storing the version elsewhere would let the stale event be mistaken for a brand-new entity. For applications required to purge traces after retention, design a separate **replay horizon, durable unique/version store, and purge policy**.
 
-### 7.2. Vì sao cập nhật aggregate phải trừ trước, cộng sau?
+### 7.2. Why Must Aggregate Updates Subtract First and Add Second?
 
-Với `o-2` chuyển từ A sang B nhưng giữ amount 5.00:
+When `o-2` moves from A to B keeping amount 5.00:
 
-1. Rút `(A,USD)` một bản ghi và 5.00 USD.
-2. Thêm `(B,USD)` một bản ghi và 5.00 USD.
-3. Cập nhật state hiện hành `orders["o-2"]` với `revision=2`.
+1. Retract one record and 5.00 USD from `(A,USD)`.
+2. Add one record and 5.00 USD to `(B,USD)`.
+3. Update current state `orders["o-2"]` to `revision=2`.
 
-Nếu chỉ cộng vào B, doanh thu A còn thừa 5.00. Nếu chỉ sửa order state mà không cập nhật aggregate, view theo khách hàng bị **stale**.
+Only adding to B leaves 5.00 stranded in A. Only updating order state without updating aggregates leaves the customer view **stale**.
 
-### 7.3. Giới hạn của mã mô phỏng
+### 7.3. Limitations of the Simulation Code
 
-Đoạn mã dùng **copy-on-write trong bộ nhớ** để minh họa một lần apply không trả về state nửa chừng khi validation thất bại. Nó **không** tạo transaction bền vững, không đồng bộ nhiều JVM và không xử lý concurrency tự động. Sao chép toàn bộ map ở mỗi sự kiện có chi phí lớn, không phù hợp cho state hàng triệu khóa.
+This code uses **in-memory copy-on-write** to show an `apply` call never returning half-mutated state when validation fails. It does **not** provide durable transactions, cross-JVM coordination, or automatic concurrency safety. Copying entire maps per event is expensive and unsuitable for state with millions of keys.
 
-Trong production, có thể dùng state store/checkpoint, transaction, atomic compare-and-swap, log-backed materialized view hoặc database có unique constraint. Mục tiêu là giữ **cùng ngữ nghĩa chuyển state và chống trùng**, không sao chép nguyên mẫu hiệu năng của ví dụ.
+In production, use a checkpointed state store, transactions, atomic compare-and-swap, log-backed materialized views, or databases with unique constraints. Preserve the **same state-transition and deduplication semantics**, not the performance profile of this demo.
 
-Ví dụ cũng giả định revision **liên tiếp** theo từng đơn hàng và ảnh trước đầy đủ; nhiều CDC connector chỉ cung cấp source position không liên tiếp hoặc chỉ after image. Khi đó phải thay phần điều kiện revision và cách dựng `before` theo hợp đồng nguồn thực tế.
+The example also assumes **contiguous** per-order revisions and full before-images; many CDC connectors provide only non-contiguous source positions or after-images only. In those cases, adapt revision checks and `before` reconstruction to the real source contract.
 
-### 7.4. Vì sao không dùng `parallelStream().forEach` để apply state?
+### 7.4. Why Not Use `parallelStream().forEach` to Apply State?
 
-`apply(state,event)` phụ thuộc trạng thái trước của **cùng orderId**. Nếu nhiều thread cùng cập nhật map mà không có trật tự/đồng bộ, có thể xảy ra lost update, xung đột revision hoặc tổng bị sai.
+`apply(state,event)` depends on the prior state of the **same orderId**. Multiple threads mutating a map without ordering/synchronization risk lost updates, revision conflicts, or corrupted totals.
 
-Java Stream API rất hữu ích cho các phép biến đổi thuần:
+The Java Stream API excels at pure transformations:
 
 ~~~java
 List<OrderData> activeOrders = state.orders().values().stream()
@@ -598,15 +598,15 @@ List<OrderData> activeOrders = state.orders().values().stream()
     .toList();
 ~~~
 
-Đoạn này đặt trong phạm vi lớp `IncrementalChangesExample` với `State`, `Applied` đã được định nghĩa. Để cập nhật tăng dần, cần **xử lý có thứ tự theo key** hoặc một state store hỗ trợ tính nguyên tử và phiên bản. `parallelStream` không tự tạo checkpoint hoặc delivery guarantee.
+This snippet sits within `IncrementalChangesExample` where `State` and `Applied` are defined. Incremental updates require **ordered processing per key** or a state store supporting atomicity and versioning. `parallelStream` provides neither checkpoints nor delivery guarantees.
 
-## 8. Khi nguồn chỉ gửi after image hoặc partial update
+## 8. When the Source Sends Only After-Images or Partial Updates
 
-Không phải mọi hệ CDC gửi đầy đủ `before` và `after`.
+Not all CDC systems emit complete `before` and `after` images.
 
-### 8.1. Full after image nhưng không có before
+### 8.1. Full After-Image Without Before
 
-Nếu UPDATE chỉ có giá trị mới:
+If an UPDATE carries only the new values:
 
 ~~~json
 {
@@ -617,16 +617,16 @@ Nếu UPDATE chỉ có giá trị mới:
 }
 ~~~
 
-Consumer phải tra **state hiện hành phiên bản 1** để tìm giá trị trước (10.00). Sau đó tính:
+The consumer must look up **version 1 current state** to find the prior value (10.00). Then compute:
 
 ~~~text
 retract old(A,USD,10.00)
 apply new(A,USD,15.00)
 ~~~
 
-Nếu state bị thiếu do checkpoint lỗi hoặc consumer bắt đầu giữa log, **không thể** tự biết giá trị cũ để retract chính xác. Cần khởi tạo snapshot, truy hồi lịch sử đủ hoặc tính lại nhóm bị ảnh hưởng từ nguồn đáng tin.
+If prior state is missing due to a bad checkpoint or starting mid-log, it is **impossible** to know the old value for exact retraction. Initialize from a snapshot, recover sufficient history, or recompute affected groups from an authoritative source.
 
-### 8.2. Partial patch không phải full after image
+### 8.2. Partial Patches Are Not Full After-Images
 
 Payload:
 
@@ -638,80 +638,80 @@ Payload:
 }
 ~~~
 
-có nghĩa chỉ đổi amount **nếu hợp đồng patch nói vậy**. Những trường khác được kế thừa từ state hiện hành. Nếu patch ghi `"customerId": null`, cần phân biệt “đặt null” với “không truyền trường”. Có thể dùng cấu trúc có `presentFields`, JSON Patch, hoặc kiểu dữ liệu hỗ trợ `Missing`/ `Null` rõ ràng.
+means only `amount` changed **if the patch contract says so**. Other fields are inherited from current state. If a patch sends `"customerId": null`, distinguish "set to null" from "field omitted." Use structures with `presentFields`, JSON Patch, or explicit `Missing`/`Null` types.
 
-Trong pipeline chuẩn hóa, nên chuyển patch thành **full after image** hoặc thành danh sách thay đổi có ngữ nghĩa rõ trước khi tính những projection phụ thuộc.
+In normalization pipelines, resolve patches into **full after-images** or explicit change lists before computing dependent projections.
 
-### 8.3. Khi không thể dựng before an toàn
+### 8.3. When `before` Cannot Be Safely Reconstructed
 
-Một consumer vừa mất state cũ vừa nhận DELETE không có before thì không biết phải trừ amount bao nhiêu. Những lựa chọn có kiểm soát:
+A consumer that both lost old state and receives a DELETE without `before` cannot know how much to subtract. Controlled options:
 
-- Phục hồi state từ checkpoint/changelog.
-- Đọc lại snapshot và CDC theo ranh giới nhất quán.
-- Truy vấn dữ liệu nguồn có thẩm quyền nếu còn lịch sử, với chính sách về trạng thái/timestamp.
-- Đánh dấu nhóm bị ảnh hưởng cần **recompute** thay vì ghi số tiền अनुमान.
-- Chuyển bản ghi sang nhánh kiểm tra hoặc tạm dừng khi thiếu tiền điều kiện.
+- Restore state from checkpoints/changelogs.
+- Re-read snapshot and CDC along a consistent boundary.
+- Query authoritative source data if history remains, mindful of state/timestamp policies.
+- Flag affected groups for **recompute** rather than guessing an estimated amount.
+- Route the record to an inspection branch or halt when preconditions are missing.
 
-Không mặc định `beforeAmount=0` để “chạy cho xong”; điều đó làm aggregate sai mà khó điều tra.
+Never default `beforeAmount=0` just to "keep running"; that silently corrupts aggregates in hard-to-trace ways.
 
-## 9. Khởi tạo từ snapshot rồi chuyển sang CDC liên tục
+## 9. Initializing from a Snapshot Then Transitioning to Continuous CDC
 
-Một bài toán phổ biến là đồng bộ dữ liệu của bảng lớn lần đầu và sau đó nhận thay đổi tăng dần. Nếu chỉ đọc snapshot rồi mới bắt đầu lắng nghe CDC, các giao dịch xảy ra giữa hai thời điểm có thể bị **bỏ sót**. Nếu lắng nghe trước rồi áp dụng không có ranh giới, một số thay đổi có thể được **tính hai lần**.
+A common task is syncing a large table initially and then consuming incremental changes. Simply reading a snapshot and starting CDC afterward drops transactions occurring in between. Listening before and applying blindly without a boundary risks **double-counting** changes.
 
-### 9.1. Ranh giới snapshot/log
+### 9.1. Snapshot/Log Boundary
 
 ~~~mermaid
 flowchart TD
-    A["Xác định snapshot + mốc log L"] --> B["Đọc snapshot nhất quán"]
-    B --> C["Dựng materialized state"]
-    C --> D["Đối soát snapshot"]
-    D --> E["Phát lại CDC từ ranh giới hợp lệ"]
-    E --> F["Kiểm soát duplicate / thứ tự / transaction"]
+    A["Determine snapshot + log cut L"] --> B["Read consistent snapshot"]
+    B --> C["Build materialized state"]
+    C --> D["Reconcile snapshot"]
+    D --> E["Replay CDC from valid boundary"]
+    E --> F["Control duplicates / order / transactions"]
     F --> G["Apply INSERT / UPDATE / DELETE"]
-    G --> H["Checkpoint tiến độ và sink"]
+    G --> H["Checkpoint progress and sink"]
 ~~~
 
-Một số hệ CDC cung cấp cơ chế snapshot đồng thời với log streaming và thuật toán high-watermark/low-watermark riêng. Không tự giả định chỉ cần gọi một truy vấn SELECT rồi ghi lại `now()` là sẽ có một ranh giới chính xác. Cần tuân theo khả năng snapshot isolation, log position và transaction ordering của nguồn.
+Some CDC systems run snapshots concurrently with log streaming using dedicated high-watermark/low-watermark algorithms. Never assume running `SELECT` and recording `now()` establishes an accurate boundary. Follow your source's snapshot isolation, log positions, and transaction ordering mechanics.
 
-### 9.2. Các lỗi chuyển tiếp thường gặp
+### 9.2. Common Transition Errors
 
-| Lỗi | Hệ quả |
+| Error | Consequence |
 | --- | --- |
-| Snapshot ở thời điểm A, CDC bắt đầu từ sau thời điểm B | Mất thay đổi xảy ra trong khoảng A–B |
-| Snapshot đã chứa UPDATE nhưng CDC phát lại UPDATE đó | Dễ cộng/chuyển trạng thái lần thứ hai |
-| Snapshot và CDC giải mã khác schema | Before/after không đối chiếu được |
-| Snapshot đọc nhiều bảng không cùng transaction/snapshot | Join materialized view ban đầu không nhất quán |
-| CDC bắt đầu giữa transaction nhiều hàng | Projection có thể nhìn thấy trạng thái trung gian sai |
-| Thay normalization policy giữa snapshot và log | Cùng thực thể sinh hai khóa khác nhau |
+| Snapshot at time A, CDC starts after time B | Drops changes occurring during A–B |
+| Snapshot already includes UPDATE, CDC replays that UPDATE | Risk of double-adding or transitioning twice |
+| Snapshot and CDC decode under different schemas | Before/after fail to reconcile |
+| Multi-table snapshot read outside shared transaction/snapshot | Initial joined materialized view is inconsistent |
+| CDC begins mid-multi-row transaction | Projection may expose broken intermediate state |
+| Normalization policy changes between snapshot and log | Same entity yields two different keys |
 
-Đối với snapshot gồm nhiều bảng có quan hệ, có thể cần checkpoint transaction/order hoặc xử lý event theo ranh giới commit, tùy yêu cầu tính nhất quán của projection.
+For snapshots spanning multiple related tables, you may need transaction-level checkpoints or commit-boundary alignment depending on projection consistency needs.
 
-### 9.3. Backfill khác với việc đưa một sự kiện mới
+### 9.3. Backfills Differ from New Events
 
-Khi backfill sửa lịch sử, input không nhất thiết là sự kiện mới để cộng trực tiếp. Có thể là một **replacement snapshot** hoặc một tập `UPSERT` kèm version. Cần xác định:
+When backfilling historical fixes, inputs are not necessarily new events to add directly. They may be a **replacement snapshot** or versioned `UPSERT` set. Determine:
 
-- Phạm vi dữ liệu lịch sử được thay.
-- Cách vô hiệu hóa/retire aggregate cũ.
-- Cách liên kết source snapshot/version với kết quả mới.
-- Cách tránh publish hai bản báo cáo cùng lúc.
-- Cách tiếp tục CDC sau backfill mà không bỏ sót hoặc tính trùng.
+- Which historical data scope is replaced.
+- How old aggregates are invalidated/retired.
+- How source snapshots/versions link to new outputs.
+- How to avoid publishing two conflicting report versions concurrently.
+- How CDC resumes post-backfill without skips or duplicates.
 
-## 10. Batch incremental: chỉ đọc phần thay đổi
+## 10. Incremental Batch: Reading Only Changed Data
 
-Không phải xử lý tăng dần nào cũng là streaming. Một batch chạy mỗi giờ có thể đọc các hàng thay đổi kể từ watermark/CDC position đã commit, áp dụng vào state, ghi kết quả rồi cập nhật progress.
+Not all incremental processing is streaming. An hourly batch job can read rows changed since the last committed watermark/CDC position, apply them to state, write outputs, and update progress.
 
-### 10.1. Phân biệt watermark kỹ thuật và watermark event time
+### 10.1. Technical Watermarks vs. Event-Time Watermarks
 
-- **Source/change watermark:** mốc thay đổi trong nguồn, chẳng hạn transaction sequence, LSN hoặc snapshot version, giúp biết **đã đọc thay đổi nào**.
-- **Event-time watermark:** khái niệm tiến độ thời gian sự kiện trong stream processing, giúp quyết định cửa sổ nào có thể đóng theo chính sách late data.
+- **Source/change watermark:** a change boundary in the source, such as transaction sequence, LSN, or snapshot version, tracking **which changes have been read**.
+- **Event-time watermark:** a stream-processing event-time progress concept deciding when windows may close under late-data policies.
 
-Chúng không thay thế nhau. `MAX(updated_at)` không phải lúc nào cũng là watermark nguồn an toàn: nhiều hàng có cùng timestamp, update đến trễ hoặc clock lệch; nếu truy vấn `WHERE updated_at > lastMax`, có thể bỏ sót hàng có đúng timestamp biên.
+They do not replace each other. `MAX(updated_at)` is not always a safe source watermark: ties on timestamps, late commits, and clock skew happen; querying `WHERE updated_at > lastMax` risks dropping boundary ties.
 
-Một batch incremental cần ranh giới đúng, ví dụ khóa phân trang gồm `(updatedAt, primaryKey)` **khi nguồn bảo đảm thứ tự và có snapshot nhất quán**, hoặc ưu tiên CDC log position có thẩm quyền. Với bản ghi DELETE đã bị xóa khỏi bảng, chỉ quét `updated_at` trên các hàng đang tồn tại **không phát hiện được xóa vật lý** nếu nguồn không có log/tombstone.
+An incremental batch needs a sound boundary, such as pagination key `(updatedAt, primaryKey)` **when the source guarantees ordering and consistent snapshots**, or preferably authoritative CDC log positions. For deleted rows removed from the table, scanning `updated_at` over surviving rows **cannot detect physical deletes** without logs or tombstones.
 
-### 10.2. Job run và commit
+### 10.2. Job Run and Commit
 
-Một lần chạy batch có thể có trạng thái:
+A batch run might track state like:
 
 ~~~text
 runId: orders-incremental-2026-11-29-10
@@ -725,137 +725,137 @@ outputVersion: v42
 status: READY_TO_COMMIT
 ~~~
 
-Chỉ chuyển `COMPLETED` khi đầu ra và nhánh kiểm tra cần thiết đã được ghi bền vững, đối soát và source progress được commit theo hợp đồng. Nếu ghi projection xong nhưng lỗi trước khi commit position, lần sau có thể đọc lại; sink/state phải idempotent.
+Transition to `COMPLETED` only once outputs and required audit branches are durably written, reconciled, and source progress is committed per contract. If projection writes succeed yet commit position fails, the next run may re-read; sink/state must be idempotent.
 
-### 10.3. Phân vùng lại có thể thay đổi thứ tự quan sát
+### 10.3. Repartitioning Can Alter Observed Order
 
-Nếu batch chia thay đổi thành nhiều phần để xử lý song song, mọi thay đổi của cùng `entityId` cần được áp dụng theo version hợp lệ. Không dùng `parallelStream().forEach(change -> updateHashMap(change))` làm giải pháp thứ tự; có thể phân theo key và xử lý tuần tự trong partition, hoặc dùng thao tác compare-and-swap/transaction theo version.
+If a batch splits changes for parallel processing, all changes for the same `entityId` must apply in valid version order. Never use `parallelStream().forEach(change -> updateHashMap(change))` for ordering; partition by key and process sequentially per partition, or use versioned compare-and-swap/transactions.
 
-## 11. Streaming: checkpoint, retry và exactly-once end-to-end
+## 11. Streaming: Checkpoints, Retries, and End-to-End Exactly-Once
 
-Trong streaming, consumer có thể đọc lại bản ghi sau restart/rebalance. Độ chính xác của phép toán số học không bảo vệ được aggregate khỏi **cùng thay đổi được apply hai lần**.
+In streaming, consumers re-read records after restarts/rebalances. Arithmetic precision alone does not protect aggregates from **applying the same change twice**.
 
-### 11.1. Quy trình xử lý tham khảo
+### 11.1. Reference Processing Flow
 
-1. Đọc thay đổi cùng `topic/partition/offset` hoặc source position.
-2. Parse schema, validate operation, chuẩn hóa entity key.
-3. Kiểm tra change ID/revision, phát hiện duplicate, stale, conflict.
-4. Dựng before/after phù hợp và tính delta aggregate.
-5. Apply entity state và aggregate state theo phạm vi atomicity đã chọn.
-6. Ghi projection, audit/quarantine và side output cần thiết bền vững.
-7. Commit checkpoint/offset sau khi bảo đảm đúng giao thức recovery.
+1. Read change with `topic/partition/offset` or source position.
+2. Parse schema, validate operation, normalize entity key.
+3. Check change ID/revision; detect duplicates, stale arrivals, and conflicts.
+4. Reconstruct before/after properly and compute aggregate delta.
+5. Apply entity state and aggregate state within chosen atomicity scope.
+6. Durably write projections, audit/quarantine records, and required side outputs.
+7. Commit checkpoint/offset only per recovery protocol guarantees.
 
-Nếu broker cung cấp transaction, nó không mặc nhiên bao phủ **database bên ngoài hoặc HTTP side effect**. Cần nêu rõ phạm vi exactly-once, có thể dùng transaction cùng DB, outbox, idempotent upsert, optimistic locking hoặc checkpoint kết hợp sink hỗ trợ commit.
+Broker transactions do not automatically cover **external databases or HTTP side effects**. Explicitly specify the exactly-once boundary — using same-DB transactions, outbox, idempotent upserts, optimistic locking, or checkpointed transactional sinks.
 
-### 11.2. Retry cùng change ID
+### 11.2. Retrying the Same Change ID
 
-Giả sử:
+Suppose:
 
 ~~~text
-t0: Đọc UPDATE o-1 revision=2
-t1: Apply delta -10.00 +15.00, ghi sink
-t2: Worker crash trước commit offset
-t3: Broker phát lại UPDATE o-1 revision=2
+t0: Read UPDATE o-1 revision=2
+t1: Apply delta -10.00 +15.00, write sink
+t2: Worker crashes before committing offset
+t3: Broker redelivers UPDATE o-1 revision=2
 ~~~
 
-Nếu lưu **applied revision/last change** trong state bền vững được đồng bộ với sink, ở t3 consumer nhận diện `DUPLICATE` và không cộng delta lần nữa. Nếu chỉ giữ revision trong RAM chưa checkpoint nhưng sink đã cộng bằng phép `total=total+5`, trạng thái có thể bị cập nhật lặp.
+If **applied revision/last change** is stored in durable state synchronized with the sink, at t3 the consumer sees `DUPLICATE` and skips re-adding the delta. Keeping revisions only in uncheckpointed RAM while the sink executes `total=total+5` leads to double updates.
 
-Một sink upsert **giá trị projection hiện hành** với version, chẳng hạn `total=15.00`, thường dễ làm idempotent hơn sink chỉ nhận `INCREMENT total BY 5` không có khóa thao tác. Tuy nhiên, điều này còn tùy concurrency, transaction và cách cập nhật nhiều nhóm khi entity chuyển key.
+A sink upserting **current projection values** with version, e.g., `total=15.00`, is usually easier to make idempotent than one accepting unkeyed `INCREMENT total BY 5`. Still, this depends on concurrency, transactions, and multi-group updates when keys move.
 
-### 11.3. Atomicity giữa entity state và aggregate state
+### 11.3. Atomicity Between Entity State and Aggregate State
 
-Nếu chuyển khách hàng từ A sang B, một lần apply phải làm ba thay đổi logic:
+Moving customer A to B logically performs three changes:
 
-1. Entity `o-2` nhận revision mới và customerId B.
-2. Aggregate A rút một đơn và 5.00 USD.
-3. Aggregate B cộng một đơn và 5.00 USD.
+1. Entity `o-2` receives new revision and customerId B.
+2. Aggregate A retracts one order and 5.00 USD.
+3. Aggregate B adds one order and 5.00 USD.
 
-Nếu crash sau bước 2 nhưng trước bước 3, hệ thống tạm thời thiếu tiền, hoặc có thể mất tiền vĩnh viễn nếu checkpoint sai. Giải pháp phụ thuộc kiến trúc: transaction chung, changelog kết hợp phục hồi toàn operator, event-sourced projection có idempotent updates hoặc staged output được publish nguyên khối.
+Crashing after step 2 and before step 3 temporarily loses money, or permanently corrupts totals if checkpoints misalign. Solutions depend on architecture: shared transactions, changelogs paired with full operator recovery, event-sourced projections with idempotent updates, or staged outputs published atomically.
 
-### 11.4. Backpressure và state lớn
+### 11.4. Backpressure and Large State
 
-Mỗi entity hiện hành cần state; mỗi key-group/window cũng có thể cần state. Với hàng triệu orderId, việc giữ toàn bộ order state trong `HashMap` không phù hợp. Cần cân nhắc:
+Every active entity needs state; every key-group/window may also hold state. With millions of orderIds, keeping all order state in a heap `HashMap` fails. Consider:
 
-- State store ngoài heap/disk-backed.
-- Giới hạn kích thước schema/payload, độ dài khóa, số update inflight.
-- TTL cho tombstone/dedup theo replay horizon và retention.
-- Checkpoint interval, bytes checkpoint, restore duration.
-- Phân vùng theo entity key và kiểm soát hot key/skew.
-- Backpressure khi sink/transaction ghi chậm; không commit nguồn khi còn update chưa bền vững.
+- Off-heap or disk-backed state stores.
+- Limits on schema/payload size, key length, and in-flight updates.
+- TTLs for tombstones/dedup aligned to replay horizons and retention.
+- Checkpoint intervals, checkpoint byte sizes, and restore durations.
+- Partitioning by entity key and handling hot keys/skew.
+- Backpressure when sinks/transactions slow down; never commit source offsets ahead of durable writes.
 
-**TTL quá ngắn có thể làm dữ liệu đã xóa sống lại.** Điều này không phải lỗi làm tròn hay sai comparator mà là lỗi hợp đồng lưu state.
+**Too short a TTL can resurrect deleted records.** That is not a rounding bug or comparator flaw, but a state-retention contract violation.
 
-## 12. Thời gian sự kiện, cửa sổ và kết quả đã công bố
+## 12. Event Time, Windows, and Published Results
 
-Khi tổng hợp theo ngày hoặc cửa sổ thời gian, UPDATE/DELETE có thể tác động tới **cửa sổ đã đóng**.
+When aggregating by day or time window, UPDATE/DELETE can affect **already closed windows**.
 
-### 12.1. Ví dụ đổi ngày kinh doanh
+### 12.1. Business Date Change Example
 
-Đơn hàng `o-1` ban đầu thuộc ngày 2026-11-29, số tiền 10.00 USD. Một bản cập nhật hợp lệ sửa `eventTime` khiến nó thuộc ngày 2026-11-30, số tiền vẫn 10.00 USD.
+Order `o-1` initially belonged to 2026-11-29 for 10.00 USD. A valid update edits `eventTime` so it moves to 2026-11-30, still 10.00 USD.
 
-Nếu aggregate theo `(customerId,currency,businessDate)`, cần:
+If aggregating by `(customerId,currency,businessDate)`, you must:
 
 ~~~text
 retract (A, USD, 2026-11-29): count -1, sum -10.00
 apply   (A, USD, 2026-11-30): count +1, sum +10.00
 ~~~
 
-Không chỉ tăng ngày mới mà bỏ quên ngày cũ. Ngày kinh doanh phải được xác định bằng `Instant + ZoneId` đã công bố, không dùng timezone mặc định của từng worker.
+Never increment the new day while forgetting the old day. Business days must derive from `Instant + ZoneId` per contract, never worker default timezones.
 
-### 12.2. Watermark và late correction
+### 12.2. Watermarks and Late Corrections
 
-Watermark thường cho biết tiến độ của **event time** và điều kiện đóng cửa sổ theo framework. Nhưng bản cập nhật CDC có thể đến sau khi cửa sổ cũ được công bố:
+Watermarks track **event-time** progress and framework window triggers. However, CDC updates can arrive after old windows publish:
 
-- Nếu sink hỗ trợ `upsert/retraction`, có thể sửa kết quả đã công bố.
-- Nếu báo cáo là bất biến, cần tạo **phiên bản báo cáo mới** và công bố sự điều chỉnh.
-- Nếu chính sách giới hạn thời gian chỉnh sửa, đưa thay đổi ngoài ngưỡng vào side output/quarantine và nêu rõ báo cáo chưa bao gồm chúng.
-- Với financial reporting, cần xác định kỳ kế toán, ngày ghi nhận điều chỉnh và quyền sửa dữ liệu đã khóa sổ.
+- If the sink supports `upsert/retraction`, amend published outputs.
+- If reports are immutable, produce a **new report version** and publish the correction.
+- If policy limits edit horizons, route late corrections to side outputs/quarantine and disclose their exclusion.
+- For financial reporting, specify accounting periods, adjustment posting dates, and permissions for modifying closed books.
 
-**Allowed lateness** của một framework không tự quyết định được chính sách sửa số liệu nghiệp vụ. Đặc biệt, một DELETE đến muộn có thể mang timestamp cũ nhưng được commit sau; cần cả **thứ tự thay đổi** và **quy tắc thời gian báo cáo**.
+A framework's **allowed lateness** alone does not determine business correction policy. In particular, a late DELETE may bear an old timestamp while committing recently; both **change ordering** and **reporting time rules** apply.
 
-### 12.3. Hopping và session windows
+### 12.3. Hopping and Session Windows
 
-Khi một record được gán vào nhiều hopping windows, UPDATE phải rút các đóng góp cũ ở **mọi cửa sổ trước đó**, rồi thêm các đóng góp mới ở mọi cửa sổ sau cập nhật. Với session window, cập nhật/xóa có thể làm thay đổi ranh giới session và đòi tái tổ chức state lớn hơn một bản ghi.
+When a record spans multiple hopping windows, an UPDATE must retract old contributions from **every prior window** and add new ones to every post-update window. For session windows, edits/deletes can merge or split sessions — requiring state reorganization beyond one record.
 
-Không giả định một phép `sum -= oldValue` ở một nhóm là đủ cho mọi loại cửa sổ.
+Never assume a single `sum -= oldValue` in one bucket suffices for every window type.
 
-## 13. Delete, tombstone, quyền xóa dữ liệu và retention
+## 13. Deletes, Tombstones, Data Erasure Rights, and Retention
 
-### 13.1. Hai tầng khác nhau: xóa nghiệp vụ và xóa vật lý
+### 13.1. Two Layers: Business Delete vs. Physical Erasure
 
-Một sự kiện `DELETE` có thể có nghĩa thực thể không còn hoạt động trong projection. Nhưng một yêu cầu **xóa dữ liệu cá nhân** có thể yêu cầu xóa thêm payload, index, cache, bản sao và lưu trữ theo chính sách pháp lý/retention.
+A `DELETE` event may mean an entity is no longer active in projections. Yet a **personal-data erasure** request may mandate deleting payloads, indexes, caches, replicas, and archives under legal/retention rules.
 
-Giữ tombstone chứa `revision` để chống hồi sinh **không có nghĩa được phép giữ toàn bộ thông tin cá nhân vô hạn**. Có thể cần tombstone tối thiểu hoặc bản ghi định danh được bảo vệ, cùng cơ chế chống replay mà không giữ payload nhạy cảm.
+Keeping a tombstone holding `revision` to block resurrection **does not permit storing full personal info indefinitely**. You may need minimal tombstones or protected ID tokens with replay guards stripped of sensitive payloads.
 
-### 13.2. Tombstone trong log compacted
+### 13.2. Tombstones in Compacted Logs
 
-Trong một số broker, `key=orderId, value=null` là tombstone dùng cho log compaction. Điều này khác với một **sự kiện nghiệp vụ dạng JSON** có `"operation":"DELETE"`. Một số connector CDC có thể phát cả delete envelope lẫn tombstone; consumer phải biết một thao tác xóa có thể tạo **nhiều thông điệp vận chuyển** với ý nghĩa khác nhau.
+In some brokers, `key=orderId, value=null` is a log-compaction tombstone. This differs from a **JSON business event** containing `"operation":"DELETE"`. Some CDC connectors emit both delete envelopes and tombstones; consumers must understand one deletion can generate **multiple transport messages** with distinct purposes.
 
-Nếu xử lý cả hai như hai DELETE nghiệp vụ riêng rồi trừ aggregate hai lần, kết quả sai. Cần hợp đồng nguồn và bảo vệ idempotency.
+Treating both as separate business DELETEs and subtracting aggregates twice yields wrong numbers. Know the source contract and enforce idempotency.
 
-### 13.3. Xóa rồi tạo lại cùng khóa
+### 13.3. Deleting and Recreating the Same Key
 
-Một `orderId` có thể được dùng lại hoặc không, tùy nghiệp vụ. Nếu cho phép, INSERT sau tombstone phải có **revision/epoch** mới rõ ràng, không được nhầm với replay INSERT cũ.
+Reusing an `orderId` may or may not be permitted by the business domain. When allowed, a post-tombstone INSERT must carry a clear new **revision/epoch**, never confused with a replayed old INSERT.
 
-Nếu nguồn reset revision khi recreate, chỉ so một số revision toàn cục có thể không đủ; có thể cần `entityGenerationId` hoặc khóa `(entityId,generation)`, cùng chính sách lifecycle. Bài toán này phải được thiết kế trước khi quyết định thời hạn giữ tombstone.
+If the source resets revisions on recreate, comparing a single global revision fails; you may need `entityGenerationId` or key `(entityId,generation)` plus lifecycle rules. Design this before choosing tombstone retention.
 
-## 14. Kiểm chứng incremental với full recomputation
+## 14. Reconciling Incremental with Full Recomputation
 
-Một trong các cách mạnh nhất để kiểm tra phép xử lý tăng dần là **so sánh materialized view** với việc tính lại toàn phần từ trạng thái hiện hành có thẩm quyền, trên cùng ranh giới dữ liệu.
+One of the strongest ways to verify incremental processing is **comparing materialized views** against full recomputation from authoritative current state over the same data boundary.
 
-### 14.1. Bất biến của entity state
+### 14.1. Entity State Invariants
 
-Với một snapshot đã áp dụng mọi thay đổi tới mốc log L:
+For a snapshot after applying all changes up to log cut L:
 
-- Mỗi `entityId` có **tối đa một trạng thái hiện hành**.
-- Bản ghi có tombstone không được tính vào tập active.
-- Phiên bản của mỗi entity không đi lùi do stale event.
-- Duplicate change không đổi projection.
-- Cùng revision nhưng payload mâu thuẫn phải có đường conflict, không tự chọn bừa.
+- Each `entityId` has **at most one current state**.
+- Tombstoned records are excluded from the active set.
+- Entity versions never regress from stale events.
+- Duplicate changes leave projections untouched.
+- Conflicting payloads at the same revision route to conflict handling rather than arbitrary selection.
 
-### 14.2. Bất biến aggregate
+### 14.2. Aggregate Invariants
 
-Nếu mỗi đơn hàng đang hoạt động thuộc đúng một nhóm và amount hợp lệ cùng currency:
+If each active order belongs to one group and amounts share a valid currency:
 
 \[
 \sum_{g} count(g)
@@ -867,19 +867,19 @@ Nếu mỗi đơn hàng đang hoạt động thuộc đúng một nhóm và amou
 = \sum_{entity\ active} amount(entity).
 \]
 
-Với chuỗi sự kiện Java ở mục 7, sau các UPDATE/DELETE:
+In the Java sequence from Section 7, after UPDATE/DELETE:
 
-- `o-1` có tombstone revision 3, không đóng góp doanh thu.
-- `o-2` còn hoạt động, thuộc nhóm B/USD và có amount 5.00.
-- Nhóm A không còn trong summary.
-- Tổng count của mọi nhóm là **1**, tổng tiền là **5.00 USD**.
-- Hai lần xuất hiện thêm ở cuối là **1 duplicate** và **1 stale**; tổng không thay đổi.
+- `o-1` holds tombstone revision 3, contributing no revenue.
+- `o-2` remains active in group B/USD with amount 5.00.
+- Group A disappears from the summary.
+- Total count across all groups is **1**, total amount is **5.00 USD**.
+- The last two arrivals are **1 duplicate** and **1 stale**; totals stay unchanged.
 
-Nếu có nhiều currency, đối soát sum **theo từng currency**. Nếu có hoàn tiền/thuế, cần chính sách dấu và các ràng buộc nghiệp vụ cụ thể.
+With multiple currencies, reconcile sums **per currency**. With refunds/taxes, define explicit sign rules and domain constraints.
 
-### 14.3. Đối soát số sự kiện
+### 14.3. Event-Count Reconciliation
 
-Với một tập input thay đổi đã parse thành công và đã được phân loại loại trừ nhau:
+For a parsed change input set partitioned into mutually exclusive classifications:
 
 \[
 N_{\mathrm{input}}
@@ -890,11 +890,11 @@ N_{\mathrm{input}}
 + N_{\mathrm{rejected}}.
 \]
 
-Trong đó `conflict` và `rejected` có thể đi vào quarantine; `pending` do lỗi hạ tầng phải được đếm riêng nếu vẫn còn chưa phân loại. Không dùng số lần thử xử lý (*attempts*) thay cho số message được xử lý logic khi retry xảy ra.
+Where `conflict` and `rejected` may enter quarantine; infrastructure `pending` items must be tracked separately while unclassified. Never conflate processing *attempts* during retries with logical message counts.
 
-### 14.4. SQL kiểm tra kết quả
+### 14.4. Verification SQL
 
-Với bảng `orders_current` chỉ chứa các đơn đang hoạt động, có `customer_id`, `currency`, `amount`:
+Given table `orders_current` holding only active orders with `customer_id`, `currency`, `amount`:
 
 ~~~sql
 SELECT customer_id, currency,
@@ -904,48 +904,48 @@ FROM orders_current
 GROUP BY customer_id, currency;
 ~~~
 
-Kết quả truy vấn này phải khớp aggregate incremental **tại cùng một snapshot/LSN và cùng quy tắc lọc**. Nếu CDC mới hơn snapshot SQL hoặc bảng đang có thay đổi trong lúc query, so sánh có thể lệch dù code đúng; cần ranh giới nhất quán.
+This query must match incremental aggregates **at the identical snapshot/LSN and filter rules**. If CDC is ahead of the SQL snapshot or the table mutates mid-query, comparisons drift despite correct code; align boundaries first.
 
-## 15. Ma trận kiểm thử cho sự kiện thêm, sửa và xóa
+## 15. Test Matrix for Insert, Update, and Delete Events
 
-| Ca | Đầu vào / tình huống | Kỳ vọng |
+| Case | Input / scenario | Expectation |
 | --- | --- | --- |
-| T01 | INSERT mới `o-1 rev1 A 10.00` | Tạo entity; nhóm A count+1, sum+10.00 |
-| T02 | Replay đúng INSERT rev1 | DUPLICATE, không tăng count/sum |
-| T03 | INSERT cùng revision nhưng payload khác | CONFLICT, không chọn âm thầm |
-| T04 | INSERT trên entity đang hoạt động | Từ chối theo hợp đồng mẫu |
-| T05 | UPDATE `10 → 15` cùng group | Tổng tăng đúng 5, count không đổi |
-| T06 | UPDATE đổi customer A → B | Retract A và apply B, không đếm đôi |
-| T07 | UPDATE đổi currency USD → EUR | Chuyển nhóm theo currency, không cộng lẫn |
-| T08 | UPDATE thiếu before khi hợp đồng yêu cầu full image | Báo lỗi hoặc dựng before từ state theo hợp đồng khác |
-| T09 | Before image không khớp state hiện hành | Conflict/nhánh kiểm tra, không apply bừa |
-| T10 | DELETE entity đang tồn tại | Rút đóng góp, để tombstone/version |
-| T11 | Replay cùng DELETE | Không trừ hai lần |
-| T12 | UPDATE cũ đến sau DELETE mới | STALE, không hồi sinh entity |
-| T13 | Revision nhảy từ 1 lên 3 trong hợp đồng liên tiếp | Nhận diện gap; buffer/recovery/quarantine |
-| T14 | Revision không liên tiếp theo nguồn khác | Dùng source order phù hợp, không ép +1 |
-| T15 | INSERT tái tạo sau tombstone | Chỉ cho phép khi generation/revision thỏa chính sách |
-| T16 | Soft delete bằng UPDATE `isActive=false` | Rút đóng góp khỏi projection active theo quy tắc |
-| T17 | CDC phát delete envelope và broker tombstone | Không áp dụng hai lần cùng xóa |
-| T18 | Snapshot và CDC trùng mốc | Chỉ apply phần thực sự chưa có trong state |
-| T19 | CDC bắt đầu sau khoảng hở snapshot | Phát hiện thiếu thay đổi, không công bố đầy đủ |
-| T20 | Ghi sink thành công, commit offset thất bại | Replay không làm double count |
-| T21 | Crash giữa retract nhóm A và apply nhóm B | Atomicity/recovery bảo đảm state cuối nhất quán |
-| T22 | Partial patch thiếu trường | Không tự xem trường vắng mặt là null |
-| T23 | UPDATE sửa eventTime sang ngày khác | Rút đóng góp cửa sổ cũ, thêm cửa sổ mới |
-| T24 | Late correction sau watermark | Hành vi theo chính sách sửa/side output |
-| T25 | State tombstone hết hạn trước replay horizon | Cảnh báo nguy cơ hồi sinh, cần bảo vệ bổ sung |
-| T26 | Cùng entity xuất hiện ở nhiều partition | Có thứ tự/phiên bản và concurrency control |
-| T27 | Thay policy tạo khóa nhóm | State migration/backfill và đối soát |
-| T28 | Mẫu Java mục 7 | APPLIED=5, DUPLICATE=1, STALE=1; chỉ B/USD tổng 5.00 |
-| T29 | Full recomputation ở mốc L | Cùng entity state và aggregate với incremental |
-| T30 | Batch/stream xử lý lại với cùng rule | Kết quả không đổi, audit retry phù hợp |
+| T01 | New INSERT `o-1 rev1 A 10.00` | Create entity; group A count+1, sum+10.00 |
+| T02 | Exact replay of INSERT rev1 | DUPLICATE, count/sum unchanged |
+| T03 | INSERT same revision, different payload | CONFLICT, never silently overwrite |
+| T04 | INSERT on active entity | Rejected per sample contract |
+| T05 | UPDATE `10 → 15` same group | Total rises by 5, count unchanged |
+| T06 | UPDATE moves customer A → B | Retract A and apply B, no double count |
+| T07 | UPDATE moves currency USD → EUR | Move groups by currency, never mix currencies |
+| T08 | UPDATE missing `before` when contract mandates full image | Error or reconstruct `before` from state per alternate contract |
+| T09 | Before image mismatches current state | Conflict/inspection branch, never blindly apply |
+| T10 | DELETE existing entity | Retract contribution, retain tombstone/version |
+| T11 | Replay same DELETE | Never subtract twice |
+| T12 | Stale UPDATE arrives after newer DELETE | STALE, never resurrect entity |
+| T13 | Revision jumps 1 to 3 under contiguous contract | Detect gap; buffer/recover/quarantine |
+| T14 | Non-contiguous revisions from alternate source | Use proper source order, never enforce +1 |
+| T15 | Recreation INSERT after tombstone | Allowed only if generation/revision satisfies policy |
+| T16 | Soft delete via UPDATE `isActive=false` | Retract contribution from active projection per rules |
+| T17 | CDC emits delete envelope plus broker tombstone | Never apply deletion twice |
+| T18 | Snapshot and CDC overlap at cut | Apply only changes truly absent from state |
+| T19 | CDC starts after a snapshot gap | Detect missing changes, never claim completeness |
+| T20 | Sink write succeeds, offset commit fails | Replay causes no double count |
+| T21 | Crash between retracting group A and applying group B | Atomicity/recovery preserves final consistency |
+| T22 | Partial patch omits fields | Never treat omitted fields as null |
+| T23 | UPDATE edits `eventTime` to another day | Retract from old window, add to new window |
+| T24 | Late correction past watermark | Behavior follows edit/side-output policy |
+| T25 | Tombstone state expires before replay horizon | Alert on resurrection risk; add safeguards |
+| T26 | Same entity arrives across multiple partitions | Per-key ordering/versioning and concurrency control |
+| T27 | Grouping policy changes | State migration/backfill and reconciliation |
+| T28 | Section 7 Java sample | APPLIED=5, DUPLICATE=1, STALE=1; only B/USD sum 5.00 |
+| T29 | Full recomputation at marker L | Matches incremental entity state and aggregates |
+| T30 | Batch/stream rerun under same rules | Identical results, clean retry audits |
 
-### 15.1. Những metric nên theo dõi
+### 15.1. Metrics to Monitor
 
 - `change_events_read`, `changes_applied`, `duplicate_changes`, `stale_changes`.
 - `revision_gap_count`, `conflict_count`, `invalid_change_count`.
-- `insert_count`, `update_count`, `delete_count` sau dedup.
+- `insert_count`, `update_count`, `delete_count` post-dedup.
 - `active_entity_count`, `tombstone_count`, `state_store_bytes`.
 - `aggregate_retractions`, `aggregate_additions`, `group_key_moves`.
 - `snapshot_lsn`, `last_applied_lsn`, `source_lag`, `checkpoint_age`.
@@ -953,67 +953,67 @@ Kết quả truy vấn này phải khớp aggregate incremental **tại cùng m�
 - `late_corrections`, `recomputed_groups`, `reconciliation_mismatches`.
 - `schemaVersion`, `stateSchemaVersion`, `incrementalPolicyVersion`.
 
-Metric có cardinality cao như raw `orderId` không nên được dùng làm label cho mọi thực thể trong hệ monitoring; có thể dùng bucket hoặc truy vấn điều tra riêng có kiểm soát quyền.
+High-cardinality labels like raw `orderId` should not be placed directly on monitoring metrics; use buckets or access-controlled investigative queries.
 
-## 16. Bài tập vận dụng: materialized view của đơn hàng
+## 16. Practice Exercise: Order Materialized View
 
-Một nền tảng thương mại điện tử có:
+An e-commerce platform has:
 
-- Snapshot bảng `orders` tại mốc CDC L0.
-- Topic CDC tiếp tục phát INSERT, UPDATE, DELETE theo `orderId`.
-- Bảng aggregate `daily_revenue(customerId,currency,businessDate)`.
-- Hệ thống nhận sự kiện đến muộn, có retry và có trường hợp nguồn gửi partial patch.
+- An `orders` table snapshot at CDC marker L0.
+- A CDC topic emitting INSERT, UPDATE, and DELETE keyed by `orderId`.
+- An aggregate table `daily_revenue(customerId,currency,businessDate)`.
+- Late arrivals, retries, and occasional partial patches from the source.
 
-**Yêu cầu thiết kế:**
+**Design requirements:**
 
-1. Vẽ envelope của một change event, có `entityId`, `changeId`, `revision`, `operation`, `before`, `after`, `sourcePosition`, `transactionId` và phiên bản schema.
-2. Xác định khóa để giữ order state, dedup state, aggregate state và checkpoint. Chỉ rõ phạm vi unique của từng khóa.
-3. Mô tả ba phép chuyển `INSERT`, `UPDATE`, `DELETE`, gồm cách xử lý `before=null` hoặc `after=null` theo từng kiểu sự kiện.
-4. Chứng minh với ví dụ A/B rằng UPDATE chuyển khách hàng phải rút nhóm cũ và cộng nhóm mới.
-5. Đề xuất cách xử lý revision gap, stale event sau DELETE và conflict cùng revision.
-6. Thiết kế cách snapshot và log CDC ghép vào nhau để không mất/nhân đôi thay đổi.
-7. Xác định điểm commit/checkpoint và cách khôi phục khi ghi aggregate thành công nhưng chưa commit source offset.
-8. Mô tả cách sửa doanh thu của cửa sổ đã công bố khi DELETE hoặc UPDATE đến muộn.
-9. So sánh kết quả incremental với full recomputation tại mốc nguồn L1.
-10. Đề xuất test, metric, chính sách TTL tombstone và kế hoạch khi đổi schema/policy.
+1. Sketch a change event envelope with `entityId`, `changeId`, `revision`, `operation`, `before`, `after`, `sourcePosition`, `transactionId`, and schema version.
+2. Specify keys for order state, dedup state, aggregate state, and checkpoints. Clarify each key's uniqueness scope.
+3. Describe the three transitions `INSERT`, `UPDATE`, `DELETE`, including handling `before=null` or `after=null` for each event type.
+4. Prove with an A/B customer example why an UPDATE changing customer must retract the old group and add to the new group.
+5. Propose handling for revision gaps, stale events after DELETE, and same-revision conflicts.
+6. Design how snapshot and CDC log merge without losing or double-counting changes.
+7. Identify commit/checkpoint points and recovery when aggregate writes succeed before committing source offsets.
+8. Explain how to update published window revenue when a late DELETE or UPDATE arrives.
+9. Compare incremental results against full recomputation at source marker L1.
+10. Propose tests, metrics, tombstone TTL policy, and a schema/policy migration plan.
 
-**Gợi ý lời giải:**
+**Solution hints:**
 
-- Dùng keyed state theo `orderId` và lưu revision/tombstone; dedup change theo `changeId` hoặc vị trí nguồn được hợp đồng xác nhận.
-- Dựng `before` từ CDC hoặc state nhất quán, `after` từ full-row image hoặc áp dụng patch có quy tắc.
-- Cập nhật aggregate với `-Contribution(before) + Contribution(after)`.
-- Áp dụng version guard trước khi sửa state và không dùng event time thay thế thứ tự commit khi chúng khác nhau.
-- Đảm bảo state/sink/checkpoint nhất quán bằng transaction, idempotent upsert hoặc outbox phù hợp.
-- Với event time window, phải có correction/retraction hoặc phiên bản báo cáo mới khi dữ liệu đến muộn.
-- Đối soát số active entity, số key, count/sum theo currency, số conflict và khoảng trống source position.
+- Keep keyed state by `orderId` storing revisions/tombstones; dedup changes by `changeId` or contracted source position.
+- Obtain `before` from CDC or consistent state, and `after` from full-row images or governed patch merges.
+- Update aggregates via `-Contribution(before) + Contribution(after)`.
+- Apply version guards before mutating state, and never substitute event time for commit order when they differ.
+- Ensure state/sink/checkpoint consistency via transactions, idempotent upserts, or outbox patterns.
+- For event-time windows, support corrections/retractions or new report versions on late arrivals.
+- Reconcile active entity counts, key counts, per-currency sums/counts, conflicts, and source position gaps.
 
-### 16.1. Bài tập nhỏ từ mã Java
+### 16.1. Mini Lab from the Java Code
 
-Sử dụng `IncrementalChangesExample`:
+Using `IncrementalChangesExample`:
 
-1. Thêm `INSERT o-3 rev1`, khách B, amount 2.50 USD. Kết quả cuối phải có B count 2, sum 7.50.
-2. Thử `UPDATE o-2 rev3` đổi amount từ 5.00 sang 6.25 USD; B count không đổi, sum tăng 1.25.
-3. Phát lại đúng UPDATE rev3: kết quả không đổi.
-4. Thử UPDATE rev3 với `after.amount=9.00`: phải báo conflict cùng revision.
-5. Gửi `DELETE o-2 rev4` rồi sự kiện revision 2 đến muộn; không được khôi phục state cũ.
-6. Đưa vào một DELETE không có `before`; giải thích phải phục hồi state hay thay hợp đồng trước khi retract.
-7. Thử `currency=EUR` và kiểm chứng parser/validator từ chối theo hợp đồng chỉ USD của ví dụ.
+1. Add `INSERT o-3 rev1`, customer B, amount 2.50 USD. Final result must show B count 2, sum 7.50.
+2. Try `UPDATE o-2 rev3` changing amount from 5.00 to 6.25 USD; B count stays unchanged, sum grows by 1.25.
+3. Replay the exact UPDATE rev3: results remain unchanged.
+4. Try UPDATE rev3 with `after.amount=9.00`: must report same-revision conflict.
+5. Send `DELETE o-2 rev4` followed by a late revision 2 event; must not restore old state.
+6. Feed a DELETE with null `before`; explain whether state recovery or a contract change is required before retracting.
+7. Try `currency=EUR` and verify the parser/validator rejects it under the USD-only demo contract.
 
-## 17. Checklist trước khi đưa xử lý tăng dần vào vận hành
+## 17. Pre-Production Checklist for Incremental Processing
 
-- [ ] Đã phân biệt event log, CDC changelog, snapshot, upsert stream và tombstone.
-- [ ] Hợp đồng nêu rõ khóa entity, change identity, operation, revision/order, before/after, transaction và schema version.
-- [ ] Có chính sách rõ cho partial update, missing vs null, soft delete và hard delete.
-- [ ] INSERT/UPDATE/DELETE được diễn giải theo trạng thái hiện hành, không cộng UPDATE như INSERT mới.
-- [ ] Aggregate có quy tắc retract old/add new, kể cả khi đổi group key hoặc cửa sổ.
-- [ ] Các phép MIN/MAX, DISTINCT, TOP-K hoặc median có state đủ để xử lý xóa/sửa chính xác.
-- [ ] Có version guard, idempotency, conflict detection và xử lý revision gap/stale event.
-- [ ] Tombstone có retention và phạm vi replay phù hợp, không làm sống lại dữ liệu đã xóa.
-- [ ] Snapshot và CDC dùng ranh giới nguồn nhất quán; đã kiểm thử chuyển tiếp không mất dữ liệu.
-- [ ] Source/state/sink/checkpoint có cơ chế giao dịch hoặc idempotent recovery rõ ràng.
-- [ ] Có chính sách event time, watermark, late correction và báo cáo đã công bố.
-- [ ] Đã kiểm soát cardinality, state store, backpressure, hot key và chi phí replay.
-- [ ] Đã đối soát incremental với full recomputation ở cùng ranh giới dữ liệu.
-- [ ] Có metric, audit/quarantine và chính sách schema/state migration khi đổi phiên bản.
+- [ ] Distinguished event logs, CDC changelogs, snapshots, upsert streams, and tombstones.
+- [ ] Contract specifies entity key, change identity, operation, revision/order, before/after, transaction, and schema version.
+- [ ] Explicit policies cover partial updates, missing vs. null, soft deletes, and hard deletes.
+- [ ] INSERT/UPDATE/DELETE are interpreted relative to current state, never stacking UPDATEs as new INSERTs.
+- [ ] Aggregates implement retract-old/add-new rules, including across group-key or window moves.
+- [ ] MIN/MAX, DISTINCT, TOP-K, or median operations retain enough state to handle deletes/edits accurately.
+- [ ] Version guards, idempotency, conflict detection, and gap/stale handling are enforced.
+- [ ] Tombstone retention covers the replay horizon so deleted data never resurrects.
+- [ ] Snapshot and CDC use a consistent source boundary; handoff is tested for zero data loss.
+- [ ] Source/state/sink/checkpoint recovery uses clear transactional or idempotent mechanisms.
+- [ ] Policies cover event time, watermarks, late corrections, and published reports.
+- [ ] Cardinality, state stores, backpressure, hot keys, and replay costs are bounded.
+- [ ] Incremental results reconcile against full recomputation at identical data boundaries.
+- [ ] Metrics, audit/quarantine channels, and schema/state migration plans exist for version changes.
 
-**Kết luận:** Diễn giải đúng sự kiện thêm, sửa và xóa là nền tảng của **xử lý tăng dần** trong DATA_PROCESSING. INSERT tạo đóng góp mới; UPDATE phải thay trạng thái và rút đóng góp cũ trước khi thêm mới; DELETE rút đóng góp nhưng thường cần giữ thông tin phiên bản để ngăn sự kiện cũ hồi sinh dữ liệu. Khi kết hợp hợp đồng before/after, version và thứ tự nguồn với Java Collections, Stream API, checkpoint, idempotency, window và đối soát, pipeline batch/streaming phân tán có thể cập nhật kết quả hiệu quả mà vẫn kiểm chứng được tính đúng đắn.
+**Conclusion:** Properly interpreting insert, update, and delete events is the foundation of **incremental processing** in DATA_PROCESSING. INSERT adds a new contribution; UPDATE replaces state and retracts the old contribution before adding the new one; DELETE retracts contributions while usually retaining version metadata to block stale events from resurrecting deleted data. Combining before/after, version, and source-order contracts with Java Collections, the Stream API, checkpoints, idempotency, windows, and reconciliation enables distributed batch/streaming pipelines to update efficiently while remaining provably correct.

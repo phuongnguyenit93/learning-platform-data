@@ -1,16 +1,16 @@
-# Phân biệt phần tử vắng mặt, phần tử rỗng và giá trị null
+# Distinguishing Absent Elements, Empty Elements, and Null Values
 
-XML có thể biểu diễn dữ liệu không có mặt, phần tử có nội dung rỗng và giá trị null theo những cách khác nhau. Ba trạng thái này thường bị gộp thành một khi ứng dụng chỉ nhìn vào giá trị Java sau deserialize. Điều đó dễ gây lỗi khi cập nhật dữ liệu, đọc message từ hệ thống khác hoặc chuyển đổi XML thành domain object.
+XML can represent missing data, elements with empty content, and null values in distinct ways. These three states are often conflated when an application only looks at Java values after deserialization. That easily causes bugs when updating data, reading messages from external systems, or converting XML into domain objects.
 
-Với Jackson XML, XmlMapper chuyển XML thành POJO thông qua cơ chế databinding của Jackson. Phần tử không xuất hiện thường không tạo ra lời gọi setter; phần tử rỗng có thể được đọc như chuỗi rỗng hoặc null tùy kiểu đích và cấu hình parser; giá trị null tường minh thường được biểu diễn bằng thuộc tính xsi:nil="true". Các collection, attribute và creator property còn có quy tắc riêng.
+With Jackson XML, XmlMapper converts XML into POJOs through Jackson's databinding mechanism. An absent element typically triggers no setter call; an empty element may be read as an empty string or null depending on the target type and parser configuration; an explicit null value is commonly represented by the `xsi:nil="true"` attribute. Collections, attributes, and creator properties also have their own rules.
 
-Muốn giữ đúng semantics, trước tiên phải định nghĩa hợp đồng XML: khi nào một field bị bỏ qua, khi nào nó được xóa, khi nào nó là chuỗi rỗng và khi nào collection rỗng khác collection null. Sau đó cấu hình XmlMapper, creator/setter và null policy theo hợp đồng đó, rồi kiểm thử bằng XML thực tế. Đừng suy ra trạng thái của XML chỉ từ một giá trị Java null sau deserialize.
+To preserve accurate semantics, first define the XML contract: when a field should be ignored, when it should be cleared, when it is an empty string, and when an empty collection differs from a null collection. Then configure XmlMapper, creators/setters, and null policies to match that contract, and test with real XML. Do not infer the XML state solely from a Java null value after deserialization.
 
-## 1. Ba trạng thái trong XML
+## 1. Three States in XML
 
-Giả sử model có property nickname. XML có thể thể hiện ba trạng thái:
+Suppose a model has a `nickname` property. XML can express three states:
 
-### 1.1. Phần tử vắng mặt
+### 1.1. Absent Element
 
 ```xml
 <customer>
@@ -18,9 +18,9 @@ Giả sử model có property nickname. XML có thể thể hiện ba trạng th
 </customer>
 ```
 
-Không có phần tử nickname. Đây là trạng thái **missing**. Trong một bean mutable, Jackson thường không gọi setter cho property này; field giữ giá trị khởi tạo hoặc giá trị mặc định của Java. Với creator-based binding, property có thể được coi là thiếu và chịu chính sách required/missing creator.
+There is no `nickname` element. This is the **missing** state. In a mutable bean, Jackson normally does not invoke the setter for this property; the field keeps its initializer value or Java default value. With creator-based binding, the property may be treated as missing and subject to required/missing creator policies.
 
-### 1.2. Phần tử rỗng
+### 1.2. Empty Element
 
 ```xml
 <customer>
@@ -29,7 +29,7 @@ Không có phần tử nickname. Đây là trạng thái **missing**. Trong mộ
 </customer>
 ```
 
-Hoặc cách viết tương đương:
+Or the equivalent notation:
 
 ```xml
 <customer>
@@ -38,11 +38,11 @@ Hoặc cách viết tương đương:
 </customer>
 ```
 
-Phần tử tồn tại nhưng không có nội dung text. Đây là **empty element**. Khi ánh xạ sang String, Jackson XML có thể biểu diễn thành chuỗi rỗng; feature FromXmlParser.Feature.EMPTY_ELEMENT_AS_NULL có thể thay đổi cách xử lý phần tử rỗng thành null. Vì vậy, phải chọn và kiểm thử cấu hình rõ ràng.
+The element exists but has no text content. This is an **empty element**. When mapped to `String`, Jackson XML can represent it as an empty string; the `FromXmlParser.Feature.EMPTY_ELEMENT_AS_NULL` feature can change empty-element handling to null. Therefore, choose and test the configuration explicitly.
 
-### 1.3. Giá trị null tường minh
+### 1.3. Explicit Null Value
 
-XML Schema Instance định nghĩa thuộc tính xsi:nil để biểu diễn phần tử null:
+XML Schema Instance defines the `xsi:nil` attribute to represent a null element:
 
 ```xml
 <customer xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
@@ -51,21 +51,21 @@ XML Schema Instance định nghĩa thuộc tính xsi:nil để biểu diễn ph�
 </customer>
 ```
 
-Phần tử nickname có mặt, nhưng được đánh dấu null. Jackson XML có thể xử lý marker này qua FromXmlParser.Feature.PROCESS_XSI_NIL. Khi feature được bật, xsi:nil="true" được chuyển thành null value cho databinding.
+The `nickname` element is present, yet marked null. Jackson XML can process this marker via `FromXmlParser.Feature.PROCESS_XSI_NIL`. When enabled, `xsi:nil="true"` is turned into a null value for databinding.
 
-Ba dạng XML không đồng nghĩa:
+The three XML forms are not synonymous:
 
-| XML | Ý nghĩa dữ liệu | Trạng thái mong muốn |
+| XML | Data Meaning | Desired State |
 |---|---|---|
-| Không có phần tử nickname | Không cung cấp property | Missing |
-| Phần tử nickname không có nội dung | Có property, text rỗng | Empty |
-| Phần tử nickname có xsi:nil="true" | Có property, được đánh dấu null | Explicit null |
+| No `nickname` element | Property not provided | Missing |
+| `nickname` element with no content | Property present, empty text | Empty |
+| `nickname` element with `xsi:nil="true"` | Property present, marked null | Explicit null |
 
-Trong một hợp đồng API, missing có thể có nghĩa “không thay đổi”, empty có thể có nghĩa “đặt thành chuỗi rỗng”, còn null có thể có nghĩa “xóa giá trị”. Nếu hệ thống không cần phân biệt, có thể chuẩn hóa chúng theo một policy; nhưng đó phải là quyết định có chủ đích.
+In an API contract, missing can mean "do not change", empty can mean "set to empty string", and null can mean "clear the value". If the system does not need to distinguish them, they can be normalized under a single policy; however, that should be an intentional decision.
 
-## 2. XmlMapper và Jackson XML
+## 2. XmlMapper and Jackson XML
 
-Jackson XML được cung cấp bởi module jackson-dataformat-xml. XmlMapper là mapper chuyên xử lý XML:
+Jackson XML is provided by the `jackson-dataformat-xml` module. XmlMapper is the mapper dedicated to XML processing:
 
 ```java
 import com.fasterxml.jackson.dataformat.xml.XmlMapper;
@@ -74,9 +74,9 @@ XmlMapper mapper = new XmlMapper();
 Customer customer = mapper.readValue(xml, Customer.class);
 ```
 
-Nên dùng cùng dòng version tương thích cho jackson-core, jackson-databind, jackson-annotations và jackson-dataformat-xml. Các feature XML và chi tiết token có thể thay đổi theo version, vì vậy hãy kiểm tra dependency thực tế của dự án.
+Use the same compatible version train for `jackson-core`, `jackson-databind`, `jackson-annotations`, and `jackson-dataformat-xml`. XML features and token details can vary by version, so check the project's actual dependencies.
 
-Model có thể dùng annotation XML để đặt tên element, attribute và wrapper:
+Models can use XML annotations to name elements, attributes, and wrappers:
 
 ```java
 @JacksonXmlRootElement(localName = "customer")
@@ -94,11 +94,11 @@ public class Customer {
 }
 ```
 
-Jackson XML sử dụng annotation databinding như JsonSetter, JsonCreator, JsonProperty và JsonInclude cùng với annotation riêng như JacksonXmlProperty, JacksonXmlElementWrapper và JacksonXmlRootElement.
+Jackson XML uses databinding annotations such as `JsonSetter`, `JsonCreator`, `JsonProperty`, and `JsonInclude` alongside specialized annotations like `JacksonXmlProperty`, `JacksonXmlElementWrapper`, and `JacksonXmlRootElement`.
 
-## 3. Cấu hình phần tử rỗng và xsi:nil
+## 3. Configuring Empty Elements and xsi:nil
 
-Jackson XML có các feature đọc XML liên quan đến phần tử rỗng và marker null. Có thể cấu hình rõ khi tạo mapper:
+Jackson XML provides XML-reading features related to empty elements and null markers. They can be configured explicitly when building the mapper:
 
 ```java
 XmlMapper mapper = XmlMapper.builder()
@@ -107,16 +107,16 @@ XmlMapper mapper = XmlMapper.builder()
     .build();
 ```
 
-Ý nghĩa của cấu hình minh họa:
+Meaning of the illustrated configuration:
 
-- PROCESS_XSI_NIL: xử lý xsi:nil như tín hiệu null trong XML.
-- EMPTY_ELEMENT_AS_NULL: khi bật, phần tử XML rỗng được diễn giải thành null thay vì giá trị rỗng mặc định của parser.
+- `PROCESS_XSI_NIL`: treats `xsi:nil` as a null signal in XML.
+- `EMPTY_ELEMENT_AS_NULL`: when enabled, an empty XML element is interpreted as null instead of the parser's default empty value.
 
-Trong ví dụ trên, EMPTY_ELEMENT_AS_NULL bị tắt để giữ khả năng phân biệt phần tử rỗng dạng text với xsi:nil cho các property String. Nếu bật feature này, phần tử rỗng có thể đi vào cùng đường xử lý null và làm mất khác biệt giữa empty và null.
+In the example above, `EMPTY_ELEMENT_AS_NULL` is disabled to preserve the ability to distinguish text empty elements from `xsi:nil` for `String` properties. If this feature is enabled, empty elements can go through the same null-handling path and erase the difference between empty and null.
 
-Đừng dựa vào default của thư viện mà không kiểm tra version và cấu hình mapper. Hãy tạo test cho cả phần tử nickname rỗng và phần tử nickname có xsi:nil bằng chính XmlMapper được ứng dụng sử dụng.
+Do not rely on library defaults without checking the version and mapper configuration. Write tests for both an empty `nickname` element and a `nickname` element with `xsi:nil` using the exact XmlMapper used by the application.
 
-### 3.1. Ví dụ đọc ba trạng thái
+### 3.1. Example Reading the Three States
 
 ```java
 XmlMapper mapper = XmlMapper.builder()
@@ -145,40 +145,40 @@ Customer nil = mapper.readValue(
 );
 ```
 
-Nếu nickname là field mutable được khởi tạo null, giá trị sau binding thường có thể là:
+If `nickname` is a mutable field initialized to null, the values after binding can typically be:
 
-| Input | Giá trị nickname có thể quan sát |
+| Input | Observable `nickname` Value |
 |---|---|
-| Missing | Giữ giá trị khởi tạo hiện có; trong ví dụ là null |
-| Empty element | Chuỗi rỗng |
-| xsi:nil="true" | null |
+| Missing | Keeps existing initial value; in the example, null |
+| Empty element | Empty string |
+| `xsi:nil="true"` | null |
 
-Hai trạng thái missing và null cùng cho kết quả Java null nếu field ban đầu null. Để phân biệt chúng, cần lưu presence riêng thay vì chỉ nhìn getter sau deserialize.
+Both missing and null yield Java `null` if the field was initially null. To tell them apart, track presence separately rather than only checking the getter after deserialization.
 
-### 3.2. Explicit null cần đúng namespace
+### 3.2. Explicit Null Requires the Correct Namespace
 
-Marker null chuẩn dùng namespace XML Schema Instance:
+The standard null marker uses the XML Schema Instance namespace:
 
 ```xml
 xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
 ```
 
-Sau đó dùng xsi:nil="true" trên element. Prefix xsi chỉ là tên prefix quy ước; namespace URI mới xác định ý nghĩa. Có thể dùng prefix khác nếu nó ánh xạ tới đúng URI, nhưng nên giữ xsi để XML dễ đọc và nhất quán.
+Then use `xsi:nil="true"` on the element. The `xsi` prefix is only a conventional prefix name; the namespace URI defines the meaning. Another prefix may be used if mapped to the right URI, though keeping `xsi` makes XML readable and consistent.
 
-xsi:nil="false" không biểu diễn null. XML Schema boolean còn có lexical form 1 và 0, nhưng để tránh khác biệt giữa producer/consumer, nên thống nhất dùng true và false.
+`xsi:nil="false"` does not represent null. XML Schema booleans also allow lexical forms `1` and `0`, but to avoid discrepancies between producers and consumers, standardize on `true` and `false`.
 
-## 4. Phần tử rỗng không giống phần tử chỉ có whitespace
+## 4. An Empty Element Is Not the Same as a Whitespace-Only Element
 
-Hai phần tử sau có nội dung khác nhau:
+The following two elements have different content:
 
 ```xml
 <nickname/>
 <nickname> </nickname>
 ```
 
-Phần tử đầu không có text. Phần tử thứ hai chứa một ký tự khoảng trắng. Với String, parser có thể giữ khoảng trắng đó. Không tự động coi whitespace-only là empty nếu hợp đồng XML không quy định trim.
+The first element has no text. The second contains a space character. For `String`, the parser can preserve that space. Do not automatically treat whitespace-only as empty if the XML contract does not specify trimming.
 
-Các trường hợp:
+Cases:
 
 ```xml
 <nickname></nickname>
@@ -186,17 +186,17 @@ Các trường hợp:
 <nickname> An </nickname>
 ```
 
-Đều cần policy riêng:
+All require explicit policies:
 
-- Empty text: có thể là chuỗi rỗng.
-- Whitespace-only: có thể được giữ nguyên, trim hoặc từ chối.
-- Text có khoảng trắng hai đầu: có thể giữ nguyên hoặc chuẩn hóa theo contract.
+- Empty text: may be an empty string.
+- Whitespace-only: may be preserved, trimmed, or rejected.
+- Text with leading/trailing whitespace: may be preserved or normalized per contract.
 
-Nếu cần trim, thực hiện rõ trong creator/factory hoặc bước validation. Đừng bật một xử lý toàn cục làm thay đổi nội dung của mọi String, vì một số field có thể là password, mã ký hiệu hoặc nội dung văn bản mà whitespace có ý nghĩa.
+If trimming is needed, perform it explicitly in a creator/factory or validation step. Do not enable global processing that mutates every `String`'s content, because some fields might be passwords, symbolic codes, or text content where whitespace is significant.
 
-## 5. Phần tử thiếu trong mutable bean
+## 5. Missing Elements in Mutable Beans
 
-Với bean có constructor mặc định và setter, Jackson thường tạo instance trước rồi gán các property xuất hiện trong XML. Property không xuất hiện sẽ không được gán:
+For a bean with a default constructor and setters, Jackson typically instantiates the object first and then assigns properties present in the XML. Absent properties are not assigned:
 
 ```java
 public class Customer {
@@ -212,9 +212,9 @@ public class Customer {
 }
 ```
 
-Nếu XML không có nickname, field có thể giữ "Guest". Nếu XML có xsi:nil="true" và parser chuyển thành null, setter có thể nhận null và thay giá trị mặc định.
+If the XML has no `nickname`, the field can keep `"Guest"`. If the XML has `xsi:nil="true"` and the parser converts it to null, the setter may receive null and replace the default value.
 
-Có thể dùng JsonSetter(nulls = Nulls.SKIP) để bỏ qua explicit null:
+You can use `JsonSetter(nulls = Nulls.SKIP)` to ignore explicit nulls:
 
 ```java
 public class Customer {
@@ -227,23 +227,23 @@ public class Customer {
 }
 ```
 
-Với cấu hình phù hợp, khi XML có xsi:nil="true", Jackson bỏ qua việc gán null và giá trị khởi tạo vẫn là "Guest". Missing cũng không gọi setter, nên cả hai trường hợp có thể cùng giữ default. Nếu nghiệp vụ cần phân biệt chúng, phải theo dõi presence riêng.
+With appropriate configuration, when XML has `xsi:nil="true"`, Jackson skips setting null and the initial value remains `"Guest"`. Missing also does not invoke the setter, so both cases can preserve the default. If business logic needs to distinguish them, presence must be tracked separately.
 
-Các null policy chính:
+Key null policies:
 
-| Nulls | Hành vi khi parser cung cấp null |
+| Nulls | Behavior When Parser Provides Null |
 |---|---|
-| SET | Gán null |
-| SKIP | Không gán property |
-| FAIL | Báo lỗi |
-| AS_EMPTY | Dùng giá trị empty do deserializer của kiểu đích cung cấp |
-| DEFAULT | Dùng chính sách mặc định |
+| SET | Assigns null |
+| SKIP | Does not assign the property |
+| FAIL | Raises an error |
+| AS_EMPTY | Uses the empty value provided by the target type's deserializer |
+| DEFAULT | Uses the default policy |
 
-Nulls áp dụng cho explicit null mà Jackson nhận được. Nếu EMPTY_ELEMENT_AS_NULL bật, empty element có thể cũng trở thành null và đi qua null policy. Vì vậy, cấu hình empty-element và null policy phải được xem xét cùng nhau.
+`Nulls` applies to explicit nulls received by Jackson. If `EMPTY_ELEMENT_AS_NULL` is enabled, empty elements may also become null and go through the null policy. Therefore, empty-element configuration and null policy must be evaluated together.
 
-## 6. Phần tử thiếu trong creator-based binding
+## 6. Missing Elements in Creator-Based Binding
 
-Với constructor hoặc static factory dùng JsonCreator, Jackson thu thập creator properties rồi gọi creator. Missing property không giống explicit null:
+With a constructor or static factory using `JsonCreator`, Jackson collects creator properties and then invokes the creator. A missing property differs from an explicit null:
 
 ```java
 public final class CustomerName {
@@ -264,7 +264,7 @@ public final class CustomerName {
 }
 ```
 
-Có thể bật feature để từ chối creator property bị thiếu hoặc null:
+Features can be enabled to reject missing or null creator properties:
 
 ```java
 XmlMapper mapper = XmlMapper.builder()
@@ -273,22 +273,22 @@ XmlMapper mapper = XmlMapper.builder()
     .build();
 ```
 
-- FAIL_ON_MISSING_CREATOR_PROPERTIES từ chối property không xuất hiện trong XML.
-- FAIL_ON_NULL_CREATOR_PROPERTIES từ chối creator property nhận null, ví dụ từ xsi:nil.
+- `FAIL_ON_MISSING_CREATOR_PROPERTIES` rejects properties absent from XML.
+- `FAIL_ON_NULL_CREATOR_PROPERTIES` rejects creator properties receiving null, such as from `xsi:nil`.
 
-Đây là cấu hình ở mapper scope và có thể tác động đến mọi creator DTO. Nếu chỉ một vài property cần bắt buộc, hãy kiểm tra trong creator hoặc dùng cấu hình riêng cho boundary tương ứng.
+This is mapper-scoped configuration and can affect every creator DTO. If only a few properties need to be required, validate inside the creator or use dedicated configuration for the corresponding boundary.
 
-JsonProperty(required = true) chủ yếu có ý nghĩa metadata cho creator property; không coi nó là validation tổng quát cho mọi field mutable hoặc setter. Với XML, cần test cả trường hợp element không xuất hiện và element có xsi:nil.
+`JsonProperty(required = true)` primarily carries metadata meaning for creator properties; do not treat it as general validation for every mutable field or setter. With XML, test both absent elements and elements with `xsi:nil`.
 
-## 7. Attribute cũng có trạng thái thiếu và rỗng
+## 7. Attributes Also Have Missing and Empty States
 
-XML attribute không phải element con:
+An XML attribute is not a child element:
 
 ```xml
 <customer code="C-17"/>
 ```
 
-Có thể ánh xạ bằng JacksonXmlProperty(isAttribute = true):
+It can be mapped with `JacksonXmlProperty(isAttribute = true)`:
 
 ```java
 public class Customer {
@@ -305,25 +305,25 @@ public class Customer {
 }
 ```
 
-Attribute có thể bị thiếu:
+An attribute can be missing:
 
 ```xml
 <customer/>
 ```
 
-Hoặc xuất hiện nhưng rỗng:
+Or present yet empty:
 
 ```xml
 <customer code=""/>
 ```
 
-Đây là hai trạng thái khác nhau ở XML. Attribute không có cú pháp xsi:nil tương đương element; xsi:nil là thuộc tính điều khiển khả năng nil của element. Nếu cần biểu diễn null cho một giá trị dạng attribute, phải định nghĩa contract khác, ví dụ bỏ attribute và dùng metadata riêng hoặc chuyển giá trị đó thành child element nillable.
+These are two different states in XML. Attributes have no `xsi:nil` syntax equivalent to elements; `xsi:nil` is an attribute controlling the nullability of an element. If representing null is needed for an attribute-style value, define a different contract, such as omitting the attribute and using separate metadata or turning that value into a nillable child element.
 
-Với mutable bean, attribute bị thiếu thường để lại default; attribute rỗng có thể gán chuỗi rỗng. Nếu muốn từ chối attribute rỗng, kiểm tra trong setter/creator hoặc Bean Validation.
+With mutable beans, a missing attribute usually leaves the default; an empty attribute can assign an empty string. If empty attributes should be rejected, check in the setter/creator or via Bean Validation.
 
-## 8. Collection: wrapper thiếu, wrapper rỗng và wrapper nil
+## 8. Collections: Missing Wrapper, Empty Wrapper, and Nil Wrapper
 
-Collection là nơi khác biệt giữa missing, empty và null đặc biệt quan trọng. Giả sử XML có wrapper items và mỗi phần tử là item:
+Collections are where the difference between missing, empty, and null is especially important. Suppose XML has an `items` wrapper and each element is `item`:
 
 ```xml
 <order>
@@ -334,7 +334,7 @@ Collection là nơi khác biệt giữa missing, empty và null đặc biệt qu
 </order>
 ```
 
-Ánh xạ tường minh:
+Explicit mapping:
 
 ```java
 public class Order {
@@ -352,15 +352,15 @@ public class Order {
 }
 ```
 
-Ba dạng XML:
+Three XML forms:
 
-**Wrapper vắng mặt**
+**Absent wrapper**
 
 ```xml
 <order/>
 ```
 
-**Wrapper có mặt nhưng không có item**
+**Wrapper present with no items**
 
 ```xml
 <order>
@@ -368,7 +368,7 @@ Ba dạng XML:
 </order>
 ```
 
-**Wrapper được đánh dấu null**
+**Wrapper marked null**
 
 ```xml
 <order xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
@@ -376,19 +376,19 @@ Ba dạng XML:
 </order>
 ```
 
-Ý nghĩa contract có thể là:
+Contract meaning might be:
 
-| Dạng | Semantics thường mong muốn |
+| Form | Commonly Desired Semantics |
 |---|---|
-| Không có wrapper | Không cung cấp danh sách; có thể giữ default/không cập nhật |
-| Wrapper rỗng | Danh sách rỗng |
-| Wrapper có xsi:nil | Danh sách null hoặc yêu cầu xóa danh sách |
+| No wrapper | List not provided; may keep default / do not update |
+| Empty wrapper | Empty list |
+| Wrapper with `xsi:nil` | Null list or request to clear list |
 
-Kết quả Java thực tế phụ thuộc XML module, empty-element feature, null handling, collection type và cách wrapper được cấu hình. Hãy dùng annotation wrapper tường minh và test bằng đúng version jackson-dataformat-xml.
+Actual Java results depend on the XML module, empty-element feature, null handling, collection type, and how the wrapper is configured. Use explicit wrapper annotations and test on the exact `jackson-dataformat-xml` version.
 
-### 8.1. Collection không có wrapper
+### 8.1. Unwrapped Collections
 
-Nếu schema XML dùng các item lặp trực tiếp:
+If the XML schema uses directly repeated items:
 
 ```xml
 <order>
@@ -397,7 +397,7 @@ Nếu schema XML dùng các item lặp trực tiếp:
 </order>
 ```
 
-Đánh dấu không dùng wrapper:
+Mark as unwrapped:
 
 ```java
 @JacksonXmlElementWrapper(useWrapping = false)
@@ -405,11 +405,11 @@ Nếu schema XML dùng các item lặp trực tiếp:
 private List<Item> items;
 ```
 
-Trong dạng này, không có element riêng để biểu diễn collection rỗng ngoài việc không có item nào. Vì vậy, missing và empty list có thể không phân biệt được chỉ từ XML. Nếu contract cần phân biệt, dùng wrapper hoặc một thuộc tính trạng thái riêng.
+In this form, there is no separate element to represent an empty collection other than having no items at all. Therefore, missing and empty lists may be indistinguishable from XML alone. If the contract needs to distinguish them, use a wrapper or a dedicated status attribute.
 
-### 8.2. Phần tử item rỗng và item null
+### 8.2. Empty Item Elements and Nil Items
 
-Trong wrapper, các dạng sau cũng khác nhau:
+Inside a wrapper, these forms also differ:
 
 ```xml
 <items>
@@ -417,7 +417,7 @@ Trong wrapper, các dạng sau cũng khác nhau:
 </items>
 ```
 
-và:
+and:
 
 ```xml
 <items xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
@@ -425,11 +425,11 @@ và:
 </items>
 ```
 
-Phần tử item rỗng có thể tạo một object con với các property mặc định hoặc một giá trị rỗng tùy kiểu item; xsi:nil biểu diễn phần tử item null nếu parser xử lý marker. Nếu list không cho phép phần tử null, có thể dùng JsonSetter(contentNulls = Nulls.FAIL) trên property collection hoặc kiểm tra trong custom deserializer.
+An empty item element may instantiate a child object with default properties or an empty value depending on item type; `xsi:nil` represents a null item element if the parser processes the marker. If the list forbids null elements, you can use `JsonSetter(contentNulls = Nulls.FAIL)` on the collection property or check inside a custom deserializer.
 
-## 9. Null policy cho collection content
+## 9. Null Policy for Collection Content
 
-JsonSetter có thể áp dụng policy riêng cho property và phần tử:
+`JsonSetter` can apply separate policies to the property and its elements:
 
 ```java
 public class Order {
@@ -448,31 +448,31 @@ public class Order {
 }
 ```
 
-- nulls = Nulls.FAIL từ chối wrapper items được xử lý như null.
-- contentNulls = Nulls.FAIL từ chối item null trong list.
+- `nulls = Nulls.FAIL` rejects an `items` wrapper resolved as null.
+- `contentNulls = Nulls.FAIL` rejects null items in the list.
 
-Nếu wrapper rỗng được parser ánh xạ thành empty list, policy này vẫn cho phép list rỗng. Nếu bật EMPTY_ELEMENT_AS_NULL, wrapper rỗng có thể bị diễn giải thành null và bị từ chối bởi null policy. Điều này cho thấy hai feature cần được cấu hình cùng nhau.
+If an empty wrapper is mapped by the parser to an empty list, this policy still permits an empty list. If `EMPTY_ELEMENT_AS_NULL` is enabled, an empty wrapper may be interpreted as null and rejected by the null policy. This illustrates why the two features must be configured together.
 
-Nếu collection bắt buộc không rỗng, contentNulls = FAIL chưa đủ; nó chỉ từ chối phần tử null. Hãy thêm constraint như NotEmpty, kiểm tra trong constructor/factory hoặc custom deserializer để từ chối list rỗng.
+If a collection is required to be non-empty, `contentNulls = FAIL` is not enough; it only rejects null elements. Add constraints like `NotEmpty`, check in the constructor/factory, or use a custom deserializer to reject empty lists.
 
-## 10. xsi:nil và XML Schema
+## 10. xsi:nil and XML Schema
 
-xsi:nil thuộc XML Schema Instance namespace. Trong một schema XSD, element cần được khai báo nillable="true" nếu producer muốn dùng nil một cách hợp lệ:
+`xsi:nil` belongs to the XML Schema Instance namespace. In an XSD schema, an element must be declared `nillable="true"` if a producer wants to use nil validly:
 
 ```xml
 <xs:element name="nickname" type="xs:string" nillable="true" minOccurs="0"/>
 ```
 
-Hai thuộc tính schema này diễn tả hai khả năng khác nhau:
+These two schema attributes express two distinct capabilities:
 
-- minOccurs="0" cho phép element vắng mặt.
-- nillable="true" cho phép element xuất hiện nhưng mang nil.
+- `minOccurs="0"` allows the element to be absent.
+- `nillable="true"` allows the element to appear carrying nil.
 
-Nếu minOccurs="1", element phải xuất hiện theo schema. Nếu nillable="false", xsi:nil="true" không hợp lệ theo schema.
+If `minOccurs="1"`, the element must appear per the schema. If `nillable="false"`, `xsi:nil="true"` is invalid according to the schema.
 
-Jackson XML tập trung vào parse và databinding; không tự động thực thi toàn bộ XSD contract chỉ vì XML chứa namespace hoặc schema location. Nếu cần xác thực XSD, phải cấu hình validation riêng bằng API XML phù hợp hoặc tích hợp schema validator ở boundary.
+Jackson XML focuses on parsing and databinding; it does not automatically enforce the entire XSD contract merely because the XML contains namespaces or schema locations. If XSD validation is needed, configure separate validation with an appropriate XML API or integrate a schema validator at the boundary.
 
-Ví dụ schema:
+Example schema:
 
 ```xml
 <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
@@ -488,11 +488,11 @@ Ví dụ schema:
 </xs:schema>
 ```
 
-Schema trên cho phép nickname bị thiếu hoặc xuất hiện với xsi:nil="true". Nó không tự quyết định ứng dụng có muốn coi empty string là null hay không; đó là một quy tắc khác cần được nêu rõ.
+The schema above allows `nickname` to be missing or appear with `xsi:nil="true"`. It does not itself decide whether the application treats an empty string as null; that is a separate rule that must be stated explicitly.
 
-## 11. Kết hợp XmlMapper với Bean Validation
+## 11. Combining XmlMapper with Bean Validation
 
-Bean Validation kiểm tra object sau khi Jackson tạo nó:
+Bean Validation checks an object after Jackson constructs it:
 
 ```java
 public class CustomerRequest {
@@ -507,7 +507,7 @@ public class CustomerRequest {
 }
 ```
 
-Trong Spring MVC:
+In Spring MVC:
 
 ```java
 @PostMapping(
@@ -520,15 +520,15 @@ public CustomerView create(
 }
 ```
 
-Khi endpoint được cấu hình với XML message converter dựa trên Jackson XML, @Valid có thể kích hoạt Bean Validation sau deserialize. Cần bảo đảm converter thực sự dùng XmlMapper và dependency validation đã được cấu hình.
+When an endpoint is configured with a Jackson XML-based XML message converter, `@Valid` can trigger Bean Validation after deserialization. Ensure the converter actually uses `XmlMapper` and the validation dependency is configured.
 
-@NotBlank từ chối null, chuỗi rỗng và chuỗi chỉ có whitespace. Nó phù hợp khi empty và null đều không hợp lệ. Nếu contract cần phân biệt missing với null hoặc empty, Bean Validation trên giá trị cuối cùng có thể không đủ; hãy giữ presence riêng trong DTO hoặc custom deserializer.
+`@NotBlank` rejects null, empty strings, and whitespace-only strings. It fits when both empty and null are invalid. If the contract needs to distinguish missing from null or empty, Bean Validation on the final value alone may not suffice; track presence separately in the DTO or a custom deserializer.
 
-Bean Validation không thay thế XSD validation, giới hạn kích thước request hoặc quy tắc nghiệp vụ cần database/actor context.
+Bean Validation does not replace XSD validation, request size limits, or business rules requiring database/actor context.
 
-## 12. Giữ presence khi cần phân biệt missing với null
+## 12. Tracking Presence When You Need to Distinguish Missing from Null
 
-Với mutable bean thông thường, nếu field ban đầu null thì cả missing và explicit nil có thể cho ra getter null. Có thể giữ cờ presence:
+With a regular mutable bean, if a field starts out null, both missing and explicit nil can yield a null getter. You can keep a presence flag:
 
 ```java
 public class CustomerPatch {
@@ -551,13 +551,13 @@ public class CustomerPatch {
 }
 ```
 
-Khi xsi:nil được chuyển thành null và setter được gọi, nicknamePresent là true. Khi element vắng mặt, setter không được gọi và cờ vẫn false.
+When `xsi:nil` is converted to null and the setter is called, `nicknamePresent` becomes `true`. When the element is absent, the setter is not invoked and the flag stays `false`.
 
-Nếu EMPTY_ELEMENT_AS_NULL bật, phần tử rỗng cũng có thể được chuyển thành null và setter được gọi với null. Khi đó cờ presence phân biệt missing với present, nhưng không phân biệt empty với nil. Nếu cần cả ba trạng thái, phải giữ thêm loại trạng thái hoặc tắt empty-as-null và kiểm tra parser behavior.
+If `EMPTY_ELEMENT_AS_NULL` is enabled, an empty element may also be converted to null and invoke the setter with null. In that case the presence flag distinguishes missing from present, yet cannot distinguish empty from nil. If all three states are needed, store an additional state kind or disable empty-as-null and verify parser behavior.
 
-### 12.1. Dùng kiểu trạng thái tường minh
+### 12.1. Using an Explicit State Type
 
-Một kiểu wrapper có thể biểu diễn rõ:
+A wrapper type can represent this clearly:
 
 ```java
 public sealed interface XmlField<T> {
@@ -568,20 +568,20 @@ public sealed interface XmlField<T> {
 }
 ```
 
-Custom deserializer hoặc adapter có thể tạo một trong bốn trạng thái. Khi đó service có thể áp dụng:
+A custom deserializer or adapter can construct one of the four states. The service can then apply:
 
-| Trạng thái | Ý nghĩa ví dụ trong PATCH |
+| State | Example Meaning in PATCH |
 |---|---|
-| Missing | Giữ giá trị cũ |
-| Nil | Xóa giá trị |
-| Empty | Đặt chuỗi rỗng |
-| Value | Đặt giá trị được gửi |
+| Missing | Keep old value |
+| Nil | Clear value |
+| Empty | Set empty string |
+| Value | Set submitted value |
 
-Đây là mô hình ứng dụng, không phải kiểu mặc định mà Jackson XML tự tạo. Cần viết custom deserializer/adapter để chuyển đúng từng dạng XML vào wrapper này.
+This is an application pattern, not a default type automatically produced by Jackson XML. You must write a custom deserializer/adapter to convert each XML form into this wrapper.
 
-### 12.2. Theo dõi trạng thái trong custom deserializer
+### 12.2. Tracking State in a Custom Deserializer
 
-Khi cần kiểm soát tuyệt đối, custom deserializer có thể theo dõi field đã xuất hiện và token của nó:
+When complete control is required, a custom deserializer can inspect an appearing field and its tokens:
 
 ```java
 public final class CustomerPatchValueDeserializer
@@ -612,19 +612,19 @@ public final class CustomerPatchValueDeserializer
 }
 ```
 
-Đoạn code minh họa xử lý value sau khi parser đã nhận diện property; nó không tự phát hiện missing vì deserializer của property không được gọi khi element vắng mặt. Để biểu diễn Missing, lớp chứa phải khởi tạo wrapper là Missing và chỉ thay đổi nó khi property xuất hiện, hoặc một deserializer cấp cha phải đọc toàn bộ element và theo dõi cờ seen.
+This snippet illustrates handling a value after the parser recognizes the property; it does not detect missing on its own because a property's deserializer is not called when the element is absent. To represent Missing, the containing class must initialize the wrapper to Missing and change it only when the property appears, or a parent-level deserializer must read the entire element and track seen flags.
 
-Jackson XML có thể trình bày empty element thành token khác nhau tùy feature/version và kiểu property. Trước khi dùng token-level logic cho production, hãy viết test nhỏ để quan sát token thực tế từ XmlMapper đang chạy.
+Jackson XML may expose an empty element as different tokens depending on features/versions and property types. Before deploying token-level logic to production, write a small test to observe the actual tokens emitted by the running XmlMapper.
 
-## 13. Phần tử có text và attribute cùng lúc
+## 13. Elements with Both Text and Attributes
 
-XML có thể chứa cả attribute và text:
+XML can contain both attributes and text:
 
 ```xml
 <label lang="vi">Xin chào</label>
 ```
 
-Ánh xạ:
+Mapping:
 
 ```java
 public class Label {
@@ -636,19 +636,19 @@ public class Label {
 }
 ```
 
-Trong trường hợp này:
+In this case:
 
-- Attribute lang bị thiếu khác với lang rỗng.
-- Text rỗng khác với text chứa whitespace.
-- xsi:nil áp dụng lên element label, không phải riêng phần text property.
+- A missing `lang` attribute differs from an empty `lang`.
+- Empty text differs from whitespace-only text.
+- `xsi:nil` applies to the `label` element, not separately to the text property alone.
 
-XML mixed content có thể phức tạp hơn khi text và child element xen kẽ. Jackson XML không phải lúc nào cũng giữ nguyên mọi chi tiết lexical của mixed content theo cách một DOM model làm được. Nếu contract phụ thuộc thứ tự text/node hoặc cần giữ raw XML, cân nhắc StAX/DOM trực tiếp thay vì chỉ dùng POJO binding.
+XML mixed content can be more complex when text and child elements interleave. Jackson XML does not always preserve every lexical detail of mixed content the way a DOM model does. If the contract depends on text/node order or needs raw XML preserved, consider direct StAX/DOM instead of relying solely on POJO binding.
 
-## 14. Phần tử rỗng khi serialize
+## 14. Empty Elements During Serialization
 
-Chiều serialize cũng cần thống nhất semantics. Một String null có thể bị bỏ qua, ghi thành empty element hoặc ghi thành xsi:nil, tùy inclusion policy và cấu hình XML generator.
+The serialization direction also requires consistent semantics. A null `String` may be omitted, written as an empty element, or written as `xsi:nil`, depending on inclusion policies and XML generator configuration.
 
-Có thể dùng JsonInclude để bỏ null:
+You can use `JsonInclude` to omit nulls:
 
 ```java
 @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -657,9 +657,9 @@ public class Customer {
 }
 ```
 
-Khi property null, NON_NULL yêu cầu bỏ property khỏi output. Kết quả khác với việc ghi một element có xsi:nil.
+When a property is null, `NON_NULL` omits the property from the output. The result differs from writing an element with `xsi:nil`.
 
-Jackson XML có feature ghi null bằng marker XSI nil:
+Jackson XML has a feature to write nulls using the XSI nil marker:
 
 ```java
 XmlMapper mapper = XmlMapper.builder()
@@ -667,9 +667,9 @@ XmlMapper mapper = XmlMapper.builder()
     .build();
 ```
 
-Với feature này, null property có thể được ghi dưới dạng element nil theo cơ chế của XML generator. Nếu feature không bật, null output có thể có representation khác theo serializer/inclusion config. Hãy kiểm tra XML sinh ra bằng test thay vì giả định null luôn thành element rỗng.
+With this feature, null properties can be written as nil elements per the XML generator's mechanism. If the feature is disabled, null output may have a different representation depending on serializer/inclusion config. Verify generated XML with tests instead of assuming null always produces an empty element.
 
-### 14.1. Empty string và null khi ghi
+### 14.1. Empty String vs. Null When Writing
 
 Empty string:
 
@@ -690,11 +690,11 @@ Missing:
 <customer/>
 ```
 
-Nếu client downstream phân biệt ba trạng thái, output phải giữ đúng hợp đồng. NON_EMPTY có thể bỏ empty string/empty collection, làm mất trạng thái empty; NON_NULL chỉ loại null. Chọn inclusion policy dựa trên semantics mong muốn.
+If downstream clients distinguish the three states, output must preserve the contract. `NON_EMPTY` can drop empty strings/empty collections, losing the empty state; `NON_NULL` only excludes null. Pick the inclusion policy based on desired semantics.
 
-### 14.2. Wrapper collection khi ghi
+### 14.2. Collection Wrappers When Writing
 
-Collection rỗng có thể cần được ghi thành wrapper rỗng:
+An empty collection may need to be written as an empty wrapper:
 
 ```xml
 <order>
@@ -702,13 +702,13 @@ Collection rỗng có thể cần được ghi thành wrapper rỗng:
 </order>
 ```
 
-Collection null có thể được bỏ hoặc ghi nil theo cấu hình. Nếu dùng NON_EMPTY, wrapper có thể bị loại khi list rỗng. Điều này khiến client không phân biệt được empty list và missing wrapper.
+A null collection can be omitted or written as nil depending on configuration. If `NON_EMPTY` is used, the wrapper may be removed when the list is empty. This prevents clients from distinguishing an empty list from a missing wrapper.
 
-Với contract cần phân biệt, tránh áp NON_EMPTY một cách rộng cho wrapper. Test riêng null, empty list, list có item và list có null item.
+For contracts requiring that distinction, avoid applying `NON_EMPTY` broadly to wrappers. Test null, empty list, populated list, and list with null items separately.
 
-## 15. Không nhầm XML element null với chuỗi ký tự "null"
+## 15. Do Not Confuse a Null XML Element with the Literal String "null"
 
-Các XML sau có ý nghĩa khác nhau:
+The following XML snippets have different meanings:
 
 ```xml
 <nickname>null</nickname>
@@ -717,30 +717,30 @@ Các XML sau có ý nghĩa khác nhau:
 <nickname/>
 ```
 
-- Text null là chuỗi gồm bốn ký tự n, u, l, l.
-- xsi:nil="true" là null theo XML Schema Instance.
-- Empty element không có text.
+- Text `null` is a four-character string `n`, `u`, `l`, `l`.
+- `xsi:nil="true"` is null per XML Schema Instance.
+- Empty element has no text.
 
-Jackson không nên tự diễn giải chuỗi "null" thành Java null trong XML text thông thường. Nếu hệ thống legacy dùng chuỗi đặc biệt "null", hãy viết mapping rõ ràng và xử lý nó như một convention riêng, không nhầm với XML nil.
+Jackson should not automatically interpret the string `"null"` as Java `null` in ordinary XML text. If a legacy system uses a special `"null"` string, write an explicit mapping and handle it as a separate convention without confusing it with XML nil.
 
-## 16. XML parser và schema validation
+## 16. XML Parsers and Schema Validation
 
-XmlMapper thường dựa trên StAX parser để đọc XML. Cần bảo vệ cả parser lẫn lớp binding:
+XmlMapper typically relies on a StAX parser to read XML. Protect both the parser and the binding layer:
 
-- Chỉ chấp nhận XML cần thiết cho ứng dụng.
-- Cấu hình parser an toàn theo hướng dẫn của StAX implementation.
-- Tắt xử lý external entities/DTD nếu không cần và bảo đảm không mở đường đọc tài nguyên ngoài.
-- Giới hạn kích thước request body và thời gian đọc.
-- Giới hạn độ sâu, độ dài text và số phần tử theo khả năng của parser/binding.
-- Dùng XSD validation riêng nếu contract yêu cầu minOccurs, nillable, type/range và thứ tự element.
+- Accept only XML needed by the application.
+- Configure the parser safely per the StAX implementation's guidance.
+- Disable external entities/DTD processing if unneeded and ensure no path opens external resource reads.
+- Limit request body size and read timeout.
+- Limit nesting depth, text length, and element count per parser/binding capabilities.
+- Use separate XSD validation if the contract requires `minOccurs`, `nillable`, type/range, and element order.
 
-Không giả định XmlMapper tự validate XSD chỉ vì có xsi:nil hoặc xsi:schemaLocation. XML well-formed và XML hợp lệ theo schema là hai mức kiểm tra khác nhau.
+Do not assume XmlMapper automatically validates XSD just because `xsi:nil` or `xsi:schemaLocation` is present. Well-formed XML and schema-valid XML are two different verification levels.
 
-Với XML không tin cậy, cần đặc biệt chú ý XXE (XML External Entity). Việc cấu hình phụ thuộc StAX factory được dùng; kiểm tra tài liệu implementation và test rằng DTD/external entity không thể đọc file hoặc gọi network ngoài ý muốn.
+For untrusted XML, pay special attention to XXE (XML External Entity). Configuration depends on the StAX factory used; check the implementation documentation and test that DTD/external entities cannot read files or make unintended network calls.
 
-## 17. Kiểm thử ba trạng thái bằng XmlMapper
+## 17. Testing the Three States with XmlMapper
 
-Test nên chạy trên đúng mapper được cấu hình trong ứng dụng. Ví dụ:
+Tests should run against the exact mapper configured in the application. Example:
 
 ```java
 class CustomerXmlTest {
@@ -771,11 +771,11 @@ class CustomerXmlTest {
 }
 ```
 
-Test trên minh họa cấu hình empty-element-as-null bị tắt để String rỗng được giữ là empty. Hãy xác nhận behavior trên Jackson XML version của dự án và thêm test cho element bị thiếu.
+The test above demonstrates `empty-element-as-null` disabled so an empty String stays empty. Verify behavior on the project's Jackson XML version and add a test for the absent element.
 
-### 17.1. Test missing không gọi setter
+### 17.1. Testing That Missing Does Not Invoke the Setter
 
-Có thể dùng setter theo dõi presence:
+A setter that tracks presence can be used:
 
 ```java
 public class PresenceProbe {
@@ -794,64 +794,64 @@ public class PresenceProbe {
 }
 ```
 
-Đọc một probe không có child value và xác nhận setter không được gọi; đọc probe có value rỗng hoặc element nil và xác nhận setter được gọi theo parser behavior đã chọn. Không dùng side effect thật trong setter để kiểm thử; cờ boolean cục bộ là đủ.
+Read a probe without a `value` child and verify `setterCalled` is false; read a probe with an empty `value` or nil element and verify the setter is called per the chosen parser behavior. Do not use real side effects in a setter for testing; a local boolean flag is sufficient.
 
-### 17.2. Test wrapper collection
+### 17.2. Testing Collection Wrappers
 
-Viết test riêng cho:
+Write separate tests for:
 
-- Wrapper items bị thiếu.
-- Wrapper items rỗng.
-- Wrapper items có xsi:nil.
-- Wrapper chứa item rỗng.
-- Wrapper chứa item có xsi:nil.
-- Wrapper có nhiều item.
+- `items` wrapper missing.
+- `items` wrapper empty.
+- `items` wrapper with `xsi:nil`.
+- Wrapper containing an empty item.
+- Wrapper containing an item with `xsi:nil`.
+- Wrapper with multiple items.
 
-Kiểm tra cả giá trị list và các phần tử. Nếu cần phân biệt missing với empty trong PATCH, kiểm tra cờ presence hoặc wrapper state thay vì chỉ so sánh list.
+Check both the list value and its elements. If distinguishing missing from empty is needed in PATCH, inspect the presence flag or wrapper state rather than only comparing lists.
 
-### 17.3. Test attribute
+### 17.3. Testing Attributes
 
-Kiểm tra:
+Check:
 
-- Attribute bị thiếu.
-- Attribute có giá trị.
-- Attribute có chuỗi rỗng.
-- Attribute có whitespace.
+- Missing attribute.
+- Attribute with a value.
+- Attribute with an empty string.
+- Attribute with whitespace.
 
-Không giả định xsi:nil có thể dùng cho attribute.
+Do not assume `xsi:nil` can be used for attributes.
 
-### 17.4. Test serialize/deserialize round-trip
+### 17.4. Testing Serialization/Deserialization Round-Trips
 
-Tạo object với nickname null, empty string và giá trị bình thường; serialize rồi parse lại. Xác nhận XML output dùng đúng representation đã quy định và object sau round-trip giữ đúng semantics. Nếu dùng NON_NULL, NON_EMPTY hoặc WRITE_NULLS_AS_XSI_NIL, test từng cấu hình riêng.
+Create objects with null `nickname`, empty string, and normal value; serialize and then parse back. Confirm XML output uses the specified representation and the round-tripped object preserves the intended semantics. If using `NON_NULL`, `NON_EMPTY`, or `WRITE_NULLS_AS_XSI_NIL`, test each configuration separately.
 
-## 18. Những lỗi thường gặp
+## 18. Common Mistakes
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | How to Handle |
 |---|---|---|
-| Missing và nil đều thành Java null | Field ban đầu null và không có presence flag | Theo dõi setter/presence hoặc dùng wrapper state. |
-| Empty element thành null ngoài ý muốn | EMPTY_ELEMENT_AS_NULL đang bật | Tắt feature nếu cần giữ empty string; kiểm thử version cụ thể. |
-| xsi:nil bị đọc như property lạ | XSI nil processing không được bật/hỗ trợ như mong đợi | Kiểm tra PROCESS_XSI_NIL, namespace và Jackson XML version. |
-| Whitespace bị coi là empty | Code tự trim mọi text | Chỉ chuẩn hóa field theo contract. |
-| Empty list bị biến thành null hoặc missing | Wrapper và empty-element policy không thống nhất | Dùng wrapper tường minh và test ba trường hợp. |
-| Không phân biệt được empty list với missing | Dùng collection không wrapper | Dùng wrapper hoặc trạng thái riêng trong XML contract. |
-| Null output thành element rỗng | XML generator null feature/inclusion policy | Cấu hình WRITE_NULLS_AS_XSI_NIL hoặc bỏ null có chủ đích. |
-| NotBlank không phân biệt missing với nil | Validation chỉ nhìn giá trị cuối | Giữ presence metadata khi contract cần phân biệt. |
-| XSD cho phép thiếu nhưng không cho nil | minOccurs và nillable là hai quy tắc khác nhau | Khai báo đúng cả hai trong schema. |
-| XML parse được nhưng không đúng schema | Chỉ dùng XmlMapper, không chạy XSD validation | Thêm schema validation ở boundary. |
+| Both missing and nil become Java null | Field starts null with no presence flag | Track setter/presence or use a state wrapper. |
+| Empty element unexpectedly becomes null | `EMPTY_ELEMENT_AS_NULL` is enabled | Disable feature if empty string must be kept; test specific version. |
+| `xsi:nil` read as unknown property | XSI nil processing not enabled/supported as expected | Check `PROCESS_XSI_NIL`, namespace, and Jackson XML version. |
+| Whitespace treated as empty | Code trims all text automatically | Normalize only fields per contract. |
+| Empty list turns into null or missing | Wrapper and empty-element policies misaligned | Use explicit wrapper and test all three cases. |
+| Cannot distinguish empty list from missing | Using unwrapped collection | Use a wrapper or separate state in XML contract. |
+| Null output becomes empty element | XML generator null feature/inclusion policy | Configure `WRITE_NULLS_AS_XSI_NIL` or intentionally omit nulls. |
+| `NotBlank` fails to distinguish missing from nil | Validation looks only at final value | Keep presence metadata when contract requires distinction. |
+| XSD allows missing but forbids nil | `minOccurs` and `nillable` are two distinct rules | Declare both properly in schema. |
+| XML parses fine yet violates schema | Only using XmlMapper, not running XSD validation | Add schema validation at the boundary. |
 
-## 19. Quy trình thiết kế contract XML
+## 19. Workflow for Designing an XML Contract
 
-1. Liệt kê từng property có thể bị thiếu, rỗng hoặc null.
-2. Quy định ý nghĩa của missing, empty text và xsi:nil trong hợp đồng XML.
-3. Với element cần nil, khai báo nillable="true" trong XSD nếu schema validation được dùng.
-4. Với element có thể vắng mặt, khai báo minOccurs="0" theo schema.
-5. Cấu hình PROCESS_XSI_NIL và EMPTY_ELEMENT_AS_NULL phù hợp với semantics mong muốn.
-6. Dùng annotation XML tường minh cho root, element, attribute và collection wrapper.
-7. Dùng creator/setter null policy cho required, explicit null và collection content.
-8. Giữ presence riêng nếu application phải phân biệt missing với null sau binding.
-9. Dùng Bean Validation cho constraint trên object và XSD validation khi contract yêu cầu.
-10. Kiểm tra request size, parser security và giới hạn collection ở boundary.
-11. Test empty, nil, missing, whitespace, attribute, wrapper và round-trip bằng đúng XmlMapper production.
-12. Tài liệu hóa semantics cho producer/consumer để hai phía không diễn giải khác nhau.
+1. List each property that can be missing, empty, or null.
+2. Specify the meaning of missing, empty text, and `xsi:nil` in the XML contract.
+3. For elements needing nil, declare `nillable="true"` in XSD if schema validation is used.
+4. For elements allowed to be absent, declare `minOccurs="0"` per schema.
+5. Configure `PROCESS_XSI_NIL` and `EMPTY_ELEMENT_AS_NULL` to match desired semantics.
+6. Use explicit XML annotations for root, elements, attributes, and collection wrappers.
+7. Use creator/setter null policies for required, explicit null, and collection content.
+8. Track presence separately if the application must distinguish missing from null after binding.
+9. Use Bean Validation for object constraints and XSD validation when required by the contract.
+10. Enforce request size, parser security, and collection limits at the boundary.
+11. Test empty, nil, missing, whitespace, attributes, wrappers, and round-trips using the exact production XmlMapper.
+12. Document semantics for producers/consumers so both sides interpret them identically.
 
-XML có thể biểu diễn phần tử vắng mặt, phần tử rỗng và null tường minh, nhưng các trạng thái đó chỉ được giữ nếu contract và cấu hình Jackson cùng bảo vệ chúng. xsi:nil là cách biểu diễn null chuẩn của XML Schema Instance; empty element là phần tử không có nội dung; missing nghĩa là element không xuất hiện. Khi cần cập nhật dữ liệu hoặc đồng bộ giữa nhiều hệ thống, hãy giữ presence metadata và kiểm thử từng dạng XML để không vô tình biến “không gửi”, “xóa” và “đặt rỗng” thành cùng một thao tác.
+XML can represent absent elements, empty elements, and explicit nulls, yet those states are preserved only if both the contract and Jackson's configuration protect them. `xsi:nil` is the standard null representation in XML Schema Instance; an empty element is an element with no content; missing means the element does not appear. When updating data or synchronizing across multiple systems, retain presence metadata and test each XML form so you do not inadvertently turn "not sent", "clear", and "set empty" into the same operation.

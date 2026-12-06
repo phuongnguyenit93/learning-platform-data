@@ -1,28 +1,28 @@
-# Tương quan log ứng dụng với request ID và audit của Vault
+# Correlating Application Logs with Vault Request IDs and Audit Logs
 
-## 1. Mục tiêu: truy vết một lời gọi Vault từ Java đến audit log
+## 1. Goal: Tracing a Vault Call from Java to the Audit Log
 
-Trong module **SPRING_VAULT**, ứng dụng Java gọi HashiCorp Vault qua `VaultTemplate` hoặc `VaultOperations` để đọc KV secrets, tạo database credentials, mã hóa bằng Transit, lấy chứng thư PKI hoặc gia hạn token và lease. Khi một lời gọi thất bại, log Spring Boot có thể chỉ ghi `VaultException` hoặc HTTP 403. Người vận hành vẫn cần trả lời những câu hỏi cụ thể:
+In the **SPRING_VAULT** module, Java applications call HashiCorp Vault via `VaultTemplate` or `VaultOperations` to read KV secrets, generate database credentials, encrypt with Transit, issue PKI certificates, or renew tokens and leases. When a call fails, Spring Boot logs might only show `VaultException` or HTTP 403. Operators still need to answer concrete questions:
 
-- Request nghiệp vụ nào trong `orders-api` dẫn tới lời gọi Vault?
-- Vault đã nhận request nào, ở mount, namespace và đường dẫn nào?
-- Request có bị từ chối vì ACL, token hết hạn, sai KV v2 path hay do lỗi engine?
-- Một request Java đã phát sinh bao nhiêu lời gọi Vault, kể cả đăng nhập lại và gia hạn lease?
-- Có thể đối chiếu bằng chứng giữa log ứng dụng và audit của Vault **mà không ghi token hoặc secret vào log** không?
+- Which business request in `orders-api` triggered the Vault call?
+- Which request did Vault receive, and on what mount, namespace, and path?
+- Was the request rejected due to ACLs, an expired token, an incorrect KV v2 path, or an engine error?
+- How many Vault calls did a single Java request generate, including re-logins and lease renewals?
+- Can evidence be correlated between application logs and Vault audit logs **without writing tokens or secrets into logs**?
 
-Giải pháp là kết nối các định danh có vai trò khác nhau: **application correlation ID**, **trace ID** (nếu dùng distributed tracing) và **Vault request ID**. Đặc biệt, Vault sinh định danh riêng cho mỗi API request; định danh đó giúp đối chiếu response ở phía ứng dụng với các entry `request` / `response` trong Vault audit.
+The solution is connecting identifiers that serve different roles: **application correlation ID**, **trace ID** (if using distributed tracing), and **Vault request ID**. Specifically, Vault generates a distinct identifier for every API request; that identifier allows matching the response on the application side with the `request` / `response` entries in Vault audit logs.
 
-Bài này hướng dẫn tổ chức log, lấy request ID trong Spring Vault, truy vấn audit JSON và thiết kế kiểm thử tích hợp. Mục tiêu là **quan sát được nguyên nhân sự cố và độ trễ** trong khi vẫn giữ chính sách phân quyền và bảo vệ dữ liệu nhạy cảm.
+This lesson explains how to structure logs, retrieve request IDs in Spring Vault, query JSON audit logs, and design integration tests. The goal is **observing failure causes and latency** while preserving least-privilege policies and protecting sensitive data.
 
-## 2. Ba định danh khác nhau và phạm vi của chúng
+## 2. Three Different Identifiers and Their Scopes
 
-| Định danh | Ai tạo? | Phạm vi | Dùng để làm gì? |
+| Identifier | Created By | Scope | Purpose |
 |---|---|---|---|
-| `app_request_id` / correlation ID | API gateway, ứng dụng hoặc công cụ tracing đã được tin cậy | Một lần xử lý yêu cầu nghiệp vụ | Nhóm các dòng log cùng một HTTP request / message |
-| `trace_id` (OpenTelemetry/Micrometer Tracing) | Hệ thống distributed tracing | Một distributed trace qua nhiều service/span | Liên kết lời gọi REST, JDBC, Vault client và service khác nếu đã instrument |
-| `vault_request_id` | **Vault server** cho mỗi API request | Một lời gọi API Vault cụ thể | Ghép log Java với audit entry có `request.id` tương ứng |
+| `app_request_id` / correlation ID | Trusted API gateway, application, or tracing tool | A single business request execution | Grouping log lines belonging to the same HTTP request / message |
+| `trace_id` (OpenTelemetry/Micrometer Tracing) | Distributed tracing system | A distributed trace spanning multiple services/spans | Linking REST, JDBC, Vault client, and other service calls when instrumented |
+| `vault_request_id` | **Vault server** for each API request | One specific Vault API call | Joining Java logs with the audit entry having matching `request.id` |
 
-Giả sử một request HTTP `GET /orders/123` khiến ứng dụng phải đọc secret và thực hiện Transit encryption. Ta có thể gặp:
+Suppose an HTTP `GET /orders/123` request causes the application to read a secret and perform Transit encryption. You may see:
 
 ~~~text
 app_request_id = 8fbb9e31-6d3b-4411-82e3-0871454f2464
@@ -34,29 +34,29 @@ Java -> Vault POST transit/encrypt/orders-key
         vault_request_id = 6ba42291-5d46-4a4a-883b-60d79b984833
 ~~~
 
-Hai Vault request IDs ở trên chỉ là **UUID minh họa**. Cả hai có thể thuộc cùng `app_request_id` và cùng `trace_id`, nhưng **không** được mong đợi có cùng Vault request ID.
+The two Vault request IDs above are only **illustrative UUIDs**. Both can belong to the same `app_request_id` and `trace_id`, but they should **not** be expected to share the same Vault request ID.
 
-**Không tự gán Vault request ID bằng cách gửi application correlation ID trong một HTTP header tùy ý.** Vault sinh request ID và trả về theo giao thức của nó. Nếu bạn gắn `X-Request-ID` hay `traceparent` vào HTTP request, các header đó không mặc nhiên thay thế trường `request.id` của Vault audit.
+**Do not try to assign a Vault request ID by sending an application correlation ID in an arbitrary HTTP header.** Vault generates the request ID and returns it according to its protocol. If you attach `X-Request-ID` or `traceparent` to the HTTP request, those headers do not by default replace the `request.id` field in Vault audit logs.
 
-Lời gọi đăng nhập workload (Kubernetes auth/AppRole), token renewal, lease renewal và SecretLeaseContainer rotation cũng có thể tạo **những Vault request IDs riêng** ngoài phạm vi request nghiệp vụ đang được xử lý.
+Workload login calls (Kubernetes auth/AppRole), token renewals, lease renewals, and `SecretLeaseContainer` rotations can also create **separate Vault request IDs** outside the scope of the business request currently being handled.
 
-## 3. Ba nguồn log cần phân biệt
+## 3. Three Log Sources to Distinguish
 
-| Nguồn | Được sinh ở đâu? | Nội dung hữu ích | Giới hạn |
+| Source | Where Is It Generated? | Useful Content | Limitations |
 |---|---|---|---|
-| Log ứng dụng Spring Boot | JVM / logging backend của dịch vụ | `app_request_id`, `trace_id`, operation, path template, `vault_request_id` khi có, kết quả, thời gian | Không chứng minh request thực sự được Vault xử lý nếu chỉ ghi “sắp gửi” |
-| Vault **audit log** | Audit device đã bật trên Vault cluster | Entry `request`/`response`, `request.id`, operation, path, namespace, auth metadata, error | Có thể HMAC dữ liệu; chỉ đầy đủ với các sự kiện thực sự được audit và audit devices hoạt động |
-| Vault **operational log** và telemetry | Vault server / metrics endpoint | Trạng thái server, leader, storage, plugin, latency, số lỗi hệ thống | Không thay audit log để truy vết quyền của một request cụ thể |
+| Spring Boot application logs | JVM / service logging backend | `app_request_id`, `trace_id`, operation, path template, `vault_request_id` when available, outcome, duration | Does not prove Vault actually processed the request if only "about to send" is logged |
+| Vault **audit log** | Enabled audit device on the Vault cluster | `request`/`response` entries, `request.id`, operation, path, namespace, auth metadata, error | May HMAC data; complete only for events actually audited by functioning audit devices |
+| Vault **operational logs** and telemetry | Vault server / metrics endpoint | Server status, leader, storage, plugins, latency, system error counts | Does not replace audit logs for tracing authorization of a specific request |
 
-Một sự kiện `permission denied` có thể xuất hiện ở cả ba nơi nhưng mang ý nghĩa khác nhau:
+A `permission denied` event can appear in all three places with different meanings:
 
-- Ứng dụng ghi nhận ngoại lệ khi gọi một path.
-- Vault audit có thể cho biết operation/path/namespace/auth context cùng trường `error` hoặc kết quả policy.
-- Operational log cho biết có lỗi server, seal, storage, plugin hoặc proxy gần cùng thời điểm hay không.
+- The application logs an exception when calling a path.
+- Vault audit may show operation/path/namespace/auth context along with an `error` field or policy results.
+- Operational logs indicate whether server, seal, storage, plugin, or proxy errors occurred around the same time.
 
-Đừng nhầm access log của reverse proxy với Vault audit. Proxy có thể ghi status code và HTTP route, nhưng không thay thế kiểm tra policy hoặc dữ liệu audit do Vault sinh.
+Do not confuse reverse-proxy access logs with Vault audit logs. A proxy can log status codes and HTTP routes, but it does not replace policy evaluation or Vault-generated audit data.
 
-## 4. Luồng tương quan từ request nghiệp vụ tới audit
+## 4. Correlation Flow from Business Request to Audit
 
 ~~~mermaid
 sequenceDiagram
@@ -64,89 +64,89 @@ sequenceDiagram
     participant J as Spring Boot service
     participant V as HashiCorp Vault
     participant A as Vault audit device
-    participant L as Hệ thống tập trung log
+    participant L as Centralized logging system
 
     U->>J: HTTP request (app_request_id, trace context)
-    J->>J: Đặt MDC / trace context
-    J->>V: Vault API request (token workload)
+    J->>J: Set MDC / trace context
+    J->>V: Vault API request (workload token)
     V->>A: Audit entry type=request, request.id=V123
-    V->>V: Xác thực, ACL và secrets engine
+    V->>V: Authentication, ACLs, and secrets engine
     V->>A: Audit entry type=response, request.id=V123
-    V-->>J: HTTP response (request_id=V123 nếu có)
+    V-->>J: HTTP response (request_id=V123 if available)
     J->>L: App log: app_request_id, vault_request_id=V123
-    A->>L: Audit request/response với request.id=V123
+    A->>L: Audit request/response with request.id=V123
     L->>L: Join vault_request_id = request.id
-    J-->>U: Phản hồi nghiệp vụ
+    J-->>U: Business response
 ~~~
 
-Trong ứng dụng có distributed tracing, `trace_id` giúp định vị luồng giữa các service; `vault_request_id` là **chìa khóa đối chiếu chính xác nhất** khi đã biết Vault xử lý request nào.
+In applications with distributed tracing, `trace_id` locates the flow across services; `vault_request_id` is the **most precise join key** once Vault has processed a request.
 
-Nếu ứng dụng thất bại do DNS, TLS handshake hoặc timeout **trước khi Vault nhận request**, có thể **không có audit entry**. Ngược lại, nếu Vault đã xử lý nhưng response bị mất trên đường về, audit có thể tồn tại trong khi Java chưa nhận được `request_id`. Do đó, việc không tìm thấy ID ở Java **không tự chứng minh** Vault không nhận request.
+If the application fails due to DNS, TLS handshake, or timeout **before Vault receives the request**, there may be **no audit entry**. Conversely, if Vault processed the request but the response was lost on the return path, an audit entry can exist even though Java never received `request_id`. Thus, the absence of an ID in Java **does not automatically prove** Vault never received the request.
 
-## 5. Cấu trúc audit log và trường dùng để ghép
+## 5. Audit Log Structure and Join Fields
 
-Audit log của Vault thường là các dòng JSON độc lập (JSON Lines). Mỗi request/response được log thành entry phù hợp cấu hình audit và hành vi cụ thể của server.
+Vault audit logs are typically newline-delimited JSON records (JSON Lines). Each request/response is logged as an entry according to the audit configuration and specific server behavior.
 
-Các trường quan trọng:
+Important fields:
 
-| Audit JSON path | Ý nghĩa | Cách dùng |
+| Audit JSON Path | Meaning | How to Use |
 |---|---|---|
-| `type` | `request` hoặc `response` | Phân biệt hai pha của cùng lần gọi |
-| `request.id` | ID Vault tạo cho request | **Join chính** với `vault_request_id` từ Java |
-| `request.operation` | `read`, `update`, `create`, `delete`, `list`... | Phân loại loại thao tác mà Vault thực hiện |
-| `request.path` | API path mà Vault xử lý | Tìm đúng mount và endpoint, ví dụ `kv/data/...` |
-| `request.namespace` | Namespace / ID nếu có | Phân biệt những nơi có mount/path trùng tên |
-| `request.mount_type` và `request.mount_accessor` | Metadata mount nếu được ghi | Xác định engine hoặc auth mount |
-| `auth` / `request.policy_results` | Context xác thực/quyền nếu có | Chẩn đoán ACL; không phải mọi request đều có đủ trường |
-| `error` | Lý do lỗi khi có | Hỗ trợ phân biệt denied, invalid request và backend error |
-| `time` | Thời gian ghi entry | Ghép với mốc từ ứng dụng, đánh giá timeline |
-| `response` | Metadata phản hồi cho entry response | Phân tích kết quả khi có, lưu ý HMAC |
+| `type` | `request` or `response` | Distinguishes the two phases of the same call |
+| `request.id` | Vault-generated ID for the request | **Primary join** with `vault_request_id` from Java |
+| `request.operation` | `read`, `update`, `create`, `delete`, `list`, etc. | Classifies the operation type Vault executed |
+| `request.path` | API path handled by Vault | Identifies the exact mount and endpoint, e.g., `kv/data/...` |
+| `request.namespace` | Namespace / ID if present | Distinguishes environments with identically named mounts/paths |
+| `request.mount_type` and `request.mount_accessor` | Mount metadata when recorded | Identifies the secrets engine or auth mount |
+| `auth` / `request.policy_results` | Authentication/authorization context if present | Diagnoses ACLs; not every request contains every field |
+| `error` | Error reason when present | Helps distinguish denied, invalid request, and backend error |
+| `time` | Entry timestamp | Aligns with application timestamps to reconstruct timelines |
+| `response` | Response metadata for response entries | Analyzes results when present, noting HMAC hashing |
 
-**Trường cần tra trong audit là `request.id`**, kể cả khi `type=response`. Không phụ thuộc vào giả định rằng response audit luôn chứa trường top-level `request_id`.
+**The audit field to query is `request.id`**, even when `type=response`. Do not rely on assuming a response audit entry always contains a top-level `request_id` field.
 
-Ví dụ hai entry đã lược bớt trường và thay giá trị nhạy cảm bằng placeholder:
+Example of two trimmed entries with sensitive values replaced by placeholders:
 
 ~~~json
 {"type":"request","time":"2026-11-25T10:30:00.100Z","request":{"id":"22a8124e-e47f-4fc9-9964-c5623dd66357","operation":"read","path":"kv/data/apps/orders/config","namespace":{"id":"root"}},"auth":{"policies":["orders-reader"]}}
 {"type":"response","time":"2026-11-25T10:30:00.113Z","request":{"id":"22a8124e-e47f-4fc9-9964-c5623dd66357","operation":"read","path":"kv/data/apps/orders/config","namespace":{"id":"root"}},"response":{"data":{"data":{"api_key":"hmac-sha256:<redacted>"}}}}
 ~~~
 
-Các giá trị trong ví dụ không phải audit log thực và **không phải một schema đầy đủ**. Nội dung xuất hiện ở từng entry phụ thuộc loại request, phiên bản Vault, loại audit device, các ngoại lệ HMAC và bộ lọc audit.
+The values in the example are not real audit logs and **not a complete schema**. Which fields appear in each entry depends on the request type, Vault version, audit device type, HMAC exemptions, and audit filters.
 
-Đối với các audit devices khác nhau, Vault dùng khóa HMAC riêng theo device; **cùng một giá trị bí mật có thể ra chuỗi HMAC khác nhau**. Hãy dùng `request.id` để ghép request/response; không cố ghép hai device bằng hash token hoặc hash dữ liệu nếu không biết ngữ cảnh.
+Across different audit devices, Vault uses a separate HMAC key per device; **the same secret value can yield different HMAC strings**. Use `request.id` to pair requests and responses; do not attempt to join across two devices by token hash or data hash without understanding the context.
 
-## 6. Bật và bảo vệ audit device
+## 6. Enabling and Protecting Audit Devices
 
-Audit device thuộc trách nhiệm **Vault operator**, không thuộc token runtime của Java service. Trong môi trường thử nghiệm, người vận hành có thể bật:
+Audit devices are the responsibility of the **Vault operator**, not the Java service's runtime token. In a test environment, an operator can enable one:
 
 ~~~bash
-# Chỉ chạy trên Vault test/staging bằng token có quyền operator.
+# Run only on test/staging Vault using an operator-privileged token.
 vault audit enable -path=application-audit file \
   file_path=/var/log/vault/application-audit.log
 
 vault audit list -detailed
 ~~~
 
-Đường dẫn file ở đây là ví dụ trên máy chạy Vault, cần được tạo/cấu hình với quyền hệ điều hành, volume và log rotation phù hợp. Không tự động chạy lệnh bật audit trong `@PostConstruct` hoặc mỗi lần Spring Boot khởi động.
+The file path here is an example on the Vault host, which must be provisioned with proper OS permissions, volumes, and log rotation. Never run audit enable commands automatically inside `@PostConstruct` or on every Spring Boot startup.
 
-Vault khuyến nghị **ít nhất hai audit devices** phù hợp yêu cầu vận hành và lưu trữ tập trung. Vault phải ghi audit request thành công tới ít nhất một device để phục vụ request; sự cố audit sink có thể ảnh hưởng khả năng phục vụ của Vault. Khi một cluster có nhiều devices, cần hiểu cách thu thập để không bỏ sót; cùng request ID có thể xuất hiện lặp lại giữa các devices.
+Vault recommends **at least two audit devices** aligned with operational and centralized storage requirements. Vault must successfully write an audit log entry to at least one device to serve a request; audit sink failures can impact Vault's availability. When a cluster has multiple devices, understand your collection pipeline to avoid gaps; the same request ID may appear duplicated across devices.
 
-Kiểm soát audit log:
+Audit log controls:
 
-- Chỉ cấp quyền đọc cho nhóm vận hành và điều tra được ủy quyền.
-- Giữ log trên volume phân quyền rõ, truyền qua TLS tới hệ thống tập trung, đặt retention theo quy định.
-- Kiểm tra audit sink có tạo/ghi file được sau thay đổi cấu hình và khi đầy đĩa.
-- Không bật `log_raw=true` trong production chỉ để xem giá trị secret.
-- Hạn chế các tùy chọn bỏ HMAC như `audit_non_hmac_request_keys` và `audit_non_hmac_response_keys`; chỉ sử dụng theo đánh giá bảo mật cụ thể.
-- Nếu dùng audit filters, nắm rõ những request nào có thể **không có trong log**; đừng dùng bộ lọc làm bằng chứng rằng request chưa xảy ra.
+- Grant read access only to authorized operations and incident-response personnel.
+- Store logs on properly permissioned volumes, ship them over TLS to centralized storage, and configure retention per policy.
+- Verify the audit sink can create/write files after configuration changes and under disk-full conditions.
+- Never enable `log_raw=true` in production just to inspect secret values.
+- Restrict HMAC-bypass options such as `audit_non_hmac_request_keys` and `audit_non_hmac_response_keys`; use them only with an explicit security review.
+- If using audit filters, know which requests may be **excluded from logs**; never treat filtered absence as proof a request never occurred.
 
-Vault che phần lớn **giá trị chuỗi** trong audit bằng HMAC-SHA256 theo mặc định. Không được xem toàn bộ audit log là an toàn tuyệt đối: đường dẫn, operation, số, Boolean, metadata và các trường được miễn HMAC vẫn có thể chứa thông tin nhạy cảm. Đừng ghi token hay plaintext bí mật vào audit fields tùy biến.
+Vault masks most **string values** in audit logs with HMAC-SHA256 by default. Do not assume the entire audit log is completely safe: paths, operations, numbers, booleans, metadata, and HMAC-exempt fields can still carry sensitive information. Never put tokens or plaintext secrets into custom audit fields.
 
-## 7. Lấy Vault request ID từ Spring Vault khi có response
+## 7. Retrieving the Vault Request ID in Spring Vault from Responses
 
-Spring Vault cung cấp `VaultResponse` / `VaultResponseSupport`. Đối với những lời gọi đọc trả về một `VaultResponse` tiêu chuẩn, có thể truy cập **`getRequestId()`** để lấy trường `request_id` trong payload JSON của Vault.
+Spring Vault provides `VaultResponse` / `VaultResponseSupport`. For read calls returning a standard `VaultResponse`, you can call **`getRequestId()`** to retrieve the `request_id` field from Vault's JSON payload.
 
-Ví dụ service đọc một secret KV v2. Mã cố tình **chỉ log metadata**, không log `response.getData()` hoặc nội dung secret:
+Example service reading a KV v2 secret. The code intentionally **logs only metadata**, never `response.getData()` or secret contents:
 
 ~~~java
 import java.util.Objects;
@@ -211,30 +211,30 @@ public final class OrdersVaultReader {
 }
 ~~~
 
-Ý nghĩa:
+What this means:
 
-1. `VaultOperations.read(...)` thực hiện API GET với danh tính/token của Vault client đang cấu hình. Ví dụ dùng **API path thực `kv/data/...`** vì gọi `read` trực tiếp, không qua `opsForKeyValue(..., KV_2)`.
-2. `result.getRequestId()` lấy Vault ID từ response khi có. Đây là ID của **một lần gọi**; không thay bằng correlation ID của ứng dụng.
-3. `path_template` giúp log thao tác có cấu trúc mà không ghi tên thực của mọi secret key. Với dữ liệu không nhạy cảm có thể log path cụ thể khi chính sách bảo mật cho phép.
-4. Khi `read` trả `null` (ví dụ secret không tồn tại tùy phiên bản/client) hoặc ném `VaultException`, code trên có thể không lấy được `request_id`. Phải chẩn đoán lỗi qua HTTP client/audit một cách phù hợp.
-5. Không ghi `exception.getMessage()` hoặc toàn bộ exception theo mặc định trong logging lớp bảo mật. Thông điệp và stack trace có thể mang URL, metadata hoặc nội dung nhạy cảm tùy client/custom interceptor; cần quy tắc lọc trước khi ghi.
-6. `VaultResponse` bản thân có thể chứa bí mật. Đừng log `result`, `result.getData()`, `toString()` hoặc payload HTTP.
+1. `VaultOperations.read(...)` executes an API GET using the configured Vault client identity/token. The example uses the **actual API path `kv/data/...`** because it calls `read` directly instead of `opsForKeyValue(..., KV_2)`.
+2. `result.getRequestId()` retrieves the Vault ID from the response when present. This is the ID for **a single call**; do not substitute the application's correlation ID.
+3. `path_template` enables structured operation logging without recording every actual secret key name. For non-sensitive data, specific paths may be logged when security policy allows.
+4. When `read` returns `null` (for example, when a secret does not exist depending on version/client) or throws `VaultException`, the code above might not obtain `request_id`. Diagnose errors through the HTTP client/audit logs appropriately.
+5. Do not log `exception.getMessage()` or full exceptions by default in the security layer. Messages and stack traces can carry URLs, metadata, or sensitive content depending on client/custom interceptors; apply sanitization rules before logging.
+6. `VaultResponse` itself can hold secrets. Never log `result`, `result.getData()`, `toString()`, or raw HTTP payloads.
 
-Đây là code minh họa cho một `VaultOperations` đã được cấu hình hợp lệ. Phần chọn session manager, xác thực Kubernetes/AppRole, timeout và TLS nằm ở cấu hình Spring Vault của ứng dụng.
+This snippet illustrates a properly configured `VaultOperations`. Session manager selection, Kubernetes/AppRole auth, timeouts, and TLS live in the application's Spring Vault configuration.
 
-### Khi dùng API chuyên biệt
+### When Using Specialized APIs
 
-`VaultTemplate.opsForKeyValue(...)`, `opsForTransit()` và `opsForPki()` trả abstraction chuyên biệt; các phương thức có thể trả object khác `VaultResponse` hoặc đã bóc tách dữ liệu. Đừng giả định mọi kết quả đều cung cấp `getRequestId()`. Nếu cần một request ID cho các API chuyên biệt, có thể:
+`VaultTemplate.opsForKeyValue(...)`, `opsForTransit()`, and `opsForPki()` return specialized abstractions; methods may return objects other than `VaultResponse` or unwrapped data. Do not assume every return value exposes `getRequestId()`. If you need a request ID for specialized APIs, you can:
 
-- Chọn một API trả `VaultResponse` khi phù hợp nghiệp vụ và quy tắc an toàn.
-- Instrument HTTP transport/response một lần ở tầng client để thu thập **chỉ metadata có thể xác minh**, có kiểm soát response body và error handling.
-- Với request lỗi không trả ID, dùng audit join theo thời gian/namespace/path và request metadata đã lọc; không tự bịa ID.
+- Choose an API returning `VaultResponse` where business logic and safety rules permit.
+- Instrument HTTP transport/responses once at the client layer to capture **only verifiable metadata**, with strict response body and error handling controls.
+- For failed requests that return no ID, join against audit logs by time/namespace/path and sanitized request metadata; never fabricate an ID.
 
-Không viết một interceptor đọc hết body response rồi bỏ đi: nó có thể làm deserializer của Spring Vault không còn dữ liệu, đồng thời tăng rủi ro lộ secret khi buffer/log raw payload.
+Never write an interceptor that consumes the response body and discards it: that can starve Spring Vault's deserializer and increase secret-leak risk when buffering/logging raw payloads.
 
-## 8. Thêm application correlation ID vào MDC một cách an toàn
+## 8. Safely Adding Application Correlation IDs to MDC
 
-Trong Spring MVC, có thể tạo `app_request_id` ở ranh giới HTTP và đặt trong SLF4J MDC. Ví dụ dùng UUID do ứng dụng tạo để tránh đặt dữ liệu header từ client không tin cậy vào log:
+In Spring MVC, you can generate `app_request_id` at the HTTP boundary and store it in SLF4J MDC. Example using an application-generated UUID to avoid putting untrusted client header data into logs:
 
 ~~~java
 import java.io.IOException;
@@ -270,9 +270,9 @@ public class ApplicationCorrelationFilter extends OncePerRequestFilter {
 }
 ~~~
 
-Nếu API gateway đã phát một correlation ID đáng tin cậy, ứng dụng có thể nhận ID đó **sau khi kiểm tra định dạng/độ dài và mô hình trust**, thay vì tạo ID khác. Không đưa trực tiếp `X-Request-ID` tùy ý của khách hàng vào MDC vì có nguy cơ log injection, độ dài quá mức hoặc giả mạo để đánh lạc hướng điều tra.
+If a trusted API gateway already issued a correlation ID, the application can accept that ID **after validating its format/length and trust model**, instead of generating another ID. Never pass an arbitrary client-supplied `X-Request-ID` straight into MDC because of log injection risks, excessive length, or spoofing meant to mislead investigations.
 
-Cấu hình pattern logging cần bao gồm MDC key tương ứng, ví dụ:
+The logging pattern configuration should include the corresponding MDC key, for example:
 
 ~~~yaml
 logging:
@@ -280,15 +280,15 @@ logging:
     level: "%5p [app_request_id=%X{app_request_id:-}]"
 ~~~
 
-Với JSON structured logging, nên có field riêng `app_request_id`, `trace_id`, `vault_request_id`. Đây là schema do ứng dụng định nghĩa, không phải tên field tiêu chuẩn bắt buộc của Spring Vault.
+With JSON structured logging, define distinct fields `app_request_id`, `trace_id`, and `vault_request_id`. This is an application-defined schema, not mandatory Spring Vault standard field names.
 
-Nếu đã dùng **Micrometer Tracing/OpenTelemetry**, hệ thống có thể thêm `traceId`/`spanId` vào MDC hoặc log encoder; hãy xác minh cách cấu hình thực tế. Không tạo ngẫu nhiên một trace ID khác rồi gán nhãn là trace có thực.
+If you already use **Micrometer Tracing/OpenTelemetry**, the system can inject `traceId`/`spanId` into MDC or the log encoder; verify the actual configuration. Never generate a random trace ID and label it as a real trace.
 
-**Lưu ý asynchronous execution:** MDC thường gắn với thread. `@Async`, scheduler, message listener và reactive pipeline có thể chuyển luồng thực thi. Cần context propagation phù hợp, và xóa MDC trong `finally` hoặc cơ chế tương đương để tránh trộn định danh giữa các request. Không giả định filter của Spring MVC sẽ tự bao phủ token renewal background.
+**Asynchronous execution note:** MDC is typically thread-bound. `@Async`, schedulers, message listeners, and reactive pipelines can switch execution threads. Ensure proper context propagation and clear MDC in `finally` or an equivalent hook to prevent mixing identifiers across requests. Do not assume a Spring MVC filter covers background token renewals.
 
-## 9. Một mẫu structured log có thể truy vấn được
+## 9. A Queryable Structured Log Format
 
-Ví dụ bản ghi của `orders-api` (mọi giá trị là minh họa):
+Example record from `orders-api` (all values are illustrative):
 
 ~~~json
 {
@@ -308,26 +308,26 @@ Ví dụ bản ghi của `orders-api` (mọi giá trị là minh họa):
 }
 ~~~
 
-Đề xuất log khi **mỗi lời gọi Vault đã hoàn tất**:
+Recommended fields to log when **each Vault call completes**:
 
-| Field | Nên ghi? | Giải thích |
+| Field | Log It? | Explanation |
 |---|---|---|
-| `event=vault_call` | Có | Lọc log dễ dàng |
-| `app_request_id` | Có, nếu đã tạo | Liên kết với request nghiệp vụ |
-| `trace_id`, `span_id` | Có, khi tracing đang hoạt động | Liên kết với distributed trace |
-| `vault_request_id` | Có khi response có ID | Join chính sang Vault audit |
-| `operation`, `engine` | Có | Phân nhóm read/write/encrypt/decrypt/issue/renew |
-| `path_template` | Có nếu đã kiểm tra | Phân loại API, tránh lộ tên secret/tenant |
-| `outcome`, `duration_ms` | Có | Chẩn đoán lỗi/hiệu năng |
-| `http_status` | Chỉ khi biết chính xác | Không đoán 403/404 dựa vào exception class |
-| `token`, `private_key`, `secret_value` | **Không** | Dữ liệu cần được bảo vệ |
-| `VaultResponse.toString()` hoặc body | **Không** | Có thể chứa secrets hoặc thông tin xác thực |
+| `event=vault_call` | Yes | Easy log filtering |
+| `app_request_id` | Yes, if generated | Links to the business request |
+| `trace_id`, `span_id` | Yes, when tracing is active | Links to the distributed trace |
+| `vault_request_id` | Yes, when response has an ID | Primary join key to Vault audit |
+| `operation`, `engine` | Yes | Groups read/write/encrypt/decrypt/issue/renew |
+| `path_template` | Yes, if validated | Classifies API without exposing secret/tenant names |
+| `outcome`, `duration_ms` | Yes | Error and performance diagnosis |
+| `http_status` | Only when known accurately | Do not guess 403/404 from exception classes |
+| `token`, `private_key`, `secret_value` | **No** | Data that must be protected |
+| `VaultResponse.toString()` or body | **No** | May contain secrets or authentication material |
 
-Với những lời gọi thất bại, giữ `vault_request_id` ở giá trị `null` hoặc bỏ field nếu không có bằng chứng ID thật. Không dùng chuỗi ngẫu nhiên làm ID thay thế vì sẽ làm việc join audit sai. `app_request_id` vẫn giúp truy vết application log và thời điểm xảy ra lỗi.
+For failed calls, keep `vault_request_id` as `null` or omit the field if no real ID was observed. Never substitute a random string as an ID, as that breaks audit joins. `app_request_id` still helps trace application logs and pinpoint when the failure occurred.
 
-## 10. Truy vấn audit bằng Vault request ID
+## 10. Querying Audit Logs by Vault Request ID
 
-Với quyền truy cập audit file của môi trường thử nghiệm, tìm mọi entry có cùng `request.id`. Ví dụ sử dụng `jq` trên JSON Lines:
+With access to a test environment's audit file, search for every entry sharing the same `request.id`. Example using `jq` on JSON Lines:
 
 ~~~bash
 AUDIT_FILE=/var/log/vault/application-audit.log
@@ -344,122 +344,122 @@ jq -c --arg id "$REQUEST_ID" \
   "$AUDIT_FILE"
 ~~~
 
-Output ví dụ:
+Example output:
 
 ~~~json
 {"time":"2026-11-25T10:30:00.100Z","type":"request","vault_request_id":"22a8124e-e47f-4fc9-9964-c5623dd66357","operation":"read","path":"kv/data/apps/orders/config","namespace":{"id":"root"},"error":null}
 {"time":"2026-11-25T10:30:00.113Z","type":"response","vault_request_id":"22a8124e-e47f-4fc9-9964-c5623dd66357","operation":"read","path":"kv/data/apps/orders/config","namespace":{"id":"root"},"error":null}
 ~~~
 
-**Quy trình điều tra sự cố:**
+**Incident investigation workflow:**
 
-1. Tìm lỗi trong log ứng dụng theo `app_request_id` hoặc `trace_id`.
-2. Tìm đúng sự kiện `vault_call` và lấy `vault_request_id` nếu có.
-3. Truy vấn audit bằng `request.id`, lấy cả entry request và response.
-4. Kiểm tra `request.operation`, `request.path`, namespace, audit `error` và auth/policy context được phép xem.
-5. Đối chiếu timestamp application/Vault, các lời gọi liên quan và metrics.
-6. Kết luận nguyên nhân theo bằng chứng: ACL, path, workload auth, engine, timeout hay tình huống khác.
+1. Locate the error in application logs by `app_request_id` or `trace_id`.
+2. Locate the exact `vault_call` event and extract `vault_request_id` if available.
+3. Query audit logs by `request.id`, retrieving both `request` and `response` entries.
+4. Inspect `request.operation`, `request.path`, namespace, audit `error`, and permitted auth/policy context.
+5. Cross-check application/Vault timestamps, related calls, and metrics.
+6. Conclude the root cause from evidence: ACL, path, workload auth, engine, timeout, or another condition.
 
-Ở hệ thống log tập trung như Elasticsearch, Loki hoặc Splunk, index trường `request.id` thành field có thể truy vấn; nếu định dạng dữ liệu không hỗ trợ dấu chấm trong tên field, đặt tên được thống nhất lúc parse. **Không nhân bản toàn bộ audit response chứa secrets vào ứng dụng** chỉ để truy vấn nhanh.
+In centralized log stores such as Elasticsearch, Loki, or Splunk, index `request.id` as a queryable field; if the format does not support dots in field names, normalize the field name consistently at parse time. **Never copy entire audit responses containing secrets into application logs** just for convenient querying.
 
-### Có nhiều audit devices hoặc nhiều Vault instances
+### When There Are Multiple Audit Devices or Vault Instances
 
-Các audit devices có thể ghi cùng request và response. Khi tính **số request duy nhất**, deduplicate theo `request.id` trong phạm vi cluster/cửa sổ dữ liệu phù hợp. Khi xây dựng cặp request/response, vẫn phải giữ cả `type=request` và `type=response`; nếu deduplicate chỉ theo ID mà bỏ type, bạn sẽ làm mất nửa câu chuyện.
+Multiple audit devices can log the same request and response. When counting **unique requests**, deduplicate by `request.id` within the appropriate cluster/time window. When reconstructing request/response pairs, keep both `type=request` and `type=response`; deduplicating solely by ID and dropping `type` discards half the story.
 
-Trong hệ thống multi-cluster, chỉ dùng request ID sau khi đã xác định Vault cluster/namespace đang phục vụ workload. ID là duy nhất theo request do Vault tạo nhưng không phải thay thế cho toàn bộ thông tin định tuyến và bối cảnh sự cố.
+In multi-cluster systems, only use a request ID after confirming which Vault cluster/namespace served the workload. The ID is unique per Vault-generated request, but it does not replace routing information and incident context.
 
-## 11. Nếu request ID không có trong ứng dụng
+## 11. When the Request ID Is Absent in the Application
 
-Không phải mọi request đều có một response body mà Spring Vault chuyển thành `VaultResponse`. Những tình huống thường gặp:
+Not every request produces a response body that Spring Vault converts into a `VaultResponse`. Common situations:
 
-| Tình huống | Vì sao Java không có Vault ID? | Hướng xử lý |
+| Situation | Why Does Java Lack a Vault ID? | How to Handle |
 |---|---|---|
-| TLS handshake hoặc DNS fail | Request chưa đến Vault | Kiểm tra network/TLS ở client, proxy và Vault operational logs |
-| HTTP timeout | Vault có thể đã nhận hoặc chưa nhận request | Dùng thời gian, path, namespace, audit và reverse proxy; không kết luận từ timeout một mình |
-| HTTP 403 | Error handler có thể ném exception trước khi code nhận response | Thu thập status có kiểm soát, tìm audit theo thời gian/identity/path |
-| HTTP 404 / secret không tồn tại | Client có thể trả `null` hoặc exception tùy API | Phân biệt missing secret với sai mount/KV version |
-| Transit/PKI high-level API | Object trả về có thể không chứa request ID | Instrument transport phù hợp hoặc dùng API trả metadata khi thật sự cần |
-| Token renewal chạy nền | Không cùng application request/thread | Ghi event lifecycle riêng, thời gian và ID nếu API trả về |
-| Client qua Vault Agent / proxy | Có lớp mạng hoặc auth trung gian | Xem cách agent/proxy xử lý request, response và danh tính thực |
+| TLS handshake or DNS failure | Request never reached Vault | Check network/TLS on client, proxy, and Vault operational logs |
+| HTTP timeout | Vault may or may not have received the request | Use timestamps, path, namespace, audit, and reverse proxy logs; do not conclude from timeout alone |
+| HTTP 403 | Error handler may throw an exception before code gets a response | Capture status safely; search audit logs by time/identity/path |
+| HTTP 404 / missing secret | Client may return `null` or throw depending on API | Distinguish missing secret from wrong mount/KV version |
+| High-level Transit/PKI APIs | Return object may not expose request ID | Instrument transport safely or use metadata-returning APIs when truly needed |
+| Background token renewal | Not tied to an application request/thread | Log dedicated lifecycle events, timestamps, and IDs if returned by the API |
+| Client via Vault Agent / proxy | Intermediate network or auth hop exists | Check how the agent/proxy handles requests, responses, and actual identity |
 
-Trong trường hợp thiếu ID, chỉ có thể **thu hẹp ứng viên** từ operation, path, namespace, timestamp, actor và proxy route. Nếu nhiều request giống nhau cùng xảy ra, kết quả đó **không phải join chính xác**. Hãy ghi rõ mức độ chắc chắn thay vì gán bừa một `request.id`.
+When an ID is missing, you can only **narrow down candidates** using operation, path, namespace, timestamp, actor, and proxy route. If multiple similar requests occurred concurrently, that match is **not an exact join**. Explicitly note the confidence level instead of guessing a `request.id`.
 
-Nếu cần lấy request ID cả ở lỗi, cân nhắc instrumentation ở tầng HTTP client theo phiên bản Spring Vault và contract Vault: interceptor/error handler phải xử lý dữ liệu an toàn, bảo toàn response body cho decoder và phân biệt lỗi transport với HTTP response. Thử trên môi trường test trước khi triển khai.
+If you need request IDs even on errors, consider HTTP client-layer instrumentation aligned with your Spring Vault version and Vault contract: interceptors/error handlers must handle data safely, preserve the response body for decoders, and distinguish transport errors from HTTP responses. Test in a staging environment before deploying.
 
-## 12. Liên hệ với các loại thao tác của SPRING_VAULT
+## 12. Relating to SPRING_VAULT Operation Types
 
-Một request nghiệp vụ có thể kích hoạt các thao tác Vault khác nhau. Mỗi loại có điểm cần quan sát riêng:
+A business request can trigger different Vault operations. Each type has distinct signals to inspect:
 
-| Nghiệp vụ | Path API minh họa | Tín hiệu điều tra |
+| Operation | Illustrative API Path | Investigation Signals |
 |---|---|---|
-| KV v2 get | `kv/data/apps/orders/config` | Sai `data`/`metadata`, thiếu `read`, secret không tồn tại |
-| KV v2 list | `kv/metadata/apps/orders` | Thiếu `list`, path liệt kê khác với GET |
-| Transit encrypt | `transit/encrypt/orders-key` | Thiếu `update`, input/context sai, lỗi version policy |
-| Transit decrypt | `transit/decrypt/orders-key` | Thiếu `update`, ciphertext/khóa/context không phù hợp |
-| PKI issue | `pki/issue/orders-server` | Token thiếu `update` hoặc PKI role từ chối CN/SAN/TTL |
-| Database dynamic creds | `database/creds/orders-readonly` | Vault ACL, plugin DB, SQL creation, credential lease |
-| Token lookup/renew | `auth/token/lookup-self`, `auth/token/renew-self` | Token TTL, quyền, trạng thái session manager |
-| Lease renew/revoke | `sys/leases/renew`, `sys/leases/revoke` | Lease ID, TTL, backend cleanup; cần bảo vệ dữ liệu định danh lease |
+| KV v2 get | `kv/data/apps/orders/config` | Wrong `data`/`metadata`, missing `read`, secret does not exist |
+| KV v2 list | `kv/metadata/apps/orders` | Missing `list`, list path differs from GET |
+| Transit encrypt | `transit/encrypt/orders-key` | Missing `update`, invalid input/context, key version policy error |
+| Transit decrypt | `transit/decrypt/orders-key` | Missing `update`, mismatched ciphertext/key/context |
+| PKI issue | `pki/issue/orders-server` | Token lacks `update` or PKI role rejects CN/SAN/TTL |
+| Database dynamic creds | `database/creds/orders-readonly` | Vault ACL, DB plugin, SQL creation, credential lease |
+| Token lookup/renew | `auth/token/lookup-self`, `auth/token/renew-self` | Token TTL, permissions, session manager state |
+| Lease renew/revoke | `sys/leases/renew`, `sys/leases/revoke` | Lease ID, TTL, backend cleanup; protect lease identifying data |
 
-Các ví dụ path giả định mount giống tên trong bài. Nếu engine được mount ở tên khác, request path/audit path thay đổi theo cấu hình thực.
+Path examples assume mounts match the names shown here. If an engine is mounted under a different name, request paths and audit paths change to match the actual configuration.
 
-**Bối cảnh đặc biệt với renewal:** `SessionManager` có thể đăng nhập lại/renew token; `SecretLeaseContainer` có thể renew hoặc rotate secret ngoài thread xử lý HTTP. Để theo dõi, nên log sự kiện `vault_token_renewal`, `vault_secret_renewal`, `vault_secret_rotation` với outcome và duration nếu có, nhưng **không log token, secret ID, password hoặc private key**.
+**Special context for renewals:** `SessionManager` can re-login/renew tokens; `SecretLeaseContainer` can renew or rotate secrets outside HTTP request threads. To track these, log `vault_token_renewal`, `vault_secret_renewal`, and `vault_secret_rotation` events with outcome and duration if available, but **never log tokens, secret IDs, passwords, or private keys**.
 
-Một lỗi làm đứt connection pool có thể xuất hiện **sau** lỗi renew lease hàng phút; phải phân tích chuỗi sự kiện theo thời gian, không chỉ tìm Vault audit request trùng thời điểm JDBC lỗi.
+A failure that breaks a connection pool may appear **minutes after** a lease renewal error; analyze the timeline of events rather than only looking for Vault audit requests at the exact moment JDBC fails.
 
-## 13. Tương quan với metrics và distributed tracing
+## 13. Correlating with Metrics and Distributed Tracing
 
-Log trả lời “request cụ thể nào?”, metrics giúp trả lời “vấn đề có lan rộng không?”, tracing mô tả “độ trễ nằm ở đoạn nào?”.
+Logs answer "which specific request?", metrics answer "is the issue widespread?", and tracing shows "where is the latency?".
 
-### Metrics nên đo
+### Metrics to Measure
 
-| Metric do ứng dụng định nghĩa | Kiểu | Nhãn có thể dùng |
+| Application-Defined Metric | Type | Safe Labels |
 |---|---|---|
 | `vault_client_requests_total` | Counter | `engine`, `operation`, `outcome` |
 | `vault_client_request_duration_seconds` | Timer/histogram | `engine`, `operation`, `outcome` |
-| `vault_client_errors_total` | Counter | `error_class` đã chuẩn hóa, `engine` |
-| `vault_token_renew_failures_total` | Counter | `auth_method` hoặc môi trường không nhạy cảm |
-| `vault_secret_lease_renew_failures_total` | Counter | `secret_type` được phân loại |
-| `vault_db_credentials_rotations_total` | Counter | `role_category` cố định thay vì username phát sinh |
+| `vault_client_errors_total` | Counter | normalized `error_class`, `engine` |
+| `vault_token_renew_failures_total` | Counter | `auth_method` or non-sensitive environment |
+| `vault_secret_lease_renew_failures_total` | Counter | categorized `secret_type` |
+| `vault_db_credentials_rotations_total` | Counter | fixed `role_category` instead of generated usernames |
 
-**Không đặt `vault_request_id`, `app_request_id`, `trace_id`, raw secret path, tenant ID có số lượng rất lớn hoặc lease ID thành metric labels.** Chúng có cardinality cao, làm metric store phình ra và có thể rò rỉ metadata. Đặt request IDs trong log/traces có retention và kiểm soát truy cập phù hợp.
+**Do not put `vault_request_id`, `app_request_id`, `trace_id`, raw secret paths, high-cardinality tenant IDs, or lease IDs into metric labels.** They have high cardinality, bloat the metric store, and can leak metadata. Keep request IDs in logs/traces with appropriate retention and access controls.
 
-Khi đo độ trễ từ Java bằng `System.nanoTime()`, kết quả là thời gian tổng phía client (bao gồm pool, networking, retries nếu method làm các việc đó). Không mặc định bằng chênh lệch hai timestamp trong Vault audit; Vault audit có thời điểm ghi request/response phía server. Chênh lệch giúp nhận diện độ trễ network và client, nhưng phải có đồng hồ đồng bộ và hiểu cơ chế đo trước khi diễn giải.
+When measuring latency from Java with `System.nanoTime()`, the result is total client-side time (including pooling, networking, and retries if the method performs them). Do not assume it equals the difference between the two server-side Vault audit timestamps. That difference helps isolate network and client overhead, but requires synchronized clocks and understanding how measurements are taken before interpreting.
 
-### Trace và span
+### Traces and Spans
 
-Khi Spring Boot sử dụng Micrometer Tracing/OpenTelemetry, có thể tạo span cho một lời gọi Vault nếu instrumentation phù hợp. Gắn các thuộc tính đã lọc như:
+When Spring Boot uses Micrometer Tracing/OpenTelemetry, you can create a span for a Vault call if properly instrumented. Attach sanitized attributes such as:
 
 ~~~text
 span.name = "vault.kv.read"
 vault.engine = "kv"
 vault.operation = "read"
 vault.path_template = "kv/data/apps/orders/{id}"
-vault.request_id = "22a8124e-e47f-4fc9-9964-c5623dd66357"  # nếu có
+vault.request_id = "22a8124e-e47f-4fc9-9964-c5623dd66357"  # if available
 ~~~
 
-Đừng đưa bí mật, đường dẫn chứa tenant nhạy cảm hoặc token làm span attributes. Một application trace ID có thể liên quan nhiều Vault request IDs; vì vậy mỗi span Vault nên ghi ID riêng khi biết, để đối chiếu audit chính xác.
+Never add secrets, paths containing sensitive tenants, or tokens as span attributes. One application trace ID can correlate with multiple Vault request IDs; therefore each Vault span should record its own ID when known for accurate audit correlation.
 
-## 14. Kiểm thử tích hợp cơ chế tương quan
+## 14. Integration Testing Correlation Mechanisms
 
-Mock `VaultOperations` có thể kiểm tra code logging, nhưng **không chứng minh** rằng Vault audit đã ghi đúng ID. Nên dùng một Vault instance thử nghiệm có audit device và một ứng dụng Spring Boot test với workload token giới hạn.
+Mocking `VaultOperations` can test logging code, but **does not prove** Vault audit recorded the matching ID. Use a test Vault instance with an audit device and a test Spring Boot application with a scoped workload token.
 
-### Ma trận kiểm thử
+### Test Matrix
 
-| Ca | Thao tác | Bằng chứng mong đợi |
+| Case | Operation | Expected Evidence |
 |---|---|---|
-| C01 | GET một KV v2 secret có thật | `VaultResponse.getRequestId()` không rỗng và có cặp audit entry chứa `request.id` ấy |
-| C02 | Hai GET độc lập trên cùng path | Hai Vault request IDs khác nhau, dù cùng application correlation ID |
-| C03 | HTTP request tạo hai thao tác Vault | Hai `vault_request_id` gắn với cùng `app_request_id`/`trace_id` |
-| C04 | Token thiếu quyền đọc secret | Java ghi outcome error an toàn; audit thể hiện request và lý do từ chối nếu Vault nhận |
-| C05 | Sai path hoặc secret không tồn tại | Phân biệt 404/missing secret và lỗi ACL bằng nguồn kết quả thích hợp |
-| C06 | Vault tắt kết nối / DNS fail | App log có lỗi transport và correlation ID; không yêu cầu audit phải có entry |
-| C07 | Token/lease renewal nền | Có log lifecycle riêng, không gán sai app request đang xử lý |
-| C08 | Audit file bị thu thập từ hai devices | Giữ đủ request/response, deduplicate event theo logic phù hợp |
-| C09 | Ghi log secret có dữ liệu nhạy cảm | Scan log xác nhận không xuất hiện token, password, plaintext, private key |
-| C10 | Asynchronous request / thread reuse | MDC được truyền/giải phóng đúng, không lẫn correlation IDs |
+| C01 | GET an existing KV v2 secret | `VaultResponse.getRequestId()` is non-empty and an audit entry pair shares that `request.id` |
+| C02 | Two independent GETs on the same path | Two distinct Vault request IDs, even under the same application correlation ID |
+| C03 | HTTP request making two Vault operations | Two `vault_request_id` values tied to the same `app_request_id`/`trace_id` |
+| C04 | Token lacks read permission on secret | Java logs safe error outcome; audit shows request and rejection reason if Vault received it |
+| C05 | Wrong path or nonexistent secret | Distinguishes 404/missing secret from ACL errors via appropriate result sources |
+| C06 | Vault connection down / DNS failure | App log has transport error and correlation ID; audit entry is not required |
+| C07 | Background token/lease renewal | Dedicated lifecycle logs emitted, not misattributed to an active app request |
+| C08 | Audit files collected from two devices | Retains both request/response, deduplicates events by proper logic |
+| C09 | Reading a secret with sensitive values | Log scan confirms no tokens, passwords, plaintext, or private keys appear |
+| C10 | Asynchronous request / thread reuse | MDC propagated/cleared properly, no mixing of correlation IDs |
 
-### Ví dụ JUnit 5 đọc Vault response ID
+### JUnit 5 Example Reading the Vault Response ID
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -478,7 +478,7 @@ class VaultRequestIdIntegrationTest {
 
     @Test
     void vaultProvidesRequestIdsForTwoIndependentReads() {
-        // Fixture: KV v2 mount "kv", key này đã tồn tại trước test.
+        // Fixture: KV v2 mount "kv", this key already exists before the test.
         String path = "kv/data/apps/orders/it-config";
 
         VaultResponse first = vault.read(path);
@@ -490,105 +490,105 @@ class VaultRequestIdIntegrationTest {
         assertNotNull(second.getRequestId());
         assertNotEquals(first.getRequestId(), second.getRequestId());
 
-        // Bước kế tiếp của harness tích hợp:
-        // truy vấn audit sink test theo hai ID vừa nhận và xác nhận
-        // mỗi ID có cả request/response; không đọc/log data secrets.
+        // Next step in the integration harness:
+        // query the test audit sink for both received IDs and verify
+        // each ID has both request/response; never read/log secret data.
     }
 }
 ~~~
 
-Điều kiện để chạy:
+Prerequisites to run:
 
-1. `@SpringBootTest` phải kết nối **Vault thực hoặc Vault thử nghiệm tương thích**, với Vault authentication và policy được cấp phù hợp.
-2. Key đã tồn tại trước khi chạy test; nếu gọi `read` vào key không có thật, test không cô lập được việc thiếu request ID khỏi lỗi not-found.
-3. Audit sink test phải được operator cấu hình và cho phép harness đọc dữ liệu đã lọc; bản thân test workload **không cần quyền quản trị audit device**.
-4. Việc tìm chính xác cặp audit entries cần tính đến độ trễ đẩy log tới hệ thống tập trung; dùng retry hữu hạn thay vì giả định log xuất hiện tức thì.
-5. Đừng assert ID bằng giá trị UUID cố định. Chỉ kiểm tra ID thật là duy nhất giữa các request và có thể tra audit tương ứng.
-6. Đối với tình huống lỗi 403 và network fail, kiểm chứng theo test riêng; không bắt `VaultResponse` tồn tại sau khi exception ném ra.
+1. `@SpringBootTest` must connect to a **real Vault or compatible test Vault**, with Vault authentication and policies properly provisioned.
+2. The key must exist before the test runs; calling `read` on a nonexistent key fails to isolate missing request IDs from not-found errors.
+3. The test audit sink must be configured by an operator and allow the harness to read sanitized entries; the test workload itself **must not require audit device management permissions**.
+4. Finding the matching audit entry pair must account for log shipping latency to centralized storage; use bounded retries rather than assuming logs appear instantaneously.
+5. Never assert IDs against hardcoded UUID values. Only verify real IDs are unique across requests and can be looked up in audit logs.
+6. For 403 and network-failure scenarios, test them separately; do not expect a `VaultResponse` object after an exception is thrown.
 
-### Kiểm tra không lộ secrets
+### Checking Against Secret Leakage
 
-Tạo một giá trị canary dành riêng cho fixture test, ghi vào KV và thực hiện một request đọc hợp lệ. Sau đó quét **application log**, **trace attributes** và **metrics labels** xem canary xuất hiện ở đâu. Không dùng canary là mật khẩu sản xuất hoặc token thật. Với Vault audit, chấp nhận rằng có thể xuất hiện HMAC/masked metadata; bảo đảm không có plaintext do cấu hình `log_raw` hoặc ngoại lệ HMAC.
+Create a test-fixture-only canary value, write it to KV, and execute a valid read request. Then scan **application logs**, **trace attributes**, and **metric labels** to confirm the canary never appears. Never use a production password or real token as the canary. In Vault audit logs, expect HMAC/masked metadata; verify no plaintext appears due to `log_raw` or HMAC exemptions.
 
-## 15. Runbook điều tra: ứng dụng Java gặp 403 hoặc timeout
+## 15. Investigation Runbook: Java App Encounters 403 or Timeout
 
-Tình huống: `orders-api` thất bại khi đọc cấu hình sau một đợt deploy.
+Scenario: `orders-api` fails while reading configuration after a deployment.
 
-**Bước 1 — Xác định nghiệp vụ.** Tìm request bị lỗi qua `app_request_id` hoặc trace; ghi thời gian và service instance, release/version đang chạy.
+**Step 1 — Identify the business call.** Find the failed request using `app_request_id` or trace; note the timestamp, service instance, and running release/version.
 
-**Bước 2 — Xác định lời gọi Vault.** Tìm `vault_call` có operation `read`, `engine=kv`, `path_template` và `vault_request_id` nếu nhận được. Xem thời gian phía client và loại lỗi; không yêu cầu log phải có raw exception hoặc body.
+**Step 2 — Identify the Vault call.** Locate the `vault_call` log with operation `read`, `engine=kv`, `path_template`, and `vault_request_id` if received. Check client-side duration and error category; do not expect raw exceptions or bodies in logs.
 
-**Bước 3 — Ghép Vault audit.** Nếu có ID, tìm các entry `request.id` trùng ID. Đối chiếu operation, path, namespace, auth/policy context và `error`.
+**Step 3 — Match Vault audit logs.** If an ID is available, find audit entries with matching `request.id`. Cross-check operation, path, namespace, auth/policy context, and `error`.
 
-**Bước 4 — Phân loại lỗi.**
+**Step 4 — Classify the failure.**
 
-| Bằng chứng | Giả thuyết ưu tiên | Hành động |
+| Evidence | Top Hypothesis | Action |
 |---|---|---|
-| Audit chỉ ra `permission denied` trên `kv/data/...` | Token không có `read`, policy path sai hoặc token/namespace không đúng | Kiểm tra auth role, token capabilities, KV version |
-| Audit path là `kv/apps/...` nhưng engine KV v2 | Client đang dùng đường dẫn KV v1 | Sửa code/config đúng API `data` |
-| Audit có lỗi do secrets engine/plugin | Backend tạm lỗi hoặc cấu hình engine | Xem Vault operational logs và backend health |
-| Không có ID trong app; Vault audit có request tương ứng gần đó | Response có thể mất/exception trước khi decode | Phân tích theo timestamp/path/identity, ghi rõ mức độ chắc chắn |
-| Không có audit event, có lỗi TLS handshake trước HTTP | Request có thể chưa đến Vault | Kiểm tra CA trust, network, proxy, DNS, timeout |
-| Client duration cao nhưng audit gap rất ngắn | Có thể tắc ở client/network/retry | Kiểm tra connection pool, TCP, TLS, DNS và instrumentation |
-| Vault request/response audit gap cao | Có thể chậm ở Vault/backend | Kiểm tra telemetry, storage, plugin và server logs |
+| Audit shows `permission denied` on `kv/data/...` | Token lacks `read`, wrong policy path, or wrong token/namespace | Check auth role, token capabilities, and KV version |
+| Audit path is `kv/apps/...` on a KV v2 engine | Client is using a KV v1 path | Fix code/config to use the `data` API |
+| Audit shows a secrets engine/plugin error | Transient backend failure or engine misconfiguration | Check Vault operational logs and backend health |
+| No ID in app; Vault audit has a matching request nearby | Response lost or exception thrown before decoding | Analyze by timestamp/path/identity and document confidence level |
+| No audit event, TLS handshake error before HTTP | Request likely never reached Vault | Check CA trust, network, proxy, DNS, and timeouts |
+| High client duration but tiny audit gap | Bottleneck likely in client, network, or retries | Check connection pool, TCP, TLS, DNS, and instrumentation |
+| Large gap between Vault request and response audit timestamps | Bottleneck likely on Vault or backend | Check telemetry, storage, plugins, and server logs |
 
-**Bước 5 — Khôi phục đúng tầng.** Sửa workload ACL hoặc API path khi có bằng chứng, xử lý Vault health/DB plugin khi backend lỗi, xử lý client timeout/TLS khi request chưa tới Vault. Không tăng quyền `sys/*` hoặc dùng root token chỉ để làm request đang lỗi trở nên thành công.
+**Step 5 — Remediate at the right layer.** Fix workload ACLs or API paths when proven, address Vault health/DB plugins for backend errors, and fix client timeouts/TLS when requests never reach Vault. Never grant `sys/*` privileges or use a root token just to make failing requests pass.
 
-**Bước 6 — Xác nhận sau sửa.** Chạy lại positive và negative tests với workload token, đối chiếu request ID mới và bảo đảm secret không bị ghi vào log.
+**Step 6 — Verify after fix.** Re-run positive and negative tests with the workload token, verify new request IDs correlate properly, and ensure no secrets were written to logs.
 
-## 16. Những lỗi thường gặp trong cơ chế correlation
+## 16. Common Pitfalls in Correlation
 
-| Triệu chứng | Sai lầm | Cách sửa |
+| Symptom | Mistake | Fix |
 |---|---|---|
-| Không tìm được audit entry khi search bằng `trace_id` | Trace ID do ứng dụng sinh, Vault audit không mặc định lưu nó | Tìm `vault_request_id` và join với `request.id` |
-| Có 2 audit entries cho 1 request | Vault ghi cả `type=request` và `type=response` | Cặp này là mong đợi; giữ cả hai để điều tra |
-| Có 4 entry cho 1 request | Hai audit devices ghi lặp lại cùng request/response | Deduplicate theo device/source, request ID và type khi thống kê |
-| App log có secret value | Log raw `VaultResponse` hoặc HTTP body | Xóa payload khỏi log, dùng allowlist metadata và scrub lịch sử theo quy trình |
-| Audit token hash khác giữa hai devices | HMAC key/salt theo từng device | Join bằng `request.id`, không join bằng token HMAC |
-| Không có `vault_request_id` khi HTTP 403 | Error handler ném exception trước khi lấy response | Instrument failure metadata an toàn; audit theo thời gian nếu cần |
-| `app_request_id` bị trùng giữa các request | MDC không xóa hoặc header từ client không tin cậy | Dùng `finally` và kiểm tra format/nguồn ID |
-| Log và audit lệch thời gian | Clock skew, timezone hoặc ingestion delay | Chuẩn hóa UTC/NTP và phân biệt event time với ingest time |
-| Dashboard có cardinality cực cao | Gắn request IDs làm metric tags | Giữ IDs trong log/traces; metrics chỉ dùng low-cardinality labels |
-| Revoke lease lỗi nhưng business trace không báo | Renewal/revocation ở background | Ghi event riêng cho thành phần quản lý lease |
-| Quá nhiều Vault request IDs cho một request | Client retry/auth refresh/secret reads phát sinh thêm cuộc gọi | Ghi operation, span và thời gian mỗi lần gọi; kiểm tra retry thực tế |
+| No audit entry found when searching by `trace_id` | Trace ID is app-generated; Vault audit does not store it by default | Find `vault_request_id` and join on `request.id` |
+| 2 audit entries for 1 request | Vault logs both `type=request` and `type=response` | This pair is expected; keep both for investigation |
+| 4 entries for 1 request | Two audit devices log the same request/response | Deduplicate by device/source, request ID, and type when counting |
+| App log contains secret values | Logging raw `VaultResponse` or HTTP body | Strip payloads from logs, use metadata allowlists, and scrub log history per policy |
+| Audit token hashes differ between two devices | Per-device HMAC key/salt | Join by `request.id`, not by token HMAC |
+| Missing `vault_request_id` on HTTP 403 | Error handler throws before capturing response | Instrument failure metadata safely; correlate audit by timestamp if needed |
+| `app_request_id` collides across requests | MDC not cleared or untrusted client header accepted | Clear in `finally` and validate ID format/source |
+| App logs and audit timestamps skew | Clock skew, timezone mismatch, or ingestion delay | Standardize on UTC/NTP and distinguish event time from ingest time |
+| Dashboard suffers extreme cardinality | Adding request IDs as metric tags | Keep IDs in logs/traces; use low-cardinality labels on metrics |
+| Lease revocation fails silently in business traces | Renewal/revocation runs in the background | Emit dedicated events for the lease-management component |
+| Too many Vault request IDs for one request | Client retries, auth refreshes, or repeated secret reads | Log operation, span, and timing per call; inspect actual retry behavior |
 
-## 17. Checklist triển khai và câu hỏi tự kiểm tra
+## 17. Implementation Checklist and Self-Check Questions
 
-Trước khi đưa logging/correlation vào production:
+Before shipping logging/correlation to production:
 
-- [ ] Mỗi lời gọi Vault có sự kiện log metadata với `operation`, `engine`, outcome và duration.
-- [ ] `app_request_id` và `trace_id` được tạo/truyền đúng và có cách kiểm soát độ dài, nguồn tin cậy.
-- [ ] Với response có `request_id`, Spring Vault lấy và log `vault_request_id`, không tự bịa giá trị.
-- [ ] Có schema/đường truy vấn map `vault_request_id` ở app sang `request.id` trong audit.
-- [ ] Audit device được operator bật, kiểm tra có ghi dữ liệu, giám sát lỗi và retention.
-- [ ] Đã rà soát HMAC, non-HMAC exceptions, filters và quyền xem audit logs.
-- [ ] Không log token, password, KV value, PKI private key, Transit plaintext hoặc toàn bộ response.
-- [ ] Metrics dùng nhãn có cardinality thấp; IDs được giữ trong log/traces phù hợp.
-- [ ] Có tests cho success, ACL denied, transport failure, nhiều Vault calls và background renewal.
-- [ ] Đã xác minh log cleanup/MDC propagation khi xử lý async/reactive.
+- [ ] Every Vault call logs a metadata event with `operation`, `engine`, outcome, and duration.
+- [ ] `app_request_id` and `trace_id` are generated/propagated properly with length and trust validation.
+- [ ] When responses include `request_id`, Spring Vault extracts and logs `vault_request_id` without fabricating values.
+- [ ] A documented query/schema maps `vault_request_id` in app logs to `request.id` in audit logs.
+- [ ] Audit devices are enabled by operators, verified to write, monitored for errors, and governed by retention.
+- [ ] HMAC settings, non-HMAC exceptions, filters, and audit read permissions have been reviewed.
+- [ ] No tokens, passwords, KV values, PKI private keys, Transit plaintext, or full responses are logged.
+- [ ] Metrics use low-cardinality labels; IDs live only in appropriate logs/traces.
+- [ ] Tests cover success, ACL denial, transport failure, multiple Vault calls, and background renewals.
+- [ ] Log cleanup/MDC propagation is verified for async/reactive execution.
 
-Câu hỏi ôn tập:
+Review questions:
 
-1. Một HTTP request của người dùng gọi Vault ba lần. Có bao nhiêu `vault_request_id` và bao nhiêu `app_request_id` theo mô hình thông thường?
-2. Trường audit nào dùng để ghép entry request và response với nhau? Có nên tìm `response.request_id` không?
-3. Vì sao `VaultResponse.getRequestId()` có thể dùng cho GET thành công, nhưng một HTTP 403 không nhất thiết để lại ID trong log Java?
-4. Khi audit có HMAC của token, có thể dùng hash đó để join trực tiếp giữa hai audit devices không?
-5. Vì sao không đưa `vault_request_id` vào nhãn Prometheus metric?
-6. Khi không có audit entry và Java báo TLS handshake failure, có thể khẳng định ACL của Vault từ chối request hay không?
+1. A user HTTP request calls Vault three times. How many `vault_request_id`s and how many `app_request_id`s are expected in the standard model?
+2. Which audit field pairs `request` and `response` entries together? Should you look for `response.request_id`?
+3. Why does `VaultResponse.getRequestId()` work on a successful GET, while an HTTP 403 might leave no ID in Java logs?
+4. When audit logs contain a token's HMAC, can you use that hash to join directly across two different audit devices?
+5. Why should `vault_request_id` never be added as a Prometheus metric label?
+6. If there is no audit entry and Java reports a TLS handshake failure, can you conclude Vault's ACL rejected the request?
 
-## 18. Tổng kết
+## 18. Summary
 
-**Tương quan log ứng dụng với audit của Vault** dựa trên việc giữ các định danh đúng vai trò: `app_request_id` nhóm sự kiện nghiệp vụ, `trace_id` liên kết các span phân tán, và **`vault_request_id`** định vị một lần gọi Vault. Trong Vault audit, cặp `request`/`response` có cùng **`request.id`**. Với các API phù hợp, Spring Vault cung cấp `VaultResponse.getRequestId()` để ứng dụng ghi lại giá trị này.
+**Correlating application logs with Vault audit logs** relies on keeping identifiers in their proper roles: `app_request_id` groups business events, `trace_id` links distributed spans, and **`vault_request_id`** pinpoints a single Vault call. In Vault audit logs, the `request`/`response` pair shares **`request.id`**. Where appropriate APIs are used, Spring Vault exposes `VaultResponse.getRequestId()` so the application can log this value.
 
-Khả năng truy vết có ích nhất khi kết hợp **log metadata đã lọc**, **audit devices được bảo vệ**, **metrics không chứa nhãn cardinality cao**, và **kiểm thử tích hợp** cho cả request thành công lẫn thất bại. Cần luôn phân biệt request đã được Vault nhận nhưng response bị mất với request thất bại trước khi đến Vault; không có ID không đồng nghĩa chắc chắn không có audit.
+Traceability is most useful when combining **sanitized metadata logs**, **protected audit devices**, **metrics free of high-cardinality labels**, and **integration tests** covering both successful and failed calls. Always distinguish a request Vault received whose response was lost from a request that failed before reaching Vault; a missing ID does not automatically prove no audit entry exists.
 
-Khi thực hành KV, token/lease, Transit, PKI và database dynamic credentials trong **SPRING_VAULT**, cách làm này giúp khoanh vùng lỗi theo đúng thành phần, đo độ trễ, hiểu ACL thực tế và hỗ trợ điều tra mà không phải mở rộng quyền hoặc lộ dữ liệu bí mật.
+When practicing KV, token/lease management, Transit, PKI, and dynamic database credentials in **SPRING_VAULT**, this approach helps isolate failures to the right component, measure latency, understand effective ACLs, and support investigations without broadening permissions or leaking secrets.
 
-### Tài liệu tham khảo
+### References
 
-- [HashiCorp Vault — Audit log entry schema](https://developer.hashicorp.com/vault/docs/audit/schema)
-- [HashiCorp Vault — Audit devices](https://developer.hashicorp.com/vault/docs/audit)
-- [HashiCorp Vault — Audit logging best practices](https://developer.hashicorp.com/vault/docs/audit/best-practices)
+- [HashiCorp Vault — Audit Log Entry Schema](https://developer.hashicorp.com/vault/docs/audit/schema)
+- [HashiCorp Vault — Audit Devices](https://developer.hashicorp.com/vault/docs/audit)
+- [HashiCorp Vault — Audit Logging Best Practices](https://developer.hashicorp.com/vault/docs/audit/best-practices)
 - [HashiCorp Vault — Troubleshoot Vault](https://developer.hashicorp.com/vault/tutorials/monitoring/troubleshooting-vault)
 - [Spring Vault — VaultResponse API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/support/VaultResponse.html)
 - [Spring Vault — VaultResponseSupport API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/support/VaultResponseSupport.html)

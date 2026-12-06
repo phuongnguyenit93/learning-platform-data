@@ -1,12 +1,12 @@
-# Tránh khai báo trùng statement giữa XML và annotation
+# Avoiding Duplicate Statement Declarations Between XML and Annotations
 
-MyBatis cho phép dùng XML và annotation trong cùng một ứng dụng, thậm chí trong cùng một Mapper. Điều cần kiểm soát là mỗi mapped statement có một định danh duy nhất trong `Configuration` đang sử dụng. Một phương thức không nên đồng thời nhận hai định nghĩa SQL có cùng định danh từ XML và annotation.
+MyBatis permits using XML and annotations in the same application, even within the same Mapper. What must be controlled is that every mapped statement has a unique identifier within the active `Configuration`. One method should never simultaneously receive two SQL definitions with the same ID from both XML and annotations.
 
-Đây không chỉ là việc tránh lặp mã. Khi hai nguồn cùng đăng ký một statement, ứng dụng có thể thất bại lúc xây dựng `SqlSessionFactory` hoặc lúc khởi tạo phần cấu hình liên quan. Cách xử lý là xác định nguồn sở hữu statement và loại bỏ định nghĩa còn lại, đồng thời giữ đúng tham số, mapping và tùy chọn thực thi.
+This goes beyond avoiding code duplication. When two sources register the same statement, the application can fail while building `SqlSessionFactory` or initializing the corresponding configuration. The fix is to designate one owning source for the statement and remove the other definition while preserving parameters, mappings, and execution options.
 
-## 1. Hiểu định danh thực sự của một statement
+## 1. Understanding the Real Identifier of a Statement
 
-Với Mapper interface:
+Given the Mapper interface:
 
 ```java
 package com.example.users;
@@ -16,13 +16,13 @@ public interface UserMapper {
 }
 ```
 
-Định danh dùng để bind phương thức thông thường là:
+The identifier used for normal method binding is:
 
 ```text
 com.example.users.UserMapper.findById
 ```
 
-Phía XML tạo cùng định danh bằng:
+The XML side creates the exact same identifier with:
 
 ```xml
 <mapper namespace="com.example.users.UserMapper">
@@ -34,22 +34,22 @@ Phía XML tạo cùng định danh bằng:
 </mapper>
 ```
 
-Có thể ghi nhớ:
+Keep this rule in mind:
 
 ```text
 XML        : namespace + "." + id
-Annotation : tên đầy đủ Mapper interface + "." + tên phương thức
+Annotation : fully-qualified Mapper interface name + "." + method name
 ```
 
-Tên file XML không nằm trong định danh statement. Hai file có tên khác nhau vẫn có thể đăng ký cùng một định danh nếu chúng khai báo cùng namespace và `id`.
+The XML file name is not part of the statement identifier. Two differently named files can still register the same identifier if they declare the same namespace and `id`.
 
-Kiểu tham số, số lượng tham số và kiểu trả về cũng không phải phần phân biệt của ID statement annotation. Cơ chế này được thể hiện trong [MapperAnnotationBuilder của MyBatis](https://mybatis.org/mybatis-3/xref/org/apache/ibatis/builder/annotation/MapperAnnotationBuilder.html). Với XML, `id` được yêu cầu duy nhất trong namespace theo [tài liệu Mapper XML](https://mybatis.org/mybatis-3/sqlmap-xml.html#select).
+Parameter types, parameter counts, and return types do not distinguish annotation statement IDs either. This mechanism is implemented in [MyBatis MapperAnnotationBuilder](https://mybatis.org/mybatis-3/xref/org/apache/ibatis/builder/annotation/MapperAnnotationBuilder.html). For XML, `id` must be unique within the namespace per [Mapper XML documentation](https://mybatis.org/mybatis-3/sqlmap-xml.html#select).
 
-Phạm vi duy nhất là một `Configuration`. Hai `SqlSessionFactory` có cấu hình độc lập có thể chứa cùng ID cho hai datasource khác nhau; khi đó phải kiểm soát việc Mapper nào được gắn với factory nào. Điều này khác với hai định nghĩa cạnh tranh trong cùng một cấu hình.
+Uniqueness is scoped to one `Configuration`. Two `SqlSessionFactory` instances with independent configurations can share identical IDs for two different datasources; in that case, control which Mapper binds to which factory. That differs from two competing definitions inside one configuration.
 
-## 2. Ví dụ gây xung đột giữa XML và annotation
+## 2. Example Causing a Conflict Between XML and Annotations
 
-Giả sử `User` là JavaBean có các thuộc tính `id`, `email`, `status` và getter/setter tương ứng. Mapper có SQL annotation:
+Suppose `User` is a JavaBean with `id`, `email`, and `status` properties and matching getters/setters. The Mapper has an annotation SQL statement:
 
 ```java
 package com.example.users;
@@ -67,7 +67,7 @@ public interface UserMapper {
 }
 ```
 
-Nhưng XML vẫn giữ định nghĩa cũ:
+Yet XML still retains the old definition:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -82,28 +82,28 @@ Nhưng XML vẫn giữ định nghĩa cũ:
 </mapper>
 ```
 
-Cả hai cùng muốn đăng ký:
+Both attempt to register:
 
 ```text
 com.example.users.UserMapper.findById
 ```
 
-Việc hai câu SQL giống hệt nhau không làm chúng trở thành một khai báo hợp lệ. Tương tự, đổi câu SQL annotation thành một điều kiện khác cũng không tạo statement mới nếu tên phương thức không đổi.
+Having identical SQL in both places does not merge them into one valid declaration. Likewise, changing the annotation SQL to a different condition does not create a new statement if the method name stays the same.
 
-Thông báo lỗi có thể chứa phần như sau, bên trong một chuỗi exception dài hơn:
+The error message may include something like this within a longer exception stack:
 
 ```text
 Mapped Statements collection already contains key
 com.example.users.UserMapper.findById
 ```
 
-Tùy phiên bản và ngữ cảnh tải tài nguyên, thông báo còn chỉ ra hai resource liên quan. MyBatis dùng bộ đăng ký kiểm tra trùng key; xem [Configuration.StrictMap](https://mybatis.org/mybatis-3/xref/org/apache/ibatis/session/Configuration.html).
+Depending on version and resource-loading context, the message may also point to the two resources involved. MyBatis uses a strict registry map to catch duplicate keys; see [Configuration.StrictMap](https://mybatis.org/mybatis-3/xref/org/apache/ibatis/session/Configuration.html).
 
-Không nên trông chờ XML “ưu tiên hơn” annotation hoặc nguồn nạp sau “ghi đè” nguồn nạp trước. Trùng định nghĩa SQL thông thường không phải một cơ chế override được thiết kế để ứng dụng lựa chọn truy vấn theo thứ tự classpath.
+Do not expect XML to "take precedence over" annotations or a later-loaded source to "override" an earlier one. Duplicate SQL definitions are not an intentional override mechanism for selecting queries by classpath order.
 
-## 3. Cách sửa thứ nhất: XML sở hữu statement
+## 3. First Fix: XML Owns the Statement
 
-Nếu truy vấn được giữ trong XML, phương thức chỉ khai báo hợp đồng Java và tên tham số:
+If the query stays in XML, the method declares only the Java contract and parameter names:
 
 ```java
 package com.example.users;
@@ -115,11 +115,11 @@ public interface UserMapper {
 }
 ```
 
-Giữ `<select id="findById">` trong XML, bỏ `@Select` khỏi phương thức.
+Keep `<select id="findById">` in XML and remove `@Select` from the method.
 
-`@Param` vẫn hữu ích và không đăng ký SQL statement. Nó đặt tên đối số để XML truy cập qua `#{id}`. Vì vậy, việc một Mapper XML có annotation `@Param`, `@Mapper` hoặc annotation của Spring không tự tạo ra xung đột statement.
+`@Param` remains useful and does not register a SQL statement. It names the argument so XML can access it as `#{id}`. Thus, having `@Param`, `@Mapper`, or Spring annotations alongside an XML Mapper does not create a statement conflict.
 
-Khi XML sở hữu statement, các tùy chọn thực thi nên được khai báo tại statement XML tương ứng:
+When XML owns the statement, declare execution options on the XML statement itself:
 
 ```xml
 <select id="findById"
@@ -132,13 +132,13 @@ Khi XML sở hữu statement, các tùy chọn thực thi nên được khai bá
 </select>
 ```
 
-Không giữ `@Options(timeout = 5)` trên phương thức không có SQL annotation rồi kỳ vọng nó tự bổ sung thuộc tính cho `<select>`. Cấu hình statement XML và annotation không được trộn từng thuộc tính theo cách đó.
+Do not leave `@Options(timeout = 5)` on a method without a SQL annotation expecting it to add attributes onto `<select>`. XML and annotation statement configurations are not merged attribute by attribute like that.
 
-Quy tắc tương tự áp dụng khi chuyển các cấu hình như generated keys, `selectKey`, result mapping hoặc fetch options. Cần đặt chúng ở nơi thực sự tạo statement, thay vì để lại annotation rời rạc tạo cảm giác đã được áp dụng.
+The same rule applies when transferring settings such as generated keys, `selectKey`, result mappings, or fetch options. Place them where the statement is actually defined, rather than leaving stray annotations that look applied when they are not.
 
-## 4. Cách sửa thứ hai: annotation sở hữu statement
+## 4. Second Fix: Annotations Own the Statement
 
-Nếu truy vấn đơn giản và muốn đặt SQL ngay cạnh phương thức, giữ `@Select` và xóa đúng phần tử XML tạo statement đó:
+If the query is simple and you prefer SQL right beside the method, keep `@Select` and remove only the XML element defining that statement:
 
 ```java
 package com.example.users;
@@ -158,15 +158,15 @@ public interface UserMapper {
 }
 ```
 
-Đối với cùng phương thức, không còn `<select id="findById">` trong XML của namespace đó.
+For that same method, `<select id="findById">` no longer exists in that namespace's XML.
 
-Không cần xóa toàn bộ file XML nếu file vẫn chứa statement khác, result map hoặc cấu hình được sử dụng. Mục tiêu là loại bỏ định nghĩa trùng của statement cụ thể, không phải ép cả dự án chỉ dùng một định dạng.
+You do not need to delete the entire XML file if it still contains other statements, result maps, or shared configurations. The goal is removing the duplicate definition of that specific statement, not forcing the entire project onto a single format.
 
-Nếu sau khi bỏ statement XML mà truy vấn annotation không chạy, hãy kiểm tra việc đăng ký Mapper, classpath và quá trình khởi tạo cấu hình. Đừng khôi phục hai bản SQL cùng ID chỉ để làm mất lỗi khác.
+If after removing the XML statement the annotation query does not run, inspect Mapper registration, classpath, and configuration initialization. Never restore two duplicate SQL definitions under the same ID just to silence another error.
 
-## 5. Trộn XML và annotation hợp lệ trong một Mapper
+## 5. Validly Mixing XML and Annotations in One Mapper
 
-Một Mapper có thể phân chia theo phương thức:
+A single Mapper can split ownership by method:
 
 ```java
 package com.example.users;
@@ -188,7 +188,7 @@ public interface UserMapper {
 }
 ```
 
-XML chỉ định nghĩa `search`:
+XML defines only `search`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -211,20 +211,20 @@ XML chỉ định nghĩa `search`:
 </mapper>
 ```
 
-Hai statement có ID khác nhau:
+The two statements have distinct IDs:
 
 ```text
 com.example.users.UserMapper.findById  -> annotation
 com.example.users.UserMapper.search    -> XML
 ```
 
-Đây là cách kết hợp rõ trách nhiệm. Truy vấn đơn giản đặt cạnh phương thức; truy vấn có nhiều nhánh động đặt trong XML nếu nhóm thấy dễ duy trì hơn. Mỗi phương thức vẫn chỉ có một nguồn SQL.
+This is a clean separation of responsibilities. Simple queries sit beside the method; heavily branched queries live in XML if the team finds them easier to maintain there. Each method still has exactly one SQL source.
 
-Tương tự, SQL do `@SelectProvider`, `@InsertProvider`, `@UpdateProvider` hoặc `@DeleteProvider` sinh ra cũng đăng ký statement theo phương thức. Provider không phải một lối thoát để có thêm một bản XML cùng ID.
+Likewise, SQL produced by `@SelectProvider`, `@InsertProvider`, `@UpdateProvider`, or `@DeleteProvider` registers statements per method. Providers are not a loophole to keep a second XML copy under the same ID.
 
-## 6. Dùng SQL annotation với resultMap XML không phải khai báo trùng
+## 6. Using Annotation SQL with an XML resultMap Is Not a Duplicate Declaration
 
-Tách nguồn SQL và nguồn mô tả kết quả là một cách kết hợp khác. Ví dụ XML chỉ chứa result map:
+Splitting the SQL source from the result-mapping description is another valid combination. For example, XML contains only the result map:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -240,7 +240,7 @@ Tách nguồn SQL và nguồn mô tả kết quả là một cách kết hợp k
 </mapper>
 ```
 
-Annotation tạo SQL và tham chiếu mapping đó:
+The annotation defines the SQL and references that mapping:
 
 ```java
 @Select({
@@ -254,144 +254,144 @@ Annotation tạo SQL và tham chiếu mapping đó:
 User findById(@Param("id") Long id);
 ```
 
-Ở đây có hai loại đối tượng cấu hình:
+Here there are two distinct kinds of configuration objects:
 
 ```text
 Mapped statement: com.example.users.UserMapper.findById
 Result map      : com.example.users.UserMapper.userMap
 ```
 
-Result map không phải một truy vấn thứ hai. Cách tái sử dụng result map XML qua `@ResultMap` được mô tả trong [tài liệu Mapper Annotations](https://mybatis.org/mybatis-3/java-api.html#mapper-annotations).
+A result map is not a second query. Reusing XML result maps via `@ResultMap` is documented in [Mapper Annotations documentation](https://mybatis.org/mybatis-3/java-api.html#mapper-annotations).
 
-Điều kiện để cách này hoạt động là XML chứa mapping phải được tải vào đúng `Configuration`. Nếu file đặt cùng đường dẫn package với Mapper interface, MyBatis có cơ chế tìm XML tương ứng; nếu dùng vị trí tài nguyên khác, cần cấu hình việc nạp XML phù hợp.
+For this to work, the XML holding the mapping must be loaded into the right `Configuration`. If the file sits at the same package path as the Mapper interface, MyBatis can locate the corresponding XML automatically; if stored elsewhere, configure XML loading explicitly.
 
-Không đồng thời khai báo `<resultMap id="userMap">` và `@Results(id="userMap", ...)` trong cùng namespace với kỳ vọng hợp nhất. Result map có bộ đăng ký riêng và cũng cần một định nghĩa rõ ràng cho cùng ID.
+Do not simultaneously declare `<resultMap id="userMap">` and `@Results(id="userMap", ...)` in the same namespace expecting them to merge. Result maps have their own registry and likewise require a single clear definition per ID.
 
-Các fragment `<sql>` cùng `<include>` là cơ chế của XML mapper. Không mặc định rằng mọi cấu trúc XML có thể được chép vào chuỗi `@Select` để dùng lại nguyên vẹn. Tái sử dụng kết quả bằng `@ResultMap` và tái sử dụng fragment SQL là hai cơ chế khác nhau.
+`<sql>` fragments and `<include>` belong to XML mappers. Do not assume arbitrary XML constructs can be copied verbatim into `@Select` strings for reuse. Reusing result shapes via `@ResultMap` and reusing SQL fragments are separate mechanisms.
 
-## 7. Vì sao đổi tên file hoặc overload phương thức không giải quyết được?
+## 7. Why Renaming Files or Overloading Methods Does Not Solve It
 
-### 7.1. Đổi tên XML không đổi namespace
+### 7.1. Renaming an XML file does not change its namespace
 
-Hai tài nguyên sau vẫn xung đột nếu đều khai báo namespace `com.example.users.UserMapper` và statement `findById`:
+These two resources still conflict if both declare namespace `com.example.users.UserMapper` and statement `findById`:
 
 ```text
 mappers/UserMapper.xml
 legacy/UserMapper-old.xml
 ```
 
-Tên `-old` không khiến file tự bị bỏ qua nếu cấu hình `mapper-locations` vẫn quét tới nó. Một bản sao dự phòng nằm trong classpath có thể trở thành một nguồn định nghĩa thật.
+Adding `-old` does not cause `mapper-locations` scanning to ignore the file. A backup copy sitting on the classpath becomes an active source of real definitions.
 
-Đổi namespace tùy ý cũng không phải cách sửa mặc định. Mapper proxy tìm statement theo interface; namespace khác có thể khiến truy vấn không còn bind với phương thức mong muốn. Nếu thật sự cần một Mapper khác, hãy tạo ranh giới interface và ID rõ ràng theo chức năng của nó.
+Arbitrarily changing the namespace is not a default fix either. Mapper proxies look up statements by interface; a different namespace breaks binding to the intended method. If a separate Mapper is genuinely needed, create clear interface and ID boundaries matching its responsibility.
 
-### 7.2. Java overload không tạo hai ID statement khác nhau
+### 7.2. Java method overloading does not create two statement IDs
 
-Ví dụ sau có hai phương thức Java khác chữ ký:
+The example below has two Java methods with different signatures:
 
 ```java
 User find(Long id);
 User find(String email);
 ```
 
-Nhưng tên statement thông thường vẫn là:
+Yet the normal statement name remains:
 
 ```text
 com.example.users.UserMapper.find
 ```
 
-Nếu gắn SQL annotation cho cả hai overload, chúng có thể cùng đăng ký ID đó và gây lỗi. Nếu chỉ có một statement XML tên `find`, hai lời gọi cũng không tự được phân phối đến hai câu SQL theo kiểu tham số Java.
+Attaching SQL annotations to both overloads causes both to register that same ID and fail. Having one XML statement named `find` likewise cannot route two calls to two SQL queries based on Java parameter types.
 
-Hãy đặt tên phân biệt:
+Give methods distinct names:
 
 ```java
 User findById(@Param("id") Long id);
 User findByEmail(@Param("email") String email);
 ```
 
-Tên phương thức rõ còn giúp người đọc biết ý định truy vấn và giảm nhầm lẫn khi refactor.
+Clear method names also communicate query intent and prevent confusion during refactoring.
 
-### 7.3. Cùng tên ngắn ở hai namespace vẫn có thể hợp lệ
+### 7.3. Same short name across two namespaces can still be valid
 
-Hai ID đầy đủ sau không trùng:
+These two full IDs do not collide:
 
 ```text
 com.example.users.UserMapper.findById
 com.example.audit.AuditUserMapper.findById
 ```
 
-Tuy nhiên, một lời gọi trực tiếp bằng tên ngắn `findById` có thể bị báo mơ hồ khi cấu hình có nhiều namespace cùng dùng tên đó. Với `SqlSession.selectOne(...)` hoặc tham chiếu xuyên Mapper, hãy dùng ID đầy đủ.
+However, a direct call using the short name `findById` can fail as ambiguous when multiple namespaces define that name in the configuration. For `SqlSession.selectOne(...)` or cross-Mapper references, use the full ID.
 
-Lỗi “already contains key” và lỗi “is ambiguous” không phải cùng một tình huống: một bên là trùng định danh đầy đủ; bên kia có thể chỉ là thiếu namespace khi tra cứu.
+An "already contains key" error and an "is ambiguous" error are different issues: one is a duplicate full identifier, while the other is simply omitting the namespace during lookup.
 
-## 8. Phân biệt trùng định nghĩa với việc tài nguyên được phát hiện nhiều lần
+## 8. Distinguishing Duplicate Definitions from a Resource Discovered Multiple Times
 
-Trong quá trình tải cấu hình, MyBatis có cơ chế ghi nhận resource đã nạp để tránh parse lặp lại trong các đường tải được nhận diện. Ví dụ Mapper annotation có thể tìm XML cùng package, còn MyBatis-Spring có thể được cung cấp XML qua cấu hình tài nguyên.
+During configuration loading, MyBatis tracks loaded resources to avoid re-parsing the same resource across recognized loading paths. For instance, Mapper annotations look up same-package XML, while MyBatis-Spring can also receive XML paths through resource settings.
 
-Vì vậy, không nên kết luận rằng cứ thấy hai cơ chế có khả năng tìm cùng file là chắc chắn có hai statement được đăng ký. Cần quan sát resource thực tế và ID trong lỗi. Cơ chế ghi nhận resource được thể hiện trong [MapperAnnotationBuilder](https://mybatis.org/mybatis-3/xref/org/apache/ibatis/builder/annotation/MapperAnnotationBuilder.html) và [XMLMapperBuilder](https://mybatis.org/mybatis-3/xref/org/apache/ibatis/builder/xml/XMLMapperBuilder.html).
+Therefore, do not assume that seeing two mechanisms capable of finding the same file automatically registers duplicate statements. Inspect the actual resources and statement ID in the error. Resource tracking is implemented in [MapperAnnotationBuilder](https://mybatis.org/mybatis-3/xref/org/apache/ibatis/builder/annotation/MapperAnnotationBuilder.html) and [XMLMapperBuilder](https://mybatis.org/mybatis-3/xref/org/apache/ibatis/builder/xml/XMLMapperBuilder.html).
 
-Mặt khác, hai file XML khác nhau cùng khai báo một ID vẫn là hai định nghĩa cạnh tranh dù câu SQL giống nhau. Những nguồn cần kiểm tra khi lỗi xuất hiện sau khi di chuyển tài nguyên:
+On the other hand, two distinct XML files declaring the same ID are still competing definitions even if their SQL matches. Things to check when an error appears after moving resources:
 
-- File gốc và bản sao legacy đều nằm trong phạm vi quét.
-- Hai module hoặc hai JAR mang cùng namespace và cùng statement.
-- Tài nguyên cũ còn trong thư mục đầu ra hoặc artifact đóng gói.
-- Cấu hình nạp một bản XML ngoài dự kiến cùng với SQL annotation mới.
+- Both the original file and a legacy copy lie within scan paths.
+- Two modules or two JARs share the same namespace and statement.
+- Stale resources remain in build output directories or packaged artifacts.
+- Configuration loads an unexpected XML alongside new annotation SQL.
 
-Trong Spring Boot, lỗi trùng Spring bean của Mapper là một lớp vấn đề khác với lỗi trùng mapped statement trong MyBatis. Cấu hình cho phép ghi đè bean hoặc thêm `@Primary` không phải cách giải quyết hai định nghĩa SQL cùng ID.
+In Spring Boot, duplicate Mapper Spring bean errors are a separate class of issue from duplicate mapped statement errors in MyBatis. Allowing bean overriding or adding `@Primary` does not resolve two SQL definitions sharing the same ID.
 
-## 9. Ngoại lệ có chủ đích: biến thể databaseId
+## 9. Intentional Exception: databaseId Variants
 
-MyBatis có cơ chế chọn statement theo `databaseId`, chẳng hạn một định nghĩa chung và một định nghĩa riêng cho database cụ thể. Sau quá trình chọn biến thể, cấu hình cần có statement hiệu lực phù hợp cho ID đó.
+MyBatis supports selecting statements by `databaseId`, such as one generic definition and one tailored to a specific database engine. After variant selection, the configuration resolves the effective statement for that ID.
 
-Đây là tính năng có chủ đích, không phải bằng chứng rằng mọi khai báo XML và annotation trùng ID đều có thể sống chung. Không thêm `databaseId` tùy ý chỉ để né xung đột trong lúc di chuyển SQL. Cần có cấu hình database ID, chiến lược biến thể và kiểm chứng trên từng database đích.
+This is an intentional feature, not proof that arbitrary duplicate XML and annotation declarations can coexist. Never sprinkle `databaseId` randomly just to dodge collisions during SQL migration. You need configured database IDs, a variant strategy, and verification on each target database.
 
-Đối với ứng dụng chỉ dùng một biến thể SQL, nguyên tắc dễ duy trì nhất vẫn là một nguồn tạo statement cho mỗi phương thức. Những biến thể có chủ đích nên được thể hiện nhất quán ở nguồn sở hữu đó.
+For applications targeting a single SQL variant, the easiest principle to maintain remains one statement source per method. Intentional variants should live consistently within that owning source.
 
-## 10. Quy trình di chuyển một statement giữa hai cách khai báo
+## 10. Process for Migrating a Statement Between Formats
 
-Một lần di chuyển an toàn cần giữ đầy đủ hành vi, không chỉ chuyển chuỗi SQL.
+A safe migration preserves full behavior rather than just moving SQL text.
 
-### Bước 1: Xác định ID và nguồn đang hoạt động
+### Step 1: Identify the ID and active source
 
-Ghi nhận tên đầy đủ của Mapper, tên phương thức và statement XML tương ứng. Xem thêm các nơi tham chiếu ID, như nested select hoặc lời gọi `SqlSession` trực tiếp.
+Record the Mapper's full name, method name, and corresponding XML statement. Check all references to that ID, such as nested selects or direct `SqlSession` calls.
 
-Có thể dùng tìm kiếm trong một dự án Java điển hình:
+In a typical Java project, search with commands like:
 
 ```powershell
 rg -n 'namespace="com\.example\.users\.UserMapper"|id="findById"' src/main/resources
 rg -n 'findById|@Select|@SelectProvider' src/main/java
 ```
 
-Tìm thấy `id="findById"` ở namespace khác chưa đủ kết luận trùng; phải ghép cả namespace và ID. Cũng cần kiểm tra tài nguyên được đóng gói và cấu hình nạp thật, vì tìm kiếm mã nguồn không thấy mọi dependency JAR.
+Finding `id="findById"` under another namespace does not prove duplication; match both namespace and ID. Also inspect packaged artifacts and actual resource-loading settings, since source searches miss dependency JARs.
 
-### Bước 2: Chuyển cả hợp đồng thực thi
+### Step 2: Transfer the entire execution contract
 
-| Nội dung | Điều cần giữ khi di chuyển |
+| Aspect | What to Preserve When Migrating |
 |---|---|
-| Tham số | Tên `@Param`, tiền tố đối tượng, kiểu bind và null |
-| Kết quả | `resultMap`, constructor mapping, alias cột, collection |
-| Khóa sinh | `useGeneratedKeys`, `keyProperty`, `keyColumn`, `selectKey` |
-| Hiệu năng | `timeout`, `fetchSize`, chiến lược quan hệ nếu có |
-| Cache | `useCache`, `flushCache`, namespace cache liên quan |
-| SQL động | Điều kiện, cách xử lý danh sách rỗng, giá trị null |
-| Database | Biến thể SQL, database ID và tính năng đặc thù |
+| Parameters | `@Param` names, object prefixes, bind types, null handling |
+| Results | `resultMap`, constructor mapping, column aliases, collections |
+| Generated keys | `useGeneratedKeys`, `keyProperty`, `keyColumn`, `selectKey` |
+| Performance | `timeout`, `fetchSize`, relationship strategies if any |
+| Caching | `useCache`, `flushCache`, related cache namespaces |
+| Dynamic SQL | Conditions, empty-list handling, null behavior |
+| Database | SQL dialects, database ID, vendor-specific features |
 
-### Bước 3: Bỏ nguồn SQL cũ trong cùng thay đổi
+### Step 3: Remove the old SQL source in the same change
 
-Nếu chuyển XML sang annotation, bỏ đúng `<select>`, `<insert>`, `<update>` hoặc `<delete>` cũ. Nếu chuyển chiều ngược lại, bỏ annotation tạo SQL hoặc provider tương ứng.
+When moving from XML to annotations, delete the old `<select>`, `<insert>`, `<update>`, or `<delete>`. When moving the opposite way, delete the SQL or provider annotation.
 
-Giữ lại `@Param` nếu XML cần tên đó. Kiểm tra các annotation chỉ phục vụ statement annotation cũ và chuyển cấu hình cần thiết sang XML. Không để một nửa cấu hình ở mỗi phía với kỳ vọng tự hợp nhất.
+Keep `@Param` if XML needs those names. Check annotations that only served the old annotation statement and move needed settings into XML. Never leave half the configuration on each side expecting them to merge.
 
-### Bước 4: Xây dựng cấu hình và chạy ca sử dụng thật
+### Step 4: Build configuration and run real use cases
 
-Xác nhận không có duplicate, mapping đã được tải và lời gọi trả dữ liệu đúng. Nếu vừa di chuyển resource, dùng quá trình build sạch phù hợp của dự án để artifact kiểm chứng không chứa bản cũ ngoài dự kiến.
+Verify there are no duplicates, mappings load cleanly, and calls return right data. If resources moved, run a clean build appropriate for the project so test artifacts contain no stale copies.
 
-### Bước 5: Kiểm tra các tham chiếu và kết quả ghi
+### Step 5: Verify references and write outcomes
 
-Với truy vấn đọc, xác nhận cột, null và quan hệ vẫn đúng. Với truy vấn ghi, xác nhận số dòng tác động, khóa sinh, điều kiện bảo vệ và ranh giới giao dịch. Việc ứng dụng khởi động được chỉ chứng minh một phần của hợp đồng.
+For read queries, confirm columns, nulls, and relationships stay accurate. For write queries, verify affected row counts, generated keys, guard conditions, and transaction boundaries. Application startup proves only part of the contract.
 
-## 11. Kiểm chứng ở mức Configuration và mức tích hợp
+## 11. Verification at Configuration and Integration Levels
 
-Một kiểm tra khởi tạo cấu hình tối giản có thể phát hiện nhiều lỗi annotation/XML cùng được tải:
+A minimal configuration-initialization check can catch many dual-loaded annotation/XML errors:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
@@ -412,9 +412,9 @@ class UserMapperConfigurationTest {
 }
 ```
 
-Ví dụ giả định XML cần thiết nằm đúng classpath mà `addMapper` có thể tìm được. Nếu ứng dụng nạp XML bằng cấu hình Spring Boot riêng, kiểm tra này không thay thế việc khởi tạo đúng cấu hình ứng dụng; cần một kiểm thử tích hợp dùng chính các vị trí tài nguyên đó.
+This example assumes the required XML sits on the classpath where `addMapper` can discover it. If the application loads XML via custom Spring Boot configuration, this check does not replace full application-context initialization; an integration test using those exact resource locations is needed.
 
-Khi cấu hình đã xây dựng thành công, có thể xem resource gắn với statement để hỗ trợ chẩn đoán:
+Once configuration builds successfully, inspecting the resource attached to a statement aids diagnosis:
 
 ```java
 String statementId = "com.example.users.UserMapper.findById";
@@ -423,17 +423,17 @@ String resource = sqlSessionFactory.getConfiguration()
         .getResource();
 ```
 
-Thông tin này giúp xác nhận nguồn đăng ký đang được sử dụng. Nó không chứng minh SQL đúng nghiệp vụ và cũng không giúp bỏ qua lỗi duplicate xảy ra trước khi factory được tạo thành công.
+This confirms which registration source is active. It does not prove SQL is business-correct and cannot bypass duplicate errors that fail before factory creation completes.
 
-Một bộ kiểm chứng phù hợp nên bao gồm khởi tạo Mapper với tài nguyên thực tế, gọi các phương thức đã di chuyển, kiểm tra dữ liệu trả về hoặc thay đổi dữ liệu. Mock Mapper không chạy bước đăng ký statement nên không phát hiện được loại xung đột này.
+A thorough verification suite should cover initializing Mappers with real resources, calling migrated methods, and asserting returned data or persisted changes. Mocking Mappers skips statement registration entirely and cannot detect these conflicts.
 
-| Thông báo hoặc triệu chứng | Hướng kiểm tra |
+| Error Message or Symptom | Diagnostic Direction |
 |---|---|
-| `Mapped Statements ... already contains key` | Hai nguồn tạo cùng statement ID |
-| `Result Maps ... already contains key` | Hai nguồn tạo cùng result map ID |
-| `Invalid bound statement (not found)` | Không có statement cho Mapper/method hoặc XML chưa được tải |
-| `... is ambiguous` | Tên ngắn thiếu namespace khi có nhiều tên trùng |
-| Trùng bean Mapper trong Spring | Cấu hình đăng ký/quét bean, phân biệt với bộ statement MyBatis |
-| Khởi động được nhưng hành vi thay đổi | Tham số, mapping, SQL và tùy chọn chưa được chuyển đầy đủ |
+| `Mapped Statements ... already contains key` | Two sources defining the same statement ID |
+| `Result Maps ... already contains key` | Two sources defining the same result map ID |
+| `Invalid bound statement (not found)` | Missing statement for Mapper/method or XML not loaded |
+| `... is ambiguous` | Short name missing namespace when multiple definitions match |
+| Duplicate Mapper bean in Spring | Bean registration/scanning config, distinct from MyBatis statement registry |
+| Starts up, but behavior changed | Parameters, mappings, SQL, or options not fully migrated |
 
-Một Mapper có thể kết hợp XML và annotation rất hiệu quả khi ranh giới sở hữu rõ ràng. Hãy xác định statement bằng ID đầy đủ, giữ một nguồn SQL cho mỗi phương thức và tái sử dụng result map bằng tham chiếu thay vì sao chép định nghĩa. Cách này giúp việc chủ động viết SQL trong MyBatis vẫn nhất quán khi ứng dụng thay đổi hoặc dần chuyển giữa hai cách khai báo.
+A Mapper can combine XML and annotations effectively when ownership boundaries are clear. Identify statements by full ID, keep one SQL source per method, and reuse result maps by reference instead of duplicating definitions. That keeps manual SQL management in MyBatis consistent as the application evolves or gradually shifts between formats.

@@ -1,8 +1,8 @@
-# Thứ tự xác định và khóa phụ khi giá trị sắp xếp trùng nhau
+# Deterministic Ordering and Tie-Breaker Keys When Sort Values Repeat
 
-## 1. Vì sao ORDER BY một cột đôi khi chưa đủ?
+## 1. Why Is Single-Column ORDER BY Sometimes Not Enough?
 
-Giả sử một API Java hiển thị danh sách đơn hàng từ mới đến cũ. Câu truy vấn ban đầu là:
+Suppose a Java API displays a list of orders from newest to oldest. The initial query is:
 
 ~~~sql
 SELECT order_id, created_at, status
@@ -12,31 +12,31 @@ ORDER BY created_at DESC
 LIMIT 20;
 ~~~
 
-Câu lệnh có **ORDER BY**, nhưng chưa chắc tạo được **thứ tự xác định giữa mọi bản ghi**. Nếu hai đơn hàng có cùng **created_at**, SQL chỉ yêu cầu chúng đứng cùng một nhóm theo thời gian; nó không quy định đơn nào phải xuất hiện trước trong nhóm đó. Thứ tự thực tế có thể phụ thuộc kế hoạch thực thi, vị trí dữ liệu, chỉ mục hoặc thay đổi khi chạy lại.
+The statement has an **ORDER BY**, yet it may not produce a **deterministic order across all records**. If two orders share the same **created_at**, SQL only requires them to sit together in the same time group; it does not dictate which order must appear first within that group. The actual order can depend on the execution plan, data layout, indexes, or even change between runs.
 
-Vấn đề đặc biệt rõ khi kết quả được **giới hạn**, **phân trang**, **xuất theo lô**, hoặc khi hệ thống cần giải thích tại sao một bản ghi đứng trước bản ghi khác. Hai lần gọi cùng bộ lọc có thể trả một tập hàng khác nhau tại ranh giới trang, ngay cả khi dữ liệu không đổi, nếu tiêu chí sắp xếp chưa phân biệt hết các hàng.
+The issue becomes especially visible when results are **limited**, **paginated**, **exported in batches**, or when the system needs to explain why one record precedes another. Two calls with the same filters can return different sets of rows across page boundaries, even when the underlying data has not changed, if the sort criteria do not distinguish every row.
 
-Cách giải quyết thông dụng là thêm một **khóa phụ dùng để phân định khi hòa (tie-breaker)**, thường là khóa chính:
+The common solution is to append a **secondary key to break ties (tie-breaker)**, typically the primary key:
 
 ~~~sql
 ORDER BY created_at DESC, order_id DESC
 ~~~
 
-Bài học thuộc chương **Truy vấn và phân trang** của học phần **DATA_PERSISTENCE_FUNDAMENTALS**. Kiến thức này giúp người học thiết kế tầng persistence cho Java với hợp đồng đọc ổn định, đồng thời hiểu tác động của chỉ mục, JOIN, giao dịch và thay đổi dữ liệu đồng thời.
+This lesson belongs to the **Querying and Pagination** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module. This knowledge helps learners design Java persistence layers with stable read contracts while understanding the effects of indexes, JOINs, transactions, and concurrent data changes.
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **thứ tự xác định trong một tập dữ liệu** với **kết quả giữ nguyên khi dữ liệu thay đổi theo thời gian**.
-2. Chọn khóa phụ thực sự bảo đảm duy nhất trong phạm vi truy vấn.
-3. Xây dựng **ORDER BY** có nhiều tiêu chí ASC/DESC và kiểm soát cách sắp xếp NULL.
-4. Giải thích vì sao LIMIT/OFFSET có thể gây mất hoặc lặp bản ghi khi các giá trị sort trùng nhau.
-5. Viết điều kiện **keyset pagination** tương ứng chính xác với thứ tự đã chọn.
-6. Triển khai một API phân trang Java/JDBC sử dụng cursor, giới hạn kích thước trang và truy vấn có tham số.
-7. Nhận biết những giới hạn do cập nhật đồng thời, JOIN, collation và những truy vấn gom nhóm.
+1. Distinguish **deterministic ordering within a dataset** from **results remaining unchanged as data mutates over time**.
+2. Choose a secondary key that is genuinely unique within the query's scope.
+3. Construct multi-criteria **ORDER BY** clauses with ASC/DESC and control NULL placement.
+4. Explain why LIMIT/OFFSET can drop or duplicate records when sort values tie.
+5. Write **keyset pagination** predicates matching the chosen ordering exactly.
+6. Implement a Java/JDBC pagination API using cursors, page-size caps, and parameterized queries.
+7. Recognize limitations caused by concurrent updates, JOINs, collations, and grouped queries.
 
-## 2. Ví dụ dữ liệu: nhiều đơn có cùng thời điểm
+## 2. Sample Data: Multiple Orders with the Same Timestamp
 
-Bảng PostgreSQL tối giản:
+Minimal PostgreSQL table:
 
 ~~~sql
 CREATE TABLE purchase_order (
@@ -50,9 +50,9 @@ CREATE TABLE purchase_order (
 );
 ~~~
 
-Ở đây, **order_id chỉ cần duy nhất trong một tenant**; cặp **(tenant_id, order_id)** mới là khóa chính trên toàn bảng. Mọi truy vấn danh sách theo tenant cần lọc đúng **tenant_id**. Đó là một phần của hợp đồng dữ liệu và chính sách truy cập, không chỉ là một tối ưu hiệu năng.
+Here, **order_id only needs to be unique within a tenant**; the pair **(tenant_id, order_id)** is the table-wide primary key. Every tenant-scoped list query must filter properly by **tenant_id**. That is part of the data contract and access policy, not merely a performance optimization.
 
-Giả sử các hàng đã được lưu:
+Suppose the following rows are stored:
 
 | tenant_id | order_id | created_at (UTC) | status |
 | ---: | ---: | --- | --- |
@@ -63,9 +63,9 @@ Giả sử các hàng đã được lưu:
 | 10 | 101 | 2026-11-18 08:00:00 | CANCELLED |
 | 20 | 201 | 2026-11-20 09:30:00 | NEW |
 
-Ba đơn **105**, **104**, **103** có cùng timestamp. Nếu chỉ sắp xếp theo **created_at DESC**, bất kỳ thứ tự nào giữa ba đơn này đều đáp ứng tiêu chí thời gian. Không thể yêu cầu SQL tự giữ thứ tự giống các lần chạy trước.
+Orders **105**, **104**, and **103** share the same timestamp. If you sort only by **created_at DESC**, any permutation among these three orders satisfies the timestamp criterion. You cannot demand that SQL preserve the same order across runs on its own.
 
-Khi dùng:
+When using:
 
 ~~~sql
 SELECT order_id, created_at, status
@@ -74,29 +74,29 @@ WHERE tenant_id = 10
 ORDER BY created_at DESC, order_id DESC;
 ~~~
 
-ta xác định được thứ tự mong muốn:
+we establish the desired order:
 
 ~~~text
 105 -> 104 -> 103 -> 102 -> 101
 ~~~
 
-Đơn tenant 20 bị loại bởi WHERE. Các đơn có timestamp bằng nhau được sắp tiếp theo **order_id** lớn đến nhỏ, nên không còn cặp hàng nào trong tenant 10 hòa nhau ở toàn bộ khóa sắp xếp.
+Tenant 20's order is excluded by WHERE. Orders with equal timestamps are further sorted from largest to smallest **order_id**, so no pair of rows in tenant 10 ties across the full sort key.
 
-## 3. Thứ tự bộ phận và thứ tự toàn phần
+## 3. Partial Order vs. Total Order
 
-Một phép sắp xếp theo **created_at** chỉ xác định được quan hệ trước/sau đối với những hàng có timestamp khác nhau. Các hàng cùng timestamp vẫn hòa nhau theo tiêu chí đang dùng.
+Sorting by **created_at** alone only establishes a before/after relationship between rows with distinct timestamps. Rows with the same timestamp remain tied under that criterion.
 
-Ta có thể hình dung:
+We can visualize this as:
 
 ~~~text
 ORDER BY created_at DESC
 
-Nhóm mới nhất: [105, 104, 103]  <- chưa rõ thứ tự bên trong
-Nhóm tiếp:     [102]
-Nhóm cũ nhất:  [101]
+Newest group: [105, 104, 103]  <- internal order undefined
+Next group:   [102]
+Oldest group: [101]
 ~~~
 
-Khi thêm khóa phụ, mọi hàng có cặp **(created_at, order_id)** khác nhau:
+When adding the secondary key, every row has a distinct **(created_at, order_id)** pair:
 
 ~~~text
 ORDER BY created_at DESC, order_id DESC
@@ -104,55 +104,55 @@ ORDER BY created_at DESC, order_id DESC
 105 > 104 > 103 > 102 > 101
 ~~~
 
-Ở đây, dấu **>** trong hình minh họa chỉ thứ tự hiển thị từ trước đến sau; không phải là phép so sánh trực tiếp toàn bộ ID bất kể timestamp. Hai tiêu chí được so sánh **theo thứ tự từ trái sang phải** (*lexicographic order*): ưu tiên created_at; chỉ khi bằng nhau mới xét order_id.
+Here, the **>** symbol in the diagram indicates display precedence from first to last; it is not a direct comparison of IDs ignoring timestamps. The two criteria are compared **from left to right** (*lexicographic order*): `created_at` takes priority; only when equal is `order_id` evaluated.
 
-Điều kiện đủ để thứ tự xác định trên một kết quả là: **không có hai hàng kết quả khác nhau cùng hòa nhau theo tất cả biểu thức sắp xếp**, dưới quy tắc so sánh/collation đang dùng. Thêm một định danh duy nhất làm tiêu chí cuối thường đạt điều này.
+A sufficient condition for deterministic ordering on a result set is: **no two distinct result rows tie across all sort expressions**, under the active comparison/collation rules. Appending a unique identifier as the final criterion typically achieves this.
 
-### 3.1. Thứ tự xác định không đồng nghĩa dữ liệu bất biến
+### 3.1. Deterministic Ordering Does Not Mean Immutable Data
 
-Phải tách hai nhận định:
+Keep two claims separate:
 
-- **Tại một thời điểm, với cùng tập hàng và cùng quy tắc so sánh**, ORDER BY kết thúc bằng khóa duy nhất xác định vị trí tương đối của mọi hàng.
-- **Giữa hai request**, nếu có INSERT, DELETE hoặc UPDATE, tập hàng và giá trị sort có thể đổi. Câu ORDER BY vẫn xác định, nhưng kết quả có thể khác.
+- **At a single point in time, given the same row set and comparison rules**, an `ORDER BY` ending in a unique key determines the relative position of every row.
+- **Between two requests**, if INSERT, DELETE, or UPDATE occurs, the row set and sort values can change. The `ORDER BY` clause remains deterministic, yet the result may differ.
 
-Khóa phụ giải quyết vấn đề **các giá trị sắp xếp bằng nhau**. Nó không đóng băng dữ liệu. Phân trang qua nhiều HTTP request còn phải xét **tính nhất quán giao dịch** và **sự thay đổi đồng thời**.
+A secondary key solves **equal sort values**. It does not freeze data. Paginating across multiple HTTP requests also requires considering **transactional consistency** and **concurrent mutations**.
 
-### 3.2. Đừng dựa vào thứ tự vật lý
+### 3.2. Do Not Rely on Physical Order
 
-Những điều sau **không được coi là cam kết thứ tự SQL**:
+The following **must not be treated as SQL ordering guarantees**:
 
-- Thứ tự INSERT.
-- Thứ tự trả về đã thấy trong lần chạy trước.
-- Thứ tự cột đầu tiên trong khóa chính nếu không khai báo ORDER BY.
-- Vị trí hàng trên đĩa, số trang lưu trữ hoặc thứ tự quét index tình cờ được chọn.
-- Thứ tự trong một subquery không được truy vấn ngoài bảo đảm dùng đúng ý đồ sắp xếp.
+- Insertion order.
+- The return order observed in a previous execution.
+- Primary key leading-column order when `ORDER BY` is omitted.
+- Row placement on disk, storage page numbers, or the scan order of a coincidentally chosen index.
+- Ordering inside a subquery when the outer query does not enforce that ordering intent.
 
-Chỉ **ORDER BY ở tầng truy vấn trả kết quả** mới diễn đạt hợp đồng thứ tự đầu ra; các tầng khác như danh sách Java không nên được kỳ vọng tự duy trì một thứ tự không được khai báo từ SQL.
+Only the **ORDER BY on the outer query returning the result** expresses the output ordering contract; other layers such as Java lists should not be expected to preserve an order never declared in SQL.
 
-## 4. Chọn khóa phụ đúng
+## 4. Choosing the Right Secondary Key
 
-Khóa phụ tốt có một số đặc tính:
+A good secondary key has several traits:
 
-| Tiêu chí | Vì sao cần? | Ví dụ |
+| Criterion | Why is it needed? | Example |
 | --- | --- | --- |
-| **Duy nhất trong tập cần sắp** | Không còn hai hàng hòa nhau | order_id trong cùng tenant |
-| **Ổn định** | Giảm việc bản ghi đổi vị trí khi phân trang | ID không sửa sau khi tạo |
-| **Không NULL**, nếu có thể | Dễ so sánh trong cursor | PRIMARY KEY |
-| **Có ý nghĩa kỹ thuật rõ ràng** | Tránh phụ thuộc vào tên hoặc giá trị hay thay đổi | Khóa định danh thay vì full_name |
-| **Có thể kết hợp với chỉ mục** | Hỗ trợ truy vấn lọc và sắp xếp | (tenant_id, created_at DESC, order_id DESC) |
+| **Unique within the sorted set** | Leaves no two rows tied | `order_id` within the same tenant |
+| **Stable** | Reduces records changing position during pagination | An ID unmodified after creation |
+| **Non-NULL**, if possible | Easy to compare in cursors | PRIMARY KEY |
+| **Clear technical meaning** | Avoids relying on names or mutable values | Identifier key instead of `full_name` |
+| **Index-friendly** | Supports filtering and sorting queries | `(tenant_id, created_at DESC, order_id DESC)` |
 
-Một khóa phụ không nhất thiết phải tăng theo thời gian. **UUID** cũng có thể dùng để phá hòa nếu duy nhất và có thứ tự so sánh được quy định rõ; chỉ không nên diễn giải UUID như thứ tự tạo nếu hệ thống không có bảo đảm tương ứng.
+A secondary key does not have to increase chronologically. A **UUID** can also break ties if it is unique and has a well-defined comparison order; just avoid interpreting a UUID as creation order unless the system provides a corresponding guarantee.
 
-### 4.1. Khóa chính ghép và phạm vi tính duy nhất
+### 4.1. Composite Primary Keys and Uniqueness Scope
 
-Với **PRIMARY KEY (tenant_id, order_id)**, câu:
+With **PRIMARY KEY (tenant_id, order_id)**, the query:
 
 ~~~sql
 WHERE tenant_id = 10
 ORDER BY created_at DESC, order_id DESC
 ~~~
 
-có thứ tự xác định vì **order_id** là duy nhất *trong tenant 10*. Ngược lại, nếu truy vấn xuyên tenant:
+is deterministic because **order_id** is unique *within tenant 10*. Conversely, in a cross-tenant query:
 
 ~~~sql
 SELECT tenant_id, order_id, created_at
@@ -160,35 +160,35 @@ FROM purchase_order
 ORDER BY created_at DESC, order_id DESC;
 ~~~
 
-hai hàng thuộc hai tenant khác nhau có thể trùng **created_at** và **order_id**. Khi đó, thêm **tenant_id** làm tiêu chí cuối hoặc đưa toàn bộ khóa ghép vào cấu trúc sắp xếp:
+two rows from different tenants can share both **created_at** and **order_id**. In that case, add **tenant_id** as a final tie-breaker or include the entire composite key in the sort structure:
 
 ~~~sql
 ORDER BY created_at DESC, tenant_id ASC, order_id DESC;
 ~~~
 
-Dãy khóa **(created_at, tenant_id, order_id)** là duy nhất vì cặp **(tenant_id, order_id)** duy nhất. Hướng ASC/DESC là lựa chọn hiển thị; tính duy nhất không phụ thuộc chiều.
+The key tuple **(created_at, tenant_id, order_id)** is unique because **(tenant_id, order_id)** is unique. Choosing ASC or DESC is a display preference; uniqueness does not depend on direction.
 
-### 4.2. Khi khóa phụ vẫn không duy nhất
+### 4.2. When the Secondary Key Is Still Not Unique
 
-Ví dụ:
+For example:
 
 ~~~sql
 ORDER BY created_at DESC, status ASC
 ~~~
 
-vẫn không đủ: ba đơn có thể cùng **created_at** và cùng **status**. Muốn kết quả xác định, thêm định danh duy nhất cuối cùng:
+is still insufficient: three orders can share both **created_at** and **status**. For deterministic results, append a final unique identifier:
 
 ~~~sql
 ORDER BY created_at DESC, status ASC, order_id DESC
 ~~~
 
-trong một tenant đã cố định.
+within a fixed tenant.
 
-Không nên chọn **customer_id** làm khóa phụ cuối cho danh sách đơn, vì một khách hàng có nhiều đơn. Khóa phụ phải phân biệt **các hàng đầu ra**, không chỉ có độ đa dạng cao trên dữ liệu mẫu.
+Do not pick **customer_id** as the final tie-breaker for an order list, because a single customer can have multiple orders. The secondary key must distinguish **the output rows**, not merely show high cardinality in sample data.
 
-## 5. Phân định khi hòa với nhiều tiêu chí sắp xếp
+## 5. Breaking Ties with Multiple Sort Criteria
 
-### 5.1. Nhiều cột được so sánh theo thứ tự ưu tiên
+### 5.1. Multiple Columns Are Compared in Priority Order
 
 ~~~sql
 SELECT order_id, status, created_at, total_amount
@@ -197,19 +197,19 @@ WHERE tenant_id = 10
 ORDER BY status ASC, created_at DESC, order_id DESC;
 ~~~
 
-Cơ sở dữ liệu ưu tiên **status**; bên trong từng status ưu tiên **created_at**; nếu timestamp còn bằng nhau thì ưu tiên **order_id**.
+The database prioritizes **status**; within each status, it prioritizes **created_at**; if timestamps still tie, it prioritizes **order_id**.
 
-Có thể đổi thứ tự các cột để thay đổi hoàn toàn ý nghĩa:
+Swapping column order completely changes the meaning:
 
 ~~~sql
 ORDER BY created_at DESC, status ASC, order_id DESC;
 ~~~
 
-Lúc này thời gian quan trọng hơn trạng thái. **Thứ tự khai báo các cột trong ORDER BY chính là thứ tự ưu tiên nghiệp vụ**, không phải một chi tiết tối ưu có thể đảo tùy ý.
+Now timestamp outweighs status. **The declaration order of columns in ORDER BY is business priority order**, not an optimization detail that can be arbitrarily reordered.
 
-### 5.2. Giá trị ưu tiên nghiệp vụ khác thứ tự chữ cái
+### 5.2. Business Priority Order Differing from Alphabetical Order
 
-Nếu yêu cầu **PAID trước NEW trước CANCELLED**, sắp xếp chữ cái thông thường không thể hiện đúng mức ưu tiên. Dùng biểu thức có quy tắc:
+If the requirement is **PAID before NEW before CANCELLED**, ordinary alphabetical sorting will not express that priority. Use a rule-based expression:
 
 ~~~sql
 SELECT order_id, status, created_at
@@ -226,33 +226,33 @@ ORDER BY
     order_id DESC;
 ~~~
 
-**CASE** tạo thứ bậc nghiệp vụ; created_at và order_id tiếp tục phân định khi các hàng cùng hạng. Nếu dịch vụ Java cung cấp một tùy chọn sắp xếp này, nên giữ quy tắc tương ứng ở một nơi có kiểm soát và viết kiểm thử cho kết quả.
+**CASE** establishes business rank; `created_at` and `order_id` break ties among rows of equal rank. If a Java service exposes this sort option, keep the mapping rule in one controlled place and write tests for the output.
 
-Biểu thức CASE có thể ảnh hưởng khả năng dùng chỉ mục cho ORDER BY. Khi đây là đường đọc hiệu năng cao, cân nhắc cột hạng được quản lý nhất quán hoặc chỉ mục biểu thức phù hợp với hệ quản trị, sau khi đo thực tế.
+CASE expressions can prevent indexes from directly satisfying ORDER BY. On a high-throughput read path, consider a consistently maintained rank column or an expression index supported by the DBMS, after measuring in practice.
 
-### 5.3. ASC và DESC không buộc phải giống nhau
+### 5.3. ASC and DESC Do Not Have to Match
 
 ~~~sql
 ORDER BY total_amount DESC, order_id ASC;
 ~~~
 
-Truy vấn đặt tổng tiền cao nhất trước, nhưng khi tiền bằng nhau chọn **ID nhỏ hơn** trước. Dù hai chiều khác nhau, thứ tự vẫn có thể xác định hoàn toàn vì khóa cuối là duy nhất.
+This query puts the highest total amount first, but on ties selects the **smaller ID** first. Even with opposing directions, the ordering remains completely deterministic because the final key is unique.
 
-Điều này trở nên quan trọng khi triển khai **keyset pagination**: điều kiện “hàng đứng sau cursor” phải theo **đúng chiều của từng tiêu chí**, không dùng một dấu so sánh cho mọi cột.
+This becomes critical when implementing **keyset pagination**: the "rows after cursor" condition must follow **each criterion's exact direction**, not apply one comparison operator across all columns.
 
-## 6. NULL và collation: những nguồn hòa nhau dễ bị bỏ qua
+## 6. NULLs and Collation: Commonly Overlooked Sources of Ties
 
-### 6.1. NULL cần chính sách sắp xếp tường minh
+### 6.1. NULL Requires an Explicit Ordering Policy
 
-Giả sử thêm cột **reviewed_at TIMESTAMPTZ NULL**. Những đơn chưa duyệt đều có reviewed_at = NULL. Nếu sắp xếp:
+Suppose we add a column **reviewed_at TIMESTAMPTZ NULL**. Unreviewed orders all have `reviewed_at = NULL`. If you sort with:
 
 ~~~sql
 ORDER BY reviewed_at DESC
 ~~~
 
-nhiều hàng sẽ cùng hòa ở NULL. PostgreSQL mặc định **NULLS FIRST** với DESC và **NULLS LAST** với ASC; các hệ quản trị có thể có mặc định khác.
+many rows tie on NULL. PostgreSQL defaults to **NULLS FIRST** for DESC and **NULLS LAST** for ASC; other database engines may have different defaults.
 
-Có thể viết rõ:
+You can write this explicitly:
 
 ~~~sql
 SELECT order_id, reviewed_at
@@ -261,41 +261,41 @@ WHERE tenant_id = 10
 ORDER BY reviewed_at DESC NULLS LAST, order_id DESC;
 ~~~
 
-Điều này đặt các đơn đã duyệt gần nhất trước, các đơn chưa duyệt cuối; giữa những hàng có cùng reviewed_at (kể cả NULL), order_id quyết định thứ tự.
+This puts the most recently reviewed orders first and unreviewed orders last; among rows with the same `reviewed_at` (including NULL), `order_id` determines order.
 
-**Không nên dùng phép so sánh tuple đơn giản cho keyset khi một thành phần cursor có thể NULL** nếu chưa xử lý riêng. Trong SQL, so sánh với NULL có thể trả UNKNOWN; một điều kiện seek viết như **(reviewed_at, order_id) < (?, ?)** không tự bao quát đúng mọi trường hợp NULLS LAST. Cần thiết kế điều kiện theo từng vùng NULL/không NULL hoặc dùng khóa sắp xếp chuẩn hóa có ngữ nghĩa rõ ràng.
+**Do not use simple tuple comparison for keyset when any cursor component can be NULL** without handling it explicitly. In SQL, comparing against NULL can return UNKNOWN; a seek predicate written like **(reviewed_at, order_id) < (?, ?)** does not automatically cover all NULLS LAST cases correctly. Design separate predicates for the NULL and non-NULL regions, or use a normalized sort key with clear semantics.
 
-### 6.2. Collation có thể coi các chuỗi khác nhau là bằng nhau khi sắp xếp
+### 6.2. Collation Can Treat Distinct Strings as Equal When Sorting
 
-Ví dụ danh sách khách hàng sắp theo **display_name**. Một số quy tắc collation có thể xem các chuỗi khác biệt chữ hoa/thường hoặc dấu là tương đương tại mức so sánh dùng cho ORDER BY. Nếu chỉ:
+Consider a customer list sorted by **display_name**. Some collation rules may treat strings differing in case or accents as equivalent at the comparison level used by ORDER BY. With only:
 
 ~~~sql
 ORDER BY display_name ASC
 ~~~
 
-các hàng cùng khóa sắp xếp theo collation vẫn có thể đổi vị trí.
+rows with identical collation sort keys can still swap positions.
 
-Nên thêm ID duy nhất:
+Append a unique ID:
 
 ~~~sql
 ORDER BY display_name ASC, customer_id ASC
 ~~~
 
-với điều kiện đã lọc về một tenant mà **customer_id** duy nhất.
+assuming the query is already filtered to a single tenant where **customer_id** is unique.
 
-Nếu ứng dụng cần kết quả ổn định giữa các môi trường, cần đồng nhất **collation, locale và phiên bản quy tắc đối chiếu**. Khóa phụ giải quyết thứ tự giữa các hàng hòa nhau trong cùng cấu hình; nó không bảo đảm toàn bộ danh sách được sắp giống nhau khi collation hoặc giá trị chuẩn hóa thay đổi.
+If the application needs consistent results across environments, align **collation, locale, and collation version**. A secondary key resolves ties within the same configuration; it does not guarantee the overall list sorts identically if collation or normalization rules change.
 
-### 6.3. Sắp xếp theo biểu thức cũng cần khóa phụ
+### 6.3. Expression Sorting Also Needs a Secondary Key
 
 ~~~sql
 ORDER BY LOWER(full_name) ASC, customer_id ASC
 ~~~
 
-Hai tên “AN” và “an” có thể cùng giá trị **LOWER(full_name)**; customer_id phân định. Tuy nhiên, biểu thức LOWER và collation cần phù hợp ngôn ngữ, và có thể cần chỉ mục biểu thức nếu đường đọc này thường xuyên dùng trên dữ liệu lớn.
+Two names "AN" and "an" share the same **LOWER(full_name)** value; `customer_id` breaks the tie. However, the LOWER expression and collation must match the language requirements, and an expression index may be needed if this read path runs frequently over large datasets.
 
-## 7. LIMIT và OFFSET: chỗ lỗi thứ tự hòa nhau dễ lộ rõ
+## 7. LIMIT and OFFSET: Where Tie Bugs Surface Easily
 
-Giả sử ứng dụng phân trang mỗi lần **2 hàng** trên dữ liệu tenant 10. Chỉ dùng:
+Suppose the application paginates **2 rows** at a time on tenant 10's data. Using only:
 
 ~~~sql
 SELECT order_id, created_at
@@ -305,19 +305,19 @@ ORDER BY created_at DESC
 LIMIT 2 OFFSET 0;
 ~~~
 
-Ba đơn 105, 104, 103 đều hòa timestamp. Một kế hoạch thực thi có thể trả **105, 104** cho trang đầu; một truy vấn tiếp theo với **LIMIT 2 OFFSET 2** có thể xem nhóm hòa theo một thứ tự khác, dẫn tới bản ghi lặp hoặc bỏ sót giữa trang ngay cả khi không có ghi mới.
+Orders 105, 104, and 103 all tie on timestamp. One execution plan might return **105, 104** for the first page; a subsequent query with **LIMIT 2 OFFSET 2** might traverse the tied group in a different order, leading to duplicated or omitted records between pages even with no new writes.
 
-Thêm khóa phụ:
+Add the secondary key:
 
 ~~~sql
--- Trang 1
+-- Page 1
 SELECT order_id, created_at
 FROM purchase_order
 WHERE tenant_id = 10
 ORDER BY created_at DESC, order_id DESC
 LIMIT 2 OFFSET 0;
 
--- Trang 2
+-- Page 2
 SELECT order_id, created_at
 FROM purchase_order
 WHERE tenant_id = 10
@@ -325,52 +325,52 @@ ORDER BY created_at DESC, order_id DESC
 LIMIT 2 OFFSET 2;
 ~~~
 
-Nếu dữ liệu không đổi, trang 1 có **105, 104**; trang 2 có **103, 102**; trang 3 có **101**.
+If the data does not change, page 1 contains **105, 104**; page 2 contains **103, 102**; page 3 contains **101**.
 
-### 7.1. Khóa phụ vẫn không giải quyết INSERT/DELETE giữa hai request
+### 7.1. A Secondary Key Still Does Not Solve INSERT/DELETE Between Requests
 
-Xét một danh sách có thứ tự xác định ban đầu:
+Consider a deterministically ordered initial list:
 
 ~~~text
 [104, 103, 102, 101]
 ~~~
 
-API trả trang 1, kích thước 2:
+The API returns page 1, size 2:
 
 ~~~text
-Trang 1: [104, 103]
+Page 1: [104, 103]
 ~~~
 
-Trước lúc lấy trang 2, đơn mới **105** được thêm lên đầu danh sách:
+Before page 2 is fetched, a new order **105** is inserted at the top of the list:
 
 ~~~text
 [105, 104, 103, 102, 101]
 ~~~
 
-Trang 2 dùng **OFFSET 2** sẽ trả:
+Page 2 using **OFFSET 2** returns:
 
 ~~~text
-Trang 2: [103, 102]
+Page 2: [103, 102]
 ~~~
 
-Đơn **103** bị lặp. Đây là hậu quả **vị trí offset dịch chuyển**, không phải lỗi thiếu khóa phụ. Cần phân biệt hai vấn đề:
+Order **103** is duplicated. This is a consequence of **offset positions shifting**, not a missing secondary key. Distinguish the two problems:
 
-1. **Khóa phụ duy nhất** giải quyết việc các hàng cùng sort key không có thứ tự rõ.
-2. **Kiểu phân trang và chính sách nhất quán** giải quyết rủi ro thay đổi tập dữ liệu giữa các lần đọc.
+1. **A unique secondary key** solves ambiguous ordering among rows with equal sort keys.
+2. **Pagination style and consistency policy** address the risk of the dataset mutating between reads.
 
-OFFSET vẫn có ích khi cần nhảy đến trang bất kỳ trên dữ liệu ít thay đổi hoặc khi giao diện chấp nhận tính biến động. Khi danh sách thay đổi liên tục và người dùng cuộn từ đầu đến cuối, **keyset pagination** thường là lựa chọn đáng cân nhắc.
+OFFSET remains useful when jumping to arbitrary pages on rarely changing data or when the UI accepts live shifts. When the list changes continuously and users scroll sequentially from start to end, **keyset pagination** is often worth considering.
 
-## 8. Keyset pagination: cursor phải chứa toàn bộ khóa sắp xếp
+## 8. Keyset Pagination: The Cursor Must Carry the Full Sort Key
 
-### 8.1. Truy vấn trang đầu
+### 8.1. Querying the First Page
 
-Với thứ tự:
+With ordering:
 
 ~~~sql
 ORDER BY created_at DESC, order_id DESC
 ~~~
 
-trang đầu của tenant 10 có thể lấy:
+the first page for tenant 10 can be fetched with:
 
 ~~~sql
 SELECT order_id, status, created_at
@@ -380,20 +380,20 @@ ORDER BY created_at DESC, order_id DESC
 LIMIT 2;
 ~~~
 
-Kết quả:
+Result:
 
 | order_id | created_at (UTC) |
 | ---: | --- |
 | 105 | 2026-11-20 09:30:00 |
 | 104 | 2026-11-20 09:30:00 |
 
-**Cursor** cho trang tiếp theo phải ghi lại cả hai trường của hàng cuối: **created_at = 2026-11-20 09:30:00+00**, **order_id = 104**.
+The **cursor** for the next page must record both fields of the last row: **created_at = 2026-11-20 09:30:00+00**, **order_id = 104**.
 
-Nếu cursor chỉ chứa timestamp, hệ thống không thể biết trong nhóm 09:30 đã đi đến ID nào. Một điều kiện **created_at < timestamp** sẽ bỏ qua ID 103 có cùng thời điểm; một điều kiện **created_at <= timestamp** có thể trả lại 105 và 104.
+If the cursor contained only the timestamp, the system could not know which ID within the 09:30 group had already been reached. A condition **created_at < timestamp** would skip ID 103 at the same timestamp; **created_at <= timestamp** could re-return 105 and 104.
 
-### 8.2. Truy vấn trang tiếp theo với thứ tự DESC/DESC
+### 8.2. Querying the Next Page with DESC/DESC Order
 
-PostgreSQL hỗ trợ so sánh theo bộ giá trị (*row value comparison*):
+PostgreSQL supports *row value comparison*:
 
 ~~~sql
 SELECT order_id, status, created_at
@@ -405,7 +405,7 @@ ORDER BY created_at DESC, order_id DESC
 LIMIT 2;
 ~~~
 
-Câu điều kiện **(created_at, order_id) < (cursorTime, cursorId)** tương đương trong trường hợp hai cột đều NOT NULL:
+The predicate **(created_at, order_id) < (cursorTime, cursorId)** is equivalent, when both columns are NOT NULL, to:
 
 ~~~sql
 AND (
@@ -417,19 +417,19 @@ AND (
 )
 ~~~
 
-Với bộ dữ liệu minh họa, trang 2 trả **103, 102**. Trang 3 dùng cursor ở hàng 102 sẽ trả **101**.
+With the sample dataset, page 2 returns **103, 102**. Page 3 using row 102's cursor returns **101**.
 
-**Quy tắc cơ bản:** khi sort theo các trường **đều DESC** thì dùng so sánh **<** cho tuple để đi tới hàng đứng sau. Khi tất cả trường **ASC**, dùng **>**. Điều kiện phải tương ứng chính xác với thứ tự và kiểu dữ liệu; không suy ra từ ID riêng lẻ nếu có tiêu chí đứng trước.
+**Basic rule:** when sorting **all fields DESC**, use **<** on the tuple to advance to subsequent rows. When all fields are **ASC**, use **>**. Conditions must match the exact ordering and data types; never infer from ID alone if earlier criteria precede it.
 
-### 8.3. Không dùng một phép so sánh tuple cho chiều hỗn hợp
+### 8.3. Do Not Use a Single Tuple Comparison for Mixed Directions
 
-Nếu sắp xếp:
+If sorting:
 
 ~~~sql
 ORDER BY total_amount DESC, order_id ASC
 ~~~
 
-thì hàng đứng sau cursor **(lastAmount, lastId)** thỏa:
+then rows following cursor **(lastAmount, lastId)** satisfy:
 
 ~~~sql
 WHERE tenant_id = ?
@@ -441,27 +441,27 @@ ORDER BY total_amount DESC, order_id ASC
 LIMIT ?;
 ~~~
 
-Tổng tiền **nhỏ hơn** đứng sau, nhưng trong nhóm tiền bằng nhau, ID **lớn hơn** đứng sau vì ID đang ASC.
+**Smaller** total amounts come later, yet within tied amounts, **larger** IDs come later because ID is ASC.
 
-Không viết **(total_amount, order_id) < (?, ?)** trong trường hợp này: phép so sánh tuple thông thường đều dùng một hướng cho từng thành phần theo thứ tự từ trái sang phải, nên không thể tự biểu diễn DESC/ASC hỗn hợp. Với nhiều cột hoặc NULL, điều kiện seek có thể phải được xây rõ hơn nữa.
+Do not write **(total_amount, order_id) < (?, ?)** here: standard tuple comparison applies one direction to every component from left to right, so it cannot directly express mixed DESC/ASC. With more columns or NULLs, seek conditions may need to be built even more explicitly.
 
-### 8.4. Filter, sort và cursor là cùng một hợp đồng
+### 8.4. Filter, Sort, and Cursor Are Part of One Contract
 
-Cursor tạo cho danh sách **tenant 10, status PAID, ORDER BY created_at DESC, order_id DESC** không thể tùy tiện tái sử dụng khi người dùng chuyển sang **tenant 20**, đổi status sang NEW hoặc đổi sort sang **total_amount DESC**. Cursor khi đó không còn cùng trật tự và phạm vi dữ liệu.
+A cursor created for **tenant 10, status PAID, ORDER BY created_at DESC, order_id DESC** cannot be arbitrarily reused when the user switches to **tenant 20**, changes status to NEW, or switches sort to **total_amount DESC**. The cursor no longer shares the same order and data scope.
 
-API nên:
+The API should:
 
-- Gắn cursor với phiên bản quy tắc sort/filter, phạm vi tenant được ủy quyền và các giá trị khóa.
-- Kiểm tra cấu trúc, kiểu dữ liệu, kích thước và tính toàn vẹn của cursor nếu token được đưa ra client.
-- Tạo cursor từ **hàng cuối cùng thực sự trả về** của trang hiện tại.
-- Không đưa ID chưa được phân quyền vào một truy vấn chỉ dựa trên dữ liệu cursor do client sửa tùy ý.
-- Giới hạn số hàng mỗi trang; tránh một cursor hay limit bất thường tạo truy vấn tốn tài nguyên.
+- Bind the cursor to a sort/filter rule version, the authorized tenant scope, and the key values.
+- Validate structure, data types, size, and integrity of the cursor when tokens are exposed to clients.
+- Generate the cursor from **the last row actually returned** in the current page.
+- Never pass an unauthorized ID into a query based solely on client-tampered cursor data.
+- Cap the number of rows per page; prevent malformed cursors or limits from triggering expensive queries.
 
-Nếu cursor được mã hóa dưới dạng token base64, **base64 không phải chữ ký hay mã hóa bảo mật**. Khi hợp đồng yêu cầu không cho client sửa token, cần ký/xác thực token hoặc dùng một định danh cursor do server quản lý.
+If a cursor is encoded as a base64 token, **base64 is neither a signature nor secure encryption**. When the contract requires preventing client tampering, sign/authenticate the token or use a server-managed cursor identifier.
 
-## 9. Minh họa Java/JDBC: đọc trang và tạo cursor
+## 9. Java/JDBC Illustration: Reading Pages and Building Cursors
 
-Mẫu sau dùng **Java 17+**, PostgreSQL và **pgJDBC**. Phương thức nhận **authorizedTenantId** từ tầng đã xác thực quyền, một cursor tùy chọn và **pageSize**. Nó đọc **pageSize + 1** hàng để xác định có trang tiếp theo, rồi chỉ trả lại số hàng yêu cầu.
+The following sample uses **Java 17+**, PostgreSQL, and **pgJDBC**. The method accepts **authorizedTenantId** from an already-authenticated permission layer, an optional cursor, and **pageSize**. It reads **pageSize + 1** rows to determine whether a next page exists, returning only the requested number of rows.
 
 ~~~java
 import java.sql.Connection;
@@ -488,7 +488,7 @@ public final class OrderPageRepository {
 
     public record OrderRow(long orderId, String status, Instant createdAt) {}
 
-    // nextCursor == null nghĩa là không còn trang tiếp theo.
+    // nextCursor == null means there is no next page.
     public record Page(List<OrderRow> items, Cursor nextCursor) {}
 
     public Page readPage(
@@ -568,36 +568,36 @@ public final class OrderPageRepository {
 }
 ~~~
 
-Phân tích các quyết định quan trọng:
+Analyzing the key decisions:
 
-1. **Hai câu SQL cố định** bảo đảm trang đầu không cần điều kiện cursor, các trang sau có điều kiện seek đúng hướng.
-2. **PreparedStatement** bind tenant, timestamp, ID và giới hạn; dữ liệu người dùng không được nối thành cú pháp SQL.
-3. **authorizedTenantId** đến từ ngữ cảnh đã ủy quyền. Không dùng tenantId tự khai báo từ cursor làm nguồn phân quyền.
-4. **TIMESTAMPTZ** được đọc từ pgJDBC dưới dạng **OffsetDateTime**, chuyển thành **Instant** để thể hiện thời điểm tuyệt đối.
-5. **pageSize + 1** chỉ để phát hiện còn hàng tiếp theo. Hàng dư được bỏ khỏi danh sách hiển thị.
-6. **Cursor** lấy từ hàng cuối **được trả về**, không từ hàng đọc dư.
-7. **nextCursor = null** thể hiện không còn trang trong kết quả truy vấn hiện tại. Điều này không khẳng định dữ liệu sẽ không thay đổi trong tương lai.
-8. **try-with-resources** đóng PreparedStatement và ResultSet. **Connection** do tầng gọi quản lý theo vòng đời transaction/pool.
+1. **Two fixed SQL statements** ensure the first page omits the cursor predicate while subsequent pages apply the correctly oriented seek predicate.
+2. **PreparedStatement** binds tenant, timestamp, ID, and limit; user data is never concatenated into SQL syntax.
+3. **authorizedTenantId** comes from an authorized context. Never treat a self-declared `tenantId` inside a cursor as an authorization source.
+4. **TIMESTAMPTZ** is read from pgJDBC as **OffsetDateTime** and converted to **Instant** to represent an absolute instant.
+5. **pageSize + 1** exists solely to detect whether more rows follow. The extra row is stripped from the visible list.
+6. **Cursor** is taken from the last **returned** row, not the extra probe row.
+7. **nextCursor = null** indicates no remaining pages in the current query result. It does not assert that data will remain unchanged in the future.
+8. **try-with-resources** closes `PreparedStatement` and `ResultSet`. **Connection** is managed by the caller according to transaction/pool lifecycle.
 
-Ví dụ này giả định cột **created_at NOT NULL** và **order_id** được cấp phát dương theo hợp đồng nghiệp vụ. Nó chưa bao gồm ký/xác thực cursor token, mã hóa token cho HTTP, timeout, logging, retry hoặc xử lý snapshot giữa nhiều request; các phần đó thuộc thiết kế dịch vụ hoàn chỉnh.
+This example assumes **created_at is NOT NULL** and **order_id** is allocated positively per the business contract. It omits cursor token signing/verification, HTTP token encoding, timeouts, logging, retries, and cross-request snapshots; those belong to a complete service design.
 
-### 9.1. Nếu API cho phép nhiều kiểu ORDER BY?
+### 9.1. What If the API Allows Multiple ORDER BY Options?
 
-Không truyền nguyên chuỗi **sort** từ client vào SQL. Phải ánh xạ lựa chọn từ danh sách cho phép tới **cặp ORDER BY + điều kiện seek tương ứng**. Ví dụ:
+Never pass a raw **sort** string from the client into SQL. Map selections from an allowlist to **an ORDER BY + matching seek condition pair**. For example:
 
-| Lựa chọn API | ORDER BY | Seek sau cursor |
+| API option | ORDER BY | Seek after cursor |
 | --- | --- | --- |
 | NEWEST | created_at DESC, order_id DESC | (created_at, order_id) < (cursorTime, cursorId) |
 | OLDEST | created_at ASC, order_id ASC | (created_at, order_id) > (cursorTime, cursorId) |
 | AMOUNT_HIGH | total_amount DESC, order_id ASC | total_amount < cursorAmount OR (total_amount = cursorAmount AND order_id > cursorId) |
 
-Mỗi lựa chọn là một **hợp đồng sắp xếp** hoàn chỉnh. Không thể thay ORDER BY mà quên cập nhật điều kiện cursor; sẽ xuất hiện trang thiếu/lặp hoặc thứ tự không đúng.
+Each option is a complete **sort contract**. You cannot change ORDER BY without updating the cursor condition; otherwise missing/duplicate pages or broken ordering will occur.
 
-## 10. JOIN, DISTINCT và dữ liệu tổng hợp
+## 10. JOIN, DISTINCT, and Aggregated Data
 
-### 10.1. Một hàng đầu ra phải có định danh phù hợp
+### 10.1. An Output Row Must Have an Appropriate Identifier
 
-Giả sử bảng **order_item** chứa nhiều dòng cho mỗi đơn. Truy vấn:
+Suppose **order_item** holds multiple lines per order. The query:
 
 ~~~sql
 SELECT o.order_id, o.created_at, i.product_id
@@ -609,17 +609,17 @@ WHERE o.tenant_id = 10
 ORDER BY o.created_at DESC, o.order_id DESC;
 ~~~
 
-có thể tạo nhiều hàng kết quả cùng **created_at** và **order_id**, vì một đơn có nhiều sản phẩm. Dù khóa chính của đơn là duy nhất, **cặp khóa sắp xếp không còn duy nhất trên tập hàng JOIN**.
+can produce multiple result rows sharing **created_at** and **order_id** because one order has multiple products. Even though the order's primary key is unique, **the sort key pair is no longer unique over the joined row set**.
 
-Nếu cần danh sách **dòng đơn hàng**, phải thêm định danh của dòng vào thứ tự, chẳng hạn:
+If an **order line** list is required, include the line identifier in the ordering, such as:
 
 ~~~sql
 ORDER BY o.created_at DESC, o.order_id DESC, i.line_no ASC;
 ~~~
 
-với giả định **(tenant_id, order_id, line_no)** là khóa duy nhất của order_item. Nếu cần danh sách **đơn hàng** thay vì dòng đơn, hãy tránh JOIN làm nhân hàng, hoặc dùng truy vấn EXISTS/aggregation đúng nghiệp vụ.
+assuming **(tenant_id, order_id, line_no)** is the unique key of `order_item`. If an **order** list is needed instead of order lines, avoid a row-multiplying JOIN, or use `EXISTS` or appropriate business aggregation.
 
-### 10.2. DISTINCT không tự xác định hàng đại diện cho một nhóm
+### 10.2. DISTINCT Does Not Automatically Pick a Representative Row for a Group
 
 ~~~sql
 SELECT DISTINCT o.customer_id, o.order_id, o.created_at
@@ -627,7 +627,7 @@ FROM purchase_order AS o
 WHERE o.tenant_id = 10;
 ~~~
 
-Vì order_id khác nhau, DISTINCT không chọn “một đơn mới nhất của mỗi khách”. Khi nghiệp vụ muốn mỗi khách một đơn mới nhất, hãy xác định thứ tự bên trong từng nhóm:
+Because `order_id` values differ, DISTINCT does not pick "one latest order per customer." When the business wants one latest order per customer, specify the order within each group:
 
 ~~~sql
 WITH ranked AS (
@@ -648,11 +648,11 @@ WHERE rn = 1
 ORDER BY created_at DESC, order_id DESC;
 ~~~
 
-Ở đây, **ROW_NUMBER()** chọn đơn mới nhất trong từng nhóm khách hàng, đồng thời **order_id** phá hòa trong nhóm. **ORDER BY ngoài cùng** lại xác định thứ tự các hàng cuối của API. Không nên mặc định ORDER BY nằm bên trong window function tự bảo đảm thứ tự đầu ra của SELECT ngoài.
+Here, **ROW_NUMBER()** picks the newest order within each customer group, with **order_id** breaking ties inside the group. The **outermost ORDER BY** then determines the order of the final API rows. Do not assume an ORDER BY inside a window function automatically guarantees the output order of the outer SELECT.
 
-### 10.3. Kết quả GROUP BY cũng cần khóa phụ khi phân trang
+### 10.3. GROUP BY Results Also Need a Secondary Key When Paginated
 
-Truy vấn tổng hợp theo khách:
+Aggregated query per customer:
 
 ~~~sql
 SELECT customer_id, COUNT(*) AS order_count
@@ -662,11 +662,11 @@ GROUP BY customer_id
 ORDER BY order_count DESC, customer_id ASC;
 ~~~
 
-Nhiều khách có thể có cùng **order_count**. Thêm **customer_id ASC** giúp kết quả theo nhóm có thứ tự xác định trong tenant. Khi phân trang **các nhóm**, khóa phụ phải phân biệt **nhóm kết quả**, không đơn hàng chi tiết.
+Multiple customers can have the same **order_count**. Adding **customer_id ASC** gives grouped results a deterministic order within the tenant. When paginating **groups**, the secondary key must distinguish **result groups**, not individual orders.
 
-## 11. Chỉ mục hỗ trợ cả lọc, sắp xếp và khóa phụ
+## 11. Indexes Supporting Filtering, Sorting, and Secondary Keys
 
-Với đường đọc chính:
+For the primary read path:
 
 ~~~sql
 SELECT order_id, status, created_at
@@ -676,20 +676,20 @@ ORDER BY created_at DESC, order_id DESC
 LIMIT 20;
 ~~~
 
-có thể cân nhắc chỉ mục PostgreSQL:
+you might consider a PostgreSQL index:
 
 ~~~sql
 CREATE INDEX idx_po_tenant_created_order
 ON purchase_order (tenant_id, created_at DESC, order_id DESC);
 ~~~
 
-Cách đọc:
+How to read this:
 
-- **tenant_id** đứng đầu vì truy vấn lọc bằng một giá trị cụ thể.
-- **created_at DESC** phù hợp tiêu chí sắp xếp chính.
-- **order_id DESC** phù hợp khóa phụ, tránh cần thêm bước sắp xếp giữa các hàng có cùng created_at trong một số kế hoạch thực thi.
+- **tenant_id** leads because the query filters by a specific equality value.
+- **created_at DESC** matches the primary sort criterion.
+- **order_id DESC** matches the secondary key, avoiding an extra sort step among rows sharing `created_at` in some execution plans.
 
-Nếu API thường cần **status**, PostgreSQL hỗ trợ **INCLUDE(status)** cho chỉ mục bao phủ:
+If the API frequently needs **status**, PostgreSQL supports **INCLUDE(status)** for a covering index:
 
 ~~~sql
 CREATE INDEX idx_po_listing_cover
@@ -697,15 +697,15 @@ ON purchase_order (tenant_id, created_at DESC, order_id DESC)
 INCLUDE (status);
 ~~~
 
-Khi các cột truy vấn cần đều nằm trong chỉ mục, PostgreSQL **có thể** chọn index-only scan nếu các điều kiện visibility/MVCC cho phép. Không phải lúc nào chỉ mục bao phủ cũng nhanh hơn; nó cũng tăng dung lượng lưu trữ và chi phí cập nhật.
+When all required columns reside in the index, PostgreSQL **can** choose an index-only scan if visibility/MVCC conditions permit. Covering indexes are not always faster; they also increase storage footprint and update overhead.
 
-**Không nên tạo cả hai chỉ mục giống nhau về mục đích chỉ vì chúng xuất hiện trong bài.** Hãy chọn thiết kế theo số lượng dữ liệu, các truy vấn phổ biến và kết quả đo. Nếu API còn lọc **status = 'PAID'** trước khi sort, một chỉ mục bắt đầu **(tenant_id, status, created_at DESC, order_id DESC)** cũng đáng cân nhắc, nhưng có thể kém phù hợp cho truy vấn không lọc status.
+**Do not create both similar-purpose indexes just because both appear in the lesson.** Choose the design based on data volume, common queries, and measurements. If the API also filters **status = 'PAID'** before sorting, an index starting with **(tenant_id, status, created_at DESC, order_id DESC)** is worth considering, though it may be less suitable for queries that do not filter by `status`.
 
-### 11.1. Khóa phụ không mặc nhiên khiến truy vấn nặng hơn nhiều
+### 11.1. A Secondary Key Does Not Automatically Make Queries Much Heavier
 
-Thêm order_id vào ORDER BY có thể làm xuất hiện yêu cầu về chỉ mục/sort, nhưng không thể kết luận luôn chậm hơn hoặc luôn nhanh hơn. Nếu chỉ mục phù hợp và order_id có sẵn trong index, chi phí có thể nhỏ; ngược lại, một thứ tự nhiều biểu thức phức tạp có thể cần sort tốn tài nguyên.
+Adding `order_id` to ORDER BY introduces an indexing/sorting requirement, though you cannot conclude it is always slower or always faster. If a matching index exists and `order_id` is already in the index, the cost may be negligible; conversely, sorting across complex expressions can require expensive sorts.
 
-Dùng **EXPLAIN (ANALYZE, BUFFERS)** khi đo trong môi trường phù hợp:
+Use **EXPLAIN (ANALYZE, BUFFERS)** when measuring in an appropriate environment:
 
 ~~~sql
 EXPLAIN (ANALYZE, BUFFERS)
@@ -716,40 +716,40 @@ ORDER BY created_at DESC, order_id DESC
 LIMIT 20;
 ~~~
 
-Cần quan sát index scan, sort, số hàng thực đọc, số block và độ trễ. **EXPLAIN ANALYZE** thực sự thực thi truy vấn; hãy chọn môi trường/tải thích hợp và không lấy một lần đo trên bảng vài hàng làm kết luận hiệu năng production.
+Inspect index scans, sorts, actual rows read, buffer counts, and latency. **EXPLAIN ANALYZE** actually executes the query; pick an appropriate environment/load and do not treat a single run on a tiny table as a production performance conclusion.
 
-## 12. Giao dịch và thay đổi đồng thời: giới hạn của thứ tự xác định
+## 12. Transactions and Concurrent Changes: Limits of Deterministic Ordering
 
-### 12.1. Mỗi truy vấn có thể đúng nhưng hai trang vẫn khác trạng thái
+### 12.1. Each Query May Be Correct, Yet Two Pages Differ in State
 
-Trong PostgreSQL ở mức **READ COMMITTED**, các câu SELECT thực hiện trong những statement khác nhau thường có **snapshot dữ liệu riêng**. Trong HTTP API, hai request phân trang thường còn dùng các giao dịch riêng biệt. Vì vậy, kết quả trang sau có thể phản ánh thêm hoặc bớt đơn hàng.
+In PostgreSQL under **READ COMMITTED**, SELECT queries run in different statements typically have **their own data snapshots**. In HTTP APIs, two paginated requests also typically use separate transactions. Thus, a later page's results may reflect added or removed orders.
 
-Khóa phụ chỉ bảo đảm thứ tự của **những hàng mà truy vấn đang nhìn thấy**. Nó không giữ danh sách cố định giữa hai lần đọc.
+A secondary key only guarantees the order of **the rows the query sees**. It does not keep the list fixed between two reads.
 
-### 12.2. Keyset giảm ảnh hưởng của hàng chèn ở đầu, nhưng không tạo snapshot
+### 12.2. Keyset Reduces Top-Insertion Drift, But Does Not Create a Snapshot
 
-Giả sử trang đầu trả **[105, 104]**, cursor là **(09:30, 104)**. Nếu một đơn mới **106** được chèn lên đầu theo thời gian, truy vấn trang sau dùng điều kiện **(created_at, order_id) < cursor** vẫn đi tiếp tới **103, 102**, không lặp 104 chỉ vì có hàng mới ở phía trước.
+Suppose the first page returns **[105, 104]**, with cursor **(09:30, 104)**. If a new order **106** is inserted chronologically at the top, the next page query using **(created_at, order_id) < cursor** still proceeds to **103, 102**, without repeating 104 just because a newer row appeared ahead of it.
 
-Tuy nhiên, các trường hợp sau vẫn cần quyết định nghiệp vụ:
+However, the following cases still require business decisions:
 
-- **INSERT với created_at cũ hơn cursor** có thể xuất hiện ở trang sau dù chưa tồn tại lúc đọc trang đầu.
-- **UPDATE created_at** của một bản ghi có thể chuyển nó từ trước cursor ra sau cursor hoặc ngược lại, dẫn tới lặp/bỏ sót trên cả hành trình phân trang.
-- **DELETE** một hàng khiến kết quả ngắn lại hoặc thay đổi số trang dự tính.
-- **Thay đổi điều kiện lọc** như status NEW → PAID có thể đưa hàng vào/ra tập kết quả giữa hai request.
+- **INSERT with a `created_at` older than the cursor** can appear on a later page even though it did not exist when reading the first page.
+- **UPDATE `created_at`** on a record can move it from before the cursor to after the cursor or vice versa, causing duplicates or omissions across the pagination journey.
+- **DELETE** of a row shortens the result or shifts expected page counts.
+- **Changing filter-matching attributes** such as status NEW → PAID can move rows into or out of the result set between two requests.
 
-Nếu use case cần một bộ dữ liệu cố định để kiểm toán hoặc xuất báo cáo, cần một chiến lược nhất quán như **giao dịch có snapshot phù hợp trong suốt công việc**, **xuất dữ liệu ra một bản chụp/staging có định danh**, hoặc **lọc theo một phiên bản/mốc dữ liệu bất biến** đã được thiết kế chính xác. Giữ một transaction database mở qua nhiều lượt cuộn HTTP thường không phải lựa chọn vận hành tốt vì có thể giữ tài nguyên lâu và khó phục hồi.
+If a use case needs a fixed dataset for auditing or report exports, you need a consistency strategy such as a **transaction holding an appropriate snapshot throughout the job**, **materializing data into an identified snapshot/staging set**, or **filtering by an immutable data version/boundary** designed cleanly. Keeping a database transaction open across multiple HTTP scroll requests is usually poor operational practice because it pins resources and complicates recovery.
 
-### 12.3. Cursor cũng không phải thước đo thời gian tuyệt đối
+### 12.3. Cursors Are Not an Absolute Clock Either
 
-Không mặc định **order_id lớn hơn** nghĩa là đã commit sau, cũng không mặc định **created_at** được database sinh luôn phản ánh đúng thứ tự commit. Sequence/identity có thể có khoảng trống, các transaction có thể commit không theo thứ tự cấp ID, và timestamp có thể trùng nhau.
+Do not assume a **larger order_id** means it committed later, nor assume a database-generated **created_at** always reflects commit order. Sequences/identities can have gaps, transactions can commit out of ID-allocation order, and timestamps can collide.
 
-Trong ví dụ này, **created_at** thể hiện quy tắc hiển thị “mới nhất theo thời điểm đã lưu”, còn **order_id** chỉ là khóa phụ để tạo thứ tự xác định. Nếu nghiệp vụ thực sự cần **thứ tự commit** hoặc thứ tự event toàn cục, cần cơ chế tương ứng thay vì suy diễn từ khóa phụ.
+In this example, **created_at** expresses the display rule "newest by stored timestamp," while **order_id** serves solely as a tie-breaker for deterministic ordering. If the business genuinely needs **commit order** or global event order, build a matching mechanism rather than inferring it from a secondary key.
 
-## 13. Bảo mật và tính toàn vẹn của truy vấn phân trang
+## 13. Security and Integrity of Paginated Queries
 
-Một cursor chứa ID của hàng cuối không chứng minh người gọi có quyền xem hàng đó. Trong hệ thống đa tenant, mọi trang phải dùng **tenant_id được xác thực** và những điều kiện phân quyền phù hợp trong SQL.
+A cursor containing the last row's ID does not prove the caller has permission to view that row. In multi-tenant systems, every page must apply the **authenticated tenant_id** and proper authorization predicates in SQL.
 
-Ví dụ an toàn về mặt phạm vi:
+Scope-safe example:
 
 ~~~sql
 SELECT order_id, status, created_at
@@ -760,145 +760,145 @@ ORDER BY created_at DESC, order_id DESC
 LIMIT :pageSize;
 ~~~
 
-Đây là dạng SQL minh họa dùng **tham số đặt tên**; JDBC thuần dùng dấu **?** hoặc framework chuyển đổi tham số đặt tên. Không truyền tenantId từ một trường tự do rồi tin đó là quyền truy cập đã xác thực.
+This SQL uses **named parameters** for illustration; raw JDBC uses **?** or a framework translating named parameters. Never pass a `tenantId` from a free-form input and treat it as verified access rights.
 
-Một số yêu cầu cần bổ sung:
+Additional requirements to enforce:
 
-- **Authorization** áp dụng ở mỗi lần đọc; quyền có thể thay đổi giữa các request.
-- Nếu cursor là token mang theo tenant, filter, sort, cần kiểm tra nó phù hợp với quyền và tham số hiện tại.
-- Không chấp nhận **ORDER BY** dưới dạng chuỗi SQL tự do do client cung cấp; dùng enum/whitelist để chọn cặp sort và seek.
-- Không trả toàn bộ cột nhạy cảm chỉ để lấy cursor; lấy đúng những khóa cần thiết và các trường DTO được phép đọc.
-- Nếu có tham số **pageSize**, đặt giới hạn tối đa và kiểm tra kiểu/số.
-- Cần giới hạn timeout và kiểm soát tài nguyên kết nối đối với đường truy vấn có độ trễ cao.
+- **Authorization** applies on every read; permissions can change between requests.
+- If the cursor is a token carrying tenant, filter, and sort metadata, verify it matches current permissions and parameters.
+- Never accept **ORDER BY** as an arbitrary SQL string from the client; use an enum/allowlist to select the sort and seek pair.
+- Never return sensitive columns just to build a cursor; fetch only the necessary keys and permitted DTO fields.
+- If **pageSize** is a parameter, enforce a maximum limit and validate type/range.
+- Configure timeouts and connection resource controls for high-latency query paths.
 
-**PreparedStatement** bảo vệ vị trí giá trị được bind khỏi SQL injection khi dùng đúng; nó không thay cho xác thực, phân quyền, hạn chế dữ liệu hoặc kiểm soát cú pháp động.
+**PreparedStatement** protects bound value slots from SQL injection when used properly; it does not replace authentication, authorization, data minimization, or dynamic syntax controls.
 
-## 14. Ma trận kiểm tra thứ tự và phân trang
+## 14. Ordering and Pagination Test Matrix
 
-Khi hoàn thành repository, nên kiểm thử tối thiểu những tình huống sau:
+When building the repository, test at minimum the following scenarios:
 
-| Tình huống | Thiết lập | Kết quả cần xác minh |
+| Scenario | Setup | Result to verify |
 | --- | --- | --- |
-| Giá trị sort trùng nhau | 3 đơn có cùng created_at | order_id quyết định thứ tự |
-| Giới hạn ngay giữa nhóm hòa | pageSize = 2 trong nhóm có 3 hàng trùng thời gian | Không bỏ sót hàng cùng timestamp ở trang tiếp |
-| Không có dữ liệu | Tenant không có đơn | Trả danh sách rỗng, không sinh cursor tiếp |
-| Đúng một trang | Số hàng đúng bằng pageSize | Không tạo nextCursor nếu không còn hàng |
-| Có thêm một hàng | pageSize+1 hàng | nextCursor lấy từ hàng cuối hiển thị |
-| ASC thay DESC | ORDER BY created_at ASC, order_id ASC | Điều kiện seek dùng >, kết quả đúng chiều |
-| Chiều hỗn hợp | total_amount DESC, order_id ASC | Seek dùng OR với < cho tiền, > cho ID |
-| Có NULL ở trường sort | reviewed_at nullable | Không để so sánh cursor UNKNOWN làm rơi hàng |
-| JOIN một–nhiều | Một đơn có nhiều dòng | Khóa phụ phân biệt **hàng đầu ra**, không chỉ hàng cha |
-| Sửa giá trị sort giữa các request | UPDATE created_at | Đánh giá hợp đồng nhất quán, không giả định snapshot |
-| Thêm hàng ở đầu danh sách | INSERT created_at mới | Keyset tiếp tục sau cursor cũ |
-| Nhiều tenant | Trùng order_id ở hai tenant | Filter quyền và khóa phụ phù hợp phạm vi |
-| Collation | Tên có dấu/chữ hoa-thường | Kết quả khớp collation, có khóa ID phá hòa |
-| Tham số cursor lỗi | Thiếu trường, sai kiểu hoặc sai phiên bản | API từ chối/đặt lại theo hợp đồng |
-| Kế hoạch truy vấn | Dữ liệu đủ lớn, chỉ mục phù hợp | Đo EXPLAIN, số hàng và độ trễ thực |
+| Tied sort values | 3 orders sharing `created_at` | `order_id` determines order |
+| Boundary inside tied group | `pageSize = 2` within a 3-row timestamp tie | No tied-timestamp row skipped on the next page |
+| Empty data | Tenant has no orders | Returns empty list, generates no next cursor |
+| Exact single page | Row count equals `pageSize` | `nextCursor` is null when no more rows exist |
+| One extra row | `pageSize + 1` rows | `nextCursor` taken from last visible row |
+| ASC instead of DESC | `ORDER BY created_at ASC, order_id ASC` | Seek uses `>`, results in ascending order |
+| Mixed directions | `total_amount DESC, order_id ASC` | Seek uses OR with `<` for amount, `>` for ID |
+| NULL in sort field | Nullable `reviewed_at` | Cursor comparisons do not drop rows via UNKNOWN |
+| One-to-many JOIN | One order with multiple lines | Secondary key distinguishes **output rows**, not just parent rows |
+| Sort value edited between requests | `UPDATE created_at` | Evaluate consistency contract; do not assume a snapshot |
+| Row inserted at head | `INSERT` newer `created_at` | Keyset continues after old cursor |
+| Multi-tenant | Same `order_id` across two tenants | Authorization filter and secondary key fit the scope |
+| Collation | Accented/mixed-case names | Matches collation, with ID breaking ties |
+| Malformed cursor parameter | Missing fields, wrong types, or wrong version | API rejects or resets per contract |
+| Query plan | Sufficiently large data, suitable index | Measure EXPLAIN, row counts, and real latency |
 
-Đối với bài toán thứ tự, nên dùng **dữ liệu cố tình có nhiều giá trị trùng nhau**. Một bộ test mà mọi created_at đều khác nhau không kiểm chứng được việc khóa phụ đang hoạt động đúng.
+For ordering tests, use **data intentionally containing many duplicate values**. A test suite where every `created_at` differs cannot prove the secondary key works properly.
 
-## 15. Những lỗi thiết kế hay gặp
+## 15. Common Design Mistakes
 
-| Lỗi | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| ORDER BY created_at nhưng không có khóa phụ | Các hàng cùng timestamp có thứ tự không được bảo đảm | Thêm định danh duy nhất làm tiêu chí cuối |
-| Dùng customer_id để phá hòa trên danh sách đơn | Nhiều đơn cùng khách vẫn hòa nhau | Dùng order_id hoặc khóa duy nhất của hàng |
-| Tin LIMIT 1 tự chọn “mới nhất” | Chọn hàng không xác định nếu thiếu sort | ORDER BY thời gian + khóa phụ trước LIMIT |
-| Cursor chỉ chứa timestamp | Bỏ sót/đọc lặp hàng trong nhóm cùng timestamp | Cursor lưu đủ mọi giá trị của bộ khóa sắp |
-| ORDER BY DESC/ASC hỗn hợp nhưng seek dùng tuple < | Lọc sai những hàng đứng sau | Viết điều kiện OR theo chiều từng khóa |
-| Có NULL nhưng dùng tuple seek như cột NOT NULL | Hàng có thể biến mất vì UNKNOWN | Tách logic NULL theo chính sách sắp xếp |
-| Thêm khóa chính của hàng cha sau JOIN 1:N | Các dòng con vẫn hòa nhau | Thêm khóa duy nhất của hàng kết quả hoặc tránh JOIN |
-| Tin ORDER BY ở subquery đủ sắp xếp ngoài cùng | Đầu ra cuối không được cam kết như mong muốn | ORDER BY ở truy vấn ngoài cùng |
-| Cho rằng thứ tự xác định sẽ ổn định qua hai request có UPDATE | Có thể lặp hoặc mất hàng | Thiết kế snapshot/cursor theo nghiệp vụ |
-| Dùng cursor của bộ lọc cũ với bộ lọc mới | Trang không đúng phạm vi/thứ tự | Gắn cursor với filter và sort |
-| Nối chuỗi ORDER BY từ client | SQL injection hoặc truy vấn ngoài dự kiến | Enum/whitelist sort và seek |
-| Không giới hạn pageSize | Tải đọc lớn, cạn tài nguyên | Hạn chế số hàng tối đa |
-| Thêm quá nhiều index khi chưa đo | Tăng dung lượng và chi phí ghi | EXPLAIN và đánh giá workload |
+| `ORDER BY created_at` without secondary key | Rows with equal timestamps have unguaranteed order | Append unique identifier as final criterion |
+| Using `customer_id` to break ties on order lists | Multiple orders from one customer still tie | Use `order_id` or the row's unique key |
+| Trusting `LIMIT 1` to pick "newest" | Picks an indeterminate row if sort is missing | `ORDER BY` timestamp + secondary key before `LIMIT` |
+| Cursor holding only timestamp | Skips/duplicates rows within tied-timestamp group | Cursor stores all values of the sort key tuple |
+| Mixed DESC/ASC ORDER BY with tuple `<` | Filters subsequent rows incorrectly | Write OR predicate matching each key's direction |
+| Nullable column using tuple seek like NOT NULL | Rows can vanish due to UNKNOWN | Separate NULL logic per sorting policy |
+| Using only parent PK after 1:N JOIN | Child rows remain tied | Add unique key of output row or avoid JOIN |
+| Trusting subquery ORDER BY to sort outer query | Final output order is not guaranteed | Put ORDER BY on the outermost query |
+| Assuming deterministic order stays stable across UPDATEs | Can duplicate or skip rows | Design snapshot/cursor per business needs |
+| Reusing old filter's cursor with new filter | Wrong scope/order on returned page | Bind cursor to filter and sort |
+| Concatenating client ORDER BY strings | SQL injection or unexpected queries | Enum/allowlist for sort and seek |
+| Unbounded `pageSize` | Heavy read load, resource exhaustion | Cap maximum row count |
+| Adding too many indexes without measuring | Increases storage and write cost | Run EXPLAIN and evaluate workload |
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-### Bài tập 1: ba đơn cùng thời điểm
+### Exercise 1: Three Orders at the Same Timestamp
 
-Ba đơn **105**, **104**, **103** có cùng created_at. Hãy viết ORDER BY để chúng xuất hiện theo thứ tự **103, 104, 105** trong nhóm này, còn những đơn mới hơn đứng trước nhóm.
+Three orders **105**, **104**, and **103** share the same `created_at`. Write an `ORDER BY` clause so they appear in order **103, 104, 105** within this group, while newer orders precede the group.
 
-**Đáp án gợi ý:**
+**Suggested answer:**
 
 ~~~sql
 ORDER BY created_at DESC, order_id ASC
 ~~~
 
-**created_at** vẫn là tiêu chí chính giảm dần, còn **order_id** là khóa phụ tăng dần khi timestamp bằng nhau.
+**created_at** remains the primary descending criterion, while **order_id** serves as an ascending tie-breaker when timestamps match.
 
-### Bài tập 2: khóa phụ theo tenant
+### Exercise 2: Tenant-Scoped Secondary Key
 
-Bảng có PRIMARY KEY **(tenant_id, order_id)**. Truy vấn xuyên tất cả tenant dùng:
+A table has PRIMARY KEY **(tenant_id, order_id)**. A cross-tenant query uses:
 
 ~~~sql
 ORDER BY created_at DESC, order_id DESC
 ~~~
 
-Có bảo đảm thứ tự toàn phần không?
+Does this guarantee a total order?
 
-**Đáp án:** Chưa chắc, vì hai tenant có thể có cùng **order_id** và **created_at**. Có thể dùng:
+**Answer:** Not necessarily, because two tenants can share the same **order_id** and **created_at**. You can use:
 
 ~~~sql
 ORDER BY created_at DESC, tenant_id ASC, order_id DESC
 ~~~
 
-để bộ khóa cuối cùng phân biệt mọi hàng.
+so the final key tuple distinguishes every row.
 
-### Bài tập 3: chọn điều kiện keyset
+### Exercise 3: Choosing the Keyset Predicate
 
-Một API sắp theo **score DESC, id DESC** và hàng cuối trang trước có **score = 80, id = 50**. Điều kiện trang sau nào đúng khi cả hai cột NOT NULL?
+An API sorts by **score DESC, id DESC** and the last row of the previous page has **score = 80, id = 50**. What is the correct next-page condition when both columns are NOT NULL?
 
-**Đáp án gợi ý:**
+**Suggested answer:**
 
 ~~~sql
 WHERE score < 80
    OR (score = 80 AND id < 50)
 ~~~
 
-Nếu truy vấn còn có tenant và quyền truy cập, các điều kiện đó vẫn phải được kết hợp bằng AND bên ngoài nhóm OR.
+If the query also has tenant and access predicates, those conditions must still be combined with AND outside the OR group.
 
-### Bài tập 4: hướng hỗn hợp
+### Exercise 4: Mixed Directions
 
-Với **ORDER BY score DESC, id ASC**, hàng nào đứng sau cursor **(80, 50)**?
+With **ORDER BY score DESC, id ASC**, which rows follow cursor **(80, 50)**?
 
-**Đáp án:**
+**Answer:**
 
 ~~~sql
 WHERE score < 80
    OR (score = 80 AND id > 50)
 ~~~
 
-Khi score bằng nhau, **ID lớn hơn** đứng sau vì ID ASC.
+When `score` ties, **larger IDs** follow because `id` is ASC.
 
-### Bài tập 5: vì sao OFFSET vẫn lặp?
+### Exercise 5: Why Does OFFSET Still Duplicate?
 
-Một danh sách đã sắp xác định **[104, 103, 102, 101]**. Trang đầu lấy 2 hàng. Trước khi lấy trang hai, bản ghi 105 được thêm lên đầu. Tại sao OFFSET 2 trả [103, 102]?
+A deterministically sorted list is **[104, 103, 102, 101]**. The first page fetches 2 rows. Before fetching page two, record 105 is inserted at the head. Why does `OFFSET 2` return `[103, 102]`?
 
-**Đáp án:** OFFSET bỏ qua hai **vị trí của tập dữ liệu hiện tại**, không tiếp tục theo bản ghi cuối trước đó. Sau INSERT, 103 dịch sang vị trí thứ ba. Keyset dùng khóa của hàng 103 để tìm phần đứng sau sẽ giảm loại lặp này, dù nó cũng không tạo snapshot cố định.
+**Answer:** OFFSET skips two **positions in the current dataset**, rather than resuming from the previous last record. After the INSERT, 103 shifts to the third position. Keyset uses row 103's key to find what follows, avoiding this type of duplication, though it still does not create a fixed snapshot.
 
-### Bài tập 6: JOIN và định danh hàng đầu ra
+### Exercise 6: JOIN and Output Row Identity
 
-Một đơn hàng có ba dòng sản phẩm, mỗi dòng có **line_no** riêng. Truy vấn chọn các dòng nhưng chỉ ORDER BY **o.created_at DESC, o.order_id DESC** có bảo đảm thứ tự ba dòng không?
+An order has three product lines, each with its own **line_no**. Does a query selecting those lines with only `ORDER BY o.created_at DESC, o.order_id DESC` guarantee the order of the three lines?
 
-**Đáp án:** Không. Có thể dùng thêm **i.line_no ASC** khi khóa dòng là duy nhất trong đơn:
+**Answer:** No. You can append **i.line_no ASC** when the line key is unique within an order:
 
 ~~~sql
 ORDER BY o.created_at DESC, o.order_id DESC, i.line_no ASC
 ~~~
 
-### Bài tập 7: phân biệt mục tiêu nhất quán
+### Exercise 7: Distinguishing Consistency Goals
 
-Ứng dụng xuất báo cáo tài chính nhiều triệu hàng theo trang. Trong khi xuất, các đơn có thể bị cập nhật. Chỉ thêm khóa phụ vào ORDER BY có đủ để tạo một bản báo cáo đúng tại cùng một thời điểm không?
+An application exports a multi-million-row financial report page by page. During export, orders may be updated. Is adding a secondary key to `ORDER BY` enough to produce a report consistent at a single point in time?
 
-**Đáp án:** Không. Khóa phụ chỉ xác định thứ tự các hàng mà mỗi truy vấn quan sát. Nếu báo cáo phải đúng với một mốc dữ liệu, cần thiết kế chiến lược **snapshot**, phạm vi giao dịch hoặc phiên bản dữ liệu phục vụ xuất báo cáo.
+**Answer:** No. A secondary key only defines the order of rows observed by each query. If the report must correspond to a single data point in time, you must design a **snapshot** strategy, transaction scope, or versioned dataset for reporting exports.
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-**ORDER BY một trường không duy nhất chỉ tạo thứ tự giữa những giá trị khác nhau; các hàng trùng giá trị vẫn có thể đổi vị trí.** Để có thứ tự xác định trên tập kết quả, hãy thêm **khóa phụ thực sự duy nhất trong phạm vi các hàng đầu ra**, thường là khóa chính hoặc phần còn thiếu của khóa ghép. Với nhiều biểu thức sort, các tiêu chí được so sánh theo thứ tự trái sang phải và chiều ASC/DESC của từng tiêu chí phải được giữ nguyên.
+**`ORDER BY` on a non-unique field only orders rows with distinct values; rows with equal values can still swap positions.** To obtain deterministic ordering over a result set, append a **secondary key that is genuinely unique within the output rows**, typically the primary key or the remaining portion of a composite key. With multiple sort expressions, criteria are evaluated left to right and each criterion's ASC/DESC direction must be preserved.
 
-Trong phân trang, **LIMIT/OFFSET** đòi hỏi thứ tự xác định nhưng vẫn có thể lặp/bỏ sót hàng khi dữ liệu thay đổi. **Keyset pagination** sử dụng toàn bộ bộ khóa sắp xếp làm cursor và điều kiện seek tương ứng để tiếp tục sau hàng cuối; nó cũng cần xử lý đúng NULL, các chiều sort hỗn hợp và quyền truy cập. Nếu nghiệp vụ cần một tập dữ liệu bất biến trong suốt nhiều lần đọc, phải bổ sung chiến lược nhất quán phù hợp.
+In pagination, **LIMIT/OFFSET** requires deterministic ordering yet can still duplicate or omit rows as data changes. **Keyset pagination** uses the full sort key as a cursor and a matching seek predicate to resume after the last row; it also requires handling NULLs, mixed sort directions, and access permissions properly. If the business requires an immutable dataset across multiple reads, an appropriate consistency strategy must be added.
 
-Đối với tầng persistence Java, nguyên tắc thực dụng là **sắp xếp rõ, phá hòa bằng khóa duy nhất, bind mọi giá trị, kiểm soát phân trang và đo bằng truy vấn thực tế**.
+For the Java persistence layer, the practical rule is **sort explicitly, break ties with a unique key, bind all values, govern pagination, and measure with real queries**.

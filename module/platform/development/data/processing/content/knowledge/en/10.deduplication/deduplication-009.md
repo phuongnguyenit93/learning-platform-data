@@ -1,168 +1,168 @@
-# Đánh đổi bộ nhớ với phạm vi phát hiện trùng
+# Trade-Offs Between Memory and Duplicate-Detection Scope
 
-> **Chương:** Khử trùng lặp  
+> **Chapter:** Deduplication  
 > **Module:** DATA_PROCESSING  
-> **Trọng tâm:** Chọn lượng trạng thái cần giữ để phát hiện sự kiện trùng, xác định khoảng thời gian và phạm vi mà kết quả khử trùng lặp còn đúng, đồng thời định nghĩa cách xử lý khi dữ liệu phát lại vượt quá khả năng ghi nhớ.
+> **Focus:** Choosing how much state to retain to detect duplicate events, defining the time range and scope over which deduplication remains valid, and specifying how to handle replays that exceed retention capacity.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích vì sao khử trùng lặp (**deduplication**) cần ghi nhớ những khóa đã xuất hiện và vì sao trạng thái có thể tăng theo lượng dữ liệu.
-2. Phân biệt **khử trùng lặp chính xác trên toàn bộ tập**, **giới hạn theo thời gian/TTL**, **theo cửa sổ**, **theo phiên bản/checkpoint** và **cấu trúc xác suất** như Bloom filter.
-3. Ước lượng quy mô bộ nhớ từ **tốc độ xuất hiện khóa duy nhất**, **thời gian lưu**, kích thước khóa và chi phí cấu trúc dữ liệu.
-4. Nhận diện các đánh đổi về **bản ghi trùng đến muộn**, false positive, false negative theo phạm vi đã hứa, truy vết xung đột và khả năng khôi phục khi lỗi.
-5. Viết một ví dụ **Java 17 dùng Collections và Stream API** để so sánh bộ nhớ vô hạn theo batch với trạng thái TTL có giới hạn.
-6. Đề xuất hợp đồng và kiểm thử cho batch, streaming và xử lý phân tán, có xét trạng thái bền vững, window, backpressure, retry, sink và tính đúng đắn.
+1. Explain why **deduplication** requires remembering seen keys and why state can grow with data volume.
+2. Distinguish **exact full-dataset deduplication**, **time/TTL-bounded**, **window-based**, **version/checkpoint-based**, and **probabilistic structures** such as Bloom filters.
+3. Estimate memory footprint from **unique-key arrival rate**, **retention duration**, key size, and data-structure overhead.
+4. Identify trade-offs involving **late duplicates**, false positives, false negatives relative to promised scope, conflict traceability, and failure recovery.
+5. Write a **Java 17 example using Collections and the Stream API** comparing unbounded batch memory against bounded TTL state.
+6. Propose contracts and tests for batch, streaming, and distributed processing considering durable state, windows, backpressure, retries, sinks, and correctness.
 
-## 1. Khử trùng lặp không đơn thuần là gọi `distinct()`
+## 1. Deduplication Is More Than Calling `distinct()`
 
-Trong **DATA_PROCESSING**, các sự kiện có thể được đọc từ tệp, API hoặc broker rồi đi qua các bước **chuẩn hóa, lọc, biến đổi, join, gom nhóm và tổng hợp**. Trong thực tế, một sự kiện có thể xuất hiện nhiều lần vì:
+In **DATA_PROCESSING**, events can be read from files, APIs, or brokers and pass through **normalization, filtering, transformation, joins, grouping, and aggregation**. In practice, an event can appear multiple times because:
 
-- Producer thử gửi lại khi không nhận được xác nhận.
-- Consumer khởi động lại và đọc lại cùng offset hoặc một đoạn dữ liệu.
-- Batch lịch sử được nhập lại khi backfill.
-- Nguồn có nhiều đường truyền dẫn tới cùng một bản ghi xuất hiện ở nhiều nhánh.
-- Hệ thống dùng cơ chế giao nhận **at-least-once**, chấp nhận replay để giảm nguy cơ mất dữ liệu.
+- Producers retry when they fail to receive an acknowledgment.
+- Consumers restart and reread the same offset or data segment.
+- Historical batches are re-imported during backfills.
+- Sources have multiple delivery paths causing the same record to appear across branches.
+- Systems use **at-least-once** delivery, accepting replays to reduce data-loss risk.
 
-Ví dụ, nguồn bán hàng phát sự kiện `E-01` với giá trị **10.000 VND** hai lần. Nếu pipeline tính doanh thu bằng cách cộng mọi bản ghi:
+For example, a sales source emits event `E-01` worth **10,000 VND** twice. If a pipeline computes revenue by summing every record:
 
 \[
 \text{doanhThu}=10000+10000=20000\ \text{VND}
 \]
 
-Trong khi chỉ có **một sự kiện bán**, tổng đúng phải là **10.000 VND**.
+Whereas there was only **one sale event**, so the right total is **10,000 VND**.
 
-Để biết lần nhận thứ hai có phải replay không, pipeline cần nhớ ít nhất **khóa định danh sự kiện đã được xử lý**. Càng muốn nhận diện replay sau một khoảng thời gian dài, càng cần lưu **nhiều trạng thái**, trừ khi tận dụng được một nguồn dữ liệu/đích ghi khác có khả năng kiểm tra trùng bền vững.
+To tell whether the second delivery is a replay, the pipeline must remember at least the **identifying keys of already-processed events**. The longer the horizon over which you want to catch replays, the **more state** you must retain—unless you leverage another data source or target capable of durable duplicate checking.
 
-**Thông điệp chính:** Không thể chỉ hỏi *“Làm thế nào lọc trùng nhanh nhất?”*. Phải hỏi thêm: *“Muốn phát hiện bản ghi trùng trong phạm vi nào, lâu bao nhiêu, với xác suất sai bao nhiêu và cần chứng minh điều gì khi khởi động lại?”*
+**Core message:** You cannot ask only *“How do we filter duplicates fastest?”*. You must also ask: *“Within what scope do we want to detect duplicates, for how long, at what error probability, and what must be proved on restart?”*
 
-## 2. Phải xác định “trùng” có nghĩa là gì
+## 2. You Must Define What “Duplicate” Means
 
-Hai bản ghi giống nhau về bytes chưa chắc là cùng một sự kiện; ngược lại một sự kiện được phát lại có thể có `receivedAt` khác dù ý nghĩa nghiệp vụ không thay đổi.
+Two records identical in bytes are not necessarily the same event; conversely, a replayed event can carry a different `receivedAt` while its business meaning remains unchanged.
 
-| Trường hợp | Ví dụ | Có nên coi là trùng? |
+| Case | Example | Should It Be Treated as a Duplicate? |
 | --- | --- | --- |
-| Replay nguyên vẹn | Cùng `eventId`, cùng payload nghiệp vụ | **Có**, nếu hợp đồng xác nhận ID ổn định |
-| Cùng ID, khác thời điểm nhận | `E-01` nhận lúc 10:00 và 10:03 | **Có thể có**, nếu `receivedAt` chỉ là metadata giao nhận |
-| Cùng ID, khác số tiền | `E-01` là 10.000 rồi 15.000 VND | **Xung đột hoặc bản sửa**, không tự coi là replay bình thường |
-| Hai sự kiện có số tiền bằng nhau | `E-01` và `E-02` đều 10.000 VND | **Không**, nếu chúng là hai giao dịch độc lập |
-| ID trùng giữa hai nguồn | WEB `E-01` và STORE `E-01` | Phụ thuộc namespace của ID |
-| Cùng đơn hàng, khác dòng bán | `orderId=O-01`, hai `eventId` khác nhau | Không được loại bỏ chỉ vì `orderId` giống nhau |
+| Verbatim replay | Same `eventId`, same business payload | **Yes**, if the contract guarantees stable IDs |
+| Same ID, different receive time | `E-01` received at 10:00 and 10:03 | **Potentially yes**, if `receivedAt` is merely delivery metadata |
+| Same ID, different amount | `E-01` is 10,000 then 15,000 VND | **Conflict or amendment**, do not treat automatically as a normal replay |
+| Two events with equal amounts | `E-01` and `E-02` both 10,000 VND | **No**, if they are two independent transactions |
+| Matching ID across two sources | WEB `E-01` and STORE `E-01` | Depends on the ID's namespace |
+| Same order, different line items | `orderId=O-01`, two distinct `eventId`s | Never drop merely because `orderId` matches |
 
-Một hợp đồng khử trùng lặp phải xác định:
+A deduplication contract must specify:
 
-1. **Đơn vị:** lần nhận, sự kiện, đơn hàng hay bản cập nhật phiên bản?
-2. **Khóa dedup:** `eventId`, `(source,eventId)` hoặc `(entityId,version)`.
-3. **Chuẩn hóa:** cắt khoảng trắng, có phân biệt chữ hoa/thường không?
-4. **Phạm vi duy nhất:** trong file, batch, partition, ngày, cửa sổ hay toàn hệ thống?
-5. **Replay tương đương:** trường nào quyết định cùng payload nghiệp vụ?
-6. **Xung đột:** cùng khóa nhưng khác payload xử lý thế nào?
-7. **Thời gian nhớ khóa:** giữ tới lúc nào và sau khi hết hạn thì bảo đảm gì?
+1. **Unit:** delivery attempt, event, order, or versioned update?
+2. **Dedup key:** `eventId`, `(source,eventId)`, or `(entityId,version)`.
+3. **Normalization:** whitespace trimming, case sensitivity?
+4. **Uniqueness scope:** within a file, batch, partition, day, window, or system-wide?
+5. **Replay equivalence:** which fields determine matching business payload?
+6. **Conflicts:** how are matching keys with differing payloads handled?
+7. **Key retention duration:** how long are keys kept, and what is guaranteed after expiration?
 
-Trong bài này, ví dụ chính dùng khóa ghép **`(source,eventId)`**. Nếu một sự kiện được nhận lại với cùng khóa và cùng giá trị nghiệp vụ thì coi là replay. Nếu cùng khóa nhưng số tiền khác, phải ghi nhận **`CONFLICT`**, không tự chọn bản đến trước hay sau như một quy tắc nghiệp vụ chung.
+In this lesson, the primary example uses composite key **`(source,eventId)`**. If an event arrives again with the same key and business value, it is a replay. If the key matches yet the amount differs, record **`CONFLICT`** rather than picking first or last as a generic business rule.
 
-## 3. Vì sao phạm vi phát hiện trùng quyết định lượng bộ nhớ?
+## 3. Why Detection Scope Dictates Memory Footprint
 
-Giả sử một nguồn có các sự kiện theo thời gian:
+Suppose a source emits events over time:
 
 ~~~text
-10:00:00  E-01 (mới)
-10:00:01  E-02 (mới)
-10:00:02  E-01 (replay sớm)
-10:00:04  E-03 (mới)
-10:00:06  E-01 (replay muộn)
+10:00:00  E-01 (new)
+10:00:01  E-02 (new)
+10:00:02  E-01 (early replay)
+10:00:04  E-03 (new)
+10:00:06  E-01 (late replay)
 ~~~
 
-Nếu muốn nhận diện `E-01` ở giây thứ 6 là duplicate, hệ thống phải còn giữ đủ thông tin về `E-01` hoặc có thể kiểm tra một kho bền vững biết sự kiện ấy đã được áp dụng.
+To recognize `E-01` at second 6 as a duplicate, the system must still retain enough info about `E-01` or be able to check a durable store that knows the event was already applied.
 
-| Phạm vi | Trạng thái phải nhớ | Replay có thể bị nhận như mới khi nào? |
+| Scope | State Retained | When Can a Replay Be Mistaken for New? |
 | --- | --- | --- |
-| **Toàn bộ batch hữu hạn** | Khóa của tất cả sự kiện duy nhất trong batch | Khi sang batch khác nếu không lưu state chung |
-| **Toàn bộ lịch sử** | Khóa hoặc chứng cứ bền vững của mọi sự kiện đã xử lý | Khi dữ liệu trạng thái bị mất/không còn truy vấn được |
-| **Theo TTL kể từ lần nhận đầu** | Khóa còn nằm trong khoảng lưu | Sau khi TTL hết hạn |
-| **Theo cửa sổ event time** | Khóa gắn window, state và chính sách lateness | Khi đóng window hoặc state bị loại |
-| **Theo entity/version** | Version cuối, tập version hoặc lịch sử tùy hợp đồng | Khi một version cũ vượt phạm vi còn nhớ |
-| **Xác suất (Bloom filter)** | Bộ bit và các tham số hash | Có thể báo “đã thấy” dù khóa chưa từng có |
+| **Entire finite batch** | Keys of all unique events in the batch | Across batches unless shared state is stored |
+| **Entire history** | Keys or durable proof of every processed event | When state data is lost or no longer queryable |
+| **TTL from first sighting** | Keys still inside retention window | After TTL expires |
+| **Event-time window** | Keys tied to window, state, and lateness policy | When the window closes or state is purged |
+| **Entity/version** | Latest version, version set, or history per contract | When an older version falls outside remembered scope |
+| **Probabilistic (Bloom filter)** | Bit array and hash parameters | Can report “seen” even when key never existed |
 
-Không có lựa chọn nào tốt nhất trong mọi hoàn cảnh. Giữ khóa mãi có thể tốn bộ nhớ hoặc dung lượng đĩa rất lớn. Xóa sớm giảm chi phí nhưng thu hẹp **cam kết phát hiện replay**.
+No single option is best in every scenario. Keeping keys forever can consume huge RAM or disk. Expiring early reduces cost at the expense of narrowing **replay-detection guarantees**.
 
-### 3.1. Trạng thái tăng theo số khóa duy nhất, không đơn thuần theo số bản ghi
+### 3.1. State Grows With Unique Keys, Not Merely Total Records
 
-Với bộ dedup chính xác dựa trên `HashSet<Key>` hoặc `HashMap<Key,Payload>`, lượng trạng thái trong bộ nhớ phụ thuộc số **khóa khác nhau còn được lưu**:
+For an exact deduplicator built on `HashSet<Key>` or `HashMap<Key,Payload>`, in-memory state depends on the number of **distinct keys currently retained**:
 
 \[
 M \approx N_{\text{keys-retained}}\times B_{\text{per-key}}
      + M_{\text{index/overhead}}
 \]
 
-Ở đây:
+Where:
 
-- \(N_{\text{keys-retained}}\): số khóa duy nhất đang giữ;
-- \(B_{\text{per-key}}\): byte cần cho khóa, giá trị/phần dấu vân tay và đối tượng liên quan;
-- \(M_{\text{index/overhead}}\): phần phụ trội của bảng băm, mảng, bộ nhớ cấp phát, GC và metadata.
+- \(N_{\text{keys-retained}}\): number of distinct keys currently held;
+- \(B_{\text{per-key}}\): bytes needed for the key, value/fingerprint, and associated objects;
+- \(M_{\text{index/overhead}}\): overhead from hash tables, arrays, allocator, GC, and metadata.
 
-Nếu tốc độ tạo khóa duy nhất tương đối ổn định là \(r\) khóa/giây và giữ mỗi khóa trong \(T\) giây, ta có **ước lượng trạng thái ở trạng thái ổn định**:
+If new unique keys arrive at a steady rate of \(r\) keys/second and each key is retained for \(T\) seconds, the **steady-state estimate** is:
 
 \[
 N_{\text{keys-retained}}\approx rT
 \]
 
-Ước lượng này giả định khóa được giữ trong TTL xấp xỉ \(T\), tốc độ tương đối đều, không có dồn đột biến và dọn dẹp kịp thời. Khi nguồn thay đổi mạnh, cần dùng phân vị tải hoặc mô phỏng, không chỉ dùng trung bình.
+This estimate assumes keys stay for roughly TTL \(T\), arrival rates are relatively steady without burst pileups, and cleanup keeps pace. When traffic fluctuates sharply, use load percentiles or simulation rather than averages alone.
 
-### 3.2. Ví dụ tính ngân sách bộ nhớ
+### 3.2. Memory Budget Example
 
-Giả sử:
+Suppose:
 
-- Trung bình **50.000 khóa mới/giây**.
-- Thời gian ghi nhớ **10 phút = 600 giây**.
-- Ước tính sơ bộ **80 byte/khóa**, bao gồm khóa và phần metadata theo một cách cài đặt **giả định**, không phải kích thước cố định của Java.
+- Average **50,000 new keys/second**.
+- Retention duration **10 minutes = 600 seconds**.
+- Rough estimate **80 bytes/key**, covering key and metadata under an **assumed implementation**, not a fixed Java size.
 
-Khi đó:
+Then:
 
 \[
-N\approx 50000\times600=30000000\ \text{khóa}
+N\approx 50000\times600=30000000\ \text{keys}
 \]
 
 \[
-M\approx 30000000\times80=2400000000\ \text{byte}
- \approx 2{,}4\ \text{GB}
+M\approx 30000000\times80=2400000000\ \text{bytes}
+ \approx 2.4\ \text{GB}
 \]
 
-Đây mới là **ước lượng đầu tiên**, chưa cộng bộ đệm, đối tượng tạm, bộ nhớ cho GC, watermark, checkpoint, replica và các công đoạn khác. Nếu mức trần heap chỉ 2 GB, lựa chọn giữ trạng thái như trên **không khả thi** nếu không đổi TTL, cấu trúc lưu, phân vùng hoặc chuyển một phần state sang bộ lưu trữ khác.
+This is only a **first estimate**, before adding buffers, temporary objects, GC headroom, watermarks, checkpoints, replicas, and other stages. If the heap ceiling is 2 GB, holding state like this **is infeasible** without changing TTL, storage layout, partitioning, or offloading part of the state elsewhere.
 
-**Không ghi con số 80 byte như một định luật.** Kích thước thực của `HashSet`, `HashMap`, `String`, đối tượng key và bucket phụ thuộc JDK/JVM, nén con trỏ, kích thước chuỗi, load factor và cách tạo đối tượng. Phải đo trên workload và cấu trúc thực tế.
+**Do not treat 80 bytes as a universal law.** Actual sizes of `HashSet`, `HashMap`, `String`, key objects, and buckets depend on JDK/JVM, compressed oops, string lengths, load factor, and object allocation patterns. Benchmark against real workloads and data structures.
 
-## 4. Khử trùng lặp chính xác bằng `Set` và `Map`
+## 4. Exact Deduplication With `Set` and `Map`
 
-### 4.1. `HashSet` đủ trong trường hợp nào?
+### 4.1. When Is `HashSet` Enough?
 
-Khi chỉ cần biết khóa đã xuất hiện hay chưa:
+When you only need to know whether a key has appeared:
 
 ~~~java
 Set<String> seen = new HashSet<>();
 for (String eventId : ids) {
     if (seen.add(eventId)) {
-        // Lan dau thay key trong pham vi tap seen.
+        // First time seeing key within the seen set scope.
     } else {
-        // Key da ton tai trong pham vi tap seen.
+        // Key already exists within the seen set scope.
     }
 }
 ~~~
 
-`Set.add` trả `true` khi thêm một phần tử mới. Với dữ liệu hữu hạn trong một batch, đây là cách đơn giản để khử trùng lặp **chính xác theo cách triển khai `equals/hashCode` của khóa**.
+`Set.add` returns `true` when adding a new element. On finite batch data, this performs exact deduplication **according to the key's `equals/hashCode` implementation**.
 
-Tuy nhiên:
+However:
 
-- Set chỉ nhớ **khóa**, không tự phân biệt **replay nguyên vẹn** với **cùng ID nhưng payload mâu thuẫn**.
-- Nếu chỉ giữ `eventId`, hai hệ nguồn có ID trùng có thể bị gộp sai.
-- Nếu chạy mỗi batch với một Set mới, replay ở **batch khác** không bị phát hiện.
-- Nếu trạng thái ở RAM mất khi restart, không thể coi dedup là bền vững qua lỗi.
-- Với luồng vô hạn, Set giữ tất cả khóa sẽ tăng liên tục, trừ khi có chiến lược loại bỏ hoặc lưu bên ngoài.
+- `Set` remembers only **keys**, not distinguishing **verbatim replays** from **same ID with conflicting payload**.
+- Storing only `eventId` can mistakenly merge colliding IDs across sources.
+- Creating a fresh `Set` per batch misses replays in **other batches**.
+- If in-memory state vanishes on restart, dedup cannot be considered crash-durable.
+- On unbounded streams, a `Set` retaining every key grows continuously unless evicted or persisted externally.
 
-### 4.2. `Map<Key,Payload>` giúp kiểm tra xung đột
+### 4.2. `Map<Key,Payload>` Enables Conflict Checking
 
-Khi cần phân biệt **duplicate** và **conflict**, nên lưu thông tin đủ để so sánh:
+When distinguishing **duplicates** from **conflicts**, store enough information to compare:
 
 ~~~java
 record EventKey(String source, String eventId) {}
@@ -179,13 +179,13 @@ if (first == null) {
 } else if (first.equals(value)) {
     // DUPLICATE.
 } else {
-    // CONFLICT: cung key nhung khac noi dung nghiep vu.
+    // CONFLICT: same key yet differing business content.
 }
 ~~~
 
-Ở đây **khóa định danh** và **nội dung nghiệp vụ** là hai khái niệm riêng. Nếu chỉ lưu dấu vân tay ngắn của payload để tiết kiệm bộ nhớ, phải xét khả năng **va chạm hash** và mức độ chấp nhận sai. Với dữ liệu tài chính yêu cầu phát hiện xung đột chính xác, chỉ dựa vào dấu vân tay có va chạm không phải bảo đảm tuyệt đối.
+Here **identifying key** and **business content** are separate concepts. If you store only a short payload fingerprint to save memory, factor in **hash collision probability** and acceptable error tolerance. For financial data requiring exact conflict detection, relying solely on collision-prone fingerprints is not an absolute guarantee.
 
-### 4.3. `Stream.distinct()` không giải quyết mọi bài toán
+### 4.3. `Stream.distinct()` Does Not Solve Every Problem
 
 ~~~java
 List<Event> deduped = events.stream()
@@ -193,177 +193,177 @@ List<Event> deduped = events.stream()
     .toList();
 ~~~
 
-`distinct()` dựa trên `equals()`/`hashCode()` của **toàn bộ đối tượng**; với Java `record`, mọi thành phần của record tham gia so sánh theo định nghĩa sinh tự động. Nếu record chứa `receivedAt`, cùng sự kiện replay nhưng đến vào hai thời điểm khác nhau có thể **không bằng nhau**.
+`distinct()` relies on `equals()`/`hashCode()` of **the entire object**; for a Java `record`, every component participates via the auto-generated definition. If the record includes `receivedAt`, a replayed event arriving at two different timestamps can evaluate as **not equal**.
 
-Ngoài ra, `distinct()` trên một stream có trạng thái cần nhớ phần tử đã gặp; nó không tự cung cấp TTL, checkpoint, xử lý xung đột theo ID hoặc khả năng dedup giữa các job. Trong một pipeline xử lý dữ liệu, hãy đặt rõ **khóa và phạm vi** trước khi chọn API.
+Additionally, `distinct()` on a stateful stream must remember encountered elements; it provides no built-in TTL, checkpoints, per-ID conflict handling, or cross-job dedup. In any data pipeline, define **keys and scope** before choosing an API.
 
-## 5. Giới hạn bộ nhớ bằng TTL: được gì và mất gì?
+## 5. Bounding Memory With TTL: What You Gain and What You Lose
 
-**TTL (Time To Live)** đặt thời hạn giữ thông tin đã thấy. Ví dụ giữ khóa trong **5 giây kể từ lần nhận đầu tiên**:
+**TTL (Time To Live)** sets an expiration horizon for seen keys. For example, retain keys for **5 seconds from first sighting**:
 
 ~~~mermaid
 flowchart TD
-    A["Sự kiện mới đến"] --> B["Dọn trạng thái đã hết TTL"]
-    B --> C{"Khóa còn trong state?"}
-    C -->|Không| D["NEW: ghi key + firstSeen"]
-    C -->|Có| E{"Payload tương đương?"}
-    E -->|Có| F["DUPLICATE: không áp dụng lại"]
-    E -->|Không| G["CONFLICT: cách ly"]
-    D --> H["Cho phép đi vào xử lý nghiệp vụ"]
+    A["New event arrives"] --> B["Evict TTL-expired state"]
+    B --> C{"Key still in state?"}
+    C -->|No| D["NEW: record key + firstSeen"]
+    C -->|Yes| E{"Equivalent payload?"}
+    E -->|Yes| F["DUPLICATE: do not reapply"]
+    E -->|No| G["CONFLICT: quarantine"]
+    D --> H["Allow into business processing"]
 ~~~
 
-### 5.1. Hai ngữ nghĩa TTL thường gặp
+### 5.1. Two Common TTL Semantics
 
-| Chính sách | Cách tính hạn | Hệ quả |
+| Policy | Expiration Calculation | Consequence |
 | --- | --- | --- |
-| **TTL cố định từ lần thấy đầu (fixed TTL)** | `expiresAt = firstSeenAt + TTL` | Replay không kéo dài hạn; bản ghi đến sau TTL có thể được coi như mới |
-| **TTL trượt theo lần thấy gần nhất (sliding TTL)** | Gia hạn mỗi lần thấy lại khóa | Hữu ích khi muốn nhớ khóa còn hoạt động, nhưng một chuỗi replay liên tục có thể giữ state rất lâu |
+| **Fixed TTL from first sighting** | `expiresAt = firstSeenAt + TTL` | Replays do not extend lifetime; arrivals after TTL may be treated as new |
+| **Sliding TTL from last sighting** | Renewed each time key is seen again | Useful to keep active keys remembered, yet continuous replays can keep state alive indefinitely |
 
-Không nên để thư viện hoặc store tự chọn ngầm cách cập nhật TTL. Với cùng dữ liệu, hai chính sách có thể cho **kết quả khác nhau**. Nếu TTL được làm mới cả khi có replay, ngân sách nhớ theo công thức \(rT\) có thể không chính xác vì một số khóa sống lâu hơn nhiều.
+Do not let a library or store implicitly pick TTL renewal semantics. On the exact same input, both policies can yield **different outcomes**. If TTL refreshes on replays, the \(rT\) memory formula can underestimate usage because some keys live much longer.
 
-### 5.2. Một replay vượt TTL sẽ ra sao?
+### 5.2. What Happens to a Replay Beyond TTL?
 
-Giả sử khóa `E-01` được ghi nhận lúc 10:00:00; TTL cố định 5 giây:
+Suppose key `E-01` is recorded at `10:00:00` with a fixed 5-second TTL:
 
-| Thời điểm nhận | Trạng thái của E-01 | Phân loại |
+| Receive Time | State of E-01 | Classification |
 | --- | --- | --- |
-| 10:00:00 | Chưa có | `NEW` |
-| 10:00:02 | Còn trong state | `DUPLICATE` |
-| 10:00:05 | **Hết hạn tại đúng mốc 5 giây** | Có thể `NEW` nếu không có lớp bảo vệ khác |
-| 10:00:06 | Đã hết hạn | Có thể `NEW` |
+| `10:00:00` | Absent | `NEW` |
+| `10:00:02` | Still in state | `DUPLICATE` |
+| `10:00:05` | **Expires right at the 5-second mark** | Potentially `NEW` without another protection layer |
+| `10:00:06` | Expired | Potentially `NEW` |
 
-Với TTL 5 giây, pipeline **không thể cam kết chống trùng trong 24 giờ** chỉ bằng bảng trạng thái ấy.
+With a 5-second TTL, the pipeline **cannot guarantee 24-hour deduplication** using that state table alone.
 
-Nếu muốn giữ tính đúng đắn lâu dài cho việc cộng tiền hoặc trừ tồn kho, có thể kết hợp TTL ngắn ở tầng xử lý với **khóa duy nhất/idempotency ở sink**, kho lịch sử bền vững hoặc cơ chế xử lý theo phiên bản. TTL trong RAM giúp giảm chi phí kiểm tra thường xuyên nhưng không phải lớp bảo vệ duy nhất.
+To preserve long-term correctness when crediting funds or deducting inventory, pair a short processing-layer TTL with a **unique key / idempotency constraint at the sink**, a durable history store, or versioned state updates. In-memory TTL cuts frequent lookups yet is not the sole defense.
 
-### 5.3. TTL dựa trên thời gian nào?
+### 5.3. Which Clock Drives TTL?
 
-| Cơ sở | Ý nghĩa | Điểm cần lưu ý |
+| Basis | Meaning | Caveats |
 | --- | --- | --- |
-| **Processing/observed time** | Tuổi khóa tính từ khi hệ thống thấy và ghi nhận khóa | Phụ thuộc thời gian chạy/recovery; cần quy tắc khi clock thay đổi |
-| **Event time** | Trạng thái gắn với thời gian sự kiện và cửa sổ nghiệp vụ | Cần watermark, lateness và chính sách dữ liệu đến sai thứ tự |
-| **Source offset/version** | Giữ tới một mốc tiến độ của nguồn hoặc phiên bản | Không trực tiếp tương đương một TTL theo phút |
+| **Processing/observed time** | Key age measured from when the system saw and recorded it | Depends on run timing/recovery; requires rules for clock shifts |
+| **Event time** | State tied to event timestamp and business windows | Needs watermarks, lateness, and out-of-order rules |
+| **Source offset/version** | Retained up to a source progress marker or version | Does not directly map to a minute-based TTL |
 
-Lọc trùng theo event-time window cần biết **sự kiện thuộc cửa sổ nào**, watermark tiến đến đâu và liệu dữ liệu muộn còn được chấp nhận không. **Watermark không chứng minh tuyệt đối rằng mọi sự kiện cũ đã đến.** Nếu loại state khi cửa sổ đóng mà còn replay được chấp nhận, hệ thống cần cơ chế sửa/đối soát bổ sung.
+Event-time windowed deduplication needs to know **which window an event belongs to**, how far watermarks have progressed, and whether late data is still accepted. **Watermarks do not prove all old events have arrived.** Dropping state at window closure while replays are still accepted requires supplemental correction/reconciliation.
 
-### 5.4. Chọn TTL theo giả định nào?
+### 5.4. Which Assumptions Guide TTL Selection?
 
-Đừng chọn TTL chỉ vì “RAM đang đầy”. Cần xác định:
+Do not choose TTL merely because “RAM is getting full.” Determine:
 
-1. Retry của producer có thể kéo dài tối đa bao lâu?
-2. Consumer có thể replay từ checkpoint cũ nhất nào sau sự cố?
-3. Batch backfill có thể đưa dữ liệu lịch sử trở lại không?
-4. Có sự kiện đến muộn hoặc tắc nghẽn nhiều giờ không?
-5. Có sink/idempotency bền vững ở bên dưới không?
-6. Nếu replay ngoài TTL được xem là `NEW`, hậu quả nghiệp vụ là gì?
+1. What is the maximum duration producer retries can span?
+2. From how old a checkpoint can consumers replay after an outage?
+3. Can batch backfills reintroduce historical data?
+4. Can late events or multi-hour backlogs occur?
+5. Is there durable sink/idempotency protection downstream?
+6. If a post-TTL replay is treated as `NEW`, what is the business consequence?
 
-Một TTL ngắn hơn **horizon replay thực tế** có thể vẫn hữu ích nếu hợp đồng ghi rõ phạm vi và có **lớp đối soát an toàn khác**. Nếu không, kết quả có nguy cơ bị tính hai lần.
+A TTL shorter than the **actual replay horizon** can still be useful if the contract states its scope clearly and **another safe reconciliation layer** exists. Otherwise outputs risk double counting.
 
-## 6. Dùng cấu trúc xác suất để giảm bộ nhớ
+## 6. Using Probabilistic Structures to Save Memory
 
-Một hướng khác là dùng **bộ lọc xác suất**, điển hình là **Bloom filter**. Bloom filter biểu diễn tập khóa bằng một mảng bit và nhiều hàm băm.
+Another approach uses **probabilistic filters**, classically a **Bloom filter**. A Bloom filter represents a set of keys using a bit array and multiple hash functions.
 
-### 6.1. Bloom filter trả lời câu hỏi gì?
+### 6.1. What Question Does a Bloom Filter Answer?
 
-Bloom filter chuẩn có hai kiểu kết quả:
+A standard Bloom filter returns two kinds of answers:
 
-- **Chắc chắn chưa thấy** (*definitely not present*), với điều kiện bộ lọc được xây dựng và duy trì đúng.
-- **Có thể đã thấy** (*possibly present*): khóa có thể có thật **hoặc false positive**.
+- **Definitely not present**, provided the filter is built and maintained properly.
+- **Possibly present**: the key may genuinely exist **or it may be a false positive**.
 
-Với Bloom filter thông thường **không xóa phần tử**, khi thêm khóa đúng quy tắc:
+In a standard Bloom filter **without element deletion**, when keys are inserted properly:
 
-- Không có false negative đối với khóa đã thêm, trong các giả định kỹ thuật của cấu trúc.
-- Có thể có **false positive**: khóa chưa từng được thêm nhưng vẫn được báo “có thể có”.
-- Không lưu payload nghiệp vụ nên không thể phân biệt **duplicate nguyên vẹn** với **conflict cùng khóa**.
-- Không thể xóa riêng một khóa bằng cách tắt bit tùy tiện, vì các khóa khác có thể dùng chung bit.
+- There are no false negatives for inserted keys, under the structure's technical assumptions.
+- There can be **false positives**: an uninserted key is reported as “possibly present.”
+- It stores no business payload, so it cannot separate **exact duplicates** from **same-key conflicts**.
+- You cannot delete an individual key by arbitrarily clearing bits, because other keys may share those bits.
 
-Nếu dùng kết quả “possibly present” để **bỏ ngay một giao dịch**, một false positive sẽ làm mất giao dịch hợp lệ. Vì vậy **Bloom filter không thể thay thế trực tiếp lớp khử trùng lặp chính xác** khi nghiệp vụ không chấp nhận bỏ sót sự kiện mới.
+If you use “possibly present” to **drop a transaction outright**, a false positive loses a legitimate transaction. Thus **a Bloom filter cannot directly replace exact deduplication** when business rules forbid dropping new events.
 
-### 6.2. Bloom filter tiết kiệm bao nhiêu?
+### 6.2. How Much Memory Does a Bloom Filter Save?
 
-Với \(n\) khóa dự kiến và xác suất false positive mục tiêu \(p\), số bit xấp xỉ tối ưu:
+For \(n\) expected keys and target false-positive probability \(p\), the approximate optimal bit count is:
 
 \[
 m \approx -\frac{n\ln p}{(\ln 2)^2}
 \]
 
-Số hàm băm gần tối ưu:
+Approximate optimal number of hash functions:
 
 \[
 k \approx \frac{m}{n}\ln 2
 \]
 
-Ví dụ **1.000.000 khóa**, mục tiêu false positive **1%**:
+For example, **1,000,000 keys**, **1%** false-positive target:
 
-- \(m \approx 9{,}59\) triệu bit, tức khoảng **1,20 MB** bộ bit (theo MB thập phân).
-- \(k \approx 6{,}64\), thường làm tròn thành **7 vị trí băm**.
+- \(m \approx 9.59\) million bits, about **1.20 MB** for the bit array (decimal MB).
+- \(k \approx 6.64\), typically rounded to **7 hash positions**.
 
-Đây là kích thước **bit array lý thuyết**, chưa gồm metadata, công việc hash, đồng bộ, phân vùng và cách cài đặt. Nếu số khóa thực tế vượt xa \(n\) thiết kế, false positive có thể tăng đáng kể.
+This is the theoretical **bit array size**, excluding metadata, hashing work, synchronization, partitioning, and implementation overhead. If actual keys far exceed the designed \(n\), false positives climb steeply.
 
-**Lựa chọn an toàn phổ biến:** dùng Bloom filter làm bước **kiểm tra sơ bộ**:
+**Common safe pattern:** use a Bloom filter as a **preliminary check**:
 
 ~~~text
-Nếu Bloom nói "chưa thấy":
-    có thể áp dụng đường đi nhanh phù hợp,
-    nhưng vẫn phải ghi nhận key vào lớp chính xác/sink theo hợp đồng
-Nếu Bloom nói "có thể đã thấy":
-    kiểm tra lại ở kho khóa chính xác hoặc sink có unique constraint
-    rồi mới quyết định DUPLICATE, CONFLICT hoặc NEW
+If Bloom says "definitely not seen":
+    can take an appropriate fast path,
+    yet still must record the key in the exact store/sink per contract
+If Bloom says "possibly seen":
+    recheck against the exact key store or unique-constraint sink
+    before deciding DUPLICATE, CONFLICT, or NEW
 ~~~
 
-Khi ứng dụng cần idempotency nghiêm ngặt, **bước xác nhận chính xác** mới là nguồn quyết định cuối cùng. Việc bỏ qua kiểm tra chính xác ở nhánh Bloom âm tính cũng cần xét race condition và giao dịch: hai worker có thể đồng thời thấy “chưa có” rồi cùng ghi nếu sink không áp dụng điều kiện nguyên tử.
+When strict idempotency is required, **the exact verification step** remains the final authority. Even skipping exact checks on a Bloom-negative branch must account for race conditions and transactions: two workers could concurrently see “not present” and both write unless the sink enforces atomic checks.
 
-### 6.3. So sánh các hướng giảm trạng thái
+### 6.3. Comparing State-Reduction Strategies
 
-| Chiến lược | Chi phí nhớ | Bảo đảm phát hiện | Hạn chế |
+| Strategy | Memory Cost | Detection Guarantee | Limitations |
 | --- | --- | --- | --- |
-| `HashSet/HashMap` không hết hạn | Tăng theo số khóa từng thấy | Chính xác trong phạm vi state còn tồn tại | Không giới hạn với luồng vô hạn |
-| `HashMap` + TTL | Xấp xỉ số khóa còn trong thời hạn | Chính xác **trong horizon TTL** nếu không mất state | Replay sau TTL có thể lọt |
-| State bền vững trên đĩa/DB | Bớt áp lực heap, tăng chi phí I/O và lưu trữ | Phụ thuộc độ bền, giao dịch, retention và khóa | Độ trễ, disk, compaction, vận hành |
-| Bloom filter | Rất tiết kiệm bit/khóa | Có thể báo false positive | Không thể coi “possibly present” là trùng chắc chắn |
-| Counting Bloom / bộ lọc có xóa | Thêm chi phí cho bộ đếm/metadata | Tùy cấu trúc, thiết kế và giới hạn tải | Counter overflow, xóa nhầm hoặc false positive nếu dùng sai |
-| Sink có khóa duy nhất/idempotent write | Chi phí chuyển sang tầng sink | Chống ghi trùng theo key/phạm vi sink | Phải xử lý đồng thời, version, conflict và lỗi sau commit |
+| Unexpired `HashSet/HashMap` | Grows with all keys ever seen | Exact while state survives | Unbounded on infinite streams |
+| `HashMap` + TTL | Roughly keys inside TTL horizon | Exact **within TTL horizon** if state intact | Replays after TTL can slip through |
+| Durable disk/DB state | Relieves heap pressure, adds I/O and storage cost | Depends on durability, transactions, retention, keys | Latency, disk, compaction, operations |
+| Bloom filter | Very low bits/key | Can emit false positives | Never treat “possibly present” as certain duplicate |
+| Counting Bloom / deletable filters | Adds counter/metadata overhead | Depends on structure, design, load limits | Counter overflow, erroneous deletions, or false positives if misused |
+| Unique-key / idempotent sink | Shifts cost to sink layer | Blocks duplicate writes per sink key/scope | Must handle concurrency, versions, conflicts, and post-commit errors |
 
-Không có cấu trúc nào biến bài toán dedup chính xác vô hạn thành **không cần ghi nhớ hoặc kiểm chứng trạng thái ở bất kỳ đâu**.
+No data structure turns infinite exact deduplication into **needing zero state storage or verification anywhere**.
 
-## 7. Java 17: so sánh dedup toàn batch với dedup TTL 5 giây
+## 7. Java 17: Comparing Full-Batch Dedup vs. 5-Second TTL Dedup
 
-Ví dụ dưới đây cố ý dùng cùng một tập sự kiện để thấy **đánh đổi đúng đắn** khi giới hạn thời gian lưu:
+The example below intentionally runs the same event sequence through both to show the **correctness trade-off** when bounding retention:
 
-- **ExactDeduper:** giữ mọi khóa đã thấy trong suốt batch.
-- **TtlDeduper:** dùng `LinkedHashMap` giữ khóa tối đa **5 giây kể từ lần thấy đầu**, dọn trước khi đánh giá bản ghi mới.
-- Cả hai cùng phân biệt `NEW`, `DUPLICATE` và `CONFLICT`.
-- Tổng tiền trong chương trình chỉ cộng những sự kiện bị phân loại `NEW` để minh họa hậu quả của replay ngoài TTL.
+- **ExactDeduper:** retains every key seen throughout the batch.
+- **TtlDeduper:** uses a `LinkedHashMap` retaining keys for at most **5 seconds from first sighting**, evicting expired entries before evaluating new records.
+- Both distinguish `NEW`, `DUPLICATE`, and `CONFLICT`.
+- Monetary totals sum only events classified as `NEW` to illustrate the impact of post-TTL replays.
 
-**Giả định:** danh sách đầu vào đã được decode/parse/validate; `source` và `eventId` không rỗng, `amountVnd` dương; thời điểm `receivedAt` trong ví dụ là **đồng hồ quan sát đơn điệu được đưa vào để kiểm thử**, không phải event time; các bản ghi được duyệt theo thời gian nhận không giảm.
+**Assumptions:** inputs are already decoded/parsed/validated; `source` and `eventId` are non-blank, `amountVnd` is positive; `receivedAt` in the example is a **monotonic observation clock supplied for testing**, not event time; records are traversed in non-decreasing observation order.
 
-### 7.1. Bộ sự kiện
+### 7.1. Event Sequence
 
-| Lần nhận | Thời điểm so với mốc đầu | `eventId` | Số tiền | Ý nghĩa |
+| Delivery | Offset From Start | `eventId` | Amount | Meaning |
 | ---: | ---: | --- | ---: | --- |
-| 1 | 0 giây | E-01 | 10.000 VND | Sự kiện mới |
-| 2 | 1 giây | E-02 | 20.000 VND | Sự kiện mới |
-| 3 | 2 giây | E-01 | 10.000 VND | Replay sớm, còn trong TTL |
-| 4 | 3 giây | E-02 | 25.000 VND | **Xung đột**: cùng ID, khác tiền |
-| 5 | 4 giây | E-03 | 30.000 VND | Sự kiện mới |
-| 6 | 6 giây | E-01 | 10.000 VND | Replay muộn, quá TTL kể từ lần thấy đầu |
+| 1 | 0 seconds | E-01 | 10,000 VND | New event |
+| 2 | 1 second | E-02 | 20,000 VND | New event |
+| 3 | 2 seconds | E-01 | 10,000 VND | Early replay, inside TTL |
+| 4 | 3 seconds | E-02 | 25,000 VND | **Conflict**: same ID, different amount |
+| 5 | 4 seconds | E-03 | 30,000 VND | New event |
+| 6 | 6 seconds | E-01 | 10,000 VND | Late replay, past TTL from first sighting |
 
-Kết quả mong đợi:
+Expected results:
 
-| Chỉ số | Giữ khóa cả batch | TTL 5 giây |
+| Metric | Retain Keys for Full Batch | 5-Second TTL |
 | --- | ---: | ---: |
-| Số lần nhận | 6 | 6 |
+| Deliveries | 6 | 6 |
 | `NEW` | 3 | **4** |
 | `DUPLICATE` | **2** | 1 |
 | `CONFLICT` | 1 | 1 |
-| Tổng tiền nếu chỉ cộng `NEW` | **60.000 VND** | **70.000 VND** |
-| Số khóa còn nhớ ở cuối ví dụ | 3 | 2 |
+| Total if summing only `NEW` | **60,000 VND** | **70,000 VND** |
+| Keys still remembered at end | 3 | 2 |
 
-**TTL 5 giây không “sai thuật toán” khi nó chọn E-01 ở giây thứ 6 như một khóa mới:** nó thực hiện đúng **phạm vi ghi nhớ đã định**. Nhưng nếu nghiệp vụ yêu cầu tổng doanh thu chính xác cho toàn batch, việc sử dụng TTL ấy **một mình** là thiết kế không đáp ứng hợp đồng.
+**A 5-second TTL is not “algorithmically broken” when it classifies E-01 at second 6 as a new key:** it enforces the **defined retention scope**. Yet if business rules demand accurate full-batch revenue, relying on that TTL **alone** fails the contract.
 
-### 7.2. Mã chương trình hoàn chỉnh
+### 7.2. Complete Program
 
-Lưu thành **DedupMemoryTradeoffDemo.java**, dùng **Java 17 trở lên**:
+Save as **DedupMemoryTradeoffDemo.java**, requires **Java 17 or newer**:
 
 ~~~java
 import java.time.Duration;
@@ -392,7 +392,7 @@ public class DedupMemoryTradeoffDemo {
         return new Key(event.source(), event.eventId());
     }
 
-    // Chinh xac trong pham vi mot batch, khong loai bo key.
+    // Exact within a single batch scope, never evicts keys.
     static final class ExactDeduper {
         private final Map<Key, Long> firstAmounts = new HashMap<>();
 
@@ -410,11 +410,11 @@ public class DedupMemoryTradeoffDemo {
         }
     }
 
-    // TTL co dinh tu firstSeen; duyet theo observed/received time tang.
+    // Fixed TTL from firstSeen; traverses in non-decreasing observed/received time.
     static final class TtlDeduper {
         private final Duration ttl;
         private final LinkedHashMap<Key, Remembered> state =
-            new LinkedHashMap<>(); // insertion order, khong access-order
+            new LinkedHashMap<>(); // insertion order, not access-order
         private Instant lastObserved;
 
         TtlDeduper(Duration ttl) {
@@ -455,8 +455,8 @@ public class DedupMemoryTradeoffDemo {
                 if (age.compareTo(ttl) >= 0) {
                     it.remove();
                 } else {
-                    // State sap theo thoi diem them vao.
-                    // Khi observed time khong giam, key tiep theo tre hon.
+                    // State is ordered by insertion time.
+                    // When observed time is non-decreasing, later keys are newer.
                     break;
                 }
             }
@@ -518,7 +518,7 @@ public class DedupMemoryTradeoffDemo {
             }
         }
 
-        // Su dung Stream API chi tren su kien unique duoc exact chap nhan.
+        // Apply Stream API strictly on unique events accepted by exact dedup.
         Map<String, Long> revenueBySource = exactAccepted.stream()
             .collect(Collectors.toMap(
                 Event::source,
@@ -561,14 +561,14 @@ public class DedupMemoryTradeoffDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac DedupMemoryTradeoffDemo.java
 java DedupMemoryTradeoffDemo
 ~~~
 
-Đầu ra dự kiến:
+Expected output:
 
 ~~~text
 exact accepted=3 duplicate=2 conflict=1 totalVnd=60000 stateKeys=3
@@ -576,29 +576,29 @@ ttl5s accepted=4 duplicate=1 conflict=1 totalVnd=70000 stateKeys=2
 revenueBySource={POS=60000}
 ~~~
 
-### 7.3. Giải thích hành vi và giới hạn
+### 7.3. Explaining Behavior and Limitations
 
-**Với `ExactDeduper`:**
+**With `ExactDeduper`:**
 
-- E-01 lần đầu được nhận như `NEW`; lần hai và lần ba là `DUPLICATE`.
-- E-02 lần đầu là `NEW`, lần có số tiền khác là `CONFLICT`.
-- E-03 là `NEW`.
-- Trong batch có **3 ID duy nhất đã chấp nhận**, tổng **60.000 VND**.
+- `E-01` is first accepted as `NEW`; second and third sightings are `DUPLICATE`.
+- `E-02` is first `NEW`; the differing-amount arrival is `CONFLICT`.
+- `E-03` is `NEW`.
+- Within the batch there are **3 accepted unique IDs**, totaling **60,000 VND**.
 
-**Với `TtlDeduper`:**
+**With `TtlDeduper`:**
 
-- E-01 lần đầu có `firstSeenAt=10:00:00`, hết hạn khi thời gian quan sát **đạt 10:00:05**.
-- E-01 nhận ở 10:00:02 còn nằm trong state, nên là `DUPLICATE`.
-- Khi sự kiện 10:00:06 đến, state cũ E-01 và E-02 đã hết TTL nên bị xóa.
-- E-01 lúc 10:00:06 được nhận lại như `NEW`; tổng minh họa thành **70.000 VND**.
+- `E-01` first has `firstSeenAt=10:00:00`, expiring once observed time **reaches `10:00:05`**.
+- `E-01` received at `10:00:02` is still in state, hence `DUPLICATE`.
+- When the `10:00:06` event arrives, old state for `E-01` and `E-02` has exceeded TTL and is purged.
+- `E-01` at `10:00:06` is accepted again as `NEW`; illustrative sum becomes **70,000 VND**.
 
-**Cẩn trọng về cấu trúc `LinkedHashMap`:** ví dụ sử dụng **insertion order** và dòng dữ liệu `receivedAt` không giảm. Vì không làm mới TTL khi replay, các entry được thêm vào theo thời gian tăng, nên vòng lặp có thể dừng ở entry đầu tiên chưa hết hạn. Nếu xử lý event time đến sai thứ tự, dùng access-order hoặc đổi chính sách TTL, giả định này không còn đúng và cần cơ chế hết hạn khác, chẳng hạn priority queue/ordered state store.
+**Caution about `LinkedHashMap`:** the example relies on **insertion order** and non-decreasing `receivedAt`. Because TTL does not refresh on replay, entries enter in ascending time order, letting the loop break at the first unexpired entry. With out-of-order event time, access-order mode, or different TTL policies, that assumption breaks and another expiration mechanism—such as a priority queue or ordered state store—is needed.
 
-**Giới hạn kỹ thuật:** chương trình minh họa thuật toán trong một batch, chưa cung cấp trạng thái bền vững, giao dịch với sink, quarantine thực tế, rollback, xử lý nhiều worker, kiểm soát đồng hồ thực và memory benchmark. Việc tính 70.000 VND cho TTL là **cảnh báo mất bảo đảm dedup ngoài hạn**, không phải kết quả được phép công bố ở nghiệp vụ yêu cầu chính xác.
+**Technical limits:** the program illustrates the algorithm on one batch without durable state, sink transactions, real quarantine handling, rollbacks, multi-worker coordination, real clock drift controls, or memory benchmarks. The `70,000 VND` TTL sum is a **warning about losing dedup guarantees past expiration**, not an acceptable number to publish when exact accuracy is required.
 
-## 8. Từ thuật toán trong bộ nhớ đến state bền vững
+## 8. From In-Memory Algorithms to Durable State
 
-Khử trùng lặp ở RAM có thể đúng trong một tiến trình đang sống nhưng vẫn sai khi khởi động lại:
+In-memory deduplication can work in a running process yet fail across restarts:
 
 ~~~mermaid
 sequenceDiagram
@@ -606,138 +606,138 @@ sequenceDiagram
     participant C as Consumer
     participant S as Sink
     P->>C: E-01
-    C->>S: Ghi 10.000 VND
-    S-->>C: Đã ghi thành công
-    Note over C: Crash trước checkpoint/ack
-    P->>C: Phát lại E-01
-    Note over C: State RAM đã mất
-    C->>S: Có thể ghi 10.000 VND lần nữa
+    C->>S: Write 10,000 VND
+    S-->>C: Write succeeded
+    Note over C: Crash before checkpoint/ack
+    P->>C: Replay E-01
+    Note over C: In-memory state lost
+    C->>S: May write 10,000 VND again
 ~~~
 
-Một hệ thống đáng tin cậy cần phối hợp **trạng thái dedup, tiến độ đọc và sink**. Các chiến lược:
+A reliable system must coordinate **dedup state, read progress, and the sink**. Strategies:
 
-| Chiến lược | Ý tưởng | Điều phải bảo đảm |
+| Strategy | Idea | What Must Be Guaranteed |
 | --- | --- | --- |
-| **Checkpoint state** | Lưu key đã thấy cùng tiến độ nguồn | Replay sau restart không vượt khỏi vùng state khôi phục |
-| **Sink idempotent / unique key** | Ghi theo khóa duy nhất, không cộng lặp | Giao dịch/ghi có điều kiện là nguyên tử trước race |
-| **Versioned update** | Mỗi entity lưu version cuối | Không áp dụng bản cũ khi version thấp hơn |
-| **Dedup state trên DB/kv store** | Tra cứu khóa từ kho bền vững | Retention, consistency, latency, capacity và transaction |
-| **Event log + tái tính** | Rebuild aggregate từ nguồn chuẩn và chính sách dedup | Nguồn đủ lịch sử, phiên bản rule rõ và không bỏ dữ liệu |
+| **Checkpointed state** | Save seen keys alongside source progress | Replays after restart stay within restored state bounds |
+| **Idempotent / unique-key sink** | Write by unique key without repeated increments | Conditional write/transaction is atomic against races |
+| **Versioned updates** | Each entity stores latest version | Do not apply older records with lower versions |
+| **DB/KV-store dedup state** | Look up keys from durable store | Retention, consistency, latency, capacity, transactions |
+| **Event log + recompute** | Rebuild aggregates from authoritative source and dedup policy | Source keeps full history, clear rule version, no dropped data |
 
-**Không đồng nhất “state đã checkpoint” với “sink chắc chắn ghi đúng một lần”.** Cần xét thứ tự checkpoint, commit nguồn và commit kết quả. Nếu một tác động đã ghi vào sink nhưng checkpoint chưa ghi, replay vẫn có thể xảy ra; lúc đó sink phải chống trùng hoặc hệ thống phải có giao dịch phù hợp.
+**Do not equate “state is checkpointed” with “sink is guaranteed to write exactly once.”** Check the order of checkpoints, source commits, and result commits. If an effect is written to the sink before the checkpoint saves, replay can still happen; the sink must guard against duplicates or the system must coordinate transactions.
 
-### 8.1. Khóa nguồn và điều kiện ghi nguyên tử
+### 8.1. Source Locks and Atomic Writes
 
-Giả sử hai worker cùng nhận `E-01`:
+Suppose two workers simultaneously receive `E-01`:
 
 ~~~text
-Worker A: tra cứu key -> chưa thấy
-Worker B: tra cứu key -> chưa thấy
-Worker A: ghi doanh thu +10.000
-Worker B: ghi doanh thu +10.000
+Worker A: check key -> not seen
+Worker B: check key -> not seen
+Worker A: write revenue +10,000
+Worker B: write revenue +10,000
 ~~~
 
-Chỉ **đọc rồi ghi** không đủ bảo đảm nếu thao tác không nguyên tử. Cần cơ chế như:
+Plain **read-then-write** provides no guarantee unless atomic. Use mechanisms like:
 
-- Thêm khóa idempotency bằng thao tác `insert-if-absent` có ràng buộc duy nhất.
-- Ghi trạng thái đã áp dụng và tác động tài chính **trong một transaction** khi hệ thống hỗ trợ.
-- Hoặc dùng consumer theo khóa + state/checkpoint + sink có cơ chế đảm bảo tương ứng.
+- Inserting idempotency keys via `insert-if-absent` backed by a unique constraint.
+- Writing applied status and financial effect **inside a single transaction** when supported.
+- Or keyed consumers + state/checkpoints + sinks offering corresponding guarantees.
 
-Việc lưu khóa ở cache có TTL vẫn có thể phục vụ đường nhanh, nhưng **nguồn sự thật cuối** về một giao dịch đã ghi nên có chính sách bền vững rõ ràng.
+Keeping keys in a TTL cache can still speed up the fast path, yet the **final source of truth** on whether a transaction was applied needs an explicit durability policy.
 
-### 8.2. Khóa nào cần trạng thái lâu dài?
+### 8.2. Which Keys Need Long-Term State?
 
-Không phải lúc nào cũng cần nhớ **mọi event ID**. Nếu cập nhật trạng thái nghiệp vụ có **version tăng liên tục theo entity**, có thể lưu `lastAppliedVersion` để từ chối version thấp hơn. Tuy nhiên:
+You do not always need to retain **every event ID**. When entity updates carry a **continuously increasing per-entity version**, storing `lastAppliedVersion` suffices to reject lower versions. However:
 
-- Điều kiện này chỉ đúng nếu nguồn có **hợp đồng version đáng tin**, quy tắc xử lý gap và không cần phát hiện xung đột phiên bản cũ riêng biệt.
-- Một phép cộng thuần túy của các sự kiện độc lập không thể suy ra tất cả ID đã xử lý chỉ từ một version toàn hệ thống nếu nguồn có nhiều nhánh.
-- Nếu cần tái lập lịch sử hoặc sửa giao dịch, có thể vẫn cần giữ log và khóa chi tiết.
+- This works only if the source provides a **reliable version contract**, gap-handling rules, and no separate conflict checks on old versions are required.
+- Pure summation of independent events cannot deduce all processed IDs from a single system-wide version if the source has multiple branches.
+- If reconstructing history or amending transactions is required, retaining logs and detailed keys may still be necessary.
 
-Chọn cách rút gọn trạng thái phải dựa vào **bất biến nghiệp vụ**, không chỉ mục tiêu tiết kiệm RAM.
+State-compaction choices must rest on **business invariants**, not merely saving RAM.
 
-## 9. Batch, streaming và phân tán: các lựa chọn khác nhau
+## 9. Batch, Streaming, and Distributed Execution: Different Choices
 
-### 9.1. Batch hữu hạn
+### 9.1. Finite Batch
 
-Với một batch đã cố định:
+For a fixed batch:
 
-1. Xác nhận định dạng, schema và khóa dedup.
-2. Chuẩn hóa/validate trước khi so sánh khóa nghiệp vụ.
-3. Chọn phạm vi: chỉ trong batch, trong ngày hay trên toàn bộ lịch sử.
-4. Dùng `Set/Map` trong RAM khi kích thước cho phép; nếu không, cân nhắc sort/external merge, DB hoặc lưu state trên đĩa.
-5. Tách bản ghi `NEW`, `DUPLICATE`, `CONFLICT`, `INVALID`; giữ chỉ số đối soát.
-6. Chỉ join và aggregate trên sự kiện đã chấp nhận.
+1. Validate format, schema, and dedup keys.
+2. Normalize/validate before comparing business keys.
+3. Choose scope: within batch, within day, or across full history.
+4. Use in-memory `Set`/`Map` when size permits; otherwise consider external sort/merge, DB, or disk-backed state.
+5. Separate `NEW`, `DUPLICATE`, `CONFLICT`, `INVALID`; maintain reconciliation metrics.
+6. Join and aggregate only accepted events.
 
-**Đánh đổi thời gian:** sort dữ liệu có thể tốn \(O(N\log N)\) thời gian nhưng hỗ trợ xử lý theo lô với bộ nhớ có giới hạn nếu dùng external sort; hash lookup thường gần \(O(1)\) trung bình nhưng cần bảng trạng thái đủ lớn và có thể gây áp lực GC.
+**Time trade-off:** sorting takes \(O(N\log N)\) time yet enables bounded-memory batch processing via external sort; hash lookup averages \(O(1)\) yet needs a large enough state table and can pressure GC.
 
-Nếu mỗi batch có Set riêng, **không được tuyên bố chống trùng xuyên batch**. Để có bảo đảm đó cần một kho khóa chung hoặc một quy trình đối soát lịch sử.
+If each batch uses an isolated `Set`, **never claim cross-batch deduplication**. Cross-batch guarantees require a shared key store or historical reconciliation workflow.
 
-### 9.2. Streaming vô hạn
+### 9.2. Unbounded Streaming
 
-Trong streaming, không thể giữ mọi khóa của nguồn vô hạn trong heap mãi mãi. Cần thiết kế:
+In streaming, you cannot hold every key from an infinite source on the heap forever. Design:
 
-| Quyết định | Câu hỏi cần trả lời |
+| Decision | Question to Answer |
 | --- | --- |
-| **Retention/TTL** | Giữ khóa bao lâu, dựa vào thời gian nào? |
-| **Replay horizon** | Producer/consumer có thể phát lại dữ liệu cũ nhất bao lâu? |
-| **Windowing** | Khóa dedup nằm theo event-time window hay toàn luồng? |
-| **Late events** | Bản ghi rất muộn được chấp nhận, cách ly hay tái tính? |
-| **Key skew** | Có khóa nóng làm state một worker hoặc partition phình to? |
-| **State backend** | RAM, local disk, DB hay phân tầng? |
-| **Checkpoint** | Khôi phục state và source offset nhất quán ra sao? |
-| **Backpressure** | Khi state store chậm hoặc checkpoint lớn, nguồn có bị điều tiết? |
-| **Sink** | Đầu ra ngăn ghi trùng vượt TTL và qua restart bằng gì? |
+| **Retention/TTL** | How long are keys kept, and on which clock? |
+| **Replay horizon** | How old can data replayed by producer/consumer be? |
+| **Windowing** | Is dedup scoped to event-time windows or the whole stream? |
+| **Late events** | Are very late records accepted, quarantined, or recomputed? |
+| **Key skew** | Can a hot key blow up state on a single worker or partition? |
+| **State backend** | RAM, local disk, DB, or tiered storage? |
+| **Checkpoints** | How are state and source offsets restored consistently? |
+| **Backpressure** | When the state store slows or checkpoints grow, is the source throttled? |
+| **Sink** | What prevents duplicate writes beyond TTL and across restarts? |
 
-Không nên nhầm **TTL hết hạn** với **nghiệp vụ chấp nhận ghi sự kiện lần nữa**. TTL chỉ quy định khả năng ghi nhớ ở một tầng; quyền áp dụng tác động vào hệ thống kết quả có thể được kiểm soát bởi lớp bền vững hơn.
+Do not confuse **TTL expiration** with **business permission to record an event again**. TTL governs memory retention at one tier; permission to apply side effects to target systems can be enforced by a more durable layer.
 
-### 9.3. Xử lý phân tán
+### 9.3. Distributed Processing
 
-Ở hệ thống nhiều worker, trạng thái còn phải nhất quán theo **phân vùng và khóa**:
+In multi-worker systems, state must also remain consistent across **partitions and keys**:
 
-- Cùng khóa nghiệp vụ phải được định tuyến tới vùng trạng thái phù hợp hoặc truy vấn một kho chung có giao dịch.
-- Nếu thay đổi số partition, cần chuyển/migrate state an toàn; mất state có thể làm replay thành `NEW`.
-- Không được suy từ `HashSet` cục bộ ở mỗi worker thành khử trùng lặp toàn hệ thống.
-- Khi làm fan-in kết quả tổng hợp, cần phân biệt **sự kiện duy nhất** với **lần nhận**, không cộng trùng qua các nhánh.
-- Dữ liệu nóng hoặc retry dồn dập có thể làm tăng CPU/heap, I/O checkpoint, network và độ trễ.
-- Nếu dùng Bloom filter phân tán, phải định nghĩa cơ chế đồng bộ hoặc phạm vi lọc theo partition; bộ lọc cục bộ không tự biết khóa trên partition khác.
+- Records sharing a business key must route to the appropriate state partition or query a shared transactional store.
+- When changing partition counts, migrate state safely; losing state turns replays into `NEW`.
+- Never extrapolate a worker-local `HashSet` into system-wide deduplication.
+- When fanning in aggregates, separate **unique events** from **deliveries**, avoiding double addition across branches.
+- Hot keys or retry storms can spike CPU/heap, checkpoint I/O, network, and latency.
+- If using distributed Bloom filters, define synchronization or per-partition filtering scope; a local filter knows nothing about keys on other partitions.
 
-### 9.4. Mối quan hệ với trạng thái, window và độ mới dữ liệu
+### 9.4. Relationship to State, Windows, and Data Freshness
 
-Một event-time window **[10:00, 10:05)** có thể được tính rồi phát kết quả tạm. Nếu sự kiện 10:04 đến lúc 10:08, nó vẫn có thể thuộc cửa sổ 10:00–10:05. Pipeline cần:
+An event-time window **[10:00, 10:05)** may compute and emit provisional results. If an event from `10:04` arrives at `10:08`, it may still belong to the `10:00–10:05` window. The pipeline must:
 
-1. Phân sự kiện vào window theo event time được xác minh.
-2. Áp dụng chính sách watermark và allowed lateness.
-3. Dedup theo khóa trong đúng phạm vi, kể cả khi cửa sổ được cập nhật lại.
-4. Khi đóng state, công bố rõ liệu replay/late event sau đó bị bỏ, cách ly hay đẩy vào backfill.
+1. Assign events to windows using verified event times.
+2. Apply watermark and allowed-lateness policies.
+3. Deduplicate by key within the proper scope, including when windows update.
+4. Once state closes, explicitly publish whether subsequent replays/late events are dropped, quarantined, or pushed to backfill.
 
-Sự kiện đến muộn **không mặc nhiên là duplicate**. Một `eventId` mới với event time cũ là **sự kiện hợp lệ đến muộn**, trừ khi vi phạm chính sách cửa sổ. Một sự kiện cùng ID đã thấy là câu chuyện dedup khác; hai quy tắc phải được áp dụng độc lập.
+A late event **is not automatically a duplicate**. A new `eventId` with an old event time is a **valid late event**, unless it violates window policies. A previously seen ID is a separate dedup concern; both rules apply independently.
 
-## 10. Cách chọn giải pháp theo yêu cầu nghiệp vụ
+## 10. Choosing a Solution by Business Requirement
 
-| Mục tiêu | Giải pháp phù hợp để cân nhắc | Điều kiện kèm theo |
+| Goal | Suitable Options to Consider | Accompanying Conditions |
 | --- | --- | --- |
-| Phân tích một file nhỏ | `HashSet`/`HashMap` trong RAM | Chỉ cam kết trong file hoặc batch |
-| Tổng hợp lô lớn, RAM giới hạn | External sort hoặc state store trên đĩa | Kế hoạch I/O và khả năng khôi phục |
-| Loại replay ngắn hạn để giảm tải | Dedup TTL | Phạm vi TTL rõ; sink vẫn chống tác động trùng nếu cần |
-| Dashboard streaming có dữ liệu muộn | Dedup theo window + state TTL | Event time, watermark, allowed lateness, revision |
-| Giao dịch tài chính không được nhân đôi | Khóa idempotency/transaction bền vững | Kết hợp với trạng thái xử lý và đối soát |
-| Giảm số lượt tra cứu DB | Bloom filter làm prefilter | “Có thể có” phải được xác minh chính xác |
-| Cập nhật state có sequence theo entity | `lastAppliedVersion` + quy tắc gap/version | Nguồn cam kết version và xử lý conflict đúng |
-| Hệ thống rất lớn nhiều worker | State backend phân vùng + checkpoint | State migration, key routing, sink idempotency |
+| Analyze a small file | In-memory `HashSet`/`HashMap` | Guaranteed only within file or batch |
+| Aggregate large batch, limited RAM | External sort or disk-backed state store | I/O plan and recovery capability |
+| Suppress short-term replays to cut load | TTL dedup | Explicit TTL scope; sink still prevents duplicate effects if needed |
+| Streaming dashboard with late data | Windowed dedup + state TTL | Event time, watermarks, allowed lateness, revisions |
+| Financial transactions never duplicated | Durable idempotency key/transaction | Coordinated with processing state and reconciliation |
+| Reduce DB lookup rate | Bloom filter as prefilter | “Possibly present” must be verified accurately |
+| Sequenced entity state updates | `lastAppliedVersion` + gap/version rules | Source commits to versions and proper conflict handling |
+| Very large multi-worker system | Partitioned state backend + checkpoints | State migration, key routing, sink idempotency |
 
-**Không lấy số byte tiết kiệm được làm tiêu chí duy nhất.** Cần đánh đổi đồng thời:
+**Never use bytes saved as the sole criterion.** Balance simultaneously:
 
-- **Tính đúng đắn:** có chấp nhận replay lọt qua, false positive hoặc conflict không?
-- **Độ trễ:** truy vấn DB và checkpoint có tăng thời gian hoàn tất không?
-- **Thông lượng:** mỗi giây cần kiểm tra bao nhiêu khóa?
-- **Tài nguyên:** RAM, GC, disk, I/O, network, metadata, state compaction.
-- **Vận hành:** restart, backfill, chuyển partition, làm sạch trạng thái, xử lý sự cố.
+- **Correctness:** are leaked replays, false positives, or conflicts acceptable?
+- **Latency:** do DB lookups and checkpoints increase completion time?
+- **Throughput:** how many keys per second must be checked?
+- **Resources:** RAM, GC, disk, I/O, network, metadata, state compaction.
+- **Operations:** restarts, backfills, repartitioning, state cleanup, incident handling.
 
-## 11. Đối soát và kiểm thử khi thay đổi phạm vi dedup
+## 11. Reconciliation and Testing When Changing Dedup Scope
 
-### 11.1. Phân loại bản ghi một cách nhất quán
+### 11.1. Consistent Record Classification
 
-Với một lần chạy có đầu vào đã validate và một cách phân loại `NEW/DUPLICATE/CONFLICT` đầy đủ:
+For a run with validated inputs and complete `NEW/DUPLICATE/CONFLICT` classification:
 
 \[
 N_{\text{validInput}} =
@@ -746,7 +746,7 @@ N_{\text{duplicate}} +
 N_{\text{conflict}}
 \]
 
-Nếu có lỗi schema/kiểu dữ liệu, mở rộng thành:
+With schema/type errors, expand to:
 
 \[
 N_{\text{input}} =
@@ -757,104 +757,104 @@ N_{\text{conflict}} +
 N_{\text{pending}}
 \]
 
-Trong đó các nhóm phải **không chồng lấn**, và số liệu cần cùng phạm vi thời gian/snapshot. `NEW` ở tầng TTL **không đồng nghĩa** là sự kiện nghiệp vụ chưa từng được ghi vào sink.
+Categories must be **mutually exclusive**, and counts must cover the same time range/snapshot. `NEW` at the TTL tier **does not imply** the business event was never written to the sink.
 
-### 11.2. Bộ tình huống kiểm thử
+### 11.2. Test Scenario Suite
 
-| Tình huống | Kết quả cần xác nhận |
+| Scenario | Outcome to Verify |
 | --- | --- |
-| Một khóa mới | Được phân loại `NEW` trong phạm vi dedup |
-| Replay nguyên vẹn trước TTL | `DUPLICATE`, không cập nhật tiền lần hai |
-| Replay tại đúng thời điểm TTL hết hạn | Hành vi theo biên `>= TTL` đã ghi trong hợp đồng |
-| Replay sau TTL | Có thể `NEW` ở bộ TTL; sink vẫn phải an toàn nếu nghiệp vụ yêu cầu |
-| Cùng khóa, payload khác khi còn state | `CONFLICT`, không âm thầm chọn |
-| Cùng khóa, payload khác sau khi hết state | Cần lớp kiểm tra lịch sử nếu hợp đồng đòi nhận diện |
-| ID giống ở hai nguồn độc lập | Không loại nhầm nếu khóa có namespace |
-| Đổi thứ tự nhận trong batch | Kết quả đúng theo quy tắc conflict và đơn vị chọn |
-| Tạo spike tăng số khóa mới | Không vượt ngân sách heap/state store không kiểm soát |
-| Khởi động lại sau checkpoint | Replay không gây tác động trùng ở sink |
-| Hai worker nhận cùng khóa đồng thời | Chỉ một tác động nghiệp vụ được commit |
-| Thay partition/scale worker | Không mất state khiến khóa cũ thành mới trái hợp đồng |
-| Late event ngoài cửa sổ | Tuân thủ chính sách window/backfill |
-| Bloom filter báo “có thể có” cho khóa mới | Kiểm tra chính xác, không bỏ sót nghiệp vụ |
-| Tổng tiền hoặc số đếm overflow | Không công bố kết quả sai âm thầm |
+| New key | Classified `NEW` within dedup scope |
+| Verbatim replay before TTL | `DUPLICATE`, does not update money twice |
+| Replay right at TTL expiration | Boundary behavior `>= TTL` matches contract |
+| Replay after TTL | May be `NEW` in TTL tier; sink still protects if business requires |
+| Same key, different payload while state active | `CONFLICT`, never silently chosen |
+| Same key, different payload after state expires | Requires historical check tier if contract demands detection |
+| Same ID across two independent sources | Never dropped mistakenly when keys are namespaced |
+| Reordered arrival in batch | Result matches conflict rules and selection unit |
+| Spike in new keys | Does not exceed heap/state store budget uncontrollably |
+| Restart after checkpoint | Replays cause no duplicate effects at sink |
+| Two workers receive same key concurrently | Only one business effect committed |
+| Repartitioning / worker scaling | State not lost turning old keys into new violating contract |
+| Late event outside window | Complies with window/backfill policy |
+| Bloom filter says “possibly present” for new key | Verified accurately without dropping business data |
+| Amount or count overflow | Never silently publishes wrapped/wrong values |
 
-### 11.3. Chỉ số nên đo
+### 11.3. Metrics to Measure
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `unique_keys_retained` | Số khóa còn trong state, cơ sở ước lượng bộ nhớ |
-| `state_memory_bytes`, `state_disk_bytes` | Chi phí thực tế của backend |
-| `state_eviction_count`, `expired_key_count` | Mức độ state bị loại do TTL/retention |
-| `duplicate_count`, `conflict_count` | Replay thường và xung đột dữ liệu |
-| `late_duplicate_after_ttl_count` | Nếu có lớp đối soát chính xác, biết bao nhiêu replay vượt TTL |
-| `dedup_lookup_latency_p95/p99` | Chi phí tra cứu ảnh hưởng độ trễ |
-| `input_rate`, `new_key_rate`, `consumer_lag` | Tải và khả năng theo kịp nguồn |
-| `checkpoint_duration`, `recovery_time` | Chi phí lưu/khôi phục trạng thái |
-| `bloom_positive_rate`, `bloom_false_positive_rate` | Theo dõi hiệu quả bộ lọc nếu có xác minh từ kho chính xác |
-| `sink_idempotency_conflict_count` | Số lần ghi lặp/xung đột được sink ngăn |
-| `reconciliation_mismatch_count` | Phát hiện bản ghi không có trạng thái hoặc tổng bị lệch |
+| `unique_keys_retained` | Keys currently in state, basis for memory sizing |
+| `state_memory_bytes`, `state_disk_bytes` | Actual backend resource usage |
+| `state_eviction_count`, `expired_key_count` | Rate of state eviction by TTL/retention |
+| `duplicate_count`, `conflict_count` | Routine replays and data conflicts |
+| `late_duplicate_after_ttl_count` | If exact check layer exists, how many replays exceeded TTL |
+| `dedup_lookup_latency_p95/p99` | Lookup cost impacting latency |
+| `input_rate`, `new_key_rate`, `consumer_lag` | Load and ability to keep up with source |
+| `checkpoint_duration`, `recovery_time` | Cost of saving/restoring state |
+| `bloom_positive_rate`, `bloom_false_positive_rate` | Filter effectiveness when verified against exact store |
+| `sink_idempotency_conflict_count` | Repeated/conflicting writes blocked by sink |
+| `reconciliation_mismatch_count` | Detects unclassified records or total mismatches |
 
-Không thể đo **tỷ lệ false positive thật** của Bloom filter chỉ từ kết quả “possibly present”; cần đối chiếu với một **nguồn quyết định chính xác** trên cùng tập kiểm tra.
+You cannot measure a Bloom filter's **true false-positive rate** solely from “possibly present” hits; compare against an **authoritative exact store** over the same test set.
 
-## 12. Những hiểu nhầm thường gặp
+## 12. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “Dùng `distinct()` là đã có exactly-once.” | `distinct()` chỉ là phép toán trong phạm vi stream/state của nó; sink và recovery là chuyện khác. |
-| “Set càng lớn thì càng chính xác mọi trường hợp.” | Chỉ chính xác theo khóa và phạm vi còn nhớ; khóa sai vẫn tạo kết quả sai. |
-| “TTL 5 phút nghĩa là không có replay sau 5 phút.” | TTL là thời gian **ta giữ khóa**, không phải cam kết từ nguồn. |
-| “Replay sau TTL vẫn luôn bị phát hiện.” | Không nếu không có lớp trạng thái/lịch sử khác. |
-| “Bloom báo có nghĩa khóa chắc chắn tồn tại.” | Có thể false positive; phải kiểm tra chính xác khi không được phép bỏ sót. |
-| “Bloom filter cho phép xóa khóa bằng cách tắt bit.” | Bộ lọc chuẩn chia sẻ bit, tắt tùy tiện có thể gây false negative. |
-| “100.000 event/giây nghĩa là 100.000 khóa mới/giây.” | Có thể rất nhiều replay; phải đo tốc độ **khóa duy nhất**. |
-| “Đã checkpoint dedup state thì sink không bao giờ cộng hai lần.” | Cần phối hợp checkpoint, offset, giao dịch/ghi idempotent ở sink. |
-| “Mỗi worker có HashSet riêng là dedup toàn cục.” | Cùng khóa ở hai worker có thể được chấp nhận hai lần. |
-| “Cùng `eventId` luôn là duplicate bình thường.” | Cần so payload và phát hiện conflict/version theo hợp đồng. |
-| “Sự kiện đến muộn là trùng.” | Late arrival và duplicate là hai khía cạnh khác nhau. |
-| “Giảm RAM luôn tăng thông lượng.” | State store ngoài RAM có thể thêm I/O, network, contention và độ trễ. |
+| “Using `distinct()` gives exactly-once.” | `distinct()` operates only within its stream/state scope; sinks and recovery are separate. |
+| “A larger `Set` is accurate in all cases.” | Accurate only for the remembered keys and scope; wrong keys still yield wrong results. |
+| “A 5-minute TTL means no replays arrive after 5 minutes.” | TTL is how long **we retain keys**, not a guarantee from the source. |
+| “Replays after TTL are always caught.” | Not without another state or historical layer. |
+| “Bloom positive means key definitely exists.” | Can be a false positive; verify exactly when drops are unacceptable. |
+| “Bloom filters allow deleting keys by clearing bits.” | Standard filters share bits; clearing bits arbitrarily causes false negatives. |
+| “100,000 events/sec means 100,000 new keys/sec.” | Many may be replays; measure the **unique key** rate. |
+| “Checkpointed dedup state prevents sink double-adds forever.” | Must coordinate checkpoints, offsets, and sink transactions/idempotent writes. |
+| “Per-worker `HashSet` gives global dedup.” | Same key on two workers can be accepted twice. |
+| “Same `eventId` is always a harmless duplicate.” | Compare payloads and check conflicts/versions per contract. |
+| “Late events are duplicates.” | Late arrival and duplication are two independent dimensions. |
+| “Reducing RAM always raises throughput.” | Off-heap/external state stores add I/O, network, contention, and latency. |
 
-## 13. Tự kiểm tra
+## 13. Self-Check
 
-### Câu hỏi
+### Questions
 
-1. Vì sao một `HashSet` giữ mọi `eventId` có thể tăng bộ nhớ liên tục trong streaming vô hạn?
-2. Nguồn có 20.000 **khóa mới/giây**, TTL 120 giây. Ước lượng số khóa trong state ổn định là bao nhiêu?
-3. Cùng `eventId=E-01` được nhận lúc 10:00:00, replay lúc 10:00:02 và 10:00:06; TTL cố định từ lần đầu là 5 giây. Bộ TTL sẽ phân loại lần nhận cuối ra sao?
-4. Nếu muốn chống tính tiền hai lần ngay cả khi replay sau 30 ngày, bộ `HashMap` với TTL 10 phút có đủ không? Cần thêm điều gì?
-5. Bloom filter báo một khóa **có thể đã xuất hiện**. Có được phép tự bỏ qua giao dịch mới ở hệ thống kế toán không?
-6. Dữ liệu chỉ có 1 triệu khóa, false positive mục tiêu 1%. Bloom filter lý thuyết cần xấp xỉ bao nhiêu bit? Tại sao con số đó không phải toàn bộ RAM tiêu thụ?
-7. Một nguồn có `eventId=E-02` giá 20.000 VND, sau đó cùng ID nhưng giá 25.000 VND. Đây là replay bình thường hay tình huống khác?
-8. Hai worker nhận đồng thời cùng `eventId`. Vì sao thao tác `containsKey()` rồi `put()` ở cache riêng của từng worker không bảo đảm đúng một lần?
-9. Nếu một pipeline có khả năng replay từ checkpoint cách hiện tại một giờ, cần đặt những câu hỏi gì trước khi chọn TTL 10 phút?
-10. Tại sao `Stream.distinct()` dựa trên `record(eventId, receivedAt, amount)` có thể không loại được replay cùng sự kiện?
-11. Trong ví dụ Java, tại sao `ExactDeduper` tổng hợp 60.000 VND nhưng `TtlDeduper` tổng hợp 70.000 VND?
-12. Với 6 lần nhận và các trạng thái `NEW=3`, `DUPLICATE=2`, `CONFLICT=1`, bất biến đối soát là gì?
-13. Nếu chỉ lưu `lastAppliedVersion` thay cho mọi ID, điều kiện nghiệp vụ và dữ liệu nguồn nào phải được xác nhận?
+1. Why can a `HashSet` keeping every `eventId` grow memory endlessly in unbounded streaming?
+2. A source has 20,000 **new keys/sec** with a 120-second TTL. Estimate steady-state key count in state.
+3. The same `eventId=E-01` arrives at `10:00:00`, replays at `10:00:02` and `10:00:06`; fixed TTL from first sighting is 5 seconds. How does the TTL deduplicator classify the last arrival?
+4. To prevent double-charging even on a replay 30 days later, is an in-memory `HashMap` with a 10-minute TTL enough? What else is needed?
+5. A Bloom filter reports a key **may have appeared**. Can an accounting system automatically skip the new transaction?
+6. Dataset has 1 million keys, 1% target false positive. Roughly how many bits does a theoretical Bloom filter need? Why is that not the entire RAM consumption?
+7. A source sends `eventId=E-02` with price 20,000 VND, then the same ID with price 25,000 VND. Is this a normal replay or something else?
+8. Two workers concurrently receive the same `eventId`. Why do `containsKey()` followed by `put()` in separate worker caches fail to guarantee once-only processing?
+9. If a pipeline can replay from a checkpoint one hour behind, what questions must you ask before picking a 10-minute TTL?
+10. Why can `Stream.distinct()` on `record(eventId, receivedAt, amount)` fail to eliminate a replay of the same event?
+11. In the Java example, why does `ExactDeduper` total 60,000 VND while `TtlDeduper` totals 70,000 VND?
+12. With 6 deliveries and outcomes `NEW=3`, `DUPLICATE=2`, `CONFLICT=1`, what is the reconciliation invariant?
+13. If retaining only `lastAppliedVersion` instead of all IDs, what business and source-data conditions must be verified?
 
-### Đáp án gợi ý
+### Suggested Answers
 
-1. Vì mỗi **khóa mới** cần được ghi nhớ và không có chính sách loại bỏ; số khóa duy nhất tăng theo thời gian.
-2. \(20000\times120=2400000\), tức khoảng **2,4 triệu khóa**, chưa tính metadata và sai lệch tải.
-3. Lần đầu `NEW`, lần giây thứ 2 `DUPLICATE`, lần giây thứ 6 có thể **`NEW`** vì khóa gốc đã hết TTL.
-4. **Không.** Cần lớp idempotency/unique key bền vững ở sink, lưu lịch sử đủ dài hoặc cơ chế nghiệp vụ có bảo đảm tương đương.
-5. **Không**, nếu yêu cầu không bỏ sót sự kiện; phải xác minh ở lớp chính xác trước quyết định.
-6. Khoảng **9,6 triệu bit**, tương đương khoảng 1,2 MB bit array; thực tế còn bộ đệm, metadata, hash và backend.
-7. Là **xung đột hoặc bản sửa** cần hợp đồng version/correction; không được tự phân loại thành replay giống hệt.
-8. Vì hai worker có thể đồng thời thấy “chưa có” rồi đều ghi; cần khóa duy nhất hoặc ghi có điều kiện nguyên tử và phối hợp với sink.
-9. Xác định horizon replay thực tế, khôi phục state/checkpoint, khả năng lớp sink chống trùng, chính sách đối với replay vượt TTL và độ trễ/bộ nhớ cho phép.
-10. Vì `receivedAt` khác làm record không bằng nhau dù `eventId` và payload nghiệp vụ giống nhau.
-11. E-01 ở giây thứ 6 vẫn là duplicate đối với bộ nhớ cả batch, nhưng **bị xem là mới** sau TTL 5 giây, khiến 10.000 VND được cộng thêm.
-12. **6 = 3 + 2 + 1**, với điều kiện mỗi lần nhận chỉ được gán đúng một trạng thái.
-13. Cần nguồn cấp version đáng tin theo từng entity, quy tắc xử lý thứ tự/gap và cách phát hiện hoặc giải quyết conflict khi version cũ xuất hiện.
+1. Because every **new key** must be remembered without an eviction policy; unique key count increases over time.
+2. \(20000\times120=2400000\), or roughly **2.4 million keys**, excluding metadata and traffic spikes.
+3. First is `NEW`, second at 2s is `DUPLICATE`, third at 6s may be **`NEW`** because the original key expired.
+4. **No.** Needs a durable idempotency/unique-key layer at the sink, sufficiently long history retention, or equivalent business safeguards.
+5. **No**, if missing events is unacceptable; verify against an exact store before deciding.
+6. Roughly **9.6 million bits**, about 1.2 MB bit array; in practice add buffers, metadata, hashing, and backend overhead.
+7. It is a **conflict or amendment** requiring a version/correction contract; do not auto-classify as an identical replay.
+8. Because both workers can see “absent” simultaneously and both write; requires unique keys or atomic conditional writes coordinated with the sink.
+9. Identify real replay horizon, state/checkpoint recovery, sink duplicate protection, post-TTL replay policy, and acceptable latency/memory.
+10. Because differing `receivedAt` makes records unequal even when `eventId` and business payload match.
+11. `E-01` at second 6 is still a duplicate for full-batch memory, yet **is treated as new** after the 5-second TTL, adding another 10,000 VND.
+12. **6 = 3 + 2 + 1**, provided every delivery receives exactly one classification.
+13. Requires reliable per-entity versioning from the source, gap/ordering rules, and conflict detection/resolution when older versions appear.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Dedup là bài toán về khóa, thời gian ghi nhớ và trạng thái**; trước khi chọn cấu trúc phải xác định đơn vị, namespace, phạm vi và hành vi với xung đột.
-- **Giữ state càng lâu càng phát hiện replay xa hơn**, nhưng tốn bộ nhớ, đĩa, checkpoint và chi phí vận hành. TTL giảm chi phí bằng cách thu hẹp khả năng nhớ khóa.
-- **Trạng thái TTL chỉ bảo đảm dedup trong khoảng còn nhớ**; replay ngoài TTL có thể lọt, nên nghiệp vụ nghiêm ngặt cần lớp idempotency bền vững khác.
-- **Bloom filter tiết kiệm bộ nhớ nhưng có false positive**; không nên dùng quyết định “có thể đã thấy” để bỏ giao dịch mà không xác minh khi tính đúng đắn là bắt buộc.
-- **Batch, streaming và phân tán** cần thiết kế thêm thứ tự/window, state backend, retention, checkpoint, nguồn replay, backpressure và sink consistency.
-- **Đo lường và đối soát** phải bao gồm khóa mới, replay, conflict, state size, eviction, latency và tính đúng của kết quả đầu ra.
+- **Dedup is a problem of keys, retention duration, and state**; before choosing structures, define unit, namespace, scope, and conflict behavior.
+- **Keeping state longer catches older replays**, at the cost of memory, disk, checkpoints, and operations. TTL trades key-retention scope for lower cost.
+- **TTL state guarantees dedup only within its remembered window**; replays past TTL can slip through, so strict business flows need another durable idempotency layer.
+- **Bloom filters save memory yet have false positives**; never rely on “possibly seen” to drop transactions unverified when correctness is mandatory.
+- **Batch, streaming, and distributed pipelines** require designing ordering/windows, state backends, retention, checkpoints, replay sources, backpressure, and sink consistency.
+- **Measurement and reconciliation** must cover new keys, replays, conflicts, state size, evictions, latency, and output accuracy.
 
-Trong **DATA_PROCESSING**, cách khử trùng lặp chỉ thật sự phù hợp khi nó bảo vệ được ngữ nghĩa của các công đoạn **chuẩn hóa, lọc, biến đổi, join, gom nhóm và tổng hợp**. Hãy ghi rõ **“Ta có thể nhớ một sự kiện trong bao lâu?”**, **“Sau khi quên khóa thì điều gì được phép xảy ra?”** và **“Lớp nào bảo đảm tác động nghiệp vụ không bị nhân đôi?”** trước khi tối ưu bộ nhớ.
+In **DATA_PROCESSING**, deduplication is truly sound only when it protects the semantics of **normalization, filtering, transformation, joins, grouping, and aggregation**. Explicitly document **“How long can we remember an event?”**, **“What is permitted after a key is forgotten?”**, and **“Which layer guarantees business effects are never doubled?”** before optimizing memory.

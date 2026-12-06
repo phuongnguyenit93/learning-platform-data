@@ -1,50 +1,50 @@
-# Phát nhầm Queue/Topic và nhầm anycast/multicast
+# Sending to the Wrong Queue/Topic and Confusing Anycast/Multicast
 
-> **Chương:** Chẩn đoán sự cố  
-> **Phạm vi:** Điều tra trường hợp producer gửi thành công nhưng consumer không nhận, chỉ một hệ thống nhận trong khi mong đợi fan-out, nhiều consumer chia sai message, hoặc message nằm ở destination khác dự kiến. Bài đối chiếu **JMS Queue/Topic** của ActiveMQ Classic và **address/queue/routing type ANYCAST/MULTICAST** của Artemis. Ví dụ dùng Java 17 và Jakarta Messaging; tên destination và cấu hình phải khớp broker/protocol đang chạy.
+> **Chapter:** Troubleshooting  
+> **Scope:** Investigating cases where a producer sends successfully but a consumer receives nothing, only one system receives when fan-out is expected, multiple consumers split messages incorrectly, or messages land in an unexpected destination. This guide compares ActiveMQ Classic **JMS Queue/Topic** with Artemis **address/queue/routing type ANYCAST/MULTICAST**. Examples use Java 17 and Jakarta Messaging; destination names and configurations must match your running broker/protocol.
 
-## 1. Nhận diện triệu chứng trước khi đổi cấu hình
+## 1. Identify Symptoms Before Changing Configuration
 
-Một producer gửi event OrderConfirmed tới orders.events và log “send OK”. Billing nhận được nhưng Analytics không thấy; hoặc hai consumer Billing đều mong nhận cùng event nhưng chỉ một consumer nhận. Hai tình huống này có thể là **hành vi đúng của Queue/ANYCAST**, hoặc là **lỗi dùng nhầm destination type** nếu yêu cầu là pub/sub.
+A producer sends an `OrderConfirmed` event to `orders.events` and logs "send OK." Billing receives it, yet Analytics sees nothing; or two Billing consumers both expect the same event, yet only one receives it. Both behaviors can be **correct Queue/ANYCAST behavior**, or a **destination type misuse** when pub/sub is required.
 
-| Triệu chứng | Nguyên nhân cần kiểm tra đầu tiên |
+| Symptom | First cause to check |
 |---|---|
-| Producer gửi thành công, queue có backlog nhưng listener Topic không nhận | Producer dùng Queue trong khi consumer dùng Topic; hoặc ngược lại |
-| Chỉ một trong nhiều hệ thống nhận event | Producer gửi queue/ANYCAST, trong khi mong muốn multicast fan-out |
-| Hai replica cùng service không chia đều công việc | Mỗi replica vô tình tạo subscription riêng thay vì cùng consume một queue/subscription |
-| Nhiều hệ thống cùng nhận nhưng một hệ thống bị nhận lặp | Có nhiều subscription/queue cho cùng logical consumer, bridge/fan-out lặp hoặc consumer redelivery |
-| Artemis address tồn tại nhưng queue không có message | Routing type của message không khớp queue binding, address không có queue phù hợp hoặc queue filter loại message |
-| Topic không có subscriber lúc publish, sau đó subscriber mới không thấy event cũ | Non-durable subscription không giữ message trước khi subscriber tồn tại |
-| Console hiển thị queue và topic cùng tên, nhưng message chỉ nằm một bên | Queue và Topic là hai loại destination khác nhau; cùng chuỗi tên không làm chúng trở thành một |
+| Producer succeeds, queue builds backlog, Topic listener receives nothing | Producer uses Queue while consumer uses Topic, or vice versa |
+| Only one of several systems receives the event | Producer sends to queue/ANYCAST when multicast fan-out is intended |
+| Two replicas of the same service do not load-balance work | Each replica accidentally creates its own subscription instead of sharing one queue/subscription |
+| Multiple systems receive, yet one system receives duplicates | Multiple subscriptions/queues for the same logical consumer, duplicate bridge/fan-out, or consumer redelivery |
+| Artemis address exists, yet queue has no messages | Message routing type does not match queue binding, address lacks matching queue, or queue filter excludes message |
+| Topic had no subscriber at publish time; new subscriber misses old events | Non-durable subscription does not retain messages published before subscriber existed |
+| Console shows both queue and topic with same name, messages only on one side | Queue and Topic are distinct destination types; identical name strings do not merge them |
 
-**Không bắt đầu bằng việc đổi default routing type toàn broker hoặc purge destination.** Trước hết xác định producer đang dùng API nào, destination type nào, broker nào và consumer đang đăng ký ở đâu.
+**Do not start by changing the broker-wide default routing type or purging destinations.** First identify which API, destination type, and broker the producer uses, and where consumers are registered.
 
-## 2. Phân biệt Queue, Topic và routing type
+## 2. Distinguish Queue, Topic, and Routing Type
 
-### 2.1. Ngữ nghĩa JMS
+### 2.1. JMS semantics
 
-| API JMS | Mô hình | Khi có hai consumer |
+| JMS API | Model | With two consumers |
 |---|---|---|
-| Queue | Point-to-point / competing consumers | Hai consumer cùng một queue chia nhau message; một lần giao bình thường chỉ tới một consumer |
-| Topic | Publish/subscribe | Mỗi subscription nhận một bản; hai subscription độc lập đều có thể nhận cùng event |
-| Shared Topic subscription | Một subscription được chia sẻ | Nhiều consumer cùng subscription cạnh tranh message của subscription đó |
+| Queue | Point-to-point / competing consumers | Two consumers on one queue split messages; a normal delivery goes to one consumer |
+| Topic | Publish/subscribe | Each subscription gets a copy; two independent subscriptions can both receive the same event |
+| Shared Topic subscription | One shared subscription | Multiple consumers on the same subscription compete for messages within that subscription |
 
-Nếu hai instance Billing cần scale-out và cùng xử lý một công việc, chúng nên cùng đọc **một queue hoặc một shared subscription**. Nếu Billing và Analytics đều phải nhận event, mỗi hệ thống cần **subscription/queue độc lập**.
+If two Billing instances need to scale out and process one workload together, both should read from **one queue or one shared subscription**. If Billing and Analytics must each receive every event, each system needs an **independent subscription/queue**.
 
-### 2.2. Artemis address, queue và routing type
+### 2.2. Artemis address, queue, and routing type
 
-Artemis tách ba thành phần:
+Artemis separates three concepts:
 
-- **Address:** nơi producer gửi message.
-- **Queue:** nơi consumer lấy message; queue được bind vào address.
-- **Routing type:** quyết định message đi vào một queue hay tất cả queue phù hợp trên address.
+- **Address:** target where producers send messages.
+- **Queue:** target where consumers pull messages; queues bind to an address.
+- **Routing type:** determines whether messages route to one queue or all matching queues on the address.
 
-| Routing type | Kết quả định tuyến | Mô hình gần tương ứng |
+| Routing type | Routing outcome | Closest equivalent model |
 |---|---|---|
-| ANYCAST | Gửi tới **một queue phù hợp** trên address | JMS Queue / competing consumers |
-| MULTICAST | Gửi tới **mọi multicast queue** trên address | JMS Topic / pub-sub |
+| ANYCAST | Routes to **one matching queue** on the address | JMS Queue / competing consumers |
+| MULTICAST | Routes to **every multicast queue** on the address | JMS Topic / pub-sub |
 
-Một address có thể bind nhiều queue. Với ANYCAST, broker chọn một queue phù hợp; nhiều consumer trên **cùng queue** tiếp tục chia message. Với MULTICAST, mỗi queue nhận một bản độc lập; nếu một queue có nhiều consumer (ví dụ shared subscription), các consumer đó chia bản của queue.
+One address can bind multiple queues. With ANYCAST, the broker selects one matching queue; multiple consumers on **that same queue** compete for messages. With MULTICAST, each queue gets an independent copy; if one queue has multiple consumers (e.g., a shared subscription), those consumers share that queue's copy.
 
 ```text
 ANYCAST: producer -> address -> one queue -> consumer A OR consumer B
@@ -56,15 +56,15 @@ MULTICAST: producer -> address -> queue Billing   -> Billing consumer(s)
                            +-> queue Inventory -> Inventory consumer(s)
 ```
 
-**Đừng đồng nhất “hai consumer” với “hai subscription”.** Hai consumer trên một queue ANYCAST không nhận hai bản giống nhau; hai multicast subscription queue mới tạo fan-out giữa hai nhóm.
+**Do not equate "two consumers" with "two subscriptions."** Two consumers on an ANYCAST queue do not receive two identical copies; two multicast subscription queues create fan-out between two groups.
 
-## 3. JMS Queue và Topic được ánh xạ ra sao?
+## 3. How Are JMS Queues and Topics Mapped?
 
-### 3.1. ActiveMQ Classic: cùng tên không có nghĩa cùng destination
+### 3.1. ActiveMQ Classic: same name does not mean same destination
 
-Trong Classic, queue và topic là hai loại destination riêng. Producer tạo Queue tên orders.events sẽ gửi vào queue orders.events; consumer tạo Topic cùng tên đang subscribe một topic orders.events khác. Không có quy tắc tự động chuyển message giữa hai loại.
+In Classic, queue and topic are two separate destination types. A producer creating Queue `orders.events` sends to the queue `orders.events`; a consumer creating Topic with the same name subscribes to a different topic `orders.events`. No automatic rule moves messages between the two types.
 
-Ví dụ sai khi muốn pub/sub:
+Broken example when pub/sub is intended:
 
 ```java
 // Producer: point-to-point
@@ -76,9 +76,9 @@ Topic topic = context.createTopic("orders.events");
 JMSConsumer consumer = context.createConsumer(topic);
 ```
 
-Consumer Topic không nhận message từ Queue chỉ vì chuỗi tên giống nhau. Trong Web Console/JMX, hãy kiểm tra destinationType=Queue và destinationType=Topic riêng biệt.
+A Topic consumer does not receive messages from a Queue merely because their name strings match. In Web Console/JMX, inspect `destinationType=Queue` and `destinationType=Topic` separately.
 
-Ví dụ đúng nếu mục tiêu là fan-out Topic:
+Correct example if Topic fan-out is the goal:
 
 ```java
 Topic destination = context.createTopic("orders.events");
@@ -88,9 +88,9 @@ JMSConsumer billing = context.createConsumer(destination);
 JMSConsumer analytics = context.createConsumer(destination);
 ```
 
-Hai consumer trên tạo hai subscription không durable riêng theo semantics JMS. Trong test thật, phải đăng ký chúng **trước khi publish**; nếu muốn giữ event khi một hệ thống offline, tạo durable subscription theo identity riêng cho hệ thống đó.
+The two consumers above create two independent non-durable subscriptions per JMS semantics. In a real test, both must be registered **before publishing**; to retain events while a system is offline, create a durable subscription with a distinct identity for that system.
 
-Nếu mục tiêu là queue work distribution, cả producer lẫn consumer dùng Queue:
+If queue work distribution is the goal, both producer and consumers must use Queue:
 
 ```java
 Queue destination = context.createQueue("orders.work");
@@ -100,22 +100,22 @@ JMSConsumer workerA = context.createConsumer(destination);
 JMSConsumer workerB = context.createConsumer(destination);
 ```
 
-workerA và workerB cạnh tranh cùng queue; không viết test đòi cả hai nhận cùng message.
+`workerA` and `workerB` compete on the same queue; do not write tests expecting both to receive the same message.
 
-### 3.2. Artemis: JMS semantics ánh xạ sang ANYCAST/MULTICAST
+### 3.2. Artemis: JMS semantics map to ANYCAST/MULTICAST
 
-Artemis ánh xạ JMS Queue thành address cùng tên với một anycast queue cùng tên. Tất cả JMS consumers của queue đó chia message. JMS Topic được ánh xạ thành address cùng tên; mỗi subscription là một multicast queue. Các message gửi tới Topic được route tới mọi subscription queue đang tồn tại.
+Artemis maps a JMS Queue to an address of the same name with an anycast queue of the same name. All JMS consumers of that queue share messages. A JMS Topic maps to an address of the same name; each subscription is a multicast queue. Messages sent to the Topic route to all existing subscription queues.
 
 | JMS destination | Artemis address | Queue/routing type |
 |---|---|---|
-| createQueue("orders.work") | orders.work | Queue orders.work, ANYCAST |
-| createTopic("orders.events") | orders.events | Multicast subscription queue cho từng subscriber |
+| `createQueue("orders.work")` | `orders.work` | Queue `orders.work`, ANYCAST |
+| `createTopic("orders.events")` | `orders.events` | Multicast subscription queue per subscriber |
 
-Đây là lý do một JMS Queue producer không nên được ghép với JMS Topic consumer cùng tên để tạo fan-out: hai bên yêu cầu routing semantics khác nhau. Nếu broker có address cùng lúc bind anycast và multicast queues, message có routing type không khớp queue vẫn không được route vào queue đó.
+This is why a JMS Queue producer should not be paired with a JMS Topic consumer of the same name to achieve fan-out: the two sides require different routing semantics. Even if an address on the broker binds both anycast and multicast queues, a message with a non-matching routing type will not route to the other queue type.
 
-### 3.3. Cấu hình Artemis tường minh để tránh nhầm
+### 3.3. Explicit Artemis configuration to prevent confusion
 
-Đặt fragment sau bên trong phần addresses hiện có trong broker.xml:
+Place the following fragment inside the existing `addresses` section of `broker.xml`:
 
 ```xml
 <addresses>
@@ -131,9 +131,9 @@ Artemis ánh xạ JMS Queue thành address cùng tên với một anycast queue 
 </addresses>
 ```
 
-orders.work dành cho một nhóm worker cạnh tranh. orders.events dành cho subscriber; broker tạo subscription queue khi consumer Topic đăng ký theo semantics JMS. Với Topic, durable/non-durable subscription quyết định vòng đời và identity queue tương ứng. Nếu chưa có subscription queue trên address multicast, message không có nơi nhận và có thể bị drop theo mapping hiện hành.
+`orders.work` serves a competing worker group. `orders.events` serves subscribers; the broker creates subscription queues when Topic consumers register per JMS semantics. For Topics, durable/non-durable subscriptions determine queue lifecycle and identity. If no subscription queue exists yet on a multicast address, messages have nowhere to route and may be dropped under default behavior.
 
-Nếu cần provision queue cho một nhóm cụ thể, khai báo queue dưới multicast của address. Ví dụ hai subscription queue độc lập:
+To pre-provision queues for specific groups, declare queues under the address's `multicast` element. Example of two independent subscription queues:
 
 ```xml
 <address name="orders.events">
@@ -148,41 +148,41 @@ Nếu cần provision queue cho một nhóm cụ thể, khai báo queue dưới 
 </address>
 ```
 
-Đây là queue cấu hình tường minh; nếu consumer dùng JMS Topic subscription được quản lý tự động, không tạo thêm queue thứ hai cho cùng một hệ thống nếu không chủ đích, vì mỗi queue multicast nhận một bản độc lập.
+These are explicitly configured queues; if consumers use automatically managed JMS Topic subscriptions, do not create a second queue for the same system unintentionally, because every multicast queue receives an independent copy.
 
-## 4. Quy trình điều tra theo từng bước
+## 4. Step-by-Step Investigation Workflow
 
-### Bước 1 — Ghi lại destination type thực tế ở cả producer và consumer
+### Step 1 — Record actual destination types on both producer and consumer
 
-Không chỉ ghi tên destination. Thu thập:
+Do not record only the destination name. Collect:
 
-| Thông tin | Producer | Consumer |
+| Information | Producer | Consumer |
 |---|---|---|
-| Broker endpoint và protocol | Host/port, OpenWire/Core/AMQP/STOMP | Host/port và protocol |
-| API tạo destination | createQueue hay createTopic | createConsumer(queue) hay createConsumer(topic) |
-| Tên vật lý | Destination name nguyên vẹn | Destination/subscription name |
-| Routing expectation | Một worker hay nhiều hệ thống | Competing consumer hay fan-out subscriber |
+| Broker endpoint and protocol | Host/port, OpenWire/Core/AMQP/STOMP | Host/port and protocol |
+| Destination creation API | `createQueue` or `createTopic` | `createConsumer(queue)` or `createConsumer(topic)` |
+| Physical name | Exact destination name | Destination/subscription name |
+| Routing expectation | Single worker or multiple systems | Competing consumer or fan-out subscriber |
 | Identity | Producer/service/version | clientID, subscription name, consumer group |
 | Filter | Message properties, TTL | Selector, durable/shared subscription |
 
-Nếu producer và consumer chạy qua protocol khác nhau, kiểm tra mapping của **protocol manager** trên broker. Một tên STOMP/AMQP destination chung không tự nói rõ đó là JMS Queue hay Topic nếu acceptor/protocol mapping không quy định.
+If producer and consumer run over different protocols, inspect the broker's **protocol manager** mapping. A generic STOMP/AMQP destination name does not implicitly clarify Queue vs. Topic unless acceptor/protocol mappings define it.
 
-### Bước 2 — Xác nhận broker và namespace
+### Step 2 — Confirm broker and namespace
 
-Đảm bảo producer và consumer đang nối cùng cluster/broker topology, virtual host/tenant phù hợp và đúng môi trường. Lỗi thường gặp là producer gửi staging còn consumer đọc local, hoặc hai ứng dụng dùng hostname alias khác nhau dẫn đến hai broker độc lập.
+Ensure producer and consumer connect to the same cluster/broker topology, virtual host/tenant, and environment. A common mistake is the producer sending to staging while the consumer reads locally, or two apps using different hostname aliases resolving to two independent brokers.
 
-Kiểm tra:
+Check:
 
-- Broker product/version (Classic hay Artemis).
-- Endpoint/protocol thực tế từ cấu hình runtime, không chỉ file YAML.
-- Tên address/destination sau khi loại bỏ prefix protocol nếu có.
-- Security principal có quyền send/consume trên destination dự kiến.
+- Broker product/version (Classic or Artemis).
+- Actual endpoint/protocol from runtime config, not just YAML files.
+- Address/destination name after stripping any protocol prefixes.
+- Security principal permissions to send/consume on the expected destination.
 
-### Bước 3 — Dùng một event đánh dấu duy nhất
+### Step 3 — Use a single uniquely marked event
 
-Gửi một message thử có property eventId duy nhất, testRunId và eventType; dùng payload không chứa dữ liệu nhạy cảm. Ghi lại JMSMessageID, timestamp và destination. Tránh gửi nhiều event cùng lúc khi chưa biết message đầu tiên đi đâu.
+Send one test message carrying a unique `eventId`, `testRunId`, and `eventType`, with a non-sensitive payload. Record `JMSMessageID`, timestamp, and destination. Avoid sending multiple events at once before knowing where the first message goes.
 
-Ví dụ marker:
+Marker example:
 
 ```java
 TextMessage message = context.createTextMessage("ROUTE_PROBE");
@@ -192,46 +192,46 @@ message.setStringProperty("eventType", "RouteProbe");
 producer.send(destination, message);
 ```
 
-Chỉ gửi marker vào queue/topic lab hoặc môi trường được phép. Không dùng queue thanh toán/đơn hàng production để dò routing.
+Send markers only into lab queues/topics or authorized environments. Never use production payment/order queues to probe routing.
 
-### Bước 4 — Tìm message ở đúng loại destination
+### Step 4 — Locate the message on the right destination type
 
 **ActiveMQ Classic**
 
-- Mở Web Console và kiểm tra tab Queues lẫn Topics; cùng tên có thể xuất hiện ở hai loại riêng.
-- Với JMX, tìm MBean có destinationType=Queue hoặc destinationType=Topic.
-- Với Queue, đọc QueueSize, EnqueueCount, DequeueCount, ConsumerCount, InFlightCount.
-- Với Topic, kiểm tra subscribers/durable subscribers và trạng thái từng subscription; không lấy QueueSize của một queue khác làm đại diện cho Topic.
+- Open Web Console and check both the Queues and Topics tabs; identical names can appear under both types.
+- With JMX, look for MBeans with `destinationType=Queue` or `destinationType=Topic`.
+- For Queues, read `QueueSize`, `EnqueueCount`, `DequeueCount`, `ConsumerCount`, `InFlightCount`.
+- For Topics, inspect subscribers/durable subscribers and each subscription's state; never use another queue's `QueueSize` as a proxy for a Topic.
 
 **Artemis**
 
-- Xem address producer gửi tới.
-- Kiểm tra các queue binding trên address và routing type của từng queue.
-- Với ANYCAST, xác định queue nào được chọn và consumer nào đang cạnh tranh trên queue đó.
-- Với MULTICAST, xác nhận có subscription queue cho từng subscriber; kiểm tra message count và consumer count theo queue.
-- Nếu dùng FQQN, xác nhận đúng cặp address::queue; FQQN trỏ thẳng vào queue cụ thể, có thể làm thay đổi nơi consumer đọc so với việc subscribe Topic thông thường.
+- Inspect the address the producer sends to.
+- Inspect queue bindings on that address and the routing type of each queue.
+- For ANYCAST, identify which queue was selected and which consumers compete on it.
+- For MULTICAST, verify a subscription queue exists per subscriber; check message count and consumer count per queue.
+- If using FQQN, verify the exact `address::queue` pair; FQQN points directly to a specific queue, which changes where the consumer reads compared to subscribing to a regular Topic.
 
-Nếu address tồn tại nhưng không có queue binding phù hợp, producer có thể gửi thành công ở mức transport mà không tạo được đường giao tới consumer mong đợi. Kiểm tra routing type và queue binding trước khi kết luận message đã mất.
+If an address exists without a matching queue binding, the producer may succeed at the transport level without creating a delivery path to the expected consumer. Check routing type and queue bindings before concluding the message was lost.
 
-### Bước 5 — Kiểm tra selector, expiry và subscription
+### Step 5 — Check selectors, expiry, and subscriptions
 
-Sau khi xác nhận routing type đúng, kiểm tra các điều kiện khiến message không tới callback:
+Once the routing type is confirmed correct, check conditions preventing callbacks from receiving messages:
 
-- JMS selector có khớp property và kiểu dữ liệu không? eventType = 'OrderConfirmed' không khớp nếu producer không đặt property hoặc đặt sai kiểu.
-- Queue filter có loại message trước khi vào queue không?
-- Message có JMSExpiration/TTL đã hết hạn không?
-- Topic subscriber có tồn tại **trước khi publish** nếu là non-durable không?
-- Durable subscriber có đúng clientID và subscription name không?
-- Consumer có đang subscribe nhầm address/subscription queue hoặc dùng selector sai?
-- User có quyền consume trên queue/subscription thực tế không?
+- Does the JMS selector match properties and data types? `eventType = 'OrderConfirmed'` will not match if the producer omitted the property or used the wrong type.
+- Is a queue filter excluding the message before it enters the queue?
+- Has `JMSExpiration`/TTL expired?
+- Did a non-durable Topic subscriber exist **before publish**?
+- Does a durable subscriber have the exact `clientID` and subscription name?
+- Is the consumer subscribing to the wrong address/subscription queue or using the wrong selector?
+- Does the user have consume permission on the actual queue/subscription?
 
-Queue filter và consumer selector có vị trí khác nhau: queue filter quyết định message có được route vào queue; selector quyết định consumer nào nhìn thấy message đã nằm trong queue. Đừng sửa routing type khi nguyên nhân thật là selector không khớp.
+Queue filters and consumer selectors sit at different points: queue filters decide whether a message routes into the queue; selectors decide which consumer sees messages already in the queue. Do not change routing types when the real cause is a non-matching selector.
 
-## 5. Dấu hiệu nhầm ANYCAST và MULTICAST trên Artemis
+## 5. Signs of Confusing ANYCAST and MULTICAST on Artemis
 
-### 5.1. Đòi fan-out nhưng cấu hình ANYCAST
+### 5.1. Expecting fan-out with ANYCAST configured
 
-Ví dụ address chỉ có anycast queue:
+Example address with only an anycast queue:
 
 ```xml
 <address name="events.orders">
@@ -241,41 +241,41 @@ Ví dụ address chỉ có anycast queue:
 </address>
 ```
 
-Hai hệ thống Billing và Analytics cùng tạo consumer trên queue events.orders. Chúng **chia việc**, không cùng nhận một bản event. Cách sửa phụ thuộc ý định:
+Both Billing and Analytics create consumers on queue `events.orders`. They **split the work** rather than each receiving a copy. The fix depends on intent:
 
-- Nếu chỉ một service cần xử lý, giữ ANYCAST và đặt nhiều replica cùng queue.
-- Nếu nhiều hệ thống đều cần event, chuyển thiết kế sang MULTICAST với subscription queue riêng cho từng hệ thống; bảo đảm durable subscription/queue được tạo trước khi cần giữ backlog.
+- If only one service should process it, keep ANYCAST and put multiple replicas on the same queue.
+- If multiple systems all need the event, change the design to MULTICAST with a dedicated subscription queue per system; ensure durable subscriptions/queues exist before retaining backlog is required.
 
-### 5.2. Đòi competing consumers nhưng cấu hình MULTICAST
+### 5.2. Expecting competing consumers with MULTICAST configured
 
-Ví dụ address có hai multicast queues worker.a và worker.b. Mỗi message được route tới **cả hai queue**. Nếu mỗi queue có một worker, cả hai worker đều xử lý một bản; đây là fan-out, không phải load balancing trên một queue.
+Example address with two multicast queues `worker.a` and `worker.b`. Every message routes to **both queues**. If each queue has a worker, both workers process a copy; that is fan-out, not load balancing across one queue.
 
-Nếu chỉ cần một trong hai worker xử lý mỗi message, dùng một ANYCAST queue và cho cả hai worker consume cùng queue. Không tạo hai anycast queues riêng rồi dựa vào tên gọi để giả định consumer tự chia sẻ một hàng đợi; kiểm tra queue binding thực tế.
+If only one worker should process each message, use a single ANYCAST queue and have both workers consume from that same queue. Do not create two separate anycast queues and assume by naming alone that consumers share one queue; verify actual queue bindings.
 
-### 5.3. Mixed routing type trên cùng address
+### 5.3. Mixing routing types on the same address
 
-Artemis cho phép address có cả anycast và multicast queues, nhưng tài liệu khuyến cáo đây thường là anti-pattern. Message có routing type cụ thể chỉ được route tới queue phù hợp; do đó:
+Artemis allows an address to have both anycast and multicast queues, yet the documentation notes this is generally an anti-pattern. A message with a given routing type routes only to matching queues; thus:
 
-- Producer Queue/ANYCAST không tự fan-out sang multicast subscription queues.
-- Producer Topic/MULTICAST không tự đi vào anycast work queue.
-- Một address có queue cả hai loại làm dashboard khó đọc và khiến client phụ thuộc protocol/default.
+- A Queue/ANYCAST producer does not automatically fan out to multicast subscription queues.
+- A Topic/MULTICAST producer does not automatically enter an anycast work queue.
+- An address holding both queue types makes dashboards confusing and makes clients sensitive to protocol/default settings.
 
-Thiết kế dễ vận hành hơn là dùng tên address thể hiện ý định riêng, ví dụ orders.work cho ANYCAST và orders.events cho MULTICAST. Nếu phải dùng chung address vì tương thích, ghi rõ routing type và kiểm thử từng protocol.
+A cleaner operational design uses distinct addresses reflecting intent, such as `orders.work` for ANYCAST and `orders.events` for MULTICAST. If sharing an address is mandatory for compatibility, document routing types explicitly and test each protocol.
 
-### 5.4. Kiểm tra default-address-routing-type
+### 5.4. Check `default-address-routing-type`
 
-Artemis có thể tự tạo address/queue để hỗ trợ protocol. Các address-setting có:
+Artemis can auto-create addresses/queues to support protocols. Relevant `address-setting` options include:
 
-- default-address-routing-type
-- default-queue-routing-type
-- auto-create-addresses
-- auto-create-queues
-- auto-delete-addresses
-- auto-delete-queues
+- `default-address-routing-type`
+- `default-queue-routing-type`
+- `auto-create-addresses`
+- `auto-create-queues`
+- `auto-delete-addresses`
+- `auto-delete-queues`
 
-Default routing type chỉ là **fallback khi broker không suy ra được semantics từ client/protocol hoặc cấu hình tường minh**. JMS Queue và JMS Topic vốn mang semantics riêng nên không kết luận chỉ từ default global. Với generic destination của protocol khác, default có thể ảnh hưởng trực tiếp. Đọc address-setting khớp address cụ thể và cấu hình acceptor/protocol trước khi thay.
+Default routing type is only a **fallback when the broker cannot infer semantics from the client/protocol or explicit configuration**. JMS Queue and JMS Topic carry inherent semantics, so do not diagnose solely from global defaults. For generic destinations in other protocols, defaults can directly dictate behavior. Read the `address-setting` matching the specific address and acceptor/protocol configuration before changing it.
 
-Ví dụ address-setting hẹp cho một namespace lab:
+Example narrow `address-setting` for a lab namespace:
 
 ```xml
 <address-settings>
@@ -290,17 +290,17 @@ Ví dụ address-setting hẹp cho một namespace lab:
 </address-settings>
 ```
 
-Đặt fragment trong address-settings hiện có của broker.xml. Không đổi default # toàn broker để chữa một destination đơn lẻ; có thể làm các protocol/client khác tự tạo queue với semantics ngoài mong đợi.
+Place this fragment inside the existing `address-settings` of `broker.xml`. Never change the broker-wide `#` default to fix a single destination; doing so can cause other protocols/clients to auto-create queues with unexpected semantics.
 
-## 6. FQQN và subscription queue: tránh đọc nhầm nơi
+## 6. FQQN and Subscription Queues: Avoid Reading from the Wrong Place
 
-Artemis hỗ trợ Fully Qualified Queue Name (FQQN) theo cú pháp:
+Artemis supports Fully Qualified Queue Names (FQQN) with syntax:
 
 ```text
 address::queue
 ```
 
-Ví dụ address orders.events có hai multicast queues billing.orders.events và analytics.orders.events. Consumer JMS có thể trỏ trực tiếp tới một queue cụ thể:
+For example, address `orders.events` has two multicast queues `billing.orders.events` and `analytics.orders.events`. A JMS consumer can target a specific queue directly:
 
 ```java
 Queue billingQueue =
@@ -308,24 +308,24 @@ Queue billingQueue =
 JMSConsumer billing = context.createConsumer(billingQueue);
 ```
 
-Đây là thao tác đọc **một queue đã bind** vào address. Nó không giống tạo một JMS Topic consumer mới và không tự đăng ký durable subscription theo clientID/subscription name. Nếu ứng dụng vốn dùng Topic nhưng vô tình đổi sang FQQN queue, hãy kiểm tra queue đó có đúng identity, durability và lifecycle mong muốn không.
+This reads **an already-bound queue** on the address. It is not the same as creating a new JMS Topic consumer and does not automatically register a durable subscription by `clientID`/subscription name. If an application originally used a Topic and accidentally switched to an FQQN queue, check whether that queue has the expected identity, durability, and lifecycle.
 
-Khi dùng JMS Topic thông thường, để Artemis tự quản lý subscription queue:
+When using standard JMS Topics so Artemis manages the subscription queue automatically:
 
 ```java
-context.setClientID("billing-service"); // đặt trước khi dùng context/connection
+context.setClientID("billing-service"); // set before using context/connection
 Topic topic = context.createTopic("orders.events");
 JMSConsumer billing = context.createDurableConsumer(
     topic, "billing-orders-v1");
 ```
 
-Ví dụ này dùng JMSContext riêng cho Billing; gọi setClientID trước khi dùng connection hoặc tạo consumer. Mỗi hệ thống có clientID/subscription identity riêng; nếu hai hệ thống dùng nhầm cùng identity, có thể gặp xung đột hoặc chia sẻ ngoài dự kiến.
+This example uses a dedicated `JMSContext` for Billing; call `setClientID` before using the connection or creating consumers. Each system needs its own `clientID`/subscription identity; if two systems share the same identity by mistake, conflicts or unintended work-sharing can happen.
 
-## 7. ActiveMQ Classic: phân biệt Topic subscriber và Virtual Topic queue
+## 7. ActiveMQ Classic: Distinguish Topic Subscribers from Virtual Topic Queues
 
-Classic có JMS Queue và Topic riêng biệt. Ngoài durable Topic subscription, broker còn có **Virtual Topic** để producer gửi theo Topic nhưng mỗi nhóm consumer đọc từ một queue vật lý riêng.
+Classic separates JMS Queues and Topics. Beyond durable Topic subscriptions, the broker supports **Virtual Topics** so producers send to a Topic while each consumer group reads from its own physical queue.
 
-Quy ước mặc định thường gặp:
+Common default convention:
 
 ```text
 Producer sends to Topic: VirtualTopic.Orders
@@ -334,22 +334,22 @@ Consumer Billing queue:   Consumer.Billing.VirtualTopic.Orders
 Consumer Analytics queue: Consumer.Analytics.VirtualTopic.Orders
 ```
 
-Các replica Billing cùng consume queue Consumer.Billing.VirtualTopic.Orders để chia việc. Analytics consume queue riêng nên nhận bản event độc lập. Đây là cấu hình Virtual Topic của Classic, **không phải** tên queue JMS thông thường có thể tự động dùng nếu broker chưa bật/cấu hình Virtual Topic interceptor hoặc quy ước tương ứng.
+Billing replicas share queue `Consumer.Billing.VirtualTopic.Orders` to distribute work. Analytics consumes its own queue and receives an independent copy. This is a Classic Virtual Topic feature, **not** an ordinary JMS queue naming convention that works automatically if the broker has not enabled/configured the Virtual Topic interceptor or matching convention.
 
-Nếu chỉ có một consumer Topic durable cho Billing, kiểm tra:
+If Billing uses only a durable Topic consumer, verify:
 
-- clientID và durable subscription name có ổn định không?
-- Consumer có kết nối đúng broker/topic không?
-- Durable subscription có được tạo trước lúc publish và có backlog không?
-- Ứng dụng có đang consume queue Virtual Topic trong khi producer gửi Topic thường tên khác không?
+- Are `clientID` and durable subscription name stable?
+- Is the consumer connected to the right broker/topic?
+- Was the durable subscription created before publishing, and does it hold backlog?
+- Is the application consuming a Virtual Topic queue while the producer sends to a differently named standard Topic?
 
-Không đồng thời bridge cả consumer queues và Virtual Topic qua network of brokers nếu không có thiết kế loại trừ phù hợp; Classic cảnh báo có thể fan-out lại và tạo duplicate. Khi điều tra duplicate, kiểm tra network connector và destination interceptor trước khi kết luận producer gửi hai lần.
+Do not bridge both consumer queues and the Virtual Topic across a network of brokers simultaneously without proper exclusions; Classic warns this can re-fan-out and cause duplicates. When investigating duplicates, check network connectors and destination interceptors before assuming the producer sent twice.
 
-## 8. Lab Java/JMS xác minh Queue và Topic
+## 8. Java/JMS Lab to Verify Queue and Topic Behavior
 
-Phép thử dùng một broker lab, queue lab.route.work, Topic lab.route.events và marker event ID duy nhất. Chạy producer/consumer với đúng provider factory cho Classic hoặc Artemis. Không chạy trên destination nghiệp vụ.
+Tests use a lab broker, queue `lab.route.work`, Topic `lab.route.events`, and unique marker event IDs. Run producer/consumer using the proper provider factory for Classic or Artemis. Do not run against business destinations.
 
-### 8.1. Queue: hai consumer chia một message
+### 8.1. Queue: two consumers split one message
 
 ```java
 import jakarta.jms.JMSConsumer;
@@ -374,9 +374,9 @@ if (received != 1) {
 }
 ```
 
-Trong một queue test không có consumer khác, một marker được nhận bởi một trong hai worker. Không assert workerA cụ thể phải nhận; dispatch/load balancing không bảo đảm chia đều. Đóng consumer và context sau khi test.
+On a test queue with no other consumers, a single marker is received by one of the two workers. Do not assert that specifically `workerA` receives it; dispatch/load balancing does not guarantee even splitting. Close consumers and context after the test.
 
-### 8.2. Topic: hai subscription độc lập cùng nhận marker
+### 8.2. Topic: two independent subscriptions both receive the marker
 
 ```java
 import jakarta.jms.JMSConsumer;
@@ -400,63 +400,63 @@ if (billingCopy == null || analyticsCopy == null) {
 }
 ```
 
-Hai consumer trên cùng JMSContext tạo hai non-durable subscriptions độc lập theo semantics JMS. Đăng ký cả hai trước khi publish. Nếu dùng shared Topic subscription, hai consumer chia message của **một subscription** và test phải có kỳ vọng khác.
+Two consumers on the same `JMSContext` create two independent non-durable subscriptions per JMS semantics. Register both before publishing. If using a shared Topic subscription, two consumers split messages of **one subscription**, and the test expectations must differ.
 
-### 8.3. Đọc đúng kết quả trên từng broker
+### 8.3. Interpreting results on each broker
 
 | Test | Classic | Artemis |
 |---|---|---|
-| Queue probe | Queue MBean lab.route.work, hai consumer trên cùng queue | Address/queue ANYCAST lab.route.work, consumer count trên queue |
-| Topic probe | Topic MBean lab.route.events, hai subscriber | Address MULTICAST lab.route.events, hai subscription queues |
-| Chỉ một consumer Topic nhận | Kiểm tra consumer có thật sự là hai subscription độc lập không | Kiểm tra hai multicast queues có tồn tại không; nếu hai consumer share một subscription thì chỉ một bản |
-| Queue probe không nhận | Kiểm tra destination type, ACL và queue name | Kiểm tra address/anycast queue binding và routing type |
+| Queue probe | Queue MBean `lab.route.work`, two consumers on the same queue | ANYCAST address/queue `lab.route.work`, consumer count on queue |
+| Topic probe | Topic MBean `lab.route.events`, two subscribers | MULTICAST address `lab.route.events`, two subscription queues |
+| Only one Topic consumer receives | Check whether consumers actually formed two independent subscriptions | Check whether two multicast queues exist; if two consumers share one subscription, only one copy delivers |
+| Queue probe receives nothing | Check destination type, ACL, and queue name | Check address/anycast queue binding and routing type |
 
-Nếu dùng durable Topic test, tạo durable subscription identity riêng và dọn unsubscribe sau test; đừng so với non-durable subscriber rồi kết luận broker mất message khi subscriber offline.
+If testing durable Topics, use a dedicated durable subscription identity and clean up via `unsubscribe` afterward; do not compare against non-durable subscribers and conclude the broker lost messages while offline.
 
-## 9. Khắc phục theo nguyên nhân, không làm mất bằng chứng
+## 9. Remediate by Cause Without Losing Evidence
 
-| Nguyên nhân đã xác minh | Sửa ở đâu | Cách xác minh sau sửa |
+| Verified cause | Where to fix | How to verify after fix |
 |---|---|---|
-| Producer tạo Queue, consumer tạo Topic | Sửa API/destination contract ở producer hoặc consumer theo yêu cầu nghiệp vụ | Gửi một event ID mới; kiểm tra queue/topic MBean hoặc Artemis bindings |
-| Muốn fan-out nhưng đang dùng Queue/ANYCAST | Chuyển hợp đồng sang Topic/MULTICAST, provision subscription/queue riêng | Hai subscription độc lập nhận cùng marker |
-| Muốn load balancing nhưng mỗi worker có subscription riêng | Dùng cùng queue hoặc shared subscription có identity chung | Một marker chỉ được một worker xử lý, tổng throughput chia cho nhóm |
-| Artemis address không có queue phù hợp | Tạo đúng anycast/multicast binding hoặc sửa routing type hẹp | Xem queue binding và gửi marker sau khi provisioning |
-| FQQN trỏ sai queue | Sửa address hoặc queue trong FQQN | Management API cho thấy đúng queue và consumer count |
-| Selector/filter loại message | Sửa property type/name hoặc selector/filter | Gửi marker có properties rõ và kiểm tra queue/filter result |
-| Topic subscriber offline, non-durable | Chuyển sang durable subscription/queue phù hợp | Tạo subscription trước, publish khi subscriber offline rồi reconnect |
-| Virtual Topic Classic chưa được cấu hình | Kiểm tra destination interceptor và convention | Publish Topic, kiểm tra queue Consumer.<group>.VirtualTopic.<name> |
-| Network bridge/federation tạo fan-out lặp | Xem bridge direction, include/exclude destination và nơi fan-out | Dùng một event ID, trace từng hop, kiểm tra không có đường forward vòng |
+| Producer creates Queue, consumer creates Topic | Fix API/destination contract on producer or consumer per business need | Send a new event ID; inspect queue/topic MBeans or Artemis bindings |
+| Fan-out wanted, Queue/ANYCAST used | Switch contract to Topic/MULTICAST, provision separate subscriptions/queues | Two independent subscriptions receive the same marker |
+| Load balancing wanted, each worker has own subscription | Share one queue or shared subscription with common identity | One marker processed by one worker only; total throughput scales across group |
+| Artemis address lacks matching queue | Create proper anycast/multicast binding or narrow routing type fix | Inspect queue bindings and send marker after provisioning |
+| FQQN points to wrong queue | Fix address or queue in FQQN | Management API shows correct queue and consumer count |
+| Selector/filter drops messages | Fix property type/name or selector/filter | Send marker with explicit properties and inspect queue/filter result |
+| Topic subscriber offline, non-durable | Switch to durable subscription/queue as appropriate | Create subscription first, publish while offline, then reconnect |
+| Classic Virtual Topic not configured | Check destination interceptor and convention | Publish to Topic, inspect `Consumer.<group>.VirtualTopic.<name>` queue |
+| Network bridge/federation causes duplicate fan-out | Inspect bridge direction, include/exclude destinations, and fan-out point | Trace single event ID hop-by-hop; confirm no forwarding loops |
 
-**Message đã vào nhầm queue không tự chuyển sang destination đúng khi đổi cấu hình.** Thay routing type chỉ ảnh hưởng message gửi sau khi cấu hình có hiệu lực. Với dữ liệu đã gửi nhầm:
+**Messages already in the wrong queue do not automatically move to the right destination when configuration changes.** Changing routing types affects only messages sent after the change takes effect. For misrouted data:
 
-1. Ghi lại destination nguồn, event ID, message ID, số lượng và trạng thái ACK.
-2. Xác định queue đích và consumer nào đã xử lý một phần.
-3. Chọn quy trình move/replay có kiểm soát, giữ nguyên event ID và idempotency key.
-4. Chỉ sau khi xác minh đủ bản sao và quyền sở hữu mới xử lý queue nguồn; không purge để “dọn nhầm”.
+1. Record source destination, event IDs, message IDs, counts, and ACK state.
+2. Identify target queues and which consumers already processed part of the batch.
+3. Follow a controlled move/replay process preserving event IDs and idempotency keys.
+4. Only after verifying copies and ownership should you handle the source queue; never purge to "clean up a mistake."
 
-Nếu không xác định được consumer nào đã xử lý, đánh dấu sự kiện cần đối soát trước khi replay; nếu không, sửa routing có thể biến lỗi thiếu message thành lỗi xử lý trùng.
+If you cannot determine which consumers already processed messages, flag the events for reconciliation before replaying; otherwise, fixing routing can turn a missing-message incident into duplicate processing.
 
-## 10. Checklist xác nhận routing đã đúng
+## 10. Checklist to Confirm Correct Routing
 
-- [ ] Producer và consumer dùng đúng broker, protocol, destination name và destination type.
-- [ ] Đã phân biệt Queue với Topic; cùng tên vật lý không được coi là cùng destination trong Classic.
-- [ ] Với Artemis, đã kiểm tra address, queue bindings và routing type của từng queue.
-- [ ] ANYCAST dùng cho một queue work distribution; các consumer cùng queue cạnh tranh.
-- [ ] MULTICAST dùng cho fan-out; mỗi hệ thống có subscription queue riêng, consumer trong cùng subscription chia bản của nhóm đó.
-- [ ] Không trộn anycast/multicast trên cùng address nếu không có lý do và test cụ thể.
-- [ ] Default routing type chỉ được xét khi client/protocol không cung cấp semantics; không đổi default toàn broker để chữa một destination.
-- [ ] Đã kiểm tra FQQN, selector, queue filter, TTL, durable subscription, ACL và auto-create.
-- [ ] Đã kiểm thử một marker Queue và một marker Topic trên broker lab.
-- [ ] Nếu dùng Classic Virtual Topic, xác nhận producer Topic và consumer queue theo convention/interceptor.
-- [ ] Nếu có bridge/federation, đã loại trừ fan-out lặp hoặc vòng forward.
-- [ ] Không purge/replay message nhầm trước khi ghi manifest và kiểm tra business side effect.
+- [ ] Producer and consumer use the right broker, protocol, destination name, and destination type.
+- [ ] Queue and Topic are distinguished; identical physical names are never assumed to be the same destination in Classic.
+- [ ] On Artemis, address, queue bindings, and routing type of each queue are verified.
+- [ ] ANYCAST is used for single-queue work distribution; consumers on that queue compete.
+- [ ] MULTICAST is used for fan-out; each system has its own subscription queue, and consumers within a subscription share that group's copy.
+- [ ] Anycast and multicast are not mixed on the same address without explicit rationale and testing.
+- [ ] Default routing types are checked only when client/protocol does not supply semantics; broker-wide defaults are never changed to patch one destination.
+- [ ] FQQN, selectors, queue filters, TTL, durable subscriptions, ACLs, and auto-create have been checked.
+- [ ] Both a Queue marker and a Topic marker have been tested on a lab broker.
+- [ ] If using Classic Virtual Topics, producer Topic and consumer queues match the convention/interceptor.
+- [ ] If bridges/federation exist, duplicate fan-out or forwarding loops have been ruled out.
+- [ ] Misrouted messages are never purged/replayed before capturing a manifest and verifying business side effects.
 
-**Kết luận:** Chẩn đoán đúng bắt đầu bằng việc xác nhận **producer và consumer đang nói cùng một hợp đồng destination**. JMS Queue/Artemis ANYCAST phân phối một message cho một worker trong nhóm; JMS Topic/Artemis MULTICAST tạo một bản cho mỗi subscription queue. Trên Classic, Queue và Topic cùng tên vẫn là hai destination khác nhau; trên Artemis, tên address giống nhau không loại bỏ khác biệt routing type. Kiểm tra destination type, address bindings, subscription identity, filter và protocol mapping trước khi đổi cấu hình hoặc replay dữ liệu.
+**Conclusion:** Proper diagnosis begins by confirming that **producer and consumer speak the same destination contract**. JMS Queue/Artemis ANYCAST distributes each message to one worker in a group; JMS Topic/Artemis MULTICAST delivers a copy to each subscription queue. On Classic, a Queue and Topic with the same name remain separate destinations; on Artemis, identical address names do not eliminate routing-type differences. Verify destination types, address bindings, subscription identities, filters, and protocol mappings before modifying configuration or replaying data.
 
-## Tài liệu chính thức
+## Official Documentation
 
-1. [Apache Artemis 2.57.0 — Address Model](https://artemis.apache.org/components/artemis/documentation/latest/address-model.html): address, queue, ANYCAST/MULTICAST, automatic configuration, FQQN, filters và routing prefix.
-2. [Apache Artemis 2.57.0 — Mapping JMS Concepts to the Core API](https://artemis.apache.org/components/artemis/documentation/latest/jms-core-mapping.html): JMS Queue ánh xạ sang anycast queue; JMS Topic subscription ánh xạ sang multicast queue.
-3. [Apache Artemis 2.57.0 — Address Settings](https://artemis.apache.org/components/artemis/documentation/latest/address-settings.html): default routing type và auto-create/delete.
-4. [ActiveMQ Classic — Virtual Destinations](https://activemq.apache.org/components/classic/documentation/virtual-destinations): Virtual Topic, consumer queue convention, selector-aware và network of brokers duplicate warning.
-5. [Jakarta Messaging 3.1 — JMSContext](https://jakarta.ee/specifications/messaging/3.1/apidocs/jakarta.messaging/jakarta/jms/jmscontext): tạo Queue/Topic, consumer và producer.
+1. [Apache Artemis 2.57.0 — Address Model](https://artemis.apache.org/components/artemis/documentation/latest/address-model.html): addresses, queues, ANYCAST/MULTICAST, automatic configuration, FQQN, filters, and routing prefixes.
+2. [Apache Artemis 2.57.0 — Mapping JMS Concepts to the Core API](https://artemis.apache.org/components/artemis/documentation/latest/jms-core-mapping.html): JMS Queue maps to an anycast queue; JMS Topic subscription maps to a multicast queue.
+3. [Apache Artemis 2.57.0 — Address Settings](https://artemis.apache.org/components/artemis/documentation/latest/address-settings.html): default routing types and auto-create/delete.
+4. [ActiveMQ Classic — Virtual Destinations](https://activemq.apache.org/components/classic/documentation/virtual-destinations): Virtual Topics, consumer queue conventions, selector-aware routing, and network-of-brokers duplicate warnings.
+5. [Jakarta Messaging 3.1 — JMSContext](https://jakarta.ee/specifications/messaging/3.1/apidocs/jakarta.messaging/jakarta/jms/jmscontext): creating Queues/Topics, consumers, and producers.

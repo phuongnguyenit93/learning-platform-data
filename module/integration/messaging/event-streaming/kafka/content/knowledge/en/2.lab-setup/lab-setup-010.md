@@ -1,14 +1,14 @@
-# Lưu volume, khởi động lại và dọn môi trường thử nghiệm an toàn
+# Persisting Volumes, Restarting, and Safely Cleaning Up Test Environments
 
-Khi chạy Kafka trong Docker Compose, dữ liệu của broker nằm trong thư mục lưu trữ bên trong container. Nếu thư mục này không được gắn với một volume hoặc thư mục trên máy host, việc xóa và tạo lại container có thể làm mất dữ liệu thử nghiệm. Ngược lại, giữ volume quá lâu có thể khiến lần chạy sau vô tình sử dụng dữ liệu, cluster ID hoặc cấu hình cũ.
+When running Kafka in Docker Compose, broker data lives in a storage directory inside the container. If this directory is not attached to a volume or host directory, removing and recreating the container can erase test data. Conversely, keeping a volume too long can cause a subsequent run to unintentionally reuse stale data, cluster IDs, or old configurations.
 
-Bài này hướng dẫn cách giữ dữ liệu Kafka qua các lần dừng và tạo lại container, kiểm tra volume đang được sử dụng, sao lưu dữ liệu lab, và xóa đúng phạm vi khi muốn bắt đầu lại. Ví dụ tập trung vào Kafka chạy cục bộ bằng Docker Compose, đặc biệt là chế độ KRaft. Tên service, đường dẫn trong container và tên volume cần điều chỉnh theo file Compose thực tế của lab.
+This lesson explains how to preserve Kafka data across container stops and recreations, inspect active volumes, back up lab data, and delete within the intended scope when starting fresh. Examples focus on local Kafka running via Docker Compose, especially in KRaft mode. Adjust service names, in-container paths, and volume names to match your lab's actual Compose file.
 
-## 1. Phân biệt vòng đời container và vòng đời dữ liệu
+## 1. Distinguishing Container Lifecycle from Data Lifecycle
 
-Container là môi trường chạy tiến trình Kafka. Volume là nơi lưu dữ liệu được giữ độc lập với vòng đời container. Khi container bị xóa, lớp filesystem riêng của container cũng bị xóa; dữ liệu trong named volume vẫn còn nếu thao tác không yêu cầu xóa volume đó.
+A container is the runtime environment for the Kafka process. A volume is storage maintained independently of the container lifecycle. When a container is removed, the container's writable filesystem layer is deleted; data inside a named volume remains intact unless the operation explicitly requests deleting that volume.
 
-Có thể hình dung:
+You can visualize this as:
 
 ```mermaid
 flowchart TB
@@ -23,35 +23,35 @@ flowchart TB
     X["Remove volume explicitly / down -v"] --> V
 ```
 
-| Thành phần | Chứa gì? | Khi xóa container |
+| Component | What It Holds | When Container Is Removed |
 |---|---|---|
-| Container filesystem | Binary, cấu hình được copy vào image/container và file tạm | Mất cùng container |
-| Named volume | Dữ liệu broker được mount vào volume | Còn lại cho đến khi bị xóa rõ ràng |
-| Bind mount | Thư mục trên máy host được mount vào container | Dữ liệu vẫn ở thư mục host |
-| Anonymous volume | Volume Docker tự tạo, không có tên dễ nhận biết | Thường còn sau `down`, nhưng khó nhận diện và tái sử dụng |
-| tmpfs | Dữ liệu tạm trong bộ nhớ | Mất khi container dừng hoặc bị xóa |
+| Container filesystem | Binaries, configs baked into image/container, and temporary files | Lost with the container |
+| Named volume | Broker data mounted into the volume | Remains until explicitly deleted |
+| Bind mount | Host-machine directory mounted into the container | Data remains in the host directory |
+| Anonymous volume | Auto-created Docker volume without an obvious name | Usually survives `down`, but hard to identify and reuse |
+| tmpfs | Temporary data in memory | Lost when the container stops or is removed |
 
-Đối với Kafka, dữ liệu cần giữ thường gồm các segment log của topic, index, checkpoint và metadata của broker. Nếu dùng KRaft, metadata quorum cũng cần được lưu bền vững theo cấu hình. Chỉ mount một thư mục bất kỳ vào container không đủ; volume phải được gắn đúng vào thư mục Kafka thực sự sử dụng.
+For Kafka, data that needs to be retained typically includes topic log segments, indexes, checkpoints, and broker metadata. With KRaft, the metadata quorum state must also be stored durably according to configuration. Mounting an arbitrary directory into the container is not enough; the volume must be mounted at the exact directory Kafka actually uses.
 
-Cần phân biệt ba hành động:
+Distinguish three actions:
 
-- **Dừng tiến trình/container:** Kafka ngừng chạy nhưng container và volume vẫn tồn tại.
-- **Xóa container:** container bị loại bỏ; volume có thể vẫn còn.
-- **Xóa volume:** dữ liệu được lưu trong volume bị xóa. Đây thường là thao tác reset dữ liệu lab.
+- **Stop process/container:** Kafka stops running, while the container and volume still exist.
+- **Remove container:** the container is deleted; the volume can still remain.
+- **Remove volume:** data stored in the volume is deleted. This is normally a lab data reset operation.
 
-## 2. Kafka lưu dữ liệu ở đâu?
+## 2. Where Does Kafka Store Data?
 
-Kafka broker lưu các partition log trong thư mục cấu hình bởi thuộc tính `log.dirs`. Nếu cấu hình nhiều thư mục, Kafka có thể phân bổ dữ liệu log giữa chúng. Trong KRaft, metadata log thường nằm trong thư mục log đầu tiên nếu không cấu hình riêng; nếu đặt `metadata.log.dir`, thư mục đó cũng cần được lưu bền vững.
+Kafka brokers store partition logs in the directory configured by `log.dirs`. If multiple directories are configured, Kafka can spread log data across them. In KRaft, the metadata log normally lives in the first log directory unless configured separately; if `metadata.log.dir` is set, that directory must also be persisted.
 
-Ví dụ các thuộc tính Kafka:
+Example Kafka properties:
 
 ```properties
 log.dirs=/var/lib/kafka/data
-# Chỉ khai báo nếu muốn đặt metadata log ở thư mục riêng:
+# Declare only if placing the metadata log in a separate directory:
 metadata.log.dir=/var/lib/kafka/metadata
 ```
 
-Nếu metadata và data dùng hai đường dẫn khác nhau, hãy mount cả hai:
+If metadata and data use two different paths, mount both:
 
 ```yaml
 services:
@@ -68,9 +68,9 @@ volumes:
   kafka_metadata:
 ```
 
-Đây là ví dụ cấu hình theo quy ước ánh xạ biến môi trường của image Kafka. Hãy kiểm tra image đang dùng có ánh xạ `KAFKA_LOG_DIRS` và `KAFKA_METADATA_LOG_DIR` sang đúng thuộc tính Kafka hay không. Nếu image không hỗ trợ các biến này, cấu hình trực tiếp trong file `server.properties` hoặc cơ chế cấu hình tương ứng của image. Nếu không khai báo `metadata.log.dir` riêng, không cần tạo volume metadata riêng: cần bảo đảm thư mục `log.dirs` đang được mount.
+This example follows common environment-variable mapping conventions of Kafka images. Check whether your image maps `KAFKA_LOG_DIRS` and `KAFKA_METADATA_LOG_DIR` to the corresponding Kafka properties. If the image does not support those variables, configure them directly in `server.properties` or via the image's configuration mechanism. If you do not declare a separate `metadata.log.dir`, there is no need for a separate metadata volume: ensure `log.dirs` is mounted.
 
-Nếu chỉ có một thư mục dữ liệu, ví dụ tối giản là:
+With a single data directory, a minimal example is:
 
 ```yaml
 services:
@@ -82,35 +82,35 @@ volumes:
   kafka_data:
 ```
 
-Điều kiện quan trọng là cấu hình broker phải thực sự đặt `log.dirs=/var/lib/kafka/data`. Mount volume vào đường dẫn khác với `log.dirs` sẽ không bảo vệ dữ liệu mà Kafka đang ghi ở nơi khác.
+The critical requirement is that the broker configuration actually sets `log.dirs=/var/lib/kafka/data`. Mounting a volume to a different path from `log.dirs` will not protect data that Kafka is writing elsewhere.
 
-Một số điểm cần nhớ với KRaft:
+Points to remember for KRaft:
 
-- `node.id` phải ổn định với dữ liệu broker đang dùng.
-- Cluster ID và metadata đã được format ban đầu gắn với storage của cluster.
-- Không chạy lại thao tác format storage mỗi lần khởi động container.
-- Không dùng chung một thư mục dữ liệu cho hai broker khác nhau.
-- Nếu đặt metadata log ở đường dẫn riêng, phải lưu volume cho đường dẫn đó cùng với dữ liệu broker.
+- `node.id` must remain stable for the broker data in use.
+- Cluster ID and initial formatted metadata are tied to the cluster's storage.
+- Do not re-run storage formatting on every container startup.
+- Never point two different brokers to the same shared data directory.
+- If placing the metadata log at a separate path, persist a volume for that path alongside broker data.
 
-Volume chỉ bảo vệ dữ liệu khỏi việc xóa container. Nó không ngăn Kafka xóa record theo chính sách retention hoặc compaction. Ví dụ, topic có `retention.ms` hoặc `retention.bytes` vẫn có thể loại bỏ segment cũ dù volume còn nguyên. Nếu cần giữ lịch sử lâu hơn, phải thiết kế retention và nơi lưu trữ phù hợp.
+A volume only protects data from container removal. It does not prevent Kafka from deleting records due to retention or compaction policies. For example, a topic with `retention.ms` or `retention.bytes` can still drop old segments even though the volume stays intact. If longer history is needed, design retention and storage accordingly.
 
-## 3. Chọn named volume hay bind mount?
+## 3. Choosing a Named Volume or a Bind Mount?
 
-Hai cách phổ biến để giữ dữ liệu Kafka là named volume và bind mount.
+Two common approaches to persisting Kafka data are named volumes and bind mounts.
 
-| Tiêu chí | Named volume | Bind mount |
+| Criterion | Named Volume | Bind Mount |
 |---|---|---|
-| Vị trí dữ liệu | Docker quản lý | Một thư mục cụ thể trên máy host |
-| Dễ cấu hình | Thường đơn giản, dùng tên logic trong Compose | Cần chọn và quản lý đường dẫn host |
-| Quan sát file | Cần công cụ Docker hoặc container phụ | Có thể xem thư mục trực tiếp trên host |
-| Tính di động | Dễ gắn lại vào container khác trên cùng Docker host | Phụ thuộc đường dẫn và quyền truy cập của host |
-| Phù hợp | Dữ liệu Kafka trong lab Docker thông thường | Khi cần thao tác file trực tiếp hoặc có quy trình backup theo thư mục |
+| Data location | Managed by Docker | Specific directory on the host machine |
+| Ease of configuration | Usually simple, using a logical name in Compose | Must pick and manage a host path |
+| Inspecting files | Requires Docker tools or a helper container | Can inspect the directory directly on the host |
+| Portability | Easy to reattach to another container on the same Docker host | Depends on host paths and permissions |
+| Best suited for | Kafka data in typical Docker labs | Direct file manipulation or directory-based backup workflows |
 
-Với lab Kafka chạy trên Docker Desktop, named volume thường là lựa chọn thuận tiện. Docker quản lý vị trí lưu trữ và container có thể được tạo lại mà vẫn gắn vào cùng volume.
+For Kafka labs running on Docker Desktop, a named volume is usually the most convenient choice. Docker manages the storage location, and containers can be recreated while reattaching to the same volume.
 
-Bind mount phù hợp khi bài thực hành yêu cầu quan sát file trên host hoặc dùng công cụ backup hiện có. Tuy nhiên, trên Windows và macOS, bind mount đi qua lớp chia sẻ filesystem của Docker Desktop; quyền truy cập và hiệu năng I/O có thể khác named volume. Kafka ghi nhiều segment và index, nên hãy cân nhắc hiệu năng trước khi dùng thư mục chia sẻ của host làm nơi lưu dữ liệu lâu dài.
+Bind mounts fit when a lab requires inspecting files on the host or using existing backup tools. However, on Windows and macOS, bind mounts traverse Docker Desktop's filesystem sharing layer; permissions and I/O performance can differ from named volumes. Kafka writes many segments and indexes, so consider performance before using a host-shared folder for long-running data storage.
 
-Nếu dùng bind mount, ví dụ:
+Example using a bind mount:
 
 ```yaml
 services:
@@ -119,15 +119,15 @@ services:
       - ./.local-data/kafka:/var/lib/kafka/data
 ```
 
-Thư mục `.local-data/kafka` nằm cạnh file Compose trong ví dụ này. Hãy thêm thư mục dữ liệu local vào `.gitignore` để không đưa log segment, metadata hoặc file nhị phân của lab vào Git. Không đặt hai broker cùng ghi vào một thư mục bind mount.
+In this example, `.local-data/kafka` sits next to the Compose file. Add local data directories to `.gitignore` so lab log segments, metadata, or binary files are not committed to Git. Never configure two brokers to write into the same bind-mounted directory.
 
-Không nên dựa vào anonymous volume cho dữ liệu cần giữ qua nhiều lần thực hành. Tên volume khó nhận biết và lần tạo container sau có thể không tự gắn lại đúng volume cũ. Hãy khai báo named volume với tên logic rõ ràng như `kafka_data`.
+Do not rely on anonymous volumes for data that must persist across lab sessions. Volume names are hard to recognize, and subsequent container creations may fail to reattach to the previous volume. Declare a named volume with a clear logical name such as `kafka_data`.
 
-## 4. Kiểm tra Compose project và volume trước khi thao tác
+## 4. Checking the Compose Project and Volume Before Acting
 
-Docker Compose đặt tên volume theo project. Nếu khai báo volume là `kafka_data`, tên thực tế thường có dạng `<project>_kafka_data`. Project name mặc định có thể dựa trên tên thư mục hoặc được chỉ định bằng tham số `-p` hay biến `COMPOSE_PROJECT_NAME`.
+Docker Compose namespaces volume names by project. If a volume is declared as `kafka_data`, the actual volume name usually takes the form `<project>_kafka_data`. The default project name may derive from the directory name or be specified via `-p` or `COMPOSE_PROJECT_NAME`.
 
-Nên chọn một project name ổn định cho lab và dùng nhất quán trong các lệnh:
+Choose a stable project name for the lab and use it consistently in commands:
 
 ```powershell
 docker compose -p kafka-lab config
@@ -136,136 +136,136 @@ docker compose -p kafka-lab logs --tail=100 kafka
 docker volume ls
 ```
 
-Trong ví dụ này, `kafka` là tên service trong file Compose. Nếu service có tên khác, thay đối số tương ứng. `docker compose config` hiển thị cấu hình Compose sau khi nội suy biến môi trường; hãy dùng nó để kiểm tra service, mount path và volume trước khi chạy.
+In this example, `kafka` is the service name in the Compose file. If your service has another name, substitute the corresponding argument. `docker compose config` prints the Compose configuration after environment variable interpolation; use it to verify services, mount paths, and volumes before running.
 
-Tìm volume có tên chứa project và logical volume, ví dụ `kafka-lab_kafka_data`, sau đó kiểm tra chi tiết:
+Locate the volume containing the project and logical volume name, such as `kafka-lab_kafka_data`, then inspect its details:
 
 ```powershell
 docker volume inspect kafka-lab_kafka_data
 ```
 
-Kết quả cho biết tên volume, driver và mountpoint mà Docker quản lý. Mountpoint có thể nằm bên trong môi trường Docker Desktop; không nên giả định đó là đường dẫn Windows có thể thao tác trực tiếp.
+The output shows the volume name, driver, and Docker-managed mountpoint. That mountpoint may reside inside the Docker Desktop environment; do not assume it is a directly manipulable Windows path.
 
-Trước khi xóa hoặc thay đổi mount, hãy xác minh đủ ba điều:
+Before deleting or modifying mounts, verify all three conditions:
 
-1. Compose project đang thao tác đúng là project của lab hiện tại.
-2. Container Kafka đang mount đúng named volume vào đúng đường dẫn `log.dirs` và `metadata.log.dir` (nếu có).
-3. Volume đó không được một project hoặc container khác dùng chung ngoài dự kiến.
+1. The Compose project being acted upon is the right project for the current lab.
+2. The Kafka container mounts the right named volume to the right `log.dirs` and `metadata.log.dir` (if configured) paths.
+3. The volume is not unexpectedly shared with another project or container.
 
-Nếu muốn tránh nhầm project giữa nhiều bài lab, hãy thêm `-p kafka-lab` vào tất cả lệnh Compose của bài này. Bỏ tham số hoặc dùng tên project khác có thể khiến Compose tạo một volume mới, làm người học tưởng dữ liệu cũ đã mất trong khi volume cũ vẫn còn.
+To avoid mixing up projects across labs, pass `-p kafka-lab` to all Compose commands for this lesson. Omitting the flag or using another project name can cause Compose to create a new volume, making it look like old data disappeared while the old volume still exists.
 
-## 5. Dừng, khởi động lại và tạo lại container
+## 5. Stopping, Restarting, and Recreating Containers
 
-Các lệnh Compose có tác động khác nhau. Chọn lệnh theo mục đích thay vì dùng `down -v` như một thao tác dọn dẹp mặc định.
+Compose commands have different effects. Choose the command matching your goal instead of defaulting to `down -v` for cleanup.
 
-| Lệnh | Tác động | Named volume |
+| Command | Effect | Named Volume |
 |---|---|---|
-| `docker compose stop kafka` | Dừng container service | Giữ nguyên |
-| `docker compose start kafka` | Khởi động lại container đã tồn tại | Giữ nguyên |
-| `docker compose restart kafka` | Khởi động lại container hiện có | Giữ nguyên |
-| `docker compose up -d` | Tạo hoặc khởi động service theo cấu hình | Gắn volume đã khai báo |
-| `docker compose up -d --force-recreate kafka` | Tạo lại container service | Giữ nguyên named volume |
-| `docker compose down` | Xóa container và network của project | Giữ named volume |
-| `docker compose down -v` | Xóa container, network và volume thuộc project được khai báo trong Compose | Xóa named volume của project |
+| `docker compose stop kafka` | Stops the service container | Preserved |
+| `docker compose start kafka` | Starts an existing stopped container | Preserved |
+| `docker compose restart kafka` | Restarts an existing container | Preserved |
+| `docker compose up -d` | Creates or starts services per configuration | Attaches declared volumes |
+| `docker compose up -d --force-recreate kafka` | Recreates the service container | Named volume preserved |
+| `docker compose down` | Removes project containers and networks | Named volumes preserved |
+| `docker compose down -v` | Removes containers, networks, and Compose-declared project volumes | Deletes project named volumes |
 
-### 5.1. Dừng và chạy lại broker
+### 5.1. Stopping and Restarting the Broker
 
-Khi chỉ muốn tạm dừng lab:
+When simply pausing the lab:
 
 ```powershell
 docker compose -p kafka-lab stop kafka
 docker compose -p kafka-lab start kafka
 ```
 
-Hoặc khởi động lại service:
+Or restart the service:
 
 ```powershell
 docker compose -p kafka-lab restart kafka
 ```
 
-Các lệnh trên không xóa volume. Sau khi broker khởi động, kiểm tra trạng thái và log:
+These commands do not delete volumes. After the broker starts, check status and logs:
 
 ```powershell
 docker compose -p kafka-lab ps
 docker compose -p kafka-lab logs --tail=100 kafka
 ```
 
-Với cluster một broker trong lab, trong khoảng thời gian restart, producer và consumer có thể tạm thời không kết nối được. Ứng dụng nên có retry hoặc reconnect phù hợp. Với cluster nhiều broker, cần hiểu replication factor và trạng thái leader trước khi dừng một broker.
+With a single-broker lab cluster, producers and consumers may temporarily lose connectivity during a restart. Applications should include appropriate retry or reconnect handling. In multi-broker clusters, understand replication factors and leader status before stopping a broker.
 
-### 5.2. Tạo lại container sau khi đổi cấu hình
+### 5.2. Recreating the Container After Configuration Changes
 
-Khi thay đổi environment, port, mount hoặc cấu hình service, chỉ chạy `restart` không làm container nhận cấu hình mới. Hãy để Compose tạo lại container:
+When changing environment variables, ports, mounts, or service configuration, running `restart` alone will not make the container pick up the new configuration. Have Compose recreate the container:
 
 ```powershell
 docker compose -p kafka-lab up -d --force-recreate kafka
 ```
 
-Nếu volume vẫn được khai báo với cùng logical name và mount path, Compose gắn lại named volume cũ. Dữ liệu tiếp tục tồn tại khi container mới chạy đúng cấu hình storage.
+As long as the volume retains the same logical name and mount path, Compose reattaches the existing named volume. Data continues to persist when the new container runs with matching storage settings.
 
-Sau khi thay đổi mount path hoặc `log.dirs`, hãy kiểm tra kỹ trước khi khởi động. Nếu broker trỏ sang một thư mục rỗng, nó có thể khởi động như một storage mới và tạo cảm giác dữ liệu đã mất. Volume cũ có thể vẫn còn nhưng không còn được mount vào vị trí Kafka đang đọc.
+After changing a mount path or `log.dirs`, check carefully before starting. If the broker points to an empty directory, it can initialize as fresh storage and appear as if data were lost. The old volume may still exist without being mounted where Kafka reads.
 
-### 5.3. Xóa container nhưng giữ dữ liệu
+### 5.3. Removing Containers While Keeping Data
 
-Khi muốn dựng lại toàn bộ container và network của project, nhưng giữ dữ liệu Kafka:
+When you want to rebuild all project containers and networks while preserving Kafka data:
 
 ```powershell
 docker compose -p kafka-lab down
 docker compose -p kafka-lab up -d
 ```
 
-Lệnh `down` mặc định giữ named volume được khai báo trong Compose. Lần `up` tiếp theo sẽ gắn lại volume đó nếu project name và cấu hình volume khớp.
+By default, `down` preserves named volumes declared in Compose. The next `up` reattaches that volume if the project name and volume configuration match.
 
-Đây là quy trình hữu ích để kiểm tra rằng dữ liệu thực sự được lưu ngoài container. Nếu dữ liệu biến mất sau quy trình này, cần kiểm tra volume mount và đường dẫn storage trước khi tạo lại hoặc format dữ liệu.
+This is a helpful workflow to verify data truly lives outside the container. If data disappears after this sequence, check volume mounts and storage paths before recreating or formatting storage.
 
-### 5.4. Cẩn trọng với down -v
+### 5.4. Being Careful with `down -v`
 
-Lệnh sau xóa cả named volume thuộc Compose project:
+The following command deletes named volumes belonging to the Compose project as well:
 
 ```powershell
 docker compose -p kafka-lab down -v
 ```
 
-Sau lệnh này, dữ liệu trong volume `kafka_data` của project bị xóa. Lần `up` tiếp theo có thể tạo volume mới rỗng. Với project có nhiều named volume, `-v` có thể xóa dữ liệu của những service khác trong cùng project nữa. Volume khai báo là external có quy tắc riêng và không bị Compose xóa theo cách này.
+After this command, data in the project's `kafka_data` volume is deleted. The next `up` will create a fresh empty volume. In projects with multiple named volumes, `-v` can also delete data belonging to other services in the same project. Volumes declared as external follow separate rules and are not deleted by Compose this way.
 
-Không dùng `down -v` chỉ để restart Kafka hoặc để áp dụng thay đổi cấu hình. Hãy dành nó cho trường hợp chủ động reset toàn bộ dữ liệu lab và đã xác định các volume sẽ bị xóa.
+Never use `down -v` merely to restart Kafka or apply configuration changes. Reserve it for intentionally resetting all lab data once you have verified which volumes will be removed.
 
-## 6. Xác minh dữ liệu còn nguyên sau khi tạo lại container
+## 6. Verifying Data Intactness After Container Recreation
 
-Một bài lab nên có bước kiểm chứng rõ ràng thay vì chỉ nhìn thấy container chuyển sang trạng thái running. Có thể tạo một topic thử nghiệm, ghi một message, tạo lại container rồi đọc lại message.
+A lab should include a concrete verification step rather than just observing the container enter a running state. You can create a test topic, write a message, recreate the container, and read the message back.
 
-Ví dụ dưới đây giả định:
+The example below assumes:
 
-- Service có tên `kafka`.
-- Broker có listener mà lệnh chạy bên trong container có thể truy cập bằng `localhost:9092`.
-- Image cung cấp các script `kafka-topics.sh`, `kafka-console-producer.sh` và `kafka-console-consumer.sh` trong PATH.
+- The service is named `kafka`.
+- The broker has a listener reachable by commands inside the container at `localhost:9092`.
+- The image exposes `kafka-topics.sh`, `kafka-console-producer.sh`, and `kafka-console-consumer.sh` on PATH.
 
-Nếu image hoặc listener của lab khác, thay đường dẫn script và địa chỉ bootstrap server bằng giá trị tương ứng trong cấu hình.
+If your lab uses another image or listener, adjust the script path and bootstrap server address accordingly.
 
-Tạo topic một partition cho lab một broker:
+Create a single-partition topic for a single-broker lab:
 
 ```powershell
 docker compose -p kafka-lab exec kafka kafka-topics.sh --bootstrap-server localhost:9092 --create --topic volume-check --partitions 1 --replication-factor 1
 ```
 
-Mở console producer:
+Open the console producer:
 
 ```powershell
 docker compose -p kafka-lab exec kafka kafka-console-producer.sh --bootstrap-server localhost:9092 --topic volume-check
 ```
 
-Nhập một dòng, chẳng hạn:
+Enter one line, such as:
 
 ```text
 message-survives-container-recreate
 ```
 
-Sau đó kết thúc producer bằng Ctrl+C. Xác minh message đã được ghi:
+Then exit the producer with Ctrl+C. Verify the message was written:
 
 ```powershell
 docker compose -p kafka-lab exec kafka kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic volume-check --from-beginning --max-messages 1
 ```
 
-Tạo lại container nhưng giữ volume:
+Recreate the container while preserving the volume:
 
 ```powershell
 docker compose -p kafka-lab down
@@ -274,161 +274,161 @@ docker compose -p kafka-lab ps
 docker compose -p kafka-lab logs --tail=100 kafka
 ```
 
-Chờ broker sẵn sàng rồi đọc lại:
+Wait until the broker is ready, then read again:
 
 ```powershell
 docker compose -p kafka-lab exec kafka kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic volume-check --from-beginning --max-messages 1
 ```
 
-Nếu thấy lại `message-survives-container-recreate`, dữ liệu topic đã được giữ qua lần xóa và tạo lại container. Đây là phép kiểm tra persistence ở mức lab; nó không thay thế kiểm tra replication, backup/restore hoặc khả năng chịu lỗi của cluster production.
+If `message-survives-container-recreate` appears again, topic data survived container deletion and recreation. This is a lab-level persistence test; it does not replace replication testing, backup/restore drills, or production cluster fault-tolerance verification.
 
-Có thể xác minh volume đang được gắn bằng:
+You can confirm the attached volume with:
 
 ```powershell
 docker volume inspect kafka-lab_kafka_data
 ```
 
-Nếu tên thực tế khác, lấy đúng tên từ `docker volume ls`. Cũng có thể xem mục Mounts của container bằng `docker inspect` hoặc Docker Desktop để đối chiếu source volume với destination trong container.
+If the actual name differs, look up the exact name via `docker volume ls`. You can also check the container's `Mounts` section using `docker inspect` or Docker Desktop to verify the source volume against the destination path inside the container.
 
-## 7. Sao lưu volume trước khi reset
+## 7. Backing Up a Volume Before Resetting
 
-Với lab, cách đơn giản để sao lưu file-level là dừng broker một cách bình thường rồi dùng một container phụ mount volume ở chế độ chỉ đọc và đóng gói dữ liệu. Không nên copy trực tiếp các segment đang được broker ghi nếu không có quy trình snapshot nhất quán.
+For labs, a straightforward way to perform a file-level backup is to stop the broker cleanly, then run a helper container that mounts the volume read-only and archives the data. Do not directly copy segments actively being written by a running broker without a consistent snapshot mechanism.
 
-Trước hết, xác định tên volume chính xác bằng `docker volume ls`. Ví dụ volume là `kafka-lab_kafka_data`. Dừng Kafka:
+First, verify the exact volume name with `docker volume ls`—for example, `kafka-lab_kafka_data`. Stop Kafka:
 
 ```powershell
 docker compose -p kafka-lab stop kafka
 ```
 
-Sau đó chạy container phụ để tạo file nén. Thay đường dẫn host trong ví dụ bằng một thư mục backup có thật; Docker Desktop cần quyền chia sẻ thư mục đó:
+Next, run a helper container to create a compressed archive. Replace the host path in the example with a real backup directory; Docker Desktop requires file-sharing access to that directory:
 
 ```powershell
 docker run --rm -v kafka-lab_kafka_data:/source:ro -v "C:\kafka-backups:/backup" alpine sh -c "tar -czf /backup/kafka-data.tar.gz -C /source ."
 ```
 
-Kiểm tra file `C:\kafka-backups\kafka-data.tar.gz` đã được tạo và có dung lượng hợp lý. Sau đó khởi động broker:
+Verify that `C:\kafka-backups\kafka-data.tar.gz` was created with a reasonable size. Then start the broker:
 
 ```powershell
 docker compose -p kafka-lab start kafka
 ```
 
-Nếu có volume riêng cho `metadata.log.dir`, phải sao lưu cả volume metadata theo một quy trình nhất quán với volume dữ liệu. Với cluster nhiều broker, cần một quy trình offline có phối hợp: dừng các broker theo kế hoạch, sao lưu storage của từng node cùng metadata KRaft và ghi lại cluster ID, node ID cũng như cấu hình tương ứng. Không thể coi việc sao chép tùy tiện một volume là bản backup đầy đủ của cả cluster.
+If there is a separate volume for `metadata.log.dir`, back up the metadata volume consistently alongside the data volume. For multi-broker clusters, a coordinated offline procedure is required: stop brokers in a planned order, back up each node's storage along with KRaft metadata, and record cluster IDs, node IDs, and corresponding configurations. Arbitrarily copying a single volume cannot be treated as a full backup of an entire cluster.
 
-Một bản backup file-level của storage Kafka cần được khôi phục cùng cấu hình và danh tính cluster tương thích. Không giải nén đè lên thư mục đang được broker sử dụng. Khi thực hành restore, hãy dừng broker, chuẩn bị volume đích rỗng và làm theo quy trình phục hồi đã xác định. Với hệ thống production, sử dụng cơ chế backup/snapshot đã được kiểm chứng, kiểm tra khả năng restore định kỳ và có kế hoạch phục hồi metadata KRaft. Replication trong Kafka giúp chịu lỗi broker, nhưng không thay thế backup trước thao tác xóa nhầm hoặc hỏng dữ liệu lan rộng.
+A file-level backup of Kafka storage must be restored with matching configurations and cluster identity. Never extract over a directory actively used by a running broker. When practicing a restore, stop the broker, prepare an empty target volume, and follow a defined recovery procedure. In production systems, use proven backup/snapshot mechanisms, test restores periodically, and maintain a KRaft metadata recovery plan. Replication in Kafka provides broker fault tolerance, not a substitute for backups against accidental deletion or widespread corruption.
 
-## 8. Dọn môi trường theo đúng phạm vi
+## 8. Scoped Environment Cleanup
 
-Trước khi dọn, quyết định rõ mục tiêu: chỉ dừng lab, xóa container, xóa dữ liệu Kafka, hay xóa toàn bộ tài nguyên thử nghiệm. Mỗi mục tiêu cần một lệnh khác nhau.
+Before cleaning up, decide your exact intent: simply pause the lab, remove containers, delete Kafka data, or remove all test resources. Each goal calls for a different command.
 
-### 8.1. Chỉ tạm dừng lab
+### 8.1. Pausing the Lab Only
 
 ```powershell
 docker compose -p kafka-lab stop
 ```
 
-Container và volume vẫn còn. Có thể tiếp tục bằng:
+Containers and volumes remain intact. Resume with:
 
 ```powershell
 docker compose -p kafka-lab start
 ```
 
-### 8.2. Xóa container và network, giữ volume
+### 8.2. Removing Containers and Networks, Keeping Volumes
 
 ```powershell
 docker compose -p kafka-lab down
 ```
 
-Dùng khi muốn tạo lại container từ cấu hình Compose mà vẫn giữ topic và dữ liệu đã ghi.
+Use when you want to recreate containers from Compose configuration while keeping topics and written data.
 
-### 8.3. Xóa riêng volume dữ liệu Kafka
+### 8.3. Deleting Only the Kafka Data Volume
 
-Chỉ làm khi đã xác nhận không cần dữ liệu hiện tại. Trước tiên dừng project:
+Do this only after confirming current data is no longer needed. First stop the project:
 
 ```powershell
 docker compose -p kafka-lab down
 docker volume inspect kafka-lab_kafka_data
 ```
 
-Đối chiếu tên volume và project. Sau đó xóa đúng volume:
+Confirm the volume name and project. Then remove that exact volume:
 
 ```powershell
 docker volume rm kafka-lab_kafka_data
 ```
 
-Nếu có volume metadata riêng, chỉ xóa nó khi mục tiêu là reset toàn bộ storage của cluster và đã xác minh đúng tên. Khi chạy `docker compose -p kafka-lab up -d`, Compose sẽ tạo volume mới theo khai báo nếu volume cũ đã bị xóa.
+If there is a separate metadata volume, delete it only if your goal is to reset the cluster's entire storage and you have verified the exact name. When running `docker compose -p kafka-lab up -d`, Compose creates a fresh volume per the declaration if the old one was removed.
 
-Xóa một volume là thao tác mất dữ liệu. Không xóa volume chỉ dựa vào một cái tên gần giống; hãy kiểm tra project và mount trước.
+Deleting a volume is a data-loss operation. Never remove a volume based solely on a similar-looking name; verify the project and mount first.
 
-### 8.4. Xóa toàn bộ volume của Compose project
+### 8.4. Deleting All Volumes of a Compose Project
 
 ```powershell
 docker compose -p kafka-lab down -v
 ```
 
-Chỉ dùng khi muốn reset toàn bộ named volume được khai báo trong project cùng các anonymous volume được gắn vào container. Nếu project còn có database, schema registry hoặc service khác dùng volume, dữ liệu của chúng cũng có thể bị xóa.
+Use only when you want to reset all named volumes declared in the project along with any anonymous volumes attached to containers. If the project also includes a database, schema registry, or other services using volumes, their data may be deleted too.
 
-### 8.5. Tránh lệnh dọn dẹp toàn Docker host khi chưa kiểm kê
+### 8.5. Avoiding Host-Wide Cleanup Commands Without Inventory
 
-Các lệnh như:
+Commands such as:
 
 ```powershell
 docker volume prune
 docker system prune --volumes
 ```
 
-có phạm vi rộng hơn một Kafka project. Chúng có thể xóa volume không còn container tham chiếu, kể cả volume của lab khác mà người học muốn giữ để dùng lại. Không dùng chúng như bước cleanup thông thường của bài Kafka. Nếu cần dọn toàn host, hãy kiểm kê volume và container trước, xác định rõ dữ liệu nào có thể bỏ.
+have a broader scope than a single Kafka project. They can delete any unreferenced volumes, including volumes from other labs that you meant to keep for reuse. Do not use them as routine cleanup steps for a Kafka lesson. If host-wide cleanup is needed, inventory all volumes and containers first and confirm which data can be discarded.
 
-## 9. Những lỗi thường gặp và cách xử lý
+## 9. Common Issues and Troubleshooting
 
-### Container mới chạy nhưng topic cũ không xuất hiện
+### New container starts but old topics do not appear
 
-Kiểm tra project name có giống lần chạy trước không. Nếu lần trước dùng `-p kafka-lab` nhưng lần này bỏ `-p`, Compose có thể tạo project và volume mới. So sánh `docker volume ls`, `docker compose config` và Mounts của container.
+Check whether the project name matches the previous run. If `-p kafka-lab` was used previously and omitted this time, Compose can create a new project and volume. Compare `docker volume ls`, `docker compose config`, and container `Mounts`.
 
-Tiếp theo kiểm tra `log.dirs` có trùng với destination đang mount hay không. Nếu Kafka ghi vào `/tmp/kraft-combined-logs` nhưng volume lại mount ở `/var/lib/kafka/data`, volume sẽ không chứa dữ liệu thực tế. Đừng vội xóa volume cũ; hãy xác định nơi broker đã ghi dữ liệu.
+Next, verify `log.dirs` matches the mounted destination. If Kafka writes to `/tmp/kraft-combined-logs` while the volume mounts at `/var/lib/kafka/data`, the volume will not hold the actual data. Do not rush to delete the old volume; locate where the broker wrote its data.
 
-### Broker báo lỗi metadata hoặc cluster ID không khớp
+### Broker reports metadata or cluster ID mismatch errors
 
-KRaft storage có metadata và cluster identity riêng. Có thể volume đang chứa dữ liệu của một cluster khác, hoặc node ID/cấu hình quorum đã thay đổi. Kiểm tra cấu hình và log trước khi can thiệp. Không xóa metadata hoặc chạy format storage để thử vận may; các thao tác đó có thể làm mất khả năng khôi phục dữ liệu hiện có.
+KRaft storage maintains its own metadata and cluster identity. The volume may contain data from another cluster, or the node ID/quorum configuration may have changed. Inspect configs and logs before intervening. Do not delete metadata or format storage out of guesswork; those actions can destroy the ability to recover existing data.
 
-### Broker khởi động nhưng dữ liệu cũ đã hết
+### Broker starts but older data is gone
 
-Volume có thể vẫn được gắn đúng nhưng topic đã áp dụng retention hoặc compaction. Kiểm tra cấu hình topic, thời gian lưu giữ, kích thước dữ liệu và consumer offset. Persistence của volume không có nghĩa là mọi record được giữ vô thời hạn.
+The volume may still be mounted correctly, while the topic applied retention or compaction. Check topic settings, retention time, data size, and consumer offsets. Volume persistence does not mean every record is kept indefinitely.
 
-### Volume cũ không xuất hiện trong project hiện tại
+### Old volume does not show up in the current project
 
-Kiểm tra tên project và logical volume. Compose thêm project prefix vào tên volume; hai project khác nhau có thể tạo hai volume riêng dù cùng khai báo `kafka_data`. Nếu cần gắn lại volume có sẵn, hãy cấu hình external volume hoặc tên volume rõ ràng theo quy tắc của Compose, rồi xác minh trước khi khởi động broker.
+Verify the project name and logical volume name. Compose prepends the project prefix to volume names; two different projects create two separate volumes even if both declare `kafka_data`. To reattach an existing volume, configure an external volume or explicit volume name according to Compose rules, and verify before starting the broker.
 
-### Không thể xóa volume vì đang được sử dụng
+### Cannot delete a volume because it is in use
 
-Docker không cho xóa volume vẫn được container tham chiếu. Dừng và xóa đúng container/project trước, sau đó kiểm tra lại bằng `docker volume inspect` và `docker ps -a`. Không cần xóa cưỡng bức các container hoặc volume không liên quan để giải quyết lỗi này.
+Docker refuses to delete a volume still referenced by a container. Stop and remove the owning container/project first, then recheck with `docker volume inspect` and `docker ps -a`. There is no need to force-delete unrelated containers or volumes to resolve this error.
 
-### Broker bị lỗi sau khi mount một thư mục rỗng
+### Broker fails after mounting an empty directory
 
-Kiểm tra quyền đọc/ghi của user trong container, mount destination và cấu hình storage. Kafka phải có quyền tạo và cập nhật file trong thư mục dữ liệu. Trên Docker Desktop, bind mount từ host có thể có khác biệt về quyền và hiệu năng; named volume thường giúp giảm các vấn đề chia sẻ filesystem này.
+Check container user read/write permissions, mount destination, and storage configuration. Kafka must be able to create and update files in its data directory. On Docker Desktop, host bind mounts can behave differently regarding permissions and performance; named volumes usually reduce these filesystem sharing issues.
 
-## 10. Quy trình thực hành khuyến nghị
+## 10. Recommended Lab Workflow
 
-Có thể áp dụng quy trình sau cho mỗi buổi lab:
+You can follow this workflow for each lab session:
 
-1. Chọn project name cố định, ví dụ `kafka-lab`, và kiểm tra cấu hình Compose bằng `docker compose -p kafka-lab config`.
-2. Xác nhận `log.dirs` và `metadata.log.dir` (nếu có) được mount vào named volume.
-3. Khởi động Kafka, kiểm tra broker sẵn sàng và tạo một topic thử nghiệm.
-4. Ghi một vài message, đọc lại để xác nhận luồng producer/consumer hoạt động.
-5. Dừng hoặc tạo lại container bằng `stop/start`, `restart` hoặc `down/up` tùy mục đích.
-6. Đọc lại message để xác minh persistence.
-7. Nếu cần giữ kết quả bài thực hành, sao lưu volume khi broker đã dừng đúng cách.
-8. Khi kết thúc, dùng `down` để xóa container nhưng giữ dữ liệu, hoặc xóa đúng volume nếu chủ động reset lab.
-9. Trước mọi thao tác xóa volume, kiểm tra project name, tên volume và dữ liệu cần giữ.
+1. Pick a fixed project name, such as `kafka-lab`, and validate the Compose file with `docker compose -p kafka-lab config`.
+2. Confirm `log.dirs` and `metadata.log.dir` (if used) are mounted into named volumes.
+3. Start Kafka, verify broker readiness, and create a test topic.
+4. Write a few messages and read them back to confirm the producer/consumer flow works.
+5. Stop or recreate the container with `stop/start`, `restart`, or `down/up` depending on your goal.
+6. Read messages back to verify persistence.
+7. If you need to preserve lab results, back up the volume after stopping the broker cleanly.
+8. When finished, use `down` to remove containers while preserving data, or delete the specific volume if intentionally resetting the lab.
+9. Before any volume deletion, verify the project name, volume name, and data to retain.
 
-## 11. Checklist trước khi xóa dữ liệu
+## 11. Checklist Before Deleting Data
 
-- [ ] Đã xác định đúng Docker Compose project.
-- [ ] Đã xác định đúng tên volume Kafka và volume metadata (nếu có).
-- [ ] Đã xác minh volume không chứa dữ liệu của bài lab khác.
-- [ ] Đã dừng broker trước khi sao lưu hoặc xóa storage.
-- [ ] Đã tạo và kiểm tra backup nếu dữ liệu cần giữ.
-- [ ] Đã hiểu `down` giữ named volume còn `down -v` xóa volume thuộc project.
-- [ ] Đã tránh dùng `docker volume prune` hoặc `docker system prune --volumes` khi chưa kiểm kê toàn host.
-- [ ] Sau khi tạo lại container, đã kiểm tra broker và đọc lại message thử nghiệm.
+- [ ] Identified the exact Docker Compose project.
+- [ ] Identified the exact Kafka volume name and metadata volume (if any).
+- [ ] Verified the volume does not hold data from another lab.
+- [ ] Stopped the broker before backing up or deleting storage.
+- [ ] Created and verified a backup if data must be kept.
+- [ ] Understood that `down` preserves named volumes while `down -v` deletes project volumes.
+- [ ] Avoided `docker volume prune` or `docker system prune --volumes` without a full host inventory.
+- [ ] After recreating the container, verified the broker and read back test messages.
 
-Điểm cốt lõi của bài lab là tách vòng đời dữ liệu khỏi vòng đời container. Hãy mount đúng thư mục Kafka sử dụng, giữ project name ổn định và kiểm tra volume trước khi thao tác. Khi cần reset, xóa đúng volume sau khi đã xác nhận dữ liệu có thể bỏ. Quy trình này giúp người học lặp lại bài thực hành nhiều lần mà vẫn kiểm soát được dữ liệu, trạng thái KRaft và phạm vi dọn dẹp.
+The core lesson of this lab is separating data lifecycle from container lifecycle. Mount the exact directory Kafka uses, keep the project name consistent, and inspect volumes before acting. When resetting, remove only the intended volume after confirming the data can be discarded. This workflow lets learners repeat labs multiple times while maintaining control over data, KRaft state, and cleanup scope.

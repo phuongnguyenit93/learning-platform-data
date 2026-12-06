@@ -1,113 +1,113 @@
-# Mã hóa đường truyền và dữ liệu được lưu khi cần
+# Encrypting Data in Transit and Stored Data When Needed
 
-Một pipeline có thể đọc thông tin khách hàng từ API, chuẩn hóa bản ghi bằng Java Stream API, join với bảng đơn hàng, tổng hợp doanh thu rồi ghi kết quả vào cơ sở dữ liệu hoặc object storage. Dữ liệu đi qua nhiều thành phần: nguồn, mạng, bộ nhớ tiến trình, hàng đợi, vùng tạm, checkpoint và đích lưu trữ. Nếu chứa thông tin nhạy cảm, mỗi điểm truyền hoặc lưu lại có thể tạo ra nguy cơ lộ dữ liệu.
+A pipeline may read customer information from an API, normalize records with the Java Stream API, join with an orders table, aggregate revenue, and write results to a database or object storage. Data passes through many components: sources, networks, process memory, queues, temporary areas, checkpoints, and destination storage. When sensitive information is present, every transmission or storage point can introduce a data exposure risk.
 
-**Mã hóa đường truyền (encryption in transit)** giúp bảo vệ dữ liệu khi di chuyển giữa các thành phần. **Mã hóa dữ liệu lưu trữ (encryption at rest)** giúp hạn chế khả năng đọc dữ liệu từ bản sao lưu, thiết bị lưu trữ hoặc những điểm truy cập tầng lưu trữ không được phép. Tuy nhiên, mã hóa không thay thế kiểm soát truy cập, xác thực, phân quyền, kiểm tra tính đúng của phép biến đổi hay quản lý vòng đời dữ liệu.
+**Encryption in transit** helps protect data while moving between components. **Encryption at rest** helps limit unauthorized reading of data from backups, storage media, or unauthorized storage-layer access points. However, encryption does not replace access control, authentication, authorization, transformation correctness checks, or data lifecycle management.
 
-Trong mô-đun **DATA_PROCESSING**, nơi người học thiết kế pipeline chuẩn hóa, lọc, biến đổi, gom nhóm, join, tổng hợp bằng Java Collections và Stream API, đồng thời tìm hiểu batch, streaming, xử lý phân tán và kiểm chứng kết quả, nhiệm vụ là **chọn đúng ranh giới cần bảo vệ** và tích hợp mã hóa mà không làm sai kết quả nghiệp vụ.
+In the **DATA_PROCESSING** module—where learners design pipelines for normalization, filtering, transformation, grouping, joining, and aggregation with Java Collections and the Stream API, while exploring batch, streaming, distributed processing, and result verification—the task is to **choose the right boundaries to protect** and integrate encryption without distorting business results.
 
-Bài học thuộc chương **Bảo mật**, tập trung vào nguyên tắc **mã hóa khi cần theo mức độ nhạy cảm, rủi ro và hợp đồng dữ liệu**. “Khi cần” là quyết định có căn cứ: tránh lưu hoặc truyền dữ liệu nhạy cảm không cần thiết, và không tự phát triển một thuật toán mật mã thay vì dùng thư viện, giao thức và dịch vụ quản lý khóa đáng tin cậy.
+This lesson belongs to the **Security** chapter and focuses on **encrypting when needed based on sensitivity, risk, and data contracts**. "When needed" is a reasoned decision: avoid storing or transmitting sensitive data unnecessarily, and never invent a cryptographic algorithm instead of using trusted libraries, protocols, and key management services.
 
-## 1. Bắt đầu từ dữ liệu và mô hình đe dọa
+## 1. Starting from the Data and Threat Model
 
-Trước khi chọn thuật toán, cần biết **dữ liệu nào cần bảo vệ, ai được phép đọc và dữ liệu đi qua đâu**.
+Before picking algorithms, understand **which data needs protection, who is permitted to read it, and where it travels**.
 
-Ví dụ một pipeline xử lý đơn hàng:
+Example of an order-processing pipeline:
 
-| Loại dữ liệu | Ví dụ | Rủi ro nếu lộ hoặc bị sửa | Hướng bảo vệ |
+| Data Category | Examples | Risk if Exposed or Tampered With | Protection Direction |
 | --- | --- | --- | --- |
-| Thông tin công khai | Mã danh mục sản phẩm công khai. | Thường thấp hơn nhưng vẫn có rủi ro bị sửa dữ liệu. | TLS cho kết nối, phân quyền ghi và kiểm tra tính toàn vẹn; mã hóa lưu trữ theo chuẩn hệ thống. |
-| Thông tin cá nhân | Họ tên, địa chỉ, email, số điện thoại. | Vi phạm quyền riêng tư, truy cập ngoài mục đích. | TLS, quyền truy cập tối thiểu, mã hóa lưu trữ; cân nhắc mã hóa trường khi phạm vi rủi ro yêu cầu. |
-| Thông tin giao dịch | Giá, doanh thu, hợp đồng, định danh khách hàng. | Tiết lộ thông tin kinh doanh, thay đổi báo cáo. | TLS, phân quyền, mã hóa lưu trữ, kiểm toán thao tác và đối soát kết quả. |
-| Bí mật truy cập | Mật khẩu dịch vụ, API token, khóa riêng, khóa mã hóa. | Có thể dẫn tới xâm nhập nhiều thành phần. | Secret manager/KMS/HSM, quyền tối thiểu, rotation; không đưa vào dữ liệu mẫu hay log. |
-| Dữ liệu kiểm thử hoặc log | Bản ghi bị lỗi, dead-letter queue, stack trace. | Vô tình sao chép dữ liệu nhạy cảm tới nơi ít được bảo vệ. | Mask/redact, hạn chế lưu, mã hóa và phân quyền tương ứng với dữ liệu gốc. |
+| Public information | Public product category codes. | Usually lower, though tampering risks remain. | TLS for connections, write permissions, and integrity checks; standard system storage encryption. |
+| Personal information | Full name, address, email, phone number. | Privacy violation, out-of-purpose access. | TLS, least-privilege access, storage encryption; consider field encryption when risk scope requires it. |
+| Transaction information | Prices, revenue, contracts, customer identifiers. | Business intelligence leaks, altered reports. | TLS, authorization, storage encryption, operation auditing, and result reconciliation. |
+| Access secrets | Service passwords, API tokens, private keys, encryption keys. | Can lead to compromise of multiple components. | Secret manager/KMS/HSM, least privilege, rotation; exclude from sample data and logs. |
+| Test data or logs | Error records, dead-letter queues, stack traces. | Accidental copying of sensitive data to less protected places. | Mask/redact, limit retention, encrypt, and enforce permissions matching the source data. |
 
-Một mô hình đe dọa tối thiểu cần trả lời:
+A minimal threat model must answer:
 
-1. **Tài sản nào cần bảo vệ?** Payload gốc, kết quả tổng hợp, định danh, khóa mã hóa hay thông tin kết nối?
-2. **Ai có quyền hợp lệ?** Service ingest, worker chuẩn hóa, bộ phận phân tích, operator hay ứng dụng đích?
-3. **Ranh giới tin cậy nằm ở đâu?** Internet, mạng nội bộ, namespace Kubernetes, broker, tài khoản lưu trữ, máy vận hành.
-4. **Rủi ro chính là gì?** Nghe lén, giả mạo endpoint, truy cập bản sao lưu, đọc snapshot/volume, người có quyền DB quá rộng hoặc lộ dữ liệu trong log.
-5. **Kết quả cần bảo đảm ra sao?** Bảo mật nội dung, tính toàn vẹn, xác thực nguồn, khả năng truy vết và khả năng khôi phục.
-6. **Yêu cầu nào đã được thống nhất?** Phân loại dữ liệu, chính sách tổ chức, thời hạn lưu, yêu cầu khách hàng, pháp lý hoặc quy định áp dụng.
+1. **Which assets need protection?** Raw payloads, aggregated results, identifiers, encryption keys, or connection details?
+2. **Who has legitimate access?** Ingest services, normalization workers, analytics teams, operators, or target applications?
+3. **Where are the trust boundaries?** Internet, internal networks, Kubernetes namespaces, brokers, storage accounts, operator machines.
+4. **What are the primary threats?** Eavesdropping, endpoint spoofing, backup access, reading snapshots/volumes, overly broad DB privileges, or data leaks in logs.
+5. **What guarantees are needed?** Confidentiality, integrity, origin authentication, traceability, and recoverability.
+6. **What requirements have been agreed upon?** Data classification, organizational policy, retention periods, customer terms, legal or regulatory obligations.
 
-**Không nên giải quyết mọi rủi ro chỉ bằng mã hóa.** Nếu ứng dụng đã giải mã rồi trả toàn bộ dữ liệu cho một tài khoản không được phép, TLS và mã hóa ổ đĩa vẫn không ngăn được việc lộ dữ liệu qua chính ứng dụng.
+**Do not try to solve every risk with encryption alone.** If an application decrypts data and then returns all of it to an unauthorized account, TLS and disk encryption cannot prevent data leakage through the application itself.
 
-## 2. Mã hóa khi truyền: TLS bảo vệ kết nối
+## 2. Encryption in Transit: TLS Protects Connections
 
-**TLS (Transport Layer Security)** là giao thức bảo vệ kênh truyền giữa hai đầu kết nối. Khi được cấu hình và kiểm tra chứng chỉ đúng cách, TLS cung cấp tính bí mật, toàn vẹn và cơ chế xác thực cho kết nối.
+**TLS (Transport Layer Security)** is a protocol protecting the transport channel between two endpoints. When properly configured with certificate validation, TLS provides confidentiality, integrity, and connection authentication.
 
-Một pipeline có thể có nhiều kết nối độc lập:
+A pipeline can have several independent connections:
 
 ```mermaid
 flowchart LR
-    API[API nguồn] -->|HTTPS/TLS| I[Ingest service]
+    API[Source API] -->|HTTPS/TLS| I[Ingest service]
     I -->|TLS| K[(Message broker)]
     K -->|TLS| P[Processing workers]
     P -->|TLS| DB[(Database)]
     P -->|HTTPS/TLS| O[(Object storage)]
 ```
 
-**Mỗi mũi tên là một ranh giới cần đánh giá.** Nếu HTTPS được kết thúc tại load balancer rồi payload đi tiếp qua kết nối HTTP nội bộ, mã hóa của chặng đầu **không tự bảo vệ** chặng sau. Mức tin cậy và chính sách của từng đoạn mạng phải được xác định rõ.
+**Every arrow is a boundary to evaluate.** If HTTPS terminates at a load balancer and payloads continue over plain internal HTTP, encryption on the first hop **does not protect** the second hop. Trust levels and policies for each network segment must be explicitly defined.
 
-### TLS hỗ trợ điều gì?
+### What Does TLS Provide?
 
-- **Bảo mật nội dung:** người chỉ quan sát lưu lượng mạng khó đọc được nội dung ứng dụng gửi qua kênh được mã hóa.
-- **Toàn vẹn khi truyền:** cơ chế xác thực bản ghi của TLS giúp phát hiện dữ liệu bị thay đổi trên đường truyền.
-- **Xác thực endpoint:** client kiểm tra chứng chỉ và danh tính tên máy chủ của server; tùy cấu hình server có thể xác thực client.
-- **Quản lý phiên:** handshake thiết lập các khóa phiên dùng để bảo vệ luồng dữ liệu.
+- **Content confidentiality:** passive network observers cannot easily read application payloads inside the encrypted channel.
+- **Integrity in transit:** TLS record authentication detects data modified on the wire.
+- **Endpoint authentication:** clients verify the server's certificate and hostname identity; depending on configuration, servers may also authenticate clients.
+- **Session management:** the handshake establishes session keys protecting the data stream.
 
-TLS không giải quyết mọi vấn đề: endpoint hợp lệ nhưng bị xâm nhập vẫn có thể đọc plaintext; metadata mạng, địa chỉ IP hoặc một số thông tin về kết nối có thể vẫn bị quan sát; TLS không tự cấp quyền cho một người dùng thực hiện lệnh UPDATE hay xuất dữ liệu.
+TLS does not solve everything: a legitimate but compromised endpoint can still read plaintext; network metadata, IP addresses, or connection patterns may remain observable; TLS does not by itself authorize a user to run `UPDATE` or export data.
 
-### Kiểm tra cấu hình TLS trong pipeline
+### Checking TLS Configuration Across the Pipeline
 
-| Điểm nối | Cách bảo vệ thường dùng | Cần xác minh |
+| Connection Point | Common Protection | What to Verify |
 | --- | --- | --- |
-| Client → HTTP API | HTTPS/TLS | Chứng chỉ hợp lệ, hostname khớp, chính sách redirect, timeout, cấu hình TLS của proxy/load balancer. |
-| Worker → PostgreSQL/MySQL hoặc DB khác | TLS theo driver/DB | Tùy chọn **xác thực CA và hostname**, không chỉ bật mã hóa đường truyền mà bỏ xác minh server. |
-| Producer/consumer → Kafka | TLS, có thể kết hợp SASL hoặc mTLS | Broker/advertised listener, truststore, cơ chế xác thực client, các kết nối tới mọi broker liên quan. |
-| Worker → object storage | HTTPS/TLS | Endpoint thật, certificate validation, thông tin đăng nhập ngắn hạn, quyền bucket/object. |
-| Service → service (REST/gRPC) | TLS hoặc mTLS khi thích hợp | Từng hop, certificate rotation, service identity, chính sách phân quyền phía nhận. |
-| Worker → cache/search/queue | TLS nếu có hỗ trợ | Không mặc định kết nối nội bộ đã được mã hóa; kiểm tra cài đặt cụ thể của sản phẩm. |
+| Client → HTTP API | HTTPS/TLS | Valid certificate, matching hostname, redirect policy, timeouts, proxy/load-balancer TLS settings. |
+| Worker → PostgreSQL/MySQL or other DB | Driver/DB TLS | Options to **verify CA and hostname**, not merely enabling transport encryption while skipping server verification. |
+| Producer/consumer → Kafka | TLS, optionally with SASL or mTLS | Broker/advertised listeners, truststore, client authentication, connections to all involved brokers. |
+| Worker → object storage | HTTPS/TLS | Real endpoint, certificate validation, short-lived credentials, bucket/object permissions. |
+| Service → service (REST/gRPC) | TLS or mTLS where suitable | Every hop, certificate rotation, service identity, receiver authorization policy. |
+| Worker → cache/search/queue | TLS where supported | Never assume internal connections are encrypted by default; check exact product settings. |
 
-Với ứng dụng mới, ưu tiên cấu hình giao thức và cipher suite hiện đại như **TLS 1.3**, đồng thời dùng **TLS 1.2** khi cần tương thích và được cấu hình an toàn. Không bật lại những giao thức cũ đã lỗi thời để sửa nhanh một lỗi kết nối.
+For new applications, prefer modern protocols and cipher suites such as **TLS 1.3**, and use **TLS 1.2** with secure configuration when compatibility requires it. Never re-enable deprecated legacy protocols as a quick fix for a connection error.
 
-**Không tắt kiểm tra chứng chỉ hoặc hostname** bằng trust-all manager, chế độ “insecure” hoặc tùy chọn bỏ xác minh chỉ để qua test. Làm vậy khiến client dễ chấp nhận một server giả mạo, vô hiệu hóa phần lớn lợi ích xác thực của TLS.
+**Never disable certificate or hostname verification** using trust-all managers, "insecure" modes, or skip-verify flags just to pass tests. Doing so makes clients accept forged servers, nullifying most of TLS's authentication value.
 
-## 3. Xác thực phía server, mTLS và phân quyền là ba việc khác nhau
+## 3. Server Authentication, mTLS, and Authorization Are Three Separate Tasks
 
-Với HTTPS thường dùng, **client xác thực server** bằng chứng chỉ. Còn **mutual TLS (mTLS)** yêu cầu cả hai phía dùng chứng chỉ để xác thực danh tính kết nối.
+In standard HTTPS, **clients authenticate the server** via its certificate. **Mutual TLS (mTLS)** requires both sides to present certificates to authenticate the connection identity.
 
-Ví dụ: service A cần gửi những sự kiện đơn hàng đã được chuẩn hóa tới service B.
+Example: Service A needs to send normalized order events to Service B.
 
 ```mermaid
 sequenceDiagram
     participant A as Worker A
     participant B as Service B
-    A->>B: Kết nối TLS, kiểm tra danh tính server B
-    B-->>A: Chứng chỉ server hợp lệ
-    Note over A,B: Nếu dùng mTLS, B yêu cầu chứng chỉ client A
-    A->>B: Chứng chỉ client A (mTLS)
-    B-->>A: Xác thực danh tính kết nối A
-    A->>B: Gửi dữ liệu qua kênh mã hóa
-    Note over B: Quyết định quyền gọi API, tenant và dataset là bước riêng
+    A->>B: TLS connection, verify server B identity
+    B-->>A: Valid server certificate
+    Note over A,B: With mTLS, B requests client A certificate
+    A->>B: Client A certificate (mTLS)
+    B-->>A: Authenticate A connection identity
+    A->>B: Send data over encrypted channel
+    Note over B: Deciding API, tenant, and dataset permissions is a separate step
 ```
 
-mTLS có thể phù hợp khi các workload chạy trong môi trường phân tán với yêu cầu xác định danh tính từng dịch vụ. Tuy nhiên, **xác thực được một workload không đồng nghĩa workload đó được quyền đọc mọi bảng**. Service B vẫn phải kiểm tra authorization: endpoint nào, hành động nào, tenant nào và phạm vi dữ liệu nào được phép.
+mTLS fits distributed workloads that need strict per-service identity verification. However, **authenticating a workload does not mean that workload may read every table**. Service B must still enforce authorization: which endpoints, actions, tenants, and data scopes are allowed.
 
-Cần quản lý vòng đời chứng chỉ:
+Manage the certificate lifecycle:
 
-- Cấp phát từ PKI/CA đáng tin cậy và định danh đúng workload hoặc hostname.
-- Lưu và bảo vệ private key; không đưa khóa riêng vào Git hoặc container image công khai.
-- Gia hạn/luân chuyển chứng chỉ trước khi hết hạn, thử đường đi khi certificate rotation diễn ra.
-- Có quy trình thu hồi quyền và chặn chứng chỉ không còn hợp lệ.
-- Giám sát lỗi handshake, hết hạn chứng chỉ và sai trust chain mà không log bí mật.
+- Issue from a trusted PKI/CA binding the exact workload or hostname.
+- Store and protect private keys; never commit private keys to Git or public container images.
+- Renew/rotate certificates before expiration and test the path when rotation occurs.
+- Maintain revocation procedures to block invalidated certificates.
+- Monitor handshake failures, certificate expirations, and trust-chain errors without logging secrets.
 
-Chứng chỉ mTLS là một hình thức **danh tính máy/dịch vụ**; dữ liệu nghiệp vụ vẫn cần ràng buộc quyền theo người dùng và chức năng khi cần.
+An mTLS certificate represents a **machine/service identity**; business data still needs user- and function-level authorization constraints where applicable.
 
-## 4. Java 17: sử dụng kết nối HTTPS với xác minh mặc định
+## 4. Java 17: Using HTTPS Connections with Default Verification
 
-Để gọi một API xử lý dữ liệu qua HTTPS, Java 17 có `java.net.http.HttpClient`. Đoạn mã sau minh họa cách cấu hình timeout và dùng HTTPS mà **không tắt** cơ chế kiểm tra chứng chỉ mặc định:
+To call a data-processing API over HTTPS, Java 17 provides `java.net.http.HttpClient`. The snippet below configures timeouts and requires HTTPS **without disabling** default certificate checks:
 
 ```java
 import java.net.URI;
@@ -138,97 +138,97 @@ public class SecureHttpClientExample {
 }
 ```
 
-Đây là ví dụ cấu hình client; ứng dụng còn cần gửi request, xử lý status code, số lần retry, xác thực API và kiểm soát dữ liệu trả về. Việc dùng scheme `https` là một bước cần thiết nhưng chưa đủ: ở môi trường thật vẫn phải kiểm tra truststore/CA, hostname, reverse proxy và proxy nội bộ có kết thúc TLS ở đâu.
+This illustrates client configuration; the application still must send requests, handle status codes, bound retries, authenticate API calls, and validate returned payloads. Enforcing the `https` scheme is necessary but not sufficient: in real environments, verify truststores/CAs, hostnames, reverse proxies, and where internal proxies terminate TLS.
 
-Với JDBC, Kafka và các connector khác, không nên sao chép một tham số SSL từ sản phẩm này sang sản phẩm khác. Tùy chọn xác thực hostname, CA, mutual authentication và truststore **phụ thuộc driver, phiên bản và nhà cung cấp**. Một connection string chứa chữ `ssl` không tự chứng minh endpoint đang được xác minh đúng.
+For JDBC, Kafka, and other connectors, never copy SSL parameters blindly from one product to another. Options for hostname verification, CA validation, mutual authentication, and truststores **depend on the driver, version, and vendor**. Seeing `ssl` in a connection string does not prove endpoints are properly verified.
 
-### Test kết nối và xử lý lỗi an toàn
+### Testing Connections and Safe Error Handling
 
-Thử các trường hợp sau trong môi trường kiểm thử phù hợp:
+Test these scenarios in an appropriate test environment:
 
-1. Chứng chỉ server hợp lệ với hostname đúng → kết nối thành công.
-2. Chứng chỉ hết hạn hoặc CA không tin cậy → client từ chối.
-3. Hostname không khớp chứng chỉ → client từ chối.
-4. Service yêu cầu mTLS nhưng client không có chứng chỉ hợp lệ → handshake/xác thực thất bại.
-5. Chứng chỉ được luân chuyển → kết nối mới hoạt động sau khi trust chain được cập nhật đúng.
-6. Mạng lỗi giữa chừng → retry có giới hạn, không vô tình ghi dữ liệu trùng ở hệ thống đích.
+1. Valid server certificate with matching hostname → connection succeeds.
+2. Expired certificate or untrusted CA → client rejects.
+3. Hostname mismatch against certificate → client rejects.
+4. Service requires mTLS without a valid client certificate → handshake/authentication fails.
+5. Certificate rotates → new connections succeed once trust chain updates properly.
+6. Mid-stream network failure → bounded retries without accidentally writing duplicate records at the target.
 
-**Không nên** dùng test ép client chấp nhận chứng chỉ bất kỳ làm điều kiện để production hoạt động.
+**Never** rely on tests that force clients to accept arbitrary certificates as a precondition for production operation.
 
-## 5. Mã hóa dữ liệu lưu trữ: chọn đúng tầng bảo vệ
+## 5. Encryption at Rest: Choosing the Right Protection Layer
 
-Mã hóa *at rest* có thể được thực hiện ở tầng đĩa, dịch vụ lưu trữ, cơ sở dữ liệu, ứng dụng hoặc từng trường dữ liệu. Mỗi tầng ngăn một nhóm rủi ro khác nhau.
+Encryption *at rest* can happen at the disk, storage service, database, application, or individual field layer. Each layer mitigates a different set of risks.
 
-| Tầng mã hóa | Ví dụ | Bảo vệ chủ yếu trước | Giới hạn quan trọng |
+| Encryption Layer | Example | Primary Protection Against | Key Limitations |
 | --- | --- | --- | --- |
-| **Disk/volume encryption** | Mã hóa volume VM, ổ đĩa hoặc lớp lưu trữ. | Mất thiết bị, truy cập bản sao raw của volume. | Khi hệ thống đã mount và ứng dụng có quyền đọc, dữ liệu được giải mã bình thường. |
-| **Database/storage encryption** | TDE hoặc mã hóa do DB/object storage cung cấp. | Truy cập dữ liệu ở tầng storage, snapshot/backup theo phạm vi cấu hình. | Người có quyền SELECT hợp lệ có thể vẫn thấy plaintext. |
-| **Object-level encryption** | Mã hóa object phía storage hoặc phía client. | Bản sao object, việc truy cập trực tiếp tầng lưu trữ theo mô hình quản lý khóa. | Cần hiểu ai có quyền giải mã và endpoint nào trả plaintext. |
-| **Application/field-level encryption** | Mã hóa riêng `customerEmail` trước khi INSERT. | Giảm khả năng đọc plaintext từ DB cho những bên không có quyền tới khóa ứng dụng. | Khó tìm kiếm, join, phân tích, xoay khóa; ứng dụng được cấp khóa vẫn thấy plaintext. |
-| **Backup/checkpoint encryption** | Backup DB, Kafka storage, checkpoint Flink, file spill tạm. | Tệp/bản sao thường nằm ngoài đường dữ liệu chính. | Phải quản lý khóa khôi phục và bao phủ mọi bản sao liên quan. |
+| **Disk/volume encryption** | Encrypting VM volumes, disks, or storage blocks. | Hardware loss, unauthorized access to raw volume copies. | While mounted and the OS/app has read access, data decrypts normally. |
+| **Database/storage encryption** | TDE or DB/object-storage provider encryption. | Storage-layer access, snapshots/backups within configuration scope. | Users with valid `SELECT` privileges still see plaintext. |
+| **Object-level encryption** | Server-side or client-side object encryption. | Object copies, direct storage-layer access per key model. | Must understand who holds decryption rights and which endpoints return plaintext. |
+| **Application/field-level encryption** | Encrypting `customerEmail` before `INSERT`. | Limits DB plaintext visibility from parties lacking app-layer keys. | Harder to search, join, analyze, and rotate keys; apps holding the key still see plaintext. |
+| **Backup/checkpoint encryption** | DB backups, Kafka storage, Flink checkpoints, temp spill files. | Files/copies often sitting outside the main data path. | Recovery keys must be managed across all related copies. |
 
-Một dataset **có thể cần nhiều tầng**. Ví dụ, DB bật mã hóa storage và kết nối JDBC dùng TLS; riêng trường số định danh nhạy cảm được mã hóa ở tầng ứng dụng vì nhóm vận hành DB không được phép đọc nội dung trường.
+A dataset **may require multiple layers**. For example, the DB enables storage encryption and JDBC uses TLS, while a sensitive national ID field is also encrypted at the application layer because DB operators are not permitted to read its contents.
 
-### Không bỏ qua dữ liệu tạm và bản sao
+### Do Not Overlook Temporary Data and Copies
 
-Trong pipeline dữ liệu, dữ liệu “lưu khi cần” không chỉ là bảng kết quả cuối:
+In a data pipeline, "stored data" is not just the final output table:
 
-- Tệp CSV tải về, vùng staging, cache trên đĩa và thư mục tạm.
-- File sort/spill khi xử lý dữ liệu lớn, dữ liệu shuffle trên cụm phân tán.
-- Checkpoint/savepoint và snapshot trạng thái xử lý streaming.
-- Dead-letter queue, quarantine và bản ghi lỗi được lưu để thử lại.
-- Backup, snapshot của DB/object storage, bản sao phục vụ disaster recovery.
-- Log ứng dụng, tracing attributes, báo cáo kiểm thử và bản dump chẩn đoán.
+- Downloaded CSV files, staging areas, disk caches, and temp directories.
+- Sort/spill files during large jobs and shuffle data across distributed clusters.
+- Checkpoints/savepoints and streaming state snapshots.
+- Dead-letter queues, quarantine stores, and error records saved for retries.
+- Backups, DB/object-storage snapshots, and disaster-recovery replicas.
+- Application logs, tracing attributes, test reports, and diagnostic dumps.
 
-Mã hóa ổ đĩa cho máy phát triển **không đảm bảo** object được tải sang bucket khác vẫn được bảo vệ. Cần vẽ đường đi dữ liệu và kiểm tra chính sách cho từng địa điểm lưu.
+Encrypting a developer laptop disk **does not ensure** objects uploaded to another bucket remain protected. Map the data path and verify policies at every storage location.
 
-## 6. Chọn mức bảo vệ theo mục đích xử lý
+## 6. Choosing Protection Levels by Processing Purpose
 
-Giả sử một pipeline xử lý đơn hàng có các trường: `orderId`, `customerId`, `email`, `amount` và `productCategory`.
+Suppose an order pipeline processes `orderId`, `customerId`, `email`, `amount`, and `productCategory`.
 
-| Trường hoặc dữ liệu | Có cần tính toán trực tiếp không? | Chiến lược có thể phù hợp |
+| Field or Data | Needs Direct Computation? | Suitable Strategy |
 | --- | --- | --- |
-| `orderId` | Dùng join, deduplication và lineage. | TLS + mã hóa lưu trữ; phân quyền. Nếu mã hóa cấp trường, phải tính cách tra cứu và idempotency. |
-| `customerId` | Dùng group-by, join và phân vùng. | TLS + storage encryption; cân nhắc token/pseudonym ổn định có quản lý khi giảm mức tiết lộ. |
-| `email` | Chỉ cần ở bước gửi thông báo, ít dùng trong aggregate. | Giới hạn lưu, field-level encryption và chỉ giải mã ở service được quyền dùng. |
-| `amount` | Cần cộng/tổng hợp trước khi ghi kết quả. | TLS + storage encryption cho các bước xử lý; hạn chế quyền xem chi tiết. Mã hóa cấp trường chỉ khi quy trình xử lý được thiết kế phù hợp. |
-| `productCategory` | Dùng trong phân tích và thống kê. | TLS + at-rest theo chính sách; kiểm soát quyền và dữ liệu kết hợp có thể vẫn tiết lộ thông tin. |
+| `orderId` | Used for joins, deduplication, and lineage. | TLS + storage encryption + authorization. If field-encrypted, plan lookup and idempotency carefully. |
+| `customerId` | Used for grouping, joins, and partitioning. | TLS + storage encryption; consider managed stable tokens/pseudonyms to reduce exposure. |
+| `email` | Needed only for notifications, rarely in aggregates. | Minimize retention, use field-level encryption, decrypt only in authorized services. |
+| `amount` | Needs summing/aggregation before output. | TLS + storage encryption during processing; restrict detail views. Field encryption only if workflow accommodates it. |
+| `productCategory` | Used in analytics and statistics. | TLS + at-rest per policy; control permissions and combinations that could still reveal info. |
 
-**Không tự áp đặt rằng mọi trường đều phải được mã hóa cấp ứng dụng.** Mã hóa ngẫu nhiên bằng thuật toán phù hợp làm hai giá trị plaintext bằng nhau tạo ra ciphertext khác nhau, nên phép join hay group-by trực tiếp trên ciphertext thường **không còn đúng**. Mặt khác, để plaintext ở khắp nơi chỉ vì “dễ xử lý” cũng tạo rủi ro.
+**Do not assume every field must be application-encrypted.** Proper randomized encryption turns identical plaintexts into different ciphertexts, breaking direct ciphertext joins or group-bys. Conversely, leaving plaintext everywhere merely for "convenience" creates unnecessary risk.
 
-Một số lựa chọn tùy mục tiêu:
+Options depending on goals:
 
-- **Giải mã ở vùng xử lý tin cậy:** worker chỉ nhận khóa khi thực sự cần, xử lý trong phạm vi có quyền, rồi mã hóa hoặc loại bỏ trường nhạy cảm ở đầu ra.
-- **Tokenization/pseudonymization:** thay giá trị nhạy cảm bằng token có kiểm soát, có thể giữ quan hệ giữa các bản ghi nếu thiết kế phù hợp. Token ổn định vẫn có thể làm lộ khả năng liên kết bản ghi.
-- **Derived fields:** thay vì đưa email vào kết quả, chỉ xuất số lượng khách hàng hay tổng doanh thu sau khi kiểm tra quyền và nguy cơ suy luận từ nhóm quá nhỏ.
-- **Phân tách dữ liệu:** bảng phân tích chỉ giữ những trường cần cho aggregate; bản ghi chứa PII ở một kho được bảo vệ mạnh hơn.
+- **Decrypt inside trusted processing boundaries:** workers receive keys only when necessary, process within authorized scope, and re-encrypt or drop sensitive fields at output.
+- **Tokenization/pseudonymization:** replace sensitive values with controlled tokens that preserve record linkage when designed appropriately. Stable tokens still expose linkability.
+- **Derived fields:** instead of emitting emails, output customer counts or revenue totals after checking permissions and small-group inference risk.
+- **Data separation:** analytics tables keep only fields needed for aggregation; PII records live in a more strictly protected store.
 
-**Bảo vệ dữ liệu không nhất thiết đồng nghĩa giữ plaintext ở mọi giai đoạn rồi mã hóa ở cuối.** Giảm tối đa việc thu thập và thời gian lưu thường giảm được rủi ro ngay từ đầu.
+**Protecting data does not mean carrying plaintext through every stage and encrypting only at the end.** Minimizing collection and retention reduces risk up front.
 
-## 7. Mật mã ứng dụng: dùng AEAD và quản lý nonce đúng cách
+## 7. Application Cryptography: Use AEAD and Manage Nonces Properly
 
-Khi cần mã hóa một trường ở tầng ứng dụng, một lựa chọn phổ biến là **AES-GCM**, dạng mã hóa có xác thực (*authenticated encryption with associated data – AEAD*).
+When encrypting a field at the application layer, a common choice is **AES-GCM**, a form of *authenticated encryption with associated data (AEAD)*.
 
-Khác với cách mã hóa chỉ che nội dung, AEAD tạo **authentication tag** để phát hiện ciphertext hoặc phần dữ liệu xác thực liên quan bị thay đổi. Một thông điệp thường có:
+Unlike encryption that only hides content, AEAD produces an **authentication tag** to detect tampering with the ciphertext or associated authenticated metadata. A message typically contains:
 
 ```text
 algorithm/version | keyId | IV/nonce | ciphertext | authentication tag
 ```
 
-- **Key:** khóa bí mật dùng để mã hóa/giải mã. Phải được tạo và lưu bằng cách quản lý khóa phù hợp.
-- **IV/nonce:** giá trị phải **không bị tái sử dụng với cùng khóa GCM**. Đối với Java AES-GCM, một IV ngẫu nhiên 96 bit là cấu hình phổ biến; ở khối lượng rất lớn cần quản lý giới hạn rủi ro trùng IV và luân chuyển khóa.
-- **Ciphertext:** nội dung đã mã hóa.
-- **Authentication tag:** bằng chứng xác thực bản mã; Java `Cipher.doFinal` với GCM trả ciphertext và tag đi kèm.
-- **AAD (additional authenticated data):** metadata được **xác thực nhưng không mã hóa**, ví dụ mã tenant, tên trường, ID bản ghi; giúp phát hiện việc chuyển ciphertext sang ngữ cảnh không hợp lệ.
-- **Key ID/version:** metadata giúp xác định khóa và định dạng đúng khi giải mã hoặc xoay khóa; key ID không phải chính khóa bí mật.
+- **Key:** secret key for encryption/decryption, generated and stored via proper key management.
+- **IV/nonce:** must **never be reused with the same GCM key**. For Java AES-GCM, a random 96-bit IV is common; high-volume systems must track per-key invocation limits against nonce collision risk and rotate keys accordingly.
+- **Ciphertext:** the encrypted payload.
+- **Authentication tag:** proof of ciphertext authenticity; Java `Cipher.doFinal` with GCM appends the tag to ciphertext.
+- **AAD (additional authenticated data):** metadata **authenticated but not encrypted**, such as tenant ID, field name, or record ID; detects relocating ciphertext into an unauthorized context.
+- **Key ID/version:** metadata identifying the key and format for decryption or rotation; the key ID is not the secret key itself.
 
-**Không** tự ghép mật mã bằng AES-ECB, tự chọn IV hằng, dùng một IV cho nhiều bản ghi cùng khóa, hay dùng Base64 như thể đó là mã hóa. Base64 chỉ biến đổi biểu diễn byte thành text và có thể giải mã công khai.
+**Never** assemble custom crypto using AES-ECB, fixed IVs, reusing one IV across records under the same key, or pretending Base64 is encryption. Base64 merely encodes bytes as text and is publicly reversible.
 
-Mã hóa không trực tiếp bảo đảm chống phát lại (*replay*). Một bản ghi ciphertext hợp lệ nhưng cũ vẫn có thể được đưa lại vào pipeline; cần ID phiên bản, checkpoint, quyền cập nhật và cơ chế idempotency để xử lý ở tầng nghiệp vụ.
+Encryption alone does not prevent **replay** attacks. A valid but old ciphertext can be re-injected into a pipeline; version IDs, checkpoints, update permissions, and idempotency mechanisms handle that at the business layer.
 
-## 8. Ví dụ Java 17: mã hóa và giải mã bằng AES-GCM
+## 8. Java 17 Example: Encrypting and Decrypting with AES-GCM
 
-Ví dụ tự chứa dùng `javax.crypto.Cipher`, `SecureRandom` và `GCMParameterSpec`. Chương trình tạo một khóa AES **tạm thời để trình diễn**, mã hóa một trường email với AAD gắn bản ghi rồi thử giải mã. Trong production, khóa phải được cấp/giải mã qua hệ thống quản lý khóa và giữ ổn định theo lifecycle dữ liệu; việc sinh lại khóa ngẫu nhiên sau restart sẽ làm **không giải mã được dữ liệu cũ**.
+Self-contained example using `javax.crypto.Cipher`, `SecureRandom`, and `GCMParameterSpec`. The program generates a **temporary demonstration AES key**, encrypts an email field bound to record AAD, and decrypts it back. In production, keys must be provisioned/unwrapped via a key management system and persisted across the data lifecycle; regenerating a random key on restart makes **old data undecryptable**.
 
 ```java
 import java.nio.ByteBuffer;
@@ -265,7 +265,7 @@ public final class AesGcmFieldCrypto {
                 new GCMParameterSpec(TAG_BITS, iv));
         cipher.updateAAD(aad);
 
-        // doFinal trả ciphertext kèm authentication tag.
+        // doFinal returns ciphertext followed by the authentication tag.
         byte[] encrypted = cipher.doFinal(
                 plaintext.getBytes(StandardCharsets.UTF_8));
 
@@ -318,12 +318,12 @@ public final class AesGcmFieldCrypto {
     public static void main(String[] args)
             throws GeneralSecurityException {
 
-        // Chỉ demo: production lấy key qua KMS/secret manager.
+        // Demo only: production retrieves keys via KMS/secret manager.
         KeyGenerator generator = KeyGenerator.getInstance("AES");
         generator.init(256);
         SecretKey demoKey = generator.generateKey();
 
-        // Ngữ cảnh phải nhất quán giữa lúc mã hóa và giải mã.
+        // Context must match consistently between encryption and decryption.
         byte[] aad = "tenant-42|orders|O-100|email"
                 .getBytes(StandardCharsets.UTF_8);
 
@@ -332,32 +332,32 @@ public final class AesGcmFieldCrypto {
 
         System.out.println(
                 "Round-trip OK: " + "a@example.test".equals(decrypted));
-        // Không log email, ciphertext hoặc nội dung khóa ở production.
+        // Never log email, ciphertext, or key material in production.
     }
 }
 ```
 
-**Phạm vi của ví dụ:**
+**Scope of this example:**
 
-- Frame chỉ chứa **version (1 byte), IV (12 byte), ciphertext và tag** rồi được Base64 hóa. Hệ thống thật còn phải lưu **key ID**, phiên bản schema và quy tắc AAD để tìm đúng khóa khi giải mã.
-- AAD minh họa dùng chuỗi với dấu phân cách cố định. Nếu metadata đến từ đầu vào tùy ý, nên dùng một **định dạng chuẩn hóa, không nhập nhằng** (ví dụ length-prefix hoặc schema có serialization ổn định), và xác minh tên tenant/record từ nguồn đã được tin cậy.
-- GCM yêu cầu **IV duy nhất cho mỗi lần mã hóa bằng cùng khóa**. IV 96 bit ngẫu nhiên phù hợp cho minh họa và nhiều ứng dụng có lưu lượng giới hạn; hệ thống khối lượng rất cao phải kiểm soát giới hạn số lần mã hóa mỗi khóa và chính sách tạo nonce/luân chuyển khóa.
-- Chuỗi `String` trong Java không cho phép xóa dữ liệu nhạy cảm khỏi bộ nhớ một cách bảo đảm. Nếu môi trường cần chính sách xử lý bí mật nghiêm ngặt hơn, hãy thiết kế dữ liệu và vòng đời bộ nhớ phù hợp.
-- `byte[]` có thể được xóa sau sử dụng ở những nơi khả thi; việc xóa mảng cũng không bảo đảm không còn bản sao trong heap, log hoặc buffer nội bộ.
-- Java `Cipher` với GCM phát sinh lỗi xác thực khi sai khóa, IV, AAD hoặc bản mã bị sửa. Không cung cấp lỗi giải mã chi tiết cho người dùng bên ngoài làm lộ thông tin nội bộ.
-- Khóa demo **không được lưu** và sẽ mất khi kết thúc chương trình; cách này tuyệt đối không đủ cho dữ liệu cần lưu qua nhiều lần chạy.
+- The frame stores only **version (1 byte), IV (12 bytes), ciphertext, and tag**, Base64-encoded. Real systems must also store **key ID**, schema version, and AAD rules to locate the right decryption key.
+- The AAD uses a fixed-delimiter string for illustration. If metadata comes from arbitrary inputs, use an **unambiguous canonical format** (such as length-prefixing or deterministic serialization) and source tenant/record identifiers from trusted origins.
+- GCM requires a **unique IV per encryption under the same key**. Random 96-bit IVs fit demos and moderate volumes; very high-volume systems must enforce per-key invocation limits and nonce/key-rotation policies.
+- Java `String` does not allow guaranteed erasure of sensitive data from memory. Where stricter secret-handling policies apply, design data types and memory lifecycles accordingly.
+- `byte[]` arrays can be zeroed after use where feasible, though zeroing arrays still does not guarantee no copies remain in the heap, logs, or internal buffers.
+- Java's GCM `Cipher` throws an authentication error on wrong key, IV, AAD, or tampered ciphertext. Never return detailed decryption failure reasons to external callers that leak internal info.
+- The demo key is **not persisted** and vanishes when the program exits; this is strictly unsuitable for data persisted across runs.
 
-### Vì sao phải gắn AAD với ngữ cảnh?
+### Why Bind AAD to Context?
 
-Giả sử email của đơn hàng O-100 bị kẻ tấn công có quyền ghi database tráo sang trường email của O-200. Nếu AAD chứa định danh ổn định `tenant + dataset + recordId + fieldName`, bên giải mã có thể phát hiện bản mã không thuộc bản ghi mới, miễn là ứng dụng **tính AAD từ ngữ cảnh đáng tin cậy**.
+Suppose an attacker with DB write access swaps order O-100's encrypted email into order O-200's email column. If AAD binds stable identifiers `tenant + dataset + recordId + fieldName`, decryption detects that the ciphertext does not belong to O-200, provided the application **computes AAD from trusted context**.
 
-AAD **không được mã hóa**, vì vậy không đặt dữ liệu nhạy cảm cần giữ bí mật vào AAD hoặc metadata lưu kèm nếu không có lý do chính đáng. Một trường ID thay đổi khi chuẩn hóa/di chuyển dữ liệu cũng cần chiến lược version và re-encrypt phù hợp.
+AAD is **not encrypted**, so never place confidential data into AAD or accompanying metadata without valid justification. If an ID field changes during normalization or migration, plan a versioning and re-encryption strategy.
 
-## 9. Kiểm thử mã hóa: thành công, sai khóa, sai AAD và dữ liệu bị sửa
+## 9. Testing Encryption: Success, Wrong Key, Wrong AAD, and Tampered Data
 
-Test bảo mật của lớp mã hóa cần xác minh cả tính đúng khi round-trip và hành vi **từ chối** dữ liệu không hợp lệ.
+Security tests for encryption must verify both accurate round-trips and **rejection** of invalid inputs.
 
-Ví dụ với JUnit 5, giả định lớp `AesGcmFieldCrypto` ở mục trước cùng package:
+JUnit 5 example assuming `AesGcmFieldCrypto` is in the same package:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -416,7 +416,7 @@ class AesGcmFieldCryptoTest {
                 AesGcmFieldCrypto.encrypt(
                         key, "a@example.test", context));
 
-        // Lật byte cuối thuộc ciphertext/tag, không thay đổi IV.
+        // Flip last byte belonging to ciphertext/tag without changing IV.
         frame[frame.length - 1] ^= 0x01;
         String modified = Base64.getEncoder().encodeToString(frame);
 
@@ -426,259 +426,258 @@ class AesGcmFieldCryptoTest {
 }
 ```
 
-Những test này xác minh ngữ nghĩa của lớp crypto minh họa, **chưa** kiểm tra quản lý khóa production, TLS, đường truyền hay khả năng khôi phục từ backup.
+These tests verify the semantics of the demo crypto class, **not** production key management, TLS, transport, or backup recovery.
 
-Bổ sung kiểm thử tích hợp cho:
+Add integration tests for:
 
-- Đọc bản ghi được mã hóa trước/sau khi ứng dụng restart, dùng key ID và khóa phù hợp.
-- Quá trình rotate key, trong đó bản ghi cũ vẫn giải mã được trong giai đoạn chuyển tiếp.
-- Không đọc nhầm ciphertext giữa các tenant/trường dữ liệu.
-- Không ghi plaintext vào log, DLQ hoặc thông điệp lỗi khi giải mã thất bại.
-- Khi không truy cập được KMS, dịch vụ từ chối giải mã hoặc áp dụng chính sách lỗi rõ ràng; không tự trả plaintext hay bỏ qua xác thực.
-- Dữ liệu lỗi định dạng và ciphertext bị sửa không gây crash hàng loạt hoặc retry vô hạn.
+- Reading records encrypted before/after application restarts using the proper key ID and key.
+- Key rotation workflows where old records remain decryptable during transition windows.
+- Preventing cross-tenant/cross-field ciphertext substitution.
+- Ensuring plaintext never leaks into logs, DLQs, or error messages when decryption fails.
+- Ensuring services fail closed or follow explicit error policies when KMS is unreachable, never returning plaintext or skipping verification.
+- Ensuring malformed encodings and tampered ciphertexts do not trigger mass crashes or infinite retries.
 
-## 10. Quản lý khóa: yếu tố quyết định khả năng bảo vệ dữ liệu
+## 10. Key Management: The Decisive Factor in Data Protection
 
-Mã hóa mạnh nhưng khóa bị lộ thì dữ liệu vẫn có thể bị giải mã. Trong hệ thống thật, quản lý khóa thường quan trọng không kém thuật toán.
+Strong encryption offers little protection if the key leaks. In real systems, key management is often at least as critical as the cipher itself.
 
-**Nguyên tắc cơ bản:**
+**Core principles:**
 
-1. **Không hardcode key** vào mã nguồn, file cấu hình commit lên Git, ảnh container, tài liệu hoặc test fixture dùng chung.
-2. **Phân quyền theo tác vụ:** service ingest có thể chỉ cần quyền mã hóa; worker phân tích có thể không cần giải mã PII; service gửi email chỉ được giải mã trường cần dùng.
-3. **Phân biệt key và key ID:** key ID là metadata; khóa bí mật không được ghi vào bản ghi đầu ra.
-4. **Sử dụng KMS/HSM hoặc dịch vụ quản lý khóa phù hợp:** cấp, giới hạn quyền sử dụng, ghi audit, luân chuyển và kiểm soát trạng thái khóa.
-5. **Lên kế hoạch rotation và thu hồi:** khi khóa hết hạn hoặc nghi bị lộ, biết dữ liệu nào dùng khóa đó và cách giải mã chuyển tiếp.
-6. **Có quy trình khôi phục:** mất tất cả bản sao của khóa giải mã có thể khiến ciphertext **không thể khôi phục**.
-7. **Giảm thời gian giữ khóa trong bộ nhớ:** cache có thời hạn nếu cần hiệu năng; tránh sao chép khóa qua nhiều service.
-8. **Tách môi trường:** không chia sẻ khóa hoặc quyền sản xuất cho môi trường phát triển và test.
+1. **Never hardcode keys** in source code, Git-committed configs, container images, docs, or shared test fixtures.
+2. **Scope permissions by role:** ingest services may only need encrypt permissions; analytics workers may not need to decrypt PII; notification services decrypt only needed fields.
+3. **Distinguish key from key ID:** key ID is metadata; secret keys must never be written into output records.
+4. **Use KMS/HSM or proper key management:** provision, scope usage rights, audit, rotate, and govern key lifecycle states.
+5. **Plan rotation and revocation:** when keys expire or compromise is suspected, track which data uses which key and how transitional decryption works.
+6. **Maintain recovery plans:** losing all copies of a decryption key can render ciphertext **permanently unrecoverable**.
+7. **Minimize key residency in memory:** use short-lived caches with proper permissions if performance demands it; avoid copying keys across services.
+8. **Isolate environments:** never share production keys or permissions with development and test environments.
 
-### Envelope encryption
+### Envelope Encryption
 
-Một mô hình phổ biến khi lưu nhiều bản ghi là **envelope encryption**:
+A common pattern for large volumes of records is **envelope encryption**:
 
-- **DEK (data encryption key):** khóa dùng để mã hóa dữ liệu.
-- **KEK (key encryption key):** khóa dùng để bảo vệ hoặc bọc DEK, thường được quản lý bởi KMS.
-- Lưu ciphertext cùng **DEK đã được bọc**, key ID và metadata cần thiết. Không lưu DEK dạng plaintext bên cạnh ciphertext.
-- Khi một worker được phép giải mã, nó có thể gọi KMS để gỡ bọc DEK hoặc dùng một cơ chế tương đương được kiểm soát. Dữ liệu plaintext và DEK phải có vòng đời rõ ràng.
+- **DEK (data encryption key):** key used to encrypt the actual data.
+- **KEK (key encryption key):** key used to protect or wrap DEKs, usually managed by KMS.
+- Store ciphertext alongside the **wrapped DEK**, key ID, and required metadata. Never store plaintext DEKs next to ciphertext.
+- When an authorized worker must decrypt, it calls KMS to unwrap the DEK or uses an equivalent controlled mechanism. Plaintext data and DEKs must have clear lifecycles.
 
 ```mermaid
 flowchart TD
-    P[Plaintext được phép xử lý] --> E[AES-GCM với DEK]
-    KMS[KMS quản lý KEK] -->|Cấp / bọc DEK| E
+    P[Authorized plaintext] --> E[AES-GCM with DEK]
+    KMS[KMS managing KEK] -->|Provision / wrap DEK| E
     E --> C[(Ciphertext + wrapped DEK + key ID + metadata)]
-    C --> R[Worker được ủy quyền]
-    R -->|Yêu cầu unwrap DEK| KMS
-    R --> D[Giải mã và xử lý trong phạm vi quyền]
+    C --> R[Authorized worker]
+    R -->|Request DEK unwrap| KMS
+    R --> D[Decrypt and process within scope]
 ```
 
-Sơ đồ là mô hình khái niệm; API và luồng cấp DEK cụ thể phụ thuộc nhà cung cấp KMS. Mục tiêu là tránh cất cùng một khóa giải mã plaintext tại mọi nơi có ciphertext.
+This diagram is conceptual; exact APIs and DEK provisioning flows depend on the KMS provider. The goal is avoiding storing a single plaintext decryption key everywhere ciphertext resides.
 
-### Rotation: đổi khóa không đồng nghĩa dữ liệu cũ tự được mã hóa lại
+### Rotation: Changing a Key Does Not Automatically Re-Encrypt Old Data
 
-| Hành động | Điều gì thay đổi? | Điều cần chú ý |
+| Action | What Changes? | What to Watch For |
 | --- | --- | --- |
-| Tạo phiên bản key mới | Các lần mã hóa sau có thể dùng khóa mới. | Bản ghi cũ vẫn có thể dùng khóa cũ. |
-| Rewrap DEK | DEK được bọc lại bằng KEK mới khi cơ chế hỗ trợ. | Không nhất thiết mã hóa lại toàn bộ payload. |
-| Re-encrypt dữ liệu | Giải mã và mã hóa lại ciphertext bằng DEK/key khác. | Tốn I/O/CPU; cần kiểm soát checkpoint, lỗi giữa chừng và tính nhất quán. |
-| Thu hồi/disable key cũ | Hạn chế sử dụng key cũ. | Có thể khiến backup/bản ghi cũ không còn giải mã được. |
+| Create new key version | Subsequent encryptions can use the new key. | Old records may still use the old key. |
+| Rewrap DEK | DEKs are re-wrapped under the new KEK when supported. | Avoids re-encrypting the entire payload. |
+| Re-encrypt data | Decrypts and re-encrypts ciphertext under a new DEK/key. | I/O/CPU intensive; requires checkpoint, mid-run failure, and consistency controls. |
+| Revoke/disable old key | Restricts use of the old key. | Can make old backups/records undecryptable. |
 
-Vì vậy, dữ liệu lưu cần metadata định danh khóa/định dạng đủ để chọn đúng phiên bản giải mã. Trước khi vô hiệu hóa khóa cũ, phải kiểm tra mọi bản sao dữ liệu và kế hoạch khôi phục hợp lệ.
+Stored data must therefore include key/format metadata sufficient to pick the right decryption version. Before disabling old keys, verify all data copies and valid recovery plans.
 
-## 11. Mã hóa ảnh hưởng thế nào đến join, group-by và aggregate?
+## 11. How Does Encryption Affect Joins, Group-Bys, and Aggregations?
 
-**Mã hóa trường thay đổi cách dữ liệu được sử dụng.** AES-GCM với IV ngẫu nhiên tạo ciphertext khác nhau cho cùng plaintext trong các lần mã hóa, nên:
+**Field encryption changes how data can be operated on.** Randomized AES-GCM produces different ciphertexts for the same plaintext across encryptions:
 
 ```text
 customerId = C-123  --encrypt-->  ciphertext A
 customerId = C-123  --encrypt-->  ciphertext B
 
-ciphertext A != ciphertext B  (thường xảy ra với IV khác nhau)
+ciphertext A != ciphertext B  (expected with different IVs)
 ```
 
-Nếu join theo ciphertext, hai dòng cùng `customerId` có thể **không ghép được**. Cũng không thể tính tổng `amount` trực tiếp trên AES-GCM ciphertext bằng phép cộng thông thường.
+Joining on ciphertext will **fail to match** two rows sharing `customerId`. Nor can `amount` be summed directly over AES-GCM ciphertext using ordinary addition.
 
-### Thiết kế pipeline theo ranh giới giải mã
+### Designing Pipelines Around Decryption Boundaries
 
 ```mermaid
 flowchart LR
-    S[(Nguồn mã hóa)] --> R[Reader có quyền đọc]
-    R --> D[Giải mã trường cần thiết]
-    D --> V[Chuẩn hóa và validation]
+    S[(Encrypted source)] --> R[Authorized reader]
+    R --> D[Decrypt needed fields]
+    D --> V[Normalize and validate]
     V --> J[Join / GroupBy / Aggregate]
-    J --> M[Giảm dữ liệu hoặc ẩn danh đầu ra]
-    M --> E[Mã hóa khi ghi trường nhạy cảm]
-    E --> T[(Storage bảo vệ)]
+    J --> M[Minimize or anonymize output]
+    M --> E[Encrypt sensitive fields on write]
+    E --> T[(Protected storage)]
 ```
 
-Không phải worker nào cũng cần tất cả khóa. Ví dụ pipeline báo cáo doanh thu chỉ cần `amount`, `productCategory` và ID đã được làm giả danh ổn định; nó không cần giải mã email người mua.
+Not every worker needs every key. A revenue reporting pipeline only needs `amount`, `productCategory`, and a stable pseudonymized ID; it never needs to decrypt customer emails.
 
-| Phép xử lý | Điều kiện để an toàn và đúng | Rủi ro nếu dùng sai |
+| Operation | Conditions for Safety and Correctness | Risk if Misused |
 | --- | --- | --- |
-| **Normalize/validate** | Xác định trường nào cần plaintext; nếu giải mã phải ở phạm vi được phép. | Kiểm tra độ dài/định dạng trên ciphertext thay vì plaintext tạo kết quả sai. |
-| **Filter** | Có thể lọc bằng metadata không nhạy cảm hoặc trường đã được giải mã có kiểm soát. | Lọc theo ciphertext ngẫu nhiên không có ngữ nghĩa nghiệp vụ. |
-| **Join** | Dùng khóa đã chuẩn hóa trong phạm vi tin cậy hoặc token được thiết kế cho phép equality lookup. | Join bằng ciphertext AES-GCM ngẫu nhiên bỏ sót cặp khớp. |
-| **Group-by** | Dùng khóa nhóm có semantics ổn định, giảm khả năng liên kết khi không cần. | Token ổn định có thể làm lộ tần suất và khả năng liên kết nhiều bản ghi. |
-| **Aggregate** | Tính trên số/giá trị được phép xử lý; xuất tổng đã kiểm chứng. | Mã hóa thông thường không bảo toàn phép cộng và các phép so sánh. |
-| **Sort/top-K** | Sort theo plaintext/giá trị tính toán hợp lệ tại worker được phép. | Sort ciphertext không bảo toàn thứ tự giá trị gốc. |
-| **Deduplicate** | Thiết kế ID/idempotency key theo hợp đồng, tách khỏi IV ngẫu nhiên. | Hai ciphertext khác nhau cho cùng giá trị khiến so sánh byte không phát hiện trùng. |
+| **Normalize/validate** | Identify which fields need plaintext; decrypt only within authorized scope. | Checking length/format on ciphertext instead of plaintext yields wrong results. |
+| **Filter** | Filter on non-sensitive metadata or controlled decrypted fields. | Filtering on randomized ciphertext has no business meaning. |
+| **Join** | Use normalized keys inside a trusted zone or tokens designed for equality lookup. | Joining on randomized AES-GCM ciphertext misses matching pairs. |
+| **Group-by** | Use grouping keys with stable semantics; reduce linkability when unneeded. | Stable tokens can still reveal frequency and cross-record linkage. |
+| **Aggregate** | Compute over authorized numeric/business values; emit verified totals. | Standard encryption does not preserve addition or ordering comparisons. |
+| **Sort/top-K** | Sort on plaintext/computed values inside authorized workers. | Sorting ciphertext does not preserve original value ordering. |
+| **Deduplicate** | Design IDs/idempotency keys per contract, independent of random IVs. | Different ciphertexts for identical values break byte-level dedup. |
 
-Có những kỹ thuật mật mã đặc biệt (ví dụ mã hóa có tính toán trên bản mã), nhưng chúng có giới hạn hiệu năng, độ phức tạp và mô hình bảo mật riêng, không nên coi là giải pháp mặc định cho Java Stream API.
+Specialized cryptographic techniques exist (e.g., encrypted computation), but they carry performance, complexity, and security-model trade-offs and are not default solutions for the Java Stream API.
 
-### Token ổn định cũng có đánh đổi
+### Stable Tokens Have Trade-Offs Too
 
-Một token dùng để join mà không giải mã có thể giúp giảm lượng plaintext đi qua nhiều service. Nhưng nếu token ổn định theo một người dùng, bên quan sát vẫn có thể nhận ra **các lần xuất hiện của cùng một thực thể**, tần suất giao dịch hoặc mối quan hệ giữa các bảng.
+A token used for joins without decryption reduces plaintext exposure across services. Yet if a token stays stable per user, an observer can still infer **repeated appearances of the same entity**, transaction frequency, or cross-table relationships.
 
-Nếu dùng cơ chế tính token từ dữ liệu nhạy cảm, phải phân tích rủi ro đoán giá trị theo từ điển, quản lý secret, domain separation theo mục đích/tenant và khả năng rotate token. Không dùng hash thông thường của email hoặc số điện thoại như một biện pháp ẩn danh mạnh chỉ vì không còn thấy trực tiếp giá trị gốc.
+If tokens are derived from sensitive data, analyze dictionary-guessing risks, manage secrets, apply domain separation by purpose/tenant, and plan token rotation. Never treat plain hashes of emails or phone numbers as strong anonymization merely because the raw text is hidden.
 
-## 12. Batch, streaming và hệ phân tán: bảo vệ các bản sao trung gian
+## 12. Batch, Streaming, and Distributed Systems: Protecting Intermediate Copies
 
-### Pipeline batch
+### Batch Pipelines
 
-Một luồng batch thường có `raw → staging → transform → output → archive`. Mỗi giai đoạn có thể để lại bản sao trên ổ đĩa.
+A batch flow typically follows `raw → staging → transform → output → archive`. Each step can leave copies on disk.
 
-- Dùng kết nối TLS cho nguồn/đích qua mạng.
-- Bảo vệ thư mục staging, volume và nơi lưu tệp sort/spill khi chứa dữ liệu nhạy cảm.
-- Hạn chế lưu bản gốc sau khi hoàn thành theo retention policy.
-- Khi tạo bản lỗi hoặc dữ liệu cách ly, giữ chính sách mã hóa/quyền tương ứng với nguồn.
-- Bảo vệ backup và bản snapshot, đồng thời kiểm thử **khôi phục cùng khóa cần thiết**.
-- Không ghi toàn bộ row chứa PII khi log exception trong vòng `forEach`/`Stream`.
+- Use TLS connections for networked sources and sinks.
+- Protect staging directories, volumes, and sort/spill storage when holding sensitive data.
+- Limit raw retention after completion per retention policy.
+- Apply source-matching encryption and permissions to error outputs and quarantined data.
+- Protect backups and snapshots, and test **restoration together with required keys**.
+- Never log whole PII-bearing rows when logging exceptions inside `forEach`/`Stream` loops.
 
-### Pipeline streaming
+### Streaming Pipelines
 
-Trong streaming, dữ liệu có thể tồn tại lâu hơn mong đợi dưới dạng message broker, state, checkpoint và replay log.
+In streaming, data can persist longer than expected in message brokers, state stores, checkpoints, and replay logs.
 
-- Kết nối producer/consumer tới broker cần TLS và xác thực phù hợp.
-- **TLS tới Kafka không tự mã hóa dữ liệu trên đĩa của broker**; phải kiểm tra chính sách lưu trữ broker, log segment, backup và retention.
-- Checkpoint của Flink, state store/checkpoint của Spark và các bản snapshot cần được đánh giá như một dạng **dữ liệu lưu trữ**.
-- Giữ keyed state đủ lâu theo watermark/allowed lateness nhưng tránh retention vô hạn làm tăng rủi ro.
-- Sự kiện đến muộn, retry hoặc dead-letter queue có thể tạo thêm bản sao nhạy cảm; cần quyền truy cập và vòng đời xóa tương ứng.
+- Producer/consumer connections to brokers require TLS and appropriate authentication.
+- **TLS to Kafka does not automatically encrypt data on broker disks**; inspect broker storage encryption, log segments, backups, and retention.
+- Flink checkpoints, Spark state stores/checkpoints, and snapshots must be treated as **stored data**.
+- Retain keyed state long enough for watermarks and allowed lateness, avoiding unbounded retention that amplifies risk.
+- Late events, retries, or dead-letter queues create extra sensitive copies; enforce matching access rights and deletion lifecycles.
 
-### Xử lý phân tán
+### Distributed Processing
 
-Dữ liệu qua worker, shuffle, cache hoặc storage trung gian có thể nằm trên nhiều node:
+Data moving through workers, shuffles, caches, or intermediate storage spans multiple nodes:
 
-- Kiểm tra mạng giữa các node và các connector chuyển dữ liệu.
-- Đảm bảo worker chỉ có quyền giải mã những trường cần xử lý.
-- Cấu hình quyền trên checkpoint storage, object storage và metadata.
-- Xác định cách cấp/phục hồi khóa khi worker restart hoặc được scale sang node mới.
-- Nếu khóa không khả dụng khi cần khôi phục, pipeline có thể phải dừng một cách an toàn; không bỏ qua bước giải mã hay trả về dữ liệu sai để duy trì throughput.
-- Khi key/credential bị thay đổi, thử cả trường hợp worker đang chạy, worker khởi động lại và job restore từ checkpoint.
+- Check inter-node networking and data-transfer connectors.
+- Ensure workers hold decryption rights only for fields they must process.
+- Configure permissions on checkpoint storage, object storage, and metadata stores.
+- Define how keys are provisioned/restored when workers restart or scale to new nodes.
+- If keys become unavailable during recovery, pipelines must fail safely rather than skipping decryption or emitting corrupted data to preserve throughput.
+- When keys/credentials change, test active workers, restarting workers, and checkpoint-restored jobs.
 
-**Mã hóa không thay thế lineage.** Vẫn cần biết bản ghi nào tới từ nguồn nào, qua phép biến đổi nào và được ghi vào đâu; nhưng lineage nên lưu các ID và metadata cần thiết, tránh sao chép plaintext nhạy cảm vào audit log.
+**Encryption does not replace lineage.** Knowing which source produced a record, which transformations ran, and where it landed remains necessary; lineage should record required IDs and metadata without copying sensitive plaintext into audit logs.
 
-## 13. Ngăn dữ liệu nhạy cảm rò qua log, metric và thông báo lỗi
+## 13. Preventing Sensitive Leaks Through Logs, Metrics, and Error Messages
 
-Một lỗi thường gặp là pipeline mã hóa cơ sở dữ liệu nhưng lại ghi plaintext ra log:
+A common mistake is encrypting the database while dumping plaintext into logs:
 
 ```java
-// Không nên: có thể chứa email, địa chỉ và dữ liệu riêng tư.
+// Avoid: may contain email, address, and private data.
 logger.error("Failed row: " + customerRow, exception);
 ```
 
-Một cách an toàn hơn là giữ **metadata chẩn đoán** và mã lỗi có kiểm soát:
+A safer approach logs **diagnostic metadata** and controlled error codes:
 
 ```java
-// Ví dụ giả định đã có logger và runId/recordId được phép ghi.
+// Example assumes configured logger and loggable runId/recordId.
 logger.error(
         "Validation failed: runId={}, recordId={}, errorCode={}",
         runId, recordId, "INVALID_CUSTOMER_EMAIL");
 ```
 
-Các ví dụ là đoạn trích, không phải chương trình độc lập. `recordId` vẫn có thể là dữ liệu nhạy cảm hoặc liên kết tới cá nhân, nên phải tuân thủ chính sách log của tổ chức. Với log cần lưu ID, hãy cân nhắc một ID nội bộ phù hợp, không đưa token đăng nhập, key, raw HTTP header hoặc giá trị trường mật vào thông điệp lỗi.
+These snippets are excerpts, not standalone programs. `recordId` may still be sensitive or linkable to individuals, so follow organizational logging policies. When logs must store IDs, prefer an appropriate internal ID and exclude login tokens, keys, raw HTTP headers, or sensitive field values from error messages.
 
-Kiểm tra cả:
+Also check:
 
-- `toString()` của record/domain object có làm lộ PII không?
-- Exception từ database driver có in giá trị tham số SQL không?
-- Distributed tracing có gắn request body, query string hoặc thông tin xác thực vào span không?
-- DLQ chứa toàn bộ event gốc có bị công bố ở môi trường ít được bảo vệ không?
-- File CSV mẫu và báo cáo test có dùng dữ liệu thật không?
-- Metric dùng label theo email/customerId có làm lộ thông tin hoặc gây cardinality cao không?
+- Does `toString()` on records/domain objects leak PII?
+- Do database driver exceptions print SQL bind parameter values?
+- Does distributed tracing attach request bodies, query strings, or credentials to spans?
+- Are DLQs holding full raw events exposed in less-protected environments?
+- Do sample CSV files and test reports use real customer data?
+- Do metrics using email/customerId labels leak info or explode cardinality?
 
-Giữ quy tắc: **bí mật không thuộc log, token không thuộc URL query string, dữ liệu nhạy cảm không được đưa vào thông báo công khai**.
+Keep the rule: **secrets do not belong in logs, tokens do not belong in URL query strings, and sensitive data must not enter public error messages**.
 
-## 14. Hiệu năng và các đánh đổi thực tế
+## 14. Performance and Practical Trade-Offs
 
-Mã hóa có chi phí tính toán, metadata và vận hành. Tuy nhiên, không nên bỏ mã hóa chỉ vì chưa đo hiệu năng.
+Encryption carries compute, metadata, and operational overhead. Never skip encryption merely because performance has not been measured yet.
 
-| Chi phí hoặc hạn chế | Biểu hiện | Cách thiết kế |
+| Cost or Limitation | Symptom | Design Approach |
 | --- | --- | --- |
-| TLS handshake | Tốn thêm bước khi tạo kết nối mới. | Dùng connection pool và cơ chế tái sử dụng kết nối phù hợp. |
-| AES-GCM mã hóa từng bản ghi | CPU, IV/tag và thao tác cấp phát tăng. | Đo throughput, batch/buffer hợp lý, bảo đảm nonce duy nhất. |
-| Truy cập KMS trên mỗi item | Độ trễ mạng và quota KMS. | Dùng envelope encryption, cache key ngắn hạn có quyền, theo khuyến nghị hệ thống KMS. |
-| Mã hóa cấp trường | Không join/sort trực tiếp theo plaintext. | Chuyển giải mã tới ranh giới xử lý được cấp quyền, giảm trường nhạy cảm, hoặc token hóa theo thiết kế. |
-| Truy vấn trên dữ liệu mã hóa | Index/search/filter kém hiệu quả hoặc không có ngữ nghĩa. | Xác định nhu cầu truy vấn trước khi chọn cấp mã hóa. |
-| Rotation dữ liệu cũ | Re-encryption tốn I/O và có rủi ro gián đoạn. | Có key version, lộ trình chuyển tiếp và đối soát theo batch. |
-| Sao lưu/khôi phục | Cần cả ciphertext lẫn khóa có thể sử dụng. | Test restore từ backup trong môi trường kiểm soát và kiểm tra quyền phục hồi. |
+| TLS handshake | Extra round-trips on new connections. | Use connection pools and proper connection reuse. |
+| Per-record AES-GCM | Higher CPU, IV/tag overhead, and allocations. | Measure throughput, batch/buffer sensibly, guarantee unique nonces. |
+| Per-item KMS calls | Network latency and KMS quota pressure. | Use envelope encryption and scoped short-lived key caching per KMS guidance. |
+| Field-level encryption | Cannot join/sort directly on plaintext. | Move decryption to authorized boundaries, minimize fields, or tokenize per design. |
+| Querying encrypted data | Poor or meaningless index/search/filter behavior. | Clarify query needs before selecting the encryption layer. |
+| Rotating old data | Re-encryption consumes I/O and risks disruption. | Use key versions, phased migration, and per-batch reconciliation. |
+| Backup/recovery | Needs both ciphertext and usable keys. | Test backup restores in controlled environments and verify recovery rights. |
 
-Ví dụ AES-GCM dùng **IV 12 byte** và **authentication tag 16 byte**; frame ở mục 8 có thêm 1 byte version, chưa tính độ nở khi biểu diễn Base64. Với hàng trăm triệu bản ghi rất nhỏ, overhead metadata có thể đáng kể và cần được tính trong dung lượng lưu trữ.
+The AES-GCM example uses a **12-byte IV** and **16-byte authentication tag**; the frame in Section 8 adds a 1-byte version before Base64 expansion. Across hundreds of millions of tiny records, metadata overhead is significant and must be factored into storage sizing.
 
-**Không chỉ nhìn throughput.** Một pipeline nhanh hơn nhưng không thể restore dữ liệu khi KMS lỗi hoặc bỏ qua kiểm tra tag đã đánh đổi tính đúng và an toàn. Benchmark nên kiểm tra cả thời gian truy xuất khóa, mã hóa/giải mã, số lần retry, CPU, memory và hành vi khôi phục.
+**Do not look solely at throughput.** A faster pipeline that cannot restore data during KMS outages or skips tag verification trades away correctness and safety. Benchmarks should cover key retrieval latency, encrypt/decrypt time, retries, CPU, memory, and recovery behavior.
 
-### Khi nào nên mã hóa trước hoặc sau nén?
+### Encrypt Before or After Compression?
 
-Đối với dữ liệu lớn cần nén, dữ liệu **đã mã hóa thường khó nén hiệu quả** do có cấu trúc gần ngẫu nhiên. Nén plaintext trước mã hóa có thể giúp giảm kích thước, nhưng phải xem xét rủi ro rò rỉ thông tin qua **độ dài bản mã** nếu kẻ tấn công có thể ảnh hưởng một phần plaintext và quan sát kích thước đầu ra. Không trộn bí mật và đầu vào do kẻ tấn công kiểm soát vào một cơ chế nén rồi giả định không có side channel.
+For large data requiring compression, **already-encrypted data rarely compresses well** because it appears nearly random. Compressing plaintext before encryption shrinks size, but you must evaluate information-leakage risks via **ciphertext length** if an attacker can influence part of the plaintext and observe output size. Never mix secrets and attacker-controlled inputs into compression and assume no side channel exists.
 
-## 15. Kiểm thử đầu cuối: mã hóa phải đi cùng tính đúng của pipeline
+## 15. End-to-End Testing: Encryption Must Coexist with Pipeline Correctness
 
-Một checklist kiểm thử nên bao phủ các lớp:
+A test checklist should cover every layer:
 
-| Lớp | Ca kiểm thử | Kết quả kỳ vọng |
+| Layer | Test Cases | Expected Result |
 | --- | --- | --- |
-| **Transport** | Endpoint hợp lệ, sai CA/hostname, hết hạn chứng chỉ. | Chỉ kết nối với endpoint được xác thực; không có đường vòng tắt TLS. |
-| **Field encryption** | Round-trip đúng, wrong AAD/key, ciphertext bị sửa. | Đúng dữ liệu khi hợp lệ; thất bại giải mã khi xác thực sai. |
-| **Data processing** | Join, group-by, aggregate với trường được mã hóa và trường plaintext. | Kết quả tương đương baseline được định nghĩa; không join nhầm ciphertext ngẫu nhiên. |
-| **Authorization** | Worker không có quyền lấy/giải mã key. | Từ chối thao tác, không trả dữ liệu plaintext. |
-| **Checkpoint/restart** | Dừng giữa batch/stream rồi khôi phục. | Khóa phiên bản cũ vẫn giải mã được; không mất/trùng dữ liệu so với bảo đảm nguồn–đích. |
-| **Key rotation** | Mã hóa dữ liệu mới bằng key mới và đọc dữ liệu cũ. | Giải mã đúng bằng metadata key ID; không hạ cấp sang key trái phép. |
-| **Backup restore** | Khôi phục từ backup mã hóa với quyền và khóa phù hợp. | Dữ liệu phục hồi đúng; thao tác thất bại an toàn khi thiếu khóa. |
-| **Observability** | Tạo lỗi đọc, parse, decrypt, ghi sink. | Log giữ mã lỗi và ID cần thiết; không rò plaintext, token hoặc key. |
-| **Load/latency** | Batch lớn, nhiều request song song và KMS chậm. | Đạt SLA với timeout, backpressure và retry có giới hạn. |
+| **Transport** | Valid endpoint, wrong CA/hostname, expired certificate. | Connects only to verified endpoints; no TLS-bypass paths. |
+| **Field encryption** | Valid round-trip, wrong AAD/key, modified ciphertext. | Accurate recovery when valid; decryption fails on invalid authentication. |
+| **Data processing** | Joins, group-bys, aggregates across encrypted and plaintext fields. | Matches defined baseline semantics; no accidental joins on random ciphertext. |
+| **Authorization** | Worker lacks permission to fetch/unwrap key. | Operation denied; never returns plaintext. |
+| **Checkpoint/restart** | Stop mid-batch/stream and recover. | Old key versions still decrypt; no lost/duplicated data relative to source–sink guarantees. |
+| **Key rotation** | Encrypt new data with new key while reading old data. | Decrypts cleanly via key ID metadata; no unauthorized key downgrades. |
+| **Backup restore** | Restore from encrypted backup with proper permissions and keys. | Data recovers accurately; fails safely when keys are absent. |
+| **Observability** | Inject read, parse, decrypt, and sink write failures. | Logs keep error codes and required IDs; zero leaked plaintext, tokens, or keys. |
+| **Load/latency** | Large batches, concurrent requests, and slow KMS. | Meets SLA via timeouts, backpressure, and bounded retries. |
 
-**Cách kiểm chứng tính đúng:** trên dữ liệu mẫu được phép sử dụng, chạy cùng quy tắc chuẩn hóa, lọc, join và aggregate trong hai cấu hình có cùng semantics: một đường tham chiếu nhỏ và một đường có mã hóa/giải mã. So sánh số bản ghi, tổng tiền, số khóa không khớp, kết quả cửa sổ và bản ghi bị loại. Nếu kết quả lệch, không kết luận đây chỉ là chi phí của mật mã; cần xem lại vị trí giải mã, AAD, token, null và quy tắc grouping.
+**How to verify correctness:** on authorized sample data, run the same normalization, filtering, join, and aggregation rules under two semantically identical configurations: a small reference baseline and an encrypted/decrypted pipeline. Compare record counts, monetary sums, unmatched keys, window outputs, and rejected records. If results diverge, never dismiss it as "crypto overhead"—inspect decryption boundaries, AADs, tokens, nulls, and grouping rules.
 
-Với dữ liệu thật, không tạo bản plaintext “cho tiện test” ngoài môi trường được phê duyệt. Dữ liệu tổng hợp hoặc dữ liệu đã được khử nhận dạng phù hợp giúp test nhiều trường hợp mà giảm rủi ro.
+With real data, never create plaintext copies "for easy testing" outside approved environments. Synthetic or properly de-identified datasets cover most test cases with far lower risk.
 
-## 16. Tình huống vận dụng
+## 16. Applied Scenarios
 
-**Tình huống A.** Pipeline dùng HTTPS từ trình duyệt tới API gateway, nhưng gateway gửi dữ liệu khách hàng tới worker bằng HTTP nội bộ. Có thể kết luận dữ liệu được mã hóa toàn bộ đường đi không?
+**Scenario A.** A pipeline uses HTTPS from browser to API gateway, then sends customer data from gateway to workers over internal HTTP. Can we conclude data is encrypted end-to-end?
 
-**Trả lời:** Chưa. HTTPS chỉ bảo vệ chặng đã dùng TLS. Cần đánh giá và bảo vệ chặng gateway → worker theo mô hình rủi ro và chính sách kết nối của hệ thống.
+**Answer:** No. HTTPS protects only the hop using TLS. The gateway → worker leg must be evaluated and protected according to your threat model and system connection policy.
 
-**Tình huống B.** Bảng khách hàng đã bật TDE. Một tài khoản ứng dụng có quyền SELECT bảng và bị lộ mật khẩu. TDE có ngăn tài khoản đó đọc email không?
+**Scenario B.** A customer table has TDE enabled. An application account with `SELECT` privileges has its password leaked. Does TDE stop that account from reading emails?
 
-**Trả lời:** Thông thường không. TDE chủ yếu bảo vệ ở tầng lưu trữ; database vẫn giải mã cho truy vấn hợp lệ. Cần quyền tối thiểu, phát hiện truy cập bất thường, quản lý bí mật và cân nhắc mã hóa cấp ứng dụng nếu phạm vi yêu cầu.
+**Answer:** Typically no. TDE mainly protects at the storage layer; the database decrypts for valid queries. You need least privilege, anomaly detection, secret management, and potentially application-level encryption depending on scope.
 
-**Tình huống C.** Hai bản ghi có `customerId = C-100` được mã hóa độc lập bằng AES-GCM với IV khác nhau. Chương trình so sánh ciphertext để join nhưng không ghép được. Là lỗi thư viện mã hóa?
+**Scenario C.** Two records with `customerId = C-100` are encrypted independently via AES-GCM with different IVs. The program compares ciphertexts to join them and finds no match. Is this a crypto library bug?
 
-**Trả lời:** Không. Ciphertext ngẫu nhiên không giữ phép so sánh bằng theo plaintext. Cần thiết kế khóa join/token/ranh giới giải mã được phép thay vì so sánh byte của ciphertext.
+**Answer:** No. Randomized ciphertext does not preserve plaintext equality. Design explicit join keys, tokens, or authorized decryption boundaries instead of comparing ciphertext bytes.
 
-**Tình huống D.** Worker được khởi động lại và tạo AES key ngẫu nhiên mới. Các bản ghi hôm qua không thể giải mã. Cách khắc phục?
+**Scenario D.** A worker restarts and generates a new random AES key. Yesterday's records fail to decrypt. How do we fix this?
 
-**Trả lời:** Không tạo lại khóa tùy ý cho dữ liệu lưu dài hạn. Cần key ID và hệ thống quản lý khóa bền vững cùng quy trình backup/rotation/restore. Nếu khóa cũ đã mất hoàn toàn, ciphertext có thể không còn khả năng khôi phục.
+**Answer:** Never generate ad-hoc ephemeral keys for persisted data. Use key IDs, durable key management, and backup/rotation/restore procedures. If the old key is permanently lost, the ciphertext may be unrecoverable.
 
-**Tình huống E.** Một pipeline ghi toàn bộ event lỗi vào DLQ không mã hóa, trong khi bảng chính đã mã hóa. Dữ liệu đã được bảo vệ đầy đủ chưa?
+**Scenario E.** A pipeline writes full failed events to an unencrypted DLQ while the main table is encrypted. Is the data fully protected?
 
-**Trả lời:** Chưa. DLQ là một bản sao lưu dữ liệu có thể chứa cùng thông tin nhạy cảm. Cần áp dụng quyền truy cập, mã hóa và retention phù hợp, đồng thời giới hạn những trường thật sự cần giữ để xử lý lại.
+**Answer:** No. The DLQ is a stored copy potentially holding the exact same sensitive data. Apply matching access permissions, encryption, and retention, and restrict retained fields to what reprocessing truly needs.
 
-**Tình huống F.** Một service dùng mTLS nên cho rằng không cần kiểm tra quyền của tenant khi đọc dữ liệu. Có hợp lý không?
+**Scenario F.** A service uses mTLS and therefore skips checking tenant permissions when reading data. Is this reasonable?
 
-**Trả lời:** Không. mTLS xác thực danh tính kết nối; authorization ở tầng nghiệp vụ vẫn cần kiểm tra tài khoản, tenant, dataset và hành động được phép.
+**Answer:** No. mTLS authenticates the connection identity; business-layer authorization must still verify accounts, tenants, datasets, and permitted actions.
 
-## 17. Checklist triển khai mã hóa trong DATA_PROCESSING
+## 17. Checklist for Encryption in DATA_PROCESSING
 
-- Đã phân loại dữ liệu và mô tả rõ tài sản, bên được phép đọc, ranh giới tin cậy, yêu cầu lưu trữ chưa?
-- Mọi kết nối chứa dữ liệu nhạy cảm đã dùng TLS được xác minh chứng chỉ, hostname và danh tính dịch vụ theo chính sách chưa?
-- Có chặng nào bị giải mã ở proxy rồi đi tiếp qua kết nối không được bảo vệ không?
-- Database, object storage, backup, staging, temp/spill và checkpoint có áp dụng bảo vệ phù hợp không?
-- Những trường mã hóa ở tầng ứng dụng đã xác định rõ tác động tới normalize, filter, join, group-by, sort và aggregate chưa?
-- Có sử dụng thư viện mật mã tin cậy, AES-GCM/AEAD đúng cách, IV duy nhất và tag được kiểm chứng chưa?
-- Key ID/format version, AAD, cách sinh và quản lý DEK/KEK có được định nghĩa và kiểm thử không?
-- Worker được cấp quyền tối thiểu, có secret manager/KMS/HSM và quy trình rotate/revoke/restore không?
-- Log, tracing, metrics, DLQ, file lỗi và fixture kiểm thử có tránh tiết lộ plaintext, key và token không?
-- Khi KMS hoặc TLS thất bại, pipeline có dừng an toàn, tránh retry vô hạn và giữ checkpoint/đối soát chính xác không?
-- Đã kiểm thử giải mã sai khóa/AAD, sửa ciphertext, certificate failure, restart, backup restore và key rotation chưa?
-- Đã đo chi phí mã hóa/giải mã, kết nối TLS, quyền giải mã và độ trễ KMS theo SLA thực tế chưa?
+- Have data categories, assets, authorized readers, trust boundaries, and storage requirements been documented?
+- Do all connections carrying sensitive data use TLS with certificate, hostname, and service-identity verification per policy?
+- Is any hop decrypted at a proxy and forwarded over an unprotected connection?
+- Are databases, object storage, backups, staging, temp/spill files, and checkpoints appropriately protected?
+- For application-encrypted fields, is the impact on normalization, filtering, joins, group-bys, sorting, and aggregation explicitly addressed?
+- Are trusted crypto libraries, proper AES-GCM/AEAD, unique IVs, and tag verification enforced?
+- Are key IDs/format versions, AADs, and DEK/KEK generation and management defined and tested?
+- Do workers run with least privilege, secret manager/KMS/HSM integration, and rotate/revoke/restore procedures?
+- Do logs, traces, metrics, DLQs, error files, and test fixtures avoid leaking plaintext, keys, and tokens?
+- When KMS or TLS fails, does the pipeline stop safely, avoid infinite retries, and keep checkpoints/reconciliation accurate?
+- Have wrong-key/AAD decryption, ciphertext tampering, certificate failures, restarts, backup restores, and key rotations been tested?
+- Have encryption/decryption cost, TLS connection overhead, decryption rights, and KMS latency been measured against real SLAs?
 
-**Ghi nhớ:** **TLS** bảo vệ kênh truyền giữa các thành phần; **mã hóa lưu trữ** bảo vệ các bản sao trên đĩa, database, object storage và backup theo phạm vi cấu hình; **mã hóa cấp trường** giảm bề mặt lộ dữ liệu khi ứng dụng được thiết kế phù hợp. Khả năng bảo vệ thực tế phụ thuộc vào **danh tính, phân quyền, quản lý khóa, nơi dữ liệu được giải mã và vòng đời của mọi bản sao**. Trong DATA_PROCESSING, cần đưa các lựa chọn đó vào thiết kế pipeline từ đầu, bảo toàn tính đúng của phép xử lý và kiểm chứng chúng bằng test cùng bằng chứng vận hành.
-
+**Remember:** **TLS** protects transport channels between components; **encryption at rest** protects copies on disk, in databases, in object storage, and in backups within configured scope; **field-level encryption** reduces exposure when the application is designed around it. Effective protection relies on **identity, authorization, key management, controlled decryption boundaries, and the lifecycle of every copy**. In DATA_PROCESSING, build these choices into pipeline design from day one, preserve processing correctness, and prove them through tests and operational evidence.

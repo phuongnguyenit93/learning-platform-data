@@ -1,185 +1,185 @@
-# Kiểm thử chứng chỉ hết hạn, không tin cậy và thiếu khóa phù hợp
+# Testing Expired, Untrusted, and Missing or Mismatched Keys
 
-Trong tích hợp SOAP doanh nghiệp, một request có thể đúng **WSDL**, đúng **XSD**, marshal thành JAXB payload hợp lệ và đi đến đúng URL nhưng vẫn bị từ chối vì **chứng chỉ hết hạn, không thuộc tập tin cậy hoặc phía thực hiện thao tác mật mã không sở hữu khóa riêng phù hợp**. Ba trường hợp này nhìn giống nhau ở bề mặt — “lỗi certificate/security” — nhưng khác căn nguyên, tầng xử lý và phương pháp kiểm thử.
+In enterprise SOAP integrations, a request can conform to **WSDL**, pass **XSD**, marshal into a valid JAXB payload, and hit the right URL—yet still be rejected because **a certificate is expired, outside the trusted set, or the party performing cryptography lacks the matching private key**. On the surface all three look alike—"certificate/security error"—yet they differ in root cause, failing layer, and testing strategy.
 
-Ví dụ, SOAP client gọi `https://partner.example.org/soap/orders`. Nếu chứng chỉ HTTPS của server hết hạn, **TLS handshake** có thể thất bại trước khi gửi SOAP. Nếu kết nối HTTPS thành công nhưng SOAP request được ký bởi một chứng chỉ đối tác không được tin cậy, **Apache WSS4J** trên Spring Web Services (Spring-WS) có thể từ chối request bằng security fault. Nếu client được cấu hình ký request bằng alias không có private key, quá trình **securement outbound** có thể lỗi ngay tại client, trước HTTP POST. Một log chung `SOAP call failed` không đủ phân biệt các trường hợp đó.
+For instance, a SOAP client calls `https://partner.example.org/soap/orders`. If the server's HTTPS certificate is expired, the **TLS handshake** fails before any SOAP request is sent. If HTTPS succeeds yet the SOAP request is signed by an untrusted partner certificate, **Apache WSS4J** in Spring Web Services (Spring-WS) rejects the request with a security fault. If the client is configured to sign with an alias holding no private key, **outbound securement** fails locally on the client prior to HTTP POST. A generic log like `SOAP call failed` cannot distinguish these cases.
 
-Bài thuộc chương **Chứng chỉ và khóa** của module **SPRING_WEB_SERVICES**: phát triển dịch vụ SOAP **contract-first** với XSD/WSDL, JAXB/OXM, endpoint và client; tích hợp SOAP Fault, interceptor, XML security, WS-Security, chứng chỉ và kiểm thử tương thích. Trọng tâm ở đây là xây dựng **bộ kiểm thử âm (negative tests)** đáng tin cậy cho các trường hợp **expired / untrusted / missing or mismatched key**, thay vì tắt xác minh TLS hoặc nới lỏng WS-Security để request “chạy được”.
+This lesson belongs to the **Certificates and Keys** chapter of the **SPRING_WEB_SERVICES** module: **contract-first** SOAP services with XSD/WSDL, JAXB/OXM, endpoints and clients, integrating SOAP Faults, interceptors, XML security, WS-Security, certificates, and interoperability testing. The focus here is building reliable **negative tests** for **expired / untrusted / missing or mismatched key** scenarios rather than disabling TLS checks or loosening WS-Security just to "make requests succeed".
 
-## 1. Kết quả học tập và phạm vi
+## 1. Learning Outcomes and Scope
 
-Sau bài này, bạn cần:
+After this lesson, you should be able to:
 
-1. Phân biệt **chứng chỉ X.509**, **public key**, **private key**, **certificate chain**, **truststore** và **keystore**.
-2. Xác định lỗi thuộc **TLS/mTLS**, **WS-Security Signature**, **WS-Security Encryption** hay **quản lý key material**, không đổ chung cho SOAP/JAXB.
-3. Chuẩn bị các fixture chứng chỉ **hợp lệ, hết hạn, chưa có hiệu lực, không đáng tin và sai mục đích sử dụng**.
-4. Kiểm thử **thiếu private key, alias sai, password sai, key/certificate không khớp và recipient key không phù hợp**.
-5. Xác minh **failure ở đúng tầng**, **không gọi nghiệp vụ**, **không rò bí mật**, không nhầm SOAP Fault với lỗi TLS/HTTP.
-6. Kiểm thử **cả hai hướng client ↔ server**, bao gồm chứng chỉ TLS, mTLS và WS-Security dùng cho chữ ký/mã hóa.
-7. Thiết kế test CI có kết quả ổn định, không sửa đồng hồ máy build, không dùng production keys và không cho phép trust-all.
+1. Distinguish **X.509 certificates**, **public keys**, **private keys**, **certificate chains**, **truststores**, and **keystores**.
+2. Pinpoint whether a failure belongs to **TLS/mTLS**, **WS-Security Signature**, **WS-Security Encryption**, or **key material management**, without blaming SOAP/JAXB indiscriminately.
+3. Prepare certificate fixtures that are **valid, expired, not yet valid, untrusted, and wrong-purpose**.
+4. Test **missing private keys, wrong aliases, wrong passwords, key/certificate mismatches, and wrong recipient keys**.
+5. Verify **failures occur at the right layer**, **business logic never runs**, **secrets never leak**, and SOAP Faults are not confused with TLS/HTTP errors.
+6. Test **both client ↔ server directions**, covering TLS, mTLS, and WS-Security signing/encryption certificates.
+7. Design deterministic CI tests without mutating build-machine clocks, using production keys, or enabling trust-all.
 
-### Tiêu chí “test đạt”
+### Criteria for a "Passing Test"
 
-Một **negative test đạt** khi cấu hình cố ý sai bị **từ chối theo đúng security policy** và có bằng chứng kiểm chứng:
+A **negative test passes** when an intentionally misconfigured setup is **rejected per security policy** with verifiable evidence:
 
-- Kết nối/message dừng ở tầng được mong đợi.
-- Không có tác dụng phụ nghiệp vụ; với request cố gắng sửa trạng thái, verify service/repository **không được gọi hoặc transaction không commit**.
-- Không có fallback từ HTTPS sang HTTP, từ mTLS sang unauthenticated, từ signed SOAP sang unsigned SOAP.
-- Không sử dụng certificate verification bypass, `TrustAllStrategy` hoặc `NoopHostnameVerifier`.
-- Client nhận được loại lỗi phù hợp: **SSL/TLS error**, **WS-Security SOAP Fault** hoặc **local signing/decryption error**.
-- Logs/metrics có thể phân loại lỗi mà **không lộ private key, mật khẩu, UsernameToken, SOAP Body nhạy cảm**.
+- The connection or message stops at the expected layer.
+- Zero business side effects occur; for state-mutating requests, verify the service/repository **is never invoked or the transaction never commits**.
+- Zero fallback from HTTPS to HTTP, mTLS to unauthenticated, or signed SOAP to unsigned SOAP.
+- Zero certificate-verification bypasses, `TrustAllStrategy`, or `NoopHostnameVerifier`.
+- The client observes the right error category: **SSL/TLS error**, **WS-Security SOAP Fault**, or **local signing/decryption error**.
+- Logs/metrics classify the failure **without leaking private keys, passwords, `UsernameToken`s, or sensitive SOAP Bodies**.
 
-**Quan trọng:** “test âm thành công” nghĩa là **hành vi từ chối được kiểm chứng**, không phải request HTTP trả thành công.
+**Important:** a "passing negative test" means **rejection behavior is verified**, not that an HTTP request returned success.
 
-## 2. Bốn vai trò của chứng chỉ và khóa
+## 2. Four Roles of Certificates and Keys
 
-Trong một hệ thống Spring-WS, cùng một từ “chứng chỉ” có thể nói tới bốn vai trò khác nhau:
+In a Spring-WS system, the same word "certificate" can refer to four distinct roles:
 
-| Vai trò | Material ở bên gửi/nhận | Dùng cho | Nếu lỗi |
+| Role | Material on Sender/Receiver | Used For | If Misconfigured |
 | --- | --- | --- | --- |
-| **TLS server identity** | HTTPS server có private key + certificate chain; client có trust anchors | Client xác minh máy chủ và kênh HTTPS | TLS handshake/hostname validation lỗi |
-| **mTLS client identity** | SOAP client có private key + certificate chain; server có trust anchors | Server xác minh client ở tầng kết nối | TLS handshake/client-auth lỗi |
-| **WS-Security signer** | Bên ký có private key; bên verify có public certificate/trust chain | Ký SOAP Body/Headers và kiểm tra chữ ký | Local sign error hoặc WSS4J signature validation fault |
-| **WS-Security encryption recipient** | Bên gửi mã hóa bằng public key recipient; bên nhận giải mã bằng private key tương ứng | Bí mật nội dung SOAP | Không tạo được encryption hoặc decrypt/validation fault |
+| **TLS server identity** | HTTPS server holds private key + cert chain; client holds trust anchors | Client authenticates server and HTTPS channel | TLS handshake / hostname validation error |
+| **mTLS client identity** | SOAP client holds private key + cert chain; server holds trust anchors | Server authenticates client at transport layer | TLS handshake / client-auth error |
+| **WS-Security signer** | Signer holds private key; verifier holds public cert/trust chain | Signs SOAP Body/Headers and verifies signature | Local sign error or WSS4J signature validation fault |
+| **WS-Security encryption recipient** | Sender encrypts with recipient's public key; receiver decrypts with matching private key | SOAP payload confidentiality | Fails to encrypt, or inbound decrypt/validation fault |
 
 ~~~mermaid
 flowchart LR
     C["SOAP client"] -->|"HTTPS / TLS server certificate"| T["Spring-WS SOAP server"]
-    C -->|"mTLS client certificate (nếu cần)"| T
-    C -->|"SOAP Header ds:Signature<br/>ký bằng private key client"| V["WSS4J trên server<br/>verify bằng trust Crypto"]
+    C -->|"mTLS client certificate (if required)"| T
+    C -->|"SOAP Header ds:Signature<br/>signed with client private key"| V["WSS4J on server<br/>verifies via trust Crypto"]
     V --> T
-    T -->|"SOAP encrypted response<br/>mã hóa bằng public key client"| D["WSS4J trên client<br/>private key giải mã"]
+    T -->|"SOAP encrypted response<br/>encrypted with client public key"| D["WSS4J on client<br/>private key decrypts"]
 ~~~
 
-### 2.1. Public key, private key và chứng chỉ
+### 2.1. Public Keys, Private Keys, and Certificates
 
-- **Private key** là bí mật, dùng cho thao tác ký hoặc giải mã phù hợp thuật toán. Không gửi cho đối tác và không commit vào Git.
-- **Public key** được gắn với danh tính/thuộc tính trong **X.509 certificate** và có thể dùng xác minh chữ ký hoặc mã hóa cho chủ sở hữu private key tương ứng.
-- **Certificate chain** dẫn từ leaf certificate qua intermediate CA đến **trust anchor**. Trust anchor phải được phía xác minh chấp nhận theo chính sách, không phải cứ certificate tự khai báo issuer là tin.
-- **Truststore** là tập chứng chỉ/anchors dùng xác minh **đối tác**; thông thường **không cần private key**.
-- **Keystore/identity store** của signer, server TLS hoặc mTLS client phải có **PrivateKeyEntry** và certificate chain phù hợp; chỉ chứa chứng chỉ công khai là chưa đủ cho thao tác cần private key.
+- **Private key** is secret, used for signing or decryption per algorithm. Never send it to partners or commit it to Git.
+- **Public key** is bound to an identity and attributes inside an **X.509 certificate** and is used to verify signatures or encrypt for the matching private key holder.
+- **Certificate chain** leads from the leaf certificate through intermediate CAs to a **trust anchor**. The verifier must approve the trust anchor per policy—never trust a certificate merely because it names an issuer.
+- **Truststore** holds certificates/anchors used to verify **peers**; it normally **needs no private keys**.
+- **Keystore / identity store** for a signer, TLS server, or mTLS client must hold a **`PrivateKeyEntry`** and matching certificate chain; holding only a public certificate cannot perform operations requiring a private key.
 
-Một certificate có thể dùng nhiều mục đích nếu policy cho phép, nhưng không nên tự giả định certificate TLS được dùng luôn để ký WS-Security. Các policy, key usages, rotation schedules và trust scopes có thể khác nhau.
+One certificate may serve multiple purposes if policy permits, yet never assume a TLS certificate is automatically valid for WS-Security signing. Policies, key usages, rotation schedules, and trust scopes often differ.
 
-### 2.2. Không phải lỗi nào cũng tạo SOAP Fault
+### 2.2. Not Every Failure Produces a SOAP Fault
 
 ~~~mermaid
 flowchart TD
-    A["WebServiceTemplate gọi SOAP"] --> B{"TLS handshake đạt?"}
-    B -->|Không| C["SSLHandshakeException / transport error<br/>chưa có SOAP request được xử lý"]
-    B -->|Có| D{"Client tạo được Signature/Encrypt?"}
-    D -->|Không| E["WSS4J outbound securement error<br/>có thể chưa gửi HTTP POST"]
-    D -->|Có| F["SOAP POST đến server"]
-    F --> G{"Server WSS4J validation đạt?"}
-    G -->|Không| H["Security SOAP Fault hoặc lỗi protocol<br/>không chạy domain"]
-    G -->|Có| I["XSD/JAXB + authorization"]
+    A["WebServiceTemplate invokes SOAP"] --> B{"TLS handshake succeeds?"}
+    B -->|No| C["SSLHandshakeException / transport error<br/>no SOAP request processed yet"]
+    B -->|Yes| D{"Client builds Signature/Encrypt?"}
+    D -->|No| E["WSS4J outbound securement error<br/>may not send HTTP POST"]
+    D -->|Yes| F["SOAP POST to server"]
+    F --> G{"Server WSS4J validation succeeds?"}
+    G -->|No| H["Security SOAP Fault or protocol error<br/>domain never runs"]
+    G -->|Yes| I["XSD/JAXB + authorization"]
     I --> J["Domain endpoint + response/Fault"]
 ~~~
 
-Đây là **sơ đồ phân loại lỗi**, không phải thứ tự Java callbacks chính xác của mọi implementation. Khi client securement thực hiện trước transport, local signing error xảy ra trước POST. Ở server, endpoint mapping/XML parser có thể diễn ra trước security interceptor; bắt buộc thiết kế sao cho mọi tác dụng phụ **chỉ xảy ra sau security validation**.
+This is a **failure classification diagram**, not an exact Java callback order across every implementation. When client securement runs before transport, local signing errors occur before POST. On the server, endpoint mapping or XML parsing may occur before security interceptors; design so side effects **happen strictly after security validation**.
 
-## 3. Phân biệt các loại lỗi trước khi chọn fixture
+## 3. Distinguishing Failure Categories Before Choosing Fixtures
 
-| Kịch bản | Điều bị sai | Dấu hiệu thường gặp | Lỗi cần mong đợi |
+| Scenario | What Is Wrong | Common Clue | Expected Failure |
 | --- | --- | --- | --- |
-| **Expired leaf** | `notAfter` trước thời điểm kiểm tra | `CertificateExpiredException` trong cause chain | TLS/WSS4J từ chối |
-| **Not yet valid leaf** | `notBefore` sau thời điểm kiểm tra | `CertificateNotYetValidException` | TLS/WSS4J từ chối |
-| **Untrusted signer/CA** | Không tạo được chuỗi tin cậy tới anchor hợp lệ | PKIX path/trust failure | TLS/WSS4J từ chối |
-| **Incomplete chain** | Thiếu intermediate cần để build path | Path building failure ở một số môi trường | Từ chối nếu không có chain từ nguồn tin cậy khác |
-| **Hostname mismatch** | SAN không khớp host HTTPS | Endpoint identification failure | TLS client từ chối |
-| **Wrong EKU/KeyUsage** | Certificate không được dùng theo vai trò | Invalid usage / policy failure | Từ chối theo provider/policy |
-| **No private key** | Keystore chỉ có trustedCertEntry | Không thể ký/decrypt/đáp ứng mTLS | Local crypto failure hoặc TLS client-auth failure |
-| **Wrong alias** | Alias cấu hình không tồn tại hoặc trỏ key khác | No key/certificate found | Outbound sign/TLS init/decrypt fail |
-| **Wrong key password** | Không mở được private-key entry | `UnrecoverableKeyException` hoặc provider-specific error | Local initialization/securement fail |
-| **Key/certificate mismatch** | Public key certificate không đi với private key | Key/chain mismatch hoặc signature verify fail | Từ chối hoặc khởi tạo thất bại |
-| **Wrong recipient** | SOAP mã hóa cho certificate không có private key ở bên nhận | Decryption failure | WSS4J inbound fault |
-| **Revoked certificate** | CA đã thu hồi certificate | CRL/OCSP policy failure | Từ chối **nếu revocation được bật/phù hợp** |
+| **Expired leaf** | `notAfter` is before evaluation time | `CertificateExpiredException` in cause chain | TLS/WSS4J rejects |
+| **Not yet valid leaf** | `notBefore` is after evaluation time | `CertificateNotYetValidException` | TLS/WSS4J rejects |
+| **Untrusted signer/CA** | Cannot build trust path to a valid anchor | PKIX path/trust failure | TLS/WSS4J rejects |
+| **Incomplete chain** | Intermediate missing from sent chain | Path building failure in isolated setups | Rejected unless chain obtained from another trusted source |
+| **Hostname mismatch** | SAN mismatches HTTPS host | Endpoint identification failure | TLS client rejects |
+| **Wrong EKU/KeyUsage** | Certificate disallowed for role | Invalid usage / policy failure | Rejected per provider/policy |
+| **No private key** | Keystore has only `trustedCertEntry` | Cannot sign/decrypt/authenticate mTLS | Local crypto failure or TLS client-auth failure |
+| **Wrong alias** | Configured alias missing or points to another key | No key/certificate found | Outbound sign / TLS init / decrypt fails |
+| **Wrong key password** | Cannot unlock private-key entry | `UnrecoverableKeyException` or provider error | Local initialization/securement fails |
+| **Key/certificate mismatch** | Cert's public key mismatches private key | Key/chain mismatch or signature verify fail | Rejected or initialization fails |
+| **Wrong recipient** | SOAP encrypted for cert lacking private key on receiver | Decryption failure | WSS4J inbound fault |
+| **Revoked certificate** | CA revoked the certificate | CRL/OCSP policy failure | Rejected **when revocation is enabled/applicable** |
 
-**Không gộp “không tin cậy” với “hết hạn”:** một certificate có thể chưa hết hạn nhưng signer không đáng tin, hoặc hợp lệ về chain nhưng sai hostname. Kiểm thử mỗi điều kiện **độc lập**, chỉ thay một biến ở một lần test.
+**Never conflate "untrusted" with "expired":** a certificate can be unexpired yet untrusted, or chain-valid yet mismatched in hostname. Test each condition **independently**, changing one variable per test.
 
-## 4. Thiết kế fixture: test CA, leaf certificates và identity stores
+## 4. Fixture Design: Test CAs, Leaf Certificates, and Identity Stores
 
-Hãy tạo một **PKI thử nghiệm độc lập**, hoàn toàn tách khỏi production. Thay vì sử dụng certificate thật từ đối tác, dựng các fixtures có tên và mục đích rõ ràng:
+Build an **independent test PKI**, completely isolated from production. Rather than using real partner certificates, create clearly named, single-purpose fixtures:
 
 ~~~text
-Test CA A (được trust)
+Test CA A (trusted)
  ├── test-server-valid       (HTTPS serverAuth, SAN soap.test.local)
- ├── test-server-expired     (HTTPS serverAuth, SAN soap.test.local, NotAfter quá khứ)
+ ├── test-server-expired     (HTTPS serverAuth, SAN soap.test.local, past NotAfter)
  ├── test-client-valid       (mTLS clientAuth)
- ├── test-client-expired     (mTLS clientAuth, NotAfter quá khứ)
+ ├── test-client-expired     (mTLS clientAuth, past NotAfter)
  ├── test-soap-signer-valid  (SOAP signature, digitalSignature)
  ├── test-soap-signer-expired
- └── test-soap-recipient     (SOAP encryption recipient, có private key)
+ └── test-soap-recipient     (SOAP encryption recipient, with private key)
 
-Test CA B (KHÔNG được trust)
+Test CA B (UNTRUSTED)
  ├── test-server-foreign
  └── test-soap-signer-foreign
 
-Stores riêng:
+Separate stores:
  ├── test-server-identity.p12   (private key + chain)
  ├── test-client-identity.p12   (private key + chain)
- ├── test-client-trust.p12      (chỉ trust CA A)
- ├── test-server-trust.p12      (chỉ trust CA A)
- ├── test-soap-signing.p12      (private key signer + chain)
- ├── test-soap-verify-trust.p12 (chỉ trusted signer/CA)
- └── test-soap-decrypt.p12      (private key đúng recipient)
+ ├── test-client-trust.p12      (trusts CA A only)
+ ├── test-server-trust.p12      (trusts CA A only)
+ ├── test-soap-signing.p12      (signer private key + chain)
+ ├── test-soap-verify-trust.p12 (trusted signer/CA only)
+ └── test-soap-decrypt.p12      (matching recipient private key)
 ~~~
 
-Đây là **sơ đồ fixture dự kiến**, không phải các tệp tồn tại trong workspace. Bài học **không tạo các file này**; chúng chỉ được tạo trong bước setup test của dự án khi cần.
+This is a **target fixture layout**, not existing files in the workspace. This lesson **does not create these files**; you create them during your project's test setup as needed.
 
-### 4.1. Ma trận fixture tối thiểu
+### 4.1. Minimum Fixture Matrix
 
-| Fixture | Thay đổi duy nhất | Điều cần cố định | Dùng để test |
+| Fixture | Single Change | Kept Constant | Tests |
 | --- | --- | --- | --- |
-| `valid` | Không | SAN, issuer, EKU, key alg, chain hợp lệ | Positive baseline |
-| `expired` | Leaf `notAfter` trong quá khứ | Issuer/anchor/alias/usage đúng | Certificate expiry |
-| `future` | Leaf `notBefore` trong tương lai | Các thuộc tính khác đúng | Not yet valid |
-| `unknown-ca` | Leaf ký bởi CA B | Time, SAN, EKU đúng | Untrusted path |
-| `missing-intermediate` | Bỏ intermediate khỏi chain gửi | Leaf/time/anchor đúng | Incomplete chain |
-| `wrong-san` | SAN host khác | CA/time/usage đúng | TLS hostname mismatch |
-| `wrong-eku` | Leaf chỉ có `clientAuth` khi cần `serverAuth` | Các thuộc tính khác đúng | Certificate purpose |
-| `cert-only` | Keystore không có PrivateKeyEntry | Cert trùng với positive fixture | Missing private key |
-| `wrong-alias` | Cấu hình alias khác | Keystore và cert giữ nguyên | Wrong alias |
-| `wrong-key-password` | Password mở private key sai | Alias và cert giữ nguyên | Local key recovery |
-| `wrong-recipient-key` | Encrypt bằng public cert B nhưng receiver chỉ có private key A | SOAP Body/algorithms đúng | Decryption mismatch |
+| `valid` | None | Valid SAN, issuer, EKU, key alg, chain | Positive baseline |
+| `expired` | Leaf `notAfter` in the past | Right issuer/anchor/alias/usage | Certificate expiry |
+| `future` | Leaf `notBefore` in the future | All other attributes valid | Not yet valid |
+| `unknown-ca` | Leaf signed by CA B | Valid time, SAN, EKU | Untrusted path |
+| `missing-intermediate` | Omit intermediate from sent chain | Valid leaf/time/anchor | Incomplete chain |
+| `wrong-san` | Different host SAN | Valid CA/time/usage | TLS hostname mismatch |
+| `wrong-eku` | Leaf has only `clientAuth` when `serverAuth` needed | All other attributes valid | Certificate purpose |
+| `cert-only` | Keystore lacks `PrivateKeyEntry` | Same cert as positive fixture | Missing private key |
+| `wrong-alias` | Different configured alias | Same keystore and cert | Wrong alias |
+| `wrong-key-password` | Wrong password to unlock private key | Same alias and cert | Local key recovery |
+| `wrong-recipient-key` | Encrypted for public cert B while receiver holds only private key A | Valid SOAP Body/algorithms | Decryption mismatch |
 
-**Với test expiry, luôn làm hỏng leaf certificate**, không dựa vào một root CA có `notAfter` quá khứ: cách một trust anchor được xử lý khác với leaf và có thể không kích hoạt cùng kiểm tra validity trên mọi trust provider.
+**For expiry tests, always expire the leaf certificate**, rather than relying on a root CA with a past `notAfter`: trust anchors are processed differently from leaves and may not trigger the same validity checks across all trust providers.
 
-### 4.2. Quy tắc giữ fixture an toàn
+### 4.2. Rules for Keeping Fixtures Safe
 
-- Dùng khóa và certificate **chỉ cho test**, cấp bởi test CA riêng.
-- Không sao chép private key production, client certificate thực hay password của đối tác.
-- Nếu test keystore chứa private key giả và được lưu trong repository, áp kiểm soát phù hợp của tổ chức; **không** tái sử dụng nó ngoài thử nghiệm.
-- Không dùng một khóa test làm certificate của các môi trường thật.
-- Test CI chạy trong mạng cô lập, không dùng SOAP URL hoặc secret production.
-- Phiên bản fixture nên có **metadata rõ**: subject, issuer, serial, SAN, EKU, NotBefore/NotAfter, fingerprint, use case.
-- Positive fixture phải còn hiệu lực đủ xa; có cảnh báo khi nó sắp hết hạn. Không biến một certificate “good” thành “bad” chỉ vì thời gian trôi qua.
+- Use **test-only** keys and certificates issued by a dedicated test CA.
+- Never copy production private keys, real client certificates, or partner passwords.
+- If test keystores holding dummy private keys live in the repo, apply organizational controls and **never** reuse them outside tests.
+- Never use test keys as certificates in real environments.
+- Run CI tests in isolated networks with no production SOAP URLs or secrets.
+- Track fixture versions with **clear metadata**: subject, issuer, serial, SAN, EKU, `NotBefore`/`NotAfter`, fingerprint, and use case.
+- Positive fixtures must have long enough validity and alerts before expiry so "good" certs do not silently turn "bad" as time passes.
 
-## 5. Cách quan sát chứng chỉ và keystore mà không xuất khóa riêng
+## 5. Inspecting Certificates and Keystores Without Exporting Private Keys
 
-Những lệnh sau dành cho **lab test** với file giả định, không tạo, ghi đè hoặc xuất private key:
+The commands below are for **lab tests** with dummy files; they do not create, overwrite, or export private keys:
 
 ~~~bash
-# Liệt kê keystore: kiểm tra alias, entry type và certificate chain.
+# List keystore: inspect aliases, entry types, and certificate chains.
 keytool -list -v -keystore fixtures/client-identity.p12 -storetype PKCS12
 
-# Xem validity, issuer/subject và hostname SAN của certificate PEM.
+# Inspect validity, issuer/subject, and hostname SAN of a PEM certificate.
 openssl x509 -in fixtures/server-valid.pem -noout -dates -issuer -subject
 openssl x509 -in fixtures/server-valid.pem -noout -ext subjectAltName
 openssl x509 -in fixtures/server-valid.pem -noout -ext extendedKeyUsage
 
-# Kiểm tra chain tại thời điểm chạy với CA + intermediate đã chọn.
+# Verify chain at current time against chosen CA + intermediate.
 openssl verify -purpose sslserver \
   -CAfile fixtures/test-ca-a.pem \
   -untrusted fixtures/test-intermediate-a.pem \
   fixtures/server-valid.pem
 ~~~
 
-Chọn lệnh/tham số đúng phiên bản OpenSSL/keytool của môi trường. `keytool -list -v` sẽ có thể yêu cầu store password; **không thêm mật khẩu thật vào command line**, vì có thể xuất hiện trong shell history/process list. `openssl verify` giúp chẩn đoán chain nhưng **không thay thế TLS hostname verification** trừ khi cấu hình thêm hostname checks phù hợp.
+Adjust commands/flags for your environment's OpenSSL/keytool version. `keytool -list -v` may prompt for the store password; **never pass real passwords on the command line**, where they enter shell history or process listings. `openssl verify` helps diagnose chains yet **does not replace TLS hostname verification** unless hostname-checking flags are added.
 
-### 5.1. Entry type quan trọng hơn alias name
+### 5.1. Entry Type Matters More Than Alias Name
 
-Một keystore có thể chứa:
+A keystore may hold:
 
 ~~~text
 Alias: soap-client
@@ -190,13 +190,13 @@ Alias: partner-trust-anchor
 Entry type: trustedCertEntry
 ~~~
 
-`PrivateKeyEntry` có private key dùng ký hoặc chứng minh client/server identity; `trustedCertEntry` chỉ chứa certificate tin cậy, không cho phép ký. Nếu thử ký bằng `partner-trust-anchor` dù tên alias có vẻ hợp lệ, phía gửi **không có private key** để thực hiện.
+`PrivateKeyEntry` holds a private key for signing or proving client/server identity; `trustedCertEntry` holds only a trusted public certificate and cannot sign. Trying to sign with `partner-trust-anchor`, however nice the alias looks, fails because the sender **lacks a private key**.
 
-**Không giải quyết thiếu private key bằng cách nhập certificate public vào truststore nhiều lần**; private key không thể được suy ra từ certificate.
+**Never try to fix a missing private key by re-importing the public certificate into the truststore**; a private key can never be derived from a certificate.
 
-### 5.2. Certificate chain và SAN/EKU
+### 5.2. Certificate Chains and SAN/EKU
 
-Một leaf certificate thường có:
+A leaf certificate typically looks like:
 
 ~~~text
 Subject: CN=soap.test.local
@@ -208,24 +208,24 @@ NotBefore: 2026-01-01T00:00:00Z
 NotAfter:  2028-01-01T00:00:00Z
 ~~~
 
-Đây là metadata **minh họa**, không phải certificate thật. Dựa vào **SAN** để kiểm tra host HTTPS; chỉ trùng `CN` không đủ theo thông lệ xác minh hiện đại. Với mTLS client certificate, EKU thường là `clientAuth`; với TLS server là `serverAuth`. Với SOAP Signature/Encryption, KeyUsage/algorithms cần phù hợp vai trò theo profile, và verifier phải ràng buộc signer identity với đối tác được phép.
+This metadata is **illustrative**, not a real certificate. Rely on **SAN** for HTTPS host checks; matching `CN` alone is insufficient under modern standards. mTLS client certificates typically require EKU `clientAuth`, while TLS servers require `serverAuth`. For SOAP Signature/Encryption, KeyUsage and algorithms must match the profile, and the verifier must bind the signer identity to an authorized partner.
 
-## 6. Test 1 — Chứng chỉ hết hạn và chưa có hiệu lực
+## 6. Test 1 — Expired and Not-Yet-Valid Certificates
 
-X.509 có hai mốc:
+X.509 defines two bounds:
 
 ~~~text
 NotBefore ------------------------------ NotAfter
-          khoảng thời gian hợp lệ
+           valid time window
 ~~~
 
-- **Expired:** thời điểm xác minh ở sau `NotAfter`.
-- **Not yet valid:** thời điểm xác minh ở trước `NotBefore`.
-- Một clock skew nhỏ có thể gây lỗi ở ranh giới; hệ thống dùng đồng hồ đồng bộ và test boundary riêng.
+- **Expired:** evaluation time is after `NotAfter`.
+- **Not yet valid:** evaluation time is before `NotBefore`.
+- Small clock skew can break boundary checks; keep clocks synchronized and test boundaries explicitly.
 
-### 6.1. Unit test Java kiểm tra validity ở mốc cố định
+### 6.1. Java Unit Test Checking Validity at a Fixed Instant
 
-Java chuẩn có `java.security.cert.X509Certificate.checkValidity(Date)`. Ví dụ JUnit 5 minh họa:
+Standard Java provides `java.security.cert.X509Certificate.checkValidity(Date)`. Illustrative JUnit 5 example:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -274,23 +274,23 @@ class CertificateValidityTest {
 }
 ~~~
 
-**Điều kiện fixture:** `server-expired.pem` phải có `NotAfter` trước 2027-06-01; `server-future.pem` phải có `NotBefore` sau 2026-01-01. Ví dụ **không chạy độc lập nếu chưa tạo fixtures**. Dùng `java.security.cert.X509Certificate`, **không** dùng API cũ `javax.security.cert.X509Certificate`.
+**Fixture preconditions:** `server-expired.pem` must have `NotAfter` before 2027-06-01; `server-future.pem` must have `NotBefore` after 2026-01-01. This snippet **will not run standalone until fixtures exist**. Use `java.security.cert.X509Certificate`, **never** the legacy `javax.security.cert.X509Certificate`.
 
-### 6.2. Giới hạn của checkValidity
+### 6.2. Limits of `checkValidity`
 
-`checkValidity(Date)` chỉ kiểm tra thời gian của **chính certificate**. Nó **không tự**:
+`checkValidity(Date)` checks only **that certificate's dates**. It does **not**:
 
-- Xây và xác minh certificate chain đến trust anchor.
-- Kiểm tra SAN có khớp hostname HTTPS hay không.
-- Kiểm tra certificate signer được phép gọi SOAP operation nào.
-- Kiểm tra certificate đã bị thu hồi.
-- Thực hiện TLS handshake hoặc xác minh XML Signature.
+- Build and verify the certificate chain to a trust anchor.
+- Check whether SAN matches an HTTPS hostname.
+- Check which SOAP operations the signer certificate is permitted to invoke.
+- Check whether the certificate has been revoked.
+- Perform a TLS handshake or verify an XML Signature.
 
-Vì vậy unit test này chứng minh **fixture expired/future đúng như mong muốn**, không được báo nó là bằng chứng toàn bộ client/server đã từ chối certificate ở runtime.
+Thus this unit test proves **the expired/future fixture behaves as intended**, not that the full client/server rejects the certificate at runtime.
 
-### 6.3. Kiểm thử thời gian khi xác minh PKIX path
+### 6.3. Testing Evaluation Time During PKIX Path Validation
 
-Với một `CertPath` và trust anchors đã chuẩn bị, Java `PKIXParameters.setDate(Date)` cho phép đặt thời điểm để `CertPathValidator` đánh giá chain trong **unit/PKIX test**:
+Given a `CertPath` and trust anchors, Java's `PKIXParameters.setDate(Date)` pins the evaluation instant for `CertPathValidator` in a **unit/PKIX test**:
 
 ~~~java
 import java.security.cert.CertPath;
@@ -305,140 +305,140 @@ void validatePathAt(CertPath path, KeyStore trustAnchors)
     PKIXParameters params = new PKIXParameters(trustAnchors);
     params.setDate(
             Date.from(Instant.parse("2027-06-01T00:00:00Z")));
-    // Chọn revocation policy/CertStore fixtures thực tế cho test.
+    // Configure real revocation policy / CertStore fixtures for your test.
     CertPathValidator.getInstance("PKIX").validate(path, params);
 }
 ~~~
 
-Đây là **helper minh họa API**, test âm thật cần `assertThrows(CertPathValidatorException.class, ...)`, kiểm tra lý do lỗi và cung cấp `CertPath` đúng thứ tự, intermediates/trust anchors phù hợp. **Không tắt revocation một cách mặc định trong production**; khi test cô lập không có CRL/OCSP, cần tuyên bố rõ phạm vi test và có một nhánh test riêng cho revocation.
+This is an **API illustration helper**; real negative tests need `assertThrows(CertPathValidatorException.class, ...)`, checking the failure reason, and supplying an ordered `CertPath` with matching intermediates and trust anchors. **Never disable revocation by default in production**; in isolated tests lacking CRL/OCSP, explicitly state test scope and maintain a separate test suite for revocation.
 
-### 6.4. Integration test expiry ở TLS
+### 6.4. Integration Testing Expiry at TLS
 
-Với embedded HTTPS server trình bày một **expired leaf certificate**:
+With an embedded HTTPS server presenting an **expired leaf certificate**:
 
-1. Start server với certificate/key của `test-server-expired`, CA/chain vẫn đúng, SAN vẫn khớp test host.
-2. Client `WebServiceTemplate` dùng sender/SSLContext tin CA A và giữ hostname verification bật.
-3. Gửi SOAP request nhỏ, hợp XSD, qua HTTPS.
-4. Kỳ vọng **TLS/PKIX failure**, có thể xuất hiện `SSLHandshakeException` với `CertificateExpiredException` trong cause chain.
-5. Assert endpoint/service **không được gọi**, không có SOAP success response, không có fallback HTTP.
-6. Đối chiếu với `test-server-valid` ở cùng host/CA/keystore policy để bảo đảm test sai **chỉ vì thời hạn certificate**.
+1. Start the server with `test-server-expired` key/cert, valid CA/chain, and matching test-host SAN.
+2. Client `WebServiceTemplate` uses a sender/`SSLContext` trusting CA A with hostname verification enabled.
+3. Send a small, XSD-valid SOAP request over HTTPS.
+4. Expect a **TLS/PKIX failure**, typically `SSLHandshakeException` wrapping `CertificateExpiredException` in the cause chain.
+5. Assert the endpoint/service **was never invoked**, no SOAP success response arrived, and no HTTP fallback occurred.
+6. Compare against `test-server-valid` on the exact same host/CA/keystore policy to prove the failure stems **solely from certificate expiry**.
 
-**Lưu ý:** exception wrapper phụ thuộc sender, JDK và TLS provider. Không viết test yêu cầu chính xác một câu `"PKIX path building failed"`; thay vào đó assert **loại tầng lỗi**, nguyên nhân có thể quan sát và bất biến không tạo side effect.
+**Note:** exception wrappers vary by sender, JDK, and TLS provider. Do not write tests asserting one exact string like `"PKIX path building failed"`; assert the **failing layer**, observable cause type, and zero-side-effect invariant.
 
-### 6.5. Expired client certificate với mTLS
+### 6.5. Expired Client Certificate with mTLS
 
-Đổi vị trí: server HTTPS yêu cầu `client-auth=need` và trust CA A, client gửi `test-client-expired`. Nếu server thực thi PKIX/identity policy phù hợp, mTLS handshake phải bị từ chối. Không nhầm với tình huống client **không có certificate nào**: cả hai fail handshake nhưng căn nguyên khác.
+Flip roles: the HTTPS server requires `client-auth=need` and trusts CA A, while the client sends `test-client-expired`. When the server enforces PKIX/identity policies properly, the mTLS handshake must be rejected. Do not confuse this with a client presenting **no certificate at all**: both fail the handshake, yet for different reasons.
 
-### 6.6. Expired signer certificate của WS-Security
+### 6.6. Expired WS-Security Signer Certificate
 
-Ở tầng SOAP, transport HTTPS **có thể thành công** nhưng WSS4J từ chối chữ ký vì certificate signer đã hết hạn hoặc không đáp ứng trust policy.
+At the SOAP layer, HTTPS transport **may succeed** while WSS4J rejects the signature because the signer's certificate is expired or violates trust policy.
 
-- Phía client ký SOAP request bằng test signer đã hết hạn nhưng vẫn sở hữu private key.
-- Phía server bật `validationActions="Signature"` và `validationSignatureCrypto` với trust policy đúng.
-- Kỳ vọng chữ ký **không được chấp nhận**, endpoint không thực hiện nghiệp vụ; trong đường xử lý SOAP hợp lệ thường có security Fault.
-- Dùng positive signer cùng policy để test pass.
+- Client signs the SOAP request with an expired test signer whose private key it still holds.
+- Server enables `validationActions="Signature"` and `validationSignatureCrypto` with the right trust policy.
+- Expect the signature to be **rejected**, the endpoint never runs business logic, and valid SOAP processing returns a security Fault.
+- Run a positive signer under the exact same policy as a passing control.
 
-**Không mặc định mọi cấu hình WSS4J đều kiểm tra giống nhau:** xác minh runtime thực tế rằng certificate validity/trust validation đang được bật, không chỉ XML Signature digest. Với trust implementation mặc định của WSS4J, certificate validation là một phần của xác minh trust, nhưng custom `Crypto`/validator có thể thay đổi hành vi.
+**Do not assume every WSS4J configuration checks identically:** verify in your actual runtime that certificate validity/trust validation is active, not merely XML Signature digest math. Under WSS4J's default trust implementation, certificate validity is checked during trust verification, yet custom `Crypto`/validators can alter that behavior.
 
-## 7. Test 2 — Chứng chỉ không đáng tin (untrusted)
+## 7. Test 2 — Untrusted Certificates
 
-Chứng chỉ “untrusted” thường nói đến **không dựng được đường tin cậy tới trust anchor mà bên nhận cho phép**, nhưng cần phân biệt thêm các điều kiện:
+An "untrusted" certificate usually means **no trust path can be built to an allowed trust anchor**, though distinguish the subcases carefully:
 
-| Tình huống | Có thể trông giống nhau | Cách tách nguyên nhân |
+| Scenario | Can Look Similar | How to Separate Root Cause |
 | --- | --- | --- |
-| CA B ký certificate nhưng truststore chỉ có CA A | `PKIX path building failed` | Xem issuer và trust anchors |
-| Server quên gửi intermediate | Path building failed | Kiểm tra chain được trình bày và intermediate store |
-| Certificate tự ký không nằm trong allowlist | Unknown/self-signed CA | Xem trustedCertEntry, không trust-all |
-| Chain tin cậy nhưng SAN sai | SSL peer verification failed | Xem hostname/SAN riêng |
-| Chain tin cậy nhưng EKU không đúng | Purpose check failed | Xem `extendedKeyUsage`/provider policy |
-| CA tin cậy nhưng signer chưa được phép làm partner này | WS-Security có thể verify cryptographically | Kiểm tra signer-to-partner authorization mapping |
+| CA B signed cert, truststore holds only CA A | `PKIX path building failed` | Inspect issuer and trust anchors |
+| Server omitted intermediate | Path building failed | Inspect presented chain and intermediate store |
+| Self-signed cert absent from allowlist | Unknown/self-signed CA | Check `trustedCertEntry`; never trust-all |
+| Trusted chain yet wrong SAN | SSL peer verification failed | Check hostname/SAN separately |
+| Trusted chain yet wrong EKU | Purpose check failed | Check `extendedKeyUsage` / provider policy |
+| Trusted CA yet signer unauthorized for this partner | WS-Security may verify cryptographically | Check signer-to-partner authorization mapping |
 
-### 7.1. Test CA A / CA B
+### 7.1. CA A / CA B Test
 
-Thiết lập:
+Setup:
 
 ~~~text
 Client truststore:  Test CA A only
 Server certificate: signed by Test CA B
-Server hostname:    soap.test.local (SAN chính xác)
-Server leaf dates:  hợp lệ
-TLS protocol:       tương thích
+Server hostname:    soap.test.local (exact SAN)
+Server leaf dates:  valid
+TLS protocol:       compatible
 ~~~
 
-Khi gửi request, client **phải từ chối** server vì path không dẫn tới CA A, dù mọi thứ khác đúng. Positive control dùng server cert ký bởi CA A và cùng hostname để xác nhận TLS pass.
+When sending a request, the client **must reject** the server because the path does not terminate at CA A, even though everything else is valid. The positive control uses a server cert signed by CA A with the same hostname to confirm TLS passes.
 
-**Không đưa CA B vào truststore chỉ để test pass**. Mục tiêu negative test là xác nhận lựa chọn trust anchor đang được thực thi.
+**Never add CA B to the truststore just to make a test pass.** The negative test exists to prove trust-anchor filtering is enforced.
 
-### 7.2. Incomplete chain
+### 7.2. Incomplete Chain
 
-Nếu server gửi leaf nhưng bỏ intermediate, một số client có thể **vẫn xây chain thành công** vì intermediate đã được cache/cài trong store hoặc có cơ chế bổ sung certificates. Muốn test ổn định:
+If a server sends only the leaf without its intermediate, some clients may **still build a chain** if the intermediate was cached or installed in a store, or fetched automatically. For deterministic tests:
 
-- Dùng **isolated truststore** chỉ chứa root CA, không vô tình có intermediate.
-- Không dựa vào AIA/network fetch để “sửa” chain trong test.
-- Ghi lại chain thực sự server gửi, không chỉ tập cert trong file keystore.
-- Assert failure với chain thiếu và pass khi thêm đúng intermediate.
+- Use an **isolated truststore** holding only the root CA, with no accidental intermediates.
+- Do not rely on AIA/network fetching to "repair" chains in tests.
+- Capture the chain actually sent on the wire, not just what sits in the keystore file.
+- Assert failure with the incomplete chain and success when the right intermediate is added.
 
-**Đừng kết luận untrusted chỉ từ số lượng chain entries:** một certificate chain dài chưa chắc dẫn tới đúng trust anchor, và trust anchor **không nhất thiết** phải được server gửi.
+**Never conclude untrusted from chain length alone:** a long chain might still end at the wrong anchor, and the trust anchor **does not need** to be sent by the server.
 
-### 7.3. Certificate trust không phải hostname verification
+### 7.3. Certificate Trust Is Not Hostname Verification
 
-Nếu server leaf được CA A tin cậy nhưng SAN chỉ chứa `DNS:other.test.local` trong khi URL là `https://soap.test.local`, đúng behavior là từ chối **hostname mismatch**. Thêm CA, chuyển JKS sang PKCS#12 hoặc tăng timeouts **không chữa được** hostname.
+If the server leaf is trusted by CA A yet its SAN contains only `DNS:other.test.local` while the URL is `https://soap.test.local`, the right behavior is rejecting the **hostname mismatch**. Adding CAs, converting JKS to PKCS#12, or raising timeouts **will not fix** a hostname mismatch.
 
-Đừng dùng `NoopHostnameVerifier` hay gọi host bằng IP khi SAN chỉ chứa DNS. Đặt SAN đúng host của endpoint được phép sử dụng; test riêng DNS SAN và IP SAN nếu sản phẩm yêu cầu.
+Never use `NoopHostnameVerifier` or connect by IP when SAN lists only DNS names. Issue SANs matching the allowed endpoint hosts; test DNS SANs and IP SANs separately if required.
 
-### 7.4. WS-Security signer untrusted nhưng HTTPS trusted
+### 7.4. Untrusted WS-Security Signer Over Trusted HTTPS
 
-Thiết lập:
+Setup:
 
 ~~~text
-HTTPS server: certificate hợp lệ từ CA A → TLS pass.
-SOAP signer:  certificate do Test CA B cấp → trust Crypto chỉ chấp nhận A.
-SOAP Body:    đúng XSD, chữ ký có thể đúng về mặt mật mã.
+HTTPS server: valid certificate from CA A -> TLS passes.
+SOAP signer:  certificate issued by Test CA B -> trust Crypto accepts A only.
+SOAP Body:    XSD-valid; signature may be mathematically valid.
 ~~~
 
-Server `Wss4jSecurityInterceptor` phải **từ chối SOAP signature/trust** khi certificate signer không được phép, không nhầm việc TLS đã thành công với SOAP signer trust. Tùy policy, cần ràng buộc certificate fingerprint/subject/issuer hoặc partner identity **sau khi kiểm trust**.
+The server's `Wss4jSecurityInterceptor` must **reject SOAP signature/trust** when the signer certificate is unauthorized—never conflate passing TLS with SOAP signer trust. Per policy, also enforce certificate fingerprint/subject/issuer or partner identity binding **after trust checks**.
 
-### 7.5. Revocation là một điều kiện riêng
+### 7.5. Revocation Is a Separate Condition
 
-Certificate có thể còn trong hạn và có chain tin cậy nhưng đã bị **thu hồi**. Spring-WS `Wss4jSecurityInterceptor#setEnableRevocation(true)` hỗ trợ revocation checks của WSS4J trong phạm vi provider/cấu hình tương ứng. TLS JSSE lại có chính sách PKIX/CRL/OCSP riêng.
+A certificate can be unexpired with a trusted chain yet still **revoked**. Spring-WS `Wss4jSecurityInterceptor#setEnableRevocation(true)` enables WSS4J revocation checking within supported providers/configs. JSSE TLS maintains its own PKIX/CRL/OCSP settings.
 
-Không xem một test expired/untrusted là bằng chứng revocation hoạt động. Nếu contract cần revocation:
+Never treat an expired/untrusted test as proof that revocation works. When contracts require revocation:
 
-1. Dùng test CA phát hành một leaf rồi đưa vào CRL/OCSP test fixture.
-2. Bật cơ chế revocation đúng cho TLS/WS-Security.
-3. Test leaf bị thu hồi bị từ chối; leaf hợp lệ không bị từ chối.
-4. Test server CRL/OCSP unreachable và quyết định **fail-open/fail-closed** theo policy được duyệt.
-5. Không bật network fetch tùy ý từ một certificate do attacker gửi vào production.
+1. Issue a test leaf from the test CA and place it in a test CRL/OCSP fixture.
+2. Enable the matching revocation mechanism for TLS/WS-Security.
+3. Verify the revoked leaf is rejected while a valid leaf passes.
+4. Test unreachable CRL/OCSP responders and verify **fail-open/fail-closed** matches approved policy.
+5. Never enable arbitrary outbound fetching from attacker-supplied certificates in production.
 
-## 8. Test 3 — Thiếu khóa riêng hoặc khóa không phù hợp
+## 8. Test 3 — Missing or Mismatched Private Keys
 
-“Thiếu khóa” có thể nói tới **ba vị trí khác nhau**:
+"Missing key" can happen in **three distinct places**:
 
-1. **Bên ký** không có private key của certificate được dùng ký.
-2. **Bên giải mã** không có private key tương ứng với public key dùng mã hóa message.
-3. **Bên TLS/mTLS** không có private key/identity certificate phù hợp để chứng minh danh tính trong handshake.
+1. **The signer** lacks the private key matching the signing certificate.
+2. **The decryptor** lacks the private key matching the public key used to encrypt the message.
+3. **The TLS/mTLS peer** lacks the private key/identity certificate needed to prove identity during the handshake.
 
-**Không dùng public certificate thay thế private key.** Một truststore có đầy đủ public certificates của đối tác vẫn **không thể** ký request với danh tính client hoặc giải mã ciphertext dành cho private key của client.
+**Public certificates never substitute for private keys.** A truststore full of partner public certificates still **cannot** sign requests as the client or decrypt ciphertexts encrypted for the client's private key.
 
-### 8.1. Bảng phân biệt lỗi khóa
+### 8.1. Key Failure Distinction Table
 
-| Dạng lỗi | Kịch bản | Thời điểm lỗi | Cách kiểm tra |
+| Failure Type | Scenario | When It Fails | How to Inspect |
 | --- | --- | --- | --- |
-| **Alias không tồn tại** | `securementSignatureUser="signing-a"` nhưng store chỉ có `signing-b` | WSS4J outbound hoặc khởi tạo crypto | Liệt kê aliases + test entry type |
-| **Alias trỏ trustedCertEntry** | Có public cert nhưng không có private key | Ký SOAP/TLS identity không thực hiện được | `KeyStore.isKeyEntry` và `getKey` |
-| **Password sai** | Private key có nhưng không giải khóa được | `KeyManagerFactory.init` hoặc WSS4J securement | `UnrecoverableKeyException`/provider cause |
-| **Certificate/public key không khớp private key** | Identity store cấu hình chain sai | Load/store init, signing hoặc verify | Sign-verify với pair trong test |
-| **Key algorithm không phù hợp** | Dùng key EC khi policy yêu cầu RSA hoặc ngược lại | Provider/handshake/WS-Security | `PrivateKey.getAlgorithm`, policy, signature alg |
-| **Missing mTLS identity** | Client không gửi certificate/private key | TLS handshake | Server `client-auth=need` |
-| **Wrong recipient certificate** | Client mã hóa bằng public key B, server chỉ giữ private key A | WSS4J decrypt inbound | XML Encryption recipient/alias |
-| **Missing server TLS key** | Chỉ có server certificate, thiếu private key | HTTPS connector startup/handshake | Server SSL identity config |
-| **Wrong WS-Security signing trust** | Ký bằng private key đúng nhưng verifier không trust cert | WSS4J inbound | `validationSignatureCrypto` |
+| **Missing alias** | `securementSignatureUser="signing-a"` while store holds only `signing-b` | WSS4J outbound or crypto init | List aliases + check entry types |
+| **Alias points to `trustedCertEntry`** | Public cert present without private key | SOAP signing / TLS identity fails | `KeyStore.isKeyEntry` and `getKey` |
+| **Wrong password** | Private key present yet locked | `KeyManagerFactory.init` or WSS4J securement | `UnrecoverableKeyException` / provider cause |
+| **Certificate/public key mismatches private key** | Identity store holds wrong chain | Store init, signing, or verification | Sign–verify pair check in tests |
+| **Incompatible key algorithm** | EC key used when policy requires RSA or vice versa | Provider / handshake / WS-Security | `PrivateKey.getAlgorithm`, policy, signature alg |
+| **Missing mTLS identity** | Client presents no certificate/private key | TLS handshake | Server `client-auth=need` |
+| **Wrong recipient certificate** | Client encrypts with public key B; server holds only private key A | WSS4J inbound decryption | XML Encryption recipient/alias |
+| **Missing server TLS key** | Server certificate present without private key | HTTPS connector startup/handshake | Server SSL identity config |
+| **Wrong WS-Security signing trust** | Signed with right private key, yet verifier untrusts cert | WSS4J inbound | `validationSignatureCrypto` |
 
-**Chú ý:** thiếu private key để **verify** chữ ký không phải lỗi: xác minh chữ ký dùng **public key** của signer và trust policy. Thiếu private key chỉ là lỗi khi vai trò đó cần **ký hoặc giải mã**, hay chứng minh danh tính TLS/mTLS.
+**Note:** lacking a private key to **verify** a signature is not a bug—verification uses the signer's **public key** and trust policy. A missing private key is an error only when that role must **sign, decrypt, or authenticate a TLS/mTLS identity**.
 
-## 9. Unit test keystore: alias, entry type và private key
+## 9. Keystore Unit Tests: Aliases, Entry Types, and Private Keys
 
-JDK `java.security.KeyStore` hỗ trợ các thao tác kiểm tra mà không cần tạo SOAP request. Ví dụ sau dùng một **PKCS#12 test store**:
+JDK `java.security.KeyStore` supports verification without building a SOAP request. Example using a **PKCS#12 test store**:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -503,21 +503,21 @@ class PrivateKeyFixtureTest {
 }
 ~~~
 
-**Chỉ dùng mật khẩu giả của fixture trong test.** Ví dụ không tạo được file PKCS#12; project cần cung cấp fixture phù hợp. Trong production, secrets lấy từ secret manager/HSM, không hardcode string. `getKey(alias, password)` có thể ném `UnrecoverableKeyException` nếu password sai; entry type và key algorithm phụ thuộc provider/keystore.
+**Use dummy fixture passwords in tests only.** This example does not create PKCS#12 files; the project supplies those fixtures. In production, load secrets from a secret manager/HSM rather than hard-coding strings. `getKey(alias, password)` throws `UnrecoverableKeyException` on wrong passwords; entry types and key algorithms depend on the provider/keystore.
 
-### 9.1. Tại sao isKeyEntry chưa đủ?
+### 9.1. Why Is `isKeyEntry` Insufficient?
 
-`KeyStore.isKeyEntry(alias)` trả về true cho một số loại key entries; nó không bảo đảm entry là **asymmetric PrivateKey** cần cho SOAP Signature/mTLS. Vì thế test cần:
+`KeyStore.isKeyEntry(alias)` returns true for several key entry types; it does not prove the entry is an **asymmetric `PrivateKey`** needed for SOAP Signature or mTLS. Tests must also verify:
 
 - `key instanceof PrivateKey`.
 - `certificate instanceof X509Certificate`.
-- Certificate chain có dữ liệu phù hợp.
-- Algorithm của key và certificate phù hợp policy.
-- **Public/private pair thực sự tương ứng** (kiểm tra ở phần kế).
+- Certificate chain has valid length/contents.
+- Key and certificate algorithms comply with policy.
+- **Public/private pair actually matches** (checked in the next section).
 
-### 9.2. Kiểm tra private key khớp public certificate bằng sign/verify
+### 9.2. Verifying a Private Key Matches Its Public Certificate via Sign/Verify
 
-Một cách kiểm tra fixture **mà không xuất private key** là ký một thông điệp thử nghiệm bằng private key rồi verify bằng public key trong certificate:
+One way to verify a fixture **without exporting the private key** is signing test bytes with the private key and verifying with the certificate's public key:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -534,7 +534,7 @@ static boolean privateKeyMatchesCertificate(
         case "RSA" -> "SHA256withRSA";
         case "EC" -> "SHA256withECDSA";
         default -> throw new IllegalArgumentException(
-                "Test fixture chỉ hỗ trợ RSA hoặc EC");
+                "Test fixture supports only RSA or EC");
     };
 
     byte[] fixtureBytes =
@@ -553,13 +553,13 @@ static boolean privateKeyMatchesCertificate(
 }
 ~~~
 
-Đây là **test chẩn đoán fixture**, dùng Java 17+ cho switch expression. Không tự triển khai XML Signature production bằng cách gọi helper này: WSS4J cần canonicalization, XML references, key identifiers và trust policy của SOAP. Nếu key algorithm/provider khác RSA/EC hoặc chính sách yêu cầu RSA-PSS, phải dùng thuật toán test phù hợp.
+This is a **fixture diagnostic test** using Java 17+ switch expressions. Never implement production XML Signatures via this helper: WSS4J handles SOAP canonicalization, XML references, key identifiers, and trust policies. If your key algorithm/provider differs from RSA/EC or policy requires RSA-PSS, use the matching test algorithm.
 
-**Một số PKCS#12 providers có thể từ chối nạp certificate chain không khớp private key ngay từ bước import/load**. Khi đó test negative mismatch nên kiểm tra **khâu khởi tạo bị từ chối**, hoặc dùng cặp raw `PrivateKey`/`X509Certificate` trong môi trường thử nghiệm để xác minh mismatch, thay vì cố tạo keystore không hợp lệ bằng mọi giá.
+**Some PKCS#12 providers reject loading/importing a certificate chain that mismatches the private key up front.** In that case, test the mismatch by asserting **initialization fails**, or test raw `PrivateKey`/`X509Certificate` pairs in your harness rather than forcing an invalid keystore file.
 
-### 9.3. Kiểm thử alias và password
+### 9.3. Testing Aliases and Passwords
 
-Trong JUnit:
+In JUnit:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -572,31 +572,31 @@ KeyStore store = PrivateKeyFixtureTest.loadP12(
 
 assertFalse(store.containsAlias("nonexistent-signing-key"));
 
-// Khi alias đúng nhưng key password sai, việc mở private key
-// phải thất bại theo provider/keystore được chọn.
-// Test cụ thể cần assert exception type/cause của runtime hiện tại.
+// When the alias exists yet the key password is wrong, unlocking the private key
+// must fail per the active provider/keystore.
+// Concrete tests should assert the runtime's exception type/cause.
 ~~~
 
-Không dùng thông báo exception chứa đường dẫn store hoặc alias nhạy cảm làm SOAP Fault gửi cho đối tác. Log nội bộ đã lọc là đủ để chẩn đoán lỗi cấu hình.
+Never send exception messages containing store paths or sensitive aliases inside SOAP Faults returned to partners. Redacted internal logs suffice for diagnosing misconfiguration.
 
-## 10. HTTPS và mTLS: test thông qua kết nối thật
+## 10. HTTPS and mTLS: Testing Over Real Connections
 
-Để chứng minh TLS/mTLS thật sự từ chối certificate sai, phải chạy **embedded HTTPS test server** hoặc hệ thống staging được kiểm soát; unit test `KeyStore.getKey(...)` chưa đủ.
+To prove TLS/mTLS truly rejects invalid certificates, run an **embedded HTTPS test server** or controlled staging server; `KeyStore.getKey(...)` unit tests alone are not enough.
 
-### 10.1. Topology kiểm thử
+### 10.1. Test Topology
 
 ~~~mermaid
 flowchart LR
-    A["WebServiceTemplate<br/>HTTP(S) sender"] --> B["SSLContext client<br/>truststore + optional mTLS key"]
+    A["WebServiceTemplate<br/>HTTP(S) sender"] --> B["Client SSLContext<br/>truststore + optional mTLS key"]
     B --> C["Embedded HTTPS server<br/>server keypair"]
     C --> D["Server truststore<br/>clientAuth=need"]
     D --> E["MessageDispatcherServlet<br/>@Endpoint"]
     E --> F["Test domain service<br/>invocation counter"]
 ~~~
 
-Chạy các test ở **hostname có SAN đúng**, ví dụ `soap.test.local` được ánh xạ đến loopback trong môi trường test, hoặc dùng `localhost` nếu certificate SAN chứa `DNS:localhost`. Không tắt hostname verification. Cấp test certificates đúng host/port hoặc dùng embedded DNS mapping mà không can thiệp máy người dùng ngoài phạm vi CI.
+Run tests against a **hostname with a matching SAN**, such as `soap.test.local` mapped to loopback in the test environment, or `localhost` if the certificate SAN includes `DNS:localhost`. Never disable hostname verification. Issue test certs for the test host/port or use embedded DNS mapping without altering user machines outside CI scope.
 
-### 10.2. Cấu hình embedded server theo Spring Boot (minh họa)
+### 10.2. Embedded Server Configuration in Spring Boot (Illustrative)
 
 ~~~yaml
 server:
@@ -612,13 +612,13 @@ server:
     trust-store-password: "${TEST_SERVER_TRUST_PASSWORD}"
 ~~~
 
-Đây là **cấu hình test minh họa**. Trong Spring Boot, `port: 0` yêu cầu hệ thống cấp cổng ngẫu nhiên; test lấy actual local port từ embedded server. Các biến môi trường mang password **chỉ cho fixture test**; không áp cấu hình này trực tiếp lên production và không giả định mọi servlet container/Boot version đều có các thuộc tính SSL hoàn toàn giống nhau.
+This is an **illustrative test configuration**. In Spring Boot, `port: 0` binds an ephemeral port; tests read the actual local port from the embedded server. Environment variables holding passwords are **for test fixtures only**; never apply this verbatim to production or assume every servlet container/Boot version shares identical SSL properties.
 
-Với test chỉ xác minh **server HTTPS certificate**, có thể dùng `client-auth: none` (nếu Boot/container hỗ trợ) để tránh yêu cầu mTLS che mất nguyên nhân. Với test **client certificate**, giữ `client-auth: need` và cung cấp truststore phía server rõ ràng.
+When testing only **server HTTPS certificate** validation, set `client-auth: none` (if supported by your Boot/container) so mTLS requirements do not obscure server-cert errors. When testing **client certificates**, keep `client-auth: need` with an explicit server truststore.
 
-### 10.3. Xây SSLContext client an toàn với JDK
+### 10.3. Safely Building a Client `SSLContext` with the JDK
 
-Ví dụ Java helper làm rõ **identity store khác truststore**:
+Java helper clarifying that **identity store differs from truststore**:
 
 ~~~java
 import java.security.KeyStore;
@@ -651,55 +651,55 @@ static SSLContext clientTlsContext(
 }
 ~~~
 
-Đây là **helper TLS**, không phải Spring-WS HTTP sender hoàn chỉnh. Kết nối `SSLContext` vào Apache HttpClient 5 thông qua TLS strategy/connection manager của **đúng phiên bản HttpClient 5** hoặc HTTP sender tương thích; xác minh hostname verification vẫn được bật. Đừng dùng `SSLContext` này để ký SOAP `ds:Signature`: WSS4J dùng `Crypto` và private signing key riêng.
+This is a **TLS helper**, not a full Spring-WS HTTP sender. Wire `SSLContext` into Apache HttpClient 5's TLS strategy/connection manager for your **exact HttpClient 5 version** or a compatible HTTP sender, keeping hostname verification enabled. Never use this `SSLContext` to create SOAP `ds:Signature`s: WSS4J uses its own `Crypto` and private signing key.
 
-Nếu client **không dùng mTLS**, `KeyManagerFactory` có thể không được cấu hình và `SSLContext.init(null, trustedManagers, ...)` sử dụng default key managers theo semantics của JSSE; test phải khẳng định client không tự nhận certificate ngoài ý muốn từ JVM defaults.
+When a client **does not use mTLS**, omit `KeyManagerFactory` and call `SSLContext.init(null, trustedManagers, ...)` per JSSE semantics; tests must confirm the client does not silently pick up unintended certificates from JVM defaults.
 
-### 10.4. Phân biệt handshake fail với SOAP Fault
+### 10.4. Distinguishing Handshake Failures from SOAP Faults
 
-| Lỗi | Có HTTP SOAP response? | Test phải assert |
+| Failure | HTTP SOAP Response Exists? | What Tests Must Assert |
 | --- | --- | --- |
-| Server certificate hết hạn | Thông thường **không** | Client SSL/cert validation fail, server endpoint không chạy |
-| Server CA không được trust | Thông thường **không** | Path/trust failure, endpoint không chạy |
-| Server SAN khác hostname | Thông thường **không** | Endpoint identification fail |
-| Client mTLS certificate hết hạn | Thông thường **không** | Server từ chối client handshake |
-| Client mTLS không có key/cert | Thông thường **không** khi `client-auth=need` | Không bypass client authentication |
-| SOAP signature của client không được trust | **Có thể** có SOAP Fault | TLS pass, WSS4J từ chối request |
-| Client thiếu private signing key | Không có request hợp lệ; thường local failure | Securement fail, không gửi request |
-| Server thiếu SOAP decryption private key | Có thể có SOAP security Fault | TLS pass, endpoint không xử lý Body |
+| Expired server certificate | Typically **no** | Client SSL/cert validation fails; server endpoint never runs |
+| Untrusted server CA | Typically **no** | Path/trust failure; endpoint never runs |
+| Server SAN mismatches hostname | Typically **no** | Endpoint identification fails |
+| Expired client mTLS certificate | Typically **no** | Server rejects client handshake |
+| Client mTLS lacks key/cert | Typically **no** when `client-auth=need` | Client authentication is never bypassed |
+| Untrusted client SOAP signature | **Possibly** a SOAP Fault | TLS passes; WSS4J rejects request |
+| Client lacks private signing key | No valid request; usually local failure | Securement fails; nothing sent |
+| Server lacks SOAP decryption private key | Possibly a SOAP security Fault | TLS passes; endpoint never processes Body |
 
-Không assert rằng mọi TLS failure đều là `SSLHandshakeException` trực tiếp: Spring-WS có thể bọc bằng `WebServiceIOException` hoặc exception khác của sender; HTTP client/version có thể đổi cause chain. **Assert tầng lỗi và tác dụng phụ**, không phụ thuộc một chuỗi lỗi không ổn định.
+Never assert that every TLS failure throws `SSLHandshakeException` directly: Spring-WS may wrap it in `WebServiceIOException` or another sender exception, and HTTP clients/versions vary their cause chains. **Assert the failing layer and side-effect invariants**, rather than tying tests to fragile error strings.
 
-### 10.5. Tránh false positives do keep-alive và connection pooling
+### 10.5. Avoiding False Positives from Keep-Alive and Connection Pooling
 
-Test thay certificate trên server rồi gửi lần hai qua cùng HTTP connection **có thể không thực hiện TLS handshake mới**, vì connection pooling tái sử dụng kết nối cũ. Khi test rotation/expiry:
+A test that swaps a server certificate and sends a second request over the same pooled HTTP connection **may skip a fresh TLS handshake** by reusing the existing socket. When testing rotation/expiry:
 
-1. Dùng một server/client instance mới hoặc đóng connection pool cũ theo lifecycle.
-2. Bảo đảm bắt đầu **handshake mới** cho mỗi biến thể certificate.
-3. Không tái dùng SSLSession/SSLContext một cách làm test bỏ qua mục tiêu.
-4. Giữ thời gian, hostname, CA, cipher/protocol, endpoint và request payload giống nhau.
-5. Verify positive baseline luôn pass trước mỗi nhóm negative.
+1. Use a fresh server/client instance or close the connection pool per lifecycle.
+2. Ensure a **new handshake** runs for every certificate variant.
+3. Never reuse `SSLSession`/`SSLContext` in ways that bypass the test objective.
+4. Keep evaluation time, hostname, CA, cipher/protocol, endpoint, and request payload identical.
+5. Verify the positive baseline passes before each group of negative tests.
 
-Chỉ thấy request vẫn thành công sau khi thay certificate **chưa chứng minh trust validator bỏ qua expiry** nếu nó đi qua connection đã thiết lập.
+Seeing a request succeed after swapping a certificate **does not prove the trust validator ignores expiry** if it rode an already established connection.
 
-## 11. Spring-WS/WSS4J: test certificate dùng cho chữ ký SOAP
+## 11. Spring-WS/WSS4J: Testing Certificates Used for SOAP Signatures
 
-Trong Spring-WS 4.x, class tích hợp là:
+In Spring-WS 4.x, the integration class is:
 
 ~~~java
 org.springframework.ws.soap.security.wss4j2.Wss4jSecurityInterceptor
 ~~~
 
-Với **request signer** và **server verifier**:
+For the **request signer** and **server verifier**:
 
-| Bên | Action | Material bắt buộc |
+| Side | Action | Required Material |
 | --- | --- | --- |
-| **Client gửi** | `securementActions="Timestamp Signature"` | Private signing key + certificate; alias/key password |
-| **Server nhận** | `validationActions="Timestamp Signature"` | Signer public certificate/trust Crypto, validation policies |
-| **Server trả signed response** | `securementActions="Timestamp Signature"` | Server private signing key |
-| **Client nhận signed response** | `validationActions="Timestamp Signature"` | Server signer trust Crypto |
+| **Sending client** | `securementActions="Timestamp Signature"` | Private signing key + certificate; alias/key password |
+| **Receiving server** | `validationActions="Timestamp Signature"` | Signer public certificate/trust `Crypto`, validation policies |
+| **Server returning signed response** | `securementActions="Timestamp Signature"` | Server private signing key |
+| **Client receiving signed response** | `validationActions="Timestamp Signature"` | Server signer trust `Crypto` |
 
-### 11.1. Client securement (khóa ký thuộc client)
+### 11.1. Client Securement (Client Owns Signing Key)
 
 ~~~java
 import org.apache.wss4j.common.crypto.Crypto;
@@ -723,11 +723,11 @@ static Wss4jSecurityInterceptor signingClient(
 }
 ~~~
 
-Ở đây `Crypto` cần truy cập **private key**. Nếu alias thiếu, trỏ trustedCertEntry hoặc password không đúng, quá trình securement có thể thất bại. Đây là **điểm negative test “missing suitable signing key”**: chắc chắn không được âm thầm gửi request unsigned tới server.
+Here `Crypto` must access the **private key**. If the alias is missing, points to a `trustedCertEntry`, or has the wrong password, securement fails. This is the **"missing suitable signing key" negative test**: verify it never silently sends an unsigned request to the server.
 
-**Không lưu privateKeyPassword trong source.** Hàm nhận password từ cấu hình/secret provider của test hoặc production theo vòng đời hợp lệ. Cách set password/CallbackHandler chính xác còn tùy security profile, HSM và WSS4J provider.
+**Never store `privateKeyPassword` in source code.** Passwords must come from test/production secret providers per lifecycle. Exact password/`CallbackHandler` wiring depends on security profile, HSM, and WSS4J provider.
 
-### 11.2. Server signature validation (không cần private key của client)
+### 11.2. Server Signature Validation (Client Private Key Not Needed)
 
 ~~~java
 import org.apache.wss4j.common.crypto.Crypto;
@@ -750,11 +750,11 @@ static Wss4jSecurityInterceptor verifyClientSignature(
 }
 ~~~
 
-**Validation Crypto chỉ cần chứng chỉ/trust material phù hợp**, không cần private key của đối tác. Nếu client ký bằng signer không trusted, server phải từ chối. Đối với hệ thống nhiều partners, một certificate đáng tin cryptographically **không có nghĩa** được phép đóng vai mọi partner: thêm identity mapping/authorization theo signer, tenant và operation.
+**Validation `Crypto` needs only appropriate certificates/trust material**, never the partner's private key. If the client signs with an untrusted signer, the server must reject it. In multi-partner systems, a cryptographically trusted certificate **does not authorize** impersonating other partners: enforce identity mapping and authorization per signer, tenant, and operation.
 
-### 11.3. CryptoFactoryBean và material
+### 11.3. `CryptoFactoryBean` and Material
 
-Spring-WS có `CryptoFactoryBean` tạo `org.apache.wss4j.common.crypto.Crypto` từ key/trust material:
+Spring-WS provides `CryptoFactoryBean` to create `org.apache.wss4j.common.crypto.Crypto` from key/trust material:
 
 ~~~java
 import java.io.IOException;
@@ -772,40 +772,40 @@ static CryptoFactoryBean cryptoFromStore(
 }
 ~~~
 
-Ví dụ thể hiện **factory bean wiring**, không tự đăng ký `@Bean` hay cung cấp `Crypto` chưa khởi tạo. Trong Spring container, lifecycle `FactoryBean` thực hiện khởi tạo và tạo `Crypto`. Nếu khởi tạo thủ công, phải theo đúng lifecycle và xử lý exceptions. Cấu hình `KeyStoreType`, provider, alias và trust validation theo version/PKI, không giả định mọi store đều là JKS.
+This illustrates **factory bean wiring**, without registering a `@Bean` or returning an uninitialized `Crypto`. Inside a Spring container, `FactoryBean` lifecycle handles initialization and creates the `Crypto` instance. If initialized manually, follow its full lifecycle and handle exceptions. Set `KeyStoreType`, provider, alias, and trust validation per version/PKI—never assume every store is JKS.
 
-### 11.4. Kiểm thử thiếu alias khi ký
+### 11.4. Testing a Missing Alias During Signing
 
-Chạy một test ở **client boundary**:
+Run a test at the **client boundary**:
 
 ~~~text
 Given:
-  Client SOAP template có WSS4J outbound Signature.
-  clientSigningCrypto dùng PKCS#12 hợp lệ.
+  Client SOAP template has WSS4J outbound Signature.
+  clientSigningCrypto uses a valid PKCS#12.
   securementSignatureUser = "alias-does-not-exist".
 
 When:
   marshalSendAndReceive(GetOrderRequest).
 
 Then:
-  Local securement không hoàn thành.
-  HTTP test endpoint không nhận SOAP request được ký lỗi.
-  Không có fallback sang unsigned/UsernameToken-only.
-  Exception được phân loại trong internal logs,
-  không lộ keystore password.
+  Local securement fails to complete.
+  HTTP test endpoint receives no improperly signed SOAP request.
+  Zero fallback to unsigned or UsernameToken-only.
+  Exception is categorized in internal logs
+  without exposing keystore passwords.
 ~~~
 
-Tương tự, đổi alias trỏ **certificate-only entry** rồi xác minh WSS4J không thể ký. Không sửa truststore của server để “chữa” lỗi local signing key; server còn chưa nhìn thấy request.
+Similarly, point the alias to a **certificate-only entry** and verify WSS4J refuses to sign. Never edit the server's truststore to "fix" a missing local signing key; the server has not even seen a request yet.
 
-## 12. Spring-WS/WSS4J: test thiếu private key để giải mã
+## 12. Spring-WS/WSS4J: Testing Missing Private Keys for Decryption
 
-Trong XML Encryption:
+In XML Encryption:
 
-- **Client mã hóa** bằng **public certificate của server/recipient**.
-- **Server giải mã** bằng **private key tương ứng**.
-- Public certificate **không đủ** để giải mã một SOAP message đã mã hóa cho private key của recipient.
+- **Client encrypts** using the **server/recipient's public certificate**.
+- **Server decrypts** using the **matching private key**.
+- A public certificate is **insufficient** to decrypt a SOAP message encrypted for the recipient's private key.
 
-### 12.1. Bên gửi: chọn public key recipient
+### 12.1. Sender Side: Choosing the Recipient Public Key
 
 ~~~java
 import org.apache.wss4j.common.crypto.Crypto;
@@ -825,9 +825,9 @@ static Wss4jSecurityInterceptor encryptForServer(
 }
 ~~~
 
-Đoạn này chỉ minh họa **khóa recipient và key transport**. Các thuật toán mã hóa nội dung (ví dụ AES) và parts được mã hóa phải được chọn theo policy/WS-Policy, có test tương thích với đối tác. Không bật RSA PKCS#1 v1.5 key transport chỉ vì một client cũ không giải mã được RSA-OAEP.
+This snippet illustrates **recipient key and key transport** only. Content encryption algorithms (e.g., AES) and encrypted parts must match policy/WS-Policy and undergo partner interop tests. Never enable RSA PKCS#1 v1.5 key transport just because an older client fails RSA-OAEP.
 
-### 12.2. Bên nhận: chỉ private key đúng recipient mới giải mã được
+### 12.2. Receiver Side: Only the Matching Recipient Private Key Can Decrypt
 
 ~~~java
 import javax.security.auth.callback.CallbackHandler;
@@ -848,41 +848,41 @@ static Wss4jSecurityInterceptor decryptAtServer(
 }
 ~~~
 
-**Các test âm cần có:**
+**Mandatory negative tests:**
 
-| Test | Thay đổi | Kỳ vọng |
+| Test | Change | Expected |
 | --- | --- | --- |
-| `missing-private-key` | Crypto server chỉ có public cert | Không giải mã, domain không chạy |
-| `wrong-decryption-alias` | Keystore chứa private key A nhưng ciphertext dành cho B | Không tìm được key phù hợp/decryption fail |
-| `wrong-private-key-password` | Password callback của private key sai | Decryption fail; không trả plaintext |
-| `wrong-recipient-certificate` | Client chọn public cert B, server chỉ có private key A | Không giải mã được |
-| `wrong-key-transport` | Dùng thuật toán trái chính sách | WSS4J validation từ chối |
-| `valid-control` | Mã hóa cho public cert A và server giữ private key A | Giải mã pass và payload hợp XSD |
+| `missing-private-key` | Server Crypto holds only public cert | Cannot decrypt; domain never runs |
+| `wrong-decryption-alias` | Keystore holds private key A yet ciphertext targets B | No matching key found / decryption fails |
+| `wrong-private-key-password` | Private key callback password wrong | Decryption fails; no plaintext returned |
+| `wrong-recipient-certificate` | Client picks public cert B while server holds only private key A | Cannot decrypt |
+| `wrong-key-transport` | Disallowed algorithm used | WSS4J validation rejects |
+| `valid-control` | Encrypted for public cert A and server holds private key A | Decryption passes and payload matches XSD |
 
-**Lưu ý về thuật toán:** “public/private key không khớp” không nhất thiết tạo exception giống nhau giữa JCE providers. Có thể lỗi khi tìm private key, lúc unwrap content-encryption key hoặc khi giải mã XML. Assert **không đọc được nội dung và không có side effects** thay vì so exact error text.
+**Algorithm note:** "public/private key mismatch" does not always throw the exact same exception across JCE providers. Failure can occur while looking up the private key, unwrapping the content-encryption key, or decrypting XML. Assert **payload cannot be read and zero side effects occurred** rather than matching exact error text.
 
-### 12.3. Cặp khóa signer và recipient có thể khác nhau
+### 12.3. Signer and Recipient Key Pairs May Differ
 
-Một partner có thể có:
+A partner setup may use:
 
 ~~~text
-client-signing-key:    dùng ký SOAP request
-server-verify-trust:   tin public cert của client
+client-signing-key:     signs SOAP request
+server-verify-trust:    trusts client's public cert
 
-server-encryption-cert: dùng để client mã hóa request
-server-decryption-key:  private key tương ứng của server
+server-encryption-cert: client encrypts request for this
+server-decryption-key:  server's matching private key
 
-server-signing-key:     dùng ký SOAP response
-client-verify-trust:    tin public cert của server
+server-signing-key:     signs SOAP response
+client-verify-trust:    trusts server's public cert
 ~~~
 
-Đừng nhầm alias của **client-signing-key** với **server-encryption-cert**, hoặc đưa private key của bên gửi vào recipient truststore. Mỗi test cần biểu diễn rõ **ai giữ private key, ai giữ public key và ai là bên xác minh**.
+Never confuse the alias of **`client-signing-key`** with **`server-encryption-cert`**, or put the sender's private key into a recipient truststore. Every test must explicitly specify **who holds the private key, who holds the public key, and who verifies**.
 
-## 13. Server và client: register interceptor để test đúng luồng
+## 13. Server and Client: Registering Interceptors to Test the Real Flow
 
-Với Spring-WS 4.x, WSS4J interceptor phải được đăng ký **đúng nơi**.
+In Spring-WS 4.x, `Wss4jSecurityInterceptor` must be registered **in the right place**.
 
-### 13.1. Server endpoint interceptor
+### 13.1. Server Endpoint Interceptor
 
 ~~~java
 import java.util.List;
@@ -910,9 +910,9 @@ public class WsSecurityTestConfiguration implements WsConfigurer {
 }
 ~~~
 
-Test cần khẳng định **request thực sự match một `@Endpoint`** và interceptor đã chạy. Nếu request sai Body QName ngay từ đầu, dispatcher có thể không chọn endpoint, khiến test trả lỗi nhưng **không phải vì certificate bị từ chối** — đó là false positive.
+Tests must verify **requests actually match an `@Endpoint`** and the interceptor ran. If a request has the wrong Body QName from the start, the dispatcher may fail to resolve an endpoint—producing an error **not because the certificate was rejected**, which is a false positive.
 
-### 13.2. Client WebServiceTemplate interceptor
+### 13.2. Client `WebServiceTemplate` Interceptor
 
 ~~~java
 import org.springframework.ws.client.core.WebServiceTemplate;
@@ -926,37 +926,37 @@ static void installSecurity(
 }
 ~~~
 
-Đây là cấu hình minh họa; `template` phải có message factory, JAXB marshaller/unmarshaller, HTTP sender và endpoint URL. Nếu test hai clients với certificates khác nhau, **tạo hai template/interceptor configurations độc lập**. Không thay alias/`Crypto` của cùng một singleton `Wss4jSecurityInterceptor` giữa các test chạy song song.
+This is illustrative wiring; `template` still needs a message factory, JAXB marshaller/unmarshaller, HTTP sender, and endpoint URL. When testing two clients with different certificates, **create two independent template/interceptor setups**. Never mutate alias/`Crypto` on one shared singleton `Wss4jSecurityInterceptor` across parallel tests.
 
-### 13.3. Validation trên response cũng là một nghĩa vụ
+### 13.3. Response Validation Is Also Mandatory
 
-Khi server ký SOAP response:
+When the server signs SOAP responses:
 
-- Server `securementSignatureCrypto` cần private signing key của server.
-- Client `validationSignatureCrypto` cần tin đúng server signer/chain.
-- Client không được unmarshal response/đưa dữ liệu tới domain khi signature chưa được xác minh theo policy.
+- Server `securementSignatureCrypto` needs the server's private signing key.
+- Client `validationSignatureCrypto` must trust the server's signer/chain.
+- Client must never unmarshal the response or pass data to domain logic before signature validation passes per policy.
 
-Test âm response cần có một SOAP response **được ký thật** bằng signer không đáng tin/expired; `withPayload(...)` mock chỉ chứa XML Body **không chứng minh** kiểm thử certificate trust của signed response.
+Negative response tests need a SOAP response **actually signed** with an untrusted/expired signer; `withPayload(...)` mocks containing bare XML Body **do not test** certificate trust on signed responses.
 
-## 14. Kiểm chứng đúng loại lỗi: failure ở đâu?
+## 14. Verifying the Right Failure Type: Where Did It Fail?
 
-Nếu test chỉ assert `assertThrows(Exception.class, ...)` thì một lỗi DNS, XML malformed hoặc request thiếu SOAPAction cũng có thể khiến test “xanh”, trong khi certificate validation chưa chạy.
+If a test asserts only `assertThrows(Exception.class, ...)`, a DNS error, malformed XML, or missing `SOAPAction` can turn the test "green" without certificate validation ever running.
 
-### 14.1. Xây positive control trước mọi negative test
+### 14.1. Build a Positive Control Before Every Negative Test
 
-Với cùng môi trường:
+In the exact same environment:
 
-1. Request hợp XSD, SOAP version, WSDL operation và JAXB binding.
-2. HTTPS hostname/SAN, CA, certificate validity, key usage và TLS protocol đúng.
-3. Nếu mTLS: client key/certificate và server client-auth policy đúng.
-4. Nếu WS-Security: signer/decrypter/recipient Crypto/alias/password đúng.
-5. Endpoint được dispatch, service gọi đúng số lần, response hợp contract.
+1. Request conforms to XSD, SOAP version, WSDL operation, and JAXB binding.
+2. HTTPS hostname/SAN, CA, certificate validity, key usage, and TLS protocol are valid.
+3. For mTLS: client key/certificate and server client-auth policy are valid.
+4. For WS-Security: signer/decrypter/recipient `Crypto`/alias/passwords are valid.
+5. Endpoint dispatches cleanly, domain service runs the expected number of times, and response matches contract.
 
-Sau khi baseline pass, đổi **một** material hoặc một cấu hình (cert expired, CA B, missing alias) và chạy test âm. Nếu bạn đổi đồng thời hostname, SOAP version và truststore, test không thể quy kết nguyên nhân.
+Once the baseline passes, flip **one** piece of material or configuration (expired cert, CA B, missing alias) and run the negative test. Changing hostname, SOAP version, and truststore simultaneously prevents isolating root cause.
 
-### 14.2. Inspect cause chain thay vì so exception message
+### 14.2. Inspect the Cause Chain Instead of Matching Exception Text
 
-Một helper test có thể kiểm tra một exception được framework bọc:
+A test helper can walk wrapped framework exceptions:
 
 ~~~java
 static boolean hasCause(
@@ -974,7 +974,7 @@ static boolean hasCause(
 }
 ~~~
 
-Ví dụ assertion sau một lời gọi HTTPS test bị lỗi:
+Example assertion after a failed HTTPS test call:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -985,68 +985,68 @@ assertTrue(hasCause(failure, SSLHandshakeException.class)
         || isOtherDocumentedTlsFailure(failure));
 ~~~
 
-Đây là **pseudocode assertion**: `failure` và `isOtherDocumentedTlsFailure` là fixture/helper của test harness, không phải Java SDK. Trước khi đánh dấu test PASS, phải xác minh nguồn lỗi là certificate/hostname/PKIX của provider, không phải DNS/connection refused.
+This is an **assertion pseudocode sketch**: `failure` and `isOtherDocumentedTlsFailure` belong to your test harness, not the Java SDK. Before marking the test PASS, verify the error originated in certificate/hostname/PKIX checks rather than DNS or connection refused.
 
-### 14.3. Các trạng thái kết quả cần ghi
+### 14.3. Result States to Record
 
-| Biến | Ví dụ giá trị | Ý nghĩa |
+| Variable | Example Values | Meaning |
 | --- | --- | --- |
-| `phase` | `TLS_HANDSHAKE`, `SOAP_SECUREMENT`, `SOAP_VALIDATION` | Xác định tầng thất bại |
-| `certificateCase` | `EXPIRED_LEAF`, `UNTRUSTED_CA`, `MISSING_PRIVATE_KEY` | Loại fixture |
-| `httpRequestObserved` | true/false | Sender đã tạo POST đến test endpoint? |
-| `soapFaultObserved` | true/false | Có SOAP Fault hợp lệ? |
-| `domainCalls` | 0 hoặc 1 theo test | Có side effect không? |
-| `tlsPeerVerified` | true/false/unknown | TLS peer trust/hostname pass? |
-| `wss4jValidated` | true/false/not-reached | Signature/Encryption pass? |
-| `noSecretExposure` | true/false | Logs/Fault có rò secret? |
+| `phase` | `TLS_HANDSHAKE`, `SOAP_SECUREMENT`, `SOAP_VALIDATION` | Identifies failing layer |
+| `certificateCase` | `EXPIRED_LEAF`, `UNTRUSTED_CA`, `MISSING_PRIVATE_KEY` | Fixture variant |
+| `httpRequestObserved` | true/false | Did sender issue POST to test endpoint? |
+| `soapFaultObserved` | true/false | Was a valid SOAP Fault returned? |
+| `domainCalls` | 0 or 1 per test | Any side effects? |
+| `tlsPeerVerified` | true/false/unknown | Did TLS peer trust/hostname pass? |
+| `wss4jValidated` | true/false/not-reached | Did Signature/Encryption pass? |
+| `noSecretExposure` | true/false | Did logs/Faults stay secret-free? |
 
-**Không tự kết luận `httpRequestObserved=false` khi handshake fail** chỉ từ việc server endpoint không chạy: client vẫn có thể kết nối TCP/gửi TLS bytes, nhưng **chưa gửi SOAP HTTP POST được xử lý**. Thu thập quan sát ở tầng phù hợp và mô tả chính xác.
+**Never assume `httpRequestObserved=false` on a handshake failure** merely because the server endpoint never ran: the client still opened TCP and exchanged TLS bytes, yet **no HTTP SOAP POST reached processing**. Capture observations at the right layer and report accurately.
 
-## 15. Ma trận negative test đầy đủ theo vai trò certificate
+## 15. Complete Negative Test Matrix by Certificate Role
 
-| ID | Tầng | Bên có lỗi | Fixture / biến đổi | Kỳ vọng chính | Có SOAP Fault? |
+| ID | Layer | Faulty Side | Fixture / Variation | Primary Expectation | SOAP Fault? |
 | --- | --- | --- | --- | --- | --- |
-| **TLS-01** | HTTPS | Server | Leaf hết hạn, CA/SAN/EKU đúng | Client từ chối TLS | Thông thường không |
-| **TLS-02** | HTTPS | Server | Leaf chưa có hiệu lực | Client từ chối TLS | Thông thường không |
-| **TLS-03** | HTTPS | Server | CA B, client chỉ trust A | PKIX path fail | Thông thường không |
-| **TLS-04** | HTTPS | Server | Chain thiếu intermediate | Path fail trong test environment được cô lập | Thông thường không |
-| **TLS-05** | HTTPS | Server | Leaf được trust nhưng SAN khác host | Endpoint identity fail | Thông thường không |
-| **TLS-06** | HTTPS | Server | Certificate chỉ clientAuth | Bị từ chối theo TLS purpose policy | Thông thường không |
-| **TLS-07** | HTTPS | Server | Keystore thiếu server private key | Connector không thể thiết lập identity hợp lệ | Không |
-| **MTLS-01** | mTLS | Client | Client leaf hết hạn | Server từ chối client authentication | Thông thường không |
-| **MTLS-02** | mTLS | Client | Client cert do CA B ký, server chỉ trust A | Server từ chối client | Thông thường không |
-| **MTLS-03** | mTLS | Client | Không có client private key/certificate | Không bypass `client-auth=need` | Thông thường không |
-| **MTLS-04** | mTLS | Client | Client cert không có clientAuth EKU | Từ chối theo policy/provider | Thông thường không |
-| **MTLS-05** | mTLS | Client | Alias/password client private key sai | Client không cung cấp identity hợp lệ hoặc init fail | Thông thường không |
-| **WSS-01** | Signature | Client signer | Leaf signer hết hạn, chain đúng | WSS4J không tin signer | Có thể |
-| **WSS-02** | Signature | Client signer | CA B, server trust A | WSS4J từ chối untrusted signature | Có thể |
-| **WSS-03** | Signature | Client signer | Alias không tồn tại | Client không ký được, không gửi unsigned | Thường không |
-| **WSS-04** | Signature | Client signer | Certificate-only entry | Không tìm được private key ký | Thường không |
-| **WSS-05** | Signature | Client signer | Private key password sai | Local securement fail | Thường không |
-| **WSS-06** | Signature | Client signer | Private key/certificate mismatch | Ký/verify fail hoặc load fail | Phụ thuộc nơi lỗi |
-| **WSS-07** | Signature | Server signer | Server thiếu private signing key cho response | Không được trả unsigned response nếu signed response required | Phụ thuộc |
-| **WSS-08** | Signature | Server signer | Server signer cert hết hạn/untrusted ở client | Client từ chối signed response | Client-side validation failure |
-| **ENC-01** | XML Encryption | Server recipient | Không có decryption private key | Không giải mã, domain không chạy | Có thể |
-| **ENC-02** | XML Encryption | Server recipient | Client mã hóa cho public key khác | Decrypt fail | Có thể |
-| **ENC-03** | XML Encryption | Server recipient | Password/alias của decryption key sai | Không unwrap/decrypt được | Có thể |
-| **ENC-04** | XML Encryption | Client recipient | Server mã hóa response cho public key sai | Client không giải mã response | Client-side validation failure |
-| **CERT-01** | PKIX policy | Bên nhận | Certificate bị thu hồi | Từ chối **khi revocation bắt buộc** | Theo TLS/WSS |
-| **CERT-02** | Authorization | Bên nhận | Certificate hợp lệ nhưng thuộc partner khác | Từ chối operation/resource access | SOAP authorization fault hoặc policy response |
+| **TLS-01** | HTTPS | Server | Expired leaf, valid CA/SAN/EKU | Client rejects TLS | Typically no |
+| **TLS-02** | HTTPS | Server | Not-yet-valid leaf | Client rejects TLS | Typically no |
+| **TLS-03** | HTTPS | Server | CA B, client trusts A only | PKIX path fails | Typically no |
+| **TLS-04** | HTTPS | Server | Chain missing intermediate | Path fails in isolated test environment | Typically no |
+| **TLS-05** | HTTPS | Server | Trusted leaf yet SAN mismatches host | Endpoint identity fails | Typically no |
+| **TLS-06** | HTTPS | Server | `clientAuth`-only certificate | Rejected per TLS purpose policy | Typically no |
+| **TLS-07** | HTTPS | Server | Keystore missing server private key | Connector fails to present valid identity | No |
+| **MTLS-01** | mTLS | Client | Expired client leaf | Server rejects client authentication | Typically no |
+| **MTLS-02** | mTLS | Client | Client cert signed by CA B, server trusts A only | Server rejects client | Typically no |
+| **MTLS-03** | mTLS | Client | Missing client private key/certificate | `client-auth=need` never bypassed | Typically no |
+| **MTLS-04** | mTLS | Client | Client cert lacks `clientAuth` EKU | Rejected per policy/provider | Typically no |
+| **MTLS-05** | mTLS | Client | Wrong client private key alias/password | Client cannot present valid identity or init fails | Typically no |
+| **WSS-01** | Signature | Client signer | Expired signer leaf, valid chain | WSS4J rejects signer | Possibly |
+| **WSS-02** | Signature | Client signer | CA B, server trusts A | WSS4J rejects untrusted signature | Possibly |
+| **WSS-03** | Signature | Client signer | Missing alias | Client fails to sign; sends nothing unsigned | Usually no |
+| **WSS-04** | Signature | Client signer | Certificate-only entry | Cannot find signing private key | Usually no |
+| **WSS-05** | Signature | Client signer | Wrong private key password | Local securement fails | Usually no |
+| **WSS-06** | Signature | Client signer | Private key/certificate mismatch | Signing/verification fails or load fails | Depends where caught |
+| **WSS-07** | Signature | Server signer | Server lacks private signing key for response | Must never return unsigned response if signed required | Depends |
+| **WSS-08** | Signature | Server signer | Server signer cert expired/untrusted at client | Client rejects signed response | Client-side validation failure |
+| **ENC-01** | XML Encryption | Server recipient | Missing decryption private key | Cannot decrypt; domain never runs | Possibly |
+| **ENC-02** | XML Encryption | Server recipient | Client encrypts for different public key | Decryption fails | Possibly |
+| **ENC-03** | XML Encryption | Server recipient | Wrong decryption key password/alias | Cannot unwrap/decrypt | Possibly |
+| **ENC-04** | XML Encryption | Client recipient | Server encrypts response for wrong public key | Client cannot decrypt response | Client-side validation failure |
+| **CERT-01** | PKIX policy | Receiver | Revoked certificate | Rejected **when revocation enforced** | Per TLS/WSS |
+| **CERT-02** | Authorization | Receiver | Valid cert belonging to another partner | Denies operation/resource access | SOAP authorization fault or policy response |
 
-### 15.1. Không bắt buộc mọi test có cùng HTTP status
+### 15.1. Not Every Test Returns the Same HTTP Status
 
-- **TLS/mTLS handshake failure:** thường không có SOAP message để tạo Fault. Client nhận transport/TLS exception.
-- **WSS4J inbound validation failure:** nếu SOAP Envelope được parse và interceptor chạy, server **có thể** tạo SOAP 1.1 `Client` hoặc SOAP 1.2 `Sender` Fault.
-- **Outbound signer thiếu key:** client có thể lỗi **trước gửi**, hoàn toàn không có HTTP response.
-- **Outbound server response signing fail:** lỗi có thể xảy ra sau khi domain service đã làm việc, làm outcome nghiệp vụ **không rõ** đối với caller.
+- **TLS/mTLS handshake failure:** usually no SOAP message exists to build a Fault. Client receives a transport/TLS exception.
+- **WSS4J inbound validation failure:** if the SOAP Envelope parses and the interceptor runs, the server **may** return a SOAP 1.1 `Client` or SOAP 1.2 `Sender` Fault.
+- **Outbound signer missing key:** client may fail **before sending**, with no HTTP response at all.
+- **Outbound server response signing failure:** failure can occur after the domain service already executed, leaving the business outcome **ambiguous** to the caller.
 
-Vì vậy **không** viết tất cả tests thành `assertSoapFault("InvalidSecurity")` rồi coi network failures là implementation bug.
+Therefore **never** write every test as `assertSoapFault("InvalidSecurity")` and treat network errors as implementation bugs.
 
-## 16. Kiểm thử SOAP Fault, transport error và việc không có side effects
+## 16. Testing SOAP Faults, Transport Errors, and Zero Side Effects
 
-### 16.1. Server-side negative test với MockWebServiceClient
+### 16.1. Server-Side Negative Test with `MockWebServiceClient`
 
-`MockWebServiceClient` chạy SOAP qua Spring-WS server infrastructure và có thể xác minh **interceptor từ chối request không đủ WS-Security**.
+`MockWebServiceClient` exercises SOAP through Spring-WS server infrastructure and verifies **the interceptor rejects requests lacking valid WS-Security**.
 
 ~~~java
 import static org.springframework.ws.test.server.RequestCreators.withPayload;
@@ -1063,19 +1063,19 @@ String validBusinessPayload = """
 MockWebServiceClient mockServer =
         MockWebServiceClient.createClient(applicationContext);
 
-// Không có wsse:Security: test âm xác nhận policy yêu cầu bảo mật.
+// Missing wsse:Security: negative test confirming security is required.
 mockServer.sendRequest(
         withPayload(new StringSource(validBusinessPayload)))
     .andExpect(clientOrSenderFault());
 
-// Thêm assertion verify(domainService, never()).findOrder(...).
+// Also assert verify(domainService, never()).findOrder(...).
 ~~~
 
-**Đây là đoạn JUnit rút gọn**, cần Spring test context, `@Endpoint` match đúng request, security interceptor được đăng ký và mock domain service. Phương thức `clientOrSenderFault()` kiểm tra SOAP Fault category, **không chứng minh chứng chỉ hết hạn/untrusted**. Với các test certificate, phải gửi SOAP request **được ký thật bằng test private key** và sửa fixture tương ứng.
+**This is an abbreviated JUnit snippet**, requiring a Spring test context, matching `@Endpoint`, registered security interceptor, and mocked domain service. `clientOrSenderFault()` checks the SOAP Fault category; it **does not test expired/untrusted certificates**. For certificate tests, send a SOAP request **actually signed with a test private key** and vary the fixture accordingly.
 
-### 16.2. Tạo SOAP request có chữ ký thật
+### 16.2. Generating Actually Signed SOAP Requests
 
-Một positive/negative test phù hợp:
+Suitable positive/negative setup:
 
 ~~~text
 Test client: WebServiceTemplate
@@ -1091,68 +1091,68 @@ Test server:
     + Mock domain service / invocation counter
 ~~~
 
-Test case `WSS-02` dùng signer key/cert do CA B cấp trong client nhưng server trust CA A. HTTP(S) **vẫn phải thành công** nếu TLS server certificate riêng đang hợp lệ; sau đó WSS4J từ chối chữ ký. Nếu bạn vô tình dùng certificate CA B cũng làm **mTLS identity**, request có thể thất bại từ TLS và không bao giờ chạm WSS4J — đó là một test chưa cô lập đúng tầng.
+Test case `WSS-02` uses a client signing key/cert issued by CA B while the server trusts CA A. HTTP(S) **must still succeed** if the separate TLS server certificate is valid; WSS4J then rejects the signature. If you accidentally reuse the CA B certificate for **mTLS identity** too, the request fails at TLS and never reaches WSS4J—meaning your test failed to isolate the layers.
 
-### 16.3. Client-side test response signed
+### 16.3. Client-Side Signed Response Testing
 
-`MockWebServiceServer` kiểm tra phía `WebServiceTemplate`, nhưng một stub `withPayload(...)` thường chỉ cung cấp XML payload và **không tạo chữ ký X.509 thật**. Để test expired/untrusted **server SOAP signer**:
+`MockWebServiceServer` tests `WebServiceTemplate`, yet a `withPayload(...)` stub supplies plain XML and **does not generate a real X.509 signature**. To test an expired/untrusted **server SOAP signer**:
 
-1. Cho test server tạo SOAP response bằng WSS4J outbound `Signature` với fixture signer.
-2. Dùng client `validationActions="Timestamp Signature"` và `validationSignatureCrypto` tin CA A.
-3. Lần đầu dùng signer A hợp lệ → response được unmarshaled.
-4. Lần sau dùng signer CA B hoặc expired leaf → client từ chối **trước khi domain tiêu thụ response**.
-5. Khẳng định không có fallback “nếu verify lỗi thì unmarshal như XML thường”.
+1. Have a test server build the SOAP response using WSS4J outbound `Signature` with a signer fixture.
+2. Client uses `validationActions="Timestamp Signature"` and `validationSignatureCrypto` trusting CA A.
+3. First run with valid signer A → response unmarshals cleanly.
+4. Next run with CA B signer or expired leaf → client rejects **before domain code consumes the response**.
+5. Confirm there is no fallback to "unmarshal as plain XML if verification fails".
 
-Nếu response được tạo qua HTTP(S) server thật, đồng thời kiểm tra TLS server certificate đang hợp lệ để **không nhầm TLS-03 với WSS-08**.
+When serving responses over a real HTTP(S) test server, keep the TLS server certificate valid so **you do not confuse `TLS-03` with `WSS-08`**.
 
-### 16.4. Tránh false positive do test không đi qua interceptor
+### 16.4. Avoiding False Positives When Tests Bypass the Interceptor
 
-Một test có thể thấy HTTP 500 nhưng nguyên nhân thật là:
+A test may see HTTP 500 because:
 
-- `@Endpoint` không được component-scan.
-- SOAP Envelope dùng sai version, `VersionMismatch`.
-- JAXB request root QName không khớp.
-- Test fixture thiếu runtime SAAJ/JAXB provider.
-- Client POST nhầm `.wsdl` thay vì SOAP endpoint.
-- Security interceptor chưa được thêm vào endpoint mapping chain.
+- `@Endpoint` was not component-scanned.
+- Wrong SOAP Envelope version (`VersionMismatch`).
+- Mismatched JAXB request root QName.
+- Test fixture missing runtime SAAJ/JAXB providers.
+- Client POSTed to `.wsdl` instead of the SOAP endpoint.
+- Security interceptor was never added to the endpoint mapping chain.
 
-Để chứng minh WSS4J validation thật sự đã chạy:
+To prove WSS4J validation actually executed:
 
-- Có **positive fixture** với cùng Body/URI/SOAP version.
-- Chỉ thay certificate/key/trust material.
-- Có metrics/counter từ WSS4J/endpoint security rejection hoặc kiểm tra cause/fault đã lọc.
-- Assert service invocation count **0** ở negative, **1** ở positive.
-- Không để test pass chỉ vì “bất kỳ exception nào”.
+- Maintain a **positive fixture** with the exact same Body, URI, and SOAP version.
+- Change only the certificate, key, or trust material.
+- Inspect WSS4J/endpoint security rejection metrics/counters or sanitized fault causes.
+- Assert domain service invocation count is **0** on negative and **1** on positive.
+- Never let a test pass simply on "any exception thrown".
 
-## 17. Negative test ký response: rủi ro “server đã xử lý nhưng client không nhận”
+## 17. Response-Signing Negative Tests: The Risk of "Server Processed Yet Client Never Received"
 
-Trường hợp dễ bị bỏ qua:
+An easily overlooked failure:
 
 ~~~text
-Client gửi PlaceOrder request hợp lệ.
-Server xác minh request thành công.
-Domain service ghi đơn O-100.
-Server chuẩn bị ký SOAP response.
-WSS4J không tìm được server-signing private key.
-Server không thể gửi response được ký theo hợp đồng.
-Client timeout hoặc nhận server error.
+Client sends valid PlaceOrder request.
+Server validates request successfully.
+Domain service persists order O-100.
+Server prepares to sign SOAP response.
+WSS4J cannot find server-signing private key.
+Server cannot send a contract-compliant signed response.
+Client times out or receives a server error.
 ~~~
 
-Client **không thể biết chắc** đơn hàng đã tạo hay chưa. Đây là lỗi **outbound server securement**, có thể xảy ra sau business side effect.
+The client **cannot tell** whether the order was created. This is an **outbound server securement failure** occurring after business side effects.
 
-### Biện pháp phòng ngừa
+### Preventive Measures
 
-1. **Preflight key material** khi ứng dụng khởi động hoặc trước khi mở nhận lưu lượng: có signing alias, private key giải được, certificate còn hạn, key pair và algorithms phù hợp.
-2. Khi dùng HSM/KMS, theo dõi availability và quyền sử dụng key; cấu hình fail closed nếu không thể tạo response hợp policy.
-3. Với operation gây side effect, có **business idempotency key** và endpoint truy vấn trạng thái/reconciliation.
-4. Không cố phát response **unsigned** để “báo thành công” nếu WSDL/WS-Policy yêu cầu signed response.
-5. Kiểm thử cố ý làm unavailable response-signing key và xác định outcome service/transaction theo thiết kế, thay vì khẳng định domain luôn rollback.
+1. **Preflight key material** at startup or before accepting traffic: verify signing alias exists, private key unlocks, certificate is valid, and key pair/algorithms match.
+2. With HSM/KMS, monitor availability and key permissions; fail closed if contract-compliant responses cannot be produced.
+3. For side-effecting operations, provide a **business idempotency key** and status/reconciliation endpoints.
+4. Never emit an **unsigned** response to "report success" when WSDL/WS-Policy requires signed responses.
+5. Intentionally test making the response-signing key unavailable and verify transaction/service outcomes per design rather than assuming domain work always rolls back.
 
-**Không đồng nhất WS-Security replay với business idempotency:** khi retry một nghiệp vụ, request mới có thể cần Timestamp/Nonce/Signature mới nhưng cùng idempotency key gắn với caller và business payload.
+**Never equate WS-Security replay protection with business idempotency:** when retrying a business call, the new request needs a fresh Timestamp/Nonce/Signature yet carries the same idempotency key bound to the caller and business payload.
 
-## 18. Kiểm thử chuỗi chứng chỉ với nhiều bên và liên thông
+## 18. Multi-Party Certificate Chain and Interoperability Testing
 
-Trong doanh nghiệp, SOAP client có thể gọi một .NET/WCF service qua ESB/reverse proxy; certificate có thể được xác minh ở nhiều chặng:
+In enterprises, a SOAP client may call a .NET/WCF service through an ESB or reverse proxy; certificates may be verified across multiple hops:
 
 ~~~mermaid
 flowchart LR
@@ -1162,9 +1162,9 @@ flowchart LR
     C -->|"WS-Security signed response"| A
 ~~~
 
-### 18.1. Các cặp trust cần phân biệt
+### 18.1. Trust Pairs to Keep Distinct
 
-| Chặng | Ai xác minh? | Certificate nào? | Test âm chính |
+| Hop | Who Verifies? | Which Certificate? | Key Negative Tests |
 | --- | --- | --- | --- |
 | Client → Gateway | Client | Gateway HTTPS server cert | Expired/untrusted/SAN |
 | Gateway → Backend | Gateway | Backend HTTPS cert | Expired/untrusted/chain |
@@ -1174,64 +1174,64 @@ flowchart LR
 | SOAP response | Client WS-Security | Backend SOAP signer cert | Expired/untrusted signer |
 | Encrypted request | Backend WS-Security | Recipient private key | Wrong/missing private key |
 
-**TLS termination tại gateway không tự làm WS-Security Signature trở nên không cần thiết** nếu hợp đồng yêu cầu bảo vệ message đến backend. Ngược lại, có WS-Security không cho phép bỏ qua hostname verification của HTTPS.
+**Terminating TLS at the gateway does not make WS-Security Signatures redundant** when the contract requires message protection to the backend. Conversely, having WS-Security never justifies skipping HTTPS hostname verification.
 
-### 18.2. Proxy không được âm thầm sửa SOAP Header đã ký
+### 18.2. Proxies Must Never Silently Alter Signed SOAP Headers
 
-Nếu `wsa:To`, `wsa:Action`, custom tenant header hoặc SOAP Body nằm trong signed parts, một proxy sửa message XML có thể làm chữ ký hỏng. Test cần:
+If `wsa:To`, `wsa:Action`, custom tenant headers, or the SOAP Body are in signed parts, a proxy rewriting XML breaks the signature. Tests must:
 
-1. Gửi request đã ký qua proxy thực tế hoặc fixture tương tự.
-2. Kiểm tra WSS4J verify thành công khi proxy không sửa signed bytes.
-3. Cố ý sửa một signed Header ở môi trường test → verify phải fail.
-4. Khẳng định proxy rewrite URL HTTP không dẫn tới việc tự sửa `wsa:To` ngoài hợp đồng.
-5. Không bỏ signed headers khỏi policy để làm proxy integration “xanh”.
+1. Send signed requests through the real proxy or an equivalent fixture.
+2. Verify WSS4J succeeds when the proxy leaves signed bytes intact.
+3. Intentionally alter a signed Header in a test → verification must fail.
+4. Confirm HTTP URL rewriting by the proxy does not rewrite `wsa:To` outside contract rules.
+5. Never strip signed headers from policy just to turn proxy tests "green".
 
-### 18.3. Test .NET/WCF/ESB
+### 18.3. Testing .NET/WCF/ESB Interoperability
 
-Các stack có thể khác nhau về:
+Different stacks vary in:
 
-- Nơi chứa `BinarySecurityToken` hoặc cơ chế `KeyIdentifier` (`DirectReference`, `IssuerSerial`, ...).
-- Signature/Digest/Canonicalization algorithms.
-- Thứ tự `Signature` và `Encrypt`, signed parts.
-- SOAP 1.1/1.2 Fault structure và certificate validation behavior.
-- Mutual TLS client certificate selection/alias.
-- OCSP/CRL availability và certificate chain construction.
+- `BinarySecurityToken` placement or `KeyIdentifier` modes (`DirectReference`, `IssuerSerial`, ...).
+- Signature, Digest, and Canonicalization algorithms.
+- `Signature` vs `Encrypt` order and signed parts.
+- SOAP 1.1/1.2 Fault layouts and certificate validation rules.
+- Mutual TLS client certificate selection/aliases.
+- OCSP/CRL reachability and chain building.
 
-Không suy một “cấu hình Spring-WS pass” sẽ pass trên mọi stack. Cần **contract/WS-Policy và wire-level fixtures** mà hai bên đồng ý, với bộ negative tests expiry/trust/mismatch tương ứng.
+Never assume a "passing Spring-WS config" passes against every stack. Agree on **contracts/WS-Policy and wire-level fixtures**, backed by matching expiry/trust/mismatch negative tests.
 
-## 19. Kiểm soát chứng chỉ trong CI/CD và môi trường test
+## 19. Controlling Certificates in CI/CD and Test Environments
 
-### 19.1. Tránh bài test phụ thuộc đồng hồ thực theo cách mong manh
+### 19.1. Avoid Brittle Real-Clock Test Dependencies
 
-**Không** tạo một certificate “good” có hạn 24 giờ rồi dùng mãi trong CI; một ngày nào đó tất cả tests hợp lệ sẽ fail vì certificate đã hết hạn, dù code không thay đổi.
+**Never** issue a 24-hour "good" certificate and check it into CI permanently; eventually every positive test will fail due to expiry with zero code changes.
 
-Các lựa chọn:
+Options:
 
-| Hình thức fixture | Ưu điểm | Hạn chế |
+| Fixture Approach | Advantage | Limitation |
 | --- | --- | --- |
-| Leaf **expired từ lâu** với thời hạn cố định | Test âm luôn xác định sau hạn ở thời điểm hiện tại | Chỉ test một kịch bản thời hạn |
-| Leaf **valid dài hạn** chỉ cho test | Positive CI ít biến động | Cần theo dõi/rotate trước ngày hết hạn |
-| PKIX unit test dùng `setDate(...)` | Deterministic khi test từng thời điểm | Không thay thế TLS handshake runtime |
-| Generate cert mỗi CI run bằng test CA mới | Bảo đảm positive cert valid hiện tại | Tăng độ phức tạp, phải kiểm soát private test keys và reproducibility |
-| Clock injection ở application/domain layer | Test chính sách ứng dụng dễ dàng | JSSE/WSS4J provider không mặc định dùng `Clock` này |
+| **Long-expired** leaf with fixed dates | Negative test stays deterministically expired today | Tests only one time scenario |
+| **Long-lived valid** leaf for tests only | Stable positive CI runs | Must track and rotate before expiry |
+| PKIX unit test using `setDate(...)` | Deterministic across arbitrary instants | Does not test runtime TLS handshakes |
+| Ephemeral certs generated per CI run by test CA | Guarantees fresh valid positive certs | Adds complexity; must secure test private keys and reproducibility |
+| `Clock` injection at app/domain layer | Easy app-policy testing | JSSE/WSS4J providers ignore app `Clock` by default |
 
-**Không đổi đồng hồ OS/JVM toàn cục hoặc sửa NTP của shared CI worker** chỉ để ép TLS fail: dễ làm hỏng test khác, timestamp, token và hệ thống phụ trợ. Với handshake expiry, dùng **fixture leaf đã hết hạn**; với unit/PKIX boundary, dùng API thời gian cố định như `X509Certificate.checkValidity(Date)`/`PKIXParameters.setDate(Date)`.
+**Never alter the global OS/JVM clock or NTP on shared CI runners** just to force TLS expiry: it breaks unrelated tests, timestamps, tokens, and tooling. For handshake expiry, use **pre-expired leaf fixtures**; for unit/PKIX boundaries, use fixed-date APIs like `X509Certificate.checkValidity(Date)` / `PKIXParameters.setDate(Date)`.
 
-### 19.2. Test certificates sinh động và khả năng tái lập
+### 19.2. Dynamic Test Certificates and Reproducibility
 
-Nếu CI tạo test PKI ở mỗi build:
+When CI generates test PKI per build:
 
-1. Tạo test CA A và CA B độc lập trong môi trường cách ly.
-2. Dùng serial number/SAN/EKU/KeyUsage rõ ràng cho từng fixture.
-3. Có bước tạo expired/future leaves từ một certificate issuer có thể chỉ định validity window; lưu metadata test kèm fixture.
-4. Giữ secret material chỉ trong workspace tạm, quyền file hạn chế.
-5. Mỗi test load đúng identity/truststore đã chọn, không dựa vào JVM global `cacerts` ngoài kế hoạch.
-6. Xóa private keys tạm sau test theo policy.
-7. Trong báo cáo, lưu **public fingerprint/serial/time metadata**, không xuất private keys.
+1. Create isolated Test CA A and CA B in an isolated sandbox.
+2. Assign clear serial numbers, SANs, EKUs, and KeyUsages per fixture.
+3. Generate expired/future leaves from a test issuer supporting explicit validity windows; record metadata alongside fixtures.
+4. Keep secret material strictly in temporary workspaces with tight file permissions.
+5. Have every test load its explicit identity/truststore rather than relying on JVM global `cacerts`.
+6. Delete temporary private keys post-test per policy.
+7. Publish only **public fingerprint/serial/time metadata** in build reports—never private keys.
 
-Nếu công cụ chứng chỉ không hỗ trợ set NotBefore/NotAfter theo yêu cầu từ một lệnh đơn giản, dùng CA test library phù hợp hoặc fixture đã tạo offline; **không sử dụng certificate production đã hết hạn** như một shortcut.
+If your CLI tool cannot easily set past `NotBefore`/`NotAfter` in one command, use a test PKI library or pre-generated offline fixtures; **never take an expired production certificate** as a shortcut.
 
-### 19.3. Cách chia job test trong pipeline
+### 19.3. Splitting Test Jobs Across the Pipeline
 
 ~~~text
 PR / fast tests
@@ -1255,13 +1255,13 @@ Pre-release / contract interoperability
   - Concurrent load/retry/idempotency scenarios
 ~~~
 
-**Không chạy negative tests với certificate thật của đối tác trên production endpoint** mà chưa có sự cho phép và kế hoạch vận hành. Kết quả lỗi có thể kích hoạt anti-abuse lockout, audit alert hoặc làm gián đoạn kết nối.
+**Never run negative tests using real partner certificates against production endpoints** without explicit authorization and an operational plan. Failing calls can trigger anti-abuse lockouts, audit alerts, or outages.
 
-## 20. Bảo mật fixture và nhật ký lỗi
+## 20. Fixture Security and Error Logging
 
-Certificate public có thể được lưu để đối chiếu fingerprint; **private key và mật khẩu vẫn là bí mật**, kể cả khi một private key test đã được đặt tên `demo`. Với production keys, tuyệt đối không xuất ra file logs hoặc dán vào support ticket.
+Public certificates may be stored for fingerprint verification; **private keys and passwords remain secrets**, even if a test private key is named `demo`. For production keys, never write them to logs or paste them into support tickets.
 
-### Những thông tin nên log
+### What Should Be Logged
 
 ~~~text
 partner=orders-partner
@@ -1269,211 +1269,211 @@ operation=GetOrder
 phase=SOAP_VALIDATION
 failureClass=UNTRUSTED_SIGNER
 soapVersion=1.1
-publicCertFingerprint=SHA256:... (đã lọc)
+publicCertFingerprint=SHA256:... (redacted/approved)
 requestCorrelationId=req-8f21
 domainCalls=0
 ~~~
 
-Đây là **log format gợi ý**, không phải log Spring-WS/WSS4J tự cung cấp. Với logs production, dùng cơ chế correlation đã được kiểm soát, tránh để metadata trở thành high-cardinality metrics hoặc lộ danh tính không cần thiết.
+This is a **suggested log format**, not automatic Spring-WS/WSS4J output. In production logs, use governed correlation IDs and avoid high-cardinality metric labels or exposing sensitive identities unnecessarily.
 
-### Những thông tin không nên log
+### What Must Never Be Logged
 
-- Raw `wsse:Security`, UsernameToken password/digest, Nonce, private key bytes.
-- PKCS#12/JKS password, key password và bí mật tải từ secret manager.
-- Toàn SOAP Body chứa PII, hợp đồng/tài liệu nhạy cảm.
-- Decrypted SOAP message, raw MTOM attachment.
-- Chứng chỉ private key xuất ra dưới dạng PEM.
-- Lý do trust/alias cực chi tiết trong SOAP Fault công khai.
+- Raw `wsse:Security`, `UsernameToken` passwords/digests, Nonces, private key bytes.
+- PKCS#12/JKS passwords, key passwords, and secrets fetched from a secret manager.
+- Full SOAP Bodies holding PII or sensitive contracts/documents.
+- Decrypted SOAP messages or raw MTOM attachments.
+- Private keys exported as PEM.
+- Overly detailed trust/alias diagnostics in public SOAP Faults.
 
-**Thông điệp lỗi cho đối tác** nên trung tính, ví dụ “Yêu cầu không đáp ứng chính sách bảo mật”. Internal logs có thể phân loại `EXPIRED_CERTIFICATE`, `UNTRUSTED_CHAIN`, `MISSING_SIGNING_KEY` sau khi lọc nội dung bí mật.
+**Error messages returned to partners** should stay neutral, such as "Request does not meet security policy". Internal logs may classify `EXPIRED_CERTIFICATE`, `UNTRUSTED_CHAIN`, or `MISSING_SIGNING_KEY` after redacting secrets.
 
-### Không “sửa” negative test bằng cách tắt security
+### Never "Fix" a Failing Negative Test by Turning Off Security
 
-Những cách chữa sai cần bị bắt trong code review:
+Fixes that code reviews must block:
 
 ~~~text
-TrustManager chấp nhận tất cả certificate.
-HostnameVerifier luôn trả true.
-Tắt mTLS client-auth trong production.
-Tắt WSS4J validationActions khi partner cert lỗi.
-Tắt certificate expiry check.
-Tự chọn một alias private key bất kỳ nếu alias cấu hình thiếu.
-Fallback từ signed SOAP response sang unsigned XML.
-Tắt timestamp/replay verification để xử lý retry.
+TrustManager accepting all certificates.
+HostnameVerifier always returning true.
+Disabling mTLS client-auth in production.
+Disabling WSS4J validationActions when a partner cert breaks.
+Disabling certificate expiry checks.
+Falling back to an arbitrary private key alias if the configured alias is missing.
+Falling back from signed SOAP responses to unsigned XML.
+Disabling timestamp/replay checks to accommodate retries.
 ~~~
 
-Các thay đổi này biến một lỗi cấu hình thành **lỗ hổng bảo mật**. Sửa đúng là cấp certificate/chain/key material phù hợp, cập nhật trust policy có kiểm soát, đồng bộ clocks/rotation và kiểm thử lại.
+These changes turn a configuration error into a **security vulnerability**. The real fix is supplying valid certificates/chains/key material, updating trust policies under governance, synchronizing clocks/rotations, and re-testing.
 
-## 21. Chẩn đoán nhanh lỗi chứng chỉ và khóa
+## 21. Quick Diagnostics for Certificate and Key Failures
 
-| Triệu chứng | Cần điều tra | Điều không nên làm |
+| Symptom | What to Investigate | What Not to Do |
 | --- | --- | --- |
-| `PKIX path building failed` ở HTTPS | CA, intermediate, truststore client/server, chain được gửi | Trust-all, disable SSL verify |
-| `CertificateExpiredException` trong TLS | Leaf validity, clock, trust anchors và endpoint đúng | Đổi client time thủ công để pass |
-| `CertificateNotYetValidException` | NotBefore, clock skew, CA issuance pipeline | Nới TTL mọi nơi |
-| Hostname verification error | SAN, URL host, proxy TLS termination | NoopHostnameVerifier |
-| `SSLHandshakeException` khi mTLS | Client cert, private key, server client-auth, EKU/trust | Chuyển sang HTTP |
-| Test mTLS dùng cert-only store | Không có PrivateKeyEntry | Import thêm public cert mà mong có private key |
-| HTTP(S) pass nhưng SOAP `InvalidSecurity` | WSS4J trust/signature/policy, Body/Headers signed | Thay SSL truststore để chữa SOAP signature |
-| Client lỗi trước khi POST | Signing alias/password/private key hoặc JAXB/OXM setup | Tăng HTTP timeout |
-| SOAP decrypt fail | Recipient certificate, private decryption key, alias/password, algorithms | Bỏ Encrypt action |
-| Server response không ký được | Server signer private key unavailable | Trả unsigned response khi contract required |
-| Cert chain hợp lệ nhưng operation bị từ chối | Principal-to-partner/tenant/permission mapping | Coi valid cert là superuser |
-| Revoked cert vẫn được chấp nhận | Revocation chưa được bật/CRL-OCSP fail-open | Khẳng định expiry test bao phủ revocation |
-| Kết quả thay đổi giữa các pods | Khác trust/key material, clocks, caches | Tắt validation trên một pod |
-| Test thay certificate vẫn pass | Reused TLS connection/SSLSession | Kết luận verifier bỏ kiểm hạn |
-| SOAP Fault có chi tiết alias/key | Exception nội bộ bị lộ trong faultstring | Log nhiều hơn raw secrets |
+| `PKIX path building failed` on HTTPS | CA, intermediate, client/server truststore, sent chain | Trust-all, disable SSL verify |
+| `CertificateExpiredException` in TLS | Leaf validity, clock, trust anchors, and target endpoint | Manually shift client clock to pass |
+| `CertificateNotYetValidException` | `NotBefore`, clock skew, CA issuance pipeline | Broaden TTL everywhere |
+| Hostname verification error | SAN, URL host, proxy TLS termination | `NoopHostnameVerifier` |
+| `SSLHandshakeException` on mTLS | Client cert, private key, server `client-auth`, EKU/trust | Downgrade to HTTP |
+| mTLS test uses cert-only store | Missing `PrivateKeyEntry` | Import more public certs expecting a private key |
+| HTTP(S) passes yet SOAP `InvalidSecurity` | WSS4J trust/signature/policy, signed Body/Headers | Swap SSL truststore to fix SOAP signature |
+| Client fails before POST | Signing alias/password/private key or JAXB/OXM setup | Increase HTTP timeout |
+| SOAP decrypt fails | Recipient certificate, private decryption key, alias/password, algorithms | Remove `Encrypt` action |
+| Server response fails to sign | Server signer private key unavailable | Return unsigned response when contract requires signed |
+| Valid cert chain yet operation denied | Principal-to-partner/tenant/permission mapping | Treat valid cert as superuser |
+| Revoked cert still accepted | Revocation disabled or CRL/OCSP fail-open | Claim expiry tests cover revocation |
+| Behavior differs across pods | Divergent trust/key material, clocks, or caches | Disable validation on one pod |
+| Cert-swap test still passes | Reused TLS connection/`SSLSession` | Conclude verifier ignores expiry |
+| SOAP Fault exposes alias/key details | Internal exception leaked into `faultstring` | Log even more raw secrets |
 
-### Quy trình debug có thể lặp lại
+### Repeatable Debugging Flow
 
 ~~~mermaid
 flowchart TD
-    A["SOAP call lỗi"] --> B{"Có TLS/mTLS handshake thành công?"}
-    B -->|Không| C["Leaf validity, CA chain, SAN, EKU,<br/>identity private key, client-auth"]
-    B -->|Có| D{"WS-Security outbound ký/mã hóa được?"}
-    D -->|Không| E["Signing/decryption alias, PrivateKeyEntry,<br/>password, recipient key, algorithm"]
-    D -->|Có| F{"Server WSS4J validate/giải mã được?"}
-    F -->|Không| G["Signer trust, expiry, signed parts,<br/>recipient private key, crypto policy"]
-    F -->|Có| H{"XSD/JAXB và principal authorization đạt?"}
-    H -->|Không| I["Contract, tenant/resource permission"]
-    H -->|Có| J["Domain service và signed response"]
-    J --> K{"Client verify/decrypt response đạt?"}
-    K -->|Không| L["Server signing cert trust/expiry,<br/>client decryption private key"]
-    K -->|Có| M["Thành công; kiểm tra dữ liệu nghiệp vụ"]
+    A["SOAP call fails"] --> B{"Did TLS/mTLS handshake succeed?"}
+    B -->|No| C["Leaf validity, CA chain, SAN, EKU,<br/>identity private key, client-auth"]
+    B -->|Yes| D{"Did outbound WS-Security sign/encrypt?"}
+    D -->|No| E["Signing/decryption alias, PrivateKeyEntry,<br/>password, recipient key, algorithm"]
+    D -->|Yes| F{"Did server WSS4J validate/decrypt?"}
+    F -->|No| G["Signer trust, expiry, signed parts,<br/>recipient private key, crypto policy"]
+    F -->|Yes| H{"Did XSD/JAXB and principal authz pass?"}
+    H -->|No| I["Contract, tenant/resource permission"]
+    H -->|Yes| J["Domain service and signed response"]
+    J --> K{"Did client verify/decrypt response?"}
+    K -->|No| L["Server signing cert trust/expiry,<br/>client decryption private key"]
+    K -->|Yes| M["Success; verify business data"]
 ~~~
 
-**Dòng đầu tiên không đạt** là gợi ý tầng phải kiểm tra trước. Nếu HTTPS handshake không xong, không nên chỉnh JAXB generated classes. Nếu HTTPS pass nhưng WSS4J từ chối signer, không nên thêm CA tùy tiện vào **TLS truststore** rồi cho rằng đã thay WS-Security trust Crypto.
+**The first failing check** points to the layer to inspect first. If HTTPS handshake fails, do not tweak JAXB generated classes. If HTTPS passes yet WSS4J rejects the signer, do not blindly add a CA to the **TLS truststore** thinking it updates WS-Security trust `Crypto`.
 
-## 22. Bài tập thực hành và câu hỏi tình huống
+## 22. Hands-On Exercises and Scenario Questions
 
-### Bài 1 — Test một chứng chỉ hết hạn ở đúng tầng
+### Exercise 1 — Testing an Expired Certificate at the Right Layer
 
-Chuẩn bị một leaf `test-server-expired` có SAN `DNS:soap.test.local`, được ký bởi CA A (đang trusted) và chỉ sai `NotAfter`. Start HTTPS test server với certificate/key đó rồi gọi bằng `WebServiceTemplate` sử dụng truststore A. Ghi:
+Prepare a leaf `test-server-expired` with SAN `DNS:soap.test.local`, signed by trusted CA A, with only `NotAfter` expired. Start the HTTPS test server with that cert/key and call it via `WebServiceTemplate` using truststore A. Record:
 
-- Có tạo được SOAP HTTP response hay không?
-- Exception thuộc transport/TLS hay SOAP Fault?
-- `@Endpoint` và domain service có được gọi không?
-- Cùng test khi thay leaf bằng `test-server-valid` còn hạn thì điều gì đổi?
+- Was any SOAP HTTP response produced?
+- Is the exception a transport/TLS error or a SOAP Fault?
+- Were `@Endpoint` and the domain service invoked?
+- What changes when replacing the leaf with unexpired `test-server-valid`?
 
-**Đáp án kỳ vọng:** expired leaf bị TLS client từ chối, không chạy nghiệp vụ; positive valid leaf pass. Không được tắt hostname verification hoặc chuyển sang HTTP.
+**Expected answer:** the expired leaf is rejected by the TLS client and business logic never runs; the positive valid leaf passes. Never disable hostname verification or fall back to HTTP.
 
-### Bài 2 — Unit test thời gian có thể tái lập
+### Exercise 2 — Deterministic Time Unit Tests
 
-Dùng `X509Certificate.checkValidity(Date)` với một `Instant` cố định, kiểm `CertificateExpiredException` và `CertificateNotYetValidException`. Sau đó thêm một test chain trust dùng `PKIXParameters.setDate(Date)`.
+Use `X509Certificate.checkValidity(Date)` with a fixed `Instant` to test `CertificateExpiredException` and `CertificateNotYetValidException`. Then add a chain-trust test using `PKIXParameters.setDate(Date)`.
 
-**Câu hỏi:** vì sao hai unit tests này vẫn chưa chứng minh mTLS handshake hoạt động đúng?
+**Question:** why do these two unit tests still not prove an mTLS handshake works?
 
-**Hướng trả lời:** chúng không kiểm chứng client certificate selection, TLS protocol, hostname/SAN, HTTP sender hay server client-auth thực tế. Cần thêm embedded HTTPS/mTLS test.
+**Guidance:** they do not test client certificate selection, TLS protocol, hostname/SAN, HTTP senders, or real server `client-auth`. Add an embedded HTTPS/mTLS test.
 
-### Bài 3 — Untrusted CA với positive control
+### Exercise 3 — Untrusted CA with Positive Control
 
-Tạo CA A/CA B độc lập. Client chỉ trust A, server dùng leaf B nhưng có SAN, EKU và validity đúng. Thực hiện TLS call và xác minh bị từ chối. Lặp lại với leaf A để chứng minh request hợp lệ pass.
+Create independent CA A and CA B. Client trusts only A; server uses leaf B with valid SAN, EKU, and dates. Run the TLS call and confirm rejection. Repeat with leaf A to prove valid calls pass.
 
-**Câu hỏi:** nếu test leaf B bị từ chối nhưng bạn đồng thời thay hostname, có thể khẳng định test CA trust đạt không?
+**Question:** if leaf B is rejected yet you also changed the hostname, can you conclude the CA trust test passed?
 
-**Hướng trả lời:** không; cần chỉ thay CA/chain, giữ hostname/SAN và mọi thông số còn lại đúng.
+**Guidance:** no; vary only CA/chain while keeping hostname/SAN and all other parameters identical.
 
-### Bài 4 — Thiếu private key trong PKCS#12
+### Exercise 4 — Missing Private Key in PKCS#12
 
-Tạo một store chỉ có `trustedCertEntry` cho `client-cert`. Kiểm bằng `keytool -list -v` và `KeyStore.isCertificateEntry(...)`. Dùng store đó làm identity trong client mTLS tới server `client-auth=need`.
+Create a store holding only a `trustedCertEntry` for `client-cert`. Inspect with `keytool -list -v` and `KeyStore.isCertificateEntry(...)`. Use that store as the client mTLS identity against a `client-auth=need` server.
 
-**Đáp án kỳ vọng:** client không thể chứng minh identity bằng private key và server không chấp nhận như một mTLS client hợp lệ. Nhập thêm certificate public **không** giải quyết vấn đề.
+**Expected answer:** the client cannot prove identity with a private key, and the server rejects it as a valid mTLS client. Re-importing public certificates **will not** fix this.
 
-### Bài 5 — Alias và password của SOAP Signature
+### Exercise 5 — Alias and Password in SOAP Signatures
 
-Tạo một signer key/certificate hợp lệ trong test keystore. Cấu hình WSS4J outbound `Signature` với alias tồn tại, chạy positive test. Sau đó:
+Create a valid signer key/certificate in a test keystore. Configure WSS4J outbound `Signature` with an existing alias and run a positive test. Then:
 
-1. Đổi sang alias không tồn tại.
-2. Đổi sang alias chỉ có certificate.
-3. Đổi private-key password.
-4. Kiểm tra local securement fail và không có request unsigned.
+1. Change to a nonexistent alias.
+2. Change to a certificate-only alias.
+3. Change the private-key password.
+4. Verify local securement fails and nothing unsigned is sent.
 
-**Điểm cần nêu:** error không nhất thiết là `SoapFaultClientException`; phía client có thể chưa gửi HTTP POST.
+**Key point:** the failure is not necessarily `SoapFaultClientException`; the client may not have sent an HTTP POST at all.
 
-### Bài 6 — Chứng chỉ signer không đáng tin
+### Exercise 6 — Untrusted Signer Certificate
 
-Cho WSS4J server `validationSignatureCrypto` tin signer A. Tạo SOAP request được ký bằng private key/certificate B **vẫn hợp lệ về hạn và có chữ ký mật mã đúng**. Gửi qua HTTPS có TLS riêng luôn hợp lệ.
+Configure the WSS4J server's `validationSignatureCrypto` to trust signer A. Create a SOAP request signed with private key/certificate B that is **still unexpired and mathematically valid**. Send it over HTTPS whose separate TLS setup is valid.
 
-**Đáp án kỳ vọng:** SOAP signature/trust validation bị từ chối, không gọi endpoint nghiệp vụ. Nếu TLS cũng fail, cần sửa fixture để tách đúng tầng.
+**Expected answer:** SOAP signature/trust validation rejects it, and the business endpoint never runs. If TLS also fails, fix your fixtures so the layers are tested independently.
 
-### Bài 7 — Thiếu private key để giải mã
+### Exercise 7 — Missing Private Key for Decryption
 
-Client mã hóa SOAP Body bằng public certificate A. Server chỉ có private key B. Sau đó server có private key A để làm positive control.
+Client encrypts the SOAP Body with public certificate A. Server holds only private key B. Then run a positive control with server holding private key A.
 
-**Hướng trả lời:** chỉ cấu hình `validationDecryptionCrypto` trỏ truststore chứa public cert A không đủ. Decryption đòi private key đúng, password/callback và thuật toán được hỗ trợ.
+**Guidance:** pointing `validationDecryptionCrypto` at a truststore holding only public cert A is insufficient. Decryption requires the matching private key, password/callback, and supported algorithms.
 
-### Bài 8 — Signed response hết hạn
+### Exercise 8 — Expired Signed Response
 
-Cho server SOAP ký response bằng certificate signer hết hạn, trong khi HTTPS certificate server vẫn hợp lệ. Client yêu cầu response `Signature` và `Timestamp`.
+Have the SOAP server sign its response with an expired signer certificate while the server's HTTPS certificate remains valid. Client requires response `Signature` and `Timestamp`.
 
-**Đáp án kỳ vọng:** client từ chối response ở WSS4J validation, không unmarshal rồi dùng dữ liệu “tạm”. Phân biệt được với HTTPS expiry.
+**Expected answer:** client rejects the response during WSS4J validation rather than unmarshalling and using data "temporarily". Distinguish this from HTTPS expiry.
 
-### Bài 9 — Certificate rotation và pooled TLS connection
+### Exercise 9 — Certificate Rotation and Pooled TLS Connections
 
-Trong test server, thay certificate A bằng certificate B sau khi client đã thiết lập kết nối. Gửi lại qua connection pool và so với một client/SSLContext mới.
+On a test server, replace certificate A with certificate B after the client already established a connection. Send again via the connection pool and compare against a fresh client/`SSLContext`.
 
-**Câu hỏi:** vì sao hai test có thể cho kết quả khác nhau?
+**Question:** why can the two tests yield different outcomes?
 
-**Hướng trả lời:** connection hoặc SSLSession cũ có thể được tái sử dụng; phải thiết lập handshake mới khi kiểm certificate mới. Đồng thời cần quy trình trust rotation có kiểm soát.
+**Guidance:** an existing connection or `SSLSession` may be reused; a fresh handshake is required to observe the new certificate. Controlled trust rotation procedures are also required.
 
-### Bài 10 — Cross-platform incident
+### Exercise 10 — Cross-Platform Incident
 
-Một SOAP client Java gọi .NET/WCF endpoint. HTTPS pass, SOAP request được ký, nhưng server trả `InvalidSecurity`. Hai đội đều khẳng định “certificate còn hạn”. Hãy viết kế hoạch xử lý:
+A Java SOAP client calls a .NET/WCF endpoint. HTTPS passes and the SOAP request is signed, yet the server returns `InvalidSecurity`. Both teams insist "the certificate is not expired". Write an investigation plan:
 
-1. Xác nhận SOAP version, action, body QName và WSS4J/WCF policy.
-2. Đối chiếu certificate signer fingerprint/issuer/chain, không chỉ `NotAfter`.
-3. Kiểm tra key identifier, signed parts, canonicalization, algorithms, timestamp/clock.
-4. Xác minh principal mapping và signer được phép gọi operation.
-5. Dùng test fixtures A/B, không dán private keys/password vào ticket.
+1. Confirm SOAP version, action, body QName, and WSS4J/WCF policy.
+2. Cross-check signer certificate fingerprint/issuer/chain, not just `NotAfter`.
+3. Inspect key identifier, signed parts, canonicalization, algorithms, and timestamp/clock.
+4. Verify principal mapping and signer authorization for the operation.
+5. Use test fixtures A/B; never paste private keys or passwords into tickets.
 
-**Hướng trả lời:** certificate còn hạn là **điều kiện cần nhưng chưa đủ**; chữ ký có thể hợp lệ về mật mã nhưng signer không được trust hoặc signed parts/policy sai.
+**Guidance:** an unexpired certificate is **necessary but insufficient**; a signature can be mathematically valid while the signer is untrusted or signed parts/policy mismatch.
 
-### Bài 11 — Security regression review
+### Exercise 11 — Security Regression Review
 
-Một PR thêm `TrustAllStrategy` để “giải quyết lỗi certificate staging”, đồng thời fallback gửi SOAP không ký khi client signing alias không tìm thấy. Hãy chỉ ra lỗi bảo mật, viết negative test bắt regression và đề xuất cách sửa an toàn.
+A PR adds `TrustAllStrategy` to "fix staging certificate errors" and falls back to sending unsigned SOAP when the client signing alias is missing. Identify the security flaws, write negative tests to catch the regression, and propose a safe fix.
 
-**Đáp án kỳ vọng:** không chấp nhận PR; cập nhật CA/chain/alias/private key đúng trong staging, giữ validation bắt buộc và fail closed.
+**Expected answer:** reject the PR; provision the right CA/chain/alias/private key in staging, keep validation mandatory, and fail closed.
 
-## 23. Checklist nghiệm thu kiểm thử certificate và private key
+## 23. Acceptance Checklist for Certificate and Private Key Testing
 
-| Nhóm | Phải đạt |
+| Category | Must Pass |
 | --- | --- |
-| **Scope rõ** | Biết đang kiểm TLS server, mTLS client, SOAP signer hay SOAP decryption recipient |
-| **Positive baseline** | Cùng request/URI/hostname/CA/key algorithms với fixture hợp lệ phải pass |
-| **Expired** | Leaf đã hết hạn bị từ chối, có test `NotBefore` ở tương lai |
-| **Trust** | CA B không được trust bị từ chối; chain thiếu intermediate được kiểm đúng môi trường |
-| **Hostname** | SAN mismatch bị từ chối mà không tắt verification |
-| **Usage** | `serverAuth`, `clientAuth` và KeyUsage/algorithms phù hợp vai trò |
-| **Alias** | Alias được kiểm, không chọn “key đầu tiên” nếu alias cấu hình không tồn tại |
-| **Entry type** | Identity cần PrivateKeyEntry, truststore không cần private key |
-| **Key pair** | Private key khớp public cert, key password và chain đúng |
-| **mTLS** | Không certificate/private key hoặc expired/untrusted client bị handshake reject |
-| **WS-Security Signature** | Signer cert expired/untrusted và thiếu signing key bị từ chối, không fallback unsigned |
-| **WS-Security Encryption** | Recipient không có decryption private key hoặc key sai bị từ chối |
-| **Signed response** | Client validate signer của response và từ chối expired/untrusted cert |
-| **Certificate policy** | Trust anchor, signer-to-partner mapping, revocation/usage theo contract |
-| **SOAP Fault vs TLS** | Không kỳ vọng SOAP Fault từ handshake error; không nuốt local signing error |
-| **Side effects** | Endpoint/domain không thực thi khi inbound security fail; outbound error có idempotency/reconciliation |
-| **CI determinism** | Fixture/clock kiểm soát được; không đổi OS time hoặc dựa truststore máy dev |
-| **TLS sessions** | Rotation tests bắt buộc handshake mới; không chỉ reused pooled connection |
-| **Cross-platform** | Java/.NET/ESB khớp SOAP binding, key identifier, signature/encryption và certificate trust |
-| **Hardening** | Không trust-all, không hostname bypass, không tắt validation, không downgrade |
-| **Privacy** | Không log private keys/password, SOAP Body nhạy cảm, UsernameToken |
-| **Operations** | Certificate expiry monitoring, rotation, alert và rollback plan được thử trước hạn |
+| **Clear scope** | Know whether testing TLS server, mTLS client, SOAP signer, or SOAP decryption recipient |
+| **Positive baseline** | Same request/URI/hostname/CA/key algorithms with valid fixtures passes |
+| **Expired** | Expired leaf rejected; future `NotBefore` tested |
+| **Trust** | Untrusted CA B rejected; missing intermediate chain tested in isolated setup |
+| **Hostname** | SAN mismatch rejected without disabling verification |
+| **Usage** | `serverAuth`, `clientAuth`, and KeyUsage/algorithms match role |
+| **Alias** | Alias verified; never falls back to "first key" when configured alias is missing |
+| **Entry type** | Identity requires `PrivateKeyEntry`; truststore requires no private keys |
+| **Key pair** | Private key matches public cert, key password, and chain |
+| **mTLS** | Missing cert/private key or expired/untrusted client rejected at handshake |
+| **WS-Security Signature** | Expired/untrusted signer cert and missing signing key rejected with no unsigned fallback |
+| **WS-Security Encryption** | Recipient lacking decryption private key or holding wrong key rejects |
+| **Signed response** | Client validates response signer and rejects expired/untrusted certs |
+| **Certificate policy** | Trust anchor, signer-to-partner mapping, revocation/usage follow contract |
+| **SOAP Fault vs TLS** | Never expect a SOAP Fault from a handshake error; never swallow local signing errors |
+| **Side effects** | Endpoint/domain never runs on inbound security failure; outbound errors have idempotency/reconciliation |
+| **CI determinism** | Fixtures/clocks controlled; never mutate OS time or depend on developer truststores |
+| **TLS sessions** | Rotation tests force fresh handshakes rather than reusing pooled connections |
+| **Cross-platform** | Java/.NET/ESB align on SOAP binding, key identifiers, signature/encryption, and cert trust |
+| **Hardening** | Zero trust-all, zero hostname bypass, zero disabled validation, zero algorithm downgrades |
+| **Privacy** | Never log private keys/passwords, sensitive SOAP Bodies, or `UsernameToken`s |
+| **Operations** | Certificate expiry monitoring, rotation, alerts, and rollback plans tested ahead of expiry |
 
-## 24. Tài liệu chuẩn để đối chiếu
+## 24. Authoritative References
 
-Những ví dụ minh họa chủ yếu dùng **Java 17+**, **Spring-WS 4.1.x** và Apache WSS4J 2.x. Thay đổi version có thể ảnh hưởng API/exception types và cách cấu hình TLS provider; trước khi áp dụng vào hệ thống thật hãy đối chiếu:
+Illustrative examples primarily target **Java 17+**, **Spring-WS 4.1.x**, and Apache WSS4J 2.x. Version changes can affect APIs, exception types, and TLS provider configuration; verify against official docs before applying to real systems:
 
-- [Java SE — X509Certificate](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/security/cert/X509Certificate.html): `checkValidity()`, `checkValidity(Date)`, `getNotBefore()` và `getNotAfter()`.
-- [Java SE — PKIXParameters](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/security/cert/PKIXParameters.html): trust anchors, `setDate(Date)` và revocation validation options.
-- [Java SE — KeyStore](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/security/KeyStore.html): `isKeyEntry`, `isCertificateEntry`, `getKey`, `getCertificateChain`.
-- [Java SE — KeyManagerFactory](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/javax/net/ssl/KeyManagerFactory.html) và [TrustManagerFactory](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/javax/net/ssl/TrustManagerFactory.html): TLS identity và trust configuration.
-- [Spring Web Services Reference — Security](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/): Signature, Encrypt, certificate trust, Crypto, SOAP Fault và client/server WSS4J integration.
-- [Spring-WS 4.1.4 — Wss4jSecurityInterceptor API](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/soap/security/wss4j2/Wss4jSecurityInterceptor.html): `validationSignatureCrypto`, `securementSignatureCrypto`, `validationDecryptionCrypto`, key identifiers và revocation.
-- [Spring-WS — CryptoFactoryBean](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/soap/security/wss4j2/support/CryptoFactoryBean.html): nạp key/trust material vào Apache WSS4J `Crypto`.
-- [Apache WSS4J](https://ws.apache.org/wss4j/): cấu hình Crypto/trust, XML Signature/Encryption và processing errors.
-- [OWASP Transport Layer Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transport_Layer_Security_Cheat_Sheet.html): TLS trust, server identity và cấu hình an toàn.
-- [OWASP Web Service Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Web_Service_Security_Cheat_Sheet.html): WS-Security, request processing và bảo vệ thông điệp.
+- [Java SE — X509Certificate](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/security/cert/X509Certificate.html): `checkValidity()`, `checkValidity(Date)`, `getNotBefore()`, and `getNotAfter()`.
+- [Java SE — PKIXParameters](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/security/cert/PKIXParameters.html): trust anchors, `setDate(Date)`, and revocation validation options.
+- [Java SE — KeyStore](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/security/KeyStore.html): `isKeyEntry`, `isCertificateEntry`, `getKey`, and `getCertificateChain`.
+- [Java SE — KeyManagerFactory](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/javax/net/ssl/KeyManagerFactory.html) and [TrustManagerFactory](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/javax/net/ssl/TrustManagerFactory.html): TLS identity and trust configuration.
+- [Spring Web Services Reference — Security](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/): Signature, Encrypt, certificate trust, Crypto, SOAP Faults, and client/server WSS4J integration.
+- [Spring-WS 4.1.4 — Wss4jSecurityInterceptor API](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/soap/security/wss4j2/Wss4jSecurityInterceptor.html): `validationSignatureCrypto`, `securementSignatureCrypto`, `validationDecryptionCrypto`, key identifiers, and revocation.
+- [Spring-WS — CryptoFactoryBean](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/soap/security/wss4j2/support/CryptoFactoryBean.html): loading key/trust material into Apache WSS4J `Crypto`.
+- [Apache WSS4J](https://ws.apache.org/wss4j/): Crypto/trust config, XML Signature/Encryption, and processing errors.
+- [OWASP Transport Layer Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transport_Layer_Security_Cheat_Sheet.html): TLS trust, server identity, and secure configuration.
+- [OWASP Web Service Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Web_Service_Security_Cheat_Sheet.html): WS-Security, request processing, and message protection.
 
-**Kết luận:** Kiểm thử chứng chỉ trong **SPRING_WEB_SERVICES** phải phân biệt rõ **hết hạn**, **không tin cậy** và **thiếu/sai private key**, đồng thời xác định lỗi phát sinh tại **TLS/mTLS handshake**, **WSS4J ký hoặc giải mã outbound/inbound**, hay **authorization nghiệp vụ**. Một bài test đáng tin cần có positive control, thay đổi từng biến độc lập, kiểm tra error boundary và không có side effect, bảo vệ secrets và không sử dụng trust-all/unsigned fallback. Khi các fixture và phép kiểm được áp dụng ở cả phía client lẫn server, từ HTTPS đến SOAP Signature/Encryption và signed response, hệ thống mới có cơ sở chứng minh việc **từ chối danh tính/khóa không hợp lệ một cách nhất quán, an toàn và có thể tái lập**.
+**Conclusion:** Certificate testing in **SPRING_WEB_SERVICES** must clearly separate **expired**, **untrusted**, and **missing/mismatched private keys**, while pinpointing whether failures occur at the **TLS/mTLS handshake**, **WSS4J outbound/inbound signing or decryption**, or **business authorization**. Reliable tests require a positive control, changing one independent variable at a time, asserting error boundaries and zero side effects, protecting secrets, and forbidding trust-all or unsigned fallbacks. Only when fixtures and checks run on both client and server—across HTTPS, SOAP Signature/Encryption, and signed responses—can the system prove it **rejects invalid identities and keys consistently, safely, and reproducibly**.

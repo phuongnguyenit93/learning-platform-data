@@ -1,59 +1,59 @@
-# Bảo toàn danh tính khi chuyển dữ liệu qua các tầng ứng dụng
+# Preserving Identity Across Application Layers
 
-Một người dùng mở hồ sơ khách hàng có mã `KH-001`. Ứng dụng Java đọc bản ghi từ PostgreSQL, ánh xạ thành một đối tượng domain, chuyển thành JSON, lưu cache và phát sự kiện cho hệ thống báo cáo. Sau đó công ty A và công ty B cùng có khách hàng mang mã `KH-001`. Nếu một lớp trong đường đi chỉ giữ mã này và làm mất thông tin về công ty sở hữu, hai khách hàng khác nhau có thể bị xem là cùng một người. Không có câu lệnh SQL hay thông báo lỗi nào nhất thiết xuất hiện: chương trình vẫn chạy, nhưng **danh tính đã bị thay đổi trong quá trình chuyển dữ liệu**.
+A user opens a customer profile with code `KH-001`. The Java application reads the record from PostgreSQL, maps it to a domain object, serializes it to JSON, caches it, and publishes an event to the reporting system. Later, company A and company B both have a customer coded `KH-001`. If any layer along the path keeps only that code and drops the owning company information, two different customers can be treated as the same person. No SQL error or exception necessarily appears: the program keeps running, yet **identity has been altered during data transit**.
 
-Bài học thuộc chương **Định danh và quan hệ** của module **DATA_PERSISTENCE_FUNDAMENTALS**. Module xây dựng kiến thức về lưu trữ dữ liệu bền vững trong ứng dụng Java: mô hình dữ liệu, lược đồ, truy vấn và chỉ mục, transaction, isolation và đồng thời; ranh giới persistence, xử lý lỗi kết nối, tiến hóa schema, bảo mật, sao lưu và hiệu năng. Trong phạm vi đó, bài này tập trung vào câu hỏi: **khi cùng một thực thể đi qua API, DTO, domain, ORM/JDBC, database, sự kiện, cache và các hệ thống tích hợp, điều gì chứng minh nó vẫn là cùng một thực thể?**
+This lesson belongs to the **Identity and Relationships** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module. The module builds knowledge of durable data persistence in Java applications: data modeling, schemas, queries, and indexes; transactions, isolation, and concurrency; persistence boundaries, connection error handling, schema evolution, security, backups, and performance. Within that scope, this lesson focuses on the question: **as the same entity moves across APIs, DTOs, domain objects, ORM/JDBC, databases, events, caches, and integrated systems, what proves it remains the exact same entity?**
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt **danh tính thực thể** với **giá trị thuộc tính**, **đối tượng Java**, **mã nghiệp vụ**, **phiên bản** và **định danh của một yêu cầu/sự kiện**.
-- Thiết kế hợp đồng định danh gồm **namespace, tenant, loại thực thể, ID, khả năng thay đổi và nguồn cấp**.
-- Bảo toàn ID qua ánh xạ Java/DTO/JSON/JDBC/JPA mà không tự sinh lại, bỏ mất scope hay đổi kiểu gây mất giá trị.
-- Giữ toàn vẹn khóa ngoại và quyền truy cập khi chuyển dữ liệu giữa những tầng hoặc những hệ thống khác nhau.
-- Kiểm thử đường đi khứ hồi (*round-trip*), retry, thay đổi mã, import, merge và sự kiện đến sai thứ tự.
+- Distinguish **entity identity** from **attribute values**, **Java object identity**, **business codes**, **versions**, and **request/event identifiers**.
+- Design an identity contract specifying **namespace, tenant, entity type, ID, mutability, and issuing source**.
+- Preserve IDs across Java/DTO/JSON/JDBC/JPA mappings without regenerating them, dropping scope, or losing precision via type conversion.
+- Maintain foreign key integrity and access permissions when moving data between layers or systems.
+- Test *round-trip* paths, retries, code changes, imports, merges, and out-of-order events.
 
-## 1. Cùng một thực thể khác với cùng một giá trị
+## 1. Same Entity vs. Same Values
 
-Hãy xét hai khách hàng:
+Consider two customers:
 
-| Thuộc tính | Khách hàng A | Khách hàng B |
+| Attribute | Customer A | Customer B |
 | --- | --- | --- |
 | Tenant | `company-A` | `company-B` |
-| Mã nghiệp vụ | `KH-001` | `KH-001` |
-| ID kỹ thuật | `c8407dae-ef9c-4fa0-9025-938d7fe77a93` | `a34de7b6-beb7-4d20-84be-b67bced3e42f` |
-| Tên hiển thị | `Minh An` | `Minh An` |
+| Business code | `KH-001` | `KH-001` |
+| Technical ID | `c8407dae-ef9c-4fa0-9025-938d7fe77a93` | `a34de7b6-beb7-4d20-84be-b67bced3e42f` |
+| Display name | `Minh An` | `Minh An` |
 
-Hai bản ghi trùng cả mã và tên nhưng **không cùng danh tính**. Ngược lại, khách hàng A đổi tên thành `Minh An Group` và mã thành `KH-2026-001` mà không thay đổi chủ thể nghiệp vụ thì **vẫn là cùng thực thể**.
+Both records share the same code and name yet **do not share the same identity**. Conversely, if customer A changes display name to `Minh An Group` and code to `KH-2026-001` without changing the business entity, it **remains the same entity**.
 
-Để suy luận nhất quán, có thể xem danh tính quan sát được tại một ranh giới tích hợp là một bộ:
+To reason consistently, treat observable identity at an integration boundary as a tuple:
 
 ```text
 Identity = (source/namespace, tenant-or-scope, entity-type, stable-entity-id)
 ```
 
-Đây là **mô hình khái niệm**, không yêu cầu mọi bảng phải lưu cả bốn trường. Chẳng hạn một database có thể cấp `customer_id` là khóa chính toàn cục trong riêng database đó; nhưng khi truyền ID sang một nền tảng khác, vẫn cần biết **ai đã cấp ID và nó thuộc loại đối tượng nào**.
+This is a **conceptual model**, not a mandate that every table store all four columns. For example, a single database may assign `customer_id` as a globally unique primary key within that database; yet when passing that ID to another platform, you still need to know **who issued the ID and which entity type it represents**.
 
-Một số ngộ nhận cần phân biệt sớm:
+Distinguish several misconceptions early:
 
-- **Cùng đối tượng Java trong bộ nhớ** (`a == b`) không phải định nghĩa chung cho việc cùng một thực thể qua hai request hoặc hai JVM.
-- **Hai object có cùng toàn bộ dữ liệu** không nhất thiết là một thực thể. Hai hóa đơn độc lập có thể giống từng trường giá trị.
-- **Cùng entity ID** trong đúng namespace thường biểu thị một thực thể, ngay cả khi trạng thái các bản đọc khác nhau do thời điểm hoặc phiên bản.
-- **Cùng business code** chưa đủ nếu mã chỉ duy nhất trong tenant, chi nhánh, thời kỳ hoặc hệ thống nguồn.
-- **Cùng `eventId`** nói về cùng một bản tin hoặc lần phát, không phải cùng thực thể; một thực thể có thể sinh hàng nghìn sự kiện.
+- **Same Java object in memory** (`a == b`) is not a general definition of same entity across two requests or two JVMs.
+- **Two objects with identical field values** are not necessarily one entity. Two independent invoices can match field for field.
+- **Same entity ID** within the right namespace normally denotes one entity, even when read snapshots differ in timestamp or version.
+- **Same business code** is insufficient when codes are unique only within a tenant, branch, period, or source system.
+- **Same `eventId`** denotes the same message or emission, not the same entity; one entity can emit thousands of events.
 
-### Danh tính, trạng thái và phiên bản
+### Identity, State, and Version
 
-Nên đặt ba câu hỏi riêng biệt:
+Ask three separate questions:
 
-1. **Đây là ai/cái gì?** Ví dụ khách hàng `C1` trong tenant `T1`.
-2. **Trạng thái hiện tại là gì?** Ví dụ `displayName = "Minh An"`, `customerCode = "KH-001"`.
-3. **Đây là phiên bản thứ mấy?** Ví dụ `version = 17`.
+1. **Who/what is this?** E.g., customer `C1` in tenant `T1`.
+2. **What is the current state?** E.g., `displayName = "Minh An"`, `customerCode = "KH-001"`.
+3. **Which version is this?** E.g., `version = 17`.
 
-Thay đổi số điện thoại, địa chỉ hoặc tên không tự tạo ra thực thể mới. Thay đổi `version` cũng không đổi danh tính. Nếu một bản ghi được tách thành hai chủ thể hoặc hai hồ sơ được hợp nhất, đó mới có thể là **chuyển đổi danh tính có quyết định nghiệp vụ**, cần lịch sử và mapping rõ ràng.
+Changing a phone number, address, or name does not create a new entity. Incrementing `version` does not change identity either. Only when a profile splits into two actors or two profiles merge does a **business-decided identity transition** occur, requiring explicit history and mappings.
 
-## 2. Danh tính đi qua những ranh giới nào?
+## 2. Which Boundaries Does Identity Cross?
 
-Trong ứng dụng Java điển hình, danh tính đi qua nhiều tầng:
+In a typical Java application, identity traverses multiple layers:
 
 ```mermaid
 flowchart TD
@@ -68,67 +68,67 @@ flowchart TD
     A --> R["Response DTO / JSON"]
     A --> E["Outbox / domain event"]
     E --> C["Consumer: cache / search / read model"]
-    C --> I[("Projection theo đúng namespace + version")]
+    C --> I[("Projection keyed by namespace + version")]
 ```
 
-Mỗi cạnh có thể làm mất ngữ nghĩa nếu ánh xạ sai. Ví dụ:
+Every edge can lose semantics if mapped improperly. For example:
 
-| Ranh giới | Lỗi thường gặp | Hợp đồng cần bảo toàn |
+| Boundary | Common Mistake | Contract to Preserve |
 | --- | --- | --- |
-| HTTP → DTO | Client gửi ID dưới dạng số làm mất chữ số, hoặc tự chọn tenant khác | Kiểu/format ID, tenant đã xác thực, validation |
-| DTO → domain | Gộp `customerId` và `orderId` vì cả hai là `String` | Loại định danh, phạm vi, quy tắc tạo/tra cứu |
-| Domain → repository | Tìm khách chỉ bằng `customer_code`, bỏ `tenant_id` | Khóa tra cứu đầy đủ và quyền truy cập |
-| JDBC/ORM → entity | Tạo UUID mới khi hydrate một hàng có sẵn | Giữ nguyên primary key từ DB |
-| Entity → response | Trả mã nghiệp vụ thay cho ID kỹ thuật nhưng API gọi là `id` | Ý nghĩa và stability của từng field |
-| Transaction → sự kiện | Thay đổi đã commit nhưng event thiếu ID ổn định | ID thực thể, namespace, eventId, version |
-| Sự kiện → consumer | Event cũ tạo lại hồ sơ đã xóa hoặc ghi đè bản mới | Phiên bản, tombstone, idempotency |
-| Cache → client | Khóa cache chỉ là `KH-001`; dữ liệu tenant khác đè lên | Khóa cache mang scope và entity ID |
-| Import/ETL → database | Nguồn A và B có cùng external ID `123`, bị gộp | Source namespace + external ID + mapping |
-| Backup/restore → ứng dụng | Khôi phục ID cũ nhưng hệ phụ thuộc ở phiên bản mới | Mốc phục hồi, ID mapping, đối soát phụ thuộc |
+| HTTP → DTO | Client parses numeric ID losing digits, or picks a different tenant | ID type/format, authenticated tenant, validation |
+| DTO → domain | Mixing up `customerId` and `orderId` because both are `String` | Identifier type, scope, create/lookup rules |
+| Domain → repository | Looking up customer solely by `customer_code`, dropping `tenant_id` | Full lookup key and access permissions |
+| JDBC/ORM → entity | Generating a fresh UUID when hydrating an existing row | Preserve the primary key stored in DB |
+| Entity → response | Returning business code in a field named `id` instead of technical ID | Meaning and stability of each field |
+| Transaction → event | State committed yet emitted event lacks stable ID | Entity ID, namespace, eventId, version |
+| Event → consumer | Stale event recreates deleted profile or overwrites newer state | Version, tombstone, idempotency |
+| Cache → client | Cache key is just `KH-001`; another tenant's data overwrites it | Cache key carries scope and entity ID |
+| Import/ETL → database | Sources A and B share external ID `123` and get merged | Source namespace + external ID + mapping |
+| Backup/restore → app | Restoring old IDs while downstream systems sit at a newer version | Recovery point, ID mappings, dependency reconciliation |
 
-Bảo toàn danh tính không nhất thiết là **giữ nguyên một chuỗi byte**. Một UUID có thể đi từ chuỗi chuẩn sang kiểu `UUID` và trở lại chuỗi chuẩn; điều quan trọng là **giá trị định danh và namespace không đổi**. Nhưng với mã nghiệp vụ `"000123"`, byte và chữ số 0 đầu lại có thể là thành phần quan trọng của giá trị.
+Preserving identity does not necessarily mean **keeping an identical byte array**. A UUID can pass from canonical string to `UUID` type and back to canonical string; what matters is that **the identifier value and namespace stay unchanged**. For a business code like `"000123"`, however, the bytes and leading zeros themselves can be essential parts of the value.
 
-## 3. Viết hợp đồng định danh trước khi viết mapper
+## 3. Write an Identity Contract Before Writing Mappers
 
-Để một ID sống sót qua nhiều lớp, cần định nghĩa ít nhất:
+For an ID to survive across layers, specify at minimum:
 
-| Thành phần | Câu hỏi | Ví dụ hợp đồng |
+| Element | Question | Example Contract |
 | --- | --- | --- |
-| **Tên và loại** | ID này nhận diện thực thể gì? | `customerId`, không dùng `id` mơ hồ trong DTO nhiều thực thể |
-| **Nguồn cấp** | Dịch vụ/DB nào được phép cấp? | Customer service cấp `CustomerId` |
-| **Namespace** | Cùng chuỗi ở hai hệ có được xem là một? | `(sourceSystem, externalId)` |
-| **Phạm vi duy nhất** | ID duy nhất toàn DB hay chỉ trong tenant? | `(tenantId, customerId)` tại ranh giới đa tenant |
-| **Bất biến** | Có đổi khi đổi tên hoặc mã hiển thị không? | Không đổi trong vòng đời khách |
-| **Chính sách tái sử dụng** | Xóa xong có cấp lại ID được không? | Không tái sử dụng entity ID kỹ thuật |
-| **Biểu diễn** | UUID string, số 64 bit, chuỗi tùy biến? | UUID dạng chuỗi chuẩn trong JSON |
-| **Quan hệ với business code** | Mã `KH-001` có thể thay đổi không? | Có thể đổi; vẫn giữ ID kỹ thuật |
-| **Quyền truy cập** | Ai được sử dụng ID để đọc/sửa? | Luôn kiểm tra quyền theo tenant và tài nguyên |
-| **Lịch sử/migration** | Khi merge hoặc đổi nguồn cấp sẽ xử lý thế nào? | Alias/mapping có lưu vết và kiểm tra tham chiếu |
+| **Name and type** | Which entity does this ID identify? | `customerId`, avoid ambiguous `id` in multi-entity DTOs |
+| **Issuing source** | Which service/DB is allowed to allocate it? | Customer service issues `CustomerId` |
+| **Namespace** | Does the same string across two systems mean the same entity? | `(sourceSystem, externalId)` |
+| **Uniqueness scope** | Unique DB-wide or only within a tenant? | `(tenantId, customerId)` at multi-tenant boundaries |
+| **Immutability** | Does it change when display name or code changes? | Immutable across customer lifecycle |
+| **Reuse policy** | Can a deleted ID be reissued? | Technical entity IDs are never reused |
+| **Representation** | UUID string, 64-bit integer, custom string? | Canonical UUID string in JSON |
+| **Relation to business code** | Can code `KH-001` change? | Mutable; technical ID stays fixed |
+| **Access permissions** | Who may use this ID to read/modify? | Always check tenant and resource permissions |
+| **History/migration** | How are merges or issuer changes handled? | Audited aliases/mappings with reference checks |
 
-Không suy ra ý nghĩa từ tên biến `id`. Nếu đối tượng domain là đơn hàng, `orderId` và `customerId` phải là hai loại khác nhau dù đều dùng UUID.
+Never infer meaning from a variable named `id`. When a domain object represents an order, `orderId` and `customerId` must be distinct types even if both use UUIDs.
 
-### Business key không nhất thiết là entity ID
+### Business Keys Are Not Necessarily Entity IDs
 
-Ví dụ mã `KH-001` là business key để người dùng tìm khách. Nếu hợp đồng cho phép đổi mã, nó **không nên trở thành cơ sở duy nhất cho quan hệ lâu dài**. Khi cần giữ mã trên hóa đơn đã phát hành, có thể lưu **snapshot mã tại thời điểm phát hành** riêng với khóa ngoại trỏ tới khách hiện tại.
+For example, `KH-001` is a business key users search by. If the contract allows changing codes, it **should not be the sole anchor for long-term relationships**. When issued invoices must preserve the code from issuance time, store a **code snapshot at issuance** separately from the foreign key pointing to the live customer.
 
-### Namespace quan trọng khi tích hợp
+### Namespaces Matter in Integrations
 
-Một CRM có external ID `12345` và một ERP cũng có external ID `12345` không có nghĩa đang nói về một khách. Cần phân biệt:
+A CRM having external ID `12345` and an ERP also having external ID `12345` does not mean both refer to the same customer. Distinguish:
 
 ```text
 (CRM, tenant-A, customer, "12345")
 (ERP, tenant-A, customer, "12345")
 ```
 
-Nếu nhà cung cấp có các namespace con (ví dụ nhiều tài khoản hoặc công ty con), khóa mapping phải chứa cả **source account/namespace**. Cùng chữ số chỉ có ý nghĩa bên trong phạm vi mà bên cấp ID bảo đảm.
+If a provider has sub-namespaces (such as multiple accounts or subsidiaries), the mapping key must include **source account/namespace**. Identical digits only carry meaning inside the scope guaranteed by the issuer.
 
-## 4. Biểu diễn ID: đừng để serialization thay đổi giá trị
+## 4. ID Representation: Do Not Let Serialization Alter Values
 
-### 4.1. ID số nguyên lớn qua JavaScript/JSON
+### 4.1. Large Integer IDs Across JavaScript/JSON
 
-Java `long` có 64 bit có dấu, còn JavaScript `Number` thường dùng IEEE 754 binary64, chỉ biểu diễn chính xác **mọi số nguyên** tới `Number.MAX_SAFE_INTEGER = 9_007_199_254_740_991`.
+Java `long` is signed 64-bit, whereas JavaScript `Number` normally uses IEEE 754 binary64, representing **all integers** accurately only up to `Number.MAX_SAFE_INTEGER = 9_007_199_254_740_991`.
 
-Ví dụ:
+Example:
 
 ```javascript
 const original = 9007199254740993n;
@@ -138,29 +138,29 @@ console.log(converted);                       // 9007199254740992
 console.log(Number.isSafeInteger(converted)); // false
 ```
 
-Nếu server gửi một ID `long` lớn dưới dạng JSON number, client JavaScript có thể biến nó thành một ID khác trước khi gửi ngược về API. Hai người dùng có thể bị tra cứu sai hoặc đường cập nhật báo “không tìm thấy”.
+If a server sends a large `long` ID as a JSON number, a JavaScript client can silently round it into a different ID before sending it back to the API. Two users can get confused or updates can report "not found."
 
-**Giải pháp:** định danh không cần phép toán số thường nên được vận chuyển dưới dạng **chuỗi**. Nếu API thật sự cần số nguyên lớn, khai báo rõ kiểu integer lớn, cách parse và giới hạn của từng client; đừng coi mọi JSON consumer đều xử lý giống Java.
+**Solution:** identifiers that do not require arithmetic should normally be transported as **strings**. If an API genuinely needs large integers, declare large-integer types, parsing rules, and client limits explicitly; never assume every JSON consumer handles numbers like Java.
 
-### 4.2. Mã chứa số 0 đầu và Unicode
+### 4.2. Codes with Leading Zeros and Unicode
 
-`"000123"` và `"123"` có thể là **hai business code khác nhau**. Không ép mã thành `int` rồi xuất trở lại. Tương tự, quy tắc phân biệt hoa thường hoặc chuẩn hóa Unicode phải thuộc hợp đồng miền nghiệp vụ, không phụ thuộc ngẫu nhiên vào collation database hoặc `String.toLowerCase()` dùng locale mặc định.
+`"000123"` and `"123"` can be **two distinct business codes**. Never cast codes to `int` and serialize them back. Likewise, case-sensitivity and Unicode normalization rules belong to the domain contract, not accidental database collations or default-locale `String.toLowerCase()`.
 
-Đối với UUID, có thể chuẩn hóa cách biểu diễn khi xuất JSON nhưng phải dùng **parser** và kiểu dữ liệu phù hợp, không viết lại chuỗi bằng thao tác cắt ký tự tùy tiện.
+For UUIDs, standardize formatting on JSON output using proper **parsers** and typed values rather than ad-hoc string slicing.
 
-### 4.3. `null`, ID chưa cấp và placeholder
+### 4.3. `null`, Unassigned IDs, and Placeholders
 
-Một entity chưa được lưu có thể **chưa có database-generated ID**. Không dùng chuỗi `"0"`, `"unknown"` hoặc UUID toàn số 0 làm ID tạm nếu chúng có thể vô tình va chạm với quy ước thật. Mô hình hóa rõ:
+An unsaved entity may **lack a database-generated ID**. Never use `"0"`, `"unknown"`, or the all-zeros UUID as placeholder IDs if they could collide with real conventions. Model states explicitly:
 
-- Đối tượng đang được tạo có thể chưa có ID do DB cấp.
-- Đối tượng đã tồn tại và được tham chiếu phải có ID hợp lệ.
-- Lỗi `NOT_FOUND` khác với ID sai định dạng và khác với không có quyền truy cập.
+- An entity being created may not yet have a DB-assigned ID.
+- An existing, referenced entity must have a valid ID.
+- `NOT_FOUND` differs from malformed IDs and from unauthorized access.
 
-Nếu dùng UUID do ứng dụng cấp ngay từ đầu, có thể tạo ID trước khi ghi, nhưng **cấp ID không đồng nghĩa bản ghi đã được commit**.
+When using application-assigned UUIDs from the start, IDs can be created prior to persistence, yet **generating an ID does not mean the record is committed**.
 
-## 5. Java: dùng kiểu định danh để ngăn tráo nhầm
+## 5. Java: Using Typed Identifiers to Prevent Mix-Ups
 
-Một cách đơn giản với Java 17 là dùng record riêng cho từng loại ID và một kiểu tham chiếu mang scope. Các record này minh họa **hợp đồng định danh**, không phải ORM entity.
+A simple pattern in Java 17 uses distinct records for each ID type and a scoped reference type. These records illustrate **identity contracts**, not ORM entities.
 
 ```java
 import java.util.Objects;
@@ -192,7 +192,7 @@ record OrderId(UUID value) {
     }
 }
 
-// Danh tính được sử dụng ở ranh giới tra cứu đa tenant.
+// Identity used across multi-tenant lookup boundaries.
 record CustomerRef(TenantId tenantId, CustomerId customerId) {
     CustomerRef {
         Objects.requireNonNull(tenantId, "tenantId");
@@ -208,11 +208,11 @@ record CustomerView(
 ) { }
 ```
 
-Nhờ các kiểu riêng, compiler không cho đưa một `OrderId` trực tiếp vào chỗ cần `CustomerId`. `CustomerRef` chứa cả tenant để tránh bỏ scope khi truyền giữa service và repository.
+With distinct types, the compiler prevents passing an `OrderId` directly where a `CustomerId` is expected. `CustomerRef` carries the tenant as well so scope is never dropped between services and repositories.
 
-Một record dùng `equals` theo **tất cả các thành phần giá trị**. Vì thế `CustomerView` có cùng ID nhưng khác tên/version **không bằng nhau theo `equals` mặc định**. Đây là điều bình thường: **bằng nhau về snapshot dữ liệu** khác với **cùng danh tính thực thể**.
+A record implements `equals` across **all component values**. Thus two `CustomerView` instances with the same ID yet different names/versions **are not equal under default `equals`**. That is normal: **data-snapshot equality** differs from **entity identity**.
 
-Nếu muốn biết hai snapshot có trỏ cùng một khách:
+To test whether two snapshots refer to the same customer:
 
 ```java
 static boolean sameCustomer(CustomerView left, CustomerView right) {
@@ -220,22 +220,22 @@ static boolean sameCustomer(CustomerView left, CustomerView right) {
 }
 ```
 
-Đừng so `displayName` hoặc `customerCode` để suy ra identity.
+Never compare `displayName` or `customerCode` to infer identity.
 
-### Không tạo ID mới khi chuyển từ database thành domain
+### Never Generate a New ID When Hydrating Database Rows into Domain Objects
 
-Đây là lỗi mapper nguy hiểm:
+This is a dangerous mapper bug:
 
 ```java
-// Sai: mỗi lần đọc một hàng lại sinh ra "thực thể mới" theo danh tính.
+// Wrong: reading a row generates a brand-new "entity identity" every time.
 CustomerId wrongId = new CustomerId(UUID.randomUUID());
 ```
 
-ID mới chỉ nên được cấp ở **luồng tạo thực thể mới**. Khi hydrate một hàng từ DB, phải lấy **ID đã lưu trên hàng đó**; khi serialize/deserialize thì parse lại cùng ID.
+New IDs must be allocated only in **new-entity creation flows**. When hydrating a row from the DB, read **the ID stored in that row**; when serializing/deserializing, parse back the exact same ID.
 
-## 6. Tách DTO khỏi domain mà không đánh mất identity
+## 6. Separating DTOs from Domain Without Losing Identity
 
-Giả sử API `GET /customers/{customerId}` trả về:
+Suppose `GET /customers/{customerId}` returns:
 
 ```json
 {
@@ -246,9 +246,9 @@ Giả sử API `GET /customers/{customerId}` trả về:
 }
 ```
 
-Khách hàng chỉ nhận các trường cần thiết. `tenantId` có thể lấy từ ngữ cảnh tenant đã xác thực trên server; không nhất thiết phải để client tự chọn tenant trong body.
+Clients receive only required fields. `tenantId` can come from the server-authenticated tenant context; the client does not need to specify tenant in the body.
 
-DTO và mapper Java:
+Java DTO and mapper:
 
 ```java
 record CustomerResponse(
@@ -269,8 +269,8 @@ final class CustomerMapper {
     }
 
     static CustomerRef toRef(TenantId authenticatedTenant, String rawId) {
-        // UUID.fromString ném IllegalArgumentException khi ID sai cú pháp.
-        // Tầng HTTP ánh xạ trường hợp này thành lỗi đầu vào phù hợp.
+        // UUID.fromString throws IllegalArgumentException on malformed syntax.
+        // The HTTP layer maps that to an appropriate input error.
         return new CustomerRef(
                 authenticatedTenant,
                 CustomerId.parse(rawId)
@@ -279,21 +279,21 @@ final class CustomerMapper {
 }
 ```
 
-**Những điều mapper phải giữ:**
+**What mappers must preserve:**
 
-- `customerId` mang đúng UUID từ domain, không tự gán mới hoặc dùng nhầm `customerCode`.
-- Tenant gắn với **bối cảnh đã xác thực**. Nếu URL có tenant, phải kiểm tra quyền của principal với tenant đó; không tin tham số tenant chỉ vì nó hợp lệ về cú pháp.
-- `version` là **phiên bản trạng thái**, không phải entity ID.
-- Mapper phải được kiểm thử **đi và về** ở các định danh phải bảo toàn; những trường được cố tình bỏ khỏi response phải có lý do.
-- Không trộn ID với mã hóa/ẩn danh UI: một public alias có thể dùng ở bên ngoài, nhưng mapping alias → internal ID cần cơ chế riêng và kiểm tra quyền.
+- `customerId` carries the exact domain UUID, never regenerated or replaced with `customerCode`.
+- Tenant ties to the **authenticated context**. If the URL includes a tenant, verify the principal has permission for that tenant; never trust a tenant parameter merely because its syntax is valid.
+- `version` is **state version**, not entity ID.
+- Mappers must be **round-trip tested** on all preserved identifiers; fields intentionally omitted from responses must have explicit justification.
+- Never confuse IDs with UI obfuscation/aliasing: an external public alias may be used outside, yet mapping alias → internal ID requires dedicated resolution and authorization checks.
 
-### Đừng tạo danh tính bằng nội dung của DTO
+### Never Derive Identity from DTO Contents
 
-Hai request `POST /customers` có cùng `displayName` và `customerCode` không tự động là cùng một yêu cầu. Chúng có thể đại diện hai lần nhấn nút trùng, hoặc xung đột nghiệp vụ giữa hai người dùng. **Idempotency key** nhận diện yêu cầu cần chống lặp; **business code** thể hiện quy tắc unique; **entity ID** nhận diện khách đã tạo. Các trách nhiệm này phải được thiết kế riêng.
+Two `POST /customers` requests sharing `displayName` and `customerCode` are not automatically the same request. They could be double-clicks or a business conflict between two users. An **idempotency key** identifies the deduplicated request; a **business code** expresses uniqueness rules; an **entity ID** identifies the created customer. Design each responsibility separately.
 
-## 7. Bảo toàn danh tính tại database và khóa ngoại
+## 7. Preserving Identity in the Database and Foreign Keys
 
-Ví dụ PostgreSQL sau sử dụng primary key ghép `(tenant_id, customer_id)` để biểu diễn trực tiếp scope. UUID được ứng dụng hoặc một thành phần có thẩm quyền cấp.
+The following PostgreSQL example uses a composite primary key `(tenant_id, customer_id)` to express scope directly. UUIDs are issued by the application or an authoritative component.
 
 ```sql
 CREATE TABLE tenant (
@@ -329,9 +329,9 @@ CREATE INDEX ix_sales_order_customer
     ON sales_order (tenant_id, customer_id);
 ```
 
-Ở đây, foreign key ghép không cho một đơn hàng của tenant A trỏ tới khách tenant B, kể cả nếu có client cố tình truyền UUID khách của tenant B. **Khóa ngoại bảo vệ tính nhất quán quan hệ**, không thay thế kiểm tra quyền truy cập tại application/API.
+Here, the composite foreign key blocks an order of tenant A from pointing to a customer of tenant B, even if a client deliberately sends a customer UUID from tenant B. **Foreign keys protect relational consistency**; they do not replace access control checks at the application/API layer.
 
-Mô hình quan hệ:
+Relationship diagram:
 
 ```mermaid
 erDiagram
@@ -355,11 +355,11 @@ erDiagram
     }
 ```
 
-**Mọi lựa chọn về scope phải nhất quán.** Nếu hệ thống dùng `customer_id` duy nhất toàn database thay vì khóa ghép, vẫn cần bảo vệ quan hệ tenant bằng ràng buộc hoặc thiết kế tương đương; chỉ có FK theo UUID khách không tự xác minh tenant của đơn.
+**Scope choices must stay consistent.** If a system uses database-wide unique `customer_id` instead of a composite key, it still must enforce tenant alignment via constraints or equivalent design; an FK on customer UUID alone does not verify the order's tenant.
 
-### JDBC: đọc đúng khóa, ánh xạ đúng kiểu
+### JDBC: Reading the Right Keys, Mapping the Right Types
 
-Ví dụ repository đọc một khách theo tham chiếu đầy đủ:
+Repository example reading one customer by full reference:
 
 ```java
 import java.sql.Connection;
@@ -395,7 +395,7 @@ final class JdbcCustomerReader {
                     return Optional.empty();
                 }
 
-                // Đọc lại ID từ hàng thực tế, không sinh ID mới.
+                // Read back IDs from the actual row, never generate new ones.
                 TenantId dbTenant = new TenantId(
                         UUID.fromString(rows.getString("tenant_id")));
                 CustomerId dbCustomer = new CustomerId(
@@ -418,9 +418,9 @@ final class JdbcCustomerReader {
 }
 ```
 
-Đoạn mã dùng Java 17 và bảng minh họa ở trên. Driver thật có thể hỗ trợ `getObject(..., UUID.class)`; ví dụ dùng `getString()` để làm rõ việc parse. Trong production cần chuẩn hóa cách ánh xạ `SQLException`, connection timeout và kiểm tra quyền/authorization. Với request chỉ đọc, `findByRef` không tự chứng minh caller được phép xem đối tượng; đó là trách nhiệm application/security boundary.
+This snippet uses Java 17 and the schema above. Real drivers may support `getObject(..., UUID.class)`; `getString()` here makes parsing explicit. Production code needs standardized `SQLException` mapping, connection timeouts, and authorization checks. For read-only requests, `findByRef` does not prove the caller may view the object; that belongs to the application/security boundary.
 
-### Cập nhật phải bám đúng identity, không chỉ mã nghiệp vụ
+### Updates Must Anchor on Identity, Not Just Business Code
 
 ```sql
 UPDATE customer
@@ -431,13 +431,13 @@ WHERE tenant_id = :tenant_id
   AND version = :expected_version;
 ```
 
-Đây là mẫu **optimistic concurrency**: nếu số hàng được cập nhật là 0, có thể bản ghi không tồn tại hoặc version đã thay đổi; ứng dụng cần xác định kết quả phù hợp, không suy ra một nguyên nhân duy nhất. Các dấu `:...` là bind parameters ở thư viện hỗ trợ named parameters; JDBC thuần dùng `?`.
+This is the **optimistic concurrency** pattern: if 0 rows update, either the record does not exist or the version changed; the application must determine the exact outcome rather than guessing a single cause. The `:...` placeholders indicate named bind parameters; plain JDBC uses `?`.
 
-Điều quan trọng: `customerId` xác định **thực thể nào**, còn `expectedVersion` xác định **snapshot nào** của thực thể đang được cập nhật. Thay ID bằng version hoặc thay version bằng ID đều làm sai ngữ nghĩa.
+Crucially, `customerId` identifies **which entity**, whereas `expectedVersion` identifies **which snapshot** of that entity is being updated. Swapping ID for version or version for ID corrupts semantics.
 
-## 8. JPA/Hibernate: identity của entity và identity của object
+## 8. JPA/Hibernate: Entity Identity vs. Object Identity
 
-JPA quản lý các entity trong một **persistence context**. Trong một context và đối với cùng entity identity, provider thường quản lý một managed instance tương ứng; nhưng ở hai transaction/context khác nhau, cùng một hàng DB có thể được biểu diễn bằng **hai object Java khác nhau**.
+JPA tracks entities inside a **persistence context**. Within one context for a given entity identity, the provider normally maintains a single managed instance; across two separate transactions/contexts, the same DB row can be represented by **two distinct Java objects**.
 
 ```text
 Request 1 / EntityManager A:
@@ -446,25 +446,25 @@ Request 1 / EntityManager A:
 Request 2 / EntityManager B:
     CustomerEntity@B -> (tenant=T1, customer=C1)
 
-A != B theo tham chiếu object, nhưng cả hai cùng DB identity.
+A != B by object reference, yet both share the same DB identity.
 ```
 
-Một số bẫy phổ biến:
+Common pitfalls:
 
-- Dùng `==` để so hai JPA entity được load ở các context khác nhau.
-- Dùng `equals()/hashCode()` dựa trên tên/email/mã nghiệp vụ có thể thay đổi; khi một entity nằm trong `HashSet` rồi đổi trường dùng làm hash, khả năng tìm lại đối tượng có thể bị hỏng.
-- Dùng DB-generated ID chưa được cấp trong `equals()/hashCode()` mà không xử lý vòng đời transient → persisted; một số chiến lược khiến hash thay đổi sau persist.
-- Quên rằng Hibernate proxy, lazy loading và inheritance có thể ảnh hưởng cách so sánh `getClass()`/`instanceof` và việc truy cập thuộc tính.
-- Dùng `merge(detached)` mà tưởng tham số được truyền vào luôn trở thành managed instance; JPA trả về một managed copy tương ứng, và phải sử dụng giá trị trả về theo hợp đồng provider.
-- Tự tạo JPA entity mới từ DTO của bản ghi đã tồn tại rồi gọi `persist`, làm insert trùng thay vì cập nhật đúng ID.
+- Using `==` to compare two JPA entities loaded in different contexts.
+- Implementing `equals()/hashCode()` using mutable name/email/business code; once an entity sits in a `HashSet` and the hashed field mutates, lookup breaks.
+- Using an unassigned DB-generated ID in `equals()/hashCode()` without handling the transient → persisted transition; some strategies change hash codes after persist.
+- Forgetting that Hibernate proxies, lazy loading, and inheritance affect `getClass()`/`instanceof` comparisons and field access.
+- Calling `merge(detached)` assuming the passed instance becomes managed; JPA returns a managed copy, so callers must use the return value per provider contract.
+- Constructing a fresh JPA entity from an existing record's DTO and calling `persist`, causing a duplicate insert instead of updating the right ID.
 
-Không có một cách `equals()/hashCode()` duy nhất đúng cho mọi entity và chiến lược cấp ID. Hãy chọn cách tương thích với **ID ổn định**, entity lifecycle, proxy/provider, collection và ranh giới aggregate; kiểm thử trên JPA provider thực. Với value object/DTO, so sánh theo giá trị là hợp lý; với domain entity, phải nói rõ khi nào so theo identity.
+No single `equals()/hashCode()` pattern fits every entity and ID generation strategy. Pick one compatible with **stable IDs**, entity lifecycles, proxies/providers, collections, and aggregate boundaries; test on your real JPA provider. For value objects/DTOs, value equality makes sense; for domain entities, define explicitly when identity comparison applies.
 
-**Đặc biệt khi dùng khóa ghép đa tenant:** mapping JPA phải bảo toàn cả `tenantId` và `customerId`. Nếu DAO/repository chỉ dùng một phần khóa, lỗi có thể biểu hiện như tra cứu nhầm khách hoặc vi phạm cách ly dữ liệu.
+**Especially with multi-tenant composite keys:** JPA mappings must preserve both `tenantId` and `customerId`. If a DAO/repository uses only half the key, bugs can manifest as wrong-customer lookups or isolation breaches.
 
-## 9. Sự kiện bất đồng bộ: phân biệt bốn loại định danh
+## 9. Asynchronous Events: Separating Four Types of Identifiers
 
-Một khách thay đổi mã sẽ tạo **một thay đổi trạng thái** nhưng có thể sinh nhiều bản tin và nhiều lần xử lý. Ví dụ event:
+A customer changing codes represents **one state transition** yet can yield multiple messages and processing attempts. Event example:
 
 ```json
 {
@@ -480,22 +480,22 @@ Một khách thay đổi mã sẽ tạo **một thay đổi trạng thái** như
 }
 ```
 
-Các trường không thay thế nhau:
+These fields are not interchangeable:
 
-| Trường | Nhận diện điều gì? | Quy tắc cần bảo toàn |
+| Field | What Does It Identify? | Rule to Preserve |
 | --- | --- | --- |
-| `customerId` | Thực thể khách hàng trong namespace của nguồn | Không đổi khi đổi mã |
-| `tenantId` | Scope của thực thể và kiểm tra quyền | Không được mất khi gửi đến consumer đa tenant |
-| `eventId` | Một bản tin/sự kiện đã công bố | Dùng để dedupe khi nhận lại cùng event |
-| `customerVersion` | Phiên bản trạng thái của khách | Giúp chống bản cũ ghi đè bản mới |
-| `correlationId` | Chuỗi xử lý/trace liên quan | Không được dùng làm ID của thực thể |
-| `idempotencyKey` (nếu có trong request) | Ý định thao tác khi client retry | Thường không giống `eventId` hay `customerId` |
+| `customerId` | Customer entity within the source's namespace | Unchanged when code changes |
+| `tenantId` | Entity scope and permission boundary | Never drop when sending to multi-tenant consumers |
+| `eventId` | A single published message/event | Used to dedupe redeliveries of the same event |
+| `customerVersion` | Customer state version | Prevents stale events from overwriting newer state |
+| `correlationId` | Related execution/trace chain | Never use as an entity ID |
+| `idempotencyKey` (if present in request) | Client operation intent on retries | Usually distinct from `eventId` and `customerId` |
 
-Sự kiện có thể được **phát lại** khi publisher chết sau broker ack nhưng trước khi ghi nhận tiến độ. Vì vậy consumer phải có chính sách idempotent. Một event mới có thể mô tả cùng khách nhưng có `eventId` khác và `customerVersion` lớn hơn.
+Events can be **replayed** if a publisher crashes after broker ack yet before recording progress. Consumers therefore need idempotent policies. A newer event can describe the same customer with a different `eventId` and a higher `customerVersion`.
 
-### Dedupe và version phải gắn với đúng scope
+### Deduplication and Versioning Must Match the Right Scope
 
-Nếu read model có một hàng cho mỗi khách, khóa của projection không thể chỉ là `customerCode` vì mã có thể đổi hoặc trùng ở tenant khác. Thường dùng:
+If a read model holds one row per customer, the projection key cannot be `customerCode` alone since codes change and collide across tenants. Commonly used:
 
 ```text
 Projection identity:
@@ -505,39 +505,39 @@ State:
   customerCode, displayName, sourceVersion, deleted
 ```
 
-Khi nhận một event mang **trạng thái đầy đủ có thể thay thế**, chỉ cập nhật projection nếu phiên bản mới hơn; nếu nhận lại cùng event, bỏ qua hoặc trả cùng kết quả.
+When receiving an event carrying **replaceable full state**, update the projection only if the version is newer; when receiving the exact same event again, skip or return the same result.
 
-**Giới hạn:** nếu event là thao tác *delta* (“tăng điểm thưởng 10”), không được bỏ qua `version=12` chỉ vì `version=13` đến trước mà vẫn muốn bảo toàn tất cả thay đổi. Cần đảm bảo trình tự, phát hiện khoảng trống, hoặc xây lại từ nguồn. Version để so dữ liệu mới/cũ khác với ID để nhận diện thực thể.
+**Limitation:** if an event represents a *delta* operation ("add 10 loyalty points"), you cannot skip `version=12` simply because `version=13` arrived first if all changes must be preserved. Enforce ordering, detect gaps, or rebuild from the source. Version compares state recency, distinct from ID identifying the entity.
 
-### Xóa dữ liệu và tombstone
+### Deletion and Tombstones
 
-Giả sử khách bị xóa ở `version=20`, sau đó consumer nhận lại event đổi mã ở `version=18`. Nếu xóa luôn mọi dấu vết về identity/version, hệ thống nhận có thể **tạo lại khách đã xóa**. Một tombstone (dấu xóa) gắn với `(source, tenantId, customerId, version=20)` giúp từ chối event cũ. Thời gian giữ tombstone phải phù hợp retention, retry/replay và thiết bị offline.
+Suppose a customer is deleted at `version=20`, and a consumer later receives a replayed code-change event at `version=18`. If all traces of identity/version were erased, the consumer could **resurrect the deleted customer**. A tombstone bound to `(source, tenantId, customerId, version=20)` rejects stale events. Tombstone retention must accommodate replay windows, retries, and offline devices.
 
-## 10. Cache, search và read model: cùng ID nhưng khác thời điểm
+## 10. Caches, Search, and Read Models: Same ID, Different Point in Time
 
-Trong cache, một khóa kiểu `customer:KH-001` không có tenant sẽ gây trùng giữa công ty A và B. Nếu mã khách thay đổi, cache cũ còn có thể trỏ nhầm hoặc giữ dữ liệu lỗi thời.
+In a cache, a key like `customer:KH-001` without tenant collides between companies A and B. If customer code changes, old cache keys can also point wrongly or serve stale data.
 
-Một cache key có thể dùng:
+A cache key might look like:
 
 ```text
 customer:{tenantUuid}:{customerUuid}
 ```
 
-Tên cụ thể tùy cache và namespace triển khai. Giá trị cache nên có `version` hoặc timestamp/watermark phù hợp để application đánh giá freshness. Trong môi trường nhiều hệ, có thể cần thêm `source` nếu ID có nguồn cấp độc lập.
+Exact naming depends on cache implementation and namespaces. Cached values should carry `version` or an appropriate timestamp/watermark so the application can assess freshness. In multi-system setups, include `source` if IDs have independent issuers.
 
-Với search index và read model:
+For search indexes and read models:
 
-- **Identity** xác định tài liệu nào đang được cập nhật.
-- **Version** xác định bản cập nhật nào được phép ghi đè.
-- **Business code** là trường để tìm kiếm/hiển thị, không mặc định là khóa tài liệu.
-- **Tombstone/soft delete** cho phép chống sự kiện cũ hồi sinh bản ghi.
-- **Tenant authorization** vẫn cần được thực thi khi đọc từ index, không chỉ khi ghi từ nguồn.
+- **Identity** identifies which document is being updated.
+- **Version** determines which update is allowed to overwrite.
+- **Business code** is a searchable/displayable field, not the default document key.
+- **Tombstones/soft delete** block stale events from resurrecting records.
+- **Tenant authorization** must still be enforced when reading from indexes, not only when writing at the source.
 
-Một bản cache có ID đúng nhưng `displayName` cũ là **stale state**, không nhất thiết là **nhầm identity**. Cần phân biệt hai loại lỗi khi chẩn đoán.
+A cached record with the right ID yet an old `displayName` is **stale state**, not necessarily **identity confusion**. Distinguish these two failure modes when diagnosing bugs.
 
-## 11. Import, export và tích hợp: giữ đúng nguồn cấp ID
+## 11. Import, Export, and Integration: Preserving ID Issuers
 
-Dữ liệu CSV hoặc JSON xuất từ CRM có thể chứa:
+CSV or JSON exported from CRMs might look like:
 
 ```csv
 source_account,external_customer_id,name
@@ -545,14 +545,14 @@ crm-east,000123,Minh An
 crm-west,000123,Minh An
 ```
 
-Nếu import bỏ `source_account` hoặc ép `external_customer_id` từ chuỗi sang số, có thể:
+If an importer drops `source_account` or parses `external_customer_id` as a number instead of a string, it can:
 
-- Gộp hai khách khác nhau thành một.
-- Làm mất số 0 đầu và không tìm lại được external ID gốc.
-- Sinh lại UUID kỹ thuật mỗi lần import, gây tạo trùng hoặc mất liên kết.
-- Gắn một dòng đơn hàng với khách sai khi mapping theo tên/email trùng.
+- Merge two distinct customers into one.
+- Strip leading zeros and lose the original external ID.
+- Generate fresh technical UUIDs on every import, causing duplicates or broken links.
+- Attach an order line to the wrong customer when matching on duplicate name/email.
 
-Một bảng mapping giữa external ID và ID nội bộ có thể là:
+A mapping table between external IDs and internal IDs might look like:
 
 ```sql
 CREATE TABLE external_customer_map (
@@ -573,78 +573,78 @@ CREATE INDEX ix_external_map_local
     ON external_customer_map (tenant_id, local_customer_id);
 ```
 
-Một external ID có thể được **tái sử dụng hoặc tái cấp** theo chính sách nguồn. Khi đó mapping còn cần thời gian hiệu lực, phiên bản nguồn hoặc quy trình xử lý trùng. Không suy ra liên kết identity chỉ từ `name` hoặc `email` khi thiếu bằng chứng nghiệp vụ.
+An external ID can be **reused or reallocated** per source policy. Mappings may then need validity windows, source versions, or collision workflows. Never infer identity links solely from `name` or `email` without domain evidence.
 
-### Khôi phục/import lại không được tự cấp ID mới cho bản ghi cũ
+### Re-Imports / Restores Must Not Reissue New IDs for Existing Records
 
-Một luồng import an toàn thường là:
+A safe import flow typically follows:
 
-1. Đọc định danh nguồn **như chuỗi với scope**, không tự chuyển sang số nếu source không quy định.
-2. Tra mapping hiện có theo `(tenant, sourceAccount, externalId)`.
-3. Nếu đã có mapping, cập nhật **đúng local customer ID** theo version/quy tắc.
-4. Nếu chưa có mapping, thực hiện quy trình tạo thực thể mới **có kiểm tra match và conflict**, cấp local ID một lần, ghi mapping và thực thể trong ranh giới transaction phù hợp.
-5. Nếu có nhiều ứng viên match hoặc lịch sử merge, đánh dấu chờ đối soát thay vì tự quyết định.
-6. Giữ thống kê trước/sau: số record mới, cập nhật, bỏ qua, xung đột và quan hệ bị ảnh hưởng.
+1. Read source identifiers **as scoped strings**, never casting to numbers unless specified by the source.
+2. Look up existing mapping by `(tenant, sourceAccount, externalId)`.
+3. If mapped, update **that exact local customer ID** per version/rules.
+4. If unmapped, run the new-entity creation flow **with match and conflict checks**, allocate a local ID once, and write mapping plus entity within an appropriate transaction boundary.
+5. If multiple match candidates or merge histories exist, flag for reconciliation rather than guessing silently.
+6. Track before/after counts: created, updated, skipped, conflicted, and affected relationships.
 
-Với import chạy song song, “SELECT rồi INSERT” không đủ để chống mapping trùng. Dùng unique/PK tại nguồn lưu, thao tác upsert/transaction có điều kiện và kiểm tra lỗi theo hợp đồng. Khi retry sau mất kết nối ở commit, trạng thái có thể chưa rõ; dùng khóa nghiệp vụ/idempotency ổn định để đối soát.
+For concurrent imports, "SELECT then INSERT" cannot stop duplicate mappings. Rely on unique/PK constraints at the store, conditional upserts/transactions, and contracted error handling. On retry after connection drop at commit, state may be unknown; reconcile using stable business/idempotency keys.
 
-## 12. Đổi mã, hợp nhất/tách thực thể và thay khóa khi migration
+## 12. Code Changes, Merges/Splits, and Key Migration
 
-Danh tính không chỉ bị mất khi serialize. Nó còn có thể bị đổi nhầm khi tiến hóa schema.
+Identity is not lost only during serialization. It can also be corrupted during schema evolution.
 
-### Thay business code
+### Changing Business Codes
 
-Khách `C1` đổi `KH-001` thành `KH-2026-001`. ID kỹ thuật và khóa ngoại đơn hàng **không cần đổi**. Nhưng chứng từ cũ có thể cần hiển thị mã lúc phát hành; khi đó giữ snapshot lịch sử song song với reference ID.
+Customer `C1` changes `KH-001` to `KH-2026-001`. Technical ID and order foreign keys **need not change**. Yet historical documents may need to display the code as of issuance time; keep a historical snapshot alongside the reference ID.
 
-Nếu mã cũ có thể tái sử dụng, chỉ dựa vào `customerCode` khi import hóa đơn lịch sử sẽ tạo tham chiếu sai. Cần ID kỹ thuật hoặc alias theo mốc thời gian, kèm phạm vi và nguồn.
+If old codes can be reused, relying solely on `customerCode` when importing historical invoices will mis-link records. Use technical IDs or effective-dated aliases, complete with scope and source.
 
-### Hợp nhất hai hồ sơ
+### Merging Two Profiles
 
-Giả sử `C1` và `C2` được xác nhận thực sự là cùng khách. Không đơn giản đổi mọi `C2` thành `C1` rồi xóa hồ sơ: hóa đơn, quyền, thanh toán, audit và sự kiện đã phát có thể cần giữ lịch sử.
+Suppose `C1` and `C2` are confirmed to be the same customer. Do not simply overwrite every `C2` with `C1` and delete the profile: invoices, permissions, payments, audits, and published events may require history retention.
 
-Một kế hoạch có thể gồm:
+A sound plan can include:
 
-- Quyết định **canonical ID** theo chính sách và lưu mapping `C2 → C1` có lý do/nguồn xác minh.
-- Di chuyển những quan hệ **được phép** theo transaction hoặc workflow có kiểm chứng.
-- Giữ chứng từ/audit cần thiết và xử lý tham chiếu đến ID cũ.
-- Phát sự kiện merge có đủ namespace, old IDs, canonical ID, version và idempotency.
-- Không cho consumer nhầm việc merge danh tính với xóa dữ liệu thông thường.
+- Pick the **canonical ID** per policy and record mapping `C2 → C1` with reason/verification source.
+- Migrate **eligible** relationships via verified transactions or workflows.
+- Preserve required documents/audits and define handling for references to the old ID.
+- Publish a merge event carrying namespace, old IDs, canonical ID, version, and idempotency.
+- Prevent consumers from confusing identity merges with ordinary data deletions.
 
-### Tách một thực thể
+### Splitting an Entity
 
-Khi hồ sơ `C1` phải tách thành `C1` và `C3`, phải có quy tắc phân bổ đơn hàng, hợp đồng và lịch sử. **Không thể suy ra phân bổ chỉ từ UUID**. Quyết định cần đến từ nghiệp vụ và được ghi nhận trong quá trình migration.
+When profile `C1` must split into `C1` and `C3`, establish rules for allocating orders, contracts, and history. **Allocation cannot be deduced from UUIDs alone.** Decisions must come from the business domain and be logged during migration.
 
-### Di chuyển từ natural key sang surrogate key
+### Migrating from Natural Keys to Surrogate Keys
 
-Nếu hệ cũ dùng `(tenant_id, customer_code)` làm khóa tham chiếu và muốn dùng `(tenant_id, customer_id)`, một migration thường cần:
+If a legacy system used `(tenant_id, customer_code)` as its reference key and wants to move to `(tenant_id, customer_id)`, a migration typically requires:
 
-1. Kiểm kê dữ liệu và những nơi đang tham chiếu business code.
-2. Thêm `customer_id`, backfill duy nhất cho từng thực thể và lưu mapping đầy đủ scope.
-3. Bổ sung unique, FK và index mới, kiểm tra mọi mối quan hệ cũ.
-4. Triển khai giai đoạn tương thích, đảm bảo record mới có **cả hai biểu diễn nhất quán**.
-5. Chuyển bảng con, API, sự kiện, cache key và hệ tích hợp theo lộ trình kiểm thử.
-6. Đối soát số dòng, khóa mồ côi, trùng mapping và kết quả đọc/ghi; chỉ bỏ khóa cũ sau khi các consumer đã chuyển.
+1. Inventory data and all references using the business code.
+2. Add `customer_id`, backfill uniquely per entity, and store fully scoped mappings.
+3. Add new unique, FK, and index constraints; verify all legacy relationships.
+4. Deploy a compatibility phase ensuring new records keep **both representations consistent**.
+5. Migrate child tables, APIs, events, cache keys, and integrations along a tested schedule.
+6. Reconcile row counts, orphan keys, duplicate mappings, and read/write behavior; drop old keys only after all consumers switch.
 
-Không tự gán `customer_id` mới mỗi lần chạy lại backfill. Hãy dùng mapping ổn định và thao tác idempotent để migration có thể tiếp tục an toàn sau lỗi.
+Never generate a fresh `customer_id` each time a backfill script reruns. Use deterministic/stable mappings and idempotent operations so migrations resume safely after failures.
 
-## 13. Bảo mật: biết ID không có nghĩa được sở hữu đối tượng
+## 13. Security: Knowing an ID Does Not Grant Ownership
 
-Một đường API như `GET /customers/{customerId}` dễ mắc lỗi *IDOR/BOLA* (truy cập đối tượng vượt quyền) nếu controller kiểm tra người dùng đăng nhập nhưng không kiểm tra **người dùng có quyền với customer đó**.
+An API route like `GET /customers/{customerId}` is vulnerable to *IDOR/BOLA* (broken object level authorization) if the controller checks that a user is logged in without checking **whether the user has permission for that specific customer**.
 
-Các nguyên tắc:
+Principles:
 
-- Xác thực principal và xác định tenant/organization đã được cấp quyền.
-- Tra cứu bằng ID có scope hoặc điều kiện tương đương; không cho request tự gán tenant khác nếu không được phép.
-- Kiểm tra quyền **trên object và hành động**, không chỉ kiểm tra UUID có đúng format.
-- Không dùng “UUID ngẫu nhiên khó đoán” như cơ chế bảo mật.
-- Không để cache/search/read model bỏ qua tenant filter rồi trả dữ liệu từ tenant khác.
-- Tránh đưa ID chứa thông tin cá nhân như email/số giấy tờ vào URL và log nếu không cần thiết; chọn ID kỹ thuật khi phù hợp.
+- Authenticate the principal and establish authorized tenants/organizations.
+- Query using scoped IDs or equivalent predicates; never let requests pick another tenant unauthorized.
+- Check permissions **on the target object and action**, not merely UUID format validity.
+- Never treat "hard-to-guess random UUIDs" as a security mechanism.
+- Never allow caches/search/read models to bypass tenant filters and return cross-tenant data.
+- Avoid placing personal identifiers like emails or national IDs in URLs and logs needlessly; prefer technical IDs when appropriate.
 
-Việc bảo toàn identity còn giúp truy vết audit: log các sự kiện quan trọng nên ghi source, tenant, entity ID, action, version và correlation ID, nhưng phải giới hạn dữ liệu cá nhân và bí mật. Không dùng `correlationId` để thay entity ID trong chính sách quyền.
+Preserving identity also aids auditability: log source, tenant, entity ID, action, version, and correlation ID on key events while minimizing personal data and secrets. Never use `correlationId` in place of entity ID in permission policies.
 
-## 14. Thiết kế phép thử round-trip và invariant
+## 14. Designing Round-Trip and Invariant Tests
 
-Một kiểm thử nhỏ có thể xác nhận mapper Java không làm mất tham chiếu:
+A small test can verify that Java mappers preserve references:
 
 ```java
 import java.util.UUID;
@@ -670,82 +670,82 @@ class IdentityRoundTripExample {
 }
 ```
 
-Đây chỉ là một kiểm tra mapper không cần DB; không chứng minh uniqueness, foreign key, transaction, security hoặc hành vi của JSON serializer. Trong sản phẩm thật, cần **integration/contract tests** cho từng ranh giới dữ liệu.
+This tests only the mapper without a DB; it does not prove uniqueness, foreign keys, transactions, security, or JSON serializer behavior. Production systems need **integration/contract tests** across each data boundary.
 
-| Kịch bản | Kiểm thử | Điều kiện đạt |
+| Scenario | Test | Passing Condition |
 | --- | --- | --- |
-| **DTO round-trip** | `CustomerRef → DTO → parse` | Tenant và customer ID không đổi |
-| **Đổi mã nghiệp vụ** | Đổi `KH-001` thành `KH-2026-001` | ID kỹ thuật và quan hệ đơn hàng không đổi |
-| **Hai tenant cùng mã** | Cùng `KH-001` ở hai tenant | Không gộp, không rò cache/search |
-| **Định danh lớn** | `9007199254740993` qua JavaScript/JSON | Không bị làm tròn nếu hợp đồng yêu cầu giữ nguyên |
-| **Mã có số 0 đầu** | Import `"000123"` qua CSV | Không biến thành `"123"` |
-| **DTO khác state nhưng cùng ID** | Hai snapshot của khách cùng ID, version khác | Phép so identity trả đúng; phép so snapshot được hiểu riêng |
-| **FK đa tenant** | Tạo đơn tenant A trỏ customer tenant B | DB/ngữ cảnh quyền từ chối |
-| **Hai request cùng mã** | Tạo khách đồng thời ở cùng tenant | Unique constraint giữ bất biến |
-| **Retry tạo khách** | Mất phản hồi ở commit rồi retry | Không tạo bản ghi trùng do kết quả chưa rõ |
-| **Event phát trùng/sai thứ tự** | Gửi `v12`, `v11`, `v12` | Với full-state event, projection không trở về bản cũ |
-| **Xóa rồi replay** | Xóa `v20`, phát lại event `v18` | Không hồi sinh khách nhờ tombstone/version |
-| **Mapping ngoại hệ** | Hai source dùng `externalId="123"` | Không nối nhầm nếu source/scope khác |
-| **Migration chạy lại** | Chạy backfill hai lần | Không sinh ID mới cho thực thể cũ; quan hệ vẫn đúng |
-| **Authorization** | Tenant A biết UUID khách tenant B | API không trả/sửa dữ liệu tenant B |
-| **Backup/restore** | Khôi phục DB rồi đối soát external mapping/event | Không mất liên kết hoặc trỏ nhầm identity |
+| **DTO round-trip** | `CustomerRef → DTO → parse` | Tenant and customer ID unchanged |
+| **Business code change** | Rename `KH-001` to `KH-2026-001` | Technical ID and order links unchanged |
+| **Two tenants, same code** | Same `KH-001` in two tenants | Not merged, no cache/search leakage |
+| **Large numeric ID** | `9007199254740993` through JavaScript/JSON | Not rounded if contract requires exact preservation |
+| **Code with leading zeros** | Import `"000123"` via CSV | Does not turn into `"123"` |
+| **Different state, same ID** | Two snapshots of customer, same ID, different versions | Identity comparison passes; snapshot equality understood separately |
+| **Multi-tenant FK** | Create order in tenant A pointing to tenant B customer | Rejected by DB / security context |
+| **Two requests, same code** | Concurrent customer creation in one tenant | Unique constraint preserves invariant |
+| **Create-customer retry** | Response lost at commit then retried | No duplicate entity created from uncertain result |
+| **Duplicate/out-of-order events** | Deliver `v12`, `v11`, `v12` | For full-state events, projection never regresses |
+| **Delete then replay** | Delete `v20`, replay `v18` event | Tombstone/version prevents customer resurrection |
+| **External mapping** | Two sources send `externalId="123"` | Never merged across distinct sources/scopes |
+| **Idempotent migration** | Run backfill twice | No fresh IDs generated for old entities; links stay valid |
+| **Authorization** | Tenant A knows tenant B customer UUID | API neither returns nor mutates tenant B data |
+| **Backup/restore** | Restore DB then reconcile external maps/events | No lost links or mispointed identities |
 
-**Phân tầng kiểm thử đúng phạm vi:**
+**Layer tests properly:**
 
-- Unit test cho wrapper ID, mapper, normalization và phân biệt identity/equality.
-- Contract test cho DTO/JSON/schema giữa các dịch vụ.
-- Integration test với database thật cho PK, unique, FK và giao dịch đồng thời.
-- Consumer test cho event dedupe, version và tombstone.
-- End-to-end/failure test cho retry, migration, phục hồi và quyền truy cập.
+- Unit tests for ID wrappers, mappers, normalization, and identity/equality distinction.
+- Contract tests for DTO/JSON/schemas between services.
+- Integration tests against a real database for PKs, unique constraints, FKs, and concurrent transactions.
+- Consumer tests for event deduplication, versioning, and tombstones.
+- End-to-end/failure tests for retries, migrations, recovery, and authorization.
 
-Mock repository có thể xác nhận application gọi phương thức với `CustomerRef` đúng, nhưng **không chứng minh** database cưỡng chế unique/FK hoặc JPA mapping đúng. Với ORM, cần test trên provider và schema thực tế.
+Mock repositories confirm the application passes the right `CustomerRef` to a method, yet **cannot prove** the database enforces unique/FK constraints or that JPA mappings work. For ORMs, test against the real provider and schema.
 
-## 15. Danh sách kiểm tra khi review một luồng persistence
+## 15. Review Checklist for Any Persistence Flow
 
-Khi một thực thể đi từ API đến database và trở lại, hãy trả lời:
+When an entity travels from API to database and back, answer:
 
-1. **Danh tính là gì?** ID bất biến, loại thực thể, namespace và tenant có được khai báo?
-2. **ID được cấp ở đâu?** Có lớp nào vô tình `UUID.randomUUID()` khi đang đọc hoặc đồng bộ không?
-3. **Mã nghiệp vụ có thể đổi không?** Mã có unique đúng scope, có chuẩn hóa và lưu lịch sử khi cần?
-4. **Mỗi mapper có giữ ID không?** DTO, JSON, JPA entity và JDBC result có dùng đúng trường và kiểu?
-5. **Các quan hệ có giữ scope không?** Foreign key và truy vấn có ngăn tham chiếu chéo tenant?
-6. **Danh tính có bị thay bởi số thứ tự/phiên bản không?** Entity ID, event ID, idempotency key và correlation ID có được tách rõ?
-7. **Có thể trả về bản cũ không?** Cache/search/replica dùng key và version phù hợp?
-8. **Lỗi sau commit được xử lý thế nào?** Retry có giữ ý định tạo và chống trùng không?
-9. **Import/migration có thể chạy lại không?** Mapping external → local và backfill có giữ nguyên entity ID?
-10. **Ai có quyền truy cập?** Việc biết ID có bị xem nhầm là bằng chứng sở hữu?
-11. **Có thể đối soát sau sự cố không?** Audit, reference mapping, mốc phiên bản và số lượng quan hệ có đủ?
+1. **What is the identity?** Are immutable ID, entity type, namespace, and tenant declared?
+2. **Where are IDs issued?** Does any layer accidentally call `UUID.randomUUID()` while reading or syncing?
+3. **Can business codes change?** Are codes unique in the right scope, normalized, and tracked historically if needed?
+4. **Does every mapper keep the ID?** Do DTOs, JSON, JPA entities, and JDBC results use the right fields and types?
+5. **Do relationships preserve scope?** Do foreign keys and queries prevent cross-tenant references?
+6. **Is identity separated from sequence/version?** Are entity IDs, event IDs, idempotency keys, and correlation IDs kept distinct?
+7. **Can stale copies be served?** Do caches/search/replicas use proper keys and versions?
+8. **How are post-commit failures handled?** Do retries preserve creation intent and avoid duplicates?
+9. **Are imports/migrations repeatable?** Do external → local mappings and backfills preserve entity IDs?
+10. **Who has access?** Is knowing an ID ever mistaken for proof of ownership?
+11. **Can we reconcile after an incident?** Are audits, reference mappings, version markers, and relationship counts sufficient?
 
-Nếu không trả lời được một mục, đó là **điểm cần làm rõ trong hợp đồng và phép thử**, thay vì chờ lỗi dữ liệu xuất hiện ở production.
+Any item you cannot answer is **a gap to clarify in the contract and test suite**, rather than waiting for data corruption in production.
 
-## 16. Bài tập áp dụng
+## 16. Applied Exercises
 
-**Bài tập 1 — cùng tên hay cùng danh tính?** Hai bản ghi có tên `Minh An` và mã `KH-001`, nhưng khác tenant và UUID. Có thể gộp thành một khách không?
+**Exercise 1 — Same name or same identity?** Two records share the name `Minh An` and code `KH-001`, but differ in tenant and UUID. Can they be merged into one customer?
 
-*Gợi ý:* Không thể chỉ dựa vào hai thuộc tính đó. Danh tính bao gồm scope/namespace và ID được cấp; việc gộp là quyết định đối soát nghiệp vụ cần bằng chứng.
+*Hint:* Never based solely on those two attributes. Identity includes scope/namespace and issued ID; merging is a business reconciliation decision requiring evidence.
 
-**Bài tập 2 — lỗi mapper.** Một mapper `CustomerEntity → CustomerResponse` đã bỏ `tenantId`, sau đó endpoint ghi nhận `tenantId` từ body do client gửi. Lỗi thiết kế ở đâu và làm sao sửa?
+**Exercise 2 — Mapper bug.** A `CustomerEntity → CustomerResponse` mapper dropped `tenantId`, and an endpoint then accepted `tenantId` from the client's request body. Where is the design flaw and how do you fix it?
 
-*Gợi ý:* Scope có thể bị thay bằng thông tin không đáng tin cậy. Tenant nên lấy từ ngữ cảnh đã xác thực và kiểm tra quyền; repository phải tra cứu cùng scope.
+*Hint:* Scope can be spoofed with untrusted input. Take tenant from authenticated context and check permissions; repositories must query with that exact scope.
 
-**Bài tập 3 — ba loại ID.** Một request tạo khách mang `requestKey=R7`, server tạo `customerId=C9` và phát event `eventId=E4`. Nếu publisher gửi lại E4, nếu client gửi lại R7 hoặc nếu khách đổi tên, ID nào cần giữ và dùng ở đâu?
+**Exercise 3 — Three types of IDs.** A create-customer request carries `requestKey=R7`, the server generates `customerId=C9`, and emits `eventId=E4`. If the publisher resends E4, the client retries R7, or the customer renames, which IDs must be preserved and where are they used?
 
-*Gợi ý:* `C9` nhận diện thực thể; `R7` chống thực hiện lại cùng ý định tạo; `E4` chống xử lý trùng cùng bản tin; đổi tên không tạo khách mới.
+*Hint:* `C9` identifies the entity; `R7` prevents re-executing the same create intent; `E4` deduplicates redelivered messages; renaming never creates a new customer.
 
-**Bài tập 4 — JSON số lớn.** Java server dùng `long customerId=9007199254740993`, client JavaScript parse qua `Number` rồi gọi API update. Vì sao cập nhật có thể nhắm sai thực thể? Thiết kế giao tiếp nào tránh mất ID?
+**Exercise 4 — Large JSON numbers.** A Java server uses `long customerId=9007199254740993`, while a JavaScript client parses it via `Number` before calling an update API. Why can the update hit the wrong entity? What API design prevents losing the ID?
 
-*Gợi ý:* Binary64 không giữ chính xác mọi số nguyên lớn. Dùng chuỗi ID theo hợp đồng; không parse qua `Number` khi yêu cầu bảo toàn tuyệt đối.
+*Hint:* Binary64 cannot represent all 64-bit integers accurately. Use string IDs per contract; never parse through `Number` when exact preservation is required.
 
-**Bài tập 5 — tích hợp CRM.** Hai tài khoản CRM `east` và `west` có external customer ID `000123`. Thiết kế bảng mapping để lần import thứ hai không tạo lại UUID mới và không gộp hai khách.
+**Exercise 5 — CRM integration.** Two CRM accounts `east` and `west` both have external customer ID `000123`. Design a mapping table so a second import neither generates a new UUID nor merges the two customers.
 
-*Gợi ý:* Khóa mapping phải gồm source account/namespace, tenant và external ID dưới dạng chuỗi; insert/upsert cần có constraint, transaction và logic retry phù hợp.
+*Hint:* The mapping key must include source account/namespace, tenant, and external ID as a string; insert/upsert needs constraints, transactions, and appropriate retry logic.
 
-**Bài tập 6 — merge hồ sơ.** Customer `C1` và `C2` được xác nhận là một người. Bạn chọn `C1` làm canonical ID. Cần làm gì để đơn hàng cũ, audit, consumer và sự kiện liên quan `C2` không mất ý nghĩa?
+**Exercise 6 — Merging profiles.** Customers `C1` and `C2` are confirmed to be the same person. You select `C1` as the canonical ID. What must be done so historical orders, audits, consumers, and events linked to `C2` retain meaning?
 
-*Gợi ý:* Lưu mapping/alias C2 → C1 có kiểm toán; xác định quan hệ được chuyển; thiết kế event và đối soát, không xóa mù dữ liệu lịch sử.
+*Hint:* Store audited alias/mapping C2 → C1; decide which relationships transfer; design merge events and reconciliation instead of blindly deleting historical records.
 
-**Thực hành:** Trong PostgreSQL thử nghiệm, tạo bảng `customer` và `sales_order` với khóa ghép tenant. Viết `CustomerRef`, repository JDBC và DTO bằng Java 17. Sau đó thử: đọc/ghi khứ hồi, đổi mã nhưng không đổi ID, hai tenant cùng mã, FK sai tenant, event trùng, import cùng external ID ở hai nguồn và request truy cập chéo tenant. Lập bảng gồm **ID trước/sau mỗi tầng, nguồn cấp, tenant, version, trạng thái và kết quả kỳ vọng**. Báo cáo mọi bước làm thay đổi identity hoặc bỏ mất scope.
+**Hands-on lab:** In a test PostgreSQL database, create `customer` and `sales_order` tables with tenant-composite keys. Implement `CustomerRef`, a JDBC repository, and DTOs in Java 17. Then test: read/write round-trips, changing codes without changing IDs, two tenants sharing a code, cross-tenant FK rejection, duplicate events, importing identical external IDs from two sources, and cross-tenant access attempts. Build a table tracking **before/after IDs per layer, issuer, tenant, version, status, and expected result**. Report any step that alters identity or drops scope.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Bảo toàn danh tính nghĩa là giữ đúng thực thể và phạm vi của nó qua mỗi ranh giới dữ liệu, không phải giữ nguyên mọi thuộc tính hoặc giữ nguyên một object Java.** Entity ID, business code, version, event ID và idempotency key phục vụ các câu hỏi khác nhau. Trong module persistence Java, cần tách các loại ID, áp dụng mapping có kiểu, khóa ngoại và uniqueness đúng scope, bảo vệ quyền truy cập, chống retry và sự kiện trùng, duy trì mapping khi tích hợp/migration, rồi chứng minh bằng kiểm thử round-trip và đối soát sau sự cố.
+**Preserving identity means keeping the exact entity and its scope intact across every data boundary—not keeping every attribute unchanged or preserving a single Java object reference.** Entity IDs, business codes, versions, event IDs, and idempotency keys answer different questions. In Java persistence modules, separate ID types, enforce typed mappings, scope foreign keys and uniqueness properly, guard access permissions, handle retries and duplicate events, maintain mappings across integrations/migrations, and prove correctness through round-trip tests and post-incident reconciliation.

@@ -1,13 +1,13 @@
-# Hết hạn thông tin truy cập và giới hạn việc gửi lại yêu cầu
+# Credential expiration and limiting request retries
 
-Một ứng dụng đang gọi Orders API thì nhận được **`401 Unauthorized`** vì access token đã hết hạn. Ứng dụng có thể xin token mới rồi gửi lại request — nhưng **có nên gửi lại mọi loại request không? Bao nhiêu lần? Nếu request là `POST` thanh toán, đã timeout sau khi server xử lý thì sao?**
+An application calling the Orders API receives **`401 Unauthorized`** because its access token expired. The application can obtain a new token and resend the request—yet **should every type of request be resent? How many times? What if the request is a payment `POST` that timed out after the server already processed it?**
 
-Đây là hai vấn đề khác nhau nhưng thường được triển khai trong cùng một HTTP client:
+These are two distinct concerns often implemented inside the same HTTP client:
 
-1. **Credential lifecycle:** token, session cookie hoặc API key có còn hợp lệ không, có được làm mới/thu hồi theo một cơ chế được phép không?
-2. **Request retry:** request HTTP có thực sự cần gửi lại không, có an toàn khi gửi lại không, sau bao lâu và tối đa bao nhiêu lần?
+1. **Credential lifecycle:** is the token, session cookie, or API key still valid, and can it be refreshed/revoked via a permitted mechanism?
+2. **Request retry:** does the HTTP request truly need resending, is it safe to resend, after how long, and up to how many times?
 
-Ví dụ một GET đã bị từ chối với Bearer token hết hạn:
+Example of a GET rejected due to an expired Bearer token:
 
 ```http
 GET /v1/orders/812 HTTP/1.1
@@ -27,44 +27,44 @@ Cache-Control: no-store
 }
 ```
 
-Với HTTP response hoàn chỉnh như trên, client **có status và challenge để phân loại vấn đề**. Còn nếu client gửi `POST /v1/payments` rồi mất kết nối **trước khi có response**, client có thể **không biết server đã thực hiện thao tác hay chưa**. Lấy token mới không giải quyết được sự không chắc chắn đó.
+With a complete HTTP response like above, the client **has status and challenge to classify the problem**. By contrast, if the client sends `POST /v1/payments` and loses the connection **before receiving a response**, the client may **not know whether the server already executed the operation**. Getting a new token does not resolve that uncertainty.
 
-Bài **“Hết hạn thông tin truy cập và giới hạn việc gửi lại yêu cầu”** thuộc chương **Xác thực và phân quyền**, module `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS`. Bài sử dụng toàn bộ ngữ cảnh HTTP request–response gồm **URL, method, status code, headers, body, phiên bản giao thức và kết nối**, đồng thời thực hành đọc lỗi, giới hạn retry, cache, redirect, content negotiation và lỗi truyền tải.
+The lesson **“Credential expiration and limiting request retries”** belongs to the **Authentication and Authorization** chapter of the `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS` module. It uses the full HTTP request–response context—**URL, method, status code, headers, body, protocol versions, and connections**—while practicing error reading, retry limits, caching, redirects, content negotiation, and transport errors.
 
-Các tên miền `example.test`, token, khóa và dữ liệu trong bài chỉ là **ví dụ giả định**, không phải credential/endpoint thật.
+The `example.test` domains, tokens, keys, and data in this lesson are **hypothetical examples**, not real credentials/endpoints.
 
-> **Nguyên tắc:** **Làm mới credential** và **gửi lại HTTP request** là hai quyết định tách biệt. Chỉ làm mới qua cơ chế được phép; chỉ retry khi biết **nguyên nhân**, **tính an toàn của method/body** và **giới hạn retry**. Không bao giờ coi “đã đổi token” là bằng chứng thao tác cũ chưa xảy ra.
+> **Principle:** **Refreshing credentials** and **retrying HTTP requests** are two separate decisions. Refresh only via a permitted mechanism; retry only when knowing **the cause**, **method/body safety**, and **retry limits**. Never treat “obtained a new token” as proof the prior operation did not occur.
 
-## 1. Hiểu “hết hạn” và “không được chấp nhận” khác nhau
+## 1. Understanding “expired” vs. “unaccepted”
 
-Một credential có thể bị từ chối vì nhiều lý do. **Hết hạn** là một nguyên nhân, không phải lời giải thích cho mọi `401` hoặc `403`.
+A credential can be rejected for many reasons. **Expiration** is one cause, not the explanation for every `401` or `403`.
 
-| Trạng thái credential / request | Ví dụ | Phản ứng phù hợp |
+| Credential / request state | Example | Appropriate response |
 |---|---|---|
-| **Chưa cung cấp credential** | Request không có Bearer token | Nhận diện authentication challenge; lấy credential nếu được phép |
-| **Hết hạn** | JWT `exp` đã qua; session idle timeout | Có thể thực hiện flow cấp mới/đăng nhập lại theo contract |
-| **Bị thu hồi** | Refresh token đã bị revoke; session đã logout | Dừng dùng credential; không cố dùng lại vô hạn |
-| **Sai audience / issuer / purpose** | ID token dùng thay access token của Orders API | Sửa thiết kế/cấu hình cấp token; không chỉ refresh mãi |
-| **Sai chữ ký hoặc định dạng** | Access token bị sửa | Từ chối; điều tra nguồn cấp token |
-| **Credential đúng nhưng thiếu scope** | `orders:read` dùng để PATCH | Authorization failure; có thể `403` |
-| **Credential đúng nhưng khác tenant** | Alice muốn xem order của Bob | Object-level authorization failure; `403` hoặc masked `404` |
-| **Vượt rate limit** | Key/token hợp lệ nhưng API quota hết | Có thể `429`; backoff, không đổi identity để lách quota |
-| **Lỗi mạng** | TLS handshake fail hoặc timeout | Xử lý transport, chưa thể kết luận token sai |
+| **No credential supplied** | Request lacks Bearer token | Identify authentication challenge; acquire credential if permitted |
+| **Expired** | JWT `exp` passed; session idle timeout | May run renewal/re-login flow per contract |
+| **Revoked** | Refresh token revoked; session logged out | Stop using credential; never loop infinitely |
+| **Wrong audience / issuer / purpose** | ID token used instead of Orders API access token | Fix token-issuance config/design; do not merely keep refreshing |
+| **Invalid signature or format** | Access token tampered with | Reject; investigate token-issuance source |
+| **Valid credential lacking scope** | `orders:read` used for PATCH | Authorization failure; likely `403` |
+| **Valid credential, cross-tenant** | Alice tries viewing Bob's order | Object-level authorization failure; `403` or masked `404` |
+| **Rate limit exceeded** | Valid key/token yet API quota exhausted | May get `429`; backoff, do not swap identities to bypass quota |
+| **Network error** | TLS handshake fail or timeout | Handle transport; cannot yet conclude token is invalid |
 
-### 1.1. Thời hạn là điều kiện cần, không phải điều kiện đủ
+### 1.1. Lifetime is a necessary condition, not a sufficient one
 
-Một access token chưa hết hạn **vẫn có thể không được chấp nhận** vì:
+An unexpired access token **can still be rejected** because:
 
-- Token bị thu hồi hoặc principal bị vô hiệu hóa.
-- Issuer không thuộc danh sách tin cậy của resource server.
-- Audience không dành cho API đang được gọi.
-- Token purpose/type sai (ví dụ refresh token hoặc OIDC ID token đưa tới API).
-- Chữ ký, thuật toán, hoặc nguồn khóa xác minh không hợp lệ.
-- Quyền/tenant hiện tại không còn cho phép thao tác.
+- The token was revoked or the principal was disabled.
+- The issuer is not in the resource server's trusted list.
+- The audience does not match the called API.
+- Token purpose/type is wrong (e.g., refresh token or OIDC ID token sent to an API).
+- Signature, algorithm, or verification key source is invalid.
+- Current permissions/tenant no longer allow the operation.
 
-Ngược lại, một access token đã hết hạn **không tự cho biết** request HTTP đã được server áp dụng hay chưa nếu response không tới được client.
+Conversely, an expired access token **does not indicate** whether an HTTP request was already applied by the server if no response reached the client.
 
-### 1.2. Các thành phần liên quan trong hệ thống
+### 1.2. Components involved in the system
 
 ```text
 Client / Browser
@@ -76,26 +76,26 @@ Client / Browser
     v
 Gateway / API Front Door
     |
-    | Có thể kiểm tra credential/quota trước origin
+    | May verify credentials/quota before origin
     v
 Resource Server / Application
     |
-    | Xác thực principal, scope, owner, tenant và policy
+    | Verify principal, scope, owner, tenant, and policy
     v
 Data Store / Downstream
 
 Authorization Server / Session Store / Key Registry
     ^
-    | Quản lý cấp, expiry, refresh, revoke tùy cơ chế
+    | Manages issuance, expiry, refresh, revocation per mechanism
 ```
 
-Không mặc định mọi gateway có quyền cấp mới token hoặc mọi resource server có thể refresh token. **Issuer/authorization server** và **resource server** thường có nhiệm vụ khác nhau.
+Never assume every gateway is permitted to mint new tokens or every resource server can refresh tokens. **Issuer/authorization server** and **resource server** usually have distinct responsibilities.
 
-## 2. Access token: expiry, nbf, exp, expires_in và clock skew
+## 2. Access tokens: expiry, nbf, exp, expires_in, and clock skew
 
-### 2.1. JWT access token có thể mang thông tin thời gian
+### 2.1. JWT access tokens can carry timing metadata
 
-Ví dụ một **payload JWT chỉ để minh họa**:
+Example of an **illustrative-only JWT payload**:
 
 ```json
 {
@@ -109,22 +109,22 @@ Ví dụ một **payload JWT chỉ để minh họa**:
 }
 ```
 
-| Claim | Ý nghĩa | Lưu ý |
+| Claim | Meaning | Note |
 |---|---|---|
-| **`iat`** | *Issued at*: thời điểm phát hành | Không mặc nhiên là thời điểm server chấp nhận mọi request |
-| **`nbf`** | *Not before*: thời điểm trước đó token không được chấp nhận | Có thể có leeway giới hạn theo policy |
-| **`exp`** | *Expiration time*: thời điểm token hết hiệu lực | Verifier phải từ chối khi không còn hiệu lực, theo quy tắc/profile |
-| **`iss`** | Issuer | Phải khớp nguồn đã tin |
-| **`aud`** | Audience | Phải phù hợp chính API nhận token |
-| **`scope`** | Quyền yêu cầu/cấp theo issuer contract | Không thay object-level authorization |
+| **`iat`** | *Issued at*: issuance timestamp | Not implicitly the time the server accepts any request |
+| **`nbf`** | *Not before*: timestamp before which token is unaccepted | May allow bounded leeway per policy |
+| **`exp`** | *Expiration time*: timestamp when token expires | Verifier must reject once invalid per rules/profile |
+| **`iss`** | Issuer | Must match trusted source |
+| **`aud`** | Audience | Must match the receiving API |
+| **`scope`** | Requested/granted permissions per issuer contract | Does not replace object-level authorization |
 
-JWT NumericDate là **số giây kể từ Unix epoch** (theo định nghĩa JWT), không phải milliseconds của JavaScript `Date.now()`. Các con số trên chỉ minh họa, **không phải token đang được xác minh**.
+JWT `NumericDate` is **seconds since Unix epoch** (per JWT specification), not JavaScript `Date.now()` milliseconds. The numbers above are illustrative only, **not a live token being verified**.
 
-**Quan trọng:** decode Base64URL payload **không xác minh** issuer, signature, algorithm hoặc token purpose. Client có thể dùng thời gian đã biết để **dự tính thời điểm làm mới**, nhưng **resource server phải xác minh credential một cách độc lập**. Không dùng `exp` chưa verify làm bằng chứng xác thực.
+**Important:** Base64URL-decoding a payload **verifies neither issuer, signature, algorithm, nor token purpose**. Clients may use known timestamps to **estimate renewal timing**, yet the **resource server must verify credentials independently**. Never use unverified `exp` as authentication proof.
 
-### 2.2. `expires_in` không giống `exp`
+### 2.2. `expires_in` differs from `exp`
 
-OAuth token endpoint có thể trả:
+An OAuth token endpoint may return:
 
 ```http
 HTTP/1.1 200 OK
@@ -140,40 +140,40 @@ Pragma: no-cache
 }
 ```
 
-`expires_in=900` là **thời gian sống tính bằng giây** được token response công bố cho client, ví dụ 15 phút. `exp` (nếu access token là JWT) là **thời điểm hết hạn tuyệt đối** trong claims theo profile. Không mặc nhiên lấy ngày hiện tại rồi suy ra mọi token đều có cả hai trường hoặc chúng luôn khớp từng giây.
+`expires_in=900` is the **lifetime in seconds** advertised to the client by the token response, e.g., 15 minutes. `exp` (if the access token is a JWT) is the **absolute expiration timestamp** inside claims per profile. Never take today's date and assume every token has both fields or that they match down to the exact second.
 
-Client có thể lấy thời điểm nhận response cùng lifetime để tính **thời điểm làm mới sớm hơn một khoảng đệm**. Thời gian được cấp thực tế phụ thuộc issuer, network latency và chính sách. Dùng deadline từ nguồn thời gian ổn định khi lập lịch/timeout trong tiến trình, không phụ thuộc duy nhất đồng hồ thiết bị có thể bị chỉnh.
+Clients can combine response receipt time with lifetime to schedule an **early refresh with a buffer margin**. Actual granted duration depends on issuer, network latency, and policy. Use deadlines from a monotonic/stable time source when scheduling in-process timeouts rather than relying solely on adjustable wall-clock device time.
 
-### 2.3. Không đặt margin cực lớn hoặc tự bỏ expiry
+### 2.3. Do not set huge margins or drop expiry checks
 
-Ví dụ token dự kiến hết hạn sau 15 phút, client có thể chủ động xin token mới **trước khi hết hạn một khoảng nhỏ** để tránh vừa gửi xong thì token hết hạn giữa đường.
+For example, if a token is expected to expire in 15 minutes, a client can proactively request a new token **shortly before expiry** so it does not expire mid-flight right after sending.
 
-Nhưng:
+However:
 
-- Refresh quá sớm cho mọi request gây tải lên authorization server.
-- Refresh theo cùng một mốc tại hàng nghìn instances có thể gây **thundering herd**.
-- Margin quá lớn làm lãng phí lifetime hoặc tạo vòng refresh.
-- Leeway khi verify không được quá rộng để âm thầm chấp nhận token hết hạn trong thời gian dài.
+- Refreshing too early for every request overloads the authorization server.
+- Refreshing at the exact same threshold across thousands of instances can trigger a **thundering herd**.
+- Overly large margins waste token lifetime or create refresh loops.
+- Verification leeway must not be wide enough to silently accept long-expired tokens.
 
-Cần phân biệt **proactive refresh ở client** với **clock-skew tolerance ở server**. Client làm mới sớm không được dùng để yêu cầu server bỏ kiểm tra `exp`.
+Separate **proactive client refresh** from **server clock-skew tolerance**. Client early refresh must never be used to ask servers to skip `exp` checks.
 
-### 2.4. Opaque token không cho client đọc expiry từ payload
+### 2.4. Opaque tokens do not expose expiry in payloads
 
-Một **opaque access token** có thể chỉ là chuỗi khó đoán. Resource server xác minh qua token store hoặc introspection theo issuer contract. Client không nên tự tách dấu chấm, giải mã hoặc đoán thời hạn của opaque token. Dựa vào **`expires_in`/metadata do issuer cấp**, hoặc contract/lỗi từ server.
+An **opaque access token** may simply be an unpredictable string. Resource servers verify it via a token store or introspection per issuer contract. Clients should not split on dots, decode, or guess an opaque token's lifetime. Rely on **`expires_in`/metadata from the issuer**, or contract/server errors.
 
-### 2.5. Thời điểm cấp quyền thay đổi trước khi token hết hạn
+### 2.5. Granted permissions change before token expiry
 
-Giả sử Alice được cấp token `orders:write` lúc 10:00, nhưng admin thu hồi quyền lúc 10:05. Nếu Orders API chỉ xác minh JWT cục bộ mà không tra trạng thái mới, token có thể tiếp tục được chấp nhận tới `exp`.
+Suppose Alice receives an `orders:write` token at 10:00, and an admin revokes her permissions at 10:05. If Orders API verifies JWTs locally without checking fresh status, the token could continue being accepted until `exp`.
 
-Thiết kế phải xác định **độ trễ thu hồi quyền chấp nhận được**, dùng lifetime ngắn, revocation/introspection, denylist, policy lookup hoặc cơ chế khác nếu cần. **Token chưa hết hạn không chứng minh quyền hiện tại vẫn còn**.
+Design must define **acceptable permission-revocation latency**, using short lifetimes, revocation/introspection, denylists, policy lookups, or other mechanisms as needed. **An unexpired token does not prove current permissions remain intact.**
 
-## 3. Session cookie và API key cũng có vòng đời
+## 3. Session cookies and API keys also have lifecycles
 
-Access token OAuth không phải kiểu credential duy nhất có expiry.
+OAuth access tokens are not the only credential type with expiration.
 
-### 3.1. Cookie hết hạn ở browser và session hết hạn ở server
+### 3.1. Browser cookie expiration and server session expiration
 
-Ví dụ server đặt cookie phiên:
+Example server setting a session cookie:
 
 ```http
 HTTP/1.1 200 OK
@@ -183,16 +183,16 @@ Content-Length: 0
 
 ```
 
-`Max-Age=1800` hướng dẫn browser về thời gian lưu cookie. Ở server, session có thể còn:
+`Max-Age=1800` instructs the browser on cookie retention duration. On the server, sessions may also enforce:
 
-- **Idle timeout:** hết hạn sau khoảng không hoạt động.
-- **Absolute timeout:** hết hạn sau một tổng thời gian dù có hoạt động.
-- **Revocation/logout:** bị hủy chủ động.
-- **Security reauthentication:** yêu cầu login/MFA mới cho một action nhạy cảm.
+- **Idle timeout:** expires after a period of inactivity.
+- **Absolute timeout:** expires after a total elapsed duration regardless of activity.
+- **Revocation/logout:** actively invalidated.
+- **Security reauthentication:** requires fresh login/MFA for a sensitive action.
 
-**Cookie còn tồn tại ở browser không bảo đảm session còn hợp lệ ở server.** Ngược lại, server session vẫn còn nhưng browser đã xóa cookie thì browser không còn định danh phiên đó.
+**A cookie still present in the browser does not guarantee the server session remains valid.** Conversely, if the server session persists yet the browser cleared the cookie, the browser no longer sends that session identifier.
 
-### 3.2. Xóa cookie không thay việc thu hồi session
+### 3.2. Deleting cookies does not replace session revocation
 
 ```http
 HTTP/1.1 204 No Content
@@ -201,36 +201,36 @@ Cache-Control: no-store
 
 ```
 
-Khi logout, server nên vô hiệu hóa session tương ứng theo cơ chế thiết kế **và** xóa cookie đúng name/scope. Nếu chỉ xóa cookie mà session ID bị sao chép từ trước vẫn hoạt động tại server, attacker có thể sử dụng phiên đó.
+Upon logout, the server must invalidate the corresponding session per design **and** clear the cookie with matching name/scope. If only the browser cookie is cleared while a previously copied session ID remains active on the server, an attacker can still use that session.
 
-Session ID cần khó đoán; sau login/nâng mức xác thực có thể cần rotate ID để chống session fixation. Browser còn phải xét Secure/HttpOnly/SameSite và CSRF policy.
+Session IDs must be unpredictable; after login/authentication elevation, rotate IDs to prevent session fixation. Browsers must also enforce Secure/HttpOnly/SameSite and CSRF policies.
 
-### 3.3. API key hết hạn hoặc bị rotate
+### 3.3. Expired or rotated API keys
 
-Một key của service-to-service có thể bị:
+A service-to-service key can be:
 
-1. **Đặt expiration date** theo key registry.
-2. **Thu hồi** vì có dấu hiệu rò rỉ.
-3. **Thay thế qua rotation** — key mới và key cũ có thể tồn tại song song ngắn hạn theo rollout policy.
-4. **Giới hạn theo project, scope, network hoặc quota**.
+1. Given an **expiration date** per key registry.
+2. **Revoked** due to suspected leakage.
+3. **Replaced via rotation**—new and old keys may overlap briefly per rollout policy.
+4. **Constrained by project, scope, network, or quota**.
 
-API key **không có refresh token mặc định** như OAuth access token. Nếu một API key hết hạn, service cần **provision/rotate theo quy trình quản trị key** được phép, không gửi key cũ tới `/token` ngẫu nhiên để tìm credential mạnh hơn.
+API keys **have no default refresh token** like OAuth access tokens. If an API key expires, the service must **provision/rotate via authorized key-management workflows**, never sending old keys to `/token` randomly hoping for a stronger credential.
 
-Header `X-API-Key` chỉ là ví dụ theo contract; nó **không phải HTTP authentication scheme chuẩn hóa chung**. Status lỗi khóa thiếu/sai/hết hạn có thể khác nhau giữa providers; client phải dựa trên tài liệu API cụ thể.
+The `X-API-Key` header is just a contract example; it is **not a universal standardized HTTP authentication scheme**. Error statuses for missing/invalid/expired keys vary across providers; clients must follow specific API docs.
 
-### 3.4. So sánh thời hạn các loại credential
+### 3.4. Comparing credential lifetimes
 
-| Loại | Bên kiểm soát expiry chính | Cơ chế cấp lại phổ biến | Điều không nên làm |
+| Type | Primary expiry controller | Common renewal mechanism | What not to do |
 |---|---|---|---|
-| OAuth access token | Authorization server + resource token validation | Refresh/authorization flow nếu được cấp và hỗ trợ | Dùng refresh token gọi API nghiệp vụ |
-| Refresh token | Authorization server | Rotation hoặc reauthorization theo policy | Replay token cũ sau rotation |
-| Session cookie | Browser cookie policy + server session state | Login/session renewal hợp lệ | Tự retry POST nhạy cảm sau redirect login |
-| API key | API/key management platform | Provision/rotation theo contract | Hard-code khóa mới vào frontend hoặc log |
-| OIDC ID token | OpenID Provider + OIDC client validation | OIDC authentication flow | Dùng ID token làm access token |
+| OAuth access token | Authorization server + resource token validation | Refresh/authorization flow if issued and supported | Use refresh token to call business APIs |
+| Refresh token | Authorization server | Rotation or reauthorization per policy | Replay old token after rotation |
+| Session cookie | Browser cookie policy + server session state | Valid login/session renewal | Auto-retry sensitive POST after login redirect |
+| API key | API/key management platform | Provision/rotation per contract | Hard-code new keys in frontend or logs |
+| OIDC ID token | OpenID Provider + OIDC client validation | OIDC authentication flow | Use ID token as access token |
 
-## 4. HTTP 401: credential sai/hết hạn và challenge
+## 4. HTTP 401: invalid/expired credentials and challenges
 
-### 4.1. Chưa có Bearer token
+### 4.1. No Bearer token present
 
 ```http
 GET /v1/orders/812 HTTP/1.1
@@ -243,9 +243,9 @@ Content-Length: 0
 
 ```
 
-Theo HTTP semantics (RFC 9110), response `401` của HTTP authentication framework phải có **ít nhất một `WWW-Authenticate` challenge phù hợp**. Khi client không gửi token, server thường không công bố `invalid_token` vì chưa có token để xác minh.
+Under HTTP semantics (RFC 9110), a `401` response in the HTTP authentication framework must contain **at least one suitable `WWW-Authenticate` challenge**. When the client sent no token, the server normally omits `invalid_token` because no token existed to verify.
 
-### 4.2. Token đã gửi nhưng không hợp lệ
+### 4.2. Token sent yet invalid
 
 ```http
 GET /v1/orders/812 HTTP/1.1
@@ -260,66 +260,66 @@ Cache-Control: no-store
 {"type":"about:blank","title":"Unauthorized","status":401}
 ```
 
-Trong **OAuth 2.0 Bearer Token Usage (RFC 6750)**, `invalid_token` là mã lỗi theo Bearer scheme, có thể do hết hạn, bị thu hồi, token không được chấp nhận hoặc vấn đề xác minh khác.
+In **OAuth 2.0 Bearer Token Usage (RFC 6750)**, `invalid_token` is a Bearer-scheme error code, potentially caused by expiration, revocation, an unaccepted token, or other verification failures.
 
-Không suy ra **chắc chắn `exp` đã qua** chỉ vì thấy `invalid_token`. Khi một cấu hình issuer/audience sai, việc refresh liên tục có thể tạo token mới nhưng vẫn bị từ chối.
+Never infer **`exp` definitely passed** just from seeing `invalid_token`. When issuer/audience is misconfigured, continuous refreshing mints new tokens that keep getting rejected.
 
-### 4.3. `WWW-Authenticate` khác body lỗi
+### 4.3. `WWW-Authenticate` differs from error bodies
 
-`WWW-Authenticate` là **response header** chứa authentication challenge. `Content-Type: application/problem+json` mô tả **body** theo RFC 9457; body có thể rỗng hoặc HTML do gateway sinh.
+`WWW-Authenticate` is a **response header** carrying the authentication challenge. `Content-Type: application/problem+json` describes the **body** per RFC 9457; bodies may also be empty or gateway-generated HTML.
 
-Client phải đọc:
+Clients must read:
 
-1. **HTTP status thực nhận**.
-2. **WWW-Authenticate** nếu phù hợp, theo parser/contract của scheme.
-3. **Content-Type** trước khi parse body.
-4. **Thông tin chẩn đoán ổn định** được API công bố, tránh phụ thuộc vào chuỗi `detail` có thể bản địa hóa.
+1. **Actual received HTTP status**.
+2. **`WWW-Authenticate`** when present, per scheme parser/contract.
+3. **`Content-Type`** before parsing the body.
+4. **Stable diagnostic info** published by the API, avoiding reliance on localizable `detail` strings.
 
-Một header như:
+A header like:
 
 ```http
 WWW-Authenticate: Bearer realm="orders", error="invalid_token", error_description="Expired"
 ```
 
-có **một challenge với nhiều auth-params**. Không tự tách mọi dấu phẩy bằng `split(",")`, vì HTTP authentication grammar còn cho phép danh sách nhiều challenges và quoted strings.
+contains **one challenge with multiple auth-params**. Never split blindly on commas with `split(",")`, because HTTP authentication grammar also allows lists of multiple challenges and quoted strings.
 
-### 4.4. Nhận 401 có phải lúc nào cũng refresh không?
+### 4.4. Should receiving 401 always trigger a refresh?
 
-**Không.** Client nên kiểm tra liệu:
+**No.** The client should verify whether:
 
-- Endpoint này có thực sự dùng Bearer access token?
-- Credential đã gửi là access token đúng issuer/audience/purpose?
-- Có flow cấp lại được phép hay không?
-- Response này đến từ resource server/gateway hay từ proxy/login endpoint?
-- Request có thể replay an toàn không?
-- Retry trước đó đã dùng **token mới** nhưng vẫn 401 chưa?
+- This endpoint actually uses Bearer access tokens.
+- The sent credential was an access token matching the right issuer/audience/purpose.
+- A permitted re-issuance flow exists.
+- This response came from the resource server/gateway rather than a proxy or login endpoint.
+- The request is safe to replay.
+- A prior retry already used a **new token** and still received 401.
 
-Nếu nguyên nhân là **không có quyền**, **sai audience cố định** hoặc cấu hình issuer, refresh vô hạn không sửa được. Một chính sách thực dụng là **tối đa một lần thay token và replay có kiểm soát** cho một request đủ điều kiện, sau đó trả lỗi lên caller.
+If the root cause is **lacking permission**, **persistent wrong audience**, or issuer misconfiguration, infinite refreshing fixes nothing. A pragmatic policy is **at most one controlled token replacement and replay** per eligible request, then surfacing the error to the caller.
 
-## 5. Phân loại status trước khi quyết định retry
+## 5. Classifying statuses before deciding to retry
 
-Một HTTP client tốt không có một quy tắc “mọi status lớn hơn hoặc bằng 400 đều retry”. **Status nói những điều khác nhau** về authentication, authorization, giới hạn tải, điều kiện ghi và trạng thái hạ tầng.
+A sound HTTP client never applies a blanket rule “retry every status >= 400.” **Statuses communicate distinct facts** about authentication, authorization, load limits, write preconditions, and infrastructure state.
 
-| Quan sát | Ý nghĩa chính | Retry tự động? |
+| Observation | Core meaning | Automatic retry? |
 |---|---|---|
-| **`200`, `201`, `204`** | Thành công theo ngữ nghĩa endpoint | Không gửi lại vì “chưa thấy JSON”; 204 không có body |
-| **`301`/`302`/`303`/`307`/`308`** | Redirect | Phụ thuộc method/body và policy **chuyển credentials**; không coi là token expiry |
-| **`400 Bad Request`** | Request không hợp lệ theo contract | Thường sửa request, không lặp nguyên request |
-| **`401 Unauthorized`** | Không có credential hợp lệ cho protected resource | Có thể lấy credential mới theo flow và retry **có giới hạn** |
-| **`403 Forbidden`** | Server hiểu nhưng từ chối thực hiện | Thường không retry cùng credential |
-| **`404 Not Found`** | Resource vắng hoặc bị che giấu | Không đoán là token hết hạn |
-| **`408 Request Timeout`** | Server không nhận đủ request trong thời gian chờ theo semantics | Có thể retry theo contract và tính an toàn của operation |
-| **`409 Conflict`** | Xung đột trạng thái tài nguyên | Cần giải quyết conflict, không tự lặp mù |
-| **`412 Precondition Failed`** | Điều kiện như `If-Match` không thỏa | Cần cập nhật dữ liệu/ETag và xử lý xung đột |
-| **`425 Too Early`** | Server không muốn xử lý request có nguy cơ bị replay khi dùng early data | Tôn trọng cơ chế early-data policy; không ép replay tùy ý |
-| **`429 Too Many Requests`** | Rate limit/quota | Có thể retry theo `Retry-After`/backoff và budget |
-| **`500 Internal Server Error`** | Lỗi server | Chỉ retry nếu operation cho phép, không mặc định mãi |
-| **`502 Bad Gateway`** | Gateway nhận lỗi upstream | Có thể retry có giới hạn; chú ý thao tác đã tới origin chưa |
-| **`503 Service Unavailable`** | Dịch vụ tạm không sẵn sàng | Có thể retry theo `Retry-After` và budget |
-| **`504 Gateway Timeout`** | Gateway không nhận upstream kịp | **Kết quả thao tác ghi có thể chưa rõ**, cần idempotency/tra trạng thái |
-| **DNS/TLS/connect timeout** | Lỗi truyền tải trước hoặc trong request | **Có thể chưa có HTTP status**; điều kiện retry phụ thuộc mức đã gửi và idempotency |
+| **`200`, `201`, `204`** | Success per endpoint semantics | Do not resend because “no JSON seen”; 204 has no body |
+| **`301`/`302`/`303`/`307`/`308`** | Redirect | Depends on method/body and **credential-forwarding** policy; not token expiry |
+| **`400 Bad Request`** | Request invalid per contract | Usually fix request, do not repeat as-is |
+| **`401 Unauthorized`** | Lacks valid credential for protected resource | May acquire new credential per flow and perform **bounded** retry |
+| **`403 Forbidden`** | Server understands yet refuses to execute | Normally do not retry with same credential |
+| **`404 Not Found`** | Resource absent or concealed | Do not assume expired token |
+| **`408 Request Timeout`** | Server did not receive full request within wait window per semantics | May retry per contract and operation safety |
+| **`409 Conflict`** | Resource state conflict | Resolve conflict; do not blindly loop |
+| **`412 Precondition Failed`** | Condition such as `If-Match` failed | Refresh data/ETag and resolve conflict |
+| **`425 Too Early`** | Server refuses request risking replay under early data | Respect early-data policy; do not force arbitrary replay |
+| **`429 Too Many Requests`** | Rate limit/quota | May retry per `Retry-After`/backoff and budget |
+| **`500 Internal Server Error`** | Server error | Retry only if operation allows; never indefinitely |
+| **`502 Bad Gateway`** | Gateway received upstream error | Bounded retry possible; check whether operation reached origin |
+| **`503 Service Unavailable`** | Service temporarily unavailable | May retry per `Retry-After` and budget |
+| **`504 Gateway Timeout`** | Gateway did not hear back from upstream in time | **Write outcome may be uncertain**; requires idempotency/status check |
+| **DNS/TLS/connect timeout** | Transport failure before or during request | **May lack HTTP status**; retry depends on how much was sent and idempotency |
 
-### 5.1. 403 insufficient_scope không phải token hết hạn
+### 5.1. 403 insufficient_scope is not an expired token
 
 ```http
 HTTP/1.1 403 Forbidden
@@ -329,13 +329,13 @@ Content-Length: 0
 
 ```
 
-Token có thể **hợp lệ** nhưng không có `orders:write`. Refresh lại token với scope cũ không tự tạo quyền. Nếu ứng dụng cần quyền bổ sung, phải thực hiện **ủy quyền/cấp quyền theo policy**, không chuyển sang tài khoản admin hoặc thử credential của người khác để lách `403`.
+The token may be **valid** yet lack `orders:write`. Refreshing with the same old scope grants no new permissions. If the app needs extra permissions, it must execute **policy-compliant authorization/consent**, never switching to an admin account or trying someone else's credentials to bypass `403`.
 
-Không phải mọi `403` đều liên quan Bearer token: WAF, IP policy, CSRF failure và resource-level policy cũng có thể trả 403. Client nên giữ thông tin tầng tạo lỗi, không tự kích hoạt token refresh chỉ vì thấy body chứa chữ “forbidden”.
+Not every `403` involves Bearer tokens: WAFs, IP policies, CSRF failures, and resource-level policies also return 403. Clients should retain layer info rather than triggering token refresh just because a body says “forbidden.”
 
-### 5.2. 404 có thể được dùng để che giấu tài nguyên
+### 5.2. 404 can be used to conceal resources
 
-Ví dụ user Alice có token hợp lệ nhưng order 913 thuộc tenant khác. Server có thể trả:
+For example, user Alice has a valid token yet order 913 belongs to another tenant. Server may return:
 
 ```http
 HTTP/1.1 404 Not Found
@@ -345,9 +345,9 @@ Content-Type: application/problem+json
 {"type":"about:blank","title":"Not Found","status":404}
 ```
 
-Điều này không cho phép client tự thử các ID khác hoặc refresh liên tục. HTTP cho phép origin che giấu sự tồn tại của tài nguyên bị cấm bằng 404. **Object-level authorization vẫn phải được thực thi**.
+This does not permit clients to probe other IDs or keep refreshing. HTTP allows origins to conceal forbidden resource existence with 404. **Object-level authorization must still be enforced.**
 
-### 5.3. 429 không giải quyết bằng việc đổi token
+### 5.3. 429 is not solved by swapping tokens
 
 ```http
 HTTP/1.1 429 Too Many Requests
@@ -358,11 +358,11 @@ Cache-Control: no-store
 {"type":"about:blank","title":"Too Many Requests","status":429}
 ```
 
-`429` thông báo giới hạn tần suất. Nếu API key/access token còn hợp lệ nhưng quota theo tài khoản/project đã đầy, việc **liên tục làm mới token** hoặc chuyển qua nhiều tài khoản để vượt giới hạn không phải retry hợp lý.
+`429` signals rate limiting. If an API key/access token is valid yet account/project quota is exhausted, **repeatedly refreshing tokens** or rotating through multiple accounts to evade limits is not valid retry behavior.
 
-Giảm tải, tuân thủ `Retry-After`/rate policy, áp dụng backoff và giới hạn thử lại.
+Throttle load, honor `Retry-After`/rate policies, apply backoff, and cap attempts.
 
-### 5.4. 503 và Retry-After
+### 5.4. 503 and Retry-After
 
 ```http
 HTTP/1.1 503 Service Unavailable
@@ -372,9 +372,9 @@ Content-Length: 0
 
 ```
 
-`503` là tình huống dịch vụ tạm không sẵn sàng, **không phải** chứng cứ token sai. `Retry-After: 120` là gợi ý đợi 120 giây trước khi thử tiếp theo semantics của trường; ứng dụng vẫn phải xét deadline/budget và liệu thao tác có thể replay an toàn.
+`503` signals temporary service unavailability, **not** invalid tokens. `Retry-After: 120` advises waiting 120 seconds before retrying per header semantics; apps still check deadlines/budgets and whether the operation can safely replay.
 
-### 5.5. 407 là credential của proxy, không phải access token của API
+### 5.5. 407 is proxy credentials, not API access tokens
 
 ```http
 HTTP/1.1 407 Proxy Authentication Required
@@ -383,31 +383,31 @@ Content-Length: 0
 
 ```
 
-Forward proxy dùng `Proxy-Authenticate`/`Proxy-Authorization`, tách biệt với origin `WWW-Authenticate`/`Authorization`. **Không gửi refresh token/access token cho proxy** chỉ vì thấy HTTP 407.
+Forward proxies use `Proxy-Authenticate`/`Proxy-Authorization`, separate from origin `WWW-Authenticate`/`Authorization`. **Never send refresh tokens/access tokens to a proxy** just because HTTP 407 appeared.
 
-## 6. Phân biệt “gửi lại có an toàn?” theo HTTP method
+## 6. Separating “is resending safe?” by HTTP method
 
-HTTP định nghĩa **safe methods** và **idempotent methods** — hai khái niệm liên quan nhưng không đồng nhất.
+HTTP defines **safe methods** and **idempotent methods**—two related yet distinct concepts.
 
-### 6.1. Safe và idempotent nghĩa là gì?
+### 6.1. What do safe and idempotent mean?
 
-**Safe:** method được định nghĩa với ngữ nghĩa chủ yếu là **đọc**, không yêu cầu một thay đổi trạng thái được client mong đợi.
+**Safe:** a method defined primarily with **read** semantics, requesting no client-expected state change.
 
-**Idempotent:** tác động dự định của **nhiều request giống hệt nhau** trên server có cùng ngữ nghĩa cuối cùng như một request (theo method semantics). Điều này **không đồng nghĩa không có log/billing/side effects phụ**, không bảo đảm response của lần 1 và 2 giống nhau, và cũng không miễn trừ authorization.
+**Idempotent:** the intended effect of **multiple identical requests** on the server has the same final state semantics as a single request (per method semantics). This **does not mean zero side effects like logs/billing**, does not guarantee identical response status/body on call 1 and call 2, and does not bypass authorization.
 
-| Method | Safe theo HTTP semantics? | Idempotent theo HTTP semantics? | Nhận xét khi retry |
+| Method | Safe per HTTP semantics? | Idempotent per HTTP semantics? | Retry notes |
 |---|---|---|---|
-| **GET** | Có | Có | Thường phù hợp retry nếu server đúng semantics, request không biến GET thành thao tác ghi |
-| **HEAD** | Có | Có | Giống GET về ý nghĩa kiểm tra representation, không có response content |
-| **OPTIONS** | Có | Có | Có thể retry theo policy; preflight CORS không tự xác thực user |
-| **PUT** | Không | Có | Thường đặt lại representation; retry chỉ khi request/body có thể phát lại và contract an toàn |
-| **DELETE** | Không | Có | Xóa lặp theo semantics idempotent; status lần sau có thể khác (204 rồi 404) |
-| **POST** | Không | Không được bảo đảm | Cần contract/idempotency key/kiểm tra trạng thái nếu có rủi ro lặp thao tác |
-| **PATCH** | Không | Không được bảo đảm | Có thể được thiết kế idempotent trong trường hợp cụ thể, nhưng không mặc định |
+| **GET** | Yes | Yes | Usually suitable for retry if server honors semantics and GET does not mutate state |
+| **HEAD** | Yes | Yes | Like GET for checking representation; carries no response content |
+| **OPTIONS** | Yes | Yes | May retry per policy; CORS preflight does not authenticate users |
+| **PUT** | No | Yes | Usually replaces representation; retry only if request/body are replayable and contract-safe |
+| **DELETE** | No | Yes | Repeated delete is semantically idempotent; subsequent status may differ (204 then 404) |
+| **POST** | No | Not guaranteed | Needs contract/idempotency key/status check if duplicate execution risks exist |
+| **PATCH** | No | Not guaranteed | May be designed idempotently in specific cases, yet never by default |
 
-**HTTP idempotency là định nghĩa về hiệu ứng dự định của method**, không phải cam kết mọi backend triển khai đúng. Một endpoint đặt tên `GET /charge` nhưng thực hiện thanh toán là **thiết kế sai semantics** và không an toàn để tự retry.
+**HTTP idempotency defines the intended effect of a method**, not a guarantee every backend implements it cleanly. An endpoint named `GET /charge` that executes a payment is **semantically broken** and unsafe for automatic retry.
 
-### 6.2. PUT idempotent nhưng chưa chắc replay không gây vấn đề
+### 6.2. PUT is idempotent yet replay can still cause issues
 
 ```http
 PUT /v1/profile/preferences HTTP/1.1
@@ -419,25 +419,25 @@ If-Match: "prefs-v7"
 {"theme":"dark"}
 ```
 
-Với PUT, gửi hai lần cùng representation về mặt ngữ nghĩa có thể cho kết quả trạng thái cuối tương tự. Nhưng:
+With PUT, sending the same representation twice semantically yields a similar final state. Yet:
 
-- Nếu request có `If-Match`, lần thứ hai có thể bị `412 Precondition Failed` vì ETag đã đổi.
-- Nếu credential hết hạn giữa hai lần, lần thứ hai có thể bị `401`.
-- Server vẫn có thể ghi audit events hoặc metric cho từng request.
-- Body có thể cần được dựng lại nếu HTTP client dùng một streaming publisher chỉ đọc được một lần.
+- If the request includes `If-Match`, the second attempt may hit `412 Precondition Failed` because the ETag changed.
+- If the credential expired between attempts, the second may hit `401`.
+- The server may still record audit events or metrics per request.
+- The body may need rebuilding if the HTTP client used a single-read streaming publisher.
 
-Vì thế **method idempotent không đủ để cho phép retry vô hạn**.
+Therefore, **an idempotent method alone does not authorize infinite retries**.
 
-### 6.3. DELETE có thể có status khác ở lần lặp
+### 6.3. DELETE may return different statuses on repeat
 
 ```text
 DELETE /v1/items/42 -> 204 No Content
 DELETE /v1/items/42 -> 404 Not Found
 ```
 
-Nếu tài nguyên đã bị xóa ở lần đầu, lần thứ hai trả 404 vẫn có thể phù hợp với **trạng thái cuối cùng idempotent**. Đừng tự phân loại lần lặp là lỗi token. Khi cần kết luận **hành động trước đã thành công hay chưa**, dựa vào contract/idempotency của endpoint và việc đọc trạng thái.
+If the resource was deleted on the first call, a second call returning 404 remains consistent with an **idempotent final state**. Never misclassify the repeat as a token error. When verifying whether **the prior action succeeded**, consult the endpoint contract/idempotency and read current state.
 
-### 6.4. POST có thể tạo hai đối tượng
+### 6.4. POST can create two objects
 
 ```http
 POST /v1/payments HTTP/1.1
@@ -448,29 +448,29 @@ Content-Type: application/json
 {"orderId":812,"amount":250000,"currency":"VND"}
 ```
 
-Nếu client timeout sau khi gửi request, origin có thể đã tạo payment đầu tiên. Gửi lại cùng POST mà không có bảo vệ có thể tạo **hai payments**.
+If the client times out after sending the request, the origin may already have created the first payment. Resending the same POST unprotected can create **two payments**.
 
-Không coi:
+Never assume:
 
-- “Request body giống nhau” là đủ để server tự deduplicate.
-- “Client chưa thấy 200” là bằng chứng server chưa xử lý.
-- “Đã refresh token” là bảo đảm thao tác trước chưa xảy ra.
+- “Identical request body” suffices for the server to deduplicate automatically.
+- “Client didn't see 200” proves the server did not process it.
+- “Refreshed the token” guarantees the previous action did not run.
 
-### 6.5. PATCH có thể được thiết kế idempotent, nhưng không mặc định
+### 6.5. PATCH can be designed idempotently, yet not by default
 
-Ví dụ PATCH “đặt trạng thái là DRAFT” có thể idempotent nếu contract định nghĩa rõ. Nhưng PATCH “tăng số lượng thêm 1” **không idempotent**:
+For example, PATCH “set status to DRAFT” can be idempotent if clearly defined by contract. By contrast, PATCH “increment quantity by 1” is **not idempotent**:
 
 ```json
 {"operation":"incrementQuantity","amount":1}
 ```
 
-Nếu lặp hai lần, quantity có thể tăng 2. Retry policy phải dựa trên **ngữ nghĩa operation**, không chỉ tên method hoặc status từ lần gọi trước.
+If repeated twice, quantity increases by 2. Retry policy must depend on **operation semantics**, not just method name or prior status.
 
-## 7. Idempotency key: bảo vệ thao tác ghi khỏi retry trùng
+## 7. Idempotency keys: protecting write operations against duplicate retries
 
-Đối với các thao tác POST/PATCH tạo side effect, API có thể hỗ trợ **idempotency key** theo contract để nhận diện một **ý định nghiệp vụ** cần thực hiện **một lần**, kể cả khi client gửi lại HTTP request.
+For side-effecting POST/PATCH operations, an API may support an **idempotency key** per contract identifying a single **business intent** to execute **once**, even if the client resends the HTTP request.
 
-### 7.1. Request có idempotency key
+### 7.1. Request with idempotency key
 
 ```http
 POST /v1/payments HTTP/1.1
@@ -483,23 +483,23 @@ Accept: application/json
 {"orderId":812,"amount":250000,"currency":"VND"}
 ```
 
-Header và cách biểu diễn giá trị trên đây chỉ là **ví dụ theo API contract**. Khi một provider sử dụng trường `Idempotency-Key` theo chuẩn/profile cụ thể, cần tuân thủ **cú pháp và yêu cầu của provider** (ví dụ kiểu giá trị, tính duy nhất, TTL và response cho request trùng). Không mặc định mọi API hỗ trợ header này.
+The header and value formatting above are **API contract examples**. When a provider uses `Idempotency-Key` per a specific standard/profile, follow the **provider's syntax and requirements** (e.g., value format, uniqueness, TTL, and duplicate-request response). Never assume all APIs support this header.
 
-### 7.2. Ý định nghiệp vụ mới phải có key mới
+### 7.2. New business intent requires a new key
 
-Quy tắc thực hành:
+Practical rules:
 
-- **Cùng một logical operation, khi retry:** dùng **cùng key**.
-- **Một thao tác mới**, dù số tiền giống hệt: tạo **key mới**.
-- **Cùng key nhưng payload khác:** server phải ngăn việc trộn hai ý định, thường báo lỗi theo contract.
-- **Key phải khó đoán, đủ duy nhất trong phạm vi được định nghĩa**, ví dụ UUID v4 được sinh bằng nguồn ngẫu nhiên an toàn.
-- **TTL của key** phải phù hợp với thời gian có khả năng retry, nhưng server/provider quyết định chính sách lưu.
+- **Same logical operation, on retry:** reuse the **same key**.
+- **A new operation**, even with identical amount: generate a **new key**.
+- **Same key with different payload:** the server must prevent mixing two intents, usually rejecting per contract.
+- **Keys must be unpredictable and sufficiently unique within the defined scope**, e.g., UUID v4 from a secure random source.
+- **Key TTL** must cover the plausible retry window, though the server/provider governs retention policy.
 
-Nếu client **tạo key khác mỗi lần retry**, nó đã phá vỡ ý nghĩa deduplication. Nếu dùng một key cho tất cả payments của một khách hàng, nó cũng có thể từ chối nhầm các payment độc lập.
+If a client **generates a different key on every retry**, it defeats deduplication. If it reuses one key across all payments for a customer, it can wrongly reject independent payments.
 
-### 7.3. Server cần deduplicate trước side effect
+### 7.3. Servers must deduplicate before side effects
 
-Luồng khái niệm:
+Conceptual flow:
 
 ```mermaid
 sequenceDiagram
@@ -510,92 +510,92 @@ sequenceDiagram
     C->>G: POST payment + Idempotency-Key K
     G->>P: Forward request K
     P->>DB: Atomic reserve/check K + operation fingerprint
-    DB-->>P: Chưa có K: cho phép thực hiện một lần
-    P->>DB: Tạo payment + ghi kết quả của K
-    Note over C,P: Response lần đầu có thể bị mất trên đường về
-    C->>G: Retry POST cùng K và payload
+    DB-->>P: K absent: allow single execution
+    P->>DB: Create payment + record result for K
+    Note over C,P: First response may be lost in transit
+    C->>G: Retry POST with same K and payload
     G->>P: Forward request K
-    P->>DB: Tra kết quả của K
-    DB-->>P: K đã xử lý: kết quả đã biết
-    P-->>C: Trả lại kết quả theo contract, không tạo payment mới
+    P->>DB: Look up result for K
+    DB-->>P: K already processed: known result
+    P-->>C: Return stored result per contract, no new payment
 ```
 
-Một server đúng cần xét **concurrent requests cùng key**, **fingerprint payload**, transaction/atomicity, lỗi giữa “reserve” và “commit”, thời hạn retention và kết quả đã hoàn thành/chưa hoàn thành.
+A proper server must handle **concurrent requests with the same key**, **payload fingerprinting**, transactions/atomicity, failures between “reserve” and “commit,” retention periods, and completed/in-progress states.
 
-Chỉ ghi một key vào cache sau khi side effect đã xảy ra **có thể quá muộn** nếu hai requests chạy đồng thời. Cần một cơ chế đồng bộ/atomic lưu kết quả theo contract, không tự xây dedup bằng một biến map không bền vững trong một instance khi hệ thống chạy nhiều replicas.
+Recording a key in cache only after the side effect happened **can be too late** if two requests run concurrently. Use an atomic/synchronized persistence mechanism per contract rather than a volatile in-memory map on a single replica.
 
-### 7.4. Không hứa “exactly-once” xuyên mọi hệ thống chỉ vì có header
+### 7.4. Never promise “exactly-once” across all systems just from a header
 
-Idempotency key giúp **giảm nguy cơ thực hiện trùng một logical operation**, nhưng toàn bộ chuỗi payment → event → webhook → downstream có thể có retries và lỗi riêng. Muốn xử lý end-to-end cần:
+An idempotency key helps **reduce duplicate execution of one logical operation**, yet the full chain—payment → event → webhook → downstream—has its own retries and failures. End-to-end reliability requires:
 
-- Idempotent business operations/unique constraints.
-- Transactional state management hoặc outbox khi phù hợp.
-- Dedupe ở consumer/downstream.
-- Reconciliation và cách tra trạng thái sau timeout.
-- Rõ ràng phạm vi key: per-user/per-tenant/per-endpoint/operation fingerprint.
+- Idempotent business operations / unique constraints.
+- Transactional state management or outbox where fitting.
+- Deduplication in consumers/downstreams.
+- Reconciliation and status lookup after timeouts.
+- Explicit key scoping: per-user / per-tenant / per-endpoint / operation fingerprint.
 
-Không gửi key chứa password, API token hoặc dữ liệu cá nhân thô. Một UUID ngẫu nhiên độc lập thường dễ quản lý hơn là ghép email/số thẻ vào key.
+Never embed passwords, API tokens, or raw personal data in keys. An independent random UUID is cleaner than concatenating emails or card numbers into keys.
 
-### 7.5. Khi endpoint không có idempotency support
+### 7.5. When an endpoint lacks idempotency support
 
-Không có key/contract đáng tin thì client nên:
+Without a reliable key/contract, the client should:
 
-1. Không tự retry thao tác ghi khi kết quả chưa xác định.
-2. Tra trạng thái qua API business identifier nếu có.
-3. Chờ xác nhận từ server qua response/webhook/reconciliation thích hợp.
-4. Báo “trạng thái chưa xác định” thay vì khẳng định thất bại.
-5. Khi cần, thiết kế lại API với idempotency support trước khi bật retry.
+1. Not automatically retry write operations when outcome is uncertain.
+2. Check status via a business-identifier API if available.
+3. Await server confirmation via response/webhook/reconciliation as appropriate.
+4. Report “outcome uncertain” rather than falsely claiming failure.
+5. Redesign APIs with idempotency support where needed before enabling retries.
 
-Đặc biệt, **một 504 từ gateway sau POST không chứng minh origin chưa tạo payment**.
+In particular, **a 504 from a gateway after POST does not prove the origin failed to create the payment**.
 
-## 8. Retry budget: giới hạn số lần, thời gian và tải
+## 8. Retry budget: capping attempts, time, and load
 
-Một retry policy phải có **điểm dừng rõ ràng**. Việc giới hạn chỉ bằng “tối đa 3 lần” đôi khi chưa đủ, bởi một request đơn lẻ có thể timeout lâu, hoặc các tầng client → gateway → service đều tự retry làm nhân số request lên rất lớn.
+A retry policy needs **clear stopping conditions**. Limiting solely to “max 3 times” is sometimes insufficient because a single attempt may take long to time out, or cascading layers client → gateway → service can multiply requests dramatically.
 
-### 8.1. Những giới hạn cần định nghĩa
+### 8.1. Limits to define
 
-| Giới hạn | Ý nghĩa | Ví dụ minh họa |
+| Limit | Meaning | Illustrative example |
 |---|---|---|
-| **Max attempts** | Tổng số lần gửi HTTP request, **kể cả lần đầu** | 3 attempts = 1 lần gốc + tối đa 2 retries |
-| **Max refresh attempts** | Số lần lấy credential mới do authentication failure | Tối đa 1 lần cho một logical GET |
-| **Per-attempt timeout** | Thời gian chờ từng request | Ví dụ 4 giây tùy API |
-| **Overall deadline** | Thời hạn chung cho toàn bộ logical operation | Ví dụ 10 giây kể cả backoff/refresh |
-| **Retryable status/exception** | Phân loại lỗi được retry | 429/503 cho GET, một số lỗi transport có điều kiện |
-| **Backoff** | Khoảng đợi tăng dần giữa các lần thử | Exponential backoff |
-| **Jitter** | Thêm độ ngẫu nhiên để các clients không retry cùng lúc | Randomized delay |
-| **Retry-After** | Thời điểm/thời gian server yêu cầu chờ | Ưu tiên khi hợp lệ, nhưng vẫn chịu deadline |
-| **Concurrency cap** | Số retries/refresh đang chạy song song | Không mở hàng trăm connections mới |
-| **Retry budget toàn hệ thống** | Tỷ lệ retries trên request thực | Ngăn retry storm trong sự cố lớn |
+| **Max attempts** | Total HTTP requests sent, **including the initial one** | 3 attempts = 1 initial + max 2 retries |
+| **Max refresh attempts** | Number of new-credential acquisitions on auth failure | Max 1 time per logical GET |
+| **Per-attempt timeout** | Wait limit per individual request | E.g., 4 seconds depending on API |
+| **Overall deadline** | Total time limit for the entire logical operation | E.g., 10 seconds including backoff/refresh |
+| **Retryable status/exception** | Classification of retryable failures | 429/503 for GET, selected transport errors conditionally |
+| **Backoff** | Increasing delay between attempts | Exponential backoff |
+| **Jitter** | Randomness added so clients do not retry simultaneously | Randomized delay |
+| **Retry-After** | Server-requested wait duration/timestamp | Honor when valid, still bounded by deadline |
+| **Concurrency cap** | Parallel retries/refreshes allowed | Prevent opening hundreds of new connections |
+| **System-wide retry budget** | Ratio of retries to real requests | Prevent retry storms during major outages |
 
-Các con số trong bảng **không phải giá trị chuẩn** cho mọi hệ thống; chúng là ví dụ. Endpoint thanh toán, GET dữ liệu tĩnh và hệ thống thời gian thực có nhu cầu khác nhau.
+Numbers in the table are **not universal standards**; they are examples. Payment endpoints, static data GETs, and real-time systems have different needs.
 
-### 8.2. Sơ đồ quyết định retry
+### 8.2. Retry decision diagram
 
 ```mermaid
 flowchart TD
-    A["Một HTTP attempt hoàn tất hoặc thất bại"] --> B{"Có nhận HTTP status?"}
-    B -- "Không" --> C["Phân loại transport và request đã được gửi tới đâu"]
-    B -- "Có" --> D{"Status / challenge?"}
-    D -- "401" --> E{"Flow cấp mới hợp lệ, chưa refresh, replay an toàn?"}
-    E -- "Có" --> F["Lấy credential mới và thử một lần có giới hạn"]
-    E -- "Không" --> G["Dừng, báo cần authentication/không rõ"]
-    D -- "403/404/409/412" --> H["Không retry mù, xử lý policy/contract"]
-    D -- "429/503 hoặc lỗi retryable" --> I["Đọc Retry-After, backoff và jitter"]
-    D -- "2xx" --> J["Hoàn tất theo response/contract"]
-    D -- "Khác" --> K["Phân loại theo status và endpoint semantics"]
-    C --> L{"Có thể replay an toàn, đủ attempts/deadline?"}
+    A["HTTP attempt completes or fails"] --> B{"HTTP status received?"}
+    B -- "No" --> C["Classify transport and how far request was sent"]
+    B -- "Yes" --> D{"Status / challenge?"}
+    D -- "401" --> E{"Valid renewal flow, not yet refreshed, replay-safe?"}
+    E -- "Yes" --> F["Fetch new credential and try once with cap"]
+    E -- "No" --> G["Stop, report auth required / uncertain"]
+    D -- "403/404/409/412" --> H["No blind retry; handle policy/contract"]
+    D -- "429/503 or retryable error" --> I["Read Retry-After, backoff, and jitter"]
+    D -- "2xx" --> J["Finish per response/contract"]
+    D -- "Other" --> K["Classify per status and endpoint semantics"]
+    C --> L{"Replay-safe, attempts/deadline remaining?"}
     I --> L
-    L -- "Không" --> M["Dừng, giữ trạng thái/điều tra"]
-    L -- "Có" --> N["Chờ, gửi lại theo policy"]
-    F --> O["Một HTTP attempt mới"]
+    L -- "No" --> M["Stop, preserve state / investigate"]
+    L -- "Yes" --> N["Wait, resend per policy"]
+    F --> O["New HTTP attempt"]
     N --> O
 ```
 
-Sơ đồ giả định biết rõ **method, body replayability và idempotency contract**. Không có policy toàn cầu an toàn cho mọi request HTTP.
+The diagram assumes full awareness of **method, body replayability, and idempotency contract**. No global retry policy is safe for all HTTP requests.
 
-### 8.3. Exponential backoff và jitter
+### 8.3. Exponential backoff and jitter
 
-Một công thức minh họa:
+An illustrative formula:
 
 ```text
 base = 200 milliseconds
@@ -606,46 +606,46 @@ maximumDelay = min(cap, base * 2^attemptIndex)
 actualDelay  = random(0, maximumDelay)  // full jitter
 ```
 
-Với full jitter, nhiều clients sẽ không đồng loạt retry đúng cùng giây. Tuy nhiên:
+With full jitter, clients avoid retrying simultaneously on the exact same second. Still:
 
-- Cần giới hạn overflow nếu attemptIndex lớn.
-- Nếu server có `Retry-After` hợp lệ, không được dùng jitter để **retry sớm hơn thời gian được yêu cầu**.
-- Khi deadline sắp hết, có thể **bỏ retry** thay vì chờ rồi gửi request quá hạn.
-- Không để client retry tự động thành một vòng lặp vô hạn khi 503 liên tục.
-- Đặt **rate/concurrency limits** chung, vì hàng nghìn clients có retry riêng vẫn có thể tạo tải cực lớn.
+- Guard against integer overflow for large `attemptIndex`.
+- When the server provides a valid `Retry-After`, never use jitter to **retry earlier than requested**.
+- When the deadline is nearly exhausted, **skip the retry** instead of sleeping and sending an expired attempt.
+- Never let client retries form an infinite loop on persistent 503s.
+- Enforce shared **rate/concurrency limits**, because thousands of independently retrying clients can still generate massive load.
 
-### 8.4. Retry ở nhiều tầng có thể khuếch đại tải
+### 8.4. Retrying at multiple layers amplifies load
 
 ```text
 SDK (3 attempts)
   -> Gateway (3 attempts)
      -> Microservice (3 attempts)
 
-Worst-case chain: 3 × 3 × 3 = 27 lần gọi downstream
-cho một logical request ở tầng SDK
+Worst-case chain: 3 × 3 × 3 = 27 downstream calls
+for a single logical request at the SDK layer
 ```
 
-Con số là minh họa cấu hình retry nhân lên giữa các tầng, không phải mặc định của mọi gateway. Cần quyết định **tầng nào sở hữu retry** và cách chuyển deadline/budget qua các service, tránh mỗi tầng đều “tự cứu” bằng retry nhiều lần.
+Numbers illustrate multiplicative retry configs across layers, not defaults for every gateway. Decide **which layer owns retries** and propagate deadlines/budgets across services instead of letting every layer “self-heal” with multiple retries.
 
-### 8.5. Circuit breaker và bulkhead
+### 8.5. Circuit breakers and bulkheads
 
-Khi upstream liên tục lỗi, retry liên tục có thể làm trầm trọng sự cố. Những cơ chế có thể kết hợp:
+When upstreams fail continuously, relentless retries worsen outages. Complementary controls:
 
-- **Circuit breaker:** tạm ngừng gửi request tới upstream có tỷ lệ lỗi cao; probe lại theo policy.
-- **Bulkhead/concurrency limit:** tránh một downstream chậm chiếm hết threads/connections.
-- **Timeout và cancellation:** dừng request vượt deadline, không giữ tài nguyên mãi.
-- **Queue/backpressure:** không tiếp tục nhận khối lượng work vượt khả năng xử lý.
+- **Circuit breaker:** temporarily pause sending requests to high-error-rate upstreams; probe again per policy.
+- **Bulkhead/concurrency limit:** stop one slow downstream from exhausting all threads/connections.
+- **Timeouts and cancellation:** abort requests exceeding deadlines without holding resources indefinitely.
+- **Queues/backpressure:** stop accepting work beyond processing capacity.
 
-Đây là kiểm soát **độ tin cậy**, không thay thế authentication/authorization hay idempotency.
+These are **reliability** controls, not replacements for authentication/authorization or idempotency.
 
-## 9. Retry-After: đọc đúng giá trị từ response
+## 9. Retry-After: reading values properly from responses
 
-Header **`Retry-After`** có hai dạng chính theo HTTP semantics:
+The **`Retry-After`** header takes two main forms under HTTP semantics:
 
-1. **`delay-seconds`:** số nguyên không âm, tính bằng giây.
-2. **`HTTP-date`:** thời điểm HTTP-date mà client nên đợi tới.
+1. **`delay-seconds`:** non-negative integer, in seconds.
+2. **`HTTP-date`:** HTTP-date timestamp until which the client should wait.
 
-### 9.1. Dạng delay-seconds
+### 9.1. delay-seconds form
 
 ```http
 HTTP/1.1 429 Too Many Requests
@@ -654,9 +654,9 @@ Content-Length: 0
 
 ```
 
-Client được hướng dẫn không nên retry trước khoảng 30 giây. Điều này **không buộc** client phải retry; nếu user đã hủy thao tác hoặc deadline nhỏ hơn 30 giây, **dừng** là phù hợp.
+The client is advised not to retry before roughly 30 seconds. This **does not force** the client to retry; if the user canceled or the remaining deadline is under 30 seconds, **stopping** is appropriate.
 
-### 9.2. Dạng HTTP-date
+### 9.2. HTTP-date form
 
 ```http
 HTTP/1.1 503 Service Unavailable
@@ -666,66 +666,66 @@ Content-Length: 0
 
 ```
 
-Đây là một ví dụ với timestamp giả định. Giá trị Retry-After là **ngày HTTP**, không phải số milliseconds Unix. Client cần parser HTTP-date phù hợp, xét thời gian hiện tại và clock skew theo policy.
+This example uses hypothetical timestamps. The `Retry-After` value is an **HTTP-date**, not Unix milliseconds. Clients need a proper HTTP-date parser accounting for current time and clock skew per policy.
 
-Không dùng cách tách dấu phẩy rồi parse một phần của ngày; một HTTP-date có thể chứa dấu phẩy như `Sun, ...`.
+Never split on commas and parse part of a date; an HTTP-date contains commas like `Sun, ...`.
 
-### 9.3. Retry-After còn xuất hiện trong redirect
+### 9.3. Retry-After also appears in redirects
 
-`Retry-After` cũng có ý nghĩa đối với một số response **3xx**, diễn đạt khoảng thời gian chờ tối thiểu trước khi thực hiện request được redirect. Vì vậy **không mặc định header chỉ dùng trong 429 và 503**; đọc status và context trước khi xử lý.
+`Retry-After` also has meaning on certain **3xx** responses, expressing the minimum wait duration before following the redirected request. Therefore, **never assume the header is used only in 429 and 503**; inspect status and context before acting.
 
-### 9.4. Nếu header không hợp lệ hoặc quá lớn?
+### 9.4. What if the header is invalid or huge?
 
-Client có thể:
+Clients can:
 
-- Bỏ qua Retry-After không hợp lệ theo contract và dùng backoff mặc định.
-- Áp **cap** phù hợp, hoặc quyết định **không retry** nếu thời gian chờ vượt deadline.
-- Tránh lập lịch vô hạn khi server gửi giá trị hàng ngày/năm hoặc header không thể parse.
-- Không biến số âm, số thực hoặc chuỗi tùy ý thành `delay-seconds` bằng cách làm tròn ngẫu nhiên.
+- Ignore invalid `Retry-After` per contract and fall back to default backoff.
+- Enforce a fitting **cap**, or choose **not to retry** when wait time exceeds the deadline.
+- Avoid scheduling infinite waits if a server emits values days/years ahead or unparseable strings.
+- Never coerce negative numbers, floats, or arbitrary strings into `delay-seconds` via guesswork rounding.
 
-Header do server gửi là dữ liệu để xử lý có kiểm soát; **không giao quyền khóa ứng dụng vô hạn** chỉ vì một giá trị lạ.
+Server-sent headers are untrusted inputs to handle carefully; **never hand over authority to stall the application indefinitely** due to an odd header value.
 
-### 9.5. Retry-After và rate-limit headers khác nhau
+### 9.5. Retry-After differs from rate-limit headers
 
-Một API có thể có thêm các trường như quota còn lại, reset time hoặc chính sách rate limit. Ý nghĩa/cú pháp của chúng phụ thuộc chuẩn/profile/provider và không thay thế HTTP status.
+An API may supply extra headers like remaining quota, reset time, or rate-limit policies. Their meanings/syntaxes depend on standards/profiles/providers and never replace HTTP status codes.
 
-Ví dụ `429` với `Retry-After: 30` khác `401 invalid_token`: **lấy token mới không nhất thiết giải quyết quota**, còn chờ 30 giây không làm token sai audience thành hợp lệ.
+For instance, `429` with `Retry-After: 30` differs from `401 invalid_token`: **fetching a new token does not necessarily restore quota**, and waiting 30 seconds will not make a wrong-audience token valid.
 
-## 10. Chủ động làm mới token và làm mới sau 401
+## 10. Proactive refresh and reactive refresh after 401
 
-Có hai chiến lược bổ sung nhau, nhưng cả hai đều cần giới hạn.
+These are two complementary strategies, both requiring strict bounds.
 
-### 10.1. Proactive refresh: trước khi hết hạn
+### 10.1. Proactive refresh: before expiration
 
-Client đã biết lifetime của token từ token endpoint có thể làm mới sớm để giảm request bị 401:
+A client knowing token lifetime from the token endpoint can refresh early to reduce 401s:
 
 ```text
-T0: token được cấp, expires_in=900
-T1: client tính renewal threshold có safety margin
-T2: client xin token mới qua flow đã được cấp phép
-T3: thay token đang dùng sau khi nhận response thành công
-T4: các HTTP requests mới dùng token mới
+T0: token issued, expires_in=900
+T1: client computes renewal threshold with safety margin
+T2: client requests new token via authorized flow
+T3: replace active token after successful response
+T4: new HTTP requests use the new token
 ```
 
-Ưu điểm: ít request bị 401. Nhược điểm: tạo tải lên issuer và cần xử lý expiry của refresh token/clock skew/concurrency.
+Pros: fewer requests hit 401. Cons: extra load on the issuer and requires handling refresh token expiry, clock skew, and concurrency.
 
-### 10.2. Reactive refresh: chỉ khi bị 401
+### 10.2. Reactive refresh: only upon 401
 
-Client gửi request, nhận 401, sau đó **nếu** có refresh flow hợp lệ thì:
+The client sends a request, receives 401, and **if** a valid refresh flow exists:
 
-1. Nhận diện đây là **resource API 401**, không phải token endpoint error hoặc CORS failure.
-2. Xác minh request đã dùng **access token** được cấp cho đúng API.
-3. Kiểm tra đã thử refresh cho logical operation này chưa.
-4. Gọi **authorization server/token endpoint**, không gửi refresh token tới resource API.
-5. Nếu có token mới hợp lệ, **đánh giá lại khả năng replay request**.
-6. Retry **tối đa một số nhỏ lần**, dưới deadline/budget.
-7. Nếu vẫn 401, **dừng**, không lặp vòng refresh → 401.
+1. Confirm this is a **resource API 401**, not a token endpoint error or CORS failure.
+2. Confirm the request sent an **access token** issued for the exact API.
+3. Check whether refresh was already attempted for this logical operation.
+4. Call the **authorization server/token endpoint**—never send the refresh token to the resource API.
+5. If a valid new token arrives, **re-evaluate whether the request is safe to replay**.
+6. Retry **at most a small bounded number of times** within deadline/budget.
+7. If still 401, **stop** rather than looping refresh → 401.
 
-Reactive refresh không phù hợp khi API luôn trả 401 do client cấu hình sai issuer hoặc gửi OIDC ID token thay access token.
+Reactive refresh is inappropriate when the API continuously returns 401 due to client issuer misconfiguration or sending OIDC ID tokens instead of access tokens.
 
-### 10.3. Refresh token là credential đặc biệt
+### 10.3. Refresh tokens are special credentials
 
-Một refresh token, nếu OAuth flow cấp, được dùng ở **token endpoint**, không được gửi trong:
+A refresh token, when issued by an OAuth flow, belongs at the **token endpoint** and must never be sent in:
 
 ```http
 GET /v1/orders/812 HTTP/1.1
@@ -734,11 +734,11 @@ Authorization: Bearer <REFRESH_TOKEN>
 
 ```
 
-Resource API phải kiểm tra token purpose/audience để từ chối token dùng sai mục đích. Refresh token thường nhạy cảm vì có thể xin access token mới; cần bảo vệ lưu trữ, rotation, expiration và revocation theo issuer.
+Resource APIs must validate token purpose/audience to reject misused tokens. Refresh tokens are highly sensitive because they can mint new access tokens; protect storage, rotation, expiration, and revocation per issuer rules.
 
-### 10.4. Ví dụ refresh token request
+### 10.4. Example refresh token request
 
-Ví dụ form-urlencoded tại token endpoint:
+Form-urlencoded example at the token endpoint:
 
 ```http
 POST /token HTTP/1.1
@@ -749,9 +749,9 @@ Accept: application/json
 grant_type=refresh_token&refresh_token=<REFRESH_TOKEN>&client_id=orders-client
 ```
 
-Đây là request **minh họa**, không mô tả toàn bộ client authentication. **Confidential client** còn có thể cần xác thực theo contract (ví dụ client authentication phương thức được issuer hỗ trợ). Không đưa `client_secret` trong public browser bundle.
+This is an **illustrative** request, not full client authentication. **Confidential clients** may also require authentication per contract (such as an issuer-supported client authentication method). Never embed `client_secret` in public browser bundles.
 
-Một response thành công có thể:
+A successful response may return:
 
 ```http
 HTTP/1.1 200 OK
@@ -767,11 +767,11 @@ Pragma: no-cache
 }
 ```
 
-Token response có thể **cấp refresh token mới** tùy policy. Client phải xử lý rotation và việc thay thế refresh token cũ đúng protocol; không tự giả định mọi lần refresh đều có trường `refresh_token` hoặc luôn thay đổi.
+The token response may **issue a new refresh token** depending on policy. Clients must handle rotation and replacing the old refresh token per protocol; never assume every refresh always includes `refresh_token` or always rotates it.
 
-### 10.5. Refresh thất bại
+### 10.5. Failed refresh
 
-Authorization server có thể trả:
+The authorization server may return:
 
 ```http
 HTTP/1.1 400 Bad Request
@@ -781,21 +781,21 @@ Cache-Control: no-store
 {"error":"invalid_grant"}
 ```
 
-`invalid_grant` ở token endpoint có thể phản ánh refresh token đã hết hạn, bị thu hồi, không hợp lệ hoặc không phù hợp client/grant. Đó **không phải** Bearer `invalid_token` của resource server.
+`invalid_grant` at the token endpoint can reflect an expired, revoked, invalid, or mismatched client/grant refresh token. It is **not** a resource server Bearer `invalid_token`.
 
-Khi refresh credential không còn hợp lệ, client thường phải **dừng refresh tự động**, xóa hoặc cách ly token state theo chính sách và yêu cầu user reauthentication hoặc vận hành xử lý service credential theo flow được phép.
+Once the refresh credential is no longer valid, clients normally must **halt automatic refreshes**, clear or isolate token state per policy, and require user reauthentication or service credential intervention via permitted flows.
 
-### 10.6. Token refresh không tăng permission tự động
+### 10.6. Token refresh does not automatically elevate permissions
 
-Nếu user bị thiếu `orders:write` và Orders API trả `403 insufficient_scope`, một refresh token exchange thông thường **không thể tự tăng quyền vượt những gì issuer đã cấp**. Có thể cần authorization/consent hoặc quy trình cấp quyền riêng.
+If a user lacks `orders:write` and Orders API returns `403 insufficient_scope`, an ordinary refresh token exchange **cannot escalate permissions beyond what the issuer granted**. Separate authorization/consent or permission-granting processes may be required.
 
-Không dùng refresh để lách 403, không gửi lại cùng request tới mọi endpoint chỉ để tìm endpoint ít kiểm tra quyền hơn.
+Never refresh to bypass 403, and never replay the same request against other endpoints hoping to find one with weaker permission checks.
 
-## 11. Refresh storm và single-flight coordination
+## 11. Refresh storms and single-flight coordination
 
-Một ứng dụng có 100 request đồng thời nhận `401` với token cũ. Nếu **mỗi request** đều gọi `POST /token`, authorization server có thể bị quá tải; tệ hơn, nếu dùng **refresh token rotation**, nhiều requests đồng thời có thể **dùng lại refresh token đã bị xoay**, kích hoạt reuse detection hoặc làm mất phiên.
+An app has 100 concurrent requests receive `401` with an old token. If **every request** calls `POST /token`, the authorization server can be overwhelmed; worse, under **refresh token rotation**, concurrent calls may **reuse a rotated refresh token**, triggering reuse detection and terminating the session.
 
-### 11.1. Ý tưởng single-flight
+### 11.1. The single-flight idea
 
 ```mermaid
 sequenceDiagram
@@ -803,44 +803,44 @@ sequenceDiagram
     participant R2 as Request B
     participant TM as Token Manager
     participant AS as Authorization Server
-    R1->>TM: Token T cũ bị 401
-    R2->>TM: Token T cũ bị 401
-    Note over TM: Một refresh đang chạy cho credential identity này
-    TM->>AS: POST /token (một lần)
-    AS-->>TM: Token T2 (refresh rotation nếu có)
+    R1->>TM: Old token T hit 401
+    R2->>TM: Old token T hit 401
+    Note over TM: One refresh in flight for this credential identity
+    TM->>AS: POST /token (once)
+    AS-->>TM: Token T2 (with rotation if applicable)
     TM-->>R1: T2
     TM-->>R2: T2
-    Note over R1,R2: Mỗi request quyết định retry an toàn hay không
+    Note over R1,R2: Each request independently decides if retry is safe
 ```
 
-**Single-flight** nghĩa là nhiều yêu cầu cùng cần refresh một credential có thể **chia sẻ một refresh operation**. Đây là pattern triển khai, không phải tính năng bắt buộc có sẵn trong mọi HTTP client.
+**Single-flight** means multiple callers needing a refresh for the same credential **share one refresh operation**. This is an implementation pattern, not a built-in guarantee of every HTTP client.
 
-### 11.2. Ranh giới phối hợp
+### 11.2. Coordination boundaries
 
-Điều phối refresh cần tính:
+Coordinating refreshes requires considering:
 
-- **Per-principal/client/token family:** không dùng token của Alice cho Bob.
-- **Process/thread:** các requests trong một JVM có thể dùng một in-flight future.
-- **Multi-instance:** có thể cần distributed coordination hoặc storage với compare-and-swap, tùy kiến trúc.
-- **Refresh token rotation:** cập nhật token state **atomic**, tránh refresh song song bằng token cũ.
-- **Failure:** nếu refresh lỗi, các callers đều nhận trạng thái failure đúng, không mỗi caller tự bắt đầu lại vô hạn.
-- **Cancellation:** một HTTP request bị user hủy không nhất thiết phải hủy refresh mà nhiều requests khác đang dùng; lifecycle cần thiết kế rõ.
+- **Per-principal/client/token family:** never share Alice's token with Bob.
+- **Process/thread:** requests within one JVM can share an in-flight future.
+- **Multi-instance:** may require distributed coordination or compare-and-swap storage depending on architecture.
+- **Refresh token rotation:** update token state **atomically**, avoiding parallel refreshes with stale tokens.
+- **Failure:** if refresh fails, all waiting callers receive the failure cleanly without each spawning new infinite retries.
+- **Cancellation:** one user-canceled HTTP request should not necessarily abort a shared refresh needed by other active requests; lifecycle must be designed cleanly.
 
-### 11.3. Không đánh đồng single-flight refresh với retry request
+### 11.3. Never equate single-flight refresh with request retry
 
-Một lần refresh thành công **không chứng minh 100 request đều có thể replay**. Mỗi request vẫn phải tự xét method, body, idempotency key, deadline và trạng thái đã gửi.
+One successful refresh **does not prove all 100 requests are safe to replay**. Each request must independently check method, body, idempotency key, deadline, and prior send state.
 
-Ví dụ một GET có thể được retry sau refresh với giới hạn. Một POST thanh toán bị mất response **không nên tự phát lại** chỉ vì token manager đã có access token mới.
+For example, a GET may safely retry within limits after refresh. A payment POST that lost its response **must not blindly replay** merely because the token manager obtained a new access token.
 
-### 11.4. Tránh “logout rồi request cũ refresh phiên trở lại”
+### 11.4. Preventing “logged out yet stale request revives the session”
 
-Nếu người dùng logout trong lúc một refresh đang chạy, cần kiểm tra **session/token generation** trước khi lưu token mới. Nếu không, refresh response đến muộn có thể tái đặt credential sau khi user đã đăng xuất.
+If a user logs out while an in-flight refresh is running, check **session/token generation** before persisting the new token. Otherwise, a late refresh response could re-store credentials after logout.
 
-Một thiết kế có thể gắn **generation/version** với token store; kết quả refresh chỉ được commit nếu phiên/chủ thể vẫn còn hợp lệ và generation chưa thay đổi. Không xem refresh response “thành công” là quyền hồi sinh một session đã bị thu hồi.
+A design can attach a **generation/version** to the token store; refresh results commit only if the session/principal remains valid and generation matches. Never treat a “successful” refresh response as permission to resurrect a revoked session.
 
-## 12. Thuật toán tổng quát: phân loại lỗi trước, replay sau
+## 12. General algorithm: classify error first, replay second
 
-Đây là **mã giả** cho một client gọi resource API có thể làm mới OAuth access token. Không phải mọi loại credential đều hỗ trợ `refreshAccessToken()`.
+Below is **pseudocode** for a client calling a resource API capable of refreshing OAuth access tokens. Not every credential type supports `refreshAccessToken()`.
 
 ```text
 executeWithLimitedRetry(requestSpec, tokenContext, policy):
@@ -906,37 +906,37 @@ executeWithLimitedRetry(requestSpec, tokenContext, policy):
     return exhaustedAttempts
 ```
 
-Các hàm trên đòi hỏi **API contract**, không tự suy ra khả năng replay chỉ từ status. Đặc biệt, khi `POST` có side effect và client không nhận response, một token mới **không** là điều kiện đủ để phát lại.
+These functions require an **API contract**, never guessing replayability from status alone. Specifically, when a side-effecting `POST` receives no response, a new token is **not** sufficient justification to replay.
 
-### 12.1. Tách hai bộ đếm
+### 12.1. Separate the two counters
 
-Giả sử chính sách là:
+Suppose policy is:
 
 ```text
-maxAttempts = 3             # bao gồm lần đầu
+maxAttempts = 3             # includes initial attempt
 maxAuthenticationRefresh = 1
-retryableStatuses = 429, 503  # áp dụng cho GET theo contract
+retryableStatuses = 429, 503  # applies to GET per contract
 overallDeadline = 10s
 ```
 
-Nếu lần đầu nhận `401`, refresh token một lần và request thứ hai nhận `503`, lần thứ ba có thể được thử theo backoff nếu còn deadline và GET an toàn. **Không phát sinh thêm vòng refresh** nếu lần thứ ba lại 401.
+If attempt 1 gets `401`, refreshes once, and attempt 2 gets `503`, attempt 3 may run after backoff if deadline allows and GET is safe. **Do not trigger another refresh cycle** if attempt 3 returns 401 again.
 
-### 12.2. Tại sao phải tách request spec khỏi attempts?
+### 12.2. Why separate request specs from attempts?
 
-Một logical request nên lưu những thông tin không thay đổi giữa retries:
+A logical request should retain details invariant across retries:
 
-- Method, URI được phép, body hoặc cách dựng lại body.
-- Content-Type/Accept và các request conditions.
-- **Stable idempotency key** cho cùng business operation.
-- Correlation ID với hệ thống giám sát theo contract.
-- Deadline tổng, số attempts/refresh đã dùng.
-- Principal/tenant/audience dự kiến.
+- Method, permitted URI, body or body-rebuilding strategy.
+- Content-Type/Accept and request conditions.
+- **Stable idempotency key** for the same business operation.
+- Correlation ID for monitoring per contract.
+- Overall deadline, used attempt/refresh counts.
+- Expected principal/tenant/audience.
 
-Nếu ở mỗi attempt client tạo **một idempotency key mới**, nó đã biến một retry thành **operation mới**. Nếu làm thay principal/tenant khi refresh, request cũng có thể không còn thuộc cùng logical operation nữa.
+If on every attempt the client generates **a new idempotency key**, it turns a retry into a **new operation**. If a refresh switches principal/tenant, the request may no longer belong to the same logical operation either.
 
-### 12.3. Tránh retry một response đã bị xử lý một phần
+### 12.3. Avoid retrying a partially processed response blindly
 
-Một HTTP response có thể có:
+An HTTP response might return:
 
 ```http
 HTTP/1.1 200 OK
@@ -946,19 +946,19 @@ Content-Length: 20000
 <JSON_BODY_DA_NHAN_MOT_PHAN>
 ```
 
-rồi connection bị ngắt. Client đã nhận status 200 nhưng **body chưa hoàn chỉnh**. Với GET, retry để lấy lại toàn bộ representation có thể hợp lý theo cache/ETag policy. Với streaming GET phát sự kiện hoặc tác vụ có side effect, không tự giả định restart không gây trùng.
+and then drop the connection. The client received status 200 yet an **incomplete body**. For GET, bounded retries to retrieve the full representation may make sense per cache/ETag policy. For event-streaming GETs or side-effecting endpoints, never assume restarting cannot duplicate work.
 
-Với `POST`, response body bị ngắt **không chứng minh operation chưa commit**. Idempotency/reconciliation vẫn cần.
+For `POST`, a truncated response body **does not prove the operation failed to commit**. Idempotency/reconciliation remains required.
 
-### 12.4. Nếu không thể xác định replayability?
+### 12.4. What if replayability cannot be determined?
 
-**Mặc định không tự retry**. Báo trạng thái chưa xác định và để caller hoặc workflow nghiệp vụ chọn hành động, đặc biệt với payment, transfer, order creation và email gửi ra bên ngoài.
+**Do not auto-retry by default.** Surface an uncertain status and let the caller or business workflow decide, especially for payments, transfers, order creation, and outbound emails.
 
-## 13. Java 11+: retry tối đa một GET sau khi có access token mới
+## 13. Java 11+: retrying at most one GET after acquiring a new access token
 
-Ví dụ dưới đây dùng **`java.net.http.HttpClient`** để gửi **GET** bằng Bearer token, đọc status 401 và, khi đã được **cấu hình cho phép** và có **token mới lấy từ cơ chế hợp lệ bên ngoài ví dụ**, gửi lại **đúng một lần**.
+The example below uses **`java.net.http.HttpClient`** to send a **GET** with a Bearer token, read status 401, and—when **explicitly enabled by config** and given a **new token supplied via a valid external mechanism**—retry **exactly once**.
 
-Điều này có chủ ý: bài không đưa refresh token vào resource API, không dạy hard-code client secret, và không giả lập một OAuth provider đầy đủ.
+This is deliberate: the lesson does not send refresh tokens to resource APIs, hard-code client secrets, or mock a full OAuth provider.
 
 ```java
 import java.io.IOException;
@@ -995,7 +995,7 @@ public final class LimitedBearerGetRetry {
     public static void main(String[] args) {
         String firstToken = System.getenv("ACCESS_TOKEN");
         if (firstToken == null || firstToken.isBlank()) {
-            System.err.println("Thiếu ACCESS_TOKEN của môi trường thử nghiệm.");
+            System.err.println("Missing test ACCESS_TOKEN.");
             return;
         }
 
@@ -1005,7 +1005,7 @@ public final class LimitedBearerGetRetry {
                 .build();
 
         try {
-            // Một request GET ban đầu.
+            // One initial GET request.
             HttpResponse<Void> first = sendGet(client, firstToken);
             System.out.println("Attempt 1 HTTP: " + first.statusCode());
 
@@ -1016,12 +1016,12 @@ public final class LimitedBearerGetRetry {
 
             List<String> challenges = first.headers()
                     .allValues("WWW-Authenticate");
-            System.out.println("401; số giá trị challenge: "
+            System.out.println("401; challenge header count: "
                     + challenges.size());
 
-            // Cờ vận hành cho phép mô phỏng một retry.
-            // Chỉ bật khi contract endpoint đã xác nhận Bearer và
-            // một hệ thống cấp token hợp lệ cung cấp token mới.
+            // Operational flag allowing simulation of one retry.
+            // Enable only when endpoint contract confirms Bearer and
+            // an authorized token system supplies the new token.
             boolean allowOneRetry = "true".equalsIgnoreCase(
                     System.getenv("ALLOW_ONE_AUTH_RETRY"));
             String renewedToken = System.getenv("RENEWED_ACCESS_TOKEN");
@@ -1031,78 +1031,78 @@ public final class LimitedBearerGetRetry {
                     || renewedToken.isBlank()
                     || renewedToken.equals(firstToken)) {
                 System.out.println(
-                        "Dừng: không có token mới/không được phép retry.");
+                        "Stopping: no new token or retry not permitted.");
                 return;
             }
 
-            // GET theo HTTP semantics an toàn/idempotent; không copy
-            // Authorization qua redirect khác origin.
+            // GET is safe/idempotent per HTTP semantics; never copy
+            // Authorization across cross-origin redirects.
             HttpResponse<Void> second = sendGet(client, renewedToken);
             System.out.println("Attempt 2 HTTP: " + second.statusCode());
             printMeaning(second.statusCode());
 
-            // Không có attempt 3; không refresh vô hạn.
+            // No attempt 3; no infinite refreshing.
         } catch (IOException e) {
-            System.err.println("Lỗi mạng/I-O; có thể không có status: "
+            System.err.println("Network/I-O error; status may be absent: "
                     + e.getClass().getSimpleName());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            System.err.println("Bị ngắt; không tiếp tục retry.");
+            System.err.println("Interrupted; stopping retries.");
         }
     }
 
     private static void printMeaning(int status) {
         if (status == 401) {
-            System.out.println("Credential vẫn không được chấp nhận.");
+            System.out.println("Credential still rejected.");
         } else if (status == 403) {
-            System.out.println("Principal/token không đủ quyền.");
+            System.out.println("Principal/token lacks sufficient permission.");
         } else if (status == 404) {
-            System.out.println("Resource không có hoặc bị che giấu.");
+            System.out.println("Resource absent or masked.");
         } else if (status == 429 || status == 503) {
-            System.out.println("Rate limit/tạm ngừng; cần backoff policy.");
+            System.out.println("Rate limit/unavailable; backoff policy needed.");
         } else if (status >= 300 && status < 400) {
-            System.out.println("Redirect; kiểm tra Location trước.");
+            System.out.println("Redirect; inspect Location first.");
         } else if (status >= 200 && status < 300) {
             System.out.println("HTTP success.");
         } else {
-            System.out.println("Xử lý theo API contract.");
+            System.out.println("Handle per API contract.");
         }
     }
 }
 ```
 
-### 13.1. Điều gì làm ví dụ này có giới hạn rõ?
+### 13.1. What makes this example's boundaries explicit?
 
-1. Chỉ minh họa **GET**, không gửi lại payment POST/PATCH có side effect.
-2. Có cờ **`ALLOW_ONE_AUTH_RETRY`**, mặc định không thử lại.
-3. Yêu cầu **token mới khác token cũ**; token mới do bên ngoài cấp đúng flow.
-4. **Một retry duy nhất** sau HTTP 401; kết thúc sau attempt thứ hai dù vẫn 401.
-5. `Redirect.NEVER`: có cơ hội đọc response 3xx thay vì tự chuyển credential.
-6. `BodyHandlers.discarding()` tiêu thụ body response hữu hạn rồi bỏ; không giữ stream chưa đóng.
-7. Không ghi nguyên credential ra console, không tắt xác minh TLS.
-8. Phân biệt `IOException`/`InterruptedException` với HTTP status 401/403.
+1. Illustrates **GET** only—never resends side-effecting payment POST/PATCH.
+2. Uses an **`ALLOW_ONE_AUTH_RETRY`** flag, disabled by default.
+3. Requires a **new token distinct from the old token**, supplied externally via proper flow.
+4. **One single retry** after HTTP 401; terminates after the second attempt even if still 401.
+5. `Redirect.NEVER`: lets code inspect 3xx responses instead of auto-forwarding credentials.
+6. `BodyHandlers.discarding()` consumes and drops finite bodies; avoids leaving unclosed streams.
+7. Prints no raw credentials to console, never disables TLS validation.
+8. Separates `IOException`/`InterruptedException` from HTTP 401/403 statuses.
 
-**Giới hạn:** ví dụ này **không triển khai refresh token**, không có shared refresh single-flight, tổng deadline xuyên nhiều attempts hay backoff cho 429/503. Production client cần bổ sung các thành phần đó theo contract và thư viện được sử dụng; không coi đây là một SDK tổng quát.
+**Limitations:** this example **does not implement refresh tokens**, shared single-flight refresh, overall multi-attempt deadlines, or backoff for 429/503. Production clients must add those components per contract and library; never treat this as a general-purpose SDK.
 
-### 13.2. Vì sao không parse Bearer challenge bằng dấu phẩy?
+### 13.2. Why not parse Bearer challenges by splitting on commas?
 
 ```http
 WWW-Authenticate: Bearer realm="orders", error="invalid_token", error_description="Expired"
 ```
 
-Đây là một challenge có nhiều auth-params. HTTP authentication có thể có **nhiều challenges** và quoted strings. Vì thế mã chỉ kiểm tra status, in **số giá trị challenge** để chẩn đoán; nếu muốn quyết định theo `error`, dùng **parser tuân thủ HTTP authentication grammar**, không dùng `split(",")`.
+This is a single challenge with multiple auth-params. HTTP authentication can include **multiple challenges** and quoted strings. Hence the code only checks status and prints **the count of challenge headers** for diagnostics; if branching on `error`, use a **parser compliant with HTTP authentication grammar**, never `split(",")`.
 
-### 13.3. Nếu cần response body để chẩn đoán
+### 13.3. If response bodies are needed for diagnostics
 
-Một response 401/403 có thể trả `application/problem+json`. Với Java, có thể dùng `BodyHandlers.ofString()` cho **body nhỏ và giới hạn**, kiểm tra `Content-Type`, parse JSON theo contract rồi xử lý `type`/`status`/`code`.
+A 401/403 response may return `application/problem+json`. In Java, `BodyHandlers.ofString()` can be used for **small, bounded bodies**, checking `Content-Type`, parsing JSON per contract, and reading `type`/`status`/`code`.
 
-Tuy nhiên `status` trong Problem Details là **advisory**, không được thay HTTP status thực. Không log nguyên body nếu nó chứa dữ liệu nhạy cảm. Với streaming body handlers, cần **đóng/tiêu thụ hoặc hủy stream** trong mọi nhánh lỗi.
+However, `status` in Problem Details is **advisory** and must never override actual HTTP status. Never log raw bodies containing sensitive info. With streaming body handlers, **close/consume or cancel streams** across every error branch.
 
-## 14. JavaScript fetch: retry GET có phối hợp refresh
+## 14. JavaScript fetch: retrying GET with coordinated refresh
 
-Đoạn JavaScript dưới đây tập trung vào **hai trách nhiệm tách biệt**: phối hợp một lần gọi cấp token mới và **chỉ replay GET** đúng một lần nếu token đã thay. Client thực phải cung cấp hàm refresh đúng OAuth flow hoặc BFF contract và giữ token an toàn.
+The JavaScript snippet below focuses on **two separate responsibilities**: coordinating a single new-token call and **replaying only GET** exactly once if the token changed. Real clients must supply a refresh function compliant with OAuth/BFF contracts and keep tokens secure.
 
-### 14.1. Single-flight trong một JavaScript execution context
+### 14.1. Single-flight in a JavaScript execution context
 
 ```javascript
 function createRefreshCoordinator(refreshAccessToken) {
@@ -1121,14 +1121,14 @@ function createRefreshCoordinator(refreshAccessToken) {
 }
 ```
 
-Nếu 20 requests đồng thời gọi `refreshOnce()` trong cùng execution context, chúng có thể cùng nhận **một Promise** thay vì gọi token endpoint 20 lần. Nhưng:
+If 20 concurrent requests call `refreshOnce()` in the same execution context, they share **one Promise** instead of calling the token endpoint 20 times. Still:
 
-- Đây **không phải** distributed lock giữa nhiều browser tabs, workers hoặc backend replicas.
-- Cần key theo **principal/client/token family** khi ứng dụng quản lý nhiều sessions.
-- `refreshAccessToken()` phải tuân thủ rotation/expiry và bảo vệ credential.
-- Khi refresh lỗi, application phải kết thúc/đăng nhập lại theo contract; không retry vòng vô hạn.
+- This is **not** a distributed lock across browser tabs, workers, or backend replicas.
+- Key by **principal/client/token family** when managing multiple sessions.
+- `refreshAccessToken()` must enforce rotation/expiry and protect credentials.
+- When refresh fails, the app must stop/re-login per contract; never loop infinitely.
 
-### 14.2. Gửi GET hai lần tối đa
+### 14.2. Sending GET at most twice
 
 ```javascript
 async function getOrderWithOneAuthRetry({
@@ -1151,29 +1151,29 @@ async function getOrderWithOneAuthRetry({
   let response = await send(tokenUsed); // Attempt 1
 
   if (response.status === 401) {
-    // Giải phóng body trước khi bỏ response của attempt 1.
+    // Release body before discarding attempt 1 response.
     if (response.body) await response.body.cancel();
 
-    // Nếu request khác đã refresh thì dùng token mới đó.
+    // If another request already refreshed, use that newer token.
     const current = await readCurrentAccessToken();
     const newToken = current !== tokenUsed
       ? current
       : await refreshOnce();
 
     if (!newToken || newToken === tokenUsed) {
-      throw new Error("Không lấy được access token mới hợp lệ");
+      throw new Error("Could not obtain a valid new access token");
     }
-    response = await send(newToken);  // Attempt 2: chỉ GET
+    response = await send(newToken);  // Attempt 2: GET only
   }
 
   if (response.status === 401) {
-    throw new Error("Authentication vẫn thất bại; dừng retry");
+    throw new Error("Authentication still failing; stopping retry");
   }
   if (response.status === 403) {
-    throw new Error("Không đủ quyền trên order này");
+    throw new Error("Insufficient permission for this order");
   }
   if (response.status === 404) {
-    throw new Error("Không tìm thấy hoặc không được thấy order");
+    throw new Error("Order not found or inaccessible");
   }
   if (response.status === 204) return null;
   if (!response.ok) {
@@ -1183,25 +1183,25 @@ async function getOrderWithOneAuthRetry({
   const contentType = (response.headers.get("content-type") ?? "")
     .split(";", 1)[0].trim().toLowerCase();
   if (contentType !== "application/json") {
-    throw new Error("Body không phải JSON theo contract");
+    throw new Error("Body is not JSON per contract");
   }
   return await response.json();
 }
 ```
 
-Ví dụ này chỉ phù hợp nếu **GET endpoint dùng Bearer token và cho phép reactive refresh khi nhận 401 theo contract**. Nếu response 401 là do sai audience/issuer, token refresh liên tục vô ích; đoạn code chỉ thử một lần, nhưng production cần thêm phân loại challenge, cancellation, timeout và telemetry.
+This example fits only when the **GET endpoint uses Bearer tokens and permits reactive refresh upon 401 per contract**. If 401 stems from wrong audience/issuer, continuous refreshing is futile; the code tries once, though production adds challenge classification, cancellation, timeouts, and telemetry.
 
-**Với fetch, HTTP 401/403 thường tạo một `Response` chứ không khiến Promise tự reject.** DNS/TLS/network/CORS/redirect bị chặn có thể khiến fetch reject mà script **không đọc được HTTP status**. Đừng nhầm lỗi fetch với một 401 đã xác nhận.
+**With `fetch`, HTTP 401/403 normally resolves a `Response` rather than rejecting the Promise.** DNS/TLS/network/CORS/blocked redirects can reject `fetch` leaving the script **unable to read any HTTP status**. Never confuse a fetch rejection with a confirmed 401.
 
-### 14.3. Không dùng hàm này cho POST thanh toán
+### 14.3. Do not use this function for payment POSTs
 
-Hàm trên chủ động dùng `method: "GET"`. Không thay thành `POST` với body payment rồi giữ cùng nhánh retry trừ khi API hỗ trợ **idempotency/replay semantics rõ ràng**, và client có thể dựng lại body cũng như xác định request cũ đã xảy ra hay chưa.
+The function above intentionally uses `method: "GET"`. Never swap in `POST` with a payment body while keeping the same retry branch unless the API explicitly supports **clear idempotency/replay semantics**, and the client can rebuild the body and verify whether the prior request ran.
 
-Nếu muốn retry POST, thiết kế **logical operation key**, lưu idempotency key ổn định và tích hợp tra trạng thái/reconciliation theo contract. **Token refresh và operation deduplication là hai cơ chế tách biệt.**
+To retry POST, design a **logical operation key**, preserve a stable idempotency key, and integrate status lookup/reconciliation per contract. **Token refresh and operation deduplication are two separate mechanisms.**
 
-### 14.4. Browser CORS và WWW-Authenticate
+### 14.4. Browser CORS and WWW-Authenticate
 
-Nếu frontend gọi cross-origin API, JavaScript có thể không đọc được `WWW-Authenticate` trừ khi response có CORS policy và:
+When a frontend calls a cross-origin API, JavaScript cannot read `WWW-Authenticate` unless the response has CORS policies and:
 
 ```http
 Access-Control-Allow-Origin: https://app.example.test
@@ -1210,44 +1210,44 @@ Vary: Origin
 
 ```
 
-Không viết logic refresh chỉ dựa vào một header browser **không được expose**. CORS preflight là cơ chế browser kiểm tra chính sách cross-origin, **không xác thực user** và không cấp quyền trên order.
+Do not build refresh logic relying on a header the browser **does not expose**. CORS preflight is a browser cross-origin check; it **does not authenticate users** or grant permissions on orders.
 
-## 15. Cache, gateway, redirect, browser và giới hạn của response
+## 15. Caching, gateways, redirects, browsers, and response boundaries
 
-Một credential còn hạn hay hết hạn có thể không phải nguyên nhân duy nhất gây lỗi. **HTTP intermediaries** có thể sinh/cached response, điều hướng request hoặc thay representation mà client nhận được.
+An active vs. expired credential may not be the only cause of failure. **HTTP intermediaries** can emit/cache responses, redirect requests, or alter representations received by the client.
 
-### 15.1. Gateway có thể tạo 401 trước khi ứng dụng nhìn thấy request
+### 15.1. Gateways can emit 401 before the app sees the request
 
 ```text
 Client
    |
    v
 CDN / WAF / API Gateway
-   |--- 401 invalid_token do token verification ở gateway
-   |--- 403 do WAF/IP/network/security policy
-   |--- 429 do quota/rate limiting
-   |--- 503/504 do upstream unavailable/timeout
+   |--- 401 invalid_token from gateway token verification
+   |--- 403 from WAF/IP/network/security policy
+   |--- 429 from quota/rate limiting
+   |--- 503/504 from upstream unavailable/timeout
    v
 Orders API / Resource Server
-   |--- 401 khi credential chưa được chấp nhận
-   |--- 403/404 khi không được quyền object
+   |--- 401 when credential is rejected
+   |--- 403/404 when lacking object permission
    v
 Database / Policy Engine
 ```
 
-**Cùng một status có thể do các tầng khác nhau tạo.** Nếu client nhận 401 nhưng controller Java không có access log, request có thể đã bị gateway chặn từ trước. Điều tra bằng request ID/trace và log từng chặng, không mặc định “JWT trong origin hết hạn”.
+**The same status can come from different layers.** If the client gets 401 while the Java controller has no access log, the gateway may have blocked it earlier. Diagnose via request IDs/traces and per-hop logs rather than assuming “origin JWT expired.”
 
-Gateway xác minh Bearer token cần:
+A Bearer-verifying gateway must:
 
-- Chọn đúng issuer/audience/token purpose.
-- Loại bỏ hoặc ghi đè trusted identity headers do Internet client tự gửi.
-- Chuyển principal/claims qua trust boundary đã bảo vệ.
-- Không coi việc token đã qua gateway là đủ để bỏ object-level authorization ở origin.
-- Không lưu bearer token nguyên văn trong logs.
+- Validate the exact issuer/audience/token purpose.
+- Strip or overwrite client-supplied trusted identity headers.
+- Forward principal/claims across a protected trust boundary.
+- Never treat passing the gateway as sufficient to skip object-level authorization at the origin.
+- Never log raw bearer tokens.
 
-### 15.2. Cache một phản hồi riêng tư có thể gây lỗi khó hiểu
+### 15.2. Caching a private response causes confusing failures
 
-Một response liên quan credential người dùng nên có cache policy phù hợp:
+A response tied to user credentials should set appropriate cache policies:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -1258,15 +1258,15 @@ Cache-Control: no-store
 {"type":"about:blank","title":"Unauthorized","status":401}
 ```
 
-`no-store` là ví dụ bảo vệ response không muốn lưu; không phải mọi `401` theo HTTP bắt buộc có directive này. Nhưng nếu một proxy được cấu hình **cache lỗi theo URL** mà không xét authentication/cache key, client có thể tiếp tục thấy **401 cũ** dù đã gửi token mới.
+`no-store` prevents unwanted caching of sensitive error responses; not every HTTP `401` strictly mandates this directive. Yet if a proxy is configured to **cache errors by URL** without accounting for authentication/cache keys, clients can keep receiving a **stale 401** even after sending a new token.
 
-Đối với request có `Authorization`, **RFC 9111** định nghĩa các hạn chế về shared cache và những điều kiện có thể cho phép tái sử dụng. Không mặc định “có Authorization là CDN luôn an toàn” hoặc “đưa `Vary: Authorization` là đã đủ”.
+For requests carrying `Authorization`, **RFC 9111** specifies shared-cache restrictions and conditions permitting reuse. Never assume “with Authorization, CDNs are always safe” or “adding `Vary: Authorization` suffices.”
 
-Đối với session cookie/custom API key headers, không tự tin chúng kích hoạt y hệt các quy tắc dành cho `Authorization`. Thiết kế cache controls, key/isolation và invalidation rõ ràng.
+For session cookies/custom API key headers, never trust that they trigger identical rules to `Authorization`. Design explicit cache controls, isolation keys, and invalidation.
 
-### 15.3. Expiry và 304 Not Modified
+### 15.3. Expiry and 304 Not Modified
 
-Client có cache của một order và gửi:
+A client holds a cached order and sends:
 
 ```http
 GET /v1/orders/812 HTTP/1.1
@@ -1276,13 +1276,13 @@ If-None-Match: "order-812-v4"
 
 ```
 
-Một `304 Not Modified` **không có response content** và không phải token cấp quyền. Nếu access token hết hạn/bị thu hồi hoặc principal mất quyền, **không dùng ETag khớp để bỏ qua authentication/authorization** rồi phục vụ body riêng tư đã cache sai người.
+A `304 Not Modified` **has no response content** and is not an authorization token. If an access token expired/was revoked or the principal lost permission, **never let a matching ETag bypass authentication/authorization** to serve private cached bodies to the wrong party.
 
-Credential expiry, response freshness và resource validator **là ba điều kiện khác nhau**.
+Credential expiry, response freshness, and resource validators **are three distinct conditions**.
 
-### 15.4. Redirect có thể làm mất hoặc lộ credential
+### 15.4. Redirects can lose or leak credentials
 
-Giả sử client gửi GET với access token:
+Suppose a client sends GET with an access token:
 
 ```http
 GET /v1/orders/812 HTTP/1.1
@@ -1295,19 +1295,19 @@ Content-Length: 0
 
 ```
 
-Đích `other.example.test` là **origin khác**. Không chuyển bearer token/API key tới host mới chỉ vì có `Location`. Một số HTTP clients tự loại bỏ Authorization khi redirect khác origin, nhưng ứng dụng nhạy cảm nên kiểm tra chính sách/library.
+The target `other.example.test` is a **different origin**. Never forward bearer tokens/API keys to a new host just because `Location` appeared. Some HTTP clients strip Authorization across origins, yet sensitive apps must verify library/policy behavior.
 
-Đối với `POST`:
+For `POST`:
 
-- `301`/`302` có thể liên quan thay đổi method ở một số clients theo ngữ nghĩa lịch sử.
-- `303` hướng client tới retrieval request, thường GET.
-- `307`/`308` bảo toàn method/body theo semantics của chúng.
+- `301`/`302` can trigger method changes in some clients for historical reasons.
+- `303` directs clients to a retrieval request, usually GET.
+- `307`/`308` preserve method/body per semantics.
 
-Không tự phát lại **refresh token request** hoặc payment POST sau redirect chưa được tin. Với SDK, **tắt auto-redirect** để quan sát từng hop và đánh giá origin/scheme/method/body là một lựa chọn an toàn.
+Never automatically replay a **refresh token request** or payment POST across an untrusted redirect. In SDKs, **disabling auto-redirect** to inspect each hop and evaluate origin/scheme/method/body is safe practice.
 
-### 15.5. Redirect tới login page khác 401
+### 15.5. Redirecting to a login page differs from 401
 
-Một ứng dụng cookie-based có thể dùng:
+A cookie-based app may use:
 
 ```http
 HTTP/1.1 302 Found
@@ -1316,13 +1316,13 @@ Content-Length: 0
 
 ```
 
-cho navigation chưa đăng nhập. Nếu SDK tự follow, cuối cùng nó có thể nhận **200 HTML login page**. Điều này không có nghĩa business API trả JSON thành công. Client phải quan sát **redirect chain và Content-Type**, không cứ 200 là parse JSON.
+for unauthenticated browser navigation. If an SDK auto-follows it, it may end up with a **200 HTML login page**. That does not mean the business API returned valid JSON. Clients must inspect the **redirect chain and Content-Type**, rather than parsing JSON blindly on 200.
 
-Nếu request POST đã gửi trước login redirect, **không tự gửi lại payload cũ sau khi user đăng nhập** trừ khi có thiết kế replay/idempotency phù hợp. Việc user đăng nhập lại không chứng minh POST trước chưa chạy.
+If a POST was sent before a login redirect, **never auto-replay the old payload after user re-login** unless proper replay/idempotency exists. Re-logging in does not prove the prior POST did not execute.
 
-### 15.6. Content negotiation không đổi authentication
+### 15.6. Content negotiation does not alter authentication
 
-Client gửi:
+Client sends:
 
 ```http
 GET /v1/orders/812 HTTP/1.1
@@ -1333,18 +1333,18 @@ Accept-Language: vi
 
 ```
 
-Server vẫn có thể trả `401`, không phải `200`, dù `Accept` yêu cầu JSON. Body lỗi có thể là:
+The server still returns `401`, not `200`, even though `Accept` asked for JSON. Error bodies may be:
 
-- `application/problem+json` theo RFC 9457.
-- JSON riêng của API.
-- HTML do gateway/WAF tạo.
-- Không có body.
+- `application/problem+json` per RFC 9457.
+- Custom API JSON.
+- Gateway/WAF-generated HTML.
+- Empty body.
 
-`Accept`/`Accept-Language` chỉ ảnh hưởng representation theo contract, **không gia hạn token hay nâng quyền**. Client cần đọc **status + Content-Type thực nhận** trước khi parse, không dựa vào chuỗi chữ “expired” trong body như một protocol field bất biến.
+`Accept`/`Accept-Language` only affect representations per contract; **they do not renew tokens or elevate permissions**. Clients must read **actual received status + Content-Type** before parsing, rather than treating the English word “expired” in body text as an invariant protocol field.
 
-### 15.7. Browser CORS/preflight và token hết hạn
+### 15.7. Browser CORS/preflight and expired tokens
 
-Nếu browser muốn gửi:
+If a browser wants to send:
 
 ```http
 GET /v1/orders/812 HTTP/1.1
@@ -1354,7 +1354,7 @@ Authorization: Bearer <TOKEN>
 
 ```
 
-thường có CORS preflight:
+a CORS preflight typically precedes it:
 
 ```http
 OPTIONS /v1/orders/812 HTTP/1.1
@@ -1365,9 +1365,9 @@ Access-Control-Request-Headers: authorization
 
 ```
 
-Preflight **không phải GET đã xác thực**. Một gateway yêu cầu Bearer cho mọi OPTIONS có thể chặn preflight, khiến JavaScript chỉ thấy lỗi CORS **trước khi GET thực được gửi**.
+Preflight **is not an authenticated GET**. A gateway requiring Bearer tokens on every OPTIONS can block preflight, leaving JavaScript with a CORS error **before the actual GET is ever sent**.
 
-Một response preflight phù hợp có thể:
+A proper preflight response might look like:
 
 ```http
 HTTP/1.1 204 No Content
@@ -1378,45 +1378,45 @@ Vary: Origin
 
 ```
 
-Ngay cả khi preflight thành công, GET thực vẫn cần token hợp lệ và quyền trên order. **CORS không phải authorization**, vì cURL và server-side clients không bị chính sách CORS của browser chi phối.
+Even when preflight succeeds, the actual GET still requires a valid token and order permissions. **CORS is not authorization**, since cURL and server-side clients are unaffected by browser CORS policies.
 
-### 15.8. Fetch có thể không đọc được 401 dù gateway đã trả
+### 15.8. Fetch may fail to read 401 even when the gateway returned it
 
-Nếu gateway gửi 401 nhưng **thiếu Access-Control-Allow-Origin** cho origin được phép, browser có thể không expose status/body cho JS. Frontend có thể thấy `TypeError: Failed to fetch` thay vì `response.status === 401`.
+If a gateway emits 401 yet **lacks `Access-Control-Allow-Origin`** for an allowed origin, the browser hides status/body from JS. The frontend sees `TypeError: Failed to fetch` instead of `response.status === 401`.
 
-Đừng tự refresh token khi gặp mọi CORS/network error. Kiểm tra CORS headers **cả trên response lỗi**, gateway logs và request ID.
+Do not trigger token refresh on every CORS/network error. Inspect CORS headers **on error responses too**, gateway logs, and request IDs.
 
-### 15.9. Session cookie và CSRF khi gửi lại request
+### 15.9. Session cookies and CSRF when resending requests
 
-Cookie session có thể được browser tự gửi theo domain/path/SameSite/credentials mode. Với request ghi dựa trên cookie, cần CSRF controls như token và Origin checks theo thiết kế.
+Session cookies can be auto-attached by browsers per domain/path/SameSite/credentials mode. For cookie-authenticated write requests, apply CSRF controls like tokens and Origin checks per design.
 
-`HttpOnly` ngăn script đọc cookie trực tiếp qua `document.cookie` nhưng **không ngăn browser gửi cookie tự động**. `SameSite` hỗ trợ hạn chế một số cross-site requests nhưng không thay thế mọi kiểm soát CSRF.
+`HttpOnly` stops scripts from reading cookies directly via `document.cookie`, yet **does not stop browsers from attaching cookies automatically**. `SameSite` mitigates some cross-site requests yet does not replace all CSRF protections.
 
-Nếu session hết hạn, user đăng nhập lại rồi client tự phát lại POST trước đó, cần bảo đảm không tạo side effect ngoài ý muốn. Bảo mật session và idempotency đều phải đúng.
+If a session expired, the user re-logs in, and the client replays an earlier POST, ensure no unintended duplicate side effects happen. Both session security and idempotency must hold.
 
-### 15.10. HTTP/1.1, HTTP/2 và HTTP/3 không đổi retry semantics
+### 15.10. HTTP/1.1, HTTP/2, and HTTP/3 do not change retry semantics
 
-| Đặc điểm | HTTP/1.1 | HTTP/2 | HTTP/3 |
+| Aspect | HTTP/1.1 | HTTP/2 | HTTP/3 |
 |---|---|---|---|
-| Bearer credential | `Authorization: Bearer ...` | `authorization: Bearer ...` trong header block | Cùng ngữ nghĩa trên QUIC |
-| 401/403 status | Status line, ví dụ `HTTP/1.1 401 Unauthorized` | `:status: 401` / `:status: 403` | `:status: 401` / `:status: 403` |
-| Body framing | Content-Length/chunked/close theo trường hợp | DATA frames/stream completion | QUIC stream completion |
-| Retry sau timeout | Phụ thuộc method/idempotency/đã gửi | **Vẫn** cần xét operation, stream reset | **Vẫn** cần xét operation và replay risk |
-| Một request có thể bị xử lý dù client mất response? | Có | Có | Có |
+| Bearer credential | `Authorization: Bearer ...` | `authorization: Bearer ...` in header block | Same semantics over QUIC |
+| 401/403 status | Status line, e.g., `HTTP/1.1 401 Unauthorized` | `:status: 401` / `:status: 403` | `:status: 401` / `:status: 403` |
+| Body framing | Content-Length/chunked/close per case | DATA frames/stream completion | QUIC stream completion |
+| Retry after timeout | Depends on method/idempotency/send state | **Still** requires operation check, stream reset check | **Still** requires operation and replay-risk check |
+| Can a request be processed even if client lost response? | Yes | Yes | Yes |
 
-HTTP/2/3 không dùng HTTP/1.1 reason phrase trên wire. Việc HTTP/3 dựa trên QUIC không biến một POST chưa có response thành thao tác an toàn để tự phát lại.
+HTTP/2/3 omits HTTP/1.1 reason phrases on the wire. Running HTTP/3 over QUIC does not make a response-less POST safe to automatically replay.
 
-### 15.11. Early data và nguy cơ replay
+### 15.11. Early data and replay risk
 
-TLS early data (0-RTT) có thể bị replay trong các điều kiện nhất định; status **`425 Too Early`** cho phép server cho biết nó không muốn xử lý request có nguy cơ được phát trong early data.
+TLS early data (0-RTT) can be replayed under certain conditions; status **`425 Too Early`** lets a server indicate it refuses requests risking replay in early data.
 
-Với request có side effect, client và server phải tuân thủ chính sách 0-RTT/early-data theo protocol. Không giải quyết 425 bằng cách **gửi lặp y hệt POST qua mọi connection**; retry, nếu phù hợp, phải tránh early data/replay rủi ro và tuân thủ idempotency contract.
+For side-effecting requests, clients and servers must obey 0-RTT/early-data protocol policies. Never resolve 425 by **blindly resending the exact POST across connections**; retries, if suitable, must avoid early-data replay risks and honor idempotency contracts.
 
-## 16. Bảo mật credential và dấu vết retry
+## 16. Credential security and retry telemetry
 
-### 16.1. Điều tuyệt đối không log
+### 16.1. What must never be logged
 
-Tránh ghi nguyên:
+Never log verbatim:
 
 ```http
 Authorization: Bearer <ACCESS_TOKEN>
@@ -1425,9 +1425,9 @@ X-API-Key: <API_KEY>
 Proxy-Authorization: Basic <PROXY_CREDENTIAL>
 ```
 
-hoặc body `POST /token` chứa refresh token/client secret. Access token và refresh token là **bearer credentials có thể bị tái sử dụng** khi còn hiệu lực; retry loops có thể làm secret xuất hiện lặp đi lặp lại trong logs/traces.
+or `POST /token` bodies holding refresh tokens/client secrets. Access tokens and refresh tokens are **bearer credentials reusable** while valid; retry loops can repeat secrets endlessly across logs/traces.
 
-Các trường audit hữu ích nhưng ít nhạy cảm hơn:
+Useful yet less sensitive audit fields:
 
 ```text
 requestId=...
@@ -1439,60 +1439,60 @@ refreshAttemptCount=1
 status=401
 issuerId=trusted-issuer
 resourceRoute=/v1/orders/{id}
-principalId=internal-safe-id (theo policy)
+principalId=internal-safe-id (per policy)
 durationMs=...
 ```
 
-Không log nguyên Authorization, Cookie, API key, refresh token, OAuth code, code_verifier, password hoặc ID token. Nếu log có principal/tenant, kiểm soát quyền truy cập và retention.
+Never log raw Authorization, Cookie, API keys, refresh tokens, OAuth codes, `code_verifier`, passwords, or ID tokens. When logs include principal/tenant IDs, control access and retention.
 
-### 16.2. Giữ token đúng origin/audience
+### 16.2. Keep tokens scoped to the right origin/audience
 
-Một token của Orders API không được gửi sang:
+An Orders API token must never be sent to:
 
-- Payment API có audience khác.
-- Host xuất hiện trong redirect chưa được xác minh.
-- Forward proxy chỉ đang đòi `Proxy-Authorization`.
-- Endpoint thu thập logs/analytics.
+- A Payment API with a different audience.
+- An unverified host in a redirect.
+- A forward proxy merely asking for `Proxy-Authorization`.
+- Log/analytics collection endpoints.
 
-Không tắt TLS certificate/hostname verification để “khắc phục” lỗi 401. Lỗi TLS phải được chẩn đoán ở tầng kết nối, không phải bằng cách hạ bảo mật.
+Never disable TLS certificate/hostname verification to “fix” a 401 error. TLS errors belong at the transport layer, never solved by weakening security.
 
-### 16.3. Retry amplification là một rủi ro bảo mật và ổn định
+### 16.3. Retry amplification is a security and stability risk
 
-Một attacker có thể cố gây 401/429/503 liên tục khiến client tự gửi lại nhiều lần, tiêu thụ tài nguyên và làm lộ thêm request metadata. Giới hạn attempts, overall deadlines, retry budget, concurrency cap và backoff sẽ giảm nguy cơ.
+An attacker can intentionally trigger 401/429/503 responses to force clients into repeated retries, consuming resources and leaking extra request metadata. Capping attempts, overall deadlines, retry budgets, concurrency limits, and backoff reduces this risk.
 
-Với credential refresh, cần rate-limit/monitoring phù hợp ở authorization server, xử lý token rotation và ngăn replay. Không để người dùng chưa xác thực làm hệ thống phát refresh requests vô hạn.
+For credential refreshes, apply rate limiting/monitoring at the authorization server, enforce token rotation, and prevent replay. Never let unauthenticated callers drive infinite refresh requests.
 
-### 16.4. Không biến 401 thành “đăng nhập bằng tài khoản mạnh hơn”
+### 16.4. Never turn 401 into “log in with a stronger account”
 
-Nếu service nhận 403 hoặc 401, một fallback kiểu:
+If a service receives 403 or 401, a fallback like:
 
 ```text
 try user token
 if forbidden: retry with global admin token
 ```
 
-là **bypass authorization nguy hiểm** trừ khi có một delegation/impersonation policy chính thức, audit đầy đủ và quyền được giới hạn. Đừng dùng token admin để che lỗi thiếu quyền người dùng.
+is a **dangerous authorization bypass** unless governed by an explicit, fully audited, strictly scoped delegation/impersonation policy. Never use admin tokens to mask missing user permissions.
 
-### 16.5. Không tự lưu refresh token trong browser một cách tùy tiện
+### 16.5. Never store refresh tokens arbitrarily in browsers
 
-Web app phải chọn mô hình lưu credential theo threat model: BFF/session cookies, browser flow phù hợp, token in-memory hoặc phương án khác có kiểm soát. **LocalStorage không bảo vệ secret khỏi script cùng origin bị XSS**. HttpOnly cookie giảm khả năng JS đọc cookie, nhưng cookie session cần CSRF/session protections.
+Web apps must choose credential storage based on threat models: BFF/session cookies, fitting browser flows, in-memory tokens, or other controlled designs. **`localStorage` does not protect secrets against same-origin XSS scripts.** HttpOnly cookies restrict JS reading, yet cookie sessions require CSRF/session protections.
 
-Không có một lựa chọn lưu token an toàn cho mọi sản phẩm; điều quan trọng là hạn chế bên có thể đọc token, hạn chế thời gian sống và có cơ chế revoke.
+No single storage option fits every product; focus on limiting who can read tokens, shortening lifetimes, and enabling revocation.
 
-## 17. Thực hành cURL: quan sát lỗi, không vô tình replay thao tác ghi
+## 17. cURL practice: observing errors without accidentally replaying writes
 
-Các URL `example.test` chỉ là **placeholder**. Thử với API sandbox/tài khoản được cấp phép, tuyệt đối không dùng payment POST trên dữ liệu production để “test retry”.
+`example.test` URLs are **placeholders**. Test against sandbox APIs/authorized accounts, and never run payment POSTs against production data to “test retries.”
 
-### 17.1. Quan sát 401 không có token
+### 17.1. Observing 401 without a token
 
 ```bash
 curl --http1.1 -i \
   https://api.example.test/v1/orders/812
 ```
 
-Kỳ vọng phụ thuộc contract: protected resource có thể trả `401` và `WWW-Authenticate: Bearer realm="orders"`. Đây là request **GET**, không có credential; không phải token đã hết hạn.
+Expectation depends on contract: protected resources can return `401` and `WWW-Authenticate: Bearer realm="orders"`. This is a **GET** request with no credential—not an expired token.
 
-### 17.2. Gửi token thử nghiệm
+### 17.2. Sending a test token
 
 ```bash
 curl --http1.1 -i \
@@ -1501,16 +1501,16 @@ curl --http1.1 -i \
   https://api.example.test/v1/orders/812
 ```
 
-Đọc status và challenge:
+Reading status and challenge:
 
-- `200`: GET thành công ở cấp HTTP theo contract.
-- `401 invalid_token`: token không được chấp nhận; hết hạn chỉ là **một khả năng**.
-- `403 insufficient_scope`: token có thể hợp lệ nhưng thiếu quyền.
-- `404`: không có hoặc bị che giấu object.
+- `200`: GET succeeded at HTTP level per contract.
+- `401 invalid_token`: token rejected; expiration is only **one possibility**.
+- `403 insufficient_scope`: token may be valid yet lacks permission.
+- `404`: object absent or masked.
 - `429`: quota/rate limit.
-- Lỗi cURL/TLS/DNS: có thể không có response status.
+- cURL/TLS/DNS error: may lack any response status.
 
-### 17.3. Xem status mà không in nội dung dữ liệu cá nhân
+### 17.3. Checking status without printing personal data
 
 ```bash
 curl --http1.1 -sS \
@@ -1520,9 +1520,9 @@ curl --http1.1 -sS \
   https://api.example.test/v1/orders/812
 ```
 
-`-o /dev/null` bỏ nội dung sau khi nhận; **không giống method HEAD**. Với lỗi kết nối, cURL có thể in `HTTP=000` theo cơ chế write-out, nhưng `000` **không phải HTTP status code do server gửi**. Hãy xem exit code/lỗi kết nối của cURL.
+`-o /dev/null` discards received content; **it is not the HEAD method**. On connection failures, cURL write-out may print `HTTP=000`, yet `000` **is not a server-sent HTTP status code**. Inspect cURL's exit code and connection error.
 
-### 17.4. HEAD không có response body
+### 17.4. HEAD has no response body
 
 ```bash
 curl --http1.1 -I \
@@ -1530,11 +1530,11 @@ curl --http1.1 -I \
   https://api.example.test/v1/orders/812
 ```
 
-`-I` gửi **HEAD**. Server có thể trả `401`/`403` tùy quyền, nhưng **không có response content** vì method là HEAD. Không retry chỉ vì không thấy JSON body.
+`-I` sends **HEAD**. The server may return `401`/`403` per permissions, yet there is **no response content** because the method is HEAD. Never retry simply because no JSON body appeared.
 
-### 17.5. Có thể thử retry GET theo hạn mức của curl
+### 17.5. Bounded GET retries in curl
 
-Ví dụ minh họa chỉ áp dụng cho **GET**:
+Illustrative example for **GET only**:
 
 ```bash
 curl --http1.1 -sS -i \
@@ -1545,14 +1545,14 @@ curl --http1.1 -sS -i \
   https://api.example.test/v1/orders/812
 ```
 
-**Cảnh báo:** các tùy chọn `--retry` của cURL có chính sách riêng cho **những lỗi tạm thời được hỗ trợ** (phụ thuộc phiên bản cURL), **không có nghĩa tự lấy OAuth token mới sau mọi HTTP 401**. Một số tùy chọn ảnh hưởng thời gian chờ/retry, nhưng **không thay thế** retry budget ở cấp business operation.
+**Warning:** cURL's `--retry` flags follow cURL's own policy for **supported transient errors** (version-dependent); **they do not fetch a fresh OAuth token after every HTTP 401**. Timing/retry flags **do not replace** business-operation retry budgets.
 
-Không đem lệnh này áp dụng máy móc cho **POST payment**. Kiểm tra bản cURL và API contract trước khi bật auto retry; client phải biết operation có được bảo vệ bằng idempotency key hay không.
+Never blindly apply this command to **payment POSTs**. Check your cURL version and API contract before enabling auto-retry; the client must know whether the operation is protected by an idempotency key.
 
-### 17.6. Idempotency key cho POST chỉ khi API hỗ trợ
+### 17.6. Idempotency key for POST only when supported by the API
 
 ```bash
-# Chạy một lần trong sandbox có hỗ trợ Idempotency-Key.
+# Run once in a sandbox supporting Idempotency-Key.
 curl --http1.1 -i \
   -H "Authorization: Bearer $ACCESS_TOKEN" \
   -H 'Content-Type: application/json' \
@@ -1561,11 +1561,11 @@ curl --http1.1 -i \
   https://api.example.test/v1/payments
 ```
 
-Đây là **minh họa cấu trúc HTTP**, không phải đề nghị dùng một key hard-coded cố định cho các payments thật. Với operation mới, cần sinh key duy nhất và khó đoán theo policy; **khi retry cùng logical operation phải giữ key và payload nhất quán**.
+This is an **HTTP structure illustration**, not advice to hard-code a fixed key for real payments. Generate a unique, unpredictable key per policy for each new operation; **keep the key and payload consistent when retrying the same logical operation**.
 
-Không tự bật `--retry-all-errors` cho request này; mỗi retry phải được xét theo contract của API và khả năng outcome trước đã xảy ra.
+Never enable `--retry-all-errors` on this request; every retry must be evaluated against the API contract and the possibility the prior attempt already ran.
 
-### 17.7. Quan sát redirect mà không tự chuyển token
+### 17.7. Inspecting redirects without forwarding tokens
 
 ```bash
 curl --http1.1 -i \
@@ -1573,56 +1573,56 @@ curl --http1.1 -i \
   https://api.example.test/v1/legacy-orders/812
 ```
 
-Nếu nhận `301`/`302`/`307`/`308` với `Location`, kiểm tra **host/scheme/port** trước khi follow. Đừng thêm `-L` chỉ vì muốn lấy 200 rồi vô tình phát request tới một origin ngoài phạm vi.
+If receiving `301`/`302`/`307`/`308` with `Location`, verify **host/scheme/port** before following. Never add `-L` merely to reach 200 and inadvertently send requests to an out-of-scope origin.
 
-### 17.8. Không chia sẻ trace/log thô có credential
+### 17.8. Never share raw traces/logs containing credentials
 
-`curl -v` và trace có thể chứa `Authorization`, `Cookie`, token hoặc query string. Chỉ sử dụng khi thật sự cần, **redact secrets** trước khi chia sẻ, và không dùng `-k`/`--insecure` để tắt TLS certificate verification.
+`curl -v` and traces can contain `Authorization`, `Cookie`, tokens, or query strings. Use only when strictly necessary, **redact secrets** before sharing, and never use `-k`/`--insecure` to disable TLS certificate verification.
 
-Biến môi trường `$ACCESS_TOKEN`/`/dev/null` là cú pháp shell Unix; trên PowerShell cần dùng `$env:ACCESS_TOKEN` và đường dẫn thiết bị rỗng tương ứng. Các biến môi trường và command arguments vẫn có thể bị lộ qua process diagnostics tùy hệ thống; sử dụng cơ chế secret management phù hợp cho production.
+`$ACCESS_TOKEN` and `/dev/null` follow Unix shell syntax; on PowerShell use `$env:ACCESS_TOKEN` and the corresponding null device path. Environment variables and command arguments can still appear in process diagnostics depending on the OS; use proper secret management in production.
 
-## 18. Kiểm thử retry và expiry theo ma trận
+## 18. Matrix for testing retries and expiration
 
-Không chỉ test “token hết hạn thì lấy token mới”. Cần kiểm tra **số lần, timing, concurrent requests, status, side effects, cancellation, cache và transport uncertainty**.
+Do not test only “when token expires, fetch a new one.” Test **counts, timing, concurrency, statuses, side effects, cancellation, caching, and transport uncertainty**.
 
-| Ca kiểm thử | Expected behavior |
+| Test case | Expected behavior |
 |---|---|
-| Không có token trên protected GET | 401 + challenge theo HTTP auth contract |
-| Token expired nhận 401 invalid_token | Có thể refresh theo flow, **tối đa số lần đã định** |
-| Access token sai audience | Dừng/điều tra config; không refresh vô hạn |
-| Refresh token đã bị revoke | Token endpoint có thể `invalid_grant`; không tiếp tục refresh loop |
-| Token hợp lệ thiếu scope | 403; không refresh chỉ để tăng quyền |
-| Token hợp lệ nhưng khác tenant | 403/404; không truy cập object |
-| Token còn hạn nhưng user bị disable | Không tự tin vào `exp`; policy phải ngăn truy cập |
-| Session cookie còn trong browser, server session expired | Reauthentication theo contract, không replay POST tùy tiện |
-| API key bị rotate | Key cũ ngừng được chấp nhận theo rollout policy |
-| GET gặp 429 Retry-After hợp lệ | Chờ đúng giới hạn, tôn trọng deadline, không đổi identity |
-| GET gặp 503 rồi thành công | Backoff/jitter có số attempts hữu hạn |
-| Retry-After HTTP-date | Parse thời điểm đúng, không tách dấu phẩy sai |
-| Retry-After quá lớn so với deadline | Bỏ retry; không giữ operation vô hạn |
-| 100 GET cùng token nhận 401 | Single-flight refresh, giới hạn request lại |
-| Refresh token rotation với nhiều workers | Không dùng lại refresh token cũ song song |
-| Logout xảy ra khi refresh đang chạy | Refresh muộn không hồi sinh phiên đã logout |
-| GET response bị cắt giữa body | Xử lý incomplete representation; retry nếu an toàn |
-| POST payment timeout sau gửi | Không tự tạo payment thứ hai; dùng idempotency/reconciliation |
-| Retry POST với cùng idempotency key/payload | Không có duplicate side effect theo contract |
-| Retry POST cùng key nhưng body khác | Bị từ chối/được xử lý rõ theo contract, không trộn operation |
-| Hai POST đồng thời cùng idempotency key | Server atomic dedup, không hai payments |
-| 504 sau POST đã commit | Client không đánh dấu “chưa thanh toán” chỉ vì 504 |
-| 401 do gateway, origin không thấy request | Có request ID/trace phân tầng, không đoán origin bug |
-| 403 do WAF, token hợp lệ | Không tự refresh token; điều tra policy phù hợp |
-| Redirect cross-origin sau Authorization | Không forward token/key ra origin mới |
-| Browser preflight 401/CORS | GET thực có thể chưa được gửi; không tự refresh user token |
-| Shared cache trả 401 cũ sau token mới | Phát hiện cache key/policy sai |
-| Conditional GET ETag khớp, token hết hạn | Không dùng 304 để bypass authentication |
-| TLS certificate lỗi trước headers | Không có HTTP status; không tắt TLS verification |
-| HEAD nhận 401 không body | Client không parse body không tồn tại |
-| Client bị cancel trong backoff | Dừng chờ, không gửi attempt mới |
-| Deadline tổng đã hết | Dừng, không cho các retry tầng dưới tiếp tục vô hạn |
+| No token on protected GET | 401 + challenge per HTTP auth contract |
+| Expired token gets 401 `invalid_token` | May refresh per flow, **at most configured limit** |
+| Wrong-audience access token | Stop/investigate config; no infinite refresh |
+| Revoked refresh token | Token endpoint may return `invalid_grant`; halt refresh loop |
+| Valid token lacking scope | 403; do not refresh just to elevate permissions |
+| Valid token, different tenant | 403/404; object inaccessible |
+| Unexpired token, user disabled | Never rely blindly on `exp`; policy blocks access |
+| Cookie still in browser, server session expired | Reauthenticate per contract; no arbitrary POST replay |
+| Rotated API key | Old key stops working per rollout policy |
+| GET hits 429 with valid `Retry-After` | Wait within cap, honor deadline, never swap identity |
+| GET hits 503 then succeeds | Backoff/jitter with bounded attempt count |
+| HTTP-date `Retry-After` | Parse timestamp accurately; do not mis-split on commas |
+| `Retry-After` exceeds remaining deadline | Abort retry; do not block operation indefinitely |
+| 100 GETs with same token get 401 | Single-flight refresh, bounded replay |
+| Refresh token rotation across workers | Never reuse stale refresh token concurrently |
+| Logout occurs mid-refresh | Late refresh does not resurrect logged-out session |
+| GET response truncated mid-body | Handle incomplete representation; retry if safe |
+| Payment POST times out after send | Do not create a second payment; use idempotency/reconciliation |
+| Retry POST with same idempotency key/payload | No duplicate side effect per contract |
+| Retry POST with same key, different body | Rejected/handled cleanly per contract without mixing operations |
+| Two concurrent POSTs with same idempotency key | Server atomic dedup, never two payments |
+| 504 after POST committed | Client must not mark “unpaid” solely due to 504 |
+| Gateway 401, origin sees no request | Layered request ID/trace, do not blame origin bug |
+| WAF 403, valid token | Do not auto-refresh token; inspect policy |
+| Cross-origin redirect after Authorization | Never forward token/key to new origin |
+| Browser preflight 401/CORS | Real GET may not have run; do not auto-refresh user token |
+| Shared cache returns stale 401 after new token | Detect misconfigured cache key/policy |
+| Conditional GET ETag matches, expired token | Never use 304 to bypass authentication |
+| TLS certificate error before headers | No HTTP status; never disable TLS verification |
+| HEAD receives bodyless 401 | Client does not parse nonexistent body |
+| Client canceled during backoff | Stop waiting; send no further attempt |
+| Overall deadline expired | Stop; never let lower layers keep retrying infinitely |
 
-### 18.1. Test giới hạn số lần refresh
+### 18.1. Testing the refresh limit
 
-Ví dụ:
+Example:
 
 ```text
 Attempt 1 -> HTTP 401 invalid_token
@@ -1634,9 +1634,9 @@ Expected:
   surface authentication failure
 ```
 
-Một retry policy có thể còn các tình huống khác, nhưng trường hợp này cần test để chống **infinite loop** khi issuer/audience cấu hình sai.
+Retry policies cover more cases, yet testing this prevents **infinite loops** under misconfigured issuers/audiences.
 
-### 18.2. Test budget khi status xen kẽ
+### 18.2. Testing budgets across mixed statuses
 
 ```text
 Configured:
@@ -1644,7 +1644,7 @@ Configured:
   maxAuthRefresh=1
 
 Attempt 1 -> 401
-Refresh -> token new
+Refresh -> new token
 Attempt 2 -> 503 Retry-After: 2
 Wait if deadline allows
 Attempt 3 -> 503
@@ -1652,11 +1652,11 @@ Expected:
   stop (maxAttempts reached)
 ```
 
-Client không được reset `maxAttempts` sau mỗi token refresh hoặc sau response 503.
+Clients must never reset `maxAttempts` after a token refresh or a `503` response.
 
-### 18.3. Test mất kết nối trước khi nhận response
+### 18.3. Testing dropped connections before response arrives
 
-Một test có thể điều khiển test server:
+A test can control a test server:
 
 ```text
 Client -> POST create payment + Idempotency-Key K
@@ -1666,11 +1666,11 @@ Client -> retry POST with same K (if API contract allows)
 Expected -> 1 business payment, known result after reconciliation
 ```
 
-Test thành công không chỉ kiểm tra status lần retry. Cần xác minh **database/event/outbox/downstream không có duplicate side effects**.
+Successful tests check more than the retry's status code. Verify **database/events/outbox/downstreams have no duplicate side effects**.
 
-### 18.4. Test lỗi nhiều chặng
+### 18.4. Testing multi-hop errors
 
-Khi gateway tự retry upstream:
+When a gateway retries upstream:
 
 ```text
 Logical request from SDK: 1
@@ -1679,23 +1679,23 @@ Gateway upstream attempts per SDK attempt: 3
 Total origin attempts could reach: 6
 ```
 
-Cần kiểm tra **tầng nào có quyền retry**, tổng deadline/traces và bảo vệ idempotency; nếu gateway thử lại POST không có policy, một SDK chỉ gửi một request vẫn có thể gây duplicate operations.
+Verify **which layer owns retries**, overall deadlines/traces, and idempotency protection; if a gateway retries POSTs without policy, even a single SDK request can cause duplicate operations.
 
-### 18.5. Test body/replayability của client
+### 18.5. Testing client body replayability
 
-Với HTTP client nhận body từ file/input stream:
+For HTTP clients streaming bodies from files/input streams:
 
-- Lần thử thứ nhất đã tiêu thụ stream chưa?
-- Có thể mở stream mới và phát lại chính xác cùng body không?
-- Content-Length/Transfer-Encoding có phù hợp với attempt mới không?
-- Request có chữ ký/HMAC timestamp/nonce cần sinh lại theo protocol không?
-- Nếu dùng idempotency key, operation fingerprint có còn nhất quán không?
+- Did the first attempt consume the stream?
+- Can a fresh stream be opened to replay the exact same body?
+- Do `Content-Length`/`Transfer-Encoding` stay valid on the new attempt?
+- Does a signed/HMAC request need timestamp/nonce regeneration per protocol?
+- With idempotency keys, does the operation fingerprint remain consistent?
 
-Đừng nhầm “method có thể retry” với “body publisher được phép và có khả năng phát lại”.
+Never confuse “method is retryable” with “body publisher is permitted and able to replay.”
 
-## 19. Bài tập tình huống
+## 19. Scenario exercises
 
-### A — GET hết hạn access token
+### A — GET expired access token
 
 ```http
 GET /v1/orders/812 HTTP/1.1
@@ -1708,19 +1708,19 @@ Content-Length: 0
 
 ```
 
-**Hỏi:** Có thể xin access token mới rồi retry GET không? Có nên lặp vô hạn nếu GET mới vẫn 401?
+**Question:** Can the client acquire a new access token and retry GET? Should it loop infinitely if the fresh GET still gets 401?
 
-### B — Hết hạn hay sai audience?
+### B — Expired or wrong audience?
 
 ```text
-JWT có exp ở tương lai và chữ ký hợp lệ.
+JWT has future exp and valid signature.
 aud = payments-api.
-Client dùng token gọi orders-api và nhận 401 invalid_token.
+Client sends token to orders-api and gets 401 invalid_token.
 ```
 
-**Hỏi:** Đây có nhất thiết là lỗi hết hạn? Refresh nhiều lần với audience cũ có giúp không?
+**Question:** Is this necessarily an expiration error? Will repeated refreshes with the same old audience help?
 
-### C — Bearer scope không đủ
+### C — Insufficient Bearer scope
 
 ```http
 HTTP/1.1 403 Forbidden
@@ -1729,9 +1729,9 @@ Content-Length: 0
 
 ```
 
-**Hỏi:** Client nên xử lý như `401 expired token` hay thiếu quyền?
+**Question:** Should the client handle this like `401 expired token` or insufficient permission?
 
-### D — Cookie còn nhưng server session đã hết hạn
+### D — Cookie remains yet server session expired
 
 ```http
 GET /v1/account HTTP/1.1
@@ -1740,48 +1740,48 @@ Cookie: __Host-session=<SESSION_ID_STALE>
 
 ```
 
-**Hỏi:** Việc browser vẫn gửi cookie có chứng minh user đang còn session không?
+**Question:** Does the browser still sending the cookie prove the user's session is active?
 
-### E — Xóa cookie nhưng server không revoke
-
-```text
-Browser logout và xóa cookie.
-Session ID bị copy trước logout vẫn hợp lệ tại session store.
-```
-
-**Hỏi:** Logout đã hoàn chỉnh về mặt bảo mật chưa?
-
-### F — API key hết hạn
+### E — Cookie cleared yet server did not revoke
 
 ```text
-Service dùng X-API-Key cho Reports API.
-Key hết hạn theo registry.
-Service gọi POST /token với giá trị key như refresh token.
+Browser logs out and clears cookie.
+Session ID copied prior to logout remains valid in session store.
 ```
 
-**Hỏi:** Vì sao cách làm này không đúng mặc định?
+**Question:** Is logout complete from a security perspective?
+
+### F — Expired API key
+
+```text
+Service uses X-API-Key for Reports API.
+Key expires in the registry.
+Service calls POST /token passing the key as refresh_token.
+```
+
+**Question:** Why is this approach incorrect by default?
 
 ### G — Refresh token rotation
 
 ```text
-100 requests cùng access token T nhận 401.
-Mỗi request gọi refresh endpoint bằng cùng refresh token R.
-AS rotate R sau request đầu tiên.
+100 requests with same access token T receive 401.
+Every request calls refresh endpoint with same refresh token R.
+AS rotates R after the first request.
 ```
 
-**Hỏi:** Rủi ro là gì? Pattern nào giúp điều phối?
+**Question:** What is the risk? Which pattern coordinates this?
 
-### H — Single-flight và request payment
+### H — Single-flight and payment request
 
 ```text
-Token manager refresh thành công token T2.
-Một GET và một POST payment trước đó đều bị lỗi mạng.
-Hệ thống tự phát lại cả hai.
+Token manager refreshes token T2 successfully.
+A prior GET and a payment POST both failed with network errors.
+The system automatically replays both.
 ```
 
-**Hỏi:** Token T2 có làm POST payment an toàn để retry không?
+**Question:** Does token T2 make retrying the payment POST safe?
 
-### I — HTTP 429 với Retry-After
+### I — HTTP 429 with Retry-After
 
 ```http
 HTTP/1.1 429 Too Many Requests
@@ -1790,7 +1790,7 @@ Content-Length: 0
 
 ```
 
-**Hỏi:** Có nên đổi token để tăng số lượt gọi ngay không? Client có bắt buộc giữ request chờ 45 giây dù user đã cancel không?
+**Question:** Should you swap tokens to call again immediately? Must the client hold the request waiting 45 seconds even if the user canceled?
 
 ### J — HTTP-date Retry-After
 
@@ -1801,68 +1801,68 @@ Content-Length: 0
 
 ```
 
-**Hỏi:** Vì sao `split(",")` không phải cách parser thích hợp? Nếu deadline chỉ còn 5 giây nhưng ngày retry ở tương lai xa thì sao?
+**Question:** Why is `split(",")` an improper parser here? What if only 5 seconds remain in the deadline while the retry date is far in the future?
 
-### K — Retry qua ba tầng
-
-```text
-SDK retry tối đa 3 attempts.
-Gateway retry tối đa 3 attempts per inbound request.
-Downstream HTTP client retry tối đa 3 attempts.
-```
-
-**Hỏi:** Worst-case downstream call count có thể đạt bao nhiêu? Nên xử lý thế nào?
-
-### L — PUT lặp hai lần, ETag đã đổi
+### K — Retries across three layers
 
 ```text
-PUT /prefs với If-Match: "v7" thành công.
-Client mất response và phát lại cùng request.
-Server trả 412 vì version đã là "v8".
+SDK retries up to 3 attempts.
+Gateway retries up to 3 attempts per inbound request.
+Downstream HTTP client retries up to 3 attempts.
 ```
 
-**Hỏi:** Vì sao 412 lần hai không chứng minh lần đầu thất bại? PUT idempotent có nghĩa response luôn giống nhau không?
+**Question:** What can the worst-case downstream call count reach? How should this be handled?
 
-### M — DELETE lần thứ hai trả 404
+### L — PUT repeated twice, ETag changed
+
+```text
+PUT /prefs with If-Match: "v7" succeeds.
+Client loses response and replays same request.
+Server returns 412 because version is now "v8".
+```
+
+**Question:** Why doesn't the second attempt's 412 prove the first failed? Does idempotent PUT mean responses are always identical?
+
+### M — Second DELETE returns 404
 
 ```text
 DELETE /items/42 -> 204
 DELETE /items/42 -> 404
 ```
 
-**Hỏi:** Điều này có nhất thiết mâu thuẫn với idempotency của DELETE không?
+**Question:** Does this necessarily contradict DELETE's idempotency?
 
-### N — POST thanh toán mất response
+### N — Payment POST loses response
 
 ```text
-Client POST /payments với token hợp lệ.
-Origin đã commit payment.
-Gateway timeout và trả 504.
-Client lấy access token mới rồi POST lại.
+Client POST /payments with valid token.
+Origin commits payment.
+Gateway times out and returns 504.
+Client fetches a new access token and POSTs again.
 ```
 
-**Hỏi:** Rủi ro gì xảy ra? Cần cơ chế nào để retry an toàn?
+**Question:** What risk occurs? Which mechanism is needed for safe retries?
 
-### O — Đổi Idempotency-Key ở mỗi lần retry
+### O — Changing Idempotency-Key on every retry
 
 ```text
 POST payment attempt 1: Idempotency-Key K1.
 POST payment attempt 2: Idempotency-Key K2.
-Payload giống nhau.
+Same payload.
 ```
 
-**Hỏi:** K2 có giúp server nhận diện đây là một logical operation cũ không?
+**Question:** Will K2 help the server recognize this as the same logical operation?
 
-### P — Cùng key, body khác
+### P — Same key, different body
 
 ```text
 Attempt 1: key K, amount=250000.
 Attempt 2: key K, amount=500000.
 ```
 
-**Hỏi:** Server nên im lặng tạo payment lần hai hay phát hiện key reuse với payload không nhất quán?
+**Question:** Should the server silently create a second payment or detect key reuse with inconsistent payload?
 
-### Q — Refresh token gửi đến Orders API
+### Q — Refresh token sent to Orders API
 
 ```http
 GET /v1/orders/812 HTTP/1.1
@@ -1871,9 +1871,9 @@ Authorization: Bearer <REFRESH_TOKEN>
 
 ```
 
-**Hỏi:** Vì sao resource server không được dùng token này như access token?
+**Question:** Why must the resource server not accept this token as an access token?
 
-### R — Token endpoint trả invalid_grant
+### R — Token endpoint returns invalid_grant
 
 ```http
 HTTP/1.1 400 Bad Request
@@ -1882,39 +1882,39 @@ Content-Type: application/json
 {"error":"invalid_grant"}
 ```
 
-**Hỏi:** Có nên tự refresh lần nữa bằng cùng refresh token mãi không? Đây có phải HTTP 403 của Orders API không?
+**Question:** Should the client keep trying to refresh with the same refresh token? Is this an Orders API HTTP 403?
 
-### S — Logout khi refresh chưa xong
-
-```text
-User logout và hủy session.
-Refresh operation khởi động trước đó trả về access token T3.
-Token manager lưu T3 trở lại session của user.
-```
-
-**Hỏi:** Lỗi thiết kế là gì? Cơ chế version/generation có thể giúp gì?
-
-### T — Gateway trả 401, origin không thấy request
+### S — Logout before refresh finishes
 
 ```text
-SDK nhận 401 invalid_token.
-Orders API controller không có log request.
-Gateway chịu trách nhiệm JWT verification.
+User logs out and invalidates session.
+An earlier-started refresh operation returns access token T3.
+Token manager saves T3 back into the user's session.
 ```
 
-**Hỏi:** Nên điều tra ở đâu? Có thể giả định Orders API đã đánh giá scope/tenant không?
+**Question:** What is the design bug? How can versioning/generation help?
 
-### U — Cached 401 sau khi đã có token mới
+### T — Gateway returns 401, origin sees no request
 
 ```text
-GET /orders/812 với token cũ -> 401.
-SDK refresh và gửi token mới.
-CDN trả lại bản 401 đã lưu theo URL.
+SDK gets 401 invalid_token.
+Orders API controller has no request log.
+Gateway handles JWT verification.
 ```
 
-**Hỏi:** Refresh thêm nhiều lần có phải giải pháp đúng không?
+**Question:** Where should you investigate? Can you assume Orders API evaluated scope/tenant?
 
-### V — ETag khớp nhưng token đã bị revoke
+### U — Cached 401 after acquiring a new token
+
+```text
+GET /orders/812 with old token -> 401.
+SDK refreshes and sends new token.
+CDN returns the cached 401 stored by URL.
+```
+
+**Question:** Is refreshing even more times the right fix?
+
+### V — ETag matches yet token was revoked
 
 ```http
 GET /v1/orders/812 HTTP/1.1
@@ -1924,19 +1924,19 @@ If-None-Match: "order-812-v4"
 
 ```
 
-**Hỏi:** Có được trả 304 và dùng cache body chỉ vì ETag khớp không?
+**Question:** Can 304 be returned to reuse the cached body just because the ETag matches?
 
-### W — Browser CORS preflight thất bại
+### W — Browser CORS preflight fails
 
 ```text
-Frontend gọi cross-origin API với Authorization header.
-Gateway trả 401 trên OPTIONS preflight vì không có access token.
-Browser không gửi GET thực và báo CORS error.
+Frontend calls cross-origin API with Authorization header.
+Gateway returns 401 on OPTIONS preflight for missing token.
+Browser skips actual GET and reports CORS error.
 ```
 
-**Hỏi:** Có nên refresh token của GET ngay không? Cần điều tra gì?
+**Question:** Should the client immediately refresh the GET token? What needs investigating?
 
-### X — 401 và body HTML
+### X — 401 with HTML body
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -1946,28 +1946,28 @@ Content-Type: text/html
 <html><body>Login required</body></html>
 ```
 
-**Hỏi:** SDK Bearer của Orders API có nên parse HTML như Problem Details, rồi gọi OAuth refresh token không?
+**Question:** Should an Orders API Bearer SDK parse HTML as Problem Details and then call OAuth token refresh?
 
-### Y — Fetch bị TLS failure
-
-```text
-fetch() reject với TypeError: Failed to fetch.
-Không có Response để đọc status.
-Browser báo certificate verification failure.
-```
-
-**Hỏi:** Có thể gọi đây là HTTP 401 do access token hết hạn không? Có nên tắt TLS verification?
-
-### Z — GET endpoint thực hiện side effect
+### Y — Fetch hits TLS failure
 
 ```text
-GET /v1/payments/charge-now tạo một payment mới.
-HTTP client thấy method GET nên auto retry.
+fetch() rejects with TypeError: Failed to fetch.
+No Response available to read status.
+Browser reports certificate verification failure.
 ```
 
-**Hỏi:** Lỗi nằm ở HTTP client hay API semantics? Vì sao GET không nên có side effect được client yêu cầu?
+**Question:** Can this be labeled HTTP 401 from an expired access token? Should TLS verification be disabled?
 
-### AA — 425 Too Early và POST
+### Z — GET endpoint executes side effects
+
+```text
+GET /v1/payments/charge-now creates a new payment.
+HTTP client sees GET and auto-retries.
+```
+
+**Question:** Is the bug in the HTTP client or API semantics? Why shouldn't GET perform client-requested side effects?
+
+### AA — 425 Too Early and POST
 
 ```http
 HTTP/1.1 425 Too Early
@@ -1975,9 +1975,9 @@ Content-Length: 0
 
 ```
 
-**Hỏi:** Vì sao status này liên quan nguy cơ replay? Có nên ép gửi lại POST trong early data?
+**Question:** Why does this status relate to replay risk? Should POST be forced into early data?
 
-### AB — HEAD bị 401 nhưng không có body
+### AB — HEAD gets bodyless 401
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -1986,136 +1986,136 @@ Content-Length: 0
 
 ```
 
-**Hỏi:** Client có nên coi response là lỗi “JSON thiếu body” rồi retry không?
+**Question:** Should the client treat the response as a “JSON missing body” error and retry?
 
-### AC — Deadline đã hết
+### AC — Deadline exhausted
 
 ```text
 GET attempt 1 -> 429 Retry-After: 120.
-Overall deadline của logical request còn 10 giây.
+Overall deadline of logical request has 10 seconds left.
 ```
 
-**Hỏi:** Nên giữ request trong 120 giây hay dừng? Có thể ghi nhận gì để caller biết lý do?
+**Question:** Should the request wait 120 seconds or stop? What can be reported so the caller knows why?
 
-### AD — 200 rồi body bị cắt
+### AD — 200 then body truncated
 
 ```text
-GET /orders/812 trả HTTP 200 và Content-Length: 30000.
-Client mới nhận 5000 bytes thì connection reset.
+GET /orders/812 returns HTTP 200 and Content-Length: 30000.
+Client receives 5000 bytes before connection resets.
 ```
 
-**Hỏi:** Response đã hoàn chỉnh chưa? Có được coi JSON một phần là dữ liệu hợp lệ không? Khi nào có thể retry?
+**Question:** Is the response complete? Can partial JSON be treated as valid data? When is retry possible?
 
-### Đáp án và diễn giải
+### Answers and explanations
 
-1. **A:** Có thể refresh theo flow được cấp phép và retry **GET** có giới hạn khi API contract cho phép. Nếu request mới vẫn 401, **dừng**, không refresh loop.
-2. **B:** Không nhất thiết hết hạn; **audience sai**. Phải dùng token được cấp cho orders-api, không refresh vô hạn một token vẫn sai `aud`.
-3. **C:** Đây là **authorization failure 403 insufficient_scope**, không phải `401 invalid_token`. Muốn quyền cao hơn phải qua flow cấp quyền chính thức.
-4. **D:** Không. Cookie còn ở browser không chứng minh server session còn hợp lệ; server phải kiểm tra idle/absolute expiry và revocation.
-5. **E:** Chưa. Cần invalidate session ở server; xóa cookie client không làm session ID bị sao chép trở nên vô hiệu.
-6. **F:** API key không mặc định có OAuth refresh token/grant. Phải rotation/provision key theo contract/key registry.
-7. **G:** Có thể gây **refresh storm, rotation race, reuse detection** và mất phiên. Dùng **single-flight/atomic token state** theo principal/token family.
-8. **H:** Không. Token mới chỉ phục vụ authentication; POST payment vẫn cần **idempotency/reconciliation** nếu outcome trước không rõ.
-9. **I:** 429 là rate limit; không đổi token để lách quota. `Retry-After: 45` là chỉ dẫn chờ, nhưng client có thể **dừng** nếu user cancel/deadline hết.
-10. **J:** HTTP-date chứa dấu phẩy nên parser phải hiểu đúng định dạng. Nếu deadline không đủ, **không retry**.
-11. **K:** Có thể tới **27 attempts** xuống downstream (3×3×3). Cần một retry owner/budget xuyên các tầng và idempotency khi có side effect.
-12. **L:** `412` có thể vì ETag đã thay đổi sau lần PUT đầu. Idempotency không bảo đảm status/body của các attempts giống nhau.
-13. **M:** Không nhất thiết. State cuối cùng “đã xóa” là idempotent; response lần sau có thể 404.
-14. **N:** Payment có thể bị tạo **hai lần**. Cần stable idempotency key, atomic dedup và/hoặc tra trạng thái trước khi retry.
-15. **O:** Không. K2 có thể được server hiểu là **operation mới**; retry cùng logical operation cần giữ K1 theo contract.
-16. **P:** Phải phát hiện **key reuse với request khác** và xử lý theo contract; không silently tạo hai payments dựa trên cùng key.
-17. **Q:** Refresh token được dùng tại authorization server/token endpoint; resource server phải kiểm tra token purpose/audience và từ chối token sai.
-18. **R:** `invalid_grant` từ token endpoint có thể nói refresh token không hợp lệ/hết hạn/thu hồi. Dừng refresh loop và xử lý reauthentication theo contract; không phải API 403.
-19. **S:** Refresh muộn không được **hồi sinh session đã logout**. Dùng session/token generation và chỉ commit refresh result nếu trạng thái phiên vẫn hợp lệ.
-20. **T:** Kiểm tra gateway JWT validation logs/request ID; origin có thể **chưa từng nhận request**, không thể suy nó đã kiểm tra object.
-21. **U:** Điều tra **cache key, Cache-Control, Authorization forwarding, freshness và gateway error cache**; refresh liên tục không sửa cache sai policy.
-22. **V:** Không. ETag không thay authentication/authorization; token bị thu hồi không được bypass bằng 304.
-23. **W:** GET thực có thể chưa gửi. Kiểm tra **CORS/preflight gateway policy**, không gán CORS failure thành credential expiry.
-24. **X:** Không. Đây là Basic challenge và HTML body; client phải dựa vào status/challenge/Content-Type và contract của endpoint, không mặc định OAuth refresh.
-25. **Y:** Chưa có HTTP Response nên không thể nói là 401. Không tắt TLS verification; sửa certificate/hostname/trust chain.
-26. **Z:** API đang vi phạm safe semantics của GET nếu client gọi GET để tạo payment. Cần thiết kế POST có idempotency và chính sách retry rõ.
-27. **AA:** `425` liên quan early-data replay risk. Không phát lại POST qua early data thiếu bảo vệ; tuân thủ protocol và idempotency contract.
-28. **AB:** HEAD không có response content, kể cả khi status 401. Đọc `WWW-Authenticate`, không đòi JSON body để “hoàn tất” response.
-29. **AC:** Dừng vì `Retry-After` vượt deadline, báo caller giới hạn đã hết và status/retry hint phù hợp, không giữ operation vô hạn.
-30. **AD:** Body chưa hoàn chỉnh, không parse JSON một phần như representation tin cậy. Với GET đúng semantics có thể retry có giới hạn hoặc revalidate, theo cache/deadline policy.
+1. **A:** Yes, refresh via an authorized flow and retry **GET** within limits when permitted by the API contract. If the new request still gets 401, **stop**—never loop refreshes.
+2. **B:** Not necessarily expired; **wrong audience**. Use a token issued for orders-api rather than infinitely refreshing a wrong-`aud` token.
+3. **C:** This is **`403 insufficient_scope` authorization failure**, not `401 invalid_token`. Higher permissions require an official permission-granting flow.
+4. **D:** No. A browser cookie does not prove the server session remains valid; the server checks idle/absolute timeouts and revocation.
+5. **E:** No. Server-side session invalidation is required; clearing client cookies leaves copied session IDs valid.
+6. **F:** API keys do not implicitly carry an OAuth refresh token/grant. Rotate/provision keys per contract/key registry.
+7. **G:** Can cause **refresh storms, rotation races, reuse detection**, and lost sessions. Use **single-flight/atomic token state** per principal/token family.
+8. **H:** No. A new token solves authentication only; payment POST still requires **idempotency/reconciliation** when prior outcome is uncertain.
+9. **I:** 429 is rate limiting; never swap tokens to evade quotas. `Retry-After: 45` advises waiting, yet clients should **stop** if user-canceled or deadline expires.
+10. **J:** HTTP-dates contain commas so parsers must understand the date format. If the remaining deadline is insufficient, **do not retry**.
+11. **K:** Up to **27 downstream attempts** (`3×3×3`). Establish a single retry owner/budget across layers plus idempotency for side effects.
+12. **L:** `412` can occur because the ETag changed after the first PUT succeeded. Idempotency does not guarantee identical status/body across attempts.
+13. **M:** Not necessarily. The final “deleted” state is idempotent; a subsequent response may be 404.
+14. **N:** Payment could be created **twice**. Use a stable idempotency key, atomic dedup, and/or status lookup before retrying.
+15. **O:** No. K2 can be treated by the server as a **new operation**; retrying the same logical operation requires preserving K1 per contract.
+16. **P:** Must detect **key reuse with a different request** and handle per contract; never silently create two payments under the same key.
+17. **Q:** Refresh tokens belong at the authorization server/token endpoint, not resource APIs; resource servers must verify token purpose/audience and reject invalid tokens.
+18. **R:** `invalid_grant` from the token endpoint indicates the refresh token is invalid/expired/revoked. Stop the refresh loop and handle reauthentication per contract; not an API 403.
+19. **S:** A late refresh must never **resurrect a logged-out session**. Use session/token generations and commit refresh results only if session state remains valid.
+20. **T:** Check gateway JWT validation logs/request ID; the origin may **never have received the request**, so it cannot have checked object permissions.
+21. **U:** Investigate **cache keys, Cache-Control, Authorization forwarding, freshness, and gateway error caching**; repeated refreshes cannot fix a misconfigured cache.
+22. **V:** No. ETags do not replace authentication/authorization; revoked tokens must not bypass checks via 304.
+23. **W:** The real GET may never have been sent. Inspect **gateway CORS/preflight policy** instead of labeling CORS failures as credential expiry.
+24. **X:** No. This is a Basic challenge and HTML body; clients must follow actual status/challenge/Content-Type and endpoint contract rather than assuming OAuth refresh.
+25. **Y:** Without an HTTP Response, it cannot be called 401. Never disable TLS verification; fix certificate/hostname/trust chain.
+26. **Z:** The API violates GET safe semantics if clients call GET to create payments. Redesign as POST with idempotency and clear retry policies.
+27. **AA:** `425` relates to early-data replay risks. Never replay POST over unprotected early data; follow protocol and idempotency contracts.
+28. **AB:** HEAD has no response content, even on 401. Read `WWW-Authenticate` and never demand a JSON body to “complete” the response.
+29. **AC:** Stop because `Retry-After` exceeds the deadline; report budget exhaustion and fitting status/retry hint to the caller rather than blocking forever.
+30. **AD:** Body is incomplete; never parse partial JSON as valid representation. For semantically safe GETs, bounded retry or revalidation may apply per cache/deadline policy.
 
-## 20. Checklist thiết kế credential expiry và HTTP retry
+## 20. Checklist for designing credential expiry and HTTP retries
 
-### Nhận diện credential và nguyên nhân lỗi
+### Identifying credentials and failure causes
 
-1. **Biết loại credential:** Bearer access token, refresh token, API key hay session cookie.
-2. **Không suy mọi 401 là token hết hạn:** kiểm tra credential đã gửi, issuer, audience, purpose, revocation và challenge.
-3. **Phân biệt 401/403/404:** authentication failure khác authorization denial; 404 có thể che giấu object.
-4. **Không refresh để lách permission:** `403 insufficient_scope` đòi quyền hợp lệ, không phải retry cùng token.
-5. **Tách token endpoint khỏi resource API:** `invalid_grant` khác `invalid_token` hoặc `insufficient_scope`.
-6. **Dùng đúng thời gian:** `exp` NumericDate, `nbf`, `iat` và `expires_in` tính theo định nghĩa tương ứng.
-7. **Leeway/clock skew có giới hạn:** không mở rộng hiệu lực token tùy tiện.
-8. **Theo dõi revocation và quyền hiện tại:** token chưa hết hạn không tự bảo đảm principal còn được phép.
-9. **Không dùng ID token/refresh token gọi business API:** kiểm tra đúng audience/purpose.
-10. **Session logout vô hiệu hóa phía server:** xóa cookie client chưa đủ.
-11. **API key cần rotation/provisioning:** không giả định có OAuth refresh flow.
+1. **Know the credential type:** Bearer access token, refresh token, API key, or session cookie.
+2. **Never assume every 401 is token expiry:** inspect sent credentials, issuer, audience, purpose, revocation, and challenge.
+3. **Separate 401/403/404:** authentication failure differs from authorization denial; 404 may conceal objects.
+4. **Never refresh to bypass permissions:** `403 insufficient_scope` requires granted rights, not retrying the same token.
+5. **Separate token endpoints from resource APIs:** `invalid_grant` differs from `invalid_token` or `insufficient_scope`.
+6. **Use accurate time representations:** `exp` NumericDate, `nbf`, `iat`, and `expires_in` per respective definitions.
+7. **Bound clock-skew leeway:** never widen token validity arbitrarily.
+8. **Track revocation and current permissions:** unexpired tokens do not guarantee the principal remains permitted.
+9. **Never call business APIs with ID tokens or refresh tokens:** verify audience/purpose.
+10. **Session logout invalidates server-side:** clearing client cookies is insufficient.
+11. **API keys need rotation/provisioning:** never assume an OAuth refresh flow exists.
 
-### Giới hạn request retry
+### Limiting request retries
 
-12. **Tách làm mới credential và replay HTTP request:** một bước thành công không tự cho phép bước kia.
-13. **Phân biệt safe và idempotent methods:** GET/HEAD khác POST/PATCH, PUT/DELETE cần xét semantics và body.
-14. **Với POST/PATCH có side effect:** chỉ retry nếu có idempotency hoặc bằng chứng kết quả theo contract.
-15. **Giữ stable idempotency key cho cùng logical operation:** không sinh key mới ở từng attempt.
-16. **Key dùng lại với payload khác phải được xử lý rõ:** không trộn hai ý định nghiệp vụ.
-17. **Dedupe phải atomic tại server:** chống hai requests cùng key thực hiện song song.
-18. **Không suy chưa nhận response nghĩa chưa commit:** timeout/504 sau POST có thể có side effect.
-19. **Giới hạn số attempts:** tính cả lần đầu, không reset budget sau refresh.
-20. **Giới hạn số lần refresh do 401:** dừng sau số nhỏ lần theo contract.
-21. **Có per-attempt timeout và overall deadline:** không giữ caller chờ mãi.
-22. **Có backoff + jitter và concurrency cap:** giảm retry storm.
-23. **Đọc Retry-After đúng cú pháp:** delay-seconds hoặc HTTP-date; không tách HTTP-date theo dấu phẩy.
-24. **Tôn trọng thời gian tối thiểu được yêu cầu:** nếu không đủ deadline thì dừng, không retry sớm.
-25. **Đặt retry owner/budget xuyên nhiều tầng:** SDK × gateway × service có thể nhân tải lớn.
-26. **Chỉ retry những status/exceptions cho phép:** 429/503 khác 401/403, 409/412; transport fault không phải một HTTP status.
-27. **Cancellation phải dừng retry/backoff:** không tự tiếp tục work sau user cancel.
-28. **Kiểm tra replayability của body:** streaming body có thể đã bị tiêu thụ và không thể gửi lại nguyên vẹn.
+12. **Separate credential renewal from HTTP request replay:** succeeding at one does not authorize the other.
+13. **Separate safe and idempotent methods:** GET/HEAD differ from POST/PATCH; PUT/DELETE require checking semantics and body.
+14. **For side-effecting POST/PATCH:** retry only with idempotency or outcome proof per contract.
+15. **Keep a stable idempotency key per logical operation:** never mint a new key per attempt.
+16. **Handle key reuse with differing payloads explicitly:** never mix two business intents.
+17. **Server deduplication must be atomic:** prevent concurrent identical-key requests from both executing.
+18. **Never assume missing response means uncommitted:** timeout/504 after POST can still have side effects.
+19. **Cap total attempts:** count the initial attempt; never reset budgets after refresh.
+20. **Cap 401-triggered refreshes:** stop after a small number per contract.
+21. **Enforce per-attempt timeouts and overall deadlines:** never hang callers indefinitely.
+22. **Use backoff + jitter and concurrency caps:** mitigate retry storms.
+23. **Parse `Retry-After` syntactically:** delay-seconds or HTTP-date; never split HTTP-date on commas.
+24. **Honor minimum requested wait times:** if deadline is insufficient, stop rather than retrying early.
+25. **Assign retry ownership/budgets across layers:** SDK × gateway × service multiplies load drastically.
+26. **Retry only allowed statuses/exceptions:** 429/503 differ from 401/403, 409/412; transport faults are not HTTP statuses.
+27. **Cancellation must halt retries/backoff:** never continue work after user cancellation.
+28. **Verify body replayability:** streaming bodies may be consumed and un-replayable verbatim.
 
-### Làm mới token, bảo mật và vận hành
+### Token refresh, security, and operations
 
-29. **Refresh qua authorization server** theo flow được cấp, không đưa refresh token tới resource API.
-30. **Single-flight refresh cùng credential family:** tránh hàng trăm refresh requests đồng thời.
-31. **Refresh token rotation phải atomic:** không tái dùng token cũ song song và gây reuse detection.
-32. **Không hồi sinh session sau logout:** refresh result phải kiểm tra session/token generation.
-33. **Không gửi secret qua URL hoặc redirect lạ:** kiểm tra scheme/host/port, audience và trust boundary.
-34. **Không tắt TLS verification:** certificate failure khác expired token.
-35. **Không log credentials:** Authorization, Cookie, API key, refresh token, code hoặc client secret.
-36. **Kiểm tra gateway/WAF/proxy:** 401/403/429/504 có thể do tầng khác origin tạo ra.
-37. **Dùng cache controls phù hợp:** cached 401 hoặc body riêng tư không được phục vụ sai principal.
-38. **ETag/304 không thay authorization:** conditional response phải chịu quyền truy cập hiện tại.
-39. **CORS preflight không xác thực người dùng:** browser lỗi CORS không tự chứng minh token hết hạn.
-40. **Đọc status, Content-Type và body theo quy tắc:** `HEAD`/`204`/`304` không có response content.
-41. **Giải phóng response stream:** đọc hết/đóng/hủy để không làm cạn connection pool trong retry loop.
-42. **Audit theo logical operation:** request ID, attempt, retry reason, deadline, trạng thái token đã redact, kết quả side effects.
-43. **Kiểm thử rate limit và tải cao:** 429, 503, Retry-After, jitter, concurrent refresh, retries nhiều tầng.
-44. **Kiểm thử lỗi ghi không rõ kết quả:** timeout/504 sau commit, stable key, reconcile và không tạo hai payments.
+29. **Refresh at the authorization server** per permitted flow; never send refresh tokens to resource APIs.
+30. **Single-flight refresh per credential family:** avoid hundreds of concurrent refresh requests.
+31. **Refresh token rotation must be atomic:** prevent parallel reuse of old tokens triggering reuse detection.
+32. **Never resurrect sessions post-logout:** refresh commits must check session/token generation.
+33. **Never send secrets in URLs or across unfamiliar redirects:** verify scheme/host/port, audience, and trust boundaries.
+34. **Never disable TLS verification:** certificate failures differ from expired tokens.
+35. **Never log credentials:** Authorization, Cookie, API keys, refresh tokens, codes, or client secrets.
+36. **Check gateways/WAFs/proxies:** 401/403/429/504 can originate outside the origin.
+37. **Apply proper cache controls:** cached 401s or private bodies must never serve wrong principals.
+38. **ETag/304 does not replace authorization:** conditional responses remain bound by current access permissions.
+39. **CORS preflight does not authenticate users:** browser CORS failures do not prove expired tokens.
+40. **Read status, Content-Type, and bodies per rules:** `HEAD`/`204`/`304` carry no response content.
+41. **Release response streams:** drain/close/cancel to avoid exhausting connection pools in retry loops.
+42. **Audit by logical operation:** request ID, attempt, retry reason, deadline, redacted token state, side-effect outcome.
+43. **Test rate limits and high load:** 429, 503, Retry-After, jitter, concurrent refreshes, multi-layer retries.
+44. **Test uncertain write failures:** timeout/504 after commit, stable keys, reconciliation, and zero duplicate payments.
 
-### 20.1. Quy tắc nhớ nhanh
+### 20.1. Quick reference rules
 
 ```text
 401 + invalid_token:
-    credential có thể thiếu/sai/hết hạn
-    -> xin token mới chỉ khi được phép, retry có giới hạn
+    credential may be missing/invalid/expired
+    -> acquire new token only when allowed, bounded retries
 
 403 + insufficient_scope:
-    credential có thể hợp lệ nhưng thiếu quyền
-    -> không refresh vô hạn, không lách authorization
+    credential may be valid yet lacks permission
+    -> do not refresh infinitely, do not bypass authorization
 
 429 / 503 + Retry-After:
-    rate limit hoặc service unavailable
-    -> backoff + budget/deadline, xét method replayability
+    rate limit or service unavailable
+    -> backoff + budget/deadline, check method replayability
 
-Timeout / 504 sau POST:
-    operation outcome có thể không xác định
-    -> idempotency key hoặc tra trạng thái, không lặp mù
+Timeout / 504 after POST:
+    operation outcome may be uncertain
+    -> idempotency key or status lookup, never blind repeat
 
-Refresh thành công:
-    chỉ có credential mới
-    -> vẫn phải quyết định request cũ có thể retry an toàn không
+Successful refresh:
+    gives only a new credential
+    -> still must decide if old request is safe to retry
 ```
 
-**Kết luận:** **Hết hạn thông tin truy cập** là vấn đề về **vòng đời và sự chấp nhận credential**; **gửi lại yêu cầu HTTP** là vấn đề về **ngữ nghĩa method, trạng thái response, khả năng replay và tính idempotent của thao tác nghiệp vụ**. Khi một Bearer access token hết hạn, client có thể làm mới theo flow được cấp phép và retry **có giới hạn** một request đủ điều kiện. Nhưng `403` không tự biến thành `401`, `429/503` cần chính sách chờ và ngân sách retry, còn **POST/PATCH bị timeout sau khi gửi có thể đã được xử lý**. Thiết kế an toàn phải phối hợp **authentication, authorization, token/session/key lifecycle, single-flight refresh, max attempts, overall deadline, backoff/jitter, Retry-After, stable idempotency key, gateway/cache/redirect/CORS và chẩn đoán transport** — không bao giờ lấy “token mới” làm lý do để lặp vô hạn hoặc nhân đôi một giao dịch.
+**Conclusion:** **Credential expiration** concerns **credential lifecycle and acceptance**; **retrying HTTP requests** concerns **method semantics, response status, replayability, and business-operation idempotency**. When a Bearer access token expires, clients can refresh via an authorized flow and perform a **bounded** retry of an eligible request. However, `403` never becomes `401`, `429/503` require wait policies and retry budgets, and **POST/PATCH timing out after sending may already have executed**. Safe designs coordinate **authentication, authorization, token/session/key lifecycles, single-flight refresh, max attempts, overall deadlines, backoff/jitter, Retry-After, stable idempotency keys, gateway/cache/redirect/CORS handling, and transport diagnostics**—never using “a fresh token” as an excuse to loop endlessly or duplicate transactions.

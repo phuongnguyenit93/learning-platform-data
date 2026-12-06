@@ -1,33 +1,33 @@
-# Giả định ORM loại bỏ nhu cầu hiểu truy vấn và giao dịch
+# Assuming an ORM Eliminates the Need to Understand Queries and Transactions
 
-ORM (*Object–Relational Mapping*) giúp Java developer làm việc với dữ liệu quan hệ qua entity, repository và object graph. Với Spring Data JPA và Hibernate, một số thao tác rất ngắn: gọi `findById(...)` để tải một đối tượng, sửa thuộc tính rồi để cơ chế *dirty checking* đồng bộ thay đổi; hoặc gọi `saveAll(...)` để ghi danh sách entity. Sự tiện lợi đó dễ tạo ra giả định nguy hiểm: **“Đã dùng ORM thì không cần hiểu SQL, transaction, isolation hoặc cách database vận hành nữa.”**
+ORM (*Object–Relational Mapping*) helps Java developers work with relational data through entities, repositories, and object graphs. With Spring Data JPA and Hibernate, some operations look tiny: calling `findById(...)` to load an object, mutating a field, and letting *dirty checking* sync changes; or calling `saveAll(...)` to persist a list of entities. That convenience easily fosters a dangerous assumption: **"Once using an ORM, we no longer need to understand SQL, transactions, isolation, or how the database operates."**
 
-Giả định này sai vì ORM **không thay thế cơ sở dữ liệu**. Nó chuyển các thao tác Java thành SQL và điều phối trạng thái entity; DBMS vẫn thực thi truy vấn, chọn execution plan, áp ràng buộc, cấp khóa, quản lý transaction log, cache và tính bền vững. Nếu không hiểu những lớp bên dưới, ứng dụng có thể đúng trong unit test nhưng bị N+1 queries, giữ transaction quá lâu, lost update, deadlock, tạo hàng trùng, gọi mạng trong transaction hoặc ghi dữ liệu sai mà không nhận exception.
+This assumption fails because an ORM **does not replace the database**. It translates Java operations into SQL and coordinates entity state; the DBMS still executes queries, chooses execution plans, enforces constraints, acquires locks, manages transaction logs, caches, and durability. Without understanding the underlying layers, an application can pass unit tests yet suffer N+1 queries, hold transactions too long, lose updates, deadlock, insert duplicate rows, make network calls inside transactions, or silently corrupt data without throwing exceptions.
 
-Bài thuộc chương **Lỗi thiết kế** của mô-đun **DATA_PERSISTENCE_FUNDAMENTALS**. Phạm vi liên quan trực tiếp tới ranh giới persistence trong Java: mô hình dữ liệu, lược đồ, truy vấn, chỉ mục, transaction/isolation, kiểm soát đồng thời, tài nguyên kết nối, tiến hóa schema, bảo mật, sao lưu và tối ưu hiệu năng.
+This lesson belongs to the **Design Pitfalls** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module. Its scope directly covers Java persistence boundaries: data modeling, schemas, queries, indexes, transactions/isolation, concurrency control, connection resources, schema evolution, security, backups, and performance tuning.
 
-Mục tiêu không phải phủ nhận ORM. ORM hữu ích với những nghiệp vụ phù hợp, nhưng **ORM nên là công cụ triển khai một thiết kế persistence đã hiểu rõ**, chứ không phải nguồn quyết định duy nhất về cấu trúc dữ liệu, transaction và hành vi SQL.
+The goal is not to reject ORMs. ORMs are valuable for matching workloads, yet **an ORM should implement a well-understood persistence design**, never serve as the sole decision-maker for data structures, transactions, and SQL behavior.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích ORM chuyển đổi giữa object model và relational model, đồng thời chỉ rõ trách nhiệm vẫn thuộc DBMS.
-2. Phân biệt `EntityManager.persist()`, `merge()`, `flush()`, `clear()`, `commit()` và thao tác thực sự trên connection.
-3. Nhận biết N+1, eager fetching quá mức, cartesian explosion và các vấn đề phân trang.
-4. Đọc SQL do ORM phát sinh, đánh giá index/selectivity/`EXPLAIN` và xác nhận số round-trip.
-5. Xác định ranh giới transaction ở thao tác nghiệp vụ thay vì dựa vào từng repository method.
-6. Hiểu các bẫy `@Transactional` trong Spring: proxy, self-invocation, exception rollback, propagation và `readOnly`.
-7. Phân tích isolation, optimistic/pessimistic locking, lost update và các bất biến cần constraint ở DB.
-8. Hiểu tại sao batch, bulk JPQL, ID generation và persistence context có ảnh hưởng đến hiệu năng và tính đúng.
-9. Thiết kế retry/idempotency và xử lý tác dụng phụ ngoài database bằng transactional outbox khi phù hợp.
-10. Viết integration tests trên DBMS thật để kiểm chứng SQL, transaction, ràng buộc và đồng thời, không chỉ mock repository.
+1. Explain how an ORM bridges object models and relational models while identifying which responsibilities remain with the DBMS.
+2. Distinguish `EntityManager.persist()`, `merge()`, `flush()`, `clear()`, `commit()`, and actual connection operations.
+3. Spot N+1 queries, excessive eager fetching, Cartesian explosions, and pagination pitfalls.
+4. Read ORM-generated SQL, evaluate indexes/selectivity/`EXPLAIN`, and verify round-trip counts.
+5. Define transaction boundaries around business operations rather than individual repository methods.
+6. Recognize Spring `@Transactional` traps: proxies, self-invocation, exception rollbacks, propagation, and `readOnly`.
+7. Analyze isolation, optimistic/pessimistic locking, lost updates, and invariants requiring DB constraints.
+8. Understand how batching, bulk JPQL, ID generation, and persistence contexts affect performance and correctness.
+9. Design retries/idempotency and handle external side effects via transactional outbox when appropriate.
+10. Write integration tests on a real DBMS to verify SQL, transactions, constraints, and concurrency rather than mocking repositories alone.
 
-## 2. ORM thực sự làm gì và không làm gì?
+## 2. What Does an ORM Actually Do and Not Do?
 
-### 2.1. ORM là lớp ánh xạ và quản lý trạng thái
+### 2.1. ORM Is a Mapping and State-Management Layer
 
-Một entity JPA minh họa:
+Illustrative JPA entity:
 
 ~~~java
 import jakarta.persistence.*;
@@ -58,49 +58,49 @@ public class Product {
 }
 ~~~
 
-ORM biết quan hệ cơ bản giữa class `Product` và bảng `products`; nó có thể nạp object từ row, theo dõi thay đổi của managed entity, rồi sinh SQL tương ứng.
+The ORM knows basic correspondences between class `Product` and table `products`; it can hydrate objects from rows, track mutations on managed entities, and emit matching SQL.
 
-Đường đi điển hình:
+Typical path:
 
 ~~~mermaid
 flowchart TD
-    A["Use case Java / application service"] --> B["Repository / EntityManager"]
+    A["Java use case / application service"] --> B["Repository / EntityManager"]
     B --> C["JPA provider: mapping, persistence context, dirty checking"]
     C --> D["JDBC driver / DataSource / connection pool"]
-    D --> E["DBMS SQL parser, optimizer và execution engine"]
-    E --> F["Index / row locks / constraints / WAL / storage"]
+    D --> E["DBMS SQL parser, optimizer, and execution engine"]
+    E --> F["Indexes / row locks / constraints / WAL / storage"]
     F --> E
     E --> D
     D --> C
     C --> A
 ~~~
 
-Những thứ ORM thường hỗ trợ:
+What ORMs commonly assist with:
 
-- Ánh xạ bảng/cột/khóa thành entity và quan hệ.
-- Theo dõi trạng thái object trong persistence context.
-- Sinh và bind SQL cho các thao tác CRUD.
-- Hỗ trợ query qua JPQL/Criteria/repository conventions.
-- Điều phối cascade, entity lifecycle, optimistic versioning theo cấu hình.
-- Có thể hỗ trợ batching, fetch planning và một số cơ chế cache.
+- Mapping tables/columns/keys to entities and relationships.
+- Tracking object state inside a persistence context.
+- Generating and binding SQL for CRUD operations.
+- Supporting queries via JPQL/Criteria/repository conventions.
+- Coordinating cascades, entity lifecycles, and optimistic versioning per configuration.
+- Optionally supporting batching, fetch plans, and caching mechanisms.
 
-Những thứ ORM **không tự động giải quyết đúng cho mọi trường hợp**:
+What ORMs **do not automatically solve across all cases**:
 
-- Chọn đúng mô hình dữ liệu và bất biến nghiệp vụ.
-- Biết một lần xử lý nghiệp vụ cần commit những bảng nào cùng nhau.
-- Tự tạo index tối ưu cho workload thực.
-- Ngăn mọi trường hợp lost update hoặc write skew.
-- Bảo đảm event/HTTP/payment cùng rollback với database.
-- Hiểu những dữ liệu lịch sử có format cũ hoặc schema migration dở dang.
-- Tự phát hiện bản ghi duplicate do request retry sau commit không rõ kết quả.
-- Quyết định transaction nào nên dùng `READ COMMITTED` hay `SERIALIZABLE`.
-- Bảo vệ connection pool trước một giao dịch giữ connection quá lâu.
+- Choosing the right data model and business invariants.
+- Knowing which tables a business operation must commit together.
+- Automatically creating optimal indexes for real workloads.
+- Preventing every lost update or write skew.
+- Ensuring events/HTTP/payments roll back alongside the database.
+- Understanding legacy data formats or half-finished schema migrations.
+- Automatically detecting duplicate records from retries after unknown commit outcomes.
+- Deciding which transactions need `READ COMMITTED` vs. `SERIALIZABLE`.
+- Protecting connection pools against transactions holding connections too long.
 
-### 2.2. Entity là object, bảng là tập bản ghi quan hệ
+### 2.2. Entities Are Objects; Tables Are Relational Row Sets
 
-Trong Java, truy cập `order.getCustomer().getName()` giống thao tác với object ở bộ nhớ. Nhưng `customer` có thể là lazy proxy và thao tác gọi getter sẽ kích hoạt câu `SELECT` thứ hai, phụ thuộc trạng thái session.
+In Java, reading `order.getCustomer().getName()` looks like accessing in-memory objects. Yet `customer` may be a lazy proxy whose getter triggers a second `SELECT` statement, depending on session state.
 
-Ngược lại, một câu SQL:
+Conversely, a SQL query:
 
 ~~~sql
 SELECT o.id, c.display_name
@@ -109,11 +109,11 @@ JOIN customers AS c ON c.id = o.customer_id
 WHERE o.status = 'PAID';
 ~~~
 
-có thể lấy một projection cho hàng nghìn đơn trong một lượt đi database. Không có quy tắc “object access tự nhiên = truy cập dữ liệu hiệu quả”. Object graph và relational result set có hình thức tối ưu khác nhau.
+can retrieve a projection for thousands of orders in a single database round trip. There is no rule saying "natural object traversal = efficient data access". Object graphs and relational result sets optimize differently.
 
-### 2.3. Repository interface không thay đổi chi phí vật lý
+### 2.3. Repository Interfaces Do Not Alter Physical Cost
 
-Ví dụ Spring Data:
+Spring Data example:
 
 ~~~java
 public interface OrderRepository
@@ -123,22 +123,22 @@ public interface OrderRepository
 }
 ~~~
 
-Tên method rất ngắn, nhưng:
+The method name is concise, yet:
 
-- Kết quả có thể gồm hàng trăm nghìn entity.
-- Mỗi association bị truy cập có thể sinh SELECT bổ sung.
-- Không có paging hoặc giới hạn tập trả về.
-- Cột `status` có thể không có index phù hợp.
-- ORM có thể giữ toàn bộ entity trong persistence context.
-- Query có thể đụng tranh chấp tài nguyên với transaction khác.
+- Results may span hundreds of thousands of entities.
+- Each accessed association can emit extra `SELECT`s.
+- There is no pagination or result limit.
+- The `status` column may lack a matching index.
+- The ORM may retain every entity in the persistence context.
+- The query may contend for resources with concurrent transactions.
 
-Vì vậy câu hỏi đúng không phải “có dùng repository method tiện không?” mà là **“SQL nào được thực thi, trả về bao nhiêu row, giữ những tài nguyên nào, và bảo toàn invariant nào?”**
+Thus the right question is not "is this repository method convenient?" but **"which SQL executes, how many rows return, what resources are held, and which invariants are preserved?"**
 
-## 3. Sai lầm 1: Không đọc SQL vì ORM đã sinh hộ
+## 3. Mistake 1: Not Reading SQL Because the ORM Generated It
 
-### 3.1. Một lệnh Java có thể phát sinh nhiều SQL
+### 3.1. One Java Loop Can Emit Many SQL Queries
 
-Ví dụ lấy danh sách đơn rồi in tên khách hàng:
+Listing orders and printing customer names:
 
 ~~~java
 List<OrderEntity> orders =
@@ -149,7 +149,7 @@ for (OrderEntity order : orders) {
 }
 ~~~
 
-Nếu quan hệ `customer` được lazy load và mỗi order tham chiếu một khách chưa nạp, ORM có thể phát:
+If `customer` is lazy-loaded and each order references an unloaded customer, the ORM can emit:
 
 ~~~sql
 SELECT * FROM orders WHERE status = 'PAID';
@@ -157,16 +157,16 @@ SELECT * FROM orders WHERE status = 'PAID';
 SELECT * FROM customers WHERE id = ?;
 SELECT * FROM customers WHERE id = ?;
 SELECT * FROM customers WHERE id = ?;
--- ... lặp cho những customer khác chưa nạp.
+-- ... repeated for each unloaded customer.
 ~~~
 
-Đây là vấn đề **N+1 query**: một query lấy danh sách, N query tiếp theo lấy association. Số query thực phụ thuộc số customer khác nhau, persistence context, cache, cấu hình fetch và truy cập của code.
+This is the **N+1 query** problem: one query for the list, plus N follow-up queries for associations. Exact query count depends on distinct customers, persistence context, caches, fetch configuration, and code access patterns.
 
-Một quy trình có 10 đơn chạy ổn trong test; với 10.000 đơn có thể tạo hàng nghìn lượt đi-về mạng và tải connection/DB tăng đáng kể.
+A flow with 10 orders passes easily in tests; with 10,000 orders it can generate thousands of network round trips and sharply spike connection/DB load.
 
-### 3.2. Cách sửa phụ thuộc use case
+### 3.2. Fixes Depend on the Use Case
 
-Nếu API chỉ cần `id` đơn và tên khách hàng, projection với JOIN thường phù hợp:
+If the API needs only order `id` and customer name, a JOIN projection is usually ideal:
 
 ~~~java
 public record OrderSummary(Long id, String customerName) {}
@@ -182,44 +182,44 @@ public record OrderSummary(Long id, String customerName) {}
 List<OrderSummary> findSummaries(@Param("status") String status);
 ~~~
 
-Đây là đoạn minh họa trong một interface repository phù hợp; package `com.example.OrderSummary`, mapping `customer` và các import phải có trong dự án thật.
+This illustrates a method inside an appropriate repository interface; package `com.example.OrderSummary`, the `customer` mapping, and imports must exist in the real project.
 
-Nếu cần cả entity và association để chạy một use case, có thể xem xét:
+If a use case needs entities and associations together, consider:
 
-- `JOIN FETCH` với quan hệ phù hợp.
-- `@EntityGraph` cho fetch plan ở query cụ thể.
-- Batch fetching của Hibernate.
-- Một hoặc nhiều query theo tập ID, ghép dữ liệu ở application service.
-- DTO projection thay vì materialize toàn bộ aggregate.
+- `JOIN FETCH` for appropriate relationships.
+- `@EntityGraph` for query-specific fetch plans.
+- Hibernate batch fetching.
+- One or more ID-batched queries, assembling in the application service.
+- DTO projections rather than materializing entire aggregates.
 
-**Không có một cách luôn tốt nhất.** Với quan hệ collection, fetch join nhiều collection có thể nhân số hàng được trả về, tốn băng thông và memory hoặc gây rủi ro phân trang.
+**No single option is always best.** With collections, fetch-joining multiple collections multiplies returned rows, wasting bandwidth/memory and breaking pagination.
 
-### 3.3. EAGER không phải “nút sửa N+1”
+### 3.3. `EAGER` Is Not an "N+1 Fix Button"
 
-Giải pháp thiếu cân nhắc thường là đổi mọi quan hệ sang `FetchType.EAGER`. Điều này không nhất thiết loại N+1: provider có thể dùng nhiều SELECT để đáp ứng eager association, và query nào cũng tải dữ liệu dù endpoint không cần.
+A common knee-jerk fix switches every association to `FetchType.EAGER`. That does not necessarily eliminate N+1: providers may issue separate `SELECT`s for eager associations, and every query loads data even when endpoints do not need it.
 
-Một endpoint tìm danh sách đơn chỉ cần số tiền có thể kéo theo cả khách hàng, địa chỉ, lịch sử thanh toán và sản phẩm. Băng thông, memory và persistence context phình ra.
+An endpoint listing orders needing only totals drags along customers, addresses, payment histories, and products. Bandwidth, memory, and persistence context bloat.
 
-Nên thiết kế fetch plan **theo thao tác sử dụng dữ liệu**, không cố mô phỏng toàn bộ object graph bằng một câu SQL khổng lồ cho mọi request.
+Design fetch plans **per operation**, rather than modeling one giant SQL graph for all requests.
 
-### 3.4. Query count là một tín hiệu, không phải chỉ số duy nhất
+### 3.4. Query Count Is a Signal, Not the Sole Metric
 
-Hai query lớn làm JOIN sai có thể tệ hơn mười query nhỏ, tùy dữ liệu và index. Cần đo:
+Two huge queries with poor JOINs can perform worse than ten small queries, depending on data and indexes. Measure:
 
-- Số SQL/round trips.
-- Số row và byte được trả về.
-- Thời gian thực thi, p95/p99.
-- CPU, I/O, sort, temporary files.
-- Lock wait và thời gian transaction.
-- JVM heap/GC, số entity được materialize.
+- SQL statement/round-trip count.
+- Rows and bytes returned.
+- Execution time, p95/p99.
+- CPU, I/O, sorts, temporary files.
+- Lock waits and transaction duration.
+- JVM heap/GC and materialized entity count.
 
-Mục tiêu là **đúng và hiệu quả trên workload**, không phải đạt một số query thấp nhất bằng mọi giá.
+The goal is **correctness and efficiency on your workload**, not minimizing query count at any cost.
 
-## 4. Sai lầm 2: Tin rằng query method tự chọn execution plan đúng
+## 4. Mistake 2: Assuming Query Methods Automatically Pick Optimal Plans
 
-ORM phát SQL nhưng **DBMS optimizer** quyết định phần lớn cách thực thi. Hai câu JPQL trông giống nhau có thể tạo plan khác biệt do thống kê, index, dữ liệu skew và bind parameters.
+The ORM emits SQL, yet the **DBMS optimizer** mostly determines execution. Two similar-looking JPQL queries can produce vastly different plans due to statistics, indexes, data skew, and bind parameters.
 
-### 4.1. Ví dụ tìm kiếm theo tenant
+### 4.1. Example Searching by Tenant
 
 ~~~sql
 SELECT id, created_at, amount
@@ -230,25 +230,25 @@ ORDER BY created_at DESC
 LIMIT 50;
 ~~~
 
-Để đánh giá truy vấn này cần hiểu:
+Evaluating this query requires knowing:
 
-- Có index hỗ trợ điều kiện lọc/`ORDER BY` không?
-- Phân bố `tenant_id` và `status` ra sao?
-- `LIMIT 50` có giảm công việc hay DB vẫn cần scan/sort lớn?
-- Có truy vấn cần cả hàng sau khi tìm index không?
-- Các row trả về có nhiều payload lớn không?
-- Có khác biệt giữa tenant rất lớn và tenant nhỏ không?
+- Is there an index supporting filter predicates and `ORDER BY`?
+- How are `tenant_id` and `status` distributed?
+- Does `LIMIT 50` reduce work or must the DB scan/sort deeply?
+- Does the query fetch full heap rows after finding index entries?
+- Do returned rows carry wide payloads?
+- Is there skew between huge tenants and tiny tenants?
 
-Một index composite minh họa:
+An illustrative composite index:
 
 ~~~sql
 CREATE INDEX idx_orders_tenant_status_created
 ON orders (tenant_id, status, created_at DESC);
 ~~~
 
-Index này **có thể** phù hợp cho mẫu truy vấn trên nhưng không tự luôn tối ưu. Nó tốn chi phí insert/update/delete và dung lượng; hiệu quả phải được đo cùng các truy vấn thực khác.
+This index **may** fit the access pattern, though is not universally optimal. It adds insert/update/delete overhead and storage; effectiveness must be measured alongside other real queries.
 
-### 4.2. Đọc plan thay vì đoán
+### 4.2. Read the Plan Instead of Guessing
 
 PostgreSQL:
 
@@ -262,60 +262,60 @@ ORDER BY created_at DESC
 LIMIT 50;
 ~~~
 
-`EXPLAIN ANALYZE` **thực thi truy vấn** để lấy số đo, nên cần cảnh giác với DML hoặc query đắt trên production. Dùng môi trường/tập dữ liệu được phê duyệt và giới hạn thời gian/tài nguyên.
+`EXPLAIN ANALYZE` **actually runs the query** to gather timings, so exercise caution with DML or expensive queries in production. Use approved environments/datasets with resource/time limits.
 
-Đọc các tín hiệu:
+Read these signals:
 
-- `Seq Scan`, `Index Scan`, `Bitmap Heap Scan` có phù hợp quy mô?
-- Estimated rows và actual rows chênh lệch lớn không?
-- Sort, hash join và temporary I/O tốn bao nhiêu?
-- Buffer hits/reads và actual execution time?
-- Lọc sau scan làm loại nhiều hàng không?
-- Có index/partition đúng với phân bố và điều kiện không?
+- Do `Seq Scan`, `Index Scan`, or `Bitmap Heap Scan` fit the scale?
+- Do estimated rows diverge sharply from actual rows?
+- How expensive are sorts, hash joins, and temporary I/O?
+- What are buffer hits/reads and actual execution time?
+- Does post-scan filtering discard large row counts?
+- Do indexes/partitions align with distribution and predicates?
 
-Không đưa một assertion cứng “query phải luôn dùng index scan” vào unit test. Query plan phụ thuộc dữ liệu, statistics và engine version. Nên quản lý SLO/chi phí và regression test tương ứng.
+Do not hardcode a unit-test assertion saying "query must always use index scan". Query plans depend on data volume, stats, and engine versions. Manage SLOs/costs and matching regression tests instead.
 
-### 4.3. ORM không thay database schema migration
+### 4.3. ORMs Do Not Replace Database Schema Migrations
 
-Cấu hình Hibernate auto-DDL có thể tạo hoặc cập nhật schema trong vài môi trường, nhưng nó không biết:
+Hibernate auto-DDL can create or alter schemas in some settings, yet it does not know:
 
-- Dữ liệu lịch sử có thỏa `NOT NULL` mới không.
-- Một `ALTER COLUMN` có rewrite bảng lớn không.
-- Có rolling deployment cần giữ cột cũ không.
-- Một đổi kiểu tiền có mất precision không.
-- DDL nào giữ lock làm gián đoạn API.
-- Backfill nào cần batch, checkpoint và audit.
+- Whether historical data satisfies a new `NOT NULL`.
+- Whether an `ALTER COLUMN` rewrites a huge table.
+- Whether rolling deployments require keeping old columns.
+- Whether changing monetary types loses precision.
+- Which DDL acquires locks disrupting APIs.
+- Which backfills require batching, checkpoints, and audits.
 
-Production nên dùng migration versioned có review, rehearsal và kiểm chứng dữ liệu. ORM mapping và schema validation là hai lớp hỗ trợ, không thay chiến lược tiến hóa dữ liệu.
+Production systems should use reviewed, rehearsed, versioned migrations with data verification. ORM mapping and schema validation are supporting checks, not a substitute for data-evolution strategy.
 
-## 5. Sai lầm 3: Nhầm entity state với SQL và COMMIT
+## 5. Mistake 3: Confusing Entity State With SQL and COMMIT
 
-### 5.1. Persistence context và vòng đời entity
+### 5.1. Persistence Context and Entity Lifecycle
 
-Trong JPA, entity có thể ở trạng thái:
+In JPA, an entity can be in states:
 
-- **New/transient:** object mới chưa được quản lý.
-- **Managed:** gắn với một persistence context; provider có thể theo dõi biến đổi.
-- **Detached:** không còn được context quản lý.
-- **Removed:** được đánh dấu để xóa theo lifecycle.
+- **New/transient:** newly created object not yet managed.
+- **Managed:** bound to a persistence context; provider can track changes.
+- **Detached:** no longer managed by the context.
+- **Removed:** marked for deletion per lifecycle.
 
-Các lời gọi khác nhau có tác dụng khác nhau:
+Different calls carry different effects:
 
-| Thao tác | Ý nghĩa chính | Không đồng nghĩa |
+| Operation | Primary Meaning | Not Equivalent To |
 |---|---|---|
-| `persist(entity)` | Đưa entity mới vào trạng thái managed và lên lịch INSERT | Đã commit vào DB |
-| Thay đổi field managed | Dirty checking có thể sinh UPDATE khi flush | UPDATE xảy ra ngay tại setter |
-| `merge(entity)` | Sao chép trạng thái detached vào managed instance | Detached object tự trở thành managed, hoặc không thể ghi đè dữ liệu mới |
-| `flush()` | Đồng bộ thay đổi pending xuống DB trong transaction | `commit()` |
-| `clear()` | Detach managed entities khỏi context | Rollback hoặc xóa dữ liệu |
-| `remove(entity)` | Đánh dấu xóa managed entity | Dữ liệu đã mất bền vững ngay |
-| Transaction `commit` | Kết thúc thành công transaction theo DBMS | Tất cả hệ bên ngoài cũng đã commit |
+| `persist(entity)` | Makes new entity managed and schedules INSERT | Committed in DB |
+| Mutating managed fields | Dirty checking may emit UPDATE on flush | UPDATE happening at the setter line |
+| `merge(entity)` | Copies detached state onto a managed instance | Input detached object becoming managed, or safe against overwriting newer data |
+| `flush()` | Syncs pending changes to DB inside transaction | `commit()` |
+| `clear()` | Detaches managed entities from context | Rollback or deleting DB data |
+| `remove(entity)` | Marks managed entity for deletion | Data immediately gone durably |
+| Transaction `commit` | Cleanly ends transaction per DBMS | All external systems also committed |
 
-Một thao tác `repository.save(...)` có thể gọi `persist` hoặc `merge` tùy cách repository xác định entity mới/cũ. Nó không phải một primitive “upsert an toàn và atomic trên mọi DBMS”.
+`repository.save(...)` may invoke `persist` or `merge` depending on how the repository determines newness. It is not an "inherently safe atomic upsert across every DBMS" primitive.
 
-### 5.2. Flush có thể xảy ra sớm hơn dự đoán
+### 5.2. Flushes Can Happen Earlier Than Expected
 
-Ví dụ:
+Example:
 
 ~~~java
 @Transactional
@@ -323,67 +323,67 @@ public void updateAndRead(long productId) {
     Product product = entityManager.find(Product.class, productId);
     product.setStock(product.getStock() - 1);
 
-    // Tùy flush mode và provider, query sau có thể kích hoạt flush.
+    // Depending on flush mode and provider, the query below may trigger flush.
     long remaining = entityManager.createQuery(
         "select count(p) from Product p", Long.class
     ).getSingleResult();
 }
 ~~~
 
-Dù không gọi `save`, một managed entity bị sửa có thể được UPDATE khi flush. Provider có thể flush trước một query cần dữ liệu đồng bộ hoặc khi commit, tùy flush mode/JPQL/native query/provider.
+Even without calling `save`, modifying a managed entity can trigger an UPDATE on flush. The provider may flush before queries needing synchronized data or at commit, depending on flush mode/JPQL/native query/provider.
 
-Hệ quả:
+Consequences:
 
-- Lỗi constraint có thể xuất hiện tại `flush`, trước query hoặc lúc commit, không nhất thiết tại setter.
-- SQL update có thể gửi trước cuối method nhưng chưa commit.
-- Khi transaction rollback, những SQL đã flush vẫn phải bị đảo theo cơ chế DB.
-- Test mock repository không quan sát đúng timing của flush/constraint.
+- Constraint errors can surface at `flush`, before a query, or at commit—not necessarily at setters.
+- SQL updates may be sent before method end yet remain uncommitted.
+- If the transaction rolls back, flushed SQL is still undone per DB mechanics.
+- Mock-repository unit tests miss flush/constraint timing completely.
 
-### 5.3. `flush()` không phải bằng chứng dữ liệu đã bền vững
+### 5.3. `flush()` Is Not Proof of Durable Data
 
 ~~~text
 BEGIN
   persist(order)
-  flush()          -> INSERT được gửi; transaction chưa commit
+  flush()          -> INSERT sent; transaction uncommitted
   persist(outbox)
   flush()
-  COMMIT           -> DB xác nhận transaction thành công
+  COMMIT           -> DB acknowledges transaction success
 ~~~
 
-Nếu `COMMIT` không thành công, hai INSERT trước có thể rollback. Nếu mạng đứt quanh `COMMIT`, caller có thể không biết chắc nó đã commit hay chưa.
+If `COMMIT` fails, the earlier two INSERTs can roll back. If connectivity drops around `COMMIT`, the caller may not know whether it committed.
 
-Cần log và thiết kế idempotency theo **kết quả nghiệp vụ đã xác nhận**, không mặc định thấy SQL trong log là dữ liệu đã bền vững.
+Log and design idempotency around **confirmed business outcomes**, never assuming seeing SQL in logs means data is durable.
 
-### 5.4. `merge` và stale object
+### 5.4. `merge` and Stale Objects
 
-Một entity detached được tải từ phiên bản cũ có thể chứa state lỗi thời. Nếu gọi `merge` mà không có cơ chế kiểm soát version/điều kiện ghi, các thuộc tính cũ có thể ghi đè thay đổi mới.
+A detached entity loaded from an older version can carry outdated state. Calling `merge` without version checks or write conditions can overwrite newer modifications.
 
-Khi cần bảo vệ concurrent updates:
+To guard concurrent updates:
 
-- Dùng `@Version` phù hợp.
-- Xây patch/update tập field thực sự thay đổi.
-- Tránh nhận nguyên một entity object từ API request như nguồn sự thật.
-- Kiểm tra affected row count hoặc OptimisticLockException.
-- Đọc lại trạng thái khi phát hiện xung đột; không tự ghi đè.
+- Use `@Version` properly.
+- Construct patches/updates for actually changing fields.
+- Avoid accepting raw entity objects from API requests as authoritative truth.
+- Verify affected row counts or `OptimisticLockException`.
+- Re-read state upon conflict; never overwrite blindly.
 
-## 6. Sai lầm 4: Mở transaction ở từng repository thay vì thao tác nghiệp vụ
+## 6. Mistake 4: Opening Transactions per Repository Instead of per Business Operation
 
-Một hành động nghiệp vụ có thể cập nhật nhiều bảng. Nếu mỗi repository tự commit, một bước lỗi sẽ làm hệ thống nửa thành công.
+One business action may update multiple tables. If each repository commits independently, a mid-flight failure leaves the system half-done.
 
-### 6.1. Ví dụ sai: tạo đơn rồi trừ tồn kho
+### 6.1. Wrong Example: Creating Order Then Decrementing Stock
 
 ~~~java
 public void placeOrder(OrderCommand command) {
-    // Nếu mỗi lời gọi mở/commit transaction riêng:
+    // If each call opens/commits its own transaction:
     orderRepository.save(toEntity(command));
     inventoryRepository.decreaseStock(command.sku(), command.quantity());
     paymentRepository.recordPending(command.paymentRef());
 }
 ~~~
 
-Nếu bước trừ tồn kho bị lỗi vì thiếu hàng, đơn có thể đã commit trước. Nếu bước payment record bị lỗi, hai bước trước có thể đã commit. ORM không suy ra rằng ba thao tác thuộc **một use case atomic**.
+If stock decrement fails due to insufficient stock, the order may already be committed. If payment recording fails, the first two steps may already be committed. The ORM cannot infer that three calls form **one atomic use case**.
 
-### 6.2. Đặt ranh giới ở application service
+### 6.2. Placing Boundaries at the Application Service
 
 ~~~java
 @Service
@@ -419,13 +419,13 @@ public class OrderPlacementService {
 }
 ~~~
 
-Đoạn trên là **khung kiến trúc**, cần định nghĩa các class/repository và cấu hình Spring đầy đủ. Nó giả định cả ba repository dùng cùng database/transaction manager; payment record là **ghi nội bộ**, không phải gọi thu tiền thật ở hệ thống bên ngoài.
+This is an **architectural skeleton**; classes/repositories and full Spring config must be provided. It assumes all three repositories share the same database/transaction manager; `paymentRecords` is an **internal write**, not a live external charge call.
 
-Nếu toàn bộ thao tác cùng nằm trong một transaction DB hợp lệ, lỗi runtime có thể làm rollback các thay đổi theo rollback rules của framework. Tuy nhiên cũng cần xử lý lỗi ở commit, dữ liệu trùng và ranh giới tài nguyên ngoài DB.
+When all steps run within one valid DB transaction, runtime errors roll back changes per framework rollback rules. However, commit errors, duplicates, and out-of-DB resource boundaries must still be handled.
 
-### 6.3. SQL cập nhật tồn kho có điều kiện
+### 6.3. Conditional Stock Update SQL
 
-Một cách diễn đạt invariant “không âm tồn kho” tại DB:
+Expressing "non-negative stock" in the DB:
 
 ~~~sql
 UPDATE inventory
@@ -434,9 +434,9 @@ WHERE sku = :sku
   AND available >= :quantity;
 ~~~
 
-Ký hiệu `:quantity` và `:sku` dành cho framework hỗ trợ named parameters (ví dụ Spring/JPA); JDBC `PreparedStatement` thuần dùng `?`.
+`:quantity` and `:sku` denote named parameters for supporting frameworks (Spring/JPA); plain JDBC `PreparedStatement` uses `?`.
 
-Nếu affected-row count = 1, hàng có tồn kho đủ tại thời điểm cập nhật theo cơ chế isolation/locking của DBMS. Nếu 0, sản phẩm không tồn tại hoặc tồn kho không đủ; ứng dụng phải trả lỗi đúng ngữ nghĩa. Database cũng nên có constraint bảo vệ:
+If affected row count = 1, sufficient stock existed at update time per DBMS isolation/locking. If 0, either the SKU does not exist or stock was insufficient; the app must return an accurate domain error. The database should also enforce a protective constraint:
 
 ~~~sql
 ALTER TABLE inventory
@@ -444,7 +444,7 @@ ADD CONSTRAINT inventory_available_nonnegative
 CHECK (available >= 0);
 ~~~
 
-Không chỉ viết:
+Never write only:
 
 ~~~java
 Inventory inventory = repository.findBySku(sku);
@@ -453,66 +453,66 @@ if (inventory.getAvailable() >= quantity) {
 }
 ~~~
 
-mà mặc định không có race khi hai transaction cùng đọc `available` cũ.
+assuming no race occurs when two transactions concurrently read stale `available`.
 
-### 6.4. Một transaction cực dài cũng là lỗi
+### 6.4. Overly Long Transactions Are Also a Pitfall
 
-Không nên giữ transaction mở xuyên suốt một HTTP request dài hoặc vòng gọi dịch vụ bên ngoài:
+Never hold transactions open across long HTTP requests or external service calls:
 
 ~~~text
 BEGIN
-  SELECT và lock rows
-  Gọi HTTP payment provider (có thể 5–30 giây)
-  Gửi email
+  SELECT and lock rows
+  Call HTTP payment provider (may take 5–30 seconds)
+  Send email
   UPDATE orders
 COMMIT
 ~~~
 
-Trong lúc chờ network, transaction có thể giữ row locks, connection và MVCC snapshot; timeout hoặc retry làm tải database tăng.
+While waiting on the network, the transaction can hold row locks, connections, and MVCC snapshots; timeouts or retries spike database load.
 
-Nên định nghĩa transaction ngắn quanh thao tác cần atomic tại DB, tách side effect ngoài DB qua workflow/outbox/saga phù hợp.
+Keep short transactions around DB-atomic mutations, splitting external side effects via workflows/outboxes/Sagas.
 
-## 7. Sai lầm 5: Tin `@Transactional` là “bùa an toàn”
+## 7. Mistake 5: Treating `@Transactional` as a "Safety Charm"
 
-`@Transactional` rất hữu ích, nhưng phải hiểu **transaction manager, proxy, thread, propagation, isolation và rollback rules**. Annotation không bảo đảm mọi lời gọi method trong Java đều tự động được bao bởi transaction.
+`@Transactional` is useful, yet you must understand **transaction managers, proxies, threads, propagation, isolation, and rollback rules**. Annotations do not guarantee every Java method call automatically runs inside a transaction.
 
-### 7.1. Self-invocation có thể bỏ qua proxy
+### 7.1. Self-Invocation Can Bypass Proxies
 
-Ví dụ cơ bản trong mô hình Spring proxy:
+Classic example in Spring proxy mode:
 
 ~~~java
 @Service
 public class BatchService {
     public void run() {
-        // Lời gọi qua this không đi qua transactional proxy.
+        // Call via this bypasses the transactional proxy.
         this.processChunk();
     }
 
     @Transactional
     public void processChunk() {
-        // Có thể không mở transaction mới như tác giả kỳ vọng.
+        // May not open a new transaction as the author expects.
     }
 }
 ~~~
 
-Spring transaction interception ở chế độ proxy thông thường xảy ra khi lời gọi đi **qua proxy**. Lời gọi nội bộ qua `this` không được intercept, trừ khi dùng cơ chế khác được cấu hình có chủ đích.
+Standard proxy-based Spring transaction interception happens when calls go **through the proxy**. Internal calls via `this` are not intercepted unless an intentionally configured alternative mechanism is active.
 
-Giải pháp điển hình:
+Typical fixes:
 
-- Tách `processChunk` sang một bean/service khác và gọi qua Spring bean.
-- Dùng `TransactionTemplate` cho ranh giới được điều khiển bằng code.
-- Hoặc thiết kế transaction boundary trên public method được gọi từ ngoài proxy.
+- Move `processChunk` to another bean/service and invoke through the Spring bean.
+- Use `TransactionTemplate` for programmatic boundaries.
+- Or place the transaction boundary on the public method called from outside the proxy.
 
-Không lách bằng cách thêm annotation lên mọi private helper rồi mặc định nó hoạt động.
+Never try to work around it by annotating private helpers assuming they magically work.
 
-### 7.2. Checked exception và rollback
+### 7.2. Checked Exceptions and Rollback
 
-Trong Spring transaction mặc định phổ biến:
+Under common Spring defaults:
 
-- `RuntimeException` và `Error` dẫn đến rollback.
-- Checked exception thường **không tự động** làm rollback nếu không có cấu hình/rule bổ sung.
+- `RuntimeException` and `Error` trigger rollback.
+- Checked exceptions normally **do not automatically** trigger rollback without extra rules/config.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Transactional(rollbackFor = BusinessValidationException.class)
@@ -522,11 +522,11 @@ public void importOrder(OrderCommand command)
 }
 ~~~
 
-`BusinessValidationException` ở ví dụ phải là kiểu exception được định nghĩa phù hợp. Nếu service bắt exception rồi nuốt, transaction interceptor có thể thấy method kết thúc bình thường và commit, trừ khi transaction đã được đánh dấu rollback-only hoặc DB đã ở trạng thái lỗi.
+`BusinessValidationException` must be an appropriately defined exception type. If a service catches and swallows an exception, the transaction interceptor sees normal return and commits, unless the transaction was already marked rollback-only or the DB entered an errored state.
 
-Test không nên suy ra “đã ném bất kỳ exception nào cũng rollback”. Hãy kiểm tra dữ liệu thực sau lỗi.
+Tests must never assume "throwing any exception rolls back". Check actual persisted state after errors.
 
-### 7.3. `readOnly = true` không phải quyền bảo mật read-only
+### 7.3. `readOnly = true` Is Not a Read-Only Security Permission
 
 ~~~java
 @Transactional(readOnly = true)
@@ -535,34 +535,34 @@ public OrderDetail loadOrder(long id) {
 }
 ~~~
 
-`readOnly=true` là một **hint/cấu hình transaction** mà framework/driver/provider có thể tối ưu theo cách riêng, chẳng hạn thay flush behavior. Nó không tự thay quyền SQL của DB user và không phải cơ chế bảo mật chắc chắn ngăn lệnh UPDATE trên mọi backend.
+`readOnly=true` is a **transaction hint/configuration** that frameworks/drivers/providers may optimize in specific ways, such as altering flush behavior. It does not replace SQL permissions of the DB user and is not a security enforcement preventing `UPDATE`s across all backends.
 
-Nếu cần thật sự cấm ghi, dùng role database có quyền chỉ đọc hoặc enforcement của hạ tầng, kết hợp test trên DBMS thật.
+To truly forbid writes, use a read-only database role or infrastructure enforcement, verified by tests on the real DBMS.
 
-### 7.4. Transaction thường gắn với thread/context hiện tại
+### 7.4. Transactions Normally Bind to the Current Thread/Context
 
-Một lời gọi `@Async`, `CompletableFuture` hoặc thread mới **không mặc nhiên kế thừa transaction JPA/JDBC** của thread hiện tại. Các công nghệ reactive có cơ chế propagation khác, cần dùng transaction manager tương ứng.
+An `@Async` call, `CompletableFuture`, or new thread **does not inherently inherit the current thread's JPA/JDBC transaction**. Reactive stacks use distinct context propagation requiring matching transaction managers.
 
-Không bắt một thread chạy query lazy/ghi dữ liệu rồi kỳ vọng nó dùng cùng session và rollback với thread khác. Thiết kế mỗi tác vụ async có transaction riêng và cơ chế phối hợp rõ.
+Never spin up a background thread expecting it to run lazy queries or writes sharing the caller's session and rollback. Give each async task its own transaction and explicit coordination.
 
-## 8. Hiểu transaction propagation trước khi tách service
+## 8. Understand Transaction Propagation Before Splitting Services
 
-Hai method cùng có `@Transactional` không có nghĩa chúng luôn có hai transaction độc lập. Trong Spring, propagation quyết định method được gọi sẽ tham gia transaction hiện có hay tạo scope khác.
+Two methods both annotated `@Transactional` do not necessarily run in two separate transactions. In Spring, propagation controls whether a callee joins an existing transaction or creates another scope.
 
-### 8.1. Những propagation thường gặp
+### 8.1. Common Propagation Modes
 
-| Propagation | Ý nghĩa khái quát | Rủi ro khi hiểu sai |
+| Propagation | General Meaning | Risk When Misunderstood |
 |---|---|---|
-| `REQUIRED` | Tham gia transaction hiện có; nếu không có thì tạo mới | Tưởng method con luôn commit riêng |
-| `REQUIRES_NEW` | Tạm treo transaction hiện có và bắt đầu transaction độc lập | Ghi audit commit dù nghiệp vụ chính rollback; cần thêm connection |
-| `NESTED` | Có thể dùng savepoint trong transaction hiện tại khi manager hỗ trợ | Tưởng là một transaction hoàn toàn độc lập |
-| `SUPPORTS` | Tham gia nếu có, nếu không thì chạy không có transaction theo cách framework quản lý | Code có hành vi khác tùy caller |
-| `MANDATORY` | Yêu cầu transaction hiện có | Gọi ngoài transaction sẽ thất bại |
-| `NOT_SUPPORTED` | Chạy ngoài transaction, tạm treo nếu đang có | Đọc/ghi không nằm trong atomic boundary dự kiến |
+| `REQUIRED` | Joins existing tx; creates new one if none exists | Assuming child method always commits independently |
+| `REQUIRES_NEW` | Suspends current tx and starts an independent tx | Audit commits even if main business tx rolls back; requires extra connection |
+| `NESTED` | May use a savepoint inside current tx if supported by manager | Assuming it is a completely independent transaction |
+| `SUPPORTS` | Joins if active; otherwise runs non-transactionally per framework | Behavior varies depending on caller |
+| `MANDATORY` | Requires an active transaction | Fails when called outside a transaction |
+| `NOT_SUPPORTED` | Runs outside transaction, suspending any active one | Reads/writes fall outside expected atomic boundary |
 
-Không giả định `NESTED` được mọi transaction manager, provider và DBMS hỗ trợ giống nhau. Đặc biệt, savepoint cho JDBC transaction không tự có nghĩa mọi trạng thái managed entity trong ORM được rollback về đúng snapshot trước savepoint.
+Do not assume `NESTED` behaves identically across all transaction managers, providers, and DBMSs. In particular, JDBC transaction savepoints do not automatically revert every managed entity in ORM memory to its pre-savepoint snapshot.
 
-### 8.2. Ví dụ `REQUIRES_NEW` có thể phá invariant
+### 8.2. Example Where `REQUIRES_NEW` Can Break Invariants
 
 ~~~java
 @Service
@@ -574,19 +574,19 @@ public class AuditService {
 }
 ~~~
 
-Giả sử outer transaction bắt đầu tạo đơn rồi gọi audit. Nếu audit commit thành công nhưng outer transaction rollback, ta có audit record về đơn **chưa tồn tại**. Điều đó có thể hợp lệ nếu audit chỉ mang nghĩa “có lần thử tạo đơn”, nhưng sai nếu dữ liệu audit được diễn giải là “đơn đã được tạo thành công”.
+Suppose the outer transaction begins creating an order and calls audit. If audit commits while the outer transaction rolls back, an audit record exists for a **nonexistent** order. That may be valid if audit means "order creation was attempted", yet wrong if audit is interpreted as "order created successfully".
 
-Vì vậy cần định nghĩa ngữ nghĩa của mỗi bảng và transaction. Không dùng `REQUIRES_NEW` như mẹo “tránh lỗi rollback-only” khi chưa hiểu side effect.
+Define the exact semantics of every table and transaction. Never sprinkle `REQUIRES_NEW` as a trick to "dodge rollback-only errors" without understanding side effects.
 
-Ngoài ra, một outer transaction đã giữ connection; tạo transaction mới có thể cần một connection khác. Nếu quá nhiều request đều dùng `REQUIRES_NEW` trong pool nhỏ, các thread có thể chờ connection và làm hệ thống nghẽn.
+Furthermore, an active outer transaction already holds a connection; opening a new inner transaction may require a second connection. If many requests do `REQUIRES_NEW` against a small pool, threads can deadlock waiting for connections and stall the system.
 
-### 8.3. `UnexpectedRollbackException` không phải lỗi ngẫu nhiên
+### 8.3. `UnexpectedRollbackException` Is Not a Random Glitch
 
-Một method con dùng propagation `REQUIRED` có thể đánh dấu transaction chung là rollback-only sau khi gặp lỗi. Nếu outer method bắt exception rồi tiếp tục và cố commit, framework có thể báo `UnexpectedRollbackException`.
+A child method with `REQUIRED` propagation can mark the shared transaction rollback-only upon failure. If the outer method catches that exception, continues, and attempts to commit, the framework throws `UnexpectedRollbackException`.
 
-Đây là tín hiệu **transaction đã bị đánh dấu không thể commit đúng**, không nên “fix” bằng cách nuốt exception ở nơi khác. Cần điều chỉnh ranh giới, rollback policy hoặc tách nghiệp vụ có lý do rõ.
+This signals the **transaction was already marked uncommittable**, not something to "fix" by swallowing exceptions elsewhere. Adjust boundaries, rollback policies, or deliberately decouple operations.
 
-### 8.4. Transaction boundary và phần mềm phân tán
+### 8.4. Transaction Boundaries and Distributed Software
 
 ~~~mermaid
 flowchart LR
@@ -594,7 +594,7 @@ flowchart LR
     B --> C["Order repository"]
     B --> D["Inventory repository"]
     B --> E["Outbox repository"]
-    C --> F["Cùng DB transaction"]
+    C --> F["Same DB transaction"]
     D --> F
     E --> F
     F --> G["Commit"]
@@ -602,15 +602,15 @@ flowchart LR
     H --> I["Broker / external consumer"]
 ~~~
 
-Ba thao tác ghi tại DB có thể commit nguyên tử khi dùng cùng transaction manager và nguồn kết nối phù hợp. Nhưng publisher và broker **không** được bao bởi DB transaction chỉ vì nằm trong cùng một method Java.
+All three DB writes can commit atomically when sharing a compatible transaction manager and connection source. Yet the publisher and broker **are not** wrapped in the DB transaction simply by sitting in the same Java method.
 
-## 9. Sai lầm 6: Tưởng isolation tự ngăn mọi race
+## 9. Mistake 6: Thinking Isolation Automatically Stops Every Race
 
-Transaction giúp gom thao tác atomic, nhưng isolation quyết định transaction được quan sát những thay đổi đồng thời như thế nào. ORM không tự chuyển toàn bộ hoạt động thành tuần tự hóa theo nghiệp vụ.
+Transactions group atomic actions, while isolation controls what concurrent changes transactions observe. ORMs do not automatically serialize all operations according to business logic.
 
-### 9.1. Lost update khi đọc–sửa–ghi
+### 9.1. Lost Update on Read–Modify–Write
 
-Giả sử tồn kho ban đầu 10:
+Suppose initial stock is 10:
 
 ~~~text
 T1: SELECT available FROM inventory WHERE sku='A' -> 10
@@ -618,14 +618,14 @@ T2: SELECT available FROM inventory WHERE sku='A' -> 10
 T1: available = 10 - 7 -> UPDATE available=3
 T2: available = 10 - 6 -> UPDATE available=4
 
-Kết quả cuối: 4, trong khi đã xử lý tổng 13 đơn vị.
+Final value: 4, even though 13 units were accepted.
 ~~~
 
-Lịch chạy trên chỉ minh họa một trường hợp khi các transaction không có cơ chế chống xung đột phù hợp; với khóa/isolation/ORM version khác, transaction có thể chờ hoặc bị hủy.
+This schedule illustrates one case without proper conflict control; under other locks/isolation/ORM versions, a transaction might wait or abort.
 
-Nếu ứng dụng chỉ làm `entity.setAvailable(entity.getAvailable() - quantity)`, ORM có thể sinh UPDATE với giá trị được tính từ snapshot cũ. Một transaction riêng cho từng request **không tự bảo đảm** logic tồn kho đúng.
+If the application simply runs `entity.setAvailable(entity.getAvailable() - quantity)`, the ORM may emit an UPDATE assigning a constant computed from a stale snapshot. Wrapping each request in its own transaction **does not automatically ensure** inventory math is right.
 
-### 9.2. Cập nhật có điều kiện tại database
+### 9.2. Conditional Database Updates
 
 ~~~sql
 UPDATE inventory
@@ -634,18 +634,18 @@ WHERE sku = ?
   AND available >= ?;
 ~~~
 
-Ở đây các placeholder được bind bằng JDBC. Nếu affected rows = 1, thao tác đã trừ khi đủ tại thời điểm thực hiện cập nhật theo cơ chế khóa/serialization của DB. Nếu = 0, không được tiếp tục tạo order như đã giữ hàng.
+Placeholders here bind via JDBC. If `affected rows = 1`, the subtraction occurred while stock sufficed per DB locking/serialization rules. If `0`, never proceed to create the order as if stock were reserved.
 
-Kết hợp:
+Combine:
 
 - Constraint `CHECK (available >= 0)`.
-- Transaction chung cho trừ tồn kho và tạo order.
-- Unique/idempotency key tránh request trùng.
-- Locking/isolation và retry phù hợp cho logic nhiều hàng.
+- Shared transaction for stock decrement and order creation.
+- Unique/idempotency keys preventing duplicate requests.
+- Appropriate locking/isolation and retries for multi-row logic.
 
-Một câu UPDATE có điều kiện không giải quyết tất cả bài toán reservation hoặc nhiều kho: cần thiết kế invariant thực và điều kiện khóa.
+A single conditional UPDATE does not solve multi-warehouse or complex reservation logic: design real invariants and locking conditions.
 
-### 9.3. Optimistic locking qua `@Version`
+### 9.3. Optimistic Locking via `@Version`
 
 ~~~java
 @Entity
@@ -665,7 +665,7 @@ public class ProductEntity {
 }
 ~~~
 
-Với optimistic locking của provider, câu UPDATE thường có điều kiện version tương đương:
+With provider optimistic locking, UPDATE typically adds a version predicate equivalent to:
 
 ~~~sql
 UPDATE products
@@ -674,18 +674,18 @@ WHERE id = ?
   AND version = ?;
 ~~~
 
-Nếu một transaction khác đã cập nhật version, ảnh hưởng 0 hàng có thể dẫn đến `OptimisticLockException` hoặc exception tương ứng theo provider.
+If another transaction bumped the version, affecting 0 rows triggers `OptimisticLockException` or the provider's corresponding exception.
 
-Nhưng cần biết:
+However, note:
 
-- `@Version` chỉ hoạt động trên **đường cập nhật do ORM quản lý tương ứng**.
-- Native SQL, JPQL bulk update hoặc script migration có thể không tự tăng/so version.
-- Retry phải đọc lại trạng thái, chạy lại **toàn use case** và kiểm tra điều kiện nghiệp vụ, không đơn giản gọi lại setter với snapshot cũ.
-- Versioning trên một entity không tự bảo vệ invariant liên quan nhiều row khác.
+- `@Version` applies only along **corresponding ORM-managed update paths**.
+- Native SQL, JPQL bulk updates, or migration scripts may not check/increment version automatically.
+- Retries must reload fresh state, rerun the **entire use case**, and re-verify business preconditions—not simply re-apply setters from stale snapshots.
+- Versioning one entity does not protect invariants spanning multiple separate rows.
 
-### 9.4. Pessimistic locking
+### 9.4. Pessimistic Locking
 
-Khi cần khóa một hàng trước khi ra quyết định, JPA có thể cung cấp lock mode như `PESSIMISTIC_WRITE`, thường ánh xạ đến cơ chế khóa DB tương ứng:
+When a row must be locked before deciding, JPA provides lock modes like `PESSIMISTIC_WRITE`, typically mapping to matching DB row locks:
 
 ~~~java
 ProductEntity product = entityManager.find(
@@ -695,45 +695,45 @@ ProductEntity product = entityManager.find(
 );
 ~~~
 
-Nhưng phải xác minh SQL và khả năng hỗ trợ của provider/DBMS; thời gian giữ khóa, deadlock, lock wait và transaction boundary vẫn rất quan trọng.
+Verify actual emitted SQL and provider/DBMS support; lock hold durations, deadlocks, lock waits, and transaction boundaries remain critical.
 
-Đừng khóa trước một lời gọi HTTP kéo dài hoặc truy vấn liên quan nhiều dữ liệu không cần thiết. Một transaction giữ khóa lâu có thể chặn hàng loạt request khác.
+Never acquire locks before slow HTTP calls or broad unrelated queries. One long-locked transaction can stall piles of concurrent requests.
 
-### 9.5. Write skew và bất biến nhiều hàng
+### 9.5. Write Skew and Multi-Row Invariants
 
-Giả sử hai bác sĩ trực; quy tắc: luôn phải còn ít nhất một người trực. T1 kiểm tra “còn 2 người” rồi cho A nghỉ; T2 cũng kiểm tra “còn 2 người” rồi cho B nghỉ. Hai transaction cập nhật **hai hàng khác nhau** nên optimistic version trên từng hàng có thể không phát hiện xung đột, cuối cùng không ai trực.
+Suppose two doctors are on call; invariant: at least one doctor must stay on call. T1 checks "2 on call" and takes A off duty; T2 checks "2 on call" and takes B off duty. Both transactions update **two distinct rows**, so per-row optimistic versioning detects no conflict, leaving zero doctors on call.
 
-Đây là ví dụ kinh điển về **write skew** ở một số mức isolation và lịch chạy. Cần thiết kế bảo vệ invariant ở mức phù hợp:
+This is a classic **write skew** example under certain isolation levels and schedules. Protect multi-row invariants at the proper scope:
 
-- Transaction isolation mạnh hơn (ví dụ `SERIALIZABLE` với xử lý retry).
-- Khóa một hàng tổng hợp/coordination row làm điểm đồng bộ khi hợp lý.
-- Constraint/trình bày dữ liệu khác giúp DB trực tiếp bảo vệ quy tắc.
-- Một workflow serialized theo khóa nghiệp vụ.
+- Stronger transaction isolation (e.g., `SERIALIZABLE` with retry handling).
+- Locking a coordination/aggregate row as a synchronization point when appropriate.
+- Alternative constraints/data layouts letting the DB enforce the rule directly.
+- Serialized workflows keyed by business scope.
 
-Không chỉ thêm `@Version` vào từng entity rồi kết luận mọi rule liên bảng đã được bảo vệ.
+Never slap `@Version` onto individual entities and assume cross-row rules are safe.
 
-### 9.6. Isolation được cấu hình nhưng không có nghĩa giống nhau mọi nơi
+### 9.6. Configured Isolation Names Do Not Mean Identical Behavior Everywhere
 
-Tên `READ_COMMITTED`, `REPEATABLE_READ` và `SERIALIZABLE` có quy tắc DBMS-specific. Ví dụ PostgreSQL sử dụng MVCC và có những bảo đảm/đặc tính riêng, trong khi MySQL/InnoDB có cơ chế gap/next-key locks và defaults khác.
+`READ_COMMITTED`, `REPEATABLE_READ`, and `SERIALIZABLE` follow DBMS-specific mechanics. For instance, PostgreSQL uses MVCC with distinct guarantees, whereas MySQL/InnoDB uses gap/next-key locks and different defaults.
 
-`@Transactional(isolation = Isolation.SERIALIZABLE)` chỉ có ý nghĩa nếu transaction manager/driver/DBMS áp dụng thật. Cần test lịch chạy của các transaction có tranh chấp trên engine/phiên bản production và xử lý serialization failures bằng **retry transaction có kiểm soát**, không giả định mức cao luôn loại bỏ mọi lỗi hệ thống.
+`@Transactional(isolation = Isolation.SERIALIZABLE)` matters only if the transaction manager/driver/DBMS actually enforces it. Test contending schedules on the target production engine/version and handle serialization failures with **controlled transaction retries**, never assuming higher isolation removes all errors.
 
-## 10. Sai lầm 7: Bỏ constraint vì đã validate bằng Java
+## 10. Mistake 7: Skipping DB Constraints Because Java Already Validates
 
-### 10.1. Java validation không phải hàng rào duy nhất
+### 10.1. Java Validation Is Not the Only Entry Point
 
-Bean Validation và điều kiện trong service rất hữu ích cho phản hồi lỗi người dùng. Nhưng dữ liệu có thể đi vào DB qua:
+Bean Validation and service checks give great user feedback, yet data can enter the DB via:
 
-- Batch import hoặc ETL.
-- Admin SQL/maintenance job.
-- Một microservice khác.
-- Phiên bản ứng dụng cũ còn chạy.
-- Retry/bug của worker.
-- Một lỗi race vượt qua check–then–act.
+- Batch imports or ETL.
+- Admin SQL/maintenance jobs.
+- Another microservice.
+- Older running application versions.
+- Worker retries/bugs.
+- Check–then–act races slipping past code checks.
 
-Nếu quy tắc thực sự là bất biến dữ liệu có thể kiểm tra ở DB, nên dùng constraint thích hợp.
+Whenever a rule is a true data invariant enforceable in the DB, add matching constraints.
 
-Ví dụ:
+Example:
 
 ~~~sql
 CREATE TABLE users (
@@ -749,11 +749,11 @@ CREATE TABLE orders (
 );
 ~~~
 
-Bảng này không giải quyết mọi rule nghiệp vụ, nhưng bảo vệ `NOT NULL`, `UNIQUE`, `FOREIGN KEY` và `CHECK` kể cả khi không đi qua Java.
+This schema does not enforce every business rule, yet protects `NOT NULL`, `UNIQUE`, `FOREIGN KEY`, and `CHECK` even outside Java.
 
-### 10.2. Check–then–insert không thay unique
+### 10.2. Check–Then–Insert Does Not Replace Unique Constraints
 
-Cách dễ sai:
+Error-prone pattern:
 
 ~~~java
 if (!userRepository.existsByEmail(email)) {
@@ -761,71 +761,71 @@ if (!userRepository.existsByEmail(email)) {
 }
 ~~~
 
-Hai request có thể cùng thấy “chưa tồn tại”, rồi cùng INSERT. Nếu không có unique constraint, có thể tạo duplicate.
+Two requests can both observe "absent" and both INSERT. Without a unique constraint, duplicates land.
 
-Giải pháp thường:
+Standard fix:
 
-1. DB có unique key tương ứng với ngữ nghĩa email/domain/tenant.
-2. Ứng dụng có thể check trước để báo lỗi thân thiện nhưng không dựa vào nó để bảo đảm unique.
-3. Khi DB từ chối do unique violation, ánh xạ sang kết quả nghiệp vụ thích hợp.
-4. Không tự retry cùng INSERT với cùng dữ liệu như một lỗi tạm thời.
-5. Nếu dùng upsert, xác định xung đột cùng ID nhưng payload khác phải xử lý thế nào.
+1. Enforce a unique key in DB matching domain/tenant email semantics.
+2. Optionally precheck in app for friendlier errors without relying on it for uniqueness.
+3. When the DB rejects a unique violation, translate to the proper business response.
+4. Never blindly retry the exact same INSERT as if it were transient.
+5. With upserts, define how same-ID differing-payload conflicts behave.
 
-Với hệ nhiều tenant, unique trên `email` khác unique trên `(tenant_id, email)`; index/constraint phải khớp invariant thật. Nếu dùng case-insensitive comparison, cần định nghĩa normalization/collation thay vì mặc định JPA annotation đã xử lý mọi kiểu chữ.
+In multi-tenant systems, unique on `email` differs from unique on `(tenant_id, email)`; indexes/constraints must match real invariants. For case-insensitive matching, define normalization/collation explicitly instead of assuming JPA annotations handle every casing rule.
 
-### 10.3. Không biến tất cả validation thành constraint
+### 10.3. Do Not Turn Every Validation Into a DB Constraint
 
-Một số điều kiện phụ thuộc hệ ngoài, thời điểm hiện tại hoặc giao dịch đa tài nguyên. DB constraint không tự kiểm tra được mọi quyền/nhân quả nghiệp vụ. Có thể cần domain validation + transaction + constraint + outbox, mỗi lớp có trách nhiệm riêng.
+Some rules depend on external systems, wall-clock time, or multi-resource workflows. DB constraints cannot check all permissions or cross-system causality. Combine domain validation + transactions + constraints + outbox, letting each layer own its strength.
 
-Nguyên tắc là **phòng vệ nhiều lớp với ngữ nghĩa nhất quán**, không chuyển mọi quy tắc vào entity annotation hoặc cố nhét toàn bộ domain logic vào một trigger.
+Aim for **defense in depth with consistent semantics**, neither cramming every rule into entity annotations nor dumping all domain logic into triggers.
 
-## 11. Sai lầm 8: Coi lazy loading là chi tiết nội bộ vô hại
+## 11. Mistake 8: Treating Lazy Loading as a Harmless Internal Detail
 
-### 11.1. LazyInitializationException không phải lỗi “thiếu annotation”
+### 11.1. `LazyInitializationException` Is Not a "Missing Annotation" Bug
 
-Khi entity được load trong transaction rồi trả ra controller, persistence context có thể đã đóng. Truy cập association lazy bên ngoài context có thể gây `LazyInitializationException` trong Hibernate.
+When an entity is loaded inside a transaction and returned to a controller, the persistence context may close. Accessing lazy associations outside that context triggers `LazyInitializationException` in Hibernate.
 
-Giải pháp thiếu kiểm soát thường là bật **Open Session in View (OSIV)** hoặc đổi quan hệ sang EAGER cho toàn bộ ứng dụng. OSIV có thể làm lazy queries chạy trong lúc rendering response và che giấu chỗ phát sinh SQL, tạo thêm round trips hoặc khiến dữ liệu được đọc ngoài ranh giới transaction nghiệp vụ dự kiến. Việc session còn mở không tự đồng nghĩa một transaction vẫn bao mọi thao tác.
+Uncontrolled workarounds often enable **Open Session in View (OSIV)** or flip everything to `EAGER`. OSIV lets lazy queries fire during response rendering, hiding where SQL executes, adding round trips, and reading data outside intended transaction boundaries. An open session does not mean a single transaction still guards everything.
 
-Đường thiết kế tốt hơn:
+Cleaner design:
 
-- Service transaction nạp đủ dữ liệu cần cho use case.
-- Trả DTO/projection được thiết kế cho API.
-- Dùng `EntityGraph`/fetch join hoặc query riêng khi cần.
-- Không serialize trực tiếp một object graph JPA không giới hạn.
-- Kiểm tra SQL khi mapping DTO để tránh N+1.
+- Service transactions load all data required for the use case.
+- Return purpose-built DTOs/projections to APIs.
+- Use `EntityGraph`/fetch joins or dedicated queries as needed.
+- Never directly serialize unbounded JPA object graphs.
+- Inspect SQL during DTO mapping to prevent N+1.
 
-### 11.2. Serialize entity trực tiếp có rủi ro bảo mật và hiệu năng
+### 11.2. Serializing Entities Directly Risks Security and Performance
 
-Ví dụ trả thẳng `OrderEntity` từ REST endpoint có thể làm serializer truy cập lazy associations, sinh query bổ sung hoặc lộ field nội bộ ngoài ý muốn.
+Returning `OrderEntity` straight from a REST endpoint can cause serializers to trigger lazy associations, emit extra queries, or expose internal fields unintentionally.
 
-Ngay cả khi dùng annotation loại trừ JSON field, cần quản lý hợp đồng API độc lập với entity persistence. DTO rõ ràng giúp giới hạn dữ liệu trả về, bảo vệ PII, tránh vòng tham chiếu và phân biệt dữ liệu read model với những field cần cho update.
+Even with JSON-exclusion annotations, manage API contracts separately from persistence entities. Explicit DTOs limit exposed data, protect PII, prevent circular references, and separate read representations from update payloads.
 
-### 11.3. Eager fetch nhiều collection có thể phình dữ liệu
+### 11.3. Eager-Fetching Multiple Collections Bloats Results
 
-Một order có 10 items và 8 audit events. Query join fetch cả hai collection có thể tạo tới **80 dòng kết quả** cho cùng một order trước khi ORM de-duplicate root entity. Với nhiều order, số row tăng rất lớn.
+An order has 10 items and 8 audit events. A query fetch-joining both collections can return **80 rows** for a single order before the ORM deduplicates root entities. Across many orders, row counts explode.
 
-Ngoài overhead mạng/memory, các ORM có giới hạn hoặc cảnh báo khi fetch nhiều collection, đặc biệt kiểu bag. Đừng kết luận “chỉ một SQL là tối ưu” khi SQL đó sinh cartesian multiplication.
+Beyond network/memory overhead, ORMs impose limits or warnings on multi-collection fetches (especially bags). Never assume "one SQL query is optimal" when that SQL creates Cartesian multiplication.
 
-### 11.4. Phân trang không đơn giản khi join fetch collection
+### 11.4. Pagination Breaks Easily With Collection Fetch Joins
 
-Nếu cần trang 20 order, JOIN với order_items có thể trả 200 dòng. Áp `LIMIT 20` ở DB trên tập row JOIN có thể cắt giữa một order hoặc cho số root order khác mong đợi. ORM có thể cần xử lý pagination trong memory hoặc cảnh báo/fail tùy cấu hình.
+If you want a page of 20 orders, joining `order_items` can yield 200 rows. Putting `LIMIT 20` on the joined SQL rows cuts mid-order or yields fewer root orders than expected. ORMs may fall back to in-memory pagination or warn/fail per config.
 
-Một chiến lược an toàn hơn tùy use case:
+Safer strategy depending on use case:
 
-1. Trang theo **ID của root order** với index/ORDER BY ổn định.
-2. Truy vấn dữ liệu cần thiết cho tập ID ở trang đó.
-3. Sắp kết quả theo thứ tự trang ban đầu.
-4. Nếu cần count, thiết kế count query phù hợp.
-5. Kiểm tra cả khi dữ liệu thay đổi đồng thời.
+1. Paginate by **root order ID** with stable indexes/`ORDER BY`.
+2. Fetch required details for that page's ID set.
+3. Re-order results to match the original page order.
+4. Build a matching count query if needed.
+5. Test under concurrent mutations.
 
-Khi tập dữ liệu lớn và biến động, **keyset pagination** có thể phù hợp hơn `OFFSET`, nhưng nó đòi hỏi thứ tự/khóa ổn định và hợp đồng API rõ.
+For large, rapidly changing datasets, **keyset pagination** often beats `OFFSET`, requiring stable sort keys and explicit API contracts.
 
-## 12. Sai lầm 9: Dùng bulk update rồi mong persistence context tự biết
+## 12. Mistake 9: Using Bulk Updates and Expecting the Persistence Context to Auto-Sync
 
-### 12.1. JPQL bulk bypasses managed-entity state
+### 12.1. JPQL Bulk Bypasses Managed-Entity State
 
-Ví dụ:
+Example:
 
 ~~~java
 int changed = entityManager.createQuery(
@@ -839,46 +839,46 @@ int changed = entityManager.createQuery(
     .executeUpdate();
 ~~~
 
-Bulk update có thể giúp DB xử lý cả tập mà không load từng entity. Nhưng theo semantics JPA, thao tác bulk không đồng bộ các managed entity đã có trong persistence context theo cách thông thường, và có thể không kích hoạt đầy đủ entity lifecycle callbacks/optimistic checks như update mỗi object.
+Bulk updates let the DB process sets without loading every entity. However, under JPA semantics, bulk operations do not normally sync already-managed entities in the persistence context and may bypass per-object lifecycle callbacks/optimistic checks.
 
-Lỗi dễ gặp:
+Common bug:
 
 ~~~text
-1. Entity product 42 đang managed với archived=false.
-2. Bulk JPQL cập nhật DB archived=true.
-3. Java đọc lại product 42 từ persistence context -> vẫn thấy false.
-4. Logic phía sau tính toán với trạng thái cũ hoặc flush đè.
+1. Entity product 42 is managed with archived=false.
+2. Bulk JPQL updates DB archived=true.
+3. Java reads product 42 from persistence context -> still sees false.
+4. Subsequent logic computes on stale state or flushes overwrites.
 ~~~
 
-Cần thiết kế `flush` trước bulk operation khi cần, sau đó `clear` hoặc `refresh` theo phạm vi phù hợp; xem xét tác động tới các entity khác đang managed. Không tự gọi `clear()` rồi bỏ mất pending changes chưa flush.
+Call `flush` before bulk operations when needed, then `clear` or `refresh` appropriately; consider effects on other managed entities. Never blindly call `clear()` dropping unflushed pending changes.
 
-### 12.2. Bulk update và `@Version`
+### 12.2. Bulk Updates and `@Version`
 
-Một JPQL bulk UPDATE có thể không tự kiểm tra/tăng `@Version` như ORM quản lý từng entity. Nếu business invariant phụ thuộc optimistic locking, cần điều kiện version hoặc chiến lược khác, kiểm tra affected rows và race với writer đồng thời.
+A JPQL bulk `UPDATE` may not automatically check/increment `@Version` like per-entity ORM management. If business invariants depend on optimistic locking, enforce version predicates explicitly or use another strategy, checking affected row counts and concurrent writers.
 
-Đừng dùng bulk SQL cho logic có callbacks, cascade và audit per-entity bắt buộc mà không thay thế những hành vi đó bằng một cơ chế có kiểm chứng.
+Never use bulk SQL for operations requiring entity callbacks, cascades, or mandatory per-entity audits unless replaced with verified equivalents.
 
-### 12.3. Lệnh một dòng không có nghĩa một row
+### 12.3. One-Line Methods Do Not Mean One Row
 
-Trong Spring Data JPA, method như `deleteAll()` hoặc `deleteAllInBatch()` có semantics và chi phí khác nhau. Một phương thức có thể load entity rồi xóa từng object để thực thi lifecycle, trong khi bulk delete có thể bỏ qua những callback/cascade ở tầng ORM theo cách riêng.
+In Spring Data JPA, methods like `deleteAll()` and `deleteAllInBatch()` differ in semantics and cost. One may load entities and delete object-by-object to honor lifecycles, while bulk delete can skip ORM callbacks/cascades.
 
-Trước khi dùng một API thuận tiện trên bảng lớn:
+Before calling convenient methods on large tables:
 
-- Kiểm tra provider SQL thực sự sinh ra.
-- Ước lượng số hàng và thời gian khóa.
-- Xác nhận cascade/foreign key đúng.
-- Có `WHERE` giới hạn phạm vi nếu nghiệp vụ yêu cầu.
-- Thử rollback và xử lý stale persistence context.
+- Inspect the actual SQL generated by the provider.
+- Estimate row counts and lock durations.
+- Verify cascade/foreign-key behavior.
+- Include scoping `WHERE` clauses when business rules demand.
+- Test rollbacks and stale persistence contexts.
 
-## 13. Sai lầm 10: `saveAll` đồng nghĩa batch insert hiệu quả
+## 13. Mistake 10: Assuming `saveAll` Means Efficient Batch Inserts
 
-### 13.1. ORM batching phụ thuộc driver và ID strategy
+### 13.1. ORM Batching Depends on Drivers and ID Strategies
 
 ~~~java
 orderItemRepository.saveAll(items);
 ~~~
 
-Tên `saveAll` không bảo đảm driver gửi một batch hay một câu SQL nhiều hàng. Hibernate có cấu hình ví dụ:
+The name `saveAll` does not guarantee the driver sends a JDBC batch or multi-row SQL statement. Hibernate offers settings like:
 
 ~~~properties
 hibernate.jdbc.batch_size=50
@@ -886,13 +886,13 @@ hibernate.order_inserts=true
 hibernate.order_updates=true
 ~~~
 
-Nhưng khả năng batch phụ thuộc statement shape, version, JDBC driver, ID generator và cách lấy generated keys.
+Yet actual batching depends on statement shapes, versions, JDBC drivers, ID generators, and generated-key retrieval.
 
-Khi dùng `GenerationType.IDENTITY`, Hibernate thường cần INSERT sớm để có ID từ database, và điều này có thể hạn chế hoặc làm mất cơ hội JDBC INSERT batching theo cách thông thường. Sequence với cấp phát theo block hoặc ID được sinh ở application có thể cải thiện khả năng batch trong một số hệ thống, nhưng đổi ID strategy trên production đòi hỏi migration/đánh giá index, FK, ordering và storage.
+With `GenerationType.IDENTITY`, Hibernate often must run `INSERT` early to retrieve database IDs, which can restrict or disable standard JDBC INSERT batching. Pooled sequences or application-generated IDs can improve batching in some setups, though changing ID strategies in production requires migration/evaluation of indexes, FKs, ordering, and storage.
 
-### 13.2. Flush/clear giải quyết memory chứ không tự commit chunk
+### 13.2. Flush/Clear Manages Memory, Not Chunk Commits
 
-Một đoạn minh họa:
+Illustrative snippet:
 
 ~~~java
 @Transactional
@@ -911,67 +911,67 @@ public void persistAll(List<ProductEntity> products) {
 }
 ~~~
 
-Điều này có thể giới hạn số managed entities trong persistence context; nhưng:
+This bounds managed entities in the persistence context; however:
 
-- Toàn method vẫn là **một transaction**.
-- `flush` không commit mỗi 100 row.
-- `clear` detach toàn bộ entity managed, không chỉ những product mới.
-- `List` vẫn có thể giữ toàn bộ data trong memory.
-- Nếu cần commit chunk riêng, phải thiết kế service/transaction per chunk.
-- Nếu từng row có business invariant liên quan row khác, chia chunk có thể thay đổi atomicity.
+- The entire method remains **one single transaction**.
+- `flush` does not commit every 100 rows.
+- `clear` detaches all managed entities, not just the new products.
+- `List` may still hold all input data in RAM.
+- To commit per chunk, design service/transaction boundaries per chunk.
+- If rows share cross-row business invariants, chunking changes atomicity.
 
-### 13.3. Multi-row SQL và `COPY` có thể phù hợp hơn
+### 13.3. Multi-Row SQL and `COPY` Can Fit Better
 
-Với import hàng triệu row, PostgreSQL `COPY` và staging table có thể phù hợp hơn ORM entity persistence. SQL `INSERT ... SELECT`, `UPDATE ... FROM` hoặc batch JDBC cũng có thể hiệu quả hơn trong một số workload.
+For importing millions of rows, PostgreSQL `COPY` and staging tables often outperform ORM entity persistence. SQL `INSERT ... SELECT`, `UPDATE ... FROM`, or JDBC batching can also be more effective for specific workloads.
 
-Nhưng nếu có JPA entity callbacks, audit/cascade/versioning quan trọng, bỏ qua ORM phải được **thiết kế thay thế có chủ đích**, không được đánh đổi tính đúng đắn chỉ vì tốc độ.
+However, if JPA callbacks, audits/cascades/versioning matter, bypassing the ORM must be **replaced deliberately**, never trading correctness for speed.
 
-Chọn công nghệ theo nhiệm vụ:
+Match tools to tasks:
 
-| Nhu cầu | Phương án đáng xem xét |
+| Need | Approach to Consider |
 |---|---|
-| CRUD aggregate có lifecycle | ORM/JPA với transaction và fetch plan rõ |
-| API list chỉ cần vài trường | DTO projection, JPQL/native query |
-| Bulk update có quy tắc SQL rõ | Set-based SQL/JPQL bulk có kiểm soát |
-| Import lớn từ file | Staging + bulk loader, validate, merge |
-| Ghi nhiều hàng cùng template | JDBC batching/Hibernate batching khi khả thi |
-| Báo cáo phân tích nặng | Read model hoặc kho phân tích, query tối ưu |
+| Aggregate CRUD with lifecycle | ORM/JPA with clear transactions and fetch plans |
+| List API needing few fields | DTO projections, JPQL/native queries |
+| Bulk updates with clear SQL rules | Controlled set-based SQL/JPQL bulk |
+| Large file imports | Staging + bulk loader, validate, merge |
+| Writing many identically shaped rows | JDBC batching / Hibernate batching where viable |
+| Heavy analytical reports | Read models or analytical warehouses, tuned queries |
 
-**Không cần ép mọi thao tác qua một repository/entity abstraction duy nhất.** Một hệ thống có thể dùng ORM cho phần domain và SQL-centric code cho báo cáo/import nếu giữ transaction, ownership và test nhất quán.
+**You do not need to force every operation through one repository/entity abstraction.** One system can use an ORM for domain logic and SQL-centric code for reporting/imports while keeping transactions, ownership, and tests consistent.
 
-## 14. Sai lầm 11: Coi cache ORM là nguồn dữ liệu có thẩm quyền
+## 14. Mistake 11: Treating ORM Caches as Authoritative Sources
 
-### 14.1. Persistence context và shared cache khác nhau
+### 14.1. Persistence Context vs. Shared Cache
 
-JPA first-level cache thuộc persistence context, giúp giữ một entity managed với cùng identity trong phạm vi đó. Second-level cache (nếu cấu hình) có thể chia sẻ dữ liệu giữa sessions. Query cache, Redis cache và các cache ứng dụng lại là những lớp khác.
+JPA's first-level cache belongs to the persistence context, preserving identity for managed entities within that scope. Second-level caches (if configured) can share data across sessions. Query caches, Redis caches, and application caches are additional separate layers.
 
-Một dòng bị cập nhật bằng raw SQL, job ETL hoặc service khác có thể khiến entity/cache giữ dữ liệu cũ tùy transaction/isolation và cách invalidation.
+A row updated by raw SQL, ETL jobs, or another service can leave entities/caches holding stale data depending on transactions/isolation and invalidation.
 
-Không nên kết luận:
+Never assume:
 
-> Đã bật second-level cache thì mọi transaction luôn thấy dữ liệu mới nhất.
+> Enabling a second-level cache means every transaction always sees the latest data.
 
-### 14.2. Cache không bảo đảm distributed consistency
+### 14.2. Caches Do Not Guarantee Distributed Consistency
 
-Khi update database và sau đó invalidate Redis/cache, có thể có khoảng thời gian hai nguồn khác nhau. Nếu transaction rollback sau khi cache đã bị xóa, hiệu năng có thể bị ảnh hưởng; nếu cache được ghi trước commit mà transaction rollback, có nguy cơ cache chứa dữ liệu chưa commit.
+Updating the database and then invalidating Redis/caches leaves a window where the two diverge. If a transaction rolls back after cache eviction, performance can dip; if a cache is written before commit and the transaction rolls back, the cache exposes uncommitted data.
 
-Một số chiến lược như cache-aside, TTL, transactional invalidation, versioned keys hoặc event-driven refresh có đặc tính consistency khác nhau. Chọn theo use case và khả năng chấp nhận stale data.
+Strategies like cache-aside, TTLs, transactional invalidation, versioned keys, or event-driven refresh offer different consistency trade-offs. Choose based on use case and acceptable staleness.
 
-Với tồn kho, số dư, quyền truy cập, không thể chỉ đọc một cache không có cơ chế consistency phù hợp rồi commit quyết định nghiệp vụ như thể nó là trạng thái đã được khóa tại database.
+For inventory, balances, or access permissions, never rely solely on reading an uncoordinated cache to commit business decisions as if it were locked database state.
 
-### 14.3. N+1 có thể bị che bởi cache trong test
+### 14.3. Caches Can Hide N+1 During Tests
 
-Một endpoint chạy nhanh ở local vì data đã warm cache có thể sinh N+1 khi cache lạnh hoặc khi deploy instance mới. Benchmark nên có cả warm/cold cache, cùng số SQL thực, p95/p99 và tỷ lệ cache hit ở tải phù hợp.
+An endpoint fast locally due to warm caches can blow up with N+1 when caches are cold or new instances scale up. Benchmarks should test both warm and cold caches, measuring actual SQL counts, p95/p99, and hit ratios under realistic load.
 
-## 15. Sai lầm 12: ORM tự làm retry và idempotency
+## 15. Mistake 12: Expecting the ORM to Handle Retries and Idempotency
 
-### 15.1. Mất kết nối quanh COMMIT
+### 15.1. Disconnections Around COMMIT
 
-Một request đặt hàng gửi transaction COMMIT, nhưng mạng đứt trước khi client nhận phản hồi. Database có thể **đã commit hoặc chưa**. Tại Java, một `SQLException` hay exception của ORM không tự chứng minh rollback.
+An order request sends transaction COMMIT, and the network breaks before the client gets a response. The database may have **committed or not**. In Java, an `SQLException` or ORM exception does not prove rollback.
 
-Nếu API retry tạo đơn với ID mới, có thể tạo đơn trùng và trừ kho hai lần. Cần operation ID/idempotency key ổn định và ràng buộc ở DB.
+Retrying order creation with a fresh ID can duplicate orders and double-decrement inventory. You need a stable operation ID/idempotency key enforced by DB constraints.
 
-Một ví dụ khái niệm:
+Conceptual model:
 
 ~~~sql
 CREATE TABLE order_commands (
@@ -982,32 +982,32 @@ CREATE TABLE order_commands (
 );
 ~~~
 
-Trong transaction:
+Inside the transaction:
 
-1. Claim `request_id` duy nhất.
-2. Nếu key đã tồn tại, đối chiếu payload hash và kết quả.
-3. Chỉ thực hiện nghiệp vụ khi lần xử lý được xác định là mới.
-4. Ghi order, inventory, command result cùng transaction.
-5. Sau commit, request lặp có thể đọc lại kết quả đã ghi.
+1. Claim unique `request_id`.
+2. If key exists, verify payload hash and outcome.
+3. Execute business work only when determined new.
+4. Save order, inventory, and command result in the same transaction.
+5. After commit, repeated requests replay the persisted result.
 
-Đây là mô hình tư duy, không phải SQL hoàn chỉnh cho đồng thời; cần thiết kế isolation/unique/locking, trạng thái đang xử lý và xử lý những transaction chưa rõ kết quả.
+This is a mental model, not production-complete concurrent SQL; design isolation/uniqueness/locking, in-flight states, and unknown-outcome reconciliation.
 
-### 15.2. Retry cần chạy lại transaction, không tái sử dụng session lỗi
+### 15.2. Retries Must Rerun Transactions, Not Reuse Failed Sessions
 
-Khi gặp deadlock hoặc serialization failure, một transaction có thể bị hủy. Không tiếp tục sử dụng session với managed entities đang mang trạng thái lỗi rồi cố flush thêm.
+On deadlocks or serialization failures, transactions abort. Never continue using a session holding errored managed entities trying to flush again.
 
-Một retry hợp lệ thường:
+Valid retries typically:
 
-- Chỉ áp dụng cho nhóm lỗi có thể retry.
-- Rollback transaction đã lỗi.
-- Bắt đầu transaction/persistence context mới.
-- Đọc lại trạng thái và kiểm tra invariant.
-- Có giới hạn số lần thử, backoff và metric.
-- Tránh lặp tác dụng phụ ngoài DB.
+- Target only retryable error classes.
+- Roll back the failed transaction.
+- Open a fresh transaction/persistence context.
+- Re-read state and re-verify invariants.
+- Enforce attempt caps, backoff, and metrics.
+- Avoid repeating external side effects.
 
-Một unique violation do trùng business key không phải lúc nào cũng đáng retry; cần xử lý conflict theo nghĩa domain.
+A unique violation on a business key rarely merits retry; handle conflicts per domain semantics.
 
-### 15.3. Đừng dùng catch-and-ignore để “ORM tự xử lý”
+### 15.3. Never Catch-and-Ignore Letting the "ORM Handle It"
 
 ~~~java
 try {
@@ -1017,13 +1017,13 @@ try {
 }
 ~~~
 
-Nếu lỗi xảy ra khi flush/commit sau method `save`, đoạn catch có thể thậm chí không quan sát đúng nơi phát lỗi. Nếu transaction đã rollback-only, nuốt lỗi sẽ không khiến transaction commit hợp lệ. Cần xử lý lỗi ở boundary đã hiểu transaction state, giữ cause/SQLSTATE và trả kết quả nghiệp vụ đáng tin.
+If errors happen during flush/commit after `save`, the `catch` block may not even run around the failure point. If the transaction is marked rollback-only, swallowing errors will not make it commit cleanly. Handle errors at boundaries aware of transaction state, preserving causes/SQLSTATE and returning reliable business results.
 
-## 16. Sai lầm 13: Gọi hệ thống bên ngoài trong DB transaction
+## 16. Mistake 13: Calling External Systems Inside DB Transactions
 
-Một transaction DB cục bộ chỉ bảo đảm atomicity cho những tài nguyên thực sự tham gia transaction. Gọi payment API, email, Kafka hoặc object storage từ method `@Transactional` không tự làm các tác dụng phụ đó rollback.
+Local DB transactions guarantee atomicity only for participating resources. Invoking payment APIs, email, Kafka, or object storage inside `@Transactional` never rolls those side effects back automatically.
 
-### 16.1. Ví dụ không an toàn
+### 16.1. Unsafe Example
 
 ~~~java
 @Transactional
@@ -1034,13 +1034,13 @@ public void checkout(CheckoutCommand command) {
 }
 ~~~
 
-Nếu `charge` đã thành công nhưng INSERT sau đó thất bại hoặc transaction rollback, việc charge **không được đảo** bởi DB rollback. Nếu email gửi thành công rồi commit thất bại, người nhận có thể thấy thông báo cho đơn không tồn tại.
+If `charge` succeeds yet a later INSERT fails or the transaction rolls back, the charge is **not reversed** by DB rollback. If email sends and commit fails, the customer gets a receipt for a nonexistent order.
 
-Thêm `REQUIRES_NEW` ở một phương thức cũng không biến HTTP API thành thành viên của cùng atomic transaction.
+Adding `REQUIRES_NEW` on another method still does not turn an HTTP API into a member of the same atomic transaction.
 
-### 16.2. Transactional outbox
+### 16.2. Transactional Outbox
 
-Một chiến lược phổ biến là ghi order và outbox event trong cùng DB transaction:
+A common strategy writes the order and an outbox event in the same DB transaction:
 
 ~~~sql
 BEGIN;
@@ -1054,30 +1054,30 @@ INSERT INTO outbox_events (
 COMMIT;
 ~~~
 
-Câu SQL minh họa sử dụng `?` placeholders theo chuẩn JDBC; việc bind và schema thực của outbox phải được định nghĩa rõ. Sau COMMIT, worker lấy event và publish tới broker.
+This illustrative SQL uses JDBC `?` placeholders; proper binding and outbox schema must be defined. Post-COMMIT, a worker reads events and publishes to the broker.
 
-Outbox giúp tránh tình trạng DB commit nhưng event cần publish không được lưu như một nhiệm vụ bền vững. Nhưng outbox relay có thể gửi **trùng**, nên consumer phải idempotent. Ngoài ra outbox không tự biến payment provider thành transaction chung: workflow thanh toán thường cần saga/state machine, operation ID, reconciliation và có thể có compensation.
+Outbox prevents losing committed intent before publishing. Yet outbox relays can deliver **duplicates**, so consumers must be idempotent. Nor does outbox merge payment providers into one DB transaction: payment workflows usually need Sagas/state machines, operation IDs, reconciliation, and potential compensation.
 
-### 16.3. Side effect phải có ranh giới và retry riêng
+### 16.3. External Side Effects Need Separate Boundaries and Retries
 
-Đối với các API thanh toán:
+For payment APIs:
 
-- Lưu request ID/operation ID để chống gửi trùng.
-- Biết khi nào trạng thái charge đã được xác nhận.
-- Tránh gửi lại sau timeout khi kết quả có thể chưa rõ.
-- Phối hợp payment provider qua idempotency key và truy vấn trạng thái nếu hỗ trợ.
-- Đặt timeout, circuit breaker và backoff phù hợp.
-- Duy trì trạng thái trung gian trong DB cho việc xử lý bất đồng bộ.
+- Store request IDs/operation IDs to prevent duplicate sends.
+- Know when charge state is confirmed.
+- Avoid blind resends after timeouts when outcomes are uncertain.
+- Coordinate via provider idempotency keys and status-query APIs if supported.
+- Apply proper timeouts, circuit breakers, and backoff.
+- Maintain intermediate DB states for asynchronous steps.
 
-ORM giúp lưu trạng thái workflow; **nó không thiết kế workflow đúng thay developer**.
+ORMs persist workflow state; **they do not design workflows for you**.
 
-## 17. Sai lầm 14: ORM loại bỏ nhu cầu quan tâm SQL injection và phân quyền
+## 17. Mistake 14: Assuming ORMs Remove SQL Injection and Authorization Concerns
 
-### 17.1. Bind parameters, không nối chuỗi SQL tùy tiện
+### 17.1. Bind Parameters; Never Concatenate Arbitrary Strings Into SQL
 
-ORM thường hỗ trợ bind parameters khi dùng JPQL/Criteria/derived queries, nhưng có thể vẫn bị lỗi nếu developer tự dựng chuỗi query từ dữ liệu người dùng.
+ORMs bind parameters automatically in derived queries and properly written JPQL/Criteria, yet vulnerabilities reappear when developers concatenate user strings into queries.
 
-Không an toàn:
+Unsafe:
 
 ~~~java
 String jpql = "select u from UserEntity u " +
@@ -1086,7 +1086,7 @@ String jpql = "select u from UserEntity u " +
 entityManager.createQuery(jpql).getResultList();
 ~~~
 
-Cần bind giá trị:
+Bind values instead:
 
 ~~~java
 List<UserEntity> users = entityManager.createQuery(
@@ -1097,19 +1097,19 @@ List<UserEntity> users = entityManager.createQuery(
 .getResultList();
 ~~~
 
-Với native SQL qua `PreparedStatement`, dùng `?` placeholders và bind đúng thứ tự. **Parameter binding chỉ bảo vệ giá trị**, không thể bind trực tiếp tên bảng, tên cột hoặc fragment `ORDER BY`. Nếu cho người dùng chọn sort field, ánh xạ từ một allowlist các tên trường hợp lệ do code định nghĩa; không ghép SQL identifier tùy ý.
+With native SQL via `PreparedStatement`, use `?` placeholders and bind in order. **Parameter binding protects only values**, never table names, column names, or `ORDER BY` fragments. When users pick sort fields, map from a code-defined allowlist of valid fields; never concatenate arbitrary SQL identifiers.
 
-### 17.2. ORM repository không tự bảo đảm tenant isolation
+### 17.2. ORM Repositories Do Not Enforce Tenant Isolation Automatically
 
-Một service đa tenant:
+In a multi-tenant service:
 
 ~~~java
 Optional<OrderEntity> findById(Long id);
 ~~~
 
-không tự giới hạn dữ liệu theo tenant. Nếu chỉ dựa trên ID đoán được, một lỗi access control có thể trả đơn của người khác.
+does not automatically scope data by tenant. With guessable IDs, missing access checks can expose another tenant's orders.
 
-Cần ràng buộc quyền ở query/use case:
+Enforce permissions in queries/use cases:
 
 ~~~sql
 SELECT id, amount, status
@@ -1118,37 +1118,37 @@ WHERE tenant_id = ?
   AND id = ?;
 ~~~
 
-Ở tầng database, row-level security hoặc cơ chế tương đương có thể tăng lớp bảo vệ, nhưng cần cấu hình role/connection state đúng và kiểm thử với pooling. Không cho rằng annotation `@Entity` hoặc Hibernate filter mặc định đủ ngăn mọi query native, job nền hoặc đường admin.
+At the database layer, row-level security or equivalent can add defense in depth, yet requires careful role/connection-state setup with pooling and testing. Never assume `@Entity` or default Hibernate filters guard every native query, background job, or admin path.
 
-### 17.3. Entity mapping không thay được bảo mật backup
+### 17.3. Entity Mappings Do Not Replace Backup Security
 
-DataSource credential và connection pool phải có quyền tối thiểu. Một tài khoản ứng dụng có quyền tạo/drop mọi schema có thể làm hỏng dữ liệu khi bug hoặc xâm nhập. Migration runner và runtime service có thể cần identity khác nhau.
+DataSource credentials and pools need least privilege. An application account allowed to drop/create schemas can wreck data upon bugs or compromises. Migration runners and runtime services often warrant separate identities.
 
-Nếu hệ thống sao lưu database cho kiểm thử, ORM mapping không tự làm sạch PII trong dump, event, log và search index. Dữ liệu production cần được bảo vệ ở mọi bản sao và chỉ phát hành dataset đã được sanitize theo policy.
+When backing up databases for testing, ORM mappings do not scrub PII inside dumps, events, logs, or search indexes. Production data must be protected across all copies and sanitized per policy before non-prod release.
 
-### 17.4. Log SQL có thể tiết lộ dữ liệu
+### 17.4. SQL Logs Can Leak Data
 
-Để debug, developer thường bật SQL logging kèm bind parameters. Khi production có email, token, địa chỉ, số thẻ hoặc dữ liệu nghiệp vụ nhạy cảm, log có thể trở thành bản sao dữ liệu thứ hai.
+When debugging, developers often enable SQL logging with bound parameters. In production carrying emails, tokens, addresses, card numbers, or sensitive business fields, logs become an unprotected secondary data store.
 
-Nên:
+Better practices:
 
-- Ghi SQL template, thời gian, statement ID và mã lỗi hơn là payload thô.
-- Giới hạn sampling và quyền xem log chi tiết.
-- Redact/băm các field được cho phép theo chính sách.
-- Không in toàn bộ entity/toString trong exception log.
-- Giữ SQLSTATE/vendor code và trace ID để điều tra mà không rò dữ liệu.
+- Log SQL templates, durations, statement IDs, and error codes rather than raw payloads.
+- Restrict sampling and log viewing permissions.
+- Redact/hash approved fields per policy.
+- Never print full entity `toString()` inside exception logs.
+- Keep SQLSTATE/vendor codes and trace IDs for investigation without leaking data.
 
-**Bảo mật và khả năng quan sát** phải cùng được thiết kế; không hy sinh một bên vì muốn debug N+1.
+**Security and observability** must be designed together; never sacrifice one just to debug N+1.
 
-## 18. Sai lầm 15: Không tính connection pool và transaction duration
+## 18. Mistake 15: Ignoring Connection Pools and Transaction Durations
 
-ORM che sự phức tạp của connection, nhưng mỗi query/transaction cuối cùng cần tài nguyên DB thật.
+ORMs hide connection plumbing, yet every query/transaction ultimately consumes real DB resources.
 
-### 18.1. Một pool nhỏ và nhiều transaction chờ network
+### 18.1. Small Pool With Transactions Waiting on Network
 
-Giả sử một ứng dụng có 50 request đồng thời nhưng pool cho tối đa 10 connection. Nếu mỗi request giữ connection trong transaction 5 giây vì gọi HTTP service ngoài, throughput bị giới hạn và 40 request còn lại có thể chờ connection.
+Suppose an app handles 50 concurrent requests with a max pool size of 10 connections. If each request holds a connection in a transaction for 5 seconds calling an external HTTP service, throughput stalls and 40 requests queue waiting on the pool.
 
-Mô hình:
+Model:
 
 ~~~text
 HTTP requests -> thread pool -> transaction manager
@@ -1156,90 +1156,90 @@ HTTP requests -> thread pool -> transaction manager
               -> PostgreSQL server (CPU/I/O/locks)
 ~~~
 
-Nâng pool từ 10 lên 100 không tự cải thiện kết quả nếu DB đã bị quá tải. Nhiều replica với mỗi pool riêng còn có thể vượt giới hạn connection của server.
+Bumping the pool from 10 to 100 will not fix anything if the DB is already saturated. Multiple replicas each holding large pools can exceed server connection limits.
 
-### 18.2. Tách connection acquisition khỏi transaction span
+### 18.2. Separating Connection Acquisition From Transaction Span
 
-Việc Hibernate/Spring lấy connection từ pool có thể được trì hoãn tùy cấu hình, nhưng không được dựa vào chi tiết đó để cho phép transaction cực dài. Cần đo:
+Hibernate/Spring may lazily acquire pool connections depending on configuration, yet never rely on that detail to justify huge transactions. Measure:
 
-- Transaction duration và thời gian connection được mượn.
-- Pool active/idle/pending.
-- Connection acquisition timeout.
-- Thời gian chờ DB lock, deadlocks.
-- Query latency và DB server CPU/I/O.
-- Số connection của **toàn bộ replicas**, không chỉ một instance.
+- Transaction durations and connection hold times.
+- Pool active/idle/pending metrics.
+- Connection acquisition timeouts.
+- DB lock waits and deadlocks.
+- Query latencies and DB server CPU/I/O.
+- Total connections across **all replicas**, not one instance.
 
-Nếu một transaction read-only load 100.000 entity rồi chuyển chúng sang JSON ở controller trong khi session vẫn mở, nó có thể giữ memory/connection lâu hơn cần thiết và ảnh hưởng SLO.
+If a read-only transaction loads 100,000 entities and serializes them to JSON in the controller with the session still open, it holds memory/connections longer than needed and harms SLOs.
 
-### 18.3. Resource cleanup và lỗi
+### 18.3. Resource Cleanup and Error Handling
 
-ORM và Spring quản lý nhiều tài nguyên tự động nhưng có giới hạn. Khi dùng JDBC trực tiếp phải đóng `ResultSet`, `Statement`, `Connection` theo đúng ownership (thường dùng try-with-resources). Không đóng tay một connection do transaction manager đang quản lý giữa method `@Transactional`.
+ORMs and Spring manage many resources automatically within limits. When using JDBC directly, close `ResultSet`, `Statement`, and `Connection` according to ownership (typically via `try-with-resources`). Never manually close a connection managed by Spring's transaction manager mid-`@Transactional` method.
 
-Nếu cleanup/rollback ném lỗi, giữ lỗi gốc và thêm suppressed cause phù hợp. Không ghi một `RuntimeException("DB failed")` làm mất SQLSTATE, constraint name và thông tin lỗi cần phân loại retry.
+If cleanup/rollback throws an error, preserve the original error and attach suppressed causes properly. Never wrap into a generic `RuntimeException("DB failed")` stripping SQLSTATE, constraint names, and retry-classification details.
 
-### 18.4. Streaming nhiều entity cần transaction phù hợp
+### 18.4. Streaming Many Entities Requires Proper Transaction Scope
 
-Một stream kết quả JPA/JDBC có thể giữ cursor, transaction và connection cho tới khi stream đóng. Nếu trả `Stream<Entity>` ra ngoài service transaction rồi tiêu thụ dần ở controller, query có thể lỗi khi session đã đóng hoặc khiến connection bị giữ lâu.
+JPA/JDBC result streams can keep cursors, transactions, and connections open until closed. Returning `Stream<Entity>` outside a service transaction for lazy consumption in a controller can fail once the session closes or hold connections far too long.
 
-Thay vào đó:
+Instead:
 
-- Xử lý stream **bên trong** scope quản lý tài nguyên.
-- Giới hạn lượng dữ liệu được đọc.
-- Dùng keyset pagination/chunk nếu phù hợp.
-- Tách upload/network I/O dài khỏi transaction.
-- Kiểm tra consistency giữa các trang nếu dữ liệu biến đổi.
+- Consume streams **inside** the resource-managed scope.
+- Bound read sizes.
+- Use keyset pagination/chunks where appropriate.
+- Keep slow uploads/network I/O outside transactions.
+- Account for cross-page consistency if data mutates.
 
-## 19. Chọn công cụ theo use case thay vì dùng ORM cho mọi thứ
+## 19. Choosing Tools per Use Case Instead of Forcing ORM Everywhere
 
-Một thiết kế persistence tốt có thể kết hợp nhiều kỹ thuật, miễn là ownership, transaction, dữ liệu và test rõ ràng.
+A strong persistence design mixes techniques cleanly as long as ownership, transactions, data, and tests stay consistent.
 
-| Use case | ORM hữu ích khi | SQL/JDBC hoặc kỹ thuật khác cần xem xét |
+| Use Case | ORM Helps When | SQL/JDBC or Other Technique to Consider |
 |---|---|---|
-| CRUD đơn giản có quan hệ | Entity lifecycle, dirty checking, mapping | Query/DTO nếu chỉ cần một số trường |
-| Dữ liệu aggregate nhiều bảng | Cùng transaction, kiểm soát identity/relationship | Constraint + conditional SQL cho invariant |
-| Tra cứu danh sách lớn | Projection/EntityGraph phù hợp | Native SQL/index/EXPLAIN, keyset paging |
-| Báo cáo phân tích | JPQL đủ đơn giản và chi phí phù hợp | CTE/window function/read model |
-| Cập nhật hàng loạt | Entity callbacks/version cần bảo toàn | Set-based SQL, bulk operation có kiểm soát |
-| Import file lớn | Mapping phức tạp phải qua domain validation | Staging + PostgreSQL COPY/batch JDBC |
-| Ghi event bền vững | ORM ghi outbox trong cùng transaction | Relay/idempotent consumer/broker |
-| Tối ưu khóa nóng | ORM `@Version` hoặc pessimistic lock phù hợp | Conditional SQL/DB locking/serialization |
-| Tiến hóa schema | Mapping giữ tương thích với cột mới | Flyway/Liquibase + backfill + rehearsal |
-| Audit và bảo mật | Entity metadata có ích | DB grants/RLS, immutable audit, encryption |
+| Simple CRUD with relations | Entity lifecycle, dirty checking, mapping | Query/DTO when only a few fields are needed |
+| Multi-table aggregate writes | Shared transaction, identity/relationship control | Constraints + conditional SQL for invariants |
+| Large list lookups | Appropriate projections/`EntityGraph` | Native SQL/indexes/`EXPLAIN`, keyset paging |
+| Analytical reports | Simple JPQL with acceptable cost | CTEs/window functions/read models |
+| Mass updates | Entity callbacks/versions must run | Controlled set-based SQL, bulk ops |
+| Large file imports | Complex domain validation per record | Staging + PostgreSQL `COPY`/batch JDBC |
+| Durable event publishing | ORM writes outbox in same transaction | Relay/idempotent consumers/brokers |
+| Hot-key contention | Appropriate ORM `@Version` or pessimistic locks | Conditional SQL/DB locks/serialization |
+| Schema evolution | Mappings stay compatible with new columns | Flyway/Liquibase + backfill + rehearsal |
+| Audit and security | Helpful entity metadata | DB grants/RLS, immutable audits, encryption |
 
-### 19.1. Đặt business invariant trước rồi chọn API
+### 19.1. Put Business Invariants First, Then Pick APIs
 
-Ví dụ mục tiêu “đặt hàng không vượt tồn kho” có ít nhất ba yêu cầu:
+"Order without overselling" requires at least three things:
 
-1. Không để tồn kho âm.
-2. Tạo đơn và trừ kho cùng atomic transaction.
-3. Request lặp không tạo đơn/trừ kho hai lần.
+1. Never allow negative stock.
+2. Create order and decrement stock in one atomic transaction.
+3. Repeated requests must not create duplicate orders or double-decrement stock.
 
-Chọn `Repository.save` không trả lời ba yêu cầu này. Sau khi định nghĩa invariant mới chọn:
+Picking `Repository.save` answers none of these three. Define the invariants first, then pick:
 
 - DB constraint `CHECK (available >= 0)`.
-- Conditional UPDATE hoặc locking phù hợp.
-- Transaction boundary ở application service.
+- Conditional UPDATE or appropriate locking.
+- Transaction boundary at the application service.
 - Unique idempotency key/command ledger.
-- Outbox nếu cần publish event.
-- Integration tests điều khiển concurrency và failure.
+- Outbox if events must be published.
+- Integration tests controlling concurrency and failures.
 
-### 19.2. Chọn query model riêng cho đọc khi cần
+### 19.2. Separate Read Query Models When Useful
 
-Đọc danh sách đơn thường không cần materialize toàn bộ aggregate với cascade và lazy state. Một projection SQL/JPQL chỉ lấy các field API cần có thể giảm memory, tránh lazy loading và làm phép truy cập dễ tối ưu hơn.
+Reading order lists rarely requires materializing full aggregates with cascades and lazy state. A SQL/JPQL projection fetching only API-needed columns cuts memory, avoids lazy loading, and makes query tuning straightforward.
 
-Cách tiếp cận này **không bắt buộc phải dùng CQRS hoàn chỉnh**. Đơn giản tách repository command use cases khỏi query/projection use cases cũng có thể mang lại lợi ích mà không tạo hệ thống phân tán mới.
+This **does not require full CQRS**. Simply separating command use-case repositories from query/projection repositories delivers huge gains without introducing distributed architectures.
 
-### 19.3. Kết hợp JPA và JDBC cần thống nhất transaction
+### 19.3. Mixing JPA and JDBC Requires Unified Transactions
 
-Nếu cùng một use case gọi JPA rồi JDBC raw SQL, cần chắc chắn chúng tham gia cùng transaction manager và connection/resource boundary khi muốn atomicity. Một `DriverManager.getConnection(...)` mở connection mới ngoài transaction Spring có thể tự commit riêng.
+When one use case mixes JPA and raw JDBC SQL, ensure both join the same transaction manager and connection boundary when atomicity is needed. Calling `DriverManager.getConnection(...)` opens an independent connection outside Spring's transaction that can commit on its own.
 
-Thực hành tốt hơn là dùng DataSource được Spring quản lý, `JdbcTemplate` hoặc cấu hình transaction-aware API phù hợp, đồng thời test rollback xuyên hai đường truy cập. Không chỉ thấy một method `@Transactional` rồi mặc định mọi kết nối trong JVM đã cùng transaction.
+Use a Spring-managed `DataSource`, `JdbcTemplate`, or transaction-aware APIs, and test rollbacks across both paths. Never see `@Transactional` on a method and assume every connection opened in the JVM joins it.
 
-## 20. Kiểm thử integration để bắt lỗi ORM không thể thấy bằng mock
+## 20. Integration Testing to Catch ORM Bugs Invisible to Mocks
 
-### 20.1. Unit test không thay được database test
+### 20.1. Unit Tests Cannot Replace Database Tests
 
-Một unit test mock:
+A mocked unit test:
 
 ~~~java
 when(orderRepository.save(any()))
@@ -1250,22 +1250,22 @@ orderService.placeOrder(command);
 verify(orderRepository).save(any());
 ~~~
 
-có thể chứng minh service gọi repository, nhưng không chứng minh:
+proves the service called the repository, yet proves nothing about:
 
-- DB constraint được áp dụng.
-- SQL thực sự UPDATE đúng hàng.
-- Transaction rollback cả order/inventory.
-- Optimistic lock phát hiện tranh chấp.
-- Query không gây N+1.
-- Hibernate flush trước commit và phát lỗi constraint.
-- Transaction annotation hoạt động qua proxy.
-- Index/plan đáp ứng tải.
+- DB constraints being enforced.
+- SQL actually updating the right rows.
+- Transactions rolling back order and inventory together.
+- Optimistic locking catching contention.
+- Absence of N+1 queries.
+- Hibernate flushing before commit and hitting constraint errors.
+- Transaction annotations actually running through proxies.
+- Indexes/plans handling production-scale loads.
 
-Cần integration tests chạy trên DBMS/driver/transaction manager thật.
+You need integration tests against a real DBMS, driver, and transaction manager.
 
-### 20.2. Testcontainers/JDBC để kiểm tra transaction
+### 20.2. Testcontainers/JDBC to Verify Transactions
 
-Ví dụ dùng PostgreSQL Testcontainers và JDBC thuần để minh họa ranh giới transaction. Đây không phải test cho chính JPA provider; nó chứng minh cách tiếp cận **assert DB state sau lỗi**.
+Example using PostgreSQL Testcontainers and plain JDBC to illustrate transaction boundaries. This does not test a specific JPA provider; it demonstrates **asserting DB state after failure**.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1298,7 +1298,7 @@ class TransactionRollbackTest {
                 try {
                     s.executeUpdate(
                         "UPDATE demo_balance SET amount = 7 WHERE id = 1");
-                    // Mô phỏng một bước nghiệp vụ thất bại.
+                    // Simulate a failing business step.
                     throw new IllegalStateException("payment record failed");
                 } catch (IllegalStateException failure) {
                     c.rollback();
@@ -1318,81 +1318,81 @@ class TransactionRollbackTest {
 }
 ~~~
 
-Ví dụ giả định dependencies JUnit 5, Testcontainers và PostgreSQL JDBC được cấu hình. Code tạo table/row dùng autocommit trước khi bắt đầu transaction update nên rollback update không làm mất table/row.
+This assumes JUnit 5, Testcontainers, and PostgreSQL JDBC dependencies are configured. Table/row creation uses autocommit before opening the update transaction so rolling back the update leaves the table/row intact.
 
-Trong dự án Spring JPA thực tế, còn phải kiểm thử application service gọi qua Spring proxy, dữ liệu được flush và transaction manager xử lý rollback đúng. Không dùng annotation `@Transactional` trên **test method** rồi mặc định điều đó kiểm tra transaction của service; nhiều framework tự rollback transaction test sau khi hoàn tất, có thể che lỗi transaction boundary ở production.
+In real Spring JPA projects, also test calling application services through Spring proxies, verifying flush behavior and transaction-manager rollbacks. Never annotate a **test method** with `@Transactional` assuming it tests service transactions; test frameworks auto-rolling back test transactions can mask production boundary bugs.
 
-### 20.3. Kiểm thử tích hợp cho N+1 và fetch plan
+### 20.3. Integration Tests for N+1 and Fetch Plans
 
-Một test dữ liệu:
+Test recipe:
 
 ~~~text
-Tạo 30 orders, mỗi order có customer riêng.
-Gọi API/query lấy danh sách order summaries.
-Đo số SELECT thực và rows fetched.
-Kiểm tra kết quả và giới hạn query budget phù hợp.
+Seed 30 orders, each with its own customer.
+Call API/query fetching order summaries.
+Measure actual SELECTs executed and rows fetched.
+Check output and enforce a reasonable query budget.
 ~~~
 
-Đừng chỉ assert số query bằng 1 nếu giải pháp có 2 query được thiết kế hiệu quả. Một budget hợp lý như “không tăng tuyến tính theo số order” cộng metric latency/rows có thể phản ánh mục tiêu hơn.
+Avoid hardcoding "query count must equal 1" if a two-query solution is designed cleanly. A budget like "does not scale linearly with order count" paired with latency/row metrics reflects the real goal better.
 
-Kiểm tra cả:
+Also check:
 
-- Cold/warm persistence context và second-level cache.
-- Query có paging/sorting đúng.
-- Không sinh truy vấn ngoài transaction khi serialize response.
-- Có giới hạn số row/memory.
-- Không vô ý fetch field nhạy cảm.
+- Cold/warm persistence contexts and second-level caches.
+- Proper query paging and sorting.
+- Zero queries emitted outside transactions during response serialization.
+- Bounded row counts and memory.
+- No accidental fetching of sensitive fields.
 
-### 20.4. Kiểm thử hai transaction concurrent
+### 20.4. Testing Two Concurrent Transactions
 
-Tạo hai connection hoặc hai bean service chạy ở hai thread, điều phối bằng latch/barrier để cả hai đọc cùng trạng thái trước khi cập nhật. Sau đó kiểm tra:
+Use two connections or two service calls on separate threads coordinated by latches/barriers so both read the same state before updating. Then assert:
 
-- Không oversell/ghi đè trong conditional stock decrement.
-- Optimistic locking ném exception khi version không khớp.
-- Retry sử dụng transaction mới và không nhân đôi order.
-- Không để DB connection bị treo nếu một thread lỗi.
-- Test có timeout rõ, cleanup sau khi hoàn thành.
+- No oversells/overwrites in conditional stock decrements.
+- Optimistic locking throws on version mismatch.
+- Retries use fresh transactions and do not duplicate orders.
+- No leaked DB connections if one thread throws.
+- Explicit timeouts and cleanup on test completion.
 
-Các concurrency tests có thể không deterministic nếu chỉ dùng `Thread.sleep(...)`. Nên dùng barrier và trạng thái/row locks phù hợp, quan sát chính xác DB state cuối.
+Concurrency tests become flaky with `Thread.sleep(...)`. Use explicit barriers and row locks, observing final DB state deterministically.
 
-### 20.5. Chạy migration và data quality tests
+### 20.5. Running Migration and Data-Quality Tests
 
-Một thay đổi entity `@Column(nullable=false)` không tự làm sạch dữ liệu cũ. Test nên:
+Changing an entity to `@Column(nullable=false)` does not clean legacy data. Tests should:
 
-1. Dựng schema trước migration có dữ liệu legacy.
-2. Chạy đúng Flyway/Liquibase migration đã versioned.
-3. Kiểm tra count, tập ID, FK, giá trị tiền và constraints.
-4. Chạy reader cũ/mới theo hợp đồng.
-5. Thử dữ liệu không thể chuyển một cách an toàn.
-6. Dừng/retry backfill và kiểm tra checkpoint.
-7. Diễn tập restore từ backup cũ trên engine tương thích.
+1. Set up pre-migration schemas populated with legacy data.
+2. Execute the real versioned Flyway/Liquibase migrations.
+3. Verify row counts, ID sets, FKs, monetary values, and constraints.
+4. Exercise old/new readers per contract.
+5. Test unconvertible/dirty rows.
+6. Interrupt/retry backfills and verify checkpoints.
+7. Rehearse restoring old backups on compatible engines.
 
-Không tự sửa migration đã áp dụng để “schema validation xanh”: checksum, artifact retention và đường nâng cấp lịch sử phải được bảo vệ.
+Never edit already-applied migrations just to make "schema validation pass": protect checksums, artifact retention, and historical upgrade paths.
 
-## 21. Quan sát hành vi ORM bằng SQL và metrics
+## 21. Observing ORM Behavior Through SQL and Metrics
 
-Một đội dùng ORM tốt vẫn cần khả năng nhìn thấy tác động tới database.
+Teams using ORMs effectively still maintain clear visibility into database impact.
 
-### 21.1. Những chỉ số quan trọng
+### 21.1. Key Metrics
 
-| Chỉ số | Câu hỏi |
+| Metric | Question |
 |---|---|
-| SQL statements per request | Một endpoint đang phát bao nhiêu câu? |
-| Rows returned / bytes transferred | Có tải dư do eager fetch/JOIN? |
-| Query p50/p95/p99 | Chậm ở query nào, có regression? |
-| Database CPU, I/O, temp files | Optimizer/index có đang làm quá nhiều việc? |
-| Lock wait/deadlocks | Transaction có chặn nhau? |
-| Connection pool active/pending | Có giữ connection quá lâu? |
-| Transaction duration/rollbacks | Có transaction dài hoặc fail nhiều? |
-| Optimistic locking conflicts | Có contention hoặc retry sai? |
-| Batch sizes / inserts | Hibernate batching có hoạt động thật? |
-| Cache hit/miss | Có che N+1 hoặc stale reads? |
-| Replication lag/WAL | Bulk writes/migration có quá tải DB? |
-| Idempotency conflicts | Retry có tạo lệnh trùng/payload khác? |
+| SQL statements per request | How many queries does an endpoint emit? |
+| Rows returned / bytes transferred | Is eager fetching/JOIN bloating transfers? |
+| Query p50/p95/p99 | Which queries are slow or regressing? |
+| Database CPU, I/O, temp files | Are optimizers/indexes struggling? |
+| Lock waits / deadlocks | Are transactions blocking one another? |
+| Connection pool active/pending | Are connections held too long? |
+| Transaction duration / rollbacks | Are transactions long or failing often? |
+| Optimistic locking conflicts | Is there contention or broken retry logic? |
+| Batch sizes / inserts | Is Hibernate batching actually engaging? |
+| Cache hit/miss | Is caching masking N+1 or serving stale reads? |
+| Replication lag / WAL | Are bulk writes/migrations overloading the DB? |
+| Idempotency conflicts | Are retries duplicating commands or mismatching payloads? |
 
-### 21.2. Tracing cần nối được request với query
+### 21.2. Tracing Should Link Requests to Queries
 
-Khi một request chậm, log nên giúp nối:
+When requests slow down, logs/traces should correlate:
 
 ~~~text
 trace_id
@@ -1403,48 +1403,48 @@ trace_id
   -> DB lock wait / connection borrow
 ~~~
 
-Đừng lấy stack trace có bind values chứa PII làm phương pháp mặc định. Dùng template, sampling, redaction và quyền truy cập log phù hợp.
+Never default to logging stack traces carrying PII bind values. Use templates, sampling, redaction, and proper log access controls.
 
-### 21.3. Bộ kiểm tra trước khi tối ưu
+### 21.3. Pre-Optimization Checklist
 
-Một chu trình thực tế:
+A practical cycle:
 
-1. Xác định use case và dữ liệu trả về thực sự cần.
-2. Ghi nhận SQL phát ra, số query và số row.
-3. Đo p95/p99 và execution plan trên dữ liệu đại diện.
-4. Kiểm tra index, fetch plan, transaction và connection pool.
-5. Thay đổi một yếu tố có kiểm soát.
-6. Chạy lại correctness/concurrency tests.
-7. So sánh throughput và tác động lên use case khác.
-8. Theo dõi sau deploy, chuẩn bị cách roll-forward nếu regression.
+1. Define the use case and actual data the response needs.
+2. Record emitted SQL, query count, and row counts.
+3. Measure p95/p99 and execution plans on representative data.
+4. Check indexes, fetch plans, transactions, and connection pools.
+5. Change one variable under control.
+6. Rerun correctness/concurrency tests.
+7. Compare throughput and side effects on other use cases.
+8. Monitor post-deploy and keep a roll-forward plan ready for regressions.
 
-**Tăng cache hoặc bật batch có thể chỉ che một query/domain design sai**. Nên sửa ranh giới và query shape trước khi thêm lớp cache phức tạp không cần thiết.
+**Adding caches or turning on batching can merely mask bad queries or domain boundaries.** Fix boundaries and query shapes before introducing complex caching layers.
 
-## 22. Tình huống tổng hợp: checkout chậm và tạo đơn trùng
+## 22. Synthesis Scenario: Slow Checkout and Duplicate Orders
 
-Một nhóm phát triển ứng dụng thương mại điện tử qua Spring Boot, Spring Data JPA và PostgreSQL. Sau một đợt quảng cáo, hệ thống gặp bốn triệu chứng:
+A team builds an e-commerce app with Spring Boot, Spring Data JPA, and PostgreSQL. After a promotion, four symptoms appear:
 
-1. Trang checkout chậm khi giỏ có nhiều dòng.
-2. Một số SKU bị bán vượt tồn kho.
-3. Người dùng bấm thanh toán lại sau timeout làm xuất hiện hai order.
-4. Email xác nhận đôi khi gửi dù database rollback.
+1. Checkout slows down when carts contain many lines.
+2. Some SKUs oversell past stock.
+3. Users clicking pay again after timeouts create duplicate orders.
+4. Confirmation emails sometimes go out even when the DB rolls back.
 
-Đội phát triển nói: “Tất cả đã dùng Hibernate, repository và `@Transactional`, chắc DB sẽ xử lý.” Đây là lúc cần đi từ triệu chứng tới SQL và transaction thực.
+The team says: "We used Hibernate, repositories, and `@Transactional`; the DB should handle it." Time to trace from symptoms down to actual SQL and transactions.
 
-### 22.1. Phân tích từng lớp
+### 22.1. Layer-by-Layer Breakdown
 
-| Triệu chứng | Nguyên nhân cần kiểm chứng | Công cụ/giải pháp |
+| Symptom | Root Cause to Verify | Tool / Fix |
 |---|---|---|
-| Checkout chậm | Lazy N+1 khi đọc sản phẩm/giá/khuyến mãi | SQL tracing, projection/EntityGraph, query plan |
-| Overselling | Check–then–act trên snapshot cũ, thiếu locking | Conditional UPDATE, constraint, transaction |
-| Order trùng | HTTP retry sau commit không rõ kết quả | Idempotency key + unique/command ledger |
-| Email sai | Gửi ngoài DB transaction nhưng tưởng sẽ rollback | Outbox/async worker + consumer idempotency |
-| Pool chờ | Transaction giữ connection trong lúc gọi payment | Chia transaction ngắn, workflow trạng thái |
-| Record stale | Bulk update/second-level cache chưa đồng bộ | Version check và cache invalidation |
+| Slow checkout | Lazy N+1 reading products/prices/promos | SQL tracing, projections/`EntityGraph`, query plans |
+| Overselling | Check–then–act on stale snapshot, missing locks | Conditional UPDATE, constraints, transactions |
+| Duplicate orders | HTTP retries after unknown commit outcome | Idempotency keys + unique/command ledger |
+| Wrong emails | Sent outside DB tx assuming rollback | Outbox/async workers + consumer idempotency |
+| Pool waiting | Transaction holds connection during payment call | Short split transactions, state workflows |
+| Stale records | Unsynced bulk updates/second-level cache | Version checks and cache invalidation |
 
-### 22.2. Cách tái hiện một oversell
+### 22.2. Reproducing an Oversell
 
-Giả sử `available = 5`, hai transaction cùng muốn mua 4:
+Suppose `available = 5`, and two transactions both buy 4:
 
 ~~~text
 T1: read available = 5
@@ -1452,11 +1452,11 @@ T2: read available = 5
 T1: save available = 1
 T2: save available = 1
 
-Nếu cả hai request đều được xác nhận:
-  đã bán 8, nhưng DB còn ghi available = 1.
+If both requests confirm:
+  8 sold, yet DB still records available = 1.
 ~~~
 
-Một phép trừ có điều kiện:
+A conditional subtraction:
 
 ~~~sql
 UPDATE inventory
@@ -1464,20 +1464,20 @@ SET available = available - 4
 WHERE sku = 'BOOK-01' AND available >= 4;
 ~~~
 
-với affected-row count được kiểm tra trong cùng transaction đặt đơn sẽ ngăn **cả hai cùng trừ thành công** trong mô hình cập nhật đó. Nhưng vẫn cần các test cho duplicate request, nhiều kho, reservation expiration và mọi writer khác.
+with affected row count checked inside the order-placement transaction stops **both from succeeding together** under that update model. Still, add tests for duplicate requests, multi-warehouse cases, reservation expirations, and any alternative writers.
 
-### 22.3. Ranh giới nghiệp vụ cải tiến
+### 22.3. Improved Business Boundaries
 
 ~~~text
 POST /checkout (idempotency-key)
    |
    v
 Application service:
-  1. Kiểm tra/claim idempotency key trong DB.
+  1. Check/claim idempotency key in DB.
   2. Conditional inventory decrement.
   3. Insert order + payment-intent state.
   4. Insert outbox event.
-  5. COMMIT transaction ngắn.
+  5. COMMIT short transaction.
    |
    v
 Outbox relay:
@@ -1494,163 +1494,157 @@ Notification worker:
   send email only after state confirmed, deduplicate event
 ~~~
 
-Đây là một kiến trúc minh họa; có nhiều cách thiết kế hợp lệ tùy yêu cầu sản phẩm. **Không** suy ra rằng flow này đảm bảo exactly-once end-to-end, đặc biệt khi provider/broker có thể gửi hoặc nhận trùng. Phải thiết kế và test từng ranh giới consistency.
+This illustrates one sound architecture; valid variations depend on product rules. **Never** assume this flow guarantees end-to-end exactly-once delivery, especially when providers/brokers can redeliver. Design and test every consistency boundary.
 
-### 22.4. Những bài test chặn regression
+### 22.4. Tests Preventing Regression
 
-- 100 order summaries → số SQL không tăng tuyến tính theo số order.
-- Hai request cạnh tranh SKU còn 5, mỗi request mua 4 → tối đa một request giữ hàng thành công.
-- Request gửi lại cùng idempotency key/payload → không tạo thêm order.
-- Cùng key nhưng payload khác → trả conflict rõ.
-- Lỗi sau insert order nhưng trước commit → order, inventory, outbox rollback cùng nhau.
-- Broker gửi event hai lần → consumer chỉ thực hiện tác dụng phụ một lần theo idempotency.
-- Payment timeout quanh response → reconcile trước khi retry.
-- Load test kiểm tra p95/p99, pool active, SQL plan và lock wait.
-- Schema migration trên backup cũ → code hiện tại còn đọc đúng dữ liệu lịch sử.
+- 100 order summaries -> SQL count does not grow linearly with order count.
+- Two concurrent requests for SKU with stock 5, each buying 4 -> at most one reserves stock successfully.
+- Retrying same idempotency key/payload -> creates no extra order.
+- Same key with differing payload -> returns explicit conflict.
+- Failure after order insert before commit -> order, inventory, and outbox roll back together.
+- Broker delivers event twice -> consumer applies side effect once per idempotency.
+- Payment timeout around response -> reconciles before retrying.
+- Load test verifying p95/p99, active pool, SQL plans, and lock waits.
+- Schema migration on old backup -> current code reads historical data accurately.
 
-Bộ test này đo **hợp đồng nghiệp vụ và hành vi persistence thực**, không chỉ kiểm tra một repository method được gọi.
+This suite validates **business contracts and real persistence behavior**, not merely whether a mock repository method was invoked.
 
-## 23. Bảng lỗi thiết kế thường gặp
+## 23. Summary Table of Common Design Pitfalls
 
-| Nhận định sai | Hậu quả | Sửa theo hướng |
+| False Assumption | Consequence | Fix Direction |
 |---|---|---|
-| “ORM đã tối ưu SQL cho mình” | N+1, scan/sort tốn kém | Đọc generated SQL, đo plan và rows |
-| “EAGER ở mọi association là nhanh” | Tải dư, JOIN phình, pagination sai | Fetch plan/projection theo use case |
-| “`save` nghĩa là COMMIT rồi” | Báo thành công trước khi transaction commit | Hiểu flush/commit và lỗi commit mơ hồ |
-| “`flush()` giống `commit()`” | Dữ liệu đã flush có thể bị rollback | Thiết kế transaction boundary rõ |
-| “`@Transactional` trên mọi method đều hoạt động” | Self-invocation, async, proxy sai | Test qua bean boundary đúng |
-| “Checked exception luôn rollback” | Transaction có thể commit dù báo lỗi | Cấu hình rollback rules/test thực |
-| “`readOnly=true` là chặn mọi UPDATE” | Không phải quyền DB bảo mật | DB role và enforcement thật |
-| “`REQUIRES_NEW` sửa được mọi rollback” | Commit rời nghiệp vụ, tốn connection | Chỉ tách transaction khi đúng semantics |
-| “Transaction tránh mọi race” | Lost update/write skew | Version, conditional SQL, lock/isolation |
-| “`@Version` chặn mọi xung đột” | Bulk SQL, invariant nhiều row vẫn lọt | Test concurrency ở đúng domain boundary |
-| “Validate ở Java là đủ” | Duplicate/FK/stock âm từ đường ghi khác | DB constraints + transaction |
-| “`saveAll` luôn là batch hiệu quả” | Nhiều INSERT/ID generation overhead | Đo driver SQL, ID strategy và batch |
-| “Bulk JPQL cập nhật managed entity ngay” | Stale state/dirty checking sai | Flush/clear/refresh có kiểm soát |
-| “Cache luôn trả dữ liệu mới nhất” | Stale business decision | Consistency policy/version/invalidation |
-| “Một annotation rollback được payment API” | Charge/email không được đảo | Workflow/outbox/saga và idempotency |
-| “Retry mọi SQLException đều an toàn” | Trùng order/side effect | Phân loại lỗi và đối soát commit |
-| “Repository tự giới hạn tenant” | Rò dữ liệu giữa tenant | Scope query, authz, RLS theo policy |
-| “Test mock là đủ” | Không thấy SQL/lock/DDL/constraint | DBMS integration và failure tests |
-| “Mở pool lớn là giải pháp chậm” | DB connection exhaustion | Giảm transaction duration, đo toàn hệ |
-| “Auto-DDL thay được migration” | Lỗi schema/data lịch sử và DDL lock | Versioned migrations + backfill + rehearsal |
+| "The ORM optimized SQL for me" | N+1, costly scans/sorts | Inspect generated SQL, measure plans and rows |
+| "`EAGER` on everything is fast" | Over-fetching, bloated JOINs, broken paging | Use-case-specific fetch plans/projections |
+| "`save` means COMMITted" | Reporting success before tx commits | Understand flush/commit and ambiguous commits |
+| "`flush()` equals `commit()`" | Flushed data can still roll back | Design explicit transaction boundaries |
+| "`@Transactional` works on every method" | Self-invocation, async, wrong proxies | Test across real bean boundaries |
+| "Checked exceptions always roll back" | Transaction commits despite thrown error | Configure rollback rules and test really |
+| "`readOnly=true` blocks all UPDATEs" | Not a DB security permission | Real DB roles and enforcement |
+| "`REQUIRES_NEW` fixes all rollbacks" | Split commits, connection starvation | Separate transactions only when semantics fit |
+| "Transactions prevent all races" | Lost updates / write skew | Versions, conditional SQL, locks/isolation |
+| "`@Version` blocks all conflicts" | Bulk SQL and multi-row invariants leak | Test concurrency at true domain boundaries |
+| "Java validation is enough" | Duplicates/FKs/negative stock from other paths | DB constraints + transactions |
+| "`saveAll` is always efficient batching" | Individual INSERTs/ID overhead | Measure driver SQL, ID strategies, batching |
+| "Bulk JPQL updates managed entities immediately" | Stale state / broken dirty checking | Controlled flush/clear/refresh |
+| "Caches always serve latest data" | Stale business decisions | Consistency policies/versions/invalidation |
+| "One annotation rolls back payment APIs" | Charges/emails are not undone | Workflows/outbox/Sagas and idempotency |
+| "Retrying any `SQLException` is safe" | Duplicate orders/side effects | Classify errors and reconcile commits |
+| "Repositories isolate tenants automatically" | Cross-tenant data leaks | Scoped queries, authz, RLS per policy |
+| "Mock tests are enough" | Misses SQL/locks/DDL/constraints | Real DBMS integration and failure tests |
+| "Enlarging pool fixes slowness" | DB connection exhaustion | Shorten transactions, measure end-to-end |
+| "Auto-DDL replaces migrations" | Corrupt schemas/historical data and DDL locks | Versioned migrations + backfills + rehearsals |
 
-## 24. Bài tập vận dụng
+## 24. Applied Exercises
 
-### Bài 1. Tại sao một vòng lặp Java có thể phát nhiều SQL?
+### Exercise 1. Why Can One Java Loop Emit Many SQL Statements?
 
-Code duyệt 500 `OrderEntity` rồi đọc `order.getCustomer().getDisplayName()`. Vì sao có thể có N+1 queries, và có cách nào kiểm chứng?
+Code iterates over 500 `OrderEntity` instances and reads `order.getCustomer().getDisplayName()`. Why might N+1 queries occur, and how do you verify?
 
-**Gợi ý:** Lazy association phát SELECT khi chưa nạp; xem SQL log/statistics, thử projection/JOIN/EntityGraph và đo số row/round trip với cache cold.
+**Hint:** Lazy associations issue `SELECT`s when uninitialized; inspect SQL logs/stats, test projections/JOIN/`EntityGraph`, and measure rows/round trips with cold caches.
 
-### Bài 2. Một query thay cho nhiều query có luôn tốt?
+### Exercise 2. Is One Query Always Better Than Many?
 
-Nhóm đổi N+1 sang fetch join hai collections, rồi response tăng kích thước gấp nhiều lần. Vì sao?
+A team replaced N+1 with fetch-joining two collections, and payload size multiplied dramatically. Why?
 
-**Gợi ý:** Cartesian multiplication của hai collections, tải dư và nguy cơ pagination sai. Cân nhắc chia query theo tập và DTO.
+**Hint:** Cartesian product of two collections, over-fetching, and broken pagination. Consider splitting queries per set and using DTOs.
 
-### Bài 3. Vì sao `save` không chứng minh commit?
+### Exercise 3. Why Does `save` Not Prove Commit?
 
-Một managed entity đã được flush thành SQL, sau đó service ném RuntimeException. Dữ liệu có chắc còn không?
+A managed entity was flushed to SQL, then the service threw a `RuntimeException`. Is the data guaranteed to remain?
 
-**Gợi ý:** Không. Flush chưa commit; transaction có thể rollback những SQL đã gửi.
+**Hint:** No. Flush is not commit; the transaction can roll back sent SQL.
 
-### Bài 4. Self-invocation
+### Exercise 4. Self-Invocation
 
-Một method public `run()` gọi `this.processChunk()` và method con có `@Transactional`. Tại sao nó có thể không mở transaction theo ý định?
+A public `run()` method calls `this.processChunk()`, where the inner method carries `@Transactional`. Why might it fail to open a transaction as intended?
 
-**Gợi ý:** Spring proxy interceptor không đi qua lời gọi nội bộ; tách bean hoặc dùng TransactionTemplate.
+**Hint:** Spring proxy interceptors bypass internal `this` calls; extract to another bean or use `TransactionTemplate`.
 
-### Bài 5. Checked exception
+### Exercise 5. Checked Exceptions
 
-Một service `@Transactional` ném checked exception, nhưng database vẫn commit. Có mâu thuẫn không?
+A `@Transactional` service throws a checked exception, yet the database still commits. Is that a contradiction?
 
-**Gợi ý:** Không nhất thiết; Spring rollback rules mặc định thường không rollback checked exception. Cần cấu hình/test đúng.
+**Hint:** Not necessarily; default Spring rollback rules usually do not roll back checked exceptions. Configure and test properly.
 
-### Bài 6. Tồn kho
+### Exercise 6. Inventory
 
-Tồn kho 10, hai request lần lượt đòi 7 và 6, cùng đọc 10. Làm sao bảo đảm không oversell?
+Stock is 10; two requests ask for 7 and 6, both reading 10. How do you guarantee zero oversells?
 
-**Gợi ý:** Conditional UPDATE kiểm tra available đủ ngay tại DB, affected rows, cùng transaction order và constraint.
+**Hint:** Conditional UPDATE verifying sufficient stock directly in DB, checking affected rows, sharing the order transaction, and adding DB constraints.
 
-### Bài 7. Write skew
+### Exercise 7. Write Skew
 
-Hai bác sĩ đều thấy có hai người đang trực rồi mỗi người tự nghỉ. `@Version` trên từng row có đủ ngăn không?
+Two doctors both see two on call and each goes off duty. Is `@Version` on each row sufficient to block this?
 
-**Gợi ý:** Có thể không; hai transaction cập nhật hai row khác nhau. Cần invariant serialization/locking hoặc constraint phù hợp.
+**Hint:** Possibly not; two transactions update two distinct rows. You need invariant serialization/locking or appropriate constraints.
 
-### Bài 8. Bulk JPQL và stale entity
+### Exercise 8. Bulk JPQL and Stale Entities
 
-Sau khi bulk update archived=true, entity đã load trong persistence context vẫn trả archived=false. Cần làm gì?
+After bulk-updating `archived=true`, an entity already loaded in the persistence context still returns `archived=false`. What should you do?
 
-**Gợi ý:** Nhận diện bulk không đồng bộ managed state; flush trước khi cần, clear/refresh có kiểm soát và test lifecycle.
+**Hint:** Recognize bulk updates do not sync managed state; flush beforehand if needed, clear/refresh carefully, and test lifecycles.
 
-### Bài 9. `saveAll` chậm
+### Exercise 9. Slow `saveAll`
 
-Hibernate bật batch size 50, nhưng entity dùng `GenerationType.IDENTITY` và có rất nhiều INSERT. Phải điều tra gì?
+Hibernate sets batch size 50, yet the entity uses `GenerationType.IDENTITY` with heavy INSERT volume. What must you investigate?
 
-**Gợi ý:** ID generation, driver rewrite/generated keys, statement shape, số SQL thực và lựa chọn sequence/ID chiến lược phù hợp.
+**Hint:** ID generation, driver rewrite/generated keys, statement shapes, actual SQL counts, and choosing sequence/ID strategies appropriately.
 
-### Bài 10. `REQUIRES_NEW` và audit
+### Exercise 10. `REQUIRES_NEW` and Auditing
 
-Audit method commit trong `REQUIRES_NEW`, outer order transaction rollback. Điều đó luôn sai không?
+An audit method commits inside `REQUIRES_NEW`, while the outer order transaction rolls back. Is that always wrong?
 
-**Gợi ý:** Phụ thuộc nghĩa audit: ghi “attempt” có thể đúng, ghi “order succeeded” là sai. Transaction phải theo invariant.
+**Hint:** Depends on audit semantics: recording "attempt" may be fine, recording "order succeeded" is wrong. Transactions must match invariants.
 
-### Bài 11. Timeout khi thanh toán
+### Exercise 11. Timeout During Payment
 
-Payment provider đã thu tiền nhưng Java nhận timeout, DB rollback. Retry thế nào an toàn?
+The payment provider collected funds, yet Java hit a timeout and the DB rolled back. How do you retry safely?
 
-**Gợi ý:** Operation ID/idempotency key với provider, truy vấn đối soát, workflow state và không charge lại mù.
+**Hint:** Operation ID/idempotency key with the provider, status lookup/reconciliation, workflow states, never blindly charging again.
 
-### Bài 12. Môi trường nhiều tenant
+### Exercise 12. Multi-Tenant Environment
 
-Service gọi `findById(orderId)` và trả entity, không kiểm tra tenant. ORM có tự chặn cross-tenant access không?
+A service calls `findById(orderId)` and returns the entity without checking tenant. Does the ORM automatically block cross-tenant access?
 
-**Gợi ý:** Không mặc định; scope query theo tenant, authorization và policy DB/RLS nếu cần.
+**Hint:** Not by default; scope queries by tenant, enforce authorization, and add DB policies/RLS if needed.
 
-### Bài 13. Đo hiệu năng
+### Exercise 13. Measuring Performance
 
-Query JPQL trả kết quả đúng trên 100 row nhưng chậm với 5 triệu row. Tại sao cần `EXPLAIN` và thống kê dữ liệu?
+A JPQL query behaves nicely on 100 rows yet stalls on 5 million rows. Why are `EXPLAIN` and data statistics needed?
 
-**Gợi ý:** Execution plan, selectivity, index, sort/hash, row count và skew quyết định chi phí.
+**Hint:** Execution plans, selectivity, indexes, sorts/hashes, row counts, and data skew govern real cost.
 
-### Bài 14. Test mock repository
+### Exercise 14. Mock Repository Tests
 
-Một test xác nhận `orderRepository.save` được gọi nhưng không phát hiện oversell. Test nào bổ sung?
+A test verifies `orderRepository.save` was called yet fails to catch oversells. What tests should be added?
 
-**Gợi ý:** Integration test với DB thật, hai transaction concurrent, barrier, kiểm tra stock/order cuối và rollback.
+**Hint:** Integration tests against a real DB, two concurrent transactions with barriers, checking final stock/orders and rollbacks.
 
-### Bài 15. Chọn ORM hay SQL bulk
+### Exercise 15. ORM vs. Bulk SQL
 
-Một job nhập 10 triệu dòng CSV, không cần entity lifecycle nhưng cần validate và deduplicate. ORM `persist` từng row có phải lựa chọn mặc định?
+A job imports 10 million CSV rows needing validation and deduplication without entity lifecycle callbacks. Should `persist` per row be the default?
 
-**Gợi ý:** Xem xét staging + bulk load/SQL set-based, transaction theo chunk, idempotency và ràng buộc ở DB.
+**Hint:** Evaluate staging + bulk load/set-based SQL, chunked transactions, idempotency, and DB constraints.
 
-### Bài 16. Restore sau migration
+### Exercise 16. Restoring After Migration
 
-Hibernate entity mới yêu cầu cột currency non-null, nhưng backup cũ chưa có currency. Bật ORM auto-update khi restore có đủ an toàn không?
+A new Hibernate entity requires a non-null `currency` column, while an old backup lacks `currency`. Is turning on ORM auto-update upon restore safe?
 
-**Gợi ý:** Không. Cần versioned migration, reader tương thích, backfill, verify và rehearsal trước khi mở traffic.
+**Hint:** No. You need versioned migrations, compatible readers, backfills, verification, and rehearsals before opening traffic.
 
-## 25. Ghi nhớ
+## 25. Key Takeaways
 
-- **ORM là công cụ ánh xạ, không thay database.** Mỗi entity/query cuối cùng vẫn dùng SQL, index, connection, lock, transaction và storage.
-- **Học SQL để hiểu ORM.** Quan sát generated SQL, N+1, fetch plan, join cardinality, `EXPLAIN` và index trên dữ liệu đại diện.
-- **Hiểu persistence context.** `persist`/`merge`/`dirty checking`/`flush` khác `COMMIT`, và bulk operations có thể để managed state lỗi thời.
-- **Đặt transaction ở nghiệp vụ.** Một use case cần atomicity không thể chỉ dựa vào từng repository; tránh giữ transaction xuyên network call dài.
-- **Không dùng `@Transactional` như phép màu.** Proxy, self-invocation, checked exception, propagation, `readOnly` và async là những điểm cần kiểm thử thật.
-- **Isolation không thay bất biến.** Dùng constraint, conditional UPDATE, optimistic/pessimistic locking và retry theo ngữ nghĩa để chống race.
-- **Dữ liệu bền vững có nhiều đường ghi.** ORM validation không thay unique/FK/check/permission và migration versioned tại DB.
-- **Cache và batching có điều kiện.** Không mặc định `saveAll` batch tốt hoặc cache luôn nhất quán; đo và kiểm tra driver/provider.
-- **DB transaction không bao hệ ngoài.** Outbox, idempotency, workflow/saga và reconciliation cần được thiết kế riêng.
-- **Test với DBMS thật.** Mock repository không thể chứng minh locking, commit, schema migration hay execution plan.
-- **Quan sát toàn hệ thống.** Query count, p95/p99, lock wait, pool saturation, WAL/replica lag và correctness quan trọng hơn số annotation.
+- **An ORM is a mapping tool, not a database substitute.** Every entity/query still relies on SQL, indexes, connections, locks, transactions, and storage.
+- **Learn SQL to understand your ORM.** Watch generated SQL, N+1 queries, fetch plans, join cardinality, `EXPLAIN`, and indexes on representative data.
+- **Master the persistence context.** `persist`/`merge`/dirty checking/`flush` differ from `COMMIT`, and bulk operations can leave stale managed state.
+- **Place transactions at business boundaries.** Multi-step atomic use cases cannot rely on per-repository transactions; avoid holding transactions across slow network calls.
+- **Never treat `@Transactional` as magic.** Proxies, self-invocation, checked exceptions, propagation, `readOnly`, and async code all demand real testing.
+- **Isolation does not replace invariants.** Use constraints, conditional UPDATEs, optimistic/pessimistic locking, and semantic retries against races.
+- **Durable data has many write paths.** ORM validation never replaces DB `UNIQUE`/FK/`CHECK`/permissions and versioned migrations.
+- **Caching and batching are conditional.** Never assume `saveAll` batches well or caches stay consistent; measure and verify drivers/providers.
+- **DB transactions do not cover external systems.** Outboxes, idempotency, workflows/Sagas, and reconciliation require deliberate design.
+- **Test against a real DBMS.** Mock repositories cannot verify locking, commits, schema migrations, or execution plans.
+- **Observe end-to-end.** Query counts, p95/p99, lock waits, pool saturation, WAL/replica lag, and correctness matter far more than annotation counts.
 
-ORM giúp Java developer xây dựng persistence nhanh hơn bằng cách giảm mã ánh xạ lặp lại, nhưng nó **không thể thay kiến thức về mô hình quan hệ, truy vấn và giao dịch**. Thiết kế tốt là biết lúc nào ORM giúp ích, lúc nào cần SQL trực tiếp hoặc mô hình xử lý khác, và luôn có bằng chứng rằng dữ liệu được đọc đúng, ghi đúng, commit đúng và giữ đúng khi nhiều request cùng hoạt động.
-
-
-
-
-
-
+ORMs help Java developers build persistence faster by cutting repetitive mapping boilerplate, yet **cannot replace knowledge of relational modeling, querying, and transactions**. Sound engineering knows when an ORM helps, when direct SQL or another model fits better, and always verifies with evidence that data is read accurately, written accurately, committed reliably, and kept consistent under concurrency.

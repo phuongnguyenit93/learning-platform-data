@@ -1,29 +1,29 @@
-# Lựa chọn giữ OpenWire hoặc đổi sang Artemis client
+# Choosing Between Keeping OpenWire or Switching to the Artemis Client
 
-> **Chương:** Di chuyển broker  
-> **Module:** `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ` — tìm hiểu Apache ActiveMQ Classic và Artemis trong giao tiếp bất đồng bộ với queue, topic, routing và JMS; thực hành Java producer/consumer, acknowledgment, transaction, redelivery, DLQ, bảo mật và vận hành broker đáng tin cậy.  
-> **Trọng tâm:** Quyết định giữ ActiveMQ Classic JMS client nói **OpenWire** với Artemis broker hay chuyển sang **Artemis native client**. Phân biệt API `javax.jms`/`jakarta.jms` với wire protocol OpenWire/Core, hiểu các vùng tương thích, cấu hình acceptor, thay dependency/URI, kiểm thử và triển khai chuyển đổi có rollback.
+> **Chapter:** Broker Migration  
+> **Module:** `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ` — Exploring Apache ActiveMQ Classic and Artemis in asynchronous communication with queues, topics, routing, and JMS; hands-on Java producers/consumers, acknowledgment, transactions, redelivery, DLQs, security, and reliable broker operations.  
+> **Focus:** Deciding whether to keep ActiveMQ Classic JMS clients speaking **OpenWire** with an Artemis broker or migrate to the **Artemis native client**. Distinguishing the `javax.jms`/`jakarta.jms` APIs from the OpenWire/Core wire protocols, understanding compatibility boundaries, configuring acceptors, changing dependencies/URIs, testing, and rolling out changes with rollback.
 
-## 1. Quyết định này thực chất gồm hai trục độc lập
+## 1. This Decision Actually Has Two Independent Axes
 
-Khi chuyển ActiveMQ Classic broker sang Artemis, nhiều đội nghĩ phải đổi cả dependency và source code của mọi ứng dụng ngay lập tức. Thực tế, **Artemis hỗ trợ OpenWire**, nên ứng dụng đang dùng ActiveMQ Classic JMS client có thể kết nối trực tiếp tới Artemis broker qua OpenWire. Có thể chuyển broker trước, giữ nguyên client cũ, rồi di chuyển từng ứng dụng sang native Artemis client ở một đợt riêng. Tài liệu Artemis xác nhận các ứng dụng dùng OpenWire JMS client từ ActiveMQ 5.12.x trở lên có thể kết nối tới Artemis. [1]
+When migrating an ActiveMQ Classic broker to Artemis, many teams assume they must immediately rewrite dependencies and source code across every application. In reality, **Artemis supports OpenWire**, allowing existing ActiveMQ Classic JMS applications to connect directly to an Artemis broker over OpenWire. You can migrate the broker first, keep existing clients intact, and move applications to the native Artemis client in a separate wave. Artemis documentation confirms that applications using OpenWire JMS clients from ActiveMQ 5.12.x and later can connect to Artemis. [1]
 
-Để chọn đúng, phải tách:
+To choose correctly, separate:
 
-1. **API mà source code biên dịch:** `javax.jms`, `jakarta.jms`, Artemis Core API hay API riêng của Classic.
-2. **Protocol trên mạng:** OpenWire hoặc Artemis Core (ngoài ra Artemis còn hỗ trợ AMQP, MQTT, STOMP).
+1. **The API the source code compiles against:** `javax.jms`, `jakarta.jms`, Artemis Core API, or Classic-specific APIs.
+2. **The wire protocol over the network:** OpenWire or Artemis Core (in addition, Artemis supports AMQP, MQTT, and STOMP).
 
-JMS/Jakarta Messaging là API lập trình. Bản thân JMS không định nghĩa một wire protocol. Với Artemis native JMS/Jakarta client, JMS facade chuyển các thao tác API thành Core client operations rồi truyền qua mạng bằng **Artemis Core protocol**. Với Classic client, API JMS được triển khai bởi Classic provider và dữ liệu truyền tới broker bằng **OpenWire**. [2]
+JMS/Jakarta Messaging is a programming API. JMS itself does not define a wire protocol. With the native Artemis JMS/Jakarta client, the JMS facade translates API calls into Core client operations sent over the network using the **Artemis Core protocol**. With Classic clients, the JMS API is implemented by the Classic provider and transmitted to the broker over **OpenWire**. [2]
 
 ```mermaid
 flowchart TB
-    subgraph A["Giữ Classic client"]
+    subgraph A["Keep Classic client"]
       A1["Source: javax.jms"]
       A2["org.apache.activemq:activemq-client"]
       A3["OpenWire"]
       A1 --> A2 --> A3
     end
-    subgraph B["Artemis native, vẫn javax"]
+    subgraph B["Artemis native, keep javax"]
       B1["Source: javax.jms"]
       B2["artemis-jms-client"]
       B3["Artemis Core protocol"]
@@ -40,86 +40,86 @@ flowchart TB
     C3 --> D
 ```
 
-**Hệ quả quan trọng:** chuyển broker không bắt buộc phải đổi client cùng lúc. Và đổi namespace từ `javax.jms` sang `jakarta.jms` cũng không phải điều kiện để dùng Artemis native client: có client Artemis native cho cả JMS 2.0 (`javax.jms`) và Jakarta Messaging 3.x (`jakarta.jms`). [2][3]
+**Key implication:** migrating the broker does not require changing clients simultaneously. Likewise, switching namespaces from `javax.jms` to `jakarta.jms` is not a prerequisite for the native Artemis client: native Artemis clients exist for both JMS 2.0 (`javax.jms`) and Jakarta Messaging 3.x (`jakarta.jms`). [2][3]
 
-## 2. Ba lựa chọn client cần so sánh
+## 2. Three Client Options to Compare
 
-| Lựa chọn | API trong source | Dependency tiêu biểu | Wire protocol tới Artemis | Thay đổi ứng dụng |
+| Option | Source API | Typical Dependency | Wire Protocol to Artemis | App Changes |
 |---|---|---|---|---|
-| A. Classic client giữ OpenWire | `javax.jms` | `org.apache.activemq:activemq-client` | OpenWire | Thấp: đổi endpoint và kiểm chứng tương thích |
-| B. Artemis native JMS 2.0 | `javax.jms` | `org.apache.artemis:artemis-jms-client` | Artemis Core | Trung bình: đổi provider factory/dependency/config |
-| C. Artemis native Jakarta | `jakarta.jms` | `org.apache.artemis:artemis-jakarta-client` | Artemis Core | Cao hơn: đổi provider và namespace API |
+| A. Classic client keeping OpenWire | `javax.jms` | `org.apache.activemq:activemq-client` | OpenWire | Low: switch endpoint and verify compatibility |
+| B. Artemis native JMS 2.0 | `javax.jms` | `org.apache.artemis:artemis-jms-client` | Artemis Core | Medium: switch provider factory/dependency/config |
+| C. Artemis native Jakarta | `jakarta.jms` | `org.apache.artemis:artemis-jakarta-client` | Artemis Core | Higher: switch provider and API namespace |
 
-### 2.1. Lựa chọn A — giữ OpenWire
+### 2.1. Option A — Keep OpenWire
 
-Chọn khi:
+Choose this when:
 
-- Cần chuyển broker trước để giảm rủi ro và giữ binary ứng dụng hiện có.
-- Ứng dụng đang phụ thuộc `javax.jms`, Classic connection URI, JNDI hoặc các extension của Classic.
-- Có nhiều ứng dụng/consumer cũ, chưa thể nâng cấp đồng thời.
-- Cần một giai đoạn tương thích để đo hành vi thực tế trên Artemis trước khi sửa code.
+- You need to migrate the broker first to reduce risk and preserve existing application binaries.
+- Applications depend on `javax.jms`, Classic connection URIs, JNDI, or Classic extensions.
+- You have many legacy apps/consumers that cannot be upgraded together.
+- You want a compatibility phase to measure actual behavior on Artemis before modifying code.
 
-Ưu điểm là thay đổi ứng dụng nhỏ. Nhược điểm là ứng dụng vẫn phụ thuộc Classic client library và OpenWire compatibility layer của Artemis. Việc chạy được kết nối không chứng minh toàn bộ hành vi provider-specific đã tương đương.
+The advantage is minimal application change. The drawback is continued reliance on the Classic client library and Artemis's OpenWire compatibility layer. Establishing a connection does not prove full parity across all provider-specific behaviors.
 
-### 2.2. Lựa chọn B — Artemis native JMS 2.0
+### 2.2. Option B — Artemis Native JMS 2.0
 
-Chọn khi muốn dùng native Core transport nhưng ứng dụng vẫn phải biên dịch với `javax.jms`, ví dụ do framework hoặc application server hiện tại chưa chuyển sang Jakarta.
+Choose this when you want native Core transport while the application must still compile against `javax.jms`, for example due to an existing framework or application server that has not moved to Jakarta.
 
-Đây là bước chuyển đổi hữu ích vì:
+This is a valuable intermediate step because:
 
-- Giữ package JMS mà source code đang sử dụng.
-- Bỏ dependency Classic client khỏi ứng dụng.
-- Dùng Artemis native JMS provider và Core protocol.
-- Cho phép chuyển namespace Jakarta ở một đợt nâng cấp framework riêng.
+- It preserves the JMS package used in source code.
+- It removes the Classic client dependency from the application.
+- It uses the native Artemis JMS provider and Core protocol.
+- It defers the Jakarta namespace upgrade to a separate framework upgrade wave.
 
-**Không nhầm lựa chọn B với OpenWire:** cả hai cùng có thể import `javax.jms.*`, nhưng provider factory và wire protocol khác nhau.
+**Do not confuse Option B with OpenWire:** both can import `javax.jms.*`, but their provider factories and wire protocols differ.
 
-### 2.3. Lựa chọn C — Artemis native Jakarta Messaging
+### 2.3. Option C — Artemis Native Jakarta Messaging
 
-Chọn khi ứng dụng đã sẵn sàng dùng `jakarta.jms`, thường đi cùng đợt nâng cấp framework/application server tương thích Jakarta.
+Choose this when the application is ready for `jakarta.jms`, typically alongside a Jakarta-compatible framework/application server upgrade.
 
-Đây là hướng phù hợp cho ứng dụng mới hoặc đã chuyển sang Jakarta. Nó đòi hỏi cập nhật import, dependency, JNDI và integration test. Không thể thay jar rồi kỳ vọng class `javax.jms.Connection` tự trở thành `jakarta.jms.Connection`; hai namespace là hai kiểu Java khác nhau.
+This fits new applications or those already migrated to Jakarta. It requires updating imports, dependencies, JNDI, and integration tests. You cannot simply swap JARs and expect `javax.jms.Connection` to become `jakarta.jms.Connection`; the two namespaces are completely distinct Java types.
 
-### 2.4. Đừng đặt cả hai Artemis client vào cùng một module
+### 2.4. Do Not Put Both Artemis Clients in the Same Module
 
-`artemis-jms-client` và `artemis-jakarta-client` là hai lựa chọn classpath khác nhau. Một module ứng dụng chỉ nên chọn đúng artifact theo namespace API. Nếu cần kiểm chứng cả hai, tạo hai Maven module hoặc hai profile/build riêng để tránh xung đột dependency và nhầm classpath.
+`artemis-jms-client` and `artemis-jakarta-client` are mutually exclusive classpath choices. An application module should pick only the artifact matching its API namespace. If you need to test both, create two Maven modules or separate profiles/builds to prevent dependency conflicts and classpath errors.
 
-## 3. Khi nào nên giữ OpenWire, khi nào nên chuyển native?
+## 3. When to Keep OpenWire vs. Switch Native
 
-| Tiêu chí | Giữ OpenWire | Chuyển Artemis native |
+| Criterion | Keep OpenWire | Switch to Artemis Native |
 |---|---|---|
-| Thời gian chuyển broker | Phù hợp chuyển broker trước | Cần thêm thời gian sửa và phát hành app |
-| Ứng dụng cũ chỉ có binary | Thường thuận lợi nếu tương thích protocol/features | Không thể đổi nếu không có source/build pipeline phù hợp |
-| `javax.jms` hiện hữu | Giữ nguyên | Có thể dùng `artemis-jms-client` để giữ namespace |
-| `jakarta.jms` | Không phải namespace của Classic 5.x client | Dùng `artemis-jakarta-client` |
-| ActiveMQ-specific client API | Có thể tiếp tục phụ thuộc Classic extension | Phải thay bằng API chuẩn hoặc Artemis API tương ứng |
-| Artemis Core API / tính năng native | Không truy cập trực tiếp qua JMS Classic API | Có thể dùng Artemis JMS hoặc Core API |
-| Provider JNDI, connection URI | Có thể giữ một phần cấu hình Classic; phải kiểm thử | Thường phải đổi provider class và URI/property |
-| Quản trị/metrics | Cần thích nghi với broker Artemis dù client là OpenWire | Cần thích nghi với broker Artemis |
-| Tối ưu hiệu năng | Đo OpenWire compatibility path | Đo Core native path |
-| Chi phí bảo trì lâu dài | Giữ thêm lớp tương thích và Classic dependency | Thống nhất client với broker đích |
+| Broker cutover timeline | Ideal for migrating the broker first | Requires time for app edits and releases |
+| Binary-only legacy apps | Often viable if protocol/features are compatible | Cannot change without source/build pipeline |
+| Existing `javax.jms` | Unchanged | Can use `artemis-jms-client` to keep namespace |
+| `jakarta.jms` | Not the Classic 5.x client namespace | Use `artemis-jakarta-client` |
+| ActiveMQ-specific client APIs | Can continue using Classic extensions | Must replace with standard APIs or Artemis equivalents |
+| Artemis Core API / native features | Not directly accessible via Classic JMS API | Can use Artemis JMS or Core API |
+| Provider JNDI, connection URIs | May keep part of Classic config; must test | Usually requires changing provider class and URI/properties |
+| Administration/metrics | Must adapt to Artemis broker even with OpenWire clients | Must adapt to Artemis broker |
+| Performance optimization | Measure OpenWire compatibility path | Measure Core native path |
+| Long-term maintenance cost | Maintains compatibility layer and Classic dependency | Aligns client with target broker |
 
-**Khuyến nghị thực tế:** dùng OpenWire làm **cầu chuyển broker** nếu cần giảm thay đổi đồng thời; chuyển native client theo từng ứng dụng khi có đủ thời gian kiểm thử. Nếu ứng dụng mới hoặc đã ở Jakarta, ưu tiên Artemis native client. Không quyết định chỉ dựa trên giả định “native luôn nhanh hơn”; hãy benchmark cùng payload, durability, transaction, concurrency, TLS và workload.
+**Practical recommendation:** use OpenWire as a **broker migration bridge** when you need to decouple concurrent changes; move applications to the native client incrementally once testing bandwidth allows. For new or Jakarta-ready apps, prefer the native Artemis client. Never decide solely on the assumption that "native is always faster"; benchmark with identical payloads, durability, transactions, concurrency, TLS, and workloads.
 
-## 4. Cấu hình Artemis acceptor cho hai loại client
+## 4. Configuring Artemis Acceptors for Both Client Types
 
-Artemis dùng khái niệm **acceptor** thay cho ActiveMQ Classic `transportConnector`. Một acceptor có thể bật một hoặc nhiều protocol. Khi `protocols` bị bỏ qua, cấu hình mặc định có thể chấp nhận mọi protocol được broker hỗ trợ. Để migration có kiểm soát, nên khai báo rõ protocol và port trong môi trường triển khai. [1][4]
+Artemis uses **acceptors** instead of ActiveMQ Classic `transportConnector`s. One acceptor can enable one or multiple protocols. When `protocols` is omitted, defaults may accept all broker-supported protocols. For controlled migration, declare explicit protocols and ports in deployment configs. [1][4]
 
-Ví dụ `etc/broker.xml` với hai cổng riêng:
+Example `etc/broker.xml` with two separate ports:
 
 ```xml
 <configuration xmlns="urn:activemq"
                xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
-  <!-- Đây là fragment minh họa: giữ các phần cấu hình
-       broker hiện có và hợp nhất vào <acceptors>. -->
+  <!-- Illustrative fragment: preserve existing broker sections
+       and merge into <acceptors>. -->
   <core xmlns="urn:activemq:core">
     <acceptors>
-      <!-- Classic ActiveMQ JMS client nói OpenWire -->
+      <!-- Classic ActiveMQ JMS clients speaking OpenWire -->
       <acceptor name="openwire">
         tcp://0.0.0.0:61616?protocols=OPENWIRE
       </acceptor>
 
-      <!-- Artemis native JMS/Jakarta client nói Core -->
+      <!-- Artemis native JMS/Jakarta clients speaking Core -->
       <acceptor name="core">
         tcp://0.0.0.0:61617?protocols=CORE
       </acceptor>
@@ -128,7 +128,7 @@ Ví dụ `etc/broker.xml` với hai cổng riêng:
 </configuration>
 ```
 
-Nếu dùng một cổng duy nhất và muốn chấp nhận cả hai:
+To use a single port accepting both:
 
 ```xml
 <acceptor name="mixed">
@@ -136,38 +136,38 @@ Nếu dùng một cổng duy nhất và muốn chấp nhận cả hai:
 </acceptor>
 ```
 
-Port và tên acceptor chỉ là ví dụ. Nếu broker đã có acceptor chiếm cổng đó, phải sửa acceptor hiện hữu hoặc chọn cổng khác; không tạo hai listener cùng bind một địa chỉ/port.
+Port numbers and acceptor names are examples. If the broker already has an acceptor bound to that port, modify the existing acceptor or pick another port; never bind two listeners to the same address/port.
 
-Tách cổng giúp:
+Separating ports helps:
 
-- Quan sát số connection theo protocol.
-- Firewall/network policy chỉ mở protocol cần thiết.
-- Chuyển dần một nhóm ứng dụng sang Core mà vẫn giữ OpenWire cho nhóm còn lại.
-- Có thể tắt OpenWire sau khi đã xác minh không còn client nào sử dụng.
+- Observe connection counts per protocol.
+- Enforce firewall/network policies opening only needed protocols.
+- Migrate one group of apps to Core while keeping OpenWire for the rest.
+- Disable OpenWire cleanly once zero clients remain.
 
-### 4.1. Kiểm tra acceptor trước khi chuyển ứng dụng
+### 4.1. Verifying Acceptors Before Switching Applications
 
-Trước khi thay endpoint:
+Before changing endpoints:
 
-1. Xác nhận broker khởi động thành công với cấu hình acceptor.
-2. Kiểm tra listener bind đúng IP/port.
-3. Xác minh `protocols=OPENWIRE` cho client Classic.
-4. Xác minh `protocols=CORE` cho native Artemis client.
-5. Kiểm tra TLS/authentication trên cả hai acceptor.
-6. Dùng một client probe riêng cho mỗi protocol; đừng dùng một kết nối thành công làm bằng chứng cho protocol còn lại.
+1. Confirm the broker starts cleanly with the acceptor configuration.
+2. Check that listeners bind to the right IPs/ports.
+3. Verify `protocols=OPENWIRE` for Classic clients.
+4. Verify `protocols=CORE` for native Artemis clients.
+5. Check TLS/authentication on both acceptors.
+6. Run a dedicated client probe per protocol; never treat a successful connection on one protocol as proof for the other.
 
-### 4.2. OpenWire-specific acceptor options
+### 4.2. OpenWire-Specific Acceptor Options
 
-Artemis OpenWire acceptor có một số tùy chọn phục vụ compatibility và quản trị:
+The Artemis OpenWire acceptor exposes several options for compatibility and management:
 
-| Option | Ý nghĩa |
+| Option | Meaning |
 |---|---|
-| `supportAdvisory` | Bật/tắt advisory messages tương thích ActiveMQ |
-| `suppressInternalManagementObjects` | Quyết định advisory address/queue có đăng ký vào management registry hay không |
-| `openWireDestinationCacheSize` | Kích thước cache destination; mặc định 16 và phải là lũy thừa của 2 |
-| `maxInactivityDuration` | Thời gian inactivity theo millisecond trước khi broker đóng connection nếu không nhận dữ liệu |
+| `supportAdvisory` | Enables/disables ActiveMQ-compatible advisory messages |
+| `suppressInternalManagementObjects` | Controls whether advisory addresses/queues register in the management registry |
+| `openWireDestinationCacheSize` | Destination cache size; defaults to 16 and must be a power of 2 |
+| `maxInactivityDuration` | Inactivity timeout in milliseconds before closing idle connections |
 
-Ví dụ:
+Example:
 
 ```xml
 <acceptor name="openwire">
@@ -175,15 +175,15 @@ Ví dụ:
 </acceptor>
 ```
 
-Tài liệu Artemis nêu `supportAdvisory` mặc định là `true`, `suppressInternalManagementObjects` mặc định là `true`, và destination cache mặc định có 16 entries. Nếu có nhiều destination khác nhau, có thể cân nhắc tăng cache; giá trị phải là lũy thừa của 2 như 16, 64 hoặc 128. Chỉ thay đổi sau khi đo số destination và memory/performance. [5]
+Artemis documentation notes `supportAdvisory` defaults to `true`, `suppressInternalManagementObjects` defaults to `true`, and the destination cache defaults to 16 entries. With many distinct destinations, consider raising the cache; values must be powers of 2 such as 16, 64, or 128. Change only after measuring destination counts and memory/performance impact. [5]
 
-Không copy nguyên mọi URI option của Classic vào acceptor Artemis. Một số option thuộc **client transport**, một số thuộc **OpenWire wire format**, một số là Artemis acceptor parameter. Chúng có tên và semantics khác nhau.
+Do not copy all Classic URI options verbatim onto an Artemis acceptor. Some options belong to **client transport**, some to the **OpenWire wire format**, and others are Artemis acceptor parameters. Their names and semantics differ.
 
-## 5. Lựa chọn A: giữ ActiveMQ Classic client và OpenWire
+## 5. Option A: Keeping the ActiveMQ Classic Client and OpenWire
 
-### 5.1. Maven dependency
+### 5.1. Maven Dependency
 
-Ví dụ ứng dụng đang dùng Classic 5.x client:
+Example application currently using the Classic 5.x client:
 
 ```xml
 <dependency>
@@ -193,11 +193,11 @@ Ví dụ ứng dụng đang dùng Classic 5.x client:
 </dependency>
 ```
 
-Version ở đây là ví dụ cho project dùng Classic 5.x. Trong production, chọn bản Classic client đã được tổ chức phê duyệt và kiểm thử với broker Artemis version mục tiêu; không tự nâng dependency cùng lúc với broker migration nếu chưa có regression test.
+This version is an example for Classic 5.x projects. In production, use your organization's approved Classic client version tested against the target Artemis version; do not upgrade the client dependency simultaneously with broker migration without regression tests.
 
 ### 5.2. Connection URI
 
-Với một Artemis OpenWire acceptor:
+Targeting an Artemis OpenWire acceptor:
 
 ```java
 import org.apache.activemq.ActiveMQConnectionFactory;
@@ -207,7 +207,7 @@ ActiveMQConnectionFactory factory =
                 "tcp://artemis-host:61616");
 ```
 
-Nếu cần cấu hình OpenWire wire format, Classic client URI dùng prefix `wireFormat.`:
+If OpenWire wire format options are needed, Classic client URIs use the `wireFormat.` prefix:
 
 ```java
 ActiveMQConnectionFactory factory =
@@ -217,13 +217,13 @@ ActiveMQConnectionFactory factory =
                 + "&wireFormat.tightEncodingEnabled=true");
 ```
 
-`wireFormat.` là prefix bắt buộc cho wire-format options trong Classic connection URI. Ví dụ `wireFormat.maxInactivityDuration` điều khiển inactivity duration phía OpenWire. Đừng bỏ prefix và kỳ vọng broker hiểu option. [6]
+`wireFormat.` is the required prefix for wire-format options in Classic connection URIs. For instance, `wireFormat.maxInactivityDuration` configures the OpenWire inactivity timeout. Never drop the prefix expecting the broker to understand the option. [6]
 
-Trong môi trường thật, URL nên lấy từ config/secret injection; credentials không được hard-code trong source hoặc log.
+In real environments, obtain URLs via config/secret injection; never hardcode credentials in source code or logs.
 
-### 5.3. Code JMS hiện tại gần như giữ nguyên
+### 5.3. Existing JMS Code Remains Mostly Unchanged
 
-Ví dụ producer transacted dùng `javax.jms`:
+Example transacted producer using `javax.jms`:
 
 ```java
 import org.apache.activemq.ActiveMQConnectionFactory;
@@ -285,33 +285,33 @@ public final class ClassicOpenWireProducer {
 }
 ```
 
-Khi broker endpoint trỏ tới Artemis OpenWire acceptor, class factory vẫn là `org.apache.activemq.ActiveMQConnectionFactory` và API vẫn là `javax.jms`. Đây là cách chuyển broker ít thay đổi nhất. Tuy nhiên, phải kiểm tra destination mapping, message semantics, advisory, selectors, transactions, failover và các extension mà ứng dụng đang sử dụng.
+When pointing the broker endpoint at an Artemis OpenWire acceptor, the factory class remains `org.apache.activemq.ActiveMQConnectionFactory` and the API stays `javax.jms`. This is the lowest-change broker migration path. Still, you must test destination mappings, message semantics, advisories, selectors, transactions, failover, and any extensions used by the app.
 
-### 5.4. Giữ OpenWire không có nghĩa giữ toàn bộ Classic broker semantics
+### 5.4. Keeping OpenWire Does Not Preserve All Classic Broker Semantics
 
-Artemis là broker khác, có address/queue model, management API, persistence, HA và policy riêng. OpenWire là compatibility protocol giúp client giao tiếp; nó không biến Artemis thành ActiveMQ Classic ở phía server.
+Artemis is a different broker with its own address/queue model, management API, persistence, HA, and policies. OpenWire is a compatibility protocol allowing clients to talk; it does not turn Artemis into ActiveMQ Classic on the server side.
 
-Những phần sau phải được inventory và kiểm thử riêng:
+The following must be inventoried and tested separately:
 
-- Classic Virtual Topics và cách tạo consumer queues.
-- Advisory topics và ứng dụng lắng nghe advisory.
+- Classic Virtual Topics and consumer queue creation.
+- Advisory topics and applications listening to advisories.
 - Message groups, selectors, priority, expiration, scheduled delivery.
-- Temporary destinations và request/reply.
-- Local/XA transactions, rollback và redelivery.
-- DLQ/expiry routing, destination policies và broker plugins.
-- Client failover URI, reconnect, discovery và broker topology.
-- JMX MBeans, management scripts và monitoring exporter.
-- Các class `org.apache.activemq.*` nằm ngoài JMS API chuẩn.
+- Temporary destinations and request/reply.
+- Local/XA transactions, rollback, and redelivery.
+- DLQ/expiry routing, destination policies, and broker plugins.
+- Client failover URIs, reconnect, discovery, and broker topology.
+- JMX MBeans, management scripts, and monitoring exporters.
+- `org.apache.activemq.*` classes outside the standard JMS API.
 
-Đặc biệt, không suy ra một tính năng được hỗ trợ chỉ vì connection OpenWire bắt tay thành công.
+Specifically, never assume a feature works just because the OpenWire connection handshake succeeded.
 
-## 6. Những điểm tương thích OpenWire cần cấu hình và kiểm thử
+## 6. OpenWire Compatibility Points to Configure and Test
 
-### 6.1. Advisory messages
+### 6.1. Advisory Messages
 
-Một số ứng dụng Classic lắng nghe advisory để phát hiện consumer/producer/destination lifecycle. Artemis OpenWire hỗ trợ advisory. Hai option `supportAdvisory` và `suppressInternalManagementObjects` kiểm soát việc tạo advisory và việc đăng ký các object nội bộ vào management registry. [5]
+Some Classic apps subscribe to advisories to track consumer/producer/destination lifecycles. Artemis OpenWire supports advisories. `supportAdvisory` and `suppressInternalManagementObjects` control advisory generation and whether internal objects are registered in the management registry. [5]
 
-Ví dụ acceptor:
+Example acceptor:
 
 ```xml
 <acceptor name="openwire">
@@ -319,13 +319,13 @@ Ví dụ acceptor:
 </acceptor>
 ```
 
-Nếu ứng dụng không dùng advisory, đánh giá chi phí và nhu cầu trước khi tắt. Nếu dùng, xác minh nội dung advisory và consumer behavior trong môi trường mục tiêu; không chỉ kiểm tra queue/advisory address xuất hiện trong console.
+If apps do not use advisories, evaluate the overhead and need before disabling them. If they do, verify advisory contents and consumer behavior in the target environment; do not merely verify that advisory addresses appear in the console.
 
 ### 6.2. Virtual Topics
 
-Classic Virtual Topic thường tạo một topic logic và các queue riêng theo consumer group. Artemis OpenWire có tùy chọn `virtualTopicConsumerWildcards` để chuyển destination kiểu Virtual Topic consumer thành Fully Qualified Queue Name (FQQN) gắn với multicast binding.
+Classic Virtual Topics typically create a logical topic and dedicated queues per consumer group. Artemis OpenWire provides `virtualTopicConsumerWildcards` to translate Virtual Topic consumer destinations into Fully Qualified Queue Names (FQQNs) bound to multicast bindings.
 
-Ví dụ mapping mặc định phổ biến với prefix `Consumer.*` có cấu hình:
+A common default mapping example with prefix `Consumer.*` is:
 
 ```xml
 <acceptor name="openwire">
@@ -333,13 +333,13 @@ Ví dụ mapping mặc định phổ biến với prefix `Consumer.*` có cấu 
 </acceptor>
 ```
 
-Trong URL, `>` và `;` được percent-encode thành `%3E` và `%3B`. Theo ví dụ tài liệu, destination `Consumer.A.VirtualTopic.Orders` được ánh xạ tới FQQN tương ứng với address `VirtualTopic.Orders` và queue consumer `Consumer.A.VirtualTopic.Orders`. Mapping thực tế phải khớp wildcard/prefix đang dùng trong Classic deployment. [5]
+In the URL, `>` and `;` are percent-encoded as `%3E` and `%3B`. Per the documentation example, destination `Consumer.A.VirtualTopic.Orders` maps to the FQQN for address `VirtualTopic.Orders` and consumer queue `Consumer.A.VirtualTopic.Orders`. The actual mapping must match the wildcards/prefixes used in your Classic deployment. [5]
 
-Nếu consumer dùng selector, kiểm tra tùy chọn `selectorAware` trong mapping để selector được chuyển thành filter trên subscription queue được auto-create. Đừng bật mapping mặc định rồi cho rằng mọi biến thể Virtual Topic custom đều tự động đúng.
+If consumers use selectors, check `selectorAware` in the mapping so selectors translate into filters on auto-created subscription queues. Do not enable the default mapping and assume all custom Virtual Topic variants work automatically.
 
-### 6.3. Destination cache
+### 6.3. Destination Cache
 
-OpenWire acceptor cache các destination được dùng gần đây để tránh lookup lặp. Mặc định là 16; tăng lên 64 nếu workload có nhiều destination và profiling chứng minh lookup/cache churn đáng kể:
+The OpenWire acceptor caches recently used destinations to avoid repeated lookups. Default is 16; increase to 64 if workloads hit many destinations and profiling confirms significant lookup/cache churn:
 
 ```xml
 <acceptor name="openwire">
@@ -347,27 +347,27 @@ OpenWire acceptor cache các destination được dùng gần đây để tránh
 </acceptor>
 ```
 
-Giá trị phải là lũy thừa của 2. Đây là tối ưu cho OpenWire path, không phải giới hạn số queue/address broker có thể tạo. [5]
+The value must be a power of 2. This is an OpenWire-path optimization, not a cap on how many queues/addresses the broker can create. [5]
 
-### 6.4. Connection inactivity
+### 6.4. Connection Inactivity
 
-OpenWire inactivity monitor dùng heartbeat/keepalive và thời gian không nhận dữ liệu để phát hiện connection chết. Tài liệu Artemis mô tả `maxInactivityDuration` mặc định 30.000 ms và initial delay mặc định 10.000 ms. Khi client và broker thương lượng, thời gian ngắn hơn có thể được chọn. [5]
+The OpenWire inactivity monitor uses heartbeats/keepalives and read-inactivity timeouts to detect dead connections. Artemis documentation states `maxInactivityDuration` defaults to 30,000 ms and initial delay defaults to 10,000 ms. During client-broker negotiation, the shorter interval may be selected. [5]
 
-Kiểm thử với:
+Test with:
 
-- Network idle qua firewall/NAT.
-- GC pause dài.
-- Broker overload hoặc connection storm.
-- Client reconnect sau khi network partition.
-- Heartbeat timeout và duplicate/recover transaction.
+- Idle connections across firewalls/NATs.
+- Long GC pauses.
+- Broker overload or connection storms.
+- Client reconnect after network partitions.
+- Heartbeat timeouts and duplicate/recovered transactions.
 
-Không đặt inactivity timeout quá thấp chỉ để phát hiện lỗi nhanh; nó có thể biến pause ngắn/GC thành disconnect storm.
+Do not set inactivity timeouts too low just for faster failure detection; brief pauses or GC can trigger disconnect storms.
 
-## 7. Lựa chọn B: chuyển sang Artemis native JMS 2.0 nhưng giữ javax.jms
+## 7. Option B: Switching to Artemis Native JMS 2.0 While Keeping javax.jms
 
-Đây là lựa chọn trung gian quan trọng nếu ứng dụng chưa chuyển sang Jakarta.
+This is an important intermediate choice if applications have not yet moved to Jakarta.
 
-### 7.1. Maven dependency
+### 7.1. Maven Dependency
 
 ```xml
 <dependency>
@@ -377,11 +377,11 @@ Không đặt inactivity timeout quá thấp chỉ để phát hiện lỗi nhan
 </dependency>
 ```
 
-Artemis 2.57.0 tài liệu hóa `org.apache.artemis:artemis-jms-client` cho JMS 2.0. [3]
+Artemis 2.57.0 documents `org.apache.artemis:artemis-jms-client` for JMS 2.0. [3]
 
-### 7.2. Đổi provider factory, giữ JMS namespace
+### 7.2. Swapping the Provider Factory While Keeping the JMS Namespace
 
-Code sẽ import factory Artemis:
+Code imports the Artemis factory:
 
 ```java
 import org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory;
@@ -398,25 +398,25 @@ Session session = connection.createSession(
         true, Session.SESSION_TRANSACTED);
 ```
 
-So với OpenWire:
+Compared to OpenWire:
 
-| Thành phần | OpenWire | Artemis native JMS 2.0 |
+| Component | OpenWire | Artemis Native JMS 2.0 |
 |---|---|---|
 | Factory class | `org.apache.activemq.ActiveMQConnectionFactory` | `org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory` |
-| API import | `javax.jms.*` | `javax.jms.*` |
+| API imports | `javax.jms.*` | `javax.jms.*` |
 | Maven group/artifact | `org.apache.activemq:activemq-client` | `org.apache.artemis:artemis-jms-client` |
 | Protocol | OpenWire | Core |
 | Client URL | Classic transport URI | Artemis client URI |
 
-JMS business code như `createSession`, `createProducer`, `createConsumer`, `commit`, `rollback` có thể gần như giữ nguyên. Phần cần thay thường là factory, dependency, connection options, JNDI và các extension riêng của Classic.
+JMS business code like `createSession`, `createProducer`, `createConsumer`, `commit`, and `rollback` remains largely unchanged. Changes focus on the factory, dependencies, connection options, JNDI, and Classic-specific extensions.
 
-### 7.3. Không cần đổi source namespace chỉ để bỏ OpenWire
+### 7.3. No Need to Change Source Namespace Just to Drop OpenWire
 
-Nếu app đang dùng `javax.jms`, Artemis native JMS 2.0 là một bước chuyển provider/protocol độc lập. Sau khi app chạy ổn định trên native client, có thể lên kế hoạch đổi sang Jakarta trong một release riêng. Tách hai thay đổi giúp rollback và tìm nguyên nhân lỗi dễ hơn.
+If an app uses `javax.jms`, Artemis native JMS 2.0 provides an independent provider/protocol switch. Once stable on the native client, you can schedule the Jakarta upgrade in a separate release. Decoupling these two changes makes rollback and root-cause analysis much simpler.
 
-## 8. Lựa chọn C: Artemis native Jakarta Messaging
+## 8. Option C: Artemis Native Jakarta Messaging
 
-### 8.1. Maven dependency
+### 8.1. Maven Dependency
 
 ```xml
 <dependency>
@@ -426,9 +426,9 @@ Nếu app đang dùng `javax.jms`, Artemis native JMS 2.0 là một bước chuy
 </dependency>
 ```
 
-Tài liệu Artemis 2.57.0 khuyến nghị artifact này cho Jakarta Messaging 3.x. [3]
+Artemis 2.57.0 documentation recommends this artifact for Jakarta Messaging 3.x. [3]
 
-### 8.2. Factory và API namespace
+### 8.2. Factory and API Namespace
 
 ```java
 import org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory;
@@ -446,28 +446,28 @@ Session session = connection.createSession(
         true, Session.SESSION_TRANSACTED);
 ```
 
-Các import `javax.jms.*` trong source phải chuyển thành `jakarta.jms.*`. Cùng tên interface không làm hai package tương thích nhị phân.
+All `javax.jms.*` imports in source must change to `jakarta.jms.*`. Identical simple interface names do not make the two packages binary compatible.
 
-### 8.3. Framework/application server phải cùng namespace
+### 8.3. Framework/Application Server Must Share the Namespace
 
-Trước khi chọn Jakarta client, kiểm tra:
+Before choosing the Jakarta client, check:
 
-- Spring Framework/Spring Boot version có dùng `jakarta.jms` hay không.
-- Application server có cung cấp Jakarta Messaging API phù hợp không.
-- JNDI resource factory có đúng class Artemis không.
-- JMS connection factory do container quản lý hay ứng dụng tự tạo.
-- Transaction manager có enlist JMS resource đúng cách không.
-- Các thư viện tích hợp cũ có còn tham chiếu `javax.jms` không.
+- Whether your Spring Framework/Spring Boot version uses `jakarta.jms`.
+- Whether your application server provides the matching Jakarta Messaging API.
+- Whether JNDI resource factories use the right Artemis classes.
+- Whether the JMS connection factory is container-managed or app-created.
+- Whether the transaction manager enlists JMS resources properly.
+- Whether legacy integration libraries still reference `javax.jms`.
 
-Không thêm cả hai JMS API chỉ để “cho compile”. Nếu một framework dùng `javax.jms` nhưng provider bean thực thi `jakarta.jms.ConnectionFactory`, chúng không thể thay thế trực tiếp cho nhau.
+Do not add both JMS APIs just to "make it compile". If a framework expects `javax.jms` while a provider bean implements `jakarta.jms.ConnectionFactory`, they are not interchangeable.
 
-## 9. Một phép thử producer/consumer để so sánh ba lựa chọn
+## 9. A Producer/Consumer Test Harness to Compare All Three Options
 
-Cùng một nghiệp vụ nên dùng payload, destination, transaction và acknowledgment giống nhau. Chỉ thay provider client/protocol.
+The same business logic should share identical payloads, destinations, transactions, and acknowledgments, changing only the provider client/protocol.
 
-### 9.1. Mẫu consumer transacted
+### 9.1. Transacted Consumer Sample
 
-Phần nghiệp vụ sau có thể giữ cấu trúc gần như giống nhau cho cả ba lựa chọn. Ví dụ namespace `javax.jms`:
+The business logic below keeps essentially the same structure across all three options. `javax.jms` namespace example:
 
 ```java
 import javax.jms.Connection;
@@ -528,337 +528,337 @@ public final class TransactedConsumer {
 
     private static void processIdempotently(
             String eventId, String body) {
-        // Demo placeholder: production dùng inbox/unique key
-        // và commit business side effect theo eventId.
+        // Demo placeholder: production uses an inbox/unique key
+        // and commits business side effects keyed by eventId.
         System.out.println("PROCESS " + eventId + " " + body);
     }
 }
 ```
 
-Để dùng native Jakarta, đổi import thành `jakarta.jms.*` và compile trong module dùng `artemis-jakarta-client`. Factory được truyền vào qua `ConnectionFactory`, nên phần xử lý không phụ thuộc class factory cụ thể.
+To use native Jakarta, change imports to `jakarta.jms.*` and compile in a module using `artemis-jakarta-client`. Because the factory is passed in as `ConnectionFactory`, processing logic does not depend on a concrete factory class.
 
-### 9.2. Không benchmark bằng cách tạo connection cho từng message
+### 9.2. Do Not Benchmark by Creating a Connection per Message
 
-Ví dụ trên tạo một connection/session để dễ minh họa lifecycle, nhưng benchmark throughput phải tái sử dụng connection/session/producer/consumer theo mô hình concurrency phù hợp. Tạo connection cho mỗi message sẽ đo connection handshake/resource churn nhiều hơn là năng lực xử lý message.
+The snippet above creates a connection/session for clarity of lifecycle, but throughput benchmarks must reuse connections/sessions/producers/consumers using a realistic concurrency model. Opening a connection per message measures connection handshakes and resource churn rather than message throughput.
 
-### 9.3. Gắn event ID ổn định
+### 9.3. Attach Stable Event IDs
 
-Mỗi message nên mang `eventId` bất biến. Dùng cùng event IDs khi chạy lại các test có rollback/failover để đối chiếu:
+Every message should carry an immutable `eventId`. Reuse the same event IDs across rollback/failover tests to reconcile:
 
-- Message được gửi thành công chưa?
-- Có bị nhận hai lần không?
-- Consumer commit transaction chưa?
-- Business side effect có bị duplicate không?
-- Sau broker restart, event nào được recover/replay?
+- Was the message sent successfully?
+- Was it received twice?
+- Did the consumer commit the transaction?
+- Was the business side effect duplicated?
+- After a broker restart, which events were recovered/replayed?
 
-Không dùng JMSMessageID làm business idempotency key nếu ứng dụng có thể republish cùng event với JMSMessageID mới.
+Do not use `JMSMessageID` as a business idempotency key if the application can republish the same event with a fresh `JMSMessageID`.
 
-## 10. Các khác biệt cần inventory trước khi bỏ OpenWire
+## 10. Differences to Inventory Before Dropping OpenWire
 
-OpenWire compatibility giảm thay đổi, nhưng không thay thế một compatibility audit. Hãy lập danh mục mọi API và feature mà ứng dụng đang dùng.
+OpenWire compatibility reduces initial edits, but it does not replace a compatibility audit. Catalog every API and feature used by the application.
 
-| Nhóm | Câu hỏi kiểm thử | Rủi ro khi chuyển native |
+| Category | Test Question | Risk When Switching Native |
 |---|---|---|
-| API namespace | `javax.jms` hay `jakarta.jms`? | Compile/runtime mismatch |
-| Factory extensions | Có gọi `ActiveMQConnectionFactory` methods riêng Classic không? | Không tồn tại hoặc tên/property khác |
-| URI options | Có `failover:`, `wireFormat.*`, `jms.*` options không? | Artemis native URI dùng bộ options khác |
-| Destination | Queue/topic physical name có được map tự động không? | Address/queue/routing-type có thể khác |
-| Virtual Topic | Có consumer queue prefix hoặc wildcard custom không? | Phải cấu hình mapping/queue binding |
-| Advisory | App lắng nghe `ActiveMQ.Advisory.*` không? | Cần xác minh advisory support/behavior |
-| Message groups | Có `JMSXGroupID`/group close semantics không? | Test grouping, reassignment và ordering |
-| Selectors | Có SQL selector phức tạp/property type đặc biệt không? | Test parse/evaluation và subscription filter |
-| Body type | `ObjectMessage`, `MapMessage`, `BytesMessage`, custom serialization? | Class compatibility/deserialization policy |
-| Delivery | Priority, TTL, scheduled delivery, redelivery delay? | Policy và timing khác provider |
-| Transaction | Local transaction, XA, transacted session? | Enlistment/recovery/config khác |
-| Destinations tạm | Temporary queue/topic và request/reply? | Lifetime và cleanup khác |
-| Durable subscription | Client ID, subscription name, shared durable? | Subscription identity/migration backlog |
-| Failover | Classic failover URI, discovery, reconnect? | Topology/reconnect behavior khác |
-| Management | JMX MBean names, advisory, management scripts? | Công cụ Classic không còn dùng nguyên trạng |
-| Security | TLS, truststore, credentials, authorization? | Acceptor/role/permission mapping khác |
-| Performance | Prefetch, producer window, flow control? | Option cùng tên có thể khác semantics |
+| API namespace | `javax.jms` or `jakarta.jms`? | Compile/runtime mismatch |
+| Factory extensions | Does code call Classic-specific `ActiveMQConnectionFactory` methods? | Missing or differently named properties |
+| URI options | Are `failover:`, `wireFormat.*`, or `jms.*` options used? | Artemis native URIs use a different option set |
+| Destinations | Are physical queue/topic names mapped automatically? | Address/queue/routing-type may differ |
+| Virtual Topics | Custom consumer queue prefixes or wildcards? | Must configure mappings/queue bindings |
+| Advisories | Do apps listen to `ActiveMQ.Advisory.*`? | Must verify advisory support/behavior |
+| Message groups | `JMSXGroupID`/group-close semantics used? | Test grouping, reassignment, and ordering |
+| Selectors | Complex SQL selectors/special property types? | Test parsing/evaluation and subscription filters |
+| Body types | `ObjectMessage`, `MapMessage`, `BytesMessage`, custom serialization? | Class compatibility/deserialization policies |
+| Delivery | Priority, TTL, scheduled delivery, redelivery delay? | Policies and timing differ across providers |
+| Transactions | Local transactions, XA, transacted sessions? | Enlistment/recovery/config differ |
+| Temp destinations | Temporary queues/topics and request/reply? | Lifetime and cleanup differ |
+| Durable subscriptions | Client ID, subscription name, shared durable? | Subscription identity/backlog migration |
+| Failover | Classic failover URI, discovery, reconnect? | Topology/reconnect behavior differs |
+| Management | JMX MBean names, advisories, management scripts? | Classic tooling no longer works as-is |
+| Security | TLS, truststores, credentials, authorization? | Acceptor/role/permission mappings differ |
+| Performance | Prefetch, producer windows, flow control? | Similarly named options may have different semantics |
 
-### 10.1. ObjectMessage và Java serialization
+### 10.1. ObjectMessage and Java Serialization
 
-Nếu hệ thống dùng `ObjectMessage` với class Java riêng, đừng giả định mọi client và broker version đều có classpath/deserialization policy giống nhau. Native client có thể áp dụng deserialization allow/deny list; message body cũng gắn chặt với class version.
+If the system uses `ObjectMessage` with custom Java classes, do not assume all client and broker versions share identical classpaths or deserialization policies. Native clients may enforce deserialization allow/deny lists, and message bodies remain tightly coupled to class versions.
 
-Đối với migration dài hạn, ưu tiên contract dữ liệu versioned như JSON, Avro hoặc Protobuf trong `TextMessage`/`BytesMessage`, có schema compatibility test. Nếu bắt buộc giữ `ObjectMessage`, kiểm tra classpath, classloader, serialization filter và security policy trên cả producer/consumer.
+For long-term migration, prefer versioned data contracts such as JSON, Avro, or Protobuf inside `TextMessage`/`BytesMessage` with schema compatibility tests. If `ObjectMessage` must remain, check classpaths, classloaders, serialization filters, and security policies on both producers and consumers.
 
-### 10.2. XA và transaction manager
+### 10.2. XA and Transaction Managers
 
-Nếu ứng dụng dùng XA/JTA, không dừng ở test local transacted session. Kiểm thử:
+If the application uses XA/JTA, do not stop at testing local transacted sessions. Verify:
 
-- Enlistment của JMS resource vào transaction manager.
+- Enlistment of the JMS resource into the transaction manager.
 - Prepare/commit/rollback.
-- Broker restart giữa prepare và commit.
-- Recovery scan sau khi application restart.
-- Heuristic outcome và transaction log retention.
-- Connection factory XA tương ứng với provider native.
+- Broker restart between prepare and commit.
+- Recovery scans after application restarts.
+- Heuristic outcomes and transaction log retention.
+- The native provider's `XAConnectionFactory`.
 
-Không kết luận XA hoạt động chỉ vì `Session.commit()` chạy thành công trong một bài smoke test. XA là một compatibility gate riêng.
+Never conclude XA works just because `Session.commit()` passed in a smoke test. XA is its own compatibility gate.
 
 ### 10.3. JNDI
 
-Classic và Artemis dùng JNDI initial context factory khác nhau. Nếu app dùng JNDI, inventory `java.naming.factory.initial`, tên binding `connectionFactory.*`, `queue.*` và `topic.*`.
+Classic and Artemis use different JNDI initial context factories. If the app uses JNDI, inventory `java.naming.factory.initial` and binding names `connectionFactory.*`, `queue.*`, and `topic.*`.
 
-Artemis có client-side JNDI factory riêng; tài liệu mô tả `org.apache.activemq.artemis.jndi.ActiveMQInitialContextFactory`. [7]
+Artemis has its own client-side JNDI factory; documentation specifies `org.apache.activemq.artemis.jndi.ActiveMQInitialContextFactory`. [7]
 
-Không chỉ thay URL trong file properties mà bỏ qua provider factory, destination binding hoặc naming convention.
+Do not merely swap the URL in a properties file while overlooking provider factories, destination bindings, or naming conventions.
 
-## 11. Destination model: Queue/Topic JMS và Artemis address/queue
+## 11. Destination Model: JMS Queue/Topic vs. Artemis Address/Queue
 
-Classic thường để ứng dụng nhìn thấy queue và topic theo destination name. Artemis có mô hình address, queue và routing type:
+Classic typically exposes queues and topics directly by destination name. Artemis uses an address, queue, and routing-type model:
 
-- JMS Queue thường được ánh xạ thành address/queue theo anycast.
-- JMS Topic thường được ánh xạ thành address multicast cùng các subscription queues.
-- Một address có thể có nhiều queues/bindings.
-- Tên address/queue và routing type cần được provision đúng khi không dùng auto-create.
+- A JMS Queue usually maps to an `anycast` address/queue.
+- A JMS Topic usually maps to a `multicast` address with subscription queues.
+- A single address can hold multiple queues/bindings.
+- Address/queue names and routing types must be provisioned properly when not using auto-create.
 
-Do đó, test producer gửi vào `migration.orders` chưa đủ. Cần xác minh consumer đang gắn vào đúng queue, routing type và durable subscription.
+Therefore, testing that a producer can send to `migration.orders` is insufficient. You must verify consumers bind to the intended queue, routing type, and durable subscription.
 
-### 11.1. Tạo destination trước khi chuyển traffic
+### 11.1. Provision Destinations Before Shifting Traffic
 
-Trong staging, provision address/queue/topic bằng cơ chế quản trị được phê duyệt hoặc policy auto-create có giới hạn. Kiểm tra:
+In staging, provision addresses/queues/topics using approved admin tooling or constrained auto-create policies. Verify:
 
-- Address tồn tại.
-- Routing type đúng (anycast hoặc multicast).
-- Queue binding đúng tên.
-- Durability, filter và dead-letter/expiry policy đúng.
-- Producer và consumer nhìn cùng logical destination.
-- Authorization cho send/consume được cấu hình riêng.
+- Address exists.
+- Routing type is right (`anycast` or `multicast`).
+- Queue binding has the exact name.
+- Durability, filters, and dead-letter/expiry policies match.
+- Producers and consumers see the same logical destination.
+- Send/consume authorizations are configured separately.
 
-Không bật auto-create rộng cho mọi address production nếu không có quota/permission rõ; typo destination có thể tạo queue/address rác mà không báo lỗi ngay.
+Do not enable broad auto-create across production addresses without clear quotas/permissions; a destination typo can silently spin up garbage queues/addresses without immediate errors.
 
-### 11.2. Message group và ordering
+### 11.2. Message Groups and Ordering
 
-Nếu dùng `JMSXGroupID`, test message cùng group được pin tới cùng consumer theo semantics mong đợi, consumer đóng/mất kết nối thì group được reassigned như thế nào, và ordering được giữ trong phạm vi nào. Artemis hỗ trợ message grouping qua group identifier; nhưng cần test qua protocol/client path thực tế đang chọn. [8]
+If `JMSXGroupID` is used, test that messages for the same group pin to the same consumer as expected, how group ownership transfers when a consumer closes/disconnects, and within what scope ordering holds. Artemis supports message grouping via group identifiers, but test across your actual chosen protocol/client path. [8]
 
-### 11.3. Topic subscriptions
+### 11.3. Topic Subscriptions
 
-Với durable/shared durable subscription, giữ nguyên:
+For durable/shared durable subscriptions, preserve:
 
-- Client ID (nếu loại subscription yêu cầu).
+- Client ID (where required by the subscription type).
 - Subscription name.
 - Durable/shared mode.
 - Selector.
 - Topic/address mapping.
-- Backlog của subscription.
+- Subscription backlog.
 
-Không xóa durable subscription để “làm sạch” trong lúc migration; thao tác đó có thể xóa backlog cần xử lý.
+Do not delete durable subscriptions to "clean up" during migration; doing so can destroy backlogs that still need processing.
 
-## 12. Quy trình migration theo từng giai đoạn
+## 12. Phased Migration Process
 
-### Giai đoạn 0 — Inventory và baseline
+### Phase 0 — Inventory and Baseline
 
-Lập danh sách producer, consumer, application version, client dependency, API namespace, broker URL, destination và feature usage. Chụp baseline:
+Catalog producers, consumers, application versions, client dependencies, API namespaces, broker URLs, destinations, and feature usage. Capture baselines:
 
-- Producer accepted/commit rate.
-- Consumer completed rate.
+- Producer accepted/committed rate.
+- Consumer completion rate.
 - p50/p95/p99 latency.
-- Queue depth và oldest outstanding age.
+- Queue depth and oldest outstanding age.
 - Redelivery, DLQ, expiry.
 - Memory, disk/store, journal/page, CPU.
 - Failover/reconnect time.
-- Business event count/unique IDs.
+- Business event counts/unique IDs.
 
-Không chuyển production khi chưa có baseline đủ để so sánh.
+Never migrate production without a comparable baseline.
 
-### Giai đoạn 1 — Chuyển broker, giữ OpenWire
+### Phase 1 — Migrate Broker, Keep OpenWire
 
-1. Cài Artemis và cấu hình OpenWire acceptor.
-2. Giữ client dependency Classic ở đúng version đã kiểm thử.
-3. Tạo destination và security policy trên Artemis.
-4. Chuyển một producer/consumer canary qua OpenWire.
-5. Chạy compatibility test matrix.
-6. Đo latency/throughput/resource pressure.
-7. Mở rộng theo nhóm ứng dụng.
+1. Deploy Artemis and configure the OpenWire acceptor.
+2. Keep Classic client dependencies on their exact tested versions.
+3. Create destinations and security policies on Artemis.
+4. Shift one canary producer/consumer over OpenWire.
+5. Run the compatibility test matrix.
+6. Measure latency/throughput/resource pressure.
+7. Expand by application group.
 
-Mục tiêu giai đoạn này là kiểm chứng **Artemis broker với OpenWire clients**. Không thay đồng thời provider library, API namespace và broker policy.
+This phase verifies **the Artemis broker with OpenWire clients**. Do not simultaneously change provider libraries, API namespaces, and broker policies.
 
-### Giai đoạn 2 — Chuyển một ứng dụng sang Artemis native JMS
+### Phase 2 — Migrate an Application to Artemis Native JMS
 
-1. Tạo branch/build profile hoặc module riêng cho native client.
-2. Thay dependency bằng `artemis-jms-client` nếu giữ `javax.jms`.
-3. Thay provider factory/connection URI/JNDI.
-4. Chạy lại functional, transaction, failure và performance tests.
-5. Canary một instance/consumer group có thể rollback.
-6. So sánh metrics với OpenWire baseline.
-7. Mở rộng theo ứng dụng, không thay toàn bộ fleet cùng lúc.
+1. Create a separate branch/build profile or module for the native client.
+2. Swap the dependency to `artemis-jms-client` if keeping `javax.jms`.
+3. Update provider factory/connection URI/JNDI.
+4. Re-run functional, transaction, failure, and performance tests.
+5. Canary a single rollback-capable instance/consumer group.
+6. Compare metrics against the OpenWire baseline.
+7. Roll out per application rather than across the entire fleet at once.
 
-### Giai đoạn 3 — Chuyển javax.jms sang jakarta.jms nếu cần
+### Phase 3 — Migrate javax.jms to jakarta.jms If Needed
 
-Đây là một thay đổi source/framework riêng:
+This is a dedicated source/framework change:
 
-1. Nâng framework/application server tương thích Jakarta.
-2. Thay import và dependency sang `artemis-jakarta-client`.
-3. Sửa JNDI/provider wiring.
-4. Chạy compile + integration tests.
-5. Test transaction manager, MDB/listener container và shutdown lifecycle.
-6. Canary và rollout.
+1. Upgrade framework/application server to Jakarta-compatible versions.
+2. Update imports and dependencies to `artemis-jakarta-client`.
+3. Update JNDI/provider wiring.
+4. Run compile + integration tests.
+5. Test transaction managers, MDB/listener containers, and shutdown lifecycles.
+6. Canary and roll out.
 
-Không bắt buộc mọi ứng dụng phải chuyển Jakarta cùng lúc. Ứng dụng vẫn dùng `javax.jms` có thể tiếp tục dùng Artemis native JMS 2.0 nếu phù hợp dependency/framework.
+Not every application has to move to Jakarta at once. Applications remaining on `javax.jms` can continue using Artemis native JMS 2.0 if that fits their dependency/framework constraints.
 
-### Giai đoạn 4 — Loại bỏ OpenWire khi không còn client
+### Phase 4 — Retire OpenWire Once Zero Clients Remain
 
-Chỉ tắt OpenWire acceptor khi:
+Disable the OpenWire acceptor only when:
 
-- Không còn application connection dùng OpenWire.
-- Không còn job/script/bridge/legacy service dùng Classic client.
-- Metrics/log broker cho thấy không còn connection OpenWire trong cửa sổ quan sát đủ dài.
-- Rollback plan đã hết hiệu lực hoặc đã có phương án tương đương.
-- Security/firewall đã được cập nhật.
-- Performance và business SLO ổn định trên native clients.
+- No application connections remain on OpenWire.
+- No jobs/scripts/bridges/legacy services use Classic clients.
+- Broker metrics/logs show zero OpenWire connections across a sufficiently long observation window.
+- The rollback window has closed or an equivalent fallback exists.
+- Security/firewalls are updated.
+- Performance and business SLOs are stable on native clients.
 
-Không xóa acceptor chỉ vì một vài service mới đã chuyển native.
+Do not remove the acceptor just because a few newer services moved to native.
 
-## 13. Cutover và rollback không được làm mất message
+## 13. Cutover and Rollback Must Never Lose Messages
 
-### 13.1. Một logical queue không phải hai broker queue đồng bộ tự động
+### 13.1. One Logical Queue Is Not Automatically Two Synced Broker Queues
 
-Classic broker và Artemis broker có persistence store riêng. Nếu producer gửi một phần message vào Classic và phần khác vào Artemis, hai queue không tự hợp nhất. Nếu consumer chạy ở cả hai broker, hệ thống có thể phân tán công việc giữa hai backlog độc lập.
+Classic and Artemis brokers have separate persistence stores. If producers send some messages to Classic and others to Artemis, the two queues do not merge automatically. If consumers run on both brokers, work splits across two independent backlogs.
 
-Trước cutover, quyết định rõ ownership:
+Before cutover, define ownership clearly:
 
-- Broker cũ là owner cho đến thời điểm freeze.
-- Sau cutover, broker mới là owner.
-- Event nào đã được accepted/committed ở broker nào?
-- Backlog cũ sẽ drain, bridge hay replay thế nào?
-- Rollback có cần chuyển message ngược về broker cũ không?
+- The old broker is owner until the freeze timestamp.
+- Post-cutover, the new broker is owner.
+- Which events were accepted/committed on which broker?
+- How will old backlogs be drained, bridged, or replayed?
+- Will rollback need to move messages back to the old broker?
 
-### 13.2. Quy trình cutover một queue
+### 13.2. Queue Cutover Procedure
 
-1. Đặt producer vào maintenance/admission control để ngừng phát event mới trong cửa sổ cutover.
-2. Đợi producer transaction/send đang mở kết thúc.
-3. Chụp số lượng và danh sách business IDs còn pending/in-flight ở broker cũ theo cách read-only.
-4. Drain consumer cũ hoặc chuyển backlog bằng bridge/replay đã kiểm thử.
-5. Xác minh broker cũ không còn message chưa xử lý thuộc phạm vi chuyển.
-6. Chuyển producer endpoint sang Artemis.
-7. Khởi động consumer native/OpenWire đã chọn.
-8. Gửi canary event có ID xác định và xác minh một business completion.
-9. Mở lại ingress.
-10. Theo dõi accepted/completed, oldest age, redelivery, DLQ và duplicate IDs.
+1. Put producers into maintenance/admission control to halt new events during the cutover window.
+2. Wait for open producer transactions/sends to finish.
+3. Capture read-only counts and lists of pending/in-flight business IDs on the old broker.
+4. Drain old consumers or move the backlog via a tested bridge/replay.
+5. Verify the old broker holds zero unprocessed in-scope messages.
+6. Switch producer endpoints to Artemis.
+7. Start the chosen native/OpenWire consumers.
+8. Send a canary event with a known ID and verify one business completion.
+9. Reopen ingress.
+10. Monitor accepted/completed rates, oldest age, redelivery, DLQs, and duplicate IDs.
 
-Nếu không thể drain hết backlog trước cutover, phải có quy trình bridge/replay được thiết kế rõ và có idempotency. Không copy file journal trực tiếp giữa hai broker implementation.
+If backlog cannot drain within the maintenance window, you need a clearly designed bridge/replay workflow with idempotency. Never copy journal files directly between two broker implementations.
 
-### 13.3. Rollback khi đã có message trên Artemis
+### 13.3. Rollback Once Messages Exist on Artemis
 
-Rollback không chỉ là đổi `BROKER_URL` về Classic:
+Rollback is not merely changing `BROKER_URL` back to Classic:
 
-- Dừng producer mới để không tiếp tục tạo backlog trên Artemis.
-- Xác định message nào đã được Artemis nhận và message nào đã hoàn tất business.
-- Drain Artemis hoặc chuyển/replay phần còn lại về Classic bằng cơ chế có kiểm soát.
-- Dùng stable `eventId`/inbox để tránh duplicate.
-- Chỉ mở lại producer/consumer trên Classic khi ownership của backlog đã rõ.
-- Đối soát số lượng accepted, completed, failed, DLQ và outstanding sau rollback.
+- Stop new producers so Artemis backlog stops growing.
+- Identify which messages Artemis received and which completed business processing.
+- Drain Artemis or move/replay remaining messages back to Classic via a controlled mechanism.
+- Use stable `eventId`/inbox tables to prevent duplicates.
+- Reopen Classic producers/consumers only after backlog ownership is clear.
+- Reconcile accepted, completed, failed, DLQ, and outstanding counts after rollback.
 
-Nếu cả hai broker cùng nhận traffic mà không có idempotency/reconciliation, duplicate hoặc mất event có thể xuất hiện dù từng broker hoạt động bình thường.
+If both brokers accept traffic simultaneously without idempotency/reconciliation, duplicates or lost events can occur even when each broker behaves normally.
 
-## 14. Test matrix bắt buộc trước production
+## 14. Mandatory Test Matrix Before Production
 
-| Nhóm test | Kịch bản | Điều kiện đạt |
+| Test Group | Scenario | Pass Criteria |
 |---|---|---|
-| Connectivity | Mỗi client kết nối đúng acceptor | Đúng protocol, auth, TLS |
-| Queue | Persistent producer, competing consumers | Không mất event; completion đúng |
-| Topic | Non-durable/durable/shared durable | Subscription/backlog đúng |
-| Selector | Property type và selector phức tạp | Cùng tập message được chọn |
-| Priority/TTL | Priority, expiration, scheduled delivery | Thứ tự/expiry theo contract |
-| Transactions | Commit, rollback, crash trước commit | Recover/redelivery đúng |
-| XA | Prepare, broker restart, recovery scan | Transaction manager recover đúng |
-| Redelivery | Consumer crash và retry | Delivery count/DLQ policy đúng |
-| Message groups | Nhiều group, consumer restart | Ordering/group reassignment đúng |
-| Virtual Topic | Producer topic, nhiều consumer groups | Mỗi group nhận đúng bản sao |
-| Advisory | Producer/consumer create-close | App nhận advisory cần thiết |
-| Temporary destination | Request/reply và connection close | Temporary resource được cleanup |
-| ObjectMessage | Class/version/serialization filter | Không lỗi class hoặc vi phạm security |
-| Failover | Broker restart/network partition | Reconnect trong RTO, không mất business event |
-| Security | TLS, credentials, role/permission | Least privilege và cert validation |
-| Performance | Steady, burst, sustained overload | SLO latency/throughput/resource đạt |
-| Management | Metrics, JMX, alerts, scripts | Runbook dùng được trên Artemis |
+| Connectivity | Each client connects to the right acceptor | Correct protocol, auth, TLS |
+| Queue | Persistent producer, competing consumers | No lost events; valid completions |
+| Topic | Non-durable/durable/shared durable | Subscriptions/backlogs accurate |
+| Selectors | Property types and complex selectors | Same message subset selected |
+| Priority/TTL | Priority, expiration, scheduled delivery | Ordering/expiry per contract |
+| Transactions | Commit, rollback, crash before commit | Proper recovery/redelivery |
+| XA | Prepare, broker restart, recovery scan | Transaction manager recovers properly |
+| Redelivery | Consumer crash and retry | Delivery count/DLQ policy enforced |
+| Message groups | Multiple groups, consumer restart | Ordering/group reassignment valid |
+| Virtual Topics | Topic producer, multiple consumer groups | Each group receives exact copies |
+| Advisories | Producer/consumer create-close | Apps receive required advisories |
+| Temporary destinations | Request/reply and connection close | Temporary resources cleaned up |
+| ObjectMessage | Class/version/serialization filters | No class errors or security violations |
+| Failover | Broker restart/network partition | Reconnects within RTO, no lost business events |
+| Security | TLS, credentials, roles/permissions | Least privilege and cert validation |
+| Performance | Steady, burst, sustained overload | Latency/throughput/resource SLOs met |
+| Management | Metrics, JMX, alerts, scripts | Runbooks work on Artemis |
 
-### 14.1. Điều kiện pass không chỉ là “client connected”
+### 14.1. Passing Means More Than "Client Connected"
 
-Một migration test pass khi:
+A migration test passes when:
 
-- Producer send/commit được xác nhận theo đúng semantics.
-- Consumer nhận đúng event và commit.
-- Không có duplicate business effect.
-- Rollback/redelivery hoạt động theo policy.
-- Destination và subscription được ánh xạ đúng.
-- Metrics/alerts phản ánh broker đích.
-- Broker restart/failover không vượt RTO/RPO đã thống nhất.
-- Security và authorization được xác minh.
-- Performance không vi phạm SLO trong cả ba hình dạng tải.
+- Producer sends/commits are confirmed per exact semantics.
+- Consumers receive the right events and commit.
+- Zero duplicate business effects occur.
+- Rollback/redelivery operates per policy.
+- Destinations and subscriptions are mapped accurately.
+- Metrics/alerts reflect the target broker.
+- Broker restarts/failovers stay within agreed RTO/RPO.
+- Security and authorization are verified.
+- Performance meets SLOs across all three load shapes.
 
-## 15. Observability và vận hành sau khi đổi client
+## 15. Observability and Operations After Changing Clients
 
-Sau khi chuyển sang Artemis, công cụ quản trị Classic không còn là nguồn sự thật duy nhất. Chuẩn hóa dashboard theo business metrics và Artemis management:
+After migrating to Artemis, Classic admin tools are no longer the source of truth. Standardize dashboards around business metrics and Artemis management:
 
-- Connection count theo protocol (OpenWire/Core).
-- Producer/consumer count theo address/queue.
+- Connection counts by protocol (OpenWire/Core).
+- Producer/consumer counts per address/queue.
 - Queue depth, delivering, scheduled, DLQ, expiry.
-- Accepted/acknowledged/completed rate.
-- Oldest outstanding age và E2E latency.
-- Redelivery/rollback.
+- Accepted/acknowledged/completed rates.
+- Oldest outstanding age and E2E latency.
+- Redeliveries/rollbacks.
 - Memory, journal/store, paging/disk.
-- Reconnect/failover và connection churn.
-- Client version, app version, broker version.
+- Reconnects/failovers and connection churn.
+- Client versions, app versions, broker version.
 
-OpenWire có thể được trace bằng logger `org.apache.activemq.artemis.core.protocol.openwire.OpenWireConnection` khi cần điều tra command exchange; chỉ bật TRACE ngắn hạn và có kiểm soát vì log có thể rất lớn. [5]
+OpenWire traffic can be traced with logger `org.apache.activemq.artemis.core.protocol.openwire.OpenWireConnection` when investigating command exchanges; enable TRACE only briefly and under control as logs can grow very large. [5]
 
-Đừng chỉ giữ metric Classic JMX names rồi ánh xạ cơ học sang Artemis. Định nghĩa SLI theo business semantics trước, sau đó map từng broker metric tương ứng.
+Do not take Classic JMX metric names and map them mechanically to Artemis. Define SLIs from business semantics first, then map each corresponding broker metric.
 
-## 16. Các lỗi migration thường gặp
+## 16. Common Migration Errors
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | Remediation |
 |---|---|---|
-| `ClassNotFoundException: javax.jms...` | JMS API/client dependency không có trên classpath | Kiểm tra dependency tree và namespace |
-| `ClassCastException` giữa `javax.jms` và `jakarta.jms` | Trộn hai API namespace | Chọn đúng client artifact và framework namespace |
-| OpenWire client timeout khi kết nối | Acceptor không bật `OPENWIRE`, port/firewall/TLS sai | Kiểm tra acceptor và protocol |
-| Artemis native client bị protocol mismatch | Kết nối nhầm OpenWire-only acceptor | Bật `CORE` hoặc dùng acceptor phù hợp |
-| Producer gửi được nhưng consumer không thấy | Destination/routing type/binding sai | Kiểm tra address, queue, anycast/multicast |
-| Virtual Topic consumer không nhận | Mapping wildcard/prefix chưa khớp | Cấu hình `virtualTopicConsumerWildcards`, selector mapping |
-| Advisory app không hoạt động | Advisory support hoặc management visibility khác | Kiểm tra `supportAdvisory` và `suppressInternalManagementObjects` |
-| Failover không giống Classic | URI/topology/discovery khác | Test reconnect/HA riêng theo protocol/client |
-| Duplicate sau rollback | Side effect DB đã commit trước JMS ack | Inbox/idempotency theo eventId |
-| Performance giảm | Khác persistence, transaction, prefetch/window, payload | Benchmark cùng semantics và tune từng biến |
-| JMX scripts lỗi | MBean names/operations khác broker | Chuyển sang Artemis management API/JMX |
-| Rollback làm mất backlog | Chỉ đổi endpoint, bỏ message trên Artemis | Drain/bridge/replay và reconcile ownership |
+| `ClassNotFoundException: javax.jms...` | JMS API/client dependency missing from classpath | Inspect dependency tree and namespace |
+| `ClassCastException` between `javax.jms` and `jakarta.jms` | Mixing two API namespaces | Pick the matching client artifact and framework namespace |
+| OpenWire client timeout on connect | Acceptor lacks `OPENWIRE`, wrong port/firewall/TLS | Check acceptor and protocol |
+| Artemis native client protocol mismatch | Connecting to an OpenWire-only acceptor | Enable `CORE` or use the right acceptor |
+| Producer sends ok, consumer gets nothing | Wrong destination/routing type/binding | Check address, queue, `anycast`/`multicast` |
+| Virtual Topic consumer receives nothing | Wildcard/prefix mapping mismatch | Configure `virtualTopicConsumerWildcards`, selector mapping |
+| Advisory app stops working | Advisory support or management visibility differs | Check `supportAdvisory` and `suppressInternalManagementObjects` |
+| Failover behaves differently from Classic | URI/topology/discovery differences | Test reconnect/HA specifically per protocol/client |
+| Duplicates after rollback | DB side effects committed before JMS ACK | Inbox/idempotency keyed by `eventId` |
+| Performance degradation | Different persistence, transactions, prefetch/window, payloads | Benchmark with matching semantics and tune one variable at a time |
+| JMX scripts fail | MBean names/operations differ across brokers | Switch to Artemis management API/JMX |
+| Rollback loses backlog | Only switched endpoint, abandoned messages on Artemis | Drain/bridge/replay and reconcile ownership |
 
-## 17. Checklist ra quyết định
+## 17. Decision Checklist
 
-- [ ] Đã tách API namespace khỏi wire protocol.
-- [ ] Biết app đang dùng Classic `javax.jms`, Artemis JMS 2.0 hay Jakarta Messaging 3.x.
-- [ ] Đã xác nhận Classic OpenWire client version tối thiểu/phiên bản thực tế với Artemis mục tiêu.
-- [ ] Đã quyết định giữ OpenWire, Artemis native JMS 2.0 hay Artemis Jakarta client cho từng ứng dụng.
-- [ ] Đã cấu hình đúng `OPENWIRE` hoặc `CORE` trên Artemis acceptor.
-- [ ] Không đưa hai Artemis JMS client artifacts vào cùng module classpath.
-- [ ] Đã inventory provider-specific APIs, JNDI, URI options và destination semantics.
-- [ ] Đã kiểm tra Virtual Topics/advisory/message groups/selectors/temporary destinations nếu có sử dụng.
-- [ ] Đã test local transaction, XA nếu có, rollback, redelivery và DLQ.
-- [ ] Đã benchmark cùng delivery mode, transaction, payload và concurrency.
-- [ ] Đã có cutover ownership và rollback/replay plan cho backlog.
-- [ ] Đã kiểm tra TLS, authentication, authorization và observability trên broker mới.
-- [ ] Chỉ loại bỏ OpenWire sau khi xác nhận không còn client phụ thuộc.
+- [ ] Separated API namespace from wire protocol.
+- [ ] Know whether apps use Classic `javax.jms`, Artemis JMS 2.0, or Jakarta Messaging 3.x.
+- [ ] Verified minimum/actual Classic OpenWire client versions against target Artemis.
+- [ ] Decided per application: keep OpenWire, Artemis native JMS 2.0, or Artemis Jakarta client.
+- [ ] Configured `OPENWIRE` or `CORE` explicitly on Artemis acceptors.
+- [ ] Kept both Artemis JMS client artifacts out of the same module classpath.
+- [ ] Inventoried provider-specific APIs, JNDI, URI options, and destination semantics.
+- [ ] Verified Virtual Topics/advisories/message groups/selectors/temporary destinations if used.
+- [ ] Tested local transactions, XA if used, rollbacks, redelivery, and DLQs.
+- [ ] Benchmarked with identical delivery mode, transactions, payloads, and concurrency.
+- [ ] Established cutover ownership and a rollback/replay plan for backlogs.
+- [ ] Verified TLS, authentication, authorization, and observability on the new broker.
+- [ ] Retire OpenWire only after confirming zero client dependencies remain.
 
-## 18. Kết luận
+## 18. Conclusion
 
-**Giữ OpenWire** là lựa chọn chuyển broker ít thay đổi ứng dụng nhất: Classic JMS client vẫn dùng `javax.jms`, Artemis nhận protocol OpenWire. Đây là con đường phù hợp cho migration theo giai đoạn, nhưng phải kiểm thử các extension/semantics Classic mà app phụ thuộc.
+**Keeping OpenWire** is the broker migration option requiring the fewest application changes: Classic JMS clients remain on `javax.jms`, and Artemis speaks OpenWire. It works well for phased migrations, provided you test Classic extensions/semantics your apps depend on.
 
-**Artemis native JMS 2.0** cho phép đổi provider và protocol sang Core mà vẫn giữ `javax.jms`. **Artemis native Jakarta** dùng `jakarta.jms` và phù hợp khi framework/application đã sẵn sàng Jakarta. Hai lựa chọn native có dependency riêng và không nên trộn vào cùng module.
+**Artemis native JMS 2.0** lets you swap the provider and protocol to Core while keeping `javax.jms`. **Artemis native Jakarta** uses `jakarta.jms` and fits frameworks/apps ready for Jakarta. The two native choices have distinct dependencies and must not be mixed in the same module.
 
-Một lộ trình giảm rủi ro thường là:
+A risk-reducing roadmap typically follows:
 
-1. Chuyển broker, giữ OpenWire cho các ứng dụng cũ.
-2. Chuyển từng ứng dụng sang Artemis native JMS 2.0 hoặc Jakarta theo khả năng tương thích.
-3. Chỉ tắt OpenWire khi connection inventory xác nhận không còn client dùng protocol này.
-4. Dùng stable event IDs, idempotency, drain và reconciliation để cutover/rollback không mất hoặc nhân đôi business work.
+1. Migrate the broker while keeping OpenWire for legacy apps.
+2. Migrate applications individually to Artemis native JMS 2.0 or Jakarta based on compatibility.
+3. Disable OpenWire only after connection inventories confirm zero remaining clients on the protocol.
+4. Use stable event IDs, idempotency, draining, and reconciliation so cutover/rollback never lose or duplicate business work.
 
-## 19. Tài liệu tham khảo chính thức
+## 19. Official References
 
-1. [Apache Artemis — Protocols and Interoperability](https://artemis.apache.org/components/artemis/documentation/latest/protocols-interoperability.html) — OpenWire client compatibility, Core protocol và cấu hình acceptor.
-2. [Apache Artemis — Core Architecture](https://artemis.apache.org/components/artemis/documentation/latest/architecture.html) — JMS/Jakarta facade được chuyển thành Core operations; phân biệt JMS API và wire protocol.
-3. [Apache Artemis — The Client Classpath](https://artemis.apache.org/components/artemis/documentation/latest/client-classpath) — Maven artifacts `artemis-jms-client` và `artemis-jakarta-client` cho Artemis 2.57.0.
-4. [Apache Artemis — Migration: Connectors](https://artemis.apache.org/components/artemis/migration-documentation/connectors.html) — mapping Classic transport connectors sang Artemis acceptors.
-5. [Apache Artemis — OpenWire](https://artemis.apache.org/components/artemis/documentation/latest/openwire.html) — advisory, inactivity monitoring, destination cache và Virtual Topic consumer mapping.
-6. [ActiveMQ Classic — Configuring Wire Formats](https://activemq.apache.org/components/classic/documentation/configuring-wire-formats) — OpenWire URI options và prefix `wireFormat.`.
-7. [Apache Artemis — Using JMS or Jakarta Messaging](https://artemis.apache.org/components/artemis/documentation/latest/using-jms) — Artemis JNDI factory và client connection configuration.
-8. [Apache Artemis — Message Grouping](https://artemis.apache.org/components/artemis/documentation/latest/message-grouping.html) — group identifier và consumer pinning semantics.
+1. [Apache Artemis — Protocols and Interoperability](https://artemis.apache.org/components/artemis/documentation/latest/protocols-interoperability.html) — OpenWire client compatibility, Core protocol, and acceptor configuration.
+2. [Apache Artemis — Core Architecture](https://artemis.apache.org/components/artemis/documentation/latest/architecture.html) — JMS/Jakarta facade translated to Core operations; distinguishing JMS API from wire protocol.
+3. [Apache Artemis — The Client Classpath](https://artemis.apache.org/components/artemis/documentation/latest/client-classpath) — Maven artifacts `artemis-jms-client` and `artemis-jakarta-client` for Artemis 2.57.0.
+4. [Apache Artemis — Migration: Connectors](https://artemis.apache.org/components/artemis/migration-documentation/connectors.html) — mapping Classic transport connectors to Artemis acceptors.
+5. [Apache Artemis — OpenWire](https://artemis.apache.org/components/artemis/documentation/latest/openwire.html) — advisories, inactivity monitoring, destination cache, and Virtual Topic consumer mapping.
+6. [ActiveMQ Classic — Configuring Wire Formats](https://activemq.apache.org/components/classic/documentation/configuring-wire-formats) — OpenWire URI options and the `wireFormat.` prefix.
+7. [Apache Artemis — Using JMS or Jakarta Messaging](https://artemis.apache.org/components/artemis/documentation/latest/using-jms) — Artemis JNDI factory and client connection configuration.
+8. [Apache Artemis — Message Grouping](https://artemis.apache.org/components/artemis/documentation/latest/message-grouping.html) — group identifiers and consumer pinning semantics.

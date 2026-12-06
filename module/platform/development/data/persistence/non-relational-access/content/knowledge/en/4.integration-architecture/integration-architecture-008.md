@@ -1,160 +1,160 @@
-# Quản lý phiên bản thư viện và khả năng tương thích với máy chủ
+# Managing Library Versions and Server Compatibility
 
-Trong module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, ứng dụng Java cần truy cập nhiều kiểu lưu trữ NoSQL: MongoDB (document), Redis (key-value), Cassandra (wide-column) và Neo4j (graph). Việc chọn đúng driver chỉ là bước đầu. Khi triển khai và nâng cấp, nhóm phát triển phải quản lý **phiên bản thư viện, JDK, framework, giao thức mạng, phiên bản máy chủ và tính năng được sử dụng** như một tập hợp thống nhất.
+In the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module, Java applications access multiple NoSQL storage engines: MongoDB (document), Redis (key-value), Cassandra (wide-column), and Neo4j (graph). Choosing the right driver is only the first step. During deployment and upgrades, development teams must manage **library versions, JDKs, frameworks, network protocols, server versions, and used features** as a single cohesive set.
 
-Một ứng dụng có thể **biên dịch thành công** nhưng lỗi ngay lúc mở kết nối; hoặc kết nối thành công nhưng không thực hiện được một lệnh mới trên server cũ. Nghiêm trọng hơn, client vẫn đọc/ghi được trong thử nghiệm đơn giản nhưng lỗi khi cluster failover, khi dùng TLS, khi xảy ra timeout hoặc khi một tính năng giao dịch cần mức hỗ trợ cụ thể từ máy chủ.
+An application may **compile cleanly** yet fail the moment it opens a connection; or connect successfully yet fail to run a newer command against an older server. Worse, a client might read and write normally in simple tests yet fail during cluster failover, under TLS, on timeouts, or when a transactional feature requires specific server support.
 
-Mục tiêu của bài học là biết cách lập ma trận tương thích, giữ dependency nhất quán, thiết kế quy trình nâng cấp có kiểm chứng và nhận diện sự cố tương thích trước khi ảnh hưởng đến dữ liệu production.
+The goal of this lesson is to build compatibility matrices, keep dependencies consistent, design verifiable upgrade workflows, and spot compatibility issues before they affect production data.
 
-## 1. Tương thích không chỉ là số phiên bản
+## 1. Compatibility Is More Than Version Numbers
 
-Một tích hợp Java–NoSQL hoạt động qua nhiều lớp:
+A Java–NoSQL integration spans multiple layers:
 
 ~~~text
-Ứng dụng Java và mã nghiệp vụ
+Java application and business code
           |
           v
-JDK / JVM / cấu hình TLS / hệ điều hành
+JDK / JVM / TLS configuration / operating system
           |
           v
-Spring Boot / Spring Data (nếu dùng)
+Spring Boot / Spring Data (if used)
           |
           v
-Driver và các dependency đi kèm
+Driver and accompanying dependencies
           |
           v
-Giao thức mạng, authentication, TLS, discovery/routing
+Network protocol, authentication, TLS, discovery/routing
           |
           v
 MongoDB / Redis / Cassandra / Neo4j server
           |
           v
-Tính năng thật: truy vấn, transaction, index, failover, consistency
+Actual features: queries, transactions, indexes, failover, consistency
 ~~~
 
-Một tổ hợp phiên bản phải được đánh giá trên **năm mặt**:
+A version combination must be evaluated across **five dimensions**:
 
-| Mặt tương thích | Câu hỏi cần trả lời | Ví dụ lỗi |
+| Compatibility dimension | Question to answer | Example failure |
 | --- | --- | --- |
-| **Mã và bytecode Java** | Driver chạy được trên JDK đang triển khai và framework có hỗ trợ API của driver không? | `UnsupportedClassVersionError` hoặc `NoSuchMethodError` |
-| **Dependency trong classpath** | Có một tập phiên bản đồng nhất cho các module của driver, Netty, codec, logging và Spring Data không? | `NoClassDefFoundError` khi chạy dù dự án build thành công |
-| **Giao thức và kết nối** | Client và server có thương lượng được phiên bản protocol, TLS, auth và topology không? | Handshake thất bại, routing sai node, lỗi chứng chỉ |
-| **Tính năng** | Server cụ thể hỗ trợ câu lệnh, transaction, loại dữ liệu, index và mức nhất quán đang dùng không? | Kết nối được nhưng lệnh bị từ chối hoặc mang ngữ nghĩa khác |
-| **Vận hành và nâng cấp** | Khi cluster chứa cả node cũ và mới, driver có làm việc được suốt quá trình rolling upgrade không? | Sự cố chỉ xuất hiện khi thay primary hoặc thay node |
+| **Java code and bytecode** | Does the driver run on the deployed JDK, and does the framework support the driver's API? | `UnsupportedClassVersionError` or `NoSuchMethodError` |
+| **Classpath dependencies** | Is there a consistent version set across driver modules, Netty, codecs, logging, and Spring Data? | `NoClassDefFoundError` at runtime despite a successful build |
+| **Protocol and connectivity** | Can client and server negotiate protocol version, TLS, auth, and topology? | Handshake failure, routing to wrong node, certificate error |
+| **Features** | Does the specific server support the commands, transactions, data types, indexes, and consistency levels used? | Connects successfully, but commands are rejected or have different semantics |
+| **Operations and upgrades** | When a cluster mixes old and new nodes, does the driver work throughout a rolling upgrade? | Failures appearing only during primary election or node replacement |
 
-**Tương thích kết nối** khác với **tương thích đầy đủ tính năng**. Một compatibility matrix có thể phân loại tổ hợp thành “hỗ trợ toàn bộ”, “kết nối được nhưng thiếu tính năng mới”, “chưa được kiểm thử” hoặc “không hỗ trợ”. Không thể suy từ việc `PING`/`RETURN 1` thành công rằng giao dịch nhiều bản ghi, tìm kiếm vector hoặc failover cũng đã được bảo đảm.
+**Connection compatibility** differs from **full feature compatibility**. A compatibility matrix may classify combinations as “fully supported,” “connects but lacks newer features,” “untested,” or “unsupported.” You cannot infer from a passing `PING`/`RETURN 1` that multi-record transactions, vector search, or failover are also guaranteed.
 
-### 1.1. Cách ghi nhận một môi trường cụ thể
+### 1.1. Documenting a Concrete Environment
 
-Không nên ghi đơn giản “dùng MongoDB mới nhất”. Hãy lưu một **compatibility inventory** có thể tái hiện:
+Never simply write “uses latest MongoDB.” Maintain a reproducible **compatibility inventory**:
 
 ~~~yaml
-# Ví dụ hồ sơ kỹ thuật, không phải cấu hình trực tiếp của driver.
+# Example technical profile, not direct driver configuration.
 service: order-service
 runtime:
   java: "21"
-  framework: "Spring Boot - phiên bản được khóa trong build"
+  framework: "Spring Boot - version locked in build"
 datastores:
   mongodb:
-    driver: "phiên bản thực tế trong runtimeClasspath"
-    server: "phiên bản thấp nhất và cao nhất trong cluster"
+    driver: "actual version in runtimeClasspath"
+    server: "lowest and highest version in cluster"
     deployment: "replica set"
     features: ["retryable writes", "transactions"]
   redis:
-    client: "Lettuce - phiên bản thực tế"
-    server: "phiên bản đang triển khai"
+    client: "Lettuce - actual version"
+    server: "deployed version"
     topology: "Redis Cluster"
-    protocol: "RESP2 hoặc RESP3 đã kiểm chứng"
+    protocol: "verified RESP2 or RESP3"
   cassandra:
-    driver: "Java Driver - phiên bản thực tế"
-    server: "phiên bản thấp nhất và cao nhất trong cluster"
-    topology: "multi-node, local DC xác định"
+    driver: "Java Driver - actual version"
+    server: "lowest and highest version in cluster"
+    topology: "multi-node, explicit local DC"
     features: ["prepared statements", "LWT"]
   neo4j:
-    driver: "Java Driver - phiên bản thực tế"
-    server: "phiên bản đang triển khai"
-    protocol: "Bolt được driver/server thương lượng"
+    driver: "Java Driver - actual version"
+    server: "deployed version"
+    protocol: "Bolt negotiated by driver/server"
     features: ["managed transactions"]
 verification:
-  official_matrix_checked_on: "ngày xác minh"
-  integration_test_run: "mã CI build và ngày thực thi"
-  owner: "nhóm chịu trách nhiệm cập nhật"
+  official_matrix_checked_on: "verification date"
+  integration_test_run: "CI build ID and execution date"
+  owner: "team responsible for updates"
 ~~~
 
-Đây là **mẫu dữ liệu quản lý**, các giá trị mô tả cần thay bằng phiên bản, topology và tính năng thật của dự án. Với cụm đang rolling upgrade, hãy ghi **mọi phiên bản node có thể được client truy cập**, không chỉ phiên bản mong muốn ở cuối quá trình.
+This is a **management template**; descriptive values should be replaced by the project's actual versions, topologies, and features. For clusters undergoing rolling upgrades, record **every node version reachable by clients**, not only the target version at the end of the rollout.
 
-## 2. Đặc điểm tương thích của từng hệ NoSQL
+## 2. Compatibility Characteristics of Each NoSQL System
 
-Mỗi hệ sử dụng một giao thức, mô hình tính năng và cách triển khai riêng. Vì vậy không thể dùng chung quy tắc kiểu “driver phiên bản N luôn hoạt động với server N hoặc N+1”.
+Each system uses its own protocol, feature model, and deployment architecture. Therefore, no universal rule like “driver version N always works with server N or N+1” exists.
 
-### 2.1. MongoDB: Java Driver, wire protocol và tính năng server
+### 2.1. MongoDB: Java Driver, Wire Protocol, and Server Features
 
-Với ứng dụng Java không dùng Spring Data, một lựa chọn phổ biến là **MongoDB Java Sync Driver** (artifact `org.mongodb:mongodb-driver-sync`). Ứng dụng reactive sử dụng dòng driver reactive phù hợp; Spring Data MongoDB bao bọc driver và có **ma trận hỗ trợ riêng**.
+For Java applications not using Spring Data, a common choice is the **MongoDB Java Sync Driver** (artifact `org.mongodb:mongodb-driver-sync`). Reactive applications use the corresponding reactive driver line; Spring Data MongoDB wraps the driver and maintains **its own support matrix**.
 
-Khi đối chiếu phiên bản, cần kiểm tra:
+When checking versions, verify:
 
-- **Driver ↔ MongoDB Server:** tài liệu chính thức có bảng đánh dấu tương thích đầy đủ, một phần, không hỗ trợ hoặc chưa thử nghiệm. Với MongoDB Server 9.0, tài liệu hiện hành mô tả Java Driver dòng 5.12 trở lên là nhóm có hỗ trợ đầy đủ; đây là **ví dụ có ngày**, không phải quy tắc bất biến cho các lần nâng cấp sau.
-- **Driver ↔ JDK:** Java driver có yêu cầu runtime riêng; kiểm tra cả mức JDK tối thiểu và tính tương thích với JDK/virtual threads nếu dự án sử dụng.
-- **Deployment:** standalone, replica set và sharded cluster không có cùng khả năng cho mọi cơ chế transaction, retry và failover.
-- **Feature gating:** session, transaction, API ổn định, loại index hoặc cú pháp aggregation cần được xác nhận theo **phiên bản và cấu hình server**.
+- **Driver ↔ MongoDB Server:** official docs publish matrices marking full support, partial support, unsupported, or untested combinations. For MongoDB Server 9.0, current documentation lists Java Driver 5.12 and above as fully supported; this is a **point-in-time example**, not an eternal rule for future upgrades.
+- **Driver ↔ JDK:** Java drivers have their own runtime requirements; verify minimum JDK levels and compatibility with JDK features/virtual threads if used.
+- **Deployment:** standalone, replica set, and sharded clusters do not offer identical support for transactions, retries, and failover mechanisms.
+- **Feature gating:** sessions, transactions, stable APIs, index types, or aggregation syntax must be confirmed against the **server version and configuration**.
 
-Ví dụ một ứng dụng gọi `collection.insertOne(...)` thành công không đủ chứng minh transaction qua nhiều collection có thể hoạt động; phải kiểm thử đúng topology, session, read concern, write concern và tình huống primary đổi. Khi dùng Spring Data MongoDB, việc thay trực tiếp jar driver có thể phá vỡ tương thích giữa Spring Data và các lớp driver đang được sử dụng.
+For instance, a passing `collection.insertOne(...)` does not prove multi-collection transactions work; you must test the exact topology, sessions, read concern, write concern, and primary step-down scenarios. When using Spring Data MongoDB, overriding the driver JAR directly can break compatibility between Spring Data and the driver classes it calls.
 
-Nguồn tra cứu: [MongoDB Client Library Compatibility Tables](https://www.mongodb.com/docs/drivers/compatibility/?driver-language=java&java-driver-framework=java-sync) và [MongoDB Java Sync Driver Upgrade Guide](https://www.mongodb.com/docs/drivers/java/sync/current/reference/upgrade/).
+Reference: [MongoDB Client Library Compatibility Tables](https://www.mongodb.com/docs/drivers/compatibility/?driver-language=java&java-driver-framework=java-sync) and [MongoDB Java Sync Driver Upgrade Guide](https://www.mongodb.com/docs/drivers/java/sync/current/reference/upgrade/).
 
-### 2.2. Redis: client, RESP2/RESP3 và topology
+### 2.2. Redis: Clients, RESP2/RESP3, and Topology
 
-Hai thư viện Java thường gặp là **Lettuce** (`io.lettuce:lettuce-core`) và **Jedis** (`redis.clients:jedis`). Lettuce hỗ trợ kiểu truy cập đồng bộ, bất đồng bộ và reactive; Jedis có API đồng bộ. Chọn một client phù hợp với mô hình sử dụng thay vì kéo cả hai vào classpath một cách không cần thiết.
+Two common Java libraries are **Lettuce** (`io.lettuce:lettuce-core`) and **Jedis** (`redis.clients:jedis`). Lettuce supports synchronous, asynchronous, and reactive styles; Jedis provides a synchronous API. Choose one client suited to your usage model instead of pulling both onto the classpath unnecessarily.
 
-Các điểm phải đối chiếu:
+Points to cross-check:
 
-- **Protocol:** Redis dùng RESP; thay phiên bản client có thể thay cách chọn RESP2/RESP3 hoặc cách giải mã dữ liệu. Hãy kiểm tra server hoặc dịch vụ Redis đang dùng có hỗ trợ chế độ yêu cầu hay không. Khả năng RESP3 của **Redis Open Source** và các phiên bản sản phẩm **Redis Software** phải đối chiếu theo tài liệu tương ứng; không lấy điều kiện của một sản phẩm áp cho sản phẩm khác.
-- **Lệnh và module:** hỗ trợ protocol không đồng nghĩa mọi lệnh, module tìm kiếm, JSON hay kiểu dữ liệu mới đều tồn tại trên server.
-- **Topology:** standalone, Sentinel và Redis Cluster cần cách kết nối, discovery và xử lý failover khác nhau. Client dùng cho Cluster phải xử lý chuyển slot, chuyển hướng `MOVED`/`ASK` và các ràng buộc lệnh nhiều key.
-- **Bảo mật:** TLS, ACL, chứng chỉ và user/password có thể quyết định khả năng kết nối dù phiên bản client/server được đánh dấu tương thích.
+- **Protocol:** Redis uses RESP; changing client versions can change RESP2/RESP3 selection or decoding behavior. Check whether the Redis server or managed service supports the requested mode. RESP3 capabilities of **Redis Open Source** and **Redis Software** product editions must be checked against their respective docs; never apply one product's matrix to another.
+- **Commands and modules:** protocol support does not imply every command, search module, JSON capability, or new data type exists on the server.
+- **Topology:** standalone, Sentinel, and Redis Cluster require different connection, discovery, and failover handling. Cluster clients must handle slot migrations, `MOVED`/`ASK` redirects, and multi-key command constraints.
+- **Security:** TLS, ACLs, certificates, and user/password rules can govern connectivity even when client/server versions are marked compatible.
 
-Ví dụ khi nâng cấp client Lettuce và thay đổi chế độ RESP, hãy kiểm tra kiểu dữ liệu trả về, pipeline, Pub/Sub và các lệnh module đang được gọi. Nếu cần giữ RESP2 trong một giai đoạn chuyển đổi, có thể **cấu hình protocol tường minh bằng API mà phiên bản Lettuce đang dùng cung cấp**, rồi kiểm chứng trên server mục tiêu; không nên dựa vào giá trị mặc định có thể thay đổi qua release.
+For example, when upgrading Lettuce and changing RESP modes, verify return types, pipelining, Pub/Sub, and module commands in use. If you need to stay on RESP2 during a transition, **configure the protocol explicitly via the API provided by your Lettuce version** and verify against the target server rather than relying on defaults that may change across releases.
 
-Nguồn tra cứu: [Redis Lettuce Guide](https://redis.io/docs/latest/develop/clients/lettuce/), [Redis Jedis Guide](https://redis.io/docs/latest/clients/jedis/) và [Redis Software RESP Compatibility](https://redis.io/docs/latest/operate/rs/references/compatibility/resp/).
+Reference: [Redis Lettuce Guide](https://redis.io/docs/latest/develop/clients/lettuce/), [Redis Jedis Guide](https://redis.io/docs/latest/clients/jedis/), and [Redis Software RESP Compatibility](https://redis.io/docs/latest/operate/rs/references/compatibility/resp/).
 
-### 2.3. Cassandra: native protocol và thay đổi major API của driver
+### 2.3. Cassandra: Native Protocol and Major Driver API Changes
 
-Ứng dụng Java truy cập Cassandra qua Java Driver và CQL. Dòng driver 4.x dùng các kiểu như `CqlSession`, `PreparedStatement`, `BoundStatement` trong package `com.datastax.oss.driver.api.core`. **Driver 4 không tương thích nhị phân với driver 3**: chỉ thay phiên bản dependency có thể làm hỏng import, lời gọi API, mapper hoặc mã hỗ trợ đang được biên dịch theo driver cũ.
+Java applications access Cassandra via the Java Driver and CQL. The 4.x driver line uses types like `CqlSession`, `PreparedStatement`, and `BoundStatement` in package `com.datastax.oss.driver.api.core`. **Driver 4 is not binary-compatible with driver 3**: changing only the dependency version can break imports, API calls, mappers, or helper code compiled against the older driver.
 
-Những điều cần đối chiếu:
+Items to verify:
 
-- **Version của driver ↔ Cassandra server/native protocol:** driver và server thương lượng phiên bản protocol được hỗ trợ; không có nghĩa mọi tính năng của một Cassandra release mới đều hoạt động qua driver cũ.
-- **Java runtime:** dòng driver và bản vá cụ thể có mức JDK hỗ trợ riêng; cần đọc tài liệu của release được chọn.
-- **Local datacenter và topology:** driver phải biết topology, discovery và local DC; khi đổi node/cluster, cấu hình contact points và chính sách định tuyến có thể tác động độ trễ và khả năng kết nối.
-- **CQL, kiểu dữ liệu và tính năng:** LWT, collection, UDT, vector hoặc thay đổi schema cần kiểm thử trực tiếp khi server nâng cấp.
-- **Module phụ thuộc:** core driver, query builder và mapper runtime/processor nếu dùng cần đồng bộ phiên bản phù hợp.
+- **Driver version ↔ Cassandra server/native protocol:** driver and server negotiate a supported protocol version; that does not mean every feature in a newer Cassandra release works through an older driver.
+- **Java runtime:** specific driver lines and patch releases specify their own supported JDK levels; consult docs for the chosen release.
+- **Local datacenter and topology:** the driver must know topology, discovery, and local DC; changing nodes/clusters, contact points, and routing policies can affect latency and connectivity.
+- **CQL, data types, and features:** LWT, collections, UDTs, vectors, or schema changes require direct testing when servers upgrade.
+- **Dependent modules:** core driver, query builder, and mapper runtime/processor (if used) must stay aligned on matching versions.
 
-Tài liệu hiện hành của dự án Java Driver do Apache quản lý, trong khi tài liệu lịch sử của DataStax vẫn hữu ích để hiểu các bước nâng từ dòng cũ. Cần phân biệt **artifact thực tế được chọn** với tên nhà duy trì hoặc đường dẫn tài liệu; không tự suy nhóm package thay đổi khi tổ chức duy trì thay đổi.
+Current Java Driver documentation is maintained by Apache, while historical DataStax docs remain useful when upgrading from older lines. Distinguish **the actual artifact selected** from maintainer names or doc URLs; never assume package names changed solely because governance moved.
 
-Nguồn tra cứu: [Apache Cassandra Java Driver](https://apache.github.io/cassandra-java-driver/) và [Java Driver Upgrade Guide](https://apache.github.io/cassandra-java-driver/4.18.0/upgrade-README/).
+Reference: [Apache Cassandra Java Driver](https://apache.github.io/cassandra-java-driver/) and [Java Driver Upgrade Guide](https://apache.github.io/cassandra-java-driver/4.18.0/upgrade-README/).
 
-### 2.4. Neo4j: Java Driver, Bolt, Cypher và yêu cầu JDK
+### 2.4. Neo4j: Java Driver, Bolt, Cypher, and JDK Requirements
 
-Neo4j Java Driver (`org.neo4j.driver:neo4j-java-driver`) kết nối qua giao thức **Bolt**. Khi nâng cấp, cần kiểm tra **cả phiên bản Bolt được thương lượng và cú pháp Cypher/tính năng** của server. Việc dùng driver mới không tự chuyển đổi tất cả truy vấn Cypher cũ.
+Neo4j Java Driver (`org.neo4j.driver:neo4j-java-driver`) connects over the **Bolt** protocol. When upgrading, check **both the negotiated Bolt version and server Cypher syntax/features**. Using a newer driver does not automatically rewrite legacy Cypher queries.
 
-Theo tài liệu cài đặt hiện hành, **driver dòng 6.x yêu cầu Java 17 trở lên** và tương thích với Neo4j Server 4.4.x, 5.x, 2025.x và 2026.x. Điều này minh họa cách một driver mới có thể kết nối cả server cũ lẫn mới, nhưng ứng dụng vẫn phải đáp ứng phiên bản JDK tối thiểu.
+According to current installation documentation, **the 6.x driver line requires Java 17 or newer** and is compatible with Neo4j Server 4.4.x, 5.x, 2025.x, and 2026.x. This illustrates how a newer driver can connect to both older and newer servers while the application still must meet the minimum JDK requirement.
 
-Với kiến trúc cluster, cần chọn đúng URI `neo4j://` hoặc `neo4j+s://` để sử dụng định tuyến; URI `bolt://` thường đại diện kết nối trực tiếp. Các biến thể `+s` và `+ssc` có yêu cầu về chứng chỉ khác nhau; **không dùng chế độ chấp nhận chứng chỉ không tin cậy để che lỗi TLS của môi trường production**.
+In clustered architectures, pick `neo4j://` or `neo4j+s://` URIs to enable routing; `bolt://` typically denotes a direct connection. The `+s` and `+ssc` variants differ in certificate verification requirements; **never use untrusted-certificate modes to mask TLS issues in production**.
 
-Tài liệu nâng cấp Neo4j đề xuất nâng driver trước server trong trường hợp ma trận tương thích cho phép, vì thường dễ rollback phiên bản ứng dụng hơn rollback dữ liệu/schema của máy chủ. Dù vậy, vẫn cần thử các câu Cypher, transaction, bookmark và routing được ứng dụng dùng.
+Neo4j's upgrade guide recommends upgrading the driver before the server when the compatibility matrix permits, since rolling back an application version is usually easier than rolling back server data/schemas. Even then, test the exact Cypher queries, transactions, bookmarks, and routing used by the application.
 
-Nguồn tra cứu: [Neo4j Java Driver Installation](https://neo4j.com/docs/java-manual/current/install/), [Neo4j Driver Upgrade](https://neo4j.com/docs/java-manual/current/upgrade/) và [Bolt Compatibility](https://neo4j.com/docs/bolt/current/bolt-compatibility/).
+Reference: [Neo4j Java Driver Installation](https://neo4j.com/docs/java-manual/current/install/), [Neo4j Driver Upgrade](https://neo4j.com/docs/java-manual/current/upgrade/), and [Bolt Compatibility](https://neo4j.com/docs/bolt/current/bolt-compatibility/).
 
-## 3. Quản lý dependency Java để tránh lệch phiên bản
+## 3. Managing Java Dependencies to Prevent Version Skew
 
-Các driver Java không tồn tại đơn lẻ: chúng có thể phụ thuộc vào thư viện network, serialization, logging, metrics và HTTP. Một ứng dụng dùng nhiều công nghệ NoSQL càng dễ gặp **dependency convergence** hoặc **classpath conflict**.
+Java drivers do not exist in isolation: they pull in networking, serialization, logging, metrics, and HTTP libraries. Applications using multiple NoSQL technologies are even more prone to **dependency convergence** issues or **classpath conflicts**.
 
-### 3.1. Chọn một nguồn quản lý phiên bản chính
+### 3.1. Pick One Primary Version Authority
 
-Nếu sử dụng Spring Boot, cách triển khai phổ biến là để **Spring Boot dependency management/BOM** quản lý các phiên bản mà phiên bản Boot đó đã kiểm thử cùng Spring Data. Ví dụ trong một dự án Spring Boot đã cấu hình parent hoặc BOM:
+When using Spring Boot, the standard practice is letting **Spring Boot dependency management / BOM** manage versions tested together with Spring Data. Example inside a Spring Boot project whose parent or BOM is configured elsewhere:
 
 ~~~xml
-<!-- Đoạn trích pom.xml; Spring Boot parent/BOM được cấu hình ở nơi khác. -->
+<!-- pom.xml excerpt; Spring Boot parent/BOM configured elsewhere. -->
 <dependencies>
     <dependency>
         <groupId>org.springframework.boot</groupId>
@@ -167,36 +167,36 @@ Nếu sử dụng Spring Boot, cách triển khai phổ biến là để **Sprin
 </dependencies>
 ~~~
 
-Chỉ khai báo starter của **những hệ thực sự sử dụng**. Đoạn trên minh họa cách dựa vào BOM; nó không phải yêu cầu mọi microservice phải kết nối MongoDB và Redis. Tùy phiên bản Spring Boot, tên module/starter hoặc phạm vi quản lý có thể khác; luôn tra đúng tài liệu của **release Boot đang khóa**.
+Declare starters only for **stores actually used**. The snippet above shows relying on the BOM; it is not a rule that every microservice must connect to both MongoDB and Redis. Depending on the Spring Boot version, starter/module names or managed scopes can differ; always check docs for the **locked Boot release**.
 
-Nếu dùng driver trực tiếp, có thể khai báo tọa độ Maven tương ứng:
+If using drivers directly, declare corresponding Maven coordinates:
 
-| Hệ | Artifact phổ biến | Điều cần chú ý |
+| System | Common artifact | What to watch |
 | --- | --- | --- |
-| MongoDB Java Sync | `org.mongodb:mongodb-driver-sync` | Các module BSON và driver core đi kèm phải cùng dòng tương thích. |
-| Redis Lettuce | `io.lettuce:lettuce-core` | Kiểm tra Netty, protocol và Spring Data Redis nếu có. |
-| Redis Jedis | `redis.clients:jedis` | Kiểm tra API theo major version, cách pooling và Cluster/Sentinel. |
-| Cassandra Java Driver | `com.datastax.oss:java-driver-core` (dòng 4.x thường gặp) | Query builder/mapper cùng dòng; kiểm tra tọa độ được công bố bởi release được chọn. |
-| Neo4j Java Driver | `org.neo4j.driver:neo4j-java-driver` | Kiểm tra JDK tối thiểu và Bolt/server matrix. |
+| MongoDB Java Sync | `org.mongodb:mongodb-driver-sync` | Companion BSON and driver-core modules must align on the same compatible line. |
+| Redis Lettuce | `io.lettuce:lettuce-core` | Check Netty, protocol support, and Spring Data Redis if present. |
+| Redis Jedis | `redis.clients:jedis` | Check major-version APIs, pooling approach, and Cluster/Sentinel support. |
+| Cassandra Java Driver | `com.datastax.oss:java-driver-core` (4.x commonly used) | Align query builder/mapper to the same line; check coordinates published by chosen release. |
+| Neo4j Java Driver | `org.neo4j.driver:neo4j-java-driver` | Check minimum JDK and Bolt/server matrix. |
 
-**Không tự ý thêm một bản driver mới nhất bên cạnh Spring Data** nếu bản Spring Data hiện tại được xây dựng và kiểm thử với API khác. Một bản nâng có thể vẫn compile nhưng gây `NoSuchMethodError`, `AbstractMethodError` hoặc lỗi serialization ở runtime.
+**Do not arbitrarily drop in the latest driver alongside Spring Data** if the current Spring Data version was built and tested against a different driver API. An override may still compile while throwing `NoSuchMethodError`, `AbstractMethodError`, or serialization failures at runtime.
 
-### 3.2. Kiểm tra dependency tree thay vì nhìn mỗi pom.xml
+### 3.2. Inspect the Dependency Tree Instead of Just Reading `pom.xml`
 
-Với Maven:
+With Maven:
 
 ~~~sh
-# Liệt kê các dependency hiệu lực theo đồ thị.
+# List effective resolved dependencies as a graph.
 mvn dependency:tree
 
-# Chỉ tập trung vào các thư viện liên quan.
+# Focus only on relevant libraries.
 mvn dependency:tree -Dincludes=org.mongodb:*,io.lettuce:*,redis.clients:*,com.datastax.oss:*,org.neo4j.driver:*
 
-# Kiểm tra effective POM để thấy quản lý version thực tế.
+# Inspect effective POM to view actual version management.
 mvn help:effective-pom
 ~~~
 
-Với Gradle:
+With Gradle:
 
 ~~~sh
 ./gradlew dependencies --configuration runtimeClasspath
@@ -205,58 +205,58 @@ Với Gradle:
 ./gradlew dependencyInsight --configuration runtimeClasspath --dependency neo4j-java-driver
 ~~~
 
-Trên Windows có thể dùng `gradlew.bat` tương ứng. Khi dùng Maven trên PowerShell, nếu tham số có ký tự bị shell diễn giải, hãy đặt toàn bộ `-Dincludes=...` trong dấu nháy phù hợp.
+On Windows, use `gradlew.bat` accordingly. When running Maven in PowerShell, if arguments contain characters interpreted by the shell, wrap the entire `-Dincludes=...` argument in appropriate quotes.
 
-Đặc biệt cần phân biệt **compileClasspath** và **runtimeClasspath**: bản được dùng lúc biên dịch có thể khác bản thực sự được đóng gói vào JAR/container vì dependency resolution, profile hoặc plugin build. Với Spring Boot executable JAR, hãy kiểm tra tập dependency cuối cùng được đóng gói.
+Pay special attention to distinguishing **compileClasspath** from **runtimeClasspath**: versions used at compile time may differ from those packaged into the JAR/container due to resolution rules, profiles, or build plugins. For Spring Boot executable JARs, inspect the final packaged dependency set.
 
-### 3.3. Các nguyên tắc khóa phiên bản
+### 3.3. Version Locking Principles
 
-- Khóa phiên bản thông qua parent/BOM, dependency constraints hoặc version catalog và commit cùng source; tránh `LATEST`, `RELEASE` hoặc dải version động trong đường build production.
-- Nếu buộc phải override một dependency do CVE, ghi lý do, đánh giá tính tương thích của module sử dụng và chạy lại integration test. Không cho rằng “bản vá mới hơn” luôn tương thích ABI.
-- Xem xét SBOM, quy trình quét lỗ hổng, ngày EOL và lịch release notes của driver cùng server. Một cấu hình hỗ trợ kết nối nhưng đã EOL vẫn có rủi ro bảo trì.
-- Chọn JDK thống nhất giữa local, CI và container runtime. Dùng toolchain để kiểm soát compile target và chạy thử **JVM đúng phiên bản production**.
-- Không tự động nâng tất cả driver theo nhịp server nếu ứng dụng không có nhu cầu; mọi nâng cấp phải có mục tiêu và bằng chứng tương thích.
+- Lock versions via parent/BOM, dependency constraints, or version catalogs committed alongside source; avoid `LATEST`, `RELEASE`, or dynamic version ranges in production builds.
+- If forced to override a dependency for a CVE, document the rationale, evaluate compatibility across consuming modules, and rerun integration tests. Never assume a “newer patch” is always ABI-compatible.
+- Track SBOMs, vulnerability scans, EOL dates, and release notes for both drivers and servers. A setup that connects cleanly today still poses maintenance risk if EOL.
+- Align JDK versions across local dev, CI, and container runtimes. Use toolchains to control compile targets and run tests on the **exact production JVM version**.
+- Do not blindly upgrade all drivers whenever a server updates if the application has no need; every upgrade needs a clear goal and compatibility evidence.
 
-## 4. Thiết lập ma trận thử nghiệm thay vì chỉ tin vào bảng hỗ trợ
+## 4. Building a Test Matrix Instead of Trusting Support Tables Alone
 
-Ma trận chính thức là điều kiện đầu vào quan trọng, nhưng **hệ thống thực tế** còn có proxy, network policy, TLS, cấu hình auth, schema, index và code nghiệp vụ. Mỗi thay đổi driver/server cần được kiểm chứng trên tập tính năng mà ứng dụng thực sự gọi.
+Official matrices are an important starting check, yet **real systems** also involve proxies, network policies, TLS, auth setups, schemas, indexes, and business code. Every driver/server change must be verified against the exact features the application invokes.
 
-Giả sử muốn chuyển từ bộ `D0 + S0` (driver hiện tại, server hiện tại) sang `D1 + S1`:
+Suppose you want to move from `D0 + S0` (current driver, current server) to `D1 + S1`:
 
-| Tổ hợp | Mục tiêu kiểm thử | Kết luận trước khi thử |
+| Combination | Test objective | Pre-test check |
 | --- | --- | --- |
-| **D0 + S0** | Baseline để đối chiếu hiệu năng và chức năng | Đã chạy production nhưng vẫn cần đo baseline |
-| **D1 + S0** | Xem có nâng driver trước được không | Chỉ hợp lệ nếu tài liệu vendor và JDK/framework cho phép |
-| **D0 + S1** | Nếu rollout server trước, client cũ còn hoạt động không | Cần kiểm tra matrix; có thể mất tính năng hoặc không kết nối |
-| **D1 + S1** | Trạng thái đích | Phải qua kiểm thử tính năng, failure và hiệu năng |
-| **D1 + mixed S0/S1** | Trường hợp rolling upgrade, node cũ mới cùng tồn tại | Chỉ áp dụng khi server hỗ trợ topology nâng cấp hỗn hợp đó |
+| **D0 + S0** | Baseline for comparing performance and functionality | Already in production, still needs baseline metrics |
+| **D1 + S0** | Verify whether the driver can be upgraded first | Valid only if vendor docs and JDK/framework allow |
+| **D0 + S1** | If server rolls out first, does the old client keep working? | Check matrix; may lose features or fail to connect |
+| **D1 + S1** | Target end state | Must pass feature, failure, and performance tests |
+| **D1 + mixed S0/S1** | Rolling upgrade state where old and new nodes coexist | Applies only if the server supports that mixed upgrade topology |
 
-Không mặc định hai bản server bất kỳ có thể **cùng tham gia một cluster** trong quá trình nâng cấp. Kế hoạch rolling upgrade phải theo **tài liệu nâng cấp server cụ thể**, vì khả năng downgrade, thay đổi định dạng lưu trữ hoặc chế độ tương thích có giới hạn riêng.
+Never assume any two server versions can **join the same cluster** during an upgrade. Rolling upgrade plans must follow **specific server upgrade documentation**, since downgrades, on-disk format changes, and compatibility modes carry strict limits.
 
-### 4.1. Một bộ kiểm thử tối thiểu có giá trị
+### 4.1. A Minimal Valuable Test Suite
 
-| Nhóm kiểm thử | Điều kiện cần chứng minh |
+| Test group | Condition to prove |
 | --- | --- |
-| **Startup và kết nối** | Chạy trên JDK đích, dependency resolved đúng, handshake/TLS/auth thành công |
-| **Đọc/ghi cơ bản** | Ghi một bản ghi bằng API thường dùng rồi đọc lại chính xác kiểu dữ liệu |
-| **Tính năng quan trọng** | MongoDB: index/session/transaction; Redis: lệnh, RESP, Cluster; Cassandra: prepared statement/LWT; Neo4j: Cypher/transaction |
-| **Topology và failover** | Thay primary, failover Sentinel/Cluster, node Cassandra down, Neo4j routing theo topology được hỗ trợ |
-| **Timeout và retry** | Xác định thao tác có thể đã commit khi client timeout; retry không tạo ghi trùng hoặc sai số dư |
-| **Tải** | So sánh p95/p99 latency, connection pool, CPU/RAM, retry rate và throughput |
-| **Migrate/rollback** | Có quay lại được bản ứng dụng trước không; dữ liệu mới có tương thích với client/schema cũ không |
+| **Startup and connectivity** | Runs on target JDK, dependencies resolve cleanly, handshake/TLS/auth succeed |
+| **Basic read/write** | Write a record via standard API and read back exact data types |
+| **Critical features** | MongoDB: indexes/sessions/transactions; Redis: commands, RESP, Cluster; Cassandra: prepared statements/LWT; Neo4j: Cypher/transactions |
+| **Topology and failover** | Primary step-down, Sentinel/Cluster failover, Cassandra node down, Neo4j routing under supported topology |
+| **Timeouts and retries** | Account for operations that may have committed on client timeout; retries cause no duplicate writes or wrong balances |
+| **Load** | Compare p95/p99 latency, connection pools, CPU/RAM, retry rates, and throughput |
+| **Migrate/rollback** | Can you revert to the prior app version; is new data compatible with old clients/schemas? |
 
-Testcontainers hoặc môi trường container là cách thuận tiện để chạy integration test với **một phiên bản server xác định**. Nhưng một container đơn lẻ không thay thế thử nghiệm replica set, Redis Cluster, Cassandra multi-node hay Neo4j cluster khi chức năng phụ thuộc topology.
+Testcontainers or containerized environments are convenient for running integration tests against **a pinned server version**. Yet a single container does not replace testing replica sets, Redis Cluster, multi-node Cassandra, or Neo4j clusters when functionality relies on topology.
 
-### 4.2. Một smoke test minh họa bằng Neo4j Java Driver
+### 4.2. An Illustrative Smoke Test with Neo4j Java Driver
 
 ~~~java
 import org.neo4j.driver.AuthTokens;
 import org.neo4j.driver.GraphDatabase;
 import org.neo4j.driver.Values;
 
-// Dùng URI, username và password lấy từ secret/config ngoài mã nguồn.
+// Use URI, username, and password loaded from external secrets/config.
 try (var driver = GraphDatabase.driver(uri, AuthTokens.basic(username, password))) {
-    driver.verifyConnectivity();  // Đường kết nối và xác thực hiện tại.
+    driver.verifyConnectivity();  // Current connectivity and authentication path.
 
     try (var session = driver.session()) {
         long actual = session.executeRead(tx ->
@@ -272,119 +272,119 @@ try (var driver = GraphDatabase.driver(uri, AuthTokens.basic(username, password)
 }
 ~~~
 
-Đây là **smoke test**, chứng minh Java client ở runtime cụ thể có thể kết nối và thực hiện một truy vấn tối giản. Nó chưa chứng minh schema, transaction nhiều node, causal consistency, tải hay thao tác failover. Trong CI, cần bổ sung test nghiệp vụ có dữ liệu cô lập và dọn dẹp phù hợp.
+This is a **smoke test**, proving the Java client in a specific runtime can connect and execute a minimal query. It does not prove schemas, multi-node transactions, causal consistency, load behavior, or failover handling. In CI, supplement it with business tests using isolated data and proper cleanup.
 
-Một số phép kiểm tra tương ứng ở các hệ khác:
+Corresponding checks for other engines:
 
 ~~~text
-MongoDB:  ping/hello + insert/read + transaction nếu deployment hỗ trợ
-Redis:    PING + SET/GET + lệnh thực tế, xác nhận RESP và cluster routing
+MongoDB:  ping/hello + insert/read + transaction if deployment supports it
+Redis:    PING + SET/GET + real commands, verify RESP and cluster routing
 Cassandra:SELECT release_version FROM system.local; +
-          prepared INSERT/SELECT, điều kiện LWT nếu ứng dụng sử dụng
-Neo4j:    verifyConnectivity + Cypher read/write + transaction/routing
+          prepared INSERT/SELECT, LWT conditions if used by application
+Neo4j:    verifyConnectivity + Cypher read/write + transactions/routing
 ~~~
 
-Một số managed service hạn chế lệnh kiểm tra hoặc quyền đọc thông tin server; khi đó lấy phiên bản từ control plane/metadata được cấp quyền. Không ghi username, password hay connection string có secret vào log kiểm thử.
+Some managed services restrict diagnostic commands or server-info queries; in those cases, fetch versions from authorized control-plane metadata. Never log usernames, passwords, or connection strings containing secrets in test logs.
 
-## 5. Quy trình nâng cấp driver và máy chủ an toàn
+## 5. Safe Driver and Server Upgrade Workflow
 
-Một đợt nâng cấp nên có **người chịu trách nhiệm**, mục tiêu thay đổi rõ ràng và khả năng dừng hoặc quay lại trạng thái ứng dụng được kiểm chứng. Quy trình tham khảo:
+An upgrade should have an **owner**, a clear change target, and the ability to halt or revert to a verified application state. Reference workflow:
 
-1. **Chốt trạng thái hiện tại:** ghi phiên bản JDK, framework, driver, dependency tree, server trên mọi node, topology và các tính năng đang dùng.
-2. **Chọn trạng thái đích:** đọc compatibility matrix, release notes, breaking changes, minimum JDK, EOL và điều kiện nâng cấp server qua từng phiên bản trung gian.
-3. **Xác định đường chuyển:** nếu matrix cho phép, ưu tiên thử nâng driver trong khi server giữ nguyên; sau đó mới lập kế hoạch nâng server theo đúng hướng dẫn vendor. Với một số sản phẩm, thứ tự hoặc điều kiện nâng khác có thể bắt buộc.
-4. **Thử trong CI/staging:** chạy ma trận đã định, đặc biệt với TLS/auth, schema, failover, transaction và workload đặc thù.
-5. **Triển khai ứng dụng theo đợt nhỏ:** canary một phần nhỏ instance, theo dõi lỗi và latency; chỉ mở rộng rollout khi chỉ số ở mức chấp nhận.
-6. **Nâng máy chủ theo runbook:** khi có rolling upgrade, theo dõi node membership, replication, phiên bản hỗn hợp, backup/restore và tình trạng cluster.
-7. **Xác minh sau thay đổi:** so sánh kết quả nghiệp vụ, thời gian truy vấn, lỗi kết nối, retry, timeout và chỉ số dữ liệu; cập nhật bản ghi tương thích cùng runbook rollback.
+1. **Snapshot current state:** record JDK, framework, driver, dependency tree, server versions across every node, topology, and active features.
+2. **Select target state:** review compatibility matrices, release notes, breaking changes, minimum JDK, EOL dates, and required intermediate server hops.
+3. **Plan transition path:** if the matrix allows, prefer testing and upgrading the driver while servers stay fixed; then schedule server upgrades per vendor instructions. For some products, a different sequence or bridge step may be mandatory.
+4. **Verify in CI/staging:** run the defined matrix, especially TLS/auth, schemas, failover, transactions, and representative workloads.
+5. **Canary application rollout:** deploy to a small slice of instances, watch errors and latency, and expand rollout only when metrics stay within thresholds.
+6. **Upgrade servers per runbook:** during rolling upgrades, monitor node membership, replication, mixed-version behavior, backup/restore readiness, and cluster health.
+7. **Post-change verification:** compare business outcomes, query durations, connection errors, retries, timeouts, and data metrics; update compatibility records and rollback runbooks.
 
-### 5.1. Rollback phiên bản ứng dụng và rollback server là hai việc khác nhau
+### 5.1. Rolling Back the Application Differs from Rolling Back the Server
 
-Rollback JAR hoặc container ứng dụng có thể tương đối dễ nếu **client cũ vẫn hiểu được schema, kiểu dữ liệu, lệnh và cấu hình kết nối**. Nếu bản mới đã ghi dữ liệu ở định dạng mà bản cũ không đọc được, rollback code đơn thuần sẽ không khôi phục tương thích.
+Rolling back a JAR or application container can be relatively easy if **the older client still understands the schema, data types, commands, and connection settings**. If the new release wrote data in a format the old version cannot read, reverting code alone will not restore compatibility.
 
-Rollback database thường phức tạp hơn: bản server mới có thể thay đổi định dạng dữ liệu trên đĩa, metadata, index hay cấu hình cluster. Vì vậy hãy có **backup được thử khôi phục**, kế hoạch tạm dừng ghi hoặc cơ chế migration phù hợp, cùng quyết định rõ ràng về điểm không thể quay lại (*point of no return*).
+Database rollbacks are usually far harder: a newer server may alter on-disk formats, metadata, indexes, or cluster state. Always keep **restore-tested backups**, a plan to pause writes or apply compatible migrations, and an explicit decision on the *point of no return*.
 
-Khi một phần ứng dụng cũ và mới cùng chạy, dữ liệu cần có **hợp đồng tương thích hai chiều** trong khoảng chuyển đổi: ví dụ thêm field tùy chọn trước, để reader cũ bỏ qua field mới nếu hợp lệ, sau khi mọi reader nâng xong mới bật tính năng phụ thuộc field đó. Không dùng feature flag để che một thay đổi dữ liệu không thể đọc lại.
+While old and new application versions coexist, data needs a **two-way compatibility contract** across the transition window: for example, add optional fields first so older readers safely ignore new fields if valid, and enable features relying on those fields only after all readers have upgraded. Never use a feature flag to mask an unreadable data change.
 
-## 6. Phân loại lỗi tương thích trong hệ thống Java
+## 6. Classifying Compatibility Failures in Java Systems
 
-Triệu chứng giúp thu hẹp tầng cần điều tra:
+Symptoms help narrow down which layer to investigate:
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng kiểm tra đầu tiên |
+| Symptom | Common cause | First investigation step |
 | --- | --- | --- |
-| `UnsupportedClassVersionError` lúc khởi động | JAR được biên dịch cho Java mới hơn JVM runtime | Kiểm tra `java -version` của container thật và yêu cầu JDK của driver |
-| `NoSuchMethodError` / `AbstractMethodError` | Trộn phiên bản binary không tương thích giữa framework, driver hoặc dependency | Kiểm tra effective dependency tree và JAR thực sự trong runtime |
-| `NoClassDefFoundError` | Thiếu JAR, sai profile, bị loại dependency hoặc shading không đúng | Đối chiếu package cuối cùng với compile/runtime classpath |
-| Handshake/protocol negotiation fail | Client/server không có protocol chung hoặc proxy can thiệp | Đối chiếu matrix, protocol, server logs và cấu hình endpoint |
-| `SSLHandshakeException` | Chứng chỉ, CA, hostname, JDK/TLS/cipher không tương thích | Kiểm tra truststore, certificate chain, SNI và JDK |
-| Authentication/authorization failure | ACL/role/auth mechanism thay đổi; secret sai hoặc quyền không đủ | Xác định quyền ứng dụng, user và cơ chế xác thực của server |
-| Lệnh mới báo unsupported | Server/edition/module không hỗ trợ tính năng được driver gọi | Đối chiếu tính năng theo release và plan sử dụng |
-| Lỗi chỉ sau failover | Topology discovery, routing, retry hoặc connection pool xử lý sai | Thử failover chủ động, quan sát connection và log của client |
-| Timeout và retry tăng sau nâng | Thay đổi default của client, pool, protocol, kế hoạch query hoặc tải server | So sánh cấu hình trước/sau và p95/p99 theo từng thao tác |
+| `UnsupportedClassVersionError` at startup | JAR compiled for newer Java than JVM runtime | Check container `java -version` and driver JDK requirements |
+| `NoSuchMethodError` / `AbstractMethodError` | Incompatible binary versions mixed among framework, driver, or dependencies | Inspect effective dependency tree and actual JARs on runtime classpath |
+| `NoClassDefFoundError` | Missing JAR, wrong profile, excluded dependency, or bad shading | Compare final packaged artifact against compile/runtime classpaths |
+| Handshake / protocol negotiation fail | No common protocol between client and server, or proxy interference | Check matrix, protocol settings, server logs, and endpoint configuration |
+| `SSLHandshakeException` | Incompatible certificate, CA, hostname, JDK, TLS, or cipher | Check truststore, certificate chain, SNI, and JDK settings |
+| Authentication/authorization failure | Changed ACL/role/auth mechanism; wrong secret or insufficient privileges | Verify app credentials, user roles, and server auth mechanism |
+| Newer command reports unsupported | Server/edition/module lacks the feature called by driver | Check feature matrix by release and service plan |
+| Errors only after failover | Broken topology discovery, routing, retry, or connection pooling | Run deliberate failover tests, watch connections and client logs |
+| Rising timeouts and retries after upgrade | Changed client defaults, pooling, protocol, query plan, or server load | Compare before/after configs and per-operation p95/p99 |
 
-Một số lỗi có thể nhìn giống lỗi tương thích nhưng thực chất là **môi trường**: DNS, firewall, credential hoặc chứng chỉ hết hạn. Không vội downgrade driver khi chưa tách nguyên nhân. Ngược lại, bỏ qua các exception kiểu linkage và chỉ tăng timeout sẽ không giải quyết việc trộn JAR không tương thích.
+Some issues look like compatibility bugs when they are actually **environmental**: DNS, firewalls, credentials, or expired certificates. Never rush to downgrade a driver before isolating the cause. Conversely, ignoring linkage exceptions and raising timeouts will never fix mismatched JARs.
 
-### 6.1. Thông tin chẩn đoán cần có
+### 6.1. Required Diagnostic Information
 
-Ghi trong log/metrics ở mức an toàn: phiên bản ứng dụng, phiên bản driver, JDK, server/cluster được kết nối (khi được phép), endpoint đã ẩn thông tin nhạy cảm, operation, loại exception, retry count, timeout, pool saturation và latency. Tránh log connection string có user/password, token, TLS private key hoặc toàn bộ payload nghiệp vụ.
+Record safely in logs/metrics: application version, driver version, JDK, target server/cluster (when permitted), sanitized endpoints, operation, exception class, retry count, timeouts, pool saturation, and latency. Avoid logging connection strings with user/password, tokens, TLS private keys, or full business payloads.
 
-Khi một cluster có nhiều node khác version, hãy xem **phiên bản node thực sự phục vụ lỗi**, không chỉ một node bất kỳ. Với MongoDB sharding/replica set, Redis Cluster/Sentinel, Cassandra replicas và Neo4j routing, lỗi có thể chỉ phát sinh ở một đường kết nối nhất định.
+When a cluster spans nodes on different versions, inspect **the exact node version that served the error**, not just any node. With MongoDB sharding/replica sets, Redis Cluster/Sentinel, Cassandra replicas, and Neo4j routing, failures can occur on a single specific connection path.
 
-## 7. Kịch bản thực hành: chuẩn bị nâng cấp ứng dụng nhiều NoSQL
+## 7. Practice Scenario: Preparing an Upgrade for a Multi-NoSQL Application
 
-Một hệ thống có ba microservice Java:
+A system consists of three Java microservices:
 
-- **Order Service** dùng Spring Data MongoDB cho đơn hàng; có transaction nhiều document trong những thao tác xác định.
-- **Cart Service** dùng Lettuce với Redis Cluster để lưu giỏ hàng và TTL; có Lua script để giữ tính nguyên tử của một nhóm thao tác.
-- **Recommendation Service** đọc sự kiện từ Cassandra và dùng Neo4j để truy vấn quan hệ; sử dụng prepared statements và Cypher.
+- **Order Service** uses Spring Data MongoDB for orders, with multi-document transactions on specific operations.
+- **Cart Service** uses Lettuce with Redis Cluster for carts and TTLs, plus Lua scripts to keep groups of operations atomic.
+- **Recommendation Service** reads events from Cassandra and queries relationships in Neo4j using prepared statements and Cypher.
 
-Đội vận hành muốn nâng JDK, Spring Boot, driver và các server trong cùng quý. Nếu nâng đồng thời tất cả, lỗi sẽ khó quy về nguyên nhân nào và rollback phức tạp. Hãy chia thành các **đường thay đổi kiểm chứng được**:
+Operations wants to upgrade JDK, Spring Boot, drivers, and servers in the same quarter. Upgrading everything at once makes failures hard to isolate and rollbacks complex. Break changes into **verifiable change tracks**:
 
-| Thay đổi | Kiểm tra bắt buộc | Rủi ro nếu bỏ qua |
+| Change | Mandatory verification | Risk if skipped |
 | --- | --- | --- |
-| Nâng JDK runtime | Spring Boot/driver hỗ trợ JDK; TLS; bài kiểm tra trên JVM thật | Build được nhưng runtime không nạp class hoặc handshake lỗi |
-| Nâng Spring Boot | Spring Data, các driver transitively managed, dependency conflict | Adapter framework gọi API không còn tương thích |
-| Nâng MongoDB driver | Server matrix; session/transaction/retry; BSON codec | Kết nối được nhưng giao dịch hoặc mapper lỗi |
-| Nâng Lettuce/Jedis | RESP, Cluster/Sentinel, Lua, pool và timeout default | Routing sai slot, giải mã khác, lệnh không hỗ trợ |
-| Nâng Cassandra Java Driver | Major API, native protocol, codec, local DC, LWT | Lỗi biên dịch, mất kết nối hoặc sai xử lý kết quả |
-| Nâng Neo4j Java Driver | JDK tối thiểu, Bolt, routing, Cypher, bookmarks | Không mở được kết nối hoặc truy vấn sai cách |
-| Nâng từng server | Mixed-version support, backup, schema, tính năng và khả năng rollback | Không thể quay lại dữ liệu/cluster trước khi nâng |
+| Upgrade JDK runtime | Spring Boot/driver JDK support; TLS; tests on real JVM | Builds fine but fails class loading or handshakes at runtime |
+| Upgrade Spring Boot | Spring Data, transitively managed drivers, dependency conflicts | Framework adapters call incompatible driver APIs |
+| Upgrade MongoDB driver | Server matrix; sessions/transactions/retries; BSON codecs | Connects, yet transactions or mappers fail |
+| Upgrade Lettuce/Jedis | RESP, Cluster/Sentinel, Lua, pooling and timeout defaults | Wrong slot routing, decoding differences, unsupported commands |
+| Upgrade Cassandra Java Driver | Major API, native protocol, codecs, local DC, LWT | Compilation errors, disconnects, or wrong result handling |
+| Upgrade Neo4j Java Driver | Minimum JDK, Bolt, routing, Cypher, bookmarks | Cannot connect or queries execute improperly |
+| Upgrade each server | Mixed-version support, backups, schemas, features, rollback path | Cannot revert data/cluster state after upgrade |
 
-**Ví dụ về thứ tự thay đổi:** khóa JDK và dependency baseline → chạy integration test cho từng driver mới với server đang dùng → canary phiên bản ứng dụng → nâng server theo runbook riêng → kiểm thử lại các đường đọc/ghi và failover. Đây là khung quy trình; nếu ma trận của một sản phẩm không cho tổ hợp trung gian tương ứng, phải thay đổi thứ tự hoặc sử dụng bước cầu nối được vendor hỗ trợ.
+**Example change sequence:** lock JDK and baseline dependencies → run integration tests for each new driver against current servers → canary application releases → upgrade servers per dedicated runbooks → re-verify read/write paths and failover. This is a template sequence; if a product's matrix forbids an intermediate combination, adjust the order or use a vendor-supported bridge step.
 
-Khi đánh giá kết quả, đừng chỉ đếm “0 exception”. Một thay đổi phiên bản có thể gây **regression hiệu năng** do default connection pool, serialization, codec, truy vấn hoặc retry thay đổi. Hãy so sánh cùng workload, cấu hình và topology trước/sau, ưu tiên latency ở phân vị cao, thông lượng, số connection đang dùng và số thao tác retry.
+When evaluating results, do not count only “0 exceptions.” A version bump can trigger a **performance regression** from altered default connection pools, serialization, codecs, queries, or retries. Compare identical workloads, configs, and topologies before and after, focusing on high-percentile latency, throughput, active connections, and retry counts.
 
-## 8. Bài tập tự kiểm tra
+## 8. Self-Check Exercises
 
-**Tình huống A — ứng dụng không khởi động:** sau khi nâng Neo4j Java Driver lên dòng 6.x, ứng dụng chạy trên Java 11 và ném lỗi về class version. Hãy tìm JDK tối thiểu được vendor công bố, so sánh với JDK của CI và container runtime, đề xuất lộ trình nâng JVM hoặc chọn dòng driver còn được hỗ trợ cho môi trường hiện tại.
+**Scenario A — application fails to start:** after upgrading Neo4j Java Driver to 6.x, the application runs on Java 11 and throws a class version error. Look up the vendor's published minimum JDK, compare it with CI and container runtime JDKs, and propose a JVM upgrade path or choose a driver line still supported for the current environment.
 
-**Tình huống B — Redis kết nối nhưng trả kết quả không như mong đợi:** ứng dụng thay Lettuce và Redis server, các lệnh đơn giản vẫn thành công nhưng một nhóm lệnh module trả lỗi. Hãy kiểm tra RESP2/RESP3, phiên bản server, phiên bản module và kiểu dữ liệu được client giải mã. Đề xuất phép thử có thể tái hiện sự cố trên staging.
+**Scenario B — Redis connects but returns unexpected results:** after swapping Lettuce and Redis server, simple commands succeed while a group of module commands fail. Check RESP2/RESP3, server version, module versions, and client-decoded data types. Propose a test reproducing the issue in staging.
 
-**Tình huống C — chỉ fail khi chuyển primary:** ứng dụng MongoDB đọc/ghi bình thường ở trạng thái ổn định, nhưng retry tăng mạnh sau khi failover. Hãy xác minh driver/server matrix, topology replica set, timeout/pool, read/write concern và idempotency của các thao tác ghi. Đề xuất test failover có đo tỷ lệ lỗi, dữ liệu trùng và khả năng phục hồi.
+**Scenario C — fails only on primary switch:** a MongoDB application reads/writes normally at steady state, yet retries spike sharply after failover. Verify the driver/server matrix, replica set topology, timeouts/pooling, read/write concern, and write idempotency. Propose a failover test measuring error rates, duplicate data, and recovery.
 
-**Tình huống D — build thành công nhưng chạy lỗi:** Spring Boot nâng minor, trong POM một service ép Cassandra driver core lên phiên bản khác mapper. Hãy dùng dependency tree tìm bản được chọn ở runtime, xem release notes và sửa bằng một bộ phiên bản được hỗ trợ nhất quán. Sau đó chạy lại test CQL, codec và prepared statement.
+**Scenario D — builds cleanly but fails at runtime:** Spring Boot receives a minor upgrade while one service's POM forces Cassandra driver core to a different version from its mapper. Use the dependency tree to find the version picked at runtime, read release notes, and align on a single consistent supported version set. Then rerun CQL, codec, and prepared statement tests.
 
-Các bài tập trên không có đáp án chỉ dựa vào một số phiên bản. Cần luôn xuất phát từ **ma trận chính thức của đúng release, dependency graph thật và bằng chứng test trên topology thật**.
+These exercises have no single version-number answer. Always start from **the official matrix for the exact releases, the actual dependency graph, and test evidence on realistic topologies**.
 
-## 9. Quy tắc đưa vào quy trình phát triển
+## 9. Practices to Embed in the Development Workflow
 
-Một nhóm Java làm việc với nhiều NoSQL nên duy trì những quy tắc thực thi được:
+A Java team operating across multiple NoSQL stores should maintain enforceable practices:
 
-1. **Mỗi service có version inventory** ghi JDK, framework, driver, server, topology và tính năng cốt lõi.
-2. **Mỗi dependency được chọn có nguồn quản lý rõ ràng**, ưu tiên BOM/constraints và lockfile theo công cụ; mọi override được ghi lý do.
-3. **Mỗi nâng cấp có ma trận hỗ trợ và integration test**, bao gồm hành vi khi server hỗn hợp phiên bản hoặc failover nếu deployment yêu cầu.
-4. **Các version hiện hành được rà soát định kỳ** theo security advisory, EOL, release notes và khả năng vận hành, thay vì chỉ nâng khi có lỗi production.
-5. **Mỗi rollout có chỉ số chặn và kế hoạch rollback**, xét riêng việc quay lại ứng dụng và quay lại dữ liệu/máy chủ.
+1. **Every service keeps a version inventory** listing JDK, framework, drivers, servers, topology, and core features.
+2. **Every dependency has a clear management source**, preferring BOMs/constraints and tool lockfiles; every override documents its rationale.
+3. **Every upgrade has a support matrix check and integration tests**, covering mixed-version servers or failover if required by the deployment.
+4. **Current versions are reviewed periodically** against security advisories, EOL schedules, release notes, and operability rather than waiting for production outages.
+5. **Every rollout defines abort thresholds and rollback plans**, addressing application rollback and server/data rollback separately.
 
-Chọn phiên bản driver không phải thao tác cập nhật một dòng trong `pom.xml` hay `build.gradle`. Đó là quyết định về **hợp đồng tương thích giữa mã Java, classpath, giao thức và máy chủ**. Khi hợp đồng này được ghi rõ và được kiểm thử bằng tình huống thực tế, ứng dụng có thể nâng MongoDB, Redis, Cassandra và Neo4j một cách có kiểm soát, đồng thời giữ ổn định đường truy cập dữ liệu.
+Picking a driver version is not a one-line edit in `pom.xml` or `build.gradle`. It is a decision about the **compatibility contract linking Java code, the classpath, wire protocols, and servers**. When that contract is explicit and tested under realistic scenarios, applications can upgrade MongoDB, Redis, Cassandra, and Neo4j safely while keeping data-access paths stable.
 
-### Tài liệu chính thức để đối chiếu khi triển khai
+### Official References for Deployment Cross-Checking
 
 - [MongoDB Java Driver — Compatibility](https://www.mongodb.com/docs/drivers/compatibility/?driver-language=java&java-driver-framework=java-sync)
 - [MongoDB Java Driver — Upgrade](https://www.mongodb.com/docs/drivers/java/sync/current/reference/upgrade/)
-- [Redis — Lettuce Client](https://redis.io/docs/latest/develop/clients/lettuce/) và [Jedis Client](https://redis.io/docs/latest/clients/jedis/)
+- [Redis — Lettuce Client](https://redis.io/docs/latest/develop/clients/lettuce/) and [Jedis Client](https://redis.io/docs/latest/clients/jedis/)
 - [Apache Cassandra Java Driver — Documentation](https://apache.github.io/cassandra-java-driver/)
-- [Neo4j Java Driver — Install](https://neo4j.com/docs/java-manual/current/install/) và [Upgrade](https://neo4j.com/docs/java-manual/current/upgrade/)
-- [Spring Boot — Working with NoSQL Technologies](https://docs.spring.io/spring-boot/reference/data/nosql.html) và [Managed Dependency Coordinates](https://docs.spring.io/spring-boot/appendix/dependency-versions/coordinates.html)
+- [Neo4j Java Driver — Install](https://neo4j.com/docs/java-manual/current/install/) and [Upgrade](https://neo4j.com/docs/java-manual/current/upgrade/)
+- [Spring Boot — Working with NoSQL Technologies](https://docs.spring.io/spring-boot/reference/data/nosql.html) and [Managed Dependency Coordinates](https://docs.spring.io/spring-boot/appendix/dependency-versions/coordinates.html)
 
-Các trang tương thích thay đổi theo release. Khi sử dụng bảng này cho một hệ production, cần lưu **ngày kiểm tra, phiên bản chính xác và kết quả test** của tổ hợp đã chọn.
+Compatibility pages evolve with releases. When consulting these tables for production systems, record the **verification date, exact versions, and test results** for your chosen combination.

@@ -1,12 +1,12 @@
-# Gán input vào đối tượng hoặc biến đích trong Spring Web Flow
+# Assigning inputs to a target object or variable in Spring Web Flow
 
-Trong **Spring Web Flow** (`SPRING_WEB_FLOW`), dữ liệu người dùng nhập ở một màn hình cần được đưa vào **đúng đối tượng hoặc biến** để các state tiếp theo xử lý. Ví dụ, khi khách hàng đi qua quy trình **nhập thông tin giao hàng → xem lại → xác nhận**, các trường `recipient`, `addressLine` và `packageCount` phải trở thành giá trị của một model được quản lý trong flow. Nếu chỉ đọc tham số HTTP trực tiếp ở từng controller, ứng dụng dễ làm mất dữ liệu giữa các bước hoặc bỏ qua quy trình kiểm tra.
+In **Spring Web Flow** (`SPRING_WEB_FLOW`), data entered by a user on one screen needs to be placed into the **right object or variable** so subsequent states can process it. For example, as a customer moves through **enter shipping details → review → confirm**, the fields `recipient`, `addressLine`, and `packageCount` must populate a model managed inside the flow. Reading HTTP parameters directly in individual controllers risks losing data across steps or bypassing validation checks.
 
-Bài học thuộc chương **Ánh xạ dữ liệu** này trình bày cơ chế **data binding** của Spring Web Flow: xác định nguồn input, chọn đích gán, khai báo model trong `view-state`, giới hạn thuộc tính được phép bind, chuyển kiểu, phát hiện lỗi và kiểm chứng dữ liệu ở các state tiếp theo. Bài cũng phân biệt việc bind form vào JavaBean với việc truyền input khi khởi tạo flow hoặc gán kết quả action vào biến scope.
+This lesson in the **Data Binding** chapter covers Spring Web Flow's **data binding** mechanism: identifying input sources, choosing assignment targets, declaring a model in `view-state`, restricting bindable properties, converting types, detecting errors, and validating data in subsequent states. It also distinguishes binding a form to a JavaBean from passing inputs when launching a flow or assigning action results to scope variables.
 
-## 1. Input, đích gán và thời điểm binding
+## 1. Input, target, and binding timing
 
-Một yêu cầu HTTP gửi từ biểu mẫu thường chứa **chuỗi ký tự**:
+An HTTP request submitted from a form typically contains **character strings**:
 
 ```text
 POST /checkout?execution=e1s1
@@ -17,46 +17,46 @@ packageCount=2
 _eventId_continue=1
 ```
 
-`execution` là khóa để Spring Web Flow tiếp tục **lần thực thi flow**; `_eventId_continue` chỉ ra **event** muốn kích hoạt. Ba tham số còn lại là dữ liệu nhập. Bộ binding cần tìm model đang hoạt động, gán từng giá trị vào property phù hợp và chuyển kiểu khi cần. Các giá trị `e1s1` và URL chỉ mang tính minh họa.
+`execution` is the key Spring Web Flow uses to resume the **flow execution**; `_eventId_continue` indicates the **event** to trigger. The remaining three parameters are input data. The binder needs to locate the active model, assign each value to the matching property, and convert types when necessary. Values like `e1s1` and the URL are illustrative only.
 
-Có thể hình dung đường đi:
+You can picture the path as follows:
 
 ```mermaid
 flowchart TD
-    A["Form POST: recipient, addressLine, packageCount"] --> B["FlowExecutor khôi phục execution"]
-    B --> C["view-state xác định model"]
-    C --> D["Binder chọn các property được phép"]
-    D --> E["Chuyển kiểu và gán vào model"]
-    E --> F{"Binding/validation hợp lệ?"}
-    F -->|Không| G["Giữ view, hiển thị lỗi cho người dùng"]
-    F -->|Có| H["Xử lý event và transition sang state kế tiếp"]
+    A["Form POST: recipient, addressLine, packageCount"] --> B["FlowExecutor restores execution"]
+    B --> C["view-state identifies model"]
+    C --> D["Binder selects allowed properties"]
+    D --> E["Converts types and assigns to model"]
+    E --> F{"Binding/validation valid?"}
+    F -->|No| G["Stay on view, show errors to user"]
+    F -->|Yes| H["Process event and transition to next state"]
 ```
 
-Trong `view-state` có model và binding thông thường, khi người dùng gửi event, Web Flow thực hiện giai đoạn binding/validation theo cấu hình trước khi hoàn thành transition. Nếu có lỗi, view có thể được hiển thị lại để sửa dữ liệu. Tuy nhiên, thao tác nào thực sự chạy và thông báo nào xuất hiện còn phụ thuộc `bind`, `validate` trên transition, binder và validator đã đăng ký.
+In a standard `view-state` with a model and binding, when the user submits an event, Web Flow runs the binding/validation phase according to configuration before completing the transition. If errors occur, the view can be re-rendered so the user can fix the data. However, what actually runs and which messages appear still depend on `bind`, `validate` on the transition, and the registered binder and validator.
 
-Ba câu hỏi cần trả lời khi đọc cấu hình:
+Three questions to answer when reading a configuration:
 
-1. **Nguồn:** input đến từ form request, input khi bắt đầu flow, hay kết quả xử lý của action?
-2. **Đích:** property trong JavaBean, một biến `flowScope`, hay scope khác?
-3. **Quy tắc:** ai chịu trách nhiệm chọn property, chuyển kiểu, kiểm tra dữ liệu và giữ lại lỗi?
+1. **Source:** does the input come from a form request, flow startup input, or an action's result?
+2. **Target:** a property on a JavaBean, a `flowScope` variable, or another scope?
+3. **Rules:** what is responsible for selecting properties, converting types, validating data, and retaining errors?
 
-## 2. Các cách gán input thường gặp
+## 2. Common ways to assign inputs
 
-| Cơ chế | Nguồn dữ liệu | Đích gán | Tình huống sử dụng |
+| Mechanism | Data source | Assignment target | Use case |
 | --- | --- | --- | --- |
-| `view-state model="shipping"` | Trường form do trình duyệt gửi | Thuộc tính của object `shipping` | Chỉnh sửa form nhiều trường qua nhiều bước |
-| `<binder><binding .../></binder>` | Trường form đã được binder chọn | Danh sách property được phép trên model | Giới hạn input, đánh dấu trường bắt buộc |
-| `<input name="productId" .../>` | Input map lúc **bắt đầu** flow | Biến input của flow (mặc định trong `flowScope` theo tên input) | Nhận mã sản phẩm/đơn hàng để mở flow |
-| `<evaluate ... result="flowScope.quote"/>` | Kết quả biểu thức/service action | Một biến có tên trong `flowScope` | Gán kết quả tính toán phía server |
-| `<set name="flowScope.step" .../>` | Giá trị biểu thức cấu hình | Biến đích được chỉ định | Thiết lập cờ/giá trị điều khiển nội bộ |
+| `view-state model="shipping"` | Form fields submitted by the browser | Properties of the `shipping` object | Editing a multi-field form across multiple steps |
+| `<binder><binding .../></binder>` | Form fields selected by the binder | Allowed property list on the model | Restricting inputs, marking required fields |
+| `<input name="productId" .../>` | Input map when the flow **starts** | Flow input variable (defaults to `flowScope` under the input name) | Receiving a product/order ID to open a flow |
+| `<evaluate ... result="flowScope.quote"/>` | Expression/service action result | A named variable in `flowScope` | Storing server-computed results |
+| `<set name="flowScope.step" .../>` | Configured expression value | Specified target variable | Setting internal control flags/values |
 
-**Binding form không đồng nghĩa với sao chép toàn bộ request vào flowScope.** Binder hoạt động với model mà `view-state` chọn; `<input>` xử lý dữ liệu lúc **khởi tạo** flow; `<evaluate>`/`<set>` gán giá trị theo biểu thức ở nơi chúng được khai báo. Mỗi cơ chế có thời điểm và ràng buộc riêng.
+**Form binding is not the same as copying the entire request into flowScope.** The binder operates on the model chosen by `view-state`; `<input>` handles data at flow **initialization**; `<evaluate>`/`<set>` assign expression values wherever they are declared. Each mechanism has its own timing and constraints.
 
-Cũng không nên nhầm `requestParameters` với dữ liệu đã được validate. Đó là nguồn dữ liệu đầu vào từ request, có thể bị sửa tùy ý bởi client. Trước khi đưa vào logic nghiệp vụ, luôn cần kiểm tra kiểu, định dạng, quyền truy cập và tính hợp lệ.
+Also do not confuse `requestParameters` with validated data. It is raw input from the request and can be altered arbitrarily by the client. Before feeding it into business logic, always check types, formats, permissions, and validity.
 
-## 3. Tạo JavaBean làm đối tượng đích
+## 3. Creating a JavaBean as the target object
 
-Giả sử người dùng cần nhập thông tin gửi hàng. Tạo một lớp model có constructor không tham số và các getter/setter theo quy ước JavaBean:
+Suppose the user needs to enter shipping information. Create a model class with a no-arg constructor and JavaBean-style getters/setters:
 
 ```java
 package com.example.checkout;
@@ -95,15 +95,15 @@ public class ShippingForm {
 }
 ```
 
-Lớp `ShippingForm` là **đích gán**. Khi binder thấy tham số `packageCount=2` và property được phép bind, nó tìm setter phù hợp và thử chuyển chuỗi `"2"` sang `Integer`. Nếu người dùng gửi `packageCount=abc`, hệ thống cần ghi nhận lỗi chuyển kiểu thay vì coi `"abc"` là số lượng hợp lệ.
+The `ShippingForm` class is the **assignment target**. When the binder sees parameter `packageCount=2` and that property is allowed to bind, it looks up the matching setter and attempts to convert the string `"2"` to `Integer`. If the user submits `packageCount=abc`, the system should record a type conversion error rather than treating `"abc"` as a valid count.
 
-Với mô hình binding dựa trên property/JavaBean, **tên field trên giao diện phải khớp tên property**. `recipient` tương ứng `setRecipient(...)`; `addressLine` tương ứng `setAddressLine(...)`. Tên Java field nội bộ ít quan trọng hơn hợp đồng getter/setter mà binder có thể truy cập.
+With property/JavaBean-based binding, **field names in the UI must match property names**. `recipient` corresponds to `setRecipient(...)`; `addressLine` corresponds to `setAddressLine(...)`. The internal Java field name matters less than the getter/setter contract accessible to the binder.
 
-Các object immutable, record hoặc class chỉ có constructor tham số không tự động tương đương JavaBean mutable trong cơ chế này. Nếu muốn bind trực tiếp vào chúng, cần xác minh và cấu hình chiến lược binder/converter hỗ trợ phiên bản đang dùng; với ví dụ cơ bản, JavaBean mutable giúp nhìn rõ cách hoạt động.
+Immutable objects, records, or classes with only parameterized constructors are not automatically equivalent to mutable JavaBeans in this mechanism. If you want to bind directly to them, you must verify and configure a binder/converter strategy supported by your version; for basic examples, mutable JavaBeans make the behavior clear.
 
-## 4. Khai báo model và binder trong flow XML
+## 4. Declaring model and binder in flow XML
 
-Ví dụ sau là một flow tối giản. `<var>` yêu cầu Web Flow tạo biến model khi flow được khởi tạo. `view-state` xác định object đích bằng `model="shipping"` và danh sách các property hợp lệ bằng `<binder>`:
+The following example is a minimal flow. `<var>` instructs Web Flow to create the model variable when the flow is initialized. `view-state` identifies the target object with `model="shipping"` and the list of valid properties with `<binder>`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -142,22 +142,22 @@ Ví dụ sau là một flow tối giản. `<var>` yêu cầu Web Flow tạo bi�
 </flow>
 ```
 
-Ý nghĩa từng phần:
+Meaning of each part:
 
-- `<var name="shipping" .../>` tạo biến `shipping` chứa `ShippingForm`, thuộc phạm vi flow; model tồn tại để nhiều state dùng chung trong cùng execution.
-- `model="shipping"` báo cho `view-state` dùng object đó để nhận dữ liệu form. Nó **không phải tên flow ID**.
-- `<binding property="recipient" .../>` cho phép bind `recipient`; tương tự cho hai property còn lại.
-- `required="true"` biểu thị yêu cầu đầu vào theo cơ chế binder. Kiểm tra nội dung nghiệp vụ, chẳng hạn chuỗi chỉ chứa khoảng trắng hoặc số lượng phải lớn hơn 0, vẫn cần validation tương ứng.
-- `<transition on="continue" .../>` xử lý event khi form được gửi hợp lệ để chuyển sang `review`.
-- `bind="false"` trên transition `cancel` tránh bind form khi người dùng hủy; ứng dụng không cần ép nhập dữ liệu hợp lệ chỉ để thoát flow.
+- `<var name="shipping" .../>` creates a `shipping` variable holding a `ShippingForm` in flow scope; the model persists so multiple states can share it within the same execution.
+- `model="shipping"` tells `view-state` to use that object to receive form data. It is **not a flow ID**.
+- `<binding property="recipient" .../>` allows binding `recipient`; likewise for the other two properties.
+- `required="true"` marks the input as required in the binder mechanism. Business content checks—such as rejecting whitespace-only strings or requiring a count greater than 0—still need corresponding validation.
+- `<transition on="continue" .../>` handles the event when the form is submitted validly to move to `review`.
+- `bind="false"` on the `cancel` transition skips form binding when the user cancels; the application should not force valid data entry just to exit the flow.
 
-Nếu không khai báo binder giới hạn property, cơ chế binding mặc định có thể cho phép nhiều writable property của model được gán. Với form tiếp xúc bên ngoài, nên khai báo rõ các trường cần nhận để giảm nguy cơ **mass assignment**.
+If you do not declare a binder restricting properties, default binding behavior may allow many writable properties on the model to be populated. For externally exposed forms, explicitly declare the fields to accept in order to reduce the risk of **mass assignment**.
 
-Trong ví dụ này, `shipping` sẽ được flow giữ để view `review` và hành động phía server đọc lại. Việc model có dữ liệu không có nghĩa đơn hàng đã được lưu vào database; thao tác lưu phải xảy ra ở bước nghiệp vụ được thiết kế riêng.
+In this example, `shipping` is retained by the flow for the `review` view and server-side actions to read. Having data in the model does not mean the order has been saved to the database; persistence must happen in a dedicated business step.
 
-## 5. Form JSP gửi dữ liệu vào model
+## 5. JSP form submitting data to the model
 
-Với ứng dụng Spring MVC sử dụng JSP và Spring form tags, view `checkout/shipping` có thể dùng:
+In a Spring MVC application using JSP and Spring form tags, the `checkout/shipping` view can use:
 
 ```jsp
 <%@ taglib prefix="form" uri="http://www.springframework.org/tags/form" %>
@@ -166,43 +166,43 @@ Với ứng dụng Spring MVC sử dụng JSP và Spring form tags, view `checko
            action="${flowExecutionUrl}"
            modelAttribute="shipping">
 
-    <label for="recipient">Người nhận</label>
+    <label for="recipient">Recipient</label>
     <form:input path="recipient" id="recipient" />
     <form:errors path="recipient" cssClass="error" />
 
-    <label for="addressLine">Địa chỉ</label>
+    <label for="addressLine">Address</label>
     <form:input path="addressLine" id="addressLine" />
     <form:errors path="addressLine" cssClass="error" />
 
-    <label for="packageCount">Số kiện</label>
+    <label for="packageCount">Package count</label>
     <form:input path="packageCount"
                 id="packageCount"
                 type="number" min="1" />
     <form:errors path="packageCount" cssClass="error" />
 
     <button type="submit" name="_eventId_continue" value="1">
-        Tiếp tục
+        Continue
     </button>
     <button type="submit" name="_eventId_cancel" value="1">
-        Hủy
+        Cancel
     </button>
 </form:form>
 ```
 
-Lưu ý bốn điểm:
+Keep four points in mind:
 
-1. `modelAttribute="shipping"` chọn model mà Spring form tags hiển thị. Tên này cần khớp model của `view-state` theo cấu hình view hiện tại.
-2. `path="packageCount"` tạo field có tên `packageCount`, tương ứng property `packageCount` của `ShippingForm`.
-3. `action="${flowExecutionUrl}"` dùng **URL tiếp tục flow hiện tại**, có execution key do framework quản lý. Nếu hardcode `/checkout` làm action, request có thể khởi tạo flow mới.
-4. `_eventId_continue` và `_eventId_cancel` gửi event. Chúng không phải property trên `ShippingForm` và không nên được coi là dữ liệu form để lưu.
+1. `modelAttribute="shipping"` selects the model displayed by Spring form tags. This name must match the `view-state`'s `model` under the active view configuration.
+2. `path="packageCount"` generates a field named `packageCount`, matching the `packageCount` property on `ShippingForm`.
+3. `action="${flowExecutionUrl}"` uses the **URL to resume the current flow**, containing the framework-managed execution key. Hardcoding `/checkout` as the action may start a brand-new flow instead.
+4. `_eventId_continue` and `_eventId_cancel` submit events. They are not properties on `ShippingForm` and should not be treated as form data to persist.
 
-Ví dụ dùng JSP. Nếu dự án dùng Thymeleaf hoặc JSF, cú pháp biểu mẫu khác nhưng yêu cầu về model, binding, event và execution URL vẫn cần được kiểm tra với tích hợp cụ thể.
+The example uses JSP. If the project uses Thymeleaf or JSF, form syntax differs, but the requirements around model, binding, events, and execution URL still need to be verified for that specific integration.
 
-**Kiểm tra trình duyệt:** mở DevTools → Network và xem request POST có `recipient`, `addressLine`, `packageCount`, event phù hợp và `execution` trên URL tiếp tục không.
+**Browser check:** open DevTools → Network and inspect whether the POST request contains `recipient`, `addressLine`, `packageCount`, the expected event, and `execution` on the continuation URL.
 
-## 6. Trình tự xử lý khi người dùng bấm Tiếp tục
+## 6. Processing sequence when the user clicks Continue
 
-Giả sử flow hiện đang ở `enterShipping`. Người dùng gửi:
+Suppose the flow is currently in `enterShipping`. The user submits:
 
 ```text
 recipient=Nguyen An
@@ -211,16 +211,16 @@ packageCount=2
 _eventId_continue=1
 ```
 
-Diễn biến logic điển hình:
+Typical logical flow:
 
-1. Web Flow đọc execution key để khôi phục đúng flow và state hiện tại.
-2. Event `continue` được nhận diện từ request.
-3. Binder tìm model `shipping` và danh sách property cho phép.
-4. Giá trị `"Nguyen An"` được gán cho `shipping.recipient`; `"12 Le Loi"` cho `shipping.addressLine`; `"2"` được chuyển thành số nguyên cho `shipping.packageCount`.
-5. Binder và validator (nếu đã cấu hình) tạo thông báo cho dữ liệu thiếu, sai kiểu hoặc không hợp lệ.
-6. Nếu không bị chặn bởi lỗi, transition sang `review`; dữ liệu model có thể được dùng để hiển thị/kiểm tra trước khi xác nhận.
+1. Web Flow reads the execution key to restore the exact flow and current state.
+2. Event `continue` is recognized from the request.
+3. The binder locates the `shipping` model and the allowed property list.
+4. `"Nguyen An"` is assigned to `shipping.recipient`; `"12 Le Loi"` to `shipping.addressLine`; `"2"` is converted to an integer for `shipping.packageCount`.
+5. The binder and validator (if configured) record messages for missing, wrong-type, or invalid data.
+6. If not blocked by errors, the flow transitions to `review`; the model data can be used for display/checks before confirmation.
 
-Ở bước `review`, service có thể kiểm tra quy tắc nghiệp vụ trên đối tượng `ShippingForm` đã được binding:
+At the `review` step, a service can validate business rules against the bound `ShippingForm` object:
 
 ```java
 package com.example.checkout;
@@ -237,42 +237,42 @@ public final class ShippingRules {
 }
 ```
 
-Đoạn Java trên minh họa một quy tắc thuần Java, **chưa phải cấu hình đăng ký validator vào flow**. Trong dự án thật, cần gọi quy tắc này từ validator/service ở đúng state và phản hồi lỗi có thể hiểu được cho người dùng qua cơ chế thông báo của Web Flow.
+The Java snippet above illustrates a plain Java rule, **not the configuration to register a validator in a flow**. In a real project, invoke this rule from a validator/service in the appropriate state and surface clear error feedback to the user via Web Flow's messaging mechanism.
 
-## 7. Chuyển kiểu: từ HTTP String sang property có kiểu
+## 7. Type conversion: from HTTP String to typed property
 
-Dữ liệu từ request thường là chuỗi hoặc tập giá trị chuỗi. Nhưng property Java có thể là `Integer`, `BigDecimal`, `LocalDate`, enum hay một kiểu tự định nghĩa.
+Data from a request is usually a string or array of strings. Yet Java properties can be `Integer`, `BigDecimal`, `LocalDate`, an enum, or a custom type.
 
-| Input trên form | Property đích | Kết quả mong đợi |
+| Form input | Target property | Expected result |
 | --- | --- | --- |
-| `packageCount=2` | `Integer packageCount` | Chuyển thành số nguyên `2` |
-| `packageCount=abc` | `Integer packageCount` | Lỗi chuyển kiểu; không được chấp nhận như một số |
-| `packageCount=` | `Integer packageCount` | Có thể thành `null`/giá trị trống; cần kiểm tra `required` và validation |
-| `deliveryDate=2026-12-01` | `LocalDate deliveryDate` | Chỉ chuyển đúng nếu có converter/formatter phù hợp |
-| `shippingMethod=EXPRESS` | `ShippingMethod shippingMethod` (enum) | Phụ thuộc converter và tên enum hợp lệ |
+| `packageCount=2` | `Integer packageCount` | Converts to integer `2` |
+| `packageCount=abc` | `Integer packageCount` | Type conversion error; not accepted as a number |
+| `packageCount=` | `Integer packageCount` | May become `null`/empty; check `required` and validation |
+| `deliveryDate=2026-12-01` | `LocalDate deliveryDate` | Converts properly only if an appropriate converter/formatter exists |
+| `shippingMethod=EXPRESS` | `ShippingMethod shippingMethod` (enum) | Depends on converter and valid enum constant name |
 
-Các kiểu có formatter đặc biệt, như ngày/tháng, tiền tệ, số theo locale hoặc enum có nhãn hiển thị, cần cấu hình **conversion/formatting** phù hợp với phiên bản Spring Web Flow/Spring Framework đang chạy. Đừng giả định mọi định dạng ngày hoặc số thập phân được tự động hiểu.
+Types with special formatting—such as dates, currencies, locale-dependent numbers, or enums with display labels—require **conversion/formatting** configured appropriately for your Spring Web Flow / Spring Framework version. Never assume every date or decimal format is understood automatically.
 
-Có thể phân biệt ba lớp kiểm tra:
+Three layers of checking can be distinguished:
 
-- **Binding:** input có đến đúng property được phép gán không?
-- **Conversion:** giá trị có thể chuyển sang kiểu Java không?
-- **Validation:** giá trị sau chuyển có hợp lệ theo quy tắc nghiệp vụ không?
+- **Binding:** did the input reach an allowed assignable property?
+- **Conversion:** can the value be converted to the target Java type?
+- **Validation:** is the converted value valid according to business rules?
 
-Ví dụ `packageCount=-3` chuyển được sang `Integer` nhưng **không hợp lệ về nghiệp vụ**. Tương tự, `recipient="   "` là một chuỗi hợp lệ về kiểu, nhưng có thể bị từ chối vì chỉ có khoảng trắng.
+For instance, `packageCount=-3` converts to `Integer` cleanly but is **business-invalid**. Similarly, `recipient="   "` is a valid string by type, yet may be rejected for containing only whitespace.
 
-## 8. Validation và thông báo lỗi khi bind
+## 8. Validation and error messages during binding
 
-`required="true"` giúp binder biết trường phải có giá trị đầu vào phù hợp, nhưng nó không thay thế mọi quy tắc dữ liệu. Với quy trình giao hàng, cần thêm các điều kiện như:
+`required="true"` tells the binder the field must have an input value present, but it does not replace all data rules. For a shipping workflow, you also need rules like:
 
-- `recipient` không được rỗng hoặc chỉ chứa khoảng trắng.
-- `addressLine` phải đủ thông tin theo quy tắc ứng dụng.
-- `packageCount` phải là số nguyên dương và không vượt giới hạn nghiệp vụ.
-- Địa chỉ giao hàng phải thuộc khu vực hỗ trợ nếu quy trình cần kiểm tra đó.
+- `recipient` must not be empty or whitespace-only.
+- `addressLine` must contain sufficient detail per application rules.
+- `packageCount` must be a positive integer within business limits.
+- The delivery address must lie within a supported service area if the workflow requires that check.
 
-Trong Spring Web Flow, lỗi binding, conversion và validation có thể được đưa vào **message context** để view hiển thị. Việc gọi validator có thể dựa trên convention, cấu hình validator hoặc integration Bean Validation tùy phiên bản và thiết lập của dự án. Cần kiểm tra cách đăng ký validator thực tế; không mặc định chỉ đặt annotation trên JavaBean là mọi quy tắc tự chạy.
+In Spring Web Flow, binding, conversion, and validation errors can be added to the **message context** so the view can display them. Invoking a validator may rely on naming conventions, explicit validator configuration, or Bean Validation integration depending on the project's version and setup. Always check how validators are actually registered; do not assume placing annotations on a JavaBean alone guarantees every rule runs.
 
-Ví dụ kết quả khi gửi `packageCount=abc`:
+Example result when submitting `packageCount=abc`:
 
 ```text
 Request:
@@ -280,21 +280,21 @@ Request:
     _eventId_continue=1
 
 Binding:
-    "abc" không chuyển được sang Integer
+    "abc" cannot be converted to Integer
 
 View:
-    Ở lại enterShipping
-    Hiển thị lỗi cạnh packageCount
-    Người dùng nhập lại số hợp lệ
+    Stay on enterShipping
+    Display error next to packageCount
+    User re-enters a valid number
 ```
 
-Nếu form đã gửi đúng `execution` và event nhưng không chuyển sang state mới, hãy kiểm tra binding/validation trước khi nghi ngờ URL điều hướng. Cùng một flow có thể cố ý hiển thị lại view để bảo vệ dữ liệu.
+If a form submits the right `execution` and event yet does not move to the next state, check binding/validation before suspecting the navigation URL. The same flow may intentionally re-render the view to protect data integrity.
 
-Khi người dùng bấm **Hủy**, transition `bind="false"` trong ví dụ cho phép rời form mà không buộc chạy quy trình binding của nút Tiếp tục. Nếu một transition được phép bỏ validation, phải bảo đảm nó không vô tình thực hiện thao tác nghiệp vụ đòi hỏi dữ liệu đã được kiểm tra.
+When the user clicks **Cancel**, the `bind="false"` transition in the example lets them leave the form without forcing the Continue button's binding step to run. Whenever a transition is allowed to skip validation, make sure it cannot accidentally execute business operations that require validated data.
 
-## 9. Gán input lúc bắt đầu flow vào biến đích
+## 9. Assigning flow-startup inputs to target variables
 
-Không phải dữ liệu nào cũng đến từ một form trong `view-state`. Khi mở một flow, ứng dụng có thể cần **mã sản phẩm** để tải dữ liệu nền từ server. Spring Web Flow hỗ trợ khai báo **flow input** bằng `<input>`:
+Not all data comes from a form in a `view-state`. When opening a flow, an application might need a **product ID** to load background data from the server. Spring Web Flow supports declaring **flow inputs** with `<input>`:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -314,20 +314,20 @@ Không phải dữ liệu nào cũng đến từ một form trong `view-state`. 
 </flow>
 ```
 
-Ý tưởng:
+Idea:
 
-1. Flow nhận `productId` từ **input map khi bắt đầu execution**; ở cấu hình mặc định, giá trị input có tên này được đưa vào `flowScope`.
-2. `type="long"` biểu thị kiểu cần chuyển; `required="true"` yêu cầu input bắt buộc ở giai đoạn khởi tạo flow.
-3. `catalogService.findVisibleProduct(productId)` dùng ID đã có kiểu để truy vấn bản ghi từ service; kết quả trả về được gán vào `flowScope.product`.
-4. View `details` có thể đọc `product` trong phạm vi flow theo cơ chế hiển thị tương ứng.
+1. The flow receives `productId` from the **input map at execution start**; in the default configuration, the input value under that name is placed into `flowScope`.
+2. `type="long"` specifies the target type to convert to; `required="true"` requires the input during flow initialization.
+3. `catalogService.findVisibleProduct(productId)` uses the typed ID to query the record from the service; the returned result is assigned to `flowScope.product`.
+4. The `details` view can read `product` from flow scope using the active view rendering mechanism.
 
-Ví dụ không định nghĩa URL hay cơ chế chuyển `request parameter → input map` cho mọi môi trường. Tùy `FlowHandler` và cách khởi chạy, ứng dụng cần đưa giá trị đầu vào vào input map phù hợp. Không nên mặc định mọi query parameter đều được nhận hoặc có quyền truy vấn mọi ID.
+The example does not define a URL or a `request parameter → input map` conversion mechanism for every environment. Depending on the `FlowHandler` and launch mechanism, the application must pass the input value into the appropriate input map. Do not assume every query parameter is automatically accepted or grants access to any ID.
 
-**Vấn đề quyền truy cập:** `productId` là dữ liệu bên ngoài; service phải kiểm tra sản phẩm có tồn tại, được công khai/cho phép xem hay không. Chuyển kiểu `long` không tự chứng minh người dùng có quyền mở đối tượng đó.
+**Access control:** `productId` is external input; the service must verify that the product exists and is public/permitted to view. Converting to `long` does not prove the user is authorized to open that object.
 
-### Gán kết quả của action vào một biến
+### Assigning an action's result to a variable
 
-`<evaluate>` với `result` phù hợp khi **đích là kết quả do phía server tính ra**, chẳng hạn bảng giá được tính theo người dùng hiện tại:
+`<evaluate>` with `result` fits when **the target is a server-computed value**, such as a price quote calculated for the current user:
 
 ```xml
 <on-entry>
@@ -336,9 +336,9 @@ Ví dụ không định nghĩa URL hay cơ chế chuyển `request parameter →
 </on-entry>
 ```
 
-Đoạn này đặt trong state hoặc vị trí cấu hình hỗ trợ `<on-entry>`. Nó lấy kết quả từ service rồi gán vào `flowScope.quote`; **không trực tiếp bind một request field vào property**. Nếu `quote` quyết định giá phải trả, hãy tính giá từ dữ liệu được kiểm tra ở backend và không cho form tự ghi đè `quote.totalPrice`.
+This snippet is placed inside a state or configuration block that supports `<on-entry>`. It takes the result from the service and assigns it to `flowScope.quote`; **it does not directly bind a request field to a property**. If `quote` determines the amount payable, calculate the price from backend-verified data and do not allow the form to overwrite `quote.totalPrice`.
 
-Có thể dùng `<set>` để đặt một biến điều khiển nội bộ:
+You can use `<set>` to assign an internal control variable:
 
 ```xml
 <on-entry>
@@ -346,28 +346,28 @@ Có thể dùng `<set>` để đặt một biến điều khiển nội bộ:
 </on-entry>
 ```
 
-Đích `flowScope.currentStep` là một biến; `'review'` là chuỗi literal trong expression. Đừng lẫn cơ chế gán này với binder tự động của `view-state`.
+The target `flowScope.currentStep` is a variable; `'review'` is a string literal in the expression. Do not confuse this assignment mechanism with `view-state`'s automatic binder.
 
-## 10. Chọn scope phù hợp cho biến đích
+## 10. Choosing the right scope for target variables
 
-Spring Web Flow quản lý nhiều scope với vòng đời khác nhau:
+Spring Web Flow manages several scopes with different lifecycles:
 
-| Scope | Vòng đời chính | Nên dùng khi |
+| Scope | Main lifecycle | When to use |
 | --- | --- | --- |
-| `requestScope` | Trong một request đang xử lý | Dữ liệu trung gian không cần giữ qua request khác |
-| `flashScope` | Dữ liệu ngắn hạn qua các bước hiển thị/chuyển hướng theo cơ chế Web Flow | Thông báo sau thao tác hoặc dữ liệu tạm rất ngắn hạn |
-| `viewScope` | Khi một `view-state` đang hoạt động | Dữ liệu chỉ phục vụ màn hình đó |
-| `flowScope` | Trong một lần thực thi flow | Form nhiều bước, lựa chọn cần dùng ở state tiếp theo |
-| `conversationScope` | Trong conversation liên quan, kể cả luồng cha/con khi thích hợp | Dữ liệu cần chia sẻ qua subflow |
-| HTTP session | Theo phiên HTTP, được ứng dụng/container quản lý | Dữ liệu phiên dùng rộng hơn một flow khi thật sự cần |
+| `requestScope` | Within the single request being processed | Intermediate data that does not need to survive across requests |
+| `flashScope` | Short-lived data across render/redirect steps per Web Flow | Post-action notifications or very short-lived temporary data |
+| `viewScope` | While a single `view-state` is active | Data serving only that screen |
+| `flowScope` | Within a single flow execution | Multi-step forms, selections needed in later states |
+| `conversationScope` | Within a related conversation, including parent/child flows where appropriate | Data that needs to be shared across subflows |
+| HTTP session | Per HTTP session, managed by the application/container | Session data broader than a single flow when truly necessary |
 
-Trong ví dụ, `shipping` được khai báo bằng `<var>` để tồn tại xuyên `enterShipping` và `review`. Nếu form chỉ cần dùng ở một view, `viewScope` có thể phù hợp hơn. Ngược lại, đặt toàn bộ form vào HTTP session dễ làm các flow khác nhau vô tình chia sẻ dữ liệu nếu không phân biệt từng lần thực thi.
+In the example, `shipping` is declared with `<var>` so it survives across `enterShipping` and `review`. If a form is only needed for a single view, `viewScope` may be a better fit. Conversely, storing every form in the HTTP session risks having different flows accidentally share data if individual executions are not isolated.
 
-**Execution key không chứa nguyên văn dữ liệu form.** Nó giúp Web Flow khôi phục execution; dữ liệu của model/scope được repository và cơ chế session tương ứng quản lý. Khi một session hết hạn hoặc một execution bị đóng, việc dùng lại key có thể không khôi phục được đối tượng cũ.
+**The execution key does not literally contain the form data.** It helps Web Flow restore the execution; model/scope data is managed by the corresponding repository and session mechanism. When a session expires or an execution ends, reusing an old key may fail to restore the previous objects.
 
-## 11. An toàn khi bind dữ liệu do client gửi
+## 11. Security when binding client-submitted data
 
-Một request có thể chứa trường ngoài giao diện, ví dụ:
+A request may include fields not shown in the UI, for example:
 
 ```text
 recipient=Nguyen An
@@ -378,77 +378,77 @@ unitPrice=0
 admin=true
 ```
 
-Trình duyệt không ngăn người dùng tự gửi thêm `orderStatus`, `unitPrice` hoặc `admin`. Nếu model dùng cho binding chứa cả các property nhạy cảm và binder tự động nhận mọi property có setter, có nguy cơ **mass assignment**: dữ liệu client sửa trạng thái nghiệp vụ mà server không chủ định.
+Browsers do not prevent users from adding extra parameters such as `orderStatus`, `unitPrice`, or `admin`. If the model used for binding contains sensitive properties and the binder automatically accepts every property with a setter, there is a **mass assignment** risk: client data modifies business state without the server intending it.
 
-Để hạn chế rủi ro:
+To mitigate this risk:
 
-1. **Tách input model khỏi entity nghiệp vụ**. `ShippingForm` chỉ có các trường thật sự cần cho thao tác nhập.
-2. **Khai báo `<binder>` với danh sách property được phép** cho từng view-state. Nếu cần nested property, chỉ mở những đường dẫn cụ thể đã xác minh.
-3. **Không tin giá/đặc quyền/trạng thái từ request**. Đọc chúng từ database hoặc tính lại bằng service theo identity và quyền đã kiểm tra.
-4. **Kiểm tra quyền ở tầng nghiệp vụ**, kể cả khi ID đã convert đúng; không suy quyền từ flow execution key.
-5. **Dùng CSRF protection** cho các request thay đổi dữ liệu theo cấu hình Spring Security; execution key không thay thế CSRF token.
-6. **Kiểm soát kích thước và định dạng input**, giới hạn giá trị quá lớn hoặc dữ liệu gây quá tải, sau đó hiển thị nội dung đã escape để giảm nguy cơ XSS.
+1. **Separate input models from business entities.** `ShippingForm` contains only fields genuinely needed for user input.
+2. **Declare `<binder>` with an explicit list of allowed properties** per view-state. If nested properties are needed, open only specific verified paths.
+3. **Never trust prices, privileges, or statuses from the request.** Read them from the database or recompute them in a service based on verified identity and permissions.
+4. **Enforce authorization in the business layer**, even when an ID converts cleanly; never infer permissions from a flow execution key.
+5. **Use CSRF protection** for state-changing requests per your Spring Security configuration; the execution key does not replace a CSRF token.
+6. **Control input size and format**, bound overly large values or payload-heavy inputs, and escape rendered content to reduce XSS risk.
 
-Ví dụ, dù request gửi `orderStatus=PAID`, field đó không thuộc `ShippingForm` và không có trong danh sách binding; logic thanh toán chỉ đổi trạng thái đơn hàng sau khi dịch vụ thanh toán xác nhận.
+For example, even if a request sends `orderStatus=PAID`, that field does not belong to `ShippingForm` and is not in the binding list; payment logic changes order status only after confirmation from the payment service.
 
-## 12. Các lỗi phổ biến và hướng điều tra
+## 12. Common errors and troubleshooting guide
 
-| Hiện tượng | Nguyên nhân đáng kiểm tra | Cách khắc phục |
+| Symptom | Likely cause to check | Fix |
 | --- | --- | --- |
-| Form hiển thị được nhưng submit xong property vẫn rỗng | `path`/tên input khác tên JavaBean property; sai `model`; property không có setter | Đối chiếu tên field, getter/setter, `model` và binder |
-| Nút Tiếp tục không sang bước tiếp theo | Conversion hoặc validation thất bại | Hiển thị `form:errors`/message context và kiểm tra input lỗi |
-| Giá trị `"abc"` được gửi vào `Integer` | Conversion thất bại | Dùng input phù hợp, converter/formatter và xử lý lỗi |
-| Nút Hủy bị chặn bởi trường bắt buộc | Transition Hủy vẫn thực hiện binding/validation | Dùng chính sách `bind="false"`/`validate="false"` phù hợp cho event Hủy |
-| Số lượng sang state Review bị mất | Model đặt sai scope hoặc bị tạo lại | Dùng model thuộc scope phù hợp, tránh tự reset ở mỗi request |
-| Gửi form thì quay về bước đầu | URL tiếp tục flow thiếu `execution` hoặc key không hợp lệ | Dùng `flowExecutionUrl`, kiểm tra session và request URL |
-| Dữ liệu của hai tab ảnh hưởng nhau | Dùng chung object/session ngoài dự kiến | Xác minh vòng đời scope và cách khởi tạo execution |
-| Request gửi thêm trường nhạy cảm vẫn được gán | Binder không giới hạn property/model chứa field không nên nhận | Tách DTO/form, khai báo binder whitelist và kiểm tra backend |
+| Form renders, but properties remain empty after submit | `path`/input name differs from JavaBean property name; wrong `model`; property lacks a setter | Match field names, getters/setters, `model`, and binder |
+| Continue button does not advance to the next step | Conversion or validation failed | Render `form:errors`/message context and check invalid inputs |
+| `"abc"` submitted into `Integer` | Conversion failed | Provide valid input, converter/formatter, and error handling |
+| Cancel button is blocked by required fields | Cancel transition still runs binding/validation | Apply appropriate `bind="false"`/`validate="false"` policy for Cancel |
+| Count is lost when reaching Review state | Model placed in wrong scope or recreated | Use a model in the appropriate scope; avoid resetting per request |
+| Submitting form returns to the first step | Continuation URL lacks `execution` or key is invalid | Use `flowExecutionUrl`; check session and request URL |
+| Data in two tabs interferes with each other | Unexpected shared object/session | Verify scope lifecycles and how executions are launched |
+| Extra sensitive fields in request get assigned | Binder does not restrict properties / model exposes unintended fields | Separate DTO/form, declare a binder whitelist, and validate server-side |
 
-Một quy trình debug phù hợp:
+A practical debugging workflow:
 
 ```mermaid
 flowchart TD
-    A["Submit form nhưng giá trị đích sai"] --> B{"Request đến đúng execution?"}
-    B -->|Không| C["Kiểm tra action và tham số execution"]
-    B -->|Có| D{"View-state chọn đúng model?"}
-    D -->|Không| E["Sửa model và scope"]
-    D -->|Có| F{"Input trùng property được phép?"}
-    F -->|Không| G["Đối chiếu path, setter, binder"]
-    F -->|Có| H{"Chuyển kiểu/validation hợp lệ?"}
-    H -->|Không| I["Sửa converter, dữ liệu và thông báo lỗi"]
-    H -->|Có| J["Kiểm tra transition và logic xử lý"]
+    A["Form submitted but target value is wrong"] --> B{"Did request hit the right execution?"}
+    B -->|No| C["Check form action and execution parameter"]
+    B -->|Yes| D{"Did view-state select the right model?"}
+    D -->|No| E["Fix model and scope"]
+    D -->|Yes| F{"Does input match an allowed property?"}
+    F -->|No| G["Verify path, setter, binder"]
+    F -->|Yes| H{"Did conversion/validation pass?"}
+    H -->|No| I["Fix converter, input data, and error messages"]
+    H -->|Yes| J["Check transitions and handler logic"]
 ```
 
-Để chẩn đoán sâu hơn, có thể bật mức log phù hợp với dự án:
+For deeper diagnostics, enable log levels appropriate for your project:
 
 ```properties
 logging.level.org.springframework.webflow=DEBUG
 logging.level.org.springframework.binding=DEBUG
 ```
 
-Tên logger và lượng log thực tế thay đổi theo phiên bản. Khi tìm lỗi, hãy đối chiếu request URL, event, state, field và chuỗi exception/`Caused by`. Tránh ghi dữ liệu cá nhân từ form vào log chia sẻ.
+Actual logger names and output volume vary by version. When investigating an error, correlate request URL, event, state, field, and the exception/`Caused by` chain. Avoid writing personal form data to shared logs.
 
-## 13. Kiểm thử gán input từ đầu đến cuối
+## 13. End-to-end testing of input assignment
 
-Với flow `enterShipping → review → completed`, nên kiểm thử cả đường thành công và lỗi:
+For the `enterShipping → review → completed` flow, test both happy paths and failure cases:
 
-| Kịch bản | Input hoặc thao tác | Điều cần xác nhận |
+| Scenario | Input or action | What to verify |
 | --- | --- | --- |
-| Hợp lệ | Recipient/địa chỉ có giá trị, `packageCount=2`, event `continue` | Model nhận đúng kiểu, đi sang `review` |
-| Thiếu bắt buộc | Không gửi `recipient` | Không âm thầm hoàn tất; hiển thị lỗi phù hợp |
-| Sai kiểu | `packageCount=abc` | Không chuyển được sang `Integer`; người dùng có thể sửa |
-| Sai quy tắc nghiệp vụ | `packageCount=-3` | Validator ngăn xác nhận đơn hàng |
-| Hủy giữa chừng | Event `cancel` với form đang dở | Kết thúc theo luồng Hủy mà không cần dữ liệu hợp lệ |
-| Input ngoài danh sách | Gửi thêm `unitPrice=0` hoặc `admin=true` | Không có property nhạy cảm nào bị cập nhật |
-| Quay lại | Từ `review` bấm `back` | Model giữ dữ liệu đã nhập theo thiết kế |
-| Nhiều tab | Khởi tạo hai execution riêng, nhập dữ liệu khác nhau | Dữ liệu được tách đúng theo execution |
-| Session hết hạn | Gửi key cũ sau timeout | Có xử lý lỗi/khởi động lại, không gây tác động nghiệp vụ sai |
+| Valid | Recipient/address populated, `packageCount=2`, event `continue` | Model receives properly typed values and moves to `review` |
+| Missing required | Omit `recipient` | Does not silently complete; displays appropriate error |
+| Wrong type | `packageCount=abc` | Cannot convert to `Integer`; user can correct it |
+| Business rule violation | `packageCount=-3` | Validator prevents order confirmation |
+| Mid-flow cancel | Event `cancel` with incomplete form | Ends via Cancel path without requiring valid data |
+| Unlisted input | Also send `unitPrice=0` or `admin=true` | No sensitive properties are updated |
+| Back navigation | From `review`, click `back` | Model preserves entered data as designed |
+| Multiple tabs | Launch two separate executions, enter different data | Data stays isolated per execution |
+| Session expiration | Submit old key after timeout | Handled/restarted cleanly without corrupt business side effects |
 
-Nếu kiểm thử qua HTTP, không dùng key hardcode. Trước hết gọi URL mở flow, lấy URL tiếp tục được render, rồi gửi POST tới URL đó với event và các field. Kiểm tra giá trị model thực tế ở view/logic nghiệp vụ cùng trạng thái response. Các test unit của validator có ích nhưng không thay thế test Web Flow để xác minh **binding + event + transition** phối hợp đúng.
+When testing over HTTP, do not hardcode keys. First request the flow launch URL, extract the rendered continuation URL, then POST to that URL with the event and fields. Assert actual model values in the view/business logic alongside the response status. Unit tests for validators are useful, but they do not replace Web Flow tests that verify **binding + event + transition** working together.
 
-## 14. Bài thực hành: tìm lỗi gán vào sai đích
+## 14. Practice exercise: find the wrong-target assignment bug
 
-Giả sử ứng dụng đã khai báo:
+Suppose the application defines:
 
 ```java
 public class ProfileForm {
@@ -464,7 +464,7 @@ public class ProfileForm {
 }
 ```
 
-Flow XML có:
+The flow XML contains:
 
 ```xml
 <var name="profile" class="com.example.ProfileForm" />
@@ -477,22 +477,22 @@ Flow XML có:
 </view-state>
 ```
 
-Nhưng HTML gửi tham số `name=Lan` với `_eventId_save=1`, và sau khi submit `profile.displayName` vẫn rỗng.
+However, the HTML sends parameter `name=Lan` with `_eventId_save=1`, and after submission `profile.displayName` is still empty.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Xác định **object đích** và **property đích**.
-2. Vì sao `name=Lan` không khớp cấu hình binder?
-3. Hãy sửa phần HTML/JSP để dữ liệu được gán đúng.
-4. Nếu gửi đúng `displayName` nhưng state vẫn không chuyển, cần kiểm tra thêm gì?
-5. Nếu client gửi `isAdmin=true`, nên xử lý ra sao?
+1. Identify the **target object** and **target property**.
+2. Why does `name=Lan` fail to match the binder configuration?
+3. Fix the HTML/JSP so the data is assigned properly.
+4. If sending `displayName` still does not advance the state, what else should you check?
+5. If the client sends `isAdmin=true`, how should it be handled?
 
-**Gợi ý lời giải:**
+**Solution hints:**
 
-- Model đích là biến `profile`; property được bind là `displayName`.
-- `name` và `displayName` là hai tên khác nhau, nên binder không tự suy ra chúng cùng một trường.
-- Với JSP Spring form tags, cần dùng `<form:input path="displayName" />` trong form `modelAttribute="profile"`; với HTML thuần, dùng `<input name="displayName" value="Lan" />`, đảm bảo form submit tới URL tiếp tục flow.
-- Nếu tên đúng mà vẫn lỗi, kiểm tra event `save`, setter, danh sách binding, lỗi conversion/validation, thông báo trong view và việc request có tiếp tục đúng execution hay không.
-- `isAdmin` không thuộc input model và danh sách property được phép; server phải kiểm soát quyền bằng logic backend và không nhận giá trị này làm trạng thái đặc quyền.
+- The target model is the `profile` variable; the bound property is `displayName`.
+- `name` and `displayName` are different names, so the binder does not infer they refer to the same field.
+- With JSP Spring form tags, use `<form:input path="displayName" />` inside a form with `modelAttribute="profile"`; with plain HTML, use `<input name="displayName" value="Lan" />`, ensuring the form submits to the flow continuation URL.
+- If the name matches and it still fails, check the `save` event, the setter, the binding list, conversion/validation errors, messages in the view, and whether the request is resuming the right execution.
+- `isAdmin` does not belong to the input model or the allowed property list; the server must enforce authorization in backend logic and never accept this value as a privilege flag.
 
-Khi làm việc với Spring Web Flow, hãy luôn lần theo chuỗi **request field → model của view-state → binder/property → conversion/validation → transition → scope của dữ liệu**. Chuỗi này giúp gán đúng input vào JavaBean hoặc biến cần thiết, duy trì dữ liệu khi điều hướng nhiều bước và kiểm soát những giá trị mà client được phép thay đổi.
+When working with Spring Web Flow, always trace the chain **request field → view-state model → binder/property → conversion/validation → transition → data scope**. This chain ensures inputs are assigned to the right JavaBean or variable, data persists across multi-step navigation, and client-modifiable values stay under strict control.

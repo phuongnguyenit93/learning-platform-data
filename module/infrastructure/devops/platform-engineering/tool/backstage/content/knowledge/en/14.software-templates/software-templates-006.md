@@ -1,43 +1,43 @@
-# Sử dụng uiSchema, field extension và bộ chọn entity hoặc repository
+# Using uiSchema, Field Extensions, and Entity or Repository Pickers
 
-> **Học phần:** DEVOPS_BACKSTAGE  
-> **Chương:** Software Templates  
-> **Mục tiêu:** Thiết kế biểu mẫu Software Templates dễ dùng và có dữ liệu đầu vào đáng tin cậy bằng JSON Schema, uiSchema, field extensions và các picker tích hợp. Bài học áp dụng vào quy trình tạo component, chọn owner/system trong Software Catalog và chọn repository đích trên GitHub, GitLab hoặc Bitbucket.
+> **Module:** DEVOPS_BACKSTAGE  
+> **Chapter:** Software Templates  
+> **Objective:** Design user-friendly Software Template forms with reliable input data using JSON Schema, uiSchema, field extensions, and built-in pickers. This lesson applies to workflows for creating components, selecting owners/systems in the Software Catalog, and choosing target repositories on GitHub, GitLab, or Bitbucket.
 
-## 1. Vai trò của biểu mẫu trong Software Templates
+## 1. The Role of Forms in Software Templates
 
-Software Template thu thập thông tin trước khi tạo mã nguồn, cấu hình pipeline, publish repository và đăng ký entity vào Software Catalog. Dữ liệu thường gồm tên component, owner, System, repository host, organization/project, branch và tùy chọn triển khai.
+A Software Template collects information before generating source code, configuring pipelines, publishing a repository, and registering an entity in the Software Catalog. Typical inputs include component name, owner, System, repository host, organization/project, branch, and deployment options.
 
-Nếu biểu mẫu chỉ dùng các ô nhập văn bản tự do, người dùng có thể nhập sai entity reference, chọn owner không tồn tại, gõ sai SCM host hoặc đưa repository vào organization ngoài phạm vi cho phép. Những lỗi này thường chỉ lộ ra khi action backend chạy.
+If a form relies solely on plain text boxes, users can enter malformed entity references, pick nonexistent owners, mistype SCM hosts, or place repositories in unauthorized organizations. Such errors often surface only when backend actions execute.
 
-Scaffolder dùng JSON Schema để mô tả dữ liệu đầu vào và các thuộc tính giao diện `ui:*` để chọn cách hiển thị trường. Backstage cung cấp field extension như `EntityPicker`, `OwnerPicker` và `RepoUrlPicker`. Khi các field có sẵn chưa đáp ứng nghiệp vụ, có thể xây dựng custom field extension bằng React và validation riêng.
+Scaffolder uses JSON Schema to define input data and `ui:*` UI properties to control how fields are displayed. Backstage provides field extensions such as `EntityPicker`, `OwnerPicker`, and `RepoUrlPicker`. When built-in fields do not cover a business requirement, you can build custom field extensions using React and custom validation.
 
-## 2. Phân biệt JSON Schema và uiSchema
+## 2. Distinguishing JSON Schema and uiSchema
 
-Trong `spec.parameters`, mỗi bước biểu mẫu được mô tả bằng JSON Schema kết hợp các thuộc tính giao diện:
+In `spec.parameters`, each form step is described by JSON Schema combined with UI properties:
 
-| Thành phần | Trách nhiệm | Ví dụ |
+| Component | Responsibility | Examples |
 | --- | --- | --- |
-| JSON Schema | Định nghĩa cấu trúc, kiểu dữ liệu và ràng buộc | `type`, `properties`, `required`, `enum`, `pattern`, `minLength` |
-| uiSchema | Điều khiển cách trường được hiển thị và tương tác | `ui:field`, `ui:widget`, `ui:options`, `ui:placeholder` |
+| JSON Schema | Defines structure, data types, and constraints | `type`, `properties`, `required`, `enum`, `pattern`, `minLength` |
+| uiSchema | Controls how fields render and behave interactively | `ui:field`, `ui:widget`, `ui:options`, `ui:placeholder` |
 
-Ví dụ JSON Schema cho tên component và môi trường:
+Example JSON Schema for component name and environment:
 
 ~~~yaml
 parameters:
-  - title: Thông tin component
+  - title: Component information
     required:
       - name
       - environment
     properties:
       name:
-        title: Tên component
+        title: Component name
         type: string
         minLength: 3
         maxLength: 40
         pattern: '^[a-z0-9]+(-[a-z0-9]+)*$'
       environment:
-        title: Môi trường
+        title: Environment
         type: string
         enum:
           - development
@@ -45,55 +45,55 @@ parameters:
           - production
 ~~~
 
-JSON Schema giới hạn độ dài, định dạng tên và giá trị môi trường. Các quy tắc này có ý nghĩa với dữ liệu, không phụ thuộc người dùng nhập qua textbox hay picker.
+JSON Schema constrains string length, naming format, and environment values. These rules apply to the data regardless of whether the user enters it via a text box or a picker.
 
-### 2.1. Tùy chỉnh giao diện bằng uiSchema
+### 2.1. Customizing Presentation with uiSchema
 
-Có thể bổ sung thuộc tính `ui:*` trực tiếp vào property của template:
+You can add `ui:*` properties directly to template properties:
 
 ~~~yaml
 parameters:
-  - title: Thông tin component
+  - title: Component information
     required:
       - name
       - description
     properties:
       name:
-        title: Tên component
+        title: Component name
         type: string
         pattern: '^[a-z0-9]+(-[a-z0-9]+)*$'
         ui:autofocus: true
         ui:placeholder: payments-api
-        ui:help: Dùng chữ thường, số và dấu gạch ngang
+        ui:help: Use lowercase letters, numbers, and hyphens
       description:
-        title: Mô tả
+        title: Description
         type: string
         ui:widget: textarea
         ui:options:
           rows: 4
 ~~~
 
-- `ui:autofocus` đưa focus tới trường khi biểu mẫu mở.
-- `ui:placeholder` hiển thị gợi ý trong ô nhập.
-- `ui:help` cung cấp hướng dẫn ngắn.
-- `ui:widget: textarea` chọn widget textarea.
-- `ui:options.rows` cấu hình số dòng hiển thị.
+- `ui:autofocus` focuses the field when the form opens.
+- `ui:placeholder` shows hint text inside an empty input.
+- `ui:help` provides brief helper text.
+- `ui:widget: textarea` selects the textarea widget.
+- `ui:options.rows` sets the number of visible rows.
 
-Thuộc tính giao diện không thay thế `required`, `pattern` hoặc validation. Backend vẫn cần xác thực dữ liệu khi thực thi.
+UI properties do not replace `required`, `pattern`, or validation. The backend must still validate data during execution.
 
-### 2.2. Chọn đúng ui:widget và ui:field
+### 2.2. Choosing the Right ui:widget and ui:field
 
-| Thuộc tính | Ý nghĩa | Ví dụ |
+| Property | Meaning | Examples |
 | --- | --- | --- |
-| `ui:widget` | Chọn widget hiển thị chuẩn cho kiểu dữ liệu | `textarea`, `select`, `radio` |
-| `ui:field` | Chọn field extension hoàn chỉnh | `EntityPicker`, `OwnerPicker`, `RepoUrlPicker`, custom field |
-| `ui:options` | Truyền cấu hình cho widget hoặc field extension | `rows`, `catalogFilter`, `allowedHosts` |
+| `ui:widget` | Selects a standard display widget for the data type | `textarea`, `select`, `radio` |
+| `ui:field` | Selects a complete field extension | `EntityPicker`, `OwnerPicker`, `RepoUrlPicker`, custom field |
+| `ui:options` | Passes configuration to a widget or field extension | `rows`, `catalogFilter`, `allowedHosts` |
 
-Ví dụ widget chọn một giá trị từ enum:
+Example widget for selecting one value from an enum:
 
 ~~~yaml
 environment:
-  title: Môi trường
+  title: Environment
   type: string
   enum:
     - development
@@ -102,7 +102,7 @@ environment:
   ui:widget: radio
 ~~~
 
-Ví dụ dùng field extension để chọn entity:
+Example using a field extension to select an entity:
 
 ~~~yaml
 owner:
@@ -111,21 +111,21 @@ owner:
   ui:field: OwnerPicker
 ~~~
 
-Widget chuẩn chỉ thay đổi cách nhập giá trị. Field extension có thể truy vấn Catalog hoặc SCM, quản lý trạng thái và validation chuyên biệt.
+Standard widgets only change how values are entered. Field extensions can query the Catalog or SCM, manage state, and perform specialized validation.
 
-## 3. Chọn entity bằng EntityPicker và MultiEntityPicker
+## 3. Selecting Entities with EntityPicker and MultiEntityPicker
 
-`EntityPicker` hiển thị danh sách entity lấy từ Software Catalog thay cho việc nhập entity reference bằng tay.
+`EntityPicker` displays a list of entities fetched from the Software Catalog instead of requiring manual entry of entity references.
 
 ### 3.1. EntityPicker
 
-Ví dụ chọn một System:
+Example selecting a System:
 
 ~~~yaml
 system:
   title: System
   type: string
-  description: System mà component mới sẽ thuộc về
+  description: The System that the new component will belong to
   ui:field: EntityPicker
   ui:options:
     catalogFilter:
@@ -135,19 +135,19 @@ system:
     allowArbitraryValues: false
 ~~~
 
-Các option quan trọng:
+Key options:
 
-- `catalogFilter`: lọc entity theo Catalog API, có thể dùng `kind`, `metadata.namespace`, `spec.type` hoặc annotation.
-- `defaultKind`: kind mặc định khi chọn entity.
-- `defaultNamespace`: namespace mặc định; thường là `default`.
-- `allowArbitraryValues`: có cho phép nhập giá trị không được chọn từ Catalog hay không. Đặt `false` khi cần entity hợp lệ.
-- `autoSelect`: điều khiển việc tự chọn mục đang highlight khi field mất focus.
+- `catalogFilter`: filters entities via the Catalog API using fields like `kind`, `metadata.namespace`, `spec.type`, or annotations.
+- `defaultKind`: default kind when picking an entity.
+- `defaultNamespace`: default namespace, usually `default`.
+- `allowArbitraryValues`: whether to allow entering values not selected from the Catalog. Set to `false` when a valid existing entity is required.
+- `autoSelect`: controls whether to automatically select the highlighted item when the field loses focus.
 
-`allowedKinds` đã deprecated trong tài liệu hiện hành; dùng `catalogFilter` cho cấu hình mới.
+`allowedKinds` is deprecated in current documentation; use `catalogFilter` for new configurations.
 
-### 3.2. Lọc Catalog theo nhiều thuộc tính
+### 3.2. Filtering the Catalog by Multiple Attributes
 
-Ví dụ chỉ hiển thị Group có `spec.type: team`:
+Example showing only Groups with `spec.type: team`:
 
 ~~~yaml
 owner:
@@ -161,11 +161,11 @@ owner:
     allowArbitraryValues: false
 ~~~
 
-`catalogFilter` có thể nhận nhiều filter. Ví dụ dưới đây cho phép chọn User trong namespace `default` hoặc Group có annotation team slug:
+`catalogFilter` can accept multiple filters. The example below allows selecting a User in the `default` namespace or a Group with a team slug annotation:
 
 ~~~yaml
 approver:
-  title: Người phê duyệt
+  title: Approver
   type: string
   ui:field: EntityPicker
   ui:options:
@@ -178,15 +178,15 @@ approver:
     allowArbitraryValues: false
 ~~~
 
-Nếu Catalog chưa đồng bộ User/Group hoặc entity thiếu metadata cần lọc, danh sách picker có thể trống.
+If the Catalog has not synced Users/Groups or entities lack the filtered metadata, the picker list may appear empty.
 
 ### 3.3. MultiEntityPicker
 
-Khi người dùng cần chọn nhiều entity, dùng `MultiEntityPicker` với schema kiểu array:
+When users need to select multiple entities, use `MultiEntityPicker` with an array schema:
 
 ~~~yaml
 dependencies:
-  title: Các component phụ thuộc
+  title: Dependent components
   type: array
   items:
     type: string
@@ -198,19 +198,19 @@ dependencies:
     allowArbitraryValues: false
 ~~~
 
-Giá trị trả về là danh sách entity reference. Template có thể dùng danh sách này để ghi `spec.dependsOn` vào `catalog-info.yaml` hoặc truyền cho action tiếp theo. Không khai báo `type: string` cho field nhiều lựa chọn; schema phải khớp kiểu dữ liệu picker trả về.
+The returned value is a list of entity references. Templates can use this list to populate `spec.dependsOn` in `catalog-info.yaml` or pass it to subsequent actions. Do not declare `type: string` for a multi-select field; the schema must match the data type returned by the picker.
 
-## 4. Chọn owner bằng OwnerPicker
+## 4. Selecting Owners with OwnerPicker
 
-`OwnerPicker` là picker chuyên biệt cho trường ownership. Nó hiển thị User hoặc Group có trong Catalog và hỗ trợ lọc danh sách.
+`OwnerPicker` is a specialized picker for ownership fields. It displays Users or Groups present in the Catalog and supports filtering.
 
-Ví dụ chọn Group làm owner:
+Example selecting a Group as owner:
 
 ~~~yaml
 owner:
   title: Owner
   type: string
-  description: Đội chịu trách nhiệm cho component
+  description: Team accountable for the component
   ui:field: OwnerPicker
   ui:options:
     catalogFilter:
@@ -220,7 +220,7 @@ owner:
     allowArbitraryValues: false
 ~~~
 
-Nếu tổ chức cho phép cá nhân sở hữu component, có thể mở rộng filter:
+If the organization allows individuals to own components, expand the filter:
 
 ~~~yaml
 owner:
@@ -234,21 +234,21 @@ owner:
     allowArbitraryValues: false
 ~~~
 
-Một số điểm cần nhớ:
+Points to remember:
 
-- `OwnerPicker` trả giá trị owner để template dùng trong descriptor, thường là entity reference.
-- `catalogFilter` nên giới hạn loại owner hợp lệ.
-- `defaultNamespace` mặc định là `default`; khai báo rõ nếu tổ chức dùng namespace khác.
-- `allowArbitraryValues: false` hữu ích khi chỉ chấp nhận owner có trong Catalog.
-- Owner biểu diễn trách nhiệm; nó không tự cấp quyền cho người dùng.
+- `OwnerPicker` returns an owner value for the template to use in descriptors, usually an entity reference.
+- `catalogFilter` should restrict valid owner types.
+- `defaultNamespace` defaults to `default`; specify explicitly if the organization uses another namespace.
+- `allowArbitraryValues: false` is helpful when only owners already in the Catalog are accepted.
+- Owner represents accountability; it does not grant permissions to users automatically.
 
-Nếu owner picker không hiển thị nhóm mong muốn, kiểm tra entity Group đã được ingest chưa, namespace và `spec.type` có khớp filter không.
+If the owner picker does not show an expected team, check whether the Group entity has been ingested and whether its namespace and `spec.type` match the filter.
 
-## 5. Chọn repository bằng RepoUrlPicker
+## 5. Selecting Repositories with RepoUrlPicker
 
-`RepoUrlPicker` tích hợp với các SCM provider được cấu hình trong Backstage. Nó giúp người dùng chọn host, owner/organization/project và repository thay cho nhập URL tự do.
+`RepoUrlPicker` integrates with SCM providers configured in Backstage. It lets users select host, owner/organization/project, and repository instead of typing a free-form URL.
 
-Ví dụ chỉ cho publish tới GitHub:
+Example restricting publishing to GitHub:
 
 ~~~yaml
 repoUrl:
@@ -260,11 +260,11 @@ repoUrl:
       - github.com
 ~~~
 
-`allowedHosts` phải là host có trong cấu hình SCM integration của Backstage, ví dụ `integrations.github`, `integrations.gitlab` hoặc `integrations.bitbucketCloud`. Picker không thể cung cấp lựa chọn hợp lệ nếu host chưa được cấu hình.
+`allowedHosts` must match a host configured in Backstage's SCM integrations, such as `integrations.github`, `integrations.gitlab`, or `integrations.bitbucketCloud`. The picker cannot provide valid options if the host is not configured.
 
-### 5.1. Giới hạn tổ chức và repository đích
+### 5.1. Restricting Target Organizations and Repositories
 
-Có thể giới hạn host, owner và repository:
+You can restrict hosts, owners, and repositories:
 
 ~~~yaml
 repoUrl:
@@ -282,24 +282,24 @@ repoUrl:
       - payments-api
 ~~~
 
-Các option thường dùng:
+Commonly used options:
 
-| Option | Tác dụng |
+| Option | Effect |
 | --- | --- |
-| `allowedHosts` | Chỉ cho phép SCM host đã chọn |
-| `allowedOrganizations` | Giới hạn organization |
-| `allowedProjects` | Giới hạn project trên provider hỗ trợ |
-| `allowedOwners` | Giới hạn user/group/namespace sở hữu repository |
-| `allowedRepos` | Giới hạn tên repository |
-| `ownerLabel`, `ownerDescription` | Tùy chỉnh nhãn và hướng dẫn cho owner/namespace |
-| `repoLabel`, `repoDescription` | Tùy chỉnh nhãn và hướng dẫn cho repository |
-| `disableRepoAutocomplete` | Tắt gợi ý repository và hiển thị ô nhập tên |
+| `allowedHosts` | Permits only selected SCM hosts |
+| `allowedOrganizations` | Restricts organizations |
+| `allowedProjects` | Restricts projects on providers that support them |
+| `allowedOwners` | Restricts users/groups/namespaces owning the repository |
+| `allowedRepos` | Restricts repository names |
+| `ownerLabel`, `ownerDescription` | Customizes label and help text for owner/namespace |
+| `repoLabel`, `repoDescription` | Customizes label and help text for repository |
+| `disableRepoAutocomplete` | Disables repository autocomplete and shows a text input |
 
-Chỉ khai báo option phù hợp với SCM provider mà template hỗ trợ. Ý nghĩa owner/project có thể khác giữa GitHub, GitLab và Bitbucket.
+Declare only options relevant to the SCM providers supported by the template. The meaning of owner/project may differ across GitHub, GitLab, and Bitbucket.
 
-### 5.2. Dùng credential người dùng cho SCM
+### 5.2. Using User Credentials for SCM
 
-Khi cần publish repository thay mặt người đang đăng nhập, có thể yêu cầu user OAuth credential qua `requestUserCredentials`:
+When a repository must be published on behalf of the logged-in user, request user OAuth credentials via `requestUserCredentials`:
 
 ~~~yaml
 repoUrl:
@@ -316,9 +316,9 @@ repoUrl:
           - workflow
 ~~~
 
-`secretsKey` xác định tên khóa trong template secrets context. `additionalScopes` yêu cầu thêm scope theo provider khi thao tác cần quyền bổ sung. Chỉ yêu cầu scope thật sự cần thiết.
+`secretsKey` sets the key name in the template `secrets` context. `additionalScopes` requests extra provider-specific scopes when operations need additional permissions. Request only the scopes genuinely required.
 
-Action publish có thể dùng credential:
+The publish action can consume the credential:
 
 ~~~yaml
 steps:
@@ -330,13 +330,13 @@ steps:
       token: ${{ secrets.USER_OAUTH_TOKEN }}
 ~~~
 
-Token được truy cập qua `secrets`, không phải `parameters`. Không hiển thị token trong form review, log hoặc output của task.
+The token is accessed via `secrets`, not `parameters`. Do not expose tokens in the review screen, logs, or task outputs.
 
-Để luồng này hoạt động, ứng dụng phải cấu hình authentication provider và `ScmAuthApi` tương ứng.
+For this flow to work, the application must configure the corresponding authentication provider and `ScmAuthApi`.
 
-### 5.3. RepoOwnerPicker và RepoBranchPicker
+### 5.3. RepoOwnerPicker and RepoBranchPicker
 
-Hai picker bổ sung khi biểu mẫu cần autocomplete owner hoặc branch:
+Two additional pickers are available when forms need owner or branch autocomplete:
 
 ~~~yaml
 repoOwner:
@@ -359,29 +359,29 @@ repoBranch:
       secretsKey: USER_OAUTH_TOKEN
 ~~~
 
-`RepoOwnerPicker` cần `host` và `requestUserCredentials` để autocomplete. `RepoBranchPicker` cũng cần user credential để lấy danh sách branch. Có thể dùng cùng `secretsKey` phù hợp với RepoUrlPicker để chia sẻ credential trong template secrets context.
+`RepoOwnerPicker` needs `host` and `requestUserCredentials` for autocomplete. `RepoBranchPicker` also requires user credentials to fetch branch lists. The same `secretsKey` can be shared with `RepoUrlPicker` to reuse credentials within the template `secrets` context.
 
-## 6. Tạo custom field extension khi picker có sẵn chưa đủ
+## 6. Creating Custom Field Extensions When Built-in Pickers Are Insufficient
 
-Các picker tích hợp đáp ứng nhiều nhu cầu phổ biến. Custom field extension phù hợp khi cần:
+Built-in pickers address many common cases. Custom field extensions fit when you need:
 
-- Bộ chọn service tier hoặc cloud region theo quy tắc nội bộ.
-- Trường nhập có gợi ý từ API nội bộ.
-- Validation phức tạp như kiểm tra tên chưa được sử dụng.
-- Trường hiển thị dữ liệu tổng hợp nhưng chỉ lưu một giá trị chuẩn hóa.
-- Bộ chọn nhiều giá trị với trải nghiệm riêng.
+- A service tier or cloud region picker following internal rules.
+- An input field with autocomplete suggestions from an internal API.
+- Complex validation such as verifying a name is not yet taken.
+- A field displaying aggregated info while storing one normalized value.
+- A multi-value selector with a custom UX.
 
-Field extension kết hợp ba phần:
+A field extension combines three pieces:
 
-1. **Tên field:** giá trị mà template gọi bằng `ui:field`.
-2. **React component:** hiển thị input và cập nhật `formData` qua `onChange`.
-3. **Validation function:** kiểm tra dữ liệu và thêm lỗi bằng `FieldValidation`.
+1. **Field name:** the identifier called by templates via `ui:field`.
+2. **React component:** renders the input and updates `formData` via `onChange`.
+3. **Validation function:** validates data and reports errors via `FieldValidation`.
 
-Custom field extension chạy ở frontend để hỗ trợ nhập liệu. Backend action vẫn phải kiểm tra và xác thực dữ liệu trước khi thực hiện side effect.
+Custom field extensions run in the frontend to assist input. Backend actions must still validate inputs before causing side effects.
 
-### 6.1. Tạo component và validation
+### 6.1. Creating the Component and Validation
 
-Ví dụ field yêu cầu tên component theo dạng kebab-case:
+Example field enforcing kebab-case component names:
 
 ~~~typescript
 import { FieldExtensionComponentProps } from '@backstage/plugin-scaffolder-react';
@@ -395,11 +395,11 @@ export const KebabCaseField = ({
   formData,
 }: FieldExtensionComponentProps<string>) => (
   <TextField
-    label="Tên component"
+    label="Component name"
     value={formData ?? ''}
     required={required}
     error={Boolean(rawErrors?.length)}
-    helperText={rawErrors?.[0] ?? 'Ví dụ: payments-api'}
+    helperText={rawErrors?.[0] ?? 'Example: payments-api'}
     onChange={event => onChange(event.target.value)}
   />
 );
@@ -412,29 +412,29 @@ export const validateKebabCase = (
 
   if (value && !pattern.test(value)) {
     validation.addError(
-      'Chỉ dùng chữ thường, số và dấu gạch ngang giữa các từ.',
+      'Use only lowercase letters, numbers, and hyphens between words.',
     );
   }
 };
 ~~~
 
-Component nhận giá trị hiện tại qua `formData`, gọi `onChange` khi người dùng nhập và hiển thị lỗi qua `rawErrors`. Validation function kiểm tra định dạng và gọi `validation.addError` khi dữ liệu không hợp lệ.
+The component receives the current value via `formData`, calls `onChange` as the user types, and displays errors via `rawErrors`. The validation function checks the format and calls `validation.addError` when invalid.
 
-Trong template, tham chiếu field extension bằng tên đã đăng ký:
+In templates, reference the field extension by its registered name:
 
 ~~~yaml
 name:
-  title: Tên component
+  title: Component name
   type: string
   ui:field: KebabCase
   ui:placeholder: payments-api
 ~~~
 
-Nếu đã dùng JSON Schema `pattern` cho cùng quy tắc, hãy giữ hai quy tắc thống nhất.
+If you also use JSON Schema `pattern` for the same rule, keep both rules aligned.
 
-### 6.2. Validation bất đồng bộ với Catalog API
+### 6.2. Asynchronous Validation with the Catalog API
 
-Validation có thể cần tra cứu dữ liệu, ví dụ xác nhận entity reference đã tồn tại. Field extension có thể dùng API thông qua `ApiHolder` trong validation context:
+Validation may require a lookup, such as verifying an entity reference exists. A field extension can use APIs through `ApiHolder` in the validation context:
 
 ~~~typescript
 import type { FieldValidation } from '@rjsf/utils';
@@ -454,20 +454,20 @@ export const validateCatalogEntity = async (
   const entity = await catalogApi?.getEntityByRef(value);
 
   if (!entity) {
-    validation.addError('Entity không tồn tại trong Software Catalog.');
+    validation.addError('Entity does not exist in the Software Catalog.');
   }
 };
 ~~~
 
-Validation bất đồng bộ phù hợp với kiểm tra phụ thuộc vào Catalog hoặc API nội bộ. Cần xử lý trường hợp API không sẵn sàng, lỗi mạng và quyền truy cập. Không dùng frontend validation làm bảo đảm duy nhất vì dữ liệu có thể thay đổi sau khi form được kiểm tra; backend action cần kiểm tra lại khi thực thi.
+Asynchronous validation suits checks depending on the Catalog or internal APIs. Handle unavailable APIs, network errors, and access errors gracefully. Never rely on frontend validation as the sole guarantee because data can change after form validation; backend actions must recheck during execution.
 
-## 7. Đăng ký custom field extension trong Backstage
+## 7. Registering Custom Field Extensions in Backstage
 
-Cách đăng ký phụ thuộc frontend system mà ứng dụng đang sử dụng. Backstage có hướng dẫn riêng cho new frontend system và old frontend system.
+Registration depends on which frontend system your application uses. Backstage provides separate instructions for the new frontend system and the old frontend system.
 
-### 7.1. New frontend system
+### 7.1. New Frontend System
 
-Trong frontend system mới, tài liệu hiện hành dùng `FormFieldBlueprint` và `createFormField` từ alpha entry point của package Scaffolder React:
+In the new frontend system, current documentation uses `FormFieldBlueprint` and `createFormField` from the alpha entry point of the Scaffolder React package:
 
 ~~~typescript
 import {
@@ -493,7 +493,7 @@ export const KebabCaseFieldExtension = FormFieldBlueprint.make({
 });
 ~~~
 
-Tạo frontend module cho plugin Scaffolder:
+Create a frontend module for the Scaffolder plugin:
 
 ~~~typescript
 import { createFrontendModule } from '@backstage/frontend-plugin-api';
@@ -505,7 +505,7 @@ export const scaffolderCustomizations = createFrontendModule({
 });
 ~~~
 
-Đưa module vào `createApp`:
+Add the module to `createApp`:
 
 ~~~typescript
 import { createApp } from '@backstage/frontend-defaults';
@@ -518,11 +518,11 @@ const app = createApp({
 export default app.createRoot();
 ~~~
 
-Sau khi module được nạp, template có thể dùng `ui:field: KebabCase`.
+Once the module is loaded, templates can use `ui:field: KebabCase`.
 
-### 7.2. Old frontend system
+### 7.2. Old Frontend System
 
-Ứng dụng cũ thường đăng ký field extension qua plugin Scaffolder:
+Older applications typically register field extensions via the Scaffolder plugin:
 
 ~~~typescript
 const customFieldExtension = scaffolderPlugin.provide(
@@ -534,15 +534,15 @@ const customFieldExtension = scaffolderPlugin.provide(
 );
 ~~~
 
-Đây là hướng dẫn cho old frontend system. Import path và API có thể đã được di chuyển hoặc đánh dấu deprecated trong phiên bản mới. Không trộn cách đăng ký của hai frontend system; xác định kiến trúc app hiện tại và dùng đúng tài liệu tương ứng.
+This applies to the old frontend system. Import paths and APIs may have moved or been deprecated in newer versions. Do not mix registration patterns between the two frontend systems; identify your app's architecture and follow the matching documentation.
 
-## 8. Dùng ui:options cho custom field
+## 8. Using ui:options for Custom Fields
 
-Custom field có thể nhận cấu hình riêng từ `ui:options`. Ví dụ một field cho phép tổ chức cấu hình tiền tố tên service:
+Custom fields can receive custom configuration through `ui:options`. For example, a field allowing organizations to configure a service name prefix:
 
 ~~~yaml
 serviceName:
-  title: Tên service
+  title: Service name
   type: string
   ui:field: ServiceNamePicker
   ui:options:
@@ -550,9 +550,9 @@ serviceName:
     maxLength: 40
 ~~~
 
-Trong component, đọc các option từ `uiSchema['ui:options']`. Nên định nghĩa schema cho option để kiểm tra kiểu và tạo tài liệu rõ ràng cho người viết template.
+Inside the component, read options from `uiSchema['ui:options']`. Define an options schema to validate types and produce clear documentation for template authors.
 
-Với new frontend system, `createFormField` hỗ trợ khai báo schema của extension. Tài liệu Backstage hiện hành minh họa `makeFieldSchemaFromZod` để sinh schema và type từ cùng một định nghĩa Zod:
+In the new frontend system, `createFormField` supports declaring the extension's schema. Current Backstage docs demonstrate `makeFieldSchemaFromZod` to derive both schema and TypeScript types from a single Zod definition:
 
 ~~~typescript
 import { z } from 'zod/v3';
@@ -570,31 +570,31 @@ export const ServiceNamePickerSchema = serviceNameSchema.schema;
 export type ServiceNamePickerProps = typeof serviceNameSchema.type;
 ~~~
 
-Các option cần có default hợp lý và validation. Không để `ui:options` chứa credential hoặc dữ liệu bí mật; đây là cấu hình của biểu mẫu và có thể được đọc từ template definition.
+Options should have sensible defaults and validation. Never place credentials or sensitive data in `ui:options`; it is form configuration readable directly from the template definition.
 
-## 9. Kết hợp picker trong một Software Template hoàn chỉnh
+## 9. Combining Pickers in a Complete Software Template
 
-Ví dụ sau tạo component mới, yêu cầu owner và system hợp lệ, chọn repository GitHub trong organization được cho phép và đăng ký entity sau khi publish.
+The following example creates a new component, requires a valid owner and system, picks a GitHub repository in an allowed organization, and registers the entity after publishing.
 
 ~~~yaml
 apiVersion: scaffolder.backstage.io/v1beta3
 kind: Template
 metadata:
   name: create-service
-  title: Tạo service mới
-  description: Tạo repository và đăng ký component vào Catalog
+  title: Create a new service
+  description: Create a repository and register the component in the Catalog
 spec:
   owner: group:default/platform
   type: service
   parameters:
-    - title: Thông tin component
+    - title: Component information
       required:
         - name
         - owner
         - system
       properties:
         name:
-          title: Tên component
+          title: Component name
           type: string
           pattern: '^[a-z0-9]+(-[a-z0-9]+)*$'
           ui:field: KebabCase
@@ -636,7 +636,7 @@ spec:
 
   steps:
     - id: fetch
-      name: Tạo nội dung từ skeleton
+      name: Generate content from skeleton
       action: fetch:template
       input:
         url: ./skeleton
@@ -654,7 +654,7 @@ spec:
         description: Service ${{ parameters.name }}
 
     - id: register
-      name: Đăng ký Catalog
+      name: Register in Catalog
       action: catalog:register
       input:
         repoContentsUrl: ${{ steps.publish.output.repoContentsUrl }}
@@ -664,21 +664,21 @@ spec:
     links:
       - title: Repository
         url: ${{ steps.publish.output.remoteUrl }}
-      - title: Mở trong Catalog
+      - title: Open in Catalog
         entityRef: ${{ steps.register.output.entityRef }}
 ~~~
 
-Ví dụ giả định ứng dụng đã đăng ký các action tương ứng, GitHub integration và OAuth provider cần thiết. `KebabCase` là custom field đã được đăng ký ở frontend. Skeleton phải sử dụng các giá trị `name`, `owner`, `system` để tạo descriptor đúng schema Catalog.
+This example assumes the app has registered the corresponding actions, GitHub integration, and required OAuth provider. `KebabCase` is a custom field registered in the frontend. The skeleton must use `name`, `owner`, and `system` to generate a descriptor compliant with the Catalog schema.
 
-## 10. Dùng field Secret đúng cách
+## 10. Using the Secret Field Properly
 
-Một số biểu mẫu cần nhận mật khẩu, token hoặc credential. Không nên dùng một textbox thông thường rồi nghĩ rằng `ui:widget: password` đủ bảo vệ dữ liệu.
+Some forms must collect passwords, tokens, or credentials. Never use a standard text box assuming `ui:widget: password` is sufficient protection.
 
-Scaffolder có field tích hợp `Secret` để đưa giá trị vào template secrets context:
+Scaffolder provides the built-in `Secret` field to route values into the template `secrets` context:
 
 ~~~yaml
 parameters:
-  - title: Thông tin xác thực
+  - title: Credentials
     properties:
       deployToken:
         title: Deployment token
@@ -686,7 +686,7 @@ parameters:
         ui:field: Secret
 ~~~
 
-Trong action, truy cập bằng:
+In actions, access it via:
 
 ~~~yaml
 steps:
@@ -697,152 +697,152 @@ steps:
       token: ${{ secrets.deployToken }}
 ~~~
 
-Giá trị secret được xử lý riêng và được che trong review step; không truy cập nó qua `parameters.deployToken`. Tránh ghi secret vào task output, log hoặc generated repository. Các action backend vẫn cần bảo vệ và không ghi token ra log.
+Secret values are handled separately and masked in the review step; do not access them via `parameters.deployToken`. Avoid writing secrets to task outputs, logs, or generated repositories. Backend actions must still safeguard tokens and avoid logging them.
 
-## 11. Phụ thuộc giữa các trường và nhiều bước biểu mẫu
+## 11. Inter-Field Dependencies and Multi-Step Forms
 
-Một template có thể chia `spec.parameters` thành nhiều bước để người dùng hoàn thành lần lượt:
+A template can split `spec.parameters` into multiple steps so users complete them sequentially:
 
-1. Thông tin component.
-2. Owner và System.
+1. Component details.
+2. Owner and System.
 3. Repository.
-4. Tùy chọn triển khai.
+4. Deployment options.
 
-Mỗi bước có JSON Schema riêng. Custom field có thể đọc dữ liệu từ field khác qua form context, nhưng cách này tạo coupling giữa các phần của biểu mẫu và nên hạn chế khi có thể.
+Each step has its own JSON Schema. Custom fields can read other fields via form context, though doing so introduces coupling across the form and should be minimized where possible.
 
-Nếu cần điều khiển hiển thị bước theo câu trả lời, dùng cơ chế điều kiện `when` của form step theo tài liệu phiên bản đang dùng. Phân biệt điều kiện hiển thị form ở frontend với điều kiện thực thi step trong backend; chúng có vai trò khác nhau.
+If you need to control step visibility based on previous answers, use the form step `when` condition according to your version's documentation. Distinguish frontend form visibility conditions from backend step execution conditions; they serve different purposes.
 
-Nguyên tắc thiết kế:
+Design principles:
 
-- Gom các trường có cùng ngữ cảnh vào một bước.
-- Đặt required field và validation ở đúng bước.
-- Dùng `catalogFilter` để lọc entity thay vì đọc mọi entity rồi lọc thủ công ở component.
-- Tránh custom field phụ thuộc nhiều trường khác nếu có thể chuẩn hóa input thành một field độc lập.
-- Không dùng điều kiện ẩn field làm cơ chế authorization.
-- Backend phải kiểm tra lại các tham số quyết định tài nguyên hoặc hành động được thực thi.
+- Group fields sharing the same context into one step.
+- Place required fields and validations on the appropriate step.
+- Use `catalogFilter` to filter entities rather than fetching everything and filtering manually in the component.
+- Avoid custom fields that depend on many other fields if inputs can be normalized into a self-contained field.
+- Never use conditional field hiding as an authorization mechanism.
+- The backend must recheck parameters that govern provisioned resources or executed actions.
 
-## 12. Kiểm tra, preview và xử lý lỗi
+## 12. Verification, Preview, and Troubleshooting
 
-### 12.1. Preview template
+### 12.1. Previewing Templates
 
-Trước khi đưa template vào Catalog, kiểm tra:
+Before adding a template to the Catalog, verify:
 
-- Template YAML hợp lệ và `apiVersion` đúng.
-- Mỗi property có type đúng với field extension.
-- Tên trong `ui:field` trùng tên extension đã đăng ký.
-- `ui:options` đúng schema của picker/extension.
-- Required field và JSON Schema validation hoạt động.
-- Giá trị form được truyền đúng vào `fetch:template`, publish action và Catalog register.
+- Template YAML is valid and `apiVersion` is correct.
+- Each property has a type matching its field extension.
+- Names in `ui:field` match registered extensions.
+- `ui:options` conforms to the picker/extension schema.
+- Required fields and JSON Schema validation behave properly.
+- Form values flow accurately to `fetch:template`, publish action, and Catalog register.
 
-Có thể dùng giao diện Scaffolder và chức năng preview/dry-run phù hợp với phiên bản để xem biểu mẫu, kiểm tra giá trị và mô phỏng action.
+Use the Scaffolder UI and version-appropriate preview/dry-run features to inspect the form, verify values, and simulate actions.
 
 ### 12.2. Custom Field Explorer
 
-Backstage cung cấp Custom Field Explorer tại route mặc định `/create/edit` trong cấu hình được tài liệu hướng dẫn. Công cụ này giúp xem field extension, thử nhập dữ liệu và kiểm tra validation trước khi nhúng vào template hoàn chỉnh.
+Backstage provides the Custom Field Explorer at the default route `/create/edit` in documented configurations. This tool lets you browse field extensions, test inputs, and verify validation before embedding them in full templates.
 
-Để custom field có thể được khám phá cùng option, khai báo schema cho giá trị trả về và `ui:options` của extension. Với new frontend system, làm theo hướng dẫn `FormFieldBlueprint` và schema tương ứng.
+To make a custom field discoverable along with its options, declare schemas for both the return value and `ui:options`. For the new frontend system, follow the `FormFieldBlueprint` and schema guidelines.
 
-### 12.3. Các lỗi thường gặp
+### 12.3. Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Field hiện textbox thường | `ui:field` sai tên hoặc extension chưa được đăng ký | Kiểm tra extension registration và tên field |
-| Picker không có lựa chọn | Catalog rỗng, filter sai hoặc thiếu quyền đọc | Kiểm tra Catalog entity, namespace, kind và filter |
-| Owner không xuất hiện | Group/User không tồn tại hoặc `spec.type` không khớp | Kiểm tra provider và `catalogFilter` |
-| EntityPicker nhận giá trị lạ | `allowArbitraryValues` đang bật | Đặt `false` nếu chỉ nhận entity đã tồn tại |
-| RepoUrlPicker không có host | Host chưa có trong `integrations` hoặc `allowedHosts` sai | Kiểm tra SCM integration và host |
-| RepoOwnerPicker không autocomplete | Thiếu `host` hoặc user credential | Cấu hình `host`, `requestUserCredentials` và ScmAuthApi |
-| RepoBranchPicker không có branch | Thiếu credential hoặc repository chưa xác định đúng | Kiểm tra user OAuth, host và repository |
-| Publish action bị 401/403 | Token hết hạn hoặc thiếu permission | Kiểm tra OAuth scope, SCM permission và credential mode |
-| Template báo field không hợp lệ | JSON Schema type không khớp dữ liệu picker | Sửa `type`, `items`, `required` |
-| Custom validation không chạy | Extension chưa đăng ký hoặc validation signature sai | Kiểm tra module, component và validator |
-| Validation Catalog API luôn lỗi | API holder không có catalogApiRef hoặc API lỗi | Kiểm tra API registration, quyền và network |
-| Secret xuất hiện trong output | Đọc từ parameters hoặc ghi vào log | Dùng `ui:field: Secret`, `secrets` context và redaction |
+| Field renders as a plain text box | Misspelled `ui:field` or unregistered extension | Check extension registration and field name |
+| Picker shows no options | Empty Catalog, wrong filter, or missing read permissions | Check Catalog entities, namespace, kind, and filter |
+| Owner does not appear | Group/User does not exist or `spec.type` mismatch | Check provider and `catalogFilter` |
+| `EntityPicker` accepts invalid values | `allowArbitraryValues` is enabled | Set to `false` if only existing entities are allowed |
+| `RepoUrlPicker` has no hosts | Host missing in `integrations` or wrong `allowedHosts` | Check SCM integration and host config |
+| `RepoOwnerPicker` lacks autocomplete | Missing `host` or user credentials | Configure `host`, `requestUserCredentials`, and `ScmAuthApi` |
+| `RepoBranchPicker` shows no branches | Missing credentials or repository not properly selected | Verify user OAuth, host, and repository |
+| Publish action returns 401/403 | Expired token or missing permissions | Verify OAuth scopes, SCM permissions, and credential mode |
+| Template reports invalid field | JSON Schema type mismatches picker output | Fix `type`, `items`, `required` |
+| Custom validation never runs | Extension unregistered or wrong validator signature | Check module, component, and validator |
+| Catalog API validation always errors | `apiHolder` lacks `catalogApiRef` or API failure | Verify API registration, permissions, and network |
+| Secret appears in output | Read from `parameters` or logged | Use `ui:field: Secret`, `secrets` context, and redaction |
 
-## 13. Bài thực hành: tạo form chọn owner, system và repository
+## 13. Practical Exercise: Building a Form to Select Owner, System, and Repository
 
-### Mục tiêu
+### Objective
 
-Tạo template `create-service` để người dùng nhập tên component đúng quy ước, chọn Group owner từ Catalog, chọn System, chọn GitHub organization và repository đích, sau đó publish skeleton và đăng ký entity mới.
+Create a template `create-service` allowing users to enter a compliant component name, pick a Group owner from the Catalog, pick a System, select a GitHub organization and target repository, then publish the skeleton and register the new entity.
 
-### Các bước
+### Steps
 
-1. Khai báo `spec.parameters` với JSON Schema cho name, owner, system và repoUrl.
-2. Dùng `pattern` để kiểm tra tên component.
-3. Dùng `OwnerPicker` với `catalogFilter` chỉ hiển thị Group có `spec.type: team`.
-4. Dùng `EntityPicker` với filter `kind: System`.
-5. Dùng `RepoUrlPicker` giới hạn `allowedHosts` là `github.com` và organization lab.
-6. Cấu hình `requestUserCredentials` nếu publish action dùng token người dùng.
-7. Đăng ký custom field `KebabCase` nếu muốn validation trực tiếp trong form.
-8. Viết bước `fetch:template`, `publish:github` và `catalog:register`.
-9. Chạy preview, kiểm tra form và thử các giá trị hợp lệ/không hợp lệ.
-10. Chạy template trong repository lab và xác minh entity xuất hiện trong Catalog.
+1. Declare `spec.parameters` with JSON Schema for `name`, `owner`, `system`, and `repoUrl`.
+2. Use `pattern` to validate the component name.
+3. Use `OwnerPicker` with `catalogFilter` showing only Groups having `spec.type: team`.
+4. Use `EntityPicker` filtered to `kind: System`.
+5. Use `RepoUrlPicker` restricting `allowedHosts` to `github.com` and the lab organization.
+6. Configure `requestUserCredentials` if the publish action uses a user token.
+7. Register the custom field `KebabCase` if inline form validation is desired.
+8. Add steps for `fetch:template`, `publish:github`, and `catalog:register`.
+9. Run preview, verify the form, and test valid/invalid inputs.
+10. Execute the template against a lab repository and verify the entity appears in the Catalog.
 
-### Ma trận kiểm thử
+### Test Matrix
 
-| Trường hợp | Kết quả mong đợi |
+| Test Case | Expected Result |
 | --- | --- |
-| Tên `payments-api` | Hợp lệ |
-| Tên `Payments API` | Bị validation từ chối |
-| Owner là Group tồn tại | Được chọn |
-| Owner tự nhập không có trong Catalog | Bị từ chối khi `allowArbitraryValues: false` |
-| System tồn tại | Được chọn |
-| Repository ở host không cho phép | Không được chọn hoặc bị từ chối |
-| User không cấp SCM OAuth credential | Publish yêu cầu xác thực thất bại rõ ràng |
-| Token thiếu quyền tạo repository | Publish action trả lỗi; không đăng ký entity giả |
-| Template chạy thành công | Repository được tạo và entity được đăng ký |
+| Name `payments-api` | Valid |
+| Name `Payments API` | Rejected by validation |
+| Owner is an existing Group | Selectable |
+| Typed owner not in Catalog | Rejected when `allowArbitraryValues: false` |
+| Existing System | Selectable |
+| Repository on disallowed host | Unavailable or rejected |
+| User denies SCM OAuth credential | Publish requiring auth fails clearly |
+| Token lacks repo creation permission | Publish action errors; no bogus entity registered |
+| Template succeeds | Repository created and entity registered |
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- Form hiển thị đúng widget/picker.
-- Owner và System trả về entity reference hợp lệ.
-- Repository URL tuân theo allowlist.
-- Custom field đã đăng ký và validation hoạt động.
-- Dữ liệu form được truyền đúng tới action.
-- Credential đi qua secrets context, không nằm trong parameters hoặc log.
-- Backend action kiểm tra quyền và dữ liệu trước khi tạo repository.
+- Form renders the expected widgets/pickers.
+- Owner and System return valid entity references.
+- Repository URL obeys the allowlist.
+- Custom field is registered and validation works.
+- Form data passes accurately to actions.
+- Credentials travel via the `secrets` context, never `parameters` or logs.
+- Backend actions check permissions and inputs before creating repositories.
 
-## 14. Những sai lầm cần tránh
+## 14. Pitfalls to Avoid
 
-- **Nhầm JSON Schema với uiSchema:** UI đẹp không thay thế validation dữ liệu.
-- **Dùng `ui:widget` thay cho `ui:field`:** widget chuẩn không cung cấp logic truy vấn Catalog/SCM như field extension.
-- **Dùng `allowedKinds`:** option đã deprecated; dùng `catalogFilter`.
-- **Cho phép arbitrary values không cần thiết:** entity reference có thể trỏ tới đối tượng không tồn tại.
-- **Quên SCM integration:** `RepoUrlPicker` cần host được khai báo trong integration.
-- **Thiếu user OAuth flow:** autocomplete/publish theo user cần authentication provider và ScmAuthApi.
-- **Nhầm token trong parameters với secrets:** secret phải được lấy từ `secrets` context.
-- **Chỉ validation ở frontend:** API và action backend vẫn cần kiểm tra dữ liệu.
-- **Đăng ký field extension sai frontend system:** old và new frontend system có cách wiring khác nhau.
-- **Custom field phụ thuộc quá nhiều trường khác:** biểu mẫu trở nên khó bảo trì.
-- **Coi picker là cơ chế phân quyền:** filter giao diện không thay thế authorization ở backend.
+- **Confusing JSON Schema with uiSchema:** a polished UI does not substitute for data validation.
+- **Using `ui:widget` instead of `ui:field`:** standard widgets do not provide Catalog/SCM querying like field extensions.
+- **Using `allowedKinds`:** deprecated option; use `catalogFilter`.
+- **Permitting arbitrary values unnecessarily:** entity references might point to nonexistent entities.
+- **Forgetting SCM integration:** `RepoUrlPicker` requires the host to be configured under integrations.
+- **Missing user OAuth flow:** user-scoped autocomplete/publishing needs an authentication provider and `ScmAuthApi`.
+- **Confusing parameter tokens with secrets:** secrets must come from the `secrets` context.
+- **Validating only on the frontend:** APIs and backend actions still must verify inputs.
+- **Registering field extensions for the wrong frontend system:** old and new frontend systems wire extensions differently.
+- **Overly coupled custom fields:** forms become brittle and hard to maintain.
+- **Treating pickers as authorization:** UI filters do not replace backend authorization.
 
-## 15. Checklist trước khi phát hành Software Template
+## 15. Pre-Release Software Template Checklist
 
-- [ ] JSON Schema khai báo type, required và constraint cho mọi field.
-- [ ] uiSchema chỉ điều khiển trình bày và widget.
-- [ ] `ui:widget` và `ui:field` được dùng đúng mục đích.
-- [ ] `ui:options` phù hợp với field extension tương ứng.
-- [ ] EntityPicker/MultiEntityPicker dùng catalogFilter đúng.
-- [ ] OwnerPicker chỉ hiển thị owner hợp lệ.
-- [ ] allowArbitraryValues được tắt nếu cần entity có thật.
-- [ ] RepoUrlPicker chỉ cho phép host, organization và owner được phê duyệt.
-- [ ] SCM integrations và auth provider được cấu hình.
-- [ ] requestUserCredentials chỉ yêu cầu scope cần thiết.
-- [ ] Token được truyền qua secrets context, không qua parameters.
-- [ ] Custom field có component, validation và schema option khi cần.
-- [ ] Field extension được đăng ký đúng frontend system.
-- [ ] Validation bất đồng bộ xử lý lỗi API và timeout.
-- [ ] Backend action kiểm tra lại dữ liệu và quyền trước side effect.
-- [ ] Đã preview và test cả input hợp lệ lẫn không hợp lệ.
-- [ ] Task log và output không làm lộ credential.
+- [ ] JSON Schema declares `type`, `required`, and constraints for every field.
+- [ ] `uiSchema` handles only presentation and widgets.
+- [ ] `ui:widget` and `ui:field` are used for their intended purposes.
+- [ ] `ui:options` matches the target field extension.
+- [ ] `EntityPicker`/`MultiEntityPicker` uses proper `catalogFilter`.
+- [ ] `OwnerPicker` shows only valid owners.
+- [ ] `allowArbitraryValues` is disabled when real entities are required.
+- [ ] `RepoUrlPicker` allows only approved hosts, organizations, and owners.
+- [ ] SCM integrations and auth providers are configured.
+- [ ] `requestUserCredentials` requests only necessary scopes.
+- [ ] Tokens pass via the `secrets` context, not `parameters`.
+- [ ] Custom fields include component, validation, and options schemas where needed.
+- [ ] Field extensions are registered for the right frontend system.
+- [ ] Asynchronous validation handles API errors and timeouts.
+- [ ] Backend actions recheck data and permissions before side effects.
+- [ ] Forms are previewed and tested with both valid and invalid inputs.
+- [ ] Task logs and outputs do not leak credentials.
 
-## Tài liệu tham khảo
+## References
 
-- [Backstage — Writing Templates](https://backstage.io/docs/features/software-templates/writing-templates/): JSON Schema, uiSchema, form steps, RepoUrlPicker, OwnerPicker và user OAuth token.
-- [Backstage — ui:options Examples](https://backstage.io/docs/features/software-templates/ui-options-examples/): cấu hình EntityPicker, MultiEntityPicker, OwnerPicker và các repository picker.
-- [Backstage — Writing Custom Field Extensions](https://backstage.io/docs/features/software-templates/writing-custom-field-extensions/): component, validation, async validation và đăng ký field extension trong new frontend system.
-- [Backstage — Writing Custom Field Extensions (Old Frontend System)](https://backstage.io/docs/features/software-templates/writing-custom-field-extensions--old/): cách đăng ký trong ứng dụng dùng old frontend system.
-- [Backstage — Software Templates](https://backstage.io/docs/features/software-templates/): tổng quan Scaffolder và vòng đời tạo component.
-- [React JSON Schema Form](https://rjsf-team.github.io/react-jsonschema-form/): JSON Schema, uiSchema và widget được dùng trong form.
+- [Backstage — Writing Templates](https://backstage.io/docs/features/software-templates/writing-templates/): JSON Schema, uiSchema, form steps, RepoUrlPicker, OwnerPicker, and user OAuth tokens.
+- [Backstage — ui:options Examples](https://backstage.io/docs/features/software-templates/ui-options-examples/): configuring EntityPicker, MultiEntityPicker, OwnerPicker, and repository pickers.
+- [Backstage — Writing Custom Field Extensions](https://backstage.io/docs/features/software-templates/writing-custom-field-extensions/): component, validation, async validation, and registering field extensions in the new frontend system.
+- [Backstage — Writing Custom Field Extensions (Old Frontend System)](https://backstage.io/docs/features/software-templates/writing-custom-field-extensions--old/): registration in apps using the old frontend system.
+- [Backstage — Software Templates](https://backstage.io/docs/features/software-templates/): Scaffolder overview and component creation lifecycle.
+- [React JSON Schema Form](https://rjsf-team.github.io/react-jsonschema-form/): JSON Schema, uiSchema, and widgets used in forms.
 
-> **Lưu ý phiên bản:** Software Templates dùng `scaffolder.backstage.io/v1beta3` trong các ví dụ. Field extension API và cách đăng ký phụ thuộc frontend system; tài liệu new frontend system hiện dùng `FormFieldBlueprint`/`createFormField`, trong khi old frontend system dùng cơ chế `scaffolderPlugin.provide`. Kiểm tra package và phiên bản mà ứng dụng Backstage đang khóa trước khi áp dụng.
+> **Version note:** Software Templates use `scaffolder.backstage.io/v1beta3` in these examples. Field extension APIs and registration depend on the frontend system; current new frontend system docs use `FormFieldBlueprint`/`createFormField`, whereas the old frontend system uses `scaffolderPlugin.provide`. Verify the exact packages and versions pinned by your Backstage application before applying.

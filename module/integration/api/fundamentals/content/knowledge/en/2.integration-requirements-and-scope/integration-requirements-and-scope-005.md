@@ -1,36 +1,36 @@
-# Phân loại dữ liệu nhạy cảm và mức độ tin cậy giữa các bên
+# Classifying Sensitive Data and Trust Levels Between Parties
 
-## 1. Vì sao phải phân loại dữ liệu trước khi thiết kế API?
+## 1. Why Must Data Be Classified Before Designing an API?
 
-Một sàn thương mại điện tử tích hợp với đối tác giao hàng. Đối tác cần biết địa chỉ nhận hàng và cách liên hệ với người nhận để phát kiện. Nhưng hệ thống bán hàng còn lưu lịch sử mua sắm, phương thức thanh toán, giá vốn, ghi chú chăm sóc khách hàng và khóa truy cập dịch vụ. Nếu xây API bằng cách đưa nguyên đối tượng `Order` ra ngoài, đối tác có thể nhận nhiều thông tin hơn mục đích giao hàng yêu cầu.
+An e-commerce marketplace integrates with a delivery partner. The partner needs to know the delivery address and how to contact the recipient to hand over the package. Yet the sales system also stores purchase history, payment methods, cost prices, customer support notes, and service access keys. If you build the API by exposing the entire `Order` object externally, the partner may receive far more information than delivery requires.
 
-Ngược lại, nếu chỉ cho đối tác xem mã đơn và tình trạng “đang vận chuyển”, họ có thể không đủ thông tin để thực hiện công việc. Vì vậy, người thiết kế API cần giải quyết **hai câu hỏi khác nhau nhưng liên quan chặt chẽ**:
+Conversely, if you only give the partner an order ID and an "in transit" status, they may lack sufficient details to complete the job. Therefore, API designers must solve **two distinct yet closely related questions**:
 
-1. **Dữ liệu nào được trao đổi, nhạy cảm đến mức nào và vì sao cần trao đổi?**
-2. **Bên nào được quyền thực hiện thao tác nào trên dữ liệu nào, trong điều kiện nào?**
+1. **Which data is exchanged, how sensitive is it, and why does it need to be shared?**
+2. **Which party is authorized to perform which actions on which data, and under what conditions?**
 
-Đây là phần quan trọng của việc **xác định nhu cầu tích hợp và phạm vi hợp đồng API**. Quyết định về dữ liệu ảnh hưởng trực tiếp tới cấu trúc request/response, lỗi, xác thực, phân quyền, lưu trữ, ghi log, hiệu năng, độ tin cậy và khả năng thay đổi API về sau.
+This is a key part of **defining integration requirements and API contract scope**. Data decisions directly affect request/response structures, errors, authentication, authorization, storage, logging, performance, reliability, and future API evolution.
 
-> Trong bài này, các nhãn phân loại và mức độ tin cậy là **mô hình minh họa** cho việc phân tích yêu cầu. Không có một bộ tên nhãn hay một hệ thống cấp độ tin cậy duy nhất áp dụng cho mọi tổ chức. Việc phân loại thực tế phải dựa vào chính sách nội bộ, ngữ cảnh dữ liệu và nghĩa vụ pháp lý/hợp đồng liên quan.
+> In this lesson, classification labels and trust levels are **illustrative models** for requirements analysis. There is no single set of label names or trust tier system applicable to every organization. Actual classification must follow internal policies, data context, and relevant legal/contractual obligations.
 
-## 2. Phân loại dữ liệu theo mức độ nhạy cảm
+## 2. Classifying Data by Sensitivity Level
 
-**Dữ liệu nhạy cảm** là thông tin mà việc lộ, thay đổi sai, sử dụng sai mục đích hoặc mất khả năng truy cập có thể gây ảnh hưởng đáng kể tới cá nhân, tổ chức hay hoạt động của hệ thống. Nhạy cảm không đồng nghĩa với “phải có mật khẩu”; một địa chỉ giao hàng hợp lệ vẫn có thể gây hại nếu bị chia sẻ sai đối tượng.
+**Sensitive data** is information whose exposure, unauthorized alteration, misuse, or loss of availability could cause significant harm to individuals, organizations, or system operations. Sensitivity does not just mean "password-like secrets"; a valid delivery address can still cause harm if shared with the wrong party.
 
-Một mô hình phân loại tham khảo:
+A reference classification model:
 
-| Mức | Đặc điểm | Ví dụ | Định hướng trao đổi qua API |
+| Level | Characteristics | Examples | API Exchange Guidance |
 | --- | --- | --- | --- |
-| **Công khai** | Được phép công bố cho mọi người theo chủ đích | Danh mục điểm giao dịch công khai, tài liệu API công khai | Vẫn bảo đảm tính toàn vẹn; không suy ra mọi endpoint liên quan đều công khai |
-| **Nội bộ** | Phục vụ hoạt động trong tổ chức, không dự kiến công bố rộng | Chỉ số vận hành nội bộ, mã quy trình, báo cáo nhóm | Chỉ cấp cho hệ thống/nhân sự có nhu cầu; hạn chế xuất ra đối tác |
-| **Mật / hạn chế chia sẻ** | Tiết lộ có thể ảnh hưởng khách hàng, hoạt động hoặc lợi thế kinh doanh | Địa chỉ giao hàng, số điện thoại, danh sách đơn hàng, giá theo hợp đồng | Xác thực và phân quyền theo đối tượng; tối thiểu hóa trường, phạm vi và thời gian truy cập |
-| **Đặc biệt nhạy cảm / bí mật** | Tiết lộ hoặc lạm dụng có thể gây thiệt hại nghiêm trọng; có thể chịu quy định chuyên biệt | Mật khẩu, khóa API, private key, token truy cập còn hiệu lực, dữ liệu tài chính hoặc sức khỏe thuộc diện bảo vệ nghiêm ngặt | Tránh trao đổi nếu không thực sự cần; dùng cơ chế chuyên dụng, kiểm soát chặt, không ghi log bí mật |
+| **Public** | Intentionally permitted for public disclosure | Public branch directory, public API docs | Still protect integrity; never assume all related endpoints are public |
+| **Internal** | Supports internal operations; not intended for broad release | Internal operational metrics, workflow codes, team reports | Grant only to systems/staff with a need; restrict partner exposure |
+| **Confidential / Restricted** | Exposure could harm customers, operations, or business advantage | Delivery addresses, phone numbers, order lists, contracted pricing | Authenticate and authorize at object level; minimize fields, scope, and access duration |
+| **Highly Sensitive / Secret** | Exposure or abuse could cause severe damage; may face strict regulations | Passwords, API keys, private keys, active access tokens, strictly regulated financial or health data | Avoid exchanging unless strictly necessary; use dedicated mechanisms, strict controls, never log secrets |
 
-Các ví dụ trong bảng **không phải danh sách phân loại mặc định**. Chẳng hạn, giá bán công khai có thể là dữ liệu công khai, còn giá chiết khấu riêng cho đối tác có thể là bí mật kinh doanh. Thông tin vị trí, địa chỉ IP hay mã khách hàng có thể cần bảo vệ khi có khả năng liên kết với cá nhân.
+Examples in this table are **not default classifications**. For instance, public retail prices may be public data, while partner-specific discount pricing may be a trade secret. Location data, IP addresses, or customer IDs may require protection whenever they can be linked to an individual.
 
-### 2.1. Không chỉ nhìn vào kiểu trường
+### 2.1. Look Beyond Field Data Types
 
-Hãy xem ba trường cùng có kiểu `string`:
+Consider three fields that all have type `string`:
 
 ```json
 {
@@ -40,120 +40,120 @@ Hãy xem ba trường cùng có kiểu `string`:
 }
 ```
 
-- `shipmentId` là mã kiện hàng. Riêng nó có thể chưa tiết lộ nhiều, nhưng nếu tra cứu mã này trả về danh tính người nhận thì mã cũng cần được bảo vệ khỏi việc dò đoán.
-- `recipientPhone` là thông tin liên hệ của cá nhân; quyền truy cập cần gắn với mục đích giao hàng và thời gian phù hợp.
-- `accessToken` là **thông tin xác thực**. Ai chiếm được token hợp lệ có thể gọi API với quyền mà token đại diện. Token cần được xử lý như bí mật dù nó có cùng kiểu `string` với hai trường còn lại.
+- `shipmentId` is a package identifier. Alone it may reveal little, but if looking up this ID returns the recipient's identity, the ID itself must be protected against enumeration.
+- `recipientPhone` is personal contact information; access must be tied to delivery purpose and an appropriate time window.
+- `accessToken` is an **authentication credential**. Anyone who captures a valid token can call APIs with the permissions that token represents. Tokens must be handled as secrets even though they share the `string` type with the other two fields.
 
-Schema JSON chỉ mô tả cấu trúc. **Ý nghĩa, ngữ cảnh sử dụng và hậu quả của việc rò rỉ** mới là yếu tố quyết định mức độ nhạy cảm.
+A JSON schema only describes structure. **Meaning, usage context, and leak impact** determine sensitivity.
 
-### 2.2. Xem xét cả tính bí mật, toàn vẹn và sẵn sàng
+### 2.2. Evaluate Confidentiality, Integrity, and Availability Together
 
-Ba thuộc tính thường dùng để đánh giá ảnh hưởng là:
+Three properties are commonly used to assess impact:
 
-- **Confidentiality – tính bí mật:** dữ liệu có bị lộ cho người hoặc hệ thống không được phép không?
-- **Integrity – tính toàn vẹn:** dữ liệu có bị sửa sai, giả mạo hoặc mất tính chính xác không?
-- **Availability – tính sẵn sàng:** bên được phép có truy cập dữ liệu đúng lúc để hoàn thành nghiệp vụ không?
+- **Confidentiality:** could data be exposed to unauthorized people or systems?
+- **Integrity:** could data be altered improperly, forged, or lose accuracy?
+- **Availability:** can authorized parties access data on time to complete the business process?
 
-Ví dụ, địa chỉ người nhận bị lộ gây rủi ro về **bí mật**; địa chỉ bị thay thành địa chỉ của kẻ gian gây rủi ro **toàn vẹn**; dịch vụ không trả được địa chỉ khi tài xế đang giao hàng gây vấn đề **sẵn sàng**. Cùng một trường dữ liệu có thể quan trọng ở cả ba chiều, và mức độ bảo vệ không nhất thiết giống nhau.
+For example, leaking a recipient's address poses a **confidentiality** risk; replacing it with an attacker's address poses an **integrity** risk; failing to return the address while the driver is out for delivery creates an **availability** issue. The same data field can matter across all three dimensions, and the required protection level is not necessarily identical.
 
-Một bảng đánh giá sơ bộ:
+A preliminary assessment table:
 
-| Dữ liệu | Rò rỉ | Bị sửa sai | Không truy cập được |
+| Data | Exposure | Tampering | Unavailability |
 | --- | --- | --- | --- |
-| Địa chỉ giao hàng | Lộ thông tin cá nhân, nơi nhận hàng | Giao nhầm hoặc chuyển hướng kiện | Trễ hoặc không giao được |
-| Trạng thái giao hàng | Có thể lộ hoạt động mua sắm khi gắn với người nhận | Cập nhật sai quy trình hoặc thông báo khách hàng | Không theo dõi được tiến độ |
-| Khóa truy cập API | Có thể bị chiếm quyền gọi API | Có thể dẫn đến mất quyền hoặc dùng sai danh tính | Tích hợp không xác thực được |
-| Giá vốn sản phẩm | Lộ bí mật kinh doanh | Báo cáo sai, quyết định giá sai | Ảnh hưởng một số quy trình nội bộ |
+| Delivery address | Exposes personal info and delivery destination | Misdelivery or package redirection | Delayed or failed delivery |
+| Delivery status | Can expose shopping activity when linked to a recipient | Incorrect workflow updates or customer notifications | Cannot track progress |
+| API access keys | Risk of hijacked API calling rights | Loss of access or impersonation | Integration cannot authenticate |
+| Product cost price | Leaks trade secrets | Wrong reporting, flawed pricing decisions | Affects certain internal workflows |
 
-Mức ảnh hưởng cụ thể phải được chấm theo nghiệp vụ, quy mô dữ liệu và chính sách của tổ chức. Không nên gán mức “cao” hoặc “thấp” chỉ từ tên cột.
+Specific impact ratings must be scored based on business context, data scale, and organizational policy. Never assign "high" or "low" from column names alone.
 
-### 2.3. Dữ liệu được kết hợp có thể nhạy cảm hơn từng trường
+### 2.3. Combined Data Can Be More Sensitive Than Individual Fields
 
-Một mã vận đơn đơn lẻ có vẻ ít nhạy cảm. Nhưng khi ghép mã vận đơn với địa chỉ, số điện thoại, thời gian giao hàng và lịch sử đơn, đối tác có thể suy ra hành vi của người nhận. Vì thế, phải đánh giá **toàn bộ response**, cả khả năng liên kết nhiều lần gọi và dữ liệu đã có ở phía tiêu thụ.
+A single tracking number may look harmless. Yet combining tracking numbers with addresses, phone numbers, delivery times, and order histories lets a partner infer recipient behavior. Therefore, assess the **entire response**, as well as cross-call correlation and data already held by the consumer.
 
-Ẩn vài ký tự, băm mã định danh hay thay tên bằng một mã khác chưa chắc biến dữ liệu thành vô danh: nếu vẫn có cách liên kết để nhận diện cá nhân, dữ liệu vẫn cần được bảo vệ theo chính sách phù hợp. Mã định danh có thể trở thành khóa truy cập gián tiếp nếu endpoint cho phép tra cứu quá rộng.
+Masking a few characters, hashing identifiers, or replacing names with aliases does not automatically anonymize data: if records can still be linked back to an individual, they must still be protected under applicable policies. Identifiers can become indirect access keys if an endpoint allows overly broad lookups.
 
-## 3. Mức độ tin cậy giữa các bên tích hợp
+## 3. Trust Levels Between Integrating Parties
 
-**Mức độ tin cậy** ở đây là cách mô tả mức độ một bên đã được xác minh và được phép thực hiện các thao tác cụ thể trong một mối quan hệ tích hợp. Nó không phải điểm đánh giá đạo đức của công ty hay một quyền sử dụng dữ liệu vô hạn.
+**Trust level** here describes the degree to which a party has been verified and permitted to perform specific operations within an integration relationship. It is not a moral judgment of a company or an unlimited license to use data.
 
-Một phân nhóm thực dụng khi khảo sát hệ thống:
+A pragmatic grouping during system discovery:
 
-| Quan hệ | Ví dụ | Cần xác minh và giới hạn |
+| Relationship | Example | What Must Be Verified and Bounded |
 | --- | --- | --- |
-| Trong cùng ứng dụng/nhóm vận hành | Frontend gọi backend của cùng sản phẩm | Danh tính người dùng, quyền từng tài nguyên, giả định bảo mật giữa trình duyệt và server |
-| Giữa các dịch vụ nội bộ | Order Service gọi Inventory Service | Danh tính workload, quyền tác vụ, phạm vi dịch vụ, khả năng truy vết |
-| Với đối tác đã có hợp đồng | Sàn thương mại gọi API công ty vận chuyển | Danh tính tổ chức và ứng dụng, mục đích dùng dữ liệu, phạm vi kiện hàng, giới hạn chia sẻ và trách nhiệm sự cố |
-| Với ứng dụng hoặc người dùng bên ngoài | Khách hàng gọi API tra cứu đơn | Xác thực phù hợp, quyền đối với chính đơn đó, bảo vệ chống dò mã và lạm dụng |
+| Within the same app/ops team | Frontend calling its own product backend | User identity, per-resource permissions, security assumptions between browser and server |
+| Between internal services | Order Service calling Inventory Service | Workload identity, operation permissions, service scope, traceability |
+| With a contracted partner | Marketplace calling carrier API | Organization and app identity, data usage purpose, assigned shipment scope, sharing limits, incident accountability |
+| With external apps or end users | Customer calling order lookup API | Appropriate authentication, ownership of that specific order, anti-enumeration and abuse protection |
 
-**Ở cùng mạng nội bộ không có nghĩa luôn đáng tin.** Một dịch vụ nội bộ có thể bị lỗi hoặc bị chiếm quyền; một đối tác đã ký hợp đồng vẫn có thể dùng token quá rộng. Quyền API nên được quyết định từ danh tính, vai trò, tài nguyên, ngữ cảnh và chính sách đã công bố, chứ không chỉ từ địa chỉ mạng hoặc tên tổ chức.
+**Being on the same internal network does not mean inherently trustworthy.** An internal service can have bugs or be compromised; a contracted partner can still hold an overly broad token. API permissions should be decided by verified identity, role, resource, context, and published policy—never solely by network address or company name.
 
-### 3.1. Phân biệt xác thực, phân quyền và niềm tin nghiệp vụ
+### 3.1. Distinguishing Authentication, Authorization, and Business Trust
 
-Ba câu hỏi thường bị nhập làm một:
+Three questions often get conflated:
 
-1. **Authentication – xác thực:** Ai đang gọi? Ví dụ token hợp lệ đại diện cho ứng dụng giao vận A.
-2. **Authorization – phân quyền:** Với danh tính đó, thao tác trên **kiện hàng cụ thể** có được phép không? Ứng dụng A chỉ được đọc những kiện đã giao cho A.
-3. **Độ tin cậy đối với dữ liệu và hành vi:** Có thể chấp nhận thông tin do đối tác gửi ở mức nào? Ví dụ sự kiện “đã giao hàng” có cần kiểm tra chữ ký, mã đối chiếu hoặc bằng chứng từ quy trình khác không?
+1. **Authentication:** Who is calling? For example, a valid token representing delivery app A.
+2. **Authorization:** Given that identity, is the action on **this specific package** permitted? App A may only read packages assigned to A.
+3. **Trust in data and behavior:** How far can information sent by the partner be trusted? For example, does a "delivered" event require signature verification, a reference code, or corroborating workflow evidence?
 
-Xác thực thành công **không tự động cấp quyền** đọc mọi đơn hàng. Cũng không có nghĩa tất cả nội dung trong request là sự thật. Một đối tác có thể gửi `shipmentId` mà họ không được phân công, hoặc cập nhật một trạng thái không hợp lệ theo quy trình.
+Successful authentication **does not automatically grant permission** to read all orders. Nor does it mean every field in the request body is factual. A partner might submit a `shipmentId` not assigned to them, or push a status transition invalid for the current workflow state.
 
-### 3.2. Trust boundary – ranh giới tin cậy
+### 3.2. Trust Boundaries
 
-**Ranh giới tin cậy** là điểm dữ liệu hoặc quyền điều khiển đi từ một miền có cách quản lý, danh tính hay bảo đảm an toàn khác sang miền của hệ thống nhận. Mỗi lần vượt ranh giới, cần xác minh những giả định đã dùng.
+A **trust boundary** is where data or control passes from one domain—with different governance, identities, or security assurances—into the receiving system's domain. Every time a boundary is crossed, verify the assumptions in play.
 
 ```mermaid
 flowchart LR
-    subgraph Partner["Miền đối tác vận chuyển"]
-        P["Ứng dụng đối tác"]
+    subgraph Partner["Shipping Partner Domain"]
+        P["Partner application"]
     end
-    subgraph Company["Miền hệ thống bán hàng"]
-        G["API Gateway / Điểm vào"]
+    subgraph Company["E-Commerce System Domain"]
+        G["API Gateway / Entry Point"]
         S["Shipment Service"]
-        D[("CSDL đơn giao hàng")]
+        D[("Shipment Database")]
     end
     P -->|"HTTPS + credential"| G
-    G -->|"Danh tính đã kiểm tra"| S
-    S -->|"Dữ liệu được phép đọc"| D
+    G -->|"Verified identity"| S
+    S -->|"Authorized data"| D
     D --> S
-    S -->|"Phản hồi tối thiểu theo quyền"| G
+    S -->|"Minimal authorized response"| G
     G --> P
 ```
 
-Trong sơ đồ, ranh giới rõ nhất là **đối tác ↔ API của công ty**. Bên trong công ty cũng có thể có ranh giới khác giữa gateway, dịch vụ và cơ sở dữ liệu. Kiểm tra token ở gateway hữu ích, nhưng dịch vụ nghiệp vụ vẫn phải kiểm soát quyền với **từng kiện hàng** vì gateway có thể chưa biết quan hệ phân công giao hàng.
+In the diagram, the clearest boundary is **partner ↔ company API**. Inside the company, additional boundaries may exist between gateway, services, and databases. Checking tokens at the gateway helps, yet the business service must still enforce **per-shipment authorization** because the gateway may not know shipment-to-partner assignments.
 
-Điểm cần ghi khi phân tích ranh giới gồm: nguồn gọi, chủ thể được xác thực, dữ liệu đầu vào, tài nguyên đích, quyền cần có, cơ chế kiểm chứng, dữ liệu trả ra và nhật ký cần giữ.
+When analyzing boundaries, record: caller origin, authenticated principal, input data, target resource, required permissions, verification mechanism, returned data, and required audit logs.
 
-## 4. Chuyển mức độ nhạy cảm và tin cậy thành phạm vi hợp đồng API
+## 4. Translating Sensitivity and Trust into API Contract Scope
 
-Mỗi luồng tích hợp nên trả lời được:
+Every integration flow should answer:
 
-**Ai** cần **dữ liệu nào**, để làm **nghiệp vụ gì**, trong **khoảng thời gian nào**, qua **thao tác nào**, và **điều kiện gì khiến truy cập bị từ chối**?
+**Who** needs **which data**, to perform **what business task**, during **which timeframe**, through **which operation**, and **what conditions deny access**?
 
-Ví dụ yêu cầu “đối tác cần thông tin đơn hàng” còn quá rộng. Một bản yêu cầu đã giới hạn rõ hơn:
+For instance, "the partner needs order information" is too broad. A better-scoped requirement states:
 
-> Ứng dụng của đối tác vận chuyển được đọc địa chỉ giao hàng và số điện thoại chuyển tiếp của **những kiện đã được phân công cho chính đối tác đó**, trong thời gian phục vụ giao hàng; không được xem giá vốn, lịch sử mua sắm, thông tin thanh toán hoặc đơn thuộc đối tác khác.
+> The shipping partner's application may read the delivery address and relay phone number of **packages currently assigned to that exact partner**, during the active delivery window; it must not view cost prices, purchase history, payment details, or orders belonging to other partners.
 
-Quy tắc này quyết định **cấu trúc response** và **logic phân quyền** chứ không chỉ quyết định việc có token hay không.
+This rule drives both **response structure** and **authorization logic**, not merely whether a token exists.
 
-### 4.1. Lập danh mục dữ liệu theo nhu cầu sử dụng
+### 4.1. Inventorying Data by Usage Need
 
-| Trường dữ liệu | Mục đích bên giao vận | Mức nhạy cảm minh họa | Quyết định về API |
+| Data Field | Partner Delivery Purpose | Illustrative Sensitivity | API Design Decision |
 | --- | --- | --- | --- |
-| `shipmentId` | Nhận diện kiện và đối chiếu trạng thái | Nội bộ hoặc mật tùy khả năng liên kết | Trả về cho đúng đối tác được phân công |
-| `deliveryAddress` | Giao kiện đúng nơi | Mật / dữ liệu cá nhân | Chỉ trả cho đối tác chịu trách nhiệm giao; giới hạn thời gian |
-| `relayPhone` | Liên hệ người nhận | Mật / dữ liệu liên hệ | Ưu tiên số chuyển tiếp có giới hạn hiệu lực nếu hệ thống hỗ trợ |
-| `deliveryWindow` | Sắp xếp tuyến giao | Nội bộ hoặc mật khi liên kết người nhận | Chỉ trả khoảng thời gian cần cho điều phối |
-| `customerPurchaseHistory` | Không cần cho việc giao kiện | Mật | **Không đưa vào API giao vận** |
-| `paymentCardData` | Không cần cho việc giao kiện | Đặc biệt nhạy cảm | **Không đưa vào API giao vận** |
-| `internalCost` | Không cần cho việc giao kiện | Bí mật kinh doanh | **Không đưa vào API giao vận** |
-| Token của dịch vụ | Chỉ dùng để xác thực request | Bí mật xác thực | Gửi ở kênh thích hợp, không nằm trong response nghiệp vụ |
+| `shipmentId` | Identify package and reconcile status | Internal or confidential depending on linkability | Return to the assigned partner |
+| `deliveryAddress` | Deliver package to the right destination | Confidential / personal data | Return only to responsible partner; time-bounded |
+| `relayPhone` | Contact recipient | Confidential / contact data | Prefer time-limited relay numbers if supported |
+| `deliveryWindow` | Plan delivery route | Internal or confidential if linked to recipient | Return only the time window needed for dispatch |
+| `customerPurchaseHistory` | Not needed for package delivery | Confidential | **Exclude from shipping API** |
+| `paymentCardData` | Not needed for package delivery | Highly sensitive | **Exclude from shipping API** |
+| `internalCost` | Not needed for package delivery | Trade secret | **Exclude from shipping API** |
+| Service token | Used only to authenticate requests | Authentication secret | Send via proper channel; never place in business response |
 
-Việc **tối thiểu hóa dữ liệu** nên diễn ra từ thiết kế: chọn các trường thực sự cần, tách endpoint cho mục đích khác nhau và tránh trả toàn bộ đối tượng cơ sở dữ liệu rồi trông chờ phía gọi tự bỏ bớt.
+**Data minimization** should happen at design time: pick only needed fields, split endpoints for distinct purposes, and avoid returning raw database objects while expecting callers to discard extras.
 
-### 4.2. Ví dụ request và response tối thiểu
+### 4.2. Minimal Request and Response Example
 
-Một endpoint giả định:
+A hypothetical endpoint:
 
 ```http
 GET /v1/shipments/SHP-5831/delivery-brief HTTP/1.1
@@ -162,7 +162,7 @@ Authorization: Bearer <access-token>
 Accept: application/json
 ```
 
-Phản hồi thành công **chỉ khi token đại diện đối tác được giao kiện**:
+Success response **only when the token represents the partner assigned to the shipment**:
 
 ```http
 HTTP/1.1 200 OK
@@ -185,66 +185,66 @@ Cache-Control: no-store
 }
 ```
 
-Các giá trị chỉ để minh họa; `relayPhone` trong ví dụ là dữ liệu dạng số chuyển tiếp đã được rút gọn để trình bày, không phải quy tắc định dạng cho một nhà cung cấp viễn thông. **Nếu bên giao hàng cần thực sự gọi điện**, hệ thống phải cung cấp số chuyển tiếp hoặc kênh liên lạc sử dụng được theo chính sách, thay vì chỉ trả số đã che không thể gọi.
+Values are illustrative; `relayPhone` here is shortened for presentation, not a formatting standard for any telecom carrier. **If the courier actually needs to place a call**, the system must supply a usable relay number or contact channel per policy rather than an uncallable masked string.
 
-`Cache-Control: no-store` là chỉ dẫn không lưu phản hồi trong cache tuân thủ HTTP; nó **không thay thế** cơ chế giới hạn lưu trữ trong ứng dụng đối tác. Phía đối tác vẫn cần tuân thủ hợp đồng về thời gian lưu và xóa dữ liệu.
+`Cache-Control: no-store` instructs HTTP-compliant caches not to store the response; it **does not replace** storage restrictions inside the partner's application. The partner must still honor contractual retention and deletion rules.
 
-### 4.3. Phân quyền phải gắn với đối tượng, không chỉ với loại endpoint
+### 4.3. Authorization Must Bind to Objects, Not Just Endpoints
 
-Giả sử ứng dụng Partner A có quyền `shipments:read-assigned`. Khi Partner A gọi một `shipmentId` thuộc Partner B, chỉ kiểm tra scope là chưa đủ: cả A và B đều có scope đọc kiện được phân công.
+Suppose Partner A has the scope `shipments:read-assigned`. When Partner A queries a `shipmentId` belonging to Partner B, checking the scope alone is insufficient: both A and B hold the scope to read assigned shipments.
 
-Điều kiện quyền cần là:
+The authorization rule must be:
 
 ```text
-được_đọc =
-    token_hợp_lệ
-    AND scope_chứa("shipments:read-assigned")
-    AND kiện_hàng.đối_tác_được_giao == đối_tác_từ_danh_tính_đã_xác_thực
-    AND kiện_hàng_còn_trong_giai_đoạn_được_phép_truy_cập
+can_read =
+    valid_token
+    AND scopes_include("shipments:read-assigned")
+    AND shipment.assigned_partner == partner_from_verified_identity
+    AND shipment_is_within_permitted_access_phase
 ```
 
-Đây là pseudocode, không phải cú pháp chính thức của ngôn ngữ phân quyền. Quan hệ “được giao” phải lấy từ nguồn tin cậy của dịch vụ, **không tin vào `partnerId` do client tự điền**. Nếu không kiểm tra quyền ở cấp tài nguyên, API có thể bị lỗi truy cập đối tượng trái phép (*Broken Object Level Authorization*, BOLA/IDOR).
+This is pseudocode, not official policy-engine syntax. The "assigned" relationship must come from the service's trusted source, **never trusting a `partnerId` supplied by the client**. Without resource-level authorization checks, the API is vulnerable to *Broken Object Level Authorization* (BOLA/IDOR).
 
-Về mặt hợp đồng, cần quy định rõ khi bị từ chối thì trả `403 Forbidden` hay che giấu sự tồn tại của tài nguyên bằng `404 Not Found` theo chính sách. Cả hai cách có thể phù hợp trong những thiết kế khác nhau; điều quan trọng là dùng nhất quán, tránh làm lộ thông tin qua khác biệt phản hồi và kiểm thử trường hợp truy cập chéo đối tác.
+In the contract, specify whether unauthorized access returns `403 Forbidden` or hides resource existence with `404 Not Found` per policy. Either choice can fit different designs; what matters is consistent usage, avoiding information leaks via differing responses, and testing cross-partner access attempts.
 
-## 5. Chọn biện pháp kiểm soát phù hợp với ranh giới tin cậy
+## 5. Choosing Controls Matched to Trust Boundaries
 
-Không có một lớp bảo vệ nào giải quyết mọi rủi ro. Có thể thiết kế phòng vệ nhiều lớp nhưng cần hiểu từng lớp bảo vệ điều gì.
+No single safeguard solves every risk. Defense in depth works best when you understand what each layer actually protects.
 
-| Biện pháp | Bảo vệ chính | Giới hạn cần nhớ |
+| Control | Primary Protection | Limit to Keep in Mind |
 | --- | --- | --- |
-| HTTPS/TLS | Bảo vệ dữ liệu trên đường truyền khỏi bị đọc hoặc sửa trái phép theo khả năng TLS | Không quyết định người gọi có quyền đọc bản ghi nào |
-| OAuth 2.0 access token hoặc credential phù hợp | Xác thực/ủy quyền cho ứng dụng theo cơ chế triển khai | Token có scope đúng vẫn có thể cần kiểm tra quyền trên từng tài nguyên |
-| mTLS khi cần xác thực hai chiều giữa workload | Xác minh danh tính kết nối giữa các hệ thống được cấu hình | Không thay thế kiểm tra quyền của người dùng hoặc đơn hàng |
-| Phân quyền theo tài nguyên, thuộc tính và ngữ cảnh | Giới hạn người gọi được thao tác lên dữ liệu cụ thể | Cần nguồn quan hệ và thuộc tính đáng tin cậy |
-| Chỉ trả trường cần thiết | Giảm lượng thông tin bị lộ trong response | Không bảo vệ được những trường nhạy cảm vẫn phải trả |
-| Mã hóa dữ liệu lưu trữ và quản lý khóa | Giảm rủi ro khi dữ liệu lưu trữ bị truy cập trái phép | Dịch vụ đã giải mã vẫn có thể xuất dữ liệu sai quyền |
-| Giới hạn tần suất, quota, chống dò tài nguyên | Giảm lạm dụng và hỗ trợ tính sẵn sàng | Không đủ ngăn việc một request có quyền sai lấy dữ liệu |
-| Log kiểm soát và audit | Phát hiện, điều tra truy cập hoặc sự cố | Log có thể trở thành nguồn rò rỉ nếu chứa token/dữ liệu nhạy cảm |
+| HTTPS/TLS | Protects data in transit from eavesdropping or tampering within TLS guarantees | Does not decide which records a caller may read |
+| OAuth 2.0 access token or appropriate credential | Authenticates/authorizes apps per deployment model | A token with a valid scope still requires per-resource checks |
+| mTLS for workload-to-workload auth | Verifies connection identity between configured systems | Does not replace end-user or order-level authorization |
+| Resource-, attribute-, and context-based authz | Restricts which operations callers may perform on specific data | Requires reliable sources for relationships and attributes |
+| Returning only required fields | Reduces data exposed in responses | Does not protect sensitive fields that still must be returned |
+| Encryption at rest and key management | Reduces risk if storage is accessed improperly | Authorized services decrypting data can still leak via wrong permissions |
+| Rate limits, quotas, anti-enumeration | Curbs abuse and supports availability | Cannot stop a misauthorized request from reading data |
+| Monitoring and audit logs | Detects and investigates access or incidents | Logs themselves become leak vectors if they contain tokens/PII |
 
-### 5.1. Kiểm soát danh tính và quyền
+### 5.1. Identity and Permission Controls
 
-Với tích hợp giữa các dịch vụ, cần phân biệt **danh tính ứng dụng** và **danh tính người dùng cuối**. Token dạng client credentials thường chứng minh ứng dụng được cấp quyền; nếu một thao tác còn phụ thuộc quyền người dùng cuối, phải có thiết kế bổ sung để xác thực và truyền ngữ cảnh người dùng một cách đáng tin cậy. Không lấy trường `userId` trong JSON làm bằng chứng người dùng đó đã xác thực.
+For service-to-service integrations, separate **application identity** from **end-user identity**. Client-credentials tokens prove an app is authorized; if an operation also depends on end-user permissions, add mechanisms to authenticate and propagate user context reliably. Never treat a `userId` field in JSON as proof that the user is authenticated.
 
-Nếu dùng OAuth 2.0, phải kiểm tra chữ ký hoặc theo cơ chế xác thực token phù hợp, nhà phát hành, người nhận dự kiến (audience), thời hạn và scope/claim liên quan. Chi tiết phụ thuộc loại token và kiến trúc, không thể áp dụng cùng một phép kiểm tra cho mọi kiểu credential.
+If using OAuth 2.0, validate signatures (or follow the appropriate token validation mechanism), issuer, audience, expiration, and relevant scopes/claims. Exact checks depend on token type and architecture; you cannot apply one validation check blindly to every credential type.
 
-**Nguyên tắc quyền tối thiểu:** token chỉ cần quyền đọc kiện được phân công thì không nên có quyền cập nhật giao hàng, xem thanh toán hay đọc toàn bộ đơn. Quyền truy cập cũng nên được thu hồi khi đối tác chấm dứt hợp tác, kết thúc phân công hoặc xảy ra sự cố.
+**Principle of least privilege:** a token meant only to read assigned packages must not permit updating delivery states, viewing payments, or reading all orders. Access must also be revoked when a partnership ends, an assignment finishes, or an incident occurs.
 
-### 5.2. Kiểm soát nội dung và luồng dữ liệu
+### 5.2. Content and Data-Flow Controls
 
-- **Đầu vào:** xác thực schema, giới hạn độ dài/kích thước, kiểm tra quyền, từ chối trường không được chấp nhận theo chính sách và không tin giá trị trạng thái do phía gọi tự khai báo.
-- **Đầu ra:** lựa chọn trường dựa trên mục đích và quyền; tránh trả thêm thông tin nội bộ trong lỗi, header hoặc log.
-- **Khi truyền:** dùng TLS phù hợp; với webhook nhận từ đối tác, cân nhắc xác minh chữ ký, timestamp, định danh sự kiện và chống phát lại theo hợp đồng.
-- **Khi lưu:** xác định thời hạn lưu, điều kiện xóa/thu hồi, bảo vệ bản sao và bản sao lưu; tránh ghi body có thông tin cá nhân vào log ứng dụng theo mặc định.
-- **Khi thay đổi:** xem xét lại phân loại và phân quyền mỗi lần thêm trường, endpoint, đối tác hoặc trường hợp sử dụng.
+- **Inbound:** validate schemas, enforce length/size limits, check permissions, reject disallowed fields per policy, and distrust client-asserted state values.
+- **Outbound:** select fields by purpose and permissions; avoid leaking internal details in errors, headers, or logs.
+- **In transit:** use proper TLS; for incoming webhooks from partners, consider signature verification, timestamps, event IDs, and replay protection per contract.
+- **At rest:** define retention windows, deletion/revocation triggers, replica and backup protection; avoid logging request/response bodies with personal data by default.
+- **On change:** re-review classification and authorization whenever adding fields, endpoints, partners, or use cases.
 
-Ký số webhook **không có nghĩa nội dung sự kiện luôn đúng nghiệp vụ**; chữ ký chỉ hỗ trợ kiểm tra nguồn gửi và tính toàn vẹn theo cơ chế ký. Server vẫn phải xác nhận sự kiện thuộc đối tượng hợp lệ và trạng thái chuyển đổi được phép.
+Signing webhooks **does not guarantee the event payload is business-valid**; signatures only help verify sender identity and integrity per the signing scheme. The server must still confirm the event targets a valid object and an allowed state transition.
 
-## 6. Ranh giới dữ liệu còn liên quan tới hành vi và độ tin cậy nghiệp vụ
+## 6. Data Boundaries Also Affect Business Behavior and Reliability
 
-Mức độ tin cậy không chỉ ảnh hưởng ai được **đọc** dữ liệu mà còn ảnh hưởng ai được **thay đổi** sự thật nghiệp vụ.
+Trust levels shape not only who may **read** data, but also who may **alter** business facts.
 
-Giả sử đối tác gọi:
+Suppose a partner calls:
 
 ```http
 POST /v1/shipments/SHP-5831/events HTTP/1.1
@@ -260,112 +260,112 @@ Idempotency-Key: event-partner-a-927
 }
 ```
 
-Một token hợp lệ chứng minh danh tính ứng dụng theo cơ chế xác thực, nhưng chưa đủ để khẳng định kiện hàng đã được giao. Hợp đồng cần nêu:
+A valid token proves application identity under the auth mechanism, yet it does not automatically confirm the package was delivered. The contract should specify:
 
-1. Partner A chỉ được gửi sự kiện cho kiện đang được phân công; Partner B bị từ chối.
-2. `type` chỉ được nhận những giá trị đã định nghĩa; `occurredAt` phải theo quy tắc thời gian và mức độ trễ được công bố.
-3. Sự kiện mới phải phù hợp trạng thái hiện có; chẳng hạn không tự động quay từ `DELIVERED` về `IN_TRANSIT` nếu không có nghiệp vụ hoàn tác.
-4. Khi yêu cầu lặp lại do mất phản hồi, cách chống trùng phải được quy định: phạm vi, thời hạn hiệu lực và hành vi khi dùng lại khóa cho payload khác.
-5. Khi phát hiện sai lệch giữa sự kiện đối tác và dữ liệu nội bộ, cần quy trình đối chiếu hoặc tranh chấp; không mặc định mọi dữ liệu từ hệ thống “đã tin cậy” đều đúng.
+1. Partner A may submit events only for shipments assigned to A; Partner B is rejected.
+2. `type` accepts only defined enum values; `occurredAt` must obey published timestamp and staleness rules.
+3. New events must fit current state; for example, do not silently revert from `DELIVERED` to `IN_TRANSIT` unless a return/reversal workflow exists.
+4. When requests repeat due to lost responses, deduplication rules must be defined: key scope, retention TTL, and conflict behavior if the same key carries a different payload.
+5. When discrepancies appear between partner events and internal records, establish a reconciliation or dispute workflow; never assume all data from a "trusted" system is infallible.
 
-Với các hệ thống tích hợp nhiều bên, việc đặt **nguồn dữ liệu có thẩm quyền** cho từng sự thật nghiệp vụ là quan trọng. Ví dụ, đơn hàng do hệ thống bán hàng sở hữu, còn một sự kiện quét tại điểm giao được đối tác vận chuyển cung cấp. API cần nêu hệ thống nào được phép tạo, xác nhận hoặc sửa từng thông tin, và bên còn lại sử dụng thông tin ấy với mức bảo đảm nào.
+In multi-party integrations, designating the **authoritative data source** for each business fact is vital. For instance, orders belong to the sales system, while delivery scan events are supplied by the shipping partner. The API must specify which system may create, confirm, or alter each piece of info, and with what guarantees the other party consumes it.
 
-### 6.1. Cân bằng bảo mật, độ tin cậy và hiệu năng
+### 6.1. Balancing Security, Reliability, and Performance
 
-Mỗi biện pháp kiểm soát có chi phí và tác động tới thời gian đáp ứng. Kiểm tra quyền theo tài nguyên có thể cần thêm truy vấn; mã hóa, kiểm soát chữ ký và ghi nhận audit cũng có chi phí. Nhưng bỏ qua kiểm tra quyền để giảm độ trễ là đánh đổi sai nếu API chia sẻ dữ liệu nhạy cảm.
+Every safeguard carries cost and latency impact. Resource-level authorization may require extra lookups; encryption, signature checks, and audit logging take CPU/I/O. Yet skipping permission checks to shave milliseconds is the wrong trade-off whenever APIs share sensitive data.
 
-Có thể tối ưu bằng cache **kết quả phân quyền với thời hạn và điều kiện thu hồi phù hợp**, thiết kế chỉ mục dữ liệu, giảm số trường trả về và giới hạn fan-out tới dịch vụ phụ thuộc. Phải tính tới nguy cơ cache trả dữ liệu cho nhầm đối tác, cache không được cập nhật khi kiện chuyển đơn vị giao hoặc token bị thu hồi. Với thông tin cá nhân, chính sách cache cần tương thích với yêu cầu bảo vệ và thời gian lưu dữ liệu.
+Optimizations include caching **authorization decisions with bounded TTLs and proper revocation triggers**, indexing lookup tables, trimming returned fields, and limiting fan-out to dependencies. Account for risks such as cached permissions serving the wrong partner or stale caches persisting after reassignment or token revocation. For personal data, caching policies must align with privacy and retention mandates.
 
-Khi đối tác gửi nhiều request hoặc hệ thống tạm lỗi, cần giới hạn tần suất, timeout và retry có kiểm soát; chỉ thử lại thao tác ghi khi tính idempotent hoặc cơ chế đối chiếu được xác định. Đó là phần hợp đồng hành vi và vận hành liên quan trực tiếp tới độ tin cậy của dữ liệu.
+When partners burst traffic or systems degrade, enforce rate limits, timeouts, and controlled retries; retry write operations only when idempotency or reconciliation mechanisms are established. Those behavioral and operational clauses directly underpin data reliability.
 
-## 7. Mẫu phân tích yêu cầu bảo mật cho một API tích hợp
+## 7. Security Requirements Analysis Template for an Integration API
 
-Trước khi chốt contract, hãy điền một phiếu khảo sát ngắn. Ví dụ đối với API đọc thông tin giao hàng:
+Before finalizing a contract, fill out a concise worksheet. Example for a delivery-info read API:
 
-| Câu hỏi | Câu trả lời mẫu |
+| Question | Sample Answer |
 | --- | --- |
-| Mục tiêu nghiệp vụ | Đối tác giao kiện đến đúng người nhận |
-| Ai là bên cung cấp? | Shipment Service của sàn bán hàng |
-| Ai là bên tiêu thụ? | Ứng dụng backend của đối tác vận chuyển được phê duyệt |
-| Chủ thể xác thực | Ứng dụng của đối tác qua cơ chế access token |
-| Tài nguyên được phép | Các kiện còn được phân công cho đối tác đó |
-| Trường cần chia sẻ | Mã kiện, địa chỉ giao, kênh liên hệ cần thiết, cửa sổ giao |
-| Trường phải loại trừ | Dữ liệu thẻ thanh toán, lịch sử mua hàng, giá vốn, bí mật hệ thống |
-| Điều kiện từ chối | Token sai/hết hạn; không đủ quyền; kiện thuộc đối tác khác; phân công đã hết hiệu lực |
-| Giới hạn dùng dữ liệu | Chỉ phục vụ giao hàng; thời gian giữ và xóa theo thỏa thuận đã xác nhận |
-| Theo dõi và điều tra | Nhật ký tối thiểu về danh tính đối tác, thao tác, tài nguyên, kết quả, thời điểm và request ID |
-| Thay đổi hợp đồng | Review lại mức nhạy cảm khi thêm trường hoặc mở rộng nhóm đối tác |
+| Business goal | Partner delivers package to the right recipient |
+| Who is the provider? | Marketplace's Shipment Service |
+| Who is the consumer? | Approved shipping partner's backend app |
+| Authenticated principal | Partner application via access token |
+| Permitted resources | Shipments currently assigned to that partner |
+| Fields to share | Shipment ID, delivery address, necessary contact channel, delivery window |
+| Fields to exclude | Payment card data, purchase history, cost prices, system secrets |
+| Rejection conditions | Invalid/expired token; insufficient permissions; shipment belongs to another partner; assignment expired |
+| Data usage limits | Delivery fulfillment only; retention and deletion per confirmed agreement |
+| Monitoring and investigation | Minimal audit logs covering partner ID, action, resource, outcome, timestamp, and request ID |
+| Contract changes | Re-review sensitivity when adding fields or onboarding new partner groups |
 
-Phiếu này giúp nhóm xác định yêu cầu nhưng chưa thay thế tài liệu chi tiết về chính sách lưu trữ, quyền dữ liệu hay các nghĩa vụ pháp lý có thể áp dụng.
+This worksheet helps teams clarify requirements, though it does not replace detailed policies on retention, data rights, or applicable legal compliance.
 
-### 7.1. Viết tiêu chí chấp nhận kiểm chứng được
+### 7.1. Writing Verifiable Acceptance Criteria
 
-Yêu cầu mơ hồ: “API cần bảo mật và chỉ cho đối tác xem dữ liệu cần thiết.”
+Vague requirement: "The API must be secure and only show partners necessary data."
 
-Có thể chuyển thành các tiêu chí cụ thể:
+This can be turned into concrete criteria:
 
-1. **Đúng danh tính:** request không có credential hợp lệ bị từ chối theo hợp đồng xác thực.
-2. **Đúng quyền trên tài nguyên:** Partner A đọc được kiện đang phân công cho A, nhưng không đọc được kiện thuộc B dù biết chính xác `shipmentId`.
-3. **Đúng phạm vi trường:** response thành công không có `paymentCardData`, `internalCost` hoặc `customerPurchaseHistory`.
-4. **Không rò rỉ qua lỗi:** lỗi không chứa token, dữ liệu cá nhân hoặc chi tiết hệ thống; thông tin về kiện không được phép được che theo chính sách đã chọn.
-5. **Đúng thời điểm:** sau khi quyền phân công được thu hồi, request mới không còn được phép đọc kiện theo giới hạn hiệu lực đã xác định.
-6. **Đúng chính sách quan sát:** log đủ để điều tra truy cập chéo đối tác nhưng không ghi nguyên access token và payload chứa thông tin nhạy cảm.
-7. **Đúng giới hạn vận hành:** khi vượt rate limit, phản hồi phù hợp và không tiết lộ dữ liệu của khách hàng khác.
+1. **Identity enforcement:** requests without valid credentials are rejected per the authentication contract.
+2. **Resource-level authorization:** Partner A can read shipments assigned to A, but cannot read shipments belonging to B even with the exact `shipmentId`.
+3. **Field scoping:** successful responses omit `paymentCardData`, `internalCost`, and `customerPurchaseHistory`.
+4. **No leaks via errors:** errors omit tokens, personal data, and internal stack traces; existence of unauthorized shipments is hidden per chosen policy.
+5. **Timely revocation:** after an assignment is revoked, new requests cannot read the shipment within the defined validity window.
+6. **Observable without leaks:** logs support investigating cross-partner access without recording raw access tokens or sensitive payloads.
+7. **Operational limits:** when rate limits are exceeded, responses follow policy without mixing data across callers.
 
-Cần thử cả trường hợp thành công và các trường hợp từ chối. Chỉ kiểm thử “có token thì trả 200” sẽ bỏ sót lỗi quyền theo từng kiện.
+Test both success and rejection paths. Testing only "with a token it returns 200" misses per-shipment authorization bugs.
 
-### 7.2. Ma trận kiểm thử tối thiểu
+### 7.2. Minimum Test Matrix
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expected Outcome |
 | --- | --- |
-| A gọi kiện đang giao cho A với quyền đọc phù hợp | `200`, đúng trường được công bố |
-| Không gửi hoặc gửi credential không hợp lệ | `401` theo cơ chế xác thực của API |
-| A gọi kiện thuộc B | `403` hoặc `404` theo chính sách che giấu đã công bố; không lộ nội dung kiện |
-| A có token đọc nhưng gọi thao tác cập nhật yêu cầu quyền ghi | Bị từ chối; không đổi trạng thái |
-| A gọi kiện vừa bị thu hồi phân công | Bị từ chối theo chính sách hiệu lực quyền |
-| Payload gửi sự kiện có trạng thái không hỗ trợ | Lỗi đầu vào/kiểm tra ngữ nghĩa phù hợp; không cập nhật dữ liệu |
-| Đối tác gọi vượt rate limit | `429` theo chính sách, không lẫn dữ liệu giữa request |
-| Log khi gặp lỗi từ chối | Có mã truy vết/metadata cần thiết, không có credential thô |
+| A reads a shipment assigned to A with proper read scope | `200`, exact published fields |
+| Missing or invalid credentials | `401` per API authentication contract |
+| A reads a shipment belonging to B | `403` or `404` per published hiding policy; no shipment content leaked |
+| A has read-only token but calls write update operation | Rejected; state unchanged |
+| A reads a shipment whose assignment was just revoked | Rejected per permission validity policy |
+| Payload sends event with unsupported status | Input/semantic validation error; data unchanged |
+| Partner exceeds rate limit | `429` per policy; no cross-request data bleed |
+| Logs on authorization failures | Include trace ID/metadata; zero raw credentials |
 
-Trong bài, mã `401`, `403`, `404` và `429` là những quy ước HTTP phổ biến. **Mã lỗi chi tiết và chính sách phản hồi cuối cùng phải được thống nhất trong hợp đồng API cụ thể**, bao gồm các trường hợp cố ý không tiết lộ sự tồn tại của tài nguyên.
+In this lesson, `401`, `403`, `404`, and `429` reflect standard HTTP conventions. **Exact error codes and final response policies must be settled in the specific API contract**, including cases that intentionally conceal resource existence.
 
-## 8. Vai trò và quy trình rà soát khi có thay đổi
+## 8. Roles and Review Process When Changes Occur
 
-Để việc phân loại không chỉ nằm trong một bảng tài liệu, cần đưa nó vào vòng đời API:
+To keep classification from gathering dust in a spreadsheet, embed it into the API lifecycle:
 
-- **Chủ sở hữu dữ liệu/nghiệp vụ** xác nhận mục đích chia sẻ, mức độ nhạy cảm, phạm vi đối tác và thời hạn sử dụng.
-- **Bên cung cấp API** triển khai schema, lọc trường, phân quyền cấp tài nguyên, xác thực, audit và giới hạn vận hành; kiểm thử cả đường thành công lẫn đường từ chối.
-- **Bên tiêu thụ API** chỉ sử dụng dữ liệu đúng mục đích, bảo quản credential, thực hiện nghĩa vụ lưu/xóa, giám sát lạm dụng và thông báo sự cố theo thỏa thuận.
-- **Bộ phận bảo mật, quyền riêng tư hoặc pháp lý** tham gia khi dữ liệu/luồng trao đổi cần đánh giá chuyên biệt theo chính sách hoặc quy định áp dụng.
+- **Data/business owners** confirm sharing purpose, sensitivity levels, partner scope, and retention periods.
+- **API providers** implement schemas, field filtering, resource-level authorization, authentication, auditing, and operational limits; test both success and rejection paths.
+- **API consumers** use data strictly for approved purposes, safeguard credentials, honor retention/deletion obligations, monitor misuse, and report incidents per agreement.
+- **Security, privacy, or legal teams** participate when data or flows require specialized review under policies or regulations.
 
-Các vai trò có thể do cùng một nhóm hoặc nhiều nhóm thực hiện; điều cần thiết là có người có thẩm quyền quyết định, người triển khai và kênh phối hợp.
+One team or several may fulfill these roles; what matters is having clear decision authorities, implementers, and coordination channels.
 
-Mỗi khi thêm trường như `recipientBirthDate`, mở API cho đối tác mới, cho phép xuất hàng loạt hoặc thay đổi thời hạn lưu dữ liệu, hãy xem xét lại **nhu cầu**, **phân loại**, **quan hệ tin cậy**, **quyền**, **mức ảnh hưởng** và **kiểm thử**. Trường tùy chọn mới có thể tương thích với schema cũ nhưng vẫn tạo rủi ro dữ liệu hoàn toàn mới.
+Whenever adding a field like `recipientBirthDate`, opening an API to a new partner, enabling bulk exports, or altering retention periods, re-evaluate **need**, **classification**, **trust relationships**, **permissions**, **impact**, and **tests**. A new optional field may stay backward-compatible with schemas yet introduce entirely new data risks.
 
-## 9. Các nhầm lẫn cần tránh
+## 9. Misconceptions to Avoid
 
-| Nhầm lẫn | Cách hiểu đúng hơn |
+| Misconception | Better Understanding |
 | --- | --- |
-| “API có HTTPS thì dữ liệu đã an toàn.” | TLS bảo vệ đường truyền; vẫn cần xác thực, phân quyền, tối thiểu hóa dữ liệu và bảo vệ nơi lưu. |
-| “Đối tác đã ký hợp đồng nên được xem toàn bộ đơn.” | Quyền phải gắn với mục đích, thao tác và tài nguyên cụ thể. |
-| “Dịch vụ nội bộ thì không cần phân quyền.” | Dịch vụ nội bộ cũng là một ranh giới tin cậy, có thể lỗi hoặc bị chiếm quyền. |
-| “Biết mã kiện hàng nghĩa là có quyền đọc kiện.” | Mã định danh là dữ liệu đầu vào, không phải bằng chứng phân quyền. |
-| “Ẩn vài ký tự là đã vô danh hóa.” | Thông tin vẫn có thể được liên kết với cá nhân hoặc bị lộ qua luồng khác. |
-| “Bản ghi hợp lệ theo schema tức là dữ liệu đáng tin.” | Schema không xác minh được quyền, nguồn sự thật hoặc hành vi nghiệp vụ. |
-| “Thêm trường mới chỉ là thay đổi response.” | Trường mới có thể tăng độ nhạy cảm, nghĩa vụ lưu trữ và rủi ro chia sẻ. |
-| “Log càng chi tiết càng an toàn.” | Log chứa token hoặc dữ liệu cá nhân có thể tạo một nguồn rò rỉ khác. |
+| "The API uses HTTPS, so data is secure." | TLS protects data in transit; authn, authz, data minimization, and storage protection are still needed. |
+| "Contracted partners may view all orders." | Permissions must bind to specific purposes, operations, and resources. |
+| "Internal services need no authorization." | Internal services also cross trust boundaries and can malfunction or be compromised. |
+| "Knowing a shipment ID grants read access." | Identifiers are input data, not proof of authorization. |
+| "Masking a few digits anonymizes data." | Records may still be linkable to individuals or leaked through other endpoints. |
+| "Schema-valid records mean trustworthy data." | Schemas cannot verify permissions, source of truth, or business validity. |
+| "Adding a field is just a response change." | New fields can raise sensitivity, retention duties, and sharing risks. |
+| "More detailed logs are always safer." | Logs holding tokens or PII create another leak vector. |
 
-## 10. Bài tập tình huống
+## 10. Case Study
 
-Một ứng dụng chăm sóc khách hàng bên ngoài đề nghị tích hợp API tìm kiếm đơn theo **số điện thoại**. Họ muốn API trả mọi đơn khớp số điện thoại, gồm địa chỉ, giá trị thanh toán, lịch sử trao đổi và trạng thái giao hàng.
+An external customer support app asks for an API to search orders by **phone number**. They want the API to return every order matching that phone number, including addresses, payment amounts, communication history, and delivery statuses.
 
-Hãy phân tích theo bốn bước:
+Analyze across four steps:
 
-1. **Mục đích và dữ liệu:** cần xác minh đơn nào và hỗ trợ tác vụ nào? Có thực sự cần mọi đơn, địa chỉ đầy đủ hay lịch sử thanh toán không?
-2. **Ranh giới tin cậy:** ứng dụng bên ngoài đại diện cho ai? Nhân viên chăm sóc khách hàng, người mua hay một dịch vụ đối tác? Làm sao chứng minh quan hệ với từng đơn?
-3. **Hợp đồng và kiểm soát:** nên thiết kế tìm kiếm theo ngữ cảnh đã xác thực, giới hạn kết quả, lọc trường theo quyền, tránh dò số điện thoại, quy định lỗi và log thế nào?
-4. **Kiểm thử:** nếu nhân viên chỉ có quyền hỗ trợ khu vực A truy vấn đơn thuộc khu vực B thì hệ thống có từ chối không? Nếu token bị thu hồi thì request mới còn được truy cập không?
+1. **Purpose and data:** which orders must be verified and which tasks supported? Are all orders, full addresses, and payment histories genuinely needed?
+2. **Trust boundary:** whom does the external app represent? A support agent, a buyer, or a partner service? How is the relationship to each order proven?
+3. **Contract and controls:** how should search be scoped to authenticated context, results capped, fields filtered by permissions, phone enumeration prevented, and errors/logs defined?
+4. **Testing:** if an agent is authorized only for Region A and queries Region B orders, does the system reject it? If a token is revoked, can subsequent requests still access data?
 
-Một phương án có thể là cho phép truy vấn những đơn nằm trong **phạm vi được phân công** của phiên làm việc đã xác thực, trả trước thông tin tối thiểu để xác định đơn, sau đó chỉ cấp thêm dữ liệu khi nghiệp vụ và quyền chứng minh là cần thiết. Cách triển khai cụ thể phụ thuộc quy trình CSKH, chính sách dữ liệu và yêu cầu của tổ chức; không nên cho rằng biết số điện thoại là đủ để chứng minh quyền truy cập.
+One viable design restricts queries to orders within the **assigned scope** of an authenticated session, returns minimal summary fields first to identify the order, and releases additional data only when business tasks and permissions justify it. Specifics depend on support workflows, data policies, and organizational rules; never treat knowing a phone number as proof of authorization.
 
-Khi thiết kế API như **hợp đồng giao tiếp giữa các hệ thống**, phân loại dữ liệu giúp xác định **được phép chia sẻ điều gì**, còn phân tích mức độ tin cậy giúp xác định **ai được làm gì trong hoàn cảnh nào**. Hai kết quả này cần được phản ánh vào request/response, quyền truy cập cấp tài nguyên, mã lỗi, chính sách lưu trữ, giới hạn vận hành và kiểm thử. Một API phù hợp nhu cầu tích hợp phải hữu ích cho bên gọi đồng thời giữ đúng ranh giới dữ liệu mà các bên đã thống nhất.
+When designing APIs as **communication contracts between systems**, data classification establishes **what may be shared**, while trust analysis establishes **who may do what under what conditions**. Both must materialize in request/response shapes, resource-level authorization, error codes, retention policies, operational limits, and tests. A well-scoped API serves callers effectively while upholding agreed data boundaries.

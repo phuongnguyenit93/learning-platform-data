@@ -1,29 +1,29 @@
-# Dùng kiểm tra trước khi ghi thay cho ràng buộc duy nhất
+# Using Check-Before-Write Instead of a Unique Constraint
 
-> **Chương:** Lỗi thiết kế  
-> **Phạm vi:** `DATA_PERSISTENCE_FUNDAMENTALS` — hiểu tính bền vững và tính đúng đắn của dữ liệu trong Java, từ mô hình dữ liệu, schema, truy vấn, chỉ mục, transaction, cô lập và đồng thời đến thiết kế repository, bảo mật, migration, vận hành và kiểm thử.
+> **Chapter:** Design Pitfalls  
+> **Scope:** `DATA_PERSISTENCE_FUNDAMENTALS` — understanding data durability and correctness in Java, from data modeling, schemas, queries, indexes, transactions, isolation, and concurrency to repository design, security, migrations, operations, and testing.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích lỗi **time-of-check to time-of-use (TOCTOU)** khi ứng dụng thực hiện `SELECT` để kiểm tra rồi mới `INSERT` hoặc `UPDATE`.
-2. Chứng minh vì sao hai transaction có thể cùng thấy “chưa tồn tại” ở PostgreSQL `READ COMMITTED` và cùng thử ghi một giá trị dù ứng dụng đã kiểm tra rất kỹ.
-3. Đặt **unique constraint/unique index trong database** làm cơ chế bảo vệ bất biến duy nhất, đồng thời giữ precheck ở tầng Java như một tiện ích trải nghiệm nếu cần.
-4. Thiết kế thao tác `INSERT ... ON CONFLICT`, phân loại `SQLSTATE 23505`, xử lý transaction rollback và idempotency mà không che giấu lỗi cạnh tranh.
-5. Xác định phạm vi duy nhất theo tenant, trạng thái đang hoạt động, quy tắc chữ hoa/thường, `NULL` và dữ liệu lịch sử.
-6. Viết integration test có hai transaction/connection thật và lập kế hoạch thêm ràng buộc duy nhất vào bảng đang chứa dữ liệu mà không làm mất thông tin nghiệp vụ.
+1. Explain the **time-of-check to time-of-use (TOCTOU)** pitfall when an application executes `SELECT` to check before `INSERT` or `UPDATE`.
+2. Demonstrate why two transactions can both observe "does not exist yet" under PostgreSQL `READ COMMITTED` and both try to write the same value despite careful application checks.
+3. Place a **database unique constraint/unique index** as the enforcement mechanism for uniqueness invariants, while optionally keeping Java-layer prechecks for user experience.
+4. Design `INSERT ... ON CONFLICT` operations, classify `SQLSTATE 23505`, and handle transaction rollbacks and idempotency without masking concurrency errors.
+5. Scope uniqueness properly by tenant, active state, case sensitivity rules, `NULL`, and historical data.
+6. Write integration tests with two real transactions/connections and plan adding unique constraints to populated tables without losing business information.
 
-## 1. Bất biến phải được bảo vệ ở nơi mọi writer đều đi qua
+## 1. Invariants Must Be Enforced Where All Writers Meet
 
-Giả sử hệ thống bán vé cho phép khách giữ một ghế trong một sự kiện. Quy tắc nghiệp vụ là:
+Suppose a ticketing system lets customers reserve a seat for an event. The business rule is:
 
-> Với cùng một sự kiện, tại một thời điểm, **một ghế chỉ được thuộc về tối đa một đặt chỗ còn hiệu lực**.
+> For the same event, at any given time, **one seat may belong to at most one active booking**.
 
-Một API Java có thể triển khai kiểu:
+A Java API might be implemented like:
 
 ```java
-// PHẢN VÍ DỤ: không an toàn dưới concurrency nếu DB không có UNIQUE.
+// COUNTEREXAMPLE: unsafe under concurrency if the DB lacks UNIQUE.
 public BookingResult reserve(long eventId, String seatCode, long userId) {
     if (repository.existsByEventIdAndSeatCode(eventId, seatCode)) {
         return BookingResult.alreadyBooked();
@@ -34,60 +34,60 @@ public BookingResult reserve(long eventId, String seatCode, long userId) {
 }
 ```
 
-Trình tự này có vẻ hợp lý khi chỉ có một request. Nhưng trong ứng dụng thực, nhiều thread, pod, job, script migration hoặc consumer có thể đồng thời ghi cùng database.
+This sequence looks reasonable for a single request. In real applications, however, multiple threads, pods, jobs, migration scripts, or consumers can concurrently write to the same database.
 
-**Sai lầm thiết kế** không nằm ở việc hỏi “ghế đã có chưa”; nó nằm ở việc **xem câu trả lời ấy là bằng chứng rằng đến lúc ghi ghế vẫn chưa có**. Câu `SELECT` chỉ phản ánh một thời điểm hoặc snapshot; từ đó tới câu `INSERT` có thể đã có một transaction khác thay đổi dữ liệu.
+The **design flaw** is not asking "is the seat taken yet?"; it is **treating that answer as proof that by the time of the write, the seat is still available**. A `SELECT` reflects only a moment or snapshot; between it and `INSERT`, another transaction may have modified the data.
 
-Điểm quan trọng: bất biến duy nhất phải được **database cưỡng chế** bằng constraint/index có phạm vi đúng, vì đây là nơi tất cả writer cùng gặp nhau.
+Key point: uniqueness invariants must be **enforced by the database** with a properly scoped constraint/index, because that is where all writers converge.
 
-## 2. Race TOCTOU: cả hai request cùng qua bước kiểm tra
+## 2. TOCTOU Race: Both Requests Pass the Check
 
-Tình huống với hai transaction T1 và T2, ban đầu ghế A12 của sự kiện 9 chưa được đặt:
+Scenario with two transactions T1 and T2, initially seat A12 of event 9 is unbooked:
 
-| Thời điểm | Transaction T1 | Transaction T2 |
+| Step | Transaction T1 | Transaction T2 |
 | --- | --- | --- |
 | 1 | `BEGIN` | `BEGIN` |
-| 2 | `SELECT ... WHERE event_id=9 AND seat_code='A12'` → không có hàng | |
-| 3 | | `SELECT ...` → cũng không có hàng |
+| 2 | `SELECT ... WHERE event_id=9 AND seat_code='A12'` -> no row | |
+| 3 | | `SELECT ...` -> also no row |
 | 4 | `INSERT (9, 'A12', ...)` | |
 | 5 | | `INSERT (9, 'A12', ...)` |
 | 6 | `COMMIT` | `COMMIT` |
 
-Nếu schema **không có ràng buộc duy nhất** tương ứng, cả hai hàng có thể được lưu. Dù cả hai câu `SELECT` đúng tại lúc đọc, kết quả cuối vẫn vi phạm bất biến.
+If the schema **lacks the corresponding unique constraint**, both rows can be persisted. Even though both `SELECT` statements were accurate when read, the final outcome violates the invariant.
 
 ```mermaid
 sequenceDiagram
     participant A as Request A / T1
     participant DB as PostgreSQL
     participant B as Request B / T2
-    A->>DB: SELECT ghế A12 → chưa có
-    B->>DB: SELECT ghế A12 → chưa có
-    A->>DB: INSERT ghế A12
-    B->>DB: INSERT ghế A12
-    Note over DB: Nếu thiếu UNIQUE, có thể có hai booking
+    A->>DB: SELECT seat A12 -> not found
+    B->>DB: SELECT seat A12 -> not found
+    A->>DB: INSERT seat A12
+    B->>DB: INSERT seat A12
+    Note over DB: Without UNIQUE, two bookings may exist
     A->>DB: COMMIT
     B->>DB: COMMIT
 ```
 
-Đây là lỗi **kiểm tra ở một thời điểm, sử dụng kết quả ở thời điểm khác** (*time-of-check to time-of-use*). Không cần kẻ tấn công; traffic hợp lệ cũng đủ tạo ra race.
+This is a **time-of-check to time-of-use** bug. No attacker is required; normal legitimate traffic is enough to trigger the race.
 
-### 2.1. Đặt hai câu trong `@Transactional` có giải quyết không?
+### 2.1. Does Wrapping Both Statements in `@Transactional` Solve It?
 
-Không, **chỉ đặt `SELECT` và `INSERT` trong một transaction chưa đủ**.
+No, **placing `SELECT` and `INSERT` inside one transaction is not enough**.
 
-Trong PostgreSQL `READ COMMITTED`, mỗi statement thường nhìn dữ liệu đã commit phù hợp snapshot của statement. T1 và T2 có thể cùng quan sát chưa có hàng trước khi bên nào commit. Không có unique constraint thì transaction không tự suy ra một ràng buộc nghiệp vụ “chỉ một ghế A12”.
+In PostgreSQL `READ COMMITTED`, each statement typically sees committed data matching that statement's snapshot. T1 and T2 can both observe no row existing before either commits. Without a unique constraint, a transaction does not invent a business rule saying "only one seat A12".
 
-Ở `REPEATABLE READ`, việc thấy một snapshot nhất quán của mỗi transaction cũng **không tự tạo unique constraint**. `SERIALIZABLE` của PostgreSQL có thể phát hiện những lịch trình không tương đương thực thi tuần tự và abort một transaction, nhưng ứng dụng vẫn phải xử lý `40001`/retry, cấu hình isolation đúng cho mọi writer và xác định phạm vi đọc. **Constraint vẫn là cách trực tiếp, rõ ràng và bền vững nhất để bảo vệ tính duy nhất**.
+Under `REPEATABLE READ`, seeing a consistent per-transaction snapshot also **does not create a unique constraint**. PostgreSQL `SERIALIZABLE` can detect non-serializable schedules and abort one transaction, yet the application still must handle `40001`/retries, configure proper isolation across all writers, and carefully define read scope. **A constraint remains the most direct, explicit, and durable way to protect uniqueness.**
 
-### 2.2. `SELECT ... FOR UPDATE` có khóa được hàng chưa tồn tại?
+### 2.2. Can `SELECT ... FOR UPDATE` Lock a Nonexistent Row?
 
-`SELECT ... FOR UPDATE` khóa **những hàng hiện hữu** mà truy vấn chọn được. Nếu ghế A12 chưa có hàng, một câu `SELECT` không trả dòng nào thì không có hàng A12 để khóa theo cách ấy.
+`SELECT ... FOR UPDATE` locks **existing rows** selected by the query. If seat A12 has no row yet, a `SELECT` returning zero rows has no A12 row to lock that way.
 
-Có thể xây giao thức với **guard row**, advisory lock hoặc transaction serializable, nhưng chúng có tiền đề và quy tắc xử lý riêng. Không thay chúng bằng lời khẳng định “cứ `FOR UPDATE` trước `INSERT` là đủ”. Dù dùng khóa để tối ưu luồng nghiệp vụ, nên giữ unique constraint ở DB để bảo vệ cả những writer không tuân theo cùng giao thức khóa.
+Protocols can be built with **guard rows**, advisory locks, or serializable transactions, but they have their own prerequisites and handling rules. Never replace them with the claim "just run `FOR UPDATE` before `INSERT`". Even when locking to optimize a business flow, keep the DB unique constraint to protect against writers not following the same locking protocol.
 
-## 3. Schema đúng: ràng buộc duy nhất thuộc database
+## 3. Correct Schema: Uniqueness Constraint Belongs in the Database
 
-Ví dụ cơ bản với PostgreSQL, chỉ xét đặt ghế chưa có chức năng hủy:
+Basic PostgreSQL example, considering seat booking without cancellation yet:
 
 ```sql
 CREATE TABLE seat_booking (
@@ -102,12 +102,12 @@ CREATE TABLE seat_booking (
 );
 ```
 
-Hai ràng buộc có **hai ý nghĩa khác nhau**:
+The two constraints carry **two distinct meanings**:
 
-- `UNIQUE (event_id, seat_code)` đảm bảo mỗi ghế thuộc một sự kiện không được đặt hai lần trong mô hình này. Ghế A12 của sự kiện 9 không xung đột ghế A12 của sự kiện 10.
-- `UNIQUE (request_id)` bảo đảm cùng một mã yêu cầu không thể tạo hai booking. Nó hỗ trợ idempotency nhưng **chưa tự biến API thành idempotent**: còn phải đối chiếu payload và trả lại kết quả đã commit.
+- `UNIQUE (event_id, seat_code)` ensures each seat in an event cannot be booked twice in this model. Seat A12 of event 9 does not conflict with seat A12 of event 10.
+- `UNIQUE (request_id)` ensures the same request ID cannot create two bookings. It supports idempotency, though **does not automatically make the API idempotent**: you must also compare payloads and return the committed result.
 
-Database sẽ làm phép phân xử cạnh tranh trong cơ chế unique index/constraint. Nếu hai transaction đồng thời `INSERT` cùng `(event_id, seat_code)`, PostgreSQL không thể cho **cả hai bản ghi xung đột** cùng commit. Một transaction có thể phải chờ transaction kia; sau khi biết kết quả, nó được phép tiếp tục hoặc nhận lỗi unique/conflict theo câu lệnh và trạng thái transaction.
+The database arbitrates contention inside its unique index/constraint mechanism. If two transactions concurrently `INSERT` the same `(event_id, seat_code)`, PostgreSQL cannot allow **both conflicting records** to commit. One transaction may have to wait on the other; once the outcome is known, it proceeds or receives a unique/conflict error depending on the statement and transaction state.
 
 ```sql
 -- Transaction A
@@ -116,48 +116,48 @@ INSERT INTO seat_booking
 VALUES
     (9, 'A12', 101, '11111111-1111-4111-8111-111111111111');
 
--- Transaction B: cũng cố lấy A12 của sự kiện 9.
--- Nếu không dùng ON CONFLICT, unique violation có thể xuất hiện.
+-- Transaction B: also tries to take A12 of event 9.
+-- Without ON CONFLICT, a unique violation may occur.
 INSERT INTO seat_booking
     (event_id, seat_code, user_id, request_id)
 VALUES
     (9, 'A12', 102, '22222222-2222-4222-8222-222222222222');
 ```
 
-**Không cần chạy `SELECT COUNT(*)` trước để constraint hoạt động.** Mọi câu ghi hợp lệ đều được database kiểm tra.
+**There is no need to run `SELECT COUNT(*)` beforehand for the constraint to work.** Every valid write statement is checked by the database.
 
-### 3.1. `UNIQUE` khác `PRIMARY KEY` thế nào?
+### 3.1. How Does `UNIQUE` Differ From `PRIMARY KEY`?
 
-- `PRIMARY KEY` định danh duy nhất một hàng và yêu cầu các cột khóa không null.
-- `UNIQUE` bảo vệ một hoặc nhiều khóa nghiệp vụ, ví dụ `(event_id, seat_code)`, có thể khác khóa chính `booking_id`.
-- Trong PostgreSQL, unique constraint thường được hỗ trợ bởi unique B-tree index tương ứng.
-- Có thể có nhiều ràng buộc duy nhất trên cùng bảng nếu chúng thể hiện **các bất biến độc lập**; mỗi index đi kèm chi phí ghi, dung lượng và bảo trì.
+- `PRIMARY KEY` uniquely identifies a row and requires key columns to be non-null.
+- `UNIQUE` protects one or more business keys, such as `(event_id, seat_code)`, which may differ from the primary key `booking_id`.
+- In PostgreSQL, a unique constraint is typically backed by a corresponding unique B-tree index.
+- A table can have multiple unique constraints representing **independent invariants**; each index adds write, storage, and maintenance costs.
 
-Không dùng `booking_id` tự tăng làm bằng chứng không thể có hai ghế giống nhau. Hai bản ghi cùng `event_id` và `seat_code` vẫn có `booking_id` khác nhau nếu thiếu unique constraint nghiệp vụ.
+Do not treat auto-incrementing `booking_id` as proof that two identical seats cannot exist. Two rows with the same `event_id` and `seat_code` still have distinct `booking_id` values if the business unique constraint is missing.
 
-## 4. Precheck vẫn có chỗ đứng, nhưng không được làm trọng tài
+## 4. Prechecks Still Have a Role, Just Not as Referee
 
-Ứng dụng có thể kiểm tra trước để hiển thị “ghế đang được giữ” mà không cần làm một `INSERT` thất bại trong mọi trường hợp phổ biến. Điều đó chỉ là **gợi ý trải nghiệm**, không phải lớp kiểm soát tính đúng đắn.
+An application can check beforehand to display "seat currently taken" without failing an `INSERT` in common flows. That is strictly a **UX hint**, not a correctness layer.
 
-Một mô hình đúng:
+A sound flow:
 
 ```mermaid
 flowchart TD
-    A["Nhận request đặt ghế"] --> B["Validate đầu vào và quyền"]
-    B --> C["Tùy chọn: hiển thị trạng thái ghế"]
-    C --> D["INSERT trong transaction"]
-    D --> E{"Unique constraint cho phép?"}
-    E -- "Có" --> F["COMMIT và trả booking"]
-    E -- "Không" --> G["409 Conflict / xử lý idempotency"]
+    A["Receive seat booking request"] --> B["Validate input and authorization"]
+    B --> C["Optional: display seat status"]
+    C --> D["INSERT inside transaction"]
+    D --> E{"Does unique constraint allow?"}
+    E -- "Yes" --> F["COMMIT and return booking"]
+    E -- "No" --> G["409 Conflict / handle idempotency"]
 ```
 
-Nếu câu `SELECT` trả “chưa có” nhưng `INSERT` trả conflict vì transaction khác vừa thắng, kết quả hợp lệ là **ghế đã hết**. Không nên coi đó là lỗi hạ tầng ngẫu nhiên và lập tức thử lại vô hạn.
+If `SELECT` returned "available" yet `INSERT` returned conflict because another transaction just won, the valid outcome is **seat unavailable**. Do not treat it as a random infrastructure error and blindly retry forever.
 
-Nếu chỉ cần biết “thử đặt ghế có thành công hay không”, một câu `INSERT ... ON CONFLICT` thường đơn giản hơn hai round-trip `SELECT` rồi `INSERT`, đồng thời loại bỏ khe hở giữa kiểm tra và ghi.
+If you only need to know "did the booking attempt succeed?", a single `INSERT ... ON CONFLICT` is often simpler than two round trips (`SELECT` then `INSERT`), while eliminating the gap between checking and writing.
 
-## 5. PostgreSQL `ON CONFLICT`: thao tác cạnh tranh ở cấp database
+## 5. PostgreSQL `ON CONFLICT`: Contention Handling at the Database Level
 
-Đối với bài toán giữ ghế, ta muốn “thêm nếu chưa có; nếu ghế đã có thì trả thất bại nghiệp vụ”. PostgreSQL hỗ trợ:
+For seat reservation, we want "insert if absent; if already taken, return a business failure." PostgreSQL supports:
 
 ```sql
 INSERT INTO seat_booking
@@ -168,20 +168,20 @@ ON CONFLICT (event_id, seat_code) DO NOTHING
 RETURNING booking_id;
 ```
 
-Hành vi:
+Behavior:
 
-- Trả **một hàng** `booking_id` khi insert thành công.
-- Trả **không có hàng** khi gặp conflict trên ràng buộc phù hợp với `(event_id, seat_code)` và chọn `DO NOTHING`.
-- Nếu đụng ràng buộc **khác**, ví dụ `uq_booking_request`, câu lệnh vẫn có thể báo lỗi `23505`, vì conflict target đang chỉ định ràng buộc của ghế.
+- Returns **one row** (`booking_id`) when insert succeeds.
+- Returns **zero rows** upon conflict on the constraint matching `(event_id, seat_code)` with `DO NOTHING`.
+- Hitting a **different** constraint, such as `uq_booking_request`, can still raise error `23505`, because the conflict target specifies only the seat constraint.
 
-Đừng nhầm `DO NOTHING` với “mọi lỗi đều được nuốt”. Nó chỉ xử lý conflict theo phạm vi đã khai báo. `RETURNING` giúp ứng dụng phân biệt **đã tạo booking** với **không tạo do conflict**, thay vì coi kết quả 0 hàng là đã giữ ghế thành công.
+Do not mistake `DO NOTHING` for "all errors are swallowed". It handles conflicts only for the declared target. `RETURNING` lets the application distinguish **booking created** from **not created due to conflict**, rather than treating 0 rows as a successful reservation.
 
-### 5.1. Dùng `DO UPDATE` không phải lúc nào cũng hợp lý
+### 5.1. Using `DO UPDATE` Is Not Always Appropriate
 
-Một câu:
+A statement like:
 
 ```sql
--- PHẢN VÍ DỤ VỀ NGHIỆP VỤ: không dùng để chiếm ghế của người khác.
+-- BUSINESS COUNTEREXAMPLE: do not use to steal someone else's seat.
 INSERT INTO seat_booking
     (event_id, seat_code, user_id, request_id)
 VALUES
@@ -190,19 +190,19 @@ ON CONFLICT (event_id, seat_code)
 DO UPDATE SET user_id = EXCLUDED.user_id;
 ```
 
-Có thể chạy thành công nhưng lại **đổi chủ ghế A12 sang người đến sau**, vi phạm mong đợi nghiệp vụ. `UPSERT` không tự đồng nghĩa với đúng.
+May succeed SQL-wise yet **reassign seat A12 to the later arrival**, violating business expectations. `UPSERT` does not automatically mean correct.
 
-`ON CONFLICT DO UPDATE` phù hợp với một số nghiệp vụ cập nhật trạng thái/số đếm mà việc ghi đè đã được định nghĩa rõ; phải xem xét điều kiện, kiểm soát đồng thời và side effect. Với ghế chỉ được đặt một lần, `DO NOTHING` hoặc unique violation rồi trả `409 Conflict` thường là ý nghĩa đúng hơn.
+`ON CONFLICT DO UPDATE` fits certain status/counter updates where overwriting is explicitly defined; preconditions, concurrency control, and side effects must still be evaluated. For a seat booked once, `DO NOTHING` or a unique violation mapped to `409 Conflict` is usually the intended semantics.
 
-### 5.2. Đừng truy vấn dữ liệu sau conflict trong cùng statement rồi mặc định nhìn thấy đối thủ
+### 5.2. Do Not Query Right After Conflict in the Same Statement Expecting to See the Winner
 
-Trong `READ COMMITTED`, `INSERT ... ON CONFLICT DO NOTHING` có thể không insert vì conflict với một transaction đồng thời mà **snapshot của chính statement chưa nhìn thấy hàng của transaction ấy**. Vì thế không nên mặc định một `SELECT` gắn trong cùng statement/CTE sẽ luôn tìm thấy booking gây conflict.
+Under `READ COMMITTED`, `INSERT ... ON CONFLICT DO NOTHING` can skip inserting due to conflict with a concurrent transaction whose **row is not yet visible to the current statement's snapshot**. Therefore, do not assume a `SELECT` inside the same statement/CTE will always find the conflicting booking.
 
-Nếu cần phân biệt “request ID cũ của tôi” với “người khác đã giữ ghế”, hãy thực hiện một **statement đọc mới sau khi kết quả conflict được xác định**, trên nguồn chuẩn và trong transaction thích hợp. Đồng thời dùng khóa yêu cầu bền vững để tránh lặp thao tác sau mất kết nối khi commit.
+If you need to distinguish "my old request ID" from "someone else took the seat", execute a **fresh read statement after the conflict outcome is known**, against the authoritative source and within an appropriate transaction. Also use a durable request key to avoid repeating operations after a commit disconnect.
 
-## 6. Java/Spring JDBC: để database quyết định
+## 6. Java/Spring JDBC: Letting the Database Decide
 
-Một repository có thể trả `OptionalLong` dựa trên `RETURNING`, không cần tự kiểm tra `exists` trước.
+A repository can return `OptionalLong` based on `RETURNING`, without checking `exists` beforehand.
 
 ```java
 import java.util.List;
@@ -245,7 +245,7 @@ public class SeatBookingRepository {
 }
 ```
 
-Service điều phối giao dịch và kết quả:
+Service coordinating transaction and outcome:
 
 ```java
 import java.util.UUID;
@@ -281,21 +281,21 @@ public class SeatReservationService {
 }
 ```
 
-Ở ứng dụng thực tế:
+In a real application:
 
-- `userId` phải đến từ **ngữ cảnh đã xác thực**, không tin một tham số client tự khai báo.
-- `seatCode` phải được chuẩn hóa theo hợp đồng nghiệp vụ (ví dụ cùng chấp nhận `a12` và `A12` hay không), nhất quán giữa Java và DB.
-- `@Transactional` cần được gọi **qua Spring proxy**, có transaction manager và `DataSource` phù hợp; không gọi `this.reserve(...)` rồi tin rằng transaction được kích hoạt trong cấu hình proxy thông thường.
-- `SeatAlreadyBookedException` có thể được ánh xạ ra HTTP `409 Conflict`. Khi method trả về từ proxy và commit thành công, client nhận booking ID; nhưng nếu mất kết nối quanh commit, kết quả có thể **chưa xác định**.
-- Ràng buộc unique trên `request_id` vẫn có thể ném `DuplicateKeyException` khi retry cùng request. Phần 8 trình bày giao thức trả kết quả cũ; không coi đoạn code trên là idempotency API hoàn chỉnh.
+- `userId` must come from an **authenticated context**, never trusting a client-declared parameter.
+- `seatCode` must be normalized per business contract (e.g., whether `a12` and `A12` count as the same), consistently between Java and DB.
+- `@Transactional` must be invoked **through the Spring proxy**, with matching transaction manager and `DataSource`; never call `this.reserve(...)` assuming transactions trigger under standard proxy config.
+- `SeatAlreadyBookedException` can map to HTTP `409 Conflict`. When the method returns through the proxy and commits cleanly, the client receives the booking ID; however, if connectivity drops around commit, the outcome may be **unknown**.
+- The unique constraint on `request_id` can still throw `DuplicateKeyException` on retries of the same request. Section 8 covers the protocol for returning the prior result; do not treat the snippet above as a complete idempotency API.
 
-**Lợi ích chính:** dù hai pod cùng gọi `tryInsert` với ghế A12, database đảm bảo chỉ một booking hợp lệ được tạo. Hành vi này không phụ thuộc JVM synchronization hay việc hai request đi qua cùng instance.
+**Main benefit:** even if two pods call `tryInsert` simultaneously for seat A12, the database guarantees at most one valid booking is created. This behavior does not depend on JVM synchronization or both requests hitting the same instance.
 
-## 7. Khi dùng JPA/Spring Data JPA, có khác không?
+## 7. Does Using JPA/Spring Data JPA Change Anything?
 
-Spring Data JPA giúp nạp/lưu entity, nhưng `existsByEventIdAndSeatCode(...)` theo sau bởi `save(...)` **vẫn có race tương tự**. Persistence context/dirty checking không phải unique constraint.
+Spring Data JPA helps load/save entities, yet `existsByEventIdAndSeatCode(...)` followed by `save(...)` **still has the exact same race**. Persistence context/dirty checking is not a unique constraint.
 
-Ví dụ entity ánh xạ ràng buộc:
+Example entity mapping constraints:
 
 ```java
 import jakarta.persistence.Column;
@@ -337,46 +337,46 @@ public class SeatBooking {
     private java.util.UUID requestId;
 
     protected SeatBooking() {}
-    // Constructor/domain methods phù hợp cần được bổ sung.
+    // Appropriate constructors/domain methods should be added.
 }
 ```
 
-`@Table(uniqueConstraints = ...)` mô tả ý định mapping/schema, nhưng **không thay thế migration có kiểm soát trên production**. Cần xác nhận unique constraint thật sự đã tồn tại trong PostgreSQL bằng DDL/migration, không chỉ nhìn annotation.
+`@Table(uniqueConstraints = ...)` expresses mapping/schema intent, yet **does not replace controlled production migrations**. Verify that the unique constraints actually exist in PostgreSQL via DDL/migrations rather than trusting annotations alone.
 
-Lưu ý đặc biệt khi kiểm thử:
+Special notes when testing:
 
-- `save(...)` có thể chưa khiến SQL thực thi ngay; unique violation có thể xuất hiện ở `flush` hoặc `commit`.
-- `saveAndFlush(...)` buộc flush nhưng **không đồng nghĩa commit**; commit sau đó vẫn có thể thất bại.
-- Khi một transaction đã bị lỗi unique, không nên bắt exception bên trong transaction rồi tiếp tục dùng persistence context như thể không có gì xảy ra. Cần rollback/đóng transaction lỗi và xử lý business conflict ở **ranh giới ngoài** phù hợp.
-- Dùng `@Transactional` ở test với mặc định tự rollback có thể làm test “thành công” mà chưa quan sát commit thật. Bài thử concurrency phải dùng các transaction độc lập và xác nhận dữ liệu sau khi chúng kết thúc.
+- `save(...)` might not execute SQL immediately; unique violations can surface at `flush` or `commit`.
+- `saveAndFlush(...)` forces a flush yet **does not equal commit**; commit can still fail afterward.
+- Once a transaction suffers a unique error, do not catch the exception inside the transaction and keep using the persistence context as if nothing happened. Roll back/close the failed transaction and handle business conflicts at an appropriate **outer boundary**.
+- Using `@Transactional` on tests with default auto-rollback can make a test "pass" without observing real commits. Concurrency tests must use independent transactions and verify data after they finish.
 
-## 8. Phân biệt conflict nghiệp vụ và idempotency
+## 8. Distinguishing Business Conflict From Idempotency
 
-Trong schema ở phần 3 có hai câu hỏi khác nhau:
+The schema in Section 3 answers two distinct questions:
 
-1. **Ghế A12 đã thuộc booking nào chưa?** Trả lời bằng `UNIQUE (event_id, seat_code)`.
-2. **Yêu cầu có `request_id = K` đã được xử lý chưa?** Trả lời bằng `UNIQUE (request_id)` và bản ghi bền vững của kết quả.
+1. **Does seat A12 already belong to any booking?** Answered by `UNIQUE (event_id, seat_code)`.
+2. **Has request `request_id = K` already been processed?** Answered by `UNIQUE (request_id)` plus durable storage of its outcome.
 
-Nếu retry do client không nhận được phản hồi, phải dùng **cùng request ID**. Nếu tự tạo UUID mới, unique request không giúp nhận ra lần gọi trước; unique seat có thể từ chối nhưng ứng dụng không phân biệt được “ghế của chính lần trước” với “người khác đã đặt”.
+If a client retries after receiving no response, it must use the **same request ID**. Generating a fresh UUID prevents unique request tracking from recognizing the prior call; seat uniqueness may still reject, yet the app cannot tell "my own seat from the prior attempt" apart from "someone else booked it".
 
-Giao thức gợi ý:
+Suggested protocol:
 
 ```mermaid
 flowchart TD
-    A["POST /booking với requestId K"] --> B["Tra cứu kết quả bền vững theo K"]
-    B --> C{"K đã tồn tại?"}
-    C -- "Có, payload khớp" --> D["Trả lại kết quả đã lưu"]
-    C -- "Có, payload khác" --> E["409 Conflict: key đã dùng khác nội dung"]
-    C -- "Không" --> F["Thử INSERT, database giữ UNIQUE"]
-    F --> G{"INSERT thành công?"}
-    G -- "Có và commit" --> H["Trả booking mới"]
-    G -- "Conflict/timeout" --> I["Rollback/đối soát K trên transaction mới"]
+    A["POST /booking with requestId K"] --> B["Look up durable result by K"]
+    B --> C{"Does K exist?"}
+    C -- "Yes, payload matches" --> D["Return saved result"]
+    C -- "Yes, payload differs" --> E["409 Conflict: key reused with different content"]
+    C -- "No" --> F["Try INSERT, database enforces UNIQUE"]
+    F --> G{"INSERT succeeds?"}
+    G -- "Yes and commits" --> H["Return new booking"]
+    G -- "Conflict/timeout" --> I["Rollback/reconcile K in new transaction"]
     I --> B
 ```
 
-Sơ đồ diễn đạt **giao thức**, không phải vòng lặp vô hạn. Cần timeout/budget, retry có backoff và trạng thái `UNKNOWN` nếu DB authoritative chưa truy cập được. Bước đọc trước theo `request_id` cũng có race; chính unique constraint vẫn là lớp phân xử cuối.
+The diagram depicts a **protocol**, not an infinite loop. You need timeouts/budgets, retries with backoff, and an `UNKNOWN` status if the authoritative DB is unreachable. Pre-reading by `request_id` also has races; the unique constraint remains the final arbiter.
 
-Ví dụ truy vấn đối soát:
+Example reconciliation query:
 
 ```sql
 SELECT booking_id, event_id, seat_code, user_id, request_id
@@ -384,23 +384,23 @@ FROM seat_booking
 WHERE request_id = :requestId;
 ```
 
-| Kết quả | Hành động |
+| Outcome | Action |
 | --- | --- |
-| Có `K` và payload cùng sự kiện, ghế, người dùng | Trả booking cũ, không ghi thêm. |
-| Có `K` nhưng payload khác | Trả conflict idempotency key, không tự ghi đè. |
-| Chưa có `K`, ghế đã được request khác giữ | Trả “ghế không còn”; không nhận là thành công của K. |
-| Không có `K` và ghế chưa được giữ | Có thể thử ghi lại với **cùng K** theo giao thức retry. |
-| Không truy cập được primary | Không kết luận đã rollback; báo kết quả chưa xác định/tiếp tục đối soát. |
+| Found `K` and payload matches event, seat, user | Return old booking, write nothing new. |
+| Found `K` but payload differs | Return idempotency key conflict, do not overwrite. |
+| No `K`, seat already taken by another request | Return "seat unavailable"; do not claim success for K. |
+| No `K` and seat not taken | May retry write with **same K** per retry protocol. |
+| Primary unreachable | Do not assume rolled back; report unknown outcome/continue reconciliation. |
 
-Đặc biệt, một exception mất kết nối **ngay khi COMMIT** không chứng minh DB đã rollback. Unique constraint là lớp phòng ngừa double-write, nhưng API vẫn cần đọc lại authoritative state để biết lần trước đã thành công hay chưa.
+Notably, a connection-loss exception **right at COMMIT** does not prove the DB rolled back. Unique constraints prevent double writes, yet the API must still read authoritative state to determine whether the earlier attempt succeeded.
 
-## 9. Các loại “duy nhất” phải được định nghĩa đúng
+## 9. Types of "Uniqueness" Must Be Defined Precisely
 
-Không phải lúc nào `UNIQUE(email)` hoặc `UNIQUE(seat_code)` cũng phản ánh đúng yêu cầu. Phải xác định **miền định danh và quy tắc so sánh** trước khi tạo index.
+`UNIQUE(email)` or `UNIQUE(seat_code)` does not always match the true requirement. Define the **identity domain and comparison rules** before creating indexes.
 
-### 9.1. Theo tenant hoặc phạm vi cha
+### 9.1. Scoped by Tenant or Parent
 
-Nếu tên người dùng chỉ phải duy nhất trong mỗi tenant:
+If usernames must be unique only within each tenant:
 
 ```sql
 CREATE TABLE tenant_user (
@@ -411,15 +411,15 @@ CREATE TABLE tenant_user (
 );
 ```
 
-`UNIQUE(username)` toàn bảng sẽ từ chối cả những username hợp lệ ở tenant khác. `UNIQUE(tenant_id, username)` cho phép cùng tên ở tenant khác, nhưng vẫn phải đặt điều kiện tenant/authorization khi đọc và ghi.
+Table-wide `UNIQUE(username)` would reject valid usernames across different tenants. `UNIQUE(tenant_id, username)` allows identical names across tenants, yet you must still enforce tenant/authorization predicates on reads and writes.
 
-**Không được tin tenant từ client** nếu người dùng không có quyền thuộc tenant đó. Unique constraint ngăn trùng khóa, không tự bảo vệ dữ liệu khỏi truy cập xuyên tenant.
+**Never trust a tenant ID supplied by a client** if the user lacks authorization for that tenant. Unique constraints prevent duplicate keys; they do not by themselves protect data from cross-tenant access.
 
-### 9.2. Bản ghi “đang hoạt động” khác lịch sử đã hủy
+### 9.2. "Active" Records vs. Canceled History
 
-Nếu nghiệp vụ cho phép hủy đặt chỗ và đặt lại cùng ghế, unique constraint **trên toàn bộ lịch sử** sẽ từ chối cả trường hợp hợp lệ. Có thể dùng **partial unique index** cho những bản ghi chưa hủy.
+If business rules allow canceling a booking and rebooking the same seat, a unique constraint **over all history** rejects valid cases. You can use a **partial unique index** covering uncanceled records.
 
-Một schema **thay thế** ví dụ (không chạy cùng với unique toàn cục `uq_event_seat` của phần 3):
+An **alternative** example schema (do not run alongside the global `uq_event_seat` constraint from Section 3):
 
 ```sql
 CREATE TABLE seat_booking_history (
@@ -436,30 +436,30 @@ ON seat_booking_history (event_id, seat_code)
 WHERE canceled_at IS NULL;
 ```
 
-Ý nghĩa: có thể có nhiều bản ghi lịch sử đã hủy cùng `(event_id, seat_code)`, nhưng **tối đa một bản có `canceled_at IS NULL`**. Nếu trạng thái “đang hiệu lực” còn phụ thuộc vào hạn giữ chỗ, thanh toán hoặc khoảng thời gian, phải thiết kế bất biến/constraint tương ứng; không mặc định một partial index như trên đã giải quyết được mọi trạng thái.
+Meaning: many historical canceled records can exist for the same `(event_id, seat_code)`, yet **at most one record has `canceled_at IS NULL`**. If "active" status also depends on hold expiration, payment, or time windows, design matching invariants/constraints; do not assume a partial index like the above handles every state automatically.
 
-Với partial unique index, `ON CONFLICT` có thể phải chỉ rõ conflict target/predicate phù hợp để PostgreSQL suy ra unique index; không thể mặc định dùng `ON CONFLICT ON CONSTRAINT uq_active_event_seat` vì đây là **index**, không phải một table unique constraint được khai báo bằng `ADD CONSTRAINT`.
+With a partial unique index, `ON CONFLICT` may need to specify the matching conflict target/predicate so PostgreSQL infers the unique index; you cannot default to `ON CONFLICT ON CONSTRAINT uq_active_event_seat` because this is an **index**, not a table unique constraint declared via `ADD CONSTRAINT`.
 
-### 9.3. Chữ hoa/thường, khoảng trắng và chuẩn hóa
+### 9.3. Case Sensitivity, Whitespace, and Normalization
 
-PostgreSQL `TEXT` thông thường so sánh theo quy tắc collation/operator được cấu hình. Nếu nghiệp vụ muốn `Alice` và `alice` được xem là cùng tên, cần thiết kế **cùng một quy tắc chuẩn hóa được DB cưỡng chế**.
+Plain PostgreSQL `TEXT` compares according to configured collation/operator rules. If business rules consider `Alice` and `alice` the same name, design **one normalization rule enforced by the DB**.
 
-Ví dụ một functional unique index:
+Example functional unique index:
 
 ```sql
--- Minh họa cho tenant_user; tùy chính sách chữ hoa/thường,
--- Unicode và collation được dùng trong hệ thống thực tế.
+-- Illustration for tenant_user; depends on case, Unicode,
+-- and collation policies used in the actual system.
 CREATE UNIQUE INDEX uq_tenant_username_normalized
 ON tenant_user (tenant_id, lower(btrim(username)));
 ```
 
-Không tạo thêm index này khi đang tồn tại các username chỉ khác hoa/thường/khoảng trắng mà chưa xử lý duplicate; tạo index sẽ thất bại. Cũng không nên tự cho rằng `lower(btrim(...))` giải quyết mọi tình huống Unicode, chuẩn hóa email hoặc tên quốc tế. Quy tắc “cùng một định danh” phải được xác định ở domain và thử nghiệm đúng database/collation.
+Do not add this index while usernames differing only by case/whitespace already exist without cleaning duplicates first; index creation will fail. Nor assume `lower(btrim(...))` solves every Unicode, email normalization, or international name edge case. "Same identifier" rules must be defined in the domain and tested against the exact database/collation.
 
-Đặt default ở Java cho `username` không ngăn được một script SQL hoặc service khác bỏ qua chuẩn hóa; unique index theo cùng quy tắc bảo vệ toàn bộ writer.
+Applying normalization defaults in Java on `username` does not stop a SQL script or another service from bypassing normalization; a unique index following the same rule protects every writer.
 
-### 9.4. Cột nullable: `NULL` không luôn được coi là trùng
+### 9.4. Nullable Columns: `NULL` Is Not Always Treated as Duplicate
 
-Trong PostgreSQL, unique constraint thông thường cho phép nhiều hàng có `NULL` ở các vị trí tương ứng vì `NULL` không được xem là bằng nhau trong phép kiểm tra unique theo mặc định.
+In PostgreSQL, ordinary unique constraints allow multiple rows with `NULL` in corresponding positions because `NULL` values are not treated as equal under default uniqueness checks.
 
 ```sql
 CREATE TABLE external_reference (
@@ -469,14 +469,14 @@ CREATE TABLE external_reference (
     UNIQUE (tenant_id, external_id)
 );
 
--- Với UNIQUE thông thường, nhiều hàng tenant_id = 7,
--- external_id = NULL có thể được chấp nhận.
+-- With standard UNIQUE, multiple rows with tenant_id = 7,
+-- external_id = NULL are permitted.
 ```
 
-Nếu yêu cầu nghiệp vụ cho rằng `NULL` phải được xem là cùng một giá trị để kiểm tra uniqueness, PostgreSQL **15+** hỗ trợ cú pháp `NULLS NOT DISTINCT`:
+If business rules state `NULL` must be treated as the same value for uniqueness, PostgreSQL **15+** supports `NULLS NOT DISTINCT`:
 
 ```sql
--- Ví dụ schema thay thế trên phiên bản PostgreSQL phù hợp.
+-- Alternative schema example on a supported PostgreSQL version.
 CREATE TABLE external_reference_strict (
     id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     tenant_id BIGINT NOT NULL,
@@ -486,16 +486,16 @@ CREATE TABLE external_reference_strict (
 );
 ```
 
-Không tự ý áp quy tắc “mỗi tenant chỉ có một external_id null” nếu `NULL` thực sự nghĩa là “chưa gắn mã” và có thể có rất nhiều hàng chưa có mã. Khi đó unique nullable thông thường có thể đúng hơn.
+Do not arbitrarily enforce "only one null `external_id` per tenant" if `NULL` genuinely means "not yet assigned" and many unassigned rows exist. In that case, ordinary nullable uniqueness is usually right.
 
-## 10. Khi ghi bị xung đột: lỗi SQL và transaction
+## 10. When Writes Conflict: SQL Errors and Transactions
 
-Nếu dùng `INSERT` thông thường và PostgreSQL phát hiện unique violation, SQLSTATE là `23505`. Spring JDBC thường dịch lỗi này thành `DuplicateKeyException` hoặc một subtype của `DataIntegrityViolationException` tùy driver/translator.
+When using a regular `INSERT` and PostgreSQL detects a unique violation, SQLSTATE is `23505`. Spring JDBC typically translates this into `DuplicateKeyException` or a subtype of `DataIntegrityViolationException` depending on driver/translator.
 
 ```java
-// Phác thảo xử lý ở ranh giới API/application, ngoài transaction
-// đã thất bại: không nuốt SQLException rồi tiếp tục dùng cùng
-// transaction PostgreSQL đang ở trạng thái aborted.
+// Sketch at the API/application boundary, outside the failed
+// transaction: do not swallow SQLException and continue using the
+// same PostgreSQL transaction in an aborted state.
 try {
     long bookingId = reservationService.reserve(
         eventId, seatCode, authorizedUserId, requestId);
@@ -505,25 +505,25 @@ try {
 }
 ```
 
-`httpCreated` và `httpConflict` là các hàm ánh xạ HTTP **minh họa**, không thuộc API Java chuẩn. Nếu dùng Spring MVC, có thể ánh xạ exception qua `@ControllerAdvice`/`@ExceptionHandler` sau khi transaction đã kết thúc.
+`httpCreated` and `httpConflict` are **illustrative** HTTP mappers, not standard Java APIs. In Spring MVC, exceptions can be mapped via `@ControllerAdvice`/`@ExceptionHandler` after the transaction has ended.
 
-Những lỗi cần tránh:
+Mistakes to avoid:
 
-- **Catch rồi trả thành công:** nếu unique violation xảy ra, không có booking mới; phải trả đúng kết quả nghiệp vụ.
-- **Catch trong transaction rồi tiếp tục SQL:** nhiều lỗi ở PostgreSQL khiến transaction bị *aborted* cho tới rollback hoặc rollback về savepoint phù hợp.
-- **Retry mù quáng:** unique conflict vì ghế đã được người khác đặt không phải một lỗi tạm thời có thể giải quyết bằng retry vô hạn.
-- **Gộp mọi `23505` thành một lỗi:** xem constraint name hoặc operation để phân biệt trùng ghế, trùng request ID và một unique key khác.
-- **Coi `saveAndFlush` của JPA là commit:** vi phạm unique có thể phát hiện khi flush, nhưng transaction vẫn có thể thất bại sau đó; phía API chỉ xác nhận tạo mới khi commit được xác nhận.
+- **Catch and return success:** if a unique violation occurred, no new booking exists; return the accurate business result.
+- **Catch inside transaction and run more SQL:** in PostgreSQL, many errors leave the transaction *aborted* until rollback or rolling back to a proper savepoint.
+- **Blind retries:** a unique conflict because someone else took the seat is not a transient error solved by infinite retries.
+- **Lumping all `23505` into one error:** inspect the constraint name or operation to distinguish duplicate seat, duplicate request ID, and other unique keys.
+- **Treating JPA `saveAndFlush` as commit:** unique violations can be caught on flush, yet the transaction can still fail later; the API should confirm creation only when commit is verified.
 
-`SAVEPOINT` có thể cho phép ứng dụng phục hồi khỏi một statement lỗi trong cùng transaction khi dùng đúng; tuy nhiên nó không biến dữ liệu xung đột thành hợp lệ và không thay thế thiết kế service boundary. Nếu không có nhu cầu nghiệp vụ rõ ràng, rollback transaction lỗi và xử lý ở tầng ngoài dễ hiểu và an toàn hơn.
+`SAVEPOINT` can let an application recover from a failed statement within the same transaction when used properly; however, it does not turn conflicting data valid and does not replace service-boundary design. Absent clear business need, rolling back the failed transaction and handling at an outer layer is simpler and safer.
 
-## 11. Đưa unique constraint vào bảng đã có dữ liệu
+## 11. Adding Unique Constraints to Already-Populated Tables
 
-Một hệ thống đang chạy có thể có duplicate từ trước khi sửa thiết kế. Khi thêm ràng buộc mới, tạo unique index có thể thất bại vì dữ liệu lịch sử không hợp lệ.
+A running system may already contain duplicates before the design fix. When adding a new constraint, unique index creation can fail due to invalid historical data.
 
-### 11.1. Tìm duplicate trước khi thay đổi schema
+### 11.1. Find Duplicates Before Changing the Schema
 
-Với bảng lịch sử chỉ cho **một booking còn hiệu lực**:
+For a history table permitting **only one active booking**:
 
 ```sql
 SELECT
@@ -538,74 +538,74 @@ HAVING COUNT(*) > 1
 ORDER BY active_count DESC, event_id, seat_code;
 ```
 
-Không tự động xóa những hàng “thừa” chỉ vì muốn tạo index. Mỗi booking có thể liên quan thanh toán, vé đã phát hành, email, log và yêu cầu bồi hoàn. Cần quy tắc **giữ/hủy/chuyển** dựa trên nguồn chuẩn, được phê duyệt và có khả năng đối soát.
+Never automatically delete "extra" rows merely to get an index created. Each booking may tie to payments, issued tickets, emails, logs, and refund obligations. Establish an audited, approved **keep/cancel/transfer** rule backed by authoritative records and reconcilable.
 
-### 11.2. Quy trình migration có kiểm soát
+### 11.2. Controlled Migration Workflow
 
-1. **Định nghĩa bất biến thật:** khóa gồm những cột nào, có tenant không, bản hủy có được lặp không, xử lý `NULL` và normalization ra sao.
-2. **Đo hiện trạng:** liệt kê nhóm duplicate, số lượng, luồng ghi đang tạo duplicate, các bảng/thanh toán tham chiếu.
-3. **Sửa đường ghi:** chuẩn bị code xử lý conflict; tổ chức cửa sổ migration hoặc cơ chế tạm thời để **không sinh duplicate mới** trong lúc cleanup.
-4. **Làm sạch dữ liệu có kiểm toán:** chọn bản ghi đúng theo quy trình nghiệp vụ, giải quyết phụ thuộc, lưu bằng chứng; kiểm tra lại điều kiện unique.
-5. **Tạo unique constraint/index:** cân nhắc thời gian lock và lưu lượng ghi. Với bảng lớn, PostgreSQL hỗ trợ `CREATE UNIQUE INDEX CONCURRENTLY` nhưng phải vận hành đúng giới hạn.
-6. **Xác minh DB thực sự bảo vệ bất biến:** chạy hai transaction thử trên môi trường staging, kiểm tra constraint/index và application error mapping.
-7. **Triển khai và giám sát:** đo `23505`/conflict, thời gian chờ khóa, latency và lỗi khi rollout; có runbook nếu index creation thất bại.
+1. **Define the real invariant:** which columns form the key, is tenant included, may canceled records repeat, how are `NULL` and normalization handled.
+2. **Measure current state:** list duplicate groups, counts, write paths producing duplicates, and referencing tables/payments.
+3. **Fix write paths:** deploy conflict-handling code; arrange a migration window or temporary guard so **no new duplicates** are created during cleanup.
+4. **Audited data cleanup:** pick valid records per business procedure, resolve dependents, keep evidence; re-verify uniqueness condition.
+5. **Create unique constraint/index:** account for lock times and write traffic. For large tables, PostgreSQL supports `CREATE UNIQUE INDEX CONCURRENTLY`, operated within its constraints.
+6. **Verify DB truly protects invariant:** run two test transactions in staging, check constraint/index and application error mapping.
+7. **Deploy and monitor:** track `23505`/conflicts, lock waits, latency, and errors during rollout; have a runbook if index creation fails.
 
-Ví dụ cho **bảng lịch sử chưa có index này**:
+Example for a **history table not yet having this index**:
 
 ```sql
--- Chạy như một bước DDL riêng ngoài transaction block.
+-- Run as a separate DDL step outside a transaction block.
 CREATE UNIQUE INDEX CONCURRENTLY uq_active_event_seat
 ON seat_booking_history (event_id, seat_code)
 WHERE canceled_at IS NULL;
 ```
 
-`CREATE INDEX CONCURRENTLY` không được chạy trong một transaction block, có thể phải chờ transaction khác và khi thất bại có thể để lại **index không hợp lệ** cần điều tra/dọn dẹp theo quy trình. Không mặc định lệnh này bảo đảm không có lock hoặc hoàn toàn không ảnh hưởng ghi.
+`CREATE INDEX CONCURRENTLY` cannot run inside a transaction block, may wait on other transactions, and upon failure can leave behind an **invalid index** requiring investigation/cleanup per procedure. Never assume this command guarantees zero locking or zero write impact.
 
-**Quan trọng:** nếu giữ cả bản dữ liệu đang tạo duplicate và code cũ vẫn tạo thêm duplicate trong lúc chạy index, migration có thể thất bại. Chỉ tạo index “sau khi xóa các bản trùng” chưa đủ nếu chưa kiểm soát được race ghi mới.
+**Important:** keeping both duplicate-generating data and old code still creating new duplicates while the index runs can cause migration failure. Creating the index "after deleting duplicates" is insufficient if new write races are uncontrolled.
 
-### 11.3. Khi unique constraint không khớp quy tắc lịch sử
+### 11.3. When a Unique Constraint Does Not Fit Historical Rules
 
-Nếu doanh nghiệp cần giữ tất cả bản booking cũ, có thể dùng partial unique index cho **bản ACTIVE** thay vì `UNIQUE(event_id, seat_code)` toàn lịch sử. Nếu một seat có nhiều khoảng thời gian đặt/giữ chỗ không được chồng lấn, bài toán thật có thể là **ràng buộc không giao nhau** chứ không chỉ unique trên một cặp cột; cần mô hình thời gian, constraint thích hợp và quy tắc gia hạn/hủy riêng.
+If the business must retain all old bookings, use a partial unique index for **ACTIVE rows** instead of table-wide `UNIQUE(event_id, seat_code)`. If one seat has multiple non-overlapping booking/hold time intervals, the real problem may be a **non-overlapping exclusion constraint** rather than simple column-pair uniqueness; model time ranges, appropriate constraints, and explicit renewal/cancellation rules.
 
-Đừng bóp dữ liệu cho vừa một unique constraint sai. Hãy sửa **mô hình dữ liệu trước**, rồi mới áp constraint phù hợp.
+Do not distort data to fit a wrong unique constraint. Fix the **data model first**, then apply the right constraint.
 
-## 12. Hiệu năng và vận hành của uniqueness
+## 12. Performance and Operations of Uniqueness
 
-Unique constraint không miễn phí, nhưng cần được đánh giá như một phần bảo vệ dữ liệu:
+Unique constraints are not free, yet must be evaluated as part of data protection:
 
-| Chi phí hoặc hiện tượng | Nguyên nhân | Cần quan sát |
+| Cost or Phenomenon | Cause | What to Monitor |
 | --- | --- | --- |
-| Chi phí `INSERT`/`UPDATE` | DB cập nhật unique index và kiểm tra conflict | Latency ghi, WAL, I/O, throughput. |
-| Chờ do tranh cùng khóa | Hai writer cạnh tranh cùng natural key | Lock wait, p95/p99, tỷ lệ conflict. |
-| Unique index lớn | Khóa dạng text/composite dài hoặc quá nhiều index trùng chức năng | Dung lượng index, cache hit, vacuum và bloat. |
-| `23505` tăng đột biến | Duplicate request, bug retry, lỗi idempotency hoặc tấn công lưu lượng | Constraint name, operation, request key đã làm sạch dữ liệu. |
-| Migration tạo index lâu | Bảng lớn, transaction dài, dữ liệu duplicate | Lock wait, progress, dung lượng dự phòng. |
+| `INSERT`/`UPDATE` cost | DB updates unique index and checks conflicts | Write latency, WAL, I/O, throughput. |
+| Contention waits on same key | Two writers competing for same natural key | Lock wait, p95/p99, conflict rate. |
+| Large unique index | Wide text/composite keys or redundant indexes | Index size, cache hit, vacuum, and bloat. |
+| Spike in `23505` | Duplicate requests, retry bugs, idempotency bugs, or traffic attacks | Constraint name, operation, sanitized request key. |
+| Slow index migration | Large table, long transactions, duplicate data | Lock wait, progress, free disk space. |
 
-Một unique index thường cũng có thể hỗ trợ các truy vấn đọc theo các cột của nó, nhưng không vì thế mà mọi `SELECT` sẽ dùng index hay mọi query nhanh. Kiểm tra kế hoạch thực thi và phân bố dữ liệu thật khi tối ưu.
+A unique index can often also accelerate reads on its leading columns, yet that does not guarantee every `SELECT` uses the index or every query is fast. Inspect execution plans and real data distributions when tuning.
 
-Không dùng precheck để “tránh contention” rồi xóa unique constraint. Precheck có thể giảm tỷ lệ lỗi cho những request đã biết ghế hết, nhưng không loại bỏ race. Nếu tỉ lệ tranh chấp rất cao trên một ghế, cân nhắc queue, giới hạn tốc độ, điều phối theo key hoặc thiết kế quota — **vẫn giữ constraint để bảo vệ cuối cùng**.
+Never use prechecks to "avoid contention" and then drop the unique constraint. Prechecks can reduce error rates for requests where seats are already known gone, yet cannot eliminate races. If contention on one seat is extreme, consider queues, rate limiting, key-based coordination, or quota design—**still keeping the constraint as final protection**.
 
-## 13. Kiểm thử concurrency đúng bằng PostgreSQL thật
+## 13. Testing Concurrency Properly Against Real PostgreSQL
 
-Unit test mock `existsBy...` trả `false` rồi mock `save` thành công **không tái hiện race** và không chứng minh unique ở DB. Cần integration test trên PostgreSQL thật, ví dụ Testcontainers.
+Unit tests mocking `existsBy...` returning `false` and `save` succeeding **do not reproduce races** and do not prove DB uniqueness. Integration tests on real PostgreSQL (such as Testcontainers) are needed.
 
-### 13.1. Ma trận kết quả mong đợi
+### 13.1. Expected Outcomes Matrix
 
-| Tình huống | Kết quả đúng |
+| Scenario | Correct Outcome |
 | --- | --- |
-| Một request hợp lệ cho ghế trống | Tạo đúng một booking. |
-| Hai request với `request_id` khác nhau cùng lấy một ghế | Chính xác **một** booking của ghế ấy được commit; request còn lại nhận conflict. |
-| Hai request đặt hai ghế khác nhau | Cả hai có thể thành công nếu không có ràng buộc khác. |
-| Hai sự kiện khác nhau cùng mã ghế A12 | Không xung đột nếu unique được scope theo `event_id`. |
-| Retry cùng `request_id` với payload khớp | Không tạo booking thứ hai, trả đúng kết quả đã lưu khi API hỗ trợ idempotency. |
-| Retry cùng khóa nhưng payload khác | Báo xung đột, không tạo hoặc sửa dữ liệu mới. |
-| Java nhận exception sau khi gửi `COMMIT` | Không mặc định rollback; đối soát theo `request_id` trên DB authoritative. |
-| `SELECT ... FOR UPDATE` không thấy hàng | Không xem đó là bằng chứng đã khóa một chỗ trống. |
-| Dữ liệu có `NULL` hoặc lệch hoa/thường | Kiểm chứng theo đúng domain rule và unique index/constraint đã chọn. |
+| One valid request for open seat | Creates exactly one booking. |
+| Two requests with different `request_id` for same seat | Exactly **one** booking for that seat commits; the other receives conflict. |
+| Two requests booking two different seats | Both can succeed absent other constraints. |
+| Two different events with same seat code A12 | No conflict if uniqueness is scoped by `event_id`. |
+| Retry with same `request_id` and matching payload | Does not create a second booking; returns saved result when API supports idempotency. |
+| Retry with same key and different payload | Reports conflict, creates or modifies nothing new. |
+| Java gets exception after sending `COMMIT` | Do not assume rollback; reconcile by `request_id` on authoritative DB. |
+| `SELECT ... FOR UPDATE` finds no row | Do not treat as having locked an empty slot. |
+| Data with `NULL` or case mismatch | Verify against domain rules and chosen unique index/constraint. |
 
-### 13.2. Bài test đồng thời đơn giản bằng JUnit 5
+### 13.2. Simple JUnit 5 Concurrency Test
 
-Đoạn dưới giả định `SeatReservationService` đã được Spring inject, PostgreSQL Testcontainers đã được cấu hình bằng `@DynamicPropertySource` hoặc cơ chế tương đương và migration tạo `seat_booking` đã chạy.
+The snippet below assumes `SeatReservationService` is Spring-injected, PostgreSQL Testcontainers is configured via `@DynamicPropertySource` or equivalent, and migrations creating `seat_booking` have run.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -628,7 +628,7 @@ class SeatBookingConcurrencyTest {
 
     @Test
     void twoRequestsCannotBookTheSameSeat() throws Exception {
-        // Chạy trên database/schema test độc lập.
+        // Run against an isolated test database/schema.
         jdbc.update("DELETE FROM seat_booking WHERE event_id = ?", 9001L);
 
         ExecutorService workers = Executors.newFixedThreadPool(2);
@@ -677,73 +677,73 @@ class SeatBookingConcurrencyTest {
 }
 ```
 
-**Giới hạn quan trọng của test:** latch cho hai tác vụ bắt đầu gần nhau nhưng **không bảo đảm** cả hai đã qua precheck trước khi một bên insert. Nó chứng minh bất biến trong lần chạy được quan sát, không chứng minh đã tạo ra mọi lịch trình race. Để tái hiện TOCTOU quyết định, dùng **hai transaction/connection riêng với barrier sau bước `SELECT`, trước `INSERT`**; khi đó cả hai thấy trống rồi cố insert. Có constraint, một bên sẽ bị từ chối; nếu bỏ constraint trong **một schema thử riêng**, có thể quan sát hai hàng trùng được commit.
+**Important test limitation:** the latch starts two tasks close together yet **does not guarantee** both passed any precheck before one inserted. It proves the invariant in the observed run, not every possible race schedule. To deterministically reproduce TOCTOU, use **two separate transactions/connections with a barrier after `SELECT` and before `INSERT`**; then both see empty and attempt insert. With the constraint, one is rejected; removing the constraint in **an isolated test schema** allows observing two duplicate rows committed.
 
-Không gắn `@Transactional` ở class test nếu mục tiêu là kiểm tra commit thật: transaction kiểm thử của Spring thường rollback khi test kết thúc và có thể khiến quan sát không phản ánh trạng thái đã commit. Xác minh dữ liệu qua transaction/kết nối độc lập sau khi các future hoàn tất.
+Do not annotate the test class with `@Transactional` when the goal is verifying real commits: Spring's test transaction usually rolls back when the test finishes and can mask committed state observations. Verify data through an independent transaction/connection after futures complete.
 
-**Không biến test thành tải phá hoại:** giới hạn số thread, thời gian chờ và test database; không chạy các câu `DELETE` hoặc cố tạo race trên database production.
+**Do not turn tests into destructive load:** bound thread counts, timeouts, and test databases; never run `DELETE` statements or provoke races against production databases.
 
-## 14. Những phản biện phổ biến và câu trả lời
+## 14. Common Objections and Answers
 
-| Nhận định | Vì sao chưa đúng |
+| Claim | Why Inaccurate |
 | --- | --- |
-| “Đã check `exists` thì insert không thể trùng.” | Kết quả check hết hiệu lực khi transaction khác ghi giữa hai statement. |
-| “`@Transactional` tự khóa mọi điều kiện đã đọc.” | Transaction không mặc định tạo khóa cho mọi predicate; cần isolation/constraint/giao thức thích hợp. |
-| “`SELECT FOR UPDATE` khóa cả ghế chưa có.” | Row-level lock chỉ áp dụng trên hàng đã chọn, không có hàng thì không có row lock ấy. |
-| “Dùng `synchronized` trong Java là đủ.” | Nó chỉ điều phối các thread trong một JVM/lock scope; không bao quát pod, worker, script hoặc DB client khác. |
-| “Tăng isolation sẽ luôn thay thế unique index.” | Cần đúng isolation cho mọi writer và xử lý abort/retry; constraint vẫn biểu diễn bất biến trực tiếp. |
-| “`ON CONFLICT DO UPDATE` luôn tốt hơn `DO NOTHING`.” | Nó có thể chuyển chủ ghế/người sở hữu sai nghiệp vụ. |
-| “JPA `save` là đã commit.” | SQL có thể được flush muộn; commit còn có thể thất bại. |
-| “`request_id` unique là đủ cho idempotency.” | Cần so sánh payload, trả lại kết quả bền vững và xử lý commit unknown. |
-| “`UNIQUE(email)` mặc định bỏ qua hoa/thường.” | Phụ thuộc kiểu/collation/quy tắc so sánh; phải thiết kế normalization rõ. |
-| “`UNIQUE(nullable_column)` chỉ cho một NULL.” | PostgreSQL mặc định coi các NULL là distinct khi kiểm tra unique, trừ khi chọn `NULLS NOT DISTINCT` theo phiên bản hỗ trợ. |
-| “Cứ xóa duplicate rồi tạo unique index là xong.” | Cần xử lý nghiệp vụ của các bản ghi, writer còn chạy, lock và rollback plan. |
+| "I checked `exists`, so insert cannot duplicate." | The check's truth expires when another transaction writes between statements. |
+| "`@Transactional` automatically locks every condition read." | Transactions do not lock arbitrary predicates by default; proper isolation/constraints/protocols are required. |
+| "`SELECT FOR UPDATE` locks even nonexistent seats." | Row-level locks apply only to selected rows; no row means no such row lock. |
+| "Java `synchronized` is enough." | It coordinates threads only within one JVM/lock scope; misses other pods, workers, scripts, or DB clients. |
+| "Raising isolation always replaces unique indexes." | Requires proper isolation across every writer plus abort/retry handling; constraints still express the invariant directly. |
+| "`ON CONFLICT DO UPDATE` is always better than `DO NOTHING`." | It can reassign seat/resource ownership wrongly under business rules. |
+| "JPA `save` means committed." | SQL can flush late; commit can still fail. |
+| "Unique `request_id` alone is enough for idempotency." | Must compare payloads, return durable results, and handle unknown commits. |
+| "`UNIQUE(email)` ignores case by default." | Depends on type/collation/comparison rules; normalization must be explicitly designed. |
+| "`UNIQUE(nullable_column)` allows only one NULL." | PostgreSQL treats NULLs as distinct by default under unique checks unless `NULLS NOT DISTINCT` is chosen on supported versions. |
+| "Just delete duplicates and create the unique index." | Must handle business implications of existing rows, active writers, locks, and rollback plans. |
 
-## 15. Bài thực hành: sửa API đặt ghế bị đúp
+## 15. Hands-On Exercise: Fixing a Double-Booking Seat API
 
-**Bối cảnh:** bảng booking cũ chỉ có `booking_id` là primary key; API kiểm tra `exists` rồi gọi `INSERT`. Khi hai người đặt A12 cùng lúc, đôi khi xuất hiện hai booking. Hệ thống dùng Java/Spring JDBC và PostgreSQL.
+**Context:** an old bookings table has only `booking_id` as primary key; the API checks `exists` then calls `INSERT`. When two users book A12 simultaneously, two bookings occasionally appear. The stack uses Java/Spring JDBC and PostgreSQL.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Dựng bảng **không có unique constraint nghiệp vụ** trên môi trường thử. Dùng hai connection với barrier sau `SELECT` để chứng minh hai transaction đều có thể ghi A12.
-2. Thêm `UNIQUE (event_id, seat_code)` và chạy lại đúng lịch trình. Chứng minh chỉ một booking của ghế A12 có thể commit.
-3. Viết repository dùng `INSERT ... ON CONFLICT (event_id, seat_code) DO NOTHING RETURNING booking_id`, ánh xạ 0 hàng thành conflict nghiệp vụ.
-4. Viết integration test với hai transaction độc lập và xác nhận trạng thái sau commit; không dựa vào test `@Transactional` tự rollback.
-5. Thêm `UNIQUE(request_id)` và giao thức retry bằng cùng request ID: cùng payload trả kết quả cũ, payload khác trả conflict, mất kết nối khi commit phải đối soát.
-6. Đổi yêu cầu để cho phép hủy ghế rồi đặt lại. So sánh unique toàn bảng với partial unique index trên những booking có `canceled_at IS NULL`.
-7. Thử tên ghế `a12` và `A12`; xác định có coi là một ghế không rồi thiết kế normalization/index theo quy tắc đó.
-8. Cho dữ liệu lịch sử chứa duplicate, lập kế hoạch sửa có kiểm toán trước khi tạo unique index; mô phỏng tạo `CONCURRENTLY` thất bại và cách phát hiện/dọn index lỗi.
-9. Đo số `23505`, lock wait, p95/p99 insert và dung lượng index khi tải tăng. Không bỏ constraint chỉ vì muốn giảm tỷ lệ lỗi.
+1. Stand up the table **without business unique constraints** in a test environment. Use two connections with a barrier after `SELECT` to prove both transactions can insert A12.
+2. Add `UNIQUE (event_id, seat_code)` and rerun the exact same schedule. Prove at most one booking for seat A12 commits.
+3. Implement a repository using `INSERT ... ON CONFLICT (event_id, seat_code) DO NOTHING RETURNING booking_id`, mapping 0 rows to a business conflict.
+4. Write an integration test with two independent transactions verifying post-commit state; do not rely on auto-rolling-back `@Transactional` tests.
+5. Add `UNIQUE(request_id)` and a retry protocol using the same request ID: matching payload returns old result, differing payload returns conflict, commit disconnect triggers reconciliation.
+6. Change requirements to allow canceling a seat and rebooking it. Compare table-wide unique against a partial unique index over bookings with `canceled_at IS NULL`.
+7. Test seat names `a12` and `A12`; decide whether they represent the same seat and design normalization/index per that rule.
+8. Given historical duplicates, plan an audited cleanup before creating the unique index; simulate a failed `CONCURRENTLY` build and how to detect/clean the invalid index.
+9. Measure `23505` counts, lock waits, p95/p99 inserts, and index size as load grows. Do not drop constraints just to reduce error rates.
 
-**Tiêu chí đạt:**
+**Acceptance Criteria:**
 
-| Kiểm tra | Kết quả mong đợi |
+| Check | Expected Outcome |
 | --- | --- |
-| Hai request đồng thời khác request ID giữ cùng ghế | Chỉ một booking còn hiệu lực. |
-| Hai sự kiện khác nhau có ghế A12 | Cả hai có thể đặt hợp lệ. |
-| Retry cùng request ID, payload trùng | Không ghi lặp, trả kết quả gốc theo giao thức idempotent. |
-| Retry cùng request ID, payload khác | Báo conflict, không chuyển ghế. |
-| Booking hủy rồi cho phép giữ lại | Unique theo trạng thái active, lịch sử vẫn được giữ. |
-| Hệ thống còn dữ liệu lịch sử trùng | Không tạo unique index thành công giả; migration phải xử lý duplicate có kiểm toán. |
-| Mất ACK khi commit | Trạng thái chưa xác định phải được đối soát, không tạo ID mới để retry mù quáng. |
+| Two concurrent requests with different request IDs for same seat | Only one active booking exists. |
+| Two different events having seat A12 | Both can be booked legitimately. |
+| Retry same request ID, matching payload | No duplicate write; returns original result per idempotent protocol. |
+| Retry same request ID, differing payload | Reports conflict, does not reassign seat. |
+| Booking canceled then allowed to rebook | Unique over active state while preserving history. |
+| Duplicate historical data still present | Does not fake unique index success; migration cleans duplicates with audit. |
+| Lost ACK at commit | Unknown status is reconciled, not blindly retried with new ID. |
 
-**Câu hỏi tự đánh giá**
+**Self-Assessment Questions**
 
-1. Lỗi TOCTOU là gì? Vì sao hai lần `SELECT` trả “không có” đều có thể đúng nhưng kết quả cuối lại sai?
-2. Vì sao `@Transactional` ở `READ COMMITTED` không thay thế được `UNIQUE`?
-3. `SELECT ... FOR UPDATE` có khóa một hàng chưa tồn tại không? Muốn điều phối trước khi insert, cần xem xét những cách nào?
-4. Vì sao ghế phải unique theo `(event_id, seat_code)` chứ không chỉ `seat_code`?
-5. `ON CONFLICT DO NOTHING RETURNING booking_id` trả 0 hàng nghĩa là gì? Nó có tự nuốt conflict ở `request_id` không?
-6. Khi nào `ON CONFLICT DO UPDATE` có thể gây lỗi nghiệp vụ dù câu SQL hợp lệ?
-7. Vì sao annotation `@UniqueConstraint` của JPA không thay thế migration DDL đã được kiểm soát?
-8. Hai khái niệm “trùng ghế” và “trùng request ID” khác nhau thế nào trong idempotency?
-9. Khi unique violation xảy ra, tại sao không nên tiếp tục thao tác SQL trong cùng transaction PostgreSQL bị lỗi?
-10. Tại sao partial unique index phù hợp với lịch sử booking đã hủy? Điều gì xảy ra nếu vẫn còn unique constraint toàn bảng?
-11. `NULL`, chữ hoa/thường và phạm vi tenant ảnh hưởng thế nào đến định nghĩa duy nhất?
-12. Để thêm unique constraint trên bảng production đang ghi, cần làm gì trước khi tạo index và sau khi index được tạo?
+1. What is a TOCTOU bug? Why can two `SELECT` calls both accurately return "absent" yet produce a wrong final result?
+2. Why does `@Transactional` under `READ COMMITTED` not replace `UNIQUE`?
+3. Does `SELECT ... FOR UPDATE` lock a nonexistent row? What approaches are needed to coordinate before insert?
+4. Why must seats be unique by `(event_id, seat_code)` rather than `seat_code` alone?
+5. What does 0 rows returned from `ON CONFLICT DO NOTHING RETURNING booking_id` mean? Does it automatically swallow conflicts on `request_id`?
+6. When can `ON CONFLICT DO UPDATE` cause a business bug even with valid SQL?
+7. Why does JPA `@UniqueConstraint` not replace controlled DDL migrations?
+8. How do "duplicate seat" and "duplicate request ID" differ in idempotency?
+9. When a unique violation occurs, why shouldn't SQL continue inside the same errored PostgreSQL transaction?
+10. Why does a partial unique index fit canceled booking history? What happens if a table-wide unique constraint remains?
+11. How do `NULL`, letter case, and tenant scope affect uniqueness definitions?
+12. To add a unique constraint to a production table actively receiving writes, what must happen before creating the index and after it is created?
 
-## Ghi nhớ
+## Key Takeaways
 
-**Kiểm tra trước khi ghi không phải ràng buộc duy nhất.** `SELECT`/`exists` chỉ cho biết trạng thái quan sát được tại một thời điểm; transaction khác có thể chen vào trước `INSERT`. `@Transactional`, synchronized hay việc thêm một precheck không tự giải quyết race đó. Bất biến “không được trùng” phải được biểu diễn bằng **UNIQUE constraint hoặc unique index phù hợp ở database**.
+**Checking before writing is not a unique constraint.** `SELECT`/`exists` reports only state observed at one moment; another transaction can slip in before `INSERT`. `@Transactional`, `synchronized`, or adding another precheck does not solve that race. The "no duplicates" invariant must be expressed with an **appropriate `UNIQUE` constraint or unique index in the database**.
 
-Trong Java, hãy để PostgreSQL phân xử bằng `INSERT`/`ON CONFLICT`, phân loại kết quả thành công và conflict đúng nghiệp vụ, đồng thời xử lý lỗi commit/idempotency theo khóa bền vững. Chọn đúng phạm vi tenant, trạng thái active, normalization và `NULL`; khi tiến hóa schema, xử lý duplicate lịch sử có kiểm toán và kiểm thử concurrency bằng các transaction thật. Cách thiết kế này bảo vệ tính nhất quán kể cả khi nhiều pod, worker hoặc client cùng ghi dữ liệu.
+In Java, let PostgreSQL arbitrate via `INSERT`/`ON CONFLICT`, classify success and conflict per business rules, and handle commit failures/idempotency using durable keys. Choose the right tenant scope, active state, normalization, and `NULL` semantics; when evolving schemas, clean historical duplicates with audit trails and test concurrency with real transactions. This design preserves consistency even when multiple pods, workers, or clients write concurrently.

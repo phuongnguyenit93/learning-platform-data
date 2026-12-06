@@ -1,97 +1,97 @@
-# Quản lý cache inventory và độ mới của dữ liệu trong Ansible
+# Managing Inventory Caching and Data Freshness in Ansible
 
-## 1. Mục tiêu và tình huống thực tế
+## 1. Goal and Real-World Scenario
 
-Trong hạ tầng có nhiều máy được tạo và hủy tự động, một tệp inventory cố định rất dễ lỗi thời. Ansible có thể lấy danh sách host, group và biến liên quan trực tiếp từ nguồn ngoài như AWS EC2, Azure, OpenStack, VMware, NetBox hoặc hệ thống quản lý tài sản thông qua **dynamic inventory plugin**. Tuy nhiên, truy vấn API mỗi lần chạy có thể chậm, chịu giới hạn số request, tạo chi phí hoặc thất bại tạm thời. Cache inventory giúp giảm số lần truy vấn, nhưng đồng thời tạo nguy cơ **Ansible đang làm việc với danh sách máy của một thời điểm trước đó**.
+In infrastructure where many machines are automatically provisioned and destroyed, a static inventory file quickly goes stale. Ansible can retrieve hosts, groups, and related variables directly from external sources such as AWS EC2, Azure, OpenStack, VMware, NetBox, or asset management systems through a **dynamic inventory plugin**. However, querying the API on every run can be slow, hit request rate limits, incur costs, or suffer transient failures. Inventory caching reduces API calls, but simultaneously introduces the risk that **Ansible is operating against a host list from an earlier point in time**.
 
-Ví dụ: một nhóm máy ứng dụng có sáu instance lúc 09:00. Tới 09:02, hệ thống autoscaling xóa một instance và tạo hai instance mới. Nếu Ansible vẫn dùng snapshot inventory được cache ở 09:00, playbook có thể tiếp tục cố kết nối đến instance đã bị xóa và chưa biết hai instance mới. Tối ưu tốc độ truy vấn vì vậy phải đi cùng yêu cầu về **độ mới dữ liệu (freshness)**.
+For example: an application host group has six instances at 09:00. At 09:02, autoscaling terminates one instance and launches two new ones. If Ansible still uses an inventory snapshot cached at 09:00, the playbook may keep trying to reach the terminated instance and remain unaware of the two new instances. Query-speed optimization must therefore go hand in hand with **data freshness** requirements.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt dữ liệu inventory động với facts thu thập từ máy đích và nhận biết các lớp cache có thể tồn tại.
-- Cấu hình một inventory plugin hỗ trợ cache, chọn backend lưu trữ và thời hạn TTL.
-- Giải thích cache hit, cache miss, hết hạn, làm mới và trường hợp API chưa phản ánh thay đổi.
-- Sử dụng các cách kiểm tra inventory, chủ động làm mới hoặc vô hiệu hóa cache phù hợp với plugin.
-- Thiết lập quy trình an toàn khi inventory có thể bị cũ, thiếu host, chứa host đã xóa hoặc khác nhau giữa các control node.
+- Distinguish dynamic inventory data from facts gathered from target hosts and recognize the cache layers that may exist.
+- Configure an inventory plugin that supports caching, choosing a storage backend and TTL duration.
+- Explain cache hits, cache misses, expiration, refreshes, and cases where the API has not yet reflected changes.
+- Use appropriate commands to inspect inventory, proactively refresh, or invalidate cache for a plugin.
+- Establish safe workflows when inventory may be stale, miss hosts, include deleted hosts, or differ across control nodes.
 
-**Nguyên tắc:** cache là một bản sao dữ liệu để tăng hiệu năng, không phải nguồn sự thật duy nhất. Tùy vào tác vụ, kiểm tra độ mới inventory trước khi chạy có thể quan trọng hơn tiết kiệm một vài lệnh gọi API.
+**Principle:** a cache is a copy of data for performance, not the single source of truth. Depending on the task, checking inventory freshness before running can matter more than saving a few API calls.
 
-## 2. Ansible thực sự đang cache những gì?
+## 2. What Is Ansible Actually Caching?
 
-### 2.1. Nguồn dữ liệu và các lớp cache
+### 2.1. Data Sources and Cache Layers
 
 ```mermaid
 flowchart TD
-    S["Nguồn sự thật: cloud API, CMDB, NetBox, hệ thống quản lý VM"]
-    I["Inventory plugin chạy trên control node"]
-    C{"Cache inventory còn dùng được?"}
-    H["Cache hit: dùng snapshot đang lưu"]
-    M["Cache miss/hết hạn/refresh: gọi API"]
-    W["Lưu snapshot mới theo chính sách cache"]
-    N["Tạo host, group và hostvars trong Ansible"]
-    P["Chọn hosts cho playbook"]
-    F["Kết nối máy đích, thu thập facts khi cần"]
-    FC["Fact cache (nếu cấu hình riêng)"]
+    S["Source of truth: cloud API, CMDB, NetBox, VM management system"]
+    I["Inventory plugin running on control node"]
+    C{"Is inventory cache still usable?"}
+    H["Cache hit: use stored snapshot"]
+    M["Cache miss/expired/refresh: call API"]
+    W["Store new snapshot per cache policy"]
+    N["Build hosts, groups, and hostvars in Ansible"]
+    P["Select hosts for playbook"]
+    F["Connect to target hosts, gather facts if needed"]
+    FC["Fact cache (if configured separately)"]
     S --> M --> W --> N
     I --> C
-    C -- "Có" --> H --> N
-    C -- "Không" --> M
+    C -- "Yes" --> H --> N
+    C -- "No" --> M
     N --> P --> F --> FC
 ```
 
-Sơ đồ là mô hình điển hình của **plugin có hỗ trợ caching**. Mỗi inventory plugin có thể xử lý API, key cache, lỗi và refresh khác nhau. Không phải inventory plugin nào cũng hỗ trợ cache, và một **inventory script tự viết** có thể có lớp cache riêng nằm ngoài khả năng điều khiển trực tiếp của Ansible.
+This diagram shows the typical model of a **plugin with caching support**. Each inventory plugin may handle APIs, cache keys, errors, and refreshes differently. Not all inventory plugins support caching, and a **custom inventory script** may have its own cache layer outside Ansible's direct control.
 
-| Loại dữ liệu | Nội dung | Ai tạo ra? | Khi nào có thể cũ? |
+| Data type | Contents | Who creates it? | When can it go stale? |
 | --- | --- | --- | --- |
-| **Inventory source data** | Danh sách VM/instance, tag, group, IP, metadata để kết nối | Inventory plugin/script gọi cloud API hoặc CMDB | Sau khi tạo/xóa/đổi tag/IP mà bản cache chưa được làm mới |
-| **Host/group variables** | Biến do plugin suy ra từ metadata hoặc do `group_vars`, `host_vars` cấp | Inventory plugin, vars plugins và các nguồn biến | Khi metadata đổi, hoặc nguồn biến khác có vòng đời/cơ chế cache riêng |
-| **Gathered facts** | Hệ điều hành, network interfaces, package facts... | `setup` hoặc fact-gathering modules chạy trên máy đích | Khi trạng thái máy thay đổi sau lần gather gần nhất |
-| **Thông tin DNS/kết nối** | Phân giải DNS, phiên SSH, token xác thực... | Hệ điều hành, client SDK, connection plugin | Có thể lỗi thời độc lập với inventory |
+| **Inventory source data** | List of VMs/instances, tags, groups, IPs, connection metadata | Inventory plugin/script calling cloud API or CMDB | After create/delete/tag/IP changes while cache is not refreshed |
+| **Host/group variables** | Variables derived from metadata or supplied by `group_vars`, `host_vars` | Inventory plugin, vars plugins, and variable sources | When metadata changes, or other variable sources have separate cache/lifecycles |
+| **Gathered facts** | OS details, network interfaces, package facts... | `setup` or fact-gathering modules running on target hosts | When host state changes after the most recent gather |
+| **DNS/connection state** | DNS resolution, SSH sessions, auth tokens... | OS, client SDKs, connection plugins | Can become stale independently of inventory |
 
-**Inventory cache khác fact cache.** Inventory cache giúp không phải hỏi lại nguồn danh sách host; fact cache lưu kết quả thông tin thu thập từ từng host. Xóa hoặc làm mới fact cache **không bảo đảm** đã nạp danh sách instance mới từ cloud, và làm mới inventory **không tự cập nhật mọi facts** của máy đích.
+**Inventory cache differs from fact cache.** Inventory cache avoids re-querying the host list source; fact cache stores data gathered from individual hosts. Clearing or refreshing the fact cache **does not ensure** new cloud instances have been loaded, and refreshing inventory **does not automatically update all target host facts**.
 
-### 2.2. Cache trong bộ nhớ và cache bền vững
+### 2.2. In-Memory Cache vs. Persistent Cache
 
-Ansible cung cấp nhiều cache plugin:
+Ansible provides multiple cache plugins:
 
-- `ansible.builtin.memory` lưu dữ liệu trong bộ nhớ của **lần thực thi hiện tại**. Lần chạy Ansible mới không thể dựa vào cache này để tái sử dụng dữ liệu giữa các process.
-- `ansible.builtin.jsonfile` lưu dữ liệu trong tệp, cho phép tái sử dụng giữa các lần chạy nếu đường dẫn, quyền truy cập và thời hạn cache phù hợp.
-- Một số cache plugin khác có thể dùng hệ lưu trữ tập trung như cơ sở dữ liệu hoặc dịch vụ key–value; tính bền vững, chia sẻ và cách hết hạn phụ thuộc plugin cụ thể.
+- `ansible.builtin.memory` stores data in memory for the **current execution**. A new Ansible run cannot rely on this cache to reuse data across processes.
+- `ansible.builtin.jsonfile` stores data in files, enabling reuse across runs when paths, permissions, and cache lifetimes are suitable.
+- Some other cache plugins can use centralized storage such as databases or key–value stores; persistence, sharing, and expiration depend on the specific plugin.
 
-Đối với inventory, **caching mặc định không được bật**; mặc định của lựa chọn backend thường là memory nếu không chỉ rõ backend khác. Muốn tái sử dụng dữ liệu inventory giữa các job, cần bật cache ở plugin hỗ trợ và dùng backend tồn tại qua các job. Trong CI tạo runner mới cho mỗi job, cache lưu trong filesystem tạm có thể không tồn tại đến lần chạy tiếp theo.
+For inventory, **caching is disabled by default**; the default backend choice is typically memory if no other backend is specified. To reuse inventory data across jobs, enable caching on a supporting plugin and use a backend that persists across jobs. In CI systems that spin up a fresh runner per job, caches saved to an ephemeral filesystem may not survive to the next run.
 
-## 3. Thiết kế thời hạn cache theo độ mới cần thiết
+## 3. Designing Cache Duration Around Required Freshness
 
-### 3.1. TTL là giới hạn sử dụng một snapshot, không phải thời điểm dữ liệu đổi
+### 3.1. TTL Is a Snapshot Usage Limit, Not When Data Changes
 
-**TTL (time to live)** là thời hạn cache còn được coi là hợp lệ theo cơ chế của cache plugin. Ví dụ `cache_timeout: 300` nghĩa là thời hạn cấu hình là **300 giây (5 phút)**. Khi cache còn hạn, inventory plugin có thể lấy dữ liệu đã lưu. Khi cache hết hạn hoặc không tồn tại, plugin có thể truy vấn lại nguồn và tạo snapshot mới.
+**TTL (time to live)** is how long a cache remains considered valid under the cache plugin's rules. For instance, `cache_timeout: 300` means the configured lifetime is **300 seconds (5 minutes)**. While valid, the inventory plugin can return stored data. Once expired or missing, the plugin can re-query the source and create a new snapshot.
 
-Giả sử ở 10:00:00, Ansible truy vấn và lưu 20 host. Một máy bị xóa lúc 10:01:00; đến 10:03:00 playbook khác có thể vẫn thấy tên host cũ. Sau khi hết hạn và truy vấn nguồn thành công, snapshot có thể mới hơn. Tuy nhiên:
+Suppose at 10:00:00, Ansible queries and caches 20 hosts. A machine is deleted at 10:01:00; at 10:03:00 another playbook may still see the old hostname. Once expired and successfully re-queried, the snapshot can be newer. However:
 
-- TTL không phải cam kết rằng dữ liệu mới sẽ có mặt **ngay sau tối đa 300 giây**. API nguồn có thể phản ánh thay đổi chậm, yêu cầu truy vấn bị lỗi, hoặc job không chạy lần nào để kích hoạt tải dữ liệu mới.
-- Nếu plugin/script có nhiều lớp cache hoặc chính cloud/CMDB trả về dữ liệu cập nhật chậm, thời gian cũ thực tế có thể lớn hơn TTL.
-- TTL là cấu hình của backend/plugin, không đồng nghĩa với thời hạn máy đích sẽ còn tồn tại hay kết nối được.
+- TTL is not a guarantee that new data will appear **within at most 300 seconds**. The source API may lag in reflecting changes, a query may fail, or no job may run to trigger loading new data.
+- If the plugin/script has multiple cache layers or the cloud/CMDB itself returns delayed updates, effective staleness can exceed the TTL.
+- TTL is a backend/plugin setting, not a guarantee that target machines will still exist or be reachable.
 
-### 3.2. Cân bằng độ mới, chi phí và độ ổn định
+### 3.2. Balancing Freshness, Cost, and Stability
 
-| Loại tác vụ | Xu hướng TTL phù hợp | Lý do |
+| Task type | Appropriate TTL tendency | Reason |
 | --- | --- | --- |
-| Tìm host mới cho autoscaling hoặc triển khai khẩn | Ngắn, có thể yêu cầu refresh trước job | Host thay đổi liên tục, bỏ sót máy mới ảnh hưởng phạm vi triển khai |
-| Cấu hình thường kỳ cho một cụm tương đối ổn định | Trung bình, dựa trên số request và yêu cầu vận hành | Giảm áp lực API mà vẫn nạp thay đổi trong thời gian phù hợp |
-| Báo cáo ít nhạy về thời gian | Dài hơn nếu nghiệp vụ cho phép | Ưu tiên tốc độ và chi phí truy vấn |
-| Thu hồi quyền, xử lý sự cố, khắc phục khẩn cấp | Kiểm tra lại trực tiếp nguồn và danh sách đích đã xác minh | Không nên phụ thuộc vào snapshot có thể bỏ sót host hoặc chứa host đã xóa |
+| Finding new hosts for autoscaling or urgent deploys | Short, possibly requiring a refresh before the job | Hosts churn continuously; missing new machines hurts deployment scope |
+| Routine configuration on a relatively stable cluster | Moderate, based on request counts and operational needs | Reduces API pressure while picking up changes in reasonable time |
+| Time-insensitive reporting | Longer if business needs permit | Prioritizes speed and query cost |
+| Permission revocation, incident response, emergency fixes | Re-check directly against source and verified target list | Cannot rely on snapshots that might miss hosts or include deleted ones |
 
-**Cách chọn TTL:** bắt đầu bằng yêu cầu nghiệp vụ “dữ liệu inventory được phép cũ tối đa bao lâu?”, rồi đo thời gian gọi API, giới hạn request, số lượng host thay đổi và thời gian lan truyền cập nhật của nguồn. Ví dụ với cụm staging thay đổi thường xuyên, nhóm có thể thử TTL **300 giây** rồi hiệu chỉnh dựa trên số liệu. Con số này là ví dụ cấu hình, không phải giá trị tối ưu áp dụng cho mọi tổ chức.
+**How to choose a TTL:** start from the operational requirement "how stale is inventory data allowed to be?", then measure API call duration, request limits, host churn rate, and source update propagation lag. For example, for a frequently changing staging cluster, a team might start with a **300-second** TTL and tune from metrics. That number is an example configuration, not a universal optimum for every organization.
 
-Nếu yêu cầu độ mới rất nghiêm ngặt, nên kiểm tra inventory trực tiếp trước lần chạy quan trọng thay vì chỉ giảm TTL xuống mức rất thấp; giảm TTL quá mức có thể tạo tải API và lỗi rate limit.
+If strict freshness is needed, inspect inventory directly before critical runs rather than simply lowering TTL very low; overly short TTLs can drive high API load and rate-limit errors.
 
-## 4. Ví dụ: bật cache cho dynamic inventory AWS EC2
+## 4. Example: Enabling Caching for AWS EC2 Dynamic Inventory
 
-Giả sử control node đã cài Ansible, collection `amazon.aws` và các SDK Python mà phiên bản collection đó yêu cầu. Người chạy có quyền **chỉ đọc mô tả EC2** trong tài khoản/phạm vi được phép thông qua IAM role hoặc cơ chế credentials phù hợp. Ví dụ sử dụng region `ap-southeast-1` và những instance có tag `Environment=staging`.
+Assume the control node has Ansible, the `amazon.aws` collection, and the Python SDKs required by that collection version installed. The operator has **read-only EC2 describe permissions** in the authorized account/scope via an IAM role or appropriate credentials mechanism. This example uses region `ap-southeast-1` and instances tagged `Environment=staging`.
 
-### 4.1. Tệp inventory plugin
+### 4.1. Inventory Plugin File
 
-Tạo tệp `inventories/staging.aws_ec2.yml`. Tên này kết thúc bằng `aws_ec2.yml` theo quy tắc nhận diện nguồn của plugin `amazon.aws.aws_ec2`:
+Create `inventories/staging.aws_ec2.yml`. The name ends with `aws_ec2.yml` per the source recognition rules of `amazon.aws.aws_ec2`:
 
 ```yaml
 ---
@@ -109,19 +109,19 @@ cache_prefix: project_a_ec2_
 cache_timeout: 300
 ```
 
-Các tham số có ý nghĩa:
+Parameter meanings:
 
-| Khóa | Mục đích |
+| Key | Purpose |
 | --- | --- |
-| `plugin` | Chọn inventory plugin thực hiện việc lấy host từ EC2. |
-| `regions` và `filters` | Thu hẹp tài nguyên được truy vấn; kết quả sẽ không có host nằm ngoài các điều kiện lọc. |
-| `cache: true` | Bật caching dữ liệu inventory source **nếu plugin hỗ trợ**. |
-| `cache_plugin` | Chọn backend; `jsonfile` để cache có khả năng tồn tại qua các lần chạy. |
-| `cache_connection` | Đường dẫn thư mục dữ liệu cache của backend `jsonfile`, trên control node. |
-| `cache_prefix` | Tiền tố khóa/tệp cache để giảm nguy cơ va chạm giữa nguồn/cấu hình khác nhau. |
-| `cache_timeout` | TTL, tính bằng giây; `300` tương đương năm phút. |
+| `plugin` | Selects the inventory plugin that fetches hosts from EC2. |
+| `regions` and `filters` | Narrows queried resources; results exclude hosts outside these conditions. |
+| `cache: true` | Enables caching of inventory source data **if supported by the plugin**. |
+| `cache_plugin` | Selects the backend; `jsonfile` allows the cache to persist across runs. |
+| `cache_connection` | Directory path for the `jsonfile` cache backend on the control node. |
+| `cache_prefix` | Key/filename prefix to reduce collision risk across different sources/configs. |
+| `cache_timeout` | TTL in seconds; `300` equals five minutes. |
 
-Đường dẫn cache phải được chuẩn bị trong môi trường chạy với quyền ghi cho tài khoản chạy Ansible và quyền đọc hạn chế. Ví dụ dưới đây minh họa thao tác trên **control node Linux**; trong CI/container nên chọn đường dẫn thuộc workspace hoặc volume riêng:
+The cache path must be prepared in the runtime environment with write access for the Ansible user and restricted read access. The example below illustrates operations on a **Linux control node**; in CI/containers, choose a workspace path or dedicated volume:
 
 ```bash
 mkdir -p /var/tmp/ansible-inventory-project-a
@@ -129,13 +129,13 @@ chmod 700 /var/tmp/ansible-inventory-project-a
 ansible-inventory -i inventories/staging.aws_ec2.yml --graph
 ```
 
-Kết quả `--graph` thể hiện các host và group mà Ansible thực sự nhìn thấy sau khi xử lý plugin. Việc truy vấn ra host **không đồng nghĩa** control node đã có SSH/WinRM hoặc đường mạng đến các host đó. Nếu EC2 đang dùng địa chỉ private IP, control node cần chạy trong mạng có tuyến phù hợp hoặc thông qua jump host/VPN.
+The `--graph` output shows the hosts and groups Ansible actually sees after plugin processing. Discovering hosts **does not mean** the control node has SSH/WinRM credentials or network reachability to them. If EC2 uses private IP addresses, the control node needs appropriate routing or a jump host/VPN.
 
-> **Giới hạn của ví dụ:** cú pháp trên dành cho `amazon.aws.aws_ec2`, không thể sao chép nguyên cho mọi inventory plugin. Tên tùy chọn, yêu cầu SDK, cache backend và điều kiện lọc phải được kiểm tra theo phiên bản collection đang chạy.
+> **Example limitation:** this syntax is specific to `amazon.aws.aws_ec2` and cannot be copied verbatim to every inventory plugin. Option names, SDK requirements, cache backends, and filter syntax must be checked against the running collection version.
 
-### 4.2. Cấu hình cache tại cấp `ansible.cfg`
+### 4.2. Configuring Cache at the `ansible.cfg` Level
 
-Khi plugin hỗ trợ, có thể cấu hình chung trong `ansible.cfg` thay vì lặp lại toàn bộ tham số cho từng nguồn:
+When supported by plugins, caching can be configured globally in `ansible.cfg` instead of repeating parameters in every source file:
 
 ```ini
 [inventory]
@@ -146,9 +146,9 @@ cache_prefix = project_a_
 cache_timeout = 300
 ```
 
-Đây là **phương án thay thế**, không cần sử dụng đồng thời với toàn bộ các tham số cache trong tệp YAML của phần 4.1. Tùy plugin, tùy chọn ngay trong tệp nguồn có thể ghi đè mặc định chung. Một số plugin còn có thể nhận thiết lập qua biến môi trường, ví dụ `ANSIBLE_INVENTORY_CACHE` hoặc `ANSIBLE_INVENTORY_CACHE_TIMEOUT`. Khi gỡ lỗi, cần kiểm tra cấu hình thực sự có hiệu lực thay vì chỉ nhìn một file.
+This is an **alternative approach**; you do not need to duplicate all cache settings inside the YAML file from section 4.1. Depending on the plugin, options inside the source file can override global defaults. Some plugins also accept environment variables, such as `ANSIBLE_INVENTORY_CACHE` or `ANSIBLE_INVENTORY_CACHE_TIMEOUT`. When debugging, inspect the effective configuration rather than looking at just one file.
 
-Có thể xem tùy chọn plugin và backend đang được hỗ trợ bằng:
+You can inspect supported plugin and backend options with:
 
 ```bash
 ansible-doc -t inventory amazon.aws.aws_ec2
@@ -156,182 +156,182 @@ ansible-doc -t cache ansible.builtin.jsonfile
 ansible-config dump --only-changed
 ```
 
-**Tách inventory cache và fact cache:** nếu không cấu hình backend inventory riêng, Ansible có thể sử dụng backend fact cache đã thiết lập. Việc chia sẻ backend gây khó phân biệt và có thể làm một thao tác flush ảnh hưởng cả facts. Với môi trường vận hành, nên cân nhắc dùng đường dẫn/backend riêng cho inventory và facts.
+**Separate inventory cache from fact cache:** if no dedicated inventory backend is configured, Ansible may fall back to the configured fact cache backend. Sharing a backend makes troubleshooting harder and can cause a flush operation to wipe facts as well. In operational environments, consider separate paths/backends for inventory and facts.
 
-## 5. Cache hit, cache miss, hết hạn và refresh
+## 5. Cache Hit, Cache Miss, Expiration, and Refresh
 
-### 5.1. Hiểu các đường đi
+### 5.1. Understanding the Paths
 
-| Tình huống | Hành vi thường gặp của plugin hỗ trợ cache | Điều nên kiểm tra |
+| Scenario | Typical behavior of cache-enabled plugins | What to verify |
 | --- | --- | --- |
-| Lần chạy đầu chưa có cache | Plugin truy vấn nguồn, tạo inventory và lưu kết quả nếu bật cache. | Credentials, số lượng host, thời gian API và khả năng ghi cache. |
-| Cache còn hiệu lực | Plugin có thể trả về kết quả đã lưu để tránh truy vấn API. | Snapshot có quá cũ so với tác vụ sắp làm hay không. |
-| Cache hết hạn hoặc key cache không còn | Plugin thường phải hỏi lại nguồn. | API có truy cập được không, dữ liệu mới có đúng bộ lọc không. |
-| Chủ động yêu cầu làm mới | Inventory được nạp lại; plugin phải hỗ trợ cơ chế refresh tương ứng mới bảo đảm bỏ qua bản cache cũ. | Đối chiếu với nguồn sự thật và log truy vấn. |
-| API lỗi khi cache hết hạn | Hành vi tùy plugin: có thể báo lỗi, có thể có chính sách dùng dữ liệu cũ riêng. | Không tự giả định hệ thống chắc chắn fallback thành công. |
+| First run with no cache | Plugin queries source, builds inventory, and saves results if caching is enabled. | Credentials, host count, API timing, and cache write access. |
+| Cache still valid | Plugin can return stored results to avoid querying the API. | Whether snapshot is too stale for the upcoming task. |
+| Cache expired or key missing | Plugin normally re-queries the source. | Whether API is reachable and updated data matches filters. |
+| Proactive refresh requested | Inventory is reloaded; plugin must support the refresh mechanism to bypass stale cache. | Reconcile against source of truth and query logs. |
+| API fails when cache expires | Behavior varies by plugin: may fail, or may have a custom stale-fallback policy. | Do not assume fallback always succeeds cleanly. |
 
-**Cache miss không phải lỗi**: đó là lúc Ansible phải lấy dữ liệu mới. **Cache hit không phải bảo đảm dữ liệu đúng**: chỉ cho biết một bản đã lưu được sử dụng theo chính sách của cache.
+A **cache miss is not an error**: it simply means Ansible needs to fetch fresh data. A **cache hit is not a guarantee of accuracy**: it only means a stored copy was used per cache policy.
 
-### 5.2. Kiểm tra và yêu cầu làm mới từ CLI
+### 5.2. Inspecting and Requesting a Refresh from the CLI
 
-Với nguồn `inventories/staging.aws_ec2.yml`:
+With source `inventories/staging.aws_ec2.yml`:
 
 ```bash
-# Xem snapshot mà inventory đang cung cấp
+# View the snapshot inventory currently provides
 ansible-inventory -i inventories/staging.aws_ec2.yml --graph
 
-# Yêu cầu làm mới cache trong phạm vi lệnh inventory
+# Request a cache refresh within the inventory command
 ansible-inventory -i inventories/staging.aws_ec2.yml --flush-cache --graph
 
-# Xem các host và biến sau khi refresh (chỉ ở nơi log được bảo vệ)
+# Inspect hosts and variables after refresh (only where logs are protected)
 ansible-inventory -i inventories/staging.aws_ec2.yml --list
 ```
 
-Tùy phiên bản Ansible và inventory plugin, `--flush-cache` giúp ép xử lý refresh/bỏ qua cache hiện có; **cần xác nhận plugin đang dùng có tuân thủ yêu cầu refresh hay không**. Tùy backend, flush cũng có thể tác động đến các dữ liệu khác nếu dùng chung kho lưu trữ, đặc biệt khi inventory cache và fact cache chia sẻ backend. Không nên xem lệnh này là “xóa riêng đúng một host” trong mọi môi trường.
+Depending on the Ansible version and inventory plugin, `--flush-cache` forces a refresh/bypasses existing cache; **confirm whether your plugin honors refresh requests**. Depending on the backend, flushing can also affect other data sharing the same store, especially when inventory cache and fact cache share a backend. Do not treat this command as "deleting just one specific host" in every environment.
 
-Khi vận hành thật, chạy lệnh refresh có chủ đích, ghi nhận thời điểm, tập host trước/sau, số host tăng/giảm và kiểm tra các thay đổi lớn với hệ thống nguồn. Tránh lưu output `--list` ra log công khai vì hostvars có thể chứa địa chỉ nội bộ, tag, metadata hoặc dữ liệu nhạy cảm.
+In real operations, run refreshes intentionally, record timestamps, before/after host sets, added/removed counts, and verify large changes against the source system. Avoid dumping `--list` output into public logs because hostvars may contain internal addresses, tags, metadata, or sensitive data.
 
-### 5.3. `meta: refresh_inventory` trong playbook
+### 5.3. `meta: refresh_inventory` Inside a Playbook
 
-Một playbook có thể yêu cầu Ansible nạp lại inventory bằng meta action:
+A playbook can ask Ansible to reload inventory using a meta action:
 
 ```yaml
-- name: Làm mới danh sách máy sau bước cấp phát
+- name: Refresh host list after provisioning step
   ansible.builtin.meta: refresh_inventory
 ```
 
-Action này yêu cầu thực thi lại nguồn inventory, phù hợp khi các bước trước vừa cấp phát hoặc xóa máy. Tuy nhiên có hai giới hạn:
+This action triggers re-executing inventory sources, useful right after earlier steps provisioned or deleted machines. However, it has two limitations:
 
-1. **Không thay đổi tập host đang được play hiện tại lặp qua.** Muốn chạy các máy mới được phát hiện, thường cần một **play tiếp theo** chọn lại host pattern tương ứng, hoặc cách điều phối riêng phù hợp.
-2. **Không thể tự xóa cache nội bộ của một script bên ngoài** nếu script đó không cung cấp cơ chế làm mới cho Ansible. Với inventory plugin hỗ trợ cache chuẩn, cơ chế refresh có thể yêu cầu plugin bỏ qua cache; phải kiểm tra cách plugin triển khai.
+1. **It does not change the host set the current play is iterating over.** To run against newly discovered hosts, you usually need a **subsequent play** re-evaluating the host pattern, or an appropriate orchestration pattern.
+2. **It cannot automatically clear an external script's internal cache** if that script exposes no refresh mechanism to Ansible. For inventory plugins supporting standard caching, the refresh mechanism can tell the plugin to bypass cache; verify how your plugin implements it.
 
-Đừng nhầm `refresh_inventory` với `meta: clear_facts`: hành động thứ hai giải quyết facts của các host liên quan, không có mục đích cập nhật danh sách máy từ cloud. Tương tự, các biến do vars plugin tải riêng có thể có vòng đời cache khác và không chắc được cập nhật chỉ nhờ refresh inventory.
+Do not confuse `refresh_inventory` with `meta: clear_facts`: the latter clears gathered facts for relevant hosts and does not update the machine list from the cloud. Similarly, variables loaded separately by vars plugins may have their own cache lifecycle and are not guaranteed to refresh just from an inventory refresh.
 
-### 5.4. Nếu phải xóa cache theo nguồn
+### 5.4. When You Must Clear Cache by Source
 
-Khi cache lỗi hoặc cấu hình lọc đã thay đổi, có thể cần xóa những entry cũ. Ưu tiên API/lệnh refresh chính thức của inventory plugin hoặc quy trình tạo mới backend cache của dự án. Không tự sửa cấu trúc JSON/key cache nội bộ, vì định dạng và cách đặt tên có thể thay đổi theo phiên bản plugin.
+When cache data is corrupted or filter settings change, stale entries may need clearing. Prefer the inventory plugin's official refresh API/command or your project's cache backend recreation procedure. Never manually edit internal JSON cache structures or keys, since formats and naming schemes can change across plugin versions.
 
-Nếu định thay hoặc xóa một thư mục cache, trước hết phải **xác nhận đúng đường dẫn, môi trường, chủ sở hữu và dữ liệu đang dùng chung**; thao tác xóa mù có thể ảnh hưởng job khác hoặc xóa cả fact cache. Các runner/volume được tách riêng theo dự án giúp đơn giản hóa xử lý này.
+Before replacing or deleting a cache directory, first **verify the exact path, environment, owner, and whether data is shared**; blind deletion can disrupt other jobs or wipe fact caches. Separating runners/volumes per project simplifies this handling.
 
-## 6. Độ mới dữ liệu còn phụ thuộc chính nguồn API
+## 6. Freshness Also Depends on the Source API Itself
 
-Xét trường hợp một VM được tạo ở thời điểm T0 nhưng cloud API chỉ trả về VM đó ở T0 + 20 giây. Nếu chạy inventory refresh ngay tại T0 + 5 giây, snapshot “mới lấy” vẫn có thể chưa chứa VM. Do đó cần phân biệt:
+Consider a VM created at T0 where the cloud API only starts returning it at T0 + 20 seconds. If an inventory refresh runs at T0 + 5 seconds, even a "freshly fetched" snapshot may still omit the VM. Distinguish these timestamps:
 
-- **Thời điểm thay đổi thực tế**: VM được tạo/xóa hoặc tag thay đổi.
-- **Thời điểm nguồn dữ liệu nhìn thấy thay đổi**: API đã phản ánh thông tin mới.
-- **Thời điểm Ansible lấy snapshot**: plugin thực hiện truy vấn API thành công.
-- **Thời điểm hết hạn cache**: một lần đọc sau đó có thể không còn dùng snapshot cũ.
-- **Thời điểm playbook bắt đầu dùng host**: trong lần chạy đang diễn ra, host đã chọn không tự được thay thế liên tục bởi các snapshot mới.
+- **Time of actual change**: VM is created/deleted or tags change.
+- **Time source sees the change**: API reflects the updated state.
+- **Time Ansible captures snapshot**: plugin completes a successful API query.
+- **Time cache expires**: a subsequent read can stop using the old snapshot.
+- **Time playbook starts using hosts**: during an ongoing run, already-selected hosts are not continuously swapped out by newer snapshots.
 
-Ví dụ, hai job dùng cùng một nguồn API nhưng chạy từ hai control node với cache riêng có thể nhìn thấy **hai tập host khác nhau**, ngay cả khi chạy gần như đồng thời. Nếu dùng cache bền vững chung, phải kiểm soát quyền truy cập, prefix/key, TTL và tình huống nhiều job cùng cập nhật dữ liệu. Nếu mỗi runner dùng cache riêng, hãy chấp nhận và đo chênh lệch hoặc buộc refresh ở điểm cần tính nhất quán.
+For example, two jobs using the same API from two control nodes with separate caches can see **two different host sets**, even when run nearly simultaneously. When sharing a persistent cache, control access permissions, prefix/keys, TTL, and concurrent updates. When each runner keeps its own cache, measure the skew or force refreshes where consistency is required.
 
-**Hệ quả thực hành:** không kết luận một host đã bị xóa chỉ vì nó không có trong một snapshot; ngược lại, một host xuất hiện trong snapshot không bảo đảm nó còn chạy hoặc còn có thể kết nối ở thời điểm task thực thi.
+**Practical consequence:** never conclude a host was deleted just because it is missing from one snapshot; conversely, a host appearing in a snapshot does not guarantee it is still running or reachable when a task executes.
 
-## 7. Kiểm soát an toàn trước khi thao tác lên nhiều máy
+## 7. Safety Controls Before Operating on Many Machines
 
-### 7.1. Kiểm chứng phạm vi và tránh chạy nhầm
+### 7.1. Verifying Scope and Avoiding Unintended Runs
 
-Trước một thay đổi quan trọng:
+Before a significant change:
 
 ```bash
-# Xem group và máy theo inventory đã được xử lý
+# Inspect processed groups and hosts in inventory
 ansible-inventory -i inventories/staging.aws_ec2.yml --graph
 
-# Xem các máy mà playbook thực sự định tác động
+# Inspect hosts the playbook actually intends to target
 ansible-playbook -i inventories/staging.aws_ec2.yml site.yml --list-hosts
 
-# Kiểm tra cú pháp, chưa kết nối hoặc thay đổi managed node
+# Check syntax without connecting to or changing managed nodes
 ansible-playbook -i inventories/staging.aws_ec2.yml site.yml --syntax-check
 
-# Xem trước các thay đổi nếu các module hỗ trợ check/diff
+# Preview changes if modules support check/diff
 ansible-playbook -i inventories/staging.aws_ec2.yml site.yml --check --diff
 ```
 
-`--list-hosts` chỉ xác minh phạm vi chọn host, chưa chứng minh mọi host đều còn tồn tại hay kết nối được. `--check` và `--diff` cũng có giới hạn tùy module, và không thay thế được thử nghiệm có kiểm soát. Với production, cần quy trình review danh sách đích, giới hạn phạm vi (`--limit`), chạy theo đợt (`serial`) và xác minh dịch vụ sau khi chạy khi phù hợp.
+`--list-hosts` only checks host selection scope; it does not prove every host still exists or is reachable. `--check` and `--diff` also have module-dependent limits and do not replace controlled testing. For production, enforce target list review, scope limits (`--limit`), batched execution (`serial`), and post-run service verification where appropriate.
 
-### 7.2. Guardrail với số host dự kiến
+### 7.2. Expected Host Count Guardrail
 
-Nếu plugin tạo group `app` (được cấu hình riêng từ tag hoặc thuộc tính nguồn) và nhóm kỳ vọng **ít nhất hai máy**, có thể đặt kiểm tra trước play triển khai:
+If a plugin builds an `app` group (configured explicitly from tags or source attributes) and the group expects **at least two hosts**, you can place a check before the deployment play:
 
 ```yaml
 ---
-- name: Xác nhận inventory đủ điều kiện trước triển khai
+- name: Verify inventory meets conditions before deployment
   hosts: localhost
   gather_facts: false
   vars:
     minimum_app_hosts: 2
   tasks:
-    - name: Bảo đảm inventory có đủ máy thuộc app
+    - name: Ensure inventory has enough app hosts
       ansible.builtin.assert:
         that:
           - (groups.get('app', []) | length) >= minimum_app_hosts
-        fail_msg: "Nhóm app có quá ít host; kiểm tra nguồn dữ liệu, bộ lọc và cache."
+        fail_msg: "The app group has too few hosts; check data source, filters, and cache."
 
-- name: Triển khai cho nhóm app đã kiểm tra
+- name: Deploy to verified app group
   hosts: app
   serial: 1
   tasks:
-    - name: Kiểm tra kết nối và Python trên máy đích
+    - name: Verify connectivity and Python on target host
       ansible.builtin.ping:
 ```
 
-Đây là mẫu **ngưỡng số lượng** chứ chưa phải bảo đảm đầy đủ về tính đúng đắn của danh sách. Nếu nhóm có thể autoscale về một máy hợp lệ, điều kiện phải được điều chỉnh theo chính sách vận hành. Quan trọng hơn, group `app` phải tồn tại theo cấu hình plugin; ví dụ `aws_ec2` ở phần 4 chưa tạo group này vì chưa khai báo quy tắc group từ tag.
+This is a **count-threshold** pattern, not a full guarantee that the host list is exact. If the group can legitimately autoscale down to one machine, adjust the condition to match operational policy. More importantly, the `app` group must exist per plugin configuration; the `aws_ec2` example in section 4 does not create this group because no tag grouping rule was declared there.
 
-Nếu thực sự cần chắc chắn có **đúng** các máy dự kiến, hãy đối chiếu các ID hoặc tag/metadata của host từ nguồn đáng tin và yêu cầu xác nhận với những thay đổi vượt ngưỡng, thay vì chỉ đếm.
+If you truly need certainty that **exact** expected machines are present, reconcile host IDs or tags/metadata against an authoritative source and require confirmation on unexpected deltas rather than relying solely on counts.
 
-### 7.3. Chỉ số nên quan sát
+### 7.3. Metrics Worth Observing
 
-| Chỉ số | Cách đo | Dấu hiệu cảnh báo |
+| Metric | How to measure | Warning sign |
 | --- | --- | --- |
-| **Tuổi snapshot** | Thời gian kể từ lần lấy inventory mới **thành công** (ghi nhận bên ngoài nếu plugin không công bố) | Vượt yêu cầu độ mới của nghiệp vụ |
-| **Tỉ lệ cache hit/miss** | Log/metrics backend hoặc plugin hỗ trợ | Tăng miss đột ngột, mất lợi ích cache |
-| **Thời gian tải inventory** | Thời gian chạy `ansible-inventory`/telemetry | API chậm, quá nhiều request, cache không hoạt động |
-| **Lỗi truy vấn API** | Logs có kiểm soát, metric lỗi 4xx/5xx/rate limit | Không làm mới được inventory hoặc thiếu dữ liệu |
-| **Chênh lệch số host** | So snapshot đã kiểm tra với lần trước và với nguồn | Mất đột ngột cả group, tăng host bất thường |
-| **Unreachable trong playbook** | `PLAY RECAP`/callback logs | Có host cũ, mạng thay đổi hoặc biến kết nối sai |
+| **Snapshot age** | Time since last **successful** fresh inventory fetch (recorded externally if plugin omits it) | Exceeds business freshness requirement |
+| **Cache hit/miss ratio** | Backend or supporting plugin logs/metrics | Sudden spike in misses, losing cache benefit |
+| **Inventory load duration** | `ansible-inventory` runtime / telemetry | Slow API, excessive requests, cache not working |
+| **API query errors** | Controlled logs, 4xx/5xx/rate-limit error metrics | Unable to refresh inventory or incomplete data |
+| **Host count delta** | Compare verified snapshot against prior run and source | Entire group disappears or abnormal host spike |
+| **Unreachable in playbook** | `PLAY RECAP` / callback logs | Stale hosts, network changes, or wrong connection variables |
 
-Không phải inventory cache plugin nào cũng tự xuất metric thời điểm truy vấn thành công, tỉ lệ hit hoặc age. Muốn có SLA độ mới, có thể ghi những tín hiệu này trong pipeline điều phối bên ngoài mà không thay đổi code plugin.
+Not every inventory cache plugin emits query success timestamps, hit rates, or snapshot age. To enforce freshness SLAs, record these signals in the external orchestration pipeline without altering plugin code.
 
-## 8. Cách xử lý khi inventory không phản ánh hạ tầng thật
+## 8. Handling Cases Where Inventory Does Not Match Real Infrastructure
 
-| Dấu hiệu | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | What to inspect |
 | --- | --- | --- |
-| Tạo VM mới nhưng `--graph` chưa thấy | Cache còn hạn, API chưa nhất quán, bộ lọc tag/region chưa khớp | Kiểm tra VM và tag ở nguồn, thời điểm đồng bộ, yêu cầu refresh rồi so sánh |
-| Máy đã xóa vẫn hiển thị | Snapshot cũ hoặc API chưa cập nhật | Kiểm tra TTL/cache key, làm mới và xác minh kết quả nguồn |
-| Hai control node thấy số host khác nhau | Cache riêng, plugin/collection khác phiên bản, khác region/credentials | Đối chiếu tệp cấu hình, phiên bản, cache path và danh tính cloud |
-| Cấu hình `cache: true` nhưng lần nào cũng gọi API | Backend chỉ dùng memory, path không bền vững, cache không ghi được, plugin không hỗ trợ | Đọc `ansible-doc`, kiểm tra backend/quyền và log, dùng runner lặp lại có kiểm soát |
-| `--flush-cache` không thấy host mới | Plugin/script chưa hỗ trợ bỏ qua cache, hoặc nguồn API vẫn trả dữ liệu cũ | Kiểm tra plugin cụ thể và nguồn trực tiếp; không giả định đã refresh thành công |
-| Lỗi API nhưng playbook vẫn có danh sách host | Có thể còn snapshot cũ hoặc job đang dùng inventory được nạp trước lỗi | Xác minh thời điểm lấy snapshot; thiết kế chính sách có cho phép dùng dữ liệu cũ hay không |
-| Danh sách host đủ nhưng kết nối thất bại | IP/route/SSH/WinRM thay đổi, credential hết hạn, instance chưa sẵn sàng | Xem `ansible_host`, test kết nối, trạng thái VM và quyền truy cập |
-| Cache chứa dữ liệu dự án/môi trường khác | Dùng chung path/prefix hoặc nguồn plugin bị cấu hình nhầm | Tách cache backend, prefix và quyền theo môi trường; kiểm tra cấu hình thực dùng |
+| New VM created, yet missing in `--graph` | Cache not expired, API eventual consistency, tag/region filter mismatch | Check VM and tags at source, sync timing, force refresh, and compare |
+| Deleted machine still shows up | Stale snapshot or API has not updated | Inspect TTL/cache key, refresh, and verify source output |
+| Two control nodes see different host counts | Separate caches, different plugin/collection versions, different regions/credentials | Compare config files, versions, cache paths, and cloud identities |
+| `cache: true` set, yet API called every run | Memory-only backend, non-persistent path, unwritable cache, or unsupported plugin | Read `ansible-doc`, check backend/permissions and logs, test controlled repeat runner |
+| `--flush-cache` still omits new host | Plugin/script does not honor cache bypass, or source API still returns old data | Inspect specific plugin and direct source; do not assume refresh succeeded |
+| API fails, yet playbook still has host list | Residual stale snapshot or job using pre-error loaded inventory | Verify snapshot timestamp; decide by policy whether stale data is allowed |
+| Host list complete, yet connections fail | IP/route/SSH/WinRM changed, expired credentials, instance not ready | Check `ansible_host`, test connectivity, VM state, and permissions |
+| Cache holds data from another project/env | Shared path/prefix or misconfigured plugin source | Separate cache backends, prefixes, and permissions per environment; check active config |
 
-Một lỗi rất dễ gây nhầm lẫn là **nhìn thấy ít host rồi cho rằng nguyên nhân luôn là TTL**. Inventory plugin còn có các bộ lọc region, instance state, tag, hostname, quyền IAM và quy tắc group. Cần kiểm tra tuần tự **nguồn dữ liệu → bộ lọc và quyền → cache → inventory Ansible → kết nối máy đích**.
+A very common mistake is **seeing too few hosts and assuming TTL is always to blame**. Inventory plugins also apply region filters, instance states, tags, hostnames, IAM permissions, and grouping rules. Check sequentially: **data source → filters and permissions → cache → Ansible inventory → target host connectivity**.
 
-## 9. Bảo mật và vận hành cache lâu dài
+## 9. Security and Long-Term Cache Operations
 
-- **Giới hạn quyền truy cập:** cache có thể lưu hostname, private IP, tag và các biến host; cấp quyền chỉ cho tài khoản/job cần dùng.
-- **Không lưu credential thô vào inventory hoặc cache tùy tiện:** sử dụng IAM role, workload identity hoặc cơ chế xác thực an toàn của SDK. Vault bảo vệ bí mật khi lưu trữ, nhưng không thay thế kiểm soát truy cập vào cache.
-- **Tách môi trường:** production, staging và các tài khoản cloud nên có backend/namespace hoặc prefix rõ ràng; không dùng một cache path toàn hệ thống cho nhiều nhóm thiếu phân quyền.
-- **Chính sách lưu trữ:** backend bền vững cần có cách hết hạn, dọn dẹp, sao lưu khi phù hợp và xử lý filesystem đầy; chỉ xóa sau khi xác định phạm vi và ảnh hưởng tới job khác.
-- **Xác minh khi nâng cấp:** phiên bản `ansible-core`, collection và cache plugin có thể đổi cách tạo cache key hoặc xử lý cấu hình; nên thử trên bản dữ liệu đại diện.
-- **Tránh log metadata nhạy cảm:** sử dụng `--graph` khi chỉ cần danh sách; `--list` và `--host` có thể lộ hostvars. Quản lý nơi lưu log và mức verbosity.
+- **Restrict access permissions:** caches can store hostnames, private IPs, tags, and host variables; grant access only to accounts/jobs that need them.
+- **Never dump raw credentials into inventory or caches:** use IAM roles, workload identities, or secure SDK authentication. Vault protects secrets at rest, not access controls on caches.
+- **Isolate environments:** production, staging, and separate cloud accounts should use distinct backends/namespaces or prefixes; never share one system-wide cache path across unsegregated teams.
+- **Retention policies:** persistent backends need expiration, cleanup, backup where appropriate, and disk-full handling; clean up only after confirming scope and impact on other jobs.
+- **Verify on upgrades:** `ansible-core`, collection, and cache plugin versions can alter cache key generation or config handling; test with representative data.
+- **Avoid logging sensitive metadata:** use `--graph` when only a list is needed; `--list` and `--host` can expose hostvars. Control log storage and verbosity levels.
 
-Trong automation pipeline, cần mô tả rõ **khi nào chấp nhận snapshot còn hạn** và **khi nào bắt buộc truy vấn lại nguồn**. Ví dụ: job báo cáo hàng giờ có thể dùng cache có TTL phù hợp; job thu hồi quyền hoặc triển khai vào fleet vừa autoscale cần xác nhận inventory mới hơn trước khi chạy.
+In automation pipelines, document explicitly **when an unexpired snapshot is acceptable** and **when querying the live source is mandatory**. For example, an hourly reporting job can safely use a cached snapshot with an appropriate TTL; a permission revocation job or rollout onto a freshly autoscaled fleet must confirm fresher inventory before running.
 
-## 10. Bài tập thực hành
+## 10. Practice Exercise
 
-**Tình huống:** Lúc 14:00, inventory plugin lưu 12 instance với `cache_timeout: 600`. Lúc 14:03, hệ thống xóa hai instance và tạo thêm ba instance. Một job mới chạy lúc 14:05; job tiếp theo chạy lúc 14:12. Giả định plugin và backend tuân thủ TTL, không có refresh chủ động, API hoạt động và phản ánh dữ liệu mới trước 14:12.
+**Scenario:** At 14:00, an inventory plugin caches 12 instances with `cache_timeout: 600`. At 14:03, two instances are terminated and three new instances are launched. A new job runs at 14:05; the following job runs at 14:12. Assume the plugin and backend honor TTL, no proactive refresh occurs, and the API works and reflects the changes before 14:12.
 
-1. Job lúc 14:05 có thể nhìn thấy bao nhiêu host? Vì sao?
-2. Job lúc 14:12 dự kiến nhìn thấy bao nhiêu host, nếu bộ lọc không đổi? Số lượng này có bảo đảm kết nối thành công không?
-3. Nếu lúc 14:06 cần deploy ngay tới những instance mới, nên dùng thao tác kiểm chứng và refresh nào?
-4. Tại sao `meta: refresh_inventory` không tự bổ sung host mới vào danh sách đang chạy của play hiện tại?
-5. Khi dùng cache `jsonfile` cho inventory và facts chung backend, điều gì cần kiểm tra trước khi thực hiện flush?
-6. Cần thêm những tín hiệu gì để phân biệt “cache đã cũ” với “nguồn API chưa trả về instance mới”?
+1. How many hosts might the 14:05 job see? Why?
+2. How many hosts is the 14:12 job expected to see, assuming filters stay unchanged? Does that count guarantee connections will succeed?
+3. If at 14:06 an immediate deployment to the new instances is needed, what verification and refresh steps should be taken?
+4. Why does `meta: refresh_inventory` not automatically add new hosts to the currently running play's host list?
+5. When using `jsonfile` cache for both inventory and facts in a shared backend, what must be checked before flushing?
+6. What additional signals help distinguish "cache is stale" from "the API source is not yet returning new instances"?
 
-**Gợi ý đáp án:** (1) Có thể vẫn thấy 12 host ở snapshot 14:00, vì 14:05 vẫn trong TTL 600 giây. (2) Dự kiến có 13 host (12 − 2 + 3) nếu truy vấn mới thành công, nhưng kết nối còn phụ thuộc trạng thái máy, mạng và quyền. (3) Kiểm tra danh sách nguồn, yêu cầu refresh phù hợp như `ansible-inventory --flush-cache` với plugin hỗ trợ rồi đối chiếu `--graph`/`--list` trong môi trường bảo vệ log. (4) Tập host của play hiện tại đã được chọn; chạy play mới để chọn lại. (5) Xác minh backend/namespace và phạm vi tác động của flush vì có thể xóa cả facts. (6) Ghi thời điểm thay đổi tài nguyên, thời điểm API đã phản ánh thay đổi và thời điểm lần tải inventory mới thành công.
+**Suggested answers:** (1) It may still see the 12 hosts from the 14:00 snapshot because 14:05 is within the 600-second TTL. (2) Expected 13 hosts (12 − 2 + 3) if the fresh query succeeds, though connectivity still depends on machine state, networking, and permissions. (3) Inspect source list, request an appropriate refresh such as `ansible-inventory --flush-cache` on supported plugins, then reconcile `--graph`/`--list` in a log-protected environment. (4) The current play's host set is already selected; start a new play to re-select hosts. (5) Verify backend/namespace and flush blast radius since it can also clear facts. (6) Record resource change timestamps, when the API reflects the change, and when the fresh inventory load succeeded.
 
-## Tài liệu tham khảo
+## References
 
 - [Ansible — Inventory plugins](https://docs.ansible.com/projects/ansible/latest/plugins/inventory.html)
 - [Ansible — Cache plugins](https://docs.ansible.com/projects/ansible/latest/plugins/cache.html)

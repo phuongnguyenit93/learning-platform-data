@@ -1,66 +1,66 @@
-# Phân biệt một chunk truyền tải với một bản ghi dữ liệu nghiệp vụ
+# Distinguishing a Transport Chunk from a Business Data Record
 
-## 1. Câu hỏi cốt lõi: server gửi một chunk thì client nhận một bản ghi?
+## 1. Core question: when the server sends one chunk, does the client receive one record?
 
-Giả sử một API phát cập nhật trạng thái đơn hàng. Bên server có hai bản ghi:
+Suppose an API emits order status updates. On the server side there are two records:
 
 ```text
 {"id":1,"status":"created"}
 {"id":2,"status":"paid"}
 ```
 
-Bạn nhìn thấy hai dòng JSON và nghĩ server sẽ gửi **hai HTTP chunk**, mỗi chunk chứa một dòng. Đây là giả định **không có bảo đảm**. Tầng HTTP có thể chia nội dung theo kích thước buffer, thời điểm flush hoặc điều kiện kết nối. Một chunk có thể chứa **nửa bản ghi**, **nhiều bản ghi**, thậm chí **nửa ký tự UTF-8**. Ngược lại, một bản ghi có thể nằm vắt qua nhiều chunk.
+You see two JSON lines and assume the server will send **two HTTP chunks**, each containing one line. That assumption carries **no guarantee**. The HTTP layer can split content based on buffer size, flush timing, or connection conditions. One chunk may contain **half a record**, **multiple records**, or even **half a UTF-8 character**. Conversely, one record may span multiple chunks.
 
-Hai câu hỏi phải tách riêng:
+Two questions must be kept separate:
 
-1. **Chunk truyền tải:** phần byte được một tầng truyền tải hoặc framing gửi/nhận trong một đợt. Với HTTP/1.1 có `Transfer-Encoding: chunked`, mỗi chunk khai báo độ dài byte riêng.
-2. **Bản ghi nghiệp vụ (business record):** một đơn vị dữ liệu có ý nghĩa đối với ứng dụng, được hợp đồng định nghĩa và phân tách theo **định dạng nội dung** như JSON Lines, CSV, SSE, protobuf có length prefix hoặc một giao thức ứng dụng riêng.
+1. **Transport chunk:** a portion of bytes sent or received in one batch by a transport or framing layer. In HTTP/1.1 with `Transfer-Encoding: chunked`, each chunk declares its own byte length.
+2. **Business record:** a unit of data meaningful to the application, defined by contract and separated according to a **content format** such as JSON Lines, CSV, SSE, length-prefixed protobuf, or a custom application protocol.
 
-> **Quy tắc quan trọng nhất:** không có quan hệ **1 chunk = 1 record** nếu hợp đồng **ở tầng ứng dụng** không tự định nghĩa và bảo đảm điều đó. Chỉ thị HTTP `Transfer-Encoding: chunked` **không** tạo ra một format bản ghi nghiệp vụ.
+> **Most important rule:** there is no **1 chunk = 1 record** relationship unless an **application-layer contract** explicitly defines and guarantees it. The HTTP directive `Transfer-Encoding: chunked` does **not** create a business record format.
 
-Bài thuộc chương **Truyền nội dung** trong module `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS`. Trọng tâm là biết đọc hành trình HTTP request–response qua URL, method, status, header, body, phiên bản giao thức và kết nối; sau đó tránh lỗi khi streaming, cache, redirect, content negotiation hoặc đường truyền bị ngắt giữa dữ liệu.
+This lesson belongs to the **Content Transfer** chapter in the `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS` module. Its focus is learning to read the HTTP request–response journey across URLs, methods, statuses, headers, bodies, protocol versions, and connections; and consequently avoiding bugs during streaming, caching, redirects, content negotiation, or mid-data transport interruptions.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau khi hoàn thành, bạn có thể:
+After completing this lesson, you can:
 
-- Giải thích khác biệt giữa **TCP read**, **HTTP/1.1 chunk**, **HTTP/2/3 DATA frame**, **body content** và **bản ghi ứng dụng**.
-- Chứng minh bằng byte rằng một record có thể trải nhiều chunk và một chunk có thể chứa nhiều record.
-- Đọc chuỗi byte `Transfer-Encoding: chunked` rồi khôi phục content **trước khi** parse record.
-- Viết consumer đọc NDJSON theo luồng mà không phụ thuộc vào kích thước buffer hoặc số lần `read()`.
-- Phân biệt dấu xuống dòng của JSON Lines, trường quoted CSV, khoảng trắng giữa sự kiện SSE và boundary multipart.
-- Xử lý UTF-8 chia giữa các buffer, body chưa hoàn chỉnh, giới hạn kích thước record và lỗi retry.
+- Explain the differences among a **TCP read**, an **HTTP/1.1 chunk**, an **HTTP/2/3 DATA frame**, **body content**, and an **application record**.
+- Prove at the byte level that one record can span multiple chunks and one chunk can contain multiple records.
+- Read a `Transfer-Encoding: chunked` byte stream and reconstruct content **before** parsing records.
+- Write a streaming NDJSON consumer without relying on buffer sizes or the number of `read()` calls.
+- Distinguish JSON Lines newlines, quoted CSV fields, blank-line separators between SSE events, and multipart boundaries.
+- Handle UTF-8 split across buffers, incomplete bodies, record size limits, and retry failures.
 
-## 2. Bản đồ các tầng: đừng đặt nhầm ranh giới
+## 2. Layer map: do not place boundaries in the wrong layer
 
 ```mermaid
 flowchart TD
-    A["Resource / nghiệp vụ: đơn hàng, sự kiện, bản ghi"] --> B["Representation: JSONL, CSV, SSE, multipart, protobuf..."]
-    B --> C["HTTP content: chuỗi byte của representation"]
-    C --> D["HTTP/1.1 message framing: Content-Length / chunked / quy tắc khác"]
-    D --> E["HTTP/1.1 qua TCP (+ TLS nếu HTTPS)"]
-    E --> F["Bên nhận gỡ framing để khôi phục content bytes"]
-    F --> G["Giải mã content coding và charset"]
-    G --> H["Parser theo hợp đồng ứng dụng"]
-    H --> I["Record được validation và xử lý nghiệp vụ"]
+    A["Resource / business domain: orders, events, records"] --> B["Representation: JSONL, CSV, SSE, multipart, protobuf..."]
+    B --> C["HTTP content: byte sequence of the representation"]
+    C --> D["HTTP/1.1 message framing: Content-Length / chunked / other rules"]
+    D --> E["HTTP/1.1 over TCP (+ TLS if HTTPS)"]
+    E --> F["Receiver strips framing to recover content bytes"]
+    F --> G["Decode content coding and charset"]
+    G --> H["Parser per application contract"]
+    H --> I["Record validated and processed by business logic"]
 ```
 
-Đó là các lớp tương tác theo **ngữ nghĩa**, không phải sơ đồ bắt buộc triển khai mỗi bước thành một thành phần riêng. Một framework có thể thực hiện nhiều bước bên trong thư viện.
+These are **semantic** interaction layers, not a mandatory implementation blueprint requiring every step to be a separate component. A framework may perform multiple steps inside the library.
 
-| Lớp | Đơn vị được xem xét | Ai quyết định ranh giới? | Có thể cắt ngang record? |
+| Layer | Unit under consideration | Who decides the boundary? | Can it cut across a record? |
 |---|---|---|---|
-| TCP | Byte stream, segment, buffer đọc | TCP, OS, mạng, kích thước buffer | **Có** |
-| TLS | Record bảo vệ byte stream | TLS stack | **Có** |
-| HTTP/1.1 chunked | Chunk với chunk-size bằng hex | HTTP sender / parser | **Có** |
-| HTTP/2 | DATA frame trên từng stream | HTTP/2 framing | **Có** |
-| HTTP/3 | DATA frame/QUIC stream | HTTP/3 và QUIC framing | **Có** |
-| Nội dung ứng dụng | JSONL line, CSV row, SSE event, length-prefixed record | **Hợp đồng dữ liệu** | **Đây mới là ranh giới record** |
+| TCP | Byte stream, segment, read buffer | TCP, OS, network, buffer size | **Yes** |
+| TLS | Record protecting byte stream | TLS stack | **Yes** |
+| HTTP/1.1 chunked | Chunk with hex chunk-size | HTTP sender / parser | **Yes** |
+| HTTP/2 | DATA frame on each stream | HTTP/2 framing | **Yes** |
+| HTTP/3 | DATA frame / QUIC stream | HTTP/3 and QUIC framing | **Yes** |
+| Application content | JSONL line, CSV row, SSE event, length-prefixed record | **Data contract** | **This is the actual record boundary** |
 
-Không suy ngược từ “tôi gọi `out.write()` hai lần” thành “sẽ có hai TCP packets, hai HTTP chunks hoặc hai JSON records ở client”. Các lớp có thể buffer, chia nhỏ và gộp dữ liệu.
+Never deduce backward from "I called `out.write()` twice" to "there will be two TCP packets, two HTTP chunks, or two JSON records at the client." Lower layers can buffer, split, and coalesce data.
 
-## 3. Nhắc lại cú pháp chunked trong HTTP/1.1
+## 3. Recap of chunked syntax in HTTP/1.1
 
-Với HTTP/1.1, nếu sender chọn:
+In HTTP/1.1, if the sender emits:
 
 ```http
 HTTP/1.1 200 OK
@@ -78,177 +78,177 @@ Transfer-Encoding: chunked
 
 ```
 
-thì đoạn hiện trong Markdown **không phải biểu diễn byte-for-byte đáng tin**: những dòng xuống hàng có thể gây nhầm đâu là dấu phân cách chunk và đâu là một byte newline của content. Để phân tích đúng, dùng ký hiệu byte escape:
+then the Markdown display **is not a reliable byte-for-byte representation**: line breaks can blur which line break is a chunk separator and which is a content newline byte. To analyze accurately, use escaped byte notation:
 
 ```text
 7\r\n{"id":1\r\n8\r\n}\n{"id":\r\n3\r\n2}\n\r\n0\r\n\r\n
 ```
 
-Ở đây:
+Here:
 
-- `7`, `8`, `3` là **chunk sizes hệ 16**, tương ứng 7, 8 và 3 byte.
-- `\r\n` bao quanh chunk-size và chunk-data là **cú pháp framing HTTP**.
-- `\n` xuất hiện **bên trong chunk-data** sau dấu `}` là newline thật của **JSON Lines**.
-- `0\r\n\r\n` là zero-sized last chunk và trailer section rỗng: HTTP body đã hết.
+- `7`, `8`, `3` are **hexadecimal chunk sizes**, corresponding to 7, 8, and 3 bytes.
+- `\r\n` surrounding chunk-size and chunk-data is **HTTP framing syntax**.
+- `\n` appearing **inside chunk-data** after `}` is the real newline of **JSON Lines**.
+- `0\r\n\r\n` is the zero-sized last chunk and empty trailer section: the HTTP body is finished.
 
-**Không được đánh đồng hai loại newline:**
+**Do not equate the two kinds of newlines:**
 
-- CRLF của chunk framing: metadata ở tầng HTTP, bị loại khi dechunk.
-- LF của NDJSON: **byte nội dung**, còn lại sau dechunk và được parser JSONL sử dụng để tách record.
+- Chunk framing CRLF: HTTP-layer metadata, stripped during dechunking.
+- NDJSON LF: **content byte**, preserved after dechunking and used by the JSONL parser to split records.
 
-Một chunk thông thường theo logic là:
+Logically, an ordinary chunk is:
 
 ```text
 <chunk-size-hex>[;extension] CRLF
-<đúng N byte chunk-data> CRLF
+<exact N bytes chunk-data> CRLF
 ```
 
-Sau các chunk là last chunk 0, trailer fields nếu có, rồi dòng trống. Chunk-size **đếm octet**, không đếm ký tự Unicode hoặc record.
+Following the chunks are the 0 last chunk, trailer fields if any, and an empty line. Chunk-size **counts octets**, not Unicode characters or records.
 
-## 4. Giải mã mẫu chính xác: hai record nhưng ba chunk
+## 4. Decoding an exact sample: two records across three chunks
 
-Ta chọn hai JSON Lines tối giản, tất cả đều là ASCII:
+Let's pick two minimal JSON Lines, all ASCII:
 
 ```text
 {"id":1}\n
 {"id":2}\n
 ```
 
-Mỗi record gồm 8 byte JSON và **một byte LF** kết thúc dòng, tổng cộng **9 byte/record**. Body content ghép lại có **18 byte**:
+Each record consists of 8 JSON bytes and **one LF byte** ending the line, totaling **9 bytes/record**. Reassembled body content is **18 bytes**:
 
 ```text
 {"id":1}\n{"id":2}\n
 ```
 
-Giả sử HTTP/1.1 sender chia 18 byte content thành ba chunk:
+Suppose the HTTP/1.1 sender splits the 18 content bytes into three chunks:
 
-| Chunk | Chuỗi chunk-data, dùng `\n` biểu thị byte LF | Byte data | Chunk-size hệ 16 | Điều nhìn thấy ở tầng ứng dụng |
+| Chunk | chunk-data string (`\n` denotes LF byte) | Data bytes | Hex chunk-size | What is visible at the application layer |
 |---|---|---:|---|---|
-| 1 | `{"id":1` | 7 | `7` | **Chưa hoàn tất** record 1 |
-| 2 | `}\n{"id":` | 8 | `8` | Hoàn tất record 1, bắt đầu record 2 |
-| 3 | `2}\n` | 3 | `3` | Hoàn tất record 2 |
+| 1 | `{"id":1` | 7 | `7` | **Incomplete** record 1 |
+| 2 | `}\n{"id":` | 8 | `8` | Completes record 1, starts record 2 |
+| 3 | `2}\n` | 3 | `3` | Completes record 2 |
 
-**Byte stream chunked đầy đủ** (ký hiệu escape, không phải text body đã dechunk):
+**Full chunked byte stream** (escaped notation, not dechunked body text):
 
 ```text
 7\r\n{"id":1\r\n8\r\n}\n{"id":\r\n3\r\n2}\n\r\n0\r\n\r\n
 ```
 
-Chi tiết số byte:
+Byte-by-byte breakdown:
 
-| Phần HTTP/1.1 | Số byte |
+| HTTP/1.1 part | Byte count |
 |---|---:|
-| `7\r\n` + 7 byte data + `\r\n` | 3 + 7 + 2 = 12 |
-| `8\r\n` + 8 byte data + `\r\n` | 3 + 8 + 2 = 13 |
-| `3\r\n` + 3 byte data + `\r\n` | 3 + 3 + 2 = 8 |
-| `0\r\n\r\n` kết thúc | 5 |
-| **Tổng byte của transfer-coded body** | **38** |
-| **Số byte content sau dechunk** | **18** |
-| **Số record nghiệp vụ** | **2** |
+| `7\r\n` + 7 data bytes + `\r\n` | 3 + 7 + 2 = 12 |
+| `8\r\n` + 8 data bytes + `\r\n` | 3 + 8 + 2 = 13 |
+| `3\r\n` + 3 data bytes + `\r\n` | 3 + 3 + 2 = 8 |
+| Terminating `0\r\n\r\n` | 5 |
+| **Total transfer-coded body bytes** | **38** |
+| **Content bytes after dechunking** | **18** |
+| **Business record count** | **2** |
 
-**Kết luận thực nghiệm:** 3 chunk chứa 2 record và tạo ra 38 byte truyền ở phần transfer-coded body, nhưng parser NDJSON chỉ cần **18 byte content** để rút ra hai record. Header/status line **không** nằm trong con số 38; overhead HTTP/TCP/TLS khác cũng không được tính ở đây.
+**Empirical conclusion:** 3 chunks hold 2 records and produce 38 wire bytes in the transfer-coded body, yet the NDJSON parser only needs the **18 content bytes** to extract two records. Headers/status line are **not** included in 38; other HTTP/TCP/TLS overhead is not counted here either.
 
-## 5. Một chunk chứa nhiều record; một record nằm trong nhiều chunk
+## 5. One chunk containing multiple records; one record spanning multiple chunks
 
-Không có phép ánh xạ cố định giữa số chunk và số record.
+There is no fixed mapping between chunk count and record count.
 
-### Trường hợp A: hai record trong một chunk
+### Case A: two records in one chunk
 
-Sender có thể phát một chunk có **18 byte** content:
+The sender can transmit a single chunk with **18 content bytes**:
 
 ```text
 12\r\n{"id":1}\n{"id":2}\n\r\n0\r\n\r\n
 ```
 
-`12` (hex) bằng **18** (decimal). Client gỡ chunked nhận hai dòng. **Một chunk, hai record.**
+`12` (hex) equals **18** (decimal). The dechunking client receives two lines. **One chunk, two records.**
 
-### Trường hợp B: một record trải qua hai chunk
+### Case B: one record spanning two chunks
 
-Content chỉ là:
+Content is just:
 
 ```text
 {"id":1}\n
 ```
 
-Sender chia thành:
+The sender splits it into:
 
 ```text
 4\r\n{"id\r\n5\r\n":1}\n\r\n0\r\n\r\n
 ```
 
-Chunk 1 gồm `{"id` (4 byte), chunk 2 gồm `":1}\n` (5 byte). Tổng 9 byte content tạo **một** record. Không được cố parse chunk 1 như JSON riêng.
+Chunk 1 holds `{"id` (4 bytes); chunk 2 holds `":1}\n` (5 bytes). The total 9 content bytes form **one** record. You must not try to parse chunk 1 as standalone JSON.
 
-### Trường hợp C: không có record hoàn chỉnh ở bất kỳ chunk đầu nào
+### Case C: no complete record in any initial chunk
 
-Một record dài có thể được chia qua hàng trăm chunk hoặc lần đọc socket. Parser record phải **tích lũy đủ các byte theo delimiter/schema** rồi mới parse, đồng thời đặt giới hạn để tránh giữ dữ liệu vô hạn.
+A long record may be split across hundreds of chunks or socket reads. The record parser must **accumulate enough bytes per delimiter/schema** before parsing, while enforcing bounds to avoid holding unbounded data.
 
-| Dữ liệu nhận trong một lần đọc | Hành vi đúng |
+| Data received in one read | Correct behavior |
 |---|---|
-| Nửa JSON object | Giữ phần chưa đủ; **chưa parse** |
-| Một object + newline + đầu object khác | Phát record đã hoàn chỉnh; giữ phần dư |
-| Nhiều dòng JSON hoàn chỉnh | Có thể phát nhiều record trong **một lần đọc** |
-| Chỉ newline của record vừa hoàn tất | Phát record đúng thời điểm delimiter được xác nhận |
-| EOF khi vẫn còn phần dở dang | Xử lý theo hợp đồng: chấp nhận record cuối không LF **nếu hoàn chỉnh và được phép**, hoặc báo lỗi |
+| Half a JSON object | Retain incomplete portion; **do not parse yet** |
+| One object + newline + start of another object | Emit completed record; retain remainder |
+| Multiple complete JSON lines | Can emit multiple records in **one read** |
+| Just the newline of the just-completed record | Emit the record as soon as the delimiter is confirmed |
+| EOF while partial data remains | Handle per contract: accept final record without LF **if complete and permitted**, or report error |
 
-## 6. Vì sao một lần `read()` của socket cũng không phải một chunk?
+## 6. Why is a socket `read()` also not one chunk?
 
-HTTP/1.1 chạy trên TCP, một **byte stream không lưu ranh giới các lần ghi**. Ví dụ:
+HTTP/1.1 runs over TCP, a **byte stream that does not preserve write boundaries**. Example:
 
 ```mermaid
 sequenceDiagram
     participant P as HTTP sender
-    participant T as TCP + TLS + mạng
+    participant T as TCP + TLS + network
     participant R as Socket / HTTP reader
-    P->>T: Chunk 1 (7 byte data)
-    P->>T: Chunk 2 (8 byte data)
-    P->>T: Chunk 3 (3 byte data)
-    T-->>R: Lần read A: một phần chunk 1
-    T-->>R: Lần read B: phần còn lại chunk 1 + chunk 2
-    T-->>R: Lần read C: chunk 3 + last chunk
+    P->>T: Chunk 1 (7 data bytes)
+    P->>T: Chunk 2 (8 data bytes)
+    P->>T: Chunk 3 (3 data bytes)
+    T-->>R: Read A: part of chunk 1
+    T-->>R: Read B: remainder of chunk 1 + chunk 2
+    T-->>R: Read C: chunk 3 + last chunk
 ```
 
-Sơ đồ chỉ minh họa một khả năng. Các ranh giới có thể bị chia/gộp theo nhiều cách khác, kể cả khi ứng dụng bên gửi gọi `write()` rồi `flush()`.
+The diagram only illustrates one possibility. Boundaries can be split or coalesced in many other ways, even when the sending application calls `write()` and `flush()`.
 
-### So sánh ba loại “đợt”
+### Comparing three kinds of "batches"
 
-| Từ ngữ | Nghĩa kỹ thuật | Điều nó không hứa |
+| Term | Technical meaning | What it does not promise |
 |---|---|---|
-| **TCP packet/segment** | Đơn vị truyền tải trên mạng | Không hứa chứa đúng một chunk |
-| **HTTP/1.1 chunk** | Một phần content được đóng khung bằng size + CRLF | Không hứa đúng một JSON/CSV/SSE record |
-| **Buffer từ `InputStream.read()`** | Byte hiện có mà API trả về trong lần đọc | Không hứa bắt đầu/kết thúc tại chunk hay record |
+| **TCP packet/segment** | Network transport unit | Does not promise containing exact one chunk |
+| **HTTP/1.1 chunk** | Content portion framed by size + CRLF | Does not promise exact one JSON/CSV/SSE record |
+| **Buffer from `InputStream.read()`** | Currently available bytes returned by API in a read | Does not promise starting/ending at a chunk or record |
 
-Thư viện HTTP bình thường còn **tự dechunk**. Code xử lý body của Java `HttpClient` hay browser `fetch()` thường **không thấy chunk-size lines**, chỉ nhận content bytes qua stream. Vì vậy việc mã ứng dụng “nhận buffer A, B, C” không cho biết server thật sự đã tạo bao nhiêu HTTP chunk.
+Ordinary HTTP libraries also **dechunk automatically**. Body-processing code in Java `HttpClient` or browser `fetch()` normally **never sees chunk-size lines**, receiving only content bytes through a stream. Thus seeing application code "receive buffers A, B, C" does not reveal how many HTTP chunks the server actually produced.
 
-## 7. Unicode: chunk có thể cắt giữa một ký tự UTF-8
+## 7. Unicode: a chunk can split mid-way through a UTF-8 character
 
-Giả sử content text là `Sổ`. Khi encode UTF-8, nó gồm:
+Suppose text content is `Sổ`. When UTF-8 encoded, it consists of:
 
 ```text
 S   = 53
 ổ   = E1 BB 95
-Tổng = 4 byte: 53 E1 BB 95
+Total = 4 bytes: 53 E1 BB 95
 ```
 
-Sender được phép chia content bytes:
+The sender is allowed to split content bytes:
 
-| Chunk | Dữ liệu hex | Ý nghĩa |
+| Chunk | Hex data | Meaning |
 |---|---|---|
-| 1 | `53 E1` | `S` và **byte đầu** của chữ `ổ` |
-| 2 | `BB 95` | Hai byte còn lại của chữ `ổ` |
+| 1 | `53 E1` | `S` and the **first byte** of `ổ` |
+| 2 | `BB 95` | The remaining two bytes of `ổ` |
 
-Sau dechunk, bộ giải mã UTF-8 phải ghép thành `53 E1 BB 95` rồi mới biểu diễn thành chuỗi `Sổ`. Nếu cố tạo String độc lập từ từng chunk, byte `E1` chưa đủ có thể bị thay bằng ký tự lỗi hoặc gây exception.
+After dechunking, the UTF-8 decoder must reassemble `53 E1 BB 95` before rendering the string `Sổ`. Creating an independent String from each chunk would turn the incomplete `E1` byte into replacement characters or throw an exception.
 
-**Đúng:** sử dụng **stateful UTF-8 decoder** qua các buffer, hoặc tích lũy byte trọn record rồi decode. **Sai:** coi mọi phần `byte[]` nhận được là một chuỗi UTF-8 hoàn chỉnh.
+**Right:** use a **stateful UTF-8 decoder** across buffers, or accumulate complete record bytes before decoding. **Wrong:** treat every received `byte[]` slice as a complete UTF-8 string.
 
-Với Java, `InputStreamReader(..., StandardCharsets.UTF_8)` có decoder giữ trạng thái giữa các lần đọc. Với browser, `TextDecoder.decode(value, {stream: true})` hoặc `TextDecoderStream` phù hợp khi đọc các mảnh byte.
+In Java, `InputStreamReader(..., StandardCharsets.UTF_8)` maintains a stateful decoder across reads. In browsers, `TextDecoder.decode(value, {stream: true})` or `TextDecoderStream` is suitable when reading byte chunks.
 
-Hãy phân biệt cả **Unicode code point**, **UTF-16 code unit** và **UTF-8 byte**: `String.length()` trong Java hoặc `string.length` trong JavaScript không dùng để xác định kích thước HTTP chunk hay số byte content.
+Also distinguish **Unicode code point**, **UTF-16 code unit**, and **UTF-8 byte**: `String.length()` in Java or `string.length` in JavaScript must not be used to determine HTTP chunk sizes or content byte counts.
 
-## 8. Hợp đồng bản ghi: JSON Lines/NDJSON khác một JSON array
+## 8. Record contract: JSON Lines/NDJSON differs from a JSON array
 
-Hai cách biểu diễn sau có mục đích và ranh giới khác nhau.
+The following two representations have different purposes and boundaries.
 
-### JSON array: một tài liệu JSON
+### JSON array: a single JSON document
 
 ```json
 [
@@ -257,34 +257,34 @@ Hai cách biểu diễn sau có mục đích và ranh giới khác nhau.
 ]
 ```
 
-Toàn bộ body là **một JSON document**. Dấu xuống dòng và khoảng trắng được phép trong cú pháp JSON, **không** xác định record độc lập. Ứng dụng có thể dùng parser JSON streaming để đọc phần tử array nếu parser hỗ trợ, nhưng không được tách bằng LF để lấy object.
+The entire body is **one JSON document**. Newlines and whitespace are permitted in JSON syntax and **do not** identify independent records. An application may use a streaming JSON parser to read array elements if the parser supports it, yet it must not split by LF to extract objects.
 
-### JSON Lines/NDJSON: một JSON value trên mỗi dòng
+### JSON Lines/NDJSON: one JSON value per line
 
 ```text
 {"id":1}
 {"id":2}
 ```
 
-Trong hợp đồng NDJSON, mỗi dòng được kết thúc bằng newline là một JSON text riêng. Media type thường gặp là `application/x-ndjson`; API cần công bố rõ format và schema thay vì mặc định mọi `application/json` đều là NDJSON.
+In an NDJSON contract, each newline-terminated line is a separate JSON text. A common media type is `application/x-ndjson`; the API should clearly publish the format and schema rather than assuming every `application/json` is NDJSON.
 
-| Tiêu chí | JSON array | NDJSON/JSON Lines |
+| Criterion | JSON array | NDJSON/JSON Lines |
 |---|---|---|
-| Đơn vị nội dung | Một JSON document chứa array | Mỗi dòng là một JSON value |
-| Dấu phân cách record | Cấu trúc phần tử trong JSON array | LF hoặc CRLF theo quy ước được công bố |
-| Có thể xử lý dần? | Có, khi dùng parser streaming nhận thức cú pháp JSON | Dễ hơn theo line parser và schema |
-| Được parse mỗi HTTP chunk độc lập? | Không | **Cũng không** |
-| Thể hiện được object chứa escaped newline? | Có | Có, newline **bên trong JSON string phải được escape** |
+| Content unit | One JSON document containing an array | Each line is one JSON value |
+| Record separator | Element structure inside JSON array | LF or CRLF per published convention |
+| Can be processed incrementally? | Yes, using a syntax-aware streaming JSON parser | Easier with line parser and schema |
+| Can each HTTP chunk be parsed independently? | No | **Also no** |
+| Can represent objects containing escaped newlines? | Yes | Yes, newlines **inside JSON strings must be escaped** |
 
-Trong JSON string, ký hiệu `"line1\nline2"` khi nằm trong văn bản JSON thực chất gồm **hai ký tự escape** `\` và `n`, không phải một byte LF dùng để tách record. Ngược lại, newline thực **bên ngoài** JSON text có thể là delimiter trong NDJSON.
+Inside a JSON string, the notation `"line1\nline2"` in JSON text actually consists of **two escape characters** `\` and `n`, not a literal LF byte used to separate records. Conversely, a literal newline **outside** JSON text can serve as an NDJSON delimiter.
 
-### Record cuối có cần newline không?
+### Does the last record require a newline?
 
-Các biến thể JSON Lines có quy ước khác nhau. JSON Lines khuyến nghị kết thúc dòng cuối bằng LF, nhưng thường cho phép một JSON value cuối không có newline nếu nó hoàn chỉnh. **Hợp đồng API phải chọn rõ**: chấp nhận record cuối không delimiter, hay chỉ chấp nhận record đã được kết thúc bằng LF. Nếu kết nối ngắt bất thường trước khi HTTP framing hoàn tất thì record trông có vẻ hợp lệ cũng **không đủ để chứng minh toàn bộ response đã hoàn thành**.
+JSON Lines variants have different conventions. JSON Lines recommends terminating the last line with LF, though it often allows a final JSON value without a trailing newline if it is complete. **The API contract must choose explicitly**: accept a final record without a delimiter, or only accept records terminated by LF. If the connection drops abnormally before HTTP framing finishes, a record that looks valid **is not enough to prove the entire response succeeded**.
 
-## 9. CSV: dấu xuống dòng chưa chắc kết thúc một record
+## 9. CSV: a newline does not necessarily end a record
 
-CSV thường là dạng dữ liệu theo dòng, nhưng **một trường được đặt trong dấu ngoặc kép có thể chứa CRLF hoặc LF** theo dialect CSV. Ví dụ:
+CSV is generally line-oriented data, yet **a field enclosed in double quotes may contain CRLF or LF** depending on the CSV dialect. Example:
 
 ```csv
 id,description,amount
@@ -293,20 +293,20 @@ cửa hàng số 2",120000
 2,"Giao tận nhà",90000
 ```
 
-Đoạn này thể hiện **header + hai data records**, dù số dòng vật lý nhìn thấy nhiều hơn ba. Nếu tự `split("\n")` và coi mỗi dòng là một bản ghi CSV, dữ liệu sẽ bị hỏng.
+This snippet represents a **header + two data records**, even though more than three physical lines are visible. Splitting with `split("\n")` and treating every line as a CSV record will corrupt the data.
 
-Các tầng phân tách:
+Separation layers:
 
-1. HTTP parser gỡ chunked để tạo byte content.
-2. Charset decoder chuyển byte thành text theo encoding.
-3. **CSV parser đúng dialect** xử lý dấu `"`, dấu phẩy, escape, CRLF và quoted field.
-4. Ứng dụng kiểm tra các cột `id`, `description`, `amount` theo schema.
+1. HTTP parser dechunks to produce content bytes.
+2. Charset decoder converts bytes to text per encoding.
+3. **Dialect-accurate CSV parser** handles `"`, commas, escapes, CRLF, and quoted fields.
+4. Application validates columns `id`, `description`, `amount` against the schema.
 
-**Đừng viết CSV parser chỉ bằng `readLine()`** khi hợp đồng cho phép newline bên trong quoted fields. Dùng thư viện parser CSV phù hợp; HTTP chunk boundary không sửa được lỗi này.
+**Do not build a CSV parser using only `readLine()`** when the contract allows newlines inside quoted fields. Use a proper CSV parser library; HTTP chunk boundaries cannot fix this mistake.
 
-## 10. SSE: sự kiện phân cách bằng dòng trống, không bằng chunk
+## 10. SSE: events separated by blank lines, not by chunks
 
-Server-Sent Events (SSE) có response content type `text/event-stream`:
+Server-Sent Events (SSE) has response content type `text/event-stream`:
 
 ```http
 HTTP/1.1 200 OK
@@ -314,10 +314,10 @@ Content-Type: text/event-stream
 Cache-Control: no-cache
 Transfer-Encoding: chunked
 
-[các byte SSE được chunked encode thực tế]
+[actual chunked-encoded SSE bytes]
 ```
 
-Dòng trong ngoặc vuông chỉ là chú thích, **không phải phần chunked hợp lệ trên dây**. Sau dechunk, client có thể nhận:
+The line in square brackets is only a comment, **not valid chunked data on the wire**. After dechunking, the client might receive:
 
 ```text
 id: 101
@@ -330,21 +330,21 @@ data: {"jobId":"J-42","resultUrl":"/reports/R-42"}
 
 ```
 
-Trong SSE, **dòng trống** kết thúc một event; các dòng `data:` liên tiếp có thể ghép thành payload của **cùng event** theo quy tắc SSE. Một HTTP chunk có thể chứa một nửa dòng `data:`, hai events hoặc nhiều hơn. Cả chuỗi SSE event vẫn có thể nằm trong **một HTTP response mở lâu**.
+In SSE, a **blank line** terminates an event; consecutive `data:` lines can be concatenated into the payload of the **same event** per SSE rules. One HTTP chunk might contain half a `data:` line, two events, or more. The entire sequence of SSE events can still reside inside **one long-lived HTTP response**.
 
-### Những điều dễ nhầm với SSE
+### Easy misconceptions with SSE
 
-- **Một SSE event ≠ một HTTP chunk.**
-- **Một event ID ≠ một chunk ID.** Event ID giúp cơ chế reconnect/resume ở tầng ứng dụng nếu server có dữ liệu replay.
-- Dấu `\n\n` phân cách events là **nội dung SSE**, không phải last chunk `0\r\n\r\n`.
-- Các dòng bắt đầu bằng `:` có thể là comment/heartbeat; không phải record nghiệp vụ.
-- Browser `EventSource` parse event stream theo định dạng SSE, thuận tiện hơn việc tự split theo chunk của `fetch()`.
+- **One SSE event ≠ one HTTP chunk.**
+- **One event ID ≠ one chunk ID.** Event IDs assist application-layer reconnect/resume if the server retains replayable data.
+- `\n\n` separating events is **SSE content**, not the `0\r\n\r\n` last chunk.
+- Lines beginning with `:` may be comments/heartbeats; they are not business records.
+- Browser `EventSource` parses event streams per the SSE format, which is more convenient than manually splitting `fetch()` chunks.
 
-Nếu cần kiểm soát việc replay sự kiện sau reconnect, backend phải lưu sự kiện hoặc nguồn trạng thái đủ để khôi phục. Chunked **không tự bảo đảm** delivery, replay hoặc exactly-once.
+If you need event replay after reconnects, the backend must persist events or sufficient state to recover. Chunked **does not automatically guarantee** delivery, replay, or exactly-once semantics.
 
-## 11. Multipart: boundary phân tách phần nội dung, không định message end
+## 11. Multipart: boundaries separate content parts, not message end
 
-Với upload form file, có thể gặp:
+For form file uploads, you may encounter:
 
 ```http
 POST /v1/files HTTP/1.1
@@ -352,10 +352,10 @@ Host: api.shop.example
 Content-Type: multipart/form-data; boundary=BOUNDARY123
 Transfer-Encoding: chunked
 
-[body multipart được chunked encode]
+[chunked-encoded multipart body]
 ```
 
-Body multipart **sau dechunk** chứa các delimiter kiểu:
+The multipart body **after dechunking** contains delimiters such as:
 
 ```text
 --BOUNDARY123\r\n
@@ -371,100 +371,100 @@ id,amount\r\n
 --BOUNDARY123--\r\n
 ```
 
-Đây là **minh họa ký hiệu escape** để thấy byte CRLF và multipart parts. Một boundary có thể nằm vắt qua nhiều HTTP chunk hoặc socket buffers. Parser multipart phải tích lũy đúng bytes và áp dụng các quy tắc boundary/headers của từng part, không nhận diện dựa trên “mỗi lần read một part”.
+This is an **escaped-notation illustration** showing CRLF bytes and multipart parts. A boundary may span multiple HTTP chunks or socket buffers. A multipart parser must accumulate bytes properly and apply boundary/per-part header rules rather than assuming "one read per part."
 
-**Hai cấp kết thúc khác nhau:**
+**Two distinct termination levels:**
 
-- `--BOUNDARY123--` kết thúc các phần multipart **ở tầng media type**.
-- Last HTTP chunk `0\r\n\r\n` kết thúc body **theo HTTP/1.1 transfer coding**.
+- `--BOUNDARY123--` ends the multipart sections **at the media-type layer**.
+- Last HTTP chunk `0\r\n\r\n` ends the body **per HTTP/1.1 transfer coding**.
 
-Điều này cũng áp dụng với `multipart/byteranges` của response `206 Partial Content`. Multipart boundaries không thay `Content-Length`, chunked hoặc ranh giới stream theo phiên bản HTTP.
+This also applies to `multipart/byteranges` in `206 Partial Content` responses. Multipart boundaries do not replace `Content-Length`, chunked, or stream boundaries for the HTTP version.
 
-## 12. Định dạng nhị phân: length prefix của record vẫn khác chunk-size
+## 12. Binary formats: a record's length prefix still differs from chunk-size
 
-Không phải hệ thống streaming nào cũng dùng newline. Một ứng dụng có thể định nghĩa record:
+Not every streaming system uses newlines. An application might define a record as:
 
 ```text
-[record_length: 4 byte big-endian][record_payload: record_length byte]
-[record_length: 4 byte big-endian][record_payload: record_length byte]
+[record_length: 4 bytes big-endian][record_payload: record_length bytes]
+[record_length: 4 bytes big-endian][record_payload: record_length bytes]
 ...
 ```
 
-Đây là một **định dạng ứng dụng minh họa**, không phải cách HTTP/1.1 đánh dấu chunk. Nó có thể được chuyển trong HTTP body dài tùy ý, qua HTTP/1.1 chunked hoặc HTTP/2–3 DATA frames.
+This is an **illustrative application format**, not how HTTP/1.1 marks chunks. It can be carried inside an arbitrarily long HTTP body, over HTTP/1.1 chunked or HTTP/2–3 DATA frames.
 
-Ví dụ ba byte record prefix còn nằm ở buffer A, byte cuối prefix và một phần payload ở buffer B. Parser ứng dụng phải giữ trạng thái tới khi đọc đủ **4 byte prefix**, rồi mới tính số byte payload cần nhận. Nó không được đồng nhất prefix với HTTP chunk-size.
+For instance, three bytes of the record prefix may land in buffer A, while the fourth prefix byte and part of the payload land in buffer B. The application parser must hold state until it reads all **4 prefix bytes**, and only then determine how many payload bytes to read. It must never confuse the prefix with HTTP chunk-size.
 
-### Phân biệt ba con số độ dài
+### Distinguishing three length numbers
 
-| Con số | Đơn vị | Quyết định điều gì? |
+| Number | Unit | What does it determine? |
 |---|---|---|
-| `Content-Length: N` | Byte content của HTTP message theo quy tắc | Độ dài content của **cả HTTP message** |
-| Chunk-size `A` | 10 byte của một HTTP/1.1 chunk | Độ dài **một chunk-data** |
-| Record length prefix `0000000A` | 10 byte payload của **một record do ứng dụng định nghĩa** | Độ dài **một bản ghi ứng dụng** |
+| `Content-Length: N` | Content bytes of the HTTP message per rules | Content length of the **entire HTTP message** |
+| Chunk-size `A` | 10 bytes of one HTTP/1.1 chunk | Length of **one chunk-data** |
+| Record length prefix `0000000A` | 10 payload bytes of **one application-defined record** | Length of **one application record** |
 
-Ba con số có thể bằng nhau trong một ví dụ may mắn, nhưng **không liên quan bắt buộc** về mặt giao thức.
+The three numbers might coincide in a lucky example, yet they have **no mandatory protocol relationship**.
 
-## 13. HTTP/2 và HTTP/3: “DATA frame” cũng không phải record
+## 13. HTTP/2 and HTTP/3: a "DATA frame" is also not a record
 
-HTTP/2 và HTTP/3 dùng cùng ngữ nghĩa HTTP (method, status, headers, content), nhưng **không dùng `Transfer-Encoding: chunked`** để framing.
+HTTP/2 and HTTP/3 use the same HTTP semantics (method, status, headers, content), yet **do not use `Transfer-Encoding: chunked`** for framing.
 
-| Tiêu chí | HTTP/1.1 | HTTP/2 | HTTP/3 |
+| Criterion | HTTP/1.1 | HTTP/2 | HTTP/3 |
 |---|---|---|---|
-| Phần truyền nội dung | Chunked hoặc framing khác | DATA frames trên stream | DATA frames trong QUIC request stream |
-| Dấu kết thúc | Last chunk / CL / một số close-delimited response | `END_STREAM` và quy tắc frame | Kết thúc QUIC stream hợp lệ |
-| Có chunk-size hex? | Có khi dùng chunked | **Không** | **Không** |
-| Một frame/chunk có đúng một business record? | **Không** | **Không** | **Không** |
-| Định dạng record do đâu quyết định? | NDJSON, CSV, SSE, protobuf... | Vẫn cùng format ứng dụng | Vẫn cùng format ứng dụng |
+| Content carrier | Chunked or other framing | DATA frames on a stream | DATA frames inside a QUIC request stream |
+| End marker | Last chunk / CL / some close-delimited responses | `END_STREAM` and frame rules | Valid QUIC stream termination |
+| Has hex chunk-size? | Yes when using chunked | **No** | **No** |
+| One frame/chunk equals one business record? | **No** | **No** | **No** |
+| What dictates record format? | NDJSON, CSV, SSE, protobuf... | Still the same application format | Still the same application format |
 
 ```mermaid
 sequenceDiagram
-    participant C as Client HTTP/2
-    participant S as Server HTTP/2
+    participant C as HTTP/2 client
+    participant S as HTTP/2 server
     C->>S: HEADERS: GET /v1/orders/stream, END_STREAM
     S-->>C: HEADERS: 200, content-type: application/x-ndjson
-    S-->>C: DATA frame A: một phần record 1
-    S-->>C: DATA frame B: hết record 1 và đầu record 2
-    S-->>C: DATA frame C: hết record 2, END_STREAM
-    Note over C: Ghép content rồi parse 2 NDJSON records
+    S-->>C: DATA frame A: part of record 1
+    S-->>C: DATA frame B: end of record 1 and start of record 2
+    S-->>C: DATA frame C: end of record 2, END_STREAM
+    Note over C: Reassemble content then parse 2 NDJSON records
 ```
 
-Ở HTTP/3, QUIC có stream độc lập; TCP packet hay QUIC packet vẫn **không quyết định ranh giới record**. Một gateway có thể nhận HTTP/2 và chuyển tiếp HTTP/1.1 dùng chunked: chunk boundaries ở phía upstream có thể hoàn toàn khác cách server ban đầu đóng DATA frames.
+In HTTP/3, QUIC has independent streams; TCP packets or QUIC packets still **do not determine record boundaries**. A gateway may receive HTTP/2 and forward HTTP/1.1 using chunked: the upstream chunk boundaries may differ completely from how the origin server framed its DATA frames.
 
-**Hệ quả:** code nghiệp vụ không được phụ thuộc vào các ranh giới bên dưới nếu muốn hoạt động đúng qua HTTP/1.1, HTTP/2, HTTP/3, reverse proxy và CDN.
+**Consequence:** business logic must not depend on underlying framing boundaries if it needs to work reliably across HTTP/1.1, HTTP/2, HTTP/3, reverse proxies, and CDNs.
 
-## 14. Kiến trúc parser đúng: tách transport adapter khỏi record decoder
+## 14. Proper parser architecture: decouple transport adapter from record decoder
 
-Một thiết kế stream consumer bền vững có thể tách ba trách nhiệm:
+A resilient stream consumer design can separate three responsibilities:
 
 ```mermaid
 flowchart LR
-    A["HTTP client / thư viện"] -->|"content bytes sau dechunk, stream-end"| B["Record framer theo media type"]
-    B -->|"record bytes hoặc text đã hoàn chỉnh"| C["Schema parser/validator"]
+    A["HTTP client / library"] -->|"content bytes after dechunk, stream-end"| B["Media-type record framer"]
+    B -->|"complete record bytes or text"| C["Schema parser/validator"]
     C --> D["Business handler"]
-    A --> E["HTTP status, headers, lỗi mạng"]
+    A --> E["HTTP status, headers, network errors"]
     E --> F["Retry/resume/monitoring"]
 ```
 
-- **HTTP client/library**: giải quyết Content-Length/chunked/END_STREAM, kiểm tra message hoàn chỉnh, cung cấp status/headers và content bytes.
-- **Record framer**: tùy nội dung, giữ buffer một phần record, tìm delimiter newline, parse CSV quoted field hoặc đọc length prefix.
-- **Schema parser**: xác minh mỗi record đúng JSON/schema/type, không phụ thuộc cách network gửi mảnh.
-- **Business handler**: cập nhật dữ liệu, có chính sách giao dịch và chống lặp phù hợp.
+- **HTTP client/library**: resolves Content-Length/chunked/END_STREAM, verifies message completeness, provides status/headers and content bytes.
+- **Record framer**: depending on content, buffers partial records, finds newline delimiters, parses CSV quoted fields, or reads length prefixes.
+- **Schema parser**: verifies each record matches JSON/schema/types, independent of how the network fragmented it.
+- **Business handler**: updates data with appropriate transaction and deduplication policies.
 
-Nguyên tắc này tránh cả hai lỗi cực đoan: **parse từng buffer độc lập** và **đợi gom toàn bộ body rất lớn vào RAM mới xử lý**.
+This principle avoids both extremes: **parsing each buffer independently** and **buffering an entire huge body into RAM before processing**.
 
-### Stateful decoder cần giữ gì?
+### What must a stateful decoder track?
 
-Với NDJSON UTF-8, ít nhất cần:
+For UTF-8 NDJSON, at minimum it needs:
 
-1. Phần bytes/chars chưa khép lại bằng newline.
-2. Trạng thái decoder UTF-8 nếu decode qua buffer rời.
-3. Tổng byte/record và các giới hạn tài nguyên.
-4. Trạng thái HTTP stream có kết thúc hợp lệ hay bị hủy.
-5. Offset, record ID hoặc checkpoint nếu nghiệp vụ yêu cầu phục hồi an toàn.
+1. Remaining bytes/chars not yet closed by a newline.
+2. UTF-8 decoder state when decoding across separate buffers.
+3. Total byte/record counts and resource limits.
+4. Whether the HTTP stream ended validly or was aborted.
+5. Offset, record ID, or checkpoint if business logic requires safe recovery.
 
-## 15. Java: đọc NDJSON theo dòng, không lệ thuộc HTTP chunk
+## 15. Java: reading NDJSON line by line without depending on HTTP chunks
 
-Đoạn mã Java 11+ sử dụng `HttpClient`, nhận content dưới dạng `InputStream` đã được HTTP stack xử lý framing. `BufferedReader`/`InputStreamReader` giữ trạng thái khi bytes UTF-8 và dòng nằm vắt qua các lần đọc.
+The Java 11+ snippet below uses `HttpClient`, receiving content as an `InputStream` whose framing has already been handled by the HTTP stack. `BufferedReader`/`InputStreamReader` preserves state when UTF-8 bytes and lines span across reads.
 
 ```java
 import java.io.BufferedReader;
@@ -505,9 +505,9 @@ public class NdjsonStreamClient {
             String line;
             while ((line = reader.readLine()) != null) {
                 if (line.isEmpty()) {
-                    throw new IllegalArgumentException("NDJSON: dòng rỗng");
+                    throw new IllegalArgumentException("NDJSON: empty line");
                 }
-                // Ở production: JSON parse + schema validation từng line.
+                // In production: JSON parse + schema validation per line.
                 System.out.println("NDJSON record: " + line);
             }
         }
@@ -515,20 +515,20 @@ public class NdjsonStreamClient {
 }
 ```
 
-**Ý nghĩa của ví dụ:**
+**Significance of the example:**
 
-- `BodyHandlers.ofInputStream()` không buộc client đợi toàn bộ body trước khi bắt đầu đọc.
-- `BufferedReader.readLine()` trả về các dòng nội dung, **không phải HTTP chunks**; một dòng có thể cần nhiều lần đọc dưới HTTP stack.
-- `InputStreamReader` xử lý việc byte UTF-8 của một ký tự rơi vào hai buffer khác nhau.
-- Đây là ví dụ **định dạng NDJSON đã được API công bố**; code mới in dòng, **chưa parse JSON thực tế**.
+- `BodyHandlers.ofInputStream()` does not force the client to wait for the entire body before starting to read.
+- `BufferedReader.readLine()` returns content lines, **not HTTP chunks**; one line may take multiple reads beneath the HTTP stack.
+- `InputStreamReader` handles UTF-8 bytes of one character falling across two different buffers.
+- This example assumes an **NDJSON format published by the API**; the code only prints lines and **does not yet parse actual JSON**.
 
-**Giới hạn mẫu:** `readLine()` có thể tích lũy một dòng quá lớn, không phù hợp dữ liệu không tin cậy nếu thiếu giới hạn; ứng dụng thật cần một **bounded record reader**. Nếu API bắt buộc mỗi record kết thúc bằng LF, `readLine()` một mình không phân biệt record cuối thiếu LF và kết thúc đúng — cần chính sách và bộ đọc byte phù hợp. Với một stream sống lâu, timeout yêu cầu có thể phải được thiết kế lại thay vì chọn cố định 30 giây.
+**Sample limitations:** `readLine()` can accumulate an arbitrarily long line, unsuitable for untrusted data without bounds; real applications need a **bounded record reader**. If the API requires every record to end with LF, `readLine()` alone cannot distinguish a final record missing LF from a valid completion — appropriate policies and a byte-level reader are needed. For long-lived streams, request timeouts may need redesigning instead of a fixed 30-second timeout.
 
-Miền `api.shop.example` là miền tài liệu, không phải dịch vụ chạy thật. Đừng chạy ví dụ vào production khi chưa biết hợp đồng, quyền truy cập và ý nghĩa mỗi event/record.
+The domain `api.shop.example` is a documentation domain, not a live service. Do not run examples against production without understanding the contract, permissions, and the meaning of each event/record.
 
-## 16. Java: khi cần kiểm soát byte và giới hạn từng record
+## 16. Java: when you need byte-level control and per-record limits
 
-Nếu yêu cầu kiểm tra đúng delimiter LF và giới hạn **số byte mỗi record**, có thể xây một lớp record framer trên `InputStream`. Ví dụ chuẩn Java sau hoạt động trên **content stream đã dechunk**:
+If you need to check exact LF delimiters and cap **bytes per record**, you can build a record framer on top of `InputStream`. The following standard Java example operates on a **dechunked content stream**:
 
 ```java
 import java.io.ByteArrayOutputStream;
@@ -549,57 +549,57 @@ public class BoundedNdjsonReader {
         while ((count = input.read(buffer)) != -1) {
             for (int i = 0; i < count; i++) {
                 int b = buffer[i] & 0xff;
-                if (b == 10) { // LF: kết thúc một record theo hợp đồng
+                if (b == 10) { // LF: ends one record per contract
                     emitRecord(record.toByteArray());
                     record.reset();
                 } else {
                     if (record.size() >= MAX_RECORD_BYTES) {
-                        throw new IOException("NDJSON record vượt giới hạn");
+                        throw new IOException("NDJSON record exceeds limit");
                     }
                     record.write(b);
                 }
             }
         }
         if (record.size() > 0) {
-            // Hợp đồng ví dụ này yêu cầu mọi record kết thúc bằng LF.
-            throw new IOException("Record cuối thiếu LF");
+            // This example contract requires every record to end with LF.
+            throw new IOException("Final record missing LF");
         }
     }
 
     private static void emitRecord(byte[] raw) throws IOException {
         int len = raw.length;
-        if (len > 0 && raw[len - 1] == 13) len--; // bỏ CR trong CRLF
-        if (len == 0) throw new IOException("NDJSON có dòng rỗng");
+        if (len > 0 && raw[len - 1] == 13) len--; // strip CR in CRLF
+        if (len == 0) throw new IOException("NDJSON contains empty line");
         try {
             String json = StandardCharsets.UTF_8.newDecoder()
                 .onMalformedInput(CodingErrorAction.REPORT)
                 .onUnmappableCharacter(CodingErrorAction.REPORT)
                 .decode(ByteBuffer.wrap(raw, 0, len))
                 .toString();
-            // Production: parse JSON và validate schema tại đây.
+            // Production: parse JSON and validate schema here.
             System.out.println("record: " + json);
         } catch (CharacterCodingException e) {
-            throw new IOException("UTF-8 của record không hợp lệ", e);
+            throw new IOException("Invalid UTF-8 in record", e);
         }
     }
 }
 ```
 
-Đây là **phần record decoder**, không phải HTTP parser hay ứng dụng hoàn chỉnh. Người gọi truyền `response.body()` sau khi đã kiểm tra status/media type. Code:
+This is a **record decoder component**, not an HTTP parser or complete application. The caller passes `response.body()` after verifying status/media type. The code:
 
-- Không giả định mỗi lần `input.read(buffer)` trả một record.
-- Chỉ kết thúc một record khi đọc byte LF **trong content**, không phải CRLF của HTTP chunk framing.
-- Cho phép record cắt giữa các buffer, và cho phép **nhiều record trong một buffer**.
-- Giới hạn số byte trước LF, rồi decode UTF-8 **sau khi có trọn record**; byte của một ký tự UTF-8 không bị decode riêng giữa hai buffer.
-- Chọn chính sách **record cuối phải có LF**. API khác có thể cho phép record cuối không LF nhưng phải validate JSON và hoàn tất HTTP response trước khi chấp nhận.
+- Does not assume each `input.read(buffer)` returns one record.
+- Ends a record only upon reading an LF byte **in the content**, not HTTP chunk framing CRLF.
+- Allows a record to span across buffers, and allows **multiple records in one buffer**.
+- Caps bytes before LF, then decodes UTF-8 **after having the full record**; bytes of one UTF-8 character are never decoded separately across two buffers.
+- Enforces a policy that **the final record must have LF**. Another API might allow a final record without LF, yet must still validate JSON and complete the HTTP response before accepting.
 
-**Lưu ý tin cậy:** nếu ứng dụng ghi dữ liệu sau từng record, rồi body cuối cùng bị ngắt bất thường, một số record có thể **đã được xử lý** trước khi HTTP client báo lỗi. Cần cơ chế checkpoint/transaction/idempotency phù hợp, không coi lỗi stream là “chưa có record nào xử lý”.
+**Reliability note:** if the application persists data after each record and the body later drops abnormally, some records may **already have been processed** before the HTTP client reports an error. Proper checkpoint/transaction/idempotency mechanisms are required; never treat a stream error as "zero records processed."
 
-## 17. Browser: `fetch()` và `ReadableStream` trả mảnh bytes tùy ý
+## 17. Browser: `fetch()` and `ReadableStream` yield arbitrary byte slices
 
-Trên browser, `fetch()` có thể trả một đối tượng `Response` sau khi nhận headers. `response.body.getReader()` cung cấp các mảnh `Uint8Array`; **mỗi `value` không phải một HTTP chunk hoặc một NDJSON record**.
+In the browser, `fetch()` can resolve to a `Response` object once headers arrive. `response.body.getReader()` delivers `Uint8Array` slices; **each `value` is neither an HTTP chunk nor an NDJSON record**.
 
-Mẫu sau xử lý UTF-8 và giữ phần line chưa hoàn chỉnh:
+The following pattern handles UTF-8 and retains incomplete lines:
 
 ```javascript
 async function consumeNdjson(url) {
@@ -607,16 +607,16 @@ async function consumeNdjson(url) {
     headers: { Accept: "application/x-ndjson" }
   });
   if (!response.ok) throw new Error("HTTP " + response.status);
-  if (!response.body) throw new Error("Response không có stream body");
+  if (!response.body) throw new Error("Response has no stream body");
 
   const reader = response.body.getReader();
   const decoder = new TextDecoder("utf-8", { fatal: true });
-  const MAX_PENDING_CHARS = 64 * 1024; // giới hạn minh họa
+  const MAX_PENDING_CHARS = 64 * 1024; // illustrative limit
   let pending = "";
 
   function handleLine(line) {
     const clean = line.endsWith("\r") ? line.slice(0, -1) : line;
-    if (clean.length === 0) throw new Error("NDJSON: dòng rỗng");
+    if (clean.length === 0) throw new Error("NDJSON: empty line");
     const record = JSON.parse(clean);
     console.log("record", record);
   }
@@ -633,13 +633,13 @@ async function consumeNdjson(url) {
         pending = pending.slice(pos + 1);
       }
       if (pending.length > MAX_PENDING_CHARS) {
-        throw new Error("NDJSON record quá dài");
+        throw new Error("NDJSON record too long");
       }
     }
-    pending += decoder.decode(); // flush decoder tại EOF hợp lệ
+    pending += decoder.decode(); // flush decoder at valid EOF
     if (pending.length !== 0) {
-      // Hợp đồng ví dụ yêu cầu LF cuối mỗi record.
-      throw new Error("NDJSON record cuối thiếu LF");
+      // Example contract requires trailing LF on every record.
+      throw new Error("Final NDJSON record missing LF");
     }
   } finally {
     reader.releaseLock();
@@ -647,18 +647,18 @@ async function consumeNdjson(url) {
 }
 ```
 
-Điểm mấu chốt:
+Key takeaways:
 
-1. `TextDecoder(..., {stream: true})` giữ trạng thái Unicode qua những `Uint8Array` bị cắt giữa ký tự.
-2. `pending` giữ text còn thiếu delimiter; một chunk từ reader có thể tạo nhiều record.
-3. `JSON.parse` chỉ chạy khi có đủ một line theo **hợp đồng NDJSON**.
-4. Nếu stream bị ngắt bất thường, `reader.read()` có thể reject. Không được coi những byte đang thiếu là record hoàn chỉnh.
+1. `TextDecoder(..., {stream: true})` preserves Unicode state across `Uint8Array` slices split mid-character.
+2. `pending` retains text missing a delimiter; one slice from the reader can yield multiple records.
+3. `JSON.parse` runs only when a complete line arrives per the **NDJSON contract**.
+4. If the stream is cut off abnormally, `reader.read()` can reject. Incomplete bytes must not be treated as a complete record.
 
-**Giới hạn cần bổ sung khi dùng thật:** ví dụ giới hạn số UTF-16 code units của `pending`, **không phải giới hạn byte thô**; nên bổ sung budget byte tổng/record ở nơi thích hợp. Nếu `value` cực lớn, code có thể giữ nhiều line trong một lần nối `pending` trước khi tách; production cần giới hạn cả kích thước buffer, schema, tổng record, backpressure và UI workload. `fetch` cũng có thể tự decode HTTP content coding nên byte mà JS thấy không nhất thiết bằng byte nén trên dây.
+**Limits to add for production use:** the example caps UTF-16 code units of `pending`, **not raw bytes**; add total/per-record byte budgets where appropriate. If `value` is huge, appending to `pending` could hold many lines before splitting; production needs limits on buffer size, schema, total records, backpressure, and UI workload. `fetch` may also decode HTTP content coding automatically, so bytes seen by JS do not necessarily equal compressed bytes on the wire.
 
-## 18. Java server: hai lần `write()` không hứa hai HTTP chunks
+## 18. Java server: two `write()` calls do not promise two HTTP chunks
 
-JDK có HTTP server mẫu `com.sun.net.httpserver.HttpServer`. Code này phát **hai JSON lines** từ một stream response; ứng dụng cố ý ghi thành hai lần:
+The JDK includes a sample HTTP server `com.sun.net.httpserver.HttpServer`. This code emits **two JSON lines** from one response stream; the application deliberately writes in two calls:
 
 ```java
 import com.sun.net.httpserver.HttpServer;
@@ -679,8 +679,8 @@ public class NdjsonDemoServer {
                 exchange.getResponseHeaders().set(
                     "Content-Type", "application/x-ndjson; charset=utf-8");
                 exchange.getResponseHeaders().set("Cache-Control", "no-store");
-                // API JDK HttpServer: length=0 chọn stream không biết trước,
-                // HTTP/1.1 dùng chunked, KHÔNG phải Content-Length: 0.
+                // JDK HttpServer API: length=0 selects unknown-length stream,
+                // HTTP/1.1 uses chunked, NOT Content-Length: 0.
                 exchange.sendResponseHeaders(200, 0);
                 try (OutputStream out = exchange.getResponseBody()) {
                     out.write("{\"id\":1}\n".getBytes(StandardCharsets.UTF_8));
@@ -697,24 +697,24 @@ public class NdjsonDemoServer {
 }
 ```
 
-### Cách chạy ở môi trường học riêng
+### How to run in a separate learning environment
 
-Lưu mã thành `NdjsonDemoServer.java` rồi thực hiện trên máy có JDK hỗ trợ:
+Save the code as `NdjsonDemoServer.java` and run on a machine with a supporting JDK:
 
 ```bash
 javac --add-modules jdk.httpserver NdjsonDemoServer.java
 java --add-modules jdk.httpserver NdjsonDemoServer
 ```
 
-Trong mã, `sendResponseHeaders(200, 0)` là **quy ước tham số của JDK HttpServer** để stream độ dài chưa xác định, không phải header `Content-Length: 0`.
+In the code, `sendResponseHeaders(200, 0)` is a **JDK HttpServer parameter convention** for streaming unknown length, not the `Content-Length: 0` header.
 
-Ngay cả khi code gọi `out.write(...)` hai lần và `flush()` một lần, không có giao kèo HTTP nào hứa phía nhận sẽ thấy đúng hai chunk hay hai lần `InputStream.read()`. Client đúng phải tách theo byte LF của NDJSON **sau khi HTTP library dechunk**.
+Even though the code calls `out.write(...)` twice and `flush()` once, no HTTP contract promises the receiver will see exactly two chunks or two `InputStream.read()` calls. A proper client must split by NDJSON LF bytes **after the HTTP library dechunks**.
 
-Server ví dụ chỉ mở loopback, không phải server production: chưa có shutdown handler, cancellation, tracing, giới hạn concurrency hoặc bảo vệ dữ liệu nhạy cảm.
+The sample server binds only to loopback and is not a production server: it lacks shutdown handlers, cancellation, tracing, concurrency limits, or sensitive-data protection.
 
-## 19. Thực hành bằng curl: xem content khác framing
+## 19. Practice with curl: viewing content vs. framing
 
-Khi server học thử ở mục trước đang chạy:
+While the sample server in the previous section is running:
 
 ```bash
 curl --http1.1 -i http://127.0.0.1:8089/records
@@ -722,61 +722,61 @@ curl --http1.1 --raw -i -N http://127.0.0.1:8089/records
 curl --http1.1 -v http://127.0.0.1:8089/records
 ```
 
-Trong PowerShell 5.1, `curl` có thể là alias `Invoke-WebRequest`. Khi muốn gọi đúng binary, sử dụng `curl.exe`:
+In PowerShell 5.1, `curl` may be an alias for `Invoke-WebRequest`. To invoke the real binary, use `curl.exe`:
 
 ```powershell
 curl.exe --http1.1 -i http://127.0.0.1:8089/records
 curl.exe --http1.1 --raw -i -N http://127.0.0.1:8089/records
 ```
 
-| Tùy chọn | Vai trò quan sát |
+| Option | Observation role |
 |---|---|
-| `--http1.1` | Yêu cầu HTTP/1.1 |
-| `-i` | In status/headers kèm body |
-| `--raw` | Tắt tự giải mã transfer/content coding của curl để thấy chunk-size metadata nếu thực sự có chunked |
-| `-N` | Giảm buffering của output curl |
-| `-v` | Xem request/response metadata và kết nối |
+| `--http1.1` | Requests HTTP/1.1 |
+| `-i` | Prints status/headers along with body |
+| `--raw` | Disables curl's automatic decoding of transfer/content coding so you can see chunk-size metadata if chunked is used |
+| `-N` | Reduces curl output buffering |
+| `-v` | Views request/response metadata and connection info |
 
-Khi không dùng `--raw`, output thường là **hai dòng NDJSON đã dechunk**. Khi có `--raw`, bạn có thể thấy các chunk-size và last chunk; tuy nhiên **số lượng và kích thước chunk không được bảo đảm** bởi hai lần `out.write()` trong Java server. Dùng lệnh xem byte hex tại môi trường kiểm thử để tách rõ CRLF của HTTP framing và LF của NDJSON.
+Without `--raw`, output is usually **two dechunked NDJSON lines**. With `--raw`, you may see chunk-sizes and the last chunk; however, **chunk count and sizes are not guaranteed** by the two `out.write()` calls in the Java server. Use a hex/byte viewer in a test environment to clearly separate HTTP framing CRLF from NDJSON LF.
 
-**Không chạy các ví dụ framing sai hoặc payload kiểm thử nguy hiểm lên hệ thống không sở hữu/không có quyền.** Với HTTPS và token thật, `curl -v` có thể lộ thông tin nhạy cảm; luôn che credential khi chia sẻ log.
+**Do not run malformed-framing examples or dangerous test payloads against systems you do not own or lack permission to test.** With HTTPS and real tokens, `curl -v` can expose sensitive data; always redact credentials before sharing logs.
 
-## 20. Buffering, backpressure và cảm giác “không real-time”
+## 20. Buffering, backpressure, and the feeling of "not real-time"
 
-Một API có thể ghi event ngay nhưng browser chỉ hiển thị sau vài giây. Điều đó **không chứng minh** server đã ghép record sai; có thể do buffering ở nhiều lớp:
+An API may write an event immediately yet the browser displays it only seconds later. That **does not prove** the server merged records incorrectly; it may be due to buffering at several layers:
 
 ```mermaid
 flowchart LR
     A["Business producer"] --> B["Serializer / app buffer"]
     B --> C["HTTP chunking / stream"]
-    C --> D["TCP, TLS, mạng"]
+    C --> D["TCP, TLS, network"]
     D --> E["Reverse proxy / gateway buffer"]
     E --> F["Browser HTTP stack"]
     F --> G["Text decoder / record framer"]
     G --> H["UI render"]
 ```
 
-### Những yếu tố cần đo
+### Factors to measure
 
-- **Thời gian có record ở producer** khác **thời gian flush**.
-- **Thời gian tới byte content đầu tiên** khác **thời gian tới record hoàn chỉnh đầu tiên**.
-- Proxy/CDN có thể buffer một số loại response; hạ tầng có thể áp dụng compression hoặc cache.
-- Trình duyệt hoặc HTTP client có thể trả buffer không tương ứng write/chunk nguyên thủy.
-- Một record lớn có thể không có delimiter cho đến khi toàn record được tạo.
-- UI có thể render chậm do parse JSON, xử lý dữ liệu hoặc công việc CPU.
+- **Time a record exists at the producer** differs from **flush time**.
+- **Time to first content byte** differs from **time to first complete record**.
+- Proxies/CDNs may buffer certain response types; infrastructure may apply compression or caching.
+- Browsers or HTTP clients may deliver buffers that do not match the original writes/chunks.
+- A large record may have no delimiter until the entire record is generated.
+- The UI may render slowly due to JSON parsing, data processing, or CPU work.
 
-**Backpressure:** khi consumer chậm, producer cần giảm tốc hoặc giới hạn lượng đang đệm. Nếu không, server có thể tăng RAM không giới hạn, tạo queue backlog hoặc ngắt kết nối. Chunked bản thân **không cung cấp giao kèo backpressure nghiệp vụ**; phải dựa trên stream APIs, flow control và thiết kế ứng dụng.
+**Backpressure:** when the consumer is slow, the producer must slow down or bound what is buffered. Otherwise, the server may grow RAM without limit, build up queue backlogs, or drop connections. Chunked itself **provides no business backpressure contract**; you must rely on stream APIs, flow control, and application design.
 
-## 21. Lỗi mạng: record đã xử lý không đồng nghĩa HTTP response hoàn tất
+## 21. Network errors: processed records do not mean the HTTP response completed
 
-Xét response chunked NDJSON:
+Consider a chunked NDJSON response:
 
 ```text
 7\r\n{"id":1\r\n
 8\r\n}\n{"id":\r\n
 ```
 
-Nếu socket ngắt ở đây, parser record có thể đã thấy **record 1 hoàn chỉnh** vì đã nhận `{"id":1}\n`. Tuy nhiên HTTP chunked message **chưa thấy last chunk `0\r\n\r\n`**, vì vậy **response chưa hoàn tất về mặt framing**.
+If the socket drops here, the record parser may already have seen **complete record 1** because it received `{"id":1}\n`. However, the HTTP chunked message **has not seen the last chunk `0\r\n\r\n`**, so **the response is incomplete with respect to framing**.
 
 ```mermaid
 sequenceDiagram
@@ -784,197 +784,197 @@ sequenceDiagram
     participant S as Server
     C->>S: GET /records
     S-->>C: 200 OK + chunked
-    S-->>C: Content đủ cho record 1 + một phần record 2
-    Note over C: Có thể đã xử lý record 1
-    S--xC: Kết nối ngắt trước last chunk
-    Note over C: HTTP stream bị lỗi; không kết luận toàn bộ batch thành công
+    S-->>C: Content enough for record 1 + part of record 2
+    Note over C: May already have processed record 1
+    S--xC: Connection drops before last chunk
+    Note over C: HTTP stream errored; do not conclude whole batch succeeded
 ```
 
-### Ba phạm vi thành công khác nhau
+### Three different scopes of success
 
-| Cấp | Khi nào được coi là xong? |
+| Level | When is it considered done? |
 |---|---|
-| **HTTP response header** | Client đã nhận status/headers; có thể vẫn đang chờ body |
-| **Business record** | Parser xác định đủ record và schema hợp lệ; handler có thể đã commit tác động |
-| **HTTP message/stream** | Body hoàn tất theo Content-Length/chunked/END_STREAM và không có lỗi truyền tải |
+| **HTTP response headers** | Client received status/headers; may still be waiting for body |
+| **Business record** | Parser identified complete record and valid schema; handler may have committed side effects |
+| **HTTP message/stream** | Body completed per Content-Length/chunked/END_STREAM with no transport errors |
 
-Do đó:
+Therefore:
 
-1. Nhận `200 OK` không có nghĩa body đủ.
-2. Đã xử lý record 1 không có nghĩa stream chứa mọi record mong đợi đã hoàn tất.
-3. Retry toàn stream có thể phát lại record 1. Consumer cần **record ID, deduplication, cursor/checkpoint, transactional processing** khi nghiệp vụ đòi tránh xử lý trùng.
-4. Một record cuối không có LF và một stream bị truncate là hai tình huống cần kiểm tra riêng.
+1. Receiving `200 OK` does not mean the body is complete.
+2. Having processed record 1 does not mean the stream containing all expected records completed.
+3. Retrying the entire stream may replay record 1. The consumer needs **record IDs, deduplication, cursors/checkpoints, or transactional processing** when business rules forbid duplicate processing.
+4. A final record without LF and a truncated stream are two scenarios that need separate verification.
 
-Với `POST` ghi dữ liệu, client timeout hoặc response bị cắt cụt không chứng minh server chưa thực hiện nghiệp vụ. Idempotency key/chính sách tra cứu trạng thái phải do API thực sự hỗ trợ.
+For state-writing `POST` requests, a client timeout or truncated response does not prove the server did not execute the business operation. Idempotency keys/status lookup policies must actually be supported by the API.
 
-## 22. Bảo mật và giới hạn tài nguyên khi ghép record
+## 22. Security and resource limits when reassembling records
 
-Một parser không được giữ vô hạn bytes chỉ vì chưa thấy delimiter record. Tác nhân không tin cậy có thể gửi một chuỗi rất dài không có LF, kích thước chunk nhỏ cực nhiều hoặc body nén giải ra dữ liệu khổng lồ.
+A parser must not buffer unbounded bytes simply because a record delimiter has not appeared yet. An untrusted actor could send an endlessly long string without LF, an extreme number of tiny chunks, or a compressed body that expands massively.
 
-| Rủi ro | Cách giảm thiểu |
+| Risk | Mitigation |
 |---|---|
-| Record không có delimiter kéo dài vô hạn | Giới hạn **bytes/record** và tổng thời gian chờ |
-| Nhiều chunks quá nhỏ | Giới hạn tốc độ, tổng byte, CPU/overhead theo HTTP stack |
-| Body nén giải ra lớn bất thường | Giới hạn cả compressed bytes và decoded bytes |
-| JSON sai hoặc schema không mong đợi | Validate từng record, không tin chỉ có dấu LF là hợp lệ |
-| CSV multiline không kết thúc quote | Dùng CSV parser có giới hạn và trạng thái, phát hiện EOF sai |
-| UTF-8 không hợp lệ | Decoder có chính sách báo lỗi rõ; không âm thầm thay ký tự trong dữ liệu quan trọng |
-| Stream lỗi sau khi vài record đã commit | Deduplication/checkpoint, xử lý replay và đối soát |
-| Proxy và origin bất đồng về framing | Từ chối `Content-Length`/`Transfer-Encoding` mâu thuẫn, dùng HTTP parser chuẩn cập nhật |
-| Record chứa credential/dữ liệu cá nhân | Che log, phân quyền theo resource, bảo vệ HTTPS và dữ liệu lưu |
+| Record without delimiter grows endlessly | Cap **bytes/record** and total wait time |
+| Many excessively small chunks | Rate limits, total bytes, CPU/overhead limits at HTTP stack |
+| Compressed body decompresses abnormally large | Cap both compressed bytes and decoded bytes |
+| Malformed JSON or unexpected schema | Validate each record; do not trust LF alone as valid |
+| Multiline CSV with unclosed quote | Use a bounded, stateful CSV parser; detect invalid EOF |
+| Invalid UTF-8 | Strict decoder error policy; do not silently substitute characters in critical data |
+| Stream fails after some records committed | Deduplication/checkpoints, replay handling, and reconciliation |
+| Proxy and origin disagree on framing | Reject conflicting `Content-Length`/`Transfer-Encoding`; use standard up-to-date HTTP parsers |
+| Records contain credentials/personal data | Redact logs, enforce resource authorization, protect HTTPS and stored data |
 
-### Request smuggling liên quan gì?
+### How does request smuggling relate?
 
-HTTP request smuggling có thể xảy ra khi các hop hiểu **message boundary ở tầng HTTP** khác nhau, ví dụ request có header `Content-Length` và `Transfer-Encoding` mâu thuẫn. Đó là **vấn đề framing HTTP**, không giải quyết được bằng cách đổi JSONL delimiter. Nếu có dữ liệu dư bị hiểu là request tiếp theo, nguy cơ bảo mật xuất hiện ngay cả khi parser record hoạt động đúng.
+HTTP request smuggling can occur when hops interpret **HTTP-layer message boundaries** differently, such as a request carrying conflicting `Content-Length` and `Transfer-Encoding` headers. That is an **HTTP framing issue**, which cannot be solved by changing the JSONL delimiter. If leftover data is interpreted as the next request, security risk arises even if the record parser works properly.
 
-Vì vậy, phải giữ hai lớp bảo vệ:
+Thus, maintain two layers of defense:
 
-- **HTTP layer**: framing hợp lệ, chunk-size, CL/TE, timeout và giới hạn.
-- **Content layer**: decode UTF-8, parse CSV/NDJSON/SSE, validate schema và giới hạn record.
+- **HTTP layer**: valid framing, chunk-sizes, CL/TE, timeouts, and limits.
+- **Content layer**: UTF-8 decoding, CSV/NDJSON/SSE parsing, schema validation, and record limits.
 
-## 23. Cache, redirect và content negotiation không đổi ranh giới record
+## 23. Caching, redirects, and content negotiation do not change record boundaries
 
-Các cơ chế HTTP khác vẫn ảnh hưởng cách client nhận content nhưng **không biến chunk thành bản ghi**.
+Other HTTP mechanisms affect how the client receives content, yet **never turn a chunk into a record**.
 
-| Cơ chế | Ảnh hưởng đến dữ liệu nhận | Điều vẫn đúng |
+| Mechanism | Effect on received data | What remains true |
 |---|---|---|
-| `Accept: application/x-ndjson` | Chọn representation NDJSON nếu server hỗ trợ | Record delim dựa trên NDJSON contract, không dựa HTTP chunk |
-| `Content-Encoding: gzip` | Body trên dây là bytes nén | Sau dechunk và giải nén mới parse NDJSON/CSV/SSE |
-| `Cache-Control: no-store` | Hướng dẫn không lưu response | Không quyết định kích thước chunk |
-| `ETag` và `If-None-Match` | Cho cache kiểm tra selected representation | `304` không có content mới; không có NDJSON record mới để parse |
-| `Location` với `307`/`308` | Client có thể tạo request mới tại URI khác | Mỗi response có framing/record stream riêng |
-| `206 Partial Content` | Chỉ trả một dải byte của representation | Range có thể cắt giữa record; không parse tùy tiện như stream record độc lập |
-| `202 Accepted` | Chấp nhận một job nhưng chưa xong nghiệp vụ | JSON job status khác các records ở một stream sau đó |
+| `Accept: application/x-ndjson` | Selects NDJSON representation if server supports it | Record delimiting follows NDJSON contract, not HTTP chunks |
+| `Content-Encoding: gzip` | On-the-wire body is compressed bytes | Parse NDJSON/CSV/SSE only after dechunking and decompressing |
+| `Cache-Control: no-store` | Instructs not to store the response | Does not dictate chunk sizes |
+| `ETag` and `If-None-Match` | Lets caches validate selected representation | `304` has no new content; no new NDJSON records to parse |
+| `Location` with `307`/`308` | Client may issue a new request at another URI | Each response has its own framing/record stream |
+| `206 Partial Content` | Returns only a byte range of the representation | Range may cut mid-record; cannot arbitrarily parse as an independent record stream |
+| `202 Accepted` | Accepts a job that has not finished processing | Job-status JSON differs from records in a subsequent stream |
 
-**Cảnh báo về `206 Partial Content`:** nếu tải một dải byte ở giữa NDJSON file, dải đó có thể bắt đầu ở **giữa một dòng**. Client cần biết offset/record boundary phù hợp và validator (như ETag) khi nối các dải; không được mặc định byte đầu là đầu record.
+**Warning about `206 Partial Content`:** if you fetch a byte range from the middle of an NDJSON file, the range may start **mid-line**. The client needs proper offset/record alignment and validators (like ETag) when stitching ranges; never assume the first byte is the start of a record.
 
-Với response `304 Not Modified`, cache dùng lại representation đã có theo HTTP semantics. Không được ngồi chờ `0\r\n\r\n` hay JSON body mới chỉ vì response trước đó từng stream theo chunked.
+With a `304 Not Modified` response, the cache reuses the existing representation per HTTP semantics. Do not wait for `0\r\n\r\n` or a new JSON body merely because an earlier response streamed using chunked.
 
-## 24. Những nhầm lẫn thường gặp
+## 24. Common mistakes
 
-| Nhận định | Đúng/sai | Giải thích |
+| Statement | True/False | Explanation |
 |---|---|---|
-| “Một HTTP chunk luôn chứa một record.” | **Sai** | Không có bảo đảm mapping. |
-| “Một record luôn phải vừa trong một chunk.” | **Sai** | Có thể trải nhiều chunk hoặc nhiều socket reads. |
-| “Một lần `InputStream.read()` trả một chunk.” | **Sai** | HTTP stack dechunk và đọc theo buffer tùy thời điểm. |
-| “Dữ liệu JSON có `}` là record xong.” | **Sai** | JSON array/object lồng nhau hoặc chuỗi có `}`; cần schema/parser. |
-| “Dòng LF của NDJSON và CRLF của chunk là một.” | **Sai** | LF là **content**; CRLF chunk là **framing**. |
-| “Với CSV, mỗi dòng vật lý là một record.” | **Không luôn đúng** | Quoted field có thể chứa newline. |
-| “SSE event kết thúc khi HTTP chunk kết thúc.” | **Sai** | Event theo cú pháp `text/event-stream`. |
-| “HTTP/2 DATA frame có đúng một record.” | **Sai** | Frame boundary không phải app boundary. |
-| “Chunked tự mã hóa/nén gzip.” | **Sai** | Chunked là transfer coding/framing; gzip thuộc content/transfer coding riêng. |
-| “Mỗi lần `write()` và `flush()` là một chunk chắc chắn.” | **Sai** | Stack và proxy có thể gộp/chia. |
-| “200 OK là đã nhận hết record.” | **Sai** | Body có thể chưa đủ hoặc bị ngắt. |
-| “Một record đã xử lý không thể bị phát lại.” | **Sai** | Replay/retry sau lỗi có thể tạo record trùng. |
-| “Record framer có thể thay HTTP parser.” | **Sai** | Mỗi lớp có quy tắc ranh giới riêng. |
+| "One HTTP chunk always holds one record." | **False** | There is no guaranteed mapping. |
+| "One record must always fit inside one chunk." | **False** | It can span multiple chunks or multiple socket reads. |
+| "One `InputStream.read()` returns one chunk." | **False** | HTTP stack dechunks and reads into buffers based on timing. |
+| "JSON containing `}` means the record is done." | **False** | Nested JSON arrays/objects or strings can contain `}`; schema/parser is needed. |
+| "NDJSON LF and chunk CRLF are the same." | **False** | LF is **content**; chunk CRLF is **framing**. |
+| "In CSV, every physical line is a record." | **Not always true** | Quoted fields can contain newlines. |
+| "An SSE event ends when the HTTP chunk ends." | **False** | Events follow `text/event-stream` syntax. |
+| "An HTTP/2 DATA frame holds exact one record." | **False** | Frame boundaries are not app boundaries. |
+| "Chunked automatically encodes/compresses with gzip." | **False** | Chunked is transfer coding/framing; gzip is separate content/transfer coding. |
+| "Every `write()` and `flush()` guarantees one chunk." | **False** | Stacks and proxies can coalesce or split. |
+| "200 OK means all records were received." | **False** | Body can be incomplete or interrupted. |
+| "An already-processed record can never be replayed." | **False** | Replay/retry after failure can produce duplicates. |
+| "A record framer can replace the HTTP parser." | **False** | Each layer has its own boundary rules. |
 
-## 25. Bài tập thực hành và đáp án gợi ý
+## 25. Practice exercises and suggested answers
 
-### Bài 1 — hai record, ba chunk
+### Exercise 1 — two records, three chunks
 
-Cho:
+Given:
 
 ```text
 7\r\n{"id":1\r\n8\r\n}\n{"id":\r\n3\r\n2}\n\r\n0\r\n\r\n
 ```
 
-Có bao nhiêu chunk data và bao nhiêu NDJSON record?
+How many data chunks and how many NDJSON records are there?
 
-**Đáp án:** Ba chunk data có kích thước 7, 8, 3 byte; content sau dechunk gồm hai JSON lines, mỗi dòng 9 byte. Tổng content 18 byte, transfer-coded body 38 byte.
+**Answer:** Three data chunks of sizes 7, 8, and 3 bytes; content after dechunking consists of two JSON lines, 9 bytes each. Total content 18 bytes, transfer-coded body 38 bytes.
 
-### Bài 2 — một chunk, hai record
+### Exercise 2 — one chunk, two records
 
-Chunk-size là `12` (hex) và chunk-data gồm `{"id":1}\n{"id":2}\n`. Có phải 12 record?
+Chunk-size is `12` (hex) and chunk-data contains `{"id":1}\n{"id":2}\n`. Are there 12 records?
 
-**Đáp án:** Không. `12` (hex) = 18 byte, không phải số record; có **hai** record.
+**Answer:** No. `12` (hex) = 18 bytes, not record count; there are **two** records.
 
-### Bài 3 — một record chia hai chunk
+### Exercise 3 — one record split across two chunks
 
-Chunk 1 chứa `{"id`, chunk 2 chứa `":1}\n`. Có nên parse JSON khi nhận chunk 1 không?
+Chunk 1 contains `{"id`, chunk 2 contains `":1}\n`. Should JSON be parsed when chunk 1 arrives?
 
-**Đáp án:** Không. Chỉ parse khi có đủ line sau dechunk.
+**Answer:** No. Parse only once a complete line exists after dechunking.
 
-### Bài 4 — byte UTF-8 cắt giữa chừng
+### Exercise 4 — UTF-8 bytes split mid-character
 
-Byte UTF-8 của `Sổ` là `53 E1 BB 95`. Nếu buffer A là `53 E1` và buffer B là `BB 95`, có nên tạo hai chuỗi UTF-8 độc lập?
+UTF-8 bytes of `Sổ` are `53 E1 BB 95`. If buffer A is `53 E1` and buffer B is `BB 95`, should two independent UTF-8 strings be created?
 
-**Đáp án:** Không. Dùng streaming decoder hoặc ghép bytes trước khi giải mã.
+**Answer:** No. Use a streaming decoder or combine bytes before decoding.
 
-### Bài 5 — CSV quoted field
+### Exercise 5 — CSV quoted field
 
-Một ô `description` chứa dấu xuống dòng trong dấu ngoặc kép. Nếu parse mỗi LF thành record có đúng không?
+A `description` cell contains a newline inside double quotes. Is parsing every LF as a record correct?
 
-**Đáp án:** Không. Phải dùng CSV parser hiểu quoting và dialect.
+**Answer:** No. Use a CSV parser that understands quoting and dialect.
 
-### Bài 6 — SSE
+### Exercise 6 — SSE
 
-Một HTTP chunk chứa phần cuối event 1 và phần đầu event 2. Số event phải xác định bằng gì?
+An HTTP chunk contains the end of event 1 and the start of event 2. What determines the number of events?
 
-**Đáp án:** Cú pháp SSE sau dechunk, gồm các dòng và dòng trống phân tách event; không phải số chunk.
+**Answer:** SSE syntax after dechunking, consisting of field lines and blank lines separating events; not chunk count.
 
-### Bài 7 — HTTP/2
+### Exercise 7 — HTTP/2
 
-Server trả NDJSON bằng 4 DATA frames và `END_STREAM`. Có nhất thiết bốn record?
+A server returns NDJSON using 4 DATA frames and `END_STREAM`. Are there necessarily four records?
 
-**Đáp án:** Không. Có thể 0, 1, 4 hoặc nhiều record tùy content và schema.
+**Answer:** No. There could be 0, 1, 4, or many records depending on content and schema.
 
-### Bài 8 — last chunk bị mất
+### Exercise 8 — lost last chunk
 
-Client đã xử lý record 1 từ stream chunked, nhưng kết nối bị mất trước last chunk. Stream có hoàn chỉnh?
+A client has already processed record 1 from a chunked stream, but the connection drops before the last chunk. Is the stream complete?
 
-**Đáp án:** Không. Một record có thể đã xử lý, nhưng HTTP message chưa hoàn tất; cần recovery/deduplication nếu retry.
+**Answer:** No. One record may have been processed, yet the HTTP message has not finished; recovery/deduplication is needed if retrying.
 
-### Bài 9 — JSON array
+### Exercise 9 — JSON array
 
-Body là `[{"id":1},{"id":2}]` và được chia thành 20 chunk. Có thể parse mỗi chunk như một JSON record?
+The body is `[{"id":1},{"id":2}]` and is split into 20 chunks. Can each chunk be parsed as a JSON record?
 
-**Đáp án:** Không. Đó là một JSON document; dùng parser JSON phù hợp, có thể streaming nếu hỗ trợ.
+**Answer:** No. That is a single JSON document; use a suitable JSON parser, optionally streaming if supported.
 
-### Bài 10 — length prefix
+### Exercise 10 — length prefix
 
-Ứng dụng định nghĩa mỗi record bắt đầu bằng 4 byte length. Prefix của record được chia qua hai socket reads. Record framer phải xử lý thế nào?
+An application defines each record as starting with a 4-byte length. A record's prefix is split across two socket reads. How must the record framer handle it?
 
-**Đáp án:** Giữ trạng thái và tích lũy đủ 4 byte prefix trước khi đọc payload theo chiều dài khai báo, với giới hạn chống overflow.
+**Answer:** Maintain state and accumulate all 4 prefix bytes before reading the payload of the declared length, with overflow limits.
 
-### Bài 11 — byte range
+### Exercise 11 — byte range
 
-Client tải `Range: bytes=100-199` của một file NDJSON. Có thể giả định byte đầu là dấu `{` đầu record?
+A client fetches `Range: bytes=100-199` of an NDJSON file. Can it assume the first byte is the opening `{` of a record?
 
-**Đáp án:** Không. Range bắt đầu theo offset byte và có thể cắt giữa record; cần căn chỉnh delimiter, validator và quy tắc nối dải.
+**Answer:** No. Range starts at a byte offset and can cut mid-record; delimiter alignment, validators, and range-joining rules are needed.
 
-### Bài 12 — record không có newline cuối
+### Exercise 12 — final record without trailing newline
 
-HTTP stream kết thúc hợp lệ nhưng record cuối không có LF. Có tự động coi đó là lỗi?
+An HTTP stream ends validly, yet the final record has no LF. Is that automatically an error?
 
-**Đáp án:** Tùy hợp đồng. JSON Lines thường chấp nhận một JSON value cuối hợp lệ không LF, còn một API có thể quy định LF bắt buộc. Phải validate đúng format và phân biệt với stream bị truncate.
+**Answer:** Depends on contract. JSON Lines generally accepts a valid final JSON value without LF, while an API may mandate LF. Format must be validated properly and distinguished from a truncated stream.
 
-### Bài 13 — response 304
+### Exercise 13 — 304 response
 
-Cache gửi `If-None-Match` và server trả `304 Not Modified`. Có phải một chunk rỗng với một record JSON rỗng?
+A cache sends `If-None-Match` and the server returns `304 Not Modified`. Is that an empty chunk with an empty JSON record?
 
-**Đáp án:** Không. `304` không có response content; cache dùng representation cũ theo quy tắc.
+**Answer:** No. `304` has no response content; the cache uses the prior representation per rules.
 
-### Bài 14 — giới hạn tài nguyên
+### Exercise 14 — resource limits
 
-Client gửi một NDJSON record 1 GB không có LF nhưng các HTTP chunks đều nhỏ. Có an toàn vì từng chunk nhỏ?
+A client sends a 1 GB NDJSON record without LF, yet all HTTP chunks are small. Is it safe because each chunk is small?
 
-**Đáp án:** Không. Record framer cần giới hạn tổng byte chưa có delimiter, không được chỉ nhìn kích thước chunk.
+**Answer:** No. The record framer must cap total bytes before a delimiter, rather than only checking chunk sizes.
 
-## 26. Checklist xây dựng consumer stream đúng
+## 26. Checklist for building a correct stream consumer
 
-1. **Nhận diện media type:** đây là NDJSON, JSON array, CSV, SSE, multipart hay định dạng binary có length prefix?
-2. **Phân biệt phiên bản HTTP:** HTTP/1.1 chunked, HTTP/2/3 DATA frames hay một cơ chế framing khác?
-3. **Gỡ HTTP framing ở lớp thư viện:** code nghiệp vụ đang nhận đúng content bytes, không có chunk-size lines?
-4. **Byte boundary:** có giả định một lần `read()`, một `Uint8Array`, một `DATA` frame hoặc một chunk = một record không?
-5. **Unicode:** decoder có giữ trạng thái khi UTF-8 cắt giữa các buffer không?
-6. **Record delimiter:** parser có dùng đúng quy tắc NDJSON LF, CSV quoting, SSE blank line hoặc length prefix không?
-7. **Buffer:** có giữ mảnh record chưa đủ, phát nhiều records trong một buffer và xử lý record cuối theo hợp đồng không?
-8. **Resource limit:** có giới hạn bytes/record, tổng bytes, tốc độ, thời gian chờ và mức giải nén không?
-9. **HTTP completeness:** có phân biệt đã nhận headers, đã parse một số records và body thực sự kết thúc hợp lệ không?
-10. **Partial success:** record đã commit có thể bị phát lại sau reconnect? Có ID/deduplication/checkpoint không?
-11. **Cache/redirect/range:** dữ liệu có đến từ cache, dải byte giữa record hay URI khác? Có kiểm tra validator không?
-12. **An toàn bảo mật:** các HTTP hop xử lý CL/TE nhất quán, không tiếp nhận framing mơ hồ hoặc lộ token/log?
-13. **Quan sát:** đã kiểm tra content với và không với `curl --raw` mà không suy số record từ số chunk?
-14. **Nghiệp vụ:** status HTTP và trạng thái từng record/job đã được hiểu ở các cấp khác nhau chưa?
+1. **Identify media type:** Is this NDJSON, JSON array, CSV, SSE, multipart, or a length-prefixed binary format?
+2. **Distinguish HTTP version:** HTTP/1.1 chunked, HTTP/2/3 DATA frames, or another framing mechanism?
+3. **Strip HTTP framing in library layer:** Is business code receiving exact content bytes without chunk-size lines?
+4. **Byte boundaries:** Is there any assumption that one `read()`, one `Uint8Array`, one `DATA` frame, or one chunk = one record?
+5. **Unicode:** Does the decoder preserve state when UTF-8 splits across buffers?
+6. **Record delimiters:** Does the parser use exact rules for NDJSON LF, CSV quoting, SSE blank lines, or length prefixes?
+7. **Buffering:** Does it retain incomplete record slices, emit multiple records from one buffer, and handle the final record per contract?
+8. **Resource limits:** Are there limits on bytes/record, total bytes, rate, wait time, and decompression factor?
+9. **HTTP completeness:** Does it distinguish receiving headers, parsing some records, and the body actually ending validly?
+10. **Partial success:** Can committed records be replayed after reconnect? Are IDs/deduplication/checkpoints present?
+11. **Cache/redirect/range:** Did data come from cache, a mid-record byte range, or another URI? Are validators checked?
+12. **Security:** Do HTTP hops handle CL/TE consistently, reject ambiguous framing, and avoid leaking tokens/logs?
+13. **Observation:** Have you inspected content with and without `curl --raw` without inferring record count from chunk count?
+14. **Business logic:** Are HTTP status and individual record/job states understood at their respective layers?
 
-**Điểm cần ghi nhớ:** **chunk truyền tải** thuộc lớp xác định cách byte đi qua HTTP và kết nối; **bản ghi dữ liệu nghiệp vụ** thuộc lớp content format và hợp đồng của ứng dụng. HTTP/1.1 chunk-size, HTTP/2/3 DATA frames, TCP packets và các buffer đọc **không có quan hệ một-một với NDJSON record, CSV row, SSE event hoặc bản ghi nhị phân**. Hãy để HTTP library hoàn tất framing, giữ các mảnh chưa đủ trong record framer, decode UTF-8 đúng trạng thái, parse/validate theo format và xử lý stream lỗi với giới hạn cùng cơ chế chống trùng phù hợp. Đó là nền tảng để xử lý nội dung HTTP streaming **đúng, an toàn và không phụ thuộc cách mạng chia nhỏ dữ liệu**.
+**Key takeaway:** **transport chunks** belong to the layer governing how bytes travel across HTTP and connections; **business data records** belong to the application's content format and contract. HTTP/1.1 chunk-sizes, HTTP/2/3 DATA frames, TCP packets, and read buffers **have no one-to-one relationship with NDJSON records, CSV rows, SSE events, or binary records**. Let the HTTP library finish framing, hold incomplete slices in a record framer, decode UTF-8 statefully, parse/validate per format, and handle stream failures with limits and deduplication. That is the foundation for processing streaming HTTP content **correctly, safely, and independently of how the network fragments data**.

@@ -1,17 +1,17 @@
-# Phân biệt kiểm thử logic ánh xạ và kiểm thử tích hợp driver trong JDBC
+# Distinguishing Mapping Logic Testing from Driver Integration Testing in JDBC
 
-Một phương thức Java đọc dữ liệu bằng JDBC thường làm **hai công việc khác nhau**: chuyển các giá trị từ `ResultSet` thành đối tượng Java, và giao tiếp thật với cơ sở dữ liệu qua `Connection`, `PreparedStatement`, JDBC driver cùng SQL. Hai công việc này có thể cùng nằm trong vài dòng code nhưng cần **hai loại kiểm thử với mục tiêu khác nhau**.
+A Java method that reads data with JDBC typically performs **two different jobs**: converting values from a `ResultSet` into Java objects, and actually communicating with the database through `Connection`, `PreparedStatement`, the JDBC driver, and SQL. These two jobs may sit together in just a few lines of code, yet they require **two types of tests with different goals**.
 
-Ví dụ, một lớp repository đọc cột `credit_limit` kiểu `NUMERIC` thành `BigDecimal`, rồi đọc `referrer_id` kiểu `BIGINT NULL` thành `Long`. Kiểm thử đơn vị có thể xác nhận quy tắc “SQL NULL phải thành Java `null`” bằng dữ liệu giả. Nhưng kiểm thử đó **không chứng minh** driver thật sẽ chuyển đúng kiểu, câu SQL hợp lệ trên PostgreSQL, bảng tồn tại hay transaction rollback như mong đợi.
+For example, a repository class reads a `credit_limit` column of type `NUMERIC` into a `BigDecimal`, and reads `referrer_id` of type `BIGINT NULL` into a `Long`. A unit test can verify the rule "SQL NULL must become Java `null`" using fake data. However, that test **does not prove** that the real driver converts the type properly, that the SQL query is valid on PostgreSQL, that the table exists, or that transactions roll back as expected.
 
-Bài thuộc chương **Kiểm thử JDBC** của module JDBC. Ta sẽ phân biệt rõ **kiểm thử logic ánh xạ (unit test)** với **kiểm thử tích hợp driver (integration test)**, thiết kế ranh giới kiểm thử, viết ví dụ Java và JUnit, lựa chọn dữ liệu/DB thử nghiệm, kiểm tra transaction, kiểu dữ liệu, SQL tham số hóa và các khác biệt chỉ xuất hiện khi chạy với driver thật.
+This lesson belongs to the **JDBC Testing** chapter of the JDBC module. We will clearly distinguish **mapping logic testing (unit tests)** from **driver integration testing (integration tests)**, design test boundaries, write Java and JUnit examples, choose test data and databases, verify transactions, data types, parameterized SQL, and examine differences that only surface when running with a real driver.
 
-## 1. Hai loại kiểm thử nhằm xác nhận hai hợp đồng
+## 1. Two Types of Tests Verify Two Contracts
 
-Một luồng truy cập dữ liệu điển hình:
+A typical data access flow:
 
 ```text
-Service / nghiệp vụ
+Service / business logic
         |
         v
 CustomerRepository
@@ -19,86 +19,86 @@ CustomerRepository
         +---- SQL + PreparedStatement + Connection ----> JDBC driver
         |                                                   |
         |                                                   v
-        |                                              DBMS thật
+        |                                              Real DBMS
         |                                                   |
         +<--------------------------- ResultSet -------------+
         |
         v
-CustomerRowMapper / hàm ánh xạ
+CustomerRowMapper / mapping function
         |
         v
-Customer (đối tượng domain)
+Customer (domain object)
 ```
 
-Ranh giới quan trọng:
+Key boundaries:
 
-- **Logic ánh xạ** quyết định đọc cột nào, hiểu `NULL` ra sao, tạo đối tượng với kiểu Java nào và kiểm tra quy tắc dữ liệu gì.
-- **Tích hợp driver** quyết định SQL có thực thi được không, driver trả về giá trị/metadata nào, API JDBC nào được hỗ trợ, cách transaction hoạt động và tài nguyên có được đóng đúng không.
+- **Mapping logic** decides which columns to read, how to interpret `NULL`, which Java types to construct the object with, and which data validation rules to enforce.
+- **Driver integration** decides whether the SQL can execute, what values/metadata the driver returns, which JDBC APIs are supported, how transactions behave, and whether resources are closed properly.
 
-| Tiêu chí | Unit test logic ánh xạ | Integration test với JDBC driver thật |
+| Criterion | Mapping Logic Unit Test | Integration Test with Real JDBC Driver |
 |---|---|---|
-| Mục tiêu | Chứng minh phép biến đổi dữ liệu/nhánh xử lý Java đúng | Chứng minh Java + driver + SQL + DBMS phối hợp đúng |
-| Phụ thuộc database chạy thật | Không | Có |
-| Đối tượng thử | Hàm thuần, mapper, đôi khi `ResultSet` mock | `DataSource`, `Connection`, `PreparedStatement`, `ResultSet` thật |
-| Tốc độ | Thường nhanh, chạy hàng nghìn test dễ dàng | Chậm hơn do khởi động DB, kết nối, DDL, I/O |
-| Dễ mô phỏng giá trị biên | Rất dễ: `null`, số lớn, trạng thái lạ | Cần schema và fixture đại diện |
-| Phát hiện SQL sai cú pháp/bind sai | Không bảo đảm | Có |
-| Phát hiện khác biệt kiểu dữ liệu/driver | Không bảo đảm | Có |
-| Phát hiện rollback/commit không như mong đợi | Không | Có, nếu test được thiết kế đúng |
-| Độ tin cậy về production | Giới hạn ở logic đã mô phỏng | Cao hơn nếu DBMS/driver/cấu hình tương đương production |
+| Goal | Prove Java data transformations/branches are correct | Prove Java + driver + SQL + DBMS work together properly |
+| Depends on a running database | No | Yes |
+| Subject under test | Pure functions, mappers, sometimes a mocked `ResultSet` | Real `DataSource`, `Connection`, `PreparedStatement`, `ResultSet` |
+| Speed | Usually fast; easy to run thousands of tests | Slower due to DB startup, connections, DDL, and I/O |
+| Ease of simulating edge values | Very easy: `null`, large numbers, unusual states | Requires representative schema and fixtures |
+| Detects invalid SQL syntax / wrong binding | Not guaranteed | Yes |
+| Detects data type / driver differences | Not guaranteed | Yes |
+| Detects unexpected rollback / commit behavior | Not guaranteed | Yes, if the test is designed properly |
+| Confidence for production | Limited to simulated logic | Higher if DBMS/driver/configuration match production |
 
-**Không chọn một trong hai để loại bỏ loại kia.** Unit test giúp định vị nhanh lỗi mapper; integration test kiểm chứng ranh giới thật, nơi nhiều lỗi JDBC quan trọng phát sinh.
+**Do not choose one to eliminate the other.** Unit tests quickly pinpoint mapper bugs; integration tests verify the real boundary where many critical JDBC bugs occur.
 
-## 2. Vì sao mock `ResultSet` không thay được driver?
+## 2. Why Mocking `ResultSet` Cannot Replace a Driver
 
-Giả sử có code:
+Suppose we have this code:
 
 ```java
 long referrerId = rs.getLong("referrer_id");
 Long value = rs.wasNull() ? null : referrerId;
 ```
 
-Với JDBC, `getLong(...)` trả `0` khi cột SQL là `NULL`; `wasNull()` cho biết **giá trị vừa đọc** có phải SQL NULL hay không. Unit test bằng mock có thể xác nhận mapper gọi `wasNull()` ngay sau `getLong(...)`.
+In JDBC, `getLong(...)` returns `0` when the SQL column is `NULL`; `wasNull()` reports whether **the value just read** was SQL NULL. A unit test using mocks can verify that the mapper calls `wasNull()` immediately after `getLong(...)`.
 
-Nhưng với mock, ta có thể cấu hình:
+With a mock, however, you can configure:
 
 ```java
 when(rs.getLong("referrer_id")).thenReturn(0L);
 when(rs.wasNull()).thenReturn(true);
 ```
 
-Chính người viết test **đã quyết định** hai giá trị trả về. Test không truy cập một cột SQL `BIGINT NULL` thật, không xác nhận driver hỗ trợ `getLong("referrer_id")`, và không phát hiện column label sai trong SQL.
+The test author **chose** both return values themselves. The test does not access a real SQL `BIGINT NULL` column, does not confirm that the driver supports `getLong("referrer_id")`, and does not catch a misspelled column label in the SQL.
 
-Hãy xem từng phần việc:
+Look at each part of the verification:
 
 ```text
-Bài toán: SQL NULL -> Java null
+Problem: SQL NULL -> Java null
 
 Unit test:
-  tạo tình huống rs.getLong(...) == 0 và rs.wasNull() == true
-  -> mapper phải trả Long null
-  -> xác nhận logic điều kiện và thứ tự đọc
+  simulate rs.getLong(...) == 0 and rs.wasNull() == true
+  -> mapper must return Long null
+  -> verifies conditional logic and read ordering
 
 Integration test:
-  INSERT hàng có referrer_id IS NULL trên DB thật
-  -> SELECT bằng PreparedStatement thật
-  -> ResultSet thật trả giá trị và wasNull()
-  -> repository trả Customer.referrerId() == null
-  -> xác nhận cả driver, tên cột, SQL, schema và mapper
+  INSERT a row with referrer_id IS NULL on a real DB
+  -> SELECT using a real PreparedStatement
+  -> real ResultSet returns the value and wasNull()
+  -> repository returns Customer.referrerId() == null
+  -> verifies driver, column name, SQL, schema, and mapper together
 ```
 
-Unit test chứng minh **nếu đầu vào như đã giả lập, code Java xử lý đúng**. Integration test chứng minh **đầu vào thực từ DB đúng hợp đồng mà code kỳ vọng**.
+A unit test proves **if the input matches what was simulated, the Java code handles it properly**. An integration test proves **real input from the DB matches the contract the code expects**.
 
-## 3. Những phần nào nên tách ra để dễ kiểm thử?
+## 3. Which Parts Should Be Separated for Testability?
 
-Không cần tạo một framework riêng chỉ để test JDBC, nhưng nên tách hai trách nhiệm nhỏ:
+You do not need to build a custom framework just to test JDBC, but you should separate two small responsibilities:
 
-1. `CustomerMapping`: chuyển dữ liệu đã đọc thành `Customer`, bao gồm các quy tắc validation.
-2. `CustomerRepository`: giữ SQL, lấy connection, bind tham số, đóng tài nguyên và gọi mapping.
+1. `CustomerMapping`: converts read data into `Customer`, including validation rules.
+2. `CustomerRepository`: holds the SQL, acquires connections, binds parameters, closes resources, and invokes the mapping.
 
-Cách tách này giúp viết unit test **không có DB** cho quy tắc thuần, và viết integration test cho **toàn tuyến** JDBC.
+This separation lets you write **database-free** unit tests for pure rules, and integration tests for the **end-to-end** JDBC path.
 
-Giả sử schema thử nghiệm là:
+Suppose the test schema is:
 
 ```sql
 CREATE TABLE customers (
@@ -110,18 +110,18 @@ CREATE TABLE customers (
 );
 ```
 
-Hợp đồng ánh xạ:
+Mapping contract:
 
-| Cột SQL | Kiểu trong DB mẫu | Trường Java | Lưu ý kiểm thử |
+| SQL Column | Type in Sample DB | Java Field | Testing Notes |
 |---|---|---|---|
-| `id` | `BIGINT NOT NULL` | `long id` | Khóa chính và giới hạn số nguyên |
-| `full_name` | `VARCHAR(100) NOT NULL` | `String fullName` | Unicode, chuỗi rỗng, khác `NULL` |
-| `credit_limit` | `NUMERIC(14,2) NOT NULL` | `BigDecimal creditLimit` | Precision, scale, không dùng `double` |
-| `referrer_id` | `BIGINT NULL` | `Long referrerId` | Phân biệt SQL NULL với giá trị 0 |
+| `id` | `BIGINT NOT NULL` | `long id` | Primary key and integer bounds |
+| `full_name` | `VARCHAR(100) NOT NULL` | `String fullName` | Unicode, blank strings, distinct from `NULL` |
+| `credit_limit` | `NUMERIC(14,2) NOT NULL` | `BigDecimal creditLimit` | Precision, scale, do not use `double` |
+| `referrer_id` | `BIGINT NULL` | `Long referrerId` | Distinguish SQL NULL from value 0 |
 
-### 3.1. Đối tượng domain
+### 3.1. Domain Object
 
-Ví dụ dùng Java **record** (Java 16+, phù hợp với Java 17 trở lên):
+Example using a Java **record** (Java 16+, suitable for Java 17 and above):
 
 ```java
 import java.math.BigDecimal;
@@ -135,23 +135,23 @@ public record Customer(
 
     public Customer {
         if (id <= 0) {
-            throw new IllegalArgumentException("id phải dương");
+            throw new IllegalArgumentException("id must be positive");
         }
         if (fullName == null || fullName.isBlank()) {
-            throw new IllegalArgumentException("Thiếu tên khách hàng");
+            throw new IllegalArgumentException("Customer name is missing");
         }
         Objects.requireNonNull(creditLimit, "creditLimit");
         if (creditLimit.signum() < 0) {
             throw new IllegalArgumentException(
-                    "Hạn mức tín dụng không được âm");
+                    "Credit limit must not be negative");
         }
     }
 }
 ```
 
-Validation trong constructor là **logic Java**, nên không cần database để kiểm thử. Ràng buộc `CHECK` ở DB lại là **hợp đồng database** phải được xác minh riêng. Cả hai có thể bảo vệ cùng bất biến nhưng phát lỗi ở những tầng khác nhau.
+Validation in the constructor is **Java logic**, so it needs no database to test. The `CHECK` constraint in the DB is a **database contract** that must be verified separately. Both may guard the same invariant, but they report errors at different layers.
 
-### 3.2. Mapper: một hàm thuần và một lớp trích xuất `ResultSet`
+### 3.2. Mapper: One Pure Function and One `ResultSet` Extractor
 
 ```java
 import java.math.BigDecimal;
@@ -161,7 +161,7 @@ import java.sql.SQLException;
 public final class CustomerMapping {
     private CustomerMapping() {}
 
-    // Phần thuần: không phụ thuộc Connection, ResultSet hay driver.
+    // Pure part: does not depend on Connection, ResultSet, or driver.
     public static Customer toDomain(
             long id, String name, BigDecimal credit,
             Long referrerId) {
@@ -170,7 +170,7 @@ public final class CustomerMapping {
         return new Customer(id, normalized, credit, referrerId);
     }
 
-    // Phần biên JDBC: đọc từng cột từ ResultSet.
+    // JDBC boundary: reads each column from ResultSet.
     public static Customer fromResultSet(ResultSet rs)
             throws SQLException {
 
@@ -179,7 +179,7 @@ public final class CustomerMapping {
         BigDecimal credit = rs.getBigDecimal("credit_limit");
 
         long rawReferrerId = rs.getLong("referrer_id");
-        // Phải gọi ngay sau getLong("referrer_id").
+        // Must be called immediately after getLong("referrer_id").
         Long referrerId = rs.wasNull() ? null : rawReferrerId;
 
         return toDomain(id, name, credit, referrerId);
@@ -187,16 +187,16 @@ public final class CustomerMapping {
 }
 ```
 
-Ta có **hai loại quy tắc** để test:
+We have **two kinds of rules** to test:
 
-- `toDomain(...)`: trim tên, cấm hạn mức âm, giữ chính xác `BigDecimal` và `null`.
-- `fromResultSet(...)`: dùng đúng column label, API getter, thứ tự `wasNull()` và chuyển ngoại lệ JDBC lên caller.
+- `toDomain(...)`: trims the name, rejects negative credit limits, and preserves exact `BigDecimal` and `null` values.
+- `fromResultSet(...)`: uses the right column labels, getter APIs, `wasNull()` call order, and propagates JDBC exceptions to the caller.
 
-Nếu `fromResultSet(...)` đọc sai tên cột, mock vẫn có thể được cấu hình để “đồng ý” với sai sót ấy. Integration test thực mới chứng minh query thật trả `full_name` và các cột khác theo contract.
+If `fromResultSet(...)` reads the wrong column name, a mock can still be configured to "agree" with that mistake. Only a real integration test proves that the real query returns `full_name` and the other columns according to contract.
 
-## 4. Unit test logic ánh xạ thuần với JUnit
+## 4. Unit Testing Pure Mapping Logic with JUnit
 
-Khi một hàm không cần `DataSource`, không khởi tạo database chỉ để kiểm tra nó.
+When a function does not need a `DataSource`, do not spin up a database just to test it.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -244,13 +244,13 @@ class CustomerMappingUnitTest {
 }
 ```
 
-Các test này nhanh, xác định rõ hành vi và không phụ thuộc trạng thái database. Chúng **không** kiểm tra `SQL SELECT`, `PreparedStatement`, transaction hoặc JDBC driver.
+These tests are fast, deterministic, and independent of database state. They do **not** verify `SQL SELECT`, `PreparedStatement`, transactions, or the JDBC driver.
 
-Lưu ý: ví dụ giữ giá trị `referrerId=0` để phân biệt với `null` về logic Java; nếu schema thật có khóa ngoại đến khách hàng thì một giá trị `0` có thể không hợp lệ. Quy tắc nghiệp vụ và ràng buộc DB cần thống nhất trong thiết kế thật.
+Note: the example keeps `referrerId=0` to distinguish it from `null` in Java logic; if a real schema has a foreign key to customers, a value of `0` may be invalid. Business rules and DB constraints should align in a real design.
 
-## 5. Unit test phần trích xuất `ResultSet` bằng mock
+## 5. Unit Testing the `ResultSet` Extractor with Mocks
 
-Có thể dùng **Mockito** để kiểm tra lớp biên đọc `ResultSet` mà không có database. Mockito là **thư viện test ngoài JDK**, không phải API JDBC; cần cấu hình dependency test tương ứng.
+You can use **Mockito** to test the `ResultSet` extraction boundary without a database. Mockito is an **external test library outside the JDK**, not a JDBC API; the corresponding test dependency must be configured.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -284,8 +284,8 @@ class CustomerResultSetMapperTest {
                 actual.creditLimit());
         assertNull(actual.referrerId());
 
-        // Xác minh mapper kiểm tra NULL ngay sau lần đọc
-        // giá trị referrer_id.
+        // Verify the mapper checks NULL immediately after reading
+        // the referrer_id value.
         InOrder order = inOrder(rs);
         order.verify(rs).getLong("referrer_id");
         order.verify(rs).wasNull();
@@ -314,7 +314,7 @@ class CustomerResultSetMapperTest {
         when(rs.getLong("id")).thenReturn(53L);
         when(rs.getString("full_name")).thenReturn("Lan");
         when(rs.getBigDecimal("credit_limit"))
-                .thenThrow(new SQLException("Lỗi đọc cột"));
+                .thenThrow(new SQLException("Column read error"));
 
         assertThrows(SQLException.class,
                 () -> CustomerMapping.fromResultSet(rs));
@@ -322,21 +322,21 @@ class CustomerResultSetMapperTest {
 }
 ```
 
-**Điểm test có ý nghĩa:** ta kiểm tra chính xác việc mapper dùng `wasNull()` để phân biệt `0` và `NULL`. Với `getLong(...)`, kiểm tra quá muộn sẽ không còn phản ánh cột cần xét, vì `wasNull()` chỉ báo trạng thái lần đọc gần nhất.
+**What makes this test meaningful:** it specifically verifies that the mapper uses `wasNull()` to distinguish `0` from `NULL`. With `getLong(...)`, checking too late will no longer reflect the target column, because `wasNull()` only reports the status of the most recent read.
 
-**Nhưng mock có giới hạn rõ ràng:**
+**However, mocks have clear limitations:**
 
-- Không có SQL thật và không có schema thật.
-- Không kiểm chứng `ResultSetMetaData`, kiểu JDBC, precision/scale hay encoding.
-- Không biết `getBigDecimal("credit_limit")` có được driver hỗ trợ cho cột thật hay không.
-- Không phát hiện cú pháp SQL khác biệt giữa PostgreSQL, MySQL, Oracle hoặc SQL Server.
-- Không kiểm tra connection pool, commit, rollback, khóa hay timeout.
+- No real SQL and no real schema.
+- Does not verify `ResultSetMetaData`, JDBC types, precision/scale, or encoding.
+- Cannot tell whether `getBigDecimal("credit_limit")` is supported by the driver for the real column.
+- Does not detect SQL syntax differences across PostgreSQL, MySQL, Oracle, or SQL Server.
+- Does not test connection pools, commits, rollbacks, locks, or timeouts.
 
-Đừng quá phụ thuộc các assert như `verify(ps).setLong(1, id)` để kết luận repository đúng. Những tương tác mock chỉ chứng minh **lời gọi Java**, không chứng minh SQL đã chạy an toàn hoặc tạo ra dữ liệu đúng.
+Do not over-rely on assertions like `verify(ps).setLong(1, id)` to conclude a repository is correct. Those mock interactions only prove **Java method calls**, not that the SQL executed safely or produced the right data.
 
-## 6. Repository thật: ranh giới cần integration test
+## 6. Real Repository: The Boundary Needing Integration Tests
 
-Để thấy cả tuyến JDBC, tạo repository thực sự dùng `DataSource`. Nó giữ SQL tham số hóa, đóng tài nguyên bằng `try-with-resources` và gọi lại `CustomerMapping.fromResultSet(...)`.
+To see the full JDBC path, build a real repository backed by a `DataSource`. It keeps parameterized SQL, closes resources via `try-with-resources`, and delegates to `CustomerMapping.fromResultSet(...)`.
 
 ```java
 import javax.sql.DataSource;
@@ -376,7 +376,7 @@ public final class CustomerRepository {
             }
 
             if (ps.executeUpdate() != 1) {
-                throw new SQLException("Không INSERT đúng một khách hàng");
+                throw new SQLException("Did not INSERT exactly one customer");
             }
         }
     }
@@ -402,7 +402,7 @@ public final class CustomerRepository {
 
                 if (rs.next()) {
                     throw new SQLException(
-                            "Truy vấn khóa chính trả nhiều hơn một hàng");
+                            "Primary key query returned more than one row");
                 }
                 return Optional.of(customer);
             }
@@ -448,46 +448,46 @@ public final class CustomerRepository {
 }
 ```
 
-**Phạm vi transaction của ví dụ:** các hàm này thực hiện **một câu SQL trong mỗi phương thức**, dùng chế độ auto-commit mặc định của connection được cấp. Trong ứng dụng có transaction nhiều bước, cần để tầng service làm chủ **một connection chung**, tắt auto-commit và quản lý commit/rollback; không ghép nhiều hàm mở connection riêng rồi coi chúng là một transaction nguyên tử.
+**Transaction scope of the example:** each method executes **one SQL statement per call**, using the default auto-commit mode of the acquired connection. In an application with multi-step transactions, let the service layer own **one shared connection**, disable auto-commit, and manage commit/rollback; do not combine multiple methods that each open their own connection and treat them as an atomic transaction.
 
-Repository trên có những điều unit test thuần không kiểm tra được: câu SQL, thứ tự bind `?`, kiểu tham số `BIGINT`, `NUMERIC`, kết quả `executeUpdate()`, giá trị `ResultSet` từ driver, ràng buộc DB và việc đóng connection thật.
+This repository contains things pure unit tests cannot verify: the SQL query, `?` binding order, `BIGINT` and `NUMERIC` parameter types, `executeUpdate()` counts, real driver `ResultSet` values, DB constraints, and closing real connections.
 
-## 7. Integration test driver là gì?
+## 7. What Is Driver Integration Testing?
 
-**Kiểm thử tích hợp driver** phải đi qua đường JDBC thật:
+**Driver integration testing** must travel through the real JDBC path:
 
 ```text
 JUnit test
   |
   +-> DataSource / DriverManager
        |
-       +-> JDBC driver thật
+       +-> Real JDBC driver
             |
-            +-> DBMS chạy thật
+            +-> Running real DBMS
                  |
-                 +-> schema, constraint, transaction, types
+                 +-> schema, constraints, transactions, types
 ```
 
-Test cần sử dụng **cùng họ DBMS** với mục tiêu triển khai, nếu đang kiểm chứng đặc tính riêng của DB đó. Ví dụ code ứng dụng dành cho PostgreSQL thì nên có ít nhất một tập integration test dùng PostgreSQL và **pgJDBC**, thay vì chỉ H2 chạy chế độ tương thích PostgreSQL.
+Tests should use **the same DBMS family** as the deployment target when verifying product-specific features. For instance, if the application targets PostgreSQL, there should be at least one integration test suite running against PostgreSQL and **pgJDBC**, rather than relying solely on H2 in PostgreSQL compatibility mode.
 
-Một database in-memory vẫn có thể có ích cho test repository nhanh hoặc thử luồng CRUD cơ bản, nhưng **nó không thay thế** việc kiểm tra driver, SQL dialect, kiểu `TIMESTAMPTZ`, ràng buộc/locking và transaction trên DBMS đích.
+An in-memory database can still be useful for fast repository checks or testing basic CRUD flows, but **it does not replace** verifying the driver, SQL dialect, types like `TIMESTAMPTZ`, constraints/locking, and transactions on the target DBMS.
 
-### 7.1. Các lựa chọn tạo database cho test
+### 7.1. Options for Provisioning a Test Database
 
-| Cách chạy | Ưu điểm | Giới hạn |
+| Approach | Advantages | Limitations |
 |---|---|---|
-| DBMS cài trong môi trường CI/lab | Gần với hệ thống thật, tự quản lý cấu hình sâu | Cần quản trị vòng đời, isolation, dữ liệu |
-| Container database tạm thời | Có thể khởi tạo môi trường sạch, dễ cô lập mỗi suite | Cần Docker/container runtime và image phù hợp |
-| Database thử nghiệm dùng chung | Có dữ liệu/schema lớn, thuận tiện benchmark | Nguy cơ test can thiệp lẫn nhau; cần schema, user, cleanup |
-| H2/SQLite/fake driver | Nhanh, ít hạ tầng | **Không chứng minh** hành vi của PostgreSQL/MySQL/Oracle driver thật |
+| DBMS installed in CI/lab environment | Close to real systems; deep configuration control | Requires lifecycle management, isolation, and data management |
+| Temporary database container | Starts a clean environment; easy per-suite isolation | Requires Docker/container runtime and matching images |
+| Shared test database | Has large schemas/datasets; convenient for benchmarks | Risk of tests interfering with each other; requires schema, user, cleanup |
+| H2/SQLite/fake driver | Fast, minimal infrastructure | **Does not prove** behavior of real PostgreSQL/MySQL/Oracle drivers |
 
-**Testcontainers** là một lựa chọn dùng container database trong integration test Java, nhưng nó là thư viện bên ngoài JDK và cần container runtime hoạt động. Ví dụ tiếp theo dùng PostgreSQL + Testcontainers + JUnit Jupiter, nên cần các test dependencies tương ứng và driver PostgreSQL trong classpath. Không cố định version dependency ở đây vì phải chọn bộ version tương thích với dự án.
+**Testcontainers** is one option for running database containers in Java integration tests, though it is a library outside the JDK and requires an active container runtime. The next example uses PostgreSQL + Testcontainers + JUnit Jupiter, so the corresponding test dependencies and PostgreSQL driver must be on the classpath. Dependency versions are not pinned here because you should pick a compatible set for your project.
 
-## 8. Ví dụ integration test với PostgreSQL, Testcontainers và JUnit 5
+## 8. Integration Test Example with PostgreSQL, Testcontainers, and JUnit 5
 
-Ví dụ dùng container PostgreSQL 16 trong một môi trường thử nghiệm riêng. Tag image chỉ mang tính minh họa; dự án cần chốt phiên bản gần với production và theo dõi cập nhật bảo mật.
+This example uses a PostgreSQL 16 container in an isolated test environment. The image tag is illustrative; projects should pin a version close to production and track security updates.
 
-### 8.1. Khởi tạo container và schema
+### 8.1. Starting the Container and Schema
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -525,7 +525,7 @@ class CustomerRepositoryPgIT {
         dataSource = pgDataSource;
         repository = new CustomerRepository(dataSource);
 
-        // Schema fixture độc lập cho từng test trong lớp này.
+        // Independent schema fixture for each test in this class.
         try (Connection connection = dataSource.getConnection();
              Statement st = connection.createStatement()) {
 
@@ -614,36 +614,36 @@ class CustomerRepositoryPgIT {
 }
 ```
 
-Các đoạn trên được đặt trong cùng lớp `CustomerRepositoryPgIT`; chúng dựa vào lớp `Customer`, `CustomerMapping` và `CustomerRepository` ở phần trước. Text block SQL `"""` yêu cầu Java 15+; vì ví dụ dùng record, lựa chọn Java 17+ là phù hợp.
+These snippets live inside the same `CustomerRepositoryPgIT` class; they rely on `Customer`, `CustomerMapping`, and `CustomerRepository` from earlier sections. SQL text blocks `"""` require Java 15+; because the example uses records, Java 17+ is appropriate.
 
-**Điểm được xác minh thật:**
+**What is genuinely verified:**
 
-- PostgreSQL chấp nhận `CREATE TABLE` với `NUMERIC(14,2)` và `CHECK`.
-- pgJDBC map `NUMERIC` sang `BigDecimal` và đọc giá trị từ `ResultSet`.
-- Giá trị SQL `NULL` của `referrer_id` đi qua `getLong` + `wasNull` thành `null`.
-- `PreparedStatement.setNull(4, Types.BIGINT)` thực sự ghi một giá trị NULL.
-- SQL có dấu `?` xử lý chuỗi chứa ký tự giống cú pháp SQL như **dữ liệu**, không phải phần lệnh SQL.
-- Ràng buộc `CHECK` được DB thực thi; lỗi `SQLException` xuất hiện thực, không do mock tạo sẵn.
-- Try-with-resources đóng statement/result set/connection thật trong các nhánh thực thi.
+- PostgreSQL accepts `CREATE TABLE` with `NUMERIC(14,2)` and `CHECK`.
+- pgJDBC maps `NUMERIC` to `BigDecimal` and reads the value from `ResultSet`.
+- SQL `NULL` in `referrer_id` passes through `getLong` + `wasNull` to become `null`.
+- `PreparedStatement.setNull(4, Types.BIGINT)` actually writes a NULL value.
+- SQL with `?` treats strings containing SQL-like syntax as **data**, not SQL commands.
+- The `CHECK` constraint is enforced by the DB; a real `SQLException` occurs, not one fabricated by a mock.
+- Try-with-resources closes real statements, result sets, and connections along execution paths.
 
-**Giới hạn của ví dụ:** `PGSimpleDataSource` tạo connection theo cơ chế driver, **không phải connection pool sản xuất**. Đoạn test này kiểm tra driver, SQL và repository. Nếu hệ thống dùng HikariCP hoặc pool khác, cần bổ sung bộ kiểm thử với **pool thật và cấu hình thật** để xác nhận mượn/trả connection, reset trạng thái và xử lý lỗi connection.
+**Limitation of the example:** `PGSimpleDataSource` creates connections through the driver directly, **not a production connection pool**. This test checks the driver, SQL, and repository. If the system uses HikariCP or another pool, add tests with the **real pool and real configuration** to verify connection borrowing/returning, state reset, and connection error handling.
 
-### 8.2. Vì sao setup dùng database sạch?
+### 8.2. Why Does Setup Use a Clean Database?
 
-Integration test có thể thất bại ngẫu nhiên nếu kế thừa dữ liệu từ test khác. Ở ví dụ này, `@BeforeEach` xóa và tạo lại bảng trong container dành riêng cho lớp test.
+Integration tests can fail intermittently if they inherit data from other tests. In this example, `@BeforeEach` drops and recreates the table inside a container dedicated to the test class.
 
-Trong dự án lớn có nhiều test song song, **không dùng chung một schema rồi `DROP TABLE` cùng lúc**. Thay vào đó, có thể:
+In large projects with parallel tests, **do not share a single schema and run `DROP TABLE` concurrently**. Instead, you can:
 
-- Dùng schema riêng cho mỗi test hoặc class.
-- Dùng container/database độc lập theo nhóm test.
-- Chạy migration rồi làm sạch fixture theo thứ tự được kiểm soát.
-- Bật parallel execution chỉ khi chiến lược isolation đã đảm bảo.
+- Use a separate schema per test or test class.
+- Use an independent container/database per test group.
+- Run migrations and then clean fixtures in a controlled order.
+- Enable parallel execution only after an isolation strategy is guaranteed.
 
-Chạy migration thật bằng công cụ dự án trong integration test thường tốt hơn tự chép một `CREATE TABLE` khác production. Ví dụ ở đây dùng DDL ngắn để bài học **tự chứa** và dễ quan sát.
+Running real migrations using the project's migration tool in integration tests is usually better than copying a `CREATE TABLE` that differs from production. The example here uses short DDL so the lesson stays **self-contained** and easy to inspect.
 
-## 9. Unit test nhanh khác integration test ở cách xác định kỳ vọng
+## 9. How Fast Unit Tests Differ from Integration Tests in Determining Expectations
 
-Giả sử một unit test viết:
+Suppose a unit test writes:
 
 ```java
 when(rs.getBigDecimal("credit_limit"))
@@ -652,9 +652,9 @@ assertEquals(new BigDecimal("125.50"),
         CustomerMapping.fromResultSet(rs).creditLimit());
 ```
 
-Kết quả này chỉ cho biết mapper trả đúng object mà mock cung cấp. Nó **không chứng minh** DB lưu `125.50` hay driver làm tròn đúng hai chữ số thập phân.
+This result only shows that the mapper returns the exact object the mock supplied. It **does not prove** that the DB stores `125.50` or that the driver preserves two decimal places properly.
 
-Trong integration test, giá trị kỳ vọng phải đến từ **hợp đồng dữ liệu**, không phải từ chính hàm đang được test:
+In an integration test, the expected value must come from the **data contract**, not from the function under test itself:
 
 ```java
 repository.insert(new Customer(
@@ -666,7 +666,7 @@ assertEquals(0, new BigDecimal("125.50")
         .compareTo(actual.creditLimit()));
 ```
 
-Đoạn trên là mã trong phương thức test có `repository` đã được cấu hình như phần trước. Nó xác minh hành trình ghi/đọc thật, nhưng nếu cả hai phương thức cùng chứa một lỗi có tính đối xứng, một test round-trip có thể vẫn pass. Khi cần tin cậy hơn, **kiểm tra bằng một truy vấn SQL độc lập** hoặc fixture do test tạo trực tiếp:
+This snippet is inside a test method where `repository` is configured as in the previous section. It verifies the real write/read round-trip, yet if both methods share a symmetric bug, a round-trip test could still pass. When higher confidence is needed, **verify with an independent SQL query** or a fixture created directly by the test:
 
 ```java
 try (Connection c = dataSource.getConnection();
@@ -680,46 +680,46 @@ try (Connection c = dataSource.getConnection();
 }
 ```
 
-Đó là lý do integration test nên có các assertion **độc lập tương đối với code sản xuất** và không chỉ xác nhận “ghi bằng hàm A rồi đọc bằng chính hàm A thấy cùng một đối tượng”.
+That is why integration tests should have assertions **relatively independent of production code** rather than only checking that "writing with function A and reading back with function A gives the same object."
 
-## 10. Kiểm thử NULL, số tiền và ngày giờ: nhóm lỗi chỉ rõ khi có driver
+## 10. Testing NULL, Money, and Date/Time: Bugs Only Visible with a Driver
 
-### 10.1. `NULL` và primitive
+### 10.1. `NULL` and Primitives
 
-Với `ResultSet.getLong(...)`:
+With `ResultSet.getLong(...)`:
 
 ```java
 long value = rs.getLong("referrer_id");
 Long referrer = rs.wasNull() ? null : value;
 ```
 
-Một test cần có ít nhất ba trường hợp:
+A test should cover at least three cases:
 
 1. SQL `NULL` → Java `null`.
-2. SQL `0` → Java `0L`, **không phải null**.
-3. SQL số dương → Java giá trị tương ứng.
+2. SQL `0` → Java `0L`, **not null**.
+3. Positive SQL integer → matching Java value.
 
-Nếu bảng có khóa ngoại làm `0` không hợp lệ, hãy kiểm tra trường hợp 0 trên schema/cột khác cho phép hoặc trong unit test thuần; đừng sửa dữ liệu test bằng cách vô hiệu toàn bộ constraint production.
+If a table has a foreign key that makes `0` invalid, test the zero case on another schema/column that permits it or in a pure unit test; do not modify test data by disabling all production constraints.
 
-API `rs.getObject("referrer_id", Long.class)` có thể thuận tiện nếu driver hỗ trợ đúng typed getter, nhưng điều đó cũng cần **integration test với driver cụ thể**. Không suy rằng mọi kiểu chuyển đổi `getObject(..., Class<T>)` đều được tất cả driver hỗ trợ.
+The API `rs.getObject("referrer_id", Long.class)` can be convenient if the driver supports the typed getter properly, but that also requires an **integration test with the specific driver**. Do not assume every `getObject(..., Class<T>)` conversion is supported by all drivers.
 
-### 10.2. `BigDecimal` và precision/scale
+### 10.2. `BigDecimal` and Precision/Scale
 
-Với `NUMERIC(14,2)`, test nên xét:
+For `NUMERIC(14,2)`, tests should check:
 
-- Giá trị `0.00`.
-- Giá trị có hai số thập phân, ví dụ `123.40`.
-- Giá trị chạm giới hạn precision.
-- Giá trị nhiều chữ số thập phân hơn cột lưu được.
-- Giá trị âm nếu có ràng buộc `CHECK`.
+- `0.00`.
+- Values with two decimal digits, such as `123.40`.
+- Values near the precision limit.
+- Values with more decimal digits than the column can store.
+- Negative values when a `CHECK` constraint exists.
 
-`BigDecimal.equals(...)` xét cả scale, trong khi `compareTo(...)` so sánh giá trị số. Đối với quy tắc số tiền, chọn assertion đúng hợp đồng: test scale khi API **cam kết scale**, hoặc dùng `compareTo` khi chỉ yêu cầu giá trị số bằng nhau.
+`BigDecimal.equals(...)` checks scale as well, whereas `compareTo(...)` compares numerical value. For monetary rules, pick the assertion that matches the contract: check scale when the API **promises a scale**, or use `compareTo` when only numerical equality is required.
 
-Không dùng `double` để kiểm tra chính xác tiền tệ nhị phân; sai số biểu diễn có thể che lỗi ánh xạ.
+Never use `double` to check exact binary-represented currency values; representation error can mask mapping bugs.
 
-### 10.3. Kiểu ngày giờ và múi giờ
+### 10.3. Date/Time Types and Time Zones
 
-Giả sử PostgreSQL có cột:
+Suppose PostgreSQL has a table:
 
 ```sql
 CREATE TABLE event_times (
@@ -728,7 +728,7 @@ CREATE TABLE event_times (
 );
 ```
 
-Với JDBC 4.2 và driver hỗ trợ, có thể ghi/đọc `OffsetDateTime`:
+With JDBC 4.2 and a supporting driver, you can write and read `OffsetDateTime`:
 
 ```java
 import java.time.Instant;
@@ -757,39 +757,39 @@ try (Connection c = dataSource.getConnection()) {
 
         try (ResultSet rs = ps.executeQuery()) {
             if (!rs.next()) {
-                throw new SQLException("Không thấy sự kiện");
+                throw new SQLException("Event not found");
             }
 
             OffsetDateTime actual =
                     rs.getObject(1, OffsetDateTime.class);
 
-            // Với timestamp đã chọn ở độ chính xác giây,
-            // PostgreSQL không cần làm tròn phần nano.
+            // With the chosen timestamp at second precision,
+            // PostgreSQL does not need to round nanoseconds.
             assertEquals(expected, actual.toInstant());
         }
     }
 }
 ```
 
-Đoạn minh họa nằm trong test đã có `DataSource dataSource` và import `assertEquals` của JUnit. Test tương ứng phải tạo bảng `event_times` trong fixture độc lập.
+This illustration sits inside a test that already has `DataSource dataSource` and JUnit's `assertEquals` imported. The corresponding test must create the `event_times` table in an independent fixture.
 
-**Vì sao so `Instant` thay vì `OffsetDateTime.equals(...)`?** PostgreSQL `TIMESTAMPTZ` lưu thời điểm, không lưu nguyên offset múi giờ đầu vào. Driver có thể trả `OffsetDateTime` với offset khác nhưng vẫn cùng một instant. Nếu input có nanosecond vượt precision hỗ trợ (PostgreSQL thường lưu microsecond), test phải xác định quy tắc làm tròn/cắt cụ thể thay vì assert giữ mọi nano nguyên vẹn.
+**Why compare `Instant` instead of `OffsetDateTime.equals(...)`?** PostgreSQL `TIMESTAMPTZ` stores an instant in time, not the original input time-zone offset. The driver may return an `OffsetDateTime` with a different offset that still represents the same instant. If an input has nanoseconds beyond supported precision (PostgreSQL typically stores microseconds), the test must define the specific rounding/truncation rule instead of asserting all nanoseconds remain intact.
 
-Cần thử trên JVM có timezone khác và DB session timezone khác nếu sản phẩm chạy xuyên vùng; test in-memory hoặc mock không chứng minh được ngữ nghĩa DB này.
+Test under different JVM time zones and different DB session time zones if the product runs across regions; in-memory or mock tests do not verify these DB semantics.
 
-## 11. Kiểm thử giao dịch: phải dùng connection thật
+## 11. Testing Transactions: Must Use a Real Connection
 
-Một mock có thể xác nhận:
+A mock can verify:
 
 ```java
 verify(connection).rollback();
 ```
 
-Nhưng assertion này **chỉ chứng minh hàm `rollback()` đã được gọi**, không chứng minh những cập nhật trước đó thực sự bị DBMS hoàn tác. Một integration test transaction phải quan sát trạng thái dữ liệu **sau khi transaction kết thúc** trên connection độc lập.
+Yet this assertion **only proves `rollback()` was called**, not that earlier updates were actually undone by the DBMS. A transaction integration test must observe data state **after the transaction ends** on an independent connection.
 
-### 11.1. Test rollback thật
+### 11.1. Real Rollback Test
 
-Sau khi tạo bảng `customers` như phần trước:
+After creating the `customers` table as shown earlier:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -831,24 +831,24 @@ void rollbackDiscardsUncommittedInsert() throws SQLException {
         }
     }
 
-    // Repository mở connection KHÁC sau rollback.
+    // Repository opens ANOTHER connection after rollback.
     assertTrue(repository.findById(301L).isEmpty());
 }
 ```
 
-Đây là một test method đặt bên trong lớp `CustomerRepositoryPgIT` đã khai báo `dataSource` và `repository`, không phải một chương trình Java độc lập.
+This is a test method inside the `CustomerRepositoryPgIT` class that already declares `dataSource` and `repository`, not a standalone Java program.
 
-Điểm chính:
+Key points:
 
-- `executeUpdate() == 1` chỉ nói rằng SQL đã tác động một hàng trong transaction, **không phải đã commit**.
-- `rollback()` được gọi trên đúng `Connection` đang thực hiện `INSERT`.
-- Sau khi đóng connection, truy vấn qua repository dùng một connection mới và **không thấy bản ghi**.
+- `executeUpdate() == 1` only indicates that the SQL affected one row inside the transaction, **not that it was committed**.
+- `rollback()` is called on the exact `Connection` that executed the `INSERT`.
+- After closing the connection, querying via the repository uses a new connection and **sees no record**.
 
-Để thử transaction nhiều bước, hãy cập nhật hai bảng/đối tượng trong cùng transaction, cố tình gây lỗi giữa chừng và xác nhận tất cả thay đổi chưa commit bị hủy. Từng bước cần chạy trên **cùng connection**; nếu DAO tự mở connection mới cho mỗi câu SQL, test phải phát hiện sự vi phạm biên transaction.
+To test multi-step transactions, update two tables/objects within the same transaction, intentionally trigger a failure midway, and verify that all uncommitted changes are discarded. Each step must run on **the same connection**; if a DAO opens a new connection per SQL statement, the test must catch that transaction-boundary violation.
 
-### 11.2. Test ràng buộc dữ liệu và `SQLException`
+### 11.2. Testing Data Constraints and `SQLException`
 
-Driver thật cho phép quan sát SQLSTATE:
+A real driver lets you observe `SQLState`:
 
 ```java
 SQLException error = assertThrows(
@@ -857,16 +857,16 @@ SQLException error = assertThrows(
                 101L, "Trung",
                 new BigDecimal("20.00"), null)));
 
-// Phần fixture phải bảo đảm ID 101 đã tồn tại trước đó.
+// The fixture must ensure ID 101 already exists beforehand.
 System.out.println("SQLState: " + error.getSQLState());
 System.out.println("Vendor code: " + error.getErrorCode());
 ```
 
-Trên PostgreSQL, một lỗi unique violation thường có SQLSTATE `23505`, nhưng không nên viết assertion sử dụng mã này cho MySQL/Oracle hay cho mọi loại lỗi. Nếu test có chủ đích khóa hành vi PostgreSQL, có thể assert mã được DBMS công bố; lưu ý thông điệp lỗi có thể thay đổi theo version và ngôn ngữ.
+On PostgreSQL, a unique violation typically has SQLState `23505`, but you should not assert this exact code for MySQL/Oracle or for every kind of error. If a test intentionally targets PostgreSQL behavior, it can assert the code documented by the DBMS; note that error messages may change across versions and locales.
 
-## 12. Kiểm thử SQL tham số hóa khác kiểm thử chuỗi đầu vào
+## 12. Testing Parameterized SQL vs. Testing Input Strings
 
-Khi dùng `PreparedStatement`:
+When using `PreparedStatement`:
 
 ```java
 String sql = "SELECT id FROM customers WHERE full_name = ?";
@@ -879,42 +879,42 @@ try (PreparedStatement ps = connection.prepareStatement(sql)) {
 }
 ```
 
-Đoạn test chạy trên DB thật đã có ít nhất một hàng với tên khác payload. Nó chứng minh đường query được viết không coi payload như SQL syntax. Tuy nhiên, **một test payload duy nhất không chứng minh mọi đường SQL của ứng dụng không có injection**.
+This test runs against a real DB that already holds at least one row with a different name than the payload. It proves that this query path does not treat the payload as SQL syntax. However, **a single payload test does not prove every SQL path in the application is free of injection**.
 
-Cần kiểm tra cả:
+You also need to check:
 
-- Bind đúng thứ tự tham số, đúng kiểu dữ liệu.
-- `NULL` được gửi đúng qua `setNull` hoặc API tương đương.
-- Không nối trực tiếp giá trị người dùng vào SQL.
-- Tên bảng/cột động (**identifier**) được giới hạn bằng allowlist và quote đúng; placeholder `?` **không dùng để bind tên bảng**.
-- SQL động trong stored procedure cũng phải an toàn, vì chỉ gọi `CallableStatement` chưa loại bỏ injection trong routine.
+- Correct parameter binding order and correct data types.
+- `NULL` sent properly via `setNull` or an equivalent API.
+- No direct concatenation of user input into SQL.
+- Dynamic table/column names (**identifiers**) restricted by an allowlist and properly quoted; `?` placeholders **cannot bind table names**.
+- Dynamic SQL inside stored procedures must also be safe, because merely calling `CallableStatement` does not eliminate injection inside routines.
 
-Mock `PreparedStatement` thường chỉ ghi lại lời gọi `setString`; integration test mới chứng minh driver truyền giá trị an toàn tới DB theo giao thức thực.
+A mocked `PreparedStatement` usually only records calls to `setString`; only an integration test proves the driver safely transmits values to the DB over the real protocol.
 
-## 13. Cần kiểm chứng những khác biệt driver nào?
+## 13. Which Driver Differences Must Be Verified?
 
-Một số tính năng JDBC được định nghĩa chung nhưng có khác biệt đáng kể giữa các driver/DBMS:
+Several JDBC features are defined generically but vary significantly across drivers and DBMSs:
 
-| Chủ đề | Unit test có thể kiểm tra | Integration test bắt buộc nếu dùng tính năng |
+| Topic | What Unit Tests Can Check | Integration Test Required When Using Feature |
 |---|---|---|
-| `BigDecimal` | Phép tính/validation với giá trị cho trước | Precision/scale từ `NUMERIC/DECIMAL` thực |
-| `NULL` và primitive getter | Gọi `wasNull()` đúng logic | Getter trả gì khi cột DB thật là NULL |
-| `OffsetDateTime`/`LocalDateTime` | Quy tắc đổi timezone trong Java | `TIMESTAMPTZ`, `TIMESTAMP`, precision và DB session timezone |
-| `PreparedStatement` | Lời gọi bind có đúng index? | SQL có compile/execute và dùng kiểu bind đúng không |
-| `executeBatch()` | Logic chia chunk và xử lý count giả | Partial success, `BatchUpdateException`, update counts |
-| `getGeneratedKeys()` | Ứng dụng đọc kết quả giả hợp lệ | Driver trả keys, thứ tự, độ đầy đủ khi batch |
-| `ResultSet` scroll/updatable | Logic chọn type/concurrency | Driver hỗ trợ, query có updatable không |
-| `CallableStatement` + `REF_CURSOR` | Luồng mapping từ cursor giả | Kiểu OUT, khả năng driver, vòng đời cursor |
-| Commit/rollback/savepoint | Chọn nhánh code, phát lời gọi thích hợp | DB thực sự commit/hủy và giữ isolation đúng |
-| Lock/deadlock/timeout | Retry policy, tính toán backoff | SQLSTATE, thời điểm timeout, trạng thái transaction |
-| Connection pool | Cách gọi `close()` | Reset state, reuse physical connection, eviction |
-| Metadata | Cách xây pattern và escape từ giá trị cho trước | `getSearchStringEscape()`, identifier case, catalog/schema thực |
+| `BigDecimal` | Calculations/validation with given values | Precision/scale from real `NUMERIC/DECIMAL` |
+| `NULL` and primitive getters | Calling `wasNull()` in right logic order | What getter returns when real DB column is NULL |
+| `OffsetDateTime`/`LocalDateTime` | Time-zone conversion rules in Java | `TIMESTAMPTZ`, `TIMESTAMP`, precision, DB session time zone |
+| `PreparedStatement` | Are bind calls using right indexes? | Does SQL compile/execute and use right bind types |
+| `executeBatch()` | Chunk-splitting logic and fake count handling | Partial success, `BatchUpdateException`, update counts |
+| `getGeneratedKeys()` | Reading valid simulated results | Whether driver returns keys, order, completeness in batch |
+| Scrollable/updatable `ResultSet` | Logic selecting type/concurrency | Driver support and whether query is updatable |
+| `CallableStatement` + `REF_CURSOR` | Mapping flow from fake cursor | `OUT` types, driver capability, cursor lifecycle |
+| Commit/rollback/savepoint | Branch selection and appropriate API calls | Whether DB truly commits/discards and preserves isolation |
+| Lock/deadlock/timeout | Retry policy and backoff calculations | SQLState, timeout timing, transaction state |
+| Connection pool | How `close()` is called | State reset, physical connection reuse, eviction |
+| Metadata | Pattern building and escaping given inputs | `getSearchStringEscape()`, identifier case, real catalog/schema |
 
-Đây không phải lý do làm integration test cho **mọi nhánh Java nhỏ**. Hãy dùng unit test cho nhánh quyết định thuần, còn integration test tập trung vào **giao kèo với driver và DBMS** mà mock không thể chứng minh.
+This is not a reason to write integration tests for **every small Java branch**. Use unit tests for pure decision branches, and focus integration tests on **contracts with the driver and DBMS** that mocks cannot prove.
 
-### Ví dụ: `ResultSet.TYPE_SCROLL_INSENSITIVE`
+### Example: `ResultSet.TYPE_SCROLL_INSENSITIVE`
 
-Một unit test có thể xác nhận code yêu cầu:
+A unit test can confirm the code requests:
 
 ```java
 connection.prepareStatement(
@@ -923,33 +923,33 @@ connection.prepareStatement(
         ResultSet.CONCUR_READ_ONLY);
 ```
 
-Nhưng chỉ test trên driver thật mới biết `rs.getType()` là gì sau `executeQuery()`, `rs.previous()` có hoạt động hay driver từ chối/downgrade. `DatabaseMetaData.supportsResultSetType(...)` cung cấp khả năng tổng quát; vẫn cần xác nhận `ResultSet` của truy vấn cụ thể.
+But only testing against the real driver reveals what `rs.getType()` returns after `executeQuery()`, whether `rs.previous()` works, or whether the driver rejects or downgrades the request. `DatabaseMetaData.supportsResultSetType(...)` reports general capability; you still need to verify the `ResultSet` of the specific query.
 
-## 14. Mock `DataSource` phù hợp khi nào?
+## 14. When Is Mocking `DataSource` Appropriate?
 
-Không phải mọi test dùng mock JDBC đều vô ích. Ví dụ service có nhánh:
+Not every test using JDBC mocks is useless. For instance, a service has branches:
 
 ```text
-Nếu mã khách hàng không hợp lệ -> không gọi repository
-Nếu hợp lệ -> gọi repository.findById(...)
-Nếu không tìm thấy -> trả NOT_FOUND
-Nếu tìm thấy -> áp chính sách nghiệp vụ
+If customer ID is invalid -> do not call repository
+If valid -> call repository.findById(...)
+If not found -> return NOT_FOUND
+If found -> apply business policy
 ```
 
-Trong unit test service, nên mock **interface repository** hơn là dựng toàn bộ chuỗi `DataSource → Connection → PreparedStatement → ResultSet`. Khi mock quá sâu vào JDBC, test thường trở nên giòn: đổi implementation từ `getObject(...)` sang `getBigDecimal(...)` làm test hỏng dù hành vi nghiệp vụ không thay đổi.
+In service unit tests, mock the **repository interface** rather than constructing an entire chain of `DataSource → Connection → PreparedStatement → ResultSet`. Mocking too deeply into JDBC makes tests brittle: switching implementation from `getObject(...)` to `getBigDecimal(...)` breaks the test even when business behavior has not changed.
 
-Mock `DataSource`, `Connection` hoặc `PreparedStatement` phù hợp khi muốn kiểm tra **một nhánh tương tác thật cụ thể**:
+Mocking `DataSource`, `Connection`, or `PreparedStatement` makes sense when checking a **specific interaction branch**:
 
-- Đảm bảo resource được đóng khi lỗi.
-- Đảm bảo transaction xử lý `rollback()` khi helper ném exception.
-- Đảm bảo tham số bind được truyền đúng index khi có bug hồi quy cụ thể.
-- Giả lập lỗi hiếm khó tái hiện ở DB, như rollback cũng ném `SQLException`.
+- Ensuring resources are closed on failure.
+- Ensuring transaction logic invokes `rollback()` when a helper throws an exception.
+- Ensuring bind parameters use the right indexes for a specific regression bug.
+- Simulating rare errors hard to reproduce on a DB, such as `rollback()` also throwing `SQLException`.
 
-Dù vậy, những test này là **kiểm thử logic điều khiển JDBC**, không thay thế kiểm thử commit/rollback và driver thật. Đặc biệt, `verify(connection).commit()` không chứng minh dữ liệu sau commit đúng hay được nhìn thấy từ connection khác.
+Even so, these tests verify **JDBC control logic** and do not replace testing real commit/rollback and real drivers. In particular, `verify(connection).commit()` does not prove that committed data is right or visible from another connection.
 
-## 15. Tổ chức bộ test nhanh, đáng tin và dễ chạy
+## 15. Organizing a Fast, Reliable, and Runnable Test Suite
 
-Một chiến lược cân bằng:
+A balanced strategy:
 
 ```text
 src/main/java
@@ -961,80 +961,80 @@ src/test/java
   CustomerMappingUnitTest.java
   CustomerResultSetMapperTest.java
 
-src/integrationTest/java (nếu build hỗ trợ source set riêng)
+src/integrationTest/java (if the build supports a separate source set)
   CustomerRepositoryPgIT.java
   TransactionPgIT.java
 
 CI pipeline
-  1. Biên dịch + unit test nhanh
-  2. Integration test với PostgreSQL thật/container
-  3. Test driver/pool/timezone/concurrency chuyên sâu theo lịch
+  1. Compile + fast unit tests
+  2. Integration tests with real PostgreSQL / container
+  3. Scheduled deep driver/pool/timezone/concurrency tests
 ```
 
-Cấu trúc thư mục chỉ là một ví dụ; không bắt buộc dự án nào cũng có source set `integrationTest`. Có thể dùng Maven Failsafe, Gradle source set/test task hoặc tag JUnit để tách suite theo cấu hình hiện hành.
+This directory layout is only an example; projects do not have to use an `integrationTest` source set. You can use Maven Failsafe, Gradle source sets/test tasks, or JUnit tags to separate suites according to your build setup.
 
-Khi lựa chọn test suite:
+When choosing test suites:
 
-| Tầng | Nên chạy khi nào | Mục tiêu |
+| Layer | When to Run | Goal |
 |---|---|---|
-| Unit test mapper và nghiệp vụ thuần | Mỗi commit/PR | Phản hồi nhanh, rõ lỗi |
-| Integration test repository CRUD với DB thật | CI thường xuyên nếu hạ tầng cho phép | SQL, driver, type conversion, constraint |
-| Integration test transaction/locking/timezone/batching | CI có cấu hình kiểm soát hoặc lịch định kỳ | Các khác biệt hệ quản trị và tình huống lỗi |
-| Load/performance/chaos test | Môi trường riêng, theo chu kỳ hoặc trước release | Lock contention, plan, pool, failover, throughput |
+| Unit tests for mappers and pure logic | Every commit/PR | Fast feedback, pinpoint errors |
+| CRUD repository integration tests with real DB | Regularly in CI if infrastructure allows | SQL, driver, type conversion, constraints |
+| Transaction/locking/timezone/batching integration tests | Controlled CI configs or scheduled runs | DBMS differences and failure scenarios |
+| Load/performance/chaos tests | Dedicated environment, periodic or pre-release | Lock contention, plans, pool, failover, throughput |
 
-Không cần đưa mọi bài test chậm vào mỗi lần sửa code nhỏ nếu làm pipeline mất ổn định; nhưng các đường đi dữ liệu quan trọng phải được xác minh với DBMS thật **trước khi triển khai production**.
+You do not need to put every slow test on every small code edit if it destabilizes the pipeline; however, critical data paths must be verified against a real DBMS **before production deployment**.
 
-## 16. Fixture và cô lập test: tránh false positive và flaky test
+## 16. Fixtures and Test Isolation: Avoiding False Positives and Flaky Tests
 
-Một integration test tốt cần **dữ liệu đầu vào, trạng thái DB và kết quả kỳ vọng rõ ràng**.
+A good integration test needs **clear inputs, DB state, and expected outcomes**.
 
-Các nguyên tắc:
+Principles:
 
-1. **Không dùng database production.** Test tạo/xóa bảng và gây lỗi SQL phải ở môi trường tách biệt.
-2. **Dữ liệu có định danh ổn định.** Ví dụ dùng ID 101–104 trong test và làm sạch trước mỗi test.
-3. **Không phụ thuộc thứ tự thực thi test.** Test B không được âm thầm yêu cầu test A chạy trước.
-4. **Tránh dùng `Thread.sleep()` làm đồng bộ chung.** Với concurrency/deadlock test, nên dùng latch hoặc điều kiện được kiểm soát.
-5. **Không chỉ assert “không có exception”.** Đọc lại dữ liệu cuối, số hàng, cột null và constraint.
-6. **Dùng migration gần production.** Test schema tự viết chỉ là bước học tập; khác biệt DDL có thể che lỗi.
-7. **Kiểm soát transaction do framework quản lý.** Một test framework tự rollback sau test không chứng minh service thật đã commit/rollback đúng.
-8. **Giữ tài nguyên đóng đúng cách.** Dùng `try-with-resources` với `ResultSet`, `Statement` và `Connection`; quan sát pool khi test lỗi.
-9. **Giữ DB và driver tương thích production.** Nâng driver version cần chạy lại các test kiểu dữ liệu, cursor, batch và timeout.
-10. **Không chạy song song khi chia sẻ cùng bảng fixture.** Nếu cần parallelism, tách schema/container/DB hoặc thiết kế key/cleanup an toàn.
+1. **Never use the production database.** Tests that create/drop tables and trigger SQL errors belong in an isolated environment.
+2. **Use stable identifying data.** For example, use IDs 101–104 in tests and clean up before each test.
+3. **Do not depend on test execution order.** Test B must never silently rely on test A running first.
+4. **Avoid `Thread.sleep()` for general synchronization.** For concurrency/deadlock tests, use latches or controlled conditions.
+5. **Do not assert only "no exception thrown."** Read back final data, row counts, null columns, and constraints.
+6. **Use production-like migrations.** Hand-written test schemas are only a learning step; DDL differences can hide bugs.
+7. **Control framework-managed transactions.** A test framework that rolls back after each test does not prove that a real service commits/rolls back properly.
+8. **Keep resources properly closed.** Use `try-with-resources` for `ResultSet`, `Statement`, and `Connection`; inspect the pool when tests fail.
+9. **Keep DB and driver aligned with production.** Upgrading driver versions requires re-running data type, cursor, batch, and timeout tests.
+10. **Do not run parallel tests sharing the same fixture table.** If parallelism is needed, separate schemas/containers/DBs or design safe keys/cleanup.
 
-### Test được bao quanh bởi transaction tự rollback có đủ không?
+### Is Wrapping Tests in an Auto-Rollback Transaction Enough?
 
-Một số framework mở transaction cho mỗi test rồi rollback cuối test để dọn fixture. Cách này hữu ích, nhưng có thể làm sai mục tiêu nếu muốn xác minh:
+Some frameworks open a transaction per test and roll it back at the end to clean up fixtures. This is convenient, yet it can defeat the purpose if you want to verify:
 
-- Một service tự commit riêng.
-- Tính hiển thị dữ liệu giữa **hai connection**.
-- Khóa, isolation và deadlock.
-- Hành vi connection pool khi transaction đã kết thúc.
-- Các sự kiện sau commit.
+- A service that commits on its own.
+- Data visibility across **two connections**.
+- Locking, isolation, and deadlocks.
+- Connection pool behavior once a transaction finishes.
+- Post-commit events.
 
-Nếu test cần chứng minh `commit()` thực, hãy dùng scope transaction đúng và **connection độc lập để quan sát**. Một test pass do framework rollback fixture không chứng minh toàn bộ ranh giới nghiệp vụ của production.
+If a test needs to prove a real `commit()`, use the proper transaction scope and an **independent connection to observe**. A test passing because the framework rolled back the fixture does not prove production boundaries.
 
-## 17. Khi test tích hợp thất bại, định vị lỗi ra sao?
+## 17. When an Integration Test Fails, How Do You Localize the Bug?
 
-Có thể dùng bảng chẩn đoán sau:
+Use this diagnostic table:
 
-| Dấu hiệu | Khả năng cao thuộc đâu? | Bước kiểm tra |
+| Symptom | Most Likely Location | Next Check |
 |---|---|---|
-| Unit test `toDomain(...)` sai | Quy tắc Java/validation | Không cần khởi động DB; sửa mapper |
-| Mock `ResultSet` test sai thứ tự `wasNull()` | Phần trích xuất JDBC của mapper | Xem thứ tự getter và kiểm tra NULL |
-| Unit test pass nhưng integration không tìm thấy cột | SQL alias/schema không khớp mapper | Xem SELECT và `ResultSetMetaData` |
-| PostgreSQL báo lỗi cú pháp | SQL dialect hoặc tên identifier | Chạy SQL thật, xem SQLSTATE |
-| Java nhận ngày giờ lệch | Kiểu Java/SQL, timezone JVM/session/server | Test instant, offset, session timezone |
-| Số tiền có scale khác | Driver/DB precision và mapping | Kiểm tra DDL, `BigDecimal`, assertion |
-| INSERT không rollback | Sai phạm vi connection/transaction | Test bằng connection mới sau rollback |
-| Mock bind pass nhưng query chạy sai | Thứ tự bind, kiểu bind hoặc SQL | Dùng integration test parameterized |
-| Test chạy với H2 nhưng production lỗi | Khác DBMS/driver/dialect | Chạy cùng họ DBMS và driver thật |
-| Test lúc pass lúc fail | Fixture chung, concurrency, cache, transaction chưa dọn | Cô lập DB và quản lý cleanup |
-| CI không chạy integration tests | Phân tách task/tag nhưng pipeline bỏ qua | Kiểm tra cấu hình thực thi suite |
-| Query đúng nhưng chậm | Kế hoạch DB, index, pool, fetch | Đo JDBC và xem EXPLAIN thực tế |
+| `toDomain(...)` unit test fails | Java rules/validation | No DB needed; fix the mapper |
+| Mock `ResultSet` test fails `wasNull()` order | Mapper's JDBC extraction part | Check getter order and NULL check |
+| Unit tests pass, integration cannot find column | SQL alias/schema mismatch with mapper | Inspect SELECT and `ResultSetMetaData` |
+| PostgreSQL reports syntax error | SQL dialect or identifier name | Run real SQL, check SQLState |
+| Java receives shifted date/time | Java/SQL types, JVM/session/server time zone | Test instant, offset, session time zone |
+| Monetary value has different scale | Driver/DB precision and mapping | Check DDL, `BigDecimal`, assertions |
+| INSERT does not roll back | Wrong connection/transaction scope | Query via new connection after rollback |
+| Mock bind passes, query runs wrong | Bind order, bind type, or SQL | Use parameterized integration test |
+| Test passes on H2, fails in production | DBMS/driver/dialect differences | Run on same DBMS family and real driver |
+| Test passes sometimes, fails sometimes | Shared fixture, concurrency, cache, uncleaned transaction | Isolate DB and manage cleanup |
+| CI does not run integration tests | Split task/tag skipped by pipeline | Check suite execution configuration |
+| Query is correct but slow | DB plan, indexes, pool, fetch | Measure JDBC and inspect real EXPLAIN |
 
-### Lấy SQLSTATE và driver metadata
+### Capturing SQLState and Driver Metadata
 
-Khi lỗi, nên giữ đầy đủ thông tin kỹ thuật, không chỉ message:
+When errors happen, preserve full technical details, not just the message:
 
 ```java
 import java.sql.SQLException;
@@ -1066,86 +1066,86 @@ public static void logJdbcContext(
 }
 ```
 
-Mẫu này giả định connection vẫn hoạt động; nếu lỗi mạng khiến connection hỏng, **đừng ép gọi metadata trên connection hỏng chỉ để log**. Thông tin DB/driver thường nên được ghi từ lúc test setup, rồi gắn vào báo cáo lỗi. Không đưa username/password, URL chứa credential hoặc dữ liệu cá nhân vào log.
+This pattern assumes the connection is still usable; if a network error broke the connection, **do not force metadata calls on a broken connection just to log**. DB/driver details should usually be recorded during test setup and attached to failure reports. Never put usernames/passwords, URLs containing credentials, or personal data into logs.
 
-## 18. Ma trận kiểm thử đề xuất cho repository JDBC
+## 18. Recommended Test Matrix for a JDBC Repository
 
-Khi một repository xử lý nhiều bảng/kiểu dữ liệu, không cần mỗi dòng là một test riêng, nhưng cần đảm bảo các yêu cầu quan trọng đều được kiểm tra.
+When a repository handles multiple tables and data types, every row does not need its own test, but all critical requirements should be covered.
 
-| Kịch bản | Unit mapping | Driver integration | Kỳ vọng |
+| Scenario | Unit Mapping | Driver Integration | Expectation |
 |---|---|---|---|
-| Tên có khoảng trắng | Có | Có nếu DB chuẩn hóa khác | Quy tắc trim như thiết kế |
-| Tên Unicode tiếng Việt | Có | Có | Không mất ký tự khi ghi/đọc |
-| SQL NULL ở cột nullable | Có, mock/thuần | **Bắt buộc** | Java `null`, không bị đổi thành 0 |
-| Giá trị 0 khác NULL | Có | Có trên schema cho phép | Hai trạng thái phân biệt |
-| `NUMERIC(14,2)` | Có | **Bắt buộc** | Giá trị và scale/precision đúng |
-| `TIMESTAMPTZ` | Có phần logic Java | **Bắt buộc** | Cùng instant, xét độ chính xác DB |
-| Không có hàng | Có phần nghiệp vụ | Có | `Optional.empty()` hoặc contract tương ứng |
-| Nhiều hàng khi kỳ vọng một | Có phần quyết định | Có | Lỗi có ý nghĩa hoặc lựa chọn rõ ràng |
-| SQL tham số hóa với input đặc biệt | Có thể mock bind | **Bắt buộc** | Không diễn giải input như cú pháp |
-| Khóa chính trùng/FK/`CHECK` | Không thay DB | **Bắt buộc** | DB từ chối, SQLSTATE phù hợp |
-| Commit/rollback | Có thể test nhánh điều khiển | **Bắt buộc** | Dữ liệu cuối đúng trên connection khác |
-| Batch partial failure | Test xử lý counts giả | **Bắt buộc** | Chính sách all-or-nothing/partial rõ |
-| Driver unsupported type/API | Không thể kết luận bằng mock | **Bắt buộc** | Fallback hoặc lỗi minh bạch |
-| Pool reset / tenant state | Test nhánh helper | **Bắt buộc với pool thật** | Không rò rỉ state giữa borrower |
-| Timeout/lock contention | Test retry policy thuần | Test chuyên biệt | Cleanup, trạng thái transaction đúng |
+| Name with whitespace | Yes | Yes if DB normalizes differently | Trimming rule works as designed |
+| Vietnamese Unicode name | Yes | Yes | No character loss on write/read |
+| SQL NULL in nullable column | Yes, mock/pure | **Required** | Java `null`, not turned into 0 |
+| Value 0 distinct from NULL | Yes | Yes on schema that allows it | Both states distinguished |
+| `NUMERIC(14,2)` | Yes | **Required** | Exact value and scale/precision |
+| `TIMESTAMPTZ` | Java logic part | **Required** | Same instant, respecting DB precision |
+| No row found | Business logic part | Yes | `Optional.empty()` or matching contract |
+| Multiple rows when one expected | Decision logic part | Yes | Meaningful error or clear choice |
+| Parameterized SQL with special input | Can mock bind | **Required** | Input not interpreted as syntax |
+| Duplicate PK / FK / `CHECK` | Do not substitute DB | **Required** | DB rejects with appropriate SQLState |
+| Commit/rollback | Can test control flow | **Required** | Final state verified on another connection |
+| Batch partial failure | Test simulated counts handling | **Required** | Clear all-or-nothing / partial policy |
+| Unsupported driver type/API | Cannot conclude with mock | **Required** | Transparent fallback or failure |
+| Pool reset / tenant state | Test helper branches | **Required with real pool** | No state leakage across borrowers |
+| Timeout / lock contention | Test pure retry policy | Specialized test | Clean up, accurate transaction state |
 
-## 19. Bài thực hành tự kiểm tra
+## 19. Self-Check Practice Exercises
 
-### Bài 1: Tìm giới hạn của unit test
+### Exercise 1: Find the Limits of Unit Tests
 
-Viết unit test cho `CustomerMapping.toDomain(...)` với tên `"  An  "`, số tiền `0.00`, hạn mức âm và `referrerId=null`. Nêu **ít nhất ba lỗi** mà các test đó không thể phát hiện: ví dụ sai SQL, sai tên cột và khác biệt mapping `NUMERIC` của driver.
+Write unit tests for `CustomerMapping.toDomain(...)` with name `"  An  "`, amount `0.00`, negative limit, and `referrerId=null`. Name **at least three bugs** those tests cannot detect: for example, wrong SQL, wrong column name, and driver `NUMERIC` mapping differences.
 
-### Bài 2: Phát hiện bug `wasNull()`
+### Exercise 2: Catch a `wasNull()` Bug
 
-Cố tình chuyển `rs.wasNull()` xuống sau một getter khác rồi chạy test mock kiểm tra thứ tự. Vì sao kết quả có thể bị hiểu sai? Sau đó sửa mapper để gọi `wasNull()` ngay sau `getLong("referrer_id")`.
+Intentionally move `rs.wasNull()` after another getter and run the mock test verifying call order. Why might the result be misinterpreted? Then fix the mapper to call `wasNull()` immediately after `getLong("referrer_id")`.
 
-### Bài 3: Chạy test trên PostgreSQL thật
+### Exercise 3: Run Tests Against Real PostgreSQL
 
-Dùng Testcontainers hoặc DB test độc lập, tạo bảng `customers` và chạy test trường hợp `referrer_id` NULL. Bảo đảm đã sử dụng **pgJDBC thật**, không phải H2 giả lập.
+Using Testcontainers or an isolated test DB, create the `customers` table and test the `referrer_id` NULL case. Confirm you used **real pgJDBC**, not H2 emulation.
 
-### Bài 4: Ràng buộc do DB bảo vệ
+### Exercise 4: Database-Enforced Constraints
 
-Thử thêm khách hàng có hạn mức âm bằng SQL trực tiếp trong test để kiểm tra `CHECK`, không chỉ dựa vào constructor `Customer`. Quan sát SQLSTATE thực và xác minh không có dữ liệu không hợp lệ.
+Try inserting a customer with a negative credit limit using direct SQL in a test to verify `CHECK`, rather than relying only on the `Customer` constructor. Observe the real SQLState and verify no invalid data is stored.
 
-### Bài 5: Biên transaction
+### Exercise 5: Transaction Boundary
 
-Trong cùng connection tắt auto-commit, INSERT một hàng rồi rollback. Đọc lại trên connection khác và khẳng định không có hàng. Thử làm sai bằng cách mở connection mới trong DAO rồi giải thích vì sao rollback ngoài không hủy những thay đổi của connection kia.
+On a single connection with auto-commit disabled, INSERT a row and then roll back. Read from another connection and confirm no row exists. Intentionally break it by opening a new connection inside the DAO and explain why the outer rollback does not undo the other connection's changes.
 
-### Bài 6: Kiểu thời gian
+### Exercise 6: Temporal Types
 
-Thêm bảng `event_times`, ghi `OffsetDateTime` qua JDBC 4.2 và đọc lại. So sánh `Instant` thay vì chỉ so offset. Thử một giá trị có precision microsecond và xác nhận kỳ vọng đúng với DBMS.
+Add the `event_times` table, write `OffsetDateTime` via JDBC 4.2, and read it back. Compare `Instant` rather than only offset. Test a value with microsecond precision and confirm expectations match the DBMS.
 
-### Bài 7: Hai driver/DBMS khác nhau
+### Exercise 7: Two Different Drivers/DBMSs
 
-Nếu dự án cần hỗ trợ PostgreSQL và MySQL, chạy cùng các test **hợp đồng nghiệp vụ** trên từng driver thật nhưng điều chỉnh DDL và kỳ vọng đặc thù. Ghi lại khác biệt SQLSTATE, generated keys, kiểu ngày giờ và isolation.
+If the project must support PostgreSQL and MySQL, run the same **business contract** tests on each real driver while adjusting DDL and vendor-specific expectations. Record differences in SQLState, generated keys, temporal types, and isolation.
 
-### Bài 8: Kiểm tra pipeline
+### Exercise 8: Verify the Pipeline
 
-Đánh dấu test unit và integration bằng quy tắc đặt tên/tag rõ ràng. Chạy suite thường xuyên trong CI, bảo đảm lỗi integration test sẽ làm job thất bại chứ không chỉ hiển thị log cảnh báo.
+Mark unit and integration tests using clear naming/tagging conventions. Run the suites regularly in CI and ensure integration test failures fail the job rather than merely printing warnings.
 
-## 20. Checklist trước khi kết luận repository đã được kiểm thử
+## 20. Checklist Before Concluding a Repository Is Tested
 
-1. **Logic Java:** đã test mapping, validation, null và nhánh lỗi bằng unit test không cần DB chưa?
-2. **Biên JDBC:** đã chạy ít nhất một đường đọc/ghi thật qua driver và DBMS tương đương production chưa?
-3. **SQL schema:** DDL/migration trong test có phản ánh schema production không?
-4. **Kiểu dữ liệu:** đã xác nhận `BigDecimal`, `NULL`, `getObject` typed, ngày giờ và timezone nếu được sử dụng chưa?
-5. **SQL tham số hóa:** đã kiểm tra input đặc biệt không bị biến thành cú pháp SQL chưa?
-6. **Transaction:** đã xác minh commit/rollback bằng dữ liệu cuối trên connection độc lập chưa?
-7. **Tài nguyên:** `ResultSet`, `PreparedStatement` và `Connection` có được đóng trong cả nhánh thành công/lỗi không?
-8. **Cô lập test:** fixture có độc lập, không chạy đè nhau và không bị ảnh hưởng bởi thứ tự test không?
-9. **Khác biệt driver:** đã ghi phiên bản DBMS/driver và kiểm thử các API không portable mà dự án dùng chưa?
-10. **CI:** unit test nhanh và integration test có được chạy theo chiến lược rõ ràng, không bỏ sót trước release không?
+1. **Java logic:** have mapping, validation, nulls, and error branches been tested with DB-free unit tests?
+2. **JDBC boundary:** has at least one real read/write path run through a driver and DBMS equivalent to production?
+3. **SQL schema:** do test DDL/migrations reflect the production schema?
+4. **Data types:** have `BigDecimal`, `NULL`, typed `getObject`, dates/times, and time zones (if used) been verified?
+5. **Parameterized SQL:** have special inputs been checked so they are not treated as SQL syntax?
+6. **Transactions:** have commit and rollback been verified via final data on an independent connection?
+7. **Resources:** are `ResultSet`, `PreparedStatement`, and `Connection` closed on both success and failure paths?
+8. **Test isolation:** are fixtures independent, free from overwriting each other, and unaffected by test execution order?
+9. **Driver differences:** have DBMS/driver versions been recorded and non-portable APIs used by the project been tested?
+10. **CI:** are fast unit tests and integration tests run under a clear strategy without being skipped before release?
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Unit test logic ánh xạ** xác minh phép biến đổi dữ liệu và các nhánh Java với đầu vào được kiểm soát; chạy nhanh, không cần DBMS.
-- **Mock `ResultSet` không phải JDBC driver.** Nó chỉ trả các giá trị test đã cấu hình và không chứng minh SQL/schema/kiểu DB hoạt động thật.
-- **Integration test driver** phải sử dụng `DataSource`/`Connection`/`PreparedStatement`/`ResultSet` thật với DBMS phù hợp để xác minh giao thức, kiểu dữ liệu, constraint và transaction.
-- **Tách mapping khỏi repository** giúp unit test rõ ràng nhưng vẫn cần integration test kiểm tra hợp đồng giữa hai phần.
-- **H2 hoặc fake driver không thay PostgreSQL/MySQL/Oracle/SQL Server thật** khi test những hành vi phụ thuộc sản phẩm.
-- **Đừng chỉ test round-trip qua cùng hai hàm production**; bổ sung fixture/assertion độc lập để phát hiện lỗi tương đồng.
-- **Kiểm tra dữ liệu sau commit/rollback từ connection khác**, không chỉ `verify(connection).rollback()` trên mock.
-- **Một chiến lược tốt kết hợp cả hai tầng:** unit tests rộng và nhanh, integration tests nhắm các ranh giới JDBC quan trọng, cùng test chuyên sâu cho lỗi concurrency, pool và driver.
+- **Mapping logic unit tests** verify data transformations and Java branches with controlled inputs; they run fast without a DBMS.
+- **A mocked `ResultSet` is not a JDBC driver.** It only returns test-configured values and does not prove SQL/schema/DB types actually work.
+- **Driver integration tests** must use real `DataSource`/`Connection`/`PreparedStatement`/`ResultSet` against a suitable DBMS to verify protocol, data types, constraints, and transactions.
+- **Separating mapping from the repository** keeps unit tests clear, yet integration tests are still needed to verify the contract between both parts.
+- **H2 or fake drivers do not replace real PostgreSQL/MySQL/Oracle/SQL Server** when testing product-dependent behavior.
+- **Do not test round-trips solely through the same two production methods**; add independent fixtures/assertions to catch symmetric bugs.
+- **Check data after commit/rollback from another connection**, not just `verify(connection).rollback()` on a mock.
+- **A good strategy combines both layers:** broad, fast unit tests, integration tests targeting key JDBC boundaries, plus specialized tests for concurrency, pooling, and driver errors.
 
-Biết phân biệt hai loại kiểm thử giúp nhóm Java tránh hai ảo tưởng trái ngược: **“mock pass nghĩa là JDBC chạy đúng”** và **“có test DB rồi thì không cần test logic ánh xạ”**. Khi unit test bảo vệ quy tắc Java còn integration test xác minh sự thật từ driver và cơ sở dữ liệu, repository JDBC sẽ dễ thay đổi, dễ chẩn đoán và đáng tin cậy hơn khi triển khai.
+Knowing how to distinguish these two test types helps Java teams avoid two opposite illusions: **"mocks pass means JDBC works"** and **"having DB tests means mapping logic doesn't need testing."** When unit tests guard Java rules and integration tests verify truth from the driver and database, JDBC repositories become easier to change, diagnose, and trust in production.

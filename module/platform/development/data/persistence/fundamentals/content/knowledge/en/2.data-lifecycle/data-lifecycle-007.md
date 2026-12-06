@@ -1,65 +1,65 @@
-# Chuyển trạng thái nghiệp vụ và điều kiện được phép lưu
+# Business State Transitions and Persistence Preconditions
 
-> **Chương:** Vòng đời dữ liệu  
+> **Chapter:** Data Lifecycle  
 > **Module:** DATA_PERSISTENCE_FUNDAMENTALS  
-> **Phạm vi:** Thiết kế và lưu giữ các thay đổi trạng thái đúng quy tắc trong ứng dụng Java, từ ràng buộc nghiệp vụ, giao dịch và cô lập đến xử lý đồng thời, lỗi kết nối, bảo mật và khả năng phục hồi.
+> **Scope:** Designing and persisting rule-compliant state transitions in Java applications, covering business constraints, transactions, isolation, concurrency handling, connection failures, security, and recoverability.
 
-## 1. Vấn đề: “ghi được” chưa có nghĩa “được phép ghi”
+## 1. The Problem: "Writable" Does Not Mean "Allowed to Write"
 
-Một ứng dụng bán hàng có thể lưu giá trị `SHIPPED` vào cột trạng thái đơn hàng bằng một câu lệnh `UPDATE`. Nhưng đơn hàng vừa được tạo, chưa được thanh toán và chưa có vận đơn, liệu nó có được phép chuyển ngay sang trạng thái **đã giao cho đơn vị vận chuyển**?
+An e-commerce application could write `SHIPPED` into an order's status column using a single `UPDATE` statement. Yet if the order was just created, has not been paid for, and has no shipping label, should it be allowed to transition straight to **handed over to carrier**?
 
-Database có thể chấp nhận một chuỗi hợp lệ về mặt kiểu dữ liệu nhưng **không hợp lệ về nghiệp vụ**. Tương tự, một yêu cầu “hủy đơn” có thể hợp lệ ở lúc khách chưa thanh toán, nhưng trở nên không hợp lệ nếu một giao dịch khác đã ghi nhận thanh toán trước đó.
+A database may accept a string that is valid by data type yet **invalid by business rules**. Likewise, a "cancel order" request might be valid while unpaid, yet become invalid if another transaction already recorded a payment moments earlier.
 
-Vì thế, một hệ thống persistence cần giải quyết đồng thời hai câu hỏi:
+Therefore, a persistence system must answer two questions simultaneously:
 
-1. **Có được phép chuyển trạng thái không?** Điều này phụ thuộc vào trạng thái hiện tại, thao tác được yêu cầu, quyền của người thực hiện và các điều kiện nghiệp vụ.
-2. **Làm sao lưu thay đổi an toàn?** Điều này phụ thuộc vào transaction, ràng buộc dữ liệu, cách kiểm soát đồng thời, xác nhận commit và xử lý lỗi.
+1. **Is the state transition permitted?** This depends on current state, requested operation, actor permissions, and business preconditions.
+2. **How is the change persisted safely?** This depends on transactions, data constraints, concurrency control, commit confirmation, and error handling.
 
-Mục tiêu bài học:
+Lesson objectives:
 
-- Biểu diễn vòng đời của một thực thể bằng các trạng thái, sự kiện và phép chuyển được phép.
-- Phân biệt kiểm tra cấu trúc dữ liệu với điều kiện nghiệp vụ và quyền thao tác.
-- Tổ chức logic kiểm tra **trước khi lưu** và duy trì tính đúng đắn khi nhiều request chạy đồng thời.
-- Thiết kế ranh giới persistence của Java bằng một ví dụ có mã và câu lệnh SQL.
-- Nhận diện cách xử lý retry, idempotency, audit, lỗi kết nối và tiến hóa schema.
+- Represent an entity's lifecycle using states, events, and permitted transitions.
+- Distinguish structural data validation from business preconditions and authorization.
+- Organize validation logic **before persisting** and maintain correctness under concurrent requests.
+- Design a Java persistence boundary with concrete code and SQL examples.
+- Identify approaches for retries, idempotency, auditing, connection failures, and schema evolution.
 
-## 2. Những khái niệm cần tách bạch
+## 2. Concepts to Keep Separate
 
-**Trạng thái nghiệp vụ (business state)** mô tả một thực thể đang ở giai đoạn nào của vòng đời. Chẳng hạn, đơn hàng có thể ở trạng thái **nháp**, **đã đặt**, **đã thanh toán**, **đã gửi đi** hoặc **đã hủy**. Trạng thái là thông tin nghiệp vụ cần được duy trì nếu nó ảnh hưởng đến các thao tác tiếp theo.
+**Business state** describes which stage of its lifecycle an entity is currently in. For example, an order may be **draft**, **submitted**, **paid**, **shipped**, or **cancelled**. State is business data that must be persisted whenever it governs subsequent operations.
 
-**Lệnh (command)** thể hiện ý định của người dùng hoặc hệ thống: “đặt đơn”, “ghi nhận thanh toán”, “gửi hàng”, “hủy”. Lệnh có thể bị từ chối; việc nhận được lệnh không có nghĩa nó đã thực hiện thành công.
+**Command** expresses a user or system intent: "submit order," "confirm payment," "ship order," "cancel." A command can be rejected; receiving a command does not mean it succeeded.
 
-**Sự kiện (event)** mô tả điều đã xảy ra: “đơn đã được đặt” hoặc “thanh toán đã được xác nhận”. Trong hệ thống có sự kiện bất đồng bộ, cần phân biệt **thông báo sự kiện được gửi đến** với **sự kiện đã được kiểm chứng và áp dụng thành công**.
+**Event** describes something that has happened: "order was placed" or "payment was confirmed." In asynchronous event systems, distinguish an **incoming event notification** from an **event verified and successfully applied**.
 
-**Chuyển trạng thái (transition)** là phép thay đổi từ trạng thái nguồn sang trạng thái đích, ví dụ `DRAFT → SUBMITTED`. Một transition chỉ được chấp nhận khi đáp ứng tất cả điều kiện liên quan.
+**Transition** is a move from a source state to a target state, such as `DRAFT → SUBMITTED`. A transition is accepted only when all relevant preconditions are satisfied.
 
-**Điều kiện bảo vệ (guard)** là điều kiện phải đúng để thực hiện transition, ví dụ “đơn có ít nhất một dòng hàng” hoặc “chứng từ thanh toán đã được xác minh”.
+**Guard** is a condition that must hold true to execute a transition, such as "the order has at least one line item" or "payment proof has been verified."
 
-**Bất biến (invariant)** là quy tắc luôn phải đúng đối với dữ liệu hợp lệ, chẳng hạn “tổng tiền không âm” hoặc “một vận đơn không được liên kết nhầm với hai đơn khác nhau”.
+**Invariant** is a rule that must always hold for valid data, such as "total amount is non-negative" or "one tracking number cannot mistakenly link to two different orders."
 
-| Khái niệm | Câu hỏi cần trả lời | Ví dụ |
+| Concept | Question to Answer | Example |
 | --- | --- | --- |
-| Trạng thái | Bản ghi đang ở đâu trong vòng đời? | `SUBMITTED` |
-| Lệnh | Tác nhân muốn làm gì? | `ConfirmPayment` |
-| Guard | Có đủ điều kiện để làm không? | Thanh toán đúng đơn, đúng số tiền |
-| Transition | Chuyển từ đâu sang đâu? | `SUBMITTED → PAID` |
-| Bất biến | Điều gì tuyệt đối không được vi phạm? | Số lượng hàng đặt phải dương |
-| Persistence | Thay đổi được ghi và xác nhận thế nào? | Cập nhật theo điều kiện trong transaction |
+| State | Where is the record in its lifecycle? | `SUBMITTED` |
+| Command | What does the actor want to do? | `ConfirmPayment` |
+| Guard | Are the preconditions satisfied? | Payment matches order and exact amount |
+| Transition | Moving from which state to which state? | `SUBMITTED → PAID` |
+| Invariant | What must never be violated? | Ordered item quantity must be positive |
+| Persistence | How is the change written and confirmed? | Conditional update inside a transaction |
 
-Lưu ý: trạng thái nghiệp vụ khác với trạng thái kỹ thuật như **request đang xử lý**, **connection đang mở**, **job đang retry**. Đôi khi trạng thái kỹ thuật cũng cần lưu bền, nhưng không nên trộn chúng vào cùng một cột nếu chúng đại diện cho hai vòng đời khác nhau.
+Note: business state differs from technical state such as **request processing**, **connection open**, or **job retrying**. Sometimes technical states also need durable storage, but avoid mixing them into the same column if they represent two distinct lifecycles.
 
-## 3. Ví dụ xuyên suốt: vòng đời đơn hàng
+## 3. Running Example: Order Lifecycle
 
-Ta xét một hệ thống đặt hàng với sáu trạng thái:
+Consider an ordering system with six states:
 
-- `DRAFT` — đơn nháp, người mua còn được chỉnh sửa nội dung.
-- `SUBMITTED` — người mua đã xác nhận đặt, hệ thống đã chốt thông tin cần thiết.
-- `PAID` — một khoản thanh toán hợp lệ đã được hệ thống xác minh và ghi nhận.
-- `SHIPPED` — hàng đã được bàn giao để vận chuyển.
-- `DELIVERED` — giao hàng hoàn tất theo quy trình đã thiết kế.
-- `CANCELLED` — đơn đã được hủy theo quy tắc cho phép.
+- `DRAFT` — draft order; the buyer can still edit contents.
+- `SUBMITTED` — the buyer confirmed placement; the system locked required details.
+- `PAID` — a valid payment has been verified and recorded by the system.
+- `SHIPPED` — goods have been handed over for delivery.
+- `DELIVERED` — delivery completed per the designed workflow.
+- `CANCELLED` — order cancelled under allowed rules.
 
-Sơ đồ dưới đây mô tả **một quy trình giản lược**. Thực tế có thể cần thêm các trạng thái như thanh toán thất bại, hoàn tiền, giao hàng thất bại hoặc trả hàng.
+The diagram below shows a **simplified workflow**. Production systems may need extra states such as payment failed, refunded, delivery failed, or returned.
 
 ~~~mermaid
 stateDiagram-v2
@@ -67,120 +67,120 @@ stateDiagram-v2
     DRAFT --> SUBMITTED: SubmitOrder
     DRAFT --> CANCELLED: CancelOrder
     SUBMITTED --> PAID: ConfirmPayment
-    SUBMITTED --> CANCELLED: CancelOrder (chưa thanh toán)
+    SUBMITTED --> CANCELLED: CancelOrder (unpaid)
     PAID --> SHIPPED: ShipOrder
     SHIPPED --> DELIVERED: ConfirmDelivery
     DELIVERED --> [*]
     CANCELLED --> [*]
 ~~~
 
-Sơ đồ cung cấp **những cạnh được phép**. Mỗi cạnh còn cần điều kiện cụ thể:
+The diagram defines the **allowed edges**. Each edge also needs specific guards:
 
-| Trạng thái hiện tại | Lệnh | Đích | Điều kiện điển hình |
+| Current State | Command | Target | Typical Preconditions |
 | --- | --- | --- | --- |
-| `DRAFT` | `SubmitOrder` | `SUBMITTED` | Có ít nhất một dòng hàng; dữ liệu giao hàng hợp lệ; người dùng có quyền |
-| `DRAFT` | `CancelOrder` | `CANCELLED` | Chủ đơn hoặc tác nhân được ủy quyền |
-| `SUBMITTED` | `ConfirmPayment` | `PAID` | Thanh toán đáng tin cậy, đúng đơn, đúng số tiền, chưa áp dụng trùng |
-| `SUBMITTED` | `CancelOrder` | `CANCELLED` | Chưa có thanh toán thành công hoặc nghĩa vụ cần xử lý riêng |
-| `PAID` | `ShipOrder` | `SHIPPED` | Có thông tin vận chuyển; đủ điều kiện xuất hàng; nhân viên có quyền |
-| `SHIPPED` | `ConfirmDelivery` | `DELIVERED` | Có bằng chứng hoàn tất giao hoặc xác nhận hợp lệ |
+| `DRAFT` | `SubmitOrder` | `SUBMITTED` | At least one line item; valid shipping info; user authorized |
+| `DRAFT` | `CancelOrder` | `CANCELLED` | Order owner or authorized actor |
+| `SUBMITTED` | `ConfirmPayment` | `PAID` | Trusted payment, matching order, matching amount, not already applied |
+| `SUBMITTED` | `CancelOrder` | `CANCELLED` | No successful payment or separate obligation requiring handling |
+| `PAID` | `ShipOrder` | `SHIPPED` | Shipping details present; eligible for fulfillment; authorized staff |
+| `SHIPPED` | `ConfirmDelivery` | `DELIVERED` | Delivery proof or valid confirmation |
 
-Trong mô hình này, `DRAFT → SHIPPED` là **không hợp lệ**, dù người gửi request tự đặt `status = "SHIPPED"`. Tương tự, `DELIVERED → DRAFT` không có trong đồ thị. Hoàn trả hàng hoặc hoàn tiền cần một quy trình riêng, không nên tự ý “quay lùi” trạng thái đơn bằng cách sửa cột.
+In this model, `DRAFT → SHIPPED` is **invalid**, even if a caller manually passes `status = "SHIPPED"`. Likewise, `DELIVERED → DRAFT` does not exist in the graph. Returns or refunds require their own workflow rather than arbitrarily "rewinding" the order status by overwriting the column.
 
-### Trạng thái cuối không có nghĩa dữ liệu được xóa
+### Terminal State Does Not Mean Deleted Data
 
-`CANCELLED` và `DELIVERED` là trạng thái cuối của **quy trình đơn hàng đang xét**. Bản ghi đơn hàng có thể vẫn cần được giữ lại để tra cứu, kế toán, đối soát, kiểm toán hoặc xử lý yêu cầu hỗ trợ. Hủy nghiệp vụ và xóa dữ liệu vật lý là hai thao tác khác nhau.
+`CANCELLED` and `DELIVERED` are terminal states of **the order workflow under consideration**. Order records often must still be retained for lookup, accounting, reconciliation, auditing, or support requests. Business cancellation and physical data deletion are two different operations.
 
-## 4. Khi nào một thay đổi được phép lưu?
+## 4. When Is a Change Allowed to Persist?
 
-Có thể biểu diễn điều kiện ở mức khái niệm:
+We can express the conditions conceptually:
 
 ~~~text
-Cho phép chuyển =
-    trạng thái nguồn hợp lệ
-    AND lệnh có trong tập chuyển cho phép
-    AND tác nhân có quyền
-    AND guard nghiệp vụ thỏa
-    AND dữ liệu đích giữ đúng bất biến
+Transition permitted =
+    valid source state
+    AND command in allowed transitions
+    AND actor authorized
+    AND business guards satisfied
+    AND target data preserves invariants
 
-Lưu thành công =
-    thay đổi hợp lệ được áp dụng nguyên tử
-    AND không có xung đột đồng thời chưa giải quyết
-    AND thao tác được xác nhận theo hợp đồng lưu trữ
+Persist succeeded =
+    valid change applied atomically
+    AND no unresolved concurrency conflict
+    AND operation confirmed per storage contract
 ~~~
 
-Đây là hai lớp điều kiện **liên quan nhưng không đồng nhất**. Kiểm tra trước rồi mới gọi `save` vẫn có thể sai nếu dữ liệu đã thay đổi trong khoảng giữa hai bước; vì thế, tầng persistence phải bảo vệ lại các điều kiện quan trọng tại thời điểm ghi.
+These are two **related yet distinct** layers of conditions. Checking beforehand and then calling `save` can still fail correctness if data changed between the two steps; thus, the persistence layer must re-enforce critical conditions at write time.
 
-### 4.1. Trạng thái nguồn và lệnh hợp lệ
+### 4.1. Valid Source State and Command
 
-Đầu tiên, phải xác nhận bản ghi **thực sự** đang ở trạng thái cho phép. Ví dụ, `ConfirmPayment` chỉ áp dụng cho đơn `SUBMITTED` trong mô hình này. Không được tin vào trạng thái do client gửi lên; hãy đọc hoặc kiểm tra trực tiếp trạng thái hiện hành của nguồn dữ liệu chính.
+First, confirm the record is **actually** in an allowed state. For instance, `ConfirmPayment` applies only to `SUBMITTED` orders in this model. Do not trust a status sent by the client; read or check the authoritative data source's current state directly.
 
-### 4.2. Quyền của tác nhân
+### 4.2. Actor Authorization
 
-Một khách hàng chỉ được thao tác trên đơn hàng mình sở hữu, trừ khi có quyền đặc biệt. Nhân viên kho có thể được phép chuyển đơn sang `SHIPPED` nhưng không được tự ý xác nhận một khoản thanh toán. Quyền phải được kiểm tra phía server dựa trên thông tin định danh tin cậy, không dựa trên trường `isAdmin` do client tự gửi.
+A customer may only act on orders they own, unless granted special privileges. Warehouse staff may be allowed to transition an order to `SHIPPED` without being allowed to confirm payments. Permissions must be enforced server-side from trusted identity claims, never from an `isAdmin` field submitted by the client.
 
-### 4.3. Guard và dữ liệu cần thiết
+### 4.3. Guards and Required Data
 
-Khi đặt đơn, có thể yêu cầu danh sách hàng không rỗng, số lượng từng dòng lớn hơn 0, địa chỉ giao đủ thông tin và sản phẩm còn cho phép bán. Khi gửi hàng, có thể yêu cầu mã vận đơn và đã ghi nhận các bước kiểm tra trước xuất kho.
+Submitting an order may require a non-empty item list, positive line quantities, a complete shipping address, and active purchasable products. Shipping may require a tracking code and pre-dispatch checks.
 
-Không phải mọi guard đều nằm trên cùng một hàng database. Ví dụ, để gửi hàng có thể cần kiểm tra cả tồn kho, dòng hàng và quyền của nhân viên. Những thay đổi liên quan cần có ranh giới transaction nhất quán.
+Not all guards live on the same database row. For instance, shipping might need to check inventory, line items, and staff permissions. Related changes require consistent transaction boundaries.
 
-### 4.4. Bất biến sau chuyển trạng thái
+### 4.4. Post-Transition Invariants
 
-Ngay cả khi trạng thái mới nằm trong danh sách hợp lệ, dữ liệu vẫn có thể mâu thuẫn. Ví dụ, đơn `PAID` mà không có thông tin thanh toán được kiểm chứng là không đáng tin; đơn `SHIPPED` thiếu vận đơn có thể vi phạm chính sách giao vận.
+Even when the new status is in the allowed list, data can still be inconsistent. For example, a `PAID` order without verified payment information is untrustworthy; a `SHIPPED` order lacking a tracking reference may violate shipping policy.
 
-Các bất biến có thể được bảo vệ ở nhiều nơi: domain model, service, câu lệnh cập nhật có điều kiện, ràng buộc `CHECK`/`UNIQUE`/`FOREIGN KEY` trong database. Không phải tất cả quy tắc nghiệp vụ đều biểu diễn đầy đủ bằng một ràng buộc SQL.
+Invariants can be enforced at multiple places: domain models, services, conditional updates, and `CHECK`/`UNIQUE`/`FOREIGN KEY` constraints in the database. Not every business rule can be fully expressed as a single SQL constraint.
 
-### 4.5. Kiểm tra đồng thời tại thời điểm ghi
+### 4.5. Concurrency Checks at Write Time
 
-Hai request có thể cùng thấy đơn `SUBMITTED`. Request A muốn hủy, request B vừa xác nhận thanh toán. Nếu cả hai đọc rồi ghi thiếu điều kiện, trạng thái sau cùng phụ thuộc vào request ghi cuối cùng, có thể làm mất kết quả của request trước.
+Two requests may both see a `SUBMITTED` order. Request A wants to cancel; request B just confirmed payment. If both read and write without conditions, the final state depends on whichever writes last, potentially losing the earlier request's result.
 
-Do đó, **đã kiểm tra guard trong RAM** chưa đủ: cần khóa, kiểm tra version, cập nhật có điều kiện hoặc mức cô lập giao dịch phù hợp để bảo vệ điều kiện tại thời điểm ghi.
+Therefore, **checking guards in RAM** is not enough: locks, version checks, conditional updates, or appropriate transaction isolation levels are needed to protect preconditions at write time.
 
-## 5. Phân biệt dữ liệu hợp lệ về cấu trúc và chuyển trạng thái hợp lệ
+## 5. Distinguishing Structural Validity from Valid State Transitions
 
-Các tầng kiểm tra có vai trò khác nhau:
+Validation layers serve different roles:
 
-| Tầng kiểm tra | Ví dụ điều kiện | Kết quả khi vi phạm |
+| Validation Layer | Example Condition | Outcome on Violation |
 | --- | --- | --- |
-| Định dạng/kiểu | `orderId` là UUID, số lượng là số nguyên | Từ chối dữ liệu đầu vào |
-| Ràng buộc cơ sở dữ liệu | `status` thuộc tập cho phép; tổng tiền không âm | Database từ chối giá trị không hợp lệ |
-| Quy tắc vòng đời | `PAID` không được chuyển trực tiếp về `DRAFT` | Từ chối lệnh nghiệp vụ |
-| Quyền truy cập | Chỉ chủ đơn được sửa nháp của mình | Từ chối thao tác trái quyền |
-| Đồng thời | Version hiện tại đúng bằng version đã đọc | Phát hiện xung đột; không ghi đè âm thầm |
-| Tính duy nhất của tác động | Một event thanh toán không được cộng hai lần | Trả kết quả đã xử lý hoặc áp dụng quy tắc idempotency |
+| Format/type | `orderId` is a UUID, quantity is an integer | Reject input payload |
+| Database constraint | `status` in allowed set; total non-negative | Database rejects invalid values |
+| Lifecycle rules | `PAID` cannot transition directly back to `DRAFT` | Reject business command |
+| Access control | Only order owner may edit their draft | Reject unauthorized action |
+| Concurrency | Current version equals version read | Detect conflict; do not silently overwrite |
+| Effect uniqueness | A payment event must not be credited twice | Return already-processed result or apply idempotency rules |
 
-Ví dụ, ràng buộc `CHECK (status IN (...))` trong database chỉ bảo đảm giá trị thuộc danh sách trạng thái. Nó **không tự biết** rằng `DRAFT → PAID` là một bước nhảy không hợp lệ. Việc xác thực cạnh chuyển và guard cần được thực hiện trong logic nghiệp vụ và/hoặc câu lệnh ghi có điều kiện.
+For example, a database `CHECK (status IN (...))` constraint only guarantees values belong to the list of statuses. It **does not automatically know** that `DRAFT → PAID` is an illegal jump. Validating transition edges and guards must happen in business logic and/or conditional write statements.
 
-## 6. Quy tắc chỉnh sửa phụ thuộc trạng thái
+## 6. State-Dependent Editing Rules
 
-Không chỉ phép chuyển trạng thái, **những field được sửa** cũng thay đổi theo vòng đời:
+Beyond state transitions, **which fields may be edited** also evolves through the lifecycle:
 
-| Trạng thái | Có thể chỉnh sửa gì? | Điều nên hạn chế |
+| State | What Can Be Edited? | What Should Be Restricted |
 | --- | --- | --- |
-| `DRAFT` | Dòng hàng, số lượng, địa chỉ giao, ghi chú | Không cho sửa định danh hoặc trường thuộc người khác |
-| `SUBMITTED` | Một số thông tin hỗ trợ theo quy định; thao tác thanh toán/hủy hợp lệ | Không tự ý thay giá hoặc số lượng đã chốt |
-| `PAID` | Thông tin vận chuyển theo quyền và quy trình | Không tự ý sửa tổng tiền gốc hoặc chứng từ thanh toán |
-| `SHIPPED` | Cập nhật tiến độ giao qua sự kiện có xác thực | Không sửa dữ liệu đã dùng để ghi nhận giao vận |
-| `DELIVERED`/`CANCELLED` | Ghi chú, yêu cầu hỗ trợ, bản ghi điều chỉnh riêng | Không ghi đè lịch sử đã chốt bằng trạng thái nháp |
+| `DRAFT` | Line items, quantities, shipping address, notes | Disallow modifying identifiers or fields owned by others |
+| `SUBMITTED` | Selected support info per policy; valid pay/cancel actions | Disallow arbitrarily changing locked prices or quantities |
+| `PAID` | Shipping details per permissions and workflow | Disallow modifying original total or payment proof |
+| `SHIPPED` | Delivery progress updates via verified events | Disallow editing data already used for dispatch records |
+| `DELIVERED`/`CANCELLED` | Notes, support requests, separate adjustment records | Disallow overwriting finalized history with draft values |
 
-Một API kiểu `PATCH /orders/{id}` nhận mọi field mà client gửi rồi cập nhật nguyên bản ghi thường tạo rủi ro **mass assignment**: người gửi có thể tự đổi `status`, `totalMinor` hoặc `ownerId` ngoài các thao tác cho phép.
+An API like `PATCH /orders/{id}` that accepts any client-sent field and updates the whole record creates a **mass assignment** risk: callers might alter `status`, `totalMinor`, or `ownerId` outside allowed commands.
 
-Hướng tốt hơn là cung cấp các lệnh có ý nghĩa nghiệp vụ, ví dụ `UpdateDraftOrder`, `SubmitOrder`, `CancelOrder` hoặc `ConfirmPayment`, với tập trường đầu vào riêng. Kể cả khi sử dụng API PATCH, server vẫn phải kiểm tra danh sách field và quyền tương ứng.
+A better approach exposes business-meaningful commands such as `UpdateDraftOrder`, `SubmitOrder`, `CancelOrder`, or `ConfirmPayment`, each with its own input schema. Even with a PATCH API, the server must strictly whitelist fields and check permissions.
 
-### Phân biệt bản nháp và dữ liệu đã chốt
+### Distinguishing Drafts from Finalized Data
 
-Trong một số hệ thống, người dùng cần lưu nháp chưa hoàn chỉnh. Khi ấy, điều kiện để **lưu nháp** có thể nhẹ hơn điều kiện để **nộp/xác nhận**. Ví dụ:
+In some systems, users need to save incomplete drafts. In those cases, rules for **saving a draft** can be looser than rules for **submitting/confirming**. For instance:
 
-- Nháp có thể chưa có địa chỉ giao đầy đủ.
-- Khi chuyển sang `SUBMITTED`, địa chỉ và danh sách hàng phải hợp lệ.
-- Khi chuyển sang `PAID`, phải có bằng chứng thanh toán từ nguồn tin cậy.
+- A draft might omit a full shipping address.
+- When transitioning to `SUBMITTED`, the address and item list must be valid.
+- When transitioning to `PAID`, trusted payment proof must exist.
 
-Không nên áp dụng mọi guard của trạng thái cuối lên bản nháp, vì sẽ cản trở người dùng lưu công việc chưa hoàn thành. Tuy nhiên, những bất biến cơ bản như quyền sở hữu, định danh và kiểu dữ liệu vẫn phải được bảo vệ.
+Do not impose all final-state guards on drafts, as that prevents users from saving unfinished work. Still, fundamental invariants such as ownership, identity, and data types must always be protected.
 
-## 7. Hiện thực quy tắc bằng Java
+## 7. Implementing Rules in Java
 
-Ví dụ sau mô tả domain đơn hàng trên Java 17 trở lên. Một lệnh chuyển trạng thái **tạo ra trạng thái đề xuất mới**, nhưng chưa ghi vào database:
+The example below models an order domain on Java 17+. A transition method **produces a proposed new state**, without yet writing to the database:
 
 ~~~java
 import java.time.Instant;
@@ -201,14 +201,14 @@ record Order(
 
     Order submit(Instant at) {
         if (status != OrderStatus.DRAFT) {
-            throw new IllegalStateException("Chi don nhap moi duoc dat");
+            throw new IllegalStateException("Only draft orders can be submitted");
         }
         if (itemCount <= 0 || totalMinor < 0) {
             throw new IllegalArgumentException(
-                    "Don khong co hang hoac tong tien khong hop le");
+                    "Order has no items or invalid total amount");
         }
         if (at == null) {
-            throw new IllegalArgumentException("Thieu thoi diem dat");
+            throw new IllegalArgumentException("Submission timestamp is required");
         }
         return new Order(
                 id, customerId, OrderStatus.SUBMITTED,
@@ -217,9 +217,9 @@ record Order(
 }
 ~~~
 
-Phương thức `submit` trả về một bản sao mới với trạng thái `SUBMITTED` khi guard thỏa. Nếu trạng thái nguồn không phải `DRAFT`, nó phát sinh lỗi ngay ở domain. **Việc trả về object mới không có nghĩa dữ liệu đã được lưu thành công**.
+`submit` returns a new copy with status `SUBMITTED` when guards pass. If the source status is not `DRAFT`, it fails immediately in the domain. **Returning a new object does not mean the data has been persisted successfully.**
 
-Ứng dụng có thể dùng một hợp đồng repository:
+The application can use a repository contract:
 
 ~~~java
 import java.time.Instant;
@@ -230,7 +230,7 @@ import java.util.UUID;
 interface OrderRepository {
     Optional<Order> findById(UUID id);
 
-    // Chỉ trả true nếu chính xác một bản ghi đã chuyển trạng thái.
+    // Returns true only if exactly one record transitioned.
     boolean saveTransition(
             Order proposed,
             OrderStatus expectedStatus,
@@ -247,10 +247,10 @@ final class SubmitOrderService {
     void submit(UUID orderId, long actingCustomerId, Instant now) {
         Order current = repository.findById(orderId)
                 .orElseThrow(() -> new IllegalArgumentException(
-                        "Khong tim thay don"));
+                        "Order not found"));
 
         if (current.customerId() != actingCustomerId) {
-            throw new SecurityException("Khong co quyen dat don");
+            throw new SecurityException("Not authorized to submit order");
         }
 
         Order proposed = current.submit(now);
@@ -259,23 +259,23 @@ final class SubmitOrderService {
 
         if (!saved) {
             throw new ConcurrentModificationException(
-                    "Don da thay doi, can tai lai trang thai");
+                    "Order changed concurrently; reload state required");
         }
     }
 }
 ~~~
 
-Mẫu này minh họa:
+This pattern illustrates:
 
-1. **Application service** điều phối request, danh tính và truy cập dữ liệu.
-2. **Domain** kiểm tra trạng thái nguồn và các guard nội tại.
-3. **Repository** chịu trách nhiệm lưu chuyển trạng thái với điều kiện chống ghi đè.
+1. **Application service** coordinating requests, identity, and data access.
+2. **Domain** validating source state and intrinsic guards.
+3. **Repository** persisting transitions with overwrite-prevention conditions.
 
-Ví dụ cố ý đơn giản: chưa triển khai xử lý nhiều dòng hàng, khóa tài nguyên kho, kiểm tra chính sách giá hoặc thanh toán. Nếu các guard phụ thuộc vào nhiều bản ghi, chỉ kiểm tra trên object cũ có thể không đủ; cần bảo vệ việc đọc, quyết định và ghi trong cùng transaction hoặc dùng cơ chế kiểm soát đồng thời tương đương.
+The example is intentionally simplified: it omits multi-line handling, inventory locking, pricing policy verification, and payment checks. When guards span multiple records, checking only a previously read object is insufficient; protect reading, deciding, and writing inside the same transaction or use equivalent concurrency control.
 
-## 8. Ghi có điều kiện và optimistic locking trong SQL
+## 8. Conditional Writes and Optimistic Locking in SQL
 
-Giả sử bảng đơn hàng có lược đồ đơn giản theo cú pháp PostgreSQL:
+Suppose the orders table uses a simple schema in PostgreSQL syntax:
 
 ~~~sql
 CREATE TABLE orders (
@@ -303,9 +303,9 @@ CREATE TABLE orders (
 );
 ~~~
 
-Các ràng buộc này bảo vệ một phần dữ liệu bất kể lệnh ghi đến từ API nào. Chúng **không kiểm tra đầy đủ lịch sử chuyển trạng thái** và không chứng minh thanh toán thực sự hợp lệ. Việc xác minh thanh toán phải nằm trong một quy trình được thiết kế riêng.
+These constraints protect part of the data regardless of which API issues the write. They **do not validate full transition history** and do not prove a payment was genuinely valid. Payment verification must reside in a dedicated workflow.
 
-Để thực hiện `DRAFT → SUBMITTED`, repository có thể dùng một lệnh cập nhật có điều kiện:
+To execute `DRAFT → SUBMITTED`, the repository can issue a conditional update:
 
 ~~~sql
 UPDATE orders
@@ -319,75 +319,75 @@ WHERE id = :orderId
   AND item_count > 0;
 ~~~
 
-Các tên có tiền tố `:` là tham số ở lớp truy cập dữ liệu, ví dụ được bind bằng `PreparedStatement`/framework. Đây không phải câu SQL có thể chạy nguyên xi trong mọi SQL console.
+Names prefixed with `:` denote data-access layer parameters, e.g., bound via `PreparedStatement` or a framework. This is not SQL meant to run verbatim in every SQL console.
 
-Sau câu lệnh, **số hàng cập nhật** là thông tin quan trọng:
+After the statement, the **updated row count** is vital information:
 
-- **1 hàng:** chuyển trạng thái đã được áp dụng ở mức statement; nếu đang trong transaction, còn phải commit thành công.
-- **0 hàng:** bản ghi không tồn tại, sai chủ sở hữu, nguồn không phải `DRAFT`, version đã đổi hoặc guard không thỏa. Ứng dụng cần đọc/đánh giá lại để phản hồi chính xác theo quyền truy cập.
-- **Lỗi database/timeout:** chưa thể khẳng định thành công hay thất bại chỉ dựa trên việc có ngoại lệ; cần xử lý theo ngữ cảnh transaction và kết quả commit.
+- **1 row:** the transition applied at the statement level; if inside a transaction, it must still commit successfully.
+- **0 rows:** the record does not exist, wrong owner, source is not `DRAFT`, version changed, or a guard failed. The application must re-read/re-evaluate to respond accurately per access controls.
+- **Database error/timeout:** you cannot assert success or failure solely from catching an exception; handle according to transaction context and commit outcome.
 
-Điều kiện `status = 'DRAFT' AND version = :expectedVersion` là một ví dụ của **optimistic concurrency control**. Nếu hai request cùng đọc version 4, request đầu ghi và tăng lên 5 thì request thứ hai không thể âm thầm ghi đè dựa trên version 4.
+The condition `status = 'DRAFT' AND version = :expectedVersion` is an example of **optimistic concurrency control**. If two requests both read version 4, the first writes and increments to 5, preventing the second from silently overwriting based on version 4.
 
-### Khi thay đổi dòng hàng song song
+### When Line Items Change Concurrently
 
-Trong ví dụ, `item_count` nằm ngay trên hàng đơn và được kiểm tra bằng `UPDATE`. Nếu dữ liệu thực tế được chuẩn hóa thành bảng `order_items` riêng, cần bảo vệ cả các thay đổi dòng hàng cùng với việc nộp đơn. Một cách là mọi thao tác sửa dòng hàng đều khóa hàng `orders` cha và chỉ được thực hiện khi đơn đang `DRAFT`. Khi nộp đơn, transaction dùng cùng quy ước khóa đó rồi kiểm tra lại các điều kiện.
+In the example, `item_count` sits directly on the order row and is checked by `UPDATE`. If real data is normalized into a separate `order_items` table, line-item edits must also be coordinated with order submission. One approach has all line-item modifications lock the parent `orders` row and execute only while the order is `DRAFT`. Upon submission, the transaction uses the same locking convention and re-validates all conditions.
 
-Chỉ thêm trường `version` vào `orders` sẽ **không đủ** nếu một luồng khác sửa `order_items` mà không khóa hoặc tăng version của aggregate tương ứng.
+Simply adding a `version` column to `orders` is **insufficient** if another thread modifies `order_items` without locking or incrementing the corresponding aggregate version.
 
-## 9. Transaction: quyết định và ghi phải cùng một đơn vị
+## 9. Transactions: Decision and Write Must Form One Unit
 
-Nếu một chuyển trạng thái tạo ra nhiều tác động, các thay đổi liên quan cần được đồng bộ. Ví dụ khi xác nhận đặt đơn, hệ thống có thể phải:
+When a transition causes multiple effects, related updates must stay synchronized. For example, confirming an order might require:
 
-1. Kiểm tra đơn vẫn là `DRAFT` và có dòng hàng hợp lệ.
-2. Chốt giá theo quy tắc, giữ hoặc trừ tồn kho theo thiết kế.
-3. Cập nhật đơn thành `SUBMITTED`.
-4. Ghi sự kiện nghiệp vụ để thành phần khác xử lý.
+1. Verifying the order is still `DRAFT` with valid line items.
+2. Locking prices per rules and reserving or deducting inventory per design.
+3. Updating the order to `SUBMITTED`.
+4. Recording a business event for other components to process.
 
-Nếu chỉ thành công bước 3 nhưng thất bại bước 2, dữ liệu có thể mâu thuẫn. Hướng giải quyết thường là transaction database cùng các ràng buộc bảo vệ tồn kho. Ví dụ logic dưới đây là **mã giả**, không phải script SQL có thể chạy độc lập:
+If step 3 succeeds while step 2 fails, data becomes inconsistent. The usual solution is a database transaction paired with inventory-protecting constraints. The logic below is **pseudocode**, not a standalone runnable SQL script:
 
 ~~~text
 BEGIN TRANSACTION
-    khóa/kiểm tra các bản ghi liên quan
-    xác thực guard và quyền từ dữ liệu tin cậy
-    cập nhật tồn kho bằng thao tác có điều kiện
-    cập nhật đơn nếu trạng thái/version vẫn hợp lệ
-    ghi outbox event trong cùng database nếu cần
+    lock/inspect related records
+    validate guards and permissions from trusted data
+    update inventory via conditional operation
+    update order if status/version remain valid
+    write outbox event in the same database if needed
 COMMIT
 
-Nếu bước bắt buộc thất bại:
+If any mandatory step fails:
     ROLLBACK
 ~~~
 
-Nếu giao dịch rollback thì không nên công bố rằng trạng thái đã thay đổi. Đồng thời, **transaction database không tự đưa một cuộc gọi mạng bên ngoài vào cùng một giao dịch nguyên tử**. Ví dụ, gửi email hoặc gọi cổng thanh toán ngay giữa transaction có thể dẫn đến thông báo đã gửi nhưng dữ liệu bị rollback.
+If the transaction rolls back, never announce that the status changed. Also, **a database transaction does not automatically wrap external network calls into the same atomic transaction**. Sending an email or calling a payment gateway mid-transaction can result in notifications being sent while data rolls back.
 
-Một kỹ thuật phổ biến là **transactional outbox**: cập nhật dữ liệu nghiệp vụ và ghi bản ghi outbox trong cùng transaction; một worker gửi thông điệp từ outbox sau đó. Đầu nhận phải hỗ trợ xử lý lặp vì thông điệp có thể được gửi lại. Khi quy trình trải qua nhiều dịch vụ, cần thiết kế state machine và cơ chế bù trừ cho từng bước.
+A common pattern is the **transactional outbox**: update business data and write an outbox record in the same transaction; a worker sends messages from the outbox afterward. Recipients must handle duplicate delivery because messages may be redelivered. When workflows span multiple services, design explicit state machines and compensating actions for each step.
 
-### Mức cô lập không thay thế quy tắc nghiệp vụ
+### Isolation Levels Do Not Replace Business Rules
 
-Các mức `READ COMMITTED`, `REPEATABLE READ`, `SERIALIZABLE` giải quyết những hiện tượng đồng thời khác nhau tùy hệ quản trị. Không nên giả định bật transaction hoặc dùng mức cô lập mặc định là đủ. Ví dụ, các điều kiện như “không được đặt vượt chỗ”, “không thanh toán trùng” hoặc “không phát sinh hai vận đơn” vẫn cần ràng buộc, câu lệnh có điều kiện và đôi khi cần khóa/serializable transaction.
+`READ COMMITTED`, `REPEATABLE READ`, and `SERIALIZABLE` address different concurrency anomalies depending on the DBMS. Never assume turning on transactions or relying on the default isolation level suffices. Rules like "do not overbook," "do not double-charge," or "do not generate two shipments" still require constraints, conditional statements, and sometimes locking or serializable transactions.
 
-## 10. Idempotency: xử lý yêu cầu bị gửi lại
+## 10. Idempotency: Handling Re-Sent Requests
 
-Trong hệ thống thực tế, một request có thể bị gửi hai lần vì người dùng nhấn nhiều lần, client retry hoặc một message được phân phối lại. Nếu thao tác mang ý nghĩa **tạo thêm** hoặc **ghi nhận tiền**, xử lý hai lần có thể gây tác động nghiêm trọng.
+In real systems, requests can arrive twice due to repeated user clicks, client retries, or message redelivery. When an operation means **create another** or **record money**, executing twice can cause serious damage.
 
-Ví dụ: cổng thanh toán gửi cùng một sự kiện `payment_succeeded` hai lần. Ứng dụng phải kiểm tra:
+For example: a payment gateway sends the same `payment_succeeded` event twice. The application must verify:
 
-- Sự kiện có đến từ nguồn đáng tin cậy, đã được xác thực hay chưa?
-- `providerEventId` có được xử lý thành công trước đó không?
-- Số tiền, đơn vị tiền và mã đơn có khớp với thông tin đơn hàng không?
-- Đơn hiện tại còn ở trạng thái `SUBMITTED` không?
-- Nếu đơn đã bị hủy trước khi sự kiện đến thì cần xử lý thanh toán trễ như thế nào?
+- Did the event come from a trusted, authenticated source?
+- Was `providerEventId` already processed successfully?
+- Do amount, currency, and order reference match the order's details?
+- Is the order still in `SUBMITTED` state?
+- If the order was cancelled before the event arrived, how should late payment be handled?
 
-Một thiết kế có thể lưu `provider_event_id` với ràng buộc duy nhất, đồng thời cập nhật trạng thái đơn trong **cùng transaction**. Khi event trùng đến, trả kết quả “đã xử lý” theo bản ghi đã tồn tại, thay vì thực hiện lại tác động.
+One design stores `provider_event_id` with a unique constraint while updating order status in the **same transaction**. When a duplicate event arrives, return the "already processed" outcome based on the existing record rather than repeating the effect.
 
-Không nên coi mã event do client tùy ý đặt là bằng chứng thanh toán. Chỉ sau khi xác minh với nguồn đáng tin cậy, ứng dụng mới được ghi nhận `PAID`. Nếu một event thanh toán tới sau khi đơn đã `CANCELLED`, không được tự ép đơn trở lại `PAID`; hãy áp dụng quy trình đối soát/hoàn tiền được định nghĩa riêng.
+Never treat a client-supplied arbitrary event ID as proof of payment. Only after verifying with a trusted source may the application record `PAID`. If a payment event arrives after the order is already `CANCELLED`, never force the order back to `PAID` automatically; follow a separately defined reconciliation/refund workflow.
 
-**Idempotency** cũng giúp khi kết quả commit không rõ. Nếu kết nối đứt đúng sau khi gửi `COMMIT`, hệ thống có thể đã lưu dữ liệu dù client nhận timeout. Thay vì tạo đơn mới với ID khác, có thể dùng cùng mã yêu cầu để tra cứu trạng thái và quyết định có cần tiếp tục hay không.
+**Idempotency** also helps when commit outcomes are unknown. If the connection drops right after sending `COMMIT`, the system may have persisted the data even though the client sees a timeout. Instead of creating a new order with another ID, reuse the same request key to look up status and decide whether to proceed.
 
-## 11. Ghi lịch sử thay đổi và audit
+## 11. Recording Change History and Auditing
 
-Cột `status` hiện tại chỉ trả lời **đơn đang ở trạng thái nào**. Để biết **ai**, **khi nào**, **vì sao** đã chuyển trạng thái, có thể cần một bảng lịch sử:
+The current `status` column only answers **which state the order is in now**. To know **who**, **when**, and **why** it transitioned, you may need a history table:
 
 ~~~sql
 CREATE TABLE order_status_history (
@@ -401,55 +401,55 @@ CREATE TABLE order_status_history (
 );
 ~~~
 
-Khi transition thành công, ứng dụng ghi một bản ghi lịch sử **trong cùng transaction** với cập nhật `orders`. Với thao tác nhạy cảm, có thể lưu thêm định danh request, loại tác nhân, nguồn sự kiện và bằng chứng có thể đối soát. Cần giới hạn dữ liệu cá nhân trong log lịch sử và phân quyền xem lịch sử.
+Upon a successful transition, the application inserts a history record **in the same transaction** as the `orders` update. For sensitive actions, also capture request ID, actor type, event source, and reconcilable evidence. Limit personal data inside history logs and enforce read permissions on history.
 
-| Thông tin | Tác dụng |
+| Field | Purpose |
 | --- | --- |
-| `from_status`, `to_status` | Cho biết đường chuyển đã được thực hiện |
-| `actor_id` | Hỗ trợ kiểm toán quyền và xử lý sự cố |
-| `occurred_at` | Cung cấp mốc thời gian nghiệp vụ |
-| `reason` | Giải thích hành động như hủy đơn |
-| `event_id` hoặc `request_id` | Hỗ trợ truy vết, chống xử lý trùng |
+| `from_status`, `to_status` | Shows the transition edge executed |
+| `actor_id` | Supports permission audits and incident investigation |
+| `occurred_at` | Provides the business timestamp |
+| `reason` | Explains actions such as order cancellation |
+| `event_id` or `request_id` | Supports tracing and duplicate-processing prevention |
 
-Lịch sử thao tác, domain events và event sourcing là các khái niệm có liên quan nhưng không hoàn toàn giống nhau. Chỉ thêm bảng audit **không tự biến** hệ thống thành event-sourced system. Nếu trạng thái hiện tại được tái dựng từ chuỗi sự kiện, yêu cầu về thứ tự, version, schema sự kiện và replay sẽ nghiêm ngặt hơn.
+Action history, domain events, and event sourcing are related yet distinct concepts. Adding an audit table **does not automatically make** a system event-sourced. If current state is rebuilt from an event stream, requirements around ordering, versioning, event schemas, and replay are significantly stricter.
 
-## 12. Trạng thái trong ứng dụng Java và trạng thái đã commit
+## 12. State in Java Applications vs. Committed State
 
-Trong Java, một object có thể mang `OrderStatus.PAID` sau khi mã nguồn gán hoặc dựng một bản sao mới, trong khi database vẫn ở `SUBMITTED`. Sự khác biệt này có thể xuất hiện khi:
+In Java, an object may hold `OrderStatus.PAID` after code assigns it or builds a new copy, while the database remains at `SUBMITTED`. This gap arises when:
 
-- Ứng dụng mới cập nhật object nhưng chưa gọi repository.
-- ORM đã phát hiện field thay đổi nhưng chưa `flush`.
-- SQL đã được gửi nhưng transaction chưa `commit`.
-- Giao dịch bị rollback.
-- Commit thành công nhưng ứng dụng chưa nhận phản hồi do mất kết nối.
+- The application updated the object without calling the repository yet.
+- The ORM detected dirty fields without flushing yet.
+- SQL was sent, but the transaction has not committed yet.
+- The transaction rolled back.
+- Commit succeeded, yet the application lost connection before receiving the response.
 
-Trong JPA/Hibernate, `flush` đồng bộ thay đổi trong persistence context thành thao tác SQL, **không đồng nghĩa** commit thành công và không bảo đảm tác động đã được những transaction khác nhìn thấy. Cần kiểm tra ranh giới transaction của framework và không phát thông báo thành công dựa trên object trong RAM trước khi hoàn tất cam kết của hệ thống.
+In JPA/Hibernate, `flush` synchronizes persistence-context changes to SQL operations; **it does not mean** commit succeeded and does not guarantee effects are visible to other transactions. Inspect your framework's transaction boundaries and never emit success notifications based on in-RAM objects before system commitments complete.
 
-Đối với một workflow bất đồng bộ, API có thể trả về trạng thái **đã tiếp nhận để xử lý**, nhưng phải diễn đạt đúng cam kết: “đã nhận yêu cầu” khác với “đơn đã được thanh toán” hoặc “đơn đã được gửi đi”. Có thể lưu trạng thái xử lý trung gian riêng để client tra cứu tiến độ.
+For asynchronous workflows, an API can return **accepted for processing**, provided it states the commitment accurately: "request received" differs from "order paid" or "order shipped." Persist separate intermediate processing state so clients can poll progress.
 
-## 13. Khi nào cần từ chối, thử lại hoặc báo xung đột?
+## 13. When to Reject, Retry, or Report a Conflict?
 
-| Tình huống | Cách xử lý hợp lý |
+| Scenario | Appropriate Handling |
 | --- | --- |
-| Dữ liệu đầu vào thiếu hoặc sai kiểu | Từ chối và nêu trường không hợp lệ |
-| Người dùng không có quyền trên đơn | Từ chối theo chính sách phân quyền |
-| Lệnh không có cạnh transition | Từ chối như một xung đột trạng thái/nghiệp vụ |
-| Guard không thỏa dù trạng thái nguồn phù hợp | Nêu điều kiện cần bổ sung hoặc xử lý nghiệp vụ tương ứng |
-| Version không khớp, hàng đã bị cập nhật | Nạp lại trạng thái; báo xung đột hoặc thử lại có giới hạn nếu thao tác an toàn |
-| Deadlock hoặc lỗi giao dịch được DB đánh dấu có thể thử lại | Rollback, bắt đầu transaction mới và retry có giới hạn |
-| Mất kết nối gần thời điểm commit | Không suy diễn kết quả; tra cứu theo định danh ổn định trước khi gửi lại |
-| Event đã xử lý thành công được gửi lại | Trả kết quả đã xử lý theo cơ chế idempotency |
-| Có sự kiện muộn trái với trạng thái hiện tại | Áp dụng quy trình đối soát/bù trừ; không bỏ qua hay ghi đè tùy tiện |
+| Input missing or wrong type | Reject and indicate invalid fields |
+| User lacks permission on order | Reject per authorization policy |
+| Command has no valid transition edge | Reject as a state/business conflict |
+| Guards fail even though source state matches | State missing conditions or run corresponding business flow |
+| Version mismatch; row updated concurrently | Reload state; report conflict or bounded retry if safe |
+| Deadlock or DB-flagged retryable transaction error | Roll back, start a fresh transaction, and retry with bounds |
+| Connection drop near commit time | Do not guess outcome; look up by stable ID before resending |
+| Successfully processed event redelivered | Return processed result via idempotency mechanism |
+| Late event conflicts with current state | Run reconciliation/compensation workflow; never ignore or blindly overwrite |
 
-Ở HTTP API, có thể chọn `400` cho dữ liệu sai cấu trúc, `403` cho thiếu quyền, `404` cho tài nguyên không tồn tại, và `409` cho xung đột trạng thái hoặc version. Cách ánh xạ còn phụ thuộc quy ước API và yêu cầu tránh làm lộ sự tồn tại của dữ liệu người khác. Quan trọng hơn mã HTTP là **phản hồi đúng lý do, không tạo ảo giác thao tác đã được ghi thành công**.
+In HTTP APIs, you might use `400` for malformed input, `403` for insufficient permissions, `404` for nonexistent resources, and `409` for state or version conflicts. Exact mapping depends on API conventions and avoiding leaking the existence of others' data. More important than HTTP status codes is **reporting the true reason without creating the illusion that an operation was persisted**.
 
-### Retry chỉ an toàn khi biết tác động có thể lặp
+### Retries Are Safe Only When Effects Are Repeatable
 
-Đọc dữ liệu thông thường có thể retry dễ hơn thao tác thanh toán hoặc xuất kho. Nếu thử lại vì xung đột, phải **đọc lại trạng thái mới** và đánh giá guard lần nữa. Không được đơn giản lặp câu lệnh với version cũ hoặc ghi đè theo giá trị request đầu tiên.
+Ordinary reads are easier to retry than payments or inventory deductions. When retrying due to conflict, you must **re-read fresh state** and re-evaluate guards. Never blindly repeat a statement with a stale version or overwrite using the original request's values.
 
-## 14. Chuyển trạng thái tự động, timeout và dữ liệu cũ
+## 14. Automatic Transitions, Timeouts, and Stale Data
 
-Không phải mọi transition do người dùng nhấn nút. Một đơn `SUBMITTED` có thể tự hủy sau một thời hạn thanh toán nếu quy tắc cho phép. Một tác vụ định kỳ có thể làm:
+Not every transition comes from a user clicking a button. A `SUBMITTED` order may auto-cancel after a payment deadline if policy permits. A scheduled job might run:
 
 ~~~sql
 UPDATE orders
@@ -459,58 +459,58 @@ WHERE status = 'SUBMITTED'
   AND submitted_at < :cutoff;
 ~~~
 
-Đây là ví dụ **đơn giản hóa**. Trong thực tế còn cần kiểm tra trạng thái thanh toán, chính sách gia hạn, việc đã có khoản thanh toán đang chờ xử lý và sự cạnh tranh với webhook. Nếu chỉ dựa vào thời gian, một job có thể hủy đơn đúng lúc thanh toán được xác nhận ở hệ thống khác.
+This is a **simplified** example. Production systems must also check payment status, grace-period policies, pending payment attempts, and races with incoming webhooks. Relying purely on time lets a job cancel an order right as payment is confirmed externally.
 
-Giải pháp phải đặt các điều kiện quan trọng trong cùng ranh giới transaction/khóa, hoặc phối hợp qua workflow được thiết kế để xử lý sự kiện muộn. Tác vụ chạy theo lịch cần idempotent, có khả năng tiếp tục sau restart và ghi dấu kết quả để theo dõi.
+The solution must place critical conditions inside the same transaction/lock boundary, or coordinate via a workflow designed for late events. Scheduled jobs must be idempotent, resumable after restarts, and record execution outcomes for monitoring.
 
-**Thời gian nghiệp vụ** cũng cần được định nghĩa: mốc thời gian lấy từ đồng hồ đáng tin cậy của hệ thống, sử dụng UTC khi lưu nếu phù hợp, và xác định rõ quy tắc hết hạn. Không nên lấy thời gian client tự gửi để quyết định một quyền lợi có thể bị lợi dụng.
+**Business time** also needs clear definition: take timestamps from a trusted system clock, store in UTC when appropriate, and specify exact expiration rules. Never trust client-supplied timestamps to decide privileges that could be abused.
 
-## 15. Thay đổi quy tắc khi hệ thống đã có dữ liệu
+## 15. Changing Rules When Data Already Exists
 
-Một trạng thái mới như `PAYMENT_PENDING` có thể được thêm vào giữa `SUBMITTED` và `PAID`. Khi đó, đội phát triển cần xem xét:
+Suppose a new `PAYMENT_PENDING` state is introduced between `SUBMITTED` and `PAID`. The team must evaluate:
 
-1. **Dữ liệu cũ:** những đơn hiện đang `SUBMITTED` sẽ được xử lý như thế nào?
-2. **Schema:** danh sách trạng thái hợp lệ trong constraint, enum và mapping phải được cập nhật an toàn.
-3. **Phiên bản ứng dụng:** trong lúc triển khai nhiều instance, phiên bản cũ có hiểu trạng thái mới hay không?
-4. **Điều kiện transition:** command và guard thay đổi thế nào?
-5. **Sự kiện và lịch sử:** consumer cũ có xử lý được event mới? Có cần schema version?
-6. **Kiểm thử và vận hành:** có thể rollback bản phát hành mà không làm dữ liệu không đọc được không?
+1. **Existing data:** how will orders currently in `SUBMITTED` be handled?
+2. **Schema:** valid state lists in constraints, enums, and mappings must be updated safely.
+3. **Application versions:** during rolling deployments across instances, do older instances understand the new state?
+4. **Transition conditions:** how do commands and guards change?
+5. **Events and history:** can older consumers process new events? Is schema versioning needed?
+6. **Testing and operations:** can the release be rolled back without making data unreadable?
 
-Thông thường nên triển khai thay đổi theo các giai đoạn tương thích: cho phép đọc dữ liệu mới, cập nhật schema và migration, rồi kích hoạt đường ghi mới. Với trạng thái mang nghĩa pháp lý hoặc tài chính, không nên “sửa cho đúng” bằng cách đổi thẳng giá trị trong database mà thiếu lịch sử và đối soát.
+Typically, roll out changes in compatible phases: support reading the new state, update schemas and migrations, then enable the new write path. For legally or financially meaningful states, never "fix" data by directly editing database columns without history and reconciliation.
 
-## 16. Tình huống tự luyện
+## 16. Practice Scenarios
 
-**Tình huống A — Nộp đơn hai lần.** Hai request cùng đọc đơn `DRAFT` version 7 rồi đều gọi `SubmitOrder`. Request đầu cập nhật thành `SUBMITTED` version 8. Request thứ hai phải trả gì? Vì sao kiểm tra `status` trong Java trước khi lưu chưa đủ?
+**Scenario A — Submitting an order twice.** Two requests both read a `DRAFT` order at version 7 and both call `SubmitOrder`. The first updates to `SUBMITTED` version 8. What should the second request return? Why is checking `status` in Java before saving insufficient?
 
-**Gợi ý:** Lệnh cập nhật có điều kiện `WHERE status = 'DRAFT' AND version = 7` của request thứ hai tác động 0 hàng; ứng dụng tra cứu lại và xử lý như xung đột hoặc cùng một yêu cầu đã được thực hiện nếu có cơ chế idempotency phù hợp.
+**Hint:** The second request's conditional update `WHERE status = 'DRAFT' AND version = 7` affects 0 rows; the application re-queries and handles it as a conflict—or as the same already-executed request if a suitable idempotency mechanism is in place.
 
-**Tình huống B — Hủy trong lúc thanh toán.** Đơn đang `SUBMITTED`. Một tác vụ định kỳ muốn hủy vì quá hạn; cùng lúc có webhook báo thanh toán thành công. Hãy đề xuất quy tắc quyết định chuyển sang `CANCELLED` hoặc `PAID` và cách bảo vệ quy tắc ấy khi hai xử lý cạnh tranh.
+**Scenario B — Cancelling during payment.** An order is `SUBMITTED`. A scheduled job tries to cancel it due to expiration at the exact same moment a webhook reports payment success. Propose a decision rule for transitioning to `CANCELLED` vs. `PAID` and how to protect that rule under concurrent execution.
 
-**Gợi ý:** Cần xác định mốc chốt thời gian, trạng thái thanh toán đáng tin cậy, thứ tự hoặc điều phối thao tác, điều kiện cập nhật trong transaction và quy trình đối soát khoản thanh toán đến muộn.
+**Hint:** Define cutoff timestamps, authoritative payment state, operation ordering or coordination, transactional update conditions, and a reconciliation workflow for late-arriving payments.
 
-**Tình huống C — Nháp chưa hoàn chỉnh.** Người dùng lưu đơn nháp không có địa chỉ giao. Có nên từ chối không? Khi họ nộp đơn thì sao?
+**Scenario C — Incomplete draft.** A user saves a draft order without a shipping address. Should it be rejected? What about when they submit the order?
 
-**Gợi ý:** Có thể cho lưu bản nháp thiếu một số thông tin; khi chuyển sang `SUBMITTED` phải thực hiện guard kiểm tra những trường bắt buộc.
+**Hint:** Draft saves can allow partial details; transitioning to `SUBMITTED` must run guards verifying all required fields.
 
-**Tình huống D — Mất kết nối khi commit.** API gửi lệnh tạo đơn, sau đó mất kết nối mà không biết database đã commit chưa. Client retry với cùng `idempotencyKey`. Hệ thống cần lưu và tra cứu thông tin nào để không tạo hai đơn?
+**Scenario D — Connection drop at commit.** An API sends an order-creation command, then loses connectivity without knowing whether the database committed. The client retries with the same `idempotencyKey`. What must the system store and look up to avoid creating two orders?
 
-**Gợi ý:** Lưu khóa yêu cầu duy nhất gắn với kết quả nghiệp vụ trong cùng ranh giới giao dịch; khi retry, tìm kết quả đã xử lý trước khi tạo mới.
+**Hint:** Persist a unique request key linked to the business outcome within the same transaction boundary; on retry, check for the already-processed outcome before creating a new order.
 
-## 17. Checklist thiết kế chuyển trạng thái có persistence
+## 17. Checklist for Designing Persisted State Transitions
 
-- [ ] Đã vẽ hoặc mô tả rõ trạng thái, lệnh, cạnh chuyển và trạng thái kết thúc.
-- [ ] Đã phân biệt lưu nháp với xác nhận nghiệp vụ; quy tắc bắt buộc phụ thuộc từng giai đoạn.
-- [ ] Đã xác định guard, bất biến và quyền cho mỗi transition.
-- [ ] Không cho client sửa trực tiếp các field trạng thái, giá, quyền hoặc chủ sở hữu ngoài lệnh được phép.
-- [ ] Các điều kiện trọng yếu được bảo vệ lúc ghi, bằng version, cập nhật có điều kiện, khóa hoặc transaction.
-- [ ] Những thay đổi nhiều bản ghi có ranh giới nguyên tử và kế hoạch xử lý lỗi.
-- [ ] Đã xác định cách tránh xử lý lặp, tiếp nhận sự kiện muộn và xử lý commit không rõ kết quả.
-- [ ] Đã có cách ghi lịch sử chuyển trạng thái khi cần kiểm toán/truy vết.
-- [ ] Các quy tắc bảo mật, migration, backup và quyền đọc dữ liệu cũ đã được xem xét.
-- [ ] Phản hồi từ API phân biệt rõ từ chối nghiệp vụ, xung đột, lỗi hạ tầng và lưu thành công.
+- [ ] Clearly diagrammed or described states, commands, valid edges, and terminal states.
+- [ ] Distinguished draft persistence from business confirmation; mandatory rules depend on stage.
+- [ ] Identified guards, invariants, and permissions for every transition.
+- [ ] Prevented clients from directly modifying status, prices, permissions, or ownership outside allowed commands.
+- [ ] Protected critical preconditions at write time using versions, conditional updates, locks, or transactions.
+- [ ] Established atomic boundaries and error-handling plans for multi-record changes.
+- [ ] Defined mechanisms to prevent duplicate processing, handle late events, and resolve indeterminate commits.
+- [ ] Included transition history logging where auditing/traceability is required.
+- [ ] Reviewed security, migration, backup, and historical-read permissions.
+- [ ] Ensured API responses clearly separate business rejections, conflicts, infrastructure errors, and persisted successes.
 
-## 18. Tổng kết
+## 18. Summary
 
-Một thay đổi trạng thái **chỉ được phép lưu** khi lệnh phù hợp với vòng đời hiện tại, tác nhân được phép thực hiện, các guard được thỏa và trạng thái mới giữ đúng bất biến nghiệp vụ. Sau bước quyết định, hệ thống vẫn cần bảo vệ việc ghi trước cạnh tranh đồng thời, bảo đảm transaction phù hợp và chỉ báo thành công theo kết quả đã được xác nhận.
+A state change is **allowed to persist only** when the command matches the current lifecycle state, the actor is authorized, guards are satisfied, and the new state preserves business invariants. After making the decision, the system must still guard writes against concurrent races, ensure proper transactions, and report success only according to confirmed outcomes.
 
-Trong ứng dụng Java, sự phân tách **domain quyết định chuyển trạng thái**, **service điều phối quyền và quy trình**, **repository thực hiện cập nhật có điều kiện** tạo nền tảng để hệ thống dễ hiểu và đáng tin hơn. Các chủ đề sâu hơn về schema, chỉ mục, mức cô lập, lỗi kết nối, tiến hóa dữ liệu, bảo mật, sao lưu và tối ưu hiệu năng đều phục vụ mục tiêu chung: **lưu đúng những chuyển biến thực sự hợp lệ của nghiệp vụ, qua thời gian và qua sự cố**.
+In Java applications, separating **the domain that decides state transitions**, **the service that coordinates permissions and workflows**, and **the repository that executes conditional updates** builds a clearer, more trustworthy system. Deeper topics on schemas, indexes, isolation levels, connection errors, data evolution, security, backups, and performance all serve one goal: **persisting only genuinely valid business transitions, across time and across failures**.

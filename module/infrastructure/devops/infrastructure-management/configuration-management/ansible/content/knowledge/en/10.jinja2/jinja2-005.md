@@ -1,23 +1,23 @@
-# Xử lý `undefined`, `default`, `mandatory` và `omit` trong Jinja2 của Ansible
+# Handling `undefined`, `default`, `mandatory`, and `omit` in Ansible Jinja2
 
-Một playbook Ansible thường được dùng cho nhiều nhóm máy, môi trường và vai trò. Trong môi trường thử nghiệm, một số biến có thể không được cấu hình; trong production, một số biến lại bắt buộc phải có. Nếu mọi biến thiếu đều khiến playbook thất bại, việc tái sử dụng trở nên khó khăn. Nếu âm thầm thay thế tất cả bằng giá trị dự phòng, playbook có thể áp dụng cấu hình không đúng ý định.
+An Ansible playbook is often reused across many host groups, environments, and roles. In a test environment, some variables may not be configured; in production, certain variables must be strictly required. If every missing variable caused the playbook to fail, reuse would be difficult. If every missing variable were silently replaced with a fallback value, the playbook might apply an unintended configuration.
 
-Jinja2 và Ansible cung cấp bốn khái niệm cần phân biệt: **giá trị chưa được định nghĩa (`undefined`)**, bộ lọc **`default`** để sử dụng giá trị dự phòng, bộ lọc **`mandatory`** để yêu cầu khai báo biến và giá trị đặc biệt **`omit`** để không truyền một tham số tùy chọn cho module. Chọn đúng cơ chế giúp playbook, role và template rõ ràng, giảm lỗi khi tự động hóa nhiều máy và hạn chế việc truyền giá trị không hợp lệ cho module.
+Jinja2 and Ansible provide four concepts to distinguish: **undefined values (`undefined`)**, the **`default`** filter for supplying fallback values, the **`mandatory`** filter for requiring a variable to be declared, and the special **`omit`** value for omitting an optional module parameter. Choosing the right mechanism keeps playbooks, roles, and templates clear, reduces errors across multi-host automation, and avoids passing invalid values to modules.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt biến `undefined`, giá trị `null`, chuỗi rỗng, `false` và số `0`.
-- Kiểm tra biến bằng Jinja2 tests `is defined`, `is undefined` và `is none`.
-- Dùng `default(value)` và `default(value, true)` đúng ngữ nghĩa.
-- Dùng `mandatory` để báo lỗi khi biến bắt buộc chưa được cung cấp, đồng thời kiểm tra thêm tính hợp lệ của giá trị.
-- Dùng `default(omit)` để bỏ tham số module không được khai báo, giữ nguyên những giá trị hợp lệ như `false` hoặc `0`.
-- Vận dụng các cơ chế trên trong inventory, playbook, role, biến Jinja2 và một bài thực hành trên localhost.
+- Distinguish an `undefined` variable from `null`, an empty string, `false`, and `0`.
+- Inspect variables using the Jinja2 tests `is defined`, `is undefined`, and `is none`.
+- Use `default(value)` and `default(value, true)` with accurate semantics.
+- Use `mandatory` to fail when a required variable has not been provided, while also validating value correctness.
+- Use `default(omit)` to drop undeclared module parameters while preserving valid values like `false` or `0`.
+- Apply these mechanisms across inventory, playbooks, roles, Jinja2 variables, and a hands-on localhost lab.
 
-## 1. Hiểu chính xác `undefined`: biến không có giá trị được định nghĩa
+## 1. Understanding `undefined` Precisely: A Variable with No Defined Value
 
-Giả sử một play có các biến:
+Suppose a play defines these variables:
 
 ```yaml
 vars:
@@ -28,35 +28,35 @@ vars:
   service_owner: null
 ```
 
-Nếu không có nguồn biến nào khai báo `deploy_region`, thì `deploy_region` là **undefined**. Trái lại, năm biến ở ví dụ đều **được định nghĩa**, dù có giá trị `0`, `false`, `""` hoặc `null`.
+If no variable source declares `deploy_region`, then `deploy_region` is **undefined**. Conversely, all five variables in the example are **defined**, even though they hold `0`, `false`, `""`, or `null`.
 
-| Trạng thái | Ví dụ | `is defined` | `is none` | Ý nghĩa |
+| State | Example | `is defined` | `is none` | Meaning |
 | --- | --- | --- | --- | --- |
-| Undefined | `deploy_region` chưa xuất hiện ở nguồn biến nào | `false` | Không nên kiểm tra trực tiếp nếu chưa xác nhận tồn tại | Không có giá trị được định nghĩa. |
-| Null | `service_owner: null` | `true` | `true` | Biến tồn tại nhưng mang giá trị null. |
-| Chuỗi rỗng | `description: ""` | `true` | `false` | Biến tồn tại và là chuỗi có độ dài 0. |
-| Boolean false | `enabled: false` | `true` | `false` | Biến tồn tại và chứa giá trị boolean `false`. |
-| Số 0 | `replicas: 0` | `true` | `false` | Biến tồn tại và chứa số `0`. |
-| Chuỗi bình thường | `app_name: "catalog"` | `true` | `false` | Biến tồn tại và có nội dung. |
+| Undefined | `deploy_region` does not appear in any variable source | `false` | Do not test directly before confirming existence | Has no defined value. |
+| Null | `service_owner: null` | `true` | `true` | Variable exists and carries a null value. |
+| Empty string | `description: ""` | `true` | `false` | Variable exists and is a zero-length string. |
+| Boolean false | `enabled: false` | `true` | `false` | Variable exists and holds boolean `false`. |
+| Number 0 | `replicas: 0` | `true` | `false` | Variable exists and holds number `0`. |
+| Regular string | `app_name: "catalog"` | `true` | `false` | Variable exists and has content. |
 
-Trong cấu hình Ansible thông thường, việc dùng một biến chưa định nghĩa trong biểu thức cần giá trị sẽ dẫn đến lỗi dựng template. Tuy nhiên, những phép kiểm tra như `is defined` hoặc bộ lọc `default` được thiết kế để xử lý chính tình huống này. Cách Ansible xử lý undefined còn chịu ảnh hưởng của thiết lập và phiên bản `ansible-core`; không nên dựa vào một cấu hình cho phép bỏ qua undefined để che lỗi logic.
+In a standard Ansible configuration, referencing an undefined variable in an expression that needs a value raises a templating error. However, checks like `is defined` and the `default` filter are specifically built to handle this situation. Ansible's behavior on undefined variables can also be affected by settings and `ansible-core` versions; do not rely on a configuration that ignores undefined variables to hide logic bugs.
 
-### 1.1. Dùng tests trước khi đọc dữ liệu tùy chọn
+### 1.1. Use Tests Before Reading Optional Data
 
 ```yaml
 tasks:
-  - name: Kiem tra bien co ton tai
+  - name: Check whether variables exist
     ansible.builtin.debug:
       msg:
-        - "deploy_region duoc khai bao: {{ deploy_region is defined }}"
-        - "service_owner la null: {{ service_owner is none }}"
-        - "description rong: {{ description == '' }}"
+        - "deploy_region is defined: {{ deploy_region is defined }}"
+        - "service_owner is null: {{ service_owner is none }}"
+        - "description is empty: {{ description == '' }}"
 ```
 
-`is defined` là test Jinja2 trả về boolean. Khi kiểm tra biến tùy chọn có thể là null, hãy dùng điều kiện kết hợp:
+`is defined` is a Jinja2 test returning a boolean. When checking an optional variable that may be null, combine conditions:
 
 ```yaml
-- name: In owner neu da khai bao va khong null
+- name: Print owner if defined and not null
   ansible.builtin.debug:
     msg: "Owner: {{ service_owner }}"
   when:
@@ -64,9 +64,9 @@ tasks:
     - service_owner is not none
 ```
 
-Trong `when`, biểu thức điều kiện được viết **không cần bọc toàn bộ bằng `{{ ... }}`**. Khi một biến chưa chắc tồn tại, tránh truy cập trực tiếp `variable.attribute` mà không có `default` hoặc kiểm tra phù hợp.
+In `when`, conditional expressions are written **without wrapping the entire expression in `{{ ... }}`**. When a variable might not exist, avoid directly accessing `variable.attribute` without `default` or an existence check.
 
-### 1.2. Undefined có thể xuất hiện ở nhiều cấp
+### 1.2. Undefined Can Occur at Multiple Levels
 
 ```yaml
 vars:
@@ -76,28 +76,28 @@ vars:
       host: db.internal
 ```
 
-`application` có tồn tại, nhưng `application.database.port` vẫn có thể undefined. Ngoài ra, `application.metrics` có thể chưa tồn tại, và bản thân `application` cũng có thể vắng mặt trong playbook khác.
+`application` exists, yet `application.database.port` can still be undefined. Likewise, `application.metrics` may not exist, and `application` itself may be absent in another playbook.
 
-Với Ansible hiện đại, có thể đặt `default` ở cuối chuỗi truy cập các thuộc tính chưa được định nghĩa:
+In modern Ansible, you can place `default` at the end of a chain accessing undefined attributes:
 
 ```yaml
-- name: Lay cong database neu chua co
+- name: Get database port if missing
   ansible.builtin.debug:
     msg: "{{ application.database.port | default(5432) }}"
 ```
 
-Kết quả là `5432` nếu `port` chưa được khai báo. Tuy nhiên, nếu một cấp trung gian được gán **null hoặc kiểu không phù hợp**, cách truy cập lồng nhau có thể không hoạt động như mong muốn. Với dữ liệu từ API hoặc biến tùy chọn phức tạp, kiểm tra kiểu mapping và dùng biểu thức truy cập an toàn có thể dễ bảo trì hơn.
+The result is `5432` if `port` is undeclared. However, if an intermediate level is set to **null or an incompatible type**, nested access may fail to behave as expected. For API payloads or complex optional structures, checking `is mapping` and using safe access expressions is easier to maintain.
 
-## 2. `default`: cung cấp giá trị thay thế cho biến undefined
+## 2. `default`: Supplying a Fallback Value for Undefined Variables
 
-Bộ lọc `default` trong Jinja2 nhận một giá trị dự phòng. Khi đầu vào undefined, nó trả về giá trị này; khi đầu vào đã được định nghĩa, nó giữ nguyên đầu vào.
+Jinja2's `default` filter takes a fallback value. When the input is undefined, it returns the fallback; when the input is defined, it keeps the input unchanged.
 
 ```yaml
 vars:
   app_name: "catalog"
   app_port: 8080
 tasks:
-  - name: Su dung gia tri mac dinh
+  - name: Use default values
     ansible.builtin.debug:
       msg:
         - "{{ app_name | default('unnamed-app') }}"
@@ -105,17 +105,17 @@ tasks:
         - "{{ deploy_region | default('lab') }}"
 ```
 
-Ở đây, `app_name` vẫn là `catalog`, `app_port` vẫn là `8080`, còn `deploy_region` lấy `lab` nếu chưa được định nghĩa. Một số kiểu dữ liệu có thể được chuyển thành chuỗi khi đưa vào trường `msg`; hãy phân biệt giá trị trong biến và cách hiển thị.
+Here, `app_name` remains `catalog`, `app_port` remains `8080`, and `deploy_region` takes `lab` if undefined. Some data types may be rendered as strings when placed into `msg`; distinguish the underlying variable value from its display representation.
 
-Trong Ansible, có thể viết tên ngắn `default` hoặc FQCN `ansible.builtin.default`. Ví dụ:
+In Ansible, you can write the short name `default` or the FQCN `ansible.builtin.default`. For example:
 
 ```yaml
 msg: "{{ deploy_region | ansible.builtin.default('lab') }}"
 ```
 
-Đối với các giá trị cấu hình mặc định dùng chung trong nhiều task của một role, có thể khai báo chúng ở **role defaults** rồi ghi đè khi cần; dùng `default` trực tiếp trong biểu thức phù hợp hơn với phương án dự phòng cục bộ.
+For default configuration values shared across many tasks in a role, declare them in **role defaults** and override as needed; inline `default` in expressions fits localized fallbacks better.
 
-### 2.1. `default(value)` giữ nguyên `false`, `0`, `""`, `null`
+### 2.1. `default(value)` Preserves `false`, `0`, `""`, and `null`
 
 ```yaml
 vars:
@@ -124,7 +124,7 @@ vars:
   suffix: ""
   selected_owner: null
 tasks:
-  - name: Kiem tra mac dinh thong thuong
+  - name: Check standard default behavior
     ansible.builtin.debug:
       msg:
         - "enabled={{ feature_enabled | default(true) }}"
@@ -133,9 +133,9 @@ tasks:
         - "owner-is-none={{ (selected_owner | default('deploy')) is none }}"
 ```
 
-Kết quả dự kiến: `feature_enabled` vẫn `false`, `replica_count` vẫn `0`, `suffix` vẫn rỗng và `selected_owner` vẫn null. **Giá trị null không phải undefined.** Đây là điểm khác biệt quan trọng khi truyền cấu hình máy chủ hoặc các cờ bật/tắt dịch vụ.
+Expected output: `feature_enabled` stays `false`, `replica_count` stays `0`, `suffix` stays empty, and `selected_owner` stays null. **`null` is not `undefined`.** This distinction is crucial when configuring servers or service toggles.
 
-### 2.2. Đối số thứ hai `true`: thay cả các giá trị falsey
+### 2.2. Second Argument `true`: Replacing Falsey Values Too
 
 ```jinja2
 {{ suffix | default('-default', true) }}
@@ -143,9 +143,9 @@ Kết quả dự kiến: `feature_enabled` vẫn `false`, `replica_count` vẫn 
 {{ replica_count | default(3, true) }}
 ```
 
-Khi đối số thứ hai bằng `true`, `default` cũng thay các giá trị được coi là falsey, bao gồm `false`, `0`, chuỗi rỗng, null và những collection rỗng. Đây là hành vi **có chủ đích**, hữu ích khi chuỗi rỗng thực sự cần được xem như không có dữ liệu (ví dụ giá trị lấy từ một biến môi trường).
+When the second argument is `true`, `default` also replaces values considered falsey, including `false`, `0`, empty strings, null, and empty collections. This behavior is **intentional** and useful when an empty string truly means missing data (for example, from an environment variable).
 
-| Giá trị đầu vào | `default('X')` | `default('X', true)` |
+| Input Value | `default('X')` | `default('X', true)` |
 | --- | --- | --- |
 | Undefined | `'X'` | `'X'` |
 | `null` | `null` | `'X'` |
@@ -153,60 +153,60 @@ Khi đối số thứ hai bằng `true`, `default` cũng thay các giá trị đ
 | `false` | `false` | `'X'` |
 | `0` | `0` | `'X'` |
 | `[]` | `[]` | `'X'` |
-| `'false'` (string không rỗng) | `'false'` | `'false'` |
+| `'false'` (non-empty string) | `'false'` | `'false'` |
 | `'lab'` | `'lab'` | `'lab'` |
 
-**Không dùng `default(..., true)` tràn lan.** Nếu `replica_count: 0` có nghĩa chủ động tắt toàn bộ replica hoặc `feature_enabled: false` có nghĩa vô hiệu hóa tính năng, cách thay thế falsey sẽ biến cấu hình hợp lệ thành giá trị khác.
+**Do not use `default(..., true)` indiscriminately.** If `replica_count: 0` intentionally disables all replicas or `feature_enabled: false` disables a feature, falsey replacement turns valid configuration into something else.
 
-Khi chỉ muốn thay **null nhưng vẫn giữ** `0` và `false`, dùng biểu thức tường minh:
+When you want to replace **null while keeping** `0` and `false`, write an explicit conditional expression:
 
 ```jinja2
 {{ selected_owner if (selected_owner is defined and selected_owner is not none) else 'deploy' }}
 ```
 
-Hoặc khi một dictionary chắc chắn tồn tại, có thể dùng phương thức `get` để xử lý khóa thiếu:
+Or when a dictionary definitely exists, use its `get` method for missing keys:
 
 ```jinja2
 {{ application.get('port', 8080) }}
 ```
 
-Lưu ý `dict.get('port', 8080)` trả về `null` nếu khóa `port` **có mặt với giá trị null**; giá trị dự phòng của `get` chỉ áp dụng khi khóa thiếu.
+Note that `dict.get('port', 8080)` returns `null` if key `port` **is present with a null value**; `get`'s fallback applies only when the key is absent.
 
-### 2.3. `default` không thay thế kiểm tra kiểu dữ liệu
+### 2.3. `default` Does Not Replace Type Checking
 
-Một số giá trị lấy từ `--extra-vars` dạng `key=value` là chuỗi:
+Values passed via `--extra-vars` in `key=value` form are strings:
 
 ```bash
 ansible-playbook -i 'localhost,' demo.yml -e 'replica_count=0'
 ```
 
-Nếu playbook dự kiến số nguyên, dùng kiểm tra kiểu hoặc chuyển kiểu ở nơi xử lý (ví dụ `replica_count | int` sau khi xác minh đầu vào). `default(3)` không tự biến chuỗi `"0"` thành số `0`. Ngược lại, truyền `-e '{"replica_count":0}'` cho phép biểu diễn đúng kiểu JSON trên các shell hỗ trợ cú pháp trích dẫn này.
+If the playbook expects an integer, perform type checking or conversion where the value is used (e.g., `replica_count | int` after validating input). `default(3)` does not turn the string `"0"` into the integer `0`. Conversely, passing `-e '{"replica_count":0}'` preserves JSON types on shells that support this quoting.
 
-## 3. `mandatory`: biến bắt buộc phải được khai báo
+## 3. `mandatory`: Requiring a Variable to Be Declared
 
-Trong một số workflow, thiếu cấu hình nên là **lỗi rõ ràng**. Chẳng hạn pipeline triển khai cần biết `deployment_region`; tự đoán một region mặc định có thể khiến playbook chọn nhầm môi trường.
+In some workflows, missing configuration should be a **clear failure**. For instance, a deployment pipeline needs `deployment_region`; guessing a default region could target the wrong environment.
 
 ```yaml
-- name: Xac nhan region bat buoc
+- name: Confirm mandatory region
   ansible.builtin.debug:
     msg: "Region: {{ deployment_region | mandatory }}"
 ```
 
-Nếu `deployment_region` undefined, bộ lọc `mandatory` gây lỗi dựng template. Nếu biến đã được định nghĩa, `mandatory` trả về **chính giá trị đó**.
+If `deployment_region` is undefined, `mandatory` raises a templating error. If the variable is defined, `mandatory` returns **that value unchanged**.
 
-Các phiên bản Ansible hiện hành cũng hỗ trợ thông báo lỗi tùy chỉnh:
+Current Ansible versions also support custom error messages:
 
 ```yaml
-- name: Yeu cau chon region
+- name: Require region selection
   ansible.builtin.debug:
-    msg: "{{ deployment_region | ansible.builtin.mandatory(msg='Can khai bao deployment_region truoc khi chay') }}"
+    msg: "{{ deployment_region | ansible.builtin.mandatory(msg='deployment_region must be declared before running') }}"
 ```
 
-Hãy dùng `mandatory` khi việc thiếu biến là một sai sót cấu hình cần được phát hiện sớm. Mặc định, Ansible đã thường báo lỗi cho những biến undefined được truy cập trực tiếp; `mandatory` còn thể hiện rõ **ý định bắt buộc** và giúp giữ kiểm tra này khi chính sách xử lý undefined của môi trường được điều chỉnh.
+Use `mandatory` when a missing variable is a configuration mistake that should fail early. By default, Ansible already tends to fail on directly accessed undefined variables; `mandatory` explicitly documents the **required intent** and preserves the check even if the environment's undefined-variable policy changes.
 
-### 3.1. `mandatory` chỉ kiểm tra undefined, chưa bảo đảm hợp lệ
+### 3.1. `mandatory` Only Checks Undefined, Not Validity
 
-Điều đáng lưu ý: các khai báo sau vẫn được coi là **đã định nghĩa**:
+Important note: all of these declarations count as **defined**:
 
 ```yaml
 deployment_region: ""
@@ -215,158 +215,158 @@ feature_enabled: false
 service_owner: null
 ```
 
-Nếu dùng `deployment_region | mandatory`, chuỗi rỗng vẫn được chấp nhận bởi riêng bộ lọc này; `service_owner: null` cũng không phải là biến undefined. Khi giá trị phải là chuỗi không rỗng, danh sách có phần tử hoặc số trong giới hạn nhất định, hãy thêm kiểm tra nghiệp vụ bằng `ansible.builtin.assert`:
+With `deployment_region | mandatory`, an empty string still passes this filter alone; `service_owner: null` is also not undefined. When a value must be a non-empty string, a non-empty list, or a number within bounds, add business validation with `ansible.builtin.assert`:
 
 ```yaml
-- name: Kiem tra region co gia tri hop le
+- name: Check that region has a valid value
   ansible.builtin.assert:
     that:
       - deployment_region is defined
       - deployment_region is string
       - deployment_region | length > 0
-    fail_msg: "deployment_region phai la chuoi khong rong"
+    fail_msg: "deployment_region must be a non-empty string"
 ```
 
-Khi `deployment_region` không tồn tại, nhóm điều kiện sẽ thất bại; để tránh báo lỗi từ điều kiện phía sau trong những playbook phức tạp, có thể chủ động kiểm tra `is defined` trước, hoặc viết điều kiện kết hợp có short-circuit phù hợp.
+When `deployment_region` does not exist, the assertion group fails; to prevent errors in subsequent conditions within complex playbooks, check `is defined` first or structure short-circuiting conditions properly.
 
-Đối với thông tin bí mật như token hoặc mật khẩu, có thể cần bắt buộc khai báo, nhưng không in giá trị ra `debug` hoặc thông báo lỗi. Quản lý chúng qua Ansible Vault hoặc nguồn secrets của tổ chức và dùng `no_log: true` tại những task có nguy cơ lộ thông tin.
+For secrets such as tokens or passwords, they may need to be mandatory, yet never print their values in `debug` or error messages. Manage them with Ansible Vault or your organization's secret store and apply `no_log: true` on tasks at risk of exposing sensitive data.
 
-### 3.2. `undef(hint=...)` cho cấu hình cố ý bắt buộc
+### 3.2. `undef(hint=...)` for Intentionally Unset Requirements
 
-Từ Ansible Core 2.12, hàm `undef()` cho phép biểu diễn một giá trị **cố ý chưa được định nghĩa**, kèm gợi ý trong thông báo lỗi khi việc sử dụng undefined bị cấu hình là lỗi:
+Since Ansible Core 2.12, the `undef()` function lets you represent an **intentionally undefined** value along with a hint shown when using an undefined variable triggers an error:
 
 ```yaml
 vars:
-  deployment_region: "{{ undef(hint='Phai cung cap deployment_region cho moi truong nay') }}"
+  deployment_region: "{{ undef(hint='deployment_region must be provided for this environment') }}"
 ```
 
-Đây là kỹ thuật có thể hữu ích khi thiết kế mặc định cho role và muốn yêu cầu nguồn có mức ưu tiên phù hợp cung cấp giá trị. Tuy nhiên, phạm vi và thứ tự ưu tiên biến Ansible rất quan trọng: một khai báo mới phải thực sự có đủ ưu tiên để thay giá trị undefined đó. **Không dùng `undef()` như một chuỗi văn bản** hoặc thay cho việc kiểm tra tính hợp lệ của dữ liệu.
+This can be useful when designing role defaults that require a higher-precedence source to supply a value. However, variable scope and Ansible precedence rules matter: another declaration must actually outrank that default to override the undefined marker. **Do not treat `undef()` as a plain string** or a substitute for data validation.
 
-## 4. `omit`: bỏ hẳn tham số module khi không có dữ liệu
+## 4. `omit`: Dropping a Module Parameter Entirely When Data Is Absent
 
-Trong nhiều module Ansible, **không truyền một tham số** có thể mang nghĩa khác với việc truyền `null`, `false`, `0` hoặc chuỗi rỗng. Tham số bị bỏ qua thường cho phép module hoặc hệ thống áp dụng giá trị mặc định của riêng nó.
+In many Ansible modules, **omitting a parameter** means something different from passing `null`, `false`, `0`, or an empty string. Omitting a parameter typically lets the module or underlying system apply its own built-in default.
 
-Ansible cung cấp biến đặc biệt `omit` để diễn đạt điều này. Cách dùng phổ biến nhất là **`default(omit)` trong một tham số module tùy chọn**.
+Ansible provides the special `omit` variable for this. The most common pattern is **`default(omit)` on an optional module parameter**.
 
 ```yaml
-- name: Tao thu muc ung dung voi mode tuy chon
+- name: Create application directory with optional mode
   ansible.builtin.file:
     path: /opt/example-app
     state: directory
     mode: "{{ directory_mode | default(omit) }}"
 ```
 
-Nếu `directory_mode` chưa được định nghĩa, Ansible **không gửi tham số `mode`** cho module `file`. Module sẽ áp dụng quy tắc mặc định của nó và hệ thống đối với trường hợp tham số bị bỏ. Nếu khai báo `directory_mode: "0750"`, tham số `mode` được truyền với giá trị đó.
+If `directory_mode` is undefined, Ansible **does not pass the `mode` parameter** to the `file` module. The module applies its own and the OS's default behavior for an omitted parameter. If `directory_mode: "0750"` is defined, `mode` is passed with that value.
 
-Ví dụ này có thể tạo thư mục hoặc thay đổi thuộc tính trên máy thật; chỉ dùng trong môi trường được phép triển khai. Không nên dựa vào cơ chế bỏ `mode` khi chính sách vận hành yêu cầu quyền file chính xác: khi đó, nên khai báo một giá trị rõ ràng.
+This example creates a directory or adjusts attributes on real hosts; run it only in authorized environments. Do not rely on omitting `mode` when operational policy mandates exact file permissions: in that case, declare an explicit value.
 
-### 4.1. `omit` khác `null` và `default` có giá trị cố định
+### 4.1. `omit` vs. `null` vs. Fixed `default`
 
-| Biểu thức cho tham số `mode` | Nếu `directory_mode` undefined | Ý nghĩa |
+| Expression for `mode` Parameter | When `directory_mode` Is Undefined | Meaning |
 | --- | --- | --- |
-| `"{{ directory_mode | default('0755') }}"` | Truyền `mode='0755'` | Áp dụng giá trị dự phòng do playbook chọn. |
-| `"{{ directory_mode | default(omit) }}"` | Không truyền `mode` | Để module quyết định theo quy tắc của nó. |
-| `"{{ directory_mode | default(None) }}"` | Truyền giá trị null/None nếu được module chấp nhận | Khác với bỏ tham số; có thể gây lỗi hoặc được module hiểu theo cách riêng. |
-| `mode: null` | Truyền null theo khai báo | Không phải cách diễn đạt chung cho “bỏ tham số”. |
+| `"{{ directory_mode | default('0755') }}"` | Passes `mode='0755'` | Applies a fallback chosen by the playbook. |
+| `"{{ directory_mode | default(omit) }}"` | Does not pass `mode` | Lets the module decide per its own rules. |
+| `"{{ directory_mode | default(None) }}"` | Passes null/None if accepted by the module | Differs from omitting; may fail or have module-specific semantics. |
+| `mode: null` | Explicitly passes null | Not a general way to "omit a parameter". |
 
-Hệ quả thực tế: nếu một tham số module có giá trị mặc định theo module hoặc thiết bị, `omit` có thể giữ hành vi mặc định đó. Ngược lại, `default('value')` áp một lựa chọn ngay tại playbook, kể cả khi module có thể đã chọn giá trị khác.
+Practical consequence: if a module parameter defaults dynamically based on the module or target device, `omit` preserves that default behavior. Conversely, `default('value')` locks in a playbook-level choice even if the module would have chosen differently.
 
-### 4.2. Khi `false`, `0` và chuỗi rỗng là giá trị hợp lệ
+### 4.2. When `false`, `0`, and Empty Strings Are Valid Values
 
 ```yaml
-- name: Chay module voi tham so boolean tuy chon
+- name: Run module with optional boolean parameter
   ansible.builtin.copy:
     src: files/app.conf
     dest: /etc/example-app/app.conf
     force: "{{ overwrite_enabled | default(omit) }}"
 ```
 
-Nếu `overwrite_enabled: false`, `default(omit)` **giữ nguyên `false`**, nên module nhận tùy chọn `force: false`. Nếu thay bằng `default(omit, true)`, nó sẽ xem `false` là falsey và bỏ tham số, có thể khiến module sử dụng giá trị mặc định khác ý định.
+If `overwrite_enabled: false`, `default(omit)` **keeps `false`**, so the module receives `force: false`. Replacing it with `default(omit, true)` treats `false` as falsey and drops the parameter, potentially causing the module to use an unintended default.
 
-Ví dụ `copy` có thể thay đổi máy đích và yêu cầu tệp `files/app.conf`; nó minh họa ngữ nghĩa truyền tham số, không phải tác vụ để chạy trong bài lab không thay đổi hệ thống.
+This `copy` example modifies a target host and requires `files/app.conf`; it illustrates parameter-passing semantics, not a non-destructive lab task.
 
-### 4.3. Muốn bỏ tham số khi biến bằng `null`
+### 4.3. Omitting a Parameter When the Variable Is `null`
 
-`default(omit)` chỉ bỏ tham số khi đầu vào undefined. Nếu biến được định nghĩa bằng `null`, nó **không tự biến thành `omit`**. Với cấu hình cho phép null mang nghĩa “không cấu hình”, dùng một điều kiện tường minh:
+`default(omit)` only omits the parameter when the input is undefined. If the variable is defined as `null`, it **does not automatically become `omit`**. When null means "leave unconfigured", write an explicit conditional:
 
 ```yaml
-- name: Tao thu muc voi mode tuy chon hoac null
+- name: Create directory with optional or null mode
   ansible.builtin.file:
     path: /opt/example-app
     state: directory
     mode: "{{ directory_mode if (directory_mode is defined and directory_mode is not none) else omit }}"
 ```
 
-Cách này giữ nguyên giá trị hợp lệ như `"0750"` và không dùng quy tắc falsey rộng. Nếu tham số cần một chuỗi quyền file nhất định, nên kiểm tra hợp lệ trước khi sử dụng; một `0` hay `false` không phải giá trị phù hợp với mọi module.
+This preserves valid values like `"0750"` without relying on broad falsey matching. If a parameter expects a specific permission string format, validate it before use; values like `0` or `false` are not valid for every module.
 
-### 4.4. Tránh nối thêm bộ lọc không phù hợp sau `omit`
+### 4.4. Avoid Chaining Incompatible Filters After `omit`
 
-Mẫu dễ gây lỗi:
+Error-prone pattern:
 
 ```jinja2
 {{ raw_uid | default(omit) | int }}
 ```
 
-Khi `raw_uid` undefined, `omit` là giá trị đặc biệt của Ansible, không phải số nguyên bình thường để đem đi ép kiểu. Tùy chuỗi filter, giá trị này có thể bị chuyển đổi không mong muốn hoặc làm nhiệm vụ thất bại.
+When `raw_uid` is undefined, `omit` is an internal Ansible sentinel value, not an ordinary value you can cast to an integer. Depending on the filter chain, this can produce unintended conversions or fail the task.
 
-Thay vì ép kiểu sau `omit`, nên **chỉ chuyển đổi khi biến thật sự tồn tại**:
+Instead of casting after `omit`, **convert only when the variable actually exists**:
 
 ```jinja2
 {{ (raw_uid | int) if (raw_uid is defined and raw_uid is not none) else omit }}
 ```
 
-Nếu `raw_uid=0` là số UID hợp lệ, biểu thức vẫn giữ `0`. Khi dữ liệu đầu vào có thể là chuỗi không hợp lệ, cần kiểm tra định dạng hoặc kiểu trước khi ép sang số để tránh chuyển đổi sai.
+If `raw_uid=0` is a valid UID, the expression still preserves `0`. When inputs might be invalid strings, validate format or type before casting to avoid silent bad conversions.
 
-Tài liệu Ansible cũng đề cập mẫu `default(None) | some_filter or omit` trong **một số** chuỗi lọc, nhưng kết quả phụ thuộc vào filter cụ thể và cách nó xử lý null hoặc giá trị falsey. Không mặc định coi đây là quy tắc chung: một số filter trả về `0`, `false` hoặc `""` hợp lệ có thể bị `or omit` bỏ đi. Biểu thức `if ... else omit` thường dễ kiểm tra hơn.
+Ansible documentation also mentions `default(None) | some_filter or omit` in **certain** filter chains, though the outcome depends on the exact filter and how it treats null or falsey results. Do not assume this is a universal rule: a filter returning a valid `0`, `false`, or `""` would be discarded by `or omit`. An explicit `if ... else omit` expression is easier to reason about.
 
-### 4.5. Phạm vi hoạt động của `omit`
+### 4.5. Scope of `omit`
 
-`omit` được Ansible xử lý đặc biệt khi xây dựng **đối số cho module/action**. Nó không phải là lệnh Jinja2 chung có thể tự xóa một dòng trong mọi tài liệu.
+`omit` is specially handled by Ansible when assembling **module/action arguments**. It is not a general Jinja2 directive that deletes lines in arbitrary text documents.
 
-Ví dụ, đặt `{{ something | default(omit) }}` vào nội dung một file template không có nghĩa Jinja2 sẽ tự loại bỏ dòng đó. Muốn bỏ một dòng trong template, dùng `{% if something is defined %}...{% endif %}` hoặc xây dựng nội dung thích hợp. Cũng không nên in `omit` ra `debug` để kiểm chứng; giá trị có thể hiển thị dưới dạng marker nội bộ không có ý nghĩa vận hành.
+For example, putting `{{ something | default(omit) }}` inside a template file does not cause Jinja2 to remove that line. To omit a line in a template, use `{% if something is defined %}...{% endif %}` or build the content accordingly. Likewise, do not print `omit` via `debug` to verify behavior; it may display an internal marker string with no operational meaning.
 
-## 5. Chọn `default`, `mandatory` hay `omit` trong tình huống thật
+## 5. Choosing `default`, `mandatory`, or `omit` in Real Scenarios
 
-Ba cơ chế giải quyết những quyết định khác nhau:
+The three mechanisms resolve different design decisions:
 
-| Tình huống | Cách viết đề xuất | Lý do |
+| Scenario | Recommended Expression | Reason |
 | --- | --- | --- |
-| Tên môi trường được phép mặc định `lab` | `environment | default('lab')` | Dùng giá trị do playbook lựa chọn khi thiếu. |
-| Số bản sao hợp lệ có thể bằng `0` | `replicas | default(1)` | Không ghi đè `0` hợp lệ. |
-| Chuỗi môi trường rỗng phải thay bằng `lab` | `environment | default('lab', true)` | Cố ý xem chuỗi rỗng/falsey là thiếu. |
-| Tên vùng triển khai không được phép suy đoán | `deployment_region | mandatory` | Báo lỗi khi chưa khai báo. |
-| Vùng phải là chuỗi không rỗng, thuộc danh sách cho phép | `mandatory` kết hợp `assert` | Kiểm tra cả sự hiện diện và giá trị. |
-| Module chấp nhận tham số `owner` tùy chọn | `owner: "{{ selected_owner | default(omit) }}"` | Không gửi tham số khi không được khai báo. |
-| `selected_owner: null` nghĩa là bỏ tham số | `selected_owner if ... else omit` | Tách rõ null với undefined. |
-| Muốn ẩn dòng tùy chọn trong template cấu hình | `{% if ... %}` | `omit` không tự xóa nội dung template. |
+| Environment name allowed to default to `lab` | `environment | default('lab')` | Uses a playbook-chosen fallback when missing. |
+| Replica count where `0` is valid | `replicas | default(1)` | Does not overwrite valid `0`. |
+| Empty environment string must fall back to `lab` | `environment | default('lab', true)` | Intentionally treats empty/falsey strings as missing. |
+| Deployment region must never be guessed | `deployment_region | mandatory` | Fails when undeclared. |
+| Region must be non-empty and in an allowed list | `mandatory` combined with `assert` | Checks both presence and validity. |
+| Module accepts optional `owner` parameter | `owner: "{{ selected_owner | default(omit) }}"` | Does not send parameter when undeclared. |
+| `selected_owner: null` means omit parameter | `selected_owner if ... else omit` | Separates null from undefined cleanly. |
+| Hide an optional line in a config template | `{% if ... %}` | `omit` does not strip template lines. |
 
-Một cách thiết kế role rõ ràng là khai báo **giá trị mặc định ổn định** trong `defaults/main.yml`; dùng `mandatory` cho những biến ảnh hưởng đến việc chọn môi trường hoặc danh tính triển khai; dùng `omit` với tham số thực sự tùy chọn của từng module. Trường hợp một biến có nhiều nguồn (inventory, `group_vars`, `host_vars`, `vars`, `-e`), cần xét thứ tự ưu tiên vì một biến có thể đã được định nghĩa bởi nguồn khác dù bạn không thấy nó trong play hiện tại.
+A clean role design declares **stable defaults** in `defaults/main.yml`, uses `mandatory` for variables governing environment selection or deployment identity, and uses `omit` for truly optional module parameters. When a variable has multiple sources (inventory, `group_vars`, `host_vars`, `vars`, `-e`), account for precedence because a variable may already be defined by another source even if you do not see it in the current play.
 
-### 5.1. Đừng dùng giá trị dự phòng để che sai sót cấu hình
+### 5.1. Do Not Mask Configuration Mistakes with Fallbacks
 
-Ví dụ một playbook dùng `inventory_region | default('ap-southeast-1')` để truy vấn inventory động. Nếu một pipeline production quên khai báo region, playbook vẫn có thể chạy với region mặc định và nhắm sai máy. Trong trường hợp này, `mandatory` hoặc một bước `assert` có thể phù hợp hơn.
+For example, a playbook uses `inventory_region | default('ap-southeast-1')` to query a dynamic inventory. If a production pipeline forgets to pass the region, the playbook may still run with the default region and target the wrong servers. Here, `mandatory` or an `assert` task is much safer.
 
-Ngược lại, một tham số hiển thị log hoặc tên tác vụ mang tính mô tả có thể dùng `default` mà không phát sinh rủi ro phạm vi. Điều quan trọng là **giá trị thiếu có được phép thay thế hay không**; nếu có, cần quyết định thay bằng một giá trị cụ thể hay để module tự lựa chọn.
+By contrast, a log display option or descriptive task label can safely use `default` without creating scope risk. The key question is **whether a missing value may safely be substituted**; if so, decide whether to supply a fixed value or let the module choose.
 
-### 5.2. Tối thiểu hóa thông tin nhạy cảm trong thông báo lỗi
+### 5.2. Minimize Sensitive Details in Error Messages
 
 ```yaml
-- name: Xac minh da cung cap token
+- name: Verify token is provided
   ansible.builtin.assert:
     that:
       - app_api_token is defined
       - app_api_token is not none
-    fail_msg: "Chua cau hinh app_api_token cho moi truong nay"
+    fail_msg: "app_api_token is not configured for this environment"
   no_log: true
 ```
 
-Đây là minh họa kiểm tra **sự hiện diện**; để xác minh token không rỗng hoặc đúng định dạng, cần bổ sung kiểm tra phù hợp với nguồn dữ liệu. Không ghi token thật vào YAML, CLI `-e token=...`, `debug` hoặc thông báo lỗi. Sử dụng Ansible Vault hoặc hệ thống cấp phát secrets được cho phép và cân nhắc `no_log` khi xử lý dữ liệu nhạy cảm.
+This illustrates checking **presence**; to verify the token is non-empty or well-formed, add checks matching your data source. Never put real tokens into YAML, CLI `-e token=...`, `debug`, or error messages. Use Ansible Vault or an approved secrets distribution mechanism and consider `no_log` on tasks handling sensitive values.
 
-## 6. Thực hành trên localhost: quan sát undefined và giá trị dự phòng
+## 6. Hands-On Lab on `localhost`: Observing Undefined and Fallbacks
 
-Phòng lab sau chỉ dùng `debug`, `assert` và lệnh kiểm tra danh tính `id -un`. Nó chạy trên **máy điều khiển Linux/macOS hoặc môi trường POSIX** có `ansible-core`; không yêu cầu SSH đến máy khác và không cố ý thay đổi cấu hình máy. Ví dụ vẫn cần môi trường Python và lệnh `id` hoạt động.
+This lab uses only `debug`, `assert`, and the read-only identity command `id -un`. It runs on a **Linux/macOS control node or POSIX environment** with `ansible-core`; it requires no SSH to other hosts and intentionally makes no system configuration changes. It still requires a working Python environment and `id` command.
 
-### Bước 1 — Tạo một playbook tự chứa
+### Step 1 — Create a Self-Contained Playbook
 
 ```bash
 mkdir -p ~/ansible-undefined-lab
@@ -374,7 +374,7 @@ cd ~/ansible-undefined-lab
 
 cat > undefined-lab.yml <<'EOF'
 ---
-- name: Quan sat undefined default mandatory va omit
+- name: Observe undefined default mandatory and omit
   hosts: localhost
   connection: local
   gather_facts: false
@@ -386,7 +386,7 @@ cat > undefined-lab.yml <<'EOF'
     optional_owner: null
     deployment_region: "lab"
   tasks:
-    - name: Quan sat default thong thuong
+    - name: Observe standard default behavior
       ansible.builtin.debug:
         msg:
           - "name={{ app_name | default('no-name') }}"
@@ -395,14 +395,14 @@ cat > undefined-lab.yml <<'EOF'
           - "enabled={{ feature_enabled | default(true) }}"
           - "description={{ description | default('fallback') }}"
 
-    - name: Quan sat thay the gia tri falsey
+    - name: Observe falsey value replacement
       ansible.builtin.debug:
         msg:
           - "replicas-falsey={{ replicas | default(3, true) }}"
           - "enabled-falsey={{ feature_enabled | default(true, true) }}"
           - "description-falsey={{ description | default('fallback', true) }}"
 
-    - name: Kiem tra khac biet undefined va null
+    - name: Verify difference between undefined and null
       ansible.builtin.assert:
         that:
           - missing_label is undefined
@@ -413,11 +413,11 @@ cat > undefined-lab.yml <<'EOF'
           - (description | default('fallback')) == ''
           - (description | default('fallback', true)) == 'fallback'
 
-    - name: Kiem tra bien region bat buoc
+    - name: Check mandatory region variable
       ansible.builtin.debug:
         msg: "Region={{ deployment_region | mandatory }}"
 
-    - name: Chay lenh chi doc voi thu muc lam viec tuy chon
+    - name: Run read-only command with optional working directory
       ansible.builtin.command:
         argv:
           - id
@@ -426,87 +426,87 @@ cat > undefined-lab.yml <<'EOF'
       register: current_account
       changed_when: false
 
-    - name: Hien thi danh tinh thuc thi
+    - name: Display execution identity
       ansible.builtin.debug:
         msg: "Run as={{ current_account.stdout }}"
 EOF
 ```
 
-`optional_workdir` **không được khai báo** trong file này. Do `chdir: "{{ optional_workdir | default(omit) }}"`, Ansible bỏ tham số `chdir` khi gọi module `command`; lệnh `id -un` vẫn được thực thi. `changed_when: false` phù hợp vì lệnh chỉ đọc danh tính.
+`optional_workdir` is **not declared** in this file. Because of `chdir: "{{ optional_workdir | default(omit) }}"`, Ansible omits the `chdir` parameter when calling `command`; `id -un` still runs. `changed_when: false` is appropriate because the command only reads identity.
 
-### Bước 2 — Kiểm tra cú pháp rồi chạy
+### Step 2 — Check Syntax and Run
 
 ```bash
 ansible-playbook -i 'localhost,' undefined-lab.yml --syntax-check
 ansible-playbook -i 'localhost,' undefined-lab.yml
 ```
 
-Với ví dụ nguyên trạng, kết quả mong đợi:
+With the file unmodified, expected results:
 
-- Biến `missing_label` được hiển thị bằng giá trị dự phòng `fallback`.
-- `replicas | default(3)` giữ `0`, còn `default(3, true)` trả về `3`.
-- `feature_enabled | default(true)` giữ `false`, còn `default(true, true)` trả về `true`.
-- `description | default('fallback')` vẫn là chuỗi rỗng, còn đối số thứ hai `true` khiến nó thành `fallback`.
-- Các điều kiện `assert` thành công và `deployment_region | mandatory` trả về `lab`.
-- Task `command` thực thi mà không cần giá trị `optional_workdir`; trong `PLAY RECAP`, task này không báo `changed` vì đã có `changed_when: false`.
+- `missing_label` displays the fallback value `fallback`.
+- `replicas | default(3)` preserves `0`, whereas `default(3, true)` returns `3`.
+- `feature_enabled | default(true)` preserves `false`, whereas `default(true, true)` returns `true`.
+- `description | default('fallback')` stays an empty string, whereas adding `true` turns it into `fallback`.
+- All `assert` conditions pass and `deployment_region | mandatory` returns `lab`.
+- The `command` task runs without requiring `optional_workdir`; in `PLAY RECAP`, it does not report `changed` due to `changed_when: false`.
 
-### Bước 3 — Thử cung cấp tham số module tùy chọn
+### Step 3 — Supply the Optional Module Parameter
 
 ```bash
 ansible-playbook -i 'localhost,' undefined-lab.yml -e 'optional_workdir=/tmp'
 ```
 
-Lần này `optional_workdir` đã được định nghĩa, nên module nhận `chdir: /tmp`. Trên hệ thống POSIX phù hợp, lệnh `id -un` vẫn chạy thành công. Phép thử này minh họa sự khác nhau giữa **bỏ tham số `chdir`** và **truyền một thư mục cụ thể**.
+Now `optional_workdir` is defined, so the module receives `chdir: /tmp`. On a compatible POSIX system, `id -un` still succeeds. This test illustrates the difference between **omitting `chdir`** and **passing a concrete directory**.
 
-### Bước 4 — Quan sát `mandatory` khi thiếu biến
+### Step 4 — Observe `mandatory` When a Variable Is Missing
 
-Trong file lab, tạm xóa dòng `deployment_region: "lab"` rồi chạy lại:
+In the lab file, temporarily remove `deployment_region: "lab"` and re-run:
 
 ```bash
 ansible-playbook -i 'localhost,' undefined-lab.yml
 ```
 
-Task `Kiem tra bien region bat buoc` dự kiến thất bại vì `deployment_region` undefined; đây là thất bại có chủ đích. Thêm lại dòng `deployment_region: "lab"` để khôi phục bài lab. Nếu biến cùng tên được cung cấp từ nguồn khác có ưu tiên phù hợp, chẳng hạn `-e 'deployment_region=staging'`, `mandatory` sẽ xem biến là đã định nghĩa và không báo lỗi.
+Task `Check mandatory region variable` is expected to fail because `deployment_region` is undefined; this is an intentional failure. Restore `deployment_region: "lab"` to reset the lab. If the same variable is supplied by another higher-precedence source, such as `-e 'deployment_region=staging'`, `mandatory` treats the variable as defined and succeeds.
 
-### Bước 5 — So sánh null với undefined
+### Step 5 — Compare `null` with `undefined`
 
-Thử đổi `optional_owner: null` thành một chuỗi, ví dụ `optional_owner: "deploy"`, và quan sát điều kiện `optional_owner is none` thất bại. Sau đó xóa hoàn toàn khóa `optional_owner`; `optional_owner is defined` sẽ thất bại. Khôi phục giá trị null sau khi thực hành.
+Change `optional_owner: null` to a string, such as `optional_owner: "deploy"`, and watch `optional_owner is none` fail. Next, remove the `optional_owner` key entirely; `optional_owner is defined` will fail. Restore `null` after practicing.
 
-**Không dùng task `debug` để in dữ liệu bí mật thật** hoặc dùng `default(omit)` trên một chuỗi thông báo để suy luận module có nhận tham số hay không; hai thao tác đó không kiểm chứng đúng ngữ nghĩa của `omit`.
+**Do not use `debug` to print real secrets** or use `default(omit)` in a message string to guess whether a module received a parameter; neither verifies the actual semantics of `omit`.
 
-## 7. Xử lý lỗi thường gặp
+## 7. Troubleshooting Common Errors
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| `'variable' is undefined` | Biến chưa được khai báo hoặc sai tên, sai phạm vi. | Xem nguồn inventory/vars, dùng `is defined`; chọn `default` nếu thật sự có thể thay thế. |
-| `default(...)` không thay giá trị `null` | Null là giá trị đã được định nghĩa. | Kiểm tra `is none` hoặc cân nhắc đối số thứ hai `true` nếu mọi falsey đều cần thay thế. |
-| `replicas: 0` bị đổi thành `3` | Dùng `default(3, true)` trong khi `0` hợp lệ. | Dùng `default(3)` hoặc điều kiện chỉ xử lý trường hợp cụ thể. |
-| `feature_enabled: false` bị thay thành `true` | Dùng mặc định cho falsey. | Không dùng `default(true, true)` khi `false` là lựa chọn hợp lệ. |
-| `mandatory` không báo lỗi khi biến là `""` hoặc `null` | Bộ lọc kiểm tra undefined, không kiểm tra chuỗi không rỗng hay schema. | Dùng `assert` xác minh giá trị hợp lệ. |
-| Tham số module vẫn nhận `null` thay vì bị bỏ | Biến đã được định nghĩa bằng `null`, `default(omit)` không kích hoạt. | Dùng biểu thức có kiểm tra `is none` rồi trả về `omit` khi phù hợp. |
-| Tham số `false` hoặc `0` bị bỏ | Sử dụng `default(omit, true)` hoặc `or omit` thiếu kiểm soát. | Giữ `default(omit)`; dùng điều kiện `is defined` rõ ràng. |
-| Lỗi khi thêm `| int` sau `default(omit)` | Giá trị đặc biệt `omit` bị chuyển đổi như dữ liệu thông thường. | Chuyển kiểu chỉ khi biến tồn tại, rồi dùng `else omit`. |
-| `omit` xuất hiện trong nội dung template thay vì mất dòng | `omit` chỉ có ý nghĩa đặc biệt trong xây dựng tham số module. | Dùng khối `{% if ... %}` trong template để quyết định có sinh dòng hay không. |
-| Biến nested thiếu khóa `port` | Dictionary hoặc một cấp trung gian chưa có giá trị. | Dùng `default`, kiểm tra `is mapping` hoặc truy cập có dự phòng phù hợp. |
-| Kết quả khác nhau giữa staging và production | Biến được khai báo từ nhiều nguồn và có mức ưu tiên khác nhau. | Kiểm tra inventory, group/host vars, role defaults, `-e` và giá trị hiệu lực. |
+| `'variable' is undefined` | Variable undeclared, misspelled, or out of scope. | Check inventory/vars sources, use `is defined`; pick `default` only if substitution is truly safe. |
+| `default(...)` does not replace `null` | Null is a defined value. | Check `is none` or consider second argument `true` if all falsey values should be replaced. |
+| `replicas: 0` changed to `3` | Used `default(3, true)` when `0` is valid. | Use `default(3)` or target only the specific condition. |
+| `feature_enabled: false` changed to `true` | Used falsey fallback. | Do not use `default(true, true)` when `false` is a valid setting. |
+| `mandatory` does not fail on `""` or `null` | Filter checks undefined, not non-empty strings or schema. | Use `assert` to validate valid values. |
+| Module parameter still receives `null` instead of being omitted | Variable is defined as `null`, so `default(omit)` does not trigger. | Use an expression checking `is none` and returning `omit` when appropriate. |
+| `false` or `0` parameter gets omitted | Uncontrolled use of `default(omit, true)` or `or omit`. | Keep `default(omit)`; use an explicit `is defined` condition. |
+| Error when adding `\| int` after `default(omit)` | Special `omit` sentinel is cast like ordinary data. | Cast only when the variable exists, then `else omit`. |
+| `omit` appears inside rendered template text instead of dropping line | `omit` only has special meaning when building module arguments. | Use `{% if ... %}` blocks in templates to control whether lines are rendered. |
+| Nested variable missing key `port` | Dictionary or intermediate level has no value. | Use `default`, check `is mapping`, or add safe fallback access. |
+| Results differ between staging and production | Variable defined in multiple sources with different precedence. | Inspect inventory, group/host vars, role defaults, `-e`, and effective values. |
 
-Khi chẩn đoán, hãy đi từ **biến có được định nghĩa không → giá trị có null/falsey không → module có yêu cầu tham số không → giá trị cần thay thế hay cần bỏ đi**. Cách này giúp tránh đưa một `default` rộng vào playbook khiến dữ liệu hợp lệ bị thay thế.
+When diagnosing, walk through: **is the variable defined? → is its value null/falsey? → does the module require the parameter? → should the value be replaced or omitted?** This prevents slapping a broad `default` into a playbook and overwriting valid data.
 
-## 8. Câu hỏi tự kiểm tra
+## 8. Self-Check Questions
 
-1. Vì sao `missing_value` chưa được khai báo khác `missing_value: null`?
-2. `replicas: 0` sẽ ra sao khi dùng `replicas | default(3)` và `replicas | default(3, true)`?
-3. Khi một biến `enabled: false` được dùng làm cờ module, vì sao phải thận trọng với `default(omit, true)`?
-4. `mandatory` có từ chối `deployment_region: ""` hay không? Nếu không thì cần thêm gì?
-5. `owner: "{{ owner_name | default('root') }}"` và `owner: "{{ owner_name | default(omit) }}"` khác nhau thế nào khi `owner_name` undefined?
-6. Nếu `owner_name: null`, `default(omit)` có bỏ tham số `owner` không?
-7. Vì sao không nên viết `raw_uid | default(omit) | int`?
-8. Nếu muốn dòng cấu hình không được xuất hiện trong một file `.j2`, nên dùng `omit` hay khối `if` của Jinja2?
-9. Trường hợp nào dùng role defaults thuận tiện hơn việc lặp `default` trong nhiều task?
+1. Why is an undeclared `missing_value` different from `missing_value: null`?
+2. What happens to `replicas: 0` under `replicas | default(3)` vs. `replicas | default(3, true)`?
+3. When `enabled: false` is passed as a module flag, why must you be careful with `default(omit, true)`?
+4. Does `mandatory` reject `deployment_region: ""`? If not, what else is needed?
+5. How do `owner: "{{ owner_name | default('root') }}"` and `owner: "{{ owner_name | default(omit) }}"` differ when `owner_name` is undefined?
+6. If `owner_name: null`, does `default(omit)` omit the `owner` parameter?
+7. Why should you not write `raw_uid | default(omit) | int`?
+8. To suppress a config line in a `.j2` file, should you use `omit` or a Jinja2 `if` block?
+9. When are role defaults more convenient than repeating `default` across many tasks?
 
-**Gợi ý:** (1) Undefined không có giá trị được định nghĩa, null là giá trị có khai báo; (2) giữ `0` và thay bằng `3`; (3) `false` có thể là cấu hình hợp lệ; (4) không, cần kiểm tra chuỗi không rỗng bằng `assert`; (5) truyền `root` so với không truyền `owner`; (6) không; (7) không được ép kiểu một marker `omit`; (8) dùng `{% if ... %}`; (9) khi một mặc định được dùng xuyên suốt role và cần được ghi đè rõ ràng.
+**Hints:** (1) Undefined has no defined value, while null is a defined value; (2) keeps `0` vs. replaces with `3`; (3) `false` can be a valid setting; (4) no, add a non-empty string check via `assert`; (5) passes `root` vs. does not pass `owner`; (6) no; (7) you cannot type-cast the `omit` marker; (8) use `{% if ... %}`; (9) when a default applies across a role and needs to be overridden cleanly.
 
-## Tài liệu tham khảo
+## References
 
 - [Ansible — Using filters to manipulate data: handling undefined variables](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_filters.html)
 - [Ansible — `ansible.builtin.default` filter](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/default_filter.html)

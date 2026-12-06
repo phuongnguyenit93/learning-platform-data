@@ -1,33 +1,33 @@
-# Consumer metrics: lag, tốc độ đọc, commit và rebalance
+# Consumer Metrics: Lag, Consumption Rate, Commits, and Rebalances
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Consumer có thể vẫn kết nối Kafka nhưng xử lý chậm, commit offset muộn hoặc liên tục rebalance. Nếu chỉ kiểm tra process còn sống, nhóm vận hành sẽ khó biết backlog đang tăng ở partition nào, consumer nào đang nghẽn, commit có chậm hay group có đang mất ổn định.
+A consumer can remain connected to Kafka while processing slowly, committing offsets late, or rebalancing continuously. If you only check whether the process is alive, operations teams will struggle to see which partitions are building backlog, which consumer is bottlenecked, whether commits are slow, or whether the group is unstable.
 
-Kafka cung cấp metrics ở client và broker để theo dõi hoạt động consumer. Các chỉ số quan trọng gồm consumer lag, records/bytes consumed rate, fetch latency, poll interval, commit latency, heartbeat và rebalance. Cần đọc các metric này cùng offset, application processing time và producer ingress để hiểu đúng trạng thái của pipeline.
+Kafka provides client-side and broker-side metrics to track consumer behavior. Key indicators include consumer lag, records/bytes consumed rate, fetch latency, poll interval, commit latency, heartbeats, and rebalances. Read these metrics alongside offsets, application processing time, and producer ingress to understand the true state of the pipeline.
 
-Bài học tập trung vào consumer group thông thường của Kafka Java Consumer API. Share group có cơ chế record acknowledgement và metrics riêng, không dùng cùng cách diễn giải committed offset trong bài này.
+This lesson focuses on standard consumer groups in the Kafka Java Consumer API. Share groups use separate record-acknowledgment mechanics and metrics, and do not follow the committed-offset interpretation described here.
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-- Giải thích consumer lag và phân biệt current position với committed offset.
-- Đọc CURRENT-OFFSET, LOG-END-OFFSET và LAG bằng Kafka CLI.
-- Theo dõi tốc độ đọc record/byte và fetch request.
-- Phân biệt fetch throughput với tốc độ xử lý nghiệp vụ.
-- Theo dõi poll interval, heartbeat và assigned partitions.
-- Đọc commit latency, commit rate và nhận diện commit bị chậm.
-- Theo dõi rebalance count, rate, latency và nguyên nhân thường gặp.
-- Thu thập Kafka client/broker metrics qua JMX và Prometheus.
-- Thiết kế dashboard, alert và SLO cho consumer.
-- Chẩn đoán lag tăng, commit lỗi, rebalance liên tục và partition mất assignment.
+- Explain consumer lag and distinguish current position from committed offset.
+- Read `CURRENT-OFFSET`, `LOG-END-OFFSET`, and `LAG` using the Kafka CLI.
+- Monitor record/byte consumption rates and fetch requests.
+- Distinguish fetch throughput from business processing rate.
+- Track poll intervals, heartbeats, and assigned partitions.
+- Read commit latency, commit rate, and identify slow commits.
+- Track rebalance counts, rates, latencies, and common causes.
+- Collect Kafka client/broker metrics via JMX and Prometheus.
+- Design dashboards, alerts, and SLOs for consumers.
+- Diagnose rising lag, commit failures, rebalance storms, and lost partition assignments.
 
-## 1. Bức tranh quan sát consumer
+## 1. Consumer Observability Overview
 
-Một consumer pipeline cần được quan sát ở ba lớp:
+A consumer pipeline should be observed across three layers:
 
-1. **Kafka client**: record/byte rate, fetch latency, lag, commit, heartbeat và rebalance.
-2. **Kafka broker/group coordinator**: request rate, group state, rebalance rate, coordinator queue và broker health.
-3. **Ứng dụng**: thời gian xử lý record, số record thành công/thất bại, retry, lỗi downstream và thời gian event chờ trong business workflow.
+1. **Kafka client**: record/byte rates, fetch latency, lag, commits, heartbeats, and rebalances.
+2. **Kafka broker/group coordinator**: request rates, group states, rebalance rates, coordinator queues, and broker health.
+3. **Application**: record processing time, success/failure counts, retries, downstream errors, and time events wait in business workflows.
 
 ~~~mermaid
 flowchart TB
@@ -42,19 +42,19 @@ flowchart TB
     M3 --> O
 ~~~
 
-Không một metric đơn lẻ nào cho biết toàn bộ sức khỏe của consumer. Ví dụ, records-consumed-rate có thể cao trong khi business processing đang lỗi; records-lag-max có thể thấp vì consumer đã fetch record vào memory dù ứng dụng chưa xử lý xong. Cần kết hợp nhiều tín hiệu.
+No single metric reveals overall consumer health. For instance, `records-consumed-rate` can be high while business processing fails; `records-lag-max` can be low because the consumer fetched records into memory even though the application has not finished processing them. Combine multiple signals.
 
-## 2. Consumer lag là gì?
+## 2. What Is Consumer Lag?
 
-Consumer lag biểu diễn khoảng cách giữa vị trí consumer đã đọc/commit và vị trí mới nhất có thể đọc trong partition. Lag thường được tính theo từng topic-partition.
+Consumer lag represents the distance between where a consumer has read/committed and the latest readable position in a partition. Lag is typically calculated per topic-partition.
 
-Với một partition:
+For one partition:
 
 ~~~text
 Lag = Log end offset - Consumer offset
 ~~~
 
-Ví dụ:
+Example:
 
 | Topic-partition | Current/committed offset | Log end offset | Offset lag |
 |---|---:|---:|---:|
@@ -62,46 +62,46 @@ Ví dụ:
 | orders-1 | 200 | 205 | 5 |
 | orders-2 | 80 | 140 | 60 |
 
-Trong ví dụ, partition orders-2 có lag lớn nhất. Tổng offset lag của group là 95; max lag trên một partition là 60. Cả hai cách tổng hợp đều hữu ích nhưng trả lời câu hỏi khác nhau.
+In this example, partition `orders-2` has the largest lag. Total group offset lag is 95; max lag on a single partition is 60. Both aggregations are useful but answer different questions.
 
-### 2.1. Offset lag không phải thời gian chờ
+### 2.1. Offset Lag Is Not Wait Time
 
-Lag bằng 10.000 record không tự nói rằng record đã chờ 10 giây hay 10 phút. Nếu producer ghi 100 record/giây, 10.000 record tương đương khoảng 100 giây ingress; nếu producer ghi 10.000 record/giây, cùng lag chỉ tương đương khoảng một giây.
+A lag of 10,000 records does not by itself tell you whether records have waited 10 seconds or 10 minutes. If the producer writes 100 records/second, 10,000 records equals roughly 100 seconds of ingress; if the producer writes 10,000 records/second, the same lag equals roughly one second.
 
-Để đo độ trễ theo thời gian, cần thêm:
+To measure time delay, add:
 
-- Timestamp của event hoặc timestamp broker append.
-- Tuổi của record chưa xử lý lâu nhất.
-- Tốc độ producer và tốc độ consumer theo cùng cửa sổ thời gian.
-- Processing latency ở ứng dụng.
+- Event timestamp or broker append timestamp.
+- Age of the oldest unprocessed record.
+- Producer rate and consumer rate over the same time window.
+- Application processing latency.
 
-SLO thường nên kết hợp offset lag với event age. Ví dụ, đặt ngưỡng lag theo partition và cảnh báo khi tuổi của event chưa xử lý vượt SLA.
+SLOs should generally combine offset lag with event age—for example, setting a per-partition lag threshold and alerting when the age of unprocessed events breaches SLA.
 
-### 2.2. Current position và committed offset khác nhau
+### 2.2. Current Position and Committed Offset Differ
 
-Kafka consumer có ít nhất hai khái niệm cần phân biệt:
+A Kafka consumer involves at least two positions to distinguish:
 
-- **Current position**: vị trí tiếp theo consumer sẽ đọc trong partition. Position có thể tiến lên khi consumer poll/fetch record.
-- **Committed offset**: checkpoint mà group đã lưu trên broker; sau restart/rebalance, consumer thường tiếp tục từ vị trí này hoặc theo reset policy.
+- **Current position**: the next position the consumer will read in a partition. Position advances as the consumer polls/fetches records.
+- **Committed offset**: the checkpoint the group stores on the broker; after a restart/rebalance, consumers usually resume from this position or per the reset policy.
 
-Consumer có thể đã poll record đến offset 500 nhưng mới commit đến offset 450. Current position đã tiến xa hơn committed offset. Nếu chỉ xem client metric dựa trên current position, lag có thể trông thấp hơn lượng công việc chưa được commit.
+A consumer may have polled records up to offset 500 while only having committed up to offset 450. Current position has moved ahead of committed offset. Looking only at client metrics based on current position can understate the uncommitted workload.
 
-Trong Kafka 4.4:
+In Kafka 4.4:
 
-- Metric client records-lag-max được tính dựa trên current offset, không phải committed offset.
-- Lệnh kafka-consumer-groups.sh --describe hiển thị CURRENT-OFFSET, LOG-END-OFFSET và LAG dựa trên trạng thái group đã commit.
+- The client metric `records-lag-max` is computed from current offset, not committed offset.
+- `kafka-consumer-groups.sh --describe` displays `CURRENT-OFFSET`, `LOG-END-OFFSET`, and `LAG` based on the group's committed state.
 
-Vì vậy, hai số lag này có thể khác nhau. Khi điều tra replay sau restart hoặc commit bị trễ, hãy kiểm tra cả client metrics lẫn committed offsets.
+Thus, these two lag numbers can differ. When investigating replays after restarts or delayed commits, inspect both client metrics and committed offsets.
 
-### 2.3. Offset distance không luôn bằng số record thực tế
+### 2.3. Offset Distance Does Not Always Equal Actual Record Count
 
-Offset là vị trí tăng dần trong log, không phải một bộ đếm liên tục của mọi record còn đọc được. Topic compacted, record bị xóa theo retention, transactional control records và các khoảng offset không còn tồn tại có thể khiến offset distance khác số record thực tế consumer sẽ nhận.
+Offsets are monotonically increasing positions in the log, not a contiguous count of readable records. Compacted topics, records deleted by retention, transactional control records, and non-existent offset gaps can make offset distance differ from the actual number of records a consumer receives.
 
-Lag vẫn hữu ích để theo dõi xu hướng, nhưng không nên diễn giải như số lượng business event chính xác trong mọi trường hợp.
+Lag remains useful for tracking trends, but should not always be interpreted as an exact business event count.
 
-## 3. Đọc lag bằng Kafka CLI
+## 3. Reading Lag with the Kafka CLI
 
-### 3.1. Xem tất cả consumer group
+### 3.1. List All Consumer Groups
 
 ~~~bash
 kafka-consumer-groups.sh \
@@ -109,7 +109,7 @@ kafka-consumer-groups.sh \
   --list
 ~~~
 
-### 3.2. Xem offsets và lag của một group
+### 3.2. Inspect Offsets and Lag of a Group
 
 ~~~bash
 kafka-consumer-groups.sh \
@@ -118,7 +118,7 @@ kafka-consumer-groups.sh \
   --group orders-service
 ~~~
 
-Ví dụ kết quả:
+Example output:
 
 ~~~text
 GROUP          TOPIC   PARTITION  CURRENT-OFFSET  LOG-END-OFFSET  LAG  CONSUMER-ID
@@ -127,16 +127,16 @@ orders-service orders  1          200             205             5    consumer-
 orders-service orders  2          80              140             60   consumer-c
 ~~~
 
-Đọc các cột:
+Reading the columns:
 
-- CURRENT-OFFSET: offset đã commit của group.
-- LOG-END-OFFSET: vị trí cuối của log theo thông tin broker trả về.
-- LAG: khoảng cách giữa log end và committed offset.
-- CONSUMER-ID: member hiện đang được gán partition nếu group đang hoạt động.
+- `CURRENT-OFFSET`: committed offset of the group.
+- `LOG-END-OFFSET`: end of the log as reported by the broker.
+- `LAG`: distance between log end and committed offset.
+- `CONSUMER-ID`: member currently assigned the partition if the group is active.
 
-Nếu CURRENT-OFFSET là dấu gạch ngang hoặc không có dữ liệu, group có thể chưa commit offset cho partition đó. Khi đó lag có thể không được tính như một số thông thường.
+If `CURRENT-OFFSET` shows a dash or no value, the group may not have committed offsets for that partition yet. In that case, lag may not be computed as a normal number.
 
-### 3.3. Xem member và assignment
+### 3.3. Inspect Members and Assignments
 
 ~~~bash
 kafka-consumer-groups.sh \
@@ -147,9 +147,9 @@ kafka-consumer-groups.sh \
   --verbose
 ~~~
 
-Lệnh giúp xác định consumer nào đang sở hữu partition, host/client ID và assignment. Nếu group có nhiều member nhưng chỉ một vài member có partition, cần kiểm tra partition count, subscription và trạng thái rebalance.
+This command identifies which consumer owns which partitions, hosts/client IDs, and assignments. If a group has many members while only a few hold partitions, inspect partition count, subscriptions, and rebalance state.
 
-### 3.4. Xem trạng thái group
+### 3.4. Inspect Group State
 
 ~~~bash
 kafka-consumer-groups.sh \
@@ -159,102 +159,102 @@ kafka-consumer-groups.sh \
   --state
 ~~~
 
-Trạng thái Stable cho biết group đã hoàn tất assignment tại thời điểm quan sát. PreparingRebalance, CompletingRebalance hoặc trạng thái tương đương cho thấy group đang chuyển trạng thái. Tên state có thể khác giữa classic group protocol và consumer group protocol mới.
+`Stable` indicates the group has completed assignment at observation time. `PreparingRebalance`, `CompletingRebalance`, or equivalent states indicate the group is transitioning. State names may differ between the classic group protocol and the new consumer group protocol.
 
-### 3.5. Lưu ý khi đọc kết quả
+### 3.5. Caveats When Reading Output
 
-- CLI là ảnh chụp trạng thái tại thời điểm gọi, không phải time series.
-- Chạy lại theo chu kỳ để xác định lag đang tăng, giảm hay đứng yên.
-- So sánh từng partition; tổng lag có thể che khuất một partition nóng.
-- Nếu consumer vừa restart, offset có thể chưa được commit hoặc assignment chưa ổn định.
-- Với read_committed, transaction chưa hoàn tất có thể ảnh hưởng phần dữ liệu consumer được phép nhìn thấy.
+- The CLI provides a point-in-time snapshot, not a time series.
+- Re-run periodically to see whether lag is growing, shrinking, or stalled.
+- Compare per partition; total lag can mask one hot partition.
+- If a consumer just restarted, offsets may not yet be committed or assignments settled.
+- With `read_committed`, open transactions can restrict what data consumers see.
 
-Với consumer dùng isolation.level=read_committed, consumer không đọc vượt last stable offset (LSO) của partition. Nếu producer transaction còn mở, log end offset có thể tiến nhưng phần record phía sau transaction chưa visible với consumer read_committed. Khi lag có vẻ không giảm dù consumer vẫn fetch bình thường, hãy kiểm tra transaction đang mở và LSO thay vì chỉ nhìn log end offset.
+With `isolation.level=read_committed`, consumers do not read past the partition's Last Stable Offset (LSO). If a producer transaction stays open, the log end offset can advance while records behind that transaction remain invisible to `read_committed` consumers. When lag appears stuck despite healthy consumer fetching, check open transactions and LSO rather than looking only at log end offset.
 
-## 4. Metrics tốc độ đọc và fetch
+## 4. Consumption Rate and Fetch Metrics
 
-Kafka Java consumer phát metrics qua JMX. Các metric dưới đây có trong nhóm Consumer Fetch Metrics của Kafka 4.4; tên hoặc tập metric có thể khác theo client version.
+Kafka Java consumers emit metrics via JMX. The metrics below come from Consumer Fetch Metrics in Kafka 4.4; exact names or sets may differ by client version.
 
-| Metric | Ý nghĩa | Cách dùng |
+| Metric | Meaning | Usage |
 |---|---|---|
-| records-consumed-rate | Số record consumer nhận mỗi giây | Theo dõi throughput record |
-| records-consumed-total | Tổng record đã nhận | Tính rate giữa hai lần scrape |
-| bytes-consumed-rate | Số byte nhận mỗi giây | Theo dõi throughput dữ liệu |
-| bytes-consumed-total | Tổng byte đã nhận | Phân tích xu hướng tải |
-| fetch-rate | Số fetch request mỗi giây | Theo dõi hoạt động đọc từ broker |
-| fetch-total | Tổng fetch request | Tính rate hoặc điều tra bất thường |
-| fetch-size-avg | Kích thước fetch trung bình | Đánh giá batching |
-| fetch-size-max | Kích thước fetch lớn nhất | Phát hiện batch lớn |
-| records-per-request-avg | Số record trung bình mỗi request | Đánh giá hiệu quả fetch |
-| fetch-latency-avg | Thời gian fetch trung bình | Phát hiện broker/network chậm |
-| fetch-latency-max | Thời gian fetch lớn nhất | Tìm spike latency |
-| fetch-throttle-time-avg | Thời gian fetch bị quota throttle trung bình | Phát hiện consumer bị giới hạn băng thông |
-| fetch-throttle-time-max | Thời gian throttle lớn nhất | Điều tra spike throttle |
+| `records-consumed-rate` | Records received by consumer per second | Track record throughput |
+| `records-consumed-total` | Total records received | Compute rates across scrapes |
+| `bytes-consumed-rate` | Bytes received per second | Track data throughput |
+| `bytes-consumed-total` | Total bytes received | Analyze load trends |
+| `fetch-rate` | Fetch requests per second | Monitor broker read activity |
+| `fetch-total` | Total fetch requests | Compute rates or investigate anomalies |
+| `fetch-size-avg` | Average fetch size | Evaluate batching |
+| `fetch-size-max` | Maximum fetch size | Spot large batches |
+| `records-per-request-avg` | Average records per request | Evaluate fetch efficiency |
+| `fetch-latency-avg` | Average fetch duration | Spot slow brokers/networks |
+| `fetch-latency-max` | Maximum fetch duration | Find latency spikes |
+| `fetch-throttle-time-avg` | Average fetch quota throttle time | Detect consumer bandwidth throttling |
+| `fetch-throttle-time-max` | Maximum throttle time | Investigate throttle spikes |
 
-### 4.1. records-consumed-rate và tốc độ xử lý nghiệp vụ
+### 4.1. `records-consumed-rate` vs. Business Processing Rate
 
-records-consumed-rate là metric phía Kafka consumer client. Nó cho biết client đang nhận record với tốc độ nào; không chứng minh rằng nghiệp vụ cho từng record đã hoàn tất thành công.
+`records-consumed-rate` is a Kafka consumer client metric. It shows how fast the client receives records; it does not prove business logic succeeded for every record.
 
-Ví dụ:
+For example:
 
-- Consumer nhận 8.000 record/giây.
-- Business handler chỉ xử lý thành công 5.000 record/giây.
-- Phần còn lại có thể đang nằm trong batch, queue nội bộ, retry hoặc bị lỗi.
+- Consumer receives 8,000 records/second.
+- Business handler completes only 5,000 records/second.
+- The remainder may be sitting in batches, internal queues, retries, or failing.
 
-Ứng dụng nên tự ghi thêm:
+Applications should additionally record:
 
-- records-processed-rate: số record xử lý nghiệp vụ thành công mỗi giây.
-- records-processing-error-rate: số lần xử lý lỗi mỗi giây.
-- processing-duration: histogram/timer của thời gian xử lý.
-- retry-rate: số record được retry.
+- `records-processed-rate`: records successfully processed by business logic per second.
+- `records-processing-error-rate`: processing errors per second.
+- `processing-duration`: histogram/timer of processing time.
+- `retry-rate`: records retried.
 
-Không gộp fetched rate với processed rate thành một metric vì hai giai đoạn có thể lệch nhau.
+Never merge fetched rate and processed rate into one metric because the two stages can diverge.
 
-### 4.2. bytes-consumed-rate
+### 4.2. `bytes-consumed-rate`
 
-Hai consumer có cùng records-consumed-rate nhưng kích thước payload khác nhau có thể tạo tải network và disk rất khác. Theo dõi cả record rate và byte rate giúp phát hiện:
+Two consumers with the same `records-consumed-rate` but different payload sizes generate very different network and disk loads. Tracking both record rate and byte rate helps detect:
 
-- Payload tăng kích thước.
-- Compression thay đổi.
-- Một số topic có record lớn bất thường.
-- Fetch throughput bị giới hạn bởi network hoặc broker.
+- Growing payload sizes.
+- Compression changes.
+- Specific topics with unusually large records.
+- Fetch throughput capped by network or brokers.
 
-### 4.3. Fetch latency và fetch size
+### 4.3. Fetch Latency and Fetch Size
 
-Nếu fetch-latency tăng cùng fetch-size giảm, có thể consumer đang chờ dữ liệu, broker phản hồi chậm hoặc network gặp vấn đề. Nếu fetch-throttle-time tăng, kiểm tra quota theo user/client ID và broker.
+If `fetch-latency` rises while `fetch-size` drops, the consumer may be waiting for data, the broker may be responding slowly, or the network may have issues. If `fetch-throttle-time` rises, check user/client ID quotas and brokers.
 
-fetch-size-avg quá nhỏ cùng fetch-rate cao có thể cho thấy request batching chưa hiệu quả. Tuy nhiên, fetch.min.bytes và fetch.max.wait.ms là trade-off giữa throughput và latency; tăng batch có thể làm consumer chờ lâu hơn trước khi nhận dữ liệu.
+Too small `fetch-size-avg` with high `fetch-rate` can indicate inefficient request batching. However, `fetch.min.bytes` and `fetch.max.wait.ms` trade throughput against latency; larger batches can make consumers wait longer before receiving data.
 
-### 4.4. Metrics theo topic và partition
+### 4.4. Metrics by Topic and Partition
 
-Kafka xuất một số metric theo topic và theo topic-partition. Nên giữ chiều phân tích:
+Kafka emits some metrics per topic and per topic-partition. Retain analytical dimensions:
 
-- client.id để biết instance nào đang đọc.
-- topic để biết workload nào có vấn đề.
-- partition để tìm partition nóng hoặc bị nghẽn.
+- `client.id` to know which instance is reading.
+- `topic` to see which workload has issues.
+- `partition` to locate hot or stalled partitions.
 
-Tên MBean có thể chứa tag topic/partition. Khi scrape bằng JMX exporter, kiểm tra rule để bảo đảm dấu chấm trong tên topic được xử lý theo cách không tạo metric trùng; Kafka 4.4 khuyến nghị dùng tên topic thực thay cho metric alias thay dấu chấm bằng dấu gạch dưới đã deprecated.
+MBean names may contain topic/partition tags. When scraping with JMX Exporter, inspect rules to ensure dots in topic names do not create duplicate metrics; Kafka 4.4 recommends using actual topic names instead of the deprecated underscore-for-dot metric alias.
 
-## 5. Poll interval và thời gian ứng dụng xử lý
+## 5. Poll Interval and Application Processing Time
 
-Một consumer có thể fetch nhanh nhưng xử lý chậm vì business handler, database hoặc HTTP dependency.
+A consumer can fetch quickly yet process slowly due to business handlers, databases, or HTTP dependencies.
 
-Các consumer metrics cần quan sát:
+Consumer metrics to observe:
 
-| Metric | Ý nghĩa | Dấu hiệu cần chú ý |
+| Metric | Meaning | Signs to Watch |
 |---|---|---|
-| time-between-poll-avg | Khoảng cách trung bình giữa hai lần poll | Tăng so với baseline |
-| time-between-poll-max | Khoảng cách lớn nhất giữa hai lần poll | Tiến gần max.poll.interval.ms |
-| last-poll-seconds-ago | Số giây từ lần poll gần nhất | Tăng bất thường |
-| poll-idle-ratio-avg | Tỷ lệ thời gian poll ở trạng thái idle | Quá cao hoặc quá thấp cần đặt trong ngữ cảnh tải |
+| `time-between-poll-avg` | Average interval between two polls | Rising compared to baseline |
+| `time-between-poll-max` | Maximum interval between two polls | Approaching `max.poll.interval.ms` |
+| `last-poll-seconds-ago` | Seconds since the last poll | Rising abnormally |
+| `poll-idle-ratio-avg` | Fraction of time poll spends idle | Too high or too low must be read in load context |
 
-poll-idle-ratio-avg cao có thể nghĩa là consumer thường chờ record vì topic ít dữ liệu. Nó không tự động chứng minh consumer bị lỗi. Giá trị thấp có thể nghĩa là thread ứng dụng dành nhiều thời gian xử lý record giữa các lần poll.
+High `poll-idle-ratio-avg` can simply mean the consumer is waiting for records on a quiet topic; it does not automatically prove a consumer fault. Low values can mean application threads spend significant time processing records between polls.
 
-### 5.1. max.poll.interval.ms
+### 5.1. `max.poll.interval.ms`
 
-max.poll.interval.ms giới hạn thời gian tối đa giữa các lần gọi poll() khi consumer đã nhận record. Nếu ứng dụng xử lý một batch quá lâu rồi không poll tiếp, consumer có thể bị xem là không còn tiến triển và rời group, dẫn đến rebalance.
+`max.poll.interval.ms` caps the maximum time between `poll()` calls after the consumer receives records. If the application spends too long processing one batch without polling again, the consumer can be considered stalled and leave the group, triggering a rebalance.
 
-Ví dụ:
+Example:
 
 ~~~properties
 group.protocol=classic
@@ -264,40 +264,40 @@ session.timeout.ms=45000
 heartbeat.interval.ms=15000
 ~~~
 
-Đây là cấu hình minh họa cho classic group protocol, không phải giá trị khuyến nghị cho mọi workload. Với group.protocol=consumer, heartbeat interval và session timeout được điều khiển bằng broker configs group.consumer.heartbeat.interval.ms và group.consumer.session.timeout.ms; hai client configs heartbeat.interval.ms và session.timeout.ms không được hỗ trợ trong protocol này. Cần chọn max.poll.records dựa trên p95/p99 processing time và chọn max.poll.interval.ms đủ lớn cho thời gian xử lý batch có kiểm soát.
+This is an illustrative configuration for the classic group protocol, not a universal recommendation. With `group.protocol=consumer`, heartbeat interval and session timeout are controlled via broker configs `group.consumer.heartbeat.interval.ms` and `group.consumer.session.timeout.ms`; the two client configs `heartbeat.interval.ms` and `session.timeout.ms` are not supported in that protocol. Size `max.poll.records` based on p95/p99 processing time and set `max.poll.interval.ms` large enough for controlled batch processing time.
 
-max.poll.records chỉ giới hạn số record trả về trong một lần poll; nó không giới hạn lượng dữ liệu mà consumer fetch từ broker. Consumer có thể cache record đã fetch rồi trả dần qua các lần poll.
+`max.poll.records` only limits how many records a single `poll()` returns; it does not limit how much data the consumer fetches from brokers. The consumer can cache fetched records and return them across successive polls.
 
-### 5.2. Không tăng max.poll.interval.ms để che giấu xử lý chậm
+### 5.2. Do Not Raise `max.poll.interval.ms` to Mask Slow Processing
 
-Nếu xử lý batch mất nhiều phút, chỉ tăng max.poll.interval.ms có thể làm chậm phát hiện consumer bị treo. Trước tiên hãy đo thời gian xử lý, giảm batch, tối ưu downstream hoặc thiết kế worker queue có giới hạn.
+If batch processing takes several minutes, simply increasing `max.poll.interval.ms` delays detecting hung consumers. First measure processing time, shrink batches, optimize downstream calls, or design a bounded worker queue.
 
-Nếu chuyển xử lý sang executor:
+If offloading work to an executor:
 
-- Consumer thread vẫn phải poll đều đặn.
-- Chỉ commit offset sau khi worker hoàn tất xử lý tương ứng.
-- Queue phải có giới hạn để tránh fetch quá nhiều record chưa xử lý.
-- Cần quản lý partition revocation và shutdown để không commit nhầm offset.
-- Side effect phải idempotent vì record có thể được giao lại.
+- The consumer thread must still poll regularly.
+- Commit offsets only after corresponding workers finish processing.
+- Bound the queue to avoid fetching excessive unprocessed records.
+- Handle partition revocation and shutdown properly so wrong offsets are never committed.
+- Make side effects idempotent because records may be redelivered.
 
-## 6. Commit metrics
+## 6. Commit Metrics
 
-Commit offset cho broker biết vị trí consumer group đã xác nhận xử lý. Commit quá thường xuyên làm tăng request/coordinator load; commit quá thưa làm tăng số record có thể phải đọc lại sau crash.
+Offset commits tell the broker where the consumer group has confirmed processing. Committing too frequently increases request/coordinator load; committing too infrequently increases how many records must be re-read after a crash.
 
-Kafka 4.4 consumer coordinator metrics gồm:
+Kafka 4.4 consumer coordinator metrics include:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| commit-latency-avg | Thời gian trung bình của commit request |
-| commit-latency-max | Thời gian commit lớn nhất |
-| commit-rate | Số lần gọi commit mỗi giây |
-| commit-total | Tổng số lần gọi commit |
+| `commit-latency-avg` | Average duration of commit requests |
+| `commit-latency-max` | Maximum commit duration |
+| `commit-rate` | Commit calls per second |
+| `commit-total` | Total commit calls |
 
-Kafka còn có committed-time-ns-total và commit-sync-time-ns-total trong consumer metrics ở các client/version hỗ trợ. Các metric này giúp đánh giá thời gian client dành cho thao tác commit.
+Kafka also provides `committed-time-ns-total` and `commit-sync-time-ns-total` in consumer metrics on supported clients/versions. These metrics help evaluate how much time the client spends on commit operations.
 
-### 6.1. Commit đồng bộ
+### 6.1. Synchronous Commits
 
-commitSync() chờ broker trả kết quả. Nó dễ hiểu và phù hợp với một số pipeline cần checkpoint sau khi xử lý xong batch, nhưng làm consumer thread chờ nếu coordinator hoặc network chậm.
+`commitSync()` waits for the broker response. It is straightforward and suits pipelines needing a checkpoint after finishing a batch, though it blocks the consumer thread if the coordinator or network is slow.
 
 ~~~java
 ConsumerRecords<String, String> records =
@@ -310,11 +310,11 @@ for (ConsumerRecord<String, String> record : records) {
 consumer.commitSync();
 ~~~
 
-Đoạn code trên chỉ phù hợp khi xử lý đồng bộ và mọi record trong batch đã hoàn tất trước commit. Nếu process ném exception giữa batch, không nên commit toàn bộ batch như thể tất cả record đã xử lý thành công.
+This snippet is only suitable for synchronous processing where every record in the batch finishes before committing. If `process` throws an exception mid-batch, do not commit the entire batch as though all records succeeded.
 
-### 6.2. Commit bất đồng bộ
+### 6.2. Asynchronous Commits
 
-commitAsync() không chặn thread chờ response như commitSync(). Cần kiểm tra callback để phát hiện commit failure:
+`commitAsync()` does not block the thread waiting for a response like `commitSync()`. Check the callback to catch commit failures:
 
 ~~~java
 consumer.commitAsync((offsets, exception) -> {
@@ -325,11 +325,11 @@ consumer.commitAsync((offsets, exception) -> {
 });
 ~~~
 
-Không bỏ qua exception trong callback. Nếu commit thất bại, record có thể được xử lý lại sau restart hoặc rebalance. Side effect cần idempotent.
+Never ignore exceptions in the callback. If a commit fails, records can be reprocessed after a restart or rebalance. Side effects must be idempotent.
 
-### 6.3. Commit offset tường minh
+### 6.3. Explicit Offset Commits
 
-Khi cần commit đến offset cụ thể, truyền offset kế tiếp cần đọc:
+When committing up to a specific offset, pass the next offset to read:
 
 ~~~java
 import java.util.Map;
@@ -348,65 +348,65 @@ Map<TopicPartition, OffsetAndMetadata> offsets = Map.of(
 consumer.commitSync(offsets);
 ~~~
 
-Kafka lưu offset kế tiếp cần đọc, vì vậy sau khi xử lý record offset 149, committed offset là 150.
+Kafka stores the next offset to read, so after processing offset 149, the committed offset is 150.
 
-### 6.4. Enable auto commit
+### 6.4. Enable Auto Commit
 
-enable.auto.commit=true cho phép client tự commit offset theo auto.commit.interval.ms. Cách này đơn giản nhưng không tự biết business processing đã hoàn tất hay chưa. Nếu ứng dụng xử lý record lâu hoặc bất đồng bộ, auto commit có thể tiến offset trước khi side effect hoàn tất.
+`enable.auto.commit=true` lets the client commit offsets automatically every `auto.commit.interval.ms`. While simple, it has no awareness of whether business processing finished. If the application processes records slowly or asynchronously, auto-commit can advance offsets before side effects complete.
 
-Với pipeline cần kiểm soát xử lý, thường dùng enable.auto.commit=false và commit sau khi xử lý thành công. Cấu hình phải đi cùng logic xử lý lỗi và rebalance.
+For pipelines requiring processing guarantees, `enable.auto.commit=false` with commits after successful processing is standard. Pair this configuration with error-handling and rebalance logic.
 
-### 6.5. Commit latency tăng thì kiểm tra gì?
+### 6.5. What to Check When Commit Latency Rises?
 
-- Network round-trip từ client đến coordinator.
-- Coordinator đang load hoặc chuyển leader.
-- Group liên tục rebalance.
-- Broker request queue hoặc group coordinator queue bị nghẽn.
-- Commit quá thường xuyên với nhiều partition.
-- Application thread bị chặn bởi commitSync().
-- Authentication/authorization hoặc lỗi coordinator.
+- Network round-trip from client to coordinator.
+- Coordinator under load or undergoing leader change.
+- Group rebalancing continuously.
+- Congested broker request queue or group coordinator queue.
+- Committing too frequently across many partitions.
+- Application thread blocked by `commitSync()`.
+- Authentication/authorization or coordinator errors.
 
-Commit latency cao không đồng nghĩa chắc chắn broker disk chậm. Offset commit được xử lý qua group coordinator và internal offsets topic; cần đối chiếu broker/coordinator metrics.
+High commit latency does not automatically mean slow broker disks. Offset commits flow through the group coordinator and internal offsets topic; check broker/coordinator metrics.
 
-## 7. Rebalance metrics
+## 7. Rebalance Metrics
 
-Rebalance là quá trình Kafka phân phối lại partition giữa các member của consumer group. Rebalance xảy ra khi membership, subscription hoặc topology partition thay đổi.
+Rebalancing is how Kafka redistributes partitions among consumer group members. Rebalances trigger when membership, subscriptions, or partition topology change.
 
-Các consumer coordinator metrics trong Kafka 4.4:
+Consumer coordinator metrics in Kafka 4.4:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| rebalance-latency-avg | Thời gian rebalance trung bình |
-| rebalance-latency-max | Thời gian rebalance lớn nhất |
-| rebalance-latency-total | Tổng thời gian tham gia rebalance |
-| rebalance-total | Tổng số rebalance |
-| rebalance-rate-per-hour | Số lần rebalance theo giờ |
-| failed-rebalance-total | Tổng số rebalance thất bại |
-| failed-rebalance-rate-per-hour | Tốc độ rebalance thất bại |
-| last-rebalance-seconds-ago | Số giây từ lần rebalance gần nhất |
-| partitions-revoked-latency-avg/max | Thời gian callback thu hồi partition |
-| partitions-assigned-latency-avg/max | Thời gian callback gán partition |
-| partitions-lost-latency-avg/max | Thời gian callback khi partition bị mất |
+| `rebalance-latency-avg` | Average rebalance duration |
+| `rebalance-latency-max` | Maximum rebalance duration |
+| `rebalance-latency-total` | Total time spent rebalancing |
+| `rebalance-total` | Total rebalances |
+| `rebalance-rate-per-hour` | Rebalances per hour |
+| `failed-rebalance-total` | Total failed rebalances |
+| `failed-rebalance-rate-per-hour` | Failed rebalance rate |
+| `last-rebalance-seconds-ago` | Seconds since the last rebalance |
+| `partitions-revoked-latency-avg/max` | Duration of partition revocation callbacks |
+| `partitions-assigned-latency-avg/max` | Duration of partition assignment callbacks |
+| `partitions-lost-latency-avg/max` | Duration of partition lost callbacks |
 
-Kết hợp các metric này với assigned-partitions, heartbeat-rate, heartbeat-response-time-max, join-time-avg/max và sync-time-avg/max để hiểu group đang mất thời gian ở bước nào.
+Combine these with `assigned-partitions`, `heartbeat-rate`, `heartbeat-response-time-max`, `join-time-avg/max`, and `sync-time-avg/max` to pinpoint which step consumes time during group coordination.
 
-### 7.1. Nguyên nhân rebalance thường gặp
+### 7.1. Common Causes of Rebalances
 
-- Consumer instance mới tham gia group.
-- Consumer rời group hoặc process bị kill.
-- Heartbeat không đến coordinator trong session timeout.
-- Ứng dụng không gọi poll trong thời gian vượt max.poll.interval.ms.
-- Topic được thêm/xóa partition.
-- Subscription của consumer thay đổi.
-- Deployment restart nhiều instance cùng lúc.
-- Consumer xử lý quá lâu trong callback rebalance.
-- Coordinator hoặc broker gặp lỗi, mất kết nối.
+- A new consumer instance joins the group.
+- A consumer leaves the group or its process is killed.
+- Heartbeats fail to reach the coordinator within session timeout.
+- The application fails to call `poll()` within `max.poll.interval.ms`.
+- Partitions are added to or removed from a topic.
+- Consumer subscriptions change.
+- Deployments restart multiple instances simultaneously.
+- Consumers take too long inside rebalance callbacks.
+- Coordinator or broker fails or loses connectivity.
 
-Rebalance thỉnh thoảng là bình thường. Rebalance liên tục làm giảm thời gian xử lý hữu ích và có thể khiến lag tăng.
+Occasional rebalances are normal. Continuous rebalances cut into productive processing time and drive up lag.
 
-### 7.2. ConsumerRebalanceListener
+### 7.2. `ConsumerRebalanceListener`
 
-Có thể ghi log assignment/revocation để đối chiếu với metrics:
+Log assignments/revocations to correlate with metrics:
 
 ~~~java
 import java.util.Collection;
@@ -441,68 +441,68 @@ consumer.subscribe(
 );
 ~~~
 
-commitProcessedOffsets và discardUncommittedLocalState là hàm ứng dụng minh họa. Callback cần hoàn tất nhanh; tránh gọi HTTP hoặc thao tác chậm trong callback. Chỉ commit offset đã xử lý thành công và còn thuộc quyền sở hữu của consumer.
+`commitProcessedOffsets` and `discardUncommittedLocalState` are illustrative application methods. Callbacks must finish quickly; avoid HTTP calls or slow operations inside callbacks. Only commit offsets that were successfully processed and are still owned by the consumer.
 
-onPartitionsLost biểu thị partition đã bị mất quyền sở hữu; không nên giả định consumer vẫn có thể commit an toàn cho các partition đó.
+`onPartitionsLost` indicates partition ownership was already lost; do not assume the consumer can still safely commit for those partitions.
 
-Các callback được gọi trên user thread trong quá trình poll(). Nếu callback ném exception, exception sẽ truyền ra lần poll đang thực thi callback. Giữ callback ngắn và không chờ service bên ngoài. Trong ví dụ, onPartitionsLost được override riêng để bỏ state cục bộ; nếu không override, implementation mặc định gọi onPartitionsRevoked.
+Callbacks execute on the user thread during `poll()`. If a callback throws an exception, it propagates out of the `poll()` call executing the callback. Keep callbacks brief and avoid waiting on external services. In this example, `onPartitionsLost` is overridden separately to discard local state; if not overridden, the default implementation invokes `onPartitionsRevoked`.
 
-### 7.3. Broker-side rebalance metrics
+### 7.3. Broker-Side Rebalance Metrics
 
-Kafka 4.4 group coordinator có metrics ở broker:
+Kafka 4.4 group coordinator metrics on the broker:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| consumer-group-rebalance-rate | Tốc độ rebalance của consumer group |
-| consumer-group-rebalance-count | Tổng số rebalance |
-| consumer-group-count theo state | Số group theo Empty, Assigning, Reconciling, Stable hoặc Dead |
-| event-queue-size | Số event đang chờ coordinator xử lý |
-| event-queue-time-ms-p95/p99 | Thời gian event chờ trong queue |
-| event-processing-time-ms-p95/p99 | Thời gian coordinator xử lý event |
+| `consumer-group-rebalance-rate` | Consumer group rebalance rate |
+| `consumer-group-rebalance-count` | Total rebalances |
+| `consumer-group-count` by state | Group count across `Empty`, `Assigning`, `Reconciling`, `Stable`, or `Dead` |
+| `event-queue-size` | Events queued for coordinator processing |
+| `event-queue-time-ms-p95/p99` | Time events wait in coordinator queue |
+| `event-processing-time-ms-p95/p99` | Time coordinator spends processing events |
 
-Client metrics trả lời câu hỏi một consumer cụ thể đang trải qua điều gì. Broker metrics cho biết coordinator đang chịu tải ra sao và nhiều group có bị ảnh hưởng cùng lúc hay không.
+Client metrics tell you what a specific consumer experiences. Broker metrics tell you how loaded the coordinator is and whether multiple groups are affected simultaneously.
 
-## 8. JMX và Prometheus
+## 8. JMX and Prometheus
 
-Kafka broker và Java clients cung cấp metrics qua JMX. Client có registry metric riêng; broker sử dụng metrics registry phía server. Có thể quan sát bằng JConsole hoặc thu thập qua JMX exporter/metrics reporter.
+Kafka brokers and Java clients expose metrics via JMX. Clients maintain their own metric registry; brokers use the server-side metrics registry. Inspect them with JConsole or collect them using JMX Exporter / metrics reporters.
 
-### 8.0. Tìm đúng JMX MBean
+### 8.0. Finding the Right JMX MBeans
 
-Các nhóm MBean thường gặp trong Kafka 4.4:
+Common MBean groups in Kafka 4.4:
 
-| MBean object name | Metrics tiêu biểu |
+| MBean ObjectName | Representative Metrics |
 |---|---|
-| kafka.consumer:type=consumer-metrics,client-id={client-id} | time-between-poll-avg/max, last-poll-seconds-ago, poll-idle-ratio-avg |
-| kafka.consumer:type=consumer-coordinator-metrics,client-id={client-id} | commit-latency, heartbeat, assigned-partitions, rebalance và join/sync metrics |
-| kafka.consumer:type=consumer-fetch-manager-metrics,client-id={client-id} | records-consumed-rate, bytes-consumed-rate, fetch-latency, records-lag-max |
-| kafka.consumer:type=consumer-fetch-manager-metrics,client-id={client-id},topic={topic},partition={partition} | records-lag, records-lag-avg/max và records-lead |
-| kafka.server:type=group-coordinator-metrics,name=consumer-group-rebalance-rate | Rebalance rate ở broker |
-| kafka.server:type=group-coordinator-metrics,name=consumer-group-rebalance-count | Tổng số rebalance ở broker |
+| `kafka.consumer:type=consumer-metrics,client-id={client-id}` | `time-between-poll-avg/max`, `last-poll-seconds-ago`, `poll-idle-ratio-avg` |
+| `kafka.consumer:type=consumer-coordinator-metrics,client-id={client-id}` | `commit-latency`, `heartbeat`, `assigned-partitions`, `rebalance`, and join/sync metrics |
+| `kafka.consumer:type=consumer-fetch-manager-metrics,client-id={client-id}` | `records-consumed-rate`, `bytes-consumed-rate`, `fetch-latency`, `records-lag-max` |
+| `kafka.consumer:type=consumer-fetch-manager-metrics,client-id={client-id},topic={topic},partition={partition}` | `records-lag`, `records-lag-avg/max`, and `records-lead` |
+| `kafka.server:type=group-coordinator-metrics,name=consumer-group-rebalance-rate` | Broker-side rebalance rate |
+| `kafka.server:type=group-coordinator-metrics,name=consumer-group-rebalance-count` | Broker-side total rebalances |
 
-MBean object name có thể thay đổi theo Kafka version và metric recording level. Khi scrape, đặt client.id riêng và ổn định cho mỗi consumer instance để phân biệt metric. Có thể gắn group, service và environment thành static labels ở cấu hình exporter; không tạo label động theo event.
+MBean ObjectNames can change by Kafka version and metric recording level. When scraping, give each consumer instance a distinct, stable `client.id` to differentiate metrics. Attach `group`, `service`, and `environment` as static labels in exporter config; never create dynamic per-event labels.
 
-### 8.1. Kiểm tra metrics bằng JConsole
+### 8.1. Checking Metrics with JConsole
 
-Trong môi trường local:
+In a local environment:
 
-1. Khởi chạy broker hoặc consumer Java.
-2. Mở jconsole.
-3. Kết nối đến process Java tương ứng.
-4. Tìm MBean bắt đầu bằng kafka.consumer.
-5. Mở các nhóm consumer-metrics, consumer-coordinator-metrics và consumer-fetch-manager-metrics.
-6. Ghi lại metric và client-id để đối chiếu với log.
+1. Start the Kafka broker or Java consumer.
+2. Launch `jconsole`.
+3. Connect to the target Java process.
+4. Browse MBeans starting with `kafka.consumer`.
+5. Expand `consumer-metrics`, `consumer-coordinator-metrics`, and `consumer-fetch-manager-metrics`.
+6. Note metric names and `client-id` to correlate with logs.
 
-JMX remote bị tắt mặc định trong Kafka. Nếu bật remote JMX, phải cấu hình authentication, authorization/network boundary và TLS theo chính sách vận hành; không phơi cổng JMX không bảo vệ ra mạng công cộng.
+Remote JMX is disabled by default in Kafka. If enabled, configure authentication, authorization/network boundaries, and TLS per operational policy; never expose unprotected JMX ports to public networks.
 
-### 8.2. Thu thập bằng JMX Exporter
+### 8.2. Collecting with JMX Exporter
 
-Một kiến trúc phổ biến:
+A common architecture:
 
 ~~~text
 Kafka broker / Java consumer
           |
           v
-        JMX
+         JMX
           |
           v
   Prometheus JMX Exporter
@@ -514,7 +514,7 @@ Kafka broker / Java consumer
        Grafana
 ~~~
 
-Exporter có thể chạy dưới dạng Java agent trong process hoặc service riêng tùy cách triển khai. Ví dụ chạy agent:
+The exporter can run as an in-process Java agent or a standalone service depending on deployment. Example running the agent:
 
 ~~~bash
 java \
@@ -522,11 +522,11 @@ java \
   -jar consumer-service.jar
 ~~~
 
-Đây là ví dụ minh họa; đường dẫn, port và rule phải phù hợp môi trường. JMX Exporter rule quyết định cách MBean attributes được chuyển thành Prometheus metric names/labels. Vì vậy, tên Prometheus cuối cùng có thể khác tên attribute gốc của Kafka.
+This is an illustrative example; paths, ports, and rules must fit your environment. JMX Exporter rules dictate how MBean attributes translate into Prometheus metric names/labels, so final Prometheus names may differ from raw Kafka attribute names.
 
-### 8.3. Spring Boot và Micrometer
+### 8.3. Spring Boot and Micrometer
 
-Với Spring Boot, có thể dùng Actuator và Prometheus registry để xuất application metrics:
+With Spring Boot, use Actuator and the Prometheus registry to emit application metrics:
 
 ~~~xml
 <dependency>
@@ -539,9 +539,9 @@ Với Spring Boot, có thể dùng Actuator và Prometheus registry để xuất
 </dependency>
 ~~~
 
-Kafka client native metrics vẫn có thể được thu thập qua JMX exporter. Dùng Micrometer để bổ sung metric ở tầng business như processing duration, records processed, handler errors và retry count.
+Native Kafka client metrics can still be collected via JMX Exporter. Use Micrometer to add business-layer metrics such as processing duration, records processed, handler errors, and retry counts.
 
-Ví dụ đo thời gian xử lý một record:
+Example timing single-record processing:
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -582,270 +582,270 @@ public class OrderRecordHandler {
 }
 ~~~
 
-OrderService là service nghiệp vụ minh họa. Metric tag nên có cardinality thấp; topic và result thường ổn định. Không đưa orderId, customerId, key, offset hoặc exception message vào tag vì mỗi giá trị có thể tạo time series mới.
+`OrderService` is an illustrative business service. Metric tags must stay low-cardinality; `topic` and `result` are typically stable. Never put `orderId`, `customerId`, key, offset, or exception messages in tags, as each unique value spawns a new time series.
 
-### 8.4. Bảo mật metrics
+### 8.4. Securing Metrics
 
-- Chỉ expose metrics endpoint trong mạng quản trị.
-- Bật authentication/TLS khi scrape qua mạng không tin cậy.
-- Không expose JMX remote không có authentication.
-- Giới hạn metric labels để tránh rò rỉ dữ liệu nghiệp vụ.
-- Không đưa payload hoặc thông tin cá nhân vào log/metric.
-- Tách quyền đọc dashboard khỏi quyền quản trị Kafka.
+- Expose metrics endpoints only on management networks.
+- Enable authentication/TLS when scraping over untrusted networks.
+- Never expose unauthenticated remote JMX.
+- Limit metric labels to prevent leaking business data.
+- Never put payloads or personal data in logs/metrics.
+- Separate dashboard read permissions from Kafka admin permissions.
 
-## 9. Dashboard cho consumer group
+## 9. Dashboard for a Consumer Group
 
-Một dashboard thực tế nên có các hàng panel sau:
+A practical dashboard should include these panel groups:
 
-| Nhóm | Panel | Mục đích |
+| Group | Panel | Purpose |
 |---|---|---|
-| Lag | Max lag theo partition | Tìm partition đang nghẽn |
-| Lag | Tổng lag theo group | Theo dõi backlog toàn group |
-| Lag | Oldest event age | Đo thời gian chờ gần với SLA |
-| Throughput | records-consumed-rate | Tốc độ nhận record |
-| Throughput | bytes-consumed-rate | Tốc độ dữ liệu |
-| Throughput | records-processed-rate | Tốc độ xử lý nghiệp vụ |
-| Fetch | fetch-latency và fetch-size | Phát hiện broker/network/batching |
-| Commit | commit-latency-avg/max | Theo dõi checkpoint |
-| Commit | commit-rate và commit failures | Phát hiện commit quá nhiều hoặc lỗi |
-| Rebalance | rebalance-rate và latency | Phát hiện group không ổn định |
-| Assignment | assigned-partitions theo client | Phát hiện consumer không có partition |
-| Liveness | last-poll-seconds-ago | Phát hiện consumer không poll |
-| Health | heartbeat-response-time-max | Phát hiện coordinator/network chậm |
-| Application | processing duration/error/retry | Phân biệt fetch với business processing |
+| Lag | Max lag per partition | Locate stalled partitions |
+| Lag | Total lag per group | Monitor overall group backlog |
+| Lag | Oldest event age | Measure wait time against SLA |
+| Throughput | `records-consumed-rate` | Record receive rate |
+| Throughput | `bytes-consumed-rate` | Data rate |
+| Throughput | `records-processed-rate` | Business processing rate |
+| Fetch | `fetch-latency` and `fetch-size` | Spot broker/network/batching issues |
+| Commit | `commit-latency-avg/max` | Monitor checkpointing |
+| Commit | `commit-rate` and commit failures | Detect excessive commits or failures |
+| Rebalance | `rebalance-rate` and latency | Spot unstable groups |
+| Assignment | `assigned-partitions` per client | Spot consumers without partitions |
+| Liveness | `last-poll-seconds-ago` | Detect stalled consumer polls |
+| Health | `heartbeat-response-time-max` | Spot slow coordinator/network |
+| Application | processing duration/error/retry | Separate fetch from business processing |
 
-### 9.1. Chiều phân tích
+### 9.1. Analytical Dimensions
 
-Nên có filter cho:
+Include filters for:
 
 - cluster.
 - consumer group.
-- client ID hoặc instance.
+- client ID or instance.
 - topic.
 - partition.
 - environment.
 
-Không đưa event ID hoặc customer ID vào dashboard metric labels. Nếu cần điều tra một event cụ thể, dùng log có cấu trúc hoặc distributed trace.
+Do not put event ID or customer ID in dashboard metric labels. Use structured logs or distributed traces when investigating a specific event.
 
-### 9.2. So sánh producer ingress và consumer throughput
+### 9.2. Comparing Producer Ingress and Consumer Throughput
 
-Đặt producer record-send-rate cạnh consumer records-consumed-rate và application processed rate. Nếu producer ingress liên tục cao hơn consumer processing, backlog sẽ tăng. Nếu fetch rate thấp nhưng producer ingress cũng thấp, có thể chỉ là topic ít dữ liệu chứ không phải consumer bị nghẽn.
+Place producer `record-send-rate` next to consumer `records-consumed-rate` and application processed rate. If producer ingress persistently exceeds consumer processing, backlog grows. If fetch rate is low while producer ingress is also low, the topic may simply be quiet rather than bottlenecked.
 
-Nếu fetched rate cao nhưng processed rate thấp, kiểm tra queue nội bộ, batch processing, downstream database, retry và thread utilization.
+If fetched rate is high while processed rate is low, check internal queues, batch processing, downstream databases, retries, and thread utilization.
 
-## 10. Alert và SLO
+## 10. Alerts and SLOs
 
-Không có một ngưỡng lag phù hợp cho mọi topic. Topic thanh toán có thể cần lag thấp trong vài giây; topic analytics batch có thể chấp nhận lag lớn hơn nhiều.
+No single lag threshold fits every topic. Payment topics may require low lag within seconds; batch analytics topics can tolerate far greater lag.
 
-### 10.1. Alert đề xuất
+### 10.1. Recommended Alerts
 
-| Alert | Điều kiện gợi ý | Ý nghĩa |
+| Alert | Suggested Condition | Meaning |
 |---|---|---|
-| Consumer lag high | Max lag vượt ngưỡng liên tục trong 5 phút | Consumer không theo kịp |
-| Lag growth | Lag tăng liên tục trong nhiều cửa sổ | Producer ingress lớn hơn processing |
-| Oldest event age | Event age vượt SLO | Người dùng/business bị trễ |
-| No consumption | Có producer ingress nhưng records-consumed-rate gần 0 | Consumer dừng, mất assignment hoặc fetch lỗi |
-| Processing gap | Fetched rate cao nhưng processed rate thấp | Application handler/queue bị nghẽn |
-| Commit latency high | commit-latency-max vượt ngân sách | Coordinator/network/commit path chậm |
-| Commit failure | Application commit error counter tăng | Offset có thể không được lưu |
-| Rebalance storm | rebalance-rate tăng liên tục | Group membership hoặc poll loop không ổn định |
-| No assignment | assigned-partitions = 0 ngoài thời gian deploy | Consumer chưa tham gia group hoặc subscription sai |
-| Poll stalled | last-poll-seconds-ago tiến gần max.poll.interval.ms | Consumer xử lý quá lâu hoặc bị treo |
-| Fetch throttled | fetch-throttle-time tăng liên tục | Quota giới hạn consumer |
+| Consumer lag high | Max lag exceeds threshold continuously for 5 minutes | Consumer falling behind |
+| Lag growth | Lag grows continuously over multiple windows | Producer ingress exceeds processing |
+| Oldest event age | Event age breaches SLO | Users/business experiencing delay |
+| No consumption | Producer ingress > 0 while `records-consumed-rate` near 0 | Consumer down, lost assignment, or fetch failing |
+| Processing gap | Fetched rate high while processed rate low | Application handler/queue bottlenecked |
+| Commit latency high | `commit-latency-max` breaches budget | Slow coordinator/network/commit path |
+| Commit failure | Application commit error counter rises | Offsets may not be saved |
+| Rebalance storm | `rebalance-rate` climbs continuously | Unstable group membership or poll loop |
+| No assignment | `assigned-partitions = 0` outside deployments | Consumer failed to join group or wrong subscription |
+| Poll stalled | `last-poll-seconds-ago` approaching `max.poll.interval.ms` | Consumer processing too slowly or hung |
+| Fetch throttled | `fetch-throttle-time` climbs continuously | Consumer limited by quota |
 
-### 10.2. Tránh alert giả
+### 10.2. Avoiding False Alerts
 
-- Dùng cửa sổ thời gian và yêu cầu tình trạng kéo dài thay vì alert từ một spike.
-- Bỏ qua thời gian deploy/rebalance có kế hoạch hoặc dùng silence có thời hạn.
-- Phân biệt topic ít traffic với consumer không hoạt động.
-- Alert theo partition max để phát hiện hot partition, không chỉ theo tổng group.
-- Kết hợp lag với event age để phản ánh tác động business.
-- Không dùng một ngưỡng offset lag chung cho tất cả topic.
+- Use time windows and require sustained conditions instead of alerting on single spikes.
+- Exclude planned deployment/rebalance windows or apply time-bounded silences.
+- Distinguish low-traffic topics from inactive consumers.
+- Alert on per-partition max to catch hot partitions, not only group totals.
+- Pair lag with event age to reflect business impact.
+- Never apply one offset lag threshold across all topics.
 
-### 10.3. Định nghĩa SLO
+### 10.3. Defining SLOs
 
-Ví dụ SLO cho luồng order:
+Example SLO for an order flow:
 
-- 99% event được xử lý trong vòng 10 giây kể từ khi broker append.
-- Không partition nào duy trì lag trên 5.000 record quá 5 phút.
-- Commit failure rate bằng 0 trong điều kiện hoạt động bình thường.
-- Rebalance không chủ đích dưới một ngưỡng theo giờ.
+- 99% of events are processed within 10 seconds of broker append.
+- No partition sustains lag above 5,000 records for more than 5 minutes.
+- Commit failure rate equals 0 under normal operating conditions.
+- Unintentional rebalances stay below an hourly threshold.
 
-Đây chỉ là ví dụ. Chọn ngưỡng theo traffic, retention, business deadline và khả năng xử lý của downstream.
+These are examples only. Set thresholds based on traffic, retention, business deadlines, and downstream processing capacity.
 
-## 11. Chẩn đoán các tình huống thường gặp
+## 11. Diagnosing Common Scenarios
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | Investigation Direction |
 |---|---|---|
-| Lag tăng đều | Consumer throughput thấp hơn producer ingress | So sánh producer rate, consumed rate và processed rate |
-| Lag cao ở một partition | Hot key, partition skew hoặc consumer chậm | Xem lag từng partition, key distribution và assigned member |
-| Client records-lag thấp nhưng CLI lag cao | Consumer đã fetch record nhưng chưa commit | So sánh current position với committed offset |
-| records-consumed-rate cao nhưng business chậm | Queue nội bộ hoặc handler chậm | Đo processing duration, queue depth và downstream latency |
-| Fetch latency cao | Broker, network, throttling hoặc fetch config | Xem fetch latency, throttle time và broker request metrics |
-| Commit latency cao | Coordinator/network chậm hoặc commit quá thường xuyên | Kiểm tra commit rate, coordinator queue và network |
-| Rebalance liên tục | Poll chậm, member restart, heartbeat timeout hoặc subscription thay đổi | Xem rebalance rate, poll interval, heartbeat và deployment events |
-| assigned-partitions bằng 0 | Consumer chưa join, topic subscription sai hoặc group đang rebalance | Xem group state, members và topic metadata |
-| Một consumer có lag cao hơn nhiều | Workload lệch partition hoặc instance yếu | So sánh assignment, CPU, processing time và throughput |
-| Commit failure sau rebalance | Commit offset cho partition đã mất ownership | Kiểm tra callback revoked/lost và offset map |
-| Lag chỉ tăng khi traffic spike | Capacity không đủ cho peak hoặc scale phản ứng chậm | Load test, tăng consumer/partition nếu còn khả năng song song |
-| Consumer idle dù lag còn | Fetch/authorization lỗi, partition chưa assign hoặc handler bị block | Kiểm tra logs, assignment, fetch errors và poll state |
+| Lag climbs steadily | Consumer throughput lower than producer ingress | Compare producer rate, consumed rate, and processed rate |
+| Lag high on one partition | Hot key, partition skew, or slow consumer | Inspect per-partition lag, key distribution, and assigned member |
+| Client `records-lag` low but CLI lag high | Consumer fetched records without committing yet | Compare current position against committed offset |
+| `records-consumed-rate` high but business slow | Internal queue or slow handler | Measure processing duration, queue depth, and downstream latency |
+| Fetch latency high | Broker, network, throttling, or fetch config | Inspect fetch latency, throttle time, and broker request metrics |
+| Commit latency high | Slow coordinator/network or overly frequent commits | Check commit rate, coordinator queue, and network |
+| Continuous rebalances | Slow poll, member restarts, heartbeat timeout, or subscription changes | Inspect rebalance rate, poll interval, heartbeats, and deployments |
+| `assigned-partitions` equals 0 | Consumer hasn't joined, wrong subscription, or group rebalancing | Check group state, members, and topic metadata |
+| One consumer has much higher lag | Skewed partition workload or weak instance | Compare assignments, CPU, processing time, and throughput |
+| Commit failure after rebalance | Committing offsets for partitions whose ownership was lost | Check revoked/lost callbacks and offset maps |
+| Lag grows only during traffic spikes | Insufficient capacity for peaks or slow autoscaling | Load test, add consumers/partitions if parallelism permits |
+| Consumer idle despite remaining lag | Fetch/auth error, unassigned partitions, or blocked handler | Check logs, assignments, fetch errors, and poll state |
 
-## 12. Quy trình điều tra lag tăng
+## 12. Procedure for Investigating Rising Lag
 
-Thực hiện theo thứ tự để nhanh chóng khoanh vùng:
+Follow in order to isolate quickly:
 
-1. Dùng kafka-consumer-groups.sh --describe để xác định group, topic và partition có lag cao.
-2. Xem --members và --state để xác định consumer nào đang sở hữu partition.
-3. So sánh producer ingress, records-consumed-rate và application processed rate.
-4. Kiểm tra records-lag-max ở client và committed lag ở CLI.
-5. Xem fetch latency, fetch throttle và bytes-consumed-rate.
-6. Kiểm tra processing duration, queue depth và downstream error.
-7. Xem commit latency/rate và commit failure logs.
-8. Kiểm tra rebalance rate, last poll và heartbeat.
-9. Xác minh broker request latency, coordinator queue và broker health.
-10. Chọn hành động phù hợp rồi theo dõi lag có giảm bền vững hay không.
+1. Run `kafka-consumer-groups.sh --describe` to find the group, topic, and partitions with high lag.
+2. Check `--members` and `--state` to see which consumer owns those partitions.
+3. Compare producer ingress, `records-consumed-rate`, and application processed rate.
+4. Check client `records-lag-max` and CLI committed lag.
+5. Inspect fetch latency, fetch throttling, and `bytes-consumed-rate`.
+6. Check processing duration, queue depth, and downstream errors.
+7. Inspect commit latency/rate and commit failure logs.
+8. Check rebalance rate, last poll, and heartbeats.
+9. Verify broker request latency, coordinator queues, and broker health.
+10. Take targeted action and confirm lag shrinks sustainably.
 
-Không tăng consumer count ngay lập tức nếu số partition đã giới hạn concurrency hoặc downstream đang nghẽn. Thêm consumer có thể làm tăng rebalance và connection load mà không tăng throughput.
+Do not scale up consumer count immediately if partition count already caps concurrency or downstream is bottlenecked. Adding consumers can increase rebalances and connection load without raising throughput.
 
-## 13. Tối ưu dựa trên metrics
+## 13. Tuning Based on Metrics
 
-### 13.1. Nếu consumer processing chậm
+### 13.1. If Consumer Processing Is Slow
 
-- Đo thời gian handler theo p50/p95/p99.
-- Giảm max.poll.records nếu batch quá lớn.
-- Tối ưu database query và remote call.
-- Dùng batch write nếu nghiệp vụ cho phép.
-- Đặt giới hạn concurrency và queue.
-- Tách công việc nặng sang worker nhưng vẫn quản lý poll/commit đúng cách.
+- Measure handler duration at p50/p95/p99.
+- Reduce `max.poll.records` if batches are too large.
+- Optimize database queries and remote calls.
+- Use batch writes if business logic permits.
+- Bound concurrency and internal queues.
+- Offload heavy work to worker pools while managing polls/commits properly.
 
-### 13.2. Nếu fetch throughput thấp
+### 13.2. If Fetch Throughput Is Low
 
-- Kiểm tra fetch-size-avg và records-per-request-avg.
-- Xem fetch.min.bytes và fetch.max.wait.ms.
-- Kiểm tra fetch-throttle-time.
-- Xem broker network processor/request handler idle ratio.
-- Kiểm tra consumer có đủ partition assignment không.
+- Check `fetch-size-avg` and `records-per-request-avg`.
+- Review `fetch.min.bytes` and `fetch.max.wait.ms`.
+- Check `fetch-throttle-time`.
+- Inspect broker network processor/request handler idle ratios.
+- Verify the consumer holds sufficient partition assignments.
 
-### 13.3. Nếu commit chậm
+### 13.3. If Commits Are Slow
 
-- Tránh commit sau từng record nếu không cần.
-- Chọn commit theo batch đã xử lý thành công.
-- Dùng commitAsync có callback khi phù hợp.
-- Không bỏ qua commit errors.
-- Kiểm tra coordinator và offsets topic health.
+- Avoid committing after every single record unless necessary.
+- Commit per successfully processed batch.
+- Use `commitAsync` with callbacks where appropriate.
+- Never ignore commit errors.
+- Check coordinator and offsets topic health.
 
-### 13.4. Nếu rebalance liên tục
+### 13.4. If Rebalancing Continuously
 
-- Giữ thời gian xử lý batch dưới max.poll.interval.ms.
-- Điều chỉnh max.poll.records theo processing latency.
-- Dùng graceful shutdown khi deploy.
-- Tránh restart đồng thời toàn bộ member.
-- Đặt subscription ổn định.
-- Cân nhắc static membership bằng group.instance.id nếu workload phù hợp và hiểu trade-off phát hiện member chết. Static membership có thể giảm rebalance khi restart ngắn, nhưng member chết có thể giữ assignment đến khi session timeout hết hạn.
-- Chọn partition assignment strategy phù hợp với yêu cầu chuyển partition và thời gian rebalance.
+- Keep batch processing time below `max.poll.interval.ms`.
+- Tune `max.poll.records` to processing latency.
+- Use graceful shutdown during deployments.
+- Avoid restarting all members simultaneously.
+- Keep subscriptions stable.
+- Consider static membership with `group.instance.id` if suitable and you understand the dead-member detection trade-off. Static membership reduces rebalances on brief restarts, though a dead member retains assignments until session timeout expires.
+- Choose a partition assignment strategy aligned with partition movement and rebalance duration needs.
 
-### 13.5. Khi nào tăng số consumer?
+### 13.5. When to Scale Up Consumers?
 
-Chỉ tăng consumer khi:
+Add consumers only when:
 
-- Group lag tăng và processing capacity là bottleneck.
-- Topic có đủ partition để phân phối thêm consumer.
-- Downstream còn capacity.
-- Assignment hiện tại cho thấy consumer đang bận.
-- Rebalance và network overhead vẫn nằm trong ngân sách.
+- Group lag is rising and processing capacity is the bottleneck.
+- The topic has enough partitions to assign to additional consumers.
+- Downstream has headroom.
+- Current assignments show consumers are busy.
+- Rebalance and network overhead remain within budget.
 
-Nếu topic có 6 partition, group có 20 consumer thì tối đa 6 consumer có thể được gán partition trong consumer group truyền thống. Thêm 14 consumer còn lại không làm tăng throughput đọc từ topic đó.
+If a topic has 6 partitions and a group has 20 consumers, at most 6 consumers can be assigned partitions in a traditional consumer group. The remaining 14 consumers add zero read throughput for that topic.
 
-## 14. Broker metrics hỗ trợ chẩn đoán consumer
+## 14. Broker Metrics That Aid Consumer Diagnosis
 
-Client metrics cho biết trải nghiệm của consumer. Broker metrics giúp xác định vấn đề nằm ở broker hay coordinator.
+Client metrics show the consumer's experience. Broker metrics determine whether the issue resides in the broker or coordinator.
 
-| Broker metric | Ý nghĩa | Dấu hiệu |
+| Broker Metric | Meaning | Signal |
 |---|---|---|
-| RequestMetrics ErrorsPerSec | Tỷ lệ lỗi theo request/error | Fetch/commit errors tăng |
-| RequestQueueTimeMs | Thời gian request chờ trong queue | Broker quá tải |
-| LocalTimeMs | Thời gian broker xử lý request | Broker xử lý chậm |
-| ResponseQueueTimeMs | Thời gian chờ response queue | Network processor/queue nghẽn |
-| NetworkProcessorAvgIdlePercent | Tỷ lệ network processor idle | Quá thấp có thể quá tải |
-| RequestHandlerAvgIdlePercent | Tỷ lệ request handler idle | Quá thấp có thể quá tải |
-| consumer-group-rebalance-rate | Tốc độ rebalance toàn cluster | Nhiều group cùng bất ổn |
-| event-queue-time-ms-p95/p99 | Thời gian group coordinator event chờ xử lý | Coordinator queue nghẽn |
-| partition-load-time-max | Thời gian load group metadata/offset partition | Group coordinator chậm phục hồi |
+| `RequestMetrics` `ErrorsPerSec` | Error rate by request/error | Fetch/commit errors rising |
+| `RequestQueueTimeMs` | Time requests wait in queue | Broker overloaded |
+| `LocalTimeMs` | Broker processing time | Broker running slowly |
+| `ResponseQueueTimeMs` | Time waiting in response queue | Network processor/queue congested |
+| `NetworkProcessorAvgIdlePercent` | Network processor idle ratio | Too low may indicate overload |
+| `RequestHandlerAvgIdlePercent` | Request handler idle ratio | Too low may indicate overload |
+| `consumer-group-rebalance-rate` | Cluster-wide rebalance rate | Multiple groups unstable simultaneously |
+| `event-queue-time-ms-p95/p99` | Time group coordinator events wait | Coordinator queue congested |
+| `partition-load-time-max` | Time to load group metadata/offset partition | Group coordinator recovering slowly |
 
-Không kết luận broker quá tải chỉ từ một metric. Đối chiếu CPU, disk I/O, network, request queue và replica health.
+Do not conclude a broker is overloaded from one metric alone. Correlate CPU, disk I/O, network, request queues, and replica health.
 
-## 15. Bài tập thực hành
+## 15. Hands-On Exercises
 
-### Bài tập 1: Đọc consumer lag
+### Exercise 1: Reading Consumer Lag
 
-1. Tạo topic orders có ba partition.
-2. Chạy một consumer group và gửi 1.000 record.
-3. Dùng kafka-consumer-groups.sh --describe để đọc CURRENT-OFFSET, LOG-END-OFFSET và LAG.
-4. Tạm dừng consumer, tiếp tục gửi record và quan sát lag tăng.
-5. Khởi động consumer lại và quan sát lag giảm.
+1. Create an `orders` topic with three partitions.
+2. Run a consumer group and send 1,000 records.
+3. Use `kafka-consumer-groups.sh --describe` to read `CURRENT-OFFSET`, `LOG-END-OFFSET`, and `LAG`.
+4. Pause the consumer, continue sending records, and watch lag grow.
+5. Restart the consumer and watch lag drain.
 
-### Bài tập 2: So sánh current position với committed offset
+### Exercise 2: Comparing Current Position with Committed Offset
 
-1. Tắt auto commit.
-2. Poll một batch record.
-3. Chờ trước khi xử lý hoặc commit.
-4. So sánh records-lag-max với CLI lag.
-5. Commit offset sau khi xử lý và quan sát hai chỉ số hội tụ.
+1. Disable auto commit.
+2. Poll a batch of records.
+3. Pause before processing or committing.
+4. Compare `records-lag-max` with CLI lag.
+5. Commit offsets after processing and observe the two numbers converge.
 
-### Bài tập 3: Theo dõi tốc độ đọc
+### Exercise 3: Monitoring Consumption Rate
 
-1. Gửi record với tốc độ ổn định.
-2. Thu thập records-consumed-rate và bytes-consumed-rate.
-3. Thay đổi kích thước payload.
-4. So sánh fetch-size-avg, records-per-request-avg và fetch-latency-avg.
-5. Thêm application processing timer để phân biệt fetch với business processing.
+1. Send records at a steady rate.
+2. Collect `records-consumed-rate` and `bytes-consumed-rate`.
+3. Vary payload sizes.
+4. Compare `fetch-size-avg`, `records-per-request-avg`, and `fetch-latency-avg`.
+5. Add an application processing timer to distinguish fetching from business processing.
 
-### Bài tập 4: Theo dõi commit
+### Exercise 4: Monitoring Commits
 
-1. Thử commitSync sau mỗi record.
-2. Thử commitSync sau mỗi batch.
-3. Thử commitAsync và xử lý callback.
-4. So sánh commit-rate và commit-latency.
-5. Mô phỏng commit failure trong môi trường lab và xác minh replay/idempotency.
+1. Try `commitSync` after every record.
+2. Try `commitSync` after every batch.
+3. Try `commitAsync` and handle the callback.
+4. Compare `commit-rate` and `commit-latency`.
+5. Simulate a commit failure in a lab environment and verify replay/idempotency.
 
-### Bài tập 5: Tạo rebalance có chủ đích
+### Exercise 5: Triggering Intentional Rebalances
 
-1. Chạy hai consumer cùng group.
-2. Thêm consumer thứ ba.
-3. Dừng một consumer.
-4. Quan sát rebalance-total, rebalance-latency-max và assigned-partitions.
-5. Thử xử lý batch quá lâu để tiến gần max.poll.interval.ms.
-6. Sửa poll/processing strategy và xác minh rebalance giảm.
+1. Run two consumers in the same group.
+2. Add a third consumer.
+3. Stop one consumer.
+4. Observe `rebalance-total`, `rebalance-latency-max`, and `assigned-partitions`.
+5. Intentionally process a batch slow enough to approach `max.poll.interval.ms`.
+6. Fix the poll/processing strategy and verify rebalances decrease.
 
-### Bài tập 6: Dashboard và alert
+### Exercise 6: Dashboards and Alerts
 
-1. Bật JMX metrics cho consumer trong môi trường lab.
-2. Scrape bằng Prometheus/JMX exporter.
-3. Tạo dashboard lag, throughput, commit và rebalance.
-4. Tạo alert lag tăng liên tục và no-consumption.
-5. Tạo traffic spike và kiểm tra alert có phản ánh đúng tình trạng hay không.
+1. Enable JMX metrics for consumers in a lab environment.
+2. Scrape with Prometheus/JMX Exporter.
+3. Build a dashboard for lag, throughput, commits, and rebalances.
+4. Create alerts for continuously rising lag and no-consumption.
+5. Inject a traffic spike and verify alerts accurately reflect system state.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. Consumer lag được tính từ những offset nào?
-2. Current position khác committed offset như thế nào?
-3. Vì sao records-lag-max có thể thấp trong khi CLI lag vẫn cao?
-4. Vì sao offset distance không luôn bằng số record thực tế?
-5. records-consumed-rate khác records-processed-rate ở điểm nào?
-6. bytes-consumed-rate giúp phát hiện vấn đề gì?
-7. fetch-latency và fetch-throttle-time phản ánh điều gì?
-8. poll-idle-ratio-avg cao có luôn là lỗi không?
-9. max.poll.interval.ms ảnh hưởng rebalance như thế nào?
-10. commitSync và commitAsync khác nhau ở đâu?
-11. Vì sao committed offset phải là offset kế tiếp sau record đã xử lý?
-12. Những nguyên nhân nào khiến rebalance liên tục?
-13. assigned-partitions bằng 0 có thể chỉ ra điều gì?
-14. Client rebalance metrics và broker coordinator metrics bổ sung cho nhau thế nào?
-15. Vì sao cần theo dõi cả offset lag và event age?
-16. Khi nào tăng consumer count không giúp tăng throughput?
-17. Vì sao JMX remote cần được bảo vệ?
+1. From which offsets is consumer lag calculated?
+2. How does current position differ from committed offset?
+3. Why can `records-lag-max` be low while CLI lag remains high?
+4. Why does offset distance not always equal the actual record count?
+5. How does `records-consumed-rate` differ from `records-processed-rate`?
+6. What issues does `bytes-consumed-rate` help detect?
+7. What do `fetch-latency` and `fetch-throttle-time` reflect?
+8. Does a high `poll-idle-ratio-avg` always indicate an error?
+9. How does `max.poll.interval.ms` affect rebalances?
+10. How do `commitSync` and `commitAsync` differ?
+11. Why must the committed offset be the next offset after the processed record?
+12. What causes continuous rebalances?
+13. What can `assigned-partitions` equal to 0 indicate?
+14. How do client rebalance metrics and broker coordinator metrics complement each other?
+15. Why track both offset lag and event age?
+16. When does increasing consumer count fail to raise throughput?
+17. Why must remote JMX be secured?
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Kafka 4.4 – Monitoring](https://kafka.apache.org/44/operations/monitoring/)
 - [Apache Kafka 4.4 – Consumer and Share Consumer Configs](https://kafka.apache.org/44/configuration/consumer-configs/)
@@ -853,4 +853,4 @@ Không kết luận broker quá tải chỉ từ một metric. Đối chiếu CP
 - [Apache Kafka 4.4 – Consumer Java API](https://kafka.apache.org/44/javadoc/org/apache/kafka/clients/consumer/KafkaConsumer.html)
 - [Apache Kafka 4.4 – ConsumerRebalanceListener Java API](https://kafka.apache.org/44/javadoc/org/apache/kafka/clients/consumer/ConsumerRebalanceListener.html)
 
-Consumer metrics cần được đọc như một chuỗi: producer đưa dữ liệu vào, consumer fetch record, ứng dụng xử lý, rồi group commit offset. Lag cho biết khoảng cách offset; throughput cho biết tốc độ nhận; processing metrics cho biết tốc độ hoàn thành nghiệp vụ; commit và rebalance metrics cho biết group có duy trì tiến độ ổn định hay không.
+Consumer metrics must be read as a chain: producers push data in, consumers fetch records, applications process them, and groups commit offsets. Lag shows offset distance; throughput shows receive rate; processing metrics show business completion speed; commit and rebalance metrics show whether the group maintains steady progress.

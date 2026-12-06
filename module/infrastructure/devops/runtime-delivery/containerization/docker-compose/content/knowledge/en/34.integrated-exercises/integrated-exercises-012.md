@@ -1,73 +1,73 @@
-# Rà soát bảo mật, dọn tài nguyên thử nghiệm và bàn giao hướng dẫn vận hành
+# Security Review, Test Resource Cleanup, and Operational Runbook Handover
 
-## 1. Bối cảnh: stack chạy được chưa phải stack sẵn sàng bàn giao
+## 1. Context: A Running Stack Is Not Ready for Handover
 
-Sau các bài học Docker Compose, nhóm phát triển đã dựng một stack có API, PostgreSQL và một số tác vụ kiểm thử. `docker compose up -d` chạy thành công, hai container hiển thị `Up`, một request HTTP trả 200. Người phụ trách dự án chuẩn bị bàn giao cho nhóm vận hành và muốn dọn những tài nguyên thử nghiệm trên máy.
+After previous Docker Compose lessons, the team built a stack with an API, PostgreSQL, and test helpers. `docker compose up -d` succeeds, two containers show `Up`, and an HTTP request returns 200. The project lead prepares to hand it over to operations and clean up test resources on the host.
 
-Nhưng ba rủi ro còn chưa được trả lời:
+Yet three categories of risk remain unanswered:
 
-- **Bảo mật:** API có đang chạy root, mở cổng ra mọi interface, chứa password trong environment/image hoặc có quyền điều khiển Docker host không? Dependency và image đã được kiểm tra chưa?
-- **Dữ liệu và tài nguyên:** lệnh dọn nào chỉ xóa container/network, lệnh nào có thể xóa **named volume** PostgreSQL? Có log, backup hoặc evidence nào phải giữ trước khi cleanup?
-- **Bàn giao:** người tiếp nhận có biết đúng Docker context, project name, các secret cần cấp, cách khởi động, healthcheck, logs, backup/restore, đổi image và xử lý sự cố không?
+- **Security:** Is the API running as root, listening on all interfaces, exposing passwords in environment variables/images, or holding Docker host control? Have dependencies and images been checked?
+- **Data and resources:** Which cleanup commands remove only containers/networks, and which can wipe the PostgreSQL **named volume**? Which logs, backups, or evidence must be retained beforehand?
+- **Handover:** Does the receiving team know the right Docker context, project name, required secrets, startup sequence, healthchecks, log locations, backup/restore process, image update path, and incident triage steps?
 
-Bài này thuộc chương **Thực hành tổng hợp** của module **DEVOPS_DOCKER_COMPOSE**. Mục đích là kết hợp khai báo service, network, volume, environment, healthcheck, secrets, build/image, quan sát logs và lifecycle để hoàn thiện **ba sản phẩm cuối của một bài lab**:
+This lesson belongs to the **Integrated Practice** chapter of the **DEVOPS_DOCKER_COMPOSE** module. It combines service, network, volume, environment, healthcheck, secret, build/image, log-observation, and lifecycle practices to produce **three final deliverables of a lab**:
 
-1. Một **biên bản rà soát bảo mật** có bằng chứng và các rủi ro chưa giải quyết.
-2. Một **quy trình dọn tài nguyên có kiểm soát**, tách “giữ dữ liệu” và “xóa dữ liệu demo”.
-3. Một **runbook bàn giao vận hành** đủ rõ để người khác tiếp nhận mà không phải đoán lệnh hay tìm password trong tin nhắn cá nhân.
+1. An evidence-backed **security review report** listing unresolved risks.
+2. A **controlled resource cleanup procedure**, clearly separating "retain data" from "destroy demo data."
+3. An **operational handover runbook** clear enough that another engineer can operate the stack without guessing commands or digging up passwords in chat messages.
 
-> **Nguyên tắc xuyên suốt:** **thu bằng chứng → phân loại rủi ro → xác định phạm vi tài nguyên → bàn giao/backup → dọn đúng mức**. Không dùng `docker compose down -v` hoặc `docker system prune` như phản xạ để “làm sạch” một Docker host đang có nhiều project.
+> **Guiding principle:** **collect evidence → classify risk → scope resources → back up/hand over → clean up proportionately**. Never treat `docker compose down -v` or `docker system prune` as a reflex to "tidy up" a shared Docker host running multiple projects.
 
-### 1.1. Tiêu chí hoàn thành
+### 1.1. Completion Criteria
 
-Học viên cần chứng minh được:
+Learners must demonstrate the ability to:
 
-- Nhận diện đúng Docker Engine/context, Compose project, service, image, network, volume và secret.
-- Phân biệt **port nội bộ** với **port publish ra host**; không publish DB ra host trong lab.
-- Đọc được container user, read-only rootfs, capabilities, privilege mode và trạng thái health.
-- Biết những kiểm tra **bản thân Compose không thực hiện**: scan CVE/SBOM, ký image, xác thực quyền của ứng dụng, kiểm thử restore.
-- Thực hành lưu dữ liệu mẫu rồi kiểm chứng vẫn còn sau `down`/`up`.
-- Thu log/bằng chứng trước khi xóa container và hiểu giới hạn retention.
-- Lựa chọn cleanup an toàn: chỉ stop, `down` giữ volume, hoặc hủy dữ liệu demo khi **đã duyệt và xác minh đúng đích**.
-- Viết biên bản bàn giao kèm owner, runbook, điều kiện sẵn sàng, rollback, giới hạn và rủi ro còn tồn tại.
+- Identify the exact Docker Engine/context, Compose project, services, images, networks, volumes, and secrets.
+- Distinguish **internal ports** from **host-published ports**; keep the DB unpublished in the lab.
+- Inspect container user, read-only rootfs, capabilities, privileged mode, and health status.
+- Recognize checks that **Compose itself does not perform**: CVE/SBOM scanning, image signing, application authorization, and restore testing.
+- Write synthetic marker records and verify persistence across `down`/`up`.
+- Export logs/evidence before deleting containers and understand log retention limits.
+- Choose safe cleanup actions: stopping only, `down` preserving volumes, or destroying demo data **only after approval and target verification**.
+- Author a handover package covering ownership, runbook, readiness checks, rollback, limits, and open risks.
 
-## 2. Phân biệt ba đích: development, test/CI và production
+## 2. Distinguishing Three Targets: Development, Test/CI, and Production
 
-| Khía cạnh | Development | Test/CI | Production |
+| Dimension | Development | Test/CI | Production |
 |---|---|---|---|
-| Dữ liệu | Dữ liệu giả hoặc được cho phép | Fixture/ephemeral có lifecycle | Dữ liệu thật, backup/retention chặt |
-| Identity | Developer được cấp quyền | Runner/service account | Quyền tối thiểu, change approval |
-| Cổng API | Thường bind loopback | Nội bộ runner/loopback | Gateway/ingress/TLS và access control |
-| Secret | Dummy hoặc dev secret riêng | CI secret nguồn kiểm soát | Secret manager/rotation/audit |
-| Image | Build local để thử nghiệm | Pin version/digest, quét/test | Digest, provenance, scan, release gate |
-| Volume | Có thể giữ để debug | Có policy hủy test data | Không xóa ngoài kế hoạch DR/retention |
-| Cleanup | Lựa chọn theo dữ liệu cá nhân | Scoped project, retention CI | Chỉ theo change/incident procedure |
-| Bàn giao | README chạy lab | Kết quả và evidence CI | Runbook, SLO, alerts, DR, owner |
+| Data | Synthetic or approved sample data | Ephemeral fixtures with defined lifecycle | Real data, strict backup/retention |
+| Identity | Authorized developer | CI runner / service account | Least privilege, change approval |
+| API port | Usually loopback-bound | Runner-internal or loopback | Gateway/ingress/TLS and access control |
+| Secrets | Dummy or isolated dev secrets | Controlled CI secret sources | Secret manager, rotation, audit |
+| Images | Local builds for experimentation | Pinned version/digest, scanned/tested | Digest, provenance, scan, release gate |
+| Volumes | May persist for debugging | Policy-driven test data purge | Never deleted outside DR/retention plans |
+| Cleanup | Choice per developer data needs | Project-scoped, CI retention | Strictly via change/incident procedures |
+| Handover | Lab README | CI results and artifacts | Runbook, SLOs, alerts, DR, owner |
 
-Một cấu hình tốt cho **lab** không đương nhiên đạt chuẩn **production**. Bài sẽ cố ý để lại một số khác biệt được gắn nhãn “không dùng nguyên trên production”, chẳng hạn API demo chưa có authentication/TLS và tài khoản DB bootstrap của official image không phải role least privilege.
+A configuration suitable for a **lab** does not automatically meet **production** standards. This lesson intentionally retains specific gaps clearly flagged "do not reuse unmodified in production," such as an unauthenticated/plain-HTTP demo API and using the official image bootstrap DB user instead of a least-privilege role.
 
-### 2.1. Định nghĩa phạm vi mà người rà soát phải ghi lại
+### 2.1. Defining the Scope That Reviewers Must Record
 
 ```text
 Module: DEVOPS_DOCKER_COMPOSE
-Bài: Rà soát bảo mật, dọn tài nguyên thử nghiệm và bàn giao hướng dẫn vận hành
-Môi trường: Docker Engine thử nghiệm
-Project dự kiến: handoff-sandbox
-Các service: api, db
+Lesson: Security Review, Test Resource Cleanup, and Operational Runbook Handover
+Environment: Test Docker Engine
+Expected project: handoff-sandbox
+Services: api, db
 Host port: 127.0.0.1:18089 -> api:8000
-DB port: chỉ container TCP/5432, KHÔNG publish
+DB port: container TCP/5432 only, NOT published
 Networks: front_net + back_net (back_net internal)
-Data: named volume pg_data của project
-Secret: db_password, nguồn file dummy local
-Owner: <điền người hoặc nhóm chịu trách nhiệm thật>
-Được phép xóa dữ liệu: CHƯA, cần quyết định ở bước cleanup
+Data: project named volume pg_data
+Secret: db_password, local dummy file source
+Owner: <fill in real person or team responsible>
+Allowed to delete data: NO, decided at cleanup step
 ```
 
-**Không lấy số liệu trong mẫu làm kết quả kiểm tra thực tế.** Sau khi chạy lab, ghi container ID, image ID, network name, volume name và Docker context mà CLI thực sự sử dụng.
+**Never copy example numbers from this template as actual inspection findings.** After running the lab, record real container IDs, image IDs, network names, volume names, and the active Docker context.
 
-## 3. Mô hình đe dọa tối thiểu cho một stack Compose
+## 3. Minimal Threat Model for a Compose Stack
 
-Trước khi bật “hardening flags”, hãy xác định tài sản và đường tấn công.
+Before adding "hardening flags," map assets and attack paths.
 
 ```mermaid
 flowchart TB
@@ -87,62 +87,62 @@ flowchart TB
       S -.-> DB
     end
     U -->|"loopback host port"| API
-    OP["Operator có quyền Docker Engine"] -.->|"quản lý project và mounts"| P
+    OP["Operator with Docker Engine privileges"] -.->|"manages project and mounts"| P
 ```
 
-Các tài sản quan trọng là **DB data**, credentials, image/code được thực thi, Docker Engine/host và log chứa metadata. Những bề mặt tấn công cần xem:
+Key assets include **DB data**, credentials, executed images/code, the Docker Engine/host, and logs containing metadata. Attack surfaces to inspect:
 
-- **Ingress:** host port nào được publish; bind vào `0.0.0.0` hay `127.0.0.1`?
-- **Lateral movement:** container nào kết nối cùng network; service có nhiều network không cần thiết không?
-- **Privileges:** root/UID, Linux capabilities, `privileged`, `no-new-privileges`, writable rootfs, Docker socket, host PID/network.
-- **Secrets:** password nằm trong image layer, command line, environment, logs hay file mount được cấp riêng?
-- **Supply chain:** image/tag từ đâu, có digest, CVE scan, SBOM và provenance không?
-- **Persistence:** container nào được mount named volume; có bind mount PGDATA vào thư mục host hoặc external/shared volume không?
-- **Availability:** giới hạn memory/CPU/PIDs, healthcheck, graceful shutdown, logs/monitoring.
-- **Operations:** ai có quyền `docker compose down`/`down -v` và tài nguyên nào có thể bị ảnh hưởng?
+- **Ingress:** which host ports are published; bound to `0.0.0.0` or `127.0.0.1`?
+- **Lateral movement:** which containers share networks; does any service join unnecessary networks?
+- **Privileges:** root/UID, Linux capabilities, `privileged`, `no-new-privileges`, writable rootfs, Docker socket, host PID/network namespaces.
+- **Secrets:** do passwords appear in image layers, command lines, environment variables, logs, or properly scoped secret mounts?
+- **Supply chain:** where did images/tags come from; are digests, CVE scans, SBOMs, and provenance verified?
+- **Persistence:** which containers mount named volumes; are any `PGDATA` host bind mounts or external/shared volumes used?
+- **Availability:** memory/CPU/PID limits, healthchecks, graceful shutdown, logging/monitoring.
+- **Operations:** who can invoke `docker compose down`/`down -v` and which resources fall within scope?
 
-**Network `internal: true` không phải air gap.** Database trong lab chỉ tham gia `back_net` internal, nhưng API tham gia cả `front_net` để nhận traffic. Vì API còn kết nối `front_net` thông thường, điều này **không chứng minh API đã bị chặn mọi kết nối outbound**. Người có quyền Docker Engine/host cũng có thể thao tác container/volume. Production cần mạng, firewall/egress policy, tài khoản và Engine isolation tương ứng.
+**`internal: true` networking is not an air gap.** The lab DB joins only internal `back_net`, whereas the API joins both `front_net` to accept traffic and `back_net`. Because the API remains attached to regular `front_net`, `back_net` **does not block outbound connections from the API**. Furthermore, anyone with Docker Engine/host access can manipulate containers and volumes. Production requires proper firewalls, egress policies, IAM, and Engine isolation.
 
-## 4. Ma trận rà soát bảo mật theo bằng chứng
+## 4. Evidence-Driven Security Review Matrix
 
-Không đánh dấu PASS chỉ vì một trường YAML xuất hiện. **Desired Compose model** và **container thực tế đã tạo** có thể khác nhau nếu chưa recreate hoặc đang dùng sai project.
+Never mark PASS merely because a YAML field exists. The **desired Compose model** and **actual created containers** diverge if containers were not recreated or if commands targeted the wrong project.
 
-| Mã | Hạng mục | Bằng chứng cần thu | Trạng thái/rủi ro nếu sai |
+| ID | Item | Evidence to collect | Status/risk if wrong |
 |---|---|---|---|
-| SEC-01 | Docker context/Engine | `docker context show`, `docker version` | Nhầm Engine có thể thao tác production |
-| SEC-02 | Project/name scope | `docker compose -p ... ps -a` | Trộn tài nguyên nhiều nhóm |
-| SEC-03 | Image provenance | Tag/digest, registry, build pipeline | Tag mutable, image không kiểm soát |
-| SEC-04 | CVE/SBOM | Báo cáo scanner đã duyệt, ngày scan | Không được coi là PASS nếu chưa scan |
-| SEC-05 | Published ports | `ps`/`port`/`inspect PortBindings` | API/DB lộ ra host/public |
-| SEC-06 | Network attachments | `network ls/inspect` | DB nối network không cần thiết |
-| SEC-07 | User/privilege | `Config.User`, `Privileged`, `CapDrop` | App root/privileged |
-| SEC-08 | Filesystem | `ReadonlyRootfs`, Mounts, tmpfs | Ghi rootfs rộng, mount host quá mức |
-| SEC-09 | Docker socket/devices | Compose và Mounts/Devices | Container điều khiển Engine/host |
-| SEC-10 | Secrets scope | `secrets` cấp cho đúng services | Password trong Git/env/log/image |
-| SEC-11 | Data roles | DB user, GRANT/REVOKE, app role | App có quyền superuser |
-| SEC-12 | Authentication/TLS | Endpoint, proxy, network policy | API public không bảo vệ |
-| SEC-13 | Resource limits | `mem_limit`, `cpus`, `pids_limit` | Exhaustion ảnh hưởng host |
-| SEC-14 | Health/restarts | `State.Health`, logs, policy | Unhealthy mà không ai phát hiện |
-| SEC-15 | Log retention/PII | Driver/rotation/access | Mất logs hoặc lộ token |
-| SEC-16 | Volumes/backup | `volume ls`, mount identity, DR drill | Mất dữ liệu sau cleanup |
-| SEC-17 | Cleanup authority | Project/Engine/data classification | `down -v`/prune xóa nhầm |
-| SEC-18 | Runbook ownership | Owner, escalation, recovery | Người tiếp nhận không thể vận hành |
+| SEC-01 | Docker context/Engine | `docker context show`, `docker version` | Wrong Engine could alter production |
+| SEC-02 | Project/name scope | `docker compose -p ... ps -a` | Mixing resources across teams |
+| SEC-03 | Image provenance | Tag/digest, registry, build pipeline | Mutable tags, uncontrolled images |
+| SEC-04 | CVE/SBOM | Approved scanner report, scan date | Never mark PASS without an actual scan |
+| SEC-05 | Published ports | `ps`/`port`/`inspect PortBindings` | API/DB exposed to host/public |
+| SEC-06 | Network attachments | `network ls/inspect` | DB attached to unintended networks |
+| SEC-07 | User/privilege | `Config.User`, `Privileged`, `CapDrop` | App running as root/privileged |
+| SEC-08 | Filesystem | `ReadonlyRootfs`, Mounts, tmpfs | Writable rootfs or broad host mounts |
+| SEC-09 | Docker socket/devices | Compose file and Mounts/Devices | Container can control Engine/host |
+| SEC-10 | Secrets scope | Per-service `secrets` grants | Passwords in Git/env/logs/images |
+| SEC-11 | Data roles | DB users, GRANT/REVOKE, app role | App running as DB superuser |
+| SEC-12 | Authentication/TLS | Endpoints, proxy, network policy | Public API unprotected |
+| SEC-13 | Resource limits | `mem_limit`, `cpus`, `pids_limit` | Resource exhaustion affecting host |
+| SEC-14 | Health/restarts | `State.Health`, logs, restart policy | Silent unhealthy state |
+| SEC-15 | Log retention/PII | Driver, rotation, access controls | Lost logs or leaked tokens |
+| SEC-16 | Volumes/backup | `volume ls`, mount identity, DR drill | Data loss during cleanup |
+| SEC-17 | Cleanup authority | Project/Engine/data classification | `down -v`/prune destroys wrong data |
+| SEC-18 | Runbook ownership | Owner, escalation, recovery steps | Receiver unable to operate stack |
 
-### 4.1. Phân loại mức độ ưu tiên
+### 4.1. Priority Severity Classification
 
-| Mức | Ví dụ | Cách xử lý |
+| Level | Examples | Handling |
 |---|---|---|
-| **Critical** | Mount Docker socket cho untrusted API; xóa nhầm production DB; secret thật lộ công khai | Dừng triển khai, xử lý sự cố/thu hồi quyền |
-| **High** | API public không auth; DB expose Internet; app dùng DB superuser trong production; không có backup khả dụng | Không bàn giao production khi chưa khắc phục hoặc có phê duyệt ngoại lệ phù hợp |
-| **Medium** | Thiếu CPU/PID limit, log rotation, healthcheck hợp lý, tag image mutable | Có owner, hạn xử lý, giám sát rủi ro |
-| **Low** | Thiếu mô tả biến không nhạy cảm, nhãn inventory hoặc cách trình bày runbook | Khắc phục theo chu kỳ tài liệu |
+| **Critical** | Mounting Docker socket into untrusted API; wiping production DB; real secret leaked publicly | Stop deployment, run incident response / revoke credentials |
+| **High** | Unauthenticated public API; DB exposed to Internet; app using DB superuser in prod; no usable backup | Block production handover until remediated or formally excepted |
+| **Medium** | Missing CPU/PID limits, missing log rotation, weak healthcheck, mutable image tags | Assign owner, due date, track residual risk |
+| **Low** | Missing descriptions for non-sensitive vars, inventory labels, or runbook formatting issues | Address in documentation cycle |
 
-**Mức độ thực tế tùy dữ liệu và môi trường.** Lab không mở Internet và dùng dữ liệu giả; một điểm yếu có thể được chấp nhận có điều kiện trong lab nhưng thành lỗi nghiêm trọng nếu copy sang production.
+**Actual severity depends on data classification and target environment.** The lab uses no Internet exposure and synthetic data only; a weakness conditionally acceptable in a lab becomes severe if copied into production.
 
-### 4.2. Những phản ví dụ phải nhận diện
+### 4.2. Anti-Patterns to Recognize
 
 ```yaml
-# PHẢN VÍ DỤ — không đưa vào stack thực.
+# ANTI-PATTERN — do not ship to real stacks.
 services:
   api:
     image: example.invalid/team/api:latest
@@ -158,25 +158,25 @@ services:
       DB_PASSWORD: "plaintext-secret"
 ```
 
-Các vấn đề không được sửa bằng cách chỉ thêm healthcheck: `privileged` và Docker socket/host mount mở quyền mạnh, image mutable không truy xuất nguồn, password có thể lộ trong Compose/metadata, và cổng không chỉ rõ host IP thường được publish trên các interface của host.
+These flaws cannot be patched merely by adding a healthcheck: `privileged`, Docker socket mounts, and host root mounts grant excessive authority; mutable images lack provenance; passwords leak via Compose/metadata; and omitted host IPs usually bind ports across host interfaces.
 
-**Ngược lại**, `read_only: true`, `cap_drop: [ALL]` hoặc chạy non-root **không tự thay thế** authentication, TLS, image scanning, firewall, backup và role DB tối thiểu.
+**Conversely**, `read_only: true`, `cap_drop: [ALL]`, and non-root execution **do not replace** authentication, TLS, image scanning, firewalls, backups, or least-privilege DB roles.
 
-## 5. Lab cuối khóa: stack để rà soát và bàn giao
+## 5. Capstone Lab: A Stack to Review and Hand Over
 
-Chúng ta dùng một stack **tự chứa** với API Python và PostgreSQL. Khác bài CRUD đầy đủ, mục tiêu ở đây là vừa có một đường ghi dữ liệu mẫu để thử cleanup, vừa có các thuộc tính cần kiểm tra:
+We build a **self-contained** stack with a Python API and PostgreSQL. Unlike a full CRUD app, the focus here is providing a sample write path for cleanup verification alongside inspectable security properties:
 
-- `api` dùng Python 3.12 slim + Psycopg 3, lắng nghe HTTP cổng 8000, có `GET /health/live`, `GET /health/ready`, `GET /notes` và `POST /notes`.
-- `db` dùng PostgreSQL 17 Alpine, một named volume `pg_data`, SQL bootstrap chỉ chạy khi cluster trống.
-- `api` chạy UID/GID 10001, read-only root filesystem, drop Linux capabilities, no-new-privileges và giới hạn CPU/RAM/PIDs.
-- `db` chỉ nối `back_net`, không publish cổng 5432. `api` nối cả `front_net` và `back_net`.
-- Hai service nhận password demo qua **Compose secret file**, không in secret trong log.
-- Healthcheck của DB kiểm tra TCP PostgreSQL; readiness API thực thi SQL thật.
-- Logging driver `local` có giới hạn dung lượng/số file.
+- `api` uses Python 3.12 slim + Psycopg 3, listens on HTTP port 8000, exposing `GET /health/live`, `GET /health/ready`, `GET /notes`, and `POST /notes`.
+- `db` uses PostgreSQL 17 Alpine with a `pg_data` named volume and bootstrap SQL running only on an empty cluster.
+- `api` runs as UID/GID 10001 with a read-only root filesystem, all Linux capabilities dropped, `no-new-privileges`, and CPU/RAM/PID limits.
+- `db` attaches solely to `back_net` without publishing port 5432. `api` joins both `front_net` and `back_net`.
+- Both services receive the demo password via a **Compose secret file** and avoid logging secrets.
+- DB healthcheck tests PostgreSQL TCP readiness; API readiness runs an actual SQL query.
+- The `local` logging driver caps file size and count.
 
-Lab **chỉ dành cho Engine test**, vì API demo **không có auth**, chưa có TLS, scan CI, DB role least privilege, backup ngoài host hoặc alerting production.
+This lab is **for test Engines only**, because the demo API lacks authentication and TLS, omits CI image scanning, uses an elevated bootstrap DB role, and lacks off-host backups or production alerting.
 
-### 5.1. Cấu trúc các file học viên cần tạo
+### 5.1. File Structure for Learners to Create
 
 ```text
 handoff-sandbox/
@@ -191,27 +191,27 @@ handoff-sandbox/
 │   └── init/
 │       └── 001_init.sql
 ├── secrets/
-│   └── db_password.txt        # nguồn secret dummy, KHÔNG commit
-└── artifacts/                # logs/manifest/backup tạo khi cần, KHÔNG commit
+│   └── db_password.txt        # dummy secret source, DO NOT commit
+└── artifacts/                # logs/manifests/backups as needed, DO NOT commit
 ```
 
-Từ thư mục workspace của riêng bạn:
+From your own workspace directory:
 
 ```bash
 mkdir -p api db/init secrets artifacts
 printf '%s' 'DUMMY_LAB_SECRET_NOT_FOR_PRODUCTION' > secrets/db_password.txt
 ```
 
-Trên PowerShell:
+On PowerShell:
 
 ```powershell
 New-Item -ItemType Directory -Force -Path api, db/init, secrets, artifacts
 Set-Content -Path secrets/db_password.txt -Value 'DUMMY_LAB_SECRET_NOT_FOR_PRODUCTION' -NoNewline -Encoding Ascii
 ```
 
-Nếu dùng Linux host với umask hoặc ACL hạn chế, **API non-root phải có quyền đọc file-backed secret**. Hãy kiểm tra cơ chế mount và quyền trên Engine thử nghiệm; **không** dùng `chmod 777` cho secret thật. Theo Docker Compose, `uid/gid/mode` đối với **file-backed secret** có giới hạn vì được cung cấp qua bind mount; không giả định việc đặt `mode: 0400` trong YAML chắc được thực thi trên mọi Engine.
+On Linux hosts with restrictive umask or ACLs, **the non-root API must be able to read the file-backed secret**. Verify mount mechanics and permissions on your test Engine; **never** use `chmod 777` for real secrets. Per Docker Compose docs, `uid/gid/mode` options on **file-backed secrets** have limitations because they rely on bind mounts; do not assume `mode: 0400` in YAML takes effect across every Engine.
 
-Tạo `.gitignore`:
+Create `.gitignore`:
 
 ```gitignore
 secrets/
@@ -224,17 +224,17 @@ artifacts/
 __pycache__/
 ```
 
-`.gitignore` chỉ ngăn file **chưa được track** bị commit vô tình; nó không gỡ bí mật từng có trong Git history. Nếu phát hiện secret thật đã bị commit, phải xử lý exposure/rotation.
+`.gitignore` only prevents **untracked** files from being staged accidentally; it cannot purge secrets previously committed to Git history. If a real secret was ever committed, initiate exposure handling and secret rotation.
 
-### 5.2. api/requirements.txt
+### 5.2. `api/requirements.txt`
 
 ```text
 psycopg[binary]==3.2.6
 ```
 
-Phiên bản được pin làm ví dụ, không có nghĩa đã được scanner xác nhận không có CVE vào ngày triển khai. Khi dùng thật, cập nhật theo policy, kiểm tra transitive dependencies và hỗ trợ cả target CPU architecture.
+This pinned version is an example only and does not imply zero CVEs at deployment time. In real projects, update per policy, inspect transitive dependencies, and match target CPU architectures.
 
-### 5.3. api/Dockerfile
+### 5.3. `api/Dockerfile`
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -254,16 +254,16 @@ EXPOSE 8000
 CMD ["python", "-u", "/app/app.py"]
 ```
 
-**Quan sát trong security review:**
+**Security review observations:**
 
-- Có `USER 10001:10001`; Python không phải chạy root để bind cổng 8000.
-- Không đưa secret, SSH key, `.env` hay Docker socket vào image.
-- `COPY requirements.txt` trước `COPY app.py` cho build cache phù hợp.
-- Base tag `python:3.12-slim` vẫn có thể thay digest theo thời gian; **production cần pin digest và cập nhật có kiểm soát**.
-- UID không có tên trong `/etc/passwd` vẫn có thể chạy Python; một số ứng dụng thực có thể cần user entry/working home, phải kiểm tra khi hardening.
-- Không có HTTPS/auth; API chỉ dùng loopback trên host lab.
+- Declares `USER 10001:10001`; Python does not need root privileges to bind port 8000.
+- Excludes secrets, SSH keys, `.env`, and Docker socket from the image.
+- `COPY requirements.txt` precedes `COPY app.py` for effective layer caching.
+- Base tag `python:3.12-slim` can still shift digests over time; **production must pin digests and manage updates cleanly**.
+- An unmapped UID absent from `/etc/passwd` can run Python here; real apps needing user entries or writable home directories must verify compatibility during hardening.
+- No HTTPS/auth; lab API binds host loopback only.
 
-Tạo `api/.dockerignore`:
+Create `api/.dockerignore`:
 
 ```dockerignore
 .git/
@@ -280,9 +280,9 @@ secrets/
 *.log
 ```
 
-Docker build context là `./api`; tệp secret nằm **ngoài** context này. Dẫu vậy, người xây image phải đảm bảo không copy secret ở các Dockerfile stage khác.
+The Docker build context is `./api`; the secret file resides **outside** this context. Even so, image authors must verify no Dockerfile stages copy secrets from elsewhere.
 
-### 5.4. api/app.py — API có readiness và ghi dữ liệu giả
+### 5.4. `api/app.py` — API with Readiness Checks and Synthetic Writes
 
 ```python
 import json
@@ -298,7 +298,7 @@ from psycopg.rows import dict_row
 
 
 def log_event(event, **details):
-    # Không log password, SQL parameters, request bodies.
+    # Never log passwords, SQL parameters, or request bodies.
     payload = {
         "ts": datetime.now(timezone.utc).isoformat(),
         "service": "api",
@@ -349,7 +349,7 @@ def connection():
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
-        # Không in URL/request body ra mặc định.
+        # Suppress default URL/request logging.
         pass
 
     def send_json(self, status, payload):
@@ -453,11 +453,11 @@ log_event("start", pid=os.getpid(), db_host=DB_SETTINGS["host"])
 ThreadingHTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
 ```
 
-Hàm `settings()` chỉ đọc secret **lúc startup**; đổi file secret không tự đổi password server PostgreSQL hoặc connection đang dùng. Với production phải có quy trình rotation và restart/recreate client phù hợp.
+`settings()` reads the secret **only at startup**; editing the secret file does not automatically rotate the PostgreSQL server password or open connections. Production requires a proper rotation and client refresh workflow.
 
-`/health/live` không gọi DB nên trả 200 nếu process HTTP còn sống. `/health/ready` thực hiện SQL thật và trả 503 nếu DB không có sẵn hoặc bảng thiếu. `POST /notes` chỉ dùng `VALUES (%s)` với parameter binding, không nối input thành SQL. Đây là **demo chưa có authn/authz**, chỉ được phép dùng với dữ liệu giả và port loopback.
+`/health/live` skips the DB and returns 200 whenever the HTTP process responds. `/health/ready` runs real SQL and returns 503 if the DB is unavailable or the table is absent. `POST /notes` uses parameterized `VALUES (%s)` rather than string-concatenated SQL. This is a **demo without authn/authz**, suitable strictly for dummy data on host loopback.
 
-### 5.5. db/init/001_init.sql — seed data và ràng buộc
+### 5.5. `db/init/001_init.sql` — Seed Data and Constraints
 
 ```sql
 CREATE TABLE public.notes (
@@ -472,11 +472,11 @@ INSERT INTO public.notes (note)
 VALUES ('seed-demo-record');
 ```
 
-Official PostgreSQL image sẽ chạy script trong `/docker-entrypoint-initdb.d` khi database **lần đầu khởi tạo trên data directory trống**. Nó không chạy lại vì bạn gọi `docker compose restart db` hoặc thay SQL trong bind mount khi volume đã có cluster.
+The official PostgreSQL image executes `/docker-entrypoint-initdb.d` scripts **only upon initializing an empty data directory**. It does not re-run when calling `docker compose restart db` or modifying bind-mounted SQL after a cluster already exists.
 
-Do đó, nếu thay schema sau khi đã lưu dữ liệu, phải dùng migration versioned và kiểm tra backup/rollback. **Không xóa volume chỉ để chạy lại init script.**
+Consequently, post-initialization schema changes require versioned migrations with backup and rollback plans. **Never delete a volume just to re-trigger init scripts.**
 
-### 5.6. compose.yaml — model đầy đủ
+### 5.6. `compose.yaml` — Full Model
 
 ```yaml
 services:
@@ -580,31 +580,31 @@ secrets:
     file: ./secrets/db_password.txt
 ```
 
-### 5.7. Ranh giới và trade-off của model lab
+### 5.7. Boundaries and Trade-offs of the Lab Model
 
-| Thành phần | Đã làm | Điều **chưa** chứng minh |
+| Component | Implemented | What it does **not** prove |
 |---|---|---|
-| `api.user` và Dockerfile `USER` | Non-root UID 10001 | Không bảo vệ khỏi mọi kernel/container escape |
-| `read_only` | Root filesystem API read-only | DB volume vẫn phải writable; secret mount có semantics riêng |
-| `tmpfs /tmp` | Cấp nơi ghi tạm có giới hạn | Không phải durable storage |
-| `cap_drop ALL` | Bỏ Linux capabilities mặc định ở API | Không thay kiểm soát syscall, app auth, network |
-| `no-new-privileges` | Ngăn process nâng quyền qua một số cơ chế exec | Không ngăn mã độc dùng quyền hiện có |
-| `front_net/back_net` | DB chỉ ở backend internal | API vẫn có thể egress qua frontend; Engine admin vẫn mạnh |
-| `ports loopback` | Chỉ publish API loopback theo Engine | Không thay host firewall; Docker Engine cũ có caveat L2 |
-| `secrets file` | Không đặt password literal trong Compose | File local/Engine access chưa tương đương vault |
-| `mem_limit/cpus/pids_limit` | Hạn chế tài nguyên theo container khi được hỗ trợ | Không thay capacity planning, OOM monitoring |
-| `local logging` | Có log rotation/retention cục bộ | Không thay central collector/audit retention |
-| `pg_data` | PostgreSQL data tồn tại sau container replace | Không phải backup ngoài host hoặc PITR |
-| `depends_on service_healthy` | Giảm startup race | Không bảo đảm runtime reconnect, không tự restart khi DB unhealthy |
-| `POSTGRES_USER=labowner` | Khởi tạo DB/user cho lab | **User bootstrap có quyền quản trị**, không phải app least privilege cho production |
+| `api.user` and Dockerfile `USER` | Non-root UID 10001 | Does not protect against all kernel/container escapes |
+| `read_only` | Read-only API root filesystem | DB volume remains writable; secret mounts have separate semantics |
+| `tmpfs /tmp` | Bounded scratch directory | Not durable storage |
+| `cap_drop ALL` | Drops default Linux capabilities on API | Does not replace syscall filtering, app auth, or network controls |
+| `no-new-privileges` | Blocks privilege escalation via certain exec paths | Does not stop malicious code from abusing existing privileges |
+| `front_net/back_net` | DB isolated on internal backend | API can still egress via `front_net`; Engine admins remain privileged |
+| `ports loopback` | Publishes API on loopback per Engine | Does not replace host firewalls; older Docker Engines have L2 caveats |
+| `secrets file` | Avoids literal passwords in Compose YAML | Local files / Engine access are not equivalent to a vault |
+| `mem_limit/cpus/pids_limit` | Enforces per-container limits where supported | Does not replace capacity planning or OOM monitoring |
+| `local logging` | Local log rotation/retention | Does not replace central log collectors or audit retention |
+| `pg_data` | PostgreSQL data survives container replacement | Not an off-host backup or PITR |
+| `depends_on service_healthy` | Reduces startup race conditions | Does not guarantee runtime reconnects or restart on DB failure |
+| `POSTGRES_USER=labowner` | Initializes lab DB/user | **Bootstrap role holds elevated privileges**, unsuitable for production app access |
 
-**Bẫy bảo mật cần tìm:** API dùng `DB_USER=labowner`, đúng bằng `POSTGRES_USER` của official image. Trong lab official image sẽ tạo bootstrap role có quyền cao. Đối với production, đây phải là **finding cần khắc phục**: tách bootstrap/admin, migration role và app role có GRANT tối thiểu; không che finding chỉ vì API đang chạy non-root ở mức Linux.
+**Security finding to catch:** The API uses `DB_USER=labowner`, identical to the official image's `POSTGRES_USER`. The official image grants administrative privileges to that bootstrap role. For production, flag this as a **remediation-required finding**: separate bootstrap/admin, migration, and least-privilege app roles; never dismiss the finding simply because the API runs non-root at the OS level.
 
-## 6. Preflight: xác nhận đúng Engine, project và tệp nguồn
+## 6. Preflight: Verify Engine, Project, and Source Files
 
-### 6.1. Kiểm tra trước lệnh tạo tài nguyên
+### 6.1. Checks Before Creating Resources
 
-Từ thư mục `handoff-sandbox`:
+From `handoff-sandbox`:
 
 ```bash
 docker compose version
@@ -617,54 +617,54 @@ docker compose -p handoff-sandbox config --networks
 docker compose -p handoff-sandbox config --volumes
 ```
 
-Các giá trị cần thấy:
+Values to confirm:
 
-- `api` và `db` trong danh sách service.
-- `front_net` và `back_net` trong danh sách networks.
-- `pg_data` trong volumes.
-- Không có `ports` của `db` trong resolved model.
-- API publish `127.0.0.1:18089:8000`.
-- File secret dummy và SQL bootstrap tồn tại, được cấp quyền đọc phù hợp trên Engine.
+- `api` and `db` listed under services.
+- `front_net` and `back_net` listed under networks.
+- `pg_data` listed under volumes.
+- No `ports` defined on `db` in the resolved model.
+- API publishes `127.0.0.1:18089:8000`.
+- Dummy secret file and bootstrap SQL exist with appropriate read permissions for the Engine.
 
-`config --quiet` có thể pass nhưng Dockerfile build vẫn lỗi, file secret chưa đọc được, DB chưa healthy hoặc application chưa xác thực đúng. Đây là preflight model, **không phải security scan** hay runtime test.
+`config --quiet` can pass even if Dockerfile builds fail, secret files are unreadable, the DB stays unhealthy, or application auth is wrong. This is a model preflight, **not a security scan** or runtime test.
 
-Nếu lệnh đọc `docker compose config` toàn bộ model, output có thể chứa biến nhạy cảm từ môi trường khác; **không** dán output vào ticket/chat công khai. `docker compose config --environment` càng cần kiểm soát khi shell có secrets dùng để nội suy.
+Printing the full `docker compose config` can expose sensitive interpolated variables from other environments; **never** paste raw outputs into public tickets or chat. Guard `docker compose config --environment` carefully whenever shell secrets feed interpolation.
 
-### 6.2. Ghi project name tường minh cho mọi lệnh
+### 6.2. Pass the Project Name Explicitly on Every Command
 
-Bài dùng tên project ví dụ:
+This lab uses example project name:
 
 ```text
 handoff-sandbox
 ```
 
-Các lệnh sau luôn có `-p handoff-sandbox` để giảm nguy cơ thao tác nhầm project mặc định theo thư mục. Nếu máy đã có project cùng tên, **không tiếp tục tạo đè**; chọn project mới và ghi lại tên thật trong runbook. Dùng project name khác sẽ làm network/volume names thay đổi.
+Every command explicitly passes `-p handoff-sandbox` to avoid accidentally acting on a directory-inferred project. If a project with that name already exists on the host, **stop rather than overwriting**; choose a fresh project name and update the runbook accordingly. Changing the project name alters network and volume names.
 
-**Đặc biệt:** `-p` tách tài nguyên Compose theo project nhưng không tự tách **external volumes**, Docker host ports, daemon permissions hoặc cùng secret file source. Đối chiếu model để tránh tài nguyên dùng chung.
+**Note:** `-p` scopes Compose-managed resources per project, yet it does not isolate **external volumes**, host ports, daemon permissions, or shared secret source files. Inspect the full model to prevent accidental resource sharing.
 
-### 6.3. Hành động cần dừng khi preflight không đạt
+### 6.3. Conditions Requiring an Immediate Stop During Preflight
 
-Dừng và kiểm tra lại nếu:
+Stop and investigate if:
 
-- `docker context show` trỏ Engine production hoặc một remote không được phép thử.
-- Một service có `privileged: true`, host PID/network hoặc mount `/var/run/docker.sock` không cần thiết.
-- Database publish `5432` ra host.
-- Secret thật xuất hiện trong Git, Dockerfile, environment hoặc output log.
-- `pg_data` trỏ `external: true` hoặc bind mount đường dẫn chứa dữ liệu của project khác.
-- Không biết liệu dữ liệu trong volume đã tồn tại và có cần giữ hay không.
+- `docker context show` points to production or an unauthorized remote Engine.
+- Any service enables `privileged: true`, host PID/network, or unnecessary `/var/run/docker.sock` mounts.
+- The database publishes port `5432` to the host.
+- Real secrets appear in Git, Dockerfiles, environments, or logs.
+- `pg_data` uses `external: true` or bind mounts a folder containing another project's data.
+- It is unclear whether existing volume data belongs to someone else or must be preserved.
 
-Không dùng `down -v`, `docker volume rm` hoặc `prune` để giải quyết những nghi vấn trên.
+Never use `down -v`, `docker volume rm`, or `prune` to resolve these uncertainties.
 
-## 7. Dựng stack và tạo dữ liệu kiểm chứng
+## 7. Stand Up the Stack and Seed Verification Data
 
-### 7.1. Khởi động có kiểm soát
+### 7.1. Controlled Startup
 
 ```bash
 docker compose -p handoff-sandbox up -d --build --wait --wait-timeout 120
 docker compose -p handoff-sandbox ps -a
 ```
 
-Tùy chọn `--wait` yêu cầu bản Compose hỗ trợ; nếu CLI cũ, chạy:
+`--wait` requires Compose support; on older CLIs, run:
 
 ```bash
 docker compose -p handoff-sandbox up -d --build
@@ -672,11 +672,11 @@ docker compose -p handoff-sandbox ps -a
 docker compose -p handoff-sandbox logs --tail=80 api db
 ```
 
-và chờ container healthy trước khi thử API. Nếu image cần tải từ registry/PyPI, thời gian build phụ thuộc mạng/cache. Không coi việc `up` trả 0 là bằng chứng các endpoint nghiệp vụ đều an toàn.
+and wait for containers to reach `healthy` before testing the API. If base images or PyPI packages need downloading, build duration depends on network and cache. Never treat `up` returning 0 as proof that business endpoints are secure.
 
-### 7.2. Kiểm tra liveness và readiness
+### 7.2. Verify Liveness and Readiness
 
-Bash/Zsh trên Docker host local:
+Bash/Zsh on a local Docker host:
 
 ```bash
 curl -i http://127.0.0.1:18089/health/live
@@ -684,9 +684,9 @@ curl -i http://127.0.0.1:18089/health/ready
 curl -i http://127.0.0.1:18089/notes
 ```
 
-Dự kiến `/health/live` và `/health/ready` trả 200; `/notes` ban đầu có `seed-demo-record`.
+`/health/live` and `/health/ready` should return 200; `/notes` initially contains `seed-demo-record`.
 
-Trên PowerShell:
+On PowerShell:
 
 ```powershell
 Invoke-RestMethod -Uri 'http://127.0.0.1:18089/health/live'
@@ -694,15 +694,15 @@ Invoke-RestMethod -Uri 'http://127.0.0.1:18089/health/ready'
 Invoke-RestMethod -Uri 'http://127.0.0.1:18089/notes'
 ```
 
-Nếu Docker context trỏ remote Engine, cổng loopback 18089 thuộc **Docker host remote**, không phải laptop. Có thể kiểm tra nội bộ bằng:
+If the Docker context points to a remote Engine, loopback port 18089 resides on the **remote Docker host**, not your laptop. Test internally via:
 
 ```bash
 docker compose -p handoff-sandbox exec -T api python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=3).read().decode())"
 ```
 
-Không đổi port binding thành `0.0.0.0` chỉ vì máy client chưa truy cập được remote Engine.
+Never broaden the port binding to `0.0.0.0` merely because your client machine cannot reach a remote Engine's loopback.
 
-### 7.3. Ghi một dữ liệu đánh dấu cần giữ
+### 7.3. Write a Persistent Marker Record
 
 Bash/Zsh:
 
@@ -715,30 +715,30 @@ curl -i -X POST http://127.0.0.1:18089/notes \
 PowerShell:
 
 ```powershell
-$body = ${ note = 'HANDOFF-PERSISTENCE-MARKER' } | ConvertTo-Json -Compress
+$body = @{ note = 'HANDOFF-PERSISTENCE-MARKER' } | ConvertTo-Json -Compress
 Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:18089/notes' -ContentType 'application/json' -Body $body
 ```
 
-Nhận HTTP 201 với `id` do PostgreSQL cấp, rồi gọi lại:
+Expect HTTP 201 with a PostgreSQL-assigned `id`, then list notes again:
 
 ```bash
 curl -i http://127.0.0.1:18089/notes
 ```
 
-Dự kiến marker hiện trong danh sách. Không dùng dữ liệu cá nhân hay secret trong nội dung note demo; API lab chưa có authentication.
+The marker should appear in the list. Never enter PII or secrets in demo note payloads; the lab API has no authentication.
 
-### 7.4. Vì sao dữ liệu phải tồn tại trước cleanup?
+### 7.4. Why Must Data Exist Before Cleanup?
 
-Một lệnh `docker compose down` chạy thành công có thể được xem là “đã dọn sạch”, nhưng nó **không chứng minh dữ liệu đã được giữ hoặc đã được tiêu hủy**. Marker tạo từ API giúp thử cả hai hướng:
+A successful `docker compose down` proves nothing on its own about whether data was preserved or destroyed. Writing an API marker lets you verify either branch unambiguously:
 
-- **Retention branch:** `down`, rồi `up`; marker phải còn.
-- **Destruction branch:** chỉ nếu được phê duyệt **xóa dữ liệu giả**, `down --volumes` có thể xóa volume, làm marker không còn sau khi init cluster mới.
+- **Retention branch:** `down`, then `up`; the marker must survive.
+- **Destruction branch:** solely when approved to **wipe synthetic data**, `down --volumes` removes the volume so the marker disappears after a fresh cluster init.
 
-Không chạy cả hai nhánh vô ý trong cùng một quy trình. Người phụ trách phải chọn nhánh dựa vào **data classification và yêu cầu giữ evidence**.
+Never run both branches carelessly in the same workflow. Operators must choose based on **data classification and evidence retention rules**.
 
-## 8. Rà soát runtime: thu bằng chứng thay vì chỉ đọc YAML
+## 8. Runtime Review: Gather Evidence Instead of Reading YAML Alone
 
-### 8.1. Chụp danh sách tài nguyên theo project
+### 8.1. Snapshot Project-Scoped Resources
 
 ```bash
 docker compose -p handoff-sandbox ps -a
@@ -747,7 +747,7 @@ docker network ls --filter label=com.docker.compose.project=handoff-sandbox
 docker volume ls --filter label=com.docker.compose.project=handoff-sandbox
 ```
 
-Tên phổ biến của tài nguyên:
+Common resource names:
 
 ```text
 handoff-sandbox_front_net
@@ -755,11 +755,11 @@ handoff-sandbox_back_net
 handoff-sandbox_pg_data
 ```
 
-Đây là ví dụ; tên thật do Engine/Compose xác định, nhất là khi project đã đổi, có `external`/`name` hoặc override. Ghi lại tên/ID từ output, không suy chính xác tên chỉ từ tên file.
+These are examples; actual names come from Engine/Compose, especially if the project changed, uses `external`/`name`, or has overrides. Record exact names and IDs from command outputs rather than assuming them from filenames.
 
-### 8.2. Kiểm tra quyền của API từ metadata container
+### 8.2. Inspect API Privileges from Container Metadata
 
-Trên Bash/Zsh:
+Bash/Zsh:
 
 ```bash
 api_id="$(docker compose -p handoff-sandbox ps -q api)"
@@ -771,7 +771,7 @@ docker inspect "$api_id" --format \
   'CapDrop={{json .HostConfig.CapDrop}} SecurityOpt={{json .HostConfig.SecurityOpt}}'
 ```
 
-**Không chạy inspect khi `api_id` rỗng**; dùng `ps -a` và logs để tìm nguyên nhân container chưa được tạo. Trên PowerShell:
+**Do not run `inspect` if `api_id` is empty**; inspect `ps -a` and logs to find out why the container wasn't created. PowerShell:
 
 ```powershell
 $apiId = docker compose -p handoff-sandbox ps -q api
@@ -781,31 +781,31 @@ if ($apiId) {
 }
 ```
 
-Kỳ vọng API:
+Expected API values:
 
-| Trường | Giá trị kỳ vọng | Ý nghĩa |
+| Field | Expected value | Meaning |
 |---|---|---|
-| `Config.User` | `10001:10001` | Chạy non-root |
-| `Privileged` | `false` | Không bật privileged |
-| `ReadOnly` | `true` | Root filesystem read-only |
-| `CapDrop` | Có `ALL` | Không giữ capabilities mặc định |
-| `SecurityOpt` | Có `no-new-privileges` | Hạn chế nâng quyền qua exec |
-| `PidsLimit` | 80 | Hạn chế số process trong container |
+| `Config.User` | `10001:10001` | Runs non-root |
+| `Privileged` | `false` | Privileged mode disabled |
+| `ReadOnly` | `true` | Read-only root filesystem |
+| `CapDrop` | Includes `ALL` | Drops default capabilities |
+| `SecurityOpt` | Includes `no-new-privileges` | Restricts exec privilege escalation |
+| `PidsLimit` | 80 | Caps container process count |
 
-Những giá trị này là **bằng chứng cấu hình đã áp dụng**, không phải báo cáo kiểm thử thâm nhập. Nếu Engine không hỗ trợ một flag hoặc có runtime khác, phải ghi rõ trạng thái thực.
+These values prove **applied runtime configuration**, not penetration-test clearance. If the Engine omits a flag or uses a different runtime, document the actual state explicitly.
 
-### 8.3. Xem UID/GID thật từ process
+### 8.3. Verify Effective UID/GID Inside the Process
 
 ```bash
 docker compose -p handoff-sandbox exec -T api \
   python -c "import os; print('uid=', os.getuid(), 'gid=', os.getgid())"
 ```
 
-Kỳ vọng `uid=10001` và `gid=10001` trong Linux container. Lệnh không cần in secret, env hoặc file nội bộ.
+Expected `uid=10001` and `gid=10001` inside the Linux container. Avoid printing secrets, env vars, or internal files.
 
-**Không dùng `docker compose exec -u root` để tuyên bố container an toàn**: operator có quyền Docker Engine thường có thể thay user runtime khi `exec`, nên quyền daemon/host là một ranh giới riêng cần kiểm soát.
+**Never run `docker compose exec -u root` and then claim the container is secure**: operators holding Docker Engine access can generally override runtime users on `exec`, making Engine/host access its own security boundary.
 
-### 8.4. Kiểm tra ports và networks
+### 8.4. Verify Ports and Networks
 
 ```bash
 docker compose -p handoff-sandbox port api 8000
@@ -813,39 +813,39 @@ docker compose -p handoff-sandbox ps
 docker network ls --filter label=com.docker.compose.project=handoff-sandbox
 ```
 
-Cổng API được publish ở loopback 18089; service DB **không có `ports`** trong model. Lệnh sau dự kiến không tìm thấy published host port DB và có thể trả nonzero:
+The API port publishes on loopback `18089`; `db` defines **no `ports`** in the model. The following check is expected to find no published host port on `db` and may return non-zero:
 
 ```bash
 docker compose -p handoff-sandbox port db 5432
 ```
 
-**Không dùng exit nonzero dự kiến của phép thử này để dừng một CI pipeline vô điều kiện.** Điều cần chứng minh là DB không được publish ra host, trong khi API vẫn dùng DNS service `db` qua `back_net`.
+**Do not let this expected non-zero exit fail a CI pipeline unconditionally.** What needs verification is that `db` is unpublished on the host while `api` reaches `db` over `back_net` DNS.
 
-Trong Linux Docker Engine phiên bản **cũ hơn 28.0.0**, Docker Docs từng cảnh báo một số host cùng L2 segment có thể truy cập port publish vào localhost. Vì vậy loopback binding **không thay thế** chính sách firewall, phiên bản Engine và network tests của môi trường thật.
+On Linux Docker Engine versions **older than 28.0.0**, Docker Docs warned that hosts on the same L2 segment could reach ports published to localhost. Hence loopback bindings **do not substitute** for host firewalls, Engine patching, and real-environment network testing.
 
-### 8.5. Kiểm tra mount và volume mà không lộ secret
+### 8.5. Verify Mounts and Volumes Without Exposing Secrets
 
 ```bash
 docker volume ls --filter label=com.docker.compose.project=handoff-sandbox
 docker volume inspect handoff-sandbox_pg_data
 ```
 
-Nếu project được đặt tên khác, dùng volume name thật từ `volume ls`.
+If using a different project name, substitute the real volume name from `volume ls`.
 
-`docker inspect <db_id> --format '{{json .Mounts}}'` hữu ích khi cần chứng minh PostgreSQL đang gắn đúng volume, nhưng output có thể chứa **đường dẫn host tới file secret và data mountpoints**. Khi đưa vào báo cáo, chỉ giữ phần metadata cần thiết và redact đường dẫn nhạy cảm. Không gửi nội dung file `/run/secrets/db_password` vào logs/ticket.
+`docker inspect <db_id> --format '{{json .Mounts}}'` helps prove PostgreSQL attaches the right volume, yet the output can expose **host paths to secret files and data mountpoints**. Redact sensitive paths and keep only needed metadata in reports. Never print `/run/secrets/db_password` contents into logs or tickets.
 
-### 8.6. CPU/RAM/PID và logs
+### 8.6. CPU/RAM/PID Stats and Logs
 
 ```bash
 docker compose -p handoff-sandbox stats --no-stream
 docker compose -p handoff-sandbox logs --since=10m --tail=80 --timestamps api db
 ```
 
-`stats --no-stream` là **snapshot**, không phải biểu đồ peak/history. Container bị OOM/restart trước đó có thể đã mất peak memory; hệ thống production cần metrics retention.
+`stats --no-stream` captures an **instant snapshot**, not historical peaks. Containers that previously OOM-killed or restarted lose prior peak metrics; production needs persistent metrics retention.
 
-Log driver `local` có rotation (lab `max-size: 5m`, `max-file: 3`). Nó giúp kiểm soát dung lượng log local, **không** thay central collector. Khi container bị xóa bởi `down`, khả năng truy cập log cũ từ Engine thường mất; hãy xuất **bằng chứng đã được redaction** trước cleanup.
+The `local` log driver enforces rotation (`max-size: 5m`, `max-file: 3` in the lab). It caps local disk consumption, **not** replacing central log collection. Once `down` removes containers, Engine access to old container logs is typically lost; export **redacted log evidence** prior to cleanup.
 
-### 8.7. Kiểm tra image security và SBOM
+### 8.7. Image Security and SBOM Verification
 
 ```bash
 docker compose -p handoff-sandbox images
@@ -853,81 +853,81 @@ docker image inspect handoff-lab-api:dev \
   --format 'ID={{.Id}} OS={{.Os}} Arch={{.Architecture}}'
 ```
 
-Ghi tag/digest/source revision để tái tạo. `docker image inspect` **không quét CVE** và **không chứng minh image được ký**. Bước audit tiếp theo cần scanner đã được tổ chức duyệt (Docker Scout/Trivy/Grype hoặc công cụ khác), SBOM/provenance và policy của từng variant/architecture.
+Record tags, digests, and source revisions for reproducibility. `docker image inspect` **does not scan for CVEs** and **does not verify image signatures**. Subsequent audit steps require an organization-approved scanner (Docker Scout/Trivy/Grype or similar), SBOM/provenance validation, and variant/architecture policy checks.
 
-Không ghi “CVE PASS” chỉ vì lệnh `docker compose config --quiet` thành công. Nếu chưa có scanner/quyền truy cập registry, điền `NOT TESTED`, owner và hạn xử lý, không tự khẳng định không tồn tại lỗ hổng.
+Never mark "CVE PASS" merely because `docker compose config --quiet` passed. Without a scanner or registry access, mark `NOT TESTED` with an owner and due date rather than asserting absence of vulnerabilities.
 
-## 9. Đưa kết quả rà soát vào risk register
+## 9. Logging Security Review Findings in a Risk Register
 
-### 9.1. Một finding phải có bằng chứng và người nhận xử lý
+### 9.1. Every Finding Needs Evidence and an Assigned Owner
 
-Ví dụ biểu ghi:
+Example record:
 
 ```text
 ID: SEC-11
-Title: API dùng PostgreSQL bootstrap role quyền cao
+Title: API uses high-privilege PostgreSQL bootstrap role
 Asset/service: handoff-sandbox/api -> handoff-sandbox/db
 Environment: local training ONLY
 Evidence:
   - POSTGRES_USER=labowner
   - DB_USER=labowner
 Risk:
-  - Nếu copy mẫu vào production, app credential có quyền rộng
+  - Copying this pattern to production grants the app overly broad DB rights
 Proposed remediation:
-  - Tách bootstrap/admin role, migrator role và app role
-  - GRANT chỉ SELECT/INSERT/UPDATE/DELETE trên bảng cần dùng
-  - Tách quyền schema migration khỏi API
-Owner: <team DB/platform được giao>
+  - Separate bootstrap/admin, migrator, and app roles
+  - GRANT only SELECT/INSERT/UPDATE/DELETE on required tables
+  - Separate schema migration rights from the API
+Owner: <assigned DB/platform team>
 Severity for production: HIGH
 Current lab decision: ACCEPTED ONLY FOR SYNTHETIC DATA
-Expiry/review: <điền thời hạn thực>
+Expiry/review: <enter real review date>
 Status: OPEN FOR PRODUCTION HARDENING
 ```
 
-Từ việc tìm được finding đến việc ghi `RESOLVED` phải có **bằng chứng sau thay đổi**, không chỉ câu “đã biết rủi ro”.
+Moving a finding to `RESOLVED` requires **post-change verification evidence**, not merely claiming "risk acknowledged."
 
-### 9.2. Các finding mẫu cần ghi rõ là chưa giải quyết
+### 9.2. Sample Findings That Must Remain Explicitly Open
 
-| ID | Kết quả ở lab | Kết luận nếu bàn giao production |
+| ID | Lab status | Production handover conclusion |
 |---|---|---|
-| SEC-03/04 | Tag base mutable và chưa quét CVE/SBOM trong bài | **OPEN**: pin digest, build provenance, scan |
-| SEC-07/08 | API non-root, read-only, cap-drop | Có bằng chứng hardening, nhưng còn cần runtime/security test |
-| SEC-10 | Secret file demo; không hardcode value | **OPEN**: cấp qua secret manager, rotation, quyền file |
-| SEC-11 | App dùng role bootstrap `labowner` | **HIGH / OPEN** nếu dùng production |
-| SEC-12 | HTTP API chưa auth/TLS | **HIGH / OPEN** nếu có ingress từ bên ngoài lab |
-| SEC-13 | Có memory/CPU/PID limits | Cần capacity/load test, tránh OOM do giới hạn quá thấp |
-| SEC-15 | Local logs có rotation | **OPEN**: central log/alert, retention/audit |
-| SEC-16 | Named volume giữ dữ liệu | **OPEN**: backup, restore drill, RPO/RTO |
-| SEC-18 | Có mẫu runbook trong bài | Chưa có owner/đường dẫn liên hệ thật, phải hoàn thiện |
+| SEC-03/04 | Mutable base tag, no CVE/SBOM scan in lesson | **OPEN**: pin digest, build provenance, scan |
+| SEC-07/08 | Non-root API, read-only rootfs, cap-drop | Configuration evidence exists; still requires runtime/security testing |
+| SEC-10 | Demo secret file; no hardcoded literal | **OPEN**: secret manager delivery, rotation, file permissions |
+| SEC-11 | App uses `labowner` bootstrap role | **HIGH / OPEN** if used in production |
+| SEC-12 | HTTP API lacks auth/TLS | **HIGH / OPEN** if exposed beyond the lab |
+| SEC-13 | Memory/CPU/PID limits configured | Needs load/capacity testing to avoid OOM from tight limits |
+| SEC-15 | Local log rotation configured | **OPEN**: central logs/alerts, retention/audit |
+| SEC-16 | Named volume persists data | **OPEN**: backups, restore drill, RPO/RTO |
+| SEC-18 | Runbook template provided | Missing real owner and contact paths; must be completed |
 
-**Không thể tuyên bố “hệ thống production đã an toàn” chỉ bằng checklist mẫu này.** Review phải dựa trên image build thật, code thật, data classification, quyền truy cập, network và chính sách tổ chức.
+**Never declare a "production system secure" using only this sample checklist.** Reviews must evaluate real built images, real code, data classification, access controls, networks, and organizational policies.
 
-## 10. Thử một sự cố trước khi bàn giao
+## 10. Simulate an Incident Before Handover
 
-Một runbook đáng tin nên có ít nhất một phép thử failure/recovery an toàn.
+A credible runbook benefits from at least one safe fault/recovery test.
 
-### 10.1. Dừng DB trên project lab
+### 10.1. Stop the Lab DB
 
 ```bash
 docker compose -p handoff-sandbox stop db
 docker compose -p handoff-sandbox ps -a
 ```
 
-Kiểm tra:
+Check endpoints:
 
 ```bash
 curl -i http://127.0.0.1:18089/health/live
 curl -i http://127.0.0.1:18089/health/ready
 ```
 
-Dự kiến:
+Expected:
 
-- `/health/live` vẫn 200 nếu Python process còn chạy.
-- `/health/ready` trả 503 vì SQL query tới DB lỗi.
-- Log API ghi loại lỗi tổng quát, không in DB password.
-- Docker có thể đánh dấu API `unhealthy` sau đủ healthcheck failures, nhưng **unhealthy không tự restart PID 1**.
+- `/health/live` remains 200 while the Python process stays alive.
+- `/health/ready` returns 503 because SQL queries fail.
+- API logs record a generic error class without printing DB passwords.
+- Docker may mark the API `unhealthy` after consecutive failures, yet **unhealthy does not auto-restart PID 1**.
 
-### 10.2. Khởi động DB lại và xác minh dữ liệu
+### 10.2. Restart DB and Verify Data Integrity
 
 ```bash
 docker compose -p handoff-sandbox start db
@@ -935,37 +935,37 @@ docker compose -p handoff-sandbox ps -a
 docker compose -p handoff-sandbox logs --tail=50 api db
 ```
 
-Khi database healthy:
+Once the database is healthy:
 
 ```bash
 curl -i http://127.0.0.1:18089/health/ready
 curl -i http://127.0.0.1:18089/notes
 ```
 
-Marker `HANDOFF-PERSISTENCE-MARKER` vẫn phải hiện. App lab mở kết nối PostgreSQL mới mỗi request; khi DB trở lại, API có thể hoạt động mà không recreate. Điều này **không có nghĩa `depends_on` tự reconnect**; hành vi phụ thuộc code ứng dụng.
+`HANDOFF-PERSISTENCE-MARKER` must still be listed. The lab app opens a fresh PostgreSQL connection per request; once the DB returns, the API recovers without container recreation. That **does not mean `depends_on` reconnects automatically**; behavior depends on application code.
 
-### 10.3. Vì sao không dùng lệnh kill trong review này?
+### 10.3. Why Avoid `kill` in This Review?
 
-`docker compose kill` gửi signal kill, có thể khiến DB phải recovery và làm tăng rủi ro dữ liệu. Trong một bài bàn giao, kiểm thử `stop`/`start` có kiểm soát đủ minh họa điều tra health/dependency; không cần `SIGKILL` database chỉ để tạo exit 137.
+`docker compose kill` sends an abrupt kill signal that can force PostgreSQL recovery and raise data risks. For a handover review, controlled `stop`/`start` suffices to demonstrate health and dependency triage without forcing `SIGKILL` (exit 137) on a database.
 
-## 11. Thu thập bằng chứng trước khi cleanup
+## 11. Collect Evidence Before Cleanup
 
-### 11.1. Bộ thông tin nên giữ
+### 11.1. Evidence Set to Preserve
 
-| Evidence | Giá trị | Có thể nhạy cảm? |
+| Evidence | Value | Potentially sensitive? |
 |---|---|---|
-| Docker context/Engine name | Xác nhận đúng nơi vận hành | Tên host/internal infrastructure |
-| `docker compose ps -a` | Service/health/exit code/container IDs | Container IDs và metadata |
-| Image IDs/digests | Reproduce build/release | Registry namespace nội bộ |
-| Network/volume inventory | Giữ/xóa đúng resource | Host mount paths |
-| Sanitized service logs | Debug startup/DB errors | Payload, token, PII nếu app log sai |
-| HTTP smoke test result | Chứng minh endpoints hoạt động | Không ghi production payload |
-| DB data marker/count | Kiểm chứng persistence | Có thể chứa dữ liệu cá nhân nếu không giả |
-| Security risk register | Các finding còn mở | Có thể mô tả lỗ hổng hệ thống |
-| Backup artifact/manifest | Cần cho restore | **Rất nhạy cảm** nếu backup dữ liệu thật |
-| Runbook version và owner | Hướng dẫn vận hành được review | Liên hệ cá nhân theo policy |
+| Docker context / Engine name | Confirms operating target | Host/internal infrastructure names |
+| `docker compose ps -a` | Services, health, exit codes, container IDs | Container IDs and metadata |
+| Image IDs / digests | Reproduces builds/releases | Internal registry namespaces |
+| Network / volume inventory | Ensures right resources kept/deleted | Host mount paths |
+| Sanitized service logs | Debugs startup and DB errors | Payloads, tokens, PII if mislogged |
+| HTTP smoke test results | Proves endpoints work | Avoid recording production payloads |
+| DB data marker / count | Verifies persistence | May contain PII if not synthetic |
+| Security risk register | Tracks open findings | May describe system weaknesses |
+| Backup artifact / manifest | Needed for restore | **Highly sensitive** for real data backups |
+| Runbook version & owner | Reviewed operational guide | Personal contact info per policy |
 
-Để giữ log stdout/stderr trên **máy thực hành**:
+To save stdout/stderr logs on your **lab machine**:
 
 ```bash
 docker compose -p handoff-sandbox logs \
@@ -973,56 +973,56 @@ docker compose -p handoff-sandbox logs \
   > ./artifacts/service-logs.txt
 ```
 
-Trên PowerShell, tránh chuyển hướng dữ liệu nhị phân qua pipeline text; **logs là text**, nhưng encoding/line endings vẫn phụ thuộc shell. Với báo cáo chính thức, rà soát và redact trước khi chia sẻ.
+On PowerShell, avoid piping binary data through text pipelines; **logs are text**, yet shell encoding and line endings apply. For formal reports, review and redact outputs before sharing.
 
-**Không** xuất thẳng output `docker inspect` hoặc `docker compose config --environment` của hệ thống thật ra thư mục chia sẻ nếu có thể chứa secrets/mount paths. Chỉ giữ những field cần dùng, áp dụng ACL/retention theo chính sách.
+**Never** dump raw production `docker inspect` or `docker compose config --environment` outputs into shared folders where secrets or mount paths may leak. Extract needed fields only under proper ACL and retention controls.
 
-### 11.2. Một manifest evidence ngắn
+### 11.2. Concise Evidence Manifest
 
 ```text
 Exercise: secure-cleanup-handoff
 Project: handoff-sandbox
-Docker context: <thực tế>
-Engine name/version: <thực tế>
-Compose version: <thực tế>
-API image ID/digest: <thực tế>
-DB image tag/digest: <thực tế>
-Network IDs: <front_net/back_net thực>
-Named volume ID/name: <pg_data thực>
+Docker context: <actual>
+Engine name/version: <actual>
+Compose version: <actual>
+API image ID/digest: <actual>
+DB image tag/digest: <actual>
+Network IDs: <actual front_net/back_net>
+Named volume ID/name: <actual pg_data>
 Secret logical name: db_password
 Secret value: NEVER RECORD
 API /health/ready: PASS/FAIL, timestamp
 API /notes marker: PRESENT/MISSING
 Security review: <risk register ID>
-Logs artifact: <đường dẫn có quyền truy cập>
+Logs artifact: <access-controlled path>
 Data retention choice: KEEP / DELETE_SYNTHETIC_ONLY
-Operator + reviewer: <người thực>
+Operator + reviewer: <actual names>
 ```
 
-Không điền `PASS`/`PRESENT` trước khi chạy lệnh thực. Manifest là bằng chứng hoạt động **của môi trường đã quan sát**, không phải mẫu đảm bảo đúng cho mọi Engine.
+Never fill in `PASS`/`PRESENT` prior to running live commands. A manifest records evidence from an **observed environment**, not a blanket guarantee across other Engines.
 
-## 12. Phân biệt các thao tác dọn tài nguyên của Compose
+## 12. Distinguishing Compose Cleanup Commands
 
-### 12.1. Bảng phạm vi của lệnh
+### 12.1. Command Scope Matrix
 
-| Lệnh | Hành vi chính | Ảnh hưởng named volume `pg_data` |
+| Command | Primary behavior | Impact on named volume `pg_data` |
 |---|---|---|
-| `docker compose stop` | Dừng container, không remove | **Giữ** |
-| `docker compose start` | Khởi động container cũ | **Giữ** |
-| `docker compose restart` | Restart các container đang có | **Giữ**, không áp config mới khi chưa recreate |
-| `docker compose down` | Xóa service containers và network thuộc model | **Giữ** named volume theo mặc định |
-| `docker compose down --remove-orphans` | Cộng thêm xóa các container orphan cùng project | **Giữ** named volume theo mặc định; rủi ro xóa orphan chưa được audit |
-| `docker compose down --volumes` | Xóa container/network và named volumes được khai báo, cùng anonymous volumes gắn container | **XÓA** `pg_data` nếu thuộc project/không external |
-| `docker compose down --rmi all` | Cộng thêm remove images dùng bởi services | Ảnh hưởng image/cache; không thay chế độ bảo vệ volume nếu không có `-v` |
-| `docker image rm ...` | Remove một image tham chiếu cụ thể | Không xóa PostgreSQL volume, nhưng có thể ảnh hưởng project khác |
-| `docker volume rm ...` | Remove volume cụ thể khi được phép | Có thể làm mất dữ liệu không phục hồi |
-| `docker system prune -a --volumes` | Global cleanup nhiều loại resource | **Nguy hiểm trên host dùng chung**, không dùng như cleanup lab |
+| `docker compose stop` | Stops containers without removing them | **Preserved** |
+| `docker compose start` | Starts existing stopped containers | **Preserved** |
+| `docker compose restart` | Restarts existing containers | **Preserved**; skips new configs until recreated |
+| `docker compose down` | Removes model service containers and networks | **Preserved** named volumes by default |
+| `docker compose down --remove-orphans` | Also removes orphan containers in project | **Preserved** named volumes by default; risk of removing unaudited orphans |
+| `docker compose down --volumes` | Removes containers/networks plus declared named volumes and attached anonymous volumes | **DELETES** `pg_data` if project-managed and non-external |
+| `docker compose down --rmi all` | Also removes service images | Impacts images/cache; preserves volumes unless `-v` added |
+| `docker image rm ...` | Deletes a specific referenced image | Does not delete PostgreSQL volume, though may break other projects |
+| `docker volume rm ...` | Deletes a specific volume when authorized | Can cause irreversible data loss |
+| `docker system prune -a --volumes` | Global Engine cleanup across multiple types | **Dangerous on shared hosts**; never use for lab cleanup |
 
-Docker Docs nêu `down` mặc định xóa **service containers** và **network của project**; **external volumes/networks** không được xóa bởi `down`. Khi có `--volumes`, các named volumes trong top-level `volumes` cùng anonymous volumes gắn vào container có thể bị xóa.
+Per Docker Docs, `down` removes **service containers** and **project networks** by default, leaving **external volumes/networks** intact. Adding `--volumes` can remove named volumes declared under top-level `volumes` alongside container anonymous volumes.
 
-**Lưu ý:** tên project không tạo isolation tuyệt đối nếu Compose model dùng `external: true`, `name` cố định hoặc bind mount tới host directory dùng chung. Trước cleanup, phải inspect thực.
+**Note:** project names do not enforce absolute isolation if a Compose model uses `external: true`, fixed `name`, or shared host bind paths. Always inspect before cleaning up.
 
-### 12.2. Containers, networks, images, volumes, build cache khác nhau
+### 12.2. Containers, Networks, Images, Volumes, and Build Cache Differ
 
 ```mermaid
 flowchart TD
@@ -1033,7 +1033,7 @@ flowchart TD
     I["Images<br/>base + app build"]
     B["Build cache"]
     DOWN["docker compose down"]
-    KEEP["Volume còn lại"]
+    KEEP["Volume retained"]
     UP --> C
     UP --> N
     UP --> V
@@ -1045,15 +1045,15 @@ flowchart TD
     V --> KEEP
 ```
 
-`down` không mặc định xóa images, named volumes hoặc toàn bộ build cache. Đó là hành vi hữu ích để có thể khởi động lại stack mà vẫn giữ database.
+`down` does not remove images, named volumes, or build cache by default. That lets you restart the stack later with its database intact.
 
-**Dọn sạch container không đồng nghĩa tiêu hủy dữ liệu**: named volume có thể còn, image layers/cache có thể còn, backup artifacts và logs đã xuất ra host có thể còn, secrets file vẫn ở workspace.
+**Removing containers does not equate to destroying data**: named volumes, image layers/caches, exported host backups/logs, and workspace secret files can all persist.
 
-## 13. Nhánh A — Dừng stack, giữ data để bàn giao
+## 13. Branch A — Stop the Stack While Retaining Data for Handover
 
-Đây là **lựa chọn mặc định an toàn** khi còn yêu cầu giữ database mẫu, evidence hoặc khả năng tiếp tục bài sau.
+This is the **safe default path** whenever sample DB records, evidence, or continued lab work must be preserved.
 
-### 13.1. Xác minh trước khi dọn
+### 13.1. Verify Before Cleaning Up
 
 ```bash
 docker context show
@@ -1062,60 +1062,60 @@ docker volume ls --filter label=com.docker.compose.project=handoff-sandbox
 docker network ls --filter label=com.docker.compose.project=handoff-sandbox
 ```
 
-Chụp log/bằng chứng cần giữ trước khi container bị remove.
+Capture any needed logs and evidence before containers are removed.
 
-### 13.2. Down giữ named volume
+### 13.2. Run `down` Preserving the Named Volume
 
 ```bash
 docker compose -p handoff-sandbox down
 ```
 
-Xác minh:
+Verify:
 
 ```bash
 docker compose -p handoff-sandbox ps -a
 docker volume ls --filter label=com.docker.compose.project=handoff-sandbox
 ```
 
-Dự kiến containers/network Compose đã được dọn; volume `pg_data` vẫn hiện trong danh sách. Việc `ps` trống không chứng minh volume đã được xóa.
+Compose containers and networks should be gone, while `pg_data` remains listed. An empty `ps` output does not mean volumes were deleted.
 
-### 13.3. Khởi động lại và kiểm chứng marker
+### 13.3. Restart and Re-Verify the Marker
 
 ```bash
 docker compose -p handoff-sandbox up -d --wait --wait-timeout 120
 ```
 
-Nếu CLI thiếu `--wait`, dùng `up -d` rồi `ps`/logs/endpoint để chờ healthy.
+If the CLI lacks `--wait`, use `up -d` followed by `ps`/logs/endpoints until healthy.
 
 ```bash
 curl -i http://127.0.0.1:18089/notes
 ```
 
-**PASS nếu marker vẫn tồn tại.** PostgreSQL mount lại named volume; init SQL không chạy lại vì cluster đã tồn tại.
+**PASS if the marker still exists.** PostgreSQL mounts the existing named volume and skips init SQL because the cluster already exists.
 
-### 13.4. Vì sao runbook phải ghi đúng project name?
+### 13.4. Why Must the Runbook State the Exact Project Name?
 
-Nếu bạn vô tình gọi:
+If someone accidentally invokes:
 
 ```bash
 docker compose -p some-other-project up -d
 ```
 
-Compose có thể tạo **named volume mới**, khiến DB có vẻ “trống” dù dữ liệu cũ vẫn ở project `handoff-sandbox`. Đừng xóa volume cũ hoặc restore đè trước khi đối chiếu Engine/project/volume name.
+Compose creates a **new named volume**, making the DB look "empty" even though data remains safely inside `handoff-sandbox`. Never delete older volumes or restore over them before verifying Engine, project, and volume names.
 
-## 14. Nhánh B — Xóa dữ liệu thử nghiệm có chủ đích và kiểm soát
+## 14. Branch B — Controlled, Intentional Destruction of Test Data
 
-Chỉ chọn nhánh này khi **toàn bộ điều kiện** đã đạt:
+Choose this branch only when **every condition** below is met:
 
-1. Đây đúng là Docker Engine test, không phải production/host dùng chung chứa data không thuộc quyền.
-2. Project name chính xác là `handoff-sandbox` hoặc tên thực được ghi trong evidence.
-3. `pg_data` là named volume thuộc đúng project, **không** là external/shared volume hoặc bind PGDATA host.
-4. Dữ liệu hoàn toàn **synthetic**, đã hết hạn giữ và không có yêu cầu audit/restore.
-5. Logs/artifacts/backups cần giữ đã được chuyển vào nơi có quyền và retention phù hợp.
-6. Người sở hữu dữ liệu hoặc chính sách test lifecycle **đã cho phép** tiêu hủy.
-7. Có phương án xử lý nếu dự đoán về tài nguyên là sai.
+1. Target is genuinely a test Docker Engine, not production or a shared host holding someone else's data.
+2. Exact project name is `handoff-sandbox` (or the verified name recorded in evidence).
+3. `pg_data` is a project-owned named volume, **not** external/shared or a host `PGDATA` bind mount.
+4. Data is completely **synthetic**, past retention, and needs no audit or restore.
+5. Needed logs, artifacts, and backups have been moved to access-controlled storage per retention rules.
+6. The data owner or test lifecycle policy **authorized** destruction.
+7. A recovery plan exists in case resource assumptions turn out wrong.
 
-### 14.1. Xác minh label và mount trước lệnh phá dữ liệu
+### 14.1. Verify Labels and Mounts Before Destructive Commands
 
 ```bash
 docker context show
@@ -1124,77 +1124,77 @@ docker volume inspect handoff-sandbox_pg_data \
   --format 'Name={{.Name}} Labels={{json .Labels}}'
 ```
 
-Tên volume trong ví dụ có thể khác nếu project được đổi; **không chạy dòng inspect với tên đoán khi kết quả `volume ls` khác**. Kiểm tra nhãn `com.docker.compose.project=handoff-sandbox` và `com.docker.compose.volume=pg_data` của volume thực.
+Volume names vary if the project name changed; **do not blindly run `inspect` with a guessed name if `volume ls` differs**. Verify `com.docker.compose.project=handoff-sandbox` and `com.docker.compose.volume=pg_data` labels on the real volume.
 
-Nếu có thông tin external/shared bất thường, **dừng** và chuyển cho owner. Không coi label duy nhất là bằng chứng đủ nếu model/mounts đã bị chỉnh hoặc có Docker Engine quyền cao.
+If unexpected external/shared details appear, **stop** and escalate to the owner. Never rely on labels alone when models or mounts were altered or Engine privileges are broad.
 
-### 14.2. Lệnh tiêu hủy dữ liệu chỉ dành cho nhánh B
+### 14.2. Destructive Command Reserved Exclusively for Branch B
 
 ```bash
-# LỆNH PHÁ HỦY DỮ LIỆU DEMO — CHỈ THỰC HIỆN
-# SAU KHI ĐÃ XÁC MINH CẢ 7 ĐIỀU KIỆN Ở TRÊN.
+# DEMO DATA DESTRUCTION COMMAND — EXECUTE ONLY AFTER
+# VERIFYING ALL 7 CONDITIONS ABOVE.
 docker compose -p handoff-sandbox down --volumes
 ```
 
-**Đây không phải lệnh cleanup mặc định.** Nó có thể xóa `pg_data` và toàn bộ notes trong PostgreSQL. Dữ liệu chỉ có thể khôi phục nếu bạn có backup phù hợp, và backup đó cũng phải tuân theo chính sách lưu giữ/tiêu hủy.
+**This is not the default cleanup command.** It can delete `pg_data` and every note in PostgreSQL. Data is recoverable afterward only from a verified backup, which itself remains subject to retention and disposal policies.
 
-Sau lệnh hủy, kiểm tra volume:
+After deletion, inspect volumes:
 
 ```bash
 docker volume ls --filter label=com.docker.compose.project=handoff-sandbox
 ```
 
-Không tự suy “dữ liệu đã bị tiêu hủy không thể khôi phục” chỉ từ volume biến mất: snapshot/backup, file dump, cache và artifacts có thể vẫn còn ở những nơi khác. Cần có **data disposal policy** bao phủ các bản sao/backup/host paths và yêu cầu pháp lý nếu làm việc với dữ liệu thật.
+Never conclude "data is irrecoverably destroyed" merely because a volume disappeared: snapshots, backups, dumps, caches, and artifacts may still live elsewhere. Real data requires a **data disposal policy** covering copies, backups, host paths, and legal rules.
 
-### 14.3. Vì sao không dùng prune toàn Engine?
+### 14.3. Why Avoid Engine-Wide Prune?
 
-`docker system prune -a --volumes`, `docker volume prune`, `docker builder prune` có **phạm vi rộng hơn một project**. Trên máy phát triển có nhiều stack, chúng có thể xóa resources chưa dùng của nhóm khác hoặc cache quan trọng. Một số biến thể prune có filter, nhưng điều đó không thay việc phải hiểu toàn bộ phạm vi và quyền sở hữu.
+`docker system prune -a --volumes`, `docker volume prune`, and `docker builder prune` act **beyond a single project's scope**. On multi-stack developer or CI machines, they can wipe another group's unused resources or critical build caches. Even filtered variants do not remove the need to verify full scope and ownership.
 
-Trong bài này:
+In this lesson:
 
-- Ưu tiên `docker compose -p ... down` cho project cụ thể.
-- Nếu cần xóa images lab, liệt kê và xác minh **đúng image ID/tag** trước `docker image rm`.
-- Nếu cần xóa build cache, yêu cầu owner Docker host/CI runner phê duyệt phạm vi và chính sách; **không** tự dọn toàn daemon.
-- Không dùng `--remove-orphans` một cách máy móc nếu chưa kiểm tra containers cùng project mà một Compose file mới không còn khai báo.
+- Prefer project-scoped `docker compose -p ... down`.
+- To delete lab images, list and confirm **exact image IDs/tags** before `docker image rm`.
+- To clear build cache, obtain host/CI-runner owner approval per policy; **never** wipe the whole daemon unapproved.
+- Never pass `--remove-orphans` mechanically without auditing containers in the project omitted from a newer Compose file.
 
-### 14.4. Cleanup là tác vụ có audit
+### 14.4. Cleanup Requires an Audit Record
 
-Một bản ghi sau cleanup:
+Post-cleanup log template:
 
 ```text
 Project: handoff-sandbox
-Docker Engine/context: <đúng nơi đã xác minh>
+Docker Engine/context: <verified target>
 Cleanup mode: KEEP_DATA / DESTROY_SYNTHETIC_DATA
-Approved by: <owner hoặc policy>
-Command executed: <nguyên văn đã chạy>
-Execution UTC: <thời điểm thật>
+Approved by: <owner or policy>
+Command executed: <exact literal command>
+Execution UTC: <actual timestamp>
 Before: <container/network/volume inventory>
 After: <container/network/volume inventory>
-Evidence retained at: <vị trí ACL/retention>
-Backup retention decision: <giữ/xóa theo policy>
-Unexpected residual resources: <danh sách>
-Operator signature: <người thực hiện>
+Evidence retained at: <ACL/retention location>
+Backup retention decision: <keep/delete per policy>
+Unexpected residual resources: <list>
+Operator signature: <person executing>
 ```
 
-Nếu dọn một project của team khác, phải có phê duyệt thích hợp; đừng thay `-p` rồi chạy lại `down -v` cho đến khi hết tài nguyên.
+Cleaning up another team's project requires formal approval; never change `-p` and keep invoking `down -v` until resources vanish.
 
-## 15. Có cần backup trước cleanup không?
+## 15. Should You Back Up Before Cleaning Up?
 
-### 15.1. Named volume không thay backup
+### 15.1. Named Volumes Do Not Replace Backups
 
-Một named volume bảo vệ dữ liệu khỏi **container replacement thông thường** nhưng không bảo vệ khỏi:
+A named volume protects data across **normal container replacements**, yet offers zero protection against:
 
-- `down --volumes` hoặc `docker volume rm`.
-- Lỗi disk/host/VM, ransomware hoặc tài khoản Docker quyền cao.
-- PostgreSQL schema corruption hay thao tác SQL nhầm.
-- Xóa nhầm database/table và overwrite sau khi volume vẫn tồn tại.
-- Nâng major PostgreSQL không tương thích hoặc backup chưa kiểm thử.
+- `down --volumes` or `docker volume rm`.
+- Disk/host/VM failures, ransomware, or privileged Docker account mistakes.
+- PostgreSQL schema corruption or erroneous SQL statements.
+- Accidental database/table drops and overwrites while the volume stays mounted.
+- Incompatible PostgreSQL major upgrades or untested backups.
 
-Vì vậy, nếu yêu cầu bàn giao **phải phục hồi được dữ liệu**, nên có logical dump/snapshot/WAL phù hợp và **restore drill trên Engine/project cô lập**.
+Accordingly, whenever handover requires **data recoverability**, obtain proper logical dumps, snapshots, or WAL archives and run a **restore drill on an isolated Engine/project**.
 
-### 15.2. Ví dụ backup logic dữ liệu giả của lab
+### 15.2. Example Logical Backup of Lab Dummy Data
 
-Chạy trong môi trường thử nghiệm **trước cleanup**:
+Run in the test environment **before cleanup**:
 
 ```bash
 docker compose -p handoff-sandbox exec -T db \
@@ -1202,17 +1202,17 @@ docker compose -p handoff-sandbox exec -T db \
   -Fc -f /tmp/handoffdb.dump
 ```
 
-Copy **file nhị phân** từ container DB ra workspace:
+Copy the **binary file** out of the DB container into the workspace:
 
 ```bash
 db_id="$(docker compose -p handoff-sandbox ps -q db)"
 printf 'DB container id: %s\n' "$db_id"
 
-# Chỉ copy khi db_id khác rỗng và đúng project.
+# Copy only when db_id is non-empty and matches the verified project.
 docker cp "${db_id}:/tmp/handoffdb.dump" ./artifacts/handoffdb.dump
 ```
 
-Trên PowerShell:
+On PowerShell:
 
 ```powershell
 $dbId = docker compose -p handoff-sandbox ps -q db
@@ -1222,23 +1222,23 @@ if ($dbId) {
 }
 ```
 
-Bash trên Linux/macOS:
+Bash on Linux/macOS:
 
 ```bash
 sha256sum ./artifacts/handoffdb.dump
 ```
 
-`docker cp` giúp tránh làm hỏng archive nhị phân khi chuyển hướng `stdout` qua Windows PowerShell 5.1. Nhưng **file dump tồn tại + SHA-256 không chứng minh khôi phục được**: phải test `pg_restore`/schema/data trên target mới, kèm backup provenance và dữ liệu đúng điểm RPO.
+Using `docker cp` avoids corrupting binary archives via `stdout` redirection in Windows PowerShell 5.1. Still, **file existence plus SHA-256 does not prove restorability**: test `pg_restore`, schemas, data, provenance, and RPO alignment on a fresh target.
 
-**Không sử dụng dump production thật để luyện trong workspace cá nhân** khi chưa được cấp quyền. File `.dump` có thể chứa password/token/email hay dữ liệu nhạy cảm trong bảng; quản lý encryption, access, off-host copy, retention và deletion theo chính sách.
+**Never use real production dumps for personal workspace practice** without explicit authorization. `.dump` files may hold passwords, tokens, emails, or sensitive records; enforce encryption, access controls, off-host copies, retention, and deletion policies.
 
-## 16. Bàn giao runbook vận hành
+## 16. Handing Over the Operational Runbook
 
-Một runbook tốt phải trả lời **đúng lệnh chạy trong ngữ cảnh nào, thế nào là thành công, thất bại thì ai xử lý và dữ liệu nào phải giữ**. Nó không phải một tập lệnh rời rạc không rõ project/Engine.
+A solid runbook answers **which exact commands apply in which context, what success looks like, who handles failures, and which data must be preserved**. It is never a loose collection of context-free snippets.
 
-### 16.1. Mẫu nội dung OPERATIONS.md
+### 16.1. `OPERATIONS.md` Template Content
 
-Dưới đây là khung để học viên **sao chép và điền thông tin thực**. Nó là mẫu tài liệu, không phải một file được chương trình bài học tự sinh.
+Below is a skeleton for learners to **copy and populate with real observed data**. It is a documentation template, not an automatically generated file.
 
 ```text
 # OPERATIONS — handoff-sandbox (LAB ONLY)
@@ -1246,20 +1246,20 @@ Dưới đây là khung để học viên **sao chép và điền thông tin th�
 ## Scope
 - Module: DEVOPS_DOCKER_COMPOSE
 - Environment: local/test only
-- Docker context: <điền>
-- Docker Engine/version: <điền>
+- Docker context: <fill in>
+- Docker Engine/version: <fill in>
 - Compose project: handoff-sandbox
 - Services: api, db
-- Images/digests/source revision: <điền>
-- Data owner: <điền>
-- On-call/contact: <điền>
+- Images/digests/source revision: <fill in>
+- Data owner: <fill in>
+- On-call/contact: <fill in>
 
 ## Dependencies
 - Docker Compose V2, Linux containers
 - Host port 18089 loopback available
 - ./secrets/db_password.txt created from dummy lab secret
 - ./db/init/001_init.sql exists before first DB bootstrap
-- Enough CPU, RAM, disk for PostgreSQL
+- Sufficient CPU, RAM, disk for PostgreSQL
 
 ## Preflight (read-only)
 docker context show
@@ -1282,12 +1282,12 @@ docker compose -p handoff-sandbox logs --tail=80 api db
 2. Read ps -a and recent logs.
 3. Check health metadata and service DNS db:5432.
 4. If DB unavailable, inspect DB logs/storage/secret.
-5. Do not down -v, prune, rotate password or delete data as a first response.
+5. Do not down -v, prune, rotate password, or delete data as a first response.
 6. Escalate to DB/platform/app owner.
 
 ## Backup/recovery
 - pg_data is persistent but NOT a backup.
-- See backup/restore policy, RPO/RTO and DR exercise <link>.
+- See backup/restore policy, RPO/RTO, and DR exercise <link>.
 - Do not restore onto production or source DB as a test.
 
 ## Routine stop / retention
@@ -1296,144 +1296,144 @@ docker compose -p handoff-sandbox down
 - Evidence artifacts and secret file remain on host.
 
 ## Destruction (requires explicit approval)
-- ONLY synthetic data and correct Engine/project/volume labels.
+- ONLY synthetic data and verified Engine/project/volume labels.
 - Owner signs off on scope and evidence retention.
 - Then perform documented data-disposal branch, not routine stop.
 - Record inventory before/after.
 
 ## Release/change
-- Review image digest, Compose diff and security findings.
-- Update runbook and secrets references together with image revision.
+- Review image digest, Compose diff, and security findings.
+- Update runbook and secret references together with image revision.
 - Apply config changes with controlled up/recreate.
 - Run smoke tests, compare metrics, verify persistent data.
-- Rollback image/config with DB schema compatibility review.
+- Roll back image/config with DB schema compatibility review.
 
 ## Known non-production limitations
 - Demo HTTP API lacks auth/TLS.
 - DB bootstrap role also used by API.
-- No central logging, alerting, off-host backup or DR assurance.
+- No central logging, alerting, off-host backup, or DR assurance.
 - Mutable tags/package versions have not been scanned here.
 ```
 
-Runbook production phải thay mẫu bằng URL và policy nội bộ thực tế, không để placeholder như `<điền>` sau khi sign-off.
+Production runbooks must replace placeholders like `<fill in>` with actual internal URLs and policies prior to sign-off.
 
-### 16.2. Ghi đúng khác biệt giữa model và runtime
+### 16.2. Documenting Model vs. Runtime Differences Accurately
 
-| Thành phần | Desired trong Git | Runtime cần kiểm tra |
+| Component | Desired in Git | Runtime to verify |
 |---|---|---|
 | Container user | `user: 10001:10001` | `docker inspect .Config.User` / `os.getuid()` |
 | Rootfs | `read_only: true` | `HostConfig.ReadonlyRootfs` |
-| Secret source | `./secrets/db_password.txt` | Mount tồn tại/đọc được; không đọc giá trị ra log |
+| Secret source | `./secrets/db_password.txt` | Mount exists/readable; never log secret values |
 | Published port | `127.0.0.1:18089:8000` | `docker compose port api 8000`, host firewall |
-| DB volume | `pg_data` | Tên/ID thật, mounts, backup/retention |
-| Networks | `front_net/back_net` | Attachments/container IDs thực |
-| Image | `handoff-lab-api:dev` | Image ID/digest và thời điểm build/recreate |
-| Resource limits | `mem_limit/cpus/pids_limit` | Engine HostConfig và stats/alerts |
-| Health | `pg_isready` + SQL readiness | `ps`/health/logs và functional test |
+| DB volume | `pg_data` | Real name/ID, mounts, backup/retention |
+| Networks | `front_net/back_net` | Actual attachments and container IDs |
+| Image | `handoff-lab-api:dev` | Image ID/digest and build/recreate timestamp |
+| Resource limits | `mem_limit/cpus/pids_limit` | Engine HostConfig and stats/alerts |
+| Health | `pg_isready` + SQL readiness | `ps`/health/logs and functional tests |
 
-Sửa YAML rồi chạy `docker compose restart` **không bảo đảm** container được áp config runtime mới. Với những thay đổi như port, user, memory limit hoặc environment, cần apply/recreate thích hợp và xác minh lại metadata; có thể gián đoạn request.
+Editing YAML and running `docker compose restart` **does not guarantee** updated runtime configs apply. Changes to ports, users, memory limits, or environment variables require controlled `up`/recreation and metadata re-verification, potentially interrupting active requests.
 
-## 17. Bàn giao trách nhiệm và điều kiện ký nhận
+## 17. Handing Over Ownership and Sign-Off Criteria
 
-### 17.1. RACI thực dụng
+### 17.1. Practical RACI Matrix
 
-| Hoạt động | Người thực hiện | Người phê duyệt | Người được thông báo |
+| Activity | Responsible | Accountable / Approver | Informed |
 |---|---|---|---|
-| Sửa API/code/Dockerfile | Application team | Code reviewer/release owner | Ops/Security |
-| Đổi image/base tag/digest | Build/release team | Security/release gate | App/Ops |
-| Cấp và rotate secret | Secret/platform owner | Đúng policy truy cập | App/DB |
-| DB schema migration | DB/app owner | Data/release owner | Ops |
-| Backup/restore drill | DB/platform team | Data owner | Ops/Security |
-| Dọn container demo | Lab/operator | Project owner | Người dùng lab |
-| Tiêu hủy test data/volume | Data owner được phân quyền | Data retention policy/approver | Security/audit |
-| Incident response | On-call | Incident commander theo severity | Chủ hệ thống |
+| Edit API/code/Dockerfile | Application team | Code reviewer / release owner | Ops / Security |
+| Change image/base tag/digest | Build/release team | Security / release gate | App / Ops |
+| Provision and rotate secrets | Secret/platform owner | Access policy approver | App / DB |
+| DB schema migrations | DB/app owner | Data / release owner | Ops |
+| Backup/restore drills | DB/platform team | Data owner | Ops / Security |
+| Clean up demo containers | Lab/operator | Project owner | Lab users |
+| Destroy test data/volumes | Authorized data owner | Data retention policy/approver | Security / audit |
+| Incident response | On-call | Incident commander per severity | System owner |
 
-Các vai trò là **mẫu**, phải thay bằng owner thật khi bàn giao. Không thể bàn giao một dự án production chỉ với “liên hệ người viết Dockerfile nếu lỗi”.
+These roles are **examples** and must be populated with real owners during handover. Never hand off a production system with instructions like "ping whoever wrote the Dockerfile if anything breaks."
 
-### 17.2. Bộ tài liệu tối thiểu cần giao
+### 17.2. Minimum Handover Documentation Bundle
 
-1. **Architecture sketch** — service, port, network, volume, secret flow.
-2. **Compose model + Dockerfile/source** — gắn với commit/version đã review.
-3. **Config contract** — từng biến, type, default, required, owner, sensitivity; không có secret value.
-4. **Runbook** — preflight, start, verify, deploy/rollback, logs, incidents, stop/cleanup.
-5. **Security review** — SEC-01…SEC-18 với PASS/FAIL/NOT TESTED, evidence, owner và residual risk.
-6. **Data contract** — location/mount/retention, backup/restore, schema migrations, RPO/RTO.
-7. **Smoke-test results** — health, SQL, marker/persistence, Docker context và thời điểm đo.
-8. **Cleanup record** — tài nguyên trước/sau, data retention decision, approval.
-9. **Access/escalation contacts** — chủ sở hữu Engine, DB, secret và ứng dụng.
-10. **Production gaps** — auth/TLS, least privilege, image security, logging/alerting, DR nếu chưa giải quyết.
+1. **Architecture sketch** — services, ports, networks, volumes, secret flows.
+2. **Compose model + Dockerfile/source** — tied to a reviewed commit/version.
+3. **Config contract** — every variable, type, default, required status, owner, and sensitivity; no secret values.
+4. **Runbook** — preflight, start, verify, deploy/rollback, logs, incident triage, stop/cleanup.
+5. **Security review** — SEC-01…SEC-18 marked PASS/FAIL/NOT TESTED with evidence, owners, and residual risks.
+6. **Data contract** — storage location/mount/retention, backup/restore, schema migrations, RPO/RTO.
+7. **Smoke-test results** — health, SQL, marker/persistence, Docker context, and timestamps.
+8. **Cleanup record** — before/after resources, data retention choice, approvals.
+9. **Access/escalation contacts** — Engine, DB, secret, and application owners.
+10. **Production gaps** — auth/TLS, least privilege, image security, logging/alerting, and DR if unresolved.
 
-Đừng đưa file `secrets/db_password.txt` thật vào gói bàn giao công khai; bàn giao **tên secret, nguồn cấp và quy trình rotation**, không bàn giao password trong Markdown.
+Never include real `secrets/db_password.txt` files inside shared handover bundles; hand over **secret names, provisioning sources, and rotation steps**, never raw passwords inside Markdown.
 
-### 17.3. Định nghĩa “bàn giao hoàn tất”
+### 17.3. Definition of "Handover Complete"
 
-Không đủ nếu người viết có thể chạy `docker compose up`. Một bàn giao đủ điều kiện khi **người tiếp nhận**, trên môi trường được cấp quyền, có thể:
+Merely seeing `docker compose up` work on the author's laptop is insufficient. Handover is complete only when the **receiving engineer**, in an authorized environment, can:
 
-- Xác định đúng context/project, đọc runbook mà không phải đoán tệp `.env` hay tên volume.
-- Start và verify services bằng lệnh đã review.
-- Kiểm tra endpoint nghiệp vụ và các failure modes quan trọng.
-- Tìm log và dashboard/alerts, phân biệt API unhealthy với DB down.
-- Biết khi nào cần rollback, backup, restore và yêu cầu phê duyệt.
-- Biết chính xác **những gì không được xóa** trong cleanup.
-- Có danh sách rủi ro chưa xử lý và owner/date cam kết.
+- Identify the right context/project and follow the runbook without guessing `.env` files or volume names.
+- Start and verify services using reviewed commands.
+- Exercise business endpoints and key failure modes.
+- Locate logs, dashboards, and alerts, distinguishing an unhealthy API from a down DB.
+- Know when to roll back, back up, restore, and request approvals.
+- Know precisely **what must not be deleted** during cleanup.
+- Review open risks along with committed owners and target dates.
 
-Một rủi ro critical/high còn mở có thể khiến **production sign-off bị từ chối** dù lab đã chạy xanh; đừng đánh đồng “knowledge bài tập WRITTEN” với “production release approved”.
+Open critical/high findings can **block production sign-off** even if lab exercises ran green; never confuse "exercise checklist passed" with "production release approved."
 
-## 18. Triển khai thay đổi và rollback không làm mất dữ liệu
+## 18. Deploying Changes and Rolling Back Without Losing Data
 
-### 18.1. Không sửa tag rồi chỉ restart
+### 18.1. Do Not Edit a Tag and Only Run `restart`
 
-Giả sử bạn sửa `api/Dockerfile` hoặc đổi biến môi trường. `docker compose restart api` chỉ restart container đã tạo, không mặc định rebuild image hoặc thay HostConfig. Phải có quy trình:
+Suppose you edit `api/Dockerfile` or change environment variables. `docker compose restart api` restarts the existing container without rebuilding images or updating HostConfig. Follow a structured process:
 
-1. Review code/Compose diff và risk register.
-2. Build/pull image mới, kiểm tra digest/security scan.
-3. Backup/rollback compatibility với DB schema.
-4. Áp dụng bằng `docker compose up -d --build` hoặc pipeline deploy theo policy.
-5. Chờ readiness, chạy smoke, kiểm tra log/error rate.
-6. Nếu lỗi, rollback image/config **có kiểm soát**, không xóa `pg_data`.
+1. Review code/Compose diffs and the risk register.
+2. Build/pull the new image, verifying digest and security scans.
+3. Verify backup/rollback compatibility against DB schema.
+4. Apply via `docker compose up -d --build` or policy-compliant deploy pipeline.
+5. Wait for readiness, run smoke tests, monitor logs and error rates.
+6. On failure, perform a **controlled image/config rollback** without deleting `pg_data`.
 
-### 18.2. Rollback code khác rollback data
+### 18.2. Code Rollback vs. Data Rollback
 
-Nếu release có migration thêm/bớt cột, quay lại image cũ chưa chắc tương thích schema mới. Named volume vẫn giữ DB data; `down --volumes` là **xóa dữ liệu**, không phải rollback.
+If a release runs a migration adding or dropping columns, reverting to the previous image may fail against the updated schema. The named volume keeps DB data intact; `down --volumes` **wipes data**, it is not a rollback.
 
-Nên có quy trình migration expand/contract, backward compatibility, backup/restore plan và phê duyệt cho breaking change. Với PostgreSQL major upgrade phải tuân thủ `pg_upgrade` hoặc logical dump/restore theo tài liệu; không đổi image major rồi gắn PGDATA cũ một cách tùy tiện.
+Plan expand/contract migrations, backward compatibility, backup/restore procedures, and breaking-change approvals. For PostgreSQL major upgrades, follow official `pg_upgrade` or logical dump/restore procedures rather than swapping major image tags onto existing PGDATA directories blindly.
 
-### 18.3. Đổi secret sau khi DB đã khởi tạo
+### 18.3. Rotating Secrets After DB Initialization
 
-`POSTGRES_PASSWORD_FILE` giúp official image đọc mật khẩu khi init. Đổi nội dung file nguồn sau khi cluster có dữ liệu **không tự đổi** mật khẩu của DB role. Nếu API đọc mật khẩu mới mà PostgreSQL vẫn dùng cũ, readiness sẽ fail.
+`POSTGRES_PASSWORD_FILE` guides official-image initialization. Updating the source file after a cluster holds data **does not automatically change** the DB role's password. If the API reads the new password while PostgreSQL expects the old one, readiness fails.
 
-Quy trình rotation đúng phải thay credential server-side, cập nhật client/secret provider, quản lý overlap và verify, không xóa volume để PostgreSQL “lấy lại mật khẩu từ file”.
+Proper secret rotation updates server-side credentials, client/secret providers, overlap windows, and verification checks — never deleting volumes so PostgreSQL "picks up the file again."
 
-## 19. Troubleshooting của giai đoạn security review và cleanup
+## 19. Troubleshooting During Security Review and Cleanup
 
-| Triệu chứng | Giải thích khả dĩ | Cách xử lý |
+| Symptom | Possible explanation | Resolution |
 |---|---|---|
-| `config --quiet` pass nhưng API exit | Cấu hình runtime/secret/DB lỗi | `ps -a`, logs, health, app startup |
-| API non-root không đọc được secret | Mode/UID của file-backed bind source | Kiểm tra mount/permission, không `chmod 777` |
-| API read-only báo write permission | App ghi vào rootfs thay vì volume/tmpfs | Chuyển path cần ghi sang tmpfs/volume có scope đúng |
-| API unhealthy khi DB healthy | Schema/credentials không đúng | SQL readiness, logs API, password và init |
-| DB không lên vì volume đã có cluster khác | Nhầm project/data dir/major | Kiểm tra volume name, backup, không xóa |
-| `pg_isready` pass nhưng SQL lỗi | Probe không xác minh app role/schema | Test SQL thật, sửa quyền/migration |
-| `port is already allocated` | Host 18089 bị service khác giữ | Chọn port khác trong project test |
-| `port api` hiện 0.0.0.0 | Model/override đã thay port binding | Đọc resolved config, inspect, sửa before deploy |
-| Không thấy `pg_data` sau `down` | Đã dùng `--volumes` hoặc xem sai Engine/project | Đọc command history/evidence/backup, không tự tạo dữ liệu giả thay production |
-| Sau `down` API mất nhưng volume còn | Hành vi mặc định đúng | `up` với cùng project/config để phục hồi |
-| Sau `up` lại chỉ thấy seed | Dùng project/volume mới | Xác minh `-p`, external/mounts, backup; không suy data mất |
-| Log biến mất sau `down` | Container log storage gắn vòng đời container | Thu sanitized logs trước cleanup/central collector |
-| Image tag vẫn còn sau `down` | `down` không mặc định xóa image | Chỉ xóa image cụ thể khi chắc không project khác dùng |
-| Disk vẫn đầy sau `down` | Named volume/build cache/images/artifacts còn | Inventory theo loại; không chạy global prune tùy tiện |
-| `no-new-privileges` nhưng app vẫn bị khai thác | Flag không thay auth/code security | Patch ứng dụng, least privilege, network, scan |
-| Image inspect có digest nhưng chưa quét CVE | Digest chỉ định danh artifact | Chạy scanner/SBOM policy, kiểm tra findings |
-| `docker compose logs` không hiện remote logs | Logging driver/dual logging khác | Xem logging policy, collector, Engine logs |
-| Debug cần `docker inspect .Mounts` nhưng lộ host paths | Inspect output nhạy cảm | Redact trước khi chia sẻ, giới hạn người xem |
-| `down --remove-orphans` xóa container không dự kiến | Orphan cùng project, không có trong model hiện tại | Audit `ps -a` trước, xác minh owner |
-| `down --volumes` làm mất notes | Nhánh phá hủy đã xóa volume | Kiểm tra backup/restore; ghi incident nếu không được phép |
-| App DB role là bootstrap superuser | Lab dùng `POSTGRES_USER` trực tiếp | Prod cần tách bootstrap/migrator/app roles |
-| API port loopback vẫn bị LAN truy cập trên Engine cũ | Caveat Docker Engine trước 28.0.0 | Upgrade/host firewall/policy, kiểm tra thực |
-| Chuyển môi trường nhưng secret vẫn nguồn dev | Contract chưa phân tách env | Tách secret provider, không copy dev credential |
-| Snapshot stats thấp nhưng trước đó OOM | Snapshot không có peak lịch sử | Metrics retention, inspect OOMKilled/events |
+| `config --quiet` passes yet API exits | Runtime/secret/DB config error | Inspect `ps -a`, logs, health, startup flow |
+| Non-root API cannot read secret | File-backed bind source mode/UID mismatch | Fix mount/permissions; never `chmod 777` |
+| Read-only API hits write permission error | App writes to rootfs instead of volume/tmpfs | Direct writes to properly scoped tmpfs or volume |
+| API unhealthy while DB healthy | Schema or credential mismatch | Check SQL readiness, API logs, password, init status |
+| DB fails to start due to incompatible volume | Wrong project, data dir, or major version | Inspect volume name and backup; do not delete |
+| `pg_isready` passes yet SQL fails | Probe doesn't check app role/schema | Test actual SQL; fix grants or migrations |
+| `port is already allocated` | Another service holds host port 18089 | Pick an unused port in the test project |
+| `port api` displays `0.0.0.0` | Override changed port binding | Inspect resolved config and fix before deploying |
+| `pg_data` missing after `down` | Ran `--volumes` or checked wrong Engine/project | Inspect command history, evidence, backups; never overwrite with dummy data |
+| API gone after `down` yet volume remains | Expected default behavior | Re-run `up` under the same project/config |
+| Only seed data visible after `up` | Used a different project/volume | Verify `-p`, external/mounts, backups; do not assume data loss |
+| Logs vanished after `down` | Container-local logs follow container lifecycle | Export sanitized logs before cleanup or use central collector |
+| Image tag remains after `down` | `down` preserves images by default | Remove specific images only when unused by other projects |
+| Disk still full after `down` | Named volumes, build cache, images, artifacts persist | Inventory by resource type; avoid reckless global prunes |
+| `no-new-privileges` yet app compromised | Flag cannot replace auth or code security | Patch app, enforce least privilege, network controls, scans |
+| Image has digest yet unverified for CVEs | Digest identifies artifact only | Run scanner/SBOM policy and triage findings |
+| `docker compose logs` misses remote logs | Logging driver or dual-logging settings differ | Check logging policy, collector, Engine logs |
+| `docker inspect .Mounts` leaks host paths | Sensitive inspect output | Redact prior to sharing; restrict viewers |
+| `down --remove-orphans` deleted unexpected container | Same-project orphan absent from current model | Audit `ps -a` and verify ownership first |
+| `down --volumes` wiped notes | Destructive cleanup deleted volume | Recover from backup; file incident if unauthorized |
+| App DB role is bootstrap superuser | Lab reuses `POSTGRES_USER` | Separate bootstrap, migrator, and app roles in prod |
+| Loopback API reachable over LAN on old Engine | Pre-28.0.0 Docker Engine caveat | Upgrade Engine, enforce host firewall/policy, verify directly |
+| Switched environment yet secret still dev source | Env contract failed to isolate configs | Separate secret providers; never copy dev credentials |
+| `stats` snapshot low despite earlier OOM | Snapshot omits historical peaks | Enable metrics retention; inspect OOMKilled/events |
 
-### 19.1. Quy trình chẩn đoán ít phá hủy
+### 19.1. Least-Destructive Diagnostic Sequence
 
 ```bash
 docker context show
@@ -1444,227 +1444,227 @@ docker network ls --filter label=com.docker.compose.project=handoff-sandbox
 docker volume ls --filter label=com.docker.compose.project=handoff-sandbox
 ```
 
-Nếu chưa biết vì sao lỗi, đừng bắt đầu bằng `down -v`, `prune`, `docker volume rm` hoặc thay `privileged: true`. Tìm bằng chứng cụ thể và chỉ sửa phần thực sự gây lỗi.
+Before diagnosing why something failed, never lead with `down -v`, `prune`, `docker volume rm`, or enabling `privileged: true`. Gather concrete evidence and fix the actual cause.
 
-## 20. Một quy trình kiểm toán ngắn theo thứ tự
+## 20. Ordered Short Audit Workflow
 
 ```mermaid
 flowchart TD
-    Start["Stack đã chạy / chuẩn bị bàn giao"]
-    Scope["Xác định Engine, project,<br/>resource inventory"]
+    Start["Stack running / preparing handover"]
+    Scope["Identify Engine, project,<br/>resource inventory"]
     Review["Audit ingress, user, caps,<br/>secrets, image, volumes"]
     Verify["Smokes, health + DB marker,<br/>fault recovery"]
-    Risk{"Finding HIGH/CRITICAL<br/>cho môi trường đích?"}
-    Fix["Khắc phục, đánh giá lại<br/>hoặc dừng production handoff"]
-    Record["Lưu evidence có redaction<br/>và risk register"]
-    Choice{"Dữ liệu demo có cần giữ?"}
-    Keep["Nhánh A: down,<br/>giữ volume"]
-    Delete["Nhánh B: owner duyệt<br/>down --volumes đúng project"]
-    Runbook["Bàn giao runbook/owner,<br/>scope + cleanup report"]
+    Risk{"HIGH/CRITICAL finding<br/>for target environment?"}
+    Fix["Remediate, re-evaluate,<br/>or halt prod handoff"]
+    Record["Save redacted evidence<br/>and risk register"]
+    Choice{"Must demo data stay?"}
+    Keep["Branch A: down,<br/>keep volume"]
+    Delete["Branch B: owner approved<br/>down --volumes right project"]
+    Runbook["Hand over runbook/owner,<br/>scope + cleanup report"]
     Start --> Scope --> Review --> Verify --> Risk
-    Risk -->|"Có"| Fix --> Review
-    Risk -->|"Không/đã xử lý"| Record --> Choice
-    Choice -->|"Có hoặc chưa rõ"| Keep --> Runbook
-    Choice -->|"Không, đã duyệt xóa"| Delete --> Runbook
+    Risk -->|"Yes"| Fix --> Review
+    Risk -->|"No/resolved"| Record --> Choice
+    Choice -->|"Yes or unsure"| Keep --> Runbook
+    Choice -->|"No, deletion approved"| Delete --> Runbook
 ```
 
-Điểm **quay lại Review sau Fix** ngăn tình trạng “sửa một flag rồi ký nhận”, trong khi thay đổi đó có thể tạo lỗi về permission, healthcheck hoặc resource limits.
+**Looping back to Review after Fix** prevents the habit of "tweaking one flag and signing off," when that tweak might inadvertently break permissions, healthchecks, or resource limits.
 
-## 21. Checklist chốt trước khi bàn giao
+## 21. Final Pre-Handover Checklist
 
-### A. Bảo mật và xác minh runtime
+### A. Security and Runtime Verification
 
-1. [ ] Đúng Docker context/Engine, không phải production vô tình.
-2. [ ] Project name duy nhất và được ghi rõ trong runbook.
-3. [ ] Các image/tag/digests/nguồn build đã được ghi nhận.
-4. [ ] CVE/SBOM/provenance được kiểm tra hoặc đánh dấu **NOT TESTED**.
-5. [ ] API bind loopback/test; DB không publish host port.
-6. [ ] Network attachments đã inspect; external/shared resources được liệt kê.
-7. [ ] API user non-root và `Privileged=false` đã xác minh trên runtime.
-8. [ ] `CapDrop`, `SecurityOpt`, `ReadOnlyRootfs` đúng với mục tiêu.
-9. [ ] Không có Docker socket/host mount hoặc capability không cần.
-10. [ ] Secret không ở image, Git, command args, logs; source/permission đúng.
-11. [ ] App DB role least privilege hoặc có finding rõ nếu còn bootstrap role.
-12. [ ] Resource limits/healthchecks được kiểm tra và có monitoring phù hợp.
-13. [ ] API, DB và smoke test hoạt động; runtime fault đã thử an toàn.
-14. [ ] Không công khai HTTP API demo chưa có auth/TLS.
+1. [ ] Correct Docker context/Engine confirmed; never production by mistake.
+2. [ ] Unique project name recorded clearly in the runbook.
+3. [ ] All images, tags, digests, and build sources recorded.
+4. [ ] CVE/SBOM/provenance checked or explicitly marked **NOT TESTED**.
+5. [ ] API bound to loopback/test interface; DB publishes no host port.
+6. [ ] Network attachments inspected; external/shared resources listed.
+7. [ ] Non-root API user and `Privileged=false` verified at runtime.
+8. [ ] `CapDrop`, `SecurityOpt`, and `ReadOnlyRootfs` match design intent.
+9. [ ] No Docker socket/host mounts or unneeded capabilities.
+10. [ ] Secrets absent from images, Git, CLI args, and logs; sources/permissions verified.
+11. [ ] App DB role is least-privilege, or an explicit finding logs bootstrap role usage.
+12. [ ] Resource limits/healthchecks tested with appropriate monitoring.
+13. [ ] API, DB, and smoke tests pass; safe runtime fault rehearsed.
+14. [ ] Unauthenticated/unencrypted demo HTTP API never exposed publicly.
 
-### B. Dữ liệu và dọn tài nguyên
+### B. Data and Resource Cleanup
 
-15. [ ] Named volume thật và owner được xác minh; không nhầm external volume.
-16. [ ] Đã kiểm tra marker dữ liệu còn sau restart/down-up nếu cần retention.
-17. [ ] Có backup/restore policy khi data cần phục hồi.
-18. [ ] Log/evidence cần thiết đã được thu thập và redaction.
-19. [ ] Đã chọn **KEEP_DATA** hoặc **DESTROY_SYNTHETIC_ONLY**.
-20. [ ] Phê duyệt xóa data có bằng chứng nếu dùng `--volumes`.
-21. [ ] Không dùng global prune trên host dùng chung khi chưa được phép.
-22. [ ] Sau cleanup đã kiểm tra container, network, volume, images còn lại.
-23. [ ] Secrets/artifacts/backups host được xử lý theo retention riêng.
-24. [ ] Không lầm cleanup với production rollback hoặc disaster recovery.
+15. [ ] Actual named volume and owner verified; never confused with external volumes.
+16. [ ] Verified data marker survives restart/down-up when retention is needed.
+17. [ ] Backup/restore policy documented whenever data requires recovery.
+18. [ ] Necessary logs and evidence collected and redacted.
+19. [ ] Explicitly chose **KEEP_DATA** or **DESTROY_SYNTHETIC_ONLY**.
+20. [ ] Documented data-deletion approval obtained before using `--volumes`.
+21. [ ] No unauthorized global pruning on shared hosts.
+22. [ ] Post-cleanup inventory verified across containers, networks, volumes, and images.
+23. [ ] Host secrets/artifacts/backups managed under separate retention policies.
+24. [ ] Cleanup never mistaken for production rollback or disaster recovery.
 
-### C. Bàn giao và trách nhiệm
+### C. Handover and Accountability
 
-25. [ ] Có runbook đầy đủ preflight/start/verify/logs/stop/rollback.
-26. [ ] Có config contract và cách cấp secret **không lộ giá trị**.
-27. [ ] Có owner/on-call/escalation và RACI phù hợp.
-28. [ ] Risk register có evidence, severity, owner, status, due/review date.
-29. [ ] Người tiếp nhận thực hành một lần bằng runbook trên môi trường được phép.
-30. [ ] Có biên bản sign-off/limitations; không tuyên bố production-ready khi còn finding ngăn phát hành.
+25. [ ] Complete runbook covers preflight/start/verify/logs/stop/rollback.
+26. [ ] Config contract and secret provisioning steps documented **without exposing values**.
+27. [ ] Clear owner, on-call escalation, and RACI defined.
+28. [ ] Risk register tracks evidence, severity, owner, status, and due/review dates.
+29. [ ] Receiver executed the runbook at least once in an authorized environment.
+30. [ ] Sign-off/limitations recorded; never declare production-ready with blocking findings open.
 
-## 22. Bài tập tự kiểm tra và câu hỏi tình huống
+## 22. Self-Check Exercises and Scenario Questions
 
-### Câu 1 — Container healthy đã an toàn?
+### Question 1 — Healthy containers equal secure stack?
 
-`docker compose ps` cho thấy API/DB healthy. Có đủ ký bàn giao production không?
+`docker compose ps` shows API and DB healthy. Is that enough for production sign-off?
 
-**Đáp án:** Chưa. Health đo khả năng phục vụ, không tự kiểm secrets, auth, TLS, privilege, image provenance, CVE, backup, DR hoặc runbook.
+**Answer:** No. Health measures runtime availability, not secrets hygiene, auth, TLS, privileges, image provenance, CVEs, backups, DR, or runbooks.
 
-### Câu 2 — read_only rootfs thay data volume?
+### Question 2 — Does `read_only` rootfs lock the data volume?
 
-API có `read_only: true`. Điều này có làm PostgreSQL `pg_data` thành read-only không?
+API sets `read_only: true`. Does this render PostgreSQL's `pg_data` read-only?
 
-**Đáp án:** Không. Cài đặt đó áp dụng root filesystem của API. PostgreSQL ở service khác, volume data có mount và quyền ghi riêng.
+**Answer:** No. That applies only to the API container's root filesystem. PostgreSQL runs in another service with its own volume mount and write permissions.
 
-### Câu 3 — Non-root có cần cap_drop không?
+### Question 3 — Does non-root make `cap_drop` unnecessary?
 
-API chạy `USER 10001`. Có thể bỏ toàn bộ review Linux capabilities không?
+API sets `USER 10001`. Can we skip reviewing Linux capabilities?
 
-**Đáp án:** Không. Non-root là một lớp; giảm capabilities và `no-new-privileges` tiếp tục giới hạn quyền khi thích hợp.
+**Answer:** No. Non-root is one layer; dropping capabilities and enabling `no-new-privileges` further constrains privileges as appropriate.
 
-### Câu 4 — Docker socket trong API
+### Question 4 — Docker socket inside API
 
-Một developer mount `/var/run/docker.sock` vào API để gọi Docker CLI. Rủi ro?
+A developer mounts `/var/run/docker.sock` into the API to invoke Docker CLI. What is the risk?
 
-**Đáp án:** Process có quyền điều khiển Docker daemon qua socket, có thể vượt phạm vi container và ảnh hưởng host/containers khác. Tránh, chỉ dùng kiến trúc riêng được đánh giá nếu thật sự cần.
+**Answer:** The process can control the Docker daemon over the socket, escaping container isolation and impacting the host and sibling containers. Avoid this; use dedicated evaluated architectures only when truly necessary.
 
-### Câu 5 — Port localhost có luôn chỉ local?
+### Question 5 — Are localhost ports always local-only?
 
-`127.0.0.1:18089:8000` có giảm bề mặt ingress không? Có thay firewall và policy không?
+Does `127.0.0.1:18089:8000` narrow ingress? Does it replace firewalls and Engine policies?
 
-**Đáp án:** Có giảm phạm vi theo quy tắc Engine hiện đại, nhưng không thay firewall/Engine security; tài liệu Docker cảnh báo phiên bản trước 28.0.0 có trường hợp cùng L2 truy cập port localhost.
+**Answer:** It narrows exposure on modern Engines, yet does not replace firewalls or Engine security; Docker Docs note that pre-28.0.0 versions allowed L2-adjacent hosts to reach localhost-published ports under certain conditions.
 
-### Câu 6 — DB không publish cổng, API vẫn truy cập?
+### Question 6 — DB publishes no ports, yet API connects?
 
-`db` không có `ports`, tại sao API vẫn query được `db:5432`?
+`db` declares no `ports`, so how does API still query `db:5432`?
 
-**Đáp án:** API và DB cùng `back_net`, service DNS và container port cho phép kết nối nội bộ. `ports` chỉ publish ra host.
+**Answer:** API and DB share `back_net`, allowing internal connections via service DNS and container ports. `ports` controls only host publishing.
 
-### Câu 7 — back_net internal có khóa internet của API?
+### Question 7 — Does internal `back_net` block API Internet access?
 
-`back_net.internal=true` nhưng API còn nối `front_net`. Có thể khẳng định API không có outbound internet không?
+`back_net.internal=true`, yet API also joins `front_net`. Can we guarantee API has zero outbound Internet access?
 
-**Đáp án:** Không. API còn đường network qua `front_net`. Cần egress policy/firewall hoặc Engine isolation thích hợp khi xử lý dữ liệu nhạy cảm.
+**Answer:** No. API retains an outbound path via `front_net`. Enforce proper egress firewalls/policies or Engine isolation when handling sensitive workloads.
 
-### Câu 8 — File-backed secret có bảo đảm ACL trong YAML?
+### Question 8 — Do YAML ACLs guarantee file-backed secret permissions?
 
-Bạn đặt `mode: 0400` cho secret từ file và nghĩ mọi Compose Engine sẽ áp đúng owner/group. Có chắc không?
+You set `mode: 0400` on a file-based secret assuming every Compose Engine sets owner/group accordingly. Is that guaranteed?
 
-**Đáp án:** Không. File-backed secret có giới hạn remap `uid/gid/mode` do bind mount. Kiểm tra platform và quyền thực, không tự `chmod 777`.
+**Answer:** No. File-backed secrets rely on bind mounts that limit `uid/gid/mode` remapping. Verify actual permissions per platform without resorting to `chmod 777`.
 
-### Câu 9 — Chạy app bằng POSTGRES_USER?
+### Question 9 — Running the app as `POSTGRES_USER`?
 
-API dùng cùng role với `POSTGRES_USER` của official PostgreSQL image. Vì sao cần finding?
+The API reuses the official PostgreSQL image's `POSTGRES_USER`. Why is this a finding?
 
-**Đáp án:** Đây là bootstrap role quyền cao của lab; production phải tách app role least privilege, admin và migrator, giới hạn GRANT/REVOKE.
+**Answer:** That is a high-privilege lab bootstrap role; production must split least-privilege app roles, admin roles, and migrator roles via explicit `GRANT`/`REVOKE`.
 
-### Câu 10 — Có digest nghĩa không có CVE?
+### Question 10 — Does an image digest mean zero CVEs?
 
-`docker image inspect` trả image ID/digest. Có đủ đánh dấu SEC-04 PASS không?
+`docker image inspect` outputs an image ID/digest. Can we mark SEC-04 PASS?
 
-**Đáp án:** Không. Digest xác định artifact, không phải kết quả CVE scan, SBOM, signature hoặc provenance verification.
+**Answer:** No. Digests identify artifacts, not CVE scans, SBOMs, signatures, or provenance verification.
 
-### Câu 11 — Dừng DB, API live/ready khác nhau?
+### Question 11 — Stop DB: live vs. ready differ?
 
-Sau `docker compose stop db`, `/health/live` 200 nhưng `/health/ready` 503. Có hợp lý không?
+After `docker compose stop db`, `/health/live` returns 200 while `/health/ready` returns 503. Is that expected?
 
-**Đáp án:** Có. Process API còn sống nhưng không thể phục vụ workload cần DB. Healthcheck unhealthy không mặc định làm Docker Engine restart process.
+**Answer:** Yes. The API process remains alive yet cannot serve DB-backed traffic. Marking a container `unhealthy` does not automatically make Docker Engine restart PID 1.
 
-### Câu 12 — down có xóa named volume?
+### Question 12 — Does `down` erase named volumes?
 
-`docker compose -p handoff-sandbox down` có mặc định xóa `pg_data` không?
+Does `docker compose -p handoff-sandbox down` delete `pg_data` by default?
 
-**Đáp án:** Không. Named volume thường được giữ; muốn chứng minh, đọc `docker volume ls` và khởi động lại để thấy marker.
+**Answer:** No. Named volumes persist by default; confirm via `docker volume ls` and restart to see markers intact.
 
-### Câu 13 — down --volumes dùng khi nào?
+### Question 13 — When to use `down --volumes`?
 
-Bạn chỉ muốn dừng lab để mai tiếp tục. Có nên `down --volumes`?
+You just want to pause the lab until tomorrow. Should you run `down --volumes`?
 
-**Đáp án:** Không. Nó có thể xóa `pg_data`. Chọn `down` thông thường nếu cần giữ dữ liệu.
+**Answer:** No. That can wipe `pg_data`. Use plain `down` (or `stop`) when keeping data.
 
-### Câu 14 — Cần xóa toàn bộ dữ liệu giả đã hết hạn?
+### Question 14 — Purging expired synthetic data?
 
-Nếu đã được duyệt tiêu hủy, bạn có thể dùng `down --volumes` mà không cần kiểm tra gì vì project name đã biết?
+Once deletion is approved, can you skip checks and run `down --volumes` solely because you recognize the project name?
 
-**Đáp án:** Không. Vẫn phải xác minh Engine, project, volume ownership, dữ liệu synthetic, backup/evidence retention và quyền phê duyệt, rồi mới thực hiện đúng nhánh phá hủy.
+**Answer:** No. Always verify Engine, project, volume ownership, synthetic-only status, evidence/backup retention, and approvals before running the destructive branch.
 
-### Câu 15 — Global prune có phạm vi project?
+### Question 15 — Does global prune respect project scope?
 
-Bạn chạy `docker system prune -a --volumes` để dọn project này trên host có nhiều team. Có an toàn không?
+You run `docker system prune -a --volumes` to clean up one project on a multi-team host. Is that safe?
 
-**Đáp án:** Không. Prune có thể tác động tài nguyên chưa sử dụng trên toàn Engine, không giới hạn tự nhiên vào một Compose project.
+**Answer:** No. Pruning targets unused resources Engine-wide rather than scoping itself safely to one Compose project.
 
-### Câu 16 — Tại sao logs phải được thu trước cleanup?
+### Question 16 — Why collect logs before cleanup?
 
-`down` xóa containers, sau đó `docker compose logs --tail=all` có chắc lấy lại stdout/stderr của container cũ không?
+`down` removes containers; afterward, can `docker compose logs --tail=all` always recover prior container stdout/stderr?
 
-**Đáp án:** Không. Container local logs có thể mất theo vòng đời container và rotation; cần collector hoặc xuất evidence đã redaction trước khi dọn.
+**Answer:** No. Local container logs follow container lifecycle and rotation limits; ship to a central collector or export redacted evidence prior to cleanup.
 
-### Câu 17 — Sau down/up thấy DB chỉ có seed
+### Question 17 — Only seed data visible after `down`/`up`
 
-Marker mất sau khi `down`/`up`. Có chắc `down` xóa dữ liệu?
+The marker disappeared after `down`/`up`. Did `down` definitely wipe the data?
 
-**Đáp án:** Không. Có thể dùng nhầm project/context, mount volume mới, đã `down -v` trước đó, hoặc init vào data dir khác. Kiểm tra IDs/volume trước khi kết luận.
+**Answer:** Not necessarily. You may have targeted another project/context, mounted a different volume, run `down -v` earlier, or initialized a different data dir. Inspect IDs and volumes before concluding.
 
-### Câu 18 — Chỉnh YAML rồi chỉ restart
+### Question 18 — Editing YAML and running `restart` only
 
-Bạn đổi `mem_limit`/`user`/`ports`, sau đó chỉ `docker compose restart api`. Đã chắc HostConfig mới được áp dụng chưa?
+You changed `mem_limit`, `user`, or `ports`, then ran `docker compose restart api`. Did the new HostConfig take effect?
 
-**Đáp án:** Chưa. Container thường cần được recreate qua `up`/pipeline phù hợp để nhận cấu hình mới; xác minh với `docker inspect`.
+**Answer:** Usually no. Containers generally require recreation via `up` or deploy pipelines to pick up updated settings; verify via `docker inspect`.
 
-### Câu 19 — Rotation DB password bằng đổi file
+### Question 19 — Rotating DB password by editing only the file
 
-Bạn đổi nội dung `db_password.txt` nhưng PostgreSQL đã khởi tạo và API readiness lỗi. Vì sao?
+You updated `db_password.txt` on an already initialized PostgreSQL volume, and API readiness began failing. Why?
 
-**Đáp án:** File secret không tự đổi password server role; cần rotation server/client theo kế hoạch, không xóa volume để thử lại.
+**Answer:** Updating the file secret does not rotate the database server role's password; perform coordinated server/client rotation without deleting the volume.
 
-### Câu 20 — Backup file dump đủ để ký RTO?
+### Question 20 — Is a dump file enough to sign an RTO guarantee?
 
-Nhóm có `handoffdb.dump` và SHA-256, không có restore drill. Có thể ký RTO 30 phút không?
+The team has `handoffdb.dump` and a SHA-256 hash without having run a restore drill. Can they commit to a 30-minute RTO?
 
-**Đáp án:** Không. Checksum chứng minh integrity đối với manifest đáng tin, không chứng minh restore hoặc app readiness; phải diễn tập trên đích cô lập và đo thời gian thực.
+**Answer:** No. Checksums validate file integrity against a trusted manifest, not actual restore execution or app readiness; rehearse restores in isolation and time them.
 
-### Câu 21 — Người nhận chưa chạy được runbook
+### Question 21 — Receiver cannot execute the runbook
 
-Người viết khẳng định “up được trên máy tôi”, nhưng người trực vận hành không biết context, secret source hay lệnh rollback. Đã bàn giao chưa?
+The author insists "it starts fine on my machine," yet the on-call engineer lacks context, secret sources, or rollback commands. Is handover done?
 
-**Đáp án:** Chưa. Phải hoàn thiện runbook, config contract, owner, access và handover rehearsal trên môi trường được phép.
+**Answer:** No. Finish the runbook, config contract, ownership, access grants, and a hands-on handover rehearsal in an authorized environment.
 
-### Câu 22 — High finding có thể bỏ qua vì lab pass?
+### Question 22 — Can a High finding be waived because lab tests passed?
 
-Security review phát hiện API public chưa có auth/TLS, nhưng test CRUD vẫn pass. Có thể ký production-ready không?
+Security review catches an unauthenticated plain-HTTP public API, though CRUD tests pass. Can you sign off production-ready?
 
-**Đáp án:** Không. Functional PASS không xóa finding security. Cần fix/mitigate được phê duyệt và verify lại trước production release gate.
+**Answer:** No. Functional passes never erase security findings. Remediate or apply approved mitigations and re-verify before clearing the production release gate.
 
 ---
 
-## Tài liệu tham khảo
+## References
 
 - [Docker Docs — Compose Specification: services/container configuration](https://docs.docker.com/reference/compose-file/services/)
 - [Docker Docs — Compose Container Specification: user, cap_drop, read_only, security_opt, mem_limit, tmpfs, logging](https://docs.docker.com/reference/compose-file/container-spec/)
-- [Docker Docs — Compose secrets và phạm vi cấp secret cho service](https://docs.docker.com/compose/how-tos/use-secrets/)
-- [Docker Docs — Compose secrets uid/gid/mode và giới hạn file-backed bind source](https://docs.docker.com/reference/compose-file/container-spec/#secrets)
-- [Docker Docs — Docker Compose down, --remove-orphans, --rmi và --volumes](https://docs.docker.com/reference/cli/docker/compose/down/)
-- [Docker Docs — Docker Compose up và --wait](https://docs.docker.com/reference/cli/docker/compose/up/)
+- [Docker Docs — Compose secrets and per-service secret grants](https://docs.docker.com/compose/how-tos/use-secrets/)
+- [Docker Docs — Compose secrets uid/gid/mode and file-backed bind source limits](https://docs.docker.com/reference/compose-file/container-spec/#secrets)
+- [Docker Docs — Docker Compose down, --remove-orphans, --rmi, and --volumes](https://docs.docker.com/reference/cli/docker/compose/down/)
+- [Docker Docs — Docker Compose up and --wait](https://docs.docker.com/reference/cli/docker/compose/up/)
 - [Docker Docs — Docker Compose config](https://docs.docker.com/reference/cli/docker/compose/config/)
 - [Docker Docs — Docker Compose ps](https://docs.docker.com/reference/cli/docker/compose/ps/)
 - [Docker Docs — Docker Compose logs](https://docs.docker.com/reference/cli/docker/compose/logs/)
 - [Docker Docs — Docker Compose stats](https://docs.docker.com/reference/cli/docker/compose/stats/)
-- [Docker Docs — Compose networking và service DNS](https://docs.docker.com/compose/how-tos/networking/)
-- [Docker Docs — Docker port publishing và caveat localhost trên Engine cũ](https://docs.docker.com/engine/network/port-publishing/)
-- [Docker Docs — Docker bridge networking và firewall](https://docs.docker.com/engine/network/packet-filtering-firewalls/)
-- [Docker Docs — Docker volumes và persistence](https://docs.docker.com/engine/storage/volumes/)
+- [Docker Docs — Compose networking and service DNS](https://docs.docker.com/compose/how-tos/networking/)
+- [Docker Docs — Docker port publishing and localhost caveats on older Engines](https://docs.docker.com/engine/network/port-publishing/)
+- [Docker Docs — Docker bridge networking and firewalls](https://docs.docker.com/engine/network/packet-filtering-firewalls/)
+- [Docker Docs — Docker volumes and persistence](https://docs.docker.com/engine/storage/volumes/)
 - [Docker Docs — Control startup order / service_healthy](https://docs.docker.com/compose/how-tos/startup-order/)
-- [Docker Docs — Logging drivers / local driver và retention](https://docs.docker.com/engine/logging/drivers/local/)
+- [Docker Docs — Logging drivers / local driver and retention](https://docs.docker.com/engine/logging/drivers/local/)
 - [Docker Docs — Docker Scout CVE analysis](https://docs.docker.com/scout/explore/analysis/)
 - [Docker Docs — Docker container security](https://docs.docker.com/engine/security/)
 - [PostgreSQL 17 Docs — Roles and privileges](https://www.postgresql.org/docs/17/user-manag.html)
@@ -1672,4 +1672,4 @@ Security review phát hiện API public chưa có auth/TLS, nhưng test CRUD v�
 - [PostgreSQL 17 Docs — pg_restore / verify restore](https://www.postgresql.org/docs/17/app-pgrestore.html)
 - [Psycopg 3 Docs — Parameter binding](https://www.psycopg.org/psycopg3/docs/basic/params.html)
 
-**Ghi nhớ:** một Docker Compose stack chỉ thực sự sẵn sàng bàn giao khi có **bằng chứng về runtime security**, **lựa chọn dọn tài nguyên đúng phạm vi** và **runbook được người tiếp nhận sử dụng được**. Kiểm tra Engine/context, project, ports, network, user, capabilities, secrets, image provenance, health, logs và named volumes; ghi finding có owner/severity thay vì tự coi “Up” là “Secure”. Dùng `docker compose -p <project> down` để dừng/xóa container/network **và giữ named volumes**; chỉ dùng `down --volumes` khi tiêu hủy **dữ liệu thử nghiệm đã được phê duyệt**, sau khi xác minh volume thật và lưu evidence. Không prune toàn host để dọn một project, không in password vào biên bản và không ký production-ready khi còn rủi ro nghiêm trọng chưa xử lý.
+**Remember:** a Docker Compose stack is genuinely ready for handover only with **runtime security evidence**, **properly scoped cleanup choices**, and **a runbook the receiving operator can actually execute**. Verify Engine/context, project, ports, networks, users, capabilities, secrets, image provenance, health, logs, and named volumes; log findings with owners and severities rather than assuming "Up" means "Secure." Use `docker compose -p <project> down` to stop/remove containers and networks **while preserving named volumes**; run `down --volumes` solely when purging **approved synthetic test data** after verifying real volume identity and exporting evidence. Never prune an entire host to clean up one project, never write passwords into reports, and never sign off production-ready while critical unresolved risks remain open.

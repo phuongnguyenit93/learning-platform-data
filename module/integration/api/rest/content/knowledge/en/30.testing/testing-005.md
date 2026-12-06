@@ -1,74 +1,74 @@
-# Kiểm tra phương thức, status, header và media type trong REST API
+# Testing Methods, Status Codes, Headers, and Media Types in REST APIs
 
-Một endpoint REST có thể trả JSON chứa đúng dữ liệu nhưng vẫn vi phạm hợp đồng HTTP: `POST` trả `200 OK` thay vì `201 Created` dù đã tạo resource; `DELETE` trả `204 No Content` nhưng lại gửi body; `PATCH` chấp nhận sai media type; API trả `401` nhưng thiếu `WWW-Authenticate`; hoặc frontend không đọc được `Location` qua CORS. Những sai lệch này ảnh hưởng client, cache, retry, bảo mật và khả năng tích hợp dù unit test của service vẫn xanh.
+A REST endpoint can return JSON containing the right data and still violate the HTTP contract: `POST` returns `200 OK` instead of `201 Created` after creating a resource; `DELETE` returns `204 No Content` yet includes a body; `PATCH` accepts the wrong media type; the API returns `401` without `WWW-Authenticate`; or the frontend cannot read `Location` over CORS. These mismatches break clients, caching, retries, security, and integrations even when service unit tests stay green.
 
-Bài học thuộc chương **Kiểm thử** của module `INTEGRATION_API_REST`, nơi người học thực hành thiết kế REST theo resource/URI, HTTP method/status, phân trang, cache, idempotency, OpenAPI, xác thực và phân quyền bằng Java/Spring hoặc công nghệ tương đương. Mục tiêu là biến **hợp đồng HTTP quan sát được từ bên ngoài** thành những kiểm thử có thể lặp lại: request đi đúng phương thức, response có đúng mã trạng thái, header quan trọng và media type, cả ở đường thành công lẫn đường lỗi.
+This lesson belongs to the **Testing** chapter of the `INTEGRATION_API_REST` module, where learners practice designing REST APIs around resources/URIs, HTTP methods/status codes, pagination, caching, idempotency, OpenAPI, authentication, and authorization using Java/Spring or equivalent stacks. The goal is to turn **externally observable HTTP contracts** into repeatable tests: requests use the right method, and responses carry the right status code, critical headers, and media types across both success and error paths.
 
-Ví dụ xuyên suốt là `orders-api` với `GET /v1/orders/{id}`, `POST /v1/orders`, `PATCH /v1/orders/{id}` và `DELETE /v1/orders/{id}`. API dùng JSON, Bearer access token, `ETag` cho cập nhật có điều kiện và `application/problem+json` cho lỗi. Các đoạn code là mẫu thiết kế/test; khi tích hợp vào dự án, cần nối với repository, validator và resource server của phiên bản Spring đang dùng.
+The running example is `orders-api` with `GET /v1/orders/{id}`, `POST /v1/orders`, `PATCH /v1/orders/{id}`, and `DELETE /v1/orders/{id}`. The API uses JSON, Bearer access tokens, `ETag` for conditional updates, and `application/problem+json` for errors. Code snippets are design/test patterns; when integrating into a project, wire them to your repository, validators, and resource server matching your Spring version.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-1. Thiết kế ma trận test dựa trên **method + URI + request headers/body + response status/headers/body**, không chỉ so sánh JSON.
-2. Kiểm tra ngữ nghĩa của `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS` và phản hồi `405 Method Not Allowed`/`Allow` phù hợp.
-3. Phân biệt `200`, `201`, `202`, `204`, `304`, `400`, `401`, `403`, `404`, `405`, `406`, `409`, `412`, `415`, `422`, `428`, `429` và `5xx` theo **hợp đồng**.
-4. Kiểm tra `Content-Type`, `Accept`, `Location`, `ETag`, `If-Match`, `Cache-Control`, `Vary`, `WWW-Authenticate`, `Retry-After` và CORS khi có liên quan.
-5. Viết test `MockMvc` và test tích hợp có HTTP server thực; nhận biết giới hạn của việc mock Security, HTTP codec, filter và gateway.
+1. Design a test matrix based on **method + URI + request headers/body + response status/headers/body**, rather than comparing JSON alone.
+2. Verify the semantics of `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS`, and proper `405 Method Not Allowed`/`Allow` responses.
+3. Distinguish `200`, `201`, `202`, `204`, `304`, `400`, `401`, `403`, `404`, `405`, `406`, `409`, `412`, `415`, `422`, `428`, `429`, and `5xx` according to **contract**.
+4. Verify `Content-Type`, `Accept`, `Location`, `ETag`, `If-Match`, `Cache-Control`, `Vary`, `WWW-Authenticate`, `Retry-After`, and CORS when applicable.
+5. Write `MockMvc` tests and real HTTP server integration tests; recognize the limits of mocking Security, HTTP codecs, filters, and gateways.
 
-## 2. Kiểm thử hợp đồng HTTP là gì?
+## 2. What Is HTTP Contract Testing?
 
-Trong một REST API, hợp đồng không chỉ là cấu trúc DTO. Một hành vi có thể mô tả bằng:
+In a REST API, the contract is broader than DTO structure. One interaction can be described as:
 
 ```text
-Đầu vào:
+Inputs:
   METHOD + URI + path/query
   Authorization + Accept + Content-Type + conditional headers
-  Body (nếu method hỗ trợ), schema và các điều kiện nghiệp vụ
+  Body (if supported by method), schema, and business preconditions
 
-Đầu ra:
+Outputs:
   HTTP status + response headers + media type
-  Body phù hợp status và schema
-  Thay đổi trạng thái resource, quyền truy cập, cache và side effects
+  Body matching status and schema
+  Resource state changes, access control, caching, and side effects
 ```
 
-Test `POST /v1/orders` không nên chỉ có `jsonPath("$.id")`; cần kiểm server tạo resource mới, trả `201 Created`, có `Location` tới resource được tạo, body là JSON hợp đồng, và retry cùng idempotency key không tạo bản ghi thứ hai nếu API đã cam kết hỗ trợ.
+A `POST /v1/orders` test should not stop at `jsonPath("$.id")`; verify that the server creates the new resource, returns `201 Created`, sets `Location` to the created resource, returns a contracted JSON body, and ensures retries with the same idempotency key do not create a second record if idempotency is promised.
 
-| Tầng kiểm thử | Phạm vi | Lỗi dễ phát hiện | Giới hạn |
+| Testing Layer | Scope | Bugs Easily Caught | Limitations |
 |---|---|---|---|
-| Unit test service | Quy tắc nghiệp vụ trong Java | Validate trạng thái, quyền sở hữu, tính toán | Không chứng minh HTTP method/status/headers |
-| MVC contract test (`MockMvc`) | Spring handler mapping, validation, serialization, exception advice, filter nếu bật | `405/406/415`, `Content-Type`, `Location`, body lỗi, quyền HTTP | Không mở socket hoặc kiểm gateway/TLS |
-| Integration test HTTP thực | Web server + JSON codec + Security + database/test container | Response cuối trên HTTP, header, content negotiation, transaction | Có thể chưa đi qua CDN/proxy production |
-| End-to-end/gateway test | Ingress, CORS, auth, caching, routing, CDN theo môi trường | Header bị gateway sửa, caching sai, auth tại edge | Chậm và dễ phụ thuộc hạ tầng; chỉ chọn đường quan trọng |
-| Contract consumer/provider | Kỳ vọng giữa producer và client hoặc hợp đồng OpenAPI | Phá tương thích API trước release | Không thay kiểm thử bảo mật/side effect |
+| Service unit test | Business rules in Java | State validation, ownership, calculations | Does not prove HTTP method/status/headers |
+| MVC contract test (`MockMvc`) | Spring handler mapping, validation, serialization, exception advice, enabled filters | `405/406/415`, `Content-Type`, `Location`, error body, HTTP permissions | Opens no socket; tests no gateway/TLS |
+| Real HTTP integration test | Web server + JSON codecs + Security + database/test container | Final HTTP responses, headers, content negotiation, transactions | May bypass production CDN/proxies |
+| End-to-end/gateway test | Ingress, CORS, auth, caching, routing, CDN per environment | Headers stripped by gateway, wrong caching, edge auth | Slower and infra-dependent; test critical paths only |
+| Consumer/provider contract | Expectations between producer and client or OpenAPI spec | Breaking API changes before release | Does not replace security/side-effect tests |
 
-Mỗi test phải trả lời một câu hỏi có ý nghĩa: “Nếu client gửi **đúng request này**, nó có nhận **đúng hành vi HTTP này** không?” Không nên kiểm chi tiết nội bộ như tên method Java hoặc số lần gọi repository trừ khi hành vi thực sự đòi hỏi.
+Every test should answer a meaningful question: “If a client sends **this exact request**, does it receive **this exact HTTP behavior**?” Avoid asserting internal details like Java method names or repository call counts unless behavior strictly requires it.
 
-### Cách lập ma trận contract
+### How to Build a Contract Matrix
 
-1. Xuất phát từ resource, phương thức và business rule: URL nào tồn tại, ai được phép gọi, có side effect hay không?
-2. Ghi **happy path** cho mỗi method: status, header bắt buộc, media type, body, trạng thái resource sau call.
-3. Ghi **negative path**: thiếu authentication, thiếu quyền, body không hợp lệ, sai method, `Accept`/`Content-Type` không hỗ trợ, resource thiếu, precondition thất bại, vượt quota.
-4. Ghi điều kiện khó: `HEAD` không body, `204` không body, `304` theo ETag, retry có idempotency, lỗi khi đi qua gateway.
-5. Chọn tầng test đủ gần HTTP để bắt được lỗi. Một vài testcase sẽ xuất hiện ở nhiều tầng do mục tiêu khác nhau; tránh sao chép toàn bộ ma trận ở mọi tầng.
+1. Start from resources, methods, and business rules: which URLs exist, who may call them, and whether side effects occur.
+2. List the **happy path** for each method: status, required headers, media type, body, and post-call resource state.
+3. List **negative paths**: missing authentication, missing permissions, invalid body, wrong method, unsupported `Accept`/`Content-Type`, missing resource, failed precondition, quota exceeded.
+4. List tricky cases: `HEAD` without body, `204` without body, `304` with ETag, idempotent retries, gateway-level errors.
+5. Choose a test layer close enough to HTTP to catch the defect. Some scenarios appear at multiple layers for different goals; avoid duplicating the entire matrix at every layer.
 
-## 3. Kiểm tra phương thức HTTP (method)
+## 3. Testing HTTP Methods
 
-Method là một phần của ngữ nghĩa resource, không chỉ là một chuỗi route. Khi kiểm, phải xác minh method **được hỗ trợ đúng hành vi**, method không hỗ trợ bị từ chối, và middleware không vô tình làm biến đổi request.
+The HTTP method is part of resource semantics, not merely a routing string. Verify that **supported methods behave properly**, unsupported methods are rejected, and middleware does not inadvertently alter requests.
 
-| Method | Tình huống REST điển hình | Điều kiện cần kiểm |
+| Method | Typical REST Scenario | What to Verify |
 |---|---|---|
-| `GET` | Lấy resource hoặc danh sách | Không làm thay đổi trạng thái nghiệp vụ; có status/body/media type, hỗ trợ cache khi hợp đồng yêu cầu |
-| `HEAD` | Lấy metadata của resource | Tương ứng ngữ nghĩa GET nhưng **không có response body**; headers phù hợp theo quy định HTTP |
-| `POST` | Tạo đơn hàng hoặc gửi command | Status `201` cùng `Location` nếu tạo resource; `202` nếu chỉ chấp nhận job; phân biệt retry/idempotency |
-| `PUT` | Tạo/thay thế representation tại URI đã biết | Hợp đồng rõ về replace và idempotency; status `200/204` hoặc `201` nếu tạo |
-| `PATCH` | Thay đổi một phần resource | Media type của patch được hỗ trợ; precondition như `If-Match`, quyền và xung đột |
-| `DELETE` | Xóa resource | Thường `204` không body; gọi lặp lại có thể trả `204` hoặc `404` mà vẫn idempotent về **hiệu ứng** |
-| `OPTIONS` | Khám phá phương thức hoặc CORS preflight | Phân biệt OPTIONS thông thường và preflight có `Origin`/`Access-Control-Request-Method` |
+| `GET` | Fetch resource or collection | Causes no business state mutation; right status/body/media type; caching supported if contracted |
+| `HEAD` | Fetch resource metadata | Matches GET semantics **without a response body**; appropriate HTTP headers |
+| `POST` | Create order or submit command | `201` with `Location` when creating a resource; `202` when queuing a job; distinguish retries/idempotency |
+| `PUT` | Create/replace representation at known URI | Clear replacement and idempotency contract; `200/204` or `201` if creating |
+| `PATCH` | Partially update resource | Supported patch media type; preconditions like `If-Match`, permissions, and conflicts |
+| `DELETE` | Delete resource | Usually `204` with no body; repeated calls may return `204` or `404` while staying idempotent in **effect** |
+| `OPTIONS` | Method discovery or CORS preflight | Distinguish plain OPTIONS from preflight carrying `Origin`/`Access-Control-Request-Method` |
 
-**Safe vs idempotent:** `GET`/`HEAD` được thiết kế là *safe* về mặt ngữ nghĩa (không yêu cầu side effect do người gọi), còn `PUT`/`DELETE` là *idempotent* về hiệu ứng dự định; gọi lặp có thể trả status khác nhau. `POST`/`PATCH` không mặc nhiên idempotent; chúng có thể được làm idempotent bằng hợp đồng riêng. Việc service ghi access log hay counter cho GET không tự làm GET thành method nghiệp vụ không an toàn.
+**Safe vs idempotent:** `GET`/`HEAD` are designed to be semantically *safe* (requiring no caller-intended side effects), while `PUT`/`DELETE` are *idempotent* in intended effect—repeated calls may yield different status codes. `POST`/`PATCH` are not idempotent by default; they can be made idempotent via explicit contracts. Writing access logs or metrics counters on GET does not by itself make GET an unsafe business method.
 
-Ví dụ kiểm method không cho phép:
+Example testing a disallowed method:
 
 ```http
 PUT /v1/orders/ord_42 HTTP/1.1
@@ -79,7 +79,7 @@ Content-Type: application/json
 {"status":"PAID"}
 ```
 
-Nếu resource chỉ hỗ trợ GET, HEAD, PATCH và DELETE thì API có thể trả:
+If the resource only supports GET, HEAD, PATCH, and DELETE, the API can return:
 
 ```http
 HTTP/1.1 405 Method Not Allowed
@@ -93,50 +93,50 @@ Content-Type: application/problem+json
 }
 ```
 
-`Allow` trong 405 là yêu cầu quan trọng của HTTP: liệt kê những method được resource đích hiện hỗ trợ. Framework có thể tự bổ sung `OPTIONS`/`HEAD` theo handler mapping, nên test nên kiểm **tập method đúng với hợp đồng của deployment**, thay vì chốt thứ tự văn bản header. `405` nghĩa là server **nhận biết method** nhưng không cho dùng trên target resource; `501 Not Implemented` dành cho method mà server không hỗ trợ nói chung, không phải mặc định cho mọi URL thiếu mapping.
+`Allow` on 405 is an important HTTP requirement: it lists the methods currently supported by the target resource. Frameworks may automatically add `OPTIONS`/`HEAD` based on handler mappings, so tests should check **the expected method set for the deployment contract** rather than locking down header text order. `405` means the server **recognizes the method** but disallows it on the target resource; `501 Not Implemented` is for methods the server does not support at all, not a generic fallback for unmapped URLs.
 
-Một lưu ý thực tế với Spring MVC: `@GetMapping` có hỗ trợ HEAD theo cơ chế framework; tests nên kiểm body HEAD thực sự rỗng và header thích hợp. `OPTIONS` có thể được xử lý bởi Spring MVC, Spring Security CORS, gateway hoặc proxy; test đúng đường đi thực tế, đặc biệt khi preflight không mang Bearer token.
+A practical Spring MVC note: `@GetMapping` supports HEAD automatically via the framework; tests should verify the HEAD body is genuinely empty and headers match. `OPTIONS` may be handled by Spring MVC, Spring Security CORS, gateways, or proxies; test the real path, especially when preflight requests carry no Bearer token.
 
-## 4. Kiểm tra mã trạng thái theo tình huống
+## 4. Testing Status Codes by Scenario
 
-Đừng viết test kiểu “response là một mã 2xx bất kỳ” khi hợp đồng đã quy định `201` hoặc `204`. Mã trạng thái tác động trực tiếp tới hành vi client, cache, polling và retry.
+Never write tests asserting “any 2xx status” when the contract specifies `201` or `204`. Status codes directly drive client behavior, caching, polling, and retries.
 
-### 4.1. Thành công và điều kiện HTTP
+### 4.1. Success and Conditional HTTP Outcomes
 
-| Tình huống | Status kỳ vọng | Kiểm thêm |
-|---|---:|---|
-| `GET /v1/orders/{id}` tìm thấy | `200 OK` | Body JSON, `Content-Type`, `ETag` hoặc cache policy nếu có |
-| `POST /v1/orders` tạo resource ngay | `201 Created` | `Location`, representation/ETag theo contract, resource đọc lại được |
-| `POST /v1/report-jobs` đưa vào hàng đợi | `202 Accepted` | `Location` đến job/status endpoint; request chưa đảm bảo job đã hoàn thành |
-| `DELETE /v1/orders/{id}` hoàn thành không trả representation | `204 No Content` | Không body; không xuất JSON `null` hoặc `{}` |
-| `PUT`/`PATCH` cập nhật và trả representation | `200 OK` | Body/version/ETag mới |
-| `PUT`/`PATCH` cập nhật nhưng không trả representation | `204 No Content` | Không body, header version theo hợp đồng |
-| Conditional `GET` và ETag vẫn khớp | `304 Not Modified` | Không body; header cần thiết cho cache/validator |
+| Scenario | Expected Status | Additional Checks |
+|---|---|---|
+| `GET /v1/orders/{id}` found | `200 OK` | JSON body, `Content-Type`, `ETag`, or cache policy if defined |
+| `POST /v1/orders` creates resource immediately | `201 Created` | `Location`, representation/ETag per contract, created resource is readable |
+| `POST /v1/report-jobs` enqueues job | `202 Accepted` | `Location` pointing to job/status endpoint; job is not assumed complete yet |
+| `DELETE /v1/orders/{id}` completes without body | `204 No Content` | No body; no JSON `null` or `{}` emitted |
+| `PUT`/`PATCH` updates and returns representation | `200 OK` | New body/version/ETag |
+| `PUT`/`PATCH` updates without returning representation | `204 No Content` | No body, version header per contract |
+| Conditional `GET` with matching ETag | `304 Not Modified` | No body; required cache/validator headers |
 
-`201` không bắt buộc mọi hệ thống phải trả body representation, nhưng trong hợp đồng bài này, endpoint tạo đơn hàng trả body JSON và `Location`. `204` là response kết thúc ở phần header: không có message body. Với `304`, không gửi body; phải giữ validator và các header được phép, không xem 304 như 200 có body trống ngẫu nhiên.
+`201` does not obligate every system to return a body representation, though in this lesson's contract the create-order endpoint returns a JSON body and `Location`. `204` terminates right after the headers: there is no message body. For `304`, send no body; preserve validators and permitted headers rather than treating 304 as a random empty-body 200.
 
-### 4.2. Client error, bảo mật và dependency error
+### 4.2. Client Errors, Security, and Dependency Errors
 
-| Điều kiện | Status điển hình | Cần phân biệt |
-|---|---:|---|
-| JSON hỏng hoặc tham số sai cú pháp | `400 Bad Request` | Không parse/validate được request đúng hợp đồng |
-| Không gửi token, token hết hạn hoặc không hợp lệ | `401 Unauthorized` | `WWW-Authenticate` phù hợp với Bearer |
-| Đã xác thực nhưng thiếu scope/quyền của order | `403 Forbidden` | Không nhầm với 401; có thể chọn 404 để che tồn tại resource theo policy |
-| Resource không tồn tại | `404 Not Found` | Không tiết lộ dữ liệu người khác qua lỗi |
-| Method không hợp lệ trên resource | `405 Method Not Allowed` | Cần `Allow` |
-| `Accept` yêu cầu representation không hỗ trợ | `406 Not Acceptable` | Phản ánh response media negotiation |
-| Trạng thái resource xung đột business rule | `409 Conflict` | Không đồng nhất với sai version của điều kiện HTTP |
-| `If-Match` không khớp ETag hiện tại | `412 Precondition Failed` | Cập nhật có điều kiện không được thực hiện |
-| Request `Content-Type` không được endpoint hỗ trợ | `415 Unsupported Media Type` | Khác `406` |
-| JSON đúng cú pháp/schema nhưng vi phạm rule nghiệp vụ | `422 Unprocessable Content` theo contract | Bean Validation trong Spring thường trả 400 mặc định nếu chưa map riêng |
-| API yêu cầu điều kiện `If-Match` nhưng client không gửi | `428 Precondition Required` nếu API có chính sách này | Không phải cùng lý do với 412 |
-| Quá quota/rate limit | `429 Too Many Requests` | Có thể có `Retry-After`/rate limit headers |
-| Dependency timeout khi API đóng vai gateway | `504 Gateway Timeout` | Không phải 408, vốn liên quan thời gian server đợi client gửi request |
-| Dịch vụ tạm không khả dụng | `503 Service Unavailable` | Retry-After nếu có khoảng thời gian hợp lý |
+| Condition | Typical Status | Distinctions to Watch |
+|---|---|---|
+| Malformed JSON or invalid syntax parameters | `400 Bad Request` | Could not parse/validate per contract |
+| Missing, expired, or invalid token | `401 Unauthorized` | `WWW-Authenticate` appropriate for Bearer |
+| Authenticated, lacking order scope/permission | `403 Forbidden` | Do not confuse with 401; may choose 404 to hide existence per policy |
+| Resource does not exist | `404 Not Found` | Do not leak another user's data in errors |
+| Method disallowed on resource | `405 Method Not Allowed` | Requires `Allow` |
+| `Accept` requests unsupported representation | `406 Not Acceptable` | Reflects response media negotiation |
+| Resource state conflicts with business rule | `409 Conflict` | Distinct from HTTP precondition version mismatch |
+| `If-Match` does not match current ETag | `412 Precondition Failed` | Conditional update rejected |
+| Request `Content-Type` unsupported by endpoint | `415 Unsupported Media Type` | Distinct from `406` |
+| Syntactically/schema-valid JSON violating business rules | `422 Unprocessable Content` per contract | Spring Bean Validation defaults to 400 unless mapped |
+| API mandates `If-Match` and client omits it | `428 Precondition Required` if enforced by policy | Distinct reason from 412 |
+| Quota/rate limit exceeded | `429 Too Many Requests` | May include `Retry-After`/rate-limit headers |
+| Dependency timeout when API acts as gateway | `504 Gateway Timeout` | Not 408, which relates to server waiting on client request |
+| Service temporarily unavailable | `503 Service Unavailable` | Retry-After if a reasonable retry window is known |
 
-`409` và `412` đặc biệt cần tách: một order đã thanh toán thì không thể sửa do nghiệp vụ có thể trả `409`; một `PATCH If-Match: "v6"` khi ETag hiện là `"v7"` phải trả `412`, không thực hiện mutation. Nếu hợp đồng không dùng `If-Match`, cần cơ chế concurrency tương đương và test riêng.
+`409` and `412` specifically must stay distinct: a paid order that business rules forbid modifying can return `409`; a `PATCH` with `If-Match: "v6"` when the current ETag is `"v7"` must return `412` and perform no mutation. If the contract omits `If-Match`, an equivalent concurrency mechanism and dedicated test are needed.
 
-`401` có quy tắc HTTP đặc biệt với `WWW-Authenticate`. Với Bearer authentication, ví dụ:
+`401` has specific HTTP rules regarding `WWW-Authenticate`. For Bearer authentication, for example:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -147,30 +147,30 @@ Cache-Control: no-store
 {"type":"about:blank","title":"Unauthorized","status":401}
 ```
 
-`403` dành cho credential hợp lệ nhưng không đủ quyền; error contract có thể dùng `application/problem+json` mà không phát lộ thông tin nội bộ. Khi test qua `MockMvc` với JWT giả, cần thêm integration test JWT thật để xác minh chữ ký, issuer, audience, expiry và khóa công khai. `jwt()` của `spring-security-test` không chứng minh khả năng giải mã JWT thực.
+`403` is for valid credentials lacking sufficient permissions; error contracts may use `application/problem+json` without exposing internal details. When testing via `MockMvc` with synthetic JWTs, add real-JWT integration tests verifying signature, issuer, audience, expiry, and public keys. `spring-security-test`'s `jwt()` does not prove real JWT decoding works.
 
-## 5. Kiểm tra header: nhìn đúng chiều và đúng ngữ nghĩa
+## 5. Testing Headers: Check Direction and Semantics
 
-Một số header là **request headers** do client gửi, một số là **response headers** do server trả. Test chỉ kiểm body sẽ bỏ qua phần hợp đồng quan trọng này.
+Some headers are **request headers** sent by clients, while others are **response headers** returned by servers. Tests checking only bodies miss this vital part of the contract.
 
-| Header | Chiều | Khi nào cần kiểm | Bẫy thường gặp |
+| Header | Direction | When to Test | Common Pitfalls |
 |---|---|---|---|
-| `Authorization` | Request | Bearer token, 401/403 theo bảo mật | Dựa vào `Origin` thay xác thực |
-| `Accept` | Request | Content negotiation | Nhầm với `Content-Type` |
-| `Content-Type` | Hai chiều | Request body type, response representation type | So toàn chuỗi chứa charset hoặc parameter thay vì media type |
-| `Location` | Response | 201 Created, 202 job | URI tương đối vẫn hợp lệ; không hard-code domain của môi trường |
-| `ETag` | Response | Version/cache/conditional request | Không có dấu ngoặc kép; dùng weak ETag sai với `If-Match` |
-| `If-Match` | Request | PATCH/PUT/DELETE có điều kiện | Không kiểm precondition atomically tại lúc ghi |
-| `If-None-Match` | Request | Conditional GET/HEAD | Trả 200 khi đáng ra 304 |
-| `Cache-Control` | Response | Tránh cache dữ liệu nhạy cảm, định nghĩa freshness | Dùng cache công khai cho dữ liệu đơn hàng |
-| `Vary` | Response | Response phụ thuộc `Accept`/`Origin`/các request headers khác | CDN dùng nhầm cached representation |
-| `WWW-Authenticate` | Response | 401 authentication challenge | Trả 401 mà không có challenge |
-| `Retry-After` | Response | 429/503 khi biết thời điểm thử lại | Retry ồ ạt hoặc áp cho mutation không idempotent |
-| `Access-Control-Allow-Origin` | Response | Browser cross-origin | CORS không thay authentication; phải có trên actual response cần chia sẻ |
-| `Access-Control-Allow-Methods/Headers` | Response preflight | OPTIONS trước custom header/method | Khác `Allow` của HTTP 405 |
-| `Access-Control-Expose-Headers` | Response | JavaScript cần đọc `Location`/`ETag` | Nhầm với Allow-Headers |
+| `Authorization` | Request | Bearer token, 401/403 per security | Relying on `Origin` instead of authentication |
+| `Accept` | Request | Content negotiation | Confusing with `Content-Type` |
+| `Content-Type` | Bidirectional | Request body type, response representation type | Exact-matching strings with charset/params instead of media type |
+| `Location` | Response | 201 Created, 202 jobs | Relative URIs are valid; never hardcode env domains |
+| `ETag` | Response | Versioning/caching/conditional requests | Missing quotes; misusing weak ETags with `If-Match` |
+| `If-Match` | Request | Conditional PATCH/PUT/DELETE | Failing to check precondition atomically on write |
+| `If-None-Match` | Request | Conditional GET/HEAD | Returning 200 instead of 304 |
+| `Cache-Control` | Response | Preventing sensitive data caching, freshness rules | Public caching on order data |
+| `Vary` | Response | Response varies on `Accept`/`Origin`/other request headers | CDN serving wrong cached representation |
+| `WWW-Authenticate` | Response | 401 authentication challenge | Returning 401 without a challenge |
+| `Retry-After` | Response | 429/503 when retry timing is known | Retry storms or retrying non-idempotent mutations |
+| `Access-Control-Allow-Origin` | Response | Cross-origin browser calls | CORS does not replace auth; must appear on shared actual responses |
+| `Access-Control-Allow-Methods/Headers` | Preflight response | OPTIONS before custom headers/methods | Different from 405's `Allow` |
+| `Access-Control-Expose-Headers` | Response | JavaScript needs to read `Location`/`ETag` | Confusing with Allow-Headers |
 
-### 5.1. Location và URI tài nguyên
+### 5.1. Location and Resource URIs
 
 ```http
 HTTP/1.1 201 Created
@@ -180,9 +180,9 @@ Content-Type: application/json
 {"id":"ord_42","status":"PENDING"}
 ```
 
-`Location` có thể là URI reference tương đối; client resolve dựa trên request URL. Test nên kiểm URI đúng với resource vừa tạo và có thể `GET` lại được, không nhất thiết đòi tuyệt đối nếu hợp đồng cho phép tương đối. Không kết luận 201 chỉ từ việc service repository trả một entity.
+`Location` may be a relative URI reference; clients resolve it against the request URL. Tests should verify the URI points to the created resource and can be fetched via `GET`, without demanding an absolute URI if the contract allows relative ones. Never conclude 201 works merely because a service repository returned an entity.
 
-### 5.2. ETag và điều kiện cập nhật
+### 5.2. ETag and Conditional Updates
 
 ```http
 GET /v1/orders/ord_42 HTTP/1.1
@@ -199,7 +199,7 @@ Cache-Control: private, no-store
 {"id":"ord_42","status":"PENDING","version":7}
 ```
 
-Client sau đó gửi `PATCH`:
+The client then sends `PATCH`:
 
 ```http
 PATCH /v1/orders/ord_42 HTTP/1.1
@@ -210,62 +210,62 @@ Authorization: Bearer <token>
 {"deliveryNote":"Leave at reception"}
 ```
 
-Nếu order đã sang version 8, server trả `412 Precondition Failed` và **không ghi thay đổi**. `If-Match` sử dụng **strong comparison** theo HTTP; không tự so chuỗi thô nếu muốn hỗ trợ đầy đủ cú pháp danh sách entity tags/`*`. Việc kiểm version cần nằm trong cùng thao tác nhất quán (conditional update/transaction), tránh TOCTOU. `ETag` có thể là opaque validator, không nhất thiết lộ version DB; ví dụ `"7"` chỉ để minh họa.
+If the order has moved to version 8, the server returns `412 Precondition Failed` and **persists no changes**. `If-Match` uses **strong comparison** per HTTP; avoid raw string equality if full entity-tag list/`*` syntax must be supported. Version checks must execute within the same atomic operation (conditional update/transaction) to avoid TOCTOU. `ETag` may be an opaque validator rather than exposing DB version numbers; `"7"` is purely illustrative.
 
-Để kiểm cache, `GET` với `If-None-Match` khớp có thể trả `304 Not Modified` không body và vẫn có headers thích hợp cho cache. Dữ liệu đơn hàng nhạy cảm có thể dùng `Cache-Control: no-store` ngay cả khi server cung cấp ETag để quản lý concurrency; ETag không tự yêu cầu cache công khai.
+For cache checks, `GET` with a matching `If-None-Match` can return `304 Not Modified` with no body and appropriate cache headers. Sensitive order data can use `Cache-Control: no-store` even when the server provides ETags for concurrency control; ETag does not automatically mandate public caching.
 
-### 5.3. So sánh header trong test
+### 5.3. Comparing Headers in Tests
 
-Tên header không phân biệt hoa/thường; giá trị lại có ngữ nghĩa riêng. Đừng:
+Header names are case-insensitive; header values carry specific semantics. Avoid:
 
-- Khẳng định thứ tự các mục trong `Allow` khi framework có thể bổ sung HEAD/OPTIONS đúng nghĩa.
-- Kiểm `Content-Type` bằng đúng chuỗi `application/json` nếu response có parameter `charset=UTF-8` hợp lệ; nên dùng kiểm tương thích media type.
-- Khẳng định `Content-Length` bằng một con số cụ thể khi HTTP server có thể dùng chunked transfer hoặc compression.
-- Giả định `Retry-After` chỉ có số nguyên: HTTP cho phép delta-seconds hoặc HTTP-date.
-- So `Vary` bằng chuỗi duy nhất nếu nhiều thành phần đã đóng góp các request header khác nhau.
+- Asserting exact item ordering in `Allow` when frameworks may add HEAD/OPTIONS legitimately.
+- Checking `Content-Type` via exact string equality with `application/json` if responses validly carry `charset=UTF-8`; use media-type compatibility checks.
+- Asserting exact numeric `Content-Length` values when HTTP servers may use chunked transfer or compression.
+- Assuming `Retry-After` is always an integer: HTTP allows delta-seconds or HTTP-date.
+- Comparing `Vary` as a single literal string when multiple components contribute different request headers.
 
-Ngược lại, **có những header phải kiểm khá chính xác**: `Location` phải trỏ đúng resource, `WWW-Authenticate` phải có scheme phù hợp, `ETag` phải là validator nhất quán, `Cache-Control` không được mâu thuẫn với dữ liệu nhạy cảm.
+Conversely, **certain headers must be checked quite strictly**: `Location` must point to the right resource, `WWW-Authenticate` must carry the right scheme, `ETag` must be a consistent validator, and `Cache-Control` must never contradict sensitive-data rules.
 
-## 6. Media type: Accept khác Content-Type
+## 6. Media Types: Accept vs Content-Type
 
-`Content-Type` của **request** nói body mà client gửi có định dạng gì; `Accept` nói client muốn server trả dạng nào. `Content-Type` của **response** nói body thực tế server trả ở dạng gì.
+Request `Content-Type` states the format of the body sent by the client; `Accept` states what format the client wants back. Response `Content-Type` states the actual format returned by the server.
 
-| Request | Contract endpoint | Kết quả kỳ vọng |
+| Request | Endpoint Contract | Expected Outcome |
 |---|---|---|
-| POST có `Content-Type: application/json` và JSON hợp lệ | Endpoint `consumes=application/json` | Body được parse; status theo nghiệp vụ |
-| POST có `Content-Type: text/plain` | Endpoint chỉ nhận JSON | `415 Unsupported Media Type` |
-| GET có `Accept: application/json` | Endpoint `produces=application/json` | `200` và response `Content-Type: application/json` |
-| GET có `Accept: application/xml` | Endpoint chỉ trả JSON, không có representation phù hợp | `406 Not Acceptable` |
-| POST có Content-Type JSON nhưng body hỏng | Server nhận media type nhưng không parse được JSON | `400 Bad Request`, không phải 415 |
-| Lỗi trả Problem Details | Hợp đồng lỗi dùng RFC 9457 | `Content-Type: application/problem+json` và body có `type/title/status` phù hợp |
+| POST with `Content-Type: application/json` and valid JSON | Endpoint `consumes=application/json` | Body parsed; status per business logic |
+| POST with `Content-Type: text/plain` | Endpoint accepts JSON only | `415 Unsupported Media Type` |
+| GET with `Accept: application/json` | Endpoint `produces=application/json` | `200` and response `Content-Type: application/json` |
+| GET with `Accept: application/xml` | Endpoint returns JSON only, no matching representation | `406 Not Acceptable` |
+| POST with JSON Content-Type but malformed body | Server accepts media type but cannot parse JSON | `400 Bad Request`, not 415 |
+| Error returning Problem Details | Error contract uses RFC 9457 | `Content-Type: application/problem+json` and matching `type/title/status` |
 
-`application/json` và `application/problem+json` là **hai media type khác nhau**. Một endpoint có thể trả JSON bình thường khi thành công, nhưng Problem Details khi lỗi; test không nên buộc response lỗi phải có `application/json` chỉ vì request body là JSON. `application/*+json` có quy tắc content negotiation riêng; hỗ trợ hay không phụ thuộc endpoint/framework.
+`application/json` and `application/problem+json` are **two distinct media types**. An endpoint can return plain JSON on success and Problem Details on errors; tests should not force error responses to carry `application/json` just because the request body was JSON. `application/*+json` follows specific content-negotiation rules; support depends on the endpoint/framework.
 
-**Media type có parameters:** `application/json;charset=UTF-8` vẫn có media type JSON. Không hard-code raw header khi ý định là kiểm representation có tương thích JSON; trong `MockMvc` dùng `content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON)`. Nếu hợp đồng bắt buộc profile/charset/version cụ thể, kiểm riêng những parameters đó.
+**Media types with parameters:** `application/json;charset=UTF-8` still has JSON media type. Never hardcode raw header strings when the intent is checking JSON compatibility; in `MockMvc`, use `content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON)`. If the contract mandates a specific profile/charset/version, assert those parameters explicitly.
 
-Ví dụ API hỗ trợ `application/merge-patch+json` hoặc `application/json-patch+json` phải khai đúng `consumes` cho PATCH và test cú pháp/semantics của dạng patch đó. Chỉ dùng `@PatchMapping` không có nghĩa server mặc nhiên hiểu JSON Merge Patch hoặc JSON Patch.
+For example, APIs supporting `application/merge-patch+json` or `application/json-patch+json` must declare `consumes` on PATCH and test the syntax/semantics of that patch format. Merely using `@PatchMapping` does not make a server understand JSON Merge Patch or JSON Patch automatically.
 
 ```mermaid
 flowchart TD
-    R[Nhận HTTP request] --> M{Method + URI hợp lệ?}
-    M -->|Không| A[404 hoặc 405 + Allow]
-    M -->|Có| C{Content-Type request được hỗ trợ?}
-    C -->|Không| E[415]
-    C -->|Có| N{Accept có representation hỗ trợ?}
-    N -->|Không| F[406]
-    N -->|Có| V[Deserialize + validate + authorize]
-    V -->|Sai request| B[400 hoặc 422]
-    V -->|Thiếu quyền| S[401 hoặc 403]
-    V -->|Hợp lệ| O[Thực thi và trả status theo contract]
+    R[Receive HTTP request] --> M{Valid Method + URI?}
+    M -->|No| A[404 or 405 + Allow]
+    M -->|Yes| C{Request Content-Type supported?}
+    C -->|No| E[415]
+    C -->|Yes| N{Accept has supported representation?}
+    N -->|No| F[406]
+    N -->|Yes| V[Deserialize + validate + authorize]
+    V -->|Bad request| B[400 or 422]
+    V -->|Unauthorized| S[401 or 403]
+    V -->|Valid| O[Execute and return status per contract]
 ```
 
-Sơ đồ mô tả các loại kết quả cần test, **không quy định thứ tự tuyệt đối** mọi framework phải phát hiện lỗi. Trong ứng dụng thật, authentication filter có thể trả 401 trước khi MVC kiểm 415/406; đừng viết test giả định một request vừa sai token vừa sai media type chắc chắn trả 415. Muốn kiểm từng điều kiện, cố định các yếu tố còn lại là hợp lệ.
+This diagram illustrates the outcome categories to test, **not a strict evaluation order** enforced identically by all frameworks. In real applications, authentication filters may return 401 before MVC checks 415/406; never write a test assuming a request with both an invalid token and a bad media type must return 415. To test each condition, keep all other inputs valid.
 
-## 7. Ví dụ Java/Spring MVC: công khai hợp đồng để kiểm thử
+## 7. Java/Spring MVC Example: Exposing the Contract for Testing
 
-Xây một controller nhỏ có đủ GET, POST, PATCH, DELETE để kiểm được các trạng thái thành công và lỗi HTTP. Ví dụ dùng Java 17, Spring Boot 3, Spring MVC và Jakarta Validation. Business logic nằm sau `OrderService`; những kiểm tra concurrency phải được service/repository thực hiện **nguyên tử tại lúc ghi**, controller chỉ chuyển request và dựng response.
+Build a small controller with GET, POST, PATCH, and DELETE so HTTP success and error states can be tested. Examples use Java 17, Spring Boot 3, Spring MVC, and Jakarta Validation. Business logic sits behind `OrderService`; concurrency checks must be executed **atomically on write** by the service/repository, while the controller forwards requests and builds responses.
 
-### 7.1. Resource và request DTO
+### 7.1. Resource and Request DTOs
 
 ```java
 package com.example.orders.api;
@@ -284,7 +284,7 @@ record OrderView(String id, String status, long version) {}
 interface OrderService {
     OrderView find(String id);
     OrderView create(CreateOrderRequest request);
-    // Service phải kiểm If-Match bằng strong comparison tại lúc ghi.
+    // Service must verify If-Match via strong comparison at write time.
     OrderView updateNote(String id, UpdateOrderRequest change,
                          String ifMatch);
     void delete(String id);
@@ -295,9 +295,9 @@ final class VersionMismatchException extends RuntimeException {}
 final class MissingPreconditionException extends RuntimeException {}
 ```
 
-Chọn một representation JSON đơn giản cho ví dụ. `version` chỉ minh họa ETag; production có thể dùng validator opaque không chứa số version. Để test chức năng GET/POST/PATCH, `OrderService` sẽ được mock ở tầng MVC, nhưng integration test phải kiểm kết quả lưu thực và cạnh tranh cập nhật.
+A simple JSON representation is chosen for the example. `version` illustrates ETag; production systems may use opaque validators without exposing DB version numbers. To test GET/POST/PATCH HTTP behavior, `OrderService` is mocked at the MVC layer, while integration tests must verify real persistence and concurrent updates.
 
-### 7.2. Controller trả status/header theo hợp đồng
+### 7.2. Controller Returning Contracted Statuses and Headers
 
 ```java
 package com.example.orders.api;
@@ -328,7 +328,7 @@ public class OrderController {
     }
 
     private static String etag(OrderView view) {
-        return "\"" + view.version() + "\""; // strong ETag minh họa
+        return "\"" + view.version() + "\""; // illustrative strong ETag
     }
 
     @GetMapping(value = "/{id}",
@@ -379,11 +379,11 @@ public class OrderController {
 }
 ```
 
-Hành vi rõ ràng để test: `GET` trả `200` JSON kèm ETag; `POST` trả `201` và `Location`; `PATCH` yêu cầu `If-Match`, trả `200` JSON và ETag mới; `DELETE` trả `204` không body. Trong ví dụ, PATCH dùng JSON chứa thuộc tính `deliveryNote` theo hợp đồng riêng, **không phải** bộ máy `JSON Patch`/`JSON Merge Patch`. Nếu production hỗ trợ hai tiêu chuẩn đó, phải dùng media type và xử lý riêng.
+The behaviors are explicit and testable: `GET` returns `200` JSON with ETag; `POST` returns `201` and `Location`; `PATCH` requires `If-Match` and returns `200` JSON with a new ETag; `DELETE` returns `204` with no body. In this example, PATCH uses a JSON body with `deliveryNote` per custom contract—**not** `JSON Patch`/`JSON Merge Patch`. If production supports those standards, use their dedicated media types and handlers.
 
-Controller chỉ khai báo `Cache-Control: no-store` với response dữ liệu đơn hàng, vì dữ liệu này nhạy cảm; không suy rằng có ETag thì phải cache ở CDN. `Location` là URI reference tương đối hợp lệ với contract ví dụ; nếu hệ thống dùng reverse proxy, test cần xác nhận URI public client nhìn thấy sau gateway.
+The controller declares `Cache-Control: no-store` on order responses because order data is sensitive; do not assume having an ETag implies CDN caching. `Location` is a relative URI reference valid under the example contract; behind a reverse proxy, tests must confirm the public URI seen by clients after the gateway.
 
-### 7.3. Ánh xạ lỗi miền thành Problem Details
+### 7.3. Mapping Domain Errors to Problem Details
 
 ```java
 package com.example.orders.api;
@@ -429,15 +429,15 @@ public class OrderErrors {
 }
 ```
 
-Các lỗi do MVC phát sinh trước controller như sai JSON, validation, 405, 406, 415 có thể đi qua exception resolver của Spring với cấu trúc body khác nếu chưa cấu hình thống nhất. Spring Boot có hỗ trợ Problem Details theo cấu hình/phiên bản, hoặc có thể mở rộng `ResponseEntityExceptionHandler`. **Test phải xác nhận response lỗi thực tế**; đừng giả định mọi exception đều tự có `application/problem+json` chỉ vì đã viết ba handler trên.
+Errors raised by MVC before reaching the controller—such as bad JSON, validation failures, 405, 406, and 415—may pass through Spring's exception resolver with a different body structure unless configured uniformly. Spring Boot supports Problem Details depending on configuration/version, or you can extend `ResponseEntityExceptionHandler`. **Tests must verify the actual error responses** rather than assuming all exceptions automatically yield `application/problem+json` just because three handlers were written above.
 
-Một ứng dụng đầy đủ cũng cần `SecurityFilterChain` xác thực Bearer JWT, kiểm issuer/audience/expiry và scope; service phải phân quyền đơn hàng theo tenant. Nếu hiện tại chưa bật Spring Security, các test 401/403 không có ý nghĩa. Các ví dụ bên dưới cố ý tách kiểm thử hợp đồng HTTP ở MVC khỏi kiểm thử security thật để xác định lỗi chính xác.
+A complete application also needs a `SecurityFilterChain` validating Bearer JWTs (issuer/audience/expiry and scopes); the service must enforce per-tenant order ownership. If Spring Security is not yet enabled, 401/403 tests are meaningless. The examples below intentionally separate MVC HTTP contract tests from real security tests to isolate failures accurately.
 
-## 8. Kiểm thử Spring MockMvc theo từng đặc tính HTTP
+## 8. Testing HTTP Characteristics Individually with Spring MockMvc
 
-Ví dụ test dùng **Spring Boot 3.4+ / Spring Framework 6.2+** với `@MockitoBean`. Dự án dùng Spring Boot 3 cũ hơn có thể dùng `@MockBean` theo API phiên bản đó. Khi dùng `@WebMvcTest`, bean `OrderService` được mock; tắt Security filters chỉ **trong nhóm test chuyên kiểm MVC contract** và có **nhóm test Security riêng với filter thật**.
+Test examples use **Spring Boot 3.4+ / Spring Framework 6.2+** with `@MockitoBean`. Projects on older Spring Boot 3 releases can use `@MockBean` per that version's API. When using `@WebMvcTest`, the `OrderService` bean is mocked; disable Security filters **only in the test group dedicated to MVC contracts**, paired with a **separate Security test group using real filters**.
 
-### 8.1. Setup test MVC
+### 8.1. MVC Test Setup
 
 ```java
 package com.example.orders.api;
@@ -509,13 +509,13 @@ class OrderHttpContractTest {
 }
 ```
 
-Đoạn test này cần dependency `spring-boot-starter-test` và `spring-boot-starter-validation`, cùng phần service/controller/advice ở trên. Thực tế nên tách import với ký tự wildcard theo convention của dự án; ở đây gộp để tập trung vào assertion. Khi response `Content-Type` có parameter như `charset=UTF-8`, `contentTypeCompatibleWith` kiểm đúng media type.
+This test requires `spring-boot-starter-test` and `spring-boot-starter-validation` dependencies, plus the service/controller/advice above. In production codebases, avoid wildcard imports per project convention; they are condensed here to focus on assertions. When response `Content-Type` includes parameters like `charset=UTF-8`, `contentTypeCompatibleWith` checks the media type properly.
 
-Lưu ý: `@AutoConfigureMockMvc(addFilters = false)` chỉ thích hợp cho test handler mapping, validation, media negotiation **không nhằm kiểm security**. Không sử dụng kết quả của nhóm test này để kết luận JWT/CSRF/CORS hoặc audit filter đã đúng.
+Note: `@AutoConfigureMockMvc(addFilters = false)` is only suitable for testing handler mappings, validation, and media negotiation **not aimed at security**. Never cite results from this group to claim JWT/CSRF/CORS or audit filters work.
 
-### 8.2. Test 405, Allow, 406 và 415
+### 8.2. Testing 405, Allow, 406, and 415
 
-Thêm các test vào cùng lớp `OrderHttpContractTest`:
+Add these tests to the same `OrderHttpContractTest` class:
 
 ```java
 @Test
@@ -526,8 +526,8 @@ void unsupportedMethodReturns405WithAllow() throws Exception {
         .andExpect(status().isMethodNotAllowed())
         .andExpect(header().string(HttpHeaders.ALLOW,
                 containsString("GET")));
-    // Trong test contract đầy đủ, parse Allow thành tập method
-    // và đối chiếu với policy thực tế, không phụ thuộc thứ tự.
+    // In a complete contract test, parse Allow into a set of methods
+    // and compare against the real policy without relying on ordering.
 }
 
 @Test
@@ -555,9 +555,9 @@ void invalidJsonShapeReturns400() throws Exception {
 }
 ```
 
-Với `406`, MVC có thể quyết định không có handler với representation phù hợp trước khi gọi `orders.find`; test không cần stub trả dữ liệu nếu chỉ nhắm vào negotiation. Cần chạy trên đúng MVC setup của dự án: middleware/proxy có thể thay status khi bật thêm Security hoặc cache. Test `415` cô lập request Content-Type sai, không trộn lỗi authentication; `400` dùng JSON đúng cú pháp nhưng vi phạm validation (`@NotBlank`, `@Min`). Muốn test JSON malformed riêng, gửi body thiếu dấu ngoặc hoặc sai loại dữ liệu.
+For `406`, MVC can determine no handler produces a matching representation before calling `orders.find`; the test does not need to stub data when targeting content negotiation alone. Run against the project's real MVC setup: middleware/proxies may alter statuses when Security or caching is enabled. The `415` test isolates wrong request Content-Type without mixing in auth errors; `400` uses syntactically valid JSON that violates validation (`@NotBlank`, `@Min`). To test malformed JSON separately, send a body with missing braces or wrong types.
 
-### 8.3. Test PATCH có điều kiện, 412 và 428
+### 8.3. Testing Conditional PATCH, 412, and 428
 
 ```java
 @Test
@@ -604,14 +604,14 @@ void staleIfMatchReturns412AndProblemBody() throws Exception {
 }
 ```
 
-Chú ý: `status().isPreconditionRequired()` có trong các phiên bản Spring Test tương ứng; nếu API assertion khác ở phiên bản dự án, dùng `status().is(428)`. Quan trọng hơn, các test MockMvc này **chưa chứng minh** việc so ETag và ghi DB nguyên tử. Cần integration test hai update cạnh tranh cùng version: một request thành công, request còn lại trả 412 và dữ liệu không bị ghi đè.
+Note: `status().isPreconditionRequired()` exists in corresponding Spring Test versions; if your project version differs, use `status().is(428)`. More importantly, these MockMvc tests **do not prove** atomic ETag checking and DB writes. Add an integration test with two concurrent updates on the same version: one succeeds, the other returns 412, and data is not overwritten.
 
-### 8.4. Kiểm thử không có body khi HEAD/204/304
+### 8.4. Verifying Empty Bodies for HEAD/204/304
 
-Hãy dùng assertions khác nhau tùy status:
+Use distinct assertions per status:
 
 ```java
-// Với controller hỗ trợ GET, Spring MVC có thể hỗ trợ HEAD tự động.
+// For controllers supporting GET, Spring MVC can handle HEAD automatically.
 mockMvc.perform(head("/v1/orders/ord_42"))
     .andExpect(status().isOk())
     .andExpect(content().string(""));
@@ -621,11 +621,11 @@ mockMvc.perform(delete("/v1/orders/ord_42"))
     .andExpect(content().string(""));
 ```
 
-Khi dùng `@WebMvcTest` với service mock, cần stub dữ liệu cho `HEAD` theo cách framework gọi handler GET. Trong test 304, cấu hình ứng dụng để xử lý `If-None-Match` và trả `304` thực sự rồi kiểm body rỗng, ETag và cache headers. Controller ví dụ ở mục 7 **chưa chủ động triển khai conditional GET/304**, vì vậy không được yêu cầu nó tự trả 304 nếu chưa kiểm chứng cơ chế xử lý conditional response của Spring và bản triển khai thực tế.
+When using `@WebMvcTest` with a mocked service, stub data for `HEAD` according to how the framework invokes the GET handler. For 304 tests, configure the app to process `If-None-Match` and genuinely return `304`, then assert empty body, ETag, and cache headers. The example controller in Section 7 **does not implement conditional GET/304 yet**, so do not expect it to return 304 automatically without verifying Spring's conditional-response handling and the actual implementation.
 
-## 9. Kiểm thử authentication, authorization và header bảo mật
+## 9. Testing Authentication, Authorization, and Security Headers
 
-Một response đúng status/body trong test `addFilters=false` có thể vẫn thất bại ở production khi bật Spring Security. Phải có bộ test khác **đi qua filter chain thật**. Ví dụ cấu hình cho API dùng Bearer JWT:
+A response with the right status/body under `addFilters=false` can still fail in production with Spring Security active. Maintain a separate test suite **passing through the real filter chain**. Example configuration for a Bearer JWT API:
 
 ```java
 @Bean
@@ -646,13 +646,13 @@ SecurityFilterChain apiSecurity(HttpSecurity http) throws Exception {
 }
 ```
 
-Đây là đoạn trong `@Configuration` với các import Spring Security thông thường. Ứng dụng phải có `JwtDecoder` kiểm chữ ký và cấu hình issuer/audience phù hợp; ở test dùng `jwt()` để cô lập việc xác thực scope. Mọi kiểm tra quyền sở hữu đơn hàng theo tenant/owner vẫn phải làm ở service.
+This snippet lives inside a `@Configuration` class with standard Spring Security imports. The application must provide a `JwtDecoder` verifying signatures and issuer/audience; tests use `jwt()` to isolate scope checks. All tenant/owner checks on individual orders must still reside in the service.
 
-### 9.1. Bật filter, kiểm 401 và 403 theo nghĩa thật
+### 9.1. Enabling Filters to Test Real 401 and 403 Behavior
 
 ```java
-// Ví dụ trong lớp @SpringBootTest + @AutoConfigureMockMvc
-// với SecurityFilterChain ở trên, JwtDecoder test bean và OrderService mock.
+// Example inside a @SpringBootTest + @AutoConfigureMockMvc class
+// with the SecurityFilterChain above, a test JwtDecoder bean, and mocked OrderService.
 
 @Test
 void missingTokenReturns401WithBearerChallenge() throws Exception {
@@ -683,13 +683,13 @@ void tokenWithReadScopeCanReadOrder() throws Exception {
 }
 ```
 
-Các snippet này giả định `mockMvc`, `orders` được inject như `@Autowired MockMvc` và `@MockitoBean OrderService`, `JwtDecoder` được cung cấp bởi test configuration. Các static import cần thiết gồm `jwt()` từ `SecurityMockMvcRequestPostProcessors`, `SimpleGrantedAuthority`, `startsWith`, Mockito và MockMvc matchers. Khi dùng `@SpringBootTest`, không tắt filter và không nới quy tắc security để test dễ hơn.
+These snippets assume `@Autowired MockMvc` (`mockMvc`) and `@MockitoBean OrderService` (`orders`) are injected, and a `JwtDecoder` is supplied by test configuration. Required static imports include `jwt()` from `SecurityMockMvcRequestPostProcessors`, `SimpleGrantedAuthority`, `startsWith`, Mockito, and MockMvc matchers. With `@SpringBootTest`, never disable filters or loosen security rules just to make tests easier.
 
-**Hai giới hạn:** (1) `jwt()` chèn một Authentication giả lập, không giải mã token thật; cần integration test với RSA/EC keypair, JWKS mock và token thật để kiểm signature/issuer/audience/expiry. (2) Mock service trả order không chứng minh phân quyền tenant/object; cần test service hoặc integration với dữ liệu thuộc hai tenant để bảo đảm người gọi không đọc/sửa order của người khác.
+**Two limitations:** (1) `jwt()` injects a simulated Authentication without decoding a real token; add integration tests with an RSA/EC keypair, mock JWKS, and real tokens to verify signature/issuer/audience/expiry. (2) A mocked service returning an order does not prove tenant/object authorization; add service or integration tests with data across two tenants to ensure callers cannot read/modify others' orders.
 
-### 9.2. CORS preflight cũng là contract method/header
+### 9.2. CORS Preflight Is Also a Method/Header Contract
 
-Nếu SPA ở `https://app.example.com` gọi API bằng `POST` và `Authorization`, preflight của browser có dạng:
+If an SPA at `https://app.example.com` calls the API with `POST` and `Authorization`, the browser's preflight looks like:
 
 ```http
 OPTIONS /v1/orders HTTP/1.1
@@ -698,7 +698,7 @@ Access-Control-Request-Method: POST
 Access-Control-Request-Headers: authorization,content-type
 ```
 
-Phản hồi CORS preflight hợp lệ có thể là:
+A valid CORS preflight response might be:
 
 ```http
 HTTP/1.1 204 No Content
@@ -708,23 +708,23 @@ Access-Control-Allow-Headers: Authorization, Content-Type, If-Match
 Vary: Origin, Access-Control-Request-Method, Access-Control-Request-Headers
 ```
 
-Test đúng **origin + requested method + requested headers**, đồng thời bảo đảm OPTIONS preflight không yêu cầu token và không gọi business service. Header `Access-Control-Allow-Methods` dành cho CORS, **khác `Allow` của 405**; `Access-Control-Allow-Headers` chỉ request header browser được phép gửi. Actual response vẫn cần `Access-Control-Allow-Origin` đúng để JavaScript đọc kết quả. `curl` có thể nhìn header nhưng **không thực thi CORS**; cần test bằng browser thật khi xác minh quyền đọc response.
+Test the exact **origin + requested method + requested headers**, while ensuring OPTIONS preflight requires no token and does not call business services. `Access-Control-Allow-Methods` belongs to CORS, **distinct from 405's `Allow`**; `Access-Control-Allow-Headers` specifies request headers browsers may send. Actual responses still need the right `Access-Control-Allow-Origin` for JavaScript to read results. `curl` can inspect headers, yet **does not enforce CORS**; verify read access in a real browser when needed.
 
-## 10. Kiểm thử HTTP thực, OpenAPI và hợp đồng tương thích
+## 10. Real HTTP Testing, OpenAPI, and Compatibility Contracts
 
-`MockMvc` kiểm rất tốt Spring MVC nhưng không mở socket, nên chưa kiểm status/header bị thay ở Tomcat/Jetty/Undertow, ingress, reverse proxy, HTTP/2 hoặc CDN. Các endpoint chủ chốt nên có một số **integration test** chạy server thực bằng `@SpringBootTest(webEnvironment = RANDOM_PORT)` kết hợp `RestClient`/`WebTestClient`/RestAssured hoặc bộ test tương đương.
+`MockMvc` tests Spring MVC well without opening sockets, so it cannot catch status/header alterations made by Tomcat/Jetty/Undertow, ingress controllers, reverse proxies, HTTP/2, or CDNs. Critical endpoints should have **integration tests** running a real server via `@SpringBootTest(webEnvironment = RANDOM_PORT)` combined with `RestClient`/`WebTestClient`/REST Assured or an equivalent suite.
 
-Ưu tiên kiểm ở HTTP thật:
+Prioritize testing over real HTTP:
 
-- `Location` xuất hiện đúng sau reverse proxy, không lộ host hoặc cổng nội bộ; response `201` có thể được `GET` lại.
-- `HEAD` và `204/304` không gửi body; response code/header không bị proxy sửa.
-- CORS, `Vary`, `Cache-Control`, `ETag`, conditional requests và response lỗi 401/403/429/5xx đúng cả khi qua gateway.
-- `Content-Encoding`, chunked transfer, compression, JSON charset và cookie/header multiple values hoạt động đúng; không test một `Content-Length` cố định khi transport thay đổi.
-- Không ghi dữ liệu hoặc phát sự kiện khi method bị từ chối, validation lỗi, sai quyền hoặc precondition thất bại.
+- `Location` appears properly behind reverse proxies without exposing internal hosts/ports; `201` responses can be fetched back with `GET`.
+- `HEAD` and `204/304` emit no body; response codes/headers are not altered by proxies.
+- CORS, `Vary`, `Cache-Control`, `ETag`, conditional requests, and `401/403/429/5xx` error responses remain accurate through the gateway.
+- `Content-Encoding`, chunked transfer, compression, JSON charset, and multi-value cookies/headers behave properly; avoid asserting fixed `Content-Length` values when transport layers can change them.
+- No data writes or event emissions occur when methods are rejected, validation fails, permissions are missing, or preconditions fail.
 
-### 10.1. Kiểm thủ công bằng curl để chẩn đoán
+### 10.1. Manual Inspection with curl for Diagnostics
 
-Các lệnh dưới đây chỉ dùng token test, không ghi credential thật vào log/issue:
+The commands below use test tokens only—never log real credentials into console history or issues:
 
 ```bash
 # 200 + JSON + ETag
@@ -732,29 +732,29 @@ curl -i 'https://api.example.com/v1/orders/ord_42' \
   -H 'Accept: application/json' \
   -H 'Authorization: Bearer <test-token>'
 
-# 406 nếu endpoint không hỗ trợ response XML
+# 406 if endpoint does not support XML responses
 curl -i 'https://api.example.com/v1/orders/ord_42' \
   -H 'Accept: application/xml' \
   -H 'Authorization: Bearer <test-token>'
 
-# 415 nếu endpoint POST chỉ nhận application/json
+# 415 if POST endpoint only accepts application/json
 curl -i -X POST 'https://api.example.com/v1/orders' \
   -H 'Authorization: Bearer <test-token>' \
   -H 'Content-Type: text/plain' \
   --data 'not-json'
 
-# 405 + Allow khi PUT không được hỗ trợ trên resource
+# 405 + Allow when PUT is unsupported on the resource
 curl -i -X PUT 'https://api.example.com/v1/orders/ord_42' \
   -H 'Authorization: Bearer <test-token>' \
   -H 'Content-Type: application/json' \
   --data '{"status":"PAID"}'
 ```
 
-Đừng dùng `curl --fail` nếu đang cần quan sát response lỗi 4xx/5xx vì nó có thể che đầu ra hoặc làm quy trình kiểm thử khó đọc tùy option. `curl -i` chỉ in response và không kiểm CORS policy; cần assertions hoặc test browser cho hành vi end-to-end. Nếu gateway trả 401 trước khi method/media type được kiểm, hãy dùng token hợp lệ có quyền phù hợp để **cô lập** case 405/406/415.
+Avoid `curl --fail` when diagnosing 4xx/5xx error responses because it can suppress output or complicate inspection depending on flags. `curl -i` only prints responses and does not enforce CORS policies; use automated assertions or browser tests for end-to-end verification. If the gateway returns 401 before method/media-type checks run, supply a valid token with proper scopes to **isolate** 405/406/415 cases.
 
-### 10.2. Đồng bộ test với OpenAPI
+### 10.2. Keeping Tests Aligned with OpenAPI
 
-Một đoạn hợp đồng OpenAPI 3.1 minh họa status/headers cho POST:
+An illustrative OpenAPI 3.1 contract snippet specifying POST status/headers:
 
 ```yaml
 openapi: 3.1.0
@@ -814,37 +814,37 @@ paths:
           description: Unsupported request media type
 ```
 
-Đây là bản rút gọn để học phần response contract; production cần `components.schemas` tái sử dụng, `securitySchemes` cho Bearer JWT, schema Problem Details đầy đủ, examples và response khác theo endpoint. Test không nên chép tay cấu trúc OpenAPI rời rạc rồi để drift: có thể chạy validation spec, sinh contract test/provider test hoặc test chọn mẫu từ OpenAPI, đồng thời duy trì test thủ công cho nghiệp vụ bảo mật và concurrency.
+This is a condensed snippet for learning response contracts; production specs need reusable `components.schemas`, `securitySchemes` for Bearer JWT, full Problem Details schemas, examples, and remaining endpoint responses. Avoid copying OpenAPI structures by hand into tests and letting them drift: run spec validation, generate contract/provider tests or sample checks from OpenAPI, while keeping manual tests for security business rules and concurrency.
 
-**Tương thích ngược:** thêm một property optional vào JSON thường dễ tương thích hơn đổi status `201` thành `200`, xóa `Location`, thu hẹp media type hoặc đổi `ETag` khiến client hiện tại hỏng. Một refactor framework có thể làm 405 thiếu Allow, 401 thiếu challenge hoặc JSON lỗi đổi từ Problem Details sang HTML. Contract test phải phát hiện các thay đổi có ảnh hưởng client ngay trong CI.
+**Backward compatibility:** adding an optional property to JSON is usually far more compatible than changing `201` to `200`, dropping `Location`, narrowing media types, or changing `ETag` in ways that break existing clients. A framework refactor might accidentally drop `Allow` on 405, strip `401` challenges, or turn error JSON from Problem Details into HTML. Contract tests must catch client-impacting changes right in CI.
 
-### 10.3. Ma trận tối thiểu trong CI
+### 10.3. Minimum CI Matrix
 
-| Nhóm | Ca dương tính | Ca âm tính/biên |
+| Category | Positive Cases | Negative / Boundary Cases |
 |---|---|---|
-| Method + resource | GET, POST, PATCH, DELETE đúng URI | PUT bị 405/Allow, route không tồn tại 404, HEAD/OPTIONS theo policy |
-| Success status | 200 GET, 201 POST, 204 DELETE | Không trả body cho 204; 202 nếu async |
-| Request format | JSON đúng, `Accept` hỗ trợ | JSON lỗi 400, sai Content-Type 415, Accept không hỗ trợ 406 |
-| Validation/business | Tạo/cập nhật đúng rule | 400/422 theo contract; 409 khi state xung đột |
-| Conditional | ETag, If-Match đúng version | 412 stale, 428 thiếu header nếu bắt buộc, 304 conditional GET nếu hỗ trợ |
-| Header | Location/ETag/Cache-Control/WWW-Authenticate/Retry-After | Header thiếu/sai, cache response nhạy cảm, status 401 sai challenge |
-| Security | JWT hợp lệ/scope đúng/tenant đúng | 401 token sai, 403 thiếu quyền, 404/403 object khác tenant |
-| Resilience | 429 có policy retry, 503/504 khi dependency lỗi | Không retry mutation mù; Problem JSON không rò internal details |
-| Browser/gateway | Origin được phép, CORS preflight hợp lệ | Origin lạ, response 401/403 mất ACAO, CDN trùng ACAO |
+| Method + resource | GET, POST, PATCH, DELETE on valid URIs | PUT returns 405/Allow, unknown route 404, HEAD/OPTIONS per policy |
+| Success status | 200 GET, 201 POST, 204 DELETE | Empty body on 204; 202 if async |
+| Request format | Valid JSON, supported `Accept` | Malformed JSON 400, bad Content-Type 415, unsupported Accept 406 |
+| Validation/business | Valid creation/update rules | 400/422 per contract; 409 on state conflict |
+| Conditional | ETag, matching If-Match version | 412 stale, 428 missing header if required, 304 conditional GET if supported |
+| Headers | Location/ETag/Cache-Control/WWW-Authenticate/Retry-After | Missing/wrong headers, caching sensitive data, 401 missing challenge |
+| Security | Valid JWT/scope/tenant | 401 bad token, 403 missing permission, 404/403 foreign-tenant object |
+| Resilience | 429 with retry policy, 503/504 on dependency failure | No blind mutation retries; Problem JSON leaks no internals |
+| Browser/gateway | Allowed Origin, valid CORS preflight | Unknown Origin, 401/403 losing ACAO, CDN duplicating ACAO |
 
-Không nhất thiết đưa mọi tổ hợp vào một test class. Test MVC kiểm mapping/serialization, test service kiểm business rule, integration kiểm database/security và smoke/E2E kiểm vài đường HTTP qua gateway. Ma trận là **bản đồ coverage**, giúp tránh những lỗ hổng hợp đồng mà JSON assertion không thể nhận ra.
+You do not need to cram every combination into one test class. MVC tests check mappings/serialization, service tests check business rules, integration tests check DB/security, and smoke/E2E tests check select HTTP paths through the gateway. The matrix acts as a **coverage map**, preventing contract gaps that JSON assertions alone would miss.
 
-## 11. Bài tập thực hành
+## 11. Practice Exercises
 
-### Bài 1 — Lập ma trận cho CRUD
+### Exercise 1 — Build a Matrix for CRUD
 
-Thiết kế API `/v1/products` với `GET /v1/products/{id}`, `POST /v1/products`, `PUT /v1/products/{id}`, `DELETE /v1/products/{id}`. Viết bảng gồm ít nhất 12 kịch bản, ghi method, URI, `Accept`/`Content-Type`, status, headers và side effects cần kiểm.
+Design `/v1/products` with `GET /v1/products/{id}`, `POST /v1/products`, `PUT /v1/products/{id}`, and `DELETE /v1/products/{id}`. Create a table with at least 12 scenarios noting method, URI, `Accept`/`Content-Type`, status, headers, and side effects to verify.
 
-*Gợi ý:* Có 200 GET JSON, 201 POST Location, PUT thay thế resource (200/204 hoặc 201 theo trường hợp), 204 DELETE không body, 405 Allow, 406/415, 400 validation, 401/403, 404 và 412 nếu dùng ETag. Phân biệt ý nghĩa idempotency của PUT/DELETE với status trả về ở lần gọi lặp.
+*Hint:* include 200 GET JSON, 201 POST Location, PUT replacing the resource (200/204 or 201 as applicable), 204 DELETE without body, 405 Allow, 406/415, 400 validation, 401/403, 404, and 412 if using ETag. Distinguish the idempotency meaning of PUT/DELETE from the status codes returned on repeated calls.
 
-### Bài 2 — Phân tích HTTP response sai hợp đồng
+### Exercise 2 — Diagnose an Out-of-Contract HTTP Response
 
-Ứng dụng tạo order trả:
+An order-creation endpoint returns:
 
 ```http
 HTTP/1.1 200 OK
@@ -854,61 +854,61 @@ Cache-Control: public, max-age=3600
 {"id":"ord_91","status":"PENDING"}
 ```
 
-Trong khi OpenAPI quy định `201`, `application/json`, `Location` và dữ liệu theo tenant. Nêu ít nhất bốn lỗi và viết test `MockMvc` hoặc assertion tương đương để phát hiện. Giải thích vì sao `Cache-Control: public` nguy hiểm với thông tin order cá nhân.
+Meanwhile, OpenAPI specifies `201`, `application/json`, `Location`, and per-tenant data. Identify at least four defects and write `MockMvc` tests or equivalent assertions to catch them. Explain why `Cache-Control: public` is dangerous for personal order information.
 
-*Gợi ý:* status, media type, thiếu Location và cache public đều sai; có thể còn thiếu ETag nếu contract yêu cầu. Cần kiểm resource được tạo và chỉ chủ sở hữu có quyền GET.
+*Hint:* status, media type, missing Location, and public caching are all wrong; ETag may also be missing if required by contract. Verify the resource was created and only its owner has GET access.
 
-### Bài 3 — Viết test cho PATCH với ETag
+### Exercise 3 — Write Tests for PATCH with ETag
 
-Một `PATCH /v1/orders/{id}` yêu cầu strong `If-Match`. Viết test: cập nhật hợp lệ trả 200 với ETag mới; thiếu If-Match trả 428; ETag cũ trả 412; thiếu quyền trả 403; body sai media type trả 415. Bổ sung một integration test với hai yêu cầu cạnh tranh cùng ETag để bảo đảm chỉ một mutation thành công.
+`PATCH /v1/orders/{id}` requires a strong `If-Match`. Write tests: valid update returns 200 with a new ETag; missing If-Match returns 428; stale ETag returns 412; missing permissions return 403; wrong body media type returns 415. Add an integration test firing two concurrent requests with the same ETag to verify only one mutation succeeds.
 
-*Gợi ý:* phải kiểm side effect và version DB, không chỉ status; precondition được kiểm atomically. Nếu có nhiều lỗi cùng lúc, phân lập từng điều kiện test để kết quả rõ ràng.
+*Hint:* inspect side effects and DB version, not just status; preconditions must be checked atomically. When multiple failure conditions exist, isolate each condition per test for clear outcomes.
 
-### Bài 4 — Kiểm tra media type và Problem Details
+### Exercise 4 — Verify Media Types and Problem Details
 
-Một API chỉ nhận `application/json` và trả JSON. Hãy thiết kế test với `Accept: application/xml`, `Content-Type: text/plain`, JSON hỏng, JSON đúng cú pháp nhưng vi phạm rule nghiệp vụ, và lỗi `404` trả Problem Details. Phân biệt 400/406/415/422 theo hợp đồng.
+An API only accepts `application/json` and returns JSON. Design tests for `Accept: application/xml`, `Content-Type: text/plain`, malformed JSON, syntactically valid JSON violating business rules, and a `404` error returning Problem Details. Distinguish 400/406/415/422 according to contract.
 
-*Gợi ý:* 406 kiểm representation **phản hồi** theo Accept; 415 kiểm body **đầu vào** theo Content-Type; 400 kiểm parse/validation; 422 chỉ dùng khi API định nghĩa ánh xạ business semantic. Lỗi cần media type `application/problem+json` nếu contract đã yêu cầu.
+*Hint:* 406 validates **response** representation via Accept; 415 validates **request** body via Content-Type; 400 handles parsing/validation; 422 is used only when the API explicitly maps business semantic failures. Errors require `application/problem+json` if specified by contract.
 
-### Bài 5 — Phát hiện lỗi do gateway/CORS
+### Exercise 5 — Catch Gateway/CORS Misconfigurations
 
-Spring trả 401 có `WWW-Authenticate` và ACAO hợp lệ cho `https://app.example.com`. Gateway loại bỏ ACAO trên lỗi, CDN lại thêm `Access-Control-Allow-Origin: *` vào GET response. Hãy thiết kế test ở backend và test sau gateway; giải thích vì sao `MockMvc` xanh nhưng browser vẫn báo CORS error.
+Spring returns 401 with `WWW-Authenticate` and a valid ACAO for `https://app.example.com`. The gateway strips ACAO on errors, while the CDN appends `Access-Control-Allow-Origin: *` to GET responses. Design backend tests and post-gateway tests; explain why `MockMvc` stays green while browsers still report CORS errors.
 
-*Gợi ý:* cần test actual response lẫn preflight OPTIONS, origin lạ và credentials. CORS chỉ chi phối browser đọc response; 401/403 vẫn do API xác thực/phân quyền. Không dùng wildcard để sửa lỗi gateway.
+*Hint:* test both actual responses and OPTIONS preflights, unknown origins, and credentials. CORS only governs whether browsers let scripts read responses; 401/403 remain the API's authentication/authorization responsibility. Never use wildcards to work around gateway bugs.
 
-### Bài 6 — Bộ kiểm thử hợp đồng dùng trong CI
+### Exercise 6 — CI Contract Test Suite
 
-Tạo suite theo ma trận mục 10 gồm test MVC nhanh, test HTTP thật với `RANDOM_PORT`, test JWT thật và kiểm thử contract OpenAPI. Định nghĩa tiêu chí pass, thời điểm chạy mỗi nhóm trong CI và cách báo lỗi để người sửa biết thuộc method, status, header hay media type.
+Build a suite following the Section 10 matrix combining fast MVC tests, real HTTP tests with `RANDOM_PORT`, real JWT tests, and OpenAPI contract validation. Define pass criteria, when each group runs in CI, and failure reporting so maintainers immediately know whether a fault lies in method, status, header, or media type.
 
-*Tiêu chí đạt:* test ổn định, không phụ thuộc dữ liệu production hoặc token thật; dữ liệu seed độc lập; kiểm lỗi 401/403/405/406/415/412; body rỗng cho 204; version/ETag nhất quán; không lạm dụng thời gian sleep. Khi thay đổi OpenAPI, suite phát hiện breaking change có ảnh hưởng client.
+*Passing criteria:* tests are deterministic, independent of production data or real tokens; fixtures seed isolated data; errors 401/403/405/406/415/412 are verified; 204 has an empty body; versions/ETags are consistent; no abusive sleeps. When OpenAPI changes, the suite catches client-impacting breaking changes.
 
-## 12. Checklist trước khi công bố API
+## 12. Pre-Release API Checklist
 
-| Câu hỏi | Đã kiểm? |
+| Question | Checked? |
 |---|---|
-| Mỗi URI hỗ trợ đúng method; 405 có `Allow`? GET/HEAD/OPTIONS có hành vi đúng? | □ |
-| `201` có `Location` và resource mới đọc lại được? `202` đại diện job? | □ |
-| `204`/`304` không có response body? | □ |
-| `Accept` và `Content-Type` được phân biệt, 406/415 có test? | □ |
-| JSON request được validation; lỗi đúng 400/409/412/422/428 tùy contract? | □ |
-| `Content-Type` response đúng `application/json` hoặc `application/problem+json`, không kiểm sai charset? | □ |
-| `ETag`/`If-Match` dùng strong comparison phù hợp, concurrency update có test atomically? | □ |
-| `Cache-Control`/`Vary` phù hợp với dữ liệu cá nhân và CDN? | □ |
-| `401` có Bearer challenge, `403` có kiểm scope/tenant/resource; token/JWKS thật được test riêng? | □ |
-| Header CORS đúng trên preflight và actual response, không trùng ACAO ở gateway? | □ |
-| `429`/`503`/`504` được trả đúng ý nghĩa và retry/idempotency được test? | □ |
-| Test đi qua MVC, HTTP server thật và gateway ở những đường nghiệp vụ quan trọng? | □ |
-| OpenAPI mô tả method, statuses, headers, request/response media types nhất quán với test? | □ |
+| Does each URI support the right methods; does 405 include `Allow`? Do GET/HEAD/OPTIONS behave properly? | □ |
+| Does `201` include `Location` and can the new resource be read back? Does `202` represent an async job? | □ |
+| Are `204`/`304` responses genuinely free of response bodies? | □ |
+| Are `Accept` and `Content-Type` distinguished, with 406/415 tested? | □ |
+| Are JSON requests validated; do errors match 400/409/412/422/428 per contract? | □ |
+| Is response `Content-Type` `application/json` or `application/problem+json`, without brittle charset checks? | □ |
+| Do `ETag`/`If-Match` use appropriate strong comparison, with concurrent updates tested atomically? | □ |
+| Are `Cache-Control`/`Vary` safe for personal data and CDNs? | □ |
+| Does `401` include a Bearer challenge and `403` check scopes/tenants/resources; are real tokens/JWKS tested separately? | □ |
+| Are CORS headers accurate on preflight and actual responses, without duplicate ACAO at gateways? | □ |
+| Are `429`/`503`/`504` returned with proper semantics and retries/idempotency tested? | □ |
+| Do tests traverse MVC, real HTTP servers, and gateways on critical business paths? | □ |
+| Does OpenAPI align with tests across methods, statuses, headers, and request/response media types? | □ |
 
-## 13. Tài liệu chuẩn để đọc thêm
+## 13. Standards and Further Reading
 
-- **RFC 9110 — HTTP Semantics:** phương thức, status, `Allow`, `Location`, `Content-Type`, `Accept`, `ETag`, các điều kiện `If-Match`/`If-None-Match` và response không có body.
-- **RFC 9111 — HTTP Caching:** `Cache-Control`, `Vary`, validator và conditional request.
+- **RFC 9110 — HTTP Semantics:** methods, statuses, `Allow`, `Location`, `Content-Type`, `Accept`, `ETag`, `If-Match`/`If-None-Match` preconditions, and bodyless responses.
+- **RFC 9111 — HTTP Caching:** `Cache-Control`, `Vary`, validators, and conditional requests.
 - **RFC 9457 — Problem Details for HTTP APIs:** `application/problem+json`, `type`, `title`, `status`, `detail`, `instance`.
-- **RFC 6750 — OAuth 2.0 Bearer Token Usage:** `Authorization: Bearer`, `WWW-Authenticate`, `invalid_token` và `insufficient_scope`.
-- **OpenAPI Specification 3.1:** mô tả `paths`, requestBody, responses, headers, media types và security schemes.
-- **Spring Framework Reference — Testing / MockMvc / HTTP Message Conversion:** kiểm route, validation, JSON và response headers trong MVC.
-- **Spring Security Reference — Testing:** `spring-security-test`, `jwt()`, filter chain và authorization trong kiểm thử.
-- **Spring Boot Reference — Testing Spring Applications:** `@WebMvcTest`, `@SpringBootTest` và HTTP integration tests.
+- **RFC 6750 — OAuth 2.0 Bearer Token Usage:** `Authorization: Bearer`, `WWW-Authenticate`, `invalid_token`, and `insufficient_scope`.
+- **OpenAPI Specification 3.1:** documenting `paths`, requestBody, responses, headers, media types, and security schemes.
+- **Spring Framework Reference — Testing / MockMvc / HTTP Message Conversion:** testing routes, validation, JSON, and response headers in MVC.
+- **Spring Security Reference — Testing:** `spring-security-test`, `jwt()`, filter chains, and authorization in tests.
+- **Spring Boot Reference — Testing Spring Applications:** `@WebMvcTest`, `@SpringBootTest`, and HTTP integration tests.
 
-**Nguyên tắc tổng quát:** kiểm thử REST API phải khớp **phương thức, URI, status, header, media type, body và side effect** với hợp đồng đã công bố. Một test chỉ nhìn JSON không phát hiện được 405 thiếu `Allow`, POST thiếu `Location`, `401` thiếu challenge, `204` có body hoặc `415/406` bị trả sai. Phân tầng unit/MVC/HTTP thật, kết hợp kiểm thử bảo mật và OpenAPI, giúp API Java/Spring giữ được ngữ nghĩa HTTP và tính tương thích khi hệ thống thay đổi.
+**General principle:** REST API testing must verify **method, URI, status, headers, media type, body, and side effects** against the published contract. Tests inspecting JSON alone miss 405s lacking `Allow`, POSTs lacking `Location`, `401`s lacking challenges, `204`s carrying bodies, and `415/406` mismatches. Layering unit, MVC, and real HTTP tests—combined with security and OpenAPI checks—keeps Java/Spring APIs faithful to HTTP semantics and compatible as systems evolve.

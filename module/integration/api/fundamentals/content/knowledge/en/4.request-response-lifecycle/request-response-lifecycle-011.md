@@ -1,89 +1,89 @@
-# Diễn giải một cuộc trao đổi request–response từ đầu đến cuối
+# Interpreting a Request–Response Exchange End to End
 
-> **Chương:** Vòng đời request–response và ranh giới lỗi qua mạng  
-> **Học phần:** `INTEGRATION_API_FUNDAMENTALS`
+> **Chapter:** Request–Response Lifecycle and Network Failure Boundaries  
+> **Module:** `INTEGRATION_API_FUNDAMENTALS`
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Một lời gọi API tưởng như đơn giản: ứng dụng gửi một request và nhận một response. Nhưng từ lúc người dùng nhấn nút đến khi ứng dụng hiển thị kết quả, dữ liệu có thể đi qua thư viện HTTP, DNS, kết nối mạng, TLS, proxy, API gateway, dịch vụ nghiệp vụ, cơ sở dữ liệu và các dịch vụ phụ thuộc. Ở từng chặng, request có thể bị từ chối, chậm hoặc mất phản hồi. **Không nhận được response không đồng nghĩa server chưa làm gì**, còn **nhận HTTP thành công không nhất thiết chứng minh toàn bộ nghiệp vụ đã hoàn tất**.
+An API call seems simple on the surface: an application sends a request and receives a response. Yet from the moment a user clicks a button until the app displays the outcome, data may traverse HTTP libraries, DNS, network connections, TLS, proxies, API gateways, business services, databases, and dependent services. At each hop, the request can be rejected, delayed, or lose its reply. **Receiving no response does not mean the server did nothing**, and **receiving an HTTP success does not necessarily prove all business work is complete**.
 
-Trong học phần `INTEGRATION_API_FUNDAMENTALS`, API được xem là **hợp đồng giao tiếp giữa các hệ thống**. Hiểu vòng đời request–response là nền tảng để thiết kế cách trao đổi dữ liệu, ngữ nghĩa HTTP, thông báo lỗi, phiên bản, bảo mật, độ tin cậy, hiệu năng và khả năng tương thích theo nhu cầu tích hợp.
+In the `INTEGRATION_API_FUNDAMENTALS` module, an API is treated as a **communication contract between systems**. Understanding the request–response lifecycle is the basis for designing data exchange, HTTP semantics, error reporting, versioning, security, reliability, performance, and compatibility according to integration needs.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Kể lại các giai đoạn của một cuộc trao đổi từ lúc client chuẩn bị yêu cầu tới khi nó xử lý phản hồi.
-2. Phân biệt **ranh giới mạng**, **ranh giới HTTP** và **ranh giới nghiệp vụ**; hiểu mỗi phản hồi chứng minh điều gì.
-3. Đọc request/response gồm method, URL, header, body, status code và metadata tương quan.
-4. Xác định điểm lỗi có thể xảy ra ở DNS, kết nối, TLS, gateway, service, lưu dữ liệu và đường trả response.
-5. Giải thích timeout, retry, idempotency và sự không chắc chắn của một yêu cầu có tác dụng phụ.
-6. Thiết kế ví dụ hợp đồng, đo độ trễ và viết tiêu chí chấp nhận cho một hành trình request–response.
+1. Walk through the stages of an exchange from when a client prepares a request until it processes the response.
+2. Distinguish **network boundaries**, **HTTP boundaries**, and **business boundaries**; understand what each response proves.
+3. Read requests/responses including method, URL, headers, body, status code, and correlation metadata.
+4. Pinpoint where failures can occur across DNS, connections, TLS, gateways, services, persistence, and response return paths.
+5. Explain timeouts, retries, idempotency, and uncertainty for requests with side effects.
+6. Design example contracts, measure latencies, and write acceptance criteria for a request–response journey.
 
-## 1. “Một lần gọi API” thực chất gồm những gì?
+## 1. What does "a single API call" actually consist of?
 
-Ở mức khái niệm, **request** là thông điệp bên yêu cầu gửi tới một hệ thống để thực hiện thao tác hoặc tra cứu; **response** là thông điệp hệ thống trả lại về kết quả xử lý theo giao thức và hợp đồng. Với HTTP, client thường khởi tạo yêu cầu và server phát phản hồi tương ứng.
+Conceptually, a **request** is a message sent by a caller to a system to perform an operation or query; a **response** is a message returned by the system reporting the processing outcome per protocol and contract. In HTTP, the client typically initiates the request and the server emits the corresponding response.
 
-Một lần gọi HTTP **không phải** một giao dịch nguyên tử trên mọi hệ thống. Nó chỉ là một cuộc trao đổi qua mạng; xử lý nghiệp vụ có thể bao gồm nhiều thao tác nội bộ, ghi dữ liệu hoặc gọi API khác. Với xử lý bất đồng bộ, response đầu tiên thậm chí chỉ xác nhận **yêu cầu đã được tiếp nhận**, còn kết quả cuối đến sau.
+A single HTTP call **is not** an atomic transaction across all systems. It is just one network exchange; business processing may span multiple internal steps, data writes, or calls to other APIs. With asynchronous processing, the initial response only confirms **the request was accepted**, while the final outcome arrives later.
 
-### 1.1. Ví dụ dẫn dắt: tạo yêu cầu giao hàng
+### 1.1. Guiding example: creating a shipment request
 
-Giả sử hệ thống bán hàng có dịch vụ `order-service`. Khi nhân viên kho xác nhận đã đóng gói, `order-service` gửi yêu cầu đến API hãng vận chuyển:
+Suppose a sales system has an `order-service`. When warehouse staff confirm packing is done, `order-service` sends a request to a carrier's API:
 
-> “Hãy tiếp nhận yêu cầu tạo vận đơn cho lần giao của đơn `order-8245`. Nếu phải gửi lại do đứt mạng, chỉ xử lý cùng một ý định theo cơ chế chống trùng đã thống nhất.”
+> "Accept a shipment creation request for this delivery of order `order-8245`. If resent due to a network drop, process only one intent per the agreed deduplication mechanism."
 
-Hãng vận chuyển xử lý việc tạo vận đơn bất đồng bộ. Nó nhận request, tạo mã theo dõi yêu cầu, trả `202 Accepted` và cho phép truy vấn trạng thái sau đó. Đây là tình huống **giả định để học**, không phải hợp đồng của một hãng vận chuyển cụ thể.
+The carrier creates shipments asynchronously. It accepts the request, generates a request tracking ID, returns `202 Accepted`, and allows status queries afterward. This is a **fictional learning scenario**, not the contract of any specific carrier.
 
-Một hành trình có thể gồm:
+A journey may consist of:
 
-1. Kho ghi nhận đóng gói; `order-service` quyết định cần tạo vận đơn.
-2. Client xây request HTTP với dữ liệu, thông tin xác thực và khóa chống gửi trùng.
-3. Thư viện HTTP tìm đường kết nối và chuyển request qua mạng.
-4. Gateway và dịch vụ vận chuyển xác thực, phân quyền, kiểm tra dữ liệu và quy tắc nghiệp vụ.
-5. Server tiếp nhận bền vững một yêu cầu xử lý, tạo kết quả HTTP `202`.
-6. Response quay qua các chặng mạng; client giải mã, lưu ID theo dõi và hiển thị “đang tạo vận đơn”.
-7. Client tiếp tục tra cứu hoặc nhận thông báo kết quả cuối: tạo thành công hay thất bại.
+1. Warehouse records packing; `order-service` decides a shipment must be created.
+2. Client builds the HTTP request with data, authentication credentials, and deduplication key.
+3. HTTP library resolves a connection path and sends the request over the network.
+4. Gateway and shipping service authenticate, authorize, validate data, and check business rules.
+5. Server durably persists a processing request and generates HTTP `202`.
+6. Response returns over network hops; client decodes it, saves the tracking ID, and displays "creating shipment."
+7. Client subsequently queries or receives notification of the final outcome: succeeded or failed.
 
-Bước (7) **không nằm trong cùng một request–response ban đầu**, nhưng cần được mô tả để hợp đồng phục vụ trọn vẹn mục tiêu nghiệp vụ.
+Step (7) **is not inside the same initial request–response**, yet must be specified for the contract to serve the full business goal.
 
-## 2. Các tác nhân và ranh giới trên đường đi
+## 2. Actors and boundaries along the path
 
-Một hệ thống điển hình có thể trông như sau:
+A typical system may look like this:
 
 ```mermaid
 flowchart LR
-    U[Nhân viên kho] --> C[Ứng dụng / order-service]
+    U[Warehouse staff] --> C[Application / order-service]
     C --> L[HTTP client]
-    L -->|DNS, kết nối, TLS, HTTP| G[Reverse proxy / API gateway]
-    G -->|HTTP / RPC nội bộ| S[Shipping service]
-    S --> D[(Cơ sở dữ liệu)]
-    S --> Q[Hàng đợi xử lý]
-    Q --> W[Worker tạo vận đơn]
+    L -->|DNS, connect, TLS, HTTP| G[Reverse proxy / API gateway]
+    G -->|Internal HTTP / RPC| S[Shipping service]
+    S --> D[(Database)]
+    S --> Q[Processing queue]
+    Q --> W[Shipment creation worker]
     W --> D
     S -->|HTTP response| G
     G -->|HTTP response| L
     L --> C
 ```
 
-Đây là **một cấu hình minh họa**, không phải tất cả API đều cần gateway, hàng đợi hoặc nhiều dịch vụ. Trong môi trường nhỏ, client có thể gọi thẳng một server; ở môi trường lớn, một request có thể đi qua nhiều lớp proxy và dịch vụ.
+This is an **illustrative topology**; not every API requires a gateway, queue, or multiple services. In smaller environments, a client may call one server directly; in larger ones, a request may traverse multiple proxy and service layers.
 
-| Thành phần | Trách nhiệm trong cuộc trao đổi | Điều cần tránh hiểu nhầm |
+| Component | Responsibility in the exchange | Misconceptions to avoid |
 | --- | --- | --- |
-| **Người dùng / hệ thống kích hoạt** | Khởi phát một mục tiêu nghiệp vụ. | Người dùng không nhất thiết trực tiếp gửi HTTP request. |
-| **API consumer / HTTP client** | Tạo request, quản lý credential, deadline, nhận và diễn giải response. | Client không thể biết chắc tác dụng phụ chỉ từ việc có/không có kết nối. |
-| **DNS và mạng** | Hỗ trợ tìm endpoint và vận chuyển các gói dữ liệu. | Kết nối thành công không chứng minh server đã xử lý nghiệp vụ. |
-| **TLS endpoint / reverse proxy / gateway** | Có thể kết thúc TLS, định tuyến, kiểm tra sơ bộ, áp giới hạn tải. | Proxy có thể tự tạo response; không phải mọi HTTP status đều do service nghiệp vụ phát. |
-| **Dịch vụ API** | Thực thi hợp đồng: xác thực, phân quyền, validation, xử lý hoặc điều phối yêu cầu. | HTTP `2xx` có thể có nhiều ngữ nghĩa khác nhau tùy hợp đồng. |
-| **DB / hệ thống phụ thuộc** | Lưu dữ liệu hoặc thực hiện thao tác hỗ trợ nghiệp vụ. | Ghi thành công ở một hệ thống không tự đồng bộ mọi bản sao. |
-| **Worker bất đồng bộ** | Tiếp tục thực hiện công việc sau phản hồi tiếp nhận. | Response `202` không phải kết quả cuối của worker. |
+| **User / triggering system** | Initiates a business goal. | Users do not necessarily send HTTP requests directly. |
+| **API consumer / HTTP client** | Builds requests, manages credentials and deadlines, receives and interprets responses. | Clients cannot deduce side effects solely from having or lacking a connection. |
+| **DNS and network** | Helps locate endpoints and transports packets. | A successful connection does not prove the server processed business logic. |
+| **TLS endpoint / reverse proxy / gateway** | May terminate TLS, route, perform preliminary checks, enforce load limits. | Proxies can generate responses themselves; not every HTTP status comes from the business service. |
+| **API service** | Executes contract: auth, authorization, validation, processing, or orchestration. | HTTP `2xx` can carry different meanings depending on the contract. |
+| **DB / dependent systems** | Stores data or performs supporting business operations. | Writing successfully in one system does not automatically synchronize all replicas. |
+| **Async worker** | Continues executing work after the acceptance response. | A `202` response is not the worker's final outcome. |
 
-Trong vận hành, mỗi lớp có thể có **timeout, log, metric và người sở hữu riêng**. Khi sự cố xảy ra, cần xác định lỗi nằm ở chặng nào thay vì gọi chung “API lỗi”.
+In operations, each layer may have its **own timeouts, logs, metrics, and owners**. When an incident occurs, pinpoint which hop failed rather than labeling everything "API error."
 
-## 3. Bước đầu tiên: quyết định thao tác và xây request
+## 3. First step: decide the operation and build the request
 
-Trước cả việc gửi byte nào qua mạng, bên gọi phải biết mình đang **tra cứu dữ liệu**, **yêu cầu thay đổi**, hay **gửi thông báo**. Cách lựa chọn method, tài nguyên, payload và phản hồi phải xuất phát từ ý nghĩa nghiệp vụ.
+Before sending a single byte over the network, the caller must know whether it is **querying data**, **requesting a change**, or **sending a notification**. Choices of method, resource, payload, and responses must stem from business semantics.
 
-### 3.1. Cấu tạo một HTTP request
+### 3.1. Anatomy of an HTTP request
 
-Ví dụ request tạo yêu cầu vận đơn:
+Example request to create a shipment request:
 
 ```http
 POST /v1/shipment-requests HTTP/1.1
@@ -106,113 +106,113 @@ X-Request-Id: req-8245-01
 }
 ```
 
-Các header và đường dẫn trên là **ví dụ giả định**; `Idempotency-Key` và `X-Request-Id` cần được provider hỗ trợ/định nghĩa trong hợp đồng. Một SDK hoặc thư viện HTTP thực tế có thể tự sinh `Host`, tính độ dài nội dung, nén hoặc chọn phiên bản HTTP.
+These headers and paths are **fictional examples**; `Idempotency-Key` and `X-Request-Id` must be supported and defined by the provider in the contract. An actual SDK or HTTP library may automatically add `Host`, compute content length, compress, or select the HTTP version.
 
-| Thành phần | Vai trò | Điều phải xác định trong hợp đồng |
+| Component | Role | What the contract must define |
 | --- | --- | --- |
-| **Method**: `POST` | Yêu cầu server xử lý dữ liệu theo ngữ nghĩa tài nguyên. | Tác dụng phụ, việc tạo tài nguyên, tính idempotent nếu có. |
-| **Request target**: `/v1/shipment-requests` | Xác định tài nguyên/giao diện được gọi. | Version, quy tắc định danh, đường dẫn, tham số và method hợp lệ. |
-| **Host / địa chỉ đích** | Chọn tên dịch vụ sẽ kết nối. | Môi trường, endpoint, chính sách DNS/TLS và định tuyến. |
-| **Authorization** | Mang thông tin xác thực hoặc quyền truy cập theo cơ chế đã chọn. | Cách cấp token, phạm vi quyền, hết hạn và xoay credential. |
-| **Content-Type** | Nói body **được gửi** ở dạng nào. | JSON/schema, mã hóa ký tự, định dạng dữ liệu. |
-| **Accept** | Nêu những representation client có thể chấp nhận. | Cách server chọn định dạng trả về nếu hỗ trợ nhiều loại. |
-| **Idempotency-Key** | Giúp server nhận ra các lần gửi lại của cùng một ý định theo hợp đồng riêng. | Phạm vi khóa, thời hạn giữ, cách so sánh payload và phản hồi khi trùng. |
-| **X-Request-Id** | Hỗ trợ ghép log và điều tra một tương tác. | Quy tắc tạo/truyền ID; không đồng nghĩa khóa idempotency. |
-| **Body JSON** | Dữ liệu cần để xử lý yêu cầu. | Kiểu, trường bắt buộc, giới hạn kích thước, validation và quyền sử dụng. |
+| **Method**: `POST` | Asks the server to process data per resource semantics. | Side effects, resource creation, idempotency if any. |
+| **Request target**: `/v1/shipment-requests` | Identifies the resource/interface called. | Version, identifier rules, paths, parameters, and allowed methods. |
+| **Host / destination address** | Selects the service name to connect to. | Environments, endpoints, DNS/TLS policies, and routing. |
+| **Authorization** | Carries authentication or access credentials per chosen mechanism. | Token issuance, scopes, expiry, and credential rotation. |
+| **Content-Type** | Declares the format of the body **being sent**. | JSON/schema, character encoding, data formatting. |
+| **Accept** | Lists representations the client can accept. | How the server picks return format if multiple are supported. |
+| **Idempotency-Key** | Helps the server recognize retries of the same intent per dedicated contract. | Key scope, retention window, payload comparison, and duplicate replies. |
+| **X-Request-Id** | Aids log correlation and investigating a single interaction. | ID generation/propagation rules; distinct from idempotency key. |
+| **JSON body** | Data needed to process the request. | Types, required fields, size limits, validation, and usage permissions. |
 
-### 3.2. Những kiểm tra nên thực hiện ở client
+### 3.2. Checks to perform on the client
 
-Client nên xác minh dữ liệu đầu vào cơ bản để phát hiện lỗi sớm, ví dụ trọng lượng là số nguyên dương và mã lần giao đã được cấp. Nhưng **validation phía client không thay thế validation phía server**: bên nhận vẫn phải kiểm tra mọi giá trị, quyền và điều kiện nghiệp vụ theo dữ liệu có thẩm quyền.
+The client should validate basic inputs to fail fast—for example, ensuring weight is a positive integer and the delivery ID was issued. However, **client-side validation does not replace server-side validation**: the receiver must still verify all values, permissions, and business preconditions against authoritative data.
 
-Client cũng cần xác định **deadline** (hạn chờ tổng thể), quy tắc retry, cách lưu `shipmentRequestId` và thông tin nào phải đi theo request để phục hồi sau lỗi. Không nên sinh mã ý định mới cho mỗi lần gửi lại của cùng một lần giao.
+The client must also establish a **deadline** (overall wait cap), retry rules, how `shipmentRequestId` is persisted, and what metadata accompanies the request for recovery. Never generate a new intent ID for each retry of the same delivery.
 
-### 3.3. Phân biệt URL, query parameter, header và body
+### 3.3. Distinguishing URL, query parameters, headers, and body
 
-- **Path** thường định danh tài nguyên/nhóm tài nguyên, ví dụ `/v1/shipments/{id}`.
-- **Query parameter** thường biểu đạt bộ lọc, phân trang hoặc tùy chọn truy vấn, ví dụ `?status=IN_TRANSIT&limit=20`.
-- **Header** mang metadata giao thức hoặc hợp đồng, ví dụ xác thực, content negotiation và điều kiện truy vấn.
-- **Body** mang representation/dữ liệu của thao tác, chẳng hạn thông tin yêu cầu tạo vận đơn.
+- **Path** typically identifies a resource or collection, e.g., `/v1/shipments/{id}`.
+- **Query parameters** typically express filters, pagination, or query options, e.g., `?status=IN_TRANSIT&limit=20`.
+- **Headers** carry protocol or contract metadata, such as auth, content negotiation, and request conditions.
+- **Body** carries the operation's representation/payload, such as shipment request details.
 
-Không gửi token bí mật trong URL nếu có thể dùng cơ chế xác thực chuẩn hơn: URL có thể xuất hiện trong lịch sử, log, referrer và các công cụ giám sát. Khi thiết kế request chứa dữ liệu cá nhân, chỉ gửi phần dữ liệu cần thiết và sử dụng kênh truyền được bảo vệ.
+Never send secret tokens in the URL when standard auth mechanisms are available: URLs appear in history, logs, referrers, and monitoring tools. When requests carry personal data, send only necessary fields over encrypted channels.
 
-## 4. Từ client tới server: tên miền, kết nối và TLS
+## 4. From client to server: domain names, connections, and TLS
 
-Đây là phần nhiều lập trình viên không nhìn thấy vì thư viện HTTP xử lý hộ. Tuy vậy, hiểu nó giúp phân biệt lỗi mạng với lỗi nghiệp vụ.
+Many developers rarely see this layer because HTTP libraries handle it. Understanding it helps separate network failures from business errors.
 
-### 4.1. Tìm đích và thiết lập đường truyền
+### 4.1. Finding the target and establishing the channel
 
-Với một endpoint HTTPS điển hình:
+For a typical HTTPS endpoint:
 
-1. **Phân giải tên**: client cần biết địa chỉ mạng cho tên miền. Có thể lấy từ DNS cache, resolver, cấu hình hệ thống hoặc cơ chế khám phá dịch vụ.
-2. **Thiết lập hoặc tái sử dụng kết nối**: với HTTP/1.1 và HTTP/2 qua TCP, client thiết lập hoặc dùng lại kết nối TCP; có thể đi qua proxy. HTTP/3 thường dùng QUIC trên UDP với cách thiết lập khác.
-3. **Bắt tay TLS**: với HTTPS, hai bên xác lập kênh mã hóa và client kiểm tra chứng thư/tên máy chủ theo cấu hình tin cậy. TLS có thể kết thúc ở edge gateway, sau đó dịch vụ nội bộ giao tiếp qua kênh khác cần được bảo vệ phù hợp.
-4. **Gửi request HTTP**: thư viện mã hóa phần đầu và body theo phiên bản giao thức được thương lượng.
-5. **Nhận response**: trả header/status và có thể một body, tùy method, status và ngữ nghĩa hợp đồng.
+1. **Name resolution:** the client needs a network address for the domain name, obtained from DNS caches, resolvers, system config, or service discovery.
+2. **Establishing or reusing a connection:** for HTTP/1.1 and HTTP/2 over TCP, the client opens or reuses a TCP connection, possibly via a proxy. HTTP/3 uses QUIC over UDP with its own setup flow.
+3. **TLS handshake:** for HTTPS, both sides establish an encrypted channel and the client checks the certificate/hostname against trust config. TLS may terminate at an edge gateway, after which internal services communicate over separate protected channels.
+4. **Sending the HTTP request:** the library encodes headers and body according to the negotiated protocol version.
+5. **Receiving the response:** returns headers/status and possibly a body, depending on method, status, and contract semantics.
 
-Thời gian phân giải DNS hay bắt tay TLS **không xuất hiện ở mọi request**. Kết nối có thể được tái sử dụng; HTTP/2 có thể ghép nhiều stream trên một kết nối, HTTP/3 dùng QUIC. Khi đo hiệu năng, cần phân biệt kết nối mới và kết nối tái sử dụng.
+DNS resolution and TLS handshakes **do not occur on every request**. Connections may be reused; HTTP/2 multiplexes streams on one connection, and HTTP/3 uses QUIC. When measuring performance, distinguish cold connections from reused connections.
 
-### 4.2. Một số loại lỗi trước khi service nghiệp vụ được gọi
+### 4.2. Failures before the business service is called
 
-| Giai đoạn | Lỗi có thể gặp | Ý nghĩa khi chẩn đoán |
+| Stage | Possible failures | Diagnostic meaning |
 | --- | --- | --- |
-| DNS | Không phân giải được tên, quá thời gian tìm tên. | Client chưa có đường tới endpoint; service nghiệp vụ có thể chưa nhận gì. |
-| Kết nối | Từ chối kết nối, không có đường mạng, kết nối bị reset. | Chưa thể kết luận request có tới proxy/server hay không chỉ từ một thông báo lỗi chung. |
-| TLS | Chứng thư không hợp lệ, tên miền không khớp, không thương lượng được bảo mật. | Kênh bảo mật không hình thành; không nên vô hiệu hóa kiểm tra chứng thư để “chữa lỗi”. |
-| Proxy/gateway | Không định tuyến được, giới hạn tải, upstream không khả dụng. | Response có thể do gateway tạo trước khi service nghiệp vụ xử lý. |
-| Truyền body | Mất kết nối khi đang upload. | Server có thể nhận một phần hoặc toàn bộ body; chỉ log phía server mới giúp xác định. |
+| DNS | Name cannot be resolved, lookup timed out. | Client has no path to the endpoint; business service likely received nothing. |
+| Connection | Connection refused, no route, connection reset. | Cannot prove whether a proxy/server received the request from a generic error message alone. |
+| TLS | Invalid certificate, hostname mismatch, security negotiation failed. | Secure channel not established; never disable certificate verification as a "fix." |
+| Proxy/gateway | Cannot route, load-shed/rate-limited, upstream unavailable. | Response may be generated by the gateway before the business service runs. |
+| Body transfer | Connection drops while uploading. | Server may have received part or all of the body; only server logs tell for sure. |
 
-**HTTP status code** chỉ có khi có HTTP response hợp lệ. Lỗi DNS, lỗi TLS hay một TCP reset không mặc nhiên là `500`, `502` hoặc `504`; thư viện client thường ném lỗi giao tiếp riêng. Mã HTTP do proxy trả cần được phân biệt với lỗi truyền tải không có response.
+An **HTTP status code** exists only when a valid HTTP response arrives. DNS errors, TLS errors, or TCP resets do not map automatically to `500`, `502`, or `504`; client libraries throw communication errors instead. Distinguish HTTP codes returned by proxies from transport failures lacking responses.
 
-## 5. Gateway, proxy và các chính sách ở ranh giới
+## 5. Gateways, proxies, and boundary policies
 
-Trước khi tới mã nghiệp vụ, request có thể đi qua reverse proxy, load balancer, WAF hoặc API gateway. Các thành phần này thường đảm nhận **định tuyến**, **xác thực sơ bộ**, **giới hạn tần suất**, **giới hạn kích thước**, **ghi log** hoặc **truyền metadata truy vết**.
+Before reaching business code, a request may traverse a reverse proxy, load balancer, WAF, or API gateway. These components typically handle **routing**, **preliminary auth**, **rate limiting**, **size limits**, **logging**, or **propagating trace metadata**.
 
-Ví dụ:
+For example:
 
-- Một gateway có thể trả `413 Content Too Large` nếu body vượt giới hạn cấu hình, trước khi service đọc được dữ liệu.
-- Gateway có thể trả `429 Too Many Requests` theo chính sách tần suất; `Retry-After` có thể cung cấp hướng dẫn thời gian thử lại khi được cấu hình.
-- Gateway có thể trả `502 Bad Gateway` nếu nhận phản hồi upstream không hợp lệ, hoặc `504 Gateway Timeout` khi không nhận kịp phản hồi từ upstream.
-- Gateway có thể kiểm tra token trước khi định tuyến, nhưng service vẫn cần thực thi **phân quyền nghiệp vụ** phù hợp đối với tài nguyên và tenant.
+- A gateway may return `413 Content Too Large` if the body exceeds configured limits before the service reads anything.
+- A gateway may return `429 Too Many Requests` under rate limits; `Retry-After` may advise when to retry if configured.
+- A gateway may return `502 Bad Gateway` on invalid upstream replies, or `504 Gateway Timeout` when upstream replies too slowly.
+- A gateway may verify tokens before routing, yet the service must still enforce **business authorization** per resource and tenant.
 
-Những hành vi này phải nhất quán với hợp đồng được công bố: nếu gateway và service trả hai schema lỗi hoàn toàn khác nhau, consumer khó phân loại lỗi và phục hồi.
+These behaviors must align with the published contract: if gateway and service emit completely different error schemas, consumers struggle to classify errors and recover.
 
-### 5.1. Trust boundary khi có nhiều proxy
+### 5.1. Trust boundaries with multiple proxies
 
-Một header như `X-Forwarded-For` có thể ghi lại địa chỉ client qua proxy, nhưng ứng dụng không nên mặc nhiên tin mọi header do client tự gửi. Cần cấu hình các **proxy tin cậy** và cách lấy địa chỉ/IP gốc theo hạ tầng. Tương tự, token, trace ID và các header bảo mật phải được xử lý đúng ranh giới để tránh spoofing hoặc lộ dữ liệu.
+A header like `X-Forwarded-For` can record client addresses across proxies, yet applications must not blindly trust client-sent headers. Configure **trusted proxies** and how source IPs are extracted per infrastructure. Similarly, tokens, trace IDs, and security headers must be handled cleanly at boundaries to avoid spoofing or leaks.
 
-## 6. Server nhận request: phân tích, xác thực và phân quyền
+## 6. Server receives request: parsing, authentication, and authorization
 
-Khi request tới service, hành trình xử lý thường bao gồm nhiều lớp logic. Thứ tự cụ thể phụ thuộc framework và thiết kế; đây là một trình tự minh họa.
+Once the request reaches the service, processing usually involves multiple logical layers. Exact ordering depends on framework and design; below is an illustrative sequence.
 
-### 6.1. Đọc và kiểm tra thông điệp
+### 6.1. Reading and validating the message
 
-Server nhận method, target, header và body, sau đó kiểm tra:
+The server receives method, target, headers, and body, then checks:
 
-1. **Giới hạn giao thức**: body có vượt kích thước cho phép không, Content-Type có được hỗ trợ không?
-2. **Khả năng giải mã**: JSON có hợp lệ, encoding có đúng, payload có thể parse không?
-3. **Schema/validation**: có đủ trường, đúng kiểu, đúng miền giá trị và giới hạn độ dài không?
-4. **Xác thực** (*authentication*): ai đang gọi, credential có hợp lệ và còn hạn không?
-5. **Phân quyền** (*authorization*): danh tính đó có được yêu cầu tạo vận đơn cho đơn hàng/tenant này không?
-6. **Điều kiện nghiệp vụ**: đơn đã đóng gói, chưa có vận đơn đang hoạt động cho cùng lần giao, kho và địa chỉ phù hợp?
+1. **Protocol limits:** does the body exceed size limits, is `Content-Type` supported?
+2. **Decodability:** is JSON valid, encoding correct, payload parseable?
+3. **Schema/validation:** are required fields present, types valid, value ranges and lengths respected?
+4. **Authentication:** who is calling, are credentials valid and unexpired?
+5. **Authorization:** is that identity allowed to request shipment creation for this order/tenant?
+6. **Business preconditions:** is the order packed, is there no active shipment for this delivery, are warehouse and address valid?
 
-Thứ tự có thể thay đổi để tối ưu bảo mật và chi phí. Ví dụ nhiều hệ thống xác thực sớm trước khi đọc một body lớn; một gateway có thể kiểm tra giới hạn kích thước trước service.
+Ordering can be adjusted for security and cost. For instance, many systems authenticate early before reading large bodies; a gateway may enforce size caps before the service.
 
-### 6.2. Phân biệt lỗi kỹ thuật và lỗi nghiệp vụ
+### 6.2. Distinguishing technical errors from business errors
 
-| Tình huống | Phân loại | Phản hồi HTTP thường có thể xem xét |
+| Situation | Classification | HTTP responses typically considered |
 | --- | --- | --- |
-| JSON hỏng hoặc request không đúng định dạng | Không thể hiểu yêu cầu | `400 Bad Request`. |
-| Loại media không được hỗ trợ | Không thể giải mã theo hợp đồng | `415 Unsupported Media Type`. |
-| Thiếu/không hợp lệ thông tin xác thực | Chưa được xác thực | `401 Unauthorized`; lưu ý tên HTTP có thể gây hiểu nhầm. |
-| Có danh tính nhưng không được phép thực hiện | Không đủ quyền | `403 Forbidden`. |
-| Dữ liệu hợp cú pháp nhưng vi phạm validation nghiệp vụ | Không đáp ứng quy tắc nội dung | Có thể là `422 Unprocessable Content` hoặc mã được hợp đồng quy định. |
-| Yêu cầu xung đột với trạng thái hiện có | Conflict | `409 Conflict` khi phù hợp. |
-| Quá tải theo rate limit | Giới hạn tần suất | `429 Too Many Requests`. |
-| Server gặp sự cố không dự kiến | Lỗi phía server | `500 Internal Server Error` hoặc mã thích hợp khác. |
+| Malformed JSON or broken HTTP request | Cannot understand request | `400 Bad Request`. |
+| Unsupported media type | Cannot decode per contract | `415 Unsupported Media Type`. |
+| Missing/invalid authentication credentials | Unauthenticated | `401 Unauthorized`; note the HTTP name can be misleading. |
+| Valid identity, not permitted to act | Insufficient permissions | `403 Forbidden`. |
+| Syntactically valid data violating business rules | Content rules unmet | May be `422 Unprocessable Content` or a contract-specified code. |
+| Request conflicts with existing state | Conflict | `409 Conflict` when appropriate. |
+| Over rate limit | Rate limiting | `429 Too Many Requests`. |
+| Unexpected server failure | Server-side error | `500 Internal Server Error` or other appropriate code. |
 
-**Không có ánh xạ duy nhất từ mọi lỗi nghiệp vụ sang một mã HTTP.** Provider phải chọn mã phản ánh ngữ nghĩa, tài liệu hóa schema lỗi ổn định và cung cấp thông tin giúp consumer quyết định sửa dữ liệu, chờ, thử lại hay chuyển hỗ trợ.
+**There is no single universal mapping from every business error to one HTTP status.** Providers must choose semantically accurate codes, document a stable error schema, and provide details helping consumers fix data, wait, retry, or escalate.
 
-### 6.3. Ví dụ response khi từ chối do dữ liệu
+### 6.3. Example response on data rejection
 
 ```http
 HTTP/1.1 422 Unprocessable Content
@@ -223,46 +223,46 @@ Content-Type: application/problem+json
   "title": "Package information is invalid",
   "status": 422,
   "code": "INVALID_PACKAGE_WEIGHT",
-  "detail": "Trọng lượng kiện hàng phải lớn hơn 0.",
+  "detail": "Package weight must be greater than 0.",
   "requestId": "req-8245-01"
 }
 ```
 
-Đây là **schema lỗi minh họa** sử dụng media type Problem Details. Các trường mở rộng như `code` hoặc `requestId` cần được hợp đồng định nghĩa. Không trả stack trace, credential hoặc dữ liệu nhạy cảm trong thông báo lỗi.
+This is an **illustrative error schema** using the Problem Details media type. Extension fields like `code` or `requestId` must be defined in the contract. Never return stack traces, credentials, or sensitive data in error messages.
 
-## 7. Thực thi nghiệp vụ và tương tác với hệ thống phụ thuộc
+## 7. Executing business logic and interacting with dependent systems
 
-Sau validation, server vẫn chưa chắc đã hoàn tất yêu cầu. Service có thể phải:
+After validation, the server has not necessarily finished the request. The service may need to:
 
-- Đối chiếu ID đơn hàng và quyền của đối tác với nguồn tin cậy.
-- Kiểm tra khóa idempotency và trạng thái của ý định đã gửi trước đó.
-- Ghi hồ sơ yêu cầu vận đơn vào DB.
-- Đưa công việc vào hàng đợi để worker tạo vận đơn sau.
-- Gọi một dịch vụ khác, kiểm tra kết quả hoặc phối hợp nhiều trạng thái.
+- Verify order ID and partner permissions against a source of truth.
+- Check the idempotency key and state of prior matching intents.
+- Save the shipment request record in the DB.
+- Enqueue a task for a worker to create the shipment asynchronously.
+- Call another service, inspect results, or coordinate multiple states.
 
-Trong ví dụ đang xét, server cần xác định **đã tiếp nhận ở mức nào** trước khi trả `202`. Một hợp đồng đáng tin cậy có thể cam kết rằng khi trả `202`, yêu cầu và mã theo dõi đã được lưu bền vững để có thể tiếp tục xử lý. Nhưng **mã `202` tự nó không bảo đảm mức bền vững này**; phải có mô tả rõ trong hợp đồng và triển khai.
+In this example, the server must determine **at what level it accepted the request** before returning `202`. A reliable contract can commit that upon returning `202`, the request and tracking code are durably stored so processing can continue. However, **`202` itself does not guarantee this durability**; it must be explicitly documented and implemented.
 
-### 7.1. Ranh giới giao dịch không kéo dài tự động qua mạng
+### 7.1. Transaction boundaries do not automatically span the network
 
-Ví dụ một service ghi DB thành công rồi bị mất kết nối trước khi trả response. Bên gọi chỉ thấy timeout; **không thể kết luận DB chưa ghi**. Nếu service còn gọi một hệ thống khác, những hệ thống đó cũng có thể đã xử lý một phần.
+Suppose a service writes to its DB and loses the connection before replying. The caller sees only a timeout; **it cannot conclude the DB did not commit**. If the service also called external systems, those systems may have partially processed as well.
 
-Một transaction của DB chỉ bảo đảm điều đã được DB đó cam kết trong phạm vi của nó. Nó không tự bao trùm một request HTTP bên ngoài, message broker, email hay các DB độc lập. Những luồng nhiều bước cần trạng thái trung gian, outbox, xử lý bù hoặc đối soát theo nghiệp vụ.
+A DB transaction guarantees only what that DB committed within its own scope. It does not wrap outbound HTTP calls, message brokers, emails, or independent DBs. Multi-step flows require intermediate states, outboxes, compensation, or business reconciliation.
 
-### 7.2. Tác dụng phụ xảy ra trước hay sau response?
+### 7.2. Do side effects happen before or after the response?
 
-Có ba mô hình thường gặp:
+Three common models:
 
-| Mô hình | Response đầu tiên có thể nói gì? | Điều cần làm rõ |
+| Model | What can the first response state? | What to clarify |
 | --- | --- | --- |
-| **Đồng bộ hoàn tất** | `201 Created` khi tài nguyên thực sự đã tạo theo hợp đồng. | Tác dụng phụ nào đã được cam kết, có phiên bản/URI để đọc lại không? |
-| **Bất đồng bộ được tiếp nhận** | `202 Accepted` và `operationId` hoặc `statusUrl`. | Thời gian xử lý, trạng thái cuối, lỗi cuối, tra cứu và thông báo. |
-| **Thực hiện một phần nhiều bước** | Có thể trả trạng thái riêng của quy trình. | Những bước nào hoàn tất, có rollback/bù trừ không, dữ liệu có thể quan sát ở đâu? |
+| **Synchronous completion** | `201 Created` when the resource is genuinely created per contract. | Which side effects committed, and is there a version/URI to read back? |
+| **Asynchronous acceptance** | `202 Accepted` and `operationId` or `statusUrl`. | Processing time, terminal states, final errors, lookup, and notifications. |
+| **Multi-step partial execution** | May return process-specific state. | Which steps completed, rollback/compensation support, where state is observable? |
 
-Đừng viết `status: SUCCESS` trong body chỉ vì hệ thống đã đưa công việc vào queue. Hãy phân biệt `ACCEPTED` / `PROCESSING` / `SUCCEEDED` / `FAILED` hoặc những trạng thái tương đương được hai bên thống nhất.
+Never return `status: SUCCESS` in the body just because a task entered a queue. Distinguish `ACCEPTED` / `PROCESSING` / `SUCCEEDED` / `FAILED` or agreed equivalents.
 
-## 8. Server tạo HTTP response: status, header và body
+## 8. Server builds the HTTP response: status, headers, and body
 
-Nếu request hợp lệ và hồ sơ xử lý được ghi nhận theo hợp đồng, server tạo response:
+If the request is valid and the processing record is saved per contract, the server constructs the response:
 
 ```http
 HTTP/1.1 202 Accepted
@@ -278,200 +278,200 @@ X-Request-Id: req-8245-01
 }
 ```
 
-| Thành phần | Vai trò trong response |
+| Component | Role in response |
 | --- | --- |
-| **HTTP status** | Thông báo kết quả xử lý **của lần trao đổi HTTP** theo ngữ nghĩa được chuẩn và hợp đồng xác định. |
-| **Content-Type** | Cho biết dạng representation trong body trả về. |
-| **Location** | Có thể chỉ URI liên quan tài nguyên/điểm theo dõi theo quy ước API; ý nghĩa phụ thuộc status và hợp đồng. |
-| **Cache-Control** | Hướng dẫn các cache; với dữ liệu nhạy cảm/trạng thái không nên lưu tùy tiện, `no-store` là một lựa chọn. |
-| **X-Request-Id** | Giúp phía nhận và vận hành tìm trace/log của cuộc trao đổi này. |
-| **Body** | Mang ID, trạng thái, dữ liệu hoặc lỗi theo schema thống nhất. |
+| **HTTP status** | Reports the processing outcome **of this HTTP exchange** per standard and contract semantics. |
+| **Content-Type** | Declares the representation format of the returned body. |
+| **Location** | May point to a related resource/tracking URI per API convention; meaning depends on status and contract. |
+| **Cache-Control** | Guides caches; for sensitive/status data that should not be cached arbitrarily, `no-store` is an option. |
+| **X-Request-Id** | Helps receiver and operations locate logs/traces for this exchange. |
+| **Body** | Carries IDs, status, data, or errors per agreed schema. |
 
-`Content-Type` là thông tin **trong response**; `Accept` là yêu cầu lựa chọn dạng dữ liệu từ client. Hai header không thay thế nhau. Trong HTTP có các response không có body, chẳng hạn `204 No Content`; vì vậy client cần xử lý theo status và hợp đồng, không luôn giả định `response.json()` sẽ có JSON.
+`Content-Type` describes **what is in the response**; `Accept` expresses what format the client prefers. They do not replace each other. HTTP allows bodyless responses like `204 No Content`; therefore, clients must branch on status and contract rather than blindly calling `response.json()`.
 
-### 8.1. Một số status thường liên quan vòng đời
+### 8.1. Common lifecycle-related status codes
 
-| Status | Tình huống thường gặp | Cần hiểu đúng |
+| Status | Typical situation | Proper understanding |
 | --- | --- | --- |
-| `200 OK` | Trả kết quả truy vấn hoặc thao tác thành công có representation. | Xem schema để biết dữ liệu có phải kết quả nghiệp vụ cuối không. |
-| `201 Created` | Tài nguyên được tạo thành công. | Nên làm rõ URI/ID và trạng thái mới theo hợp đồng. |
-| `202 Accepted` | Tiếp nhận xử lý nhưng chưa nhất thiết hoàn tất. | Client cần cách theo dõi hoặc xác định kết quả cuối. |
-| `204 No Content` | Thành công nhưng không có nội dung phản hồi. | Không cố giải mã body JSON. |
-| `304 Not Modified` | Kết quả kiểm tra điều kiện cache: representation chưa đổi theo validator. | Không phải lỗi; thường không có body của representation. |
-| `400/401/403/404/409/422` | Các loại yêu cầu, quyền, tài nguyên hoặc trạng thái không phù hợp. | Phân loại dựa trên ngữ nghĩa, không dùng một mã cho mọi tình huống. |
-| `429 Too Many Requests` | Client vượt giới hạn đã áp dụng. | Cân nhắc `Retry-After` và backoff nếu hợp đồng hỗ trợ. |
-| `500 Internal Server Error` | Lỗi server không dự kiến. | Không chứng minh tác dụng phụ chưa xảy ra. |
-| `502 Bad Gateway` | Gateway nhận phản hồi upstream không hợp lệ hoặc gặp lỗi phía upstream theo xử lý gateway. | Có thể xảy ra sau khi upstream đã thực hiện một phần. |
-| `503 Service Unavailable` | Dịch vụ tạm không khả dụng. | Có thể kèm `Retry-After`; cần giới hạn retry. |
-| `504 Gateway Timeout` | Gateway chờ upstream quá hạn. | Không chứng minh upstream chưa xử lý hay đã rollback. |
+| `200 OK` | Returns query result or successful action with representation. | Check schema to see if data represents a terminal business state. |
+| `201 Created` | Resource created successfully. | Clarify new URI/ID and initial state per contract. |
+| `202 Accepted` | Accepted for processing, not necessarily finished. | Client needs a way to track or determine final outcome. |
+| `204 No Content` | Success with no response body. | Do not attempt to parse a JSON body. |
+| `304 Not Modified` | Conditional cache validation result: representation unchanged per validator. | Not an error; usually carries no representation body. |
+| `400/401/403/404/409/422` | Various invalid requests, auth, missing resources, or state conflicts. | Classify by semantics; do not reuse one code for everything. |
+| `429 Too Many Requests` | Client exceeded applied rate limit. | Consider `Retry-After` and backoff if contract supports it. |
+| `500 Internal Server Error` | Unexpected server failure. | Does not prove side effects did not happen. |
+| `502 Bad Gateway` | Gateway received invalid upstream reply or upstream failure per gateway logic. | May occur after upstream partially executed. |
+| `503 Service Unavailable` | Service temporarily unavailable. | May carry `Retry-After`; bound retries. |
+| `504 Gateway Timeout` | Gateway timed out waiting for upstream. | Does not prove upstream did not process or rolled back. |
 
-Không trộn lẫn **mã lỗi truyền tải** (ví dụ TLS thất bại), **mã HTTP** (ví dụ `503`) và **mã lỗi nghiệp vụ** trong body (ví dụ `INSUFFICIENT_STOCK`). Client có thể cần cả ba tầng để quyết định hành động.
+Never conflate **transport error codes** (e.g., TLS failure), **HTTP codes** (e.g., `503`), and **business error codes** in the body (e.g., `INSUFFICIENT_STOCK`). Clients may need all three layers to choose their next action.
 
-## 9. Response đi ngược qua mạng và được client xử lý
+## 9. Response travels back over the network and is handled by the client
 
-Server tạo được response chưa có nghĩa client đã nhận. Response còn có thể:
+Generating a response on the server does not guarantee the client receives it. The response still has to:
 
-1. Đi qua proxy/gateway, nơi có thể thêm header, nén hoặc áp chính sách.
-2. Được vận chuyển qua kết nối mạng đang hoạt động.
-3. Được thư viện client đọc phần đầu, sau đó đọc body theo cơ chế streaming/buffering phù hợp.
-4. Được ứng dụng kiểm tra status, Content-Type, schema và dữ liệu.
-5. Được chuyển thành hành vi nghiệp vụ: lưu `shipmentRequestId`, cập nhật trạng thái “đang xử lý”, tiếp tục polling hoặc đợi event.
+1. Traverse proxies/gateways, which may add headers, compress, or apply policies.
+2. Travel across an active network connection.
+3. Have headers read first by the client library, then body read via streaming/buffering.
+4. Be validated by the app for status, `Content-Type`, schema, and data.
+5. Trigger business updates: persist `shipmentRequestId`, set status to "processing," poll, or await events.
 
-### 9.1. Nhận header chưa đồng nghĩa đã đọc đủ body
+### 9.1. Receiving headers does not mean reading the full body
 
-Với response lớn hoặc streaming, client có thể nhận status và header trước khi tải xong body. Kết nối bị ngắt giữa chừng có thể khiến body JSON không đầy đủ hoặc file tải xuống bị thiếu. Vì vậy, các phép đo **time to first byte**, **thời gian nhận header**, **thời gian đọc hết body** và **thời gian parse** là những mốc khác nhau.
+For large or streaming responses, a client can receive status and headers before downloading the entire body. Dropping the connection mid-stream can yield incomplete JSON or truncated files. Thus **time to first byte**, **header receipt time**, **full body read time**, and **parse time** are separate milestones.
 
-Ứng dụng cần xử lý body bị cắt, sai Content-Type hoặc dữ liệu không khớp schema. Nhận `200 OK` ở header không bảo đảm ứng dụng đã có đủ dữ liệu hợp lệ để sử dụng.
+Applications must handle truncated bodies, wrong `Content-Type`, or schema mismatches. Receiving `200 OK` headers does not guarantee usable, valid data.
 
-### 9.2. “Client đã nhận response” vẫn khác “người dùng đã thấy”
+### 9.2. "Client received response" still differs from "user saw it"
 
-Sau khi client parse thành công, ứng dụng còn có thể phải cập nhật DB của chính nó, làm mới cache hoặc giao diện. Một API call thành công chưa chứng minh nhân viên kho đã thấy mã vận đơn. Nếu yêu cầu nghiệp vụ cần xác nhận hiển thị, phải định nghĩa thêm mốc quan sát ở client/UI, độc lập với mốc hoàn tất HTTP.
+Even after parsing succeeds, the app may need to update its own DB, refresh caches, or render UI. A successful API call does not prove warehouse staff saw the tracking number. If business requirements demand display confirmation, define an independent client/UI milestone separate from HTTP completion.
 
-## 10. Sơ đồ trình tự của một cuộc trao đổi
+## 10. Sequence diagram of a full exchange
 
-Sơ đồ tổng hợp các bước chính của **request–response đầu tiên** và ranh giới với xử lý bất đồng bộ tiếp theo:
+Combined diagram of the **initial request–response** and its boundary with subsequent async processing:
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor User as Nhân viên kho
+    actor User as Warehouse staff
     participant App as Order Service
-    participant Net as HTTP client / mạng
+    participant Net as HTTP client / network
     participant Edge as Gateway
     participant API as Shipping API
-    participant DB as CSDL / Queue
-    User->>App: Xác nhận đã đóng gói
-    App->>App: Chuẩn bị JSON, token, deadline, idempotency key
+    participant DB as DB / Queue
+    User->>App: Confirm packing complete
+    App->>App: Prepare JSON, token, deadline, idempotency key
     App->>Net: POST /v1/shipment-requests
-    Note over Net,Edge: DNS, kết nối, TLS (nếu cần)
+    Note over Net,Edge: DNS, connect, TLS (if needed)
     Net->>Edge: HTTP request
-    Edge->>Edge: Kiểm tra routing / giới hạn
-    Edge->>API: Chuyển request
-    API->>API: Parse, xác thực, phân quyền, validation
-    API->>DB: Lưu yêu cầu theo quy tắc idempotency
-    DB-->>API: Đã ghi nhận
+    Edge->>Edge: Check routing / limits
+    Edge->>API: Forward request
+    API->>API: Parse, auth, authorize, validate
+    API->>DB: Save request per idempotency rules
+    DB-->>API: Recorded
     API-->>Edge: 202 + requestId + PENDING
     Edge-->>Net: HTTP response
-    Net-->>App: Response đã nhận, parse thành công
-    App-->>User: Đang tạo vận đơn
-    Note over App,API: Kết quả cuối sẽ có trong lần trao đổi khác
-    App->>API: GET trạng thái theo requestId (sau đó)
-    API-->>App: SUCCEEDED + shipmentId (khi hoàn tất)
-    App-->>User: Hiển thị mã vận đơn
+    Net-->>App: Response received, parsed cleanly
+    App-->>User: Creating shipment
+    Note over App,API: Final result arrives in a separate exchange
+    App->>API: GET status by requestId (later)
+    API-->>App: SUCCEEDED + shipmentId (when finished)
+    App-->>User: Display shipment tracking ID
 ```
 
-Đây là **một hành trình hợp lệ theo giả định**. Nếu gateway từ chối token, service sẽ chưa được gọi. Nếu server đã lưu request nhưng response mất trên đường về, phía client có thể chỉ thấy timeout dù công việc đã được chấp nhận. Các nhánh lỗi phải được đưa vào thiết kế, không chỉ một đường thành công trong sơ đồ.
+This is one **valid hypothetical journey**. If the gateway rejects the token, the service is never called. If the server saves the request yet the response is lost on return, the client may see only a timeout even though the work was accepted. Error branches must be designed alongside the happy path.
 
-## 11. Ranh giới lỗi: điều gì có thể biết chắc?
+## 11. Failure boundaries: what can be known for sure?
 
-Một lỗi nhìn từ client cần được phân tích theo **điểm cuối mà ta có bằng chứng**.
+A failure seen from the client must be analyzed up to the **furthest point with positive evidence**.
 
-| Chặng lỗi | Client có thể quan sát | Điều có thể khẳng định | Điều **không** thể tự suy ra |
+| Failure stage | Client observation | What can be asserted | What **cannot** be inferred alone |
 | --- | --- | --- | --- |
-| DNS không phân giải | Lỗi tên miền, không có HTTP response. | Chưa có địa chỉ phù hợp để kết nối trong lần thử này. | API nghiệp vụ đang lỗi. |
-| Kết nối/TLS không thành công | Lỗi kết nối hoặc xác thực máy chủ. | Chưa có cuộc trao đổi HTTP hoàn chỉnh qua kết nối đó. | Mọi bản sao của request trong các lần retry đều chưa được xử lý. |
-| Gateway từ chối với response | HTTP `401`, `413`, `429`… | Tầng trả status đã ra quyết định theo chính sách của nó. | Service nghiệp vụ đã chạy; cần xem nguồn response. |
-| Service trả lỗi validation | HTTP `4xx` và body lỗi. | Server đã đọc đủ để đánh giá yêu cầu theo hợp đồng. | Có thể tự retry cùng payload mà không cần sửa lỗi. |
-| Service đang xử lý rồi timeout ở client | Timeout hoặc abort, không có response hoàn chỉnh. | Client không nhận kết quả trong hạn. | Provider chưa thực hiện thao tác, đã rollback hoặc chưa ghi DB. |
-| Gateway trả `504` | Response timeout do gateway. | Gateway không nhận kịp upstream trong hạn của nó. | Upstream chưa hoàn tất tác dụng phụ. |
-| Server trả `202` | HTTP response hợp lệ kèm ID. | Request đã được chấp nhận theo mức hợp đồng công bố. | Nghiệp vụ cuối đã thành công. |
-| Server trả `201` nhưng body bị ngắt | Có thể thấy status nhưng parse body lỗi. | Server đã phát status tạo thành công theo hợp đồng của nó. | Client đã có đủ mã/representation; cần đường tra cứu nếu thiếu. |
-| Client parse thành công nhưng cập nhật local thất bại | Ứng dụng log lỗi sau network. | Response đã tới ứng dụng. | Dữ liệu local/UI đã nhất quán với server. |
+| DNS unresolved | Domain error, no HTTP response. | No suitable address found to connect on this attempt. | Business API is down. |
+| Connect/TLS failed | Connection or server-auth error. | No complete HTTP exchange happened on that connection. | No retry copy was ever processed. |
+| Gateway rejected with response | HTTP `401`, `413`, `429`… | The status-emitting layer decided per its policy. | Business service ran; check response source. |
+| Service returned validation error | HTTP `4xx` and error body. | Server read enough to evaluate the request per contract. | Safe to retry the same payload unchanged. |
+| Service processing, client timed out | Timeout or abort, no complete response. | Client received no result within its deadline. | Provider did not act, rolled back, or wrote nothing to DB. |
+| Gateway returned `504` | Gateway timeout response. | Gateway got no upstream reply within its limit. | Upstream did not complete side effects. |
+| Server returned `202` | Valid HTTP response with ID. | Request accepted at the published contract level. | Final business outcome succeeded. |
+| Server returned `201` yet body severed | Saw status, body parse failed. | Server emitted creation status per its contract. | Client holds full ID/representation; needs lookup if missing. |
+| Client parsed OK, local save failed | App logged error post-network. | Response reached the app. | Local data/UI matches server state. |
 
-### 11.1. Tình huống nguy hiểm nhất: mất response sau khi ghi
+### 11.1. The most dangerous case: lost response after writing
 
-Giả định:
+Suppose:
 
 ```text
-10:00:00.000  Client gửi POST tạo yêu cầu vận đơn (khóa K).
-10:00:00.120  Provider nhận, kiểm tra, ghi nhận yêu cầu K.
-10:00:00.180  Provider phát HTTP 202 + requestId.
-10:00:00.190  Kết nối mạng bị cắt trước khi client nhận đủ response.
-10:00:02.000  Client hết hạn chờ và chỉ nhìn thấy timeout.
+10:00:00.000  Client sends POST to create shipment request (key K).
+10:00:00.120  Provider receives, validates, persists request K.
+10:00:00.180  Provider emits HTTP 202 + requestId.
+10:00:00.190  Network connection drops before client receives full response.
+10:00:02.000  Client wait expires and client sees only a timeout.
 ```
 
-Từ phía client: **không biết** server đã làm gì. Từ phía provider: yêu cầu K đã được ghi nhận. Nếu client tạo khóa K2 và gửi một yêu cầu nghiệp vụ mới, có nguy cơ tạo trùng. Cách đúng phụ thuộc hợp đồng: gửi lại **cùng ý định và khóa K**, hoặc tra cứu theo mã nghiệp vụ ổn định, hoặc đối soát trước khi tiếp tục.
+From the client's view: **unknown** what the server did. From the provider's view: request K is recorded. If the client invents key K2 and submits a new business request, duplicates can occur. The right action depends on contract: resend **same intent and key K**, look up by stable business key, or reconcile before proceeding.
 
-### 11.2. Client hủy request có hủy được nghiệp vụ không?
+### 11.2. Does canceling the request on the client cancel business work?
 
-`AbortController`, đóng trình duyệt, mất mạng hoặc timeout ở proxy có thể ngừng chờ response và cắt một phần truyền dữ liệu. **Chúng không tự rollback một transaction đã commit hoặc ngừng worker đã nhận việc**. Nếu nghiệp vụ cần hủy thật sự, phải có thao tác hủy riêng và quy tắc chấp nhận hủy theo trạng thái hiện tại.
+`AbortController`, closing a browser tab, network loss, or proxy timeouts stop waiting for the response and sever transport. **They do not automatically roll back committed transactions or stop workers that accepted jobs.** Genuine business cancellation requires a dedicated cancel operation and state-based acceptance rules.
 
-## 12. Timeout là ngân sách thời gian của nhiều chặng
+## 12. Timeouts as a multi-hop time budget
 
-Một cuộc gọi có thể tiêu tốn thời gian ở DNS, mở kết nối, TLS, upload request, chờ service xử lý, nhận response và parse body. Khi có proxy hay downstream API, mỗi lớp có thể áp timeout riêng.
+A call consumes time in DNS, connecting, TLS, uploading the request, waiting for service processing, receiving the response, and parsing the body. With proxies or downstream APIs, each layer can enforce its own timeout.
 
-| Loại giới hạn | Nó theo dõi điều gì? | Hệ quả nếu vượt |
+| Limit type | What does it track? | Consequence if exceeded |
 | --- | --- | --- |
-| **Connect timeout** | Thời gian để thiết lập kết nối theo client/thư viện. | Có thể chưa gửi được request qua kết nối đó. |
-| **TLS handshake timeout** | Thời gian hoàn thành bắt tay bảo mật, nếu được cấu hình riêng. | Kết nối bảo mật chưa sẵn sàng. |
-| **Read / response timeout** | Thời gian chờ phản hồi hoặc dữ liệu, theo cách thư viện định nghĩa. | Không nhận đủ response trong hạn; server có thể đã xử lý. |
-| **Total deadline** | Tổng thời gian client sẵn sàng dành cho cuộc trao đổi hoặc cả chuỗi retry. | Client ngừng chờ; không nói lên kết quả nghiệp vụ cuối. |
-| **Gateway/upstream timeout** | Thời gian proxy chờ service phía sau. | Proxy có thể trả `504` hoặc đóng kết nối theo cấu hình. |
-| **Business deadline** | Hạn để tác vụ nghiệp vụ hoàn tất theo yêu cầu. | Có thể chuyển trạng thái trễ hạn, xử lý lỗi/bù trừ hoặc đối soát. |
+| **Connect timeout** | Time to establish a connection per client/library. | May not have sent the request over that connection. |
+| **TLS handshake timeout** | Time to finish secure handshake, if configured separately. | Secure channel not ready. |
+| **Read / response timeout** | Time waiting for reply or data per library definition. | Complete response not received on time; server may already have processed. |
+| **Total deadline** | Overall time client allocates to an exchange or retry chain. | Client stops waiting; reveals nothing about final business state. |
+| **Gateway/upstream timeout** | Time proxy waits on backend service. | Proxy may return `504` or close connection per config. |
+| **Business deadline** | Deadline for business task completion per requirements. | May trigger expired state, error/compensation handling, or reconciliation. |
 
-**Không có cấu hình “timeout = 5 giây” tự động áp dụng đồng nhất cho mọi thư viện**. Một số thư viện chỉ giới hạn thời gian chờ đọc, một số hỗ trợ tổng deadline, và vài tầng có thể tiếp tục công việc sau khi client hết hạn. Đội thiết kế phải tài liệu hóa tầng nào áp hạn nào.
+**No universal "timeout = 5 seconds" applies identically across every library.** Some libraries bound only read gaps, some support overall deadlines, and some layers continue working after the client expires. Engineering teams must document which layer enforces which limit.
 
-### 12.1. Ví dụ ngân sách thời gian
+### 12.1. Example time budget
 
-Giả sử một hành trình người dùng có ngân sách **3 giây** cho lần trao đổi ban đầu (số liệu **chỉ minh họa**, chưa phải SLO). Nếu gọi thêm API phụ thuộc, phải chừa thời gian cho kết nối, xử lý và trả response. Không thể cấp cho mỗi downstream timeout 3 giây rồi kỳ vọng cả chuỗi vẫn dưới 3 giây.
+Suppose a user journey has a **3-second** budget for the initial exchange (**illustrative only**, not an SLO). Calling dependent APIs must leave time for connections, processing, and returning the response. You cannot give every downstream a 3-second timeout and expect the whole chain to stay under 3 seconds.
 
-Với hai bước tuần tự có độ trễ `L1` và `L2`, thời gian thực tế xấp xỉ:
+With two sequential steps of latencies `L1` and `L2`, actual duration is roughly:
 
 \[
 L_{\mathrm{total}} = L_{\mathrm{client}} + L_{\mathrm{network}} + L_{\mathrm{gateway}} + L_1 + L_2 + L_{\mathrm{return}}
 \]
 
-Cần cộng cả overhead đo/parse và thời gian chờ hàng đợi khi đáng kể. Nếu có nhiều lời gọi song song, tổng thời gian thường phụ thuộc nhánh chậm nhất cộng phần xử lý khác; không đơn giản là tổng các lời gọi. Chính sách timeout, retry và caching cần phục vụ **ngân sách đầu cuối**, không chỉ tối ưu từng service riêng lẻ.
+Include parse/measurement overhead and queue waits when significant. With parallel calls, total time usually tracks the slowest branch plus overhead rather than summing all calls. Timeout, retry, and caching policies must serve the **end-to-end budget**, not merely optimize isolated services.
 
-### 12.2. Retry đúng cách
+### 12.2. Retrying properly
 
-Retry chỉ nên áp dụng khi có lý do lỗi có thể phục hồi, trong giới hạn thời gian và tải cho phép:
+Retry only when errors may be recoverable, within allowed time and load limits:
 
-- **GET** thường có ngữ nghĩa an toàn về tác dụng phụ theo HTTP, nhưng vẫn cần giới hạn retry để không gây quá tải hoặc vượt rate limit.
-- **POST có tác dụng phụ** phải có hợp đồng idempotency, tra cứu kết quả hoặc quy tắc khác bảo đảm gửi lại an toàn; không retry mù quáng sau mọi timeout.
-- Lỗi **validation hoặc không đủ quyền** thường cần sửa dữ liệu/credential trước khi thử lại.
-- Với `429` hoặc `503`, xem hướng dẫn `Retry-After` nếu được gửi và áp dụng chính sách backoff phù hợp.
-- Retry nên có **backoff, jitter, số lần tối đa, tổng deadline và khả năng dừng khi kết quả cuối đã rõ**.
+- **`GET`** generally has safe side-effect semantics in HTTP, yet retries must still be bounded to avoid overload or rate limits.
+- **`POST` with side effects** must have an idempotency contract, result lookup, or other mechanism ensuring safe resends; never blindly retry after every timeout.
+- **Validation or permission failures** usually require fixing data/credentials before trying again.
+- For **`429`** or **`503`**, check `Retry-After` if present and apply appropriate backoff.
+- Retries need **backoff, jitter, max attempts, overall deadline, and stopping once final outcome is known**.
 
-Nếu nhiều lớp cùng tự động retry (SDK, gateway, service), số lần gọi tới downstream có thể tăng mạnh. Cần phối hợp chính sách giữa các tầng.
+If multiple layers auto-retry simultaneously (SDK, gateway, service), downstream call volume can surge sharply. Coordinate policies across layers.
 
-## 13. Idempotency: giữ nguyên ý định qua nhiều lần gửi
+## 13. Idempotency: preserving intent across multiple submissions
 
-**Idempotency** trong bối cảnh một thao tác nghiệp vụ là bảo đảm việc gửi lại cùng yêu cầu theo quy tắc đã thống nhất **không tạo thêm tác dụng phụ không mong muốn**. Phải phân biệt:
+**Idempotency** in a business operation guarantees that resending the same request under agreed rules **does not create unwanted additional side effects**. Distinguish:
 
-- **Idempotent theo HTTP**: ví dụ `PUT` và `DELETE` được định nghĩa là idempotent theo ngữ nghĩa method, nhưng response của các lần gọi không nhất thiết giống nhau và ứng dụng vẫn cần kiểm soát cạnh tranh.
-- **Idempotent theo nghiệp vụ**: một API tạo vận đơn dùng `POST` có thể hỗ trợ khóa idempotency, nhờ đó gửi lại cùng ý định không tạo thêm vận đơn. Đây là **cam kết ứng dụng**, không phải bảo đảm mặc định của mọi `POST`.
+- **HTTP-idempotent:** e.g., `PUT` and `DELETE` are defined idempotent by method semantics, though responses across calls need not match and apps still manage concurrency.
+- **Business-idempotent:** a shipment-creation `POST` API can support idempotency keys so resending the same intent creates no extra shipments. This is an **application guarantee**, not a default property of every `POST`.
 
-Ví dụ:
+Example:
 
 ```text
-Lần 1: POST /v1/shipment-requests
-        Idempotency-Key: shipment-attempt-8245
-        → Provider ghi nhận yêu cầu, response bị mất.
+Attempt 1: POST /v1/shipment-requests
+           Idempotency-Key: shipment-attempt-8245
+           → Provider records request; response is lost.
 
-Lần 2: POST /v1/shipment-requests
-        Idempotency-Key: shipment-attempt-8245
-        → Provider trả kết quả của cùng ý định theo hợp đồng.
+Attempt 2: POST /v1/shipment-requests
+           Idempotency-Key: shipment-attempt-8245
+           → Provider returns outcome of same intent per contract.
 ```
 
-Những câu hỏi phải chốt:
+Questions to finalize:
 
-1. Khóa áp dụng theo consumer, tenant, loại tài nguyên hay phạm vi nào?
-2. Khóa tồn tại bao lâu; sau khi hết hạn, gửi lại có thể tạo ý định mới không?
-3. Nếu cùng khóa nhưng payload khác, hệ thống trả lỗi gì?
-4. Nếu lần đầu còn đang xử lý, lần sau nhận trạng thái nào?
-5. Nếu phản hồi đầu bị mất, có thể tra cứu theo mã yêu cầu bền vững không?
-6. Nếu đơn có **nhiều lần giao hợp lệ**, cách phân biệt từng `shipmentAttemptId` là gì?
+1. Does the key scope to consumer, tenant, resource type, or another boundary?
+2. How long does the key persist; after expiration, could resending create a new intent?
+3. If the same key arrives with a different payload, what error does the system return?
+4. If the first attempt is still in progress, what status does a subsequent call get?
+5. If the first reply was lost, can the client query by a durable request ID?
+6. If an order legitimately has **multiple deliveries**, how is each `shipmentAttemptId` distinguished?
 
-**`X-Request-Id`, trace ID và khóa idempotency không phải một**. Request ID thường đổi theo từng lần gửi và giúp truy vết; khóa idempotency phải giữ ổn định cho cùng ý định nghiệp vụ theo hợp đồng.
+**`X-Request-Id`, trace IDs, and idempotency keys are not the same thing.** Request IDs normally change per attempt to aid tracing; idempotency keys stay constant for the same business intent per contract.
 
-## 14. Những vòng đời request–response không nhất thiết sửa dữ liệu
+## 14. Request–response lifecycles that do not necessarily mutate data
 
-Không phải API nào cũng là `POST`. Một lời gọi tra cứu cũng có vòng đời tương tự: xây request, kết nối, định tuyến, xác thực, đọc dữ liệu, tạo response, parse và hiển thị. Nhưng ngữ nghĩa an toàn, cache và điều kiện đọc có thể khác.
+Not every API is a `POST`. A lookup call shares a similar lifecycle: build request, connect, route, authenticate, read data, build response, parse, and display. However, safety, caching, and read consistency semantics can differ.
 
-### 14.1. Ví dụ GET và caching có điều kiện
+### 14.1. Example GET and conditional caching
 
-Client truy vấn trạng thái vận đơn:
+A client queries shipment status:
 
 ```http
 GET /v1/shipments/ship-501 HTTP/1.1
@@ -480,7 +480,7 @@ Authorization: Bearer <access-token>
 Accept: application/json
 ```
 
-Một response có thể là:
+A response might be:
 
 ```http
 HTTP/1.1 200 OK
@@ -495,7 +495,7 @@ Cache-Control: private, max-age=30
 }
 ```
 
-Nếu client có validator phù hợp, nó có thể gửi:
+If the client holds a valid validator, it can send:
 
 ```http
 GET /v1/shipments/ship-501 HTTP/1.1
@@ -503,192 +503,192 @@ Host: shipping.example.test
 If-None-Match: "shipment-501-repr-v17"
 ```
 
-Khi điều kiện khớp và representation được xác định là chưa thay đổi, server có thể trả `304 Not Modified` mà không gửi lại representation. Đây là **phản hồi kiểm tra điều kiện**, không phải lỗi nghiệp vụ.
+When conditions match and the representation is unchanged, the server may return `304 Not Modified` without resending the representation. This is a **conditional validation reply**, not a business error.
 
-Ví dụ này dùng cache riêng trong thời gian ngắn **chỉ để minh họa**. Với trạng thái vận chuyển hoặc dữ liệu nhạy cảm, cần lựa chọn `Cache-Control` theo độ mới yêu cầu, phạm vi người dùng, quyền truy cập và nguy cơ chia sẻ dữ liệu. `ETag` là validator của representation HTTP; **không tự đồng nhất** với version nghiệp vụ trừ khi provider định nghĩa rõ.
+This example uses short-lived private caching **for illustration only**. For shipment statuses or sensitive data, pick `Cache-Control` based on required freshness, user scope, permissions, and data-sharing risks. `ETag` is an HTTP representation validator; **do not equate it automatically** with business version unless explicitly defined by the provider.
 
-### 14.2. Kết quả đọc có thể cũ hơn nguồn
+### 14.2. Read results may lag behind the source
 
-API `GET` có thể đọc từ cache hoặc read replica. Việc client nhận `200 OK` không chứng minh đã đọc trạng thái cập nhật mới nhất tại nguồn nếu hợp đồng không cam kết điều đó. Nếu một thao tác ghi vừa hoàn tất và người dùng cần đọc thấy thay đổi của chính mình, phải thống nhất bảo đảm **read your writes** hoặc đường đọc phù hợp.
+A `GET` API may read from a cache or read replica. Receiving `200 OK` does not prove the client read the latest committed state at the source unless the contract guarantees it. If a write just finished and the user needs to see their own change, agree on a **read-your-writes** guarantee or suitable read path.
 
-## 15. Bảo mật xuyên suốt vòng đời
+## 15. Security throughout the lifecycle
 
-Một request đi qua nhiều ranh giới tin cậy. Bảo mật không chỉ là đặt token trong header.
+A request crosses multiple trust boundaries. Security is more than placing a token in a header.
 
-| Giai đoạn | Yêu cầu bảo mật cần cân nhắc |
+| Stage | Security considerations |
 | --- | --- |
-| **Tạo request** | Không đặt token bí mật hoặc dữ liệu nhạy cảm trong URL; giới hạn dữ liệu cần gửi, kiểm tra nguồn input. |
-| **Kết nối** | Dùng TLS hợp lệ với kiểm tra chứng thư/tên máy chủ; quản trị CA và cấu hình kênh nội bộ phù hợp. |
-| **Gateway** | Áp chính sách truy cập, giới hạn kích thước/tần suất và chỉ tin header từ proxy được xác định. |
-| **Service** | Xác thực danh tính, phân quyền theo đối tượng/tenant, chống lộ dữ liệu qua lỗi hoặc response. |
-| **Lưu trữ/queue** | Chỉ lưu dữ liệu cần thiết, kiểm soát quyền truy cập, thời hạn lưu và xử lý thông tin cá nhân theo yêu cầu áp dụng. |
-| **Log/trace** | Ghi ID tương quan, trạng thái và thời gian; tránh ghi access token, bí mật hoặc toàn bộ body nhạy cảm. |
-| **Response** | Trả dữ liệu đúng quyền, đúng Content-Type và cache policy; không để response của tenant này lộ sang tenant khác. |
+| **Building request** | Never place secret tokens or sensitive data in URLs; minimize sent fields, validate input sources. |
+| **Connection** | Use valid TLS with certificate/hostname checks; manage CAs and secure internal channels properly. |
+| **Gateway** | Enforce access policies, size/rate limits, and trust headers only from identified proxies. |
+| **Service** | Authenticate identity, authorize per object/tenant, prevent data leaks in errors or responses. |
+| **Storage/queue** | Persist only needed data, control access, enforce retention, handle personal data per applicable requirements. |
+| **Logs/traces** | Log correlation IDs, statuses, and timings; avoid logging access tokens, secrets, or full sensitive bodies. |
+| **Response** | Return only authorized data, accurate `Content-Type` and cache policy; never leak one tenant's response to another. |
 
-Không nên tắt xác thực TLS hoặc bỏ qua phân quyền chỉ để request “chạy được”. Nếu một API hỗ trợ thao tác thay mặt người dùng, cần xác định danh tính dịch vụ, người được đại diện và quyền ủy quyền tương ứng.
+Never disable TLS verification or skip authorization just to make requests "work." If an API supports acting on behalf of a user, identify both the calling service, the represented user, and corresponding delegated permissions.
 
-## 16. Quan sát cuộc trao đổi bằng log, metric và trace
+## 16. Observing the exchange via logs, metrics, and traces
 
-Để hiểu request mất thời gian ở đâu và lỗi xảy ra chặng nào, các nhóm cần **bằng chứng liên kết theo một cuộc trao đổi**.
+To understand where time was spent and which hop failed, teams need **evidence linked to a single exchange**.
 
-### 16.1. Ba lớp quan sát
+### 16.1. Three observability pillars
 
-| Tín hiệu | Câu hỏi trả lời | Ví dụ |
+| Signal | Question answered | Examples |
 | --- | --- | --- |
-| **Log** | Một lần gọi đã qua bước nào, lỗi gì? | Request ID, method, route dạng mẫu, status, mã lỗi nghiệp vụ. |
-| **Metric** | Tần suất, tỷ lệ lỗi và phân bố độ trễ thay đổi thế nào? | Request per second, `4xx/5xx`, p95/p99 latency, timeout, backlog. |
-| **Distributed trace** | Một request đi qua gateway, service và downstream thế nào? | Span tại gateway, xử lý validation, gọi DB và gọi API phụ thuộc. |
+| **Logs** | Which steps did a single call traverse, and what failed? | Request ID, method, parameterized route, status, business error code. |
+| **Metrics** | How are throughput, error rates, and latency distributions changing? | Requests per second, `4xx/5xx`, p95/p99 latency, timeouts, backlog. |
+| **Distributed traces** | How did a request flow across gateway, service, and downstream? | Gateway span, validation work, DB calls, and dependent API calls. |
 
-Có thể dùng quy ước trace context được hỗ trợ giữa các dịch vụ, ví dụ header `traceparent`. Nhưng mọi hệ thống phải có cấu hình tin cậy, sampling và chính sách ẩn dữ liệu phù hợp. Một mã trace **không thay thế** mã ý định nghiệp vụ, và việc tạo ID tương quan không tự bảo đảm đã tìm được tác dụng phụ bị mất response.
+Standardized trace context conventions such as `traceparent` can be used across services. Every system still needs trusted config, sampling, and data-redaction policies. A trace ID **does not replace** a business intent ID, and generating correlation IDs alone does not find lost-response side effects.
 
-### 16.2. Mốc thời gian nên đo
+### 16.2. Timing milestones to measure
 
-Tùy hạ tầng, có thể đo:
+Depending on infrastructure, measure:
 
-- **Client total latency:** từ lúc khởi tạo lời gọi đến khi nhận/đọc đủ response hoặc tới deadline.
-- **DNS/connect/TLS timing:** khi thư viện và hệ điều hành có cung cấp dữ liệu.
-- **Gateway latency:** thời gian gateway xử lý/chờ upstream.
-- **Service processing time:** thời gian service nhận, xác thực, validation, gọi downstream và tạo response.
-- **Downstream latency:** từng DB/query hoặc API phụ thuộc.
-- **Time to first byte:** thời gian tới byte đầu response, khi đo được.
-- **Business completion latency:** với `202`, từ lúc yêu cầu được chấp nhận đến khi worker có kết quả cuối.
+- **Client total latency:** from initiating the call until full response receipt/read or deadline.
+- **DNS/connect/TLS timing:** when provided by library and OS.
+- **Gateway latency:** time gateway spent processing/waiting upstream.
+- **Service processing time:** time service spent receiving, authenticating, validating, calling downstream, and building response.
+- **Downstream latency:** individual DB queries or dependent API calls.
+- **Time to first byte:** time until first byte of response, when measurable.
+- **Business completion latency:** for `202`, from acceptance until the worker reaches a terminal outcome.
 
-**Không cộng vô điều kiện thời gian ở nhiều lớp** vì có thể đo các khoảng trùng nhau hoặc có thao tác song song. Đặt định nghĩa mốc bắt đầu/kết thúc và dùng cùng phương pháp đo khi so sánh.
+**Do not blindly sum timings across layers** because intervals can overlap or run in parallel. Define start/end milestones and use consistent measurement methods when comparing.
 
-### 16.3. Ví dụ timeline cho một lời gọi
+### 16.3. Example timeline for a call
 
-Số liệu bên dưới **giả định**:
+Values below are **fictional**:
 
-| Mốc | Thời gian tính từ lúc client bắt đầu | Điều xảy ra |
+| Milestone | Elapsed from client start | What happens |
 | --- | ---: | --- |
-| T0 | 0 ms | Ứng dụng tạo yêu cầu và bắt đầu gọi. |
-| T1 | 25 ms | Có kết nối bảo mật sẵn sàng sau các bước cần thiết. |
-| T2 | 45 ms | Gateway nhận request. |
-| T3 | 65 ms | Service qua xác thực và validation. |
-| T4 | 145 ms | Service lưu yêu cầu vào nơi tiếp nhận theo hợp đồng. |
-| T5 | 165 ms | Server phát response `202`. |
-| T6 | 200 ms | Client đọc đủ response và lấy `requestId`. |
-| T7 | 2.300 ms | Worker hoàn tất tạo vận đơn; kết quả có thể tra cứu. |
+| T0 | 0 ms | Application builds request and initiates call. |
+| T1 | 25 ms | Secure connection ready after setup steps. |
+| T2 | 45 ms | Gateway receives request. |
+| T3 | 65 ms | Service finishes auth and validation. |
+| T4 | 145 ms | Service durably records request per contract. |
+| T5 | 165 ms | Server emits `202` response. |
+| T6 | 200 ms | Client finishes reading response and extracts `requestId`. |
+| T7 | 2,300 ms | Worker finishes creating shipment; result queryable. |
 
-**Độ trễ HTTP ban đầu** ở ví dụ là 200 ms; **thời gian nghiệp vụ hoàn tất** là 2.300 ms kể từ T0. Không được báo “API xử lý xong trong 200 ms” nếu mục tiêu nghiệp vụ là vận đơn đã tồn tại. Tùy hợp đồng, phản hồi nhanh và kết quả cuối đều cần có chỉ tiêu riêng.
+**Initial HTTP latency** here is 200 ms; **business completion latency** is 2,300 ms from T0. Never report "API finished in 200 ms" if the business goal is an existing shipment. Depending on contract, fast reply and final completion each need separate targets.
 
-### 16.4. Nên ghi lại điều gì khi có sự cố?
+### 16.4. What should be recorded during an incident?
 
-Một hồ sơ hỗ trợ tối thiểu có thể gồm mã ý định `shipmentRequestId`, request ID của từng lần thử, trace ID, thời điểm gửi/nhận, status HTTP hoặc lỗi truyền tải, trạng thái nghiệp vụ cuối, mã lỗi và các mốc cập nhật. Lưu ý **chỉ ghi dữ liệu cần thiết**, hạn chế lộ thông tin cá nhân và token.
+A minimal support record may include `shipmentRequestId` intent ID, per-attempt request IDs, trace ID, send/receive timestamps, HTTP status or transport error, final business status, error codes, and update milestones. Remember to **record only necessary data**, limiting exposure of personal info and tokens.
 
-## 17. Tương thích hợp đồng qua từng chặng
+## 17. Contract compatibility across every hop
 
-Kể cả khi transport và kết nối hoạt động tốt, consumer có thể lỗi vì **hợp đồng dữ liệu thay đổi**:
+Even when transport and connectivity work cleanly, consumers can fail due to **data contract changes**:
 
-- Client gửi enum `serviceLevel` mà server chưa hỗ trợ.
-- Server đổi một trường từ chuỗi sang số, khiến parser của client lỗi.
-- Response chuyển từ `201 Created` hoàn tất sang `202 Accepted` bất đồng bộ mà consumer vẫn hiển thị thành công ngay.
-- Provider thêm trạng thái `ON_HOLD` khiến consumer cũ không có nhánh xử lý.
-- Gateway thay đổi schema lỗi hoặc chính sách cache mà consumer đang phụ thuộc.
+- Client sends a `serviceLevel` enum value the server does not yet support.
+- Server changes a field from string to number, breaking the client parser.
+- Response switches from synchronous `201 Created` to asynchronous `202 Accepted` while consumers still show instant success.
+- Provider adds an `ON_HOLD` status that older consumers lack a branch to handle.
+- Gateway changes error schema or cache policy that consumers depend on.
 
-Khi version API thay đổi, cần xét **cả cấu trúc request/response và ngữ nghĩa vòng đời**: lúc nào request được chấp nhận, lúc nào có kết quả cuối, các mã lỗi nào có thể retry, thời hạn idempotency, quyền truy cập và tính mới của dữ liệu.
+When API versions change, evaluate **both request/response structures and lifecycle semantics**: when a request counts as accepted, when final results arrive, which errors are retryable, idempotency windows, permissions, and data freshness.
 
-Tài liệu hợp đồng có thể bao gồm **OpenAPI**, ví dụ HTTP, schema, mã lỗi, idempotency, hướng dẫn timeout, quy tắc version và bộ kiểm thử consumer–provider. Một đặc tả chỉ có tên endpoint và JSON trường là chưa đủ để điều phối hành trình qua mạng đáng tin cậy.
+Contract documentation may include **OpenAPI**, HTTP examples, schemas, error codes, idempotency, timeout guidance, versioning rules, and consumer–provider contract tests. A spec listing only endpoint names and JSON fields is insufficient to coordinate reliable network journeys.
 
-## 18. Hướng dẫn đọc một lần gọi thực tế
+## 18. Guide to reading a real call
 
-Khi điều tra lỗi tích hợp, nên lần lượt hỏi:
+When investigating an integration error, ask in order:
 
-1. **Ý định nghiệp vụ là gì?** Query hay command? Có tác dụng phụ không? Định danh ý định nào cần giữ qua retry?
-2. **Client đã gửi gì?** Method, route, query, header, Content-Type, body, credential và deadline có đúng hợp đồng?
-3. **Đã hình thành kết nối chưa?** Có lỗi DNS/TLS/kết nối, hay đã có HTTP response?
-4. **Ai phát response?** Gateway hay service nghiệp vụ? Có ID/trace/log nào xác nhận?
-5. **Yêu cầu đã được chấp nhận ở mức nào?** Parse/validation, xác thực, ghi bền vững, hoặc xử lý nghiệp vụ hoàn tất?
-6. **Response gồm gì?** Status, header, body có đúng schema và ngữ nghĩa không? Client đã đọc đủ/parse được chưa?
-7. **Nếu response không đến thì sao?** Có thể tra cứu theo ID? Retry cùng khóa có an toàn? Có cần đối soát?
-8. **Người dùng cần nhìn thấy gì?** Kết quả HTTP, trạng thái trung gian hay kết quả nghiệp vụ cuối?
+1. **What is the business intent?** Query or command? Does it have side effects? Which intent ID must persist across retries?
+2. **What did the client send?** Do method, route, query, headers, `Content-Type`, body, credentials, and deadline match the contract?
+3. **Was a connection formed?** Was there a DNS/TLS/connect failure, or did an HTTP response arrive?
+4. **Who emitted the response?** Gateway or business service? Do IDs/traces/logs confirm?
+5. **How far was the request accepted?** Parsing/validation, auth, durable persistence, or full business completion?
+6. **What did the response contain?** Do status, headers, and body match schema and semantics? Did the client finish reading/parsing?
+7. **What if no response arrived?** Can it be looked up by ID? Is retrying the same key safe? Is reconciliation needed?
+8. **What should the user see?** HTTP outcome, intermediate state, or final business outcome?
 
-### 18.1. Một số lỗi thường gặp
+### 18.1. Common pitfalls
 
-| Sai lầm | Hệ quả | Cách tránh |
+| Mistake | Consequence | How to avoid |
 | --- | --- | --- |
-| “HTTP status 200/201/202 đều là thành công cuối” | UI và quy trình tiếp tục quá sớm. | Giải thích riêng kết quả giao thức và kết quả nghiệp vụ. |
-| “Timeout = chưa chạy” | Retry command tạo trùng tác dụng phụ. | Dùng khóa idempotency, tra cứu kết quả, đối soát. |
-| Chỉ đặt timeout cho downstream, không có tổng deadline | Chuỗi gọi vượt thời gian người dùng chấp nhận. | Thiết kế ngân sách đầu cuối và chính sách retry. |
-| Tưởng lỗi DNS là `500` | Chẩn đoán sai và đổ lỗi không đúng tầng. | Phân loại transport exception và HTTP response. |
-| Bỏ qua phân quyền vì gateway đã xác thực | Tenant có thể đọc/ghi dữ liệu của nhau. | Phân quyền ở hệ thống có thẩm quyền về tài nguyên. |
-| Ghi toàn bộ request/response vào log | Có thể lộ token và dữ liệu cá nhân. | Chỉ log metadata và mã tương quan cần thiết. |
-| Client luôn gọi `response.json()` | Lỗi với `204`, body rỗng hoặc trả không đúng Content-Type. | Xử lý theo status, schema, Content-Type và kích thước body. |
-| Không phân biệt độ trễ HTTP và độ trễ nghiệp vụ | Đánh giá sai hiệu năng của API bất đồng bộ. | Đo riêng mốc tiếp nhận và kết quả cuối. |
-| Lấy `X-Request-Id` làm khóa chống trùng | Retry tạo ID mới dẫn đến lệnh mới ngoài ý muốn. | Định nghĩa idempotency theo ý định nghiệp vụ. |
-| Coi nhận header là đọc đủ nội dung | Dữ liệu lỗi khi body bị cắt giữa chừng. | Kiểm tra tải body và parse thành công. |
+| "HTTP 200/201/202 all mean final success" | UI and workflows advance too early. | Interpret protocol outcome and business outcome separately. |
+| "Timeout = never ran" | Retrying commands duplicates side effects. | Use idempotency keys, result lookups, reconciliation. |
+| Setting downstream timeouts only, no overall deadline | Call chain exceeds user-acceptable wait time. | Design end-to-end time budgets and retry policies. |
+| Assuming DNS failure is `500` | Misdiagnosis and blaming the wrong layer. | Separate transport exceptions from HTTP responses. |
+| Skipping authorization because gateway authenticated | Tenants can read/write each other's data. | Enforce authorization at the resource-authoritative system. |
+| Logging full requests/responses | May leak tokens and personal data. | Log only needed metadata and correlation IDs. |
+| Client always calls `response.json()` | Breaks on `204`, empty bodies, or non-JSON replies. | Branch on status, schema, `Content-Type`, and body size. |
+| Conflating HTTP latency with business latency | Misjudges performance of async APIs. | Measure acceptance and final completion separately. |
+| Using `X-Request-Id` as deduplication key | Retries generate new IDs, causing unintended new commands. | Define idempotency by business intent. |
+| Treating received headers as complete content | Data breaks when bodies truncate mid-transfer. | Verify full body download and valid parsing. |
 
-## 19. Bài thực hành: lần theo request–response khi cấp chứng chỉ
+## 19. Hands-on exercise: tracing a request–response for certificate issuance
 
-**Bối cảnh:** Nền tảng học trực tuyến gọi API của dịch vụ chứng chỉ khi học viên hoàn thành khóa. Việc tạo PDF mất vài giây, nên dịch vụ trả ngay `202 Accepted` cùng `issuanceRequestId`. Nền tảng học thỉnh thoảng hết hạn chờ hoặc gặp `503`; học viên đôi khi nhấn lại nút “Cấp chứng chỉ”. Hệ thống chỉ được phát hành một chứng chỉ cho **một lần hoàn thành hợp lệ**, nhưng có thể cho phép học viên học lại và được cấp chứng chỉ mới theo quy tắc nghiệp vụ.
+**Context:** An online learning platform calls a certificate service API when a learner finishes a course. PDF generation takes several seconds, so the service replies immediately with `202 Accepted` and an `issuanceRequestId`. The platform occasionally hits timeouts or `503`; learners sometimes click "Issue certificate" again. The system must issue only one certificate per **valid course completion**, while allowing learners to retake the course and earn a new certificate per business rules.
 
-Hãy thực hiện:
+Perform the following:
 
-1. Viết request HTTP cho `POST /v1/certificate-requests` với ID lần hoàn thành, mã yêu cầu ổn định, xác thực và body JSON.
-2. Vẽ sơ đồ hoặc bảng mốc từ client chuẩn bị request → kết nối → gateway → service → DB/queue → `202` → client parse → truy vấn kết quả → UI tải chứng chỉ.
-3. Nêu ít nhất **bốn điểm lỗi**, trong đó có một lỗi trước khi có HTTP response và một lỗi sau khi provider đã ghi yêu cầu.
-4. Viết chính sách retry khi timeout, khi `422`, khi `429` hoặc `503`, và giải thích khi nào cần ngừng retry.
-5. Phân biệt `requestId` cho từng lần HTTP, `issuanceRequestId` của ý định nghiệp vụ và ID chứng chỉ được cấp khi hoàn tất.
-6. Đề xuất hai chỉ tiêu đo: thời gian phản hồi HTTP lần đầu và thời gian từ tiếp nhận đến khi PDF sẵn sàng. Ghi rõ các ngưỡng định lượng cần được xác nhận.
-7. Viết tối thiểu ba tiêu chí Given–When–Then cho luồng thành công, response bị mất và lỗi nghiệp vụ.
+1. Write the HTTP request for `POST /v1/certificate-requests` with completion attempt ID, stable request code, authentication, and JSON body.
+2. Draw a diagram or milestone table from client preparing request → connect → gateway → service → DB/queue → `202` → client parse → status lookup → UI downloading certificate.
+3. Identify at least **four failure points**, including one before any HTTP response and one after the provider persisted the request.
+4. Write retry policies for timeouts, `422`, `429` or `503`, and explain when to stop retrying.
+5. Distinguish per-HTTP-attempt `requestId`, business-intent `issuanceRequestId`, and the issued certificate ID upon completion.
+6. Propose two metrics: initial HTTP response latency and time from acceptance to PDF readiness. Note quantitative thresholds requiring confirmation.
+7. Write at least three Given–When–Then acceptance criteria for happy path, lost response, and business/data error.
 
-### 19.1. Gợi ý hướng giải
+### 19.1. Suggested approach
 
-| Câu hỏi | Hướng xử lý có thể chấp nhận |
+| Question | Acceptable handling |
 | --- | --- |
-| ID chống trùng dựa vào đâu? | Có thể dùng `(learnerId, courseId, completionAttemptId)` nếu chủ nghiệp vụ xác nhận một chứng chỉ cho mỗi lần hoàn thành hợp lệ. |
-| Sau `202` ứng dụng hiển thị gì? | `PENDING`/`PROCESSING` theo hợp đồng; chưa hiển thị nút tải cho đến khi `ISSUED` và tệp thực sự sẵn sàng. |
-| Timeout sau khi gửi `POST`? | Giữ nguyên khóa của cùng ý định, tra cứu hoặc gửi lại an toàn theo cơ chế provider hỗ trợ. |
-| `422` cho dữ liệu không hợp lệ? | Sửa dữ liệu; không retry mù quáng cùng payload. |
-| `429`/`503`? | Xem `Retry-After`, áp backoff và giới hạn tổng deadline; kết quả trước đó vẫn có thể cần kiểm tra. |
-| Provider đã cấp nhưng response cuối mất? | Tra cứu theo ID bền vững hoặc đối soát để biết kết quả; không tự cấp lại bằng ID mới. |
-| Học viên học lại? | Tạo ý định mới chỉ khi lần hoàn thành mới hợp lệ theo quy tắc, không dùng ID HTTP lần gửi làm ID nghiệp vụ. |
+| What should the deduplication ID be based on? | Could use `(learnerId, courseId, completionAttemptId)` if business owners confirm one certificate per valid completion. |
+| What does the app show after `202`? | `PENDING`/`PROCESSING` per contract; do not show download button until `ISSUED` and file is actually ready. |
+| Timeout after sending `POST`? | Keep the same intent key, look up or safely resend per provider-supported mechanism. |
+| `422` for invalid data? | Fix the data; do not blindly retry the same payload. |
+| `429`/`503`? | Check `Retry-After`, apply backoff and overall deadline cap; prior outcome may still need checking. |
+| Provider issued it, final reply lost? | Look up by durable ID or reconcile to learn outcome; never re-issue with a new ID. |
+| Learner retakes course? | Create a new intent only for a newly valid completion per rules, never using HTTP attempt ID as business ID. |
 
-**Tiêu chí AC-01 — Tiếp nhận không được bị hiểu là hoàn tất**
-
-```gherkin
-Given một lần hoàn thành khóa hợp lệ và chưa có yêu cầu cấp chứng chỉ tương ứng
-When client gửi POST yêu cầu cấp chứng chỉ
-And service trả 202 Accepted với issuanceRequestId và trạng thái PENDING
-Then client lưu được mã theo dõi
-And giao diện hiển thị đang xử lý
-And chỉ hiển thị nút tải sau khi kết quả cuối là ISSUED và tệp sẵn sàng
-```
-
-**Tiêu chí AC-02 — Mất response vẫn không cấp trùng**
+**Criterion AC-01 — Acceptance must not be mistaken for completion**
 
 ```gherkin
-Given provider đã ghi nhận ý định cấp chứng chỉ nhưng response bị mất trên mạng
-When client gửi lại cùng ý định theo khóa idempotency đã chốt
-Then hệ thống không tạo thêm chứng chỉ cho cùng lần hoàn thành
-And client có thể xác định mã yêu cầu và trạng thái hiện tại
+Given a valid course completion with no corresponding certificate issuance request yet
+When the client sends POST requesting certificate issuance
+And the service returns 202 Accepted with issuanceRequestId and status PENDING
+Then the client persists the tracking ID
+And the UI displays processing in progress
+And shows the download button only after final status is ISSUED and the file is ready
 ```
 
-**Tiêu chí AC-03 — Lỗi dữ liệu phải có đường xử lý rõ**
+**Criterion AC-02 — Lost response still prevents duplicate issuance**
 
 ```gherkin
-Given yêu cầu cấp chứng chỉ thiếu định danh lần hoàn thành bắt buộc
-When client gửi request tới API
-Then server trả lỗi validation theo schema hợp đồng
-And không ghi nhận một chứng chỉ đã cấp cho yêu cầu lỗi
-And consumer nhận được mã lỗi để sửa dữ liệu trước khi thử lại
+Given the provider recorded the certificate issuance intent yet the response was lost on the network
+When the client resends the same intent using the agreed idempotency key
+Then the system does not create an extra certificate for the same completion
+And the client can determine the request ID and current status
 ```
 
-## 20. Checklist trước khi kết luận một cuộc trao đổi đã thành công
+**Criterion AC-03 — Data error must have clear handling**
 
-- [ ] Biết mục tiêu nghiệp vụ và ý nghĩa của method/tài nguyên được gọi.
-- [ ] Request có URL, header, body, thông tin xác thực, quyền và định danh đúng hợp đồng.
-- [ ] Phân biệt được lỗi trước HTTP response với lỗi có status HTTP hợp lệ.
-- [ ] Biết gateway/proxy nào có thể chặn hoặc tự tạo response.
-- [ ] Service đã xác thực, phân quyền, validation và kiểm tra điều kiện nghiệp vụ thích hợp.
-- [ ] Biết phản hồi hiện tại là **tiếp nhận**, **hoàn tất**, **từ chối** hay **lỗi chưa rõ kết quả**.
-- [ ] Với `202`, có đường lấy kết quả cuối, trạng thái trung gian và cách xử lý thất bại.
-- [ ] Với request có tác dụng phụ, có quy tắc retry/idempotency và tra cứu theo mã ý định ổn định.
-- [ ] Timeout được xác định theo tầng và có ngân sách thời gian đầu cuối.
-- [ ] Client kiểm tra status, Content-Type, body/schema; xử lý body rỗng hoặc bị cắt.
-- [ ] Có log, metric và trace phù hợp để xác định chặng xảy ra lỗi, không lộ bí mật.
-- [ ] Biết độ trễ request ban đầu khác với thời gian hoàn tất nghiệp vụ.
-- [ ] Những thay đổi version/schema/status không phá vỡ ngữ nghĩa consumer đang phụ thuộc.
-- [ ] Có tiêu chí chấp nhận cho thành công, lỗi validation, mất response và retry an toàn.
+```gherkin
+Given a certificate issuance request missing the required completion attempt identifier
+When the client sends the request to the API
+Then the server returns a validation error matching the contract schema
+And does not record an issued certificate for the invalid request
+And the consumer receives an error code to fix the data before retrying
+```
 
-**Ghi nhớ:** một cuộc trao đổi request–response bắt đầu từ **ý định nghiệp vụ và request được chuẩn bị**, đi qua **kết nối, giao thức, gateway, validation và xử lý server**, rồi trở lại client dưới dạng **status, header và body**. Mỗi bước có thể lỗi hoặc chậm. API đáng tin cậy phải nêu rõ **response xác nhận điều gì và còn điều gì chưa chắc chắn**, để các hệ thống xử lý đúng timeout, retry, lỗi, trạng thái cuối và quyền truy cập, đồng thời duy trì hiệu năng và khả năng tương thích theo nhu cầu tích hợp.
+## 20. Checklist before concluding an exchange succeeded
+
+- [ ] Know the business goal and semantics of the called method/resource.
+- [ ] Request has URL, headers, body, auth, permissions, and identifiers matching the contract.
+- [ ] Distinguished pre-HTTP-response errors from valid HTTP status errors.
+- [ ] Know which gateway/proxy can block or emit responses itself.
+- [ ] Service performed appropriate authentication, authorization, validation, and business precondition checks.
+- [ ] Know whether the current reply represents **acceptance**, **completion**, **rejection**, or **unknown outcome**.
+- [ ] For `202`, have a path to fetch final outcome, intermediate states, and failure handling.
+- [ ] For requests with side effects, have retry/idempotency rules and lookup by stable intent ID.
+- [ ] Timeouts are defined per layer with an end-to-end time budget.
+- [ ] Client checks status, `Content-Type`, body/schema; handles empty or truncated bodies.
+- [ ] Have appropriate logs, metrics, and traces to pinpoint failing hops without leaking secrets.
+- [ ] Recognize initial HTTP latency differs from business completion time.
+- [ ] Version/schema/status changes do not break semantics consumers rely on.
+- [ ] Have acceptance criteria covering success, validation errors, lost responses, and safe retries.
+
+**Key Takeaways:** a request–response exchange begins with **business intent and a prepared request**, traverses **connections, protocols, gateways, validation, and server processing**, and returns to the client as **status, headers, and body**. Any step can fail or lag. A reliable API must make explicit **what a response confirms and what remains uncertain**, so systems handle timeouts, retries, errors, terminal states, and access control properly while sustaining performance and compatibility per integration needs.

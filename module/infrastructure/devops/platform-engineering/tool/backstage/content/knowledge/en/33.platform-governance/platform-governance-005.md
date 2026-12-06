@@ -1,29 +1,29 @@
-# Thiết lập chuẩn metadata và kiểm tra mức đầy đủ catalog
+# Establishing Metadata Standards and Checking Catalog Completeness
 
-Trong module `DEVOPS_BACKSTAGE`, Software Catalog là bản đồ có cấu trúc về các thành phần phần mềm, API, hệ thống, tài nguyên và nhóm chịu trách nhiệm. Catalog chỉ hữu ích khi metadata đủ chính xác để trả lời các câu hỏi vận hành: dịch vụ này thuộc team nào, nằm trong system nào, ai chịu trách nhiệm khi có sự cố, tài liệu ở đâu, repository nào là nguồn chính và component phụ thuộc vào tài nguyên nào.
+In the `DEVOPS_BACKSTAGE` module, the Software Catalog serves as a structured map of software components, APIs, systems, resources, and accountable teams. The Catalog is only useful when its metadata is accurate enough to answer operational questions: which team owns this service, which system does it belong to, who is accountable during an incident, where is the documentation, which repository is the primary source, and which resources does the component depend on.
 
-Nếu mỗi team tự đặt tên field, owner, lifecycle, tag và annotation theo cách riêng, portal sẽ có nhiều entity thiếu thông tin hoặc không thể liên kết. Vì vậy platform team cần thiết lập một metadata contract: định nghĩa field bắt buộc, vocabulary được phép, quy tắc tham chiếu entity, điều kiện áp dụng annotation, cách kiểm tra tự động và quy trình xử lý ngoại lệ. Bài học này hướng dẫn xây dựng contract đó, đo mức đầy đủ Catalog và cải thiện dữ liệu mà không biến governance thành thủ tục thủ công.
+If every team names fields, owners, lifecycles, tags, and annotations in its own way, the portal will accumulate entities with missing information or broken links. Therefore, the platform team must establish a metadata contract: defining required fields, allowed vocabularies, entity reference rules, conditional annotation rules, automated checks, and an exception-handling workflow. This lesson guides you through building that contract, measuring Catalog completeness, and improving data quality without turning governance into manual bureaucracy.
 
-## 1. Mục tiêu quản trị metadata
+## 1. Metadata Governance Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định metadata tối thiểu cho Component, API, Resource, System, Domain và Group.
-- Phân biệt field bắt buộc theo mô hình Backstage với field bắt buộc theo chính sách nội bộ.
-- Chuẩn hóa owner, lifecycle, type, system, domain, tags và integration annotations.
-- Thiết kế quy tắc tham chiếu để tránh owner hoặc dependency bị mồ côi.
-- Xây dựng validator chạy trong CI trước khi `catalog-info.yaml` được merge.
-- Kết hợp kiểm tra cú pháp/schema với kiểm tra chính sách tổ chức.
-- Đo completeness, freshness, validity và relationship coverage của Catalog.
-- Thiết lập remediation, exception, ownership review và dashboard governance.
+- Define minimum metadata for Components, APIs, Resources, Systems, Domains, and Groups.
+- Distinguish fields required by the Backstage model from fields required by internal policy.
+- Standardize owners, lifecycles, types, systems, domains, tags, and integration annotations.
+- Design reference rules to prevent orphaned owners or dependencies.
+- Build a validator that runs in CI before `catalog-info.yaml` is merged.
+- Combine syntax/schema checks with organizational policy checks.
+- Measure Catalog completeness, freshness, validity, and relationship coverage.
+- Establish remediation workflows, exceptions, ownership reviews, and governance dashboards.
 
-Mục tiêu không phải là làm cho mọi entity có thật nhiều metadata. Mục tiêu là có đủ dữ liệu chính xác để hỗ trợ ownership, discovery, documentation, dependency mapping, security và vận hành.
+The goal is not to force every entity to carry as much metadata as possible. The goal is to have enough accurate data to support ownership, discovery, documentation, dependency mapping, security, and operations.
 
-## 2. Metadata contract trong Software Catalog
+## 2. The Metadata Contract in the Software Catalog
 
-Backstage lưu entity dưới dạng descriptor YAML/JSON với các phần `apiVersion`, `kind`, `metadata` và `spec`. Mỗi kind có schema và semantics riêng. Chính sách tổ chức nên mở rộng mô hình chuẩn bằng các quy tắc có thể kiểm tra, thay vì giả định mọi field đều bắt buộc giống nhau cho tất cả entity.
+Backstage stores entities as YAML/JSON descriptors containing `apiVersion`, `kind`, `metadata`, and `spec`. Each kind has its own schema and semantics. Organizational policy should extend the standard model with verifiable rules rather than assuming every field is identically mandatory for every entity.
 
-Ví dụ Component:
+Example Component:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -31,7 +31,7 @@ kind: Component
 metadata:
   name: payments-api
   title: Payments API
-  description: API xử lý thanh toán và trạng thái giao dịch
+  description: API for processing payments and transaction statuses
   tags:
     - java
     - payments
@@ -47,68 +47,68 @@ spec:
     - resource:default/payments-database
 ```
 
-Trong ví dụ, `metadata.name` là định danh entity trong namespace; `spec.owner` là entity reference của team chịu trách nhiệm; `spec.system` nhóm component vào một hệ thống; `spec.lifecycle` cho biết giai đoạn vòng đời; `dependsOn` mô tả quan hệ với resource. Annotation kết nối entity với công cụ ngoài Catalog.
+In this example, `metadata.name` is the entity identifier within its namespace; `spec.owner` is the entity reference of the accountable team; `spec.system` groups the component into a system; `spec.lifecycle` indicates its lifecycle stage; `dependsOn` describes relationships to resources. Annotations connect the entity with tools outside the Catalog.
 
-### 2.1. Field của mô hình Backstage và policy nội bộ
+### 2.1. Backstage Model Fields vs. Internal Policy
 
-Không nên gọi tất cả quy tắc governance là “Backstage bắt buộc”. Cần phân biệt:
+Do not label all governance rules as "required by Backstage." Distinguish between:
 
-| Nhóm | Ví dụ | Cách áp dụng |
+| Category | Example | Enforcement mechanism |
 |---|---|---|
-| Entity descriptor/schema | `apiVersion`, `kind`, `metadata.name`, cấu trúc `spec` theo kind | Catalog model/schema validation |
-| Quy tắc tổ chức bắt buộc | Component production phải có owner, system và repository | Custom CI validator hoặc Catalog policy/processor |
-| Quy tắc theo điều kiện | Component có TechDocs phải khai báo `backstage.io/techdocs-ref` | Conditional policy theo kind/lifecycle |
-| Khuyến nghị | Có description, tags và link dashboard | Completeness score, lint warning hoặc maturity report |
-| Integration-specific | Kubernetes ID, GitHub project slug, pager/on-call reference | Chỉ bắt buộc khi entity sử dụng integration tương ứng |
+| Entity descriptor/schema | `apiVersion`, `kind`, `metadata.name`, `spec` structure per kind | Catalog model/schema validation |
+| Mandatory organizational rules | Production Components must have an owner, system, and repository | Custom CI validator or Catalog policy/processor |
+| Conditional rules | Components with TechDocs must declare `backstage.io/techdocs-ref` | Conditional policy by kind/lifecycle |
+| Recommended | Description, tags, and dashboard links | Completeness score, lint warnings, or maturity reports |
+| Integration-specific | Kubernetes ID, GitHub project slug, pager/on-call reference | Required only when the entity uses the corresponding integration |
 
-Backstage `catalog.rules` chủ yếu kiểm soát những kind nào được phép ingest từ location; nó không tự thực hiện toàn bộ quy tắc “Component phải có owner/system/description”. Muốn enforce metadata contract, dùng validation ở CI, custom entity policy/processor hoặc một governance service phù hợp với phiên bản Backstage đang chạy.
+Backstage `catalog.rules` primarily controls which kinds are permitted to be ingested from a location; it does not automatically enforce full rules like "a Component must have an owner/system/description." To enforce a metadata contract, use CI validation, custom entity policies/processors, or a governance service suited to your running Backstage version.
 
-## 3. Thiết kế bộ metadata tối thiểu theo entity kind
+## 3. Designing Minimum Metadata by Entity Kind
 
-Một contract thực tế nên bắt đầu nhỏ, có field bắt buộc rõ ràng và có thể mở rộng theo maturity.
+A practical contract should start small, with clear required fields, and expand as maturity grows.
 
-| Entity kind | Field tổ chức nên yêu cầu | Mục đích |
+| Entity kind | Fields the organization should require | Purpose |
 |---|---|---|
-| Component | `metadata.name`, `metadata.description`, `spec.type`, `spec.lifecycle`, `spec.owner`, `spec.system` | Tìm dịch vụ, hiểu vòng đời và xác định team chịu trách nhiệm |
-| API | `metadata.name`, `metadata.description`, `spec.type`, `spec.owner`, `spec.definition` | Tìm contract và người duy trì API |
-| Resource | `metadata.name`, `metadata.description`, `spec.type`, `spec.owner` | Xác định tài nguyên được quản lý và team chịu trách nhiệm |
-| System | `metadata.name`, `metadata.description`, `spec.owner` | Nhóm các component/API/resource có chung mục tiêu |
-| Domain | `metadata.name`, `metadata.description`, `spec.owner` | Phân chia capability hoặc business domain |
-| Group | `metadata.name`, `spec.type`, profile/ownership theo directory source | Xác định team và quan hệ tổ chức |
+| Component | `metadata.name`, `metadata.description`, `spec.type`, `spec.lifecycle`, `spec.owner`, `spec.system` | Discover services, understand lifecycle, and identify accountable team |
+| API | `metadata.name`, `metadata.description`, `spec.type`, `spec.owner`, `spec.definition` | Find contracts and API maintainers |
+| Resource | `metadata.name`, `metadata.description`, `spec.type`, `spec.owner` | Identify managed resources and accountable teams |
+| System | `metadata.name`, `metadata.description`, `spec.owner` | Group components/APIs/resources sharing a goal |
+| Domain | `metadata.name`, `metadata.description`, `spec.owner` | Partition capabilities or business domains |
+| Group | `metadata.name`, `spec.type`, profile/ownership per directory source | Define teams and organizational relationships |
 
-Đây là policy đề xuất cho tổ chức, không phải schema bắt buộc giống nhau của mọi Backstage installation. Một số field như `spec.system`, `spec.lifecycle` hoặc `spec.owner` có thể tùy chọn trong entity model; tổ chức có thể nâng chúng thành bắt buộc cho một nhóm entity cụ thể.
+This is a recommended organizational policy, not a uniform mandatory schema across every Backstage installation. Certain fields such as `spec.system`, `spec.lifecycle`, or `spec.owner` may be optional in the core entity model; organizations can elevate them to mandatory for specific groups of entities.
 
-### 3.1. Quy tắc có điều kiện
+### 3.1. Conditional Rules
 
-Không nên áp cùng một danh sách field cho mọi entity:
+Do not apply the exact same field list to every entity:
 
-- Component `lifecycle: production` cần owner đang hoạt động, system và đường dẫn repository.
-- Component `lifecycle: experimental` có thể chưa cần on-call link, nhưng vẫn cần owner chịu trách nhiệm.
-- API cần `spec.definition` trỏ tới OpenAPI/AsyncAPI/GraphQL definition phù hợp.
-- Component có TechDocs phải có `backstage.io/techdocs-ref` hợp lệ.
-- Component chạy Kubernetes phải có quy tắc liên kết workload; component không chạy Kubernetes không cần annotation đó.
-- Component tích hợp GitHub Actions phải có project slug hợp lệ; component dùng provider khác cần metadata tương ứng.
-- Resource bên ngoài có thể cần environment, region hoặc account reference theo policy của tổ chức.
+- A Component with `lifecycle: production` needs an active owner, a system, and a repository path.
+- A Component with `lifecycle: experimental` may not yet need an on-call link, but still needs an accountable owner.
+- An API needs `spec.definition` pointing to an appropriate OpenAPI/AsyncAPI/GraphQL definition.
+- A Component with TechDocs must have a valid `backstage.io/techdocs-ref`.
+- A Component running on Kubernetes needs workload-linking rules; a Component not running on Kubernetes does not need that annotation.
+- A Component integrated with GitHub Actions needs a valid project slug; a Component using another provider needs corresponding metadata.
+- External Resources may require environment, region, or account references per organizational policy.
 
-Ghi rõ điều kiện dưới dạng rule có thể tự động kiểm tra. Tránh yêu cầu annotation chỉ vì nó có trong template mẫu.
+Write conditions as rules that can be automatically verified. Avoid requiring an annotation merely because it appeared in a sample template.
 
-## 4. Chuẩn hóa owner và quan hệ tổ chức
+## 4. Standardizing Owners and Organizational Relationships
 
-`spec.owner` nên tham chiếu tới một entity tồn tại, thường là Group hoặc User. Ví dụ:
+`spec.owner` should reference an existing entity, typically a Group or User. Example:
 
 ```yaml
 spec:
   owner: group:default/payments
 ```
 
-Group tương ứng:
+Corresponding Group:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
 kind: Group
 metadata:
   name: payments
-  description: Nhóm chịu trách nhiệm nền tảng thanh toán
+  description: Team responsible for the payments platform
 spec:
   type: team
   profile:
@@ -116,59 +116,59 @@ spec:
   children: []
 ```
 
-### 4.1. Quy tắc owner
+### 4.1. Owner Rules
 
-- Dùng entity reference rõ namespace/kind/name; không chỉ ghi tên hiển thị như `Payments Team`.
-- Owner phải resolve được trong Catalog sau khi ingest.
-- Production component không được để owner rỗng hoặc trỏ tới Group đã ngừng hoạt động.
-- Mỗi entity có một owner chính theo mô hình ownership của Catalog; nếu nhiều team cùng vận hành, ghi thêm quan hệ hoặc link liên hệ theo convention riêng.
-- Không gán owner `platform` cho mọi dịch vụ chỉ để vượt CI gate.
-- Đồng bộ Group/User từ nguồn danh tính chính thức nếu tổ chức đã có directory provider.
+- Use an explicit entity reference with namespace/kind/name; do not write a display name like `Payments Team`.
+- The owner must resolve in the Catalog after ingestion.
+- Production components must not have an empty owner or point to a defunct Group.
+- Each entity has one primary owner under the Catalog ownership model; if multiple teams co-operate it, record additional relationships or contact links per internal convention.
+- Do not assign `platform` as owner for every service just to pass a CI gate.
+- Sync Groups/Users from an official identity source if the organization already operates a directory provider.
 
-### 4.2. Ownership không đồng nghĩa với authorization
+### 4.2. Ownership Does Not Equal Authorization
 
-`spec.owner` trả lời “ai chịu trách nhiệm với entity?”. Nó không tự cấp quyền xem Secret, truy cập cluster hoặc deploy. Quyền thực tế phải được thực thi bởi Backstage permission policy, Kubernetes RBAC, cloud IAM, repository permission hoặc hệ thống liên quan. Không dùng metadata owner như bằng chứng duy nhất để cho phép thao tác nhạy cảm.
+`spec.owner` answers "who is accountable for this entity?" It does not automatically grant permission to view Secrets, access clusters, or deploy. Actual permissions must be enforced by Backstage permission policies, Kubernetes RBAC, cloud IAM, repository permissions, or related systems. Do not rely on owner metadata as sole proof to permit sensitive operations.
 
-## 5. Chuẩn hóa lifecycle, type và taxonomy
+## 5. Standardizing Lifecycle, Type, and Taxonomy
 
-Các giá trị tự do làm dashboard phân mảnh: `prod`, `production`, `live` có thể cùng chỉ một trạng thái nhưng bị đếm thành ba nhóm. Định nghĩa controlled vocabulary và cách chuyển đổi giá trị cũ.
+Free-form values fragment dashboards: `prod`, `production`, and `live` may all mean the same state yet get counted as three buckets. Define a controlled vocabulary and migration rules for legacy values.
 
-Ví dụ policy lifecycle:
+Example lifecycle policy:
 
-| Giá trị chuẩn | Ý nghĩa | Kỳ vọng quản trị |
+| Standard value | Meaning | Governance expectation |
 |---|---|---|
-| `experimental` | Đang thử nghiệm hoặc chưa được hỗ trợ như dịch vụ production | Có owner; có thể chưa cần on-call/SLO đầy đủ |
-| `production` | Đang phục vụ workload thật | Owner hoạt động, system, tài liệu vận hành, đường hỗ trợ và criticality |
-| `deprecated` | Không khuyến nghị dùng mới, đang trong kế hoạch thay thế | Có ngày sunset/owner và hướng dẫn migration |
+| `experimental` | Under experimentation or not yet supported as a production service | Has an owner; may not yet require full on-call/SLOs |
+| `production` | Serving live workloads | Active owner, system, operational docs, support channel, and criticality |
+| `deprecated` | Not recommended for new use, scheduled for replacement | Has sunset date/owner and migration guide |
 
-Các giá trị trên là vocabulary ví dụ; tổ chức cần chốt định nghĩa, quy trình chuyển lifecycle và cách xử lý entity không thuộc vòng đời này. Không tự chuyển tất cả giá trị lạ thành `production` hoặc `experimental` để làm sạch thống kê.
+The values above are an example vocabulary; the organization must finalize definitions, lifecycle transition workflows, and handling for entities outside these stages. Do not automatically convert all unfamiliar values to `production` or `experimental` just to clean up statistics.
 
-### 5.1. Chuẩn hóa `spec.type`
+### 5.1. Standardizing `spec.type`
 
-Ví dụ Component type có thể gồm `service`, `website`, `library`, `worker`, `job` hoặc `tool`. Chọn tập giá trị nhỏ phản ánh cách tổ chức vận hành. Không dùng type thay cho lifecycle: `service` mô tả loại component, còn `production` mô tả vòng đời.
+Component types might include `service`, `website`, `library`, `worker`, `job`, or `tool`. Choose a small set reflecting how the organization operates. Do not use `type` in place of `lifecycle`: `service` describes what the component is, whereas `production` describes its lifecycle stage.
 
-### 5.2. Chuẩn hóa tags
+### 5.2. Standardizing Tags
 
-Tags hữu ích cho discovery và phân nhóm kỹ thuật. Nên định nghĩa:
+Tags help with discovery and technical grouping. Define:
 
-- Lowercase và format nhất quán.
-- Có taxonomy chủ sở hữu và quy trình thêm tag mới.
-- Phân biệt tag công nghệ (`java`, `postgresql`) với capability (`payments`, `identity`) nếu cần.
-- Không dùng tag thay cho field có semantics chính thức như owner, system hoặc lifecycle.
-- Loại bỏ tag trùng nghĩa sau khi có mapping và thông báo cho team.
+- Lowercase and consistent formatting.
+- A taxonomy owner and process to introduce new tags.
+- Separation between technology tags (`java`, `postgresql`) and capabilities (`payments`, `identity`) if needed.
+- Never use tags in place of fields with formal semantics like `owner`, `system`, or `lifecycle`.
+- Remove duplicate-meaning tags after mapping and notifying teams.
 
-## 6. Chuẩn hóa System, Domain và dependency
+## 6. Standardizing System, Domain, and Dependencies
 
-System mô tả nhóm phần mềm cùng phục vụ một mục tiêu; Domain mô tả capability/business domain ở cấp cao hơn. Một Component có thể thuộc một System; System có thể liên kết Domain tùy mô hình tổ chức.
+A System describes a group of software serving a shared goal; a Domain describes a higher-level capability or business domain. A Component can belong to a System; a System can link to a Domain depending on the organizational model.
 
-Ví dụ:
+Example:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
 kind: Domain
 metadata:
   name: commerce
-  description: Năng lực thương mại số
+  description: Digital commerce capabilities
 spec:
   owner: group:default/commerce-platform
 ---
@@ -176,7 +176,7 @@ apiVersion: backstage.io/v1alpha1
 kind: System
 metadata:
   name: payment-platform
-  description: Hệ thống xử lý thanh toán
+  description: Payment processing system
 spec:
   owner: group:default/payments
   domain: domain:default/commerce
@@ -185,14 +185,14 @@ apiVersion: backstage.io/v1alpha1
 kind: Resource
 metadata:
   name: payments-database
-  description: Cơ sở dữ liệu giao dịch thanh toán
+  description: Payment transactions database
 spec:
   type: database
   owner: group:default/payments
   system: system:default/payment-platform
 ```
 
-Component có thể khai báo:
+A Component can declare:
 
 ```yaml
 spec:
@@ -204,30 +204,30 @@ spec:
     - resource:default/payments-database
 ```
 
-### 6.1. Kiểm tra relationship
+### 6.1. Checking Relationships
 
-Một relationship có giá trị khi entity đích tồn tại và tham chiếu đúng. Governance check nên phát hiện:
+A relationship is only valuable when the target entity exists and is referenced accurately. Governance checks should detect:
 
-- Owner reference không resolve.
-- System hoặc Domain bị thiếu/không tồn tại.
-- `dependsOn` trỏ tới entity đã xóa hoặc sai namespace.
-- Component production không thuộc system nào theo policy.
-- Dependency cycle bất thường hoặc quan hệ không còn được duy trì.
+- Unresolved owner references.
+- Missing or nonexistent Systems or Domains.
+- `dependsOn` pointing to a deleted entity or wrong namespace.
+- Production Components not belonging to any system per policy.
+- Unusual dependency cycles or stale relationships.
 
-Không tự động xóa reference bị lỗi. Tạo finding, gán owner xử lý và giữ lại bằng chứng để tránh làm mất quan hệ kiến trúc hợp lệ.
+Do not automatically delete broken references. Generate a finding, assign an owner to resolve it, and preserve evidence to avoid erasing valid architectural relationships.
 
-## 7. Chuẩn hóa annotations và liên kết công cụ
+## 7. Standardizing Annotations and Tool Links
 
-Annotation là metadata dạng key/value dùng để tích hợp với hệ thống ngoài. Đặt tên theo namespace của provider/plugin và chỉ yêu cầu khi integration được bật.
+Annotations are key/value metadata used to integrate with external systems. Namespace them by provider/plugin and require them only when the integration is enabled.
 
-| Annotation | Công dụng | Điều kiện áp dụng |
+| Annotation | Purpose | Applicability condition |
 |---|---|---|
-| `backstage.io/techdocs-ref` | Xác định source TechDocs | Entity có tài liệu TechDocs |
-| `github.com/project-slug` | Liên kết repository GitHub | Repository được quản lý trên GitHub và plugin cần slug |
-| `backstage.io/kubernetes-id` | Liên kết entity với workload Kubernetes theo ID | Component chạy trên Kubernetes và plugin dùng ID selector |
-| `backstage.io/kubernetes-namespace` | Giới hạn namespace lookup theo cấu hình plugin | Khi convention của Kubernetes plugin yêu cầu namespace annotation |
+| `backstage.io/techdocs-ref` | Identifies TechDocs source | Entity has TechDocs documentation |
+| `github.com/project-slug` | Links GitHub repository | Repository is hosted on GitHub and plugin requires the slug |
+| `backstage.io/kubernetes-id` | Links entity to Kubernetes workloads by ID | Component runs on Kubernetes and plugin uses ID selector |
+| `backstage.io/kubernetes-namespace` | Scopes namespace lookups per plugin config | When Kubernetes plugin convention requires namespace annotation |
 
-Ví dụ:
+Example:
 
 ```yaml
 metadata:
@@ -238,61 +238,61 @@ metadata:
     backstage.io/kubernetes-namespace: payments
 ```
 
-Annotation không phải nơi lưu token, password, private key hoặc dữ liệu bí mật. Giá trị annotation thường được đọc từ Catalog và có thể xuất hiện với người dùng portal; chỉ lưu identifier hoặc locator không nhạy cảm.
+Annotations are not a place to store tokens, passwords, private keys, or confidential data. Annotation values are routinely read from the Catalog and may be visible to portal users; store only non-sensitive identifiers or locators.
 
-### 7.1. Đừng bắt buộc integration annotation vô điều kiện
+### 7.1. Do Not Require Integration Annotations Unconditionally
 
-Nếu validator bắt mọi Component phải có Kubernetes ID, các service chạy serverless hoặc SaaS sẽ phải tạo giá trị giả. Dùng conditional rule dựa trên `spec.type`, tag/platform metadata hoặc một field nội bộ đã được chuẩn hóa. Rule phải xác định được bằng dữ liệu entity, không phụ thuộc suy đoán tên repository.
+If a validator forces every Component to have a Kubernetes ID, serverless or SaaS services will be forced to invent fake values. Use conditional rules based on `spec.type`, platform tags/metadata, or a standardized internal field. Rules must be determinable from entity data, not guessed from repository names.
 
-## 8. Định nghĩa metadata contract bằng policy
+## 8. Defining the Metadata Contract as Policy
 
-Một policy nên mô tả field, scope, điều kiện, mức độ và cách khắc phục.
+A policy should specify fields, scope, conditions, severity, and remediation.
 
-| Rule ID | Scope/điều kiện | Kiểm tra | Severity |
+| Rule ID | Scope/condition | Check | Severity |
 |---|---|---|---|
-| CAT-001 | Mọi entity | `metadata.name` hợp lệ và ổn định | Error/schema |
-| CAT-002 | Mọi Component | Có `spec.owner` và owner resolve được | Error |
-| CAT-003 | Component production | Có `spec.system` resolve được | Error |
-| CAT-004 | Component | Có `spec.type`, `spec.lifecycle` trong vocabulary | Error |
-| CAT-005 | Component production | Có description hữu ích | Warning hoặc Error theo adoption phase |
-| CAT-006 | Component có TechDocs | `backstage.io/techdocs-ref` trỏ tới source hợp lệ | Error cho release gate |
-| CAT-007 | Component GitHub-managed | `github.com/project-slug` đúng định dạng và repository tồn tại | Error |
-| CAT-008 | Kubernetes workload | ID/namespace mapping hợp lệ và khớp workload | Warning/Error theo integration criticality |
-| CAT-009 | Component | `spec.system` và `dependsOn` không trỏ tới entity mồ côi | Error |
-| CAT-010 | Mọi entity | Không chứa credential hoặc secret trong metadata | Security block |
+| CAT-001 | All entities | `metadata.name` is valid and stable | Error/schema |
+| CAT-002 | All Components | Has `spec.owner` and owner resolves | Error |
+| CAT-003 | Production Components | Has `spec.system` and system resolves | Error |
+| CAT-004 | Components | `spec.type` and `spec.lifecycle` are in vocabulary | Error |
+| CAT-005 | Production Components | Has a helpful description | Warning or Error by adoption phase |
+| CAT-006 | Components with TechDocs | `backstage.io/techdocs-ref` points to a valid source | Error for release gate |
+| CAT-007 | GitHub-managed Components | `github.com/project-slug` is well-formed and repo exists | Error |
+| CAT-008 | Kubernetes workloads | ID/namespace mapping is valid and matches workload | Warning/Error by integration criticality |
+| CAT-009 | Components | `spec.system` and `dependsOn` do not point to orphaned entities | Error |
+| CAT-010 | All entities | No credentials or secrets in metadata | Security block |
 
-### 8.1. Phân cấp enforcement
+### 8.1. Enforcement Layers
 
-- **Schema validation:** kiểm tra cấu trúc descriptor và schema của entity kind.
-- **Policy validation:** kiểm tra quy tắc nội bộ, vocabulary, owner và annotation.
-- **Catalog ingestion:** xác nhận entity được Catalog chấp nhận và relationship được resolve.
-- **Operational reconciliation:** xác minh metadata còn đúng với repository, workload, team và nguồn danh tính thực tế.
+- **Schema validation:** checks descriptor structure and entity kind schema.
+- **Policy validation:** checks internal rules, vocabulary, owner, and annotations.
+- **Catalog ingestion:** confirms the entity is accepted by the Catalog and relationships resolve.
+- **Operational reconciliation:** verifies metadata still matches actual repositories, workloads, teams, and identity sources.
 
-Một descriptor có thể hợp lệ về YAML nhưng sai policy; cũng có thể qua CI nhưng Catalog ingest fail do location permission hoặc entity reference chưa tồn tại. Cần giữ các lớp kiểm tra riêng và ghi rõ lỗi thuộc lớp nào.
+A descriptor may be valid YAML yet violate policy; it may also pass CI yet fail Catalog ingestion due to location permissions or missing target entity references. Keep these check layers distinct and report clearly which layer failed.
 
-### 8.2. Luồng enforcement metadata
+### 8.2. Metadata Enforcement Flow
 
 ```mermaid
 flowchart TD
-    A[Developer cập nhật catalog-info.yaml] --> B[Pull request CI]
+    A[Developer updates catalog-info.yaml] --> B[Pull request CI]
     B --> C[Schema validation]
     C --> D[Metadata policy checks]
     D --> E{Pass?}
-    E -->|Không| F[Finding + remediation guidance]
+    E -->|No| F[Finding + remediation guidance]
     F --> A
-    E -->|Có| G[Merge và Catalog ingestion]
+    E -->|Yes| G[Merge and Catalog ingestion]
     G --> H[Resolve owner/system/dependencies]
-    H --> I{Relationships hợp lệ?}
-    I -->|Không| J[Catalog finding / owner action]
-    I -->|Có| K[Completeness dashboard]
+    H --> I{Relationships valid?}
+    I -->|No| J[Catalog finding / owner action]
+    I -->|Yes| K[Completeness dashboard]
     K --> L[Periodic reconciliation]
 ```
 
-Luồng này tách kiểm tra sớm trong pull request với xác minh sau ingestion. CI ngăn lỗi mới; reconciliation phát hiện metadata đã stale hoặc sai sau khi hệ thống nguồn thay đổi.
+This flow separates early pull-request checks from post-ingestion verification. CI prevents new errors; reconciliation detects metadata that became stale or inaccurate after source systems changed.
 
-## 9. Xây validator chạy trong CI
+## 9. Building a CI Validator
 
-CI validator ngăn metadata sai được merge vào nhánh chính. Ví dụ dưới đây dùng Node.js và package `yaml` để parse file, sau đó áp dụng một số quy tắc nội bộ. Pin package trong lockfile của repository và bổ sung test cho validator.
+A CI validator prevents invalid metadata from being merged into the main branch. The example below uses Node.js and the `yaml` package to parse files and apply internal rules. Pin package versions in the repository lockfile and add tests for the validator.
 
 ```javascript
 // scripts/validate-catalog-metadata.mjs
@@ -371,9 +371,9 @@ if (failed) process.exit(1);
 console.log('Catalog metadata policy checks passed.');
 ```
 
-Đây là validator mẫu tập trung vào một số field. Trong production cần bổ sung kiểm tra relationship resolve, repository existence, TechDocs source path, duplicate entityRef, annotation theo provider, ngoại lệ đã phê duyệt và test fixtures. Regex dò secret chỉ là lớp phát hiện sơ bộ; dùng secret scanner chuyên dụng để bảo vệ toàn bộ repository.
+This is a sample validator focusing on a subset of fields. In production, add relationship resolution checks, repository existence checks, TechDocs source path checks, duplicate `entityRef` detection, provider-specific annotations, approved exceptions, and test fixtures. The secret-matching regex is only a preliminary check; use a dedicated secret scanner to protect the entire repository.
 
-### 9.1. Chạy validator trong CI
+### 9.1. Running the Validator in CI
 
 ```bash
 npm ci
@@ -383,9 +383,9 @@ node scripts/validate-catalog-metadata.mjs \
   components/refunds-worker/catalog-info.yaml
 ```
 
-Trong pipeline thực tế, lấy danh sách file thay đổi từ pull request hoặc quét toàn bộ descriptor theo lịch. Với thay đổi entity reference, nên chạy kiểm tra ở phạm vi rộng hơn để phát hiện entity phụ thuộc bị ảnh hưởng.
+In a real pipeline, gather the changed files from the pull request or scan all descriptors on a schedule. For changes to entity references, run checks across a broader scope to detect impacted dependent entities.
 
-Ví dụ GitHub Actions:
+Example GitHub Actions workflow:
 
 ```yaml
 name: Catalog metadata policy
@@ -413,143 +413,143 @@ jobs:
       - run: node scripts/validate-catalog-metadata.mjs catalog-info.yaml
 ```
 
-Ví dụ trên chỉ truyền một file root để dễ đọc. Repository có nhiều descriptor cần bổ sung bước tìm tất cả file thay đổi và truyền từng path vào validator; không giả định mọi component đều nằm ở root.
+The example above passes only a single root file for readability. Repositories with multiple descriptors should add a step that discovers all changed descriptor files and passes each path to the validator; do not assume every component lives at the root.
 
-## 10. Kiểm tra Catalog sau khi ingest
+## 10. Checking the Catalog After Ingestion
 
-CI kiểm tra source descriptor. Catalog backend kiểm tra entity sau ingestion và tạo relationships. Sau khi đăng ký location hoặc cập nhật source, xác minh:
+CI validates source descriptors. The Catalog backend validates entities after ingestion and builds relationships. After registering a location or updating a source, verify:
 
-- Entity xuất hiện với đúng entityRef.
-- `spec.owner` resolve tới Group/User mong muốn.
-- System/Domain/dependency xuất hiện đúng trong graph.
-- Annotation được giữ nguyên sau processor.
-- Không có processing error hoặc location error.
-- Entity refresh phản ánh commit mới nhất.
+- The entity appears with the right `entityRef`.
+- `spec.owner` resolves to the intended Group/User.
+- System/Domain/dependency links appear properly in the graph.
+- Annotations are preserved after processors run.
+- No processing errors or location errors are reported.
+- Entity refresh reflects the latest commit.
 
-Có thể dùng Catalog UI để mở entity và xem metadata/relations. Với kiểm tra tự động, dùng Catalog API theo cấu hình auth của Backstage instance. Ví dụ endpoint query:
+You can use the Catalog UI to open the entity and inspect metadata/relations. For automated checks, use the Catalog API according to your Backstage instance's auth configuration. Example query endpoint:
 
 ```text
 GET /api/catalog/entities/by-query?filter=kind=component
 ```
 
-Endpoint và cú pháp filter phụ thuộc phiên bản Catalog API; cần xác minh API reference của bản Backstage đang dùng. Không gọi API nội bộ bằng token người dùng trong frontend code hoặc log pipeline.
+Endpoints and filter syntax depend on the Catalog API version; verify the API reference for your running Backstage version. Never call internal APIs with user tokens inside frontend code or pipeline logs.
 
-### 10.1. Kiểm tra relationship và owner resolution
+### 10.1. Checking Relationships and Owner Resolution
 
-Một file có thể ghi `spec.owner: group:default/payments` nhưng Group chưa được ingest. Khi đó descriptor vẫn có thể parse nhưng quan hệ owner không được resolve đúng. Quy trình governance nên phân biệt:
+A file may state `spec.owner: group:default/payments` even though the Group has not been ingested yet. In that case, the descriptor may still parse, yet the owner relation fails to resolve. Governance processes should distinguish:
 
-- **Syntactic valid:** file YAML và entity schema hợp lệ.
-- **Policy valid:** field bắt buộc và vocabulary đúng.
-- **Catalog resolved:** owner/system/dependency tồn tại và relationships được tạo.
-- **Operationally verified:** owner thực sự còn chịu trách nhiệm và repository/workload liên kết đúng.
+- **Syntactically valid:** valid YAML and entity schema.
+- **Policy valid:** required fields and vocabularies conform.
+- **Catalog resolved:** owner/system/dependencies exist and relationships are established.
+- **Operationally verified:** the owner is genuinely accountable and the linked repository/workload is accurate.
 
-## 11. Đo mức đầy đủ Catalog
+## 11. Measuring Catalog Completeness
 
-Không nên đo completeness bằng một con số duy nhất nếu không biết nó gồm những gì. Xây dashboard theo nhiều chiều.
+Do not measure completeness with a single aggregate number without knowing what it represents. Build a multi-dimensional dashboard.
 
-### 11.1. Các chỉ số cốt lõi
+### 11.1. Core Metrics
 
-| Chỉ số | Công thức gợi ý | Ý nghĩa |
+| Metric | Suggested formula | Meaning |
 |---|---|---|
-| Required-field completeness | Số entity có đủ field bắt buộc / tổng entity thuộc scope | Mức hoàn thành metadata tối thiểu |
-| Owner resolution | Số entity có owner resolve được / số entity yêu cầu owner | Ownership có thể định tuyến được |
-| System coverage | Số Component thuộc system hợp lệ / số Component thuộc scope | Khả năng phân nhóm hệ thống |
-| Description coverage | Số entity có description đạt policy / tổng entity | Khả năng hiểu entity khi discovery |
-| TechDocs coverage | Số entity yêu cầu docs có source hợp lệ / số entity yêu cầu docs | Mức sẵn sàng tài liệu |
-| Relationship validity | Số relationship resolve được / tổng relationship khai báo | Chất lượng dependency graph |
-| Freshness | Số entity refresh trong SLA / tổng entity có source tự động | Mức cập nhật metadata |
-| Annotation validity | Số annotation integration hợp lệ / tổng annotation thuộc scope | Khả năng tích hợp công cụ |
+| Required-field completeness | Entities with all required fields / total in-scope entities | Minimum metadata fulfillment |
+| Owner resolution | Entities with resolved owners / entities requiring an owner | Routable ownership |
+| System coverage | Components in a valid system / in-scope Components | System grouping coverage |
+| Description coverage | Entities with policy-compliant descriptions / total entities | Understandability during discovery |
+| TechDocs coverage | Docs-required entities with valid sources / docs-required entities | Documentation readiness |
+| Relationship validity | Resolved relationships / total declared relationships | Dependency graph quality |
+| Freshness | Entities refreshed within SLA / total auto-ingested entities | Metadata currency |
+| Annotation validity | Valid integration annotations / in-scope annotations | Tooling integration health |
 
-Ví dụ:
+Example:
 
 \[
 Completeness = \frac{Entities\ passing\ all\ required\ checks}{Entities\ in\ scope}\times100\%
 \]
 
-Với 200 Component production, 184 entity có owner resolve được thì owner resolution là 92%. Không được tính entity `experimental` không yêu cầu system vào mẫu số của system coverage production nếu policy đã phân scope rõ.
+Out of 200 production Components, if 184 have resolved owners, owner resolution is 92%. Do not include `experimental` entities that do not require a system in the denominator of production system coverage when the policy defines clear scopes.
 
-### 11.2. Tách hard gate và maturity score
+### 11.2. Separating Hard Gates from Maturity Scores
 
-Một entity có thể có điểm maturity 90% nhưng thiếu owner. Với component production, thiếu owner là lỗi nghiêm trọng và không nên bị che bởi nhiều field tùy chọn đã điền.
+An entity might achieve a 90% maturity score while missing an owner. For a production component, missing an owner is a critical failure and should not be masked by populated optional fields.
 
-Nên hiển thị hai kết quả:
+Display two separate outputs:
 
-- **Compliance gate:** PASS/FAIL cho các field và relationship bắt buộc.
-- **Maturity score:** điểm tiến bộ cho metadata khuyến nghị như description, dashboard, runbook, support link và dependency detail.
+- **Compliance gate:** PASS/FAIL for mandatory fields and relationships.
+- **Maturity score:** progress score for recommended metadata such as descriptions, dashboards, runbooks, support links, and dependency details.
 
-Không gộp hai kết quả thành một màu xanh duy nhất.
+Never merge both results into a single green indicator.
 
-### 11.3. Freshness và source of truth
+### 11.3. Freshness and Sources of Truth
 
-Metadata có thể đúng tại thời điểm tạo nhưng trở nên stale khi team đổi tên, repository chuyển nơi lưu hoặc service được retire. Với từng field, xác định source of truth:
+Metadata can be accurate at creation time yet turn stale when teams rename, repositories move, or services retire. For each field, designate the source of truth:
 
-| Metadata | Source of truth gợi ý |
+| Metadata | Suggested source of truth |
 |---|---|
-| User/Group | Identity provider hoặc directory |
+| User/Group | Identity provider or directory |
 | Repository | Git provider / repository settings |
-| Owner | Directory/team ownership process và Catalog review |
+| Owner | Directory/team ownership process and Catalog reviews |
 | Lifecycle | Service owner/release governance |
-| Kubernetes workload | Cluster metadata và deployment conventions |
+| Kubernetes workload | Cluster metadata and deployment conventions |
 | TechDocs reference | Repository documentation layout |
 | System/Domain | Platform/business architecture governance |
 
-Nếu có nhiều nguồn, xác định precedence và cách giải quyết conflict. Không để pipeline tự ghi đè owner do team vừa cập nhật bằng tay mà không có quy tắc đồng bộ.
+When multiple sources exist, define precedence and conflict resolution. Never allow pipelines to silently overwrite an owner that a team manually updated without synchronization rules.
 
-## 12. Quy trình remediation và exception
+## 12. Remediation and Exception Workflows
 
-Governance chỉ có hiệu quả khi người tạo entity biết cách sửa lỗi và có đường xử lý ngoại lệ rõ ràng.
+Governance is effective only when entity authors know how to fix errors and have a clear path for exceptions.
 
-### 12.1. Remediation workflow
+### 12.1. Remediation Workflow
 
-1. Validator phát hiện lỗi và chỉ rõ file, entityRef, rule ID, field và cách sửa.
-2. CI trả kết quả cho pull request hoặc tạo finding cho entity đã tồn tại.
-3. Catalog owner nhận nhiệm vụ sửa metadata.
-4. Team cập nhật descriptor hoặc nguồn dữ liệu đúng.
-5. CI chạy lại policy checks.
-6. Catalog ingest/refresh và xác minh relationships.
-7. Dashboard cập nhật trạng thái sau khi dữ liệu mới được xác nhận.
+1. The validator detects an error and identifies the file, `entityRef`, rule ID, field, and fix instructions.
+2. CI reports the result on the pull request or creates a finding for existing entities.
+3. The Catalog owner receives the task to fix metadata.
+4. The team updates the descriptor or authoritative data source.
+5. CI re-runs policy checks.
+6. The Catalog ingests/refreshes and verifies relationships.
+7. The dashboard updates status once the new data is confirmed.
 
-Thông báo cần cụ thể. Ví dụ: “CAT-002: `default/component/payments-api` thiếu `spec.owner`; thêm entity reference tới Group đang tồn tại, ví dụ `group:default/payments`.” Tránh thông báo chung như “Catalog incomplete”.
+Messages must be specific. Example: "CAT-002: `default/component/payments-api` is missing `spec.owner`; add an entity reference to an existing Group, e.g., `group:default/payments`." Avoid vague messages like "Catalog incomplete."
 
-### 12.2. Exception có thời hạn
+### 12.2. Time-Bound Exceptions
 
-Một số entity legacy hoặc vendor-managed không thể đáp ứng contract ngay. Exception nên ghi:
+Some legacy or vendor-managed entities cannot meet the contract immediately. Exceptions should record:
 
-- EntityRef và rule ID được miễn.
-- Lý do kỹ thuật/nghiệp vụ.
-- Owner chịu trách nhiệm.
-- Người phê duyệt.
-- Biện pháp giảm thiểu tạm thời.
-- Ngày hết hạn và kế hoạch remediation.
+- `entityRef` and the exempted rule ID.
+- Technical/business justification.
+- Accountable owner.
+- Approver.
+- Temporary mitigating controls.
+- Expiration date and remediation plan.
 
-Exception không nên được ghi thành annotation tùy ý mà validator không hiểu. Lưu trong hệ thống governance có audit hoặc schema được kiểm soát; CI phải kiểm tra exception còn hiệu lực. Hết hạn thì policy gate quay lại trạng thái bắt buộc.
+Exceptions must not be written as arbitrary annotations unrecognized by validators. Store them in an audited governance system or controlled schema; CI must verify that the exception is still valid. Once expired, the policy gate reverts to mandatory enforcement.
 
-### 12.3. Enforcement theo giai đoạn adoption
+### 12.3. Phased Enforcement by Adoption Stage
 
-| Giai đoạn | Cách thực hiện |
+| Phase | Execution |
 |---|---|
-| Discover | Quét Catalog hiện tại, báo cáo lỗi, chưa block merge |
-| Assist | CI warning và cung cấp template/auto-fix an toàn |
-| Enforce new | Block entity mới vi phạm hard rules |
-| Migrate existing | Giao remediation theo owner và deadline |
-| Enforce all | Block thay đổi làm entity đang compliant trở nên invalid; xử lý legacy qua exception có hạn |
+| Discover | Scan current Catalog, report findings, do not block merges |
+| Assist | CI warnings and provide templates/safe auto-fixes |
+| Enforce new | Block new entities violating hard rules |
+| Migrate existing | Assign remediation by owner and deadline |
+| Enforce all | Block changes making compliant entities invalid; handle legacy via time-bound exceptions |
 
-Đừng bật hard gate trên toàn Catalog trước khi đo baseline và chuẩn bị hỗ trợ migration; có thể làm tắc release của nhiều team vì lỗi metadata cũ không liên quan đến thay đổi hiện tại.
+Do not enable hard gates across the entire Catalog before measuring a baseline and preparing migration support; doing so can block multiple teams' releases over pre-existing metadata issues unrelated to their current changes.
 
-## 13. Cung cấp template để metadata đúng ngay từ đầu
+## 13. Providing Templates for Correct-by-Default Metadata
 
-Software Templates có thể tạo sẵn `catalog-info.yaml` theo contract. Template nên:
+Software Templates can pre-generate `catalog-info.yaml` matching the contract. Templates should:
 
-- Yêu cầu owner từ danh sách Group hợp lệ hoặc nguồn directory.
-- Yêu cầu tên, description, system và loại component.
-- Chọn lifecycle mặc định phù hợp, nhưng không gán `production` cho mọi service mới.
-- Sinh repository annotation đúng provider.
-- Sinh TechDocs reference nếu template tạo docs.
-- Sinh Kubernetes ID và manifest labels nếu template tạo workload Kubernetes.
-- Tạo CI validation workflow và README hướng dẫn owner.
-- Không sinh credential hoặc secret trong descriptor.
+- Require an owner from a valid Group list or directory source.
+- Require name, description, system, and component type.
+- Choose an appropriate default lifecycle, without marking every new service `production`.
+- Generate provider-matching repository annotations.
+- Generate TechDocs references when the template creates docs.
+- Generate Kubernetes IDs and manifest labels when the template creates Kubernetes workloads.
+- Include a CI validation workflow and an owner guide README.
+- Never generate credentials or secrets inside descriptors.
 
-Ví dụ metadata template:
+Example template metadata:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -567,69 +567,69 @@ spec:
   system: ${{ parameters.system }}
 ```
 
-Đây là đoạn template minh họa. Trong Software Template thực tế, `catalog-info.yaml` thường nằm trong skeleton và các giá trị được thay bằng template variables theo schema `parameters`; cần xác minh form có validation và owner/system options chỉ chứa entity hợp lệ.
+This is an illustrative template snippet. In real Software Templates, `catalog-info.yaml` typically lives in a skeleton and values are substituted using template variables from the `parameters` schema; ensure forms include validation and owner/system pickers list only valid entities.
 
-## 14. Dashboard quản trị Catalog
+## 14. Catalog Governance Dashboard
 
-Dashboard nên phục vụ cả platform team và từng domain/team.
+Dashboards should serve both the platform team and individual domains/teams.
 
-| Panel | Câu hỏi cần trả lời |
+| Panel | Question to answer |
 |---|---|
-| Catalog inventory | Có bao nhiêu entity theo kind, domain, system và lifecycle? |
-| Required-field compliance | Entity nào thiếu owner/system/type/lifecycle? |
-| Owner resolution | Entity nào có owner không resolve hoặc Group đã ngừng hoạt động? |
-| Orphan relationships | Dependency nào trỏ tới entity không tồn tại? |
-| Documentation coverage | Component production nào chưa có TechDocs hợp lệ? |
-| Source freshness | Entity nào chưa refresh theo SLA hoặc location đã lỗi? |
-| Integration validity | GitHub/Kubernetes/CI annotations nào sai hoặc không còn dùng? |
-| Exceptions | Exception nào sắp hết hạn hoặc quá hạn? |
-| Remediation aging | Finding nào chưa được xử lý theo owner/team? |
+| Catalog inventory | How many entities exist by kind, domain, system, and lifecycle? |
+| Required-field compliance | Which entities lack owner/system/type/lifecycle? |
+| Owner resolution | Which entities have unresolved owners or inactive Groups? |
+| Orphan relationships | Which dependencies point to nonexistent entities? |
+| Documentation coverage | Which production Components lack valid TechDocs? |
+| Source freshness | Which entities missed refresh SLAs or have failing locations? |
+| Integration validity | Which GitHub/Kubernetes/CI annotations are wrong or unused? |
+| Exceptions | Which exceptions are expiring soon or overdue? |
+| Remediation aging | Which findings remain unresolved by owner/team? |
 
-Mỗi finding cần có EntityRef, rule ID, severity, owner, detected time, last seen và remediation link. Có thể tổng hợp theo Group/System/Domain để team biết phạm vi trách nhiệm.
+Each finding needs an `entityRef`, rule ID, severity, owner, detected time, last seen, and remediation link. Aggregate by Group/System/Domain so teams understand their scope of accountability.
 
-### 14.1. Ví dụ mục tiêu vận hành
+### 14.1. Example Operational Targets
 
-Mục tiêu mẫu cho Catalog production:
+Sample targets for a production Catalog:
 
-- 100% Component production có owner resolve được.
-- 100% Component production thuộc System hợp lệ.
-- 95% Component production có TechDocs source hợp lệ nếu policy yêu cầu.
-- 99% entity tự động ingest được refresh trong SLA.
-- Không có credential trong entity metadata.
-- Exception hết hạn được xử lý trong một chu kỳ governance.
+- 100% of production Components have resolved owners.
+- 100% of production Components belong to a valid System.
+- 95% of production Components have valid TechDocs sources if required by policy.
+- 99% of auto-ingested entities refresh within SLA.
+- Zero credentials in entity metadata.
+- Expired exceptions resolved within one governance cycle.
 
-Các con số là mục tiêu minh họa, không phải mặc định chung. Chọn target theo baseline, quy mô và khả năng remediation của tổ chức.
+These figures are illustrative targets, not universal defaults. Set targets based on your organization's baseline, scale, and remediation capacity.
 
-## 15. Bài thực hành: chuẩn hóa Catalog cho Payments Platform
+## 15. Lab Exercise: Standardizing the Catalog for Payments Platform
 
-### Bối cảnh
+### Scenario
 
-Catalog hiện có ba entity:
+The Catalog currently contains three entities:
 
-| Entity | Metadata hiện tại | Vấn đề |
+| Entity | Current metadata | Issue |
 |---|---|---|
-| `payments-api` | Có owner, thiếu system; lifecycle ghi `prod` | Owner chưa đủ quan hệ; lifecycle ngoài vocabulary |
-| `refund-worker` | Có system nhưng thiếu owner và description | Không định tuyến được trách nhiệm |
-| `payments-database` | Resource có owner nhưng không có system relationship | Dependency graph thiếu liên kết |
+| `payments-api` | Has owner, missing system; lifecycle set to `prod` | Insufficient owner/system relations; lifecycle outside vocabulary |
+| `refund-worker` | Has system, missing owner and description | Accountability cannot be routed |
+| `payments-database` | Resource has owner, missing system relationship | Dependency graph lacks link |
 
-### Bước 1 — Chốt contract
+### Step 1 — Finalize the Contract
 
-1. Chọn vocabulary lifecycle: `experimental`, `production`, `deprecated`.
-2. Chọn Component type: `service`, `worker`, `job`, `library`, `website`, `tool`.
-3. Xác định Group `payments` và System `payment-platform` tồn tại.
-4. Quy định Component production cần owner, system, description và TechDocs theo policy.
-5. Ghi rule ID, severity và remediation cho từng lỗi.
+1. Choose lifecycle vocabulary: `experimental`, `production`, `deprecated`.
+2. Choose Component types: `service`, `worker`, `job`, `library`, `website`, `tool`.
+3. Verify Group `payments` and System `payment-platform` exist.
+4. Specify that production Components require owner, system, description, and TechDocs per policy.
+5. Document rule IDs, severities, and remediation for each violation.
 
-### Bước 2 — Sửa descriptor
+### Step 2 — Fix Descriptors
 
-Ví dụ `refund-worker`:
+Example `refund-worker`:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
 kind: Component
 metadata:
   name: refund-worker
-  description: Worker xử lý yêu cầu hoàn tiền
+  description: Worker for processing refund requests
   annotations:
     github.com/project-slug: acme/refund-worker
     backstage.io/techdocs-ref: dir: .
@@ -642,72 +642,72 @@ spec:
     - resource:default/payments-database
 ```
 
-### Bước 3 — Chạy validator
+### Step 3 — Run the Validator
 
-Chạy validator trên ba descriptor. Xác nhận:
+Run the validator against all three descriptors. Verify:
 
-- `payments-api` được sửa lifecycle và bổ sung system.
-- `refund-worker` có owner và description.
-- `payments-database` được liên kết vào system đúng.
-- Owner/system references resolve sau Catalog ingestion.
-- Không có secret hoặc token trong annotations.
+- `payments-api` has its lifecycle fixed and system added.
+- `refund-worker` has an owner and description.
+- `payments-database` is linked to the proper system.
+- Owner/system references resolve after Catalog ingestion.
+- No secrets or tokens appear in annotations.
 
-### Bước 4 — Kiểm tra Catalog sau ingestion
+### Step 4 — Check the Catalog After Ingestion
 
-Mở từng entity trong Catalog, kiểm tra About/Relations và xác nhận các link TechDocs/repository hoạt động. So sánh kết quả Catalog với validator report; CI pass nhưng entity chưa ingest là chưa hoàn tất.
+Open each entity in the Catalog, inspect About/Relations, and verify TechDocs/repository links work. Compare Catalog results against the validator report; passing CI without successful entity ingestion is incomplete.
 
-### Bước 5 — Đo completeness
+### Step 5 — Measure Completeness
 
-Tính required-field completeness trước và sau remediation. Phân biệt hard gate với maturity score; lưu số lượng finding theo Group và thời gian xử lý.
+Calculate required-field completeness before and after remediation. Separate the hard gate from the maturity score; track findings by Group and resolution time.
 
-### Bước 6 — Thiết lập remediation và exception
+### Step 6 — Set Up Remediation and Exceptions
 
-Tạo finding có owner và deadline cho entity legacy không thể sửa ngay. Nếu cần exception, ghi rule ID, approver, expiry và mitigation. Kiểm tra CI chấp nhận exception còn hạn và block exception hết hạn.
+Create findings with owners and deadlines for legacy entities that cannot be fixed immediately. If an exception is needed, record rule ID, approver, expiry, and mitigation. Verify CI accepts active exceptions and blocks expired ones.
 
-## 16. Những anti-pattern cần tránh
+## 16. Anti-Patterns to Avoid
 
-- **Bắt buộc mọi annotation cho mọi entity:** tạo metadata giả cho workload không dùng integration đó.
-- **Dùng owner dạng text tự do:** không resolve được Group/User và khó định tuyến incident.
-- **Gán một owner mặc định cho tất cả:** dashboard có vẻ đầy đủ nhưng ownership sai.
-- **Dùng tag thay cho lifecycle/type/system:** taxonomy mất semantics và khó truy vấn.
-- **Đếm field có giá trị mà không kiểm tra reference:** owner/system có thể trỏ tới entity không tồn tại.
-- **Chỉ validate YAML syntax:** bỏ sót policy nội bộ và quan hệ Catalog.
-- **Dùng `catalog.rules` để thay custom metadata policy:** nhầm giới hạn kind với validation field.
-- **Dùng một completeness score duy nhất:** điểm cao có thể che thiếu owner hoặc dữ liệu sai.
-- **Block toàn bộ Catalog ngay lập tức:** legacy metadata làm tắc adoption và release.
-- **Exception không có expiry:** ngoại lệ tạm thời trở thành trạng thái vĩnh viễn.
-- **Đưa secret vào annotation:** dữ liệu có thể hiển thị qua Catalog API/UI.
-- **Không có source of truth:** nhiều hệ thống ghi đè owner/lifecycle/annotation lẫn nhau.
+- **Requiring every annotation on every entity:** forces workloads that do not use an integration to invent fake metadata.
+- **Using free-text owners:** fails to resolve Groups/Users and hampers incident routing.
+- **Assigning one default owner to everything:** makes dashboards look complete while accountability is wrong.
+- **Using tags instead of lifecycle/type/system:** strips taxonomy of semantics and breaks queries.
+- **Counting non-empty fields without checking references:** owners/systems may point to nonexistent entities.
+- **Validating only YAML syntax:** misses internal policies and Catalog relationships.
+- **Using `catalog.rules` instead of custom metadata policies:** confuses kind allowlisting with field validation.
+- **Using a single completeness score:** a high score can mask missing owners or inaccurate data.
+- **Blocking the entire Catalog immediately:** legacy metadata stalls adoption and releases.
+- **Exceptions without expiry:** temporary exemptions become permanent.
+- **Putting secrets into annotations:** data may be exposed through the Catalog API/UI.
+- **Lacking a source of truth:** multiple systems overwrite owners/lifecycles/annotations over one another.
 
-## 17. Checklist thiết lập metadata governance
+## 17. Metadata Governance Setup Checklist
 
-### Contract và taxonomy
+### Contract and Taxonomy
 
-- [ ] Có schema/policy theo từng entity kind.
-- [ ] Phân biệt field chuẩn Backstage với field bắt buộc nội bộ.
-- [ ] Controlled vocabulary cho lifecycle, type, tags và domain.
-- [ ] Owner reference dùng namespace/kind/name và resolve được.
-- [ ] Quy tắc System/Domain/dependency được xác định.
-- [ ] Annotation được yêu cầu theo điều kiện integration.
-- [ ] Không lưu credential hoặc dữ liệu nhạy cảm trong metadata.
+- [ ] Schema/policies defined per entity kind.
+- [ ] Backstage core fields distinguished from internal required fields.
+- [ ] Controlled vocabulary for lifecycle, type, tags, and domain.
+- [ ] Owner references use namespace/kind/name and resolve properly.
+- [ ] System/Domain/dependency rules defined.
+- [ ] Annotations required conditionally based on integrations.
+- [ ] No credentials or sensitive data stored in metadata.
 
-### Validation và ingestion
+### Validation and Ingestion
 
-- [ ] CI kiểm tra YAML/entity schema và duplicate keys.
-- [ ] CI kiểm tra required fields, vocabulary và conditional rules.
-- [ ] CI có fixtures cho valid/invalid entity.
-- [ ] Catalog ingestion được kiểm tra sau merge.
+- [ ] CI validates YAML/entity schema and duplicate keys.
+- [ ] CI checks required fields, vocabulary, and conditional rules.
+- [ ] CI includes fixtures for valid and invalid entities.
+- [ ] Catalog ingestion is verified post-merge.
 - [ ] Owner/System/Domain/dependency relationships resolve.
-- [ ] Integration annotations được đối chiếu với provider thực tế.
+- [ ] Integration annotations are reconciled against actual providers.
 
-### Completeness và remediation
+### Completeness and Remediation
 
-- [ ] Dashboard tách compliance gate và maturity score.
-- [ ] Có metric owner resolution, system coverage, docs coverage và freshness.
-- [ ] Finding có entityRef, rule ID, severity, owner và remediation.
-- [ ] Exception có approver, mitigation, expiry và audit.
-- [ ] Có adoption phases từ discover đến enforce.
-- [ ] Software Templates sinh metadata đúng contract.
-- [ ] Có lịch review owner, lifecycle và source freshness.
+- [ ] Dashboard separates compliance gates from maturity scores.
+- [ ] Metrics track owner resolution, system coverage, docs coverage, and freshness.
+- [ ] Findings include `entityRef`, rule ID, severity, owner, and remediation.
+- [ ] Exceptions include approver, mitigation, expiry, and auditing.
+- [ ] Phased adoption plan from discover to enforce.
+- [ ] Software Templates generate contract-compliant metadata.
+- [ ] Scheduled reviews for owners, lifecycles, and source freshness.
 
-Thiết lập chuẩn metadata giúp Software Catalog trở thành nguồn thông tin có thể tin cậy để discovery và vận hành. Hãy bắt đầu bằng contract nhỏ theo từng entity kind, dùng owner/entity reference và controlled vocabulary nhất quán, kiểm tra cả schema lẫn relationship, rồi đo completeness theo hard gate và maturity riêng. CI và Software Templates ngăn dữ liệu sai xuất hiện; Catalog ingestion và reconciliation xác nhận dữ liệu thật; remediation và exception có thời hạn giúp tổ chức cải thiện dần mà không biến governance thành rào cản cho developer.
+Establishing metadata standards turns the Software Catalog into a trustworthy source for discovery and operations. Start with a small contract per entity kind, enforce consistent owner/entity references and controlled vocabularies, validate both schemas and relationships, and measure completeness with hard gates separated from maturity scores. CI and Software Templates prevent bad data from entering; Catalog ingestion and reconciliation verify real-world state; time-bound remediation and exceptions help the organization improve steadily without turning governance into a barrier for developers.

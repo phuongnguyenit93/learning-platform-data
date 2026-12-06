@@ -1,20 +1,20 @@
-# Ghi đè thuộc tính của khóa và giá trị nhúng trong Map bằng JPA
+# Overriding Attributes of Embedded Keys and Values in JPA Maps
 
-Trong Java, `Map<K, V>` là cấu trúc liên kết **một khóa (key)** với **một giá trị (value)**. Khi đưa `Map` vào entity JPA, vấn đề không chỉ là lưu một collection: persistence provider phải biết khóa và giá trị thuộc loại dữ liệu nào, những thành phần nào được lưu thành cột, và các tên cột đó có trùng nhau hoặc xung đột với khóa ngoại trỏ về entity sở hữu hay không.
+In Java, `Map<K, V>` is a structure associating **a key** with **a value**. When placing a `Map` inside a JPA entity, the challenge is not merely persisting a collection: the persistence provider must know what data types the key and value belong to, which components map to columns, and whether any of those column names collide with each other or with the foreign key pointing back to the owning entity.
 
-Đặc biệt, nếu khóa hoặc giá trị của `Map` là một lớp `@Embeddable`, chúng thường gồm **nhiều thuộc tính cơ bản**, mỗi thuộc tính tương ứng với một cột SQL. Khi cùng một kiểu embeddable được sử dụng trong những ngữ cảnh khác nhau, tên cột mặc định ở class có thể không phù hợp. Jakarta Persistence (JPA) cung cấp `@AttributeOverride` / `@AttributeOverrides` và, với quan hệ bên trong embeddable, `@AssociationOverride` để **ghi đè ánh xạ tại nơi sử dụng**.
+In particular, if either the key or value of a `Map` is an `@Embeddable` class, it usually consists of **multiple basic attributes**, each corresponding to a SQL column. When the same embeddable type is reused across different contexts, the default column names on the class may not fit. Jakarta Persistence (JPA) provides `@AttributeOverride` / `@AttributeOverrides` and, for relationships inside embeddables, `@AssociationOverride` to **override mappings at the usage site**.
 
-Điểm quan trọng nhất trong bài là **tiền tố của đường dẫn thuộc tính**:
+The single most important point in this lesson is the **attribute path prefix**:
 
-- `key.` dùng để chỉ một thuộc tính **bên trong khóa nhúng** của `Map`.
-- `value.` dùng để chỉ một thuộc tính **bên trong giá trị nhúng** của `Map`.
-- Đường dẫn có thể đi tiếp qua embeddable lồng nhau, chẳng hạn `value.rule.discountPercent`.
+- `key.` refers to an attribute **inside the embedded key** of a `Map`.
+- `value.` refers to an attribute **inside the embedded value** of a `Map`.
+- Paths can continue through nested embeddables, such as `value.rule.discountPercent`.
 
-Đây là **tên thuộc tính Java**, không phải tên cột SQL. Hiểu đúng cách chọn phía khóa/giá trị giúp tránh lỗi provider tìm sai thuộc tính, trùng cột trong collection table hoặc vô tình thay đổi ngữ nghĩa của map key.
+These are **Java attribute names**, not SQL column names. Knowing how to target the key vs. value side avoids provider errors looking up nonexistent attributes, column name collisions in collection tables, or accidentally altering map-key semantics.
 
-## 1. Map trong Java khác bảng trong cơ sở dữ liệu thế nào?
+## 1. How a Map in Java Differs from a Table in the Database
 
-Giả sử một sản phẩm có bảng giá khác nhau theo thị trường và kênh bán:
+Suppose a product has different price quotes by market and sales channel:
 
 ~~~text
 Product(id=101)
@@ -24,13 +24,13 @@ Product(id=101)
     (SG, ONLINE)  ->  18.50 SGD
 ~~~
 
-Về phía Java, có thể diễn đạt:
+On the Java side, this can be expressed as:
 
 ~~~java
 Map<MarketKey, PriceQuote> prices;
 ~~~
 
-Trong đó:
+Where:
 
 ~~~text
 MarketKey                      PriceQuote
@@ -40,7 +40,7 @@ salesChannel: "ONLINE"         currencyCode: "VND"
                                rule.discountPercent: 5.00
 ~~~
 
-`MarketKey` và `PriceQuote` đều là những **value object**, không phải entity có định danh độc lập. Có thể đánh dấu chúng là `@Embeddable` và lưu vào **collection table**:
+Both `MarketKey` and `PriceQuote` are **value objects**, not entities with independent identity. They can be marked `@Embeddable` and stored in a **collection table**:
 
 ~~~text
 products
@@ -62,31 +62,31 @@ product_price_matrix
 +------------+-------------+---------------+-----------+---------------+------------------+
 ~~~
 
-Một hàng của bảng trung gian lưu **cả khóa lẫn giá trị** của một entry. Cột `product_id` chỉ biết **Map này thuộc Product nào**, còn `market_code` và `sales_channel` là **các thành phần của key**. Các cột `amount`, `currency_code` và `discount_percent` là **thành phần của value**.
+One row in the auxiliary table stores **both the key and the value** of a single entry. `product_id` identifies **which `Product` owns this `Map`**, while `market_code` and `sales_channel` are **components of the key**. `amount`, `currency_code`, and `discount_percent` are **components of the value**.
 
-Sự phân biệt này quyết định nơi khai báo `@CollectionTable`, `@JoinColumn` và các `@AttributeOverride`.
+This distinction determines where `@CollectionTable`, `@JoinColumn`, and `@AttributeOverride` are declared.
 
-## 2. Nhắc lại ba loại thành phần của một Map persistent
+## 2. Recap of the Three Component Types of a Persistent Map
 
-Khi khai báo một map trong entity, cần phân biệt:
+When declaring a map on an entity, distinguish:
 
-| Thành phần | Ví dụ | Cách ánh xạ thông thường |
+| Component | Example | Typical Mapping |
 | --- | --- | --- |
-| Entity sở hữu collection | `Product` | `@Entity`, `@Id` |
-| Khóa của Map | `MarketKey("VN", "ONLINE")` | `@Embeddable` hoặc kiểu basic/entity tùy mô hình |
-| Giá trị của Map | `PriceQuote(amount, currency, rule)` | `@Embeddable`, basic hoặc entity tùy annotation quan hệ |
-| Bảng lưu các entry | `product_price_matrix` | `@CollectionTable` với `@ElementCollection` |
-| FK trở về chủ sở hữu | `product_id` | `@CollectionTable(joinColumns = @JoinColumn(...))` |
-| Thuộc tính khóa nhúng | `marketCode` | `@AttributeOverride(name = "key.marketCode", ...)` |
-| Thuộc tính giá trị nhúng | `amount` | `@AttributeOverride(name = "value.amount", ...)` |
+| Owning entity of collection | `Product` | `@Entity`, `@Id` |
+| Map key | `MarketKey("VN", "ONLINE")` | `@Embeddable` or basic/entity type depending on model |
+| Map value | `PriceQuote(amount, currency, rule)` | `@Embeddable`, basic, or entity depending on relationship annotation |
+| Table storing entries | `product_price_matrix` | `@CollectionTable` with `@ElementCollection` |
+| FK back to owner | `product_id` | `@CollectionTable(joinColumns = @JoinColumn(...))` |
+| Embedded key attribute | `marketCode` | `@AttributeOverride(name = "key.marketCode", ...)` |
+| Embedded value attribute | `amount` | `@AttributeOverride(name = "value.amount", ...)` |
 
-Một cột join về chủ sở hữu **không phải** một thuộc tính của khóa `Map` chỉ vì tên cột có từ `key`. `product_id` xác định owner của hàng; còn `market_code + sales_channel` xác định vị trí entry trong map của owner.
+A join column back to the owner **is not** an attribute of the `Map` key just because the column name contains the word `key`. `product_id` identifies the row's owner; `market_code + sales_channel` identifies the entry within that owner's map.
 
-Ngoài ra, `@ElementCollection` dùng cho collection có **giá trị phần tử là basic hoặc embeddable**; nó không phải một quan hệ `@OneToMany` giữa hai entity. Nếu value là entity độc lập, cần một mapping association phù hợp và xử lý map key theo cách tương ứng.
+Additionally, `@ElementCollection` is for collections whose **element values are basic or embeddable**; it is not a `@OneToMany` association between two entities. If the value is an independent entity, use an appropriate association mapping and handle the map key accordingly.
 
-## 3. Tạo lớp khóa nhúng `MarketKey`
+## 3. Creating the Embedded Key Class `MarketKey`
 
-Đầu tiên, định nghĩa key là một embeddable gồm hai thuộc tính:
+First, define the key as an embeddable with two attributes:
 
 ~~~java
 package com.example.persistence;
@@ -106,7 +106,7 @@ public class MarketKey implements Serializable {
     private String salesChannel;
 
     protected MarketKey() {
-        // Constructor không tham số cho JPA.
+        // No-arg constructor for JPA.
     }
 
     public MarketKey(String marketCode, String salesChannel) {
@@ -142,25 +142,25 @@ public class MarketKey implements Serializable {
 }
 ~~~
 
-`MarketKey` không có `@Id` vì đây **không phải entity**. Danh tính của một map entry được hình thành từ owner và giá trị khóa theo ngữ nghĩa của map.
+`MarketKey` has no `@Id` because it **is not an entity**. The identity of a map entry is formed from the owner and key value per map semantics.
 
-### Vì sao khóa Map cần `equals()` / `hashCode()`?
+### Why Does a Map Key Need `equals()` / `hashCode()`?
 
-Khi ứng dụng gọi:
+When the application calls:
 
 ~~~java
 prices.get(new MarketKey("VN", "ONLINE"));
 ~~~
 
-Java cần phân biệt key này với các key khác. Trong `HashMap`, hai key logic giống nhau phải có cùng `hashCode()` và được `equals()` xem là bằng nhau. Nếu key object chỉ dùng identity mặc định của `Object`, ứng dụng có thể không tìm thấy entry vừa đọc từ database khi tạo một key instance mới có cùng nội dung.
+Java needs to distinguish this key from others. In `HashMap`, two logically identical keys must share the same `hashCode()` and compare equal under `equals()`. If the key object uses `Object`'s default reference identity, the application may fail to locate entries just loaded from the database when passing a newly constructed key instance with the same content.
 
-Với embeddable làm khóa Map, nên thiết kế các thành phần key theo **value equality** và không thay đổi chúng sau khi entry đã được đưa vào map.
+For embeddables used as `Map` keys, design key components with **value equality** and do not mutate them after an entry has been placed into the map.
 
-Các annotation `@Column(name = "default_market_code")` trong `MarketKey` mô tả tên cột khi class được sử dụng ở một vị trí mặc định. Ta sẽ ghi đè chúng thành `market_code` và `sales_channel` **tại field Map**, chứ không sửa class dùng chung.
+The `@Column(name = "default_market_code")` annotations inside `MarketKey` specify column names when the class is used in a default context. We will override them to `market_code` and `sales_channel` **at the `Map` field**, without modifying the shared class.
 
-## 4. Tạo giá trị nhúng `PriceQuote` và embeddable lồng nhau
+## 4. Creating the Embedded Value `PriceQuote` and a Nested Embeddable
 
-Value object thứ hai chứa số tiền, mã tiền tệ và một cấu hình chiết khấu:
+The second value object holds an amount, a currency code, and a discount configuration:
 
 ~~~java
 package com.example.persistence;
@@ -241,7 +241,7 @@ public class PriceQuote {
 }
 ~~~
 
-Quan hệ lồng nhau ở đây là:
+The nesting structure here is:
 
 ~~~text
 PriceQuote
@@ -251,17 +251,17 @@ PriceQuote
        └─ discountPercent
 ~~~
 
-Khi giá trị `PriceQuote` xuất hiện trong `Map<MarketKey, PriceQuote>`, đường dẫn đến chiết khấu là `value.rule.discountPercent`:
+When `PriceQuote` appears in `Map<MarketKey, PriceQuote>`, the path to the discount is `value.rule.discountPercent`:
 
-- `value`: đi vào phía **value** của Map.
-- `rule`: đi vào embeddable `PriceRule` nằm trong `PriceQuote`.
-- `discountPercent`: thuộc tính được ánh xạ thành một cột.
+- `value`: enters the **value** side of the `Map`.
+- `rule`: enters the nested `PriceRule` embeddable inside `PriceQuote`.
+- `discountPercent`: the attribute mapped to a column.
 
-Những dấu chấm trong `name` là **đường dẫn thuộc tính** của mô hình Java, không phải dấu phân tách tên bảng/cột SQL.
+The dots inside `name` are **attribute path separators** in the Java model, not SQL table/column separators.
 
-## 5. Ánh xạ Map và ghi đè cả key lẫn value
+## 5. Mapping the Map and Overriding Both Key and Value
 
-Đây là ví dụ trung tâm của bài. Entity `Product` sở hữu một Map có key và value đều là embeddable:
+This is the central example of the lesson. The `Product` entity owns a `Map` whose key and value are both embeddables:
 
 ~~~java
 package com.example.persistence;
@@ -354,7 +354,7 @@ public class Product {
     public void putPrice(MarketKey key, PriceQuote value) {
         if (key == null || value == null) {
             throw new IllegalArgumentException(
-                "Map key và value không được null");
+                "Map key and value must not be null");
         }
         prices.put(key, value);
     }
@@ -365,33 +365,33 @@ public class Product {
 }
 ~~~
 
-### Đọc từng annotation
+### Reading Each Annotation
 
-| Annotation hoặc thuộc tính | Đang chỉ đến đâu? | Kết quả |
+| Annotation or Attribute | What Is It Targeting? | Result |
 | --- | --- | --- |
-| `@ElementCollection` | Map có value là embeddable | Lưu các entry như collection các giá trị thuộc Product |
-| `@CollectionTable(name = ...)` | Bảng lưu collection | `product_price_matrix` |
-| `joinColumns = @JoinColumn(name = "product_id")` | FK từ bảng collection về Product | Cột `product_id` |
-| `name = "key.marketCode"` | Thuộc tính `MarketKey.marketCode` | Cột `market_code` |
-| `name = "key.salesChannel"` | Thuộc tính `MarketKey.salesChannel` | Cột `sales_channel` |
-| `name = "value.amount"` | Thuộc tính `PriceQuote.amount` | Cột `amount` |
-| `name = "value.currencyCode"` | Thuộc tính `PriceQuote.currencyCode` | Cột `currency_code` |
-| `name = "value.rule.discountPercent"` | Thuộc tính `PriceQuote.rule.discountPercent` | Cột `discount_percent` |
-| `uniqueConstraints = ...` | Cặp khóa Map phải duy nhất trong mỗi Product | Metadata uniqueness của ba cột |
+| `@ElementCollection` | Map whose values are embeddables | Stores entries as a value collection owned by `Product` |
+| `@CollectionTable(name = ...)` | Table storing the collection | `product_price_matrix` |
+| `joinColumns = @JoinColumn(name = "product_id")` | FK from collection table back to `Product` | Column `product_id` |
+| `name = "key.marketCode"` | `MarketKey.marketCode` attribute | Column `market_code` |
+| `name = "key.salesChannel"` | `MarketKey.salesChannel` attribute | Column `sales_channel` |
+| `name = "value.amount"` | `PriceQuote.amount` attribute | Column `amount` |
+| `name = "value.currencyCode"` | `PriceQuote.currencyCode` attribute | Column `currency_code` |
+| `name = "value.rule.discountPercent"` | `PriceQuote.rule.discountPercent` attribute | Column `discount_percent` |
+| `uniqueConstraints = ...` | Map key pair must be unique per `Product` | Uniqueness metadata over the three columns |
 
-Ở đây, trường `prices` dùng **field access**, phù hợp với việc các annotation ánh xạ nằm trên field. Bản thân hai embeddable cũng đặt annotation lên field.
+Here the `prices` field uses **field access**, matching the placement of mapping annotations on fields. Both embeddables also place annotations on fields.
 
-### Ba điểm cần ghi nhớ
+### Three Points to Remember
 
-**Thứ nhất, `key.` và `value.` là quy tắc chọn phía trong Map.** Dù cả hai phía đều là embeddable, provider phải biết đang ghi đè class nào.
+**First, `key.` and `value.` are the rules for selecting a side of the `Map`.** Even when both sides are embeddables, the provider must know which class is being overridden.
 
-**Thứ hai, `@Column(name = "...")` chỉ tên cột SQL mới, còn `@AttributeOverride(name = "...")` chỉ thuộc tính Java cần ghi đè.** Đảo hai ý nghĩa này sẽ làm mapping sai.
+**Second, `@Column(name = "...")` specifies the new SQL column name, while `@AttributeOverride(name = "...")` specifies the Java attribute to override.** Swapping these two meanings breaks the mapping.
 
-**Thứ ba, ghi đè được đặt ở nơi Map được khai báo.** Nó chỉ thay mapping của `MarketKey` hoặc `PriceQuote` tại ngữ cảnh `Product.prices`, không làm thay đổi mọi chỗ khác sử dụng hai class embeddable.
+**Third, overrides are declared where the `Map` is declared.** They only change the mapping of `MarketKey` or `PriceQuote` within the `Product.prices` context, without altering any other place using those two embeddable classes.
 
-## 6. Schema vật lý tương ứng và vai trò của các ràng buộc
+## 6. Corresponding Physical Schema and Role of Constraints
 
-Một DDL minh họa bằng PostgreSQL:
+An illustrative PostgreSQL DDL:
 
 ~~~sql
 CREATE TABLE products (
@@ -417,38 +417,38 @@ CREATE TABLE product_price_matrix (
 );
 ~~~
 
-Trong DDL này:
+In this DDL:
 
-- `product_id` gắn từng hàng với đúng entity `Product`.
-- `market_code` và `sales_channel` biểu diễn **key**.
-- `amount`, `currency_code` và `discount_percent` biểu diễn **value**.
-- PK ba cột bảo đảm một `Product` không có hai entry trùng cùng key.
-- Bảng không có PK riêng cho từng value object, vì `PriceQuote` không có danh tính entity độc lập.
+- `product_id` ties each row to the right `Product` entity.
+- `market_code` and `sales_channel` represent **the key**.
+- `amount`, `currency_code`, and `discount_percent` represent **the value**.
+- The three-column PK guarantees a `Product` cannot have two entries with the same key.
+- The table has no separate PK per value object, since `PriceQuote` has no independent entity identity.
 
-Trong ví dụ JPA trước đó, `@CollectionTable(uniqueConstraints = ...)` yêu cầu **UNIQUE** theo tổ hợp ba cột khi provider sinh schema. DDL ở đây chọn **PRIMARY KEY** cho cùng tổ hợp, nên không cần thêm một UNIQUE lặp lại. Hai thiết kế đều có thể bảo vệ uniqueness nhưng không hoàn toàn tương đương về metadata và cách quản lý schema.
+In the earlier JPA example, `@CollectionTable(uniqueConstraints = ...)` requested a **`UNIQUE`** constraint across the three columns for schema generation. The DDL here chooses a **`PRIMARY KEY`** over the same combination, so an extra duplicate `UNIQUE` constraint is unnecessary. Both designs can protect uniqueness, though they differ in metadata and schema management.
 
-**Không nên giả định** việc khai báo annotation là đủ để database đang chạy tự có PK/FK/UNIQUE đúng. Khi schema được quản lý bằng Flyway, Liquibase hoặc SQL migration, chính migration phải bảo đảm các constraint vật lý phù hợp.
+**Do not assume** declaring annotations alone ensures a running database has the right PK/FK/UNIQUE constraints. When schemas are managed via Flyway, Liquibase, or SQL migrations, the migrations themselves must establish the physical constraints.
 
-### Vì sao phải tính cả `product_id` vào uniqueness?
+### Why Include `product_id` in Uniqueness?
 
-Hai sản phẩm khác nhau có thể cùng có giá theo thị trường và kênh `(VN, ONLINE)`:
+Two different products can both have prices for the same market and channel `(VN, ONLINE)`:
 
 ~~~text
 product_id=101, market_code=VN, sales_channel=ONLINE
 product_id=202, market_code=VN, sales_channel=ONLINE
 ~~~
 
-Đây là hai entry hợp lệ vì chúng thuộc **hai Map của hai Product khác nhau**. Nếu đặt `UNIQUE(market_code, sales_channel)` toàn bảng, sản phẩm thứ hai sẽ bị chặn sai. Phạm vi đúng của key thường là **trong collection của owner**, được thể hiện bằng `(product_id, market_code, sales_channel)`.
+These are two valid entries because they belong to **two `Map`s of two different `Product`s**. Placing `UNIQUE(market_code, sales_channel)` table-wide would wrongly block the second product. The right key scope is **within the owner's collection**, expressed by `(product_id, market_code, sales_channel)`.
 
-### Tính nullability của các thành phần key
+### Nullability of Key Components
 
-Thông thường nên ràng buộc `NOT NULL` cho các thành phần của khóa Map nếu một entry luôn cần khóa đầy đủ. Một `Map` ở Java có thể chấp nhận null tùy implementation, nhưng mô hình khóa nhúng trên database có yêu cầu riêng về tính duy nhất, so sánh và FK/PK.
+Key components should normally be constrained `NOT NULL` when every entry requires a complete key. A Java `Map` may permit null depending on implementation, yet an embedded key model in a database carries specific requirements for uniqueness, comparison, and FK/PK behavior.
 
-Nếu doanh nghiệp thật sự có trạng thái “thị trường chưa xác định”, cần mô hình hóa rõ trạng thái đó thay vì ngầm dùng NULL như một loại key không được kiểm soát.
+If the business truly has an "unspecified market" state, model that state explicitly instead of implicitly using `NULL` as an uncontrolled key.
 
-## 7. Quy tắc đường dẫn thuộc tính `key.` / `value.`
+## 7. `key.` / `value.` Attribute Path Rules
 
-Khi ghi đè thông qua `@AttributeOverride` ở field Map:
+When overriding via `@AttributeOverride` on a `Map` field:
 
 ~~~java
 @AttributeOverride(
@@ -456,12 +456,12 @@ Khi ghi đè thông qua `@AttributeOverride` ở field Map:
     column = @Column(name = "market_code"))
 ~~~
 
-**Phần trước dấu chấm đầu tiên** là từ khóa xác định phía:
+**The segment before the first dot** is the keyword selecting the side:
 
-- `key`: class embeddable dùng làm Map key.
-- `value`: class embeddable dùng làm Map value.
+- `key`: the embeddable class used as the `Map` key.
+- `value`: the embeddable class used as the `Map` value.
 
-Các thành phần còn lại là đường dẫn field/property Java:
+Remaining segments form the Java field/property path:
 
 ~~~text
 key.marketCode
@@ -474,23 +474,23 @@ value.rule.discountPercent
 └── PriceQuote.rule.discountPercent
 ~~~
 
-### Một số đường dẫn sai thường gặp
+### Common Path Mistakes
 
-| Viết sai | Vì sao sai? | Cách viết đúng trong ví dụ |
+| Incorrect | Why Is It Wrong? | Correct in Example |
 | --- | --- | --- |
-| `name = "market_code"` | Đây là tên cột DB, không phải tên field Java | `key.marketCode` |
-| `name = "marketCode"` | Thiếu tiền tố phân biệt phía key trong Map | `key.marketCode` |
-| `name = "value.marketCode"` | `marketCode` thuộc MarketKey, không phải PriceQuote | `key.marketCode` |
-| `name = "key.currencyCode"` | `currencyCode` thuộc value | `value.currencyCode` |
-| `name = "value.discountPercent"` | Thuộc tính nằm trong embeddable `rule` | `value.rule.discountPercent` |
-| `name = "prices.key.marketCode"` | Không thêm tên field Map vào đường dẫn tại chính annotation đặt trên field Map | `key.marketCode` |
-| `column = @Column(name = "value.amount")` | `value.amount` là đường dẫn Java, không phải tên cột mong muốn | `column = @Column(name = "amount")` |
+| `name = "market_code"` | That is a DB column name, not a Java field name | `key.marketCode` |
+| `name = "marketCode"` | Missing prefix distinguishing the key side in the `Map` | `key.marketCode` |
+| `name = "value.marketCode"` | `marketCode` belongs to `MarketKey`, not `PriceQuote` | `key.marketCode` |
+| `name = "key.currencyCode"` | `currencyCode` belongs to the value | `value.currencyCode` |
+| `name = "value.discountPercent"` | The attribute resides inside the `rule` embeddable | `value.rule.discountPercent` |
+| `name = "prices.key.marketCode"` | Do not prepend the `Map` field name inside an annotation already placed on that `Map` field | `key.marketCode` |
+| `column = @Column(name = "value.amount")` | `value.amount` is a Java path, not the desired column name | `column = @Column(name = "amount")` |
 
-Khi đọc code, hãy lần theo generic type `Map<K, V>`: thuộc tính nằm trong `K` thì dùng `key.`, nằm trong `V` thì dùng `value.`.
+When reading code, follow the generic type `Map<K, V>`: attributes inside `K` use `key.`, and attributes inside `V` use `value.`.
 
-### Khi key và value có tên field giống nhau
+### When Key and Value Share the Same Field Name
 
-Giả sử cả hai embeddable đều có thuộc tính `code`:
+Suppose both embeddables have a `code` attribute:
 
 ~~~java
 @Embeddable
@@ -502,7 +502,7 @@ public class CodePart {
 }
 ~~~
 
-Một Map có thể dùng `Map<CodePart, CodePart>` nếu class khóa được thiết kế với `equals/hashCode` phù hợp. Hai phía dùng **cùng class** nhưng cần **hai cột khác nhau**:
+A `Map` can use `Map<CodePart, CodePart>` if the key class implements appropriate `equals/hashCode`. Both sides share **the same class** yet require **two different columns**:
 
 ~~~java
 @ElementCollection
@@ -520,11 +520,11 @@ Một Map có thể dùng `Map<CodePart, CodePart>` nếu class khóa được t
 private Map<CodePart, CodePart> translations = new HashMap<>();
 ~~~
 
-Chính tiền tố `key.` / `value.` cho phép JPA phân biệt **hai lần sử dụng cùng một embeddable**. Nếu không ghi đè và cả hai phía mặc định cùng tạo cột `code`, có thể phát sinh xung đột tên cột tùy cấu trúc mapping/provider.
+The `key.` / `value.` prefixes let JPA distinguish **two usages of the same embeddable**. Without overrides, both sides would default to column `code`, causing a column name conflict depending on mapping/provider.
 
-## 8. Ghi đè embeddable lồng nhau ở phía value
+## 8. Overriding Nested Embeddables on the Value Side
 
-Một `@Embeddable` có thể chứa một embeddable khác. Ví dụ:
+An `@Embeddable` can contain another embeddable. For example:
 
 ~~~text
 Map<MarketKey, ShippingOffer>
@@ -536,7 +536,7 @@ ShippingOffer
        └─ postalCode
 ~~~
 
-Trong trường hợp này:
+In this case:
 
 ~~~java
 @AttributeOverrides({
@@ -552,13 +552,13 @@ Trong trường hợp này:
 })
 ~~~
 
-Hai tiền tố `value.destination` là phần đường dẫn để đi từ map value đến embeddable lồng trong nó. Không cần tạo một entity mới chỉ vì embeddable có nhiều cấp; các thuộc tính basic của các cấp sẽ được lưu thành **các cột của cùng collection table**, trừ khi mô hình được thay đổi thành quan hệ entity thực sự.
+`value.destination` is the path navigating from the map value into its nested embeddable. No new entity is needed merely because the embeddable has multiple levels; basic attributes across all levels are stored as **columns in the same collection table**, unless the model is redesigned as a genuine entity association.
 
-### Ghi đè ở lớp embeddable hay nơi dùng Map?
+### Override on the Embeddable Class vs. at the Map Usage Site?
 
-Có thể đặt annotation trên `@Embedded` của class chứa nó để điều chỉnh một cách sử dụng cụ thể, nhưng khi yêu cầu cần phân biệt **key/value trong Map**, việc đặt `@AttributeOverride` ngay tại mapping Map với tiền tố đầy đủ làm ý định rõ ràng hơn.
+Annotations can be placed on `@Embedded` fields inside an embeddable to adjust a specific usage, yet when distinguishing **key/value inside a `Map`**, placing `@AttributeOverride` directly on the `Map` mapping with full prefixes makes intent much clearer.
 
-Nếu cùng một `ShippingOffer` được sử dụng ở:
+If the same `ShippingOffer` is used in:
 
 ~~~java
 @Embedded
@@ -568,13 +568,13 @@ private ShippingOffer defaultOffer;
 private Map<MarketKey, ShippingOffer> offersByMarket;
 ~~~
 
-hai vị trí sử dụng có thể cần tên cột khác nhau mà **không phải sửa mọi annotation ở class `ShippingOffer`**. Một ghi đè tại `offersByMarket` chỉ tác động tới context của Map đó.
+the two sites can require different column names **without editing every annotation in `ShippingOffer`**. Overrides on `offersByMarket` affect only that `Map`'s context.
 
-## 9. Phân biệt `@AttributeOverride` với `@AssociationOverride`
+## 9. Distinguishing `@AttributeOverride` from `@AssociationOverride`
 
-`@AttributeOverride` ghi đè mapping **của thuộc tính basic** trong embeddable. Nhưng một embeddable còn có thể chứa **quan hệ tới entity**, chẳng hạn địa chỉ thanh toán chứa quốc gia được chuẩn hóa thành một entity `Country`.
+`@AttributeOverride` overrides the mapping **of basic attributes** inside an embeddable. However, an embeddable can also contain **an entity association**, such as a delivery option referencing a normalized `Country` entity.
 
-Ví dụ lớp embeddable làm **value** của Map:
+Example embeddable used as a `Map` **value**:
 
 ~~~java
 import jakarta.persistence.Column;
@@ -598,7 +598,7 @@ public class DeliveryOption {
 }
 ~~~
 
-Giả sử `Country` là một entity có PK `Long id`. Khi ánh xạ:
+Suppose `Country` is an entity with PK `Long id`. When mapping:
 
 ~~~java
 @ElementCollection
@@ -615,26 +615,26 @@ Giả sử `Country` là một entity có PK `Long id`. Khi ánh xạ:
 private Map<String, DeliveryOption> deliveryOptions = new HashMap<>();
 ~~~
 
-Với đoạn này cần import các annotation `ElementCollection`, `CollectionTable`, `MapKeyColumn`, `AttributeOverride`, `AssociationOverride`, `JoinColumn`, cùng `Map` và `HashMap`.
+This snippet requires importing `ElementCollection`, `CollectionTable`, `MapKeyColumn`, `AttributeOverride`, `AssociationOverride`, `JoinColumn`, along with `Map` and `HashMap`.
 
-**Điểm khác biệt:**
+**Key differences:**
 
-- `value.serviceName` là thuộc tính basic nên dùng `@AttributeOverride`.
-- `value.country` là một quan hệ `@ManyToOne` nên dùng `@AssociationOverride` để thay join column.
-- Cột `country_id` nằm trong bảng collection `product_delivery_options`, được dùng làm FK tới bảng Country theo mapping.
-- Key `String` của Map không phải embeddable nên dùng `@MapKeyColumn(name = "option_code")`, không dùng `key.someAttribute`.
+- `value.serviceName` is a basic attribute, so it uses `@AttributeOverride`.
+- `value.country` is a `@ManyToOne` association, so it uses `@AssociationOverride` to change the join column.
+- The `country_id` column lives in the `product_delivery_options` collection table, serving as the FK to the `Country` table per the mapping.
+- The `Map`'s `String` key is not an embeddable, so it uses `@MapKeyColumn(name = "option_code")` instead of `key.someAttribute`.
 
-Trong các phiên bản JPA hỗ trợ quan hệ to-one trong embeddable dùng làm element collection, đây là một cách hợp lệ để biểu diễn mối tham chiếu từ mỗi value tới một entity khác. Không nên đưa quan hệ collection-valued `@OneToMany` hoặc `@ManyToMany` tùy tiện vào embeddable của element collection; các giới hạn về relationship mapping trong embeddable phải được tuân thủ.
+In JPA versions supporting to-one relationships inside embeddables used in element collections, this is a valid way to express a reference from each value to another entity. Do not arbitrarily place collection-valued `@OneToMany` or `@ManyToMany` relationships inside element-collection embeddables; adhere to JPA restrictions on relationship mappings inside embeddables.
 
-### AssociationOverride không tạo entity mới
+### AssociationOverride Does Not Create a New Entity
 
-`@AssociationOverride` chỉ thay metadata **join** của một quan hệ đã có trong embeddable. Nó không biến `DeliveryOption` thành entity và không tự tạo bảng entity riêng cho DeliveryOption.
+`@AssociationOverride` only changes the **join metadata** of an existing association inside an embeddable. It does not turn `DeliveryOption` into an entity or create a separate entity table for `DeliveryOption`.
 
-Nếu giá trị của Map phải có danh tính và vòng đời độc lập, hãy cân nhắc mô hình `@OneToMany` hoặc entity liên kết phù hợp thay vì cố mở rộng embeddable quá mức.
+If `Map` values must have independent identity and lifecycle, consider `@OneToMany` or an appropriate association entity instead of stretching embeddables too far.
 
-## 10. Map key kiểu basic dùng `@MapKeyColumn`
+## 10. Basic Map Keys Use `@MapKeyColumn`
 
-Không phải mọi Map key đều là `@Embeddable`. Với Map đơn giản:
+Not every `Map` key is an `@Embeddable`. For a simple `Map`:
 
 ~~~java
 @ElementCollection
@@ -646,25 +646,25 @@ Không phải mọi Map key đều là `@Embeddable`. Với Map đơn giản:
 private Map<String, String> labels = new HashMap<>();
 ~~~
 
-Một bản ghi có thể là:
+A record might look like:
 
 ~~~text
 product_id | locale_code | label_text
 -----------+-------------+-----------------------
-101        | vi-VN       | Sách học JPA
+101        | vi-VN       | Sach hoc JPA
 101        | en-US       | JPA Learning Book
 ~~~
 
-Ở đây:
+Here:
 
-- Key là `String` nên `@MapKeyColumn` chọn cột `locale_code`.
-- Value cũng là `String` nên `@Column` chọn cột `label_text`.
-- Không cần `@AttributeOverride(name = "key....")` vì `String` **không có thuộc tính nhúng bên trong**.
-- Ràng buộc uniqueness hợp lý thường là `(product_id, locale_code)`.
+- The key is `String`, so `@MapKeyColumn` selects column `locale_code`.
+- The value is also `String`, so `@Column` selects column `label_text`.
+- No `@AttributeOverride(name = "key....")` is needed because `String` **has no embedded attributes inside**.
+- The natural uniqueness constraint is `(product_id, locale_code)`.
 
-### Basic key + embeddable value
+### Basic Key + Embeddable Value
 
-Một Map khác có `String` làm key nhưng `PriceQuote` làm value:
+Another `Map` uses `String` as the key and `PriceQuote` as the value:
 
 ~~~java
 @ElementCollection
@@ -683,11 +683,11 @@ Một Map khác có `String` làm key nhưng `PriceQuote` làm value:
 private Map<String, PriceQuote> pricesByLocale = new HashMap<>();
 ~~~
 
-Trong trường hợp này, `key` là basic nên dùng `@MapKeyColumn`, còn các field bên trong `value` vẫn có thể ghi đè bằng tiền tố `value.`. Nếu `PriceQuote` còn chứa `rule`, có thể bổ sung override đường dẫn `value.rule.discountPercent` khi muốn thay tên cột tương ứng.
+In this case, `key` is basic so it uses `@MapKeyColumn`, while fields inside `value` can still be overridden with the `value.` prefix. Since `PriceQuote` also contains `rule`, you can add an override for `value.rule.discountPercent` when renaming that column too.
 
-## 11. Embeddable key + basic value
+## 11. Embeddable Key + Basic Value
 
-Trường hợp ngược lại:
+The reverse case:
 
 ~~~java
 @ElementCollection
@@ -706,30 +706,30 @@ Trường hợp ngược lại:
 private Map<MarketKey, Integer> stockByMarket = new HashMap<>();
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- Khóa `MarketKey` là embeddable nên dùng `key.marketCode` và `key.salesChannel`.
-- Giá trị `Integer` là kiểu basic, được ánh xạ bằng `@Column(name = "stock_quantity")`.
-- Không có thuộc tính `value.amount` hoặc `value.quantity` vì value **chính nó đã là một giá trị basic**, không chứa trường persistent cần ghi đè.
+- The key `MarketKey` is an embeddable, so it uses `key.marketCode` and `key.salesChannel`.
+- The value `Integer` is a basic type, mapped with `@Column(name = "stock_quantity")`.
+- There is no `value.amount` or `value.quantity`, because the value **is itself a basic value**, containing no persistent fields to override.
 
-Nếu số lượng tồn kho phải gắn với transaction, kho vật lý, hàng giữ chỗ và lịch sử nhập/xuất, một Map basic như vậy có thể không đủ để biểu diễn domain. Trong trường hợp này, entity `InventoryBalance` hoặc bảng ledger có ràng buộc và vòng đời riêng thường thích hợp hơn.
+If stock quantities must tie into transactions, physical warehouses, reservations, and stock ledger history, a basic `Map` like this may be insufficient to model the domain. In that case, an `InventoryBalance` entity or ledger table with its own constraints and lifecycle is more appropriate.
 
-## 12. Phân biệt `@MapKeyColumn`, `@MapKeyJoinColumn` và `@MapKey(name = ...)`
+## 12. Distinguishing `@MapKeyColumn`, `@MapKeyJoinColumn`, and `@MapKey(name = ...)`
 
-Trong JPA, Map key có thể đến từ **một cột độc lập**, **một entity được tham chiếu**, hoặc **một thuộc tính của entity value**. Ba trường hợp này rất khác nhau.
+In JPA, `Map` keys can come from **an independent column**, **a referenced entity**, or **an attribute of the value entity**. These three cases differ significantly.
 
-| Cơ chế | Dùng khi nào? | Ví dụ ý nghĩa |
+| Mechanism | When to use? | Meaningful Example |
 | --- | --- | --- |
-| `@MapKeyColumn` | Map key là kiểu basic lưu trong một cột | `Map<String, PriceQuote>` với `locale_code` |
-| `@AttributeOverride(name = "key.x")` | Map key là embeddable chứa các field basic | `Map<MarketKey, PriceQuote>` |
-| `@MapKeyJoinColumn` / `@MapKeyJoinColumns` | Map key là entity được lưu thông qua FK | Key là `Region` entity |
-| `@MapKey(name = "someProperty")` | Key lấy từ thuộc tính đã được ánh xạ của entity value | Dùng `ProductVariant.code` làm key của map |
+| `@MapKeyColumn` | Map key is a basic type stored in one column | `Map<String, PriceQuote>` with `locale_code` |
+| `@AttributeOverride(name = "key.x")` | Map key is an embeddable containing basic fields | `Map<MarketKey, PriceQuote>` |
+| `@MapKeyJoinColumn` / `@MapKeyJoinColumns` | Map key is an entity stored via FK | Key is `Region` entity |
+| `@MapKey(name = "someProperty")` | Key comes from an already-mapped attribute of the value entity | Using `ProductVariant.code` as the map key |
 
-### 12.1. `@MapKeyJoinColumn` cho entity key
+### 12.1. `@MapKeyJoinColumn` for Entity Keys
 
-Nếu key là một entity `Region` được định danh bằng khóa ngoại, một mapping phù hợp có thể dùng `@MapKeyJoinColumn(name = "region_id")`. Trong trường hợp đó, key không phải một embeddable có trường `regionCode` nằm ngay trong collection table; cột `region_id` tham chiếu một hàng entity `Region`.
+If the key is a `Region` entity identified by a foreign key, an appropriate mapping uses `@MapKeyJoinColumn(name = "region_id")`. In that case, the key is not an embeddable with a `regionCode` field inside the collection table; `region_id` references a `Region` entity row.
 
-Không dùng:
+Do not use:
 
 ~~~java
 @AttributeOverride(
@@ -737,11 +737,11 @@ Không dùng:
     column = @Column(name = "region_id"))
 ~~~
 
-để thay thế `@MapKeyJoinColumn` nếu `key` thật sự là entity. `@AttributeOverride` chỉ áp dụng cho các thuộc tính basic được nhúng, không phải công cụ tạo FK entity map key.
+as a substitute for `@MapKeyJoinColumn` if `key` is truly an entity. `@AttributeOverride` only applies to basic embedded attributes, not to creating entity map-key FKs.
 
-### 12.2. `@MapKey(name = "...")` lấy key từ entity value
+### 12.2. `@MapKey(name = "...")` Deriving the Key from a Value Entity
 
-Ví dụ có entity `ProductVariant` với field `variantCode`, và entity cha có:
+For example, with a `ProductVariant` entity having field `variantCode`, the parent has:
 
 ~~~java
 @OneToMany(mappedBy = "product")
@@ -749,19 +749,19 @@ Ví dụ có entity `ProductVariant` với field `variantCode`, và entity cha c
 private Map<String, ProductVariant> variants = new HashMap<>();
 ~~~
 
-Điều này yêu cầu `ProductVariant` có thuộc tính persistent `variantCode` và quan hệ `product` đã được ánh xạ phù hợp. Map key lấy **giá trị thuộc tính của entity value** thay vì dùng một cột map-key độc lập.
+This requires `ProductVariant` to have a persistent `variantCode` attribute and a properly mapped `product` association. The `Map` key takes **the value of the value entity's attribute** instead of an independent map-key column.
 
-Khi `variantCode` thay đổi, provider không nhất thiết tự sắp xếp lại cấu trúc `Map` đang nằm trong bộ nhớ. Ứng dụng phải có quy tắc đồng bộ và tránh thay đổi thuộc tính được dùng làm key khi map đã được tải.
+When `variantCode` changes, the provider does not necessarily reorganize the in-memory `Map`. The application must maintain synchronization rules and avoid mutating the attribute used as the key while the map is loaded.
 
-### 12.3. Giá trị là entity thì không dùng `@ElementCollection`
+### 12.3. When Values Are Entities, Do Not Use `@ElementCollection`
 
-Nếu `Map` chứa các entity độc lập làm value, quan hệ phù hợp thường là `@OneToMany` hoặc `@ManyToMany`. `@ElementCollection` dành cho **basic và embeddable value**, không có nghĩa là mọi entry trong Map đều có entity lifecycle riêng.
+If a `Map` holds independent entities as values, the appropriate relationship is usually `@OneToMany` or `@ManyToMany`. `@ElementCollection` is for **basic and embeddable values**; it does not give map entries independent entity lifecycles.
 
-Việc lựa chọn Map key basic, embeddable hoặc entity phải dựa vào domain, không phải cố sử dụng `@AttributeOverride` cho tất cả trường hợp.
+Choosing basic, embeddable, or entity `Map` keys must follow the domain, rather than forcing `@AttributeOverride` onto every case.
 
-## 13. Ghi đè không thay đổi định nghĩa gốc của embeddable
+## 13. Overrides Do Not Alter the Embeddable's Original Definition
 
-Giả sử `MarketKey` cũng được dùng ở entity khác:
+Suppose `MarketKey` is also used in another entity:
 
 ~~~java
 @Embedded
@@ -776,44 +776,44 @@ Giả sử `MarketKey` cũng được dùng ở entity khác:
 private MarketKey defaultMarket;
 ~~~
 
-Ở một field `@Embedded` **không nằm trong Map**, đường dẫn ghi đè là:
+On an `@Embedded` field **not inside a `Map`**, the override paths are:
 
 ~~~text
 marketCode
 salesChannel
 ~~~
 
-Ở field `Map<MarketKey, PriceQuote>`, đường dẫn lại là:
+On `Map<MarketKey, PriceQuote>`, the paths are:
 
 ~~~text
 key.marketCode
 key.salesChannel
 ~~~
 
-Lý do không phải vì class `MarketKey` thay đổi, mà vì có **thêm một cấp ngữ cảnh Map**. Tiền tố `key.` hoặc `value.` nói JPA phải bước vào phía nào trước khi đi tới thuộc tính embeddable.
+The reason is not that `MarketKey` changed, but that there is **an extra level of `Map` context**. The `key.` or `value.` prefix tells JPA which side to enter before navigating to the embeddable's attribute.
 
-Nhờ vậy, một class embeddable có thể tái sử dụng ở nhiều vị trí với tên cột cụ thể của từng ngữ cảnh mà không cần tạo nhiều class Java gần như giống hệt nhau chỉ để đổi annotation `@Column`.
+This lets a single embeddable class be reused across multiple locations with context-specific column names without duplicating nearly identical Java classes just to change `@Column` annotations.
 
-## 14. Những thay đổi nào là override, những thay đổi nào là cấu trúc Map?
+## 14. Which Changes Are Overrides vs. Map Structure Changes?
 
-`@AttributeOverride` dùng để **ghi đè ánh xạ cột** của một thuộc tính basic đã tồn tại trong embeddable. Nó không tạo mới thuộc tính Java hoặc thay đổi kiểu ngữ nghĩa của Map.
+`@AttributeOverride` **overrides column metadata** for an existing basic attribute in an embeddable. It neither creates new Java attributes nor changes the semantic kind of the `Map`.
 
-| Nhu cầu | Cách xử lý |
+| Requirement | Approach |
 | --- | --- |
-| Đổi tên cột `marketCode` từ `default_market_code` sang `market_code` | `@AttributeOverride(name = "key.marketCode", column = ...)` |
-| Đổi độ dài cột key | `@AttributeOverride` với `@Column(length = ...)` |
-| Đổi precision/scale của một số tiền ở value | `@AttributeOverride(name = "value.amount", column = @Column(precision=...,scale=...))` |
-| Đổi tên cột thuộc embeddable lồng nhau | Đường dẫn `value.rule.discountPercent` |
-| Đổi join column của quan hệ to-one trong value embeddable | `@AssociationOverride(name = "value.country", joinColumns = ...)` |
-| Đổi bảng chứa các entry Map | `@CollectionTable(name = ...)` |
-| Đổi FK từ collection table về entity owner | `@CollectionTable(joinColumns = @JoinColumn(...))` |
-| Đổi cột key basic của Map | `@MapKeyColumn` |
-| Đổi Map value từ embeddable thành entity | Thiết kế lại quan hệ/lifecycle, không chỉ override |
-| Thêm thuộc tính hoàn toàn mới | Sửa class embeddable và schema, không chỉ `@AttributeOverride` |
+| Rename `marketCode` column from `default_market_code` to `market_code` | `@AttributeOverride(name = "key.marketCode", column = ...)` |
+| Change key column length | `@AttributeOverride` with `@Column(length = ...)` |
+| Change precision/scale of an amount in value | `@AttributeOverride(name = "value.amount", column = @Column(precision=...,scale=...))` |
+| Rename column inside nested embeddable | Path `value.rule.discountPercent` |
+| Change join column of a to-one relationship inside value embeddable | `@AssociationOverride(name = "value.country", joinColumns = ...)` |
+| Change table storing `Map` entries | `@CollectionTable(name = ...)` |
+| Change FK from collection table to owning entity | `@CollectionTable(joinColumns = @JoinColumn(...))` |
+| Change basic `Map` key column | `@MapKeyColumn` |
+| Change `Map` value from embeddable to entity | Redesign relationship/lifecycle, not just an override |
+| Add a brand-new attribute | Edit the embeddable class and schema, not just `@AttributeOverride` |
 
-### Override không phải đổi kiểu Java
+### Overrides Do Not Change Java Types
 
-Ví dụ `PriceQuote.amount` là `BigDecimal`. Annotation:
+For example, `PriceQuote.amount` is `BigDecimal`. The annotation:
 
 ~~~java
 @AttributeOverride(
@@ -824,11 +824,11 @@ Ví dụ `PriceQuote.amount` là `BigDecimal`. Annotation:
         scale = 2))
 ~~~
 
-chọn tên và precision của cột SQL, nhưng vẫn không biến `amount` thành `String` trong Java. Nếu cần chuyển biểu diễn dữ liệu (ví dụ `MonetaryAmount` thành số nguyên minor units), có thể cần `AttributeConverter` hoặc thiết kế value object khác, không chỉ đổi tên cột.
+sets the SQL column name and precision, without turning `amount` into a `String` in Java. If you need to transform data representation (e.g., `MonetaryAmount` into integer minor units), you may need an `AttributeConverter` or a different value object design, not just renaming columns.
 
-## 15. Làm rõ access type khi sử dụng embeddable trong Map
+## 15. Clarifying Access Type When Using Embeddables in Maps
 
-Trong JPA, vị trí đặt annotation ánh xạ có thể phụ thuộc **field access** hay **property access**. Ví dụ minh họa ở các mục trước dùng field access:
+In JPA, where mapping annotations are placed can depend on **field access** vs. **property access**. The earlier examples use field access:
 
 ~~~java
 @Embeddable
@@ -838,32 +838,32 @@ public class MarketKey {
 }
 ~~~
 
-Khi `@AttributeOverride(name = "key.marketCode", ...)` đặt trên field Map của entity, provider cần xác định `marketCode` là **thuộc tính persistent** của embeddable theo quy tắc access áp dụng.
+When `@AttributeOverride(name = "key.marketCode", ...)` is placed on the entity's `Map` field, the provider resolves `marketCode` as **a persistent attribute** of the embeddable under the applicable access rules.
 
-Nếu một embeddable tái sử dụng trong nhiều ngữ cảnh có access khác nhau, có thể dùng `@Access(AccessType.FIELD)` hoặc `@Access(AccessType.PROPERTY)` tường minh khi phù hợp. Không trộn annotation trên field và getter một cách tùy tiện.
+If an embeddable is reused in contexts with differing access types, you can explicitly declare `@Access(AccessType.FIELD)` or `@Access(AccessType.PROPERTY)` where appropriate. Never mix annotations inconsistently on fields and getters.
 
-**Lưu ý:** `name = "key.marketCode"` vẫn dùng **tên thuộc tính theo mô hình Java**, không dùng tên getter `getMarketCode` và cũng không dùng tên cột SQL mặc định.
+**Note:** `name = "key.marketCode"` still uses **the Java model attribute name**, not the getter name `getMarketCode` and not the default SQL column name.
 
-## 16. Key của Map phải ổn định khi dùng `HashMap`
+## 16. Map Keys Must Remain Stable When Using `HashMap`
 
-Giả sử:
+Suppose:
 
 ~~~java
 MarketKey key = new MarketKey("VN", "ONLINE");
 prices.put(key, quote);
 ~~~
 
-Nếu `MarketKey` có setter cho `marketCode` rồi ứng dụng đổi key thành `"SG"` **sau khi đã put vào HashMap**, đối tượng key có thể nằm ở bucket dựa trên hash code cũ, khiến `get()` hoặc `remove()` không hoạt động như dự kiến. Đây là vấn đề của cấu trúc Java, chưa kể provider JPA còn cần cập nhật các cột nhận diện entry.
+If `MarketKey` exposed a setter for `marketCode` and the application changed the key to `"SG"` **after putting it into `HashMap`**, the key object would sit in a bucket determined by the old hash code, causing `get()` or `remove()` to fail. That is already a Java data structure bug, even before the JPA provider has to update entry-identifying columns.
 
-Vì vậy:
+Therefore:
 
-- Xem embeddable dùng làm Map key như **value object bất biến về mặt nghiệp vụ**.
-- Không đặt setter công khai cho các thành phần key nếu không cần.
-- Khi cần đổi key, hãy **remove entry cũ rồi put entry mới** với key object mới.
-- Kiểm tra xem key mới có trùng với key của entry đã tồn tại không.
-- Không dùng các thuộc tính volatile như số lượng tồn kho, giá tiền hoặc trạng thái xử lý làm thành phần key nếu chúng thay đổi thường xuyên.
+- Treat embeddables used as `Map` keys as **business-immutable value objects**.
+- Do not expose public setters for key components unnecessarily.
+- When a key must change, **remove the old entry and put a new entry** with a new key object.
+- Check whether the new key collides with an existing entry's key.
+- Do not use volatile attributes like stock quantity, price, or processing status as key components if they change frequently.
 
-Ví dụ:
+Example:
 
 ~~~java
 public void movePrice(
@@ -875,11 +875,11 @@ public void movePrice(
     }
 
     if (!prices.containsKey(oldKey)) {
-        throw new IllegalArgumentException("Không có giá tại key cũ");
+        throw new IllegalArgumentException("No price at old key");
     }
 
     if (prices.containsKey(newKey)) {
-        throw new IllegalStateException("Key mới đã có giá");
+        throw new IllegalStateException("New key already has a price");
     }
 
     PriceQuote value = prices.remove(oldKey);
@@ -887,36 +887,36 @@ public void movePrice(
 }
 ~~~
 
-Phương thức được hình dung là thành viên của entity `Product`. Khi entity được quản lý và transaction hoạt động, provider có thể đồng bộ việc đổi key thành DELETE/INSERT hoặc chiến lược khác tùy cách nó theo dõi element collection. **Không cam kết số lượng SQL hay thứ tự phát lệnh chỉ từ thao tác Map.**
+This method is envisioned as a member of the `Product` entity. When the entity is managed and a transaction is active, the provider may synchronize the key change as `DELETE`/`INSERT` or another strategy depending on how it tracks the element collection. **Never assume a specific SQL count or execution order solely from `Map` operations.**
 
-Đối với yêu cầu bất biến của business key, DB còn cần UNIQUE/PK phù hợp để ngăn hai transaction đồng thời tạo cùng key.
+For business-key uniqueness requirements, the DB also needs appropriate `UNIQUE`/PK constraints to prevent two concurrent transactions from creating the same key.
 
-## 17. Tương đương trong Java và tính duy nhất trong database
+## 17. Java Equivalence and Database Uniqueness
 
-Giả sử Java xem hai key bằng nhau khi:
+Suppose Java considers two keys equal when:
 
 ~~~java
 new MarketKey("VN", "ONLINE")
 new MarketKey("VN", "ONLINE")
 ~~~
 
-được so sánh bằng `equals()`. Nhưng database có thể có collation khác:
+are compared with `equals()`. However, the database may use a different collation:
 
 ~~~text
 Java key A: ("vn", "online")
 Java key B: ("VN", "ONLINE")
 ~~~
 
-Nếu Java phân biệt hoa/thường nhưng DB không phân biệt theo collation/index, hai key có thể **khác trong Map Java nhưng trùng theo UNIQUE của SQL**. Ngược lại, nếu ứng dụng chuẩn hóa mã trước khi so sánh nhưng DB UNIQUE theo chuỗi thô phân biệt hoa/thường, database có thể nhận những hàng mà domain coi là trùng.
+If Java is case-sensitive while the DB is case-insensitive per its collation/index, two keys can be **distinct in the Java `Map` yet collide under SQL `UNIQUE`**. Conversely, if the application normalizes codes before comparing while the DB enforces case-sensitive `UNIQUE` on raw strings, the database can accept rows the domain considers duplicates.
 
-Phương án:
+Approach:
 
-1. Xác định một chính sách canonicalization rõ ràng cho các thành phần key (ví dụ upper-case mã ASCII theo `Locale.ROOT` khi domain cho phép).
-2. Áp dụng chính sách nhất quán trước khi tạo embeddable key.
-3. Bảo đảm DB unique constraint/index thực thi cùng ngữ nghĩa so sánh.
-4. Ghi rõ cách xử lý dấu cách, null, Unicode và các mã được cấp từ hệ thống bên ngoài.
+1. Define an explicit canonicalization policy for key components (e.g., uppercasing ASCII codes with `Locale.ROOT` when domain-appropriate).
+2. Apply the policy consistently before constructing embeddable keys.
+3. Ensure DB unique constraints/indexes enforce the same comparison semantics.
+4. Document handling of whitespace, nulls, Unicode, and externally supplied codes.
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.util.Locale;
@@ -927,17 +927,17 @@ private static String normalizeAsciiCode(String value) {
             .trim()
             .toUpperCase(Locale.ROOT);
     if (result.isEmpty()) {
-        throw new IllegalArgumentException("Mã không được rỗng");
+        throw new IllegalArgumentException("Code must not be blank");
     }
     return result;
 }
 ~~~
 
-Đây là quy tắc minh họa cho **mã kỹ thuật ASCII được nghiệp vụ cho phép chuẩn hóa**; không áp dụng máy móc cho tên người, tiếng tự nhiên hoặc mọi loại identifier quốc tế.
+This rule illustrates **technical ASCII codes that the business allows normalizing**; do not apply it mechanically to personal names, natural text, or arbitrary international identifiers.
 
-## 18. Cách provider quản lý vòng đời của Map embeddable
+## 18. How Providers Manage the Lifecycle of Embeddable Maps
 
-Một `@ElementCollection` không lưu mỗi value như một entity độc lập có `@Id`. Các giá trị được quản lý như **phần trạng thái của entity owner**. Khi:
+An `@ElementCollection` does not store each value as an independent entity with an `@Id`. Values are managed as **part of the owning entity's state**. When:
 
 ~~~java
 Product product = em.find(Product.class, productId);
@@ -950,66 +950,66 @@ product.putPrice(
                 new PriceRule(new BigDecimal("5.00"))));
 ~~~
 
-nếu đoạn chạy trong transaction và `product` là entity managed, provider có thể phát hiện thay đổi trên collection và đồng bộ khi flush/commit.
+runs inside a transaction and `product` is a managed entity, the provider detects collection changes and synchronizes them on flush/commit.
 
-### 18.1. Thay value tại một key
+### 18.1. Replacing the Value at a Key
 
 ~~~java
 product.putPrice(existingKey, newQuote);
 ~~~
 
-Về ngữ nghĩa Java, entry ở key đó nhận value mới. Provider có thể thực thi UPDATE, DELETE/INSERT hoặc một loạt câu lệnh khác tùy triển khai và trạng thái collection. Không nên kỳ vọng một thao tác `Map.put()` luôn tương ứng đúng một SQL UPDATE.
+In Java semantics, the entry at that key receives the new value. The provider may execute an `UPDATE`, `DELETE`/`INSERT`, or another sequence depending on implementation and collection state. Do not expect a `Map.put()` operation to always map to exactly one SQL `UPDATE`.
 
-### 18.2. Xóa entry
+### 18.2. Removing an Entry
 
 ~~~java
 product.removePrice(existingKey);
 ~~~
 
-Khi được đồng bộ, hàng tương ứng với owner và key cần được xóa khỏi collection table. Không có một entity `PriceQuote` độc lập để gọi `em.remove(quote)` theo cách entity thông thường.
+When synchronized, the row matching the owner and key must be removed from the collection table. There is no independent `PriceQuote` entity on which to call `em.remove(quote)` as with regular entities.
 
-### 18.3. Xóa owner
+### 18.3. Deleting the Owner
 
-Khi xóa `Product`, các hàng element collection của nó thuộc vòng đời của owner và phải được xử lý theo mapping/provider. Cơ chế xóa cụ thể có thể kết hợp SQL do JPA phát và chính sách FK database.
+When deleting `Product`, its element-collection rows belong to the owner's lifecycle and must be handled per mapping/provider. Deletion mechanics may combine JPA-issued SQL with database FK policies.
 
-**Phân biệt:** element collection không phải quan hệ `@OneToMany` tới entity độc lập; giá trị nhúng thường không được chia sẻ theo identity giữa nhiều owner.
+**Distinction:** An element collection is not a `@OneToMany` to independent entities; embedded values are not shared by identity across multiple owners.
 
-### 18.4. Không thay toàn bộ collection bằng object mới một cách tùy tiện
+### 18.4. Do Not Arbitrarily Replace the Entire Collection with a New Object
 
-Ở một entity managed, việc thay một persistent collection instance bằng một `HashMap` mới có thể ảnh hưởng cách provider theo dõi thay đổi, đặc biệt khi có proxy/persistent collection wrapper. Thông thường nên cung cấp phương thức nghiệp vụ cập nhật Map hiện tại (put/remove/clear có kiểm soát), thay vì phơi bày setter tự thay cả field collection.
+On a managed entity, replacing a persistent collection instance with a new `HashMap` can disrupt how the provider tracks changes, especially with proxies or persistent collection wrappers. Usually provide business methods updating the existing `Map` (controlled put/remove/clear), instead of exposing a setter that replaces the entire collection field.
 
-## 19. Vai trò của uniqueness và concurrency
+## 19. Role of Uniqueness and Concurrency
 
-Giả sử Product 101 chưa có giá cho key `("SG", "STORE")`. Hai request đến cùng lúc:
+Suppose `Product 101` does not yet have a price for key `("SG", "STORE")`. Two requests arrive simultaneously:
 
 ~~~text
 Transaction A                          Transaction B
 ---------------------------            ---------------------------
-Đọc Map: chưa thấy key                 Đọc Map: chưa thấy key
+Reads Map: key not found               Reads Map: key not found
 put(("SG","STORE"), quoteA)            put(("SG","STORE"), quoteB)
 flush/commit                           flush/commit
                  \                      /
                   \                    /
                UNIQUE(product_id, market_code, sales_channel)
                               |
-              Một thao tác xung đột cần được xử lý
+              One conflicting write must be handled
 ~~~
 
-Một Map trong memory chỉ có một value cho mỗi key, nhưng **hai transaction có hai persistence context khác nhau**. Do đó Java `Map.put()` hoặc kiểm tra `containsKey()` không đủ để chống trùng dữ liệu đồng thời.
+An in-memory `Map` holds only one value per key, yet **two transactions have two separate persistence contexts**. Thus Java `Map.put()` or `containsKey()` checks cannot prevent concurrent duplicate writes.
 
-Tùy nhu cầu:
+Depending on needs:
 
-- Bảo vệ uniqueness bằng PK/UNIQUE thực tế trong DB.
-- Xử lý `PersistenceException` do constraint và rollback transaction lỗi.
-- Dùng optimistic locking trên owner với `@Version`, nếu provider và mẫu cập nhật collection thực thi kiểm soát version phù hợp; cần xác nhận behavior của stack.
-- Dùng pessimistic locking trên owner khi nghiệp vụ cần serialize cập nhật cùng một Map.
-- Với thao tác idempotent, cân nhắc cơ chế upsert native của DBMS có kiểm soát và tác động tới persistence context.
+- Protect uniqueness with actual PK/`UNIQUE` constraints in the DB.
+- Catch constraint-related `PersistenceException`s and roll back failed transactions.
+- Use optimistic locking on the owner with `@Version`, if the provider and collection-update pattern enforce version checks appropriately; verify your stack's behavior.
+- Use pessimistic locking on the owner when business rules require serializing updates to the same `Map`.
+- For idempotent operations, consider controlled DBMS native upserts while accounting for persistence context state.
 
-Nếu hai request cùng sửa value của **cùng một key** mà không tạo hàng mới, unique constraint không giải quyết **lost update**. Khi đó cần cơ chế kiểm soát đồng thời cho nội dung value, không chỉ chống cặp khóa trùng.
+If two requests concurrently edit the value of **the same existing key** without inserting a new row, a unique constraint will not prevent a **lost update**. That requires concurrency control over value updates, not just blocking duplicate key pairs.
 
-## 20. Truy vấn Map với JPQL: KEY và VALUE
+## 20. Querying Maps in JPQL: KEY and VALUE
 
-JPA có biểu thức truy vấn giúp truy cập các entry của Map ở mức entity:
+JPA provides query expressions to access `Map` entries at the entity level:
 
 ~~~java
 List<Object[]> entries = em.createQuery(
@@ -1021,32 +1021,32 @@ List<Object[]> entries = em.createQuery(
     .getResultList();
 ~~~
 
-Mỗi hàng kết quả gồm key và value của một entry. Với ví dụ này, key là `MarketKey` và value là `PriceQuote`.
+Each result row contains the key and value of an entry. In this example, the key is `MarketKey` and the value is `PriceQuote`.
 
-Trong JPQL:
+In JPQL:
 
-- `KEY(p)` tham chiếu khóa của entry Map.
-- `VALUE(p)` tham chiếu giá trị của entry Map.
-- `p` là identification variable từ phép join vào Map.
+- `KEY(p)` references the key of the `Map` entry.
+- `VALUE(p)` references the value of the `Map` entry.
+- `p` is the identification variable from joining the `Map`.
 
-Khả năng đi sâu vào từng thuộc tính embeddable trong biểu thức truy vấn, bao gồm đường dẫn qua `KEY(p)`, có thể phụ thuộc cú pháp JPQL được phiên bản/spec/provider hỗ trợ; không nên mặc định mọi biểu thức lồng phức tạp đều portable như SQL.
+Support for traversing deep into embeddable attributes inside query expressions—including paths through `KEY(p)`—can depend on the JPQL syntax supported by your spec/provider version; do not assume every complex nested expression is as portable as raw SQL.
 
-**Đừng nhầm:** `key.` và `value.` trong `@AttributeOverride(name = "...")` là **quy ước tên thuộc tính để ánh xạ**, không phải tên cột hoặc cú pháp SQL. Các từ khóa `KEY(...)`/`VALUE(...)` trong JPQL là **biểu thức truy vấn** ở thời điểm đọc dữ liệu; hai khái niệm có liên hệ nhưng phục vụ hai mục đích khác nhau.
+**Do not confuse:** `key.` and `value.` in `@AttributeOverride(name = "...")` are **attribute-path conventions for mapping**, not column names or SQL syntax. The `KEY(...)`/`VALUE(...)` keywords in JPQL are **query expressions** evaluated when reading data; the two concepts are related yet serve different purposes.
 
-### Đọc theo từng entry thay vì tải toàn Map
+### Reading Entry by Entry Instead of Loading the Whole Map
 
-Khi Map rất lớn, việc tải cả collection để tìm một giá theo key có thể tốn bộ nhớ và phát sinh SELECT không cần thiết. Có thể dùng truy vấn có điều kiện với key/value, projection hoặc native SQL phù hợp với provider và database đang sử dụng. Cột `(product_id, market_code, sales_channel)` được index theo PK/UNIQUE ở ví dụ có thể hỗ trợ truy vấn entry cụ thể.
+When a `Map` is very large, loading the entire collection just to find one price by key wastes memory and triggers unnecessary `SELECT`s. Use filtered queries by key/value, projections, or native SQL appropriate for your provider and database. The `(product_id, market_code, sales_channel)` columns indexed by the example's PK/`UNIQUE` constraint can accelerate single-entry lookups.
 
-## 21. Phân biệt `@CollectionTable` và `@JoinTable`
+## 21. Distinguishing `@CollectionTable` and `@JoinTable`
 
-Hai annotation đều nhắc đến một bảng trung gian, nhưng áp dụng vào các mô hình khác nhau:
+Both annotations designate an auxiliary table, yet they apply to different models:
 
-| Annotation | Áp dụng cho | Bảng thường chứa |
+| Annotation | Applies to | Table typically holds |
 | --- | --- | --- |
-| `@CollectionTable` | `@ElementCollection` của basic/embeddable values | FK owner và các cột basic/embeddable của collection |
-| `@JoinTable` | Quan hệ giữa các entity như `@ManyToMany` hoặc một số quan hệ khác | FK của các entity liên quan |
+| `@CollectionTable` | `@ElementCollection` of basic/embeddable values | Owner FK and basic/embeddable collection columns |
+| `@JoinTable` | Entity associations such as `@ManyToMany` or certain other associations | FKs of the associated entities |
 
-Với:
+With:
 
 ~~~java
 @ElementCollection
@@ -1056,9 +1056,9 @@ Với:
 private Map<MarketKey, PriceQuote> prices;
 ~~~
 
-`PriceQuote` không có `@Entity` hay PK nên dùng `@CollectionTable`.
+`PriceQuote` has no `@Entity` or PK, so it uses `@CollectionTable`.
 
-Với:
+With:
 
 ~~~java
 @ManyToMany
@@ -1069,28 +1069,28 @@ Với:
 private Set<Tag> tags;
 ~~~
 
-`Tag` là entity riêng, liên kết theo FK giữa hai entity nên dùng `@JoinTable`.
+`Tag` is a separate entity linked via FKs between two entities, so it uses `@JoinTable`.
 
-**Không phải cứ có bảng trung gian là dùng `@JoinTable`.** Khi Map chứa giá trị nhúng, `@CollectionTable` là công cụ cơ bản để chọn bảng lưu state của collection.
+**Not every auxiliary table uses `@JoinTable`.** When a `Map` holds embedded values, `@CollectionTable` is the standard tool for selecting the table storing the collection's state.
 
-## 22. Một số giới hạn và quyết định thiết kế
+## 22. Limitations and Design Decisions
 
-### 22.1. Map key nhúng không nên chứa trạng thái quan hệ phức tạp
+### 22.1. Embedded Map Keys Should Not Hold Complex Association State
 
-Một embeddable key thường nên bao gồm các thuộc tính **basic, ổn định và có khả năng so sánh theo giá trị**. Điều này giúp:
+An embeddable key should generally consist of **basic, stable, value-comparable** attributes. This helps:
 
-- Xác định key duy nhất trong Java và SQL.
-- Xây dựng `equals/hashCode` rõ ràng.
-- Tránh phải tải entity khác để tính hash code hoặc so sánh key.
-- Giảm rủi ro thay đổi FK/ID gây biến đổi identity của entry.
+- Identify keys uniquely in Java and SQL.
+- Implement clean `equals/hashCode`.
+- Avoid loading other entities just to hash or compare keys.
+- Reduce the risk of FK/ID changes mutating an entry's identity.
 
-Nếu key về bản chất là một entity `Country` hoặc `Region` có danh tính độc lập, hãy cân nhắc Map key kiểu entity và mapping `@MapKeyJoinColumn` thay vì nhét entity reference vào embeddable key một cách không cần thiết.
+If a key is fundamentally a `Country` or `Region` entity with independent identity, consider an entity-keyed `Map` mapped with `@MapKeyJoinColumn` rather than stuffing entity references into an embeddable key unnecessarily.
 
-### 22.2. Value object nhiều chiều có thể cần entity riêng
+### 22.2. Multi-Dimensional Value Objects May Need Their Own Entity
 
-Nếu `PriceQuote` bắt đầu có lịch sử thay đổi, phê duyệt, người tạo, mã định danh, version và nhiều nơi tham chiếu tới cùng một quote, việc giữ nó như embeddable value trong `@ElementCollection` có thể không còn phản ánh domain.
+If `PriceQuote` starts needing change history, approvals, creator, identifier, version, and references from multiple places to the same quote, keeping it as an embeddable value in `@ElementCollection` may no longer fit the domain.
 
-Khi đó, cân nhắc:
+Then consider:
 
 ~~~text
 Product (1) ---- (N) ProductPrice (N) ---- (1) Market
@@ -1101,78 +1101,78 @@ Product (1) ---- (N) ProductPrice (N) ---- (1) Market
                        +-- version
 ~~~
 
-Một entity `ProductPrice` độc lập có thể có `@ManyToOne` tới Product, khóa thay thế hoặc khóa ghép, uniqueness theo thị trường/kênh/thời gian. Đây là **thay đổi mô hình nghiệp vụ**, không phải vấn đề sửa `@AttributeOverride`.
+An independent `ProductPrice` entity can have `@ManyToOne` to `Product`, a surrogate or composite key, and uniqueness per market/channel/time. That is a **business model change**, not a matter of tweaking `@AttributeOverride`.
 
-### 22.3. Key được phép trùng trong DB theo điều kiện lịch sử?
+### 22.3. Keys Allowed to Repeat in the DB by Effective Date?
 
-Nếu cùng owner và cùng key có **nhiều phiên bản giá theo thời gian**, `Map<MarketKey, PriceQuote>` chỉ giữ được một value cho một key tại một thời điểm trong bộ nhớ. Không thể biểu diễn hai hàng:
+If the same owner and key can have **multiple price versions over time**, `Map<MarketKey, PriceQuote>` can only hold one value per key at a time in memory. It cannot represent both rows:
 
 ~~~text
 product_id=101, market=VN, channel=ONLINE, valid_from=2027-01-01
 product_id=101, market=VN, channel=ONLINE, valid_from=2027-02-01
 ~~~
 
-như hai entry của cùng một Map nếu key chỉ chứa `market` và `channel`. Có thể mở rộng key thêm `validFrom` nếu domain coi phiên bản ngày hiệu lực là một phần khóa, hoặc dùng một entity lịch sử riêng.
+as two entries of the same `Map` if the key only includes `market` and `channel`. You can extend the key with `validFrom` if the domain treats effective date as part of the key, or use a dedicated history entity.
 
-Việc bỏ UNIQUE theo key mà vẫn giữ `Map<MarketKey, PriceQuote>` có thể khiến nhiều hàng database không thể biểu diễn nhất quán dưới dạng một Map Java.
+Removing `UNIQUE` on the key while keeping `Map<MarketKey, PriceQuote>` leaves multiple DB rows impossible to represent consistently in a single Java `Map`.
 
-### 22.4. Converter và giá trị nhúng
+### 22.4. Converters and Embedded Values
 
-`@Convert` và `AttributeConverter` có thể hữu ích cho các thuộc tính basic đặc biệt (ví dụ mã tiền tệ hoặc value object chuyển thành một cột), nhưng cần phân biệt:
+`@Convert` and `AttributeConverter` are helpful for specialized basic attributes (e.g., currency codes or value objects serialized into one column), yet distinguish:
 
-- `@AttributeOverride`: đổi **metadata cột** của một thuộc tính đã mapped.
-- `@Convert`: đổi **cách biểu diễn dữ liệu** giữa Java và database.
-- `@AssociationOverride`: đổi **join metadata** của một relationship trong embeddable.
+- `@AttributeOverride`: changes **column metadata** of an already-mapped attribute.
+- `@Convert`: changes **data representation** between Java and the database.
+- `@AssociationOverride`: changes **join metadata** of an association inside an embeddable.
 
-Không dùng converter để giải quyết một vấn đề đơn thuần là xung đột tên cột của embeddable.
+Do not use a converter merely to work around a column name collision in an embeddable.
 
-## 23. Những lỗi ánh xạ phổ biến
+## 23. Common Mapping Errors
 
-| Lỗi | Hệ quả có thể gặp | Hướng xử lý |
+| Error | Likely Consequence | Fix |
 | --- | --- | --- |
-| Viết `name = "marketCode"` cho key nhúng trong Map | Không chọn đúng phía key theo quy tắc Map | Dùng `key.marketCode` |
-| Viết `name = "value.marketCode"` khi field nằm ở MarketKey | Provider tìm thuộc tính sai phía | Dùng `key.marketCode` |
-| Dùng tên cột DB thay cho tên field Java trong `name` | Override không khớp thuộc tính | `name = "value.amount"` và `column.name = "amount"` |
-| Quên đoạn `rule.` trong embeddable lồng nhau | Override không đi tới field thực | Dùng `value.rule.discountPercent` |
-| Dùng `@MapKeyColumn` cho key embeddable có nhiều field | Không mô tả từng thành phần key | Dùng `@AttributeOverrides` với `key.*` |
-| Dùng `@AttributeOverride` để đổi FK của `@ManyToOne` trong value | Sai loại metadata | Dùng `@AssociationOverride` |
-| Coi `@CollectionTable.joinColumns` là cột của map key | Trộn owner FK và key-value mapping | Phân biệt `product_id` với `market_code` |
-| Đặt `UNIQUE(market_code, sales_channel)` toàn collection table | Chặn hai Product dùng cùng key | Thêm owner FK vào phạm vi UNIQUE/PK |
-| Không có constraint tại DB | Concurrent inserts có thể trùng entry | Bổ sung PK/UNIQUE qua migration |
-| Sửa field của key object đang nằm trong HashMap | Hash code thay đổi, lookup thất bại | Key ổn định; remove và put key mới |
-| Equality key khác quy tắc so sánh của DB | Key Java không trùng nhưng DB coi trùng hoặc ngược lại | Thống nhất canonicalization/collation |
-| Trông chờ `@Column` ở embeddable tự đổi tên theo từng lần dùng | Trùng tên cột khi reuse/nesting | Override tại vị trí Map |
-| Dùng `@ElementCollection` cho Map value là entity | Sai vòng đời/mapping collection | Dùng association phù hợp |
-| Lưu nhiều hàng cùng key nhưng ánh xạ vào Map một giá trị | Không có biểu diễn một-một của entry | Đổi key hoặc tạo entity lịch sử |
-| Chỉ kiểm tra `containsKey()` để chống trùng | Race condition giữa transaction | DB uniqueness + xử lý conflict |
-| Dùng migration khác với tên cột trong annotation | Lỗi SQL khi runtime | Đồng bộ schema và JPA mapping |
+| Writing `name = "marketCode"` for an embedded key in a `Map` | Fails to target the key side under `Map` rules | Use `key.marketCode` |
+| Writing `name = "value.marketCode"` when the field is on `MarketKey` | Provider looks up the attribute on the wrong side | Use `key.marketCode` |
+| Using DB column name instead of Java field name in `name` | Override does not match attribute | `name = "value.amount"` and `column.name = "amount"` |
+| Forgetting `rule.` in a nested embeddable | Override does not reach the actual field | Use `value.rule.discountPercent` |
+| Using `@MapKeyColumn` for a multi-field embeddable key | Cannot describe individual key components | Use `@AttributeOverrides` with `key.*` |
+| Using `@AttributeOverride` to change the FK of a `@ManyToOne` in the value | Wrong metadata type | Use `@AssociationOverride` |
+| Treating `@CollectionTable.joinColumns` as map key columns | Mixes owner FK with key–value mapping | Distinguish `product_id` from `market_code` |
+| Placing `UNIQUE(market_code, sales_channel)` across the whole collection table | Blocks two `Product`s from sharing the same key | Include owner FK in `UNIQUE`/PK scope |
+| Missing DB constraints | Concurrent inserts can create duplicate entries | Add PK/`UNIQUE` via migrations |
+| Mutating a field on a key object already in `HashMap` | Hash code changes, lookup fails | Keep keys immutable; remove and put a new key |
+| Key equality differs from DB comparison rules | Distinct in Java `Map` yet collide in DB, or vice versa | Align canonicalization/collation |
+| Expecting `@Column` on embeddable to rename itself per usage | Column name collision on reuse/nesting | Override at the `Map` site |
+| Using `@ElementCollection` for entity-valued `Map` values | Wrong lifecycle/collection mapping | Use appropriate entity association |
+| Storing multiple rows per key while mapping to a single-value `Map` | No one-to-one entry representation | Widen key or create a history entity |
+| Relying only on `containsKey()` to prevent duplicates | Race conditions between transactions | DB uniqueness + conflict handling |
+| Migration differs from annotation column names | Runtime SQL errors | Synchronize schema and JPA mappings |
 
-## 24. Quy trình thiết kế một Map có key/value nhúng
+## 24. Process for Designing a Map with Embedded Keys/Values
 
-Một trình tự đáng dùng khi nhận yêu cầu mới:
+A useful checklist for new requirements:
 
-1. **Xác định owner:** Map thuộc entity nào? Owner có PK gì?
-2. **Xác định ngữ nghĩa key:** một key gồm bao nhiêu thành phần, có thật sự ổn định không?
-3. **Xác định ngữ nghĩa value:** value chỉ là trạng thái nhúng hay có định danh/vòng đời riêng?
-4. **Chọn kiểu Java:** `Map<Basic, Basic>`, `Map<Embeddable, Embeddable>` hay Map có entity?
-5. **Chọn mapping collection:** `@ElementCollection + @CollectionTable` cho basic/embeddable value; quan hệ khác nếu value là entity.
-6. **Thiết kế tên cột owner FK:** thường dùng `@CollectionTable(joinColumns=...)`.
-7. **Liệt kê thuộc tính key và value:** xác định chính xác đường dẫn Java, kể cả embeddable lồng nhau.
-8. **Khai báo override tại vị trí dùng Map:** `key.foo`, `value.bar`, `value.nested.baz`.
-9. **Khai báo association override nếu value có quan hệ to-one:** không dùng nhầm attribute override cho FK entity.
-10. **Thiết kế uniqueness và NOT NULL:** mặc định thường là owner FK + toàn bộ key columns.
-11. **Thống nhất equality/canonicalization:** key Java và DB phải coi cùng các giá trị là tương đương.
-12. **Định nghĩa thao tác cập nhật:** put value, remove entry, thay key bằng remove/put và xử lý concurrent writes.
-13. **Đảm bảo schema migration khớp mapping:** tên cột, precision, length, FK, PK/UNIQUE và index.
-14. **Xem xét giới hạn của mô hình:** lịch sử, phiên bản, nhiều value cho một key hoặc shared value có thể cần entity riêng.
+1. **Identify the owner:** Which entity owns the `Map`? What is its PK?
+2. **Define key semantics:** How many components form a key, and are they truly stable?
+3. **Define value semantics:** Is the value purely embedded state, or does it have its own identity/lifecycle?
+4. **Choose the Java type:** `Map<Basic, Basic>`, `Map<Embeddable, Embeddable>`, or a `Map` involving entities?
+5. **Choose the collection mapping:** `@ElementCollection + @CollectionTable` for basic/embeddable values; other associations when values are entities.
+6. **Design owner FK column names:** Typically via `@CollectionTable(joinColumns=...)`.
+7. **List key and value attributes:** Determine exact Java paths, including nested embeddables.
+8. **Declare overrides at the Map usage site:** `key.foo`, `value.bar`, `value.nested.baz`.
+9. **Declare association overrides if the value has to-one links:** Never misuse attribute overrides for entity FKs.
+10. **Design uniqueness and `NOT NULL`:** Usually owner FK + all key columns.
+11. **Align equality and canonicalization:** Java keys and DB must treat the same values as equivalent.
+12. **Define update operations:** Put value, remove entry, change key via remove/put, and handle concurrent writes.
+13. **Ensure schema migrations match mappings:** Column names, precision, lengths, FKs, PK/`UNIQUE`, and indexes.
+14. **Review model limits:** History, versioning, multi-valued keys, or shared values may require a separate entity.
 
-Những bước trên giúp phân biệt hai nhóm vấn đề: **lỗi ghi đè mapping của embeddable** và **thiết kế key/value không phù hợp với domain**. Không thể sửa nhóm thứ hai chỉ bằng đổi tên cột.
+These steps separate two classes of problems: **embeddable override mapping mistakes** and **key/value designs that do not fit the domain**. You cannot fix the second class just by renaming columns.
 
-## 25. Bài tập vận dụng
+## 25. Practice Exercises
 
-### Bài 1 — Ghi đè field của khóa
+### Exercise 1 — Overriding Key Fields
 
-Có:
+Given:
 
 ~~~java
 @Embeddable
@@ -1182,74 +1182,74 @@ class LocaleChannelKey {
 }
 ~~~
 
-Và:
+And:
 
 ~~~java
 Map<LocaleChannelKey, PriceQuote> quotes;
 ~~~
 
-Muốn đặt hai cột là `locale_code` và `channel_code`. Trong `@AttributeOverride(name = "...")` cần dùng những đường dẫn nào?
+You want the two columns named `locale_code` and `channel_code`. Which paths are needed inside `@AttributeOverride(name = "...")`?
 
-**Gợi ý:** `key.locale` và `key.channel`. Hai giá trị `locale_code` và `channel_code` nằm trong `@Column(name = "...")`.
+**Hint:** `key.locale` and `key.channel`. The column names `locale_code` and `channel_code` go inside `@Column(name = "...")`.
 
-### Bài 2 — Ghi đè giá trị nhúng
+### Exercise 2 — Overriding Embedded Values
 
-`PriceQuote` có `amount` và `currencyCode`. Muốn cột ở collection table là `sale_amount` và `sale_currency`, phải khai báo thế nào?
+`PriceQuote` has `amount` and `currencyCode`. You want the collection table columns named `sale_amount` and `sale_currency`. How should you declare them?
 
-**Gợi ý:** dùng `@AttributeOverride(name = "value.amount", column = @Column(name = "sale_amount"))` và tương tự với `value.currencyCode`.
+**Hint:** Use `@AttributeOverride(name = "value.amount", column = @Column(name = "sale_amount"))` and similarly for `value.currencyCode`.
 
-### Bài 3 — Embeddable lồng nhau
+### Exercise 3 — Nested Embeddables
 
-Value `DeliveryOption` có `address: Address`; `Address` chứa `postalCode`. Cột mong muốn là `delivery_postal_code`.
+Value `DeliveryOption` has `address: Address`; `Address` contains `postalCode`. The desired column name is `delivery_postal_code`.
 
-**Gợi ý:** `@AttributeOverride(name = "value.address.postalCode", column = @Column(name = "delivery_postal_code"))`.
+**Hint:** `@AttributeOverride(name = "value.address.postalCode", column = @Column(name = "delivery_postal_code"))`.
 
-### Bài 4 — Key basic, value embeddable
+### Exercise 4 — Basic Key, Embeddable Value
 
-Với `Map<String, PriceQuote>`, khóa String là mã thị trường cần lưu ở cột `market_code`. Có nên viết `key.marketCode` không?
+With `Map<String, PriceQuote>`, the `String` key is a market code stored in column `market_code`. Should you write `key.marketCode`?
 
-**Gợi ý:** không. Key là basic type nên dùng `@MapKeyColumn(name = "market_code")`. Các field bên trong value vẫn dùng `value.*` khi ghi đè.
+**Hint:** No. Because the key is a basic type, use `@MapKeyColumn(name = "market_code")`. Fields inside the value still use `value.*` when overridden.
 
-### Bài 5 — Quan hệ trong value
+### Exercise 5 — Relationship Inside Value
 
-Value `DeliveryOption` chứa `@ManyToOne Country country`. Cần đổi join column từ `default_country_id` thành `shipping_country_id`.
+Value `DeliveryOption` contains `@ManyToOne Country country`. Change the join column from `default_country_id` to `shipping_country_id`.
 
-**Gợi ý:** dùng `@AssociationOverride(name = "value.country", joinColumns = @JoinColumn(name = "shipping_country_id"))`, không dùng `@AttributeOverride`.
+**Hint:** Use `@AssociationOverride(name = "value.country", joinColumns = @JoinColumn(name = "shipping_country_id"))`, not `@AttributeOverride`.
 
-### Bài 6 — Phạm vi uniqueness
+### Exercise 6 — Uniqueness Scope
 
-Bảng `product_price_matrix` có cùng `(VN, ONLINE)` cho Product 101 và Product 202. Đây có phải hai entry trùng cần chặn không?
+The `product_price_matrix` table has `(VN, ONLINE)` for both `Product 101` and `Product 202`. Is this a duplicate-entry violation to block?
 
-**Gợi ý:** không, vì Map thuộc hai owner khác nhau. Constraint hợp lý bao gồm `(product_id, market_code, sales_channel)`.
+**Hint:** No, because the `Map`s belong to two different owners. The proper constraint includes `(product_id, market_code, sales_channel)`.
 
-### Bài 7 — Key mutable
+### Exercise 7 — Mutable Keys
 
-Ứng dụng gọi `put(key, quote)` rồi đổi `key.marketCode` từ `VN` thành `SG`. Vì sao `HashMap.get(key)` và JPA mapping có thể gặp vấn đề?
+An application calls `put(key, quote)` and then mutates `key.marketCode` from `VN` to `SG`. Why can `HashMap.get(key)` and JPA mapping break?
 
-**Gợi ý:** hash code thay đổi sau khi key đã nằm trong Map; provider cũng cần xác định entry cũ/mới. Giữ key bất biến, đổi bằng remove key cũ rồi put key mới.
+**Hint:** The hash code changes after the key is already inside the `Map`; the provider also needs to identify old/new entries. Keep keys immutable, and re-key by removing the old key and putting a new key.
 
-### Bài 8 — Lịch sử giá theo ngày
+### Exercise 8 — Price History by Date
 
-Một sản phẩm có nhiều giá ở cùng thị trường/kênh cho các ngày hiệu lực khác nhau. `Map<MarketKey, PriceQuote>` hiện tại có biểu diễn đồng thời mọi phiên bản không?
+A product has multiple prices for the same market/channel across different effective dates. Does the current `Map<MarketKey, PriceQuote>` represent all versions simultaneously?
 
-**Gợi ý:** không nếu `MarketKey` chỉ gồm thị trường và kênh. Có thể mở rộng key bằng ngày hiệu lực hoặc mô hình hóa entity lịch sử tùy nghiệp vụ.
+**Hint:** Not if `MarketKey` only includes market and channel. You can extend the key with effective date or model a history entity depending on business rules.
 
-### Bài 9 — Trùng code trên hai phía
+### Exercise 9 — Same `code` Field on Both Sides
 
-Map dùng cùng một embeddable `CodePart` làm key và value, cả hai có field `code`. Làm sao chỉ rõ cột nguồn và cột đích?
+A `Map` uses the same `CodePart` embeddable for both key and value, and both have a `code` field. How do you distinguish source and target columns?
 
-**Gợi ý:** `key.code` ánh xạ cột `source_code`, `value.code` ánh xạ cột `target_code`.
+**Hint:** `key.code` maps to column `source_code`, and `value.code` maps to column `target_code`.
 
-### Bài 10 — Cập nhật đồng thời
+### Exercise 10 — Concurrent Updates
 
-Hai transaction cùng put giá vào cùng key cho Product 101. Có thể tin tưởng `Map.put()` ở mỗi transaction tự bảo đảm database không có hai hàng trùng không?
+Two transactions both `put` prices for the same key on `Product 101`. Can you rely on `Map.put()` in each transaction to guarantee the database never gets two conflicting rows?
 
-**Gợi ý:** không. Cần UNIQUE/PK ở database và xử lý concurrency; khi cả hai cập nhật cùng value còn phải cân nhắc lost update.
+**Hint:** No. You need `UNIQUE`/PK in the database and concurrency handling; when both edit the same key's value, you must also guard against lost updates.
 
-## Kết luận
+## Conclusion
 
-**Ghi đè thuộc tính của key và value nhúng trong Map là việc ánh xạ đúng một thuộc tính Java vào đúng cột SQL tại đúng vị trí sử dụng embeddable.** Trong `@ElementCollection Map<K,V>`, đường dẫn `key.fieldName` trỏ tới field của embeddable key; `value.fieldName` trỏ tới field của embeddable value. Với embeddable lồng nhau, dùng đường dẫn như `value.rule.discountPercent`. Tên đặt trong `@AttributeOverride(name = ...)` là đường dẫn thuộc tính Java; tên cột SQL nằm trong `@Column(name = ...)`.
+**Overriding attributes of embedded keys and values in a Map is about mapping the right Java attribute to the right SQL column at the specific embeddable usage site.** In `@ElementCollection Map<K,V>`, the path `key.fieldName` points to a field on the embeddable key; `value.fieldName` points to a field on the embeddable value. For nested embeddables, use paths such as `value.rule.discountPercent`. The name inside `@AttributeOverride(name = ...)` is the Java attribute path; the SQL column name belongs inside `@Column(name = ...)`.
 
-`@CollectionTable` chọn bảng và FK về owner, `@MapKeyColumn` xử lý key basic, `@AssociationOverride` thay join mapping của quan hệ nằm trong embeddable value. Chúng giải quyết các lớp vấn đề khác nhau và không nên dùng thay thế lẫn nhau.
+`@CollectionTable` selects the table and FK to the owner, `@MapKeyColumn` handles basic keys, and `@AssociationOverride` changes join mappings for relationships inside embedded values. They solve distinct layers of problems and must not be used interchangeably.
 
-Về mặt thiết kế, một Map persistent còn đòi hỏi **key có equality ổn định**, schema bảo vệ **tính duy nhất theo owner + key**, và quy tắc xử lý thay key, thay value, lịch sử và ghi đồng thời. Khi giá trị hoặc liên kết đã có danh tính và vòng đời riêng, nên cân nhắc chuyển sang entity thay vì cố ép mọi dữ liệu vào embeddable Map. Sự nhất quán giữa **object graph Java, metadata JPA và constraint SQL thật** mới quyết định mapping đúng và bền vững.
+From a design standpoint, a persistent `Map` also requires **keys with stable equality**, a schema enforcing **uniqueness by owner + key**, and clear rules for key changes, value updates, history, and concurrent writes. Once values or links acquire independent identity and lifecycle, consider migrating to an entity rather than forcing everything into an embeddable `Map`. Consistency across **the Java object graph, JPA metadata, and real SQL constraints** is what makes a mapping correct and durable.

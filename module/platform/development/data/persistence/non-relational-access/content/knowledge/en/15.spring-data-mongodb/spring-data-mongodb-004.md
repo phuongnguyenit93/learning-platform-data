@@ -1,25 +1,25 @@
-# Xây dựng truy vấn với Query, Criteria và Update
+# Building Queries with Query, Criteria, and Update
 
-## 1. Đặt bài toán trong ứng dụng Java và MongoDB
+## 1. Framing the Problem in Java and MongoDB Applications
 
-Trong module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, Java truy cập các mô hình lưu trữ NoSQL gồm document, key-value, wide-column và graph. MongoDB là hệ **document**, bên cạnh Redis, Cassandra và Neo4j. Ở chương **Spring Data MongoDB**, mục tiêu của bài này là xây dựng truy vấn và cập nhật qua bộ ba **Query, Criteria và Update**.
+In the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module, Java accesses NoSQL storage models including document, key-value, wide-column, and graph. MongoDB is a **document** system, alongside Redis, Cassandra, and Neo4j. In the **Spring Data MongoDB** chapter, the goal of this lesson is to build queries and updates using the trio **Query, Criteria, and Update**.
 
-Giả sử Order Service cần:
+Suppose an Order Service needs to:
 
-1. Trả 20 đơn PAID mới nhất của một khách, theo đúng tenant.
-2. Tìm đơn có dòng hàng chứa SKU nhất định với số lượng tối thiểu.
-3. Xác nhận đơn nếu nó còn ở trạng thái CREATED và phiên bản chưa thay đổi.
-4. Chạy một thao tác lưu trữ nhiều document hoặc khởi tạo read model nếu chưa tồn tại.
-5. Tránh cập nhật lặp sau timeout, cập nhật tràn tenant và tải quá nhiều BSON về JVM.
+1. Return a customer's 20 newest PAID orders, scoped to the right tenant.
+2. Find orders containing an order line with a specific SKU and minimum quantity.
+3. Confirm an order if it is still in CREATED status and its version has not changed.
+4. Execute a multi-document storage operation or initialize a read model if it does not yet exist.
+5. Prevent duplicate updates after timeouts, cross-tenant updates, and loading too much BSON into the JVM.
 
-Spring Data MongoDB dùng:
+Spring Data MongoDB uses:
 
-- <code>Criteria</code>: diễn đạt predicate (equality, range, AND/OR, array, exists).
-- <code>Query</code>: gói predicate với sort, limit, skip, projection.
-- <code>Update</code>: mô tả phép sửa document như <code>$set</code>, <code>$inc</code>, <code>$unset</code>, <code>$push</code>.
-- <code>MongoTemplate</code>: chuyển những mô tả này thành lệnh MongoDB và map kết quả.
+- <code>Criteria</code>: expresses predicates (equality, range, AND/OR, array, exists).
+- <code>Query</code>: wraps predicates with sort, limit, skip, and projection.
+- <code>Update</code>: describes document modification operations such as <code>$set</code>, <code>$inc</code>, <code>$unset</code>, <code>$push</code>.
+- <code>MongoTemplate</code>: translates these descriptions into MongoDB commands and maps results.
 
-Ví dụ đơn giản:
+Simple example:
 
 ~~~java
 import org.springframework.data.mongodb.core.MongoTemplate;
@@ -35,13 +35,13 @@ Update u = new Update().set("status", "CONFIRMED");
 mongoTemplate.updateFirst(q, u, OrderDocument.class);
 ~~~
 
-Đoạn này yêu cầu cập nhật **một document** theo filter; nó không tự tạo transaction chung với Redis, Cassandra và Neo4j.
+This snippet requests updating **one document** matching the filter; it does not automatically create a shared transaction across Redis, Cassandra, and Neo4j.
 
-### Kết quả cần đạt
+### Target Outcomes
 
-Sau bài học, người học giải thích được đường đi của query, viết được filter đầy đủ với mapping kiểu Java/BSON, chọn đúng các API update, thiết kế chống ghi đè đồng thời và xây integration test để chứng minh tính đúng đắn cùng hiệu năng.
+After this lesson, learners can explain the execution path of a query, write complete filters with Java/BSON type mapping, choose the right update APIs, design concurrency overwrite protection, and build integration tests to prove correctness and performance.
 
-## 2. Query, Criteria và Update trong kiến trúc Spring
+## 2. Query, Criteria, and Update in Spring Architecture
 
 ~~~mermaid
 flowchart LR
@@ -53,20 +53,20 @@ flowchart LR
     F --> G[("MongoDB collection")]
 ~~~
 
-| Thành phần | Chức năng | Không phải |
+| Component | Responsibility | What It Is Not |
 |---|---|---|
-| <code>Criteria</code> | Mô tả điều kiện lọc BSON | Lệnh đã thực thi |
-| <code>Query</code> | Filter, sort, projection, skip/limit | ResultSet hay transaction |
-| <code>Update</code> | Tập toán tử sửa document | Phép ghi đã chạy |
-| <code>MongoTemplate</code> | Gửi command và map entity | MongoClient mới cho từng request |
-| <code>MongoConverter</code> | Chuyển property Java và BSON | Validator nghiệp vụ toàn diện |
-| <code>MongoTransactionManager</code> | Quản lý transaction MongoDB khi cấu hình đúng | XA transaction tự động xuyên nhiều kho |
+| <code>Criteria</code> | Describes BSON filter conditions | An executed command |
+| <code>Query</code> | Filter, sort, projection, skip/limit | A ResultSet or transaction |
+| <code>Update</code> | Set of document modification operators | A write that has already run |
+| <code>MongoTemplate</code> | Sends commands and maps entities | A new MongoClient per request |
+| <code>MongoConverter</code> | Converts between Java properties and BSON | A comprehensive business validator |
+| <code>MongoTransactionManager</code> | Manages MongoDB transactions when properly configured | Automatic XA transaction across multiple stores |
 
-Các object Query/Criteria/Update được xây ở Java trước. Lệnh thực sự tới MongoDB khi gọi <code>find</code>, <code>findOne</code>, <code>updateFirst</code>, <code>upsert</code>, <code>findAndModify</code> hoặc phương thức template phù hợp.
+Query/Criteria/Update objects are built in Java first. Commands are actually sent to MongoDB when calling <code>find</code>, <code>findOne</code>, <code>updateFirst</code>, <code>upsert</code>, <code>findAndModify</code>, or an appropriate template method.
 
-### 2.1. Khác MongoDB Java Sync Driver thế nào?
+### 2.1. How Does It Differ from the MongoDB Java Sync Driver?
 
-Driver trực tiếp:
+Direct driver:
 
 ~~~java
 collection.find(
@@ -82,11 +82,11 @@ List<OrderDocument> result =
         template.find(q, OrderDocument.class);
 ~~~
 
-Hai cách đều gửi filter xuống MongoDB. Spring Data bổ sung mapping, abstraction và tích hợp Spring nhưng không xóa được yêu cầu về index, timeout, consistency hay thiết kế truy vấn. Không nhầm <code>com.mongodb.client.model.Filters</code> với <code>org.springframework.data.mongodb.core.query.Criteria</code>.
+Both approaches send filters to MongoDB. Spring Data adds mapping, abstractions, and Spring integration, but does not eliminate requirements for indexing, timeouts, consistency, or query design. Do not confuse <code>com.mongodb.client.model.Filters</code> with <code>org.springframework.data.mongodb.core.query.Criteria</code>.
 
-## 3. Dependency, cấu hình và lifecycle
+## 3. Dependencies, Configuration, and Lifecycle
 
-Một ứng dụng Spring Boot **đồng bộ** có thể dùng starter (ví dụ Boot 3.x):
+A **synchronous** Spring Boot application can use the starter (e.g., Boot 3.x):
 
 ~~~xml
 <dependency>
@@ -95,7 +95,7 @@ Một ứng dụng Spring Boot **đồng bộ** có thể dùng starter (ví d�
 </dependency>
 ~~~
 
-Hoặc Gradle:
+Or Gradle:
 
 ~~~groovy
 dependencies {
@@ -103,9 +103,9 @@ dependencies {
 }
 ~~~
 
-Để nhất quán phiên bản driver và Spring Data, dùng dependency management/BOM của Spring Boot đang chạy. Không coi một version trong ví dụ là phiên bản mới nhất; khi nâng major version cần kiểm tra package/configuration/compatibility.
+To keep driver and Spring Data versions consistent, use the dependency management/BOM of your Spring Boot version. Do not treat a version in examples as the latest; when upgrading major versions, check package/configuration/compatibility changes.
 
-Cấu hình local minh họa:
+Illustrative local configuration:
 
 ~~~yaml
 spring:
@@ -115,9 +115,9 @@ spring:
       database: shop
 ~~~
 
-Cấu hình trên chỉ phù hợp môi trường local phù hợp; production cần lấy URI/credentials từ cấu hình bảo mật hoặc secret manager, bật TLS/role least privilege và timeout/connection pool theo SLA. Không commit mật khẩu thật vào repository.
+The configuration above is only suitable for appropriate local environments; production must obtain URIs/credentials from secure configuration or a secret manager, enable TLS/least-privilege roles, and configure timeouts/connection pools per SLA. Never commit real passwords to a repository.
 
-Inject <code>MongoTemplate</code>:
+Injecting <code>MongoTemplate</code>:
 
 ~~~java
 import org.springframework.data.mongodb.core.MongoTemplate;
@@ -133,11 +133,11 @@ public final class MongoOrderRepository {
 }
 ~~~
 
-Spring Boot có thể tự cấu hình MongoClient/connection pool, MongoDatabaseFactory và MongoTemplate. Giữ client/template theo lifecycle ứng dụng, không tạo client trong mỗi HTTP request. Nếu dự án reactive, <code>ReactiveMongoTemplate</code> là API khác dựa trên Publisher; không gọi blocking MongoTemplate trên event-loop mà thiếu chiến lược thread phù hợp.
+Spring Boot can auto-configure MongoClient/connection pools, MongoDatabaseFactory, and MongoTemplate. Keep client/template aligned with the application lifecycle; do not create clients per HTTP request. In reactive projects, <code>ReactiveMongoTemplate</code> is a separate Publisher-based API; do not call blocking MongoTemplate on an event loop without an appropriate threading strategy.
 
-## 4. Mapping entity: tên property Java và field BSON
+## 4. Entity Mapping: Java Property Names and BSON Fields
 
-Giả sử database chứa document:
+Suppose the database holds the document:
 
 ~~~javascript
 {
@@ -155,7 +155,7 @@ Giả sử database chứa document:
 }
 ~~~
 
-Entity Java:
+Java entity:
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -208,7 +208,7 @@ public class OrderDocument {
 }
 ~~~
 
-Và kiểu phần tử:
+And the element type:
 
 ~~~java
 public class OrderLine {
@@ -224,9 +224,9 @@ public class OrderLine {
 }
 ~~~
 
-Mỗi public class được đặt trong file Java riêng. Spring Data còn hỗ trợ các cách mapping constructor, immutable types hoặc records ở phiên bản phù hợp; khi dùng phải kiểm thử mapping thực.
+Each public class is placed in its own Java file. Spring Data also supports constructor mapping, immutable types, or records in appropriate versions; test real mapping when using them.
 
-### 4.1. Truy vấn theo tên property của entity
+### 4.1. Querying by Entity Property Names
 
 ~~~java
 Query q = Query.query(
@@ -235,9 +235,9 @@ List<OrderDocument> orders =
         template.find(q, OrderDocument.class);
 ~~~
 
-Khi dùng <code>OrderDocument.class</code>, Spring Data có thể map <code>customerId</code> thành BSON <code>customer_id</code> nhờ <code>@Field</code>, và <code>id</code> thành <code>_id</code> theo <code>@Id</code>.
+When passing <code>OrderDocument.class</code>, Spring Data maps <code>customerId</code> to BSON <code>customer_id</code> via <code>@Field</code>, and <code>id</code> to <code>_id</code> via <code>@Id</code>.
 
-Ngược lại, với raw BSON Document cần dùng tên field thực tế:
+Conversely, with raw BSON Document, you must use actual field names:
 
 ~~~java
 List<org.bson.Document> raw =
@@ -248,13 +248,13 @@ List<org.bson.Document> raw =
             "orders");
 ~~~
 
-Không trộn quy ước property và BSON field tùy tiện. Đây là lỗi khiến query trả rỗng dù dữ liệu thực sự tồn tại.
+Do not arbitrarily mix property conventions and BSON fields. This is a common mistake that causes queries to return empty even when data exists.
 
-### 4.2. BSON type và thời gian
+### 4.2. BSON Types and Time
 
-BSON Date biểu diễn instant tới mili giây, không lưu tên múi giờ hoặc nano precision đầy đủ. Spring Data chuyển <code>java.time</code> theo converter/cấu hình; nên test round-trip của <code>Instant</code>, <code>Long</code>, <code>Decimal128</code>, null/missing và enum. Tránh dữ liệu legacy trộn BSON Date với String ISO nếu query range cần thứ tự chính xác.
+BSON Date represents an instant to millisecond precision; it does not store timezone names or full nanosecond precision. Spring Data converts <code>java.time</code> according to converters/configuration; run round-trip tests for <code>Instant</code>, <code>Long</code>, <code>Decimal128</code>, null/missing, and enums. Avoid legacy data mixing BSON Date with ISO Strings if range queries need accurate ordering.
 
-## 5. Criteria với equality, AND, IN và range
+## 5. Criteria with Equality, AND, IN, and Range
 
 Equality:
 
@@ -265,9 +265,9 @@ OrderDocument order =
         template.findOne(one, OrderDocument.class);
 ~~~
 
-<code>findOne</code> trả null khi không có document thỏa điều kiện; lỗi mạng hoặc authorization cần được xử lý bằng exception, không biến thành “không tồn tại”.
+<code>findOne</code> returns null when no document satisfies the condition; network or authorization errors must be handled via exceptions, not turned into "does not exist".
 
-AND đơn giản:
+Simple AND:
 
 ~~~java
 Criteria c = Criteria.where("customerId").is("cust-01")
@@ -275,7 +275,7 @@ Criteria c = Criteria.where("customerId").is("cust-01")
 Query q = Query.query(c);
 ~~~
 
-Hoặc nhóm rõ ràng:
+Or explicit grouping:
 
 ~~~java
 Criteria group = new Criteria().andOperator(
@@ -285,7 +285,7 @@ Criteria group = new Criteria().andOperator(
 );
 ~~~
 
-<code>tenantId</code> phải từ ngữ cảnh xác thực đáng tin, không để caller tùy ý chọn tenant để xem hoặc sửa dữ liệu.
+<code>tenantId</code> must come from a trusted authentication context; never let callers arbitrarily choose tenants to view or edit data.
 
 IN:
 
@@ -308,11 +308,11 @@ Criteria inNovember = Criteria.where("createdAt")
         .lt(Date.from(end));
 ~~~
 
-Khoảng <code>[start, end)</code> tránh tính ngày cuối theo “23:59:59.999”. Với entity có Instant, có thể để Spring mapping chuyển Instant theo converter đã chọn; ví dụ dùng Date để minh họa BSON Date. Cần xác minh round-trip và độ chính xác trên MongoDB thật.
+The interval <code>[start, end)</code> avoids end-of-day approximations like "23:59:59.999". For entities with Instant, Spring mapping can convert Instant according to the chosen converter; this example uses Date to illustrate BSON Date. Verify round-trip and precision on real MongoDB.
 
-## 6. Criteria logic OR/AND, null và missing
+## 6. Criteria Logic: OR/AND, Null, and Missing
 
-Điều kiện “FAILED hoặc PENDING quá lâu” trong đúng tenant:
+Condition "FAILED or PENDING for too long" within the right tenant:
 
 ~~~java
 Criteria pendingOld = new Criteria().andOperator(
@@ -333,9 +333,9 @@ Query q = Query.query(new Criteria().andOperator(
 ));
 ~~~
 
-Nếu đặt tenant condition chỉ ở nhánh PENDING, các đơn FAILED của tenant khác có thể được trả về. Cần kiểm tra dấu ngoặc logic khi chuyển yêu cầu thành Criteria.
+If the tenant condition is placed only inside the PENDING branch, FAILED orders from other tenants could be returned. Verify logical grouping when translating requirements into Criteria.
 
-Null và missing:
+Null and missing:
 
 ~~~java
 Criteria nullOrMissing =
@@ -345,11 +345,11 @@ Criteria missing =
         Criteria.where("cancellationReason").exists(false);
 ~~~
 
-Trong MongoDB, equality null có thể match **explicit null và missing field**. Không mặc định tương đương <code>Objects.equals</code> của Java. <code>ne</code> cũng có semantics liên quan missing; nếu field bắt buộc hiện diện, cần điều kiện bổ sung/schema validation.
+In MongoDB, null equality can match both **explicit null and missing fields**. Do not assume it equals Java's <code>Objects.equals</code>. <code>ne</code> also has missing-related semantics; if a field must be present, add extra conditions or schema validation.
 
-## 7. Nested field và array bằng Criteria
+## 7. Nested Fields and Arrays with Criteria
 
-Document địa chỉ:
+Address document:
 
 ~~~javascript
 {
@@ -366,19 +366,19 @@ Query q = Query.query(
                 .is("Ho Chi Minh City"));
 ~~~
 
-Nếu field nested được map với <code>@Field</code>, dùng đúng property path và integration test. Không giả định mọi biểu thức raw path đều được map giống typed Criteria.
+If nested fields are mapped with <code>@Field</code>, use the right property path and integration tests. Do not assume all raw path expressions map identically to typed Criteria.
 
-### 7.1. Array chứa giá trị
+### 7.1. Arrays Containing a Value
 
-Với sản phẩm có <code>tags: ["java","nosql"]</code>:
+For a product with <code>tags: ["java","nosql"]</code>:
 
 ~~~java
 Criteria tag = Criteria.where("tags").is("nosql");
 ~~~
 
-MongoDB có thể match array khi chứa phần tử "nosql"; chỉ mục trên array có thể là multikey.
+MongoDB matches arrays containing the element "nosql"; an index on the array becomes a multikey index.
 
-### 7.2. $elemMatch bảo vệ yêu cầu “cùng phần tử”
+### 7.2. `$elemMatch` Protects "Same Element" Requirements
 
 Document:
 
@@ -392,7 +392,7 @@ Document:
 }
 ~~~
 
-Muốn tìm dòng có SKU P-101 **và** quantity tối thiểu 5. Nếu query riêng <code>lines.sku</code> và <code>lines.quantity</code>, hai điều kiện có thể match ở hai phần tử khác nhau. Dùng:
+Suppose you want lines with SKU P-101 **and** quantity at least 5. Querying <code>lines.sku</code> and <code>lines.quantity</code> separately can match across two different elements. Use:
 
 ~~~java
 Criteria lineRule = Criteria.where("sku").is("P-101")
@@ -405,9 +405,9 @@ List<OrderDocument> found =
         template.find(q, OrderDocument.class);
 ~~~
 
-Nếu truy vấn phổ biến, đánh giá multikey index theo <code>lines.sku</code>/<code>lines.quantity</code>. Không tạo compound multikey trên parallel arrays độc lập mà không kiểm tra giới hạn MongoDB.
+If the query is frequent, evaluate a multikey index on <code>lines.sku</code>/<code>lines.quantity</code>. Do not create compound multikey indexes on independent parallel arrays without checking MongoDB restrictions.
 
-## 8. Projection: chỉ đọc những trường cần dùng
+## 8. Projection: Reading Only the Needed Fields
 
 ~~~java
 Query q = Query.query(
@@ -423,11 +423,11 @@ List<OrderDocument> cards =
         template.find(q, OrderDocument.class);
 ~~~
 
-Projection giảm byte qua mạng và số field JVM deserialize, nhưng **không tự giảm server scan** nếu thiếu index.
+Projection reduces bytes over the network and fields deserialized on the JVM, but **does not reduce server scanning** if an index is missing.
 
-Cực kỳ quan trọng: một <code>OrderDocument</code> đọc qua projection chỉ chứa vài field, các field khác có thể null/default. Không dùng <code>save()</code> để cập nhật partial entity vì có thể ghi đè những field không được tải. Dùng DTO cho đọc, <code>Update</code> cho thay đổi có mục tiêu và đảm bảo quyền đọc field phù hợp.
+Critically important: an <code>OrderDocument</code> read via projection only contains a few fields; others may be null/default. Never call <code>save()</code> to update a partial entity because it can overwrite unloaded fields. Use DTOs for reading, <code>Update</code> for targeted changes, and enforce field-level read permissions appropriately.
 
-## 9. Sort, limit và skip
+## 9. Sort, Limit, and Skip
 
 ~~~java
 import org.springframework.data.domain.Sort;
@@ -441,7 +441,7 @@ Query q = Query.query(
         .limit(20);
 ~~~
 
-Thêm <code>id</code> làm khóa phụ vì nhiều đơn có thể trùng createdAt. Điều kiện phải lọc **trước khi chọn 20 đơn**; tải 20 đơn mọi status rồi lọc PAID ở Java có thể cho danh sách thiếu kết quả.
+Add <code>id</code> as a secondary sort key because multiple orders can share the same createdAt. Conditions must filter **before picking 20 orders**; fetching 20 orders of any status and filtering PAID in Java can return too few results.
 
 Offset:
 
@@ -449,11 +449,11 @@ Offset:
 q.skip(10_000).limit(20);
 ~~~
 
-Trang sâu có thể vẫn phải bỏ qua rất nhiều kết quả và dễ lặp/bỏ sót khi dữ liệu thay đổi. Không coi skip là “nhảy tới dòng thứ 10001” miễn phí.
+Deep pages can still skip past huge numbers of results and are prone to duplicates/skips when data changes. Do not treat skip as a free "jump to row 10001".
 
-### 9.1. Keyset pagination
+### 9.1. Keyset Pagination
 
-Với thứ tự <code>createdAt DESC, id DESC</code>, cursor trang trước là <code>lastCreatedAt,lastId</code>. Điều kiện trang sau:
+With order <code>createdAt DESC, id DESC</code>, the previous page's cursor is <code>lastCreatedAt,lastId</code>. Condition for the next page:
 
 ~~~text
 createdAt < lastCreatedAt
@@ -486,16 +486,16 @@ Query next = Query.query(
         .limit(pageSize);
 ~~~
 
-Cursor phải giữ đúng datatype và độ chính xác. Keyset giúp tránh offset sâu nhưng **không tự tạo snapshot nhất quán** qua nhiều lần đọc. Cần giới hạn pageSize và xác thực/bảo vệ cursor không vượt tenant scope.
+The cursor must preserve exact datatypes and precision. Keyset avoids deep offsets but **does not automatically create a consistent snapshot** across multiple reads. Cap pageSize and validate/protect the cursor so it cannot cross tenant boundaries.
 
-## 10. Regex, collation và giới hạn filter động
+## 10. Regex, Collation, and Limiting Dynamic Filters
 
-Nếu người dùng tìm prefix theo tên hiển thị, tránh đưa raw regex không kiểm soát:
+If users search by display name prefix, avoid passing uncontrolled raw regex:
 
 ~~~java
 import java.util.regex.Pattern;
 
-String safePrefix = userPrefix; // Đã validate độ dài.
+String safePrefix = userPrefix; // Length already validated.
 String expression =
         "^" + Pattern.quote(safePrefix);
 
@@ -503,28 +503,28 @@ Query q = Query.query(
         Criteria.where("displayName").regex(expression));
 ~~~
 
-Regex có thể gây query tốn kém, đặc biệt không có anchor hoặc có pattern phức tạp; một số pattern không dùng B-tree index hiệu quả. Tìm kiếm không phân biệt hoa/thường hoặc dấu cần normalization/collation và index hợp nhu cầu. Không mặc định regex với tùy chọn case-insensitive có hiệu suất tương đương equality lookup.
+Regex can cause expensive queries, especially unanchored or complex patterns; some patterns cannot use B-tree indexes efficiently. Case-insensitive or diacritic-insensitive search requires normalization/collation and indexes matching the need. Do not assume case-insensitive regex performs like an equality lookup.
 
-Nếu API hỗ trợ filter động, whitelist tên field/operator và giới hạn input; một Query object an toàn về giá trị không tự bảo vệ khỏi việc caller chọn field nhạy cảm hoặc biểu thức rất đắt.
+If an API supports dynamic filters, allowlist field names/operators and cap inputs; a Query object safe with respect to values does not protect against callers picking sensitive fields or very expensive expressions.
 
-## 11. Update: thay đúng field thay vì thay cả document
+## 11. Update: Changing Specific Fields Instead of the Whole Document
 
-<code>Update</code> mô tả các toán tử sửa MongoDB, giúp thay một vài field mà không cần tải toàn bộ document về Java.
+<code>Update</code> describes MongoDB modification operators, letting you change a few fields without loading the entire document into Java.
 
-| API Spring Data | Toán tử MongoDB | Mục đích |
+| Spring Data API | MongoDB Operator | Purpose |
 |---|---|---|
-| <code>set("status","PAID")</code> | <code>$set</code> | Gán giá trị |
-| <code>inc("attempts",1)</code> | <code>$inc</code> | Tăng một field số |
-| <code>unset("legacyField")</code> | <code>$unset</code> | Bỏ field |
-| <code>rename("old","new")</code> | <code>$rename</code> | Migration tên field |
-| <code>setOnInsert("createdAt",...)</code> | <code>$setOnInsert</code> | Đặt giá trị khi upsert tạo mới |
-| <code>push("events",value)</code> | <code>$push</code> | Thêm phần tử array |
-| <code>addToSet("tags",value)</code> | <code>$addToSet</code> | Thêm nếu chưa có phần tử tương đương |
-| <code>pull("tags",value)</code> | <code>$pull</code> | Bỏ phần tử array phù hợp |
-| <code>currentDate("updatedAt")</code> | <code>$currentDate</code> | Đặt timestamp server |
-| <code>mul("amount",factor)</code> | <code>$mul</code> | Nhân field số khi hợp lý |
+| <code>set("status","PAID")</code> | <code>$set</code> | Assign a value |
+| <code>inc("attempts",1)</code> | <code>$inc</code> | Increment a numeric field |
+| <code>unset("legacyField")</code> | <code>$unset</code> | Remove a field |
+| <code>rename("old","new")</code> | <code>$rename</code> | Field name migration |
+| <code>setOnInsert("createdAt",...)</code> | <code>$setOnInsert</code> | Set value only when upsert inserts |
+| <code>push("events",value)</code> | <code>$push</code> | Append element to array |
+| <code>addToSet("tags",value)</code> | <code>$addToSet</code> | Add if no equivalent element exists |
+| <code>pull("tags",value)</code> | <code>$pull</code> | Remove matching elements from array |
+| <code>currentDate("updatedAt")</code> | <code>$currentDate</code> | Set server timestamp |
+| <code>mul("amount",factor)</code> | <code>$mul</code> | Multiply numeric field when appropriate |
 
-Ví dụ:
+Example:
 
 ~~~java
 Update update = new Update()
@@ -534,9 +534,9 @@ Update update = new Update()
         .currentDate("updatedAt");
 ~~~
 
-<code>unset</code> khác <code>set("field", null)</code>: một bên **xóa field**, bên kia giữ field null. Điều này ảnh hưởng <code>exists</code>, unique/partial index, schema validation và mapping.
+<code>unset</code> differs from <code>set("field", null)</code>: one **deletes the field**, while the other keeps a null field. This affects <code>exists</code>, unique/partial indexes, schema validation, and mapping.
 
-### 11.1. Array update
+### 11.1. Array Updates
 
 ~~~java
 Update tagOnce =
@@ -549,15 +549,15 @@ Update removeTag =
         new Update().pull("tags", "obsolete");
 ~~~
 
-<code>addToSet</code> chỉ xét phần tử tương đương đã có theo ngữ nghĩa MongoDB; nó không xóa duplicate trong array legacy và không ngăn lặp side effect ở hệ thống bên ngoài.
+<code>addToSet</code> only checks existing equivalent elements per MongoDB semantics; it does not deduplicate legacy array entries and does not prevent duplicate side effects in external systems.
 
-**Cảnh báo idempotency:** <code>$inc</code> nguyên tử với một document nhưng không idempotent. Nếu một lần tăng đã xảy ra nhưng phản hồi mất, retry tăng lại có thể biến một sự kiện nghiệp vụ thành hai lần đếm.
+**Idempotency warning:** <code>$inc</code> is atomic on one document, yet not idempotent. If an increment succeeds and the response is lost, retrying the increment can turn one business event into two counts.
 
-### 11.2. Update khác save/replacement
+### 11.2. Update Differs from save/Replacement
 
-<code>Update.set(...)</code> thay những field được chỉ định và để nguyên field khác. <code>save()</code> trên entity tồn tại có ngữ nghĩa chèn/thay document theo mapping và version rules. Nếu entity chỉ được tải bằng projection, <code>save()</code> có thể làm mất field chưa tải. Chọn update operator khi thay một phần document.
+<code>Update.set(...)</code> modifies only specified fields and leaves others untouched. <code>save()</code> on an existing entity has insert/replace semantics governed by mapping and version rules. If an entity was loaded with a projection, <code>save()</code> can drop unloaded fields. Choose update operators when modifying part of a document.
 
-## 12. updateFirst: cập nhật một document phù hợp
+## 12. updateFirst: Updating One Matching Document
 
 ~~~java
 import com.mongodb.client.result.UpdateResult;
@@ -574,28 +574,28 @@ UpdateResult result = template.updateFirst(
         query, change, OrderDocument.class);
 ~~~
 
-<code>updateFirst</code> cập nhật **một** document match query; khi không match, thao tác này thường không insert document mới. Không nhầm nó với upsert.
+<code>updateFirst</code> updates **one** document matching the query; when nothing matches, it normally does not insert a new document. Do not confuse it with upsert.
 
-### 12.1. Matched count không bằng modified count
+### 12.1. Matched Count Does Not Equal Modified Count
 
 ~~~java
 long matched = result.getMatchedCount();
 long modified = result.getModifiedCount();
 ~~~
 
-| matched | modified | Diễn giải |
+| matched | modified | Interpretation |
 |---:|---:|---|
-| 0 | 0 | Không có document thỏa tất cả predicate |
-| 1 | 0 | Có document match nhưng giá trị sau update có thể không đổi |
-| 1 | 1 | Một document match và bị thay đổi |
+| 0 | 0 | No document satisfied all predicates |
+| 1 | 0 | A document matched, though values after update may be unchanged |
+| 1 | 1 | One document matched and was modified |
 
-Nếu filter gồm <code>tenantId</code>, ID, trạng thái và version, matched=0 có thể là ID không tồn tại, không thuộc tenant, trạng thái đã đổi hoặc version conflict. Không suy nguyên nhân duy nhất từ matched=0.
+If the filter includes <code>tenantId</code>, ID, status, and version, matched=0 could mean missing ID, wrong tenant, changed status, or version conflict. Never infer a single cause from matched=0.
 
-### 12.2. Không nên giả định document “đầu tiên” theo business sort
+### 12.2. Do Not Assume the "First" Document Follows Business Order
 
-Nếu filter match nhiều document và yêu cầu là “lấy job cũ nhất rồi claim”, không dựa vào thứ tự ngẫu nhiên của <code>updateFirst</code>. Dùng <code>findAndModify</code> có filter và sort rõ ràng nếu cần chọn một document theo thứ tự rồi trả nó.
+If a filter matches multiple documents and the requirement is "pick the oldest job and claim it", do not rely on the arbitrary order of <code>updateFirst</code>. Use <code>findAndModify</code> with an explicit filter and sort when you need to select a document in order and return it.
 
-## 13. updateMulti: cập nhật hàng loạt theo filter
+## 13. updateMulti: Bulk Updates by Filter
 
 ~~~java
 Query expired = Query.query(
@@ -608,21 +608,21 @@ UpdateResult result = template.updateMulti(
         expired, archive, SessionDocument.class);
 ~~~
 
-<code>updateMulti</code> áp dụng update tới các document phù hợp. Nó không tự tạo transaction đa document với full isolation chỉ vì tất cả thay đổi nằm trong một lệnh template.
+<code>updateMulti</code> applies the update to matching documents. It does not automatically create a multi-document transaction with full isolation simply because all changes reside in one template command.
 
-### 13.1. Rủi ro filter quá rộng
+### 13.1. Risks of Overly Broad Filters
 
-Nếu thiếu tenant scope, update có thể tác động lên dữ liệu người dùng khác. Với bulk update nên:
+If tenant scoping is missing, the update can alter other users' data. For bulk updates, always:
 
-1. Kiểm tra điều kiện theo tenant/ID/range.
-2. Có dry-run hoặc preflight count trong môi trường phù hợp.
-3. Giới hạn tài nguyên, thời gian và blast radius.
-4. Ghi lại matched/modified counts và trace operation.
-5. Có kế hoạch khôi phục/rollback nghiệp vụ cho migration quan trọng.
+1. Verify filters on tenant/ID/range.
+2. Perform a dry-run or preflight count in appropriate environments.
+3. Bound resources, duration, and blast radius.
+4. Record matched/modified counts and trace operations.
+5. Prepare a business recovery/rollback plan for critical migrations.
 
-<code>updateMulti</code> với phép <code>set("archived",true)</code> có thể cho cùng trạng thái cuối khi lặp trong điều kiện thích hợp; <code>inc("retryCount",1)</code> thì không. Mỗi cách retry phải được xét theo hiệu ứng nghiệp vụ, không chỉ theo việc driver trả timeout.
+<code>updateMulti</code> with <code>set("archived",true)</code> can converge to the same end state when repeated under proper conditions; <code>inc("retryCount",1)</code> does not. Every retry strategy must be evaluated by its business effect, not just whether the driver returned a timeout.
 
-## 14. upsert: sửa nếu có, tạo nếu chưa có
+## 14. upsert: Modify if Present, Create if Absent
 
 ~~~java
 import java.time.Instant;
@@ -642,33 +642,33 @@ UpdateResult result = template.upsert(
         q, change, ProductDocument.class);
 ~~~
 
-Nếu query match, update các field đã chỉ định. Nếu không match, MongoDB có thể insert document mới theo semantics upsert.
+If the query matches, the specified fields are updated. If nothing matches, MongoDB inserts a new document per upsert semantics.
 
-### 14.1. setOnInsert và set
+### 14.1. setOnInsert and set
 
-- <code>set</code> có thể thay field trên document cũ lẫn document vừa insert.
-- <code>setOnInsert</code> chỉ áp dụng khi upsert **insert**.
-- Không dùng hai operator mâu thuẫn cùng đường dẫn.
-- Query có range, OR, regex không có nghĩa mọi predicate đều được copy thành field trên document mới.
+- <code>set</code> can modify fields on both existing and newly inserted documents.
+- <code>setOnInsert</code> applies only when the upsert **inserts**.
+- Do not use two conflicting operators on the same field path.
+- Queries with ranges, ORs, or regex do not copy every predicate as fields onto the newly created document.
 
-### 14.2. Upsert đồng thời cần unique index
+### 14.2. Concurrent Upserts Need a Unique Index
 
-Nếu hai request đồng thời cùng business key <code>(tenantId,externalId)</code>, chỉ sử dụng upsert không nên là bằng chứng chắc chắn sẽ không có document trùng. Thiết kế unique index phù hợp cho business key và handle duplicate key/conflict. Với sharded collection, kiểm tra thêm giới hạn unique index gắn với shard key.
+If two requests run concurrently with the same business key <code>(tenantId,externalId)</code>, using upsert alone is not proof that duplicate documents will never appear. Design an appropriate unique index on the business key and handle duplicate key/conflict exceptions. For sharded collections, also verify unique index restrictions tied to the shard key.
 
-Đọc kết quả:
+Reading the result:
 
 ~~~java
 boolean inserted = result.getUpsertedId() != null;
 long matched = result.getMatchedCount();
 ~~~
 
-Nếu gặp timeout/duplicate khi race, không giả định insert chưa xảy ra hay command đã hoàn tất đúng ý định. Đối chiếu theo operation ID và khóa nghiệp vụ; kiểm tra payload trước khi trả success cho retry.
+If a timeout/duplicate occurs during a race, do not assume the insert failed or completed with your intended payload. Reconcile using operation IDs and business keys; verify payload before returning success on retry.
 
-## 15. findAndModify: chọn một document, sửa và trả kết quả
+## 15. findAndModify: Select One Document, Update, and Return It
 
-Nhiều worker muốn claim job <code>PENDING</code> cũ nhất. Nếu làm <code>findOne</code> rồi <code>updateFirst</code> không điều kiện, hai worker có thể cùng đọc và xử lý một job.
+Multiple workers want to claim the oldest <code>PENDING</code> job. Doing an unconditional <code>findOne</code> then <code>updateFirst</code> lets two workers read and process the same job.
 
-<code>findAndModify</code> thực hiện chọn và sửa trong một thao tác nguyên tử ở phạm vi document.
+<code>findAndModify</code> performs selection and modification in a single document-scoped atomic operation.
 
 ~~~java
 import org.springframework.data.mongodb.core.FindAndModifyOptions;
@@ -692,26 +692,26 @@ JobDocument claimed = template.findAndModify(
         oldest, claim, options, JobDocument.class);
 ~~~
 
-Nếu không match, kết quả có thể null. Với <code>returnNew(true)</code>, method trả document sau sửa. Sort nên có khóa phụ ổn định và index theo filter/sort để tránh scan lớn.
+If nothing matches, the result can be null. With <code>returnNew(true)</code>, the method returns the post-update document. Sorting should include a stable tie-breaker and a matching filter/sort index to avoid large scans.
 
-### 15.1. Phân biệt các API
+### 15.1. Distinguishing the APIs
 
-| API | Kết quả | Mục tiêu |
+| API | Result | Goal |
 |---|---|---|
-| <code>updateFirst</code> | UpdateResult | Sửa một document |
-| <code>updateMulti</code> | UpdateResult | Sửa nhiều document |
-| <code>upsert</code> | UpdateResult | Sửa hoặc tạo |
-| <code>findAndModify</code> | Document cũ/mới theo options | Chọn, sửa và trả document |
+| <code>updateFirst</code> | UpdateResult | Modify one document |
+| <code>updateMulti</code> | UpdateResult | Modify multiple documents |
+| <code>upsert</code> | UpdateResult | Modify or create |
+| <code>findAndModify</code> | Old/new Document per options | Select, modify, and return document |
 
-### 15.2. Claim job vẫn cần lease
+### 15.2. Claiming Jobs Still Needs a Lease
 
-Nếu worker chết sau khi chuyển job sang PROCESSING, job có thể kẹt. Thiết kế <code>leaseUntil</code>, owner/attempt ID và quy tắc reclaim phù hợp. <code>findAndModify</code> không tự đảm bảo side effect của job được xử lý đúng một lần.
+If a worker dies after flipping a job to PROCESSING, the job can stay stuck. Design <code>leaseUntil</code>, owner/attempt IDs, and reclaim rules. <code>findAndModify</code> does not by itself guarantee the job's side effects execute exactly once.
 
-## 16. Chống lost update bằng expected state và version
+## 16. Preventing Lost Updates with Expected State and Version
 
-Hai request cùng đọc <code>version=7</code>, một muốn confirm, một muốn cancel. Nếu update chỉ theo ID, request đến sau có thể ghi đè request trước.
+Two requests both read <code>version=7</code>; one wants to confirm, the other to cancel. If the update filters only by ID, the later request can overwrite the earlier one.
 
-Cần đưa version vào **filter ghi**, không chỉ kiểm tra ở Java:
+Put the version in the **write filter**, not just a Java check:
 
 ~~~java
 import java.util.ConcurrentModificationException;
@@ -736,11 +736,11 @@ if (result.getMatchedCount() == 0) {
 }
 ~~~
 
-Vì việc kiểm tra predicate và cập nhật **một document** là một thao tác nguyên tử theo semantics MongoDB, hai writer không thể cùng cập nhật thành công dựa trên cùng giá trị version cũ nếu mỗi writer tăng version đúng và filter thực sự match cùng document.
+Because evaluating the predicate and updating **one document** is atomic per MongoDB semantics, two writers cannot both succeed using the same stale version if every writer properly increments version and targets the same document.
 
-### 16.1. @Version của Spring Data MongoDB
+### 16.1. Spring Data MongoDB's `@Version`
 
-Spring Data có cơ chế optimistic locking qua <code>@Version</code>, đặc biệt khi <code>save</code> entity dùng version đã đọc:
+Spring Data provides optimistic locking via <code>@Version</code>, particularly when calling <code>save</code> on an entity with its read version:
 
 ~~~java
 import org.springframework.data.annotation.Version;
@@ -749,19 +749,19 @@ import org.springframework.data.annotation.Version;
 private Long version;
 ~~~
 
-Khi có mismatch, đường thao tác được framework hỗ trợ có thể báo <code>OptimisticLockingFailureException</code> hoặc subtype. Cần kiểm tra write concern và semantics của phiên bản Spring Data đang dùng.
+On mismatch, supported framework paths can throw <code>OptimisticLockingFailureException</code> or a subtype. Check write concern and behavior for the Spring Data version in use.
 
-**Không trộn tùy ý** <code>@Version</code> do framework quản lý với manual <code>Update.inc("version",1)</code> cho cùng entity. Chọn một chiến lược versioning nhất quán, kiểm thử với MongoDB thật, ghi rõ thao tác nào tự tăng version.
+**Do not arbitrarily mix** framework-managed <code>@Version</code> with manual <code>Update.inc("version",1)</code> on the same entity. Pick one consistent versioning strategy, test with real MongoDB, and document which operations auto-increment version.
 
-### 16.2. Version guard khác idempotency
+### 16.2. Version Guards Differ from Idempotency
 
-Version giúp ngăn hai **command khác nhau** cùng ghi trên snapshot cũ. Idempotency key giúp một **command bị retry sau timeout** không tạo hiệu ứng thứ hai. Với charge tiền, tăng counter hoặc gửi sự kiện, cần phân biệt và áp dụng hai cơ chế khi hợp lý.
+Versions prevent two **different commands** from writing over the same stale snapshot. Idempotency keys prevent a **single command retried after a timeout** from creating a second effect. For charging money, incrementing counters, or publishing events, distinguish both mechanisms and apply them where appropriate.
 
-Nếu matched=0, không trả thông tin “đơn tồn tại trong tenant khác” gây lộ quyền; map kết quả theo security contract.
+If matched=0, never return "order exists in another tenant", which leaks authorization info; map results according to security contracts.
 
-## 17. Cập nhật một phần tử array bằng arrayFilters
+## 17. Updating Array Elements with arrayFilters
 
-Giả sử muốn tăng quantity của dòng có <code>sku=P-101</code> mà không thay toàn bộ array. Có thể dùng positional update và <code>arrayFilters</code>, kết hợp version guard:
+Suppose you want to increment the quantity of the line with <code>sku=P-101</code> without replacing the entire array. You can use positional updates and <code>arrayFilters</code> alongside a version guard:
 
 ~~~java
 Query q = Query.query(
@@ -778,22 +778,22 @@ UpdateResult result = template.updateFirst(
         q, update, OrderDocument.class);
 ~~~
 
-<code>Update.filterArray</code> biểu diễn MongoDB array filter ở các phiên bản Spring Data hỗ trợ. Lưu ý tên field trong biểu thức array filter có thể là **raw BSON path** và không được mapping tự động giống Criteria của entity; cần test với <code>@Field</code> thực tế.
+<code>Update.filterArray</code> expresses MongoDB array filters in supported Spring Data versions. Note that field names in array filter expressions may be **raw BSON paths** and are not automatically mapped like entity Criteria; test against actual <code>@Field</code> mappings.
 
-Nếu một order chứa nhiều dòng cùng SKU, biểu thức có thể thay đổi **nhiều phần tử**, không chỉ một. Nếu muốn đúng một dòng, cần định danh line hoặc bảo vệ uniqueness trong schema.
+If an order contains multiple lines with the same SKU, the expression can modify **multiple elements**, not just one. If only one specific line should change, assign line IDs or enforce schema uniqueness.
 
-### 17.1. Vì sao không đọc List rồi save toàn entity?
+### 17.1. Why Not Read the List and Save the Whole Entity?
 
 ~~~text
-T0: A và B đọc order có lines=[P101,P102]
-T1: A thêm P103 rồi save
-T2: B tăng quantity P101 trên snapshot cũ rồi save
-Kết quả có thể mất P103 vì B ghi đè cả document.
+T0: A and B read order with lines=[P101,P102]
+T1: A adds P103 and saves
+T2: B increments quantity of P101 on stale snapshot and saves
+Result can lose P103 because B overwrites the entire document.
 ~~~
 
-Hãy dùng update operator trên field cụ thể, version guard hoặc transaction phù hợp; tránh lost update khi những thao tác không liên quan xảy ra đồng thời.
+Use field-specific update operators, version guards, or appropriate transactions; avoid lost updates when unrelated operations run concurrently.
 
-## 18. find/count và khi nào dùng Aggregation
+## 18. find/count and When to Use Aggregation
 
 ~~~java
 Query paid = Query.query(
@@ -810,11 +810,11 @@ long count = template.count(
         paid, OrderDocument.class);
 ~~~
 
-Nếu chỉ cần số lượng, không nên tải List rồi đếm trong Java. <code>count</code> vẫn có chi phí theo filter/index; không tự là O(1).
+If you only need a count, do not load a List and count in Java. <code>count</code> still incurs cost proportional to filters/indexes; it is not automatically O(1).
 
-Khi API chỉ cần biết còn trang sau, có thể lấy <code>pageSize+1</code> record rồi xác định <code>hasNext</code>; việc tạo Page với total count có thể đòi query đếm riêng. Lệnh find và count độc lập không tự có cùng snapshot khi dữ liệu thay đổi.
+When an API only needs to know whether a next page exists, you can fetch <code>pageSize+1</code> records to determine <code>hasNext</code>; building a Page with a total count may require a separate count query. Independent find and count commands do not automatically share a snapshot when data mutates.
 
-Khi cần group, sum, unwind, lookup, facet hoặc biến đổi phức tạp, đánh giá **Spring Data Aggregation**:
+When you need grouping, summing, unwinding, lookup, faceting, or complex transformations, evaluate **Spring Data Aggregation**:
 
 ~~~java
 import org.springframework.data.mongodb.core.aggregation.Aggregation;
@@ -832,11 +832,11 @@ AggregationResults<Document> summary = template.aggregate(
         pipeline, OrderDocument.class, Document.class);
 ~~~
 
-Dùng typed input để mapping metadata được áp dụng theo đường thực thi. Query cơ bản không thay thế mọi phép tính aggregation, nhưng aggregation trả ít dòng cũng có thể cần scan rất nhiều document; luôn đo chi phí thực tế.
+Use typed inputs so mapping metadata applies along the execution path. Basic queries cannot replace all aggregation computations, yet an aggregation returning few rows can still scan many documents; always measure actual cost.
 
-## 19. Index, query plan và chi phí truyền về
+## 19. Indexes, Query Plans, and Transfer Costs
 
-Một truy vấn Spring Data:
+A Spring Data query:
 
 ~~~java
 Query q = Query.query(
@@ -848,7 +848,7 @@ Query q = Query.query(
         .limit(20);
 ~~~
 
-Với mapping của entity ở phần 4, index MongoDB có thể cân nhắc:
+With the entity mapping from section 4, a candidate MongoDB index:
 
 ~~~javascript
 db.orders.createIndex({
@@ -859,7 +859,7 @@ db.orders.createIndex({
 });
 ~~~
 
-Trong mongosh, dùng **tên field BSON** thực tế, không phải tên property Java khi có <code>@Field</code>. Index ghép theo equality rồi sort là hướng thiết kế thường hợp lý, nhưng phải kiểm tra query plan và dữ liệu thật.
+In mongosh, use the actual **BSON field names**, not Java property names when <code>@Field</code> is present. Compound indexes ordered by equality then sort are a standard design pattern, yet must be verified against query plans and real data.
 
 ~~~javascript
 db.orders.find({
@@ -871,22 +871,22 @@ db.orders.find({
 }).limit(20).explain("executionStats");
 ~~~
 
-| Metric | Cần xem |
+| Metric | What to Inspect |
 |---|---|
-| <code>IXSCAN</code>, <code>COLLSCAN</code> | Index scan hay full collection scan |
-| <code>totalKeysExamined</code> | Có quét quá nhiều index keys không |
-| <code>totalDocsExamined</code> | Có FETCH/xét nhiều document không |
-| <code>nReturned</code> | Bao nhiêu record được trả |
-| <code>SORT</code> | Có blocking sort tốn tài nguyên không |
-| <code>executionTimeMillis</code> | Chi phí server trong điều kiện đo |
+| <code>IXSCAN</code>, <code>COLLSCAN</code> | Index scan vs. full collection scan |
+| <code>totalKeysExamined</code> | Are too many index keys being scanned? |
+| <code>totalDocsExamined</code> | Are many documents being fetched/examined? |
+| <code>nReturned</code> | How many records were returned |
+| <code>SORT</code> | Is there an expensive blocking sort? |
+| <code>executionTimeMillis</code> | Server cost under test conditions |
 
-<code>Criteria</code> giảm số document trả về bằng filter phía server nhưng **không đồng nghĩa** server có index lookup. Một query trả 20 kết quả nhưng quét 500.000 document vẫn có thể rất đắt.
+<code>Criteria</code> reduces returned documents by filtering server-side, but **does not guarantee** an index lookup. A query returning 20 results while scanning 500,000 documents can still be very costly.
 
-Projection giảm payload/deserialize; nếu index không chứa mọi trường trả về (ví dụ <code>total_cents</code>), engine có thể vẫn phải FETCH document. Không thêm mọi field vào index khi chưa đo write amplification, bộ nhớ và workload.
+Projection reduces payload/deserialization; if the index lacks all returned fields (e.g., <code>total_cents</code>), the engine may still perform a FETCH on documents. Do not add every field to indexes without measuring write amplification, memory, and workload.
 
-## 20. Transaction và biên nguyên tử của MongoTemplate
+## 20. Transactions and Atomicity Boundaries of MongoTemplate
 
-Nếu ứng dụng cần thay đổi Order **và** thêm outbox event trong hai document MongoDB, có thể dùng multi-document transaction khi deployment MongoDB hỗ trợ và Spring Data đã cấu hình transaction manager.
+If an application must update an Order **and** insert an outbox event across two MongoDB documents, multi-document transactions can be used when the MongoDB deployment supports them and Spring Data has a transaction manager configured.
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -904,67 +904,67 @@ class MongoTxConfig {
 }
 ~~~
 
-Với cấu hình phù hợp, các operation MongoDB thực sự tham gia Spring transaction có thể commit/abort cùng nhau theo bảo đảm MongoDB và cấu hình transaction.
+With proper setup, MongoDB operations actually enlisted in the Spring transaction can commit/abort together per MongoDB guarantees and transaction settings.
 
-**Không được suy:** một service method có <code>@Transactional</code> rồi gọi MongoDB, Redis, Cassandra, Neo4j sẽ rollback tất cả. MongoTransactionManager không tự điều khiển commit của các driver khác.
+**Do not assume:** a service method annotated with <code>@Transactional</code> calling MongoDB, Redis, Cassandra, and Neo4j will roll everything back. MongoTransactionManager does not govern commits of other drivers.
 
-Với side effect ngoài MongoDB, dùng transactional outbox/saga/idempotent consumers nếu cần đồng bộ có khả năng phục hồi. Không đặt charge tiền hoặc gửi email trong callback transaction có thể chạy lại dưới retry, trừ khi đã bảo vệ được idempotency.
+For side effects outside MongoDB, use transactional outbox/saga/idempotent consumers for recoverable synchronization. Never place payment charges or email sends inside a transaction callback that may rerun under retries unless idempotency is guaranteed.
 
-Timeout sau ghi có thể là **unknown outcome**; lệnh đã commit nhưng phản hồi mất. Không tự retry thao tác <code>$inc</code> hoặc thanh toán không có operation ID.
+Timeouts after writes can produce an **unknown outcome**; the command committed, yet the response was lost. Never blindly retry <code>$inc</code> or payment operations without an operation ID.
 
-## 21. Bảo mật, validation và phân loại lỗi
+## 21. Security, Validation, and Error Classification
 
-### 21.1. Query injection và operator injection
+### 21.1. Query Injection and Operator Injection
 
 ~~~java
-// Đúng: field/operator do code quyết định, input chỉ là value.
+// Correct: code controls fields/operators, input is only the value.
 Query q = Query.query(
         Criteria.where("customerId").is(customerIdFromAuth));
 ~~~
 
-Không ghép raw JSON query từ user input hoặc cho user chọn field/operator không qua whitelist. Người dùng có thể cố truy cập field nhạy cảm, đặt filter khác tenant hoặc tạo regex/query rất đắt.
+Never concatenate raw JSON queries from user input or let users select fields/operators without an allowlist. Users could probe sensitive fields, filter across tenants, or construct costly regex/queries.
 
-### 21.2. Giới hạn tài nguyên
+### 21.2. Resource Limits
 
-- Giới hạn pageSize, độ dài string, số phần tử IN list.
-- Cấu hình timeout, request deadline và connection pool.
-- Đặt filter/projection/limit ở phía server.
-- Tránh mass update thiếu tenant hoặc thiếu range.
-- Không log secret, token hoặc raw query chứa dữ liệu cá nhân.
-- Dùng schema validation/migration khi BSON type không nhất quán.
+- Cap pageSize, string lengths, and IN-list sizes.
+- Configure timeouts, request deadlines, and connection pools.
+- Keep filtering/projection/limiting server-side.
+- Avoid mass updates missing tenant or range bounds.
+- Never log secrets, tokens, or raw queries holding personal data.
+- Use schema validation/migrations when BSON types diverge.
 
-### 21.3. Các lỗi khác nhau
+### 21.3. Distinct Failure Modes
 
-| Hiện tượng | Kết luận phù hợp |
+| Symptom | Appropriate Conclusion |
 |---|---|
-| <code>findOne</code> trả null | Không match sau khi operation thành công |
-| <code>matchedCount=0</code> | Không match toàn bộ predicate; chưa rõ lý do cụ thể |
-| <code>modifiedCount=0</code> | Có thể match nhưng không thay đổi dữ liệu |
-| Duplicate key | Unique constraint bị vi phạm hoặc race/upsert trùng |
-| Optimistic lock error | Version mismatch theo API có hỗ trợ |
-| Authorization error | Không có quyền thực hiện MongoDB command |
-| Timeout | Kết quả có thể chưa xác định, nhất là với ghi |
-| Codec/conversion error | Mapping property hoặc BSON type chưa đúng |
-| Pool/server selection timeout | Không có connection/server phù hợp trước deadline |
+| <code>findOne</code> returns null | No match after operation succeeded |
+| <code>matchedCount=0</code> | Did not match full predicate; exact reason not yet isolated |
+| <code>modifiedCount=0</code> | Matched, though data may not have changed |
+| Duplicate key | Unique constraint violated or concurrent upsert race |
+| Optimistic lock error | Version mismatch on supported API |
+| Authorization error | Missing privileges to run MongoDB command |
+| Timeout | Outcome may be unknown, especially for writes |
+| Codec/conversion error | Property mapping or BSON type mismatch |
+| Pool/server selection timeout | No connection/server available before deadline |
 
-Không bắt mọi exception rồi trả “document không tồn tại”. Retry phải có backoff/deadline, phân biệt transient và permanent errors, và bảo vệ idempotency.
+Never catch every exception and return "document does not exist". Retries require backoff/deadlines, separation of transient vs. permanent errors, and idempotency protection.
 
-## 22. Integration test: kiểm chứng query và update trên MongoDB thật
+## 22. Integration Tests: Verifying Queries and Updates on Real MongoDB
 
-Mock <code>MongoTemplate</code> chỉ chứng minh mã Java gọi phương thức nào; nó không kiểm tra được:
+Mocking <code>MongoTemplate</code> only proves which Java methods were invoked; it cannot verify:
 
-- <code>@Field("customer_id")</code> có mapping đúng vào BSON hay không.
-- Null/missing và điều kiện OR có semantics mong muốn không.
-- <code>elemMatch</code> có tránh match sai giữa hai phần tử array không.
-- UpdateResult, unique index, array filter, upsert và findAndModify thực thi ra sao.
-- Concurrent writers có bị chặn bởi version guard không.
-- Index nào được chọn và số document thực tế bị quét.
+- Whether <code>@Field("customer_id")</code> maps to BSON properly.
+- Whether null/missing and OR conditions have the intended semantics.
+- Whether <code>elemMatch</code> avoids cross-element false matches in arrays.
+- How UpdateResult, unique indexes, array filters, upserts, and findAndModify execute.
+- Whether concurrent writers are blocked by version guards.
+- Which index is selected and how many documents are actually scanned.
 
-Dùng một MongoDB test instance cô lập (ví dụ Testcontainers) và Spring Data test configuration phù hợp.
+Use an isolated MongoDB test instance (such as Testcontainers) and appropriate Spring Data test configuration.
 
-### 22.1. Ví dụ JUnit 5 với @DataMongoTest
+### 22.1. JUnit 5 Example with `@DataMongoTest`
 
-Với Spring Boot 3.x, Testcontainers version tương thích và Docker runtime:
+With Spring Boot 3.x, compatible Testcontainers version, and Docker runtime:
 
 ~~~java
 import org.junit.jupiter.api.BeforeEach;
@@ -1004,7 +1004,7 @@ class OrderQueryIntegrationTest {
 
     @BeforeEach
     void reset() {
-        // CHỈ chạy trên MongoDB container test.
+        // ONLY run against an isolated test MongoDB container.
         template.dropCollection(OrderDocument.class);
     }
 
@@ -1047,11 +1047,11 @@ class OrderQueryIntegrationTest {
 }
 ~~~
 
-Test dùng version **quản lý thủ công**. Nếu gắn <code>@Version</code> cho entity, cần kiểm tra semantics của thao tác update theo version riêng, không mặc định ví dụ manual phù hợp nguyên xi.
+The test uses **manually managed** versions. If attaching <code>@Version</code> to an entity, check the semantics of versioned update operations rather than assuming manual examples apply unchanged.
 
-Tag image, dependency Testcontainers và driver cần được chọn theo yêu cầu CI; code minh họa không nói rằng MongoDB version này là lựa chọn mới nhất. Test có lệnh <code>dropCollection</code> chỉ được chạy trên database cô lập, không dùng URI production.
+Image tags, Testcontainers dependencies, and drivers must fit CI requirements; illustrative code does not claim this MongoDB version is the latest. Tests containing <code>dropCollection</code> must only target isolated databases, never production URIs.
 
-### 22.2. Test dữ liệu array cố ý gây nhầm
+### 22.2. Testing Deliberately Ambiguous Array Data
 
 ~~~text
 Order A:
@@ -1059,79 +1059,79 @@ Order A:
     {sku: "P-101", quantity: 1},
     {sku: "P-102", quantity: 8}
   ]
-  Kỳ vọng: KHÔNG match khi tìm P-101 quantity >= 5.
+  Expected: NO match when searching P-101 quantity >= 5.
 
 Order B:
   lines = [
     {sku: "P-101", quantity: 7}
   ]
-  Kỳ vọng: MATCH.
+  Expected: MATCH.
 ~~~
 
-Nếu query bằng hai dot-path độc lập, A có thể match sai. Nếu dùng <code>elemMatch</code>, A không match và B match.
+Querying with two independent dot-paths can falsely match A. Using <code>elemMatch</code> ensures A does not match and B matches.
 
-### 22.3. Test cập nhật song song
+### 22.3. Testing Concurrent Updates
 
-1. Insert một đơn <code>CREATED, version=7</code>.
-2. Hai worker cùng yêu cầu cập nhật dựa trên version 7.
-3. Một worker confirm, worker còn lại cancel.
-4. Xác minh chỉ một thao tác có thể thắng theo filter status/version.
-5. Đọc dữ liệu cuối, xác định version tăng đúng một lần.
-6. Test thêm trường hợp timeout sau ghi: ứng dụng phải đối soát thay vì xem exception là rollback.
+1. Insert an order with <code>CREATED, version=7</code>.
+2. Two workers concurrently request updates based on version 7.
+3. One worker confirms, the other cancels.
+4. Verify only one operation can win under the status/version filter.
+5. Read final data, verifying version incremented exactly once.
+6. Also test post-write timeout: the application must reconcile rather than treating exceptions as rollbacks.
 
-### 22.4. Test upsert, findAndModify và tenant scope
+### 22.4. Testing Upsert, findAndModify, and Tenant Scope
 
-- Cho hai thread upsert cùng business key có unique index, xác minh không có hai document trùng.
-- Claim một job PENDING từ hai worker cùng lúc, kiểm tra chỉ một worker có thể claim cùng job ở cùng trạng thái/lease.
-- Bỏ tenant scope trong một test âm tính để chứng minh nguy cơ, sau đó xác minh code production không cho thao tác ấy.
-- Tạo document thiếu field và explicit null để kiểm tra predicate.
-- Tạo hai đơn cùng createdAt để test sort tie-breaker.
+- Have two threads upsert the same business key backed by a unique index; verify no duplicate documents exist.
+- Claim a PENDING job from two workers simultaneously; verify only one worker claims the job under that state/lease.
+- Omit tenant scope in a negative test to demonstrate the risk, then verify production code blocks that path.
+- Create documents with missing fields and explicit nulls to verify predicates.
+- Create two orders with identical createdAt to test sort tie-breakers.
 
-### 22.5. Kiểm tra độ mới và query plan
+### 22.5. Inspecting Freshness and Query Plans
 
-Với filter/sort/limit tương đương lệnh Java, chạy <code>explain("executionStats")</code> bằng công cụ MongoDB. Theo dõi keys/docs examined, nReturned, blocking sort, thời gian server, số byte/đối tượng Java và độ trễ p95 khi tăng concurrency.
+Using filters/sorts/limits matching the Java commands, run <code>explain("executionStats")</code> with MongoDB tools. Track keys/docs examined, nReturned, blocking sorts, server duration, JVM bytes/objects, and p95 latency under increasing concurrency.
 
-Không dùng một lần test xanh trên vài document làm bằng chứng hiệu năng ở production. Dữ liệu test cần phản ánh tỷ lệ tenant, status, kích thước array và tần suất ghi.
+Never use a passing test on a handful of documents as proof of production performance. Test data must reflect tenant ratios, statuses, array sizes, and write frequencies.
 
-## 23. Những lỗi phổ biến và cách nhận biết
+## 23. Common Mistakes and How to Spot Them
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Query property Java nhưng dùng raw Document mà không map field BSON | Query trả rỗng hoặc sai | Chọn typed query hoặc tên BSON nhất quán |
-| Dùng <code>is(null)</code> như phép kiểm tra chỉ explicit null | Match cả field missing | Xác định rõ null/missing và test |
-| Tenant filter chỉ áp dụng một nhánh OR | Có thể đọc dữ liệu tenant khác | AND tenant với toàn bộ biểu thức OR |
-| Lấy 20 bản ghi rồi Java mới lọc | Trả thiếu kết quả hợp lệ | Lọc tại server trước sort/limit |
-| Sort chỉ theo timestamp | Thứ tự trang không ổn định | Thêm ID tie-breaker |
-| Skip quá sâu | Tốn scan, dễ lặp/bỏ sót khi dữ liệu thay đổi | Keyset pagination nếu phù hợp |
-| Dùng <code>save()</code> trên partial entity | Có thể mất field chưa tải | Dùng DTO và operator Update |
-| Dùng updateMulti thay updateFirst | Sửa nhiều document ngoài ý định | Đặt scope/cardinality rõ |
-| Upsert thiếu unique index business key | Race tạo hai document trùng nghiệp vụ | Unique index và idempotency |
-| Cho rằng modified=0 là not found | Bỏ qua matched=1/no-op | Xem cả hai bộ đếm |
-| Dùng inc khi retry không có dedupe | Counter tăng hai lần | Operation ID, CAS, outbox |
-| Trộn manual version với @Version | Mapping/concurrency khó dự đoán | Một chiến lược version thống nhất |
-| findAndModify claim job không có lease | Job mắc kẹt nếu worker chết | Lease/owner/attempt ID |
-| Array filter dựa trên SKU không duy nhất | Có thể sửa nhiều phần tử | Line ID hoặc constraint |
-| Regex người dùng trực tiếp | Query tốn tài nguyên hoặc sai nghĩa | Validate, quote, rate limit, index/search |
-| Dùng @Transactional để hứa atomicity đa kho | MongoDB rollback không đảo Redis/Cassandra/Neo4j | Outbox/saga và hợp đồng nhất quán |
-| Chỉ mock MongoTemplate | Bỏ sót mapping/index/array semantics | Integration test với MongoDB thật |
+| Querying Java properties against raw Document without BSON mapping | Empty or wrong results | Choose typed queries or consistent BSON names |
+| Using <code>is(null)</code> expecting explicit null only | Also matches missing fields | Explicitly separate null/missing and test |
+| Tenant filter applied to only one OR branch | Can read another tenant's data | AND tenant with the entire OR expression |
+| Fetching 20 records then filtering in Java | Returns fewer valid results than requested | Filter server-side before sort/limit |
+| Sorting by timestamp only | Unstable page ordering | Add ID tie-breaker |
+| Deep skip | High scan cost, duplicates/skips when data mutates | Keyset pagination where appropriate |
+| Calling <code>save()</code> on partial entity | Can drop unloaded fields | Use DTOs and Update operators |
+| Using updateMulti instead of updateFirst | Alters unintended documents | Specify scope/cardinality clearly |
+| Upserting without a unique index on business key | Race creates duplicate business documents | Unique index and idempotency |
+| Treating modified=0 as not found | Ignores matched=1/no-op | Inspect both counters |
+| Retrying inc without deduplication | Counter increments twice | Operation ID, CAS, outbox |
+| Mixing manual version and @Version | Unpredictable mapping/concurrency | One unified versioning strategy |
+| Claiming jobs with findAndModify without lease | Stuck job if worker crashes | Lease/owner/attempt ID |
+| Array filter on non-unique SKU | May modify multiple elements | Line ID or constraint |
+| Raw user regex | Expensive queries or wrong matches | Validate, quote, rate-limit, index/search |
+| Using @Transactional expecting cross-store atomicity | MongoDB rollback does not undo Redis/Cassandra/Neo4j | Outbox/saga and consistency contracts |
+| Only mocking MongoTemplate | Misses mapping/index/array semantics | Integration tests with real MongoDB |
 
-### 23.1. Một bộ metric tối thiểu
+### 23.1. A Minimal Metric Set
 
-- Operation name cố định, không dùng orderId làm metric label.
-- p50/p95/p99 của truy vấn và cập nhật.
-- Matched/modified/upserted count theo loại operation.
-- Retry attempts, timeout, duplicate key và optimistic conflict.
-- Số row/document trả, bytes truyền nếu đo được.
-- MongoDB keys/docs examined và chỉ mục sử dụng.
-- Connection pool wait, server selection, throughput/CPU/GC của Java.
+- Fixed operation names; never put orderId in metric labels.
+- Query and update p50/p95/p99 latency.
+- Matched/modified/upserted counts by operation type.
+- Retry attempts, timeouts, duplicate keys, and optimistic conflicts.
+- Returned rows/documents and transferred bytes where measurable.
+- MongoDB keys/docs examined and indexes used.
+- Connection pool wait, server selection, JVM throughput/CPU/GC.
 
-Tránh log raw URI chứa mật khẩu, token, dữ liệu thanh toán hoặc những giá trị có thông tin cá nhân. Cần có runbook cho lỗi mapping, query scan, write timeout và migration index.
+Avoid logging raw URIs containing passwords, tokens, payment details, or PII. Maintain runbooks for mapping errors, query scans, write timeouts, and index migrations.
 
-## 24. Bài tập thực hành: xây OrderRepository với Query–Criteria–Update
+## 24. Practical Exercise: Building OrderRepository with Query–Criteria–Update
 
-**Bối cảnh:** Order Service Java có collection orders và jobs trong MongoDB. Người học triển khai truy vấn và cập nhật bằng Spring Data, không dùng Java Stream để lọc toàn collection.
+**Context:** A Java Order Service has orders and jobs collections in MongoDB. Learners implement queries and updates with Spring Data without using Java Streams to filter entire collections.
 
-### Phần A — Tạo truy vấn
+### Part A — Building Queries
 
 ~~~java
 interface OrderQueryPort {
@@ -1152,16 +1152,16 @@ interface OrderQueryPort {
 }
 ~~~
 
-Yêu cầu:
+Requirements:
 
-1. Mọi query có tenant scope từ auth context.
-2. <code>recentPaid</code> lọc customerId, status, createdAt; sort theo createdAt DESC, ID DESC; limit có giới hạn trên.
-3. Dùng projection phù hợp danh sách, không lưu lại partial entity.
-4. <code>findWithLine</code> dùng <code>elemMatch</code>.
-5. Viết một truy vấn OR có dấu ngoặc đúng, test missing/null và range.
-6. Nêu index đề xuất, đo explain và chi phí đọc.
+1. Every query enforces tenant scope from the auth context.
+2. <code>recentPaid</code> filters customerId, status, createdAt; sorts by createdAt DESC, ID DESC; enforces an upper limit.
+3. Use an appropriate summary projection; never re-save partial entities.
+4. <code>findWithLine</code> uses <code>elemMatch</code>.
+5. Write a properly parenthesized OR query, testing missing/null and ranges.
+6. Propose indexes, inspect explain, and measure read costs.
 
-### Phần B — Cập nhật
+### Part B — Updates
 
 ~~~java
 interface OrderUpdatePort {
@@ -1181,72 +1181,72 @@ interface OrderUpdatePort {
 }
 ~~~
 
-Chọn đúng API:
+Choose the right API:
 
-- <code>confirmIfExpected</code>: <code>updateFirst</code> với ID, tenant, status và version.
-- <code>archiveExpired</code>: <code>updateMulti</code> giới hạn rõ theo tenant và thời gian.
-- <code>upsertProductProjection</code>: <code>upsert</code> với <code>setOnInsert</code> và unique business key.
-- <code>claimPendingJob</code>: <code>findAndModify</code> với sort và lease.
+- <code>confirmIfExpected</code>: <code>updateFirst</code> with ID, tenant, status, and version.
+- <code>archiveExpired</code>: <code>updateMulti</code> clearly bounded by tenant and time.
+- <code>upsertProductProjection</code>: <code>upsert</code> with <code>setOnInsert</code> and unique business key.
+- <code>claimPendingJob</code>: <code>findAndModify</code> with sort and lease.
 
-### Phần C — Tạo lỗi có chủ đích
+### Part C — Deliberately Induced Failures
 
-1. Hai request cùng confirm version 7.
-2. Client sửa tenantId trong request.
-3. Order có SKU ở dòng 1 và quantity lớn ở dòng 2.
-4. Hai upsert cùng key ở hai thread.
-5. Lệnh tăng counter bị timeout sau khi server có thể đã áp dụng.
-6. Job được claim rồi worker crash.
-7. Trang sâu dùng skip so với keyset.
-8. Query không có index và projection trả dữ liệu lớn.
+1. Two concurrent requests confirming version 7.
+2. Client alters tenantId in the request.
+3. Order has SKU on line 1 and high quantity on line 2.
+4. Two concurrent upserts on the same key across two threads.
+5. Counter increment times out after server may have applied it.
+6. Worker claims a job and immediately crashes.
+7. Deep pages using skip vs. keyset.
+8. Unindexed query and projection returning large payloads.
 
-### Phần D — Báo cáo
+### Part D — Reporting
 
-| Tiêu chí | Bằng chứng |
+| Criterion | Evidence |
 |---|---|
-| Mapping | @Document, @Field, BSON document mẫu, test round-trip |
+| Mapping | @Document, @Field, sample BSON document, round-trip test |
 | Query | Equality/range/AND/OR, nested, elemMatch, null/missing |
-| Page/sort | Khóa phụ ổn định, pageSize giới hạn và cursor đúng |
-| Update | Chọn đúng updateFirst/updateMulti/upsert/findAndModify |
-| Concurrency | Version guard, kiểm thử hai writer |
-| Idempotency | Retry/timeout có operation ID |
-| Security | Tenant scope, whitelist, không lộ secrets |
-| Performance | Index, explain, docs/keys examined, p95 |
-| Integration | Test MongoDB thật, không phá production |
-| Ranh giới | Không hứa transaction chung với ba kho NoSQL còn lại |
+| Page/sort | Stable secondary key, bounded pageSize, accurate cursor |
+| Update | Right choice of updateFirst/updateMulti/upsert/findAndModify |
+| Concurrency | Version guard, two-writer test |
+| Idempotency | Retry/timeout with operation ID |
+| Security | Tenant scope, allowlists, no leaked secrets |
+| Performance | Indexes, explain, docs/keys examined, p95 |
+| Integration | Real MongoDB tests, never touching production |
+| Boundaries | Does not promise shared transactions with the other three NoSQL stores |
 
-**Tiêu chí đạt:** repository gửi đúng filter tới MongoDB, cập nhật chính xác field cần đổi, phân biệt matched/modified và hành vi upsert/claim, bảo vệ đồng thời, xử lý retry an toàn và có kết quả kiểm thử/đo đạc.
+**Passing criteria:** the repository sends accurate filters to MongoDB, updates only intended fields, distinguishes matched/modified and upsert/claim behavior, protects concurrency, handles retries safely, and provides test/measurement evidence.
 
-## 25. Câu hỏi tự đánh giá
+## 25. Self-Assessment Questions
 
-1. Criteria, Query và Update khác nhau ở trách nhiệm nào?
-2. Khi nào một Query mới thực sự được thực thi?
-3. Với @Field("customer_id"), Criteria.where("customerId") map ra sao khi query typed entity?
-4. Raw Document và mapped OrderDocument khác nhau ở đâu khi chọn tên field?
-5. is(null) có phân biệt explicit null và missing không?
-6. Làm sao viết tenant AND (FAILED OR PENDING cũ) cho đúng?
-7. Vì sao cần elemMatch khi hai điều kiện phải thuộc cùng phần tử array?
-8. Projection giảm những chi phí nào và không giảm điều gì nếu thiếu index?
-9. Vì sao không save entity chỉ được tải một phần?
-10. Vì sao sort createdAt cần ID làm khóa phụ?
-11. Điều kiện keyset pagination với createdAt DESC và id DESC là gì?
-12. updateFirst và updateMulti khác nhau ở phạm vi?
-13. modifiedCount=0 có nghĩa document không tồn tại không?
-14. Upsert dùng setOnInsert trong trường hợp nào?
-15. Vì sao concurrent upsert vẫn cần unique index?
-16. Khi nào findAndModify tốt hơn cặp find + update?
-17. Vì sao job claim cần lease và idempotency?
-18. Version guard ngăn lost update như thế nào?
-19. @Version và manual inc(version) có thể trộn tùy ý không?
-20. $inc nguyên tử có idempotent dưới retry sau timeout không?
-21. unset khác set(null) thế nào?
-22. Array filter theo SKU có thể sửa nhiều phần tử không?
-23. MongoTransactionManager có rollback Redis và Neo4j không?
-24. Khi nào nên chuyển từ Query sang Aggregation?
-25. Mock MongoTemplate không kiểm tra được những ngữ nghĩa nào?
-26. nReturned=20 nhưng docsExamined=500000 cho thấy điều gì?
-27. Vì sao write timeout chưa chắc là rollback?
-28. Regex từ người dùng có rủi ro hiệu năng/bảo mật nào?
-29. Vì sao việc bỏ tenantId khỏi filter update nguy hiểm hơn một lỗi tìm kiếm thông thường?
-30. Những metric nào cần theo dõi để biết query hoặc update đang suy giảm?
+1. How do Criteria, Query, and Update differ in responsibility?
+2. When is a Query actually executed?
+3. With @Field("customer_id"), how does Criteria.where("customerId") map in a typed entity query?
+4. How do raw Document and mapped OrderDocument differ when choosing field names?
+5. Does is(null) distinguish explicit null from missing?
+6. How do you write tenant AND (FAILED OR old PENDING) correctly?
+7. Why is elemMatch needed when two conditions must match the same array element?
+8. What costs does projection reduce, and what does it not reduce if an index is missing?
+9. Why must you not save a partially loaded entity?
+10. Why does sorting by createdAt need ID as a secondary key?
+11. What is the keyset pagination condition for createdAt DESC and id DESC?
+12. How do updateFirst and updateMulti differ in scope?
+13. Does modifiedCount=0 mean the document does not exist?
+14. When does upsert use setOnInsert?
+15. Why do concurrent upserts still require a unique index?
+16. When is findAndModify better than a find + update pair?
+17. Why does job claiming need leases and idempotency?
+18. How does a version guard prevent lost updates?
+19. Can @Version and manual inc(version) be mixed arbitrarily?
+20. Is atomic $inc idempotent under retries after a timeout?
+21. How does unset differ from set(null)?
+22. Can an array filter by SKU modify multiple elements?
+23. Does MongoTransactionManager roll back Redis and Neo4j?
+24. When should you switch from Query to Aggregation?
+25. Which semantics cannot be verified by mocking MongoTemplate?
+26. What does nReturned=20 with docsExamined=500000 indicate?
+27. Why does a write timeout not prove a rollback?
+28. What performance/security risks come from user-supplied regex?
+29. Why is omitting tenantId from an update filter more dangerous than a typical search bug?
+30. Which metrics should be monitored to detect degrading queries or updates?
 
-**Kết luận:** <code>Criteria</code> diễn đạt điều kiện; <code>Query</code> kết hợp filter, sort, projection và phân trang; <code>Update</code> điều khiển phép thay đổi document. <code>updateFirst</code>, <code>updateMulti</code>, <code>upsert</code> và <code>findAndModify</code> có **ngữ nghĩa khác nhau** và cần được chọn theo yêu cầu nghiệp vụ. Một repository MongoDB đáng tin cậy phải mapping đúng tên field/type, dùng tenant filter, sort/limit hợp lý, update có điều kiện/version, index đo được, idempotency khi retry và integration test với MongoDB thật. Những cơ chế này không tự tạo transaction đa kho với Redis, Cassandra hoặc Neo4j.
+**Conclusion:** <code>Criteria</code> expresses conditions; <code>Query</code> combines filters, sorting, projection, and pagination; <code>Update</code> controls document mutations. <code>updateFirst</code>, <code>updateMulti</code>, <code>upsert</code>, and <code>findAndModify</code> have **distinct semantics** and must be chosen according to business requirements. A reliable MongoDB repository must map field names/types accurately, enforce tenant filters, use reasonable sorts/limits, perform conditional/versioned updates, have measurable indexes, support idempotent retries, and run integration tests against real MongoDB. These mechanisms do not automatically create cross-store transactions with Redis, Cassandra, or Neo4j.

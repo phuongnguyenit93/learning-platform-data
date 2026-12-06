@@ -1,43 +1,43 @@
-# Xử lý output và kết quả kết thúc bằng FlowHandler
+# Handling Outputs and Outcomes with FlowHandler
 
-Một flow đặt phòng khách sạn có thể dẫn người dùng qua các bước chọn phòng, nhập thông tin khách và xác nhận. Khi đặt phòng thành công, flow cần trả mã đặt phòng cho ứng dụng để chuyển người dùng tới trang chi tiết. Nếu người dùng hủy, ứng dụng cần quay về trang tìm kiếm. Hai kết quả này đều kết thúc flow, nhưng chúng dẫn tới hai đích khác nhau trong Spring MVC.
+A hotel booking flow might guide the user through selecting a room, entering guest details, and confirming. When the booking succeeds, the flow needs to return the booking code to the application so it can redirect the user to a details page. If the user cancels, the application needs to return to the search page. Both results end the flow, yet they lead to two different destinations in Spring MVC.
 
-Trong Spring Web Flow, **`end-state` xác định kết quả kết thúc và các giá trị output mà flow trả về**. Khi execution kết thúc, Spring MVC integration có thể chuyển kết quả đó thành một redirect thông qua **`FlowHandler`**. `FlowHandler` là điểm nối giữa một flow cụ thể với phần còn lại của ứng dụng web: nó đọc outcome ID, lấy output đã khai báo, chọn URL tiếp theo và xử lý các exception chưa được flow xử lý.
+In Spring Web Flow, **`end-state` defines the ending outcome and the output values returned by the flow**. When an execution terminates, Spring MVC integration can turn that result into a redirect through **`FlowHandler`**. `FlowHandler` is the junction between a specific flow and the rest of the web application: it reads the outcome ID, extracts declared outputs, chooses the next URL, and handles exceptions unhandled by the flow.
 
-Bài học thuộc chương **Tích hợp Spring MVC** của module `SPRING_WEB_FLOW`. Sau bài học, bạn có thể:
+This lesson belongs to the **Spring MVC Integration** chapter of the `SPRING_WEB_FLOW` module. After this lesson, you will be able to:
 
-- Phân biệt end-state ID, flow output và `FlowExecutionOutcome`.
-- Khai báo output trên `end-state` bằng phần tử `<output>`.
-- Đọc outcome ID và output map trong `FlowHandler`.
-- Viết custom handler kế thừa `AbstractFlowHandler`.
-- Đăng ký handler đúng flow ID để `FlowHandlerAdapter` sử dụng.
-- Chọn redirect URI và hiểu các prefix `servletRelative:`, `contextRelative:`, `serverRelative:`.
-- Tùy chỉnh input map và xử lý exception ở tầng MVC.
-- Phân biệt xử lý output qua `FlowHandler` với lưu output vào MVC Flash Scope.
-- Bảo vệ output, URL redirect và dữ liệu mà controller nhận sau khi flow kết thúc.
+- Distinguish end-state ID, flow output, and `FlowExecutionOutcome`.
+- Declare outputs on `end-state` using the `<output>` element.
+- Read the outcome ID and output map in `FlowHandler`.
+- Write a custom handler extending `AbstractFlowHandler`.
+- Register a handler under the right flow ID so `FlowHandlerAdapter` uses it.
+- Choose redirect URIs and understand the `servletRelative:`, `contextRelative:`, and `serverRelative:` prefixes.
+- Customize input maps and handle exceptions at the MVC layer.
+- Distinguish handling outputs via `FlowHandler` from saving outputs into MVC Flash Scope.
+- Protect outputs, redirect URLs, and data received by controllers after a flow finishes.
 
-## 1. Ba khái niệm cần tách biệt
+## 1. Three Concepts to Keep Separate
 
-Khi một flow kết thúc, có ba thông tin liên quan nhưng không đồng nghĩa:
+When a flow ends, three related pieces of information exist that are not synonymous:
 
-| Khái niệm | Nguồn | Ý nghĩa |
+| Concept | Source | Meaning |
 | --- | --- | --- |
-| **End-state ID** | `id` của `<end-state>` | Cho biết flow kết thúc ở nhánh nào, ví dụ `bookingConfirmed` hoặc `bookingCancelled` |
-| **Flow output** | Các phần tử `<output>` của end-state | Các giá trị được flow chủ động trả ra, ví dụ `bookingId` hoặc `confirmationNumber` |
-| **FlowExecutionOutcome** | Web Flow tạo khi execution kết thúc | Đối tượng mang outcome ID và output map tới tầng tích hợp |
+| **End-state ID** | `id` of `<end-state>` | Tells which branch ended the flow, such as `bookingConfirmed` or `bookingCancelled` |
+| **Flow output** | `<output>` elements of the end-state | Values explicitly returned by the flow, such as `bookingId` or `confirmationNumber` |
+| **FlowExecutionOutcome** | Created by Web Flow when execution ends | Object carrying the outcome ID and output map to the integration layer |
 
-`FlowExecutionOutcome` cung cấp hai thông tin chính:
+`FlowExecutionOutcome` provides two key pieces of information:
 
-- `getId()`: ID của outcome mà flow đã đạt tới.
-- `getOutput()`: `AttributeMap<Object>` chứa các output do end-state trả về.
+- `getId()`: ID of the outcome the flow reached.
+- `getOutput()`: `AttributeMap<Object>` containing outputs returned by the end-state.
 
-Ví dụ, nếu flow đi tới `<end-state id="bookingConfirmed">`, outcome ID là `bookingConfirmed`. Nếu end-state khai báo output `bookingId`, handler có thể lấy giá trị đó từ `outcome.getOutput().get("bookingId")`.
+For instance, if a flow reaches `<end-state id="bookingConfirmed">`, the outcome ID is `bookingConfirmed`. If the end-state declares output `bookingId`, the handler can read that value from `outcome.getOutput().get("bookingId")`.
 
-**Output là hợp đồng dữ liệu giữa flow và caller.** Nó không phải toàn bộ `flowScope`, không phải toàn bộ request parameter và cũng không tự động trở thành model attribute trong controller. Chỉ những giá trị được khai báo rõ ràng ở end-state mới được đưa vào output map.
+**Output is the data contract between the flow and its caller.** It is not the entire `flowScope`, not all request parameters, and does not automatically become model attributes in a controller. Only values explicitly declared on the end-state enter the output map.
 
-## 2. Khai báo output trên end-state
+## 2. Declaring Outputs on end-state
 
-Giả sử flow có biến `booking` lưu đối tượng đặt phòng. Flow có hai kết quả: xác nhận thành công hoặc hủy.
+Suppose a flow has a variable `booking` holding the reservation object. The flow has two results: confirmed or cancelled.
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -62,16 +62,16 @@ Giả sử flow có biến `booking` lưu đối tượng đặt phòng. Flow c�
 </flow>
 ```
 
-Trong ví dụ:
+In this example:
 
-- `bookingConfirmed` là outcome ID khi đặt phòng thành công.
-- `bookingId` lấy từ biểu thức `booking.id`.
-- `confirmationNumber` lấy từ `booking.confirmationNumber`.
-- `bookingCancelled` kết thúc flow mà không trả output nào.
+- `bookingConfirmed` is the outcome ID when booking succeeds.
+- `bookingId` is read from the expression `booking.id`.
+- `confirmationNumber` is read from `booking.confirmationNumber`.
+- `bookingCancelled` terminates the flow without returning any output.
 
-### Output lấy từ flow scope
+### Reading Outputs from Flow Scope
 
-Nếu không chỉ định thuộc tính `value`, Web Flow lấy giá trị trong flow scope theo đúng tên output:
+If you omit the `value` attribute, Web Flow pulls the value from flow scope under the exact output name:
 
 ```xml
 <end-state id="completed">
@@ -79,7 +79,7 @@ Nếu không chỉ định thuộc tính `value`, Web Flow lấy giá trị tron
 </end-state>
 ```
 
-Khai báo trên lấy biến `bookingId` trong flow scope để trả ra. Khi muốn ánh xạ một biểu thức khác hoặc đổi tên dữ liệu, dùng thuộc tính `value`:
+The declaration above retrieves the `bookingId` variable from flow scope to return. When you want to evaluate a different expression or rename the output, use the `value` attribute:
 
 ```xml
 <end-state id="completed">
@@ -87,11 +87,11 @@ Khai báo trên lấy biến `bookingId` trong flow scope để trả ra. Khi mu
 </end-state>
 ```
 
-Nên đặt tên output theo hợp đồng mà caller cần, thay vì để controller phải biết cấu trúc nội bộ của flow model.
+Name outputs according to the contract expected by callers, rather than forcing controllers to know the internal structure of the flow model.
 
-### Output riêng cho từng outcome
+### Distinct Outputs per Outcome
 
-Mỗi end-state có thể trả một tập output khác nhau:
+Each `end-state` can return a different set of outputs:
 
 ```xml
 <end-state id="bookingConfirmed">
@@ -103,21 +103,21 @@ Mỗi end-state có thể trả một tập output khác nhau:
 </end-state>
 ```
 
-Nếu flow kết thúc bằng `bookingCancelled`, handler không nên giả định output `bookingId` tồn tại. Hãy đọc output theo outcome ID và kiểm tra null/type trước khi sử dụng.
+If the flow finishes with `bookingCancelled`, the handler must not assume output `bookingId` exists. Branch on the outcome ID first and check null/type before using any output.
 
-## 3. FlowExecutionOutcome chuyển kết quả tới tầng MVC
+## 3. FlowExecutionOutcome Carries Results to the MVC Layer
 
-`FlowExecutionOutcome` được tạo khi flow execution kết thúc. Nó không phải một view model hay một response HTTP. Nó là đối tượng tích hợp để `FlowHandlerAdapter` và `FlowHandler` biết:
+`FlowExecutionOutcome` is created when a flow execution finishes. It is neither a view model nor an HTTP response. It is an integration object letting `FlowHandlerAdapter` and `FlowHandler` know:
 
-1. Flow đã kết thúc bằng outcome nào.
-2. Flow trả ra những output nào.
+1. Which outcome ended the flow.
+2. Which outputs the flow returned.
 
-Có thể hình dung luồng dữ liệu:
+You can visualize the data flow:
 
 ```text
 Flow definition
   |
-  | Người dùng xác nhận
+  | User confirms
   v
 <end-state id="bookingConfirmed">
   <output name="bookingId" value="booking.id" />
@@ -136,28 +136,28 @@ FlowExecutionOutcome
 FlowHandler.handleExecutionOutcome(...)
   |
   v
-Redirect tới Spring MVC Controller
+Redirect to Spring MVC Controller
 ```
 
-Handler có thể chọn một URL khác nhau cho từng outcome. Nhờ vậy, flow definition chỉ mô tả kết quả nghiệp vụ; URL điều hướng thuộc tầng tích hợp MVC. Cách tách này giúp thay đổi route controller mà không cần sửa logic state/transition của flow.
+The handler can pick a different URL for each outcome. That way, the flow definition describes only business results, while destination URLs live in the MVC integration layer. This separation lets you change controller routes without editing flow state/transition logic.
 
-## 4. FlowHandler là extension point của Spring MVC
+## 4. FlowHandler Is a Spring MVC Extension Point
 
-Trong Spring MVC, `DispatcherServlet` nhận request và chọn handler. Hai thành phần kết nối Web Flow với quá trình dispatch là:
+In Spring MVC, `DispatcherServlet` receives requests and picks a handler. Two components connect Web Flow to the dispatch process:
 
-- `FlowHandlerMapping`: ánh xạ request path tới flow ID trong `FlowRegistry`.
-- `FlowHandlerAdapter`: gọi `FlowExecutor` để launch/resume execution và xử lý kết quả.
+- `FlowHandlerMapping`: maps request paths to flow IDs in `FlowRegistry`.
+- `FlowHandlerAdapter`: invokes `FlowExecutor` to launch/resume executions and handle results.
 
-Khi cần tùy chỉnh cách một flow được gọi hoặc kết thúc, triển khai `FlowHandler`. Interface có các trách nhiệm:
+When you need to customize how a flow is invoked or terminated, implement `FlowHandler`. The interface covers these responsibilities:
 
-| Method | Trách nhiệm |
+| Method | Responsibility |
 | --- | --- |
-| `getFlowId()` | Trả flow ID mà handler phục vụ; có thể trả `null` nếu ID được xác định bởi thành phần gọi |
-| `createExecutionInputMap(request)` | Tạo input map cho execution mới từ HTTP request |
-| `handleExecutionOutcome(outcome, request, response)` | Xử lý outcome khi flow kết thúc và trả redirect location |
-| `handleException(exception, request, response)` | Xử lý exception của Web Flow chưa được flow xử lý |
+| `getFlowId()` | Returns the flow ID served by the handler; may return `null` if the caller determines the ID |
+| `createExecutionInputMap(request)` | Builds an input map for a new execution from the HTTP request |
+| `handleExecutionOutcome(outcome, request, response)` | Handles the outcome when the flow finishes and returns a redirect location |
+| `handleException(exception, request, response)` | Handles Web Flow exceptions not handled by the flow itself |
 
-Thông thường, hãy kế thừa `AbstractFlowHandler` và chỉ override method cần thiết:
+Typically, extend `AbstractFlowHandler` and override only the methods you need:
 
 ```java
 public class BookingFlowHandler extends AbstractFlowHandler {
@@ -168,19 +168,19 @@ public class BookingFlowHandler extends AbstractFlowHandler {
             HttpServletRequest request,
             HttpServletResponse response) {
 
-        // Chọn redirect theo outcome.
+        // Choose redirect based on outcome.
         return null;
     }
 }
 ```
 
-Các method còn lại có implementation mặc định. Khi handler không xử lý một outcome và trả `null`, `FlowHandlerAdapter` tiếp tục dùng cơ chế mặc định của nó.
+The remaining methods have default implementations. When a handler does not handle an outcome and returns `null`, `FlowHandlerAdapter` falls back to its default behavior.
 
-> Các ví dụ Java trong bài dùng namespace Servlet `jakarta.servlet` phù hợp với các dòng Web Flow dựa trên Jakarta. Với ứng dụng Web Flow 2.x cũ dùng Java EE, import tương ứng có thể là `javax.servlet`.
+> Java examples in this lesson use the `jakarta.servlet` Servlet namespace suitable for Jakarta-based Web Flow versions. In older Web Flow 2.x apps on Java EE, the corresponding import may be `javax.servlet`.
 
-## 5. Cấu hình FlowHandlerMapping và FlowHandlerAdapter
+## 5. Configuring FlowHandlerMapping and FlowHandlerAdapter
 
-Một cấu hình XML tối thiểu cho Spring MVC:
+A minimal XML configuration for Spring MVC:
 
 ```xml
 <webflow:flow-registry id="flowRegistry">
@@ -205,19 +205,19 @@ Một cấu hình XML tối thiểu cho Spring MVC:
       class="com.example.booking.BookingFlowHandler" />
 ```
 
-Điểm quan trọng là **tên bean custom `FlowHandler` phải khớp với flow ID mà handler áp dụng**. Trong ví dụ, flow ID là `hotels/booking`, nên bean handler cũng có tên `hotels/booking`.
+The crucial point is that **the custom `FlowHandler` bean name must match the flow ID it applies to**. In the example, the flow ID is `hotels/booking`, so the handler bean is also named `hotels/booking`.
 
-`FlowHandlerMapping` ánh xạ request path `/hotels/booking` tới flow cùng ID trong registry. Khi request được dispatch tới `FlowHandlerAdapter`, adapter dùng handler tương ứng nếu có; nếu không có custom handler, các mặc định được sử dụng.
+`FlowHandlerMapping` maps request path `/hotels/booking` to the flow with that ID in the registry. When the request is dispatched to `FlowHandlerAdapter`, the adapter uses the matching custom handler if present; if none exists, defaults are used.
 
-### Khi nào cần override getFlowId?
+### When Should You Override getFlowId?
 
-`FlowHandler.getFlowId()` cho phép handler chỉ định rõ flow ID. Nếu handler trả `null`, ID có thể do caller/URL mapping xác định. Trong cấu hình thông thường, `FlowHandlerMapping` suy ra flow ID từ request path và tìm flow trong registry.
+`FlowHandler.getFlowId()` lets the handler specify a flow ID explicitly. If the handler returns `null`, the ID can be determined by the caller/URL mapping. In standard configuration, `FlowHandlerMapping` derives the flow ID from the request path and looks up the flow in the registry.
 
-Không nhầm `FlowHandler.getFlowId()` với `FlowUrlHandler.getFlowId(request)`: API URL handler chịu trách nhiệm giải mã flow ID từ request URL. Nếu cần thay quy tắc URL-to-flow mapping trên toàn ứng dụng, hãy xem xét `FlowUrlHandler`; nếu chỉ cần tùy chỉnh một flow, custom `FlowHandler` thường là đủ.
+Do not confuse `FlowHandler.getFlowId()` with `FlowUrlHandler.getFlowId(request)`: the URL handler API is responsible for extracting the flow ID from the request URL. If you need to change URL-to-flow mapping rules application-wide, look at `FlowUrlHandler`; if you only need to customize one flow, a custom `FlowHandler` is usually enough.
 
-## 6. Đọc outcome và trả redirect theo từng kết quả
+## 6. Reading Outcomes and Returning Per-Result Redirects
 
-Ví dụ sau chuyển người dùng tới trang chi tiết nếu đặt phòng thành công, hoặc về trang tìm kiếm nếu hủy:
+The following example sends the user to the confirmation page on booking success, or back to the search page on cancellation:
 
 ```java
 package com.example.booking.web;
@@ -255,34 +255,34 @@ public class BookingFlowHandler extends AbstractFlowHandler {
             return "contextRelative:/hotels/search";
         }
 
-        // Không xử lý outcome này; để FlowHandlerAdapter dùng mặc định.
+        // Do not handle this outcome; let FlowHandlerAdapter use default behavior.
         return null;
     }
 }
 ```
 
-Đọc logic:
+Reading the logic:
 
-1. So sánh `outcome.getId()` với ID của end-state.
-2. Chỉ khi outcome là `bookingConfirmed`, lấy `bookingId` từ output map.
-3. Nếu output bắt buộc bị thiếu, chuyển tới trang lỗi an toàn.
-4. Dùng `UriComponentsBuilder` để tạo URL và encode query parameter.
-5. Nếu outcome là `bookingCancelled`, redirect về trang tìm kiếm.
-6. Outcome khác trả `null` để adapter xử lý theo mặc định.
+1. Compare `outcome.getId()` against the end-state IDs.
+2. Only when the outcome is `bookingConfirmed`, read `bookingId` from the output map.
+3. If a required output is missing, route to a safe error page.
+4. Use `UriComponentsBuilder` to build the URL and encode query parameters.
+5. If the outcome is `bookingCancelled`, redirect to the search page.
+6. For any other outcome, return `null` so the adapter applies default handling.
 
-### Output map không phải lúc nào cũng có đủ key
+### The Output Map Does Not Always Have Every Key
 
-Đừng đọc output mà không kiểm tra:
+Never read outputs blindly without checking:
 
 ```java
 String bookingId = outcome.getOutput().get("bookingId").toString();
 ```
 
-Nếu người dùng hủy và end-state không khai báo `bookingId`, đoạn code trên có thể gây `NullPointerException`. Hãy xử lý theo outcome trước, rồi mới đọc các output mà outcome đó cam kết cung cấp.
+If the user cancels and that end-state does not declare `bookingId`, the line above throws a `NullPointerException`. Switch on the outcome first, then read only outputs promised by that outcome.
 
-## 7. Tùy chỉnh input map khi launch flow
+## 7. Customizing the Input Map When Launching a Flow
 
-`FlowHandler` không chỉ xử lý kết quả kết thúc. Nó còn có thể kiểm soát input khi flow được khởi chạy:
+`FlowHandler` does not only handle completion outcomes. It can also control inputs when a flow is launched:
 
 ```java
 import jakarta.servlet.http.HttpServletRequest;
@@ -309,13 +309,13 @@ public class BookingFlowHandler extends AbstractFlowHandler {
 }
 ```
 
-Theo mặc định, request parameters được cung cấp như flow input khi bắt đầu execution. Override `createExecutionInputMap` khi cần kiểm soát chính xác input được truyền vào flow, ví dụ chỉ chấp nhận `hotelId` và bỏ qua các tham số không thuộc hợp đồng.
+By default, request parameters are provided as flow inputs when starting an execution. Override `createExecutionInputMap` when you want strict control over which inputs enter the flow—for example, accepting only `hotelId` and ignoring parameters outside the contract.
 
-Tuy nhiên, kiểm tra cú pháp ID chưa chứng minh người dùng có quyền truy cập khách sạn đó. Flow/service vẫn phải xác minh dữ liệu tồn tại, trạng thái và quyền truy cập. Không chuyển các tham số nhạy cảm từ browser thành dữ liệu tin cậy chỉ vì chúng đã nằm trong input map.
+However, checking ID syntax does not prove the user is authorized to access that hotel. The flow/service must still verify existence, status, and access permissions. Never treat sensitive browser parameters as trusted data merely because they passed through the input map.
 
-## 8. FlowHandler xử lý exception chưa được flow xử lý
+## 8. FlowHandler Handles Exceptions Unhandled by the Flow
 
-Method `handleException` cho phép tùy chỉnh phản hồi khi exception thoát khỏi flow engine:
+The `handleException` method lets you customize the response when an exception escapes the flow engine:
 
 ```java
 import org.springframework.webflow.core.FlowException;
@@ -335,60 +335,60 @@ public String handleException(
 }
 ```
 
-Đây là ví dụ chính sách điều hướng đơn giản; ứng dụng thực tế cần quyết định loại exception nào có thể phục hồi và loại nào phải chuyển tới cơ chế xử lý lỗi chung.
+This illustrates a simple routing policy; real applications must decide which exceptions are recoverable and which must propagate to general error handling.
 
-Các mặc định quan trọng:
+Important defaults:
 
-- Khi browser truy cập execution đã kết thúc hoặc hết hạn và phát sinh `NoSuchFlowExecutionException`, `FlowHandlerAdapter` mặc định có thể khởi chạy lại flow.
-- Exception Web Flow khác chưa được xử lý sẽ được ném tiếp tới hạ tầng `HandlerExceptionResolver` của Spring MVC.
-- Custom `handleException` có thể trả redirect location để xử lý một exception cụ thể.
-- Nếu handler trả `null`, exception được chuyển tiếp cho caller/default handling.
+- When a browser accesses an ended or expired execution and triggers `NoSuchFlowExecutionException`, default `FlowHandlerAdapter` may relaunch the flow.
+- Other unhandled Web Flow exceptions propagate to Spring MVC's `HandlerExceptionResolver` infrastructure.
+- A custom `handleException` can return a redirect location for a specific exception.
+- If the handler returns `null`, the exception falls back to caller/default handling.
 
-Không dùng `handleException` để che mọi lỗi bằng cách redirect về trang chủ. Cách đó làm mất thông tin chẩn đoán và có thể biến lỗi nghiệp vụ hoặc lỗi lập trình thành hành vi khó hiểu. Hãy log correlation ID và loại exception, đồng thời không ghi dữ liệu nhạy cảm vào log.
+Do not use `handleException` to hide every failure by redirecting to the home page. That destroys diagnostic context and turns business or programming bugs into confusing behavior. Log a correlation ID and exception type without logging sensitive data.
 
-## 9. Quy tắc redirect location
+## 9. Redirect Location Rules
 
-Chuỗi trả về từ `handleExecutionOutcome` hoặc `handleException` là **resource location để redirect**, không phải tên view JSP/Thymeleaf.
+The string returned from `handleExecutionOutcome` or `handleException` is a **resource location for redirecting**, not a JSP/Thymeleaf view name.
 
-Spring Web Flow hỗ trợ các dạng:
+Spring Web Flow supports these forms:
 
-| Dạng trả về | Cách diễn giải |
+| Return form | Interpretation |
 | --- | --- |
-| `/booking/confirmation` | Mặc định tương đối với servlet mapping hiện tại |
-| `servletRelative:/booking/confirmation` | Tương đối với servlet hiện tại |
-| `contextRelative:/booking/confirmation` | Tương đối với web application context path |
-| `serverRelative:/booking/confirmation` | Tương đối với server root |
-| `https://example.com/booking` | URL tuyệt đối |
+| `/booking/confirmation` | Default relative to the current servlet mapping |
+| `servletRelative:/booking/confirmation` | Relative to the current servlet |
+| `contextRelative:/booking/confirmation` | Relative to the web application context path |
+| `serverRelative:/booking/confirmation` | Relative to the server root |
+| `https://example.com/booking` | Absolute URL |
 
-Nếu ứng dụng triển khai DispatcherServlet tại `/spring/*`, một đường dẫn tương đối servlet có thể khác với đường dẫn tương đối context. Khi muốn redirect tới route của ứng dụng không phụ thuộc servlet mapping, `contextRelative:` thường rõ ràng hơn.
+If an application mounts `DispatcherServlet` at `/spring/*`, a servlet-relative path differs from a context-relative path. When redirecting to an application route independent of servlet mapping, `contextRelative:` is usually clearer.
 
-### Không tạo open redirect
+### Avoid Creating Open Redirects
 
-Không trả trực tiếp URL do người dùng gửi lên:
+Never return a user-supplied URL directly:
 
 ```java
-// Không an toàn: URL do client kiểm soát có thể trỏ ra ngoài ứng dụng.
+// Unsafe: client-controlled URL could point outside the application.
 return request.getParameter("returnUrl");
 ```
 
-Thay vào đó:
+Instead:
 
-- Chọn redirect từ danh sách route được phép.
-- Chỉ dùng dữ liệu output đã kiểm tra để tạo path/query parameter.
-- Encode dữ liệu khi đưa vào URL.
-- Không cho phép request parameter tùy ý quyết định host/protocol.
-- Nếu bắt buộc redirect ra ngoài, xác minh host theo allowlist.
+- Pick redirects from an allowlist of routes.
+- Use only validated output data to construct path/query parameters.
+- Encode data when embedding it in URLs.
+- Never allow arbitrary request parameters to dictate host or protocol.
+- If an external redirect is mandatory, verify the host against an allowlist.
 
-## 10. FlowHandler và redirect trực tiếp từ end-state
+## 10. FlowHandler vs. Direct Redirect from end-state
 
-Không phải mọi flow đều cần custom `FlowHandler`. Có hai cách phổ biến để điều hướng sau khi kết thúc:
+Not every flow needs a custom `FlowHandler`. There are two common ways to navigate after completion:
 
-| Cách | Nơi khai báo đích | Khi phù hợp |
+| Approach | Where destination is declared | When appropriate |
 | --- | --- | --- |
-| Custom `FlowHandler` | Java handler của flow | Kết quả có nhiều nhánh, cần đọc output, chọn controller/route hoặc áp dụng chính sách riêng |
-| `end-state` với redirect view | Flow XML | Đích cố định, đơn giản và phù hợp để flow definition tự điều hướng |
+| Custom `FlowHandler` | Java handler for the flow | Multiple outcomes, need to read outputs, select controllers/routes, or apply custom policy |
+| `end-state` with redirect view | Flow XML | Fixed, simple destination appropriate for the flow definition to direct itself |
 
-Ví dụ redirect được khai báo trong flow:
+Example redirect declared inside a flow:
 
 ```xml
 <end-state id="finish"
@@ -398,15 +398,15 @@ Ví dụ redirect được khai báo trong flow:
 </end-state>
 ```
 
-Cách này giữ đích redirect ngay trong flow definition. Nếu đích thay đổi theo outcome hoặc cần logic chọn route phức tạp, `FlowHandler` giúp tách phần điều hướng khỏi flow.
+This keeps the redirect target directly inside the flow definition. If the target varies by outcome or requires complex routing logic, `FlowHandler` cleanly separates navigation from the flow.
 
-Đừng cấu hình cả hai cách với kỳ vọng chúng sẽ tự nối tiếp nhau. Hãy chọn một nơi chịu trách nhiệm điều hướng cuối cùng và kiểm thử response thực tế.
+Do not configure both approaches expecting them to chain automatically. Pick a single place responsible for final navigation and test the actual response.
 
-## 11. Đưa flow output vào Spring MVC Flash Scope
+## 11. Saving Flow Outputs into Spring MVC Flash Scope
 
-Một trường hợp khác là flow kết thúc bằng redirect và controller đích cần hiển thị thông báo một lần, ví dụ mã xác nhận. Spring Web Flow có tùy chọn lưu output vào MVC Flash Scope khi end-state thực hiện redirect.
+Another case is when a flow finishes with a redirect and the destination controller needs to show a one-time notice, such as a confirmation number. Spring Web Flow has an option to store outputs into MVC Flash Scope when an `end-state` performs a redirect.
 
-Tính năng này bị tắt mặc định để tương thích ngược. Có thể bật trên `FlowHandlerAdapter`:
+This feature is disabled by default for backwards compatibility. Enable it on `FlowHandlerAdapter`:
 
 ```xml
 <bean class="org.springframework.webflow.mvc.servlet.FlowHandlerAdapter">
@@ -415,7 +415,7 @@ Tính năng này bị tắt mặc định để tương thích ngược. Có th�
 </bean>
 ```
 
-Flow khai báo output:
+Flow declaring outputs:
 
 ```xml
 <end-state id="finish" view="externalRedirect:summary">
@@ -424,21 +424,21 @@ Flow khai báo output:
 </end-state>
 ```
 
-Khi redirect diễn ra, output được lưu trong MVC Flash Scope để request tiếp theo có thể đọc. Đây là cơ chế phù hợp với dữ liệu ngắn hạn cần hiển thị sau redirect, như thông báo hoàn tất hoặc mã xác nhận.
+When the redirect occurs, outputs are placed into MVC Flash Scope so the very next request can read them. This fits short-lived data displayed after a redirect, such as completion banners or confirmation codes.
 
-Phân biệt:
+Distinction:
 
-- **Custom `FlowHandler`:** nhận `FlowExecutionOutcome` trực tiếp và tự quyết định redirect.
-- **MVC Flash Scope:** giữ output qua một lần redirect để controller/view đích đọc.
-- **Flow scope:** tồn tại trong suốt execution và kết thúc cùng flow; nó không tự trở thành flash attribute của MVC.
+- **Custom `FlowHandler`:** receives `FlowExecutionOutcome` directly and chooses the redirect.
+- **MVC Flash Scope:** preserves outputs across a single redirect for the target controller/view to read.
+- **Flow scope:** lives for the duration of the execution and ends with the flow; it does not automatically become MVC flash attributes.
 
-Không dùng Flash Scope làm nơi lưu dữ liệu dài hạn hoặc dữ liệu cần truy cập lại sau nhiều request. Với thông tin giao dịch, controller nên tải dữ liệu từ service/database bằng ID đã được kiểm tra quyền.
+Do not use Flash Scope for long-term storage or data needed across multiple subsequent requests. For transactional details, the controller should load data from a service/database using an authorization-checked ID.
 
-## 12. Luồng xử lý tổng thể trong Spring MVC
+## 12. Overall Processing Flow in Spring MVC
 
 ```mermaid
 sequenceDiagram
-    actor U as Người dùng
+    actor U as User
     participant D as DispatcherServlet
     participant M as FlowHandlerMapping
     participant A as FlowHandlerAdapter
@@ -447,53 +447,53 @@ sequenceDiagram
     participant H as Custom FlowHandler
     participant C as MVC Controller
 
-    U->>D: POST event cuối của flow
-    D->>M: Tìm handler theo request path
+    U->>D: POST final event of flow
+    D->>M: Find handler by request path
     M-->>D: Flow mapping
     D->>A: Dispatch flow request
     A->>X: Resume execution
-    X->>F: Xử lý event và transition
+    X->>F: Process event and transition
     F-->>X: Execution ended + outcome/output
     X-->>A: FlowExecutionOutcome
     A->>H: handleExecutionOutcome(outcome, request, response)
     H-->>A: Redirect location
     A-->>D: Redirect response
     D-->>U: HTTP redirect
-    U->>D: GET route đích
-    D->>C: Gọi controller
-    C-->>U: Trang kết quả
+    U->>D: GET target route
+    D->>C: Invoke controller
+    C-->>U: Result page
 ```
 
-`FlowHandler` không thay thế `FlowExecutor`. Handler quyết định cách tích hợp một flow với servlet request/response; `FlowExecutor` vẫn chịu trách nhiệm thực thi flow.
+`FlowHandler` does not replace `FlowExecutor`. The handler governs how a single flow integrates with servlet requests/responses; `FlowExecutor` remains responsible for executing the flow.
 
-## 13. Kiểm thử output và FlowHandler
+## 13. Testing Outputs and FlowHandler
 
-Nên kiểm thử ít nhất ba lớp:
+Test at least three layers:
 
-1. **Flow execution test:** xác nhận flow đi tới đúng end-state và output map có key/value mong đợi.
-2. **FlowHandler unit test:** tạo outcome tương ứng, kiểm tra handler trả đúng redirect location.
-3. **Spring MVC integration test:** hoàn thành flow qua HTTP và xác nhận response redirect, flash attributes và controller đích.
+1. **Flow execution test:** verify the flow reaches the right `end-state` and the output map holds expected keys/values.
+2. **FlowHandler unit test:** construct matching outcomes and verify the handler returns the expected redirect location.
+3. **Spring MVC integration test:** complete the flow over HTTP and verify the redirect response, flash attributes, and destination controller.
 
-Ma trận kiểm thử:
+Test matrix:
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected result |
 | --- | --- |
-| Outcome `bookingConfirmed` có `bookingId` | Redirect tới trang xác nhận với ID đúng |
-| Outcome `bookingCancelled` | Redirect về trang tìm kiếm |
-| Outcome không được handler hỗ trợ | Handler trả `null`, adapter dùng mặc định |
-| Outcome thành công thiếu `bookingId` | Đi tới trang lỗi an toàn hoặc xử lý fallback rõ ràng |
-| Output có ký tự đặc biệt | URL được encode đúng |
-| Output chứa dữ liệu nhạy cảm | Không đưa dữ liệu đó vào URL |
-| Flow kết thúc bằng end-state redirect | Response có redirect tới đích |
-| Bật `saveOutputToFlashScopeOnRedirect` | Output xuất hiện trong MVC Flash Scope của request kế tiếp |
-| Execution key hết hạn | Recovery theo chính sách `NoSuchFlowExecutionException` |
-| Flow ném exception khác | Exception được chuyển tới handler/resolver phù hợp |
-| Redirect URI không hợp lệ | Bị từ chối hoặc chuyển về route an toàn |
-| Người dùng không có quyền với booking ID | Controller/service từ chối truy cập dù handler đã redirect |
+| Outcome `bookingConfirmed` with `bookingId` | Redirects to confirmation page with the right ID |
+| Outcome `bookingCancelled` | Redirects to search page |
+| Outcome not handled by handler | Handler returns `null`; adapter uses default |
+| Success outcome missing `bookingId` | Routes to safe error page or clear fallback |
+| Output contains special characters | URL is encoded properly |
+| Output contains sensitive data | Sensitive data is not placed into the URL |
+| Flow finishes via end-state redirect | Response redirects to target |
+| `saveOutputToFlashScopeOnRedirect` enabled | Output appears in MVC Flash Scope on the next request |
+| Expired execution key | Recovery follows `NoSuchFlowExecutionException` policy |
+| Flow throws another exception | Exception propagates to appropriate handler/resolver |
+| Invalid redirect URI | Rejected or routed to safe route |
+| User lacks access to booking ID | Target controller/service denies access even after redirect |
 
-### Ví dụ test handler
+### Handler Test Example
 
-Có thể kiểm tra nhánh outcome độc lập với browser bằng cách tạo `FlowExecutionOutcome` chứa ID và output map:
+You can test outcome branches independently of the browser by building a `FlowExecutionOutcome` with an ID and output map:
 
 ```java
 FlowExecutionOutcome outcome =
@@ -505,60 +505,60 @@ String location = handler.handleExecutionOutcome(
 assertTrue(location.startsWith("/booking/confirmation"));
 ```
 
-`outputMap`, request và response được tạo bằng test fixture/mock phù hợp với test framework của dự án. Test này xác nhận logic chọn route; nó không chứng minh `FlowHandlerMapping` đã tìm đúng bean hoặc `FlowHandlerAdapter` đã dispatch request thật. Những phần đó cần MVC integration test.
+`outputMap`, `request`, and `response` are created using test fixtures/mocks suitable for your project's test framework. This test verifies route selection logic; it does not prove `FlowHandlerMapping` picked the bean or that `FlowHandlerAdapter` dispatched a real request. Those require an MVC integration test.
 
-## 14. Lỗi thường gặp khi xử lý output
+## 14. Common Mistakes When Handling Outputs
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Solution |
 | --- | --- | --- |
-| `outcome.getOutput()` không có key | End-state chưa khai báo `<output>` hoặc nhánh kết thúc khác | Khai báo output theo từng end-state và kiểm tra outcome ID |
-| Handler luôn chạy nhánh mặc định | So sánh sai end-state ID | Dùng đúng `id` của end-state |
-| Custom handler không được gọi | Bean name không khớp flow ID | Đăng ký handler với tên đúng flow ID |
-| Controller không nhận được output | Nghĩ output tự động thành model attribute | Dùng FlowHandler hoặc bật MVC Flash Scope cho redirect phù hợp |
-| Redirect sai context path | Dùng path tương đối servlet khi muốn context-relative | Dùng prefix rõ ràng |
-| URL bị hỏng với ký tự đặc biệt | Nối chuỗi query parameter trực tiếp | Dùng URI builder/encoder |
-| Mọi outcome đều redirect về trang chủ | Handler không phân biệt outcome | Xử lý từng outcome và có fallback rõ ràng |
-| Exception bị che mất | `handleException` redirect mọi lỗi | Chỉ xử lý exception có chính sách; để lỗi khác đi tới resolver |
-| Controller đọc ID nhưng không kiểm tra quyền | Tin rằng output ID là bằng chứng quyền truy cập | Authorize lại ở service/controller |
-| URL redirect do client quyết định | Dùng `returnUrl` trực tiếp | Allowlist route/host và encode tham số |
+| `outcome.getOutput()` lacks key | `end-state` missed `<output>` or ended on another branch | Declare outputs per `end-state` and check outcome ID |
+| Handler always takes default branch | Wrong `end-state` ID comparison | Use the exact `id` of the `end-state` |
+| Custom handler never invoked | Bean name does not match flow ID | Register the handler with the exact flow ID as its name |
+| Controller does not see outputs | Assumed outputs automatically become model attributes | Use `FlowHandler` or enable MVC Flash Scope for redirects |
+| Redirect uses wrong context path | Used servlet-relative path when context-relative was needed | Use an explicit prefix |
+| URL breaks on special characters | Concatenated query parameters as raw strings | Use a URI builder/encoder |
+| Every outcome redirects to home page | Handler fails to distinguish outcomes | Handle each outcome explicitly with clear fallbacks |
+| Exceptions are swallowed | `handleException` redirects on all errors | Handle only specific policies; let other errors reach resolvers |
+| Controller reads ID without authorization | Trusted output ID as proof of access rights | Re-authorize in service/controller |
+| Redirect URL controlled by client | Used `returnUrl` directly | Allowlist routes/hosts and encode parameters |
 
-## 15. Bài tập thực hành: hoàn tất quy trình đặt phòng
+## 15. Hands-On Exercise: Completing a Booking Workflow
 
-Xây dựng flow `hotels/booking` với hai kết quả `bookingConfirmed` và `bookingCancelled`.
+Build the `hotels/booking` flow with two results: `bookingConfirmed` and `bookingCancelled`.
 
-1. Khai báo biến flow `booking` và các state nhập thông tin, xem lại, xác nhận.
-2. Ở end-state `bookingConfirmed`, trả `bookingId` và `confirmationNumber`.
-3. Ở end-state `bookingCancelled`, trả `reason` nếu nghiệp vụ cần thông tin hủy.
-4. Tạo `BookingFlowHandler` kế thừa `AbstractFlowHandler`.
-5. Trong `handleExecutionOutcome`, xử lý riêng outcome thành công và hủy.
-6. Dùng URI builder để tạo redirect tới `/booking/confirmation?bookingId=...`.
-7. Đăng ký handler bean với tên `hotels/booking`.
-8. Kiểm tra route controller đích tải booking từ service và xác minh người dùng có quyền xem.
-9. Thử outcome thiếu output, outcome không hỗ trợ, execution hết hạn và exception nghiệp vụ.
-10. Thử phương án end-state redirect kết hợp `saveOutputToFlashScopeOnRedirect` để hiển thị confirmation number một lần.
-11. Viết unit test cho handler và MVC integration test cho redirect thực tế.
+1. Declare flow variable `booking` and states for entering guest details, reviewing, and confirming.
+2. On `end-state` `bookingConfirmed`, return `bookingId` and `confirmationNumber`.
+3. On `end-state` `bookingCancelled`, return `reason` if business rules require cancellation info.
+4. Create `BookingFlowHandler` extending `AbstractFlowHandler`.
+5. In `handleExecutionOutcome`, handle confirmation and cancellation outcomes separately.
+6. Use a URI builder to construct the redirect to `/booking/confirmation?bookingId=...`.
+7. Register the handler bean with name `hotels/booking`.
+8. Verify the destination controller loads the booking from a service and checks that the current user is authorized to view it.
+9. Test missing outputs, unsupported outcomes, expired executions, and business exceptions.
+10. Try an `end-state` redirect combined with `saveOutputToFlashScopeOnRedirect` to show the confirmation number once.
+11. Write unit tests for the handler and an MVC integration test for the actual redirect.
 
-**Câu hỏi tự đánh giá:**
+**Self-assessment questions:**
 
-- `FlowExecutionOutcome.getId()` khác `getOutput()` ở điểm nào?
-- Vì sao flow chỉ nên trả các output mà caller thật sự cần?
-- Khi nào nên dùng custom `FlowHandler` thay vì `externalRedirect` trên end-state?
-- Tại sao bean handler phải khớp flow ID?
-- `createExecutionInputMap` có thể giúp giảm dữ liệu request được truyền vào flow như thế nào?
-- Nếu handler trả `null`, điều gì xảy ra?
-- `contextRelative:` khác đường dẫn mặc định tương đối servlet ra sao?
-- Khi nào `saveOutputToFlashScopeOnRedirect` hữu ích?
-- Vì sao controller vẫn phải kiểm tra quyền sau khi nhận booking ID từ output?
-- Làm thế nào tránh open redirect khi handler trả URL?
+- How does `FlowExecutionOutcome.getId()` differ from `getOutput()`?
+- Why should a flow return only the outputs callers genuinely need?
+- When should you use a custom `FlowHandler` instead of `externalRedirect` on an `end-state`?
+- Why must the handler bean name match the flow ID?
+- How can `createExecutionInputMap` reduce the request data passed into a flow?
+- What happens if a handler method returns `null`?
+- How does `contextRelative:` differ from the default servlet-relative path?
+- When is `saveOutputToFlashScopeOnRedirect` useful?
+- Why must the target controller still check authorization after receiving a booking ID from output?
+- How do you prevent open redirects when a handler returns a URL?
 
-## 16. Tài liệu tham khảo
+## 16. References
 
-- [Spring Web Flow 3.0.2 Reference Guide — Spring MVC Integration](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/#spring-mvc-integration): FlowHandler, xử lý outcome, redirect prefix và MVC Flash Scope.
-- [Spring Web Flow 3.0.2 Reference Guide — The output Element](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/#the-output-element): khai báo output trên end-state và chỉ định biểu thức nguồn.
-- [FlowHandler API — Spring Web Flow 3.0.1](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/mvc/servlet/FlowHandler.html): hợp đồng handler, input map, outcome và exception.
-- [AbstractFlowHandler API — Spring Web Flow 3.0.1](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/mvc/servlet/AbstractFlowHandler.html): lớp cơ sở để override các hook cần thiết.
-- [FlowExecutionOutcome API — Spring Web Flow](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/FlowExecutionOutcome.html): `getId()` và `getOutput()`.
+- [Spring Web Flow 3.0.2 Reference Guide — Spring MVC Integration](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/#spring-mvc-integration): `FlowHandler`, outcome handling, redirect prefixes, and MVC Flash Scope.
+- [Spring Web Flow 3.0.2 Reference Guide — The output Element](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/#the-output-element): declaring outputs on `end-state` and specifying source expressions.
+- [FlowHandler API — Spring Web Flow 3.0.1](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/mvc/servlet/FlowHandler.html): handler contract, input maps, outcomes, and exceptions.
+- [AbstractFlowHandler API — Spring Web Flow 3.0.1](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/mvc/servlet/AbstractFlowHandler.html): base class for overriding required hooks.
+- [FlowExecutionOutcome API — Spring Web Flow](https://docs.spring.io/spring-webflow/docs/current/api/org/springframework/webflow/execution/FlowExecutionOutcome.html): `getId()` and `getOutput()`.
 
-## Ghi nhớ
+## Key Takeaways
 
-Một flow kết thúc tại end-state và trả về **outcome ID cùng output map**. Phần tử `<output>` xác định chính xác dữ liệu được trả ra; `FlowExecutionOutcome` chuyển outcome và output tới tầng Spring MVC. Custom `FlowHandler` có thể đọc kết quả, chọn redirect, tùy chỉnh input map và xử lý exception chưa được flow xử lý. Đăng ký handler bằng bean name khớp flow ID, dùng redirect prefix phù hợp và không đưa dữ liệu nhạy cảm hoặc URL do client kiểm soát vào redirect. Nếu chỉ cần chuyển output qua một redirect để controller hiển thị thông báo, cân nhắc MVC Flash Scope với `saveOutputToFlashScopeOnRedirect`. Controller/service đích vẫn phải kiểm tra quyền truy cập và tải dữ liệu nghiệp vụ từ nguồn tin cậy.
+A flow terminates at an `end-state` and returns an **outcome ID along with an output map**. The `<output>` element defines the exact values returned; `FlowExecutionOutcome` carries the outcome and outputs to the Spring MVC layer. A custom `FlowHandler` can read the result, choose a redirect, customize the input map, and handle exceptions not caught by the flow. Register the handler with a bean name matching the flow ID, use the appropriate redirect prefix, and never put sensitive data or client-controlled URLs into redirects. If you only need to pass outputs across a single redirect for a controller to show a notice, consider MVC Flash Scope with `saveOutputToFlashScopeOnRedirect`. The target controller and service must still enforce access checks and load business data from a trusted source.

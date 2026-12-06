@@ -1,14 +1,14 @@
-# Xử lý số vượt giới hạn và kiểu dữ liệu không tương thích
+# Handling Out-of-Range Numbers and Incompatible Data Types
 
-JSON chỉ có một dạng giá trị number, nhưng Java có nhiều kiểu số với miền giá trị và độ chính xác khác nhau: byte, short, int, long, float, double, BigInteger và BigDecimal. Khi Jackson đọc JSON, ứng dụng phải chuyển số trong payload sang kiểu Java được khai báo. Nếu số vượt miền, mất độ chính xác hoặc input có hình dạng không phù hợp, quá trình binding có thể thất bại hoặc tạo ra giá trị khác ý nghĩa mà producer gửi.
+JSON has only one numeric value type, whereas Java has many numeric types with different ranges and precisions: `byte`, `short`, `int`, `long`, `float`, `double`, `BigInteger`, and `BigDecimal`. When Jackson reads JSON, the application must convert numbers in the payload into the declared Java types. If a number exceeds the range, loses precision, or has an incompatible input shape, binding can fail or produce a value different from what the producer intended.
 
-Vấn đề không chỉ là bắt exception. Một hợp đồng dữ liệu cần quy định rõ field nhận số nguyên hay số thập phân, giới hạn nhỏ nhất/lớn nhất, có chấp nhận chuỗi chứa số hay không, có cho phép làm tròn hay không và cần giữ độ chính xác đến mức nào.
+The issue is not just catching exceptions. A data contract must specify clearly whether a field expects an integer or a decimal, minimum/maximum limits, whether numeric strings are accepted, whether rounding is allowed, and what precision must be preserved.
 
-Nguyên tắc quan trọng: **chọn kiểu Java đủ rộng cho miền dữ liệu, quy định coercion tường minh và kiểm tra range/precision trước khi đưa giá trị vào nghiệp vụ.** Không dựa vào ép kiểu Java hoặc default của Jackson để quyết định ý nghĩa dữ liệu.
+Key principle: **choose a Java type wide enough for the data domain, define coercion explicitly, and validate range/precision before passing values into business logic.** Do not rely on Java casts or Jackson defaults to decide data semantics.
 
-## 1. JSON number và các kiểu số của Java
+## 1. JSON numbers and Java numeric types
 
-JSON có một kiểu dữ liệu number. Trong cú pháp JSON, số có thể được viết dưới dạng nguyên, thập phân hoặc exponent:
+JSON has a single `number` data type. In JSON syntax, numbers can be written in integer, decimal, or exponent notation:
 
 ~~~json
 12
@@ -18,31 +18,31 @@ JSON có một kiểu dữ liệu number. Trong cú pháp JSON, số có thể �
 -4E-2
 ~~~
 
-Jackson phân biệt các token số theo cách biểu diễn trong input:
+Jackson distinguishes numeric tokens according to their representation in the input:
 
-- VALUE_NUMBER_INT: dạng số nguyên như 12 hoặc -12.
-- VALUE_NUMBER_FLOAT: dạng có phần thập phân hoặc exponent như 12.0, 1.25e3.
+- `VALUE_NUMBER_INT`: integer forms such as `12` or `-12`.
+- `VALUE_NUMBER_FLOAT`: forms with a fractional part or exponent such as `12.0`, `1.25e3`.
 
-Về mặt toán học, 12, 12.0 và 1.2e1 có thể biểu diễn cùng một giá trị. Nhưng ở cấp parser, chúng không nhất thiết có cùng token type. Sự khác biệt này quan trọng nếu hợp đồng yêu cầu field integer phải được gửi bằng cú pháp số nguyên.
+Mathematically, `12`, `12.0`, and `1.2e1` can represent the same value. At the parser level, however, they do not necessarily share the same token type. This difference matters if the contract requires an integer field to be sent using integer syntax.
 
-Java có các kiểu số cơ bản:
+Java has these core numeric types:
 
-| Kiểu | Miền giá trị / đặc điểm | Khi phù hợp |
+| Type | Range / characteristics | When appropriate |
 |---|---|---|
-| byte | -128 đến 127 | Dữ liệu nguyên rất nhỏ |
-| short | -32,768 đến 32,767 | Dữ liệu nguyên giới hạn nhỏ |
-| int | -2,147,483,648 đến 2,147,483,647 | Số lượng hoặc chỉ số có miền vừa |
-| long | -9,223,372,036,854,775,808 đến 9,223,372,036,854,775,807 | ID số hoặc bộ đếm lớn |
-| float | Số dấu phẩy động 32-bit, độ chính xác hữu hạn | Tính toán gần đúng khi cần ít bộ nhớ |
-| double | Số dấu phẩy động 64-bit, độ chính xác hữu hạn | Tính toán khoa học hoặc gần đúng |
-| BigInteger | Số nguyên có độ dài tùy theo bộ nhớ và giới hạn xử lý | Số nguyên vượt long |
-| BigDecimal | Số thập phân chính xác theo biểu diễn decimal | Tiền, tỷ lệ và dữ liệu cần kiểm soát scale |
+| byte | -128 to 127 | Very small integer values |
+| short | -32,768 to 32,767 | Small bounded integer values |
+| int | -2,147,483,648 to 2,147,483,647 | Quantities or indices with moderate range |
+| long | -9,223,372,036,854,775,808 to 9,223,372,036,854,775,807 | Numeric IDs or large counters |
+| float | 32-bit floating point, finite precision | Approximate calculations where low memory matters |
+| double | 64-bit floating point, finite precision | Scientific or approximate calculations |
+| BigInteger | Arbitrary-precision integers limited by memory and processing bounds | Integers exceeding `long` |
+| BigDecimal | Exact decimal numbers with decimal representation | Money, rates, and data requiring scale control |
 
-Không có một kiểu số tốt nhất cho mọi field. Kiểu đích phải phản ánh miền giá trị và semantics của dữ liệu.
+There is no single best numeric type for every field. The target type must reflect the value range and semantics of the data.
 
-## 2. Tràn số xảy ra khi nào?
+## 2. When does numeric overflow occur?
 
-Tràn số (overflow) xảy ra khi giá trị cần biểu diễn nằm ngoài miền của kiểu đích.
+Overflow occurs when a value to be represented falls outside the target type's range.
 
 ~~~java
 int max = Integer.MAX_VALUE; // 2147483647
@@ -57,31 +57,31 @@ JSON:
 }
 ~~~
 
-Giá trị 3,000,000,000 lớn hơn Integer.MAX_VALUE. Nếu DTO khai báo:
+The value `3,000,000,000` is greater than `Integer.MAX_VALUE`. If the DTO declares:
 
 ~~~java
 public record Request(int quantity) {}
 ~~~
 
-Jackson không thể biểu diễn chính xác giá trị đó bằng int. Quá trình deserialize thường ném lỗi mapping/coercion thay vì tự động quay vòng thành một số âm như phép ép kiểu primitive Java.
+Jackson cannot accurately represent that value as an `int`. Deserialization typically throws a mapping/coercion error rather than wrapping around to a negative number like a primitive Java cast would.
 
-Nếu field thực sự có thể vượt miền int, hãy dùng long hoặc BigInteger:
+If the field can genuinely exceed `int` range, use `long` or `BigInteger`:
 
 ~~~java
 public record Request(long quantity) {}
 ~~~
 
-Hoặc:
+Or:
 
 ~~~java
 public record Request(BigInteger quantity) {}
 ~~~
 
-Chọn kiểu lớn hơn chỉ giải quyết giới hạn biểu diễn. Ứng dụng vẫn cần kiểm tra giới hạn nghiệp vụ, ví dụ quantity không được âm hoặc không được vượt hạn mức cho phép.
+Choosing a wider type solves only representation limits. The application still must validate business bounds, such as ensuring `quantity` is non-negative or does not exceed an allowed quota.
 
-### 2.1. Tràn số không giống giá trị sai nghiệp vụ
+### 2.1. Overflow is not the same as a business-invalid value
 
-Một số có thể nằm trong miền int nhưng vẫn không hợp lệ:
+A number can fit within `int` range and still be invalid:
 
 ~~~json
 {
@@ -89,20 +89,20 @@ Một số có thể nằm trong miền int nhưng vẫn không hợp lệ:
 }
 ~~~
 
--5 biểu diễn được bằng int, nên binding có thể thành công. Nếu quantity phải từ 1 đến 100, lỗi này thuộc validation nghiệp vụ.
+`-5` is representable as an `int`, so binding can succeed. If `quantity` must be between `1` and `100`, this error belongs to business validation.
 
-Ngược lại, 3,000,000,000 không biểu diễn được bằng int. Đây là lỗi range khi chuyển đổi sang kiểu Java.
+Conversely, `3,000,000,000` is not representable as an `int`. This is a range error during conversion to the Java type.
 
-| Tình huống | Ví dụ | Lớp xử lý |
+| Situation | Example | Handling layer |
 |---|---|---|
-| Không biểu diễn được bằng kiểu đích | 3000000000 vào int | Databinding / numeric range |
-| Biểu diễn được nhưng ngoài giới hạn API | -5 vào quantity | Validation |
-| Kiểu JSON không được chấp nhận | "five" vào int | Coercion / format |
-| Đúng kiểu và đúng range nhưng sai quan hệ nghiệp vụ | endDate trước startDate | Business validation |
+| Not representable by target type | `3000000000` into `int` | Databind / numeric range |
+| Representable but outside API bounds | `-5` into `quantity` | Validation |
+| Unacceptable JSON type | `"five"` into `int` | Coercion / format |
+| Valid type and range but invalid business relation | `endDate` before `startDate` | Business validation |
 
-## 3. Jackson xử lý số vượt miền như thế nào?
+## 3. How does Jackson handle out-of-range numbers?
 
-Khi deserialize một JSON number vào kiểu Java cụ thể, Jackson dùng deserializer tương ứng. Nếu giá trị không thể biểu diễn bằng kiểu đích, quá trình thường thất bại với lỗi mapping hoặc coercion.
+When deserializing a JSON number into a specific Java type, Jackson uses the corresponding deserializer. If the value cannot be represented by the target type, the process usually fails with a mapping or coercion error.
 
 ~~~java
 public record SmallCounter(int value) {}
@@ -115,21 +115,21 @@ SmallCounter counter =
     mapper.readValue(json, SmallCounter.class);
 ~~~
 
-Giá trị không vừa int nên Jackson không nên âm thầm wrap về một số khác. Exception cụ thể có thể khác theo đường đọc, phiên bản Jackson và target type; thường gặp các loại exception thuộc nhóm JsonMappingException hoặc InputCoercionException.
+The value does not fit in `int`, so Jackson should not silently wrap it to another number. The exact exception depends on the read path, Jackson version, and target type; common exceptions belong to `JsonMappingException` or `InputCoercionException`.
 
-Không nên bắt mọi lỗi rồi thay bằng 0. Số 0 có thể là giá trị hợp lệ và việc thay thế sẽ che giấu dữ liệu bị lỗi.
+Do not catch every error and substitute `0`. Zero may be a valid value, and substituting it hides corrupted data.
 
-### 3.1. Dùng long khi miền dữ liệu lớn hơn int
+### 3.1. Using long when the data range exceeds int
 
 ~~~java
 public record CounterRequest(long value) {}
 ~~~
 
-JSON 3,000,000,000 có thể binding vào long vì nằm trong miền long.
+JSON `3,000,000,000` binds to `long` because it falls within `long` range.
 
-Nhưng nếu input lớn hơn Long.MAX_VALUE, long vẫn không đủ. Khi miền số không có giới hạn cố định phù hợp với kiểu primitive, dùng BigInteger.
+However, if input exceeds `Long.MAX_VALUE`, `long` is still insufficient. When the numeric range has no fixed bound fitting primitive types, use `BigInteger`.
 
-### 3.2. Dùng BigInteger cho số nguyên rất lớn
+### 3.2. Using BigInteger for very large integers
 
 ~~~java
 public record LedgerSequence(BigInteger sequence) {}
@@ -143,13 +143,13 @@ JSON:
 }
 ~~~
 
-BigInteger có thể giữ chính xác số nguyên lớn mà không bị giới hạn 32/64-bit. Kích thước thực tế vẫn bị giới hạn bởi bộ nhớ, giới hạn độ dài token của Jackson và giới hạn tài nguyên ứng dụng.
+`BigInteger` holds large integers accurately without 32/64-bit limits. Practical size is still constrained by memory, Jackson's token length limits, and application resource limits.
 
-Không nên dùng BigInteger cho mọi field. Kiểu này có chi phí và semantics khác int/long; chỉ dùng khi hợp đồng thực sự cho phép miền số lớn.
+Do not use `BigInteger` for every field. It carries different performance characteristics and semantics than `int`/`long`; use it only when the contract truly permits large integer ranges.
 
-### 3.3. Dùng BigDecimal cho số thập phân chính xác
+### 3.3. Using BigDecimal for exact decimal numbers
 
-Với tiền hoặc tỷ lệ cần giữ decimal chính xác, dùng BigDecimal:
+For money or rates requiring exact decimal representation, use `BigDecimal`:
 
 ~~~java
 public record PaymentRequest(BigDecimal amount) {}
@@ -163,16 +163,16 @@ JSON:
 }
 ~~~
 
-BigDecimal có thể giữ giá trị decimal và scale từ biểu diễn số được đọc. Điều này phù hợp hơn double khi cần so sánh, tính toán và làm tròn theo quy tắc tài chính.
+`BigDecimal` preserves the decimal value and scale from the numeric representation read. This is far better suited than `double` when comparing, computing, and rounding according to financial rules.
 
-## 4. Phân biệt precision và scale của BigDecimal
+## 4. Distinguishing precision and scale in BigDecimal
 
-BigDecimal biểu diễn số thập phân với hai khái niệm:
+`BigDecimal` represents decimal numbers with two concepts:
 
-- Precision: tổng số chữ số có nghĩa.
-- Scale: số chữ số nằm bên phải dấu thập phân.
+- Precision: total number of significant digits.
+- Scale: number of digits to the right of the decimal point.
 
-| Giá trị | Precision | Scale |
+| Value | Precision | Scale |
 |---|---:|---:|
 | 12 | 2 | 0 |
 | 12.5 | 3 | 1 |
@@ -180,18 +180,18 @@ BigDecimal biểu diễn số thập phân với hai khái niệm:
 | 0.0125 | 3 | 4 |
 | 123456.789 | 9 | 3 |
 
-12.5 và 12.50 có cùng giá trị số nhưng scale khác nhau. Nếu scale là một phần của hợp đồng, không nên tự ý chuẩn hóa hoặc làm tròn mà không có quy tắc.
+`12.5` and `12.50` have the same numerical value but different scales. If scale is part of the contract, do not arbitrarily normalize or round without explicit rules.
 
-### 4.1. Không dùng double cho tiền chỉ vì JSON có number
+### 4.1. Do not use double for money just because JSON has numbers
 
-double dùng biểu diễn dấu phẩy động nhị phân. Nhiều số thập phân không thể được biểu diễn chính xác bằng binary floating point.
+`double` uses binary floating-point representation. Many decimal numbers cannot be represented accurately in binary floating point.
 
 ~~~java
 double value = 0.1 + 0.2;
-System.out.println(value); // thường hiển thị 0.30000000000000004
+System.out.println(value); // often prints 0.30000000000000004
 ~~~
 
-Với BigDecimal:
+With `BigDecimal`:
 
 ~~~java
 BigDecimal a = new BigDecimal("0.1");
@@ -201,37 +201,37 @@ BigDecimal result = a.add(b);
 // 0.3
 ~~~
 
-Hãy tạo BigDecimal từ chuỗi decimal hoặc để Jackson đọc trực tiếp JSON number vào BigDecimal. Tránh:
+Construct `BigDecimal` from decimal strings or let Jackson read JSON numbers directly into `BigDecimal`. Avoid:
 
 ~~~java
 new BigDecimal(0.1)
 ~~~
 
-vì giá trị double đã mang sai số nhị phân trước khi được chuyển sang BigDecimal.
+because the `double` value already carries binary representation error before conversion to `BigDecimal`.
 
-### 4.2. Làm tròn khác với kiểm tra scale
+### 4.2. Rounding differs from checking scale
 
-Nếu hợp đồng cho phép tối đa hai chữ số thập phân, có hai chính sách khác nhau.
+If a contract allows at most two decimal places, there are two distinct policies.
 
-Làm tròn:
+Rounding:
 
 ~~~java
 BigDecimal rounded = amount.setScale(2, RoundingMode.HALF_UP);
 ~~~
 
-Từ chối nếu cần làm tròn:
+Rejecting if rounding would be needed:
 
 ~~~java
 BigDecimal exact = amount.setScale(2, RoundingMode.UNNECESSARY);
 ~~~
 
-UNNECESSARY ném ArithmeticException nếu không thể biểu diễn ở scale yêu cầu mà không làm tròn.
+`UNNECESSARY` throws `ArithmeticException` if the number cannot be represented at the requested scale without rounding.
 
-Không dùng setScale(2, HALF_UP) như một cách validation nếu hợp đồng phải từ chối input có quá nhiều chữ số thập phân. Nó thay đổi dữ liệu người gửi đã cung cấp.
+Do not use `setScale(2, HALF_UP)` as a validation method if the contract must reject input with too many decimal digits. It alters the data sent by the producer.
 
-### 4.3. Kiểm tra precision và scale
+### 4.3. Checking precision and scale
 
-Có thể kiểm tra tường minh:
+You can check explicitly:
 
 ~~~java
 if (amount.precision() > 12 || amount.scale() > 2) {
@@ -239,9 +239,9 @@ if (amount.precision() > 12 || amount.scale() > 2) {
 }
 ~~~
 
-Cần xem xét số âm và scale âm do exponent. Nếu hợp đồng cho phép exponent, BigDecimal có thể có scale âm. Định nghĩa rõ quy tắc thay vì chỉ dựa vào một phép so sánh scale đơn giản.
+Consider negative numbers and negative scales resulting from exponents. If the contract permits exponents, `BigDecimal` can have a negative scale. Define rules clearly instead of relying on a single naive scale comparison.
 
-Bean Validation có @Digits:
+Bean Validation provides `@Digits`:
 
 ~~~java
 public record PaymentRequest(
@@ -250,11 +250,11 @@ public record PaymentRequest(
 ) {}
 ~~~
 
-@Digits kiểm tra số chữ số phần nguyên và phần thập phân theo semantics của BigDecimal. Nó không tự làm tròn giá trị.
+`@Digits` checks the number of integer and fractional digits per `BigDecimal` semantics. It does not automatically round values.
 
-## 5. Số thập phân bị chuyển thành số nguyên
+## 5. Decimal numbers coerced into integers
 
-Một trường hợp không tương thích phổ biến là JSON gửi số có phần thập phân nhưng DTO khai báo int hoặc long.
+A common incompatibility is JSON sending a number with a fractional part while the DTO declares `int` or `long`.
 
 ~~~json
 {
@@ -262,11 +262,11 @@ Một trường hợp không tương thích phổ biến là JSON gửi số có
 }
 ~~~
 
-Jackson có feature DeserializationFeature.ACCEPT_FLOAT_AS_INT. Trong nhiều cấu hình Jackson 2, feature này mặc định được bật; khi được phép, floating-point input có thể được chuyển sang kiểu integral theo quy tắc chuyển đổi của deserializer, thường loại bỏ phần thập phân.
+Jackson has `DeserializationFeature.ACCEPT_FLOAT_AS_INT`. In many Jackson 2 configurations, this feature is enabled by default; when permitted, floating-point input may be converted to an integral type per the deserializer's conversion rules, typically truncating the fractional part.
 
-Điều đó có thể tạo ra kết quả quantity = 5 dù producer gửi 5.8.
+That can yield `quantity = 5` even though the producer sent `5.8`.
 
-Nếu quantity phải là số nguyên JSON, hãy từ chối float:
+If `quantity` must be a JSON integer, reject floats:
 
 ~~~java
 ObjectMapper strictMapper = JsonMapper.builder()
@@ -274,7 +274,7 @@ ObjectMapper strictMapper = JsonMapper.builder()
     .build();
 ~~~
 
-Từ Jackson 2.12, có thể dùng CoercionConfig để thể hiện chính sách theo logical type:
+Since Jackson 2.12, `CoercionConfig` can express policies by logical type:
 
 ~~~java
 strictMapper.coercionConfigFor(LogicalType.Integer)
@@ -284,11 +284,11 @@ strictMapper.coercionConfigFor(LogicalType.Integer)
     );
 ~~~
 
-Nếu hợp đồng muốn chấp nhận 5.0 nhưng không chấp nhận 5.8, đó là quy tắc khác với việc chỉ tắt float-to-int. Cần parse bằng BigDecimal, kiểm tra phần thập phân bằng 0 rồi kiểm tra range trước khi chuyển thành int/long. Không dựa vào phép ép kiểu để tự quyết định.
+If the contract wants to accept `5.0` while rejecting `5.8`, that rule differs from simply disabling float-to-int. Parse as `BigDecimal`, verify the fractional part is zero, and check range before converting to `int`/`long`. Do not rely on casts to decide automatically.
 
-### 5.1. Số nguyên viết dưới dạng decimal token
+### 5.1. Integers written as decimal tokens
 
-Các input sau có giá trị toán học tương đương:
+The following inputs are mathematically equivalent:
 
 ~~~json
 5
@@ -296,15 +296,15 @@ Các input sau có giá trị toán học tương đương:
 5e0
 ~~~
 
-Nhưng parser có thể phát ra VALUE_NUMBER_INT cho 5 và VALUE_NUMBER_FLOAT cho hai dạng còn lại.
+However, the parser may emit `VALUE_NUMBER_INT` for `5` and `VALUE_NUMBER_FLOAT` for the other two.
 
-Nếu hợp đồng chỉ chấp nhận cú pháp integer token, hãy từ chối float token. Nếu hợp đồng chỉ quan tâm giá trị toán học nguyên, hãy chấp nhận decimal khi phần thập phân bằng 0 và vẫn kiểm tra range.
+If the contract accepts only integer token syntax, reject float tokens. If the contract cares only about mathematical integer value, accept decimals when the fractional part is zero while still checking range.
 
-Đây là quyết định schema, không nên để default coercion ngầm quyết định.
+This is a schema decision and should not be left to implicit default coercion.
 
-## 6. String chứa số và coercion
+## 6. Numeric strings and coercion
 
-Một số client gửi số dưới dạng JSON string:
+Some clients send numbers as JSON strings:
 
 ~~~json
 {
@@ -312,18 +312,18 @@ Một số client gửi số dưới dạng JSON string:
 }
 ~~~
 
-Jackson có thể chuyển chuỗi số thành kiểu số trong một số cấu hình mặc định. Nhưng string và number là hai JSON type khác nhau. Nếu schema yêu cầu quantity là number, chấp nhận "25" có thể che giấu lỗi producer.
+Jackson may convert numeric strings into numeric types in some default configurations. However, `string` and `number` are two different JSON types. If the schema specifies `quantity` as a number, accepting `"25"` can mask producer bugs.
 
-Cần quyết định:
+Decide:
 
-- Chấp nhận chuỗi chỉ chứa chữ số hay cả dấu âm?
-- Có trim whitespace không?
-- Có cho phép dấu thập phân/exponent không?
-- Chuỗi rỗng có được coi là null không?
-- Có cho phép dấu phân cách hàng nghìn không?
-- Có giới hạn độ dài chuỗi số không?
+- Are only digits accepted, or negative signs as well?
+- Is whitespace trimmed?
+- Are decimal points/exponents allowed?
+- Is an empty string treated as `null`?
+- Are thousands separators permitted?
+- Is there a maximum length for numeric strings?
 
-### 6.1. Từ chối string-to-integer bằng CoercionConfig
+### 6.1. Rejecting string-to-integer via CoercionConfig
 
 ~~~java
 ObjectMapper strictMapper = JsonMapper.builder().build();
@@ -333,7 +333,7 @@ strictMapper.coercionConfigFor(LogicalType.Integer)
     .setCoercion(CoercionInputShape.EmptyString, CoercionAction.Fail);
 ~~~
 
-Có thể cấu hình tương tự cho LogicalType.Float nếu string number cũng phải bị từ chối:
+You can configure `LogicalType.Float` similarly if string numbers must also be rejected:
 
 ~~~java
 strictMapper.coercionConfigFor(LogicalType.Float)
@@ -341,20 +341,20 @@ strictMapper.coercionConfigFor(LogicalType.Float)
     .setCoercion(CoercionInputShape.EmptyString, CoercionAction.Fail);
 ~~~
 
-CoercionConfig có các hành động như:
+`CoercionConfig` supports actions such as:
 
-| CoercionAction | Ý nghĩa |
+| CoercionAction | Meaning |
 |---|---|
-| Fail | Từ chối input shape |
-| TryConvert | Thử chuyển đổi theo deserializer |
-| AsNull | Xem input như null |
-| AsEmpty | Dùng empty value của kiểu đích |
+| Fail | Reject the input shape |
+| TryConvert | Attempt conversion via the deserializer |
+| AsNull | Treat input as `null` |
+| AsEmpty | Use the target type's empty value |
 
-AsNull hoặc AsEmpty có thể làm mất dữ liệu nếu client gửi chuỗi sai nhưng ứng dụng vẫn tiếp tục với null/empty. Chỉ sử dụng khi hợp đồng định nghĩa rõ semantics đó.
+`AsNull` or `AsEmpty` can cause silent data loss if a client sends a bad string and the application proceeds with `null`/empty. Use them only when the contract explicitly defines those semantics.
 
-### 6.2. Khi chuỗi số là hợp đồng hợp lệ
+### 6.2. When numeric strings are part of the valid contract
 
-Nếu API thật sự quy định số dưới dạng string, hãy khai báo DTO là String hoặc dùng custom deserializer/value object để kiểm tra grammar:
+If the API genuinely specifies a number as a string, declare the DTO property as `String` or use a custom deserializer/value object to validate the grammar:
 
 ~~~java
 public record AccountNumber(String value) {
@@ -366,21 +366,21 @@ public record AccountNumber(String value) {
 }
 ~~~
 
-Không nên khai báo long cho một mã định danh chỉ có chữ số nếu phép cộng/trừ không có ý nghĩa. Mã tài khoản, mã bưu chính hoặc số điện thoại thường là identifier dạng string, vì có thể có số 0 ở đầu và không phải đại lượng để tính toán.
+Do not declare `long` for an identifier consisting solely of digits if arithmetic has no meaning. Account numbers, postal codes, or phone numbers are usually string identifiers because leading zeros may matter and they are not quantities for arithmetic.
 
-## 7. Dùng feature cho số trong untyped Object và Map
+## 7. Features for numbers in untyped Object and Map
 
-Khi DTO khai báo kiểu cụ thể như int, long hoặc BigDecimal, Jackson dùng target type đó. Nhưng khi đọc JSON vào Object hoặc Map<String, Object>, Jackson phải tự chọn kiểu Java cho number.
+When a DTO declares a specific type like `int`, `long`, or `BigDecimal`, Jackson uses that target type. When reading JSON into `Object` or `Map<String, Object>`, however, Jackson must choose a Java type for numbers itself.
 
-Các feature liên quan:
+Relevant features:
 
-| Feature | Ảnh hưởng |
+| Feature | Effect |
 |---|---|
-| USE_LONG_FOR_INTS | Với integer trong untyped context, ưu tiên Long thay vì Integer khi phù hợp |
-| USE_BIG_INTEGER_FOR_INTS | Với integer trong untyped context, dùng BigInteger |
-| USE_BIG_DECIMAL_FOR_FLOATS | Với floating-point trong untyped context, dùng BigDecimal thay vì Double |
+| USE_LONG_FOR_INTS | For integers in untyped contexts, prefer `Long` over `Integer` when applicable |
+| USE_BIG_INTEGER_FOR_INTS | For integers in untyped contexts, use `BigInteger` |
+| USE_BIG_DECIMAL_FOR_FLOATS | For floating-point numbers in untyped contexts, use `BigDecimal` instead of `Double` |
 
-Ví dụ:
+Example:
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -399,15 +399,15 @@ Map<String, Object> values = mapper.readValue(
 );
 ~~~
 
-Integer lớn có thể trở thành BigInteger và số thập phân thành BigDecimal.
+Large integers can become `BigInteger` and decimal numbers become `BigDecimal`.
 
-Các feature này chủ yếu ảnh hưởng cách Jackson chọn kiểu khi target là Object/Number hoặc cấu trúc untyped. Chúng không tự thay đổi field đã khai báo là int thành BigInteger. Nếu DTO có int quantity, target vẫn là int và range vẫn phải được đáp ứng.
+These features primarily affect how Jackson selects types when the target is `Object`/`Number` or untyped structures. They do not automatically change a field declared as `int` into `BigInteger`. If a DTO has `int quantity`, the target remains `int` and its range must still be satisfied.
 
-### 7.1. Không dựa vào kiểu suy luận trong Map cho hợp đồng ổn định
+### 7.1. Do not rely on inferred types in Maps for stable contracts
 
-Một Map<String, Object> làm giảm type safety. Cùng một field có thể trở thành Integer, Long, BigInteger hoặc Double tùy giá trị và cấu hình.
+A `Map<String, Object>` reduces type safety. The same field can become `Integer`, `Long`, `BigInteger`, or `Double` depending on value and configuration.
 
-Nếu schema ổn định, dùng DTO có kiểu cụ thể:
+When the schema is stable, use strongly typed DTOs:
 
 ~~~java
 public record LedgerEntry(
@@ -416,11 +416,11 @@ public record LedgerEntry(
 ) {}
 ~~~
 
-Map untyped phù hợp với metadata động hoặc payload linh hoạt, nhưng tầng nghiệp vụ nên chuyển về kiểu rõ ràng và validate.
+Untyped maps fit dynamic metadata or flexible payloads, yet the business layer should convert them to explicit types and validate.
 
-## 8. Tràn số trong Streaming API
+## 8. Numeric overflow in the Streaming API
 
-Khi dùng JsonParser trực tiếp, các phương thức đọc số có kiểm tra khả năng chuyển đổi sang kiểu được yêu cầu.
+When using `JsonParser` directly, numeric read methods verify convertibility to the requested type.
 
 ~~~java
 JsonParser parser = factory.createParser(input);
@@ -432,20 +432,20 @@ if (parser.nextToken() != JsonToken.VALUE_NUMBER_INT) {
 int value = parser.getIntValue();
 ~~~
 
-Nếu token có giá trị vượt Integer.MAX_VALUE hoặc nhỏ hơn Integer.MIN_VALUE, getIntValue() có thể ném InputCoercionException thay vì wrap.
+If the token value exceeds `Integer.MAX_VALUE` or is less than `Integer.MIN_VALUE`, `getIntValue()` can throw `InputCoercionException` instead of wrapping.
 
-| Phương thức | Kiểu kết quả |
+| Method | Return type |
 |---|---|
-| getIntValue() | int |
-| getLongValue() | long |
-| getBigIntegerValue() | BigInteger |
-| getFloatValue() | float |
-| getDoubleValue() | double |
-| getDecimalValue() | BigDecimal |
-| getNumberValue() | Number được parser chọn |
-| getNumberType() | Phân loại kiểu số của token |
+| getIntValue() | `int` |
+| getLongValue() | `long` |
+| getBigIntegerValue() | `BigInteger` |
+| getFloatValue() | `float` |
+| getDoubleValue() | `double` |
+| getDecimalValue() | `BigDecimal` |
+| getNumberValue() | `Number` chosen by the parser |
+| getNumberType() | Classification of the token's numeric type |
 
-Ví dụ đọc số nguyên lớn:
+Example reading a large integer:
 
 ~~~java
 if (parser.currentToken() != JsonToken.VALUE_NUMBER_INT) {
@@ -455,7 +455,7 @@ if (parser.currentToken() != JsonToken.VALUE_NUMBER_INT) {
 BigInteger value = parser.getBigIntegerValue();
 ~~~
 
-Ví dụ đọc decimal chính xác:
+Example reading an exact decimal:
 
 ~~~java
 if (parser.currentToken() != JsonToken.VALUE_NUMBER_INT
@@ -466,7 +466,7 @@ if (parser.currentToken() != JsonToken.VALUE_NUMBER_INT
 BigDecimal amount = parser.getDecimalValue();
 ~~~
 
-Sau đó kiểm tra range nghiệp vụ:
+Then validate business range:
 
 ~~~java
 if (amount.compareTo(BigDecimal.ZERO) < 0
@@ -475,20 +475,20 @@ if (amount.compareTo(BigDecimal.ZERO) < 0
 }
 ~~~
 
-Đọc bằng BigInteger/BigDecimal giúp tránh ép sang kiểu hẹp quá sớm. Nhưng vẫn cần giới hạn độ dài token và giá trị tối đa theo nghiệp vụ.
+Reading with `BigInteger`/`BigDecimal` avoids narrowing too early. Still, enforce token length limits and maximum business bounds.
 
-## 9. Kiểm tra range trước khi chuyển kiểu
+## 9. Checking range before type conversion
 
-Không nên dùng phép ép kiểu narrowing để kiểm tra range:
+Do not use a narrowing cast to check range:
 
 ~~~java
 long raw = 3_000_000_000L;
 int quantity = (int) raw;
 ~~~
 
-Phép ép kiểu này có thể làm mất các bit cao và tạo ra một số khác. Nó không ném exception khi vượt miền.
+This cast discards high bits and produces a completely different number. It does not throw an exception on overflow.
 
-Dùng kiểm tra tường minh:
+Use an explicit check:
 
 ~~~java
 static int toIntExact(BigInteger value) {
@@ -501,61 +501,61 @@ static int toIntExact(BigInteger value) {
 }
 ~~~
 
-Hoặc với BigDecimal:
+Or with `BigDecimal`:
 
 ~~~java
 int quantity = decimal.intValueExact();
 ~~~
 
-intValueExact() từ chối nếu có phần thập phân khác 0 hoặc giá trị vượt miền int.
+`intValueExact()` rejects nonzero fractional parts or values outside `int` range.
 
-Tương tự:
+Similarly:
 
-- longValueExact() kiểm tra số nguyên có vừa long.
-- shortValueExact() và byteValueExact() kiểm tra miền hẹp hơn.
-- toBigIntegerExact() từ chối phần thập phân khác 0.
+- `longValueExact()` verifies whether an integer fits in `long`.
+- `shortValueExact()` and `byteValueExact()` check narrower ranges.
+- `toBigIntegerExact()` rejects nonzero fractional parts.
 
-Các phương thức exact diễn đạt đúng ý định hơn intValue() hoặc longValue() khi cần bảo toàn dữ liệu.
+These exact methods express intent better than `intValue()` or `longValue()` when data preservation is required.
 
-## 10. Precision của float và double
+## 10. Precision of float and double
 
-float và double có miền biểu diễn rộng nhưng độ chính xác hữu hạn. Một số JSON number rất lớn có thể vượt miền hữu hạn; số rất nhỏ có thể bị underflow khi chuyển sang kiểu dấu phẩy động.
+`float` and `double` have wide representation ranges but finite precision. Extremely large JSON numbers can overflow finite bounds; extremely small numbers can underflow when converted to floating point.
 
-Ví dụ:
+For example:
 
-- Float có khoảng 7 chữ số thập phân có nghĩa.
-- Double có khoảng 15–16 chữ số thập phân có nghĩa.
-- Các giá trị thập phân như 0.1 thường không biểu diễn chính xác trong binary floating point.
+- `float` has roughly 7 significant decimal digits.
+- `double` has roughly 15–16 significant decimal digits.
+- Decimal values like `0.1` usually cannot be represented exactly in binary floating point.
 
-Nếu dữ liệu cần giữ số chữ số chính xác, dùng BigDecimal. Nếu dữ liệu dùng cho đo lường hoặc tính toán gần đúng, float/double có thể phù hợp nhưng cần quy định sai số chấp nhận được.
+If data requires preserving exact digits, use `BigDecimal`. If data is for measurements or approximate math, `float`/`double` may fit, provided an acceptable error tolerance is defined.
 
-### 10.1. Không so sánh double bằng == cho kết quả tính toán
+### 10.1. Do not compare double results with ==
 
 ~~~java
 double total = 0.1 + 0.2;
 
 if (total == 0.3) {
-    // Không nên dựa vào nhánh này.
+    // Do not rely on this branch.
 }
 ~~~
 
-Có thể dùng epsilon:
+Use an epsilon tolerance:
 
 ~~~java
 double epsilon = 1e-9;
 
 if (Math.abs(total - 0.3) < epsilon) {
-    // Hai giá trị đủ gần theo tolerance đã chọn.
+    // Values are sufficiently close within the chosen tolerance.
 }
 ~~~
 
-Tolerance phải theo đơn vị và quy mô dữ liệu. Với tiền, dùng BigDecimal và quy tắc rounding cụ thể thay vì epsilon.
+Tolerance must match the units and scale of the data. For money, use `BigDecimal` and explicit rounding rules instead of epsilon.
 
-### 10.2. NaN và Infinity không phải JSON number hợp lệ
+### 10.2. NaN and Infinity are not valid JSON numbers
 
-JSON chuẩn không có token NaN, Infinity hoặc -Infinity. Nếu Java object chứa Double.NaN hoặc Double.POSITIVE_INFINITY, Jackson có thể xử lý theo cấu hình generator, thường ghi dưới dạng chuỗi được quote để tránh phát ra JSON number không hợp lệ.
+Standard JSON has no `NaN`, `Infinity`, or `-Infinity` tokens. If a Java object holds `Double.NaN` or `Double.POSITIVE_INFINITY`, Jackson may handle it according to generator configuration, commonly writing it as a quoted string to avoid emitting an invalid JSON number.
 
-Đừng để những giá trị này lọt vào hợp đồng như một con số bình thường. Kiểm tra:
+Do not let these values enter a contract as ordinary numbers. Check:
 
 ~~~java
 if (!Double.isFinite(value)) {
@@ -563,19 +563,19 @@ if (!Double.isFinite(value)) {
 }
 ~~~
 
-Nếu domain cần biểu diễn trạng thái không xác định, hãy dùng null, một enum hoặc object có trạng thái rõ ràng theo hợp đồng.
+If the domain needs to represent an undefined state, use `null`, an enum, or an explicit state object per the contract.
 
-## 11. Numeric identifier và giới hạn của JavaScript
+## 11. Numeric identifiers and JavaScript limits
 
-Một long Java có thể giữ chính xác số đến Long.MAX_VALUE. Nhưng nhiều client JavaScript dùng Number theo IEEE-754 double và chỉ biểu diễn chính xác mọi số nguyên đến:
+A Java `long` holds exact numbers up to `Long.MAX_VALUE`. However, many JavaScript clients use `Number` based on IEEE-754 `double` and represent all integers accurately only up to:
 
 ~~~text
 2^53 - 1 = 9007199254740991
 ~~~
 
-Nếu API gửi một ID lớn hơn giới hạn đó dưới dạng JSON number, client JavaScript có thể làm tròn và gửi lại một ID khác.
+If an API sends an ID larger than that limit as a JSON number, a JavaScript client may round it and send back a different ID.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -583,9 +583,9 @@ Ví dụ:
 }
 ~~~
 
-Jackson phía Java có thể đọc chính xác vào long hoặc BigInteger, nhưng client JavaScript có thể không giữ được giá trị nguyên ban đầu.
+Jackson on the Java side can read it accurately into `long` or `BigInteger`, yet a JavaScript client may fail to preserve the original integer value.
 
-Với ID lớn, account number hoặc mã định danh không dùng để tính toán, nên cân nhắc JSON string:
+For large IDs, account numbers, or non-arithmetic identifiers, consider using JSON strings:
 
 ~~~json
 {
@@ -593,11 +593,11 @@ Với ID lớn, account number hoặc mã định danh không dùng để tính 
 }
 ~~~
 
-Đây là quyết định hợp đồng API. Nếu đổi number thành string, client cũ cần được migration; không tự ý đổi representation mà không quản lý version.
+This is an API contract decision. Changing a number to a string requires migrating existing clients; do not change representations without version management.
 
-## 12. Kiểu JSON không tương thích với kiểu Java
+## 12. JSON types incompatible with Java types
 
-Ngoài range, input có thể sai JSON shape hoặc sai scalar type.
+Beyond range, input may have the wrong JSON shape or wrong scalar type.
 
 DTO:
 
@@ -605,23 +605,23 @@ DTO:
 public record Request(int quantity, boolean active) {}
 ~~~
 
-Payload có thể gặp:
+Possible payloads:
 
-| JSON input | Target | Vấn đề |
+| JSON input | Target | Problem |
 |---|---|---|
-| "5" | int | String-to-number coercion |
-| 5.5 | int | Float-to-integer coercion |
-| true | int | Sai scalar type |
-| {"value":5} | int | Object thay vì number |
-| [5] | int | Array thay vì scalar |
-| "yes" | boolean | String không theo boolean grammar |
-| 1 | boolean | Number thay vì boolean |
-| null | int | Null cho primitive |
-| field bị thiếu | int | Default primitive hoặc creator policy |
+| `"5"` | `int` | String-to-number coercion |
+| `5.5` | `int` | Float-to-integer coercion |
+| `true` | `int` | Wrong scalar type |
+| `{"value":5}` | `int` | Object instead of number |
+| `[5]` | `int` | Array instead of scalar |
+| `"yes"` | `boolean` | String not matching boolean grammar |
+| `1` | `boolean` | Number instead of boolean |
+| `null` | `int` | Null for primitive |
+| missing field | `int` | Default primitive or creator policy |
 
-Không nên giả định Jackson luôn từ chối mọi trường hợp sai kiểu. Một số scalar coercion được hỗ trợ tùy target type và cấu hình. Hãy cấu hình rõ các chuyển đổi mà API cho phép.
+Do not assume Jackson automatically rejects every type mismatch. Some scalar coercions are supported depending on target type and configuration. Configure allowed conversions explicitly.
 
-### 12.1. Object hoặc array vào scalar
+### 12.1. Object or array into a scalar
 
 ~~~json
 {
@@ -631,30 +631,30 @@ Không nên giả định Jackson luôn từ chối mọi trường hợp sai ki
 }
 ~~~
 
-Nếu target là int, Jackson không thể coi object này như số nguyên nếu không có custom deserializer quy định cách làm. Lỗi thường thuộc nhóm MismatchedInputException/JsonMappingException.
+If the target is `int`, Jackson cannot treat this object as an integer without a custom deserializer specifying how to do so. The error usually belongs to `MismatchedInputException`/`JsonMappingException`.
 
-Không tự lấy field value từ object lạ chỉ vì nó có tên value. Nếu API muốn object, khai báo DTO:
+Do not extract a `value` field from an unexpected object just because it happens to be named `value`. If the API wants an object, declare a DTO:
 
 ~~~java
 public record QuantityValue(int value) {}
 ~~~
 
-Nếu API muốn scalar, producer phải gửi number theo schema.
+If the API wants a scalar, the producer must send a number per the schema.
 
-### 12.2. Boolean và number không nên thay thế nhau
+### 12.2. Booleans and numbers should not substitute for each other
 
-Không coi true là 1 hoặc false là 0 trừ khi hợp đồng legacy quy định rõ. Boolean thể hiện trạng thái hai giá trị; number thể hiện đại lượng. Coercion giữa hai loại có thể làm mất ý nghĩa và gây lỗi nghiệp vụ.
+Do not treat `true` as `1` or `false` as `0` unless a legacy contract explicitly requires it. Booleans represent two-state flags; numbers represent quantities. Coercion between them can lose meaning and introduce business bugs.
 
-## 13. Primitive, wrapper và null
+## 13. Primitives, wrappers, and null
 
-Primitive không thể giữ Java null. Wrapper như Integer, Long và BigDecimal có thể.
+Primitives cannot hold Java `null`. Wrappers like `Integer`, `Long`, and `BigDecimal` can.
 
 ~~~java
 public record PrimitiveRequest(int quantity) {}
 public record WrapperRequest(Integer quantity) {}
 ~~~
 
-Nếu JSON gửi:
+If JSON sends:
 
 ~~~json
 {
@@ -662,7 +662,7 @@ Nếu JSON gửi:
 }
 ~~~
 
-Với primitive, Jackson có thể gán giá trị mặc định 0 nếu không bật feature từ chối null cho primitive. Có thể bật:
+For primitives, Jackson may assign the default value `0` unless the feature rejecting null for primitives is enabled. Enable:
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -670,22 +670,22 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ~~~
 
-Wrapper Integer có thể nhận null. Nhưng null có hợp lệ hay không là vấn đề validation.
+Wrapper `Integer` can accept `null`. Whether `null` is valid is a validation question.
 
-Cần phân biệt:
+Distinguish:
 
-- Field missing.
-- Field explicit null.
-- Field có giá trị 0.
-- Field có giá trị vượt range.
+- Missing field.
+- Explicit `null` field.
+- Field with value `0`.
+- Field with out-of-range value.
 
-Không dùng primitive nếu API cần phân biệt null với 0. Với request DTO, wrapper thường giúp validation và presence semantics rõ hơn; tuy nhiên missing và explicit null vẫn có thể cùng thành null nếu không có cơ chế presence riêng.
+Do not use primitives if the API needs to distinguish `null` from `0`. In request DTOs, wrappers generally clarify validation and presence semantics; however, missing fields and explicit nulls can still both become `null` without a dedicated presence mechanism.
 
-## 14. Coercion policy cho số bằng CoercionConfig
+## 14. Coercion policy for numbers using CoercionConfig
 
-Từ Jackson 2.12, CoercionConfig cho phép quy định hành vi theo LogicalType hoặc kiểu Java cụ thể.
+Starting in Jackson 2.12, `CoercionConfig` allows specifying behavior by `LogicalType` or specific Java class.
 
-Ví dụ strict policy cho integer:
+Strict policy example for integers:
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -698,7 +698,7 @@ mapper.coercionConfigFor(LogicalType.Integer)
     .setCoercion(CoercionInputShape.Float, CoercionAction.Fail);
 ~~~
 
-Với kiểu số thập phân:
+For decimal numeric types:
 
 ~~~java
 mapper.coercionConfigFor(LogicalType.Float)
@@ -706,34 +706,34 @@ mapper.coercionConfigFor(LogicalType.Float)
     .setCoercion(CoercionInputShape.EmptyString, CoercionAction.Fail);
 ~~~
 
-Chính sách này nói rằng field số phải nhận JSON number đúng shape; chuỗi số và chuỗi rỗng bị từ chối.
+This policy specifies that numeric fields must receive properly shaped JSON numbers; numeric strings and empty strings are rejected.
 
-Có thể cấu hình class cụ thể nếu chỉ một target type cần policy riêng:
+You can configure a specific class if only one target type needs a custom policy:
 
 ~~~java
 mapper.coercionConfigFor(Integer.class)
     .setCoercion(CoercionInputShape.String, CoercionAction.Fail);
 ~~~
 
-Cấu hình class cụ thể giúp giới hạn phạm vi hơn LogicalType. Khi có nhiều cấp cấu hình, hãy test trên đúng phiên bản Jackson để xác nhận rule áp dụng như mong muốn.
+Class-specific configuration narrows scope compared to `LogicalType`. When multiple configuration levels exist, test on your exact Jackson version to confirm the rules apply as intended.
 
-### 14.1. Không dùng một mapper strict cho mọi hợp đồng một cách máy móc
+### 14.1. Do not apply one strict mapper mechanically to every contract
 
-Một hệ thống có thể nhận payload từ đối tác cũ vẫn gửi string number. Có thể cần mapper compatible ở adapter đó, trong khi API mới dùng strict mapper.
+A system may receive payloads from a legacy partner that still sends numeric strings. You may need a compatible mapper at that adapter, while newer APIs use a strict mapper.
 
-Nên:
+Recommended practices:
 
-- Chia policy theo ranh giới tích hợp.
-- Không thay đổi cấu hình mapper dùng chung sau khi đã sử dụng.
-- Tạo mapper/ObjectReader riêng nếu hợp đồng thực sự khác nhau.
-- Ghi nhận và theo dõi payload legacy.
-- Có kế hoạch loại bỏ coercion cũ khi producer đã nâng cấp.
+- Separate policies along integration boundaries.
+- Do not mutate a shared mapper's configuration after it is in use.
+- Create separate mappers/`ObjectReader`s when contracts truly differ.
+- Record and monitor legacy payloads.
+- Plan to remove legacy coercion once producers upgrade.
 
-Mapper thường được cấu hình xong rồi tái sử dụng. Không sửa CoercionConfig dùng chung theo từng request vì có thể gây hành vi khác nhau giữa các luồng xử lý.
+Mappers are typically configured once and reused. Do not alter a shared `CoercionConfig` per request, as that can cause inconsistent behavior across processing threads.
 
-## 15. Chọn kiểu số cho untyped input
+## 15. Choosing numeric types for untyped input
 
-Nếu đọc vào JsonNode, có thể kiểm tra kiểu node trước khi lấy giá trị:
+When reading into `JsonNode`, check the node type before extracting the value:
 
 ~~~java
 JsonNode node = root.path("amount");
@@ -745,7 +745,7 @@ if (!node.isNumber()) {
 BigDecimal amount = node.decimalValue();
 ~~~
 
-Nếu đọc vào Object hoặc Map<String, Object>, kiểu Java của số phụ thuộc feature và giá trị. Khi cần kiểm soát, dùng JsonNode hoặc DTO có kiểu rõ.
+When reading into `Object` or `Map<String, Object>`, the Java type of numbers depends on features and values. When control is needed, use `JsonNode` or strongly typed DTOs.
 
 ~~~java
 JsonNode root = mapper.readTree(json);
@@ -758,15 +758,15 @@ if (!sequence.isIntegralNumber()) {
 BigInteger exact = sequence.bigIntegerValue();
 ~~~
 
-bigIntegerValue() diễn đạt rằng ứng dụng muốn giữ số nguyên lớn. Nếu node là floating-point, hãy từ chối trước thay vì tự cắt phần thập phân.
+`bigIntegerValue()` expresses the intent to preserve large integers. If the node is floating-point, reject it beforehand rather than truncating the fractional part.
 
-## 16. Giới hạn độ dài số và chống payload gây cạn tài nguyên
+## 16. Limiting number length and preventing resource-exhaustion payloads
 
-BigInteger và BigDecimal có thể biểu diễn số rất lớn, nhưng điều đó không có nghĩa ứng dụng nên chấp nhận token dài tùy ý.
+`BigInteger` and `BigDecimal` can represent huge numbers, but that does not mean an application should accept arbitrarily long tokens.
 
-Một JSON number có thể chứa hàng triệu chữ số hoặc exponent cực lớn. Parse số đó tiêu tốn CPU và bộ nhớ.
+A JSON number can contain millions of digits or an enormous exponent. Parsing such numbers consumes CPU and memory.
 
-Jackson 2.15+ có StreamReadConstraints để giới hạn độ sâu và độ dài token, bao gồm number length:
+Jackson 2.15+ includes `StreamReadConstraints` to cap nesting depth and token lengths, including number length:
 
 ~~~java
 StreamReadConstraints constraints =
@@ -783,37 +783,37 @@ JsonFactory factory = JsonFactory.builder()
 ObjectMapper mapper = new ObjectMapper(factory);
 ~~~
 
-Các giới hạn trên chỉ là ví dụ. Chọn theo schema và payload thực tế.
+The numbers above are examples. Choose limits based on your schema and real payloads.
 
-Ngoài giới hạn parser, cần giới hạn:
+Beyond parser limits, restrict:
 
-- Kích thước HTTP request/file.
-- Số field và số record.
-- Thời gian xử lý.
-- Số chữ số precision/scale được phép.
-- Range nghiệp vụ.
-- Tần suất request và kích thước batch.
+- HTTP request/file size.
+- Number of fields and records.
+- Processing time.
+- Allowed precision/scale digits.
+- Business ranges.
+- Request rate and batch size.
 
-Giới hạn độ dài token không thay thế validation giá trị. Một số có 20 chữ số vẫn có thể vượt hạn mức nghiệp vụ dù parser chấp nhận.
+Token length limits do not replace value validation. A 20-digit number can still exceed a business limit even though the parser accepts it.
 
-## 17. Các loại exception khi số hoặc kiểu dữ liệu không tương thích
+## 17. Exception types when numbers or data types are incompatible
 
-Tên exception phụ thuộc đường đọc, phiên bản và loại lỗi. Một số loại thường gặp:
+The exact exception name depends on the reading path, version, and error type. Common ones include:
 
-| Exception | Trường hợp thường gặp |
+| Exception | Common scenario |
 |---|---|
-| JsonParseException | JSON sai cú pháp hoặc token không hợp lệ |
-| InputCoercionException | Parser không thể chuyển token sang kiểu được yêu cầu hoặc giá trị vượt miền |
-| InvalidFormatException | Giá trị không thể chuyển sang target format, ví dụ chuỗi không phải số |
-| MismatchedInputException | Hình dạng input không phù hợp target, ví dụ object vào int |
-| JsonMappingException | Lỗi databinding tổng quát, thường có path đến property |
-| StreamConstraintsException | Vượt giới hạn đọc như độ dài number/token hoặc nesting |
+| JsonParseException | Invalid JSON syntax or invalid token |
+| InputCoercionException | Parser cannot convert token to requested type or value is out of range |
+| InvalidFormatException | Value cannot convert to target format, e.g. non-numeric string |
+| MismatchedInputException | Input shape does not fit target, e.g. object into `int` |
+| JsonMappingException | General databinding error, usually carrying a property path |
+| StreamConstraintsException | Exceeded read limits such as number/token length or nesting depth |
 
-Không nên phụ thuộc vào exact exception class nếu cùng một hợp đồng được đọc qua nhiều API. Hãy xác định lỗi ở cấp ứng dụng: malformed JSON, wrong JSON type, numeric overflow, precision/scale violation hay business range violation.
+Do not depend on an exact exception class if the same contract is read through multiple APIs. Classify errors at the application level: malformed JSON, wrong JSON type, numeric overflow, precision/scale violation, or business range violation.
 
-### 17.1. Đọc path của lỗi
+### 17.1. Reading the error path
 
-JsonMappingException thường mang thông tin đường dẫn đến property gây lỗi. Có thể lấy:
+`JsonMappingException` typically carries path information pointing to the failing property. Retrieve it:
 
 ~~~java
 catch (JsonMappingException ex) {
@@ -825,7 +825,7 @@ catch (JsonMappingException ex) {
 }
 ~~~
 
-Không nên trả stack trace hoặc toàn bộ payload cho client. API response nên có mã lỗi và đường dẫn field có thể hiểu được, ví dụ:
+Do not return stack traces or entire payloads to clients. API responses should provide an error code and an understandable field path, such as:
 
 ~~~json
 {
@@ -835,11 +835,11 @@ Không nên trả stack trace hoặc toàn bộ payload cho client. API response
 }
 ~~~
 
-Thông báo nên mô tả yêu cầu schema, không cần tiết lộ chi tiết nội bộ của Jackson.
+The message should describe schema requirements without exposing Jackson internals.
 
-## 18. Tách binding, range validation và business validation
+## 18. Separating binding, range validation, and business validation
 
-Một pipeline rõ ràng:
+A clear pipeline:
 
 ~~~text
 JSON parsing
@@ -860,7 +860,7 @@ Business validation
 Domain operation
 ~~~
 
-Ví dụ DTO:
+DTO example:
 
 ~~~java
 public record TransferRequest(
@@ -877,37 +877,37 @@ public record TransferRequest(
 ) {}
 ~~~
 
-Sau khi Jackson binding thành công, Bean Validation kiểm tra null, precision/scale và range theo annotation.
+Once Jackson binding succeeds, Bean Validation checks nullability, precision/scale, and range via annotations.
 
-Lưu ý:
+Notes:
 
-- @Digits không thay thế parser range; giá trị phải được binding thành BigDecimal trước.
-- @Min/@Max kiểm tra giá trị sau binding.
-- Bean Validation không quyết định có chấp nhận string number hay float-to-int hay không.
-- Business validation có thể kiểm tra quan hệ giữa nhiều field hoặc giới hạn theo tài khoản.
-- Nếu DTO dùng primitive, @NotNull không thể phát hiện JSON null đã trở thành 0; chọn wrapper khi cần semantics null.
+- `@Digits` does not replace parser range; the value must bind to `BigDecimal` first.
+- `@Min`/`@Max` check values after binding.
+- Bean Validation does not control whether numeric strings or float-to-int conversions are accepted.
+- Business validation can check relationships across multiple fields or account-specific limits.
+- If the DTO uses primitives, `@NotNull` cannot detect JSON `null` that became `0`; choose wrappers when null semantics are needed.
 
-## 19. Thiết kế DTO theo miền giá trị
+## 19. Designing DTOs around value domains
 
-| Field | Kiểu thường phù hợp | Lý do |
+| Field | Usually suitable type | Reason |
 |---|---|---|
-| Số lượng sản phẩm nhỏ | int hoặc Integer | Miền nhỏ, dùng phép tính nguyên |
-| Tổng số bản ghi rất lớn | long | Bộ đếm 64-bit |
-| Sequence vượt 64-bit | BigInteger | Không giới hạn 64-bit |
-| Giá tiền | BigDecimal | Decimal chính xác và scale rõ |
-| Tỷ lệ phần trăm | BigDecimal | Cần precision/scale theo hợp đồng |
-| Điểm đo gần đúng | double | Sai số floating-point chấp nhận được |
-| Mã tài khoản có số 0 đầu | String | Identifier, không phải đại lượng |
-| ID lớn gửi cho JavaScript | String có thể phù hợp | Tránh mất integer precision ở client |
-| Boolean trạng thái | boolean/Boolean | Không nên thay bằng 0/1 nếu không có contract |
+| Small product quantity | `int` or `Integer` | Small range, integer arithmetic |
+| Very large total record count | `long` | 64-bit counter |
+| Sequence exceeding 64-bit | `BigInteger` | Beyond 64-bit bounds |
+| Monetary amount | `BigDecimal` | Exact decimal and explicit scale |
+| Percentage rate | `BigDecimal` | Needs contract-defined precision/scale |
+| Approximate measurement | `double` | Floating-point approximation acceptable |
+| Account number with leading zeros | `String` | Identifier, not a numeric quantity |
+| Large ID sent to JavaScript | `String` may fit | Avoids integer precision loss on the client |
+| Status boolean | `boolean`/`Boolean` | Do not replace with 0/1 without a contract |
 
-Đừng chọn Long chỉ vì nó lớn hơn Integer. Nếu giá trị là mã định danh, dùng String có thể đúng semantics hơn. Đừng chọn BigDecimal cho số đếm nếu domain yêu cầu số nguyên; dùng BigInteger khi cần số nguyên rất lớn.
+Do not pick `Long` simply because it is larger than `Integer`. If a value is an identifier, `String` may reflect its semantics better. Do not pick `BigDecimal` for counts when the domain expects integers; use `BigInteger` when huge integers are required.
 
-## 20. Kiểm thử overflow và kiểu không tương thích
+## 20. Testing overflow and incompatible types
 
-Test nên bao phủ boundary và các dạng input bị từ chối. Đừng chỉ test một số bình thường.
+Tests should cover boundaries and rejected input shapes, not just one ordinary number.
 
-### 20.1. Boundary của int
+### 20.1. int boundaries
 
 ~~~java
 @Test
@@ -927,7 +927,7 @@ void acceptsIntegerBoundaries() throws Exception {
 }
 ~~~
 
-### 20.2. Từ chối overflow
+### 20.2. Rejecting overflow
 
 ~~~java
 @Test
@@ -941,9 +941,9 @@ void rejectsIntegerOverflow() {
 }
 ~~~
 
-Test này xác nhận input vượt miền int không được âm thầm wrap. Tùy phiên bản và đường binding, exception cụ thể có thể là subclass khác của JsonProcessingException; chọn assertion theo hợp đồng lỗi của ứng dụng nếu cần ổn định giữa các phiên bản.
+This test verifies that values outside `int` range do not silently wrap. Depending on version and binding path, the exact exception may be a different subclass of `JsonProcessingException`; choose assertions matching your application's error contract if stability across versions is needed.
 
-### 20.3. Từ chối float cho integer
+### 20.3. Rejecting float for integer when strict
 
 ~~~java
 @Test
@@ -958,7 +958,7 @@ void rejectsFloatingPointForIntegerWhenStrict() {
 }
 ~~~
 
-### 20.4. Từ chối string number khi strict
+### 20.4. Rejecting numeric strings when strict
 
 ~~~java
 @Test
@@ -977,7 +977,7 @@ void rejectsStringNumberWhenStrict() {
 }
 ~~~
 
-### 20.5. Giữ precision với BigDecimal
+### 20.5. Preserving precision with BigDecimal
 
 ~~~java
 @Test
@@ -991,9 +991,9 @@ void readsDecimalWithoutDoubleConversion() throws Exception {
 }
 ~~~
 
-Test này giả định DTO khai báo BigDecimal và mapper đọc trực tiếp JSON number vào target đó.
+This test assumes the DTO declares `BigDecimal` and the mapper reads the JSON number directly into that target.
 
-### 20.6. Kiểm tra exact integer conversion
+### 20.6. Checking exact integer conversion
 
 ~~~java
 @Test
@@ -1004,30 +1004,30 @@ void rejectsFractionalBigDecimalAsInteger() {
 }
 ~~~
 
-### 20.7. Ma trận test đề xuất
+### 20.7. Recommended test matrix
 
-| Target | JSON input | Kết quả mong muốn theo strict contract |
+| Target | JSON input | Expected result under strict contract |
 |---|---|---|
-| int | 2147483647 | Chấp nhận |
-| int | 2147483648 | Từ chối overflow |
-| int | -2147483648 | Chấp nhận |
-| int | -2147483649 | Từ chối overflow |
-| int | 5.0 | Từ chối nếu chỉ nhận integer token |
-| int | "5" | Từ chối nếu không cho string coercion |
-| int | true | Từ chối |
-| int | null | Theo null/primitive policy |
-| long | 9223372036854775807 | Chấp nhận |
-| long | 9223372036854775808 | Từ chối |
-| BigInteger | Số nguyên rất lớn | Chấp nhận trong giới hạn token/tài nguyên |
-| BigDecimal | 0.10 | Giữ decimal theo target BigDecimal |
-| BigDecimal | Số vượt precision/scale contract | Binding có thể thành công, validation từ chối |
-| double | 0.1 | Chấp nhận gần đúng theo floating-point semantics |
-| double | Số vượt miền hữu hạn | Từ chối hoặc xử lý theo policy rõ |
-| String ID | "000123" | Giữ số 0 đầu |
+| int | `2147483647` | Accept |
+| int | `2147483648` | Reject overflow |
+| int | `-2147483648` | Accept |
+| int | `-2147483649` | Reject overflow |
+| int | `5.0` | Reject if only integer tokens are accepted |
+| int | `"5"` | Reject if string coercion is disallowed |
+| int | `true` | Reject |
+| int | `null` | Per null/primitive policy |
+| long | `9223372036854775807` | Accept |
+| long | `9223372036854775808` | Reject |
+| BigInteger | Very large integer | Accept within token/resource limits |
+| BigDecimal | `0.10` | Preserve decimal per `BigDecimal` target |
+| BigDecimal | Number exceeding contract precision/scale | Binding may succeed, validation rejects |
+| double | `0.1` | Accept approximately per floating-point semantics |
+| double | Number exceeding finite range | Reject or handle per explicit policy |
+| String ID | `"000123"` | Preserve leading zeros |
 
-## 21. Test untyped numeric behavior
+## 21. Testing untyped numeric behavior
 
-Nếu ứng dụng đọc vào Map<String, Object>, hãy test kiểu runtime được tạo:
+If the application reads into `Map<String, Object>`, test the runtime types produced:
 
 ~~~java
 @Test
@@ -1052,58 +1052,57 @@ void usesBigNumberTypesForUntypedValues() throws Exception {
 }
 ~~~
 
-Đây là test cho untyped numeric mapping. Nếu DTO khai báo BigInteger/BigDecimal rõ ràng, không cần feature này để có target type tương ứng.
+This tests untyped numeric mapping. If a DTO explicitly declares `BigInteger`/`BigDecimal`, these features are not needed to get those target types.
 
-## 22. Những lỗi thường gặp
+## 22. Common pitfalls
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Pitfall | Cause | Resolution |
 |---|---|---|
-| int bị overflow | Chọn kiểu đích quá hẹp | Dùng long/BigInteger hoặc từ chối input |
-| Phép cast long sang int tạo số khác | Narrowing conversion không kiểm tra range | Dùng exact conversion hoặc compare min/max |
-| 5.8 thành 5 | Cho phép float-to-int coercion | Tắt ACCEPT_FLOAT_AS_INT hoặc cấu hình Fail |
-| "5" được nhận như số | String-to-number coercion | Cấu hình CoercionConfig theo contract |
-| Tiền bị sai số | Dùng double/float | Dùng BigDecimal |
-| BigDecimal bị làm tròn âm thầm | Gọi setScale với rounding mode | Dùng UNNECESSARY hoặc validation |
-| ID lớn bị client JavaScript đổi giá trị | Number vượt safe integer range | Gửi ID dưới dạng string |
-| Số trong Map có kiểu runtime không ổn định | Đọc vào Object/Number | Dùng DTO hoặc cấu hình USE_BIG_INTEGER/USE_BIG_DECIMAL |
-| null biến thành 0 | Primitive null policy | Dùng wrapper hoặc FAIL_ON_NULL_FOR_PRIMITIVES |
-| Object vào field int | JSON shape không tương thích | Sửa schema hoặc custom deserializer có chủ đích |
-| Payload số cực dài gây tốn tài nguyên | Không giới hạn number token | Dùng StreamReadConstraints và giới hạn request |
-| Validation không chạy | Chỉ deserialize mà không gọi validator | Kích hoạt Bean Validation sau binding |
-| Bắt mọi exception rồi trả 0 | Che giấu dữ liệu sai | Trả lỗi có field path và nguyên nhân rõ |
+| `int` overflows | Target type chosen too narrow | Use `long`/`BigInteger` or reject input |
+| Casting `long` to `int` produces another number | Narrowing conversion without range check | Use exact conversion or compare min/max |
+| `5.8` becomes `5` | Float-to-int coercion permitted | Disable `ACCEPT_FLOAT_AS_INT` or configure `Fail` |
+| `"5"` accepted as a number | String-to-number coercion | Configure `CoercionConfig` per contract |
+| Monetary rounding errors | Using `double`/`float` | Use `BigDecimal` |
+| `BigDecimal` silently rounded | Calling `setScale` with a rounding mode | Use `UNNECESSARY` or validation |
+| Large IDs altered by JavaScript clients | Number exceeds safe integer range | Send IDs as strings |
+| Unstable runtime number types in `Map` | Reading into `Object`/`Number` | Use DTOs or configure `USE_BIG_INTEGER`/`USE_BIG_DECIMAL` |
+| `null` becomes `0` | Primitive null policy | Use wrappers or `FAIL_ON_NULL_FOR_PRIMITIVES` |
+| Object sent for `int` field | Incompatible JSON shape | Fix schema or intentional custom deserializer |
+| Huge numeric payloads exhaust resources | Unbounded number tokens | Use `StreamReadConstraints` and request limits |
+| Validation does not run | Deserialized without invoking validator | Run Bean Validation after binding |
+| Catching all exceptions and returning `0` | Hides invalid data | Return error with field path and clear cause |
 
-## 23. Quy trình xử lý số và kiểu dữ liệu không tương thích
+## 23. Workflow for handling out-of-range numbers and incompatible types
 
-1. Xác định semantics field: đại lượng, số đếm, tiền hay identifier.
-2. Chọn kiểu Java có miền giá trị và precision phù hợp.
-3. Quy định JSON shape: integer token, number, string hoặc object.
-4. Quy định có cho phép string-to-number và float-to-int coercion không.
-5. Cấu hình CoercionConfig và các DeserializationFeature cần thiết.
-6. Với số lớn, dùng long/BigInteger; với decimal chính xác, dùng BigDecimal.
-7. Kiểm tra range và precision/scale trước khi thực hiện nghiệp vụ.
-8. Phân biệt binding error với validation error.
-9. Giới hạn độ dài number token và kích thước request.
-10. Chuẩn hóa lỗi thành mã/field path dễ hiểu cho client.
-11. Test min/max, overflow, underflow, fractional, string, null và sai JSON shape.
-12. Test cả DTO có kiểu rõ và untyped Map nếu ứng dụng sử dụng.
-13. Khi nâng Jackson hoặc thay mapper configuration, chạy lại contract fixtures.
+1. Identify field semantics: quantity, count, money, or identifier.
+2. Choose a Java type with appropriate range and precision.
+3. Specify the JSON shape: integer token, number, string, or object.
+4. Decide whether string-to-number and float-to-int coercions are permitted.
+5. Configure `CoercionConfig` and needed `DeserializationFeature` flags.
+6. Use `long`/`BigInteger` for large integers and `BigDecimal` for exact decimals.
+7. Validate range and precision/scale before business processing.
+8. Distinguish binding errors from validation errors.
+9. Cap number token length and request size.
+10. Normalize errors into clear error codes and field paths for clients.
+11. Test min/max, overflow, underflow, fractional values, strings, nulls, and wrong JSON shapes.
+12. Test both strongly typed DTOs and untyped `Map`s if the application uses them.
+13. When upgrading Jackson or changing mapper configuration, re-run contract fixtures.
 
-## 24. Nguyên tắc nên giữ
+## 24. Principles to follow
 
-- Không dùng kiểu số hẹp hơn miền dữ liệu của hợp đồng.
-- Jackson không nên âm thầm wrap giá trị vượt miền target.
-- Dùng BigInteger cho integer vượt long và BigDecimal cho decimal cần chính xác.
-- Không dùng double cho tiền hoặc dữ liệu cần so sánh decimal chính xác.
-- Phân biệt 5, 5.0 và "5" theo contract dù chúng có thể biểu diễn giá trị gần nhau.
-- Tắt ACCEPT_FLOAT_AS_INT nếu field integer không được nhận float.
-- Dùng CoercionConfig để quy định rõ string, empty string và input shape khác.
-- Dùng USE_BIG_INTEGER_FOR_INTS/USE_BIG_DECIMAL_FOR_FLOATS cho untyped numeric data khi cần.
-- Kiểm tra range, precision và scale ở tầng phù hợp.
-- Dùng String cho identifier nếu phép tính số không có ý nghĩa hoặc cần giữ số 0 đầu.
-- Cân nhắc JavaScript safe integer limit khi phát hành ID lớn dưới dạng JSON number.
-- Giới hạn độ dài number token và tổng payload.
-- Phân biệt lỗi parse, coercion, overflow và validation.
-- Kiểm thử boundary values và payload sai kiểu như một phần hợp đồng API.
+- Never use a numeric type narrower than the contract's value domain.
+- Jackson should not silently wrap values exceeding the target's range.
+- Use `BigInteger` for integers exceeding `long` and `BigDecimal` for decimals requiring exactness.
+- Do not use `double` for money or data needing exact decimal comparisons.
+- Distinguish `5`, `5.0`, and `"5"` per contract even though they represent close or equal values.
+- Disable `ACCEPT_FLOAT_AS_INT` if integer fields must not accept floats.
+- Use `CoercionConfig` to state rules explicitly for strings, empty strings, and other input shapes.
+- Use `USE_BIG_INTEGER_FOR_INTS`/`USE_BIG_DECIMAL_FOR_FLOATS` for untyped numeric data when needed.
+- Check range, precision, and scale at the appropriate layer.
+- Use `String` for identifiers when arithmetic has no meaning or leading zeros must be preserved.
+- Consider JavaScript's safe integer limit when exposing large IDs as JSON numbers.
+- Cap number token length and total payload size.
+- Distinguish parse, coercion, overflow, and validation errors.
+- Test boundary values and wrong-type payloads as part of the API contract.
 
-Xử lý số vượt giới hạn và kiểu không tương thích cần phối hợp giữa kiểu Java, Jackson coercion policy và validation nghiệp vụ. Kiểu đích phải đủ rộng để biểu diễn dữ liệu hợp lệ; input sai shape hoặc vượt range phải bị từ chối theo quy tắc công bố; số thập phân cần chính xác phải dùng BigDecimal. Khi kiểm thử cả boundary, precision, string coercion và payload sai kiểu, ứng dụng sẽ tránh được việc âm thầm đổi ý nghĩa dữ liệu trong quá trình deserialize.
-
+Handling out-of-range numbers and incompatible types requires coordinating Java types, Jackson coercion policies, and business validation. Target types must be wide enough to represent valid data; invalid shapes or out-of-range inputs must be rejected per published rules; exact decimals must use `BigDecimal`. Testing boundaries, precision, string coercion, and mismatched payloads prevents data meaning from silently changing during deserialization.

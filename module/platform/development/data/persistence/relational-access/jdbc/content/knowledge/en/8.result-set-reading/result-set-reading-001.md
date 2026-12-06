@@ -1,65 +1,65 @@
-# Mô hình con trỏ và vị trí trước bản ghi đầu tiên
+# The Cursor Model and the Before-First Position
 
-## 1. `ResultSet` đại diện cho điều gì?
+## 1. What Does `ResultSet` Represent?
 
-Trong **JDBC (Java Database Connectivity)**, API dùng để truy cập cơ sở dữ liệu quan hệ từ Java, `java.sql.ResultSet` biểu diễn kết quả dạng bảng của một truy vấn SQL. Mỗi hàng là một bản ghi (row), mỗi cột chứa một giá trị có thể đọc bằng các phương thức như `getLong`, `getString` hoặc `getTimestamp`.
+In **JDBC (Java Database Connectivity)**, the API used to access relational databases from Java, `java.sql.ResultSet` represents the tabular result of an SQL query. Each row is a record, and each column holds a value that can be read using methods such as `getLong`, `getString`, or `getTimestamp`.
 
-Điểm quan trọng nhất: **`ResultSet` có con trỏ (cursor) chỉ vị trí hàng hiện tại**. Khi gọi một phương thức `getXxx(...)`, JDBC đọc giá trị ở **hàng mà con trỏ đang đứng**. `ResultSet` không hoạt động như `List` để có thể truy cập trực tiếp hàng đầu tiên bằng chỉ số `0`.
+The most important point: **`ResultSet` has a cursor pointing to the current row position**. When you call a `getXxx(...)` method, JDBC reads the value at the **row where the cursor is currently positioned**. `ResultSet` does not work like a `List` where you can directly access the first row using index `0`.
 
-Ngay sau khi `executeQuery()` trả về một `ResultSet` mới, con trỏ ở vị trí **trước hàng đầu tiên** (*before first*), dù truy vấn có trả về hàng hay không. Vì vậy, cần gọi `next()` thành công trước khi đọc dữ liệu hàng.
+Immediately after `executeQuery()` returns a new `ResultSet`, the cursor is positioned **before the first row** (*before first*), regardless of whether the query returns any rows. Therefore, `next()` must be called successfully before reading row data.
 
-## 2. Hình dung các vị trí của con trỏ
+## 2. Visualizing Cursor Positions
 
-Giả sử truy vấn `SELECT id, full_name FROM customers ORDER BY id` trả về ba hàng:
+Suppose the query `SELECT id, full_name FROM customers ORDER BY id` returns three rows:
 
 ```text
-                    ResultSet (3 hàng)
+                    ResultSet (3 rows)
 
-  BEFORE FIRST      Hàng 1       Hàng 2       Hàng 3       AFTER LAST
+  BEFORE FIRST      Row 1        Row 2        Row 3       AFTER LAST
        ●       ---> [id=11] ---> [id=12] ---> [id=13] --->     ●
-   (ban đầu)           ^
+   (initial)           ^
                        |
-              next() lần thứ nhất
+                 1st call to next()
 ```
 
-`BEFORE FIRST` và `AFTER LAST` là **hai vị trí biên**, không phải hai hàng dữ liệu. Không có giá trị cột hợp lệ để lấy tại các vị trí này.
+`BEFORE FIRST` and `AFTER LAST` are **two boundary positions**, not two data rows. There are no valid column values to retrieve at these positions.
 
-| Vị trí | Có hàng hiện tại để đọc? | Kết quả của thao tác tiếp theo |
+| Position | Is there a current row to read? | Result of the next operation |
 |---|---|---|
-| Trước hàng đầu tiên (*before first*) | Không | `next()` trả về `true` và chuyển đến hàng 1, nếu có |
-| Tại một hàng hợp lệ | Có | `getXxx(...)` đọc giá trị cột của hàng đó; `next()` thử chuyển sang hàng kế |
-| Sau hàng cuối (*after last*) | Không | Lượt `next()` đưa con trỏ vượt hàng cuối trả về `false` |
+| Before the first row (*before first*) | No | `next()` returns `true` and moves to row 1, if one exists |
+| At a valid row | Yes | `getXxx(...)` reads column values of that row; `next()` attempts to move to the next row |
+| After the last row (*after last*) | No | The `next()` call that moves the cursor past the last row returns `false` |
 
-Phân biệt **số thứ tự hàng** và **số thứ tự cột**: cả vị trí hàng của `getRow()` (khi đang ở hàng hợp lệ) lẫn chỉ số cột của `getXxx(int columnIndex)` đều bắt đầu từ **1**. Giá trị `0` của `getRow()` chỉ ra rằng không có số hàng hiện tại, chẳng hạn khi ở trước hàng đầu hoặc sau hàng cuối.
+Distinguish between **row number** and **column index**: both the row position of `getRow()` (when on a valid row) and the column index of `getXxx(int columnIndex)` start at **1**. A value of `0` from `getRow()` indicates that there is no current row number, such as when positioned before the first row or after the last row.
 
-## 3. `next()` là thao tác đưa con trỏ đến hàng có thể đọc
+## 3. `next()` Moves the Cursor to a Readable Row
 
-Phương thức `boolean next()` thử di chuyển con trỏ **tiến một hàng**:
+The `boolean next()` method attempts to move the cursor **forward one row**:
 
-- Trả về `true`: đã đến một hàng dữ liệu hợp lệ; lúc này có thể gọi `getXxx(...)`.
-- Trả về `false`: không còn hàng kế tiếp; không được tiếp tục đọc cột như thể vẫn đứng ở hàng vừa duyệt.
-- Có thể ném `SQLException` nếu xảy ra lỗi truy cập dữ liệu.
+- Returns `true`: reached a valid data row; `getXxx(...)` can now be called.
+- Returns `false`: no more rows remain; you must not continue reading columns as if still positioned on the previously traversed row.
+- May throw `SQLException` if a data access error occurs.
 
-Với kết quả ba hàng, các lần gọi được hiểu như sau:
+For a three-row result, the calls work as follows:
 
-| Lần gọi | Giá trị trả về | Vị trí sau lời gọi | Có thể gọi `getString("full_name")`? |
+| Call | Return value | Position after call | Can call `getString("full_name")`? |
 |---|---|---|---|
-| Trước khi gọi `next()` | — | Trước hàng 1 | Không |
-| `next()` lần 1 | `true` | Hàng 1 | Có |
-| `next()` lần 2 | `true` | Hàng 2 | Có |
-| `next()` lần 3 | `true` | Hàng 3 | Có |
-| `next()` lần 4 | `false` | Sau hàng cuối | Không |
+| Before calling `next()` | — | Before row 1 | No |
+| 1st `next()` | `true` | Row 1 | Yes |
+| 2nd `next()` | `true` | Row 2 | Yes |
+| 3rd `next()` | `true` | Row 3 | Yes |
+| 4th `next()` | `false` | After the last row | No |
 
-Không nên gọi `getString`, `getInt` hoặc các getter khác trước khi `next()` trả về `true`. Ví dụ sau sai vì con trỏ **chưa đứng ở hàng dữ liệu**:
+Do not call `getString`, `getInt`, or other getters before `next()` returns `true`. The following example is wrong because the cursor is **not yet positioned on a data row**:
 
 ```java
 try (ResultSet rs = statement.executeQuery()) {
-    // SAI: rs vẫn ở vị trí trước hàng đầu tiên.
+    // WRONG: rs is still positioned before the first row.
     String name = rs.getString("full_name");
 }
 ```
 
-Một trình điều khiển JDBC tuân thủ hợp đồng sẽ báo `SQLException` khi cố đọc cột ở vị trí con trỏ không hợp lệ. Cách đúng là kiểm tra kết quả của `next()` trước:
+A compliant JDBC driver will throw `SQLException` when attempting to read a column at an invalid cursor position. The correct way is to check the result of `next()` first:
 
 ```java
 try (ResultSet rs = statement.executeQuery()) {
@@ -67,16 +67,16 @@ try (ResultSet rs = statement.executeQuery()) {
         String name = rs.getString("full_name");
         System.out.println(name);
     } else {
-        System.out.println("Truy vấn không trả về bản ghi nào.");
+        System.out.println("The query returned no records.");
     }
 }
 ```
 
-Ở hai ví dụ này, `statement` được hiểu là một `PreparedStatement` đã tạo từ trước và còn mở.
+In both examples, `statement` is assumed to be a previously created and still-open `PreparedStatement`.
 
-## 4. Mẫu duyệt tất cả hàng bằng `while (rs.next())`
+## 4. Iterating All Rows with `while (rs.next())`
 
-Đây là cách đọc `ResultSet` phổ biến và phù hợp với kiểu kết quả chỉ được phép đi tới. Ví dụ dưới đây giả định chương trình đã có một đối tượng `javax.sql.DataSource` tên là `dataSource` và bảng `customers(id, full_name)`:
+This is the most common pattern for reading a `ResultSet` and fits forward-only result sets. The example below assumes the program already has a `javax.sql.DataSource` object named `dataSource` and a `customers(id, full_name)` table:
 
 ```java
 import java.sql.Connection;
@@ -109,7 +109,7 @@ public class CustomerReader {
 }
 ```
 
-Với dữ liệu mẫu `(11, "An")`, `(12, "Bình")`, `(13, "Chi")`, kết quả in ra là:
+With sample data `(11, "An")`, `(12, "Bình")`, `(13, "Chi")`, the output is:
 
 ```text
 11 - An
@@ -117,20 +117,20 @@ Với dữ liệu mẫu `(11, "An")`, `(12, "Bình")`, `(13, "Chi")`, kết qu�
 13 - Chi
 ```
 
-Diễn biến của mỗi vòng lặp:
+How each iteration proceeds:
 
-1. **Điều kiện `rs.next()` chạy trước thân vòng lặp.** Lần đầu tiên, nó đưa con trỏ từ *before first* đến hàng 1.
-2. Khi `next()` trả về `true`, thân vòng lặp đọc các cột của đúng hàng hiện tại.
-3. Vòng lặp tiếp tục: `next()` chuyển sang hàng 2, rồi hàng 3.
-4. Khi hết hàng, `next()` trả về `false`; thân vòng lặp không chạy nữa.
+1. **The `rs.next()` condition runs before the loop body.** On the first call, it moves the cursor from *before first* to row 1.
+2. When `next()` returns `true`, the loop body reads the columns of that exact current row.
+3. The loop continues: `next()` moves to row 2, then row 3.
+4. When no rows remain, `next()` returns `false`; the loop body no longer runs.
 
-Trong ví dụ, `ORDER BY id` xác định thứ tự xuất ra. **Con trỏ tuần tự đọc theo thứ tự kết quả SQL trả về**; nếu bỏ `ORDER BY`, không nên mặc định rằng cơ sở dữ liệu sẽ luôn trả các hàng theo thứ tự `id`.
+In the example, `ORDER BY id` determines the output order. **The cursor sequentially reads in the order returned by the SQL result**; if `ORDER BY` is omitted, do not assume the database will always return rows ordered by `id`.
 
-`try-with-resources` đóng `ResultSet`, `PreparedStatement` và `Connection` khi rời khối, kể cả lúc có ngoại lệ. Việc đóng tài nguyên quan trọng vì `ResultSet` thường gắn với statement và tài nguyên của trình điều khiển/cơ sở dữ liệu.
+`try-with-resources` closes `ResultSet`, `PreparedStatement`, and `Connection` when leaving the block, even if an exception occurs. Closing resources is important because `ResultSet` is typically tied to the statement and driver/database resources.
 
-## 5. Kết quả rỗng: không bao giờ xuất hiện hàng hợp lệ
+## 5. Empty Results: A Valid Row Never Appears
 
-Giả sử truy vấn có điều kiện `WHERE id = ?`, nhưng không có khách hàng trùng `id`:
+Suppose a query has a `WHERE id = ?` condition, but no customer matches `id`:
 
 ```java
 String sql = "SELECT id, full_name FROM customers WHERE id = ?";
@@ -140,51 +140,51 @@ try (PreparedStatement statement = connection.prepareStatement(sql)) {
 
     try (ResultSet rs = statement.executeQuery()) {
         if (!rs.next()) {
-            System.out.println("Không tìm thấy khách hàng.");
+            System.out.println("Customer not found.");
         }
     }
 }
 ```
 
-Với `ResultSet` rỗng, **lần gọi `next()` đầu tiên trả về `false`**. Không có bất kỳ thời điểm nào mà các getter được phép đọc một hàng. Đây là lý do nên dùng trực tiếp giá trị boolean của `next()` để quyết định có dữ liệu hay không, thay vì cố đọc một cột rồi bắt ngoại lệ.
+With an empty `ResultSet`, **the first call to `next()` returns `false`**. There is never any point at which getters are allowed to read a row. This is why you should use the boolean return value of `next()` directly to decide whether data exists, rather than trying to read a column and catching an exception.
 
-Hai phương thức kiểm tra vị trí biên có một chi tiết dễ nhầm:
+Two boundary-checking methods have an easily misunderstood detail:
 
-| Trạng thái kết quả | `isBeforeFirst()` | `isAfterLast()` |
+| Result state | `isBeforeFirst()` | `isAfterLast()` |
 |---|---|---|
-| Có ít nhất một hàng; con trỏ vừa khởi tạo | `true` | `false` |
-| Có ít nhất một hàng; đã gọi `next()` đến khi trả `false` | `false` | `true` |
-| **Không có hàng** | **`false`** | **`false`** |
+| At least one row; cursor just initialized | `true` | `false` |
+| At least one row; `next()` called until returning `false` | `false` | `true` |
+| **No rows** | **`false`** | **`false`** |
 
-Như vậy, **`isBeforeFirst() == false` không chứng minh đã đọc hàng đầu tiên**, và **`isAfterLast() == false` không chứng minh kết quả có dữ liệu**. `getRow() == 0` cũng không cho biết kết quả rỗng hay chỉ là con trỏ đang ở ngoài các hàng hợp lệ. Ngoài ra, khả năng hỗ trợ các thao tác kiểm tra vị trí trên `ResultSet` kiểu `TYPE_FORWARD_ONLY` có thể phụ thuộc trình điều khiển; cấu trúc vòng lặp `next()` không cần dựa vào chúng.
+Thus, **`isBeforeFirst() == false` does not prove that the first row was read**, and **`isAfterLast() == false` does not prove that the result has data**. `getRow() == 0` also does not tell whether the result is empty or the cursor is simply outside valid rows. Furthermore, support for position-checking operations on a `TYPE_FORWARD_ONLY` `ResultSet` may depend on the driver; the `next()` loop pattern does not need to rely on them.
 
-## 6. Đọc một hàng hay nhiều hàng: chọn cấu trúc phù hợp
+## 6. Reading One Row or Multiple Rows: Choosing the Right Construct
 
-Nếu chỉ cần **hàng đầu tiên** (ví dụ tìm một bản ghi theo khóa chính), dùng `if (rs.next())`:
+If you only need the **first row** (for example, finding a record by primary key), use `if (rs.next())`:
 
 ```java
 try (ResultSet rs = statement.executeQuery()) {
     if (rs.next()) {
-        System.out.println("Khách hàng đầu tiên: " + rs.getString("full_name"));
+        System.out.println("First customer: " + rs.getString("full_name"));
     }
 }
 ```
 
-Nếu cần **tất cả hàng**, dùng `while (rs.next())`. Một lỗi thường gặp là gọi `next()` để kiểm tra trước, rồi lại mở vòng `while (rs.next())`:
+If you need **all rows**, use `while (rs.next())`. A common mistake is calling `next()` to check first, then opening a `while (rs.next())` loop:
 
 ```java
 try (ResultSet rs = statement.executeQuery()) {
     if (rs.next()) {
-        // Lúc này con trỏ ĐÃ ở hàng 1.
+        // At this point the cursor is ALREADY on row 1.
         while (rs.next()) {
-            // SAI: bắt đầu từ hàng 2, bỏ mất hàng 1.
+            // WRONG: starts from row 2, skipping row 1.
             System.out.println(rs.getString("full_name"));
         }
     }
 }
 ```
 
-Nếu phải vừa kiểm tra có dữ liệu vừa xử lý **toàn bộ** các hàng, có thể dùng `do ... while` sau lần `next()` đầu:
+If you must both check whether data exists and process **all** rows, you can use `do ... while` after the first `next()`:
 
 ```java
 try (ResultSet rs = statement.executeQuery()) {
@@ -193,18 +193,18 @@ try (ResultSet rs = statement.executeQuery()) {
             System.out.println(rs.getString("full_name"));
         } while (rs.next());
     } else {
-        System.out.println("Danh sách rỗng.");
+        System.out.println("The list is empty.");
     }
 }
 ```
 
-Trong đa số trường hợp, `while (rs.next())` đơn giản hơn và ít gây nhầm lẫn hơn.
+In most cases, `while (rs.next())` is simpler and less error-prone.
 
-## 7. `TYPE_FORWARD_ONLY` và khả năng quay lại *before first*
+## 7. `TYPE_FORWARD_ONLY` and Returning to *before first*
 
-Với cách tạo `Statement`/`PreparedStatement` thông thường, kiểu `ResultSet` mặc định là `ResultSet.TYPE_FORWARD_ONLY`: con trỏ tiến về phía trước bằng `next()`. **Đừng giả định có thể quay lại hàng đầu hoặc duyệt lần thứ hai** sau khi đã đọc hết.
+With standard `Statement`/`PreparedStatement` creation, the default `ResultSet` type is `ResultSet.TYPE_FORWARD_ONLY`: the cursor advances forward with `next()`. **Do not assume you can go back to the first row or iterate a second time** after reading through the end.
 
-JDBC còn định nghĩa các kiểu có thể cuộn (*scrollable*), chẳng hạn `TYPE_SCROLL_INSENSITIVE` và `TYPE_SCROLL_SENSITIVE`. Trên `ResultSet` hỗ trợ cuộn, `beforeFirst()` có thể đưa con trỏ về vị trí **trước hàng đầu tiên** để bắt đầu duyệt lại:
+JDBC also defines *scrollable* types, such as `TYPE_SCROLL_INSENSITIVE` and `TYPE_SCROLL_SENSITIVE`. On a `ResultSet` that supports scrolling, `beforeFirst()` can move the cursor back to **before the first row** to begin iterating again:
 
 ```java
 String sql = "SELECT id, full_name FROM customers ORDER BY id";
@@ -219,33 +219,33 @@ try (PreparedStatement statement = connection.prepareStatement(
         System.out.println(rs.getString("full_name"));
     }
 
-    rs.beforeFirst(); // Hợp lệ trên ResultSet cuộn hỗ trợ thao tác này.
+    rs.beforeFirst(); // Valid on a scrollable ResultSet that supports this operation.
 
     while (rs.next()) {
-        System.out.println("Đọc lại: " + rs.getString("full_name"));
+        System.out.println("Re-reading: " + rs.getString("full_name"));
     }
 }
 ```
 
-**Lưu ý về tính tương thích:** không phải mọi driver/cơ sở dữ liệu đều hỗ trợ tất cả kiểu cuộn. Có thể kiểm tra `connection.getMetaData().supportsResultSetType(ResultSet.TYPE_SCROLL_INSENSITIVE)` trước khi yêu cầu. Phương thức `beforeFirst()` không được dùng để tua lại một `TYPE_FORWARD_ONLY`; nếu kết quả rỗng thì gọi `beforeFirst()` trên tập kết quả cuộn cũng không tạo ra hàng dữ liệu nào.
+**Compatibility note:** not every driver/database supports all scroll types. You can check `connection.getMetaData().supportsResultSetType(ResultSet.TYPE_SCROLL_INSENSITIVE)` before requesting it. The `beforeFirst()` method must not be used to rewind a `TYPE_FORWARD_ONLY` result set; if the result is empty, calling `beforeFirst()` on a scrollable result set also produces no data rows.
 
-Chỉ nên chọn kết quả cuộn khi thực sự cần nhảy tới lui. Việc tải lại truy vấn hoặc giữ dữ liệu đã đọc trong một cấu trúc Java đôi khi phù hợp hơn, tùy dung lượng và yêu cầu ứng dụng.
+Only choose a scrollable result set when you genuinely need to jump back and forth. Re-executing the query or holding the read data in a Java structure is sometimes more appropriate, depending on data volume and application requirements.
 
-## 8. Những nhầm lẫn dễ dẫn đến lỗi
+## 8. Misconceptions That Easily Lead to Bugs
 
-| Nhầm lẫn | Hệ quả | Cách đúng |
+| Misconception | Consequence | Correct approach |
 |---|---|---|
-| `executeQuery()` tự đặt con trỏ ở hàng 1 | Gọi getter quá sớm, gặp `SQLException` | Gọi `next()` và kiểm tra `true` trước khi đọc |
-| `next()` chỉ *kiểm tra*, không di chuyển | Kiểm tra hai lần làm bỏ sót hàng | Nhớ rằng mỗi `next()` thành công đều tiến một hàng |
-| Hàng đầu tiên có số thứ tự `0` | Dùng sai ý nghĩa `getRow()`/chỉ số cột | Chỉ số hàng/cột JDBC bắt đầu từ `1` |
-| `next() == false` nhưng vẫn còn hàng hiện tại để lấy dữ liệu | Cố đọc sau khi đã vượt hàng cuối | Chỉ đọc trong nhánh `true` hoặc trong thân `while` |
-| `isBeforeFirst() == false` nghĩa là truy vấn có hàng | Kết luận sai với `ResultSet` rỗng | Dùng `next()` để kiểm tra sự tồn tại của hàng |
-| Có thể gọi `beforeFirst()` trên mọi `ResultSet` | Lỗi khi dùng kết quả chỉ đi tới | Chỉ sử dụng thao tác quay lại khi đã yêu cầu và được hỗ trợ kiểu cuộn |
-| Thứ tự hàng luôn giống thứ tự chèn dữ liệu | Kết quả thay đổi khi DB tối ưu truy vấn | Dùng `ORDER BY` nếu nghiệp vụ cần thứ tự ổn định |
+| `executeQuery()` automatically places the cursor on row 1 | Calling a getter too early, hitting `SQLException` | Call `next()` and check for `true` before reading |
+| `next()` only *checks*, without moving | Checking twice skips rows | Remember that every successful `next()` advances one row |
+| The first row has number `0` | Misusing `getRow()` / column index | JDBC row/column indices start at `1` |
+| `next() == false` still leaves a current row to read | Trying to read after passing the last row | Only read inside the `true` branch or inside the `while` body |
+| `isBeforeFirst() == false` means the query has rows | Drawing the wrong conclusion on an empty `ResultSet` | Use `next()` to check for row existence |
+| `beforeFirst()` can be called on any `ResultSet` | Error when using a forward-only result | Only use backward navigation when scrollable type was requested and is supported |
+| Row order always matches insertion order | Result changes when the DB optimizes the query | Use `ORDER BY` if business logic requires a stable order |
 
-## 9. Tự kiểm tra bằng cách lần theo con trỏ
+## 9. Self-Check by Tracing the Cursor
 
-Xét kết quả gồm hai hàng theo thứ tự `An`, `Bình`:
+Consider a result consisting of two rows in order `An`, `Bình`:
 
 ```java
 try (ResultSet rs = statement.executeQuery()) {
@@ -257,7 +257,7 @@ try (ResultSet rs = statement.executeQuery()) {
 }
 ```
 
-Nếu truy vấn thực sự trả về đúng hai hàng theo thứ tự trên, đầu ra là:
+If the query actually returns exactly two rows in that order, the output is:
 
 ```text
 true
@@ -267,6 +267,6 @@ Bình
 false
 ```
 
-Sau dòng `false`, con trỏ không còn đứng trên một hàng hợp lệ. Nếu kết quả **rỗng**, dòng `rs.next()` đầu tiên đã trả về `false`, và dòng `getString(...)` kế tiếp sẽ sai do không có hàng hiện tại. Ví dụ trên chủ đích chỉ minh họa diễn biến của con trỏ khi **biết chắc** có hai hàng; trong mã ứng dụng thực tế, luôn dùng `if` hoặc `while` để bảo vệ thao tác đọc.
+After the `false` line, the cursor is no longer positioned on a valid row. If the result is **empty**, the first `rs.next()` line already returns `false`, and the following `getString(...)` line will fail because there is no current row. The example above intentionally illustrates cursor progression when you **know for certain** there are two rows; in real application code, always use `if` or `while` to guard read operations.
 
-**Ghi nhớ:** trạng thái ban đầu của `ResultSet` là **trước hàng đầu tiên**; `next()` vừa **di chuyển** vừa **trả về thông tin có đến được một hàng hợp lệ hay không**. Đây là nguyên tắc nền tảng để đọc kết quả truy vấn quan hệ qua JDBC đúng cách, kể cả khi kết quả có một hàng, nhiều hàng hoặc không có hàng nào.
+**Key takeaway:** the initial state of a `ResultSet` is **before the first row**; `next()` both **moves the cursor** and **returns whether a valid row was reached**. This is the foundational principle for properly reading relational query results via JDBC, whether the result has one row, multiple rows, or no rows at all.

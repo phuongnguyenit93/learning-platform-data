@@ -1,8 +1,8 @@
-# Credentialed request và giới hạn dùng wildcard
+# Credentialed Requests and Wildcard Restrictions
 
-## 1. Credentialed CORS: vì sao cookie đúng nhưng JS bị chặn?
+## 1. Credentialed CORS: Why Are Cookies Valid Yet JS Blocked?
 
-SPA `https://app.example.test` gọi API `https://api.example.test` (khác origin):
+An SPA `https://app.example.test` calls an API `https://api.example.test` (cross-origin):
 
 ```javascript
 const res = await fetch("https://api.example.test/api/orders/o-42", {
@@ -11,7 +11,7 @@ const res = await fetch("https://api.example.test/api/orders/o-42", {
 const order = await res.json();
 ```
 
-Nếu API trả `Access-Control-Allow-Origin: *`, browser **chặn JavaScript đọc response** của request có credentials mode `include`, dù thêm `Access-Control-Allow-Credentials: true`. Server phải cho phép origin cụ thể:
+If the API returns `Access-Control-Allow-Origin: *`, the browser **blocks JavaScript from reading the response** of a request with credentials mode `include`, even if `Access-Control-Allow-Credentials: true` is added. The server must permit a specific origin:
 
 ```http
 HTTP/1.1 200 OK
@@ -23,25 +23,25 @@ Content-Type: application/json
 {"id":"o-42","status":"PAID"}
 ```
 
-**CORS không phải tường lửa:** request có thể đã đến server và gây side effect ngay cả khi JS bị chặn đọc. Authentication, authorization, CSRF và business validation vẫn phải thực thi.
+**CORS is not a firewall:** the request may already have reached the server and caused side effects even when JS is blocked from reading. Authentication, authorization, CSRF, and business validation must still execute.
 
-Bài thuộc chương **API trên trình duyệt** của module **INTEGRATION_API_REST** (resource/URI, HTTP methods/status, cache, idempotency, OpenAPI, bảo mật và Java/Spring tests). Bạn sẽ hiểu Fetch credentials, giới hạn wildcard, preflight, cookie, CSRF, Spring Security và cách kiểm thử thực.
+This lesson belongs to the **Browser APIs** chapter of the **INTEGRATION_API_REST** module (resources/URIs, HTTP methods/statuses, caching, idempotency, OpenAPI, security, and Java/Spring tests). You will learn Fetch credentials, wildcard restrictions, preflight, cookies, CSRF, Spring Security, and practical testing.
 
-## 2. Origin khác site
+## 2. Origin Differs from Site
 
-**Origin = scheme + hostname + port.** CORS dùng origin; cookie `SameSite` dựa trên *site* (scheme và registrable domain trong trình duyệt hiện đại).
+**Origin = scheme + hostname + port.** CORS uses origins; `SameSite` cookies rely on *site* (scheme and registrable domain in modern browsers).
 
-| Frontend → API | Cross-origin? |
+| Frontend → API | Cross-Origin? |
 |---|---|
-| `https://app.example.test` → chính nó | Không |
-| `https://app.example.test` → `https://api.example.test` | Có, **nhưng có thể same-site** |
-| `https://app.example.test` → `http://app.example.test` | Có, khác scheme |
-| `https://app.example.test` → `https://app.example.test:8443` | Có, khác port |
-| `https://app.example.test` → `https://api.partner.test` | Có, thường cross-site |
+| `https://app.example.test` → itself | No |
+| `https://app.example.test` → `https://api.example.test` | Yes, **yet potentially same-site** |
+| `https://app.example.test` → `http://app.example.test` | Yes, different scheme |
+| `https://app.example.test` → `https://app.example.test:8443` | Yes, different port |
+| `https://app.example.test` → `https://api.partner.test` | Yes, typically cross-site |
 
-`Origin: https://app.example.test` **không chứa path hoặc trailing slash**. `Origin: null` là opaque origin của một số sandbox/file contexts: không cho phép rộng vì các context không đáng tin cũng có thể mang `null`. Trong công cụ ngoài browser, Origin header có thể giả mạo; không dùng để nhận dạng người dùng.
+`Origin: https://app.example.test` **contains no path or trailing slash**. `Origin: null` is the opaque origin of certain sandbox/file contexts: do not broadly allow it because untrusted contexts can also carry `null`. Outside browsers, the `Origin` header can be spoofed; never use it to identify users.
 
-## 3. CORS bảo vệ điều gì?
+## 3. What Does CORS Protect?
 
 ```mermaid
 sequenceDiagram
@@ -49,40 +49,40 @@ sequenceDiagram
   participant B as Browser
   participant A as REST API
   S->>B: fetch(credentials: include)
-  B->>A: Request + Origin + cookie (nếu hợp lệ)
+  B->>A: Request + Origin + cookie (if eligible)
   A-->>B: HTTP response + CORS headers
-  B->>B: So ACAO/ACAC với origin và mode
-  B-->>S: Cho đọc response hoặc reject fetch
+  B->>B: Compare ACAO/ACAC with origin and mode
+  B-->>S: Allow reading response or reject fetch
 ```
 
-CORS quyết định **script ở origin khác có được đọc response** theo Same-Origin Policy. Nó **không** xác minh JWT/session, không kiểm tra owner/tenant, không chặn curl/Java/Postman và không ngăn mọi request đến server. **CORS không chống CSRF**: form hoặc simple request dùng cookie có thể gây side effect dù response không đọc được.
+CORS decides **whether a script in another origin may read the response** under the Same-Origin Policy. It **does not** verify JWTs/sessions, check owner/tenant, block `curl`/Java/Postman, or prevent every request from reaching the server. **CORS does not prevent CSRF**: a form or simple request carrying cookies can cause side effects even when the response cannot be read.
 
-XSS trên frontend được allowlist cũng có thể khai thác quyền người dùng. Server phải enforce authentication + resource authorization và CSRF policy riêng.
+XSS on an allowlisted frontend can also abuse user permissions. The server must enforce authentication + resource authorization and a dedicated CSRF policy.
 
-## 4. Fetch credentials mode: omit, same-origin, include
+## 4. Fetch Credentials Mode: omit, same-origin, include
 
-| `credentials` | Browser-managed credentials ở cross-origin |
+| `credentials` | Browser-Managed Cross-Origin Credentials |
 |---|---|
-| `"omit"` | Không gửi/nhận theo chế độ credentials |
-| `"same-origin"` (mặc định) | Không gửi cross-origin cookies |
-| `"include"` | **Có thể** gửi/lưu cookie nếu Domain/Path/SameSite/Secure/browser policy cho phép |
+| `"omit"` | Do not send or store credentials under credentials mode |
+| `"same-origin"` (default) | Do not send cross-origin cookies |
+| `"include"` | **May** send/store cookies if `Domain`/`Path`/`SameSite`/`Secure`/browser policies allow |
 
 ```javascript
 fetch("https://api.example.test/api/orders", {
-  credentials: "same-origin" // mặc định, không gửi cross-origin session cookie
+  credentials: "same-origin" // default, does not send cross-origin session cookies
 });
 fetch("https://api.example.test/api/orders", {
-  credentials: "include"     // cho phép browser-managed credentials
+  credentials: "include"     // enables browser-managed credentials
 });
 ```
 
-`include` **không bảo đảm cookie thực sự tồn tại hoặc được gửi**. Nó cũng khiến ACAO `*` bị từ chối **ngay cả khi request không có cookie**.
+`include` **does not guarantee a cookie actually exists or is sent**. It also causes ACAO `*` to be rejected **even when the request carries no cookies**.
 
-Header `Authorization: Bearer ...` do JavaScript **tự đặt** là tình huống khác với cookie tự đính kèm. Nó thường kích hoạt preflight vì không CORS-safelisted, **không tự có nghĩa phải dùng `credentials:"include"`**. Token ở JS chịu rủi ro XSS và cần bảo vệ riêng. XHR dùng `xhr.withCredentials = true` để cho browser gửi cross-origin credentials.
+An `Authorization: Bearer ...` header set **explicitly** by JavaScript differs from automatically attached cookies. It usually triggers a preflight because it is not CORS-safelisted, **not because `credentials:"include"` is required**. Tokens in JS face XSS risks and require separate protection. XHR uses `xhr.withCredentials = true` to allow the browser to send cross-origin credentials.
 
-## 5. Access-Control-Allow-Origin và Allow-Credentials
+## 5. Access-Control-Allow-Origin and Allow-Credentials
 
-Với request `credentials:"include"`, response được script đọc khi:
+For a `credentials:"include"` request, the response is readable by script when:
 
 ```http
 Access-Control-Allow-Origin: https://app.example.test
@@ -90,20 +90,20 @@ Access-Control-Allow-Credentials: true
 Vary: Origin
 ```
 
-Quy tắc: ACAO là **một origin chính xác**, không `*` hoặc danh sách origins; ACAC phải là **`true` chữ thường**, không `yes`/`True`. Server không tự khiến browser gửi cookie; frontend phải chọn mode phù hợp.
+Rules: ACAO must be **one exact origin**, never `*` or a list of origins; ACAC must be **lowercase `true`**, not `yes`/`True`. The server cannot force the browser to send cookies on its own; the frontend must also select the appropriate mode.
 
-| ACAO | ACAC | Browser với `include` |
+| ACAO | ACAC | Browser with `include` |
 |---|---|---|
-| `*` | `true` | Chặn |
-| Origin đúng | Thiếu | Chặn |
-| Origin khác | `true` | Chặn |
-| Origin đúng | `true` | Được đọc nếu các kiểm tra còn lại đạt |
+| `*` | `true` | Blocked |
+| Exact origin | Missing | Blocked |
+| Different origin | `true` | Blocked |
+| Exact origin | `true` | Readable if all remaining checks pass |
 
-`Vary: Origin` giúp HTTP cache không tái dùng ACAO cho nhầm origin. Với origin đã được phép, CORS headers nên có trên cả response thành công và lỗi 4xx/5xx để JS đọc được status/error theo contract.
+`Vary: Origin` prevents HTTP caches from reusing ACAO for the wrong origin. For allowed origins, CORS headers should appear on both success responses and `4xx`/`5xx` error responses so JS can read statuses/errors per the contract.
 
-## 6. Wildcard còn bị giới hạn ở Methods, Headers, Expose-Headers
+## 6. Wildcards Are Also Restricted in Methods, Headers, and Expose-Headers
 
-Ngoài ACAO còn có `Access-Control-Allow-Methods` (ACAM), `Access-Control-Allow-Headers` (ACAH) và `Access-Control-Expose-Headers` (ACEH). Với credentials mode `include`, `*` **không được coi là wildcard** ở các header này: liệt kê tường minh những giá trị được phép.
+Besides ACAO, there are `Access-Control-Allow-Methods` (ACAM), `Access-Control-Allow-Headers` (ACAH), and `Access-Control-Expose-Headers` (ACEH). Under credentials mode `include`, `*` **is not treated as a wildcard** in these headers: list allowed values explicitly.
 
 ```http
 Access-Control-Allow-Origin: https://app.example.test
@@ -113,13 +113,13 @@ Access-Control-Allow-Headers: Content-Type, X-CSRF-Token, Authorization
 Access-Control-Expose-Headers: Location, ETag
 ```
 
-`Authorization` cần được **liệt kê rõ** khi preflight yêu cầu; đừng dựa vào ACAH `*`. JavaScript muốn đọc `Location`/`ETag` cần ACEH thích hợp. `Set-Cookie` là **forbidden response header**, không thể đọc bằng `response.headers.get("Set-Cookie")` ngay cả khi đưa nó vào ACEH.
+`Authorization` must be **listed explicitly** when requested in preflight; do not rely on ACAH `*`. For JavaScript to read `Location`/`ETag`, appropriate ACEH is needed. `Set-Cookie` is a **forbidden response header** and cannot be read with `response.headers.get("Set-Cookie")` even if listed in ACEH.
 
-Một số Spring configurations thay wildcard bằng tên cụ thể trong response; kiểm thử header được gửi **thật**, không dựa vào cấu hình ban đầu.
+Some Spring configurations replace wildcards with concrete values in responses; test the **actual** headers sent on the wire rather than assuming from initial config.
 
-## 7. Preflight OPTIONS: kiểm tra method và headers trước actual request
+## 7. Preflight OPTIONS: Checking Method and Headers Before the Actual Request
 
-POST JSON kèm CSRF header thường cần preflight:
+A JSON `POST` with a CSRF header typically requires a preflight:
 
 ```javascript
 fetch("https://api.example.test/api/orders", {
@@ -133,7 +133,7 @@ fetch("https://api.example.test/api/orders", {
 });
 ```
 
-Browser gửi **không có session cookie thông thường**:
+The browser sends **without normal session cookies**:
 
 ```http
 OPTIONS /api/orders HTTP/1.1
@@ -142,7 +142,7 @@ Access-Control-Request-Method: POST
 Access-Control-Request-Headers: content-type,x-csrf-token
 ```
 
-Server cho phép:
+The server allows it:
 
 ```http
 HTTP/1.1 204 No Content
@@ -154,11 +154,11 @@ Access-Control-Max-Age: 600
 Vary: Origin, Access-Control-Request-Method, Access-Control-Request-Headers
 ```
 
-**Preflight không chứng minh user có quyền POST.** CORS phải được xử lý trước khi session/JWT authentication chặn OPTIONS; actual request vẫn cần auth/CSRF/authorization. `Max-Age` cache **quyền preflight của browser**, không cache quyền với đơn hàng.
+**Preflight does not prove the user has permission to POST.** CORS must run before session/JWT authentication blocks `OPTIONS`; the actual request still requires auth/CSRF/authorization. `Max-Age` caches **browser preflight approval**, not order permissions.
 
-## 8. Actual request vẫn phải có CORS headers
+## 8. The Actual Request Still Needs CORS Headers
 
-Sau OPTIONS được phép, browser gửi POST thực và có thể đính cookie:
+After `OPTIONS` is approved, the browser sends the actual `POST` and may attach cookies:
 
 ```http
 POST /api/orders HTTP/1.1
@@ -170,7 +170,7 @@ X-CSRF-Token: valid-csrf-token
 {"sku":"SKU-1","quantity":2}
 ```
 
-Server kiểm tra session, CSRF, quyền, tenant và body. Response:
+The server checks the session, CSRF, permissions, tenant, and body. Response:
 
 ```http
 HTTP/1.1 201 Created
@@ -185,34 +185,34 @@ Content-Type: application/json
 {"id":"o-104","status":"CREATED"}
 ```
 
-Frontend chỉ đọc được `Location` khi header được expose. **Chỉ thêm ACAO/ACAC cho OPTIONS là thiếu**: actual 201, 400, 401 và 403 từ origin tin cậy cũng cần CORS response headers theo policy. Cookie chỉ được gửi khi browser cho phép, không vì ví dụ hiển thị nó.
+The frontend can read `Location` only when exposed. **Adding ACAO/ACAC only to `OPTIONS` is insufficient**: actual `201`, `400`, `401`, and `403` responses for trusted origins also require CORS response headers per policy. Cookies are sent only when the browser permits them, not simply because an example displays them.
 
-## 9. Cookie cross-site có chính sách độc lập
+## 9. Cross-Site Cookies Have Independent Policies
 
 ```http
 Set-Cookie: session=opaque; Path=/; HttpOnly; Secure; SameSite=None
 ```
 
-Với request **cross-site**, `SameSite=None; Secure` thường cần để cookie đủ điều kiện gửi, nhưng third-party cookie restrictions vẫn có thể chặn. Với **cross-origin nhưng same-site** (hai subdomain), `Lax/Strict` có thể phù hợp tùy flow.
+For **cross-site** requests, `SameSite=None; Secure` is typically needed for the cookie to be eligible, yet third-party cookie restrictions can still block it. For **cross-origin yet same-site** requests (two subdomains), `Lax`/`Strict` may fit depending on the flow.
 
-- `HttpOnly` ngăn JS đọc cookie; browser vẫn có thể gửi cookie.
-- `Secure` yêu cầu HTTPS trong tình huống thông thường.
-- `Domain`/`Path` và expiry giới hạn nơi cookie hợp lệ; ưu tiên host-only cookie nếu được.
-- ACAO/ACAC **không vượt qua** chính sách cookie/private browsing/anti-tracking.
+- `HttpOnly` prevents JS from reading the cookie; the browser can still send it.
+- `Secure` requires HTTPS in normal contexts.
+- `Domain`/`Path` and expiry restrict where the cookie applies; prefer host-only cookies when possible.
+- ACAO/ACAC **do not override** cookie/private-browsing/anti-tracking policies.
 
-Nếu luồng phụ thuộc third-party cookie nhưng browser chặn, xem xét mô hình BFF hoặc auth architecture phù hợp, không đổi sang wildcard ACAO.
+If a flow depends on third-party cookies that browsers block, evaluate a BFF or suitable auth architecture rather than switching to wildcard ACAO.
 
-## 10. CORS không thay CSRF protection
+## 10. CORS Does Not Replace CSRF Protection
 
-CORS giới hạn **script đọc response**. CSRF lợi dụng browser **tự gửi session cookie** đến endpoint thay đổi trạng thái. Một HTML form/simple request có thể đến server dù CORS không cho attacker đọc response; backend thiếu CSRF defense vẫn có thể thực thi thao tác.
+CORS restricts **scripts from reading responses**. CSRF exploits the browser **automatically sending session cookies** to state-changing endpoints. An HTML form or simple request can reach the server even though CORS prevents the attacker from reading the response; a backend lacking CSRF defenses can still execute the action.
 
-Khi dùng cookie session, yêu cầu CSRF token hoặc biện pháp tương đương theo threat model; thêm `SameSite`, Origin/Referer validation khi phù hợp, không dùng GET gây side effects, và luôn kiểm tra owner/tenant.
+When using cookie sessions, require a CSRF token or equivalent protection per your threat model; add `SameSite`, `Origin`/`Referer` validation where appropriate, avoid side effects on `GET`, and always check owner/tenant.
 
-Với API chỉ nhận bearer token **không tự động được browser gửi**, CSRF threat model khác; XSS/token theft vẫn quan trọng. **Không tắt CSRF vì “đây là REST”**, mà dựa trên cơ chế credential thực tế.
+For APIs accepting only bearer tokens **that are not automatically attached by the browser**, the CSRF threat model differs; XSS and token theft remain critical. **Do not disable CSRF because "this is REST"**—base the decision on the actual credential mechanism.
 
-## 11. Wildcard chỉ phù hợp khi thực sự public/stateless
+## 11. Wildcards Are Only Suitable When Truly Public and Stateless
 
-Một catalog không chứa dữ liệu riêng và **không dùng browser credentials** có thể trả:
+A catalog containing no private data and **using no browser credentials** can return:
 
 ```http
 HTTP/1.1 200 OK
@@ -222,13 +222,13 @@ Content-Type: application/json
 {"items":[...]}
 ```
 
-Browser dùng `credentials:"omit"` (hoặc mode không bao gồm credentials cross-origin) có thể đọc response công khai theo các điều kiện Fetch. **Không sao chép config này sang API cookie/session**.
+Browsers using `credentials:"omit"` (or modes excluding cross-origin credentials) can read public responses under Fetch rules. **Do not copy this configuration to cookie/session APIs.**
 
-Không dùng `*` cho private multi-tenant resources, không reflect mọi Origin để “giả lập allowlist”, không cho phép `Origin: null` tùy tiện. Dù public, API vẫn cần rate limiting/validation và authorization nếu có tính năng không công khai.
+Do not use `*` for private multi-tenant resources, do not echo arbitrary `Origin` values to "simulate an allowlist," and do not casually permit `Origin: null`. Even when public, APIs still need rate limiting/validation and authorization for non-public features.
 
-## 12. Origin allowlist phải so khớp chính xác
+## 12. Origin Allowlists Must Match Exactly
 
-Phản mẫu:
+Anti-pattern:
 
 ```java
 response.setHeader("Access-Control-Allow-Origin",
@@ -236,13 +236,13 @@ response.setHeader("Access-Control-Allow-Origin",
 response.setHeader("Access-Control-Allow-Credentials", "true");
 ```
 
-Echo **mọi** Origin cùng ACAC true khiến website bất kỳ có thể đọc dữ liệu cookie-auth khi cookie đủ điều kiện gửi — **không an toàn dù không có ký tự `*`**.
+Echoing **any** `Origin` alongside `ACAC: true` lets any website read cookie-authenticated data whenever cookies are sent—**unsafe even without a `*` character**.
 
-Ưu tiên exact allowlist như `https://app.example.test`, `https://admin.example.test`, so đủ scheme/hostname/port. Không dùng `endsWith("example.test")` hoặc regex mơ hồ. Tách origins dev/staging/prod; không cho phép `http://localhost:*` ở production. Với custom tenant domains, cần registry kiểm duyệt và revocation, không chấp nhận domain tự khai.
+Prefer an exact allowlist such as `https://app.example.test` and `https://admin.example.test`, matching scheme/hostname/port completely. Avoid `endsWith("example.test")` or sloppy regexes. Separate dev/staging/prod origins; never allow `http://localhost:*` in production. For custom tenant domains, maintain a vetted registry with revocation rather than trusting self-declared domains.
 
-## 13. Spring MVC + Spring Security: cấu hình credentialed CORS
+## 13. Spring MVC + Spring Security: Configuring Credentialed CORS
 
-Trong Spring Boot 3.x/Spring Security 6.x, nên định nghĩa một **`CorsConfigurationSource`** thống nhất để Security xử lý CORS sớm, trước các quyết định authentication với actual request.
+In Spring Boot 3.x / Spring Security 6.x, define a unified **`CorsConfigurationSource`** so Security handles CORS early, before authentication checks on actual requests.
 
 ```java
 import java.util.List;
@@ -298,32 +298,32 @@ class ApiCorsSecurityConfig {
 }
 ```
 
-**Giới hạn ví dụ:** đây là **cấu hình CORS và những lớp bảo vệ cơ bản**, chưa cấu hình cách login/session/JWT cụ thể, CSRF token endpoint hay quyền resource. Đối với session cookies, cần cơ chế authentication và cấp CSRF token an toàn. Nếu chọn API chỉ có bearer token, phải cấu hình OAuth2 Resource Server và đánh giá CSRF theo cơ chế cấp credential thực tế.
+**Scope of example:** this covers **CORS configuration and foundational protections**, without configuring specific login/session/JWT mechanics, CSRF token endpoints, or resource permissions. For session cookies, pair it with an authentication mechanism and secure CSRF token issuance. If opting for a bearer-only API, configure an OAuth2 Resource Server and evaluate CSRF based on the actual credential flow.
 
-Các điểm quan trọng:
+Key points:
 
-- `setAllowedOrigins(...)` là **allowlist origin cụ thể**; không đặt `"*"`.
-- `setAllowCredentials(true)` cho phép phản hồi ACAC khi request từ origin được chấp nhận.
-- `setAllowedHeaders(...)` chứa những headers browser cần trong preflight; không expose tùy tiện mọi header.
-- `http.cors(...)` tích hợp xử lý CORS vào Spring Security filter chain, tránh việc OPTIONS bị trả 401/302 **trước** CORS.
-- `.csrf(...)` không bị tắt chỉ để “CORS hoạt động”; yêu cầu CSRF token cho state-changing requests phải được frontend đáp ứng.
+- `setAllowedOrigins(...)` is an **exact origin allowlist**; never set `"*"`.
+- `setAllowCredentials(true)` enables ACAC responses for approved origins.
+- `setAllowedHeaders(...)` lists headers the browser needs during preflight; do not expose arbitrary headers.
+- `http.cors(...)` integrates CORS handling into the Spring Security filter chain so `OPTIONS` does not return `401`/`302` **before** CORS.
+- `.csrf(...)` must not be disabled just to "make CORS work"; state-changing requests must satisfy CSRF token checks from the frontend.
 
-Không cấu hình CORS trùng ở gateway, Spring MVC và Spring Security với các allowlists khác nhau: header ACAO bị lặp hoặc mâu thuẫn có thể khiến browser từ chối.
+Avoid configuring duplicate CORS rules across gateway, Spring MVC, and Spring Security with conflicting allowlists: duplicate or conflicting ACAO headers can cause browsers to reject responses.
 
-## 14. allowedOrigins khác allowedOriginPatterns trong Spring
+## 14. allowedOrigins vs. allowedOriginPatterns in Spring
 
-| Cấu hình với `allowCredentials=true` | Hành vi/rủi ro |
+| Configuration with `allowCredentials=true` | Behavior / Risk |
 |---|---|
-| `allowedOrigins(["https://app.example.test"])` | Hợp lệ, allowlist exact |
-| `allowedOrigins(["*"])` | **Không hợp lệ**, Spring từ chối khi xác minh |
-| `allowedOriginPatterns(["https://*.example.test"])` | Echo origin khớp thay vì `*` nhưng mở cho **mọi subdomain khớp** |
-| `allowedOriginPatterns(["*"])` | Có thể echo **mọi origin**: nguy hiểm với cookies |
+| `allowedOrigins(["https://app.example.test"])` | Valid, exact allowlist |
+| `allowedOrigins(["*"])` | **Invalid**, Spring rejects it during validation |
+| `allowedOriginPatterns(["https://*.example.test"])` | Echoes the matching origin instead of `*`, yet opens to **every matching subdomain** |
+| `allowedOriginPatterns(["*"])` | Can echo **every origin**: dangerous with cookies |
 
-**Không có ký tự `*` trong response không đồng nghĩa policy an toàn.** Subdomain do khách hàng tạo hoặc bị takeover không nên được tự động tin cậy. Dùng origin registry/allowlist có phê duyệt và test header thực, không dựa vào wildcard methods/headers/expose cho credentialed requests.
+**The absence of `*` in a response does not mean the policy is safe.** Customer-controlled or taken-over subdomains must not be trusted automatically. Use an approved origin registry/allowlist and test actual response headers instead of relying on wildcards for methods/headers/expose on credentialed requests.
 
-## 15. WebFlux dùng cùng quy tắc CORS
+## 15. WebFlux Follows the Same CORS Rules
 
-Với WebFlux, có thể dùng `CorsWebFilter` hoặc một điểm tích hợp WebFlux Security tương ứng; tránh **cấu hình CORS trùng nhau**:
+In WebFlux, use `CorsWebFilter` or the corresponding WebFlux Security CORS integration; avoid **duplicate CORS configurations**:
 
 ```java
 import java.util.List;
@@ -347,7 +347,7 @@ CorsWebFilter corsWebFilter() {
 }
 ```
 
-Kiểm thử thứ tự CORS/Security filters và OPTIONS preflight. Trả `Mono`/`Flux` không làm browser bỏ qua ACAO/ACAC. Với SSE:
+Test CORS/Security filter ordering and `OPTIONS` preflights. Returning `Mono`/`Flux` does not cause the browser to skip ACAO/ACAC checks. For SSE:
 
 ```javascript
 const events = new EventSource(
@@ -356,9 +356,9 @@ const events = new EventSource(
 );
 ```
 
-SSE cũng cần ACAO exact + ACAC true, object authorization, giới hạn streams và chính sách quyền bị thu hồi.
+SSE also requires exact ACAO + `ACAC: true`, object-level authorization, stream limits, and revocation policies.
 
-## 16. Frontend gửi credentials và xử lý status
+## 16. Frontend Sending Credentials and Handling Statuses
 
 ```javascript
 async function createOrder(data, csrfToken) {
@@ -384,13 +384,13 @@ async function createOrder(data, csrfToken) {
 }
 ```
 
-Đây là fragment với giả định response JSON và token lấy từ **CSRF flow hợp lệ**; production phải xử lý riêng 204, non-JSON errors và abort/timeout. Muốn đọc Location cần ACEH. Nếu CORS fail, Fetch thường **reject như network error**, không tạo `Response` có `status===403` để JS xem.
+This is a fragment assuming JSON responses and a token from a **valid CSRF flow**; production code must handle `204`, non-JSON errors, and aborts/timeouts. Reading `Location` requires ACEH. When CORS fails, Fetch typically **rejects like a network error** without producing a `Response` with `status===403` for JS to inspect.
 
-**`mode:"no-cors"` không chữa CORS:** response bị *opaque*, script không đọc được body/status/headers và request bị hạn chế. Sửa allowlist/backend policy thay vì ép no-cors.
+**`mode:"no-cors"` does not fix CORS:** the response becomes *opaque*, scripts cannot read body/status/headers, and the request is restricted. Fix the allowlist/backend policy rather than forcing `no-cors`.
 
-## 17. Vary và cache privacy
+## 17. Vary and Cache Privacy
 
-Với ACAO thay đổi theo Origin:
+When ACAO varies by `Origin`:
 
 ```http
 Access-Control-Allow-Origin: https://app.example.test
@@ -399,29 +399,29 @@ Vary: Origin
 Cache-Control: private
 ```
 
-`Vary: Origin` giúp cache phân biệt CORS responses. Dữ liệu riêng còn cần `private`/`no-store`, authorization và tenant-scoped cache key; **Vary không tự bảo vệ dữ liệu cookie-auth**.
+`Vary: Origin` helps caches distinguish CORS responses. Private data also requires `private`/`no-store`, authorization, and tenant-scoped cache keys; **`Vary` alone does not protect cookie-authenticated data**.
 
-Preflight có thể thêm `Vary: Origin, Access-Control-Request-Method, Access-Control-Request-Headers` và `Access-Control-Max-Age: 600`. Max-Age **cache preflight**, không cache quyền user hay dữ liệu Orders. Tránh CDN/gateway phát ACAO của origin A cho origin B.
+Preflights can include `Vary: Origin, Access-Control-Request-Method, Access-Control-Request-Headers` and `Access-Control-Max-Age: 600`. `Max-Age` **caches preflight**, not user permissions or order payloads. Prevent CDNs/gateways from serving origin A's ACAO to origin B.
 
-## 18. Debug OPTIONS thành công nhưng POST lỗi
+## 18. Debugging: OPTIONS Succeeds, Yet POST Fails
 
-| Hiện tượng | Điều kiểm tra |
+| Symptom | What to Check |
 |---|---|
-| OPTIONS 401/302 | Auth/login redirect đang chặn preflight |
-| OPTIONS 403 | Origin, method hoặc headers không allow |
-| OPTIONS 2xx, POST báo CORS | Actual response thiếu/sai ACAO/ACAC, header trùng |
-| POST 401 | Không có cookie/token, session hết hạn |
-| POST 403 | CSRF sai, thiếu scope/owner permission |
-| Không gửi cookie | Credentials mode, Domain/Path/SameSite/Secure, browser policy |
-| Không đọc được Location | Thiếu ACEH Location |
-| Không đọc được Set-Cookie | Hành vi đúng của browser |
-| Chỉ khi `credentials:include` mới fail | Thường là wildcard ACAO hoặc thiếu ACAC |
+| `OPTIONS` `401`/`302` | Auth/login redirect is blocking preflight |
+| `OPTIONS` `403` | Origin, method, or headers not allowed |
+| `OPTIONS` `2xx`, `POST` reports CORS | Actual response missing/wrong ACAO/ACAC, or duplicate headers |
+| `POST` `401` | Missing cookie/token, expired session |
+| `POST` `403` | Invalid CSRF, missing scope/owner permission |
+| Cookie not sent | Credentials mode, `Domain`/`Path`/`SameSite`/`Secure`, browser policy |
+| Cannot read `Location` | Missing ACEH `Location` |
+| Cannot read `Set-Cookie` | Expected browser behavior |
+| Fails only with `credentials:include` | Usually wildcard ACAO or missing ACAC |
 
-Dùng DevTools Network so **OPTIONS và actual request**, Origin/Access-Control-Request-Headers và CORS headers trên từng response. Với trusted origin, trả CORS headers trên error 4xx/5xx để frontend thấy lỗi thật; với untrusted origin, không tự phản chiếu ACAO.
+Use DevTools Network to compare **`OPTIONS` and the actual request**, `Origin`/`Access-Control-Request-Headers`, and CORS headers on each response. For trusted origins, return CORS headers on `4xx`/`5xx` errors so the frontend sees the real error; for untrusted origins, never reflect ACAO.
 
-## 19. MockMvc: kiểm tra CORS với Security filter chain
+## 19. MockMvc: Testing CORS with the Security Filter Chain
 
-Test Spring MVC nên bao gồm CORS preflight và actual request. Ví dụ fragment trong test có `MockMvc` và security configuration thật:
+Spring MVC tests should cover both CORS preflight and actual requests. Example fragment in a test with `MockMvc` and the real security configuration:
 
 ```java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
@@ -444,9 +444,9 @@ void preflightAllowsTrustedOriginWithoutSession() throws Exception {
 }
 ```
 
-Spring CORS processor có thể trả **200** mặc định thay vì **204** trong ví dụ HTTP; điều cốt lõi là **2xx + headers** đúng. Test thực tế phải dùng `@SpringBootTest`/`@AutoConfigureMockMvc` hoặc slice có CORS và security filters được nạp, không chỉ instantiate controller.
+Spring's CORS processor may return **`200`** by default instead of **`204`** shown in HTTP examples; the key requirement is **`2xx` + proper headers**. Real tests must use `@SpringBootTest`/`@AutoConfigureMockMvc` or a slice with CORS and security filters loaded, not standalone controller instantiation.
 
-Kiểm thử actual POST có authentication/CSRF giả lập:
+Testing an actual `POST` with mocked authentication/CSRF:
 
 ```java
 import static org.springframework.security.test.web.servlet.request
@@ -465,25 +465,25 @@ mockMvc.perform(post("/api/orders")
         HttpHeaders.ACCESS_CONTROL_ALLOW_CREDENTIALS, "true"));
 ```
 
-`user("alice")` và `csrf()` **mock security context/token**, không chứng minh cookie đã được browser gửi hay session auth/CSRF token issuance hoạt động thật. Với policy production, thêm integration tests token/cookie thật và đối tượng đúng tenant. Không bỏ qua xác minh HTTP business status, `Location` và dữ liệu được trả.
+`user("alice")` and `csrf()` **mock the security context/token**; they do not prove the browser sent cookies or that real session auth/CSRF token issuance works. For production policies, add integration tests with real tokens/cookies and tenant-scoped objects. Do not skip asserting business HTTP statuses, `Location`, and returned payloads.
 
-## 20. Test matrix cho credentialed request
+## 20. Test Matrix for Credentialed Requests
 
-| Kiểm thử | Kỳ vọng |
+| Test Case | Expected |
 |---|---|
-| Trusted Origin + include + cookie đủ điều kiện | ACAO exact + ACAC true; JS được đọc |
-| ACAO `*` + include, kể cả không có cookie | Browser chặn |
-| ACAO đúng nhưng thiếu ACAC | Browser chặn |
-| Origin không allow | Không cấp ACAO |
-| Preflight JSON POST và X-CSRF-Token | 2xx, ACAM/ACAH đúng; **không cần cookie** |
-| Header chưa allow | Preflight bị từ chối |
-| POST cookie thiếu CSRF token | Server từ chối |
-| User khác tenant | 403/404 đúng policy |
-| Trusted Origin nhận lỗi 401/500 | Browser đọc được status/error theo CORS policy |
-| `credentials:same-origin` cross-origin | Không tự gửi browser cookies |
-| Cookie bị chặn third-party | ACAO/ACAC không thể vượt policy |
-| ACEH chứa Set-Cookie | JS vẫn không đọc được Set-Cookie |
-| Public stateless API + ACAO `*` | Có thể đọc khi không dùng credentials |
+| Trusted Origin + `include` + eligible cookie | Exact ACAO + `ACAC: true`; JS can read |
+| ACAO `*` + `include`, even with no cookie | Browser blocks |
+| Right ACAO, missing ACAC | Browser blocks |
+| Disallowed Origin | No ACAO granted |
+| Preflight JSON `POST` and `X-CSRF-Token` | `2xx`, valid ACAM/ACAH; **no cookie needed** |
+| Unapproved header | Preflight rejected |
+| Cookie `POST` missing CSRF token | Server rejects |
+| User from another tenant | `403`/`404` per policy |
+| Trusted Origin receives `401`/`500` error | Browser reads status/error per CORS policy |
+| `credentials:same-origin` cross-origin | Browser cookies not sent automatically |
+| Cookie blocked as third-party | ACAO/ACAC cannot override policy |
+| ACEH includes `Set-Cookie` | JS still cannot read `Set-Cookie` |
+| Public stateless API + ACAO `*` | Readable when not using credentials |
 
 ```bash
 curl -i -X OPTIONS "https://api.example.test/api/orders" \
@@ -492,73 +492,70 @@ curl -i -X OPTIONS "https://api.example.test/api/orders" \
   -H "Access-Control-Request-Headers: content-type,x-csrf-token"
 ```
 
-Curl **không enforce CORS**; nó chỉ hiển thị headers. Kiểm tra thêm bằng browser/DevTools hoặc Playwright dùng **hai origins thật** và test cookies/session/CSRF.
+`curl` **does not enforce CORS**; it only prints headers. Also verify in a real browser/DevTools or Playwright using **two real origins** and test cookies/sessions/CSRF.
 
-## 21. Các phản mẫu cần tránh
+## 21. Anti-Patterns to Avoid
 
-| Phản mẫu | Sửa bằng |
+| Anti-Pattern | Fix With |
 |---|---|
-| ACAO `*` cùng ACAC true | Exact origin allowlist |
-| Echo mọi Origin với credentials | Kiểm tra allowlist phía server |
-| ACAO chứa nhiều origins | Chỉ trả một origin khớp |
-| `allowedOriginPatterns("*")` cho session API | Từ chối hoặc registry trusted origins |
-| ACAM/ACAH/ACEH `*` trong include mode | Giá trị tường minh |
-| Chỉ thêm CORS cho OPTIONS | Thêm cả actual success/error responses |
-| Yêu cầu cookie cho OPTIONS | Cho CORS processor xử lý preflight trước auth |
-| Tắt CSRF để tránh 403 | Thiết kế CSRF flow cho cookie auth |
-| Nhầm same-site và same-origin | Xem hai chính sách độc lập |
-| `mode:no-cors` để fix | Sửa CORS server-side |
-| Không `Vary: Origin` khi cache | Vary và private/no-store |
-| Chỉ thử Postman | Browser tests/MockMvc |
-| Cho `Origin: null` rộng | Deny trừ case được thẩm định |
+| ACAO `*` alongside `ACAC: true` | Exact origin allowlist |
+| Echoing every `Origin` with credentials | Server-side allowlist verification |
+| ACAO containing multiple origins | Return only the single matching origin |
+| `allowedOriginPatterns("*")` on session APIs | Deny or use a trusted origin registry |
+| ACAM/ACAH/ACEH `*` in `include` mode | Explicit values |
+| Adding CORS only to `OPTIONS` | Add to actual success/error responses too |
+| Requiring cookies on `OPTIONS` | Let CORS processor handle preflight before auth |
+| Disabling CSRF to avoid `403` | Design proper CSRF flow for cookie auth |
+| Confusing same-site with same-origin | Treat them as two independent policies |
+| `mode:no-cors` as a fix | Fix server-side CORS |
+| Missing `Vary: Origin` when caching | `Vary` and `private`/`no-store` |
+| Testing only with Postman | Browser tests / `MockMvc` |
+| Broadly allowing `Origin: null` | Deny unless vetted case-by-case |
 
-## 22. Bài tập: SPA Orders với cookie session
+## 22. Exercise: Orders SPA with Cookie Sessions
 
-Frontend `https://app.example.test` gọi Spring MVC API `https://api.example.test`: GET list, POST tạo, DELETE theo ID. Session cookie, CSRF và quyền chủ đơn là bắt buộc. Backend đang cấu hình **sai**:
+Frontend `https://app.example.test` calls Spring MVC API `https://api.example.test`: `GET` list, `POST` create, `DELETE` by ID. Session cookies, CSRF, and order-owner permissions are required. The backend currently has a **broken** configuration:
 
 ```java
 cors.setAllowedOrigins(List.of("*"));
 cors.setAllowCredentials(true);
 ```
 
-Có đề xuất tắt CSRF và echo mọi Origin để “sửa CORS”.
+Someone proposes disabling CSRF and echoing every `Origin` to "fix CORS."
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Chứng minh ACAO `*` thất bại với `credentials:include`, kể cả khi không có cookie.
-2. Viết `CorsConfigurationSource` chỉ tin `https://app.example.test`; khai phương thức và request headers.
-3. So sánh preflight OPTIONS **không có cookie** với actual POST dùng session.
-4. Viết fetch POST có JSON, credentials include và X-CSRF-Token.
-5. Chọn cookie SameSite/Secure/HttpOnly theo **cross-origin vs same-site** và browser policy.
-6. Giải thích vì sao CSRF, object authorization và CORS là ba kiểm tra khác nhau.
-7. Viết MockMvc tests cho trusted/untrusted Origin, OPTIONS, 401, 403, POST thiếu CSRF và Location.
-8. Dùng browser kiểm cookie thực tế, đọc Location, không đọc Set-Cookie; kiểm tra 404 của đơn người khác.
-9. Thiết kế public catalog có ACAO `*` nhưng **không yêu cầu credentials**, và kiểm thử không lẫn CORS config.
-10. Nêu nguy cơ khi một subdomain tin cậy bị takeover và cách thu hồi quyền origin.
+1. Prove ACAO `*` fails with `credentials:include`, even when no cookie is present.
+2. Write a `CorsConfigurationSource` trusting only `https://app.example.test`; declare methods and request headers.
+3. Compare an `OPTIONS` preflight **without cookies** to an actual `POST` using a session.
+4. Write a `fetch` `POST` with JSON, `credentials: "include"`, and `X-CSRF-Token`.
+5. Choose `SameSite`/`Secure`/`HttpOnly` cookie attributes considering **cross-origin vs. same-site** and browser policies.
+6. Explain why CSRF, object authorization, and CORS are three distinct checks.
+7. Write `MockMvc` tests for trusted/untrusted `Origin`, `OPTIONS`, `401`, `403`, `POST` missing CSRF, and `Location`.
+8. Verify in a browser that the real cookie works, `Location` is readable, `Set-Cookie` is not readable, and accessing someone else's order returns `404`.
+9. Design a public catalog with ACAO `*` requiring **no credentials**, and test that CORS configurations do not bleed into each other.
+10. Describe the risk if a trusted subdomain is taken over and how to revoke that origin's access.
 
-**Tiêu chí đạt:** trusted Origin có CORS headers ở cả preflight và actual error/success; actual POST bắt buộc session/CSRF/owner policy; origin khác không đọc private response.
+**Acceptance criteria:** trusted `Origin` receives CORS headers on both preflight and actual success/error responses; actual `POST` enforces session/CSRF/owner policies; other origins cannot read private responses.
 
-## 23. Checklist trước release
+## 23. Pre-Release Checklist
 
-- [ ] Phân biệt origin và site; allowlist đúng scheme/host/port.
-- [ ] Với `credentials:include`, ACAO exact origin và ACAC `true`; **không dùng `*`**.
-- [ ] ACAM/ACAH/ACEH cho credentialed flow liệt kê rõ, gồm Authorization khi cần.
-- [ ] OPTIONS xử lý CORS trước authentication, không bắt browser cookie.
-- [ ] Actual 2xx/4xx/5xx từ trusted Origin có CORS headers.
-- [ ] Không echo mọi Origin hoặc dùng allowOriginPatterns rộng.
-- [ ] Cookie SameSite/Secure/HttpOnly/Domain và third-party policy đã kiểm tra.
-- [ ] CSRF và object-level authorization vẫn enforce thật.
-- [ ] `Vary: Origin` và private/no-store cache policy phù hợp.
-- [ ] `Set-Cookie` không JS-readable; expose Location khi cần.
-- [ ] Không cấu hình CORS mâu thuẫn giữa gateway/Spring MVC/Security.
-- [ ] MockMvc và browser tests cover cookie, wildcard, preflight, error/security.
-- [ ] Routes public wildcard tách khỏi private cookie-auth APIs.
+- [ ] Distinguished origin from site; allowlist matches exact scheme/host/port.
+- [ ] With `credentials:include`, ACAO is an exact origin and ACAC is `true`; **never `*`**.
+- [ ] ACAM/ACAH/ACEH for credentialed flows are listed explicitly, including `Authorization` when needed.
+- [ ] `OPTIONS` handles CORS before authentication and requires no browser cookies.
+- [ ] Actual `2xx`/`4xx`/`5xx` responses for trusted origins carry CORS headers.
+- [ ] Neither arbitrary `Origin` echoing nor broad `allowedOriginPatterns` is used.
+- [ ] Cookie `SameSite`/`Secure`/`HttpOnly`/`Domain` and third-party policies are verified.
+- [ ] CSRF and object-level authorization remain actively enforced.
+- [ ] `Vary: Origin` and `private`/`no-store` cache policies are properly set.
+- [ ] `Set-Cookie` is not JS-readable; `Location` is exposed when needed.
+- [ ] No conflicting CORS configs across gateway/Spring MVC/Security.
+- [ ] `MockMvc` and browser tests cover cookies, wildcards, preflights, errors, and security.
+- [ ] Public wildcard routes are separated from private cookie-auth APIs.
 
-## 24. Kết luận
+## 24. Conclusion
 
-**Credentialed cross-origin request** chỉ được script đọc response khi browser chấp nhận ACAO của **origin cụ thể** và `Access-Control-Allow-Credentials: true`. **`Access-Control-Allow-Origin: *` không dùng được với Fetch `credentials:"include"`**; các wildcard methods/headers/exposed headers cũng có giới hạn tương ứng.
+**Credentialed cross-origin requests** allow scripts to read responses only when the browser sees an ACAO matching the **specific origin** and `Access-Control-Allow-Credentials: true`. **`Access-Control-Allow-Origin: *` cannot be used with Fetch `credentials:"include"`**; method, header, and exposed-header wildcards carry corresponding restrictions.
 
-Để triển khai an toàn, phải phân biệt **origin và site**, preflight và actual request, browser credentials và bearer header; thiết lập allowlist, cookie/CSRF, cache policy và Spring Security đúng thứ tự. Cuối cùng, **CORS không phải authentication/authorization**: dù browser có đọc được response hay không, server vẫn phải kiểm tra user, tenant và object ở mọi request. Kiểm chứng bằng cả **MockMvc và trình duyệt thật** mới phát hiện đầy đủ lỗi wildcard, cookie và security.
-
-
-
+To deploy safely, distinguish **origin from site**, preflight from actual requests, and browser credentials from bearer headers; configure allowlists, cookies/CSRF, cache policies, and Spring Security in the right order. Ultimately, **CORS is not authentication or authorization**: whether or not a browser can read a response, the server must verify user, tenant, and object permissions on every request. Only testing with both **`MockMvc` and real browsers** uncovers all wildcard, cookie, and security bugs.

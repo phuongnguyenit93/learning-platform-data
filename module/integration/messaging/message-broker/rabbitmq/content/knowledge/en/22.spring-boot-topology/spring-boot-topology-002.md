@@ -1,24 +1,24 @@
-# Thêm spring-boot-starter-amqp và quản lý phiên bản phụ thuộc
+# Adding spring-boot-starter-amqp and Managing Dependency Versions
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong module **Spring Boot và topology**, người học xây dựng hệ thống nhắn tin bất đồng bộ với RabbitMQ: khai báo exchange, queue, binding, gửi nhận message bằng Spring AMQP, sau đó mở rộng với publisher confirms, consumer acknowledgements, retry, dead-letter, quorum queue, bảo mật và vận hành. Bước chuẩn bị quan trọng là **chọn đúng starter và để một cơ chế duy nhất quản lý phiên bản của các thư viện tương thích**.
+In the **Spring Boot and topology** module, learners build an asynchronous messaging system with RabbitMQ: declaring exchanges, queues, and bindings, sending and receiving messages with Spring AMQP, and then extending it with publisher confirms, consumer acknowledgements, retries, dead-lettering, quorum queues, security, and operations. An important preparatory step is **choosing the right starter and letting a single mechanism manage the versions of compatible libraries**.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Hiểu quan hệ giữa Spring Boot starter, Spring AMQP, RabbitMQ Java Client, BOM và build plugin.
-2. Thêm dependency bằng Maven hoặc Gradle cho đúng **Spring Boot version** và **giao thức AMQP**.
-3. Dùng Spring Boot parent/BOM để quản lý phiên bản nhất quán, không tự chốt version cho từng dependency bắc cầu.
-4. Kiểm tra cây phụ thuộc và chẩn đoán lỗi thiếu bean, xung đột classpath hoặc thay đổi starter khi nâng cấp.
-5. Xác nhận dependency hoạt động bằng `RabbitTemplate` và cấu hình topology của RabbitMQ AMQP 0-9-1.
+1. Understand the relationship between the Spring Boot starter, Spring AMQP, RabbitMQ Java Client, the BOM, and build plugins.
+2. Add dependencies via Maven or Gradle matching the exact **Spring Boot version** and **AMQP protocol**.
+3. Use the Spring Boot parent/BOM to manage versions consistently without pinning versions for individual transitive dependencies.
+4. Inspect the dependency tree and diagnose missing beans, classpath conflicts, or starter changes during upgrades.
+5. Verify that dependencies work using `RabbitTemplate` and RabbitMQ AMQP 0-9-1 topology configuration.
 
-> **Thay đổi quan trọng ngày 19/11/2026:** Spring Boot **4.2.0** chuyển `spring-boot-starter-amqp` sang **generic AMQP 1.0**. Với ứng dụng RabbitMQ dùng **AMQP 0-9-1**, `RabbitTemplate`, `@RabbitListener`, exchange/queue/binding quen thuộc, từ Boot **4.2+ phải dùng `spring-boot-starter-rabbitmq`**. Trên Boot **3.x và 4.0–4.1**, tên starter đúng vẫn là `spring-boot-starter-amqp`. Tham khảo [Spring Boot 4.2 Release Notes](https://github.com/spring-projects/spring-boot/wiki/Spring-Boot-4.2-Release-Notes) và [tài liệu AMQP hiện hành](https://docs.spring.io/spring-boot/reference/messaging/amqp.html).
+> **Important change on 19/11/2026:** Spring Boot **4.2.0** switched `spring-boot-starter-amqp` to **generic AMQP 1.0**. For RabbitMQ applications using **AMQP 0-9-1** with the familiar `RabbitTemplate`, `@RabbitListener`, and exchanges/queues/bindings, from Boot **4.2+ you must use `spring-boot-starter-rabbitmq`**. On Boot **3.x and 4.0–4.1**, the right starter name remains `spring-boot-starter-amqp`. See the [Spring Boot 4.2 Release Notes](https://github.com/spring-projects/spring-boot/wiki/Spring-Boot-4.2-Release-Notes) and the [current AMQP documentation](https://docs.spring.io/spring-boot/reference/messaging/amqp.html).
 
-## 1. Starter kéo những gì vào ứng dụng?
+## 1. What Does the Starter Pull Into the Application?
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng Spring Boot<br/>RabbitTemplate, @RabbitListener, topology beans"] --> B["Starter RabbitMQ AMQP 0-9-1<br/>tên phụ thuộc vào Boot version"]
+    A["Spring Boot application<br/>RabbitTemplate, @RabbitListener, topology beans"] --> B["RabbitMQ AMQP 0-9-1 starter<br/>name depends on Boot version"]
     B --> C["Spring AMQP<br/>spring-rabbit + spring-amqp"]
     C --> D["RabbitMQ Java Client<br/>com.rabbitmq:amqp-client"]
     D --> E["RabbitMQ broker"]
@@ -27,40 +27,40 @@ flowchart TD
     F -.-> D
 ```
 
-| Thành phần | Trách nhiệm | Cần khai báo số phiên bản thủ công? |
+| Component | Responsibility | Need to declare version manually? |
 | --- | --- | --- |
-| Spring Boot starter | Nhóm dependencies cần thiết cho một tính năng và kích hoạt auto-configuration khi điều kiện phù hợp | Thường không, nếu có Spring Boot BOM |
-| `spring-amqp` | Mô hình trừu tượng AMQP, đối tượng `Queue`, `Exchange`, `Binding` | Để BOM quản lý |
-| `spring-rabbit` | Tích hợp RabbitMQ 0-9-1, `RabbitTemplate`, listener container, `RabbitAdmin` | Để BOM quản lý |
-| `com.rabbitmq:amqp-client` | Client Java cấp thấp, connection, channel, publish/consume | Thường được starter kéo theo và BOM quản lý |
-| `spring-boot-dependencies` (BOM) | Danh mục phiên bản được Spring Boot chọn tương thích | Chọn theo nhánh Spring Boot đang dùng |
-| Build plugin Maven/Gradle | Build, chạy, đóng gói ứng dụng | Quản lý tương thích với nhánh Spring Boot |
+| Spring Boot starter | Groups dependencies needed for a feature and activates auto-configuration when conditions match | Usually no, if Spring Boot BOM is present |
+| `spring-amqp` | AMQP abstraction model, `Queue`, `Exchange`, `Binding` objects | Managed by BOM |
+| `spring-rabbit` | RabbitMQ 0-9-1 integration, `RabbitTemplate`, listener containers, `RabbitAdmin` | Managed by BOM |
+| `com.rabbitmq:amqp-client` | Low-level Java client, connections, channels, publish/consume | Usually pulled in by starter and managed by BOM |
+| `spring-boot-dependencies` (BOM) | Catalog of compatible versions curated by Spring Boot | Selected according to the Spring Boot branch in use |
+| Maven/Gradle build plugin | Builds, runs, and packages the application | Kept compatible with the Spring Boot branch |
 
-**Starter không cài RabbitMQ broker**. Broker là dịch vụ độc lập phải được chạy/cấp quyền; việc build thành công chỉ chứng minh dependency có thể resolve và compile, chưa chứng minh gửi/nhận được message.
+**The starter does not install a RabbitMQ broker.** The broker is an independent service that must be running and granted permissions; a successful build only proves dependencies can be resolved and compiled, not that messages can be sent or received.
 
-## 2. Lựa chọn theo phiên bản và giao thức
+## 2. Choosing by Version and Protocol
 
-| Spring Boot | Nếu dùng `RabbitTemplate` và RabbitMQ AMQP 0-9-1 | `spring-boot-starter-amqp` có ý nghĩa gì? |
+| Spring Boot | If using `RabbitTemplate` and RabbitMQ AMQP 0-9-1 | What does `spring-boot-starter-amqp` mean? |
 | --- | --- | --- |
-| **3.x** | `org.springframework.boot:spring-boot-starter-amqp` | Starter RabbitMQ classic |
-| **4.0.x – 4.1.x** | `org.springframework.boot:spring-boot-starter-amqp` | Vẫn là starter RabbitMQ classic |
-| **4.2.0+** | **`org.springframework.boot:spring-boot-starter-rabbitmq`** | Đổi sang **generic AMQP 1.0** |
+| **3.x** | `org.springframework.boot:spring-boot-starter-amqp` | Classic RabbitMQ starter |
+| **4.0.x – 4.1.x** | `org.springframework.boot:spring-boot-starter-amqp` | Still the classic RabbitMQ starter |
+| **4.2.0+** | **`org.springframework.boot:spring-boot-starter-rabbitmq`** | Switched to **generic AMQP 1.0** |
 
-Với Spring Boot 4.2+, ba starter phục vụ ba trường hợp khác nhau:
+With Spring Boot 4.2+, three starters serve three distinct use cases:
 
-| Nhu cầu | Starter |
+| Need | Starter |
 | --- | --- |
-| RabbitMQ **AMQP 0-9-1** truyền thống, có `RabbitTemplate`, `@RabbitListener` | `spring-boot-starter-rabbitmq` |
+| Traditional RabbitMQ **AMQP 0-9-1**, with `RabbitTemplate`, `@RabbitListener` | `spring-boot-starter-rabbitmq` |
 | RabbitMQ-specific **AMQP 1.0** | `spring-boot-starter-amqp-rabbitmq` |
-| Generic **AMQP 1.0** chạy qua các broker tương thích | `spring-boot-starter-amqp` |
+| Generic **AMQP 1.0** across compatible brokers | `spring-boot-starter-amqp` |
 
-Tên `spring-boot-starter-amqp` trong tiêu đề bài học xuất phát từ cách làm quen thuộc của Spring Boot 3.x/4.0–4.1. **Không copy nguyên dependency này vào project Boot 4.2+** nếu muốn dùng `RabbitTemplate`. Cần chọn đúng nhánh tài liệu: [Spring Boot 4.0 AMQP](https://docs.spring.io/spring-boot/4.0/reference/messaging/amqp.html) hoặc [Spring Boot AMQP phiên bản mới](https://docs.spring.io/spring-boot/reference/messaging/amqp.html).
+The name `spring-boot-starter-amqp` in the lesson title comes from the familiar convention of Spring Boot 3.x/4.0–4.1. **Do not copy this dependency verbatim into a Boot 4.2+ project** if you want to use `RabbitTemplate`. Always consult the right documentation branch: [Spring Boot 4.0 AMQP](https://docs.spring.io/spring-boot/4.0/reference/messaging/amqp.html) or [Spring Boot AMQP (latest)](https://docs.spring.io/spring-boot/reference/messaging/amqp.html).
 
-## 3. Cấu hình Maven với Spring Boot parent
+## 3. Maven Configuration with Spring Boot Parent
 
-### Spring Boot 3.x: thêm spring-boot-starter-amqp
+### Spring Boot 3.x: Adding `spring-boot-starter-amqp`
 
-Ví dụ `pom.xml` tối thiểu dưới đây dùng **Spring Boot 3.5.0** để minh họa cấu hình thuộc nhánh cũ. Khi làm dự án mới, nên dùng bản vá được tổ chức lựa chọn trong nhánh được hỗ trợ; số phiên bản ở đây chỉ xác định hành vi trong ví dụ.
+The minimal `pom.xml` example below uses **Spring Boot 3.5.0** to illustrate configuration for the older branch. For new projects, use a patch release chosen by your organization within a supported branch; the version number here only fixes the behavior shown in the example.
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -107,11 +107,11 @@ Ví dụ `pom.xml` tối thiểu dưới đây dùng **Spring Boot 3.5.0** để
 </project>
 ```
 
-Chú ý starter **không có `<version>`**. `spring-boot-starter-parent` đưa vào dependency management từ `spring-boot-dependencies`, nên Maven lấy các phiên bản phù hợp do Spring Boot quản lý. Đừng gắn thêm phiên bản `spring-rabbit` hay `amqp-client` lấy từ một bài viết của nhánh khác.
+Notice the starter **has no `<version>`**. `spring-boot-starter-parent` brings in dependency management from `spring-boot-dependencies`, so Maven picks compatible versions managed by Spring Boot. Do not pin versions of `spring-rabbit` or `amqp-client` copied from an article for another branch.
 
-### Spring Boot 4.2+: thay bằng spring-boot-starter-rabbitmq
+### Spring Boot 4.2+: Replacing with `spring-boot-starter-rabbitmq`
 
-Nếu cùng ứng dụng muốn tiếp tục dùng RabbitMQ **AMQP 0-9-1** trên Boot 4.2.0, phần cần thay trong POM là:
+If the same application wants to continue using RabbitMQ **AMQP 0-9-1** on Boot 4.2.0, the part to change in the POM is:
 
 ```xml
 <parent>
@@ -134,11 +134,11 @@ Nếu cùng ứng dụng muốn tiếp tục dùng RabbitMQ **AMQP 0-9-1** trên
 </dependencies>
 ```
 
-Đây là **đoạn trích**, không phải một file `pom.xml` đầy đủ: phần `groupId`, `artifactId`, `version`, plugin và Java version của project vẫn phải được khai báo/phối hợp phù hợp. Đừng ghép cả hai `<parent>` vào cùng một POM. Việc thay starter là bắt buộc khi nâng từ Boot 4.1 lên 4.2 mà giữ nguyên giao thức AMQP 0-9-1.
+This is a **snippet**, not a complete `pom.xml` file: the project's `groupId`, `artifactId`, `version`, plugins, and Java version must still be declared/coordinated properly. Do not put both `<parent>` blocks into the same POM. Changing the starter is mandatory when upgrading from Boot 4.1 to 4.2 while keeping the AMQP 0-9-1 protocol.
 
-## 4. Maven BOM khi dự án dùng parent riêng
+## 4. Maven BOM When the Project Uses a Custom Parent
 
-Một dự án có thể kế thừa Maven parent nội bộ, không thể dùng thêm `spring-boot-starter-parent` vì mỗi module chỉ có một parent. Khi đó, import BOM vào `dependencyManagement`:
+A project may inherit from an internal Maven parent and cannot also use `spring-boot-starter-parent` because each module has only one parent. In that case, import the BOM into `dependencyManagement`:
 
 ```xml
 <properties>
@@ -165,18 +165,18 @@ Một dự án có thể kế thừa Maven parent nội bộ, không thể dùng
 </dependencies>
 ```
 
-**Phân biệt hai phần:**
+**Distinguish the two parts:**
 
-- `dependencyManagement` quy định **version nào sẽ được chọn nếu dependency xuất hiện**; nó **không tự thêm** JAR vào ứng dụng. Bạn vẫn phải khai báo starter trong `dependencies`.
-- Import BOM không tự quản lý **toàn bộ Maven plugins và thiết lập build** giống Spring Boot parent. Với parent doanh nghiệp, hãy quản lý Maven compiler, resources, test và Spring Boot Maven plugin theo chính sách build đã chọn.
+- `dependencyManagement` specifies **which version will be chosen if a dependency appears**; it **does not automatically add** JARs to the application. You still must declare the starter in `dependencies`.
+- Importing the BOM does not automatically manage **all Maven plugins and build settings** like the Spring Boot parent does. With an enterprise parent, manage the Maven compiler, resources, test, and Spring Boot Maven plugins according to your chosen build policy.
 
-Nếu project dùng Boot 3.x/4.0–4.1, đổi `spring-boot.version` sang đúng version tương ứng **và** đổi artifact thành `spring-boot-starter-amqp`. BOM của nhánh này phải đồng bộ với starter của chính nhánh đó.
+If the project uses Boot 3.x/4.0–4.1, change `spring-boot.version` to the corresponding version **and** change the artifact to `spring-boot-starter-amqp`. The BOM of that branch must stay aligned with the starter of the same branch.
 
-## 5. Gradle: hai cách quản lý dependency
+## 5. Gradle: Two Ways to Manage Dependencies
 
-### Cách A — Groovy DSL với dependency-management plugin
+### Option A — Groovy DSL with the `dependency-management` Plugin
 
-Ví dụ `build.gradle` cho **Spring Boot 4.2.0 + RabbitMQ AMQP 0-9-1**:
+Example `build.gradle` for **Spring Boot 4.2.0 + RabbitMQ AMQP 0-9-1**:
 
 ```groovy
 plugins {
@@ -208,9 +208,9 @@ tasks.named('test') {
 }
 ```
 
-Khi dùng plugin `io.spring.dependency-management` cùng Spring Boot Gradle plugin, Spring Boot tự import BOM cùng phiên bản với Boot plugin. Do đó dependency đã được BOM quản lý không cần khai báo version.
+When using the `io.spring.dependency-management` plugin together with the Spring Boot Gradle plugin, Spring Boot automatically imports the BOM matching the Boot plugin version. Therefore, dependencies managed by the BOM do not need an explicit version.
 
-Đối với project **Spring Boot 3.x hoặc 4.0–4.1**, dependency phải là:
+For **Spring Boot 3.x or 4.0–4.1** projects, the dependency must be:
 
 ```groovy
 dependencies {
@@ -219,11 +219,11 @@ dependencies {
 }
 ```
 
-Đồng thời phải dùng phiên bản `org.springframework.boot` Gradle plugin trong nhánh tương ứng, không chỉ thay artifact rồi giữ plugin 4.2.
+At the same time, you must use the `org.springframework.boot` Gradle plugin version from the corresponding branch, rather than just swapping the artifact while keeping plugin 4.2.
 
-### Cách B — Kotlin DSL với Gradle BOM native
+### Option B — Kotlin DSL with Gradle Native BOM
 
-Gradle hỗ trợ Maven BOM trực tiếp qua `platform(...)`, không cần thêm `io.spring.dependency-management`:
+Gradle supports Maven BOMs directly via `platform(...)`, without needing `io.spring.dependency-management`:
 
 ```kotlin
 plugins {
@@ -245,7 +245,7 @@ repositories {
 }
 
 dependencies {
-    // Dùng đúng BOM gắn với version Spring Boot Gradle plugin.
+    // Use the exact BOM tied to the Spring Boot Gradle plugin version.
     implementation(
         platform(
             org.springframework.boot.gradle.plugin.SpringBootPlugin.BOM_COORDINATES
@@ -266,63 +266,63 @@ tasks.test {
 }
 ```
 
-BOM native của Gradle tác động đến cấu hình dependency có khai báo platform, hoặc các cấu hình có liên hệ qua `extendsFrom`. Để dễ hiểu, ví dụ đặt platform ở cả `implementation` và `testImplementation`. Theo [hướng dẫn chính thức](https://docs.spring.io/spring-boot/gradle-plugin/managing-dependencies.html), dependency-management plugin hỗ trợ override qua property, còn native BOM thường nhẹ và nhanh hơn.
+Gradle's native BOM affects the dependency configurations where the platform is declared, or configurations linked through `extendsFrom`. For clarity, the example places `platform` on both `implementation` and `testImplementation`. According to the [official guide](https://docs.spring.io/spring-boot/gradle-plugin/managing-dependencies.html), the `dependency-management` plugin supports overrides via properties, while the native BOM is generally lighter and faster.
 
-| Cơ chế | Cách dùng | Điều cần nhớ |
+| Mechanism | Usage | Things to remember |
 | --- | --- | --- |
-| `io.spring.dependency-management` | Import BOM tự động khi dùng với Spring Boot plugin | Phụ thuộc thêm plugin, hỗ trợ property override |
-| Gradle `platform(...)` | Đưa BOM vào cấu hình Gradle cần dùng | Không tự áp dụng cho mọi configuration, cần hiểu dependency constraints |
+| `io.spring.dependency-management` | Imports BOM automatically when used with the Spring Boot plugin | Requires an extra plugin; supports property overrides |
+| Gradle `platform(...)` | Brings BOM into the needed Gradle configurations | Does not apply automatically to every configuration; requires understanding dependency constraints |
 
-Không cần áp dụng cả hai cơ chế cho ví dụ đơn giản. `enforcedPlatform(...)` có thể ép version mạnh hơn, nhưng dễ gây hiệu ứng không mong muốn trong project nhiều module; chỉ dùng khi đã đánh giá nguyên nhân thực tế.
+You do not need to apply both mechanisms in a simple example. `enforcedPlatform(...)` can force versions more aggressively, but easily causes unwanted side effects in multi-module projects; only use it after evaluating the actual root cause.
 
-## 6. Nguyên tắc quản lý phiên bản nhất quán
+## 6. Principles for Consistent Version Management
 
-Spring Boot cung cấp `spring-boot-dependencies` BOM được chọn và kiểm thử theo từng release. BOM quản lý tập hợp các thư viện Spring AMQP, RabbitMQ Java Client, Spring Framework, Jackson, logging và nhiều thành phần khác.
+Spring Boot provides the `spring-boot-dependencies` BOM curated and tested per release. The BOM manages the set of Spring AMQP, RabbitMQ Java Client, Spring Framework, Jackson, logging, and many other libraries.
 
 ```text
-Nên dùng:
+Recommended:
   Spring Boot 4.2.0
     -> spring-boot-dependencies 4.2.0
-       -> spring-boot-starter-rabbitmq (không ghi version)
-       -> spring-rabbit và spring-amqp (BOM quản lý)
-       -> com.rabbitmq:amqp-client (BOM quản lý)
+       -> spring-boot-starter-rabbitmq (no explicit version)
+       -> spring-rabbit and spring-amqp (BOM-managed)
+       -> com.rabbitmq:amqp-client (BOM-managed)
 
-Tránh:
+Avoid:
   Boot 4.2.0
-    + starter-rabbitmq ép về 4.0.x
-    + spring-rabbit ép một bản không tương thích
-    + amqp-client copy version từ bài hướng dẫn cũ
+    + starter-rabbitmq forced to 4.0.x
+    + spring-rabbit pinned to an incompatible release
+    + amqp-client version copied from an old tutorial
 ```
 
-**BOM quản lý nhưng không bất biến:** Maven có thể ưu tiên khai báo trực tiếp hoặc dependency management khác; Gradle có thuật toán chọn version khi các constraints khác nhau gặp nhau. Vì vậy phải kiểm tra **resolved dependencies**, không kết luận chỉ bằng cách đọc file build.
+**The BOM manages versions, but it is not immutable:** Maven may prioritize direct declarations or another dependency management block; Gradle runs version resolution when conflicting constraints meet. Therefore, always inspect **resolved dependencies** rather than drawing conclusions just by reading the build file.
 
-Quy trình nên áp dụng:
+Recommended workflow:
 
-1. Chọn phiên bản Spring Boot mục tiêu, xác định JDK, Maven/Gradle plugin và nhánh được tổ chức hỗ trợ.
-2. Chọn starter theo **giao thức** và phiên bản Spring Boot (chú ý khác biệt ở 4.2).
-3. Tránh ghi version cho starter và các thư viện đã nằm trong Spring Boot BOM.
-4. Nếu một advisory bảo mật đòi nâng `amqp-client` trước khi có bản vá Spring Boot, ghi rõ lý do, kiểm tra tương thích với Spring AMQP, chạy integration test và đánh giá tác động của override.
-5. Khi có thể, ưu tiên nâng bản vá của Spring Boot để nhận tập dependency đã được kiểm thử cùng nhau.
-6. Đối với build production yêu cầu tái lập, cân nhắc dependency locking và quy trình duyệt thay đổi transitive dependencies.
+1. Choose the target Spring Boot version, and identify the JDK, Maven/Gradle plugins, and organization-supported branch.
+2. Select the starter by **protocol** and Spring Boot version (note the 4.2 change).
+3. Avoid specifying versions for starters and libraries already covered by the Spring Boot BOM.
+4. If a security advisory requires upgrading `amqp-client` before a Spring Boot patch release arrives, document the reason, verify compatibility with Spring AMQP, run integration tests, and assess the impact of the override.
+5. Whenever possible, prefer upgrading the Spring Boot patch version to receive a set of dependencies tested together.
+6. For production builds requiring reproducibility, consider dependency locking and a review process for transitive dependency changes.
 
-**Đừng nhầm các loại version:** Spring Boot, Spring AMQP, RabbitMQ Java Client và RabbitMQ **broker** có vòng đời release riêng. Hỗ trợ quorum queue, stream, TLS và các tính năng broker còn phụ thuộc version/configuration của RabbitMQ; xem [RabbitMQ Versions](https://www.rabbitmq.com/docs/versions).
+**Do not confuse different version lines:** Spring Boot, Spring AMQP, RabbitMQ Java Client, and the RabbitMQ **broker** have independent release lifecycles. Support for quorum queues, streams, TLS, and broker features also depends on the RabbitMQ version/configuration; see [RabbitMQ Versions](https://www.rabbitmq.com/docs/versions).
 
-## 7. Kiểm tra dependency thực tế
+## 7. Inspecting Actual Resolved Dependencies
 
 ### Maven
 
 ```bash
-# In dependency tree, tập trung vào Spring Boot, Spring AMQP và RabbitMQ.
+# Print dependency tree focusing on Spring Boot, Spring AMQP, and RabbitMQ.
 ./mvnw dependency:tree -Dincludes=org.springframework.boot,org.springframework.amqp,com.rabbitmq
 
-# Kiểm tra POM sau kế thừa parent và áp dụng dependency management.
+# Inspect the POM after parent inheritance and dependency management.
 ./mvnw help:effective-pom
 
-# Chạy build/test của project.
+# Run the project build/tests.
 ./mvnw test
 ```
 
-Nếu dùng PowerShell trên Windows, lệnh wrapper tương ứng là `.\mvnw.cmd`. Nếu không có wrapper thì dùng Maven đã cài (`mvn`). Trong cây dependency, xác minh nhánh AMQP 0-9-1 có `spring-rabbit` và `com.rabbitmq:amqp-client`, không bị kéo về version lạ qua một dependency khác.
+If using PowerShell on Windows, the wrapper command is `.\mvnw.cmd`. If no wrapper is present, use the installed Maven (`mvn`). In the dependency tree, verify that the AMQP 0-9-1 branch contains `spring-rabbit` and `com.rabbitmq:amqp-client`, and is not pulled to an unexpected version by another dependency.
 
 ### Gradle
 
@@ -333,17 +333,17 @@ Nếu dùng PowerShell trên Windows, lệnh wrapper tương ứng là `.\mvnw.c
 ./gradlew test
 ```
 
-Trong PowerShell trên Windows, dùng `.\gradlew.bat`. `dependencyInsight` cho biết version nào được chọn và vì sao; giúp tìm constraint, BOM hoặc dependency đang ép version. Kiểm tra `testRuntimeClasspath` nếu lỗi chỉ xuất hiện khi chạy test.
+In PowerShell on Windows, use `.\gradlew.bat`. `dependencyInsight` shows which version was selected and why, helping locate constraints, BOMs, or dependencies forcing a version. Check `testRuntimeClasspath` if errors only occur when running tests.
 
-**Nhận biết đúng starter:** Boot 4.2 có cả `spring-boot-starter-amqp` và `spring-boot-starter-rabbitmq`, nhưng chúng phục vụ **AMQP 1.0** và **AMQP 0-9-1** tương ứng. Chỉ thấy cái tên `amqp` trong dependency tree chưa đủ để kết luận ứng dụng có `RabbitTemplate`.
+**Identify the right starter:** Boot 4.2 has both `spring-boot-starter-amqp` and `spring-boot-starter-rabbitmq`, but they serve **AMQP 1.0** and **AMQP 0-9-1** respectively. Seeing only the word `amqp` in the dependency tree is not enough to conclude the application has `RabbitTemplate`.
 
-## 8. Tạo một ví dụ Spring Boot để xác nhận dependency
+## 8. Building a Spring Boot Example to Verify Dependencies
 
-Với starter AMQP 0-9-1 đúng nhánh, Spring Boot auto-configure `ConnectionFactory` và `RabbitTemplate` khi không bị các bean do người dùng định nghĩa ghi đè. Spring AMQP cho phép khai báo queue, exchange và binding bằng bean; `RabbitAdmin` có thể khai báo các bean topology lên broker theo cơ chế khai báo của Spring AMQP.
+With the right AMQP 0-9-1 starter for your branch, Spring Boot auto-configures `ConnectionFactory` and `RabbitTemplate` unless overridden by user-defined beans. Spring AMQP lets you declare queues, exchanges, and bindings as beans; `RabbitAdmin` can declare topology beans to the broker through Spring AMQP's declaration mechanism.
 
-### Cấu hình kết nối RabbitMQ
+### Configuring the RabbitMQ Connection
 
-Ví dụ `application.yml` dùng cho môi trường lab:
+Example `application.yml` for a lab environment:
 
 ```yaml
 spring:
@@ -355,9 +355,9 @@ spring:
     virtual-host: /
 ```
 
-`guest/guest` mặc định thường chỉ hợp lệ qua loopback. Với Docker, máy khác hoặc production, hãy dùng user/vhost riêng và cấp quyền đúng nhu cầu; không hardcode mật khẩu thật vào source.
+The default `guest/guest` credentials are usually only allowed over loopback. For Docker, remote hosts, or production, use dedicated users/vhosts with least-privilege permissions; never hardcode real passwords in source code.
 
-### Khai báo topology
+### Declaring Topology
 
 ```java
 package com.example.messaging;
@@ -395,9 +395,9 @@ public class OrderTopology {
 }
 ```
 
-`DirectExchange` định tuyến theo routing key khớp chính xác. `durable=true` giữ khai báo topology qua restart, nhưng không tự đảm bảo mọi message đều được lưu bền vững. Nếu broker đã có exchange/queue trùng tên nhưng khác tham số, khai báo có thể thất bại bằng `PRECONDITION_FAILED`; hãy dùng tên riêng cho môi trường học tập.
+`DirectExchange` routes by exact routing key match. `durable=true` preserves the topology declaration across restarts, but does not by itself guarantee every message is stored persistently. If the broker already has an exchange/queue with the same name but different parameters, declaration can fail with `PRECONDITION_FAILED`; use dedicated names in a learning environment.
 
-### Publish bằng RabbitTemplate
+### Publishing with `RabbitTemplate`
 
 ```java
 package com.example.messaging;
@@ -422,13 +422,13 @@ public class OrderEventPublisher {
 }
 ```
 
-Biên dịch đoạn code trên cho thấy **Spring AMQP API và auto-configuration** đã có mặt đúng dạng. Muốn kiểm chứng thực tế, hãy khởi động RabbitMQ lab, gọi `publishCreated("DH-42")` từ integration test/endpoint thử nghiệm, kiểm tra queue có message và consumer đọc được. Lời gọi `convertAndSend` trả về bình thường **không** có nghĩa consumer đã xử lý thành công.
+Compiling the code above shows that the **Spring AMQP API and auto-configuration** are present in the expected form. To verify it in practice, start a lab RabbitMQ broker, call `publishCreated("DH-42")` from an integration test/test endpoint, verify the message arrives in the queue, and verify a consumer can read it. A normal return from `convertAndSend` does **not** mean the consumer processed the message successfully.
 
-Thêm starter mới chỉ là nền tảng để lập trình. Publisher confirms, returns, ack, prefetch, retry/backoff, DLX, quorum queue, bảo mật và monitoring đều cần thiết kế/cấu hình riêng. Không được suy rằng starter tự mang lại exactly-once hoặc tránh duplicate side effect.
+Adding the starter is only the programming foundation. Publisher confirms, returns, acks, prefetch, retry/backoff, DLX, quorum queues, security, and monitoring all require separate design and configuration. Do not assume the starter automatically provides exactly-once delivery or prevents duplicate side effects.
 
-## 9. Checklist nâng cấp Spring Boot 4.1 → 4.2
+## 9. Spring Boot 4.1 → 4.2 Upgrade Checklist
 
-Giả sử project đang dùng:
+Suppose a project currently uses:
 
 ```xml
 <dependency>
@@ -437,71 +437,71 @@ Giả sử project đang dùng:
 </dependency>
 ```
 
-Để **tiếp tục sử dụng RabbitMQ AMQP 0-9-1** khi nâng cấp:
+To **continue using RabbitMQ AMQP 0-9-1** when upgrading:
 
-1. Cập nhật Spring Boot parent/BOM và build plugin sang version 4.2 được chọn.
-2. **Thay `spring-boot-starter-amqp` bằng `spring-boot-starter-rabbitmq`**; loại bỏ starter generic AMQP 1.0 nếu ứng dụng không cần nó.
-3. Kiểm tra các import **auto-configuration** của Spring Boot: module `spring-boot-amqp` đã đổi thành `spring-boot-rabbitmq`; package `org.springframework.boot.amqp` đổi thành `org.springframework.boot.rabbitmq`. Các API Spring Rabbit `org.springframework.amqp.rabbit.core.RabbitTemplate` là phần thư viện khác.
-4. Giữ cấu hình kết nối **`spring.rabbitmq.*`** cho nhánh classic như tài liệu Spring Boot 4.2 quy định.
-5. Kiểm tra dependency tree/effective POM hoặc dependencyInsight; loại các override Spring AMQP/amqp-client cũ đã hết lý do tồn tại.
-6. Chạy integration test trên broker lab: declare exchange/queue/binding, publish, route, confirms, consume, retry/dead-letter nếu có dùng.
-7. Theo dõi lỗi classpath và auto-configuration khi thử nghiệm staging; bổ sung test cho các tùy chỉnh tự viết.
+1. Update the Spring Boot parent/BOM and build plugin to the chosen 4.2 version.
+2. **Replace `spring-boot-starter-amqp` with `spring-boot-starter-rabbitmq`**; remove the generic AMQP 1.0 starter if the application does not need it.
+3. Check Spring Boot **auto-configuration** imports: the `spring-boot-amqp` module changed to `spring-boot-rabbitmq`; package `org.springframework.boot.amqp` changed to `org.springframework.boot.rabbitmq`. Spring Rabbit APIs like `org.springframework.amqp.rabbit.core.RabbitTemplate` belong to a different library.
+4. Keep **`spring.rabbitmq.*`** connection properties for the classic branch as specified in the Spring Boot 4.2 documentation.
+5. Check the dependency tree / effective POM or `dependencyInsight`; remove old Spring AMQP/`amqp-client` overrides that no longer have a valid reason.
+6. Run integration tests against a lab broker: declare exchange/queue/binding, publish, route, confirms, consume, and retry/dead-letter if used.
+7. Watch for classpath and auto-configuration errors during staging tests; add tests for custom configurations.
 
-Không nên thực hiện “upgrade version” bằng cách chỉ thay `4.1` thành `4.2` rồi giữ nguyên starter cũ: **tên phụ thuộc không thay đổi nhưng chức năng đã thay đổi**.
+Do not perform a "version upgrade" by simply changing `4.1` to `4.2` while keeping the old starter: **the dependency name did not change, but its purpose did**.
 
-## 10. Các lỗi thường gặp
+## 10. Common Errors
 
-| Hiện tượng | Nguyên nhân hay gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| Boot 4.2 không tạo `RabbitTemplate` hoặc `@RabbitListener` không hoạt động như dự kiến | Vẫn dùng `spring-boot-starter-amqp`, nay là generic AMQP 1.0 | Dùng `spring-boot-starter-rabbitmq` cho classic |
-| Maven báo thiếu version starter | Chưa kế thừa Boot parent hoặc import BOM | Sử dụng parent hoặc import `spring-boot-dependencies` |
-| Gradle không resolve dependency version | BOM/platform chưa nằm trong cấu hình liên quan hoặc thiếu Maven Central | Kiểm tra platform/plugin và `repositories` |
-| `ClassNotFoundException` hoặc `NoSuchMethodError` | Override các thư viện khác version BOM hoặc có dependency xung đột | Phân tích effective POM/dependencyInsight, đồng bộ phiên bản |
-| Có `RabbitTemplate` nhưng không kết nối RabbitMQ | Broker tắt, host/port/user/vhost sai, thiếu quyền hoặc TLS sai | Kiểm tra `spring.rabbitmq.*` và log broker |
-| Topology bean tồn tại nhưng queue không được tạo | Broker chưa kết nối, thiếu quyền hoặc tài nguyên đã tồn tại với tham số không tương thích | Kiểm tra RabbitAdmin, quyền và định nghĩa topology |
-| Compile thành công nhưng queue không có message | Routing key/binding sai hoặc chưa xử lý confirms/returns | Kiểm tra broker, topology và kết quả publish |
-| Sau nâng Boot 4.2 code import bị lỗi | Lớp auto-config thuộc package Spring Boot AMQP cũ | Cập nhật theo Spring Boot 4.2 release notes |
-| App vô tình dùng hai starter cho hai giao thức | Sao chép dependency từ nhiều hướng dẫn thuộc nhiều nhánh | Xác định giao thức mục tiêu và kiểm tra dependency tree |
+| Boot 4.2 does not create `RabbitTemplate` or `@RabbitListener` does not work as expected | Still using `spring-boot-starter-amqp`, which is now generic AMQP 1.0 | Use `spring-boot-starter-rabbitmq` for classic |
+| Maven reports missing starter version | Not inheriting Boot parent or importing BOM | Use the parent or import `spring-boot-dependencies` |
+| Gradle fails to resolve dependency version | BOM/platform not applied to the relevant configuration or missing Maven Central | Check platform/plugin and `repositories` |
+| `ClassNotFoundException` or `NoSuchMethodError` | Overrode libraries away from BOM versions or conflicting dependencies | Analyze effective POM/`dependencyInsight`, align versions |
+| `RabbitTemplate` exists but cannot connect to RabbitMQ | Broker stopped, wrong host/port/user/vhost, missing permissions, or wrong TLS | Check `spring.rabbitmq.*` and broker logs |
+| Topology beans exist but queue is not created | Broker not connected, missing permissions, or resource already exists with incompatible parameters | Check `RabbitAdmin`, permissions, and topology definitions |
+| Compiles successfully but queue has no messages | Wrong routing key/binding, or confirms/returns not handled | Check broker, topology, and publish outcome |
+| Code imports break after Boot 4.2 upgrade | Auto-config classes belonged to the old Spring Boot AMQP package | Update according to Spring Boot 4.2 release notes |
+| App accidentally uses two starters for two protocols | Copied dependencies from multiple guides across different branches | Identify target protocol and inspect dependency tree |
 
-## 11. Bài tập thực hành
+## 11. Hands-On Exercises
 
-**Bài 1 — Maven nhánh cũ:** Tạo project Spring Boot 3.x với `spring-boot-starter-amqp`. Chạy `dependency:tree`, xác nhận có `spring-rabbit` và `amqp-client` dù không khai báo version trực tiếp.
+**Exercise 1 — Legacy branch Maven:** Create a Spring Boot 3.x project with `spring-boot-starter-amqp`. Run `dependency:tree` and confirm `spring-rabbit` and `amqp-client` are present without declaring versions directly.
 
-**Bài 2 — Maven Boot 4.2:** Tạo project `spring-boot-starter-rabbitmq`. Biên dịch `OrderTopology` và `OrderEventPublisher` ở mục 8. Giải thích tại sao cùng project dùng `spring-boot-starter-amqp` lại mang ý nghĩa AMQP khác.
+**Exercise 2 — Boot 4.2 Maven:** Create a project with `spring-boot-starter-rabbitmq`. Compile `OrderTopology` and `OrderEventPublisher` from Section 8. Explain why the same project using `spring-boot-starter-amqp` carries a different AMQP meaning.
 
-**Bài 3 — BOM và parent:** So sánh dùng Spring Boot parent với parent nội bộ + import BOM. Nêu phần nào quản lý version thư viện, phần nào quản lý plugin và build.
+**Exercise 3 — BOM and parent:** Compare using the Spring Boot parent vs. an internal parent + BOM import. State which part manages library versions and which part manages plugins and build configuration.
 
-**Bài 4 — Gradle:** Dùng `platform(BOM_COORDINATES)` trong `build.gradle.kts`; chạy `dependencyInsight --dependency spring-rabbit` và `--dependency amqp-client`. Ghi lại version thực tế và nguồn constraints.
+**Exercise 4 — Gradle:** Use `platform(BOM_COORDINATES)` in `build.gradle.kts`; run `dependencyInsight --dependency spring-rabbit` and `--dependency amqp-client`. Record the resolved versions and constraint sources.
 
-**Bài 5 — Kết nối broker lab:** Cấu hình `spring.rabbitmq.*`, tạo exchange/queue/binding rồi gửi một `OrderCreated:DH-42`. Kiểm tra queue qua consumer hoặc RabbitMQ Management UI.
+**Exercise 5 — Connecting to a lab broker:** Configure `spring.rabbitmq.*`, create an exchange/queue/binding, and send an `OrderCreated:DH-42`. Inspect the queue via a consumer or RabbitMQ Management UI.
 
-**Bài 6 — Tình huống nâng cấp:** Đưa ví dụ POM Boot 4.1 có `spring-boot-starter-amqp` sang Boot 4.2 **mà vẫn dùng AMQP 0-9-1**. Chỉ ra thay đổi bắt buộc ở starter và những kiểm tra cần thực hiện trước deploy.
+**Exercise 6 — Upgrade scenario:** Take a Boot 4.1 POM with `spring-boot-starter-amqp` and migrate it to Boot 4.2 **while still using AMQP 0-9-1**. Point out the mandatory starter change and the checks required before deployment.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- [ ] Phân biệt rõ tên `spring-boot-starter-amqp` trước và sau Spring Boot 4.2.
-- [ ] Chọn đúng starter theo protocol và version Spring Boot.
-- [ ] Quản lý dependencies qua parent/BOM, không tự trộn version của Spring AMQP và client.
-- [ ] Kiểm tra version thực tế bằng dependency tree/dependencyInsight.
-- [ ] Biên dịch được topology và publisher với `RabbitTemplate`.
-- [ ] Chạy thử broker lab để phân biệt build thành công với publish/consume thành công.
+- [ ] Clearly distinguish the meaning of `spring-boot-starter-amqp` before and after Spring Boot 4.2.
+- [ ] Select the correct starter for the protocol and Spring Boot version.
+- [ ] Manage dependencies via parent/BOM without mixing Spring AMQP and client versions manually.
+- [ ] Verify resolved versions using dependency tree / `dependencyInsight`.
+- [ ] Compile topology and a publisher using `RabbitTemplate`.
+- [ ] Run against a lab broker to distinguish a successful build from successful publish/consume.
 
-## Câu hỏi tự kiểm tra
+## Self-Check Questions
 
-1. Vì sao Spring Boot 4.2 không thể giữ nguyên `spring-boot-starter-amqp` nếu ứng dụng cần `RabbitTemplate` classic?
-2. Khi nào cần `spring-boot-starter-amqp-rabbitmq` thay vì `spring-boot-starter-rabbitmq`?
-3. Vì sao có starter không đồng nghĩa broker RabbitMQ đã chạy?
-4. Maven `dependencyManagement` khác gì `dependencies`? Import BOM có tự thêm `spring-rabbit` không?
-5. Dùng `spring-boot-starter-parent` khác gì import BOM trong POM có parent nội bộ?
-6. Spring Boot BOM có bảo đảm không bao giờ có xung đột version không? Tại sao vẫn cần xem dependency tree?
-7. Khi nào nên override riêng `amqp-client` và cần kiểm thử gì?
-8. Tại sao `RabbitTemplate.convertAndSend(...)` không bảo đảm consumer đã xử lý xong?
+1. Why couldn't Spring Boot 4.2 keep `spring-boot-starter-amqp` unchanged if an application needs the classic `RabbitTemplate`?
+2. When should `spring-boot-starter-amqp-rabbitmq` be used instead of `spring-boot-starter-rabbitmq`?
+3. Why does having the starter not mean the RabbitMQ broker is already running?
+4. How does Maven `dependencyManagement` differ from `dependencies`? Does importing the BOM automatically add `spring-rabbit`?
+5. How does using `spring-boot-starter-parent` differ from importing the BOM in a POM with an internal parent?
+6. Does the Spring Boot BOM guarantee zero version conflicts? Why do you still need to inspect the dependency tree?
+7. When should you override `amqp-client` separately, and what testing is required?
+8. Why does `RabbitTemplate.convertAndSend(...)` not guarantee that the consumer has finished processing?
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Boot 4.2 Release Notes — AMQP 0.9 Support Moved](https://github.com/spring-projects/spring-boot/wiki/Spring-Boot-4.2-Release-Notes)
-- [Spring Boot AMQP — phân biệt AMQP 0-9-1 và 1.0](https://docs.spring.io/spring-boot/reference/messaging/amqp.html)
-- [Spring Boot 4.0 AMQP — starter trước khi đổi tên](https://docs.spring.io/spring-boot/4.0/reference/messaging/amqp.html)
+- [Spring Boot AMQP — distinguishing AMQP 0-9-1 and 1.0](https://docs.spring.io/spring-boot/reference/messaging/amqp.html)
+- [Spring Boot 4.0 AMQP — starter prior to renaming](https://docs.spring.io/spring-boot/4.0/reference/messaging/amqp.html)
 - [Spring Boot — Build Systems and Dependency Management](https://docs.spring.io/spring-boot/reference/using/build-systems.html)
 - [Spring Boot Gradle Plugin — Managing Dependencies](https://docs.spring.io/spring-boot/gradle-plugin/managing-dependencies.html)
 - [Spring AMQP — Reference Documentation](https://docs.spring.io/spring-amqp/reference/)

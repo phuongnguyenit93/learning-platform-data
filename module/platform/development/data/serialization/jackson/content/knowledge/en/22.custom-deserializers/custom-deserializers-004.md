@@ -1,16 +1,16 @@
-# Thiết kế deserializer cho kiểu giá trị có nhiều cách biểu diễn
+# Designing a Deserializer for Value Types with Multiple Representations
 
-Một API đôi khi nhận cùng một ý nghĩa dữ liệu dưới nhiều hình thức JSON. Một tọa độ có thể được gửi dưới dạng object có tên field, array gồm hai số hoặc một chuỗi gọn như `"10.7626,106.6602"`. Một mã định danh có thể xuất hiện dưới dạng string hoặc number; một khoảng thời gian có thể được biểu diễn bằng số giây hoặc object có đơn vị. Nếu kiểu Java đích cần chuẩn hóa các hình thức đó thành một value object duy nhất, deserializer tùy biến là nơi thích hợp để định nghĩa quy tắc chuyển đổi.
+An API sometimes receives the same data meaning in multiple JSON forms. A coordinate might be sent as an object with named fields, an array of two numbers, or a compact string such as `"10.7626,106.6602"`. An identifier might appear as a string or a number; a duration might be represented as seconds or an object with units. When the target Java type needs to normalize those forms into a single value object, a custom deserializer is the appropriate place to define the conversion rules.
 
-Jackson có sẵn nhiều coercion và annotation cho các trường hợp chuyển đổi đơn giản. Tuy nhiên, khi đầu vào có nhiều **hình dạng token** khác nhau, có quy tắc bắt buộc/tuỳ chọn riêng và cần kiểm tra ngữ nghĩa, một lớp `JsonDeserializer<T>` giúp kiểm soát rõ ràng cách đọc.
+Jackson comes with built-in coercions and annotations for simple conversions. However, when inputs have multiple distinct **token shapes**, have specific required/optional rules, and require semantic validation, a `JsonDeserializer<T>` provides clear control over reading.
 
-Trong chương **Deserializer tùy biến** của Data Serialization Jackson, trọng tâm là thiết kế một deserializer có hợp đồng đầu vào rõ ràng: xác định những dạng JSON được chấp nhận, đọc đúng token hiện tại, kiểm tra dữ liệu, báo lỗi có ngữ cảnh và tạo ra một kiểu Java thống nhất. Deserializer nên chấp nhận đúng những dạng đã công bố, không cố đoán mọi chuỗi hoặc cấu trúc mà client gửi.
+In the **Custom Deserializers** chapter of Jackson Data Serialization, the focus is on designing a deserializer with an explicit input contract: defining which JSON forms are accepted, reading the current token accurately, validating data, reporting contextual errors, and producing a unified Java type. A deserializer should accept exactly the documented shapes rather than trying to guess every string or structure a client might send.
 
-## 1. Một giá trị, nhiều hình dạng JSON
+## 1. One Value, Multiple JSON Shapes
 
-Giả sử ứng dụng cần một kiểu `GeoPoint` đại diện cho tọa độ địa lý. Có thể quy định ba cách biểu diễn đầu vào:
+Suppose the application needs a `GeoPoint` type representing geographic coordinates. Three input representations may be defined:
 
-**Dạng object:**
+**Object form:**
 
 ```json
 {
@@ -19,19 +19,19 @@ Giả sử ứng dụng cần một kiểu `GeoPoint` đại diện cho tọa đ
 }
 ```
 
-**Dạng array:**
+**Array form:**
 
 ```json
 [10.7626, 106.6602]
 ```
 
-**Dạng string gọn:**
+**Compact string form:**
 
 ```json
 "10.7626,106.6602"
 ```
 
-Cả ba dạng đều biểu diễn cùng một giá trị: vĩ độ `10.7626`, kinh độ `106.6602`. Java domain model không cần giữ ba kiểu khác nhau. Nó chỉ cần một `GeoPoint`:
+All three forms represent the same value: latitude `10.7626`, longitude `106.6602`. The Java domain model does not need to keep three different types. It only needs one `GeoPoint`:
 
 ```java
 import java.math.BigDecimal;
@@ -59,50 +59,50 @@ public record GeoPoint(BigDecimal latitude, BigDecimal longitude) {
 }
 ```
 
-`BigDecimal` được dùng để giữ giá trị thập phân theo dữ liệu đầu vào, tránh chuyển qua `double` rồi mang theo sai số nhị phân. Constructor của value object tự bảo vệ invariant, vì vậy đối tượng tạo từ code Java cũng phải tuân thủ cùng giới hạn tọa độ.
+`BigDecimal` is used to preserve decimal values as provided in the input, avoiding conversion through `double` which can introduce binary floating-point error. The value object's constructor protects invariants itself, so objects created from Java code must also obey the same coordinate bounds.
 
-## 2. Khi nào nên viết custom deserializer?
+## 2. When Should You Write a Custom Deserializer?
 
-Trước khi viết code, cần xác định liệu các dạng đầu vào có thể xử lý bằng cấu hình Jackson sẵn có hay không.
+Before writing code, determine whether the input shapes can be handled with built-in Jackson configuration.
 
-| Nhu cầu | Cách tiếp cận nên cân nhắc |
+| Need | Approach to Consider |
 |---|---|
-| Chỉ đổi tên JSON property | `@JsonProperty` hoặc naming strategy |
-| Một property có format ngày giờ riêng | `@JsonFormat` nếu format được hỗ trợ |
-| Chuyển scalar đơn giản giữa string và number | Coercion hoặc deserializer mặc định |
-| Một giá trị có nhiều token shape, ví dụ object/array/string | Custom `JsonDeserializer<T>` |
-| Cần xác thực nhiều field kết hợp với nhau | Custom deserializer hoặc bind DTO rồi validate ở tầng phù hợp |
-| Quy tắc chuyển đổi phụ thuộc annotation/config của từng property | Cân nhắc `ContextualDeserializer` |
-| JSON động cần duyệt/chỉnh sửa trước khi tạo kiểu đích | Tree Model hoặc Streaming API ở tầng gọi |
+| Only renaming a JSON property | `@JsonProperty` or naming strategy |
+| A property has a custom date/time format | `@JsonFormat` if the format is supported |
+| Simple scalar conversion between string and number | Coercion or default deserializer |
+| A value has multiple token shapes, e.g., object/array/string | Custom `JsonDeserializer<T>` |
+| Validating multiple fields together | Custom deserializer or bind DTO then validate at the appropriate layer |
+| Conversion rule depends on per-property annotation/config | Consider `ContextualDeserializer` |
+| Dynamic JSON needing inspection/editing before creating target type | Tree Model or Streaming API at the caller layer |
 
-Custom deserializer phù hợp khi quy tắc là một phần ổn định của kiểu giá trị. Nếu mỗi endpoint cần một cách diễn giải khác nhau, hãy cân nhắc tạo các DTO/value type riêng hoặc dùng contextual configuration. Không nên nhồi mọi chính sách của API vào một deserializer toàn cục.
+A custom deserializer fits when the rule is a stable part of the value type itself. If each endpoint requires a different interpretation, consider creating separate DTO/value types or using contextual configuration. Avoid cramming every API policy into a single global deserializer.
 
-## 3. Hiểu token hiện tại trước khi đọc
+## 3. Understanding the Current Token Before Reading
 
-`JsonDeserializer<T>` nhận một `JsonParser` đang đứng tại token bắt đầu của giá trị cần chuyển đổi. Deserializer cần kiểm tra `p.currentToken()` để biết JSON đang cung cấp object, array, string hay scalar.
+`JsonDeserializer<T>` receives a `JsonParser` positioned at the starting token of the value to convert. The deserializer needs to inspect `p.currentToken()` to see whether JSON provides an object, array, string, or scalar.
 
-Với ba dạng `GeoPoint`, token đầu tiên sẽ là:
+For the three forms of `GeoPoint`, the first token will be:
 
-| JSON | Token đầu tiên của giá trị |
+| JSON | First Token of the Value |
 |---|---|
 | `{"latitude":10.7,"longitude":106.6}` | `START_OBJECT` |
 | `[10.7,106.6]` | `START_ARRAY` |
 | `"10.7,106.6"` | `VALUE_STRING` |
-| `null` | `VALUE_NULL` (thường được xử lý riêng bởi Jackson trước `deserialize()`) |
+| `null` | `VALUE_NULL` (usually handled separately by Jackson before `deserialize()`) |
 | `10.7` | `VALUE_NUMBER_FLOAT` |
 
-Deserializer cần tiêu thụ đúng phạm vi value của nó. Nếu giá trị là object, nó đọc tới `END_OBJECT`; nếu là array, nó đọc tới `END_ARRAY`; nếu là scalar, nó đọc giá trị hiện tại. Sau khi hoàn tất, parser phải ở đúng vị trí để Jackson tiếp tục đọc property hoặc phần tử kế tiếp.
+The deserializer must consume the exact scope of its value. If the value is an object, it reads up to `END_OBJECT`; if an array, up to `END_ARRAY`; if a scalar, it reads the current value. Upon completion, the parser must be left at the exact position so Jackson can continue reading the next property or element.
 
-## 4. Cài đặt deserializer cho object, array và string
+## 4. Implementing a Deserializer for Object, Array, and String
 
-Ví dụ dưới đây mở rộng `StdDeserializer<GeoPoint>`. Quy tắc đầu vào được định nghĩa rõ:
+The example below extends `StdDeserializer<GeoPoint>`. The input rules are clearly defined:
 
-- Object phải có cả `latitude` và `longitude`.
-- Mỗi tọa độ trong object có thể là JSON number hoặc chuỗi thập phân.
-- Array phải có đúng hai phần tử theo thứ tự `[latitude, longitude]`.
-- String phải có đúng hai số thập phân phân tách bằng một dấu phẩy.
-- Field lạ, field trùng, thiếu tọa độ, giá trị rỗng hoặc token khác đều bị từ chối.
-- Tọa độ được kiểm tra giới hạn bởi constructor của `GeoPoint`.
+- Object must contain both `latitude` and `longitude`.
+- Each coordinate in the object may be a JSON number or a decimal string.
+- Array must contain exactly two elements in the order `[latitude, longitude]`.
+- String must contain exactly two decimal numbers separated by a single comma.
+- Unknown fields, duplicate fields, missing coordinates, empty values, or other tokens are rejected.
+- Coordinates are bounds-checked by the `GeoPoint` constructor.
 
 ```java
 import com.fasterxml.jackson.core.JsonParser;
@@ -278,31 +278,31 @@ public final class GeoPointDeserializer extends StdDeserializer<GeoPoint> {
 }
 ```
 
-Deserializer xử lý ba token shape bằng ba phương thức riêng. Mỗi phương thức trả về cùng một `GeoPoint`, vì vậy các tầng sau không cần biết client đã gửi object, array hay string.
+The deserializer handles the three token shapes with three separate methods. Each method returns the same `GeoPoint`, so downstream layers do not need to know whether the client sent an object, array, or string.
 
-### 4.1. Vì sao object cần kiểm tra thứ tự field và field trùng?
+### 4.1. Why Does an Object Need Field Order Independence and Duplicate Checking?
 
-JSON object không quy định thứ tự property. `longitude` có thể xuất hiện trước `latitude`; code dùng biến tạm nên không phụ thuộc thứ tự. `Set<String>` ghi nhận tên đã gặp để từ chối key trùng. Đây là chính sách rõ ràng cho value object; nếu parser đã bật strict duplicate detection ở `JsonFactory`, parser cũng có thể phát hiện duplicate property trước đó.
+JSON objects do not enforce property order. `longitude` may appear before `latitude`; the code uses temporary variables so it does not depend on order. `Set<String>` records seen names to reject duplicate keys. This is an explicit policy for a value object; if strict duplicate detection is already enabled on `JsonFactory`, the parser can also detect duplicate properties earlier.
 
-Việc kiểm tra field trùng hữu ích vì nhiều parser hoặc hệ thống trung gian có thể chọn giá trị đầu tiên, giá trị cuối cùng hoặc báo lỗi. Với dữ liệu điều khiển hành vi, không nên để kết quả phụ thuộc vào cách từng bên xử lý key trùng.
+Checking for duplicate fields is useful because different parsers or intermediaries may pick the first value, the last value, or report an error. For data controlling behavior, results should not depend on how each party handles duplicate keys.
 
-### 4.2. Vì sao array phải có đúng hai phần tử?
+### 4.2. Why Must the Array Have Exactly Two Elements?
 
-Array có thứ tự, nên hợp đồng cần nói rõ phần tử đầu là latitude và phần tử thứ hai là longitude. Nếu array có một phần tử, thiếu dữ liệu; nếu có ba phần tử, không rõ phần tử thứ ba mang ý nghĩa gì. Từ chối shape không đúng giúp phát hiện client gửi nhầm format.
+Arrays are ordered, so the contract must specify that the first element is latitude and the second is longitude. If an array has one element, data is missing; if it has three elements, it is unclear what the third element means. Rejecting malformed shapes helps catch clients sending the wrong format.
 
-Deserializer cũng phải bảo đảm parser tiêu thụ tới `END_ARRAY` của value hợp lệ. Với trường hợp có phần tử thứ ba, code phát sinh lỗi thay vì âm thầm bỏ phần dư.
+The deserializer must also ensure the parser consumes through `END_ARRAY` for valid values. When a third element is present, the code raises an error rather than silently dropping the extra value.
 
-### 4.3. Vì sao không dùng `double` trung gian?
+### 4.3. Why Avoid an Intermediate `double`?
 
-`JsonParser.getDecimalValue()` đọc numeric token thành `BigDecimal`. Với string, constructor `new BigDecimal(text)` phân tích trực tiếp nội dung thập phân. Không chuyển qua `getDoubleValue()` rồi `BigDecimal.valueOf()` vì như vậy có thể mất thông tin chính xác đã có trong JSON.
+`JsonParser.getDecimalValue()` reads numeric tokens as `BigDecimal`. For strings, `new BigDecimal(text)` parses the decimal text directly. Do not convert via `getDoubleValue()` and `BigDecimal.valueOf()`, as doing so can lose precision already present in the JSON.
 
-## 5. Gắn deserializer với kiểu Java
+## 5. Binding the Deserializer to the Java Type
 
-Có hai cách phổ biến để Jackson sử dụng custom deserializer.
+There are two common ways to make Jackson use a custom deserializer.
 
-### 5.1. Gắn bằng `@JsonDeserialize`
+### 5.1. Binding with `@JsonDeserialize`
 
-Đặt annotation trên kiểu giá trị:
+Place the annotation on the value type:
 
 ```java
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
@@ -310,13 +310,13 @@ import java.math.BigDecimal;
 
 @JsonDeserialize(using = GeoPointDeserializer.class)
 public record GeoPoint(BigDecimal latitude, BigDecimal longitude) {
-    // Constructor compact có kiểm tra invariant như ví dụ phía trên.
+    // Compact constructor with invariant validation as shown above.
 }
 ```
 
-Khi đó, mọi property có kiểu `GeoPoint` được xử lý bằng deserializer này, trừ khi cấu hình ở vị trí cụ thể ghi đè theo quy tắc Jackson. Cách này phù hợp khi nhiều cách biểu diễn là một đặc tính chung của kiểu `GeoPoint`.
+Every property of type `GeoPoint` is then handled by this deserializer unless overridden at a more specific location according to Jackson rules. This fits when having multiple representations is a general property of the `GeoPoint` type.
 
-Có thể gắn annotation ở một property nếu chỉ property đó cần quy tắc đặc biệt:
+You can place the annotation on a single property if only that property needs special rules:
 
 ```java
 public record DeliveryRequest(
@@ -326,9 +326,9 @@ public record DeliveryRequest(
 }
 ```
 
-### 5.2. Đăng ký bằng `SimpleModule`
+### 5.2. Registering with `SimpleModule`
 
-Nếu không muốn đặt annotation trong domain class hoặc không thể sửa lớp nguồn, đăng ký deserializer qua module:
+If you do not want annotations in domain classes or cannot modify the source class, register the deserializer through a module:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -341,13 +341,13 @@ ObjectMapper mapper = new ObjectMapper();
 mapper.registerModule(geoModule);
 ```
 
-Module phù hợp khi muốn tập trung cấu hình Jackson tại composition root, hoặc khi cùng một kiểu Java cần cách đọc khác nhau trong những mapper dành cho các integration khác nhau.
+A module fits when you want to centralize Jackson configuration at the composition root, or when the same Java type needs different reading rules across mappers dedicated to different integrations.
 
-Không cần vừa đăng ký module vừa gắn annotation cho cùng một kiểu nếu không có lý do cụ thể. Hãy chọn một nơi chịu trách nhiệm rõ ràng để tránh khó hiểu khi thứ tự ưu tiên annotation/module thay đổi theo cấu hình.
+Do not both register via a module and annotate the same type without a specific reason. Pick one clear owner to avoid confusion if annotation/module precedence changes with configuration.
 
-## 6. Sử dụng trong DTO, collection và wrapper generic
+## 6. Using in DTOs, Collections, and Generic Wrappers
 
-Sau khi đăng ký, có thể dùng `GeoPoint` như một kiểu Java bình thường:
+Once registered, `GeoPoint` can be used like any normal Java type:
 
 ```java
 public record DeliveryRequest(
@@ -357,7 +357,7 @@ public record DeliveryRequest(
 }
 ```
 
-Ba JSON sau đều có thể ánh xạ vào property `destination`:
+All three JSON inputs below can map to the `destination` property:
 
 ```json
 {"orderId":"ORD-1","destination":{"latitude":10.7626,"longitude":106.6602}}
@@ -371,7 +371,7 @@ Ba JSON sau đều có thể ánh xạ vào property `destination`:
 {"orderId":"ORD-1","destination":"10.7626,106.6602"}
 ```
 
-Deserializer cũng được dùng cho phần tử collection:
+The deserializer is also used for collection elements:
 
 ```java
 List<GeoPoint> points = mapper.readValue(
@@ -380,7 +380,7 @@ List<GeoPoint> points = mapper.readValue(
 );
 ```
 
-Hoặc value của map:
+Or map values:
 
 ```java
 Map<String, GeoPoint> locations = mapper.readValue(
@@ -389,7 +389,7 @@ Map<String, GeoPoint> locations = mapper.readValue(
 );
 ```
 
-Với wrapper generic:
+With a generic wrapper:
 
 ```java
 ApiEnvelope<List<GeoPoint>> response = mapper.readValue(
@@ -398,11 +398,11 @@ ApiEnvelope<List<GeoPoint>> response = mapper.readValue(
 );
 ```
 
-`TypeReference` giữ kiểu generic của container; custom deserializer được gọi cho từng giá trị `GeoPoint`. Hai cơ chế giải quyết hai vấn đề riêng: generic type xác định vị trí có kiểu `GeoPoint`, còn deserializer quyết định cách chuyển token tại vị trí đó thành object.
+`TypeReference` preserves the container's generic type; the custom deserializer is invoked for each `GeoPoint` value. The two mechanisms solve separate concerns: the generic type identifies where `GeoPoint` appears, and the deserializer decides how to turn the tokens at that position into an object.
 
-## 7. Quyết định chính sách cho JSON null và field thiếu
+## 7. Deciding the Policy for JSON Null and Missing Fields
 
-Null, field thiếu và chuỗi rỗng là ba tình huống khác nhau:
+Null, missing fields, and empty strings are three distinct cases:
 
 ```json
 {"destination": null}
@@ -416,17 +416,17 @@ Null, field thiếu và chuỗi rỗng là ba tình huống khác nhau:
 {"destination": ""}
 ```
 
-Với property reference như `GeoPoint`, Jackson thường xử lý JSON `null` qua `getNullValue()` của deserializer (hoặc giá trị mặc định của context), thay vì gọi `deserialize()` như với object/array/string. Trong ví dụ trên, null được chấp nhận và property nhận Java `null`.
+For a reference property like `GeoPoint`, Jackson normally handles JSON `null` via the deserializer's `getNullValue()` (or context default), rather than calling `deserialize()` as it does for object/array/string. In the example above, null is accepted and the property receives Java `null`.
 
-Field thiếu không gọi deserializer cho property đó; kết quả phụ thuộc constructor/creator, giá trị mặc định của field hoặc validation của DTO. Nếu `destination` bắt buộc, hãy thể hiện điều đó bằng Bean Validation hoặc constructor/domain validation, ví dụ `@NotNull`.
+A missing field does not invoke the deserializer for that property; the result depends on the constructor/creator, field default value, or DTO validation. If `destination` is required, express that via Bean Validation or constructor/domain validation, such as `@NotNull`.
 
-Chuỗi rỗng là một `VALUE_STRING` và đi vào `deserialize()`. Deserializer ở trên từ chối vì không có đủ hai tọa độ. Không nên tự động biến chuỗi rỗng thành null trừ khi hợp đồng API định nghĩa rõ điều đó.
+An empty string is a `VALUE_STRING` and enters `deserialize()`. The deserializer above rejects it because it does not have two coordinates. Do not automatically turn an empty string into null unless the API contract explicitly defines that behavior.
 
-Nếu kiểu không được phép null, có thể override `getNullValue()` để ném lỗi mapping thay vì trả null. Cần chọn chính sách theo semantics của value object và áp dụng nhất quán ở mọi property sử dụng kiểu đó.
+If the type must not allow null, you can override `getNullValue()` to throw a mapping error instead of returning null. Choose the policy according to the semantics of the value object and apply it consistently across all properties using that type.
 
-## 8. Unknown fields: từ chối hay bỏ qua?
+## 8. Unknown Fields: Reject or Ignore?
 
-Ví dụ object:
+Example object:
 
 ```json
 {
@@ -436,39 +436,39 @@ Ví dụ object:
 }
 ```
 
-Deserializer mẫu từ chối `altitude` vì `GeoPoint` chỉ có hai thành phần. Đây là lựa chọn strict: nếu client gửi sai tên hoặc nhầm một schema khác, lỗi xuất hiện ngay.
+The sample deserializer rejects `altitude` because `GeoPoint` has only two components. This is a strict choice: if a client sends a misspelled name or confuses schemas, the error surfaces immediately.
 
-Nếu hợp đồng cần forward compatibility và cho phép bỏ qua property mở rộng, nhánh `default` có thể dùng:
+If the contract needs forward compatibility and allows ignoring extension properties, the `default` branch can use:
 
 ```java
 default -> p.skipChildren();
 ```
 
-Lúc này parser đang đứng ở token bắt đầu value của field lạ. `skipChildren()` bỏ qua toàn bộ object/array lồng nhau nếu có; với scalar, lời gọi không làm gì. Sau đó vòng lặp tiếp tục đọc field kế tiếp.
+At this point the parser is positioned at the start token of the unknown field's value. `skipChildren()` skips any nested object/array; for scalars, the call is a no-op. Then the loop continues reading the next field.
 
-Không chọn ignore unknown chỉ để tránh lỗi. Nếu field lạ có thể ảnh hưởng đến ý nghĩa tọa độ, việc bỏ qua nó có thể làm dữ liệu bị diễn giải sai. Chính sách strict hay tolerant phải là một phần của hợp đồng.
+Do not choose to ignore unknowns merely to avoid errors. If an unknown field could affect the meaning of the coordinate, ignoring it can cause data to be misinterpreted. Whether the policy is strict or tolerant must be part of the contract.
 
-## 9. Báo lỗi có ngữ cảnh bằng `JsonMappingException`
+## 9. Reporting Contextual Errors with `JsonMappingException`
 
-Custom deserializer nên báo lỗi theo loại vấn đề cụ thể:
+A custom deserializer should report errors according to the specific problem:
 
-- Root token không thuộc object, array hoặc string được hỗ trợ.
-- Object thiếu `latitude` hoặc `longitude`.
-- Có property không biết hoặc trùng tên.
-- Array không có đúng hai phần tử.
-- Tọa độ là boolean, object hoặc null thay vì number/string hợp lệ.
-- Chuỗi không phân tích được thành số thập phân.
-- Giá trị nằm ngoài phạm vi latitude/longitude.
+- Root token is not a supported object, array, or string.
+- Object is missing `latitude` or `longitude`.
+- An unknown or duplicate property is present.
+- Array does not have exactly two elements.
+- A coordinate is a boolean, object, or null instead of a valid number/string.
+- A string cannot be parsed as a decimal number.
+- A value is outside the latitude/longitude range.
 
-Trong ví dụ, `JsonMappingException.from(parser, message)` tạo lỗi ánh xạ gắn với vị trí parser. Khi deserializer được gọi cho một property lồng trong DTO, Jackson có thể bổ sung path của property vào exception để thông báo lỗi có ngữ cảnh hơn.
+In the example, `JsonMappingException.from(parser, message)` creates a mapping error tied to the parser's location. When the deserializer is called for a property nested inside a DTO, Jackson can attach the property path to the exception so the error message has fuller context.
 
-Không nên bắt mọi `Exception` rồi trả về `null`. Cách đó biến dữ liệu sai thành giá trị thiếu, che giấu lỗi đầu vào và khiến tầng nghiệp vụ khó phân biệt. Chỉ bắt exception cụ thể cần chuyển đổi, giữ thông tin nguyên nhân và ném một mapping exception phù hợp.
+Do not catch every `Exception` and return `null`. That turns invalid data into a missing value, hides input errors, and makes it hard for business layers to distinguish causes. Only catch specific exceptions that need conversion, preserve cause details, and throw an appropriate mapping exception.
 
-Ở ranh giới REST API, có thể chuyển lỗi mapping thành `400 Bad Request` cùng mã lỗi/field path phù hợp. Không trả stack trace hoặc chi tiết nội bộ cho client.
+At a REST API boundary, mapping errors can be translated into `400 Bad Request` with an appropriate error code/field path. Do not return stack traces or internal details to the client.
 
-## 10. Giữ đầu ra JSON ở một dạng chuẩn
+## 10. Keeping JSON Output in One Canonical Form
 
-Một deserializer có thể chấp nhận nhiều dạng đầu vào nhưng serializer vẫn nên xuất một dạng canonical duy nhất. Với `GeoPoint` là record, serializer mặc định của Jackson ghi:
+A deserializer may accept multiple input forms, yet the serializer should still emit a single canonical form. With `GeoPoint` as a record, Jackson's default serializer writes:
 
 ```json
 {
@@ -477,31 +477,31 @@ Một deserializer có thể chấp nhận nhiều dạng đầu vào nhưng ser
 }
 ```
 
-Do đó, cả ba input:
+Consequently, all three inputs:
 
 ```json
 "10.7626,106.6602"
 ```
 
 ```json
-[10.7626,106.6602]
+[10.7626, 106.6602]
 ```
 
 ```json
 {"latitude":10.7626,"longitude":106.6602}
 ```
 
-sau khi đọc thành `GeoPoint` rồi ghi lại đều trở về dạng object chuẩn. Điều này tạo ra một quy tắc hữu ích:
+when read into `GeoPoint` and written back out, all become the standard object form. This yields a useful rule:
 
-**Đọc linh hoạt theo những alias/shape đã công bố; ghi nhất quán theo một representation chuẩn.**
+**Read flexibly according to published aliases/shapes; write consistently in one canonical representation.**
 
-Canonical output giúp client mới không phải hỗ trợ mọi định dạng legacy, tài liệu schema dễ hiểu hơn và test contract ổn định hơn. Nếu cần serializer tùy biến, chỉ viết khi serializer mặc định của record không tạo đúng dạng canonical đã chọn.
+Canonical output ensures new clients do not have to support every legacy format, schema documentation stays clearer, and contract tests remain more stable. Only write a custom serializer if the record's default serializer does not produce the chosen canonical form.
 
-## 11. Khi cần cả custom serializer và deserializer
+## 11. When Both a Custom Serializer and Deserializer Are Needed
 
-Custom deserializer chỉ kiểm soát chiều đọc. Nếu đầu ra cần một format khác mặc định, có thể viết thêm `JsonSerializer<GeoPoint>`.
+A custom deserializer controls only the reading direction. If output requires a non-default format, you can also write a `JsonSerializer<GeoPoint>`.
 
-Ví dụ, nếu hợp đồng bắt buộc ghi tọa độ thành array:
+For example, if a contract mandates writing coordinates as an array:
 
 ```java
 import com.fasterxml.jackson.core.JsonGenerator;
@@ -525,7 +525,7 @@ public final class GeoPointArraySerializer extends JsonSerializer<GeoPoint> {
 }
 ```
 
-Có thể gắn cả hai annotation:
+Both annotations can be attached:
 
 ```java
 @JsonDeserialize(using = GeoPointDeserializer.class)
@@ -535,11 +535,11 @@ public record GeoPoint(BigDecimal latitude, BigDecimal longitude) {
 }
 ```
 
-Khi đó, input vẫn chấp nhận object/array/string, còn output luôn là array. Tuy nhiên, cần cân nhắc consumer: nếu canonical output là array, thứ tự latitude/longitude phải được tài liệu hóa rõ. Nếu không có lý do về kích thước hoặc hợp đồng cũ, object có tên field thường dễ đọc và ít gây nhầm lẫn hơn.
+Then input still accepts object/array/string, while output is always an array. However, consider consumers: if the canonical output is an array, the latitude/longitude order must be clearly documented. Without size constraints or legacy contract reasons, an object with named fields is usually more readable and less error-prone.
 
-## 12. Dùng Tree Model thay vì tự quản lý token khi phù hợp
+## 12. Using the Tree Model Instead of Manual Token Management When Appropriate
 
-Không phải custom deserializer nào cũng cần tự viết vòng lặp token. Nếu logic dựa nhiều vào việc kiểm tra một cấu trúc nhỏ, có thể đọc value thành `JsonNode` rồi xử lý từng shape:
+Not every custom deserializer needs a manual token loop. If logic relies heavily on inspecting a small structure, you can read the value into a `JsonNode` and handle each shape:
 
 ```java
 @Override
@@ -550,38 +550,38 @@ public GeoPoint deserialize(JsonParser p, DeserializationContext ctxt)
     if (node.isObject()) {
         JsonNode latitude = node.get("latitude");
         JsonNode longitude = node.get("longitude");
-        // Kiểm tra field, kiểu và tạo GeoPoint.
+        // Check fields, types, and create GeoPoint.
     } else if (node.isArray()) {
-        // Kiểm tra đúng hai phần tử.
+        // Check for exactly two elements.
     } else if (node.isTextual()) {
-        // Parse chuỗi gọn.
+        // Parse compact string.
     }
 
     throw JsonMappingException.from(p, "Unsupported GeoPoint representation");
 }
 ```
 
-Tree-based deserializer dễ viết khi cần truy cập field không phụ thuộc thứ tự hoặc thực hiện nhiều phép kiểm tra. Đổi lại, nó tạo cây node trung gian cho value đang đọc. Với value nhỏ như `GeoPoint`, chi phí thường không đáng kể; với payload lồng sâu hoặc rất lớn, streaming token có thể tiết kiệm cấp phát hơn.
+A tree-based deserializer is easy to write when you need order-independent field access or many checks. In return, it creates an intermediate node tree for the value being read. For small values like `GeoPoint`, the cost is usually negligible; for deeply nested or very large payloads, streaming tokens can save allocations.
 
-Nếu dùng Tree Model, vẫn cần phân biệt `node.get("field") == null` (field thiếu), `NullNode` (field có JSON null) và node sai kiểu. Không gọi `asDouble()` rồi chấp nhận mặc định khi node không phải number nếu hợp đồng yêu cầu kiểu chặt chẽ.
+When using the Tree Model, still distinguish `node.get("field") == null` (missing field), `NullNode` (field has JSON null), and wrong-type nodes. Do not call `asDouble()` and accept a default when a node is not a number if the contract requires strict types.
 
-## 13. Deserializer theo từng property và `ContextualDeserializer`
+## 13. Per-Property Deserializers and `ContextualDeserializer`
 
-Một kiểu Java có thể được dùng trong hai property với quy tắc khác nhau. Ví dụ, `GeoPoint` ở một API yêu cầu string compact được phép, còn API khác chỉ chấp nhận object và array. Nếu behavior thật sự phụ thuộc metadata của property, có thể triển khai `ContextualDeserializer` để tạo biến thể theo `BeanProperty`.
+One Java type may be used in two properties with different rules. For example, `GeoPoint` in one API allows compact strings, whereas another API accepts only objects and arrays. If behavior genuinely depends on property metadata, you can implement `ContextualDeserializer` to produce variants based on `BeanProperty`.
 
-Không nên lưu cờ cấu hình mutable vào một deserializer dùng chung rồi thay đổi nó theo từng request. Deserializer thường được cache và tái sử dụng; trạng thái mutable có thể làm request này ảnh hưởng request khác.
+Do not store mutable configuration flags in a shared deserializer and mutate them per request. Deserializers are often cached and reused; mutable state can cause one request to affect another.
 
-Các lựa chọn đơn giản hơn thường là:
+Simpler options are often:
 
-- Tạo hai value type/DTO khác nhau nếu hai hợp đồng khác nhau về semantics.
-- Dùng hai `ObjectMapper`/module riêng cho hai integration nếu quy tắc ở cấp mapper.
-- Dùng `ContextualDeserializer` khi khác biệt gắn với annotation hoặc metadata của property.
+- Create two distinct value types/DTOs if the two contracts differ semantically.
+- Use two separate `ObjectMapper`/modules for the two integrations if the rule is mapper-wide.
+- Use `ContextualDeserializer` when differences are tied to property annotations or metadata.
 
-Khi triển khai contextual deserializer, phương thức `createContextual()` nên trả về một instance đã cấu hình bất biến cho property đó. Không thay đổi instance dùng chung.
+When implementing a contextual deserializer, `createContextual()` should return a new immutably configured instance for that property. Never mutate the shared instance.
 
-## 14. Kiểm thử mọi representation được hỗ trợ
+## 14. Testing Every Supported Representation
 
-Custom deserializer là một hợp đồng parsing. Mỗi dạng JSON được công bố cần có test thành công; mỗi dạng sai cần có test bị từ chối.
+A custom deserializer is a parsing contract. Every published JSON form must have a passing test; every invalid form must have a rejection test.
 
 ```java
 import com.fasterxml.jackson.databind.JsonMappingException;
@@ -648,82 +648,82 @@ class GeoPointDeserializerTest {
 }
 ```
 
-Test dùng `compareTo()` khi so sánh decimal nếu scale có thể khác. `BigDecimal.equals()` xét cả scale, nên `10.0` và `10.00` không bằng nhau theo `equals()` dù có cùng giá trị số.
+Tests use `compareTo()` when comparing decimals if scale may differ. `BigDecimal.equals()` checks scale as well, so `10.0` and `10.00` are not equal under `equals()` even though they have the same numeric value.
 
-Ngoài test từng representation, nên kiểm tra:
+Beyond testing each representation, you should also test:
 
-- Field object xuất hiện theo cả hai thứ tự.
-- Thiếu latitude hoặc longitude.
-- Field trùng nếu parser policy yêu cầu từ chối.
-- Chuỗi có dấu phẩy thiếu/thừa hoặc phần tử rỗng.
-- String chứa chữ, `NaN`, `Infinity` hoặc format không được công bố.
-- Token root là boolean, number hoặc null theo null policy.
-- Tọa độ đúng biên `-90`, `90`, `-180`, `180` và nằm ngoài biên.
-- Deserializer hoạt động bên trong DTO, list, map và wrapper generic.
-- Serialization luôn tạo canonical output như hợp đồng đã chọn.
+- Object fields appearing in both orders.
+- Missing latitude or longitude.
+- Duplicate fields if parser policy requires rejection.
+- Strings with missing/extra commas or empty parts.
+- Strings containing letters, `NaN`, `Infinity`, or unpublished formats.
+- Root token being boolean, number, or null according to the null policy.
+- Boundary coordinates `-90`, `90`, `-180`, `180` and out-of-bounds values.
+- The deserializer working inside DTOs, lists, maps, and generic wrappers.
+- Serialization always producing canonical output as chosen by the contract.
 
-## 15. Những lỗi thiết kế thường gặp
+## 15. Common Design Pitfalls
 
-### 15.1. Chấp nhận quá nhiều dạng mà không có hợp đồng
+### 15.1. Accepting Too Many Forms Without a Contract
 
-Nếu deserializer tự động chấp nhận object, array, string, number, map và mọi dạng scalar khác, client khó biết format nào được hỗ trợ lâu dài. Hãy liệt kê chính xác các shape hợp lệ và từ chối phần còn lại.
+If a deserializer automatically accepts objects, arrays, strings, numbers, maps, and every other scalar form, clients cannot easily tell which formats are supported long term. List the valid shapes explicitly and reject the rest.
 
-### 15.2. Dựa vào thứ tự field trong JSON object
+### 15.2. Relying on Field Order in a JSON Object
 
-Object property không có thứ tự ngữ nghĩa. Hãy đọc từng field theo tên, lưu vào biến tạm rồi tạo value object sau khi đã đọc xong object.
+Object properties have no semantic order. Read each field by name, store into temporary variables, and construct the value object after finishing reading the object.
 
-### 15.3. Không kiểm tra phần tử dư trong array
+### 15.3. Failing to Check Extra Elements in an Array
 
-Nếu hợp đồng là cặp `[latitude, longitude]`, phải từ chối array có một hoặc ba phần tử. Đọc hai phần tử đầu rồi bỏ qua phần còn lại sẽ che giấu lỗi client.
+If the contract is a pair `[latitude, longitude]`, arrays with one or three elements must be rejected. Reading the first two elements and ignoring the rest hides client errors.
 
-### 15.4. Chuyển number qua `double`
+### 15.4. Converting Numbers Through `double`
 
-Đối với số thập phân cần giữ chính xác, dùng `getDecimalValue()` hoặc parse string trực tiếp thành `BigDecimal`.
+For decimal numbers that must preserve precision, use `getDecimalValue()` or parse strings directly into `BigDecimal`.
 
-### 15.5. Bắt lỗi rồi trả null
+### 15.5. Catching Errors and Returning Null
 
-Trả null khi parse thất bại làm dữ liệu sai trở thành dữ liệu thiếu. Hãy ném `JsonMappingException` với thông báo cụ thể và giữ nguyên ngữ cảnh lỗi.
+Returning null when parsing fails turns invalid data into missing data. Throw `JsonMappingException` with a specific message and preserve error context.
 
-### 15.6. Quên chính sách null
+### 15.6. Forgetting the Null Policy
 
-JSON null thường được xử lý qua `getNullValue()` riêng. Nếu kiểu bắt buộc, hãy từ chối null; nếu nullable, ghi rõ semantics. Đừng nhầm null với field thiếu hoặc chuỗi rỗng.
+JSON null is usually handled separately via `getNullValue()`. If the type is required, reject null; if nullable, document the semantics. Do not confuse null with missing fields or empty strings.
 
-### 15.7. Để custom deserializer thay đổi trạng thái dùng chung
+### 15.7. Letting a Custom Deserializer Mutate Shared State
 
-Deserializer có thể được cache và dùng đồng thời. Tránh lưu dữ liệu của request hiện tại trong field mutable. Dùng biến cục bộ và cấu hình bất biến.
+Deserializers may be cached and used concurrently. Avoid storing current request data in mutable fields. Use local variables and immutable configuration.
 
-### 15.8. Chấp nhận input linh hoạt nhưng output cũng thay đổi ngẫu nhiên
+### 15.8. Accepting Flexible Input While Letting Output Vary Randomly
 
-Hỗ trợ nhiều dạng đọc không có nghĩa phải ghi lại đúng hình thức client đã gửi. Chọn một canonical representation để output ổn định, dễ tài liệu hóa và dễ kiểm thử.
+Supporting multiple read forms does not mean writing back whichever form the client happened to send. Pick one canonical representation so output stays stable, easy to document, and easy to test.
 
-## 16. Quy trình thiết kế deserializer cho kiểu nhiều representation
+## 16. Workflow for Designing a Multi-Representation Deserializer
 
-Khi cần tạo một custom deserializer, có thể thực hiện theo trình tự:
+When creating a custom deserializer, follow this sequence:
 
-1. **Xác định ý nghĩa duy nhất:** các hình dạng JSON phải cùng ánh xạ vào một value object có semantics rõ.
-2. **Liệt kê shape được phép:** object, array, string hoặc scalar; mô tả thứ tự và tên field.
-3. **Quy định null/missing:** xác định nullable, field bắt buộc và giá trị mặc định nếu có.
-4. **Chọn kiểu số và ngày giờ:** giữ precision và timezone theo hợp đồng.
-5. **Đọc token có kiểm soát:** kiểm tra `currentToken()`, tiêu thụ đúng value và không lệch parser position.
-6. **Kiểm tra cấu trúc:** field thiếu/trùng/lạ, số phần tử, kiểu token và format.
-7. **Kiểm tra ngữ nghĩa:** range, invariant và quan hệ giữa các thành phần.
-8. **Báo lỗi mapping rõ ràng:** không nuốt exception hoặc biến lỗi thành null.
-9. **Chọn cách đăng ký:** annotation, property annotation hoặc `SimpleModule`.
-10. **Chuẩn hóa đầu ra:** quyết định representation canonical và serializer tương ứng nếu cần.
-11. **Kiểm thử đầy đủ:** mọi shape hợp lệ, shape lỗi, null, generic container và round-trip.
+1. **Identify the single meaning:** all JSON shapes must map to one value object with clear semantics.
+2. **Enumerate allowed shapes:** object, array, string, or scalar; describe ordering and field names.
+3. **Define null/missing rules:** specify nullability, required fields, and default values if any.
+4. **Choose numeric and date/time types:** preserve precision and timezone per contract.
+5. **Read tokens safely:** check `currentToken()`, consume the exact value, and do not misalign parser position.
+6. **Validate structure:** missing/duplicate/unknown fields, element counts, token types, and formats.
+7. **Validate semantics:** ranges, invariants, and relationships between components.
+8. **Report mapping errors clearly:** do not swallow exceptions or turn errors into null.
+9. **Choose registration method:** type annotation, property annotation, or `SimpleModule`.
+10. **Standardize output:** decide the canonical representation and corresponding serializer if needed.
+11. **Test thoroughly:** every valid shape, error shapes, null, generic containers, and round-trip.
 
-## 17. Chọn kỹ thuật theo tình huống
+## 17. Choosing the Technique by Scenario
 
-| Tình huống | Cách xử lý |
+| Scenario | Solution |
 |---|---|
-| Một kiểu value nhận object, array và string | `JsonDeserializer<T>` kiểm tra `JsonToken` |
-| Nhiều property scalar cần chuyển đổi đơn giản | Coercion hoặc deserializer mặc định |
-| Cần đọc object theo tên field, không phụ thuộc thứ tự | Vòng lặp token hoặc `JsonNode` |
-| Cần xử lý payload nhỏ với logic kiểm tra cấu trúc linh hoạt | Tree-based custom deserializer |
-| Cần hiệu quả với payload lớn và parser position rõ ràng | Streaming token trong custom deserializer |
-| Quy tắc phụ thuộc property annotation | `ContextualDeserializer` |
-| Không thể sửa lớp value object | Đăng ký qua `SimpleModule` |
-| Nhiều cách đọc nhưng một output ổn định | Custom deserializer và serializer mặc định/canonical serializer |
-| Cần giữ nguyên JSON text/byte gốc | Lưu raw input; deserialize rồi serialize không bảo toàn văn bản gốc |
+| A value type accepts object, array, and string | `JsonDeserializer<T>` inspecting `JsonToken` |
+| Many scalar properties need simple conversion | Coercion or default deserializer |
+| Need to read object by field name regardless of order | Token loop or `JsonNode` |
+| Need to process small payloads with flexible structural checks | Tree-based custom deserializer |
+| Need efficiency for large payloads and explicit parser position | Streaming tokens in a custom deserializer |
+| Rules depend on property annotations | `ContextualDeserializer` |
+| Cannot modify the value object class | Register via `SimpleModule` |
+| Multiple read forms but one stable output | Custom deserializer and default/canonical serializer |
+| Need to preserve exact original JSON text/bytes | Store raw input; deserialize then serialize does not preserve original text |
 
-Một custom deserializer tốt biến nhiều cách biểu diễn JSON thành một kiểu Java thống nhất mà không làm mất ý nghĩa dữ liệu. Hãy xác định trước các shape được phép, đọc token đúng vị trí, kiểm tra field và giới hạn, giữ độ chính xác của số, phân biệt null với thiếu dữ liệu và báo lỗi mapping rõ ràng. Dùng `@JsonDeserialize` hoặc `SimpleModule` để đăng ký theo phạm vi phù hợp. Nếu đầu vào cần linh hoạt vì tương thích, hãy giữ đầu ra ở một representation canonical để hợp đồng JSON vẫn dễ hiểu và ổn định.
+A good custom deserializer turns multiple JSON representations into a unified Java type without losing data meaning. Define allowed shapes up front, read tokens at the right position, validate fields and bounds, preserve numeric precision, distinguish null from missing data, and report mapping errors clearly. Use `@JsonDeserialize` or `SimpleModule` to register at the appropriate scope. Even when input must remain flexible for compatibility, keep output in one canonical representation so the JSON contract stays understandable and stable.

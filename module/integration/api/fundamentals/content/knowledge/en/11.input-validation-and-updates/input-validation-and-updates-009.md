@@ -1,31 +1,31 @@
-# So sánh JSON Merge Patch và JSON Patch ở mức hành vi
+# Comparing JSON Merge Patch and JSON Patch at the Behavioral Level
 
-Khi một client chỉ muốn đổi địa chỉ giao hàng của đơn hàng, việc gửi lại toàn bộ biểu diễn có thể tốn băng thông và dễ ghi đè dữ liệu do người khác vừa sửa. HTTP cung cấp phương thức **`PATCH`** để yêu cầu áp dụng một tập thay đổi vào tài nguyên hiện có. Nhưng **PATCH chỉ là HTTP method**, không tự quy định body phải có cấu trúc gì hoặc “sửa một phần” được thực hiện như thế nào.
+When a client wants only to change an order's shipping address, resending the entire representation wastes bandwidth and risks overwriting fields recently edited by someone else. HTTP provides the **`PATCH`** method to apply a set of changes to an existing resource. Yet **PATCH is only an HTTP method**; it does not prescribe the body structure or how “partial modification” is performed.
 
-Hai định dạng patch phổ biến là **JSON Merge Patch** và **JSON Patch**. Chúng đều có thể đi trong HTTP PATCH, nhưng khác nhau sâu sắc: Merge Patch mô tả **giá trị/thuộc tính cuối mong muốn** dưới dạng tài liệu JSON giống resource, còn JSON Patch mô tả **chuỗi thao tác có thứ tự** trên các đường dẫn trong tài liệu JSON.
+Two common patch formats are **JSON Merge Patch** and **JSON Patch**. Both can travel inside an HTTP PATCH, yet they differ profoundly: Merge Patch describes the **desired final values/properties** as a JSON document resembling the resource, whereas JSON Patch describes an **ordered sequence of operations** over paths inside a JSON document.
 
-Bài học thuộc chương **Tiếp nhận đầu vào, kiểm tra hợp lệ và cập nhật** của module `INTEGRATION_API_FUNDAMENTALS`. Mục tiêu là nắm rõ hành vi cập nhật, phân biệt lỗi dữ liệu và lỗi phiên bản, chọn định dạng phù hợp với API như một hợp đồng giao tiếp giữa các hệ thống, đồng thời cân nhắc độ tin cậy, bảo mật, hiệu năng và khả năng tương thích.
+This lesson belongs to the **Input Handling, Validation, and Updates** chapter of `INTEGRATION_API_FUNDAMENTALS`. The goal is to master update behavior, distinguish data errors from version errors, pick a format suited to APIs as communication contracts between systems, and account for reliability, security, performance, and compatibility.
 
-Hai đặc tả nền tảng là **RFC 7396 — JSON Merge Patch** và **RFC 6902 — JSON Patch**. Bài tập trung vào kết quả quan sát được từ phía client/server, không yêu cầu tự viết đầy đủ thư viện áp dụng patch.
+The two foundational specifications are **RFC 7396 — JSON Merge Patch** and **RFC 6902 — JSON Patch**. This lesson focuses on client/server observable outcomes rather than implementing a full patch library from scratch.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích sự khác biệt giữa `application/merge-patch+json` và `application/json-patch+json`.
-- Dự đoán kết quả khi **xóa thuộc tính bằng `null`**, cập nhật object lồng nhau hoặc chỉnh mảng.
-- Phân biệt sáu phép `add`, `remove`, `replace`, `move`, `copy`, `test` trong JSON Patch.
-- Kết hợp PATCH với `ETag`/`If-Match`, kiểm tra trạng thái, phân quyền và xử lý lỗi nguyên tử.
-- Thiết kế retry, validation, contract và kiểm thử an toàn cho một API cập nhật.
+- Explain the differences between `application/merge-patch+json` and `application/json-patch+json`.
+- Predict outcomes when **deleting properties with `null`**, updating nested objects, or modifying arrays.
+- Distinguish the six operations `add`, `remove`, `replace`, `move`, `copy`, and `test` in JSON Patch.
+- Combine PATCH with `ETag`/`If-Match`, state checks, authorization, and atomic error handling.
+- Design safe retries, validation, contracts, and tests for an update API.
 
-## 1. Bắt đầu từ một tài nguyên chung
+## 1. Starting from a Shared Resource
 
-Giả sử API quản lý đơn hàng qua URI:
+Suppose an API manages orders at:
 
 ```http
 GET /v1/orders/ord_2048 HTTP/1.1
 Accept: application/json
 ```
 
-Server trả:
+Server responds:
 
 ```http
 HTTP/1.1 200 OK
@@ -49,35 +49,35 @@ ETag: "order-rev-7"
 }
 ```
 
-Client muốn thực hiện đúng ba thay đổi:
+The client wants to make exactly three changes:
 
-1. Bỏ ghi chú khách hàng `customerNote`.
-2. Chuyển căn hộ/tầng giao hàng từ `A3` sang `B2`, giữ nguyên `city` và `street`.
-3. Đổi thứ tự tag thành `["fragile","gift"]`.
+1. Remove the customer note `customerNote`.
+2. Change the delivery apartment/unit from `A3` to `B2`, keeping `city` and `street`.
+3. Reorder tags to `["fragile","gift"]`.
 
-Đây là một bài toán **partial update** vì client không cần gửi lại mọi trường. Cả Merge Patch và JSON Patch có thể diễn tả ba thay đổi, nhưng **cách diễn đạt và xử lý lỗi không giống nhau**.
+This is a **partial update** problem because the client need not resend every field. Both Merge Patch and JSON Patch can express these three changes, yet **their notation and error handling differ**.
 
-## 2. Bảng so sánh nhanh hai định dạng
+## 2. Quick Comparison of the Two Formats
 
-| Tiêu chí | JSON Merge Patch — RFC 7396 | JSON Patch — RFC 6902 |
+| Criterion | JSON Merge Patch — RFC 7396 | JSON Patch — RFC 6902 |
 |---|---|---|
 | Media type | `application/merge-patch+json` | `application/json-patch+json` |
-| Hình dạng body | Một giá trị JSON; thường là object gần giống representation | **Mảng các object thao tác** có `op` và `path` |
-| Tư duy chính | “Thuộc tính này phải có giá trị cuối nào?” | “Thực hiện các thao tác nào, theo thứ tự nào?” |
-| Sửa field trong object | Gửi field mới; object được merge đệ quy | `replace` hoặc `add` tại JSON Pointer |
-| Xóa thành viên object | Dùng `null` cho tên trường | `remove` tại đường dẫn |
-| Gán JSON `null` thật vào một field | **Không biểu đạt trực tiếp** bằng object merge thông thường, vì null mang nghĩa xóa | Dùng `add`/`replace` với `"value": null` |
-| Sửa một phần mảng | **Không**: mảng trong patch thay toàn bộ mảng đích | **Có**, qua index, `-` để append, hoặc thao tác trên cả mảng |
-| Di chuyển/sao chép phần tử | Không có phép riêng | `move`, `copy` |
-| Kiểm tra giá trị trước khi sửa | Không có phép `test` nội tại | Có `test`; vẫn nên dùng điều kiện HTTP phù hợp |
-| Thứ tự hành động trong body | Không phải danh sách thao tác | **Có**: từng thao tác được xử lý theo thứ tự |
-| Tác động khi path không có | `null` ở field vắng mặt thường không gây lỗi; field mới có thể được thêm | Tùy `op`; `remove`/`replace` thường yêu cầu path tồn tại |
-| Tính idempotent của tài liệu | Thường đạt với cập nhật thuần trên cùng tài liệu, nhưng phải xét side effect | Phụ thuộc thao tác, nhất là insert vào array |
-| Khi phù hợp | Sửa các thuộc tính object thông thường | Sửa mảng, kiểm tra điều kiện, thao tác đường dẫn chính xác |
+| Body shape | Any JSON value; usually an object resembling the representation | **Array of operation objects** with `op` and `path` |
+| Core mindset | “What final value should this property have?” | “Which operations should run, in what order?” |
+| Edit object field | Send new field; nested objects merge recursively | `replace` or `add` at JSON Pointer |
+| Delete object member | Use `null` for field name | `remove` at path |
+| Assign literal JSON `null` to a field | **Not directly expressible** via standard object merge, since null means delete | Use `add`/`replace` with `"value": null` |
+| Edit part of an array | **No**: arrays in patch replace the entire target array | **Yes**, via index, `-` to append, or whole-array ops |
+| Move/copy elements | No dedicated operation | `move`, `copy` |
+| Check value before editing | No built-in `test` op | Has `test`; still pair with HTTP preconditions |
+| Action ordering in body | Not an operation list | **Yes**: operations execute sequentially |
+| Effect when path is absent | `null` on missing field typically does not error; new fields can be added | Depends on `op`; `remove`/`replace` normally require path to exist |
+| Document idempotency | Often holds for pure updates on same doc, yet watch side effects | Depends on operations, especially array inserts |
+| Best fit | Updating ordinary object attributes | Editing arrays, precondition checks, exact path ops |
 
-Cả hai định dạng đều là **hợp đồng về nội dung request**, không phải hai HTTP method mới. Server có thể chỉ hỗ trợ một định dạng hoặc cả hai trên một endpoint; client phải gửi **`Content-Type` chính xác** theo hợp đồng.
+Both formats are **contracts on request content**, not new HTTP methods. A server may support one format or both on a single endpoint; clients must send the **exact `Content-Type`** per contract.
 
-## 3. Cùng một yêu cầu: hai cách viết
+## 3. Same Request: Two Ways to Write It
 
 ### 3.1. JSON Merge Patch
 
@@ -96,12 +96,12 @@ If-Match: "order-rev-7"
 }
 ```
 
-Khi áp dụng trên trạng thái ban đầu:
+When applied to the initial state:
 
-- `customerNote: null` **xóa thành viên `customerNote`** khỏi object đích.
-- Object `shippingAddress` được **merge đệ quy**; chỉ `unit` đổi, `city` và `street` giữ nguyên.
-- Mảng `tags` được **thay toàn bộ** bằng mảng mới, không xử lý riêng từng phần tử.
-- `id`, `status` và `contacts` không xuất hiện trong patch nên giữ nguyên ở mức thuật toán Merge Patch.
+- `customerNote: null` **deletes the `customerNote` member** from the target object.
+- The `shippingAddress` object is **recursively merged**; only `unit` changes, while `city` and `street` stay unchanged.
+- The `tags` array is **replaced wholesale** with the new array without per-item merging.
+- `id`, `status`, and `contacts` do not appear in the patch, so they stay unchanged at the Merge Patch algorithm level.
 
 ### 3.2. JSON Patch
 
@@ -119,15 +119,15 @@ If-Match: "order-rev-7"
 ]
 ```
 
-Tác động cuối tương tự Merge Patch, nhưng:
+The end effect matches Merge Patch, except:
 
-- Tài liệu là một **mảng thao tác**.
-- `test` kiểm tra `status` trước khi sửa.
-- `remove` và `replace` nêu rõ **đường dẫn** cần thay đổi.
-- Nếu `customerNote` không tồn tại, phép `remove` không được âm thầm xem như một “xóa không có gì”; tài liệu patch thất bại theo quy tắc JSON Patch.
-- Nếu `status` không còn `draft`, `test` thất bại và **các thao tác sửa sau đó không được commit một phần**.
+- The document is an **array of operations**.
+- `test` verifies `status` before editing.
+- `remove` and `replace` name explicit **paths** to change.
+- If `customerNote` does not exist, `remove` must not silently act as a “no-op delete”; the patch document fails per JSON Patch rules.
+- If `status` is no longer `draft`, `test` fails and **subsequent edit operations are not partially committed**.
 
-### Kết quả khi cả hai đều thành công
+### Outcome When Both Succeed
 
 ```json
 {
@@ -146,35 +146,35 @@ Tác động cuối tương tự Merge Patch, nhưng:
 }
 ```
 
-Lưu ý: `customerNote` **không còn là thành viên của object**, khác với việc nó vẫn có mặt và nhận giá trị JSON `null`.
+Note: `customerNote` **is no longer a member of the object**, unlike remaining present with JSON value `null`.
 
-## 4. JSON Merge Patch: thuật toán merge object và thay giá trị
+## 4. JSON Merge Patch: Object Merging and Value Replacement Algorithm
 
-JSON Merge Patch sử dụng một giá trị JSON làm tài liệu patch. Khi patch là object, server xử lý từng thành viên theo quy tắc khái quát:
+JSON Merge Patch uses a JSON value as a patch document. When the patch is an object, the server processes members using these conceptual rules:
 
-1. Nếu target hiện tại không phải object, coi nó như object rỗng để áp dụng patch object.
-2. Với mỗi tên thuộc tính trong patch:
-   - Nếu giá trị patch là **`null`**: loại thuộc tính tương ứng khỏi target nếu tồn tại.
-   - Nếu khác `null`: merge đệ quy với thuộc tính cùng tên trong target.
-3. Những thuộc tính **không được nhắc tới** giữ nguyên.
-4. Nếu **toàn bộ tài liệu patch không phải object**, nó **thay thế toàn bộ target** bằng giá trị patch.
+1. If the current target is not an object, treat it as an empty object before applying the object patch.
+2. For each property name in the patch:
+   - If the patch value is **`null`**: remove the corresponding property from target if it exists.
+   - If non-`null`: recursively merge with the property of the same name in target.
+3. Properties **not mentioned** remain unchanged.
+4. If the **entire patch document is not an object**, it **replaces the entire target** with the patch value.
 
 ```mermaid
 flowchart TD
-    A["MergePatch(target, patch)"] --> B{"patch là JSON object?"}
-    B -->|Không| C["Trả patch làm giá trị target mới<br/>(thay toàn bộ)"]
-    B -->|Có| D["Nếu target không là object,<br/>coi target như object rỗng"]
-    D --> E["Duyệt từng thuộc tính trong patch"]
-    E --> F{"Giá trị patch là null?"}
-    F -->|Có| G["Xóa thuộc tính khỏi target nếu có"]
-    F -->|Không| H["Merge đệ quy vào thuộc tính target"]
-    G --> I["Kết quả object sau merge"]
+    A["MergePatch(target, patch)"] --> B{"Is patch a JSON object?"}
+    B -->|No| C["Return patch as new target value<br/>(full replacement)"]
+    B -->|Yes| D["If target is not an object,<br/>treat target as empty object"]
+    D --> E["Iterate over each property in patch"]
+    E --> F{"Is patch value null?"}
+    F -->|Yes| G["Delete property from target if present"]
+    F -->|No| H["Recursively merge into target property"]
+    G --> I["Resulting merged object"]
     H --> I
 ```
 
-Đây là **mô tả ngữ nghĩa thuật toán**, không phải hướng dẫn client tự cài đặt thay thế cho thư viện chuẩn. Ngoài thuật toán merge, server vẫn phải kiểm tra schema, invariant, quyền và tính hợp lệ của việc cập nhật resource.
+This describes **algorithmic semantics**, not instructions for clients to hand-roll replacements for standard libraries. Beyond merging, the server must still check schemas, invariants, permissions, and resource update validity.
 
-### 4.1. Object lồng nhau: giữ field không gửi
+### 4.1. Nested Objects: Omitted Fields Are Kept
 
 Target:
 
@@ -188,15 +188,15 @@ Merge Patch:
 {"shippingAddress":{"unit":"B2"}}
 ```
 
-Kết quả:
+Result:
 
 ```json
 {"shippingAddress":{"city":"Hà Nội","street":"12 Lê Lợi","unit":"B2"}}
 ```
 
-Không nên hiểu `{"shippingAddress":{"unit":"B2"}}` là “thay toàn bộ shippingAddress chỉ còn unit” — đó là cách nghĩ gần với **PUT replacement** hoặc một **JSON Patch replace tại /shippingAddress**, không phải merge object theo RFC 7396.
+Do not interpret `{"shippingAddress":{"unit":"B2"}}` as “replace all of shippingAddress with just unit”—that resembles **PUT replacement** or a **JSON Patch replace at /shippingAddress**, not RFC 7396 object merging.
 
-### 4.2. `null` xóa field, không đồng nghĩa đặt field bằng null
+### 4.2. `null` Deletes a Field, Not Equivalent to Setting a Field to Null
 
 Target:
 
@@ -210,22 +210,22 @@ Merge Patch:
 {"middleName":null}
 ```
 
-Kết quả:
+Result:
 
 ```json
 {"nickname":"Lan"}
 ```
 
-Nếu hợp đồng cần phân biệt rõ:
+If the contract must clearly distinguish:
 
-- `"middleName": null` = “không biết tên đệm”,
-- không có `middleName` = “không cung cấp trường”,
+- `"middleName": null` = “middle name unknown”,
+- `middleName` absent = “field not provided”,
 
-thì **Merge Patch object không phải lựa chọn tự nhiên để yêu cầu gán null thật**, vì `null` được dành cho thao tác xóa. Nên dùng JSON Patch `replace/add` với giá trị `null`, một action có ngữ nghĩa rõ hoặc thiết kế biểu diễn khác.
+then **object Merge Patch is not a natural choice for assigning literal null**, because `null` is reserved for deletion. Use JSON Patch `replace/add` with value `null`, an explicit action, or a different representation.
 
-**Đặc biệt:** patch toàn tài liệu bằng JSON `null` (root patch không phải object) có thể mang nghĩa **thay giá trị tài liệu đích thành null** theo thuật toán Merge Patch, **không có nghĩa gửi HTTP DELETE**. API tài nguyên object có schema không cho root null thì server phải từ chối thay đổi này.
+**Specifically:** patching the entire document with JSON `null` (a non-object root patch) means **replacing the target document value with null** per the Merge Patch algorithm, **not issuing an HTTP DELETE**. For object-resource APIs whose schema forbids root null, the server must reject this change.
 
-### 4.3. Mảng được thay toàn bộ
+### 4.3. Arrays Are Replaced Wholesale
 
 Target:
 
@@ -239,34 +239,34 @@ Merge Patch:
 {"tags":["fragile"]}
 ```
 
-Kết quả:
+Result:
 
 ```json
 {"tags":["fragile"]}
 ```
 
-Đây **không phải** phép “xóa duy nhất tag `gift`” và cũng không tự “trộn” các phần tử. Các tag khác không xuất hiện trong patch đều bị loại khỏi mảng cuối.
+This is **not** “delete only tag `gift`”, nor does it “merge” elements. Any other tags omitted from the patch are dropped from the final array.
 
-Điều này dễ gây xung đột nếu hai client cùng sửa membership của `tags`: một client thêm `sale`, client khác gửi mảng cũ với thứ tự mới; nếu không dùng concurrency control, cập nhật sau có thể ghi đè thay đổi trước.
+This invites conflicts if two clients concurrently edit `tags` membership: one adds `sale`, another sends the old array reordered; without concurrency control, the later update overwrites the earlier change.
 
-### 4.4. Object rỗng, giá trị nguyên thủy và field không tồn tại
+### 4.4. Empty Objects, Primitives, and Non-Existent Fields
 
-| Patch | Target trước | Ý nghĩa Merge Patch |
+| Patch | Prior target | Merge Patch meaning |
 |---|---|---|
-| `{}` | Object bất kỳ | Không đổi các thành viên hiện có |
-| `{"a":5}` | `{"a":1,"b":2}` | `a` thành 5; `b` giữ nguyên |
-| `{"a":null}` | `{"b":2}` | Không có `a` để xóa; `b` giữ nguyên |
-| `{"a":{"x":1}}` | `{"a":{"y":2}}` | `a` thành `{"x":1,"y":2}` |
-| `{"a":{"x":1}}` | `{"a":"old"}` | `a` thành object `{"x":1}` |
-| `{"a":[1,2]}` | `{"a":[3]}` | Mảng `a` bị thay bằng `[1,2]` |
-| `[1,2]` | Object bất kỳ | Root target bị thay thành array `[1,2]` |
-| `null` | Object bất kỳ | Root target bị thay thành JSON `null` |
+| `{}` | Any object | Existing members unchanged |
+| `{"a":5}` | `{"a":1,"b":2}` | `a` becomes 5; `b` unchanged |
+| `{"a":null}` | `{"b":2}` | No `a` to delete; `b` unchanged |
+| `{"a":{"x":1}}` | `{"a":{"y":2}}` | `a` becomes `{"x":1,"y":2}` |
+| `{"a":{"x":1}}` | `{"a":"old"}` | `a` becomes object `{"x":1}` |
+| `{"a":[1,2]}` | `{"a":[3]}` | Array `a` replaced by `[1,2]` |
+| `[1,2]` | Any object | Root target replaced with array `[1,2]` |
+| `null` | Any object | Root target replaced with JSON `null` |
 
-Bảng mô tả **thuật toán**, không có nghĩa một API đơn hàng sẽ chấp nhận mọi kiểu kết quả. Server có thể yêu cầu root luôn là object và từ chối patch tạo ra kiểu không hợp lệ.
+The table describes **the algorithm**, not that an orders API should accept every result type. The server can require the root to remain an object and reject patches yielding invalid types.
 
-## 5. JSON Patch: chuỗi thao tác có thứ tự trên JSON Pointer
+## 5. JSON Patch: Ordered Sequence of Operations on JSON Pointers
 
-JSON Patch là **mảng các operation object**, được xử lý tuần tự. Mỗi operation có `op` và `path`; một số cần `value` hoặc `from`.
+JSON Patch is an **array of operation objects**, processed sequentially. Each operation has `op` and `path`; some require `value` or `from`.
 
 ```json
 [
@@ -275,22 +275,22 @@ JSON Patch là **mảng các operation object**, được xử lý tuần tự. 
 ]
 ```
 
-Một operation tác động lên **kết quả của các operation đứng trước** trong cùng tài liệu. Vì vậy vị trí trong mảng là một phần của ý nghĩa.
+Each operation acts on **the output of preceding operations** in the same document. Therefore array position is part of the meaning.
 
-### Sáu operation được tiêu chuẩn hóa
+### Six Standardized Operations
 
-| `op` | Tham số bắt buộc thêm | Hành vi chính | Đường dẫn không tồn tại |
+| `op` | Extra required param | Primary behavior | Missing path |
 |---|---|---|---|
-| `add` | `value` | Thêm hoặc thay giá trị vào vị trí được chỉ định; với array là chèn | Có thể thêm tên field mới vào object, nhưng **parent phải tồn tại** |
-| `remove` | Không | Xóa giá trị ở path | **Lỗi** nếu target path không tồn tại |
-| `replace` | `value` | Thay giá trị đang tồn tại | **Lỗi** nếu target path không tồn tại |
-| `move` | `from` | Chuyển giá trị từ path nguồn tới path đích | Nguồn phải tồn tại; không được chuyển vào hậu duệ của chính nó |
-| `copy` | `from` | Sao chép giá trị từ nguồn tới đích | Nguồn phải tồn tại; đích theo quy tắc `add` |
-| `test` | `value` | Kiểm tra giá trị tại path bằng giá trị dự kiến | **Lỗi** nếu path không tồn tại hoặc giá trị không khớp |
+| `add` | `value` | Add or replace value at location; inserts into arrays | Can add a new field to an object, yet **parent must exist** |
+| `remove` | None | Delete value at path | **Error** if target path does not exist |
+| `replace` | `value` | Replace existing value | **Error** if target path does not exist |
+| `move` | `from` | Move value from source path to target path | Source must exist; cannot move into a descendant of itself |
+| `copy` | `from` | Copy value from source to target | Source must exist; target follows `add` rules |
+| `test` | `value` | Assert value at path equals expected value | **Error** if path absent or value mismatches |
 
-Bảng giản lược các trường hợp biên; đối với array, điều kiện chỉ số và thao tác `add` có quy tắc cụ thể. Một tài liệu JSON Patch hợp lệ phải tuân đúng cú pháp và quy tắc xử lý của RFC 6902.
+This table simplifies edge cases; for arrays, index bounds and `add` have detailed rules. Valid JSON Patch documents must strictly follow RFC 6902 syntax and processing rules.
 
-### 5.1. `add` với object và array
+### 5.1. `add` on Objects and Arrays
 
 Target:
 
@@ -301,35 +301,35 @@ Target:
 }
 ```
 
-Thêm thuộc tính object chưa tồn tại:
+Add a new object property:
 
 ```json
 [{"op":"add","path":"/labels/channel","value":"web"}]
 ```
 
-Kết quả `labels` có thêm `channel`; thuộc tính `priority` giữ nguyên.
+`labels` gains `channel`; `priority` remains unchanged.
 
-Nếu `path` đã tồn tại trong object, **`add` thay giá trị thành viên đó**. Vậy `add` đối với object không có nghĩa “phải là key mới”, khác với tưởng tượng từ tên thao tác.
+If `path` already exists in the object, **`add` replaces that member's value**. So `add` on objects does not mean “key must be new”, despite what the operation name suggests.
 
-Chèn đầu mảng:
+Insert at the start of an array:
 
 ```json
 [{"op":"add","path":"/tags/0","value":"urgent"}]
 ```
 
-`tags` trở thành `["urgent","gift","fragile"]`; các phần tử cũ **dịch vị trí**.
+`tags` becomes `["urgent","gift","fragile"]`; existing elements **shift indices**.
 
-Thêm cuối mảng:
+Append to the end of an array:
 
 ```json
 [{"op":"add","path":"/tags/-","value":"urgent"}]
 ```
 
-`tags` trở thành `["gift","fragile","urgent"]`. Token `-` ở đây là **vị trí append trong thao tác add trên array**, không phải chỉ số để đọc một phần tử đang tồn tại.
+`tags` becomes `["gift","fragile","urgent"]`. The `-` token here is an **append location for `add` on arrays**, not an index for reading an existing element.
 
-Nếu viết `/tags/7` khi mảng chỉ có hai phần tử, `add` không được tự mở rộng mảng bằng các giá trị rỗng; chỉ số chèn phải hợp lệ.
+Writing `/tags/7` when the array has only two items must not pad the array with empty slots; the insertion index must be valid.
 
-### 5.2. `remove` và `replace` yêu cầu target tồn tại
+### 5.2. `remove` and `replace` Require Target to Exist
 
 ```json
 [
@@ -338,13 +338,13 @@ Nếu viết `/tags/7` khi mảng chỉ có hai phần tử, `add` không đư�
 ]
 ```
 
-Nếu `customerNote` không còn tồn tại, `remove` thất bại; JSON Patch **không tự chuyển lỗi thành no-op**. Nếu `shippingAddress` tồn tại nhưng không có `unit`, `replace` cũng thất bại.
+If `customerNote` no longer exists, `remove` fails; JSON Patch **does not turn missing paths into no-ops**. If `shippingAddress` exists yet lacks `unit`, `replace` also fails.
 
-Khi cần “đặt giá trị dù thuộc tính object đã có hay chưa”, `add` tới một object field có thể thích hợp vì add vừa thêm vừa thay. Tuy nhiên parent path vẫn phải tồn tại, và server có thể cấm thêm field lạ theo schema.
+When you need “set value whether the object property exists or not”, `add` on an object field works since it both adds and replaces. Even then, the parent path must exist, and the server may forbid adding unknown fields via schema.
 
-### 5.3. `move` và `copy`
+### 5.3. `move` and `copy`
 
-Đổi vị trí hai tag bằng `move` theo ngữ nghĩa thao tác:
+Swap two tags using `move` per operation semantics:
 
 Target:
 
@@ -360,15 +360,15 @@ Patch:
 ]
 ```
 
-Kết quả:
+Result:
 
 ```json
 {"tags":["fragile","gift"]}
 ```
 
-`move` lấy phần tử nguồn ra rồi thêm vào đích; đối với mảng, **chỉ số tính trên trạng thái tại thời điểm thực hiện**, và có thể bị ảnh hưởng bởi các thao tác trước. Vì vậy chuỗi thao tác không thể hiểu chỉ bằng cách đối chiếu mọi path với tài liệu gốc.
+`move` removes the source element and inserts it at the target; for arrays, **indices apply to the state at execution time** and can be affected by earlier operations. Thus an operation sequence cannot be understood solely by matching every path against the original document.
 
-`copy` lấy giá trị từ nguồn rồi tạo bản sao ở đích. Ví dụ:
+`copy` duplicates the value from source to target. Example:
 
 ```json
 [
@@ -376,11 +376,11 @@ Kết quả:
 ]
 ```
 
-Kết quả sẽ có thêm `billingCity` bằng `"Hà Nội"` nếu parent và các đường dẫn hợp lệ. Điều này chỉ mô tả khả năng kỹ thuật, **không khuyến khích** sao chép dữ liệu nhạy cảm vào bất kỳ field nào mà không qua kiểm tra quyền/schema.
+The result adds `billingCity` as `"Hà Nội"` if parent and paths are valid. This describes technical capability only, **not an endorsement** of copying sensitive data into arbitrary fields without authorization/schema checks.
 
-### 5.4. `test` là một guard trong tài liệu patch
+### 5.4. `test` as a Guard Inside the Patch Document
 
-Ví dụ:
+Example:
 
 ```json
 [
@@ -390,20 +390,20 @@ Ví dụ:
 ]
 ```
 
-Khi state đã là `submitted` hoặc `unit` đã khác `A3`, một phép `test` thất bại, nên patch **không được commit các chỉnh sửa khác**. `test` là điều kiện cục bộ trên giá trị tại đường dẫn, không thay cho authorization hay mọi quy tắc nghiệp vụ.
+If `status` is already `submitted` or `unit` is no longer `A3`, a `test` op fails, so the patch **commits none of the other edits**. `test` is a local guard on path values, not a substitute for authorization or full business rules.
 
-## 6. JSON Pointer: cách đọc `path` và `from`
+## 6. JSON Pointer: Reading `path` and `from`
 
-JSON Patch dùng **JSON Pointer (RFC 6901)** để định vị giá trị.
+JSON Patch uses **JSON Pointer (RFC 6901)** to locate values.
 
-- `""` (chuỗi rỗng) trỏ tới **toàn bộ document**.
-- `"/status"` trỏ field `status` của root object.
-- `"/shippingAddress/unit"` trỏ field `unit` bên trong `shippingAddress`.
-- `"/items/0/quantity"` trỏ trường `quantity` của phần tử array thứ 0.
-- `"/tags/-"` có ngữ nghĩa append **trong `add` đối với array**, không dùng như một phần tử đã tồn tại để `test`.
-- Ký tự `~` trong tên thuộc tính phải escape thành `~0`; dấu `/` phải escape thành `~1`.
+- `""` (empty string) points to the **entire document**.
+- `"/status"` points to the `status` field on the root object.
+- `"/shippingAddress/unit"` points to `unit` inside `shippingAddress`.
+- `"/items/0/quantity"` points to `quantity` on element 0 of an array.
+- `"/tags/-"` has append semantics **in `add` on arrays**, never used as an existing element for `test`.
+- `~` in a property name must be escaped as `~0`; `/` must be escaped as `~1`.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -414,36 +414,36 @@ Ví dụ:
 }
 ```
 
-Hai path tương ứng:
+The two corresponding paths:
 
 ```text
-/metadata/a~1b     -> giá trị của key "a/b"
-/metadata/x~0y     -> giá trị của key "x~y"
+/metadata/a~1b     -> value of key "a/b"
+/metadata/x~0y     -> value of key "x~y"
 ```
 
-**JSON Pointer là đường dẫn bên trong tài liệu JSON**, không phải URL của resource. `/shippingAddress/unit` trong body patch không có nghĩa endpoint HTTP phải có URI `/orders/{id}/shippingAddress/unit`.
+**JSON Pointer is a path inside a JSON document**, not a resource URL. `/shippingAddress/unit` in a patch body does not mean the HTTP endpoint must expose URI `/orders/{id}/shippingAddress/unit`.
 
-### Thao tác trên array có rủi ro về index
+### Index Risks in Array Operations
 
-Giả sử client đọc:
+Suppose a client reads:
 
 ```json
 {"tags":["gift","fragile","sale"]}
 ```
 
-Sau đó gửi:
+Then sends:
 
 ```json
 [{"op":"remove","path":"/tags/1"}]
 ```
 
-Lệnh xóa **phần tử đang ở index 1 khi patch được áp dụng**, không có nghĩa “xóa tag fragile theo định danh”. Nếu ai đó chèn `urgent` vào đầu mảng trước khi request đến, index 1 có thể đã đổi. Với tập hợp không có thứ tự hoặc phần tử có định danh riêng, nên cân nhắc **update theo ID** hoặc điều kiện phiên bản trước khi dùng index.
+This deletes **whichever element sits at index 1 when the patch executes**, not “delete tag fragile by identity”. If someone prepended `urgent` before the request arrived, index 1 shifted. For unordered sets or items with distinct identities, prefer **ID-based updates** or version preconditions before relying on indices.
 
-## 7. So sánh kết quả ở các tình huống biên
+## 7. Comparing Outcomes in Boundary Scenarios
 
-Các cặp ví dụ dưới đây cho thấy khác biệt nằm ở **hành vi**, không chỉ là khác cú pháp.
+The paired examples below show that differences lie in **behavior**, not just syntax.
 
-### 7.1. Xóa một thuộc tính đang tồn tại
+### 7.1. Deleting an Existing Property
 
 Target:
 
@@ -463,9 +463,9 @@ JSON Patch:
 [{"op":"remove","path":"/nickname"}]
 ```
 
-**Cả hai** có thể cho kết quả `{"name":"Lan"}`.
+**Both** can produce `{"name":"Lan"}`.
 
-### 7.2. Xóa một thuộc tính không tồn tại
+### 7.2. Deleting a Non-Existent Property
 
 Target:
 
@@ -473,12 +473,12 @@ Target:
 {"name":"Lan"}
 ```
 
-- Merge Patch `{"nickname":null}`: không có field để xóa, kết quả thường giữ nguyên.
-- JSON Patch `[{"op":"remove","path":"/nickname"}]`: **thất bại** vì path không tồn tại.
+- Merge Patch `{"nickname":null}`: nothing to delete; result normally unchanged.
+- JSON Patch `[{"op":"remove","path":"/nickname"}]`: **fails** because path does not exist.
 
-Vì thế **retry** của cùng yêu cầu xóa có thể cho kết quả khác nhau: Merge Patch thuần vẫn cho trạng thái cuối tương tự; JSON Patch `remove` có thể thành công lần đầu rồi lỗi lần sau.
+Hence **retries** of the same delete intent can behave differently: pure Merge Patch still yields the same end state; JSON Patch `remove` can succeed once and error on retry.
 
-### 7.3. Muốn đặt null thật
+### 7.3. Setting a Literal Null
 
 Target:
 
@@ -486,12 +486,12 @@ Target:
 {"middleName":"Thị"}
 ```
 
-- Merge Patch `{"middleName":null}`: xóa field.
-- JSON Patch `[{"op":"replace","path":"/middleName","value":null}]`: field **vẫn có mặt** và giá trị là JSON `null`.
+- Merge Patch `{"middleName":null}`: deletes the field.
+- JSON Patch `[{"op":"replace","path":"/middleName","value":null}]`: the field **remains present** with JSON value `null`.
 
-Nếu schema yêu cầu field không được null, server vẫn phải từ chối kết quả JSON Patch sau validation; công cụ patch không quyết định quy tắc miền nghiệp vụ.
+If the schema forbids null on that field, the server must still reject the JSON Patch outcome after validation; the patch mechanism does not dictate domain rules.
 
-### 7.4. Muốn sửa một phần mảng
+### 7.4. Editing Part of an Array
 
 Target:
 
@@ -499,12 +499,12 @@ Target:
 {"tags":["gift","fragile","sale"]}
 ```
 
-- Merge Patch `{"tags":["gift","sale"]}`: thay toàn bộ mảng; client chịu trách nhiệm gửi đủ các phần tử muốn giữ.
-- JSON Patch `[{"op":"remove","path":"/tags/1"}]`: xóa đúng phần tử tại index 1 của mảng hiện hành.
+- Merge Patch `{"tags":["gift","sale"]}`: replaces the entire array; client is responsible for sending all items to keep.
+- JSON Patch `[{"op":"remove","path":"/tags/1"}]`: removes only the element at index 1 of the current array.
 
-Hai cách có thể tạo cùng kết quả nhưng khác nguy cơ ghi đè, cách xác định phần tử và xử lý khi mảng thay đổi đồng thời.
+Both can produce the same end result yet differ in overwrite risk, item identification, and behavior under concurrent array edits.
 
-### 7.5. Đặt lại toàn bộ một object lồng nhau
+### 7.5. Replacing a Nested Object Wholesale
 
 Target:
 
@@ -512,11 +512,11 @@ Target:
 {"profile":{"name":"Lan","phone":"0900"}}
 ```
 
-- Merge Patch `{"profile":{"name":"Mai"}}`: **giữ `phone`**.
-- JSON Patch `[{"op":"replace","path":"/profile","value":{"name":"Mai"}}]`: thay **toàn bộ object `profile`**, nên `phone` biến mất.
-- Nếu muốn Merge Patch xóa `phone` đồng thời đổi `name`, gửi `{"profile":{"name":"Mai","phone":null}}`.
+- Merge Patch `{"profile":{"name":"Mai"}}`: **preserves `phone`**.
+- JSON Patch `[{"op":"replace","path":"/profile","value":{"name":"Mai"}}]`: replaces the **entire `profile` object**, so `phone` disappears.
+- To make Merge Patch delete `phone` while changing `name`, send `{"profile":{"name":"Mai","phone":null}}`.
 
-### 7.6. Thứ tự thao tác có ý nghĩa
+### 7.6. Operation Order Matters
 
 Target:
 
@@ -533,18 +533,18 @@ JSON Patch:
 ]
 ```
 
-Sau `add`: `[9,1,2]`. Sau `remove` tại index 1: `[9,2]`.
+After `add`: `[9,1,2]`. After `remove` at index 1: `[9,2]`.
 
-Nếu **đảo thứ tự** hai operation:
+If you **swap the order** of the two operations:
 
-- Remove index 1 trước: `[1]`.
-- Add 9 ở index 0 sau: `[9,1]`.
+- Remove index 1 first: `[1]`.
+- Add 9 at index 0 second: `[9,1]`.
 
-Hai kết quả khác nhau; JSON Patch **không phải tập thao tác không có thứ tự**. Merge Patch object không có ngữ nghĩa “thao tác 1, rồi thao tác 2” tương tự.
+The results differ; JSON Patch **is not an unordered set of operations**. Object Merge Patch has no analogous “op 1, then op 2” semantics.
 
-## 8. Cập nhật phải nguyên tử: không commit nửa tài liệu
+## 8. Updates Must Be Atomic: Never Commit Half a Document
 
-Với JSON Patch, RFC 6902 yêu cầu các thao tác trong tài liệu được áp dụng **tuần tự**, và nếu một thao tác thất bại thì **toàn bộ patch không được coi như đã thành công một phần**. Ví dụ:
+For JSON Patch, RFC 6902 requires operations in a document to be applied **sequentially**, and if any operation fails, **the whole patch must not be considered partially successful**. Example:
 
 ```json
 [
@@ -553,9 +553,9 @@ Với JSON Patch, RFC 6902 yêu cầu các thao tác trong tài liệu được 
 ]
 ```
 
-Nếu `status` thực tế là `draft`, phép `test` thất bại. Dù phép `replace` đứng trước, server không được commit `unit = B2` rồi trả lỗi như thể transaction đã hoàn chỉnh.
+If `status` is actually `draft`, `test` fails. Even though `replace` came first, the server must not commit `unit = B2` and then return an error as if half the transaction stood.
 
-Điều này phù hợp với yêu cầu xử lý PATCH của HTTP: **tập thay đổi phải được áp dụng nguyên tử trên resource**, không để consumer quan sát trạng thái trung gian nửa vời.
+This aligns with HTTP PATCH semantics: **the change set must apply atomically to the resource**, preventing consumers from observing half-baked intermediate state.
 
 ```mermaid
 sequenceDiagram
@@ -563,37 +563,37 @@ sequenceDiagram
   participant A as API
   participant DB as Database
   C->>A: PATCH + If-Match + patch document
-  A->>DB: Bắt đầu transaction / khóa hoặc CAS
-  A->>DB: Đọc trạng thái và validator hiện hành
+  A->>DB: Begin transaction / lock or CAS
+  A->>DB: Read current state and validator
   DB-->>A: order rev-7
-  A->>A: Kiểm tra If-Match, media type, quyền
-  A->>A: Tạo bản dự kiến rồi áp dụng toàn bộ patch
-  A->>A: Kiểm tra schema, invariant và state transition
-  alt Tất cả hợp lệ
-    A->>DB: Lưu bản mới + revision/outbox
+  A->>A: Check If-Match, media type, permissions
+  A->>A: Create working copy and apply full patch
+  A->>A: Validate schema, invariants, and state transition
+  alt All valid
+    A->>DB: Save new version + revision/outbox
     DB-->>A: Commit
-    A-->>C: 200 hoặc 204 + ETag mới
-  else Có lỗi
-    A->>DB: Rollback, không commit nửa patch
-    A-->>C: Lỗi phù hợp
+    A-->>C: 200 or 204 + new ETag
+  else Error
+    A->>DB: Rollback, never commit partial patch
+    A-->>C: Appropriate error
   end
 ```
 
-Sơ đồ là **mô hình xử lý**, không đại diện một thư viện cụ thể. Server cần bảo đảm precondition và thao tác ghi được phối hợp nguyên tử để không có request khác chèn vào sau lúc kiểm tra. Có thể dùng transaction lock, compare-and-swap hoặc cơ chế tương đương tùy database.
+This diagram is a **processing model**, not a specific library. The server must ensure preconditions and writes are coordinated atomically so no concurrent request slips in after checking. Use transaction locks, compare-and-swap, or equivalent per database.
 
-### Tác động ngoài database
+### Side Effects Outside the Database
 
-Nếu patch kích hoạt gửi email, lưu sang dịch vụ khác hoặc phát event, transaction DB cục bộ **không tự làm các tác động đó nguyên tử**. Thiết kế có thể cần transactional outbox, idempotency, saga/compensation hoặc quy trình bất đồng bộ có trạng thái rõ. Không gọi các side effect không thể hoàn tác trước khi chắc chắn bản cập nhật đã được chấp nhận theo chính sách.
+If a patch triggers sending email, writing to another service, or publishing events, a local DB transaction **does not automatically make those external effects atomic**. Design may require a transactional outbox, idempotency, sagas/compensation, or explicit async workflows. Never trigger irreversible side effects before confirming the update is accepted per policy.
 
-## 9. HTTP: Content-Type, Accept-Patch và phản hồi thành công
+## 9. HTTP: Content-Type, Accept-Patch, and Success Responses
 
-Cùng URI có thể cho phép cả hai media type:
+The same URI can allow both media types:
 
 ```http
 OPTIONS /v1/orders/ord_2048 HTTP/1.1
 ```
 
-Một response minh họa:
+Illustrative response:
 
 ```http
 HTTP/1.1 204 No Content
@@ -601,16 +601,16 @@ Allow: GET, HEAD, PATCH, OPTIONS
 Accept-Patch: application/merge-patch+json, application/json-patch+json
 ```
 
-`Accept-Patch` là response header giúp **công bố các patch media type server chấp nhận** cho tài nguyên/endpoint trong ngữ cảnh đó. Không phải mọi server đều tự động hỗ trợ cả hai; một số framework cũng không phát header này dù có hỗ trợ PATCH, vì vậy **tài liệu hợp đồng và kiểm thử mới là nguồn xác nhận chính**.
+`Accept-Patch` is a response header that **advertises which patch media types the server accepts** for that resource/endpoint in that context. Not every server supports both automatically; some frameworks omit this header even when supporting PATCH, so **contract docs and tests remain the primary source of truth**.
 
-Lưu ý **`Accept-Patch` khác request `Accept`**:
+Note **`Accept-Patch` differs from request `Accept`**:
 
-- `Content-Type` trong PATCH: body hiện tại **là loại patch nào**.
-- `Accept` trong PATCH: client **muốn nhận representation phản hồi nào**.
-- `Accept-Patch` trong response: server **cho biết các loại patch document có thể được chấp nhận**.
-- `ETag` trong response: validator của biểu diễn tài nguyên, dùng cho cập nhật có điều kiện.
+- `Content-Type` in PATCH: **which patch format** the current body uses.
+- `Accept` in PATCH: **which response representation** the client wants back.
+- `Accept-Patch` in response: server **advertises acceptable patch document types**.
+- `ETag` in response: validator of the resource representation, used for conditional updates.
 
-Một phản hồi sau PATCH thành công:
+A successful PATCH response:
 
 ```http
 HTTP/1.1 200 OK
@@ -629,18 +629,18 @@ ETag: "order-rev-8"
 }
 ```
 
-Hoặc nếu server không trả body:
+Or if the server returns no body:
 
 ```http
 HTTP/1.1 204 No Content
 ETag: "order-rev-8"
 ```
 
-**`204 No Content` không được kèm response body.** Dùng `200` với representation mới khi client cần dữ liệu đã chuẩn hóa hoặc trường tính toán lại; dùng `204` khi không cần body. Chọn và tài liệu hóa nhất quán theo API.
+**`204 No Content` must not include a response body.** Use `200` with the updated representation when clients need normalized or recomputed fields; use `204` when no body is needed. Pick and document consistently across the API.
 
-### Khi gửi sai media type
+### When Sending the Wrong Media Type
 
-Nếu server chỉ hỗ trợ Merge Patch:
+If the server only supports Merge Patch:
 
 ```http
 PATCH /v1/orders/ord_2048 HTTP/1.1
@@ -649,30 +649,30 @@ Content-Type: application/json-patch+json
 [{"op":"replace","path":"/status","value":"submitted"}]
 ```
 
-Server có thể phản hồi **`415 Unsupported Media Type`** vì không hỗ trợ format body này, dù cùng method PATCH. Không nên cố đoán: body `[{"op":...}]` không thể được hiểu như Merge Patch object chỉ vì đều là JSON.
+The server can return **`415 Unsupported Media Type`** because it does not support that body format, even for the same PATCH method. Never guess: a body `[{"op":...}]` cannot be read as a Merge Patch object merely because both are JSON.
 
-Ngược lại, `Content-Type: application/json` **không tự định nghĩa** body là JSON Merge Patch hay JSON Patch. Cần gửi media type đúng hoặc server phải quy định một format riêng cụ thể trong hợp đồng.
+Conversely, `Content-Type: application/json` **does not specify** whether a body is JSON Merge Patch or JSON Patch. Send the proper media type, or the server must define a specific custom format in the contract.
 
-## 10. Phân biệt lỗi cú pháp, path, nghiệp vụ và phiên bản
+## 10. Distinguishing Syntax, Path, Business, and Version Errors
 
-| Tình huống | HTTP status thường phù hợp | Ghi chú |
+| Situation | Typically appropriate HTTP status | Notes |
 |---|---|---|
-| PATCH method không được phép ở URI | `405 Method Not Allowed` | Trả `Allow` cho những method hỗ trợ |
-| Patch media type không được hỗ trợ | `415 Unsupported Media Type` | Phân biệt với JSON sai cú pháp |
-| JSON không parse được hoặc cấu trúc patch sai cơ bản | `400 Bad Request` | Ví dụ JSON Patch không phải mảng operation |
-| JSON Patch `remove` path thiếu, `test` thất bại | `409 Conflict` hoặc `422 Unprocessable Content` tùy policy | Cần mã lỗi ổn định và không commit dở dang |
-| Patch tạo ra tài nguyên sai schema | `422 Unprocessable Content` hoặc `400` theo hợp đồng | Đã parse đúng nhưng dữ liệu kết quả không hợp lệ |
-| Chuyển `status` từ `shipped` sang `draft` trái luật | `409 Conflict` | Xung đột trạng thái nghiệp vụ |
-| Không có quyền chỉnh trường/tài nguyên | `403 Forbidden` (hoặc `404` để hạn chế tiết lộ tồn tại) | Không lộ dữ liệu nhạy cảm |
-| Resource không tồn tại | `404 Not Found` | Có thể áp dụng chính sách quyền riêng |
-| `If-Match` không khớp | **`412 Precondition Failed`** | Client phải xem lại representation |
-| Server yêu cầu precondition nhưng client bỏ qua | `428 Precondition Required` nếu server chọn chính sách này | Yêu cầu bổ sung `If-Match` |
-| Payload vượt giới hạn | `413 Content Too Large` | Tránh patch quá lớn/phức tạp |
-| Server phụ thuộc tạm thời không sẵn sàng | `503 Service Unavailable` | Retry có giới hạn và chỉ khi an toàn |
+| PATCH method disallowed on URI | `405 Method Not Allowed` | Return `Allow` listing supported methods |
+| Patch media type unsupported | `415 Unsupported Media Type` | Distinguish from invalid JSON syntax |
+| Unparseable JSON or malformed patch structure | `400 Bad Request` | E.g., JSON Patch is not an array of operations |
+| JSON Patch `remove` missing path, `test` failed | `409 Conflict` or `422 Unprocessable Content` per policy | Needs stable error code and no partial commit |
+| Patch produces schema-invalid resource | `422 Unprocessable Content` or `400` per contract | Parsed cleanly yet resulting data is invalid |
+| Disallowed transition of `status` from `shipped` to `draft` | `409 Conflict` | Business state conflict |
+| Unauthorized to edit field/resource | `403 Forbidden` (or `404` to limit existence disclosure) | Do not leak sensitive data |
+| Resource not found | `404 Not Found` | Subject to authorization policy |
+| `If-Match` mismatch | **`412 Precondition Failed`** | Client must re-examine representation |
+| Server requires precondition yet client omitted it | `428 Precondition Required` if server adopts this policy | Ask for `If-Match` |
+| Payload exceeds limit | `413 Content Too Large` | Guard against oversized/complex patches |
+| Dependent server temporarily unavailable | `503 Service Unavailable` | Bounded retry only when safe |
 
-**Không có một status code duy nhất bắt buộc cho mọi lỗi operation JSON Patch.** Với phép `test` thất bại do dữ liệu đã đổi, một hợp đồng có thể chọn `409`; một hợp đồng khác chọn `422` cho tài liệu patch không áp dụng được. Quan trọng là hành vi nhất quán, mã lỗi máy đọc được và phân biệt với **`412` của điều kiện HTTP**.
+**No single status code is mandated for all JSON Patch operation failures.** When `test` fails due to changed data, one contract may choose `409`; another may choose `422` for an inapplicable patch document. What matters is consistent behavior, machine-readable error codes, and distinguishing them from **`412` for HTTP preconditions**.
 
-Ví dụ lỗi dùng Problem Details:
+Error example using Problem Details:
 
 ```http
 HTTP/1.1 409 Conflict
@@ -688,18 +688,18 @@ Content-Type: application/problem+json
 }
 ```
 
-`code` và `path` ở đây là **trường mở rộng do API minh họa quy định**, không phải bắt buộc của Problem Details. `type` cũng là URI tài liệu giả định; server phải kiểm tra quyền trước khi trả giá trị hiện hành của một trường nhạy cảm.
+`code` and `path` here are **illustrative API-defined extension fields**, not required by Problem Details. `type` is also a hypothetical documentation URI; the server must check permissions before exposing current values of sensitive fields.
 
-## 11. ETag và If-Match: tránh lost update trong cả hai kiểu patch
+## 11. ETag and If-Match: Preventing Lost Updates in Both Patch Formats
 
-Giả sử A và B đều GET một đơn với `ETag: "order-rev-7"`.
+Suppose A and B both GET an order with `ETag: "order-rev-7"`.
 
-- A sửa `shippingAddress.unit` bằng Merge Patch, server cập nhật lên rev-8.
-- B vẫn dùng bản cũ để sửa `tags` và gửi một patch không biết sự thay đổi của A.
+- A edits `shippingAddress.unit` using Merge Patch; the server updates to rev-8.
+- B still uses the old snapshot to edit `tags` and sends a patch unaware of A's edit.
 
-Một patch B tác động đúng trường khác **có thể** không làm mất thay đổi của A, nhưng nếu B gửi lại cả object/mảng cũ hoặc có các guard liên quan, **lost update** vẫn xảy ra. Với mảng, nguy cơ đặc biệt rõ vì Merge Patch **thay nguyên mảng** và JSON Patch theo **index phụ thuộc vị trí**.
+A patch B touching a different field **might** avoid losing A's edit, yet if B resends the whole old object/array or interacts with shared guards, **lost updates** still occur. With arrays, the risk is especially stark because Merge Patch **replaces whole arrays** and JSON Patch uses **position-dependent indices**.
 
-Cách bảo vệ phổ biến:
+Common protection:
 
 ```http
 PATCH /v1/orders/ord_2048 HTTP/1.1
@@ -709,7 +709,7 @@ If-Match: "order-rev-7"
 {"tags":["gift","fragile","sale"]}
 ```
 
-Nếu A đã cập nhật trước, server đánh giá `If-Match` và trả:
+If A updated first, the server evaluates `If-Match` and returns:
 
 ```http
 HTTP/1.1 412 Precondition Failed
@@ -723,47 +723,47 @@ Content-Type: application/problem+json
 }
 ```
 
-Client nên GET lại, so sánh tình trạng mới và quyết định có tạo patch mới không. **Không tự động phát lại tài liệu patch cũ** nếu có thể xóa hay ghi đè thay đổi vừa xuất hiện.
+The client should GET again, compare the new state, and decide whether to construct a new patch. **Never replay an old patch document automatically** if it could erase or overwrite intervening edits.
 
-### `test` có thay thế `If-Match` được không?
+### Can `test` Replace `If-Match`?
 
-Không hoàn toàn:
+Not completely:
 
-- JSON Patch `test` kiểm tra **giá trị ở một hoặc một số path**, ví dụ `status` còn `draft`.
-- `If-Match` kiểm tra **validator của representation tại target URI** theo HTTP, thường dùng strong ETag để phòng ghi đè.
-- `test` không bảo đảm những field không kiểm tra vẫn như client từng đọc; `If-Match` có thể phát hiện thay đổi representation rộng hơn.
-- `If-Match` không biểu đạt mọi guard nghiệp vụ như “chỉ cho đổi địa chỉ khi đơn chưa bàn giao” nếu server cần kiểm tra thêm state.
+- JSON Patch `test` checks **values at one or more paths**, e.g., `status` is still `draft`.
+- `If-Match` checks **the validator of the representation at the target URI** per HTTP, usually a strong ETag preventing overwrites.
+- `test` does not guarantee uninspected fields match what the client last read; `If-Match` detects broader representation changes.
+- `If-Match` does not express every business guard such as “only allow changing address before carrier handoff” if extra state checks are needed.
 
-Hai cơ chế **bổ sung** nhau. Server cần gắn việc kiểm tra với thao tác ghi atomically, không check một lần rồi cho phép request khác sửa dữ liệu trước lúc commit.
+Both mechanisms **complement** each other. The server must tie checks atomically to the write rather than checking once and letting concurrent requests modify state before commit.
 
-### ETag là chuỗi opaque
+### ETags Are Opaque Strings
 
-Dù ETag ở ví dụ có dạng `"order-rev-7"`, client không được tự tách số 7 rồi cộng 1 để dự đoán ETag mới. Khi API trả ETag mới, hãy lưu **nguyên giá trị** để dùng trong `If-Match`. Thực thi PATCH có điều kiện phải hiểu strong/weak validator đúng quy tắc HTTP; weak ETag không phù hợp cho `If-Match` cần so khớp mạnh.
+Even though the example ETag looks like `"order-rev-7"`, clients must never parse `7` and add `1` to guess the next ETag. When the API returns a new ETag, store **the exact value** for future `If-Match` calls. Implementing conditional PATCH must follow HTTP strong/weak validator rules; weak ETags are unsuitable for `If-Match` requiring strong comparison.
 
-## 12. Idempotency và retry: tính chất của thao tác, không chỉ method
+## 12. Idempotency and Retries: A Property of the Operation, Not Just the Method
 
-**PATCH là phương thức không safe và không idempotent theo mặc định**. Nhưng **một tài liệu patch cụ thể có thể có hiệu ứng idempotent** khi lặp lại, tùy cấu trúc và điều kiện.
+**PATCH is neither safe nor idempotent by default.** Yet **a specific patch document can have idempotent effects** when repeated, depending on its structure and preconditions.
 
-### Merge Patch thường đưa về cùng trạng thái cuối
+### Merge Patch Usually Converges to the Same Final State
 
-Ví dụ:
+Example:
 
 ```json
 {"shippingAddress":{"unit":"B2"}}
 ```
 
-Áp dụng lần đầu biến `unit` thành `B2`. Áp dụng lại trên trạng thái đó thường vẫn là `B2`. Với Merge Patch thuần, các field được gán cùng giá trị và việc xóa field không còn tồn tại cũng thường cho cùng kết quả cuối.
+Applying it once sets `unit` to `B2`. Re-applying it to that state leaves it `B2`. For pure Merge Patches, setting fields to the same values and deleting already-absent fields usually produce the same end state.
 
-Nhưng **không nên suy ra mọi API dùng Merge Patch đều retry vô điều kiện được**:
+Yet **never conclude every Merge Patch API can be retried unconditionally**:
 
-- Server có thể phát event, gửi email hoặc cập nhật metadata trên mỗi request.
-- Resource có thể đã được client khác sửa giữa hai lần.
-- `If-Match` cũ có thể khiến retry sau commit trả `412`.
-- Patch liên quan trạng thái nghiệp vụ có thể chỉ hợp lệ ở một giai đoạn.
+- The server may emit events, send emails, or update metadata per request.
+- Another client may have modified the resource in between.
+- A stale `If-Match` can cause post-commit retries to return `412`.
+- State-dependent patches may only be valid in one phase.
 
-### JSON Patch có thể không idempotent
+### JSON Patch Can Be Non-Idempotent
 
-Ví dụ thêm tag vào cuối mảng:
+Example appending a tag to the end of an array:
 
 ```json
 [
@@ -771,40 +771,40 @@ Ví dụ thêm tag vào cuối mảng:
 ]
 ```
 
-Nếu gửi hai lần, mảng có thể thành:
+If sent twice, the array can become:
 
 ```json
 {"tags":["gift","urgent","urgent"]}
 ```
 
-Điều này xảy ra vì `add` vào cuối mảng **thêm phần tử**, không bảo đảm uniqueness.
+This happens because `add` at the end of an array **inserts an element** without enforcing uniqueness.
 
-Ngược lại, phép `replace` một giá trị object bằng cùng giá trị thường có trạng thái cuối lặp lại giống nhau, nếu path vẫn tồn tại. `remove` có thể thành công lần đầu rồi lỗi ở lần sau vì path đã không còn; `move` và index-array operations cũng phải xét từng trường hợp.
+Conversely, `replace` of an object value with the same value usually converges to the same state if the path still exists. `remove` can succeed once and error later because the path is gone; `move` and index-based array operations must each be evaluated case by case.
 
-### Khi response bị mất
+### When a Response Is Lost
 
 ```mermaid
 sequenceDiagram
   participant C as Client
   participant S as API
   participant D as Database
-  C->>S: PATCH với If-Match rev-7
-  S->>D: Kiểm tra + cập nhật atomically
+  C->>S: PATCH with If-Match rev-7
+  S->>D: Check + update atomically
   D-->>S: Commit rev-8
-  S--xC: 200 OK rev-8 (mất phản hồi)
-  Note over C: Không biết request đã commit hay chưa
-  C->>S: GET lại resource / tra operation
+  S--xC: 200 OK rev-8 (lost response)
+  Note over C: Unsure whether request committed
+  C->>S: GET resource / query operation
   S-->>C: 200 OK, ETag rev-8
-  Note over C: Đối chiếu kết quả trước khi retry
+  Note over C: Reconcile outcome before retrying
 ```
 
-Một client **không nên kết luận “timeout nghĩa là chưa sửa gì”**. Nếu API cho phép request key, có thể dùng `Idempotency-Key` theo chính sách riêng để nhận lại kết quả cùng thao tác mà không áp dụng side effect lần hai. Kết hợp với GET/ETag hoặc operation status để đối soát khi kết quả chưa rõ.
+A client **must never conclude “timeout means nothing changed”**. If the API supports request keys, `Idempotency-Key` can be used per policy to retrieve the outcome of the same operation without applying side effects twice. Combine with GET/ETag or operation status to reconcile uncertain outcomes.
 
-## 13. Validation, schema và kiểm tra quyền phải áp dụng sau patch
+## 13. Validation, Schema, and Authorization Must Run After Applying the Patch
 
-Một patch document có thể đúng cú pháp nhưng tạo ra trạng thái **không hợp lệ**.
+A syntactically valid patch document can still yield an **invalid state**.
 
-Giả sử server cho phép sửa địa chỉ nhưng không cho sửa `id` và `totalAmount` từ phía client. Request:
+Suppose the server allows editing addresses yet forbids clients from modifying `id` and `totalAmount`. Request:
 
 ```http
 PATCH /v1/orders/ord_2048 HTTP/1.1
@@ -816,19 +816,19 @@ Content-Type: application/json-patch+json
 ]
 ```
 
-Tài liệu có thể hợp lệ về cấu trúc JSON Patch; **server vẫn phải từ chối** vì hai thay đổi vi phạm quyền hoặc vòng đời. Validation thường gồm:
+The document is structurally valid JSON Patch; **the server must still reject it** because those two changes violate permissions or lifecycle rules. Validation typically involves:
 
-1. **Kiểm tra cú pháp/format patch:** media type, JSON parser, các operation hợp lệ và trường bắt buộc.
-2. **Kiểm tra path/field allowlist:** chỉ cho sửa trường được công bố; chặn read-only field, metadata bảo mật hoặc đường dẫn ngoài scope.
-3. **Kiểm tra quyền:** actor có quyền sửa resource này và trường/hành động này không?
-4. **Áp dụng lên bản dự kiến:** không sửa trực tiếp bản đã commit khi chưa biết toàn bộ patch có hợp lệ.
-5. **Validate schema kết quả:** kiểu dữ liệu, field bắt buộc, phạm vi, format, số lượng phần tử.
-6. **Validate business invariant:** trạng thái, số tiền, số lượng, quyền sở hữu và các quy tắc giữa trường.
-7. **Bảo vệ concurrency:** precondition/transaction; commit toàn bộ hoặc từ chối toàn bộ.
+1. **Patch syntax/format checks:** media type, JSON parser, valid operations, required op fields.
+2. **Path/field allowlist checks:** permit only published writable fields; block read-only fields, security metadata, or out-of-scope paths.
+3. **Permission checks:** is the actor authorized to edit this resource and this field/action?
+4. **Apply to a working copy:** never mutate the committed record before verifying the full patch is valid.
+5. **Validate resulting schema:** data types, required fields, ranges, formats, item counts.
+6. **Validate business invariants:** state, amounts, quantities, ownership, cross-field rules.
+7. **Concurrency protection:** precondition/transaction; commit all or reject all.
 
-### Mass assignment và dữ liệu do server sở hữu
+### Mass Assignment and Server-Owned Data
 
-Nếu server tự động merge toàn bộ object từ request vào database model, client có thể thử sửa:
+If the server automatically merges every request object onto the database model, clients can try writing:
 
 ```json
 {
@@ -840,22 +840,22 @@ Nếu server tự động merge toàn bộ object từ request vào database mod
 }
 ```
 
-Đây là ví dụ **các trường không nên cho sửa chỉ vì client gửi vào**. Dù là Merge Patch hay JSON Patch, server phải có danh sách trường/đường dẫn được phép cập nhật, kiểm tra theo quyền và trạng thái. Không được tin token hợp lệ là đủ quyền cho mọi field.
+These are examples of **fields that must not become editable merely because the client sent them**. Whether Merge Patch or JSON Patch, the server must enforce an allowlist of updatable fields/paths against permissions and state. Never treat a valid token as authorization for every field.
 
-### Những lỗi bảo mật đặc thù
+### Specific Security Pitfalls
 
-- **JSON Pointer injection / path traversal trong cấu trúc:** parse và kiểm tra path đúng chuẩn; không nối path vào đường dẫn filesystem hay câu lệnh khác.
-- **Prototype pollution:** ở môi trường JavaScript, xử lý tên thuộc tính đặc biệt như `__proto__`, `constructor`, `prototype` an toàn; không dùng deep-merge không tin cậy trực tiếp lên object quản lý cấu hình/quyền.
-- **Quá tải parser/patch:** giới hạn byte body, độ sâu object, số operation, kích thước array và chi phí thao tác.
-- **JSON có tên thuộc tính trùng:** parser/validator có thể xử lý khác nhau; server nên định nghĩa chính sách từ chối hoặc chuẩn hóa để tránh bất nhất.
-- **Đua điều kiện quyền:** kiểm tra người có quyền với phiên bản và resource thực tế ngay lúc commit, không chỉ ở thời điểm request bắt đầu.
-- **Thông tin lỗi:** không trả giá trị nhạy cảm hiện hành tại `path` cho user không có quyền xem.
+- **JSON Pointer injection / structural path traversal:** parse and validate paths per standard; never concatenate paths into filesystem paths or other commands.
+- **Prototype pollution:** in JavaScript environments, handle special property names like `__proto__`, `constructor`, and `prototype` safely; never run untrusted deep-merge directly onto config/permission objects.
+- **Parser/patch overload:** cap body bytes, object depth, operation counts, array sizes, and operation cost.
+- **JSON with duplicate keys:** parsers/validators may disagree; define a strict policy rejecting or normalizing to prevent inconsistency.
+- **Permission races:** verify the caller's rights on the real version and resource at commit time, not just at request start.
+- **Error disclosure:** never return sensitive current values at `path` to unauthorized callers.
 
-## 14. Thiết kế API công bố cả hai định dạng
+## 14. Designing an API That Publishes Both Formats
 
-Một API có thể hỗ trợ cả Merge Patch và JSON Patch ở cùng `PATCH /v1/orders/{id}`, nhưng **không buộc phải làm vậy**.
+An API may support both Merge Patch and JSON Patch on `PATCH /v1/orders/{id}`, though **it is not required to**.
 
-### Ví dụ OpenAPI 3.1 rút gọn
+### Abbreviated OpenAPI 3.1 Example
 
 ```yaml
 paths:
@@ -911,89 +911,89 @@ paths:
           description: Patch media type not supported
 ```
 
-Đây là **bản minh họa vị trí khai báo media type**, không phải schema đầy đủ để phân biệt tất cả yêu cầu `value` và `from` theo từng `op`. Một hợp đồng thực tế cần định nghĩa chi tiết các operation được phép, đường dẫn được phép, lỗi, ETag, tính nguyên tử và quyền.
+This **illustrates where media types are declared**, not a full schema distinguishing all `value` and `from` requirements per `op`. Real contracts must detail allowed operations, allowed paths, errors, ETags, atomicity, and permissions.
 
-### Khi nào chỉ nên hỗ trợ một định dạng?
+### When to Support Only One Format?
 
-| Nhu cầu | Gợi ý lựa chọn |
+| Need | Suggested choice |
 |---|---|
-| Chỉ sửa một số field của object theo giá trị cuối | **Merge Patch** thường đơn giản |
-| Không có thao tác thêm/xóa riêng phần tử array | Merge Patch có thể đủ |
-| Cần đặt JSON `null` nhưng không xóa field | **JSON Patch** phù hợp hơn |
-| Cần chèn/di chuyển/xóa theo index trong array | **JSON Patch** |
-| Cần `test` một số field trước thao tác | **JSON Patch** với `test`; kết hợp ETag khi cần |
-| Có nhiều phần tử có ID, cập nhật theo membership | Cân nhắc **subresource/action theo ID**, không nhất thiết chọn JSON Patch index |
-| Client chủ yếu là đối tác ít thư viện xử lý JSON Pointer | Merge Patch có thể giảm độ phức tạp |
-| Muốn tránh ghi đè do nhiều client sửa mảng | ETag/conditional update bắt buộc; format riêng không tự giải quyết |
+| Only updating some object fields to new final values | **Merge Patch** is usually simpler |
+| No per-element array insertions/deletions | Merge Patch may suffice |
+| Need to set JSON `null` without deleting the field | **JSON Patch** fits better |
+| Need to insert/move/delete by array index | **JSON Patch** |
+| Need `test` on fields before editing | **JSON Patch** with `test`; pair with ETag as needed |
+| Many ID-identified items, membership edits | Consider **ID-based sub-resource/action**, not necessarily JSON Patch indices |
+| Clients are mostly partners lacking JSON Pointer libraries | Merge Patch reduces complexity |
+| Need to avoid overwrites from concurrent array edits | ETag/conditional updates required; format alone won't solve it |
 
-**Không chọn JSON Patch chỉ vì “mạnh hơn”.** Khả năng thao tác theo path và thứ tự đem lại biểu đạt chính xác nhưng làm tăng yêu cầu validate, xử lý lỗi, bảo mật và hiểu index. Nếu nhu cầu chỉ là đổi số điện thoại hoặc ghi chú, Merge Patch thường dễ tiếp cận hơn.
+**Never pick JSON Patch solely because it is “more powerful”.** Path-level operations and ordering provide fine control yet increase validation, error-handling, security, and index-management burdens. If the need is merely changing a phone number or note, Merge Patch is usually far more approachable.
 
-## 15. Hiệu năng, payload và tương thích
+## 15. Performance, Payload Size, and Compatibility
 
-### Kích thước payload
+### Payload Size
 
-Với một object nhiều trường, Merge Patch thường gọn:
+For objects with many fields, Merge Patch is usually compact:
 
 ```json
 {"shippingAddress":{"unit":"B2"}}
 ```
 
-JSON Patch biểu diễn cùng thay đổi dài hơn nhưng tường minh:
+JSON Patch expresses the same edit more verbosely yet explicitly:
 
 ```json
 [{"op":"replace","path":"/shippingAddress/unit","value":"B2"}]
 ```
 
-Tuy nhiên, với mảng lớn chỉ cần chèn một item, Merge Patch phải gửi **toàn bộ mảng mới**, còn JSON Patch có thể gửi một operation ngắn. Kích thước body phụ thuộc workload, không thể khẳng định một định dạng luôn nhẹ hơn.
+However, for a large array needing only one item inserted, Merge Patch must resend the **entire new array**, whereas JSON Patch sends one short operation. Body size depends on workload—neither format is universally smaller.
 
-### Chi phí xử lý
+### Processing Cost
 
-- Merge Patch có thể cần merge object đệ quy, validate kết quả và thay mảng lớn.
-- JSON Patch cần parse JSON Pointer, áp dụng tuần tự, kiểm tra tồn tại của path, và rollback khi lỗi.
-- Cả hai cần transaction/optimistic concurrency, schema/business validation và audit.
-- Operation theo index trên mảng lớn có thể gây chi phí dịch phần tử; cần giới hạn và đo trên workload thực tế.
-- Khi API cập nhật sâu trong database, server có thể vẫn phải đọc và ghi lại resource, bất kể patch body chỉ nhỏ vài byte.
+- Merge Patch may involve recursive object merging, result validation, and replacing large arrays.
+- JSON Patch requires parsing JSON Pointers, sequential execution, path-existence checks, and rollback on failure.
+- Both require transactions/optimistic concurrency, schema/business validation, and auditing.
+- Index-based operations on huge arrays can incur element-shifting costs; bound and benchmark on real workloads.
+- When persisting deep updates in databases, the server may still read and rewrite the resource regardless of a tiny patch body.
 
-Đo p95/p99 latency, số operation, kích thước payload, contention lock, CPU parse và số lần retry. Không mặc định dùng PATCH thay PUT sẽ luôn nhanh hơn hoặc an toàn hơn.
+Measure p95/p99 latency, operation counts, payload sizes, lock contention, parse CPU, and retry rates. Do not assume PATCH is always faster or safer than PUT.
 
-### Tương thích và thay đổi schema
+### Compatibility and Schema Changes
 
-Path trong JSON Patch như `/shippingAddress/unit` gắn chặt với **cấu trúc cụ thể của representation**. Nếu đổi tên field thành `apartment`, các JSON Patch document cũ có thể thất bại. Merge Patch cũng phụ thuộc tên field, nhưng ít bộc lộ thứ tự thao tác và path sâu khi sửa đơn giản.
+Paths in JSON Patch like `/shippingAddress/unit` couple tightly to the **exact representation structure**. Renaming the field to `apartment` can break existing JSON Patch documents. Merge Patch also depends on field names, yet exposes less operation ordering and deep path coupling for simple updates.
 
-Một số rủi ro thay đổi:
+Change risks include:
 
-- Thêm field mới vào object có thể tương thích với Merge Patch cũ nếu server giữ các trường không gửi, nhưng **không đảm bảo** tương thích với validation nghiêm ngặt hoặc consumer khác.
-- Đổi object thành array hoặc ngược lại thay đổi mạnh ngữ nghĩa Merge Patch.
-- Đổi cấu trúc mảng, vị trí hay sort có thể làm JSON Patch theo index sai mục tiêu.
-- Chuyển field từ optional sang required khiến phép xóa bằng Merge Patch `null` hay JSON Patch `remove` bị từ chối.
-- Đổi ngữ nghĩa của `null` hoặc thêm default khác đi ảnh hưởng contract.
-- Các public field được tính từ nhiều nguồn không nên tự nhiên trở thành editable chỉ vì xuất hiện trong response.
+- Adding a new field to an object may stay compatible with old Merge Patches if the server preserves unsent fields, yet **does not guarantee** compatibility with strict validation or other consumers.
+- Changing an object to an array or vice versa drastically alters Merge Patch semantics.
+- Changing array structure, position, or sorting can break index-based JSON Patches.
+- Making an optional field required causes Merge Patch `null` or JSON Patch `remove` deletions to fail.
+- Changing `null` semantics or defaults alters the contract.
+- Computed public fields should never become editable just because they appear in responses.
 
-Khi đổi schema, nên kiểm thử compatibility của **cả các patch document mà consumer đang gửi**, không chỉ kiểm thử GET response.
+When evolving schemas, test compatibility of **the patch documents consumers send**, not just GET responses.
 
-## 16. Đề xuất quy trình triển khai an toàn
+## 16. Recommended Safe Implementation Flow
 
 ```mermaid
 flowchart TD
-  A["Nhận PATCH /resource"] --> B["Xác thực + kiểm tra quyền<br/>trên resource đích"]
-  B --> C{"Content-Type được hỗ trợ?"}
-  C -->|Không| D["415"]
-  C -->|Có| E["Parse patch theo đúng media type"]
-  E --> F{"Cấu trúc/path/op hợp lệ?"}
-  F -->|Không| G["400 hoặc lỗi tài liệu phù hợp"]
-  F -->|Có| H["Đọc bản hiện hành + ETag<br/>trong cơ chế kiểm soát concurrency"]
-  H --> I{"If-Match còn đúng?"}
-  I -->|Không| J["412"]
-  I -->|Có| K["Áp dụng lên bản dự kiến<br/>theo RFC tương ứng"]
-  K --> L{"Patch áp dụng thành công<br/>và kết quả hợp lệ?"}
-  L -->|Không| M["409 / 422 / 403 tùy nguyên nhân"]
-  L -->|Có| N["Commit atomically,<br/>ghi revision / audit / outbox"]
-  N --> O["200 hoặc 204<br/>và ETag mới nếu có"]
+  A["Receive PATCH /resource"] --> B["Authenticate + check permissions<br/>on target resource"]
+  B --> C{"Content-Type supported?"}
+  C -->|No| D["415"]
+  C -->|Yes| E["Parse patch per exact media type"]
+  E --> F{"Structure/path/op valid?"}
+  F -->|No| G["400 or suitable doc error"]
+  F -->|Yes| H["Read current version + ETag<br/>under concurrency control"]
+  H --> I{"If-Match still matches?"}
+  I -->|No| J["412"]
+  I -->|Yes| K["Apply to working copy<br/>per corresponding RFC"]
+  K --> L{"Patch applied cleanly<br/>and result valid?"}
+  L -->|No| M["409 / 422 / 403 by cause"]
+  L -->|Yes| N["Commit atomically,<br/>write revision / audit / outbox"]
+  N --> O["200 or 204<br/>and new ETag if applicable"]
 ```
 
-Sơ đồ thể hiện **một cách tổ chức hợp lý**, không phải thứ tự bắt buộc trong mọi server; kiểm tra quyền và tình trạng tài nguyên có thể cần phối hợp với transaction và policy tiết lộ tồn tại. Không được đọc tài nguyên không có quyền chỉ để xuất lỗi chứa dữ liệu nhạy cảm.
+This diagram shows **one reasonable organization**, not a mandatory order for every server; permission checks and resource state reads may need coordination with transactions and existence-disclosure policies. Never read an unauthorized resource just to echo sensitive data in errors.
 
-Một pseudocode minh họa:
+Illustrative pseudocode:
 
 ```typescript
 async function patchOrder(
@@ -1007,7 +1007,7 @@ async function patchOrder(
     const current = await tx.orders.loadForUpdate(orderId);
     authorize(actor, "update", current);
 
-    assertStrongEtagMatches(ifMatch, current); // Nếu sai -> 412
+    assertStrongEtagMatches(ifMatch, current); // If mismatch -> 412
     const instructions = parsePatch(contentType, body);
     validatePatchPaths(instructions, actor, current);
 
@@ -1022,11 +1022,11 @@ async function patchOrder(
 }
 ```
 
-Đây là **pseudocode**, không phải thư viện JSON Patch hoàn chỉnh. Trong triển khai thực tế, cần bảo đảm ETag được đánh giá với **representation đích đúng chuẩn**, validation chống mass assignment và state race được thực thi nhất quán, và công việc phát event diễn ra an toàn sau commit.
+This is **pseudocode**, not a complete JSON Patch library. In real implementations, ensure ETags are evaluated against the **exact target representation**, mass-assignment and state-race protections run consistently, and event publishing happens safely post-commit.
 
-## 17. Bài tập thực hành: dự đoán hành vi và lỗi
+## 17. Practice Exercises: Predicting Behavior and Errors
 
-Giả sử tài nguyên ban đầu:
+Suppose initial resource:
 
 ```json
 {
@@ -1037,61 +1037,61 @@ Giả sử tài nguyên ban đầu:
 }
 ```
 
-**Câu 1.** Merge Patch `{"profile":{"name":"Mai"}}` để lại giá trị `phone` là gì? Nếu dùng JSON Patch `replace` tại `/profile` bằng object chỉ chứa `name` thì sao?
+**Question 1.** What value of `phone` does Merge Patch `{"profile":{"name":"Mai"}}` leave behind? What happens if using JSON Patch `replace` at `/profile` with an object containing only `name`?
 
-**Câu 2.** Merge Patch `{"optionalNote":null}` tạo giá trị `null` hay xóa field? Nếu muốn field giữ nguyên với giá trị `null`, nên dùng cách nào?
+**Question 2.** Does Merge Patch `{"optionalNote":null}` create a `null` value or delete the field? If you want the field retained with value `null`, which approach should you use?
 
-**Câu 3.** Merge Patch `{"tags":["gift"]}` có nghĩa xóa phần tử thứ hai hay thay toàn bộ mảng?
+**Question 3.** Does Merge Patch `{"tags":["gift"]}` mean delete the second element or replace the whole array?
 
-**Câu 4.** JSON Patch `[{"op":"add","path":"/tags/-","value":"urgent"}]` được gửi hai lần. Kết quả có thể là gì? Có tự idempotent không?
+**Question 4.** JSON Patch `[{"op":"add","path":"/tags/-","value":"urgent"}]` is sent twice. What can the result be? Is it inherently idempotent?
 
-**Câu 5.** JSON Patch `[{"op":"remove","path":"/optionalNote"}]` đã thành công. Nếu gửi lại y nguyên sau đó, thao tác sẽ ra sao khi không có client khác sửa?
+**Question 5.** JSON Patch `[{"op":"remove","path":"/optionalNote"}]` succeeded. If resent identically later with no other client edits, what happens?
 
-**Câu 6.** JSON Patch có `test` status là `draft` nhưng thực tế status đã `submitted`. Một operation `replace` đứng **trước `test`** có được commit không?
+**Question 6.** A JSON Patch contains a `test` expecting status `draft`, yet status is already `submitted`. Will a `replace` operation **before `test`** be committed?
 
-**Câu 7.** Client PATCH với `Content-Type: application/json` trên endpoint chỉ hỗ trợ hai chuẩn `application/merge-patch+json` và `application/json-patch+json`. Server có phải tự đoán không?
+**Question 7.** A client sends PATCH with `Content-Type: application/json` to an endpoint supporting only `application/merge-patch+json` and `application/json-patch+json`. Must the server guess?
 
-**Câu 8.** Client GET ETag `"rev-7"`, rồi người khác cập nhật thành `"rev-8"`. Client gửi Merge Patch với `If-Match: "rev-7"`. Lỗi nào phù hợp? Có nên retry patch cũ ngay không?
+**Question 8.** A client GETs ETag `"rev-7"`, then someone else updates to `"rev-8"`. The client sends Merge Patch with `If-Match: "rev-7"`. Which error fits? Should the client immediately retry the old patch?
 
-**Câu 9.** Một API yêu cầu client thêm field `middleName` với giá trị JSON `null`. Vì sao Merge Patch không diễn đạt tự nhiên yêu cầu này?
+**Question 9.** An API requires clients to add field `middleName` with JSON value `null`. Why does Merge Patch not express this naturally?
 
-**Câu 10.** Với JSON Patch `{"op":"replace","path":"/a~1b","value":5}`, field nào được nhắm tới ở root object?
+**Question 10.** In JSON Patch `{"op":"replace","path":"/a~1b","value":5}`, which field on the root object is targeted?
 
-**Câu 11.** API cho phép JSON Patch sửa mảng role bằng `/roles/0`. Nếu `roles` vốn là set không có thứ tự, rủi ro nào phát sinh khi client khác thêm role?
+**Question 11.** An API lets JSON Patch edit a roles array via `/roles/0`. If `roles` is actually an unordered set, what risk arises when another client adds a role?
 
-**Câu 12.** Vì sao server vẫn phải kiểm tra schema, quyền và nghiệp vụ sau khi JSON Patch/JSON Merge Patch đã được áp dụng thành công về mặt cú pháp?
+**Question 12.** Why must the server still run schema, permission, and business validation after JSON Patch/JSON Merge Patch applies cleanly at the syntax level?
 
-### Đáp án gợi ý
+### Suggested Answers
 
-1. Merge Patch **giữ `phone: "0900"`** vì merge đệ quy. JSON Patch thay `/profile` bằng object chỉ chứa `name` nên **mất `phone`**.
-2. Merge Patch **xóa `optionalNote`**. Muốn field tồn tại với JSON `null`, cân nhắc JSON Patch `replace`/`add` với `"value": null`, nếu schema cho phép.
-3. **Thay toàn bộ mảng tags** bằng `["gift"]`; Merge Patch không có phép xóa riêng phần tử thứ hai.
-4. Có thể thành `["gift","fragile","urgent","urgent"]`; `add` cuối mảng **không idempotent**.
-5. `remove` trên path đã không còn tồn tại sẽ **thất bại**. Hợp đồng lỗi có thể dùng `409` hoặc `422` theo policy, không commit tác động khác.
-6. **Không.** Toàn bộ JSON Patch phải là một tập thay đổi nguyên tử; `test` thất bại thì không commit nửa patch, dù `replace` đứng trước.
-7. **Không.** `application/json` không xác định một trong hai thuật toán; server nên trả **`415`** theo hợp đồng thay vì đoán.
-8. **`412 Precondition Failed`**. Client nên GET lại, so sánh trạng thái hiện hành trước khi quyết định tạo patch mới.
-9. Trong Merge Patch object, giá trị `null` là tín hiệu **xóa thành viên** chứ không phải gán JSON null; cần định dạng/action khác hoặc thiết kế field khác.
-10. Field có tên **`a/b`**, vì `~1` biểu diễn dấu `/` trong JSON Pointer.
-11. Index có thể thay đổi khi serialization/order của set thay đổi; có thể sửa/xóa **nhầm role**. Dùng ID, membership subresource hoặc precondition phù hợp.
-12. Thuật toán patch chỉ quyết định cách sửa cấu trúc JSON; nó **không biết** quyền, field read-only, chuyển trạng thái, tenant, số tiền hoặc invariant miền nghiệp vụ.
+1. Merge Patch **keeps `phone: "0900"`** due to recursive merge. JSON Patch replaces `/profile` with an object holding only `name`, so **`phone` is lost**.
+2. Merge Patch **deletes `optionalNote`**. To keep the field present with JSON `null`, consider JSON Patch `replace`/`add` with `"value": null`, if schema permits.
+3. **Replaces the entire `tags` array** with `["gift"]`; Merge Patch has no single-element deletion operation.
+4. It can become `["gift","fragile","urgent","urgent"]`; appending with `add` is **not idempotent**.
+5. `remove` on an absent path **fails**. The error contract may return `409` or `422` per policy, committing no other changes.
+6. **No.** The entire JSON Patch must be an atomic change set; if `test` fails, commit nothing—even `replace` ops before it.
+7. **No.** `application/json` specifies neither algorithm; the server should return **`415`** per contract instead of guessing.
+8. **`412 Precondition Failed`**. The client should GET again and compare current state before deciding to issue a new patch.
+9. In object Merge Patch, `null` signals **member deletion** rather than assigning JSON null; another format/action or field design is needed.
+10. The field named **`a/b`**, because `~1` encodes `/` in JSON Pointer.
+11. Indices can shift when set serialization/order changes; you may edit or delete **the wrong role**. Use IDs, membership sub-resources, or preconditions.
+12. Patch algorithms only manipulate JSON structure; they **know nothing** about permissions, read-only fields, state transitions, tenants, money, or domain invariants.
 
-## 18. Checklist khi công bố endpoint PATCH
+## 18. Checklist When Publishing a PATCH Endpoint
 
-- [ ] Đã xác định **Content-Type được hỗ trợ**: Merge Patch, JSON Patch hoặc format riêng có tài liệu.
-- [ ] Consumer phân biệt rõ **HTTP PATCH method** với định dạng tài liệu patch.
-- [ ] Với Merge Patch, hiểu **null là xóa field** và **array được thay nguyên mảng**.
-- [ ] Với JSON Patch, kiểm tra đúng `op`, `path`, `from`, `value` và **thứ tự thao tác**.
-- [ ] JSON Pointer được escape/giải mã đúng, không dùng index làm ID cho tập không có thứ tự.
-- [ ] Server không cho patch sửa field read-only, tenant, định danh hoặc giá trị nhạy cảm.
-- [ ] Mọi operation và validation thuộc **một đơn vị commit nguyên tử**; không lưu nửa patch.
-- [ ] Dùng strong ETag/`If-Match` hoặc cơ chế revision nguyên tử khi có concurrent update.
-- [ ] Lỗi `400`, `403`, `409`, `412`, `415`, `422`, `428` có hợp đồng nhất quán.
-- [ ] Hành vi retry và idempotency được xác định cho mỗi loại patch, nhất là sửa mảng.
-- [ ] Có cách đối soát khi client timeout sau commit thành công.
-- [ ] Đã kiểm thử nested object, field thiếu, `null`, mảng rỗng, index sai và `test` thất bại.
-- [ ] Có giới hạn độ sâu, số operation, kích thước body và ngăn mass assignment/prototype pollution.
-- [ ] Schema/API versioning tính đến các patch document cũ đang được consumer sử dụng.
-- [ ] Nếu công bố `Accept-Patch`, giá trị phản ánh chính xác những media type thực sự được server chấp nhận.
+- [ ] Defined **supported Content-Types**: Merge Patch, JSON Patch, or documented custom format.
+- [ ] Consumers clearly distinguish the **HTTP PATCH method** from patch document formats.
+- [ ] For Merge Patch, **null deletes fields** and **arrays replace wholesale**.
+- [ ] For JSON Patch, `op`, `path`, `from`, `value`, and **operation order** are validated.
+- [ ] JSON Pointers are escaped/decoded properly; indices are not used as IDs for unordered sets.
+- [ ] Server forbids patching read-only, tenant, identifier, or sensitive fields.
+- [ ] All operations and validations form **one atomic commit unit**; never persist half a patch.
+- [ ] Strong ETag/`If-Match` or atomic revision checks guard concurrent updates.
+- [ ] Errors `400`, `403`, `409`, `412`, `415`, `422`, `428` follow a consistent contract.
+- [ ] Retry and idempotency behavior is specified per patch type, especially array edits.
+- [ ] A reconciliation path exists when a client times out after a successful commit.
+- [ ] Tested nested objects, omitted fields, `null`, empty arrays, bad indices, and failed `test` ops.
+- [ ] Depth, op count, and body size limits exist, alongside mass-assignment/prototype-pollution defenses.
+- [ ] Schema/API versioning accounts for legacy patch documents used by consumers.
+- [ ] If advertising `Accept-Patch`, its value accurately matches the media types actually accepted.
 
-**Kết luận:** JSON Merge Patch và JSON Patch cùng phục vụ **cập nhật một phần tài nguyên**, nhưng mang hai ngữ nghĩa khác nhau. **Merge Patch** phù hợp khi client chủ yếu gửi các thuộc tính cần có giá trị mới, chấp nhận `null` nghĩa là xóa và mảng bị thay toàn bộ. **JSON Patch** phù hợp khi cần chuỗi thao tác rõ ràng trên đường dẫn, chỉnh từng phần tử mảng, di chuyển/sao chép hoặc kiểm tra giá trị trước khi sửa. Dù chọn định dạng nào, API vẫn cần hợp đồng media type, validation, phân quyền, atomicity, ETag/If-Match và retry đúng để bảo đảm an toàn, nhất quán và tương thích khi nhiều hệ thống cùng cập nhật dữ liệu.
+**Conclusion:** JSON Merge Patch and JSON Patch both serve **partial resource updates**, yet carry different semantics. **Merge Patch** fits when clients mainly send properties needing new values, accept `null` as deletion, and replace arrays wholesale. **JSON Patch** fits when explicit ordered path operations, per-element array edits, moves/copies, or pre-edit value tests are needed. Whichever format you choose, APIs still need media-type contracts, validation, authorization, atomicity, ETag/If-Match, and proper retry design to keep multi-system updates safe, consistent, and compatible.

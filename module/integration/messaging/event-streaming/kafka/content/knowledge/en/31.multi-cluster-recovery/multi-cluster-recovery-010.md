@@ -1,185 +1,185 @@
-# Failover, failback và diễn tập khôi phục Kafka đa cụm
+# Multi-Cluster Kafka Failover, Failback, and Recovery Drills
 
-Trong module **KAFKA**, người học xây dựng hệ thống event streaming với Apache Kafka, hiểu topic, partition, offset, producer, consumer group, replication và KRaft; triển khai luồng sự kiện Java/Spring Kafka, xử lý retry, ordering và giao dịch; tích hợp Kafka Connect/Streams rồi giám sát, tối ưu và phục hồi cụm. Bài học này hướng dẫn thiết kế khôi phục thảm họa giữa nhiều Kafka cluster, vận hành failover khi cluster chính gặp sự cố, failback khi site chính phục hồi và diễn tập để chứng minh RPO/RTO có thể đạt được.
+In the **KAFKA** module, learners build event streaming systems with Apache Kafka, understanding topics, partitions, offsets, producers, consumer groups, replication, and KRaft; implementing Java/Spring Kafka event streams, handling retries, ordering, and transactions; integrating Kafka Connect/Streams; and then monitoring, tuning, and recovering clusters. This lesson guides designing disaster recovery across multiple Kafka clusters, executing failover when the primary cluster suffers an outage, failing back once the primary site recovers, and running drills to prove achievable RPO/RTO.
 
-Một Kafka cluster có replication factor cao vẫn có thể mất khả năng phục vụ khi cả region, network zone hoặc control plane gặp sự cố. Replication giữa các broker trong cùng cluster bảo vệ trước một số lỗi broker; nó không thay thế disaster recovery giữa các cluster độc lập. Với kiến trúc đa cụm, dữ liệu thường được sao chép bất đồng bộ, vì vậy cluster DR có thể chậm hơn cluster nguồn. Kế hoạch failover phải biết độ trễ sao chép, mức mất dữ liệu có thể chấp nhận, cách chuyển consumer offset và cách ngăn cluster cũ tiếp tục nhận ghi.
+A Kafka cluster with a high replication factor can still lose availability when an entire region, network zone, or control plane fails. Replication between brokers in the same cluster protects against certain broker failures; it does not replace disaster recovery across independent clusters. With multi-cluster architectures, data is typically replicated asynchronously, so the DR cluster can lag behind the source cluster. Failover plans must account for replication lag, acceptable data loss, how consumer offsets are migrated, and how the old cluster is prevented from continuing to accept writes.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt broker replication trong một cluster với replication giữa nhiều cluster.
-- Chọn mô hình active-passive, active-active hoặc multi-region theo yêu cầu nghiệp vụ.
-- Định nghĩa RPO, RTO, failure domain và điều kiện kích hoạt failover.
-- Giải thích MirrorMaker 2 (MM2), MirrorSourceConnector, MirrorCheckpointConnector và MirrorHeartbeatConnector.
-- Cấu hình một luồng replication một chiều giữa primary và DR.
-- Theo dõi heartbeat, checkpoint, replication lag và trạng thái Kafka Connect.
-- Hiểu remote topic naming và consumer offset translation.
-- Chuẩn bị topic, ACL, secret, schema, Connect và ứng dụng tại DR.
-- Thực hiện failover có fencing để tránh split-brain.
-- Chuyển producer, consumer group và downstream service sang DR.
-- Thực hiện failback bằng một kế hoạch đồng bộ ngược có kiểm soát.
-- Xử lý duplicate, replay, ordering và transaction boundary khi chuyển cluster.
-- Diễn tập site failure, network partition, lag vượt RPO và khôi phục dịch vụ.
-- Đo kết quả thực tế và cập nhật runbook sau mỗi lần diễn tập.
+- Distinguish broker replication within one cluster from replication across multiple clusters.
+- Choose active-passive, active-active, or multi-region models based on business requirements.
+- Define RPO, RTO, failure domains, and failover trigger conditions.
+- Explain MirrorMaker 2 (MM2), `MirrorSourceConnector`, `MirrorCheckpointConnector`, and `MirrorHeartbeatConnector`.
+- Configure a one-way replication flow between primary and DR.
+- Monitor heartbeats, checkpoints, replication lag, and Kafka Connect status.
+- Understand remote topic naming and consumer offset translation.
+- Prepare topics, ACLs, secrets, schemas, Connect, and applications in DR.
+- Execute failover with fencing to avoid split-brain.
+- Switch producers, consumer groups, and downstream services to DR.
+- Execute failback using a controlled reverse-synchronization plan.
+- Handle duplicates, replays, ordering, and transaction boundaries during cluster switchover.
+- Rehearse site failures, network partitions, lag exceeding RPO, and service restoration.
+- Measure actual results and update runbooks after each drill.
 
-## 2. Vì sao cần nhiều Kafka cluster?
+## 2. Why Are Multiple Kafka Clusters Needed?
 
-Replication factor và ISR bảo vệ dữ liệu trong phạm vi một Kafka cluster. Nếu broker hỏng, follower replica có thể được bầu làm leader khi thỏa điều kiện. Nhưng khi toàn bộ cluster hoặc site không thể truy cập, tất cả replica trong cluster có thể cùng mất khả năng phục vụ.
+Replication factor and ISR protect data within the scope of one Kafka cluster. If a broker fails, a follower replica can be elected leader when conditions are met. However, when the entire cluster or site becomes unreachable, all replicas within that cluster may lose availability simultaneously.
 
-Một cluster DR ở region hoặc fault domain độc lập giúp tổ chức tiếp tục xử lý sự kiện khi primary bị gián đoạn. Để làm được điều đó, DR cần có dữ liệu đủ mới, topic và security policy tương thích, ứng dụng có thể kết nối và quy trình chuyển quyền ghi rõ ràng.
+A DR cluster in an independent region or fault domain helps the organization keep processing events when primary is disrupted. To make that possible, DR needs sufficiently fresh data, compatible topics and security policies, applications able to connect, and an explicit write-ownership transition procedure.
 
-### 2.1. Các failure domain
+### 2.1. Failure Domains
 
-| Failure domain | Ví dụ | Biện pháp |
+| Failure domain | Example | Countermeasure |
 |---|---|---|
 | Process | Kafka broker crash | Broker restart, replica leader election |
-| Host | Server hoặc disk hỏng | Replica trên broker khác |
-| Rack/AZ | Mất switch hoặc availability zone | Rack-aware replica placement |
-| Region/site | Mất điện, mạng hoặc cloud region | Cluster DR ở region độc lập |
-| Network | Primary và DR không liên lạc được | Replication monitoring, fencing và quyết định failover |
-| Identity/control plane | IAM, DNS, certificate hoặc controller dependency lỗi | DR identity, secret và management path độc lập |
-| Operator error | Xóa topic, config sai, credential bị thu hồi | Backup metadata/config, audit và recovery procedure |
+| Host | Server or disk failure | Replicas on other brokers |
+| Rack/AZ | Switch or availability zone loss | Rack-aware replica placement |
+| Region/site | Power, network, or cloud region outage | DR cluster in an independent region |
+| Network | Primary and DR cannot communicate | Replication monitoring, fencing, and failover decision |
+| Identity/control plane | IAM, DNS, certificate, or controller dependency failure | Independent DR identities, secrets, and management paths |
+| Operator error | Topic deletion, bad config, revoked credentials | Metadata/config backups, auditing, and data recovery procedures |
 
-Multi-cluster DR chủ yếu xử lý lỗi ở mức cluster/site và một số lỗi vận hành. Nó không tự bảo vệ khỏi việc ứng dụng hợp lệ ghi dữ liệu sai rồi dữ liệu sai được replicate sang DR. Với lỗi logic hoặc xóa nhầm, cần thêm backup, retention, immutable archive hoặc quy trình phục hồi dữ liệu riêng.
+Multi-cluster DR primarily addresses cluster/site-level failures and certain operational errors. It does not automatically protect against valid applications writing bad data that subsequently replicates to DR. For logical errors or accidental deletions, add backups, retention, immutable archives, or dedicated data recovery workflows.
 
-## 3. Định nghĩa RPO và RTO
+## 3. Defining RPO and RTO
 
-RPO và RTO là hai mục tiêu khác nhau:
+RPO and RTO are two distinct objectives:
 
-- **RPO (Recovery Point Objective):** lượng dữ liệu tối đa mà nghiệp vụ chấp nhận mất, thường biểu diễn bằng thời gian dữ liệu.
-- **RTO (Recovery Time Objective):** khoảng thời gian tối đa từ lúc dịch vụ bị gián đoạn đến khi dịch vụ được khôi phục ở mức đã định.
+- **RPO (Recovery Point Objective):** maximum amount of data the business accepts losing, usually expressed in data time.
+- **RTO (Recovery Time Objective):** maximum duration from service disruption until service is restored to the defined level.
 
-Ví dụ:
+Example:
 
-- RPO mục tiêu: tối đa 60 giây dữ liệu.
-- RTO mục tiêu: khôi phục khả năng nhận và xử lý event trong 15 phút.
+- Target RPO: at most 60 seconds of data.
+- Target RTO: restore event ingestion and processing within 15 minutes.
 
-Đây là mục tiêu của hệ thống, không phải cam kết mặc định của Kafka hoặc MirrorMaker 2.
+These are system objectives, not default guarantees of Kafka or MirrorMaker 2.
 
-### 3.1. RPO phụ thuộc replication lag
+### 3.1. RPO Depends on Replication Lag
 
-MM2 sao chép record bất đồng bộ. Khi primary ghi record và trả acknowledgement cho producer, record đó chưa chắc đã đến DR.
+MM2 copies records asynchronously. When primary writes a record and acknowledges the producer, that record is not guaranteed to have reached DR yet.
 
-Vì vậy:
+Therefore:
 
-- acks=all xác nhận theo ISR của cluster nguồn.
-- Producer idempotence bảo vệ retry producer trong phạm vi producer session/cluster semantics tương ứng.
-- Transactional producer cung cấp transaction trong cluster mà producer kết nối.
-- Không cơ chế nào trong các cơ chế trên tự biến MM2 thành synchronous cross-cluster replication.
+- `acks=all` confirms against the source cluster's ISR.
+- Producer idempotence protects producer retries within the corresponding producer session/cluster semantics.
+- Transactional producers provide transactions within the cluster the producer connects to.
+- None of those mechanisms automatically turns MM2 into synchronous cross-cluster replication.
 
-Nếu replication lag là 20 giây khi primary mất, dữ liệu cuối cùng có thể chưa xuất hiện ở DR. Mức mất dữ liệu thực tế còn phụ thuộc thời điểm lỗi, tốc độ replicate, record đang in-flight và cách xác định cutover point.
+If replication lag is 20 seconds when primary is lost, the final data may not yet appear on DR. Actual data loss also depends on failure timing, replication rate, in-flight records, and how the cutover point is determined.
 
-### 3.2. RTO bao gồm nhiều bước
+### 3.2. RTO Encompasses Multiple Steps
 
-RTO không chỉ là thời gian khởi động broker. Nó có thể gồm:
+RTO is not just broker startup time. It can include:
 
-1. Phát hiện và xác nhận sự cố.
-2. Quyết định kích hoạt DR.
-3. Fence primary hoặc xác minh primary đã bị cô lập.
-4. Kiểm tra DR cluster và replication state.
-5. Chuẩn bị topic, ACL, schema và application config.
-6. Chuyển producer/consumer endpoint.
-7. Khôi phục hoặc dịch chuyển consumer offsets.
-8. Xác minh dữ liệu và downstream side effects.
-9. Mở traffic và theo dõi SLO.
+1. Detecting and confirming the incident.
+2. Deciding to activate DR.
+3. Fencing primary or verifying primary has been isolated.
+4. Checking the DR cluster and replication state.
+5. Preparing topics, ACLs, schemas, and application configs.
+6. Switching producer/consumer endpoints.
+7. Restoring or translating consumer offsets.
+8. Validating data and downstream side effects.
+9. Reopening traffic and monitoring SLOs.
 
-Cần đo thời gian từng bước trong diễn tập để biết phần nào chiếm RTO lớn nhất.
+Measure each step's duration during drills to identify which phase dominates RTO.
 
-### 3.3. Ma trận mục tiêu ví dụ
+### 3.3. Example Target Matrix
 
-| Workload | RPO mục tiêu | RTO mục tiêu | Kiểu phục hồi |
+| Workload | Target RPO | Target RTO | Recovery Style |
 |---|---:|---:|---|
-| Event thanh toán | 30 giây | 10 phút | DR ưu tiên, xác minh dữ liệu chặt |
-| Order event | 60 giây | 15 phút | Active-passive |
-| Audit event | 5 phút | 60 phút | DR và archive bổ sung |
-| Telemetry | 15 phút | 2 giờ | Có thể chấp nhận mất một phần dữ liệu |
+| Payment events | 30 seconds | 10 minutes | Priority DR, strict data verification |
+| Order events | 60 seconds | 15 minutes | Active-passive |
+| Audit events | 5 minutes | 60 minutes | DR plus supplemental archive |
+| Telemetry | 15 minutes | 2 hours | Partial data loss acceptable |
 
-Giá trị phải do nghiệp vụ và chủ hệ thống thống nhất. Không dùng một RPO/RTO chung cho mọi topic nếu hậu quả mất dữ liệu khác nhau.
+Values must be agreed upon by business and system owners. Never apply one blanket RPO/RTO across all topics if the consequences of losing data differ.
 
-## 4. Chọn topology đa cụm
+## 4. Choosing a Multi-Cluster Topology
 
-### 4.1. Active-passive
+### 4.1. Active-Passive
 
-Primary nhận ghi và phục vụ consumer chính. DR nhận bản sao dữ liệu nhưng bình thường không phục vụ cùng luồng nghiệp vụ ghi chính.
+Primary accepts writes and serves primary consumers. DR receives data copies, but does not normally serve the same primary write business flow.
 
-Ưu điểm:
+Advantages:
 
-- Dễ xác định cluster authoritative.
-- Giảm xung đột khi ghi.
-- Failover/failback dễ mô hình hóa hơn.
-- Phù hợp nhiều hệ thống cần một nguồn sự thật cho mỗi domain.
+- Easy to determine the authoritative cluster.
+- Reduces write conflicts.
+- Easier to model failover/failback.
+- Fits many systems needing a single source of truth per domain.
 
-Đổi lại, DR có thể ít được sử dụng và cần diễn tập để bảo đảm endpoint, capacity, credential và ứng dụng luôn sẵn sàng.
+In return, DR may sit underutilized and requires drills to ensure endpoints, capacity, credentials, and applications remain ready.
 
 ~~~mermaid
 flowchart LR
-    APP[Producer and consumers] --> P[(Primary Kafka)]
+    APP[Producers and consumers] --> P[(Primary Kafka)]
     P -->|Async replication| MM2[MirrorMaker 2]
     MM2 --> D[(DR Kafka)]
     D -. Standby .-> DRAPP[Standby applications]
 ~~~
 
-### 4.2. Active-active
+### 4.2. Active-Active
 
-Hai cluster cùng nhận ghi cho các luồng hoặc vùng dữ liệu khác nhau. Ứng dụng có thể phục vụ gần người dùng hơn hoặc tiếp tục hoạt động độc lập ở mỗi region.
+Both clusters accept writes for different streams or data regions. Applications can serve closer to users or continue operating independently in each region.
 
-Ưu điểm:
+Advantages:
 
-- Tận dụng cả hai region.
-- Giảm độ trễ cho workload địa phương.
-- Có thể tăng availability nếu domain ownership được phân chia tốt.
+- Utilizes both regions.
+- Reduces latency for local workloads.
+- Can increase availability when domain ownership is well partitioned.
 
-Rủi ro:
+Risks:
 
-- Hai cluster có thể nhận event cho cùng một entity.
-- Không có global ordering giữa hai cluster.
-- Duplicate hoặc conflict cần xử lý ở tầng nghiệp vụ.
-- Replication loop và remote topic naming phải được thiết kế rõ.
-- Failover có thể là thay đổi ownership của domain thay vì chỉ đổi bootstrap server.
+- Both clusters can receive events for the same entity.
+- No global ordering across the two clusters.
+- Duplicates or conflicts require business-layer handling.
+- Replication loops and remote topic naming must be explicitly designed.
+- Failover may mean shifting domain ownership rather than merely swapping bootstrap servers.
 
-Nếu cần active-active, hãy phân vùng ownership theo tenant, entity hoặc region. Tránh để hai cluster độc lập cùng ghi tùy ý vào một luồng có yêu cầu ordering toàn cục.
+If active-active is needed, partition ownership by tenant, entity, or region. Avoid letting two independent clusters arbitrarily write to a stream requiring global ordering.
 
-### 4.3. Hub-and-spoke hoặc nhiều DR region
+### 4.3. Hub-and-Spoke or Multiple DR Regions
 
-Một cluster trung tâm có thể replicate sang nhiều DR region hoặc nhiều site có mục tiêu phục hồi khác nhau. Mô hình này tăng khả năng phục hồi nhưng cũng tăng replication traffic, chi phí Connect và độ phức tạp kiểm soát vòng lặp.
+A central cluster can replicate to multiple DR regions or sites with different recovery objectives. This increases resilience, yet also raises replication traffic, Connect costs, and loop-control complexity.
 
-Mỗi replication edge cần có owner, hướng dữ liệu, topic allowlist, group policy, lag alert và runbook.
+Each replication edge needs an owner, data direction, topic allowlist, group policy, lag alerts, and a runbook.
 
-## 5. Các thành phần MirrorMaker 2
+## 5. MirrorMaker 2 Components
 
-MirrorMaker 2 là bộ công cụ replication Kafka dựa trên Kafka Connect. Nó gồm các connector phối hợp với nhau:
+MirrorMaker 2 is a Kafka Connect-based Kafka replication toolkit. It consists of cooperating connectors:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| MirrorSourceConnector | Đọc topic ở cluster nguồn và ghi bản sao sang cluster đích |
-| MirrorCheckpointConnector | Phát checkpoint ánh xạ offset consumer group giữa source và target |
-| MirrorHeartbeatConnector | Phát heartbeat để quan sát kết nối và độ trễ giữa các cluster |
-| MirrorMaker process | Điều phối các connector và cấu hình replication |
+| `MirrorSourceConnector` | Reads topics on source cluster and writes copies to target cluster |
+| `MirrorCheckpointConnector` | Emits checkpoints mapping consumer group offsets between source and target |
+| `MirrorHeartbeatConnector` | Emits heartbeats to observe connectivity and latency between clusters |
+| MirrorMaker process | Orchestrates connectors and replication configuration |
 
-MM2 thường chạy trong Kafka Connect worker. Worker cần truy cập cả source và target, có identity riêng và có capacity đủ cho source fetch, target produce, checkpoint và heartbeat.
+MM2 usually runs inside Kafka Connect workers. Workers need access to both source and target, dedicated identities, and sufficient capacity for source fetches, target produces, checkpoints, and heartbeats.
 
-### 5.1. Luồng source connector
+### 5.1. Source Connector Flow
 
-MirrorSourceConnector đọc record từ source topic rồi publish sang remote topic ở target. Theo mặc định phổ biến, remote topic được đặt tên theo dạng sourceAlias.topicName, ví dụ primary.orders.
+`MirrorSourceConnector` reads records from source topics and publishes them to remote topics on the target. By common default, remote topics are named as `sourceAlias.topicName`, such as `primary.orders`.
 
-Điều này giúp phân biệt dữ liệu local và dữ liệu mirror. Consumer chuyển sang DR phải biết tên remote topic hoặc dùng replication policy đã được thiết kế trước.
+This distinguishes local data from mirrored data. Consumers failing over to DR must know the remote topic name or follow a pre-designed replication policy.
 
-### 5.2. Luồng checkpoint connector
+### 5.2. Checkpoint Connector Flow
 
-MirrorCheckpointConnector định kỳ phát checkpoint cho consumer group. Checkpoint mô tả mối quan hệ giữa offset nguồn và offset tương ứng trên topic mirror.
+`MirrorCheckpointConnector` periodically emits checkpoints for consumer groups. Checkpoints describe the relationship between source offsets and corresponding offsets on mirrored topics.
 
-Offset ở hai cluster không nhất thiết bằng nhau vì có thể có filtering, replication lag, record bị loại hoặc khác biệt trong lịch sử topic. Không copy nguyên con số offset source sang target một cách thủ công rồi giả định consumer sẽ tiếp tục đúng vị trí.
+Offsets in two clusters are not necessarily equal because of filtering, replication lag, skipped records, or differences in topic history. Never manually copy raw source offset numbers to the target assuming consumers will resume at the exact right position.
 
-### 5.3. Luồng heartbeat connector
+### 5.3. Heartbeat Connector Flow
 
-MirrorHeartbeatConnector tạo heartbeat topic để xác nhận replication path vẫn hoạt động và cung cấp dữ liệu cho việc đo độ trễ. Heartbeat bị stale có thể chỉ ra Connect worker dừng, network bị gián đoạn, authentication lỗi hoặc target không nhận được record.
+`MirrorHeartbeatConnector` creates a heartbeat topic confirming the replication path remains alive and supplying latency measurement data. Stale heartbeats can indicate stopped Connect workers, network outages, authentication errors, or a target unable to receive records.
 
-Heartbeat thành công không chứng minh mọi topic nghiệp vụ đều đang replicate đúng. Cần theo dõi cả source connector task, target topic, record lag và checkpoint.
+Successful heartbeats do not prove all business topics are replicating properly. You must also monitor source connector tasks, target topics, record lag, and checkpoints.
 
-## 6. Cấu hình MirrorMaker 2 một chiều
+## 6. Configuring One-Way MirrorMaker 2
 
-Ví dụ cấu hình minh họa cho luồng primary sang dr:
+Illustrative configuration example for a flow from `primary` to `dr`:
 
 ~~~properties
 clusters = primary, dr
@@ -202,49 +202,49 @@ primary->dr.sync.group.offsets.enabled = true
 primary->dr.sync.group.offsets.interval.seconds = 60
 ~~~
 
-Đây là cấu hình minh họa; tên thuộc tính, defaults và hỗ trợ offset sync cần được xác nhận theo phiên bản Kafka/MM2 đang triển khai. Cấu hình security, converter, producer/consumer properties và Connect internal topics phải được bổ sung theo môi trường.
+This is an illustrative configuration; property names, defaults, and offset sync support must be verified against your deployed Kafka/MM2 version. Security settings, converters, producer/consumer properties, and Connect internal topics must be added per environment.
 
-### 6.1. Topic và group allowlist
+### 6.1. Topic and Group Allowlists
 
-Không replicate mọi topic theo mặc định nếu cluster chứa internal topic, dữ liệu test hoặc topic không cần DR.
+Do not replicate all topics by default if the cluster holds internal topics, test data, or topics not needing DR.
 
-Đặt regex rõ ràng cho:
-- Topic nghiệp vụ cần bảo vệ.
-- Consumer group cần chuyển khi failover.
-- Topic nội bộ của MM2 và Connect.
-- Topic có data classification hoặc retention riêng.
+Define explicit regexes for:
+- Business topics requiring protection.
+- Consumer groups needing migration on failover.
+- MM2 and Connect internal topics.
+- Topics with specific data classifications or retention.
 
-Không replicate topic nội bộ như __consumer_offsets bằng cách coi nó là topic nghiệp vụ. MM2 dùng checkpoint mechanism để xử lý offset group; không nên sao chép nội dung internal offsets topic theo cách thủ công.
+Do not replicate internal topics like `__consumer_offsets` as business topics. MM2 uses its checkpoint mechanism to handle group offsets; do not copy internal offsets topic contents manually.
 
-### 6.2. Replication factor ở target
+### 6.2. Target Replication Factor
 
-Target topic cần RF phù hợp với số broker, rack và durability requirement của DR. Không đặt RF=3 nếu target chỉ có hai broker. Kiểm tra min.insync.replicas, rack awareness, retention và disk headroom ở DR.
+Target topics need RF matching DR's broker count, racks, and durability requirements. Never set RF=3 if the target has only two brokers. Check `min.insync.replicas`, rack awareness, retention, and disk headroom in DR.
 
-### 6.3. Security cho MM2
+### 6.3. Security for MM2
 
-MM2 phải xác thực và được phân quyền trên cả hai cluster:
+MM2 must authenticate and be authorized on both clusters:
 
-- Source: quyền đọc topic và group metadata cần thiết.
-- Target: quyền tạo/ghi remote topic và topic nội bộ của MM2.
-- Connect worker: quyền quản lý connector và internal config/offset/status topics.
-- Network: cho phép kết nối từ worker đến broker listener đúng.
-- TLS/SASL: certificate, truststore, mechanism và secret được bảo vệ.
+- Source: permissions to read required topics and group metadata.
+- Target: permissions to create/write remote topics and MM2 internal topics.
+- Connect workers: permissions to manage connectors and internal config/offset/status topics.
+- Network: allow connections from workers to the right broker listeners.
+- TLS/SASL: protected certificates, truststores, mechanisms, and secrets.
 
-Không dùng super user cho mọi connector nếu có thể cấp quyền tối thiểu. Credential của MM2 là một phần quan trọng của DR plan và phải được kiểm thử riêng.
+Do not use superusers for every connector when least privilege can be granted. MM2 credentials are a vital part of the DR plan and must be tested separately.
 
-### 6.4. Chạy MM2
+### 6.4. Running MM2
 
-Có thể chạy MirrorMaker 2 qua script của Kafka distribution:
+MirrorMaker 2 can be launched via the script from the Kafka distribution:
 
 ~~~bash
 connect-mirror-maker.sh mm2.properties
 ~~~
 
-Trong production, thường triển khai Connect worker cluster theo mô hình phù hợp availability. Bảo vệ Connect REST API, internal topics, worker config và plugin path. Một worker process đơn lẻ có thể trở thành điểm lỗi của replication pipeline.
+In production, Connect worker clusters are usually deployed in a high-availability setup. Protect the Connect REST API, internal topics, worker configs, and plugin paths. A single worker process can become a single point of failure for the replication pipeline.
 
-## 7. Remote topic naming và vòng lặp replication
+## 7. Remote Topic Naming and Replication Loops
 
-Remote topic naming giúp xác định cluster nguồn của dữ liệu. Ví dụ:
+Remote topic naming identifies data's source cluster. Example:
 
 ~~~text
 Source cluster: primary
@@ -253,204 +253,204 @@ Target cluster: dr
 Remote topic: primary.orders
 ~~~
 
-Khi failover, ứng dụng ở DR có thể đọc primary.orders. Nếu muốn giữ tên topic orders, cần thiết kế replication policy và cutover rõ ràng; không đổi policy tùy tiện trong lúc sự cố.
+During failover, DR applications can read `primary.orders`. If you wish to keep the topic name `orders`, design the replication policy and cutover explicitly; never alter policies ad hoc during an incident.
 
-### 7.1. DefaultReplicationPolicy
+### 7.1. `DefaultReplicationPolicy`
 
-Policy mặc định thường thêm source alias vào tên remote topic. Cách này giúp phân biệt local topic và remote topic, đồng thời hỗ trợ nhận diện đường replication.
+The default policy normally prepends the source alias to remote topic names. This distinguishes local topics from remote topics while helping identify replication paths.
 
-### 7.2. IdentityReplicationPolicy
+### 7.2. `IdentityReplicationPolicy`
 
-IdentityReplicationPolicy giữ nguyên tên topic. Nó có thể hữu ích khi ứng dụng yêu cầu tên topic không đổi, nhưng làm tăng rủi ro nhầm lẫn nguồn dữ liệu và vòng lặp trong cấu hình hai chiều.
+`IdentityReplicationPolicy` preserves original topic names. It can be useful when applications require unchanged topic names, yet increases the risk of confusing data origins and creating loops in bidirectional configurations.
 
-Chỉ sử dụng khi đã thiết kế rõ:
-- Cluster nào là owner của topic.
-- Hướng replicate nào được phép.
-- Cách ngăn record bị replicate quay ngược.
-- Cách xử lý topic trùng tên tồn tại ở cả hai cluster.
-- Cách cutover và cutback.
+Use it only when you have explicitly designed:
+- Which cluster owns the topic.
+- Which replication directions are permitted.
+- How to prevent records from replicating backward.
+- How to handle identically named topics existing on both clusters.
+- How cutover and cutback work.
 
-Không bật replication hai chiều cho cùng một tập topic chỉ vì muốn hai cluster “giống hệt nhau”.
+Do not enable bidirectional replication for the same set of topics merely to make two clusters "look identical."
 
-## 8. Chuẩn bị DR ngoài dữ liệu topic
+## 8. Preparing DR Beyond Topic Data
 
-Replication record không tự động làm cho toàn bộ ứng dụng sẵn sàng ở DR. Cần chuẩn bị các thành phần liên quan:
+Replicating records does not automatically make the whole application ready in DR. Related components must be prepared:
 
-| Thành phần | Việc cần làm tại DR |
+| Component | Work Required in DR |
 |---|---|
-| Topic | Tạo đúng partition count, RF, retention, cleanup và config |
-| ACL | Provision principal và quyền tương ứng |
-| User/credential | Tạo hoặc đồng bộ identity theo quy trình an toàn |
-| TLS | Certificate, trust chain, DNS và hostname |
-| Schema Registry | Replicate hoặc provision schema và compatibility policy |
-| Kafka Connect | Worker, connector config, plugin và secret |
-| Kafka Streams | Application config, application.id, internal topics và state restore |
-| Consumer group | Checkpoint và offset translation |
-| Quota | Client/user quota phù hợp DR capacity |
-| Monitoring | Dashboard, alert, log pipeline và tracing |
-| Application | DR bootstrap servers, endpoint config, secret và deployment |
-| Downstream DB/API | Capacity, credentials, idempotency và recovery plan |
+| Topics | Create with proper partition counts, RF, retention, cleanup, and configs |
+| ACLs | Provision principals and matching permissions |
+| Users/credentials | Create or sync identities via secure workflows |
+| TLS | Certificates, trust chains, DNS, and hostnames |
+| Schema Registry | Replicate or provision schemas and compatibility policies |
+| Kafka Connect | Workers, connector configs, plugins, and secrets |
+| Kafka Streams | Application configs, `application.id`, internal topics, and state restoration |
+| Consumer groups | Checkpoints and offset translation |
+| Quotas | Client/user quotas suited to DR capacity |
+| Monitoring | Dashboards, alerts, log pipelines, and tracing |
+| Applications | DR bootstrap servers, endpoint configs, secrets, and deployments |
+| Downstream DBs/APIs | Capacity, credentials, idempotency, and recovery plans |
 
-Một số phiên bản/cấu hình MM2 có thể đồng bộ một phần topic config hoặc ACL. Không giả định mọi metadata, identity, secret, schema và dịch vụ phụ trợ được replicate. Hãy kiểm tra feature hỗ trợ của phiên bản, bật rõ ràng và kiểm thử độc lập.
+Some MM2 versions/configurations can sync a subset of topic configs or ACLs. Do not assume all metadata, identities, secrets, schemas, and supporting services are replicated. Check version feature support, enable explicitly, and test independently.
 
 ### 8.1. Schema Registry
 
-Nếu event dùng Avro, Protobuf hoặc JSON Schema, consumer ở DR cần truy cập schema tương thích. Tùy sản phẩm, Schema Registry có thể có replication mode riêng hoặc cần export/import schema và cấu hình subject.
+If events use Avro, Protobuf, or JSON Schema, DR consumers need access to compatible schemas. Depending on the product, Schema Registry may have its own replication mode or require schema export/import and subject configuration.
 
-Kiểm tra:
+Check:
 - Subject naming strategy.
 - Schema ID mapping.
 - Compatibility policy.
 - Authentication/authorization.
-- URL được cấu hình trong producer/consumer DR.
-- Khả năng đọc record cũ sau failover.
+- URLs configured in DR producers/consumers.
+- Ability to read historical records after failover.
 
-Không giả định schema ID ở registry target luôn giống source nếu chưa có cơ chế đảm bảo mapping.
+Never assume schema IDs on the target registry always match source without a mechanism guaranteeing mapping.
 
 ### 8.2. Kafka Streams
 
-Kafka Streams state store cục bộ không được khôi phục chỉ bằng việc mirror input topic. Changelog và repartition topics có thể được replicate nếu nằm trong scope, nhưng app cần cấu hình đúng application.id, internal topic và state restoration.
+Kafka Streams local state stores are not recovered solely by mirroring input topics. Changelog and repartition topics can be replicated if included in scope, yet applications need matching `application.id`, internal topics, and state restoration.
 
-Khi chạy cùng một application.id trên cluster DR, cần bảo đảm không có hai cụm cùng xử lý cùng ownership ngoài ý muốn. Kiểm tra source topic names, internal topic names, standby task và external side effect trước khi bật traffic.
+When running the same `application.id` on the DR cluster, ensure two clusters are not concurrently processing the same ownership unintentionally. Check source topic names, internal topic names, standby tasks, and external side effects before opening traffic.
 
 ### 8.3. Kafka Connect
 
-Connector config, task state, secret provider và plugin không tự xuất hiện ở DR chỉ vì dữ liệu Kafka đã được mirror. Provision worker cluster và connector config qua configuration management. Kiểm tra source/sink không vô tình chạy song song ở hai region và ghi trùng vào database hoặc hệ thống ngoài.
+Connector configs, task state, secret providers, and plugins do not appear on DR just because Kafka data was mirrored. Provision worker clusters and connector configs via configuration management. Ensure sources/sinks do not inadvertently run in parallel in both regions and write duplicates to databases or external systems.
 
-## 9. Theo dõi replication lag
+## 9. Monitoring Replication Lag
 
-Replication lag là yếu tố trực tiếp ảnh hưởng RPO. Cần theo dõi nhiều tín hiệu thay vì một metric đơn lẻ.
+Replication lag directly impacts RPO. Monitor multiple signals rather than a single metric.
 
-### 9.1. Tín hiệu cần theo dõi
+### 9.1. Signals to Monitor
 
-- Heartbeat record age hoặc heartbeat latency.
-- Source connector task state và lỗi.
+- Heartbeat record age or heartbeat latency.
+- Source connector task state and errors.
 - Target topic record arrival rate.
-- Source/target offset mapping và checkpoint freshness.
+- Source/target offset mappings and checkpoint freshness.
 - Consumer group checkpoint lag.
-- Connect worker CPU, heap, task restart và rebalance.
-- Source fetch throughput và target produce throughput.
-- Network throughput, packet loss và authentication failure.
-- Under-replicated/offline partition ở cả source và target.
+- Connect worker CPU, heap, task restarts, and rebalances.
+- Source fetch throughput and target produce throughput.
+- Network throughput, packet loss, and authentication failures.
+- Under-replicated/offline partitions on both source and target.
 
-Tên metric cụ thể phụ thuộc Kafka/MM2 version, JMX exporter và monitoring stack. Dùng metric từ đúng connector và dashboard đang triển khai.
+Exact metric names depend on Kafka/MM2 version, JMX exporter, and monitoring stack. Use metrics from your deployed connectors and dashboards.
 
-### 9.2. Heartbeat không thay thế per-topic lag
+### 9.2. Heartbeats Do Not Replace Per-Topic Lag
 
-Heartbeat có thể đến target trong khi một topic cụ thể không được include, bị lỗi ACL hoặc source connector task cho topic đó bị dừng. Vì vậy cần kiểm tra:
-- Topic nằm trong allowlist.
-- MirrorSourceConnector task đang RUNNING.
-- Record của topic mới nhất đã đến target.
-- Offset-sync/checkpoint đang cập nhật.
-- Topic target không bị under-replicated.
+Heartbeats can reach the target while a specific topic is excluded, failing ACL checks, or experiencing a stopped source connector task. Therefore check:
+- Topic is inside the allowlist.
+- `MirrorSourceConnector` task is `RUNNING`.
+- Latest records for the topic are arriving at the target.
+- Offset-syncs/checkpoints are updating.
+- Target topic is not under-replicated.
 
-### 9.3. Alert theo RPO
+### 9.3. Alerting on RPO
 
-Đặt cảnh báo theo mục tiêu nghiệp vụ:
+Configure alerts aligned with business objectives:
 
-- Warning khi lag đạt một phần RPO budget.
-- Critical khi lag vượt RPO hoặc heartbeat stale quá ngưỡng.
-- Alert khi task FAILED/PAUSED hoặc không có source record progress.
-- Alert khi target disk headroom không đủ.
-- Alert khi offset checkpoint không cập nhật.
+- Warning when lag reaches a fraction of the RPO budget.
+- Critical when lag exceeds RPO or heartbeats go stale past threshold.
+- Alert when tasks are `FAILED`/`PAUSED` or source record progress stalls.
+- Alert when target disk headroom is insufficient.
+- Alert when offset checkpoints stop updating.
 
-Ví dụ nếu RPO là 60 giây, có thể đặt warning ở 30 giây và critical ở 60 giây, nhưng ngưỡng thực tế phải tính cả scrape interval, clock skew và cách đo lag. Không đợi sự cố mới đo replication delay.
+For instance, if RPO is 60 seconds, you might set warning at 30 seconds and critical at 60 seconds, though real thresholds must account for scrape intervals, clock skew, and lag calculation methods. Do not wait for an outage to measure replication delay.
 
-### 9.4. Kiểm tra nhanh bằng CLI và Connect REST
+### 9.4. Quick Checks via CLI and Connect REST
 
-Kiểm tra remote topic trên DR:
+Inspect remote topic on DR:
 
 ~~~bash
 kafka-topics.sh --bootstrap-server dr-1.internal:9092 --describe --topic primary.orders
 ~~~
 
-Kiểm tra consumer group ở target:
+Inspect consumer group on target:
 
 ~~~bash
 kafka-consumer-groups.sh --bootstrap-server dr-1.internal:9092 --describe --group orders-service
 ~~~
 
-Kiểm tra connector/task state qua Connect REST API:
+Check connector/task state via Connect REST API:
 
 ~~~bash
 curl -s http://connect-dr.internal:8083/connectors
 curl -s http://connect-dr.internal:8083/connectors/<connector-name>/status
 ~~~
 
-Các lệnh là ví dụ; thay alias, topic, group, endpoint và authentication theo môi trường. REST endpoint phải được bảo vệ bằng TLS/authentication và chỉ truy cập từ management network. Một lệnh describe thành công không thay thế việc đối chiếu record arrival, checkpoint freshness và business event ID.
+These commands are examples; substitute aliases, topics, groups, endpoints, and authentication for your environment. REST endpoints must be protected with TLS/authentication and accessible only from management networks. A successful describe command does not replace checking record arrivals, checkpoint freshness, and business event IDs.
 
-## 10. Lập kế hoạch failover
+## 10. Planning Failover
 
-Failover là chuyển workload từ primary sang DR khi primary không thể đáp ứng service requirement hoặc có nguy cơ mất dữ liệu vượt ngưỡng.
+Failover shifts workloads from primary to DR when primary can no longer meet service requirements or faces data-loss risks exceeding thresholds.
 
-### 10.1. Trigger failover
+### 10.1. Failover Triggers
 
-Có thể kích hoạt khi:
-- Primary cluster hoặc region không thể phục vụ quá thời gian cho phép.
-- Offline partition hoặc controller failure ảnh hưởng nghiêm trọng.
-- Network/identity outage khiến client không thể kết nối.
-- Dự báo RTO sẽ vượt ngưỡng.
-- Security incident buộc phải cô lập primary.
-- Business continuity owner quyết định chuyển site.
+Can be triggered when:
+- Primary cluster or region is unavailable longer than permitted.
+- Offline partitions or controller failures cause severe impact.
+- Network/identity outage prevents clients from connecting.
+- Projected RTO will exceed the threshold.
+- A security incident forces isolating primary.
+- Business continuity owner decides on a site switch.
 
-Không tự động failover chỉ vì một broker restart hoặc vài request timeout. Phải phân biệt lỗi cục bộ có thể phục hồi với lỗi site-level.
+Do not automatically fail over for a single broker restart or a few request timeouts. Distinguish recoverable local errors from site-level outages.
 
-### 10.2. Quyền quyết định
+### 10.2. Decision Authority
 
-Runbook cần nêu rõ:
-- Ai phát hiện và mở incident.
-- Ai xác nhận primary không còn authoritative.
-- Ai có quyền declare disaster.
-- Ai thực hiện fencing.
-- Ai chuyển producer/consumer.
-- Ai xác nhận dữ liệu và mở traffic.
-- Ai có quyền quyết định failback.
+The runbook must specify:
+- Who detects and opens an incident.
+- Who confirms primary is no longer authoritative.
+- Who has authority to declare a disaster.
+- Who executes fencing.
+- Who switches producers/consumers.
+- Who validates data and opens traffic.
+- Who authorizes failback.
 
-Nếu không rõ người quyết định, nhiều đội có thể cùng thao tác và tạo split-brain.
+Without clear decision-makers, multiple teams may act simultaneously and cause split-brain.
 
-### 10.3. Trạng thái trước failover
+### 10.3. Pre-Failover State
 
-Ghi lại:
-- Thời điểm lỗi và thời điểm quyết định.
-- Replication lag cuối cùng đáng tin cậy.
-- Heartbeat và checkpoint freshness.
-- Source/target topic assignment.
+Record:
+- Failure timestamp and decision timestamp.
+- Last reliable replication lag.
+- Heartbeat and checkpoint freshness.
+- Source/target topic assignments.
 - Consumer group offsets/checkpoints.
-- Producer acknowledgement policy.
-- Các record đang in-flight nếu có thể xác định.
-- Downstream database checkpoint và idempotency state.
+- Producer acknowledgement policies.
+- In-flight records if determinable.
+- Downstream database checkpoints and idempotency state.
 
-Với unplanned outage, một số thông tin có thể không lấy được. Ghi rõ điều gì đã biết, điều gì là ước lượng và RPO thực tế được chấp nhận.
+During unplanned outages, some details may be unavailable. Record what is known, what is estimated, and the accepted actual RPO.
 
-## 11. Fencing primary và tránh split-brain
+## 11. Fencing Primary and Avoiding Split-Brain
 
-Trước khi DR nhận ghi, phải ngăn primary cũ tiếp tục ghi hoặc xác minh nó đã bị cô lập. Nếu primary chỉ mất liên lạc với đội vận hành nhưng vẫn phục vụ một phần client, cả hai cluster có thể cùng nhận event cho một nghiệp vụ.
+Before DR accepts writes, prevent the old primary from continuing to write or verify it is isolated. If primary only lost contact with operators while still serving some clients, both clusters can accept events for the same business stream.
 
-Fencing có thể gồm:
-- Tắt producer deployment ở primary.
-- Thu hồi/disable producer credential hoặc ACL Write.
-- Chặn network path đến client listener.
-- Cô lập primary qua firewall, routing hoặc cloud control plane.
-- Dừng các connector/source task có thể phát dữ liệu.
-- Dùng orchestration lock/lease hoặc control-plane ownership token.
-- Ghi nhận bằng chứng primary đã bị fence.
+Fencing can include:
+- Shutting down producer deployments on primary.
+- Revoking/disabling producer credentials or write ACLs.
+- Blocking network paths to client listeners.
+- Isolating primary via firewalls, routing, or cloud control plane.
+- Stopping connectors/source tasks capable of emitting data.
+- Using orchestration locks/leases or control-plane ownership tokens.
+- Recording evidence that primary has been fenced.
 
-Không chỉ đổi DNS hoặc bootstrap server trong config. Client có thể giữ connection cũ, DNS cache hoặc retry tới primary. Fencing cần kiểm soát ở cả ứng dụng, network và identity.
+Do not rely solely on changing DNS or bootstrap servers in configs. Clients may keep existing connections, DNS caches, or retry to primary. Fencing requires controls across applications, networks, and identities.
 
-### 11.1. Split-brain
+### 11.1. Split-Brain
 
-Split-brain xảy ra khi hai cluster được xem là authoritative cho cùng một luồng và cùng nhận ghi. Khi đó:
-- Cùng entity có thể có hai chuỗi event khác nhau.
-- Offset không thể so sánh trực tiếp.
-- Ordering giữa hai cluster không có bảo đảm toàn cục.
-- Replication hai chiều có thể tạo vòng lặp hoặc duplicate.
-- Downstream database có thể nhận side effect hai lần.
+Split-brain occurs when two clusters are treated as authoritative for the same stream and accept concurrent writes. Then:
+- The same entity can acquire two diverging event sequences.
+- Offsets cannot be compared directly.
+- Cross-cluster ordering has no global guarantee.
+- Bidirectional replication can create loops or duplicates.
+- Downstream databases may receive side effects twice.
 
-Cần một nguồn sự thật cho mỗi domain trong từng giai đoạn. Nếu active-active là yêu cầu, ownership phải được phân chia rõ và conflict resolution phải thiết kế ở tầng nghiệp vụ.
+There must be one source of truth per domain in each phase. If active-active is required, ownership must be cleanly partitioned and conflict resolution designed in the business layer.
 
-## 12. Quy trình failover active-passive
+## 12. Active-Passive Failover Procedure
 
-Một trình tự mẫu:
+Sample sequence:
 
 ~~~mermaid
 flowchart TD
@@ -465,450 +465,449 @@ flowchart TD
     I --> J[Monitor RPO/RTO and service SLO]
 ~~~
 
-### 12.1. Bước 1: Declare disaster
+### 12.1. Step 1: Declare Disaster
 
-Incident commander xác nhận trigger, phạm vi và quyết định RPO có thể chấp nhận. Ghi rõ thời điểm bắt đầu RTO.
+The incident commander confirms the trigger, scope, and acceptable RPO. Record the RTO start timestamp.
 
-### 12.2. Bước 2: Fence primary
+### 12.2. Step 2: Fence Primary
 
-Cô lập primary khỏi producer và connector có thể tiếp tục ghi. Nếu primary không thể truy cập, dùng network/control-plane evidence để xác nhận trạng thái. Không mở ghi ở DR khi chưa hiểu khả năng primary quay lại.
+Isolate primary from producers and connectors capable of continuing writes. If primary is unreachable, use network/control-plane evidence to confirm status. Never open writes on DR before understanding whether primary might return.
 
-### 12.3. Bước 3: Kiểm tra DR
+### 12.3. Step 3: Inspect DR
 
-Xác minh:
-- Broker và controller quorum healthy.
-- Remote topics tồn tại và có partition/replica phù hợp.
-- Không có offline partition hoặc ISR bất thường.
-- Connect/MM2 không tiếp tục tạo lỗi không kiểm soát.
-- Schema, ACL và secret đã sẵn sàng.
-- Target disk/network còn headroom.
+Verify:
+- Brokers and controller quorum are healthy.
+- Remote topics exist with proper partitions/replicas.
+- No offline partitions or abnormal ISR.
+- Connect/MM2 is not generating uncontrolled errors.
+- Schemas, ACLs, and secrets are ready.
+- Target disk/network still has headroom.
 
-### 12.4. Bước 4: Chọn cutover point
+### 12.4. Step 4: Choose Cutover Point
 
-Dùng replication lag, heartbeat, checkpoint và business event ID để ước lượng dữ liệu cuối cùng có ở DR. Không dùng offset source trực tiếp làm offset target.
+Use replication lag, heartbeats, checkpoints, and business event IDs to estimate the latest data present in DR. Never use raw source offsets as target offsets.
 
-Nếu cần RPO nghiêm ngặt hơn mức lag hiện tại, có thể phải chấp nhận downtime lâu hơn để chờ replication catch up hoặc phục hồi primary. Đây là quyết định nghiệp vụ giữa availability và data loss.
+If a stricter RPO is needed than current lag permits, you may accept longer downtime waiting for replication catch-up or primary recovery. That is a business trade-off between availability and data loss.
 
-### 12.5. Bước 5: Consumer offset
+### 12.5. Step 5: Consumer Offsets
 
-MirrorCheckpointConnector phát checkpoint ánh xạ offset source sang remote topic. Nếu bật sync.group.offsets.enabled, MM2 có thể đồng bộ group offsets theo cơ chế và điều kiện của phiên bản triển khai; cần xác nhận consumer group target không đang hoạt động và kiểm thử trước.
+`MirrorCheckpointConnector` emits checkpoints mapping source offsets to remote topics. If `sync.group.offsets.enabled` is enabled, MM2 can sync group offsets according to your deployed version's mechanism and conditions; verify target consumer groups are not active and test beforehand.
 
-Trước khi khởi động consumer ở DR:
-- Kiểm tra checkpoint mới nhất.
-- Xác định target topic name.
-- Xác định offset target tương ứng.
-- Xác minh group ID và subscription.
-- Tránh chạy cùng group ở cả source và DR.
-- Không reset offset theo số offset source nếu chưa translate.
+Before starting consumers on DR:
+- Inspect the latest checkpoints.
+- Verify target topic names.
+- Determine corresponding target offsets.
+- Verify group IDs and subscriptions.
+- Avoid running the same group on both source and DR.
+- Never reset offsets using source offset numbers without translating.
 
-Nếu checkpoint thiếu hoặc stale, chọn replay từ vị trí an toàn và dựa vào eventId/idempotency để xử lý duplicate. Với nghiệp vụ nhạy cảm, owner phải phê duyệt điểm bắt đầu.
+If checkpoints are missing or stale, choose replay from a safe earlier position and rely on `eventId`/idempotency to handle duplicates. For sensitive workflows, owners must approve the starting point.
 
-### 12.6. Bước 6: Chuyển producer
+### 12.6. Step 6: Switch Producers
 
-Cập nhật bootstrap servers hoặc service discovery sang DR. Xác minh producer dùng đúng topic local/remote, serializer, schema registry, security principal và transaction settings.
+Update bootstrap servers or service discovery to DR. Verify producers use the right local/remote topics, serializers, schema registry, security principals, and transaction settings.
 
-Producer retry sau timeout có thể phát lại record mà ứng dụng không biết lần gửi trước đã được ghi ở source hay chưa. Dùng eventId/idempotency key ở tầng nghiệp vụ để downstream nhận diện duplicate.
+Producer retries after timeouts can re-emit records where the application does not know whether the prior attempt succeeded on source. Use `eventId`/idempotency keys at the business layer so downstream detects duplicates.
 
-### 12.7. Bước 7: Mở consumer và downstream
+### 12.7. Step 7: Open Consumers and Downstream
 
-Khởi động consumer sau khi offset và topic mapping được xác minh. Kiểm tra database/API side effect, retry topic, DLT, consumer lag và event ordering theo key. Mở traffic theo canary nếu có thể trước khi chuyển toàn bộ.
+Start consumers after offsets and topic mappings are verified. Inspect database/API side effects, retry topics, DLTs, consumer lag, and per-key event ordering. Roll out traffic via canary if possible before switching everything.
 
-## 13. Consumer offset translation và replay
+## 13. Consumer Offset Translation and Replay
 
-Offset là vị trí trong một partition của một topic cụ thể. Khi record được mirror sang remote topic, offset target không nhất thiết bằng source offset.
+An offset is a position within one partition of a specific topic. When records are mirrored to a remote topic, target offsets do not necessarily equal source offsets.
 
-### 13.1. Checkpoint
+### 13.1. Checkpoints
 
-Checkpoint liên kết source offset với target offset cho một consumer group và partition. Đây là dữ liệu giúp consumer tiếp tục gần vị trí đã xử lý trước đó.
+Checkpoints link source offsets to target offsets for a consumer group and partition. This data helps consumers resume near previously processed positions.
 
-Checkpoint có thể không phản ánh chính xác mọi trạng thái business side effect. Ví dụ consumer đã commit offset sau khi gọi database nhưng transaction database chưa bền vững theo mong muốn, hoặc side effect đã thành công nhưng commit offset thất bại.
+Checkpoints may not reflect every business side-effect state precisely. For instance, a consumer may have committed offsets after calling a database whose transaction was not persisted as intended, or side effects succeeded while the offset commit failed.
 
-### 13.2. Reset offset có kiểm soát
+### 13.2. Controlled Offset Resets
 
-Không dùng lệnh reset offset bằng số source offset một cách mù quáng. Nếu cần dùng kafka-consumer-groups.sh, hãy:
-- Dừng consumer group ở DR.
-- Xác định topic/partition đích.
-- Xác định target offset từ checkpoint/translation hoặc replay policy.
-- Dry-run nếu CLI hỗ trợ.
-- Lưu offset hiện tại.
-- Thực hiện với approval.
-- Xác minh bằng eventId và business checkpoint.
+Never run offset resets blindly using source offset numbers. When using `kafka-consumer-groups.sh`:
+- Stop the consumer group on DR.
+- Identify target topics/partitions.
+- Determine target offsets from checkpoints/translation or replay policy.
+- Dry-run if supported by the CLI.
+- Back up current offsets.
+- Execute with approval.
+- Verify via `eventId` and business checkpoints.
 
-Offset reset là thao tác có thể làm duplicate hoặc bỏ sót dữ liệu. Không dùng trong failover lần đầu nếu chưa có runbook đã diễn tập.
+Offset resets can duplicate or skip data. Avoid doing them for the first time during an outage without a rehearsed runbook.
 
-### 13.3. Replay và idempotency
+### 13.3. Replay and Idempotency
 
-Nếu không thể xác định checkpoint đáng tin cậy, replay từ điểm sớm hơn thường giảm nguy cơ mất dữ liệu nhưng tăng duplicate. Consumer cần idempotent handling:
-- eventId duy nhất cho event logic.
-- Inbox/deduplication table hoặc idempotency key.
-- Unique constraint ở database khi phù hợp.
-- Side effect có thể retry an toàn.
-- Audit replay request và operator.
+If reliable checkpoints cannot be established, replaying from an earlier point generally reduces data-loss risk while increasing duplicates. Consumers need idempotent handling:
+- Unique `eventId` per logical event.
+- Inbox/deduplication table or idempotency keys.
+- Database unique constraints where appropriate.
+- Side effects safe to retry.
+- Auditing replay requests and operators.
 
-Replay không thể tự đảo ngược side effect đã xảy ra ở downstream. Cần business reconciliation cho payment, inventory hoặc notification.
+Replays cannot automatically undo side effects already committed downstream. Business reconciliation is required for payments, inventory, or notifications.
 
-## 14. Transaction và exactly-once boundary
+## 14. Transactions and Exactly-Once Boundaries
 
-Kafka transaction có phạm vi trong một Kafka cluster. MM2 replication không tái tạo một distributed transaction duy nhất trải qua source cluster, target cluster và database.
+Kafka transactions are scoped within one Kafka cluster. MM2 replication does not recreate one distributed transaction spanning source cluster, target cluster, and databases.
 
-Cần phân biệt:
-- Producer transaction commit ở primary.
-- Record được MirrorSourceConnector đọc và publish sang DR.
-- Target record xuất hiện ở remote topic.
-- Consumer ở DR xử lý record.
-- Database hoặc external system ghi side effect.
+Distinguish:
+- Producer transaction commit on primary.
+- Records read by `MirrorSourceConnector` and published to DR.
+- Target records appearing in remote topics.
+- DR consumer processing records.
+- Database or external system writing side effects.
 
-Các bước này không phải một transaction xuyên cluster. Có thể tồn tại khoảng thời gian record đã commit ở primary nhưng chưa có ở DR. Khi failover, target có thể chỉ có một phần chuỗi transaction gần nhất tùy replication behavior và cấu hình consumer isolation.
+These steps do not form a single cross-cluster transaction. There can be a window where records committed on primary do not yet exist on DR. On failover, the target may contain only part of a recent transaction sequence depending on replication behavior and consumer isolation settings.
 
-Kiểm thử read_committed, aborted transaction behavior và transaction ID khi chuyển cluster theo phiên bản MM2/Kafka. Không tuyên bố exactly-once end-to-end chỉ vì source producer dùng enable.idempotence hoặc transactional.id.
+Test `read_committed`, aborted transaction behavior, and transaction IDs during cluster migration on your MM2/Kafka version. Never claim end-to-end exactly-once simply because source producers enable `enable.idempotence` or `transactional.id`.
 
-## 15. Failback khi primary phục hồi
+## 15. Failback When Primary Recovers
 
-Failback là chuyển workload từ DR về primary hoặc chọn primary cũ làm standby mới. Nó không đơn giản là đổi bootstrap server về địa chỉ cũ.
+Failback shifts workloads back to primary or designates the old primary as the new standby. It is not merely changing bootstrap servers back to old addresses.
 
-Sau failover, DR có thể đã nhận thêm event mà primary không có. Nếu chuyển traffic về primary ngay, những event mới này có thể bị mất hoặc bị xử lý lại.
+After failover, DR may have received new events missing from primary. Switching traffic back immediately can lose or reprocess those new events.
 
-### 15.1. Chọn authoritative cluster
+### 15.1. Selecting the Authoritative Cluster
 
-Sau sự cố, xác định cluster nào chứa lịch sử dữ liệu được chấp nhận. Thường DR đang phục vụ sẽ trở thành authoritative cho đến khi quá trình đồng bộ ngược hoàn tất.
+After the outage, determine which cluster holds the accepted data history. Normally DR actively serving remains authoritative until reverse synchronization completes.
 
-Không cho primary cũ nhận ghi trở lại chỉ vì broker đã khởi động. Trước tiên cần fence nó khỏi producer hoặc giữ ở chế độ standby.
+Never let the old primary accept writes again simply because brokers booted up. Fence it from producers first or keep it in standby mode.
 
-### 15.2. Replicate ngược có kiểm soát
+### 15.2. Controlled Reverse Replication
 
-Một quy trình có thể:
-1. Giữ DR tiếp tục phục vụ.
-2. Kiểm tra primary cũ đã ổn định và security/config được khôi phục.
-3. Cấu hình replication một chiều từ DR về primary.
-4. Chọn topic và group scope rõ ràng.
-5. Tránh replicate vòng lặp qua remote topic không chủ đích.
-6. Theo dõi lag cho tới khi primary bắt kịp.
-7. Kiểm tra dữ liệu, schema, ACL và application readiness.
-8. Chọn thời điểm cutback.
+A possible procedure:
+1. Keep DR serving traffic.
+2. Verify the old primary is stable and security/configs are restored.
+3. Configure one-way replication from DR back to primary.
+4. Define explicit topic and group scopes.
+5. Avoid unintended replication loops through remote topics.
+6. Monitor lag until primary catches up.
+7. Verify data, schemas, ACLs, and application readiness.
+8. Select a cutback point.
 
-Không bật đồng thời hai hướng replication trên cùng topic set nếu chưa có quy tắc loop prevention và ownership rõ. Default remote topic naming thường giúp phân biệt remote topic; vẫn cần kiểm tra đường dữ liệu thực tế.
+Do not enable bidirectional replication simultaneously on the same topic set without explicit loop prevention and ownership rules. Default remote topic naming helps distinguish remote topics; still verify actual data paths.
 
 ### 15.3. Cutback
 
-Khi primary đã bắt kịp:
-- Thông báo cửa sổ chuyển đổi.
-- Dừng hoặc pause producer ở DR.
-- Chờ record in-flight hoàn tất hoặc xác định cutover boundary.
-- Ghi lại checkpoint/offset và replication lag cuối.
-- Fence DR khỏi producer mới.
-- Chuyển producer sang primary.
-- Chuyển consumer theo offset mapping đã kiểm chứng.
-- Mở consumer và xác minh event flow.
-- Theo dõi duplicate, missing event, ordering và downstream state.
-- Giữ DR ở chế độ standby và cấu hình replication primary sang DR trở lại.
+Once primary has caught up:
+- Announce the cutover window.
+- Stop or pause producers on DR.
+- Wait for in-flight records to complete or establish the cutover boundary.
+- Record final checkpoints/offsets and replication lag.
+- Fence DR from new producers.
+- Switch producers to primary.
+- Switch consumers per verified offset mappings.
+- Start consumers and verify event flows.
+- Monitor duplicates, missing events, ordering, and downstream state.
+- Keep DR on standby and re-establish `primary -> DR` replication.
 
-### 15.4. Không xóa dữ liệu DR quá sớm
+### 15.4. Do Not Delete DR Data Too Early
 
-Giữ snapshot, audit, log và topic DR theo retention/incident policy sau cutback. Cần thời gian quan sát để phát hiện sai lệch dữ liệu hoặc event bị bỏ sót. Không xóa remote topic chỉ vì ứng dụng đã quay lại primary.
+Retain snapshots, audits, logs, and DR topics per retention/incident policy after cutback. Observation time is needed to catch data discrepancies or missed events. Never delete remote topics simply because applications returned to primary.
 
-## 16. Data validation sau failover/failback
+## 16. Data Validation After Failover/Failback
 
-Kiểm tra kết nối thành công chưa đủ. Phải xác minh tính toàn vẹn của event và trạng thái downstream.
+Confirming client connectivity is not enough. Validate event integrity and downstream state.
 
-Các cách kiểm tra:
-- Đếm record theo topic và time bucket.
-- So sánh eventId ở source/target trong phạm vi đã replicate.
-- Kiểm tra key distribution và partition coverage.
-- So sánh timestamp/event sequence nghiệp vụ.
-- Kiểm tra duplicate và gap theo event sequence.
-- Đối chiếu consumer offset/checkpoint.
-- Reconcile database, payment ledger, inventory và outbox.
-- Kiểm tra schema compatibility và deserialization.
-- Xác minh retry/DLT và replay.
-- Kiểm tra producer/consumer error rate và latency.
+Verification checks:
+- Count records by topic and time bucket.
+- Compare `eventId` across source/target within replicated scope.
+- Check key distribution and partition coverage.
+- Compare business timestamps/event sequences.
+- Check duplicates and gaps by event sequence.
+- Reconcile consumer offsets/checkpoints.
+- Reconcile databases, payment ledgers, inventory, and outboxes.
+- Check schema compatibility and deserialization.
+- Verify retry/DLT and replays.
+- Check producer/consumer error rates and latency.
 
-Offset source và target không phải thước đo trực tiếp để so sánh số record. Dùng event ID, business sequence, count theo cửa sổ hoặc checksum được tính trên tập dữ liệu tương đương.
+Source and target offsets are not direct metrics for comparing record counts. Use event IDs, business sequences, windowed counts, or checksums calculated over equivalent datasets.
 
-## 17. Diễn tập khôi phục
+## 17. Recovery Drills
 
-DR plan chỉ có giá trị khi được diễn tập. Một runbook chưa từng chạy có thể thiếu quyền, secret, DNS, capacity hoặc bước offset translation.
+A DR plan has value only when rehearsed. An untested runbook can miss permissions, secrets, DNS, capacity, or offset translation steps.
 
-### 17.1. Loại hình diễn tập
+### 17.1. Drill Types
 
-| Loại | Mục tiêu | Rủi ro |
+| Type | Goal | Risk |
 |---|---|---|
-| Tabletop | Kiểm tra vai trò, quyết định và communication | Thấp |
-| Component drill | Dừng MM2 task hoặc làm network chậm trong lab | Thấp đến vừa |
-| Planned failover | Chuyển workload có chuẩn bị từ primary sang DR | Vừa |
-| Site failure simulation | Mô phỏng primary không khả dụng | Cao, cần môi trường kiểm soát |
-| Failback drill | Đồng bộ ngược và cutback | Vừa |
-| Full DR exercise | Kiểm tra cả ứng dụng, dữ liệu và downstream | Cao |
+| Tabletop | Test roles, decisions, and communication | Low |
+| Component drill | Stop MM2 tasks or throttle network in lab | Low to medium |
+| Planned failover | Prepared workload switch from primary to DR | Medium |
+| Site failure simulation | Simulate primary unavailability | High; requires controlled environment |
+| Failback drill | Reverse sync and cutback | Medium |
+| Full DR exercise | Test applications, data, and downstream end-to-end | High |
 
-Không gây mất kết nối hoặc dừng broker production nếu chưa có approval, change window và rollback plan. Có thể mô phỏng phần lớn quy trình trong staging hoặc dedicated DR environment.
+Do not induce disconnects or stop production brokers without approval, change windows, and rollback plans. Most procedures can be simulated in staging or a dedicated DR environment.
 
-### 17.2. Kịch bản 1: Primary cluster outage
+### 17.2. Scenario 1: Primary Cluster Outage
 
-1. Tạo traffic event có eventId tăng dần.
-2. Theo dõi MM2 replication lag.
-3. Mô phỏng primary không thể truy cập.
-4. Declare disaster và ghi thời điểm bắt đầu RTO.
+1. Generate event traffic with incrementing `eventId`.
+2. Monitor MM2 replication lag.
+3. Simulate primary becoming unreachable.
+4. Declare disaster and record RTO start time.
 5. Fence primary.
-6. Xác minh remote topic và checkpoint.
-7. Chuyển producer/consumer sang DR.
-8. Đo event gap và duplicate.
-9. Đo thời gian phục hồi.
-10. So sánh RPO/RTO thực tế với mục tiêu.
+6. Verify remote topics and checkpoints.
+7. Switch producers/consumers to DR.
+8. Measure event gaps and duplicates.
+9. Measure recovery time.
+10. Compare actual RPO/RTO against targets.
 
-### 17.3. Kịch bản 2: Replication lag vượt RPO
+### 17.3. Scenario 2: Replication Lag Exceeds RPO
 
-1. Tăng tải source hoặc giới hạn network replication trong môi trường test.
-2. Theo dõi heartbeat và per-topic lag.
-3. Xác định alert khi lag vượt warning threshold.
-4. Quyết định chờ catch-up hay failover với data-loss approval.
-5. Ghi nhận cutover point.
-6. Kiểm tra dữ liệu cuối cùng ở DR.
-7. Đề xuất capacity/network adjustment.
+1. Increase source load or throttle replication network in a test environment.
+2. Monitor heartbeats and per-topic lag.
+3. Verify alerts fire when lag crosses the warning threshold.
+4. Decide whether to wait for catch-up or fail over with data-loss approval.
+5. Record the cutover point.
+6. Inspect the latest data on DR.
+7. Recommend capacity/network adjustments.
 
-### 17.4. Kịch bản 3: Connect worker failure
+### 17.4. Scenario 3: Connect Worker Failure
 
-1. Dừng một worker hoặc task MM2 trong môi trường test.
-2. Xác nhận connector/task state và alert.
-3. Kiểm tra heartbeat stale.
-4. Khôi phục worker.
-5. Xác nhận replication tiếp tục và lag giảm.
-6. Kiểm tra checkpoint freshness.
-7. Ghi lại RPO exposure trong khoảng task dừng.
+1. Stop one MM2 worker or task in a test environment.
+2. Verify connector/task state and alerts.
+3. Check for stale heartbeats.
+4. Restore the worker.
+5. Confirm replication resumes and lag drops.
+6. Check checkpoint freshness.
+7. Record RPO exposure during the task outage window.
 
-### 17.5. Kịch bản 4: Network partition và split-brain
+### 17.5. Scenario 4: Network Partition and Split-Brain
 
-1. Tách network giữa primary và DR nhưng để client của mỗi phía tiếp tục hoạt động trong môi trường test.
-2. Quan sát hai phía có thể nhận ghi hay không.
-3. Kiểm tra fencing/ownership mechanism.
-4. Xác định authoritative cluster theo runbook.
-5. Khôi phục network.
-6. Đánh giá conflict và duplicate.
-7. Chứng minh chỉ một cluster được phép ghi cho domain đã chọn.
+1. Split the network between primary and DR while letting clients on both sides keep running in a test environment.
+2. Observe whether both sides accept writes.
+3. Test fencing/ownership mechanisms.
+4. Determine the authoritative cluster per runbook.
+5. Restore network connectivity.
+6. Assess conflicts and duplicates.
+7. Prove only one cluster is allowed to write for the chosen domain.
 
-### 17.6. Kịch bản 5: Failback
+### 17.6. Scenario 5: Failback
 
-1. Giả lập primary đã phục hồi.
-2. Giữ DR làm authoritative.
-3. Bật replication DR sang primary theo allowlist.
-4. Chờ lag về ngưỡng chấp nhận.
-5. Pause producer DR và chọn cutover point.
-6. Chuyển traffic về primary.
-7. Kiểm tra offsets, event IDs và downstream.
-8. Khôi phục replication primary sang DR.
-9. Xác nhận DR trở lại standby.
+1. Simulate primary having recovered.
+2. Keep DR authoritative.
+3. Enable `DR -> primary` replication per allowlist.
+4. Wait for lag to drop within acceptable thresholds.
+5. Pause DR producers and pick the cutover point.
+6. Switch traffic back to primary.
+7. Verify offsets, event IDs, and downstream systems.
+8. Restore `primary -> DR` replication.
+9. Confirm DR returns to standby.
 
-## 18. Đo kết quả diễn tập
+## 18. Measuring Drill Outcomes
 
-Ghi các mốc thời gian:
+Record timestamps:
 
-| Mốc | Thời điểm |
+| Milestone | Timestamp |
 |---|---|
-| Sự cố bắt đầu | T0 |
-| Alert được phát | T1 |
-| Incident được xác nhận | T2 |
-| Disaster được declare | T3 |
-| Primary được fence | T4 |
-| DR bắt đầu nhận traffic | T5 |
-| Consumer xử lý ổn định | T6 |
-| Business service đạt SLO | T7 |
+| Incident started | T0 |
+| Alert fired | T1 |
+| Incident confirmed | T2 |
+| Disaster declared | T3 |
+| Primary fenced | T4 |
+| DR started receiving traffic | T5 |
+| Consumers processing stably | T6 |
+| Business service meets SLO | T7 |
 
-RTO có thể đo từ T0 đến mốc dịch vụ được định nghĩa là phục hồi, ví dụ T7. Không chọn một mốc dễ đạt như broker online nếu nghiệp vụ vẫn chưa xử lý được event.
+RTO can be measured from T0 to the milestone defining service recovery, such as T7. Do not choose an easy milestone like brokers online if the business still cannot process events.
 
-RPO thực tế cần đánh giá bằng event cuối cùng được xác nhận ở source và event cuối cùng có thể phục hồi/đọc được ở DR, có xét thời gian và business sequence. Nếu không thể xác định chính xác, báo cáo một khoảng ước lượng và nêu nguồn dữ liệu.
+Actual RPO must be assessed using the last confirmed event on source and the last recoverable/readable event on DR, considering both timestamps and business sequences. If impossible to pinpoint exactly, report an estimated range and cite the data sources.
 
-### 18.1. Báo cáo drill
+### 18.1. Drill Report
 
-Mỗi lần diễn tập cần ghi:
-- Scenario và phạm vi.
-- RPO/RTO mục tiêu.
-- RPO/RTO thực tế.
-- Replication lag trước/sau.
-- Thời gian fencing.
-- Thời gian offset recovery.
-- Event duplicate/missing.
-- Downstream reconciliation result.
-- Bước runbook thất bại hoặc thiếu.
-- Owner và deadline remediation.
+Every drill should document:
+- Scenario and scope.
+- Target RPO/RTO.
+- Actual RPO/RTO.
+- Before/after replication lag.
+- Fencing duration.
+- Offset recovery duration.
+- Duplicate/missing events.
+- Downstream reconciliation results.
+- Failed or missing runbook steps.
+- Remediation owners and deadlines.
 
 ## 19. Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Remote topic không xuất hiện | Topic không khớp regex, source task lỗi hoặc ACL thiếu | Kiểm tra allowlist, connector state và source/target permissions |
-| Heartbeat stale | MM2 task dừng, network hoặc auth lỗi | Kiểm tra worker, task log, listener và credential |
-| Topic có dữ liệu nhưng checkpoint không cập nhật | Checkpoint connector lỗi hoặc group filter sai | Kiểm tra group regex và connector task |
-| Consumer bắt đầu đọc sai vị trí | Offset source bị dùng trực tiếp hoặc checkpoint cũ | Dừng group, xác minh translation và replay policy |
-| Target topic có tên khác | Default remote topic naming | Kiểm tra replication policy và consumer subscription |
-| Replication loop | Hai chiều không có ownership/policy rõ | Tắt hướng sai, phân tích remote topic và thiết kế lại |
-| DR consumer lỗi schema | Registry/subject chưa sẵn sàng | Provision schema và kiểm tra ID/compatibility |
-| DR consumer bị authorization denied | ACL/principal chưa được chuẩn bị | Kiểm tra principal mapping và topic/group ACL |
-| Failover tạo duplicate | Producer retry, offset replay hoặc in-flight record | Dùng eventId/idempotency và reconciliation |
-| Missing event sau cutover | Replication lag hoặc checkpoint không chính xác | Xác định cutover boundary và replay an toàn |
-| Primary và DR cùng ghi | Thiếu fencing hoặc ownership lock | Cô lập một phía và xử lý conflict trước khi tiếp tục |
-| Failback không bắt kịp | Replication ngược thiếu capacity hoặc scope sai | Kiểm tra lag, network, topic filters và worker capacity |
-| MM2 worker restart liên tục | Config, plugin, secret hoặc internal topic lỗi | Kiểm tra Connect worker logs và config |
-| Target hết disk | RF/retention/replication backlog không được tính | Tăng capacity hoặc giới hạn scope có kiểm soát |
-| Transaction behavior khác | Cross-cluster replication không giữ transaction boundary | Kiểm tra read_committed và thiết kế idempotent recovery |
+| Remote topic does not appear | Topic misses regex, source task error, or missing ACL | Check allowlists, connector state, and source/target permissions |
+| Stale heartbeats | MM2 task stopped, network, or auth error | Check workers, task logs, listeners, and credentials |
+| Topic has data yet checkpoints do not update | Checkpoint connector error or wrong group filter | Check group regex and connector tasks |
+| Consumers resume at wrong position | Raw source offset used directly or stale checkpoint | Stop group, verify translation and replay policy |
+| Target topic has different name | Default remote topic naming | Check replication policy and consumer subscriptions |
+| Replication loop | Bidirectional without clear ownership/policy | Disable faulty direction, analyze remote topics, and redesign |
+| DR consumers fail on schema | Registry/subject not ready | Provision schemas and check ID/compatibility |
+| DR consumers hit authorization denied | ACLs/principals not prepared | Check principal mappings and topic/group ACLs |
+| Failover produces duplicates | Producer retries, offset replay, or in-flight records | Use `eventId`/idempotency and reconciliation |
+| Missing events after cutover | Replication lag or imprecise checkpoints | Identify cutover boundary and replay safely |
+| Primary and DR write concurrently | Missing fencing or ownership lock | Isolate one side and resolve conflicts before continuing |
+| Failback fails to catch up | Reverse replication lacks capacity or wrong scope | Check lag, network, topic filters, and worker capacity |
+| MM2 workers restart continuously | Config, plugin, secret, or internal topic error | Check Connect worker logs and configs |
+| Target runs out of disk | RF/retention/replication backlog unaccounted for | Increase capacity or scope replication carefully |
+| Transaction behavior differs | Cross-cluster replication does not preserve transaction boundaries | Check `read_committed` and design idempotent recovery |
 
-## 20. Checklist production
+## 20. Production Checklist
 
-### Thiết kế
+### Design
 
-1. Có topology active-passive/active-active được phê duyệt không?
-2. Mỗi domain có authoritative cluster rõ ràng không?
-3. RPO/RTO có owner nghiệp vụ xác nhận không?
-4. Failure domain của DR có độc lập với primary không?
-5. Có quy tắc chống split-brain và fencing không?
-6. Có chiến lược remote topic naming và loop prevention không?
+1. Is there an approved active-passive/active-active topology?
+2. Does each domain have a clear authoritative cluster?
+3. Have business owners confirmed RPO/RTO?
+4. Is DR's failure domain independent of primary?
+5. Are anti-split-brain and fencing rules in place?
+6. Are remote topic naming and loop prevention strategies defined?
 
 ### Replication
 
-7. MM2 source/checkpoint/heartbeat connector đã được triển khai HA chưa?
-8. Topic/group allowlist có đúng không?
-9. Target RF, min ISR, rack và retention đã sẵn sàng chưa?
-10. Replication lag có alert theo RPO không?
-11. Heartbeat và per-topic progress đều được theo dõi chưa?
-12. Connect internal topics, worker config và secret đã được backup/provision chưa?
+7. Are MM2 source/checkpoint/heartbeat connectors deployed HA?
+8. Are topic/group allowlists accurate?
+9. Are target RF, min ISR, racks, and retention ready?
+10. Does replication lag have RPO-aligned alerts?
+11. Are both heartbeats and per-topic progress monitored?
+12. Are Connect internal topics, worker configs, and secrets backed up/provisioned?
 
-### Ứng dụng và dữ liệu
+### Applications and Data
 
-13. DR có ACL, credential, certificate và schema không?
-14. Producer/consumer bootstrap config có thể chuyển đổi không?
-15. Consumer offset translation đã được diễn tập chưa?
-16. eventId/idempotency có xử lý duplicate không?
-17. Downstream database/API có capacity và recovery plan không?
-18. Kafka transaction và exactly-once boundary đã được hiểu đúng chưa?
-19. Streams state store/changelog và Connect task state đã được xử lý chưa?
+13. Does DR have ACLs, credentials, certificates, and schemas?
+14. Can producer/consumer bootstrap configs be switched?
+15. Has consumer offset translation been rehearsed?
+16. Does `eventId`/idempotency handle duplicates?
+17. Do downstream databases/APIs have capacity and recovery plans?
+18. Are Kafka transaction and exactly-once boundaries properly understood?
+19. Are Streams state stores/changelogs and Connect task state addressed?
 
-### Vận hành
+### Operations
 
-20. Có incident commander và disaster approver không?
-21. Primary fencing đã được kiểm thử chưa?
-22. Có canary và validation trước khi mở toàn bộ traffic không?
-23. Có quy trình failback một chiều và cutover point không?
-24. Có data reconciliation và audit trail không?
-25. Có diễn tập định kỳ và action item sau drill không?
-26. Có xác minh RPO/RTO thực tế thay vì chỉ dựa trên tài liệu không?
+20. Are incident commander and disaster approver roles assigned?
+21. Has primary fencing been tested?
+22. Are canary checks and validation performed before opening full traffic?
+23. Is there a one-way failback procedure and cutover point?
+24. Are data reconciliation and audit trails in place?
+25. Are drills held periodically with post-drill action items?
+26. Are actual RPO/RTO verified rather than relying solely on documentation?
 
-## 21. Bài tập thực hành
+## 21. Hands-On Exercises
 
-### Bài 1: Xây dựng active-passive lab
+### Exercise 1: Build an active-passive lab
 
-1. Dựng hai Kafka cluster độc lập, primary và dr.
-2. Dựng Kafka Connect worker cho MM2.
-3. Cấu hình source, checkpoint và heartbeat connector.
-4. Tạo topic orders với partition/RF phù hợp.
-5. Gửi event có eventId tăng dần.
-6. Quan sát remote topic và heartbeat ở DR.
-7. Đo replication lag.
+1. Stand up two independent Kafka clusters, `primary` and `dr`.
+2. Stand up Kafka Connect workers for MM2.
+3. Configure source, checkpoint, and heartbeat connectors.
+4. Create topic `orders` with appropriate partitions/RF.
+5. Send events with incrementing `eventId`.
+6. Observe remote topics and heartbeats on DR.
+7. Measure replication lag.
 
-### Bài 2: Chuyển consumer offset
+### Exercise 2: Migrate consumer offsets
 
-1. Tạo consumer group trên primary.
-2. Xử lý và commit một số record.
-3. Bật checkpoint connector.
-4. Kiểm tra checkpoint ở DR.
-5. Dừng consumer target.
-6. Thực hiện offset sync/translation theo version đã chọn.
-7. Khởi động consumer ở DR.
-8. Kiểm tra duplicate và missing event bằng eventId.
+1. Create a consumer group on primary.
+2. Process and commit several records.
+3. Enable the checkpoint connector.
+4. Inspect checkpoints on DR.
+5. Stop target consumers.
+6. Perform offset sync/translation per your chosen version.
+7. Start consumers on DR.
+8. Check duplicates and missing events using `eventId`.
 
-### Bài 3: Diễn tập failover
+### Exercise 3: Rehearse failover
 
-1. Gửi traffic liên tục vào primary.
-2. Chờ MM2 lag ở mức ổn định.
-3. Mô phỏng primary outage.
+1. Send continuous traffic to primary.
+2. Wait for MM2 lag to stabilize.
+3. Simulate primary outage.
 4. Fence primary.
-5. Chuyển producer/consumer sang DR.
-6. Kiểm tra schema, ACL và downstream.
-7. Đo RTO và RPO thực tế.
-8. Viết báo cáo sai lệch so với mục tiêu.
+5. Switch producers/consumers to DR.
+6. Verify schemas, ACLs, and downstream.
+7. Measure actual RTO and RPO.
+8. Write a report documenting variances against targets.
 
-### Bài 4: Diễn tập failback
+### Exercise 4: Rehearse failback
 
-1. Giữ DR tiếp tục nhận traffic.
-2. Khôi phục primary.
-3. Cấu hình replication ngược DR sang primary.
-4. Theo dõi checkpoint và lag.
-5. Pause producer DR tại cutover.
-6. Chuyển traffic về primary.
-7. Khôi phục hướng replication primary sang DR.
-8. Xác nhận primary là authoritative và DR là standby.
+1. Keep DR accepting traffic.
+2. Recover primary.
+3. Configure reverse replication from DR to primary.
+4. Monitor checkpoints and lag.
+5. Pause DR producers at cutover.
+6. Switch traffic back to primary.
+7. Restore `primary -> DR` replication.
+8. Confirm primary is authoritative and DR is standby.
 
-### Bài 5: Mô phỏng split-brain
+### Exercise 5: Simulate split-brain
 
-1. Tạo network partition giữa hai cluster.
-2. Cho hai phía nhận ghi trong môi trường test.
-3. Quan sát duplicate và conflict.
-4. Áp dụng fencing/ownership policy.
-5. Chọn authoritative cluster.
-6. Reconcile event theo eventId.
-7. Ghi lại cách ngăn tình huống lặp lại.
+1. Create a network partition between both clusters.
+2. Let both sides accept writes in a test environment.
+3. Observe duplicates and conflicts.
+4. Apply fencing/ownership policies.
+5. Select the authoritative cluster.
+6. Reconcile events by `eventId`.
+7. Document how to prevent recurrence.
 
-### Bài 6: Đo RPO/RTO
+### Exercise 6: Measure RPO/RTO
 
-1. Tạo event có timestamp và sequence.
-2. Ghi nhận source acknowledgement.
-3. Theo dõi thời điểm record xuất hiện ở DR.
-4. Kích hoạt failover.
-5. Xác định event cuối cùng có thể phục hồi.
-6. Tính RPO và RTO.
-7. Điều chỉnh alert và capacity theo kết quả.
+1. Generate events with timestamps and sequences.
+2. Record source acknowledgements.
+3. Track when records appear on DR.
+4. Trigger failover.
+5. Identify the last recoverable event.
+6. Calculate RPO and RTO.
+7. Tune alerts and capacity based on findings.
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-Check Questions
 
-1. Replication factor trong một cluster khác multi-cluster replication như thế nào?
-2. RPO và RTO khác nhau ra sao?
-3. Vì sao acks=all không chứng minh record đã có ở DR?
-4. Active-passive và active-active có trade-off gì?
-5. MirrorSourceConnector làm nhiệm vụ gì?
-6. MirrorCheckpointConnector dùng để làm gì?
-7. MirrorHeartbeatConnector giúp phát hiện điều gì?
-8. Vì sao remote topic thường có source alias trong tên?
-9. IdentityReplicationPolicy cần lưu ý rủi ro nào?
-10. Vì sao không replicate mọi topic một cách mù quáng?
-11. MM2 có tự chuẩn bị toàn bộ ACL, secret và Schema Registry không?
-12. Consumer offset source và target có nhất thiết bằng nhau không?
-13. Vì sao cần checkpoint và offset translation?
-14. Fencing primary ngăn rủi ro gì?
-15. Split-brain gây vấn đề ordering và duplicate ra sao?
-16. Vì sao transaction Kafka không phải transaction xuyên hai cluster?
-17. Khi nào nên replay từ offset sớm hơn?
-18. Failback khác failover như thế nào?
-19. Vì sao phải replicate ngược trước khi cutback?
-20. Cần đo gì trong một DR drill để chứng minh RPO/RTO?
+1. How does replication factor within one cluster differ from multi-cluster replication?
+2. How do RPO and RTO differ?
+3. Why does `acks=all` not prove a record exists on DR?
+4. What trade-offs exist between active-passive and active-active?
+5. What tasks does `MirrorSourceConnector` perform?
+6. What is `MirrorCheckpointConnector` used for?
+7. What does `MirrorHeartbeatConnector` help detect?
+8. Why do remote topics usually include the source alias in their names?
+9. Which risks require caution with `IdentityReplicationPolicy`?
+10. Why should you not replicate every topic blindly?
+11. Does MM2 automatically prepare all ACLs, secrets, and Schema Registry?
+12. Do source and target consumer offsets necessarily match?
+13. Why are checkpoints and offset translation needed?
+14. What risk does fencing primary prevent?
+15. How does split-brain cause ordering and duplicate issues?
+16. Why are Kafka transactions not cross-cluster transactions?
+17. When should you replay from an earlier offset?
+18. How does failback differ from failover?
+19. Why must reverse replication run before cutback?
+20. What must be measured in a DR drill to prove RPO/RTO?
 
-## Kết luận
+## Conclusion
 
-DR Kafka cần một cluster độc lập, replication pipeline được giám sát, ứng dụng có thể chuyển endpoint và runbook có thể thực thi. MirrorMaker 2 cung cấp replication topic, checkpoint offset và heartbeat giữa các cluster, nhưng dữ liệu được sao chép bất đồng bộ. Vì vậy, RPO phụ thuộc lag thực tế và failover không thể giả định mọi record đã được replicate.
+Kafka DR requires an independent cluster, a monitored replication pipeline, applications capable of switching endpoints, and an executable runbook. MirrorMaker 2 provides topic replication, offset checkpoints, and heartbeats across clusters, yet data is copied asynchronously. Therefore, RPO depends on actual lag and failover cannot assume all records were replicated.
 
-Failover phải có quyết định rõ ràng, fencing primary, kiểm tra remote topic, schema, ACL, secret, consumer checkpoint và downstream state trước khi mở traffic ở DR. Offset source không được copy trực tiếp sang target; cần checkpoint/translation hoặc replay policy có idempotency. Transaction Kafka cũng không trở thành transaction xuyên cluster chỉ vì record được mirror.
+Failover requires clear decision-making, fencing primary, verifying remote topics, schemas, ACLs, secrets, consumer checkpoints, and downstream state before opening traffic on DR. Source offsets must never be copied directly to the target; use checkpoints/translation or replay policies with idempotency. Nor do Kafka transactions become cross-cluster transactions merely because records are mirrored.
 
-Failback là một lần chuyển đổi có kiểm soát khác: xác định authoritative cluster, replicate ngược, chờ catch-up, chọn cutover point, fence DR, chuyển traffic và xác minh dữ liệu. Diễn tập định kỳ giúp đo RPO/RTO thật, tìm lỗ hổng trong identity, network, offset, schema và downstream, từ đó biến kế hoạch DR thành khả năng phục hồi có thể chứng minh.
+Failback is another controlled transition: designate the authoritative cluster, reverse-replicate, wait for catch-up, pick a cutover point, fence DR, switch traffic, and verify data. Periodic drills measure real RPO/RTO and uncover gaps in identity, networks, offsets, schemas, and downstream systems, turning a DR plan into demonstrable resilience.
 
-## Thuật ngữ cần nhớ
+## Key Terms to Remember
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 |---|---|
-| Disaster Recovery (DR) | Khả năng khôi phục dịch vụ và dữ liệu sau sự cố lớn ở cluster/site. |
-| Failover | Chuyển workload từ cluster/site đang lỗi sang cluster/site dự phòng. |
-| Failback | Chuyển workload về cluster cũ hoặc site được chọn làm primary sau phục hồi. |
-| RPO | Mức dữ liệu tối đa có thể chấp nhận mất khi phục hồi. |
-| RTO | Thời gian tối đa chấp nhận để khôi phục dịch vụ. |
-| Active-passive | Một cluster nhận ghi chính, cluster kia giữ bản sao chờ failover. |
-| Active-active | Nhiều cluster cùng phục vụ ghi theo ownership/conflict policy. |
-| MirrorMaker 2 | Bộ công cụ Kafka Connect để replicate topic, checkpoint và heartbeat giữa cluster. |
-| MirrorSourceConnector | Connector đọc topic source và ghi remote topic ở target. |
-| MirrorCheckpointConnector | Connector phát checkpoint ánh xạ consumer offset giữa source và target. |
-| MirrorHeartbeatConnector | Connector phát heartbeat để quan sát replication path. |
-| Remote topic | Topic mirror ở cluster đích, thường mang source alias trong tên. |
-| Offset translation | Ánh xạ vị trí consumer source sang offset tương ứng trên remote topic. |
-| Replication lag | Độ trễ giữa record ở source và record có thể đọc ở target. |
-| Fencing | Cô lập cluster hoặc identity cũ để ngăn tiếp tục nhận ghi. |
-| Split-brain | Hai cluster cùng được xem là authoritative và cùng nhận ghi cho một domain. |
-| Checkpoint | Metadata liên kết source offset với offset ở remote topic. |
-| Idempotency | Khả năng xử lý lặp mà không tạo side effect trùng. |
-| Reconciliation | Đối chiếu và sửa sai lệch dữ liệu/trạng thái giữa các hệ thống. |
-| Cutover point | Thời điểm hoặc vị trí dữ liệu được chọn làm ranh giới chuyển cluster. |
-| Tabletop exercise | Diễn tập quy trình và quyết định mà không gây thay đổi kỹ thuật lớn. |
-| Data validation | Kiểm tra record, event ID, sequence và downstream state sau phục hồi. |
-
+| Disaster Recovery (DR) | Capability to restore service and data after a major cluster/site outage. |
+| Failover | Moving workloads from a failing cluster/site to a standby cluster/site. |
+| Failback | Moving workloads back to the original cluster or chosen primary site after recovery. |
+| RPO | Maximum acceptable data loss upon recovery. |
+| RTO | Maximum acceptable duration to restore service. |
+| Active-passive | One cluster accepts primary writes; the other holds copies awaiting failover. |
+| Active-active | Multiple clusters accept writes under ownership/conflict policies. |
+| MirrorMaker 2 | Kafka Connect toolkit to replicate topics, checkpoints, and heartbeats across clusters. |
+| `MirrorSourceConnector` | Connector reading source topics and writing remote topics on target. |
+| `MirrorCheckpointConnector` | Connector emitting checkpoints mapping consumer offsets between source and target. |
+| `MirrorHeartbeatConnector` | Connector emitting heartbeats to observe the replication path. |
+| Remote topic | Mirrored topic on the target cluster, typically carrying the source alias in its name. |
+| Offset translation | Mapping a source consumer position to the corresponding offset on a remote topic. |
+| Replication lag | Delay between records on source and records readable on target. |
+| Fencing | Isolating an old cluster or identity to stop it from accepting further writes. |
+| Split-brain | Both clusters treated as authoritative and accepting writes for the same domain. |
+| Checkpoint | Metadata linking source offsets with offsets on remote topics. |
+| Idempotency | Ability to process repeatedly without creating duplicate side effects. |
+| Reconciliation | Comparing and resolving data/state discrepancies across systems. |
+| Cutover point | Timestamp or data position chosen as the boundary for switching clusters. |
+| Tabletop exercise | Rehearsing procedures and decisions without major technical changes. |
+| Data validation | Verifying records, event IDs, sequences, and downstream state after recovery. |

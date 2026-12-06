@@ -1,24 +1,24 @@
-# Chỉ kiểm thử đường thành công và bỏ qua khả năng khôi phục
+# Testing Only the Happy Path and Ignoring Recoverability
 
-Trong chương **Lỗi thiết kế** của module **DATA_PERSISTENCE_FUNDAMENTALS**, một sai lầm nghiêm trọng là coi một quy trình persistence đã đúng chỉ vì kịch bản **ghi thành công → nhận phản hồi thành công → đọc lại thấy dữ liệu** đã được kiểm thử. Bài test này cần thiết nhưng chỉ xác nhận một nhánh thuận lợi. Ứng dụng Java trong thực tế còn gặp lỗi mạng, giao dịch bị hủy, deadlock, process crash, đĩa đầy, database failover, replication lag, job xử lý lặp, schema migration thất bại và thậm chí mất hẳn một vùng triển khai.
+In the **Design Pitfalls** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module, a serious mistake is considering a persistence workflow correct simply because **successful write -> successful response -> readback sees data** passed tests. That test is necessary, yet verifies only one favorable branch. Real Java applications also face network faults, aborted transactions, deadlocks, process crashes, full disks, database failovers, replication lag, duplicate job deliveries, failed schema migrations, and even entire region outages.
 
-Ví dụ, test đặt hàng sau thường xanh:
+For instance, this order test usually passes:
 
 ```text
-Given: tồn kho còn 10
-When:  client tạo đơn mua 2 sản phẩm
-Then:  nhận HTTP 201; orders có một hàng; tồn kho còn 8
+Given: inventory is 10
+When:  client places an order for 2 units
+Then:  receives HTTP 201; orders has 1 row; inventory is 8
 ```
 
-Nhưng test ấy **không trả lời**: nếu DB đã commit mà response HTTP bị mất thì client gửi lại có tạo hai đơn không? Nếu `orders` đã commit nhưng message `OrderCreated` chưa phát, hệ thống có tự bù được không? Nếu restore database từ backup cũ, những đơn hàng đã được xác nhận sau thời điểm backup có bị mất và được nhận diện không? Một thiết kế thiếu câu trả lời là thiếu **hợp đồng khôi phục**, dù tất cả unit tests hoặc happy-path integration tests đều xanh.
+Yet that test **never answers**: if the DB committed while the HTTP response got lost, does retrying create two orders? If `orders` committed yet the `OrderCreated` message never went out, can the system self-heal? If restoring the DB from an older backup, are orders confirmed after the backup timestamp identified as missing? A design missing those answers lacks a **recovery contract**, even if every unit test and happy-path integration test is green.
 
-Mục tiêu của bài là giúp người học xác định **mô hình lỗi**, các **cửa sổ sự cố** giữa các bước ghi, cơ chế **rollback, retry, idempotency, outbox, reconciliation, backup/restore** và cách xây dựng phép thử đủ khả năng kiểm chứng chúng. Những ví dụ dùng Java, JDBC, Spring và PostgreSQL, nhưng cần đối chiếu cơ chế thực tế của database, driver, transaction manager và hạ tầng trước khi suy rộng.
+This lesson's goal is helping learners define **failure models**, **failure windows** between write steps, **rollback, retry, idempotency, outbox, reconciliation, and backup/restore** mechanics, and how to write tests strong enough to verify them. Examples use Java, JDBC, Spring, and PostgreSQL, though exact database, driver, transaction-manager, and infrastructure behavior must always be checked before generalizing.
 
-> **Nguyên tắc:** “Hoạt động khi mọi thứ khỏe mạnh” và “không làm mất/nhân đôi/ghi sai dữ liệu sau sự cố” là **hai thuộc tính khác nhau**. Kiểm thử phải chứng minh từng thuộc tính trong phạm vi điều kiện được thử, không lấy happy path làm bảo đảm phục hồi.
+> **Principle:** "Working when everything is healthy" and "never losing, duplicating, or corrupting data after failures" are **two distinct properties**. Tests must prove each property within the tested conditions rather than using happy paths as recovery guarantees.
 
-## 1. Happy path thực sự chứng minh điều gì?
+## 1. What Does a Happy-Path Test Actually Prove?
 
-Một test tạo khách hàng:
+A customer creation test:
 
 ```java
 @Test
@@ -31,119 +31,119 @@ void createsCustomer() {
 }
 ```
 
-Nếu dùng mock repository, test có thể chỉ chứng minh service trả về đối tượng Java. Nếu dùng PostgreSQL thật và đọc lại bằng transaction mới, nó có thể chứng minh bản ghi đã **commit và hiển thị ở primary** trong điều kiện kiểm thử. Cả hai vẫn không tự chứng minh bất kỳ điều nào sau đây:
+With a mocked repository, the test proves only that the service returned a Java object. With real PostgreSQL and a fresh-transaction readback, it proves the record **committed and became visible on the primary** under test conditions. Neither proves any of the following:
 
-- Một lỗi xảy ra sau bước ghi đầu tiên có làm rollback toàn bộ transaction?
-- Hai request đồng thời có vi phạm unique/stock/account invariant?
-- Client nhận timeout có thể biết chính xác thao tác đã commit hay chưa?
-- Một retry có tạo thêm đơn hàng, charge, event hoặc counter increment?
-- Worker khởi động lại sau crash có tìm được công việc chưa xử lý?
-- Bản sao đọc, cache và search index có được đồng bộ/repair sau outage?
-- Dữ liệu đã xác nhận có còn tồn tại sau database restart, failover hoặc restore?
-- Backup có thể giải mã, khôi phục và chạy cùng phiên bản schema/application không?
-- Hệ thống có đạt **RPO** và **RTO** đã cam kết trong những lỗi được hỗ trợ?
+- Does an error after the first write roll back the entire transaction?
+- Can two concurrent requests violate uniqueness/stock/account invariants?
+- Can a client hitting a timeout reliably determine whether the operation committed?
+- Does a retry create an extra order, charge, event, or counter increment?
+- Can a worker restarting after a crash locate unfinished work?
+- Are read replicas, caches, and search indexes synced/repaired after an outage?
+- Do confirmed writes survive database restarts, failovers, or restores?
+- Can backups be decrypted, restored, and run alongside the current schema/application version?
+- Does the system meet promised **RPO** and **RTO** under supported failures?
 
-Một bài kiểm thử end-to-end đi qua HTTP và database thật **mạnh hơn test mock**, nhưng nếu chỉ thực hiện một giao dịch trong trạng thái khỏe mạnh thì phần lớn câu hỏi vẫn chưa được kiểm chứng.
+An end-to-end test crossing HTTP and a real database is **stronger than mock tests**, yet running a single healthy transaction still leaves most of those questions unverified.
 
-### 1.1. Vì sao lỗi này dễ lọt qua code review?
+### 1.1. Why This Flaw Slips Past Code Review
 
-Các test thuận lợi thường ngắn, ổn định và có vẻ thuyết phục: trả đúng status, đúng JSON, số dòng đúng. Trong khi đó, test sự cố khó hơn vì phải điều khiển đúng thời điểm crash, có nhiều kết quả hợp lệ cần phân biệt, và tốn tài nguyên để khởi tạo DB/broker/backup.
+Happy-path tests are short, deterministic, and convincing: right status codes, right JSON, right row counts. Recovery tests are harder because they must control failure timing, distinguish multiple valid outcomes, and spin up real DBs/brokers/backups.
 
-Một mẫu lập luận sai:
+A flawed chain of reasoning:
 
 ```text
-Controller test pass
-  → Service test pass
-    → Repository integration test pass
-      → "Persistence đã an toàn khi có sự cố"  [KẾT LUẬN SAI]
+Controller test passes
+  -> Service test passes
+    -> Repository integration test passes
+      -> "Persistence is crash-safe"  [FALSE CONCLUSION]
 ```
 
-Mỗi cấp test có thể kiểm tra đúng phần trách nhiệm của mình, nhưng **không có test nào từng dừng tiến trình sau commit hoặc khôi phục từ backup**. Không thể suy ra thuộc tính chưa được chạy/quan sát.
+Each test layer verified its own slice, yet **no test ever killed a process right after commit or restored from backup**. You cannot infer properties never executed or observed.
 
-### 1.2. Phân biệt tính đúng đắn, tính bền vững và khả năng khôi phục
+### 1.2. Distinguishing Correctness, Durability, and Recoverability
 
-| Thuộc tính | Câu hỏi phải trả lời | Ví dụ phép thử |
+| Property | Question to Answer | Example Test |
 | --- | --- | --- |
-| **Correctness** | Dữ liệu sau thao tác có giữ invariant nghiệp vụ không? | Không bán quá tồn kho sau hai update đồng thời |
-| **Atomicity** | Những thay đổi trong cùng transaction có cùng commit/rollback không? | Gây lỗi giữa hai câu SQL rồi đọc lại |
-| **Durability** | Ghi đã được xác nhận có sống sót dưới kiểu lỗi đã hứa không? | Restart/crash DB có kiểm soát và đọc lại |
-| **Idempotency** | Cùng một ý định được gửi lặp có gây tác dụng phụ trùng không? | Gửi lại cùng request ID sau mất ACK |
-| **Recoverability** | Sau crash, hệ thống tìm lại và tiếp tục việc dang dở thế nào? | Kill worker sau từng checkpoint, restart, đối chiếu |
-| **Disaster recovery** | Mất node/volume/vùng triển khai thì phục vụ lại thế nào? | Restore/failover drill đo RPO/RTO |
-| **Consistency sau recovery** | Cache, replica, search, analytics có trở về trạng thái hợp lệ không? | Replay/outbox/repair rồi kiểm tra nguồn và sink |
+| **Correctness** | Does post-operation data preserve business invariants? | No overselling under two concurrent updates |
+| **Atomicity** | Do changes in one transaction commit/roll back together? | Fault between two SQL statements then read back |
+| **Durability** | Do confirmed writes survive the promised failure class? | Controlled DB restart/crash and readback |
+| **Idempotency** | Does resending the same intent avoid duplicate side effects? | Resend same request ID after lost ACK |
+| **Recoverability** | After a crash, how does the system find and resume unfinished work? | Kill worker after each checkpoint, restart, reconcile |
+| **Disaster recovery** | On node/volume/region loss, how does service resume? | Restore/failover drill measuring RPO/RTO |
+| **Post-recovery consistency** | Do caches, replicas, search, and analytics return to valid state? | Replay/outbox/repair then verify source and sinks |
 
-Không nên dùng từ “durable” chỉ để nói rằng một bảng hiện đang trả đúng kết quả `SELECT`. Và không nên dùng từ “recovery ready” nếu backup chỉ tồn tại trên dashboard nhưng **chưa từng được phục hồi thử**.
+Never use "durable" merely to say a table currently returns the right `SELECT` rows. Never say "recovery ready" if backups exist on a dashboard yet **have never been test-restored**.
 
-## 2. Vẽ failure model trước khi viết test
+## 2. Sketch a Failure Model Before Writing Tests
 
-**Failure model** mô tả loại sự cố và phạm vi hệ thống cam kết xử lý. Ví dụ:
+A **failure model** defines which failures and scopes the system promises to handle. Example:
 
-| Loại sự cố | Phạm vi | Câu hỏi kiến trúc |
+| Failure Type | Scope | Architectural Question |
 | --- | --- | --- |
-| Validation/constraint failure | Một statement/transaction | Đã rollback đúng và trả lỗi nghiệp vụ ổn định chưa? |
-| Deadlock hoặc serialization failure | Transaction cạnh tranh | Retry toàn transaction có được phép và idempotent không? |
-| Network timeout | Client ↔ DB/provider | Kết quả commit/side effect có thể chưa rõ không? |
-| Application process crash | JVM đang xử lý | Công việc đã commit hoặc chưa commit được khôi phục thế nào? |
-| Worker/broker restart | Queue/outbox/consumer | Có mất hoặc xử lý trùng message không? |
-| DB restart/failover | Primary/replica | Ranh giới ACK, replication lag và kết nối đổi ra sao? |
-| Storage full/corruption | Disk/WAL/volume | Ghi bị từ chối, backup/restore hoạt động được không? |
-| Region outage | Một vùng triển khai | RPO/RTO, consistency và khả năng chuyển vùng? |
-| Operator mistake | Delete/drop/migration sai | PITR, rollback plan và phục hồi dữ liệu thế nào? |
-| Restore dữ liệu cũ | DB đã khôi phục nhưng timeline quay lùi | Có phát hiện yêu cầu/đơn hàng đã xác nhận bị thiếu không? |
+| Validation/constraint failure | One statement/transaction | Rolled back cleanly and returned stable business error? |
+| Deadlock or serialization failure | Competing transactions | Is full-transaction retry allowed and idempotent? |
+| Network timeout | Client <-> DB/provider | Can commit/side-effect outcome be unknown? |
+| Application process crash | In-flight JVM | How is committed or uncommitted work recovered? |
+| Worker/broker restart | Queues/outboxes/consumers | Can messages drop or process twice? |
+| DB restart/failover | Primary/replica | How do ACK boundaries, replication lag, and connections behave? |
+| Storage full/corruption | Disk/WAL/volumes | Are writes rejected cleanly; do backups/restores work? |
+| Region outage | Entire deployment region | RPO/RTO, consistency, and cross-region failover readiness? |
+| Operator mistake | Bad delete/drop/migration | How do PITR, rollback plans, and data recovery work? |
+| Old data restore | DB restored so timeline rewound | Are missing previously confirmed orders/requests detected? |
 
-**Không phải ứng dụng nào cũng cần chịu được mọi loại lỗi**, nhưng mỗi yêu cầu phải nêu rõ giới hạn. Nếu sản phẩm chỉ cam kết chịu lỗi một node, hãy kiểm thử đúng lỗi đó; đừng ghi tài liệu “chịu mất cả region” khi chưa có chiến lược replication/backup và restore ngoài region.
+**Not every application must survive every failure type**, yet every requirement must state its bounds. If a product promises single-node fault tolerance, test single-node failures; never document "survives full region loss" without cross-region replication/backups and tested restores.
 
-### 2.1. Xác định điều kiện đầu, lúc gây lỗi và quan sát cuối
+### 2.1. Define Preconditions, Fault Timing, and Final Oracle
 
-Một testcase phục hồi có cấu trúc:
+A structured recovery test case:
 
 ```text
 GIVEN:
-  schema/migration và dữ liệu ban đầu
-  trạng thái transaction, queue, cache, replica
+  initial schema/migrations and seed data
+  transaction, queue, cache, and replica state
 WHEN:
-  một hành động nghiệp vụ đang được thực hiện
+  a business action executes
 AND:
-  chèn lỗi tại mốc xác định (sau write, trước commit, sau commit...)
+  a fault is injected at an exact milestone (after write, before commit, after commit...)
 THEN:
-  ứng dụng/worker phục hồi hoặc kết thúc theo chính sách
-  trạng thái DB và downstream được đối chiếu
-  các bất biến nghiệp vụ còn đúng
-  request retry không gây tác dụng phụ trùng
+  app/worker recovers or terminates per policy
+  DB and downstream states reconcile
+  business invariants hold
+  retried requests produce zero duplicate side effects
 ```
 
-Nếu không có **điểm gây lỗi cụ thể** và **oracle kiểm chứng dữ liệu cuối**, test “restart server rồi thấy trang web chạy” không chứng minh transaction dang dở được xử lý đúng.
+Without a **specific fault point** and **final data oracle**, a test saying "restarted server and webpage loaded" proves nothing about in-flight transactions.
 
-### 2.2. Sơ đồ các cửa sổ lỗi
+### 2.2. Map of Failure Windows
 
 ```mermaid
 flowchart TD
-    A["Nhận command/request ID"] --> B["Validate + kiểm tra trạng thái"]
+    A["Receive command/request ID"] --> B["Validate + check state"]
     B --> C["BEGIN transaction"]
     C --> D["UPDATE inventory + INSERT order"]
     D --> E["INSERT outbox + idempotency marker"]
     E --> F["COMMIT"]
     F --> G["HTTP response / ACK"]
     G --> H["Outbox publish"]
-    H --> I["Consumer cập nhật read model / side effect"]
+    H --> I["Consumer updates read model / side effect"]
     I --> J["Reconciliation"]
-    B -. "Crash window" .-> X["Có thể bị ngắt giữa mọi cặp bước"]
+    B -. "Crash window" .-> X["Can abort between any two steps"]
     D -. "Crash window" .-> X
-    F -. "ACK mất" .-> X
-    H -. "Gửi trùng" .-> X
+    F -. "ACK lost" .-> X
+    H -. "Duplicate send" .-> X
 ```
 
-Đặt câu hỏi tại **từng mốc**:
+Ask at **every milestone**:
 
-1. Dữ liệu authoritative đang ở trạng thái nào?
-2. Những phần nào đã commit, những phần nào mới nằm trong RAM?
-3. Nếu tiến trình biến mất vĩnh viễn, thành phần nào phát hiện việc dang dở?
-4. Nếu client/worker retry, có cần operation ID hoặc CAS để tránh lặp?
-5. Sau recovery, phép kiểm tra nào cho phép khẳng định trạng thái đúng?
+1. What state is authoritative data in?
+2. Which parts committed vs. exist only in RAM?
+3. If the process vanishes permanently, which component discovers unfinished work?
+4. When clients/workers retry, are operation IDs or CAS guarding against duplicates?
+5. Post-recovery, what check proves the final state is right?
 
-## 3. Lỗi giao dịch: rollback phải được kiểm chứng sau khi transaction kết thúc
+## 3. Transaction Failures: Rollbacks Must Be Verified After Transaction End
 
-Một giao dịch có thể chứa hai cập nhật cần nguyên tử, như chuyển 30 đơn vị giữa hai tài khoản:
+A transaction may group two writes needing atomicity, such as transferring 30 units between accounts:
 
 ```sql
 BEGIN;
@@ -159,9 +159,9 @@ WHERE id = 202;
 COMMIT;
 ```
 
-Đây là **sơ đồ SQL**, chưa phải implementation an toàn hoàn chỉnh: phải kiểm tra affected rows của cả hai UPDATE, bảo vệ ranh giới tenant/quyền, tránh cập nhật một tài khoản không tồn tại, và kiểm soát concurrency/isolation. Nếu bước hai lỗi sau bước một mà service vô tình commit, một khoản tiền có thể bị mất về mặt nghiệp vụ.
+This is a **SQL outline**, not a complete safe implementation: verify affected row counts on both `UPDATE`s, enforce tenant/authorization boundaries, avoid crediting nonexistent accounts, and handle concurrency/isolation. If step two fails after step one and the service accidentally commits, business funds disappear.
 
-### 3.1. Integration test cần gây lỗi ở bước giữa
+### 3.1. Integration Tests Must Fault Mid-Way
 
 ```text
 Setup, COMMIT:
@@ -169,20 +169,20 @@ Setup, COMMIT:
     account B = 50
 
 Act:
-    bắt đầu transaction
-    trừ A thành 70
-    gây lỗi trước hoặc trong bước cộng B
-    bảo đảm transaction rollback
+    begin transaction
+    debit A to 70
+    inject failure before or during crediting B
+    ensure transaction rolls back
 
-Assert từ connection/transaction MỚI:
+Assert from a NEW connection/transaction:
     account A = 100
     account B = 50
-    ledger/outbox không có bản ghi commit nửa chừng
+    ledger/outbox has zero half-committed records
 ```
 
-Nếu test đọc lại trên **cùng persistence context Java** hoặc cùng transaction chưa kết thúc, nó có thể quan sát object đã sửa trong RAM hoặc thay đổi chưa commit. Bằng chứng rollback phải đến từ **trạng thái authoritative sau khi ranh giới transaction đã kết thúc**.
+Reading back on the **same Java persistence context** or unfinished transaction can observe mutated RAM objects or uncommitted changes. Rollback proof must come from **authoritative state after the transaction boundary ended**.
 
-### 3.2. Với Spring `@Transactional`, không được nuốt lỗi sai cách
+### 3.2. With Spring `@Transactional`, Never Swallow Errors Wrongly
 
 ```java
 @Service
@@ -212,31 +212,31 @@ public class TransferService {
 }
 ```
 
-Các repository và exception ở đây là abstraction của ứng dụng; ví dụ giả định exception là runtime và cả hai adapter tham gia **cùng transaction manager/connection**. Cần test thật để phát hiện trường hợp một adapter tự mở connection `autoCommit=true`, khiến một nửa thao tác vẫn commit khi service throw exception.
+Repositories and exceptions here are application abstractions; the example assumes runtime exceptions and that both adapters share the **same transaction manager/connection**. Real DB tests catch bugs like an adapter opening its own `autoCommit=true` connection, committing half the work when the service throws.
 
-Đừng chỉ unit-test:
+Do not rely solely on unit tests:
 
 ```java
 verify(repository).debitIfEnough(from, amount);
 verify(repository).creditExisting(to, amount);
 ```
 
-Vì hai lời gọi mock không chứng minh DB đã rollback đúng nếu bước hai thất bại.
+Two mock verifications prove nothing about whether the DB actually rolled back when step two failed.
 
-### 3.3. Tại sao test tự rollback có thể tạo cảm giác an toàn giả?
+### 3.3. Why Auto-Rollback Tests Create a False Sense of Security
 
-Nhiều framework test cho phép bọc test trong transaction rồi rollback tự động để cleanup. Một test như thế hữu ích cho isolation giữa testcase, nhưng **có thể không thực hiện commit thật**. Do đó nó không kiểm tra:
+Many test frameworks wrap tests in a transaction and auto-roll back for cleanup. That helps isolate test cases, yet **skips real commits**. Thus it fails to test:
 
-- Constraint hoặc lỗi phát sinh muộn ở commit.
-- `AFTER_COMMIT` callbacks và transactional event listeners.
-- Kết quả nhìn thấy từ một transaction khác sau commit.
-- Lỗi khi driver gửi lệnh commit hoặc nhận ACK.
+- Deferred constraints or errors raised late at commit.
+- `AFTER_COMMIT` callbacks and transactional event listeners.
+- Visibility from another transaction after commit.
+- Driver failures sending commit or receiving ACKs.
 
-Nếu mục tiêu là kiểm tra commit, hãy để transaction business **thực sự hoàn tất**, sau đó kiểm tra bằng một connection mới hoặc cơ chế test transaction có hỗ trợ commit theo framework. Không lấy `saveAndFlush()` hoặc `EntityManager.flush()` làm thay thế `COMMIT`.
+When testing commit behavior, let business transactions **actually finish**, then query via a fresh connection or framework-supported commit handling. Never treat `saveAndFlush()` or `EntityManager.flush()` as substitutes for `COMMIT`.
 
-## 4. Tình huống bị bỏ qua nhiều nhất: ACK mất sau khi `COMMIT` thành công
+## 4. Most Frequently Missed Scenario: Lost ACK After Successful `COMMIT`
 
-Giả sử client tạo đơn hàng `order-101`. Server thực hiện thành công transaction và gửi phản hồi. Mạng bị ngắt đúng lúc response trở về:
+Suppose a client creates order `order-101`. The server commits cleanly and sends the response. The network drops right as the response travels back:
 
 ```mermaid
 sequenceDiagram
@@ -246,59 +246,59 @@ sequenceDiagram
     Client->>App: POST /orders, requestId=R1
     App->>DB: BEGIN; INSERT order; COMMIT
     DB-->>App: COMMIT OK
-    App--xClient: HTTP 201 bị mất
-    Note over Client: Client chỉ thấy timeout
+    App--xClient: HTTP 201 lost
+    Note over Client: Client sees only a timeout
     Client->>App: Retry POST /orders, requestId=R1
-    Note over App,DB: Phải trả kết quả cũ, không tạo đơn thứ hai
+    Note over App,DB: Must return prior result, never create a second order
 ```
 
-Nếu client tạo request ID mới cho mỗi lần retry, hoặc service chỉ gọi `INSERT orders` theo ID tự sinh, hệ thống có thể tạo **hai đơn cho cùng một ý định**. Happy-path test chỉ thực hiện một request sẽ không phát hiện vấn đề.
+If the client mints a fresh request ID per retry, or the service runs bare `INSERT orders` with auto-generated IDs, **two orders** get created for one intent. Happy-path tests running a single request never catch this.
 
-### 4.1. Ba kết quả cần phân biệt
+### 4.1. Three Outcomes to Separate
 
-| Trạng thái ở client | Điều biết được | Hành động an toàn |
+| Client Observes | What Is Known | Safe Action |
 | --- | --- | --- |
-| Thành công có xác nhận hợp lệ | Hệ thống đã báo đạt điều kiện thành công theo contract | Trả kết quả/đối chiếu các hệ thống phụ trợ theo thiết kế |
-| Thất bại có xác nhận rollback/từ chối | Không có commit thành công của thao tác theo contract tương ứng | Có thể sửa input hoặc retry theo loại lỗi và điều kiện nghiệp vụ |
-| **Kết quả không rõ** (*unknown outcome*) | Timeout/mất kết nối có thể xảy ra **trước hoặc sau commit** | Tra cứu request/operation ID, không tự coi là rollback |
+| Valid confirmed success | System reported meeting success preconditions per contract | Persist result / reconcile auxiliary systems per design |
+| Confirmed rollback/rejection | No commit occurred for the operation per contract | Fix input or retry per error class and business preconditions |
+| **Unknown outcome** | Timeout/disconnect may happen **before or after commit** | Look up request/operation ID; never assume rollback |
 
-Lỗi `SQLException` hoặc exception từ `Connection.commit()` **không phải lúc nào cũng cho biết trạng thái DB cuối cùng**. Trường hợp gửi COMMIT thành công nhưng ACK mất không thể được giải quyết chỉ bằng một `catch` hoặc retry tự động.
+An `SQLException` or exception from `Connection.commit()` **does not always reveal final DB state**. Sending `COMMIT` successfully and losing the ACK cannot be fixed with a simple `catch` or blind auto-retry.
 
-### 4.2. Test phải cắt ACK, không chỉ mock lỗi trước khi gọi DB
+### 4.2. Tests Must Drop ACKs, Not Just Mock Pre-DB Failures
 
-Một test như:
+A test like:
 
 ```java
 when(orderRepository.save(any()))
     .thenThrow(new TransientDataAccessException("timeout") {});
 ```
 
-chỉ mô phỏng repository **báo lỗi trước khi service quan sát kết quả**. Nó chưa mô phỏng trạng thái DB đã commit. Nếu service retry rồi test xanh, vẫn chưa biết production có tạo đơn thứ hai khi lỗi phát sinh **sau commit**.
+simulates the repository **failing before the service observes success**. It does not simulate a DB that already committed. Even if the service retries and passes, you still do not know whether production creates duplicate orders when failures hit **post-commit**.
 
-Một testcase có giá trị hơn:
+A far stronger test case:
 
 ```text
 Given:
-  request_id=R1, chưa tồn tại đơn R1
+  request_id=R1, no order R1 exists yet
 
 When:
-  gửi POST R1
-  cho phép DB COMMIT thành công
-  cắt response giữa API và client
-  client gửi lại cùng R1
+  send POST R1
+  allow DB COMMIT to succeed
+  drop response between API and client
+  client resends the exact same R1
 
 Then:
-  chỉ tồn tại một business operation cho R1
-  response retry tham chiếu cùng order_id
-  inventory chỉ bị trừ một lần
-  event/side effect có thể được giao lặp nhưng không áp dụng trùng
+  only one business operation exists for R1
+  retry response references the exact same order_id
+  inventory decremented only once
+  events/side effects may redeliver yet never apply twice
 ```
 
-Để điều khiển chính xác cửa sổ lỗi, có thể sử dụng fault proxy hoặc **test hook được giới hạn ở môi trường test** đặt sau commit nhưng trước response. Bài test cần quan sát database thật; không đủ khi chỉ stub `save()` trả success/error.
+To control the exact failure window, use a fault proxy or a **test-environment-scoped hook** placed after commit and before response. Tests must inspect the real database; stubbing `save()` to return success/error is insufficient.
 
-### 4.3. Idempotency key phải có phạm vi và khả năng lưu bền vững
+### 4.3. Idempotency Keys Need Scope and Durable Persistence
 
-Một thiết kế tham khảo:
+Reference design:
 
 ```sql
 CREATE TABLE business_requests (
@@ -314,18 +314,18 @@ CREATE TABLE business_requests (
 );
 ```
 
-Bảng trên **chỉ là cấu trúc minh họa** và không có trạng thái `PROCESSING`; thiết kế thực tế có thể cần mô hình nhiều pha, constraint/check hoặc transaction/lock quản lý request đang chạy. Điều bắt buộc là:
+This table is **illustrative only** and omits `PROCESSING` state; production implementations may need multi-phase models, constraints/checks, or transactions/locks managing concurrent in-flight requests. Essentials:
 
-1. Một request ID được gắn với **đúng tenant, command và payload/fingerprint**.
-2. Kiểm tra request cũ và tạo business operation mới phải được bảo vệ trước **hai request đồng thời** (unique constraint và transaction/locking phù hợp).
-3. Ghi dấu idempotency và side effect nội bộ **nguyên tử trong cùng DB transaction** khi có thể.
-4. Nếu request ID lặp nhưng nội dung khác, **từ chối xung đột**, không trả nhầm kết quả của một command khác.
-5. Định nghĩa retention của dấu idempotency đủ dài so với cửa sổ retry/replay; không xóa marker quá sớm rồi cho phép tạo tác vụ trùng.
-6. Nếu có side effect ngoài DB, cần biết provider hỗ trợ idempotency key hay không và phạm vi/TTL của nó.
+1. Bind request IDs to **exact tenant, command, and payload/fingerprint**.
+2. Guard checking prior requests and creating new operations against **two concurrent requests** (unique constraints and appropriate transactions/locking).
+3. Persist idempotency markers and internal side effects **atomically inside the same DB transaction** where possible.
+4. If the same request ID arrives with differing content, **reject conflict** rather than replaying a different command's outcome.
+5. Retain idempotency markers long enough relative to retry/replay windows; never purge early allowing duplicate creation.
+6. For external side effects, know whether providers support idempotency keys plus their scope and TTL.
 
-**Chỉ tạo `UUID` ở client không tự mang lại idempotency.** Nếu service không lưu và kiểm tra token bằng nguồn authoritative, hai request có cùng ID vẫn có thể thực hiện hai lần.
+**Generating client UUIDs alone does not provide idempotency.** If the service fails to persist and enforce keys at an authoritative source, duplicate requests still execute twice.
 
-### 4.4. Ví dụ hợp đồng Java có kết quả chưa rõ
+### 4.4. Java Contract Example With Unknown Outcomes
 
 ```java
 public record PlaceOrderCommand(
@@ -344,52 +344,52 @@ public sealed interface PlacementResult
 }
 ```
 
-Đây là code minh họa Java hỗ trợ sealed interface, không phải API có sẵn. Giá trị `Unknown` phải có đường **tra cứu trạng thái** hoặc reconciliation cụ thể; nó không được hiểu là “thất bại chắc chắn”, và cũng không nên tự động chuyển thành một thao tác đặt hàng mới.
+This illustrative Java snippet uses sealed interfaces, not built-in APIs. `Unknown` must expose a concrete **status lookup** or reconciliation path; never treat it as "definitively failed", nor auto-convert it into a fresh order command.
 
-## 5. Retry: lặp một transaction không giống lặp một tác dụng phụ
+## 5. Retries: Retrying a Transaction Differs From Retrying a Side Effect
 
-Retry có thể là chiến lược đúng khi transaction gặp **deadlock** hoặc **serialization failure** được xác nhận, với điều kiện cần chạy lại **toàn bộ transaction** trên dữ liệu mới. Nhưng retry nguy hiểm nếu tác dụng phụ đã thoát khỏi transaction hoặc commit outcome chưa rõ.
+Retries fit well when a transaction hits a confirmed **deadlock** or **serialization failure**, provided you rerun the **entire transaction** on fresh data. Retries turn dangerous when side effects already escaped the transaction or commit outcomes are unknown.
 
-### 5.1. Phân loại lỗi trước khi retry
+### 5.1. Classify Errors Before Retrying
 
-| Nhóm lỗi | Ví dụ ở PostgreSQL | Hành vi tham khảo |
+| Error Category | PostgreSQL Example | Reference Behavior |
 | --- | --- | --- |
-| Input/constraint không hợp lệ | `23502` NOT NULL, `23503` FK, `23514` CHECK | Từ chối hoặc sửa dữ liệu; không retry vô hạn cùng input |
-| Unique conflict | `23505` | Có thể là tranh chấp nghiệp vụ/idempotency; đọc lại theo khóa và xử lý đúng context |
-| Deadlock | `40P01` | Rollback và retry **toàn transaction** nếu operation an toàn |
-| Serialization failure | `40001` | Retry transaction mới, đọc lại dữ liệu và quyết định nghiệp vụ |
-| Lock timeout | Ví dụ `55P03` | Có thể retry với backoff/budget, nhưng kiểm tra policy contention |
-| Connection acquisition failure | Pool không cấp kết nối | Chưa gửi SQL từ lần thử đó; xem tải, backpressure và deadline |
-| Connection lost / commit timeout | Không nhận xác nhận từ DB | Có thể **không biết commit hay chưa**; đối chiếu trước |
-| Storage/DB unavailable | Server lỗi, disk full, failover | Circuit breaker/budget, phục hồi hạ tầng, không tạo retry storm |
+| Invalid input/constraint | `23502` NOT NULL, `23503` FK, `23514` CHECK | Reject or fix data; never infinitely retry identical input |
+| Unique conflict | `23505` | Business contention or idempotency; read by key and handle in context |
+| Deadlock | `40P01` | Roll back and retry **entire transaction** if safe |
+| Serialization failure | `40001` | Retry fresh transaction, re-read data, re-evaluate business rules |
+| Lock timeout | e.g., `55P03` | Bounded retry with backoff/budget, inspect contention policy |
+| Connection acquisition failure | Pool out of connections | No SQL sent on that attempt; check load, backpressure, deadlines |
+| Connection lost / commit timeout | Missing DB ACK | **Unknown whether committed**; reconcile first |
+| Storage/DB unavailable | Server error, disk full, failover | Circuit breaker/budget, restore infra; avoid retry storms |
 
-SQLSTATE cụ thể phụ thuộc nơi phát sinh lỗi và backend; Java driver/framework có thể bọc lại exception. Không dùng một câu `if (ex instanceof DataAccessException) retry()` cho mọi lỗi. Với một transaction đang ở trạng thái aborted, phải rollback và mở transaction mới trước lần thử tiếp.
+Exact SQLSTATEs depend on failure point and backend; drivers/frameworks wrap exceptions. Never write `if (ex instanceof DataAccessException) retry()` for everything. On an aborted transaction, roll back and start a fresh transaction before trying again.
 
-### 5.2. Retry phải có giới hạn và jitter
+### 5.2. Retries Need Bounds and Jitter
 
 ```text
-Attempt 1: transaction gặp serialization failure được xác nhận
+Attempt 1: transaction hits confirmed serialization failure
 Rollback
-Backoff ngắn + jitter
-Attempt 2: transaction mới, đọc lại phiên bản mới
-Nếu vẫn lỗi:
-  backoff có giới hạn, đến overall deadline thì dừng
+Short backoff + jitter
+Attempt 2: fresh transaction, re-read fresh versions
+If still failing:
+  bounded backoff, stop at overall deadline
 ```
 
-Một retry policy nên xác định:
+A retry policy should define:
 
-- Loại lỗi được phép retry và loại lỗi không retry.
-- Tổng deadline của business operation.
-- Số lần thử tối đa và exponential backoff với jitter.
-- Có retry ở driver, ORM, service, API gateway và client hay không; tránh **nhân số lần thử giữa các tầng**.
-- Idempotency của command và những side effect ngoài DB.
-- Điều kiện hủy/đối chiếu khi outcome chưa rõ.
+- Which error classes retry vs. do not retry.
+- Overall business operation deadline.
+- Max attempts and exponential backoff with jitter.
+- Whether driver, ORM, service, API gateway, and client also retry—preventing **multiplicative retries across layers**.
+- Command idempotency and external side-effect handling.
+- Abort/reconciliation rules when outcomes stay unknown.
 
-Retry nhiều lần dưới áp lực lớn có thể tạo **retry storm**, làm lock contention, connection pool exhaustion và p99 tệ hơn. Không coi “test retry pass” là bằng chứng hệ thống phục hồi tốt nếu test chưa đo tải và quan sát số lần gọi thực tế.
+Heavy retries under load trigger **retry storms**, worsening lock contention, pool exhaustion, and p99 latency. Never cite "retry test passed" as proof of resilience without measuring load and actual invocation counts.
 
-### 5.3. Lưu ý Spring transaction proxy
+### 5.3. Spring Transaction Proxy Caveat
 
-Một lỗi thiết kế:
+Design pitfall:
 
 ```java
 @Transactional
@@ -397,26 +397,26 @@ public void process() {
     try {
         doDatabaseWork();
     } catch (RuntimeException ex) {
-        doDatabaseWork(); // thử lại trong transaction có thể đã lỗi
+        doDatabaseWork(); // retrying inside an already-errored transaction
     }
 }
 ```
 
-Sau một lỗi SQL, transaction hiện tại có thể ở trạng thái aborted hoặc rollback-only. Lặp lại ngay **trong cùng transaction** không bảo đảm có thể tiếp tục; có thể dẫn tới `UnexpectedRollbackException` hoặc lỗi khác khi kết thúc.
+After a SQL error, the current transaction may be aborted or marked rollback-only. Retrying immediately **inside the same transaction** cannot safely proceed and can throw `UnexpectedRollbackException` or other errors at exit.
 
-Retry phải được thực hiện ở **ranh giới nằm ngoài transaction**, để mỗi attempt được transaction manager bắt đầu/kết thúc độc lập. Nếu dùng Spring AOP, tránh lỗi self-invocation làm `@Transactional` trên lời gọi nội bộ không đi qua proxy. Test integration nên kiểm tra thật số transaction và trạng thái dữ liệu sau các attempt.
+Place retry loops **outside transaction boundaries**, letting the transaction manager open and close a fresh transaction per attempt. With Spring AOP, avoid self-invocation bypassing `@Transactional`. Integration tests should verify real transaction counts and persisted state across attempts.
 
-### 5.4. `PUT`, `DELETE`, `INCREMENT` có cùng idempotency không?
+### 5.4. Do `PUT`, `DELETE`, and `INCREMENT` Share Idempotency?
 
-- `PUT key=value` theo semantics đặt giá trị tuyệt đối có thể idempotent về giá trị, nhưng không chắc idempotent về event, version, timestamp hoặc audit.
-- `DELETE key` có thể an toàn lặp nếu target được nhận diện ổn định, nhưng cần kiểm tra generation, side effects, các bản object/version và tombstone.
-- `INCREMENT`, `DECREMENT`, “trừ tồn kho”, “charge payment” thường **không idempotent** khi chạy lại vô điều kiện.
+- `PUT key=value` setting absolute values may be value-idempotent, yet not automatically idempotent for events, versions, timestamps, or audits.
+- `DELETE key` can be safe to repeat when targets are stably identified, yet inspect generations, side effects, versions, and tombstones.
+- `INCREMENT`, `DECREMENT`, "deduct stock", and "charge payment" are normally **non-idempotent** if rerun unconditionally.
 
-Đây là lý do test cần kiểm tra **bất biến cuối cùng**, không chỉ verify repository hoặc payment client được gọi một lần trong một execution path.
+That is why tests must assert **final domain invariants**, not merely verify repository or payment client invocation counts along one path.
 
-## 6. Side effects sau commit: nếu JVM crash, ai làm nốt?
+## 6. Post-Commit Side Effects: If the JVM Crashes, Who Finishes?
 
-Giả sử đặt hàng thực hiện:
+Suppose ordering runs:
 
 ```text
 BEGIN
@@ -429,19 +429,19 @@ Send confirmation email
 Invalidate cache
 ```
 
-Đường thành công có vẻ hợp lý, nhưng crash **sau COMMIT trước Publish** khiến database đã có đơn nhưng không có event nào đến downstream. Tình huống ngược lại cũng có thể xảy ra nếu publish trước commit: downstream nhận event cho một đơn hàng sau đó rollback.
+The happy path looks neat, yet crashing **after COMMIT before Publish** leaves an order in the DB with zero downstream events. Flipping the order to publish before commit exposes consumers to ghost events when the DB rolls back.
 
-### 6.1. Hai cửa sổ lỗi đối xứng
+### 6.1. Two Symmetric Failure Windows
 
-| Trình tự | Khi crash đúng thời điểm | Kết quả có thể xảy ra |
+| Ordering | Crash at Exact Window | Possible Outcome |
 | --- | --- | --- |
-| Publish event **trước** DB commit | Event đã phát nhưng DB rollback | **Ghost event**: consumer xử lý đối tượng không tồn tại |
-| DB commit **trước** publish | DB đã commit nhưng app crash | **Lost event**: downstream không bao giờ biết nếu không có cơ chế bù |
-| Broker ACK rồi app crash trước ghi “đã gửi” | Event đã đến broker, trạng thái publisher chưa cập nhật | **Duplicate publish** khi worker phục hồi |
+| Publish event **before** DB commit | Event sent, then DB rolls back | **Ghost event**: consumers process nonexistent order |
+| DB commit **before** publish | DB committed, then app crashes | **Lost event**: downstream never learns absent repair |
+| Broker ACK, then crash before marking "sent" | Broker received event, publisher state unupdated | **Duplicate publish** on worker recovery |
 
-Một mock `verify(publisher).publish(any())` chỉ chứng minh service có gọi phương thức, không kiểm tra kết quả **xuyên hai tài nguyên** và trạng thái sau crash.
+`verify(publisher).publish(any())` only proves the service invoked the method; it tests neither **cross-resource outcomes** nor post-crash state.
 
-### 6.2. Transactional outbox ghi intent cùng business state
+### 6.2. Transactional Outbox Persists Intent Alongside Business State
 
 ```sql
 BEGIN;
@@ -452,7 +452,7 @@ WHERE tenant_id = :tenant_id
   AND product_id = :product_id
   AND available >= :quantity;
 
--- Ứng dụng phải kiểm tra affected row = 1 trước khi tiếp tục.
+-- Application must verify affected row = 1 before proceeding.
 INSERT INTO orders(tenant_id, request_id, product_id, quantity)
 VALUES (:tenant_id, :request_id, :product_id, :quantity);
 
@@ -462,9 +462,9 @@ VALUES (:event_id, 'ORDER', :order_id, :event_payload);
 COMMIT;
 ```
 
-SQL trên chỉ minh họa **ý tưởng atomic write**; để chạy thật cần schema hợp lệ, cách sinh `:order_id`, unique constraint, tham số binding của framework và kiểm tra affected rows. JDBC thuần dùng placeholder `?`, không dùng `:name` trực tiếp.
+This SQL illustrates **atomic write intent** only; running it requires valid schemas, `:order_id` generation, unique constraints, framework parameter binding, and affected-row checks. Plain JDBC uses `?` placeholders rather than `:name`.
 
-Điều quan trọng là order và outbox **được ghi trong cùng DB transaction**, vì vậy nếu transaction rollback, event intent cũng rollback; nếu commit, worker có thể tìm outbox chưa xử lý sau restart.
+Crucially, order and outbox **share the same DB transaction**, so if it rolls back, event intent rolls back too; if it commits, a restarting worker finds pending outbox rows.
 
 ```mermaid
 sequenceDiagram
@@ -474,7 +474,7 @@ sequenceDiagram
     participant Broker as Message broker
     App->>DB: BEGIN: order + inventory + outbox
     DB-->>App: COMMIT OK
-    Note over App: Crash ngay sau commit vẫn không làm mất outbox
+    Note over App: Crash right after commit still preserves outbox
     Worker->>DB: SELECT pending outbox
     DB-->>Worker: Event E1
     Worker->>Broker: Publish E1
@@ -482,48 +482,48 @@ sequenceDiagram
     Worker->>DB: Mark E1 sent
 ```
 
-Outbox giải quyết **durable intent**, không tạo “exactly-once delivery”. Worker có thể publish trùng khi ACK từ broker đã đến nhưng database chưa được cập nhật. Consumer phải **idempotent** hoặc dùng cơ chế tương đương trên phạm vi cần bảo vệ.
+Outbox provides **durable intent**, not "exactly-once delivery". Workers can republish if a crash hits between broker ACK and marking sent. Consumers must be **idempotent** or protect scoped effects equivalently.
 
-### 6.3. Bằng chứng cần kiểm tra ở hai tầng
+### 6.3. Evidence Required at Two Layers
 
 **Database integration test:**
 
 ```text
-Rollback transaction → không có order, không có outbox event.
-Commit transaction   → có order và outbox event cùng request ID.
+Rollback transaction -> no order, no outbox event.
+Commit transaction   -> order and outbox event sharing request ID exist.
 ```
 
 **Recovery/fault test:**
 
 ```text
 Commit order+outbox.
-Kill application trước khi publish.
+Kill application before publish.
 Restart outbox worker.
-Event vẫn được publish và consumer đạt trạng thái mong đợi.
-Kill worker sau broker ACK trước mark-sent.
+Event still publishes and consumer reaches expected state.
+Kill worker after broker ACK before mark-sent.
 Restart worker.
-Event có thể gửi lại nhưng business effect không áp dụng trùng.
+Event may redeliver yet business effect does not apply twice.
 ```
 
-Chỉ một happy-path test “order created + email sent” không kiểm tra được bất kỳ cửa sổ crash nào ở trên.
+A single happy-path test checking "order created + email sent" tests none of those crash windows.
 
-## 7. Consumer crash và xử lý trùng: khôi phục không có nghĩa chỉ chạy một lần
+## 7. Consumer Crashes and Duplicate Handling: Recovery Does Not Mean Run-Once
 
-Với broker và consumer, một luồng phổ biến:
+With brokers and consumers, a classic flow:
 
 ```text
-1. Consumer nhận event E1.
-2. Consumer cập nhật read model trong database.
-3. Consumer commit database thành công.
-4. Consumer crash trước khi ACK/commit offset ở broker.
-5. Broker giao lại E1.
+1. Consumer receives event E1.
+2. Consumer updates read model in database.
+3. Consumer commits database cleanly.
+4. Consumer crashes before ACKing/committing offset to broker.
+5. Broker redelivers E1.
 ```
 
-Nếu consumer chỉ `UPDATE total = total + 1` thì read model có thể tăng **hai lần**. Việc broker bảo đảm “at-least-once delivery” có thể là đúng theo contract, nhưng **tác dụng phụ nghiệp vụ** vẫn cần được thiết kế để xử lý trùng.
+If the consumer runs bare `UPDATE total = total + 1`, the read model increments **twice**. The broker honoring "at-least-once delivery" is working as contracted, yet **business side effects** still need deduplication.
 
-### 7.1. Inbox marker và cập nhật state trong cùng transaction
+### 7.1. Inbox Markers and State Updates in One Transaction
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ```sql
 CREATE TABLE processed_events (
@@ -534,426 +534,426 @@ CREATE TABLE processed_events (
 );
 ```
 
-Một transaction xử lý:
+Processing transaction:
 
 ```text
 BEGIN
   INSERT processed_events(consumer_name,event_id)
     ON CONFLICT DO NOTHING
 
-  Nếu có đúng 1 hàng mới:
-      cập nhật projection trong cùng transaction
-  Nếu marker đã tồn tại:
-      bỏ qua tác dụng phụ lần này
+  If 1 new row inserted:
+      update projection inside same transaction
+  If marker already existed:
+      skip side effect this run
 COMMIT
 
-Sau commit DB:
-  ACK/commit offset broker
+After DB commit:
+  ACK/commit broker offset
 ```
 
-Đây là **mô hình logic**; implementation phải kiểm tra update count của `INSERT ... ON CONFLICT DO NOTHING`, dùng một transaction thật và cùng database/resource mà projection được cập nhật. Nếu cập nhật projection ở một database khác hoặc gọi HTTP bên ngoài, inbox marker cục bộ **không tự bao trùm side effect đó**.
+This is a **logical pattern**; implementations must check update counts on `INSERT ... ON CONFLICT DO NOTHING`, use a real transaction, and share the same DB/resource as the projection. Updating projections in another DB or calling external HTTP escapes local inbox atomicity.
 
-### 7.2. Test cần gây crash đúng sau side effect
+### 7.2. Tests Must Crash Right After Side Effects
 
 ```text
 Given:
-  event E1 chưa có trong processed_events
+  event E1 not yet in processed_events
   projection.count = 0
 
 When:
-  consumer nhận E1, DB commit marker và count=1
-  kill consumer trước khi ACK broker
-  broker redeliver E1, consumer restart
+  consumer receives E1, DB commits marker and count=1
+  kill consumer before broker ACK
+  broker redelivers E1, consumer restarts
 
 Then:
   projection.count = 1
-  processed_events có đúng một marker (consumer, E1)
-  offset/ACK cuối cùng tiến lên, không mắc kẹt mãi
+  processed_events holds exactly one marker (consumer, E1)
+  offset/ACK eventually advances without getting stuck forever
 ```
 
-Một unit test mock `verify(projectionRepository).increment()` được gọi một lần **không có khả năng tạo broker redelivery** sau crash. Với test phục hồi, cần broker/test harness hoặc một cơ chế giả lập giao lại event đủ trung thực, cộng với database thật để chứng minh atomicity marker–projection.
+A unit test asserting `verify(projectionRepository).increment()` ran once **cannot simulate broker redelivery** post-crash. Recovery tests need a broker/harness or realistic redelivery simulation paired with a real DB proving marker–projection atomicity.
 
-### 7.3. Sự kiện cũ đến sau sự kiện mới
+### 7.3. Old Events Arriving After Newer Events
 
-Chỉ dedup theo event ID không xử lý **out-of-order delivery**:
+Deduplicating by event ID alone fails on **out-of-order delivery**:
 
 ```text
 OrderUpdated(version=8, status=CONFIRMED)
-OrderUpdated(version=7, status=PENDING)   <-- retry đến muộn
+OrderUpdated(version=7, status=PENDING)   <-- late retry
 ```
 
-Nếu consumer viết đè vô điều kiện, trạng thái có thể **đi lùi**. Test phục hồi cần gửi event trùng, đảo thứ tự và trễ, rồi kiểm tra version/generation barrier. Với luồng có yêu cầu strict ordering, cần xác định partition/aggregate key và giao thức bảo đảm thứ tự; không giả định broker toàn cluster giữ thứ tự tuyệt đối.
+Unconditional overwrites let state **regress backward**. Recovery tests must inject duplicate, reordered, and delayed events to verify version/generation barriers. Strict-ordering flows need defined partition/aggregate keys and ordering protocols; never assume cluster-wide brokers preserve global order.
 
-### 7.4. Xóa và tombstone cũng phải chịu được replay
+### 7.4. Deletes and Tombstones Must Also Survive Replays
 
-Nếu `CustomerDeleted(v9)` đã xử lý mà một `CustomerUpdated(v8)` đến từ archive khi replay, consumer không được hồi sinh hồ sơ cũ. Tombstone/version marker phải được giữ đủ lâu so với retention event/replay window và chính sách rebuild.
+If `CustomerDeleted(v9)` was processed and an archived `CustomerUpdated(v8)` replays, consumers must never resurrect the deleted record. Retain tombstones/version markers longer than event retention/replay windows and rebuild policies.
 
-Đây không chỉ là chuyện eventually consistent UI. Nếu hồ sơ đã được xóa theo chính sách dữ liệu, việc replay bản cũ có thể vi phạm nghĩa vụ an toàn dữ liệu. Happy-path “DELETE rồi GET không thấy” không thử được lỗi này.
+This is not merely eventual-UI polish: resurrecting deleted records can violate data-deletion obligations. Happy-path "DELETE then GET returns 404" never catches this.
 
-## 8. Workflow nhiều hệ thống: không tự động có rollback xuyên tài nguyên
+## 8. Multi-System Workflows: No Automatic Cross-Resource Rollback
 
-Một nghiệp vụ thương mại điện tử có thể liên quan:
+An e-commerce transaction can span:
 
 ```text
-Order DB → Inventory DB → Payment provider → Shipping provider
+Order DB -> Inventory DB -> Payment provider -> Shipping provider
 ```
 
-Một `@Transactional` trong Spring thường chỉ quản lý các resource được transaction manager của nó điều phối. Nó **không tự biến** bốn hệ thống thành một transaction ACID duy nhất. Nếu thanh toán thành công nhưng cập nhật shipping thất bại, ứng dụng phải có cách nhìn thấy và phục hồi trạng thái **đang xử lý dở**.
+Spring `@Transactional` manages only resources bound to its transaction manager. It **never turns** four independent systems into one ACID transaction. If payment succeeds yet shipping fails, the application must surface and recover **partially completed** states.
 
-### 8.1. Saga/workflow không phải rollback cơ học
+### 8.1. Sagas/Workflows Are Not Mechanical Rollbacks
 
-Một workflow có thể lưu:
+A workflow can persist:
 
 ```text
 ORDER_CREATED
-  ↓ reserve inventory
+  v reserve inventory
 INVENTORY_RESERVED
-  ↓ request payment với idempotency key ổn định
+  v request payment with stable idempotency key
 PAYMENT_PENDING
-  ↓ payment confirmed
+  v payment confirmed
 PAID
-  ↓ prepare shipping
+  v prepare shipping
 READY_TO_SHIP
 ```
 
-Khi một bước lỗi, workflow có thể:
+When a step fails, the workflow can:
 
-- Retry bước chưa hoàn tất với idempotency key ổn định.
-- Đối chiếu trạng thái từ hệ thống authoritative.
-- Chuyển sang bước bù (*compensation*), ví dụ giải phóng reserved inventory.
-- Yêu cầu xử lý thủ công khi kết quả thanh toán chưa rõ.
+- Retry incomplete steps with stable idempotency keys.
+- Reconcile state from authoritative systems.
+- Run **compensation** steps (e.g., releasing reserved stock).
+- Escalate to manual review when payment state is inconclusive.
 
-**Compensation không phải rollback transaction phân tán.** Hoàn tiền là một giao dịch mới, có thể chậm hoặc lỗi; nó không làm như thể charge ban đầu chưa từng tồn tại. Bằng chứng của workflow gồm **trạng thái bền vững và khả năng resume** sau crash.
+**Compensation is not distributed transaction rollback.** Refunds are brand-new transactions that can lag or fail; they do not erase the initial charge from history. Workflow proof includes **durable state and post-crash resumability**.
 
-### 8.2. Kiểm tra mất ACK từ payment provider
+### 8.2. Testing Lost ACKs From Payment Providers
 
 ```text
 Given:
   payment operation ID=P1
 When:
-  provider đã nhận/áp dụng charge P1
-  API call timeout trước khi ứng dụng nhận kết quả
-  worker restart và retry cùng P1
+  provider accepted/charged P1
+  API call times out before app gets response
+  worker restarts and retries same P1
 Then:
-  không tạo charge nghiệp vụ thứ hai
-  trạng thái payment được đối chiếu
-  order cuối cùng ở state đúng (PAID/NEEDS_REVIEW...)
+  zero duplicate business charges
+  payment state reconciled
+  order ends in right state (PAID/NEEDS_REVIEW...)
 ```
 
-Test này đòi hỏi một **provider sandbox có idempotency contract** hoặc fault stub phản ánh đúng hành vi phía provider, cộng với kiểm tra trạng thái authoritative ở ứng dụng. Mock luôn `thenReturn(success)` chỉ kiểm tra đường thuận lợi.
+This test requires a **provider sandbox honoring idempotency contracts** or a faithful fault stub, paired with checking authoritative app state. Mocking `thenReturn(success)` checks only sunny days.
 
-Nếu provider không hỗ trợ idempotency hoặc query status, hệ thống phải nêu rõ hạn chế và thiết kế manual reconciliation; không thể dùng một UUID phía client để tự bảo đảm exactly-once charge.
+If a provider supports neither idempotency keys nor status queries, document that limit and build manual reconciliation; a client-generated UUID cannot enforce exactly-once charging alone.
 
-### 8.3. Checkpoint và resume của batch
+### 8.3. Batch Checkpoints and Resumability
 
-Một batch import 10.000 bản ghi có thể crash sau khi xử lý 6.000. Nếu restart từ đầu mà không có idempotency, 6.000 bản ghi đầu có thể bị nhân đôi. Nếu tiếp tục từ dòng 6.001 chỉ dựa trên counter trong RAM, mất process sẽ làm mất checkpoint.
+A 10,000-record batch import can crash after 6,000 rows. Restarting from 0 without idempotency duplicates 6,000 records. Continuing from 6,001 using only an in-RAM counter loses progress on process crash.
 
-Một thiết kế tốt cần:
+Sound design requires:
 
-1. **Định danh batch và từng item** ổn định.
-2. Checkpoint bền vững, gồm offset/last-success ID và generation của input.
-3. Quy tắc atomicity giữa xử lý item và đánh dấu item đã xử lý.
-4. Retry/skip các item lỗi theo chính sách, không âm thầm bỏ dữ liệu.
-5. Reconciliation số lượng đầu vào, số thành công, lỗi, trùng và tổng giá trị nghiệp vụ.
+1. Stable **batch and per-item identifiers**.
+2. Durable checkpoints storing offset/last-success ID and input generation.
+3. Atomicity rules pairing item work with marking the item done.
+4. Policy-driven retries/skips for bad items, never silently dropping data.
+5. Reconciliation of input counts, successes, errors, duplicates, and business totals.
 
-**Không đồng nhất `processed_count=6000` với “6000 phần tử đầu đã commit”** nếu worker có thể xử lý song song/out-of-order. Checkpoint phải biểu đạt được tập phần việc hoặc một thứ tự tuyến tính đủ tin cậy.
+**Never equate `processed_count=6000` with "the first 6,000 items committed"** when workers process concurrently/out of order. Checkpoints must capture exact processed sets or a reliable linear order.
 
-## 9. Backup khác restore: có file sao lưu chưa phải bằng chứng khôi phục
+## 9. Backup vs. Restore: Having Backup Files Is Not Recovery Proof
 
-Một hệ thống có thể báo `backup_job_status=SUCCESS` hàng đêm nhưng vẫn không thể restore vì:
+A system can log `backup_job_status=SUCCESS` every night yet fail restoration because:
 
-- Thiếu một phần **incremental backup chain** hoặc WAL archive.
-- Backup lưu cùng failure domain và bị mất theo primary.
-- Khóa giải mã không còn, credential hoặc IAM policy không cho phép đọc.
-- Backup chứa dữ liệu cũ nhưng migration/application mới không tương thích.
-- Chỉ có snapshot của một database trong khi nghiệp vụ cần đồng bộ với broker/object store.
-- Tệp backup lỗi hoặc chỉ được kiểm tra checksum một phần, chưa chạy thử recovery.
-- Restore mất quá nhiều thời gian so với SLO kinh doanh.
+- Missing part of an **incremental backup chain** or WAL archive.
+- Backups live in the same failure domain and died alongside the primary.
+- Decryption keys vanished, or credentials/IAM policies deny read access.
+- Backups contain old schemas incompatible with current migrations/applications.
+- Snapshot covers one DB while business state spans brokers/object stores.
+- Files are corrupt or only partly checksummed, never test-restored.
+- Restore duration blows past business SLOs.
 
-Vì vậy phải phân biệt **backup creation success** với **restore verification success**.
+Always separate **backup creation success** from **restore verification success**.
 
-### 9.1. RPO và RTO là hợp đồng, không phải khẩu hiệu
+### 9.1. RPO and RTO Are Contracts, Not Slogans
 
-**Recovery Point Objective (RPO)**: mức dữ liệu mới nhất được phép mất khi khôi phục từ một sự cố xác định, thường đo bằng khoảng thời gian hoặc phạm vi thao tác đã được phê duyệt.
+**Recovery Point Objective (RPO)**: maximum acceptable data loss measured in time or approved operation scope when recovering from a defined incident.
 
-**Recovery Time Objective (RTO)**: khoảng thời gian mục tiêu để khôi phục dịch vụ tới mức được chấp nhận sau sự cố, bao gồm các bước cần thiết cho tính đúng đắn và khả năng phục vụ.
+**Recovery Time Objective (RTO)**: target elapsed time to restore service to acceptable operational levels after an incident, including correctness and readiness checks.
 
-Ví dụ giả định:
+Hypothetical example:
 
 ```text
-RPO = tối đa 5 phút đối với báo cáo eventual.
-RTO = tối đa 60 phút để API đọc hoạt động lại.
+RPO = max 5 minutes for eventual reporting.
+RTO = max 60 minutes for read API availability.
 ```
 
-Hai con số trên là minh họa **không áp dụng mặc định** cho hệ thống thanh toán hoặc dữ liệu cần zero-data-loss. Một ứng dụng có thể có RPO/RTO khác nhau cho đơn hàng, nhật ký thanh toán, báo cáo và dữ liệu cache.
+These illustrative numbers **never apply by default** to payments or zero-data-loss systems. One app can assign different RPO/RTO values to orders, payment ledgers, reports, and caches.
 
-Đặc biệt, **RPO=0 chỉ đúng trong phạm vi failure model và giao thức xác nhận đã thiết kế**. Không thể tuyên bố không bao giờ mất dữ liệu với một primary và một backup hàng ngày chỉ vì unit tests đã pass.
+Specifically, **RPO=0 holds only within the designed failure model and commit acknowledgment protocol**. Never claim zero data loss with one primary and a daily backup merely because unit tests passed.
 
-### 9.2. Thực nghiệm cần đo RPO/RTO từ sự cố giả lập
+### 9.2. Experiments Must Measure RPO/RTO From Simulated Failures
 
 ```text
-T0: commit các bản ghi có sequence và timestamp kiểm thử.
-T1: xác nhận các write được ứng dụng ACK.
-T2: giả lập mất primary/volume/region theo failure model.
-T3: bắt đầu restore hoặc failover.
-T4: hệ thống phục hồi, qua health check và correctness checks.
+T0: commit test records carrying sequence numbers and timestamps.
+T1: record which writes received application ACKs.
+T2: simulate losing primary/volume/region per failure model.
+T3: initiate restore or failover.
+T4: system recovers, passes health checks and correctness checks.
 
-RTO quan sát: khoảng từ sự cố tới khi dịch vụ đủ điều kiện phục vụ.
-RPO quan sát: tập các write đã xác nhận nhưng thiếu sau recovery,
-              quy đổi ra khoảng mất dữ liệu theo định nghĩa.
+Observed RTO: elapsed time from failure until service qualifies to serve.
+Observed RPO: set of ACKed writes missing post-recovery,
+              converted into loss window per definition.
 ```
 
-Không chỉ đo thời gian database process bật lại. Nếu API vẫn trả trạng thái sai vì cache/replica cũ, chưa replay outbox hoặc chưa xử lý schema mismatch, dịch vụ **chưa đạt trạng thái phục hồi có thể chấp nhận**.
+Measure more than the database process coming back up. If the API serves stale caches/replicas, missed outbox replays, or fails on schema mismatches, the service **has not reached acceptable recovery**.
 
-### 9.3. PostgreSQL WAL, base backup và PITR
+### 9.3. PostgreSQL WAL, Base Backups, and PITR
 
-Trong PostgreSQL, **Write-Ahead Log (WAL)** ghi thông tin phục vụ durability/recovery và physical replication. **Point-in-Time Recovery (PITR)** yêu cầu kết hợp base backup với các WAL segment phù hợp, recovery configuration và target timeline/thời điểm thích hợp.
+In PostgreSQL, the **Write-Ahead Log (WAL)** records changes supporting durability/recovery and physical replication. **Point-in-Time Recovery (PITR)** requires combining base backups with matching WAL segments, recovery config, and target timelines/points.
 
-Happy-path test tạo và đọc hàng không kiểm tra:
+Happy-path row insert/read tests never verify:
 
-- WAL archive có đủ và truy xuất được không.
-- Backup chain có liền mạch không.
-- Recovery có thể tới điểm trước một lệnh xóa nhầm không.
-- Các bảng, index, constraint và dữ liệu có nhất quán sau restore không.
-- Lệnh restore có phá dữ liệu mới hơn hoặc làm mất những transaction đã ACK không.
+- Is the WAL archive complete and accessible?
+- Is the backup chain unbroken?
+- Can recovery stop just before an accidental deletion?
+- Are tables, indexes, constraints, and data consistent post-restore?
+- Could restore overwrite newer data or drop ACKed transactions?
 
-**Không xóa WAL hoặc replication slot bừa bãi để chữa đầy disk**, vì việc đó có thể phá khả năng khôi phục hoặc replication. Nếu WAL retention gây quá tải, phải tìm nguyên nhân như slot/replica bị tụt, archive lỗi hoặc cấu hình retention, rồi xử lý theo runbook.
+**Never delete WAL or drop replication slots recklessly to clear full disks**, as that breaks recovery and replication chains. Investigate root causes—lagging slots/replicas, failing archives, retention configs—and resolve per runbook.
 
-### 9.4. Thử phục hồi từ trước một thao tác xóa dữ liệu
+### 9.4. Testing Restore From Before a Data Deletion
 
-Nếu dữ liệu cá nhân đã bị xóa tại T2 mà restore từ backup T1, bản sao trước T2 có thể **hồi sinh** thông tin. Cần deletion ledger hoặc cơ chế replay độc lập với restore point, cô lập môi trường phục hồi và áp dụng lại những yêu cầu xóa trước khi mở truy cập.
+If personal data was deleted at T2 and you restore from a T1 backup, pre-T2 data can **resurrect**. Maintain a deletion ledger or replay log independent of restore points, isolate restored environments, and reapply deletion requests before opening traffic.
 
-Test restore cần xác minh không chỉ “đủ row”, mà còn **không tái xuất dữ liệu phải xóa**, quyền truy cập, mã hóa và retention phù hợp với chính sách.
+Restore tests must assert not only "expected row count present", but also **no purged data reappeared**, plus intact permissions, encryption, and retention compliance.
 
-## 10. Khôi phục sau database failover và replication lag
+## 10. Recovering From Database Failover and Replication Lag
 
-Một hệ thống có read replicas hoặc nhiều region có thể đưa traffic tới node mới sau khi primary lỗi. Nhưng **failover không đồng nghĩa tự động bảo toàn mọi write đã ACK**, nếu kiến trúc replication có khoảng bất đồng bộ và hợp đồng chưa yêu cầu chờ đủ mức xác nhận bền vững.
+Systems with read replicas or multi-region deployments can reroute traffic after primary loss. Yet **failover does not automatically preserve every ACKed write** if replication includes asynchronous gaps and contracts did not require waiting for durable remote confirmation.
 
-### 10.1. Phân biệt các mốc ghi
+### 10.1. Distinguish Write Milestones
 
 ```text
 Client                  Primary                 Replica
    | INSERT               |                       |
    |--------------------->|                       |
    |                      | WAL/local commit      |
-   |<--- COMMIT ACK -------|                       |
+   |<--- COMMIT ACK ------|                       |
    |                      |-- WAL streaming ----->|
    |                      |                       | replay/apply
 ```
 
-Nếu primary trả ACK trước khi replica nhận/replay được thay đổi, một lần failover rất sớm có thể khiến replica mới không có write đó, tùy sản phẩm, replication mode và quy trình chọn primary. **Không suy rằng có replica đồng nghĩa dữ liệu đã ACK luôn tồn tại trên replica.**
+If the primary ACKs before the replica receives/replays the change, an early failover can promote a replica missing that write, depending on product, replication mode, and promotion rules. **Never assume having a replica guarantees ACKed writes exist on replicas.**
 
-Các trạng thái thường cần phân biệt:
+Stages to distinguish:
 
-- **Sent:** primary đã gửi thay đổi.
-- **Written/flushed:** replica đã nhận/lưu tới một mốc trong WAL theo cơ chế cụ thể.
-- **Replayed/applied:** replica đã áp dụng thay đổi và có khả năng phục vụ kết quả theo quy tắc snapshot.
-- **Client-visible:** ứng dụng có thể đọc từ node đó với yêu cầu consistency cụ thể.
+- **Sent:** primary transmitted the change.
+- **Written/flushed:** replica received/persisted up to a WAL position per protocol.
+- **Replayed/applied:** replica applied the change and can serve results per snapshot rules.
+- **Client-visible:** applications reading that node observe it under their consistency requirements.
 
-Các tên metric và yêu cầu ACK phụ thuộc cấu hình PostgreSQL hoặc database khác; không lấy một chỉ số lag duy nhất để đại diện cho mọi mốc.
+Exact metric names and ACK modes depend on PostgreSQL or other DB setups; no single lag number represents all milestones.
 
-### 10.2. Test read-your-writes và failover
+### 10.2. Testing Read-Your-Writes and Failover
 
-Một bài thử có kiểm soát:
+Controlled test case:
 
 ```text
 Given:
-  key K có value=v1 ở primary và replica
+  key K has value=v1 on primary and replica
 When:
-  client ghi K=v2, nhận ACK
-  cố tình làm replica lag hoặc failover theo điều kiện test
-  client đọc K từ đường được định tuyến sau failover
+  client writes K=v2, receives ACK
+  deliberately induce replica lag or failover per test setup
+  client reads K via post-failover read routing
 Then:
-  kết quả phải thỏa hợp đồng read consistency/RPO đã công bố
-  nếu không thể thỏa, API trả lỗi/trạng thái tạm thời phù hợp
-  không âm thầm nói đã đọc bản mới nhất khi chỉ có v1
+  result honors published read consistency / RPO contract
+  if unable to satisfy, API returns appropriate error/temporary status
+  never silently claims latest read while returning v1
 ```
 
-Với sản phẩm yêu cầu read-your-writes, có thể dùng version/token hoặc đọc authoritative source. Với hệ thống cho phép eventual consistency, test đo **thời gian hội tụ** và giới hạn stale phù hợp, không kỳ vọng mọi replica luôn phản ánh write ngay tức thì.
+For products promising read-your-writes, use version/LSN tokens or authoritative primary reads. For eventual-consistency systems, measure **convergence time** and stale bounds rather than expecting instant replica visibility.
 
-### 10.3. Fencing để tránh hai primary cùng chấp nhận ghi
+### 10.3. Fencing to Prevent Two Primaries Accepting Writes
 
-Một bài kiểm thử failover phải kiểm tra khả năng **split-brain** hoặc stale leader tiếp tục ghi khi network partition xảy ra. Chỉ có health check “new primary trả 200” là chưa đủ:
+Failover tests must verify defense against **split-brain** or stale leaders accepting writes across network partitions. Checking "new primary returns 200" is nowhere near enough:
 
-- Primary cũ đã bị từ chối/fenced hay chưa?
-- Routing của client và worker có được cập nhật thống nhất không?
-- Hai node có thể cùng báo ghi thành công trong cửa sổ chuyển đổi không?
-- Sau khi mạng nối lại, hệ thống phân xử log/transaction và dữ liệu ở hai nhánh thế nào?
+- Was the old primary rejected/fenced?
+- Did client and worker routing update consistently?
+- Can two nodes both acknowledge writes during the switchover window?
+- Once connectivity heals, how do logs/transactions and split branches resolve?
 
-Khả năng tránh split-brain phụ thuộc DB/HA orchestration và failure model. Không tự viết một cơ chế leader election bằng cách chỉ lưu `is_primary=true` trong cache nếu không có consensus/fencing và quy tắc ownership đúng.
+Split-brain prevention depends on DB/HA orchestration and the failure model. Never invent leader election by caching `is_primary=true` without proper consensus/fencing and ownership rules.
 
-### 10.4. Backup khác replication
+### 10.4. Backups Differ From Replication
 
-Replication có thể truyền **lỗi logic** như `DELETE FROM orders` hoặc migration sai sang replica rất nhanh. Một replica không tự thay thế **backup lịch sử** hoặc PITR để phục hồi trước thao tác sai. Ngược lại, backup hàng ngày không thay thế failover nhanh khi primary mất.
+Replication propagates **logic errors** like `DELETE FROM orders` or bad migrations onto replicas very fast. Replicas never replace **historical backups** or PITR for rolling back mistakes. Conversely, daily backups never replace fast failover on primary hardware death.
 
-Một chiến lược recovery cần kiểm tra riêng **high availability** (giảm thời gian gián đoạn), **durability** (mất dữ liệu trong phạm vi nào) và **backup/restore** (quay về điểm hợp lệ). Không vì một thành phần tồn tại mà giả định hai thành phần còn lại đã được bảo đảm.
+Recovery strategies must independently test **high availability** (minimizing downtime), **durability** (bounded data loss), and **backup/restore** (returning to valid past points). Never assume having one covers the other two.
 
-## 11. Schema migration hỏng: rollback ứng dụng có thể không đủ
+## 11. Broken Schema Migrations: App Rollback May Not Suffice
 
-Một happy-path CI thường kiểm tra migration chạy được trên database rỗng. Production lại có hàng triệu dòng, truy vấn đang hoạt động và dữ liệu theo nhiều version ứng dụng.
+Happy-path CI typically tests migrations on empty databases. Production holds millions of rows, live queries, and concurrent app versions.
 
-Ví dụ thay `full_name` thành `given_name`/`family_name`. Một migration trực tiếp:
+Suppose changing `full_name` to `given_name`/`family_name`. Direct migration:
 
 ```sql
 ALTER TABLE customers DROP COLUMN full_name;
 ```
 
-có thể khiến những instance ứng dụng chưa được deploy mới tiếp tục query cột cũ và lỗi, thậm chí làm mất dữ liệu chưa được backfill đúng. **Rollback ứng dụng bằng cách deploy lại phiên bản cũ không tự khôi phục cột đã drop hoặc dữ liệu đã biến đổi.**
+breaks remaining old app pods querying the old column and can lose unbackfilled data. **Rolling back the app by redeploying the older binary does not recreate dropped columns or revert transformed data.**
 
-### 11.1. Expand–migrate–contract
+### 11.1. Expand–Migrate–Contract
 
-Một chiến lược giảm rủi ro có nhiều pha:
+Phased risk-reduction strategy:
 
 ```text
 Phase A — EXPAND
-  Thêm cột/schema mới tương thích với ứng dụng cũ.
-  Deploy code có thể đọc/ghi theo ranh giới chuyển đổi.
+  Add new columns/schemas compatible with legacy apps.
+  Deploy code capable of reading/writing across transition boundaries.
 
 Phase B — MIGRATE
-  Backfill có checkpoint theo batch.
-  Quan sát lỗi, tiến độ và đối chiếu dữ liệu.
-  Cập nhật read path/owner theo version.
+  Backfill in checkpointed batches.
+  Monitor errors, progress, and reconcile data.
+  Switch read paths/ownership per version.
 
 Phase C — CONTRACT
-  Chỉ xóa cấu trúc cũ khi toàn bộ writer/reader liên quan đã chuyển.
-  Chuẩn bị dữ liệu/backup và khả năng phục hồi nếu cần.
+  Drop legacy structures only once all writers/readers have migrated.
+  Prepare backups and recovery paths as needed.
 ```
 
-Thiết kế dual-write nếu được sử dụng phải giải quyết thứ tự, idempotency và dữ liệu lệch, không tự đảm bảo hai cột luôn đồng bộ khi một bước ghi lỗi. **Việc tách thành pha không thay thế test ngược/xuôi compatibility** giữa những phiên bản ứng dụng còn chạy.
+Dual-writing, when used, must handle ordering, idempotency, and drift—it does not guarantee columns stay synced if one write fails. **Phasing does not replace backward/forward compatibility tests** across live app versions.
 
-### 11.2. Những kịch bản migration cần thử
+### 11.2. Migration Scenarios to Test
 
-| Kịch bản | Hành động test | Bất biến cần kiểm tra |
+| Scenario | Test Action | Invariant to Verify |
 | --- | --- | --- |
-| Migration bắt đầu rồi lỗi | Inject lỗi giữa các bước hoặc batch | Schema/data ở trạng thái có thể retry/recover |
-| App cũ và app mới chạy đồng thời | Chạy cả hai version trong giai đoạn rolling deploy | Không lỗi đọc/ghi vì cột thiếu |
-| Backfill restart | Kill worker sau checkpoint | Không mất/nhân đôi dữ liệu, tiến độ đi tiếp |
-| DDL chờ lock | Có transaction đang giữ lock, chạy migration | Timeout/abort đúng runbook, không làm treo traffic lâu |
-| Rollback application | Deploy lại code cũ trên schema mở rộng | Code cũ còn hoạt động trong giai đoạn rollback được hứa |
-| Hủy bỏ cấu trúc cũ | Chạy bước contract khi còn reader cũ (test) | Phát hiện dependency, không drop sớm |
-| Restore backup cũ | Restore schema/data rồi chạy migration tương thích | Dữ liệu trở về trạng thái phục vụ được |
+| Migration starts then fails | Inject failure mid-step or mid-batch | Schema/data remain safely retryable/recoverable |
+| Old and new apps coexist | Run both versions during rolling deploy | Zero read/write errors from missing columns |
+| Backfill restart | Kill worker after checkpoint | Zero lost/duplicated rows; progress resumes |
+| DDL waiting on lock | Hold active lock while starting migration | Times out/aborts per runbook without hanging traffic |
+| Application rollback | Redeploy old binary on expanded schema | Old code works cleanly during promised rollback window |
+| Dropping legacy structure | Run contract while old reader remains (test) | Dependency detected; never dropped prematurely |
+| Restore old backup | Restore schema/data then run compatible migrations | Data returns to healthy servable state |
 
-Không phải mọi câu DDL đều có cùng transactional behavior trên mọi DB; PostgreSQL hỗ trợ transaction cho nhiều thao tác DDL, nhưng có lệnh/chế độ thao tác hoặc công cụ migration cần quy trình riêng. Phải kiểm tra version và cách tool quản lý transaction, **không suy mọi migration đều tự rollback**.
+Not all DDL statements share identical transactional behavior across DBs; PostgreSQL supports transactional DDL for many operations, while specific commands/modes or migration tools require separate workflows. Verify tool versions and transaction behavior; **never assume every migration auto-rolls back**.
 
-### 11.3. Phục hồi dữ liệu bị backfill sai
+### 11.3. Recovering From Bad Data Backfills
 
-Nếu một script cập nhật nhầm `tenant_id` hoặc chuẩn hóa sai trường email của hàng triệu bản ghi, rollback binary app không đảo ngược dữ liệu. Cần có:
+If a migration script corrupts `tenant_id` or mangles emails across millions of rows, rolling back app binaries changes no data. You need:
 
-- Checkpoint và validation dựa trên tập dữ liệu đại diện.
-- Backup/PITR hoặc dữ liệu đối soát đủ để sửa sai.
-- Query kiểm tra số hàng/aggregate/invariant trước và sau.
-- Khả năng dừng/retry batch với idempotent semantics.
-- Kế hoạch repair khi chỉ một phần batch đã commit.
+- Checkpoints and validation on representative datasets.
+- Backups/PITR or reconciliation sources sufficient to repair.
+- Before/after row-count, aggregate, and invariant queries.
+- Idempotent batch stop/retry controls.
+- Repair plans for partially committed batches.
 
-Test một migration trên database trống không thể chứng minh những thuộc tính này. Recovery drill nên tạo **dữ liệu có chủ ý gây lỗi** trong môi trường test, thực thi migration và đối chiếu trạng thái sau từng pha.
+Running migrations on an empty DB proves none of these. Recovery drills should seed **deliberately tricky test data**, run the migration, and verify state after each phase.
 
-## 12. Cache, search và read model: hệ thống phục hồi nhưng dữ liệu vẫn sai
+## 12. Caches, Search, and Read Models: System Recovers Yet Data Stays Wrong
 
-Database primary có thể khôi phục thành công, trong khi cache hoặc search index vẫn chứa snapshot từ trước sự cố. Nếu client được định tuyến tới những bản sao ấy, họ có thể thấy trạng thái không đúng như kỳ vọng.
+The primary DB may recover cleanly while caches or search indexes still serve pre-incident snapshots. Routing clients there exposes stale or wrong states.
 
-### 12.1. Cache stale-fill sau commit
+### 12.1. Stale Cache-Fill After Commit
 
 ```text
-Reader A: cache MISS, SELECT DB lấy order version=7.
-Writer B: COMMIT order version=8 và invalidate cache.
-Reader A: cache PUT version=7 SAU invalidate.
+Reader A: cache MISS, SELECT DB gets order version=7.
+Writer B: COMMIT order version=8 and invalidates cache.
+Reader A: cache PUT version=7 AFTER invalidation.
 Reader C: cache HIT version=7.
 ```
 
-Happy-path “UPDATE rồi GET thấy v8” có thể pass nếu test không tạo đúng lịch chạy. Phải đặt test barrier sau SELECT của Reader A và trước cache PUT, rồi chạy Writer B và xác minh **version barrier, CAS cache hoặc TTL/repair contract** ngăn stale vượt mức cho phép.
+Happy-path "UPDATE then GET sees v8" passes unless tests force this exact interleaving. Put a barrier after Reader A's `SELECT` and before `PUT`, run Writer B, and verify **version barriers, CAS caches, or TTL/repair contracts** block unbounded staleness.
 
-### 12.2. Rebuild search từ snapshot cũ
+### 12.2. Rebuilding Search From an Old Snapshot
 
-Một quá trình recovery có thể rebuild search từ DB snapshot T1, trong khi primary đã có cập nhật T2:
+A recovery job may rebuild search from DB snapshot T1 while primary already moved to T2:
 
 ```text
-T1: snapshot orders chứa order-101 status=PENDING
+T1: orders snapshot holds order-101 status=PENDING
 T2: DB status=SHIPPED, event v8
-T3: Reindex từ T1
-T4: Search trả PENDING nếu không replay thay đổi v8
+T3: Reindex from T1
+T4: Search returns PENDING unless v8 changes replay
 ```
 
-Test cần biết:
+Tests must verify:
 
-- Snapshot và CDC/event log được đồng bộ theo **mốc offset/LSN** nào?
-- Reindexer có replay các thay đổi đến sau snapshot không?
-- Event được xử lý idempotent, có version không?
-- Index mới chỉ được đưa lên phục vụ khi đã bắt kịp mốc yêu cầu chưa?
-- Nếu offset/cursor bị mất sau crash, có cơ chế replay/đối chiếu không?
+- Which **offset/LSN** synchronizes snapshot and CDC/event log?
+- Does the reindexer replay mutations arriving after the snapshot?
+- Are events idempotent and version-checked?
+- Does the new index take traffic only after catching up to the required mark?
+- If offsets/cursors are lost in a crash, can it replay/reconcile cleanly?
 
-Một HTTP 200 từ lệnh reindex hoặc chỉ số “document count bằng nhau” chưa chứng minh trạng thái field và version đúng.
+An HTTP 200 from reindexing or matching "document counts" never proves field states and versions are accurate.
 
-### 12.3. Khi recovery tự tạo thêm dữ liệu trùng
+### 12.3. Recovery Creating Duplicate Data
 
-Một outbox hoặc CDC consumer có thể được khởi động lại từ checkpoint cũ và replay hàng nghìn event. Nếu read model áp dụng `UPDATE count=count+1` không có dedup, số liệu sẽ tăng sai dù DB primary chưa từng sai.
+An outbox or CDC consumer restarting from an old checkpoint can replay thousands of events. If read models run unguarded `UPDATE count=count+1`, metrics inflate even when the primary DB stayed accurate.
 
-Test sau recovery cần so sánh **projection với nguồn authoritative** bằng reconciliation hoặc bất biến định lượng; không chỉ kiểm tra broker queue đã hết backlog.
+Post-recovery tests must compare **projections against authoritative sources** using reconciliation or quantitative invariants, not merely checking that queue backlogs hit zero.
 
-### 12.4. Các hệ thống không cùng restore point
+### 12.4. Systems at Mismatched Restore Points
 
-Một hệ thống có DB primary ở T2, object storage ở T1 và search index ở T3 có thể phục vụ dữ liệu không nhất quán. Nếu một invoice record tồn tại nhưng file PDF chưa được restore, API không thể giả vờ tất cả tài nguyên đã sẵn sàng.
+Primary DB at T2, object storage at T1, and search index at T3 yield inconsistent states. If an invoice record exists yet its PDF file was not restored, the API cannot pretend everything is healthy.
 
-Đối với multi-resource recovery, cần:
+For multi-resource recovery:
 
-1. Manifest các resource/phụ thuộc cần phục hồi.
-2. Mốc và generation của nguồn dữ liệu authoritative.
-3. Quy tắc rebuild/repair từng read model.
-4. Trạng thái API trong giai đoạn thiếu phụ thuộc (degraded/read-only/blocked).
-5. Acceptance criteria trước khi mở đầy đủ traffic.
+1. Maintain a manifest of dependent resources to restore.
+2. Track restore timestamps/generations of authoritative sources.
+3. Define rebuild/repair rules per read model.
+4. Define API states while dependencies lag (degraded/read-only/blocked).
+5. Enforce acceptance criteria before opening full traffic.
 
-**“DB health check xanh” không có nghĩa toàn bộ dữ liệu nghiệp vụ đã khôi phục đúng** khi các dependency còn thiếu hoặc đang lệch.
+**"DB health check green" never means all business data recovered properly** when dependent systems are missing or out of sync.
 
-## 13. Xây test pyramid có một tầng riêng cho recovery
+## 13. Building a Test Pyramid With a Dedicated Recovery Layer
 
-Không cần mọi unit test đều khởi tạo database và giả lập lỗi mạng. Mục tiêu là đặt **mỗi tính chất vào đúng tầng có khả năng quan sát**.
+Not every unit test needs a real database and network fault injection. Place **each property at the layer able to observe it**.
 
-| Tầng | Công cụ/nguồn dữ liệu có thể dùng | Bằng chứng phù hợp | Giới hạn |
+| Layer | Tools / Sources | Suitable Evidence | Limitations |
 | --- | --- | --- | --- |
-| Unit với mock/fake | JUnit, Mockito, fake clock/repository | Business rules, retry policy, error mapping, state machine transitions | Không có commit/lock/storage/driver thật |
-| Repository integration | PostgreSQL test, JDBC/JPA, migrations | Constraint, SQL, mapping, rollback/commit, generated values | Không tự kiểm tra crash/failover toàn hệ thống |
-| Concurrency integration | Nhiều connection/transaction, barrier | Lost update, unique race, deadlock, isolation, CAS | Chỉ các lịch chạy đã tạo |
-| Component fault test | DB + worker/broker/cache thật hoặc faithful test double | Lost ACK, crash windows, outbox replay, idempotency | Có thể thiếu topology/sự cố cấp vùng |
-| Recovery/DR drill | Backup, WAL/archive, restore target, failover rehearsal | RPO/RTO quan sát, restore correctness, replay deletion | Tốn chi phí; chưa chứng minh mọi failure mode |
-| Production canary/monitoring | Metric, log, trace, synthetic operations | Phát hiện lệch và thời gian phục hồi trong vận hành | Không nên chủ động gây lỗi phá hủy trên production |
+| Unit w/ mocks/fakes | JUnit, Mockito, fake clocks/repos | Business rules, retry policies, error mapping, state transitions | No real commits, locks, storage, or drivers |
+| Repository integration | Test PostgreSQL, JDBC/JPA, migrations | Constraints, SQL, mappings, rollback/commit, generated values | Does not test whole-system crashes/failovers |
+| Concurrency integration | Multiple connections/txs, barriers | Lost updates, unique races, deadlocks, isolation, CAS | Covers only tested interleavings |
+| Component fault tests | Real DB + workers/brokers/caches or faithful doubles | Lost ACKs, crash windows, outbox replays, idempotency | May miss regional topologies/faults |
+| Recovery/DR drills | Backups, WAL/archives, restore targets, failover rehearsals | Observed RPO/RTO, restore correctness, deletion replays | Expensive; cannot prove every failure mode |
+| Production canary/monitoring | Metrics, logs, traces, synthetic probes | Detects drift and real recovery times in ops | Never run destructive fault tests in prod |
 
-Một chiến lược thực dụng:
+Pragmatic cadence:
 
 ```text
-Mỗi commit:
-  unit tests + repository integration nhanh.
+Every commit:
+  unit tests + fast repository integration tests.
 
-Mỗi thay đổi transaction/adapter:
-  concurrency và lỗi tại commit/retry boundary.
+Every transaction/adapter change:
+  concurrency and commit/retry-boundary fault tests.
 
-Mỗi thay đổi outbox/worker/migration:
+Every outbox/worker/migration change:
   fault-injection & resume/replay tests.
 
-Định kỳ và trước release rủi ro cao:
-  backup restore drill + failover + reconciliation.
+Periodically and before high-risk releases:
+  backup restore drills + failover + reconciliation.
 ```
 
-Đây là lịch gợi ý cần điều chỉnh theo rủi ro và khả năng CI. Điểm cốt lõi không phải số lượng test, mà là **một lỗi có hậu quả nghiêm trọng phải có bài thử hoặc bằng chứng quản trị tương ứng**.
+Adjust cadence to risk and CI capacity. What matters is not raw test count, but that **every high-consequence failure mode has matching tests or operational verification**.
 
-### 13.1. Ma trận sự cố tối thiểu cho một nghiệp vụ tạo đơn
+### 13.1. Minimum Fault Matrix for Order Creation
 
-| Vị trí gây lỗi | Tác động mong đợi | Oracle xác minh |
+| Fault Location | Expected Effect | Verification Oracle |
 | --- | --- | --- |
-| Trước `BEGIN` | Không có gì được ghi | Không có order/request marker mới |
-| Sau `UPDATE inventory`, trước `INSERT order` | Rollback toàn transaction | Inventory không đổi; không có order/outbox |
-| Sau `INSERT order`, trước `COMMIT` | Rollback khi transaction mất kết nối/crash | Không có partial state được commit |
-| Sau `COMMIT`, trước HTTP ACK | Retry trả cùng kết quả | Một đơn và một lần trừ tồn kho |
-| Sau `COMMIT`, trước outbox publish | Worker resume gửi intent | Không mất event |
-| Sau broker ACK, trước mark sent | Có thể publish trùng | Consumer không gây side effect trùng |
-| Sau consumer DB commit, trước broker ACK | Broker redelivery | Projection/ledger vẫn đúng một logical operation |
-| Sau cache invalidation, trước stale load PUT | Có thể nạp bản cũ lại | Version barrier hoặc freshness contract được giữ |
-| Trong DB failover | Connection lỗi/chuyển node | Outcome và RPO theo hợp đồng, không split-brain |
-| Trong restore snapshot cũ | State quay về mốc cũ | Khôi phục/reconcile đúng mất dữ liệu cho phép |
+| Before `BEGIN` | Nothing written | No new order or request marker |
+| After `UPDATE inventory`, before `INSERT order` | Whole transaction rolls back | Inventory unchanged; no order/outbox |
+| After `INSERT order`, before `COMMIT` | Rolls back on disconnect/crash | Zero partial state committed |
+| After `COMMIT`, before HTTP ACK | Retry returns identical outcome | One order and one stock decrement |
+| After `COMMIT`, before outbox publish | Worker resumes sending intent | Zero lost events |
+| After broker ACK, before mark sent | May republish | Consumer prevents duplicate side effects |
+| After consumer DB commit, before broker ACK | Broker redelivers | Projection/ledger reflects one logical op |
+| After cache invalidation, before stale load `PUT` | Stale fill attempted | Version barrier or freshness contract holds |
+| During DB failover | Connections fail/switch nodes | Outcome & RPO match contract, no split-brain |
+| During old snapshot restore | State rewinds | Allowed loss reconciled properly |
 
-Một bài test chỉ xác nhận **“HTTP 201, SELECT orders trả hàng”** bao phủ đúng một ô của bảng. Không phải tất cả các ô phải chạy trong mọi pipeline, nhưng **mỗi ô phải có owner và cơ chế xác minh rõ**.
+A test checking only **"HTTP 201, SELECT orders returns row"** covers exactly one cell of this matrix. Not every cell must run on every commit, yet **every cell needs a clear owner and verification path**.
 
-## 14. Testcontainers và database thật: thiết kế phép thử rollback
+## 14. Testcontainers and Real Databases: Designing Rollback Tests
 
-Các đoạn Java sau chỉ minh họa JUnit 5, JDBC và một PostgreSQL container dùng cho integration testing; import, dependencies, cấu hình container runtime và migration setup phụ thuộc dự án.
+These Java snippets illustrate JUnit 5, JDBC, and a PostgreSQL container for integration tests; imports, dependencies, container runtime setup, and migration wiring depend on your project.
 
 ```java
 @Testcontainers
@@ -970,11 +970,11 @@ class TransactionRecoveryIT {
 }
 ```
 
-Container đang chạy PostgreSQL thật, nhưng **chưa có schema** trong ví dụ. Trong ứng dụng thật, cần tạo schema qua cùng migration với production, kèm constraint/trigger phù hợp và fixture riêng. Không xem một container trống với hai bảng tự tạo là bản sao hoàn chỉnh của topology production.
+The container runs real PostgreSQL, yet **has no schema** in this snippet. Real apps should apply production migrations, constraints/triggers, and fixtures. Never mistake an empty container with two handwritten tables for production topology.
 
-### 14.1. Dùng lỗi có chủ ý để quan sát rollback thật
+### 14.1. Intentional Errors to Observe Real Rollbacks
 
-Giả sử bảng `accounts(id PRIMARY KEY, balance NUMERIC(18,2) NOT NULL CHECK(balance >= 0))`. Một transaction test:
+Assume `accounts(id PRIMARY KEY, balance NUMERIC(18,2) NOT NULL CHECK(balance >= 0))`. Test transaction:
 
 ```java
 void transferThenFail(Connection c) throws SQLException {
@@ -993,7 +993,7 @@ void transferThenFail(Connection c) throws SQLException {
 
 @Test
 void rollsBackAfterFirstWrite() throws Exception {
-    // Fixture: A=100, B=50 đã COMMIT từ trước.
+    // Fixture: A=100, B=50 previously COMMITted.
     try (Connection c = connect()) {
         c.setAutoCommit(false);
         try {
@@ -1004,16 +1004,16 @@ void rollsBackAfterFirstWrite() throws Exception {
         }
     }
 
-    // Một connection MỚI đọc lại A=100, B=50 và ledger/outbox.
-    // Assertions phải thực hiện ở đây, không trên object Java chưa commit.
+    // A NEW connection reads A=100, B=50 and ledger/outbox.
+    // Assertions belong here, not on uncommitted Java objects.
 }
 ```
 
-Đây là **khung test chưa hoàn chỉnh** vì không chứa setup/assertion/DDL; nó minh họa nơi đặt fault hook và rollback. Test cần chạy với repository/service thật khi kiểm tra transaction manager và connection ownership; một test JDBC trực tiếp không chứng minh tất cả method Spring dùng cùng connection.
+This **incomplete test skeleton** omits setup/assertions/DDL; it shows where fault hooks and rollbacks sit. Run against real repositories/services when testing transaction managers and connection ownership; raw JDBC tests alone do not prove Spring methods share the right connection.
 
-### 14.2. Inject ở nhiều mốc, không chỉ ném exception đầu method
+### 14.2. Inject at Multiple Points, Not Just Method Entry
 
-Giả sử ứng dụng có hook chỉ tồn tại trong test:
+Suppose the app provides test-scoped hooks:
 
 ```java
 public interface FailurePoint {
@@ -1026,7 +1026,7 @@ public final class NoFailure implements FailurePoint {
 }
 ```
 
-Trong code nghiệp vụ/test harness:
+Inside business/test-harness code:
 
 ```text
 checkpoint "after-inventory-update"
@@ -1036,150 +1036,150 @@ checkpoint "after-commit-before-response"
 checkpoint "after-publish-before-mark-sent"
 ```
 
-Một failure point **được đặt ở đúng ranh giới** cho phép test tạo những lịch chạy hiếm mà random kill khó tái hiện. Nhưng phải phân biệt **throw exception trong JVM** với **process crash thật**:
+Well-placed **failure points** reproduce rare schedules random kills miss. Yet distinguish **throwing in-JVM exceptions** from **real process crashes**:
 
-- `throw` có thể được transaction manager bắt và rollback bình thường.
-- `System.exit`/kill process khiến application không có cơ hội chạy `finally`, callback hoặc cleanup.
-- Mất network không đồng nghĩa kill DB; DB có thể tiếp tục commit.
-- Mất đĩa/node/region là loại lỗi khác hẳn lỗi thread hoặc network.
+- `throw` can be caught and cleanly rolled back by transaction managers.
+- `System.exit`/SIGKILL denies `finally` blocks, callbacks, and cleanup.
+- Network drops do not kill the DB; the DB can finish committing.
+- Disk/node/region loss is fundamentally different from thread or network errors.
 
-Những phép thử khác nhau bổ sung cho nhau; **một fake exception không thể đại diện cho mọi sự cố**.
+Different tests complement each other; **a single fake exception never represents all failures**.
 
-### 14.3. Nên thử test nhiều connection khi có concurrency invariant
+### 14.3. Use Multiple Connections for Concurrency Invariants
 
-Một bài test “không bán quá tồn kho” cần hai connection/transaction độc lập:
+"Never oversell" tests need two independent connections/transactions:
 
 ```text
 Setup: inventory.available = 10, COMMIT.
 
-Worker A: đọc available=10; barrier trước write.
-Worker B: đọc available=10; barrier trước write.
+Worker A: reads available=10; barrier before write.
+Worker B: reads available=10; barrier before write.
 
-Barrier mở:
-  cả A và B cùng reserve quantity=6.
+Barrier opens:
+  both A and B attempt reserve quantity=6.
 
-Assert sau mọi transaction kết thúc:
-  chỉ một reserve thành công.
+Assert after all transactions complete:
+  only one reserve succeeds.
   inventory.available = 4.
-  không có hai order đều ở trạng thái RESERVED.
+  never two orders both in RESERVED state.
 ```
 
-Trong PostgreSQL, một conditional `UPDATE ... SET available=available-6 WHERE available>=6` cùng affected row check có thể bảo vệ invariant ở hàng đó. Test phải thực sự chạy adapter này, không mock `reserve` luôn trả success.
+In PostgreSQL, conditional `UPDATE ... SET available=available-6 WHERE available>=6` with affected-row checks guards that row invariant. Tests must run the real adapter rather than mocking `reserve` to return success.
 
-**Lưu ý về test barrier:** đặt barrier trước câu SQL có thể bị block. Nếu một worker đang chờ row lock **trước khi đạt barrier**, test có thể tự tạo deadlock. Mỗi future/barrier/statement cần timeout và cleanup, không dùng vô hạn `Thread.sleep()`.
+**Barrier caveat:** placing a barrier before a SQL call that can block risks deadlocking the test if one worker waits on a row lock **before reaching the barrier**. Add timeouts and cleanup on every future/barrier/statement instead of unbounded `Thread.sleep()`.
 
-### 14.4. Dùng Testcontainers đúng mức
+### 14.4. Use Testcontainers Within Its Limits
 
-Testcontainers có thể kiểm tra JDBC/schema/commit/rollback với PostgreSQL thật và một số lỗi lifecycle. Nhưng nó **không tự tái hiện**:
+Testcontainers validates JDBC/schemas/commits/rollbacks against real PostgreSQL and some lifecycle faults. Yet it **does not reproduce**:
 
-- Lưu trữ nhiều vùng với replication lag thực.
-- Tham số durability/failover giống managed DB của production.
-- Khôi phục backup dài hạn từ một môi trường cloud khác.
-- Độ trễ và topology mạng cùng workload thực tế.
-- Mọi tình huống disk corruption hoặc split-brain.
+- Multi-region storage with real replication lag.
+- Production managed-DB durability/failover parameters.
+- Long-term backup restores across cloud environments.
+- Production network latency, topology, and real load.
+- Disk corruption or split-brain scenarios.
 
-Những điểm này phải có **recovery drill/chaos test riêng trong môi trường được cô lập**, hoặc bằng chứng từ provider và cấu hình cụ thể. Tránh gọi một test container restart là “DR tested” nếu mục tiêu là mất cả region.
+Those require **isolated recovery drills/chaos tests**, or verified evidence from provider configuration. Never call a container restart "DR tested" if the requirement covers losing a region.
 
-## 15. Chaos/fault injection: kiểm tra kết quả, không chỉ khả năng khởi động lại
+## 15. Chaos / Fault Injection: Verify Outcomes, Not Mere Restarts
 
-Một thử nghiệm chaos có giá trị cần trả lời: **sự cố nào được tạo**, **thao tác nào đang diễn ra**, **trạng thái sau phục hồi có đúng không**, và **thời gian/dữ liệu mất có nằm trong giới hạn đã cam kết không**.
+A worthwhile chaos test answers: **which fault was injected**, **what work was in-flight**, **was post-recovery state accurate**, and **did duration/data loss stay within bounds**.
 
-### 15.1. Quy trình thực nghiệm có kiểm soát
+### 15.1. Controlled Experiment Procedure
 
-1. Dùng môi trường **test/staging riêng**, dữ liệu giả có thể đối chiếu, không lấy database production làm mục tiêu ngắt phá hủy.
-2. Xác định failure model, ví dụ mất ứng dụng, mất broker, mất primary hoặc mất kết nối trong một khoảng thời gian.
-3. Chuẩn bị **write probe** với request ID/sequence tăng, ghi nhận những thao tác đã được ACK.
-4. Cài đặt fault injection có mốc xác định, không chỉ kill ngẫu nhiên.
-5. Kích hoạt sự cố trong lúc workload chạy và ghi lại timeline.
-6. Khôi phục theo runbook thực tế, **không sửa dữ liệu bằng tay ngoài quy trình** trừ khi muốn test manual recovery.
-7. Đọc DB từ nguồn authoritative, đối chiếu outbox/broker/consumer và các bất biến domain.
-8. Đo RPO/RTO, duplicate, lost events, stuck states và số trường hợp cần can thiệp.
-9. Lặp lại theo những mốc lỗi khác nhau, ghi kết quả và điều chưa được bao phủ.
+1. Use an **isolated test/staging environment** with reconcilable synthetic data—never run destructive faults on production DBs.
+2. State the failure model: app loss, broker loss, primary loss, or timed network partition.
+3. Run a **write probe** using monotonic request IDs/sequences, recording ACKed operations.
+4. Inject faults at deterministic milestones rather than random kills alone.
+5. Trigger the fault under live workload and log the timeline.
+6. Recover strictly per real runbooks, **no manual ad-hoc DB fixes** unless testing manual recovery.
+7. Query authoritative DB, reconcile outbox/broker/consumers and domain invariants.
+8. Measure RPO/RTO, duplicates, lost events, stuck states, and manual interventions.
+9. Repeat across distinct fault windows, documenting results and untested gaps.
 
-### 15.2. Một ma trận fault injection tổng quát
+### 15.2. General Fault-Injection Matrix
 
-| Fault | Cách tạo trong test | Bằng chứng phải thu |
+| Fault | How to Simulate in Test | Evidence to Collect |
 | --- | --- | --- |
-| JVM kill trước commit | Kill service sau một câu UPDATE chưa commit | Transaction bị rollback/recover đúng, không partial commit |
-| JVM kill sau commit | Kill trước HTTP response hoặc publish | Idempotency marker/outbox còn, retry không duplicate |
-| DB connection cut | Proxy/network drop trong execution/commit | Phân loại result unknown và reconciliation |
-| Broker ACK lost | Broker xử lý nhưng response về producer mất | Publish retry không làm double business effect |
-| Consumer restart | Stop sau projection commit trước broker ACK | Inbox/dedup và replay đúng |
-| Pool exhaustion | Giữ pool connections có thời hạn trong test | Timeout/backpressure, không leak connection |
-| Lock contention | Nhiều transactions cùng update hot row | Invariant và retry budget, không deadlock vô hạn |
-| Primary restart/failover | Restart/kill instance theo test topology | RPO/RTO theo hợp đồng và no split-brain |
-| Replica lag | Tạm chặn replication/apply | Read path tôn trọng consistency contract |
-| Disk full | Giả lập trên volume test có hạn mức | DB/app trả lỗi đúng, recovery không giả successful commit |
-| Backup restore | Restore từ base backup/PITR có chủ đích | Schema/dữ liệu đúng, service phục vụ được, mốc mất dữ liệu |
-| Schema migration interrupted | Kill backfill/migration theo phase | Resume/rollback plan và backward compatibility |
+| JVM kill before commit | Kill service after uncommitted `UPDATE` | Transaction rolled back/recovered cleanly, no partial commit |
+| JVM kill after commit | Kill before HTTP response or publish | Idempotency marker/outbox intact, retry creates no duplicate |
+| DB connection cut | Proxy/network drop during execution/commit | Result classified unknown and reconciled |
+| Broker ACK lost | Broker processes, drops response to producer | Publish retry causes no double business effect |
+| Consumer restart | Stop after projection commit, before broker ACK | Inbox/dedup and replay work cleanly |
+| Pool exhaustion | Hold pool connections briefly in test | Timeouts/backpressure engage, zero leaked connections |
+| Lock contention | Concurrent transactions updating hot row | Invariants and retry budgets hold, no infinite deadlocks |
+| Primary restart/failover | Restart/kill instance per test topology | Contracted RPO/RTO and zero split-brain |
+| Replica lag | Pause replication/apply | Read paths honor consistency contract |
+| Disk full | Simulate on quota-bounded test volume | DB/app reject writes cleanly; no fake commit success |
+| Backup restore | Deliberate restore from base backup/PITR | Schema/data intact, service serves, loss bounded |
+| Interrupted schema migration | Kill backfill/migration mid-phase | Resume/rollback plan and backward compatibility |
 
-Đừng bật mọi fault cùng lúc khi chưa có baseline. Nếu một test làm đồng thời mất database, broker và mạng liên vùng, việc xác định nguyên nhân sẽ khó hơn. Bắt đầu với **một fault tại một cửa sổ**, rồi mở rộng kết hợp khi hệ thống đã có observability và oracle đủ tốt.
+Never trigger all faults at once before establishing baselines. Losing DB, broker, and inter-region networking simultaneously obscures root causes. Start with **one fault at one window**, then combine once observability and oracles mature.
 
-### 15.3. Các kết quả một test phải báo
+### 15.3. Required Test Report Details
 
 ```text
 Test ID: crash-after-commit-before-http-ack
 Backend/version: PostgreSQL test version X
 Code/schema version: build & migration id
 Input command: request_id=R1, quantity=2
-Fault point: sau commit, trước HTTP response
+Fault point: after commit, before HTTP response
 Observed client: timeout
-DB result: một order + một inventory decrement
-Retry result: trả cùng order id
-Outbox result: một logical event, delivery có thể lặp
-Consumer result: không duplicate side effect
+DB result: one order + one inventory decrement
+Retry result: returned same order id
+Outbox result: one logical event, delivery may repeat
+Consumer result: zero duplicate side effects
 Recovery time: measured from crash to verified serving
 Status: PASS/FAIL + evidence traces/queries
 ```
 
-Không đủ khi test chỉ in `"Application restarted successfully"`. Hãy ghi **bất biến sau sự cố**, timeline, phiên bản schema và các mốc checkpoint; đừng tạo cảm giác đã chứng minh tất cả lỗi phần cứng chỉ nhờ một thử nghiệm.
+Printing `"Application restarted successfully"` is insufficient. Log **post-failure invariants**, timelines, schema versions, and checkpoints; never imply one test proved immunity against all hardware failures.
 
-## 16. Quan sát recovery: có thể phát hiện việc dang dở sau restart không?
+## 16. Recovery Observability: Can You Spot Unfinished Work After Restart?
 
-Một hệ thống có thể tự động khôi phục tốt nhưng thiếu telemetry, khiến người vận hành không biết có việc nào mắc kẹt. Recovery design phải đi cùng **khả năng chứng minh trạng thái sau lỗi**.
+A system can auto-recover cleanly yet lack telemetry, leaving operators blind to stuck work. Recovery design must pair with **post-failure state visibility**.
 
-### 16.1. Tín hiệu cần đo
+### 16.1. Signals to Measure
 
-| Nhóm | Metric/log/trace cần thiết | Nguy cơ nếu không đo |
+| Group | Metrics / Logs / Traces Needed | Risk If Unmeasured |
 | --- | --- | --- |
-| Transaction | Commit success/failure, rollback count, deadlocks, serialization conflicts, unknown outcome | Không phân biệt lỗi transient với dữ liệu đã commit |
-| Idempotency | Request ID conflict, duplicate retries, số operation chưa đối chiếu | Tạo đơn/charge trùng mà không phát hiện |
-| Outbox | Pending count, oldest pending age, publish attempts, error count | DB commit nhưng downstream không nhận event |
-| Consumer/inbox | Lag, retry count, poison messages, dedup hit, dead-letter queue | Read model sai hoặc nghẽn không tiến triển |
-| Workflow/saga | State age, stuck transitions, compensation pending, manual review | Nghiệp vụ dở dang không tự kết thúc |
-| Database replication | Lag, role changes, failover count, apply position | Đọc stale hoặc không biết dữ liệu nào bị mất |
-| Backup/archive | Backup job/chain age, WAL archive gap, key accessibility | Tưởng có backup nhưng restore thất bại |
-| Restore/DR | Drill timestamp, RPO/RTO quan sát, correctness check pass rate | Cam kết phục hồi không có bằng chứng |
-| Reconciliation | Số chênh lệch, số item sửa, backlog đối chiếu | Hệ thống phục vụ nhưng business state lệch lâu dài |
+| Transactions | Commit success/failure, rollbacks, deadlocks, serialization conflicts, unknown outcomes | Cannot tell transient errors apart from committed writes |
+| Idempotency | Request ID conflicts, duplicate retries, unreconciled operations | Silent duplicate orders/charges |
+| Outbox | Pending count, oldest pending age, publish attempts, error counts | DB committed while downstream missed events |
+| Consumers/inbox | Lag, retry counts, poison messages, dedup hits, dead-letter queues | Stale read models or stalled processing |
+| Workflows/Sagas | State age, stuck transitions, pending compensations, manual reviews | Unfinished business flows stranded forever |
+| DB replication | Lag, role changes, failover counts, apply positions | Stale reads or unknown lost data |
+| Backups/archives | Backup job/chain age, WAL archive gaps, key accessibility | Believing backups exist while restores fail |
+| Restores/DR | Drill timestamps, observed RPO/RTO, correctness pass rates | Recovery promises with zero proof |
+| Reconciliation | Drift counts, repaired items, reconciliation backlog | Service runs while business states stay out of sync |
 
-Không gắn raw email, payment card, token hoặc per-order ID vào metric labels có độ phân biệt vô hạn. Có thể dùng **operation type, target system, region/shard, error category và build version**; giữ request ID trong trace/log có bảo vệ quyền và retention phù hợp.
+Never attach raw emails, payment cards, tokens, or unbounded per-order IDs as metric labels. Use **operation types, targets, regions/shards, error categories, and build versions**; keep request IDs in access-controlled, retention-bounded traces/logs.
 
-### 16.2. Reconciliation là một cơ chế phục hồi, không chỉ một báo cáo
+### 16.2. Reconciliation Is a Recovery Mechanism, Not Just a Report
 
-Một job đối chiếu có thể so:
+A reconciliation job can compare:
 
 ```text
-orders(PAID)             ↔ payment operations có xác nhận
-orders(RESERVED)         ↔ inventory reservations
-orders(status)           ↔ search/read model version
-outbox(event_id)         ↔ consumer applied/inbox marker
-deletion requests        ↔ cache/search/analytics/object versions
+orders(PAID)             <-> confirmed payment operations
+orders(RESERVED)         <-> inventory reservations
+orders(status)           <-> search/read model versions
+outbox(event_id)         <-> consumer applied/inbox markers
+deletion requests        <-> cache/search/analytics/object versions
 ```
 
-Khi có chênh lệch, cần chính sách:
+Upon mismatch, follow policy:
 
-1. Xác định **nguồn authoritative** cho từng loại trạng thái.
-2. Tìm command/event/transaction liên quan bằng ID ổn định.
-3. Phân biệt dữ liệu chỉ **đang lag** với dữ liệu đã mất/hỏng.
-4. Repair idempotent với version/generation để không làm hỏng bản mới.
-5. Ghi trạng thái cần review khi không thể tự quyết định.
-6. Kiểm tra lại bất biến sau repair và lưu bằng chứng tối thiểu.
+1. Identify the **authoritative source** for each state type.
+2. Trace related commands/events/transactions via stable IDs.
+3. Distinguish merely **lagging** data from lost/corrupt data.
+4. Repair idempotently using versions/generations to avoid clobbering newer writes.
+5. Flag states for review when automatic resolution is unsafe.
+6. Re-verify invariants post-repair and keep minimal audit evidence.
 
-Một worker tự động “chữa” mọi chênh lệch bằng cách overwrite theo nguồn bất kỳ có thể gây lỗi thứ hai lớn hơn. **Reconciliation phải dựa trên quyền sở hữu dữ liệu và quy tắc nghiệp vụ**, không chỉ so hai bảng bằng số dòng.
+An automated worker blindly overwriting discrepancies from an arbitrary source can cause a worse secondary outage. **Reconciliation must obey data ownership and business rules**, never mere row-count matching.
 
-### 16.3. Recovery readiness là một dashboard có owner
+### 16.3. Recovery Readiness Needs an Owned Dashboard
 
-Một bảng vận hành định kỳ nên cho biết:
+Periodic operational dashboards should display:
 
 ```text
 Last successful backup: ...
@@ -1193,255 +1193,249 @@ Unresolved unknown commits: ...
 Schema migration rollback/recovery plan tested: yes/no
 ```
 
-Nếu một dòng chưa có dữ liệu, hãy ghi **không được kiểm chứng** thay vì tự điền `PASS`. Đặc biệt, backup tạo tự động mỗi đêm nhưng chưa bao giờ thử restore phải được thể hiện là **backup exists, restore unverified**.
+If any line lacks data, display **unverified** rather than defaulting to `PASS`. Notably, nightly backups never test-restored must display as **backup exists, restore unverified**.
 
-## 17. Runbook phục hồi: trước, trong và sau sự cố
+## 17. Recovery Runbook: Before, During, and After Incidents
 
-### 17.1. Trước sự cố — chuẩn bị điều kiện phục hồi
+### 17.1. Before Incident — Prepare Recovery Conditions
 
-- Định nghĩa RPO/RTO theo dữ liệu và failure model, được owner phê duyệt.
-- Thiết lập backup, WAL/archive, replication và quyền/khóa giải mã cho môi trường recovery.
-- Có inventory của DB/schema/region/broker/object storage/cache và dependency phục hồi.
-- Duy trì migration history, cấu hình DB và khả năng deploy binary phù hợp backup.
-- Thiết kế operation ID, idempotency, outbox/inbox, workflow checkpoints.
-- Thu thập metrics/trace và định nghĩa dashboard phục vụ đối chiếu.
-- Thực hiện restore drill trên môi trường **cô lập**, ghi thời gian và kết quả thực tế.
-- Xác định người có thẩm quyền kích hoạt failover, restore, chuyển read-only và mở traffic.
+- Define RPO/RTO per data class and failure model, approved by owners.
+- Set up backups, WAL/archives, replication, and recovery access/decryption keys.
+- Maintain inventory of DBs/schemas/regions/brokers/object stores/caches and dependencies.
+- Preserve migration history, DB configs, and ability to deploy binaries matching backups.
+- Design operation IDs, idempotency, outbox/inbox, and workflow checkpoints.
+- Collect metrics/traces and build reconciliation dashboards.
+- Run restore drills in **isolated** environments, recording actual timings and outcomes.
+- Designate who holds authority to trigger failovers, restores, read-only modes, and traffic cutovers.
 
-Một runbook chỉ là tài liệu khi chưa được thực hành. Cần đảm bảo người trực vận hành có **quyền và công cụ thực sự** để truy xuất backup và khóa mã hóa trong tình huống được ủy quyền; không kiểm thử bằng cách chia sẻ secrets trong chat hoặc log.
+An unpracticed runbook is just a document. Ensure on-call engineers have **real permissions and tools** to retrieve backups and decryption keys when authorized—never testing by pasting secrets into chats or logs.
 
-### 17.2. Khi sự cố bắt đầu — ngăn lỗi tiếp diễn
+### 17.2. When Incident Hits — Contain Further Damage
 
-1. Xác định phạm vi: mất JVM, mất DB primary, mất storage, mất broker hay network partition?
-2. Đánh giá transaction/side effect đang có thể **không rõ kết quả**.
-3. Bảo vệ dữ liệu: không lập tức failover/restore cùng lúc trên nhiều phía khi chưa biết role/fencing.
-4. Nếu cần, đưa các đường ghi rủi ro sang **read-only/degraded mode** theo contract.
-5. Chặn retry storm bằng bounded queue, circuit breaker và backoff.
-6. Chụp evidence: timeline, last acknowledged request IDs, WAL/replica positions, outbox lag, lỗi.
-7. Thực hiện bước failover/restore đã được thử và xác định owner.
+1. Scope the failure: JVM loss, DB primary loss, storage loss, broker loss, or network partition?
+2. Assess potentially **unknown** in-flight transactions/side effects.
+3. Protect data: never simultaneously fail over and restore multiple sides before confirming roles/fencing.
+4. If needed, shift risky write paths to **read-only/degraded mode** per contract.
+5. Contain retry storms via bounded queues, circuit breakers, and backoff.
+6. Capture evidence: timelines, last ACKed request IDs, WAL/replica positions, outbox lag, error logs.
+7. Execute rehearsed failover/restore steps under clear ownership.
 
-Không gọi `pg_terminate_backend` hoặc drop replication slots bừa bãi chỉ vì hệ thống đang chậm. Những hành động đó có thể ảnh hưởng transaction, replication/backup chain và khả năng forensic cần cho recovery.
+Never run `pg_terminate_backend` or drop replication slots rashly just because queries slowed down. Those actions can break transactions, replication/backup chains, and forensic trails needed for recovery.
 
-### 17.3. Sau khi DB hoạt động lại — chưa vội mở toàn bộ traffic
+### 17.3. After DB Returns — Do Not Rush Opening Full Traffic
 
-Kiểm tra:
+Verify:
 
 ```text
 Database:
-  schema/migrations hợp lệ?
-  dữ liệu đã ACK có trong phạm vi RPO?
-  constraints/index/permissions còn đúng?
+  schemas/migrations valid?
+  ACKed data within RPO bounds?
+  constraints/indexes/permissions intact?
 
 Application:
-  operation idempotency markers còn?
-  retry có tạo record trùng?
-  transaction đang dở có bị rollback/cleanup?
+  operation idempotency markers intact?
+  retries creating zero duplicates?
+  partial transactions rolled back/cleaned?
 
 Downstream:
-  outbox/inbox/backlog đã xử lý?
-  cache/search projection được đồng bộ version?
-  file/object và dữ liệu liên quan có sẵn?
+  outbox/inbox/backlogs drained?
+  cache/search projections version-synced?
+  linked files/objects available?
 
 Safety:
-  deletion ledger sau restore có được replay?
-  tenant isolation và quyền không thay đổi?
-  API không phục vụ dữ liệu chưa được kiểm chứng?
+  post-restore deletion ledger replayed?
+  tenant isolation and privileges unaltered?
+  APIs blocked from serving unverified data?
 ```
 
-Chỉ chuyển traffic đầy đủ khi đạt **acceptance criteria đã được phê duyệt**. Nếu chỉ đạt một phần, phải ghi trạng thái degraded/partial recovery rõ ràng, không báo hệ thống đã phục hồi hoàn toàn vì health endpoint trả 200.
+Route full traffic only after passing **approved acceptance criteria**. If only partially recovered, clearly expose degraded/partial status rather than declaring full recovery simply because health checks return 200.
 
-### 17.4. Sau incident — tạo phép thử ngăn tái diễn
+### 17.4. Post-Incident — Add Regression Tests
 
-Một postmortem cần phân biệt:
+Postmortems should separate:
 
-- **Trigger:** ví dụ mất kết nối tới DB trong pha commit.
-- **Root cause/thiết kế dễ tổn thương:** không có idempotency, retry mọi timeout.
-- **Detection gap:** không đo unknown commits hoặc duplicate operations.
-- **Recovery gap:** không có reconciliation hoặc outbox lag alert.
-- **Regression test:** chèn lỗi sau commit trước ACK, retry cùng request ID và kiểm tra kết quả cuối.
-- **Runbook improvement:** owner, thời gian xử lý, quyền và điểm quyết định.
+- **Trigger:** e.g., DB disconnect during commit phase.
+- **Root cause/fragile design:** missing idempotency, retrying every timeout.
+- **Detection gap:** not measuring unknown commits or duplicate operations.
+- **Recovery gap:** missing reconciliation or outbox lag alerts.
+- **Regression test:** inject fault post-commit before ACK, retry same request ID, assert final state.
+- **Runbook improvement:** owners, SLAs, permissions, and decision gates.
 
-Không chỉ chữa bằng việc tăng timeout; nếu commit đã thành công mà ACK mất, tăng timeout không loại bỏ hoàn toàn rủi ro mạng bị ngắt sau commit.
+Do not "fix" solely by raising timeouts; if commit succeeded and ACK dropped, larger timeouts never eliminate post-commit network drops.
 
-## 18. Những ngộ nhận thường gặp khi chỉ test happy path
+## 18. Common Misconceptions When Testing Only the Happy Path
 
-### 18.1. “Đã có `@Transactional` nên mọi bước cùng rollback”
+### 18.1. "`@Transactional` Rolls Back Everything Together"
 
-Không. `@Transactional` chỉ bảo vệ những resource được transaction manager quản lý đúng và khi lời gọi đi qua proxy/boundary phù hợp. HTTP provider, broker, Redis hoặc database thứ hai thường không tự rollback cùng JDBC transaction. Cần outbox, idempotency hoặc workflow phù hợp và các test riêng.
+No. `@Transactional` covers only resources properly managed by its transaction manager through appropriate proxies/boundaries. HTTP providers, brokers, Redis, or secondary DBs do not auto-roll back with JDBC transactions. Outboxes, idempotency, or dedicated workflows and tests are needed.
 
-### 18.2. “Timeout nghĩa là thao tác chưa diễn ra”
+### 18.2. "Timeout Means the Operation Never Ran"
 
-Không. Có thể ACK mất sau commit hoặc provider đã áp dụng charge. Test phải tạo **unknown outcome**, rồi dùng operation ID để đối chiếu, không mặc định retry với ID mới.
+No. The ACK may have dropped post-commit, or the provider already charged. Tests must produce **unknown outcomes** and reconcile via operation IDs rather than retrying with fresh IDs.
 
-### 18.3. “Retry sẽ giúp hệ thống tự chữa mọi lỗi”
+### 18.3. "Retries Automatically Heal Every Transient Error"
 
-Retry có thể làm đúng khi lỗi tạm thời được phân loại chính xác, nhưng có thể tạo retry storm hoặc nhân đôi side effect. Cần backoff, budget, transaction mới, idempotency và điều kiện dừng.
+Retries help when transient failures are classified accurately, yet can spark retry storms or duplicate side effects. Require backoff, budgets, fresh transactions, idempotency, and stop conditions.
 
-### 18.4. “Worker restart thành công nghĩa là công việc đã phục hồi”
+### 18.4. "Worker Restarting Cleanly Means Work Recovered"
 
-Không. Worker có thể mất offset/checkpoint trong RAM, xử lý trùng hoặc bỏ sót một nửa batch. Cần test crash sau từng mốc commit/ACK và kiểm tra output cuối.
+No. Workers can lose in-RAM offsets/checkpoints, process duplicates, or drop half-batches. Test crashes after each commit/ACK milestone and inspect final output.
 
-### 18.5. “Có replica thì không cần backup”
+### 18.5. "Replicas Eliminate the Need for Backups"
 
-Sai. Replication có thể chuyển lỗi logic và thao tác xóa nhầm sang replica. Backup/PITR phục vụ quay về trạng thái quá khứ; replication thường phục vụ HA/read scale với hợp đồng riêng.
+False. Replication propagates logic bugs and accidental deletions to replicas. Backups/PITR restore past states; replication typically serves HA/read scaling under distinct contracts.
 
-### 18.6. “Backup job báo success nên RTO đã đạt”
+### 18.6. "Backup Job Succeeded, So RTO Is Met"
 
-Không. RTO phải được đo qua restore/failover drill đến khi hệ thống **phục vụ đúng**, gồm schema, dependencies, khóa giải mã, reconciliation và health/correctness checks.
+No. RTO must be measured end-to-end via restore/failover drills until the system **serves accurately**, including schemas, dependencies, decryption keys, reconciliation, and health/correctness checks.
 
-### 18.7. “Mất một transaction đã ACK sau failover là không thể”
+### 18.7. "Losing an ACKed Transaction After Failover Is Impossible"
 
-Không thể kết luận nếu không biết replication/durability contract. Với replication bất đồng bộ và failover khi replica chưa bắt kịp, dữ liệu mới nhất có thể thiếu ở node mới. Test cần kiểm tra RPO, ACK policy và các tình huống mất primary.
+You cannot conclude that without knowing the replication/durability contract. With async replication and failover to a lagging replica, recent commits can be missing on the promoted node. Tests must verify RPO, ACK policies, and primary-loss cases.
 
-### 18.8. “Rollback phiên bản Java sẽ khôi phục dữ liệu sau migration sai”
+### 18.8. "Rolling Back Java Version Restores Data After a Bad Migration"
 
-Không. Schema và dữ liệu có thể đã bị biến đổi/drop. Cần expand–migrate–contract, checkpoint, rollback/repair plan, backup và migration tests với dữ liệu đại diện.
+No. Schemas and data may already be altered/dropped. You need expand–migrate–contract, checkpoints, rollback/repair plans, backups, and representative migration tests.
 
-### 18.9. “Bản ghi cache/search được rebuild nên chắc chắn đúng”
+### 18.9. "Rebuilt Caches/Search Indexes Are Guaranteed Correct"
 
-Không. Rebuild từ snapshot cũ có thể bỏ sót update/delete mới; event cũ replay có thể ghi đè version mới. Cần mốc offset/LSN, version barrier và reconciliation.
+No. Rebuilding from stale snapshots misses recent updates/deletes; replaying old events can regress versions. Enforce CDC/LSN marks, version barriers, and reconciliation.
 
-### 18.10. “Một lần chaos test xanh chứng minh mọi sự cố”
+### 18.10. "One Green Chaos Test Proves Every Failure Mode"
 
-Không. Nó cung cấp bằng chứng cho **cấu hình, failure point và lịch chạy đã thử**. Những lỗi đồng thời, phần cứng, độ trễ và tải khác có thể tạo kết quả mới. Cần failure model rõ và lặp/đa dạng hóa test theo rủi ro.
+No. It proves behavior for **the tested config, fault point, and schedule**. Different concurrency, hardware faults, latencies, and loads behave differently. Define clear failure models and diversify tests by risk.
 
-### 18.11. “Một đơn đã có trong DB là toàn bộ nghiệp vụ đã xong”
+### 18.11. "An Order Row in DB Means the Whole Workflow Finished"
 
-Không. Payment, inventory reservation, shipping, notification và projections có thể chưa hoàn tất hoặc đã thực hiện trùng. Cần trạng thái workflow và tiêu chí đối chiếu, không chỉ kiểm tra row count của orders.
+No. Payments, inventory reservations, shipping, notifications, and projections may remain incomplete or duplicated. Check workflow state and reconciliation criteria, not merely `orders` row count.
 
-### 18.12. “Test cleanup bằng rollback đồng nghĩa đã kiểm tra commit”
+### 18.12. "Auto-Rollback Test Cleanup Tested Commit Behavior"
 
-Không. Một Spring test tự rollback có thể không kích hoạt AFTER_COMMIT listeners hoặc lỗi xảy ra ở commit. Nếu mục tiêu là durability/commit, phải cho transaction kết thúc thật và đọc từ transaction mới.
+No. Auto-rolling-back Spring tests can skip `AFTER_COMMIT` listeners and commit-time errors. When verifying durability/commits, let transactions actually finish and read from fresh transactions.
 
-## 19. Checklist: thiết kế persistence có thật sự sẵn sàng phục hồi?
+## 19. Checklist: Is the Persistence Design Truly Recoverable?
 
-Khi review một tính năng mới hoặc một thay đổi ranh giới lưu trữ, hãy kiểm tra tuần tự:
+When reviewing a new feature or storage boundary change, check sequentially:
 
-1. **Đã định nghĩa failure model chưa?** App crash, mất ACK, DB failover, broker restart, operator mistake, mất region — hỗ trợ những gì và không hỗ trợ gì?
-2. **Đã ghi rõ bất biến nghiệp vụ chưa?** Unique, số dư, tồn kho, không tạo đơn trùng, không có projection đi lùi.
-3. **Happy-path test đang chạy tầng nào?** Mock, fake, DB thật, end-to-end hay distributed topology?
-4. **Có test rollback tại nhiều mốc không?** Lỗi sau câu SQL đầu, sau `flush`, trước commit, tại commit.
-5. **Có đọc lại dữ liệu sau transaction kết thúc không?** Không dùng object trong RAM hoặc cùng persistence context làm bằng chứng commit.
-6. **Có test hai transaction cạnh tranh không?** Lost update, unique violation, write skew và version conflict theo invariants cần bảo vệ.
-7. **Đã phân biệt lỗi từ chối/rollback và unknown commit chưa?** Không retry mù quáng sau timeout.
-8. **Có stable operation/request ID không?** Persist idempotency marker với phạm vi tenant/command/payload đúng.
-9. **Có unique/conditional constraints ở DB không?** `exists` rồi `insert` ở service không tự bảo vệ race.
-10. **Retry có ngân sách rõ không?** Error categories, backoff/jitter, overall deadline, số tầng retry, transaction mới.
-11. **Có tác dụng phụ ngoài DB không?** Payment, email, broker, cache, object storage; transaction nào thật sự điều phối chúng?
-12. **Có durable intent/outbox không?** Nếu commit thành công rồi crash, ai tìm việc còn lại?
-13. **Consumer có dedup/inbox và bảo vệ version không?** Broker giao lặp hoặc đảo thứ tự có làm state sai?
-14. **Batch/worker có checkpoint bền vững không?** Restart giữa chừng không bỏ sót hoặc nhân đôi item.
-15. **Backup có được phục hồi thử chưa?** Base backup, incremental chain, WAL, key, IAM và schema version có đủ không?
-16. **RPO/RTO có được định nghĩa theo dữ liệu và loại sự cố không?** Có bằng chứng đo thực tế không?
-17. **Failover có fencing và kiểm soát role không?** Không có hai primary cùng chấp nhận ghi sai hợp đồng.
-18. **Read replica/cache/search có thể stale không?** Đường đọc nào cần freshness, cơ chế version/lag/rebuild ra sao?
-19. **Migration có kế hoạch phục hồi không?** Expand–migrate–contract, backfill checkpoint, compatibility và restore.
-20. **Dữ liệu đã xóa có thể xuất hiện lại sau restore không?** Deletion ledger và replay trước go-live đã được thử chưa?
-21. **Có reconciliation không?** Chỉ số lượng record bằng nhau chưa đủ; cần so đúng state/amount/version theo nguồn authoritative.
-22. **Có telemetry phục vụ recovery không?** Unknown commits, outbox age, stuck saga, backup age, restore drill, duplicate retries.
-23. **Test đã bao gồm dữ liệu giả, isolation và cleanup an toàn chưa?** Không gây chaos hoặc xóa dữ liệu production.
-24. **Kết luận test có đúng giới hạn không?** “Pass sau kill JVM” khác “chịu lỗi mất region”, “backup tồn tại” khác “restore verified”.
-25. **Ai chịu trách nhiệm vận hành và sửa sai?** Runbook, quyền truy cập, rollback plan, on-call/escalation và lịch diễn tập.
+1. **Failure model defined?** App crash, lost ACK, DB failover, broker restart, operator mistake, region loss—what is supported vs. unsupported?
+2. **Business invariants documented?** Uniqueness, balances, stock, no duplicate orders, no projection regressions.
+3. **Which layer do happy-path tests hit?** Mocks, fakes, real DB, end-to-end, or distributed topology?
+4. **Multi-point rollback tests?** Faults after first SQL, after `flush`, before commit, at commit.
+5. **Readback after transaction ends?** Never use in-RAM objects or same persistence context as commit proof.
+6. **Concurrent transaction tests?** Lost updates, unique violations, write skew, version conflicts per protected invariants.
+7. **Rejections/rollbacks separated from unknown commits?** Never retry blindly on timeouts.
+8. **Stable operation/request IDs?** Persist idempotency markers scoped by tenant/command/payload.
+9. **DB unique/conditional constraints?** Service-level `exists` then `insert` does not guard races.
+10. **Bounded retry budgets?** Error classes, backoff/jitter, overall deadlines, retry layers, fresh transactions.
+11. **External side effects?** Payments, emails, brokers, caches, object storage—which transaction truly coordinates them?
+12. **Durable intent/outbox?** If crashing right after commit, what resumes pending work?
+13. **Consumer inbox/dedup and version guards?** Do broker redeliveries or out-of-order events corrupt state?
+14. **Durable batch/worker checkpoints?** Mid-run restarts neither drop nor double-process items.
+15. **Restores actually drilled?** Base backups, incremental chains, WAL, keys, IAM, and schema versions intact?
+16. **RPO/RTO defined per data class and failure type?** Backed by measured evidence?
+17. **Failover fencing and role control?** No two primaries accepting conflicting writes.
+18. **Staleness in replicas/caches/search?** Which read paths demand freshness, and how do versions/lag/rebuilds work?
+19. **Migration recovery plans?** Expand–migrate–contract, backfill checkpoints, compatibility, and restores.
+20. **Deleted data resurfacing post-restore?** Durable deletion ledgers and pre-go-live replays tested?
+21. **Reconciliation implemented?** Row counts alone are insufficient; verify states/amounts/versions against authoritative sources.
+22. **Recovery telemetry?** Unknown commits, outbox age, stuck sagas, backup age, restore drills, duplicate retries.
+23. **Safe test hygiene?** Synthetic data, isolation, and cleanups; never run chaos or deletes on production.
+24. **Claims match evidence bounds?** "Passed JVM kill" differs from "survives region loss"; "backup exists" differs from "restore verified."
+25. **Operational ownership?** Runbooks, credentials/permissions, rollback plans, on-call/escalation, and drill schedules.
 
-### 19.1. Bảng kiểm tra nhanh trước khi tuyên bố hoàn thành tính năng
+### 19.1. Quick Reality Check Before Declaring a Feature Done
 
-| Bằng chứng hiện có | Trạng thái có thể ghi | Chưa được phép khẳng định |
+| Evidence Currently Available | Status You Can Claim | What Remains Unproven |
 | --- | --- | --- |
-| Mockito happy-path pass | Service xử lý kết quả giả lập đúng ở nhánh đã test | Database transaction/durability đã đúng |
-| Integration test commit + readback | Ghi/đọc đúng trên DB, schema và điều kiện đã test | Retry sau mất ACK an toàn |
-| Fault test kill trước commit + readback | Rollback/recovery trước commit hoạt động trong bài thử | Crash sau commit không làm mất event |
-| Fault test crash sau commit + outbox replay | Intent không mất trong cửa sổ đã kiểm thử | Consumer không áp dụng trùng nếu chưa test |
-| Consumer redelivery + inbox test | Side effect được dedup trong kịch bản đã thử | Mọi side effect ngoài DB exactly-once |
-| Backup job success | Có artifact backup được tạo/ghi nhận | Restore hoặc RTO đã kiểm chứng |
-| PITR restore drill pass + consistency checks | Phục hồi tới mốc đã thử và dịch vụ đạt tiêu chí kiểm tra | Mọi sự cố storage/region đều khôi phục được |
-| Multi-region failover drill pass | Chịu lỗi đã mô phỏng theo cấu hình/traffic đã test | Không có rủi ro với failure mode khác |
+| Mockito happy-path passes | Service handles mocked outcomes on tested branch | Database transactions/durability |
+| Integration test commit + readback | Reads/writes match on tested DB, schema, and setup | Retry safety after lost ACK |
+| Fault test: kill pre-commit + readback | Pre-commit rollback/recovery works in tested scenario | Post-commit crash preserves events |
+| Fault test: crash post-commit + outbox replay | Intent survives in tested window | Consumers avoid duplicate effects if untested |
+| Consumer redelivery + inbox test | Side effects deduplicated in tested case | All off-DB effects are exactly-once |
+| Backup job succeeded | Backup artifact created/logged | Restore or RTO verified |
+| PITR restore drill passes + consistency checks | Restored to tested point and service passes checks | Every storage/region fault is recoverable |
+| Multi-region failover drill passes | Tolerated simulated fault under tested config/load | Zero risk under other failure modes |
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Check Questions
 
-**Câu 1.** Một test `POST /orders` trả `201`, sau đó `SELECT COUNT(*)=1`. Có đủ để kết luận người dùng retry an toàn khi timeout không?
+**Question 1.** A `POST /orders` test returns `201` and `SELECT COUNT(*)=1`. Is that enough to conclude retries after timeout are safe?
 
-**Gợi ý:** Không. Cần tạo lost-ACK sau commit, retry cùng request ID và kiểm tra chỉ một logical order/stock decrement được lưu.
+**Hint:** No. Simulate lost ACK post-commit, retry with the same request ID, and verify only one logical order/stock decrement persisted.
 
-**Câu 2.** Vì sao `SQLException` từ `commit()` không luôn đồng nghĩa rollback?
+**Question 2.** Why doesn't an `SQLException` from `commit()` always mean rollback?
 
-**Gợi ý:** Database có thể đã commit nhưng client mất kết nối trước khi nhận ACK. Kết quả là **unknown**, cần reconciliation theo operation ID hoặc nguồn authoritative.
+**Hint:** The DB may have committed while the client lost connectivity before receiving ACK. The outcome is **unknown**, requiring reconciliation by operation ID or authoritative state.
 
-**Câu 3.** Mock repository ném `DeadlockException` và service retry thành công. Test ấy chứng minh điều gì?
+**Question 3.** A mocked repository throws `DeadlockException` and the service retry passes. What did the test prove?
 
-**Gợi ý:** Service xử lý một exception được mô phỏng theo policy. Nó không chứng minh DB tạo deadlock đúng, transaction cũ rollback và lần retry dùng transaction mới.
+**Hint:** The service handles a simulated exception per policy. It proves neither real DB deadlock behavior, rollback of the failed transaction, nor fresh transactions on retry.
 
-**Câu 4.** Tại sao phải ghi idempotency marker cùng transaction với business update?
+**Question 4.** Why must idempotency markers commit in the same transaction as business updates?
 
-**Gợi ý:** Nếu marker và business state commit riêng, một crash có thể để marker “đã xử lý” nhưng chưa cập nhật nghiệp vụ, hoặc cập nhật nghiệp vụ rồi mất marker; retry gây thiếu hoặc trùng thao tác.
+**Hint:** Separate commits let crashes persist "already processed" without the business update, or commit the business update without the marker—causing missed or duplicated work on retries.
 
-**Câu 5.** Outbox có loại bỏ hoàn toàn duplicate message không?
+**Question 5.** Does an outbox completely eliminate duplicate messages?
 
-**Gợi ý:** Không. Worker có thể publish thành công rồi crash trước mark sent. Consumer phải xử lý redelivery/idempotency phù hợp.
+**Hint:** No. Workers can publish successfully and crash before marking sent. Consumers must handle redelivery/idempotency appropriately.
 
-**Câu 6.** Consumer đã cập nhật projection và commit DB, nhưng broker chưa nhận ACK. Phục hồi nên làm gì?
+**Question 6.** A consumer updated its projection and committed DB, yet crashed before ACKing the broker. How should recovery handle it?
 
-**Gợi ý:** Event có thể được giao lại. Dùng inbox marker/dedup nguyên tử với projection, hoặc một cơ chế idempotent tương đương, để không áp dụng tác dụng phụ trùng.
+**Hint:** The event may redeliver. Use atomic inbox markers/deduplication paired with the projection—or equivalent idempotency—to avoid double-applying side effects.
 
-**Câu 7.** Một REST call thanh toán timeout sau khi provider charge. Có được retry với mã charge mới không?
+**Question 7.** A payment REST call times out after the provider charged. Should we retry with a fresh charge ID?
 
-**Gợi ý:** Không nếu chưa đối chiếu. Cần provider idempotency key ổn định, query status và workflow cho trạng thái chưa rõ.
+**Hint:** Not before reconciling. Use a stable provider idempotency key, status lookup, and workflows handling unknown states.
 
-**Câu 8.** Vì sao `@Transactional` quanh ba repository khác nhau không tự bảo đảm atomicity?
+**Question 8.** Why doesn't wrapping three different repositories in `@Transactional` guarantee atomicity?
 
-**Gợi ý:** Nếu repository dùng nhiều datasource/transaction manager hoặc gọi hệ thống ngoài, một local transaction có thể không bao trùm chúng. Phải kiểm chứng resource ownership và có cơ chế phân tán/workflow riêng.
+**Hint:** If repositories use distinct datasources/transaction managers or external calls, one local transaction may not span them. Verify resource ownership and add distributed/workflow coordination.
 
-**Câu 9.** Một backup được tạo thành công mỗi đêm, nhưng chưa từng thử restore. Có thể tuyên bố RTO dưới một giờ không?
+**Question 9.** Nightly backups succeed every night, yet nobody ever ran a restore. Can you claim sub-hour RTO?
 
-**Gợi ý:** Chưa. RTO cần đo từ sự cố tới khi toàn bộ dịch vụ đủ điều kiện phục vụ sau restore, gồm decrypt, schema, replay và data correctness.
+**Hint:** Not yet. RTO measures elapsed time from failure until full service readiness post-restore, including decryption, schemas, replays, and data correctness.
 
-**Câu 10.** Hệ thống có một read replica. Có chắc dữ liệu đã ACK ở primary luôn còn sau failover không?
+**Question 10.** A system has one read replica. Are ACKed primary writes guaranteed to survive failover?
 
-**Gợi ý:** Không nếu cấu hình replication/failover cho phép replica chưa nhận hoặc flush/replay write đã ACK. Cần kiểm chứng ACK policy, RPO và lựa chọn primary mới.
+**Hint:** No, if replication/failover setup permits promoting a replica that has not yet received/flushed/replayed ACKed writes. Verify ACK policies, RPO, and leader selection.
 
-**Câu 11.** Vì sao read replica không thay thế backup?
+**Question 11.** Why don't read replicas replace backups?
 
-**Gợi ý:** Nó có thể nhận và áp dụng thao tác xóa nhầm/migration lỗi từ primary. Backup/PITR cung cấp đường về mốc lịch sử phù hợp, với điều kiện restore đã được thử.
+**Hint:** Replicas receive and apply accidental deletions and broken migrations from primary. Backups/PITR restore past points—provided restores are tested.
 
-**Câu 12.** Khi rollback version ứng dụng sau migration đã drop cột, có chắc dữ liệu được khôi phục không?
+**Question 12.** When rolling back an app version after a column-dropping migration, does data automatically recover?
 
-**Gợi ý:** Không. Binary rollback không đảo ngược DDL/data migration. Cần compatibility theo pha, recovery plan, checkpoint hoặc backup/repair.
+**Hint:** No. Binary rollbacks do not undo DDL/data migrations. You need phased compatibility, recovery plans, checkpoints, or backups/repairs.
 
-**Câu 13.** Một search index rebuild từ snapshot cũ có thể sai như thế nào dù job báo thành công?
+**Question 13.** How can rebuilding a search index from an old snapshot produce corrupt state even when the job reports success?
 
-**Gợi ý:** Nó có thể thiếu cập nhật/xóa sau snapshot và phát lại event cũ khiến state đi lùi. Cần mốc CDC/LSN, version barrier và kiểm tra truy vấn thực.
+**Hint:** It can miss post-snapshot updates/deletes and replay older events causing state regressions. Require CDC/LSN marks, version barriers, and real query checks.
 
-**Câu 14.** Khi chạy chaos test, chỉ kiểm tra service khởi động lại và HTTP health trả 200 có đủ không?
+**Question 14.** During a chaos test, is verifying the service restarts and HTTP health returns 200 enough?
 
-**Gợi ý:** Không. Phải đối chiếu dữ liệu đã ACK, invariants, idempotency, outbox/consumer, RPO/RTO và khả năng phục vụ đúng.
+**Hint:** No. Reconcile ACKed data, invariants, idempotency, outboxes/consumers, RPO/RTO, and functional correctness.
 
-**Câu 15.** Test chuyển tiền bị lỗi sau khi trừ tài khoản A cần xác minh ở đâu?
+**Question 15.** Where should a money-transfer test check state after failing mid-transfer following account A's debit?
 
-**Gợi ý:** Sau rollback và từ transaction/connection mới, kiểm tra cả A, B, ledger và outbox không có partial state; không dùng entity trong RAM làm bằng chứng.
+**Hint:** After rollback and from a fresh transaction/connection, verify A, B, ledger, and outbox hold zero partial state; never trust in-RAM entities.
 
-**Câu 16.** Tại sao retry nhiều tầng có thể làm sự cố nặng thêm?
+**Question 16.** Why can multi-layer retries worsen outages?
 
-**Gợi ý:** Driver, service, gateway và client có thể nhân số attempt, gây retry storm/lock contention; cần overall deadline, retry budget và backoff có jitter.
+**Hint:** Drivers, services, gateways, and clients multiply attempts, causing retry storms and lock contention; set overall deadlines, retry budgets, and backoff with jitter.
 
-**Câu 17.** Vì sao crypto key và IAM permissions cũng thuộc bài diễn tập restore?
+**Question 17.** Why do encryption keys and IAM permissions belong in restore drills?
 
-**Gợi ý:** Có backup bytes nhưng không còn quyền/khóa giải mã thì restore không sử dụng được. Recovery phải kiểm tra khả năng truy cập hợp lệ vào toàn bộ chain và dependencies.
+**Hint:** Having backup bytes without decryption keys or read rights makes restores unusable. Drills must verify valid access across the whole dependency chain.
 
-**Câu 18.** Một dữ liệu cá nhân đã bị xóa, sau restore từ snapshot cũ lại xuất hiện. Thiết kế cần bổ sung gì?
+**Question 18.** Deleted personal data reappears after restoring an old snapshot. What is missing from the design?
 
-**Gợi ý:** Deletion ledger bền vững ngoài restore point, reapply trước go-live, kiểm tra cache/search và chính sách dữ liệu tương ứng.
+**Hint:** A durable deletion ledger stored outside restore points, replayed before go-live, alongside cache/search checks and data-policy compliance.
 
-**Câu 19.** Tại sao việc so `COUNT(*)` giữa primary và projection có thể chưa đủ để phát hiện sai lệch?
+**Question 19.** Why is comparing `COUNT(*)` between primary and projections insufficient to detect drift?
 
-**Gợi ý:** Số hàng có thể bằng nhau nhưng trạng thái, phiên bản, amount, tenant hoặc object IDs khác nhau. Cần reconciliation theo authoritative business invariants.
+**Hint:** Row counts can match while statuses, versions, amounts, tenants, or object IDs differ. Reconcile against authoritative business invariants.
 
-**Câu 20.** Khi nào có thể ghi “recovery tested” một cách chính xác?
+**Question 20.** When can you accurately declare "recovery tested"?
 
-**Gợi ý:** Khi đã công bố failure model, cấu hình và version, chạy thử các mốc lỗi/restore tương ứng, đo thời gian và dữ liệu mất, xác minh trạng thái nghiệp vụ, lưu bằng chứng và nêu rõ các giới hạn chưa kiểm tra.
+**Hint:** Once failure models, configurations, and versions are documented, target fault windows/restores executed, elapsed times and data loss measured, business state verified, evidence archived, and untested gaps stated explicitly.
 
-**Điểm cần ghi nhớ:** **Chỉ kiểm thử đường thành công là một lỗi thiết kế kiểm thử persistence, vì nó bỏ qua những trạng thái nguy hiểm nhất: partial write, unknown commit, duplicate retries, lost events và dữ liệu phục hồi lệch.** Hãy mô tả failure model, đặt fault tại các ranh giới transaction/ACK/crash, dùng idempotency và workflow bền vững, thử restore và failover có đo RPO/RTO, kiểm tra dữ liệu authoritative cùng các bản sao, rồi **chỉ tuyên bố khả năng khôi phục trong phạm vi bằng chứng đã thu thập**.
-
-
-
-
-
-
+**Key takeaway:** **Testing only the happy path is a persistence-testing design pitfall because it skips the riskiest states: partial writes, unknown commits, duplicate retries, lost events, and divergent recovered data.** Define your failure model, inject faults at transaction/ACK/crash boundaries, build idempotency and durable workflows, drill restores and failovers measuring RPO/RTO, verify authoritative data alongside copies, and **claim recoverability strictly within the bounds of collected evidence**.

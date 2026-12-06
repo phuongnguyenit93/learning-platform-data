@@ -1,70 +1,70 @@
-# Phản hồi tạm thời (informational) và phản hồi cuối cùng
+# Informational (Interim) Responses and Final Responses
 
-Một lần gửi HTTP request không nhất thiết chỉ tạo ra **một khối header phản hồi**. Server có thể gửi một hoặc nhiều **phản hồi tạm thời** (informational responses, nhóm `1xx`) trong lúc vẫn đang xử lý request, rồi mới gửi **phản hồi cuối cùng** (final response) để thông báo kết quả. Trường hợp đặc biệt là `101 Switching Protocols`: sau khi đồng ý nâng cấp giao thức, kết nối chuyển sang giao thức khác và không tiếp tục bằng một phản hồi HTTP thông thường.
+Sending a single HTTP request does not necessarily produce only **one response header block**. The server may send one or more **informational (interim) responses** (`1xx` class) while still processing the request, before sending a **final response** to report the outcome. A special case is `101 Switching Protocols`: once the protocol upgrade is accepted, the connection switches to another protocol and does not continue with a conventional HTTP response.
 
-Đối với hành trình HTTP request–response từ URL, method, header, body đến kết nối và phiên bản HTTP, phân biệt hai loại phản hồi này giúp client:
+Across the HTTP request–response journey—from URL, method, headers, and body to connections and HTTP versions—distinguishing these two response types helps the client:
 
-- Không nhầm `100 Continue` hoặc `103 Early Hints` với kết quả thành công của tác vụ.
-- Biết **khi nào gửi tiếp request body** nếu dùng `Expect: 100-continue`.
-- Hiểu vì sao có thể thấy nhiều mã phản hồi cho cùng một request trong log.
-- Xử lý cache, redirect, content negotiation và lỗi truyền tải theo **mã cuối cùng**, trừ trường hợp chuyển giao thức `101`.
-- Phát hiện trường hợp luồng truyền bị ngắt sau phản hồi tạm thời nhưng **chưa hề có kết quả cuối cùng**.
+- Avoid mistaking `100 Continue` or `103 Early Hints` for task completion/success.
+- Know **when to proceed with sending the request body** if using `Expect: 100-continue`.
+- Understand why multiple response codes may appear for the same request in logs.
+- Handle caching, redirects, content negotiation, and transport errors based on the **final code**, except in the `101` protocol-switch case.
+- Detect situations where a stream is interrupted after an interim response **before any final result arrives**.
 
-## 1. Một request, nhiều phản hồi: thứ tự thông điệp
+## 1. One Request, Multiple Responses: Message Ordering
 
-Trong một trao đổi HTTP thông thường:
+In a standard HTTP exchange:
 
-1. Client gửi request đến URL với method và các request headers. Tùy method, request có thể kèm body.
-2. Server **có thể** gửi các phản hồi nhóm `1xx`, mỗi phản hồi có mã và có thể có headers, nhưng **không có response content/body**.
-3. Server gửi một phản hồi cuối cùng với mã **không thuộc nhóm `1xx`** (thường là `2xx`, `3xx`, `4xx` hoặc `5xx`).
-4. Client xử lý status, headers và body của phản hồi cuối cùng theo method và ngữ nghĩa HTTP. Nếu kết nối còn dùng được, nó có thể phục vụ request khác.
+1. The client sends a request to a URL with a method and request headers. Depending on the method, the request may include a body.
+2. The server **may** send `1xx` responses, each carrying a status code and optionally headers, but **no response content/body**.
+3. The server sends a final response with a status code **outside the `1xx` class** (typically `2xx`, `3xx`, `4xx`, or `5xx`).
+4. The client processes the status, headers, and body of the final response according to the method and HTTP semantics. If the connection remains usable, it can serve another request.
 
 ```mermaid
 sequenceDiagram
     participant C as HTTP client
     participant S as HTTP server
     C->>S: Request (method, URL, headers)
-    opt Server có thông tin tạm thời
-        S-->>C: 1xx + headers, không có body
-        S-->>C: 1xx khác (nếu có)
+    opt Server has interim information
+        S-->>C: 1xx + headers, no body
+        S-->>C: Additional 1xx (if any)
     end
     S-->>C: Final status (2xx/3xx/4xx/5xx) + headers
-    opt Final response cho phép và có content
+    opt Final response permits and has content
         S-->>C: Response content
     end
-    Note over C,S: 101 Switching Protocols là ngoại lệ: chuyển giao thức
+    Note over C,S: 101 Switching Protocols is an exception: switches protocol
 ```
 
-**Phản hồi cuối cùng** ở đây nghĩa là *kết quả cuối cùng của một request cụ thể*. Nó không nhất thiết là thành công: `404 Not Found` và `503 Service Unavailable` vẫn là final responses. `302 Found` cũng là phản hồi cuối cùng của request ban đầu; nếu client theo redirect, nó tạo **request mới** đến URI khác và sẽ nhận phản hồi của request mới đó.
+Here, **final response** means *the final outcome of a specific request*. It does not necessarily mean success: `404 Not Found` and `503 Service Unavailable` are still final responses. `302 Found` is also the final response to the initial request; if the client follows the redirect, it sends a **new request** to a different URI and receives a separate response for that new request.
 
-> Quy tắc đọc log: đừng lấy mã xuất hiện **đầu tiên** làm kết quả của request. Hãy xác định phản hồi kết thúc trao đổi HTTP, hoặc phát hiện trường hợp chuyển giao thức `101`.
+> Log-reading rule: do not treat the **first** status code that appears as the request's outcome. Identify the response that concludes the HTTP exchange, or detect a `101` protocol switch.
 
-## 2. Phản hồi tạm thời là gì?
+## 2. What Is an Informational Response?
 
-**Informational response** là phản hồi có mã từ `100` đến `199`. Nó cung cấp thông tin sớm như “có thể gửi body”, “đang xử lý” hoặc “có gợi ý tài nguyên phụ”. Client thường phải tiếp tục chờ phản hồi cuối cùng sau thông điệp tạm thời.
+An **informational response** is a response with a status code from `100` to `199`. It provides early signals such as "ready to receive body," "processing," or "subresource hints." The client normally must continue waiting for the final response after an interim message.
 
-| Mã | Tên | Thông báo điều gì? | Client nên làm gì? |
+| Code | Name | What does it signal? | What should the client do? |
 |---|---|---|---|
-| `100 Continue` | Tiếp tục | Server đã nhận phần đầu request và cho phép tiến hành gửi content dự kiến | Gửi tiếp request body, rồi đợi final response |
-| `101 Switching Protocols` | Chuyển giao thức | Server đồng ý chuyển giao thức theo cơ chế upgrade | Chuyển cách xử lý kết nối sang giao thức mới; **không đợi một final HTTP response thông thường** |
-| `102 Processing` | Đang xử lý | Trạng thái mở rộng từng dùng trong WebDAV để báo thao tác còn được xử lý | Nếu gặp, tiếp tục chờ kết quả; mã này hiếm gặp trong HTTP phổ thông |
-| `103 Early Hints` | Gợi ý sớm | Server gửi metadata sớm, thường là `Link` để client có thể chuẩn bị tải tài nguyên | Có thể xử lý hints, nhưng vẫn chờ final response để quyết định kết quả |
+| `100 Continue` | Continue | The server received the initial part of the request and permits sending the intended content | Send the rest of the request body, then wait for the final response |
+| `101 Switching Protocols` | Switching Protocols | The server agrees to switch protocols via the upgrade mechanism | Transition connection handling to the new protocol; **do not wait for a conventional final HTTP response** |
+| `102 Processing` | Processing | Extension status previously used in WebDAV to indicate an operation is still in progress | If encountered, keep waiting for the result; rare in general HTTP |
+| `103 Early Hints` | Early Hints | The server sends early metadata, typically `Link`, so the client can preload resources | May act on the hints, but still wait for the final response to determine the outcome |
 
-Không phải server nào cũng phát ra `1xx` và không phải HTTP client nào cũng hiển thị chúng ở API mức cao. Một giao dịch đơn giản thường chỉ nhìn thấy `200 OK` hoặc mã final khác. **Thiếu `1xx` không có nghĩa là lỗi**.
+Not every server emits `1xx`, and not every HTTP client exposes them in high-level APIs. A simple transaction typically sees only `200 OK` or another final code. **The absence of `1xx` does not indicate an error.**
 
-Các đặc tính quan trọng:
+Key properties:
 
-- **Không có response body:** với HTTP/1.1, phần header của mỗi `1xx` kết thúc bằng dòng trống (`CRLF CRLF`); byte tiếp theo thuộc giai đoạn trao đổi kế tiếp, không phải body của `1xx`.
-- **Có thể có nhiều phản hồi tạm thời:** ví dụ gợi ý sớm và tiếp tục xử lý, rồi mới có final response. Không giả định chỉ tồn tại tối đa một `1xx`.
-- **Không khẳng định kết quả thành công:** `100 Continue` có thể đi trước `422 Unprocessable Content`, `103 Early Hints` có thể đi trước `404 Not Found`.
-- **Không tự đóng kết nối:** các `1xx` thông thường là các tín hiệu trong tiến trình trao đổi. Chúng không có nghĩa request đã hoàn tất.
-- **Ngoại lệ `101`:** phản hồi này thuộc nhóm `1xx` nhưng đánh dấu điểm chuyển sang giao thức khác thay vì đợi final HTTP response kiểu thông thường.
+- **No response body:** in HTTP/1.1, each `1xx` header block ends with a blank line (`CRLF CRLF`); the next bytes belong to the subsequent exchange stage, not a body of the `1xx`.
+- **Multiple interim responses are possible:** e.g., early hints and continue processing before the final response. Never assume at most one `1xx` exists.
+- **Does not guarantee a successful outcome:** `100 Continue` can precede `422 Unprocessable Content`, and `103 Early Hints` can precede `404 Not Found`.
+- **Does not close the connection on its own:** ordinary `1xx` messages are in-progress signals. They do not mean the request is finished.
+- **`101` exception:** this response belongs to `1xx` but marks the transition point to another protocol rather than waiting for a conventional final HTTP response.
 
-## 3. `100 Continue` và cơ chế `Expect: 100-continue`
+## 3. `100 Continue` and the `Expect: 100-continue` Mechanism
 
-### 3.1. Bài toán: body lớn và khả năng bị từ chối sớm
+### 3.1. The Problem: Large Bodies and Early Rejection
 
-Giả sử client định upload một tệp lớn qua `POST /files`. Nếu server có thể từ chối chỉ dựa trên request headers, việc gửi toàn bộ file trước khi biết kết quả sẽ tốn băng thông và thời gian. Client có thể thêm:
+Suppose a client plans to upload a large file via `POST /files`. If the server could reject the request based solely on the request headers, sending the entire file before knowing the outcome wastes bandwidth and time. The client can add:
 
 ```http
 POST /files HTTP/1.1
@@ -75,14 +75,14 @@ Expect: 100-continue
 
 ```
 
-Trong ví dụ này, client gửi **request line và headers trước**, tạm hoãn gửi 1.048.576 byte content. Nếu server chấp nhận cho tiếp tục giai đoạn gửi content, nó có thể trả:
+In this example, the client sends the **request line and headers first**, pausing before sending the 1,048,576 bytes of content. If the server accepts proceeding to the content-sending phase, it may reply:
 
 ```http
 HTTP/1.1 100 Continue
 
 ```
 
-Client gửi tiếp 1.048.576 byte request body, rồi server xử lý và trả kết quả, ví dụ:
+The client then sends the 1,048,576-byte request body, and the server processes it and returns the outcome, for example:
 
 ```http
 HTTP/1.1 201 Created
@@ -91,7 +91,7 @@ Content-Length: 0
 
 ```
 
-Sơ đồ thứ tự:
+Sequence diagram:
 
 ```mermaid
 sequenceDiagram
@@ -99,42 +99,42 @@ sequenceDiagram
     participant S as Server
     C->>S: POST /files + headers + Expect: 100-continue
     S-->>C: 100 Continue
-    C->>S: Gửi request body
+    C->>S: Send request body
     S-->>C: 201 Created + Location (final)
 ```
 
-`100` xác nhận server cho phép **tiếp tục truyền request content**; nó **không** bảo đảm file hợp lệ, server sẽ lưu file hay kết quả cuối là `2xx`. Sau khi nhận đủ nội dung, server vẫn có thể trả `400`, `409`, `413`, `415`, `422` hoặc `5xx`.
+`100` confirms the server permits **continuing transmission of the request content**; it does **not** guarantee the file is valid, that the server will store it, or that the final result will be `2xx`. After receiving the full content, the server can still return `400`, `409`, `413`, `415`, `422`, or `5xx`.
 
-### 3.2. Server có thể gửi final response trước khi nhận body
+### 3.2. The Server Can Send a Final Response Before Receiving the Body
 
-Nếu request bị từ chối ngay từ headers, server có thể trả một phản hồi **cuối cùng** thay vì `100`:
+If the request is rejected right from the headers, the server can return a **final** response instead of `100`:
 
 ```http
 HTTP/1.1 413 Content Too Large
 Content-Type: text/plain; charset=utf-8
 Connection: close
 
-Upload vượt giới hạn.
+Upload exceeds limit.
 ```
 
-Ví dụ dùng `Connection: close` để thể hiện server đóng kết nối sau khi trả phản hồi trong HTTP/1.1. Khi nhận final response sớm, client không nên mặc nhiên tiếp tục gửi toàn bộ body. Tùy giao thức, trạng thái truyền và chính sách kết nối, client/server còn cần xử lý phần content chưa gửi hoặc chưa đọc để kết nối tiếp tục an toàn.
+This example uses `Connection: close` to show the server closing the connection after responding in HTTP/1.1. Upon receiving an early final response, the client should not blindly continue sending the full body. Depending on the protocol, transfer state, and connection policy, the client/server must also handle any unsent or unread content to keep connection handling safe.
 
-Nếu server không hỗ trợ kỳ vọng đã gửi, nó có thể đáp `417 Expectation Failed`. Client không thể suy ra rằng **mọi** server đều trả `100`: server có thể gửi final response trực tiếp, và client có thể chủ động gửi content sau một thời gian chờ để tránh kẹt khi server im lặng. Thời gian chờ và hành vi cụ thể tùy thư viện HTTP.
+If the server does not support the expectation sent, it may reply `417 Expectation Failed`. A client cannot assume **every** server will return `100`: a server might send a final response directly, and a client may proactively send content after a timeout to avoid stalling if a server stays silent. Exact timeouts and behavior depend on the HTTP library.
 
-### 3.3. Những điều dễ hiểu sai về `100`
+### 3.3. Common Misconceptions About `100`
 
-| Suy luận sai | Cách hiểu đúng |
+| Wrong inference | Correct understanding |
 |---|---|
-| “Thấy `100` nghĩa là upload thành công.” | Chưa; phải đợi final response, chẳng hạn `201` hoặc `422`. |
-| “Client chỉ gửi body khi chắc chắn đã nhận `100`.” | Nhiều client có giới hạn chờ; server có thể không gửi `100` và client vẫn phải tránh chờ vô hạn. |
-| “Server nhận đủ toàn bộ file rồi mới trả `100`.” | `100` thường được gửi **trước** khi nhận request body. |
-| “Có `100` thì chắc chắn request đến origin server.” | Proxy/gateway có thể tham gia xử lý; muốn kết luận nguồn phản hồi phải xem toàn bộ đường đi. |
+| "Seeing `100` means the upload succeeded." | Not yet; you must wait for the final response, such as `201` or `422`. |
+| "The client only sends the body once it has definitely received `100`." | Many clients enforce a wait timeout; a server might not send `100`, and the client must avoid waiting forever. |
+| "The server received the entire file before returning `100`." | `100` is normally sent **before** receiving the request body. |
+| "Getting `100` guarantees the request reached the origin server." | A proxy/gateway may handle it; determining the response source requires inspecting the full path. |
 
-Trong HTTP/1.1, khi request có `Expect: 100-continue` và content, client có thể giữ body lại trong thời gian ngắn. Với kết nối lâu dài, việc quyết định ai đọc/sẽ gửi phần body còn lại là một phần của quản lý framing và tái sử dụng kết nối.
+In HTTP/1.1, when a request carries `Expect: 100-continue` and content, the client can hold back the body briefly. On persistent connections, deciding who reads/sends the remaining body is part of framing and connection reuse management.
 
-## 4. `103 Early Hints`: hướng dẫn client chuẩn bị sớm
+## 4. `103 Early Hints`: Guiding the Client to Prepare Early
 
-Một trang HTML có thể cần CSS, JavaScript hoặc font. Khi server đang chuẩn bị response cuối, nó có thể thông báo sớm tài nguyên mà client **có thể** cần:
+An HTML page may require CSS, JavaScript, or fonts. While the server prepares the final response, it can notify the client early about resources it **might** need:
 
 ```http
 GET /dashboard HTTP/1.1
@@ -153,22 +153,22 @@ Connection: close
 <html><head><title>Dashboard</title></head><body>...</body></html>
 ```
 
-Đây là cách trình bày **thứ tự thông điệp** để dễ quan sát: client gửi `GET`, server gửi `103` trước, sau đó gửi `200` kèm HTML. Trong thực tế mỗi HTTP/1.1 response header block kết thúc bằng dòng trống. `Connection: close` trong ví dụ làm rõ việc kết thúc body bằng đóng kết nối ở HTTP/1.1.
+This illustrates the **message ordering** for clarity: the client sends `GET`, the server sends `103` first, then sends `200` with the HTML. In practice, each HTTP/1.1 response header block ends with a blank line. `Connection: close` in the example clarifies delimiting the body via connection close in HTTP/1.1.
 
-Nếu client hỗ trợ Early Hints, nó có thể chủ động tải CSS/JS trong thời gian server còn tạo HTML. Việc này **có thể** cải thiện thời gian hiển thị, nhưng không bảo đảm trình duyệt sẽ xử lý mọi gợi ý.
+If the client supports Early Hints, it can proactively fetch the CSS/JS while the server is still generating the HTML. This **may** improve rendering time, though there is no guarantee browsers will act on every hint.
 
-### Điều `103` không bảo đảm
+### What `103` Does Not Guarantee
 
-- Không bảo đảm final response sẽ là `200`; server có thể trả `302`, `404` hoặc `500` sau đó.
-- Không phải body của trang và không được render như HTML cuối.
-- Không thay thế `Cache-Control`, `Content-Type`, `Set-Cookie`, CORS hay các quy tắc an toàn phải áp dụng cho **final response**. Hints chỉ là thông tin dự kiến; client không nên coi chúng là chính sách cuối cùng.
-- Không bắt buộc xuất hiện đúng một lần. Server có thể gửi nhiều `103`; cũng có thể không gửi `103` nào.
+- Does not guarantee the final response will be `200`; the server could subsequently return `302`, `404`, or `500`.
+- Is not the page body and must not be rendered as the final HTML.
+- Does not replace `Cache-Control`, `Content-Type`, `Set-Cookie`, CORS, or security policies that apply to the **final response**. Hints are tentative information; clients should not treat them as final policy.
+- Is not required to appear exactly once. A server may send multiple `103` responses, or none at all.
 
-`103` đặc biệt hữu ích khi server hoặc CDN mất thời gian dựng trang nhưng sớm biết tài nguyên phụ. Cần cẩn thận với gợi ý dẫn đến tài nguyên nhạy cảm hoặc tài nguyên thay đổi theo người dùng; HTTP client có thể bắt đầu yêu cầu tài nguyên được gợi ý trước khi thấy kết quả cuối.
+`103` is especially useful when a server or CDN takes time to assemble a page while already knowing its subresources. Be careful with hints pointing to sensitive or user-specific resources; an HTTP client may begin requesting hinted resources before seeing the final outcome.
 
-## 5. `101 Switching Protocols`: một ngoại lệ quan trọng
+## 5. `101 Switching Protocols`: An Important Exception
 
-`101 Switching Protocols` được dùng khi server chấp nhận yêu cầu **đổi giao thức** cho kết nối HTTP/1.1, ví dụ cơ chế WebSocket handshake:
+`101 Switching Protocols` is used when the server accepts a request to **change protocols** on an HTTP/1.1 connection, such as a WebSocket handshake:
 
 ```http
 GET /chat HTTP/1.1
@@ -183,51 +183,51 @@ Upgrade: websocket
 Connection: Upgrade
 Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=
 
-[Các frame WebSocket bắt đầu sau đây]
+[WebSocket frames begin here]
 ```
 
-Các header `Upgrade`, `Connection` và `Sec-WebSocket-*` thuộc handshake tương ứng. Sau dòng trống kết thúc header `101`, hai bên giao tiếp theo **giao thức WebSocket**, không đợi thêm `200 OK` hay `204 No Content` cho cùng request HTTP ban đầu.
+The `Upgrade`, `Connection`, and `Sec-WebSocket-*` headers belong to that handshake. After the blank line terminating the `101` headers, both sides communicate using the **WebSocket protocol**, without expecting an additional `200 OK` or `204 No Content` for that original HTTP request.
 
-Điểm cần nhớ:
+Key points to remember:
 
-- `101` **thuộc nhóm `1xx`**, nhưng xử lý đặc biệt: chuyển giao thức là điểm kết thúc pha HTTP/1.1 của cuộc trao đổi.
-- Việc nâng cấp chỉ thành công khi handshake hợp lệ theo giao thức đích; riêng mã `101` không thay thế mọi bước kiểm tra của giao thức đó.
-- **HTTP/2 và HTTP/3 không dùng `101`** theo cách nâng cấp HTTP/1.1. Ví dụ WebSocket trên HTTP/2 dùng cơ chế *extended CONNECT* với quy tắc riêng; không sao chép nguyên handshake `101` của HTTP/1.1.
-- Nếu server từ chối nâng cấp và trả `400`, `403` hoặc mã final khác, client xử lý phản hồi HTTP bình thường.
+- `101` **belongs to `1xx`**, but receives special handling: switching protocols ends the HTTP/1.1 phase of the exchange.
+- The upgrade only succeeds if the handshake is valid under the target protocol; `101` alone does not bypass all validation steps of that protocol.
+- **HTTP/2 and HTTP/3 do not use `101`** in the HTTP/1.1 upgrade style. For example, WebSocket over HTTP/2 uses an *extended CONNECT* mechanism with its own rules; do not copy HTTP/1.1's `101` handshake verbatim.
+- If the server rejects the upgrade and returns `400`, `403`, or another final code, the client handles it as a normal HTTP response.
 
-Nếu công cụ giám sát gộp tất cả mã `1xx` thành “đang chờ final”, nó sẽ báo timeout sai cho kết nối đã chuyển thành WebSocket hợp lệ. Hãy xử lý `101` theo nhánh riêng.
+If monitoring tools lump all `1xx` codes into "waiting for final," they will falsely report timeouts for connections that have validly transitioned to WebSocket. Handle `101` in a separate branch.
 
-## 6. Phản hồi cuối cùng: kết quả của request cụ thể
+## 6. Final Responses: The Outcome of a Specific Request
 
-Phản hồi cuối cùng là response mà client dùng để đánh giá request đã được xử lý với kết quả gì. Nó thường có mã ngoài nhóm `1xx`:
+A final response is the response a client uses to evaluate how the request was handled. It normally has a status code outside `1xx`:
 
-| Nhóm final | Ví dụ | Cách client diễn giải |
+| Final class | Examples | How the client interprets it |
 |---|---|---|
-| `2xx` thành công | `200 OK`, `201 Created`, `204 No Content` | Thành công theo **ngữ nghĩa mã cụ thể**; `204` không có body |
-| `3xx` chuyển hướng/điều kiện cache | `302 Found`, `307 Temporary Redirect`, `304 Not Modified` | Đây là kết quả final của request hiện tại; có thể cần request mới hoặc dùng cache |
-| `4xx` vấn đề ở phía request | `400 Bad Request`, `401 Unauthorized`, `429 Too Many Requests` | Kiểm tra request, xác thực, giới hạn tần suất |
-| `5xx` lỗi phía server/tầng trung gian | `500 Internal Server Error`, `503 Service Unavailable`, `504 Gateway Timeout` | Cân nhắc ghi log, retry có giới hạn và tính idempotent |
+| `2xx` Success | `200 OK`, `201 Created`, `204 No Content` | Succeeded under the **specific code's semantics**; `204` has no body |
+| `3xx` Redirection / cache conditional | `302 Found`, `307 Temporary Redirect`, `304 Not Modified` | Final outcome of the current request; may require a new request or using cache |
+| `4xx` Request-side issue | `400 Bad Request`, `401 Unauthorized`, `429 Too Many Requests` | Check request, authentication, rate limiting |
+| `5xx` Server / intermediary error | `500 Internal Server Error`, `503 Service Unavailable`, `504 Gateway Timeout` | Consider logging, bounded retries, and idempotency |
 
-Hai thao tác cần phân biệt:
+Two distinct milestones must be separated:
 
-**Kết thúc HTTP request hiện tại:** nhận `307 Temporary Redirect` với `Location: /new-path` là đã có final response cho request này. Nếu client theo hướng dẫn, client gửi **một request khác** đến `/new-path`; request mới có thể lại nhận `103` rồi `200`.
+**Completion of the current HTTP request:** receiving `307 Temporary Redirect` with `Location: /new-path` means you have the final response for this request. If the client follows the instruction, it sends **another request** to `/new-path`; that new request may itself receive `103` followed by `200`.
 
-**Kết thúc nhận content:** với `200`, body có thể tiếp tục được truyền sau khi đã nhận status và headers. Phải đọc đủ theo quy tắc framing hoặc stream. Nếu kết nối đứt giữa body, client đã thấy **mã final** nhưng chưa chắc đã nhận **response hoàn chỉnh**.
+**Completion of receiving content:** with `200`, the body may continue arriving after the status and headers. It must be read completely according to framing or stream rules. If the connection drops mid-body, the client has seen the **final code** but has not necessarily received a **complete response**.
 
-### 6.1. Final response không đồng nghĩa luôn có body
+### 6.1. A Final Response Does Not Always Have a Body
 
-Một số trường hợp không có response content:
+Several cases have no response content:
 
-- `204 No Content` và `304 Not Modified`.
-- Response cho method `HEAD`.
-- Response có status `205 Reset Content`.
-- Phản hồi thành công cho `CONNECT` trong trường hợp thiết lập tunnel theo quy tắc của method đó.
+- `204 No Content` and `304 Not Modified`.
+- Responses to a `HEAD` request.
+- Responses with status `205 Reset Content`.
+- Successful responses to `CONNECT` when establishing a tunnel under that method's rules.
 
-Đối với `304`, final response thông báo validator phù hợp và client có thể sử dụng representation đã cache theo quy tắc cache. Không cần có body mới. Đối với `HEAD`, server có thể gửi metadata hữu ích mà không kèm response content.
+For `304`, the final response reports that the validator matched and the client may use the cached representation per caching rules. No new body is needed. For `HEAD`, the server can return useful metadata without response content.
 
-### 6.2. Final response có thể đến ngay lập tức
+### 6.2. A Final Response Can Arrive Immediately
 
-Không bắt buộc server phải gửi `100`, `103` hoặc bất kỳ `1xx` nào. Request thông thường:
+Servers are not required to send `100`, `103`, or any `1xx`. A typical request:
 
 ```http
 GET /health HTTP/1.1
@@ -240,7 +240,7 @@ Content-Length: 2
 OK
 ```
 
-Đây là trao đổi hợp lệ gồm **một final response duy nhất**. Ngược lại, một yêu cầu không được phép:
+This is a valid exchange consisting of **a single final response**. Conversely, a forbidden request:
 
 ```http
 GET /admin HTTP/1.1
@@ -251,20 +251,20 @@ Content-Length: 0
 
 ```
 
-Mã `403` vẫn là final dù server không gửi body và không có bất kỳ phản hồi tạm thời nào trước đó.
+`403` is still final even though the server sends no body and no prior informational responses occurred.
 
-## 7. Cách biểu diễn trong HTTP/1.1, HTTP/2 và HTTP/3
+## 7. Representation Across HTTP/1.1, HTTP/2, and HTTP/3
 
-HTTP giữ nguyên ngữ nghĩa *informational* và *final* qua các phiên bản, nhưng cách biểu diễn thông điệp trên đường truyền thay đổi.
+HTTP preserves the *informational* and *final* semantics across versions, while changing how messages are encoded on the wire.
 
-| Khía cạnh | HTTP/1.1 | HTTP/2 | HTTP/3 |
+| Aspect | HTTP/1.1 | HTTP/2 | HTTP/3 |
 |---|---|---|---|
-| Mã trạng thái | Status line, ví dụ `HTTP/1.1 103 Early Hints` | Pseudo-header `:status` trong HEADERS | `:status` trong HEADERS trên QUIC stream |
-| Truyền `1xx` | Một hoặc nhiều khối header, mỗi khối có status line và dòng trống | Các HEADERS dành cho informational response trước HEADERS final | Các HEADERS dành cho informational response trước HEADERS final |
-| Truyền body | Byte stream theo framing HTTP/1.1 như `Content-Length` hoặc chunked | DATA frames trên stream; hoàn tất stream theo framing | DATA frames trên request stream; kết thúc theo framing/stream |
-| `101 Switching Protocols` | Dùng trong cơ chế upgrade phù hợp | Không dùng `101` | Không dùng `101` |
+| Status code | Status line, e.g., `HTTP/1.1 103 Early Hints` | `:status` pseudo-header in HEADERS | `:status` in HEADERS over QUIC stream |
+| Transmitting `1xx` | One or more header blocks, each with a status line and blank line | HEADERS frames for informational responses preceding final HEADERS | HEADERS frames for informational responses preceding final HEADERS |
+| Transmitting body | Byte stream per HTTP/1.1 framing like `Content-Length` or chunked | DATA frames on the stream; stream completes per framing | DATA frames on the request stream; terminates per framing/stream |
+| `101 Switching Protocols` | Used in appropriate upgrade mechanisms | `101` is not used | `101` is not used |
 
-Ví dụ **mô tả logic** HTTP/2, không phải byte trên wire:
+**Logical illustration** of HTTP/2 (not raw wire bytes):
 
 ```text
 HEADERS  stream=5  :status=103
@@ -275,18 +275,18 @@ DATA     stream=5  "<html>..."
 END_STREAM stream=5
 ```
 
-Với HTTP/2 và HTTP/3, không đọc từng dòng status text trên socket để nhận diện response; thư viện giao thức sẽ decode frame và trả về thông tin tương ứng. Phản hồi informational không mang DATA content riêng; các HEADERS của final response mới bắt đầu phần response cuối cùng. `Connection: Upgrade` là cú pháp quản lý kết nối của HTTP/1.1, không được đưa nguyên sang HTTP/2/3.
+With HTTP/2 and HTTP/3, do not scan text status lines off a socket to detect responses; the protocol library decodes frames and surfaces the corresponding information. Informational responses carry no separate DATA content; the final response's HEADERS begin the final response portion. `Connection: Upgrade` is HTTP/1.1 connection-management syntax and is not carried over directly to HTTP/2/3.
 
-## 8. Proxy, CDN và các chuỗi trao đổi
+## 8. Proxies, CDNs, and Multi-Hop Exchanges
 
-Trên đường truyền client → CDN → reverse proxy → application server, một tầng trung gian có thể tham gia gửi hoặc chuyển tiếp phản hồi tạm thời. Bởi vậy:
+Along the path client → CDN → reverse proxy → application server, an intermediary may emit or forward informational responses. Therefore:
 
-- Thấy `100 Continue` ở client chỉ xác nhận **một bên trên đường truyền** đã phản hồi cho phép tiếp tục; chưa chắc application server đã nhận và kiểm tra toàn bộ body.
-- `103 Early Hints` có thể được phát ở một tầng trung gian để client chuẩn bị tải tài nguyên trước khi backend hoàn tất phản hồi cuối.
-- Một số proxy, thư viện hoặc hạ tầng không chuyển tiếp/không phơi bày đầy đủ các `1xx` ở lớp API. Khi phân tích log, phải biết điểm thu thập dữ liệu nằm ở đâu.
-- Redirect qua nhiều hop có thể tạo **nhiều request khác nhau**, mỗi request có các `1xx` và một final response riêng. Không ghép `103` của hop đầu với `200` của hop sau thành một giao dịch đơn.
+- Seeing `100 Continue` at the client only confirms **one hop along the path** permitted continuing; it does not prove the application server has received and validated the full body.
+- `103 Early Hints` can be emitted at an intermediary so the client starts loading subresources before the backend completes the final response.
+- Some proxies, libraries, or infrastructure do not forward or expose all `1xx` responses at the API layer. When analyzing logs, know where the telemetry was captured.
+- Redirects across multiple hops create **distinct requests**, each with its own `1xx` and final response. Do not combine a `103` from the first hop with a `200` from the next hop into one transaction.
 
-Ví dụ redirect hai bước:
+Two-step redirect example:
 
 ```mermaid
 sequenceDiagram
@@ -294,61 +294,61 @@ sequenceDiagram
     participant A as Server A
     participant B as Server B
     C->>A: GET /old
-    A-->>C: 302 Found + Location: /new (final của /old)
+    A-->>C: 302 Found + Location: /new (final for /old)
     C->>B: GET /new
-    B-->>C: 103 Early Hints (interim của /new)
-    B-->>C: 200 OK + HTML (final của /new)
+    B-->>C: 103 Early Hints (interim for /new)
+    B-->>C: 200 OK + HTML (final for /new)
 ```
 
-Trong sơ đồ trên, Server B đại diện nơi xử lý request mới; client có thể thực tế gửi cả hai request đến cùng host. Điều quan trọng là **hai request khác nhau**, không phải hai final responses của cùng một request.
+In the diagram, Server B represents where the new request is handled; in practice, the client may send both requests to the same host. The key point is that these are **two separate requests**, not two final responses for the same request.
 
-## 9. Khi đã nhận `1xx` nhưng chưa có phản hồi cuối cùng
+## 9. When `1xx` Arrived Without a Final Response
 
-Đây là tình huống phân tích lỗi phổ biến: client thấy server đã phản hồi sớm nhưng không nhận được kết quả cuối.
+This is a common failure-analysis scenario: the client sees an early response from the server but never receives the final outcome.
 
-| Dấu hiệu | Điều biết chắc | Điều chưa thể kết luận |
+| Symptom | What is known for sure | What cannot be concluded |
 |---|---|---|
-| Nhận `100 Continue` rồi timeout | Một tầng HTTP đã cho phép gửi tiếp body | Chưa biết request đã xử lý thành công hay chưa |
-| Nhận `103 Early Hints` rồi kết nối bị ngắt | Đã có metadata gợi ý sớm | Không biết final status đáng lẽ là `200`, `404` hay `5xx` |
-| Nhận `102 Processing` rồi timeout | Đã có thông báo đang xử lý | Chưa biết tác vụ hoàn thành hay thất bại |
-| Nhận `200 OK` nhưng content bị cắt giữa chừng | Đã có final status `200` | Không thể coi body tải được là đầy đủ |
-| Nhận `101 Switching Protocols` rồi có WebSocket frames | Handshake HTTP đã chuyển giao thức (nếu hợp lệ) | Không nên đợi thêm final HTTP response cho handshake |
+| Received `100 Continue`, then timed out | An HTTP hop permitted sending the body | Whether the request succeeded or failed |
+| Received `103 Early Hints`, then connection dropped | Early hint metadata arrived | Whether the final status would have been `200`, `404`, or `5xx` |
+| Received `102 Processing`, then timed out | Received an in-progress signal | Whether the operation completed or failed |
+| Received `200 OK`, but content cut off mid-stream | Final status `200` arrived | Cannot treat the downloaded body as complete |
+| Received `101 Switching Protocols`, then WebSocket frames | HTTP handshake switched protocols (if valid) | Should not wait for another final HTTP response for the handshake |
 
-Phân biệt hai kết luận sau:
+Distinguish two conclusions:
 
-1. **Không nhận final status:** lỗi kết nối/timeout có thể khiến client không biết kết quả. Không tự gán một mã `500` hoặc `504` trừ khi thực sự nhận được response HTTP mang mã đó.
-2. **Đã nhận final status nhưng body chưa hoàn chỉnh:** status đã được gửi, tuy nhiên trao đổi có thể thất bại trong quá trình chuyển nội dung. Với tải file/streaming, cần cơ chế xác minh số byte, checksum hoặc kiểm tra framing tùy giao thức.
+1. **No final status received:** a connection error or timeout may leave the client unaware of the outcome. Do not invent a `500` or `504` code unless an actual HTTP response carrying that code was received.
+2. **Final status received, but incomplete body:** the status was sent, yet the exchange failed while transferring content. For file downloads/streaming, verify byte counts, checksums, or protocol framing completion.
 
-Đặc biệt với thao tác có tác dụng phụ (tạo đơn hàng, thanh toán, ghi dữ liệu), timeout sau `100` hoặc sau khi gửi request body có thể xảy ra **sau khi server đã thực hiện thao tác**. Retry cần xét tính idempotent và, nếu API hỗ trợ, idempotency key để hạn chế lặp tác dụng phụ.
+Especially for operations with side effects (creating orders, payments, writing data), a timeout after `100` or after sending the request body can happen **after the server already executed the operation**. Retries must account for idempotency and, if supported by the API, idempotency keys to avoid duplicate side effects.
 
-## 10. Thực hành quan sát bằng curl và Java
+## 10. Observing in Practice with curl and Java
 
-### 10.1. Dùng curl để xem nhiều response headers
+### 10.1. Using curl to View Multiple Response Headers
 
-Cú pháp minh họa trên hệ thống thử nghiệm; thay hostname, endpoint và file bằng môi trường có thể kiểm soát:
+Illustrative syntax against a test system; substitute a hostname, endpoint, and file in an environment you control:
 
 ```bash
-# Quan sát header và trao đổi HTTP/1.1; endpoint có thể trả 100, rồi final.
+# Observe headers and HTTP/1.1 exchange; endpoint may return 100, then final.
 curl --http1.1 -v \
   -H 'Expect: 100-continue' \
   -H 'Content-Type: application/octet-stream' \
   --data-binary @large.bin \
   https://upload.example.test/files
 
-# Chỉ ra rõ đường redirect: bỏ -L để thấy final status 3xx.
+# Reveal the redirect step clearly: omit -L to see the 3xx final status.
 curl --http1.1 -i https://www.example.test/old
 
-# Theo redirect nếu cần xem kết quả của request ở từng hop.
+# Follow redirects if you want to inspect the request result at each hop.
 curl --http1.1 -v -L https://www.example.test/old
 ```
 
-Trong log verbose, các dòng bắt đầu bằng `>` thường mô tả request gửi đi; dòng bắt đầu bằng `<` mô tả response nhận về. Nếu server gửi `100` trước `201`, hãy đọc **cả hai khối header**. Với `-L`, log có thể chứa nhiều request/response tương ứng với nhiều redirect hop; đừng nhầm `302` và `200` là hai final responses của cùng một request.
+In verbose logs, lines starting with `>` generally describe the outgoing request; lines starting with `<` describe the incoming response. If the server sends `100` before `201`, read **both header blocks**. With `-L`, logs may include multiple requests/responses across redirect hops; do not mistake `302` and `200` for two final responses to the same request.
 
-Vì không phải endpoint nào cũng sinh `100` hay `103`, các lệnh này **không bảo đảm** sẽ nhìn thấy mã `1xx`. Để thử `103` cần server/CDN được cấu hình phát Early Hints. `-v` có thể in header nhạy cảm, nên tránh chia sẻ nguyên log mang token/cookie.
+Because not every endpoint emits `100` or `103`, these commands **do not guarantee** observing a `1xx` code. Testing `103` requires a server/CDN configured to emit Early Hints. `-v` can print sensitive headers, so avoid sharing raw logs containing tokens or cookies.
 
-### 10.2. Java HttpClient: API mức cao thường trả final response
+### 10.2. Java HttpClient: High-Level APIs Typically Return the Final Response
 
-Ví dụ Java 11+ dùng cơ chế `expectContinue(true)`, để thư viện có thể thực hiện handshake thích hợp trước khi gửi file:
+Java 11+ example using `expectContinue(true)` so the library can perform the appropriate handshake before sending the file:
 
 ```java
 import java.net.URI;
@@ -376,27 +376,27 @@ public class ContinueUpload {
 
         System.out.println("Final status: " + response.statusCode());
         System.out.println("Location: " + response.headers()
-                .firstValue("Location").orElse("(không có)"));
+                .firstValue("Location").orElse("(none)"));
         System.out.println("Final body: " + response.body());
     }
 }
 ```
 
-Hầu hết ứng dụng dùng `response.statusCode()` để đọc **kết quả cuối cùng**; các phản hồi tạm thời như `100 Continue` thường được HTTP client xử lý nội bộ. Không mặc định callback `send()` cho phép truy cập từng `1xx`. Nếu cần nghiên cứu chính xác thời điểm phát và nhận early responses, nên quan sát trace của HTTP client, proxy hoặc công cụ phân tích giao thức phù hợp.
+Most applications call `response.statusCode()` to read the **final outcome**; interim responses like `100 Continue` are usually handled internally by the HTTP client. `send()` does not provide a default callback to inspect each `1xx`. If you need to study the exact timing of early responses, inspect HTTP client traces, proxies, or an appropriate protocol analyzer.
 
-Ví dụ này tập trung vào thứ tự response nên chưa cấu hình timeout, giới hạn file, kiểm tra response content type hoặc xử lý retry cho production. Endpoint là ví dụ giả định.
+This example focuses on response ordering and therefore omits timeouts, file limits, response content-type checks, and production retry handling. The endpoint is illustrative.
 
-## 11. Checklist để phân tích thông điệp thực tế
+## 11. Checklist for Analyzing Real Traces
 
-Khi nhìn thấy nhiều dòng status trong trace, hãy tự kiểm tra:
+When seeing multiple status lines in a trace, verify:
 
-1. **Có bao nhiêu request?** Phân biệt redirect hop, request mới trên cùng kết nối và response của từng request.
-2. **Mã nào là informational?** Các mã `100`, `102`, `103` là tín hiệu tạm; `101` là nhánh đổi giao thức đặc biệt.
-3. **Có final response chưa?** Nếu chưa, không tự kết luận xử lý thành công. Nếu đã có, đọc status đó để quyết định bước tiếp theo.
-4. **Request body được gửi lúc nào?** Với `Expect: 100-continue`, xem quá trình chờ, gửi body và khả năng server trả final response sớm.
-5. **Headers thuộc response nào?** `Link` của `103` là hints; headers của final response mới cung cấp kết quả/metadata cuối của representation.
-6. **Có response content không?** `1xx` không mang body; final response có thể có hoặc không, tùy status và method.
-7. **Có lỗi mạng hay lỗi giao thức không?** Timeout sau `1xx` khác `504 Gateway Timeout` thực nhận; kết nối rớt giữa body khác tải hoàn tất.
-8. **Phiên bản nào đang chạy?** HTTP/1.1 đọc status line, HTTP/2 và HTTP/3 đọc `:status` trong HEADERS; upgrade `101` là trường hợp đặc thù HTTP/1.1.
+1. **How many requests are there?** Distinguish redirect hops, new requests on the same connection, and responses per request.
+2. **Which codes are informational?** `100`, `102`, and `103` are interim signals; `101` is a special protocol-upgrade branch.
+3. **Has a final response arrived?** If not, do not assume processing succeeded. Once present, read that status to determine the next step.
+4. **When was the request body sent?** With `Expect: 100-continue`, check the wait period, body transmission, and whether the server returned an early final response.
+5. **Which response do headers belong to?** `Link` in `103` is a hint; headers in the final response supply the final outcome and representation metadata.
+6. **Is there response content?** `1xx` carries no body; the final response may or may not have one depending on status and method.
+7. **Was there a network or protocol error?** A timeout after `1xx` differs from an actually received `504 Gateway Timeout`; a connection drop mid-body differs from a completed download.
+8. **Which HTTP version is running?** HTTP/1.1 uses status lines, while HTTP/2 and HTTP/3 use `:status` in HEADERS; `101` upgrade is specific to HTTP/1.1.
 
-**Ghi nhớ:** một request có thể nhận nhiều thông báo `1xx`, nhưng trong trao đổi HTTP thông thường chỉ có **một final response** quyết định kết quả của request. `100` hỗ trợ gửi request body; `103` cung cấp hints; `101` chuyển giao thức và thoát khỏi luồng HTTP thông thường. Đọc đúng ranh giới giữa chúng là điều kiện để hiểu log, xử lý body, redirect, cache và lỗi kết nối chính xác.
+**Remember:** a request can receive multiple `1xx` notices, yet in a normal HTTP exchange there is only **one final response** determining the request's outcome. `100` assists request-body transmission; `103` provides hints; `101` switches protocols and exits the ordinary HTTP flow. Reading the boundary between them accurately is essential for interpreting logs and handling bodies, redirects, caching, and connection errors properly.

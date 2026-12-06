@@ -1,24 +1,24 @@
-# Thiết kế `ORDER BY` ổn định với khóa phân trang duy nhất trong JDBC
+# Designing Stable `ORDER BY` with a Unique Pagination Key in JDBC
 
-Trong chương **Truy vấn quy mô lớn**, một ứng dụng Java dùng JDBC thường phải trả danh sách đơn hàng, sự kiện hoặc giao dịch thành từng trang. Phân trang giúp giới hạn số hàng mà `PreparedStatement` và `ResultSet` cần chuyển về ứng dụng, nhưng **giới hạn số hàng không đủ để bảo đảm nội dung các trang chính xác**. Nếu câu SQL không có thứ tự xác định cho mọi hàng, người dùng có thể thấy một bản ghi xuất hiện ở hai trang hoặc không xuất hiện ở trang nào, ngay cả khi dữ liệu chưa thay đổi.
+In the **Large-scale Queries** chapter, a Java application using JDBC often needs to return lists of orders, events, or transactions page by page. Pagination caps how many rows `PreparedStatement` and `ResultSet` must transfer back to the application, but **capping row count alone is not enough to guarantee accurate page contents**. If the SQL query does not define a deterministic order for every row, a user may see a record appear on two pages or on no page at all, even when the underlying data has not changed.
 
-Ví dụ, màn hình nhật ký hoạt động sắp xếp theo `created_at DESC`. Nhiều sự kiện có thể cùng thời điểm tạo. DB được phép trả các sự kiện có cùng `created_at` theo thứ tự khác nhau giữa hai lần thực thi. Khi ghép thêm **khóa duy nhất `id`** vào `ORDER BY created_at DESC, id DESC`, ứng dụng xác lập một thứ tự toàn phần (*total order*) trong phạm vi kết quả. Đây là nền tảng để xây dựng cả phân trang `LIMIT/OFFSET` lẫn phân trang theo khóa (*keyset/cursor pagination*).
+For example, an activity log screen sorts by `created_at DESC`. Multiple events can share the exact same creation timestamp. The DB is free to return events with identical `created_at` values in different orders across two executions. By appending a **unique key `id`** to `ORDER BY created_at DESC, id DESC`, the application establishes a *total order* across the result set. This is the foundation for building both `LIMIT/OFFSET` pagination and key-based pagination (*keyset/cursor pagination*).
 
-Bài học tập trung vào cách chọn khóa phân trang, tạo biểu thức `ORDER BY` và điều kiện trang kế tiếp tương ứng, viết SQL tham số hóa bằng JDBC, kiểm tra index và phân biệt **thứ tự ổn định** với **ảnh chụp dữ liệu nhất quán** giữa các request. Các ví dụ dùng `DataSource`, `Connection`, `PreparedStatement` và `ResultSet`; cú pháp `LIMIT` được ghi rõ theo họ DB hỗ trợ, không coi là một cú pháp có thể dùng nguyên xi trên mọi hệ quản trị.
+This lesson focuses on choosing a pagination key, crafting the `ORDER BY` expression and corresponding next-page predicate, writing parameterized SQL in JDBC, checking indexes, and distinguishing **stable ordering** from a **consistent data snapshot** across requests. Examples use `DataSource`, `Connection`, `PreparedStatement`, and `ResultSet`; `LIMIT` syntax is noted for the DB families that support it and is not assumed to work verbatim across every DBMS.
 
-## 1. Vì sao phân trang cần một thứ tự toàn phần?
+## 1. Why does pagination need a total order?
 
-Giả sử bảng sự kiện có dữ liệu:
+Suppose an event table contains:
 
 | `id` | `created_at` | `summary` |
 | ---: | --- | --- |
-| 101 | 2026-11-17 08:00:00 | Đăng nhập |
-| 102 | 2026-11-17 08:00:00 | Cập nhật hồ sơ |
-| 103 | 2026-11-17 08:00:00 | Đổi mật khẩu |
-| 104 | 2026-11-17 07:59:00 | Đăng xuất |
-| 105 | 2026-11-17 07:58:00 | Đăng nhập |
+| 101 | 2026-11-17 08:00:00 | Sign in |
+| 102 | 2026-11-17 08:00:00 | Update profile |
+| 103 | 2026-11-17 08:00:00 | Change password |
+| 104 | 2026-11-17 07:59:00 | Sign out |
+| 105 | 2026-11-17 07:58:00 | Sign in |
 
-Câu truy vấn:
+The query:
 
 ```sql
 SELECT id, created_at, summary
@@ -27,11 +27,11 @@ ORDER BY created_at DESC
 LIMIT 2 OFFSET 0;
 ```
 
-Chỉ quy định rằng các hàng ở `08:00:00` phải đứng trước các hàng cũ hơn. **Nó không quy định thứ tự giữa `101`, `102` và `103`.** Một lượt truy vấn có thể trả `101, 103`; lần khác, khi lấy trang thứ hai, DB có thể xếp ba hàng cùng timestamp thành `103, 102, 101`, khiến `103` xuất hiện lần nữa hoặc `102` bị bỏ lỡ.
+Only mandates that rows at `08:00:00` precede older rows. **It does not specify any order among `101`, `102`, and `103`.** One execution might return `101, 103`; on the next execution when fetching page 2, the DB could arrange the three tied-timestamp rows as `103, 102, 101`, causing `103` to appear again or `102` to be missed.
 
-Không có bảo đảm ngầm nào rằng DB phải dùng thứ tự chèn, thứ tự khóa chính, thứ tự trên ổ đĩa hoặc kế hoạch thực thi giống nhau để giải quyết các giá trị hòa nhau. Thêm một index cũng **không** biến `ORDER BY created_at DESC` thành hợp đồng xác định thứ tự giữa các bản ghi có cùng thời gian.
+There is no implicit guarantee that the DB uses insertion order, primary-key order, on-disk order, or the same execution plan to break ties. Adding an index also **does not** turn `ORDER BY created_at DESC` into a contract specifying order among records with the same timestamp.
 
-Câu truy vấn chặt chẽ hơn:
+A stricter query:
 
 ```sql
 SELECT id, created_at, summary
@@ -40,62 +40,62 @@ ORDER BY created_at DESC, id DESC
 LIMIT 2 OFFSET 0;
 ```
 
-Nếu `id` là khóa chính duy nhất và không `NULL`, các hàng sẽ có thứ tự:
+If `id` is a unique, non-`NULL` primary key, the rows follow:
 
 ```text
-Trang 1: (08:00:00, 103), (08:00:00, 102)
-Trang 2: (08:00:00, 101), (07:59:00, 104)
-Trang 3: (07:58:00, 105)
+Page 1: (08:00:00, 103), (08:00:00, 102)
+Page 2: (08:00:00, 101), (07:59:00, 104)
+Page 3: (07:58:00, 105)
 ```
 
-**Định nghĩa thực hành:** Một `ORDER BY` đủ cho phân trang ổn định khi bộ biểu thức sắp xếp xác định **thứ tự không hòa nhau giữa mọi cặp hàng khác nhau trong kết quả**. Thường chỉ cần thêm khóa chính vào cuối danh sách sắp xếp; với kết quả được nhân hàng bởi `JOIN`, cần một khóa thật sự duy nhất cho **hàng kết quả**, không chỉ khóa của một bảng ở bên trái.
+**Practical definition:** An `ORDER BY` suffices for stable pagination when its sort expressions define a **tie-free order between every pair of distinct rows in the result**. Usually appending the primary key to the end of the sort list is enough; when rows are multiplied by a `JOIN`, you need a key that is genuinely unique per **result row**, not merely the key of one table on the left.
 
-## 2. Chọn khóa phân trang duy nhất và bất biến
+## 2. Choosing a unique and immutable pagination key
 
-Một khóa phân trang tốt thường có ba đặc tính:
+A good pagination key generally has three properties:
 
-1. **Duy nhất trong tập kết quả:** không còn hai hàng hòa nhau sau khi so toàn bộ các cột trong `ORDER BY`.
-2. **Có thứ tự so sánh rõ ràng:** các biểu thức có quy tắc `ASC`/`DESC`, `NULL` và collation được xác định.
-3. **Ít hoặc không thay đổi khi phân trang:** nếu khóa sắp xếp bị cập nhật giữa hai request, hàng có thể di chuyển qua ranh giới trang.
+1. **Unique within the result set:** no two rows remain tied after comparing every column in `ORDER BY`.
+2. **Clear comparison order:** expressions have well-defined `ASC`/`DESC`, `NULL`, and collation rules.
+3. **Rarely or never changes during pagination:** if a sort key is updated between two requests, rows can migrate across page boundaries.
 
-Ví dụ:
+Examples:
 
-| Nhu cầu hiển thị | `ORDER BY` nên cân nhắc | Lý do |
+| Display requirement | `ORDER BY` to consider | Reason |
 | --- | --- | --- |
-| Sự kiện mới nhất trước | `created_at DESC, id DESC` | `id` phá hòa timestamp trùng |
-| Đơn hàng theo tổng tiền tăng | `total_amount ASC, id ASC` | Nhiều đơn có cùng tổng tiền |
-| Khách hàng theo tên | `last_name ASC, first_name ASC, id ASC` | Tên không duy nhất; cần quy tắc collation |
-| Nhật ký theo chuỗi tự tăng | `sequence_id DESC` | Đã đủ nếu `sequence_id` duy nhất và dùng làm trật tự mong muốn |
-| `GROUP BY tenant_id, status` | `COUNT(*) DESC, tenant_id ASC, status ASC` | Khóa duy nhất là **nhóm kết quả**, không phải ID hàng nguồn |
+| Newest events first | `created_at DESC, id DESC` | `id` breaks timestamp ties |
+| Orders by ascending total amount | `total_amount ASC, id ASC` | Many orders share the same amount |
+| Customers by name | `last_name ASC, first_name ASC, id ASC` | Names are not unique; collation rules apply |
+| Log by auto-increment sequence | `sequence_id DESC` | Sufficient if `sequence_id` is unique and is the desired order |
+| `GROUP BY tenant_id, status` | `COUNT(*) DESC, tenant_id ASC, status ASC` | Unique key belongs to the **grouped result**, not a source row ID |
 
-Trường hợp đa tenant: nếu điều kiện `WHERE tenant_id = ?` đã giới hạn đúng một tenant và `id` chỉ duy nhất **bên trong tenant**, `created_at, id` vẫn có thể tạo thứ tự toàn phần trong phạm vi ấy. Nếu truy vấn bỏ điều kiện tenant, cần thêm phần định danh tenant hoặc một khóa duy nhất toàn hệ thống.
+Multi-tenant case: if `WHERE tenant_id = ?` already restricts results to one tenant and `id` is only unique **within a tenant**, `created_at, id` can still yield a total order within that scope. If a query omits the tenant filter, include the tenant identifier or a system-wide unique key.
 
-**Lưu ý về tính bất biến:** `created_at` nên được coi là thời điểm tạo, không bị sửa trong các thao tác cập nhật thông thường. `updated_at` thuận tiện cho feed “mới thay đổi” nhưng dễ khiến hàng nhảy vị trí giữa các lần lật trang; nếu dùng, ứng dụng phải chấp nhận hoặc xử lý sự dịch chuyển ấy.
+**Note on immutability:** `created_at` should represent creation time and remain untouched by normal updates. `updated_at` is convenient for "recently modified" feeds, but allows rows to jump positions across page turns; if used, the application must accept or handle that movement.
 
-## 3. Vì sao chỉ thêm `ORDER BY id` không phải lúc nào cũng đủ?
+## 3. Why is `ORDER BY id` alone not always enough?
 
-`ORDER BY id DESC` là ổn định nếu `id` duy nhất, nhưng có thể **không đáp ứng đúng yêu cầu nghiệp vụ**. Người dùng muốn “mới nhất theo `created_at`” chứ không nhất thiết “ID lớn nhất”. Sequence, import dữ liệu, ghi đồng thời và cơ chế cấp ID có thể khiến thứ tự ID không phản ánh hoàn toàn thời gian tạo.
+`ORDER BY id DESC` is stable if `id` is unique, yet it may **fail the business requirement**. Users want "newest by `created_at`," not necessarily "highest ID." Sequences, data imports, concurrent writes, and ID-generation schemes can cause ID order to diverge from creation time.
 
-Cách làm đúng là ưu tiên tiêu chí nghiệp vụ **trước**, rồi thêm khóa phá hòa **cuối cùng**:
+The right approach puts the business criterion **first**, and appends the tie-breaker **last**:
 
 ```sql
--- Mục tiêu: hiển thị sự kiện mới nhất.
+-- Goal: display newest events.
 ORDER BY created_at DESC, id DESC
 
--- Mục tiêu khác: hiển thị theo số tiền từ thấp tới cao.
+-- Another goal: display by amount from lowest to highest.
 ORDER BY total_amount ASC, id ASC
 ```
 
-Đừng mặc định “khóa chính duy nhất” luôn là một cột đơn. Bảng có khóa chính ghép `(tenant_id, order_no)` phải dùng tổ hợp bảo đảm duy nhất trong **phạm vi truy vấn thực tế**. Nếu một câu `JOIN` với bảng con tạo nhiều hàng cho cùng `orders.id`, việc thêm `orders.id` vẫn có thể để lại tie: cần thêm khóa dòng con hoặc tổng hợp/loại trùng theo định nghĩa kết quả.
+Do not assume a "unique primary key" is always a single column. A table with a composite primary key `(tenant_id, order_no)` must use a combination guaranteed unique within the **actual query scope**. If a `JOIN` with a child table produces multiple rows per `orders.id`, adding `orders.id` can still leave ties: include the child row key or aggregate/deduplicate according to the result definition.
 
-Với `DISTINCT` hoặc `GROUP BY`, khóa phân trang phải là giá trị hiện diện và phân biệt được **các hàng kết quả đã xử lý**, không nhất thiết là khóa chính của bảng gốc. Các DB cũng có quy tắc khác nhau về biểu thức được phép xuất hiện trong `ORDER BY` khi dùng `DISTINCT`.
+With `DISTINCT` or `GROUP BY`, the pagination key must be values present in and distinguishing the **processed result rows**, not necessarily the source table's primary key. Databases also differ in which expressions are allowed in `ORDER BY` alongside `DISTINCT`.
 
-## 4. `LIMIT/OFFSET`: thứ tự ổn định nhưng trang vẫn có thể trôi
+## 4. `LIMIT/OFFSET`: stable order, yet pages can still drift
 
-Phân trang dựa vào vị trí thường dùng:
+Position-based pagination commonly uses:
 
 ```sql
--- PostgreSQL/MySQL/SQLite và các DB hỗ trợ cú pháp tương ứng.
+-- PostgreSQL/MySQL/SQLite and DBs supporting this syntax.
 SELECT id, created_at, summary
 FROM app_event
 WHERE tenant_id = ?
@@ -103,39 +103,39 @@ ORDER BY created_at DESC, id DESC
 LIMIT ? OFFSET ?;
 ```
 
-Trong JDBC, ba giá trị của `tenant_id`, `LIMIT` và `OFFSET` có thể được bind bằng `PreparedStatement` khi driver/DB hỗ trợ tham số tại các vị trí đó. **Tên cột và hướng `ASC/DESC` không phải giá trị `?`**; nếu cho phép người dùng chọn cách sắp xếp, phải chọn từ danh sách biểu thức đã được ứng dụng cho phép.
+In JDBC, the three values for `tenant_id`, `LIMIT`, and `OFFSET` can be bound via `PreparedStatement` when the driver/DB supports parameters in those positions. **Column names and `ASC/DESC` directions are not `?` values**; if users can choose sort options, select from an application-defined allowlist of expressions.
 
-Với trang kích thước 20, `OFFSET 200000` thường buộc DB duyệt/bỏ qua nhiều hàng trước khi trả 20 hàng, dù có index hỗ trợ. Mức chi phí phụ thuộc kế hoạch thực thi và DB; index tốt không làm offset sâu luôn rẻ.
+With page size 20, `OFFSET 200000` typically forces the DB to scan or skip many rows before returning 20 rows, even with an index. Cost varies by execution plan and DB; a good index does not make deep offsets universally cheap.
 
-Quan trọng hơn, **thứ tự toàn phần không tạo snapshot giữa nhiều request**. Ví dụ:
+More importantly, **a total order does not create a snapshot across multiple requests**. Example:
 
 ```text
-T0: Dữ liệu theo ORDER BY id DESC: 9, 8, 7, 6, 5, 4
-T1: Client lấy LIMIT 2 OFFSET 0  -> 9, 8
-T2: Transaction khác INSERT id=10
-T3: Client lấy LIMIT 2 OFFSET 2  -> 8, 7
+T0: Data under ORDER BY id DESC: 9, 8, 7, 6, 5, 4
+T1: Client fetches LIMIT 2 OFFSET 0 -> 9, 8
+T2: Another transaction INSERTs id=10
+T3: Client fetches LIMIT 2 OFFSET 2 -> 8, 7
                                           ^
-                                      id=8 bị lặp
+                                      id=8 repeated
 ```
 
-Không có tie ở `ORDER BY`, nhưng chèn hàng mới **dịch mọi vị trí phía sau**. Xóa hàng hoặc thay đổi khóa sắp xếp cũng có thể làm client bỏ lỡ/lặp dữ liệu. Vì vậy, cần tách hai câu hỏi:
+There is no tie in `ORDER BY`, yet inserting a new row **shifts every subsequent position**. Deleting rows or changing sort keys can also cause clients to miss or repeat data. Therefore, separate two questions:
 
-- **Deterministic ordering:** trong một trạng thái dữ liệu cụ thể, mọi hàng có vị trí rõ ràng không?
-- **Cross-request consistency:** các trang liên tiếp có cùng một snapshot dữ liệu hay không?
+- **Deterministic ordering:** within a specific data state, does every row have an unambiguous position?
+- **Cross-request consistency:** do consecutive pages share the same data snapshot?
 
-Thêm khóa duy nhất giải quyết câu hỏi thứ nhất; câu hỏi thứ hai cần chiến lược phân trang và mức nhất quán phù hợp.
+Adding a unique key solves the first question; the second requires an appropriate pagination strategy and consistency model.
 
-## 5. Keyset/cursor pagination: lấy trang sau bằng bộ khóa cuối
+## 5. Keyset/cursor pagination: fetching the next page via the last key tuple
 
-Thay vì “bỏ qua N hàng”, **keyset pagination** lấy các hàng đứng **sau khóa sắp xếp của hàng cuối trang trước**.
+Instead of "skip N rows," **keyset pagination** fetches rows positioned **after the sort keys of the previous page's last row**.
 
-Với thứ tự:
+With ordering:
 
 ```sql
 ORDER BY created_at DESC, id DESC
 ```
 
-Giả sử hàng cuối trang hiện tại là `(created_at = '2026-11-17 08:00:00', id = 102)`. Trang tiếp theo cần thỏa:
+Suppose the last row of the current page is `(created_at = '2026-11-17 08:00:00', id = 102)`. The next page must satisfy:
 
 ```sql
 WHERE created_at < ?
@@ -144,9 +144,9 @@ ORDER BY created_at DESC, id DESC
 LIMIT ?;
 ```
 
-Điều kiện `<` được dùng vì trang sau nằm ở phía **nhỏ hơn** theo thứ tự giảm dần. Dấu `=` ở nhánh thứ hai cho phép tiến đến các hàng **cùng timestamp nhưng có ID thấp hơn**. Nếu chỉ dùng `created_at < ?`, tất cả hàng cùng thời gian nhưng chưa trả sẽ bị bỏ sót.
+`<` is used because subsequent pages lie on the **smaller** side in descending order. The `=` in the second branch advances into rows with the **same timestamp but lower ID**. Using only `created_at < ?` would skip all unreturned rows sharing that timestamp.
 
-Với PostgreSQL và một số DB hỗ trợ so sánh tuple, có thể viết gọn:
+In PostgreSQL and some DBs supporting tuple comparisons, this can be written concisely:
 
 ```sql
 WHERE (created_at, id) < (?, ?)
@@ -154,27 +154,27 @@ ORDER BY created_at DESC, id DESC
 LIMIT ?;
 ```
 
-**Không coi cú pháp tuple là khả chuyển tuyệt đối.** So sánh row-value, quy tắc `NULL` và khả năng dùng index khác nhau giữa DB. Dạng điều kiện mở rộng `OR` phía trên dễ giải thích và kiểm tra hơn; có thể cần tối ưu để đạt kế hoạch thực thi tốt.
+**Do not treat tuple syntax as universally portable.** Row-value comparisons, `NULL` rules, and index utilization differ across DBs. The expanded `OR` form above is easier to explain and inspect; it may need tuning to achieve a good execution plan.
 
-### Hình dung ranh giới
+### Visualizing the boundary
 
 ```text
-Sắp xếp DESC theo (created_at, id)
+Sorted DESC by (created_at, id)
 
-(08:00, 103)   -> trang 1
-(08:00, 102)   -> trang 1, cursor=(08:00,102)
---------------------------------------------- ranh giới
-(08:00, 101)   -> trang 2
-(07:59, 104)   -> trang 2, cursor=(07:59,104)
---------------------------------------------- ranh giới
-(07:58, 105)   -> trang 3
+(08:00, 103)   -> page 1
+(08:00, 102)   -> page 1, cursor=(08:00,102)
+--------------------------------------------- boundary
+(08:00, 101)   -> page 2
+(07:59, 104)   -> page 2, cursor=(07:59,104)
+--------------------------------------------- boundary
+(07:58, 105)   -> page 3
 ```
 
-Keyset thường hiệu quả hơn offset sâu nếu có index phù hợp và ít cột sắp xếp. Một hàng được chèn **phía trước cursor** sau khi trang 1 đã trả thường không làm lặp một hàng ở trang 2. Tuy nhiên, keyset **không tự tạo snapshot**; hàng bị xóa, bị sửa khóa hoặc được chèn với giá trị khóa cũ vẫn có thể khiến tập kết quả giữa các trang khác đi.
+Keyset is often more efficient than deep offsets when a suitable index exists and there are few sort columns. A row inserted **ahead of the cursor** after page 1 has been returned usually does not duplicate a row on page 2. Still, keyset **does not create a snapshot by itself**; deleted rows, modified keys, or rows inserted with older key values can still alter results across pages.
 
-## 6. Ví dụ JDBC hoàn chỉnh: trang sự kiện bằng khóa kép
+## 6. Complete JDBC example: paginating events with a composite key
 
-Giả sử bảng (DDL minh họa theo PostgreSQL):
+Assume the table (illustrative PostgreSQL DDL):
 
 ```sql
 CREATE TABLE app_event (
@@ -188,9 +188,9 @@ CREATE INDEX idx_app_event_page
 ON app_event (tenant_id, created_at DESC, id DESC);
 ```
 
-Ví dụ cố ý dùng `TIMESTAMP` **không có timezone** và `java.time.LocalDateTime` để minh họa tuple cursor; hệ thống lưu thời điểm tuyệt đối nên cân nhắc `TIMESTAMP WITH TIME ZONE`/`OffsetDateTime` theo DB và xác định quy tắc UTC. Khóa `id` duy nhất, `created_at` và `tenant_id` không `NULL`.
+The example intentionally uses `TIMESTAMP` **without timezone** and `java.time.LocalDateTime` to illustrate tuple cursors; systems storing absolute instants should consider `TIMESTAMP WITH TIME ZONE`/`OffsetDateTime` per DB and define UTC rules. Key `id` is unique, and `created_at` and `tenant_id` are `NOT NULL`.
 
-Repository Java sau dùng `DataSource`, giới hạn trang từ 1 đến 100 và lấy **thêm một hàng** để biết còn trang tiếp hay không. Các chuỗi SQL được định nghĩa sẵn, không nối input vào câu lệnh:
+The following Java repository uses `DataSource`, bounds page size from 1 to 100, and fetches **one extra row** to detect whether a next page exists. SQL strings are predefined, never concatenating input into statements:
 
 ```java
 import java.sql.Connection;
@@ -226,7 +226,7 @@ public final class EventPager {
     public record EventRow(
             long id, LocalDateTime createdAt, String summary) {}
 
-    // Cursor chỉ là khóa kỹ thuật; token HTTP cần thêm bảo vệ ở tầng API.
+    // Cursor is only the technical key; HTTP tokens need API-layer protection.
     public record Cursor(LocalDateTime createdAt, long id) {}
 
     public record Page(
@@ -241,10 +241,10 @@ public final class EventPager {
     public Page fetch(long tenantId, int pageSize, Cursor after)
             throws SQLException {
         if (pageSize < 1 || pageSize > 100) {
-            throw new IllegalArgumentException("pageSize phải từ 1 đến 100");
+            throw new IllegalArgumentException("pageSize must be between 1 and 100");
         }
         if (after != null && after.createdAt() == null) {
-            throw new IllegalArgumentException("Cursor thiếu createdAt");
+            throw new IllegalArgumentException("Cursor missing createdAt");
         }
 
         String sql = after == null ? FIRST_PAGE : NEXT_PAGE;
@@ -267,13 +267,13 @@ public final class EventPager {
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
                     if (items.size() == pageSize) {
-                        hasMore = true; // Hàng look-ahead, chưa trả cho client.
+                        hasMore = true; // Look-ahead row, not returned to client.
                         break;
                     }
                     LocalDateTime createdAt =
                             rs.getObject("created_at", LocalDateTime.class);
                     if (createdAt == null) {
-                        throw new SQLException("created_at không được NULL");
+                        throw new SQLException("created_at must not be NULL");
                     }
                     items.add(new EventRow(
                             rs.getLong("id"),
@@ -293,24 +293,24 @@ public final class EventPager {
 }
 ```
 
-Ví dụ dùng **Java 16+** (`record` và text block); `setObject(LocalDateTime)` và `getObject(..., LocalDateTime.class)` yêu cầu ánh xạ JDBC 4.2 được driver hỗ trợ. SQL `LIMIT ?` chạy với PostgreSQL cùng các driver hỗ trợ cú pháp đó; không dùng nguyên xi cho mọi DB. Một DB khác có thể yêu cầu `FETCH NEXT`, `OFFSET … FETCH` hoặc biến thể riêng.
+The example uses **Java 16+** (`record` and text blocks); `setObject(LocalDateTime)` and `getObject(..., LocalDateTime.class)` require JDBC 4.2 mapping supported by the driver. `LIMIT ?` runs on PostgreSQL and drivers supporting that syntax; do not copy verbatim for every DB. Other DBs may require `FETCH NEXT`, `OFFSET … FETCH`, or vendor variants.
 
-Điểm cốt lõi:
+Core points:
 
-1. **Giữ nguyên bộ sắp xếp** giữa trang đầu và trang kế: `created_at DESC, id DESC`.
-2. **Điều kiện trang kế khớp thứ tự:** `created_at < ? OR (created_at = ? AND id < ?)`.
-3. **Bind tất cả giá trị:** tenant, giá trị cursor và page size được truyền qua `PreparedStatement`.
-4. **Lấy thêm một hàng:** `LIMIT pageSize + 1` giúp kiểm tra sự tồn tại của trang kế mà không cần `COUNT(*)` cho toàn bảng.
-5. **Cursor lấy từ hàng cuối đã trả**, không lấy từ hàng look-ahead; nếu lấy từ hàng look-ahead sẽ vô tình bỏ qua hàng đó ở trang sau.
-6. **Đóng kết nối đúng lúc:** `ResultSet` và `PreparedStatement` được đóng trước `Connection`, hạn chế thời gian mượn connection từ pool.
+1. **Keep the sort tuple identical** between first and subsequent pages: `created_at DESC, id DESC`.
+2. **Next-page predicate matches the order:** `created_at < ? OR (created_at = ? AND id < ?)`.
+3. **Bind all values:** tenant, cursor values, and page size are passed via `PreparedStatement`.
+4. **Fetch one extra row:** `LIMIT pageSize + 1` checks for a next page without a full-table `COUNT(*)`.
+5. **Take the cursor from the last returned row**, not the look-ahead row; taking it from the look-ahead row would accidentally skip that row on the next page.
+6. **Close connections promptly:** `ResultSet` and `PreparedStatement` close before `Connection`, limiting pool checkout duration.
 
-Trong triển khai thật, nên đo thời gian query và kiểm tra `SQLException`/SQLState. Nếu DB/driver không hỗ trợ typed conversion của `LocalDateTime`, cần thiết kế một cách bind/read timestamp tương thích đã kiểm chứng, không tự ghép chuỗi ngày giờ vào SQL.
+In production code, measure query timing and inspect `SQLException`/SQLState. If a DB/driver does not support typed conversion for `LocalDateTime`, use a verified compatible timestamp bind/read approach rather than concatenating date strings into SQL.
 
-## 7. Lựa chọn chiều sắp xếp và diễn đạt điều kiện cursor
+## 7. Choosing sort directions and expressing cursor conditions
 
-Nguyên tắc: **một phần tử đứng sau cursor nếu nó nhỏ hơn theo so sánh `DESC` hoặc lớn hơn theo so sánh `ASC`**. Với nhiều cột, điều kiện keyset là so sánh từ trái sang phải (*lexicographic*):
+Rule of thumb: **an element follows the cursor if it is smaller under `DESC` or larger under `ASC`**. With multiple columns, the keyset condition is left-to-right (*lexicographic*):
 
-| `ORDER BY` | Điều kiện các hàng sau cursor, với cột không `NULL` |
+| `ORDER BY` | Condition for rows after cursor, non-`NULL` columns |
 | --- | --- |
 | `id ASC` | `id > :lastId` |
 | `id DESC` | `id < :lastId` |
@@ -318,9 +318,9 @@ Nguyên tắc: **một phần tử đứng sau cursor nếu nó nhỏ hơn theo 
 | `score ASC, id ASC` | `score > :lastScore OR (score = :lastScore AND id > :lastId)` |
 | `priority ASC, created_at DESC, id ASC` | `priority > :p OR (priority = :p AND (created_at < :t OR (created_at = :t AND id > :id)))` |
 
-`:lastId` và các tên có dấu hai chấm trong bảng là **ký hiệu giải thích**, không phải named parameter của `java.sql.PreparedStatement` chuẩn. Khi viết JDBC, sử dụng dấu `?` với đúng thứ tự bind; một số framework có named parameter riêng.
+`:lastId` and the colon-prefixed names in the table are **illustrative placeholders**, not standard `java.sql.PreparedStatement` named parameters. In JDBC code, use `?` placeholders in the exact binding order; some frameworks provide separate named-parameter support.
 
-Ví dụ trộn chiều `ASC` và `DESC`:
+Example mixing `ASC` and `DESC`:
 
 ```sql
 SELECT id, priority, created_at
@@ -332,14 +332,14 @@ ORDER BY priority ASC, created_at DESC, id ASC
 LIMIT ?;
 ```
 
-Ở đây phải bind `priority` nhiều lần và `created_at` nhiều lần đúng vị trí dấu `?`. Mỗi hàng mới được xét theo cột ưu tiên trước, sau đó timestamp và cuối cùng ID duy nhất. **Không** dùng điều kiện đơn giản `id > ?` khi thứ tự thực tế còn có `priority` và `created_at`.
+Here `priority` must be bound multiple times and `created_at` multiple times at the exact `?` positions. Each candidate row is checked by priority first, then timestamp, and finally the unique ID. **Never** use a simplified condition like `id > ?` when the actual ordering includes `priority` and `created_at`.
 
-### Phân trang lùi
+### Backward pagination
 
-Để tìm trang **trước cursor đầu trang hiện tại** trong thứ tự giảm dần, có thể đảo hướng so sánh và truy vấn theo thứ tự ngược:
+To find the page **preceding the first row's cursor on the current page** in descending order, invert the comparison directions and query in reverse order:
 
 ```sql
--- Cột không NULL, cursor là khóa của hàng ĐẦU trang hiện tại.
+-- Non-NULL columns; cursor is the key of the FIRST row on the current page.
 SELECT id, created_at, summary
 FROM app_event
 WHERE (created_at > ? OR (created_at = ? AND id > ?))
@@ -347,53 +347,53 @@ ORDER BY created_at ASC, id ASC
 LIMIT ?;
 ```
 
-Sau khi nhận kết quả, **đảo thứ tự danh sách trong Java** trước khi hiển thị theo `DESC` gốc. Cần thử các trang rìa, trường hợp ít hàng và thêm/xóa đồng thời; không được dùng một cursor cuối trang cho cả hai chiều mà không định nghĩa rõ ý nghĩa.
+After receiving the results, **reverse the list in Java** before displaying in the original `DESC` order. Test edge pages, sparse results, and concurrent inserts/deletes; do not reuse a trailing-row cursor for both directions without defining its semantics explicitly.
 
-## 8. `NULL`, collation và kiểu dữ liệu: nguồn bất ổn tinh vi
+## 8. `NULL`, collation, and data types: subtle sources of instability
 
-### Cột sắp xếp cho phép `NULL`
+### Nullable sort columns
 
-Các phép so sánh `col > ?`, `col < ?` hoặc `col = ?` thường cho kết quả SQL **UNKNOWN** khi một toán hạng là `NULL`. Vì vậy, nếu `created_at` có thể `NULL`, mẫu cursor phần trước sẽ không bao phủ đúng những hàng có giá trị `NULL`.
+Comparisons like `col > ?`, `col < ?`, or `col = ?` evaluate to SQL **UNKNOWN** when an operand is `NULL`. Thus, if `created_at` can be `NULL`, the cursor patterns above will fail to cover `NULL` rows properly.
 
-Các hướng xử lý:
+Options:
 
-- **Ưu tiên thiết kế cột phân trang `NOT NULL`** nếu phù hợp nghiệp vụ.
-- Nếu bắt buộc có `NULL`, quy định rõ **`NULLS FIRST`/`NULLS LAST`** (cú pháp tùy DB), đồng thời xây cả điều kiện cursor bao gồm nhóm `NULL`.
-- Có thể chuẩn hóa khóa sắp xếp thành biểu thức như `CASE WHEN col IS NULL THEN ... ELSE ... END` hoặc cột phát sinh có định nghĩa chặt chẽ; phải đảm bảo `ORDER BY`, điều kiện cursor và index dùng cùng ngữ nghĩa.
+- **Prefer `NOT NULL` pagination columns** when business semantics allow.
+- If `NULL` is unavoidable, specify **`NULLS FIRST`/`NULLS LAST`** explicitly (syntax varies by DB), and construct the cursor predicate to cover the `NULL` group.
+- Normalize the sort key with an expression such as `CASE WHEN col IS NULL THEN ... ELSE ... END` or a well-defined generated column; ensure `ORDER BY`, cursor predicate, and index share identical semantics.
 
-Không tự ý thay `NULL` bằng một giá trị ngày giờ “rất cũ” nếu giá trị sentinel đó có thể là dữ liệu thật, hoặc nếu DB/index không xử lý biểu thức như dự kiến.
+Do not arbitrarily replace `NULL` with a "very old" sentinel timestamp if that sentinel could occur as real data or if the DB/index does not handle the expression as expected.
 
-### Chữ và quy tắc so sánh
+### Strings and comparison rules
 
-`ORDER BY last_name ASC, id ASC` chỉ ổn định về tie nếu `id` duy nhất, nhưng **thứ tự chữ có thể khác nhau** giữa DB, locale, collation, quy tắc không phân biệt hoa/thường hoặc phiên bản collation. Nếu cursor chứa giá trị chữ, bảo đảm so sánh cursor dùng **cùng quy tắc collation** như `ORDER BY`. Việc thay collation trong khi còn cursor cũ có thể đổi ranh giới các trang.
+`ORDER BY last_name ASC, id ASC` only resolves ties deterministically if `id` is unique, while **character ordering can differ** across DBs, locales, collations, case-insensitivity rules, or collation versions. If a cursor carries string values, ensure cursor comparisons use the **exact same collation** as `ORDER BY`. Changing collation while older cursors remain active can shift page boundaries.
 
-### Số dấu phẩy động và thời gian
+### Floating-point numbers and timestamps
 
-- Tránh dùng biểu thức số thực dễ sai khác phép so sánh khi có `NaN`, phép làm tròn hoặc chuyển kiểu giữa Java và DB; nếu là tiền, thường chọn `DECIMAL` và Java `BigDecimal`.
-- Với timestamp, thống nhất độ chính xác lưu trữ (giây, mili giây, micro giây) và kiểu Java. Nếu chuyển timestamp qua chuỗi cursor, việc cắt bớt phần nano giây có thể khiến điều kiện trang kế sai.
-- Không dùng `LocalDateTime` để đại diện cho một thời điểm tuyệt đối mà chưa định nghĩa timezone. Với ứng dụng đa vùng, cần chọn mapping `Instant`/`OffsetDateTime` và kiểu SQL phù hợp DB.
+- Avoid floating-point expressions prone to comparison discrepancies with `NaN`, rounding, or Java/DB type conversions; for money, typically choose `DECIMAL` and Java `BigDecimal`.
+- For timestamps, align storage precision (seconds, milliseconds, microseconds) with the Java type. If serializing timestamps into cursor strings, truncating nanoseconds can break next-page conditions.
+- Do not use `LocalDateTime` to represent an absolute instant without defining timezone rules. For multi-region apps, choose `Instant`/`OffsetDateTime` mappings and SQL types matching the DB.
 
-## 9. Concurrent writes: ổn định thứ tự khác snapshot nhất quán
+## 9. Concurrent writes: stable ordering differs from a consistent snapshot
 
-Ngay cả khi `ORDER BY` có khóa duy nhất và dùng keyset, các request HTTP gọi JDBC vào **những thời điểm khác nhau** thường không đọc cùng snapshot của DB.
+Even when `ORDER BY` has a unique key and uses keyset pagination, HTTP requests calling JDBC at **different times** usually do not read the same DB snapshot.
 
-| Thay đổi trong lúc phân trang | `OFFSET` | Keyset với khóa sắp xếp bất biến |
+| Change during pagination | `OFFSET` | Keyset with immutable sort key |
 | --- | --- | --- |
-| Chèn bản ghi mới đứng **trước** trang hiện tại | Có thể dịch offset gây trùng/bỏ lỡ | Thường không lặp các hàng đã trả, nhưng hàng mới ở đầu có thể không xuất hiện trong lượt duyệt hiện tại |
-| Xóa hàng trước ranh giới | Offset thay đổi nên có thể bỏ sót | Ranh giới giá trị vẫn dùng được cho hàng còn lại |
-| Chèn hàng mới đứng **sau** cursor | Có thể làm đổi thứ tự/vị trí | Hàng mới có thể xuất hiện ở trang kế; **không** phải snapshot cố định |
-| Sửa `created_at` hoặc khóa sắp xếp | Có thể lặp/bỏ lỡ | **Vẫn có thể** lặp/bỏ lỡ vì hàng di chuyển qua cursor |
-| Sửa `summary` nhưng không sửa khóa | Vị trí ổn định, nội dung có thể thay đổi | Vị trí ổn định, nội dung có thể thay đổi |
+| New record inserted **before** current page | Can shift offset causing duplicates/skips | Usually avoids repeating returned rows, though new top rows may not appear in the active traversal |
+| Row deleted before boundary | Offset shifts so rows can be skipped | Value boundary still works for remaining rows |
+| New row inserted **after** cursor | Can shift order/positions | New row may appear on later pages; **not** a fixed snapshot |
+| `created_at` or sort key modified | Can duplicate/skip | **Can still** duplicate/skip because the row moves across the cursor |
+| `summary` edited without editing keys | Position stays stable, content may change | Position stays stable, content may change |
 
-**Mức cô lập giao dịch** cũng cần hiểu đúng. Với một transaction dài sử dụng snapshot do DB cung cấp, một số mức cô lập/cơ chế MVCC có thể làm các câu SELECT thấy dữ liệu nhất quán. Nhưng **không nên giữ transaction và connection mở xuyên nhiều request HTTP** chỉ để duy trì các trang: cách này giữ tài nguyên của pool, có thể gây áp lực lên DB và dễ lỗi khi người dùng ngừng thao tác.
+**Transaction isolation levels** must also be understood accurately. Within a single long transaction using a DB-provided snapshot, certain isolation levels/MVCC mechanisms let `SELECT` queries see consistent data. However, **you should not keep a transaction and connection open across multiple HTTP requests** just to sustain pages: that holds pool resources, puts pressure on the DB, and fails awkwardly if the user abandons the UI.
 
-Nếu bài toán thực sự yêu cầu *một danh sách cố định* cho cả phiên xuất báo cáo, hãy cân nhắc snapshot/materialized result hoặc cơ chế snapshot DB được thiết kế riêng và có thời hạn sử dụng. Một bộ lọc “chỉ lấy `created_at <= thời điểm bắt đầu`” có thể chặn các hàng mới có timestamp lớn hơn, nhưng **không đủ** để cấm chèn bản ghi bị ghi lùi ngày (*backdated*) hay sửa/xóa bản ghi cũ.
+If the problem genuinely requires *a fixed list* for an entire export session, consider a snapshot/materialized result or a dedicated DB snapshot mechanism with an expiration policy. A filter like "only `created_at <= start_time`" blocks newer timestamps, yet is **insufficient** against backdated inserts or edits/deletes of older records.
 
-Trong feed liên tục không đòi snapshot tuyệt đối, keyset với **khóa sắp xếp bất biến** thường là sự đánh đổi tốt giữa hiệu năng và tính nhất quán vừa đủ.
+For continuous feeds not requiring an absolute snapshot, keyset with an **immutable sort key** is usually a sound trade-off between performance and adequate consistency.
 
-## 10. Index và hiệu năng: sắp xếp đúng nhưng vẫn phải chạy nhanh
+## 10. Indexes and performance: sorting right while staying fast
 
-Với truy vấn trong phần 6:
+For the query in section 6:
 
 ```sql
 SELECT id, created_at, summary
@@ -405,43 +405,43 @@ ORDER BY created_at DESC, id DESC
 LIMIT ?;
 ```
 
-Một chỉ mục phù hợp để bắt đầu đánh giá:
+A suitable index to start evaluating:
 
 ```sql
 CREATE INDEX idx_app_event_page
 ON app_event (tenant_id, created_at DESC, id DESC);
 ```
 
-`tenant_id` đứng trước vì được lọc bằng đẳng thức, sau đó là các khóa sắp xếp và ranh giới. Đây không phải phép bảo đảm optimizer sẽ chọn index: kích thước bảng, số hàng mỗi tenant, phân phối timestamp, selectivity, cột được SELECT và phiên bản DB vẫn ảnh hưởng kế hoạch.
+`tenant_id` comes first because it is filtered by equality, followed by the sort and boundary keys. This does not guarantee the optimizer chooses the index: table size, rows per tenant, timestamp distribution, selectivity, selected columns, and DB version all influence the plan.
 
-So sánh hai chiến lược:
+Comparing the two strategies:
 
-| Tiêu chí | Offset pagination | Keyset pagination |
+| Criterion | Offset pagination | Keyset pagination |
 | --- | --- | --- |
-| Đi tới trang số N bất kỳ | Dễ diễn đạt `OFFSET (N-1)*pageSize` | Khó nhảy ngẫu nhiên, thường cần đi qua cursor |
-| Trang rất sâu | Có thể phải bỏ qua lượng lớn hàng | Có thể tìm tiếp từ ranh giới khóa bằng index |
-| Chèn/xóa phía trước trong lúc duyệt | Dễ làm dịch vị trí | Giảm một số lỗi dịch trang nhưng không tạo snapshot |
-| Điều kiện SQL | Đơn giản | Phức tạp với nhiều cột, `NULL` và chiều trộn |
-| Khả năng phù hợp UI | Danh sách có số trang tuyệt đối | Feed, “Load more”, cuộn vô hạn |
+| Jumping to an arbitrary page N | Easy to express `OFFSET (N-1)*pageSize` | Hard to jump randomly; usually steps via cursor |
+| Very deep pages | May need to skip huge row counts | Can seek from key boundary using an index |
+| Concurrent inserts/deletes ahead during traversal | Prone to shifting positions | Reduces some page-shift bugs, though not a snapshot |
+| SQL condition | Simple | Complex with multiple columns, `NULL`, and mixed directions |
+| UI fit | Lists with absolute page numbers | Feeds, "Load more," infinite scroll |
 
-Thử nghiệm bằng `EXPLAIN`/`EXPLAIN ANALYZE` hoặc công cụ kế hoạch thực thi tương ứng với DB, đo **thời gian thực tế**, số hàng scan, sort, bộ nhớ, truy cập đĩa và độ trễ p95/p99 ở offset nông/sâu. Không chỉ đo một câu truy vấn trên bảng vài chục dòng.
+Test with `EXPLAIN`/`EXPLAIN ANALYZE` or the DB's equivalent plan tool, measuring **actual runtime**, rows scanned, sorts, memory, disk reads, and p95/p99 latency at shallow and deep offsets. Do not benchmark only a single query on a table with a few dozen rows.
 
-`PreparedStatement.setFetchSize(...)` là **gợi ý fetch/transport của driver**, không thay thế `LIMIT` hay điều kiện cursor. `Statement.setMaxRows(...)` có thể giới hạn số hàng trả về ở tầng JDBC nhưng không có cùng ý nghĩa/kế hoạch tối ưu với phân trang giới hạn ngay trong SQL. Cả hai không sửa được `ORDER BY` thiếu khóa duy nhất.
+`PreparedStatement.setFetchSize(...)` is a **driver fetch/transport hint**, not a substitute for `LIMIT` or cursor predicates. `Statement.setMaxRows(...)` caps returned rows at the JDBC layer, yet does not carry the same optimization semantics as SQL-level pagination limits. Neither fixes an `ORDER BY` lacking a unique key.
 
-## 11. Thiết kế cursor an toàn cho API thực tế
+## 11. Designing safe cursors for real APIs
 
-Trong Java, cursor ở phần 6 chứa `(createdAt, id)`. Khi đưa ra HTTP API, không nên chỉ ghép tùy tiện `created_at|id` rồi tin rằng client luôn gửi lại giá trị hợp lệ.
+In Java, the cursor in section 6 contains `(createdAt, id)`. When exposed in an HTTP API, do not casually concatenate `created_at|id` and trust the client to send valid values back.
 
-Một token cursor thường cần chứa:
+A cursor token typically needs to carry:
 
-- Các giá trị khóa của **hàng cuối đã trả** với đủ độ chính xác.
-- Phiên bản định dạng cursor để tương thích khi nâng cấp API.
-- Thông tin ràng buộc như tenant, filter, kiểu sort và chiều duyệt; hoặc dấu kiểm để xác nhận cursor được dùng đúng với các tham số đang có.
-- Thời điểm hết hạn hay phiên bản snapshot nếu chính sách sản phẩm cần.
+- Key values of the **last returned row** at full precision.
+- Cursor format version for backward-compatible API upgrades.
+- Binding context such as tenant, filters, sort mode, and traversal direction; or a digest verifying the cursor matches the active parameters.
+- Expiration timestamp or snapshot version if product policy requires it.
 
-**Bảo vệ token:** Một chuỗi Base64 không tự bảo đảm tính toàn vẹn hay bảo mật. Nếu cursor được client gửi lại, hãy xác thực trường và kiểu dữ liệu, kiểm tra quyền truy cập tenant ở phía server và cân nhắc ký HMAC/AEAD (hoặc lưu state ở server) để phát hiện token bị sửa. Không dùng cursor làm bằng chứng phân quyền. Không deserialize đối tượng Java tùy ý lấy từ client.
+**Token protection:** A Base64 string provides neither integrity nor confidentiality. When cursors round-trip through clients, validate fields and types, enforce tenant authorization server-side, and consider HMAC signing/AEAD (or server-side state) to detect tampering. Never treat a cursor as authorization proof. Never deserialize arbitrary Java objects received from clients.
 
-Ví dụ giao thức API ở mức khái niệm:
+Conceptual API protocol example:
 
 ```text
 GET /events?tenant=42&size=20
@@ -449,65 +449,65 @@ GET /events?tenant=42&size=20
 -> nextCursor: "opaque-signed-token"
 
 GET /events?tenant=42&size=20&cursor=opaque-signed-token
--> server kiểm tra token:
-   - token hợp lệ và chưa hết hạn?
-   - tenant / filter / sort có khớp?
-   - created_at / id có đúng kiểu và độ chính xác?
--> bind các giá trị bằng PreparedStatement, không ghép vào SQL.
+-> server validates token:
+   - valid and not expired?
+   - tenant / filters / sort match?
+   - created_at / id have valid types and precision?
+-> bind values via PreparedStatement, never concatenate into SQL.
 ```
 
-Khi cho phép nhiều lựa chọn sort, dùng **allowlist** để chọn nguyên câu `ORDER BY` và điều kiện keyset tương ứng:
+When offering multiple sort options, use an **allowlist** to pick the complete `ORDER BY` and corresponding keyset predicate:
 
 ```java
 String sql = switch (sortMode) {
     case NEWEST -> SQL_NEWEST;   // ORDER BY created_at DESC, id DESC
     case OLDEST -> SQL_OLDEST;   // ORDER BY created_at ASC, id ASC
 };
-// Cả SQL_NEWEST và SQL_OLDEST là hằng SQL của ứng dụng.
-// Các giá trị của cursor và điều kiện WHERE vẫn bind qua dấu ?.
+// Both SQL_NEWEST and SQL_OLDEST are application SQL constants.
+// Cursor values and WHERE predicates are still bound via ?.
 ```
 
-Đây là đoạn minh họa với enum `sortMode` và các hằng SQL đã khai báo ở nơi khác; không đưa chuỗi raw từ request trực tiếp vào `ORDER BY`. Các giá trị kiểu `ASC`/`DESC` và tên cột **không thể bind bằng dấu `?`** của JDBC chuẩn.
+This snippet illustrates an enum `sortMode` and SQL constants declared elsewhere; never inject raw strings from requests directly into `ORDER BY`. Sort directions (`ASC`/`DESC`) and column names **cannot be bound with `?` placeholders** in standard JDBC.
 
-## 12. Kiểm thử hồi quy và các lỗi thường gặp
+## 12. Regression testing and common bugs
 
-### Ma trận kiểm thử
+### Test matrix
 
-| Trường hợp | Kết quả cần kiểm tra |
+| Case | What to verify |
 | --- | --- |
-| Nhiều hàng cùng `created_at` | Không trùng/bỏ sót hàng chỉ vì tie khi dữ liệu không thay đổi |
-| Chỉ một hàng; đúng bằng page size; nhiều hơn page size một hàng | `nextCursor` chỉ xuất hiện khi còn hàng thật |
-| Không có hàng; cursor cuối trang | Trả danh sách rỗng hoặc trang cuối đúng; không gọi `last` trên danh sách rỗng |
-| Dữ liệu nhiều tenant | Cursor của tenant này không được làm lộ dữ liệu tenant khác |
-| Chèn hàng mới ở đầu giữa hai request | So sánh offset và keyset; ghi nhận khác biệt, không đòi snapshot giả |
-| Xóa/sửa hàng sau trang đầu | Xác định chính sách hiển thị và trường hợp hàng di chuyển |
-| `created_at` có `NULL` (nếu schema cho phép) | Cả `ORDER BY` và điều kiện cursor xử lý thống nhất nhóm `NULL` |
-| Dữ liệu ngày giờ có độ chính xác cao | Encode/decode cursor không cắt nano/micro giây ngoài ý muốn |
-| Trùng tên khách hàng, collation khác | Thứ tự và điều kiện cursor dùng cùng collation |
-| Đổi phiên bản driver/DB | `LIMIT/FETCH`, typed `getObject`, row comparison và kế hoạch index còn hoạt động |
-| Bảng hàng triệu dòng, trang 1 và trang rất sâu | Đo scan, sort, thời gian truy vấn và áp lực pool |
+| Multiple rows with identical `created_at` | No duplicates or skips due to ties when data is static |
+| Single row; exact page size; one more than page size | `nextCursor` appears only when more rows actually exist |
+| No rows; cursor at the last page | Returns empty list or valid final page; never calls `last` on an empty list |
+| Multi-tenant data | A cursor from one tenant never leaks data from another tenant |
+| New row inserted at top between two requests | Compare offset vs. keyset; document differences rather than asserting a fake snapshot |
+| Row deleted/edited after page 1 | Define display policy and row-movement handling |
+| Nullable `created_at` (if schema allows) | Both `ORDER BY` and cursor predicate handle the `NULL` group consistently |
+| High-precision date/time values | Cursor encode/decode does not silently truncate nano/microseconds |
+| Duplicate customer names, different collations | Ordering and cursor predicates share the same collation |
+| Upgrading driver/DB versions | `LIMIT/FETCH`, typed `getObject`, row comparison, and index plans keep working |
+| Million-row table, page 1 and very deep pages | Measure scans, sorts, query latency, and pool pressure |
 
-### Những lỗi nên phát hiện qua code review
+### Bugs to catch during code review
 
-1. **`ORDER BY created_at DESC` không có khóa phá hòa:** thứ tự giữa những hàng trùng thời gian không xác định.
-2. **`ORDER BY created_at DESC, id DESC` nhưng cursor chỉ lưu `created_at`:** bỏ sót những hàng cùng thời gian ở trang sau.
-3. **Dùng dấu `>` cho trang sau của thứ tự `DESC`:** dễ đọc lại hàng cũ hoặc đi sai hướng.
-4. **Dùng `LIMIT/OFFSET` sâu và cho rằng index luôn khắc phục độ trễ:** vẫn có thể tốn chi phí bỏ qua nhiều hàng.
-5. **Mặc định offset + khóa duy nhất cho snapshot cố định:** ghi đồng thời vẫn gây dịch trang.
-6. **Dùng cột sắp xếp có thể đổi thường xuyên nhưng không xử lý chuyển vị trí:** cả keyset cũng có thể lặp/bỏ lỡ.
-7. **Đưa nguyên tên cột hoặc `ASC/DESC` của request vào SQL:** mở đường cho lỗi SQL và injection.
-8. **Nhầm số hàng look-ahead với hàng cuối đã trả:** cursor có thể nhảy qua một bản ghi.
-9. **Không giới hạn `pageSize`:** request có thể giữ connection lâu, tải nhiều dữ liệu và tăng áp lực heap.
-10. **Giữ transaction/connection xuyên nhiều lần click “Trang tiếp”:** làm cạn connection pool và tạo gánh nặng snapshot/khóa.
+1. **`ORDER BY created_at DESC` without a tie-breaker:** ordering among tied timestamps is non-deterministic.
+2. **`ORDER BY created_at DESC, id DESC` while the cursor stores only `created_at`:** skips rows sharing that timestamp on the next page.
+3. **Using `>` for the next page of a `DESC` order:** re-reads older rows or moves in the wrong direction.
+4. **Using deep `LIMIT/OFFSET` assuming an index eliminates latency:** skipping many rows can still be costly.
+5. **Assuming offset + unique key yields a fixed snapshot:** concurrent writes still shift pages.
+6. **Using a frequently mutated sort column without handling movement:** even keyset can duplicate or skip rows.
+7. **Interpolating raw column names or `ASC/DESC` from requests into SQL:** opens SQL errors and injection risks.
+8. **Confusing the look-ahead row with the last returned row:** the cursor can skip over a record.
+9. **Not capping `pageSize`:** requests can hold connections long, load excessive data, and pressure the heap.
+10. **Holding a transaction/connection across "Next page" clicks:** exhausts the connection pool and creates snapshot/lock overhead.
 
-### Bài tập áp dụng
+### Practice exercises
 
-Cho bảng `orders(id, customer_id, total_amount, created_at)`, hãy thiết kế:
+Given table `orders(id, customer_id, total_amount, created_at)`, design:
 
-1. Một query hiển thị đơn mới nhất theo `created_at DESC`, dùng `id` làm khóa phá hòa; xây trang đầu và điều kiện keyset của trang tiếp.
-2. Một query xếp theo `total_amount ASC`. Nếu hai đơn có cùng số tiền, dùng `id ASC` và viết biểu thức cursor tương ứng.
-3. Một index phục vụ `WHERE customer_id = ? ORDER BY created_at DESC, id DESC`. Dùng công cụ `EXPLAIN` để xác minh kế hoạch.
-4. Một bài test tạo 100 đơn có **cùng timestamp**, phân trang size 7 và xác nhận khi dữ liệu đứng yên mọi ID xuất hiện **đúng một lần** trong toàn bộ lượt duyệt.
-5. Thử chèn/xóa đơn ở giữa hai request. Ghi nhận thứ tự toàn phần giúp điều gì và điều gì vẫn cần chính sách snapshot riêng.
+1. A query showing newest orders by `created_at DESC` using `id` as tie-breaker; build the first page and the keyset condition for the next page.
+2. A query ordered by `total_amount ASC`. If two orders share the same amount, break ties with `id ASC` and write the corresponding cursor expression.
+3. An index serving `WHERE customer_id = ? ORDER BY created_at DESC, id DESC`. Use `EXPLAIN` to verify the plan.
+4. A test inserting 100 orders with the **same timestamp**, paginating with size 7, and verifying that under static data every ID appears **exactly once** across the entire traversal.
+5. Insert/delete orders between two requests. Note what total ordering solves and what still requires a separate snapshot policy.
 
-**Ghi nhớ:** Phân trang JDBC đúng cần bắt đầu từ **`ORDER BY` xác định thứ tự toàn phần**: dùng tiêu chí nghiệp vụ trước và thêm một khóa **duy nhất, tốt nhất là bất biến**, để phá hòa. Với dữ liệu lớn, **keyset pagination** sử dụng đầy đủ bộ khóa của hàng cuối đã trả thường phù hợp hơn `OFFSET` sâu và giảm lỗi dịch vị trí khi có thêm dữ liệu. Tuy nhiên, **thứ tự ổn định không đồng nghĩa snapshot nhất quán giữa nhiều request**; phải kiểm soát concurrency, kiểu dữ liệu, bảo vệ cursor, index, khả năng driver và thời gian giữ connection theo yêu cầu thực tế.
+**Takeaway:** Correct JDBC pagination starts with an **`ORDER BY` defining a total order**: put business criteria first and append a **unique, preferably immutable** tie-breaker key. For large datasets, **keyset pagination** carrying the full key tuple of the last returned row usually beats deep `OFFSET` and avoids positional shifts on inserts. However, **stable ordering is not equivalent to a consistent snapshot across requests**; manage concurrency, data types, cursor protection, indexes, driver capabilities, and connection hold time according to real requirements.

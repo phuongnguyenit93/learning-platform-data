@@ -1,224 +1,224 @@
-# Thiết lập truy cập ẩn danh theo chính sách tổ chức
+# Configuring Anonymous Access According to Organizational Policy
 
-## 1. Vì sao phải quyết định quyền truy cập ẩn danh ngay khi quản trị Nexus?
+## 1. Why Decide Anonymous Access Permissions Early in Nexus Administration?
 
-**Sonatype Nexus Repository** quản lý và phân phối artifact cho các quy trình build và phát hành: thư viện Maven, package npm, Docker/OCI image và những định dạng được phiên bản đang triển khai hỗ trợ. Một Nexus có thể chứa đồng thời thư viện công khai, dependency được cache từ Internet, artifact phát triển nội bộ và bản phát hành production. Vì vậy, quyết định có cho **truy cập ẩn danh (anonymous access)** hay không ảnh hưởng trực tiếp đến việc ai có thể tải và khám phá các artifact đó.
+**Sonatype Nexus Repository** manages and distributes artifacts for build and release workflows: Maven libraries, npm packages, Docker/OCI images, and other formats supported by your deployed version. A single Nexus instance may simultaneously hold public libraries, internet-cached dependencies, internal development artifacts, and production releases. Therefore, deciding whether to allow **anonymous access** directly affects who can download and discover those artifacts.
 
-Trong chương **Quản trị ban đầu**, bước thiết lập này nên thực hiện sau khi xác định phân loại dữ liệu và trước khi công bố endpoint cho lập trình viên hoặc pipeline CI/CD. Không có một lựa chọn mặc định phù hợp cho mọi tổ chức: kho artifact nội bộ thường cần xác thực, trong khi một kho phát hành SDK công khai có thể chủ động cho phép tải không cần đăng nhập.
+In the **Initial Administration** chapter, this configuration step should occur after classifying your data and before publishing endpoints to developers or CI/CD pipelines. No single default fits every organization: internal artifact repositories typically require authentication, whereas a public SDK distribution repository may intentionally permit downloads without signing in.
 
-Mục tiêu của bài học là:
+The objectives of this lesson are:
 
-1. Hiểu anonymous access hoạt động thế nào cùng với tài khoản, role và privilege của Nexus.
-2. Quyết định khi nào được phép bật quyền đọc ẩn danh theo chính sách của tổ chức.
-3. Thiết lập phạm vi tối thiểu cho **repository được phép công khai**, tránh vô tình mở repository nội bộ.
-4. Kiểm thử quyền của client Maven, npm, Docker, các endpoint group/proxy và REST API có liên quan.
-5. Ghi bằng chứng, giám sát và biết cách thu hồi quyền nếu phát hiện rò rỉ.
+1. Understand how anonymous access interacts with Nexus accounts, roles, and privileges.
+2. Decide when anonymous read access is permitted under organizational policy.
+3. Scope permissions strictly to **approved public repositories**, avoiding accidental exposure of internal repositories.
+4. Test access for Maven, npm, Docker clients, group/proxy endpoints, and relevant REST APIs.
+5. Record evidence, monitor traffic, and know how to revoke access if exposure is detected.
 
-> **Nguyên tắc điều hành:** Chỉ cho phép anonymous access khi có mục đích và phạm vi được chấp thuận; người dùng không xác thực chỉ được những privilege thật sự cần cho nội dung được phép phân phối.
+> **Governance principle:** Allow anonymous access only with an approved purpose and scope; unauthenticated users must receive only the privileges genuinely needed for content approved for distribution.
 
-## 2. Anonymous access hoạt động thế nào trong Nexus Repository?
+## 2. How Does Anonymous Access Work in Nexus Repository?
 
-Khi một client gửi request đến Nexus mà **không có thông tin xác thực hợp lệ**, ứng dụng sẽ xử lý request dựa trên cơ chế anonymous access đã cấu hình:
+When a client sends a request to Nexus **without valid authentication credentials**, the application evaluates the request using the configured anonymous access policy:
 
-- Nếu anonymous access **bị tắt**, yêu cầu đến tài nguyên được bảo vệ sẽ cần xác thực; client có thể nhận HTTP 401 Unauthorized hoặc phản hồi phù hợp với endpoint.
-- Nếu anonymous access **được bật**, Nexus có thể xử lý request dưới danh tính người dùng ẩn danh đã được cấu hình, với **role và privilege** gắn với danh tính đó.
-- Bật anonymous access không có nghĩa là mọi hành động mặc nhiên được cho phép. **Quyền thực tế của anonymous principal** quyết định repository hoặc API nào có thể đọc hay duyệt.
-- Tài khoản đăng nhập bằng mật khẩu/token và tài khoản CI/CD tiếp tục sử dụng quyền riêng của chúng; quyền anonymous không thay thế cơ chế RBAC.
+- If anonymous access is **disabled**, requests to protected resources require authentication; clients may receive HTTP 401 Unauthorized or an endpoint-appropriate response.
+- If anonymous access is **enabled**, Nexus processes the request under the configured anonymous user identity, using the **roles and privileges** assigned to that identity.
+- Enabling anonymous access does not mean every action is permitted by default. **The effective permissions of the anonymous principal** determine which repositories or APIs can be read or browsed.
+- Accounts signing in with passwords/tokens and CI/CD accounts continue using their own assigned permissions; anonymous access does not replace RBAC.
 
-Trên nhiều cài đặt Nexus Repository 3, danh tính ẩn danh là người dùng <code>anonymous</code> và có thể được gán role như <code>nx-anonymous</code>. **Tên account, role mặc định và privilege sẵn có cần kiểm tra trực tiếp ở đúng phiên bản/instance**, bởi cấu hình đã thay đổi có thể khác cấu hình khởi tạo.
+On many Nexus Repository 3 installations, the anonymous identity is the <code>anonymous</code> user and may be assigned a role such as <code>nx-anonymous</code>. **Verify exact account names, default roles, and available privileges directly on your running version/instance**, because modified setups may differ from initial defaults.
 
-### Mô hình quyết định quyền
+### Authorization Decision Flow
 
 ~~~mermaid
 flowchart TD
-    C["Client yêu cầu artifact / API"] --> A{"Có thông tin xác thực phù hợp?"}
-    A -- "Có" --> U["Xác định user / token và role tương ứng"]
-    A -- "Không" --> E{"Anonymous access được bật?"}
-    E -- "Không" --> N["Yêu cầu xác thực / từ chối truy cập"]
-    E -- "Có" --> G["Xử lý theo anonymous user và role"]
-    U --> P{"Có privilege cho tài nguyên và hành động?"}
+    C["Client requests artifact / API"] --> A{"Valid credentials provided?"}
+    A -- "Yes" --> U["Identify user / token and corresponding roles"]
+    A -- "No" --> E{"Anonymous access enabled?"}
+    E -- "No" --> N["Require authentication / deny access"]
+    E -- "Yes" --> G["Evaluate under anonymous user and roles"]
+    U --> P{"Has privilege for resource and action?"}
     G --> P
-    P -- "Có" --> R["Phục vụ nội dung / thao tác được cho phép"]
-    P -- "Không" --> D["Từ chối theo cơ chế authn/authz của endpoint"]
+    P -- "Yes" --> R["Serve content / permitted operation"]
+    P -- "No" --> D["Deny per endpoint authn/authz mechanism"]
 ~~~
 
-Đây là sơ đồ **nguyên tắc**. Mã HTTP cụ thể còn phụ thuộc loại request, giao thức registry, realm, reverse proxy và phiên bản. Đặc biệt, Docker Registry API có bước trao đổi Bearer token; một phản hồi HTTP 401 kèm <code>WWW-Authenticate</code> đôi khi chỉ là **bước challenge của giao thức**, không chứng minh rằng pull ẩn danh đã bị chặn.
+This is a **conceptual** diagram. Specific HTTP status codes depend on request type, registry protocol, realms, reverse proxies, and version. In particular, the Docker Registry API uses a Bearer token exchange step; an HTTP 401 response with <code>WWW-Authenticate</code> is sometimes just a **protocol challenge step**, not proof that anonymous pulls are blocked.
 
-### Ba ranh giới cần phân biệt
+### Three Boundaries to Distinguish
 
-| Ranh giới | Ý nghĩa | Câu hỏi vận hành |
+| Boundary | Meaning | Operational Question |
 |---|---|---|
-| **Xác thực (authentication)** | Client là user/token nào, hay chỉ là anonymous principal? | Request này có gửi credential không? |
-| **Phân quyền (authorization)** | Principal có privilege trên repository/tác vụ không? | Anonymous có quyền đọc đúng repository được công bố không? |
-| **Khả năng tiếp cận qua mạng** | Endpoint có thể truy cập từ Internet, VPN hoặc mạng nội bộ nào? | URL có đang mở ngoài phạm vi dự kiến, kể cả qua reverse proxy không? |
+| **Authentication** | Which user/token is the client, or is it the anonymous principal? | Did this request include credentials? |
+| **Authorization** | Does the principal hold privileges for the repository/action? | Does anonymous have read access only on approved public repositories? |
+| **Network reachability** | Which networks (Internet, VPN, intranet) can reach the endpoint? | Is the URL exposed beyond intended networks, including via reverse proxy? |
 
-Một Nexus chỉ có thể truy cập từ intranet **vẫn cần phân quyền**; và một endpoint dùng HTTPS **không đồng nghĩa** với yêu cầu đăng nhập. Anonymous access là một chính sách ứng dụng riêng, không thể thay bằng kỳ vọng rằng URL “khó đoán”.
+A Nexus instance reachable only from an intranet **still needs authorization**; and an HTTPS endpoint **does not imply** login is required. Anonymous access is an application-level policy and cannot be replaced by assuming a URL is "hard to guess."
 
-## 3. Xác định chính sách tổ chức trước khi bật
+## 3. Define Organizational Policy Before Enabling
 
-Trước khi sửa cấu hình, lập danh sách tất cả repository và phân loại artifact theo mục đích sử dụng. Quyết định nên được chủ sở hữu dữ liệu hoặc bộ phận quản trị bảo mật chấp thuận.
+Before editing configuration, inventory all repositories and classify artifacts by intended use. Decisions should be approved by data owners or security governance.
 
-| Loại nội dung | Ví dụ | Đề xuất chính sách anonymous |
+| Content Category | Example | Recommended Anonymous Policy |
 |---|---|---|
-| Bản phát hành công khai được phê duyệt | SDK Maven, npm package để khách hàng tải tự do | Có thể cho phép quyền đọc ở repository công khai đã chỉ định |
-| Thư viện nội bộ | Thư viện dùng trong hệ thống công ty | Không cho anonymous |
-| Docker image triển khai nội bộ | Image backend hoặc công cụ vận hành | Không cho anonymous |
-| Proxy tới registry bên ngoài | Maven Central, npm registry công khai | Cân nhắc chính sách chi phí, giấy phép, bảo mật và đối tượng sử dụng |
-| Repository group trộn nội bộ với công khai | Group gồm hosted nội bộ và proxy Internet | Không duyệt anonymous cho group đó nếu chưa kiểm chứng mọi đường truy cập |
-| Dữ liệu tạm, snapshot, thử nghiệm | Feature build, prerelease | Thông thường yêu cầu đăng nhập và giới hạn quyền |
-| API quản trị, quản lý người dùng, cấu hình hệ thống | Role, secret, repository settings, task | Không cấp cho anonymous |
+| Approved public releases | Maven SDK, npm package for customers to download freely | May allow read access on the designated public repository |
+| Internal libraries | Libraries used across company systems | Deny anonymous |
+| Internal deployment Docker images | Backend service images or ops tools | Deny anonymous |
+| Proxies to external registries | Maven Central, public npm registry | Weigh cost, licensing, security, and intended consumers |
+| Repository groups mixing internal and public | Group combining internal hosted and Internet proxy | Do not approve anonymous on that group without verifying every access path |
+| Temporary data, snapshots, experiments | Feature builds, prereleases | Normally require authentication and restrict permissions |
+| Admin APIs, user management, system config | Roles, secrets, repository settings, tasks | Never grant to anonymous |
 
-Ví dụ một tổ chức muốn phát hành thư viện Java công khai nhưng vẫn có registry Docker nội bộ. Có thể dùng <code>maven-sdk-public</code> để công bố SDK, <code>maven-internal</code> để lưu thư viện riêng và <code>docker-private</code> để chứa image production. Chỉ repository công khai mới được cân nhắc cấp quyền đọc cho anonymous.
+For example, an organization wants to publish a public Java SDK while keeping an internal Docker registry. It can use <code>maven-sdk-public</code> for public SDK distribution, <code>maven-internal</code> for proprietary libraries, and <code>docker-private</code> for production images. Only the public repository should be considered for anonymous read access.
 
-**Bật anonymous access toàn instance là thay đổi có tác động rộng.** Nếu user/role ẩn danh đã có privilege dạng wildcard, việc bật chức năng có thể ngay lập tức làm lộ những repository khác. Vì vậy, **kiểm tra và thu hẹp role/privilege trước khi bật** là điều kiện tiên quyết.
+**Enabling anonymous access instance-wide has broad impact.** If the anonymous user/role already holds wildcard privileges, toggling the setting on can immediately expose other repositories. Therefore, **auditing and narrowing roles/privileges before enabling** is a prerequisite.
 
-### Bộ câu hỏi để phê duyệt
+### Approval Questions
 
-1. Artifact nào **được phép phát hành công khai**? Chủ sở hữu dữ liệu là ai?
-2. Ai cần truy cập không tài khoản: khách hàng, đối tác, tác vụ tự động hay bất kỳ người nào trên Internet?
-3. Có thể dùng tài khoản dịch vụ/token chỉ đọc thay cho anonymous không? Nhiều pipeline nội bộ dùng token sẽ thuận lợi kiểm toán hơn.
-4. Truy cập có thể qua những endpoint nào: repository trực tiếp, group, reverse proxy, hostname Docker, REST API?
-5. Yêu cầu về audit, rate limit, băng thông, thời gian lưu log và thu hồi quyền là gì?
-6. Khi artifact được đổi từ công khai sang nội bộ, có quy trình **thu hồi, xử lý cache và đánh giá dữ liệu đã tải** chưa?
+1. Which artifacts **are approved for public release**? Who is the data owner?
+2. Who needs unauthenticated access: customers, partners, automated jobs, or anyone on the Internet?
+3. Could a read-only service account/token be used instead of anonymous access? Many internal pipelines benefit from token-based auditability.
+4. Which endpoints can serve the traffic: direct repository, group, reverse proxy, Docker hostname, or REST API?
+5. What are the requirements for auditing, rate limiting, bandwidth, log retention, and access revocation?
+6. If an artifact switches from public to internal, is there a process for **revoking access, purging caches, and assessing downloaded copies**?
 
-Một khi byte artifact đã được người ngoài tải xuống, tắt quyền không thể thu hồi bản sao đó. Do đó, quyết định công bố phải xem xét dữ liệu và giấy phép **trước khi cấp quyền**.
+Once artifact bytes have been downloaded externally, turning off access cannot recall those copies. Distribution decisions must review content and licensing **before granting access**.
 
-## 4. Role và privilege: giới hạn quyền đến từng repository
+## 4. Roles and Privileges: Scoping Access Per Repository
 
-Nexus Repository dùng mô hình **role-based access control (RBAC)**. User nhận các role; role tập hợp các privilege xác định hành động được phép. Với repository có định dạng cụ thể, các privilege thường có dạng:
+Nexus Repository uses **role-based access control (RBAC)**. Users receive roles; roles bundle privileges that define allowed actions. For format-specific repositories, privileges typically follow the pattern:
 
 ~~~text
 nx-repository-view-<format>-<repository>-read
 nx-repository-view-<format>-<repository>-browse
 ~~~
 
-Ví dụ, với repository Maven tên <code>maven-sdk-public</code>, quyền đọc có thể được thể hiện theo mẫu <code>nx-repository-view-maven2-maven-sdk-public-read</code>. Tên **format nội bộ** của Maven trong Nexus Repository 3 thường là <code>maven2</code>; phải chọn privilege thực tế từ UI của instance, không tự tạo chuỗi và giả định nó tồn tại.
+For instance, for a Maven repository named <code>maven-sdk-public</code>, read access may appear as <code>nx-repository-view-maven2-maven-sdk-public-read</code>. The internal **format name** for Maven in Nexus Repository 3 is typically <code>maven2</code>; select actual privileges from your instance UI rather than typing strings and assuming they exist.
 
-| Privilege | Tác dụng cần cân nhắc | Có nên cấp anonymous? |
+| Privilege | Effect to Consider | Grant to Anonymous? |
 |---|---|---|
-| Quyền <code>read</code> đối với repository được phép công bố | Tải nội dung artifact | Chỉ khi chính sách cho phép |
-| Quyền <code>browse</code> đối với repository đó | Duyệt danh sách/tài nguyên theo API hoặc UI phù hợp | Cân nhắc riêng; nhiều trường hợp không cần lộ danh mục |
-| Quyền <code>add</code>, <code>edit</code>, <code>delete</code> | Tải lên, thay đổi hoặc xóa asset | Không cấp |
-| Quyền tạo/sửa repository, quản trị bảo mật, task, blob store | Thay đổi cấu hình hoặc trạng thái toàn dịch vụ | Không cấp |
-| Privilege wildcard như <code>nx-repository-view-*-*-read</code> | Có nguy cơ áp dụng cho nhiều format/repository | Tránh dùng nếu chỉ muốn công khai một kho |
+| <code>read</code> privilege on an approved public repository | Downloads artifact contents | Only when policy permits |
+| <code>browse</code> privilege on that repository | Lists/browses resources via relevant APIs or UI | Evaluate separately; often no need to expose directory listings |
+| <code>add</code>, <code>edit</code>, <code>delete</code> privileges | Uploads, modifies, or deletes assets | Do not grant |
+| Repository create/edit, security admin, tasks, blob store rights | Alters service-wide config or state | Do not grant |
+| Wildcard privileges such as <code>nx-repository-view-*-*-read</code> | Risk applying across multiple formats/repositories | Avoid if only publishing one repository |
 
-**Quyền browse và read không đồng nghĩa.** Có thể một tài khoản tải được artifact khi biết đường dẫn nhưng không có quyền duyệt danh sách, tùy endpoint và các điều kiện quyền khác. Ngược lại, chỉ cấp browse không nên được xem là cách bảo đảm khả năng download. Hãy kiểm thử hành vi thực tế của Maven, npm và Docker thay vì dự đoán chỉ từ tên privilege.
+**Browse and read are not synonymous.** An account may download an artifact when it knows the exact path without being able to list directories, depending on the endpoint and permissions. Conversely, granting browse alone does not guarantee download capability. Always test real behavior with Maven, npm, and Docker clients rather than predicting purely from privilege names.
 
-### Nguyên tắc cấu hình an toàn
+### Safe Configuration Principles
 
-- Tạo hoặc chỉnh **role chỉ đọc**, giới hạn đúng repository/format được phê duyệt.
-- Gán role đó cho **anonymous user** đã được cấu hình và kiểm tra mọi role kế thừa của user.
-- Gỡ những privilege mặc định quá rộng khỏi phạm vi anonymous trước khi bật chức năng.
-- Không gắn vai trò quản trị như <code>nx-admin</code>, privilege wildcard write hoặc role của account CI vào anonymous user.
-- Khi cần tách package công khai và private, nên tách repository hoặc endpoint rõ ràng. **Một role không biến một thư mục con trong repository thành kho bí mật**, trừ khi có cơ chế hạn chế nội dung chi tiết được cấu hình và kiểm chứng phù hợp.
+- Create or edit a **read-only role** scoped strictly to the approved repository/format.
+- Assign that role to the configured **anonymous user** and inspect all inherited roles on that user.
+- Remove overly broad default privileges from anonymous scope before enabling the feature.
+- Never attach administrative roles like <code>nx-admin</code>, wildcard write privileges, or CI account roles to the anonymous user.
+- When separating public and private packages, split repositories or endpoints cleanly. **A role does not turn a subfolder inside a repository into a private vault** unless fine-grained content restrictions are explicitly configured and verified.
 
-Nexus có các kiểu privilege khác nhau như repository view, application hoặc content selector tùy phiên bản/edition. Nếu sử dụng **content selector** để lọc theo path/name, cần đặc biệt thử cả việc **tải trực tiếp asset**, không chỉ thử chức năng tìm kiếm. Biểu thức lọc sai có thể cho phép tải tài nguyên ngoài ý muốn.
+Nexus provides different privilege types such as repository view, application, or content selector depending on version/edition. If using a **content selector** to filter by path/name, be sure to test **direct asset downloads**, not just search. A flawed filter expression can expose unintended resources.
 
-## 5. Hosted, proxy và group làm thay đổi phạm vi rủi ro thế nào?
+## 5. How Hosted, Proxy, and Group Repositories Change Risk Scope
 
-### Hosted repository: dữ liệu do tổ chức sở hữu
+### Hosted Repository: Organization-Owned Data
 
-Với Maven hosted hoặc npm hosted công khai, anonymous read cho phép client tải artifact mà không gửi token. Điều này thuận tiện cho SDK nhưng đặt trách nhiệm lên quy trình phát hành: không upload nhầm credential, source map chứa dữ liệu nhạy cảm, tài liệu bí mật hoặc bản thử nghiệm.
+With a public Maven hosted or npm hosted repository, anonymous read lets clients download artifacts without tokens. This is convenient for SDKs, yet places strict responsibility on release pipelines: never accidentally upload credentials, source maps containing sensitive data, confidential documents, or experimental builds.
 
-Khi cùng một định dạng có cả artifact public và private, tách thành **hai hosted repository** giúp phân quyền, retention và kiểm tra nội dung rõ ràng hơn.
+When one format holds both public and private artifacts, splitting them into **two hosted repositories** makes authorization, retention, and content inspection much clearer.
 
-### Proxy repository: dữ liệu và băng thông từ upstream
+### Proxy Repository: Upstream Data and Bandwidth
 
-Một proxy như <code>maven-central-proxy</code> phục vụ dependency từ upstream và có thể cache chúng vào blob store. Cấp quyền anonymous đọc proxy có thể tạo lưu lượng và dung lượng cache lớn, kể cả khi không chứa artifact của tổ chức. Quyết định cần tính đến quota, điều khoản upstream, kiểm soát dependency và khả năng lạm dụng download.
+A proxy such as <code>maven-central-proxy</code> serves dependencies from upstream and may cache them in the blob store. Allowing anonymous reads on a proxy can drive significant traffic and cache growth, even when it holds no proprietary artifacts. Decisions must weigh quotas, upstream terms, dependency governance, and download abuse risks.
 
-Proxy kết nối tới registry bên ngoài **không có nghĩa** là mọi yêu cầu anonymous đến Nexus đều nên được cho phép. Nexus là một điểm kiểm soát độc lập, có thể yêu cầu tài khoản ngay cả khi upstream công khai.
+A proxy pointing to an external registry **does not mean** anonymous requests to Nexus should be allowed. Nexus acts as an independent control point and can require authentication even when upstream is public.
 
-### Group repository: đường truy cập gián tiếp cần kiểm thử
+### Group Repository: Indirect Paths Requiring Testing
 
-Group tổng hợp nhiều repository thành viên. Ví dụ:
+A group aggregates multiple member repositories. Example:
 
 ~~~text
-maven-company (group, phục vụ CI nội bộ)
+maven-company (group, for internal CI)
   ├─ maven-internal (hosted, private)
   └─ maven-central-proxy (proxy)
 
-maven-sdk-public (hosted, phát hành thư viện công khai)
+maven-sdk-public (hosted, public library distribution)
 
-maven-external (group nếu tổ chức cần endpoint công khai)
-  └─ maven-sdk-public (hosted đã được phê duyệt)
+maven-external (group if org needs a public endpoint)
+  └─ maven-sdk-public (approved hosted)
 ~~~
 
-Sơ đồ chỉ minh họa một cách tách phạm vi. Nếu cấp quyền anonymous lên một group trộn nội bộ với công khai, **không được kết luận rằng dữ liệu nội bộ an toàn chỉ từ quyền ở repository thành viên**. Cách Nexus đánh giá privilege qua group, member và đường phân giải package cần được xác nhận trên phiên bản thực tế bằng các bài kiểm thử dương tính/âm tính.
+This layout illustrates one way to separate scopes. If you grant anonymous access on a group that mixes internal and public members, **do not assume internal data is safe solely because of permissions on the member repository**. Verify how Nexus evaluates privileges across groups, members, and package resolution paths on your actual version with positive and negative tests.
 
-**Quy tắc thiết kế:** Endpoint công khai chỉ nên bao gồm những repository và nội dung đã được phân loại công khai. Đặc biệt, cần thử đường dẫn trực tiếp tới **một asset private đã biết tồn tại** qua group, chứ không chỉ kiểm tra giao diện duyệt danh mục.
+**Design rule:** Public endpoints should include only repositories and content classified as public. Specifically, test a direct path to **a known existing private asset** through the group rather than checking only the browse tree.
 
-## 6. Quy trình cấu hình trong giao diện quản trị
+## 6. Configuration Workflow in the Admin UI
 
-Các bước sau áp dụng về mặt nguyên tắc cho Nexus Repository 3. Tên menu và trường hiển thị có thể thay đổi theo phiên bản, edition và quyền quản trị.
+The following steps apply conceptually to Nexus Repository 3. Menu labels and field names vary by version, edition, and admin privileges.
 
-### Bước 1 — Kiểm kê cấu hình hiện tại
+### Step 1 — Inventory Current Configuration
 
-Đăng nhập bằng tài khoản quản trị được ủy quyền và ghi nhận:
+Sign in with an authorized administrator account and record:
 
-1. **Administration → Repositories:** danh sách hosted, proxy, group; format, endpoint, thành viên group, tình trạng online.
-2. **Security → Users/Roles/Privileges:** anonymous user đang tồn tại hay chưa; các role và privilege hiện có là gì, đặc biệt privilege dùng wildcard.
-3. **Security → Anonymous** hoặc mục có tên tương đương: trạng thái anonymous access hiện tại, user ẩn danh được chọn.
-4. Reverse proxy, firewall, hostname và Docker connector: các tuyến có thể truy cập từ ngoài mạng.
+1. **Administration → Repositories:** list of hosted, proxy, group repos; formats, endpoints, group members, online state.
+2. **Security → Users/Roles/Privileges:** whether the anonymous user exists; existing roles and privileges, especially wildcards.
+3. **Security → Anonymous** (or equivalent screen): current anonymous access status and selected anonymous user.
+4. Reverse proxies, firewalls, hostnames, and Docker connectors: routes reachable from external networks.
 
-Nếu phiên bản cụ thể bố trí khác, tra cứu tài liệu quản trị của đúng release. Tránh “thử bật” trực tiếp ở production trước khi biết các quyền ẩn danh hiện hữu.
+If your version places menus differently, consult that release's administration documentation. Avoid "test-enabling" directly in production before knowing all existing anonymous permissions.
 
-### Bước 2 — Ghi rõ quyết định chính sách
+### Step 2 — Document Policy Decisions
 
-Ví dụ chính sách tổ chức:
+Example organizational policy:
 
-| Repository | Loại/format | Anonymous read | Anonymous browse | Lý do |
+| Repository | Type / Format | Anonymous Read | Anonymous Browse | Rationale |
 |---|---|---|---|---|
-| <code>maven-sdk-public</code> | hosted / Maven | Có | Tùy nhu cầu | Phân phối SDK đã phê duyệt |
-| <code>maven-internal</code> | hosted / Maven | Không | Không | Thư viện nội bộ |
-| <code>npm-private</code> | hosted / npm | Không | Không | Package dùng bởi ứng dụng công ty |
-| <code>docker-production</code> | hosted / Docker | Không | Không | Container image triển khai |
-| <code>maven-central-proxy</code> | proxy / Maven | Không trong ví dụ này | Không | Chỉ sử dụng qua CI có tài khoản |
-| <code>maven-company</code> | group / Maven | Không | Không | Có khả năng chứa artifact nội bộ |
+| <code>maven-sdk-public</code> | hosted / Maven | Yes | As needed | Approved SDK distribution |
+| <code>maven-internal</code> | hosted / Maven | No | No | Internal libraries |
+| <code>npm-private</code> | hosted / npm | No | No | Internal company app packages |
+| <code>docker-production</code> | hosted / Docker | No | No | Production deployment images |
+| <code>maven-central-proxy</code> | proxy / Maven | No in this example | No | Used only via authenticated CI |
+| <code>maven-company</code> | group / Maven | No | No | Potentially includes internal artifacts |
 
-Đây là **bảng chính sách minh họa**, không phải cấu hình YAML/API có thể import trực tiếp vào Nexus. Đơn vị triển khai phải xác định người phê duyệt, ngày áp dụng và những ngoại lệ thật sự.
+This is an **illustrative policy table**, not YAML/API configuration you can import directly into Nexus. The deploying team must record the approver, effective date, and any real exceptions.
 
-### Bước 3 — Chuẩn bị role ẩn danh giới hạn
+### Step 3 — Prepare a Scoped Anonymous Role
 
-Trong màn hình Roles/Privileges, chọn hoặc tạo role có **chỉ những privilege đọc được phê duyệt**. Với ví dụ trên, role chỉ được cấp quyền đọc nội dung của <code>maven-sdk-public</code> (và quyền bổ sung tối thiểu nếu client thực sự cần).
+In the Roles/Privileges screen, select or create a role holding **only approved read privileges**. In the example above, the role grants read access only to <code>maven-sdk-public</code> (plus minimal extras if clients strictly require them).
 
-Kiểm tra lại:
+Double-check:
 
-- Không có role kế thừa chứa wildcard mở toàn bộ Maven/npm/Docker.
-- Không có quyền add, edit, delete, cấu hình repository, quyền user hoặc task.
-- Không có group chứa dữ liệu private được anonymous truy cập qua đường khác.
-- Những role cũ được cấp cho anonymous user đã được kiểm tra, tránh cộng dồn privilege ngoài chính sách.
+- No inherited role contains wildcards opening all Maven/npm/Docker repositories.
+- No add, edit, delete, repository config, user management, or task privileges.
+- No group containing private data is reachable by anonymous through another route.
+- Any legacy roles attached to the anonymous user have been reviewed so privileges do not accumulate unintentionally.
 
-Nếu muốn hạn chế cả tên package trong kết quả duyệt, đánh giá riêng việc cấp browse; đồng thời kiểm tra những API công khai khác có trả metadata hay không.
+If you also want to hide package names from listing views, evaluate `browse` separately and verify whether other public endpoints expose metadata.
 
-### Bước 4 — Đặt trạng thái anonymous access
+### Step 4 — Set Anonymous Access State
 
-Trong **Security → Anonymous** hoặc màn hình tương ứng:
+In **Security → Anonymous** or the equivalent screen:
 
-- **Chính sách chỉ cho phép người dùng xác thực:** tắt tùy chọn cho phép anonymous access và lưu cấu hình.
-- **Chính sách cho phép một số artifact công khai:** chọn đúng anonymous user, bảo đảm role đã thu hẹp rồi bật anonymous access theo quy trình thay đổi được phê duyệt.
+- **Authenticated-only policy:** uncheck/disable anonymous access and save.
+- **Selective public artifact policy:** select the intended anonymous user, verify its narrowed role, and enable anonymous access under an approved change workflow.
 
-Ghi lại cấu hình trước/sau, người thực hiện và phạm vi đã thay đổi. Không gán mọi pipeline vào tài khoản anonymous: pipeline nội bộ nên dùng service account/token có quyền đọc/ghi riêng để hỗ trợ kiểm toán và thu hồi.
+Record before/after config, operator, and scope changed. Never route every pipeline through the anonymous account: internal pipelines should use dedicated service accounts/tokens with isolated read/write rights for auditability and revocation.
 
-### Bước 5 — Xác minh và triển khai theo từng môi trường
+### Step 5 — Verify and Roll Out Across Environments
 
-Kiểm thử trên môi trường thử nghiệm có cấu hình gần production, sau đó mới áp dụng theo quy trình quản lý thay đổi. Người kiểm thử cần dùng client **không có credential hoặc token còn lưu**. Nên xác minh cả trường hợp cho phép và trường hợp buộc phải từ chối trước khi công bố URL ra Internet.
+Test in a staging/test environment matching production before applying via change management. Testers must use clients **with no cached credentials or tokens**. Verify both permitted downloads and mandatory denials before exposing URLs to the Internet.
 
-## 7. Kiểm thử bằng HTTP và client thực tế
+## 7. Testing with HTTP and Real Clients
 
-### Tạo phép thử không dùng thông tin đăng nhập
+### Construct Uncredentialed Tests
 
-Giả sử Nexus có endpoint Maven qua HTTPS:
+Suppose Nexus exposes Maven endpoints over HTTPS:
 
 ~~~text
 https://nexus.example.internal/repository/maven-sdk-public/
 https://nexus.example.internal/repository/maven-internal/
 ~~~
 
-Địa chỉ và tên repository trên chỉ là **ví dụ**. Chọn hai **asset đã biết có thật**: một POM/JAR được phê duyệt công khai và một POM/JAR private chỉ dùng để kiểm thử từ phía người quản trị.
+Addresses and repository names above are **examples**. Choose two **verified existing assets**: one approved public POM/JAR and one private POM/JAR used strictly for admin verification.
 
 ~~~bash
-# -q ở đầu giúp curl bỏ cấu hình trong ~/.curlrc có thể chứa credential.
-# Không cung cấp -u, token hoặc Authorization header.
+# Leading -q ignores ~/.curlrc which might supply credentials.
+# Do not pass -u, tokens, or Authorization headers.
 PUBLIC_URL="https://nexus.example.internal/repository/maven-sdk-public/com/example/sdk/1.0.0/sdk-1.0.0.pom"
 PRIVATE_URL="https://nexus.example.internal/repository/maven-internal/com/example/private-lib/1.0.0/private-lib-1.0.0.pom"
 
@@ -226,18 +226,18 @@ curl -q -sS -o /dev/null -w 'public: HTTP %{http_code}\n' "$PUBLIC_URL"
 curl -q -sS -o /dev/null -w 'private: HTTP %{http_code}\n' "$PRIVATE_URL"
 ~~~
 
-Kết quả mong đợi khi **được phê duyệt công khai SDK**:
+Expected outcomes when **public SDK distribution is approved**:
 
-- Với asset public đã xác nhận tồn tại, request không credential phải tải được: thường là HTTP 200.
-- Với asset private đã xác nhận tồn tại, request không credential phải **không** tải được: thường là HTTP 401 hoặc 403, tùy cơ chế.
-- Kiểm tra tương tự trên các **group URL** có liên quan. Đặc biệt không được có đường vòng trả HTTP 200 cho private artifact.
-- Thử tiếp bằng account CI/CD **có credential hợp lệ**: account phải đọc được những repository đúng vai trò của nó.
+- For the verified existing public asset, uncredentialed requests succeed: typically HTTP 200.
+- For the verified existing private asset, uncredentialed requests **fail**: typically HTTP 401 or 403, depending on mechanism.
+- Run the same check against related **group URLs**. There must be no indirect path returning HTTP 200 for private artifacts.
+- Next, test with a **valid credentialed** CI/CD account: it must read all repositories aligned with its role.
 
-Tránh kiểm tra quyền truy cập bằng cách yêu cầu một đường dẫn **không tồn tại**: HTTP 404 không chứng minh nội dung private đã được bảo vệ. Tương tự, kết quả HTTP 200 từ trang login hoặc UI tổng quát không chứng minh artifact có thể đọc được.
+Avoid testing access by requesting a **non-existent** path: HTTP 404 does not prove private content is protected. Likewise, HTTP 200 from a login page or generic UI path does not prove an artifact is readable.
 
-### Kiểm thử chắc chắn nội dung đã được tải
+### Verify Actual Downloaded Content
 
-Đối với một gói public, có thể tải về file tạm rồi đối chiếu checksum với bản phát hành:
+For a public package, download to a temporary file and compare its checksum with the release record:
 
 ~~~bash
 curl -q --fail --location --show-error --silent \
@@ -245,156 +245,156 @@ curl -q --fail --location --show-error --silent \
 sha256sum /tmp/sdk-1.0.0.pom
 ~~~
 
-So SHA-256 với checksum tham chiếu độc lập được ghi nhận trong quy trình phát hành. Không coi thành công khi chỉ tải được trang HTML của proxy hoặc trang login; kiểm tra nội dung, content type và digest khi có thể.
+Compare the SHA-256 against an independent reference checksum recorded during release. Never count a proxy HTML page or login page as a pass; inspect contents, content type, and digest whenever possible.
 
-**Lưu ý về môi trường thử nghiệm:** Proxy hệ điều hành, biến môi trường HTTP(S)_PROXY, plugin xác thực và credential được trình duyệt lưu có thể ảnh hưởng kết quả. Kiểm tra từ một máy hoặc profile sạch, ghi rõ network vantage point và bỏ những cấu hình xác thực tự động có thể đang hoạt động.
+**Test environment note:** OS proxies, `HTTP(S)_PROXY` environment variables, auth plugins, and browser-saved credentials can skew results. Test from a clean host or profile, note your network vantage point, and strip any automatic auth helpers.
 
-### Maven và npm
+### Maven and npm
 
-Maven có thể lấy thông tin xác thực từ <code>settings.xml</code>, npm có thể dùng <code>.npmrc</code> hoặc token môi trường. Khi kiểm tra anonymous, hãy dùng môi trường client riêng không lưu credentials. Với Maven, kiểm tra đường tải POM/JAR thực tế; với npm, kiểm tra metadata package và tarball URL do registry trả về.
+Maven may read credentials from <code>settings.xml</code>; npm may use <code>.npmrc</code> or environment tokens. When testing anonymous access, use an isolated client environment with no stored credentials. For Maven, test actual POM/JAR download URLs; for npm, check package metadata and tarball URLs returned by the registry.
 
-Nếu các request phụ thuộc vào nhóm repository, thử trực tiếp endpoint hosted/proxy và endpoint group để phát hiện khác biệt trong phân giải quyền. **Client resolve thành công một dependency không đủ chứng minh chính sách đúng**, bởi có thể dependency đã nằm trong cache local; cần dùng phiên bản/path kiểm thử hoặc quan sát request thực tới Nexus.
+When requests traverse repository groups, test both direct hosted/proxy endpoints and group endpoints to catch permission evaluation differences. **A client resolving a dependency is not sufficient proof the policy works**, because the artifact might come from local cache; use uncached test coordinates/paths or inspect actual requests hitting Nexus.
 
-### Docker/OCI registry
+### Docker/OCI Registry
 
-Docker pull có thể thực hiện nhiều request đến endpoint <code>/v2/</code>, trao đổi token, tải manifest và blob/layer. Với Docker Bearer Token Realm, phản hồi HTTP 401 kèm challenge từ <code>/v2/</code> có thể là bước chuẩn của giao thức. Đừng dựa riêng vào <code>curl -I https://registry.example.internal/v2/</code> để kết luận anonymous pull đang bật hay tắt.
+A Docker pull makes multiple requests to <code>/v2/</code>, exchanging tokens and fetching manifests and blobs/layers. With the Docker Bearer Token Realm, an HTTP 401 challenge from <code>/v2/</code> can be a normal protocol step. Do not rely solely on <code>curl -I https://registry.example.internal/v2/</code> to decide whether anonymous pull is enabled or disabled.
 
-Thử từ Docker client **không có credential lưu sẵn**, yêu cầu manifest hoặc pull **một image tag/digest đã biết tồn tại**:
+Test from a Docker client **with no stored credentials**, requesting a manifest or pulling **a known existing image tag/digest**:
 
-- Image private phải không được pull thành công khi không có credential.
-- Image public, nếu tổ chức cố ý công bố Docker registry, phải pull được ở chế độ anonymous theo phạm vi đã cấp.
-- Thử cả manifest và layer; một endpoint metadata có thể trả khác với yêu cầu tải toàn bộ image.
-- Nếu client dùng Docker Bearer Token Realm, kiểm tra cấu hình realm, hostname, proxy và quyền repository thực tế.
+- Private images must fail to pull without credentials.
+- Public images, if the organization intentionally exposes a public Docker registry, must pull anonymously within granted scope.
+- Test both manifests and layers; metadata endpoints can behave differently from full image downloads.
+- If using the Docker Bearer Token Realm, verify realm configuration, hostnames, proxies, and actual repository permissions.
 
-Docker có thể giữ token trong thư mục cấu hình. Để tránh nhầm với phiên đăng nhập trước, hãy thử trong **môi trường Docker mới không chứa config.json/credential helper**, rồi kiểm tra log registry. Không chạy <code>docker logout</code> trên máy làm việc chung nếu thao tác đó ảnh hưởng người khác.
+Docker may persist tokens in its config directory. To avoid inheriting an earlier login session, test inside a **fresh Docker environment with no `config.json` or credential helper**, then inspect registry logs. Never run <code>docker logout</code> on a shared workstation if doing so disrupts others.
 
-## 8. Ma trận kiểm thử chấp nhận cấu hình
+## 8. Acceptance Test Matrix
 
-Trước khi chấp nhận thay đổi, có thể dùng ma trận sau:
+Before approving the configuration change, use a matrix like the following:
 
-| Client / Request | Public Maven asset | Private Maven asset | Private Docker image | Quản trị Nexus |
+| Client / Request | Public Maven Asset | Private Maven Asset | Private Docker Image | Nexus Administration |
 |---|---|---|---|---|
-| Không credential | **Được đọc**, nếu đã phê duyệt | **Bị từ chối** | **Bị từ chối** | **Bị từ chối** |
-| CI account chuyên build nội bộ | Theo nhu cầu | Được đọc khi có quyền | Theo vai trò | Bị từ chối |
-| CD account chuyên triển khai | Theo nhu cầu | Đọc đúng artifact được giao | Đọc đúng image được giao | Bị từ chối |
-| Admin được ủy quyền | Theo quyền | Theo quyền | Theo quyền | Được vào tác vụ được ủy quyền |
+| Unauthenticated | **Readable**, if approved | **Denied** | **Denied** | **Denied** |
+| Internal build CI account | As needed | Readable when permitted | Per role | Denied |
+| Deployment CD account | As needed | Reads assigned artifacts | Reads assigned images | Denied |
+| Authorized admin | Per privileges | Per privileges | Per privileges | Allowed authorized admin tasks |
 
-Các trường hợp phải kiểm thêm:
+Additional cases to verify:
 
-1. **Đường dẫn trực tiếp và group:** private asset không lọt qua endpoint tổng hợp.
-2. **Browse và search:** metadata về package nội bộ không bị phơi bày trái chính sách.
-3. **Upload/overwrite/delete:** anonymous không thể ghi, sửa hoặc xóa artifact.
-4. **API:** các endpoint quản trị và dữ liệu nhạy cảm không bị truy cập khi thiếu tài khoản.
-5. **Đường mạng khác nhau:** nội bộ, VPN, mạng bên ngoài và reverse proxy không tạo tuyến vượt quyền.
-6. **Sau logout/token hết hạn:** request mất xác thực phải quay về đúng quyền anonymous; không giữ quyền account trước.
+1. **Direct paths and groups:** private assets never leak through aggregate endpoints.
+2. **Browse and search:** internal package metadata is not exposed against policy.
+3. **Upload/overwrite/delete:** anonymous users cannot write, modify, or delete artifacts.
+4. **APIs:** administrative and sensitive endpoints reject unauthenticated calls.
+5. **Network paths:** intranet, VPN, external Internet, and reverse proxies create no bypass routes.
+6. **After logout / token expiry:** unauthenticated requests revert strictly to anonymous rights without retaining prior account privileges.
 
-Ghi lại kết quả theo timestamp, Nexus version, repository, URL, trạng thái HTTP, client, identity dùng thử và kết luận pass/fail. **Không lưu token, mật khẩu hoặc payload nhạy cảm** vào bản ghi kết quả.
+Log results with timestamp, Nexus version, repository, URL, HTTP status, client, tested identity, and pass/fail outcome. **Never store tokens, passwords, or sensitive payloads** in test records.
 
-## 9. Quan sát, kiểm toán và giới hạn rủi ro
+## 9. Observability, Auditing, and Risk Mitigation
 
-Khi cho phép anonymous, Nexus khó gắn từng request với một danh tính người dùng rõ ràng như tài khoản CI. Phân tích thường dựa vào log truy cập, địa chỉ nguồn (qua proxy đáng tin cậy), endpoint, dung lượng truyền tải và thời điểm request.
+When anonymous access is enabled, Nexus cannot attribute individual requests to specific named users the way it does with CI accounts. Analysis therefore relies on access logs, source IPs (via trusted proxies), endpoints, transfer volumes, and timestamps.
 
-Nên xác định trước:
+Define upfront:
 
-- **Phạm vi mạng:** endpoint public chỉ mở những đường được phép; dùng TLS, cấu hình reverse proxy/load balancer đúng.
-- **Theo dõi truy cập:** tỷ lệ 2xx/4xx/5xx, lưu lượng download, truy vấn đường dẫn bất thường, lượng dữ liệu xuất ra.
-- **Giới hạn abuse:** rate limiting, quota hoặc bảo vệ ở reverse proxy/gateway nếu phù hợp; không dựa vào một biện pháp để bảo vệ dữ liệu private.
-- **Thay đổi quyền:** lưu lịch sử role, privilege và trạng thái anonymous; kiểm tra lại sau nâng cấp hoặc thay đổi repository group.
-- **Quản lý vòng đời:** chỉ công bố các phiên bản đã được duyệt; tránh lộ snapshot, source map, binary debug hoặc tệp cấu hình có secret.
-- **Trách nhiệm sở hữu:** chỉ định người duyệt yêu cầu thêm repo public và người chịu trách nhiệm xử lý sự cố.
+- **Network exposure:** public endpoints expose only approved routes; enforce TLS and proper reverse-proxy/load-balancer rules.
+- **Traffic monitoring:** 2xx/4xx/5xx rates, download volume, anomalous path probing, and egress bandwidth.
+- **Abuse controls:** rate limiting, quotas, or gateway/WAF protections where appropriate; never rely on a single control to protect private data.
+- **Permission auditing:** track history of roles, privileges, and anonymous status; re-verify after upgrades or group modifications.
+- **Lifecycle hygiene:** publish only approved versions; avoid leaking snapshots, source maps, debug binaries, or config files containing secrets.
+- **Ownership:** designate who approves adding public repositories and who handles security incidents.
 
-**Công khai artifact không đồng nghĩa với quyền ghi công khai.** Ngay cả một npm hoặc Maven hosted repository dùng cho SDK public vẫn nên yêu cầu tài khoản xuất bản có quyền add/edit được kiểm soát. CI/CD dùng secret store, token riêng cho công việc và TLS.
+**Public artifact reads do not imply public writes.** Even an npm or Maven hosted repository serving a public SDK must require controlled publisher accounts with `add`/`edit` privileges. CI/CD should use secret stores, job-specific tokens, and TLS.
 
-## 10. Thu hồi anonymous access và xử lý sự cố
+## 10. Revoking Anonymous Access and Incident Response
 
-### Khi chính sách thay đổi
+### When Policy Changes
 
-Nếu tổ chức quyết định chuyển một repo từ public sang private:
+If the organization decides to switch a repository from public to private:
 
-1. Đánh giá artifact nào đã được phân phối; thông báo chủ sở hữu dữ liệu và bên sử dụng có liên quan.
-2. Gỡ privilege đọc ẩn danh cho repository đó hoặc tắt anonymous ở mức instance nếu chính sách yêu cầu.
-3. Kiểm tra mọi endpoint trực tiếp, group và Docker connector; xác nhận request không credential bị từ chối.
-4. Xem xét cache ở CDN/reverse proxy và đường mirror bên ngoài, vì nội dung có thể vẫn tồn tại ngoài Nexus.
-5. Lưu bằng chứng thay đổi và đánh giá tác động đến Maven/npm/Docker client không có token.
+1. Assess which artifacts were distributed; notify data owners and impacted consumers.
+2. Remove anonymous read privileges on that repository or disable anonymous access instance-wide if policy requires.
+3. Test all direct endpoints, groups, and Docker connectors; confirm uncredentialed requests are rejected.
+4. Check CDN/reverse-proxy caches and external mirrors, since copies may persist outside Nexus.
+5. Archive change evidence and assess impact on unauthenticated Maven/npm/Docker clients.
 
-Nếu **tắt anonymous toàn instance**, các client trước đây được phép tải public package không đăng nhập có thể bị lỗi resolve hoặc pull. Cần lên kế hoạch chuyển đổi, cấp tài khoản/token phù hợp hoặc công bố một endpoint public riêng nếu đó là nhu cầu kinh doanh hợp lệ.
+If you **disable anonymous access instance-wide**, clients previously pulling public packages without signing in will fail resolution or pulls. Plan a migration path, issue appropriate accounts/tokens, or expose a separate public endpoint if there is a valid business need.
 
-### Khi phát hiện có thể rò rỉ artifact private
+### When Potential Private Artifact Exposure Is Detected
 
-Ưu tiên khoanh vùng quyền và ngừng đường tải ngoài ý muốn theo quy trình ứng phó sự cố, đồng thời giữ log và bằng chứng truy cập. Kiểm tra chính xác asset đã bị đọc hay chỉ bị lộ metadata; xác minh group, role, wildcard privilege và reverse proxy. Nếu artifact có chứa credential, quy trình xử lý còn cần thu hồi/đổi credential đó; chỉ xóa file khỏi Nexus **không** đủ.
+Prioritize containing permissions and shutting down unintended download paths per your incident response playbook while preserving logs and access evidence. Check whether actual asset bytes were read or only metadata was exposed; audit groups, roles, wildcard privileges, and reverse proxies. If an exposed artifact contained credentials, response must include revoking/rotating those credentials—deleting the file from Nexus alone is **not** enough.
 
-### Một số lỗi thường gặp
+### Common Issues
 
-| Hiện tượng | Giả thuyết ban đầu | Hướng xác minh |
+| Symptom | Initial Hypothesis | Verification Path |
 |---|---|---|
-| Maven public bị HTTP 401 sau khi bật anonymous | User ẩn danh không có đúng quyền read, sai endpoint hoặc group | Kiểm tra role, repo format, path và log request |
-| Nexus trả HTTP 200 từ UI nhưng tải JAR không được | UI khác endpoint repository; browse không thay cho read | Kiểm tra URL JAR/POM thực, mã HTTP và metadata |
-| Private artifact tải được không credential | Role ẩn danh có wildcard hoặc group/đường khác làm lộ dữ liệu | Kiểm tra privilege hiệu lực, tất cả endpoint và asset private đã biết |
-| Docker <code>/v2/</code> trả HTTP 401 nhưng image vẫn pull được | Bearer challenge của giao thức | Thử pull/manifest trọn quy trình bằng client sạch |
-| Docker public không pull được dù Maven public đọc được | Docker realm, connector, hostname hoặc quyền Docker | Kiểm tra Docker Bearer Token Realm và request manifest/layer |
-| npm client vẫn cài package khi đã tắt anonymous | Package đã ở npm cache hoặc client còn token | Thử môi trường sạch, truy cập trực tiếp URL registry và kiểm tra log |
-| Proxy public tăng mạnh dung lượng hoặc băng thông | Client bên ngoài tải nhiều dependency qua Nexus | Đo log và traffic; xét giới hạn, phạm vi cấp quyền, caching |
-| Bị chặn HTTP 403 dù đã đăng nhập | User có auth nhưng thiếu privilege cụ thể | So role user và đường endpoint, không mở anonymous để chữa lỗi |
+| Public Maven returns HTTP 401 after enabling anonymous | Anonymous user lacks `read` privilege, wrong endpoint, or group issue | Check roles, repo format, path, and request logs |
+| UI returns HTTP 200 yet JAR download fails | UI differs from repository endpoint; `browse` does not replace `read` | Verify real JAR/POM URL, HTTP status, and metadata |
+| Private artifact downloads without credentials | Anonymous role has wildcard or another group/route exposes data | Inspect effective privileges, all endpoints, and known private assets |
+| Docker <code>/v2/</code> returns HTTP 401 yet image still pulls | Protocol Bearer challenge | Test full pull/manifest flow with a clean client |
+| Public Docker fails to pull while public Maven works | Docker realm, connector, hostname, or Docker permissions | Check Docker Bearer Token Realm and manifest/layer requests |
+| npm client still installs packages after disabling anonymous | Package already in npm cache or client still holds token | Test clean environment, hit registry URL directly, check logs |
+| Public proxy disk or bandwidth spikes | External clients pulling many dependencies via Nexus | Measure logs and traffic; consider limits, permission scope, caching |
+| Blocked with HTTP 403 even while signed in | User authenticated yet missing specific privilege | Compare user roles and endpoint path; never enable anonymous to fix auth errors |
 
-**Phân biệt HTTP 401, 403 và 404 theo bối cảnh:** 401 thường thể hiện cần xác thực/challenge, 403 thường là quyền bị từ chối, còn 404 có thể là tài nguyên không tồn tại hoặc hành vi che giấu tài nguyên. Không dùng một mã đơn lẻ để kết luận chính sách an toàn.
+**Distinguishing HTTP 401, 403, and 404 in context:** 401 generally indicates authentication/challenge required, 403 generally means permission denied, and 404 can mean missing resource or intentional resource hiding. Never rely on a single code alone to declare a security policy sound.
 
-## 11. Tình huống thực hành: công bố SDK nhưng bảo vệ Docker image nội bộ
+## 11. Practice Scenario: Publishing an SDK While Protecting Internal Docker Images
 
-**Bối cảnh:** Nhóm phát hành thư viện Java <code>com.example:client-sdk:2.0.0</code> để khách hàng sử dụng không cần tài khoản. Cùng một Nexus instance còn chứa <code>com.example:billing-core:5.4.0</code> và Docker image <code>registry.example.internal/billing-api:5.4.0</code>, chỉ phục vụ CI/CD nội bộ.
+**Context:** A team releases Java library <code>com.example:client-sdk:2.0.0</code> for customers to consume without accounts. The same Nexus instance also holds <code>com.example:billing-core:5.4.0</code> and Docker image <code>registry.example.internal/billing-api:5.4.0</code> strictly for internal CI/CD.
 
-**Yêu cầu chính sách:**
+**Policy Requirements:**
 
 ~~~text
 Anonymous
-  └─ READ: maven-sdk-public (SDK đã phê duyệt)
+  └─ READ: maven-sdk-public (approved SDK)
 
 Build account
   ├─ READ: maven-internal, maven-central-proxy
-  └─ WRITE: hosted repository được phép publish
+  └─ WRITE: authorized hosted repository for publishing
 
 Deploy account
-  ├─ READ: maven-internal (nếu ứng dụng dùng JAR)
+  ├─ READ: maven-internal (if app uses JARs)
   └─ READ: docker-production
 
-Không cấp quyền quản trị cho anonymous/build/deploy account.
+Do not grant admin permissions to anonymous/build/deploy accounts.
 ~~~
 
-**Các bước thực hiện:**
+**Execution Steps:**
 
-1. Tạo hoặc xác nhận repository public và private đúng format, dùng endpoint tách biệt.
-2. Kiểm kê role hiện có của anonymous; thu hồi wildcard và các quyền đọc private ngoài chính sách.
-3. Chỉ cấp read cho <code>maven-sdk-public</code> (thêm browse nếu có yêu cầu và được chấp thuận).
-4. Bật anonymous access sau khi xác nhận toàn bộ đường truy cập và quyền hiệu lực.
-5. Dùng client không credential tải <code>client-sdk:2.0.0</code>, đối chiếu nội dung.
-6. Thử tải <code>billing-core:5.4.0</code> qua repository trực tiếp **và** group; phải bị từ chối.
-7. Thử pull <code>billing-api:5.4.0</code> bằng Docker client sạch; phải bị từ chối.
-8. Dùng CI/CD account đúng vai trò, xác nhận những thao tác nội bộ vẫn chạy được.
-9. Ghi lại kết quả, người phê duyệt và quy trình thu hồi nếu SDK không còn được phép công khai.
+1. Create or confirm separate public and private repositories with matching formats and distinct endpoints.
+2. Audit existing anonymous roles; remove wildcards and any out-of-policy private read permissions.
+3. Grant read only on <code>maven-sdk-public</code> (add browse only if requested and approved).
+4. Enable anonymous access only after verifying all routes and effective permissions.
+5. Using an uncredentialed client, download <code>client-sdk:2.0.0</code> and verify content.
+6. Attempt to download <code>billing-core:5.4.0</code> directly **and** through any group; it must be rejected.
+7. Attempt to pull <code>billing-api:5.4.0</code> using a clean Docker client; it must be rejected.
+8. Using role-appropriate CI/CD accounts, confirm internal workflows still run.
+9. Record results, approver, and the revocation procedure if the SDK ceases to be public.
 
-**Tiêu chí đạt:** SDK public tải được đúng nội dung mà không cần tài khoản; không có đường anonymous đọc artifact private; anonymous không thể upload, xóa hoặc quản trị Nexus; CI/CD nội bộ tiếp tục dùng credential riêng.
+**Acceptance Criteria:** Public SDK downloads accurately without an account; no anonymous path reads private artifacts; anonymous users cannot upload, delete, or administer Nexus; internal CI/CD continues using dedicated credentials.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Anonymous access bật ở cấp dịch vụ có đồng nghĩa mọi repository đều công khai không? Vì sao vẫn phải kiểm tra role?
-2. Sự khác nhau giữa browse và read ảnh hưởng thế nào đến việc lộ danh sách package và tải binary?
-3. Tại sao một Maven group trộn internal và public phải được kiểm thử riêng?
-4. Vì sao HTTP 401 trên <code>/v2/</code> không đủ chứng minh Docker image không thể pull ẩn danh?
-5. Tại sao test bằng máy đã có <code>settings.xml</code>, <code>.npmrc</code> hoặc Docker credential có thể tạo kết luận sai?
-6. Nếu một artifact private đã bị download, tắt anonymous có thu hồi được bản sao không?
-7. Trường hợp nào nên cấp service account chỉ đọc thay cho anonymous access?
+1. Does enabling anonymous access at the service level make every repository public? Why must roles still be audited?
+2. How does the difference between `browse` and `read` affect package list exposure versus binary downloads?
+3. Why must a Maven group mixing internal and public repositories be tested separately?
+4. Why is HTTP 401 on <code>/v2/</code> insufficient proof that a Docker image cannot be pulled anonymously?
+5. Why can testing from a machine with existing <code>settings.xml</code>, <code>.npmrc</code>, or Docker credentials yield false conclusions?
+6. If a private artifact has already been downloaded, does disabling anonymous access recall that copy?
+7. When should you issue a read-only service account instead of enabling anonymous access?
 
-## 12. Kết luận và checklist quản trị
+## 12. Conclusion and Administration Checklist
 
-Thiết lập anonymous access trong Sonatype Nexus Repository là quyết định **công bố dữ liệu** gắn với chính sách tổ chức. Một cấu hình an toàn cần đồng thời đúng ở ba lớp: **những repository được phép phân phối**, **privilege của anonymous principal** và **đường truy cập thực tế từ client**.
+Configuring anonymous access in Sonatype Nexus Repository is a **data publication decision** tied to organizational policy. A secure setup must be right across three layers simultaneously: **approved distributable repositories**, **privileges of the anonymous principal**, and **real client access paths**.
 
-Trước khi chấp nhận cấu hình, xác nhận:
+Before approving the configuration, confirm:
 
-- [ ] Có danh sách repository được phân loại public/private và chủ sở hữu phê duyệt.
-- [ ] Đã rà soát tất cả role, privilege kế thừa và wildcard của anonymous user.
-- [ ] Chỉ cấp quyền tối thiểu cho repository được công bố; không có quyền ghi hoặc quản trị.
-- [ ] Group, proxy, Docker connector và mọi endpoint công khai đã được kiểm tra.
-- [ ] Kiểm thử bằng client sạch cho cả **asset public tồn tại** và **asset private tồn tại**.
-- [ ] CI/CD dùng account/token riêng với quyền tối thiểu.
-- [ ] Có log, giám sát, lịch rà soát quyền và thủ tục thu hồi khi cần.
+- [ ] Repository inventory classified as public/private and approved by data owners.
+- [ ] All roles, inherited privileges, and wildcards on the anonymous user audited.
+- [ ] Minimum privileges granted strictly to published repositories; no write or admin privileges.
+- [ ] Groups, proxies, Docker connectors, and all public endpoints verified.
+- [ ] Tested from clean clients against both an **existing public asset** and an **existing private asset**.
+- [ ] CI/CD uses dedicated accounts/tokens with least privilege.
+- [ ] Logging, monitoring, periodic permission review schedule, and revocation procedures established.
 
-Khi những điều kiện này được đáp ứng, Nexus có thể phục vụ các artifact được phép công khai mà vẫn duy trì ranh giới truy cập đối với thư viện nội bộ, Docker image production và hệ thống quản trị.
+When these conditions are met, Nexus can serve approved public artifacts while maintaining strict access boundaries for internal libraries, production Docker images, and system administration.

@@ -1,66 +1,66 @@
-# Tuổi thông điệp lâu nhất, thời gian chờ và độ trễ toàn hành trình
+# Oldest Message Age, Queue Wait Time, and End-to-End Latency
 
-> **Chương:** Giám sát  
-> **Module:** `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ` — Tìm hiểu Apache ActiveMQ Classic và Artemis trong giao tiếp bất đồng bộ với queue, topic, routing và JMS; thực hành Java producer/consumer, acknowledgment, transaction, redelivery, DLQ, bảo mật và vận hành broker đáng tin cậy.  
-> **Trọng tâm:** Đo đúng **tuổi message lâu nhất còn nghĩa vụ xử lý**, **thời gian chờ giao** và **end-to-end latency từ nguồn phát sinh đến khi xử lý/commit**. Phân biệt thống kê broker với thời điểm ứng dụng, cấu hình giám sát Classic/Artemis, xác lập SLO và điều tra “queue còn ít message nhưng khách vẫn chờ rất lâu”.
+> **Chapter:** Monitoring  
+> **Module:** `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ` — Understanding Apache ActiveMQ Classic and Artemis for asynchronous communication with queues, topics, routing, and JMS; practicing Java producers/consumers, acknowledgment, transactions, redelivery, DLQs, security, and reliable broker operations.  
+> **Focus:** Accurately measuring **the age of the oldest outstanding message**, **delivery wait time**, and **end-to-end latency from origination to processing/commit**. Distinguishing broker statistics from application timestamps, configuring Classic/Artemis monitoring, establishing SLOs, and investigating “few messages left in the queue, yet customers are still waiting a long time.”
 
-## 1. Bài toán: QueueSize giảm nhưng yêu cầu vẫn trễ
+## 1. The problem: QueueSize drops, yet requests remain delayed
 
-Giả sử hệ thống nhận lệnh `GenerateInvoice(orderId)` qua queue `billing.invoice.jobs`. Trong 10 phút gần nhất, dashboard báo:
+Suppose the system receives `GenerateInvoice(orderId)` commands via queue `billing.invoice.jobs`. Over the last 10 minutes, the dashboard reports:
 
-- `EnqueueCount` tăng đều, consumer count = 4.
-- `QueueSize` gần bằng 0.
-- Request nghiệp vụ `orderId=O-302` vẫn chưa có hóa đơn sau 12 phút.
-- Một worker có prefetch lớn, đã được broker **dispatch** message nhưng handler chưa gọi tới message đó; message cũng có thể nằm trong transaction chưa ack hoặc đang chờ redelivery.
+- `EnqueueCount` increasing steadily, consumer count = 4.
+- `QueueSize` near 0.
+- Business request `orderId=O-302` still has no invoice after 12 minutes.
+- A worker with a large prefetch had the message **dispatched** by the broker, yet the handler has not reached it; or the message is sitting in an unACKed transaction or awaiting redelivery.
 
-Nhận định **“QueueSize ≈ 0 nên pipeline không có độ trễ”** có thể sai. Hệ thống có ít pending messages, nhưng một hay nhiều messages **đã ở trạng thái dispatched/in-flight** và vẫn chưa hoàn tất nghiệp vụ.
+The claim **“QueueSize ≈ 0 so the pipeline has no latency”** can be false. The system may have few pending messages, while one or more messages are **dispatched/in-flight** and still awaiting business completion.
 
-Bài này trả lời ba câu hỏi **khác nhau**:
+This guide answers three **distinct** questions:
 
-1. **Tuổi thông điệp lâu nhất:** nghĩa vụ xử lý nào còn tồn tại **lâu nhất** tính đến thời điểm quan sát?
-2. **Thời gian chờ:** một message đã đợi **bao lâu trước khi có thể/được consumer xử lý**?
-3. **Độ trễ toàn hành trình:** từ thời điểm nghiệp vụ tạo event/command đến lúc kết quả được chốt bền vững, **mất bao lâu**?
+1. **Oldest message age:** which outstanding processing obligation has existed **the longest** as of the observation time?
+2. **Wait time:** how long did a message wait **before it became eligible/was picked up by a consumer**?
+3. **End-to-end latency:** from when business logic created the event/command until the result was durably committed, **how long did it take**?
 
-Ba chỉ số liên quan nhưng **không thay thế nhau**. Một queue có throughput cao vẫn có một poison message chờ rất lâu; p95 của các messages hoàn tất cũng có thể đẹp trong khi những messages **chưa hoàn tất** đang quá hạn.
+These three metrics are related, **not interchangeable**. A high-throughput queue can still hold one poison message waiting for hours; the p95 of completed messages can look healthy while **uncompleted** messages are breaching deadlines.
 
-## 2. Vẽ rõ các mốc thời gian trước khi đo
+## 2. Map out the exact timestamps before measuring
 
-Một message đi qua nhiều thời điểm, nhưng **không phải mốc nào cũng có sẵn trong JMS API**.
+A message passes through many timestamps, and **not all of them are available via the JMS API**.
 
 ```mermaid
 sequenceDiagram
-    participant D as Nghiệp vụ/DB
+    participant D as Business/DB
     participant P as Producer
     participant B as Broker
     participant C as Consumer
-    participant X as DB/API downstream
-    D->>P: t0: event được tạo/commit
+    participant X as Downstream DB/API
+    D->>P: t0: event created/committed
     P->>B: t1: send(), JMS timestamp
-    Note over B: t2: broker nhận/route/persist<br/>có thể sau send hoặc sau transaction commit
-    Note over B: t3: eligible-to-dispatch<br/>sau delay/selector/TTL policy
-    B->>C: t4: dispatch (có thể vào prefetch)
-    C->>C: t5: receive() trả message
-    C->>X: t6: bắt đầu xử lý
-    X-->>C: t7: side effect/DB đã commit
+    Note over B: t2: broker receives/routes/persists<br/>may follow send or transaction commit
+    Note over B: t3: eligible-to-dispatch<br/>after delay/selector/TTL policy
+    B->>C: t4: dispatch (may enter prefetch)
+    C->>C: t5: receive() returns message
+    C->>X: t6: start processing
+    X-->>C: t7: side effect/DB committed
     C->>B: t8: JMS ack/Session.commit()
-    Note over B,C: Nếu lỗi: redelivery có thể làm<br/>t4..t8 lặp nhiều lần
+    Note over B,C: On failure: redelivery can repeat<br/>t4..t8 multiple times
 ```
 
-Đặt ký hiệu nhất quán:
+Use consistent notation:
 
-| Mốc | Cách thu thập | Độ tin cậy / lưu ý |
+| Timestamp | How to collect | Reliability / caveats |
 |---|---|---|
-| `t0 = businessCreatedAt` | DB outbox commit timestamp hoặc event envelope do producer gán | Cần định nghĩa chính xác: *trước* hay *sau* DB commit |
-| `t1 = providerSendTimestamp` | `message.getJMSTimestamp()` | JMS provider gán khi message được đưa vào thao tác send; **không đồng nghĩa broker đã persist** |
-| `t2 = brokerEnqueuedAt` | Broker/plugin/trace hoặc event telemetry riêng | Không có API JMS portable trả trực tiếp cho mọi message |
-| `t3 = eligibleAt` | Delivery delay/scheduled time và policy | Broker có thể giữ message dù đã gửi; không nhất thiết có timestamp portable |
-| `t4 = dispatchedAt` | Broker metrics/trace chuyên biệt | Prefetch làm dispatch xảy ra trước `receive()` |
-| `t5 = receiveReturnedAt` | `System.currentTimeMillis()` ngay sau `receive()` | Timestamp phía consumer; khác broker dispatch |
-| `t6 = handlerStartedAt` | Application instrumentation | Có thể muộn hơn t5 nếu queue trong app |
-| `t7 = businessCommittedAt` | DB/gateway transaction record | **Quan trọng nhất** cho business SLO nếu side effect là mục tiêu |
-| `t8 = jmsCommitReturnedAt` | Sau `session.commit()` trả thành công | Chốt JMS transaction; không chứng minh mọi external side effect thành công |
+| `t0 = businessCreatedAt` | DB outbox commit timestamp or producer-assigned event envelope | Must define precisely: *before* or *after* DB commit |
+| `t1 = providerSendTimestamp` | `message.getJMSTimestamp()` | Assigned by JMS provider when handed off to send; **does not mean broker persisted it** |
+| `t2 = brokerEnqueuedAt` | Broker/plugin/trace or dedicated event telemetry | No portable JMS API returns this directly for every message |
+| `t3 = eligibleAt` | Delivery delay/scheduled time and policy | Broker may hold a message even after send; not always exposed portably |
+| `t4 = dispatchedAt` | Specialized broker metrics/tracing | Prefetch causes dispatch to happen before `receive()` |
+| `t5 = receiveReturnedAt` | `System.currentTimeMillis()` immediately after `receive()` | Consumer-side timestamp; differs from broker dispatch |
+| `t6 = handlerStartedAt` | Application instrumentation | Can be later than t5 if buffered inside app |
+| `t7 = businessCommittedAt` | DB/gateway transaction record | **Most important** for business SLOs when side effects are the goal |
+| `t8 = jmsCommitReturnedAt` | After `session.commit()` returns success | Closes the JMS transaction; does not prove all external side effects succeeded |
 
-### 2.1. Công thức — nhưng không tự gọi mọi khoảng là “queue wait”
+### 2.1. Formulas — without calling every interval “queue wait”
 
 ```text
 Business end-to-end completed latency:
@@ -69,10 +69,10 @@ Business end-to-end completed latency:
 JMS processing lifecycle to acknowledgment:
     E2E_to_ack = t8 - t0
 
-Provider-to-receive age (quan sát từ JMS):
+Provider-to-receive age (observed from JMS):
     provider_to_receive = t5 - t1
 
-Broker residence before dispatch (cần mốc broker chính xác):
+Broker residence before dispatch (requires accurate broker timestamp):
     broker_dispatch_wait = t4 - t2
 
 Client buffer / dispatch-to-receive time:
@@ -87,89 +87,89 @@ Processing service time:
 JMS completion overhead:
     ack_completion_time = t8 - t7
 
-Một đoạn xử lý tuyến tính lý tưởng:
+An ideal linear processing segment:
     E2E_to_ack ≈ (t1-t0)+(t2-t1)+(t4-t2)
                +(t5-t4)+(t6-t5)+(t7-t6)+(t8-t7)
 ```
 
-Đây là phép phân rã để **giải thích**, không phải các metrics mặc định của Classic/Artemis. Với retry, message có thể đi qua nhiều vòng dispatch–receive–rollback–delay trước commit, nên không nên cộng một lần duy nhất các khoảng mà bỏ qua những vòng retry đó.
+This decomposition is for **explanation**, not a set of default Classic/Artemis metrics. With retries, a message can go through multiple dispatch–receive–rollback–delay cycles before commit, so do not sum a single pass while ignoring retry loops.
 
-**Đặc biệt:** `t5 - JMSTimestamp` **không phải queue wait thuần**. Nó có thể bao gồm producer/network/broker storage, delay đã hẹn, thời gian ở broker, client prefetch, redelivery và chênh lệch đồng hồ. Nếu chỉ có hai mốc này, đặt tên trung thực là **`send_to_receive_age`** hoặc **`provider_to_receive_latency`**, không gán nhãn chính xác “broker queue wait”.
+**Specifically:** `t5 - JMSTimestamp` **is not pure queue wait**. It can include producer/network/broker storage, scheduled delays, time in the broker, client prefetch, redelivery, and clock skew. If you only have those two timestamps, name it honestly as **`send_to_receive_age`** or **`provider_to_receive_latency`**, rather than claiming it is exact “broker queue wait”.
 
-### 2.2. Các kiểu clock cần dùng đúng
+### 2.2. Using clock types properly
 
-- `System.nanoTime()`: phù hợp **đo thời lượng trong một JVM/process**, ví dụ thời gian chạy handler hoặc thời gian `receive(5000)` chặn. Không xuất giá trị nanoTime thô để trừ giữa hai hosts/JVM khác nhau.
-- `System.currentTimeMillis()` và `Instant.now()`: phù hợp **mốc epoch thời gian** cần so giữa producer–broker–consumer, nhưng chịu sai số clock sync và clock adjustment. Dùng NTP/chrony và theo dõi skew.
-- `JMSTimestamp`: mặc định do provider gán, nhưng có thể bằng `0` nếu producer bật disable timestamp và provider thực hiện hint đó. **Không giả định luôn dương**.
-- `businessCreatedAt`: đặt trong envelope/outbox theo cùng quy ước UTC epoch milliseconds; nếu lấy trước một transaction DB kéo dài, E2E bao gồm cả thời gian transaction đó. Điều này có thể đúng nhưng phải công bố rõ.
+- `System.nanoTime()`: suitable for **measuring durations within one JVM/process**, such as handler runtime or how long `receive(5000)` blocked. Never export raw nanoTime values to subtract across different hosts/JVMs.
+- `System.currentTimeMillis()` and `Instant.now()`: suitable for **epoch timestamps** compared across producer–broker–consumer, though subject to clock sync errors and clock adjustments. Use NTP/chrony and monitor skew.
+- `JMSTimestamp`: assigned by the provider by default, but can be `0` if the producer disables timestamps and the provider honors that hint. **Never assume it is always positive**.
+- `businessCreatedAt`: recorded in the envelope/outbox using a consistent UTC epoch milliseconds convention; if captured before a long DB transaction, E2E includes that transaction time. That may be intentional, but must be stated clearly.
 
-Ví dụ hai hosts lệch clock:
+Example of two hosts with clock skew:
 
 ```text
-Producer clock nhanh hơn thực tế 400ms.
-Consumer clock chuẩn.
+Producer clock is 400ms fast.
+Consumer clock is accurate.
 consumerNow - producerCreatedAt = -150ms
 
-Giá trị âm KHÔNG chứng minh “message đi ngược thời gian”.
-Đó có thể là clock skew hoặc timestamp không đáng tin.
+A negative value does NOT prove “the message traveled backward in time.”
+It can be clock skew or an untrusted timestamp.
 ```
 
-Không tự ép mọi giá trị âm thành 0 rồi âm thầm tăng histogram: hãy **đếm clock_skew/invalid_timestamp**, log có kiểm soát, dùng clock đồng bộ hoặc tracing với server timestamps để đối chiếu.
+Do not clamp every negative value to 0 and silently inflate histograms: **count `clock_skew/invalid_timestamp`**, log selectively, and use synchronized clocks or tracing with server timestamps for cross-checking.
 
-## 3. Tuổi thông điệp lâu nhất là tuổi của tập message nào?
+## 3. Which set of messages defines oldest message age?
 
-Định nghĩa có ý nghĩa nhất với người vận hành:
+The most meaningful definition for operators:
 
-> **Oldest outstanding business age tại thời điểm T** = `T - min(businessCreatedAt)` trên mọi **nghĩa vụ chưa hoàn tất** của phạm vi quan sát.
+> **Oldest outstanding business age at time T** = `T - min(businessCreatedAt)` across all **unfinished obligations** in the observed scope.
 
-Phạm vi cần được công bố rõ: một queue, một durable subscription, một tenant, một workflow hay toàn hệ thống? Mốc `businessCreatedAt` có thể thay bằng `brokerEnqueuedAt` nếu đang giám sát duy nhất quãng đời **trong broker**, nhưng **không được tráo hai định nghĩa**.
+The scope must be stated clearly: one queue, one durable subscription, one tenant, one workflow, or the whole system? `businessCreatedAt` can be replaced by `brokerEnqueuedAt` if monitoring strictly the lifespan **inside the broker**, but **never swap the two definitions silently**.
 
-### 3.1. Ba biến thể, ba câu trả lời
+### 3.1. Three variants, three answers
 
-| Tên metric đề xuất | Tập đối tượng | Ý nghĩa | Hạn chế |
+| Proposed metric name | Target set | Meaning | Limitation |
 |---|---|---|---|
-| `oldest_pending_age_seconds` | Message còn **pending/not dispatched** trong queue | Có một message còn chờ broker cấp việc đã bao lâu? | Không bao gồm message đã prefetch/in-flight |
-| `oldest_unacked_age_seconds` | Pending **và** dispatched chưa ack/commit | Nghĩa vụ giao nhận chưa hoàn tất lâu nhất | Broker chưa chắc có một gauge sẵn bao phủ chính xác cả hai nhóm |
-| `oldest_business_outstanding_age_seconds` | Mọi command/event chưa hoàn tất side effect, kể cả retry/replay | Khách hàng còn phải chờ công việc lâu nhất bao nhiêu? | Phải có DB/inbox/outbox/state machine hoặc telemetry ứng dụng |
+| `oldest_pending_age_seconds` | Messages still **pending/not dispatched** in the queue | How long has a message been waiting for the broker to assign it? | Excludes prefetched/in-flight messages |
+| `oldest_unacked_age_seconds` | Pending **and** dispatched unACKed/uncommitted | Oldest incomplete delivery obligation | Broker may not provide a single built-in gauge covering both sets accurately |
+| `oldest_business_outstanding_age_seconds` | All commands/events without completed side effects, including retries/replays | How long is the oldest customer job still waiting? | Requires DB/inbox/outbox/state machine or application telemetry |
 
-Đừng gọi `oldest_pending_age` là **“tuổi thông điệp lâu nhất toàn pipeline”** nếu một message đã nằm trong worker buffer từ trước.
+Never call `oldest_pending_age` **“oldest message age across the entire pipeline”** if a message has been sitting in a worker buffer.
 
-### 3.2. Một ví dụ số làm lộ “ảo giác QueueSize”
+### 3.2. A numeric example exposing the “QueueSize illusion”
 
-Tại thời điểm `12:10:00`:
+At `12:10:00`:
 
-| Message | `businessCreatedAt` | Trạng thái | Tuổi hiện tại |
+| Message | `businessCreatedAt` | State | Current age |
 |---|---|---|---:|
-| `A` | 12:00:00 | Dispatched tới consumer 1, chưa commit | **600 s** |
-| `B` | 12:08:00 | Pending trong queue | **120 s** |
-| `C` | 12:09:45 | Pending trong queue | 15 s |
-| `D` | 12:09:59 | Đã xử lý/commit thành công | Không còn outstanding |
+| `A` | 12:00:00 | Dispatched to consumer 1, not yet committed | **600 s** |
+| `B` | 12:08:00 | Pending in queue | **120 s** |
+| `C` | 12:09:45 | Pending in queue | 15 s |
+| `D` | 12:09:59 | Processed/committed successfully | No longer outstanding |
 
-Kết quả:
+Results:
 
 - `oldest_pending_age = 120s` (B).
-- `oldest_unacked_age = 600s` (A), nếu A vẫn chưa ack.
-- `oldest_business_outstanding_age >= 600s` nếu A chưa hoàn tất side effect.
-- `QueueSize` theo ngữ nghĩa cụ thể của broker không đủ tự suy đúng A/B/C; cần biết chỉ số có gồm in-flight hay không và tình trạng per-consumer.
+- `oldest_unacked_age = 600s` (A), if A is still unACKed.
+- `oldest_business_outstanding_age >= 600s` if A has not completed its side effect.
+- `QueueSize` under a broker's specific semantics cannot deduce A/B/C on its own; you need to know whether it includes in-flight messages and check per-consumer status.
 
-Một biểu đồ chỉ có `QueueSize` và `consumerCount` có thể bỏ qua lỗi: **consumer kết nối nhưng giữ message 10 phút**.
+A chart showing only `QueueSize` and `consumerCount` can miss this failure: **a consumer connected but holding a message for 10 minutes**.
 
-### 3.3. Khi nào “message đầu tiên” không phải message già nhất?
+### 3.3. When is the “first message” not the oldest message?
 
-“First message” thường nghĩa là message đầu tiên **mà queue management sẽ nhìn thấy trong thứ tự hiện tại**. Nó có thể không phải message có `JMSTimestamp` nhỏ nhất nếu có:
+“First message” usually means the first message **queue management sees in the current ordering**. It may not have the smallest `JMSTimestamp` when:
 
-- Priority lớn hơn làm message mới được ưu tiên.
-- Scheduled delivery hoặc redelivery delay khiến message cũ tạm chưa eligible.
-- Selector, message groups và consumer priority ảnh hưởng dispatch.
-- Một message cũ đã được prefetch và không còn trong tập pending.
-- Message đã expire/chuyển DLQ/replay bằng `TextMessage` mới.
-- Paging/cursor, concurrent produce/consume làm thứ tự/snapshot thay đổi.
+- Higher priority allows newer messages to jump ahead of older ones.
+- Scheduled delivery or redelivery delay keeps an older message temporarily ineligible.
+- Selectors, message groups, and consumer priority alter dispatch order.
+- An older message was already prefetched and is no longer in the pending set.
+- A message expired/moved to DLQ/was replayed as a new `TextMessage`.
+- Paging/cursors and concurrent produce/consume shift snapshots or ordering.
 
-Vì vậy **`getFirstMessageAge()` của Artemis là tuổi *first message in queue*** theo API, không phải hợp đồng “max age trên mọi message outstanding”. Khi cần chứng minh oldest tuyệt đối, thiết kế đo **có thể bao quát pending + delivering + business state**, thay vì đổi tên method thành `getOldestMessageAge` trong dashboard.
+Therefore, Artemis's **`getFirstMessageAge()` is the age of the *first message in the queue*** per the API, not a contract for “max age across all outstanding messages.” When you need authoritative oldest age, design instrumentation **covering pending + delivering + business state**, instead of renaming the method to `getOldestMessageAge` on dashboards.
 
-## 4. Thời gian chờ: ba cách đo thường bị nhầm
+## 4. Wait time: three measurements commonly confused
 
-### 4.1. Chờ trước dispatch khác chờ bên trong consumer
+### 4.1. Waiting before dispatch vs. waiting inside the consumer
 
 ```text
 Producer → Broker backlog → Dispatched / Prefetched → App receive → Handler
@@ -177,39 +177,39 @@ Producer → Broker backlog → Dispatched / Prefetched → App receive → Hand
               +-- broker wait ------+-- buffer wait ----+-- handler time
 ```
 
-Giả sử broker dispatch 100 message cho một consumer Classic với `prefetch=100`. Handler xử lý mỗi message trong 2 giây:
+Suppose the broker dispatches 100 messages to a Classic consumer with `prefetch=100`. The handler processes each message in 2 seconds:
 
-- Message cuối có thể **được dispatch rất sớm**, sau đó nằm trong buffer client ~198 giây.
-- Broker-side pending wait của message đó gần bằng 0.
-- Producer-to-receive age lại gần 198 giây.
-- `InFlightCount` cao; `QueueSize` có thể khó đọc nếu không xét MBean/provider semantics.
+- The last message may be **dispatched very early**, then sit in the client buffer for ~198 seconds.
+- That message's broker-side pending wait is near 0.
+- Producer-to-receive age is still near 198 seconds.
+- `InFlightCount` is high; `QueueSize` can be misleading without checking MBean/provider semantics.
 
-Đo `t5 - t1` giúp **quan sát trải nghiệm của message tại consumer**, dù không tách được chính xác bao nhiêu giây xảy ra trong broker và bao nhiêu trong prefetch. Để tách riêng, phải instrument broker dispatch timestamp hoặc consumer pipeline với trace phù hợp.
+Measuring `t5 - t1` helps **observe the message's experience at the consumer**, even though it cannot split exactly how many seconds were spent in the broker versus prefetch. To separate them, instrument the broker dispatch timestamp or consumer pipeline with tracing.
 
-### 4.2. Delay có chủ ý không đồng nghĩa backlog xấu
+### 4.2. Intentional delay does not equal bad backlog
 
-Một message được producer gửi với delivery delay 10 phút:
+A message sent by a producer with a 10-minute delivery delay:
 
 ```text
-10:00 gửi vào broker
-10:10 được phép dispatch (notBefore)
+10:00 sent to broker
+10:10 eligible for dispatch (notBefore)
 10:11 app receive
-10:12 handler hoàn tất/commit
+10:12 handler completed/committed
 ```
 
-Ta có thể tính:
+We can compute:
 
-- `send_to_receive_age ≈ 11 phút`.
-- **Thời gian trễ sau lúc đủ điều kiện giao** `eligible_to_receive ≈ 1 phút`.
-- `E2E_to_ack ≈ 12 phút`.
+- `send_to_receive_age ≈ 11 minutes`.
+- **Delay after becoming eligible** `eligible_to_receive ≈ 1 minute`.
+- `E2E_to_ack ≈ 12 minutes`.
 
-Nếu dashboard lấy `11 phút` làm “broker quá tải”, sẽ **báo động sai**: 10 phút là intentional wait. Đặt **`notBeforeAt`** và, khi thích hợp, **`deadlineAt`** trong business envelope để tách chờ có chủ ý khỏi trễ không mong muốn.
+If a dashboard treats `11 minutes` as “broker overloaded”, it creates a **false alarm**: 10 minutes were intentional wait. Include **`notBeforeAt`** and, where appropriate, **`deadlineAt`** in the business envelope to separate intentional waiting from unwanted delay.
 
-**Đừng nhầm `TTL/JMSExpiration` với `deliveryDelay`:** TTL là hạn sống của message; nếu TTL ngắn hơn delay, message có thể expire trước khi eligible, không có sample nhận để đưa vào latency histogram.
+**Do not confuse `TTL/JMSExpiration` with `deliveryDelay`:** TTL is message lifespan; if TTL is shorter than the delay, the message can expire before becoming eligible, leaving no receive sample for latency histograms.
 
-### 4.3. Thời gian một lời gọi `receive(timeout)` chặn không phải tuổi queue
+### 4.3. How long `receive(timeout)` blocks is not queue age
 
-Ví dụ:
+Example:
 
 ```java
 long start = System.nanoTime();
@@ -218,31 +218,31 @@ long receiveCallWaitMs =
         (System.nanoTime() - start) / 1_000_000L;
 ```
 
-`receiveCallWaitMs = 5000` chỉ có nghĩa lời gọi chờ tới ~5 giây để nhận message (hoặc timeout), **không** nghĩa “message được broker giữ 5 giây”. Khi queue rỗng, mọi consumer có thể chờ đầy 5 giây mà không có backlog nào.
+`receiveCallWaitMs = 5000` simply means the call waited up to ~5 seconds for a message (or timed out), **not** that “the broker held the message for 5 seconds.” When a queue is empty, every consumer can wait the full 5 seconds with zero backlog.
 
-Ngược lại, `receiveCallWaitMs=0` có thể đi cùng một message đã đợi **20 phút** ở broker/client buffer trước khi được handler đọc.
+Conversely, `receiveCallWaitMs=0` can accompany a message that waited **20 minutes** in the broker/client buffer before the handler read it.
 
-## 5. End-to-end latency: phải chọn điểm kết thúc đúng mục tiêu
+## 5. End-to-end latency: pick the end point that matches your goal
 
-Trong nhiều hệ thống, hành trình kết thúc khi **business side effect đã được commit**, không phải khi socket JMS được ack.
+In many systems, the journey ends when the **business side effect is committed**, not when the JMS socket is ACKed.
 
-### 5.1. Tại sao `Session.commit()` chưa đủ cho business SLO?
+### 5.1. Why is `Session.commit()` insufficient for business SLOs?
 
-Ví dụ xử lý đơn hàng:
+Example order processing flow:
 
 ```text
 Business created event → outbox → JMS broker
     → invoice worker → database transaction commit
-    → JMS Session.commit() xác nhận message
+    → JMS Session.commit() acknowledges message
 ```
 
-Nếu DB commit thành công lúc t7 nhưng JMS ack/commit chỉ hoàn tất t8, **SLO “hóa đơn được ghi”** thường đo t7 - t0. `t8 - t0` lại là thời gian **đóng nghĩa vụ JMS**; nó hữu ích cho hiệu năng broker và nguy cơ redelivery.
+If DB commit succeeds at t7 while JMS ack/commit completes at t8, the **“invoice recorded” SLO** typically measures `t7 - t0`. `t8 - t0` is the time to **close the JMS obligation**; it is useful for broker performance and redelivery risk.
 
-Trường hợp side effect là gọi API ngoài mà trả “accepted” asynchronous, phải định nghĩa **đích cuối**: được API chấp nhận, job downstream hoàn tất, email được gửi, hay khách nhận email? Không lấy `JmsTemplate.send()` return làm chứng cứ “khách đã nhận”.
+When the side effect calls an external API that returns asynchronous “accepted”, define the **final target**: accepted by the API, downstream job finished, email sent, or email received by the customer? Never treat `JmsTemplate.send()` returning as proof that “the customer received it.”
 
-### 5.2. Hai lớp chỉ số bổ sung nhau
+### 5.2. Two complementary layers of metrics
 
-**Phân phối trên những message đã hoàn tất**:
+**Distribution over completed messages**:
 
 - `message_e2e_seconds` histogram (p50/p95/p99).
 - `message_handler_seconds` histogram.
@@ -250,61 +250,61 @@ Trường hợp side effect là gọi API ngoài mà trả “accepted” asynch
 - `message_completed_total{outcome}` counter.
 - `message_failed_total{error_class}` counter.
 
-**Tình trạng những message chưa hoàn tất**:
+**State of uncompleted messages**:
 
 - `oldest_pending_age_seconds`.
-- `oldest_unacked_age_seconds` hoặc khả năng tương đương qua application state.
+- `oldest_unacked_age_seconds` or equivalent from application state.
 - `business_outstanding_age_seconds`, `outstanding_jobs`.
-- `queue_size`, `inflight/delivering`, `scheduled_count` và `DLQ depth`.
-- `oldest_unpublished_outbox_age_seconds` nếu producer có outbox.
+- `queue_size`, `inflight/delivering`, `scheduled_count`, and `DLQ depth`.
+- `oldest_unpublished_outbox_age_seconds` if the producer uses an outbox.
 
-**Chỉ báo completed latency có thiên lệch sống sót** (*survivorship bias*). Nếu 99 message nhanh hoàn thành trong 1 giây nhưng message số 100 đang kẹt 3 giờ, p99 latency của **99 message hoàn tất** có thể vẫn chỉ 1 giây. Một gauge **oldest outstanding** mới phát hiện message số 100.
+**Completed latency metrics suffer from survivorship bias.** If 99 fast messages complete in 1 second while the 100th message has been stuck for 3 hours, the p99 latency of the **99 completed messages** can still be 1 second. Only an **oldest outstanding** gauge catches the 100th message.
 
-### 5.3. SLO minh họa
+### 5.3. Illustrative SLOs
 
-Với `CreateInvoice` không có intentional delay:
+For `CreateInvoice` without intentional delay:
 
-| SLO/SLI | Ví dụ | Mục đích |
+| SLO/SLI | Example | Purpose |
 |---|---|---|
-| `p95 business E2E` | Dưới 30 giây trong 30 phút | Trải nghiệm chung |
-| `p99 business E2E` | Dưới 120 giây trong 30 phút | Tail latency |
-| `oldest outstanding age` | Dưới 180 giây ở mọi queue sống | Không bỏ sót outlier |
-| `consumer progress` | Có completion khi backlog > 0 | Phát hiện stuck worker |
-| `DLQ ingress rate` | Dưới mức được thống nhất | Không che lỗi bằng dead-letter |
-| `expired business commands` | Bằng 0 cho command chưa có policy discard | Ngăn mất nghĩa vụ |
+| `p95 business E2E` | Under 30 seconds over 30 minutes | General user experience |
+| `p99 business E2E` | Under 120 seconds over 30 minutes | Tail latency |
+| `oldest outstanding age` | Under 180 seconds on all live queues | Do not miss outliers |
+| `consumer progress` | Completions present when backlog > 0 | Detect stuck workers |
+| `DLQ ingress rate` | Below agreed threshold | Avoid hiding failures via dead-lettering |
+| `expired business commands` | Equal to 0 for commands without a discard policy | Prevent dropped obligations |
 
-Các ngưỡng chỉ là **ví dụ thiết kế**: phải dựa business deadline, throughput/traffic thấp, redelivery policy, intentional delays và hậu quả trễ thực tế. Không chép nguyên 30/120/180 giây cho tất cả workload.
+These thresholds are **design examples only**: base yours on business deadlines, low-traffic behavior, redelivery policies, intentional delays, and real consequences of delay. Do not blindly copy 30/120/180 seconds for every workload.
 
-## 6. ActiveMQ Classic: đo broker-side bằng JMX, đừng bịa thuộc tính tuổi message
+## 6. ActiveMQ Classic: measure broker-side via JMX, do not invent message age attributes
 
-Classic cung cấp destination MBeans (qua JMX hoặc Jolokia nếu đã triển khai quản trị). MBean queue thường có tên thuộc dạng:
+Classic provides destination MBeans (via JMX or Jolokia if management is deployed). Queue MBeans typically have names like:
 
 ```text
 org.apache.activemq:type=Broker,brokerName=<brokerName>,
 destinationType=Queue,destinationName=<physicalQueueName>
 ```
 
-Để tránh nhầm physical name và JMX ObjectName escaping, hãy mở **JConsole/VisualVM/JMX client** xem đúng ObjectName mà broker công bố, thay vì tự ghép tên không kiểm tra khi queue chứa dấu cách/dấu phẩy.
+To avoid confusing physical names with JMX ObjectName escaping, open **JConsole/VisualVM/JMX client** to inspect the exact ObjectName published by the broker rather than assembling unverified names when queues contain spaces or commas.
 
-### 6.1. Các thuộc tính có sẵn và giới hạn của chúng
+### 6.1. Available attributes and their limits
 
-| Classic Queue destination MBean | Nghĩa | Có suy ra oldest message age không? |
+| Classic Queue destination MBean | Meaning | Can it derive oldest message age? |
 |---|---|---|
-| `QueueSize` | Số message còn chưa được xử lý/ack theo định nghĩa destination/store | **Không**: count khác duration; xem cùng InFlightCount |
-| `InFlightCount` | Message đã dispatch tới consumer nhưng chưa ack | **Không**: không có timestamp từng message |
-| `DispatchCount` | Tổng lượt dispatch, có thể gồm redelivery | **Không**: counter tích lũy |
-| `EnqueueCount` | Tổng lượt enqueue kể từ lần reset/restart tương ứng | **Không**: counter tích lũy |
-| `DequeueCount` | Tổng messages được ack/rời destination theo broker | **Không**: counter tích lũy |
-| `ExpiredCount` | Messages expired | Giúp phát hiện mất mẫu trước completion |
-| `ConsumerCount` | Số consumers kết nối | Không cho biết còn xử lý được |
-| `AverageEnqueueTime` | Thống kê thời gian ở queue theo logic broker/provider | **Không phải max/oldest**; cần xem ý nghĩa và cửa sổ version |
-| `MemoryPercentUsage`, `StorePercentUsage` | Áp lực tài nguyên | Giúp giải thích vì sao backlog tăng |
+| `QueueSize` | Messages not yet processed/ACKed per destination/store definition | **No**: count is not duration; read with `InFlightCount` |
+| `InFlightCount` | Messages dispatched to consumers but not yet ACKed | **No**: no per-message timestamps |
+| `DispatchCount` | Total dispatches, may include redeliveries | **No**: cumulative counter |
+| `EnqueueCount` | Total enqueues since respective reset/restart | **No**: cumulative counter |
+| `DequeueCount` | Total messages ACKed/removed from destination per broker | **No**: cumulative counter |
+| `ExpiredCount` | Expired messages | Helps spot sample loss before completion |
+| `ConsumerCount` | Connected consumers | Does not show whether they are still processing |
+| `AverageEnqueueTime` | Queue time statistic per broker/provider logic | **Not max/oldest**; check meaning and window per version |
+| `MemoryPercentUsage`, `StorePercentUsage` | Resource pressure | Helps explain why backlog is growing |
 
-Tài liệu JMX của Classic **không hứa có một attribute chuẩn tên `OldestMessageAge` trên queue MBean**. Nếu dashboard của bạn có giá trị này, cần biết **exporter/custom plugin/script** nào tính nó, lấy tập message nào, có bỏ qua in-flight hay không và refresh cadence.
+Classic's JMX documentation **does not promise a standard `OldestMessageAge` attribute on queue MBeans**. If your dashboard displays one, find out which **exporter/custom plugin/script** computes it, which message set it inspects, whether it skips in-flight messages, and its refresh cadence.
 
-### 6.2. Fragment đọc JMX bằng Java — read-only
+### 6.2. Java JMX read snippet — read-only
 
-Đoạn này dùng **JMX platform API của Java**, không cần thêm dependency cho JMX. Giả sử đã có một `MBeanServerConnection mbeanServer` được kết nối qua môi trường JMX bảo mật hoặc local process:
+This uses **Java's platform JMX API**, requiring no extra dependencies for JMX. Assume an `MBeanServerConnection mbeanServer` is already connected through a secured JMX environment or local process:
 
 ```java
 import javax.management.MBeanServerConnection;
@@ -328,11 +328,11 @@ static void printClassicQueue(
 }
 ```
 
-**Đây là fragment chứ không phải một chương trình kết nối JMX từ Internet.** Trong production, dùng exporter/management gateway với TLS, credentials và least privilege, không mở remote unauthenticated JMX. Các thao tác `purge`, `removeMessage`, `resetStatistics` là **mutation**: người học không được dùng để “kiểm thử tuổi queue” trên broker thật.
+**This is a snippet, not a program connecting to JMX over the Internet.** In production, use an exporter/management gateway with TLS, credentials, and least privilege; never expose unauthenticated remote JMX. Operations such as `purge`, `removeMessage`, and `resetStatistics` are **mutations**: never use them to “test queue age” on a real broker.
 
-### 6.3. QueueBrowser: quan sát mẫu để tìm tuổi lớn nhất
+### 6.3. QueueBrowser: sampling to estimate oldest age
 
-JMS `QueueBrowser` có thể đọc một số messages mà không consume/ack, rồi dựa vào `JMSTimestamp` hoặc property `createdAtMs` để tính tuổi **của tập thấy được**:
+JMS `QueueBrowser` can read a few messages without consuming/ACKing them, then compute the age of **the visible set** from `JMSTimestamp` or a `createdAtMs` property:
 
 ```java
 QueueBrowser browser = session.createBrowser(queue);
@@ -358,20 +358,20 @@ if (oldest != Long.MAX_VALUE) {
 browser.close();
 ```
 
-**Không đưa `sampleOldestAgeMs` thành metric chính xác của toàn queue trong production:**
+**Do not promote `sampleOldestAgeMs` as an exact whole-queue metric in production:**
 
-- Browser có thể không thấy những messages đã **prefetch/in-flight**.
-- Enumeration không bắt buộc là snapshot hoàn chỉnh khi có concurrent consumers/producers.
-- Với broker paging/cursor, không bảo đảm trả đủ mọi message trong `scanned<100`.
-- Priority/scheduled/selector và việc broker quản lý messages ảnh hưởng tập quan sát.
-- Scan một queue khổng lồ liên tục tốn broker I/O/memory, có thể làm hệ đang trễ **càng trễ**.
-- `JMSTimestamp=0` có thể xảy ra; tự lấy nó làm epoch 1970 sẽ tạo cảnh báo giả nhiều thập kỷ.
+- The browser may miss messages already **prefetched/in-flight**.
+- Enumeration is not guaranteed to be a complete snapshot under concurrent consumers/producers.
+- With broker paging/cursors, returning all messages within `scanned<100` is not guaranteed.
+- Priorities/schedules/selectors and broker message management affect the visible set.
+- Continuously scanning a huge queue consumes broker I/O/memory and can make a lagging system **even slower**.
+- `JMSTimestamp=0` can happen; treating it as the 1970 epoch would generate false alerts spanning decades.
 
-Vì vậy `QueueBrowser` chỉ nên dùng **trong lab hoặc chẩn đoán có giới hạn**. Muốn oldest outstanding phục vụ SLO dài hạn, hãy thiết kế metric/app state phù hợp thay vì polling toàn bộ payload.
+Use `QueueBrowser` only **in labs or bounded diagnostics**. For long-term oldest outstanding SLOs, design proper metrics/app state rather than polling full payloads.
 
-## 7. Artemis: `getFirstMessageAge()` và metrics mặc định
+## 7. Artemis: `getFirstMessageAge()` and default metrics
 
-Artemis QueueControl API có các methods cụ thể:
+Artemis QueueControl API exposes specific methods:
 
 ```text
 QueueControl.getMessageCount()
@@ -386,9 +386,9 @@ QueueControl.getFirstMessageTimestamp()
 QueueControl.getFirstMessageAge()
 ```
 
-`getFirstMessageAge()` trả về `Long` milliseconds hoặc không có giá trị phù hợp khi queue rỗng. Nó **không mang tên `getOldestUnackedAge()`** và không tự đảm bảo bao quát mọi message đang delivering/in-flight. Khi dùng, đặt tên metric là **`first_message_age_seconds`**, kèm ghi chú “first message in queue theo QueueControl”.
+`getFirstMessageAge()` returns `Long` milliseconds or no value when the queue is empty. It is **not named `getOldestUnackedAge()`** and does not automatically cover all delivering/in-flight messages. When used, name the metric **`first_message_age_seconds`**, with a note “first message in queue per QueueControl”.
 
-### 7.1. Sơ đồ ba nhóm message ở Artemis
+### 7.1. Diagram of the three message groups in Artemis
 
 ```text
                     Artemis queue/address
@@ -396,23 +396,23 @@ QueueControl.getFirstMessageAge()
         +-----------------+-----------------+
         |                 |                 |
     Scheduled         Pending/ready      Delivering
-  (chưa đến giờ)     (chưa dispatch)    (đã giao, chưa ack)
+  (not yet due)      (not dispatched)   (dispatched, unACKed)
         |                 |                 |
         +-----------------+-----------------+
                           |
                 MessageCount/QueueControl
-                  theo định nghĩa Artemis
+                  per Artemis definition
                           |
-          Counters riêng: ScheduledCount, DeliveringCount
+          Separate counters: ScheduledCount, DeliveringCount
 ```
 
-**Điểm khác Classic cần ghi nhớ:** Trong tài liệu `QueueControl` của Artemis, `getMessageCount()` bao gồm messages **scheduled, paged và in-delivery** theo mô tả API. Nó không có cùng ngữ nghĩa chi tiết với mọi JMX `QueueSize` của Classic. **Không trừ `DeliveringCount` khỏi `MessageCount` mà không nêu bạn đang định nghĩa “pending” cụ thể nào, và kiểm tra broker version.**
+**Key difference from Classic to remember:** In Artemis's `QueueControl` docs, `getMessageCount()` includes **scheduled, paged, and in-delivery** messages per the API description. It does not share the exact semantics of every Classic JMX `QueueSize`. **Do not subtract `DeliveringCount` from `MessageCount` without stating which specific “pending” definition you mean and checking your broker version.**
 
-Nếu ứng dụng có scheduled message hoặc redelivery delay, tuổi của `first message` có thể lớn nhưng message **chưa eligible để giao**. Cần xem `ScheduledCount`/not-before để không xem mọi age lớn là overload.
+If an application uses scheduled messages or redelivery delays, the `first message` age can be large even though the message is **not yet eligible for delivery**. Check `ScheduledCount`/not-before so you do not treat every large age as overload.
 
-### 7.2. Micrometer metrics Artemis cung cấp gì?
+### 7.2. What Micrometer metrics does Artemis provide?
 
-Tài liệu Artemis `metrics` liệt kê các meter queue như:
+Artemis `metrics` documentation lists queue meters such as:
 
 ```text
 message.count
@@ -427,17 +427,17 @@ consumer.count
 persistent.size
 ```
 
-Đây là **tên meter logic** trên Artemis/Micrometer. **Prometheus exporter có thể đổi ký tự `.` thành `_`, thêm prefix/units/labels tùy plugin và version**; không tự invent một metric như `artemis_oldest_message_age_seconds` rồi khẳng định broker mặc định luôn xuất nó.
+These are **logical meter names** in Artemis/Micrometer. **Prometheus exporters may convert `.` to `_` and add prefixes/units/labels depending on the plugin and version**; do not invent a metric like `artemis_oldest_message_age_seconds` and claim the broker exports it by default.
 
-Đặc biệt: **Danh sách queue meters mặc định không có một metric oldest-outstanding-age đầy đủ.** Nếu dashboard có, hãy chỉ rõ nó được lấy từ `QueueControl.getFirstMessageAge`, một custom poller, event ledger hay plugin riêng.
+Specifically: **the default queue meter list does not include a full oldest-outstanding-age metric.** If a dashboard has one, document whether it comes from `QueueControl.getFirstMessageAge`, a custom poller, an event ledger, or a separate plugin.
 
-### 7.3. Fragment `broker.xml` để bật JVM/queue metric collection theo plugin
+### 7.3. `broker.xml` fragment to enable JVM/queue metric collection via plugin
 
-Tài liệu Artemis có ví dụ cấu hình metrics plugin:
+Artemis documentation provides a metrics plugin configuration example:
 
 ```xml
-<!-- Đặt trong phần tử <core> của broker.xml và gộp
-     với <metrics> hiện hữu, không khai báo lặp. -->
+<!-- Place inside <core> in broker.xml and merge
+     with any existing <metrics>; do not declare twice. -->
 <metrics>
   <jvm-memory>true</jvm-memory>
   <jvm-gc>true</jvm-gc>
@@ -446,9 +446,9 @@ Tài liệu Artemis có ví dụ cấu hình metrics plugin:
 </metrics>
 ```
 
-**LoggingMetricsPlugin** là ví dụ plugin có trong tài liệu Artemis, **không phải Prometheus HTTP endpoint**. Muốn Prometheus scraping, triển khai metrics plugin/exporter được phân phối hỗ trợ và xác minh endpoint/metric names trong môi trường thực tế; plugin class và JAR phải có trên broker classpath. Không nên mở Jolokia/JMX ra public Internet chỉ để tiện dashboards.
+**LoggingMetricsPlugin** is an example plugin from the Artemis docs, **not a Prometheus HTTP endpoint**. For Prometheus scraping, deploy a supported metrics plugin/exporter for your distribution and verify the actual endpoint/metric names; the plugin class and JAR must be on the broker classpath. Never expose Jolokia/JMX to the public Internet just for dashboard convenience.
 
-Có thể cấu hình tại `<address-settings>`:
+You can also configure `<address-settings>`:
 
 ```xml
 <address-setting match="lab.age.#">
@@ -456,25 +456,25 @@ Có thể cấu hình tại `<address-settings>`:
 </address-setting>
 ```
 
-Đây là **fragment trong `<address-settings>` hiện hữu**. `enable-metrics` áp dụng cho các queue/address thuộc match và default thông thường đã là true; đặt rõ chỉ hữu ích khi kế thừa chính sách tắt metrics ở nơi khác. Nó **không tự tạo một meter tuổi message**.
+This is a **fragment inside existing `<address-settings>`**. `enable-metrics` applies to matching queues/addresses and is typically true by default; setting it explicitly is mainly useful when overriding a metrics-disabled policy elsewhere. It **does not automatically create a message age meter**.
 
-### 7.4. Khi nào dùng `getFirstMessageAge()`?
+### 7.4. When to use `getFirstMessageAge()`?
 
-Có ích khi cần nhanh chóng hỏi “message đứng đầu hàng đang nhìn thấy đã nằm ở đây bao lâu?”, ví dụ một queue backlog chưa có consumers. Nhưng để giám sát production:
+It is useful when you quickly want to ask “how long has the visible head-of-queue message been sitting here?”, such as a backed-up queue with no consumers. For production monitoring:
 
-- Đọc số này **cùng** `MessageCount`, `DeliveringCount`, `ScheduledCount`, `ConsumerCount` và outcome.
-- Kiểm tra method trả `null`/no value trên queue rỗng; **đừng chuyển thành tuổi 0 rồi mất dấu exporter hỏng**.
-- Xác minh nó sử dụng **timestamp của message theo broker API**, không phải `businessCreatedAt` của upstream outbox.
-- Không coi một giá trị lớn là root cause; có thể là poison message, scheduled delivery, downtime, missing consumer hoặc idle subscription.
-- Nếu cần oldest exact theo SLA nghiệp vụ, instrument **outstanding job state** hoặc server-side tracking có bounds rõ.
+- Read this value **alongside** `MessageCount`, `DeliveringCount`, `ScheduledCount`, `ConsumerCount`, and outcomes.
+- Check that the method returns `null`/no value on an empty queue; **do not coerce it to 0 and lose visibility into a broken exporter**.
+- Verify it uses the **broker API message timestamp**, not the upstream outbox's `businessCreatedAt`.
+- Do not treat a large value as the root cause; it could be a poison message, scheduled delivery, downtime, missing consumer, or idle subscription.
+- When you need exact oldest age per business SLA, instrument **outstanding job state** or bounded server-side tracking.
 
-## 8. Lab Java 17: đo age và E2E trên cùng message
+## 8. Java 17 Lab: measuring age and E2E on the same messages
 
-Mục tiêu lab: **gửi một batch message, cố tình để backlog nằm chờ, nhìn tuổi pending tăng theo clock, sau đó consume và đo các mốc end-to-end.**
+Lab goal: **send a batch of messages, intentionally let the backlog wait, watch pending age grow by the clock, then consume and measure end-to-end milestones.**
 
-Lab chọn **ActiveMQ Classic 5.19.12 client (`javax.jms`/OpenWire)** vì phù hợp module Classic. Bạn có thể dùng broker Classic tại `tcp://127.0.0.1:61616`; Artemis cũng có thể nhận Classic OpenWire nếu đã mở acceptor tương ứng và queue anycast tồn tại. Điều này **không biến metrics của Artemis thành metrics Classic**.
+The lab chooses the **ActiveMQ Classic 5.19.12 client (`javax.jms`/OpenWire)** because it fits the Classic module. You can run a Classic broker at `tcp://127.0.0.1:61616`; Artemis can also accept Classic OpenWire if the corresponding acceptor is open and an anycast queue exists. Doing so **does not turn Artemis metrics into Classic metrics**.
 
-### 8.1. Tạo project Maven độc lập
+### 8.1. Create a standalone Maven project
 
 `pom.xml`:
 
@@ -517,11 +517,11 @@ Lab chọn **ActiveMQ Classic 5.19.12 client (`javax.jms`/OpenWire)** vì phù h
 
 ### 8.2. `MessageAgeProbe.java`
 
-Đặt file `src/main/java/demo/MessageAgeProbe.java` trong project lab. Có ba lệnh:
+Place `src/main/java/demo/MessageAgeProbe.java` in the lab project. There are three commands:
 
-- `publish <runId> <count>`: gửi PERSISTENT messages vào queue lab riêng.
-- `browse <runId> <maxScan>`: chỉ **quan sát mẫu** message đang browse được, không ack.
-- `consume <runId> <count> <processMs>`: nhận trong transacted Session, giả lập xử lý và commit từng message.
+- `publish <runId> <count>`: sends PERSISTENT messages to a dedicated lab queue.
+- `browse <runId> <maxScan>`: only **samples** browsable messages without ACKing.
+- `consume <runId> <count> <processMs>`: receives in a transacted Session, simulates processing, and commits each message.
 
 ```java
 package demo;
@@ -641,8 +641,8 @@ public final class MessageAgeProbe {
         }
     }
 
-    // Chỉ là SAMPLE trên những message browse được.
-    // KHÔNG coi đây là toàn bộ queue, nhất là khi có prefetch.
+    // Only a SAMPLE across browsable messages.
+    // Do NOT treat this as the entire queue, especially with prefetch.
     private static void browse(Connection connection, String queueName,
                                int maxScan) throws Exception {
         Session session = connection.createSession(
@@ -725,13 +725,13 @@ public final class MessageAgeProbe {
                                     "JMSXDeliveryCount"))
                             : "NOT_PROVIDED";
 
-                    // processMs mô phỏng handler; không có DB thật.
+                    // processMs simulates a handler; no real DB here.
                     Thread.sleep(processMs);
                     session.commit();
                     long committedAtMs = System.currentTimeMillis();
                     long committedAtNs = System.nanoTime();
 
-                    // Duration trong cùng JVM: dùng monotonic clock.
+                    // Same-JVM durations: use monotonic clock.
                     long receiveCallWaitMs =
                             (receiveReturnedNs - receiveStartedNs)
                             / 1_000_000L;
@@ -739,7 +739,7 @@ public final class MessageAgeProbe {
                             (committedAtNs - receiveReturnedNs)
                             / 1_000_000L;
 
-                    // Cross-component: cần đồng bộ clock & event metadata.
+                    // Cross-component: requires clock sync & event metadata.
                     boolean hasProviderTimestamp =
                             providerTimestamp > 0L;
                     long sendToReceiveMs = hasProviderTimestamp
@@ -799,19 +799,19 @@ public final class MessageAgeProbe {
 }
 ```
 
-### 8.3. Vì sao đây là lab đúng trọng tâm?
+### 8.3. Why is this lab focused on the right concepts?
 
-- `Queue` dùng `lab.age.<runId>` để mỗi lần thử không lẫn backlog cũ. Broker cần cho phép auto-create hoặc provision đúng queue trước.
-- `publish` gắn `createdAtMs` **trước send**, commit persistent message. Đây là epoch app side, không phải thời điểm broker persist. Trong production lấy timestamp từ một nguồn có ý nghĩa hơn, như outbox event creation/commit.
-- `browse` tìm `min(createdAtMs)` của **tối đa 100 messages được browser nhìn thấy**. Cố ý in “NOT authoritative”, không gọi đó là oldest queue tuyệt đối.
-- `consume` đo **receive call wait** bằng `nanoTime`, **provider-to-receive** bằng `JMSTimestamp`, và **created-to-ack** bằng metadata app + epoch clock.
-- `handlerToAckMs` bao gồm `Thread.sleep(processMs)` và JMS commit overhead. Trong production nó có thể bao gồm DB/API và logic app.
-- Với một message không có timestamp app hợp lệ, phương thức hiện tại có thể in một số vô nghĩa; lab producer luôn tạo property đúng. Production phải validate sự hiện diện/kiểu trước khi ghi metric.
-- `createdToAckMs` là **độ trễ đến JMS commit trong bài lab**, **không** phải “invoice business completed” vì code không có DB side effect.
-- Session ở chế độ transacted bảo đảm log `CONSUMED` chỉ in sau khi `commit()` trả thành công. Nếu mất response đúng lúc commit, kết quả có thể in-doubt, phải có idempotency.
-- Với consumer khác, priority, delayed delivery, redelivery hoặc failover, kết quả có thể khác thứ tự send; không coi mọi receive thứ i luôn trùng producer thứ i.
+- `Queue` uses `lab.age.<runId>` so runs do not mix old backlogs. The broker must allow auto-creation or have the queue provisioned beforehand.
+- `publish` attaches `createdAtMs` **before send** and commits a persistent message. This is an app-side epoch, not the broker persistence time. In production, take the timestamp from a more meaningful source such as outbox event creation/commit.
+- `browse` finds `min(createdAtMs)` across **at most 100 visible messages**. It intentionally prints “NOT authoritative” so it is not mistaken for the true queue oldest age.
+- `consume` measures **receive call wait** using `nanoTime`, **provider-to-receive** using `JMSTimestamp`, and **created-to-ack** using app metadata + epoch clock.
+- `handlerToAckMs` includes `Thread.sleep(processMs)` and JMS commit overhead. In production it can include DB/API calls and app logic.
+- On a message missing a valid app timestamp, the current method might print a nonsensical number; the lab producer always sets the property properly. Production code must validate presence/type before recording metrics.
+- `createdToAckMs` is **latency to JMS commit in this lab**, **not** “invoice business completed” because the code performs no DB side effect.
+- Transacted sessions ensure the `CONSUMED` log prints only after `commit()` succeeds. If a response is lost right at commit time, the outcome can be in-doubt, requiring idempotency.
+- With other consumers, priorities, delayed deliveries, redeliveries, or failover, receive order can differ from send order; do not assume the *i*-th receive always matches the *i*-th produce.
 
-### 8.4. Lệnh chạy Bash và PowerShell
+### 8.4. Commands for Bash and PowerShell
 
 Bash:
 
@@ -833,9 +833,9 @@ $env:BROKER_PASSWORD = 'lab-only-password'
 mvn -q compile exec:java '-Dexec.mainClass=demo.MessageAgeProbe' '-Dexec.args=publish caseA 10'
 ```
 
-Nếu broker lab cho phép anonymous có thể **bỏ `BROKER_USER`**. Không lưu credentials production trong tài liệu/log.
+If the lab broker allows anonymous access, you may **omit `BROKER_USER`**. Never store production credentials in documentation or logs.
 
-Đợi khoảng 10 giây bằng thao tác người học (không cần script), sau đó:
+Wait about 10 seconds manually (no script needed), then:
 
 ```bash
 mvn -q compile exec:java '-Dexec.mainClass=demo.MessageAgeProbe' '-Dexec.args=browse caseA 100'
@@ -843,7 +843,7 @@ mvn -q compile exec:java '-Dexec.mainClass=demo.MessageAgeProbe' '-Dexec.args=co
 mvn -q compile exec:java '-Dexec.mainClass=demo.MessageAgeProbe' '-Dexec.args=browse caseA 100'
 ```
 
-Kết quả điển hình:
+Typical output:
 
 ```text
 BROWSE_SAMPLE examined=10 invalidTimestamps=0
@@ -854,57 +854,57 @@ CONSUMED id=caseA-1 ... receiveCallWaitMs=...
   handlerToAckMs≈500 createdToAckMs≈10500
 
 CONSUMED id=caseA-10 ... createdToAckMs≈15000
-  (đã có 9 message xử lý ~500ms phía trước)
+  (9 earlier messages took ~500ms each ahead of it)
 
 BROWSE_SAMPLE examined=0 invalidTimestamps=0
 NO_SAMPLE_AGE
 ```
 
-Đây là **số ước lượng để kiểm tra trực giác**, không phải output chính xác từng mili giây. Broker khác nhau và startup Maven/network/GC làm độ trễ thay đổi.
+These are **approximate values for intuition checks**, not exact millisecond outputs. Different brokers and Maven startup/network/GC change timings.
 
-### 8.5. Hai thí nghiệm tách nguyên nhân
+### 8.5. Two experiments separating root causes
 
-**Thí nghiệm A — Backlog chờ trước khi consumer khởi động**
+**Experiment A — Backlog waiting before consumer starts**
 
 1. `publish backlogA 20`.
-2. Không mở consumer trong 15 giây.
-3. `browse backlogA 100` hai lần cách nhau vài giây: `sampleOldestAgeMs` tăng trong khi số message chờ gần như không đổi.
-4. `consume backlogA 20 0`: phần `createdToReceiveMs` lớn chủ yếu vì **chờ trước khi consumer có mặt**.
+2. Keep consumers stopped for 15 seconds.
+3. Run `browse backlogA 100` twice a few seconds apart: `sampleOldestAgeMs` increases while waiting message count stays roughly flat.
+4. `consume backlogA 20 0`: large `createdToReceiveMs` comes primarily from **waiting before a consumer was present**.
 
-**Thí nghiệm B — Handler chậm làm tail latency tăng**
+**Experiment B — Slow handler inflating tail latency**
 
 1. `publish slowB 20`.
-2. Bắt đầu `consume slowB 20 1000` ngay, một consumer xử lý mỗi message một giây.
-3. Observe `createdToAckMs` thường tăng dần tới message cuối, dù `receiveCallWaitMs` có thể rất thấp do prefetch.
-4. Nếu producer đã publish trước và prefetch cao, browser có thể **không còn thấy những message đã dispatch** nhưng worker vẫn đang xử lý; không kết luận oldest đã giảm chỉ từ browse.
+2. Start `consume slowB 20 1000` immediately, one consumer taking one second per message.
+3. Observe `createdToAckMs` generally rising toward the last message, even though `receiveCallWaitMs` may be very low due to prefetch.
+4. If the producer published earlier and prefetch is high, the browser may **no longer see already-dispatched messages** even while the worker is still processing them; never conclude oldest age dropped solely from browse.
 
-**Mục tiêu học:** Hai experiment có thể cho `createdToAckMs` giống nhau nhưng nguyên nhân khác — một do **pending backlog**, một do **processing capacity**.
+**Learning goal:** Both experiments can yield similar `createdToAckMs` numbers for different reasons—one from **pending backlog**, the other from **processing capacity**.
 
-## 9. Thiết kế dashboards và Prometheus queries đúng ngữ nghĩa
+## 9. Designing semantically sound dashboards and Prometheus queries
 
-Phần này giả định doanh nghiệp đã instrument các **application metrics riêng**, không coi tên bên dưới là metric broker mặc định.
+This section assumes your organization instruments its own **custom application metrics**, and does not claim the names below are default broker metrics.
 
-### 9.1. Metric contract đề xuất
+### 9.1. Proposed metric contract
 
-| Metric ứng dụng | Type | Đơn vị | Khi cập nhật |
+| Application metric | Type | Unit | When updated |
 |---|---|---|---|
-| `app_mq_oldest_pending_age_seconds` | Gauge | Seconds | Từ nguồn giám sát pending có định nghĩa rõ; khi không có message, ghi 0 hoặc absent theo policy công bố |
-| `app_mq_oldest_outstanding_age_seconds` | Gauge | Seconds | Dựa vào state store/outstanding ledger bao gồm cả in-flight/business; không suy chỉ từ broker QueueSize |
-| `app_mq_send_to_receive_seconds` | Histogram | Seconds | Khi consumer thực sự receive và timestamp hợp lệ |
-| `app_mq_created_to_ack_seconds` | Histogram | Seconds | Chỉ sau JMS commit thành công, với mốc createdAt hợp lệ |
-| `app_mq_business_e2e_seconds` | Histogram | Seconds | Sau business state/DB commit thành công |
-| `app_mq_handler_seconds` | Histogram | Seconds | Sau handler kết thúc, gắn outcome |
-| `app_mq_completed_total` | Counter | Messages | Sau side effect/commit theo contract |
-| `app_mq_redelivered_total` | Counter | Deliveries | Khi message redelivered được quan sát |
+| `app_mq_oldest_pending_age_seconds` | Gauge | Seconds | From a clearly defined pending monitor; when empty, record 0 or absent per published policy |
+| `app_mq_oldest_outstanding_age_seconds` | Gauge | Seconds | From a state store/outstanding ledger covering in-flight/business state; not inferred from broker QueueSize alone |
+| `app_mq_send_to_receive_seconds` | Histogram | Seconds | When consumer actually receives and timestamp is valid |
+| `app_mq_created_to_ack_seconds` | Histogram | Seconds | Only after JMS commit succeeds, with valid createdAt |
+| `app_mq_business_e2e_seconds` | Histogram | Seconds | After business state/DB commit succeeds |
+| `app_mq_handler_seconds` | Histogram | Seconds | After handler finishes, tagged with outcome |
+| `app_mq_completed_total` | Counter | Messages | After side effect/commit per contract |
+| `app_mq_redelivered_total` | Counter | Deliveries | When a redelivered message is observed |
 | `app_mq_invalid_timestamp_total` | Counter | Samples | Missing/zero/type error/skew |
-| `app_mq_expired_or_dlq_total` | Counter | Messages | Lấy từ broker và/hoặc reconciliation |
-| `app_mq_oldest_unpublished_outbox_age_seconds` | Gauge | Seconds | Nếu upstream đã ghi outbox nhưng chưa publish |
+| `app_mq_expired_or_dlq_total` | Counter | Messages | From broker and/or reconciliation |
+| `app_mq_oldest_unpublished_outbox_age_seconds` | Gauge | Seconds | When upstream wrote outbox rows not yet published |
 
-**Histogram ghi nhận message hoàn tất không thể thay gauge của message đang kẹt.** Gắn labels giới hạn như `service`, `queue`, `event_type`, `outcome`, không gắn `eventId`/`orderId`/`JMSMessageID` vì cardinality và dữ liệu nhạy cảm.
+**Histograms of completed messages cannot replace gauges of stuck messages.** Use bounded labels like `service`, `queue`, `event_type`, `outcome`, and never attach `eventId`/`orderId`/`JMSMessageID` due to cardinality and sensitive data.
 
-### 9.2. Micrometer Timer cho latency đã hoàn tất
+### 9.2. Micrometer Timer for completed latency
 
-Trong một Spring Boot/Spring JMS service dùng Micrometer:
+In a Spring Boot/Spring JMS service using Micrometer:
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -925,7 +925,7 @@ static Timer e2eTimer(MeterRegistry registry, String queue) {
         .register(registry);
 }
 
-// Chỉ record khi có createdAt hợp lệ và business commit confirmed:
+// Record only when createdAt is valid and business commit is confirmed:
 long elapsedMs = businessCommittedAtMs - createdAtMs;
 if (elapsedMs >= 0) {
     e2eTimer(registry, "billing.invoice.jobs")
@@ -933,13 +933,13 @@ if (elapsedMs >= 0) {
 }
 ```
 
-Đây là **fragment** cần Micrometer trong project; không phải là phần của Maven Classic CLI lab. Dùng `publishPercentileHistogram()` nếu muốn tính percentiles **gộp qua nhiều instances** bằng PromQL; client-side percentiles riêng lẻ thường **không cộng được**.
+This is a **fragment** requiring Micrometer in the project; it is not part of the Maven Classic CLI lab. Use `publishPercentileHistogram()` if you want to compute **aggregated percentiles across multiple instances** with PromQL; individual client-side percentiles are generally **not aggregatable**.
 
-**Cảnh báo chênh clock:** `businessCommittedAtMs` và `createdAtMs` từ hai hosts phải đồng bộ đồng hồ hoặc dùng tracing/state store có nguồn timestamp đáng tin cậy. Không dùng `System.nanoTime()` từ hai services để trừ trực tiếp.
+**Clock skew warning:** `businessCommittedAtMs` and `createdAtMs` from two hosts require synchronized clocks or tracing/state stores with reliable timestamp sources. Never subtract `System.nanoTime()` directly across two services.
 
-### 9.3. PromQL (giả định exporter đã expose các metric ứng dụng như tên dưới)
+### 9.3. PromQL (assuming your exporter exposes the app metrics named below)
 
-**P95 E2E của các công việc business hoàn tất trong 5 phút:**
+**P95 E2E of completed business jobs over 5 minutes:**
 
 ```promql
 histogram_quantile(
@@ -950,7 +950,7 @@ histogram_quantile(
 )
 ```
 
-**Tỷ lệ hoàn tất mỗi giây:**
+**Completion rate per second:**
 
 ```promql
 sum by (queue) (
@@ -958,7 +958,7 @@ sum by (queue) (
 )
 ```
 
-**Age của nghĩa vụ chưa xong lâu nhất theo queue:**
+**Age of the oldest unfinished obligation per queue:**
 
 ```promql
 max by (queue) (
@@ -966,7 +966,7 @@ max by (queue) (
 )
 ```
 
-**Mẫu alert condition, chỉ với queue không có intentional delay:**
+**Sample alert condition, only for queues without intentional delay:**
 
 ```promql
 max by (queue) (
@@ -976,58 +976,58 @@ max by (queue) (
 ) > 180
 ```
 
-Trong alert rule đặt `for: 5m` để tránh spike ngắn, đồng thời có alert exporter missing/`up==0`. Nếu metric absent vì exporter hỏng, câu query trên có thể **không phát cảnh báo**: giám sát **telemetry health** là điều bắt buộc.
+Set `for: 5m` on alert rules to filter brief spikes, and pair with an exporter-missing/`up==0` alert. If the metric disappears because the exporter broke, the query above may **stop firing**: monitoring **telemetry health** is mandatory.
 
-**Không viết PromQL như thể Classic/Artemis mặc định có sẵn `app_mq_*`.** Đây là **naming contract minh họa cho custom instrumentation**. Nếu sử dụng Prometheus plugin của Artemis, phải tra tên series thực và mapping labels sau exporter.
+**Do not write PromQL as if Classic/Artemis natively provide `app_mq_*`.** This is an **illustrative naming contract for custom instrumentation**. If using Artemis's Prometheus plugin, check the actual series names and label mappings produced by the exporter.
 
-### 9.4. Các biểu đồ nên đặt cạnh nhau
+### 9.4. Charts to place side by side
 
-Một dashboard cho một queue quan trọng nên có ít nhất:
+A dashboard for a critical queue should include at least:
 
 1. **Liveness:** connected consumer count, receive/commit progress, exporter health.
 2. **Backlog:** queue size/message count, delivering/in-flight, scheduled, DLQ/expiry.
-3. **Age:** oldest pending **và** oldest business outstanding (hai lines tách biệt).
+3. **Age:** oldest pending **and** oldest business outstanding (two separate lines).
 4. **Latency:** p50/p95/p99 `created→receive`, `handler`, `business E2E`.
-5. **Throughput:** enqueue/dispatch/commit rates, redelivery rate, error code.
-6. **Resource:** broker memory/store/paging, producer flow control, worker CPU/GC, DB/API latency.
+5. **Throughput:** enqueue/dispatch/commit rates, redelivery rate, error codes.
+6. **Resources:** broker memory/store/paging, producer flow control, worker CPU/GC, DB/API latency.
 
-Nếu oldest tăng nhưng `completed/sec` vẫn cao, có thể có **một message rất cũ** đang mắc kẹt trong khi message mới được xử lý tốt. Nếu `completed/sec` về 0 và QueueSize tăng nhanh, có thể **toàn bộ worker ngừng tiến**. Hai trường hợp cần runbook khác nhau.
+If oldest age grows while `completed/sec` remains high, **one very old message** may be stuck while newer messages flow normally. If `completed/sec` drops to 0 and QueueSize rises rapidly, **all workers may have stalled**. Each case requires a different runbook.
 
-## 10. Những yếu tố làm phép đo sai hoặc mất ý nghĩa
+## 10. Factors that distort or invalidate measurements
 
-### 10.1. Prefetch và competing consumers
+### 10.1. Prefetch and competing consumers
 
-Một consumer có prefetch 1000 trên Classic có thể giữ hàng trăm message trong client buffer khi handler chỉ xử lý một. `QueueBrowser` và chỉ số pending không nhất thiết nhìn thấy buffer đó. Để thấy vấn đề:
+A consumer with prefetch 1000 on Classic can hold hundreds of messages in its client buffer while the handler processes one at a time. `QueueBrowser` and pending counters do not necessarily see that buffer. To uncover the issue:
 
-- Xem per-consumer dispatch/in-flight.
-- Ghi `handlerStartedAt` và `JMSMessageID` trong trace (không dùng message ID làm metric label).
-- So sánh oldest pending với oldest business outstanding.
-- Đo lại sau khi chỉnh prefetch trên canary, không vội giảm prefetch production vì có đánh đổi throughput.
+- Inspect per-consumer dispatch/in-flight.
+- Record `handlerStartedAt` and `JMSMessageID` in traces (never use message IDs as metric labels).
+- Compare oldest pending with oldest business outstanding.
+- Re-measure after tuning prefetch on a canary rather than abruptly cutting production prefetch, since throughput trade-offs exist.
 
-### 10.2. Redelivery thay đổi thời gian nhận nhưng không reset nghĩa vụ
+### 10.2. Redelivery changes receive time without resetting the obligation
 
-Message M đã được tạo 10:00, xử lý lần 1 thất bại 10:02, retry 10:07 và thành công 10:10:
+Message M is created at 10:00, first attempt fails at 10:02, retried at 10:07, and succeeds at 10:10:
 
-- `created→ack = 10 phút`: đúng trải nghiệm tổng.
-- `first receive→ack` hoặc `last receive→ack` chỉ là một phần.
-- `JMSXDeliveryCount=2` hỗ trợ phân loại retry; không đo duration.
-- Nếu consumer ghi histogram mỗi **delivery attempt**, cùng event có thể tạo **hai samples**. Nếu SLO đếm **một logical event**, phải đo từ stable `eventId` đến **completion cuối**, không nhân đôi thành hai business operations.
-- Redelivery delay 5 phút là chờ có chủ ý của **retry policy**; đừng tính nhầm là broker quá tải.
+- `created→ack = 10 minutes`: reflects the real total experience.
+- `first receive→ack` or `last receive→ack` captures only part of it.
+- `JMSXDeliveryCount=2` helps classify retries; it does not measure duration.
+- If the consumer records a histogram on each **delivery attempt**, the same event creates **two samples**. If your SLO counts **one logical event**, measure from stable `eventId` to **final completion** rather than double-counting business operations.
+- A 5-minute redelivery delay is intentional waiting from the **retry policy**; do not mistake it for broker overload.
 
-### 10.3. DLQ/expiry làm oldest age giảm nhưng công việc chưa thành công
+### 10.3. DLQ/expiry makes oldest age drop even though work did not succeed
 
-Nếu một poison message 2 giờ tuổi chuyển DLQ, oldest age của queue nguồn có thể rơi từ 2 giờ xuống 10 giây. Dashboard trông tốt hơn, nhưng nghĩa vụ nghiệp vụ **vẫn chưa giải quyết**.
+If a 2-hour-old poison message moves to the DLQ, the source queue's oldest age can plunge from 2 hours to 10 seconds. The dashboard looks greener, yet the business obligation **remains unresolved**.
 
-Cần:
+You need to:
 
-- Theo dõi DLQ/expiry entry count, age và triage SLO.
-- Giữ `eventId`/`originalCreatedAtMs` khi replay; JMS message mới có thể mang `JMSTimestamp` mới.
-- Phân biệt **completed**, **failed terminal có chấp nhận**, **DLQ unresolved** và **expired**.
-- Không tính “message đã rời queue nguồn” tương đương “business đã hoàn tất”.
+- Track DLQ/expiry entry counts, ages, and triage SLOs.
+- Preserve `eventId`/`originalCreatedAtMs` on replay; a new JMS message gets a fresh `JMSTimestamp`.
+- Distinguish **completed**, **accepted terminal failure**, **unresolved DLQ**, and **expired**.
+- Never equate “message left the source queue” with “business completed.”
 
-### 10.4. Scheduled delivery và deadline
+### 10.4. Scheduled delivery and deadlines
 
-Message hẹn `deliver after 24h` sẽ có send-to-receive age ít nhất 24h. Đó không nhất thiết là vi phạm. Nên tính:
+A message scheduled with `deliver after 24h` will have a send-to-receive age of at least 24h. That is not necessarily a breach. Compute:
 
 ```text
 eligible_to_receive_ms =
@@ -1037,158 +1037,158 @@ deadline_lateness_ms =
     max(0, businessCompletedAtMs - deadlineAtMs)
 ```
 
-Cần ghi rõ `notBeforeAtMs`/`deadlineAtMs` trong business contract. `JMSExpiration` có thể khiến message biến mất khỏi đường delivery thông thường trước khi consumer đo latency.
+Document `notBeforeAtMs`/`deadlineAtMs` in your business contract. `JMSExpiration` can also remove a message from the normal delivery path before a consumer ever measures its latency.
 
-### 10.5. Priority, selector, group và topic subscriptions
+### 10.5. Priorities, selectors, groups, and topic subscriptions
 
-- **Priority:** message mới ưu tiên cao có thể đi trước message cũ.
-- **Selector:** một message cũ không match bất kỳ active consumer nào có thể nằm lại dù backlog tổng nhỏ.
-- **Message group:** một consumer chậm giữ group lớn khiến age tăng riêng nhóm đó.
-- **Topic durable subscription:** mỗi subscription có backlog/age độc lập; không cộng “oldest” từ hai subscriptions thành tổng rồi gọi là age chung.
-- **Non-durable topic:** subscriber offline không có backlog của event chưa nhận; thiếu sample không phải “độ trễ bằng 0”.
-- **Classic Virtual Topic:** mỗi consumer-group physical queue cần age metric riêng.
-- **Artemis anycast/multicast:** message routed tới nhiều subscription queues có thể có completion times khác nhau theo từng service.
+- **Priority:** newer high-priority messages can overtake older ones.
+- **Selector:** an old message matching no active consumer can sit indefinitely even when total backlog is small.
+- **Message group:** a slow consumer holding a large group inflates age specifically for that group.
+- **Topic durable subscription:** each subscription has independent backlog/age; never sum “oldest” across two subscriptions and call it an overall age.
+- **Non-durable topic:** offline subscribers accumulate no backlog of missed events; missing samples do not mean “zero latency.”
+- **Classic Virtual Topic:** each consumer-group physical queue needs its own age metric.
+- **Artemis anycast/multicast:** messages routed to multiple subscription queues can have different completion times per service.
 
-### 10.6. Broker restart và counter reset
+### 10.6. Broker restarts and counter resets
 
-Classic `EnqueueCount`/`DequeueCount` có thể reset sau restart hoặc `resetStatistics`; Artemis counters cũng có lifecycle riêng. Không suy throughput từ **chênh lệch hai snapshot counter** nếu có reset mà không xử lý. Với Prometheus, dùng `rate`/`increase` phù hợp trên monotonically increasing counter và theo dõi broker instance/restart.
+Classic `EnqueueCount`/`DequeueCount` can reset on restart or `resetStatistics`; Artemis counters also follow their own lifecycle. Never infer throughput from **the delta of two counter snapshots** across a reset without handling it. In Prometheus, use `rate`/`increase` appropriately on monotonically increasing counters and track broker instance/restarts.
 
-Oldest age dạng gauge **không phải counter**: khi oldest message được xử lý/expire, gauge có thể **tụt mạnh**, đó thường là đúng ngữ nghĩa chứ không phải reset lỗi.
+Gauge-based oldest age is **not a counter**: when the oldest message finishes or expires, the gauge can **drop sharply**, which is semantically right rather than a broken reset.
 
-### 10.7. Timezone và timestamp precision
+### 10.7. Timezones and timestamp precision
 
-Đặt epoch milliseconds UTC trong property như `createdAtMs`. Khi hiển thị giờ địa phương trong Grafana, timezone là **presentation concern**. Không dùng local time string như `"17/11/2026 15:30"` không timezone để so sánh giữa services.
+Store UTC epoch milliseconds in properties like `createdAtMs`. Local time rendering in Grafana is a **presentation concern**. Never compare timezone-less local time strings like `"17/11/2026 15:30"` across services.
 
-`JMSExpiration` là epoch milliseconds của provider theo TTL; khi downstream republish message mới, TTL và `JMSTimestamp` có thể tính lại. Muốn giữ **business age**, phải giữ immutable `originalCreatedAtMs` và stable event ID qua translator/replay.
+`JMSExpiration` is provider epoch milliseconds computed from TTL; when downstream republishes a new message, TTL and `JMSTimestamp` can be recalculated. To preserve **business age**, carry immutable `originalCreatedAtMs` and a stable event ID across translators/replays.
 
-## 11. Runbook: dashboard có age bất thường thì làm gì?
+## 11. Runbook: what to do when the dashboard shows abnormal age?
 
-### 11.1. Quy trình 7 bước
+### 11.1. 7-step procedure
 
-1. **Xác nhận đúng phạm vi:** physical queue, durable subscription, consumer group, broker cluster, region và routing type.
-2. **Xác nhận định nghĩa tuổi:** pending sample, first message in Artemis hay outstanding DB state? Dùng `JMSTimestamp` hay business event time?
-3. **Đối chiếu state:** queue depth, in-flight/delivering, scheduled count, consumer count, DLQ, expiry, retry rate.
-4. **Tìm message cụ thể:** qua eventId/trace logs hoặc management read-only có giới hạn; không lấy payload sensitive hàng loạt.
-5. **Phân loại vị trí chờ:** upstream outbox, broker pending, prefetch buffer, handler, DB/API, redelivery delay, DLQ.
-6. **Xác minh tác dụng nghiệp vụ:** DB state hoặc downstream idempotency ledger; không ack/purge/replay chỉ từ một giá trị age.
-7. **Khắc phục có kiểm soát:** tăng worker khi backlog thật, sửa selector/group/prefetch khi dispatch lệch, khôi phục DB/API khi handler kẹt, quarantine poison message đúng policy, theo dõi age và completion sau xử lý.
+1. **Confirm the exact scope:** physical queue, durable subscription, consumer group, broker cluster, region, and routing type.
+2. **Confirm the age definition:** pending sample, first message in Artemis, or outstanding DB state? Using `JMSTimestamp` or business event time?
+3. **Cross-check state:** queue depth, in-flight/delivering, scheduled count, consumer count, DLQ, expiry, retry rate.
+4. **Locate a specific message:** via eventId/trace logs or bounded read-only management inspection; avoid bulk reading sensitive payloads.
+5. **Classify where it is waiting:** upstream outbox, broker pending, prefetch buffer, handler, DB/API, redelivery delay, DLQ.
+6. **Verify business effects:** DB state or downstream idempotency ledger; never ack/purge/replay based solely on an age number.
+7. **Remediate safely:** scale workers for real backlog, fix selectors/groups/prefetch for dispatch skew, restore DB/API when handlers stall, quarantine poison messages per policy, and watch age and completion recover afterward.
 
-### 11.2. Bảng triệu chứng → kết luận hợp lý
+### 11.2. Symptom → reasonable conclusion matrix
 
-| Triệu chứng | Khả năng | Việc nên kiểm tra |
+| Symptom | Likely cause | What to inspect |
 |---|---|---|
-| Queue depth thấp, E2E cao | Prefetch/in-flight, handler chậm, outbox trước broker | Per-consumer in-flight, handler spans, outbox oldest age |
-| Queue depth cao, oldest pending tăng | Consumer thiếu hoặc throughput < ingress | Consumer count, enqueue/dequeue rates, CPU/DB |
-| Oldest pending cao, throughput vẫn cao | Một outlier/poison/group bị chặn | EventId của head, selector, group owner, redelivery |
-| Oldest age tụt đột ngột, success không tăng | Expiry/DLQ/purge/move | ExpiredCount, killed/DLQ, operations audit |
-| P95 E2E tốt, business complaints tăng | Survivorship bias hoặc một nhóm/tenant đặc biệt | Oldest outstanding, cohort SLO, missing completions |
-| `send_to_receive` âm | Clock skew hoặc timestamp invalid | NTP, JMSTimestamp=0, app property type |
-| JMS `receive()` chờ 5s, queue rỗng | Timeout nhận khi không có message | Không gọi đó là queue latency 5s |
-| Artemis `FirstMessageAge` lớn, scheduled nhiều | Delay có chủ ý hoặc retry backoff | notBefore, scheduledCount, eligible age |
-| Classic `InFlightCount` lớn, handlerStart thấp | Prefetch hoặc transaction chưa commit | Prefetch, unacked, listener lifecycle |
-| Age nhỏ nhưng backlog luôn cao | Dữ liệu vào quá nhanh, eviction/expiry, reset JMS timestamp | Rate, expiry, throughput, originalCreatedAt |
-| DLQ tăng nhưng queue nguồn nhanh | Nghĩa vụ chuyển nơi chờ | DLQ resolution age và replay outcome |
+| Low queue depth, high E2E | Prefetch/in-flight, slow handler, pre-broker outbox | Per-consumer in-flight, handler spans, outbox oldest age |
+| High queue depth, rising oldest pending | Missing consumers or throughput < ingress | Consumer count, enqueue/dequeue rates, CPU/DB |
+| High oldest pending while throughput remains high | Single outlier/poison message or blocked group | Head `eventId`, selectors, group owner, redelivery |
+| Oldest age drops suddenly while success stays flat | Expiry/DLQ/purge/move | ExpiredCount, killed/DLQ, operations audit |
+| Good p95 E2E yet business complaints rise | Survivorship bias or specific cohort/tenant stuck | Oldest outstanding, cohort SLO, missing completions |
+| Negative `send_to_receive` | Clock skew or invalid timestamp | NTP, JMSTimestamp=0, app property type |
+| JMS `receive()` waits 5s on empty queue | Receive timeout when no message exists | Do not report this as 5s queue latency |
+| High Artemis `FirstMessageAge` with high scheduled | Intentional delay or retry backoff | notBefore, scheduledCount, eligible age |
+| High Classic `InFlightCount`, low handler starts | Prefetch or uncommitted transactions | Prefetch, unACKed messages, listener lifecycle |
+| Low age yet backlog stays high | Rapid ingress, eviction/expiry, reset JMS timestamps | Rates, expiry, throughput, originalCreatedAt |
+| DLQ rising while source queue looks fast | Obligations shifted to another queue | DLQ resolution age and replay outcomes |
 
-**Tránh thao tác phá hủy trong điều tra ban đầu:** không `purge`, không reset MBean counters, không xóa queue, không replay hàng loạt trước khi có snapshot/bằng chứng và kế hoạch rollback.
+**Avoid destructive actions during initial investigation:** do not `purge`, reset MBean counters, delete queues, or bulk replay before capturing snapshots/evidence and preparing a rollback plan.
 
-## 12. Bài tập có đáp án
+## 12. Practice exercises with answers
 
-### Bài 1 — Phân biệt ba tuổi
+### Exercise 1 — Distinguishing three ages
 
-Tại 10:10, queue có M1 (tạo 10:00, đã dispatch nhưng chưa ack), M2 (tạo 10:07, pending) và M3 (tạo 10:09, pending). Tính oldest pending và oldest outstanding.
+At 10:10, a queue holds M1 (created 10:00, dispatched but unACKed), M2 (created 10:07, pending), and M3 (created 10:09, pending). Find oldest pending and oldest outstanding.
 
-**Đáp án:** oldest pending = 3 phút (M2); oldest unacked/outstanding = 10 phút (M1), giả sử M1 vẫn chưa business-complete. Không suy kết quả này chỉ từ một counter `QueueSize`.
+**Answer:** oldest pending = 3 minutes (M2); oldest unACKed/outstanding = 10 minutes (M1), assuming M1 has not completed its business side effect. Never deduce this from a single `QueueSize` counter.
 
-### Bài 2 — P99 “đẹp” nhưng khách vẫn đợi
+### Exercise 2 — “Healthy” P99 while customers wait
 
-999 message đã hoàn tất trong 1 giây; một message chưa được xử lý suốt 2 giờ. Có hợp lý khi chỉ báo p99 completed latency xanh?
+999 messages finished in 1 second; one message has sat unprocessed for 2 hours. Is it reasonable to report only a green p99 completed latency?
 
-**Đáp án:** Có. Message chưa hoàn tất **không góp sample** vào histogram completed latency. Phải thêm oldest outstanding gauge và alert cho in-flight/poison.
+**Answer:** Yes—and that is the trap. Unfinished messages **contribute no sample** to completed latency histograms. Add an oldest outstanding gauge and alerts for in-flight/poison messages.
 
-### Bài 3 — QueueBrowser trả 0
+### Exercise 3 — QueueBrowser returns 0
 
-Classic có một consumer prefetch rất lớn; app chỉ xử lý 1 message/phút, `QueueBrowser` thấy 0 message. Có thể kết luận không còn nghĩa vụ chờ?
+Classic has one consumer with very large prefetch; the app processes only 1 message/minute, and `QueueBrowser` sees 0 messages. Can we conclude no work remains?
 
-**Đáp án:** Không. Broker có thể đã dispatch nhiều messages vào buffer consumer, chưa ack. Xem `InFlightCount`, subscription state và business completion ledger.
+**Answer:** No. The broker may have dispatched many messages into the consumer's buffer, unACKed. Check `InFlightCount`, subscription state, and the business completion ledger.
 
-### Bài 4 — Artemis `getFirstMessageAge`
+### Exercise 4 — Artemis `getFirstMessageAge`
 
-Người học gọi `QueueControl.getFirstMessageAge()` rồi đặt tên metric `oldest_unacked_age_seconds`. Có chính xác?
+A developer calls `QueueControl.getFirstMessageAge()` and names the metric `oldest_unacked_age_seconds`. Is that accurate?
 
-**Đáp án:** Không. Method trả tuổi **first message in queue**, không bảo đảm max age trên mọi outstanding pending+delivering. Đặt tên `first_message_age_seconds` và ghi rõ hạn chế hoặc dùng ledger để tính oldest thực.
+**Answer:** No. That method returns the age of the **first message in the queue**, without guaranteeing max age over all pending+delivering messages. Name it `first_message_age_seconds` and document its limitation, or use a ledger for true oldest age.
 
-### Bài 5 — Thời gian receive call
+### Exercise 5 — Receive call duration
 
-`receive(5000)` trả về null sau 5 giây khi queue rỗng. Thời gian queue chờ là 5 giây?
+`receive(5000)` returns null after 5 seconds on an empty queue. Is queue wait time 5 seconds?
 
-**Đáp án:** Không. Đó là thời gian **consumer thread chờ lời gọi receive**, message không tồn tại; không có sample queue latency.
+**Answer:** No. That is how long the **consumer thread waited on `receive`**; no message existed, so there is no queue latency sample.
 
-### Bài 6 — Delayed delivery
+### Exercise 6 — Delayed delivery
 
-Message được gửi lúc 08:00, hẹn đến 08:30, nhận lúc 08:31, xử lý xong 08:32. Có nên báo broker latency 31 phút?
+A message is sent at 08:00, scheduled for 08:30, received at 08:31, and finishes processing at 08:32. Should we report 31 minutes of broker latency?
 
-**Đáp án:** `send_to_receive=31 phút` đúng về duration, nhưng **eligible_to_receive=1 phút` mới thể hiện trễ sau khi đủ giờ. Business E2E tới completion = 32 phút nếu điểm bắt đầu là 08:00.
+**Answer:** `send_to_receive=31 minutes` is true for total duration, but **`eligible_to_receive=1 minute`** reflects delay after becoming eligible. Business E2E to completion is 32 minutes if the start point is 08:00.
 
-### Bài 7 — Clock skew
+### Exercise 7 — Clock skew
 
-Producer clock nhanh 300ms; consumer nhận sau 100ms thực. Chênh consumerNow - createdAt = -200ms. Nên làm gì?
+Producer clock is 300ms fast; consumer receives 100ms later in real time. `consumerNow - createdAt = -200ms`. What should you do?
 
-**Đáp án:** Ghi metric lỗi timestamp/clock skew, đồng bộ clock, kiểm tra source timestamp. Không dùng giá trị âm để tính p95, cũng không âm thầm ép 0 mà mất dấu lỗi.
+**Answer:** Record an invalid timestamp/clock skew metric, synchronize clocks, and check the timestamp source. Never feed negative values into p95, and never silently clamp to 0 and hide the bug.
 
-### Bài 8 — DLQ làm age giảm
+### Exercise 8 — DLQ lowers age
 
-Một poison message tuổi 45 phút bị chuyển DLQ, oldest queue nguồn rơi xuống 5s. SLO đã được đáp ứng?
+A 45-minute-old poison message moves to the DLQ, and source queue oldest age drops to 5s. Has the SLO been met?
 
-**Đáp án:** Chỉ chứng minh queue nguồn không còn giữ message đó. Business chưa hoàn tất; cần DLQ unresolved age và quy trình triage/replay.
+**Answer:** It only proves the source queue no longer holds that message. Business work is still unfinished; track DLQ unresolved age and triage/replay workflows.
 
-### Bài 9 — Công thức đo E2E
+### Exercise 9 — E2E calculation
 
-Một event tạo lúc t0=10:00:00; JMS send t1=10:00:01; receive t5=10:00:11; DB commit t7=10:00:15; JMS ack t8=10:00:16. Cho biết provider-to-receive, business E2E và created-to-ack.
+An event is created at t0=10:00:00; JMS send t1=10:00:01; receive t5=10:00:11; DB commit t7=10:00:15; JMS ack t8=10:00:16. Find provider-to-receive, business E2E, and created-to-ack.
 
-**Đáp án:** `t5-t1=10s`, `t7-t0=15s`, `t8-t0=16s`. Không thể từ bốn mốc này suy broker pure queue wait, vì chưa biết t2/t4.
+**Answer:** `t5-t1=10s`, `t7-t0=15s`, `t8-t0=16s`. You cannot deduce pure broker queue wait from these four timestamps alone, because t2 and t4 are unknown.
 
-### Bài 10 — Thiết kế SLO
+### Exercise 10 — Designing an SLO
 
-Một workflow định nghĩa “99% hóa đơn được ghi trong 30 giây từ lúc thanh toán”, nhưng chỉ có broker `DequeueCount` và `QueueSize`. Đã đủ chưa?
+A workflow defines “99% of invoices recorded within 30 seconds of payment,” but only broker `DequeueCount` and `QueueSize` exist. Is that sufficient?
 
-**Đáp án:** Chưa. Cần timestamp lúc thanh toán hoàn tất, timestamp hóa đơn DB commit, eventId correlation, completed latency histogram và oldest business outstanding. Broker counters là yếu tố hỗ trợ chẩn đoán, không tự đo business SLO.
+**Answer:** No. You need payment completion timestamps, invoice DB commit timestamps, eventId correlation, a completed latency histogram, and oldest business outstanding. Broker counters aid diagnostics but do not measure the business SLO by themselves.
 
-## 13. Checklist nghiệm thu kỹ thuật
+## 13. Technical acceptance checklist
 
-- [ ] Tôi phân biệt **pending**, **dispatched/in-flight**, **handler processing** và **business completed**.
-- [ ] Tôi biết oldest pending khác oldest unacked/outstanding, đặc biệt khi có prefetch.
-- [ ] Tôi không coi `QueueSize` hay `ConsumerCount` là timestamp/latency.
-- [ ] Tôi đọc đúng ý nghĩa `JMSTimestamp` và biết có thể bằng 0 nếu disable.
-- [ ] Tôi dùng `System.nanoTime()` cho duration cùng JVM và epoch UTC cho cross-component; kiểm tra clock skew.
-- [ ] Tôi không gọi `t_receive - JMSTimestamp` là broker queue wait thuần.
-- [ ] Tôi biết `QueueControl.getFirstMessageAge()` của Artemis khác oldest outstanding.
-- [ ] Tôi biết Classic JMX có các counters/queue metrics, không giả định metric oldest có sẵn.
-- [ ] Tôi có lab `publish → browse → consume` để thấy oldest sample tăng trước receive.
-- [ ] Tôi tách histogram completed E2E với gauge tuổi công việc chưa xong để tránh survivorship bias.
-- [ ] Tôi phân loại intentional delay, retry delay, DLQ/expiry và prefetch khi tìm root cause.
-- [ ] Tôi dùng labels metric có cardinality hữu hạn; event IDs chỉ ở traces/logs có kiểm soát.
-- [ ] Tôi có alert exporter health bên cạnh oldest age và completion SLO.
-- [ ] Tôi xác minh business state trước khi replay/purge/ack bất kỳ message nào.
-- [ ] Tôi công bố rõ **đơn vị giây/mili giây** và nguồn timestamp cho từng metric.
+- [ ] I distinguish **pending**, **dispatched/in-flight**, **handler processing**, and **business completed**.
+- [ ] I know oldest pending differs from oldest unACKed/outstanding, especially with prefetch.
+- [ ] I do not treat `QueueSize` or `ConsumerCount` as timestamps or latency.
+- [ ] I interpret `JMSTimestamp` accurately and know it can be 0 when disabled.
+- [ ] I use `System.nanoTime()` for same-JVM durations and UTC epochs across components, checking for clock skew.
+- [ ] I do not call `t_receive - JMSTimestamp` pure broker queue wait.
+- [ ] I know Artemis `QueueControl.getFirstMessageAge()` differs from oldest outstanding.
+- [ ] I know Classic JMX offers counters/queue metrics and does not guarantee a built-in oldest age metric.
+- [ ] I have a `publish → browse → consume` lab showing oldest sample age increasing before receive.
+- [ ] I pair completed E2E histograms with gauges of unfinished work age to avoid survivorship bias.
+- [ ] I separate intentional delays, retry delays, DLQ/expiry, and prefetch when finding root causes.
+- [ ] I use bounded-cardinality metric labels; event IDs belong only in controlled traces/logs.
+- [ ] I alert on exporter health alongside oldest age and completion SLOs.
+- [ ] I verify business state before replaying, purging, or ACKing any message.
+- [ ] I document **seconds/milliseconds units** and timestamp sources for every metric.
 
-## 14. Kết luận
+## 14. Conclusion
 
-**Tuổi lâu nhất** trả lời “công việc cũ nhất còn chưa hoàn tất đã đợi bao lâu”; **thời gian chờ** trả lời “message mất bao lâu để đi từ đủ điều kiện giao đến nhận/khởi xử lý”; **độ trễ toàn hành trình** trả lời “nghiệp vụ đã mất bao lâu từ lúc phát sinh đến khi side effect được chốt”.
+**Oldest age** answers “how long has the oldest unfinished obligation been waiting”; **wait time** answers “how long did a message take from becoming eligible to being received/started”; **end-to-end latency** answers “how long did the business flow take from origination until the side effect was committed.”
 
-- **Classic:** JMX `QueueSize`/`InFlightCount`/`DispatchCount` rất hữu ích nhưng **không tự tính max message age**. Browser chỉ cho sample có giới hạn.
-- **Artemis:** `QueueControl.getFirstMessageAge()` cung cấp tuổi **message đầu queue**; dùng thêm delivering/scheduled/message counters và business ledger để hiểu age thật. Micrometer queue meters mặc định chủ yếu là counts/sizes, không phải full pipeline E2E histogram.
-- **Ứng dụng:** cần `businessCreatedAt`, `eventId`, `handlerStartedAt`, `businessCommittedAt` và telemetry histogram/gauge. Bảo đảm cùng clock semantics, idempotency và retry-aware measurement.
-- **Giám sát tốt:** đọc song song oldest outstanding, p95/p99 completed latency, throughput, queue state, DLQ/expiry và app outcomes. Một chỉ số đơn lẻ không đủ chứng minh khách hàng đã được phục vụ đúng hạn.
+- **Classic:** JMX `QueueSize`/`InFlightCount`/`DispatchCount` are valuable, yet **do not automatically compute max message age**. Browsing only gives a bounded sample.
+- **Artemis:** `QueueControl.getFirstMessageAge()` gives the age of the **first message in the queue**; combine delivering/scheduled/message counters and a business ledger to understand true age. Default Micrometer queue meters are primarily counts/sizes, not full-pipeline E2E histograms.
+- **Application:** requires `businessCreatedAt`, `eventId`, `handlerStartedAt`, `businessCommittedAt`, and histogram/gauge telemetry. Ensure consistent clock semantics, idempotency, and retry-aware measurement.
+- **Good monitoring:** read oldest outstanding, p95/p99 completed latency, throughput, queue state, DLQ/expiry, and app outcomes side by side. No single metric proves customers are being served on time.
 
-## 15. Tài liệu tham khảo chính thức
+## 15. Official references
 
 1. [ActiveMQ Classic — JMX](https://activemq.apache.org/components/classic/documentation/jmx) — Destination MBeans, QueueSize, InFlightCount, Enqueue/Dequeue/Expired.
-2. [ActiveMQ Classic — How Do I Find the Size of a Queue](https://activemq.apache.org/components/classic/documentation/how-do-i-find-the-size-of-a-queue) — queue depth và ý nghĩa các counters.
-3. [ActiveMQ Classic — DestinationViewMBean API](https://activemq.apache.org/components/classic/documentation/maven/apidocs/org/apache/activemq/broker/jmx/DestinationViewMBean.html) — bộ thuộc tính JMX và quản trị read-only/browse.
-4. [Apache ActiveMQ Artemis — QueueControl 2.57.0 API](https://artemis.apache.org/components/artemis/documentation/javadocs/javadoc-latest/org/apache/activemq/artemis/api/core/management/QueueControl.html) — `getFirstMessageAge`, `getFirstMessageTimestamp`, `getDeliveringCount`, `getScheduledCount` và `getMessageCount`.
-5. [Apache ActiveMQ Artemis — Metrics](https://artemis.apache.org/components/artemis/documentation/latest/metrics.html) — queue meters, JVM metrics và plugin configuration.
+2. [ActiveMQ Classic — How Do I Find the Size of a Queue](https://activemq.apache.org/components/classic/documentation/how-do-i-find-the-size-of-a-queue) — queue depth and counter meanings.
+3. [ActiveMQ Classic — DestinationViewMBean API](https://activemq.apache.org/components/classic/documentation/maven/apidocs/org/apache/activemq/broker/jmx/DestinationViewMBean.html) — JMX attributes and read-only/browse management.
+4. [Apache ActiveMQ Artemis — QueueControl 2.57.0 API](https://artemis.apache.org/components/artemis/documentation/javadocs/javadoc-latest/org/apache/activemq/artemis/api/core/management/QueueControl.html) — `getFirstMessageAge`, `getFirstMessageTimestamp`, `getDeliveringCount`, `getScheduledCount`, and `getMessageCount`.
+5. [Apache ActiveMQ Artemis — Metrics](https://artemis.apache.org/components/artemis/documentation/latest/metrics.html) — queue meters, JVM metrics, and plugin configuration.
 6. [Apache ActiveMQ Artemis — Management](https://artemis.apache.org/components/artemis/documentation/latest/management.html) — management API/message counters/JMX.
-7. [Jakarta Messaging 3.1 — Message API](https://jakarta.ee/specifications/messaging/3.1/apidocs/jakarta.messaging/jakarta/jms/message) — `JMSTimestamp`, `JMSExpiration` và JMS properties.
+7. [Jakarta Messaging 3.1 — Message API](https://jakarta.ee/specifications/messaging/3.1/apidocs/jakarta.messaging/jakarta/jms/message) — `JMSTimestamp`, `JMSExpiration`, and JMS properties.
 8. [Micrometer — Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html) — `Timer.record`/duration units.
-9. [Micrometer — Histograms and Percentiles](https://docs.micrometer.io/micrometer/reference/concepts/histogram-quantiles.html) — aggregated percentiles qua `publishPercentileHistogram`.
-10. [Prometheus — Histograms and Summaries](https://prometheus.io/docs/practices/histograms/) — `histogram_quantile`, `rate` và histogram observation semantics.
+9. [Micrometer — Histograms and Percentiles](https://docs.micrometer.io/micrometer/reference/concepts/histogram-quantiles.html) — aggregated percentiles via `publishPercentileHistogram`.
+10. [Prometheus — Histograms and Summaries](https://prometheus.io/docs/practices/histograms/) — `histogram_quantile`, `rate`, and histogram observation semantics.

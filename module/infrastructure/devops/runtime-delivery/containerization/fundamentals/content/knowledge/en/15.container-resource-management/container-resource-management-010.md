@@ -1,79 +1,79 @@
-# Ulimit cho file descriptor hoặc tài nguyên tiến trình và phạm vi áp dụng
+# Ulimit for File Descriptors or Process Resources and Scope of Enforcement
 
-Trong chương **Giới hạn tài nguyên và đọc hành vi của cgroups**, container có thể bị giới hạn tài nguyên ở nhiều lớp. Linux cung cấp cơ chế resource limit, thường được thao tác bằng lệnh shell **ulimit**, để đặt giới hạn cho một tiến trình và các tiến trình con của nó. Docker có thể cấu hình các giới hạn này khi tạo container. Cơ chế đó đặc biệt quan trọng với số lượng file descriptor, số tiến trình, kích thước stack, file core dump và một số tài nguyên khác.
+In the chapter **Resource Limits and Reading cgroups Behavior**, containers can have resource limits enforced across multiple layers. Linux provides a resource limit mechanism, commonly managed via the **ulimit** shell command, to place limits on a process and its child processes. Docker can configure these limits when creating containers. This mechanism is particularly important for file descriptor counts, process counts, stack sizes, core dump files, and several other resources.
 
-Với module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học cần hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups; đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Bài học tập trung vào ulimit và Linux resource limits (RLIMIT), phân biệt giới hạn soft/hard, phạm vi áp dụng theo tiến trình, cách cấu hình qua Docker CLI và Compose, cũng như mối quan hệ giữa RLIMIT với cgroups.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners need to understand how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, while practicing building, distributing, and running images, as well as managing networking, storage, resources, security, and the deployment lifecycle. This lesson focuses on ulimit and Linux resource limits (RLIMIT), distinguishing soft/hard limits, per-process scope, configuration via Docker CLI and Compose, and the relationship between RLIMIT and cgroups.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích ulimit là giao diện shell để xem hoặc thay đổi một số Linux resource limits.
-- Phân biệt soft limit và hard limit.
-- Đọc và cấu hình giới hạn file descriptor bằng nofile.
-- Hiểu giới hạn nproc và phân biệt nó với pids limit của cgroups.
-- Cấu hình ulimit cho container bằng Docker CLI và Docker Compose.
-- Xác minh giới hạn thực tế qua /proc/PID/limits và prlimit.
-- Nhận biết lỗi EMFILE, ENFILE, EAGAIN và các nguyên nhân liên quan.
-- Chọn đúng lớp giới hạn cho từng mục tiêu thay vì dùng ulimit thay thế cgroups.
+- Explain ulimit as a shell interface for viewing or changing certain Linux resource limits.
+- Distinguish soft limits and hard limits.
+- Read and configure file descriptor limits using nofile.
+- Understand the nproc limit and distinguish it from the cgroups pids limit.
+- Configure ulimit for containers using the Docker CLI and Docker Compose.
+- Verify effective limits via /proc/PID/limits and prlimit.
+- Recognize EMFILE, ENFILE, EAGAIN errors, and related causes.
+- Choose the appropriate limit layer for each goal rather than using ulimit as a substitute for cgroups.
 
-## 1. Ulimit và Linux resource limits
+## 1. Ulimit and Linux Resource Limits
 
-Ulimit là lệnh built-in của nhiều shell, như Bash, dùng để xem hoặc thay đổi resource limits của shell hiện tại. Các giới hạn này được kernel quản lý thông qua cơ chế getrlimit(2) và setrlimit(2).
+Ulimit is a built-in command in many shells, such as Bash, used to view or alter resource limits for the current shell. These limits are managed by the kernel via the getrlimit(2) and setrlimit(2) mechanisms.
 
-Mỗi tiến trình có các giới hạn tài nguyên. Khi tiến trình tạo tiến trình con bằng fork, các giới hạn được kế thừa; chúng tiếp tục được giữ qua exec. Vì vậy, giới hạn đặt trong shell thường áp dụng cho các chương trình được shell khởi chạy sau đó.
+Every process has resource limits. When a process spawns a child process via fork, limits are inherited; they are preserved across exec. Therefore, limits set in a shell typically apply to programs launched from that shell afterward.
 
-Ví dụ:
+Examples:
 
 ~~~bash
 ulimit -a
 ulimit -n
 ~~~
 
-Lệnh đầu hiển thị các giới hạn mà shell hỗ trợ. Lệnh thứ hai hiển thị soft limit của số file descriptor trong Bash thông thường.
+The first command displays limits supported by the shell. The second displays the soft limit for the number of file descriptors in standard Bash.
 
-Các giới hạn RLIMIT thường gặp:
+Common RLIMIT entries:
 
-| Tên RLIMIT | Ý nghĩa |
+| RLIMIT Name | Meaning |
 |---|---|
-| RLIMIT_NOFILE | Số file descriptor mà một tiến trình có thể mở |
-| RLIMIT_NPROC | Số tiến trình/task được tạo bởi các tiến trình cùng real UID, theo ngữ nghĩa Linux |
-| RLIMIT_CORE | Kích thước tối đa của core dump |
-| RLIMIT_FSIZE | Kích thước tối đa của file mà tiến trình có thể tạo hoặc mở rộng |
-| RLIMIT_STACK | Kích thước stack của tiến trình |
-| RLIMIT_CPU | Thời gian CPU tối đa mà một tiến trình được sử dụng |
-| RLIMIT_AS | Kích thước không gian địa chỉ ảo tối đa |
-| RLIMIT_MEMLOCK | Lượng bộ nhớ có thể khóa trong RAM |
-| RLIMIT_SIGPENDING | Số signal đang chờ theo real UID |
+| RLIMIT_NOFILE | Number of file descriptors a process can open |
+| RLIMIT_NPROC | Number of processes/tasks created by processes sharing the same real UID, per Linux semantics |
+| RLIMIT_CORE | Maximum size of a core dump |
+| RLIMIT_FSIZE | Maximum size of a file a process can create or extend |
+| RLIMIT_STACK | Stack size of a process |
+| RLIMIT_CPU | Maximum CPU time a process may use |
+| RLIMIT_AS | Maximum virtual address space size |
+| RLIMIT_MEMLOCK | Amount of memory that can be locked in RAM |
+| RLIMIT_SIGPENDING | Number of pending signals per real UID |
 
-Các shell có thể dùng ký hiệu ngắn khác nhau cho từng giới hạn. Tra cứu help ulimit trong Bash hoặc tài liệu shell đang sử dụng trước khi áp dụng cú pháp.
+Shells may use different short flags for individual limits. Consult help ulimit in Bash or your active shell's documentation before applying syntax.
 
-## 2. Soft limit và hard limit
+## 2. Soft Limit and Hard Limit
 
-Mỗi resource limit thường có hai giá trị:
+Each resource limit usually has two values:
 
-- **Soft limit:** ngưỡng hiện hành mà kernel áp dụng cho tiến trình. Khi chạm ngưỡng, thao tác liên quan có thể thất bại.
-- **Hard limit:** mức trần mà soft limit có thể được nâng lên. Tiến trình không có quyền phù hợp không thể tự nâng hard limit vượt quá giá trị này.
+- **Soft limit:** the active threshold enforced by the kernel on the process. When reached, the corresponding operation can fail.
+- **Hard limit:** the ceiling to which the soft limit can be raised. A process without sufficient privileges cannot raise its hard limit past this value.
 
-Soft limit phải nhỏ hơn hoặc bằng hard limit.
+The soft limit must be less than or equal to the hard limit.
 
-Xem hai giá trị của số file descriptor trong Bash:
+View both values for file descriptors in Bash:
 
 ~~~bash
 ulimit -Sn
 ulimit -Hn
 ~~~
 
-Tùy chọn -S chọn soft limit, -H chọn hard limit. Với Bash, nếu không chỉ định -S hoặc -H, thao tác thay đổi thường áp dụng cho cả hai giới hạn.
+The -S option selects the soft limit, and -H selects the hard limit. In Bash, omitting -S or -H typically applies the change to both limits.
 
-Ví dụ, đặt soft limit nofile là 4096 trong khi giữ hard limit ở 65535:
+For example, set the nofile soft limit to 4096 while keeping the hard limit at 65535:
 
 ~~~bash
 ulimit -Sn 4096
 ulimit -Hn
 ~~~
 
-Tiến trình hiện tại và các tiến trình con sẽ chịu soft limit 4096. Nếu hard limit là 65535, một tiến trình có quyền phù hợp có thể nâng soft limit lên tới giá trị đó.
+The current process and child processes inherit the soft limit of 4096. If the hard limit is 65535, a process with appropriate privileges can raise its soft limit up to that value.
 
-Đặt cả hai giá trị:
+Set both values:
 
 ~~~bash
 ulimit -n 4096
@@ -81,17 +81,17 @@ ulimit -Sn
 ulimit -Hn
 ~~~
 
-Khi cần tăng giới hạn, hãy kiểm tra hard limit trước. Nếu hard limit đã thấp, việc chỉ nâng soft limit sẽ không thể vượt qua mức trần đó.
+When you need to increase a limit, inspect the hard limit first. If the hard limit is already low, raising only the soft limit cannot exceed that ceiling.
 
-## 3. Phạm vi áp dụng của ulimit
+## 3. Scope of Enforcement for ulimit
 
-Resource limits thuộc về **tiến trình**, không phải một thiết lập toàn cục cho mọi tiến trình trên host.
+Resource limits belong to a **process**, not a global setting for every process on the host.
 
 ~~~mermaid
 flowchart TD
-    SHELL["Shell process<br/>soft/hard RLIMIT"] --> APP["Ứng dụng được shell khởi chạy"]
-    APP --> CHILD["Các tiến trình con"]
-    OTHER["Tiến trình độc lập khác"] --> OWN["Bộ RLIMIT riêng"]
+    SHELL["Shell process<br/>soft/hard RLIMIT"] --> APP["Application launched by shell"]
+    APP --> CHILD["Child processes"]
+    OTHER["Another independent process"] --> OWN["Own RLIMIT set"]
     subgraph CG["Container cgroup"]
         APP
         CHILD
@@ -99,139 +99,139 @@ flowchart TD
     CG --> CGR["Cgroup limits: CPU, memory, pids..."]
 ~~~
 
-Các tiến trình trong cùng container có thể có RLIMIT khác nhau nếu chúng được khởi chạy với cấu hình khác hoặc một tiến trình thay đổi giới hạn của chính nó. Cgroup lại gom các tiến trình thuộc nhóm đó để áp dụng giới hạn tài nguyên tổng hợp.
+Processes in the same container can have different RLIMITs if they are launched with different configurations or if a process modifies its own limits. Cgroups, on the other hand, group those processes together to enforce aggregate resource limits.
 
-Một số điểm cần nhớ:
+Key points to remember:
 
-- Đổi ulimit trong một terminal không thay đổi giới hạn của các tiến trình độc lập khác.
-- Đặt ulimit trong shell thường ảnh hưởng tới tiến trình con được khởi chạy sau đó.
-- Giới hạn của một tiến trình đang chạy không tự thay đổi chỉ vì người vận hành chạy một lệnh ulimit trong shell khác.
-- Một tiến trình có thể hạ soft limit của chính nó; nâng hard limit cần quyền phù hợp.
-- Cấu hình ulimit lúc tạo container được runtime áp dụng cho tiến trình container theo cấu hình của container.
+- Changing ulimit in one terminal does not change limits on other independent processes.
+- Setting ulimit in a shell typically affects child processes launched afterward.
+- Limits of an already running process do not automatically change just because an operator runs ulimit in another shell.
+- A process can lower its own soft limit; raising a hard limit requires appropriate privileges.
+- ulimit configurations passed at container creation are applied by the runtime to container processes per the container configuration.
 
-### Ví dụ phạm vi của shell
+### Example of Shell Scope
 
 ~~~bash
 ulimit -n 4096
 python3 server.py
 ~~~
 
-Lệnh Python được khởi chạy từ shell sẽ kế thừa giới hạn nofile. Nếu mở một terminal khác và đặt ulimit -n 8192, tiến trình Python đang chạy từ terminal đầu không tự đổi giới hạn.
+The Python process launched from the shell inherits the nofile limit. If you open another terminal and set ulimit -n 8192, the Python process already running from the first terminal does not change its limits automatically.
 
-### Thay đổi giới hạn của tiến trình đang chạy
+### Modifying Limits on a Running Process
 
-Trên Linux, prlimit có thể xem hoặc điều chỉnh một số resource limits của tiến trình theo PID, nếu người gọi có đủ quyền:
+On Linux, prlimit can view or adjust certain resource limits of a process by PID, provided the caller has sufficient privileges:
 
 ~~~bash
 prlimit --pid 1234
 prlimit --pid 1234 --nofile=4096:65535
 ~~~
 
-Cú pháp soft:hard chỉ định hai giá trị. Khả năng nâng hard limit phụ thuộc quyền của người gọi và giới hạn kernel. Sau khi thay đổi, hãy kiểm tra lại /proc/1234/limits.
+The soft:hard syntax specifies both values. The ability to raise the hard limit depends on caller privileges and kernel limits. After changing it, re-check /proc/1234/limits.
 
-Không nên dùng prlimit để sửa giới hạn tùy tiện trong production nếu chưa hiểu tiến trình, quyền và tác động tới các tiến trình con.
+Do not use prlimit to alter limits casually in production without understanding the process, permissions, and impact on child processes.
 
-## 4. File descriptor là gì?
+## 4. What Is a File Descriptor?
 
-File descriptor (FD) là một số nguyên mà tiến trình dùng để tham chiếu tới một đối tượng I/O đã mở. Đối tượng có thể là:
+A file descriptor (FD) is an integer a process uses to reference an open I/O object. Objects can include:
 
-- File thông thường.
-- Socket TCP hoặc UDP.
-- Pipe hoặc FIFO.
-- Terminal.
-- Event descriptor, epoll hoặc một số đối tượng kernel khác.
+- Regular files.
+- TCP or UDP sockets.
+- Pipes or FIFOs.
+- Terminals.
+- Event descriptors, epoll instances, or certain other kernel objects.
 
-Ba descriptor thường có sẵn trong tiến trình Unix:
+Three standard descriptors are normally open in a Unix process:
 
-| FD | Tên | Mục đích |
+| FD | Name | Purpose |
 |---:|---|---|
-| 0 | stdin | Luồng đầu vào chuẩn |
-| 1 | stdout | Luồng đầu ra chuẩn |
-| 2 | stderr | Luồng lỗi chuẩn |
+| 0 | stdin | Standard input stream |
+| 1 | stdout | Standard output stream |
+| 2 | stderr | Standard error stream |
 
-Một server có nhiều kết nối đồng thời có thể dùng một FD cho mỗi socket, ngoài các file log, file cấu hình, pipe và descriptor nội bộ khác. Khi số FD mở tăng tới giới hạn, thao tác mở file hoặc socket mới có thể thất bại.
+A server handling many concurrent connections can use one FD per socket, in addition to log files, configuration files, pipes, and other internal descriptors. When open FD count hits the limit, opening new files or sockets can fail.
 
-## 5. RLIMIT_NOFILE và giới hạn số file descriptor
+## 5. RLIMIT_NOFILE and File Descriptor Limits
 
-RLIMIT_NOFILE giới hạn số file descriptor mà một tiến trình có thể mở. Trên Linux, giá trị limit biểu thị một giới hạn trên của số descriptor; descriptor được cấp có thể mang số nhỏ hơn giá trị giới hạn.
+RLIMIT_NOFILE limits the number of file descriptors a process can open. On Linux, the limit value expresses an upper bound on descriptor numbers; allocated descriptors receive numbers smaller than the limit value.
 
-Xem giới hạn:
+Check limits:
 
 ~~~bash
 ulimit -Sn
 ulimit -Hn
 ~~~
 
-Đếm số descriptor hiện đang mở bởi shell:
+Count descriptors currently open by the shell:
 
 ~~~bash
 ls -1 /proc/$$/fd | wc -l
 ~~~
 
-Xem descriptor của một tiến trình khác:
+View descriptors of another process:
 
 ~~~bash
 ls -1 /proc/1234/fd | wc -l
 ~~~
 
-Thư mục /proc/PID/fd chứa liên kết tượng trưng tới các đối tượng mà tiến trình đang mở. Quyền truy cập có thể bị giới hạn bởi user, ptrace policy hoặc cấu hình bảo mật.
+The /proc/PID/fd directory holds symlinks to objects currently opened by the process. Access may be restricted by user permissions, ptrace policy, or security configurations.
 
-### Khi nào ứng dụng cần tăng nofile?
+### When Does an Application Need Higher nofile?
 
-Các workload thường cần nhiều FD:
+Workloads that commonly need many FDs:
 
-- Reverse proxy hoặc API server có nhiều kết nối đồng thời.
-- Database quản lý nhiều client và file dữ liệu.
-- Message broker duy trì nhiều socket.
-- Ứng dụng xử lý nhiều file hoặc pipe.
-- Agent quan sát thu thập log và metric từ nhiều nguồn.
+- Reverse proxies or API servers with many concurrent connections.
+- Databases managing many clients and data files.
+- Message brokers maintaining many sockets.
+- Applications processing many files or pipes.
+- Observability agents collecting logs and metrics from many sources.
 
-Không tăng nofile theo cảm tính. Cần đo số kết nối, FD đang mở, mức tăng đỉnh và số tiến trình trong container.
+Do not raise nofile by guesswork. Measure active connections, open FDs, peak growth, and process count in the container.
 
-### Lỗi EMFILE
+### The EMFILE Error
 
-Khi một tiến trình chạm RLIMIT_NOFILE, syscall mở file hoặc socket mới thường trả về lỗi EMFILE (Too many open files).
+When a process hits RLIMIT_NOFILE, syscalls opening new files or sockets typically return EMFILE (Too many open files).
 
-Triệu chứng có thể gồm:
+Symptoms can include:
 
-- Không nhận được kết nối mới.
-- Không mở được file log hoặc file cấu hình.
-- Request mới thất bại dù CPU và memory vẫn còn.
-- Ứng dụng ghi log lỗi Too many open files.
+- Unable to accept new connections.
+- Unable to open log or configuration files.
+- New requests failing even though CPU and memory remain available.
+- Application logging Too many open files errors.
 
-Tăng nofile có thể giảm lỗi nếu nguyên nhân thực sự là giới hạn quá thấp. Tuy nhiên, nếu ứng dụng rò rỉ FD hoặc không đóng socket/file, tăng giới hạn chỉ trì hoãn sự cố.
+Increasing nofile can resolve the error if the limit was genuinely too low. However, if the application is leaking FDs or failing to close sockets/files, raising the limit only delays the failure.
 
-## 6. Giới hạn theo tiến trình và giới hạn toàn hệ thống
+## 6. Per-Process Limits and System-Wide Limits
 
-RLIMIT_NOFILE là giới hạn theo tiến trình. Linux còn có giới hạn số file handle toàn hệ thống.
+RLIMIT_NOFILE is a per-process limit. Linux also enforces a system-wide file handle limit.
 
-Hai lỗi cần phân biệt:
+Distinguish two errors:
 
-- **EMFILE:** tiến trình đã chạm giới hạn FD của chính nó.
-- **ENFILE:** hệ thống đã cạn tài nguyên file handle toàn cục hoặc chạm giới hạn liên quan.
+- **EMFILE:** the process hit its own FD limit.
+- **ENFILE:** the system exhausted global file handle resources or hit the related limit.
 
-Kiểm tra giới hạn file handle toàn hệ thống:
+Check system-wide file handle limits:
 
 ~~~bash
 cat /proc/sys/fs/file-nr
 cat /proc/sys/fs/file-max
 ~~~
 
-file-max là ngưỡng file handle toàn hệ thống. Đây không phải cùng loại giới hạn với ulimit -n.
+file-max is the system-wide file handle threshold. It is not the same kind of limit as ulimit -n.
 
-Linux còn có fs.nr_open, là ngưỡng tối đa mà một tiến trình có thể đặt cho RLIMIT_NOFILE:
+Linux also has fs.nr_open, the maximum value a process can set for RLIMIT_NOFILE:
 
 ~~~bash
 cat /proc/sys/fs/nr_open
 ~~~
 
-Một tiến trình không thể nâng nofile vượt qua mức kernel cho phép, kể cả khi cấu hình container yêu cầu giá trị cao hơn. Quyền và cấu hình của host vẫn có ảnh hưởng.
+A process cannot raise nofile beyond what the kernel permits, even if container config requests a higher value. Host permissions and configuration still apply.
 
-## 7. Cấu hình nofile khi chạy container bằng Docker CLI
+## 7. Configuring nofile When Running Containers with Docker CLI
 
-Docker cho phép đặt ulimit lúc tạo container bằng tùy chọn --ulimit.
+Docker allows setting ulimits at container creation using the --ulimit option.
 
-Ví dụ đặt soft 4096 và hard 65535:
+Example setting soft 4096 and hard 65535:
 
 ~~~bash
 docker run -d \
@@ -240,7 +240,7 @@ docker run -d \
   my-api:1.0
 ~~~
 
-Đặt soft và hard bằng nhau:
+Setting soft and hard equal:
 
 ~~~bash
 docker run -d \
@@ -249,7 +249,7 @@ docker run -d \
   my-api:1.0
 ~~~
 
-Có thể cấu hình nhiều loại limit:
+Multiple limit types can be configured:
 
 ~~~bash
 docker run -d \
@@ -260,19 +260,19 @@ docker run -d \
   my-worker:1.0
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- nofile đặt giới hạn FD.
-- core bằng 0 ngăn tiến trình tạo core dump theo giới hạn này.
-- fsize giới hạn kích thước file mà tiến trình có thể tạo hoặc mở rộng; giá trị được tính theo byte.
+- nofile sets the FD limit.
+- core equal to 0 prevents processes from creating core dumps under this limit.
+- fsize limits the size of files a process can create or extend; the value is in bytes.
 
-Chọn giá trị theo workload và chính sách vận hành. Không nên đặt tất cả giới hạn ở mức rất cao nếu chưa đánh giá tác động lên host.
+Choose values based on workload and operational policy. Do not set all limits to extremely high numbers without evaluating host impact.
 
-## 8. Khai báo ulimits trong Docker Compose
+## 8. Declaring ulimits in Docker Compose
 
-Compose hỗ trợ trường ulimits cho từng service.
+Compose supports the ulimits field per service.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 services:
@@ -293,9 +293,9 @@ services:
       nproc: 2048
 ~~~
 
-Mỗi service có thể có giới hạn riêng. API được cấu hình soft nofile 4096 và hard 65535; worker có nofile 8192 cho cả soft/hard và nproc 2048.
+Each service can have its own limits. The API is configured with soft nofile 4096 and hard 65535; the worker has nofile 8192 for both soft/hard and nproc 2048.
 
-Có thể khai báo một giá trị số khi muốn đặt soft và hard bằng nhau:
+You can specify a single numeric value when you want soft and hard equal:
 
 ~~~yaml
 services:
@@ -305,19 +305,19 @@ services:
       nofile: 65535
 ~~~
 
-Sau khi cập nhật Compose file, cần recreate container để cấu hình runtime mới được áp dụng:
+After updating a Compose file, recreate the container so the new runtime configuration takes effect:
 
 ~~~bash
 docker compose up -d --force-recreate api
 ~~~
 
-Thay đổi cấu hình ulimit không tự sửa giới hạn của tiến trình trong container cũ đang chạy. Hãy kiểm tra container mới sau recreate.
+Changing ulimit configuration does not automatically update limits on processes in an already running container. Inspect the new container after recreating it.
 
-## 9. Cấu hình mặc định cho container ở Docker daemon
+## 9. Default Container Configuration in Docker Daemon
 
-Docker Engine có thể khai báo default ulimits trong cấu hình daemon để áp dụng mặc định cho container, trừ khi container/service chỉ định giá trị riêng.
+Docker Engine can declare default-ulimits in daemon configuration to apply by default to containers unless a container/service specifies its own values.
 
-Ví dụ một phần của /etc/docker/daemon.json trên Linux:
+Partial example of /etc/docker/daemon.json on Linux:
 
 ~~~json
 {
@@ -331,15 +331,15 @@ Ví dụ một phần của /etc/docker/daemon.json trên Linux:
 }
 ~~~
 
-Đây là ví dụ cấu hình rút gọn; nếu file daemon.json đã có nội dung, phải hợp nhất JSON thay vì ghi đè các thiết lập hiện tại. Thay đổi cấu hình daemon có thể cần restart Docker Engine và ảnh hưởng tới workload đang chạy, vì vậy phải thực hiện theo quy trình quản trị host.
+This is an abbreviated configuration example; if daemon.json already has content, merge the JSON rather than overwriting existing settings. Changing daemon configuration may require restarting Docker Engine and affect running workloads, so perform it following host administration procedures.
 
-Default ulimit giúp thống nhất giá trị mặc định, nhưng service có thể cần giới hạn khác. Ưu tiên khai báo theo workload khi yêu cầu của từng ứng dụng khác nhau.
+Default ulimits help standardize defaults, though individual services may still need different limits. Prefer declaring limits per workload when application requirements differ.
 
-## 10. RLIMIT_NPROC và số tiến trình
+## 10. RLIMIT_NPROC and Process Count
 
-RLIMIT_NPROC giới hạn số process/task mà các tiến trình có cùng real user ID có thể tạo trên Linux. Linux tính cả thread trong nhóm task này. Khi chạm giới hạn, thao tác tạo tiến trình hoặc thread mới có thể thất bại với EAGAIN.
+RLIMIT_NPROC limits the number of processes/tasks that processes sharing the same real user ID can create on Linux. Linux includes threads in this task group. When hit, creating new processes or threads can fail with EAGAIN.
 
-Trong Bash, ulimit -u thường hiển thị hoặc đặt giới hạn nproc:
+In Bash, ulimit -u typically views or sets the nproc limit:
 
 ~~~bash
 ulimit -Su
@@ -367,11 +367,11 @@ services:
         hard: 2048
 ~~~
 
-### Vì sao nproc không giống pids limit?
+### Why Is nproc Different from pids limit?
 
-RLIMIT_NPROC gắn với real UID. Nếu nhiều tiến trình hoặc container dùng cùng UID trên host, giới hạn có thể ảnh hưởng tới nhóm tiến trình cùng UID đó, tùy user namespace mapping.
+RLIMIT_NPROC is tied to the real UID. If multiple processes or containers use the same UID on the host, the limit can affect the entire group of processes sharing that UID, depending on user namespace mapping.
 
-Cgroup pids controller giới hạn số task trong một cgroup. Docker cung cấp tùy chọn như --pids-limit để giới hạn số process/task của container theo cgroup:
+The cgroup pids controller limits the number of tasks inside a cgroup. Docker provides options such as --pids-limit to limit a container's process/task count by cgroup:
 
 ~~~bash
 docker run -d \
@@ -380,29 +380,29 @@ docker run -d \
   my-worker:1.0
 ~~~
 
-Hai cơ chế có mục tiêu và phạm vi khác nhau:
+The two mechanisms have different goals and scopes:
 
-| Cơ chế | Phạm vi chính | Mục đích |
+| Mechanism | Primary Scope | Purpose |
 |---|---|---|
-| RLIMIT_NPROC / ulimit -u | Các process/task có cùng real UID theo ngữ nghĩa Linux | Giới hạn số process/task mà UID có thể tạo |
-| Cgroup pids controller | Nhóm task trong cgroup | Giới hạn tổng số task của workload/container |
+| RLIMIT_NPROC / ulimit -u | Processes/tasks sharing the same real UID per Linux semantics | Limits how many processes/tasks a UID can create |
+| Cgroup pids controller | Task group within a cgroup | Limits total tasks of a workload/container |
 
-Nếu mục tiêu là bảo vệ host khỏi một container tạo quá nhiều process, pids limit của cgroups thường thể hiện phạm vi container rõ ràng hơn. Không nên dùng nproc như một thay thế trực tiếp cho --pids-limit.
+If the goal is to protect the host from one container spawning too many processes, the cgroups pids limit expresses container scope more clearly. Do not use nproc as a direct substitute for --pids-limit.
 
-## 11. Một số giới hạn tiến trình khác
+## 11. Other Process Resource Limits
 
-Ngoài nofile và nproc, Docker có thể cấu hình một số RLIMIT khác nếu runtime và host hỗ trợ.
+Beyond nofile and nproc, Docker can configure several other RLIMITs if supported by the runtime and host.
 
-| Giới hạn | Ý nghĩa | Lệnh Bash thường dùng |
+| Limit | Meaning | Common Bash Command |
 |---|---|---|
-| Core file size | Kích thước core dump tối đa | ulimit -c |
-| File size | Kích thước file tối đa | ulimit -f |
-| Stack size | Kích thước stack | ulimit -s |
-| CPU time | Thời gian CPU tích lũy của tiến trình | ulimit -t |
-| Virtual memory | Không gian địa chỉ ảo | ulimit -v trên shell hỗ trợ |
-| Locked memory | Bộ nhớ có thể khóa trong RAM | ulimit -l trên shell hỗ trợ |
+| Core file size | Maximum core dump size | ulimit -c |
+| File size | Maximum file size | ulimit -f |
+| Stack size | Stack size | ulimit -s |
+| CPU time | Cumulative CPU time of a process | ulimit -t |
+| Virtual memory | Virtual address space | ulimit -v on supporting shells |
+| Locked memory | Memory lockable in RAM | ulimit -l on supporting shells |
 
-Ví dụ đặt giới hạn core dump và stack trong Docker:
+Example setting core dump and stack limits in Docker:
 
 ~~~bash
 docker run --rm \
@@ -411,19 +411,19 @@ docker run --rm \
   my-app:1.0
 ~~~
 
-Giá trị stack ở ví dụ được tính theo byte. Cần xem giới hạn và đơn vị theo tài liệu Docker, shell và hệ điều hành đang dùng.
+The stack value in this example is in bytes. Check limits and units in the documentation for your active Docker, shell, and operating system.
 
-## 12. Ulimit không thay thế giới hạn CPU và memory của cgroups
+## 12. Ulimit Does Not Replace Cgroup CPU and Memory Limits
 
-Một nhầm lẫn phổ biến là dùng ulimit để giới hạn toàn bộ CPU hoặc RAM của container. RLIMIT và cgroups có phạm vi khác nhau.
+A common mistake is using ulimit to limit all CPU or RAM of a container. RLIMIT and cgroups operate at different scopes.
 
-- RLIMIT_CPU giới hạn thời gian CPU tích lũy của một tiến trình; nó không phân chia CPU giữa container và các workload khác.
-- RLIMIT_AS giới hạn không gian địa chỉ ảo của một tiến trình; nó không tương đương giới hạn memory tổng của container.
-- Cgroup CPU controller quản lý mức sử dụng CPU của nhóm tiến trình.
-- Cgroup memory controller quản lý mức sử dụng memory tổng hợp của nhóm tiến trình.
-- Cgroup pids controller giới hạn số task trong nhóm.
+- RLIMIT_CPU caps cumulative CPU time of a single process; it does not apportion CPU between a container and other workloads.
+- RLIMIT_AS caps virtual address space of a single process; it is not equivalent to a container's total memory limit.
+- The cgroup CPU controller manages CPU utilization of a process group.
+- The cgroup memory controller manages aggregate memory utilization of a process group.
+- The cgroup pids controller caps task count in a group.
 
-Docker cung cấp các cấu hình tài nguyên như:
+Docker provides resource configurations such as:
 
 ~~~bash
 docker run -d \
@@ -433,74 +433,74 @@ docker run -d \
   my-worker:1.0
 ~~~
 
-Các tùy chọn này điều khiển tài nguyên ở cấp container/cgroup. Chúng bổ sung cho ulimit, không thay thế cấu hình nofile hoặc core limit của từng tiến trình.
+These options control resources at the container/cgroup level. They complement ulimit rather than replacing per-process nofile or core limits.
 
-## 13. Kiểm tra giới hạn thực tế trong container
+## 13. Verifying Actual Limits Inside a Container
 
-Sau khi tạo container, không nên chỉ tin vào file Compose hoặc lệnh run. Hãy kiểm tra giới hạn mà tiến trình thực sự nhận được.
+After creating a container, do not rely solely on the Compose file or run command. Verify the limits the process actually received.
 
-### Kiểm tra từ bên trong container
+### Checking from Inside the Container
 
 ~~~bash
 docker exec api sh -c 'ulimit -Sn; ulimit -Hn; ulimit -Su; ulimit -Hu'
 ~~~
 
-Shell trong image có thể không hỗ trợ đầy đủ cú pháp Bash. Nếu cần dùng Bash, hãy bảo đảm image có Bash; nếu không, sử dụng công cụ tương thích với shell mặc định.
+The shell inside the image may not support full Bash syntax. If Bash is required, ensure the image contains Bash; otherwise, use syntax compatible with the default shell.
 
-### Kiểm tra /proc/PID/limits
+### Checking /proc/PID/limits
 
 ~~~bash
 docker exec api sh -c 'cat /proc/1/limits'
 ~~~
 
-/proc/1/limits hiển thị resource limits của PID 1 trong container. Đây là cách kiểm tra trực tiếp tiến trình chính, thay vì chỉ kiểm tra một shell debug vừa được tạo.
+/proc/1/limits shows the resource limits of PID 1 inside the container. This inspects the main process directly rather than just inspecting a newly spawned debug shell.
 
-Ví dụ một dòng:
+Example line:
 
 ~~~text
 Max open files            4096                 65535                files
 ~~~
 
-Hai cột số lần lượt thể hiện soft và hard limit. Tên resource và cách trình bày phụ thuộc kernel.
+The two numeric columns show the soft and hard limits respectively. Resource names and formatting depend on the kernel.
 
-### Kiểm tra từ host
+### Checking from the Host
 
-Lấy PID host của container:
+Get the container's host PID:
 
 ~~~bash
 docker inspect --format '{{.State.Pid}}' api
 ~~~
 
-Sau đó xem:
+Then inspect:
 
 ~~~bash
 cat /proc/12345/limits
 ~~~
 
-Thay PID ví dụ bằng PID thực tế. Trên Linux, /proc của host có thể hiển thị giới hạn của tiến trình container nếu quyền truy cập cho phép.
+Replace the example PID with the actual PID. On Linux, host /proc can display container process limits when permissions allow.
 
-## 14. Phân biệt ulimit của shell, Dockerfile và container runtime
+## 14. Distinguishing ulimit in Shell, Dockerfile, and Container Runtime
 
-Không phải mọi nơi có thể gõ ulimit đều có tác dụng như nhau.
+Not every place where you can type ulimit has the same effect.
 
-| Nơi cấu hình | Phạm vi |
+| Where Configured | Scope |
 |---|---|
-| Terminal shell trên host | Shell đó và tiến trình con được khởi chạy từ shell |
-| RUN ulimit trong Dockerfile | Tiến trình shell/build step trong lúc build, không phải mặc định runtime của container |
-| ulimit trong entrypoint | Tiến trình entrypoint và tiến trình con sau khi giới hạn được đặt, nếu quyền cho phép |
-| Docker --ulimit | Resource limits cấu hình cho tiến trình container khi tạo container |
-| Compose ulimits | Resource limits cấu hình cho service/container |
-| Cgroup settings | Giới hạn tổng hợp cho nhóm tiến trình trong cgroup |
+| Host terminal shell | That shell and child processes launched from it |
+| RUN ulimit in Dockerfile | Shell/build step process during build, not the container runtime default |
+| ulimit in entrypoint | Entrypoint process and child processes after setting the limit, if permitted |
+| Docker --ulimit | Resource limits configured for container processes at container creation |
+| Compose ulimits | Resource limits configured for the service/container |
+| Cgroup settings | Aggregate limits for a group of processes in a cgroup |
 
-Ví dụ sau không phải cách đáng tin cậy để cấu hình ulimit runtime:
+The following is not a reliable way to configure runtime ulimits:
 
 ~~~dockerfile
 RUN ulimit -n 65535
 ~~~
 
-Lệnh RUN chỉ chạy trong một build step. Process shell của build step kết thúc sau khi lệnh hoàn tất; giới hạn đó không tự trở thành cấu hình runtime của container.
+The RUN instruction executes only within a build step. The build step's shell process exits once the command finishes; that limit does not persist as the container's runtime configuration.
 
-Có thể đặt trong entrypoint:
+It can be set in an entrypoint:
 
 ~~~sh
 #!/bin/sh
@@ -508,83 +508,83 @@ ulimit -n 65535
 exec /app/server
 ~~~
 
-Cách này phụ thuộc hard limit mà tiến trình entrypoint nhận được và quyền nâng giới hạn. Để cấu hình nhất quán, có thể khai báo ulimits ở Docker CLI, Compose hoặc default-ulimits của daemon.
+This approach depends on the hard limit inherited by the entrypoint process and permissions to raise limits. For consistent configuration, declare ulimits in Docker CLI, Compose, or daemon default-ulimits.
 
-## 15. Docker Desktop, rootless và giới hạn của host
+## 15. Docker Desktop, Rootless, and Host Limits
 
-Container Linux trên Docker Desktop chạy trong môi trường Linux được Desktop quản lý. Resource limits cuối cùng vẫn do kernel của môi trường Linux đó thực thi; giới hạn tài nguyên của VM/backend và cấu hình Desktop cũng có thể ảnh hưởng tới workload.
+Linux containers on Docker Desktop run inside a Linux environment managed by Desktop. Resource limits are ultimately enforced by that Linux environment's kernel; VM/backend resource limits and Desktop settings can also affect workloads.
 
-Với Docker Engine rootless hoặc user namespace remapping:
+With rootless Docker Engine or user namespace remapping:
 
-- Quyền của daemon và user namespace có thể ảnh hưởng khả năng nâng hard limit.
-- UID trong container có thể được ánh xạ sang UID khác trên host.
-- Một số RLIMIT có ngữ nghĩa theo real UID, nên phạm vi thực tế cần được kiểm tra trong namespace đang dùng.
-- Không nên giả định cấu hình trên Docker Engine rootful sẽ có hiệu lực giống hệt trong mọi chế độ rootless.
+- Daemon privileges and user namespaces can restrict the ability to raise hard limits.
+- Container UIDs may map to different UIDs on the host.
+- Some RLIMITs have real-UID semantics, so effective scope must be verified inside the active namespace.
+- Do not assume configurations on rootful Docker Engine behave identically in every rootless setup.
 
-Host còn có các giới hạn kernel và service manager. Với daemon chạy dưới systemd, giới hạn của chính tiến trình dockerd là một vấn đề riêng với ulimit được cấu hình cho container. Nếu dockerd cạn FD, daemon có thể gặp lỗi khi quản lý container hoặc network ngay cả khi mỗi container có nofile cao.
+The host also has kernel and service-manager limits. For a daemon running under systemd, limits on the dockerd process itself are separate from ulimits configured for containers. If dockerd runs out of FDs, the daemon can fail while managing containers or networks even when every container has a high nofile limit.
 
-Để đặt mặc định cho container, dùng default-ulimits của Docker daemon. Để điều chỉnh giới hạn của chính dịch vụ dockerd, quản trị viên cần xem cấu hình systemd/service tương ứng. Không nhầm hai lớp cấu hình này.
+To set defaults for containers, use Docker daemon's default-ulimits. To adjust limits for the dockerd service itself, administrators must inspect the corresponding systemd/service configuration. Do not confuse these two configuration layers.
 
-## 16. Chẩn đoán lỗi file descriptor và process limit
+## 16. Diagnosing File Descriptor and Process Limit Errors
 
-Khi ứng dụng báo lỗi liên quan tới tài nguyên tiến trình, hãy xác định loại lỗi và đúng PID trước.
+When an application reports process-resource errors, identify the error type and exact PID first.
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra |
+| Symptom | Possible Cause | Check |
 |---|---|---|
-| EMFILE / Too many open files | Tiến trình chạm RLIMIT_NOFILE | /proc/PID/limits, /proc/PID/fd |
-| ENFILE | File handle toàn hệ thống cạn hoặc chạm file-max | /proc/sys/fs/file-nr, file-max |
-| EAGAIN khi fork/thread | RLIMIT_NPROC, pids cgroup hoặc giới hạn hệ thống | ulimit -u, pids.current, pids.max |
-| Process không thể nâng soft limit | Soft limit đã chạm hard limit hoặc thiếu quyền | ulimit -Sn, ulimit -Hn |
-| Docker daemon báo lỗi mở file/socket | Giới hạn của dockerd hoặc host | /proc/<dockerd-pid>/limits, FD của daemon |
-| Một tiến trình bị lỗi nhưng shell debug không lỗi | Tiến trình có RLIMIT khác shell debug | Kiểm tra đúng /proc/PID/limits |
+| EMFILE / Too many open files | Process hit RLIMIT_NOFILE | /proc/PID/limits, /proc/PID/fd |
+| ENFILE | System-wide file handles exhausted or file-max hit | /proc/sys/fs/file-nr, file-max |
+| EAGAIN on fork/thread | RLIMIT_NPROC, pids cgroup, or system limit | ulimit -u, pids.current, pids.max |
+| Process cannot raise soft limit | Soft limit reached hard limit or lacks permission | ulimit -Sn, ulimit -Hn |
+| Docker daemon fails opening files/sockets | dockerd or host limit | /proc/<dockerd-pid>/limits, daemon FDs |
+| One process fails while debug shell does not | Process has different RLIMITs than debug shell | Inspect exact /proc/PID/limits |
 
-### Đếm file descriptor của tiến trình
+### Counting a Process's File Descriptors
 
 ~~~bash
 PID=1234
 find /proc/$PID/fd -maxdepth 1 -type l | wc -l
 ~~~
 
-Để xem loại đối tượng đang mở:
+To view types of open objects:
 
 ~~~bash
 ls -l /proc/1234/fd
 ~~~
 
-Lặp lại việc đo trong lúc tải cao để tìm mức đỉnh. Chú ý rằng đọc /proc/PID/fd có thể bị hạn chế bởi quyền truy cập.
+Repeat the measurement under high load to find peak usage. Note that reading /proc/PID/fd may be restricted by access permissions.
 
-### Kiểm tra pids cgroup
+### Checking the pids Cgroup
 
-Trong cgroup v2, có thể xem:
+In cgroup v2, you can inspect:
 
 ~~~bash
 cat /sys/fs/cgroup/pids.current
 cat /sys/fs/cgroup/pids.max
 ~~~
 
-Đường dẫn thực tế phụ thuộc cgroup namespace và cách runtime mount cgroup filesystem. Nếu file không nằm ở root của mount, cần xác định cgroup path tương ứng.
+Actual paths depend on cgroup namespaces and how the runtime mounts the cgroup filesystem. If the files are not at the mount root, locate the corresponding cgroup path.
 
-## 17. Quy trình chọn và áp dụng giới hạn
+## 17. Procedure for Selecting and Applying Limits
 
-Khi cấu hình ulimit cho service, làm theo các bước:
+When configuring ulimits for a service, follow these steps:
 
-1. **Xác định lỗi hoặc mục tiêu:** cần thêm socket, giảm khả năng mở file, giới hạn process hay giới hạn core dump?
-2. **Xác định tiến trình:** tìm PID của ứng dụng thực sự, không chỉ shell debug.
-3. **Đo mức dùng hiện tại:** số FD, số task, mức đỉnh và tốc độ tăng.
-4. **Kiểm tra soft/hard:** đọc /proc/PID/limits hoặc dùng prlimit.
-5. **Chọn đúng lớp:** RLIMIT cho tiến trình; cgroup cho tổng tài nguyên container; sysctl cho giới hạn kernel toàn host khi thực sự cần.
-6. **Đặt giới hạn:** dùng Docker CLI, Compose hoặc daemon default-ulimits.
-7. **Recreate container:** để runtime áp dụng cấu hình mới.
-8. **Xác minh:** kiểm tra lại PID 1 và tiến trình ứng dụng, đồng thời quan sát log khi tải tăng.
-9. **Theo dõi host:** bảo đảm giá trị mới không đẩy tổng nhu cầu vượt khả năng kernel hoặc host.
+1. **Identify the error or goal:** need more sockets, limit file opening, limit processes, or limit core dumps?
+2. **Identify the process:** locate the PID of the real application, not just a debug shell.
+3. **Measure current usage:** open FDs, task counts, peak levels, and growth rate.
+4. **Check soft/hard values:** read /proc/PID/limits or use prlimit.
+5. **Select the right layer:** RLIMIT for processes; cgroups for aggregate container resources; sysctl for host-wide kernel limits when genuinely required.
+6. **Set limits:** use Docker CLI, Compose, or daemon default-ulimits.
+7. **Recreate the container:** so the runtime applies the new configuration.
+8. **Verify:** re-check PID 1 and application processes, and watch logs as load increases.
+9. **Monitor the host:** ensure the new values do not push total demand past kernel or host capacity.
 
-Không đặt nofile cực lớn chỉ để che một FD leak. Không đặt nproc thấp đến mức ứng dụng không tạo được worker hoặc thread cần thiết. Cần thử nghiệm với workload đại diện.
+Do not set nofile extremely high merely to hide an FD leak. Do not set nproc so low that the application cannot spawn required workers or threads. Test with a representative workload.
 
-## 18. Thực hành: cấu hình nofile cho API service
+## 18. Lab: Configuring nofile for an API Service
 
-Giả sử API có nhiều kết nối đồng thời và cần soft nofile 16384, hard nofile 32768.
+Suppose an API handles many concurrent connections and requires soft nofile 16384, hard nofile 32768.
 
-### Bước 1: Cấu hình trong Compose
+### Step 1: Configure in Compose
 
 ~~~yaml
 services:
@@ -596,41 +596,41 @@ services:
         hard: 32768
 ~~~
 
-### Bước 2: Tạo hoặc recreate container
+### Step 2: Create or Recreate the Container
 
 ~~~bash
 docker compose up -d --force-recreate api
 ~~~
 
-### Bước 3: Kiểm tra PID 1
+### Step 3: Check PID 1
 
 ~~~bash
 docker compose exec api sh -c 'cat /proc/1/limits'
 ~~~
 
-Tìm dòng Max open files và xác nhận hai giá trị là 16384 và 32768.
+Find the Max open files line and confirm the two values are 16384 and 32768.
 
-### Bước 4: Kiểm tra tiến trình ứng dụng
+### Step 4: Check the Application Process
 
-Nếu ứng dụng không phải PID 1, tìm PID của tiến trình:
+If the application is not PID 1, find the process's PID:
 
 ~~~bash
 docker compose exec api ps
 ~~~
 
-Sau đó đọc /proc/<PID>/limits trong container. Nếu tiến trình được khởi chạy qua entrypoint, cần xác minh nó nhận giới hạn như dự kiến.
+Then read /proc/<PID>/limits inside the container. If the process is launched via an entrypoint, verify it receives the expected limits.
 
-### Bước 5: Theo dõi FD khi tải tăng
+### Step 5: Monitor FDs Under Rising Load
 
 ~~~bash
 docker compose exec api sh -c 'ls -1 /proc/1/fd | wc -l'
 ~~~
 
-Nếu ứng dụng có PID khác 1, thay đường dẫn bằng PID đó. So sánh số FD đang mở với soft limit trong điều kiện tải bình thường và tải đỉnh.
+If the application has a PID other than 1, substitute that PID into the path. Compare open FD count against the soft limit under normal and peak load.
 
-## 19. Thực hành: phân biệt nproc với pids limit
+## 19. Lab: Distinguishing nproc from pids limit
 
-Khai báo trong Compose:
+Declare in Compose:
 
 ~~~yaml
 services:
@@ -643,67 +643,67 @@ services:
     pids_limit: 256
 ~~~
 
-Hai cấu hình có mục tiêu khác nhau:
+The two settings serve different purposes:
 
-- nproc đặt RLIMIT_NPROC theo real UID.
-- pids_limit đặt giới hạn task của cgroup cho container.
+- nproc sets RLIMIT_NPROC by real UID.
+- pids_limit sets the cgroup task limit for the container.
 
-Kiểm tra trong container:
+Verify inside the container:
 
 ~~~bash
 docker compose exec worker sh -c 'ulimit -u; cat /proc/1/limits'
 ~~~
 
-Kiểm tra pids controller nếu filesystem cgroup được mount và có thể truy cập:
+Check the pids controller if the cgroup filesystem is mounted and accessible:
 
 ~~~bash
 docker compose exec worker sh -c 'cat /sys/fs/cgroup/pids.current; cat /sys/fs/cgroup/pids.max'
 ~~~
 
-Nếu container dùng cgroup v1 hoặc mount cgroup khác, đường dẫn và tên file có thể khác. Mục tiêu là xác minh cả RLIMIT của tiến trình và giới hạn cgroup của container.
+If the container uses cgroup v1 or a different cgroup mount, paths and file names may differ. The goal is to verify both process RLIMITs and container cgroup limits.
 
-## 20. Những nhầm lẫn thường gặp
+## 20. Common Misconceptions
 
-**“ulimit đặt trên host tự động áp dụng cho mọi container.”** Ulimit của shell host áp dụng cho shell và tiến trình con được khởi chạy từ shell đó. Container có cấu hình resource limits riêng do runtime áp dụng.
+**"ulimit set on the host automatically applies to every container."** Host shell ulimits apply to that shell and child processes launched from it. Containers have their own resource limit configurations applied by the runtime.
 
-**“Đổi ulimit trong shell khác sẽ thay đổi tiến trình đang chạy.”** Tiến trình hiện hữu không tự nhận giá trị mới. Cần cấu hình lúc tạo tiến trình hoặc dùng công cụ quản lý giới hạn PID với đủ quyền.
+**"Changing ulimit in another shell changes a running process."** Existing processes do not automatically pick up new values. Configure at process creation or use a PID limit management tool with sufficient privileges.
 
-**“Soft limit và hard limit là hai giá trị có thể đặt tùy ý.”** Soft limit không được lớn hơn hard limit; tiến trình không có quyền phù hợp không thể nâng hard limit.
+**"Soft limit and hard limit are two values you can set arbitrarily."** Soft limit cannot exceed hard limit; an unprivileged process cannot raise its hard limit.
 
-**“Tăng nofile giải quyết mọi lỗi Too many open files.”** EMFILE thường liên quan giới hạn tiến trình, còn ENFILE liên quan file handle toàn hệ thống. FD leak cũng cần được sửa ở ứng dụng.
+**"Raising nofile solves all Too many open files errors."** EMFILE usually relates to the per-process limit, whereas ENFILE relates to system-wide file handles. FD leaks must also be fixed in the application.
 
-**“nproc là giới hạn số process riêng của một container.”** Trên Linux, RLIMIT_NPROC có ngữ nghĩa theo real UID. Cgroup pids controller giới hạn task trong cgroup của workload.
+**"nproc is the dedicated process count limit of a single container."** On Linux, RLIMIT_NPROC has real-UID semantics. The cgroup pids controller limits tasks within a workload's cgroup.
 
-**“ulimit -n trong Dockerfile cấu hình runtime.”** Lệnh RUN chỉ tác động build step. Dùng Docker --ulimit, Compose ulimits hoặc daemon defaults cho runtime.
+**"ulimit -n in a Dockerfile configures runtime."** A RUN instruction only affects the build step. Use Docker --ulimit, Compose ulimits, or daemon defaults for runtime.
 
-**“RLIMIT_CPU giới hạn CPU quota của container.”** RLIMIT_CPU giới hạn thời gian CPU tích lũy của tiến trình. CPU quota/weight của container do cgroups quản lý.
+**"RLIMIT_CPU limits a container's CPU quota."** RLIMIT_CPU caps cumulative CPU time of a process. Container CPU quota/weight is managed by cgroups.
 
-**“Container có nofile cao thì host không thể cạn FD.”** Mỗi tiến trình có limit riêng nhưng host còn file-max và các giới hạn kernel khác; nhiều container có thể cùng tiêu thụ tài nguyên toàn hệ thống.
+**"Containers with high nofile cannot exhaust host FDs."** Each process has its own limit, yet the host still has file-max and other kernel limits; multiple containers can collectively exhaust system-wide resources.
 
-## 21. Kiểm tra mức độ hiểu bài
+## 21. Check Your Understanding
 
-Hãy giải thích hoặc thực hiện các tình huống sau:
+Explain or work through the following scenarios:
 
-1. Một API báo EMFILE nhưng host vẫn còn nhiều file handle. Cần kiểm tra giới hạn và FD của PID nào?
-2. Phân biệt soft nofile 4096 với hard nofile 65535. Ứng dụng có thể tự nâng giá trị nào?
-3. Vì sao lệnh ulimit -n 8192 trên terminal host không thay đổi PID 1 của container đang chạy?
-4. Một container có nhiều worker process cùng mở file. nofile áp dụng theo từng process hay tổng số FD của container?
-5. Vì sao nproc có thể ảnh hưởng nhiều tiến trình cùng real UID và khi nào nên dùng pids_limit?
-6. Docker Compose đã khai báo ulimits.nofile, nhưng container cũ vẫn hiển thị giới hạn cũ. Cần làm gì?
-7. Phân biệt EMFILE với ENFILE và chỉ ra file hệ thống có thể kiểm tra cho giới hạn toàn host.
-8. Vì sao RUN ulimit -n 65535 trong Dockerfile không cấu hình được giới hạn runtime?
-9. Khi nào nên dùng RLIMIT_CPU, và vì sao nó không thay thế cgroup CPU quota?
-10. Một tiến trình không nâng được soft limit lên giá trị mong muốn. Cần kiểm tra hard limit và quyền nào?
+1. An API reports EMFILE while the host still has plenty of file handles. Which PID's limits and FDs should you inspect?
+2. Distinguish soft nofile 4096 from hard nofile 65535. Which value can an unprivileged application raise itself?
+3. Why does running ulimit -n 8192 in a host terminal not alter PID 1 of an already running container?
+4. A container has multiple worker processes opening files. Does nofile apply per process or to the container's total FD count?
+5. Why can nproc affect multiple processes sharing the same real UID, and when should you use pids_limit?
+6. Docker Compose declared ulimits.nofile, yet the old container still shows the old limit. What must be done?
+7. Distinguish EMFILE from ENFILE and identify the system file you can inspect for the host-wide limit.
+8. Why does RUN ulimit -n 65535 in a Dockerfile fail to configure the runtime limit?
+9. When should RLIMIT_CPU be used, and why does it not replace cgroup CPU quota?
+10. A process cannot raise its soft limit to the desired value. Which hard limit and permissions must be checked?
 
-## 22. Ghi nhớ
+## 22. Key Takeaways
 
-- ulimit là giao diện shell để xem hoặc thay đổi Linux resource limits của shell và tiến trình con.
-- RLIMIT thuộc về tiến trình; soft limit là ngưỡng áp dụng, hard limit là mức trần soft limit có thể nâng tới.
-- RLIMIT_NOFILE giới hạn file descriptor theo tiến trình; EMFILE thường báo tiến trình đã chạm giới hạn này.
-- file-max là giới hạn file handle toàn hệ thống; ENFILE khác với EMFILE.
-- RLIMIT_NPROC có ngữ nghĩa theo real UID trên Linux; cgroup pids controller giới hạn task trong nhóm container.
-- Docker CLI dùng --ulimit; Docker Compose dùng ulimits; Docker daemon có thể đặt default-ulimits.
-- RUN ulimit trong Dockerfile chỉ ảnh hưởng build step; cấu hình runtime phải được đặt ở lớp runtime.
-- Kiểm tra /proc/PID/limits để xem giới hạn thực tế của tiến trình, không chỉ shell debug.
-- RLIMIT và cgroups bổ sung cho nhau: RLIMIT theo tiến trình, cgroups kiểm soát tài nguyên tổng hợp của workload.
-- Đo mức sử dụng trước khi tăng giới hạn và kiểm tra cả giới hạn của host để tránh chuyển sự cố từ container lên toàn hệ thống.
+- ulimit is a shell interface for viewing or changing Linux resource limits of the shell and child processes.
+- RLIMITs belong to processes; soft limit is the active threshold, and hard limit is the ceiling to which the soft limit can be raised.
+- RLIMIT_NOFILE limits file descriptors per process; EMFILE usually indicates the process hit this limit.
+- file-max is the system-wide file handle limit; ENFILE differs from EMFILE.
+- RLIMIT_NPROC has real-UID semantics on Linux; the cgroup pids controller limits tasks within a container group.
+- Docker CLI uses --ulimit; Docker Compose uses ulimits; Docker daemon can set default-ulimits.
+- RUN ulimit in a Dockerfile only affects the build step; runtime settings must be configured at the runtime layer.
+- Inspect /proc/PID/limits to see the process's actual limits, not just a debug shell.
+- RLIMITs and cgroups complement each other: RLIMITs act per process, while cgroups control aggregate workload resources.
+- Measure usage before raising limits and check host limits as well to avoid shifting failures from the container to the entire system.

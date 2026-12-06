@@ -1,79 +1,79 @@
-# Kiểm thử khóa ghép, kế thừa và đối tượng giá trị trong JPA
+# Testing Composite Keys, Inheritance, and Value Objects in JPA
 
-Một entity chỉ dùng khóa chính `Long id`, không có kế thừa và chỉ chứa các trường kiểu chuỗi/số thường tương đối dễ kiểm thử. Khi mô hình phức tạp hơn với **khóa ghép**, **entity inheritance** hoặc **value objects**, một bài test chỉ gọi `em.persist(entity)` rồi kiểm tra `entity.getId()` thường không đủ để phát hiện những lỗi quan trọng:
+An entity with only a `Long id` primary key, no inheritance, and simple string/number fields is relatively easy to test. Once a model grows to include **composite keys**, **entity inheritance**, or **value objects**, a test that merely calls `em.persist(entity)` and checks `entity.getId()` is usually insufficient to catch critical bugs:
 
-- Hai entity khác nhau được coi là cùng định danh do `equals()/hashCode()` của composite key sai.
-- Khóa ghép đọc đúng trong cùng persistence context nhưng thất bại sau khi đóng rồi mở context mới.
-- `@MapsId` lưu foreign key khác với thành phần primary key mà model mong đợi.
-- Một subclass lưu thành công nhưng JPQL polymorphic query trả thiếu bản ghi.
-- `@Inheritance(strategy = JOINED)` tạo bảng subtype nhưng bảng quan hệ phụ không có dữ liệu đúng.
-- Một `@Embeddable` ở hai vị trí bị ánh xạ trùng tên cột do thiếu `@AttributeOverride`.
-- Cập nhật object value không được ghi xuống database như kỳ vọng.
-- `@ElementCollection` chạy đúng khi đọc lần đầu nhưng thiếu/xóa thừa rows sau update.
-- Một test đi qua bộ nhớ cấp một của JPA và vô tình **không kiểm tra database**.
+- Two distinct entities are treated as having the same identity because `equals()/hashCode()` on a composite key is broken.
+- A composite key reads back fine in the same persistence context yet fails after closing and opening a fresh context.
+- `@MapsId` stores a foreign key different from the primary key component expected by the model.
+- A subclass saves successfully, yet a JPQL polymorphic query returns missing records.
+- `@Inheritance(strategy = JOINED)` creates subtype tables, yet the joined table lacks proper data.
+- An `@Embeddable` used in two places maps to duplicate column names due to missing `@AttributeOverride`.
+- Updates to a value object fail to write to the database as expected.
+- `@ElementCollection` works on initial read yet leaves missing or extra rows after updates.
+- A test passes through JPA's first-level cache and accidentally **never checks the database**.
 
-Những vấn đề này có thể chỉ xuất hiện khi **flush**, khi EntityManager bị **clear**, khi **commit**, khi truy vấn đa hình hoặc khi dùng schema/driver khác với database in-memory trong test.
+These issues may only surface at **flush**, when the EntityManager is **cleared**, at **commit**, during polymorphic queries, or when using a schema/driver different from an in-memory test database.
 
-Bài học này thuộc chương **Kiểm thử JPA** của module *Data Persistence Relational Access ORM JPA*. Ta sẽ xây dựng các test cases có thể tái lập, từ unit test thuần Java tới integration test chạy trên hệ quản trị gần production, đồng thời phân biệt hành vi do chuẩn JPA quy định với phần phụ thuộc Hibernate, Spring Data JPA hoặc database dialect.
+This lesson belongs to the **JPA Testing** chapter of the *Data Persistence Relational Access ORM JPA* module. We will build reproducible test cases—from plain-Java unit tests to integration tests running on a production-like DBMS—while distinguishing behavior specified by the JPA standard from parts dependent on Hibernate, Spring Data JPA, or database dialects.
 
-> **Nguyên tắc xuyên suốt:** Test JPA tốt không chỉ chứng minh “entity object có dữ liệu đúng”. Nó phải chứng minh **persistent identity đúng**, **mapping xuống các bảng/cột đúng**, **đọc lại trong persistence context mới đúng**, và **ràng buộc nghiệp vụ vẫn đúng khi flush/commit hoặc nhiều transaction cùng truy cập**.
+> **Guiding principle:** Good JPA tests do more than prove "the entity object holds the right values." They must prove **persistent identity is right**, **mappings to tables/columns are right**, **reloading in a fresh persistence context works**, and **business invariants hold across flush/commit and concurrent transactions**.
 
 ---
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Thiết kế unit test cho `@Embeddable` composite key với `equals`/`hashCode` ổn định.
-2. Viết integration test cho `@EmbeddedId`, `@IdClass` và khóa được dẫn xuất bằng `@MapsId`.
-3. Phân biệt object identity Java, persistent identity JPA và primary key constraint của database.
-4. Kiểm tra uniqueness của khóa ghép theo toàn bộ thành phần key.
-5. Kiểm tra quan hệ chứa composite foreign key và mapping `@JoinColumns`.
-6. Nhận diện lỗi do chỉnh sửa key của managed entity hoặc dùng generated ID strategy không phù hợp.
-7. Test cả ba chiến lược inheritance: `SINGLE_TABLE`, `JOINED` và `TABLE_PER_CLASS`.
-8. Viết JPQL polymorphic queries với root class, `TYPE` và `TREAT` ở phạm vi được hỗ trợ.
-9. Phân biệt `@MappedSuperclass` với entity inheritance.
-10. Kiểm tra `@Embeddable`/`@Embedded`, `@AttributeOverride` và nested value objects.
-11. Kiểm tra persistence semantics của `@ElementCollection` và `AttributeConverter`.
-12. Thiết kế bộ test bao phủ nulls, embedded replacement, collection update và immutable value patterns.
-13. Dùng `flush`, `clear`, transaction boundary và EntityManager mới để kiểm tra dữ liệu thực.
-14. Chọn Testcontainers/schema migration thay vì dựa hoàn toàn vào H2 khi cần kiểm tra dialect/schema behavior.
-15. Giữ isolation giữa tests, quan sát SQL, assertions trên PK/FK/UNIQUE constraints và kiểm thử concurrency.
-16. Lập test matrix cân bằng correctness, mapping portability, hiệu năng và regression protection.
+1. Design unit tests for `@Embeddable` composite keys with stable `equals`/`hashCode`.
+2. Write integration tests for `@EmbeddedId`, `@IdClass`, and derived keys via `@MapsId`.
+3. Distinguish Java object identity, JPA persistent identity, and database primary key constraints.
+4. Verify composite key uniqueness across all key components.
+5. Verify relationships holding composite foreign keys and `@JoinColumns` mappings.
+6. Recognize errors from mutating a managed entity's key or choosing incompatible generated ID strategies.
+7. Test all three inheritance strategies: `SINGLE_TABLE`, `JOINED`, and `TABLE_PER_CLASS`.
+8. Write JPQL polymorphic queries using root classes, `TYPE`, and `TREAT` where supported.
+9. Distinguish `@MappedSuperclass` from entity inheritance.
+10. Verify `@Embeddable`/`@Embedded`, `@AttributeOverride`, and nested value objects.
+11. Verify persistence semantics of `@ElementCollection` and `AttributeConverter`.
+12. Design test suites covering nulls, embedded replacement, collection updates, and immutable value patterns.
+13. Use `flush`, `clear`, transaction boundaries, and fresh EntityManagers to verify real data.
+14. Choose Testcontainers / schema migrations instead of relying solely on H2 when verifying dialect/schema behavior.
+15. Maintain test isolation, inspect SQL, assert PK/FK/UNIQUE constraints, and test concurrency.
+16. Build a test matrix balancing correctness, mapping portability, performance, and regression protection.
 
-## 2. Ba lớp kiểm thử cần kết hợp
+## 2. Three Testing Layers to Combine
 
-| Lớp | Kiểm tra gì? | Có cần database? |
+| Layer | What is verified? | Database needed? |
 |---|---|---|
-| Unit test thuần Java | Composite key equality/hash; value-object validation/equality; domain invariants | Không |
-| JPA integration test | Mapping annotations, generated SQL, flush/clear, persistence context, JPQL, schema | Có |
-| Database integration/concurrency test | PK/FK/UNIQUE, isolation, generated IDs, index/schema portability, multi-transaction | Có, nên cùng loại DB đích |
+| Plain Java unit test | Composite key equality/hashing; value-object validation/equality; domain invariants | No |
+| JPA integration test | Mapping annotations, generated SQL, flush/clear, persistence context, JPQL, schema | Yes |
+| Database integration/concurrency test | PK/FK/UNIQUE, isolation, generated IDs, index/schema portability, multi-transaction | Yes, preferably same target DB |
 
-Ví dụ `StockId.equals()` là logic Java: một unit test không cần JPA. Ngược lại, chỉ unit test `equals()` không chứng minh `@EmbeddedId` ánh xạ đúng vào `PRIMARY KEY(tenant_id,sku)`.
+For instance, `StockId.equals()` is pure Java logic: a unit test needs no JPA. Conversely, unit testing `equals()` alone does not prove `@EmbeddedId` maps correctly to `PRIMARY KEY(tenant_id,sku)`.
 
-### 2.1. Vì sao mock EntityManager không đủ?
+### 2.1. Why Mocking EntityManager Is Insufficient
 
-Mock có thể xác nhận `em.persist(stock)` được gọi, nhưng không tạo bảng, không phát SQL, không xác thực khóa ghép, không ném lỗi FK từ database và không kiểm tra JPQL polymorphism.
+A mock can verify `em.persist(stock)` was invoked, yet creates no tables, emits no SQL, validates no composite keys, raises no database FK errors, and checks no JPQL polymorphism.
 
-### 2.2. Vì sao test một persistence context chưa đủ?
+### 2.2. Why Testing Inside One Persistence Context Is Insufficient
 
-Khi gọi `em.find` ngay sau `em.persist`, persistence context có thể trả lại chính managed instance đã lưu trong cache cấp một, ngay cả khi chưa có câu SQL INSERT hoàn chỉnh.
+Calling `em.find` right after `em.persist` lets the persistence context return the already-managed instance stored in the first-level cache, even before a complete SQL INSERT has executed.
 
-### 2.3. Vì sao test chỉ commit cũng có thể khó chẩn đoán?
+### 2.3. Why Testing Only at Commit Can Be Hard to Diagnose
 
-Commit có thể flush và ném lỗi muộn. Test rõ ràng nên tách các điểm quan sát: entity state, `flush`, `clear`, load lại, commit và transaction mới khi yêu cầu kiểm tra durability.
+Commit can flush and fail late. Clear tests separate observation checkpoints: entity state, `flush`, `clear`, reload, commit, and fresh transactions when durability verification is needed.
 
 ---
 
-## 3. Tập mô hình được dùng trong bài
+## 3. Model Set Used in This Lesson
 
-Ta sử dụng ba nhóm model độc lập:
+We use three independent model groups:
 
-1. **Inventory:** `WarehouseStock` có khóa ghép `StockId(tenantId, sku)`; `StockMovement` tham chiếu khóa đó.
-2. **Payment:** `Payment` là entity base class, `CardPayment` và `BankTransferPayment` là subclasses; so sánh các inheritance strategies.
-3. **CustomerProfile:** chứa hai `PostalAddress` value objects; `OrderNote` hoặc `CustomerProfile` chứa `@ElementCollection` các giá trị phụ.
+1. **Inventory:** `WarehouseStock` with composite key `StockId(tenantId, sku)`; `StockMovement` references that key.
+2. **Payment:** `Payment` as the entity base class, `CardPayment` and `BankTransferPayment` as subclasses; comparing inheritance strategies.
+3. **CustomerProfile:** contains two `PostalAddress` value objects; `OrderNote` or `CustomerProfile` holds an `@ElementCollection` of secondary values.
 
-Sơ đồ:
+Diagram:
 
 ```text
 StockId(tenantId, sku)              Payment (entity root)
@@ -91,17 +91,17 @@ CustomerProfile
     +-- @ElementCollection contacts: Set<ContactMethod>
 ```
 
-Các class là ví dụ độc lập về model; không cần kết hợp hết vào một schema production. Những đoạn SQL DDL là biểu diễn mong muốn, không khẳng định mọi JPA provider sinh đúng từng tên hoặc kiểu cột theo mặc định.
+These classes serve as independent model examples; there is no need to combine all of them into one production schema. SQL DDL snippets illustrate desired schemas and do not claim every JPA provider generates identical default column names or types.
 
 ---
 
-# Phần I — Khóa ghép
+# Part I — Composite Keys
 
-## 4. Khóa ghép là gì?
+## 4. What Is a Composite Key?
 
-Một entity có composite key được nhận diện bằng **tổ hợp** nhiều thuộc tính.
+An entity with a composite key is identified by a **combination** of multiple attributes.
 
-Ví dụ một SKU có thể lặp ở tenant khác:
+For example, the same SKU can repeat across different tenants:
 
 | tenant_id | sku | quantity |
 |---|---|---:|
@@ -109,32 +109,32 @@ Ví dụ một SKU có thể lặp ở tenant khác:
 | shop-b | BOOK-JPA | 12 |
 | shop-a | BOOK-SPRING | 20 |
 
-Khóa chính logic:
+Logical primary key:
 
 ```sql
 PRIMARY KEY (tenant_id, sku)
 ```
 
-Không có vấn đề khi `sku` giống nhau giữa hai tenant, nhưng không thể có hai rows cùng `(tenant_id,sku)`.
+Having identical `sku` across two tenants is fine, yet two rows sharing `(tenant_id,sku)` cannot coexist.
 
-### 4.1. Khóa ghép không giống UNIQUE nghiệp vụ thông thường
+### 4.1. A Composite Key Differs from a Normal Business UNIQUE Key
 
-Nếu entity có `@Id Long id` và `UNIQUE(tenant_id,sku)`, persistent identity JPA vẫn là `id`. Nếu dùng `@EmbeddedId StockId`, persistent identity chính là tuple hai thành phần.
+If an entity has `@Id Long id` and `UNIQUE(tenant_id,sku)`, JPA persistent identity remains `id`. With `@EmbeddedId StockId`, persistent identity itself is the two-part tuple.
 
-### 4.2. Hai dạng mapping phổ biến
+### 4.2. Two Common Mapping Forms
 
-- `@EmbeddedId`: một object value chứa toàn bộ key.
-- `@IdClass`: các ID fields được khai trên entity; một ID class riêng diễn tả khóa.
+- `@EmbeddedId`: a value object holding the entire key.
+- `@IdClass`: ID fields declared directly on the entity; a separate ID class represents the key.
 
-Hai kiểu có ưu/nhược điểm trong JPQL, API model và khả năng reuse. Không trộn chúng cho cùng entity nếu không có lý do và mapping tương ứng hợp lệ.
+Both styles have trade-offs in JPQL, API models, and reusability. Do not mix them on the same entity without a valid reason and compliant mapping.
 
-### 4.3. Khóa không nên bị sửa sau khi entity đã managed
+### 4.3. Keys Should Never Be Mutated Once an Entity Is Managed
 
-Một persistent identity phải ổn định. Đổi `tenantId` hoặc `sku` trong ID object đã được dùng để quản lý entity có thể làm identity map bị sai lệch và có behavior không được hỗ trợ/không portable.
+Persistent identity must remain stable. Mutating `tenantId` or `sku` inside an ID object already managing an entity corrupts the identity map and produces unsupported/non-portable behavior.
 
 ---
 
-## 5. Entity khóa ghép với @EmbeddedId
+## 5. Composite Key Entity with @EmbeddedId
 
 ID type:
 
@@ -235,7 +235,7 @@ public class WarehouseStock {
 }
 ```
 
-### 5.1. DDL mong đợi
+### 5.1. Expected DDL
 
 ```sql
 CREATE TABLE warehouse_stock (
@@ -247,23 +247,23 @@ CREATE TABLE warehouse_stock (
 );
 ```
 
-Trong production, migration/schema authority quyết định DDL thực. `@Column(nullable=false)` không thay việc xác nhận table PK được tạo đúng.
+In production, migration/schema authorities dictate the real DDL. `@Column(nullable=false)` does not replace verifying the composite PK is built accurately.
 
-### 5.2. Vì sao equals/hashCode cần cả hai fields?
+### 5.2. Why Must equals/hashCode Include Both Fields?
 
-Nếu chỉ dùng `sku`, hai IDs `(shop-a,BOOK-JPA)` và `(shop-b,BOOK-JPA)` bị coi bằng nhau, gây lỗi với `HashSet`, `HashMap` và code dùng ID equality.
+If only `sku` is used, `(shop-a,BOOK-JPA)` and `(shop-b,BOOK-JPA)` would falsely compare equal, breaking `HashSet`, `HashMap`, and ID-equality logic.
 
-### 5.3. Tính bất biến
+### 5.3. Immutability
 
-`StockId` ở trên không có setters công khai. JPA vẫn cần khả năng gán fields khi hydrate. Không thay đổi fields qua reflection hoặc thêm setter rồi mutate khi entity đã managed.
+`StockId` above exposes no public setters. JPA still needs to populate fields during hydration. Never modify fields via reflection or add setters to mutate keys on managed entities.
 
-### 5.4. Quy tắc Serializable
+### 5.4. Serializable Rules
 
-ID classes của JPA cần tuân thủ yêu cầu về tính serializable/equality và constructor theo mapping/spec áp dụng. Đây là lý do `StockId implements Serializable`, có protected no-arg constructor và equality dựa trên các thành phần khóa.
+JPA ID classes must comply with serializability, equality, and constructor rules per applicable mappings/specs. That is why `StockId implements Serializable`, provides a protected no-arg constructor, and bases equality on all key components.
 
 ---
 
-## 6. Unit test equality của khóa ghép
+## 6. Unit Testing Composite Key Equality
 
 JUnit 5:
 
@@ -307,23 +307,23 @@ class StockIdTest {
 }
 ```
 
-### 6.1. Những test nên bổ sung
+### 6.1. Additional Tests to Include
 
-- `equals(null)` trả `false`.
-- So với object khác type trả `false`.
-- `equals` phản xạ/đối xứng/bắc cầu với input hợp lệ.
-- Hash code không thay đổi khi object đang là key của `HashMap`.
-- Normalization của SKU (case/trim) được quy định ở domain trước khi tạo `StockId`.
+- `equals(null)` returns `false`.
+- Comparing against a different type returns `false`.
+- `equals` is reflexive, symmetric, and transitive on valid inputs.
+- Hash code does not change while the object serves as a `HashMap` key.
+- SKU normalization (case/trim) is defined in the domain prior to constructing `StockId`.
 
-### 6.2. Equality Java khác equality database về collation
+### 6.2. Java Equality Differs from Database Collation Equality
 
-Nếu DB sử dụng case-insensitive collation nhưng Java `String.equals` phân biệt chữ hoa/thường, `"book-jpa"` và `"BOOK-JPA"` có thể được DB coi là trùng tùy cấu hình. **Phải thiết kế canonicalization hoặc DB constraint phù hợp**, không coi unit test equality là chứng minh uniqueness theo database.
+If the DB uses a case-insensitive collation while Java `String.equals` is case-sensitive, `"book-jpa"` and `"BOOK-JPA"` may be treated as duplicates by the DB depending on configuration. **Design proper canonicalization or DB constraints**, rather than treating unit-test equality as proof of database uniqueness.
 
 ---
 
-## 7. Integration test cơ bản: persist → flush → clear → find
+## 7. Basic Integration Test: persist → flush → clear → find
 
-Phép thử quan trọng nhất:
+The single most important test:
 
 ```java
 @Test
@@ -344,29 +344,29 @@ void embeddedIdSurvivesPersistenceContextClear() {
 }
 ```
 
-Đoạn test giả định một EntityManager `em` đang tham gia transaction test và schema đã được chuẩn bị.
+This snippet assumes an `EntityManager em` participating in a test transaction and a prepared schema.
 
-### 7.1. Vai trò của flush
+### 7.1. Role of flush
 
-`flush` đồng bộ SQL pending với database trong transaction. Các constraint thường có thể được phát hiện tại đây, dù một số deferred constraints có thể được kiểm tra tại commit.
+`flush` synchronizes pending SQL with the database within the transaction. Constraints can generally be detected here, though deferred constraints may wait until commit.
 
-### 7.2. Vai trò của clear
+### 7.2. Role of clear
 
-`clear` loại managed instances khỏi persistence context. Lần `find` sau phải đi qua đường tải dữ liệu khác với việc trả ngay object đã managed trong L1.
+`clear` removes managed instances from the persistence context. The subsequent `find` must traverse a loading path rather than returning the managed L1 object.
 
-### 7.3. Flush + clear vẫn chưa phải commit
+### 7.3. Flush + Clear Is Still Not Commit
 
-Nếu test dùng `@Transactional` rồi rollback cuối test, test trên chứng minh mapping đọc lại được trong **cùng transaction**, không chứng minh row durable sau commit.
+If a test uses `@Transactional` and rolls back at the end, this test proves mapping readback inside the **same transaction**, not row durability after commit.
 
-### 7.4. Muốn chứng minh durability
+### 7.4. To Prove Durability
 
-Tạo một transaction, commit, mở transaction/EntityManager khác và query lại. Đừng coi kết quả trong cùng transaction là bằng chứng data đã commit.
+Run a transaction, commit, open another transaction/EntityManager, and query again. Do not treat in-transaction results as proof data committed.
 
 ---
 
-## 8. Test tìm kiếm và JPQL với @EmbeddedId
+## 8. Testing Lookup and JPQL with @EmbeddedId
 
-JPQL truy cập path các thành phần ID:
+JPQL traverses key component paths:
 
 ```java
 List<WarehouseStock> found = em.createQuery(
@@ -393,27 +393,27 @@ assertEquals(
 );
 ```
 
-### 8.1. Không query theo tên cột SQL trong JPQL
+### 8.1. Never Query Using SQL Column Names in JPQL
 
-`s.id.tenantId` là entity attribute path; `tenant_id` là database column name. JPQL dùng tên attributes của entity model.
+`s.id.tenantId` is the entity attribute path; `tenant_id` is the database column name. JPQL uses entity model attribute names.
 
-### 8.2. Test theo một phần khóa
+### 8.2. Querying by Partial Key
 
-Một query `where s.id.tenantId = :tenant` có thể trả nhiều stocks. Đừng dùng `getSingleResult` trừ khi uniqueness predicate thật sự đủ.
+A query `where s.id.tenantId = :tenant` can return multiple stocks. Do not call `getSingleResult` unless the uniqueness predicate is genuinely sufficient.
 
-### 8.3. Tenant security
+### 8.3. Tenant Security
 
-Một request với SKU nhưng thiếu `tenantId` trong filter có thể lấy stock tenant khác. Thêm integration tests với hai tenant có cùng SKU.
+A request specifying SKU without a `tenantId` filter could pull another tenant's stock. Add integration tests with two tenants sharing the same SKU.
 
-### 8.4. Query cache có thể che SQL behavior
+### 8.4. Query Caches Can Mask SQL Behavior
 
-Nếu đang đo query count, cần kiểm soát L1/L2/query cache. Với test correctness, quan trọng là data/tenant scope đúng.
+If measuring query counts, control L1/L2/query caches. For correctness tests, ensuring accurate data/tenant scoping is primary.
 
 ---
 
-## 9. Test uniqueness của toàn bộ khóa ghép
+## 9. Testing Uniqueness of the Entire Composite Key
 
-Thiết lập:
+Setup:
 
 ```text
 Existing:
@@ -427,36 +427,36 @@ Allowed:
   (tenant_id='shop-a', sku='BOOK-SPRING')
 ```
 
-### 9.1. Test Java identity collision và DB PK collision riêng
+### 9.1. Test Java Identity Collision Separately from DB PK Collision
 
-Nếu gọi `persist` hai different entities cùng key trong **một EntityManager**, provider có thể phát hiện conflict trước SQL.
+Calling `persist` on two distinct entities with the same key inside **one EntityManager** allows the provider to catch the conflict before SQL.
 
-Nếu muốn test DB constraint, hãy:
+To test the DB constraint:
 
-1. Persist row đầu trong transaction A và commit.
-2. Tạo EntityManager B mới, không có managed instance cùng key.
-3. Cố persist row thứ hai.
-4. Quan sát exception khi `persist`/`flush`/`commit`.
-5. Rollback transaction B.
-6. Mở context mới xác minh chỉ có một committed row.
+1. Persist the first row in transaction A and commit.
+2. Open a fresh EntityManager B without any managed instance for that key.
+3. Attempt to persist the second row.
+4. Observe the exception at `persist`/`flush`/`commit`.
+5. Roll back transaction B.
+6. Open a fresh context and confirm only one committed row exists.
 
-### 9.2. Không assert cứng mọi provider đều ném EntityExistsException
+### 9.2. Do Not Assert Every Provider Throws EntityExistsException
 
-Có thể là `EntityExistsException`, provider-specific persistence exception, JDBC/constraint wrapper hoặc Spring `DataIntegrityViolationException` tùy timing/translation. Nên assert **ngữ nghĩa conflict**, DB state và exception class phù hợp stack mục tiêu.
+Depending on timing and exception translation, it could be `EntityExistsException`, a provider-specific persistence exception, a JDBC/constraint wrapper, or Spring `DataIntegrityViolationException`. Assert **conflict semantics**, DB state, and the exception class matching your target stack.
 
-### 9.3. Transaction lỗi không tiếp tục như bình thường
+### 9.3. Do Not Continue Using a Failed Transaction
 
-Sau flush/commit failure, transaction có thể rollback-only/aborted. Không catch rồi gọi tiếp repository trong cùng transaction để “xem còn dữ liệu gì”.
+After a flush/commit failure, the transaction may be rollback-only/aborted. Do not catch it and keep calling repositories in that transaction to "see what's left."
 
-### 9.4. Unique constraints phải tồn tại thật
+### 9.4. Unique Constraints Must Physically Exist
 
-Nếu schema production do Flyway/Liquibase quản lý, test cần dùng migrations thực thay vì tin annotation tự tạo PK.
+If production schemas are managed by Flyway/Liquibase, tests must run real migrations instead of trusting annotations to create PKs.
 
 ---
 
-## 10. @IdClass: cách khai khóa ghép thứ hai
+## 10. @IdClass: The Second Way to Map Composite Keys
 
-Một entity có ID attributes trực tiếp:
+An entity declares ID attributes directly:
 
 ```java
 import jakarta.persistence.*;
@@ -524,15 +524,15 @@ public class StockWithIdClass {
 }
 ```
 
-### 10.1. ID class phải khớp tên và kiểu
+### 10.1. ID Class Must Match Names and Types
 
-`StockIdClass` có `tenantId` và `sku` cùng tên/kiểu tương ứng ID attributes trên entity. Sai tên hoặc kiểu có thể gây mapping bootstrap error.
+`StockIdClass` declares `tenantId` and `sku` with names/types matching the ID attributes on the entity. Mismatched names or types can cause mapping bootstrap errors.
 
-### 10.2. Khác cách viết JPQL
+### 10.2. JPQL Syntax Differs
 
-Với `@IdClass`, query thường là `s.tenantId` và `s.sku`; với `@EmbeddedId`, là `s.id.tenantId` và `s.id.sku`.
+With `@IdClass`, queries reference `s.tenantId` and `s.sku`; with `@EmbeddedId`, `s.id.tenantId` and `s.id.sku`.
 
-### 10.3. Khác cách gọi find
+### 10.3. Calling find Differs
 
 ```java
 StockWithIdClass stock = em.find(
@@ -541,27 +541,27 @@ StockWithIdClass stock = em.find(
 );
 ```
 
-### 10.4. Test matrix cho @IdClass
+### 10.4. Test Matrix for @IdClass
 
-- Provider bootstrap được.
-- Persist/flush/clear/find bằng ID object mới.
-- Query theo cả hai `@Id` attributes.
-- Không lẫn hai tenants trùng SKU.
-- Duplicate key bị DB chặn.
-- Class equality/hash code đúng.
-- Schema có composite primary key.
+- Provider bootstraps cleanly.
+- Persist/flush/clear/find using a fresh ID object.
+- Query by both `@Id` attributes.
+- No cross-tenant mixing on shared SKUs.
+- Duplicate keys blocked by DB.
+- ID class equality/hashCode work accurately.
+- Schema defines composite primary key.
 
-### 10.5. Đừng giả định @IdClass và @EmbeddedId tự động tương đương mọi mapping
+### 10.5. Do Not Assume @IdClass and @EmbeddedId Are Automatically Interchangeable Everywhere
 
-Các associations tham gia ID/derived identity có rules riêng. Chọn mapping theo model và kiểm tra JPQL/schema cụ thể.
+Associations participating in IDs / derived identity have specific rules. Choose a mapping suited to the model and test its exact JPQL and schema.
 
 ---
 
-## 11. Khóa ghép và @MapsId
+## 11. Composite Keys and @MapsId
 
-Một dòng biến động kho `StockMovement` thuộc về một `WarehouseStock` và được đánh số `sequenceNo` theo stock.
+A `StockMovement` record belongs to a `WarehouseStock` and is numbered `sequenceNo` within that stock.
 
-Composite key ba phần:
+Three-part composite key:
 
 ```java
 @Embeddable
@@ -603,7 +603,7 @@ public class MovementId implements Serializable {
 }
 ```
 
-Mapping association to ID portion:
+Mapping the association to an ID portion:
 
 ```java
 @Entity
@@ -634,9 +634,9 @@ public class StockMovement {
 }
 ```
 
-**Quan trọng:** Đoạn `@MapsId("stockKey")` ở trên chỉ hợp lệ nếu `MovementId` thật sự có thuộc tính `stockKey` kiểu `StockId`. Với `MovementId` phẳng `tenantId` và `sku` như ví dụ phía trên, ta phải **đổi thiết kế ID cho khớp**. Đây là một chỗ rất dễ tạo mapping sai.
+**Important:** `@MapsId("stockKey")` above is valid only if `MovementId` actually declares a `stockKey` attribute of type `StockId`. With flat `tenantId` and `sku` fields as in the earlier `MovementId` snippet, you must **update the ID design to match**. This is a common place for mapping errors.
 
-Thiết kế nhất quán hơn:
+A consistent design:
 
 ```java
 @Embeddable
@@ -683,9 +683,9 @@ public class MovementId implements Serializable {
 }
 ```
 
-Ở phiên bản **nhất quán** này, `@MapsId("stockKey")` ánh xạ phần `stockKey` của `MovementId` từ `WarehouseStock.id`. Code của `StockMovement` ở trên được hiểu là dùng **MovementId phiên bản thứ hai**, không phải cùng tồn tại hai class `MovementId`.
+In this **consistent** version, `@MapsId("stockKey")` maps the `stockKey` portion of `MovementId` from `WarehouseStock.id`. `StockMovement` above uses this **second version of `MovementId`**—both `MovementId` classes do not coexist.
 
-### 11.1. DDL mong đợi
+### 11.1. Expected DDL
 
 ```sql
 CREATE TABLE stock_movement (
@@ -700,33 +700,33 @@ CREATE TABLE stock_movement (
 );
 ```
 
-### 11.2. Ba assertions không thể bỏ qua
+### 11.2. Three Mandatory Assertions
 
-- PK movement là tuple `(tenant, sku, sequenceNo)`.
-- Composite FK trỏ đúng `WarehouseStock(tenant,sku)`.
-- Khi persist movement, ID components và association trùng nhau.
+- Movement PK is the tuple `(tenant, sku, sequenceNo)`.
+- Composite FK references `WarehouseStock(tenant,sku)` accurately.
+- Upon persisting movement, ID components match the association.
 
-### 11.3. Không tự cấp sequenceNo bằng MAX+1 trong concurrency mà không kiểm soát
+### 11.3. Never Allocate sequenceNo via Uncontrolled MAX+1 Under Concurrency
 
-Hai transactions có thể cùng chọn sequenceNo. Nếu number allocation cần chính xác, thiết kế allocator/locking hoặc DB uniqueness và retry có trách nhiệm.
+Two concurrent transactions can pick the same `sequenceNo`. If exact allocation is required, design explicit allocators/locking or DB uniqueness with responsible retries.
 
-### 11.4. Không nhân bản writable mapping của cùng columns một cách tùy tiện
+### 11.4. Do Not Arbitrarily Duplicate Writable Column Mappings
 
-Nếu cả `@EmbeddedId` và `@JoinColumns` ghi cùng các columns mà không dùng `@MapsId`/rules phù hợp, Hibernate có thể báo repeated column mappings hoặc persistence inconsistency.
+If both `@EmbeddedId` and `@JoinColumns` map the same columns as writable without `@MapsId` or proper rules, Hibernate may report repeated column mappings or persistence inconsistencies.
 
 ---
 
-## 12. Test @MapsId và composite foreign key
+## 12. Testing @MapsId and Composite Foreign Keys
 
-Kịch bản:
+Scenario:
 
 1. Persist `WarehouseStock(id=(shop-a,BOOK-JPA))`.
-2. Persist `StockMovement` với `MovementId(stockId,1)` và association tới Stock.
-3. Flush và clear.
-4. Find Movement bằng ID đầy đủ.
-5. Đọc `movement.getStock().getId()`.
-6. Xác nhận ID của association bằng `MovementId.stockKey`.
-7. Query DB xác minh PK/FK columns.
+2. Persist `StockMovement` with `MovementId(stockId,1)` and association to Stock.
+3. Flush and clear.
+4. Find Movement using the full ID.
+5. Read `movement.getStock().getId()`.
+6. Verify association ID equals `MovementId.stockKey`.
+7. Query DB to confirm PK/FK columns.
 
 Pseudo integration test:
 
@@ -761,25 +761,25 @@ void movementReferencesExactlyMatchingStockKey() {
 }
 ```
 
-`new StockMovement(id,stock,delta)` và getters là API bổ sung hợp lý cho ví dụ entity, cần triển khai ở fixture/project. Các snippets này nhằm minh họa assertion strategy, không phải nguyên một source file có thể compile độc lập.
+`new StockMovement(id,stock,delta)` and getters are reasonable API additions for the entity fixture to implement in your project. These snippets illustrate assertion strategy rather than a standalone compilable source file.
 
-### 12.1. Test FK violation riêng
+### 12.1. Test FK Violations Separately
 
-Cố lưu Movement trỏ Stock không tồn tại bằng đường mapping hợp lệ, rồi flush/commit: database phải từ chối nếu FK thật sự tồn tại.
+Attempt to persist a Movement referencing a nonexistent Stock through a valid mapping path, then flush/commit: the database must reject it if the FK truly exists.
 
-### 12.2. Test sai tenant/sku
+### 12.2. Test Mismatched Tenant/SKU
 
-Stock tenant A không được tự động gắn Movement ID chứa tenant B. Application constructor/service nên giữ invariant này; nếu mapping không tự ngăn, thêm validation test.
+A Stock in tenant A must never automatically attach to a Movement ID containing tenant B. Constructors/services should uphold this invariant; if mappings do not block it automatically, add validation tests.
 
-### 12.3. Test cascade lifecycle
+### 12.3. Test Cascade Lifecycle
 
-Nếu Movement dùng `CascadeType.PERSIST` đến một Stock đã tồn tại, cascade có thể cố persist shared parent không mong muốn. Thường nên gán managed reference cho independent Stock thay vì cascade create.
+If `Movement` places `CascadeType.PERSIST` toward an already-existing `Stock`, cascade could try to re-persist a shared parent unexpectedly. Usually attach a managed reference to an independent Stock rather than cascading creation.
 
 ---
 
-## 13. Test thay đổi khóa và tính ổn định của identity map
+## 13. Testing Key Immutability and Identity Map Stability
 
-Một bài test âm rất quan trọng là xác nhận **domain không cho phép thay đổi key**.
+A vital negative test confirms **the domain forbids mutating keys**.
 
 ```java
 StockId key = new StockId("shop-a", "BOOK-JPA");
@@ -789,33 +789,33 @@ em.persist(stock);
 em.flush();
 ```
 
-Không nên làm:
+Never do this:
 
 ```java
-// Giả sử có setter không an toàn:
+// Suppose an unsafe setter existed:
 stock.getId().setSku("BOOK-SPRING");
 ```
 
-### 13.1. Vì sao sai?
+### 13.1. Why Is It Wrong?
 
-Persistence context đã index entity theo original persistent identity. Thay ID bên trong managed object làm mapping/state invalid, có thể ném exception hoặc gây behavior không portable.
+The persistence context indexed the entity under its original persistent identity. Changing the ID inside a managed object invalidates mappings/state and can throw exceptions or cause non-portable behavior.
 
-### 13.2. Kiểm thử bất biến bằng API design
+### 13.2. Testing Immutability Through API Design
 
-- ID fields private.
-- Không có public mutation methods.
-- Constructor từ chối null/blank key parts.
-- Nếu cần “đổi SKU”, thiết kế domain operation tạo identity mới và chuyển dữ liệu theo transaction/foreign-key rules.
+- Private ID fields.
+- No public mutation methods.
+- Constructors reject null/blank key parts.
+- If "changing SKU" is required, design a domain operation creating a new identity and migrating data under transaction/foreign-key rules.
 
-### 13.3. Equality và mutable key là lỗi kép
+### 13.3. Equality Plus Mutable Keys Is a Double Bug
 
-Nếu key đang trong `HashSet` rồi `hashCode` thay đổi, collection Java cũng không thể tra cứu đúng. Đây là lý do composite key nên là value object ổn định.
+If a key sits inside a `HashSet` and its `hashCode` changes, Java collections can no longer look it up accurately either. Composite keys must be stable value objects.
 
 ---
 
-## 14. Test quan hệ giữa @EmbeddedId và database column types
+## 14. Testing Alignment Between @EmbeddedId and Database Column Types
 
-Các mapping:
+Mappings like:
 
 ```java
 @Column(name = "tenant_id", length = 64)
@@ -825,30 +825,30 @@ private String tenantId;
 private String sku;
 ```
 
-không tự đảm bảo production schema chính xác. Test với migrations thật cần xác minh:
+do not guarantee the production schema matches. Tests running against real migrations must verify:
 
-- `tenant_id`/`sku` đúng kiểu và kích thước.
-- PK gồm cả hai columns, thứ tự có ý nghĩa với index performance.
-- Composite FK trỏ cùng loại/chiều dài columns.
-- Collation của SKU phù hợp domain.
-- NOT NULL được thực thi.
-- Không có unique constraint ngoài ý muốn chỉ trên `sku`.
+- `tenant_id`/`sku` have accurate types and lengths.
+- PK includes both columns, in an order meaningful for index performance.
+- Composite FKs point to matching column types and lengths.
+- SKU collation fits domain rules.
+- `NOT NULL` is enforced.
+- No unintended unique constraint exists solely on `sku`.
 
-### 14.1. Cùng DB engine quan trọng
+### 14.1. Target DB Engine Matters
 
-H2 và PostgreSQL có thể khác ở case sensitivity, collation, constraint violation timing và generated SQL. Test integration về correctness nên chạy trên engine mục tiêu khi các yếu tố này ảnh hưởng.
+H2 and PostgreSQL can differ on case sensitivity, collation, constraint violation timing, and generated SQL. Correctness integration tests should run on the target engine when these factors matter.
 
-### 14.2. Test Unicode/case/whitespace
+### 14.2. Test Unicode, Case, and Whitespace
 
-SKU có phân biệt chữ hoa thường không? `"BOOK-JPA"` và `"book-jpa"` có được xem là một key không? Quyết định domain rồi test cả Java normalization và DB uniqueness.
+Are SKUs case-sensitive? Should `"BOOK-JPA"` and `"book-jpa"` count as one key? Decide in the domain and test both Java normalization and DB uniqueness.
 
-### 14.3. Test tenant khác cùng SKU
+### 14.3. Test Different Tenants with the Same SKU
 
-Đây là case giúp phát hiện bỏ sót một column trong PK hoặc JPQL predicate.
+This case catches missing columns in PKs or JPQL predicates.
 
 ---
 
-## 15. Composite keys trong Spring Data JPA
+## 15. Composite Keys in Spring Data JPA
 
 Repository:
 
@@ -860,29 +860,29 @@ public interface WarehouseStockRepository
 }
 ```
 
-### 15.1. Repository ID type là StockId
+### 15.1. Repository ID Type Is StockId
 
-`findById(new StockId("shop-a","BOOK-JPA"))`, không phải `findById("BOOK-JPA")`.
+`findById(new StockId("shop-a","BOOK-JPA"))`, not `findById("BOOK-JPA")`.
 
-### 15.2. Phân biệt save và create-only
+### 15.2. Distinguish save from Create-Only
 
-`repository.save` có thể chọn `persist` hoặc `merge` tùy `isNew` detection. Với assigned composite ID khác null, new entity có thể bị phân loại existing trừ khi dùng `@Version`/`Persistable`/custom new detection phù hợp.
+`repository.save` chooses between `persist` and `merge` based on `isNew` detection. With a non-null assigned composite ID, a new entity may be classified as existing unless `@Version`, `Persistable`, or custom new-detection is used.
 
-### 15.3. Test SQL thực sự được dùng
+### 15.3. Inspect Actual SQL Emitted
 
-Đừng chỉ assert repository returns entity; quan sát INSERT/UPDATE/SELECT behavior nếu create semantics quan trọng. `merge` không phải create-only operation an toàn cho mọi assigned ID.
+Do not assert only that the repository returns an entity; observe INSERT/UPDATE/SELECT behavior when create semantics matter. `merge` is not a safe create-only operation for every assigned ID.
 
-### 15.4. DataJpaTest rollback
+### 15.4. DataJpaTest Rollback
 
-`@DataJpaTest` thường chạy test trong transaction và rollback cuối test. Đó là cách tốt để isolate fixtures, nhưng **không kiểm tra durability qua commit**. Để test commit/unique concurrency, cần transactions riêng có kiểm soát.
+`@DataJpaTest` normally runs each test in a transaction that rolls back at test completion. That is great for fixture isolation, yet **does not verify durability across commit**. Testing commits or unique concurrency requires separate controlled transactions.
 
 ---
 
-# Phần II — Kế thừa entity
+# Part II — Entity Inheritance
 
-## 16. Kế thừa Java và kế thừa JPA khác nhau
+## 16. Java Inheritance vs. JPA Inheritance
 
-Java:
+In Java:
 
 ```java
 abstract class Payment {
@@ -896,35 +896,35 @@ class BankTransferPayment extends Payment {
 }
 ```
 
-Nhưng JPA cần biết:
+JPA additionally needs to know:
 
-- Type nào là entity root?
-- Strategy ánh xạ root/subtypes xuống bảng?
-- Khóa chính dùng chung ra sao?
-- Có discriminator column hay không?
-- JPQL `from Payment p` trả subtypes như thế nào?
-- Provider khởi tạo subtype nào khi đọc một row?
-- Mỗi subtype có constraint/columns riêng không?
+- Which type is the entity root?
+- What strategy maps root/subtypes to tables?
+- How are primary keys shared?
+- Is there a discriminator column?
+- How does JPQL `from Payment p` return subtypes?
+- Which subtype does the provider instantiate when reading a row?
+- Does each subtype carry distinct constraints/columns?
 
-### 16.1. Ba chiến lược chính
+### 16.1. Three Main Strategies
 
-| `@Inheritance` strategy | Bố trí bảng | Điểm cần kiểm thử |
+| `@Inheritance` strategy | Table layout | What to test |
 |---|---|---|
-| `SINGLE_TABLE` | Một table cho root và tất cả subclasses | Discriminator, nullable subtype columns, polymorphic read |
-| `JOINED` | Root table và các subtype tables liên kết PK | PK/FK giữa bảng, joins, row reconstruction |
-| `TABLE_PER_CLASS` | Mỗi concrete class có table | Polymorphic queries/UNION, globally unique IDs, schema |
+| `SINGLE_TABLE` | One table for root and all subclasses | Discriminator, nullable subtype columns, polymorphic reads |
+| `JOINED` | Root table and subtype tables joined on PK | PK/FK across tables, joins, row reconstruction |
+| `TABLE_PER_CLASS` | One table per concrete class | Polymorphic queries/UNION, globally unique IDs, schema |
 
-### 16.2. Default strategy
+### 16.2. Default Strategy
 
-Trong một entity inheritance hierarchy, nếu không khai `@Inheritance` rõ, JPA mặc định dùng `SINGLE_TABLE`. Với dự án quan trọng, nên khai rõ strategy để dễ đọc migration và tests.
+In an entity inheritance hierarchy without `@Inheritance`, JPA defaults to `SINGLE_TABLE`. For non-trivial projects, declare the strategy explicitly for readable migrations and tests.
 
-### 16.3. Mapped superclass không giống inheritance root entity
+### 16.3. Mapped Superclass Is Not an Inheritance Root Entity
 
-`@MappedSuperclass` chia sẻ mappings cho subclasses, nhưng class đó không là entity được query trực tiếp bằng `from MappedBase` như polymorphic root entity.
+`@MappedSuperclass` shares mappings across subclasses, yet the superclass itself is not an entity you can query directly via `from MappedBase` like a polymorphic root entity.
 
 ---
 
-## 17. Mô hình SINGLE_TABLE cho Payment
+## 17. SINGLE_TABLE Model for Payment
 
 Base entity:
 
@@ -1029,9 +1029,9 @@ public class BankTransferPayment extends Payment {
 }
 ```
 
-Không lưu số thẻ nguyên văn trong ví dụ. `tokenReference` là một surrogate reference có ranh giới an toàn riêng, không tự mặc định là public.
+Never store raw card numbers in examples. `tokenReference` is a surrogate reference with its own security boundary, not automatically public.
 
-### 17.1. DDL mô hình
+### 17.1. Model DDL
 
 ```sql
 CREATE TABLE payment (
@@ -1045,17 +1045,17 @@ CREATE TABLE payment (
 );
 ```
 
-### 17.2. Vì sao subtype columns có thể nullable?
+### 17.2. Why Can Subtype Columns Be Nullable?
 
-Trong SINGLE_TABLE, CardPayment không có `bank_reference`, BankTransferPayment không có `payment_token_ref`. Một `NOT NULL` áp lên cả table cho cột chỉ dùng bởi một subtype có thể làm subtype khác không insert được. Có thể dùng DB CHECK constraint phụ thuộc discriminator nếu business yêu cầu.
+In `SINGLE_TABLE`, `CardPayment` has no `bank_reference` and `BankTransferPayment` has no `payment_token_ref`. A table-wide `NOT NULL` on a subtype-specific column blocks inserting other subtypes. Use discriminator-conditional DB `CHECK` constraints if business rules require it.
 
-### 17.3. Test không chỉ xét object subtype
+### 17.3. Tests Must Not Check Only Subtype Objects
 
-Phải chứng minh discriminator value và subtype columns được ghi/read đúng, không lộ fields của subtype khác vào DTO.
+Prove the discriminator value and subtype columns write/read properly and do not leak fields of other subtypes into DTOs.
 
 ---
 
-## 18. Test SINGLE_TABLE round-trip và phân biệt subtype
+## 18. Testing SINGLE_TABLE Round-Trip and Subtype Discrimination
 
 ```java
 @Test
@@ -1088,27 +1088,27 @@ void cardPaymentRoundTripHasCorrectConcreteType() {
 }
 ```
 
-### 18.1. assertInstanceOf yêu cầu JUnit version hỗ trợ
+### 18.1. assertInstanceOf Requires Supporting JUnit Version
 
-Ví dụ dùng JUnit Jupiter API; nếu dự án dùng JUnit cũ, dùng `assertTrue(reloaded instanceof CardPayment)`.
+This example uses JUnit Jupiter API; on legacy JUnit, use `assertTrue(reloaded instanceof CardPayment)`.
 
-### 18.2. Test BankTransferPayment tương ứng
+### 18.2. Test BankTransferPayment Correspondingly
 
-Một test khác persist `BankTransferPayment` rồi xác nhận `em.find(Payment.class,id)` trả concrete subtype đúng.
+A separate test persists `BankTransferPayment` and verifies `em.find(Payment.class, id)` returns the right concrete subtype.
 
-### 18.3. Đọc qua root entity rất quan trọng
+### 18.3. Reading Through the Root Entity Is Crucial
 
-Nếu chỉ `em.find(CardPayment.class,id)`, ta chưa kiểm tra đầy đủ polymorphic dispatch từ root class.
+Calling only `em.find(CardPayment.class, id)` does not fully test polymorphic dispatch from the root class.
 
-### 18.4. Query raw discriminator có thể bổ sung
+### 18.4. Optional Raw Discriminator Queries
 
-Để khẳng định mapping schema, native SQL read `payment_kind`, không update raw discriminator trừ khi test explicit corruption handling.
+To verify schema mappings, read `payment_kind` via native SQL; do not mutate raw discriminators unless explicitly testing data corruption handling.
 
 ---
 
-## 19. Test JPQL polymorphic query
+## 19. Testing JPQL Polymorphic Queries
 
-JPA query root:
+Querying the root:
 
 ```java
 List<Payment> payments = em.createQuery(
@@ -1124,22 +1124,22 @@ List<Payment> payments = em.createQuery(
 .getResultList();
 ```
 
-Nếu đã persist một CardPayment và một BankTransferPayment trong tenant A, cần assert:
+If one `CardPayment` and one `BankTransferPayment` were persisted in tenant A, assert:
 
-- Có đủ 2 payment entities.
-- Cả hai có subclass đúng.
-- Amount chính xác.
-- Payment của tenant B không xuất hiện.
+- Exactly 2 payment entities returned.
+- Both hold the right subclasses.
+- Amounts are exact.
+- Tenant B's payments do not appear.
 
-### 19.1. Root query trả về subclasses
+### 19.1. Root Queries Return Subclasses
 
-Với entity inheritance mapping hợp lệ, query `from Payment` có tính đa hình theo entity hierarchy. Đây là khác biệt với `@MappedSuperclass`.
+With valid entity inheritance mappings, `from Payment` executes polymorphically across the entity hierarchy. This distinguishes it from `@MappedSuperclass`.
 
-### 19.2. Không dựa vào thứ tự nếu không có ORDER BY
+### 19.2. Do Not Rely on Order Without ORDER BY
 
-JPA result order không được bảo đảm theo insertion order. Nếu assertions yêu cầu order, thêm explicit `order by`, hoặc so sánh sets theo IDs.
+JPA result ordering is not guaranteed to match insertion order. Add explicit `order by` or compare sets of IDs if assertions check ordering.
 
-### 19.3. Test subtype-only query
+### 19.3. Subtype-Only Queries
 
 ```jpql
 select c
@@ -1147,13 +1147,13 @@ from CardPayment c
 where c.tenantId = :tenant
 ```
 
-Expected: chỉ CardPayment; không trả BankTransferPayment.
+Expected: only `CardPayment` instances; never `BankTransferPayment`.
 
 ---
 
-## 20. Test TYPE trong JPQL
+## 20. Testing TYPE in JPQL
 
-`TYPE` giúp biểu diễn subtype predicate:
+`TYPE` expresses subtype predicates:
 
 ```java
 List<Payment> cards = em.createQuery(
@@ -1169,27 +1169,27 @@ List<Payment> cards = em.createQuery(
 .getResultList();
 ```
 
-Một số cú pháp có thể tham chiếu entity type qua entity name. Provider/version cụ thể có thể cho phép bind type parameter; kiểm tra tài liệu stack nếu dùng dynamic type filtering.
+Some syntaxes reference entity types by entity name. Certain provider/versions support binding type parameters; consult your stack documentation for dynamic type filtering.
 
-### 20.1. Test TYPE cho từng strategy
+### 20.1. Test TYPE per Strategy
 
-Với SINGLE_TABLE, provider thường dùng discriminator. Với JOINED/TABLE_PER_CLASS, SQL strategy có thể khác. **Test result semantics** trước rồi đo SQL nếu performance quan trọng.
+With `SINGLE_TABLE`, the provider normally filters on the discriminator. With `JOINED`/`TABLE_PER_CLASS`, SQL strategies differ. **Test result semantics** first, then measure SQL if performance matters.
 
-### 20.2. Không sử dụng class name Java như SQL literal
+### 20.2. Do Not Use Java Class Names as SQL Literals
 
-`TYPE(p)` thuộc JPQL entity type system, không phải `WHERE payment_kind = 'CardPayment'` viết theo bảng.
+`TYPE(p)` belongs to JPQL's entity type system, not table-level `WHERE payment_kind = 'CardPayment'`.
 
-### 20.3. Test unknown discriminator
+### 20.3. Testing Unknown Discriminators
 
-Một row có discriminator không nhận diện được có thể gây lỗi provider hoặc behavior khác. Nếu cần kiểm tra dữ liệu legacy/corruption, tạo database fixture có kiểm soát và xác định expected handling theo provider — không coi unknown value tự động biến thành Payment root.
+A row carrying an unrecognized discriminator can cause provider errors or distinct behavior. When testing legacy/corrupt data handling, build controlled database fixtures and verify expected provider handling—do not assume unknown values turn into a root `Payment`.
 
 ---
 
-## 21. TREAT trong JPQL
+## 21. TREAT in JPQL
 
-`TREAT` cho phép sử dụng thuộc tính riêng của subtype trong query.
+`TREAT` enables referencing subtype-specific attributes in queries.
 
-Ví dụ:
+Example:
 
 ```java
 List<Payment> results = em.createQuery(
@@ -1206,27 +1206,27 @@ List<Payment> results = em.createQuery(
 .getResultList();
 ```
 
-### 21.1. Query được phép truy cập field đặc thù
+### 21.1. Querying Subtype-Specific Fields
 
-`Payment` không có `tokenReference`. `TREAT` diễn tả downcast entity path theo JPA query language.
+`Payment` lacks `tokenReference`. `TREAT` expresses an entity path downcast in JPQL.
 
-### 21.2. Test không trả subtype khác
+### 21.2. Verify Other Subtypes Are Excluded
 
-Nếu BankTransferPayment có một bankReference bằng text trùng tokenRef, query vẫn phải chọn CardPayment đúng subtype, không so sánh sai column do mapping.
+Even if a `BankTransferPayment` holds a `bankReference` matching `tokenRef`, the query must match only the `CardPayment` subtype without comparing the wrong column.
 
-### 21.3. Các vấn đề portability
+### 21.3. Portability Concerns
 
-Cú pháp `TREAT`, Criteria equivalents và SQL rendering phụ thuộc JPA version/provider/dialect. Nếu project yêu cầu portable JPQL, chạy integration tests với các provider/database mục tiêu thay vì chỉ test parse string.
+`TREAT` syntax, Criteria equivalents, and SQL rendering vary across JPA versions, providers, and dialects. If portable JPQL is required, run integration tests on all target providers/databases rather than only parsing query strings.
 
-### 21.4. Không dùng TYPE/TREAT để bỏ authorization
+### 21.4. Do Not Use TYPE/TREAT to Skip Authorization
 
-Vẫn cần tenant/ownership predicate trong cùng query.
+Tenant and ownership predicates are still required in the same query.
 
 ---
 
-## 22. Kiểm thử JOINED inheritance
+## 22. Testing JOINED Inheritance
 
-Giả sử đổi hierarchy sang:
+Suppose we switch the hierarchy to:
 
 ```java
 @Entity
@@ -1263,9 +1263,9 @@ public class JoinedCardPayment extends JoinedPayment {
 }
 ```
 
-Đây là **một hierarchy khác**, không đổi annotation strategy của cùng một hierarchy tùy runtime.
+This is a **distinct hierarchy**, not mutating the strategy annotation of the same hierarchy at runtime.
 
-### 22.1. Expected schema
+### 22.1. Expected Schema
 
 ```text
 payment_root
@@ -1277,25 +1277,25 @@ card_payment
   payment_token_ref
 ```
 
-### 22.2. Test round-trip
+### 22.2. Round-Trip Test
 
-Persist JoinedCardPayment, flush/clear, find bằng JoinedPayment root. Kết quả phải là JoinedCardPayment với cả base và subtype fields.
+Persist `JoinedCardPayment`, flush/clear, and find via the `JoinedPayment` root. The result must be `JoinedCardPayment` with both base and subtype fields populated.
 
-### 22.3. Kiểm tra database rows
+### 22.3. Inspect Database Rows
 
-Một CardPayment thuộc JOINED thường tương ứng một row trong root table và một row trong subtype table, cùng key. DB migration phải có PK/FK phù hợp.
+A `JOINED` `CardPayment` typically corresponds to one row in the root table and one row in the subtype table sharing the same key. DB migrations must define matching PK/FK constraints.
 
-### 22.4. Test transaction atomicity
+### 22.4. Test Transaction Atomicity
 
-Nếu INSERT subtype fail vì constraint, root row cũng không nên committed trong cùng transaction. Test rollback state sau failure bằng transaction mới.
+If the subtype INSERT fails due to a constraint, the root row must not commit in the same transaction either. Test post-failure rollback state via a fresh transaction.
 
-### 22.5. Join query performance
+### 22.5. Join Query Performance
 
-Polymorphic query JOINED có thể cần nhiều joins. Test bằng SQL plans/row counts trên database đích nếu endpoint query base root nhiều và hierarchy lớn.
+Polymorphic `JOINED` queries can require multiple joins. Test SQL plans and row counts on the target database if endpoints frequently query a large hierarchy root.
 
 ---
 
-## 23. Kiểm thử TABLE_PER_CLASS inheritance
+## 23. Testing TABLE_PER_CLASS Inheritance
 
 ```java
 @Entity
@@ -1324,56 +1324,56 @@ public class CardPaymentConcrete
 }
 ```
 
-### 23.1. Một table cho mỗi concrete entity
+### 23.1. One Table per Concrete Entity
 
-Columns inherited từ base được lặp trong từng concrete table theo mapping strategy. Không có root table giống JOINED.
+Inherited base columns repeat across each concrete table per mapping strategy. There is no shared root table as in `JOINED`.
 
-### 23.2. Polymorphic root query
+### 23.2. Polymorphic Root Queries
 
-Provider có thể tạo SQL UNION/UNION ALL để trả nhiều subtypes. Test `from PaymentTablePerClass` và kết quả concrete types.
+The provider may emit SQL `UNION`/`UNION ALL` to return multiple subtypes. Test `from PaymentTablePerClass` and verify returned concrete types.
 
-### 23.3. ID uniqueness xuyên hierarchy
+### 23.3. Hierarchy-Wide ID Uniqueness
 
-Nếu query hoặc association sử dụng root identity, generated IDs cần không xung đột giữa subtype tables. Một sequence dùng chung là lựa chọn có thể phù hợp; nhiều `IDENTITY` counters cục bộ có thể tạo trùng IDs hoặc không được provider hỗ trợ trong strategy này.
+If queries or associations use root identity, generated IDs must not collide across subtype tables. A shared sequence is often suitable; independent per-table `IDENTITY` counters can collide or be unsupported by providers under this strategy.
 
-### 23.4. Performance test nếu cần
+### 23.4. Performance Testing When Needed
 
-Khi số subclasses lớn, polymorphic queries có thể tốn hơn một table scan/join khác. Không suy rằng TABLE_PER_CLASS luôn chậm hoặc nhanh; đo workload với data distribution thực.
+With many subclasses, polymorphic queries may be costlier than other table scans/joins. Never assume `TABLE_PER_CLASS` is always slow or fast; measure workloads with realistic data distributions.
 
-### 23.5. Chú ý database dialect
+### 23.5. Mind Database Dialects
 
-Một vài providers/dialects có hạn chế ở TABLE_PER_CLASS unions, generators hoặc relationships. Integration test trên production-like DB là cần thiết.
+Some providers/dialects restrict `TABLE_PER_CLASS` unions, generators, or relationships. Integration tests on a production-like DB are essential.
 
 ---
 
-## 24. Bảng test matrix ba inheritance strategies
+## 24. Test Matrix for Three Inheritance Strategies
 
 | Case | SINGLE_TABLE | JOINED | TABLE_PER_CLASS |
 |---|---|---|---|
-| Persist subtype và reload qua root | Bắt buộc | Bắt buộc | Bắt buộc |
-| Query base root trả mọi subtype | Bắt buộc | Bắt buộc | Bắt buộc |
-| Query subtype chỉ trả đúng type | Có | Có | Có |
-| `TYPE`/`TREAT` | Có | Có | Có, theo provider support |
-| Discriminator column | Trọng tâm | Tùy strategy/provider | Không mặc định cùng kiểu |
-| PK/FK giữa root và subtype tables | Không có | Trọng tâm | Không có root FK cùng kiểu |
-| Subclass-only columns | Nullable trong chung table | Ở subtype table | Ở concrete table |
-| ID uniqueness toàn hierarchy | Một PK table | Root PK | Cần chú ý generator |
-| Query plan đa hình | Filter một table | Joins | Unions |
-| Rollback khi subtype insert lỗi | Test transaction | Đặc biệt quan trọng | Test transaction |
+| Persist subtype & reload via root | Required | Required | Required |
+| Query base root returns all subtypes | Required | Required | Required |
+| Query subtype returns only that type | Yes | Yes | Yes |
+| `TYPE`/`TREAT` | Yes | Yes | Yes, per provider support |
+| Discriminator column | Core focus | Strategy/provider dependent | Not the same pattern |
+| PK/FK between root & subtype tables | None | Core focus | No root FK |
+| Subclass-only columns | Nullable in shared table | In subtype table | In concrete table |
+| Hierarchy-wide ID uniqueness | Single PK table | Root PK | Watch generator |
+| Polymorphic query plan | Single-table filter | Joins | Unions |
+| Rollback on subtype insert failure | Transaction test | Especially critical | Transaction test |
 
-### 24.1. Đừng đổi strategy chỉ vì một test chậm
+### 24.1. Do Not Switch Strategies Just Because One Test Is Slow
 
-Inheritance strategy ảnh hưởng migrations, schema, query plans, constraints, association targets và lifecycle. Cần đánh giá kiến trúc + dữ liệu thực.
+Inheritance strategy impacts migrations, schemas, query plans, constraints, association targets, and lifecycles. Evaluate architecture alongside real data.
 
-### 24.2. Một shared test contract có thể chạy theo nhiều mapping
+### 24.2. Shared Test Contracts Across Mappings
 
-Có thể xây abstract test utilities cho: “persist subtype A/B → clear → root query → đúng count/type”. Nhưng setup/entity classes khác nhau vẫn cần mappings tương ứng.
+You can build abstract test utilities for "persist subtype A/B → clear → root query → right count/types," while keeping distinct entity setups and mappings per strategy.
 
 ---
 
-## 25. @MappedSuperclass không phải polymorphic entity
+## 25. @MappedSuperclass Is Not a Polymorphic Entity
 
-Ví dụ:
+Example:
 
 ```java
 @MappedSuperclass
@@ -1397,81 +1397,81 @@ public class PurchaseOrder extends AuditedRecord {
 }
 ```
 
-### 25.1. Assertions cần có
+### 25.1. Required Assertions
 
-- Fields `createdAt`/`createdBy` tồn tại ở bảng `purchase_order`.
-- Persist/read PurchaseOrder lấy đúng inherited attributes.
-- Query `from PurchaseOrder` hoạt động.
-- Không mong `from AuditedRecord` hoạt động như một entity root query.
+- `createdAt`/`createdBy` columns exist on `purchase_order`.
+- Persisting/reading `PurchaseOrder` populates inherited attributes properly.
+- `from PurchaseOrder` queries work.
+- Do not expect `from AuditedRecord` to work as an entity root query.
 
-### 25.2. Mapped superclass không có table riêng
+### 25.2. Mapped Superclass Has No Separate Table
 
-Không tạo DDL table `audited_record` chỉ vì class có `@MappedSuperclass`.
+Do not create an `audited_record` DDL table solely because a class carries `@MappedSuperclass`.
 
-### 25.3. Unit tests có thể kiểm tra inherited domain methods
+### 25.3. Unit Tests Can Verify Inherited Domain Methods
 
-Nhưng persistence mapping vẫn cần integration test, đặc biệt khi subclasses override columns hoặc access type.
+Yet persistence mappings still need integration tests, especially if subclasses override columns or access types.
 
-### 25.4. Không nhầm với Java-only base class
+### 25.4. Do Not Confuse with Plain Java Base Classes
 
-Một Java superclass không annotated có thể có fields, nhưng JPA mapping rules của inherited fields khác; không giả định nó giống `@MappedSuperclass`.
-
----
-
-## 26. Kế thừa và AccessType
-
-Với JPA, đặt `@Id` trên field thường xác định **field access** trong hierarchy nếu không override; đặt trên getter thường là **property access**.
-
-### 26.1. Lỗi thường gặp
-
-Base entity dùng field access, subclass đặt một annotation lên getter và mong nó có hiệu lực. Mapping có thể bị bỏ qua hoặc bất nhất nếu không dùng `@Access` có chủ đích.
-
-### 26.2. Test bootstrap + database column
-
-Đừng chỉ kiểm tra getter sau persist, vì getter có thể trả Java field dù column chưa được map. Flush/clear/reload và inspect schema/SQL.
-
-### 26.3. Override inherited field
-
-`@AttributeOverride` có thể được dùng trong những cấu hình thích hợp để đổi column mapping của inherited basic attribute. Test class-specific column và schema correctness.
-
-### 26.4. Hạn chế reflection-based tests
-
-Chỉ đọc annotations không chứng minh provider áp metadata thế nào khi kế thừa/mapped superclass/XML override. Runtime persistence test đáng tin hơn.
+An unannotated Java superclass may declare fields, yet JPA mapping rules for inherited fields differ; never assume it behaves like `@MappedSuperclass`.
 
 ---
 
-## 27. Kế thừa và optimistic locking
+## 26. Inheritance and AccessType
 
-Entity root `Payment` có `@Version`. Nếu một subtype được update:
+In JPA, placing `@Id` on a field normally establishes **field access** across the hierarchy unless overridden; placing it on a getter establishes **property access**.
 
-1. Load `CardPayment` version V.
-2. Transaction khác update cùng row/identity và commit.
-3. Transaction đầu cố update state cũ.
-4. Expected optimistic conflict theo JPA/provider semantics.
+### 26.1. Common Mistake
 
-### 27.1. Version nằm ở đâu?
+Base entity uses field access, while a subclass puts an annotation on a getter expecting it to take effect. Mappings can be ignored or become inconsistent without explicit `@Access`.
 
-Với SINGLE_TABLE, row chung chứa version. Với JOINED, thường version ở root table nếu khai tại base. Test migration/SQL phải xác nhận version column và update paths.
+### 26.2. Test Bootstrap + Database Columns
 
-### 27.2. Không nghĩ subtype là transaction độc lập
+Never check only getters after persist, since a getter returns the Java field even if the column was never mapped. Flush/clear/reload and inspect schema/SQL.
 
-CardPayment và Payment base là một persistent entity identity. Update subtype field vẫn chịu version/concurrency policy của entity hierarchy.
+### 26.3. Overriding Inherited Fields
 
-### 27.3. Test failed update state
+`@AttributeOverride` can be used in appropriate setups to change column mappings of inherited basic attributes. Test class-specific columns and schema accuracy.
 
-Sau `OptimisticLockException`, rollback transaction và đọc lại bằng EntityManager mới; không dùng stale instance làm expected DB state.
+### 26.4. Limitations of Reflection-Based Tests
+
+Reading annotations via reflection does not prove how the provider resolves metadata across inheritance, mapped superclasses, or XML overrides. Runtime persistence tests are far more reliable.
 
 ---
 
-# Phần III — Đối tượng giá trị và @Embeddable
+## 27. Inheritance and Optimistic Locking
 
-## 28. Entity khác value object thế nào?
+Root entity `Payment` declares `@Version`. When a subtype is updated:
 
-Một **entity** có identity độc lập, có thể được tìm bằng `EntityManager.find` và được quản lý theo lifecycle.
+1. Load `CardPayment` at version V.
+2. Another transaction updates the same row/identity and commits.
+3. First transaction tries updating stale state.
+4. Expect optimistic conflict per JPA/provider semantics.
 
-Một **value object** thường được phân biệt theo giá trị các thuộc tính. Nó không có persistent identity độc lập và trong JPA có thể được mô hình bằng `@Embeddable`, `@Embedded` hoặc `@ElementCollection`.
+### 27.1. Where Does Version Live?
 
-Ví dụ `PostalAddress`:
+In `SINGLE_TABLE`, the shared row holds version. In `JOINED`, version typically resides on the root table when declared on the base. Migration/SQL tests must confirm version columns and update paths.
+
+### 27.2. Subtypes Are Not Independent Transactions
+
+`CardPayment` and base `Payment` share one persistent entity identity. Updating subtype fields still obeys the entity hierarchy's version/concurrency policy.
+
+### 27.3. Testing Post-Failure Update State
+
+After `OptimisticLockException`, roll back the transaction and reload via a fresh EntityManager; never treat the stale instance as expected DB state.
+
+---
+
+# Part III — Value Objects and @Embeddable
+
+## 28. How Entities Differ from Value Objects
+
+An **entity** has independent identity, can be loaded via `EntityManager.find`, and is managed by lifecycle rules.
+
+A **value object** is distinguished by its attribute values. It has no independent persistent identity and in JPA can be modeled using `@Embeddable`, `@Embedded`, or `@ElementCollection`.
+
+Example `PostalAddress`:
 
 ```text
 street   = "12 Main Road"
@@ -1479,23 +1479,23 @@ city     = "Da Nang"
 postCode = "550000"
 ```
 
-Hai PostalAddress objects có cùng ba thuộc tính có thể được coi bằng nhau theo domain equality dù `a != b`.
+Two `PostalAddress` objects with identical attribute values are equal by domain equality even when `a != b`.
 
-### 28.1. Value object thường bất biến về mặt API
+### 28.1. Value Objects Are Typically API-Immutable
 
-Thay địa chỉ thường nên tạo `new PostalAddress(...)` và gán vào owner, thay vì sửa từng field nội bộ của value object đã được dùng ở nhiều nơi.
+To change an address, create a `new PostalAddress(...)` and assign it to the owner instead of mutating internal fields on a value object shared across references.
 
-### 28.2. @Embeddable vẫn có JPA requirements
+### 28.2. @Embeddable Still Has JPA Requirements
 
-Provider cần tạo/hydrate instances qua constructor/access mapping theo spec và version. Đừng giả định mọi Java record/final class đều portable embeddable trên mọi JPA provider.
+Providers must instantiate/hydrate instances via constructors and access mappings per spec and version. Do not assume every Java `record` or `final` class is a portable embeddable across all JPA providers.
 
-### 28.3. Không phải mọi value object đều dùng @Embeddable
+### 28.3. Not Every Value Object Uses @Embeddable
 
-Một value type có thể được lưu một cột qua `AttributeConverter`, ví dụ `EmailAddress` → VARCHAR. Một value collection có thể dùng `@ElementCollection`.
+A single-column value type can use `AttributeConverter` (e.g., `EmailAddress` → `VARCHAR`). A collection of values can use `@ElementCollection`.
 
 ---
 
-## 29. Mô hình @Embeddable PostalAddress
+## 29. @Embeddable PostalAddress Model
 
 ```java
 package com.example.customer;
@@ -1557,7 +1557,7 @@ public class PostalAddress {
 }
 ```
 
-### 29.1. Value equality
+### 29.1. Value Equality
 
 ```java
 assertEquals(
@@ -1566,19 +1566,19 @@ assertEquals(
 );
 ```
 
-### 29.2. Validation ở constructor
+### 29.2. Validation in Constructors
 
-Unit test kiểm tra null/blank. Nhưng JPA cần no-arg constructor và có thể hydrate fields trực tiếp nên **constructor validation không thay database/Bean Validation constraints** trong mọi đường đi.
+Unit tests verify null/blank checks. However, JPA requires a no-arg constructor and can hydrate fields directly, so **constructor validation does not replace database or Bean Validation constraints** on every path.
 
-### 29.3. Tính bất biến ở cấp API
+### 29.3. API-Level Immutability
 
-Không có setters. Trong JPA mapping field access, provider vẫn có thể gán fields khi đọc. Đừng tự kết luận entity đã deep immutable nếu bên trong chứa mutable collections.
+There are no setters. Under JPA field access, the provider still sets fields during reads. Never conclude an entity is deeply immutable if it holds mutable collections internally.
 
 ---
 
-## 30. Hai @Embedded cùng kiểu cần @AttributeOverrides
+## 30. Two @Embedded Fields of the Same Type Need @AttributeOverrides
 
-Entity có billing và shipping addresses:
+An entity with billing and shipping addresses:
 
 ```java
 @Entity
@@ -1657,7 +1657,7 @@ public class CustomerProfile {
 }
 ```
 
-### 30.1. Expected columns
+### 30.1. Expected Columns
 
 ```text
 customer_profile
@@ -1672,17 +1672,17 @@ customer_profile
   version
 ```
 
-### 30.2. Failure mode khi thiếu overrides
+### 30.2. Failure Mode When Overrides Are Missing
 
-Provider có thể báo repeated column mappings, hoặc metadata/implicit naming strategy cho ra một kết quả khác mong đợi. Không dựa vào naming strategy tự xử lý mọi cặp embedded cùng kiểu.
+The provider may report repeated column mappings, or metadata / implicit naming strategies may produce unexpected column names. Do not rely on naming strategies to disambiguate pairs of same-type embeddables automatically.
 
-### 30.3. Test đọc riêng từng group
+### 30.3. Test Reading Each Group Distinctly
 
-Nếu billing và shipping có giá trị giống nhau, một mapping nhầm cột vẫn có thể lọt test. **Dùng fixture khác biệt rõ cho từng address**.
+If billing and shipping hold identical values, swapped column mappings can sneak past tests. **Use clearly distinct fixtures for each address**.
 
 ---
 
-## 31. Test embedded round-trip
+## 31. Testing Embedded Round-Trip
 
 ```java
 @Test
@@ -1721,50 +1721,50 @@ void twoEmbeddedAddressesUseDifferentColumns() {
 }
 ```
 
-### 31.1. Vì sao phải clear?
+### 31.1. Why Clear?
 
-Không clear, `em.find` có thể lấy cùng object từ persistence context, không chứng minh billing/shipping mappings xuống columns khác nhau.
+Without `clear`, `em.find` can return the exact same object from the persistence context without proving billing and shipping mapped to separate columns.
 
-### 31.2. Nếu cần kiểm tra tên cột chính xác
+### 31.2. Verifying Exact Column Names
 
-Dùng metadata inspection hoặc native SQL read cho `billing_street` và `shipping_street`, đồng thời giữ integration test JPA để kiểm tra round-trip.
+Use metadata inspection or native SQL reads on `billing_street` and `shipping_street`, alongside the JPA integration test verifying round-trip.
 
-### 31.3. Test empty/null address
+### 31.3. Testing Empty/Null Addresses
 
-Nếu shipping optional, test `shippingAddress == null`; xem behavior null composite columns trên target provider/database, đặc biệt khi một số columns null còn số khác non-null.
+If shipping is optional, test `shippingAddress == null`; check composite null-column behavior on your target provider/database, particularly when some columns are null and others non-null.
 
 ---
 
-## 32. Embedded null semantics và partial null columns
+## 32. Embedded Null Semantics and Partial Null Columns
 
-JPA embeddable thường không có independent identity. Một nhóm embedded columns tất cả NULL có thể được provider materialize thành `null` hoặc một object có null fields tùy mapping, provider/settings và version.
+JPA embeddables normally lack independent identity. A group of embedded columns all set to `NULL` may materialize as `null` or as an object with null fields depending on mapping, provider settings, and version.
 
-### 32.1. Không giả định tuyệt đối một representation
+### 32.1. Never Assume a Single Universal Representation
 
-Nếu domain coi “không có địa chỉ” là `null`, cần integration test behavior trên target provider. Với partial fields null, cũng phải xác định domain interpretation.
+If the domain treats "no address" as `null`, integration-test that behavior on the target provider. For partially null fields, define domain interpretation explicitly as well.
 
-### 32.2. @AttributeOverride nullable settings
+### 32.2. @AttributeOverride Nullable Settings
 
-Nếu embedded optional, không khai `nullable=false` cho toàn bộ embedded columns mà không có cách xử lý null owner state. Schema constraint phải khớp domain.
+If an embedded object is optional, do not set `nullable=false` on every embedded column unless owner state handles null prevention. Schema constraints must match the domain.
 
-### 32.3. Dùng explicit presence field nếu cần
+### 32.3. Use an Explicit Presence Field If Needed
 
-Khi có sự khác biệt nghiệp vụ giữa “không có address” và “address object với fields thiếu”, có thể cần một cột trạng thái hoặc quy ước rõ thay vì dựa vào provider null inference.
+When business rules distinguish "no address" from "address object with missing fields," add a status column or explicit convention instead of relying on provider null inference.
 
-### 32.4. Test read và write null
+### 32.4. Testing Null Reads and Writes
 
-- Persist profile với shipping=null.
-- Flush/clear/read lại.
-- Chuyển shipping từ null sang non-null.
+- Persist profile with `shipping = null`.
+- Flush/clear/reload.
+- Transition `shipping` from null to non-null.
 - Flush/clear/read.
-- Chuyển ngược sang null và xác minh columns.
-- Kiểm tra rằng business validation/schema cho phép đúng các trạng thái này.
+- Transition back to null and verify columns.
+- Verify business validation and schemas allow these transitions properly.
 
 ---
 
-## 33. Test thay thế value object và dirty checking
+## 33. Testing Value Object Replacement and Dirty Checking
 
-Thay shipping address:
+Replacing shipping address:
 
 ```java
 CustomerProfile profile =
@@ -1787,27 +1787,27 @@ assertEquals(
 );
 ```
 
-### 33.1. Replacement rõ nghĩa hơn mutation nội bộ
+### 33.1. Replacement Is Clearer Than Internal Mutation
 
-Thay object value thường dễ hiểu và dễ kiểm thử. Nếu một mutable embeddable thay field trực tiếp, dirty checking behavior có thể phụ thuộc enhancement/provider/mapping; cần test cụ thể.
+Replacing the value object is straightforward and easy to test. If a mutable embeddable mutates fields directly, dirty checking behavior can vary by bytecode enhancement, provider, and mapping; test explicitly.
 
-### 33.2. Không đòi một SQL UPDATE cho mỗi field
+### 33.2. Do Not Demand One SQL UPDATE per Field
 
-Provider có thể update nhiều columns của owner dù chỉ một embedded field thay đổi. Hãy test **kết quả persisted đúng**, rồi đo SQL shape riêng nếu performance quan trọng.
+Providers may update multiple owner columns even when only one embedded field changes. Test **persisted correctness** first, then inspect SQL shapes separately if performance matters.
 
 ### 33.3. Versioning
 
-Nếu owner có `@Version`, update embedded state thường là update của owner. Test version/concurrency behavior nếu API dựa vào optimistic locking, không chỉ so sánh value.
+If the owner has `@Version`, updating embedded state normally counts as an update to the owner. Test version/concurrency behavior when APIs rely on optimistic locking, not just value comparisons.
 
-### 33.4. Không thay đổi value object chỉ vì muốn giữ identity
+### 33.4. Do Not Mutate Value Objects to Preserve Identity
 
-`PostalAddress` không có independent ID. “Đổi address” về mặt domain không giống reassign primary key.
+`PostalAddress` has no independent ID. Domain "changing address" is not equivalent to reassigning a primary key.
 
 ---
 
 ## 34. Nested @Embeddable
 
-Có thể có:
+You can structure:
 
 ```text
 ContactInfo (@Embeddable)
@@ -1831,29 +1831,29 @@ public class ContactInfo {
 }
 ```
 
-Owner có thể override nested column path qua `@AttributeOverride` theo attribute naming/path rules, chẳng hạn `"contact.primaryAddress.city"` tùy vị trí của embedded attributes.
+The owner can override nested column paths via `@AttributeOverride` following attribute path rules, such as `"contact.primaryAddress.city"` depending on embedded attribute placement.
 
-### 34.1. Test nested path cẩn thận
+### 34.1. Test Nested Paths Carefully
 
-- Mapping bootstrap thành công.
+- Mapping bootstraps cleanly.
 - Persist/flush/clear/reload nested fields.
-- Tên columns thật khớp migration.
-- Không duplicate columns khi owner có hai ContactInfo objects.
-- Null propagation được định nghĩa.
+- Actual column names match migrations.
+- No duplicate columns when an owner holds two `ContactInfo` fields.
+- Null propagation behavior is defined.
 
-### 34.2. Mapping path phải khớp Java attribute names
+### 34.2. Mapping Paths Must Match Java Attribute Names
 
-`postalCode` là Java field; `postal_code` là SQL column. `@AttributeOverride(name = "...")` dùng attribute path đúng theo JPA mapping, không tự dùng SQL column name.
+`postalCode` is the Java field; `postal_code` is the SQL column. `@AttributeOverride(name = "...")` uses JPA attribute paths, never SQL column names.
 
-### 34.3. Tránh object graph quá sâu trong value object
+### 34.3. Avoid Overly Deep Object Graphs Inside Value Objects
 
-Một embeddable quá nhiều nested fields làm SQL rows rộng, khó validate và khó đổi schema. Test correctness và xem xét model boundaries.
+Deeply nested embeddables produce wide SQL rows that are hard to validate and evolve. Test correctness and review model boundaries.
 
 ---
 
-## 35. @ElementCollection: tập đối tượng giá trị
+## 35. @ElementCollection: Collections of Value Objects
 
-Một Profile có nhiều contact methods; mỗi phần tử không có entity ID độc lập.
+A Profile has multiple contact methods; each element lacks an independent entity ID.
 
 Value type:
 
@@ -1912,15 +1912,15 @@ Owner association:
 private Set<ContactMethod> contactMethods = new HashSet<>();
 ```
 
-### 35.1. Vì sao @ElementCollection?
+### 35.1. Why @ElementCollection?
 
-Các ContactMethod values được sở hữu bởi CustomerProfile, không có lifecycle độc lập như entity `ContactMethodEntity`.
+`ContactMethod` values are owned by `CustomerProfile` and lack an independent lifecycle like a `ContactMethodEntity`.
 
-### 35.2. Không cần em.persist(contactMethod)
+### 35.2. No Need for em.persist(contactMethod)
 
-ElementCollection được lưu qua owner. `ContactMethod` không là entity được `em.find(ContactMethod.class,...)`.
+`ElementCollection` is persisted through its owner. `ContactMethod` is not an entity lookupable via `em.find(ContactMethod.class, ...)`.
 
-### 35.3. Schema có collection table
+### 35.3. Schema Has a Collection Table
 
 ```text
 customer_contact_method
@@ -1929,15 +1929,15 @@ customer_contact_method
   contact_value
 ```
 
-Có thể có unique constraint hoặc index theo `(customer_id,kind,value)` nếu business/set semantics cần, nhưng JPA `Set` trong memory **không tự đảm bảo** DB unique constraint tồn tại.
+You can add a unique constraint or index on `(customer_id,kind,value)` if business/set semantics demand it, yet an in-memory JPA `Set` **does not guarantee** a DB unique constraint exists.
 
-### 35.4. Test equality quan trọng
+### 35.4. Testing Equality Is Critical
 
-Nếu Set elements equality/hashCode sai, duplicate contact values có thể lọt hoặc phần tử không xóa được sau thay đổi.
+If `Set` element `equals/hashCode` is broken, duplicate contact values can slip in or items may fail to delete after modifications.
 
 ---
 
-## 36. Test @ElementCollection persist và reload
+## 36. Testing @ElementCollection Persist and Reload
 
 ```java
 @Test
@@ -1967,25 +1967,25 @@ void persistsValueCollection() {
 }
 ```
 
-`profileFixture`, `addContact` và `getContactMethods` là helper/domain methods bổ sung trong class owner. Ví dụ nêu các assertions chính.
+`profileFixture`, `addContact`, and `getContactMethods` are helper/domain methods in the owner class. The example highlights the key assertions.
 
-### 36.1. Không kiểm tra thứ tự của Set
+### 36.1. Do Not Assert Set Ordering
 
-`Set` không bảo đảm iteration order; dùng `contains`/set equality thay vì `get(0)`.
+`Set` does not guarantee iteration order; use `contains` or set equality rather than `get(0)`.
 
-### 36.2. Nếu cần thứ tự
+### 36.2. When Ordering Is Needed
 
-Dùng `List` với semantics phù hợp và `@OrderColumn` hoặc `@OrderBy` theo use case. Test index/order storage và behavior chèn/xóa phần tử giữa danh sách.
+Use `List` with matching semantics and `@OrderColumn` or `@OrderBy` per use case. Test index/order storage as well as mid-list insertion and deletion.
 
-### 36.3. Tránh canary thật
+### 36.3. Avoid Real PII Canaries
 
-Contact values ví dụ là dữ liệu giả. Production tests không cần dùng email/phone người thật để xác minh mapping.
+Example contact values are synthetic data. Production tests never need real people's emails or phone numbers to verify mappings.
 
 ---
 
-## 37. Test thêm, xóa và thay thế @ElementCollection
+## 37. Testing @ElementCollection Add, Remove, and Replace
 
-Case cần bao phủ:
+Cases to cover:
 
 ```text
 Initial:
@@ -2004,27 +2004,27 @@ Delete owner:
   collection rows deleted according to mapping/DB FK strategy
 ```
 
-### 37.1. Test sau clear hoặc transaction mới
+### 37.1. Test After Clear or in a Fresh Transaction
 
-Một `Set.remove` trong memory có thể trả true nhưng chưa chứng minh SQL đã xóa đúng row. Flush/clear/read lại.
+`Set.remove` in memory returning `true` does not prove SQL deleted the right row. Flush, clear, and read back.
 
-### 37.2. Test duplicate value
+### 37.2. Test Duplicate Values
 
-Nếu Set equality coi hai values giống nhau, adding duplicate không làm Set size tăng. Nhưng DB constraint cho cùng bộ giá trị vẫn cần kiểm tra nếu external JDBC writers có thể ghi bảng.
+Even if `Set` equality prevents adding duplicates in memory, verify DB constraints for the tuple if external JDBC writers can insert into the table.
 
-### 37.3. Có thể phát nhiều DELETE/INSERT hơn mong đợi
+### 37.3. More DELETE/INSERTs Than Expected Can Fire
 
-Với embeddable collections, provider có thể chọn xóa và insert lại nhiều rows khi thay đổi; correctness test và performance test là hai việc khác nhau.
+For embeddable collections, providers may delete and re-insert multiple rows on updates; correctness tests and performance tests are separate concerns.
 
-### 37.4. Xóa owner
+### 37.4. Deleting the Owner
 
-Collection table thường phụ thuộc lifecycle owner, nhưng test xem DB rows còn lại sau delete + commit. FK/cascade semantics, orphan removal ở value collection và DDL thực phải phù hợp.
+Collection tables generally depend on the owner's lifecycle, yet verify DB rows disappear after delete + commit. FK/cascade semantics, value-collection cleanup, and actual DDL must align.
 
 ---
 
-## 38. @ElementCollection với composite owner key
+## 38. @ElementCollection with a Composite Owner Key
 
-Nếu chủ sở hữu `WarehouseStock` có `StockId(tenantId,sku)` và collection của value objects:
+If owner `WarehouseStock` has `StockId(tenantId,sku)` and a collection of value objects:
 
 ```java
 @ElementCollection
@@ -2045,27 +2045,27 @@ Nếu chủ sở hữu `WarehouseStock` có `StockId(tenantId,sku)` và collecti
 private Set<String> labels = new HashSet<>();
 ```
 
-### 38.1. Composite join columns phải đầy đủ
+### 38.1. Composite Join Columns Must Be Complete
 
-Nếu chỉ join theo `sku`, labels của các tenant có cùng SKU có thể bị trộn hoặc FK bị mapping sai.
+Joining solely on `sku` can mix labels across tenants sharing the same SKU or break FK mappings.
 
-### 38.2. Test two-tenant same-SKU
+### 38.2. Test Two-Tenant Same-SKU
 
-Seed Stock IDs `(shop-a,BOOK-JPA)` và `(shop-b,BOOK-JPA)`, mỗi stock có labels khác nhau. Reload và assert không cross-tenant leakage.
+Seed Stock IDs `(shop-a,BOOK-JPA)` and `(shop-b,BOOK-JPA)` with distinct labels. Reload and assert zero cross-tenant leakage.
 
-### 38.3. Index/FK constraints
+### 38.3. Index/FK Constraints
 
-Collection table cần composite FK columns đúng, có thể có index `(tenant_id,sku)`. Test migrations và database catalog khi schema correctness quan trọng.
+The collection table needs exact composite FK columns and likely an index on `(tenant_id,sku)`. Test migrations and database catalogs when schema accuracy matters.
 
-### 38.4. Không nhầm @CollectionTable với @JoinTable entity association
+### 38.4. Do Not Confuse @CollectionTable with @JoinTable Entity Associations
 
-`@ElementCollection` lưu basic/embeddable values, khác `@ManyToMany` entity association.
+`@ElementCollection` stores basic/embeddable values, distinct from `@ManyToMany` entity associations.
 
 ---
 
-## 39. AttributeConverter cho value types một cột
+## 39. AttributeConverter for Single-Column Value Types
 
-Một email value object có thể dùng converter:
+An email value object can use a converter:
 
 ```java
 public final class EmailAddress {
@@ -2131,32 +2131,32 @@ Usage:
 private EmailAddress email;
 ```
 
-### 39.1. Test cả hai chiều conversion
+### 39.1. Test Both Conversion Directions
 
-- Java value -> normalized DB string.
-- DB string -> EmailAddress equality.
+- Java value → normalized DB string.
+- DB string → `EmailAddress` equality.
 - Null conversion policy.
 - Case/whitespace normalization.
-- Invalid stored values nếu hệ thống có legacy data.
-- Queries với converter-bound parameters theo JPA/provider.
+- Invalid stored values if legacy data exists.
+- Queries passing converter-bound parameters per JPA/provider.
 
-### 39.2. Converter không tự bảo đảm uniqueness
+### 39.2. Converters Do Not Guarantee Uniqueness
 
-Nếu business coi email normalized là unique, tạo database constraint thích hợp. Test race và collation theo database đích.
+If normalized emails must be unique in business rules, add a matching database constraint. Test races and collation against the target database.
 
-### 39.3. Không lạm dụng converter cho @Id
+### 39.3. Do Not Overuse Converters on @Id
 
-JPA có giới hạn và provider-specific behavior với ID/version/relationship attributes. Nếu cần converted identifier mapping, xác nhận chuẩn/phiên bản cụ thể; không mặc định `AttributeConverter` hoạt động như basic field ở mọi loại khóa.
+JPA imposes limitations and provider-specific rules on ID, version, and relationship attributes. If a converted identifier mapping is needed, verify spec/version rules rather than assuming `AttributeConverter` works identically to basic fields on every key type.
 
-### 39.4. Converter không phải crypto
+### 39.4. Converters Are Not Encryption
 
-Có thể dùng converter cho encryption khi được thiết kế đúng, nhưng một ví dụ normalize email không mã hóa và không tự bảo vệ logging.
+Converters can implement encryption if architected properly, yet a normalizing email converter neither encrypts nor protects logs.
 
 ---
 
-## 40. Test converter bằng database thật
+## 40. Testing Converters Against a Real Database
 
-Một test có thể:
+A test can run:
 
 ```java
 @Test
@@ -2182,9 +2182,9 @@ void emailValueRoundTripsThroughConverter() {
 }
 ```
 
-`CustomerEmailEntity` là entity fixture chứa field `EmailAddress` ở phần trước.
+`CustomerEmailEntity` is a fixture entity holding the `EmailAddress` field from the prior section.
 
-### 40.1. Đọc raw DB column để xác minh converter
+### 40.1. Read Raw DB Columns to Verify the Converter
 
 ```java
 String dbEmail = (String) em.createNativeQuery(
@@ -2196,17 +2196,17 @@ String dbEmail = (String) em.createNativeQuery(
 assertEquals("demo@example.invalid", dbEmail);
 ```
 
-Tên table/column phải khớp fixture mapping. Assertion raw SQL giúp phát hiện code chỉ đang trả cached object mà chưa chứng minh conversion đúng.
+Table/column names must match the fixture mapping. Raw SQL assertions catch tests that only return cached objects without verifying conversion.
 
-### 40.2. Test null/invalid DB data
+### 40.2. Test Null and Invalid DB Data
 
-Nếu `email` nullable ở một entity khác, converter phải có null semantics rõ. Với dữ liệu legacy invalid, policy có thể là reject/normalize/migration trước, không tự cho converter silently sửa và ghi data.
+If `email` is nullable on another entity, the converter needs explicit null semantics. For invalid legacy data, policies should reject, normalize, or migrate upfront rather than having converters silently rewrite and save data.
 
 ---
 
-## 41. Value-object equality và monetary amounts
+## 41. Value-Object Equality and Monetary Amounts
 
-Một object `Money(amount,currency)` là tình huống điển hình:
+`Money(amount,currency)` is a classic example:
 
 ```java
 @Embeddable
@@ -2228,38 +2228,38 @@ public class Money {
     public BigDecimal getAmount() { return amount; }
     public String getCurrency() { return currency; }
 
-    // equals/hashCode theo business numeric semantics
-    // do domain định nghĩa, không nhất thiết BigDecimal.equals.
+    // equals/hashCode follow business numeric semantics
+    // defined by domain, not necessarily BigDecimal.equals.
 }
 ```
 
-### 41.1. BigDecimal equals và scale
+### 41.1. BigDecimal equals vs. Scale
 
-`new BigDecimal("10.0").equals(new BigDecimal("10.00"))` là `false`, nhưng `compareTo(...) == 0`. Nếu domain muốn hai values bằng nhau về số học, implement equality/normalization nhất quán và test hashCode tương ứng.
+`new BigDecimal("10.0").equals(new BigDecimal("10.00"))` is `false`, whereas `compareTo(...) == 0`. If the domain considers both numerically equal, implement consistent equality/normalization and test `hashCode` accordingly.
 
-### 41.2. Currency code cần chuẩn hóa
+### 41.2. Currency Codes Need Normalization
 
-`USD` và `usd` có được coi bằng nhau không? Normalize/validate sớm, đừng để DB collation quyết định ngầm.
+Should `USD` and `usd` count as equal? Normalize/validate early instead of letting DB collation decide implicitly.
 
-### 41.3. Currency precision
+### 41.3. Currency Precision
 
-Một phép test được đọc qua cột DECIMAL(18,2) có thể round/scale values theo DB/provider. Test values 10.00, 10.01, boundary precision và policy xử lý nhiều chữ số thập phân.
+Tests reading via a `DECIMAL(18,2)` column may observe DB/provider rounding or scaling. Test `10.00`, `10.01`, precision boundaries, and policies for extra decimal digits.
 
-### 41.4. Null invariants
+### 41.4. Null Invariants
 
-Money thiếu currency thường không hợp lệ; test constructors, Bean Validation và schema NOT NULL tương ứng khi business yêu cầu.
+Money missing currency is usually invalid; test constructors, Bean Validation, and schema `NOT NULL` whenever business rules mandate it.
 
 ---
 
-## 42. Immutable value-object pattern và dirty checking
+## 42. Immutable Value-Object Pattern and Dirty Checking
 
-Thay vì:
+Instead of:
 
 ```java
 profile.getShippingAddress().setCity("Hue");
 ```
 
-nên có:
+prefer:
 
 ```java
 PostalAddress next = new PostalAddress(
@@ -2270,59 +2270,59 @@ PostalAddress next = new PostalAddress(
 profile.changeShippingAddress(next);
 ```
 
-### 42.1. Test replacement
+### 42.1. Testing Replacement
 
-Flush/clear/read lại và assert `city="Hue"`.
+Flush, clear, reload, and assert `city="Hue"`.
 
-### 42.2. Nếu vẫn dùng mutable embeddable
+### 42.2. When Still Using Mutable Embeddables
 
-Viết test riêng xem provider phát hiện thay đổi; bytecode enhancement và access type có thể thay behavior. Đừng dựa vào mutation mà chưa kiểm tra.
+Write explicit tests confirming the provider detects mutations; bytecode enhancement and access types can alter behavior. Never assume mutation detection without testing it.
 
-### 42.3. Không dùng Java record làm @Embeddable portable mặc định
+### 42.3. Do Not Assume Java Records Are Portable @Embeddables by Default
 
-Một số hiện đại provider/JPA versions có hỗ trợ record embeddables hoặc cơ chế constructor binding đặc thù, nhưng không giả định mọi runtime đều hỗ trợ đầy đủ no-arg/field initialization theo cùng cách. Với portability, class embeddable thông thường là phương án an toàn hơn.
+Some modern providers/JPA versions support record embeddables or specialized constructor binding, yet do not assume every runtime handles missing no-arg constructors / field hydration identically. For portability, standard embeddable classes remain safer.
 
-### 42.4. Không gửi value object qua JSON tự động nếu chứa fields nội bộ
+### 42.4. Do Not Auto-Serialize Value Objects to JSON When Holding Internal Fields
 
-Value object có equality đúng vẫn có thể chứa PII; response DTO phải chọn fields theo quyền.
+A value object with sound equality can still hold PII; response DTOs should select fields per authorization rules.
 
 ---
 
-# Phần IV — Hạ tầng kiểm thử
+# Part IV — Test Infrastructure
 
-## 43. Test trên H2 và test trên database mục tiêu
+## 43. Testing on H2 vs. the Target Database
 
-H2 rất tiện cho fast tests, nhưng có thể khác database production ở:
+H2 is great for fast tests, yet can differ from production databases in:
 
-- Composite PK column collation/case sensitivity.
-- FK, constraints, deferred constraints.
+- Composite PK column collation / case sensitivity.
+- FKs, constraints, and deferred constraints.
 - Sequence and identity generation.
-- JOINED/TABLE_PER_CLASS polymorphic SQL.
-- DISTINCT/UNION query plans.
-- JSON/UUID/ENUM/DATE/TIMESTAMP mapping.
+- `JOINED`/`TABLE_PER_CLASS` polymorphic SQL.
+- `DISTINCT`/`UNION` query plans.
+- JSON/UUID/ENUM/DATE/TIMESTAMP mappings.
 - Locking/isolation/concurrent writes.
 - Composite index uniqueness behavior.
 
-### 43.1. Phân tầng hợp lý
+### 43.1. Logical Layering
 
-- Unit tests: không cần database.
-- Fast JPA mapping tests: có thể dùng embedded DB khi compatibility có ích.
-- Integration correctness trên provider/dialect đích: Testcontainers/target DB.
-- Concurrency/schema/performance tests: database gần môi trường triển khai nhất có thể.
+- Unit tests: no database.
+- Fast JPA mapping tests: embedded DBs may work where compatibility helps.
+- Target provider/dialect integration correctness: Testcontainers / target DB.
+- Concurrency/schema/performance tests: database matching deployment as closely as possible.
 
-### 43.2. Đừng kết luận từ H2 rằng PostgreSQL schema chuẩn
+### 43.2. Never Conclude PostgreSQL Schemas Are Valid Based on H2
 
-H2 compatibility mode chỉ cố tương thích một phần syntax/behavior. Nó không dùng PostgreSQL planner và collation rules thật.
+H2 compatibility mode only approximates syntax/behavior partially. It does not execute PostgreSQL's planner or collation rules.
 
-### 43.3. Đừng đổi database production chỉ để test dễ hơn
+### 43.3. Never Switch Production Databases Just to Simplify Testing
 
-Môi trường test nên điều chỉnh để mô phỏng production, không phải làm sai lựa chọn architecture.
+Test environments should adapt to simulate production, not compromise architectural choices.
 
 ---
 
-## 44. Testcontainers + Spring Data JPA mẫu
+## 44. Sample Testcontainers + Spring Data JPA
 
-Ví dụ dành cho ứng dụng Spring Boot/JUnit 5 với PostgreSQL:
+Example for Spring Boot / JUnit 5 with PostgreSQL:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -2359,39 +2359,39 @@ class StockMappingIntegrationTest {
 }
 ```
 
-### 44.1. Image version chỉ minh họa
+### 44.1. Image Version Is Illustrative
 
-Thay `postgres:16` bằng engine/version tương ứng target environment. Có thể pin digest/minor version theo nhu cầu reproducibility.
+Replace `postgres:16` with the engine/version matching your target environment. Pin minor versions or digests if reproducibility demands it.
 
-### 44.2. @DataJpaTest rollback mặc định
+### 44.2. @DataJpaTest Default Rollback
 
-Test methods thường được bọc trong test-managed transaction và rollback sau test; điều này giúp isolation nhưng không chứng minh commit durability.
+Test methods are typically wrapped in a test-managed transaction rolled back afterward; this aids isolation yet does not prove commit durability.
 
-### 44.3. Migrations phải giống thật
+### 44.3. Migrations Must Match Reality
 
-Nếu production dùng Flyway/Liquibase, test nên sử dụng migration scripts thật, không chỉ để Hibernate create-drop sinh schema với missing indexes/constraints.
+If production uses Flyway/Liquibase, tests should run real migration scripts rather than letting Hibernate `create-drop` build a schema missing indexes/constraints.
 
-### 44.4. Test profile không được auto-replace DB ngoài ý muốn
+### 44.4. Test Profiles Must Not Auto-Replace the DB Unintentionally
 
-Trong một số Spring Boot/test configurations, `@DataJpaTest` có thể thay datasource bằng embedded DB. Đảm bảo dynamic/Testcontainers datasource thật được dùng, hoặc cấu hình `@AutoConfigureTestDatabase(replace = NONE)` theo Spring Boot version/setup.
+In some Spring Boot/test setups, `@DataJpaTest` replaces the datasource with an embedded DB. Ensure the dynamic/Testcontainers datasource is actually used, or configure `@AutoConfigureTestDatabase(replace = NONE)` per your Spring Boot version/setup.
 
-### 44.5. Không cần chạy performance load ở mọi unit test
+### 44.5. Do Not Run Performance Loads in Every Unit Test
 
-Mapping correctness tests cần nhanh và lặp lại. Concurrency/large dataset test có thể là suite riêng.
+Mapping correctness tests must stay fast and repeatable. Concurrency/large-dataset tests belong in a dedicated suite.
 
 ---
 
-## 45. Gợi ý xây test fixture đúng cách
+## 45. Guidelines for Building Proper Test Fixtures
 
-Một fixture nguy hiểm là tạo cùng values cho mọi test:
+A risky fixture uses identical values across every test:
 
 ```java
 new StockId("tenant", "sku")
 ```
 
-Nếu tests chạy chung database, duplicate PK có thể làm test phụ thuộc thứ tự và fail ngẫu nhiên.
+If tests share a database, duplicate PKs cause order dependency and intermittent failures.
 
-### 45.1. Dùng deterministic unique keys per test
+### 45.1. Use Deterministic Unique Keys per Test
 
 ```text
 stock-embedded-basic -> shop-test-1 / SKU-A
@@ -2399,23 +2399,23 @@ stock-embedded-duplicate -> shop-test-2 / SKU-B
 stock-mapsid -> shop-test-3 / SKU-C
 ```
 
-### 45.2. Cân nhắc cleanup
+### 45.2. Consider Cleanup
 
-Dùng rollback test transactions, schema reset, isolated containers hoặc cleanup đúng FK dependency. Không làm `TRUNCATE CASCADE` trên shared database không thuộc test.
+Use transaction rollbacks, schema resets, isolated containers, or FK-ordered cleanup. Never run `TRUNCATE CASCADE` on a shared database not owned by the test.
 
-### 45.3. Không reuse EntityManager giữa threads
+### 45.3. Never Reuse an EntityManager Across Threads
 
-EntityManager không có contract thread-safe. Với test concurrency, mỗi thread/transaction có context riêng.
+`EntityManager` has no thread-safety contract. In concurrency tests, each thread/transaction gets its own context.
 
-### 45.4. Fixture builders có thể che mappings
+### 45.4. Fixture Builders Can Mask Mappings
 
-Nếu helper tự gọi `merge` hoặc `flush` bất ngờ, test dễ đoán sai state. Ghi rõ helper có persist/commit hay chỉ tạo transient object.
+If a helper unexpectedly calls `merge` or `flush`, tests can misread state. Clearly indicate whether a helper persists/commits or merely builds transient objects.
 
 ---
 
-## 46. Transaction boundaries trong test
+## 46. Transaction Boundaries in Tests
 
-Các dạng quan sát:
+Observation checkpoints:
 
 ```text
 Transient object
@@ -2441,31 +2441,31 @@ new EM/tx.find
   +-- verify committed data
 ```
 
-### 46.1. Test mapping nội bộ
+### 46.1. In-Transaction Mapping Tests
 
-`persist -> flush -> clear -> find` thường hiệu quả.
+`persist -> flush -> clear -> find` is generally effective.
 
-### 46.2. Test constraint ở commit
+### 46.2. Testing Constraints at Commit
 
-Một số DB supports deferred constraints; test phải bao gồm commit boundary nếu muốn khẳng định constraint check outcome.
+Some DBs support deferred constraints; tests must span the commit boundary to verify constraint outcomes.
 
-### 46.3. Test rollback
+### 46.3. Testing Rollback
 
-Nếu cố INSERT duplicate composite PK, rollback và tạo EM mới để xác nhận DB không còn partial writes.
+When attempting to INSERT a duplicate composite PK, roll back and open a fresh EM to verify the DB holds no partial writes.
 
-### 46.4. Test isolation
+### 46.4. Test Isolation
 
-Với concurrent updates/unique keys, dùng separate connections/transactions, barrier và assert state sau cả hai kết thúc.
+For concurrent updates/unique keys, use separate connections/transactions, barriers, and assert state after both finish.
 
-### 46.5. Spring self-invocation caveat
+### 46.5. Spring Self-Invocation Caveat
 
-Nếu test gọi method `@Transactional` qua `this.method()` trong cùng proxy-based bean, Spring advice có thể không áp dụng. Đừng đánh giá transaction semantics từ method calls không đi qua proxy.
+If a test invokes a `@Transactional` method via `this.method()` inside the same proxy-based bean, Spring advice may not apply. Never judge transaction semantics from calls that bypass the proxy.
 
 ---
 
-## 47. Test SQL vs test kết quả
+## 47. Testing SQL vs. Testing Outcomes
 
-Có hai loại assertions:
+Two categories of assertions:
 
 **Behavior assertions:**
 
@@ -2477,30 +2477,30 @@ assertEquals(expectedAddress, profile.getShippingAddress());
 
 **SQL/schema assertions:**
 
-- Table `warehouse_stock` có PK hai columns.
-- `stock_movement` có composite FK.
-- SINGLE_TABLE có discriminator.
-- JOINED lưu root + subtype rows.
-- ElementCollection có collection table, correct owner keys.
-- Converter cột email chứa normalized value.
+- Table `warehouse_stock` defines a two-column PK.
+- `stock_movement` defines a composite FK.
+- `SINGLE_TABLE` contains a discriminator.
+- `JOINED` stores root + subtype rows.
+- `ElementCollection` has a collection table with accurate owner keys.
+- Converter email column holds the normalized value.
 
-### 47.1. Không assert exact SQL alias string trừ khi cần
+### 47.1. Avoid Asserting Exact SQL Alias Strings Unless Required
 
-Hibernate versions có thể đổi aliases/format. Ưu tiên semantics hoặc SQL normalization khi kiểm tra performance.
+Hibernate versions change aliases and formatting. Favor semantics or SQL normalization when checking performance.
 
-### 47.2. Dùng native SQL test chỉ khi cần kiểm tra mapping vật lý
+### 47.2. Use Native SQL Tests Only When Verifying Physical Mappings
 
-Query vào system catalog hoặc raw columns là hữu ích cho schema tests; đừng lạm dụng raw SQL khiến test bị vendor-lock khi portability là mục tiêu.
+Querying system catalogs or raw columns is useful for schema tests; avoid overusing raw SQL and creating vendor lock-in when portability is a goal.
 
-### 47.3. Migrations là ground truth
+### 47.3. Migrations Are Ground Truth
 
-Annotation có thể đúng nhưng migration thiếu constraint; chỉ behavior test với Hibernate auto-DDL có thể bỏ sót mismatch production.
+Annotations can look right while migrations miss a constraint; behavior tests running solely on Hibernate auto-DDL will miss production mismatches.
 
 ---
 
-## 48. Test concurrency với composite key
+## 48. Testing Concurrency with Composite Keys
 
-Hai transactions cùng cố tạo:
+Two transactions attempt to create the same key simultaneously:
 
 ```text
 Transaction A:
@@ -2510,63 +2510,63 @@ Transaction B:
   INSERT stock(shop-a,BOOK-JPA,20)
 ```
 
-Một database có PK hợp lệ phải đảm bảo không thể commit hai rows với cùng tuple.
+A database with a valid PK must ensure two rows with the same tuple cannot commit.
 
-### 48.1. Không chỉ dùng repository.exists trước INSERT
+### 48.1. Do Not Rely Only on repository.exists Before INSERT
 
-Cả A và B có thể cùng đọc absent rồi cùng INSERT. DB PK là hàng rào cuối; test race window có thể dùng barrier.
+Both A and B can observe absent and both attempt INSERT. The DB PK is the final guardrail; tests can use a barrier to widen the race window.
 
-### 48.2. Expected outcome
+### 48.2. Expected Outcome
 
-Một request thành công, request khác nhận conflict hoặc failure phù hợp (tùy timing/isolation), và committed row count theo key bằng một.
+One request succeeds, the other receives an appropriate conflict or failure (per timing/isolation), and committed row count for the key equals one.
 
-### 48.3. Không giả định thread nào thắng
+### 48.3. Do Not Assume Which Thread Wins
 
-Scheduling/lock acquisition khác nhau theo môi trường. Assert invariant chứ không hard-code A luôn thành công.
+Scheduling and lock acquisition vary across environments. Assert the invariant rather than hardcoding that A always succeeds.
 
-### 48.4. Sau failed insert
+### 48.4. After a Failed Insert
 
-Rollback transaction thất bại; không dùng EM lỗi để query state.
+Roll back the failed transaction; never query state using the broken EM.
 
-### 48.5. Test tenant khác
+### 48.5. Test Different Tenants
 
-A tạo `(shop-a,BOOK-JPA)`, B tạo `(shop-b,BOOK-JPA)`; cả hai có thể thành công. Case này giúp phát hiện composite uniqueness sai scope.
+A creates `(shop-a,BOOK-JPA)`, B creates `(shop-b,BOOK-JPA)`; both must succeed. This catches composite uniqueness scoped incorrectly.
 
 ---
 
-## 49. Trường hợp @MapsId với transaction và cascading
+## 49. @MapsId with Transactions and Cascading
 
-Derived identity có thể phụ thuộc việc parent được persist trước, hoặc cascade persist được cấu hình đúng.
+Derived identity can depend on persisting the parent first or configuring cascade persist properly.
 
-### 49.1. Test parent new + child new
+### 49.1. New Parent + New Child Test
 
-- Tạo Stock mới.
-- Tạo Movement tham chiếu Stock.
-- Persist Stock rồi Movement, hoặc cascade theo domain.
+- Create new Stock.
+- Create Movement referencing Stock.
+- Persist Stock then Movement, or cascade per domain rules.
 - Flush/clear/reload.
-- Xác nhận PK/FK chính xác.
+- Verify exact PK/FK.
 
-### 49.2. Test parent existing
+### 49.2. Existing Parent Test
 
-- Persist Stock trong transaction trước.
-- Mở context mới.
-- Lấy managed Stock qua `find`/`getReference` theo requirements.
-- Persist Movement với ID đúng.
-- Không vô tình INSERT lại Stock.
+- Persist Stock in an earlier transaction.
+- Open a fresh context.
+- Obtain managed Stock via `find`/`getReference` per requirements.
+- Persist Movement with the matching ID.
+- Avoid accidentally re-INSERTing Stock.
 
-### 49.3. Test missing parent
+### 49.3. Missing Parent Test
 
-DB FK phải chặn Movement trỏ Stock không tồn tại, nếu schema có constraint. `getReference` không tự chứng minh target row tồn tại trước khi flush/access.
+The DB FK must block a Movement pointing to a nonexistent Stock when the schema defines the constraint. `getReference` does not verify target row existence prior to flush/access.
 
-### 49.4. Test parent deletion
+### 49.4. Parent Deletion Test
 
-Nếu Stock có Movements, policy có cho delete không? DB FK/cascade/removal semantics phải rõ. Không bật `CascadeType.REMOVE`/orphanRemoval tùy ý cho independent/shared entities.
+If a Stock has Movements, does policy allow deletion? DB FK/cascade/removal semantics must be clear. Never enable `CascadeType.REMOVE`/`orphanRemoval` arbitrarily on independent or shared entities.
 
 ---
 
-## 50. Kiểm thử value object liên quan optimistic locking
+## 50. Testing Value Objects with Optimistic Locking
 
-CustomerProfile có `@Version` và `shippingAddress` là embeddable.
+`CustomerProfile` has `@Version` and embeddable `shippingAddress`.
 
 Scenario:
 
@@ -2579,629 +2579,629 @@ Tx B changes billing address based on version=4,
      attempts flush/commit -> optimistic conflict
 ```
 
-### 50.1. Tại sao embedded update vẫn liên quan concurrency?
+### 50.1. Why Do Embedded Updates Still Affect Concurrency?
 
-Embedded columns thường là một phần row của owner entity. Hai transactions update hai groups fields có thể vẫn cùng owner version.
+Embedded columns reside in the owner entity's row. Two transactions updating two separate field groups still share the same owner version.
 
-### 50.2. Không tự merge detached state sau exception
+### 50.2. Do Not Blindly Merge Detached State After Exceptions
 
-Sau `OptimisticLockException`, rollback/reload/re-evaluate business merge. Không copy stale billing/shipping values đè dữ liệu mới.
+After `OptimisticLockException`, roll back, reload, and re-evaluate the business merge. Never overwrite newer data with stale billing/shipping values.
 
-### 50.3. Test mới EntityManager cho mỗi transaction
+### 50.3. Fresh EntityManager per Transaction
 
-Nếu cả A và B dùng cùng EM, không có hai independent snapshots và test không mô phỏng concurrency thật.
-
----
-
-## 51. Mối quan hệ giữa composite keys, inheritance và value objects
-
-Ba kỹ thuật có thể kết hợp nhưng làm mapping phức tạp hơn.
-
-Ví dụ:
-
-- `Payment` là root entity dùng inheritance.
-- Payment có `Money` embeddable.
-- `StockMovement` dùng composite key derived từ Stock.
-- Movement có `@ElementCollection` labels hoặc metadata values.
-
-### 51.1. Đừng cố bao phủ mọi giao điểm trong một test
-
-Một test quá lớn có thể fail vì rất nhiều nguyên nhân và khó chẩn đoán. Tạo tests nhỏ theo mapping, rồi một vài end-to-end tests cho tổ hợp thực tế.
-
-### 51.2. Test schema cho combined mappings
-
-Inheritance + embeddable columns cần xem column placement theo strategy; @Embedded trong subclass sẽ nằm ở bảng tương ứng (SINGLE_TABLE chung, JOINED subtype, TABLE_PER_CLASS concrete), tùy provider/mapping.
-
-### 51.3. Test query polymorphism với embedded fields
-
-Nếu embedded property nằm ở root, root query có thể select/filter nó. Nếu property chỉ ở subtype, dùng subtype query/TREAT theo support.
-
-### 51.4. Test migration evolution
-
-Thêm subclass, thêm field vào embeddable hoặc thêm thành phần composite key là schema migration lớn; cần backward compatibility và tests với dữ liệu cũ.
+If A and B share one EM, there are no two independent snapshots and the test fails to simulate real concurrency.
 
 ---
 
-# Phần V — Lỗi thường gặp và cách khắc phục
+## 51. Interplay Between Composite Keys, Inheritance, and Value Objects
 
-## 52. Những anti-pattern khi test khóa ghép
+These three techniques can combine, increasing mapping complexity.
 
-### 52.1. Chỉ assert ID object trong memory
+For example:
 
-`stock.getId().equals(expected)` sau constructor không chứng minh mapping.
+- `Payment` is a root entity using inheritance.
+- `Payment` embeds `Money`.
+- `StockMovement` uses a composite key derived from `Stock`.
+- `Movement` holds `@ElementCollection` labels or metadata values.
 
-### 52.2. @EmbeddedId thiếu equals/hashCode
+### 51.1. Do Not Try to Cover Every Intersection in One Test
 
-Entity có thể persist nhưng collection Java và identity comparisons sai, ảnh hưởng cả test fixtures.
+A bloated test fails for too many reasons and is painful to debug. Write small focused tests per mapping, plus a few end-to-end tests for real combinations.
 
-### 52.3. equals chỉ dùng một thành phần key
+### 51.2. Test Schemas for Combined Mappings
 
-Có thể trộn tenants cùng SKU.
+Inheritance + embeddable columns require verifying column placement per strategy; `@Embedded` inside a subclass lands in the matching table (shared in `SINGLE_TABLE`, subtype table in `JOINED`, concrete table in `TABLE_PER_CLASS`) depending on provider/mapping.
 
-### 52.4. ID object có setters và bị mutate sau persist
+### 51.3. Test Polymorphic Queries with Embedded Fields
 
-Identity map có thể bất nhất.
+If an embedded property sits on the root, root queries can select/filter on it. If it belongs only to a subtype, use a subtype query or `TREAT` where supported.
 
-### 52.5. @IdClass fields tên/kiểu không khớp entity @Id
+### 51.4. Test Migration Evolution
 
-Provider bootstrap có thể fail, hoặc behavior khác mong đợi.
-
-### 52.6. @MapsId trỏ attribute path không tồn tại
-
-Ví dụ `@MapsId("stockKey")` nhưng ID embeddable không có `stockKey`.
-
-### 52.7. Composite FK chỉ có một @JoinColumn
-
-Association có thể thiếu tenant và trỏ sai parent.
-
-### 52.8. Test duplicate trong cùng EM nhưng tưởng đang test DB PK
-
-Provider có thể chặn L1 identity collision trước SQL.
-
-### 52.9. Không rollback transaction sau flush failure
-
-Transaction có thể bị đánh dấu rollback-only hoặc aborted.
-
-### 52.10. Tin H2 collation giống production
-
-Case/Unicode equality và uniqueness có thể khác.
+Adding a subclass, adding a field to an embeddable, or altering composite key components are major schema migrations; verify backward compatibility and test against legacy data.
 
 ---
 
-## 53. Những anti-pattern khi test inheritance
+# Part V — Common Pitfalls and Fixes
 
-### 53.1. Chỉ query concrete subclass
+## 52. Anti-Patterns When Testing Composite Keys
 
-Không chứng minh root polymorphic query trả đúng subclasses.
+### 52.1. Asserting Only the In-Memory ID Object
 
-### 53.2. Không test discriminator value
+`stock.getId().equals(expected)` right after the constructor proves nothing about mapping.
 
-SINGLE_TABLE có thể đọc nhầm subtype nếu metadata/schema không nhất quán.
+### 52.2. @EmbeddedId Missing equals/hashCode
 
-### 53.3. Đặt subtype field NOT NULL trong SINGLE_TABLE một cách máy móc
+The entity may persist, yet Java collections and identity comparisons break—including test fixtures.
 
-Các subtype khác không có giá trị cột đó.
+### 52.3. equals Using Only One Key Component
 
-### 53.4. JOINED chỉ test row root
+Mixes tenants sharing the same SKU.
 
-Subtype table có thể không có record đúng.
+### 52.4. ID Object Exposing Setters Mutated After Persist
 
-### 53.5. TABLE_PER_CLASS dùng ID generators cục bộ không thống nhất
+Corrupts the identity map.
 
-Polymorphic root identity có thể bị xung đột.
+### 52.5. @IdClass Field Names/Types Mismatching Entity @Id
 
-### 53.6. Query @MappedSuperclass như entity
+Provider bootstrap fails or behaves unexpectedly.
 
-`@MappedSuperclass` không tự là JPA entity root.
+### 52.6. @MapsId Pointing to a Nonexistent Attribute Path
 
-### 53.7. Dùng Java class name như SQL discriminator không có mapping contract
+For example, `@MapsId("stockKey")` when the embeddable ID lacks `stockKey`.
 
-`@DiscriminatorValue` quyết định giá trị theo metadata, không suy đoán từ simple class name.
+### 52.7. Composite FK Using Only One @JoinColumn
 
-### 53.8. Chỉ test kết quả và bỏ qua query shape
+The association may drop tenant scoping and point to the wrong parent.
 
-Một JOINED/TABLE_PER_CLASS hierarchy lớn có thể đúng nhưng chậm; thêm performance tests khi cần.
+### 52.8. Testing Duplicates in One EM Thinking It Tests DB PK
 
-### 53.9. Thay inheritance strategy không đi cùng migrations
+The provider catches the L1 identity collision prior to SQL.
 
-Tests dùng auto-DDL có thể pass nhưng production schema fail.
+### 52.9. Failing to Roll Back After Flush Failure
 
----
+The transaction may be marked rollback-only or aborted.
 
-## 54. Những anti-pattern khi test value objects
+### 52.10. Assuming H2 Collation Matches Production
 
-### 54.1. Dùng hai embedded addresses cùng values
-
-Mapping nhầm cột có thể không bị phát hiện.
-
-### 54.2. Không @AttributeOverride cho hai @Embedded cùng kiểu
-
-Duplicate columns hoặc provider-specific naming bất ngờ.
-
-### 54.3. Nghĩ @Embeddable có entity identity độc lập
-
-Không thể `em.find(PostalAddress.class,id)` theo entity semantics.
-
-### 54.4. Thay đổi fields in-memory nhưng không flush/clear/reload
-
-Không biết dirty checking đã persist chưa.
-
-### 54.5. Giả định embedded null luôn materialize giống nhau
-
-Provider/dialect có thể khác; cần test contract thực.
-
-### 54.6. ElementCollection Set thiếu equality/hashCode
-
-Duplicate/removal behavior sai.
-
-### 54.7. Gọi persist trực tiếp cho element
-
-`@ElementCollection` elements không phải entities.
-
-### 54.8. Test List như có guaranteed order khi không mapping order
-
-Database không tự duy trì order.
-
-### 54.9. Tin AttributeConverter sẽ tự chạy trên mọi mapping
-
-ID/version/relationship/special mappings có giới hạn.
-
-### 54.10. Dùng BigDecimal.equals mà không cân nhắc scale
-
-Money 10.0 vs 10.00 có thể bị coi khác theo Java equality.
-
-### 54.11. Coi encryption/converter đồng nghĩa value object an toàn log
-
-Java object vẫn có thể chứa plaintext PII.
+Case/Unicode equality and uniqueness can differ.
 
 ---
 
-## 55. Mẫu test plan cho một module
+## 53. Anti-Patterns When Testing Inheritance
 
-| Test ID | Chủ đề | Setup chính | Assertion |
+### 53.1. Querying Only Concrete Subclasses
+
+Does not prove polymorphic root queries return the right subclasses.
+
+### 53.2. Ignoring Discriminator Values
+
+`SINGLE_TABLE` can hydrate the wrong subtype if metadata and schema drift.
+
+### 53.3. Mechanically Marking Subtype Fields NOT NULL in SINGLE_TABLE
+
+Other subtypes lack values for that column.
+
+### 53.4. Testing Only Root Rows in JOINED
+
+The subtype table may be missing matching records.
+
+### 53.5. TABLE_PER_CLASS Using Uncoordinated Local ID Generators
+
+Polymorphic root identities can collide across concrete tables.
+
+### 53.6. Querying @MappedSuperclass Like an Entity
+
+`@MappedSuperclass` is not a JPA entity root.
+
+### 53.7. Treating Java Class Name as the SQL Discriminator Without Mapping Contract
+
+`@DiscriminatorValue` dictates values per metadata, never inferred from simple class names.
+
+### 53.8. Testing Only Results While Ignoring Query Shapes
+
+Large `JOINED`/`TABLE_PER_CLASS` hierarchies may return right answers slowly; add performance tests when needed.
+
+### 53.9. Changing Inheritance Strategy Without Migrations
+
+Auto-DDL tests pass while production schemas fail.
+
+---
+
+## 54. Anti-Patterns When Testing Value Objects
+
+### 54.1. Using Identical Values for Two Embedded Addresses
+
+Swapped column mappings go undetected.
+
+### 54.2. Omitting @AttributeOverride on Two Same-Type @Embedded Fields
+
+Causes duplicate columns or unexpected provider-specific naming.
+
+### 54.3. Treating @Embeddable as Having Independent Entity Identity
+
+You cannot call `em.find(PostalAddress.class, id)` under entity semantics.
+
+### 54.4. Mutating Fields In-Memory Without Flush/Clear/Reload
+
+Does not verify whether dirty checking persisted changes.
+
+### 54.5. Assuming Embedded Nulls Always Materialize Identically
+
+Providers/dialects differ; test against the real contract.
+
+### 54.6. ElementCollection Set Missing equals/hashCode
+
+Breaks duplicate detection and removal.
+
+### 54.7. Calling persist Directly on Elements
+
+`@ElementCollection` elements are not entities.
+
+### 54.8. Treating Lists as Ordered Without Order Mapping
+
+Databases do not preserve list ordering on their own.
+
+### 54.9. Assuming AttributeConverter Runs Automatically on Every Mapping
+
+ID/version/relationship/special mappings have restrictions.
+
+### 54.10. Using BigDecimal.equals Without Considering Scale
+
+Money `10.0` vs. `10.00` compare unequal under Java equality.
+
+### 54.11. Treating Converter Encryption as Log-Safe Value Objects
+
+Java objects can still hold plaintext PII in memory.
+
+---
+
+## 55. Sample Module Test Plan
+
+| Test ID | Topic | Key setup | Assertion |
 |---|---|---|---|
-| CK-01 | StockId equality | Hai instances cùng tuple | equals/hashCode cùng |
-| CK-02 | StockId tenant boundary | Cùng SKU, tenant khác | không bằng nhau |
-| CK-03 | Embedded PK roundtrip | persist/flush/clear | find bằng StockId mới |
-| CK-04 | IDClass roundtrip | khác mapping | find bằng ID class |
-| CK-05 | DB PK uniqueness | TxA commit, TxB duplicate | chỉ một row commit |
-| CK-06 | Shared SKU across tenants | Hai tenant | cả hai hợp lệ |
-| CK-07 | @MapsId | Stock và Movement | ID portion = FK |
+| CK-01 | StockId equality | Two instances, same tuple | Equal & identical hashCode |
+| CK-02 | StockId tenant boundary | Same SKU, different tenant | Not equal |
+| CK-03 | Embedded PK roundtrip | persist/flush/clear | find with new StockId |
+| CK-04 | IDClass roundtrip | alternative mapping | find with ID class |
+| CK-05 | DB PK uniqueness | TxA commits, TxB duplicates | Only one row committed |
+| CK-06 | Shared SKU across tenants | Two tenants | Both valid |
+| CK-07 | @MapsId | Stock and Movement | ID portion = FK |
 | CK-08 | Composite FK | Missing parent | FK rejects |
-| CK-09 | Concurrent insert | 2 tx/EM | không double commit |
-| CK-10 | Query by key | JPQL nested ID paths | đúng rows |
-| IN-01 | SINGLE_TABLE | Persist 2 subtypes | discriminator/type/fields |
-| IN-02 | Polymorphic root | query Payment | cả hai subtype |
-| IN-03 | TYPE/TREAT | subtype predicate | đúng type |
-| IN-04 | JOINED | root + child tables | same PK, data đúng |
-| IN-05 | TABLE_PER_CLASS | concrete tables | polymorphic query đúng |
-| IN-06 | MappedSuperclass | inherited basic fields | đọc/ghi đúng |
-| IN-07 | Optimistic version | concurrent update | conflict/rollback |
-| VO-01 | Address equality | Hai address cùng fields | equals/hashCode |
-| VO-02 | Two embeddeds | Billing != shipping | cột không trộn |
-| VO-03 | Replace address | managed owner update | reload đúng |
-| VO-04 | Nullable embedded | null/non-null transitions | persisted contract |
-| VO-05 | Nested address | nested embeddable | path/column đúng |
-| VO-06 | ElementCollection add | owner+2 elements | 2 rows sau reload |
-| VO-07 | ElementCollection remove | delete one element | DB rows đúng |
-| VO-08 | ElementCollection composite owner | cùng SKU khác tenant | không cross-tenant |
+| CK-09 | Concurrent insert | 2 tx/EM | No double commit |
+| CK-10 | Query by key | JPQL nested ID paths | Expected rows |
+| IN-01 | SINGLE_TABLE | Persist 2 subtypes | Discriminator/type/fields |
+| IN-02 | Polymorphic root | Query Payment | Both subtypes |
+| IN-03 | TYPE/TREAT | Subtype predicate | Correct types |
+| IN-04 | JOINED | Root + child tables | Same PK, accurate data |
+| IN-05 | TABLE_PER_CLASS | Concrete tables | Polymorphic query right |
+| IN-06 | MappedSuperclass | Inherited basic fields | Read/write accurate |
+| IN-07 | Optimistic version | Concurrent update | Conflict/rollback |
+| VO-01 | Address equality | Two addresses, same fields | equals/hashCode |
+| VO-02 | Two embeddeds | Billing != shipping | Columns not mixed |
+| VO-03 | Replace address | Managed owner update | Reload accurate |
+| VO-04 | Nullable embedded | null/non-null transitions | Persisted contract |
+| VO-05 | Nested address | Nested embeddable | Right path/columns |
+| VO-06 | ElementCollection add | Owner + 2 elements | 2 rows on reload |
+| VO-07 | ElementCollection remove | Delete one element | DB rows accurate |
+| VO-08 | ElementCollection composite owner | Same SKU, different tenant | No cross-tenant leak |
 | VO-09 | Converter | EmailAddress normalization | DB + Java roundtrip |
-| VO-10 | Money numeric equality | 10.0 vs 10.00 | theo domain rule |
-| SYS-01 | Migrations | target database | PK/FK/columns/indexes |
-| SYS-02 | Transaction durability | commit + new EM | row persisted |
-| SYS-03 | Rollback | failed duplicate | không partial committed |
-| SYS-04 | SQL shape | fetch/queries | không N+1 ngoài dự kiến |
+| VO-10 | Money numeric equality | 10.0 vs 10.00 | Per domain rule |
+| SYS-01 | Migrations | Target database | PK/FK/columns/indexes |
+| SYS-02 | Transaction durability | Commit + new EM | Row persisted |
+| SYS-03 | Rollback | Failed duplicate | No partial commits |
+| SYS-04 | SQL shape | Fetch/queries | No unexpected N+1 |
 
-### 55.1. Tối thiểu cần đủ data đa dạng
+### 55.1. Minimum Data Diversity Required
 
-Nếu mọi test dùng một tenant, một subtype và billing=shipping, coverage rất thấp dù số test methods nhiều.
+If every test uses one tenant, one subtype, and `billing == shipping`, actual coverage is weak regardless of test count.
 
-### 55.2. Tách integration tests thành suites
+### 55.2. Splitting Integration Tests into Suites
 
-Một bộ fast unit/mapping tests chạy mỗi PR; cross-provider/database conformance và concurrency performance tests có thể chạy theo pipeline thích hợp, miễn rủi ro được theo dõi.
+Run fast unit/mapping tests on every PR; cross-provider/database conformance and concurrency/performance tests can run on appropriate pipelines as long as risks remain tracked.
 
 ---
 
-## 56. Bài tập thực hành
+## 56. Practice Exercises
 
-### Bài 1 — Equality của StockId
+### Exercise 1 — StockId Equality
 
-Hai `StockId("shop-a","BOOK-JPA")` được tạo độc lập có nên bằng nhau?
+Should two independently constructed `StockId("shop-a","BOOK-JPA")` instances be equal?
 
-**Gợi ý:** Có, nếu value semantics dựa trên hai fields.
+**Hint:** Yes, when value semantics depend on both fields.
 
-### Bài 2 — Tenant boundary
+### Exercise 2 — Tenant Boundary
 
-`StockId("shop-a","BOOK-JPA")` và `StockId("shop-b","BOOK-JPA")` có cùng identity không?
+Do `StockId("shop-a","BOOK-JPA")` and `StockId("shop-b","BOOK-JPA")` share identity?
 
-**Đáp án:** Không.
+**Answer:** No.
 
-### Bài 3 — ID mutation
+### Exercise 3 — ID Mutation
 
-Vì sao không sửa `sku` trong `@EmbeddedId` sau khi persist?
+Why avoid mutating `sku` inside an `@EmbeddedId` after persisting?
 
-**Gợi ý:** Persistent identity và HashMap/HashSet invariants.
+**Hint:** Persistent identity and `HashMap`/`HashSet` invariants.
 
-### Bài 4 — Find trước flush
+### Exercise 4 — Find Before Flush
 
-`em.find` trả lại object vừa `persist`. Đã chứng minh DB INSERT chưa?
+`em.find` returns the object just passed to `persist`. Has DB INSERT been proven?
 
-**Đáp án:** Chưa; có thể L1 managed instance.
+**Answer:** Not yet; it may be the L1 managed instance.
 
-### Bài 5 — Flush vs commit
+### Exercise 5 — Flush vs. Commit
 
-`em.flush` không lỗi có chắc dữ liệu đã durable?
+Does an error-free `em.flush` guarantee data is durable?
 
-**Đáp án:** Không; commit vẫn có thể fail/rollback.
+**Answer:** No; commit can still fail or roll back.
 
-### Bài 6 — EmbeddedId JPQL
+### Exercise 6 — EmbeddedId JPQL
 
-Viết predicate lọc `tenantId` của `StockId`.
+Write a predicate filtering `StockId`'s `tenantId`.
 
-**Gợi ý:** `s.id.tenantId = :tenant`.
+**Hint:** `s.id.tenantId = :tenant`.
 
-### Bài 7 — IdClass JPQL
+### Exercise 7 — IdClass JPQL
 
-Viết predicate lọc tenant nếu entity khai `@Id private String tenantId` trực tiếp.
+Write a predicate filtering tenant when the entity declares `@Id private String tenantId` directly.
 
-**Gợi ý:** `s.tenantId = :tenant`.
+**Hint:** `s.tenantId = :tenant`.
 
-### Bài 8 — IDClass contract
+### Exercise 8 — IDClass Contract
 
-Vì sao IDClass phải có fields tên/kiểu tương ứng entity ID attributes?
+Why must an `IDClass` declare fields matching entity ID attribute names and types?
 
-**Gợi ý:** JPA dùng class đó làm representation của composite identity.
+**Hint:** JPA uses that class to represent composite identity.
 
-### Bài 9 — Composite PK
+### Exercise 9 — Composite PK
 
-Có thể có hai Stock rows cùng SKU ở hai tenants?
+Can two Stock rows share a SKU across two tenants?
 
-**Gợi ý:** Có nếu PK là `(tenant_id,sku)` và không có constraint khác cấm.
+**Hint:** Yes, if the PK is `(tenant_id,sku)` and no other constraint forbids it.
 
-### Bài 10 — DB duplicate
+### Exercise 10 — DB Duplicate
 
-Nếu hai instances cùng ID trong cùng EntityManager bị từ chối, đã test được database PK chưa?
+If two instances with the same ID are rejected in the same `EntityManager`, has the database PK been tested?
 
-**Gợi ý:** Chưa chắc; test thêm EM/transaction mới.
+**Hint:** Not necessarily; test again across a fresh EM/transaction.
 
-### Bài 11 — @MapsId name
+### Exercise 11 — @MapsId Name
 
-`@MapsId("stockKey")` đòi hỏi gì?
+What does `@MapsId("stockKey")` require?
 
-**Gợi ý:** ID embeddable có attribute `stockKey` tương ứng derived key portion.
+**Hint:** The embeddable ID must declare a `stockKey` attribute corresponding to the derived key portion.
 
-### Bài 12 — Composite FK
+### Exercise 12 — Composite FK
 
-Movement tham chiếu Stock có PK hai columns. Cần bao nhiêu join columns?
+`Movement` references `Stock` with a two-column PK. How many join columns are needed?
 
-**Gợi ý:** Hai, để mapping đủ tenant và SKU.
+**Hint:** Two, mapping both tenant and SKU.
 
-### Bài 13 — Missing parent
+### Exercise 13 — Missing Parent
 
-Nếu Movement trỏ Stock không tồn tại, điều gì nên xảy ra khi FK thật được thực thi?
+If `Movement` references a nonexistent `Stock`, what should happen when real FKs are enforced?
 
-**Gợi ý:** DB từ chối INSERT/commit theo constraint timing.
+**Hint:** The DB rejects INSERT/commit per constraint timing.
 
-### Bài 14 — Race insert
+### Exercise 14 — Race Insert
 
-Hai transactions cùng chọn `(shop-a,BOOK-JPA)`. Bảo vệ cuối cùng là gì?
+Two transactions concurrently pick `(shop-a,BOOK-JPA)`. What is the final safeguard?
 
-**Đáp án:** Composite PRIMARY KEY constraint ở database.
+**Answer:** The database composite `PRIMARY KEY` constraint.
 
-### Bài 15 — SINGLE_TABLE
+### Exercise 15 — SINGLE_TABLE
 
-Hai subclasses của Payment được lưu trong bao nhiêu table theo SINGLE_TABLE?
+How many tables store two `Payment` subclasses under `SINGLE_TABLE`?
 
-**Đáp án:** Một table chung cho hierarchy.
+**Answer:** One shared table for the hierarchy.
 
-### Bài 16 — Discriminator
+### Exercise 16 — Discriminator
 
-Tại sao cần test `payment_kind` của CardPayment?
+Why test `CardPayment`'s `payment_kind`?
 
-**Gợi ý:** Root load phải xác định đúng concrete subtype.
+**Hint:** Root loads must instantiate the right concrete subtype.
 
-### Bài 17 — Subtype column
+### Exercise 17 — Subtype Column
 
-Vì sao cột `bank_reference` có thể nullable trong SINGLE_TABLE?
+Why can `bank_reference` be nullable under `SINGLE_TABLE`?
 
-**Gợi ý:** CardPayment không dùng nó.
+**Hint:** `CardPayment` does not use it.
 
-### Bài 18 — Polymorphic query
+### Exercise 18 — Polymorphic Query
 
-`select p from Payment p` có thể trả các subclass nào?
+Which subclasses can `select p from Payment p` return?
 
-**Gợi ý:** Mọi mapped concrete subtypes phù hợp query.
+**Hint:** All mapped concrete subtypes matching the query.
 
-### Bài 19 — TYPE
+### Exercise 19 — TYPE
 
-`type(p) = CardPayment` đang lọc điều gì?
+What does `type(p) = CardPayment` filter on?
 
-**Gợi ý:** Runtime persistent subtype trong hierarchy.
+**Hint:** The runtime persistent subtype within the hierarchy.
 
-### Bài 20 — TREAT
+### Exercise 20 — TREAT
 
-Tại sao cần `treat(p as CardPayment).tokenReference`?
+Why is `treat(p as CardPayment).tokenReference` needed?
 
-**Gợi ý:** Field chỉ có trên subclass, không có ở root Payment.
+**Hint:** That field exists only on the subclass, not on root `Payment`.
 
-### Bài 21 — JOINED schema
+### Exercise 21 — JOINED Schema
 
-Persist CardPayment với JOINED tạo rows ở đâu?
+Where does persisting `CardPayment` under `JOINED` insert rows?
 
-**Gợi ý:** Root table và subtype table, cùng primary key.
+**Hint:** Both the root table and the subtype table, sharing the same primary key.
 
-### Bài 22 — JOINED rollback
+### Exercise 22 — JOINED Rollback
 
-Nếu subtype INSERT lỗi sau root INSERT, kết quả committed cuối cùng nên là gì?
+If the subtype INSERT fails after the root INSERT, what should the final committed outcome be?
 
-**Gợi ý:** Transaction rollback, không có partial root row nếu cùng transaction.
+**Hint:** Transaction rollback, leaving no partial root row if in the same transaction.
 
-### Bài 23 — TABLE_PER_CLASS
+### Exercise 23 — TABLE_PER_CLASS
 
-Vì sao generator ID phải xét toàn hierarchy?
+Why must ID generators consider the whole hierarchy?
 
-**Gợi ý:** Polymorphic identity/query có thể trùng ID giữa concrete tables nếu cấp không đúng.
+**Hint:** Polymorphic identities/queries can collide across concrete tables if keys are generated improperly.
 
-### Bài 24 — MappedSuperclass
+### Exercise 24 — MappedSuperclass
 
-Có thể query `from AuditedRecord` nếu chỉ có `@MappedSuperclass` không?
+Can you query `from AuditedRecord` when it only carries `@MappedSuperclass`?
 
-**Đáp án:** Không như entity root.
+**Answer:** Not as an entity root.
 
-### Bài 25 — AccessType
+### Exercise 25 — AccessType
 
-Base dùng field access, subclass annotation đặt trên getter không có `@Access`. Rủi ro?
+Base uses field access; a subclass places an annotation on a getter without `@Access`. Risk?
 
-**Gợi ý:** Provider bỏ qua/mapping sai annotation; test SQL/readback.
+**Hint:** The provider ignores or mis-maps the annotation; verify via SQL/readback.
 
-### Bài 26 — Embedded value
+### Exercise 26 — Embedded Values
 
-PostalAddress có independent persistent ID không?
+Does `PostalAddress` have an independent persistent ID?
 
-**Đáp án:** Không, nó là value object được lưu cùng owner.
+**Answer:** No, it is a value object persisted with its owner.
 
-### Bài 27 — Two embedded addresses
+### Exercise 27 — Two Embedded Addresses
 
-Test nào phát hiện mapping billing và shipping lẫn cột?
+Which test catches billing and shipping columns being swapped?
 
-**Gợi ý:** Persist hai values khác nhau rồi flush/clear/reload.
+**Hint:** Persist two distinct values, then flush/clear/reload.
 
-### Bài 28 — AttributeOverride
+### Exercise 28 — AttributeOverride
 
-`name = "postalCode"` trong `@AttributeOverride` trỏ Java property hay SQL column?
+Does `name = "postalCode"` inside `@AttributeOverride` reference a Java property or SQL column?
 
-**Đáp án:** Tên attribute JPA, không phải column name `postal_code`.
+**Answer:** The JPA attribute name, not the `postal_code` column name.
 
-### Bài 29 — Value equality
+### Exercise 29 — Value Equality
 
-Hai PostalAddress có fields giống nhau nhưng instance khác có nên bằng nhau?
+Should two distinct `PostalAddress` instances with identical fields be equal?
 
-**Gợi ý:** Có nếu domain value semantics.
+**Hint:** Yes, under domain value semantics.
 
-### Bài 30 — Null embedded
+### Exercise 30 — Null Embedded
 
-Có nên mặc định all-null columns luôn materialize thành `null` trên mọi provider?
+Should you assume all-null columns always materialize as `null` on every provider?
 
-**Đáp án:** Không, kiểm tra runtime/provider contract.
+**Answer:** No, verify the runtime/provider contract.
 
-### Bài 31 — Replacement
+### Exercise 31 — Replacement
 
-Đổi shipping address bằng object mới rồi chỉ assert getter. Đã đủ chưa?
+You replace shipping address with a new object and only check the getter. Is that enough?
 
-**Gợi ý:** Chưa; flush/clear/load lại.
+**Hint:** No; flush, clear, and reload.
 
-### Bài 32 — Mutable embeddable
+### Exercise 32 — Mutable Embeddables
 
-Provider có luôn detect thay đổi sâu trong mutable embeddable không?
+Does a provider always detect deep changes inside a mutable embeddable?
 
-**Gợi ý:** Cần test enhancement/mapping/provider behavior.
+**Hint:** Test enhancement, mapping, and provider behavior.
 
-### Bài 33 — ElementCollection
+### Exercise 33 — ElementCollection
 
-`em.persist(new ContactMethod(...))` có đúng không?
+Is `em.persist(new ContactMethod(...))` valid?
 
-**Đáp án:** Không, ContactMethod không phải entity.
+**Answer:** No, `ContactMethod` is not an entity.
 
-### Bài 34 — ElementCollection Set
+### Exercise 34 — ElementCollection Set
 
-Vì sao cần equals/hashCode cho ContactMethod trong Set?
+Why does `ContactMethod` in a `Set` need `equals/hashCode`?
 
-**Gợi ý:** Duplicate/removal semantics.
+**Hint:** Duplicate detection and removal semantics.
 
-### Bài 35 — Collection table
+### Exercise 35 — Collection Table
 
-CustomerProfile có `@ElementCollection Set<ContactMethod>`: bảng con thuộc lifecycle nào?
+`CustomerProfile` declares `@ElementCollection Set<ContactMethod>`: which lifecycle owns the child table?
 
-**Gợi ý:** Owner value collection; không có independent entity identity.
+**Hint:** Owner value-collection lifecycle; no independent entity identity.
 
-### Bài 36 — Composite collection owner
+### Exercise 36 — Composite Collection Owner
 
-Stock có key `(tenantId,sku)`. Collection join table chỉ FK theo sku có an toàn không?
+`Stock` has key `(tenantId,sku)`. Is a collection join table with an FK only on `sku` safe?
 
-**Gợi ý:** Không, có thể trộn tenant.
+**Hint:** No, it can mix tenants.
 
-### Bài 37 — Money
+### Exercise 37 — Money
 
-`BigDecimal("10.0").equals(BigDecimal("10.00"))` có true không?
+Is `BigDecimal("10.0").equals(BigDecimal("10.00"))` true?
 
-**Đáp án:** False; quyết định domain equality/normalization.
+**Answer:** False; define domain equality/normalization explicitly.
 
-### Bài 38 — Currency
+### Exercise 38 — Currency
 
-`USD` và `usd` trong Money có nên là một giá trị không?
+Should `USD` and `usd` in `Money` represent the same value?
 
-**Gợi ý:** Domain quyết định và normalize sớm.
+**Hint:** Decide in the domain and normalize early.
 
-### Bài 39 — Converter
+### Exercise 39 — Converter
 
-`AttributeConverter<EmailAddress,String>` cần kiểm thử những hướng nào?
+Which directions must `AttributeConverter<EmailAddress,String>` tests cover?
 
-**Gợi ý:** Java→DB, DB→Java, null, normalize và query parameters.
+**Hint:** Java→DB, DB→Java, null, normalization, and query parameters.
 
-### Bài 40 — Converter và @Id
+### Exercise 40 — Converter and @Id
 
-Có nên mặc định @Convert hoạt động như nhau trên ID/version/relationship field?
+Should you assume `@Convert` works identically on ID, version, and relationship fields?
 
-**Đáp án:** Không; có các giới hạn trong JPA/provider.
+**Answer:** No; JPA and providers impose limitations.
 
-### Bài 41 — @DataJpaTest rollback
+### Exercise 41 — @DataJpaTest Rollback
 
-Test pass trong transaction rồi tự rollback. Đã kiểm tra durability sau commit chưa?
+A test passes in a transaction and rolls back automatically. Has post-commit durability been tested?
 
-**Đáp án:** Chưa.
+**Answer:** Not yet.
 
-### Bài 42 — Testcontainers
+### Exercise 42 — Testcontainers
 
-Vì sao PostgreSQL Testcontainers có ích nếu production là PostgreSQL?
+Why is PostgreSQL Testcontainers helpful when production runs PostgreSQL?
 
-**Gợi ý:** Schema/dialect/constraint/locking behavior gần target hơn H2.
+**Hint:** Schema, dialect, constraint, and locking behavior match the target far closer than H2.
 
-### Bài 43 — H2 collation
+### Exercise 43 — H2 Collation
 
-Case-insensitive SKU trên H2 có chứng minh production cũng vậy không?
+Does case-insensitive SKU behavior on H2 prove production behaves identically?
 
-**Gợi ý:** Không.
+**Hint:** No.
 
-### Bài 44 — Unique PK constraint
+### Exercise 44 — Unique PK Constraint
 
-Chỉ thấy `@EmbeddedId` annotation, có chắc DB có đúng composite PK không?
+Seeing `@EmbeddedId` alone—does that guarantee the DB defines the right composite PK?
 
-**Đáp án:** Không; cần kiểm tra migration/schema.
+**Answer:** No; inspect migrations and schema.
 
-### Bài 45 — Constraint failure
+### Exercise 45 — Constraint Failure
 
-Sau duplicate PK flush exception, có nên tiếp tục query bằng cùng transaction?
+After a duplicate PK flush exception, should you keep querying inside that same transaction?
 
-**Gợi ý:** Không mặc định; rollback trước, context mới để verify.
+**Hint:** Not by default; roll back first, then verify in a fresh context.
 
-### Bài 46 — Concurrency
+### Exercise 46 — Concurrency
 
-Hai threads cùng dùng một EntityManager để test race có hợp lệ không?
+Is sharing one `EntityManager` across two threads to test a race valid?
 
-**Đáp án:** Không; mỗi thread có EM/tx riêng.
+**Answer:** No; each thread needs its own EM/tx.
 
-### Bài 47 — Polymorphic results
+### Exercise 47 — Polymorphic Results
 
-Một query không có ORDER BY có trả theo thứ tự insert không?
+Does a query without `ORDER BY` guarantee returning rows in insertion order?
 
-**Đáp án:** Không bảo đảm.
+**Answer:** Not guaranteed.
 
-### Bài 48 — Versioned embedded change
+### Exercise 48 — Versioned Embedded Changes
 
-Hai transactions đổi hai embedded groups trên cùng owner version cũ.
+Two transactions modify two different embedded groups on the same stale owner version.
 
-**Gợi ý:** Có thể optimistic conflict; test transaction isolation.
+**Hint:** Expect an optimistic conflict; test transaction isolation.
 
-### Bài 49 — Root/subtype migration
+### Exercise 49 — Root/Subtype Migration
 
-Thêm subclass cho SINGLE_TABLE cần chú ý schema nào?
+When adding a subclass to `SINGLE_TABLE`, what schema aspects need attention?
 
-**Gợi ý:** Discriminator, subtype columns/nullability, constraints và backward compatibility.
+**Hint:** Discriminator, subtype columns/nullability, constraints, and backward compatibility.
 
-### Bài 50 — Synthesis
+### Exercise 50 — Synthesis
 
-Thiết kế test suite cho Stock+Movement+Payment+CustomerProfile; chọn 10 cases quan trọng nhất.
+Design a test suite for `Stock + Movement + Payment + CustomerProfile`; select the 10 most critical cases.
 
-**Gợi ý:** Composite key equality, PK roundtrip, uniqueness, @MapsId FK, polymorphic root, subtype roundtrip, two embedded overrides, value replacement, element collection reload và DB migrations/commit checks.
+**Hint:** Composite key equality, PK roundtrip, uniqueness, `@MapsId` FK, polymorphic root, subtype roundtrip, two embedded overrides, value replacement, element collection reload, and DB migrations/commit checks.
 
 ---
 
-## 57. Checklist triển khai
+## 57. Implementation Checklist
 
-Trước khi coi một mapping phức tạp là ổn định:
+Before treating a complex mapping as stable:
 
-- [ ] ID class có no-arg constructor, Serializable và equality/hashCode đúng.
-- [ ] Composite key equality dùng **đủ** các thành phần key.
-- [ ] ID fields không bị mutate trong lifecycle managed entity.
-- [ ] Key normalization phù hợp với DB collation/uniqueness.
-- [ ] `@EmbeddedId` round-trip sau flush/clear đúng.
-- [ ] `@IdClass` field names/types khớp entity IDs.
-- [ ] JPQL path tới composite ID đúng.
-- [ ] Schema có PRIMARY KEY đúng các columns.
-- [ ] DB chặn duplicate composite key trong transaction mới.
-- [ ] Cùng SKU khác tenant hợp lệ theo business scope.
-- [ ] Composite FK có đủ join columns.
-- [ ] `@MapsId` trỏ đúng ID attribute/derived key portion.
-- [ ] Parent/child persist order và cascade đúng.
-- [ ] Missing parent được FK chặn nếu design yêu cầu.
-- [ ] Concurrency tests dùng EM/transactions độc lập.
-- [ ] Inheritance strategy được khai rõ và được migration hỗ trợ.
-- [ ] SINGLE_TABLE discriminator và nullable subtype columns đúng.
-- [ ] Root query trả đúng concrete subtypes.
-- [ ] `TYPE`/`TREAT` query behavior đúng trên provider mục tiêu.
-- [ ] JOINED root/subtype rows có cùng PK và FK đúng.
-- [ ] TABLE_PER_CLASS ID generator phù hợp polymorphic hierarchy.
-- [ ] `@MappedSuperclass` không bị query như entity root.
-- [ ] Inherited access type/overrides hoạt động khi reload.
-- [ ] Optimistic version conflict được test nếu hierarchy có writes.
-- [ ] Embeddable equality/hashCode theo value semantics.
-- [ ] Hai embedded instances cùng kiểu có AttributeOverrides rõ.
-- [ ] Embedded null và partial-null cases được xác định.
-- [ ] Replacement embeddable được persist qua dirty checking.
-- [ ] Nested embedded paths map đúng columns.
-- [ ] ElementCollection add/remove/replace/reload đúng.
-- [ ] Set equality và collection ordering semantics đúng.
-- [ ] ElementCollection composite owner join đúng tenant/key.
-- [ ] Converter có tests cả hai hướng + null/normalization.
-- [ ] Money/BigDecimal equality/precision được định nghĩa.
-- [ ] Database target được dùng cho portability-sensitive tests.
-- [ ] Migrations/schema có PK/FK/columns/indexes mong đợi.
-- [ ] Flush và clear được dùng khi cần xác minh DB reads.
-- [ ] Commit + new EM được test khi cần kiểm tra durability.
-- [ ] Lỗi persistence được rollback, không reuse context sai trạng thái.
-- [ ] Regression tests bao phủ cả correctness và query/transaction behavior.
-- [ ] Fixtures không dùng dữ liệu cá nhân thực khi không cần thiết.
-- [ ] Test suite không phụ thuộc thứ tự và không ghi dữ liệu ra DB chia sẻ.
+- [ ] ID class has a no-arg constructor, implements `Serializable`, and implements accurate `equals/hashCode`.
+- [ ] Composite key equality uses **all** key components.
+- [ ] ID fields are never mutated during the managed entity lifecycle.
+- [ ] Key normalization aligns with DB collation and uniqueness.
+- [ ] `@EmbeddedId` round-trips accurately after flush/clear.
+- [ ] `@IdClass` field names/types match entity IDs.
+- [ ] JPQL paths to composite IDs are valid.
+- [ ] Schema defines the `PRIMARY KEY` across the right columns.
+- [ ] DB blocks duplicate composite keys in fresh transactions.
+- [ ] Same SKU across different tenants is allowed per business scope.
+- [ ] Composite FKs declare all join columns.
+- [ ] `@MapsId` targets the exact ID attribute / derived key portion.
+- [ ] Parent/child persist ordering and cascade are correct.
+- [ ] Missing parents are rejected by FK if required by design.
+- [ ] Concurrency tests use independent EMs/transactions.
+- [ ] Inheritance strategy is explicit and backed by migrations.
+- [ ] `SINGLE_TABLE` discriminator and nullable subtype columns are valid.
+- [ ] Root queries return the right concrete subtypes.
+- [ ] `TYPE`/`TREAT` query behavior works on the target provider.
+- [ ] `JOINED` root/subtype rows share the exact PK and FK.
+- [ ] `TABLE_PER_CLASS` ID generator suits the polymorphic hierarchy.
+- [ ] `@MappedSuperclass` is not queried as an entity root.
+- [ ] Inherited access types/overrides work upon reload.
+- [ ] Optimistic version conflicts are tested if the hierarchy supports writes.
+- [ ] Embeddable `equals/hashCode` follows value semantics.
+- [ ] Same-type embedded pairs declare explicit `AttributeOverrides`.
+- [ ] Embedded null and partial-null cases are specified.
+- [ ] Replacement embeddables persist via dirty checking.
+- [ ] Nested embedded paths map to the right columns.
+- [ ] `ElementCollection` add/remove/replace/reload work properly.
+- [ ] Set equality and collection ordering semantics are accurate.
+- [ ] Composite-owner `ElementCollection` joins both tenant and key.
+- [ ] Converters are tested in both directions plus null/normalization.
+- [ ] Money/BigDecimal equality and precision are defined.
+- [ ] Target database is used for portability-sensitive tests.
+- [ ] Migrations/schemas include expected PK/FK/columns/indexes.
+- [ ] Flush and clear are applied when verifying DB reads.
+- [ ] Commit + fresh EM are tested when verifying durability.
+- [ ] Persistence failures are rolled back without reusing corrupted contexts.
+- [ ] Regression tests cover both correctness and query/transaction behavior.
+- [ ] Fixtures avoid real personal data unless needed.
+- [ ] Test suite is order-independent and never writes to shared DBs.
 
-## 58. Bảng tra cứu nhanh
+## 58. Quick Reference Table
 
-| Nhu cầu | Cách làm |
+| Need | Approach |
 |---|---|
-| Test @EmbeddedId | persist → flush → clear → find bằng ID mới |
-| Test @IdClass | ID class đúng tên/kiểu + find/reload |
-| Test equality | equals/hashCode, HashMap, tenant boundary |
-| Test duplicate composite PK | commit row A; Tx B INSERT duplicate; rollback |
-| Test composite FK | @JoinColumns đầy đủ; DB FK schema |
-| Test @MapsId | derived ID portion khớp parent key |
-| Test mutation of key | API không cho phép sửa; state không phụ thuộc mutation |
+| Test `@EmbeddedId` | persist → flush → clear → find with new ID |
+| Test `@IdClass` | Matching ID class names/types + find/reload |
+| Test equality | `equals/hashCode`, `HashMap`, tenant boundary |
+| Test duplicate composite PK | Commit row A; Tx B INSERTs duplicate; rollback |
+| Test composite FK | Complete `@JoinColumns`; DB FK schema |
+| Test `@MapsId` | Derived ID portion matches parent key |
+| Test key immutability | API forbids mutation; state independent of mutation |
 | Test JPQL EmbeddedId | `s.id.tenantId`, `s.id.sku` |
-| Test inherited root | query `from Payment` trả subtypes |
-| Test SINGLE_TABLE | discriminator, subtype fields, root reload |
-| Test JOINED | root + subtype rows, same PK |
-| Test TABLE_PER_CLASS | polymorphic UNION semantics, ID uniqueness |
-| Test subtype predicate | JPQL `TYPE` / `TREAT` |
-| Test @MappedSuperclass | inherited fields mapped; no entity root query |
-| Test @Version | concurrent stale update/rollback |
-| Test @Embeddable | value equality + round-trip |
-| Test two embedded attributes | @AttributeOverrides + distinct fixtures |
-| Test null embedded | null/non-null transitions, provider behavior |
-| Test replace value object | assign new VO, flush/clear/reload |
-| Test @ElementCollection | add/remove/replace, collection table |
-| Test composite owner collection | two join columns and two-tenant fixture |
-| Test @AttributeConverter | Java→DB, DB→Java, null/normalized values |
-| Test Money BigDecimal | precision, scale/equality domain semantics |
+| Test inherited root | Query `from Payment` returns subtypes |
+| Test `SINGLE_TABLE` | Discriminator, subtype fields, root reload |
+| Test `JOINED` | Root + subtype rows, identical PK |
+| Test `TABLE_PER_CLASS` | Polymorphic UNION semantics, ID uniqueness |
+| Test subtype predicates | JPQL `TYPE` / `TREAT` |
+| Test `@MappedSuperclass` | Inherited fields mapped; no root entity query |
+| Test `@Version` | Concurrent stale update / rollback |
+| Test `@Embeddable` | Value equality + round-trip |
+| Test two embedded fields | `@AttributeOverrides` + distinct fixtures |
+| Test null embedded | Null/non-null transitions, provider behavior |
+| Test value object replacement | Assign new VO, flush/clear/reload |
+| Test `@ElementCollection` | Add/remove/replace, collection table |
+| Test composite owner collection | Two join columns and two-tenant fixture |
+| Test `@AttributeConverter` | Java→DB, DB→Java, null/normalized values |
+| Test Money BigDecimal | Precision, domain scale/equality semantics |
 | Test migration correctness | DB catalogs + real schema |
-| Test SQL behavior | generated SQL/statistics if performance-sensitive |
-| Test commit durability | transaction A commit, EM B reload |
-| Test rollback | failed transaction doesn't commit partial state |
+| Test SQL behavior | Generated SQL/statistics when performance-sensitive |
+| Test commit durability | Transaction A commits, EM B reloads |
+| Test rollback | Failed transaction leaves no partial committed state |
 | Test target dialect | PostgreSQL/MySQL/Oracle/Testcontainers matching deployment |
 
-## 59. Tổng kết
+## 59. Summary
 
-1. **Khóa ghép là persistent identity gồm nhiều thành phần**. Test phải kiểm tra equality/hashCode, JPA mapping, DB PK và tenant scope, không chỉ kiểm tra object ID ở Java.
-2. **`@EmbeddedId` và `@IdClass` có cách biểu diễn khác nhau**, cần test JPQL paths, find IDs và runtime schema tương ứng.
-3. **`@MapsId` dùng để diễn đạt derived identity**; tên thuộc tính và composite FK phải khớp chính xác, nếu không provider có thể mapping sai hoặc bootstrap fail.
-4. **Không sửa primary key của entity đã managed**; composite key nên ổn định và có API bất biến.
-5. **Kế thừa entity phải kiểm thử theo strategy**, nhất là discriminator của SINGLE_TABLE, bảng gốc/phụ của JOINED và polymorphic query/ID generation của TABLE_PER_CLASS.
-6. **`@MappedSuperclass` không phải entity root**, dù nó có thể khai inherited persistence attributes.
-7. **Test JPQL đa hình**, bao gồm root query, subtype query và `TYPE`/`TREAT` khi code thật dùng chúng.
-8. **Value object được kiểm tra bằng giá trị chứ không bằng identity**, đồng thời phải xác minh persistence round-trip qua `@Embedded`/`@AttributeOverride`.
-9. **Hai embedded objects cùng kiểu cần fixtures khác nhau** để phát hiện nhầm cột và override.
-10. **`@ElementCollection` phụ thuộc lifecycle owner**, cần test collection table, add/remove, equality, ordering và composite owner FK.
-11. **`AttributeConverter` cần test hai chiều và DB column thật**, không chỉ unit test Java value type.
-12. **Flush, clear và context/transaction mới là công cụ để nhìn thấy sự thật ở DB**. Flush không phải commit; commit/rollback behavior phải được test đúng ranh giới.
-13. **H2 không thay mọi conformance test trên database đích**; migrations, constraints, collation, SQL dialect và locking có thể khác.
-14. **Test mỗi invariants riêng rồi thêm ít end-to-end cases** để không tạo test khổng lồ khó chẩn đoán.
-15. **Một mapping đúng phải giữ được tính đúng đắn khi persistence context đổi, dữ liệu kế thừa được truy vấn đa hình, và value object thay đổi theo domain semantics**.
+1. **A composite key is a multi-component persistent identity**. Tests must check `equals/hashCode`, JPA mappings, DB PKs, and tenant scoping—not just Java ID objects.
+2. **`@EmbeddedId` and `@IdClass` differ in representation**; test their corresponding JPQL paths, `find` IDs, and runtime schemas.
+3. **`@MapsId` expresses derived identity**; attribute names and composite FKs must match accurately, or providers may mis-map or fail bootstrap.
+4. **Never mutate a managed entity's primary key**; composite keys should be stable with immutable APIs.
+5. **Entity inheritance must be tested per strategy**, especially `SINGLE_TABLE` discriminators, `JOINED` root/subtype tables, and `TABLE_PER_CLASS` polymorphic queries / ID generation.
+6. **`@MappedSuperclass` is not an entity root**, even though it defines inherited persistent attributes.
+7. **Test polymorphic JPQL**, including root queries, subtype queries, and `TYPE`/`TREAT` when used in real code.
+8. **Value objects are tested by value rather than identity**, while verifying persistence round-trips via `@Embedded`/`@AttributeOverride`.
+9. **Two embedded objects of the same type need distinct fixtures** to catch swapped columns and overrides.
+10. **`@ElementCollection` follows the owner's lifecycle**, requiring tests on collection tables, add/remove, equality, ordering, and composite owner FKs.
+11. **`AttributeConverter` needs bidirectional and real DB column tests**, not just Java value-type unit tests.
+12. **Flush, clear, and fresh contexts/transactions expose database truth**. Flush is not commit; test commit/rollback behavior at the right boundaries.
+13. **H2 cannot replace all target-database conformance tests**; migrations, constraints, collations, SQL dialects, and locking can differ.
+14. **Test each invariant separately, then add a few end-to-end cases** to avoid monolithic, hard-to-diagnose tests.
+15. **A sound mapping preserves correctness across persistence context resets, polymorphic inheritance queries, and domain-driven value updates.**
 
-**Kết luận:** Kiểm thử khóa ghép, kế thừa và đối tượng giá trị trong JPA đòi hỏi vượt qua mức “persist không lỗi”. Hãy xác nhận identity ở Java và database, các bảng/columns/FKs được tạo đúng, entity subclasses đọc lại đúng type qua root queries, embedded values và collections round-trip chính xác, đồng thời transaction boundaries và migrations phản ánh môi trường triển khai. Với bộ test có cấu trúc và fixtures đủ khác biệt, những lỗi tinh vi về ánh xạ và vòng đời sẽ được phát hiện sớm trước khi chúng trở thành sự cố dữ liệu thực tế.
+**Conclusion:** Testing composite keys, inheritance, and value objects in JPA requires going far beyond "persist without error." Verify identities in both Java and the database, confirm tables/columns/FKs are built properly, verify subclasses reload with the right concrete types through root queries, verify embedded values and collections round-trip accurately, and ensure transaction boundaries and migrations mirror the deployment environment. With well-structured suites and diverse fixtures, subtle mapping and lifecycle bugs are caught early before becoming real production data incidents.

@@ -1,29 +1,29 @@
-# @Version và kiểm soát cập nhật đồng thời
+# @Version and Optimistic Concurrency Control
 
-## 1. Vấn đề: hai người cùng sửa một đơn hàng
+## 1. The Problem: Two Users Editing the Same Order
 
-Giả sử ứng dụng Java có hai người dùng cùng mở đơn `O-1024` trong trạng thái `PENDING`. Nhân viên A xác nhận thanh toán; nhân viên B hủy đơn dựa trên màn hình đã mở trước đó. Nếu cả hai dùng chuỗi `findById → sửa object → save` mà không có cơ chế kiểm soát cập nhật đồng thời, một lần lưu có thể ghi đè thay đổi của người còn lại.
+Suppose a Java application has two users concurrently opening order `O-1024` in status `PENDING`. Staff A confirms payment; Staff B cancels the order based on the screen opened earlier. If both follow `findById → edit object → save` without concurrency control, one save can overwrite the other's change.
 
 ~~~text
 T0  MongoDB: { _id:"O-1024", status:"PENDING" }
-T1  A đọc PENDING
-T2  B đọc PENDING
-T3  A lưu PAID
-T4  B lưu CANCELLED từ snapshot cũ
-T5  MongoDB: CANCELLED; thay đổi của A bị ghi đè
+T1  A reads PENDING
+T2  B reads PENDING
+T3  A saves PAID
+T4  B saves CANCELLED from stale snapshot
+T5  MongoDB: CANCELLED; A's change was overwritten
 ~~~
 
-Đây là **lost update**. MongoDB bảo đảm tính nguyên tử của một thao tác cập nhật trên **một document**, nhưng điều đó **không ngăn** client ghi lại một bản object đã lỗi thời sau khi client khác cập nhật.
+This is a **lost update**. MongoDB guarantees atomicity for a single update operation on **one document**, yet that **does not prevent** a client from writing back a stale object after another client updated it.
 
-Spring Data MongoDB có cơ chế **optimistic locking** với annotation **`@Version`**. Khi một entity đã lưu được cập nhật qua những API hỗ trợ versioning, Spring Data đưa version đã đọc vào điều kiện của lệnh ghi. Nếu document trong database đã có version khác, thao tác không được áp dụng như một bản ghi đè im lặng.
+Spring Data MongoDB provides **optimistic locking** via the **`@Version`** annotation. When a persisted entity is updated through version-aware APIs, Spring Data includes the read version in the write predicate. If the database document now has a different version, the operation is not applied as a silent overwrite.
 
-Đây là bài thuộc chương **Spring Data MongoDB** trong module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**. Module học cách Java truy cập các kho NoSQL document, key–value, wide-column và graph gồm MongoDB, Redis, Cassandra, Neo4j, đồng thời đánh giá chỉ mục, nhất quán, giao dịch, mở rộng và xử lý lỗi. Bài này đi sâu vào **kiểm soát đồng thời tại MongoDB** bằng repository, template, transaction, phiên bản dữ liệu và ánh xạ HTTP; các kho còn lại xuất hiện trong các trường hợp cache/read model và cập nhật nhiều nơi.
+This lesson belongs to the **Spring Data MongoDB** chapter in the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module. The module teaches how Java accesses document, key–value, wide-column, and graph NoSQL stores including MongoDB, Redis, Cassandra, and Neo4j, while evaluating indexes, consistency, transactions, scaling, and error handling. This lesson focuses on **concurrency control in MongoDB** using repositories, templates, transactions, data versioning, and HTTP mapping; the other stores appear in caching/read-model and multi-store update scenarios.
 
-**Sau bài học, bạn có thể** phân tích lost update, tạo entity có `@Version`, hiểu cách `save` phát hiện xung đột, viết conditional update với `MongoTemplate`, phân loại optimistic conflict với không tìm thấy/timeout, thử nghiệm hai writer đồng thời và chọn chiến lược retry/transaction phù hợp.
+**After this lesson, you will be able to** analyze lost updates, create entities with `@Version`, understand how `save` detects conflicts, write conditional updates with `MongoTemplate`, distinguish optimistic conflicts from not-found/timeouts, test two concurrent writers, and pick appropriate retry/transaction strategies.
 
-## 2. Cơ chế compare-and-set (CAS) với version
+## 2. Compare-and-Set (CAS) with Versions
 
-Giả sử document MongoDB đang có:
+Suppose the MongoDB document currently holds:
 
 ~~~javascript
 {
@@ -33,7 +33,7 @@ Giả sử document MongoDB đang có:
 }
 ~~~
 
-Một phép cập nhật có điều kiện theo version:
+A version-conditioned update:
 
 ~~~javascript
 db.orders.updateOne(
@@ -45,7 +45,7 @@ db.orders.updateOne(
 )
 ~~~
 
-Điều kiện **version bằng 7** và thay đổi **status + version** được thực hiện như một thao tác cập nhật nguyên tử trên **cùng document**. Nếu request A thắng, version thành 8; request B dùng expected version 7 sẽ không còn match. Spring Data thực hiện ý tưởng tương tự khi lưu các entity có `@Version` qua API hỗ trợ.
+Checking **version equals 7** and mutating **status + version** happen as a single atomic update on the **same document**. If request A wins, version becomes 8; request B sending expected version 7 will no longer match. Spring Data applies the same idea when saving `@Version` entities via supported APIs.
 
 ~~~mermaid
 sequenceDiagram
@@ -60,54 +60,54 @@ sequenceDiagram
     DB-->>A: APPLIED
     B->>DB: Update WHERE version=7, set CANCELLED
     DB-->>B: NOT_MATCHED
-    Note over DB: Giữ trạng thái PAID, v8
+    Note over DB: Retains status PAID, v8
 ~~~
 
-| Thuộc tính | Atomic update đơn thuần | Optimistic locking theo version |
+| Property | Plain Atomic Update | Version-Based Optimistic Locking |
 |---|---|---|
-| Lệnh sửa một document có nguyên tử? | Có theo semantics MongoDB | Dựa trên tính nguyên tử đó |
-| Từ chối snapshot cũ? | Không, nếu chỉ filter theo ID | Có, nếu query giữ expected version |
-| Bảo vệ hai document cùng lúc? | Không | Không |
-| Bảo vệ luật chuyển trạng thái? | Không tự động | Không tự động |
-| Buộc mọi replica/cache đọc bản mới ngay? | Không | Không |
-| Chống request được gửi lặp? | Không mặc định | Không mặc định |
+| Is a single-document update atomic? | Yes, per MongoDB semantics | Relies on that atomicity |
+| Rejects stale snapshots? | No, if filtering only by ID | Yes, if query retains expected version |
+| Protects two documents simultaneously? | No | No |
+| Protects state transition rules? | Not automatically | Not automatically |
+| Forces all replicas/caches to show the new version immediately? | No | No |
+| Prevents duplicate re-sent requests? | Not by default | Not by default |
 
-Optimistic locking **không phải distributed lock** và không giữ khóa trong suốt thời gian người dùng mở màn hình. Nó phát hiện xung đột **tại thời điểm ghi**.
+Optimistic locking **is not a distributed lock** and does not hold a lock while a user keeps a form open. It detects conflicts **at write time**.
 
-## 3. Annotation đúng và quy tắc version của Spring Data
+## 3. Right Annotation and Spring Data Version Rules
 
-Annotation sử dụng là **`org.springframework.data.annotation.Version`** của Spring Data Commons:
+The annotation to use is **`org.springframework.data.annotation.Version`** from Spring Data Commons:
 
 ~~~java
 import org.springframework.data.annotation.Version;
 ~~~
 
-Nó **khác** `jakarta.persistence.Version` của JPA và không phải annotation của bộ `PojoCodecProvider` trong raw MongoDB Java Driver. Spring Data MongoDB dùng cơ chế mapping của framework để xử lý version cho một số thao tác persistence.
+It **differs** from JPA's `jakarta.persistence.Version` and is not an annotation of `PojoCodecProvider` in the raw MongoDB Java Driver. Spring Data MongoDB uses the framework's mapping mechanism to handle versions on supported persistence operations.
 
-### 3.1. Khi lưu entity đã có trong database
+### 3.1. When Saving an Existing Database Entity
 
-1. Repository/template đọc entity gồm `id` và version hiện tại.
-2. Application sửa các thuộc tính hợp lệ.
-3. Khi gọi một `save` hỗ trợ optimistic locking, Spring Data đưa version đang có vào điều kiện lệnh cập nhật.
-4. Nếu match, dữ liệu và version mới được lưu.
-5. Nếu không match vì document đã đổi, Spring Data có thể ném **`OptimisticLockingFailureException`**, thay vì âm thầm ghi đè.
+1. Repository/template reads the entity including `id` and current version.
+2. Application modifies valid properties.
+3. Calling an optimistic-locking-aware `save` puts the read version into the update filter.
+4. On match, the new data and incremented version are persisted.
+5. On mismatch because the document changed, Spring Data can throw **`OptimisticLockingFailureException`** instead of silently overwriting.
 
-Ví dụ quy trình đọc version 7, lưu thành version 8, sau đó một bản copy version 7 cố lưu sẽ bị từ chối. **Tính đúng còn yêu cầu mọi writer khác cũng duy trì version**; một raw update bỏ qua version có thể phá cơ chế này.
+For instance, reading version 7, saving to version 8, then attempting to save another version-7 copy fails. **Correctness also requires all other writers to maintain version**; a raw update bypassing version can break this mechanism.
 
-### 3.2. Version khởi tạo: wrapper và primitive
+### 3.2. Initial Version: Wrapper vs. Primitive
 
-Theo Spring Data MongoDB, với các kiểu version số thông dụng:
+In Spring Data MongoDB, for common numeric version types:
 
-| Kiểu Java | Giá trị Java khi chưa đặt | Giá trị khởi tạo khi insert |
+| Java Type | Java Value When Unset | Initial Value on Insert |
 |---|---|---|
 | `Long` (wrapper) | `null` | `0` |
 | `long` (primitive) | `0` | `1` |
 
-Ví dụ `@Version Long version` thường tiện hơn khi cần phân biệt object mới và object đã được lưu. Spring Data có quy tắc xác định entity mới dựa trên version/id; nếu code vô tình đặt version wrapper của entity đã tồn tại về `null`, framework có thể xử lý nó như entity **new**, dẫn đến insert/duplicate-key thay vì conflict mà developer mong đợi.
+`@Version Long version` is often more convenient when distinguishing new objects from already-persisted objects. Spring Data has rules determining whether an entity is new based on version/id; if code accidentally resets a wrapper version on an existing entity to `null`, the framework may treat it as **new**, leading to insert/duplicate-key errors instead of the conflict developers expected.
 
-**Không tự gán lại version** trong controller hoặc business code. Version là metadata của storage, dùng để điều khiển cạnh tranh; nó không phải timestamp và không phải số thứ tự toàn hệ thống.
+**Never manually assign versions** in controllers or business code. Version is storage metadata for concurrency control; it is neither a timestamp nor a system-wide sequence number.
 
-## 4. Entity Java có `@Id` và `@Version`
+## 4. Java Entity with `@Id` and `@Version`
 
 ~~~java
 import java.util.Date;
@@ -142,26 +142,26 @@ public class OrderDocument {
     public Date getUpdatedAt() { return updatedAt; }
 
     public void setStatus(String value) { status = value; }
-    public void setCustomerId(String value) { customerId = value; }
-    public void setUpdatedAt(Date value) { updatedAt = value; }
+    public void setCustomerId(String value) customerId = value; }
+    public void setUpdatedAt(Date value) updatedAt = value; }
 }
 ~~~
 
-Đây là **storage entity** chứ không nhất thiết là domain aggregate. `@Id` ánh xạ field `id` sang BSON `_id`. `@Version` dùng field `version` làm optimistic locking token. Không có public setter cho version để ngăn application tự đặt version tùy ý; Spring Data có cơ chế ánh xạ field private phù hợp.
+This is a **storage entity**, not necessarily a domain aggregate. `@Id` maps field `id` to BSON `_id`. `@Version` marks field `version` as the optimistic locking token. Omitting a public setter for version prevents application code from overriding version arbitrarily; Spring Data maps private fields directly.
 
-**Không nhầm bộ mapping:** `MongoRepository<OrderDocument,String>` dùng Spring Data MongoDB, còn `MongoCollection<OrderDocument>` của **MongoDB Java Sync Driver** dùng `CodecRegistry/PojoCodecProvider`. Raw driver không tự hiểu hành vi `@Version` của Spring Data chỉ vì class chứa annotation.
+**Do not confuse mapping stacks:** `MongoRepository<OrderDocument,String>` uses Spring Data MongoDB, whereas `MongoCollection<OrderDocument>` from the **MongoDB Java Sync Driver** uses `CodecRegistry/PojoCodecProvider`. The raw driver does not understand Spring Data's `@Version` behavior just because the class bears the annotation.
 
-### 4.1. Domain guard vẫn là trách nhiệm application
+### 4.1. Domain Guards Remain the Application's Responsibility
 
-Entity có setter `setStatus("PAID")` không chứng minh việc đổi trạng thái hợp lệ. Nếu đơn đã `CANCELLED`, một writer đọc version mới rồi đặt `PAID` vẫn có thể vượt qua kiểm tra version. Cần bảo vệ cả:
+Having `setStatus("PAID")` on an entity does not prove a status change is valid. If an order is already `CANCELLED`, a writer reading the fresh version and setting `PAID` would pass the version check. Protect all three:
 
-- **Version guard:** trạng thái không bị thay đổi kể từ khi đọc.
-- **Business guard:** chỉ cho phép `PENDING → PAID` theo luật nghiệp vụ.
-- **Authorization guard:** caller được phép cập nhật đúng đơn/tenant.
+- **Version guard:** state has not changed since reading.
+- **Business guard:** only `PENDING → PAID` is allowed by business rules.
+- **Authorization guard:** caller is permitted to update that order/tenant.
 
-Version không thay thế các điều kiện này.
+Version does not replace these conditions.
 
-## 5. Dùng `MongoRepository` để lưu entity versioned
+## 5. Using `MongoRepository` to Persist Versioned Entities
 
 ~~~java
 import org.springframework.data.mongodb.repository.MongoRepository;
@@ -171,7 +171,7 @@ interface OrderRepository
 }
 ~~~
 
-Một service có thể đọc rồi lưu:
+A service can read and save:
 
 ~~~java
 import java.util.Date;
@@ -204,18 +204,18 @@ public class OrderService {
 }
 ~~~
 
-Nếu writer khác cập nhật version giữa `findById` và `save`, một đường save có hỗ trợ `@Version` sẽ từ chối snapshot cũ thay vì ghi đè. Trạng thái domain trong ví dụ được kiểm tra **trước** khi lưu, và version guard bảo vệ khoảng thời gian từ đọc đến ghi.
+If another writer bumps the version between `findById` and `save`, a `@Version`-aware save path rejects the stale snapshot instead of overwriting. The domain state in the example is validated **before** saving, while the version guard protects the window between read and write.
 
-Phân biệt các kết quả:
+Distinguish outcomes:
 
-- `findById` trả `Optional.empty()`: không tìm thấy trên đường đọc hiện tại.
-- Trạng thái không phải `PENDING`: không đáp ứng business guard.
-- `save` báo optimistic conflict: snapshot đã lỗi thời hoặc không còn document khớp.
-- Timeout/exception truy cập: **không suy ra** chưa ghi; có thể chưa xác định kết quả.
+- `findById` returns `Optional.empty()`: not found on current read path.
+- Status is not `PENDING`: fails business guard.
+- `save` raises optimistic conflict: snapshot is stale or document no longer matches.
+- Access timeout/exception: **do not assume** it was not written; outcome may be indeterminate.
 
-Sau khi lưu thành công, nên dùng object được `save` trả về cho phản hồi API, không tự đoán version bằng cách sửa tay một snapshot Java.
+After a successful save, use the object returned by `save` in API responses rather than guessing the new version by manually mutating a Java snapshot.
 
-## 6. Tranh chấp thực tế: một người thắng, một người xung đột
+## 6. Real Contention: One Winner, One Conflict
 
 ~~~mermaid
 sequenceDiagram
@@ -238,56 +238,56 @@ sequenceDiagram
     R-->>B: OptimisticLockingFailureException
 ~~~
 
-Đây là **xung đột dự kiến**, không phải bằng chứng MongoDB hỏng. Khi client phải ra quyết định quan trọng như hủy một đơn vừa thanh toán, nên tải trạng thái mới và đánh giá lại nghiệp vụ. Tự động ghi đè lên version mới chỉ để “retry cho thành công” có thể phá quyết định đúng của writer trước.
+This is an **expected conflict**, not evidence that MongoDB is broken. When a client makes an important decision like cancelling an order that was just paid, load the new state and re-evaluate business rules. Automatically overwriting the new version just to "retry until success" can destroy the valid decision of the earlier writer.
 
-### 6.1. Optimistic concurrency và pessimistic locking
+### 6.1. Optimistic Concurrency vs. Pessimistic Locking
 
-| Cách tiếp cận | Thời điểm xử lý xung đột | Đánh đổi |
+| Approach | Conflict Handling Time | Trade-offs |
 |---|---|---|
-| Optimistic locking | Khi ghi, dựa vào version | Ít giữ khóa lâu; có thể tăng conflict/retry khi hot document |
-| Pessimistic locking/serialization | Trước hoặc trong thao tác, theo cơ chế khóa | Giảm xung đột khi được phối hợp đúng nhưng tăng chờ/chi phí |
-| Server-side atomic operator | Phép thay đổi ngay trên server | Thích hợp phép tăng/thêm phần tử; vẫn cần guard invariant |
-| Transaction nhiều document | Khi cần nhóm thay đổi commit cùng nhau | Chi phí cao hơn; isolation không tự giải mọi luật nghiệp vụ |
+| Optimistic locking | At write time, via version | No long-held locks; can increase conflicts/retries on hot documents |
+| Pessimistic locking/serialization | Before or during operation, via lock mechanism | Reduces collisions when coordinated properly, at higher wait/coordination cost |
+| Server-side atomic operators | Applied directly on server | Suits increments/array pushes; still needs invariant guards |
+| Multi-document transactions | When grouped changes must commit together | Higher overhead; isolation alone doesn't solve all business rules |
 
-Không dùng Java `synchronized` như giải pháp chính khi có nhiều instance service: khóa JVM không điều khiển writer ở instance khác.
+Never use Java `synchronized` as the primary solution across multiple service instances: JVM locks do not coordinate writers in other instances.
 
-## 7. Exception optimistic locking và phân loại kết quả
+## 7. Optimistic Locking Exceptions and Outcome Classification
 
-Spring Data thường biểu diễn xung đột bằng:
+Spring Data typically surfaces conflicts via:
 
 ~~~java
 import org.springframework.dao.OptimisticLockingFailureException;
 ~~~
 
-| Kết quả | Nguyên nhân | Xử lý phù hợp |
+| Outcome | Cause | Appropriate Handling |
 |---|---|---|
-| **APPLIED** | Lệnh ghi có điều kiện thành công | Trả version/trạng thái mới |
-| **NOT_FOUND** | Đường đọc có thẩm quyền không tìm thấy ID | Thường HTTP 404 |
-| **VERSION_CONFLICT** | Entity phiên bản cũ cố cập nhật | Thường HTTP 409 hoặc 412 theo contract |
-| **INVALID_TRANSITION** | Đơn không còn ở trạng thái cho phép | Từ chối nghiệp vụ, không retry mù |
-| **DUPLICATE_KEY** | Insert vi phạm `_id`/unique index | Trả xung đột hoặc idempotent replay khi có bằng chứng |
-| **UNKNOWN_OUTCOME** | Timeout sau khi lệnh có thể đã gửi | Đối soát theo command ID/nguồn |
-| **STORE_UNAVAILABLE** | Lỗi kết nối, quyền, TLS, driver | Báo lỗi hạ tầng, không giả làm conflict |
+| **APPLIED** | Conditional write succeeded | Return new version/state |
+| **NOT_FOUND** | Authoritative read path cannot find ID | Usually HTTP 404 |
+| **VERSION_CONFLICT** | Stale entity version attempted update | Usually HTTP 409 or 412 per contract |
+| **INVALID_TRANSITION** | Order no longer in allowed state | Business rejection, no blind retry |
+| **DUPLICATE_KEY** | Insert violated `_id`/unique index | Return conflict or idempotent replay if proven |
+| **UNKNOWN_OUTCOME** | Timeout after command may have been sent | Reconcile by command ID/source |
+| **STORE_UNAVAILABLE** | Connection, auth, TLS, driver errors | Report infrastructure error, not conflict |
 
-**Không làm:**
+**Never do:**
 
 ~~~java
 try {
     return orders.save(order);
 } catch (RuntimeException ex) {
-    return null; // Sai: nuốt cả conflict, network và codec.
+    return null; // WRONG: swallows conflict, network, and codec errors alike.
 }
 ~~~
 
-Một optimistic failure có thể xuất hiện vì document đã bị **xóa** hoặc **thay version**. Nếu API phải phân biệt 404/409, có thể đọc lại nguồn theo read policy phù hợp. Nhưng giữa cập nhật thất bại và lần đọc lại, dữ liệu vẫn có thể đổi: không tự coi lần đọc lại là snapshot nguyên tử của lỗi vừa xảy ra.
+An optimistic failure can happen because the document was **deleted** or its **version changed**. If the API must distinguish 404 from 409, re-read from the source under an appropriate read policy. Keep in mind data can mutate further between the failed write and the re-read: never treat the re-read as an atomic snapshot of the failed conflict moment.
 
-## 8. Retry conflict: chỉ retry sau khi đọc lại và đánh giá lại
+## 8. Retrying Conflicts: Retry Only After Re-Reading and Re-Evaluating
 
-Có hai lớp tình huống:
+Two classes of situations:
 
-**Quyết định do con người/nghiệp vụ:** hủy đơn, thanh toán, thay quyền. Khi conflict, tải dữ liệu mới và xác nhận transition còn hợp lệ. Không âm thầm ép ý định cũ vào version mới.
+**Human/business decisions:** cancelling orders, capturing payments, changing permissions. On conflict, reload fresh data and verify whether the transition still applies. Never silently force the old intent onto the new version.
 
-**Phép biến đổi có thể tính lại:** cập nhật metadata không ảnh hưởng quyền hoặc tính số liệu thống kê có hợp đồng rõ. Có thể dùng **bounded retry**, đọc lại mỗi lần, kiểm tra invariants và tránh side effect ngoài database.
+**Recomputable transformations:** updating non-permission metadata or recomputing metrics under clear contracts. **Bounded retries** can reload each attempt, recheck invariants, and avoid external side effects.
 
 ~~~text
 attempt 1:
@@ -300,9 +300,9 @@ attempt 1:
     else: return CONFLICT
 ~~~
 
-Gọi `save` lặp liên tục trên **cùng snapshot và cùng expected version** không phải retry hợp lệ; nó chỉ gây thêm tải vì version cũ không khớp.
+Calling `save` repeatedly on **the same snapshot and expected version** is not a valid retry; it simply wastes load because the stale version will keep failing.
 
-### 8.1. Ví dụ retry một thay đổi không có side effect ngoài
+### 8.1. Example: Retrying a Change Without External Side Effects
 
 ~~~java
 import org.springframework.dao.OptimisticLockingFailureException;
@@ -323,7 +323,7 @@ final class OrderMetadataService {
                     new IllegalArgumentException("Order not found")
                 );
 
-            // Chỉ là ví dụ mapping; domain thật phải kiểm tra quyền.
+            // Mapping example only; real domains must verify permissions.
             fresh.setCustomerId(newCustomerId);
             try {
                 return orders.save(fresh);
@@ -331,7 +331,7 @@ final class OrderMetadataService {
                 if (attempt == 3) {
                     throw conflict;
                 }
-                // Retry từ findById, không dùng entity cũ.
+                // Retry from findById, never reusing the stale entity.
             }
         }
         throw new IllegalStateException("Unreachable");
@@ -339,24 +339,24 @@ final class OrderMetadataService {
 }
 ~~~
 
-Với dữ liệu có tính quyết định, cần ràng buộc thêm quyền và luật đổi dữ liệu mỗi lần thử. Khi conflict rate cao, có thể thêm backoff/jitter, giới hạn concurrency hoặc thay mô hình cập nhật. **Không gửi email, thanh toán hoặc publish message trong phần có thể retry** nếu chưa có idempotency.
+For decision-sensitive data, recheck permissions and state rules on every attempt. Under high conflict rates, consider backoff/jitter, concurrency caps, or altering the update model. **Never send emails, process payments, or publish messages inside a retryable block** without idempotency.
 
-## 9. `MongoTemplate`: update trực tiếp cần guard tường minh
+## 9. `MongoTemplate`: Direct Updates Require Explicit Guards
 
-`MongoTemplate` cho phép cập nhật một số field mà không cần đọc/replace toàn bộ entity. Nhưng **một câu lệnh update theo ID không tự là CAS** chỉ vì entity class có `@Version`.
+`MongoTemplate` allows updating specific fields without reading/replacing whole entities. However, **an update by ID alone does not become CAS** simply because the entity class carries `@Version`.
 
-| API | Tác dụng | Rủi ro cần hiểu |
+| API | Effect | Risks to Understand |
 |---|---|---|
-| `save(entity)` | Lưu entity cùng version semantics | Snapshot cũ phát sinh optimistic conflict |
-| `updateFirst(query, update, type)` | Update một document match query | Phải có expectedVersion trong query nếu cần CAS |
-| `updateMulti(query, update, type)` | Update nhiều document match query | Không có transaction toàn tập chỉ nhờ annotation |
-| `findAndModify(query, update, options, type)` | Update một document và trả bản trước/sau | Guard, upsert và version phải đúng |
-| Bulk operations | Gộp nhiều thao tác để tăng throughput | Kiểm tra version/bulk semantics riêng, không suy từ save |
-| Raw MongoDB Driver | Truy cập BSON/collection trực tiếp | Không tự hiểu Spring Data `@Version` |
+| `save(entity)` | Persists entity with version semantics | Stale snapshots raise optimistic conflict |
+| `updateFirst(query, update, type)` | Updates one document matching query | Must include expectedVersion in query for CAS |
+| `updateMulti(query, update, type)` | Updates multiple matching documents | No whole-set transaction from annotations alone |
+| `findAndModify(query, update, options, type)` | Updates one document and returns before/after | Guard, upsert, and version must all be right |
+| Bulk operations | Batches operations for throughput | Check bulk version semantics separately; do not infer from save |
+| Raw MongoDB Driver | Direct BSON/collection access | Unaware of Spring Data `@Version` |
 
-Tài liệu Spring Data MongoDB ghi nhận rằng với một số thao tác `Update`, thuộc tính `@Version` **có thể tự được tăng** khi nó **không nằm trong Update**. Điều này giữ metadata cho những update tương ứng, nhưng **không tự thêm expectedVersion vào mọi query tùy ý**. Hãy kiểm tra semantics cụ thể của API và dùng guard rõ khi bảo vệ invariant.
+Spring Data MongoDB documentation notes that for certain `Update` operations, a `@Version` property **can be incremented automatically** when **omitted from the Update**. That maintains metadata on those updates, yet **does not inject expectedVersion into arbitrary queries**. Verify exact API semantics and place explicit guards whenever protecting invariants.
 
-### 9.1. CAS bằng `updateFirst`
+### 9.1. CAS with `updateFirst`
 
 ~~~java
 import com.mongodb.client.result.UpdateResult;
@@ -389,11 +389,11 @@ final class OrderCasAdapter {
 }
 ~~~
 
-Với Spring Data entity mapping, property `id` được map sang BSON `_id`. Việc kiểm tra `id`, `version` và `status` nằm **trong cùng filter của update**. `.inc("version",1L)` tăng version tường minh, không phụ thuộc hành vi auto-bump của `Update` khi version bị bỏ qua.
+With Spring Data entity mapping, property `id` maps to BSON `_id`. Checking `id`, `version`, and `status` sits **inside the same update filter**. `.inc("version",1L)` bumps version explicitly without relying on auto-bump behavior when version is omitted.
 
-`false` chỉ có nghĩa là không có document nào thỏa **cả ba** điều kiện ở thời điểm cập nhật. Nó không phân biệt ID thiếu, version không khớp hay trạng thái khác.
+`false` only means no document satisfied **all three** predicates at update time. It does not distinguish missing ID, version mismatch, or altered status.
 
-### 9.2. Phản ví dụ check-then-update
+### 9.2. Check-Then-Update Anti-Pattern
 
 ~~~java
 OrderDocument current = mongo.findById(
@@ -408,11 +408,11 @@ if (current != null && "PENDING".equals(current.getStatus())) {
 }
 ~~~
 
-Giữa lần đọc và update, request khác có thể đã hủy đơn. Lệnh thứ hai chỉ lọc ID nên vẫn có thể đặt `PAID`; nếu framework tự tăng version, nó **không sửa được lỗi thiếu điều kiện trạng thái và expectedVersion**. Đưa các precondition cần bảo vệ vào cùng query cập nhật.
+Between the read and the update, another request could cancel the order. The second command filters only by ID and can still set `PAID`; even if the framework bumps version, it **cannot fix the missing status and expectedVersion preconditions**. Put all guarded preconditions into the update query itself.
 
-## 10. `findAndModify`: trả trạng thái mới từ thao tác có điều kiện
+## 10. `findAndModify`: Returning New State from a Conditional Operation
 
-Nếu API cần nhận version mới **ngay từ lệnh cập nhật**, `findAndModify` giúp tránh một lần đọc tách rời:
+When the API needs the new version **directly from the update command**, `findAndModify` eliminates a separate read:
 
 ~~~java
 import org.springframework.data.mongodb.core.FindAndModifyOptions;
@@ -448,42 +448,42 @@ final class OrderFindAndModifyAdapter {
 }
 ~~~
 
-`returnNew(true)` yêu cầu trả document **sau cập nhật** khi lệnh match. Nếu không match, kết quả có thể là `null` (khi không bật upsert). Không suy `null` chắc chắn là NOT_FOUND; version hoặc trạng thái cũng có thể đã khác.
+`returnNew(true)` requests the **post-update** document when matched. When unmatched, the result can be `null` (with upsert disabled). Never assume `null` guarantees NOT_FOUND; version or status may also have changed.
 
-**Không bật `upsert(true)` cho lệnh chỉ được phép đổi trạng thái đơn đã tồn tại.** Khi không match, upsert có thể dẫn đến ý định tạo document, không đúng semantics thanh toán.
+**Never enable `upsert(true)` on commands meant solely to transition existing orders.** When unmatched, upsert can attempt to insert a new document, violating payment semantics.
 
-### 10.1. `matchedCount` khác `modifiedCount`
+### 10.1. `matchedCount` Differs from `modifiedCount`
 
-| Trường | Diễn giải |
+| Field | Interpretation |
 |---|---|
-| `matchedCount=1` | Một document thỏa filter |
-| `matchedCount=0` | Không document nào thỏa tất cả precondition |
-| `modifiedCount=0` | Có thể match nhưng `$set` lại cùng giá trị, không nhất thiết NOT_FOUND |
-| Exception từ driver/template | Phải phân loại lỗi quyền, timeout, codec, write concern hoặc transaction |
+| `matchedCount=1` | One document satisfied the filter |
+| `matchedCount=0` | No document satisfied all preconditions |
+| `modifiedCount=0` | Matched, though `$set` kept existing value; not necessarily NOT_FOUND |
+| Driver/template exception | Must classify auth, timeout, codec, write concern, or transaction errors |
 
-Với CAS tăng version, version sẽ đổi khi lệnh được áp dụng. Dù vậy, application nên dựa vào **hợp đồng kết quả lệnh** chứ không mặc định mọi phép ghi có cùng kiểu thống kê.
+With CAS incrementing version, version changes when applied. Even so, application logic should follow the **command result contract** rather than assuming identical counter behavior across every write operation.
 
-## 11. Xóa entity có version: không phải mọi API delete giống nhau
+## 11. Deleting Versioned Entities: Not All Delete APIs Behave the Same
 
-Một tình huống:
+Scenario:
 
 ~~~text
-T1  A đọc Order v7 để xóa
-T2  B cập nhật và lưu thành Order v8
-T3  A yêu cầu xóa dựa trên snapshot v7
+T1  A reads Order v7 to delete
+T2  B updates and saves Order v8
+T3  A requests deletion from snapshot v7
 ~~~
 
-Theo tài liệu Spring Data MongoDB, các thao tác xóa **versioned entity** qua những API hỗ trợ có thể kiểm tra version và ném optimistic exception khi document đã đổi hoặc bị xóa. **Xóa theo ID/query** có semantics khác.
+Per Spring Data MongoDB documentation, deleting a **versioned entity** via supported APIs checks the version and throws an optimistic locking exception if the document changed or was already deleted. **Deleting by ID/query** has different semantics.
 
-| API | Điều cần lưu ý |
+| API | Important Note |
 |---|---|
-| `repository.delete(entity)` | Đường delete entity versioned kiểm tra outcome/version theo Spring Data |
-| `repository.deleteById(id)` | Bỏ qua optimistic locking của entity, xóa theo ID |
-| `MongoTemplate.remove(entity)` | Theo version của entity trong API hỗ trợ |
-| `MongoTemplate.remove(query, type)` | Chỉ dựa vào predicate bạn đưa vào |
-| Raw `collection.deleteOne(filter)` | Không biết annotation Spring; phải tự viết version guard |
+| `repository.delete(entity)` | Versioned entity delete path checks outcome/version per Spring Data |
+| `repository.deleteById(id)` | Bypasses entity optimistic locking, deletes by ID |
+| `MongoTemplate.remove(entity)` | Respects entity version in supported APIs |
+| `MongoTemplate.remove(query, type)` | Relies solely on predicates you provide |
+| Raw `collection.deleteOne(filter)` | Unaware of Spring annotations; must write version guard manually |
 
-Một delete có expectedVersion tường minh:
+An explicit version-guarded delete:
 
 ~~~java
 import org.springframework.data.mongodb.core.MongoTemplate;
@@ -502,24 +502,24 @@ static boolean deleteIfVersionMatches(
 }
 ~~~
 
-Đây là **phương thức mẫu đặt trong một lớp**. `deletedCount=0` không nói chắc ID thiếu hay version không khớp. Với dữ liệu cần audit, **soft-delete có version/state guard** có thể tốt hơn xóa vật lý.
+This is a **sample method placed inside a class**. `deletedCount=0` does not distinguish missing ID from version mismatch. For auditable data, **soft-delete with version/state guards** is often preferable to physical deletion.
 
-## 12. Những đường ghi có thể phá optimistic locking
+## 12. Write Paths That Can Break Optimistic Locking
 
-`@Version` chỉ hiệu quả khi **mọi đường ghi có thẩm quyền** tuân thủ cùng quy tắc version:
+`@Version` is effective only when **all authoritative write paths** follow the same versioning rules:
 
-| Đường ghi | Nguy cơ |
+| Write Path | Risk |
 |---|---|
-| `MongoRepository.save` | Version bị đặt `null` hoặc business guard không đầy đủ |
-| `MongoTemplate.updateFirst` | Bỏ expectedVersion trong filter, vô tình ghi đè quyết định mới |
-| `MongoTemplate.updateMulti` | Update nhiều document nhưng không có CAS của toàn tập |
-| Bulk operations | Không thể tự suy các semantics của `save` được giữ nguyên |
-| Raw Java Driver | Không biết `@Version` của Spring |
-| Script migration trong mongosh | Sửa trạng thái không tăng version |
-| Job đồng bộ/CDC | Upsert dữ liệu cũ vào nguồn mà không kiểm tra version |
-| Dịch vụ khác ghi trực tiếp collection | Bỏ qua ownership, version và authorization |
+| `MongoRepository.save` | Version reset to `null` or incomplete business guards |
+| `MongoTemplate.updateFirst` | Omitting expectedVersion from filter, silently overwriting newer decisions |
+| `MongoTemplate.updateMulti` | Updates multiple documents without whole-set CAS |
+| Bulk operations | Cannot assume `save`-style semantics are preserved |
+| Raw Java Driver | Unaware of Spring `@Version` |
+| `mongosh` migration scripts | Modify status without incrementing version |
+| Sync/CDC jobs | Upsert stale data into the source without version checks |
+| Another service writing directly to collection | Bypasses ownership, version, and authorization |
 
-Ví dụ một raw update nguy hiểm:
+Example of a dangerous raw update:
 
 ~~~javascript
 db.orders.updateOne(
@@ -528,32 +528,32 @@ db.orders.updateOne(
 )
 ~~~
 
-Nó không có expectedVersion và **không tăng version**. Nếu sau đó một entity Spring Data vẫn giữ version cũ và save, cơ chế CAS có thể không biết đã có người thay status.
+It omits expectedVersion and **does not bump version**. If a Spring Data entity holding the old version subsequently saves, CAS may fail to realize someone already changed the status.
 
-**Nguyên tắc:** nếu trường nằm trong cùng invariant, hãy dùng một trong ba cách: entity save versioned, atomic update có `id + expectedVersion + business guard` và tăng version, hoặc chiến lược giao dịch/serialization tương đương đã được kiểm chứng.
+**Principle:** for fields sharing an invariant, use one of three approaches: versioned entity save, atomic update with `id + expectedVersion + business guard` and version increment, or a verified transactional/serialized strategy.
 
-## 13. `@Version` và transaction nhiều document
+## 13. `@Version` and Multi-Document Transactions
 
-Một thao tác thanh toán có thể cần cập nhật hai collection:
+A payment operation may need to update two collections:
 
-- `orders`: trạng thái đơn, version và dữ liệu liên quan.
-- `outbox`: bản ghi sự kiện `OrderPaid` để tiến trình relay phát ra broker **sau commit**.
+- `orders`: order status, version, and related fields.
+- `outbox`: `OrderPaid` event record for a relay process to publish to a broker **after commit**.
 
-Nếu hai phần phải commit cùng nhau, hãy dùng **MongoDB transaction** với topology/transaction manager được hỗ trợ. Version guard vẫn cần để từ chối writer cạnh tranh trên cùng đơn; transaction bảo vệ phạm vi **commit nhiều document**.
+When both must commit together, use a **MongoDB transaction** with a supported topology and transaction manager. Version guards are still needed to reject competing writers on the same order; the transaction protects the **multi-document commit** boundary.
 
 ~~~mermaid
 flowchart LR
     A["Java PayOrder"] --> T["MongoDB local transaction"]
     T --> O[("Order status + version")]
     T --> E[("Outbox OrderPaid")]
-    E --> R["Relay sau commit"]
+    E --> R["Post-commit relay"]
     R --> B["Broker"]
     B --> D[("Redis summary")]
     B --> C[("Cassandra timeline")]
     B --> G[("Neo4j graph projection")]
 ~~~
 
-### 13.1. Ví dụ TransactionTemplate với CAS và outbox
+### 13.1. Example: `TransactionTemplate` with CAS and Outbox
 
 ~~~java
 import com.mongodb.client.result.UpdateResult;
@@ -618,35 +618,35 @@ final class MongoPayOrderHandler {
 }
 ~~~
 
-Ví dụ giả định `TransactionTemplate` sử dụng đúng **`MongoTransactionManager`** cho cùng `MongoTemplate`, MongoDB hỗ trợ transaction và commandId được cấp từ đầu rồi **giữ nguyên khi retry**. `_id` duy nhất của outbox trong ví dụ giúp chặn hai event có cùng ID, nhưng nếu gửi lại command đã xử lý, application phải tra cứu **receipt/command state** để phân biệt replay với conflict do writer khác.
+This assumes `TransactionTemplate` uses the matching **`MongoTransactionManager`** for the same `MongoTemplate`, MongoDB supports transactions, and `commandId` is assigned upfront and **preserved across retries**. The unique `_id` on outbox blocks duplicate events with the same ID, yet if an already-processed command is resent, the application must look up **receipt/command state** to distinguish replay from another writer's conflict.
 
-**Không coi đoạn code là hệ thanh toán hoàn chỉnh:** nó chưa phân loại 404 và 409, chưa xây idempotency lookup và chưa thể hiện authorization/tenant scope. Nó minh họa **hai lệnh cùng transaction nguồn**; không đưa Redis, Cassandra, Neo4j hoặc payment provider vào MongoDB transaction.
+**Do not treat this snippet as a complete payment system:** it omits 404 vs. 409 classification, idempotency lookup, and authorization/tenant scoping. It demonstrates **two commands in one source transaction**; never put Redis, Cassandra, Neo4j, or payment providers inside a MongoDB transaction.
 
-### 13.2. Transaction không tự ngăn mọi anomaly
+### 13.2. Transactions Do Not Prevent Every Anomaly
 
-Optimistic locking phát hiện cạnh tranh trên **một aggregate có version**. Một transaction snapshot nhiều document cũng cần thiết kế các invariant liên quan nhiều bản ghi. Ví dụ hai giao dịch đều kiểm tra “luôn còn một nhân viên trực” rồi mỗi giao dịch tắt một người khác nhau: phải xem cơ chế isolation, khóa hoặc cập nhật điều kiện để ngăn **write skew**, không mặc định bật `@Transactional` là đủ.
+Optimistic locking catches contention on **one versioned aggregate**. A multi-document snapshot transaction must also design invariants spanning multiple records. For example, if two transactions both verify "at least one on-call doctor remains" and each marks a different doctor off-duty, because they modify **two distinct documents**, snapshot isolation alone does not prevent **write skew**—requiring locking, coordinator records, or serialized conditions.
 
-Nếu workflow có bước thuộc các dịch vụ sở hữu dữ liệu độc lập, cần saga/compensation và outbox/idempotent messages thay vì giữ transaction MongoDB mở trong lúc chờ nhiều network calls.
+When workflows span services owning independent stores, use sagas/compensation and outbox/idempotent messages rather than holding a MongoDB transaction open across remote network calls.
 
-## 14. Write concern: phải nhận được kết quả ghi để phát hiện conflict
+## 14. Write Concern: Writes Must Be Acknowledged to Detect Conflicts
 
-Theo tài liệu Spring Data MongoDB, **optimistic locking yêu cầu write acknowledgement**. Khi dùng `WriteConcern.UNACKNOWLEDGED`, client không nhận đủ thông tin kết quả từ server, khiến `OptimisticLockingFailureException` có thể **không được phát hiện đáng tin cậy**.
+According to Spring Data MongoDB documentation, **optimistic locking requires write acknowledgement**. With `WriteConcern.UNACKNOWLEDGED`, the client does not receive sufficient server outcome information, causing `OptimisticLockingFailureException` to **not be reliably detected**.
 
-| Chính sách | Trả lời câu hỏi gì? | Không tự bảo đảm |
+| Policy | Question It Answers | What It Does Not Guarantee |
 |---|---|---|
-| Acknowledged write | Server đã phản hồi về thao tác ghi ở mức được cấu hình chưa? | Không mặc định đã nhân bản tới mọi node |
-| Majority write concern | Việc ghi được xác nhận theo quorum phù hợp chưa? | Không mặc định mọi cache/read model theo kịp |
-| Read concern | Lệnh đọc có yêu cầu mức quan sát nào? | Không phải điều kiện CAS của lệnh ghi |
-| Read preference | Có thể đọc primary hay secondary nào? | Không tự thay đổi write concern |
-| Transaction commit | Các lệnh trong transaction nguồn cùng commit theo policy nào? | Không có transaction xuyên Redis/Cassandra/Neo4j |
+| Acknowledged write | Did the server confirm the write at the configured level? | Does not guarantee replication to all nodes |
+| Majority write concern | Was the write confirmed by an appropriate quorum? | Does not mean caches/read models have caught up |
+| Read concern | What observation guarantees does a read request require? | Not a CAS guard for writes |
+| Read preference | Can reads hit primary or specific secondaries? | Does not alter write concern |
+| Transaction commit | How do commands inside a source transaction commit together? | Does not create transactions across Redis/Cassandra/Neo4j |
 
-**Không đồng nhất optimistic lock với linearizability của mọi API.** Nếu GET đọc từ secondary đang trễ, nó có thể nhìn thấy version cũ dù writer đã commit trên primary theo policy của hệ. Khi muốn read-your-writes, cần chính sách read/session phù hợp, không chỉ thêm annotation.
+**Do not equate optimistic locking with linearizability across every API.** If GET reads from a lagging secondary, it may observe an old version even after a writer committed on the primary under policy. When read-your-writes is required, configure appropriate read policies/sessions rather than just adding annotations.
 
-Mọi môi trường triển khai phải xác nhận **topology, write concern, timeout, retry policy và phần đọc**. Không để một profile production dùng unacknowledged writes rồi vẫn hứa ứng dụng sẽ bắt xung đột chính xác.
+Every deployment environment must verify **topology, write concern, timeouts, retry policies, and read paths**. Never let a production profile use unacknowledged writes while promising conflict detection.
 
-## 15. Timeout sau commit và trạng thái chưa biết kết quả
+## 15. Post-Commit Timeouts and Unknown Outcomes
 
-Một tình huống khó hơn optimistic conflict thông thường:
+A harder scenario than ordinary optimistic conflicts:
 
 ~~~mermaid
 sequenceDiagram
@@ -655,35 +655,35 @@ sequenceDiagram
     API->>DB: Save Order expectedVersion=7
     DB->>DB: Commit status=PAID, version=8
     DB--xAPI: ACK lost / timeout
-    Note over API: Outcome không rõ
-    API->>DB: Retry cùng snapshot v7
+    Note over API: Outcome unknown
+    API->>DB: Retry same snapshot v7
     DB-->>API: No matching version
-    Note over API: Conflict có thể do chính lần đầu đã thành công
+    Note over API: Conflict may be caused by first attempt already succeeding
 ~~~
 
-**Timeout không có nghĩa thao tác chưa xảy ra.** Nếu phía client không nhận được kết quả và tự retry `save` với version 7, lần thử lại có thể bị từ chối vì **chính lần thử trước đã thành công**. Không được kết luận có writer khác thắng chỉ từ conflict ở lần retry.
+**A timeout does not mean the operation did not happen.** If the client misses the response and automatically retries `save` with version 7, the retry may be rejected because **the first attempt already succeeded**. Never conclude another writer won purely from a conflict during a retry.
 
-Đối với command có tác dụng nghiệp vụ quan trọng, cần:
+For commands with significant business effects, you need:
 
-1. Một **`commandId`/idempotency key** ổn định cho toàn bộ yêu cầu, không đổi qua retry.
-2. Lưu command receipt/trạng thái cùng transaction nguồn nếu thiết kế cho phép.
-3. Sau timeout, tra cứu command và dữ liệu có thẩm quyền; nếu đã xử lý đúng command, trả lại receipt.
-4. Nếu command chưa rõ, trả trạng thái **UNKNOWN_OUTCOME/PENDING_RECONCILIATION** theo hợp đồng và có cơ chế đối soát.
-5. Không tạo một thanh toán mới, tăng counter hay gửi email lần nữa khi chưa xác định được lần trước.
+1. A stable **`commandId`/idempotency key** for the entire request, unchanged across retries.
+2. Persisting the command receipt/state inside the source transaction where design permits.
+3. After a timeout, querying the command and authoritative data; if already processed for that command, return the receipt.
+4. If the outcome remains unclear, return **UNKNOWN_OUTCOME/PENDING_RECONCILIATION** per contract with a reconciliation mechanism.
+5. Never issue a second payment, increment a counter, or resend an email while the prior attempt's outcome is unknown.
 
-| Tình huống | Có tự retry ngay không? |
+| Situation | Automatically Retry Immediately? |
 |---|---|
-| Version conflict đã xác nhận | Thường **không**; phải đọc lại và đánh giá lại |
-| Command đã xử lý cùng key/payload | Không tạo side effect mới; trả kết quả đã lưu |
-| Timeout có thể đã commit | Không retry mù; tra cứu/đối soát |
-| Lỗi tạm thời trên thao tác idempotent | Có thể retry giới hạn với backoff, deadline |
-| Trạng thái không hợp lệ hoặc không có quyền | Không retry, báo lỗi domain/bảo mật |
+| Confirmed version conflict | Usually **no**; reload and re-evaluate |
+| Command already processed with same key/payload | Do not create new side effects; return stored outcome |
+| Timeout that may have committed | Never blindly retry; inspect/reconcile |
+| Transient error on idempotent operation | Can retry with bounds, backoff, deadline |
+| Invalid state or unauthorized | Never retry; return domain/security error |
 
-Optimistic locking là **concurrency control**, không phải bảo đảm “exactly once” cho toàn bộ command.
+Optimistic locking is **concurrency control**, not an "exactly-once" guarantee for entire commands.
 
-## 16. HTTP `ETag` và `If-Match`: mang version lên hợp đồng API
+## 16. HTTP `ETag` and `If-Match`: Bringing Versions into the API Contract
 
-Người dùng thường sửa dữ liệu trong nhiều HTTP request. Có thể đưa version vào **ETag** của response:
+Users often edit resources across separate HTTP requests. Version can be exposed in the response **ETag**:
 
 ~~~http
 GET /orders/O-1024
@@ -695,7 +695,7 @@ Content-Type: application/json
 {"id":"O-1024","status":"PENDING","version":7}
 ~~~
 
-Sau đó client gửi cập nhật có điều kiện:
+Then the client sends a conditional update:
 
 ~~~http
 PATCH /orders/O-1024
@@ -705,23 +705,23 @@ Content-Type: application/json
 {"status":"PAID"}
 ~~~
 
-Server diễn giải `If-Match` thành expectedVersion=7, kiểm tra authorization và business transition, rồi truyền version vào **CAS ở MongoDB** (hoặc lưu entity đúng version qua repository). Khi version đã là 8, **`412 Precondition Failed`** phù hợp vì HTTP precondition không thỏa.
+The server parses `If-Match` as expectedVersion=7, checks authorization and business transition rules, and passes the version into **MongoDB CAS** (or saves the entity with that version via repository). When version is already 8, **`412 Precondition Failed`** fits because the HTTP precondition failed.
 
-| Tình huống | HTTP gợi ý |
+| Situation | Suggested HTTP Status |
 |---|---|
-| Ghi thành công, trả resource mới | 200 + ETag mới |
-| Ghi thành công, không body | 204, ETag mới khi phù hợp |
-| Resource không tồn tại ở nguồn | 404 |
-| `If-Match` không còn khớp | 412 Precondition Failed |
-| API yêu cầu precondition nhưng client không cung cấp | 428 Precondition Required |
-| Conflict nghiệp vụ không phải HTTP precondition | 409 Conflict hoặc mã domain thích hợp |
-| Database unavailable / outcome chưa chắc | 503 hoặc trạng thái bất đồng bộ đã công bố |
+| Write succeeded, returning updated resource | 200 + new ETag |
+| Write succeeded, no body | 204, new ETag when appropriate |
+| Resource does not exist at source | 404 |
+| `If-Match` no longer matches | 412 Precondition Failed |
+| API requires precondition but client omitted it | 428 Precondition Required |
+| Business conflict not tied to HTTP precondition | 409 Conflict or suitable domain code |
+| Database unavailable / uncertain outcome | 503 or published async status |
 
-**Sai:** server so ETag với bản ghi mới đọc, thấy đúng rồi gửi update **chỉ theo ID**. Writer khác có thể cập nhật giữa hai bước. **Đúng:** chính expected version từ precondition phải nằm trong điều kiện lệnh ghi.
+**Wrong:** server compares ETag against a freshly read record, sees a match, and sends an update **by ID alone**. Another writer can slip in between those two steps. **Right:** the expected version from the precondition goes directly inside the write filter itself.
 
-Version/ETag không thay thế xác thực quyền. Một client biết `"order-v8"` không có nghĩa được sửa đơn đó. Với hệ đa tenant, query/authorization phải giữ phạm vi tenant và quyền sở hữu.
+Version/ETag never replaces authorization. A client knowing `"order-v8"` does not earn permission to edit that order. In multi-tenant systems, queries and authorization must enforce tenant scope and ownership.
 
-### 16.1. Error payload có mã dùng được bằng máy
+### 16.1. Machine-Readable Error Payloads
 
 ~~~json
 {
@@ -729,16 +729,16 @@ Version/ETag không thay thế xác thực quyền. Một client biết `"order-
   "title": "Stale order version",
   "status": 412,
   "code": "ORDER_VERSION_CONFLICT",
-  "detail": "Đơn hàng đã thay đổi; cần tải lại trước khi sửa.",
+  "detail": "Order has changed; reload before editing.",
   "retryable": false
 }
 ~~~
 
-Không trả raw MongoDB exception, connection URI, dữ liệu nhạy cảm hoặc stack trace cho client. `retryable=false` nghĩa là **không gửi lại yêu cầu y hệt**; nó không cấm người dùng tải dữ liệu mới và đưa ra quyết định mới.
+Never leak raw MongoDB exceptions, connection URIs, sensitive data, or stack traces to clients. `retryable=false` means **do not resend the exact same request**; it does not stop users from reloading fresh data and making a new decision.
 
 ## 17. Reactive Spring Data MongoDB
 
-`ReactiveMongoRepository` và `ReactiveMongoTemplate` trả publisher thay vì blocking result. Trong các API hỗ trợ optimistic locking, ý nghĩa version vẫn giống: một writer lưu bản cũ phải nhận **tín hiệu lỗi**, không âm thầm ghi đè.
+`ReactiveMongoRepository` and `ReactiveMongoTemplate` return publishers instead of blocking results. On optimistic-locking-capable APIs, version semantics remain identical: a writer saving a stale copy receives an **error signal**, never silently overwriting.
 
 ~~~java
 import org.springframework.data.mongodb.repository.ReactiveMongoRepository;
@@ -776,22 +776,22 @@ final class ReactiveOrderService {
 }
 ~~~
 
-Hai reactive request vẫn có thể đọc cùng version và cạnh tranh lưu. Optimistic failure được truyền qua **`onError`**, không biến thành `Mono.empty()` theo mặc định của save.
+Two reactive requests can still read the same version and race on save. Optimistic failures propagate via **`onError`**, never turning into `Mono.empty()` by default on save.
 
-Không nên:
+Avoid:
 
-- `onErrorResume(ex -> Mono.empty())` cho mọi lỗi, khiến timeout/conflict bị hiểu sai là NOT_FOUND.
-- Dùng `retryWhen` một cách mù quáng trên pipeline có side effect; retry phải đánh giá lại **snapshot mới và command identity**.
-- `.block()` trên WebFlux event loop hoặc trộn blocking `MongoTemplate` vào reactive transaction context rồi giả định cùng transaction.
-- Chia sẻ mutable entity object giữa nhiều subscriber/thread không có chiến lược ownership.
+- `onErrorResume(ex -> Mono.empty())` swallowing all errors, turning timeouts/conflicts into NOT_FOUND.
+- Blindly chaining `retryWhen` on pipelines with side effects; retries must re-evaluate **fresh snapshots and command identity**.
+- `.block()` on WebFlux event loops or mixing blocking `MongoTemplate` inside reactive transactions expecting shared transaction participation.
+- Sharing mutable entity instances across subscribers/threads without ownership discipline.
 
-Reactive transaction nhiều document cần **reactive MongoDB transaction manager** và context phù hợp; không tự thừa hưởng transaction imperative chỉ vì dùng cùng MongoDB.
+Multi-document reactive transactions require a **reactive MongoDB transaction manager** and reactive context; they do not inherit imperative transactions simply because both target MongoDB.
 
-## 18. Kiểm thử optimistic locking trên MongoDB thực
+## 18. Testing Optimistic Locking on Real MongoDB
 
-Mock repository chỉ chứng minh logic Java, **không xác nhận framework đã gửi version predicate đúng**. Cần integration test trên MongoDB tương thích, với write concern acknowledged và schema/mapping thực.
+Mocking repositories only verifies Java logic; it **does not verify the framework sends the right version predicate**. Run integration tests against a compatible MongoDB with acknowledged write concern and real schemas/mappings.
 
-### 18.1. Test hai snapshot đọc từ cùng version
+### 18.1. Test Reading Two Snapshots at the Same Version
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -801,7 +801,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class OrderOptimisticLockingIT {
-    private OrderRepository orders; // Inject trong test fixture.
+    private OrderRepository orders; // Injected in test fixture.
 
     @Test
     void staleSnapshotCannotOverwriteNewValue() {
@@ -831,42 +831,42 @@ class OrderOptimisticLockingIT {
 }
 ~~~
 
-Đây là **test skeleton chưa cấu hình/inject repository và chưa chạy**. Phải dùng fixture MongoDB được phép, ID test cô lập, dọn dữ liệu và xác nhận version/framework đang sử dụng. Không chạy Gradle/test ở bước tạo nội dung này.
+This is a **test skeleton without repository wiring/injection or execution**. Use an approved MongoDB test fixture, isolated test IDs, proper cleanup, and confirm framework/server versions. Do not execute Gradle/tests during content authoring here.
 
-Hai lần đọc tạo **hai object riêng** cùng version. Một lần save thành công và lần sau từ snapshot cũ bị từ chối; điều này kiểm chứng CAS cơ bản. Để kiểm thử **concurrency thật**, cần hai writer đồng thời với barrier và kết nối/session riêng khi phù hợp.
+Two reads yield **two distinct objects** with the same version. One save succeeds and the subsequent stale save is rejected, verifying basic CAS. To test **real concurrency**, coordinate two concurrent writers with a barrier and separate connections/sessions where appropriate.
 
-### 18.2. Ma trận kiểm thử cần có
+### 18.2. Essential Test Matrix
 
-| Kịch bản | Kỳ vọng |
+| Scenario | Expectation |
 |---|---|
-| Insert entity có `Long version=null` | Version khởi tạo đúng theo Spring Data đang dùng |
-| Save entity existing | Version tăng sau lưu thành công |
-| Hai snapshot cùng version | Chỉ một save được áp dụng; snapshot còn lại conflict |
-| `updateFirst` có expectedVersion | `matchedCount=0` khi condition không còn đúng |
-| `updateFirst` chỉ theo ID | Chứng minh nguy cơ ghi đè/đường ghi không bảo vệ precondition |
-| `findAndModify(returnNew=true)` | Trả document mới cùng version đã tăng |
-| Delete entity versioned | Kiểm tra optimistic failure khi stale |
-| `deleteById` hoặc remove(Query) | Kiểm chứng rằng caller không tự có expectedVersion |
-| Raw driver sửa status nhưng không tăng version | Tái hiện nguy cơ phá invariant |
-| Writer khác đã xóa document | Phân biệt optimistic conflict với NOT_FOUND khi cần |
-| Timeout sau khi DB có thể commit | Không retry mù; đối soát command ID |
-| Read từ secondary trễ | Stale read khác với CAS conflict |
-| Document đời cũ thiếu/sai version | Migration/validation hoặc lỗi được phân loại |
-| Nhiều application instances | Không dựa vào khóa JVM local |
+| Insert entity with `Long version=null` | Version initializes per active Spring Data version |
+| Save existing entity | Version increments after successful persist |
+| Two snapshots at same version | Only one save applies; the other conflicts |
+| `updateFirst` with expectedVersion | `matchedCount=0` when condition no longer holds |
+| `updateFirst` by ID alone | Demonstrates overwrite risk when preconditions are omitted |
+| `findAndModify(returnNew=true)` | Returns updated document with incremented version |
+| Delete versioned entity | Verifies optimistic failure when stale |
+| `deleteById` or remove(Query) | Confirms callers do not implicitly get expectedVersion |
+| Raw driver mutates status without bumping version | Reproduces invariant violation risk |
+| Another writer deleted the document | Distinguishes optimistic conflict from NOT_FOUND where needed |
+| Timeout when DB may have committed | No blind retry; reconcile command ID |
+| Read from lagging secondary | Stale read differs from CAS conflict |
+| Legacy documents missing/wrong version | Migration/validation or categorized error |
+| Multiple application instances | Never rely on local JVM locks |
 
 ~~~mermaid
 flowchart TD
-    B["Hai writer cùng đọc v7"] --> A["Writer A lưu PAID"]
-    B --> C["Writer B lưu CANCELLED"]
+    B["Two writers both read v7"] --> A["Writer A saves PAID"]
+    B --> C["Writer B saves CANCELLED"]
     A --> D["MongoDB CAS"]
     C --> D
-    D --> E["Một APPLIED, một CONFLICT"]
-    E --> F["Đọc nguồn: version mới + trạng thái writer thắng"]
+    D --> E["One APPLIED, one CONFLICT"]
+    E --> F["Read source: new version + winning writer state"]
 ~~~
 
-## 19. Schema evolution: dữ liệu cũ chưa có version
+## 19. Schema Evolution: Legacy Documents Without Versions
 
-Một collection chạy trước khi thêm annotation có thể chứa:
+A collection created before adding the annotation may contain:
 
 ~~~javascript
 { _id:"O-201", status:"PAID" }
@@ -874,64 +874,64 @@ Một collection chạy trước khi thêm annotation có thể chứa:
 { _id:"O-203", status:"PENDING", version:NumberLong(4) }
 ~~~
 
-Các trạng thái **trường vắng mặt, explicit null và số version** không đồng nghĩa. Vì Spring Data có quy tắc xác định entity mới dựa trên version/id, việc thêm `@Version` lên class Java **không phải migration an toàn tự động** cho mọi document đời cũ.
+**Missing field, explicit null, and numeric version** are not equivalent states. Because Spring Data has rules determining whether an entity is new based on version/id, adding `@Version` to a Java class **is not an automatic safe migration** for legacy documents.
 
-### 19.1. Quy trình migration có kiểm soát
+### 19.1. Controlled Migration Workflow
 
-1. Kiểm kê document thiếu `version`, null, sai kiểu, giá trị âm và các writer hiện có.
-2. Quy định version khởi tạo và cách chuyển đổi tương thích với entity/framework.
-3. Ngăn writer cũ bỏ qua version, hoặc tạo giai đoạn tương thích có kế hoạch.
-4. Backfill theo batch/checkpoint, idempotent, có guard chống ghi đè dữ liệu mới.
-5. Đo tỷ lệ bản ghi còn lại và lỗi decode; kiểm thử ứng dụng dùng schema cũ/mới.
-6. Chỉ loại bỏ nhánh tương thích khi mọi writer/reader đã hỗ trợ version.
+1. Inventory documents missing `version`, having null, wrong types, negative numbers, and audit active writers.
+2. Define the initial version and compatibility behavior with entity/framework rules.
+3. Prevent legacy writers from ignoring version, or plan a staged compatibility window.
+4. Backfill in checkpointed, idempotent batches with guards against overwriting newer data.
+5. Track remaining legacy document percentages and decode errors; test both old and new schemas.
+6. Remove compatibility branches only after all writers and readers support versioning.
 
 ~~~javascript
-// Ý tưởng migration cho trường bị thiếu hoàn toàn;
-// chưa xử lý explicit null/sai kiểu hay writers đang chạy.
+// Migration idea for completely missing fields;
+// does not handle explicit null/wrong types or running writers.
 db.orders.updateMany(
   { version: { $exists: false } },
   { $set: { version: NumberLong(0) } }
 )
 ~~~
 
-**Không chạy trực tiếp đoạn migration này trên production khi chưa đánh giá**. Nó chỉ minh họa thao tác với document thiếu trường; nếu writer đang đồng thời thay document và bỏ qua version, toàn hệ vẫn có race. Hơn nữa, `updateMany` không tự có transaction atomic trên toàn collection.
+**Do not run this migration snippet directly in production without evaluation.** It only illustrates touching documents missing the field; if concurrent writers are updating documents while ignoring version, races remain. Moreover, `updateMany` does not automatically provide an atomic collection-wide transaction.
 
-Version thường là **logical revision per aggregate**, không phải timestamp toàn cục. Tránh dùng `System.currentTimeMillis()` làm token CAS nếu chưa có giao thức đồng hồ và thứ tự cập nhật rõ ràng.
+Version is typically a **logical per-aggregate revision**, not a global timestamp. Avoid using `System.currentTimeMillis()` as a CAS token without an explicit clock and ordering protocol.
 
-## 20. Hiệu năng, chỉ mục và hot document
+## 20. Performance, Indexes, and Hot Documents
 
-### 20.1. Có cần compound index `{_id, version}` không?
+### 20.1. Is a Compound Index `{_id, version}` Needed?
 
-Khi query theo `_id` unique rồi kiểm tra version, MongoDB thường có thể tìm document bằng index `_id` rồi so version. Vì vậy **không tự tạo thêm compound index `{_id:1,version:1}` cho mọi collection**; chỉ tạo khi workload và explain chứng minh cần.
+When querying by unique `_id` and checking version, MongoDB typically locates the document via the `_id` index and compares version. Therefore, **do not automatically add `{_id:1,version:1}` compound indexes to every collection**; add them only if workload and `explain` prove a benefit.
 
-Thêm index gây chi phí ở mỗi write, tốn bộ nhớ, disk, thời gian migration và có thể ảnh hưởng p99. Nếu cập nhật theo business key khác ID, cần index/uniqueness phù hợp với đúng query shape, tenant scope và precondition.
+Extra indexes add write cost, RAM, disk, migration time, and can hurt p99. When updating by a non-ID business key, design indexes/uniqueness aligned with the exact query shape, tenant scope, and preconditions.
 
-### 20.2. Nếu mọi writer cùng tranh một document
+### 20.2. When All Writers Contend on One Document
 
-Một hot document bị 1.000 request mỗi giây cùng đọc và save có thể tạo rất nhiều conflict:
+A hot document receiving 1,000 read-and-save requests per second triggers severe contention:
 
-- Nhiều `OptimisticLockingFailureException` và retry vô ích.
-- Tăng CPU/GC vì deserialize object rồi serialize lại.
-- Tăng tail latency, connection pool wait, số request retry.
-- Giảm throughput thực do nhiều phép ghi không được áp dụng.
+- Frequent `OptimisticLockingFailureException` and wasted retries.
+- High CPU/GC from deserializing and reserializing objects.
+- Elevated tail latency, connection pool waits, and retry traffic.
+- Reduced effective throughput because most writes fail.
 
-Với phép tăng số độc lập, cân nhắc server-side `$inc` thay cho read-modify-save. Nếu nhiều trường nóng khác nhau, có thể tách aggregate, phân đoạn counter, dùng workflow queue serialize theo key hoặc thay mô hình dữ liệu. **Mọi giải pháp phải xem lại invariants và idempotency**: một lệnh tăng atomic vẫn có thể tăng hai lần nếu client retry sau timeout.
+For independent numeric increments, consider server-side `$inc` rather than read–modify–save. When distinct hot fields contend, consider splitting aggregates, sharding counters, serializing via keyed work queues, or remodeling data. **Every alternative must re-evaluate invariants and idempotency**: even an atomic increment can execute twice if a client retries after a timeout.
 
-### 20.3. Quan sát xung đột bằng metric
+### 20.3. Observing Conflicts with Metrics
 
-| Metric | Cách sử dụng |
+| Metric | How to Use |
 |---|---|
-| `optimistic_conflict_total` | Phân biệt operation, entityType và nhóm nguyên nhân |
-| `conditional_not_applied_total` | Theo dõi template CAS bị từ chối |
-| `unknown_write_outcome_total` | Lỗi timeout chưa xác định kết quả |
-| `repository_latency_p95/p99` | Tail latency của đường đọc/ghi |
-| `retry_attempts_total` | Phát hiện retry storm |
-| `mongo_pool_wait` | Chờ connection, không nhầm với query executor |
-| `projection_lag_p95/p99` | Phát hiện Redis/Cassandra/Neo4j chưa theo kịp nguồn |
+| `optimistic_conflict_total` | Break down by operation, entityType, and cause |
+| `conditional_not_applied_total` | Track rejected template CAS operations |
+| `unknown_write_outcome_total` | Timeouts leaving outcomes unconfirmed |
+| `repository_latency_p95/p99` | Tail latency of read/write paths |
+| `retry_attempts_total` | Detect retry storms |
+| `mongo_pool_wait` | Connection pool waits, distinct from query execution |
+| `projection_lag_p95/p99` | Detect Redis/Cassandra/Neo4j lagging behind source |
 
-Không dùng `orderId`/`userId` làm label metric vì cardinality lớn và rủi ro riêng tư. Sử dụng trace/log có kiểm soát để truy ngược một command khi cần.
+Never attach `orderId`/`userId` as metric labels due to high cardinality and privacy risks. Use controlled traces/logs to debug individual commands when needed.
 
-## 21. Khi MongoDB đồng bộ sang Redis, Cassandra và Neo4j
+## 21. Syncing MongoDB to Redis, Cassandra, and Neo4j
 
 ~~~mermaid
 flowchart TD
@@ -942,18 +942,18 @@ flowchart TD
     B --> N[("Neo4j relationship graph")]
 ~~~
 
-`@Version` chỉ kiểm soát các cập nhật tương ứng trong **MongoDB source**. Nó không tạo optimistic lock xuyên bốn kho. Khi event `OrderPaid(version=8)` được phát:
+`@Version` only guards compatible updates inside the **MongoDB source**. It does not create optimistic locks across all four stores. When `OrderPaid(version=8)` is published:
 
-- **Redis latest state** nên chỉ cập nhật nếu event mang version mới hơn cho **cùng order**, bằng CAS/script nguyên tử hoặc cơ chế tương đương.
-- **Cassandra timeline** có thể giữ nhiều event theo `eventId` và phiên bản; không được xóa event v7 chỉ vì event v8 đã tới nếu mục tiêu là lịch sử.
-- **Neo4j projection** cần idempotency, constraint danh tính và transaction cho graph effect tương ứng.
-- Các projection có thể **eventual consistency**; API cần read-your-writes có thể đòi `minVersion` hoặc fallback tới nguồn.
+- **Redis latest state** should update only if the incoming event carries a newer version for the **same order**, using CAS/atomic scripts or an equivalent mechanism.
+- **Cassandra timeline** can retain multiple events keyed by `eventId` and version; never delete event v7 merely because v8 arrived if history is the goal.
+- **Neo4j projection** needs idempotency, identity constraints, and transactions for graph effects.
+- Projections may exhibit **eventual consistency**; APIs needing read-your-writes can require `minVersion` or fall back to the source.
 
-Tránh dùng Redis cache trễ để quyết định có thể thanh toán/hủy đơn hay không. Bất biến phải được kiểm tra ở **nguồn có thẩm quyền**.
+Avoid reading from a lagging Redis cache to decide whether an order can be paid or cancelled. Invariants must be checked against the **authoritative source**.
 
-## 22. Tách domain port khỏi entity Spring Data
+## 22. Decoupling Domain Ports from Spring Data Entities
 
-Một interface tầng application có thể diễn đạt kết quả, không để controller phụ thuộc trực tiếp vào `OptimisticLockingFailureException`:
+An application-layer interface can express outcomes cleanly without coupling controllers directly to `OptimisticLockingFailureException`:
 
 ~~~java
 record OrderSnapshot(
@@ -978,75 +978,75 @@ interface OrderCommandPort {
 }
 ~~~
 
-Adapter Spring Data đảm nhiệm:
+The Spring Data adapter handles:
 
-- Mapping entity và query theo `@Id`/`@Version`.
-- Giữ `tenantId`/authorization trong ranh giới được phép.
-- Chọn `repository.save` hoặc template CAS và kiểm tra outcome.
-- Chỉ phân loại missing khi có bằng chứng; không suy từ `matchedCount=0`.
-- Không trộn technical exception với business conflict.
-- Trả version sau ghi, gắn command identity/outbox khi use case cần.
+- Mapping entities and queries with `@Id`/`@Version`.
+- Enforcing `tenantId`/authorization within allowed boundaries.
+- Choosing `repository.save` or template CAS and inspecting outcomes.
+- Classifying missing only with proof; never inferring it from `matchedCount=0`.
+- Keeping technical exceptions distinct from business conflicts.
+- Returning the post-write version and attaching command identity/outbox when required.
 
-Nếu sau này chuyển một phần dữ liệu sang Cassandra LWT hoặc Neo4j transaction, domain vẫn diễn đạt **ý định cập nhật có điều kiện**, nhưng adapter phải triển khai theo semantics riêng. Không giả định mức transaction, consistency và hiệu năng của các kho giống nhau.
+If part of the workload later moves to Cassandra LWT or Neo4j transactions, the domain still expresses **conditional update intent**, while each adapter implements it per store semantics. Never assume transaction, consistency, and performance behavior match across stores.
 
-## 23. Bài tập thực hành
+## 23. Practical Exercise
 
-**Bối cảnh:** một Spring Boot service có MongoDB là nguồn đơn hàng, Redis là cache, Cassandra giữ timeline và Neo4j biểu diễn quan hệ mua hàng. Đơn `O-42` ở trạng thái `PENDING, version=7`. Hai nhân viên có thể thao tác gần như cùng lúc, và một số response của database có thể bị mất khi failover.
+**Context:** A Spring Boot service uses MongoDB as the order source of truth, Redis as cache, Cassandra for timelines, and Neo4j for purchase relationships. Order `O-42` is `PENDING, version=7`. Two staff members may act almost simultaneously, and some database responses may be lost during failovers.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Viết `OrderDocument` có `@Id` và `@Version Long version`; tạo entity mới và giải thích version khởi tạo.
-2. Viết `MongoRepository` và use case chuyển `PENDING→PAID`. Hai reader cùng version 7 thì điều gì xảy ra khi save trái ý nhau?
-3. Viết `MongoTemplate.updateFirst` với `id, status, version` trong filter, rồi tăng version cùng lúc với thay đổi trạng thái.
-4. Viết `findAndModify` trả bản mới. Vì sao một kết quả null không nhất thiết là NOT_FOUND?
-5. Hai nhân viên cùng đọc version 7; A lưu trước. Tính version cuối và mô tả exception mà B phải xử lý.
-6. Nếu `repository.deleteById` được dùng sau khi người khác cập nhật, API có giữ precondition của caller không? Đề xuất delete có expectedVersion.
-7. Nếu raw driver cập nhật trạng thái mà không tăng version, hãy chứng minh vì sao `@Version` không thể bảo vệ đầy đủ.
-8. Thiết kế GET với `ETag: "order-v7"` và PATCH có `If-Match`; chọn status khi version thay đổi.
-9. Giả sử MongoDB đã commit version 8 nhưng mất ACK; retry cùng version 7 báo conflict. Làm sao phân biệt lần đầu đã áp dụng với writer khác?
-10. Vẽ transaction ghi order + outbox, và giải thích vì sao Redis/Cassandra/Neo4j có thể vẫn thấy version 7.
-11. Đề xuất migration cho document thiếu `version` và phương pháp kiểm thử không gây lost update.
-12. Lập ma trận kiểm thử/metric cho hot document có 100 request đồng thời.
+1. Write `OrderDocument` with `@Id` and `@Version Long version`; create a new entity and explain initial version behavior.
+2. Write `MongoRepository` and a `PENDING→PAID` use case. What happens when two readers at version 7 attempt conflicting saves?
+3. Write `MongoTemplate.updateFirst` filtering `id, status, version`, incrementing version atomically with the status change.
+4. Write `findAndModify` returning the new record. Why does a null result not necessarily mean NOT_FOUND?
+5. Two staff read version 7; A saves first. Compute the final version and describe the exception B must handle.
+6. If `repository.deleteById` runs after another user updated the order, does the API preserve the caller's precondition? Propose an `expectedVersion`-guarded delete.
+7. If the raw driver updates status without bumping version, demonstrate why `@Version` cannot fully protect the entity.
+8. Design GET with `ETag: "order-v7"` and PATCH with `If-Match`; select the HTTP status when version changed.
+9. Suppose MongoDB committed version 8 but lost the ACK; retrying with version 7 reports conflict. How do you distinguish "first attempt applied" from "another writer won"?
+10. Diagram a transaction writing order + outbox, and explain why Redis/Cassandra/Neo4j may still observe version 7.
+11. Propose a migration for documents missing `version` and a test plan verifying zero lost updates.
+12. Build a test/metric matrix for a hot document handling 100 concurrent requests.
 
-### Hướng giải
+### Solution Guidelines
 
-- `@Version` bảo vệ snapshot cũ trên những đường persistence hỗ trợ optimistic locking, nhưng không tự kiểm tra business transition.
-- Một save thành công từ v7 cập nhật thành v8; save snapshot v7 còn lại phải bị từ chối. Không tự retry mãi snapshot đó.
-- Template CAS dùng điều kiện `id + version + status` cùng `$set + $inc`; `matchedCount=0` không phân biệt chắc ID thiếu và điều kiện không khớp.
-- Với HTTP `If-Match` không đạt, **412** thường phù hợp. ETag chỉ có ý nghĩa khi expected version được kiểm tra nguyên tử tại MongoDB.
-- Một timeout sau commit tạo **unknown outcome**, không chứng minh lệnh chưa ghi. Cần command ID/receipt và đối soát.
-- Outbox nằm cùng MongoDB transaction với order; projection qua broker là bất đồng bộ và có thể nhận event trùng.
-- Test phải kiểm tra hai writer, raw update, delete, read replica lag, legacy document và failover, không chỉ happy path.
+- `@Version` protects stale snapshots on optimistic-locking-aware persistence paths, yet does not enforce business transitions automatically.
+- A successful save from v7 advances to v8; the remaining v7 save must be rejected. Never blindly retry that stale snapshot forever.
+- Template CAS filters `id + version + status` alongside `$set + $inc`; `matchedCount=0` does not distinguish missing ID from unmet conditions.
+- On HTTP `If-Match` mismatch, **412** usually fits. ETag is meaningful only when expected version is enforced atomically in MongoDB.
+- A post-commit timeout produces an **unknown outcome**, never proving the write didn't happen. Command IDs/receipts and reconciliation are required.
+- Outbox shares the MongoDB transaction with the order; broker-driven projections are asynchronous and may receive duplicate events.
+- Tests must exercise two writers, raw updates, deletes, replica read lag, legacy documents, and failovers—not just happy paths.
 
-## 24. Checklist trước production
+## 24. Pre-Production Checklist
 
-1. Sử dụng **`org.springframework.data.annotation.Version`** đúng thay vì nhầm annotation của JPA/BSON?
-2. `@Id` và kiểu `_id`/`version` có thống nhất trên mọi document không?
-3. Đã kiểm thử version ban đầu của wrapper/primitive trên **phiên bản Spring Data đang dùng**?
-4. Mọi writer (repository, template, raw driver, migration, bulk) cùng tuân thủ version guard/tăng version?
-5. Use case có business guard, tenant scope và quyền truy cập, không chỉ kiểm tra version?
-6. Write concern **acknowledged**, durability và read concern/preference được chọn phù hợp?
-7. Khi dùng `MongoTemplate`, expectedVersion nằm **trong query update**, không chỉ ở lần đọc trước?
-8. `findAndModify` trả bản mới khi cần, tránh bật upsert sai ngữ nghĩa?
-9. Delete bằng ID/query có vô tình bỏ qua precondition của client?
-10. Optimistic conflict được phân biệt với missing, invalid transition, duplicate key và timeout?
-11. Retry có giới hạn, reload snapshot mới, đánh giá lại business rules, giữ command ID?
-12. Timeout sau ghi có cơ chế **unknown outcome/reconciliation**, tránh side effect trùng?
-13. Transaction/outbox chỉ hứa commit trong phạm vi nguồn phù hợp, không hứa transaction xuyên nhiều kho?
-14. Legacy document thiếu/null version có migration có kiểm soát?
-15. Integration test hai snapshot, concurrent writers, failover và writer bỏ qua version đã được thiết kế?
-16. HTTP `If-Match`/ETag và các phản hồi 404/409/412/428 có hợp đồng rõ?
-17. Theo dõi conflict rate, retry, p95/p99, hot key và projection lag?
-18. Có cách rollback khi migration hoặc thay đổi cơ chế write làm tăng lỗi?
+1. Using **`org.springframework.data.annotation.Version`** rather than JPA/BSON annotations?
+2. Are `@Id` and `_id`/`version` types consistent across all documents?
+3. Tested initial wrapper/primitive version values on the **active Spring Data version**?
+4. Do all writers (repository, template, raw driver, migrations, bulk) obey version guards/increments?
+5. Do use cases enforce business guards, tenant scope, and authorization—not just version checks?
+6. Is write concern **acknowledged**, and are durability plus read concern/preference configured appropriately?
+7. When using `MongoTemplate`, is expectedVersion inside the **update query**, not just an earlier read?
+8. Does `findAndModify` return the new document where needed without enabling upsert mistakenly?
+9. Do deletes by ID/query accidentally bypass client preconditions?
+10. Are optimistic conflicts distinguished from missing, invalid transition, duplicate key, and timeout?
+11. Are retries bounded, reloading fresh snapshots, rechecking business rules, and preserving command IDs?
+12. Do post-write timeouts have **unknown outcome/reconciliation** handling to avoid duplicate side effects?
+13. Do transactions/outbox only promise source-store commits, never cross-store transactions?
+14. Do legacy documents missing/null version have controlled migrations?
+15. Are integration tests designed for two snapshots, concurrent writers, failovers, and unversioned writers?
+16. Do HTTP `If-Match`/ETag and 404/409/412/428 responses follow a clear contract?
+17. Are conflict rates, retries, p95/p99, hot keys, and projection lag monitored?
+18. Is there a rollback plan if a migration or write-path change raises error rates?
 
-## 25. Ghi nhớ
+## 25. Key Takeaways
 
-**`@Version` của Spring Data MongoDB là cơ chế optimistic locking** giúp một writer dùng snapshot cũ không âm thầm ghi đè một document mới hơn, miễn thao tác persistence hỗ trợ version và mọi đường ghi có thẩm quyền tuân thủ quy tắc. Nó dựa trên **điều kiện expectedVersion** khi ghi; không phải distributed lock, không phải transaction nhiều document và không bảo đảm mọi replica/cache cập nhật tức thì.
+**Spring Data MongoDB's `@Version` is an optimistic locking mechanism** preventing a writer holding a stale snapshot from silently overwriting a newer document—provided the persistence operation supports versioning and all authoritative write paths obey the rules. It relies on an **expectedVersion condition** at write time; it is not a distributed lock, not a multi-document transaction, and does not force replicas or caches to update instantaneously.
 
-Trong Java, sử dụng `repository.save` khi thao tác với entity đầy đủ; với cập nhật một vài field, có thể dùng `MongoTemplate.updateFirst` hoặc `findAndModify` kèm **ID + expectedVersion + business guard**. Phân biệt **conflict, missing, invalid transition và unknown outcome**; retry chỉ sau khi tải lại dữ liệu và đánh giá lại luật nghiệp vụ.
+In Java, use `repository.save` when working with full entities; when updating a few fields, use `MongoTemplate.updateFirst` or `findAndModify` with **ID + expectedVersion + business guard**. Separate **conflicts, missing records, invalid transitions, and unknown outcomes**; retry only after reloading fresh data and re-evaluating business rules.
 
-Khi MongoDB phối hợp với Redis, Cassandra, Neo4j hoặc dịch vụ ngoài, hãy đặt **bất biến ở nguồn có thẩm quyền**, dùng outbox/idempotent projection và thiết kế read consistency rõ ràng. Mục tiêu không chỉ là tránh lost update trong happy path, mà là **giải thích được kết quả và phục hồi được khi concurrency, retry, timeout hoặc failover xảy ra**.
+When MongoDB coordinates with Redis, Cassandra, Neo4j, or external services, enforce **invariants at the authoritative source**, use outbox/idempotent projections, and design explicit read consistency. The goal is not merely avoiding lost updates on the happy path, but **explaining outcomes and recovering cleanly under concurrency, retries, timeouts, and failovers**.
 
-### Tài liệu tham khảo để đối chiếu phiên bản triển khai
+### Official Reference to Cross-Check Against Your Deployed Version
 
-- [Spring Data MongoDB – Saving, Updating, and Removing Documents (Optimistic Locking)](https://docs.spring.io/spring-data/mongodb/reference/mongodb/template-crud-operations.html). Khi nâng cấp Spring Data, kiểm tra lại semantics của `save`, `update`, `delete`, `@Version` và write concern trong tài liệu chính thức của phiên bản đang dùng.
+- [Spring Data MongoDB – Saving, Updating, and Removing Documents (Optimistic Locking)](https://docs.spring.io/spring-data/mongodb/reference/mongodb/template-crud-operations.html). When upgrading Spring Data, re-verify the semantics of `save`, `update`, `delete`, `@Version`, and write concern in the official documentation for your exact version.

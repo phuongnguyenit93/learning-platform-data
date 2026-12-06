@@ -1,19 +1,19 @@
-# Chỉ mục hỗ trợ sắp xếp và truy vấn chỉ đọc các trường cần thiết
+# Indexes for Sorting and Covering Queries
 
-Một chỉ mục (index) không chỉ giúp cơ sở dữ liệu tìm những bản ghi thỏa mãn điều kiện `WHERE`. Khi thứ tự trong chỉ mục phù hợp với `ORDER BY`, hệ quản trị có thể trả kết quả theo thứ tự mong muốn mà không phải sắp xếp lại toàn bộ tập bản ghi. Nếu chỉ mục đồng thời chứa mọi cột cần để lọc, sắp xếp và trả về kết quả, truy vấn còn có cơ hội đọc dữ liệu trực tiếp từ chỉ mục, hạn chế truy cập bảng gốc.
+An index does more than help the database find records matching a `WHERE` predicate. When the order inside the index matches `ORDER BY`, the DBMS can return results in the desired order without re-sorting the entire record set. If the index also contains every column needed for filtering, sorting, and returning results, the query also has the opportunity to read data directly from the index, limiting base-table access.
 
-Hai kỹ thuật này đặc biệt hữu ích cho màn hình danh sách, lịch sử giao dịch, bảng điều khiển và các API Java đọc một số lượng nhỏ bản ghi mới nhất từ một tập dữ liệu lớn. Chúng liên quan nhưng không đồng nhất:
+These two techniques are especially valuable for list screens, transaction histories, dashboards, and Java APIs fetching a small number of recent records from a large dataset. They are related yet distinct:
 
-- **Đọc theo thứ tự chỉ mục (index-ordered scan):** tận dụng thứ tự khóa để giảm hoặc loại bỏ thao tác `Sort`.
-- **Truy vấn được chỉ mục bao phủ (covering query):** các cột cần dùng đều có trong chỉ mục; một số hệ quản trị có thể thực hiện `Index Only Scan` hoặc cơ chế tương đương, giảm số lần đọc hàng dữ liệu gốc.
+- **Index-ordered scan:** leverages key order to reduce or eliminate a `Sort` operation.
+- **Covering query:** all needed columns reside in the index; some DBMSs can perform an `Index Only Scan` or equivalent mechanism, reducing base-row reads.
 
-Mục tiêu là thiết kế chỉ mục dựa trên câu truy vấn thực tế, hiểu khi nào bộ tối ưu có thể dùng chỉ mục, và đo được lợi ích cũng như chi phí của lựa chọn đó.
+The goal is to design indexes grounded in real queries, understand when the optimizer can use an index, and measure both the benefits and costs of that choice.
 
-## 1. Vì sao chỉ mục có thể hỗ trợ sắp xếp?
+## 1. Why Can an Index Help With Sorting?
 
-Với chỉ mục B-tree thông dụng, các mục chỉ mục được duy trì theo thứ tự của khóa. Chẳng hạn, chỉ mục kết hợp `(customer_id, status, created_at DESC, order_id DESC)` sắp xếp dữ liệu trước hết theo khách hàng, tiếp đó theo trạng thái, rồi theo thời gian tạo giảm dần và mã đơn hàng giảm dần.
+With a standard B-tree index, index entries are maintained in key order. For instance, a composite index `(customer_id, status, created_at DESC, order_id DESC)` orders data first by customer, then by status, then by descending creation time, and finally by descending order ID.
 
-Giả sử ứng dụng cần 20 đơn hàng đã thanh toán gần nhất của khách hàng 42:
+Suppose the application needs the 20 most recent paid orders for customer 42:
 
 ```sql
 SELECT order_id, created_at, total_amount
@@ -24,29 +24,29 @@ ORDER BY created_at DESC, order_id DESC
 LIMIT 20;
 ```
 
-Khi có chỉ mục phù hợp, cơ sở dữ liệu có thể tìm đến vùng có `customer_id = 42` và `status = 'PAID'`, đọc theo thứ tự `created_at DESC, order_id DESC` rồi dừng sau khi tìm đủ 20 kết quả. Nếu không có đường truy cập phù hợp, hệ quản trị có thể phải lọc nhiều hàng, sắp xếp chúng và sau đó mới lấy 20 hàng đầu.
+With an appropriate index, the database can locate the region where `customer_id = 42` and `status = 'PAID'`, read in `created_at DESC, order_id DESC` order, and stop after finding 20 results. Without a suitable access path, the DBMS may have to filter many rows, sort them, and only then take the top 20.
 
 ```text
-Không có đường đọc phù hợp:
-  Đọc các hàng ứng viên -> Lọc -> Sort -> LIMIT 20
+Without a suitable read path:
+  Read candidate rows -> Filter -> Sort -> LIMIT 20
 
-Có chỉ mục phù hợp:
-  Tìm vùng khóa (customer_id, status)
-      -> Đọc các khóa đã được sắp theo created_at, order_id
+With a suitable index:
+  Locate key region (customer_id, status)
+      -> Read keys already sorted by created_at, order_id
       -> LIMIT 20
 ```
 
-Đây là **khả năng** của chỉ mục, không phải cam kết về kế hoạch thực thi. Bộ tối ưu vẫn cân nhắc số hàng, độ chọn lọc, thống kê dữ liệu, chi phí I/O và việc phải đọc thêm bảng gốc. Với tập dữ liệu nhỏ hoặc bộ lọc trả về phần lớn bảng, quét bảng rồi sắp xếp đôi khi rẻ hơn.
+This is a **capability** of the index, not a guarantee of the execution plan. The optimizer still weighs row counts, selectivity, data statistics, I/O cost, and whether base-table fetches are needed. For small datasets or filters returning most of the table, scanning the table and sorting can sometimes be cheaper.
 
-## 2. Ghép thứ tự cột của chỉ mục với WHERE và ORDER BY
+## 2. Matching Index Column Order With `WHERE` and `ORDER BY`
 
-Một quy tắc thiết kế thường hiệu quả cho truy vấn dùng B-tree là:
+A commonly effective design rule for B-tree queries is:
 
-1. Đặt các cột được lọc bằng phép bằng (`=`) thường xuyên ở đầu khóa chỉ mục.
-2. Đặt các cột dùng để sắp xếp tiếp theo, đúng thứ tự và chiều sắp xếp mà truy vấn cần.
-3. Chỉ thêm các cột trả về nhưng không cần tìm kiếm hoặc sắp xếp khi lợi ích đọc bù được chi phí lưu trữ và ghi.
+1. Place columns frequently filtered by equality (`=`) at the front of the index key.
+2. Place columns used for sorting next, in the exact order and direction the query needs.
+3. Add columns that are only returned (not searched or sorted) only when read savings outweigh storage and write overhead.
 
-Ví dụ sau dùng **PostgreSQL** để minh họa cú pháp `INCLUDE`. Các hệ quản trị khác có cú pháp và cơ chế truy cập khác nhau.
+The example below uses **PostgreSQL** to illustrate `INCLUDE` syntax. Other DBMSs have different syntax and access mechanisms.
 
 ```sql
 CREATE TABLE orders (
@@ -68,30 +68,30 @@ ON orders (
 INCLUDE (total_amount);
 ```
 
-Trong chỉ mục này, `customer_id` và `status` tạo vùng tìm kiếm liên tiếp; `created_at` và `order_id` xác định thứ tự duyệt. `total_amount` là cột dữ liệu đi kèm (`INCLUDE`), phục vụ truy vấn chỉ cần đọc từ chỉ mục nếu điều kiện thực thi cho phép. Cột `INCLUDE` **không** tham gia xác định thứ tự khóa hoặc điều kiện tìm kiếm theo khóa.
+In this index, `customer_id` and `status` form a contiguous search region; `created_at` and `order_id` determine traversal order. `total_amount` is an included payload column (`INCLUDE`), serving queries that can read straight from the index when execution conditions allow. `INCLUDE` columns **do not** participate in key ordering or key-based search predicates.
 
-| Câu truy vấn | Khả năng tận dụng chỉ mục trên |
+| Query | Usability of the index above |
 | --- | --- |
-| `customer_id = 42 AND status = 'PAID' ORDER BY created_at DESC, order_id DESC` | Phù hợp vùng khóa và thứ tự sắp xếp. |
-| Cùng bộ lọc, `ORDER BY created_at DESC LIMIT 20` | Có thể đọc đúng thứ tự; `order_id` còn giúp tạo thứ tự xác định nếu được thêm vào `ORDER BY`. |
-| `customer_id = 42 AND status IN ('PAID', 'SHIPPED') ORDER BY created_at DESC` | Dữ liệu nằm trong các nhóm `status` khác nhau; không mặc nhiên có thứ tự `created_at` chung, có thể cần bước gộp/sắp xếp. |
-| `customer_id = 42 ORDER BY created_at DESC` | Thiếu điều kiện cố định `status`; thứ tự trong chỉ mục ưu tiên `status`, nên không bảo đảm thứ tự thời gian toàn cục. |
-| `customer_id = 42 AND status = 'PAID' ORDER BY total_amount DESC` | `total_amount` là cột `INCLUDE` nên không cung cấp thứ tự khóa mong muốn. |
-| Cùng bộ lọc, `ORDER BY created_at DESC, order_id ASC` | Chiều khóa thứ hai không trùng chỉ mục; có thể cần sắp xếp bổ sung. |
+| `customer_id = 42 AND status = 'PAID' ORDER BY created_at DESC, order_id DESC` | Matches key region and sort order. |
+| Same filter, `ORDER BY created_at DESC LIMIT 20` | Can read in order; `order_id` also makes order deterministic if included in `ORDER BY`. |
+| `customer_id = 42 AND status IN ('PAID', 'SHIPPED') ORDER BY created_at DESC` | Data lies across separate `status` groups; lacks a single combined `created_at` order by default, so a merge/sort step may be needed. |
+| `customer_id = 42 ORDER BY created_at DESC` | Missing a fixed `status` condition; index orders by `status` first, so global chronological order is not guaranteed. |
+| `customer_id = 42 AND status = 'PAID' ORDER BY total_amount DESC` | `total_amount` is an `INCLUDE` column, so it does not provide the desired key order. |
+| Same filter, `ORDER BY created_at DESC, order_id ASC` | Second key's direction differs from the index; an extra sort may be needed. |
 
-Các lưu ý quan trọng:
+Important caveats:
 
-- **Thứ tự cột quan trọng.** Chỉ mục `(customer_id, status, created_at)` khác `(created_at, customer_id, status)`. Khả năng tìm kiếm theo tiền tố khóa và duy trì thứ tự phụ thuộc vào điều kiện truy vấn.
-- **Chiều sắp xếp phải tương thích.** B-tree nhiều hệ quản trị có thể quét ngược để đảo tất cả chiều sắp xếp, nhưng trộn `ASC` và `DESC` tùy cột có thể cần khai báo rõ trong chỉ mục. Chi tiết khác nhau giữa các hệ quản trị.
-- **Giá trị NULL và collation có ảnh hưởng.** Quy tắc `NULLS FIRST/LAST` và thứ tự so sánh chuỗi của truy vấn phải tương thích với chỉ mục. Ví dụ này dùng `created_at NOT NULL` để không phát sinh vấn đề về vị trí `NULL`.
-- **Điều kiện phạm vi cần được xem xét.** Chẳng hạn, `created_at >= ...` kết hợp với `ORDER BY created_at DESC` vẫn có thể đọc một vùng khóa có thứ tự khi các cột đứng trước đã được cố định; điều kiện phạm vi đặt ở cột khác có thể khiến kế hoạch khó giữ thứ tự mong muốn.
-- **Biểu thức có thể phá vỡ thứ tự sẵn có.** `ORDER BY DATE(created_at)` không tương đương với việc bộ tối ưu luôn dùng chỉ mục trên `created_at`. Một số hệ quản trị hỗ trợ chỉ mục biểu thức cho nhu cầu này.
+- **Column order matters.** Index `(customer_id, status, created_at)` differs from `(created_at, customer_id, status)`. Prefix search capability and sort preservation depend on the query predicates.
+- **Sort directions must be compatible.** B-trees in many DBMSs can scan backward to invert all sort directions, whereas mixing `ASC` and `DESC` per column may need explicit declaration in the index. Details vary across DBMSs.
+- **`NULL` values and collations matter.** `NULLS FIRST/LAST` rules and string collation order in the query must align with the index. This example uses `created_at NOT NULL` to avoid `NULL` placement issues.
+- **Range predicates must be considered.** For instance, `created_at >= ...` combined with `ORDER BY created_at DESC` can still read an ordered key range when preceding columns are fixed; a range predicate on an earlier column can make it hard to preserve the desired order.
+- **Expressions can break existing ordering.** `ORDER BY DATE(created_at)` is not equivalent to always letting the optimizer use an index on `created_at`. Some DBMSs support expression indexes for this need.
 
-Đừng thiết kế chỉ mục chỉ bằng cách ghép cơ học tất cả cột xuất hiện trong SQL. Tần suất truy vấn, mức độ phân biệt của khóa, các đường truy cập khác và kích thước chỉ mục đều ảnh hưởng đến phương án tốt nhất.
+Do not design indexes by mechanically concatenating every column appearing in SQL. Query frequency, key distinctness, other access paths, and index size all affect the best design.
 
-## 3. Truy vấn chỉ đọc các trường cần thiết (covering index)
+## 3. Covering Queries (Covering Index)
 
-Truy vấn dưới đây chỉ cần ba cột kết quả, hai điều kiện lọc và hai cột sắp xếp:
+The query below needs only three output columns, two filter predicates, and two sort columns:
 
 ```sql
 SELECT order_id, created_at, total_amount
@@ -102,9 +102,9 @@ ORDER BY created_at DESC, order_id DESC
 LIMIT 20;
 ```
 
-Tất cả các cột mà truy vấn sử dụng đều đã nằm trong `idx_orders_customer_status_recent`: bốn cột khóa cùng cột `total_amount` được thêm bằng `INCLUDE`. Vì vậy truy vấn là **được chỉ mục bao phủ** về mặt dữ liệu. Nếu thực thi chỉ bằng các mục chỉ mục, hệ quản trị tránh phải tra cứu từng hàng trong bảng để lấy `total_amount`.
+Every column the query uses is already present in `idx_orders_customer_status_recent`: the four key columns plus `total_amount` added via `INCLUDE`. Thus the query is **covered by the index** with respect to data. If executed purely from index entries, the DBMS avoids looking up individual rows in the table to fetch `total_amount`.
 
-Ngược lại, câu lệnh:
+By contrast, the statement:
 
 ```sql
 SELECT *
@@ -115,26 +115,26 @@ ORDER BY created_at DESC, order_id DESC
 LIMIT 20;
 ```
 
-cần thêm `note`, vốn không có trong chỉ mục. Kế hoạch có thể vẫn sử dụng chỉ mục để lọc hoặc giữ thứ tự, nhưng phải đọc thêm hàng trong bảng để trả về cột còn thiếu. Vì thế, khi API chỉ hiển thị mã đơn, thời điểm và số tiền, hãy chọn đúng ba trường thay vì `SELECT *`.
+also needs `note`, which is not in the index. The plan may still use the index to filter or preserve order, yet must read table rows to return the missing column. Hence, when an API only displays order ID, timestamp, and amount, select those exact three fields instead of `SELECT *`.
 
-Một chỉ mục *bao phủ* được xét **đối với một truy vấn cụ thể**; không có một danh sách cột nào bảo đảm bao phủ mọi truy vấn. Cũng cần phân biệt:
+An index is *covering* **with respect to a specific query**; no single column list guarantees covering every query. Also distinguish:
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 | --- | --- |
-| `Index Scan` | Đọc các mục chỉ mục để tìm hàng, nhưng có thể vẫn truy cập bảng gốc. |
-| `Covering index/query` | Chỉ mục chứa đủ những cột mà một truy vấn cần. Đây là thuộc tính của sự kết hợp chỉ mục và truy vấn. |
-| `Index Only Scan` (PostgreSQL) | Nút kế hoạch cố gắng lấy dữ liệu từ chỉ mục. PostgreSQL vẫn có thể truy cập heap để kiểm tra tính hiển thị của hàng theo MVCC. |
-| `Using index` (MySQL/InnoDB) | Dấu hiệu thường thấy trong `EXPLAIN` khi dữ liệu cần cho truy vấn được lấy từ chỉ mục; không đồng nghĩa với việc đã tránh mọi thao tác sắp xếp. |
+| `Index Scan` | Reads index entries to locate rows, though it may still access the base table. |
+| `Covering index/query` | The index contains all columns a query needs. This is a property of the index–query pairing. |
+| `Index Only Scan` (PostgreSQL) | Plan node attempting to fetch data from the index. PostgreSQL may still access the heap to verify MVCC row visibility. |
+| `Using index` (MySQL/InnoDB) | Indicator commonly shown in `EXPLAIN` when required data is retrieved from the index; does not mean all sort operations were avoided. |
 
-**Điểm riêng của PostgreSQL:** index-only scan vẫn phụ thuộc vào *visibility map*. Khi các trang heap chưa được đánh dấu *all-visible*, PostgreSQL cần kiểm tra tính hiển thị trên heap; vì vậy kế hoạch `Index Only Scan` vẫn có thể báo `Heap Fetches` lớn hơn 0. Các bảng cập nhật liên tục có thể ít được hưởng lợi hơn bảng chủ yếu đọc.
+**PostgreSQL specifics:** an index-only scan still relies on the *visibility map*. When heap pages are not marked *all-visible*, PostgreSQL must check visibility on the heap; therefore an `Index Only Scan` plan can still report `Heap Fetches` greater than 0. Heavily updated tables may benefit less than mostly-read tables.
 
-**Điểm riêng của MySQL/InnoDB:** không có cú pháp `INCLUDE` giống PostgreSQL; muốn cột `total_amount` có trong chỉ mục phụ, có thể phải đặt nó vào danh sách cột khóa, sau khi cân nhắc độ rộng chỉ mục. Các chỉ mục phụ InnoDB còn chứa giá trị khóa chính để định vị hàng; điều đó không có nghĩa chúng chứa mọi cột khác trong bảng.
+**MySQL/InnoDB specifics:** there is no `INCLUDE` syntax like PostgreSQL; to include `total_amount` in a secondary index, it may have to be added to the key column list after weighing index width. InnoDB secondary indexes also contain the primary key value to locate rows; that does not mean they contain every other column in the table.
 
-**Điểm riêng của SQLite:** `EXPLAIN QUERY PLAN` có thể hiển thị `USING COVERING INDEX` khi truy vấn đọc đủ dữ liệu từ chỉ mục. Trong SQLite, các cột chỉ dùng để trả về thường được thêm vào cuối khóa của chỉ mục nhiều cột.
+**SQLite specifics:** `EXPLAIN QUERY PLAN` may show `USING COVERING INDEX` when a query reads enough data from the index. In SQLite, return-only columns are usually appended to the end of a multi-column index key.
 
-## 4. Kết hợp cả hai lợi ích trong một API Java
+## 4. Combining Both Benefits in a Java API
 
-Giả sử repository cần trả về danh sách đơn đã thanh toán mới nhất theo từng trang (chẳng hạn 20 đơn). API chỉ trả về trường đang sử dụng ở giao diện, nên có thể ánh xạ trực tiếp sang DTO/record thay vì lấy toàn bộ thực thể.
+Suppose a repository must return the newest paid orders page by page (say, 20 orders). The API returns only fields displayed in the UI, so it can map directly to a DTO/record instead of loading full entities.
 
 ```java
 import java.math.BigDecimal;
@@ -154,7 +154,7 @@ public final class OrderReader {
             Connection connection, long customerId, int pageSize)
             throws SQLException {
         if (pageSize < 1 || pageSize > 100) {
-            throw new IllegalArgumentException("pageSize phải nằm trong 1..100");
+            throw new IllegalArgumentException("pageSize must be within 1..100");
         }
 
         String sql = """
@@ -183,13 +183,13 @@ public final class OrderReader {
 }
 ```
 
-Đoạn mã dùng Java có hỗ trợ `record` và text block, cùng JDBC driver hỗ trợ ánh xạ `TIMESTAMP` sang `LocalDateTime`. `PreparedStatement` gắn tham số giá trị an toàn. Truy vấn có thứ tự phụ `order_id DESC` để hai đơn cùng thời điểm không dẫn đến thứ tự không xác định. Giới hạn kích thước trang giúp khống chế lượng dữ liệu truyền về, nhưng không tự bảo đảm rằng cơ sở dữ liệu sẽ chọn đúng chỉ mục: cần xem kế hoạch thực thi.
+This snippet uses Java with `record` and text-block support, and a JDBC driver supporting `TIMESTAMP` to `LocalDateTime` mapping. `PreparedStatement` binds parameter values safely. The query includes the tie-breaker `order_id DESC` so two orders with the same timestamp do not yield nondeterministic ordering. Bounding page size caps transferred data, yet does not guarantee the database will pick the intended index: inspect the execution plan.
 
-Nếu cần chọn tên cột hoặc chiều `ORDER BY` theo đầu vào người dùng, không ghép trực tiếp chuỗi không tin cậy vào SQL. Dấu `?` không thay thế tên cột hoặc từ khóa `ASC/DESC`; ứng dụng phải ánh xạ lựa chọn hợp lệ sang một tập biểu thức sắp xếp cho phép, rồi đánh giá chỉ mục phù hợp với từng kiểu sắp xếp được hỗ trợ.
+If column names or `ORDER BY` direction must vary based on user input, never concatenate untrusted strings into SQL. Placeholders `?` cannot replace column names or `ASC`/`DESC` keywords; the application must map valid choices to an allowlisted set of sort expressions, and evaluate indexes matching each supported sort mode.
 
-## 5. Phân trang: chỉ mục tốt vẫn có thể phải bỏ qua nhiều hàng
+## 5. Pagination: Even a Good Index May Have to Skip Many Rows
 
-Với dữ liệu lớn, câu lệnh dưới đây có thể tốn chi phí đáng kể ngay cả khi đọc đúng thứ tự chỉ mục:
+On large datasets, the statement below can incur substantial cost even when reading in exact index order:
 
 ```sql
 SELECT order_id, created_at, total_amount
@@ -199,10 +199,10 @@ ORDER BY created_at DESC, order_id DESC
 LIMIT 20 OFFSET 100000;
 ```
 
-Hệ quản trị thường phải bước qua rất nhiều mục phù hợp trước khi trả lại 20 hàng của trang này. Khi giao diện có thao tác "Tải thêm", có thể dùng **keyset pagination** (seek pagination): lưu `(created_at, order_id)` của hàng cuối trang trước và truy vấn trang sau.
+The DBMS usually must step over many matching entries before returning the 20 rows of this page. When the UI provides a "Load more" action, **keyset pagination** (seek pagination) can be used: store `(created_at, order_id)` of the last row on the previous page and query the next page.
 
 ```sql
--- Ví dụ PostgreSQL; hai giá trị cursor đến từ hàng cuối trang trước.
+-- PostgreSQL example; the two cursor values come from the previous page's last row.
 SELECT order_id, created_at, total_amount
 FROM orders
 WHERE customer_id = 42
@@ -212,13 +212,13 @@ ORDER BY created_at DESC, order_id DESC
 LIMIT 20;
 ```
 
-Các tham số có tiền tố `:` ở đây là ký hiệu minh họa cho cơ chế bind của tầng ứng dụng; với JDBC `PreparedStatement`, dùng dấu `?` tương ứng. Do cả hai cột sắp xếp đều giảm dần, điều kiện tuple `<` lấy các khóa đứng sau cursor. Cần khóa phụ duy nhất (`order_id`) để tránh bỏ sót hoặc lặp các hàng có cùng `created_at`. Trong PostgreSQL, kiểu giá trị này có thể kết hợp với B-tree để đọc từ một vị trí khóa thích hợp.
+Parameters prefixed with `:` here are illustrative notation for application-layer binding; with JDBC `PreparedStatement`, use `?` placeholders accordingly. Because both sort columns are descending, the tuple condition `<` fetches keys following the cursor. A unique tie-breaker key (`order_id`) is required to avoid skipping or duplicating rows with the same `created_at`. In PostgreSQL, this tuple predicate can combine with a B-tree to start reading from an appropriate key position.
 
-Keyset pagination thường giảm lượng hàng phải bỏ qua khi đi sâu vào danh sách, nhưng không tạo ra một ảnh chụp dữ liệu cố định: các hàng được thêm, xóa hoặc sửa khóa sắp xếp giữa hai lần gọi vẫn có thể làm danh sách thay đổi. Nếu ứng dụng cần kết quả nhất quán xuyên nhiều trang, hãy thiết kế thêm quy tắc snapshot hoặc mốc thời gian theo yêu cầu nghiệp vụ.
+Keyset pagination typically reduces the number of rows skipped when paging deeply, though it does not create a fixed data snapshot: rows inserted, deleted, or whose sort keys are modified between calls can still shift the list. If the application needs consistent results across pages, design additional snapshot or cutoff-timestamp rules per business requirements.
 
-## 6. Đọc kế hoạch thực thi để xác nhận
+## 6. Reading Execution Plans to Confirm
 
-Không nên kết luận rằng truy vấn đã hết thao tác sắp xếp hoặc đọc bảng chỉ vì đã tạo chỉ mục. Trong PostgreSQL, hãy chạy:
+Never conclude that a query has eliminated sorting or table reads merely because an index was created. In PostgreSQL, run:
 
 ```sql
 EXPLAIN (ANALYZE, BUFFERS)
@@ -230,47 +230,47 @@ ORDER BY created_at DESC, order_id DESC
 LIMIT 20;
 ```
 
-`EXPLAIN ANALYZE` **thực sự chạy** câu truy vấn, vì vậy nên dùng dữ liệu và môi trường đo phù hợp. Cần quan sát:
+`EXPLAIN ANALYZE` **actually runs** the query, so use appropriate test data and measurement environments. Observe:
 
-1. Nút `Limit` có lấy đầu vào từ `Index Scan` hoặc `Index Only Scan` trên đúng chỉ mục dự kiến hay không.
-2. Có nút `Sort`, `Incremental Sort` hoặc một thao tác sắp xếp bổ sung nào không. Nếu có, cần tìm phần thứ tự chưa được chỉ mục đáp ứng.
-3. `actual rows`, số hàng đọc/lọc và chênh lệch giữa số hàng ước lượng và thực tế.
-4. `Buffers` và thời gian chạy; với `Index Only Scan`, xem thêm `Heap Fetches` để biết còn phải kiểm tra heap bao nhiêu lần.
-5. Kết quả trên tập dữ liệu đại diện, ở cả trường hợp lọc ít và lọc nhiều hàng; độ nhanh ở bảng nhỏ chưa đủ để đánh giá lợi ích.
+1. Whether the `Limit` node takes input from an `Index Scan` or `Index Only Scan` on the expected index.
+2. Whether any `Sort`, `Incremental Sort`, or extra sort node appears. If so, locate which part of the ordering the index failed to satisfy.
+3. `actual rows`, rows read/filtered, and discrepancies between estimated and actual rows.
+4. `Buffers` and runtime; for `Index Only Scan`, also inspect `Heap Fetches` to see how many times the heap still had to be checked.
+5. Results on a representative dataset, for both few-row and many-row filters; speed on a small table is insufficient to assess benefit.
 
-Trong MySQL, có thể dùng `EXPLAIN` / `EXPLAIN ANALYZE` và kiểm tra `Using filesort` (có thao tác sắp xếp riêng) cùng `Using index` (thường là dấu hiệu truy vấn được bao phủ). Trong SQLite, `EXPLAIN QUERY PLAN` có thể nêu `USING COVERING INDEX` hoặc `USE TEMP B-TREE FOR ORDER BY`. Các nhãn không hoàn toàn tương đương giữa các hệ quản trị.
+In MySQL, use `EXPLAIN` / `EXPLAIN ANALYZE` and check for `Using filesort` (a separate sort operation) alongside `Using index` (typically indicating a covering index). In SQLite, `EXPLAIN QUERY PLAN` may report `USING COVERING INDEX` or `USE TEMP B-TREE FOR ORDER BY`. Labels are not strictly equivalent across DBMSs.
 
-Khi so sánh trước và sau thay đổi, nên ghi lại cùng một câu SQL, tham số, phân bố dữ liệu, chỉ số thời gian, lượng I/O và kế hoạch. Thống kê lạc hậu, mức độ phân mảnh hoặc dữ liệu thay đổi cũng có thể khiến bộ tối ưu chọn phương án khác.
+When comparing before and after a change, record the same SQL, parameters, data distribution, timing metrics, I/O counts, and plan. Stale statistics, fragmentation, or changing data can also cause the optimizer to pick a different plan.
 
-## 7. Đánh đổi khi thiết kế chỉ mục bao phủ
+## 7. Trade-offs in Designing Covering Indexes
 
-Thêm cột vào chỉ mục làm tăng kích thước, chi phí cập nhật và lượng dữ liệu phải duy trì. Một chỉ mục chỉ phục vụ một API ít được gọi có thể không đáng giá nếu bảng nhận rất nhiều lệnh `INSERT`, `UPDATE` hoặc `DELETE`.
+Adding columns to an index increases its size, update cost, and the amount of data that must be maintained. An index serving only a rarely called API may not be worthwhile if the table receives heavy `INSERT`, `UPDATE`, or `DELETE` traffic.
 
-| Quyết định | Lợi ích tiềm năng | Chi phí / giới hạn |
+| Decision | Potential benefit | Cost / limitation |
 | --- | --- | --- |
-| Thêm cột lọc và sắp xếp vào khóa kết hợp | Tìm đúng vùng và trả kết quả có thứ tự | Tăng độ rộng khóa; phục vụ kém những truy vấn có tiền tố khác |
-| Thêm `INCLUDE (total_amount)` trong PostgreSQL | Có cơ hội lấy cột kết quả ngay từ chỉ mục mà không đưa nó vào thứ tự khóa | Tốn chỗ; cập nhật cột này vẫn tác động đến chỉ mục; index-only scan còn phụ thuộc MVCC |
-| Thêm nhiều cột chỉ để bao phủ `SELECT *` | Có thể giảm đọc bảng ở một vài truy vấn | Chỉ mục rất rộng, tăng I/O/cache pressure và chi phí ghi; có giới hạn kích thước từng hệ |
-| Tạo nhiều chỉ mục gần giống nhau | Phục vụ các cách lọc/sắp xếp khác nhau | Tăng dung lượng, thời gian ghi và công bảo trì |
-| Giữ chỉ mục nhỏ và chọn cột trong `SELECT` | Giảm truyền dữ liệu và giữ chỉ mục gọn | Truy vấn cần cột khác vẫn phải lấy từ bảng |
+| Include filter and sort columns in the composite key | Locates the right region and returns ordered results | Widens keys; serves queries with other prefixes poorly |
+| Add `INCLUDE (total_amount)` in PostgreSQL | Opportunity to fetch output columns straight from the index without putting them into key order | Uses space; updating this column still affects the index; index-only scan still depends on MVCC |
+| Add many columns just to cover `SELECT *` | Can reduce table reads on a few queries | Very wide index, increases I/O, cache pressure, and write cost; subject to per-engine size limits |
+| Create multiple nearly identical indexes | Serves varied filters/sort orders | Increases storage, write time, and maintenance effort |
+| Keep indexes small and select specific columns in `SELECT` | Reduces data transfer and keeps indexes compact | Queries needing other columns must still fetch from the table |
 
-Các tối ưu cần được đánh giá theo **khối lượng truy vấn thực tế**. Ví dụ, PostgreSQL có thể dùng chỉ mục riêng cho các đơn `PAID` thông qua *partial index* khi bộ lọc này rất phổ biến và phù hợp điều kiện lập kế hoạch. Nhưng thêm quá nhiều biến thể chỉ mục theo từng màn hình sẽ làm hệ thống khó bảo trì.
+Optimizations must be judged against the **actual query workload**. For instance, PostgreSQL can use a dedicated index for `PAID` orders via a *partial index* when that filter is very common and matches planning constraints. Yet adding too many per-screen index variants makes the system hard to maintain.
 
-Trong hệ thống Java, nên giữ SQL và ánh xạ dữ liệu ở ranh giới repository/persistence, phân biệt DTO đọc với entity dùng cho cập nhật. Khi API thay đổi danh sách cột trả về hoặc thứ tự sắp xếp, hãy xem lại giả định bao phủ và kế hoạch thực thi. Cũng cần theo dõi độ trễ truy vấn theo phân vị, số hàng đọc, cache hit và chi phí ghi, không chỉ một lần chạy `EXPLAIN`.
+In Java systems, keep SQL and data mapping at the repository/persistence boundary, distinguishing read DTOs from entities used for updates. When an API changes its returned column list or sort order, revisit covering assumptions and execution plans. Also monitor percentile query latencies, rows read, cache hit ratio, and write overhead—not just a single `EXPLAIN` run.
 
-## 8. Checklist áp dụng cho một truy vấn
+## 8. Checklist to Apply to a Query
 
-Trước khi thêm chỉ mục mới, hãy tự trả lời:
+Before adding a new index, ask yourself:
 
-- Bộ lọc `WHERE` nào là cố định bằng `=`? Các cột sắp xếp theo thứ tự và chiều nào? Có khóa phụ duy nhất để giải quyết trường hợp trùng giá trị không?
-- Những cột nào thật sự phải xuất hiện trong `SELECT`? Chỉ mục hiện tại đã bao phủ chúng chưa? Việc đọc thêm bảng có đang là vấn đề đo được không?
-- `EXPLAIN` có xác nhận bộ tối ưu đọc đúng vùng chỉ mục, tránh sắp xếp không cần thiết và hạn chế truy cập heap/bảng gốc không?
-- Có `OFFSET` lớn, biểu thức trên cột sắp xếp, `IN` nhiều nhóm, `JOIN` hoặc yêu cầu `NULLS` / collation nào khiến thứ tự chỉ mục không còn khớp không?
-- Lợi ích đọc có đủ lớn so với dung lượng chỉ mục và chi phí ghi hay không?
+- Which `WHERE` filters are fixed with `=`? Which columns are sorted, in what order and direction? Is there a unique tie-breaker key to resolve duplicate values?
+- Which columns genuinely must appear in `SELECT`? Does an existing index already cover them? Is extra table reading actually a measurable bottleneck?
+- Does `EXPLAIN` confirm the optimizer scans the right index region, avoids unnecessary sorts, and limits heap/base-table accesses?
+- Are there large `OFFSET`s, expressions on sort columns, multi-group `IN` lists, `JOIN`s, or `NULLS` / collation rules that break index-order alignment?
+- Is the read benefit large enough relative to index storage size and write cost?
 
-### Bài tập thực hành
+### Hands-on Exercise
 
-Một API lấy 30 bài viết đã xuất bản gần nhất của một tác giả:
+An API fetches the 30 most recently published posts by an author:
 
 ```sql
 SELECT post_id, published_at, title
@@ -280,9 +280,9 @@ ORDER BY published_at DESC, post_id DESC
 LIMIT 30;
 ```
 
-Hãy đề xuất một chỉ mục PostgreSQL phục vụ bộ lọc và thứ tự trên; xét thêm cách bao phủ `title` nếu đây là cột vừa phải về kích thước. Sau đó dùng `EXPLAIN (ANALYZE, BUFFERS)` để kiểm tra kế hoạch và thử chuyển toàn bộ danh sách cột trong mệnh đề `SELECT` thành `*`. Dự đoán sự thay đổi về khả năng index-only scan, rồi đối chiếu với kết quả trên dữ liệu thực.
+Propose a PostgreSQL index serving the filter and sort order above; also consider covering `title` if it is moderate in size. Then use `EXPLAIN (ANALYZE, BUFFERS)` to inspect the plan, and try changing the column list in `SELECT` to `*`. Predict how index-only scan eligibility will change, then compare against results on real data.
 
-Một phương án khởi đầu là:
+One starting candidate is:
 
 ```sql
 CREATE INDEX idx_posts_author_state_recent
@@ -290,4 +290,4 @@ ON posts (author_id, state, published_at DESC, post_id DESC)
 INCLUDE (title);
 ```
 
-Phương án này giúp nhận ra hai yếu tố phải kiểm chứng độc lập: **thứ tự của khóa B-tree có phù hợp `ORDER BY` hay không**, và **những cột mà truy vấn cần có thể lấy trực tiếp từ chỉ mục hay không**. Cả hai đều chỉ đem lại hiệu quả khi kế hoạch thực thi và đặc điểm dữ liệu thực tế ủng hộ chúng.
+This candidate highlights two things that must be verified independently: **whether B-tree key order matches `ORDER BY`**, and **whether all columns needed by the query can be retrieved directly from the index**. Both deliver value only when the execution plan and real data characteristics support them.

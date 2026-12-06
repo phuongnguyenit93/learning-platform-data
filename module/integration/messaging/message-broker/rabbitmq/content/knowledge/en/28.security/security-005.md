@@ -1,72 +1,72 @@
-# Topic permissions và kiểm soát routing key
+# Topic Permissions and Controlling Routing Keys
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong một hệ thống nhắn tin bất đồng bộ với **RabbitMQ**, nhiều ứng dụng có thể dùng cùng một topic exchange để phát và đăng ký sự kiện. Exchange, queue, binding và routing key giúp định tuyến linh hoạt, nhưng **khả năng định tuyến không đồng nghĩa quyền truy cập**. Nếu publisher có thể tùy ý đặt routing key, ứng dụng có thể phát sự kiện sang domain khác. Nếu consumer có thể bind mọi topic, nó có thể nhận dữ liệu không thuộc quyền sử dụng.
+In an asynchronous messaging system built with **RabbitMQ**, multiple applications can use the same topic exchange to publish and subscribe to events. Exchanges, queues, bindings, and routing keys enable flexible routing, yet **routing capability does not imply access permission**. If a publisher can arbitrarily choose routing keys, an application can emit events into another domain. If a consumer can bind any topic, it can receive data outside its authorized scope.
 
-Bài thuộc chương **Bảo mật**, tập trung vào **topic authorisation** của RabbitMQ và cách kết hợp với quyền tài nguyên trên virtual host, Java Client hoặc Spring AMQP. Sau bài, bạn sẽ:
+This lesson belongs to the **Security** chapter and focuses on RabbitMQ **topic authorisation** and how it combines with resource permissions on virtual hosts, the Java Client, or Spring AMQP. After this lesson, you will be able to:
 
-1. Phân biệt authentication, virtual host, `configure/write/read` trên resource và **topic permissions** trên routing key.
-2. Hiểu chính xác kiểm tra quyền khi `basic.publish` tới **topic exchange**, `queue.bind` và `basic.consume` trên queue.
-3. Tạo quyền bằng `rabbitmqctl set_permissions` và `set_topic_permissions` với regex **ít quyền nhất**.
-4. Phân biệt regex quyền với wildcard `*` và `#` của **topic routing/binding**.
-5. Cấu hình publisher chỉ phát được các routing key đã cấp, consumer chỉ bind được key hợp lệ và chỉ đọc queue của mình.
-6. Thực hành kiểm thử ca **cho phép/từ chối**, xử lý `ACCESS_REFUSED`, cập nhật quyền và kiểm tra kết nối cũ.
-7. Biết giới hạn của topic permissions: đây **không phải bộ lọc per-message trên queue**, không thay thế vhost isolation, TLS, schema validation, publisher confirms hay idempotency.
+1. Distinguish authentication, virtual hosts, `configure/write/read` on resources, and **topic permissions** on routing keys.
+2. Understand exact permission checks during `basic.publish` to a **topic exchange**, `queue.bind`, and `basic.consume` on a queue.
+3. Grant permissions using `rabbitmqctl set_permissions` and `set_topic_permissions` with **least-privilege** regexes.
+4. Distinguish permission regexes from topic routing/binding wildcards `*` and `#`.
+5. Configure publishers to emit only permitted routing keys, and consumers to bind only valid keys and read only their own queues.
+6. Practice testing **allow/deny** cases, handling `ACCESS_REFUSED`, updating permissions, and accounting for open connections.
+7. Recognize the limits of topic permissions: they are **not a per-message filter on a queue**, and do not replace vhost isolation, TLS, schema validation, publisher confirms, or idempotency.
 
-> **Phạm vi:** RabbitMQ **AMQP 0-9-1** với topic exchange, Java Client và Spring AMQP. Trên Spring Boot 3.x hoặc 4.0–4.1, dependency thường là `spring-boot-starter-amqp`; với Boot 4.2+, dùng `spring-boot-starter-rabbitmq` để tiếp tục dùng `RabbitTemplate` và `@RabbitListener`. Topic permissions cũng có ý nghĩa với MQTT/STOMP nhưng những protocol đó có quy tắc subscribe/authorization riêng.
+> **Scope:** RabbitMQ **AMQP 0-9-1** with topic exchanges, Java Client, and Spring AMQP. On Spring Boot 3.x or 4.0–4.1, the dependency is typically `spring-boot-starter-amqp`; on Boot 4.2+, use `spring-boot-starter-rabbitmq` to continue using `RabbitTemplate` and `@RabbitListener`. Topic permissions also apply to MQTT/STOMP, though those protocols have their own subscribe/authorization rules.
 
-## 1. Bối cảnh: nhiều ứng dụng trên một topic exchange
+## 1. Context: Multiple Applications Sharing a Topic Exchange
 
-Giả sử có ba dịch vụ:
+Suppose there are three services:
 
-- **Orders Service** publish `order.created.v1` và `order.cancelled.v1`.
-- **Billing Service** chỉ được đăng ký `order.created.v1` để phát hành hóa đơn.
-- **Audit Service** được quyền xem nhiều loại sự kiện theo quy định nội bộ.
+- **Orders Service** publishes `order.created.v1` and `order.cancelled.v1`.
+- **Billing Service** is permitted to subscribe only to `order.created.v1` to issue invoices.
+- **Audit Service** is authorized to inspect multiple event types per internal policy.
 
-Các message đi qua topic exchange `commerce.events.topic` trên vhost `/commerce`. Billing sở hữu queue `billing.order-created.q` và chỉ được bind routing key `order.created.v1`.
+Messages flow through topic exchange `commerce.events.topic` on vhost `/commerce`. Billing owns queue `billing.order-created.q` and may bind only routing key `order.created.v1`.
 
 ```mermaid
 flowchart LR
     P["Orders publisher<br/>orders_pub"] -->|"basic.publish<br/>order.created.v1"| X{{"commerce.events.topic<br/>type=topic"}}
     X -->|"binding: order.created.v1"| Q[("billing.order-created.q")]
     Q --> C["Billing consumer<br/>billing_consumer"]
-    X -->|"binding có chủ đích"| A[("audit.events.q")]
+    X -->|"intentional binding"| A[("audit.events.q")]
     A --> U["Audit consumer"]
-    TW["Topic WRITE regex<br/>trên exchange"] -.-> P
-    TR["Topic READ regex<br/>trên binding key"] -.-> C
+    TW["Topic WRITE regex<br/>on exchange"] -.-> P
+    TR["Topic READ regex<br/>on binding key"] -.-> C
     RP["Resource permissions<br/>vhost/queue/exchange"] -.-> Q
 ```
 
-**Mục tiêu phân quyền:**
+**Authorization goals:**
 
-| Tài khoản | Thao tác được phép | Thao tác phải bị từ chối |
+| Account | Allowed Operations | Must Be Denied |
 | --- | --- | --- |
-| `orders_pub` | Publish vào `commerce.events.topic` với key `order.created.v1` hoặc `order.cancelled.v1` | Publish `billing.admin.v1`, `payment.refund.v1`; tạo/xóa queue hoặc exchange |
-| `billing_consumer` | Tạo queue `billing.order-created.q`, bind với key `order.created.v1`, consume queue đó | Bind `order.#`, `payment.#`; consume `audit.events.q`; publish sự kiện |
-| `platform_admin` | Provision vhost/exchange/queue và quản trị permissions theo quy trình | Không dùng cho publisher/consumer runtime |
+| `orders_pub` | Publish to `commerce.events.topic` with key `order.created.v1` or `order.cancelled.v1` | Publish `billing.admin.v1`, `payment.refund.v1`; create/delete queues or exchanges |
+| `billing_consumer` | Declare queue `billing.order-created.q`, bind key `order.created.v1`, consume that queue | Bind `order.#`, `payment.#`; consume `audit.events.q`; publish events |
+| `platform_admin` | Provision vhost/exchange/queue and manage permissions per workflow | Never used for publisher/consumer runtime |
 
-Các account ứng dụng phải có danh tính riêng, không chia sẻ `guest` hay tài khoản administrator. Cần xác định **chủ sở hữu của exchange và queue** trước khi phân quyền.
+Application accounts must have distinct identities; never share `guest` or administrator accounts. Identify the **owners of exchanges and queues** before granting permissions.
 
-## 2. Ba lớp kiểm soát: vhost, resource và topic
+## 2. Three Control Layers: Vhost, Resource, and Topic
 
 ```mermaid
 flowchart TD
-    A["Client kết nối với username/password hoặc cơ chế authn"] --> B{"Được phép vào vhost?"}
-    B -->|"Không"| X["Đóng kết nối / ACCESS_REFUSED"]
-    B -->|"Có"| C{"Resource permission<br/>configure / write / read?"}
-    C -->|"Không"| Y["Từ chối thao tác AMQP"]
-    C -->|"Có, topic exchange"| D{"Topic permission<br/>routing key / binding key?"}
-    D -->|"Không"| Z["Từ chối publish/bind"]
-    D -->|"Có"| E["Thao tác được phép"]
-    C -->|"Không phải tình huống kiểm tra topic"| E
+    A["Client connects with username/password or authn mechanism"] --> B{"Allowed on vhost?"}
+    B -->|"No"| X["Close connection / ACCESS_REFUSED"]
+    B -->|"Yes"| C{"Resource permission<br/>configure / write / read?"}
+    C -->|"No"| Y["Deny AMQP operation"]
+    C -->|"Yes, topic exchange"| D{"Topic permission<br/>routing key / binding key?"}
+    D -->|"No"| Z["Deny publish/bind"]
+    D -->|"Yes"| E["Operation allowed"]
+    C -->|"Non-topic check case"| E
 ```
 
-### 2.1. Authentication và virtual host
+### 2.1. Authentication and Virtual Host
 
-Authentication xác định **ai đang kết nối**; virtual host (`vhost`) tạo namespace logic cho exchanges, queues, bindings và quyền. Một user có thể được cấp quyền khác nhau trên các vhost khác nhau.
+Authentication verifies **who is connecting**; a virtual host (`vhost`) creates a logical namespace for exchanges, queues, bindings, and permissions. A user can hold different permissions on different vhosts.
 
-Ví dụ:
+Example:
 
 ```text
 vhost: /commerce
@@ -79,151 +79,151 @@ vhost: /finance
   ledger.events.q
 ```
 
-User có quyền trên `/commerce` **không tự động** có quyền trên `/finance`. Với dữ liệu nhạy cảm hoặc tenant cần cô lập mạnh hơn, tách vhost hoặc cluster và account thường dễ chứng minh hơn việc chỉ dựa vào routing key.
+A user with permissions on `/commerce` does **not automatically** gain permissions on `/finance`. For sensitive data or tenants requiring stronger isolation, separating vhosts or clusters and accounts is easier to prove than relying solely on routing keys.
 
-### 2.2. Resource permissions: configure, write, read
+### 2.2. Resource Permissions: configure, write, read
 
-RabbitMQ dùng **ba regex trên tên tài nguyên** ở từng vhost:
+RabbitMQ applies **three regexes against resource names** within each vhost:
 
-| AMQP 0-9-1 operation | Quyền cần thiết | Tài nguyên |
+| AMQP 0-9-1 Operation | Required Permission | Resource |
 | --- | --- | --- |
 | `exchange.declare` / `exchange.delete` | `configure` | Exchange |
 | `queue.declare` / `queue.delete` | `configure` | Queue |
 | `basic.publish` | `write` | Exchange |
 | `basic.consume` / `basic.get` | `read` | Queue |
-| `queue.bind` / `queue.unbind` | `write` trên **queue đích**, `read` trên **exchange nguồn** | Hai tài nguyên |
-| `exchange.bind` / `exchange.unbind` | `write` trên exchange đích, `read` trên exchange nguồn | Hai exchange |
+| `queue.bind` / `queue.unbind` | `write` on **destination queue**, `read` on **source exchange** | Both resources |
+| `exchange.bind` / `exchange.unbind` | `write` on destination exchange, `read` on source exchange | Both exchanges |
 
-Khi khai báo queue có dead-letter exchange, RabbitMQ có thể yêu cầu thêm `read` trên queue và `write` trên DLX. Khi dùng alternate exchange cũng có thêm kiểm tra tương ứng. Vì vậy cần xem **tất cả thao tác thực tế** mà ứng dụng và `RabbitAdmin` thực hiện khi cấp quyền.
+When declaring a queue with a dead-letter exchange, RabbitMQ may also require `read` on the queue and `write` on the DLX. Using an alternate exchange adds corresponding checks. Therefore, review **every actual operation** performed by the application and `RabbitAdmin` when granting permissions.
 
-**Ví dụ:** Billing cần bind queue `billing.order-created.q` tới `commerce.events.topic`. Nó phải có:
+**Example:** Billing needs to bind `billing.order-created.q` to `commerce.events.topic`. It must hold:
 
-1. `write` resource permission trên `billing.order-created.q`;
-2. `read` resource permission trên `commerce.events.topic`;
-3. nếu topic permission được khai báo cho exchange, `read` **topic permission** match binding key `order.created.v1`.
+1. `write` resource permission on `billing.order-created.q`;
+2. `read` resource permission on `commerce.events.topic`;
+3. if topic permissions are defined for the exchange, a `read` **topic permission** matching binding key `order.created.v1`.
 
-`basic.consume` không đọc trực tiếp từ exchange: consumer chỉ cần `read` trên queue để nhận delivery.
+`basic.consume` does not read directly from the exchange: the consumer needs only `read` on the queue to receive deliveries.
 
-### 2.3. Topic permissions: giới hạn routing key bổ sung
+### 2.3. Topic Permissions: Extra Routing-Key Restrictions
 
-**Topic authorisation** được RabbitMQ kiểm tra **bổ sung** cho các thao tác với topic exchange:
+**Topic authorisation** is checked **additionally** by RabbitMQ for operations involving topic exchanges:
 
-- **Publish:** cần `write` resource permission trên exchange **và** `write` topic permission match **routing key của message**.
-- **Bind queue/exchange:** cần resource permissions của `queue.bind`/`exchange.bind` **và** `read` topic permission match **binding routing key**, nếu topic authorization áp dụng.
-- **Consume queue:** kiểm tra `read` resource permission trên queue; **không lọc lại từng message bằng topic regex** khi giao từ queue cho consumer AMQP 0-9-1.
+- **Publish:** requires `write` resource permission on the exchange **and** `write` topic permission matching the **message's routing key**.
+- **Bind queue/exchange:** requires the resource permissions for `queue.bind`/`exchange.bind` **and** `read` topic permission matching the **binding routing key**, when topic authorization applies.
+- **Consume queue:** checks `read` resource permission on the queue; **does not re-filter individual messages by topic regex** when delivering from a queue to an AMQP 0-9-1 consumer.
 
-Tài liệu RabbitMQ mô tả topic authorisation cho topic exchanges, không phải một ACL chung áp dụng trên mọi direct/fanout/headers exchange. **Đừng giả định** topic permission vẫn giới hạn publisher nếu ứng dụng được publish bằng một đường khác (default exchange, direct exchange, alternate route do kiến trúc khác).
+RabbitMQ documentation describes topic authorisation for topic exchanges, not as a universal ACL across all direct/fanout/headers exchanges. **Do not assume** topic permissions still constrain a publisher if the application can publish through another path (default exchange, direct exchange, or alternate routes allowed by another design).
 
-### Các checks độc lập nhau
+### Checks Are Independent
 
-| Trường hợp | Resource permission | Topic permission | Kết quả |
+| Case | Resource Permission | Topic Permission | Outcome |
 | --- | --- | --- | --- |
-| Publish vào exchange bị chặn | Không đủ `write` | Key dù được phép | **Từ chối** ngay ở resource check |
-| Publish vào exchange được phép, key bị cấm | Đủ `write` | Không match `write` regex | **Từ chối** bởi topic check |
-| Bind queue không có quyền | Không đủ `write` queue hoặc `read` exchange | Binding key hợp lệ | **Từ chối** bởi resource check |
-| Bind queue có quyền, key bị cấm | Đủ resource permissions | Không match `read` regex | **Từ chối** bởi topic check |
-| Consume queue được cấp quyền | Đủ `read` queue | Không có per-delivery topic filtering | Có thể đọc các message **đã được route vào queue** |
+| Publish to blocked exchange | Lacks `write` | Key even if allowed | **Denied** immediately at resource check |
+| Publish to allowed exchange, forbidden key | Has `write` | Does not match `write` regex | **Denied** by topic check |
+| Bind queue without permission | Lacks queue `write` or exchange `read` | Valid binding key | **Denied** at resource check |
+| Bind queue with permission, forbidden key | Has resource permissions | Does not match `read` regex | **Denied** by topic check |
+| Consume authorized queue | Has queue `read` | No per-delivery topic filtering | Can read any message **already routed into the queue** |
 
-## 3. Đặc điểm rất quan trọng: topic permissions là cơ chế opt-in
+## 3. Crucial Characteristic: Topic Permissions Are Opt-In
 
-Với **RabbitMQ internal/default authorization backend**, topic permissions là lớp kiểm soát **tùy chọn**. Khi **không có topic permissions được định nghĩa** cho trường hợp kiểm tra, broker có thể cho phép thao tác topic nếu resource permission đã cho phép. Vì vậy **không có record topic permission không đồng nghĩa mặc định từ chối**.
+With the **RabbitMQ internal/default authorization backend**, topic permissions are an **optional** control layer. When **no topic permissions are defined** for the evaluated context, the broker may allow the topic operation once resource permissions pass. Therefore, **having no topic permission record does not mean deny-by-default**.
 
-Điều này dễ gây lỗi cấu hình bảo mật: platform chỉ đặt resource `write` trên exchange và nghĩ rằng mọi routing key chưa có ACL sẽ bị chặn. Nếu topic-level policy chưa được định nghĩa đúng, user có thể publish những key khác cùng exchange.
+This is a common security misconfiguration: a platform grants resource `write` on an exchange thinking all unlisted routing keys are blocked. Without explicit topic-level policies, the user can still publish arbitrary keys to that exchange.
 
-**Quy trình triển khai an toàn:**
+**Safe deployment procedure:**
 
-1. Xác định toàn bộ exchange loại `topic` và tất cả user có `write` hoặc `read` resource permission tương ứng.
-2. Tạo **topic permission rõ ràng cho từng principal/exchange cần hạn chế** trước khi dựa vào lớp kiểm soát này.
-3. Kiểm thử bằng chính tài khoản runtime, gồm cả **key phải bị cấm**; chỉ chạy một happy-path không chứng minh an toàn.
-4. Sau thay đổi, xác minh broker đã áp dụng quyền cho **connection mới**; các access checks có thể được cache trên connection/channel cũ.
-5. Không mở quyền resource rộng trên các exchange khác: một alternate path có thể bỏ qua kỳ vọng về topic authorization trên exchange được bảo vệ.
+1. Identify all `topic`-type exchanges and all users holding matching `write` or `read` resource permissions.
+2. Create **explicit topic permissions for each principal/exchange requiring restriction** before relying on this layer.
+3. Test using the actual runtime accounts, including **keys that must be blocked**; a single happy-path run proves nothing about security.
+4. After changes, verify the broker enforces the permissions on **fresh connections**; access checks may be cached on existing connections/channels.
+5. Do not grant broad resource permissions on other exchanges: an alternate path can bypass topic authorization expectations on the protected exchange.
 
-**Cảnh báo:** cách diễn giải trên dành cho authorization backend nội bộ. Với LDAP, OAuth 2.0, HTTP custom backend hoặc cơ chế phối hợp backends, phải đọc quy tắc của backend đang hoạt động; đừng sao chép nguyên regex nội bộ sang token scope mà không kiểm tra semantics.
+**Warning:** the explanation above applies to the internal authorization backend. With LDAP, OAuth 2.0, HTTP custom backends, or combined backends, consult the active backend's rules rather than copying internal regexes into token scopes without verifying semantics.
 
-## 4. Routing key và regex: hai ngôn ngữ khác nhau
+## 4. Routing Keys and Regexes: Two Different Languages
 
-RabbitMQ **topic exchange** định tuyến bằng các **segment phân tách bởi dấu chấm**:
+A RabbitMQ **topic exchange** routes using **dot-delimited segments**:
 
-- `*` trong **binding key** khớp **đúng một segment**.
-- `#` trong **binding key** khớp **không đến nhiều segment**.
-- `order.*.v1` có thể match `order.created.v1` nhưng không match `order.created.mobile.v1`.
-- `order.#` rất rộng: có thể match `order.created.v1`, `order.cancelled.v1` hoặc các key khác bắt đầu bằng `order`.
+- `*` in a **binding key** matches **exactly one segment**.
+- `#` in a **binding key** matches **zero or more segments**.
+- `order.*.v1` matches `order.created.v1` but not `order.created.mobile.v1`.
+- `order.#` is very broad: it matches `order.created.v1`, `order.cancelled.v1`, and any other key starting with `order`.
 
-Ngược lại, `rabbitmqctl set_topic_permissions` nhận **regular expression** (regex) trên chuỗi routing/binding key. Regex dùng cú pháp khác:
+By contrast, `rabbitmqctl set_topic_permissions` accepts **regular expressions** (regexes) evaluated against the routing/binding key string. Regexes follow different syntax:
 
-| Mục đích | Ví dụ | Ý nghĩa |
+| Purpose | Example | Meaning |
 | --- | --- | --- |
-| Topic binding chính xác | `order.created.v1` | Định tuyến message có key đúng |
-| Topic binding wildcard | `order.*.v1` | Một segment giữa `order` và `v1` |
-| Topic binding rộng | `order.#` | Mọi nhánh dưới `order` |
-| Regex quyền key chính xác | `^order\.created\.v1$` | Chỉ chuỗi `order.created.v1` |
-| Regex quyền hai key | `^order\.(created|cancelled)\.v1$` | Chỉ hai loại sự kiện v1 |
-| Regex quyền theo tenant | `^tenant42\.order\.[a-z]+\.v1$` | Key kiểu `tenant42.order.created.v1` |
+| Exact topic binding | `order.created.v1` | Routes messages with this exact key |
+| Wildcard topic binding | `order.*.v1` | One segment between `order` and `v1` |
+| Broad topic binding | `order.#` | All branches under `order` |
+| Exact key permission regex | `^order\.created\.v1$` | Only the string `order.created.v1` |
+| Two-key permission regex | `^order\.(created\|cancelled)\.v1$` | Only those two v1 event types |
+| Per-tenant permission regex | `^tenant42\.order\.[a-z]+\.v1$` | Keys like `tenant42.order.created.v1` |
 
-Ví dụ cuối minh họa việc escape dấu chấm trước `v1`: phải viết `\.v1`, không viết `\v1` (escape đặc biệt, không phải dấu chấm). Regex có thể trình bày như sau:
+The last example illustrates escaping the dot before `v1`: write `\.v1`, not `\v1` (a special escape, not a literal dot). The regex can be written as:
 
 ```regex
 ^tenant42\.order\.[a-z]+\.v1$
 ```
 
-**Luôn anchor** cả đầu (`^`) và cuối (`$`) nếu muốn chỉ một key hoặc một danh sách key xác định. Nếu chỉ dùng `order.created` trong regex, dấu chấm có thể match ký tự bất kỳ và regex có thể match một chuỗi chứa thêm prefix/suffix không mong muốn.
+**Always anchor** both start (`^`) and end (`$`) when intending a single key or fixed list of keys. Using bare `order.created` in a regex allows the dot to match any character and permits unwanted prefixes/suffixes.
 
-### Regex quyền read có match binding key dạng wildcard không?
+### Does a Read Permission Regex Match Wildcard Binding Keys?
 
-Có một điểm rất dễ nhầm trong AMQP 0-9-1: khi **tạo binding tới topic exchange**, broker kiểm tra topic permission trên **chuỗi binding key được yêu cầu**.
+A very common AMQP 0-9-1 misconception: when **creating a binding to a topic exchange**, the broker checks topic permissions against the **requested binding key string**.
 
-Ví dụ consumer có topic `read`:
+For example, a consumer holds topic `read`:
 
 ```text
 ^order\.created\.v1$
 ```
 
-| Binding key consumer muốn thêm | Match regex quyền? | Kết luận |
+| Binding Key Consumer Requests | Matches Permission Regex? | Result |
 | --- | --- | --- |
-| `order.created.v1` | Có | Được phép nếu resource permissions cũng đủ |
-| `order.cancelled.v1` | Không | Bị từ chối |
-| `order.*.v1` | Không | Bị từ chối, dù wildcard có thể match `order.created.v1` khi route |
-| `order.#` | Không | Bị từ chối |
-| `payment.refund.v1` | Không | Bị từ chối |
+| `order.created.v1` | Yes | Allowed if resource permissions also suffice |
+| `order.cancelled.v1` | No | Denied |
+| `order.*.v1` | No | Denied, even though the wildcard could match `order.created.v1` during routing |
+| `order.#` | No | Denied |
+| `payment.refund.v1` | No | Denied |
 
-Đây là hai bước khác nhau: **authorization khi khai báo binding** dùng regex; **routing khi message đi qua exchange** dùng topic wildcard. Nếu chỉ muốn subscriber nhận một event, đừng cấp quyền cho `order.#` rồi hy vọng server sẽ lọc lại những message ngoài phạm vi bằng regex trên delivery.
+These are two distinct steps: **authorization when declaring a binding** uses regex; **routing as messages traverse the exchange** uses topic wildcards. If a subscriber should receive only one event, do not grant permission for `order.#` hoping the server will later filter out other messages per delivery using regex.
 
-### Phân biệt deny regex với key rỗng
+### Distinguishing a Deny Regex from an Empty Key
 
-`^$` là regex không match **tên tài nguyên bình thường** vì resource names không rỗng, nên được dùng để không cấp quyền trên resource. Nhưng **routing key rỗng có thể hợp lệ** trong AMQP; khi cần từ chối **mọi topic key**, dùng một regex **không thể match**, ví dụ `a^` (ký tự `a` không thể đứng trước mốc bắt đầu chuỗi), thay vì vô tình cấp quyền cho empty routing key bằng `^$`.
+`^$` matches no **normal resource name** because resource names are non-empty, so it is used to grant no resource permissions. However, an **empty routing key can be valid** in AMQP; when denying **all topic keys**, use an **unmatchable regex** such as `a^` (`a` cannot precede the start anchor) instead of accidentally permitting empty routing keys with `^$`.
 
-Trong bài này:
+In this lesson:
 
-- `^$` chỉ dùng ở resource permission để không cấp configure/write/read trên tài nguyên nào.
-- `a^` dùng cho **topic write/read** khi muốn không cho phép bất kỳ routing key nào.
+- `^$` is used only in resource permissions to grant no `configure/write/read` on any resource.
+- `a^` is used for **topic write/read** when forbidding any routing key.
 
-## 5. Bài lab: phân quyền publisher và consumer
+## 5. Lab: Authorizing Publisher and Consumer
 
-### 5.1. Chuẩn bị bằng tài khoản quản trị
+### 5.1. Preparation by an Administrative Account
 
-Giả sử người vận hành đã tạo:
+Assume an operator has created:
 
 ```text
 vhost: /commerce
 topic exchange: commerce.events.topic (durable, type=topic)
 publisher user: orders_pub
 consumer user: billing_consumer
-queue do consumer sở hữu: billing.order-created.q
+consumer-owned queue: billing.order-created.q
 ```
 
-Các tên ở đây chỉ để minh họa; chỉ chạy trên **RabbitMQ lab**, không sửa quyền production tùy tiện. Nếu chưa có tài khoản/vhost, tạo chúng bằng quy trình IAM/secrets của tổ chức và lưu credential trong secret store. Tránh đưa password trực tiếp vào shell history hoặc tài liệu source control.
+Names here are illustrative; run only on a **RabbitMQ lab**, never altering production permissions casually. If accounts/vhosts do not exist yet, create them via your organization's IAM/secrets workflow and store credentials in a secret store. Avoid putting passwords directly into shell history or source-controlled documents.
 
-Tạo vhost bằng CLI nếu phù hợp môi trường lab:
+Create the vhost via CLI if appropriate for the lab:
 
 ```bash
 rabbitmqctl add_vhost /commerce
 ```
 
-Lệnh này chỉ cần chạy khi vhost chưa tồn tại. Tài khoản quản trị hoặc một bước provisioning riêng phải khai báo exchange `commerce.events.topic` trước khi publisher chạy. Trên RabbitMQ có tên vhost bắt đầu bằng `/`, khi dùng HTTP Management API cần **URL-encode** vhost (`/commerce` thành `%2Fcommerce`).
+Run this only if the vhost does not yet exist. An admin account or separate provisioning step must declare exchange `commerce.events.topic` before the publisher runs. For RabbitMQ vhosts starting with `/`, HTTP Management API calls must **URL-encode** the vhost (`/commerce` becomes `%2Fcommerce`).
 
-### 5.2. Resource permissions cho publisher
+### 5.2. Resource Permissions for the Publisher
 
-Publisher chỉ cần quyền `write` trên exchange. Không cấp quyền `configure` exchange hoặc queue, và không cấp `read` queue:
+The publisher needs only `write` on the exchange. Grant neither `configure` on exchanges/queues nor `read` on queues:
 
 ```bash
 rabbitmqctl set_permissions -p /commerce orders_pub \
@@ -232,11 +232,11 @@ rabbitmqctl set_permissions -p /commerce orders_pub \
   '^$'
 ```
 
-Thứ tự tham số của `set_permissions` là **configure → write → read**. Nếu nhầm thứ tự, bạn có thể vô tình cho phép publish/consume hoặc không cho ứng dụng chạy.
+The parameter order of `set_permissions` is **configure → write → read**. Mixing up the order can accidentally allow publishing/consuming or break the application.
 
-### 5.3. Topic write permissions cho publisher
+### 5.3. Topic Write Permissions for the Publisher
 
-Cho phép chỉ hai routing key của domain Orders:
+Permit only the two routing keys from the Orders domain:
 
 ```bash
 rabbitmqctl set_topic_permissions -p /commerce \
@@ -245,26 +245,26 @@ rabbitmqctl set_topic_permissions -p /commerce \
   'a^'
 ```
 
-Thứ tự tham số `set_topic_permissions` là **user → exchange → write regex → read regex** (sau tùy chọn vhost). Lệnh không có một tham số `configure` ở tầng topic. Quyền `configure` luôn thuộc tầng resource.
+The parameter order of `set_topic_permissions` is **user → exchange → write regex → read regex** (after the vhost option). There is no `configure` parameter at the topic level. `configure` always lives at the resource level.
 
-Kết quả mong muốn:
+Expected outcomes:
 
-| Publish | Resource `write` exchange | Topic `write` | Kết quả |
+| Publish | Resource `write` Exchange | Topic `write` | Result |
 | --- | --- | --- | --- |
-| `order.created.v1` | Có | Match | Cho phép |
-| `order.cancelled.v1` | Có | Match | Cho phép |
-| `order.updated.v1` | Có | Không match | Từ chối |
-| `payment.refund.v1` | Có | Không match | Từ chối |
-| Cùng key vào một exchange khác | Exchange khác không match resource `write` | Không quan trọng | Từ chối |
+| `order.created.v1` | Yes | Matches | Allowed |
+| `order.cancelled.v1` | Yes | Matches | Allowed |
+| `order.updated.v1` | Yes | Does not match | Denied |
+| `payment.refund.v1` | Yes | Does not match | Denied |
+| Same key to another exchange | Other exchange lacks resource `write` | Irrelevant | Denied |
 
-### 5.4. Resource permissions cho consumer
+### 5.4. Resource Permissions for the Consumer
 
-Billing cần:
+Billing needs:
 
-- `configure` queue của mình để khai báo khi triển khai;
-- `write` queue của mình để `queue.bind`;
-- `read` queue của mình để `basic.consume`;
-- `read` shared exchange để `queue.bind`.
+- `configure` on its own queue to declare it at deploy time;
+- `write` on its own queue for `queue.bind`;
+- `read` on its own queue for `basic.consume`;
+- `read` on the shared exchange for `queue.bind`.
 
 ```bash
 rabbitmqctl set_permissions -p /commerce billing_consumer \
@@ -273,11 +273,11 @@ rabbitmqctl set_permissions -p /commerce billing_consumer \
   '^(billing\.order-created\.q|commerce\.events\.topic)$'
 ```
 
-Nếu đội platform/IaC quản lý luôn việc declare/bind topology, consumer runtime có thể được cấp quyền hẹp hơn; khi đó **đừng để `RabbitAdmin` tiếp tục tự declare/bind bằng account chỉ có quyền consume**, nếu không startup có thể bị `ACCESS_REFUSED`.
+If the platform/IaC team manages queue declaration and binding, the runtime consumer can hold narrower permissions; in that case, **do not let `RabbitAdmin` keep auto-declaring/binding under a consume-only account**, or startup may hit `ACCESS_REFUSED`.
 
-### 5.5. Topic read permissions cho consumer
+### 5.5. Topic Read Permissions for the Consumer
 
-Billing chỉ được bind `order.created.v1`, không được bind pattern rộng:
+Billing may bind only `order.created.v1`, never broad patterns:
 
 ```bash
 rabbitmqctl set_topic_permissions -p /commerce \
@@ -286,29 +286,29 @@ rabbitmqctl set_topic_permissions -p /commerce \
   '^order\.created\.v1$'
 ```
 
-Quyền topic `read` trên exchange ở đây là điều kiện để **đăng ký binding key**, không phải quyền consume từ exchange. Quyền `read` resource **trên queue** vẫn cần cho thao tác consume.
+Here, topic `read` permission on the exchange governs **registering the binding key**, not consuming directly from the exchange. Resource `read` permission **on the queue** is still required to consume.
 
-### 5.6. Xem lại quyền đã cấp
+### 5.6. Inspect Granted Permissions
 
 ```bash
-# Resource permissions trong vhost /commerce:
+# Resource permissions in vhost /commerce:
 rabbitmqctl list_permissions -p /commerce
 
-# Topic permissions trong vhost /commerce:
+# Topic permissions in vhost /commerce:
 rabbitmqctl list_topic_permissions -p /commerce
 
-# Tổng hợp quyền của từng user trên các vhost:
+# Summary of each user's permissions across vhosts:
 rabbitmqctl list_user_permissions orders_pub
 rabbitmqctl list_user_topic_permissions orders_pub
 rabbitmqctl list_user_permissions billing_consumer
 rabbitmqctl list_user_topic_permissions billing_consumer
 ```
 
-**Không chỉ xem kết quả lệnh:** cần thực hiện cả **positive tests** và **negative tests** bằng chính credentials của application, tốt nhất trên kết nối mới sau khi thay đổi permissions.
+**Do not stop at viewing command output:** run both **positive tests** and **negative tests** using the application's actual credentials, ideally over fresh connections after permission changes.
 
-## 6. Java Client: kiểm tra publish được phép hoặc bị từ chối
+## 6. Java Client: Testing Allowed and Denied Publishes
 
-Java Client dùng `com.rabbitmq.client.ConnectionFactory` và `Channel.basicPublish`. Ví dụ publisher gửi event hợp lệ:
+The Java Client uses `com.rabbitmq.client.ConnectionFactory` and `Channel.basicPublish`. Example publisher sending an allowed event:
 
 ```java
 package com.example.security;
@@ -331,7 +331,7 @@ public final class AllowedTopicPublisher {
 
         try (Connection connection = factory.newConnection();
              Channel channel = connection.createChannel()) {
-            // Exchange do platform provision; publisher không declare.
+            // Exchange is provisioned by platform; publisher does not declare it.
             String exchange = "commerce.events.topic";
             String routingKey = "order.created.v1";
             byte[] body = "OrderCreated:DH-42"
@@ -352,12 +352,12 @@ public final class AllowedTopicPublisher {
 }
 ```
 
-Đây là **ví dụ tích cực**. Dùng `RABBITMQ_ORDERS_PUB_PASSWORD` từ môi trường lab/secret injection, không hardcode mật khẩu; production phải bổ sung TLS và hạn chế exposure credential. Trên cluster, dùng hostname thật, cấu hình certificate và vhost phù hợp.
+This is a **positive example**. It reads `RABBITMQ_ORDERS_PUB_PASSWORD` from the lab environment/secret injection rather than hardcoding passwords; production must add TLS and restrict credential exposure. On a cluster, supply the real hostname, certificate settings, and vhost.
 
-**Kiểm thử âm:** thay routing key thành `payment.refund.v1` trên một **channel lab riêng**.
+**Negative test:** change the routing key to `payment.refund.v1` on a **separate lab channel**.
 
 ```java
-// Chỉ dùng trong kiểm thử quyền, không trong producer production.
+// For permission testing only, never in a production producer.
 channel.basicPublish(
         "commerce.events.topic",
         "payment.refund.v1",
@@ -366,23 +366,23 @@ channel.basicPublish(
         "test-deny".getBytes(StandardCharsets.UTF_8));
 ```
 
-RabbitMQ có thể trả lỗi `ACCESS_REFUSED` và **đóng channel** khi topic write permission bị vi phạm. Vì AMQP publish là thao tác bất đồng bộ, `basicPublish(...)` **không bắt buộc ném exception ngay trong chính lời gọi**; lỗi có thể xuất hiện khi chờ confirm, qua shutdown listener hoặc ở thao tác channel kế tiếp.
+RabbitMQ can return `ACCESS_REFUSED` and **close the channel** when topic write permission is violated. Because AMQP publishing is asynchronous, `basicPublish(...)` **does not necessarily throw immediately within the call itself**; the error can surface while waiting for confirms, via a shutdown listener, or on the next channel operation.
 
-Khi test negative case:
+When testing negative cases:
 
-1. Tạo **connection/channel riêng** chỉ cho ca bị cấm.
-2. Gắn `ShutdownListener`/quan sát `ShutdownSignalException` hoặc đợi channel đóng với deadline.
-3. Kiểm tra broker log có `access_refused` cho user/vhost/exchange/routing key.
-4. Xác minh queue đích **không nhận** message từ publish bị cấm.
-5. **Không tái sử dụng** channel đã bị broker đóng cho các assertion tiếp theo.
+1. Open a **dedicated connection/channel** just for the forbidden case.
+2. Attach a `ShutdownListener`/inspect `ShutdownSignalException` or wait with a bounded deadline for channel closure.
+3. Verify broker logs contain `access_refused` for the user/vhost/exchange/routing key.
+4. Confirm the target queue **did not receive** the forbidden message.
+5. **Never reuse** a broker-closed channel for subsequent assertions.
 
-Đừng chỉ assert `basicPublish(...)` không ném exception rồi kết luận quyền đã hoạt động.
+Never assert solely that `basicPublish(...)` did not throw immediately and conclude permissions work or fail.
 
-## 7. Spring Boot: tách cấu hình publisher và consumer
+## 7. Spring Boot: Separating Publisher and Consumer Configurations
 
-### 7.1. Dependency theo phiên bản
+### 7.1. Dependency by Version
 
-Trên Spring Boot **3.x hoặc 4.0–4.1**:
+On Spring Boot **3.x or 4.0–4.1**:
 
 ```xml
 <dependency>
@@ -391,7 +391,7 @@ Trên Spring Boot **3.x hoặc 4.0–4.1**:
 </dependency>
 ```
 
-Trên Spring Boot **4.2+**, với RabbitMQ classic **AMQP 0-9-1**:
+On Spring Boot **4.2+**, for classic RabbitMQ **AMQP 0-9-1**:
 
 ```xml
 <dependency>
@@ -400,9 +400,9 @@ Trên Spring Boot **4.2+**, với RabbitMQ classic **AMQP 0-9-1**:
 </dependency>
 ```
 
-Để Spring Boot parent/BOM quản lý phiên bản Spring AMQP, RabbitMQ Java Client và dependencies liên quan. Topic authorization hoạt động **ở broker**, không phải annotation để Spring tự động phân quyền thay RabbitMQ.
+Let the Spring Boot parent/BOM manage versions of Spring AMQP, the RabbitMQ Java Client, and related dependencies. Topic authorization is enforced **on the broker**, not via an annotation telling Spring to authorize locally in place of RabbitMQ.
 
-### 7.2. Cấu hình publisher
+### 7.2. Publisher Configuration
 
 ```yaml
 spring:
@@ -418,9 +418,9 @@ spring:
       mandatory: true
 ```
 
-Lưu ý: `spring.rabbitmq.*` chỉ cấu hình kết nối và publisher confirms/returns. **Không có property Java client `allowed-routing-keys` nào thay thế broker topic permissions**. Nếu ứng dụng tự validate routing key trước khi publish, đó chỉ là một lớp kiểm tra bổ sung.
+Note: `spring.rabbitmq.*` configures only the connection and publisher confirms/returns. **There is no Java client `allowed-routing-keys` property that replaces broker topic permissions.** If the application also validates routing keys before publishing, that is strictly an additional check.
 
-### 7.3. Publisher chỉ biết exchange và routing key
+### 7.3. Publisher Knows Only the Exchange and Routing Key
 
 ```java
 package com.example.security;
@@ -454,13 +454,13 @@ public class OrdersPublisher {
 }
 ```
 
-Không có bean `TopicExchange` hoặc `Queue` trong publisher vì tài khoản `orders_pub` không có `configure`. Nếu code có `@Configuration` tự động declare exchange, `RabbitAdmin` có thể gặp `ACCESS_REFUSED` khi startup, cho dù lệnh publish của user hợp lệ.
+There is no `TopicExchange` or `Queue` bean in the publisher because `orders_pub` lacks `configure`. If the codebase has a `@Configuration` auto-declaring the exchange, `RabbitAdmin` can trigger `ACCESS_REFUSED` at startup even though the user's publish commands are valid.
 
-`RabbitTemplate.convertAndSend(...)` trả về bình thường không chứng minh broker đã ACK hoặc message đã route; khi cần delivery đáng tin cậy, kiểm tra **correlated confirms + mandatory returns** và lưu business event trong outbox. Vi phạm topic permission thường làm channel lỗi, không phải một `basic.return(NO_ROUTE)` thông thường.
+`RabbitTemplate.convertAndSend(...)` returning normally does not prove the broker ACKed or routed the message; when reliable delivery is required, check **correlated confirms + mandatory returns** and persist business events in an outbox. Topic permission violations normally fail the channel rather than producing a standard `basic.return(NO_ROUTE)`.
 
-### 7.4. Cấu hình consumer và queue riêng
+### 7.4. Consumer Configuration and Dedicated Queue
 
-Consumer Spring Boot dùng **account khác**:
+The Spring Boot consumer uses a **different account**:
 
 ```yaml
 spring:
@@ -472,7 +472,7 @@ spring:
     password: ${RABBITMQ_PASSWORD}
 ```
 
-Queue và binding của Billing:
+Billing's queue and binding:
 
 ```java
 package com.example.security;
@@ -497,8 +497,8 @@ public class BillingTopology {
 
     @Bean
     Binding billingBinding() {
-        // Tạo binding theo tên exchange, không tạo bean TopicExchange
-        // trong service không sở hữu tài nguyên dùng chung.
+        // Bind by exchange name without declaring a TopicExchange bean
+        // in a service that does not own the shared resource.
         return new Binding(
                 QUEUE,
                 Binding.DestinationType.QUEUE,
@@ -521,41 +521,41 @@ import org.springframework.stereotype.Component;
 public class BillingListener {
     @RabbitListener(queues = BillingTopology.QUEUE)
     public void onCreated(String payload) {
-        // Validate payload; xử lý idempotent theo business event ID.
+        // Validate payload; process idempotently by business event ID.
         System.out.println("Billing received: " + payload);
     }
 }
 ```
 
-Với `RabbitAdmin` mặc định bật dynamic declaration, Billing có thể khai báo queue và binding do nó sở hữu. Exchange phải tồn tại trước; nếu không, khai báo binding sẽ thất bại. **Không import cấu hình bean tạo lại exchange chung** sang Billing, vì user không có quyền `configure` exchange.
+With `RabbitAdmin` dynamic declaration enabled by default, Billing can declare the queue and binding it owns. The exchange must already exist; otherwise, binding declaration fails. **Do not import configuration beans that redeclare the shared exchange** into Billing, since this user lacks `configure` on the exchange.
 
-Nếu đội platform tạo luôn queue và binding bằng IaC, runtime Billing có thể chỉ cần `read` queue và không cần thêm quyền declare/bind; khi đó phải tắt hoặc hạn chế auto-declaration đúng cách để ứng dụng không tự phát lệnh bị từ chối.
+If the platform team creates queues and bindings via IaC as well, the Billing runtime account can hold only queue `read` without needing declare/bind permissions; in that case, properly disable or restrict auto-declaration so the app does not emit denied commands.
 
-## 8. Kiểm thử positive và negative cases
+## 8. Testing Positive and Negative Cases
 
-Một cấu hình quyền chỉ đáng tin khi có **kiểm thử âm**. Chỉ gửi `order.created.v1` thành công không chứng minh user không thể gửi `payment.refund.v1`.
+A permission setup is trustworthy only when backed by **negative tests**. Successfully sending `order.created.v1` does not prove the user cannot send `payment.refund.v1`.
 
-### Ma trận kiểm thử ứng dụng
+### Application Test Matrix
 
-| Tài khoản | Thử nghiệm | Kết quả mong muốn | Loại quyền liên quan |
+| Account | Test | Expected Outcome | Relevant Permission Layer |
 | --- | --- | --- | --- |
-| `orders_pub` | Publish `order.created.v1` vào `commerce.events.topic` | **Cho phép** | Resource `write` + topic `write` |
-| `orders_pub` | Publish `order.cancelled.v1` | **Cho phép** | Topic `write` |
-| `orders_pub` | Publish `order.updated.v1` | **Từ chối** | Topic `write` |
-| `orders_pub` | Publish `payment.refund.v1` | **Từ chối** | Topic `write` |
-| `orders_pub` | Declare `commerce.events.topic` | **Từ chối** | Resource `configure` |
-| `orders_pub` | Basic.consume `billing.order-created.q` | **Từ chối** | Resource `read` queue |
-| `billing_consumer` | Declare queue `billing.order-created.q` | **Cho phép** | Resource `configure` queue |
-| `billing_consumer` | Bind key `order.created.v1` | **Cho phép** | Resource `write` queue + `read` exchange + topic `read` |
-| `billing_consumer` | Bind `order.#` hoặc `order.*.v1` | **Từ chối** | Topic `read` regex |
-| `billing_consumer` | Bind `payment.refund.v1` | **Từ chối** | Topic `read` regex |
-| `billing_consumer` | Consume `billing.order-created.q` | **Cho phép** | Resource `read` queue |
-| `billing_consumer` | Consume `audit.events.q` | **Từ chối** | Resource `read` queue |
-| `billing_consumer` | Publish vào `commerce.events.topic` | **Từ chối** | Resource `write` exchange |
+| `orders_pub` | Publish `order.created.v1` to `commerce.events.topic` | **Allowed** | Resource `write` + topic `write` |
+| `orders_pub` | Publish `order.cancelled.v1` | **Allowed** | Topic `write` |
+| `orders_pub` | Publish `order.updated.v1` | **Denied** | Topic `write` |
+| `orders_pub` | Publish `payment.refund.v1` | **Denied** | Topic `write` |
+| `orders_pub` | Declare `commerce.events.topic` | **Denied** | Resource `configure` |
+| `orders_pub` | `basic.consume` `billing.order-created.q` | **Denied** | Resource `read` queue |
+| `billing_consumer` | Declare queue `billing.order-created.q` | **Allowed** | Resource `configure` queue |
+| `billing_consumer` | Bind key `order.created.v1` | **Allowed** | Resource `write` queue + `read` exchange + topic `read` |
+| `billing_consumer` | Bind `order.#` or `order.*.v1` | **Denied** | Topic `read` regex |
+| `billing_consumer` | Bind `payment.refund.v1` | **Denied** | Topic `read` regex |
+| `billing_consumer` | Consume `billing.order-created.q` | **Allowed** | Resource `read` queue |
+| `billing_consumer` | Consume `audit.events.q` | **Denied** | Resource `read` queue |
+| `billing_consumer` | Publish to `commerce.events.topic` | **Denied** | Resource `write` exchange |
 
-### Test binding bị cấm bằng Java Client
+### Testing Forbidden Bindings with the Java Client
 
-Với tài khoản `billing_consumer`, dùng channel **tách biệt** cho từng case:
+With `billing_consumer`, use a **separate** channel for each case:
 
 ```java
 import com.rabbitmq.client.Channel;
@@ -572,7 +572,7 @@ cf.setPassword(System.getenv("RABBITMQ_BILLING_PASSWORD"));
 try (Connection conn = cf.newConnection();
      Channel channel = conn.createChannel()) {
 
-    // Queue và exchange đã được platform/Billing provision phù hợp.
+    // Queue and exchange are already provisioned by platform/Billing.
     channel.queueBind(
             "billing.order-created.q",
             "commerce.events.topic",
@@ -583,7 +583,7 @@ try (Connection conn = cf.newConnection();
      Channel forbidden = conn.createChannel()) {
 
     // Expected: channel-level ACCESS_REFUSED.
-    // Không sử dụng connection/channel này cho positive assertions.
+    // Do not reuse this connection/channel for positive assertions.
     forbidden.queueBind(
             "billing.order-created.q",
             "commerce.events.topic",
@@ -594,70 +594,70 @@ catch (IOException expectedDenial) {
 }
 ```
 
-Đoạn trên minh họa test sequence, không phải class Java hoàn chỉnh độc lập. Trong JUnit, hãy assert exception/ShutdownSignal theo loại client và phiên bản; kiểm tra broker logs để xác minh **ACCESS_REFUSED** thực sự đến từ topic permission, không phải lỗi queue hoặc exchange chưa tồn tại.
+This snippet illustrates a test sequence, not a standalone Java class. In JUnit, assert the exception/`ShutdownSignal` according to your client type and version; check broker logs to confirm **`ACCESS_REFUSED`** actually came from topic permissions rather than a missing queue or exchange.
 
-Với topic regex hiện tại, `order.created.v1` được phép, còn `order.#` bị từ chối dù routing wildcard này có thể match nhiều key. **Không dùng một binding rộng có sẵn từ trước** để “lách” xác minh: hãy kiểm tra danh sách binding thực tế trong broker lab.
+With the current topic regex, `order.created.v1` is allowed while `order.#` is denied even though the routing wildcard could match many keys. **Do not rely on a pre-existing broad binding** to "bypass" verification: inspect the actual binding list on the lab broker.
 
-### Lưu ý về trạng thái broker sau negative tests
+### Broker State Note After Negative Tests
 
-AMQP protocol errors thường **đóng channel**, đôi khi làm Spring listener container hoặc `RabbitAdmin` thử reconnect/redeclare liên tục. Nếu test âm nằm trong cùng application context với test bình thường, một channel đóng có thể ảnh hưởng kết quả không mong muốn.
+AMQP protocol errors usually **close the channel**, sometimes causing Spring listener containers or `RabbitAdmin` to reconnect/redeclare repeatedly. If negative tests share an application context with normal tests, a closed channel can produce unexpected side effects.
 
-- Test permission deny trên **connection/channel riêng** hoặc test application instance riêng.
-- Không gọi tiếp `basicAck`, `queueBind` hoặc `basicPublish` trên channel đã đóng.
-- Dùng bounded wait khi phát hiện lỗi bất đồng bộ; không khẳng định denial chắc chắn được ném ngay ở dòng `basicPublish`.
-- Không retry nóng một lỗi **ACCESS_REFUSED**; đó là lỗi quyền hoặc cấu hình, không phải network failure tạm thời.
+- Run deny tests on **separate connections/channels** or separate test application instances.
+- Never call `basicAck`, `queueBind`, or `basicPublish` on an already-closed channel.
+- Use bounded waits when detecting asynchronous errors; never assume denial is always thrown synchronously on the `basicPublish` line.
+- Never hot-retry an **`ACCESS_REFUSED`** error; it is a permission or configuration error, not a transient network glitch.
 
-## 9. Topic permission không phải bộ lọc từng delivery
+## 9. Topic Permissions Are Not a Per-Delivery Filter
 
-Giả sử platform vô tình tạo sẵn queue `billing.order-created.q` với binding **quá rộng** `order.#` bằng tài khoản admin, sau đó chỉ cấp Billing topic `read` là `^order\.created\.v1$`. Billing vẫn có **resource `read` trên queue**, nên nó có thể consume **mọi message đã được route vào queue** bởi binding quá rộng.
+Suppose the platform accidentally created `billing.order-created.q` with an **overly broad** binding `order.#` using an admin account, and then granted Billing topic `read` `^order\.created\.v1$`. Billing still holds **resource `read` on the queue**, so it can consume **every message already routed into that queue** by the overly broad binding.
 
 ```mermaid
 flowchart LR
     A["Publisher order.cancelled.v1"] --> X{{"commerce.events.topic"}}
-    X -->|"Binding order.#<br/>tạo sẵn bởi admin"| Q[("billing.order-created.q")]
-    Q -->|"basic.consume dựa trên read queue"| C["Billing consumer"]
-    ACL["Topic read regex<br/>^order\\.created\\.v1$"] -.->|"Không lọc delivery"| C
+    X -->|"Binding order.#<br/>pre-created by admin"| Q[("billing.order-created.q")]
+    Q -->|"basic.consume via queue read"| C["Billing consumer"]
+    ACL["Topic read regex<br/>^order\\.created\\.v1$"] -.->|"Does not filter deliveries"| C
 ```
 
-**Bài học:** topic permission hạn chế **user tạo mới binding**, nhưng không tự bảo đảm queue không có binding được tạo bởi một user khác. Sau khi cấp quyền:
+**Lesson:** topic permissions restrict **users from creating new bindings**, but do not guarantee the queue lacks bindings created by another user. After granting permissions:
 
-1. Liệt kê tất cả binding hiện hữu của queue.
-2. Xóa/sửa những binding không thuộc contract bằng tài khoản có quyền và quy trình thay đổi được phê duyệt.
-3. Không chia sẻ một queue giữa các domain tin cậy khác nhau; consumer nào có quyền đọc queue sẽ nhận được nội dung đã được route vào queue.
-4. Đặt owner cho queue và hạn chế `configure/write` trên queue để user khác không thể bind thêm.
-5. Kết hợp schema/data classification và vhost isolation cho dữ liệu cần phân vùng chặt.
+1. List all existing bindings on the queue.
+2. Delete/fix bindings outside the contract using an authorized account and approved change process.
+3. Never share a single queue across different trust domains; any consumer with read on a queue receives everything routed into it.
+4. Assign queue ownership and restrict `configure/write` on the queue so other users cannot add bindings.
+5. Combine schema/data classification with vhost isolation for data requiring strict partitioning.
 
-Không suy diễn `read topic permission` là một **per-message authorization filter** của `@RabbitListener`.
+Do not misinterpret `read` topic permission as a **per-message authorization filter** in `@RabbitListener`.
 
-### Topic permissions chỉ áp dụng đúng đường đi của topic exchange
+### Topic Permissions Apply Only Along the Topic Exchange Path
 
-Một publisher được cấp `write` trên **default/direct exchange** có thể đưa message vào queue qua routing riêng của exchange đó nếu resource permission cho phép. Topic ACL trên `commerce.events.topic` không tự phủ lên mọi đường khác.
+A publisher granted `write` on the **default/direct exchange** can send messages into queues via that exchange's routing if resource permissions permit. Topic ACLs on `commerce.events.topic` do not cover other paths.
 
-Vì thế cần:
+Therefore, you must:
 
-- Kiểm tra mọi exchange mà user có quyền publish.
-- Kiểm tra những bindings khác đang dẫn vào queue.
-- Không cấp `write=.*` toàn vhost rồi kỳ vọng topic ACL ở một exchange là đủ.
-- Giới hạn quyền theo **vhost, resource, topic key và danh tính runtime** đồng thời.
+- Audit every exchange to which a user has publish permission.
+- Audit all other bindings leading into the queue.
+- Avoid granting `write=.*` across the vhost expecting a topic ACL on one exchange to suffice.
+- Restrict permissions simultaneously across **vhost, resource, topic key, and runtime identity**.
 
-## 10. Topic permissions khác với policies và broker topology
+## 10. Topic Permissions Differ from Policies and Broker Topology
 
-| Cơ chế | Áp dụng trên | Mục đích |
+| Mechanism | Applies To | Purpose |
 | --- | --- | --- |
-| User/vhost authentication | Kết nối | Xác định danh tính và namespace |
-| Resource permissions | Tên exchange/queue | Cho phép tạo, ghi, đọc tài nguyên |
-| Topic permissions | Routing/binding key trên topic exchange | Giới hạn miền key user được publish/bind |
-| Queue policy | Queue match regex | TTL, DLX, max-length, overflow, retry-related behavior |
-| Publisher confirms/returns | Publish attempt | Phát hiện broker ACK/NACK, routing failure |
-| Consumer ACK/NACK | Delivery | Kết thúc, requeue hoặc dead-letter message |
-| Schema validation | Nội dung payload | Kiểm tra cấu trúc, phiên bản và dữ liệu nghiệp vụ |
-| Idempotency/outbox | Business event/DB | Tránh side effect trùng và mất event khi retry |
+| User/vhost authentication | Connections | Verifies identity and namespace |
+| Resource permissions | Exchange/queue names | Permits creating, writing, reading resources |
+| Topic permissions | Routing/binding keys on topic exchanges | Restricts the key space a user can publish/bind |
+| Queue policy | Queues matching regex | TTL, DLX, max-length, overflow, retry-related behavior |
+| Publisher confirms/returns | Publish attempts | Detects broker ACK/NACK and routing failures |
+| Consumer ACK/NACK | Deliveries | Settles, requeues, or dead-letters messages |
+| Schema validation | Payload contents | Checks structure, version, and business data |
+| Idempotency/outbox | Business events/DB | Prevents duplicate side effects and lost events across retries |
 
-**Không nhầm** `rabbitmqctl set_topic_permissions` với `rabbitmqctl set_policy`: một bên là **authorization**, một bên là **behavior/resource policy**. Queue policy không hạn chế user được publish routing key nào; topic permission không điều khiển message TTL hay DLX.
+**Do not confuse** `rabbitmqctl set_topic_permissions` with `rabbitmqctl set_policy`: one is **authorization**, and the other is **behavior/resource policy**. A queue policy does not restrict which routing keys a user may publish; topic permissions do not control message TTL or DLX.
 
-## 11. Quyền topic trong Management UI và HTTP API
+## 11. Topic Permissions in Management UI and HTTP API
 
-RabbitMQ Management HTTP API có endpoints cho resource và topic permissions. Ví dụ:
+The RabbitMQ Management HTTP API provides endpoints for resource and topic permissions, for example:
 
 ```text
 GET /api/permissions
@@ -667,59 +667,59 @@ GET /api/topic-permissions/{vhost}/{user}
 GET /api/users/{user}/topic-permissions
 ```
 
-Với vhost `/commerce`, đường dẫn API phải dùng URL encoding:
+For vhost `/commerce`, API paths must use URL encoding:
 
 ```bash
-# Chỉ là ví dụ read-only trên broker lab có Management API.
-# Auth dùng account quản trị có quyền xem permissions.
+# Read-only example against a lab broker with the Management API enabled.
+# Uses an admin account authorized to inspect permissions.
 curl -u "$RABBITMQ_MGMT_USER:$RABBITMQ_MGMT_PASSWORD" \
   'http://localhost:15672/api/topic-permissions/%2Fcommerce/orders_pub'
 ```
 
-API `PUT /api/topic-permissions/{vhost}/{user}` có schema JSON riêng; ở một số phiên bản tài liệu API yêu cầu trường `exchange`, `write`, `read` và `configure`. CLI `set_topic_permissions` **chỉ yêu cầu `write` và `read` regex**, không có `configure` trên topic. **Không tự ánh xạ nhầm** giữa payload HTTP API và thứ tự tham số CLI; dùng tài liệu đúng version và xác minh lại bằng `list_topic_permissions`.
+The `PUT /api/topic-permissions/{vhost}/{user}` API has its own JSON schema; in some versions API docs list `exchange`, `write`, `read`, and `configure` fields. CLI `set_topic_permissions` **takes only `write` and `read` regexes**, with no `configure` at the topic level. **Do not confuse** HTTP API payload fields with CLI parameter order; consult documentation for your exact version and verify afterward with `list_topic_permissions`.
 
-**Quản lý quyền bằng IaC** là lựa chọn phù hợp để version và review các thay đổi. Khi triển khai quyền từ definitions hoặc automation, lưu cả resource permissions và topic permissions; kiểm tra drift và negative test sau rollout.
+**Managing permissions with IaC** is ideal for versioning and reviewing changes. When deploying permissions from definitions or automation, store both resource permissions and topic permissions; check for drift and run negative tests after rollout.
 
-## 12. Thay đổi và thu hồi quyền khi ứng dụng đang chạy
+## 12. Changing and Revoking Permissions While Applications Are Running
 
-RabbitMQ có thể **cache kết quả authorization** theo connection hoặc channel. Vì vậy thay đổi `set_permissions` hoặc `set_topic_permissions` **không nhất thiết tác động ngay đến mọi channel hiện hữu**.
+RabbitMQ may **cache authorization results** per connection or channel. Consequently, updating `set_permissions` or `set_topic_permissions` **does not necessarily affect every existing channel immediately**.
 
-Một quy trình an toàn khi thu hồi quyền:
+A safe revocation workflow:
 
-1. Thống kê các connection của user và tác vụ đang in-flight; đánh giá nhu cầu không gián đoạn.
-2. Sửa ACL trong môi trường staging, chạy positive/negative tests bằng **connection mới**.
-3. Cập nhật production permissions theo kế hoạch; ghi audit log của người thực hiện và thay đổi regex.
-4. **Chủ động yêu cầu ứng dụng reconnect** hoặc đóng connection của user nếu phải cưỡng chế ngay, theo runbook vận hành.
-5. Sau reconnect, thử publish/bind vào key được phép và key bị cấm; xác minh logs/metrics.
-6. Thu hồi quyền hoặc xóa user đã không còn sử dụng; không để account cũ tồn tại với password dùng chung.
+1. Inventory the user's active connections and in-flight work; assess zero-downtime requirements.
+2. Update the ACL in staging and run positive/negative tests over **fresh connections**.
+3. Apply production permission updates per plan; record an audit log of who made the change and the regex diffs.
+4. **Proactively instruct applications to reconnect** or close the user's connections when immediate enforcement is needed, following the operational runbook.
+5. After reconnecting, test publishing/binding with allowed and forbidden keys; verify logs/metrics.
+6. Revoke permissions or delete unused users; never leave old accounts active with shared passwords.
 
-RabbitMQ khuyến nghị **xóa user** khi cần thu hồi toàn bộ quyền ngay, vì connection thuộc user bị xóa sẽ đóng. Nếu chỉ sửa permission record, cache có thể khiến hiệu lực trễ. Khi ứng dụng đang chạy publisher/consumer quan trọng, cần phối hợp kế hoạch rollback và kết nối lại để không gây mất message.
+RabbitMQ recommends **deleting the user** when full immediate revocation is needed, because deleting a user closes its connections. Updating a permission record alone can take effect with a delay due to caching. When critical publishers/consumers are running, coordinate rollback and reconnect plans to avoid message loss.
 
-### Thu hồi topic permission
+### Clearing Topic Permissions
 
 ```bash
-# Xóa topic permissions cho exchange này trên vhost /commerce.
-# CHỈ dùng trong lab hoặc theo runbook đã phê duyệt.
+# Remove topic permissions for this exchange on vhost /commerce.
+# Use ONLY in lab or per approved runbook.
 rabbitmqctl clear_topic_permissions -p /commerce \
   orders_pub commerce.events.topic
 
-# Kiểm tra lại mọi topic permission trong vhost.
+# Verify all remaining topic permissions in the vhost.
 rabbitmqctl list_topic_permissions -p /commerce
 ```
 
-**Cực kỳ quan trọng:** trên internal/default auth backend, **xóa topic permission entry có thể đưa exchange trở về trạng thái không áp topic authorization cho user**, thay vì tạo “deny all”. Nếu cần **cấm toàn bộ topic keys** nhưng vẫn giữ account/resource permission, đặt **explicit non-matching regex** như `a^` cho `write/read` và kiểm thử âm trên connection mới; không dùng `clear_topic_permissions` như biện pháp “deny”.
+**Extremely important:** on the internal/default auth backend, **deleting a topic permission entry can return the exchange to having no topic authorization applied for that user**, rather than creating a "deny all." When you need to **block all topic keys** while keeping the account/resource permissions, set an **explicit non-matching regex** such as `a^` for `write/read` and negatively test on a fresh connection; never use `clear_topic_permissions` as a "deny" mechanism.
 
-Nếu cần cắt quyền hoàn toàn, thu hồi `write` resource permission trên exchange hoặc xóa user theo quy trình phù hợp. Cả hai thao tác cần xét authorization cache và ảnh hưởng tới connection hiện hành.
+If access must be cut off completely, revoke resource `write` permission on the exchange or delete the user per procedure. Both actions require considering authorization caches and impact on active connections.
 
-## 13. Biến trong topic permission và multi-tenant
+## 13. Variables in Topic Permissions and Multi-Tenancy
 
-RabbitMQ internal authorization backend hỗ trợ **variable expansion** trong regex topic permissions:
+The RabbitMQ internal authorization backend supports **variable expansion** inside topic permission regexes:
 
-- `{username}` — username đang kết nối;
-- `{vhost}` — tên virtual host;
-- `{client_id}` — chỉ áp dụng trong trường hợp **MQTT**.
+- `{username}` — the currently connected username;
+- `{vhost}` — the virtual host name;
+- `{client_id}` — applies only in **MQTT**.
 
-Ví dụ tenant-specific topic key có tiền tố username:
+Example of a tenant-specific topic key prefixed by username:
 
 ```bash
 rabbitmqctl set_topic_permissions -p /commerce \
@@ -728,92 +728,92 @@ rabbitmqctl set_topic_permissions -p /commerce \
   '^{username}\.order\.created\.v1$'
 ```
 
-Khi user `tenant42` kết nối, pattern được mở rộng thành các key có tiền tố `tenant42`. Đây là cách giảm số cấu hình lặp lại cho nhiều tài khoản **khi schema topic được chuẩn hóa từ đầu**.
+When user `tenant42` connects, the pattern expands to keys prefixed with `tenant42`. This reduces repetitive configuration across many accounts **when topic schemas are standardized from the start**.
 
-Những giới hạn cần nhớ:
+Limitations to remember:
 
-1. Biến không tự cấp vhost/resource permissions; vẫn phải cấp đúng tên exchange và queue.
-2. Pattern trên là regex, nên phải escape `\.` nếu dấu chấm là separator thật.
-3. Không dùng `{client_id}` như claim mặc định của AMQP 0-9-1.
-4. Nếu tenant có dữ liệu nhạy cảm, chỉ dựa vào prefix username vẫn chưa thay thế vhost separation và kiểm tra tất cả bindings của queue.
-5. Với backend OAuth 2.0/LDAP/HTTP, quy tắc token scope và variable expansion có thể khác; cần kiểm tra tài liệu backend.
+1. Variables do not automatically grant vhost/resource permissions; exact exchange and queue permissions are still required.
+2. Because this is a regex, escape `\.` when the dot is a literal separator.
+3. Do not treat `{client_id}` as a default claim in AMQP 0-9-1.
+4. For tenants with sensitive data, username prefixes alone do not replace vhost separation or auditing every binding on a queue.
+5. With OAuth 2.0/LDAP/HTTP backends, token scopes and variable expansion rules may differ; check the backend documentation.
 
-## 14. Các lỗi thường gặp
+## 14. Common Mistakes and Troubleshooting
 
-| Hiện tượng | Nguyên nhân khả dĩ | Cách xử lý |
+| Symptom | Likely Cause | Resolution |
 | --- | --- | --- |
-| User publish key ngoài danh sách mà không bị từ chối | Chưa đặt topic permission hoặc đi qua exchange khác | Kiểm tra `list_topic_permissions`, resource `write` và exchange type |
-| Có resource `write` nhưng publish đúng exchange bị `ACCESS_REFUSED` | Topic `write` regex không match key | So sánh key thực tế, regex anchors, escaping và vhost |
-| Billing không bind được dù có `configure` queue | `queue.bind` cần `write` queue, `read` exchange và topic `read` | Cấp đúng ba điều kiện, không mở `.*` |
-| Binding `order.created.v1` được, `order.#` bị từ chối | Topic regex read match **binding key literal** | Đây là hành vi bảo mật mong muốn |
-| Consumer vẫn đọc `order.cancelled.v1` | Queue có binding khác quá rộng tạo bởi admin | Audit `list_bindings`, xóa binding dư, bảo vệ ownership queue |
-| `set_topic_permissions` không có hiệu lực ngay | Connection/channel còn cache kết quả cũ | Reconnect có kiểm soát và test âm lại |
-| Clear topic permission lại làm user có quyền rộng hơn | Internal backend topic auth là opt-in | Dùng explicit deny regex hoặc thu hồi resource permission |
-| Regex `order.created` match quá rộng | Dấu `.` không được escape, thiếu `^`/`$` | Dùng `^order\.created$` |
-| User có quyền `read` queue nhưng không vào được vhost | Không có quyền vhost/đăng nhập sai | Kiểm tra authn, vhost và credentials |
-| Spring Boot startup lỗi declare exchange | Service import bean `TopicExchange` nhưng user thiếu `configure` | Tách shared topology provisioning khỏi runtime |
-| `RabbitTemplate` không báo lỗi ngay dù publish bị cấm | Publish bất đồng bộ, channel đóng sau lệnh | Theo dõi shutdown/confirm và broker logs |
-| Đăng nhập Management UI được nhưng AMQP publish bị cấm | UI tags không thay thế resource/topic permissions | Kiểm tra cả UI tags, vhost ACL và protocol permissions |
-| Topic key hợp lệ nhưng message không tới queue | Binding/queue vắng, consumer không chạy, return routing | Kiểm tra topology và publisher returns; đừng nhầm ACL với routing |
+| User publishes unlisted keys without rejection | No topic permission set, or using a different exchange | Check `list_topic_permissions`, resource `write`, and exchange type |
+| Has resource `write`, yet publishing to the exchange hits `ACCESS_REFUSED` | Topic `write` regex does not match key | Compare actual key, regex anchors, escaping, and vhost |
+| Billing cannot bind despite queue `configure` | `queue.bind` needs queue `write`, exchange `read`, and topic `read` | Grant those exact three conditions without opening `.*` |
+| Binding `order.created.v1` succeeds, `order.#` denied | Topic read regex matches the **literal binding key** | This is the intended security behavior |
+| Consumer still reads `order.cancelled.v1` | Queue has another overly broad binding created by an admin | Audit `list_bindings`, remove extra binding, protect queue ownership |
+| `set_topic_permissions` has no immediate effect | Connection/channel caches prior result | Controlled reconnect and re-run negative test |
+| Clearing topic permission widens user access | Internal backend topic auth is opt-in | Use explicit deny regex or revoke resource permission |
+| Regex `order.created` matches too broadly | Unescaped `.` and missing `^`/`$` | Use `^order\.created$` |
+| User has queue `read` yet cannot enter vhost | Missing vhost access or login error | Check authn, vhost, and credentials |
+| Spring Boot startup fails declaring exchange | Service defines `TopicExchange` bean without `configure` | Separate shared topology provisioning from runtime |
+| `RabbitTemplate` throws no immediate error on forbidden publish | Async publish; channel closes afterward | Watch shutdown/confirms and broker logs |
+| Can log into Management UI yet AMQP publish is denied | UI tags do not replace resource/topic permissions | Verify UI tags, vhost ACLs, and protocol permissions |
+| Valid topic key yet message never reaches queue | Missing binding/queue, stopped consumer, return routing | Check topology and publisher returns; do not confuse ACL with routing |
 
-## 15. Bài thực hành
+## 15. Practice Exercises
 
-**Bài 1 — Tạo least-privilege publisher.** Tạo user `orders_pub` trên vhost lab, cấp resource `write` đúng `commerce.events.topic` và topic `write` đúng hai key Orders v1. Publish ba event, trong đó có một key bị cấm; xác nhận chỉ hai event được phép.
+**Exercise 1 — Create a least-privilege publisher.** Create user `orders_pub` on a lab vhost, grant resource `write` only on `commerce.events.topic`, and topic `write` only for the two v1 Orders keys. Publish three events including one forbidden key; verify only the two permitted events succeed.
 
-**Bài 2 — Resource deny trước topic check.** Tạm bỏ `write` resource trên exchange của user trong lab nhưng giữ topic regex. Publish một key hợp lệ và xác định request bị từ chối tại tầng resource.
+**Exercise 2 — Resource deny precedes topic check.** Temporarily remove resource `write` on the exchange for the lab user while keeping the topic regex. Publish an allowed key and confirm the request is denied at the resource layer.
 
-**Bài 3 — Binding wildcard bị cấm.** Với `billing_consumer`, bind `order.created.v1` rồi thử `order.*.v1` và `order.#` trên channel riêng. Giải thích khác biệt giữa topic wildcard và regex ACL.
+**Exercise 3 — Wildcard binding denied.** As `billing_consumer`, bind `order.created.v1`, then try `order.*.v1` and `order.#` on separate channels. Explain the difference between topic wildcards and ACL regexes.
 
-**Bài 4 — Queue binding có sẵn do admin.** Admin bind `order.#` vào queue Billing trong môi trường lab. Billing được phép consume queue nhưng topic read regex chỉ là `order.created.v1`. Gửi `order.cancelled.v1` và quan sát rằng **topic permission không lọc delivery đã route vào queue**. Gỡ binding rộng sau bài tập.
+**Exercise 4 — Pre-existing admin queue binding.** Have an admin bind `order.#` to Billing's queue in the lab environment. Billing can consume the queue even though its topic read regex is only `order.created.v1`. Send `order.cancelled.v1` and observe that **topic permissions do not filter deliveries already routed to the queue**. Remove the broad binding afterward.
 
-**Bài 5 — Không có topic entry.** Trong lab, xóa topic permission của `orders_pub` nhưng vẫn giữ resource `write` exchange. Kiểm chứng rằng internal backend có thể cho phép key khác; sau đó phục hồi explicit ACL. Không chạy thử điều này trên production.
+**Exercise 5 — No topic entry.** In the lab, remove `orders_pub`'s topic permissions while keeping exchange resource `write`. Verify that the internal backend allows other keys again; then restore the explicit ACL. Never test this in production.
 
-**Bài 6 — Biến username.** Dùng user `tenant42` và regex `^{username}\.order\.created\.v1$`. Thử publish key `tenant42.order.created.v1` và `tenant99.order.created.v1` để kiểm tra cách expand biến.
+**Exercise 6 — Username variable.** Using user `tenant42` and regex `^{username}\.order\.created\.v1$`, try publishing `tenant42.order.created.v1` and `tenant99.order.created.v1` to observe variable expansion.
 
-**Bài 7 — Reconnect sau khi sửa quyền.** Dùng một AMQP connection giữ lâu trong lab. Sửa topic permissions, so sánh hành vi trước và sau khi reconnect, ghi nhận lý do không được dựa vào thay ACL như cơ chế ngắt quyền lập tức.
+**Exercise 7 — Reconnect after permission changes.** Keep a long-lived AMQP connection open in the lab. Change topic permissions, compare behavior before and after reconnecting, and note why ACL edits cannot be relied upon to terminate active permissions instantaneously.
 
-**Bài 8 — Spring Boot producer/consumer độc lập.** Chạy hai ứng dụng dùng hai credentials. Producer chỉ publish, consumer chỉ declare/bind queue của mình. Đảm bảo `RabbitAdmin` không cố tạo exchange chung trong runtime bị giới hạn.
+**Exercise 8 — Independent Spring Boot producer/consumer.** Run two applications with two credential sets. The producer only publishes; the consumer only declares/binds its own queue. Ensure `RabbitAdmin` does not try to declare the shared exchange in the restricted runtime.
 
-**Bài 9 — Kiểm tra đường publish khác.** Liệt kê mọi exchange mà publisher có resource `write`. Thử một route hợp lệ trên exchange khác được cố ý cấu hình trong lab, và giải thích vì sao ACL của một topic exchange không bảo vệ toàn vhost.
+**Exercise 9 — Audit alternate publish paths.** List every exchange on which a publisher has resource `write`. Test an allowed route through a second intentionally configured exchange in the lab, and explain why an ACL on one topic exchange does not protect the entire vhost.
 
-**Bài 10 — Audit và CI.** Thiết kế bảng test matrix có cả positive/negative operations chạy bằng credentials runtime. Mỗi lỗi ACL dùng channel riêng; thu broker log, tránh leak password và khôi phục quyền sau test.
+**Exercise 10 — Audit and CI.** Design a test matrix covering both positive/negative operations executed with runtime credentials. Use a separate channel per ACL error; collect broker logs, avoid leaking passwords, and restore permissions after tests.
 
-### Checklist hoàn thành
+### Completion Checklist
 
-- [ ] Có vhost và account riêng cho publisher, consumer, platform.
-- [ ] Resource `configure/write/read` được cấp đúng **tài nguyên và thao tác**, không dùng `.*` không có lý do.
-- [ ] Topic `write` giới hạn key publish; topic `read` giới hạn key binding.
-- [ ] Kiểm thử cả **key được phép** lẫn **key bị cấm** bằng connection mới.
-- [ ] Phân biệt regex ACL và wildcard routing `*`/`#`.
-- [ ] Không dựa vào topic ACL làm per-message filter của queue.
-- [ ] Audit tất cả binding hiện hữu, không chỉ các binding do runtime user vừa tạo.
-- [ ] Kiểm soát quyền publish trên **mọi exchange có thể đi tới queue nhạy cảm**.
-- [ ] Xử lý `ACCESS_REFUSED` và channel shutdown đúng cách, không retry nóng.
-- [ ] Lưu cấu hình ACL trong IaC, kiểm tra drift và kế hoạch thu hồi/reconnect.
-- [ ] Bảo vệ credentials/TLS, không ghi secret vào code/log.
-- [ ] Kết hợp routing checks với schema validation, confirms, retry/DLQ và idempotency.
+- [ ] Dedicated vhosts and accounts for publisher, consumer, and platform.
+- [ ] Resource `configure/write/read` granted strictly by **resource and operation**, avoiding unjustified `.*`.
+- [ ] Topic `write` restricts publish keys; topic `read` restricts binding keys.
+- [ ] Both **allowed keys** and **forbidden keys** tested over fresh connections.
+- [ ] Clear distinction between ACL regexes and routing wildcards `*`/`#`.
+- [ ] Never rely on topic ACLs as a per-message queue filter.
+- [ ] Audit all existing bindings, not just bindings created by runtime users.
+- [ ] Control publish rights across **every exchange capable of reaching sensitive queues**.
+- [ ] Handle `ACCESS_REFUSED` and channel shutdown properly without hot retries.
+- [ ] Store ACL configs in IaC, check for drift, and maintain revocation/reconnect plans.
+- [ ] Protect credentials/TLS and keep secrets out of code/logs.
+- [ ] Pair routing checks with schema validation, confirms, retry/DLQ, and idempotency.
 
-## Câu hỏi tự kiểm tra
+## Self-Check Questions
 
-1. Vì sao resource `write` trên một topic exchange chưa đủ để giới hạn routing key được publish?
-2. RabbitMQ kiểm tra những quyền nào khi `queue.bind` từ topic exchange sang queue Billing?
-3. Với AMQP 0-9-1, vì sao topic `read` không ngăn consumer đọc message đã được route vào queue bởi binding của admin?
-4. `order.#` trong binding khác `^order\..*$` trong regex permission như thế nào?
-5. Nếu publisher chỉ được `^order\.created\.v1$`, publish `order.cancelled.v1` có được phép không?
-6. Vì sao không nên dùng `clear_topic_permissions` như một lệnh “deny everything” ở internal backend?
-7. Vì sao `^$` là cách chặn tên tài nguyên nhưng có thể không an toàn nếu định dùng để chặn mọi routing key?
-8. Điều gì xảy ra nếu Spring Boot tự declare shared exchange bằng runtime user không có quyền `configure`?
-9. Publisher bị `ACCESS_REFUSED` khi `basicPublish`. Vì sao exception có thể đến bất đồng bộ?
-10. Vì sao cần reconnect/cắt connection khi thu hồi quyền cần hiệu lực ngay?
-11. Có thể dùng `{client_id}` như biến xác thực định danh tenant trong AMQP 0-9-1 không?
-12. Những lớp bảo vệ nào bổ sung cho topic permissions khi queue chứa dữ liệu nhạy cảm?
+1. Why is resource `write` on a topic exchange insufficient to restrict which routing keys can be published?
+2. Which permissions does RabbitMQ check during `queue.bind` from a topic exchange to Billing's queue?
+3. In AMQP 0-9-1, why does topic `read` not stop a consumer from reading messages routed into its queue via an admin-created binding?
+4. How does `order.#` in a binding differ from `^order\..*$` in a permission regex?
+5. If a publisher is granted only `^order\.created\.v1$`, is publishing `order.cancelled.v1` allowed?
+6. Why should `clear_topic_permissions` never be used as a "deny everything" command on the internal backend?
+7. Why is `^$` safe for blocking resource names, yet potentially unsafe if used to block all routing keys?
+8. What happens if Spring Boot auto-declares a shared exchange using a runtime user without `configure`?
+9. A publisher hits `ACCESS_REFUSED` during `basicPublish`. Why might the exception arrive asynchronously?
+10. Why is reconnecting or closing connections required when permission revocation must take effect immediately?
+11. Can `{client_id}` be used as a tenant identity variable in AMQP 0-9-1?
+12. What additional protections complement topic permissions when a queue carries sensitive data?
 
-## Tài liệu tham khảo
+## References
 
 - [RabbitMQ — Authentication, Authorisation and Access Control](https://www.rabbitmq.com/docs/access-control)
-- [RabbitMQ — rabbitmqctl: set_permissions, set_topic_permissions và các lệnh liệt kê](https://www.rabbitmq.com/docs/man/rabbitmqctl.8)
+- [RabbitMQ — rabbitmqctl: set_permissions, set_topic_permissions and list commands](https://www.rabbitmq.com/docs/man/rabbitmqctl.8)
 - [RabbitMQ — Management HTTP API: topic-permissions](https://www.rabbitmq.com/docs/http-api-reference)
-- [RabbitMQ — Exchanges, topic routing và bindings](https://www.rabbitmq.com/docs/exchanges)
+- [RabbitMQ — Exchanges, topic routing and bindings](https://www.rabbitmq.com/docs/exchanges)
 - [RabbitMQ — Virtual Hosts](https://www.rabbitmq.com/docs/vhosts)
 - [RabbitMQ — OAuth 2.0 Authorization Examples](https://www.rabbitmq.com/docs/oauth2-examples)
 - [Spring AMQP — Configuring the Broker: RabbitAdmin](https://docs.spring.io/spring-amqp/reference/amqp/broker-configuration.html)

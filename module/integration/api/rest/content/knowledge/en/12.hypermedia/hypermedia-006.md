@@ -1,36 +1,36 @@
-# Liên kết phụ thuộc trạng thái hoặc quyền người sử dụng
+# State- and Permission-Dependent Links
 
-## 1. Hypermedia trả lời câu hỏi: tiếp theo có thể làm gì?
+## 1. Hypermedia Answers the Question: What Can Be Done Next?
 
-Trong REST API, tài nguyên có URI, representation mô tả trạng thái và HTTP method biểu diễn thao tác. Nhưng không phải lúc nào người gọi cũng được thực hiện mọi thao tác trên cùng resource. Một đơn hàng **DRAFT** có thể gửi duyệt; khi đơn đã **APPROVED**, gửi duyệt lần nữa không còn phù hợp. Cùng ở trạng thái **SUBMITTED**, người quản lý được duyệt còn người tạo chỉ có thể xem hoặc hủy theo chính sách.
+In REST APIs, resources have URIs, representations describe state, and HTTP methods express operations. Yet not every caller may perform every operation on the same resource at all times. A **DRAFT** order can be submitted for approval; once **APPROVED**, submitting it again makes no sense. Even in **SUBMITTED**, a manager may approve it while the creator may only view or cancel per policy.
 
-**Hypermedia** bổ sung vào dữ liệu các **liên kết điều hướng và khả năng thao tác** có ý nghĩa với ngữ cảnh hiện tại. Ý tưởng này thường được gọi là **HATEOAS — Hypermedia as the Engine of Application State**: client đọc representation, nhận những quan hệ liên kết/hành động do server cung cấp và chọn bước tương tác kế tiếp.
+**Hypermedia** enriches data with **navigation links and actionable capabilities** relevant to the current context. This principle is called **HATEOAS — Hypermedia as the Engine of Application State**: the client reads a representation, inspects server-provided links/actions, and chooses the next interaction step.
 
-Bài thuộc chương **Hypermedia** của module **INTEGRATION_API_REST**. Nội dung kết nối thiết kế REST dựa trên resource, URI, phương thức, mã trạng thái và hợp đồng dữ liệu với các chủ đề xác thực, phân quyền, cache, idempotency, OpenAPI, xử lý lỗi và kiểm thử bằng Java/Spring hoặc công nghệ tương đương.
+This lesson belongs to the **Hypermedia** chapter of the **INTEGRATION_API_REST** module. It connects REST design grounded in resources, URIs, HTTP methods, status codes, and data contracts with authentication, authorization, caching, idempotency, OpenAPI, error handling, and testing using Java/Spring or equivalent technologies.
 
-Mục tiêu học tập:
+Learning objectives:
 
-1. Phân biệt **link**, **action/affordance** và **quyền thực thi thực sự**.
-2. Tạo liên kết phụ thuộc **trạng thái, vai trò, owner, tenant** và điều kiện nghiệp vụ.
-3. Biểu diễn hypermedia bằng **HAL** và **Siren** mà không nhầm link GET với thao tác ghi.
-4. Giải quyết khoảng thời gian từ lúc hiện action đến khi server nhận lệnh: kiểm tra lại quyền, ETag, trạng thái và xử lý xung đột.
-5. Thiết kế cache, API contract, test và giao diện client thích hợp với hypermedia.
+1. Distinguish **links**, **actions/affordances**, and **actual execution authorization**.
+2. Generate links conditioned on **state, role, owner, tenant**, and business rules.
+3. Represent hypermedia with **HAL** and **Siren** without mistaking GET links for write operations.
+4. Handle the window between displaying an action and receiving the command: re-checking permissions, ETags, state, and resolving conflicts.
+5. Design caching, API contracts, tests, and client UIs suited to hypermedia.
 
-**Nguyên tắc quan trọng:** action xuất hiện chỉ là **khả năng được server giới thiệu ở thời điểm đọc**. Việc **ẩn link không phải cơ chế bảo mật**. Endpoint thực hiện hành động vẫn phải xác thực, phân quyền và kiểm tra trạng thái tại lúc xử lý.
+**Key principle:** an advertised action is only a **capability presented by the server at read time**. **Hiding links is not a security mechanism**. Action endpoints must still authenticate, authorize, and verify state at processing time.
 
-## 2. Ba khái niệm cần tách bạch
+## 2. Three Concepts to Keep Separate
 
-| Khái niệm | Câu hỏi trả lời | Ví dụ |
+| Concept | Question Answered | Example |
 |---|---|---|
-| **Link** | Có thể điều hướng đến resource nào, có quan hệ gì với resource hiện tại? | `self`, `collection`, `items`, `history` |
-| **Action / affordance** | Có thao tác nào, dùng method, URI, kiểu body và trường đầu vào gì? | `POST /v1/orders/{id}/approvals` |
-| **Authorization** | Principal hiện tại có **thực sự** được làm việc đó không? | Manager đúng tenant, không phải người tạo đơn, được duyệt |
+| **Link** | Which resources can be navigated to, and how do they relate to the current resource? | `self`, `collection`, `items`, `history` |
+| **Action / affordance** | What operation exists, using which method, URI, body type, and input fields? | `POST /v1/orders/{id}/approvals` |
+| **Authorization** | Is the current principal **truly** permitted to do it? | Manager in same tenant, not the order creator, permitted to approve |
 
-Một link `self` chỉ định URI của resource. Action `approve` có thể mô tả một POST và form đầu vào. Giao diện nhìn action đó để bật nút **Duyệt**. Server nhận POST vẫn phải kiểm tra lại từ đầu vì client có thể lưu URL, tự dựng URL hoặc dùng representation cũ.
+A `self` link identifies the resource's URI. An `approve` action can describe a POST and input form. The UI inspects that action to enable the **Approve** button. The server handling the POST must still verify everything from scratch since clients can bookmark URLs, build URLs themselves, or act on stale representations.
 
-### 2.1. Relation type không phải URL pattern
+### 2.1. Relation Types Are Not URL Patterns
 
-Liên kết gồm **target URI** và **relation type** (`rel`) nêu ngữ nghĩa. Các quan hệ phổ biến như `self`, `next`, `prev`, `collection` nên được sử dụng đúng mục đích. Với thao tác nghiệp vụ riêng, cần công bố quan hệ mở rộng có ý nghĩa ổn định, chẳng hạn:
+A link consists of a **target URI** and a **relation type** (`rel`) stating semantics. Common relations such as `self`, `next`, `prev`, and `collection` should be used accurately. For custom business operations, publish extension relations with stable meanings, such as:
 
 ~~~text
 https://api.example.com/rels/submit-order
@@ -38,15 +38,15 @@ https://api.example.com/rels/approve-order
 https://api.example.com/rels/cancel-order
 ~~~
 
-Client có thể tìm theo **relation/action đã biết** thay vì tự nối chuỗi `/orders/{id}/approvals` ở nhiều vị trí. Relation không nên được đặt tên tùy tiện gây nhầm nghĩa; ví dụ `next` không đồng nghĩa “duyệt đơn” chỉ vì đó là màn hình tiếp theo.
+Clients can search by **known relations/actions** instead of assembling `/orders/{id}/approvals` across multiple code paths. Avoid misleading relation names; for instance, `next` does not mean "approve order" merely because that is the next screen.
 
-### 2.2. Hypermedia khác danh mục endpoint cố định
+### 2.2. Hypermedia Differs from a Static Endpoint Catalog
 
-Một representation luôn phát đủ `submit`, `approve`, `cancel`, `delete` cho mọi trạng thái và người dùng chỉ là tập đường dẫn cố định, rất ít giúp client hiểu workflow. Giá trị của hypermedia nằm ở việc **link/action phản ánh khả năng hiện tại**; điều hướng công khai như tài liệu trợ giúp vẫn có thể luôn được cung cấp.
+A representation that always emits `submit`, `approve`, `cancel`, and `delete` across every state and user is merely a static path catalog and barely helps clients understand the workflow. Hypermedia's value comes from **links/actions reflecting current capabilities**; public navigation such as help docs can still always be included.
 
-## 3. Tình huống xuyên suốt: đơn hàng cần phê duyệt
+## 3. End-to-End Scenario: Order Requiring Approval
 
-Giả sử một hệ thống nội bộ có nhiều tenant, mỗi đơn hàng tại `/v1/orders/{orderId}` chứa:
+Suppose an internal multi-tenant system stores each order at `/v1/orders/{orderId}` containing:
 
 ~~~json
 {
@@ -60,67 +60,67 @@ Giả sử một hệ thống nội bộ có nhiều tenant, mỗi đơn hàng t
 }
 ~~~
 
-Bài tập dùng bốn trạng thái **DRAFT**, **SUBMITTED**, **APPROVED**, **CANCELLED** với các điều kiện minh họa. Không mặc định mọi ứng dụng đều có workflow như vậy.
+This exercise uses four illustrative states—**DRAFT**, **SUBMITTED**, **APPROVED**, and **CANCELLED**—with sample rules. Do not assume every application shares this workflow.
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> DRAFT: Tạo đơn
-    DRAFT --> SUBMITTED: Owner gửi duyệt
-    DRAFT --> CANCELLED: Owner hủy
-    SUBMITTED --> APPROVED: Manager duyệt
-    SUBMITTED --> CANCELLED: Owner hủy trước khi duyệt
+    [*] --> DRAFT: Create order
+    DRAFT --> SUBMITTED: Owner submits for approval
+    DRAFT --> CANCELLED: Owner cancels
+    SUBMITTED --> APPROVED: Manager approves
+    SUBMITTED --> CANCELLED: Owner cancels before approval
     APPROVED --> [*]
     CANCELLED --> [*]
 ~~~
 
-### 3.1. Những vai trò tham gia
+### 3.1. Participating Roles
 
-- **Owner:** người tạo đơn, chỉ xem đơn được phép trong tenant; được gửi duyệt hoặc hủy tùy trạng thái.
-- **Manager:** người quản lý được cấp quyền trong tenant; duyệt đơn **SUBMITTED** và **không do chính mình tạo** theo quy tắc tách nhiệm vụ.
-- **Auditor:** được xem resource và lịch sử trong phạm vi kiểm toán, không thay đổi trạng thái.
-- **Người ngoài phạm vi:** không được xem đơn; dùng 404 trung tính để không tiết lộ sự tồn tại nếu chính sách yêu cầu.
+- **Owner:** order creator; views only permitted orders within the tenant; may submit or cancel depending on state.
+- **Manager:** authorized manager within the tenant; approves **SUBMITTED** orders **not created by themselves** per separation-of-duties rules.
+- **Auditor:** permitted to view resources and audit history within audit scope; cannot mutate state.
+- **Out-of-scope user:** not permitted to view the order; return a neutral 404 to avoid disclosing existence if policy requires.
 
-### 3.2. Ma trận action do server phát
+### 3.2. Server-Emitted Action Matrix
 
-| Trạng thái | Principal đã có quyền xem | `submit` | `cancel` | `approve` |
+| Status | Principal Permitted to View | `submit` | `cancel` | `approve` |
 |---|---|---|---|---|
-| **DRAFT** | Owner | Có | Có | Không |
-| **DRAFT** | Manager/Auditor | Không | Không | Không |
-| **SUBMITTED** | Owner | Không | Có | Không |
-| **SUBMITTED** | Manager không phải người tạo | Không | Không | Có |
-| **SUBMITTED** | Auditor hoặc manager tự tạo đơn | Không | Không | Không |
-| **APPROVED** | Bất kỳ người có quyền xem | Không | Không | Không |
-| **CANCELLED** | Bất kỳ người có quyền xem | Không | Không | Không |
-| Bất kỳ | Không có quyền xem/khác tenant | Không trả representation | Không | Không |
+| **DRAFT** | Owner | Yes | Yes | No |
+| **DRAFT** | Manager/Auditor | No | No | No |
+| **SUBMITTED** | Owner | No | Yes | No |
+| **SUBMITTED** | Manager other than creator | No | No | Yes |
+| **SUBMITTED** | Auditor or manager who created the order | No | No | No |
+| **APPROVED** | Any authorized viewer | No | No | No |
+| **CANCELLED** | Any authorized viewer | No | No | No |
+| Any | Unauthorized viewer / different tenant | Do not return representation | No | No |
 
-Các người gọi được quyền xem có thể nhận `self`, `items` và `history` theo quyền riêng đối với từng resource con. Việc action không xuất hiện **không làm endpoint biến mất**, cũng không có nghĩa không thể thử gọi URI trực tiếp; server phải chặn yêu cầu không hợp lệ.
+Authorized viewers may receive `self`, `items`, and `history` subject to separate permissions on each child resource. Omitting an action **does not remove the endpoint**, nor does it prevent direct URI calls; the server must block invalid requests.
 
-### 3.3. Luồng quyết định ở server
+### 3.3. Server Decision Flow
 
 ~~~mermaid
 flowchart TD
-    A["GET /v1/orders/{id}"] --> B{"Đã xác thực?"}
-    B -->|Không| C["401 + WWW-Authenticate"]
-    B -->|Có| D{"Được xem resource?"}
-    D -->|Không| E["404 trung tính"]
-    D -->|Có| F["Representation và link đọc hợp lệ"]
+    A["GET /v1/orders/{id}"] --> B{"Authenticated?"}
+    B -->|No| C["401 + WWW-Authenticate"]
+    B -->|Yes| D{"Allowed to view resource?"}
+    D -->|No| E["Neutral 404"]
+    D -->|Yes| F["Build representation and valid read links"]
     F --> G{"Owner + DRAFT?"}
-    G -->|Có| H["Thêm submit"]
-    G -->|Không| I{"Owner + DRAFT/SUBMITTED?"}
+    G -->|Yes| H["Add submit"]
+    G -->|No| I{"Owner + DRAFT/SUBMITTED?"}
     H --> I
-    I -->|Có| J["Thêm cancel"]
-    I -->|Không| K{"Manager khác người tạo + SUBMITTED?"}
+    I -->|Yes| J["Add cancel"]
+    I -->|No| K{"Manager != creator + SUBMITTED?"}
     J --> K
-    K -->|Có| L["Thêm approve"]
-    K -->|Không| M["Trả representation"]
+    K -->|Yes| L["Add approve"]
+    K -->|No| M["Return representation"]
     L --> M
 ~~~
 
-Sơ đồ rút gọn điều kiện để dễ học. Chính sách thực tế có thể kiểm tra thêm quyền hành động, hạn mức, trạng thái thanh toán, thời gian đóng sổ hoặc khóa nghiệp vụ. **Phạm vi nhìn thấy** phải được xác định trước khi tạo link nhạy cảm.
+The diagram simplifies conditions for clarity. Real policies may also check action permissions, spending limits, payment status, period close, or business locks. **Visibility scope** must be resolved before generating sensitive links.
 
-## 4. Dùng chung chính sách, kiểm tra ở hai thời điểm
+## 4. Shared Policy, Checked at Two Distinct Times
 
-Một policy service tập trung có thể cung cấp:
+A centralized policy service can provide:
 
 ~~~text
 OrderPolicy.canView(actor, order)
@@ -130,28 +130,28 @@ OrderPolicy.canCancel(actor, order)
 OrderPolicy.canApprove(actor, order)
 ~~~
 
-**Representation assembler** dùng chúng để chọn action; **command handler** cũng dùng cùng quy tắc để quyết định thao tác thực sự. Tránh một bộ `if` của GET trả action khác với logic POST xử lý lệnh.
+The **representation assembler** uses them to choose actions; the **command handler** uses the exact same rules to authorize actual mutations. Avoid maintaining one set of `if` conditions for GET link generation and a diverging set in POST handlers.
 
-Tuy dùng chung quy tắc, vẫn có hai thời điểm độc lập:
+Even with shared rules, there are two independent moments:
 
-1. **GET:** server tính action từ trạng thái đã đọc, cho client biết có thể làm gì **vào lúc ấy**.
-2. **POST/PATCH/DELETE:** server kiểm tra **lại** principal, owner/tenant, version, policy và trạng thái trong transaction phù hợp.
+1. **GET:** the server evaluates actions from the read state, telling the client what is possible **at that moment**.
+2. **POST/PATCH/DELETE:** the server **re-checks** principal, owner/tenant, version, policy, and state inside an appropriate transaction.
 
-Một policy không tự động bảo đảm đồng bộ giữa hai HTTP request. Trong lúc client đang đọc màn hình, người khác có thể duyệt/hủy đơn hoặc quản trị viên có thể thu hồi vai trò. Đây là tình huống cần ETag và xử lý lỗi có điều kiện, không phải lý do để cố gắng khóa đơn trong suốt thời gian người dùng mở trang.
+A shared policy does not automatically synchronize across two HTTP requests. While the user reads the screen, someone else may approve/cancel the order or an admin may revoke a role. Handle this with ETags and conditional errors rather than attempting to lock the order for the entire time a user views a page.
 
-## 5. HAL links và Siren actions
+## 5. HAL Links vs. Siren Actions
 
-Không phải mọi media type đều mô tả được method và payload. Chọn định dạng đúng nhu cầu:
+Not every media type can express methods and payloads. Pick a format matching your needs:
 
-| Biểu diễn | Điểm mạnh | Giới hạn |
+| Representation | Strengths | Limitations |
 |---|---|---|
-| **HAL** (`application/hal+json`) | Quan hệ `_links` và tài nguyên nhúng `_embedded` | Link thông thường chỉ diễn tả quan hệ và `href`; không mặc định nêu method, body, precondition |
-| **Siren** (`application/vnd.siren+json`) | Entity, link và `actions` có `name`, `method`, `href`, `type`, `fields` | Client phải hiểu Siren; action không thay thế authorization |
-| **HAL-FORMS** | HAL kết hợp biểu mẫu/template để mô tả hành động | Cần thỏa thuận phần mở rộng và client hỗ trợ |
-| **JSON:API links** | Tài nguyên và relationship links theo quy ước JSON:API | Link không tự mô tả mọi workflow command |
-| **JSON tùy biến có availableActions** | Gọn trong một hệ sinh thái riêng | Phải tự định nghĩa method, relation, body, status, version, error và quy tắc tương thích |
+| **HAL** (`application/hal+json`) | Clean `_links` relations and `_embedded` resources | Standard links convey only relation and `href`; do not natively specify method, body, or preconditions |
+| **Siren** (`application/vnd.siren+json`) | Entities, links, and `actions` with `name`, `method`, `href`, `type`, `fields` | Clients must understand Siren; actions never replace authorization |
+| **HAL-FORMS** | Combines HAL with form templates describing actions | Requires agreement on the extension and client support |
+| **JSON:API links** | Resource and relationship links per JSON:API conventions | Links do not natively describe arbitrary workflow commands |
+| **Custom JSON with availableActions** | Compact within a closed ecosystem | Must define methods, relations, bodies, statuses, versions, errors, and compatibility rules yourself |
 
-### 5.1. HAL dành cho owner xem DRAFT
+### 5.1. HAL for Owner Viewing DRAFT
 
 ~~~http
 HTTP/1.1 200 OK
@@ -176,11 +176,11 @@ ETag: "order-o-17-v4"
 }
 ~~~
 
-Ở đây `ops:submit-order` và `ops:cancel-order` là các extension relation được giải thích qua CURIE/URI. **HAL tự nó không tuyên bố POST phải được dùng.** Client phải dựa vào hợp đồng của relation/profile, OpenAPI hoặc một media type có mô tả affordance. Đừng gửi GET đến đường tạo approval chỉ vì nhìn thấy `href`.
+Here `ops:submit-order` and `ops:cancel-order` are extension relations expanded via CURIE/URI. **HAL itself does not declare that POST must be used.** Clients rely on the relation/profile contract, OpenAPI, or an affordance-capable media type. Never send GET to an approval-creation path simply because an `href` appeared.
 
-### 5.2. Siren mô tả được thao tác
+### 5.2. Siren Describes Executable Operations
 
-Response cho owner khi đơn DRAFT:
+Response to the owner when the order is DRAFT:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -200,7 +200,7 @@ ETag: "order-o-17-v4"
   "actions": [
     {
       "name": "submit",
-      "title": "Gửi duyệt",
+      "title": "Submit for approval",
       "method": "POST",
       "href": "/v1/orders/o-17/submissions",
       "type": "application/json",
@@ -208,7 +208,7 @@ ETag: "order-o-17-v4"
     },
     {
       "name": "cancel",
-      "title": "Hủy đơn",
+      "title": "Cancel order",
       "method": "POST",
       "href": "/v1/orders/o-17/cancellations",
       "type": "application/json",
@@ -218,7 +218,7 @@ ETag: "order-o-17-v4"
 }
 ~~~
 
-Một response khi manager đủ quyền xem **SUBMITTED**:
+Response when an authorized manager views **SUBMITTED**:
 
 ~~~json
 {
@@ -227,7 +227,7 @@ Một response khi manager đủ quyền xem **SUBMITTED**:
   "links": [{"rel": ["self"], "href": "/v1/orders/o-17"}],
   "actions": [{
     "name": "approve",
-    "title": "Duyệt đơn",
+    "title": "Approve order",
     "method": "POST",
     "href": "/v1/orders/o-17/approvals",
     "type": "application/json",
@@ -240,19 +240,19 @@ Một response khi manager đủ quyền xem **SUBMITTED**:
 }
 ~~~
 
-Auditor có quyền đọc cùng resource có thể nhận `actions: []`. Người ngoài tenant nhận 404 thay vì một representation xác nhận đơn hiện hữu.
+An auditor authorized to read the same resource receives `actions: []`. A user outside the tenant receives 404 rather than a representation confirming the order exists.
 
-Ví dụ dùng POST tạo resource nghiệp vụ **submission/cancellation/approval**. Nếu action không cần body, hợp đồng có thể cho phép body rỗng; nếu biểu diễn `type=application/json` và có field, server phải định nghĩa chính xác JSON cần gửi. Không mặc định mọi lệnh workflow đều phải dùng các URI con này.
+The examples use POST to create business resources **submission/cancellation/approval**. If an action requires no body, the contract may allow an empty body; if declaring `type=application/json` with fields, the server must define the exact expected JSON shape. Do not assume every workflow command must use child collection URIs like these.
 
-### 5.3. Lựa chọn media type
+### 5.3. Choosing a Media Type
 
-Nếu client chỉ cần **điều hướng** và biết trước cách gọi endpoint, HAL có thể đủ. Nếu client cần khám phá **method, trường nhập và hành động** ở runtime, Siren/HAL-FORMS phù hợp hơn. Có thể tự dùng trường JSON `availableActions` cho một ứng dụng riêng, miễn quy ước nhất quán và được tài liệu hóa.
+If clients only need **navigation** and already know how to invoke endpoints, HAL can suffice. If clients must discover **methods, input fields, and actions** at runtime, Siren or HAL-FORMS is a better fit. A custom `availableActions` JSON field can work in a private ecosystem as long as conventions remain consistent and documented.
 
-Việc chọn hypermedia không loại bỏ OpenAPI hay tài liệu nghiệp vụ. Client vẫn cần hiểu ý nghĩa của các relation/action, xác thực, dữ liệu cần nhập, những kết quả và lỗi có thể xảy ra.
+Adopting hypermedia does not eliminate OpenAPI or domain documentation. Clients still need to understand relation/action meanings, authentication, inputs, expected outcomes, and errors.
 
-## 6. Trạng thái có thể đổi giữa khi đọc và khi bấm action
+## 6. State Can Change Between Reading and Clicking an Action
 
-Hypermedia phản ánh **ảnh chụp trạng thái tại thời điểm GET**. Ví dụ:
+Hypermedia reflects a **snapshot of state at GET time**. Example:
 
 ~~~mermaid
 sequenceDiagram
@@ -260,56 +260,56 @@ sequenceDiagram
     participant A as Order API
     participant M as Manager
     O->>A: GET /orders/o-17
-    A-->>O: SUBMITTED, action cancel
+    A-->>O: SUBMITTED, cancel action
     M->>A: POST /orders/o-17/approvals
     A-->>M: APPROVED
-    Note over O: Màn hình vẫn còn nút Hủy
+    Note over O: Screen still shows Cancel button
     O->>A: POST /orders/o-17/cancellations
-    A-->>O: 409 Conflict, order đã APPROVED
+    A-->>O: 409 Conflict, order already APPROVED
     O->>A: GET /orders/o-17
-    A-->>O: APPROVED, không còn cancel
+    A-->>O: APPROVED, cancel omitted
 ~~~
 
-Đây là dạng **time-of-check to time-of-use (TOCTOU)**: tại lúc xem đơn thì `cancel` được phép, nhưng trước lúc thực hiện thì điều kiện đã thay đổi. Không thể giải quyết triệt để bằng cách “ẩn nút thật nhanh”, bởi request mạng, quyền người dùng và database vẫn có thể thay đổi độc lập.
+This is **time-of-check to time-of-use (TOCTOU)**: when viewing the order, `cancel` was allowed, yet before execution the conditions changed. You cannot eliminate this purely by "hiding buttons fast enough," because network requests, user roles, and databases mutate independently.
 
-### 6.1. Xử lý đúng tại endpoint đích
+### 6.1. Proper Handling at the Target Endpoint
 
-Command handler nên:
+A command handler should:
 
-1. Xác thực người gọi và lấy tenant/role/scope từ nguồn đáng tin.
-2. Tìm đơn trong **phạm vi được phép nhìn thấy**; áp dụng 404 khi cần ẩn sự tồn tại.
-3. Kiểm tra **quyền thực hiện thao tác**, bao gồm tách nhiệm vụ và quyền theo tổ chức.
-4. Kiểm tra **trạng thái nghiệp vụ** của đơn ở thời điểm thực thi.
-5. Kiểm soát cạnh tranh bằng transaction, khóa hoặc compare-and-set trên version.
-6. Commit trạng thái mới và event/audit thích hợp, rồi trả HTTP status tương ứng.
+1. Authenticate the caller and derive tenant/role/scope from trusted sources.
+2. Load the order within the **authorized visibility scope**; return 404 when concealing existence.
+3. Verify **action permissions**, including separation of duties and organizational bounds.
+4. Verify **business state** of the order at execution time.
+5. Enforce concurrency control via transactions, locking, or compare-and-set on version.
+6. Commit the new state and appropriate events/audits, then return the matching HTTP status.
 
-Nếu điều kiện không còn thỏa, trả lỗi theo hợp đồng và để client **GET lại representation**. Không thực hiện lệnh chỉ vì “link được phát ở GET trước đó”.
+If conditions no longer hold, return a contracted error and let the client **re-GET the representation**. Never execute a command solely because "the link was emitted on the previous GET."
 
-### 6.2. Ranh giới transaction và thay đổi đồng thời
+### 6.2. Transaction Boundaries and Concurrent Mutations
 
-Ví dụ hai manager cùng thấy `approve` ở đơn SUBMITTED. Cả hai POST gần đồng thời. Nếu không kiểm soát, ứng dụng có thể tạo **hai approval record**, gửi thông báo hai lần hoặc chạy side effect tính tiền hai lần.
+Suppose two managers both see `approve` on a SUBMITTED order and POST almost simultaneously. Without safeguards, the application could create **two approval records**, send duplicate notifications, or trigger billing side effects twice.
 
-Một cách bảo vệ:
+One safeguard:
 
 ~~~text
 POST approve(orderId, actor, expectedOrderVersion)
-  -> xác thực và xác định tenant
-  -> kiểm tra quyền duyệt, owner khác manager
+  -> authenticate and resolve tenant
+  -> check approval permission and actor != owner
   -> transaction:
-       đọc/khóa đơn trong tenant
-       xác minh status = SUBMITTED và version khớp
-       chuyển trạng thái sang APPROVED, tăng version
-       ghi approval record với unique constraint phù hợp
-       ghi audit + outbox event
+       read/lock order within tenant
+       verify status = SUBMITTED and version matches
+       transition status to APPROVED, increment version
+       insert approval record with appropriate unique constraint
+       insert audit + outbox events
      commit
-  -> 201 Created với Location của approval
+  -> 201 Created with approval Location
 ~~~
 
-Đặt **unique constraint** hoặc cơ chế idempotency ở mức business key để bảo vệ khỏi retry. Nếu request thứ hai đến sau khi đơn APPROVED, server không tự chạy workflow thêm lần nữa; có thể trả kết quả đã lưu nếu đúng một idempotency key, hoặc báo conflict nếu đó là ý định khác.
+Use **unique constraints** or idempotency keyed by business identity to protect against retries. If a second request arrives after the order is APPROVED, the server never re-runs the workflow; it either replays the stored result if matching the idempotency key, or reports a conflict for a distinct intent.
 
-## 7. Preconditions: dùng ETag đúng resource
+## 7. Preconditions: Apply ETags to the Right Resource
 
-**ETag** là HTTP validator cho một representation. Trong GET đơn hàng, server có thể trả:
+**ETag** is an HTTP validator for a representation. On an order GET, the server may return:
 
 ~~~http
 GET /v1/orders/o-17 HTTP/1.1
@@ -319,7 +319,7 @@ ETag: "order-o-17-v5"
 Content-Type: application/vnd.siren+json
 ~~~
 
-Với thao tác cập nhật **chính URI của đơn**, `If-Match` là lựa chọn chuẩn để tránh ghi đè dữ liệu đã đổi:
+When updating **the order's own URI**, `If-Match` is the standard choice to prevent lost updates:
 
 ~~~http
 PATCH /v1/orders/o-17 HTTP/1.1
@@ -327,23 +327,23 @@ Authorization: Bearer <access-token>
 If-Match: "order-o-17-v5"
 Content-Type: application/merge-patch+json
 
-{"description": "Mua thiết bị cho phòng lab"}
+{"description": "Purchase lab equipment"}
 ~~~
 
-Nếu validator không khớp representation hiện tại, server trả **412 Precondition Failed**. Nếu API yêu cầu gửi `If-Match` nhưng client không gửi, có thể trả **428 Precondition Required**. `If-Match` dùng so sánh **strong validator**; không dùng weak ETag để kỳ vọng so khớp theo điều kiện này.
+If the validator does not match the current representation, the server returns **412 Precondition Failed**. If the API requires `If-Match` and the client omits it, it can return **428 Precondition Required**. `If-Match` performs **strong validator** comparison; do not use weak ETags expecting this precondition check to match.
 
-### 7.1. Đừng dùng ETag của resource cha như điều kiện tự động cho URI khác
+### 7.1. Do Not Automatically Reuse a Parent Resource's ETag on a Different URI
 
-Với **POST /v1/orders/o-17/approvals**, target URI là **collection approvals**, không phải `/v1/orders/o-17`. Theo semantics HTTP, `If-Match` là tiền điều kiện trên **target resource của request**. Vì vậy **không mặc định** gửi ETag lấy từ GET order làm `If-Match` của POST approvals rồi suy ra được bảo vệ version của order.
+For **POST /v1/orders/o-17/approvals**, the target URI is the **approvals collection**, not `/v1/orders/o-17`. Under HTTP semantics, `If-Match` is a precondition on the **request's target resource**. Thus, **do not automatically** take an ETag from GET order, send it as `If-Match` on POST approvals, and assume it protects the order's version under standard HTTP rules.
 
-Có hai thiết kế hợp lệ tùy hợp đồng:
+Two valid designs depending on your contract:
 
-| Thiết kế | Cơ chế chống stale state | Mã lỗi điển hình |
+| Design | Stale-State Protection Mechanism | Typical Error Code |
 |---|---|---|
-| **PATCH vào chính /orders/{id}** với thay đổi được phép | `If-Match` so với ETag của Order, xử lý trạng thái và quyền trong transaction | **412** khi validator không khớp |
-| **POST /orders/{id}/approvals** để tạo action resource | Request chứa `expectedOrderVersion` hoặc điều kiện nghiệp vụ được định nghĩa riêng; server CAS version của Order | **409** nếu version/trạng thái đã đổi theo hợp đồng |
+| **PATCH directly on /orders/{id}** for allowed edits | `If-Match` against the Order's ETag; validate state and permissions in transaction | **412** on validator mismatch |
+| **POST /orders/{id}/approvals** creating an action resource | Request carries `expectedOrderVersion` or an explicitly defined business condition; server CAS-checks Order version | **409** when version/state changed per contract |
 
-Ví dụ POST có version trong body:
+Example POST carrying version in body:
 
 ~~~http
 POST /v1/orders/o-17/approvals HTTP/1.1
@@ -360,59 +360,59 @@ Content-Type: application/json
 {"id":"ap-82","orderId":"o-17","status":"APPROVED"}
 ~~~
 
-**expectedOrderVersion** và **Idempotency-Key** ở đây là quy ước riêng của API. Cả hai phải được kiểm tra và lưu/so sánh trong transaction phù hợp. Với Siren action, có thể mô tả `expectedOrderVersion` như một field số hoặc cung cấp tài liệu relation/action hướng dẫn client gửi giá trị.
+**expectedOrderVersion** and **Idempotency-Key** here are API-specific conventions. Both must be validated and checked/stored within an appropriate transaction. In a Siren action, `expectedOrderVersion` can be modeled as a numeric field or documented in relation/action guidance.
 
-### 7.2. Một representation có link phụ thuộc quyền cũng cần validator phù hợp
+### 7.2. Permission-Dependent Representations Also Need Proper Validators
 
-Giả sử hai người thấy cùng Order status=SUBMITTED nhưng chỉ manager có `approve`. Nếu ETag chỉ được tạo từ version của Order, nó có thể **giống nhau** cho hai representation khác nội dung action. Khi dùng conditional GET hoặc cache, điều này dễ dẫn tới kết quả lỗi.
+Suppose two users view the same Order with status=SUBMITTED, yet only the manager sees `approve`. If the ETag is derived solely from the Order's version, it would be **identical** for two representations with different actions. In conditional GETs or caching, this easily causes erroneous hits.
 
-ETag của **representation phụ thuộc quyền** cần phản ánh **representation thực tế** và ngữ cảnh mà validator có hiệu lực. Có thể tính validator từ version order cùng version/quy tắc quyền, hoặc từ các byte representation được chuẩn hóa khi thiết kế cho phép. Không dùng cùng một validator mạnh cho hai representation khác nội dung theo cách khiến cache hoặc `304 Not Modified` tái dùng nhầm các action.
+The ETag of a **permission-dependent representation** must reflect the **actual representation** and context where the validator applies. Derive the validator from the order version combined with permission/policy version, or from canonicalized representation bytes where design allows. Never emit the same strong validator for two differing representations in a way that lets caches or `304 Not Modified` serve wrong actions.
 
-## 8. Cấu trúc API thao tác theo workflow
+## 8. Structuring Workflow Operations in the API
 
-Các action ví dụ được mô hình hóa như resource kết quả:
+The example actions are modeled as outcome resources:
 
 ~~~text
-GET  /v1/orders/{orderId}                       # đọc Order
-GET  /v1/orders/{orderId}/items                 # đọc mặt hàng
-POST /v1/orders/{orderId}/submissions           # gửi duyệt
-POST /v1/orders/{orderId}/approvals             # duyệt
-POST /v1/orders/{orderId}/cancellations         # hủy
-GET  /v1/orders/{orderId}/approvals/{approvalId} # xem biên bản duyệt
+GET  /v1/orders/{orderId}                       # read Order
+GET  /v1/orders/{orderId}/items                 # read items
+POST /v1/orders/{orderId}/submissions           # submit for approval
+POST /v1/orders/{orderId}/approvals             # approve
+POST /v1/orders/{orderId}/cancellations         # cancel
+GET  /v1/orders/{orderId}/approvals/{approvalId} # read approval record
 ~~~
 
-POST có thể tạo record nghiệp vụ và cập nhật trạng thái Order. Nhưng **không phải mọi chuyển trạng thái đều cần tạo một endpoint động từ riêng**. Nếu nghiệp vụ chỉ cần sửa một thuộc tính với quyền rõ ràng, PATCH trên Order có thể thích hợp. Chọn mô hình theo **danh tính resource, tính nhất quán, audit và vòng đời** thay vì cố ép một quy ước vào mọi hệ thống.
+POST can create a business record and update the Order's state. However, **not every state transition requires a separate verb-like endpoint**. If an operation simply updates an attribute with clear permissions, PATCH on the Order may fit better. Choose models based on **resource identity, consistency, auditability, and lifecycle** instead of forcing one convention everywhere.
 
-### 8.1. Hợp đồng HTTP
+### 8.1. HTTP Contract
 
-| Tình huống | Mã phù hợp | Điều client cần hiểu |
+| Scenario | Suitable Code | What the Client Must Understand |
 |---|---|---|
-| GET resource đang hiển thị | **200 OK** | Body chứa trạng thái và action hiện có |
-| Thiếu credential hợp lệ khi endpoint bắt buộc xác thực | **401 Unauthorized** | Có challenge `WWW-Authenticate` thích hợp |
-| Không được xem resource hoặc muốn che giấu sự tồn tại | **404 Not Found** | Không suy đoán ID có tồn tại hay không |
-| Được xem nhưng không có quyền duyệt | **403 Forbidden** | Không được thực hiện hành động dù biết URI |
-| Có quyền nhưng đơn không còn ở SUBMITTED | **409 Conflict** | Xung đột trạng thái nghiệp vụ; GET lại để cập nhật |
-| `If-Match` trên target resource không đạt | **412 Precondition Failed** | Representation đã đổi so với validator |
-| Thiếu precondition bắt buộc | **428 Precondition Required** | Gửi điều kiện theo hợp đồng |
-| Tạo approval record thành công | **201 Created** | Có `Location` của resource mới |
-| Command thành công và không có representation cần trả | **204 No Content** | Không có response body |
-| Tác vụ được nhận để xử lý bất đồng bộ | **202 Accepted** | Có operation/status resource để theo dõi, không tuyên bố đã duyệt xong |
+| GET visible resource | **200 OK** | Body holds current state and available actions |
+| Missing/invalid credentials on protected endpoint | **401 Unauthorized** | Accompanied by appropriate `WWW-Authenticate` challenge |
+| Not permitted to view or existence must be hidden | **404 Not Found** | Prevents guessing whether IDs exist |
+| Allowed to view, forbidden from approving | **403 Forbidden** | Cannot perform action even when URI is known |
+| Has permission, but order no longer SUBMITTED | **409 Conflict** | Business state conflict; re-GET to refresh |
+| `If-Match` on target resource failed | **412 Precondition Failed** | Representation changed since validator was issued |
+| Missing mandatory precondition | **428 Precondition Required** | Supply required precondition per contract |
+| Approval record created successfully | **201 Created** | Includes `Location` of new resource |
+| Command succeeded with no body needed | **204 No Content** | No response body |
+| Task accepted for async processing | **202 Accepted** | Provides operation/status resource to track; does not claim approval finished |
 
-Đối với yêu cầu hợp lệ nhưng bị từ chối vì **điều kiện đầu vào nghiệp vụ** (ví dụ lý do hủy sai quy tắc), có thể dùng 400 hoặc 422 theo hợp đồng. Không trả 200 với body `{"success":false}` để che giấu HTTP failure, và không mặc định dùng 404 chỉ vì action không xuất hiện trong response GET.
+For syntactically valid requests rejected due to **business input rules** (such as an invalid cancellation reason), 400 or 422 can be used per contract. Never return 200 with `{"success":false}` to mask HTTP failures, and avoid defaulting to 404 solely because an action was absent from a GET response.
 
-### 8.2. Idempotency cho action có side effect
+### 8.2. Idempotency for Side-Effecting Actions
 
-Người dùng có thể gửi duyệt, nhận timeout rồi bấm lại. Đối với POST tạo approval, giữ **Idempotency-Key** ổn định cho cùng ý định, lưu fingerprint của request, principal/scope, trạng thái thực thi và kết quả. Retry cùng key/payload trong thời hạn lưu nên trả kết quả tương ứng **mà không tạo approval thứ hai**. Cùng key nhưng payload khác phải bị từ chối theo hợp đồng.
+A user may click approve, experience a timeout, and retry. For approval-creation POSTs, keep **Idempotency-Key** constant for the same intent, storing the request fingerprint, principal/scope, execution status, and outcome. Retries with matching key and payload within retention return the saved outcome **without creating a second approval**. Reusing the same key with a different payload must be rejected per contract.
 
-Nếu action gửi email, ghi audit hoặc thông báo downstream, cần bảo vệ **side effect** bằng transaction/outbox và consumer idempotent. Việc Order đổi sang APPROVED chỉ một lần không tự bảo đảm email chỉ được gửi một lần.
+If the action sends emails, records audits, or notifies downstream services, protect **side effects** via transaction/outbox and idempotent consumers. Ensuring Order flips to APPROVED once does not automatically guarantee emails are sent only once.
 
-Không nên gửi POST tự động chỉ vì client phát hiện link mới. Action duyệt, thanh toán, xóa phải xuất phát từ **ý định người dùng hoặc quy trình được ủy quyền**, có xử lý retry giới hạn và xác nhận phù hợp.
+Never send POST automatically just because a client discovers a new link. Approvals, payments, and deletions must originate from **explicit user intent or authorized workflows**, paired with bounded retries and proper confirmations.
 
-## 9. Bảo mật: link có điều kiện không thay thế phân quyền
+## 9. Security: Conditional Links Do Not Replace Authorization
 
-### 9.1. Không tiết lộ tài nguyên của tenant khác
+### 9.1. Do Not Leak Other Tenants' Resources
 
-Không được lấy Order bằng ID trên toàn database rồi phát link trước khi kiểm tra principal. Một truy vấn đọc có thể giới hạn:
+Never load an Order by ID across the entire database and generate links before checking the principal. A read query can constrain scope directly:
 
 ~~~sql
 SELECT o.*
@@ -426,60 +426,60 @@ WHERE o.id = :orderId
   );
 ~~~
 
-Các biến permission ở ví dụ phải đến từ **policy đáng tin cậy**, không lấy Boolean tự do do client gửi. Với hệ thống lớn, điều kiện quyền có thể nằm ở access-control service hoặc row-level security, nhưng hiệu ứng cuối cùng phải giống nhau: **chỉ tạo representation và link từ những resource người gọi được quyền thấy**.
+Permission flags in this query must originate from a **trusted policy**, never client-supplied booleans. In larger systems, access rules may live in an access-control service or row-level security, but the result must be identical: **build representations and links strictly from resources the caller is authorized to view**.
 
-### 9.2. Kiểm tra quyền thao tác chi tiết
+### 9.2. Fine-Grained Operation Authorization
 
-Server phải đánh giá đồng thời:
+The server must evaluate together:
 
-- **Identity:** token/phiên hợp lệ, principal và tenant được xác minh.
-- **Resource scope:** Order đúng tenant, đúng parent; không dùng ID biết được làm quyền.
-- **Action permission:** manager có quyền approve hay chỉ được xem; owner có thể cancel trong điều kiện nào.
-- **Separation of duties:** người tạo không được tự duyệt nếu chính sách yêu cầu.
-- **Business invariant:** trạng thái cho phép chuyển tiếp, hạn mức/đóng sổ, dữ liệu đầy đủ.
-- **Concurrency:** thao tác không dùng phiên bản cũ hoặc phá vỡ trạng thái do race.
+- **Identity:** valid token/session, verified principal and tenant.
+- **Resource scope:** Order belongs to the right tenant and parent; knowing an ID grants zero authority.
+- **Action permission:** whether a manager has approve rights or read-only rights; when an owner may cancel.
+- **Separation of duties:** creators cannot self-approve if policy forbids it.
+- **Business invariants:** state permits transition, limits/period-close allow it, required data is complete.
+- **Concurrency:** operation does not use stale versions or violate state under races.
 
-**Link bị ẩn** không chặn người khác gọi thẳng endpoint. Ngược lại, **link xuất hiện** không chứng minh người gọi còn quyền khi request tới server. Do đó, authorization bắt buộc ở route/service; kiểm tra một lần lúc sinh hypermedia chỉ nhằm hướng dẫn UX.
+**Hiding a link** does not stop someone from calling the endpoint directly. Conversely, **showing a link** does not guarantee the caller still holds permission when the request arrives. Therefore, authorization is mandatory at routes/services; checking during hypermedia generation is solely a UX guide.
 
-### 9.3. Bản thân sự xuất hiện của link có thể là dữ liệu nhạy cảm
+### 9.3. A Link's Mere Presence Can Leak Sensitive State
 
-Một action `refund` có thể làm lộ đơn đã thanh toán; link `review-fraud` có thể lộ trạng thái kiểm tra gian lận; `users/{id}/suspend` có thể tiết lộ role quản trị. Vì vậy, **không chỉ ẩn data field**, mà cả link, action title, relation, form value và URI đích phải tuân thủ chính sách tiết lộ.
+A `refund` action can reveal an order was paid; a `review-fraud` link can disclose fraud investigation status; `users/{id}/suspend` can reveal admin roles. Consequently, **beyond hiding data fields**, links, action titles, relations, form defaults, and target URIs must all respect disclosure policies.
 
-Khi người gọi không có quyền biết một order tồn tại, response 404 cần trung tính; không trả `actions: []` kèm `id` thật, không sinh `Location`, ETag hoặc link dẫn tới tài nguyên bị che giấu.
+When a caller is unauthorized to know an order exists, return a neutral 404; never return `actions: []` with a real `id`, `Location`, ETag, or links pointing to hidden resources.
 
-### 9.4. Link không phải credential
+### 9.4. Links Are Not Credentials
 
-Một URI thông thường không tự cấp quyền. Client phải gửi credential qua cách thức thích hợp; kiểm tra CSRF với phiên dựa trên cookie, kiểm soát CORS đúng nguồn và áp rate limit cho command nguy hiểm. Nếu dùng **signed action URL** có token trong đường dẫn, đó là cơ chế cấp khả năng truy cập đặc biệt với rủi ro rò qua log/referrer/history; phải thiết kế hạn dùng, phạm vi, thu hồi, bảo vệ bí mật và replay rõ ràng. Không đưa access token hoặc dữ liệu nhạy cảm vào `href` chỉ để tiện cho frontend.
+An ordinary URI does not grant access. Clients must supply credentials properly; enforce CSRF defenses for cookie-based sessions, configure tight CORS origins, and apply rate limits to sensitive commands. If using **signed action URLs** with embedded capability tokens, recognize the risk of leakage via logs, referrers, and history—and enforce strict expirations, scopes, revocation, secret protection, and replay guards. Never place access tokens or sensitive data in `href` purely for frontend convenience.
 
-### 9.5. URI và reverse proxy
+### 9.5. URIs and Reverse Proxies
 
-Không tạo link tuyệt đối một cách mù quáng từ header `Host` hoặc `X-Forwarded-Host` chưa được kiểm soát: kẻ tấn công có thể thao túng host để sinh link độc hại. Dùng base URL được cấu hình, trusted proxy headers và HTTPS; hoặc dùng relative links khi hợp đồng và client cho phép. Client theo link ngoài domain cần chính sách tin cậy phù hợp, nhất là với client backend để tránh SSRF.
+Never construct absolute links blindly from untrusted `Host` or `X-Forwarded-Host` headers: attackers can spoof hosts to inject malicious links. Use configured base URLs, trusted proxy headers, and HTTPS—or emit relative links when the contract and clients support them. Clients following cross-domain links need proper trust policies, especially backend clients to prevent SSRF.
 
-## 10. Cache và thay đổi quyền
+## 10. Caching and Permission Changes
 
-Hypermedia phụ thuộc trạng thái **và principal** nên rất dễ gặp lỗi cache: hai người gọi cùng một URI có thể nhận các action khác nhau; cùng một người có thể bị thu hồi role ngay sau khi GET.
+Hypermedia depending on state **and principal** is prone to caching bugs: two callers hitting the same URI receive different actions, or a single user loses a role right after a GET.
 
-| Dạng response | Hướng xử lý cache | Rủi ro nếu cấu hình sai |
+| Response Type | Caching Approach | Risk If Misconfigured |
 |---|---|---|
-| Order có action theo owner/role | `Cache-Control: no-store` là lựa chọn thận trọng | Shared cache có thể phát `approve` của manager cho owner |
-| Tài nguyên công khai chỉ chứa link điều hướng chung | Có thể dùng `public` cùng TTL phù hợp | Client tiếp tục dùng link cũ nếu resource chuyển trạng thái |
-| Representation theo người dùng, không nhạy cảm và chấp nhận cache cá nhân | `private` + max-age ngắn, cơ chế invalidation | Quyền đã thu hồi nhưng client hiển thị action cũ |
-| Response có conditional GET | ETag/Last-Modified phải đúng phiên bản representation | `304` khiến client tái dùng action theo quyền cũ |
-| Resource thay đổi bởi command | Trả representation hoặc link để GET lại | UI không đồng bộ trạng thái vừa commit |
+| Order with owner/role-specific actions | `Cache-Control: no-store` is the conservative default | Shared cache could serve a manager's `approve` to the owner |
+| Public resource with generic navigation links | `public` with suitable TTL | Clients follow stale links after state changes |
+| Per-user representation, non-sensitive, private cache acceptable | `private` + short max-age + invalidation | Revoked permissions leave old actions visible |
+| Conditional GET response | ETag/Last-Modified must reflect representation variant | `304` causes client to reuse outdated permission actions |
+| Resource mutated by command | Return updated representation or link to re-GET | UI falls out of sync with committed state |
 
-**Vary: Authorization** không tự bảo đảm mọi CDN phân tách đúng quyền. Với dữ liệu riêng tư, nên tránh shared caching trừ khi có thiết kế cache key, invalidation và kiểm thử rõ ràng. `Cache-Control: no-store` giúp ngăn lưu response theo chỉ thị cache, nhưng **không thay thế kiểm tra quyền**: client có thể giữ UI đã render hoặc dùng response trước đó.
+**Vary: Authorization** does not guarantee every CDN isolates permissions cleanly. For private data, avoid shared caching unless cache keys, invalidation, and isolation are rigorously engineered and tested. `Cache-Control: no-store` instructs caches not to retain responses, yet **does not replace authorization**: clients may still hold previously rendered UI state.
 
-### 10.1. Có cần push action mới ngay lập tức?
+### 10.1. Do We Need Instant Push Updates for New Actions?
 
-Không nhất thiết. Với UI đơn giản, client GET lại sau command thành công; với hệ thống realtime, có thể nhận sự kiện hoặc notification rồi GET lại representation. **Push event chỉ báo cần đồng bộ**, không tự làm authorization của client có hiệu lực vĩnh viễn.
+Not necessarily. Simple UIs re-GET after a command succeeds; real-time systems can listen for notifications and re-GET representations. **Push events merely signal a need to resync**, never granting perpetual client authorization.
 
-Nếu quyền hoặc trạng thái thay đổi ngay khi người dùng đang ở màn hình, action có thể vẫn hiển thị cho đến lần GET sau. Đó là trường hợp bình thường; client phải xử lý **403/409/412** và cập nhật UX khi server từ chối.
+If permissions or state change while a user views a screen, stale actions can remain visible until the next GET. That is expected; clients handle **403/409/412** and refresh the UI upon server rejection.
 
-## 11. Java/Spring: tách policy, assembler và command handler
+## 11. Java/Spring: Separating Policy, Assembler, and Command Handler
 
-Ví dụ triển khai dùng **Java 17+, Spring Boot 3, Spring Security và Spring HATEOAS**. Những đoạn mã sau minh họa ranh giới trách nhiệm; để chạy thành một ứng dụng hoàn chỉnh cần bổ sung import, entity, repository, DTO, mapper, cấu hình JWT, security filter, transaction và test fixture. Không nên copy một đoạn lẻ rồi cho rằng ứng dụng đã an toàn.
+The implementation examples use **Java 17+, Spring Boot 3, Spring Security, and Spring HATEOAS**. These snippets illustrate responsibility boundaries; a runnable application still needs imports, entities, repositories, DTOs, mappers, JWT config, security filters, transactions, and test fixtures. Never copy an isolated snippet and assume an app is secure.
 
-### 11.1. Mô hình dữ liệu và diễn giải người gọi
+### 11.1. Data Model and Caller Representation
 
 ~~~java
 enum OrderStatus {
@@ -504,9 +504,9 @@ record OrderView(
 ) {}
 ~~~
 
-`Actor` phải được dựng từ **identity đã xác thực** và các permission **được chứng thực hoặc tra cứu từ nguồn có thẩm quyền**. Không lấy `tenantId` hoặc danh sách quyền từ query parameter/body để tự cấp quyền cho người gọi. Nếu quyền có thể thu hồi tức thì, không nên tin mãi permission trong token cũ; cần chiến lược xác minh, TTL hoặc invalidation thích hợp.
+`Actor` must be built from an **authenticated identity** and permissions **verified or loaded from an authoritative source**. Never read `tenantId` or permission lists from query parameters or request bodies. If permissions can be revoked immediately, do not trust stale token claims indefinitely; apply appropriate verification, short TTLs, or revocation strategies.
 
-### 11.2. Policy rõ điều kiện trạng thái và vai trò
+### 11.2. Policy Capturing State and Role Rules
 
 ~~~java
 @Component
@@ -551,9 +551,9 @@ class OrderPolicy {
 }
 ~~~
 
-Ví dụ buộc `canView` trước khi thêm action để không làm lộ resource ngoài tenant. Trong thực tế, role/permission có thể khác; manager chỉ được duyệt đơn ở phòng ban hoặc hạn mức nhất định. Những điều kiện ấy nên nằm trong policy và được kiểm tra lại trong transaction thực thi.
+The example mandates `canView` before adding any action to avoid leaking cross-tenant resources. Real systems may add department or amount limits; keep those rules in the policy and re-verify them inside execution transactions.
 
-### 11.3. Assembler tạo HAL link có điều kiện
+### 11.3. Assembler Producing Conditional HAL Links
 
 ~~~java
 @Component
@@ -591,9 +591,9 @@ class OrderRepresentationAssembler {
 }
 ~~~
 
-Spring HATEOAS cung cấp `EntityModel` và `Link` để biểu diễn resource và link relation. Ví dụ dùng link tương đối nhằm tránh phụ thuộc host; **relation URI mở rộng phải có tài liệu ngữ nghĩa**. Đoạn này tạo **HAL links**, chưa mô tả method/fields như Siren actions. Nếu dùng Siren thực sự, hãy xây assembler/serializer Siren hoặc affordance tương ứng theo thư viện đã chọn, kiểm tra media type đầu ra.
+Spring HATEOAS provides `EntityModel` and `Link` to express resources and link relations. The snippet emits relative links to avoid host coupling; **extension relation URIs must have semantic documentation**. This builds **HAL links**, not method/field-rich Siren actions. If using Siren, build a Siren assembler/serializer or matching affordance support and test output media types.
 
-### 11.4. Controller chỉ phục vụ resource được quyền xem
+### 11.4. Controller Serving Only Authorized Resources
 
 ~~~java
 @RestController
@@ -631,9 +631,9 @@ class OrderQueryController {
 }
 ~~~
 
-`findVisibleOrder` phải đối chiếu tenant/owner và chính sách đọc, trả 404 trung tính khi ID không tồn tại hoặc bị ẩn theo hợp đồng. Ở ví dụ này **không tạo ETag chỉ từ version của Order**, bởi action phụ thuộc principal và permission. Khi hỗ trợ conditional GET cần một validator biểu diễn đúng biến thể theo quyền như đã nêu ở Mục 7.
+`findVisibleOrder` must check tenant/owner and read policies, returning a neutral 404 when the ID does not exist or is hidden per contract. This example **does not compute an ETag solely from the Order's version**, because actions depend on principal and permissions. When adding conditional GET support, compute validators reflecting the permission variant as noted in Section 7.
 
-### 11.5. Command handler không tin action đã hiển thị
+### 11.5. Command Handler Does Not Trust Advertised Actions
 
 ~~~java
 record ApproveOrderRequest(long expectedOrderVersion) {}
@@ -672,7 +672,7 @@ class OrderApprovalController {
 }
 ~~~
 
-Controller **không được** chấp nhận một flag `canApprove=true` do client gửi để bỏ qua policy. Service cần chống replay và race:
+The controller **must never** accept a client-sent `canApprove=true` flag to bypass policy. The service guards against replays and races:
 
 ~~~text
 approve(actor, orderId, expectedVersion, idempotencyKey):
@@ -681,8 +681,8 @@ approve(actor, orderId, expectedVersion, idempotencyKey):
     transaction:
         order = readOrderWithinTenantForUpdate(orderId, actor.tenantId)
         if order absent or not visible: 404
-        if not policy.canApprove(actor, order): 403 hoặc 409
-            # 403 nếu thiếu quyền; 409 nếu có quyền nhưng sai trạng thái
+        if not policy.canApprove(actor, order): 403 or 409
+            # 403 if lacking permission; 409 if authorized but wrong state
         if order.version != expectedVersion: 409 STALE_ORDER
         createApprovalRecordOnce(...)
         updateOrderStatus(APPROVED) and incrementVersion(...)
@@ -691,9 +691,9 @@ approve(actor, orderId, expectedVersion, idempotencyKey):
     return persistedApproval
 ~~~
 
-Trình tự thực tế cần phân biệt **lỗi quyền** với **lỗi trạng thái** trước khi chọn 403/409; pseudocode cho thấy chỗ đặt kiểm tra chứ không gộp hai lỗi thành một. **Idempotency record** cần được điều phối nhất quán với transaction để cùng key không tạo hai approval; không chỉ lưu kết quả trong cache memory. Một command xử lý lâu hoặc gọi hệ thống bên ngoài có thể cần operation resource và trạng thái `202 Accepted` thay vì giữ kết nối HTTP.
+Real implementations should distinguish **permission failures** from **state errors** before choosing 403 vs. 409; the pseudocode shows check placement rather than collapsing both into one error. **Idempotency records** must be coordinated transactionally so identical keys never create two approvals; never store outcomes solely in in-memory caches. Long-running commands or external calls may need an operation resource and `202 Accepted` instead of holding HTTP connections open.
 
-### 11.6. Map exception theo Problem Details
+### 11.6. Mapping Exceptions to Problem Details
 
 ~~~java
 @RestControllerAdvice
@@ -702,7 +702,7 @@ class OrderProblemHandler {
     ResponseEntity<ProblemDetail> stateConflict() {
         ProblemDetail p = ProblemDetail.forStatusAndDetail(
             HttpStatus.CONFLICT,
-            "Trạng thái đơn đã thay đổi; hãy tải lại đơn."
+            "Order state has changed; please reload the order."
         );
         p.setType(URI.create(
             "https://api.example.com/problems/order-state-conflict"
@@ -714,28 +714,28 @@ class OrderProblemHandler {
 }
 ~~~
 
-Trong ứng dụng thật, bổ sung handler cho missing precondition, validation, lỗi idempotency và resource bị ẩn. Lớp bảo mật xử lý 401/403 phù hợp; không tiết lộ owner, tenant hoặc role nội bộ trong body lỗi công khai. Hợp đồng `application/problem+json` theo **RFC 9457** giúp client xử lý bằng `type`/`status` thay vì parse thông điệp tiếng Việt.
+In production applications, add handlers for missing preconditions, validation, idempotency errors, and hidden resources. Security layers handle 401/403 appropriately without exposing internal owner, tenant, or role details in public error bodies. The `application/problem+json` contract per **RFC 9457** lets clients branch on `type`/`status` rather than parsing localized strings.
 
-## 12. Client hypermedia: tìm action thay vì tự đoán đường đi
+## 12. Hypermedia Client: Looking Up Actions Instead of Guessing Paths
 
-Một client có thể có trình tự:
+A client can follow this sequence:
 
 ~~~mermaid
 flowchart LR
-    A["GET Order"] --> B["Đọc status và actions"]
-    B --> C{"Có action approve?"}
-    C -->|Có| D["Hiện nút Duyệt"]
-    C -->|Không| E["Ẩn/khóa chức năng duyệt"]
-    D --> F["Người dùng xác nhận"]
-    F --> G["POST đúng href, body, auth"]
-    G --> H{"Thành công?"}
-    H -->|Có| I["GET lại Order"]
-    H -->|403/409/412| J["Hiển thị thay đổi và GET lại"]
+    A["GET Order"] --> B["Read status and actions"]
+    B --> C{"approve action present?"}
+    C -->|Yes| D["Show Approve button"]
+    C -->|No| E["Hide/disable approve feature"]
+    D --> F["User confirms"]
+    F --> G["POST to href, body, auth"]
+    G --> H{"Succeeded?"}
+    H -->|Yes| I["Re-GET Order"]
+    H -->|403/409/412| J["Show change and re-GET"]
 ~~~
 
-Client **không nên** tự suy ra “manager luôn có nút approve” hoặc tự tạo `/orders/{id}/approvals` từ ID khi representation không còn action. Đồng thời client phải biết ý nghĩa action để hiển thị hợp lý: relation giúp giảm coupling với URL, nhưng **không tự thay thế kiến thức về nghiệp vụ**.
+Clients **should not** hardcode "managers always have an approve button" or build `/orders/{id}/approvals` from the ID when the action is absent. At the same time, clients must understand action meanings to render sensible UI: relations decouple URLs, yet **do not replace domain knowledge**.
 
-### 12.1. Pseudocode theo Siren
+### 12.1. Siren Client Pseudocode
 
 ~~~javascript
 async function renderOrder(orderUrl) {
@@ -754,9 +754,9 @@ async function renderOrder(orderUrl) {
       }, { idempotencyKey: getOrCreateKeyForThisIntent() });
 
       if (result.status === 409 || result.status === 403) {
-        showMessage("Đơn hoặc quyền đã thay đổi.");
+        showMessage("Order or permissions have changed.");
       } else if (!result.ok) {
-        showMessage("Không thể hoàn tất yêu cầu.");
+        showMessage("Unable to complete request.");
       }
       await renderOrder(orderUrl);
     };
@@ -764,44 +764,44 @@ async function renderOrder(orderUrl) {
 }
 ~~~
 
-Đây là **pseudocode frontend**, cần bổ sung xác thực, chống CSRF khi dùng cookie, timeout, xử lý mạng và quản lý state thực tế. `getOrCreateKeyForThisIntent()` phải trả **cùng key khi retry cùng một ý định**, nhưng tạo key khác cho ý định mới; tránh mỗi lần click do timeout lại tạo một key khác vô tình nhân side effect.
+This is **frontend pseudocode**, omitting auth, cookie CSRF defenses, timeouts, network handling, and real state management. `getOrCreateKeyForThisIntent()` must return the **same key when retrying one intent** while generating a fresh key for a new intent; avoid generating a new key on every timeout click and duplicating side effects.
 
-### 12.2. Nếu client chưa hiểu action mới?
+### 12.2. What If the Client Encounters an Unknown New Action?
 
-Client nên bỏ qua **relation/action chưa biết** một cách an toàn, thay vì cố đoán method hoặc thực thi tự động. Với action đã hiểu nhưng không xuất hiện, UI có thể ẩn nút hoặc hiển thị lý do chung; lý do thiếu action **không được suy ra là chắc chắn thiếu role**, vì cũng có thể do trạng thái nghiệp vụ, tenant, giới hạn hoặc chính sách khác.
+Clients should safely ignore **unknown relations/actions** rather than guessing methods or executing them automatically. For known actions that are absent, UIs can hide the button or show a generic notice; absence **must not be assumed to mean missing role**, as it may stem from business state, tenant rules, limits, or other policies.
 
-Nếu sản phẩm cần giải thích **vì sao không được làm**, có thể cung cấp một capability/eligibility endpoint được **phân quyền rõ** hoặc một danh sách lý do an toàn. Đừng đưa thông báo chi tiết chứa thông tin nhạy cảm vào tất cả response chỉ để làm nút disabled trông rõ hơn.
+If the product needs to explain **why an operation is unavailable**, provide a properly **authorized capability/eligibility endpoint** or safe reason codes. Never stuff sensitive details into every response solely to enrich disabled-button tooltips.
 
-### 12.3. Thiết kế client cho nhiều thiết bị và phiên bản
+### 12.3. Designing Clients Across Devices and Versions
 
-Hypermedia giúp server thay đổi URL đích hoặc giới thiệu thao tác mới mà không bắt client dựng path cứng. Nhưng khả năng tương thích còn phụ thuộc:
+Hypermedia lets servers update target URLs or introduce new operations without forcing clients to rebuild paths. Still, compatibility depends on:
 
-- Relation/action name có giữ cùng ngữ nghĩa khi đổi URL không?
-- Client có hỗ trợ media type và schema của form mới?
-- Khi action bị rút, client có xử lý thiếu action mà không crash không?
-- Có xác định được trạng thái cuối và đường đọc lại sau command không?
-- Client cũ gặp action không hỗ trợ có bỏ qua an toàn không?
+- Do relation/action names keep the same semantics when URLs change?
+- Do clients support the new form's media type and schema?
+- When an action is removed, do clients handle its absence without crashing?
+- Are final states and post-command refresh paths clearly defined?
+- Do older clients safely ignore unsupported new actions?
 
-**Không thay đổi ý nghĩa của một relation đã công bố**. Nếu command thay đổi semantics lớn hoặc payload không còn tương thích, dùng version/profile/rel mới hoặc chiến lược migration rõ ràng.
+**Never change the semantics of a published relation.** When a command's meaning or payload changes incompatibly, introduce a new version/profile/rel or a planned migration.
 
-## 13. Hợp đồng OpenAPI và tài liệu relation
+## 13. OpenAPI Contracts and Relation Documentation
 
-Hypermedia trả về **ở runtime**, còn OpenAPI mô tả trước **URI, method, schema, response và lỗi**. Client đọc Siren để biết action nào đang có; khi hiểu action `approve`, client vẫn cần hợp đồng về payload và kết quả. Hai hình thức tài liệu hỗ trợ nhau.
+Hypermedia returns capabilities **at runtime**, while OpenAPI documents **URIs, methods, schemas, responses, and errors** up front. Clients inspect Siren to discover active actions; once recognizing `approve`, they rely on the contract for payload and outcomes. Both complement each other.
 
-| Nội dung | Phần phải mô tả |
+| Topic | What Must Be Documented |
 |---|---|
-| Media type | `application/vnd.siren+json` hay `application/hal+json`; content negotiation |
-| Relation/action | Ý nghĩa của `self`, `items`, `submit`, `cancel`, `approve` |
-| Điều kiện hiện diện | Trạng thái, role, owner, tenant, yêu cầu nghiệp vụ |
-| Thao tác | HTTP method, target URI, content type, field và precondition |
-| Idempotency | `Idempotency-Key`, phạm vi và thời hạn, xử lý retry trùng |
-| Kết quả/lỗi | 200/201/202/204, 401/403/404/409/412/428, `Location` |
-| Cache | `Cache-Control`, scope, ETag của representation theo quyền |
-| Tương thích | Relation/profile version, khả năng action mới bị client cũ bỏ qua |
+| Media types | `application/vnd.siren+json` vs. `application/hal+json`; content negotiation |
+| Relations/actions | Meanings of `self`, `items`, `submit`, `cancel`, `approve` |
+| Presence conditions | State, role, owner, tenant, and business prerequisites |
+| Execution | HTTP method, target URI, content type, fields, and preconditions |
+| Idempotency | `Idempotency-Key`, scope, retention, and duplicate-retry behavior |
+| Outcomes/errors | 200/201/202/204, 401/403/404/409/412/428, `Location` |
+| Caching | `Cache-Control`, scope, ETag behavior for permissioned variants |
+| Compatibility | Relation/profile versions, safe ignoring of new actions by older clients |
 
-Các `links` của OpenAPI có thể mô tả quan hệ **giữa các operations tại thời điểm thiết kế**; chúng không thay thế những action đã được tính theo trạng thái và principal trong response thực tế.
+OpenAPI `links` can describe **design-time links between operations**; they do not replace actions dynamically computed from state and principal in runtime responses.
 
-### 13.1. Ví dụ OpenAPI 3.1 rút gọn
+### 13.1. Simplified OpenAPI 3.1 Example
 
 ~~~yaml
 openapi: 3.1.0
@@ -812,29 +812,29 @@ paths:
   /v1/orders/{orderId}:
     get:
       operationId: getOrder
-      summary: Đọc đơn và action phù hợp người gọi
+      summary: Read order and caller-appropriate actions
       description: >
-        Response Siren chỉ giới thiệu action hợp lệ tại thời điểm GET.
-        Mọi command đều kiểm tra lại quyền và trạng thái.
+        Siren response advertises only actions valid at GET time.
+        Every command re-verifies permissions and state.
       security:
         - bearerAuth: []
       parameters:
         - $ref: "#/components/parameters/orderId"
       responses:
         "200":
-          description: Đơn hàng được phép xem
+          description: Order permitted for viewing
           content:
             application/vnd.siren+json:
               schema:
                 $ref: "#/components/schemas/OrderSiren"
         "401":
-          description: Xác thực thiếu hoặc không hợp lệ
+          description: Missing or invalid authentication
           headers:
             WWW-Authenticate:
               schema:
                 type: string
         "404":
-          description: Đơn không có hoặc không được phép tiết lộ
+          description: Order absent or not disclosed
           content:
             application/problem+json:
               schema:
@@ -842,10 +842,10 @@ paths:
   /v1/orders/{orderId}/approvals:
     post:
       operationId: approveOrder
-      summary: Tạo quyết định duyệt đơn
+      summary: Create order approval decision
       description: >
-        Manager đủ quyền, không phải người tạo, có thể duyệt
-        đơn SUBMITTED; yêu cầu version và idempotency key.
+        Authorized manager other than creator can approve a SUBMITTED
+        order; requires version and idempotency key.
       security:
         - bearerAuth: []
       parameters:
@@ -872,7 +872,7 @@ paths:
                   minimum: 0
       responses:
         "201":
-          description: Đã tạo approval và cập nhật đơn
+          description: Approval created and order updated
           headers:
             Location:
               schema:
@@ -882,13 +882,13 @@ paths:
               schema:
                 $ref: "#/components/schemas/Approval"
         "401":
-          description: Credential không hợp lệ
+          description: Invalid credentials
         "403":
-          description: Không có quyền duyệt
+          description: Forbidden from approving
         "404":
-          description: Order không có hoặc không được tiết lộ
+          description: Order absent or not disclosed
         "409":
-          description: Sai trạng thái, version hoặc xung đột idempotency
+          description: Invalid state, stale version, or idempotency conflict
           content:
             application/problem+json:
               schema:
@@ -982,27 +982,27 @@ components:
           type: string
 ~~~
 
-Ví dụ mô tả **biến thể Siren**. Nếu ứng dụng dùng HAL, phải đổi media type/schema. Khi triển khai thật cần bổ sung chi tiết `submit`/`cancel`, schema field Siren theo profile áp dụng, giới hạn body, mã lỗi, bảo mật và kiểm thử contract. OpenAPI không thể tự suy ra role của principal đang gọi và loại bỏ action ở runtime.
+This example depicts the **Siren variant**. If using HAL, change the media type and schemas accordingly. Production specs must add full `submit`/`cancel` details, Siren field schemas per profile, body limits, error codes, security, and contract tests. OpenAPI cannot infer the caller's runtime role to strip actions dynamically.
 
-### 13.2. Tài liệu relation/action để client hiểu method
+### 13.2. Relation/Action Documentation for Clients to Know Methods
 
 ~~~text
 Relation: https://api.example.com/rels/approve-order
-Ý nghĩa: Duyệt một Order ở trạng thái SUBMITTED.
+Meaning: Approve an Order in SUBMITTED state.
 Method: POST
-Target: URI do response cung cấp.
+Target: URI provided by the response.
 Content-Type: application/json
-Payload: expectedOrderVersion từ Order được xem.
+Payload: expectedOrderVersion from the viewed Order.
 Header: Idempotency-Key
-Kết quả: 201, 401, 403, 404, 409
-Sau thành công: GET Order mới để đọc action hiện tại.
+Outcomes: 201, 401, 403, 404, 409
+On success: Re-GET Order to read updated actions.
 ~~~
 
-Tài liệu này đặc biệt hữu ích với HAL vì HAL link không tự mang method/fields. Với Siren, nó bổ sung ý nghĩa nghiệp vụ, validation và lỗi. **Giữ nguyên ngữ nghĩa của relation** khi đổi URL; nếu semantics thay đổi lớn, cần relation/profile mới hoặc migration client được hoạch định.
+This documentation is vital for HAL because HAL links omit methods and fields. For Siren, it supplements business semantics, validation, and errors. **Keep relation semantics unchanged** when moving URLs; major semantic shifts require a new relation/profile or planned client migration.
 
-## 14. Hypermedia cho collection và phân trang
+## 14. Hypermedia for Collections and Pagination
 
-Collection có thể trả `self`, `next`, `prev` và link tới từng resource:
+Collections can return `self`, `next`, `prev`, and links to individual items:
 
 ~~~json
 {
@@ -1024,48 +1024,48 @@ Collection có thể trả `self`, `next`, `prev` và link tới từng resource
 }
 ~~~
 
-Client nên theo `next` do server phát thay vì tự ghép offset hoặc cursor. Server vẫn kiểm tra cursor **đúng filter, sort, tenant, principal/scope và thời hạn**. Một cursor đã xuất hiện trong response trước không bảo đảm người dùng còn quyền ở lần gọi tiếp theo.
+Clients should follow `next` issued by the server rather than constructing offsets or cursors. The server still validates cursors against **filter, sort, tenant, principal/scope, and expiration**. A cursor issued in a prior response does not guarantee the caller retains access on the subsequent request.
 
-Không nên phát `approve` cho mọi order trong collection chỉ vì người gọi có role MANAGER. Mỗi order có **owner và state khác nhau**; có thể tính policy cho từng entity rồi nhúng action hợp lệ. Với collection lớn, kiểm tra permission từng item có thể tạo **N+1 queries**; cân nhắc batch policy evaluation, projection theo database và limit hợp lý.
+Never emit `approve` on every order in a collection simply because the caller holds the MANAGER role. Each order has a **distinct creator and state**; compute policies per entity before embedding valid actions. For large collections, evaluating per-item permissions can cause **N+1 queries**; consider batched policy checks, database projections, and reasonable page limits.
 
-Nếu collection nhúng Order hay thuộc tính con (`entities` hoặc `_embedded`), những field/action đó cũng phải tuân theo quyền. Có quyền liệt kê đơn **không đồng nghĩa** được xem giá nhạy cảm, lịch sử duyệt hoặc được duyệt tất cả đơn.
+If a collection embeds Orders or child properties (`entities` or `_embedded`), those fields and actions must also respect permissions. Permission to list orders **does not imply** permission to read sensitive pricing, approval logs, or approve every order.
 
-### 14.1. Thay đổi giữa các trang
+### 14.1. Changes Across Pages
 
-Cursor ổn định giúp tiếp tục theo khóa sắp xếp, **không đóng băng quyền hoặc trạng thái**. Người dùng có thể thấy link `approve` ở trang trước, nhưng đơn đã APPROVED ở trang sau. Không lưu một danh sách action rồi tái dùng vô hạn cho toàn workflow.
+Stable cursors advance reliably along sort keys, **without freezing permissions or state**. A user might see an `approve` link on an earlier page while the order has been APPROVED by the time they page forward. Never cache an action list and reuse it indefinitely across a workflow.
 
-## 15. Kiểm thử link phụ thuộc quyền và trạng thái
+## 15. Testing Permission- and State-Dependent Links
 
-Một API có thể trả đúng **200** và đúng JSON nhưng vẫn sai nếu action `approve` xuất hiện với owner hoặc biến mất với manager đủ quyền. Cần kiểm tra cả **representation** lẫn **việc endpoint chặn gọi trực tiếp**. Test chỉ xác minh “nút Duyệt bị ẩn” không đủ bảo mật.
+An API can return **200** with valid JSON and still be wrong if `approve` appears for the owner or disappears for an authorized manager. Test both **representations** and **blocking direct calls to endpoints**. Testing solely that "the Approve button is hidden" is insecure.
 
-### 15.1. Ma trận test theo principal và trạng thái
+### 15.1. Principal × State Test Matrix
 
-| Ca | Ngữ cảnh | Kỳ vọng GET | Kỳ vọng gọi command |
+| Case | Context | Expected GET | Expected Command Call |
 |---|---|---|---|
-| H01 | Owner, đơn DRAFT | Có `submit` và `cancel`, không có `approve` | Submit hợp lệ, approve bị từ chối |
-| H02 | Manager, đơn DRAFT | Không có `approve` | POST approve bị từ chối vì sai trạng thái |
-| H03 | Owner, đơn SUBMITTED | Có `cancel`, không có `approve` | POST approve bị chặn |
-| H04 | Manager khác người tạo, SUBMITTED | Có `approve` | POST approve đúng version tạo kết quả theo hợp đồng |
-| H05 | Manager đồng thời là người tạo, SUBMITTED | Không có `approve` | POST approve bị chặn theo separation of duties |
-| H06 | Auditor, SUBMITTED | Chỉ các link đọc được phép | POST approve bị 403/404 theo visibility policy |
-| H07 | Manager, APPROVED | Không còn `approve` | POST approve khác key không tạo duyệt thứ hai |
-| H08 | Owner, CANCELLED | Không có action chuyển trạng thái | POST submit/cancel bị từ chối |
-| H09 | Người của tenant khác biết orderId | 404 trung tính, không có representation | Command không làm lộ order |
-| H10 | Người chưa xác thực | 401 và `WWW-Authenticate` | Command yêu cầu auth |
-| H11 | User có quyền đọc nhưng thiếu quyền đọc items | Không có link `items` | GET items vẫn phải kiểm tra quyền |
-| H12 | Role bị thu hồi sau GET | GET mới bỏ action | POST bằng href cũ bị từ chối |
-| H13 | Order chuyển trạng thái sau GET | Link màn hình có thể cũ | POST trả 409 hoặc lỗi precondition thích hợp |
-| H14 | Gửi lại cùng Idempotency-Key sau timeout | Response theo hợp đồng replay | Chỉ một approval và side effect nghiệp vụ |
-| H15 | Cùng key nhưng request body khác | Không xử lý thêm | Lỗi idempotency được tài liệu hóa |
-| H16 | Conditional GET trong ngữ cảnh quyền khác | Không tái dùng nhầm action của principal khác | Validator/cache isolation đúng |
-| H17 | Response dùng Siren | `method`, `href`, `fields` đúng action được phát | Client gửi đúng payload và content type |
-| H18 | Response dùng HAL | Các rel/href hợp lệ theo HAL | Client tra relation docs để biết POST |
+| H01 | Owner, DRAFT order | Has `submit` and `cancel`, no `approve` | Valid submit succeeds; approve rejected |
+| H02 | Manager, DRAFT order | No `approve` | POST approve rejected due to invalid state |
+| H03 | Owner, SUBMITTED order | Has `cancel`, no `approve` | POST approve blocked |
+| H04 | Manager != creator, SUBMITTED | Has `approve` | POST approve with valid version succeeds per contract |
+| H05 | Manager who is also creator, SUBMITTED | No `approve` | POST approve blocked by separation of duties |
+| H06 | Auditor, SUBMITTED | Only permitted read links | POST approve returns 403/404 per visibility policy |
+| H07 | Manager, APPROVED | No `approve` | POST approve with new key does not create second approval |
+| H08 | Owner, CANCELLED | No state-transition actions | POST submit/cancel rejected |
+| H09 | User from another tenant knowing orderId | Neutral 404, no representation | Command does not leak order existence |
+| H10 | Unauthenticated user | 401 and `WWW-Authenticate` | Command requires auth |
+| H11 | User can read order, lacks items permission | No `items` link | GET items still enforces permissions |
+| H12 | Role revoked after GET | Fresh GET omits action | POST using old href rejected |
+| H13 | Order transitions after GET | Screen link may be stale | POST returns 409 or precondition error |
+| H14 | Retry same Idempotency-Key after timeout | Response per replay contract | Single approval and business side effect |
+| H15 | Same key with different request body | No additional processing | Documented idempotency conflict error |
+| H16 | Conditional GET across permission contexts | Does not mistakenly reuse another principal's actions | Validator/cache isolation intact |
+| H17 | Siren response | `method`, `href`, `fields` match emitted actions | Client sends proper payload and content type |
+| H18 | HAL response | Valid rels/hrefs per HAL | Client checks relation docs to know POST |
 
-**H04 và H05 quan trọng:** cùng role “manager” không đủ để quyết định action; cần xét **người tạo đơn**. **H12 và H13** kiểm chứng khoảng cách giữa đọc và ghi, vốn là rủi ro chính của hypermedia động.
+**H04 and H05 are critical:** the "manager" role alone cannot determine action visibility; **order creator** matters too. **H12 and H13** verify the gap between read and write, the primary risk in dynamic hypermedia.
 
-### 15.2. Ví dụ MockMvc cho Siren action
+### 15.2. MockMvc Example for Siren Actions
 
-Giả sử hệ thống đã triển khai Siren response và fixture có hai tài khoản trong tenant-a, order SUBMITTED thuộc user-7. Các import và helper seed được lược bớt:
+Suppose the system implements Siren responses and fixtures include two accounts in tenant-a, with a SUBMITTED order created by user-7. Imports and seeding helpers are omitted:
 
 ~~~java
 @SpringBootTest
@@ -1073,7 +1073,7 @@ Giả sử hệ thống đã triển khai Siren response và fixture có hai tà
 class OrderHypermediaContractTest {
     @Autowired MockMvc mvc;
 
-    String submittedOrderId; // fixture thuộc user-7
+    String submittedOrderId; // fixture owned by user-7
 
     @Test
     void managerGetsApproveAction() throws Exception {
@@ -1119,41 +1119,41 @@ class OrderHypermediaContractTest {
 }
 ~~~
 
-**Mã trên chỉ minh họa test**, cần cấu hình principal có quyền manager/owner/auditor đúng theo policy trong fixture hoặc authorities. `jwt()` của Spring Security Test có thể dựng principal thử mà **không xác minh chữ ký token thật**. Do đó phải có test bảo mật tích hợp với token thiếu, sai issuer/audience, hết hạn, bị thu hồi hoặc claim thiếu nếu hệ thống có những ràng buộc ấy.
+**This code only illustrates testing**, requiring fixture/authority setup matching manager/owner/auditor policies. Spring Security Test's `jwt()` constructs mock principals without **verifying real token signatures**. Include security integration tests with missing tokens, wrong issuer/audience, expired, revoked, or claim-deficient tokens where enforced.
 
-Nếu endpoint hiện triển khai HAL như ví dụ Spring HATEOAS ở Mục 11, **không được chạy test Siren rồi kết luận sai thư viện**. Đó là hai định dạng khác nhau; hãy dùng contract test theo media type thực sự được công bố. Test HAL nên kiểm tra `_links` với relation URI tương ứng.
+If your endpoint emits HAL like the Spring HATEOAS example in Section 11, **do not run Siren assertions and blame the library**. They are distinct formats; write contract tests matching the published media type. HAL tests inspect `_links` with corresponding relation URIs.
 
-### 15.3. Kiểm thử gọi thẳng endpoint và tranh chấp
+### 15.3. Testing Direct Endpoint Calls and Contention
 
-1. GET khi manager được duyệt, ghi lại version 5 và action `approve`.
-2. Đổi đơn sang APPROVED bằng một command khác hoặc thu hồi role manager.
-3. Gửi POST tới **href đã lưu** với `expectedOrderVersion=5` và idempotency key mới.
-4. Xác nhận server trả **409** cho conflict trạng thái/version, hoặc **403** khi quyền đã bị thu hồi, và **không có side effect** mới.
-5. GET lại Order; xác nhận action thay đổi đúng, response theo scope mới.
+1. GET while manager is allowed to approve; record version 5 and `approve` action.
+2. Transition the order to APPROVED via another command or revoke the manager role.
+3. Send POST to the **saved href** with `expectedOrderVersion=5` and a new idempotency key.
+4. Assert **409** for state/version conflict, or **403** when permission was revoked, with **zero** new side effects.
+5. Re-GET Order; verify actions reflect the new scope.
 
-Sau đó kiểm thử hai request approve đồng thời với hai idempotency key khác nhau trên database phù hợp, dùng barrier/concurrency harness để tạo race. Kết quả cuối phải có **một** chuyển trạng thái hợp lệ, số approval record đúng quy tắc, outbox/audit nhất quán. Test tuần tự đơn giản khó bắt lỗi race.
+Next, test two concurrent approve requests with distinct idempotency keys against a real database using a barrier/concurrency harness to trigger races. Exactly **one** valid transition must commit, with matching approval records and consistent outbox/audit rows. Sequential tests alone rarely catch race bugs.
 
-### 15.4. Kiểm thử caching và link độc hại
+### 15.4. Testing Caching and Malicious Links
 
-- Cho manager và owner GET **cùng URI**, xác minh cache không dùng nhầm representation chứa action.
-- Thu hồi quyền trong lúc client có ETag/cache cũ; kiểm tra validator, `304` và invalidation phù hợp.
-- Kiểm tra link `href` không lấy host từ header chưa được tin cậy, không chứa access token hoặc dữ liệu nhạy cảm.
-- Kiểm tra người gọi không thể lợi dụng query param, JWT claim tự dựng hay link từ response người khác để vượt tenant.
-- Với client backend theo link, kiểm tra allowlist/domain/HTTPS và chính sách tránh truy cập địa chỉ nội bộ không được phép.
+- Have manager and owner GET the **same URI**; verify caches do not leak action-bearing representations.
+- Revoke permissions while a client holds a stale ETag/cache; verify validators, `304`, and invalidation.
+- Verify `href` links never take hosts from untrusted headers and never contain access tokens or sensitive data.
+- Verify callers cannot exploit query params, forged JWT claims, or another user's links to cross tenants.
+- For backend link-following clients, verify domain/HTTPS allowlists and defenses against accessing private internal addresses.
 
-## 16. Bài tập thực hành và phương án tham khảo
+## 16. Practice Exercises and Reference Approaches
 
-### Bài tập A — Thiết kế nút thao tác cho đơn hàng
+### Exercise A — Design Order Action Controls
 
-**Đề bài:** API GET /v1/orders/{id} có trạng thái DRAFT, SUBMITTED, APPROVED, CANCELLED và ba actor Owner, Manager, Auditor cùng tenant. Owner được submit DRAFT và cancel DRAFT/SUBMITTED. Manager được approve SUBMITTED nhưng không duyệt đơn do chính mình tạo. Auditor chỉ được đọc.
+**Prompt:** `GET /v1/orders/{id}` has states DRAFT, SUBMITTED, APPROVED, CANCELLED and three actors—Owner, Manager, Auditor—in the same tenant. Owner can submit DRAFT and cancel DRAFT/SUBMITTED. Manager can approve SUBMITTED unless created by themselves. Auditor is read-only.
 
-**Yêu cầu:** vẽ state diagram, lập ma trận action, chọn media type, mô tả POST approval và lỗi nếu hai manager cùng duyệt.
+**Tasks:** draw the state diagram, build the action matrix, choose a media type, specify POST approval, and handle two managers approving concurrently.
 
-**Phương án tham khảo:** sử dụng state diagram ở Mục 3 và ma trận action ở Mục 3.2. Với client cần khám phá method và form, chọn Siren; response owner DRAFT có `submit`, `cancel`; response manager SUBMITTED có `approve` nếu không phải người tạo. POST approval cần idempotency key và `expectedOrderVersion`, server kiểm tra lại quyền/trạng thái trong transaction. Người thắng race tạo approval và chuyển Order sang APPROVED; người thua nhận kết quả replay nếu cùng intent/key hoặc conflict nếu intent khác.
+**Reference approach:** use the state diagram in Section 3 and the action matrix in Section 3.2. When clients need runtime method/form discovery, choose Siren; owner DRAFT responses include `submit` and `cancel`; non-creator manager SUBMITTED responses include `approve`. POST approval requires an idempotency key and `expectedOrderVersion`, with the server re-verifying permissions/state in a transaction. The race winner creates the approval and transitions the Order to APPROVED; the loser receives a replay if sharing intent/key or a conflict if distinct.
 
-### Bài tập B — Nhận diện rò rỉ quyền qua link
+### Exercise B — Spot Permission Leakage Through Links
 
-**Đề bài:** một client không thuộc tenant-a GET resource ngoài phạm vi và nhận:
+**Prompt:** a client outside tenant-a GETs an out-of-scope resource and receives:
 
 ~~~json
 {
@@ -1166,86 +1166,86 @@ Sau đó kiểm thử hai request approve đồng thời với hai idempotency k
 }
 ~~~
 
-**Câu hỏi:** đã an toàn vì không có action thay đổi trạng thái chưa?
+**Question:** is this safe because there are no state-changing actions?
 
-**Lời giải:** chưa. Response vẫn xác nhận ID và trạng thái của đơn. Nếu chính sách ẩn sự tồn tại, phải trả **404 trung tính**, không phát `self`, ETag, link hay metadata tiết lộ đơn. Việc không cho phép POST là một điều kiện bảo mật **riêng**, vẫn cần xử lý tại endpoint.
+**Answer:** no. The response still confirms the order's ID and status. When policy requires hiding existence, return a **neutral 404**, omitting `self`, ETag, links, or metadata revealing the order. Blocking POST is a **separate** security control that must still be enforced at the endpoint.
 
-### Bài tập C — Action cũ sau khi quyền thay đổi
+### Exercise C — Stale Action After Permission Change
 
-**Đề bài:** manager GET order SUBMITTED và thấy `approve`. Quản trị viên thu hồi role. Ba mươi giây sau manager bấm duyệt bằng href cũ.
+**Prompt:** a manager GETs a SUBMITTED order and sees `approve`. An administrator revokes the role. Thirty seconds later, the manager clicks approve using the old href.
 
-**Câu hỏi:** status nên là gì và client xử lý thế nào?
+**Question:** what status should be returned and how should the client respond?
 
-**Lời giải:** endpoint kiểm tra lại quyền, từ chối với **403** nếu người gọi vẫn có quyền biết Order; hoặc **404** nếu chính sách cần ẩn cả Order. Client hiện thông báo phù hợp và GET lại representation trong phạm vi mới, thay vì tiếp tục thử lại POST. Cần kiểm tra caching/token TTL vì quyền đã thu hồi có thể còn nằm trong phiên hoặc token cũ nếu hệ thống không có cơ chế cập nhật phù hợp.
+**Answer:** the endpoint re-checks permissions and rejects with **403** if the caller may still know the Order exists, or **404** if policy hides the Order. The client shows an appropriate message and re-GETs the representation in the new scope rather than retrying POST. Also audit caching/token TTLs because revoked permissions can persist in sessions or stale tokens without timely revocation mechanisms.
 
-### Bài tập D — Chọn ETag cho hai URI khác nhau
+### Exercise D — ETag Across Two Different URIs
 
-**Đề bài:** client GET /v1/orders/o-17 nhận `ETag: "v8"`, rồi POST /v1/orders/o-17/approvals kèm `If-Match: "v8"`.
+**Prompt:** a client GETs `/v1/orders/o-17`, gets `ETag: "v8"`, and sends POST `/v1/orders/o-17/approvals` with `If-Match: "v8"`.
 
-**Câu hỏi:** có chắc đó là kiểm tra version đơn đúng chuẩn HTTP không?
+**Question:** is this guaranteed to validate the order's version per standard HTTP?
 
-**Lời giải:** không. `If-Match` áp dụng cho **target resource của request POST**, trong khi ETag được lấy từ GET **Order URI**. Có thể dùng PATCH lên chính Order URI với `If-Match`; hoặc giữ POST approvals và gửi `expectedOrderVersion` trong body/custom condition được tài liệu hóa, server thực hiện CAS trong transaction. Khi version body đã cũ, API ví dụ trả **409 Conflict**.
+**Answer:** no. `If-Match` applies to the **target resource of the POST request**, whereas the ETag came from GETting the **Order URI**. Either use PATCH on the Order URI with `If-Match`, or keep POST approvals with `expectedOrderVersion` in the body/documented custom condition and run transactional CAS on the server. When the body version is stale, the sample API returns **409 Conflict**.
 
-### Bài tập E — Thêm action mới không phá client cũ
+### Exercise E — Adding a New Action Without Breaking Older Clients
 
-**Đề bài:** sản phẩm muốn thêm thao tác `request-changes` khi Order SUBMITTED, chỉ manager có quyền. Client mobile cũ không biết action này.
+**Prompt:** product wants a new `request-changes` action on SUBMITTED orders for authorized managers. Legacy mobile clients do not know this action.
 
-**Phương án tham khảo:** tạo relation/action có ngữ nghĩa riêng, mô tả method, input, trạng thái chuyển tiếp và errors; phát action theo policy. Client cũ nên bỏ qua action không biết, client mới hiển thị nút khi action xuất hiện. Không đổi nghĩa action `approve` để lén biểu diễn “yêu cầu sửa”; nếu hợp đồng hiện hành chưa có quy tắc tương thích cho action mới, cần version/profile và kế hoạch triển khai rõ ràng.
+**Reference approach:** define a dedicated relation/action with clear semantics, method, inputs, transitions, and errors; emit it per policy. Legacy clients ignore unknown actions while newer clients render the button when present. Never hijack `approve` semantics to mean "request changes"; if the existing contract lacks forward-compatibility rules for new actions, plan versioning/profiles and rollout explicitly.
 
-## 17. Các phản mẫu dễ gặp
+## 17. Common Anti-Patterns
 
-| Phản mẫu | Rủi ro | Cách khắc phục |
+| Anti-Pattern | Risk | Fix |
 |---|---|---|
-| Trả mọi action cho mọi role và status | Client không biết thao tác nào thực sự hợp lệ | Sinh action từ policy theo trạng thái và principal |
-| Ẩn nút trên frontend rồi bỏ kiểm tra backend | Gọi API trực tiếp có thể vượt quyền | Kiểm tra authentication, authorization và business state ở command handler |
-| Coi link đã phát là quyền vĩnh viễn | Quyền hoặc đơn thay đổi sau GET | Reauthorize, kiểm tra version/trạng thái khi thực thi |
-| Chỉ dựa vào role mà không kiểm tra owner/tenant | Manager tự duyệt hoặc truy cập chéo tenant | Kiểm tra đầy đủ role, owner, tenant, scope và tách nhiệm vụ |
-| Trả `actions: []` kèm dữ liệu ngoài tenant | Lộ ID và trạng thái resource | 404 trung tính khi không được xem |
-| Dùng HAL `href` như thể tự chứa method POST | Client có thể gửi GET sai hoặc đoán payload | Relation docs/profile hoặc Siren/HAL-FORMS |
-| Dùng ETag của Order làm `If-Match` cho URI approvals mà không có hợp đồng | Hiểu sai precondition trên target resource | PATCH cùng Order URI hoặc expectedOrderVersion/CAS trên command |
-| Cache Siren/HAL riêng tư như dữ liệu public | Action của manager có thể bị phục vụ cho người khác | no-store, phân tách cache và validator theo representation |
-| Tạo action có URI phụ thuộc header Host không tin cậy | Sinh link trỏ miền bị thao túng | Trusted proxy, cấu hình base URL hoặc relative link |
-| Client tự dựng URL thay vì đọc rel/action | Client dễ hỏng khi đổi URI | Dùng relation/action hợp đồng và bỏ qua action lạ an toàn |
-| Tự POST mọi action mới xuất hiện | Side effect trái ý định người dùng | Chỉ thực thi khi được ủy quyền hoặc user xác nhận |
-| Retry POST không có idempotency | Trùng approval/email/event | Idempotency key, DB constraint, outbox và kiểm tra side effect |
-| Chỉ test GET có/không action | Bỏ lọt lỗi phân quyền ở endpoint đích | Test POST trực tiếp, quyền bị thu hồi, stale state và race |
-| Trộn media type HAL và Siren cùng payload mà không thống nhất | Client parse sai representation | Hợp đồng Content-Type/Accept và serializer/test phù hợp |
-| Không document rel riêng và version | Client không hiểu ý nghĩa action hoặc upgrade khó | Relation URI/profile, OpenAPI và chiến lược tương thích |
-| Tính permission từng item bằng truy vấn lặp | N+1 queries, collection tải chậm | Batch policy evaluation, projection và pagination |
+| Returning all actions for all roles and statuses | Clients cannot tell which operations are actually valid | Generate actions from policy based on state and principal |
+| Hiding UI buttons and skipping backend checks | Direct API calls bypass authorization | Enforce authentication, authorization, and state in command handlers |
+| Treating emitted links as permanent grants | Permissions or order state change after GET | Reauthorize and check version/state at execution time |
+| Checking role without checking owner/tenant | Managers self-approve or cross tenant boundaries | Verify role, owner, tenant, scope, and separation of duties |
+| Returning `actions: []` with out-of-tenant data | Leaks IDs and resource state | Neutral 404 when unauthorized to view |
+| Treating HAL `href` as implicitly meaning POST | Clients send wrong GETs or guess payloads | Relation docs/profiles or Siren/HAL-FORMS |
+| Using Order ETag as `If-Match` on approvals URI without a contract | Misapplies precondition to wrong target resource | PATCH Order URI or expectedOrderVersion/CAS on command |
+| Publicly caching private Siren/HAL responses | Manager actions leaked to other users | no-store, isolated cache keys, and variant-aware validators |
+| Generating action URIs from untrusted Host headers | Links point to attacker-controlled domains | Trusted proxies, configured base URL, or relative links |
+| Hardcoding URLs in clients instead of reading rel/action | Clients break on URI refactors | Use contracted relations/actions and ignore unknown ones safely |
+| Auto-POSTing every newly appearing action | Unintended user side effects | Execute only upon explicit authorization or user confirmation |
+| Retrying POST without idempotency | Duplicate approvals/emails/events | Idempotency keys, DB constraints, outbox, and side-effect guards |
+| Testing only GET action presence/absence | Misses target endpoint authorization bugs | Test direct POSTs, revoked roles, stale states, and races |
+| Mixing HAL and Siren in one payload unannounced | Clients fail to parse representations | Enforce Content-Type/Accept contracts and matching serializers/tests |
+| Undocumented custom rels and versions | Clients misunderstand actions or struggle to upgrade | Relation URIs/profiles, OpenAPI, and compatibility plans |
+| Querying per-item permissions in a loop | N+1 queries, slow collection loads | Batch policy checks, projections, and pagination |
 
-## 18. Checklist thiết kế và tài liệu tham khảo
+## 18. Design Checklist and References
 
-### Checklist trước khi phát hành
+### Pre-Release Checklist
 
-- [ ] Resource có URI, biểu diễn trạng thái và action/rel được định nghĩa rõ.
-- [ ] Có ma trận **trạng thái × role × owner × tenant** cho từng thao tác.
-- [ ] Phân biệt link điều hướng, action/affordance và **authorization thực thi**.
-- [ ] Server chỉ sinh action sau khi xác minh người gọi **được xem resource**.
-- [ ] GET và command handler dùng chung các quy tắc policy, với **kiểm tra lại khi ghi**.
-- [ ] Endpoint chống TOCTOU bằng transaction, state validation và concurrency control.
-- [ ] ETag/If-Match được áp dụng **đúng target URI**; command subresource có cơ chế version của parent riêng nếu cần.
-- [ ] POST có side effect có idempotency key, bảo vệ replay và xử lý kết quả không rõ.
-- [ ] HAL link không bị nhầm với action có method/fields; media type được công bố chính xác.
-- [ ] Mọi relation/action tùy biến có tên/ngữ nghĩa ổn định, tài liệu và kế hoạch tương thích.
-- [ ] Không tiết lộ ID, trạng thái, link, relation, ETag hoặc metadata từ resource ngoài tenant/ACL.
-- [ ] 401/403/404/409/412/428/201/202/204 được dùng theo ngữ nghĩa HTTP và hợp đồng nghiệp vụ.
-- [ ] Representation phụ thuộc quyền được xử lý cache/ETag đúng; không dùng shared cache lẫn người gọi.
-- [ ] URI, Host, forwarded headers, credential và signed URL có mô hình tin cậy rõ ràng.
-- [ ] Client có thể bỏ qua action chưa biết, xử lý action biến mất và GET lại sau command.
-- [ ] Nếu collection nhúng action theo item, policy và hiệu năng N+1 đã được kiểm tra.
-- [ ] OpenAPI mô tả method/payload/error; hypermedia response thể hiện affordance tại runtime.
-- [ ] Test matrix bao gồm đủ state/role, direct POST, cross-tenant, stale link, idempotency, concurrency, cache và content type.
-- [ ] Observability có requestId, action type, state transition, authorization-denied rate và conflict rate, nhưng không log token/PII.
-- [ ] Có runbook khi action hiển thị lệch quyền, phiên bản cache sai hoặc hàng loạt POST bị conflict.
+- [ ] Resources have clear URIs, state representations, and defined actions/rels.
+- [ ] A **state × role × owner × tenant** matrix exists for every operation.
+- [ ] Navigation links, action affordances, and **execution authorization** are kept distinct.
+- [ ] Server generates actions only after verifying caller **is authorized to view the resource**.
+- [ ] GET and command handlers share policy rules, with **re-checks on write**.
+- [ ] Endpoints guard against TOCTOU with transactions, state checks, and concurrency control.
+- [ ] ETag/`If-Match` applies to the **matching target URI**; subresource commands enforce parent versioning explicitly where needed.
+- [ ] Side-effecting POSTs use idempotency keys, replay protection, and uncertain-outcome recovery.
+- [ ] HAL links are not mistaken for method/field actions; media types are declared accurately.
+- [ ] Every custom relation/action has a stable name/meaning, docs, and compatibility plan.
+- [ ] No IDs, states, links, relations, ETags, or metadata leak from out-of-tenant/ACL resources.
+- [ ] 401/403/404/409/412/428/201/202/204 align with HTTP semantics and business contracts.
+- [ ] Permission-dependent representations handle caching/ETags properly; no cross-caller shared caches.
+- [ ] URIs, Host, forwarded headers, credentials, and signed URLs follow explicit trust models.
+- [ ] Clients safely ignore unknown actions, tolerate vanished actions, and re-GET after commands.
+- [ ] When collections embed per-item actions, policies and N+1 performance are verified.
+- [ ] OpenAPI documents methods/payloads/errors; hypermedia responses surface runtime affordances.
+- [ ] Test matrix covers state/role combinations, direct POSTs, cross-tenant, stale links, idempotency, concurrency, caching, and content types.
+- [ ] Observability records requestId, action type, state transitions, auth-denied rates, and conflict rates without logging tokens or PII.
+- [ ] Runbooks exist for permission-mismatched actions, stale cache versions, or elevated POST conflict rates.
 
-### Tài liệu để tìm hiểu sâu
+### Further Reading
 
-- **RFC 8288 — Web Linking:** relation type và ngữ nghĩa của liên kết. [RFC 8288](https://www.rfc-editor.org/rfc/rfc8288)
-- **RFC 9110 — HTTP Semantics:** GET/POST/PATCH-related HTTP preconditions, ETag, status code và cache liên quan. [RFC 9110](https://www.rfc-editor.org/rfc/rfc9110)
-- **RFC 9457 — Problem Details for HTTP APIs:** phản hồi lỗi máy đọc được. [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457)
-- **RFC 6906 — The 'profile' Link Relation Type:** bổ sung thông tin ngữ nghĩa của representation. [RFC 6906](https://www.rfc-editor.org/rfc/rfc6906)
-- **OpenAPI 3.1:** mô tả endpoint, schema, security và response. [OpenAPI 3.1](https://spec.openapis.org/oas/v3.1.0)
-- **Spring HATEOAS:** `EntityModel`, `Link` và hỗ trợ hypermedia; đối chiếu API với phiên bản thư viện đang triển khai.
-- **HAL, Siren và HAL-FORMS:** chọn và kiểm tra media type, relation, action/template đúng theo format thực tế của client/server.
+- **RFC 8288 — Web Linking:** relation types and link semantics. [RFC 8288](https://www.rfc-editor.org/rfc/rfc8288)
+- **RFC 9110 — HTTP Semantics:** GET/POST/PATCH HTTP preconditions, ETags, status codes, and caching. [RFC 9110](https://www.rfc-editor.org/rfc/rfc9110)
+- **RFC 9457 — Problem Details for HTTP APIs:** machine-readable error responses. [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457)
+- **RFC 6906 — The 'profile' Link Relation Type:** supplementary representation semantics. [RFC 6906](https://www.rfc-editor.org/rfc/rfc6906)
+- **OpenAPI 3.1:** endpoints, schemas, security, and responses. [OpenAPI 3.1](https://spec.openapis.org/oas/v3.1.0)
+- **Spring HATEOAS:** `EntityModel`, `Link`, and hypermedia support; match API usage to your deployed library version.
+- **HAL, Siren, and HAL-FORMS:** pick and test media types, relations, and actions/templates matching client/server reality.
 
-**Điểm cần nhớ:** hypermedia hữu ích khi server phát ra **những bước tiếp theo phù hợp với resource và người gọi**, nhưng quyền thực thi luôn được xác định lại tại endpoint. Thiết kế đúng cần kết hợp relation/action có ngữ nghĩa, state machine, kiểm tra quyền theo tenant/owner, concurrency, idempotency, cache và các bài kiểm thử đổi quyền hoặc đổi trạng thái giữa hai HTTP request.
+**Key takeaway:** hypermedia shines when servers emit **next steps tailored to the resource and caller**, while execution authorization is always re-enforced at the endpoint. Sound designs combine semantic relations/actions, state machines, tenant/owner authorization, concurrency, idempotency, caching, and tests simulating role or state changes between HTTP requests.

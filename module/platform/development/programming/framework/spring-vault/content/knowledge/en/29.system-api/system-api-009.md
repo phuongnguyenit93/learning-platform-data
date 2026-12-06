@@ -1,24 +1,24 @@
-# Các API lease và tác động thu hồi theo đường dẫn
+# Lease APIs and the Impact of Path-Based Revocation
 
-## 1. Vì sao lease là một phần của API hệ thống?
+## 1. Why Are Leases Part of the System API?
 
-Trong một hệ thống Java sử dụng **Spring Vault** để gọi **HashiCorp Vault** qua `VaultTemplate` hoặc `VaultOperations`, thông tin đăng nhập động của database, cloud hoặc các secrets engine khác có thể tồn tại trong thời gian ngắn. Khi trả thông tin đăng nhập động, Vault thường kèm **lease** để mô tả thời hạn sử dụng và khả năng gia hạn. Khi lease hết hạn hoặc bị thu hồi, Vault thực hiện cơ chế thu hồi tương ứng của backend, chẳng hạn xóa/vô hiệu hóa tài khoản database đã cấp.
+In a Java system using **Spring Vault** to call **HashiCorp Vault** via `VaultTemplate` or `VaultOperations`, dynamic credentials for databases, cloud providers, or other secrets engines may be short-lived. When returning dynamic credentials, Vault normally attaches a **lease** describing its lifetime and renewability. When a lease expires or is revoked, Vault executes the backend's corresponding revocation mechanism, such as deleting or disabling the issued database account.
 
-Thu hồi **một lease** thường tác động tới một credential; thu hồi **theo đường dẫn (prefix)** có thể tác động đến nhiều credential, nhiều ứng dụng đang sử dụng chúng hoặc cả token liên quan. Do đó, nhóm endpoint `sys/leases` trong chương **API hệ thống** cần được hiểu cả về **cú pháp API, phạm vi ảnh hưởng và an toàn vận hành**.
+Revoking **a single lease** typically affects one credential; revoking **by path (prefix)** can affect many credentials, multiple applications actively using them, or even related tokens. Consequently, the `sys/leases` endpoint group in the **System API** chapter must be understood in terms of **API syntax, blast radius, and operational safety**.
 
-Bài học thuộc module **SPRING_VAULT**, kết nối việc quản lý lease với xác thực theo workload, Vault ACL, vòng đời token, KV secrets, Transit, PKI, xử lý lỗi, giám sát và kiểm thử tích hợp. Nội dung dành cho cả lập trình viên cần quản lý lease đơn lẻ và người vận hành chịu trách nhiệm các tác vụ thu hồi diện rộng.
+This lesson belongs to the **SPRING_VAULT** module and connects lease management with workload authentication, Vault ACLs, token lifecycle, KV secrets, Transit, PKI, error handling, monitoring, and integration testing. It serves both developers managing individual leases and operators responsible for broad revocation tasks.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận biết `lease_id`, `lease_duration`, `renewable`, thời hạn và trạng thái của dynamic secret.
-- Dùng `sys/leases/lookup`, `sys/leases/renew`, `sys/leases/revoke` để kiểm tra, gia hạn và thu hồi đúng một lease.
-- Phân biệt **liệt kê lease theo prefix**, **revoke-prefix** và **revoke-force**.
-- Xác định phạm vi thu hồi qua prefix của `lease_id`, phân tích tác động lên hệ thống đích và ứng dụng Java.
-- Tách quyền vận hành và quyền workload trong Vault policy; xây dựng runbook kiểm tra và kiểm thử khôi phục.
+- Identify `lease_id`, `lease_duration`, `renewable`, lifetime, and state of a dynamic secret.
+- Use `sys/leases/lookup`, `sys/leases/renew`, and `sys/leases/revoke` to inspect, renew, and revoke a single lease.
+- Distinguish **listing leases by prefix**, **revoke-prefix**, and **revoke-force**.
+- Determine revocation scope via the `lease_id` prefix and analyze impact on target systems and Java applications.
+- Separate operational and workload permissions in Vault policies, and build verification and recovery runbooks.
 
-## 2. Cơ chế lease và đường dẫn phát hành
+## 2. Lease Mechanics and Issuance Paths
 
-Một phản hồi dynamic secret có thể có cấu trúc như sau (dữ liệu minh họa):
+A dynamic secret response may look like this (illustrative data):
 
 ```json
 {
@@ -32,22 +32,22 @@ Một phản hồi dynamic secret có thể có cấu trúc như sau (dữ liệ
 }
 ```
 
-**Lease ID** là định danh được Vault cấp để quản lý secret động. Phần đầu của lease ID thường phản ánh **đường dẫn nơi secret được yêu cầu**; trong ví dụ là `database/creds/orders-readonly/`. Phần cuối định danh lease riêng biệt. Điều này khiến prefix vừa hữu ích để tìm một nhóm lease vừa tiềm ẩn nguy cơ thu hồi quá rộng.
+**Lease ID** is the identifier issued by Vault to manage a dynamic secret. The leading portion of a lease ID typically reflects **the path where the secret was requested**—in this example, `database/creds/orders-readonly/`. The trailing portion identifies the specific lease. This makes prefixes both convenient for finding a group of leases and risky for overly broad revocations.
 
-| Trường/khái niệm | Ý nghĩa | Lưu ý khi triển khai |
+| Field/Concept | Meaning | Implementation Note |
 | --- | --- | --- |
-| `lease_id` | Định danh dùng cho lookup, renew và revoke một lease. | Giữ nguyên chính xác; không tự tạo hoặc tách lấy chỉ phần cuối để gửi API. |
-| `lease_duration` | Thời gian sống mà Vault trả về, thường tính bằng giây. | Là thời hạn của lần phát hành/gia hạn hiện tại, không phải bảo đảm tồn tại vô hạn. |
-| `renewable` | Có thể yêu cầu gia hạn lease hay không. | `true` vẫn chịu giới hạn TTL, chính sách và khả năng của secrets engine. |
-| `ttl` từ lookup | Thời gian còn lại tại thời điểm kiểm tra. | Giảm dần; không mặc định bằng `lease_duration` ban đầu. |
-| `issue_time`, `expire_time` | Thời điểm tạo và hết hạn trong metadata lease. | Hữu ích cho lập lịch, điều tra và kiểm tra đồng hồ. |
-| Prefix | Tiền tố chuỗi trong lease ID hoặc đường dẫn cấp phát liên quan. | Một prefix rộng có thể bao gồm nhiều role, ứng dụng và môi trường. |
+| `lease_id` | Identifier used to look up, renew, and revoke one lease. | Preserve verbatim; never fabricate or slice off just the suffix when calling APIs. |
+| `lease_duration` | Lifetime returned by Vault, typically in seconds. | Validity for the current issuance/renewal, not a guarantee of indefinite existence. |
+| `renewable` | Whether lease renewal can be requested. | `true` remains bounded by TTL limits, policies, and secrets engine capabilities. |
+| `ttl` from lookup | Remaining lifetime at inspection time. | Counts down; never assume it equals the initial `lease_duration`. |
+| `issue_time`, `expire_time` | Creation and expiration timestamps in lease metadata. | Useful for scheduling, investigation, and clock checks. |
+| Prefix | Leading string in the lease ID or related issuance path. | A broad prefix can span multiple roles, applications, and environments. |
 
-**Không phải tất cả secret đều có lease có thể thu hồi:** KV lưu dữ liệu tĩnh không tạo dynamic lease chỉ vì phản hồi có trường thời lượng. Với token đăng nhập, sử dụng các endpoint quản lý token phù hợp, chẳng hạn `auth/token/renew-self`, `auth/token/revoke-self` hoặc API token quản trị. Endpoint `sys/leases/renew` dành cho **secret lease**, không dùng để gia hạn auth token.
+**Not every secret has a revocable lease:** KV stores static data and does not create a dynamic lease merely because a response carries a duration field. For login tokens, use the appropriate token management endpoints, such as `auth/token/renew-self`, `auth/token/revoke-self`, or administrative token APIs. `sys/leases/renew` is for **secret leases**, not for renewing auth tokens.
 
-### 2.1. Minh họa phạm vi theo đường dẫn
+### 2.1. Illustrating Scope by Path
 
-Giả sử Vault có các lease:
+Suppose Vault holds these leases:
 
 ```text
 database/creds/orders-readonly/lease-A
@@ -57,32 +57,32 @@ database/creds/payments-readonly/lease-D
 aws/creds/exports/lease-E
 ```
 
-Các cấp độ thu hồi:
+Revocation scope levels:
 
-| Phạm vi mục tiêu | Ví dụ | Các lease minh họa bị ảnh hưởng |
+| Target Scope | Example | Illustrative Affected Leases |
 | --- | --- | --- |
-| **Một lease** | `database/creds/orders-readonly/lease-A` | Chỉ `lease-A`. |
-| **Prefix một role** | `database/creds/orders-readonly/` | `lease-A`, `lease-B`. |
-| **Prefix nhiều role** | `database/creds/orders-` | `lease-A`, `lease-B`, `lease-C`. |
-| **Prefix toàn nhóm credential** | `database/creds/` | `lease-A`, `lease-B`, `lease-C`, `lease-D`. |
-| **Prefix mount rộng hơn** | `database/` | Có thể ảnh hưởng mọi lease tương ứng bên dưới mount `database`. |
+| **Single lease** | `database/creds/orders-readonly/lease-A` | Only `lease-A`. |
+| **Single role prefix** | `database/creds/orders-readonly/` | `lease-A`, `lease-B`. |
+| **Multi-role prefix** | `database/creds/orders-` | `lease-A`, `lease-B`, `lease-C`. |
+| **Whole credential group prefix** | `database/creds/` | `lease-A`, `lease-B`, `lease-C`, `lease-D`. |
+| **Broader mount prefix** | `database/` | Can affect every matching lease under the `database` mount. |
 
-Bảng chỉ minh họa cách **khớp prefix**; trong thực tế phạm vi chịu ảnh hưởng còn phụ thuộc namespace, mount, backend và các token có path tương ứng. **Không dùng `startsWith` mơ hồ để tự sinh một lệnh revoke-prefix trong ứng dụng.** Prefix cần được phê duyệt độc lập, xác minh và giới hạn đầy đủ đến role/môi trường mong muốn.
+This table only illustrates **prefix matching**; in practice, affected scope also depends on namespace, mount, backend, and tokens with matching paths. **Never use fuzzy `startsWith` logic to auto-generate a revoke-prefix command in an application.** Prefixes must be independently approved, verified, and tightly scoped to the intended role and environment.
 
-## 3. Tổng quan các endpoint `sys/leases`
+## 3. Overview of `sys/leases` Endpoints
 
-| Tác vụ | HTTP method và endpoint | Đối tượng / ảnh hưởng |
+| Task | HTTP method and endpoint | Target / Effect |
 | --- | --- | --- |
-| Đọc metadata một lease | `POST /v1/sys/leases/lookup` | Trả trạng thái lease theo `lease_id`; không thay đổi lease. |
-| Liệt kê lease theo đường dẫn | `LIST /v1/sys/leases/lookup/:prefix` | Liệt kê phần tử dưới prefix; **yêu cầu `sudo`**. |
-| Gia hạn một lease | `POST /v1/sys/leases/renew` | Yêu cầu kéo dài thời hạn một lease còn hợp lệ, có thể gia hạn. |
-| Thu hồi một lease | `POST /v1/sys/leases/revoke` | Thu hồi lease theo `lease_id` và kích hoạt cleanup của engine. |
-| Thu hồi cả prefix | `POST /v1/sys/leases/revoke-prefix/:prefix` | Thu hồi mọi lease/đối tượng phù hợp prefix; **yêu cầu `sudo`**. |
-| Thu hồi ép buộc | `POST /v1/sys/leases/revoke-force/:prefix` | Bỏ qua lỗi thu hồi từ backend, chỉ dùng khi xử lý sự cố; **yêu cầu `sudo`**. |
+| Read metadata for one lease | `POST /v1/sys/leases/lookup` | Returns lease state for `lease_id`; does not mutate the lease. |
+| List leases by path | `LIST /v1/sys/leases/lookup/:prefix` | Lists entries under prefix; **requires `sudo`**. |
+| Renew one lease | `POST /v1/sys/leases/renew` | Requests extending a valid, renewable lease. |
+| Revoke one lease | `POST /v1/sys/leases/revoke` | Revokes the lease by `lease_id` and triggers engine cleanup. |
+| Revoke an entire prefix | `POST /v1/sys/leases/revoke-prefix/:prefix` | Revokes all leases/objects matching the prefix; **requires `sudo`**. |
+| Force revocation | `POST /v1/sys/leases/revoke-force/:prefix` | Ignores backend revocation errors; incident response only; **requires `sudo`**. |
 
-Đối với API HTTP, có thể thấy thao tác `POST`; Vault CLI đôi khi dùng `vault write` (yêu cầu cập nhật), hoặc các lệnh riêng `vault lease lookup/renew/revoke`. Không suy từ chữ “read/lookup” trong tên API rằng có thể dùng HTTP `GET` cho endpoint `sys/leases/lookup`.
+In the HTTP API, these use `POST`; the Vault CLI sometimes uses `vault write` (an update operation) or dedicated `vault lease lookup/renew/revoke` commands. Do not infer from "read/lookup" in the endpoint name that HTTP `GET` works for `sys/leases/lookup`.
 
-### 3.1. Lease lookup
+### 3.1. Lease Lookup
 
 Request:
 
@@ -96,7 +96,7 @@ X-Vault-Token: <AUTHORIZED_TOKEN>
 }
 ```
 
-Ví dụ phần `data` của phản hồi Vault (rút gọn):
+Example `data` section of Vault's response (abbreviated):
 
 ```json
 {
@@ -110,9 +110,9 @@ Ví dụ phần `data` của phản hồi Vault (rút gọn):
 }
 ```
 
-`lookup` **không tự gia hạn** và không làm thời hạn của secret dài thêm. Dù API trả metadata, danh tính gọi vẫn cần policy cho phép; không cấp quyền đọc/tra cứu lease hàng loạt cho mọi workload. Các trường/kiểu dữ liệu cụ thể có thể thay đổi theo phiên bản Vault và backend.
+`lookup` **does not renew** and does not extend a secret's lifetime. Even though the API only returns metadata, the calling identity still needs an allowing policy; never grant bulk lease lookup/listing permissions to every workload. Exact fields and data types may vary by Vault version and backend.
 
-### 3.2. Renew: `increment` là yêu cầu, không phải phép cộng thời gian
+### 3.2. Renew: `increment` Is a Request, Not Time Addition
 
 ```http
 POST /v1/sys/leases/renew
@@ -125,9 +125,9 @@ X-Vault-Token: <AUTHORIZED_TOKEN>
 }
 ```
 
-`increment=1800` là đề nghị để TTL mới khoảng **1.800 giây tính từ lúc gia hạn**, không phải cộng thêm 1.800 giây vào `expire_time` cũ. Backend có thể điều chỉnh giá trị này theo TTL tối đa, quy tắc role và khả năng renew; ứng dụng phải đọc `lease_duration`/trạng thái sau gia hạn thay vì giả định request thành công có nghĩa TTL chính xác bằng giá trị gửi đi.
+`increment=1800` requests a new TTL of roughly **1,800 seconds from the time of renewal**, not adding 1,800 seconds onto the old `expire_time`. The backend may clamp this value based on max TTL, role rules, and renewability; the application must read `lease_duration`/status after renewal rather than assuming a successful request yielded the exact requested TTL.
 
-### 3.3. Revoke: một lease và `sync`
+### 3.3. Revoke: Single Lease and `sync`
 
 ```http
 POST /v1/sys/leases/revoke
@@ -140,60 +140,60 @@ X-Vault-Token: <AUTHORIZED_TOKEN>
 }
 ```
 
-Thu hồi lease có nghĩa Vault yêu cầu backend vô hiệu hóa secret tương ứng, chẳng hạn chạy lệnh revoke/drop user với plugin database. `sync=true` yêu cầu Vault xử lý và chỉ phản hồi khi hoàn tất hoặc báo lỗi; **mặc định revoke có thể được đưa vào hàng đợi**. Vì thế, kết quả HTTP thành công khi dùng cơ chế mặc định chưa chắc chứng minh hệ thống đích đã dọn credential ngay tại thời điểm nhận phản hồi.
+Revoking a lease means Vault asks the backend to invalidate the corresponding secret, such as running a revoke/drop-user statement via the database plugin. `sync=true` asks Vault to process and respond only upon completion or failure; **by default, revocations may be queued**. Hence, an HTTP success under default async behavior does not prove the target system has already cleaned up the credential at the instant the response arrives.
 
-## 4. Thực hành CLI: quan sát lease trước khi thu hồi
+## 4. CLI Practice: Observing a Lease Before Revoking
 
-Giả định môi trường lab có secrets engine database tại `database/`, role `orders-readonly` tồn tại và kết nối đến database thử nghiệm đã cấu hình. Các ví dụ dưới đây **không chứa credential thật** và không nhằm chạy trên môi trường production.
+Assume a lab environment has the database secrets engine mounted at `database/`, role `orders-readonly` exists, and connectivity to a test database is configured. The examples below **contain no real credentials** and are not meant to run in production.
 
-### 4.1. Nhận credential động và lưu lease ID
+### 4.1. Acquiring a Dynamic Credential and Recording the Lease ID
 
 ```bash
-# Danh tính workload được cấp quyền đọc role database.
+# Workload identity authorized to read the database role.
 vault read database/creds/orders-readonly
 ```
 
-Phản hồi có `lease_id`, `lease_duration`, `lease_renewable` và dữ liệu `username`/`password`. Khi thao tác tiếp, dùng **lease ID thực được Vault trả về**; các giá trị như `lease-A` trong bài chỉ để minh họa.
+The response includes `lease_id`, `lease_duration`, `lease_renewable`, and `username`/`password` data. For subsequent steps, use the **actual lease ID returned by Vault**; values like `lease-A` in this text are purely illustrative.
 
 ```bash
-# Ví dụ: LEASE_ID được nhận qua kênh bảo mật, không in credential.
+# Example: LEASE_ID passed securely, without printing credentials.
 vault lease lookup "$LEASE_ID"
 vault lease renew -increment=900 "$LEASE_ID"
 vault lease lookup "$LEASE_ID"
 ```
 
-Sau renew, đọc lại `ttl` và `renewable` để xác nhận giá trị thực. Một lease `renewable=false` không được xử lý như thể luôn có thể gia hạn; ứng dụng phải lập kế hoạch yêu cầu credential mới và chuyển kết nối sang credential mới trước khi bản cũ không còn hiệu lực.
+After renewal, read back `ttl` and `renewable` to confirm actual values. A lease with `renewable=false` must not be treated as perpetually renewable; the application must plan to request a fresh credential and switch connections over before the old one expires.
 
-### 4.2. Thu hồi riêng một credential
+### 4.2. Revoking a Single Credential
 
 ```bash
-# Chỉ thử với lease sinh bởi môi trường test.
+# Test only with leases created in a test environment.
 vault lease revoke "$LEASE_ID"
 ```
 
-Nếu credential chưa hết hạn, sau thu hồi Vault sẽ yêu cầu backend hủy hiệu lực. Với database engine, quá trình này thường liên quan đến thu hồi/xóa user hoặc quyền tương ứng. **Kết nối đang mở** có thể có hành vi khác nhau tùy DBMS, quyền, phiên làm việc và cấu hình plugin; không giả định mọi connection lập tức bị cắt ngay. Hãy kiểm thử ở DBMS thực tế.
+If the credential has not expired yet, Vault asks the backend to revoke it. For the database engine, this usually runs statements to revoke/drop the user or its grants. **Already-open connections** may behave differently depending on the DBMS, privileges, session state, and plugin configuration; never assume every open connection drops instantaneously. Test against your actual DBMS.
 
-### 4.3. Liệt kê lease trong một role (quyền vận hành)
+### 4.3. Listing Leases Under a Role (Operational Privilege)
 
 ```bash
-# Chỉ dùng identity vận hành có quyền LIST và sudo phù hợp.
+# Use only an operational identity with appropriate LIST and sudo rights.
 vault list sys/leases/lookup/database/creds/orders-readonly/
 ```
 
-Lệnh trả các **phần tên nằm dưới prefix**, không tự trả đầy đủ user/password. Từ kết quả, người vận hành có thể đối chiếu lease ID cần điều tra, thời điểm cấp và danh tính hệ thống đích. Việc gọi `LIST` ở đây không thu hồi lease.
+This command returns **key suffixes under the prefix**, without returning usernames or passwords. From the list, operators can correlate the lease ID under investigation, issuance timestamp, and target system identity. Calling `LIST` here does not revoke any leases.
 
-**Không trao quyền liệt kê và revoke-prefix cho application token** chỉ để ứng dụng quản lý credential của chính nó. Spring Vault có cơ chế quản lý vòng đời secret phù hợp hơn cho workload thông thường.
+**Do not grant listing and revoke-prefix permissions to application tokens** just so an app can manage its own credentials. Spring Vault provides much better lifecycle mechanisms for normal workloads.
 
-## 5. Thu hồi theo prefix: một thao tác có phạm vi lớn
+## 5. Revoking by Prefix: A High-Impact Operation
 
-Khi cần thu hồi tất cả credentials đã phát hành bởi role `orders-readonly` (chẳng hạn do lộ quyền truy cập), quản trị viên có thể gọi:
+When all credentials issued by `orders-readonly` must be revoked (for example, due to leaked access), an administrator can run:
 
 ```bash
-# Ví dụ LAB: thu hồi toàn bộ lease dưới role đã chọn.
+# LAB example: revoke all leases under the selected role.
 vault lease revoke -prefix database/creds/orders-readonly/
 ```
 
-Hoặc gọi API HTTP:
+Or via HTTP API:
 
 ```http
 POST /v1/sys/leases/revoke-prefix/database/creds/orders-readonly/
@@ -205,76 +205,76 @@ Content-Type: application/json
 }
 ```
 
-**Tác động:** tất cả secret có lease ID khớp prefix bị đưa vào phạm vi thu hồi. Với tiền tố lớn hơn, có thể ảnh hưởng **nhiều role và nhiều workload**; API cũng có thể thu hồi token dựa trên thuộc tính đường dẫn phát hành token theo quy tắc Vault. Những lời gọi đọc secret khác có thể tiếp tục cấp credential mới nếu role và quyền đọc vẫn còn hiệu lực. Revoke-prefix không mặc nhiên ngăn một ứng dụng xin lại credential ngay lập tức.
+**Impact:** every secret whose lease ID matches the prefix enters the revocation scope. With a broader prefix, this can affect **multiple roles and multiple workloads**; the API can also revoke tokens based on token issuance-path attributes per Vault rules. Subsequent secret reads can still issue new credentials if the role and read policies remain active. Revoke-prefix does not inherently block an application from immediately requesting a new credential.
 
 ```mermaid
 flowchart TD
-    A["Yêu cầu revoke-prefix database/creds/orders-readonly/"]
-    A --> B["Vault xác định lease phù hợp prefix"]
+    A["Request revoke-prefix database/creds/orders-readonly/"]
+    A --> B["Vault identifies leases matching prefix"]
     B --> C["Lease A: pod orders-1"]
     B --> D["Lease B: pod orders-2"]
     B --> E["Lease C: batch orders"]
-    C --> F["Plugin DB thu hồi credential A"]
-    D --> G["Plugin DB thu hồi credential B"]
-    E --> H["Plugin DB thu hồi credential C"]
-    F --> I["Ứng dụng phải nhận credential mới nếu còn được phép"]
+    C --> F["DB plugin revokes credential A"]
+    D --> G["DB plugin revokes credential B"]
+    E --> H["DB plugin revokes credential C"]
+    F --> I["Apps must obtain new credentials if still authorized"]
     G --> I
     H --> I
 ```
 
-### 5.1. Tác động tới các hệ thống đang chạy
+### 5.1. Impact on Running Systems
 
-| Thành phần | Điều có thể xảy ra sau revoke-prefix | Hành động chuẩn bị |
+| Component | What Can Happen After Revoke-Prefix | Preparation Action |
 | --- | --- | --- |
-| **Database** | Các tài khoản/credential động bị xóa hoặc vô hiệu hóa bởi revocation statements. | Xác minh plugin/SQL revoke, rà soát connection pool và session hiện có. |
-| **Microservice Java** | Kết nối mới thất bại khi sử dụng credential cũ; một số kết nối sẵn có vẫn tồn tại tạm thời. | Thiết kế cơ chế đổi credential, cấu hình pool và retry có kiểm soát. |
-| **Batch/job** | Job đang chạy có thể lỗi giữa chừng nếu cần tạo kết nối mới. | Lập kế hoạch dừng, retry an toàn và khả năng thực hiện lại. |
-| **Cloud credentials** | Key/token động bị thu hồi phía provider, tùy cơ chế plugin và độ trễ. | Rà soát thời gian hiệu lực ở provider, tránh giả định đồng bộ tức thì. |
-| **Vault token** | Có thể bị tác động nếu prefix khớp đường dẫn tạo token; khi token cha bị revoke, cây token liên quan cũng có thể chịu ảnh hưởng. | Xác định rõ liệu mục tiêu là secret lease hay auth/session token. |
-| **Giám sát/audit** | Có thể tăng 401/403, lỗi kết nối hoặc số lần cấp lại secret. | Theo dõi ngay sau lệnh và đối chiếu cả Vault lẫn backend. |
+| **Database** | Dynamic accounts/credentials are dropped or disabled by revocation statements. | Verify plugin/SQL revocation statements, inspect connection pools and active sessions. |
+| **Java microservice** | New connections fail using old credentials; some existing connections may linger temporarily. | Design credential rotation, pool configuration, and bounded retries. |
+| **Batch/job** | Running jobs may fail mid-flight if they need to open new connections. | Plan clean stops, safe retries, and idempotent re-execution. |
+| **Cloud credentials** | Dynamic keys/tokens are revoked on the provider side, subject to plugin behavior and propagation delay. | Check provider propagation times; avoid assuming instant consistency. |
+| **Vault tokens** | Can be affected if the prefix matches a token-creation path; when a parent token is revoked, its token tree may also be affected. | Clarify whether the target is a secret lease or an auth/session token. |
+| **Monitoring/audit** | Spikes in 401/403, connection failures, or secret re-issuance rate. | Monitor immediately after running the command and cross-check both Vault and backend. |
 
-### 5.2. Những nhầm lẫn phổ biến về path
+### 5.2. Common Path Mistakes
 
-- `database/creds/orders-readonly/` là **prefix lease ID do endpoint cấp secret sinh ra**, không phải tên user database hay một thư mục vật lý.
-- `database/creds/` rộng hơn một role; nó có thể thu hồi cả credential của ứng dụng khác sử dụng chung engine.
-- `database/` rộng hơn nữa và có thể chạm đến nhiều tập lease của mount.
-- `sys/leases/lookup/database/creds/orders-readonly/` là **đường dẫn để liệt kê**, không phải prefix cần truyền nguyên vẹn vào `revoke-prefix`.
-- Việc sửa/xóa Vault policy hoặc ngắt quyền đọc role **không đồng nghĩa** với vô hiệu hóa ngay toàn bộ dynamic credentials đã được cấp. Khi có sự cố, phải chọn đúng thao tác ngăn phát hành mới và/hoặc thu hồi credential đã phát hành.
+- `database/creds/orders-readonly/` is a **lease ID prefix generated by the secret issuance endpoint**, not a database username or physical folder.
+- `database/creds/` is broader than one role; it can revoke credentials for other applications sharing the same engine.
+- `database/` is broader still and can touch many lease sets across the mount.
+- `sys/leases/lookup/database/creds/orders-readonly/` is the **listing path**, not the prefix to pass verbatim into `revoke-prefix`.
+- Modifying/deleting a Vault policy or cutting role read permissions **is not equivalent** to immediately invalidating all already-issued dynamic credentials. During an incident, choose the exact operations needed to stop new issuance and/or revoke existing credentials.
 
-Người vận hành phải dùng prefix **được kiểm tra và cho phép theo runbook**, bảo đảm không nhầm mount, namespace hoặc môi trường production/staging. Trong hệ thống có namespace, endpoint cùng đường dẫn văn bản có thể thuộc các namespace khác nhau; xác thực cả Vault namespace trước thao tác.
+Operators must use prefixes **verified and authorized by a runbook**, ensuring no confusion across mounts, namespaces, or production/staging environments. In namespace-enabled deployments, identical path strings can belong to different namespaces; always verify the Vault namespace before acting.
 
-## 6. Revoke-prefix khác gì revoke-force?
+## 6. How Does Revoke-Prefix Differ from Revoke-Force?
 
-Hai endpoint có tên gần nhau nhưng hậu quả rất khác:
+The two endpoints look similar by name yet carry very different consequences:
 
-| Khía cạnh | `revoke-prefix` | `revoke-force` |
+| Aspect | `revoke-prefix` | `revoke-force` |
 | --- | --- | --- |
-| Mục tiêu | Thu hồi các secret/token có path phù hợp. | Cố gắng thu hồi cùng phạm vi prefix trong tình huống lỗi backend. |
-| Xử lý lỗi backend | Ghi nhận và trả lỗi; lease thất bại có thể được giữ lại để tiếp tục xử lý. | **Bỏ qua lỗi thu hồi backend** và có thể xóa thông tin lease khỏi Vault. |
-| Bảo đảm đã dọn credential tại hệ thống đích | Phải kiểm tra backend, nhất là khi xử lý theo hàng đợi. | **Không bảo đảm**: credential có thể vẫn hoạt động nếu backend từ chối/không liên lạc được. |
-| Quyền | Cần `sudo` ở endpoint prefix. | Cần `sudo`; nên cấp cho ít người/danh tính khẩn cấp hơn. |
-| Tình huống phù hợp | Thu hồi cả nhóm credential khi engine hoạt động bình thường. | Phục hồi sự cố khi không thể thu hồi đúng cách và đã có biện pháp xử lý thủ công tại backend. |
+| Objective | Revoke secrets/tokens with matching paths. | Attempt to revoke the same prefix scope during backend failures. |
+| Backend error handling | Records and returns errors; failing leases may remain for retry. | **Ignores backend revocation errors** and may delete lease records from Vault. |
+| Guarantee of credential cleanup on target | Must verify backend, especially with queued processing. | **No guarantee**: credentials may stay active if the backend rejected or was unreachable. |
+| Privileges | Requires `sudo` on the prefix endpoint. | Requires `sudo`; restrict to even fewer emergency identities. |
+| Appropriate scenario | Revoking a group of credentials while the engine works normally. | Incident recovery when normal revocation fails and manual backend cleanup is in place. |
 
-Ví dụ lệnh force (chỉ để **nhận diện**, không chạy trong quy trình ứng dụng thông thường):
+Example force command (**for recognition only**, never run in normal application flows):
 
 ```bash
-# Ví dụ quản trị khẩn cấp; không thực thi tùy tiện.
+# Emergency admin example; never execute casually.
 vault lease revoke -force -prefix database/creds/orders-readonly/
 ```
 
-Tại sao nguy hiểm? Giả sử Vault không kết nối được tới database để chạy lệnh `DROP ROLE`. Khi dùng force, Vault có thể **quên lease** trong khi user DB vẫn tồn tại và tiếp tục sử dụng được. Do đó, force không phải cách “thu hồi mạnh hơn” đối với credential tại DB. Nó chủ yếu là cách xử lý trạng thái lease bị lỗi/không thể revoke theo cơ chế thông thường; người vận hành phải xác minh hoặc thu hồi thủ công credential ở provider/DB.
+Why is it dangerous? Suppose Vault cannot reach the database to execute `DROP ROLE`. Under force, Vault can **forget the lease** while the DB user still exists and remains usable. Thus, force is not a "stronger revoke" on the DB credential itself. It is primarily a way to clear stuck/irrevocable lease state inside Vault; operators must manually verify or revoke the credential at the provider/DB.
 
-**Không tự động fallback từ `revoke-prefix` sang `revoke-force` khi gặp timeout hay HTTP 500.** Lỗi revoke cần điều tra tình trạng backend và sử dụng cơ chế khôi phục phù hợp. Nếu xuất hiện *irrevocable leases*, tham khảo hướng dẫn xử lý của Vault và kiểm tra việc thu hồi ở hệ thống đích.
+**Never automatically fall back from `revoke-prefix` to `revoke-force` upon timeout or HTTP 500.** Revocation failures call for investigating backend health and following proper recovery procedures. If *irrevocable leases* appear, consult Vault's guidance and verify cleanup directly on target systems.
 
-### 6.1. `sync` ảnh hưởng gì?
+### 6.1. What Does `sync` Affect?
 
-Với `sys/leases/revoke` và `sys/leases/revoke-prefix`, request có thể đặt `sync=true` để Vault xử lý đồng bộ và chờ kết quả; mặc định lệnh có thể đưa revocation vào hàng đợi. Ngay cả khi gọi đồng bộ thành công, vẫn cần quan sát **tình trạng thực tế của backend** và các kết nối ứng dụng. Không hiểu `sync=true` là cơ chế giao dịch phân tán bảo đảm mọi phiên kết nối bên ngoài đã đóng.
+For `sys/leases/revoke` and `sys/leases/revoke-prefix`, requests can set `sync=true` so Vault processes synchronously and waits for the result; by default, the command may queue revocation. Even when synchronous execution succeeds, still observe **actual backend state** and application connections. Do not mistake `sync=true` for a distributed transaction guaranteeing every external connection has closed.
 
-## 7. Phân quyền theo nguyên tắc tối thiểu
+## 7. Least-Privilege Access Control
 
-Một token ứng dụng chỉ cần đọc credential động và sử dụng cơ chế gia hạn được cho phép; một token người vận hành mới cần quyền liệt kê, thu hồi theo prefix. Không gộp các quyền này vào một policy rộng dùng chung cho mọi deployment.
+An application token only needs to read dynamic credentials and use permitted renewal mechanics; only an operator token needs listing and prefix-revocation permissions. Never bundle both into a broad shared policy across deployments.
 
-Ví dụ minh họa policy **đọc credential động**:
+Illustrative policy for **reading dynamic credentials**:
 
 ```hcl
 path "database/creds/orders-readonly" {
@@ -282,11 +282,11 @@ path "database/creds/orders-readonly" {
 }
 ```
 
-Nếu nghiệp vụ cần ứng dụng quản lý lease đơn lẻ qua system API, có thể cấp quyền tương ứng một cách có kiểm soát; **đánh giá phạm vi vì endpoint nhận `lease_id` động trong body**:
+If business requirements dictate that an application manage individual leases via the System API, grant the corresponding permissions under tight control; **assess scope carefully because endpoints accept dynamic `lease_id` values in the request body**:
 
 ```hcl
-# Ví dụ tham khảo cho danh tính chuyên quản lý lease,
-# không áp dụng đại trà cho workload.
+# Reference example for a dedicated lease-management identity,
+# not for broad workload assignment.
 path "sys/leases/lookup" {
   capabilities = ["update"]
 }
@@ -300,10 +300,10 @@ path "sys/leases/revoke" {
 }
 ```
 
-Policy dành cho **đội vận hành chuyên trách** cần được quản trị riêng. Các endpoint liệt kê/revoke theo prefix đòi hỏi `sudo` và quyền phù hợp; ví dụ policy cho đúng nhánh role trong lab:
+Policies for **dedicated operations teams** must be managed separately. Prefix-listing and prefix-revocation endpoints require `sudo` and matching capabilities; example policy scoped to one role branch in a lab:
 
 ```hcl
-# Chỉ dành cho danh tính operator theo phạm vi đã thẩm định.
+# Strictly for an operator identity within an audited scope.
 path "sys/leases/lookup/database/creds/orders-readonly/*" {
   capabilities = ["list", "sudo"]
 }
@@ -313,13 +313,13 @@ path "sys/leases/revoke-prefix/database/creds/orders-readonly/*" {
 }
 ```
 
-Với Vault ACL, cần kiểm tra chính xác cách policy khớp cả đường dẫn gốc có hoặc không có dấu `/` cuối và những biến thể prefix được phép. Không mặc định policy mẫu này đã đủ chặt để hạn chế mọi đường dẫn ngoài phạm vi trên mọi phiên bản Vault. **Không cấp `sys/leases/revoke-force/*` cho workload thường ngày.** Force phải có chính sách và quy trình phân quyền khẩn cấp riêng.
+With Vault ACLs, verify exact policy matching on base paths with or without trailing `/` and permitted prefix variants. Do not assume this sample policy alone blocks every out-of-scope path across all Vault versions. **Never grant `sys/leases/revoke-force/*` to everyday workloads.** Force requires its own emergency policy and authorization workflow.
 
-Quyền `sudo` trong Vault ACL là đặc quyền bổ sung cho các endpoint cần khả năng này; không nhầm nó với lệnh `sudo` của hệ điều hành. Việc cấp `update` đơn thuần cho endpoint yêu cầu `sudo` có thể không đủ.
+`sudo` in Vault ACLs is an extra capability for endpoints requiring it; do not confuse it with the OS `sudo` command. Granting `update` alone on a `sudo`-protected endpoint is insufficient.
 
-## 8. Java với Spring Vault: lookup, renew, revoke một lease
+## 8. Java with Spring Vault: Looking Up, Renewing, and Revoking a Single Lease
 
-Ví dụ dưới đây minh họa một ứng dụng Java dùng `VaultOperations` thông qua bean đã được cấu hình TLS, Vault auth theo workload và ACL phù hợp. Nó **chỉ quản lý lease ID một cách tường minh**; thao tác revoke-prefix để riêng cho công cụ vận hành nhằm giảm nguy cơ thu hồi nhiều workload.
+The example below shows a Java application using `VaultOperations` via a bean configured with TLS, workload-based Vault authentication, and appropriate ACLs. It **explicitly manages single lease IDs only**; prefix revocation stays in dedicated operational tooling to avoid sweeping across multiple workloads.
 
 ```java
 import java.util.Map;
@@ -376,15 +376,15 @@ public class SingleLeaseAdminService {
         if (response == null) {
             throw new IllegalStateException("Vault returned no renew response");
         }
-        // Đọc lease_duration và renewable thực tế của response,
-        // hoặc lookup lại để lên lịch tiếp theo.
+        // Inspect actual lease_duration and renewable from response,
+        // or look up again to schedule the next check.
         return response;
     }
 
     public void revokeOne(String leaseId) {
         requireExpectedLeaseId(leaseId);
 
-        // sync=true để yêu cầu chờ kết quả revoke từ Vault.
+        // sync=true asks Vault to wait for revocation completion.
         vault.write("sys/leases/revoke",
                 Map.of("lease_id", leaseId, "sync", true));
     }
@@ -427,16 +427,16 @@ public class SingleLeaseAdminService {
 }
 ```
 
-Code dùng Java 17+ để minh họa `record` và pattern matching của `instanceof`. Cần chú ý:
+This code uses Java 17+ features (`record` and pattern matching `instanceof`). Note:
 
-- `VaultOperations.write(...)` gửi request đến endpoint cập nhật của system backend; kết quả response có thể khác nhau giữa lookup/renew/revoke.
-- `requiredData` chỉ áp dụng cho **lookup**; revoke thành công có thể không có trường `data`, nên không được dùng cùng một validator.
-- `ROLE_LEASE_PREFIX` là phòng vệ bổ sung trong ứng dụng, **không thay thế policy Vault**. Với endpoint `sys/leases/revoke`, ACL trên path hệ thống không tự biểu diễn đầy đủ ràng buộc theo `lease_id` nằm trong request body.
-- Không ghi `lease_id` hay credential vào log nếu quy trình bảo mật không cho phép. Lease ID là định danh nhạy cảm về vận hành và có thể tiết lộ tên mount, role hoặc môi trường.
-- `renew` phải xử lý ngoại lệ khi lease hết hạn, không renewable, thiếu quyền hoặc backend lỗi; không trả lại credential đã hết hạn như thể nó vẫn hợp lệ.
-- Nếu cần danh sách lease, Spring Vault có API `VaultOperations.list("sys/leases/lookup/<prefix>")`, nhưng endpoint **cần `sudo`** và nên nằm ở công cụ operator riêng.
+- `VaultOperations.write(...)` submits requests to system backend update endpoints; response shapes differ across lookup, renew, and revoke.
+- `requiredData` applies only to **lookup**; a successful revoke may omit the `data` field, so do not reuse the same validator.
+- `ROLE_LEASE_PREFIX` is defense-in-depth inside the application, **not a replacement for Vault policies**. For `sys/leases/revoke`, ACLs on the system path do not enforce constraints on the `lease_id` inside the request body.
+- Never log `lease_id` or credentials unless permitted by security policy. Lease IDs are operationally sensitive identifiers that can disclose mount names, roles, or environments.
+- `renew` must handle exceptions when a lease expires, is non-renewable, lacks permission, or fails at the backend; never return an expired credential as if it were still valid.
+- When a lease list is needed, Spring Vault offers `VaultOperations.list("sys/leases/lookup/<prefix>")`, though that endpoint **requires `sudo`** and belongs in separate operator tooling.
 
-### 8.1. Lấy `lease_id` từ secret phát hành ban đầu
+### 8.1. Obtaining `lease_id` from the Initial Secret Issuance
 
 ```java
 VaultResponse secret = vaultOperations.read(
@@ -449,109 +449,109 @@ if (secret == null || secret.getLeaseId() == null
 
 String leaseId = secret.getLeaseId();
 boolean renewable = secret.isRenewable();
-// Sử dụng leaseId để theo dõi; không in secret.getData() vào log.
+// Use leaseId for tracking; never print secret.getData() to logs.
 ```
 
-Mỗi lần gọi endpoint dynamic credentials có thể sinh **credential và lease mới**. Vì vậy không gọi `vaultOperations.read` chỉ để “lookup lease hiện có”; hãy dùng `sys/leases/lookup` với lease ID đã nhận.
+Each call to a dynamic credentials endpoint can generate **a brand-new credential and lease**. Therefore, never call `vaultOperations.read` just to "look up an existing lease"; use `sys/leases/lookup` with the lease ID you already received.
 
-## 9. Spring Vault: quản lý lease tự động với SecretLeaseContainer
+## 9. Spring Vault: Automatic Lease Management with SecretLeaseContainer
 
-Phần lớn ứng dụng Java không cần tự viết lịch `lookup`/`renew` theo từng giây. Spring Vault cung cấp **`SecretLeaseContainer`** giúp yêu cầu và theo dõi dynamic secrets, gia hạn lease phù hợp và phát ra các sự kiện vòng đời.
+Most Java applications do not need to write custom second-by-second `lookup`/`renew` loops. Spring Vault provides **`SecretLeaseContainer`** to request and track dynamic secrets, renew eligible leases, and publish lifecycle events.
 
-Ý tưởng dùng container:
+Conceptual container usage:
 
 ```java
-// Ví dụ ý tưởng, giả sử bean SecretLeaseContainer đã được
-// Spring cấu hình vòng đời, TaskScheduler và VaultOperations.
+// Conceptual example assuming SecretLeaseContainer bean is configured
+// by Spring with lifecycle, TaskScheduler, and VaultOperations.
 
 secretLeaseContainer.requestRenewableSecret(
         "database/creds/orders-readonly");
 
-// Hoặc dùng mode xoay credential để yêu cầu secret mới
-// khi lease không thể gia hạn / đến ngưỡng hết hạn.
+// Or use rotating mode to request a fresh secret
+// when a lease cannot be renewed or nears expiry.
 secretLeaseContainer.requestRotatingSecret(
         "database/creds/orders-readonly");
 ```
 
-**Ý nghĩa hai mode:**
+**Meaning of the two modes:**
 
-- **Renewable:** Container cố gắng gia hạn lease khi đủ điều kiện, nhưng cuối cùng lease vẫn có thể hết hạn.
-- **Rotating:** Container theo dõi vòng đời và yêu cầu secret mới khi cần xoay credential; ứng dụng phải thực sự nhận sự kiện và thay thông tin trong connection pool, không giả định credential tự đổi ở mọi datasource chỉ vì container chạy.
+- **Renewable:** The container attempts to renew the lease while eligible, though the lease will eventually expire.
+- **Rotating:** The container tracks lifecycle and requests a new secret when credentials must rotate; the application must actively listen to events and update credentials in its connection pool rather than assuming every datasource updates automatically simply because the container runs.
 
-Có thể cấu hình ngưỡng trước hạn, mức tối thiểu trước khi renew và listener để quan sát `SecretLeaseCreatedEvent`, `SecretLeaseRenewedEvent`, `SecretLeaseExpiredEvent` hoặc lỗi tương ứng. **Vault không đẩy sự kiện chủ động tới JVM**; container tính lịch từ TTL và đồng hồ, vì vậy ứng dụng vẫn cần xử lý mất mạng, JVM restart, token hết hạn, lease bị operator thu hồi ngoài luồng.
+You can configure expiry thresholds, minimum renewal intervals, and listeners for `SecretLeaseCreatedEvent`, `SecretLeaseRenewedEvent`, `SecretLeaseExpiredEvent`, or corresponding error events. **Vault does not push events proactively to the JVM**; the container schedules work from TTLs and local clocks, so applications must still handle network drops, JVM restarts, token expiration, and out-of-band operator revocations.
 
-Dùng `SessionManager`/cơ chế xác thực tương ứng cho **workload token**. Vòng đời của Vault client token và dynamic secret lease có quan hệ nhưng không đồng nhất; một token session bị revoke có thể kéo theo việc thu hồi các secret leases đã tạo dưới token đó.
+Use `SessionManager`/the appropriate authentication mechanism for **workload tokens**. Vault client token lifecycles and dynamic secret lease lifecycles are related yet distinct; revoking a session token can cascade into revoking secret leases created under that token.
 
-**Phân định trách nhiệm:** Code chạy trong JVM xử lý lease của ứng dụng; người vận hành dùng system API và quyền `sudo` khi phải thu hồi cả cây lease theo prefix trong sự cố.
+**Separation of duties:** Code running in the JVM manages the application's own leases; operators use the System API with `sudo` when an entire prefix of leases must be revoked during an incident.
 
-## 10. Runbook thu hồi theo đường dẫn một cách an toàn
+## 10. Safe Path-Based Revocation Runbook
 
-Với môi trường có nhiều dịch vụ cùng dùng Vault, thu hồi prefix là hành động vận hành có thể gây gián đoạn. Một quy trình đủ thông tin cần xác nhận tác động trước và sau thao tác:
+In environments where multiple services share Vault, prefix revocation is a potentially disruptive operational action. A well-informed runbook verifies impact both before and after execution:
 
-1. **Xác định mục tiêu:** incident ID, dịch vụ/role bị ảnh hưởng, Vault cluster, namespace và mount chính xác.
-2. **Khoanh phạm vi:** xác định prefix lease ID đầy đủ, ví dụ `database/creds/orders-readonly/`; kiểm tra prefix không chồng sang role tương tự.
-3. **Điều tra trước:** dùng quyền operator `LIST sys/leases/lookup/:prefix`, lấy thông tin những lease liên quan và đối chiếu hệ thống đích.
-4. **Lập kế hoạch khôi phục:** xác định ứng dụng, connection pool, job đang chạy và nguồn cấp credential thay thế; phối hợp với chủ sở hữu dịch vụ.
-5. **Ngăn phát hành không mong muốn khi cần:** điều chỉnh policy/role hoặc đóng đường cấp theo runbook nếu sự cố yêu cầu; kiểm tra quyền trước khi thao tác.
-6. **Thu hồi đúng phạm vi:** ưu tiên thu hồi từng lease khi đủ; dùng `revoke-prefix` nếu thực sự cần cả nhóm, `sync=true` nếu cần chờ kết quả.
-7. **Xác minh sau:** kiểm tra lại danh sách lease, kết quả revoke, trạng thái user/credential tại backend và lỗi kết nối ở các ứng dụng.
-8. **Khôi phục và giám sát:** cấp mới credential hợp lệ, cập nhật pool, quan sát lỗi/độ trễ, xử lý lease bất khả thu hồi nếu có.
-9. **Báo cáo:** ghi rõ prefix, số lease ảnh hưởng, danh tính operator, thời điểm, kết quả Vault và xác minh tại backend; lọc bỏ dữ liệu nhạy cảm.
+1. **Identify the target:** incident ID, affected service/role, exact Vault cluster, namespace, and mount.
+2. **Bound the scope:** determine the full lease ID prefix, e.g., `database/creds/orders-readonly/`; verify it does not overlap adjacent roles.
+3. **Investigate beforehand:** using an operator identity with `LIST sys/leases/lookup/:prefix`, inspect relevant leases and cross-check target systems.
+4. **Plan recovery:** identify applications, connection pools, running jobs, and replacement credential sources; coordinate with service owners.
+5. **Prevent unwanted re-issuance if needed:** adjust policies/roles or disable issuance per runbook if the incident requires it; verify permissions before acting.
+6. **Revoke with minimal scope:** prefer single-lease revocation when sufficient; use `revoke-prefix` only when an entire group is needed, with `sync=true` when waiting on completion.
+7. **Verify afterward:** re-check the lease list, revocation results, backend user/credential state, and application connection errors.
+8. **Recover and monitor:** issue valid replacement credentials, refresh pools, watch error rates/latency, and handle any irrevocable leases.
+9. **Report:** record prefix, number of affected leases, operator identity, timestamp, Vault result, and backend verification; redact sensitive data.
 
-Không cung cấp một chức năng gọi `revoke-prefix` trực tiếp cho người dùng cuối qua endpoint API của microservice. Nếu phải tự động hóa trong hệ thống vận hành, dùng danh tính giới hạn và cơ chế phê duyệt/kiểm soát tương ứng với mức tác động.
+Never expose a `revoke-prefix` action directly to end users via a microservice API endpoint. When automated inside operations tooling, enforce scoped identities and approval/control gates proportional to the blast radius.
 
-## 11. Lỗi thường gặp và cách xử lý
+## 11. Common Errors and Resolution
 
-| Hiện tượng | Ý nghĩa có thể | Xử lý phù hợp |
+| Symptom | Possible Cause | Appropriate Action |
 | --- | --- | --- |
-| `lookup` trả 404/lease không tìm thấy | Lease đã hết hạn, đã revoke hoặc sai ID. | Không tiếp tục dùng credential cũ; yêu cầu secret mới khi được phép. |
-| `renew` bị từ chối | Lease không `renewable`, vượt TTL tối đa, token thiếu quyền hoặc backend lỗi. | Xem `renewable`, TTL và quyền; dùng chiến lược rotate thay vì retry mãi. |
-| `revoke` trả thành công nhưng DB user còn tồn tại tạm thời | Revoke bất đồng bộ, backend chậm hoặc kết nối hiện tại còn sống. | Kiểm tra job revoke, dùng sync khi phù hợp, xác minh trực tiếp DB. |
-| `revoke-prefix` trả 403 | Chưa có quyền `sudo` hoặc scope policy không phù hợp. | Dùng danh tính operator đã được cấp đúng quyền; không nâng quyền của workload thường ngày. |
-| `revoke-prefix` ảnh hưởng nhiều ứng dụng | Prefix quá rộng hoặc nhiều role cùng chung mount. | Khôi phục credential cho các ứng dụng bị ảnh hưởng, sửa runbook và giới hạn quyền. |
-| Revoke lỗi do backend unreachable | Vault không thể dọn user/key tại backend. | Kiểm tra kết nối/config plugin, xử lý lỗi backend, tránh tự force. |
-| `revoke-force` thành công nhưng provider credential vẫn hoạt động | Vault bỏ qua lỗi và quên lease dù tài nguyên chưa bị xóa. | Thu hồi thủ công ở provider, audit và đối chiếu dữ liệu còn sót. |
-| Lease liên tục bị cấp mới sau revoke-prefix | Role và quyền đọc dynamic credential vẫn hoạt động. | Xem lại cơ chế phát hành mới, giải quyết nguyên nhân sự cố. |
-| Hàng loạt ứng dụng lỗi sau token revoke | Secret lease gắn với session token có thể bị thu hồi theo. | Quan sát vòng đời session/token và khởi tạo lại dynamic credentials an toàn. |
+| `lookup` returns 404 / lease not found | Lease expired, already revoked, or wrong ID. | Stop using the old credential; request a new secret when permitted. |
+| `renew` is rejected | Lease is non-renewable, exceeded max TTL, token lacks permissions, or backend failed. | Check `renewable`, TTL, and permissions; use rotation instead of infinite retries. |
+| `revoke` succeeds yet DB user lingers briefly | Async revocation, slow backend, or active connection still open. | Check revocation queue/jobs, use `sync` when appropriate, verify DB directly. |
+| `revoke-prefix` returns 403 | Missing `sudo` capability or wrong policy scope. | Use an appropriately authorized operator identity; never elevate everyday workload tokens. |
+| `revoke-prefix` hits multiple apps | Prefix too broad or multiple roles share a mount. | Recover credentials for impacted apps, fix runbook, and narrow permissions. |
+| Revocation fails due to unreachable backend | Vault cannot clean up user/key on target. | Check plugin connectivity/config, resolve backend outage, avoid jumping to force. |
+| `revoke-force` succeeds yet provider credential stays active | Vault ignored errors and dropped lease state while target resource remained. | Revoke manually on provider, audit, and reconcile leftover state. |
+| Leases keep getting re-issued after `revoke-prefix` | Role and dynamic-credential read permissions remain active. | Review issuance controls and resolve the root cause of the incident. |
+| Widespread app failures after token revocation | Secret leases tied to the session token were revoked with it. | Inspect session/token lifecycle and safely re-initialize dynamic credentials. |
 
-Khi xử lý retry, phân biệt `429`/timeout/`5xx` với `400`/`403` hoặc lease đã hết hạn. Với `revoke`/`revoke-prefix`, một timeout có thể xảy ra **sau khi server đã nhận thao tác**, nên tuyệt đối không coi việc thử lại hàng loạt như thao tác không có tác dụng phụ. Theo dõi trạng thái thực tế trước khi quyết định bước tiếp.
+When implementing retries, distinguish `429`/timeouts/`5xx` from `400`/`403` or expired leases. For `revoke`/`revoke-prefix`, a timeout may occur **after the server already accepted the operation**, so never treat mass retries as side-effect-free. Check real state before deciding the next step.
 
-## 12. Kiểm thử tích hợp và bài tập
+## 12. Integration Testing and Exercise
 
-Dùng Vault thử nghiệm cùng database giả lập/instance test mà secrets engine có quyền tạo và revoke user. Không nên kiểm thử tác động thu hồi diện rộng với Vault production.
+Use a test Vault paired with a sandbox/test database where the secrets engine has rights to create and revoke users. Never test broad revocation impact against a production Vault.
 
-Các ca kiểm thử cần có:
+Required test cases:
 
-1. **Lease thực:** đọc `database/creds/orders-readonly`, nhận `lease_id` không rỗng, TTL và `renewable` đúng cấu hình.
-2. **Lookup:** gọi `sys/leases/lookup` với ID thực, nhận cùng ID và metadata thời hạn; không tạo credential mới.
-3. **Renew:** gia hạn lease renewable, kiểm tra `lease_duration` thực tế thay vì so với TTL cộng dồn.
-4. **Revoke đơn:** thu hồi một lease, xác minh DB user/key tương ứng đã bị xóa hoặc vô hiệu hóa; lease khác vẫn tồn tại.
-5. **Liệt kê prefix:** operator có `sudo` liệt kê những lease dưới `database/creds/orders-readonly/` mà không làm đổi số lượng.
-6. **Revoke-prefix:** tạo hai lease cùng role và một lease khác role; thu hồi prefix role đầu, xác minh chỉ các lease đúng phạm vi bị ảnh hưởng.
-7. **Prefix quá rộng:** ở lab, chứng minh `database/creds/` có phạm vi lớn hơn; test không tự kích hoạt lệnh rộng trong ứng dụng.
-8. **Thiếu `sudo`:** workload token bị từ chối khi `LIST` hoặc `revoke-prefix` dù được đọc credential.
-9. **Backend lỗi:** mô phỏng DB tạm không kết nối được để quan sát lỗi thu hồi; không tự chạy force trong test mặc định.
-10. **Lease hết hạn:** xác minh ứng dụng không tiếp tục dùng credential quá hạn, listener/rotation hoạt động theo cấu hình.
-11. **Session revoke:** kiểm tra các lease phụ thuộc session token và hành vi ứng dụng sau khi xác thực lại.
-12. **Lỗi schema/network:** mock phản hồi rỗng/sai kiểu của lookup, timeout và HTTP error; ứng dụng báo lỗi có phân loại.
+1. **Real lease:** read `database/creds/orders-readonly`, confirm non-empty `lease_id`, configured TTL, and `renewable` flag.
+2. **Lookup:** call `sys/leases/lookup` with the real ID, receiving the same ID and lifetime metadata without creating a new credential.
+3. **Renew:** renew a renewable lease and inspect actual returned `lease_duration` rather than assuming additive TTL.
+4. **Single revoke:** revoke one lease and verify the corresponding DB user/key is dropped or disabled while other leases survive.
+5. **Prefix listing:** an operator with `sudo` lists leases under `database/creds/orders-readonly/` without changing counts.
+6. **Revoke-prefix:** create two leases in one role and one in another role; revoke the first role's prefix and verify only leases in scope are affected.
+7. **Overly broad prefix:** in the lab, demonstrate `database/creds/` has a wider scope; ensure applications never auto-trigger broad commands.
+8. **Missing `sudo`:** a workload token is denied on `LIST` or `revoke-prefix` even though it can read credentials.
+9. **Backend failure:** simulate a temporarily unreachable DB to observe revocation failure; do not auto-run force in default tests.
+10. **Lease expiration:** verify the application stops using expired credentials and listeners/rotation trigger per config.
+11. **Session revocation:** verify leases tied to a session token and application recovery after re-authentication.
+12. **Schema/network failures:** mock empty/malformed lookup responses, timeouts, and HTTP errors; verify categorized error reporting.
 
-**Bài tập kiến trúc:** Một hệ thống có `orders-api`, `orders-worker` và `payments-api` sử dụng chung mount `database/` nhưng mỗi dịch vụ có role riêng. Hãy thiết kế một bảng chứa `lease_id`, role, workload, TTL, owner và trạng thái; một runbook chỉ thu hồi lease của `orders-worker`; và một phương án chứng minh `payments-api` vẫn kết nối được sau khi thao tác. Trình bày rõ trường hợp thu hồi theo prefix không thể hoàn tất do database không sẵn sàng.
+**Architecture exercise:** A system has `orders-api`, `orders-worker`, and `payments-api` sharing the `database/` mount, each with its own role. Design a table tracking `lease_id`, role, workload, TTL, owner, and status; a runbook to revoke only `orders-worker` leases; and a verification plan proving `payments-api` retains connectivity afterward. Explain clearly how to handle the case where prefix revocation cannot complete because the database is unavailable.
 
-## 13. Checklist trước khi vận hành
+## 13. Pre-Operations Checklist
 
-- [ ] Phân biệt dynamic secret lease, client token lease và KV static secret.
-- [ ] Lưu `lease_id` chính xác; đọc `renewable`, TTL và kết quả renew thực tế.
-- [ ] Dùng `lookup`, `renew`, `revoke` cho lease đơn theo quyền đã được cấp.
-- [ ] Xác định chính xác prefix và namespace trước khi dùng `LIST`/`revoke-prefix`.
-- [ ] Tách ACL workload và operator; các endpoint prefix yêu cầu `sudo`.
-- [ ] Hiểu thu hồi mặc định có thể xếp hàng, `sync=true` chờ xử lý nhưng vẫn cần xác minh backend.
-- [ ] Không tự gọi `revoke-force` để bỏ qua lỗi; kiểm tra credential tồn tại ở hệ thống đích.
-- [ ] Chuẩn bị kết nối thay thế, rotation, xử lý session/token và monitor sau thu hồi.
-- [ ] Kiểm thử phạm vi ảnh hưởng với nhiều role và nhiều replica trước khi tự động hóa.
+- [ ] Distinguished dynamic secret leases, client token leases, and static KV secrets.
+- [ ] Recorded `lease_id` accurately; inspected `renewable`, TTL, and actual renewal outputs.
+- [ ] Used `lookup`, `renew`, and `revoke` for single leases within granted permissions.
+- [ ] Verified exact prefix and namespace before running `LIST`/`revoke-prefix`.
+- [ ] Separated workload and operator ACLs; prefix endpoints require `sudo`.
+- [ ] Understood default revocation may queue, and `sync=true` waits for completion yet still warrants backend verification.
+- [ ] Never called `revoke-force` automatically to swallow errors; verified credentials on target systems.
+- [ ] Prepared connection replacement, rotation, session/token handling, and post-revocation monitoring.
+- [ ] Tested blast radius across multiple roles and replicas before automating.
 
-**Ghi nhớ:** `sys/leases` giúp xem, gia hạn và thu hồi vòng đời secret động; còn **thu hồi theo prefix** là thao tác vận hành tác động đến *cả một nhóm* credential/token phù hợp. An toàn phụ thuộc vào việc chọn prefix chính xác, giới hạn quyền `sudo`, phối hợp với hệ thống đích và xác minh kết quả thu hồi thay vì chỉ tin một HTTP response.
+**Key takeaway:** `sys/leases` lets you inspect, renew, and revoke dynamic secret lifecycles, while **prefix revocation** is an operational action affecting *an entire group* of matching credentials/tokens. Safety depends on picking exact prefixes, restricting `sudo`, coordinating with target backends, and verifying cleanup rather than trusting an HTTP response alone.
 
-### Tài liệu tham khảo
+### References
 
 - HashiCorp Vault — System Leases HTTP API: https://developer.hashicorp.com/vault/api-docs/system/leases
 - HashiCorp Vault — Lease, renew and revoke: https://developer.hashicorp.com/vault/docs/concepts/lease

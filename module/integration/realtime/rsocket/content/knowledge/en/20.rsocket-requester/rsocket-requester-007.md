@@ -1,53 +1,53 @@
-# Tạo request-channel từ Publisher đầu vào
+# Creating a Request-Channel from an Input Publisher
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-`RSocketRequester` cho phép gửi một publisher làm nguồn dữ liệu đầu vào của request. Khi publisher có nhiều phần tử và client nhận kết quả bằng `retrieveFlux()`, Spring thực hiện tương tác **request-channel**: client phát một luồng payload tới server và đồng thời nhận một luồng payload phản hồi.
+`RSocketRequester` allows sending a publisher as the request's input data source. When the publisher has multiple elements and the client receives results via `retrieveFlux()`, Spring executes a **request-channel** interaction: the client emits a stream of payloads to the server while simultaneously receiving a stream of response payloads.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Tạo một request-channel từ `Flux<T>` hoặc một Publisher tương thích Reactive Streams.
-- Khai báo kiểu phần tử đầu vào bằng `data(publisher, elementClass)`.
-- Nhận dữ liệu phản hồi bằng `retrieveFlux()`.
-- Phân biệt request-channel với request-stream và fire-and-forget.
-- Kết hợp publisher nguồn, route, metadata và codec.
-- Quản lý backpressure, complete, error và cancel ở cả hai chiều.
-- Kiểm thử dữ liệu gửi đi, dữ liệu nhận về và vòng đời channel.
+- Create a request-channel from a `Flux<T>` or a Reactive Streams-compatible Publisher.
+- Declare the input element type using `data(publisher, elementClass)`.
+- Receive response data using `retrieveFlux()`.
+- Distinguish request-channel from request-stream and fire-and-forget.
+- Combine source publishers, routes, metadata, and codecs.
+- Manage backpressure, completion, errors, and cancellation in both directions.
+- Test outbound data, inbound data, and the channel lifecycle.
 
-## Khi nào RSocketRequester tạo request-channel?
+## When Does RSocketRequester Create a Request-Channel?
 
-Một request-channel có hai luồng dữ liệu thuộc cùng một tương tác:
+A request-channel has two data streams belonging to the same interaction:
 
-- Luồng **request** đi từ requester tới responder.
-- Luồng **response** đi từ responder về requester.
+- The **request** stream travels from requester to responder.
+- The **response** stream travels from responder back to requester.
 
-Với Spring, interaction type được xác định ngầm từ cardinality của dữ liệu đầu vào và đầu ra. Khi đầu vào là một publisher nhiều phần tử, `retrieveFlux()` tạo tương tác request-channel. Khi đầu vào là một giá trị đơn và đầu ra là Flux, tương tác là request-stream.
+In Spring, the interaction type is implicitly determined from the cardinality of the input and output data. When the input is a multi-value publisher, `retrieveFlux()` creates a request-channel interaction. When the input is a single value and the output is a Flux, the interaction is a request-stream.
 
-| Dữ liệu đầu vào client gửi | Cách nhận phản hồi | Interaction type |
+| Client Input Data | Response Reception | Interaction Type |
 |---|---|---|
-| Một object hoặc publisher đơn giá trị | `retrieveMono()` | Request-response |
-| Một object hoặc publisher đơn giá trị | `retrieveFlux()` | Request-stream |
-| Publisher nhiều phần tử | `retrieveFlux()` | Request-channel |
-| Một object hoặc publisher đơn giá trị | `send()` | Fire-and-forget |
+| A single object or single-value publisher | `retrieveMono()` | Request-response |
+| A single object or single-value publisher | `retrieveFlux()` | Request-stream |
+| Multi-value publisher | `retrieveFlux()` | Request-channel |
+| A single object or single-value publisher | `send()` | Fire-and-forget |
 
-Không có tương tác RSocket many-to-one. Vì vậy, không dùng `retrieveMono()` với publisher nhiều phần tử làm request input. Spring sẽ báo lỗi vì một luồng request không thể được ghép thành một request-response đơn.
+There is no many-to-one RSocket interaction. Therefore, do not use `retrieveMono()` with a multi-value publisher as request input. Spring will report an error because a request stream cannot be paired into a single request-response.
 
 ```mermaid
 flowchart TD
-    A[Chọn Publisher đầu vào] --> B{Cardinality đầu vào}
-    B -->|Một giá trị| C{Cách nhận đầu ra}
+    A[Choose input Publisher] --> B{Input cardinality}
+    B -->|Single value| C{Output reception}
     C -->|retrieveMono| D[Request-response]
     C -->|retrieveFlux| E[Request-stream]
     C -->|send| F[Fire-and-forget]
-    B -->|Nhiều giá trị| G[retrieveFlux]
+    B -->|Multiple values| G[retrieveFlux]
     G --> H[Request-channel]
 ```
 
-Cardinality là đặc tính của publisher mà Spring nhận được, không phải số phần tử tình cờ phát ra trong một lần chạy. Một `Flux<T>` chỉ phát một phần tử ở runtime vẫn là publisher nhiều giá trị theo hợp đồng kiểu dữ liệu. Nếu muốn request-response, hãy gửi một payload đơn thay vì bọc nó trong Flux.
+Cardinality is a property of the publisher Spring receives, not the number of elements that happen to be emitted in a particular run. A `Flux<T>` that emits only one element at runtime is still a multi-value publisher according to the type contract. If you want request-response, send a single payload instead of wrapping it in a Flux.
 
-## Chuẩn bị publisher chứa các payload request
+## Preparing a Publisher Containing Request Payloads
 
-Giả sử client cần gửi các lệnh điều khiển thiết bị. Mỗi lệnh là một payload riêng:
+Suppose the client needs to send device control commands. Each command is a separate payload:
 
 ```java
 import reactor.core.publisher.Flux;
@@ -65,17 +65,17 @@ Flux<DeviceCommand> commands = Flux.just(
 );
 ```
 
-Publisher có thể đến từ nhiều nguồn:
+Publishers can come from many sources:
 
-- `Flux.just(...)` cho một tập lệnh hữu hạn.
-- `Flux.fromIterable(...)` cho collection hoặc iterator.
-- `Flux.fromStream(...)` cho một nguồn Stream Java.
-- Một message source hoặc event source reactive.
-- Một publisher được tạo từ dữ liệu đọc theo từng phần.
+- `Flux.just(...)` for a finite set of commands.
+- `Flux.fromIterable(...)` for a collection or iterator.
+- `Flux.fromStream(...)` for a Java Stream source.
+- A reactive message source or event source.
+- A publisher built from incrementally read data.
 
-Mỗi phần tử phát ra từ publisher được encode thành một payload request riêng trong cùng channel. Publisher không được serialize thành một object đơn chứa toàn bộ danh sách. Đây là điểm khác biệt quan trọng giữa gửi một collection làm payload và gửi publisher nhiều phần tử.
+Each element emitted from the publisher is encoded into a separate request payload within the same channel. The publisher is not serialized as a single object containing the whole list. This is the key difference between sending a collection as a payload and sending a multi-value publisher.
 
-Với một collection:
+With a collection:
 
 ```java
 requester.route("devices.batch")
@@ -83,7 +83,7 @@ requester.route("devices.batch")
     .retrieveMono(BatchResult.class);
 ```
 
-Server nhận một payload chứa cả danh sách. Còn với publisher:
+The server receives one payload containing the entire list. With a publisher:
 
 ```java
 requester.route("devices.channel")
@@ -91,11 +91,11 @@ requester.route("devices.channel")
     .retrieveFlux(DeviceEvent.class);
 ```
 
-Server nhận lần lượt từng payload trên một request-channel.
+The server receives each payload sequentially over a request-channel.
 
-## Gửi publisher bằng RSocketRequester
+## Sending the Publisher with RSocketRequester
 
-Đây là mẫu gọi chính để tạo channel:
+This is the primary call pattern for creating a channel:
 
 ```java
 Flux<DeviceEvent> events = requester
@@ -104,24 +104,24 @@ Flux<DeviceEvent> events = requester
     .retrieveFlux(DeviceEvent.class);
 ```
 
-Các bước có ý nghĩa như sau:
+The steps mean:
 
-1. `route("devices.channel")` chọn route responder sẽ xử lý. Route được đặt trong metadata của request mở đầu.
-2. `data(commands, DeviceCommand.class)` khai báo publisher đầu vào và kiểu của từng phần tử.
-3. `retrieveFlux(DeviceEvent.class)` khai báo kiểu response và yêu cầu một luồng kết quả.
-4. Khi subscribe vào `events`, tương tác được thực thi và publisher `commands` được tiêu thụ theo nhu cầu của bên nhận.
+1. `route("devices.channel")` selects the responder route that will handle it. The route is placed in the metadata of the opening request.
+2. `data(commands, DeviceCommand.class)` declares the input publisher and the type of each element.
+3. `retrieveFlux(DeviceEvent.class)` declares the response type and requests a result stream.
+4. When `events` is subscribed to, the interaction executes and the `commands` publisher is consumed according to the receiver's demand.
 
-### Vì sao nên khai báo element type?
+### Why Declare the Element Type?
 
-`RequestSpec.data(Object)` có thể nhận một Publisher. Tuy nhiên, khi publisher phát nhiều phần tử cùng kiểu, overload sau thường rõ ràng và hiệu quả hơn:
+`RequestSpec.data(Object)` can accept a Publisher. However, when the publisher emits multiple elements of the same type, the following overload is clearer and more efficient:
 
 ```java
 .data(commands, DeviceCommand.class)
 ```
 
-Kiểu phần tử giúp Spring tìm encoder phù hợp một lần ở đầu, thay vì phải kiểm tra kiểu và tìm encoder cho từng phần tử. Đây cũng là cách thể hiện rõ hợp đồng serialization của luồng request.
+The element type lets Spring find the matching encoder once at the start, rather than inspecting the type and looking up an encoder for every element. It also explicitly expresses the serialization contract of the request stream.
 
-Nếu kiểu phần tử có generic type, dùng `ParameterizedTypeReference`:
+If the element type has generic parameters, use `ParameterizedTypeReference`:
 
 ```java
 import org.springframework.core.ParameterizedTypeReference;
@@ -142,11 +142,11 @@ Flux<DeviceEvent> events = requester
     .retrieveFlux(DeviceEvent.class);
 ```
 
-Đừng dùng `Object.class` nếu phần tử thực tế cần codec cho một kiểu cụ thể. Kiểu không rõ ràng có thể khiến encoder không chọn được cách serialize phù hợp hoặc làm mất thông tin generic.
+Do not use `Object.class` if elements actually require codecs for a specific type. An ambiguous type may prevent the encoder from choosing the proper serialization or lose generic information.
 
-## Ví dụ hoàn chỉnh ở phía client
+## Complete Client-Side Example
 
-Ví dụ sau gom việc tạo publisher và mở channel vào một service client:
+The following example encapsulates publisher creation and opening the channel inside a client service:
 
 ```java
 import org.springframework.messaging.rsocket.RSocketRequester;
@@ -180,9 +180,9 @@ class DeviceChannelClient {
 }
 ```
 
-Phương thức `execute` trả về Flux thay vì tự gọi `subscribe()`. Thành phần gọi service quyết định khi nào tiêu thụ event và khi nào kết thúc subscription. Cách này giúp cancellation và lỗi truyền về đúng pipeline của ứng dụng.
+The `execute` method returns a Flux instead of calling `subscribe()` itself. The caller of the service decides when to consume events and when to terminate the subscription. This ensures cancellation and errors propagate cleanly into the application's pipeline.
 
-Ví dụ ở tầng ứng dụng:
+Example at the application layer:
 
 ```java
 deviceChannelClient.execute("device-7")
@@ -192,11 +192,11 @@ deviceChannelClient.execute("device-7")
     .subscribe();
 ```
 
-Trong ứng dụng thực tế, hãy quản lý subscription theo vòng đời phiên hoặc tác vụ. Không tạo subscription không được quản lý cho mỗi lần gọi nếu service cần đóng channel khi người dùng rời phiên.
+In a real application, manage the subscription according to the session or task lifecycle. Do not create unmanaged subscriptions on every call if the service needs to close the channel when a user leaves a session.
 
-## Handler tương ứng ở phía server
+## Corresponding Handler on the Server Side
 
-Để channel hoạt động, responder phải có handler nhận publisher đầu vào. Chữ ký điển hình là `Flux<Request>` và trả về `Flux<Response>`:
+For the channel to work, the responder must have a handler accepting an input publisher. A typical signature takes `Flux<Request>` and returns `Flux<Response>`:
 
 ```java
 import org.springframework.messaging.handler.annotation.MessageMapping;
@@ -237,18 +237,18 @@ class DeviceChannelController {
 }
 ```
 
-Ở đây:
+Here:
 
-- `Flux<DeviceCommand>` là luồng request mà Spring cung cấp cho handler.
-- `concatMap` xử lý từng command theo thứ tự.
-- Mỗi kết quả `Mono<DeviceEvent>` trở thành một phần tử của response Flux.
-- Khi publisher command hoàn tất và các thao tác đang xử lý xong, response Flux trong ví dụ này cũng hoàn tất.
+- `Flux<DeviceCommand>` is the request stream Spring provides to the handler.
+- `concatMap` processes each command in order.
+- Each `Mono<DeviceEvent>` result becomes an element of the response Flux.
+- When the command publisher completes and in-flight operations finish, the response Flux in this example also completes.
 
-Nếu dùng `flatMap`, nhiều command có thể được xử lý đồng thời. Điều đó có thể tăng throughput nhưng event có thể đến không theo thứ tự command. Nếu nghiệp vụ phụ thuộc thứ tự, dùng `concatMap` hoặc thiết kế sequence/ordering rõ ràng.
+If `flatMap` is used, multiple commands can be processed concurrently. That can increase throughput, but events may arrive out of command order. If business logic depends on order, use `concatMap` or design explicit sequencing/ordering.
 
-## Dùng publisher có nguồn dữ liệu thật
+## Using a Publisher Backed by a Real Data Source
 
-Publisher không nhất thiết phải là một danh sách tĩnh. Ví dụ, client có thể chuyển các event từ một nguồn reactive thành command:
+The publisher does not have to be a static list. For example, a client can transform events from a reactive source into commands:
 
 ```java
 Flux<DeviceCommand> commands = uiEventSource
@@ -265,17 +265,17 @@ Flux<DeviceEvent> responses = requester
     .retrieveFlux(DeviceEvent.class);
 ```
 
-Publisher chỉ được tiêu thụ khi channel được subscribe. Nếu nguồn là cold publisher, mỗi subscription có thể tạo một luồng dữ liệu mới. Nếu nguồn là hot publisher, event phát ra trước khi subscription bắt đầu có thể bị bỏ lỡ tùy semantics của source.
+The publisher is only consumed when the channel is subscribed to. If the source is a cold publisher, each subscription may create a new data stream. If the source is a hot publisher, events emitted before subscription starts may be missed depending on the source's semantics.
 
-Vì vậy, hãy quyết định rõ:
+Therefore, explicitly decide:
 
-- Nguồn command có replay dữ liệu hay không?
-- Khi reconnect, có phát lại command từ đầu hay tiếp tục từ sequence đã lưu?
-- Mỗi subscription có tạo một luồng nguồn mới hay dùng chung một luồng?
-- Nếu client cancel, nguồn event có dừng được hay vẫn tiếp tục tạo dữ liệu?
-- Có cần buffer hữu hạn giữa nguồn event và channel không?
+- Does the command source replay data or not?
+- On reconnect, should commands replay from the beginning or resume from a saved sequence?
+- Does each subscription create a new source stream or share a single stream?
+- If the client cancels, can the event source stop or does it keep producing data?
+- Is a bounded buffer needed between the event source and the channel?
 
-Nếu mỗi lần subscribe phải tạo một publisher độc lập, có thể dùng `Flux.defer(...)` để khởi tạo source theo subscription:
+If each subscription must create an independent publisher, use `Flux.defer(...)` to initialize the source per subscription:
 
 ```java
 Flux<DeviceCommand> commands = Flux.defer(
@@ -283,37 +283,37 @@ Flux<DeviceCommand> commands = Flux.defer(
 );
 ```
 
-Đừng giữ một Java Stream đã tiêu thụ rồi dùng lại cho nhiều subscription. Nếu cần tạo lại nguồn, hãy tạo Stream mới trong `defer` hoặc chuyển sang Publisher có vòng đời phù hợp.
+Do not hold an already-consumed Java Stream and reuse it across multiple subscriptions. If the source needs to be recreated, create a new Stream inside `defer` or switch to a Publisher with an appropriate lifecycle.
 
-## Backpressure ở chiều request và response
+## Backpressure on Both Request and Response Directions
 
-Request-channel có backpressure theo Reactive Streams ở cả hai chiều.
+Request-channel has Reactive Streams backpressure in both directions.
 
-- Ở chiều request, responder yêu cầu thêm command khi có khả năng xử lý.
-- Ở chiều response, requester yêu cầu thêm event khi subscriber sẵn sàng nhận.
-- Nhu cầu ở một chiều không thay thế demand ở chiều còn lại.
+- On the request direction, the responder requests more commands when it has capacity to process them.
+- On the response direction, the requester requests more events when the subscriber is ready to receive them.
+- Demand in one direction does not replace demand in the other direction.
 
-Ví dụ, client phát command từ một publisher đọc file hoặc database. Nếu server xử lý chậm, demand giúp điều tiết số command được gửi tiếp. Nếu client tiêu thụ event chậm, demand ở chiều response giúp responder điều tiết việc phát event.
+For example, the client emits commands from a publisher reading a file or database. If the server processes slowly, demand throttles how many more commands are sent. If the client consumes events slowly, demand on the response direction helps the responder throttle event emission.
 
-Không nên mặc định rằng mọi nguồn publisher đều tôn trọng backpressure như nhau. Một adapter cho callback API hoặc hot source có thể cần buffer, drop hoặc chiến lược khác. Hãy kiểm tra semantics của source và đặt giới hạn buffer.
+Do not assume every publisher source respects backpressure equally. An adapter for a callback API or hot source may need buffering, dropping, or another strategy. Check the source's semantics and set buffer limits.
 
-Tránh những mẫu sau:
+Avoid the following patterns:
 
 ```java
-// Không nên gom toàn bộ dữ liệu vào bộ nhớ trước khi mở channel.
+// Do not load all data into memory before opening the channel.
 List<DeviceCommand> allCommands = commandRepository.loadAll();
 
-// Không nên block để chờ phản hồi trong event loop.
+// Do not block waiting for responses on an event loop.
 List<DeviceEvent> allEvents = responses.collectList().block();
 ```
 
-Nếu dữ liệu lớn, hãy phát theo từng phần từ nguồn reactive và tiêu thụ response theo luồng. Khi cần gom kết quả cho một báo cáo nhỏ, hãy đặt giới hạn số phần tử hoặc dung lượng trước khi collect.
+For large datasets, emit incrementally from a reactive source and consume responses as a stream. When results must be collected for a small report, impose limits on item count or size before collecting.
 
-## Hoàn tất hai chiều độc lập
+## Independent Bidirectional Completion
 
-Publisher đầu vào hoàn tất có nghĩa requester không còn gửi command. Nó không nhất thiết kết thúc response ngay lập tức. Responder có thể tiếp tục phát event đã được tạo ra từ các command trước đó hoặc phát kết quả cuối cùng.
+Completion of the input publisher means the requester will send no more commands. It does not necessarily terminate the response immediately. The responder can continue emitting events generated from earlier commands or emit final results.
 
-Ví dụ, client gửi xong danh sách lệnh nhưng server còn đang xử lý tác vụ nền. Handler có thể nối response từ một nguồn trạng thái độc lập:
+For example, the client finishes sending a list of commands while the server is still running background work. The handler can chain responses from an independent status source:
 
 ```java
 @MessageMapping("jobs.channel")
@@ -326,36 +326,36 @@ Flux<JobEvent> submitAndWatch(Flux<JobCommand> commands) {
 }
 ```
 
-Đoạn này minh họa việc hoàn tất tiêu thụ request trước khi bắt đầu phát event theo dõi. Nếu cần phát event ngay khi từng command đến, hãy ghép các publisher theo đúng semantics nghiệp vụ, thay vì chờ toàn bộ input hoàn tất.
+This snippet illustrates completing request consumption before starting to emit monitoring events. If events need to be emitted as each command arrives, compose the publishers according to the required business semantics rather than waiting for all input to complete.
 
-Ngược lại, responder có thể hoàn tất response trước trong khi requester vẫn tiếp tục gửi. Sau khi response Flux hoàn tất, client vẫn cần tuân thủ vòng đời channel và publisher request theo API/interaction contract. Nếu mục tiêu là duy trì trao đổi hai chiều, hãy thiết kế cả hai publisher có điều kiện kết thúc rõ ràng.
+Conversely, the responder can complete the response stream first while the requester is still sending. After the response Flux completes, the client must still obey channel and request publisher lifecycles per the API/interaction contract. If the goal is to maintain bidirectional exchange, design both publishers with explicit termination conditions.
 
-## Complete, error và cancel
+## Complete, Error, and Cancel
 
-Ba tín hiệu này có ý nghĩa khác nhau:
+These three signals have distinct meanings:
 
-| Tín hiệu | Ý nghĩa | Hành vi cần thiết |
+| Signal | Meaning | Required Behavior |
 |---|---|---|
-| Complete request publisher | Client đã gửi hết command | Responder xử lý nốt phần đã nhận và có thể tiếp tục phát response |
-| Complete response publisher | Server đã gửi hết event | Client nhận hoàn tất chiều response |
-| Error | Một phía gặp lỗi kết thúc | Pipeline nhận lỗi; dừng công việc liên quan và giải phóng tài nguyên |
-| Cancel | Subscriber không còn muốn tiếp tục channel | Hủy tương tác, dừng nguồn dữ liệu và cleanup |
+| Complete request publisher | Client has finished sending commands | Responder finishes processing what was received and may continue emitting responses |
+| Complete response publisher | Server has finished emitting events | Client receives completion on the response side |
+| Error | One side encountered a terminal error | Pipeline receives error; stop related work and release resources |
+| Cancel | Subscriber no longer wishes to continue the channel | Cancel the interaction, stop data sources, and clean up |
 
-Khi subscriber ở client cancel response Flux, channel có thể bị hủy và publisher request cũng không nên tiếp tục tạo command cho một tương tác đã kết thúc. Hãy dùng hook như `doFinally` để quan sát complete, error và cancel; cleanup nên an toàn khi được gọi ở mọi nhánh.
+When the client subscriber cancels the response Flux, the channel may be cancelled and the request publisher should not keep generating commands for an ended interaction. Use hooks like `doFinally` to observe complete, error, and cancel; cleanup should be safe when called on any branch.
 
-Không dùng `take(n)` chỉ để cắt response nếu nghiệp vụ yêu cầu gửi hết mọi command. `take(n)` có thể cancel channel sau khi nhận đủ n response, làm dừng chiều request trước khi publisher đầu vào được tiêu thụ hết.
+Do not use `take(n)` solely to truncate responses if business logic requires sending all commands. `take(n)` can cancel the channel after receiving n responses, halting the request direction before the input publisher is fully consumed.
 
-## Xử lý lỗi và retry an toàn
+## Safe Error Handling and Retries
 
-Lỗi có thể xuất hiện từ nhiều nơi:
+Errors can originate from many places:
 
-- Publisher nguồn không thể đọc dữ liệu.
-- Encoder không serialize được một phần tử.
-- Kết nối bị đóng khi channel đang hoạt động.
-- Handler server phát lỗi khi xử lý command.
-- Subscriber phía client phát sinh lỗi khi xử lý response.
+- The source publisher fails to read data.
+- The encoder fails to serialize an element.
+- The connection closes while the channel is active.
+- The server handler emits an error while processing a command.
+- The client subscriber throws an error while handling a response.
 
-Hãy đặt xử lý lỗi tại đúng ranh giới. Ví dụ:
+Place error handling at the right boundary. Example:
 
 ```java
 Flux<DeviceEvent> events = requester
@@ -363,26 +363,26 @@ Flux<DeviceEvent> events = requester
     .data(commands, DeviceCommand.class)
     .retrieveFlux(DeviceEvent.class)
     .onErrorMap(error ->
-        new DeviceChannelException("Không thể hoàn tất channel", error)
+        new DeviceChannelException("Unable to complete channel", error)
     )
     .doFinally(signal ->
         metrics.recordChannelTermination(signal.name())
     );
 ```
 
-Không retry toàn bộ channel một cách mù quáng. Nếu publisher được subscribe lại từ đầu, các command đã được server xử lý có thể bị gửi trùng. Với command có tác dụng phụ, nên có:
+Do not blindly retry the entire channel. If the publisher is re-subscribed from the start, commands already processed by the server may be sent twice. For commands with side effects, provide:
 
-- `commandId` hoặc `idempotencyKey` ổn định.
-- `sequence` để nhận diện vị trí trong luồng.
-- Cơ chế server loại bỏ command đã xử lý.
-- Trạng thái/cursor để tiếp tục từ phần chưa hoàn tất.
-- Quy tắc rõ ràng cho command đang có kết quả chưa xác định.
+- A stable `commandId` or `idempotencyKey`.
+- A `sequence` to identify position in the stream.
+- Server-side deduplication for already-processed commands.
+- A state/cursor to resume from the unfinished portion.
+- Clear rules for commands whose outcomes are indeterminate.
 
-Retry kết nối và retry nghiệp vụ là hai quyết định riêng. Channel có thể bị mất do transport, nhưng điều đó không chứng minh server chưa xử lý các command đã nhận.
+Connection retry and business retry are two separate decisions. A channel may drop due to transport issues, but that does not prove the server did not process commands it already received.
 
-## Metadata và route trên request-channel
+## Metadata and Route on Request-Channel
 
-Route và metadata ban đầu được gắn vào request mở channel. Ví dụ, có thể thêm metadata xác thực hoặc correlation context:
+The route and initial metadata are attached to the channel-opening request. For example, authentication or correlation context can be added:
 
 ```java
 Flux<DeviceEvent> events = requester
@@ -392,13 +392,13 @@ Flux<DeviceEvent> events = requester
     .retrieveFlux(DeviceEvent.class);
 ```
 
-Metadata route và metadata mở đầu không cần lặp lại như một request mới cho từng phần tử của publisher. Nếu mỗi command có thông tin riêng, hãy đặt thông tin đó trong payload command hoặc dùng cơ chế metadata phù hợp với protocol và API. Không đưa token nhạy cảm vào payload/log; metadata không tự thay thế xác thực và authorization.
+Route metadata and opening metadata do not need to be repeated like a new request for every item emitted by the publisher. If each command carries specific info, place that info in the command payload or use a metadata mechanism compliant with the protocol and API. Do not put sensitive tokens in payloads/logs; metadata does not replace authentication and authorization.
 
-Đảm bảo client và server có encoder/decoder tương ứng cho data và metadata MIME type. Nếu dùng kiểu DTO, cấu hình `RSocketStrategies` với codec phù hợp, ví dụ Jackson CBOR hoặc JSON theo hợp đồng của hệ thống.
+Ensure client and server have matching encoders/decoders for the data and metadata MIME types. If using DTO types, configure `RSocketStrategies` with the appropriate codecs, such as Jackson CBOR or JSON per the system contract.
 
-## Kiểm thử request-channel
+## Testing Request-Channel
 
-Kiểm thử cần xác nhận cả command được gửi và event được nhận. Có thể dùng `StepVerifier` cho publisher response:
+Tests must verify both commands sent and events received. `StepVerifier` can be used on the response publisher:
 
 ```java
 Flux<DeviceCommand> commands = Flux.just(
@@ -417,41 +417,40 @@ StepVerifier.create(events)
     .verifyComplete();
 ```
 
-Các tình huống nên có:
+Scenarios to include:
 
-1. Publisher phát nhiều command và server trả event tương ứng.
-2. Publisher đầu vào rỗng; server hoàn tất response đúng hợp đồng.
-3. Publisher phát một phần tử; vẫn tạo channel vì kiểu đầu vào là multi-value Publisher.
-4. Publisher đầu vào phát lỗi giữa chừng.
-5. Handler server phát lỗi khi xử lý một command.
-6. Subscriber client cancel khi channel còn hoạt động.
-7. Consumer chậm để xác minh backpressure và giới hạn buffer.
-8. Nguồn publisher là hot source và có event trước/sau lúc subscribe.
-9. Reconnect hoặc retry không tạo command trùng.
-10. Codec serialize/deserialize đúng kiểu phần tử và metadata.
+1. Publisher emits multiple commands and server returns matching events.
+2. Empty input publisher; server completes response per contract.
+3. Publisher emits one element; still creates a channel because the input type is a multi-value Publisher.
+4. Input publisher emits an error mid-stream.
+5. Server handler emits an error when processing a command.
+6. Client subscriber cancels while the channel is active.
+7. Slow consumer to verify backpressure and buffer limits.
+8. Publisher is a hot source with events before/after subscription.
+9. Reconnect or retry does not produce duplicate commands.
+10. Codecs serialize/deserialize element types and metadata accurately.
 
-Để kiểm tra side effect phía server, dùng repository giả, spy hoặc trạng thái có thể truy vấn. Chỉ xác nhận response Flux complete chưa đủ để chứng minh mọi command đã được commit theo yêu cầu nghiệp vụ nếu server phát event trước khi commit.
+To verify server-side side effects, use a fake repository, spy, or queryable state. Confirming only that the response Flux completed does not prove every command was committed per business requirements if the server emits events before committing.
 
-## Checklist trước khi mở channel
+## Checklist Before Opening a Channel
 
-Trước khi dùng RSocketRequester tạo request-channel, hãy kiểm tra:
+Before using RSocketRequester to create a request-channel, check:
 
-1. Publisher đầu vào có thực sự là nguồn nhiều phần tử không?
-2. Mỗi phần tử có đúng kiểu payload mà responder mong đợi không?
-3. Đã khai báo element type cho encoder bằng `data(publisher, Element.class)` chưa?
-4. Client có dùng `retrieveFlux()` để nhận response không?
-5. Handler server có tham số `Flux<Request>` và trả về kiểu response phù hợp không?
-6. Nguồn publisher có hỗ trợ backpressure hoặc có buffer hữu hạn không?
-7. Điều kiện complete, error và cancel của hai chiều đã rõ chưa?
-8. Retry có thể gửi trùng command không và đã có idempotency chưa?
-9. Metadata, MIME type và codec hai phía có tương thích không?
-10. Integration test đã kiểm tra cả chiều gửi và chiều nhận chưa?
+1. Is the input publisher genuinely a multi-value source?
+2. Does each element match the payload type expected by the responder?
+3. Has the element type been declared for the encoder using `data(publisher, Element.class)`?
+4. Does the client use `retrieveFlux()` to receive responses?
+5. Does the server handler take a `Flux<Request>` parameter and return an appropriate response type?
+6. Does the publisher source support backpressure or have a bounded buffer?
+7. Are complete, error, and cancel conditions clear in both directions?
+8. Can retries send duplicate commands, and is idempotency in place?
+9. Are metadata, MIME types, and codecs compatible on both sides?
+10. Do integration tests cover both sending and receiving directions?
 
-Cách tạo request-channel cốt lõi là truyền một Publisher nhiều phần tử vào `data(publisher, elementType)` và nhận response bằng `retrieveFlux(Response.class)`. Khi giữ publisher trong cùng pipeline, khai báo kiểu phần tử rõ ràng và thiết kế backpressure, cancellation cùng retry an toàn, RSocketRequester có thể điều phối trao đổi hai chiều mà không cần tự quản lý frame giao thức.
+The core pattern for creating a request-channel is passing a multi-value Publisher into `data(publisher, elementType)` and receiving responses with `retrieveFlux(Response.class)`. By keeping the publisher in the same pipeline, declaring element types explicitly, and designing safe backpressure, cancellation, and retries, RSocketRequester can coordinate bidirectional exchange without manually managing protocol frames.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Framework Reference: RSocketRequester và interaction cardinality](https://docs.spring.io/spring-framework/reference/rsocket.html)
+- [Spring Framework Reference: RSocketRequester and interaction cardinality](https://docs.spring.io/spring-framework/reference/rsocket.html)
 - [RSocketRequester.RequestSpec — data(Publisher, elementClass)](https://docs.spring.io/spring-framework/docs/6.2.18/javadoc-api/org/springframework/messaging/rsocket/RSocketRequester.RequestSpec.html)
 - [RSocketRequester.RetrieveSpec — retrieveFlux()](https://docs.spring.io/spring-framework/docs/6.2.16/javadoc-api/org/springframework/messaging/rsocket/RSocketRequester.RetrieveSpec.html)
-

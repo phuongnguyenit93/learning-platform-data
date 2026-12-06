@@ -1,20 +1,20 @@
-# Kiểm thử thuộc tính bảo toàn qua vòng ghi rồi đọc
+# Testing Preservation Properties Across Write-Then-Read Round-Trips
 
-Trong kiểm thử serialization, một câu hỏi quan trọng là: sau khi ghi một object Java thành JSON rồi đọc JSON đó trở lại, những thông tin nào phải được giữ nguyên? Đây là **kiểm thử round-trip**. Thay vì chỉ kiểm tra một chuỗi JSON mẫu, ta kiểm tra một thuộc tính tổng quát: với mọi object hợp lệ được tạo ra, quá trình serialize rồi deserialize phải khôi phục object tương đương theo hợp đồng của ứng dụng.
+In serialization testing, a key question is: after writing a Java object to JSON and reading that JSON back, what information must remain intact? This is **round-trip testing**. Rather than checking only a single sample JSON string, we test a general property: for every valid object produced, serializing and then deserializing must restore an equivalent object according to the application's contract.
 
-Với Jackson, thuộc tính cơ bản có thể viết:
+With Jackson, the fundamental property can be written:
 
 ~~~text
 decode(encode(value)) ≈ value
 ~~~
 
-Trong đó encode là serialize bằng ObjectMapper, decode là deserialize về kiểu Java, còn ký hiệu tương đương (≈) phụ thuộc vào ý nghĩa dữ liệu. Với record có equality rõ ràng, có thể dùng equals. Với BigDecimal, map không cần giữ thứ tự, timestamp có chuẩn hóa múi giờ hoặc DTO có field bị bỏ qua khi ghi, cần so sánh theo invariant nghiệp vụ thay vì đòi hỏi object giống hệt từng chi tiết.
+where `encode` is serialization via `ObjectMapper`, `decode` is deserialization back into the Java type, and the equivalence symbol (`≈`) depends on data semantics. For a record with straightforward equality, `equals` may suffice. For `BigDecimal`, unordered maps, timezone-normalized timestamps, or DTOs with fields omitted during serialization, compare against business invariants instead of demanding identical bit-for-bit objects.
 
-Kiểm thử property-based giúp tạo ra nhiều giá trị đầu vào theo một generator, chạy cùng một invariant qua hàng trăm hoặc hàng nghìn trường hợp và thu nhỏ dữ liệu khi phát hiện lỗi. Kết hợp JUnit với jqwik, nhóm phát triển có thể phát hiện những trường hợp biên như chuỗi rỗng, quote, newline, Unicode, collection rỗng, số âm, giá trị sát giới hạn và cấu trúc lồng nhau.
+Property-based testing generates diverse inputs from a generator, runs the same invariant across hundreds or thousands of cases, and shrinks inputs when a failure is discovered. Combining JUnit with jqwik lets teams uncover edge cases such as empty strings, quotes, newlines, Unicode, empty collections, negative numbers, near-boundary values, and nested structures.
 
-## 1. Round-trip testing kiểm tra điều gì?
+## 1. What Does Round-Trip Testing Verify?
 
-Một vòng round-trip JSON thông thường gồm hai bước:
+A typical JSON round-trip consists of two steps:
 
 ~~~text
 Java object
@@ -25,10 +25,10 @@ JSON text
     |
     | ObjectMapper.readValue()
     v
-Java object được khôi phục
+Restored Java object
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 public record User(
@@ -48,9 +48,9 @@ User restored = mapper.readValue(json, User.class);
 assertEquals(original, restored);
 ~~~
 
-Test này xác nhận một trường hợp cụ thể. Nhưng một ví dụ đơn lẻ có thể không bao phủ chuỗi có dấu quote, Unicode, giá trị null, số ở biên hoặc các object lồng nhau.
+This test verifies one concrete example. A single example, however, may miss quoted strings, Unicode, nulls, boundary numbers, or nested objects.
 
-Property-based test diễn đạt cùng một quy tắc cho một tập lớn dữ liệu được sinh:
+A property-based test expresses the same rule across a large set of generated data:
 
 ~~~java
 @Property
@@ -64,43 +64,43 @@ void userSurvivesRoundTrip(@ForAll("users") User original)
 }
 ~~~
 
-Mỗi lần chạy, framework tạo nhiều User khác nhau. Nếu một trường hợp thất bại, framework có thể thu nhỏ dữ liệu để tìm một ví dụ đơn giản hơn vẫn tái hiện lỗi.
+On each run, the framework generates many distinct `User` instances. If a case fails, the framework can shrink the input to find a simpler example that still reproduces the failure.
 
-Round-trip không có nghĩa mọi byte JSON phải giống nhau sau khi ghi lại. JSON có thể thay đổi khoảng trắng, thứ tự property hoặc cách biểu diễn số mà vẫn mang cùng giá trị. Điều cần bảo toàn là thông tin semantic mà hợp đồng yêu cầu.
+Round-tripping does not mean every JSON byte must remain identical upon re-writing. JSON can vary in whitespace, property order, or number formatting while carrying the exact same value. What must be preserved is the semantic information required by the contract.
 
-## 2. Xác định invariant trước khi viết test
+## 2. Define Invariants Before Writing Tests
 
-Một test round-trip tốt bắt đầu bằng câu hỏi: điều gì phải được giữ lại?
+A good round-trip test starts with the question: what must be preserved?
 
-Các invariant thường gặp:
+Common invariants include:
 
-- ID, mã nghiệp vụ và trạng thái phải giữ nguyên.
-- String phải giữ đúng ký tự, kể cả dấu quote, dấu phẩy, newline và Unicode.
-- Collection phải giữ số phần tử, thứ tự nếu thứ tự có ý nghĩa và giá trị từng phần tử.
-- Map phải giữ cặp key/value; thứ tự key thường không phải invariant nếu contract không yêu cầu.
-- BigDecimal phải giữ giá trị và, nếu nghiệp vụ cần, cả scale.
-- Date/time phải giữ đúng instant hoặc local date/time theo contract.
-- Enum phải giữ đúng trạng thái.
-- Kiểu con trong polymorphic model phải được khôi phục đúng.
-- Field bắt buộc không được biến thành null/default ngoài ý muốn.
+- IDs, business codes, and statuses must remain intact.
+- Strings must retain exact characters, including quotes, commas, newlines, and Unicode.
+- Collections must preserve element count, order when order matters, and element values.
+- Maps must preserve key/value pairs; key order is usually not an invariant unless required by the contract.
+- `BigDecimal` must preserve numeric value and, if required by business logic, scale.
+- Dates/times must preserve the exact instant or local date/time per contract.
+- Enums must preserve exact states.
+- Concrete subtypes in polymorphic models must be restored accurately.
+- Required fields must never turn into `null` or unintended defaults.
 
-Không phải mọi property đều cần round-trip giống hệt. Một DTO có @JsonIgnore, field write-only, transient field hoặc computed property có thể cố ý không được ghi ra JSON. Nếu test yêu cầu toàn bộ object bằng equals, test có thể thất bại dù serialization đang làm đúng hợp đồng.
+Not every property is expected to round-trip identically. A DTO with `@JsonIgnore`, write-only fields, transient fields, or computed properties may intentionally be omitted when writing JSON. Requiring full-object `equals` on such DTOs causes tests to fail even when serialization honors the contract.
 
-Hãy viết rõ một trong các dạng invariant:
+State one of these invariant forms explicitly:
 
-| Dạng | Ý nghĩa |
+| Form | Meaning |
 |---|---|
-| Equality | Object khôi phục bằng object ban đầu theo equals |
-| Semantic equivalence | Các giá trị nghiệp vụ quan trọng giống nhau |
-| Invariant preservation | Một số điều kiện luôn đúng sau khi khôi phục |
-| Canonicalization | JSON đầu vào được chuyển thành dạng chuẩn |
-| Idempotence | Chuẩn hóa lặp lại không làm dữ liệu thay đổi thêm |
+| Equality | Restored object equals original object under `equals` |
+| Semantic equivalence | Important business values match |
+| Invariant preservation | Specific conditions hold after restoration |
+| Canonicalization | Input JSON transforms into a canonical form |
+| Idempotence | Repeated canonicalization does not alter data further |
 
-Việc xác định invariant trước giúp tránh viết test quá chặt hoặc quá lỏng.
+Defining invariants upfront avoids writing tests that are either too brittle or too loose.
 
-## 3. Equality và semantic equivalence khác nhau
+## 3. Equality and Semantic Equivalence Are Different
 
-Nếu DTO là Java record và mọi component đều thuộc wire contract, generated equals() thường phù hợp:
+If a DTO is a Java record and all components belong to the wire contract, generated `equals()` is usually appropriate:
 
 ~~~java
 public record Address(
@@ -115,29 +115,29 @@ public record Customer(
 ) {}
 ~~~
 
-Với model trên:
+With that model:
 
 ~~~java
 assertEquals(original, restored);
 ~~~
 
-có thể kiểm tra toàn bộ cấu trúc lồng nhau vì record equality so sánh từng component.
+checks the entire nested structure because record equality compares every component.
 
-Nhưng với Map, thứ tự iteration thường không phải ý nghĩa dữ liệu. Không nên so sánh chuỗi JSON để kết luận hai map tương đương:
+For `Map`, however, iteration order is usually not data semantics. Do not compare JSON strings to determine whether two maps are equivalent:
 
 ~~~json
 {"a":1,"b":2}
 ~~~
 
-và:
+and:
 
 ~~~json
 {"b":2,"a":1}
 ~~~
 
-Hai object JSON có thể mang cùng cặp property dù thứ tự khác nhau. Hãy deserialize rồi so sánh Map bằng equals, hoặc so sánh JsonNode theo cấu trúc.
+Two JSON objects carry the exact same property pairs regardless of order. Deserialize and compare `Map`s via `equals`, or compare `JsonNode` structurally.
 
-Với các kiểu có quy tắc riêng, hãy viết helper:
+For types with custom rules, write a helper:
 
 ~~~java
 void assertMoneyEquivalent(Money expected, Money actual) {
@@ -146,21 +146,21 @@ void assertMoneyEquivalent(Money expected, Money actual) {
 }
 ~~~
 
-Ở đây scale của BigDecimal không được coi là khác biệt nghiệp vụ. Nếu scale biểu diễn độ chính xác hoặc số chữ số thập phân có ý nghĩa, hãy dùng equals hoặc assert riêng scale.
+Here `BigDecimal` scale is not treated as a business difference. If scale represents precision or significant decimal places, use `equals` or assert scale explicitly.
 
-## 4. Thiết lập property-based testing với jqwik
+## 4. Setting Up Property-Based Testing with jqwik
 
-jqwik tích hợp với JUnit Platform và cung cấp các annotation như @Property, @ForAll, @Provide cùng API tạo Arbitrary.
+jqwik integrates with JUnit Platform and provides annotations such as `@Property`, `@ForAll`, `@Provide`, along with the `Arbitrary` generator API.
 
-Với Gradle, thêm jqwik vào test dependencies theo version được dự án quản lý:
+With Gradle, add jqwik to test dependencies using your project-managed version:
 
 ~~~groovy
 dependencies {
-    testImplementation("net.jqwik:jqwik:<version-duoc-quan-ly>")
+    testImplementation("net.jqwik:jqwik:<managed-version>")
 }
 ~~~
 
-Với Maven:
+With Maven:
 
 ~~~xml
 <dependency>
@@ -170,9 +170,9 @@ Với Maven:
 </dependency>
 ~~~
 
-Nếu dự án không dùng dependency management cho jqwik, hãy khai báo phiên bản phù hợp với JUnit Platform đang dùng. Không cần đưa jqwik vào runtime dependency của ứng dụng.
+If the project does not use dependency management for jqwik, specify a version compatible with your JUnit Platform version. Never include jqwik in the application's runtime dependencies.
 
-Một test class cơ bản:
+A basic test class:
 
 ~~~java
 import net.jqwik.api.Arbitraries;
@@ -210,19 +210,19 @@ class UserRoundTripProperties {
 }
 ~~~
 
-Ví dụ dùng record để equals có ý nghĩa rõ. Trong project thực tế, import thêm Combinators, JsonProcessingException, ObjectMapper và assertion của JUnit. Số lần thử có thể điều chỉnh theo thời gian test suite và độ phức tạp của generator.
+This example uses a record so `equals` has clear semantics. In a real project, also import `Combinators`, `JsonProcessingException`, `ObjectMapper`, and JUnit assertions. Tune `tries` to match test suite budgets and generator complexity.
 
-## 5. Generator phải phản ánh miền dữ liệu hợp lệ
+## 5. Generators Must Reflect the Valid Data Domain
 
-Property-based testing không có nghĩa tạo giá trị hoàn toàn ngẫu nhiên. Generator cần tạo dữ liệu thuộc miền mà ứng dụng cho phép.
+Property-based testing does not mean generating completely arbitrary values. Generators should produce data within the domain permitted by the application.
 
-Ví dụ ID dương:
+Example positive IDs:
 
 ~~~java
 Arbitraries.longs().between(1, 1_000_000)
 ~~~
 
-Tên không rỗng và giới hạn độ dài:
+Non-empty names with bounded length:
 
 ~~~java
 Arbitraries.strings().alpha()
@@ -230,34 +230,34 @@ Arbitraries.strings().alpha()
     .ofMaxLength(40)
 ~~~
 
-Trạng thái enum:
+Enum states:
 
 ~~~java
 Arbitraries.of(OrderStatus.values())
 ~~~
 
-Nếu generator tạo ID âm trong khi constructor/domain model cấm ID âm, property có thể thất bại ở bước tạo dữ liệu thay vì kiểm tra Jackson. Điều đó không có nghĩa Jackson sai.
+If a generator creates negative IDs when the constructor or domain model forbids negative IDs, the property will fail during data generation rather than testing Jackson. That does not mean Jackson is broken.
 
-Có thể tách hai nhóm:
-- Generator hợp lệ để kiểm tra round-trip.
-- Generator không hợp lệ để kiểm tra parser/validation từ chối đúng dữ liệu.
+Split into two groups:
+- Valid generators to verify round-trip properties.
+- Invalid generators to verify parsers/validation reject bad inputs.
 
-Không nên làm generator quá hẹp. Nếu chỉ sinh tên gồm chữ cái ASCII, test không kiểm tra escaping, Unicode hoặc newline. Hãy kết hợp generator miền hợp lệ với một tập edge case được chọn rõ ràng.
+Do not make generators overly narrow. Generating only ASCII letters skips escaping, Unicode, and newlines. Combine domain-valid generators with curated edge cases.
 
-## 6. Tạo string có ký tự đặc biệt
+## 6. Generating Strings with Special Characters
 
-String là một trong những nguồn lỗi phổ biến trong serialization. Cần kiểm tra ít nhất:
-- Chuỗi rỗng.
-- Dấu quote kép và đơn.
-- Backslash.
-- Dấu phẩy, dấu hai chấm và dấu ngoặc.
-- Tab, carriage return và newline.
-- Tiếng Việt có dấu.
-- Ký tự Unicode ngoài ASCII.
-- Emoji hoặc ký tự supplementary.
-- Chuỗi có khoảng trắng đầu/cuối.
+Strings are one of the most frequent sources of serialization bugs. Test at least:
+- Empty strings.
+- Double and single quotes.
+- Backslashes.
+- Commas, colons, and brackets.
+- Tabs, carriage returns, and newlines.
+- Vietnamese diacritics.
+- Non-ASCII Unicode characters.
+- Emoji or supplementary characters.
+- Leading/trailing whitespace.
 
-Có thể tạo một Arbitrary từ các ví dụ đại diện:
+You can build an `Arbitrary` from representative examples:
 
 ~~~java
 @Provide
@@ -277,7 +277,7 @@ Arbitrary<String> interestingStrings() {
 }
 ~~~
 
-Dùng generator này trong property:
+Use this generator in a property:
 
 ~~~java
 @Property
@@ -294,13 +294,13 @@ void textSurvivesRoundTrip(
 }
 ~~~
 
-Tập ví dụ cố định bảo đảm các edge case quan trọng luôn được chạy. Có thể bổ sung Arbitrary tạo chuỗi dài/ngẫu nhiên để tăng độ đa dạng.
+A fixed set of examples guarantees critical edge cases run every time. Supplement with an `Arbitrary` generating longer/random strings to broaden coverage.
 
-Không nên giả định JSON output giữ nguyên cách viết escape. Một writer có thể phát ký tự Unicode trực tiếp hoặc escape một số ký tự; sau khi đọc, giá trị String phải tương đương.
+Do not assume JSON output preserves a particular escape spelling. One writer may emit literal Unicode characters while another escapes them; once parsed, the `String` value must match.
 
-## 7. Generator cho object lồng nhau
+## 7. Generators for Nested Objects
 
-Một DTO có nested object và collection nên được sinh theo cấu trúc thật:
+DTOs containing nested objects and collections should be generated matching real structures:
 
 ~~~java
 record Item(String sku, int quantity) {}
@@ -312,7 +312,7 @@ record Order(
 ) {}
 ~~~
 
-Tạo generator cho item rồi kết hợp thành order:
+Build a generator for items and combine it into orders:
 
 ~~~java
 @Provide
@@ -353,13 +353,13 @@ void nestedOrderRoundTrip(@ForAll("orders") Order original)
 }
 ~~~
 
-Generator này tạo cả danh sách rỗng và danh sách có item, với quantity trong miền hợp lệ. Nếu empty list không hợp lệ theo contract, hãy dùng ofMinSize(1) hoặc tạo generator riêng.
+This generator produces both empty lists and populated lists with valid quantities. If empty lists violate the contract, use `ofMinSize(1)` or create a separate generator.
 
-Với cấu trúc đệ quy như tree node, giới hạn chiều sâu generator để test không tự tạo dữ liệu quá lớn hoặc gây stack overflow. Độ sâu sinh dữ liệu nên bao gồm các trường hợp gần giới hạn hợp đồng.
+For recursive structures such as tree nodes, cap generator depth so tests do not build oversized trees or trigger stack overflows. Generated depths should still cover values near contract limits.
 
-## 8. Kiểm tra Map và collection mà không phụ thuộc thứ tự không cần thiết
+## 8. Testing Maps and Collections Without Unnecessary Order Dependence
 
-Map JSON thường được biểu diễn bằng object với key dạng string. Khi kiểm tra round-trip:
+JSON maps are typically represented as objects with string keys. When testing round-trips:
 
 ~~~java
 record Settings(Map<String, String> values) {}
@@ -375,22 +375,22 @@ void mapRoundTrip(@ForAll("settings") Settings original)
 }
 ~~~
 
-Map.equals() so sánh cặp key/value, không yêu cầu thứ tự iteration giống nhau. Đây thường là điều đúng nếu thứ tự key không thuộc hợp đồng.
+`Map.equals()` compares key/value pairs without requiring identical iteration order. That is usually right when key order is not part of the contract.
 
-Với List, thứ tự thường có ý nghĩa, vì vậy List.equals() là phép so sánh phù hợp. Với Set, thứ tự thường không có ý nghĩa, nên so sánh set equality.
+For `List`, order normally matters, so `List.equals()` is appropriate. For `Set`, order normally does not matter, so compare set equality.
 
-Khi dùng custom key serializer/deserializer cho Map có key không phải String, hãy sinh cả key bình thường và key biên. JSON object key luôn là tên property dạng text ở cấp wire; custom key deserializer cần khôi phục đúng kiểu Java.
+When using custom key serializers/deserializers for non-String `Map` keys, generate both normal and boundary keys. JSON object keys are always text property names on the wire; custom key deserializers must restore the exact Java key type.
 
-## 9. Kiểm tra null, empty và missing
+## 9. Testing Null, Empty, and Missing
 
-Ba trạng thái này không giống nhau:
-- Property không có trong JSON (missing).
-- Property có mặt với giá trị JSON null.
-- Property có mặt với giá trị rỗng, ví dụ "", [] hoặc {}.
+These three states are distinct:
+- Property absent from JSON (missing).
+- Property present with JSON `null`.
+- Property present with an empty value, such as `""`, `[]`, or `{}`.
 
-Một DTO mutable có thể nhận giá trị mặc định khi property bị thiếu. @JsonInclude(NON_NULL) có thể bỏ property null khi serialize. Khi đọc lại, missing field có thể vẫn thành null, nhưng với primitive hoặc constructor default thì kết quả có thể khác.
+A mutable DTO may retain defaults when properties are missing. `@JsonInclude(NON_NULL)` may omit null properties during serialization. Upon reading back, a missing field may still bind as `null`, whereas primitives or constructor defaults can yield different outcomes.
 
-Ví dụ:
+Example:
 
 ~~~java
 public record Profile(
@@ -399,7 +399,7 @@ public record Profile(
 ) {}
 ~~~
 
-Property test có thể tạo cả null và empty:
+Property tests can generate both null and empty values:
 
 ~~~java
 @Provide
@@ -419,34 +419,34 @@ Arbitrary<Profile> profiles() {
 }
 ~~~
 
-Nếu mapper bỏ null khi ghi, test equality vẫn có thể qua nếu kiểu đích khôi phục null. Nhưng với primitive hoặc default value, cần kiểm tra rõ. Đừng gộp null và empty thành cùng một kỳ vọng nếu API phân biệt chúng.
+If the mapper omits nulls on write, equality checks may still pass if the target type restores `null`. However, for primitives or default values, check carefully. Do not conflate null and empty under the same expectation if the API distinguishes them.
 
-Nếu cần kiểm tra missing riêng, tạo JSON fixture không có property và test deserialization trực tiếp. Round-trip từ object null có thể không tạo ra cùng trạng thái wire như một property explicit null.
+When missing fields must be tested separately, build JSON fixtures omitting the property and test deserialization directly. Round-tripping an object with a `null` field may not produce the same wire state as an explicit `null` property.
 
-## 10. BigDecimal: giá trị và scale có thể là hai invariant khác nhau
+## 10. BigDecimal: Value and Scale Can Be Two Separate Invariants
 
-BigDecimal có cả giá trị số và scale. Ví dụ:
+`BigDecimal` carries both numeric value and scale. Example:
 
 ~~~java
 new BigDecimal("1.0")
 new BigDecimal("1.00")
 ~~~
 
-Hai giá trị so sánh bằng compareTo() là tương đương, nhưng equals() trả false vì scale khác nhau.
+Comparing with `compareTo()` shows them equivalent, whereas `equals()` returns `false` due to differing scales.
 
-Nếu hợp đồng chỉ quan tâm giá trị tiền, test:
+If the contract cares only about monetary value, assert:
 
 ~~~java
 assertEquals(0, expected.amount().compareTo(actual.amount()));
 ~~~
 
-Nếu scale biểu diễn số chữ số thập phân được công bố, test cả scale:
+If scale represents published decimal places, assert scale too:
 
 ~~~java
 assertEquals(expected.amount().scale(), actual.amount().scale());
 ~~~
 
-Ví dụ property:
+Property example:
 
 ~~~java
 record Price(BigDecimal amount, String currency) {}
@@ -463,24 +463,24 @@ void priceRoundTrip(@ForAll("prices") Price original)
 }
 ~~~
 
-Generator nên tạo số trong phạm vi nghiệp vụ và scale được cho phép. Không chỉ sinh số nguyên nếu production có decimal, exponent hoặc giá trị rất nhỏ.
+Generators should produce numbers within permitted business bounds and scales. Do not generate only integers if production sees decimals, exponents, or tiny values.
 
-Nếu ứng dụng bật WRITE_BIGDECIMAL_AS_PLAIN hoặc custom serializer, hãy test bằng mapper production. Không so sánh raw JSON string để kiểm tra số vì 1E+3 và 1000 có thể biểu diễn cùng giá trị.
+If the application enables `WRITE_BIGDECIMAL_AS_PLAIN` or uses a custom serializer, test with the production mapper. Never compare raw JSON strings to check numbers, because `1E+3` and `1000` can represent the same value.
 
-## 11. Date/time và múi giờ
+## 11. Date/Time and Timezones
 
-Kiểu thời gian có các semantics khác nhau:
+Temporal types have distinct semantics:
 
-| Kiểu | Điều cần bảo toàn |
+| Type | What must be preserved |
 |---|---|
-| LocalDate | Ngày lịch |
-| LocalTime | Giờ địa phương |
-| LocalDateTime | Ngày giờ không gắn timezone |
-| OffsetDateTime | Ngày giờ cùng offset |
-| Instant | Một thời điểm tuyệt đối trên timeline |
-| ZonedDateTime | Thời điểm và zone ID nếu hợp đồng cần |
+| `LocalDate` | Calendar date |
+| `LocalTime` | Local clock time |
+| `LocalDateTime` | Date and time without timezone |
+| `OffsetDateTime` | Date and time with offset |
+| `Instant` | Absolute point on the timeline |
+| `ZonedDateTime` | Instant and zone ID if required by contract |
 
-Với Java Time, đăng ký JavaTimeModule và cấu hình format nhất quán:
+With Java Time, register `JavaTimeModule` and configure formats consistently:
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -489,7 +489,7 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ~~~
 
-Property cho Instant có thể kiểm tra đúng thời điểm:
+An `Instant` property test checks the exact instant:
 
 ~~~java
 record Event(Instant occurredAt) {}
@@ -505,13 +505,13 @@ void instantRoundTrip(@ForAll("instants") Instant original)
 }
 ~~~
 
-Với ZonedDateTime, cần quyết định có phải bảo toàn ZoneId khu vực như Asia/Ho_Chi_Minh hay chỉ cần bảo toàn instant/offset. Một format chỉ chứa offset có thể không đủ để khôi phục tên zone ban đầu. Nếu ZoneId có ý nghĩa nghiệp vụ, hãy serialize nó rõ ràng hoặc dùng DTO có field zone riêng.
+For `ZonedDateTime`, decide whether regional `ZoneId`s such as `Asia/Ho_Chi_Minh` must be preserved or only instant/offset. An offset-only format cannot recover the original zone name. If `ZoneId` carries business meaning, serialize it explicitly or use a DTO with a dedicated zone field.
 
-## 12. Enum và tên wire
+## 12. Enums and Wire Names
 
-Nếu enum được serialize theo name() mặc định, round-trip có thể giữ enum constant. Nhưng annotation như @JsonValue, @JsonCreator hoặc custom deserializer có thể thay đổi cách biểu diễn.
+If enums serialize via default `name()`, round-tripping preserves enum constants. Annotations such as `@JsonValue`, `@JsonCreator`, or custom deserializers alter representation.
 
-Ví dụ:
+Example:
 
 ~~~java
 public enum Status {
@@ -521,7 +521,7 @@ public enum Status {
 }
 ~~~
 
-Property test có thể sinh mọi enum constant:
+A property test can generate every enum constant:
 
 ~~~java
 @Provide
@@ -530,7 +530,7 @@ Arbitrary<Status> statuses() {
 }
 ~~~
 
-Nếu enum có wire value riêng:
+When an enum uses custom wire values:
 
 ~~~java
 public enum Status {
@@ -559,11 +559,11 @@ public enum Status {
 }
 ~~~
 
-Hãy kiểm tra mọi enum constant và cả input cũ/alias nếu API hỗ trợ. Property round-trip cho enum hợp lệ không thay thế test riêng cho giá trị không được hỗ trợ.
+Test all enum constants plus legacy/alias inputs if supported by the API. Round-trip properties for valid enums do not replace dedicated negative tests for unsupported values.
 
-## 13. Polymorphic type phải giữ đúng subtype
+## 13. Polymorphic Types Must Preserve Concrete Subtypes
 
-Nếu một property khai báo kiểu base class hoặc interface, JSON cần đủ thông tin để Jackson khôi phục subtype.
+When a property is declared as a base class or interface, JSON must contain enough metadata for Jackson to restore the exact subtype.
 
 ~~~java
 @JsonTypeInfo(
@@ -583,7 +583,7 @@ record BankTransfer(String accountReference) implements Payment {}
 record Checkout(Payment payment) {}
 ~~~
 
-Property test cần sinh nhiều subtype:
+Property tests should generate multiple subtypes:
 
 ~~~java
 @Provide
@@ -603,22 +603,22 @@ Arbitrary<Payment> payments() {
 }
 ~~~
 
-Sau round-trip, kiểm tra subtype:
+After round-tripping, check the subtype:
 
 ~~~java
 assertEquals(original.payment().getClass(), restored.payment().getClass());
 assertEquals(original, restored);
 ~~~
 
-Nếu type discriminator bị bỏ hoặc không được cấu hình đúng, Jackson có thể không biết subtype cần tạo. Đừng chỉ test một subtype vì lỗi thường xuất hiện khi một nhánh khác được serialize.
+If type discriminators are omitted or misconfigured, Jackson cannot determine which subtype to construct. Do not test only one subtype, because bugs often show up only when another branch is serialized.
 
-Chỉ bật polymorphic typing theo type metadata có kiểm soát và cấu hình subtype được phép. Không dùng default typing không giới hạn cho dữ liệu không tin cậy.
+Enable polymorphic typing only with controlled type metadata and an explicit allowlist of permitted subtypes. Never enable unrestricted default typing for untrusted data.
 
-## 14. Field bị ignore, write-only và read-only
+## 14. Ignored, Write-Only, and Read-Only Fields
 
-Không phải property nào cũng được kỳ vọng bảo toàn qua round-trip.
+Not every property is expected to survive a round-trip.
 
-Ví dụ:
+Example:
 
 ~~~java
 public class UserDto {
@@ -632,9 +632,9 @@ public class UserDto {
 }
 ~~~
 
-internalNote bị bỏ qua khi đọc/ghi theo annotation. password có thể được nhận khi deserialize nhưng không được phát khi serialize. Sau khi serialize rồi đọc lại, object khôi phục không nhất thiết có password như object ban đầu.
+`internalNote` is ignored for both reading and writing per annotation. `password` is accepted on deserialization yet omitted on serialization. After serializing and reading back, the restored object will not retain `password` from the original object.
 
-Test kiểu này cần định nghĩa equivalence chỉ trên các property thuộc wire contract:
+Tests for such types must define equivalence strictly over properties belonging to the wire contract:
 
 ~~~java
 void assertPublicFieldsEqual(UserDto expected, UserDto actual) {
@@ -644,19 +644,19 @@ void assertPublicFieldsEqual(UserDto expected, UserDto actual) {
 }
 ~~~
 
-Không nên nới test bằng cách bỏ qua mọi field khó so sánh. Hãy liệt kê chính xác field nào được phép mất và vì sao.
+Do not weaken tests by ignoring every hard-to-compare field. List explicitly which fields are allowed to be lost and why.
 
-## 15. Custom serializer/deserializer cần round-trip pair
+## 15. Custom Serializers/Deserializers Need Round-Trip Pairs
 
-Nếu một kiểu có custom serializer nhưng deserializer không hiểu output của serializer, round-trip sẽ thất bại.
+If a type has a custom serializer whose output the deserializer cannot parse, round-tripping fails.
 
-Ví dụ kiểu tiền:
+Example monetary type:
 
 ~~~java
 public record Money(BigDecimal amount, String currency) {}
 ~~~
 
-Giả sử serializer ghi:
+Suppose the serializer emits:
 
 ~~~json
 {
@@ -665,21 +665,21 @@ Giả sử serializer ghi:
 }
 ~~~
 
-Deserializer phải đọc đúng cùng wire structure. Property test nên tạo nhiều amount và currency hợp lệ, rồi kiểm tra Money được khôi phục theo invariant.
+The deserializer must read that exact wire structure. Property tests should generate diverse valid amounts and currencies, then verify `Money` restores per invariant.
 
-Một custom serializer/deserializer cần được đăng ký vào cùng ObjectMapper dùng trong test và production. Nếu test dùng mapper mới không có module, test không đại diện cấu hình thực tế.
+Custom serializers/deserializers must be registered on the exact `ObjectMapper` used in tests and production. If tests use a fresh mapper missing the module, the test does not represent reality.
 
-Có thể kiểm tra thêm:
-- Giá trị âm/dương.
-- Zero và scale.
-- Currency hợp lệ/không hợp lệ.
-- Field thiếu hoặc null.
-- Input cũ nếu custom deserializer hỗ trợ alias.
-- Dữ liệu không hợp lệ phải bị từ chối, không bị chuyển thành default.
+Also check:
+- Negative and positive values.
+- Zero and scale.
+- Valid and invalid currencies.
+- Missing or null fields.
+- Legacy inputs if the custom deserializer supports aliases.
+- Invalid data rejected rather than converted to defaults.
 
-## 16. Round-trip với JsonNode và semantic JSON
+## 16. Round-Tripping with JsonNode and Semantic JSON
 
-Đôi khi muốn kiểm tra output JSON của một object mà không phụ thuộc whitespace hoặc thứ tự property. Có thể parse JSON thành JsonNode rồi so sánh cấu trúc:
+Sometimes you want to inspect JSON output of an object without depending on whitespace or property order. Parse JSON into `JsonNode` and compare structures:
 
 ~~~java
 String firstJson = mapper.writeValueAsString(original);
@@ -694,29 +694,29 @@ JsonNode secondTree = mapper.readTree(secondJson);
 assertEquals(firstTree, secondTree);
 ~~~
 
-Test này kiểm tra JSON sau lần ghi đầu và lần ghi sau khi khôi phục có cấu trúc tương đương. Nó hữu ích khi property order hoặc khoảng trắng không thuộc contract.
+This test verifies that JSON from the first write and the post-restoration write are structurally equivalent. It works well when property order and whitespace are not part of the contract.
 
-Nếu serializer chuẩn hóa số, ngày giờ hoặc bỏ null, hai tree có thể khác nhưng DTO vẫn tương đương theo domain. Khi đó hãy kiểm tra invariant domain và viết canonicalization test riêng.
+If serializers normalize numbers, dates, or omit nulls, the two trees may differ while the DTO remains domain-equivalent. In that case, assert domain invariants and write dedicated canonicalization tests.
 
-JsonNode equality không thay thế schema validation hoặc business validation. Nó chỉ so sánh cấu trúc tree theo semantics của node type.
+`JsonNode` equality does not replace schema validation or business validation. It only compares tree structures according to node-type semantics.
 
-## 17. Kiểm tra canonicalization và tính idempotent
+## 17. Testing Canonicalization and Idempotence
 
-Một số hệ thống chấp nhận nhiều cách biểu diễn đầu vào nhưng luôn ghi ra một dạng chuẩn. Ví dụ alias cũ được đọc, nhưng khi serialize chỉ phát tên property mới.
+Some systems accept multiple input representations yet always emit one canonical form. For example, legacy aliases are read, while serialization emits only the new property name.
 
-Có thể định nghĩa:
+We can define:
 
 ~~~text
 canonicalize(json) = serialize(deserialize(json))
 ~~~
 
-Một thuộc tính hữu ích là canonicalization idempotent:
+A valuable property is canonicalization idempotence:
 
 ~~~text
 canonicalize(canonicalize(json)) = canonicalize(json)
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 String canonicalize(String json) throws JsonProcessingException {
@@ -738,25 +738,25 @@ void canonicalizationIsIdempotent(@ForAll("validJsonInputs") String json)
 }
 ~~~
 
-Generator validJsonInputs phải tạo JSON hợp lệ theo contract của UserDto, có thể từ DTO được sinh rồi serialize hoặc từ các fixture có alias được hỗ trợ. Nếu tạo chuỗi JSON tùy ý, phần lớn trường hợp chỉ kiểm tra parser từ chối input.
+The `validJsonInputs` generator must produce JSON valid under `UserDto`'s contract—for instance, by serializing generated DTOs or using fixtures with supported aliases. Generating arbitrary raw strings mostly tests that the parser rejects bad input.
 
-Idempotence hữu ích khi có alias, default value, normalization, date format hoặc custom serializer. Nếu mỗi lần ghi/đọc lại làm giá trị thay đổi thêm, có thể tồn tại lỗi rounding, timezone conversion hoặc normalization không ổn định.
+Idempotence is especially helpful with aliases, default values, normalization, date formats, or custom serializers. If repeated write/read cycles keep altering values, there may be rounding bugs, timezone shifts, or unstable normalization.
 
-## 18. Test round-trip không đồng nghĩa test parser từ chối input sai
+## 18. Round-Trip Tests Do Not Test Rejecting Invalid Inputs
 
-Round-trip property thường dùng generator hợp lệ. Nó trả lời câu hỏi: dữ liệu hợp lệ có được giữ nguyên qua serialization không?
+Round-trip properties typically rely on valid generators. They answer: does valid data survive serialization intact?
 
-Một nhóm test khác phải kiểm tra dữ liệu không hợp lệ:
-- Enum value không tồn tại.
-- Number vượt range.
-- Ngày sai format.
-- Root shape sai.
-- Required property bị thiếu.
-- Unknown property theo strict policy.
-- String hoặc nesting vượt giới hạn.
-- Type discriminator không được hỗ trợ.
+A separate suite must verify invalid inputs are rejected:
+- Non-existent enum values.
+- Out-of-range numbers.
+- Malformed dates.
+- Wrong root shapes.
+- Missing required properties.
+- Unknown properties under strict policies.
+- Strings or nesting exceeding limits.
+- Unsupported type discriminators.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Example
@@ -772,73 +772,73 @@ void rejectsUnknownStatus() {
 }
 ~~~
 
-Exception cụ thể tùy DTO, deserializer và cấu hình. Hãy kiểm tra loại lỗi hoặc error code ứng dụng phù hợp, không phụ thuộc quá mức vào message nguyên văn.
+Exact exceptions depend on DTOs, deserializers, and configuration. Assert appropriate error types or application error codes without coupling tightly to verbatim error messages.
 
-Tách test valid round-trip và invalid-input rejection giúp biết chính xác property nào bị vi phạm.
+Separating valid round-trip tests from invalid-input rejection tests clarifies exactly which property was violated.
 
-## 19. Shrinking giúp tìm ví dụ nhỏ tái hiện lỗi
+## 19. Shrinking Helps Isolate Minimal Reproducing Examples
 
-Khi một property thất bại, jqwik cố thu nhỏ dữ liệu đầu vào theo quy tắc của Arbitrary. Ví dụ một Order có 20 item thất bại, framework có thể giảm số item, rút ngắn chuỗi hoặc giảm giá trị số để tìm case tối giản.
+When a property fails, jqwik attempts to shrink the failing input according to `Arbitrary` rules. For example, if an `Order` with 20 items fails, the framework reduces item count, shortens strings, or lowers numbers until finding a minimal failing case.
 
-Một failure report có thể chỉ ra:
-- Seed hoặc sample để tái hiện.
-- Giá trị đầu vào đã thu nhỏ.
-- Property thất bại.
-- Exception/assertion xảy ra.
-- Số lần thử.
+A failure report typically includes:
+- Seed or sample to reproduce the failure.
+- Shrunk input value.
+- Failing property name.
+- Exception or assertion failure.
+- Number of tries executed.
 
-Shrinking hữu ích vì lỗi round-trip thường chỉ xuất hiện ở một tổ hợp nhỏ, ví dụ:
-- String chứa quote ngay trước backslash.
-- List rỗng nhưng property được bỏ qua khi serialize.
-- BigDecimal có scale âm hoặc exponent.
-- Date ở biên ngày chuyển timezone.
-- Map key chứa ký tự đặc biệt.
+Shrinking is valuable because round-trip bugs often surface only under small specific combinations, such as:
+- A string with a quote immediately before a backslash.
+- An empty list whose property is omitted on serialization.
+- A `BigDecimal` with negative scale or scientific notation.
+- A date straddling a timezone boundary.
+- A map key containing special characters.
 
-Không nên bỏ qua minimized sample. Hãy biến nó thành regression example hoặc thêm vào generator edge case để lỗi không quay lại.
+Never ignore minimized failing samples. Turn them into explicit regression examples or add them to edge-case generators so the bug cannot recur.
 
-## 20. Seed và khả năng tái hiện test
+## 20. Seeds and Test Reproducibility
 
-Property-based test tạo dữ liệu theo seed. Khi test thất bại, cần giữ thông tin seed/sample trong CI output để có thể tái hiện.
+Property-based tests generate data from a seed. When a test fails, preserve the seed and sample in CI output so the failure can be reproduced.
 
-Không nên dùng random generator tự viết với nguồn ngẫu nhiên không kiểm soát rồi chỉ log thông báo test failed. Framework như jqwik quản lý seed và cung cấp cách replay theo báo cáo của nó.
+Do not roll custom random generators with uncontrolled entropy that only log a generic failure message. Frameworks like jqwik manage seeds and support replaying reported seeds directly.
 
-Khi sửa lỗi:
-1. Lấy seed/sample từ failure report.
-2. Tái hiện trong local.
-3. Xác định invariant bị vi phạm.
-4. Sửa serializer, deserializer hoặc model.
-5. Thêm regression example nếu case đặc biệt quan trọng.
-6. Chạy lại property với seed cũ và nhiều sample mới.
+When fixing a failure:
+1. Capture the seed/sample from the failure report.
+2. Reproduce locally.
+3. Identify the violated invariant.
+4. Fix the serializer, deserializer, or model.
+5. Add a regression example if the case is significant.
+6. Re-run the property with the old seed and fresh samples.
 
-Property test không thay thế test deterministic. Các ví dụ đã từng gây lỗi nên được giữ lại để regression luôn chạy ngay cả khi generator hoặc seed thay đổi.
+Property tests do not replace deterministic tests. Cases that previously failed should be preserved as permanent regression tests even if generators or seeds change later.
 
-## 21. Kết hợp property-based test với example-based test
+## 21. Combining Property-Based Tests with Example-Based Tests
 
-Một chiến lược tốt có hai lớp:
+A solid strategy uses two layers:
 
 **Example-based tests**
-- Một JSON mẫu đúng contract.
-- Một JSON có null.
-- Một JSON thiếu property.
-- Một JSON có Unicode/quote/newline.
-- Một JSON có date và decimal đặc biệt.
-- Một JSON sai phải bị từ chối.
+- A contract-compliant JSON sample.
+- A JSON payload with nulls.
+- A JSON payload missing properties.
+- A JSON payload with Unicode/quotes/newlines.
+- A JSON payload with special dates and decimals.
+- Invalid JSON payloads that must be rejected.
 
 **Property-based tests**
-- Hàng trăm object hợp lệ được sinh.
-- Nhiều tổ hợp nested collection.
-- Giá trị ở biên và giá trị ngẫu nhiên trong miền.
-- Round-trip invariant.
+- Hundreds of generated valid objects.
+- Diverse combinations of nested collections.
+- Boundary and random values within domain bounds.
+- Round-trip invariants.
 - Canonicalization idempotence.
-- Domain invariant sau deserialize.
+- Domain invariants after deserialization.
 
-Example test dễ đọc và bảo vệ case cụ thể. Property test mở rộng không gian đầu vào và có thể phát hiện tổ hợp mà người viết test không nghĩ tới.
+Example tests are readable and lock down specific cases. Property tests explore the broader input space and catch combinations test authors might overlook.
 
-Không cần mọi test đều có hàng nghìn tries. Bắt đầu với số lần thử đủ nhanh trong CI, sau đó chạy profile nhiều tries hơn theo lịch hoặc trong pipeline nightly nếu thời gian phù hợp.
+Not every test needs thousands of tries. Start with try counts fast enough for CI, and run higher-try profiles on schedules or nightly pipelines if execution time warrants it.
 
-## 22. Kiểm tra cấu hình mapper production
+## 22. Verifying Production Mapper Configuration
 
-Test round-trip chỉ đáng tin khi dùng cùng cấu hình với ứng dụng:
+Round-trip tests are trustworthy only when using the same configuration as the application:
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -848,48 +848,48 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ~~~
 
-Nếu production có naming strategy, mix-in, custom module, @JsonView, filter provider, polymorphic type configuration, coercion policy, StreamReadConstraints, inclusion policy hoặc custom serializer/deserializer thì test phải dựng mapper từ cùng factory/configuration hoặc dùng bean/factory cấu hình chung.
+If production uses naming strategies, mix-ins, custom modules, `@JsonView`, filter providers, polymorphic type settings, coercion policies, `StreamReadConstraints`, inclusion policies, or custom serializers/deserializers, tests must build the mapper from the shared factory/configuration or inject the shared bean.
 
-Đừng tạo một ObjectMapper mặc định riêng trong test nếu production mapper có nhiều module. Điều đó có thể khiến test xanh nhưng ứng dụng lỗi ở LocalDate, Optional, alias hoặc polymorphic type.
+Do not instantiate a bare default `ObjectMapper` in tests when production registers extra modules. Tests could pass while production fails on `LocalDate`, `Optional`, aliases, or polymorphic types.
 
-Cũng nên kiểm tra version Jackson của test runtime và production runtime giống nhau. Một số hành vi và API thay đổi giữa các phiên bản.
+Also ensure Jackson versions match between test runtime and production runtime. Behavior and APIs can differ across releases.
 
-## 23. Property-based testing cho JSON views và filters
+## 23. Property-Based Testing for JSON Views and Filters
 
-@JsonView và property filter có thể làm output phụ thuộc vào context. Khi dùng các cơ chế này, round-trip phải xác định view/filter nào đang được áp dụng.
+`@JsonView` and property filters make output context-dependent. When using these mechanisms, round-trip tests must specify which view or filter applies.
 
-Một object serialize dưới PublicView có thể bỏ internal fields. Deserialize JSON đó về DTO đầy đủ không thể khôi phục các field đã bị lược bỏ.
+An object serialized under `PublicView` may omit internal fields. Deserializing that JSON back into a full DTO cannot recover fields that were never written.
 
-Vì vậy, property cần diễn đạt đúng:
-- Public view chỉ bảo toàn public fields.
-- Admin view bảo toàn tập field rộng hơn.
-- Filter output chỉ chứa property được chọn.
-- Deserialize không được giả định có thể khôi phục dữ liệu chưa từng được ghi.
+Express the property accurately:
+- Public view preserves only public fields.
+- Admin view preserves a wider field set.
+- Filtered output preserves only selected properties.
+- Deserialization must not assume omitted data can be restored.
 
-Nếu một property test dùng writer không có view nhưng production dùng view, test sẽ không đại diện. Hãy dùng writerWithView() hoặc ObjectWriter đã cấu hình và so sánh theo contract của view.
+If a property test uses a viewless writer while production applies a view, the test is unrepresentative. Use `writerWithView()` or the configured `ObjectWriter` and compare according to the view's contract.
 
-## 24. Kiểm tra collection, order và dữ liệu lớn
+## 24. Testing Collections, Order, and Large Payloads
 
-Generator nên bao phủ kích thước collection từ rỗng đến giới hạn được phép. Ví dụ nếu API cho phép tối đa 100 item, hãy sinh:
-- 0 item nếu hợp lệ.
+Generators should span collection sizes from empty up to permitted limits. For example, if an API allows up to 100 items, generate:
+- 0 items if valid.
 - 1 item.
-- Một số lượng trung bình.
-- 99 và 100 item.
-- 101 item trong test rejection riêng.
+- Moderate counts.
+- 99 and 100 items.
+- 101 items in a separate rejection test.
 
-Không nên chỉ sinh list có kích thước nhỏ cố định. Một lỗi có thể xuất hiện khi list rỗng, khi phần tử cuối cùng được ghi hoặc khi collection vượt buffer nội bộ.
+Do not generate only tiny fixed-size lists. Bugs can appear only on empty lists, on the last element, or when collections cross internal buffer sizes.
 
-Với list có thứ tự, assert list equality. Với Set, assert set equality. Với sorted collection, kiểm tra comparator/order nếu đó là invariant. Với queue hoặc custom collection, xác định rõ serializer ghi thứ tự nào và deserializer khôi phục ra sao.
+For ordered lists, assert list equality. For `Set`s, assert set equality. For sorted collections, verify comparators/ordering if that is an invariant. For queues or custom collections, specify what order the serializer emits and how the deserializer restores it.
 
-Đối với payload rất lớn, property test có thể tạo kích thước vừa phải để chạy nhanh; performance/load test riêng kiểm tra giới hạn và memory.
+For very large payloads, keep property tests moderately sized for speed; leave extreme sizes and memory checks to dedicated performance/load tests.
 
-## 25. Round-trip qua nhiều định dạng
+## 25. Round-Tripping Across Multiple Formats
 
-Jackson có các module cho XML, YAML, CSV và những định dạng khác. Invariant phải được xác định theo khả năng của từng format.
+Jackson provides modules for XML, YAML, CSV, and other formats. Define invariants according to each format's capabilities.
 
-JSON và YAML có thể biểu diễn object/array lồng nhau khá tự nhiên. CSV là bảng phẳng nên không thể bảo toàn mọi cấu trúc nested nếu không có mapping riêng. XML có attribute, element, namespace và wrapper semantics; hai cấu trúc XML khác nhau có thể ánh xạ vào cùng DTO.
+JSON and YAML represent nested objects/arrays naturally. CSV is a flat table and cannot preserve arbitrary nested structures without custom mapping. XML involves attributes, elements, namespaces, and wrapper semantics; two distinct XML shapes can bind to the same DTO.
 
-Nếu test nhiều mapper:
+When testing multiple mappers:
 
 ~~~java
 String json = jsonMapper.writeValueAsString(value);
@@ -902,31 +902,31 @@ String xml = xmlMapper.writeValueAsString(value);
 T fromXml = xmlMapper.readValue(xml, type);
 ~~~
 
-Hãy kiểm tra từng kết quả theo contract của định dạng đó. Không giả định cùng một DTO sẽ giữ nguyên mọi chi tiết khi chuyển JSON -> XML -> JSON. CSV có thể cần DTO row riêng hoặc flattening adapter.
+Check each result against that format's contract. Do not assume one DTO preserves every detail identically across JSON -> XML -> JSON. CSV may require dedicated row DTOs or flattening adapters.
 
-Cross-format test hữu ích khi ứng dụng hỗ trợ nhiều integration format, nhưng không nên gộp tất cả thành một assertion chung mà không xét khác biệt biểu diễn.
+Cross-format testing is helpful when applications support multiple integration formats, yet avoid collapsing them into one assertion without accounting for format differences.
 
-## 26. Kiểm tra giới hạn độ sâu và string cùng với round-trip
+## 26. Testing Depth and String Limits Alongside Round-Trips
 
-Nếu ObjectMapper dùng StreamReadConstraints, generator hợp lệ phải tạo dữ liệu nằm trong giới hạn. Property test có thể:
-- Sinh depth trong phạm vi cho phép.
-- Kiểm tra depth tối đa được đọc thành công.
-- Tạo một payload vượt giới hạn và xác nhận parser từ chối.
-- Sinh string ở sát maxStringLength.
-- Tạo number token vượt maxNumberLength trong test rejection.
+When `ObjectMapper` enforces `StreamReadConstraints`, valid generators must stay within those limits. Property tests can:
+- Generate depths within the allowed limit.
+- Verify maximum allowed depth parses successfully.
+- Craft a payload exceeding the limit and verify the parser rejects it.
+- Generate strings near `maxStringLength`.
+- Craft number tokens exceeding `maxNumberLength` in rejection tests.
 
-Round-trip từ object Java không luôn tạo được input vượt giới hạn theo cách mong muốn, vì serializer có thể chuẩn hóa hoặc giới hạn output. Với test rejection, hãy tạo JSON fixture trực tiếp hoặc viết generator JSON có kiểm soát.
+Round-tripping Java objects does not always generate limit-exceeding inputs cleanly because serializers may normalize or cap output. For rejection tests, construct JSON fixtures directly or write controlled JSON generators.
 
-Phân biệt:
-- Property bảo toàn cho dữ liệu hợp lệ.
-- Property từ chối cho dữ liệu vượt policy.
-- Performance test cho payload lớn và concurrency.
+Distinguish:
+- Preservation properties for valid data.
+- Rejection properties for policy-violating data.
+- Performance tests for large payloads and concurrency.
 
-Đừng biến property round-trip thành cách đo hiệu năng. Mục tiêu và công cụ đo khác nhau.
+Do not repurpose property round-trips as performance benchmarks. Their goals and tools differ.
 
-## 27. Một ví dụ test class hoàn chỉnh hơn
+## 27. A More Complete Test Class Example
 
-Ví dụ kết hợp DTO lồng, Java Time, generator và invariant:
+Example combining nested DTOs, Java Time, generators, and invariants:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -998,92 +998,91 @@ class OrderRoundTripProperties {
 }
 ~~~
 
-Ví dụ dùng Arbitraries.dates() để tạo LocalDate trong một khoảng xác định. Các generator có thể điều chỉnh theo domain thực tế. Với test class đầy đủ, hãy bảo đảm jqwik engine được nhận diện bởi JUnit Platform và các dependency Jackson có cùng version.
+This example uses `Arbitraries.dates()` to generate `LocalDate` values within a defined range. Adjust generators to fit your domain. For full test classes, ensure the jqwik engine is discovered by JUnit Platform and Jackson dependencies share the same version.
 
-## 28. Tránh những assertion dễ gây false positive hoặc false negative
+## 28. Avoiding Assertions Prone to False Positives or False Negatives
 
-Một số lỗi trong cách viết test:
+Common test-writing pitfalls:
 
-| Cách test | Vấn đề |
+| Test practice | Problem |
 |---|---|
-| So sánh raw JSON string | Nhạy với whitespace và thứ tự property |
-| Chỉ kiểm tra JSON không null | Không chứng minh dữ liệu được giữ |
-| Chỉ kiểm tra ID | Bỏ sót field nested, list và null |
-| So sánh mọi field dù có @JsonIgnore | Test sai hợp đồng |
-| Dùng generator chỉ tạo ASCII | Bỏ qua Unicode và escaping |
-| Chỉ tạo collection có một item | Bỏ sót empty/multiple/limit cases |
-| Chỉ test mapper mặc định | Không phản ánh production config |
-| Sinh dữ liệu ngoài domain trong round-trip property | Thất bại trước khi kiểm tra serialization |
-| Bỏ qua failure sample | Lỗi có thể tái xuất hiện |
+| Comparing raw JSON strings | Sensitive to whitespace and property order |
+| Checking only that JSON is non-null | Fails to prove data was preserved |
+| Checking only the ID | Misses nested fields, lists, and nulls |
+| Comparing all fields despite `@JsonIgnore` | Tests the wrong contract |
+| Using ASCII-only generators | Skips Unicode and escaping |
+| Generating only single-item collections | Misses empty/multi-item/limit cases |
+| Testing only a default mapper | Fails to reflect production config |
+| Generating out-of-domain data in round-trip properties | Fails before testing serialization |
+| Ignoring failure samples | Bugs can resurface |
 
-Một assertion tốt kiểm tra đúng invariant và có thông điệp đủ rõ để biết field nào bị thay đổi.
+Good assertions verify exact invariants with clear failure messages pinpointing which field changed.
 
-## 29. Quy trình điều tra khi round-trip property thất bại
+## 29. Workflow for Investigating Round-Trip Property Failures
 
-Khi property test tìm thấy một sample lỗi:
+When a property test discovers a failing sample:
 
-1. Lưu seed và sample đã thu nhỏ.
-2. Xác định lỗi ở serialize, parse, creator hay assertion.
-3. Kiểm tra JSON trung gian.
-4. So sánh original và restored theo từng field.
-5. Xác định khác biệt là mất dữ liệu, chuẩn hóa có chủ ý hay bug.
-6. Kiểm tra annotation, module, naming strategy và feature.
-7. Viết regression example cho case tối giản.
-8. Chạy lại property với seed cũ và nhiều sample mới.
+1. Record the seed and shrunk sample.
+2. Identify whether failure occurred in serialization, parsing, creators, or assertions.
+3. Inspect the intermediate JSON.
+4. Compare `original` and `restored` field by field.
+5. Determine whether the difference is data loss, intentional normalization, or a bug.
+6. Check annotations, modules, naming strategies, and features.
+7. Add a regression example for the minimal case.
+8. Re-run the property with the old seed and fresh samples.
 
-Ví dụ:
-- Nếu field null bị bỏ khi ghi, kiểm tra @JsonInclude.
-- Nếu LocalDate không đọc được, kiểm tra JavaTimeModule và format.
-- Nếu subtype bị đổi thành base class, kiểm tra type metadata.
-- Nếu BigDecimal đổi scale, xác định scale có thuộc invariant không.
-- Nếu Map có thứ tự khác, dùng semantic equality thay vì raw JSON.
-- Nếu string bị đổi newline, kiểm tra serializer/deserializer custom và encoding.
+Examples:
+- If a null field is dropped on write, inspect `@JsonInclude`.
+- If `LocalDate` fails to parse, inspect `JavaTimeModule` and format configuration.
+- If a subtype turns into the base class, inspect type metadata.
+- If `BigDecimal` changes scale, confirm whether scale belongs to the invariant.
+- If a `Map` changes order, use semantic equality instead of raw JSON.
+- If strings change newlines, inspect custom serializers/deserializers and encodings.
 
-Không nên sửa test để bỏ qua khác biệt trước khi xác định contract. Một property test thất bại có thể chỉ ra lỗi trong serializer, nhưng cũng có thể phơi bày giả định sai về semantics của model.
+Never weaken a test to ignore differences before verifying the contract. A failing property test may expose a serializer bug, or reveal a flawed assumption about model semantics.
 
-## 30. Kết hợp regression fixtures và property tests trong CI
+## 30. Combining Regression Fixtures and Property Tests in CI
 
-Một pipeline test có thể gồm:
+A test pipeline can look like:
 
 ~~~text
 Unit tests
-  - ví dụ JSON cụ thể
-  - null/missing/unknown field
-  - custom serializer/deserializer
+  - concrete JSON examples
+  - null/missing/unknown fields
+  - custom serializers/deserializers
        |
        v
 Property-based tests
-  - round-trip invariant
+  - round-trip invariants
   - nested structures
   - boundary values
   - canonicalization
        |
        v
 Integration tests
-  - mapper production configuration
-  - API message converter
+  - production mapper configuration
+  - API message converters
   - module/version compatibility
        |
        v
 Performance tests
-  - payload lớn
+  - large payloads
   - allocation/GC
-  - throughput và tail latency
+  - throughput and tail latency
 ~~~
 
-Trong CI:
-- Chạy số tries vừa đủ để giữ feedback nhanh.
-- Ghi lại seed khi thất bại.
-- Giữ regression sample trong source control.
-- Chạy thêm profile nhiều tries theo lịch nếu cần.
-- Không phụ thuộc vào thứ tự test hoặc state dùng chung có thể thay đổi.
-- Dùng cùng mapper factory/configuration với ứng dụng.
+In CI:
+- Run enough tries to keep feedback fast.
+- Log seeds on failures.
+- Keep regression samples in source control.
+- Schedule higher-try profiles if needed.
+- Avoid test-order dependence or mutable shared state.
+- Use the exact same mapper factory/configuration as the application.
 
-Property test cần deterministic về cấu hình và dễ tái hiện failure. Đừng để test phụ thuộc thời gian hiện tại, timezone mặc định của máy hoặc locale mặc định nếu những yếu tố đó không được cố định.
+Property tests must be deterministic in configuration and easy to reproduce on failure. Never let tests depend on current wall-clock time, host default timezone, or host default locale unless those factors are explicitly pinned.
 
-## Kết luận
+## Conclusion
 
-Kiểm thử thuộc tính bảo toàn qua vòng ghi rồi đọc giúp xác nhận dữ liệu hợp lệ không bị mất hoặc biến đổi ngoài ý muốn khi Jackson serialize và deserialize. Invariant cơ bản là decode(encode(value)) tương đương với value theo hợp đồng của ứng dụng. Equality có thể đủ cho record đơn giản; BigDecimal, Map, date/time, polymorphic model và field bị ignore cần phép so sánh phù hợp với semantics.
+Testing preservation properties across write-then-read round-trips ensures valid data is not silently lost or altered when Jackson serializes and deserializes. The core invariant is that `decode(encode(value))` is equivalent to `value` under the application's contract. Structural `equals` can suffice for simple records; `BigDecimal`, `Map`, dates/times, polymorphic models, and ignored fields require comparisons aligned with their semantics.
 
-Hãy dùng jqwik để sinh DTO hợp lệ, kết hợp generator có chủ đích cho nested collections và edge cases, rồi kiểm tra round-trip, canonicalization và các invariant domain. Giữ example-based tests cho những case quan trọng, lưu seed/minimized sample khi lỗi và dựng mapper đúng cấu hình production. Round-trip property không thay thế test từ chối input sai, schema validation hoặc performance test; chúng bổ sung cho nhau để kiểm tra cả tính bảo toàn lẫn độ tin cậy của pipeline serialization.
-
+Use jqwik to generate valid DTOs, pair it with targeted generators for nested collections and edge cases, and verify round-trips, canonicalization, and domain invariants. Retain example-based tests for key cases, save seeds/shrunk samples when failures appear, and construct mappers matching production configuration. Round-trip properties do not replace invalid-input rejection tests, schema validation, or performance tests; together they verify both the fidelity and reliability of the serialization pipeline.

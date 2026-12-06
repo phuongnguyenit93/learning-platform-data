@@ -1,62 +1,62 @@
-# Thiết kế khả năng quay lại phiên bản kết quả đã được xác nhận
+# Designing Rollback Capability for Verified Result Versions
 
-Trong một pipeline **DATA_PROCESSING**, dữ liệu được chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp bằng Java Collections, Stream API hoặc một engine batch/streaming phân tán. Kết quả thường được **công bố** tới dashboard, API, báo cáo hoặc các hệ thống khác. Tuy nhiên, một bản kết quả mới có thể sai sau khi được đưa vào sử dụng: phép join nhân đôi fact, bảng tham chiếu lỗi, quy tắc lọc đổi không đúng, một partition chưa hoàn thành hoặc cửa sổ thời gian bị gán sai.
+In a **DATA_PROCESSING** pipeline, data is normalized, filtered, transformed, grouped, joined, and aggregated via Java Collections, the Stream API, or a distributed batch/streaming engine. Results are typically **published** to dashboards, APIs, reports, or downstream systems. However, a newly released version can turn out wrong after going live: a join duplicated facts, a reference table had bad entries, filtering rules changed wrongly, a partition was incomplete, or time windows were misassigned.
 
-Khi ấy, nhóm vận hành cần **quay lại một phiên bản kết quả trước đó đã được kiểm tra và xác nhận**, thay vì tiếp tục cho người dùng đọc bản nghi ngờ trong lúc điều tra. Muốn rollback an toàn, cơ chế phải được thiết kế **từ lúc công bố đầu ra**, chứ không đợi đến ngày sự cố.
+When that happens, operations teams need to **revert to an earlier tested and verified result version** instead of leaving users reading suspect data during investigation. To roll back safely, that capability must be designed **right when designing output publication**, rather than improvised during an incident.
 
-Bài thuộc chương **Công bố đầu ra** này trình bày cách tạo **kết quả bất biến có phiên bản**, lưu **chứng cứ xác nhận**, quản lý **con trỏ phiên bản đang phục vụ**, rollback bằng **conditional activation**, và kiểm soát **reader consistency, checkpoint, cache, correction, dữ liệu đến muộn, tác động bên ngoài và vòng đời lưu trữ**. Nội dung đặt trong phạm vi batch, micro-batch, streaming, xử lý phân tán và kiểm chứng kết quả của **DATA_PROCESSING**.
+This lesson in the **Output Publication** chapter covers creating **versioned immutable results**, storing **verification evidence**, managing the **active serving pointer**, rolling back via **conditional activation**, and controlling **reader consistency, checkpoints, caching, corrections, late data, external side effects, and storage lifecycles**. Everything is framed within batch, micro-batch, streaming, distributed execution, and result verification in **DATA_PROCESSING**.
 
-**Nguyên tắc:** thường không cần sửa file/bảng của bản mới cho giống bản cũ. Một kiến trúc dễ kiểm chứng hơn là **giữ mỗi kết quả đã chốt ở một phiên bản bất biến**, rồi **chuyển một tham chiếu công bố** từ version nghi ngờ sang **một version cũ đã xác nhận, còn nguyên vẹn và vẫn được phép phục vụ**, bằng thao tác atomic hoặc có điều kiện theo khả năng storage.
+**Principle:** you rarely need to mutate files/tables of the new version to look like the old one. A far more verifiable architecture **keeps each finalized result in an immutable version**, then **switches a publication reference** from the suspect version back to an **earlier verified, intact, still-eligible version** via an atomic or conditional operation supported by storage.
 
-## 1. Tình huống: bản doanh thu R2 có lỗi sau công bố
+## 1. Scenario: Revenue Version R2 Breaks After Publication
 
-Một pipeline tính doanh thu theo vùng:
+A pipeline computes regional revenue:
 
 ~~~text
 Input snapshot S-71
   -> validate/dedup
-  -> temporal join bảng giá P-42
+  -> temporal join price table P-42
   -> group by region / sum
   -> output snapshot R1
   -> validate / seal
   -> published pointer sales/current = R1
 ~~~
 
-Một bản release sau đó thay quy tắc và công bố R2:
+A subsequent release changes rules and publishes R2:
 
-| Version | VN | SG | Trạng thái lúc công bố |
+| Version | VN | SG | Status at Publication |
 |---|---:|---:|---|
 | R1 | 200.00 | 120.00 | VERIFIED |
-| R2 | 200.00 | 240.00 | VERIFIED theo các kiểm tra đã cấu hình |
+| R2 | 200.00 | 240.00 | VERIFIED under configured checks |
 
-Một ngày sau, phát hiện R2 đã nhân đôi các đơn ở SG vì hai bản giá hiệu lực cùng lúc. Mục tiêu là:
+A day later, it turns out R2 doubled SG orders because two price rows were simultaneously effective. Goals:
 
-1. Ngừng phục vụ R2 tại phạm vi bị ảnh hưởng.
-2. Chọn R1 **nếu R1 còn phù hợp với ngữ nghĩa báo cáo hiện tại** và các kiểm tra bổ sung.
-3. Chuyển alias `sales/current` về R1.
-4. **Giữ nguyên R2** và provenance để tìm nguyên nhân, đối soát người đã đọc.
-5. Không gửi lại thanh toán/email hoặc sửa offset nguồn chỉ vì đổi alias.
-6. Khi tính được R3 đã sửa lỗi, tạo và công bố **R3 mới**, không ghi đè R1.
+1. Stop serving R2 across the affected scope.
+2. Select R1 **if R1 still fits current reporting semantics** and supplemental checks.
+3. Switch alias `sales/current` back to R1.
+4. **Preserve R2** and its provenance for root-cause analysis and identifying who read it.
+5. Do not re-send payments/emails or rewind source offsets merely from flipping the alias.
+6. Once fixed R3 is computed, build and publish a **new R3**, never overwriting R1.
 
-**Đã xác nhận không đồng nghĩa luôn đúng mãi mãi.** R2 từng vượt qua bộ kiểm tra cũ nhưng vẫn có lỗi chưa được kiểm tra. Tương tự, R1 có thể không còn đáp ứng giới hạn staleness hoặc schema hiện tại. Rollback cần **đánh giá lại đích**, không chỉ chọn version cũ nhất.
+**"Previously verified" does not mean valid forever.** R2 passed earlier checks yet still harbored an unchecked bug. Similarly, R1 might no longer satisfy current staleness limits or schemas. Rollbacks must **re-evaluate the target**, not blindly pick the previous version.
 
-## 2. Phân biệt rollback công bố, khôi phục và tính lại
+## 2. Distinguishing Publication Rollback, Recovery, and Recomputation
 
-| Hoạt động | Điều thay đổi | Điều không tự làm |
+| Activity | What Changes | What It Does Not Automatically Do |
 |---|---|---|
-| **Publication rollback** | Pointer/alias của kết quả đang phục vụ | Không undo nguồn hoặc external side effects |
-| **Checkpoint recovery** | State xử lý và source positions của job | Không nhất thiết đổi published result |
-| **Replay/recompute** | Tính lại đầu vào theo quy tắc được chọn | Không tự công bố atomic |
-| **Correction/retraction** | Đóng góp hoặc revision kết quả | Không phải luôn quay toàn bộ dataset về bản cũ |
-| **Deployment rollback** | Version code đang chạy | Không sửa output sai đã được ghi |
-| **Schema rollback** | API/format hay migration | Không tự bảo đảm dữ liệu vẫn tương thích |
-| **Compensation** | Hành động bù trừ một side effect | Không xóa lịch sử nghiệp vụ đã xảy ra |
+| **Publication rollback** | Active serving pointer/alias | Undo sources or external side effects |
+| **Checkpoint recovery** | Job processing state and source positions | Necessarily change the published result |
+| **Replay/recompute** | Re-evaluates inputs under chosen rules | Publish atomically by itself |
+| **Correction/retraction** | Result contributions or revisions | Always revert the whole dataset to an old version |
+| **Deployment rollback** | Running code version | Fix already-written wrong outputs |
+| **Schema rollback** | API/format or migrations | Guarantee data remains compatible |
+| **Compensation** | Action offsetting a prior side effect | Erase business history that already happened |
 
-**Rollback công bố** thường xảy ra ở ranh giới **serving/read**. Nếu `sales/current` quay về R1, source log, checkpoint của stream và các artifact R2 vẫn giữ nguyên trừ khi có một **kế hoạch riêng** được phê duyệt.
+**Publication rollback** happens at the **serving/read** boundary. Switching `sales/current` back to R1 leaves source logs, stream checkpoints, and R2 artifacts intact unless a separate approved **plan** specifies otherwise.
 
-Nếu hệ thống chỉ có **một bảng kết quả bị UPDATE trực tiếp** và không giữ snapshot/history, việc quay về có thể đòi **recompute, restore backup hoặc compensation**. Không thể hứa rollback tức thì nếu chưa thiết kế lưu các phiên bản trước.
+If a system keeps only **one result table updated in place** with no snapshots/history, reverting requires **recomputing, restoring backups, or compensating**. Never promise instant rollback unless prior versions are deliberately retained.
 
-## 3. Ba cấu phần của kiến trúc có thể rollback
+## 3. Three Components of a Rollback-Capable Architecture
 
 ~~~mermaid
 flowchart TD
@@ -73,46 +73,46 @@ flowchart TD
     A --> H[Audit + activation history]
 ~~~
 
-1. **Immutable result artifact:** tập rows/files và manifest của một version, ví dụ `sales/R1/part-0000.jsonl`, có checksum và schema.
-2. **Verification receipt:** bằng chứng version được xử lý đầy đủ và vượt bộ kiểm tra `validationPolicy=v5`, kèm khả năng đánh dấu phiên bản không còn an toàn để phục vụ.
-3. **Published pointer/alias:** bản ghi nhỏ `logicalDataset → snapshotId` kèm `generation`, cập nhật có điều kiện và ghi audit.
+1. **Immutable result artifact:** rows/files and manifest of one version, e.g., `sales/R1/part-0000.jsonl`, with checksums and schema.
+2. **Verification receipt:** proof the version processed completely and passed `validationPolicy=v5`, plus support for revoking serving eligibility later.
+3. **Published pointer/alias:** small record `logicalDataset -> snapshotId` with `generation`, updated conditionally and audited.
 
-Minh họa:
+Illustration:
 
 ~~~text
-Trước rollback:
+Before rollback:
   current = {snapshotId: R2, generation: 12}
   R1 [immutable, retained]
   R2 [immutable, retained]
 
-Sau rollback:
+After rollback:
   current = {snapshotId: R1, generation: 13}
   R1 [immutable, retained]
   R2 [immutable, retained for investigation]
 ~~~
 
-**Generation tăng** dù snapshot ID quay về R1. Nhờ vậy, hệ phân biệt được **R1 kích hoạt lần đầu** với **R1 được kích hoạt lại sau rollback**.
+**Generation increments** even when `snapshotId` reverts to R1. This lets the system distinguish **R1's first activation** from **R1 reactivated after rollback**.
 
-## 4. Năm bất biến nền tảng
+## 4. Five Foundational Invariants
 
-### A. Pointer chỉ trỏ đến artifact đầy đủ và được phép
+### A. Pointers Reference Only Complete, Eligible Artifacts
 
 ~~~text
 published.snapshotId
    ∈ immutableRetainedAndCurrentlyEligibleSnapshots
 ~~~
 
-Không chuyển pointer đến một prefix mới ghi 7/10 files hoặc result đã bị thu hồi vì sai nghiệp vụ.
+Never flip the pointer to a prefix with only 7/10 files written or a result revoked for business errors.
 
-### B. Snapshot đã seal không bị sửa
+### B. Sealed Snapshots Never Mutate
 
 ~~~text
 snapshotId -> contentDigest + schemaVersion + sourceManifest + ruleSet
 ~~~
 
-Không dùng cùng một `snapshotId` cho hai nội dung khác nhau. Muốn sửa báo cáo phải tạo version/revision mới và giữ lineage.
+Never reuse the same `snapshotId` for two different contents. To fix a report, create a new version/revision and preserve lineage.
 
-### C. Mọi activation có điều kiện theo generation
+### C. Every Activation Is Conditional on Generation
 
 ~~~text
 activate(target=R1, expectedGeneration=12)
@@ -120,38 +120,38 @@ activate(target=R1, expectedGeneration=12)
   newGeneration = 13
 ~~~
 
-Nếu có job khác đồng thời muốn publish R3, chỉ một thao tác thắng. Thao tác thua phải **đọc lại state và quyết định lại**, không retry mù.
+If another job concurrently tries publishing R3, only one operation wins. The loser must **re-read state and re-evaluate**, never blindly retry.
 
-### D. Mỗi request chỉ dùng một snapshot nhất quán
+### D. Each Request Uses One Consistent Snapshot
 
-Một API request không được lấy header của R2 và tổng của R1 vì pointer đổi giữa hai lần truy vấn. Reader cần pin version một lần hoặc dùng isolation tương đương.
+An API request must never pull headers from R2 and totals from R1 because the pointer switched between two queries. Readers must pin the version once or use equivalent snapshot isolation.
 
-### E. Audit phải giải thích được mọi lần công bố
+### E. Audits Must Explain Every Publication
 
-Giữ version trước/sau, generation trước/sau, lý do, incident/approval, thời điểm, scope, verification receipt, kết quả conditional update và trạng thái sau khi xác minh.
+Retain before/after versions, before/after generations, reason, incident/approval, timestamp, scope, verification receipt, conditional-update result, and post-verification status.
 
-Nếu pointer và audit nằm ở hai hệ khác nhau, một update pointer thành công **không tự làm audit ở hệ kia thành công**. Cần transactional outbox, reconciliation hoặc giao thức có bảo đảm tương xứng.
+If pointer and audit live in separate systems, a pointer update succeeding **does not guarantee audit succeeded**. Use transactional outboxes, reconciliation, or matching protocols.
 
-## 5. Thế nào là “phiên bản đã được xác nhận”?
+## 5. What Makes a Version "Verified"?
 
-| Tầng xác nhận | Câu hỏi | Chứng cứ |
+| Verification Layer | Question | Evidence |
 |---|---|---|
-| Input completeness | Đã đọc đủ snapshot/ranges? | File manifest, source offsets, input counts |
-| Task/partition completion | Mọi chunk bắt buộc đã commit? | Chunk IDs và partial receipts |
-| Validation/schema | Schema có đúng contract? | Schema version, nullability, contract tests |
-| Dedup | Một logical event đóng góp đúng? | Event keys, duplicate/conflict counts |
-| Business reconciliation | Count/sum/filter có đúng? | Group totals, reference implementation |
-| Join/reference | Có duplicate temporal keys? | Reference snapshot, valid-time checks |
-| Numeric/time | Precision, timezone, window có đúng? | Rule/config digest |
-| Output integrity | Tất cả object/files đầy đủ? | Content hashes, row counts |
-| Required side outputs | Quarantine/corrections đã commit? | Side-output receipts |
-| Reader compatibility | API và dashboard đọc được bản cũ? | Compatibility matrix |
-| Security/scope | Có quyền phục vụ version này? | Tenant/ACL policy |
-| Rollback suitability | Có đáp ứng freshness và ràng buộc hiện tại? | Staleness, legal validity, approval |
+| Input completeness | Read full snapshot/ranges? | File manifests, source offsets, input counts |
+| Task/partition completion | All required chunks committed? | Chunk IDs and partial receipts |
+| Validation/schema | Matches schema contract? | Schema version, nullability, contract tests |
+| Dedup | Each logical event contributes properly? | Event keys, duplicate/conflict counts |
+| Business reconciliation | Counts/sums/filters accurate? | Group totals, reference implementation |
+| Join/reference | Duplicate temporal keys? | Reference snapshot, valid-time checks |
+| Numeric/time | Precision, timezone, windows accurate? | Rule/config digest |
+| Output integrity | All objects/files present? | Content hashes, row counts |
+| Required side outputs | Quarantine/corrections committed? | Side-output receipts |
+| Reader compatibility | APIs and dashboards still parse old version? | Compatibility matrix |
+| Security/scope | Authorized to serve this version? | Tenant/ACL policy |
+| Rollback suitability | Meets freshness and current constraints? | Staleness, legal validity, approval |
 
-Một artifact có `VERIFIED` ở quá khứ có thể bị gắn `REVOKED_FOR_SERVING` sau khi phát hiện lỗi. **Không sửa xóa lịch sử kiểm tra cũ**; ghi thêm decision mới cho biết lúc nào và vì sao không còn đủ điều kiện.
+An artifact marked `VERIFIED` in the past can be flagged `REVOKED_FOR_SERVING` once a bug surfaces. **Never delete or edit historical check logs**; append a new decision stating when and why eligibility was revoked.
 
-### Verification receipt minh họa
+### Illustrative Verification Receipt
 
 ~~~yaml
 verificationId: "verify-sales-R1-v5"
@@ -169,9 +169,9 @@ overall: PASS
 verifiedAt: "2026-11-15T23:10:00Z"
 ~~~
 
-Checksum ở đây là placeholder; hệ thật phải tính checksum thực, bảo vệ receipt và xác nhận nó đến từ một verifier đáng tin.
+Checksums here are placeholders; real systems compute actual checksums, protect receipts, and verify they come from a trusted verifier.
 
-## 6. Manifest của một phiên bản kết quả
+## 6. Manifest of a Result Version
 
 ~~~yaml
 manifestVersion: "1"
@@ -198,20 +198,20 @@ validationReceiptId: "verify-sales-R1-v5"
 publicationHistoryRef: "sales-publication-journal"
 ~~~
 
-**Output manifest** mô tả nội dung version đã chốt; **input/run manifest** giải thích đã dùng những nguồn, rule, schema và tham chiếu nào để tính ra version đó. Kết nối cả hai để vừa rollback vừa kiểm toán kết quả.
+The **output manifest** describes the finalized version's contents; the **input/run manifest** explains which sources, rules, schemas, and references produced it. Link both so you can both roll back and audit results.
 
-Trước khi kích hoạt lại một bản cũ, xác minh:
+Before reactivating an old version, verify:
 
-- Các object versions/chunks và checksum còn tồn tại, đọc được.
-- Schema và API reader hiện nay vẫn hỗ trợ.
-- Tenant scope và quyền sử dụng còn hợp lệ.
-- Rule/reference snapshot gắn với version không bị tuyên bố bất hợp lệ cho mục đích phục vụ.
-- Verification receipt còn truy cập được, version đáp ứng policy hiện tại.
-- Retention/grace period đủ để các request đọc lâu không bị mất file.
+- Object versions/chunks and checksums still exist and are readable.
+- Current reader schemas and APIs still support it.
+- Tenant scope and permissions remain valid.
+- Bound rules/reference snapshots have not been declared invalid for serving.
+- Verification receipt remains accessible and meets current policies.
+- Retention/grace periods prevent long-running reads from losing files.
 
-## 7. Hai trục trạng thái: artifact readiness và serving selection
+## 7. Two State Axes: Artifact Readiness and Serving Selection
 
-Một lifecycle thường thấy:
+A typical lifecycle:
 
 ~~~text
 PLANNED -> PROCESSING -> STAGED -> VALIDATING
@@ -229,50 +229,50 @@ PLANNED -> PROCESSING -> STAGED -> VALIDATING
                                       ACTIVE AGAIN
 ~~~
 
-Nên tách:
+Separate:
 
 1. **Artifact readiness:** `STAGED / VERIFIED / SEALED / REVOKED / DELETED`.
-2. **Serving selection:** `ACTIVE / INACTIVE`, cùng activation generation.
+2. **Serving selection:** `ACTIVE / INACTIVE`, paired with activation generation.
 
-Nhờ đó R1 có thể vẫn **SEALED, INACTIVE**, rồi quay lại **ACTIVE** mà không cần ghi lại bytes. R2 có thể đã được SEALED và từng ACTIVE, nhưng bị **REVOKED_FOR_SERVING** và giữ để điều tra.
+This lets R1 sit **SEALED, INACTIVE**, then return to **ACTIVE** without rewriting bytes. R2 can be SEALED and previously ACTIVE, then marked **REVOKED_FOR_SERVING** and retained for investigation.
 
-Không sử dụng một trường `status=COMPLETED` duy nhất để vừa biểu diễn dữ liệu đã ghi đủ, vừa biểu diễn kiểm thử hợp lệ, vừa biểu diễn đang được phục vụ.
+Never use a single `status=COMPLETED` field to simultaneously represent data written, checks passed, and active serving status.
 
-## 8. Quy trình công bố ban đầu để hỗ trợ rollback về sau
+## 8. Initial Publication Workflow Designed to Support Future Rollbacks
 
-1. Tạo `snapshotId` và source/run metadata bất biến.
-2. Ghi output vào **staging riêng**, có attempt ID; không đụng published files.
-3. Chờ đủ mọi partition/chunk và required side outputs.
-4. Đối soát input, dedup, join cardinality, group totals, window finality và schema.
-5. Seal manifest, checksums và content objects; bảo đảm khả năng đọc.
-6. Ghi verification receipt gắn với validation policy rõ.
-7. Kiểm tra schema, quyền, reader compatibility, cache và retention.
-8. Đọc current pointer với generation.
-9. Conditional activate target chỉ khi current generation khớp.
-10. Ghi audit/activation event bền vững.
-11. Sau switch, kiểm tra reader thực sự lấy đầy đủ một snapshot.
-12. Giữ phiên bản trước trong retention, không GC ngay khi superseded.
+1. Create an immutable `snapshotId` and source/run metadata.
+2. Write output to **isolated staging** with attempt ID; leave published files untouched.
+3. Wait for all partitions/chunks and required side outputs.
+4. Reconcile inputs, dedup, join cardinality, group totals, window finality, and schemas.
+5. Seal manifest, checksums, and content objects; confirm readability.
+6. Write verification receipt tied to an explicit validation policy.
+7. Check schemas, permissions, reader compatibility, caches, and retention.
+8. Read current pointer and generation.
+9. Conditionally activate target only if current generation matches.
+10. Persist audit/activation event durably.
+11. Post-switch, verify readers fetch a complete single snapshot.
+12. Retain the prior version under rollback retention rather than GCing right upon supersession.
 
-**Không đổi pointer trước khi output đã seal.** Một thành công ghi manifest không có nghĩa toàn bộ result files đã hoàn tất nếu không kiểm tra chúng.
+**Never switch the pointer before sealing output.** Writing a manifest file does not mean all result files exist unless verified.
 
-## 9. Runbook rollback có kiểm soát
+## 9. Controlled Rollback Runbook
 
-1. **Phạm vi:** xác định dataset, tenant, report date, API namespace hoặc window bị ảnh hưởng.
-2. **Chặn publisher lỗi:** ngăn job tiếp tục tự động promote R2 sau rollback.
-3. **Đọc current pointer:** lấy `snapshotId` và `generation` hiện tại.
-4. **Chọn target:** phiên bản đã xác nhận, đầy đủ, tương thích và còn được phép.
-5. **Kiểm tra target:** object checksum, source manifest, verification và staleness policy.
-6. **Đánh giá consumers:** API contract, cache/CDN, exports, downstream mirror và external effects.
-7. **Conditional switch:** từ `R2/g12` về `R1/g13` bằng CAS/transaction.
-8. **Nếu conflict:** đọc lại current, không tự overwrite một quyết định publish khác.
-9. **Xác minh traffic:** response version, dữ liệu, cache và alert sau switch.
-10. **Ghi audit và incident:** before/after, approval, reason, scope, receipt.
-11. **Xử lý các bên đã tiêu thụ R2:** notify, correction hoặc restatement theo protocol.
-12. **Fix-forward:** tạo R3 từ quy tắc đã sửa, xác nhận và publish sau, không sửa R1.
+1. **Scope:** identify affected dataset, tenant, report date, API namespace, or window.
+2. **Block faulty publisher:** stop jobs from auto-promoting R2 again post-rollback.
+3. **Read current pointer:** note active `snapshotId` and `generation`.
+4. **Select target:** verified, complete, compatible, and still-eligible version.
+5. **Preflight target:** object checksums, source manifest, verification receipt, staleness policy.
+6. **Assess consumers:** API contracts, caches/CDNs, exports, downstream mirrors, external effects.
+7. **Conditional switch:** `R2/g12` back to `R1/g13` via CAS/transaction.
+8. **On conflict:** re-read current; never overwrite another concurrent publication decision.
+9. **Verify live traffic:** response versions, figures, caches, and alerts post-switch.
+10. **Record audit and incident:** before/after, approval, reason, scope, receipts.
+11. **Remediate consumers of R2:** notify, amend, or restate per protocol.
+12. **Fix-forward:** build R3 with fixed rules, verify, and publish later—never mutate R1.
 
-Rollback pointer **không tự xóa CSV R2 đã tải**, không hoàn trả tác động giao dịch và không đưa consumer offsets về vị trí cũ.
+Rolling back the pointer **does not delete downloaded R2 CSVs**, refund transactions, or rewind consumer offsets.
 
-## 10. Atomic conditional pointer switch và ngăn lost update
+## 10. Atomic Conditional Pointer Switch and Preventing Lost Updates
 
 ~~~text
 CURRENT = {version: R2, generation: 12}
@@ -280,23 +280,23 @@ CURRENT = {version: R2, generation: 12}
 Request A: rollback to R1, expectedGeneration=12
 Request B: promote R3, expectedGeneration=12
 
-Chỉ một request được thành công:
-  nếu A thắng -> CURRENT={R1,13}
-  B phải đọc lại và quyết định có nên promote R3 nữa không
+Only one succeeds:
+  if A wins -> CURRENT={R1,13}
+  B must re-read and decide whether promoting R3 still applies
 ~~~
 
-Tại sao generation tăng ngay cả khi quay về R1? Vì hiện tượng **ABA**:
+Why increment generation even when reverting to R1? Because of the **ABA** problem:
 
 ~~~text
 R1/g7 -> R2/g8 -> R1/g9
 
-Current version ID lại là R1,
-nhưng không giống trạng thái đã quan sát ở generation=7.
+Current version ID is R1 again,
+yet it is not the same state observed at generation=7.
 ~~~
 
-Chỉ so `versionId` mà bỏ generation có thể làm một yêu cầu cũ ghi nhầm lên trạng thái mới.
+Checking only `versionId` without generation lets a stale request mistakenly overwrite a newer state.
 
-### Pseudo SQL dùng một transaction
+### Pseudo SQL Using One Transaction
 
 ~~~sql
 BEGIN TRANSACTION;
@@ -308,9 +308,9 @@ WHERE dataset_id = :dataset_id
   AND generation = :expected_generation
   AND snapshot_id = :expected_snapshot_id;
 
--- Nếu số rows cập nhật khác 1: ROLLBACK, trả CONFLICT.
--- Trước/đồng thời phải xác minh target đủ điều kiện theo
--- transaction isolation / constraint của database.
+-- If updated rows != 1: ROLLBACK, return CONFLICT.
+-- Before/during, verify target eligibility per
+-- database transaction isolation / constraints.
 
 INSERT INTO publication_audit(
   dataset_id, from_id, to_id, from_generation,
@@ -324,75 +324,74 @@ INSERT INTO publication_audit(
 COMMIT;
 ~~~
 
-Đây là **pseudo SQL**, không phải lệnh chạy nguyên trạng cho mọi hệ quản trị. Cách kiểm tra affected rows, validation lock, foreign key, MVCC và transaction isolation tùy DB. Nếu `UPDATE` không đổi row nhưng code vẫn commit một audit “đã rollback”, lịch sử bị sai.
+This is **pseudo SQL**, not verbatim executable SQL across all engines. Affected-row checks, validation locks, foreign keys, MVCC, and isolation vary by DBMS. If `UPDATE` changes zero rows yet code commits a fake "rolled back" audit entry, history is corrupted.
 
-**Transaction ở DB A chỉ atomic trong DB A.** Nếu audit notification cần ghi ở một dịch vụ khác, cân nhắc transactional outbox/consumer idempotent hoặc reconciler bền vững.
+**A transaction in DB A is atomic only inside DB A.** If audit notifications go to another service, use transactional outboxes, idempotent consumers, or durable reconcilers.
 
+## 11. Implementation by Storage and Serving Layer
 
-## 11. Cách triển khai theo loại storage và serving
-
-| Nơi công bố | Cách có thể rollback | Điều kiện cần kiểm tra |
+| Publication Target | How Rollback Works | Conditions to Verify |
 |---|---|---|
-| Object store + manifest | Pointer/current manifest trỏ immutable prefix | Conditional update, ETag/version, cache, retention |
-| Relational DB | Bảng active revision + transactional audit | MVCC, isolation, row lock hoặc optimistic concurrency |
-| Lakehouse/table snapshots | View/alias/snapshot reference theo engine | Time-travel retention và schema evolution |
-| Search index | Đổi alias index v2 về index v1 | Atomic alias operation thực tế, index lifecycle |
-| HTTP/API | Reader dùng published revision ID | ETag, cache key, request consistency |
-| Dashboard/materialized view | Chọn dataset version/commit ID | Reader refresh, historical exports |
-| Append-only event sink | Phát revision/retraction/compensation | Pointer không thu hồi event đã phát |
-| Multi-region serving | Conditional switch và propagation protocol | Replication delay, split-brain và consistency |
+| Object store + manifest | Current pointer/manifest targets immutable prefix | Conditional updates, ETag/versions, caching, retention |
+| Relational DB | Active revision table + transactional audit | MVCC, isolation, row locks or optimistic concurrency |
+| Lakehouse / table snapshots | Engine view/alias/snapshot references | Time-travel retention and schema evolution |
+| Search index | Flip index alias v2 back to v1 | True atomic alias ops, index lifecycle |
+| HTTP/API | Readers use published revision ID | ETags, cache keys, request consistency |
+| Dashboard / materialized view | Select dataset version/commit ID | Reader refresh, historical exports |
+| Append-only event sink | Emit revision/retraction/compensation | Pointers do not unsend emitted events |
+| Multi-region serving | Conditional switches and propagation protocol | Replication lag, split-brain, consistency |
 
-### Object store: không giả định đổi tên thư mục là atomic
+### Object Store: Never Assume Directory Rename Is Atomic
 
-Một số object store không hỗ trợ atomic directory rename. Một kiến trúc khả thi là **ghi mọi object dưới prefix versioned bất biến**, chốt manifest, rồi cập nhật một **pointer object nhỏ** bằng điều kiện `If-Match`/ETag hoặc cơ chế tương đương **nếu provider thực sự hỗ trợ**.
+Some object stores do not support atomic directory renames. A viable pattern is **writing all objects under immutable versioned prefixes**, finalizing the manifest, and updating a **small pointer object** using `If-Match`/ETag or equivalent **when truly supported by the provider**.
 
-Trước khi dùng:
+Before relying on it:
 
-- Kiểm tra conditional update của pointer có chống ghi đè đồng thời không.
-- Xác nhận reader có được bảo đảm nhất quán khi đọc pointer/manifest hay không.
-- Không giả định mọi vùng/replica/CDN thấy bản mới cùng lúc.
-- Cache pointer và cache immutable artifact phải được cấu hình riêng.
-- Giữ các object của R1/R2 đủ lâu cho request đã pin chúng.
-- Xử lý object versioning/garbage collection không dựa vào directory listing mơ hồ.
+- Verify pointer conditional updates block concurrent overwrites.
+- Verify readers get consistent pointer/manifest reads.
+- Never assume all regions, replicas, and CDNs see updates simultaneously.
+- Configure pointer caching and immutable artifact caching separately.
+- Keep R1/R2 objects long enough for pinning requests.
+- Manage object versioning/GC without relying on ambiguous directory listings.
 
-### Database: transaction chỉ bao phủ trạng thái nằm trong DB đó
+### Database: Transactions Cover Only State Inside That DB
 
-Với DB hỗ trợ MVCC và transaction, có thể giữ một bảng `published_dataset` chứa `active_snapshot_id` và `generation`, cùng audit row trong **cùng transaction**. Tuy nhiên, nếu output files ở object store thì DB transaction **không thể tự rollback việc upload các file**. Cần seal output trước, xác minh read-after-publish và giữ immutable artifacts.
+In an MVCC transactional DB, keep `published_dataset` holding `active_snapshot_id` and `generation` alongside audit rows in **one transaction**. However, if data files sit in object storage, the DB transaction **cannot roll back file uploads**. Seal outputs first, verify read-after-publish, and keep artifacts immutable.
 
-### Multi-region: rollback có thể không đồng thời được mọi nơi nhìn thấy
+### Multi-Region: Rollback May Not Appear Simultaneously Everywhere
 
-Nếu vùng A đã đổi pointer về R1 nhưng vùng B còn replica/cache R2, hai người dùng có thể thấy hai version. Cần xác định rõ mức bảo đảm:
+If region A switched the pointer to R1 while region B's replica/cache still holds R2, two users see different versions. Specify the guarantee:
 
-- **Eventual consistency:** chấp nhận một giai đoạn chuyển tiếp có độ trễ; cung cấp version trong response.
-- **Strong/linearizable publication:** phục vụ qua một điểm quyết định nhất quán hoặc protocol tương đương.
-- **Fail-closed:** nếu rollback do rủi ro nghiêm trọng, có thể tạm ngừng trả kết quả ở vùng chưa được xác minh.
-- **Regional pinning:** mọi request trong một vùng chỉ đọc artifact có thể truy cập tại vùng đó.
+- **Eventual consistency:** accept a bounded transition lag; include version in responses.
+- **Strong/linearizable publication:** serve via a single consistent decision point or protocol.
+- **Fail-closed:** for severe-risk rollbacks, halt unverified regions temporarily.
+- **Regional pinning:** requests in a region read only artifacts verified available in that region.
 
-Không tuyên bố có *rollback toàn cầu tức thì* nếu hệ chỉ có update pointer từng vùng một cách không đồng bộ.
+Never claim *instant global rollback* if regions update pointers asynchronously.
 
-## 12. Người đọc phải pin một version trong toàn request
+## 12. Readers Must Pin One Version Throughout a Request
 
-Một request có hai phép đọc:
+A request making two reads:
 
 ~~~text
 Request Q:
-  Query #1: header từ sales/current -> R2
-  Operator rollback current R2 -> R1
-  Query #2: totals từ sales/current -> R1
+  Query #1: header from sales/current -> R2
+  Operator rolls back current R2 -> R1
+  Query #2: totals from sales/current -> R1
 
-Response Q = header R2 + totals R1
+Response Q = R2 header + R1 totals
 ~~~
 
-Đây là **mixed-version read**. Reader nên:
+This is a **mixed-version read**. Readers should:
 
-1. Đọc `current` đúng **một lần** tại đầu request, nhận `snapshotId` và `generation`.
-2. Pin snapshot ID cho mọi query/file hoặc dùng transaction snapshot isolation tương đương.
-3. Trả version/generation trong response metadata để điều tra sau sự cố.
-4. Dùng cache key có version, tránh ghép cache header R2 với cache values R1.
-5. Đừng xóa artifact đang được request cũ sử dụng; áp retention/grace period hoặc reader leases.
-6. Nếu caller yêu cầu strict freshness hay monotonic reads, thiết kế thêm session token/semantic contract.
+1. Read `current` **once** at request start, getting `snapshotId` and `generation`.
+2. Pin `snapshotId` across all queries/files or use equivalent snapshot isolation.
+3. Return version/generation in response metadata for post-incident tracing.
+4. Include version in cache keys so R2 headers never cache alongside R1 totals.
+5. Never delete artifacts while older requests still read them; use retention/grace periods or reader leases.
+6. If callers demand strict freshness or monotonic reads, add session tokens/semantic contracts.
 
-Ví dụ response:
+Example response:
 
 ~~~text
 GET /reports/sales/current
@@ -409,24 +408,24 @@ ETag: "representation-specific-validator"
 }
 ~~~
 
-`ETag` phải phù hợp representation HTTP thực tế; không tùy ý sao chép digest của file nội bộ nếu API có format/metadata khác.
+`ETag` must match the actual HTTP representation; never blindly copy internal file digests if the API formats or augments metadata.
 
-**Một người đọc** có thể hoàn thành request đã pin R2 ngay sau khi rollback, trong khi request mới dùng R1. Nếu cần chặn R2 vì lý do bảo mật, phải có thêm cơ chế revoke/deny hay traffic gate; pointer switch một mình không hủy các request đang chạy.
+**A reader** already pinning R2 may finish reading R2 right after rollback while new requests read R1. If R2 must stop immediately for security/compliance, add an explicit revoke/deny gate on the read path; flipping the pointer alone does not abort in-flight requests.
 
-## 13. Java 17: mô phỏng publication pointer và rollback có kiểm soát
+## 13. Java 17: Simulating Publication Pointers and Controlled Rollback
 
-Ví dụ độc lập minh họa:
+Standalone example illustrating:
 
-- Hai **snapshot logic bất biến** được tính từ kết quả đã gom nhóm.
-- Mỗi snapshot có **content digest SHA-256** tính từ các trường cố định và bản đồ tổng được sort theo khóa.
-- `VerificationReceipt` mô phỏng chứng cứ xác nhận; registry từ chối target không vượt kiểm tra.
-- Một `AtomicReference` giữ **pointer, generation và activation history** cùng một đối tượng trạng thái bất biến.
-- Khi công bố R1→R2 rồi rollback R2→R1, cả R1 lẫn R2 được giữ.
-- Một yêu cầu cũ dùng expected generation=2 bị từ chối sau khi current chuyển tới generation=3.
+- Two **immutable logical snapshots** computed from grouped results.
+- Each snapshot carries a **SHA-256 content digest** over fixed fields and key-sorted totals.
+- `VerificationReceipt` models verification evidence; the registry rejects unverified targets.
+- An `AtomicReference` holds **pointer, generation, and activation history** together in one immutable state object.
+- Publishing R1 -> R2 then rolling back R2 -> R1 preserves both R1 and R2.
+- A stale request with expected generation=2 is rejected once current reaches generation=3.
 
-**Phạm vi giới hạn:** đây là simulation **trong một JVM**, không có storage bền vững, xác thực receipt, transaction ngoài tiến trình, broker hoặc multi-node fencing. `AtomicReference` không tự cung cấp atomic distributed publication.
+**Scope limitation:** this is a **single-JVM** simulation lacking durable storage, receipt cryptographic signatures, cross-process transactions, brokers, or multi-node fencing. `AtomicReference` does not provide distributed atomic publication.
 
-Lưu thành file `VerifiedPublicationRollbackDemo.java`:
+Save as `VerifiedPublicationRollbackDemo.java`:
 
 ~~~java
 import java.math.BigDecimal;
@@ -467,7 +466,7 @@ public final class VerifiedPublicationRollbackDemo {
         }
     }
 
-    // Mô phỏng receipt đã được tạo bởi một verifier đáng tin.
+    // Simulates a receipt produced by a trusted verifier.
     record Receipt(
             String snapshotId,
             String expectedDigest,
@@ -617,8 +616,8 @@ public final class VerifiedPublicationRollbackDemo {
                 if (state.compareAndSet(before, after)) {
                     return after;
                 }
-                // Có update đồng thời: đọc lại;
-                // chỉ tiếp tục nếu expected generation vẫn đúng.
+                // Concurrent update occurred: re-read;
+                // proceed only if expected generation still matches.
             }
         }
     }
@@ -686,23 +685,22 @@ STALE_REJECTED=true
 R2_RETAINED=true
 ~~~
 
-### Phân tích các đặc điểm quan trọng
+### Key Points of the Design
 
-1. `create` chuẩn hóa tiền ở scale 2 và digest theo **thứ tự region có sort**, không dựa vào thứ tự duyệt `HashMap`.
-2. `Snapshot` giữ bản sao Map bất biến. `Map.copyOf` không bảo đảm iteration order, nên output kiểm tra/sắp xếp bằng `TreeMap`.
-3. `Receipt` mô phỏng kết quả xác nhận từ verifier. Trong hệ thật **không được tin chỉ vì caller truyền `true`**: cần xác thực nguồn, policy và chữ ký/quyền của receipt.
-4. `AtomicReference<State>` giữ **pointer + history cùng một state immutable**, nên trong demo việc đổi pointer và thêm audit là một CAS.
-5. `expectedGeneration` phát hiện yêu cầu cũ. Một request thua CAS **không** ghi đè quyết định mới.
-6. Reader nhận `State` một lần rồi resolve snapshot ID cố định; không truy vấn current thêm khi đọc nội dung.
-7. R2 được giữ để phân tích. Rollback **không xóa dữ liệu R2** hoặc hoàn tác những ai từng đọc R2.
-8. Nếu muốn chặn R2 sau incident, cần **thêm registry eligibility/revocation động** có kiểm tra trước activation. Mã mẫu chỉ có receipt giả lập ban đầu.
-9. Toàn bộ state mất khi JVM thoát. Production cần durable transactional pointer, object store/table history, audit và cơ chế phân quyền.
-10. Mã không xử lý external side effects, streaming state, source checkpoint hoặc multi-region consistency; chúng là vấn đề khác được thiết kế kèm theo cơ chế publication.
+1. `create` normalizes money to scale 2 and hashes in **sorted region order**, never relying on `HashMap` iteration order.
+2. `Snapshot` stores an immutable map copy. `Map.copyOf` does not guarantee iteration order, so display/printing sorts with `TreeMap`.
+3. `Receipt` simulates verification from a verifier. Real systems **must not trust `true` passed by callers**: verify source, policy, and receipt signatures/authority.
+4. `AtomicReference<State>` bundles **pointer + history in one immutable state**, making pointer switch and audit append one CAS in the demo.
+5. `expectedGeneration` detects stale requests. A request losing CAS **never** overwrites a newer decision.
+6. Readers fetch `State` once and resolve the fixed snapshot ID without re-querying current mid-read.
+7. R2 stays retained for analysis. Rollback **never deletes R2** or recalls past reads of R2.
+8. To block R2 post-incident, add a **dynamic eligibility/revocation registry** checked before activation. The sample only uses static initial receipts.
+9. All state vanishes on JVM exit. Production needs durable transactional pointers, object/table history, audits, and authorization.
+10. Code omits external side effects, streaming state, source checkpoints, and multi-region consistency; those are companion problems designed alongside publication.
 
+## 14. Batch: Rolling Back a Multi-Partition Aggregate Result
 
-## 14. Batch: rollback một kết quả tổng hợp nhiều partition
-
-Giả sử job batch có 4 input chunks và 2 output partitions:
+Suppose a batch job has 4 input chunks and 2 output partitions:
 
 ~~~text
 Immutable source manifest M-71:
@@ -720,28 +718,28 @@ Merge / global validation
   -> activate pointer
 ~~~
 
-Nếu C2 bị lỗi nhưng coordinator công bố R2 từ C0/C1/C3, R2 **không đủ input**. Một rollback về R1 có thể phục hồi dashboard nhanh, nhưng root cause vẫn phải được xử lý trước khi tạo R3.
+If C2 failed yet the coordinator published R2 from C0/C1/C3, R2 **lacks full input**. Rolling back to R1 quickly restores the dashboard, though root cause must still be fixed before emitting R3.
 
-### Quy trình công bố batch an toàn
+### Safe Batch Publication Process
 
-1. Manifest nguồn chốt tập chunk/range cần xử lý theo snapshot.
-2. Task output ghi dưới namespace có `runId/chunkId/attemptId`.
-3. Trước merge, mỗi chunk bắt buộc có đúng **một committed logical partial**; retry không được cộng cả attempt cũ lẫn mới.
-4. Global aggregation theo contract, ví dụ cộng `BigDecimal`; với average merge `sum + count` chứ không cộng local averages.
-5. Kiểm tra đủ nhóm, count, duplicate identities, input/output digest và các nhánh quarantine.
-6. Ghi final output version riêng và **seal manifest** sau khi mọi file tồn tại.
-7. Chỉ sau đó cho phép `current` trỏ tới version mới.
-8. Giữ version cũ trong rollback retention.
+1. Source manifest pins the snapshot's chunk/range set.
+2. Task outputs write under `runId/chunkId/attemptId` namespaces.
+3. Before merging, each chunk must have strictly **one committed logical partial**; retries never double-sum old and new attempts.
+4. Global aggregation follows contract—e.g., `BigDecimal` sums; merge `sum + count` for averages rather than averaging local averages.
+5. Verify groups, counts, duplicate identities, input/output digests, and quarantine branches.
+6. Write the final output version separately and **seal the manifest** only once all files exist.
+7. Only then allow `current` to switch to the new version.
+8. Keep prior versions under rollback retention.
 
-### Chỉ rollback một partition output được không?
+### Can You Roll Back Just One Output Partition?
 
-Thường **không thể** chỉ đổi `out-0001` về file R1 nếu schema/rule và các phần khác của R2 không tương thích. Nếu output version là **một dataset logic**, rollback toàn bộ con trỏ về **một snapshot nhất quán** dễ chứng minh hơn.
+Usually **you cannot** revert only `out-0001` to R1's file if R2's schema/rules or other parts are incompatible. When an output version represents **one logical dataset**, rolling the whole pointer back to **one consistent snapshot** is far easier to prove right.
 
-Rollback theo partition hoặc tenant chỉ hợp lệ khi contract chủ động chia dataset thành những đơn vị có thể công bố độc lập, với **manifest version-vector** hoặc phạm vi đích rõ. Nếu join/grouping yêu cầu toàn cục, thay riêng một phần có thể khiến báo cáo vừa chứa rule cũ vừa chứa rule mới.
+Per-partition or per-tenant rollback is valid only when the contract explicitly decomposes the dataset into independently publishable units using a **manifest version-vector** or scoped targets. If joins/grouping are global, reverting a single slice mixes old and new rules in one report.
 
-## 15. Streaming: rollback published result khác restore processing checkpoint
+## 15. Streaming: Rolling Back Published Results vs. Restoring Processing Checkpoints
 
-Trong streaming, tiến độ thường gồm:
+In streaming, progress typically comprises:
 
 ~~~text
 Source:
@@ -757,55 +755,55 @@ Serving:
   published result revision R2, generation=12
 ~~~
 
-Khi phát hiện R2 sai và chuyển pointer về R1/g13:
+When R2 turns out wrong and the pointer reverts to R1/g13:
 
-- **Source offsets không tự lùi** về checkpoint cũ.
-- State processor vẫn có thể tiếp tục tính với quy tắc hoặc reference sai.
-- Job còn chạy có thể **tự publish R3** và ghi đè rollback nếu thiếu điều phối publisher.
-- Một window mới có thể đã phát correction từ R2, trong khi reader sau rollback chỉ nhìn R1.
-- Downstream đã tiêu thụ changelog R2 không tự hiểu việc con trỏ đổi.
+- **Source offsets do not automatically rewind** to an older checkpoint.
+- The stream processor may still hold buggy rules or bad reference data.
+- The running job might **automatically publish R3** and overwrite the rollback unless publisher coordination stops it.
+- A window may have already emitted corrections from R2 while post-rollback readers see only R1.
+- Downstream consumers that consumed R2's changelog do not automatically know the pointer switched.
 
-### Ba chiến lược khôi phục cần phân biệt
+### Three Recovery Strategies to Separate
 
-| Mục tiêu | Chiến lược | Điều kiện |
+| Goal | Strategy | Conditions |
 |---|---|---|
-| Phục hồi **serving** tức thời | Quay current pointer về R1 | R1 còn hợp lệ, API có versioned snapshots |
-| Khôi phục **processing state** | Restore checkpoint/savepoint với source offsets tương thích | Checkpoint còn, sink/output replay idempotent |
-| Sửa **kết quả lịch sử** | Replay/backfill và công bố R3/correction revision | Immutable input, rule/ref version, reconciliation |
+| Instant **serving** recovery | Switch current pointer back to R1 | R1 valid; versioned snapshot API |
+| Restore **processing state** | Restore checkpoint/savepoint with matching source offsets | Checkpoint retained; idempotent sink/output replays |
+| Fix **historical results** | Replay/backfill and publish R3/correction revision | Immutable inputs, rule/ref versions, reconciliation |
 
-Không được thực hiện “rollback output” rồi **reset consumer offsets** tùy ý để thử tính lại: nếu sink không idempotent, dữ liệu có thể bị tính hai lần; nếu log hết retention, replay có thể thất bại; nếu state dùng checkpoint khác offset, kết quả sẽ không nhất quán.
+Never follow "output rollback" by arbitrarily **resetting consumer offsets** to recompute: non-idempotent sinks double-count, expired log retention breaks replay, and mismatched state/offsets corrupt results.
 
-### Tạm dừng publisher khi incident
+### Pausing the Publisher During an Incident
 
-Một quy trình có thể đặt **publication gate** theo dataset/epoch, trong khi luồng tính toán tiếp tục chạy nhưng **không được promote** version mới. Cần xác định ai được mở gate, những version nào còn eligible và cách xử lý kết quả đã tính trong thời gian tạm dừng.
+Workflows can enforce a **publication gate** per dataset/epoch, letting compute continue without **promoting** new versions. Specify who can reopen the gate, which versions remain eligible, and how to handle results computed during the pause.
 
-## 16. Windowed aggregates: quay về một snapshot cũ có thể làm lùi dữ liệu hợp lệ
+## 16. Windowed Aggregates: Reverting to an Old Snapshot Can Regress Valid Late Data
 
-Một window `[10:00,10:05)` đã công bố:
+Window `[10:00,10:05)` published:
 
 ~~~text
 W1 rev1: 100 (provisional)
-W1 rev2: 120 (late event hợp lệ)
-W1 rev3: 150 (correction hợp lệ)
+W1 rev2: 120 (valid late event)
+W1 rev3: 150 (valid correction)
 ~~~
 
-Nếu rev3 sai do join, quay thẳng về rev1 có thể bỏ mất **late event hợp lệ của rev2**. Khi đích là *kết quả đúng cuối cùng*, rollback cần chọn revision đã xác nhận **và** kiểm tra tính đầy đủ về event-time/window policy.
+If rev3 is wrong due to a bad join, reverting straight to rev1 drops **rev2's valid late event**. When the goal is the *correct final result*, rollback must pick a verified revision **while** checking completeness under event-time/window policies.
 
-### Trạng thái cửa sổ nào cần giữ?
+### Window State to Preserve
 
-- Group key và window ID với quy tắc biên `[start,end)`.
-- Event-time và timezone business, không phải thời điểm rollback.
-- Source offset vector, watermark/allowed lateness và finality state.
-- Dedup state, current contributions và revision.
-- Reference as-of/history snapshot; correction có ảnh hưởng tới group nào.
-- Đã publish provisional/final hay adjusted revision.
-- Quy tắc đọc: consumer muốn phiên bản historical hay phiên bản hiện hành?
+- Group key and window ID with `[start,end)` bounds.
+- Event time and business timezone, not rollback wall-clock time.
+- Source offset vector, watermarks/allowed lateness, and finality state.
+- Dedup state, current contributions, and revisions.
+- Reference as-of/history snapshot; which groups corrections affected.
+- Whether provisional/final or adjusted revisions published.
+- Read rules: do consumers want historical as-of or current versions?
 
-Nếu bản cũ chỉ được coi là **safety fallback**, có thể tạm phục vụ nó với trạng thái `STALE_FALLBACK` và thông báo dữ liệu có thể thiếu cập nhật hợp lệ, thay vì gọi nó là bản final mới.
+If the older version acts solely as a **safety fallback**, serve it tagged `STALE_FALLBACK` noting it may lack valid updates—never disguise it as a fresh final version.
 
-### Append-only changelog không thể rollback bằng pointer đơn thuần
+### Append-Only Changelogs Cannot Roll Back with a Pointer Alone
 
-Nếu downstream đã nhận:
+If downstream already received:
 
 ~~~text
 +100 for W1
@@ -813,11 +811,11 @@ Nếu downstream đã nhận:
 +30 for W1
 ~~~
 
-Nó có thể đang giữ tổng 150. Việc website đổi pointer về W1 rev2=120 không tự gửi `-30` cho downstream. Cần một **retraction/upsert correction** theo version protocol, hoặc bắt consumer tự đồng bộ lại từ snapshot đã được chỉ định.
+it likely holds total 150. Switching a website pointer back to W1 rev2=120 does not send `-30` downstream. You must emit a versioned **retraction/upsert correction** or force downstream to resync from a designated snapshot.
 
-## 17. Incremental processing: giới hạn rollback của một materialized view
+## 17. Incremental Processing: Rollback Limits of a Materialized View
 
-Một materialized view được cập nhật gia tăng có thể được mô tả:
+An incrementally updated materialized view can be written:
 
 ~~~text
 R1 = aggregate(E1..E100)
@@ -825,72 +823,72 @@ R2 = R1 + delta(E101..E110)
 R3 = R2 + delta(E111..E120)
 ~~~
 
-Nếu delta của E105 bị tính sai, R2 và R3 có thể cùng sai. Quay pointer về R1 phục vụ một trạng thái cũ nhưng **không sửa bản chất state dùng để tính R3**.
+If E105's delta was miscomputed, both R2 and R3 are tainted. Reverting the pointer to R1 serves an older snapshot yet **does not cure the state underlying R3**.
 
-Có thể chọn:
+Options:
 
-- **Freeze serving tại R1:** ngắn hạn, minh bạch độ cũ.
-- **Replay from safe checkpoint:** khôi phục state/offset và xử lý lại delta đúng theo version.
-- **Rebuild snapshot:** tính lại từ input bất biến + rule đã sửa.
-- **Apply inverse/retraction:** nếu có current-contribution ledger và phép toán hỗ trợ, thu hồi đóng góp sai rồi thêm đúng.
+- **Freeze serving at R1:** short-term, explicitly flagging staleness.
+- **Replay from a safe checkpoint:** restore state/offsets and reprocess deltas under proper versions.
+- **Rebuild snapshot:** recompute from immutable inputs + fixed rules.
+- **Apply inverse/retraction:** if a current-contribution ledger exists and the operator supports inversion, retract the bad contribution and add the right one.
 
-### Không phải phép aggregate nào cũng có phép trừ
+### Not Every Aggregate Has an Inverse
 
-- Sum/count có thể cập nhật bằng delta với event identity và idempotency.
-- Average cần giữ `sum + count`, không trừ một “average cũ” đơn giản.
-- Min/max khi record cực trị bị rút có thể phải tìm lại cực trị kế tiếp.
-- Exact distinct cần state của các giá trị/đếm tham chiếu, không chỉ một số distinct.
-- Median/top-K/session merge thường cần cấu trúc state hoặc recompute.
-- Join 1–N cần kiểm soát cardinality; một correction có thể ảnh hưởng nhiều output rows.
+- Sum/count can adjust via deltas with event identities and idempotency.
+- Average needs `sum + count`, never subtracting a naive "old average".
+- Min/max on extreme-value retraction requires finding the next extremum.
+- Exact distinct needs value/refcount state, not just a scalar distinct count.
+- Median/top-K/session merges usually require state structures or recomputation.
+- 1–N joins require cardinality control; one correction can impact multiple output rows.
 
-**Chọn rollback granularity dựa trên đơn vị kết quả và khả năng xây dựng lại state.** Việc output có một con trỏ phiên bản không làm cho mọi phép incremental update có thể đảo ngược.
+**Choose rollback granularity based on the output unit and state rebuildability.** Having a version pointer does not make every incremental mutation invertible.
 
-## 18. Concurrency: ngăn publisher cũ tự kích hoạt bản không an toàn
+## 18. Concurrency: Preventing Stale Publishers from Re-Activating Unsafe Versions
 
-Một sự cố điển hình:
+A classic incident loop:
 
 ~~~text
-09:00 Job A bắt đầu build R2
-09:05 Operator thấy R2 lỗi, rollback R2 -> R1
-09:06 Job A vẫn chạy/callback muộn và promote R2 lần nữa
+09:00 Job A starts building R2
+09:05 Operator spots R2 bug, rolls back R2 -> R1
+09:06 Job A finishes/calls back late and promotes R2 again
 ~~~
 
-Chỉ có CAS generation **chưa đủ nếu publisher có thể đọc lại generation mới và tự promote R2**. Cần **publication eligibility/quarantine/gate** theo incident:
+Generation CAS alone **is insufficient if a publisher can simply re-read the new generation and re-promote R2**. Enforce incident-driven **publication eligibility / quarantine / gates**:
 
-1. Gắn R2 `REVOKED_FOR_SERVING` hoặc chặn rule/code version lỗi.
-2. Đóng publish gate của luồng tự động liên quan, hoặc tăng fencing epoch.
-3. Mọi publisher trước activation phải kiểm tra eligibility ở **cùng ranh giới quyết định**.
-4. Approval có thời hạn và scope cụ thể; không cho dùng token cũ sau incident.
-5. Khi R3 đã được xác nhận, mở gate bằng thao tác có audit.
+1. Mark R2 `REVOKED_FOR_SERVING` or block the buggy rule/code version.
+2. Close the relevant auto-publisher gate, or bump the fencing epoch.
+3. Every publisher checks eligibility at the **same commit boundary** before activation.
+4. Approvals carry expirations and narrow scopes; forbid stale tokens post-incident.
+5. Once R3 is verified, reopen the gate with an audited action.
 
-### ABA và fencing
+### ABA and Fencing
 
-Version ID có thể quay lại R1, nhưng generation vẫn tăng. Worker mang `expectedGeneration=12` phải bị từ chối khi current đã lên g13, kể cả current có cùng target mà worker từng thấy. Nếu worker được cấp **publication epoch/lease**, commit còn phải kiểm tra epoch để chặn publisher cũ.
+Version ID can return to R1 while generation keeps climbing. A worker holding `expectedGeneration=12` must be rejected at g13, even if current points to the exact target ID that worker saw earlier. When workers hold **publication epochs/leases**, commits must also check the epoch to fence stale publishers.
 
-### Publication race với rollback
+### Rollback Racing Against Publication
 
-Nếu rollback A và publish R3 B cùng lúc, không có quy tắc “thao tác mới nhất theo wall clock luôn thắng” đáng tin cậy. Nên định nghĩa:
+If rollback A and R3 publish B run concurrently, relying on "latest wall-clock wins" is unsafe. Define:
 
-- Conflict detection qua CAS.
-- Ai có thẩm quyền ưu tiên khi incident mở.
-- Trạng thái gate/quarantine và quyền approve.
-- Retry sau conflict là **quyết định nghiệp vụ mới**, không phải loop ghi cho tới khi thắng.
+- Conflict detection via CAS.
+- Priority authority while an incident is open.
+- Gate/quarantine state and approval authority.
+- Retrying after a conflict is a **new business decision**, not a blind write-until-you-win loop.
 
-## 19. Scope rollback: toàn dataset, tenant, ngày hay window?
+## 19. Rollback Scope: Whole Dataset, Tenant, Date, or Window?
 
-Rollback toàn bộ bảng `sales` về bản tháng trước có thể bỏ mất dữ liệu mới hợp lệ của các tenant không bị ảnh hưởng. Cần cân nhắc **đơn vị công bố**:
+Rolling the entire `sales` table back to last month hides valid recent data for unaffected tenants. Size your **publication unit** carefully:
 
-| Phạm vi rollback | Điển hình | Rủi ro |
+| Rollback Scope | Typical Use | Risk |
 |---|---|---|
-| Toàn dataset | Report snapshot tổng thể | Dữ liệu hợp lệ mới bị ẩn cùng dữ liệu sai |
-| Theo report date | Báo cáo doanh thu từng ngày | Join/correction liên ngày có thể phụ thuộc nhau |
-| Theo tenant | Multi-tenant reporting | Scope identity/ACL, cross-tenant aggregate |
-| Theo region | Materialized region totals | Tổng toàn quốc có thể trộn versions |
-| Theo window | Streaming window output | Late event state và watermark |
-| Theo partition/chunk | Batch partition độc lập | Một kết quả logic có thể phụ thuộc nhiều partitions |
-| Theo result key | Upsert document/group | Cần contribution ledger và conditional revision |
+| Whole dataset | Overall snapshot report | Valid recent data hidden alongside bad slice |
+| By report date | Per-day revenue reports | Cross-day joins/corrections may have dependencies |
+| By tenant | Multi-tenant reporting | Scope identity/ACLs, cross-tenant aggregates |
+| By region | Materialized regional totals | Company-wide total may mix versions |
+| By window | Streaming window outputs | Late-event state and watermarks |
+| By partition/chunk | Independent batch partitions | One logical result may span partitions |
+| By result key | Document/group upserts | Needs contribution ledger and conditional revisions |
 
-Một **version vector** có thể mô tả:
+A **version vector** can represent:
 
 ~~~text
 sales/current:
@@ -899,68 +897,68 @@ sales/current:
   tenant=T1, date=D+1 -> snapshot R4
 ~~~
 
-Nhưng khi một API query **gộp nhiều tenant/ngày/region**, phải định nghĩa snapshot nhất quán cho toàn query, thay vì cộng bất kỳ các version độc lập. Có thể dùng một **release manifest cấp cao** chốt toàn bộ vector và một pointer tới manifest đó.
+Yet when an API query **aggregates across tenants/dates/regions**, define a consistent snapshot for the whole query instead of summing arbitrary independent versions. Use a higher-level **release manifest** pinning the vector and a single pointer to that manifest.
 
-### Phân rã scope theo business invariant
+### Decomposing Scope by Business Invariants
 
-Nếu rule tính giá chiết khấu theo **tổng doanh thu toàn công ty**, kết quả tenant T1 có thể phụ thuộc T2; rollback chỉ T1 có thể tạo vi phạm invariant. Nếu mỗi tenant được xử lý hoàn toàn độc lập, rollback theo tenant có thể giảm phạm vi ảnh hưởng. Phải **chứng minh dependency graph**, không chọn granularity chỉ dựa trên bố cục file.
+If discount pricing depends on **company-wide total revenue**, tenant T1's numbers depend on T2; rolling back only T1 violates the invariant. When tenants are strictly isolated, per-tenant rollback shrinks blast radius. **Prove the dependency graph** rather than picking granularity by directory layout.
 
-## 20. Downstream consumer đã nhìn thấy bản sai thì sao?
+## 20. What If Downstream Consumers Already Saw the Wrong Version?
 
-Giả sử:
+Suppose:
 
 ~~~text
-R2 đã được:
-  - dashboard hiển thị 5 phút
-  - API client tải về CSV
-  - data warehouse ingest và tạo báo cáo phụ
-  - một hệ thống gửi thông báo tới khách hàng
+R2 was already:
+  - displayed on dashboards for 5 minutes
+  - downloaded as CSV by API clients
+  - ingested into a data warehouse driving secondary reports
+  - used by a system sending customer notices
 
-Operator rollback current -> R1
+Operator rolls back current -> R1
 ~~~
 
-Pointer đổi **không thu hồi** những kết quả đã lan truyền. Cần một hợp đồng để downstream biết version bị thu hồi:
+Flipping the pointer **does not recall** already-propagated data. Give downstream a protocol to recognize revoked versions:
 
-- **Versioned API/event:** truyền `datasetId, snapshotId, publicationGeneration`.
-- **Publication/revocation event:** thông báo `R2 revoked` và `R1 reactivated` theo thứ tự đáng tin.
-- **Idempotent consumer:** consumer có stable snapshot/version keys, không trộn dữ liệu khi re-ingest.
-- **Resync endpoint:** downstream có thể tải lại snapshot target và đối soát count/checksum.
-- **Acknowledgement/observability:** biết bên nào đã nhận bản điều chỉnh hoặc chưa.
-- **Audit exports:** các CSV/PDF đã phát hành có thể cần thông báo corrected report, không được nói chúng tự biến mất.
+- **Versioned APIs/events:** pass `datasetId, snapshotId, publicationGeneration`.
+- **Publication/revocation events:** emit `R2 revoked` and `R1 reactivated` in reliable order.
+- **Idempotent consumers:** stable snapshot/version keys preventing double-counting on re-ingest.
+- **Resync endpoints:** downstream can re-pull the target snapshot and reconcile counts/checksums.
+- **Acknowledgments/observability:** know which consumers ingested the correction and which have not.
+- **Audit exports:** previously issued CSVs/PDFs may need corrected-report notices—never claim they disappeared automatically.
 
-### At-least-once notifications
+### At-Least-Once Notifications
 
-Một publication event có thể được gửi lại hoặc đến muộn. Dùng `generation`/`eventId` để consumer bỏ qua event trùng và phát hiện event cũ. Khi cần ordering mạnh, dùng event log/transactional outbox và quy tắc xử lý không cho một notification cũ ghi lùi current state.
+Publication events can duplicate or arrive out of order. Use `generation`/`eventId` so consumers drop duplicates and detect stale events. When strict ordering is needed, use an event log/transactional outbox and guard rules so stale notices never regress current state.
 
-### Không đồng nhất API rollback và nghiệp vụ correction
+### Do Not Confuse API Rollback with Business Corrections
 
-Một hệ thống thanh toán đã chấp nhận số tiền theo R2 không thể “đổi pointer” để hoàn tiền. Cần compensation hoặc giao dịch điều chỉnh theo chính sách riêng. Tác động ngoài có thể là không thể đảo ngược hoặc chỉ đảo được bằng một event nghiệp vụ mới.
+A payment system that already settled amounts based on R2 cannot "flip a pointer" to refund money. Execute separate policy-driven compensations or adjustment transactions. External effects may be irreversible or reversible only via new business events.
 
-## 21. Cache, CDN và dữ liệu đã được pin
+## 21. Caches, CDNs, and Pinned Data
 
-Rollback alias trong storage có thể rất nhanh nhưng cache vẫn trả R2:
+A storage alias can roll back in milliseconds while caches still return R2:
 
 ~~~text
 Backend pointer -> R1/g13
-CDN /reports/current cache -> R2/g12 (TTL 10 phút)
-Client local cache -> R2 (chưa refresh)
+CDN /reports/current cache -> R2/g12 (10-minute TTL)
+Client local cache -> R2 (unrefreshed)
 ~~~
 
-Thiết kế nên phân biệt:
+Separate in your design:
 
-- **Mutable current pointer:** TTL ngắn, conditional refresh hoặc invalidation đáng tin.
-- **Immutable version content:** có thể cache lâu theo `snapshotId/digest` vì không sửa.
-- **Reader/session pin:** request đang sử dụng R2 có thể hoàn tất mà không trộn R1.
-- **Emergency revocation:** nếu bản cũ nguy hiểm/bị rò rỉ, cần gate/deny ở read path chứ không chỉ đợi TTL.
-- **Browser/mobile offline:** không thể buộc mọi client đã tải R2 lập tức quên nó; cần version metadata và notification/refresh policy.
+- **Mutable current pointer:** short TTL, conditional refresh, or reliable invalidation.
+- **Immutable version content:** cache aggressively by `snapshotId/digest` since it never mutates.
+- **Reader/session pins:** in-flight requests on R2 finish cleanly without mixing R1.
+- **Emergency revocation:** for hazardous/leaked versions, enforce a deny/gate on the read path rather than waiting on TTLs.
+- **Offline browser/mobile:** cannot force offline clients to instantly purge R2; provide version metadata and refresh/notice policies.
 
-### Chứng cứ sau switch
+### Post-Switch Verification
 
-Kiểm tra nhiều tầng: pointer store, API response header, CDN edge, regional replicas, sampled client versions, dashboard refresh và downstream acknowledgement. Một probe gọi thẳng DB thấy R1 **không đủ** để tuyên bố mọi người dùng đã thấy rollback.
+Probe multiple layers: pointer store, API response headers, CDN edges, regional replicas, sampled client versions, dashboard refreshes, and downstream ACKs. A probe hitting the DB directly and seeing R1 **is not enough** to declare all users see the rollback.
 
-## 22. Giới hạn: rollback không thể đảo những side effects đã phát sinh
+## 22. Limits: Rollbacks Cannot Undo Already-Emitted Side Effects
 
-Một batch báo cáo có thể đồng thời kích hoạt:
+A batch report run might simultaneously trigger:
 
 ~~~text
 Report published R2
@@ -970,30 +968,29 @@ Report published R2
   -> trigger an external transfer
 ~~~
 
-Nếu R2 sai, chuyển report pointer về R1 **không** làm các lệnh trên tự hoàn tác. Cần tách:
+If R2 is wrong, flipping the report pointer to R1 **does not** undo those actions. Separate:
 
-| Hành động | Cách ứng xử khi rollback |
+| Action | Behavior on Rollback |
 |---|---|
-| Read-only dashboard/query | Chuyển reader sang verified snapshot |
-| Idempotent upsert view | Upsert/revision hoặc rebuild theo version |
-| Append-only event | Phát correction/retraction được version hóa |
-| Email/webhook đã gửi | Gửi thông báo sửa nếu cần, không thể thu hồi bytes đã nhận |
-| Invoice/financial action | Đối soát và compensation theo quy định nghiệp vụ |
-| External API có idempotency key | Kiểm tra phạm vi, thời hạn và receipt trước khi gọi lại |
+| Read-only dashboard/query | Switch readers to verified snapshot |
+| Idempotent upsert view | Upsert/revision or rebuild by version |
+| Append-only event | Emit versioned correction/retraction |
+| Sent email/webhook | Send correction notice if needed; received bytes cannot be unsent |
+| Financial/invoice action | Reconcile and compensate per business rules |
+| External API with idempotency key | Check scope, retention, and receipts before recalling |
 
-### Tách hai đường công bố
+### Separate Two Publication Paths
 
-Một thiết kế có thể có:
+An architecture can separate:
 
-1. **Publish analytical snapshot** có thể rollback bằng pointer.
-2. **Execute business side effects** có approval, outbox, idempotency key và compensation policy riêng.
+1. **Publish analytical snapshots** reversible via pointers.
+2. **Execute business side effects** gated by approvals, outboxes, idempotency keys, and compensation workflows.
 
-Nếu side effects phụ thuộc report, cần bản ghi rõ `triggeredBySnapshotId` để sau sự cố có thể xác định các tác động cần correction. Không chạy lại job xuất report với tất cả external operations được bật chỉ để tạo một CSV đúng.
+When side effects depend on reports, log `triggeredBySnapshotId` so post-incident recovery identifies impacted effects needing correction. Never rerun a report job with all external integrations enabled solely to regenerate a clean CSV.
 
+## 23. Schema Evolution and Serving an Older Result Version
 
-## 23. Schema evolution và khả năng phục vụ một bản kết quả cũ
-
-Rollback R2→R1 có thể **làm dữ liệu quay về schema cũ**:
+Rolling back R2 -> R1 can **revert data to an older schema**:
 
 ~~~text
 R1 schema:
@@ -1006,21 +1003,21 @@ R2 schema:
   currency: string   (new required field for API v2)
 ~~~
 
-Nếu API hiện tại đã bắt buộc `currency` trong mọi response, R1 chưa có trường này. Reader có thể parse fail hoặc âm thầm gán default sai.
+If the live API now requires `currency` in every response, R1 lacks that field. Readers may fail parsing or silently inject wrong defaults.
 
-### Các hướng thiết kế
+### Design Approaches
 
-| Hướng | Điều kiện |
+| Approach | Requirement |
 |---|---|
-| **Schema backward compatibility** | Reader mới có thể đọc R1 bằng một adapter đã xác minh |
-| **Canonical serving schema** | Mỗi snapshot được chuyển thành schema ổn định với version converter |
-| **Multi-version readers** | API hỗ trợ cả v1/v2, version trả trong response |
-| **Rollback API + snapshot cùng nhau** | Có release bundle và atomic/controlled cutover phù hợp |
-| **Không rollback trực tiếp** | Phải tính lại bản tương thích hoặc sử dụng safe-mode nếu R1 không đáp ứng |
+| **Backward-compatible schemas** | Newer readers parse R1 through a verified adapter |
+| **Canonical serving schema** | Each snapshot transforms into a stable schema via versioned converters |
+| **Multi-version readers** | API supports both v1 and v2, returning version in responses |
+| **Bundle rollback of API + snapshot** | Release bundle with coordinated atomic/controlled cutover |
+| **No direct rollback** | Recompute a compatible snapshot or enter safe-mode if R1 cannot satisfy current contracts |
 
-Không giả định schema v2 luôn đọc được v1. Cần test nullable/default, renamed fields, decimal units, enum, timezone, số học và composite key.
+Never assume v2 schemas automatically read v1 data. Test nullability/defaults, renamed fields, decimal units, enums, timezones, arithmetic, and composite keys.
 
-### Compatibility matrix
+### Compatibility Matrix
 
 ~~~text
                    Consumer C1  Consumer C2  Consumer C3
@@ -1028,32 +1025,32 @@ Snapshot R1            PASS         PASS         FAIL
 Snapshot R2            PASS         PASS         PASS
 Snapshot R3            PASS         PASS         PASS
 
-Rollback R2 -> R1 chỉ phù hợp nếu:
-  - C3 được rollback/adapter tương thích, hoặc
-  - C3 không thuộc phạm vi phục vụ, hoặc
-  - có một phương án target khác.
+Rollback R2 -> R1 is viable only if:
+  - C3 rolls back or gets a compatible adapter, or
+  - C3 is outside serving scope, or
+  - another valid target exists.
 ~~~
 
-**Đã xác nhận theo schema của ngày công bố** không tự chứng minh **còn tương thích với consumer hiện tại**. Vì vậy kiểm tra khả năng rollback cần là một phần của deployment/contract test, không chỉ dùng khi có incident.
+**Verified against its original publication-day schema** does not prove **still compatible with current consumers**. Test rollback compatibility inside deployment/contract pipelines rather than discovering breaks during an incident.
 
-## 24. Retention, quyền truy cập và tính bất biến dài hạn
+## 24. Retention, Access Control, and Long-Term Immutability
 
-Nếu xóa R1 ngay sau khi R2 được công bố, đến lúc xảy ra lỗi sẽ không còn version để rollback. Ngược lại, giữ mọi output vĩnh viễn không phải luôn hợp lệ hoặc hiệu quả.
+Deleting R1 immediately when R2 publishes leaves nothing to roll back to during an incident. Conversely, keeping every snapshot forever is rarely legal or cost-effective.
 
-Cần một chính sách giữ bản dựa trên:
+Design retention around:
 
-- **Rollback window:** cần quay lại bao nhiêu ngày/phiên bản?
-- **Audit/reporting obligations:** có cần giải thích dữ liệu đã phục vụ ở thời điểm nào?
-- **Storage quota:** mỗi snapshot bao nhiêu bytes, có dedup/compression?
-- **Current readers:** có request/session/job downstream còn pin version cũ?
-- **Legal retention/delete:** có dữ liệu cá nhân bắt buộc xóa hoặc không được phục vụ lại?
-- **Encryption and key availability:** giữ object nhưng mất key giải mã vẫn không rollback được.
-- **Schema/code adapters:** có còn converter cần để phục vụ bản cũ?
-- **Reference/input manifests:** giữ phiên bản output nhưng xóa provenance sẽ làm audit/recompute khó.
+- **Rollback window:** how many days/versions must remain revertible?
+- **Audit/reporting obligations:** must we explain what served at historical timestamps?
+- **Storage quotas:** bytes per snapshot, deduplication/compression?
+- **Active readers:** in-flight requests/sessions/downstream jobs pinning older versions?
+- **Legal retention/deletion:** personal data subject to mandatory erasure or restricted serving?
+- **Encryption and key availability:** keeping ciphertext after deleting decryption keys still prevents rollback.
+- **Schema/code adapters:** do converters for old formats still exist?
+- **Reference/input manifests:** keeping outputs while deleting provenance breaks audits/recomputes.
 
-### GC và rollback eligibility
+### GC and Rollback Eligibility
 
-Một lifecycle có thể:
+A lifecycle flow:
 
 ~~~text
 R1 SEALED, ACTIVE
@@ -1064,46 +1061,46 @@ R1 SEALED, ACTIVE
    -> R1 unavailable for future rollback
 ~~~
 
-Không chỉ dựa vào `current != R1` rồi xóa R1. Trước xóa cần đảm bảo **không còn pointer/versioned client hợp lệ** tham chiếu R1 và không có yêu cầu giữ lại.
+Never delete R1 solely because `current != R1`. Before purging, verify **zero active pointers/versioned clients** reference R1 and no holds remain.
 
-### Đã xóa hợp lệ thì không được tuyên bố rollback khả thi
+### Once Legally Deleted, Never Claim Rollback Is Available
 
-Nếu snapshot cũ đã bị xóa vì nghĩa vụ bảo mật/quyền riêng tư, không được sao chép trái phép để “giữ đường lùi”. Cơ chế nên trả `ROLLBACK_TARGET_UNAVAILABLE` cùng lý do phù hợp, và chuyển sang recompute theo dữ liệu còn được phép hoặc safe-mode được duyệt.
+If an old snapshot was deleted for privacy/security compliance, never keep unauthorized shadow copies to "preserve a fallback". Return `ROLLBACK_TARGET_UNAVAILABLE` with clear cause, and fall back to recomputing over permitted data or an approved safe mode.
 
-### Ký và bảo vệ provenance
+### Signing and Protecting Provenance
 
-Digest giúp kiểm tra content không bị thay đổi khi còn bản gốc; nó không tự chứng minh ai đã tạo hoặc phê duyệt. Nếu có yêu cầu chống sửa trái phép, bảo vệ verification receipts và publication journal bằng quyền ghi chặt, append-only history hoặc chữ ký số theo chính sách.
+Digests detect content tampering while originals exist; they do not prove who created or approved a version. Where tamper-resistance is required, protect verification receipts and publication journals with strict write ACLs, append-only logs, or digital signatures per policy.
 
-**Không lưu secrets, token hay raw PII trong public manifest/API headers.** Metadata cũng có thể nhạy cảm, cần phân quyền và phân loại.
+**Never place secrets, tokens, or raw PII in public manifests or API headers.** Metadata can be sensitive too; classify and restrict access.
 
-## 25. Crash matrix: điều gì có thể lỗi tại ranh giới publication?
+## 25. Crash Matrix: What Can Fail at Publication Boundaries?
 
-| Điểm lỗi | Hậu quả nếu thiết kế sai | Kiểm soát |
+| Failure Point | Consequence If Poorly Designed | Control |
 |---|---|---|
-| Upload R2 mới có 7/10 files | Reader đọc output thiếu | Stage→seal→verify→activate |
-| Manifest có tên nhưng content bị overwrite | Rollback ra bytes khác | Immutable object versions + digest |
-| Verify fail nhưng pointer vẫn chuyển | Công bố dữ liệu chưa đáng tin | Activation gate và receipt bắt buộc |
-| Hai publisher cạnh tranh | Lost update | CAS expected generation, conflict response |
-| Rollback và auto-publisher chạy đồng thời | R2 xuất hiện lại | Quarantine/gate/fencing |
-| Pointer update thành công, audit mất | Không giải thích được lịch sử | Transaction/outbox/reconciliation |
-| Audit ghi thành công, pointer update fail | Audit nói rollback giả | Cùng transaction hoặc phân biệt `REQUESTED`/`COMMITTED` |
-| Switch R2→R1 nhưng cache giữ R2 | Một số client vẫn thấy bản sai | Invalidation/version response/fail-closed |
-| Replica chưa có R1 | Region trả lỗi sau rollback | Preflight object replication/availability |
-| Reader đọc pointer hai lần | Response trộn R1 và R2 | Pin snapshot per request |
-| Xóa R1 trong lúc request đang đọc | Lỗi 404/partial output | Grace period/reader leases |
-| R1 schema không tương thích | Reader crash hoặc hiểu sai | Contract test/adapter/version bundle |
-| R1 quá cũ | Kết quả hợp lệ nhưng vi phạm freshness SLA | Staleness policy và cảnh báo |
-| Rollback data nhưng stream vẫn chạy code lỗi | Job tiếp tục tạo version sai | Pause publisher/restore state/fix-forward |
-| Source checkpoint bị reset không kiểm soát | Replay trùng hoặc mất sự kiện | Tách publication rollback khỏi replay |
-| R2 đã phát event downstream | Downstream vẫn giữ bản sai | Revocation/correction event, resync |
-| External side effects đã xảy ra | Giao dịch/email không thể đảo bằng pointer | Compensation/idempotency workflow |
-| Storage retention hết | Không còn target | Archive/rollback budget hoặc báo unavailable |
-| Operator dùng approval cũ | Rollback sai scope | Generation+approval TTL+RBAC |
-| Manifest/current version bị chỉnh tay | Không còn audit và provenance | Immutable ACL, conditional writes, alerts |
+| R2 uploaded only 7/10 files | Readers read incomplete output | Stage -> seal -> verify -> activate |
+| Manifest exists yet content overwritten | Rollback serves altered bytes | Immutable object versions + digests |
+| Verification fails yet pointer switches | Serves untrusted data | Mandatory activation gate and receipts |
+| Two competing publishers | Lost updates | CAS expected generation, conflict responses |
+| Rollback and auto-publisher race | R2 re-emerges | Quarantine/gate/fencing |
+| Pointer updates, audit drops | Unexplainable history | Transactions/outboxes/reconciliation |
+| Audit writes, pointer fails | Phantom rollback in audit | Shared transaction or `REQUESTED`/`COMMITTED` states |
+| Switch R2 -> R1 yet caches hold R2 | Some clients still see bad data | Invalidation / versioned responses / fail-closed |
+| Replica lacks R1 | Region errors post-rollback | Preflight replication/availability checks |
+| Reader reads pointer twice | Response mixes R1 and R2 | Pin snapshot per request |
+| Delete R1 mid-read | 404 / partial reads | Grace periods / reader leases |
+| R1 schema incompatible | Reader crashes or misparses | Contract tests / adapters / version bundles |
+| R1 too stale | Valid numbers violate freshness SLA | Staleness policy and warnings |
+| Rollback data while buggy stream runs | Job emits bad versions again | Pause publisher / restore state / fix-forward |
+| Source checkpoints reset recklessly | Duplicate replays or lost events | Decouple publication rollback from source replay |
+| R2 already emitted downstream events | Downstream retains bad state | Revocation/correction events, resync |
+| External side effects fired | Payments/emails cannot revert via pointer | Compensation/idempotency workflows |
+| Storage retention expired | Target missing | Archive / rollback budgets or report unavailable |
+| Operator reuses stale approval | Rollback targets wrong state | Generation + approval TTL + RBAC |
+| Manifest/current pointer edited manually | Broken audit and provenance | Immutable ACLs, conditional writes, alerts |
 
-### Đặt trạng thái đúng khi thất bại
+### Proper State Tracking on Failure
 
-Một phép rollback có thể là:
+Rollback states can follow:
 
 ~~~text
 REQUESTED
@@ -1113,7 +1110,7 @@ REQUESTED
   -> DOWNSTREAM_NOTIFIED
   -> CLOSED
 
-hoặc:
+or:
   -> BLOCKED_TARGET_INVALID
   -> CONFLICT_REEVALUATE
   -> SWITCH_FAILED
@@ -1121,92 +1118,92 @@ hoặc:
   -> VERIFICATION_FAILED
 ~~~
 
-Không gọi rollback `SUCCESS` chỉ vì command trả HTTP 200 nếu pointer không đổi hoặc reader vẫn phục vụ R2. Định nghĩa **thời điểm hoàn thành** theo các điều kiện yêu cầu, tách switch-committed và propagation-verified.
+Never mark rollback `SUCCESS` just because a command returned HTTP 200 if the pointer did not change or readers still serve R2. Define **completion** explicitly, separating switch-committed from propagation-verified.
 
-## 26. Quan sát vận hành và SLO rollback
+## 26. Operational Observability and Rollback SLOs
 
-Một số metric theo dataset/scope, hạn chế cardinality:
+Per-dataset/scope metrics with bounded cardinality:
 
-| Metric | Câu hỏi |
+| Metric | Question |
 |---|---|
-| `published_generation` | Generation đang phục vụ là bao nhiêu? |
-| `published_snapshot_age_seconds` | Kết quả đang được phục vụ cũ bao lâu? |
-| `published_snapshot_validation_age_seconds` | Đã bao lâu từ lần xác nhận gần nhất? |
-| `publication_activation_total{outcome}` | Activate thành công, conflict, invalid? |
-| `publication_rollback_total{outcome}` | Có bao nhiêu rollback và kết cục? |
-| `publication_candidate_valid_total` | Có bao nhiêu target còn eligible? |
-| `publication_pointer_conflicts_total` | Có race/lost-update được phát hiện? |
-| `publication_manifest_integrity_failures_total` | Snapshot thiếu hoặc checksum sai? |
-| `publication_audit_reconciliation_failures_total` | Pointer và audit có lệch? |
-| `publication_reader_version_mismatch_total` | Request đọc trộn version? |
-| `publication_reader_snapshot_missing_total` | Reader gặp 404/không đọc được target? |
-| `publication_cache_stale_reads_total` | Cache vẫn trả version bị revoke? |
-| `publication_replica_lag_seconds` | Vùng nào còn chậm cập nhật? |
-| `publication_rollback_preflight_seconds` | Mất bao lâu xác minh target? |
-| `publication_rollback_switch_seconds` | Thời gian switch con trỏ? |
-| `publication_rollback_propagation_seconds` | Bao lâu reader chuyển sang bản an toàn? |
-| `publication_downstream_ack_backlog` | Còn downstream chưa nhận correction? |
-| `publication_retained_verified_versions` | Còn bao nhiêu bản để rollback? |
-| `publication_retention_deadline_seconds` | Bản được cần cho rollback có sắp hết hạn? |
-| `publication_schema_compatibility_failures_total` | Rollback target không dùng được với reader? |
-| `publication_business_reconciliation_mismatches_total` | Tổng/group/count sau rollback có sai? |
+| `published_generation` | Which generation is currently serving? |
+| `published_snapshot_age_seconds` | How old is the served result? |
+| `published_snapshot_validation_age_seconds` | How long since last verification? |
+| `publication_activation_total{outcome}` | Activations succeeded, conflicted, or invalid? |
+| `publication_rollback_total{outcome}` | Rollback frequency and outcomes? |
+| `publication_candidate_valid_total` | How many targets remain eligible? |
+| `publication_pointer_conflicts_total` | Races/lost updates detected? |
+| `publication_manifest_integrity_failures_total` | Missing or checksum-corrupted snapshots? |
+| `publication_audit_reconciliation_failures_total` | Pointer and audit out of sync? |
+| `publication_reader_version_mismatch_total` | Requests reading mixed versions? |
+| `publication_reader_snapshot_missing_total` | Readers hitting 404/unreadable targets? |
+| `publication_cache_stale_reads_total` | Caches still serving revoked versions? |
+| `publication_replica_lag_seconds` | Which regions lag updates? |
+| `publication_rollback_preflight_seconds` | Time spent verifying rollback target? |
+| `publication_rollback_switch_seconds` | Pointer swap duration? |
+| `publication_rollback_propagation_seconds` | Time until readers switch to safe target? |
+| `publication_downstream_ack_backlog` | Downstream awaiting corrections? |
+| `publication_retained_verified_versions` | How many rollback candidates remain? |
+| `publication_retention_deadline_seconds` | Is a needed rollback candidate nearing expiry? |
+| `publication_schema_compatibility_failures_total` | Rollback target unusable by readers? |
+| `publication_business_reconciliation_mismatches_total` | Post-rollback totals/groups/counts off? |
 
-Không đưa eventId, customerId hoặc snapshot ID có cardinality không giới hạn vào metric labels. Snapshot ID có thể hiện trong audit/event/log đủ quyền, còn metric tổng hợp theo logical dataset/class/stage.
+Never attach unbounded `eventId`, `customerId`, or `snapshotId` values as metric labels. Keep snapshot IDs in access-controlled audits/events/logs while aggregating metrics by logical dataset, class, and stage.
 
-### SLO mẫu cần tùy chỉnh theo hệ thống
+### Sample SLOs to Tailor per System
 
-- **RTO serving rollback:** từ lúc quyết định có hiệu lực tới khi một tỷ lệ người đọc xác định sử dụng target an toàn.
-- **Integrity:** không request nào trộn data từ hai snapshot trong một representation bắt buộc nhất quán.
-- **Availability:** reader không gặp missing object/chunk sau activation.
-- **Auditability:** mọi activation được ghi với generation, actor, reason và receipt.
-- **Reversibility horizon:** luôn giữ ít nhất một target được xác nhận và tương thích trong khoảng retention đã cam kết.
-- **Downstream propagation:** các consumer bắt buộc nhận revision/correction trong hạn mức đã định.
+- **Serving rollback RTO:** from decision effective time until a defined share of readers serve the safe target.
+- **Integrity:** zero requests mixing data from two snapshots inside one consistency-bound representation.
+- **Availability:** zero missing object/chunk errors for readers post-activation.
+- **Auditability:** 100% of activations logged with generation, actor, reason, and receipt.
+- **Reversibility horizon:** at least one verified, compatible fallback target retained across the committed window.
+- **Downstream propagation:** mandatory consumers receive revisions/corrections within defined bounds.
 
-**Không đặt SLO như con số thực tế của dự án khi chưa đo**; có thể bắt đầu bằng mục tiêu thử nghiệm, rồi xác định SLO từ tải, cache, đa vùng và yêu cầu nghiệp vụ.
+**Never declare concrete SLO numbers as production commitments before measuring**; start with target baselines and refine from load, caches, multi-region behavior, and business needs.
 
-## 27. Ma trận kiểm thử publication rollback
+## 27. Publication Rollback Test Matrix
 
-| Ca thử | Thiết lập | Kết quả mong đợi |
+| Test Case | Setup | Expected Outcome |
 |---|---|---|
-| Công bố R1 lần đầu | Target verified, current NONE/g0 | R1/g1 ACTIVE |
-| Công bố R2 | R2 đầy đủ và verified | R2/g2 ACTIVE |
-| Rollback về R1 | Current R2/g2, R1 eligible | R1/g3 ACTIVE, R2 vẫn tồn tại |
-| Yêu cầu cũ | Expected generation g2 sau g3 | Conflict, không ghi đè |
-| Target không tồn tại | Snapshot R9 | Bị từ chối |
-| Target chưa seal | R3 thiếu một chunk | Không activate |
-| Receipt giả/chưa PASS | R4 có marker verified không đáng tin | Bị gate từ chối |
-| Checksum sai | Một file R1 thay bytes | Không rollback vào R1 |
-| Snapshot revoked | R1 bị phát hiện có bug | Bị từ chối dù từng verified |
-| Bị xóa do retention | R1 không còn storage object | Rollback unavailable |
-| Schema khác | R1 thiếu field required của reader | Preflight fail hoặc adapter đã test |
-| Vi phạm freshness | R1 quá cũ cho SLA | Reject/cảnh báo safe fallback theo policy |
-| Hai publisher đồng thời | A và B cùng expected g2 | Chỉ một activation thắng |
-| ABA | R1/g1→R2/g2→R1/g3 | Request expected g1 không hợp lệ |
-| Crash trước CAS | R2 staged nhưng chưa switch | Current vẫn R1 |
-| Crash sau CAS | Pointer đổi, process chết | Durable journal vẫn đúng |
-| Audit failure | Pointer đã commit nhưng notification lỗi | Outbox/reconciliation xử lý |
-| Read giữa switch | Q bắt đầu đọc trước rollback | Q dùng snapshot đã pin, không trộn |
-| Cache CDN cũ | Edge còn R2 sau rollback | Có policy purge/revoke và metric |
-| Multi-region lag | Vùng B chưa nhận R1 | Preflight/propagation hoặc fail-closed |
-| Reader đang pin R2 | GC dự kiến xóa R2 | Grace/lease giữ tới khi an toàn |
-| Hot correction | Stream muốn lại promote R2 sau revoke | Gate/fencing chặn |
-| Checkpoint không đổi | Chỉ rollback phục vụ report | Source offsets giữ nguyên |
-| Checkpoint cần restore | Recompute R3 sau bug state | Replay idempotent với state đúng |
-| Late event hợp lệ | R2 chứa cập nhật window | R1 fallback có nhãn staleness và correction plan |
-| Grouped aggregate | Source chunks có missing partition | Validation không chấp nhận R2 incomplete |
-| Join nhân bản ghi | Reference valid times overlap | Reconciliation detect/rollback R1 |
-| Cross-tenant isolation | R1 của tenant A, reader tenant B | Chặn scope trái quyền |
-| Partial rollback | Chỉ đổi SG sang R1 | Không trộn global result nếu contract không hỗ trợ |
-| Report export | CSV R2 đã tải | Không tuyên bố đã thu hồi, có correction flow |
-| Downstream changelog | Consumer đã áp +30 của R2 | Phát retraction/upsert hoặc resync |
-| External payment | R2 từng kích hoạt thanh toán | Không tự phát lại/undo bằng pointer |
-| Concurrent sessions | Các reader thấy g2 hoặc g3 | Mỗi request nhất quán và có version |
-| Empty snapshot hợp lệ | R1 là báo cáo rỗng đã xác nhận | Không nhầm rỗng với thiếu dữ liệu |
-| Zero valid rollback candidates | R1 cũng bị revoke | Không giả rollback thành công |
-| Valid target restored | R1/g3 served | Totals và schema khớp receipt |
-| Java demo | R1→R2→R1 | Generations 1,2,3; stale rejected |
+| Initial R1 publish | Verified target, current NONE/g0 | R1/g1 ACTIVE |
+| Promote R2 | R2 complete and verified | R2/g2 ACTIVE |
+| Roll back to R1 | Current R2/g2, R1 eligible | R1/g3 ACTIVE, R2 retained |
+| Stale request | Expected generation g2 after g3 | Conflict, no overwrite |
+| Nonexistent target | Snapshot R9 | Rejected |
+| Unsealed target | R3 missing one chunk | Not activated |
+| Fake/failed receipt | R4 has untrusted verified flag | Gate rejects |
+| Checksum mismatch | One R1 file mutated | Refuses rollback to R1 |
+| Revoked snapshot | Bug found in R1 | Rejected even though once verified |
+| Purged by retention | R1 objects deleted | Rollback unavailable |
+| Schema mismatch | R1 lacks reader-required field | Preflight fails or verified adapter used |
+| Freshness violation | R1 too stale for SLA | Reject or warn safe-fallback per policy |
+| Concurrent publishers | A and B both pass expected g2 | Only one activation wins |
+| ABA | R1/g1 -> R2/g2 -> R1/g3 | Request expecting g1 rejected |
+| Crash before CAS | R2 staged yet unswitched | Current stays R1 |
+| Crash after CAS | Pointer switched, process died | Durable journal stays consistent |
+| Audit failure | Pointer committed yet notify failed | Outbox/reconciliation resolves |
+| Read during switch | Q starts reading pre-rollback | Q finishes on pinned snapshot, no mixing |
+| Stale CDN cache | Edge still holds R2 post-rollback | Purge/revocation policy and metrics catch |
+| Multi-region lag | Region B lacks R1 yet | Preflight/propagation wait or fail-closed |
+| Reader pinning R2 | GC scheduled to delete R2 | Grace/leases preserve until safe |
+| Hot correction race | Stream tries re-promoting R2 post-revoke | Gate/fencing blocks |
+| Checkpoint untouched | Only report serving rolled back | Source offsets unchanged |
+| Checkpoint restore needed | Recompute R3 after state bug | Idempotent replay with clean state |
+| Valid late event | R2 held window update | R1 fallback flagged stale with correction plan |
+| Grouped aggregate | Source chunks missing partition | Validation rejects incomplete R2 |
+| Join row duplication | Overlapping reference valid times | Reconciliation detects / rolls back to R1 |
+| Cross-tenant isolation | Tenant A's R1, tenant B reader | Unauthorized scope blocked |
+| Partial rollback | Revert only SG to R1 | Never mix global results if contract forbids |
+| Report export | R2 CSV already downloaded | Never claim recalled; run correction notice |
+| Downstream changelog | Consumer applied R2's +30 | Emit retraction/upsert or resync |
+| External payment | R2 triggered payout | Never undo/re-fire via pointer alone |
+| Concurrent sessions | Readers observe g2 or g3 | Each request consistent and version-tagged |
+| Valid empty snapshot | R1 is a verified empty report | Never confuse empty with missing data |
+| Zero valid candidates | R1 also revoked | Never fake successful rollback |
+| Valid target restored | R1/g3 serving | Totals and schemas match receipt |
+| Java demo | R1 -> R2 -> R1 | Generations 1,2,3; stale rejected |
 
-### Property/invariant tests
+### Property / Invariant Tests
 
 ~~~text
 For every committed activation A:
@@ -1224,108 +1221,108 @@ For every logical report:
         = validated snapshot result under pinned contract
 ~~~
 
-Test under concurrent writers, random process crashes, delayed cache refresh, object deletion and dependency failure. Chỉ kiểm tra một lệnh đổi pointer trong môi trường rỗng **không đủ** để chứng minh hệ production rollback an toàn.
+Test under concurrent writers, random process crashes, delayed cache refreshes, object deletions, and dependency failures. Testing a single pointer swap in an empty test harness **never proves** safe production rollbacks.
 
-## 28. Runbook thực hiện rollback trong sự cố
+## 28. Incident Rollback Runbook
 
-### Giai đoạn A — Phát hiện và cô lập
+### Phase A — Detection and Containment
 
-1. Xác nhận các phép đối soát/alert cho thấy version hiện tại có vấn đề; thu thập evidence.
-2. Xác định **logical dataset, scope, current snapshot và generation**.
-3. Chặn auto-publisher/code path có thể tiếp tục công bố phiên bản sai; ghi incident/publish gate.
-4. Giữ artifact/version nghi ngờ và audit; không xóa để “sửa nhanh”.
-5. Lập danh sách consumer, exports, caches và side effects có thể đã nhận dữ liệu sai.
+1. Confirm alerts/reconciliations showing the current version is faulty; capture evidence.
+2. Identify **logical dataset, scope, current snapshot, and generation**.
+3. Halt auto-publishers/pipelines that could re-publish the bad version; set incident/publish gate.
+4. Preserve suspect artifacts and audits; never delete them to "patch fast".
+5. Inventory consumers, exports, caches, and side effects that may have consumed bad data.
 
-### Giai đoạn B — Chọn target được xác nhận
+### Phase B — Select a Verified Target
 
-6. Liệt kê rollback candidates còn được phép phục vụ.
-7. Chọn target theo verification receipt, source completeness, checksum, schema, quyền, freshness và retention.
-8. Kiểm tra target trên staging/read-only endpoint, so group totals và schema contract.
-9. Xác minh artifact đã sẵn ở tất cả vùng phục vụ cần thiết.
-10. Lấy approval/incident ID nếu chính sách yêu cầu; ghi expected generation.
+6. List eligible rollback candidates.
+7. Pick target by verification receipt, source completeness, checksums, schema, permissions, freshness, and retention.
+8. Verify target on a staging/read-only endpoint, reconciling group totals and schema contracts.
+9. Confirm artifacts exist across all required serving regions.
+10. Obtain approval/incident ID per policy; note expected generation.
 
-### Giai đoạn C — Chuyển công bố
+### Phase C — Execute Switch
 
-11. Conditional switch pointer/alias trong một giao thức atomic có audit.
-12. Nếu conflict, **dừng và đánh giá lại**, không blind retry.
-13. Kiểm tra pointer/generation mới và audit commit.
-14. Probe API/dashboard/cache/replica với version metadata, kiểm tra không mixed-version.
-15. Khi cần, invalidate cache hoặc fail-closed endpoints chưa theo kịp.
-16. Theo dõi read errors, staleness, rollback propagation và downstream acknowledgements.
+11. Conditionally switch pointer/alias inside an audited atomic protocol.
+12. On conflict, **stop and re-evaluate**—never blind retry.
+13. Verify updated pointer/generation and audit commit.
+14. Probe APIs/dashboards/caches/replicas with version metadata; confirm zero mixed-version reads.
+15. Where needed, purge caches or fail-closed lagging endpoints.
+16. Monitor read errors, staleness, propagation, and downstream ACKs.
 
-### Giai đoạn D — Đối soát và fix-forward
+### Phase D — Reconcile and Fix Forward
 
-17. Công bố phạm vi đã rollback và **thời kỳ dữ liệu nào có thể cũ**.
-18. Thông báo/correction cho downstream đã tiêu thụ bản bị thu hồi.
-19. Đánh giá compensation cho external side effects tách biệt khỏi pointer rollback.
-20. Sửa root cause ở logic, reference, checkpoint/state hoặc data source.
-21. Tạo version mới R3 ở staging, chốt source/rule/ref version, chạy validation đầy đủ.
-22. Mở publish gate có kiểm soát rồi công bố R3 theo expected generation.
-23. Lưu incident timeline, before/after manifests, approval, hashes và result reconciliation.
-24. Chỉ kết luận đóng incident khi đạt serving/correctness/consumer acceptance criteria.
+17. Communicate rollback scope and **which data window may be stale**.
+18. Notify/send corrections to downstream consumers of the revoked version.
+19. Handle compensation for external side effects separately from pointer rollback.
+20. Fix the root cause in logic, reference data, checkpoints/state, or source feeds.
+21. Build new version R3 in staging with pinned source/rule/ref versions and full validation.
+22. Reopen the publish gate under control and promote R3 against expected generation.
+23. Archive incident timeline, before/after manifests, approvals, hashes, and reconciliations.
+24. Close incident only once serving, correctness, and consumer acceptance criteria pass.
 
-Một kết quả có thể là **POINTER_SWITCHED_BUT_PROPAGATION_PENDING** hoặc **BLOCKED_NO_ELIGIBLE_TARGET**. Báo trung thực trạng thái quan trọng hơn một chữ “rollback success” khi vẫn còn người dùng nhận bản sai.
+An honest status might be **POINTER_SWITCHED_BUT_PROPAGATION_PENDING** or **BLOCKED_NO_ELIGIBLE_TARGET**. Accurate status beats a bogus "rollback success" while users still see wrong figures.
 
-## 29. Những sai lầm thường gặp
+## 29. Common Mistakes
 
-1. **Ghi đè kết quả cũ bằng kết quả mới:** không còn bản ổn định để quay lại.
-2. **Đổi pointer trước khi seal đủ files:** reader nhìn output thiếu.
-3. **Coi `VERIFIED` là bảo đảm vĩnh viễn:** bộ kiểm tra cũ có thể bỏ sót lỗi.
-4. **Chọn bản cũ nhưng không kiểm tra staleness/schema:** có thể thay một lỗi bằng lỗi khác.
-5. **Coi deployment rollback là data rollback:** code cũ không xóa kết quả đã ghi sai.
-6. **Reset source offset khi chỉ cần rollback report:** dễ tạo replay trùng và state lệch.
-7. **Không lưu source/rule/reference version:** khó giải thích R1 khác R2.
-8. **Chỉ đổi version ID mà không có generation:** gặp ABA/lost update.
-9. **Blind retry khi CAS conflict:** có thể overwrite quyết định xử lý incident khác.
-10. **Để auto-publisher tiếp tục promote bản lỗi:** rollback không bền.
-11. **Ghi audit sau pointer không có recovery:** crash làm mất history.
-12. **Cho reader lấy current pointer nhiều lần:** response trộn version.
-13. **Không giữ artifact cho reader đã pin:** request đang chạy bị mất file.
-14. **Dựa vào atomic directory rename chưa được storage bảo đảm:** cutover có thể không atomic.
-15. **Đổi alias ở DB rồi giả mọi CDN/region đã cập nhật:** dữ liệu cũ vẫn hiện.
-16. **Giữ R1 nhưng xóa decryption key/adapter:** không thể phục vụ lại.
-17. **Xóa snapshot ngay khi INACTIVE:** không còn rollback window.
-18. **Giữ mọi dữ liệu mãi để rollback:** có thể vi phạm quyền và retention.
-19. **Tạo partial rollback SG trong aggregate có ràng buộc toàn cục:** trộn logic khác version.
-20. **Không kiểm tra temporal join/window khi chọn bản cũ:** dữ liệu có thể thiếu late events hợp lệ.
-21. **Coi pointer rollback là rollback changelog đã gửi:** downstream không tự retract.
-22. **Không thông báo exports/consumers:** bên ngoài tiếp tục dùng R2.
-23. **Quay lại snapshot cũ nhưng stream state đang tiếp tục sai:** version mới lại bị lỗi.
-24. **Bỏ qua idempotency khi recompute R3:** dễ tính đôi event.
-25. **Coi mọi side effect đều reversible:** email/giao dịch đã xảy ra không biến mất.
-26. **Chỉ đo thời gian pointer CAS:** bỏ qua cache/reader propagation và RTO thực.
-27. **Không có fallback khi mọi candidate bị revoke:** hệ thống vẫn quảng cáo rollback.
-28. **Không đối soát count/sums sau rollback:** pointer đúng nhưng bản dữ liệu có thể thiếu.
-29. **Nhầm `versionId` với thời điểm business data mới nhất:** version cũ có thể mang snapshot nguồn khác.
-30. **Gọi hoàn tất khi chỉ switch pointer:** còn consumer, cache và audit cần được xác minh.
+1. **Overwriting old results with new ones:** leaves no stable version to revert to.
+2. **Flipping the pointer before sealing all files:** readers see incomplete outputs.
+3. **Treating `VERIFIED` as permanent immunity:** earlier test suites can miss bugs.
+4. **Picking an old version without checking staleness/schemas:** trades one bug for another.
+5. **Equating deployment rollback with data rollback:** older code does not erase already-written bad data.
+6. **Resetting source offsets when only report rollback is needed:** triggers duplicate replays and state drift.
+7. **Not storing source/rule/reference versions:** cannot explain why R1 differs from R2.
+8. **Switching version ID without generation:** vulnerable to ABA/lost updates.
+9. **Blindly retrying on CAS conflicts:** can overwrite another incident response decision.
+10. **Leaving auto-publishers enabled to re-promote bad versions:** undoes the rollback.
+11. **Writing audits after pointer updates without recovery:** crashes lose audit history.
+12. **Letting readers resolve the current pointer multiple times:** produces mixed-version responses.
+13. **Not retaining artifacts for pinned readers:** in-flight requests fail mid-read.
+14. **Relying on unguaranteed atomic directory renames:** cutover loses atomicity.
+15. **Updating a DB alias and assuming every CDN/region updated instantly:** stale data lingers.
+16. **Retaining R1 while deleting decryption keys/adapters:** unservable fallback.
+17. **Deleting snapshots the moment they turn INACTIVE:** destroys the rollback window.
+18. **Keeping all data forever for rollback:** risks privacy/retention violations.
+19. **Partially rolling back SG inside a globally constrained aggregate:** mixes rule versions.
+20. **Ignoring temporal joins/windows when picking an old version:** drops valid late events.
+21. **Thinking pointer rollback undoes emitted changelogs:** downstream never retracts automatically.
+22. **Failing to notify exports/consumers:** external teams keep acting on R2.
+23. **Reverting snapshots while stream state remains buggy:** new versions keep breaking.
+24. **Skipping idempotency when recomputing R3:** double-counts events.
+25. **Assuming all side effects are reversible:** sent emails and settled transfers do not vanish.
+26. **Measuring only pointer CAS duration:** ignores cache/reader propagation and real RTO.
+27. **Having no fallback when every candidate is revoked:** false promise of rollback.
+28. **Skipping post-rollback count/sum reconciliation:** right pointer might point to damaged data.
+29. **Confusing `versionId` with freshest business data timestamp:** old versions can reference different source snapshots.
+30. **Declaring completion upon pointer switch alone:** caches, consumers, and audits remain unverified.
 
-## 30. Checklist thiết kế khả năng quay lại kết quả đã xác nhận
+## 30. Checklist for Designing Rollback-Capable Verified Results
 
-- [ ] Đã định nghĩa chính xác **logical dataset, scope và contract công bố**.
-- [ ] Output được ghi theo **immutable snapshot/version ID**, không overwrite bản đã seal.
-- [ ] Có output manifest đủ files/chunks, checksums, schema, source/rule/reference versions.
-- [ ] Có verification receipt đáng tin, nêu validation policy và kết quả đối soát.
-- [ ] Có tiêu chí **eligible for serving** và cơ chế revoke một bản từng verified.
-- [ ] Có pointer/alias `current` tách biệt khỏi artifact, kèm generation.
-- [ ] Pointer activation/rollback dùng CAS, conditional write hoặc transaction có hiệu lực.
-- [ ] Mọi activation có audit bền vững, approval/incident/scope và before/after metadata.
-- [ ] Có publish gate/fencing để publisher cũ không tự promote version lỗi sau rollback.
-- [ ] Có preflight xác minh target còn nguyên vẹn, đọc được, đúng quyền và freshness.
-- [ ] Có kiểm thử schema/consumer compatibility cho **rollback candidates** chứ không chỉ bản mới.
-- [ ] Reader pin một snapshot cho mỗi request/transaction, không trộn versions.
-- [ ] Cache/CDN/replica có chính sách invalidation, version metadata và propagation checks.
-- [ ] Retention giữ target đủ lâu, không GC khi còn reader lease hoặc audit hold.
-- [ ] Với batch, chỉ seal khi mọi chunk/partial/side outputs bắt buộc đã commit.
-- [ ] Với streaming, tách publication pointer khỏi source checkpoint và keyed/window state.
-- [ ] Với windows, có policy late event, provisional/final/revision và staleness fallback.
-- [ ] Với incremental aggregates, có contribution state/retraction hoặc recompute khi cần.
-- [ ] Rollback scope phù hợp dependency graph giữa tenant, region, window và report.
-- [ ] Downstream nhận publication/revocation events có generation và cơ chế resync.
-- [ ] Không coi pointer switch là undo external emails, payments hay append-only changelogs.
-- [ ] Có workflow compensation/correction riêng cho side effects đã xảy ra.
-- [ ] Có kiểm thử concurrent writers, ABA, crash, missing file, stale cache và schema mismatch.
-- [ ] Có metric rollback outcome, reader version, audit consistency, retained candidates và propagation.
-- [ ] Có runbook chọn target, chuyển, verify, notify downstream và fix-forward version mới.
-- [ ] Không tuyên bố rollback hoàn tất khi còn target invalid, pointer conflict hoặc consumer chưa cập nhật theo SLA.
+- [ ] Clearly defined **logical dataset, scope, and publication contract**.
+- [ ] Outputs written under **immutable snapshot/version IDs**, never overwriting sealed versions.
+- [ ] Output manifests capture files/chunks, checksums, schemas, and source/rule/reference versions.
+- [ ] Trustworthy verification receipts document validation policy and reconciliation results.
+- [ ] Explicit **eligible for serving** criteria and ability to revoke previously verified versions.
+- [ ] `current` pointer/alias separated from artifacts, paired with monotonic generation.
+- [ ] Pointer activation/rollback uses true CAS, conditional writes, or transactions.
+- [ ] Every activation records durable audits with approval/incident/scope and before/after metadata.
+- [ ] Publish gates/fencing block stale publishers from re-promoting broken versions post-rollback.
+- [ ] Preflight verifies target integrity, readability, permissions, and freshness.
+- [ ] Schema/consumer compatibility tests cover **rollback candidates**, not solely forward releases.
+- [ ] Readers pin one snapshot per request/transaction without mixing versions.
+- [ ] Caches/CDNs/replicas enforce invalidation, version metadata, and propagation checks.
+- [ ] Retention holds targets across reader leases and audit holds before GC.
+- [ ] Batch seals only once all required chunks/partials/side outputs commit.
+- [ ] Streaming decouples publication pointers from source checkpoints and keyed/window state.
+- [ ] Windows define late-event, provisional/final/revision, and staleness-fallback policies.
+- [ ] Incremental aggregates maintain contribution state/retractions or recompute paths.
+- [ ] Rollback scopes respect dependency graphs across tenants, regions, windows, and reports.
+- [ ] Downstream receives generation-tagged publication/revocation events and resync endpoints.
+- [ ] Never equate pointer swaps with undoing external emails, payments, or append-only changelogs.
+- [ ] Dedicated compensation/correction workflows exist for already-fired side effects.
+- [ ] Tested concurrent writers, ABA, crashes, missing files, stale caches, and schema mismatches.
+- [ ] Instrumented metrics for rollback outcomes, reader versions, audit consistency, retained candidates, and propagation.
+- [ ] Runbooks exist to pick targets, switch, verify, notify downstream, and fix-forward new versions.
+- [ ] Never report rollback complete while targets are invalid, pointers conflict, or consumers lag past SLA.
 
-**Ghi nhớ:** Khả năng **quay lại phiên bản kết quả đã được xác nhận** phải được thiết kế tại **ranh giới công bố**, bằng **snapshot bất biến có provenance và kiểm chứng**, **con trỏ đang phục vụ có generation và thao tác atomic/conditional**, cùng **reader pinning, retention, audit, quyền truy cập và kế hoạch downstream correction**. Trong **DATA_PROCESSING**, rollback nhanh chỉ là phần phục hồi khả năng phục vụ; để thực sự khôi phục độ tin cậy, phải kiểm tra **tính đúng của source/rule/state, các cửa sổ và phép tổng hợp, checkpoint, những dữ liệu đã phát tán và các tác động nghiệp vụ** trước khi kết luận sự cố đã được giải quyết.
+**Key Takeaways:** The ability to **roll back to a verified result version** must be designed at the **publication boundary** using **immutable snapshots with provenance and verification**, **generation-guarded serving pointers updated atomically/conditionally**, plus **reader pinning, retention, auditing, access controls, and downstream correction plans**. In **DATA_PROCESSING**, fast rollback restores only serving availability; to truly restore trust, verify **sources, rules, state, windows, aggregates, checkpoints, propagated data, and business side effects** before closing the incident.

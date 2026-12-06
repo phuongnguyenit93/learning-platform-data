@@ -1,29 +1,29 @@
-# Giới hạn việc in DTO chứa secret ra log hoặc thông báo lỗi
+# Preventing Secret-Bearing DTOs from Being Printed in Logs or Error Messages
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Khi sử dụng **Spring Vault**, việc ánh xạ phản hồi JSON thành DTO giúp mã Java có kiểu rõ ràng, dễ kiểm tra và giảm việc truyền `Map<String, Object>` xuyên ứng dụng. Nhưng nó cũng tạo ra một rủi ro ít được chú ý: một DTO chứa API key, password, token hoặc private key có thể bị **in ra ngoài ý muốn** qua `toString()`, ghi log có tham số, trình serialize JSON, exception, HTTP request/response logging, trace hoặc thông báo lỗi công khai.
+In **Spring Vault**, mapping JSON responses to DTOs gives Java code clear types, improves testability, and avoids passing `Map<String, Object>` throughout the application. Yet it also introduces an easily overlooked risk: a DTO holding an API key, password, token, or private key can be **printed unintentionally** via `toString()`, parameterized logging, JSON serializers, exceptions, HTTP request/response logging, traces, or public error messages.
 
-Một bản ghi log thường được sao chép đến nhiều nơi: console, file, hệ thống thu thập log, dịch vụ giám sát, công cụ hỗ trợ khách hàng và kho lưu trữ dài hạn. Vì vậy, **đọc được secret không đồng nghĩa được phép ghi lại secret**. Việc Vault kiểm soát truy cập bằng workload authentication và policy không tự động áp dụng cùng quyền hạn cho hệ thống logging của ứng dụng.
+A log entry is often replicated across many destinations: console output, files, log aggregators, monitoring services, customer support tools, and long-term archives. Therefore, **being authorized to read a secret does not imply permission to log that secret**. Vault's workload authentication and policies do not automatically enforce the same access controls on your application's logging pipeline.
 
-Bài thuộc chương **Ánh xạ dữ liệu** của module **SPRING_VAULT**. Sau bài học, bạn có thể:
+This lesson belongs to the **Data Mapping** chapter of the **SPRING_VAULT** module. After completing it, you will be able to:
 
-1. Nhận diện đường rò rỉ secrets qua DTO, `VaultResponse`, `Versioned<T>`, `toString()`, serializer và exception.
-2. Thiết kế DTO chứa secrets và cấu trúc log **an toàn mặc định**, không phụ thuộc một bộ lọc che chuỗi cuối đường ống.
-3. Giữ giá trị bí mật tách khỏi metadata và mã lỗi phục vụ chẩn đoán.
-4. Xử lý lỗi đọc KV v2, lỗi mapping, Transit và PKI mà không ghi payload nhạy cảm.
-5. Chọn thông tin quan sát vừa đủ: loại thao tác, trạng thái, mã lỗi ổn định, độ trễ và một số metadata đã được đánh giá.
-6. Viết kiểm thử chống rò rỉ và rà soát cấu hình logging/tracing trước khi triển khai.
+1. Identify secret leakage paths across DTOs, `VaultResponse`, `Versioned<T>`, `toString()`, serializers, and exceptions.
+2. Design secret-bearing DTOs and logging structures that are **safe by default**, rather than relying on a regex filter at the end of the pipeline.
+3. Keep secret values separate from diagnostic metadata and error codes.
+4. Handle KV v2 read, mapping, Transit, and PKI errors without logging sensitive payloads.
+5. Select minimal observability data: operation type, status, stable error code, latency, and vetted metadata.
+6. Write leak-prevention tests and review logging/tracing configurations before deployment.
 
-> **Bối cảnh:** Module **SPRING_VAULT** hướng đến Java truy cập HashiCorp Vault qua `VaultTemplate`/`VaultOperations`, xác thực theo workload và Vault policy, thực hành KV secrets, token/lease lifecycle, Transit encryption, PKI, xử lý lỗi, giám sát và kiểm thử tích hợp. Các ví dụ giả định ứng dụng đã kết nối Vault và dùng dữ liệu giả. Bài này tập trung vào bảo vệ bí mật khi **ánh xạ và quan sát** dữ liệu, không thay thế cấu hình bảo mật của Vault.
+> **Context:** The **SPRING_VAULT** module covers Java access to HashiCorp Vault via `VaultTemplate`/`VaultOperations`, workload authentication, and Vault policies, along with KV secrets, token/lease lifecycles, Transit encryption, PKI, error handling, monitoring, and integration testing. Examples assume the application already connects to Vault and uses dummy data. This lesson focuses on protecting secrets during **mapping and observability**, and does not replace Vault's own security configuration.
 
-## 1. Xác định tài sản cần bảo vệ và đường đi của dữ liệu
+## 1. Identifying Assets to Protect and Data Flows
 
-Một ứng dụng đọc secret KV v2 tại path logic `payments/gateway` có thể nhận:
+An application reading a KV v2 secret at logical path `payments/gateway` may receive:
 
 ```json
 {
-  "apiKey": "<gia-tri-bi-mat>",
+  "apiKey": "<secret-value>",
   "endpoint": "https://payments.internal.example",
   "timeoutSeconds": 15,
   "retry": {
@@ -32,7 +32,7 @@ Một ứng dụng đọc secret KV v2 tại path logic `payments/gateway` có t
 }
 ```
 
-Ứng dụng có thể ánh xạ dữ liệu thành `GatewaySecretDto`. Mã cấu hình HTTP client được phép sử dụng `apiKey` để gọi hệ thống đích, nhưng phần giám sát **không cần biết giá trị** API key.
+The application may map this into `GatewaySecretDto`. HTTP client configuration code is permitted to use `apiKey` when calling the target system, whereas monitoring **does not need to know the value** of the API key.
 
 ```text
 Vault (workload auth + policy)
@@ -44,58 +44,58 @@ VaultOperations / VaultTemplate
 VaultResponseSupport<GatewaySecretDto>
     │ getData()
     ▼
-GatewaySecretDto chứa apiKey
-    ├── Thành phần HTTP client được phép sử dụng ───► Header Authorization
-    └── Logging/tracing/exception/metrics        ───► KHÔNG đưa apiKey vào
+GatewaySecretDto containing apiKey
+    ├── Authorized HTTP client component ──────────► Authorization Header
+    └── Logging/tracing/exceptions/metrics        ──► NEVER include apiKey
 
-Thay thế cho log DTO:
+Safe alternative to logging the DTO:
   operation=kv.read
-  resource=payment-gateway (nhãn an toàn đã định nghĩa)
+  resource=payment-gateway (predefined safe label)
   outcome=success
   duration_ms=...
 ```
 
-Điểm phân quyền khác nhau:
+Different consumers have different data boundaries:
 
-| Bên nhận | Cần dữ liệu nào? | Không nên nhận |
+| Recipient | What Data Is Needed? | Must Never Receive |
 |---|---|---|
-| Adapter Spring Vault | Path cần truy cập, DTO/schema, giá trị để ánh xạ | Quyền ghi log payload nguyên vẹn |
-| Client nghiệp vụ | Giá trị tối thiểu thực sự cần, như API key và endpoint | Thông tin auth token của Vault, response nguyên bản |
-| Log vận hành | Loại thao tác, kết quả, nhóm lỗi, latency | Token, password, API key, private key, plaintext |
-| Metric | Tên thao tác và trạng thái thuộc tập nhãn có giới hạn | Secret value, request body, path động, token |
-| Trace | Span name ổn định, trạng thái và các thuộc tính đã kiểm duyệt | Header Authorization, request/response body, secrets |
-| API trả lỗi cho người dùng | Mã lỗi công khai, thông điệp trung tính | Giá trị Vault, stack trace nội bộ, đường dẫn nhạy cảm |
+| Spring Vault adapter | Path to access, DTO/schema, values for mapping | Permission to log raw payloads |
+| Business client | Minimal values strictly needed, such as API key and endpoint | Vault auth tokens, raw Vault responses |
+| Operational logs | Operation type, outcome, error category, latency | Tokens, passwords, API keys, private keys, plaintext |
+| Metrics | Operation name and status from a bounded label set | Secret values, request bodies, dynamic paths, tokens |
+| Traces | Stable span name, status, and vetted attributes | Authorization headers, request/response bodies, secrets |
+| Public API error responses | Public error code, neutral message | Vault values, internal stack traces, sensitive paths |
 
-**Nguyên tắc:** kiểm soát truy cập vào Vault và kiểm soát thông tin thoát khỏi ứng dụng là hai lớp bảo vệ độc lập.
+**Principle:** controlling access into Vault and controlling data leaving the application are two independent layers of defense.
 
-## 2. Những giá trị nhạy cảm thường có trong phản hồi Spring Vault
+## 2. Sensitive Values Commonly Found in Spring Vault Responses
 
-Trong thực tế, không phải mọi chuỗi trong phản hồi Vault đều là password. Tuy nhiên, an toàn nhất là phân loại theo **vai trò dữ liệu**, không dựa vào việc chuỗi đó “trông có vẻ bí mật” hay không.
+In practice, not every string in a Vault response is a password. Still, the safest approach is classifying by **data role**, rather than judging whether a string "looks secret".
 
-| Nguồn | Dữ liệu có thể xuất hiện | Nguy cơ khi in ra |
+| Source | Possible Data Present | Risk If Printed |
 |---|---|---|
-| KV v1/KV v2 | API key, username/password, khóa cấu hình, token bên thứ ba | Lộ thông tin đăng nhập, khóa truy cập hệ thống khác |
-| `VaultResponse` / `VaultResponseSupport<T>` | `data`, metadata phản hồi, có thể có chi tiết engine | `toString()`/serialize nguyên object có thể bao gồm `data` |
-| `Versioned<T>` | `data` có kiểu và phiên bản KV v2 | In nguyên `Versioned<T>` có thể làm lộ `T` |
-| Vault auth | `client_token`, auth metadata, thông tin phiên làm việc | Lộ token truy cập Vault hoặc ngữ cảnh danh tính |
-| Dynamic database credentials | Username/password và lease metadata | Lộ credential đang có hiệu lực |
-| Transit encrypt/decrypt | Plaintext dạng Base64, ciphertext, context | Lộ plaintext hoặc dữ liệu mật mã/ngữ cảnh |
-| PKI issue | `certificate`, `private_key`, `ca_chain` | Có thể lộ private key và cấu trúc danh tính nội bộ |
-| Exception từ client HTTP/JSON | Path, header, trích đoạn response hoặc tên trường | Có thể lộ dữ liệu qua message/stack trace tùy client |
+| KV v1/KV v2 | API keys, usernames/passwords, config keys, third-party tokens | Exposes credentials and external system access keys |
+| `VaultResponse` / `VaultResponseSupport<T>` | `data`, response metadata, possibly engine details | `toString()`/serializing the full object may include `data` |
+| `Versioned<T>` | Typed `data` and KV v2 version | Printing raw `Versioned<T>` can expose `T` |
+| Vault auth | `client_token`, auth metadata, session info | Exposes Vault access tokens or identity context |
+| Dynamic database credentials | Username/password and lease metadata | Exposes active credentials |
+| Transit encrypt/decrypt | Base64 plaintext, ciphertext, context | Exposes plaintext or cryptographic/context data |
+| PKI issue | `certificate`, `private_key`, `ca_chain` | Can expose private keys and internal identity structure |
+| HTTP/JSON client exceptions | Paths, headers, response snippets, or field names | May leak data in messages/stack traces depending on client |
 
-### 2.1. Một số giá trị không phải secret vẫn cần thận trọng
+### 2.1. Non-Secret Values Still Require Care
 
-Địa chỉ host nội bộ, path Vault, tên role, request ID, serial chứng chỉ hay metadata phiên bản không nhất thiết là credential. Nhưng chúng có thể tiết lộ kiến trúc, tên tenant hoặc thông tin vận hành. Chỉ đưa ra log những trường **đã được phân loại** là phù hợp với môi trường quan sát đó.
+Internal hostnames, Vault paths, role names, request IDs, certificate serials, and version metadata are not necessarily credentials. However, they can still reveal architecture, tenant names, or operational details. Only log fields **explicitly classified** as appropriate for that observability environment.
 
-### 2.2. Base64 và ciphertext không phải “vé miễn kiểm duyệt”
+### 2.2. Base64 and Ciphertext Are Not "Free Passes"
 
-Base64 là mã hóa biểu diễn thuận nghịch, **không phải mã hóa bảo mật**. Trong Transit, request `plaintext` thường chứa Base64 của bytes và response decrypt `plaintext` cũng là Base64; ai đọc được đều có thể decode. Ciphertext Transit có thể không tiết lộ plaintext khi mật mã được dùng đúng, nhưng vẫn chứa metadata phiên bản khóa hoặc tạo ra những rủi ro vận hành/phân tích tần suất. Vì vậy không tự động log ciphertext, context hay toàn bộ response chỉ vì nó không đọc được thành văn bản.
+Base64 is a reversible encoding, **not security encryption**. In Transit, encrypt `plaintext` requests carry Base64 bytes and decrypt `plaintext` responses also carry Base64; anyone who reads them can decode them. Transit ciphertext may not reveal plaintext when used properly, yet it still carries key version metadata and creates operational or frequency-analysis risks. Never log ciphertext, context, or full responses merely because they are not human-readable text.
 
-## 3. Những cách làm lộ DTO rất phổ biến
+## 3. Common Ways DTOs Leak Secrets
 
-### 3.1. `toString()` và tham số log của SLF4J
+### 3.1. `toString()` and Parameterized SLF4J Logging
 
-Ví dụ một DTO:
+Consider a DTO:
 
 ```java
 public record GatewaySecret(
@@ -105,89 +105,89 @@ public record GatewaySecret(
 }
 ```
 
-Java tự tạo `toString()` cho `record` từ các thành phần. Với một record chứa `apiKey`, đây là hành vi **không phù hợp để ghi log**:
+Java auto-generates `toString()` for a `record` from all components. On a record holding `apiKey`, that behavior is **unsafe for logging**:
 
 ```java
 GatewaySecret secret = loadFromVault();
 
-// Không an toàn:
+// Unsafe:
 log.info("Gateway secret: {}", secret);
 log.debug("Gateway secret = " + secret);
 System.out.println(secret);
 ```
 
-Tương tự, một class dùng Lombok `@Data` thường được sinh `toString()` chứa các property, trừ khi có cấu hình/annotation khác.
+Likewise, a class annotated with Lombok `@Data` gets a generated `toString()` containing its properties unless configured otherwise.
 
-**Parameterized logging không phải cơ chế che secrets.** Trong lời gọi `log.info("{}", secret)`, framework vẫn có thể gọi `toString()` để định dạng object khi ghi log. Việc dùng `{}` thay vì nối chuỗi giúp tránh một số chi phí định dạng khi log level tắt, **không làm cho dữ liệu trở nên an toàn**.
+**Parameterized logging is not secret redaction.** In `log.info("{}", secret)`, the framework still invokes `toString()` to format the object when the log level is enabled. Using `{}` instead of string concatenation only skips formatting cost when the level is disabled; **it does not make the data safe**.
 
-### 3.2. Log cả `Map` hoặc phản hồi Vault
+### 3.2. Logging an Entire `Map` or Vault Response
 
 ```java
 VaultResponse response = kv.get("payments/gateway");
 
-// Không an toàn:
+// Unsafe:
 log.debug("Vault response={}", response);
 log.debug("Vault data={}", response.getData());
 ```
 
-`Map.toString()` in key và value; nếu có `apiKey` hoặc password, dữ liệu xuất hiện ngay trong log. Dù một phiên bản cụ thể của `VaultResponse.toString()` có thể che một số trường, **không nên dựa vào cách triển khai nội bộ hoặc phiên bản thư viện để bảo vệ** khi in nguyên response.
+`Map.toString()` prints keys and values; if `apiKey` or a password is present, it appears directly in the log. Even if a particular version of `VaultResponse.toString()` happens to omit some fields, **never rely on internal implementation details or library versions** for protection when printing raw responses.
 
-Với KV v2, response raw còn có metadata và object lồng nhau `data.data`. Điều đó không làm nội dung bên trong trở thành dữ liệu được phép log.
+With KV v2, raw responses also include metadata and nested `data.data` objects. That does not make the inner contents safe to log.
 
-### 3.3. Ghi object qua JSON serializer
+### 3.3. Writing Objects Through a JSON Serializer
 
 ```java
-// Không an toàn khi secret chứa giá trị nhạy cảm:
+// Unsafe when secret contains sensitive values:
 log.info("Mapped DTO={}", objectMapper.writeValueAsString(secret));
 ```
 
-Ở đây `objectMapper` có thể xuất tất cả property được phép serialize. Ghi đè `toString()` **không** ngăn Jackson gọi getter/record component khi serialize JSON.
+Here `objectMapper` serializes every serializable property. Overriding `toString()` does **not** stop Jackson from invoking getters or record accessors during JSON serialization.
 
-Một số endpoint trả lỗi debug bằng object:
+Some endpoints return objects for debug errors:
 
 ```java
-// Không an toàn:
+// Unsafe:
 return Map.of(
         "error", "Vault request failed",
         "secret", secret);
 ```
 
-Dù không có lời gọi logger, REST controller vẫn có thể serialize object trả về và đưa bí mật ra HTTP response. Cần kiểm soát đồng thời **log, exception và mọi đường serialize đối tượng**.
+Even without a logger call, a REST controller will serialize the returned object and send the secret in the HTTP response. You must govern **logs, exceptions, and all object serialization paths** together.
 
-### 3.4. Exception chứa payload
+### 3.4. Exceptions Containing Payloads
 
 ```java
-// Không an toàn:
+// Unsafe:
 throw new IllegalStateException(
         "Invalid secret: " + secret);
 
-// Không an toàn nếu value nhạy cảm:
+// Unsafe if value is sensitive:
 throw new IllegalArgumentException(
         "Invalid apiKey=" + secret.apiKey());
 ```
 
-Một exception có thể đi qua middleware, log aggregator, tracing agent hoặc HTTP error handler. Nếu message chứa secret, dữ liệu đã thoát khỏi ranh giới tích hợp, kể cả khi người viết không trực tiếp gọi `log.error(...)`.
+An exception can pass through middleware, log aggregators, tracing agents, or HTTP error handlers. If its message includes a secret, data has already escaped the integration boundary even if the author never called `log.error(...)` directly.
 
-### 3.5. Exception có `cause` cũng có thể làm lộ dữ liệu
+### 3.5. Exception `cause` Chains Can Also Leak Data
 
 ```java
 try {
     return parseSecret(raw);
 } catch (RuntimeException ex) {
-    // Cần cân nhắc:
+    // Needs careful review:
     throw new IllegalStateException("Invalid Vault payload", ex);
 }
 ```
 
-Message bên ngoài đã trung tính, nhưng nếu logger/framework in **toàn bộ stack trace và cause chain**, exception gốc vẫn có thể chứa tên field, path, header hoặc một phần giá trị sai. Không phải mọi exception của Spring Vault/Jackson đều làm lộ secret; vấn đề là **không được mặc định toàn bộ cause chain an toàn để công khai**.
+The outer message is neutral, yet if a logger or framework prints the **full stack trace and cause chain**, the underlying exception may contain field names, paths, headers, or snippets of bad values. Not every Spring Vault or Jackson exception leaks secrets; the problem is **assuming the entire cause chain is safe to expose**.
 
-Có thể giữ cause trong ranh giới xử lý nội bộ được kiểm soát để phục vụ chẩn đoán, nhưng không đưa nó vào client response/log tập trung khi chưa đánh giá nội dung. Đừng xóa mọi dấu vết lỗi một cách mù quáng; hãy lưu **mã lỗi và ngữ cảnh an toàn** để vẫn phân biệt lỗi xác thực, policy, schema và mạng.
+You can retain the cause inside a tightly controlled internal diagnostic boundary, but never send it to client responses or general log sinks without vetting its contents. Do not strip all error visibility blindly either; keep **error codes and safe context** so authentication, policy, schema, and network errors remain distinguishable.
 
-## 4. Thiết kế DTO có hành vi hiển thị an toàn
+## 4. Designing DTOs with Safe Display Behavior
 
-Đối với kiểu chứa secrets, **an toàn mặc định** nên có nghĩa: ngay cả khi lập trình viên vô tình gọi `toString()`, chuỗi kết quả không chứa secret.
+For types holding secrets, **safe by default** means that even if a developer accidentally calls `toString()`, the resulting string contains no secrets.
 
-### 4.1. Record với `toString()` được ghi đè
+### 4.1. A `record` with an Overridden `toString()`
 
 ```java
 import java.net.URI;
@@ -205,11 +205,11 @@ public record GatewaySettings(
 }
 ```
 
-`GatewaySettings.toString()` không chứa bất kỳ trường dữ liệu nào, kể cả `endpoint` có thể chứa tên host nhạy cảm. Hành vi này khác với `record` tự sinh `toString()`.
+`GatewaySettings.toString()` exposes none of the data fields, not even `endpoint`, which could reveal sensitive hostnames. This overrides the auto-generated `record` `toString()`.
 
-**Giới hạn:** accessor `apiKey()` vẫn trả về giá trị để client được phép sử dụng. Jackson, reflection, debugger, heap dump hoặc một serializer khác có thể truy cập giá trị mà không gọi `toString()`. Vì vậy ghi đè `toString()` là **một lớp phòng vệ**, không phải cơ chế cô lập bí mật hoàn chỉnh.
+**Limitation:** the `apiKey()` accessor still returns the value for authorized clients. Jackson, reflection, debuggers, heap dumps, or another serializer can still access fields without calling `toString()`. Overriding `toString()` is **one defensive layer**, not complete secret isolation.
 
-### 4.2. DTO JavaBean với `toString()` tối giản
+### 4.2. JavaBean DTO with Minimal `toString()`
 
 ```java
 public final class GatewaySecretDto {
@@ -252,9 +252,9 @@ public final class GatewaySecretDto {
 }
 ```
 
-Không cần dùng `@Data` chỉ để có getter/setter nếu hệ thống chưa có chính sách che field. Nếu dự án sử dụng Lombok, có thể đánh dấu `@ToString.Exclude` trên trường nhạy cảm hoặc ưu tiên `@ToString(onlyExplicitlyIncluded = true)` và chỉ chọn các trường đã được duyệt. **Không** quên rằng các object lồng nhau, map hoặc danh sách có thể vẫn chứa secrets.
+There is no need to use `@Data` just for getters and setters if your codebase lacks a field-masking policy. If the project uses Lombok, mark sensitive fields with `@ToString.Exclude` or prefer `@ToString(onlyExplicitlyIncluded = true)` and opt in only vetted fields. **Never** forget that nested objects, maps, or lists can still hold secrets.
 
-Ví dụ với Lombok khi thư viện đã được dự án cấu hình:
+Example with Lombok when already configured in the project:
 
 ```java
 import lombok.Getter;
@@ -270,33 +270,33 @@ public class LegacyCredentialsDto {
     private String password;
     private String token;
 
-    // Không có @ToString.Include => không in bất kỳ field nào.
+    // No @ToString.Include => prints no fields at all.
 }
 ```
 
-Lombok chỉ điều khiển phương thức `toString()` được sinh. **Không** mặc định điều đó thay đổi cách Jackson, một error renderer hoặc một APM agent serialize object.
+Lombok only controls the generated `toString()` method. **Do not** assume it changes how Jackson, an error renderer, or an APM agent serializes the object.
 
-### 4.3. Không để secret vào `equals()`/`hashCode()` và collection một cách tùy tiện
+### 4.3. Avoid Putting Secrets into `equals()`/`hashCode()` and Collections Carelessly
 
-Java record tự sinh `equals()` và `hashCode()` dựa trên các component, kể cả secret. Điều này có thể tạo rủi ro khác như giữ secret trong map key, giữ tham chiếu dài hạn hoặc để giá trị đi qua công cụ quan sát collection. Đây không đồng nghĩa bản thân `hashCode()` luôn làm lộ plaintext; vấn đề là **đừng coi record chứa credential như một object giá trị thông thường được tự do in, cache, serialize, so sánh hoặc đưa vào key metric**.
+Java records auto-generate `equals()` and `hashCode()` over all components, including secrets. This can introduce secondary risks such as using secrets as map keys, retaining long-lived references, or exposing values in collection inspection tools. That does not mean `hashCode()` itself exposes plaintext; the point is **never treat a credential-bearing record as an ordinary value object to be freely printed, cached, serialized, compared, or keyed in metrics**.
 
-Khi thiết kế cấu trúc dữ liệu, cân nhắc tách **định danh cấu hình** với **vật liệu secret**. Thành phần cần so sánh “đã nạp bản mới chưa” nên ưu tiên version/metadata chọn lọc thay vì so sánh hoặc in credential.
+When designing data structures, consider separating **configuration identifiers** from **secret material**. Components comparing whether "a newer version was loaded" should rely on versions or vetted metadata rather than comparing or printing credentials.
 
-## 5. Có nên dùng annotation Jackson để giấu trường?
+## 5. Should You Use Jackson Annotations to Hide Fields?
 
-Khi DTO vừa dùng để **đọc JSON từ Vault** vừa có thể bị serialize, annotation Jackson có thể giảm một số đường lộ dữ liệu. Nhưng phải hiểu tác động đến hướng đọc và ghi:
+When a DTO is used to **read JSON from Vault** and might also be serialized, Jackson annotations can reduce some leak paths. However, you must understand their effect on both reads and writes:
 
-| Cách làm | Tác dụng chính | Cảnh báo |
+| Approach | Primary Effect | Caveat |
 |---|---|---|
-| `@JsonIgnore` | Bỏ qua property trong một số đường serialize/deserialize | Có thể khiến field không được đọc vào DTO từ Vault |
-| `@JsonProperty(access = WRITE_ONLY)` | Cho phép deserialize nhưng không serialize property qua Jackson hỗ trợ | Không thích hợp nếu cùng DTO cần serialize secret để **ghi** vào Vault |
-| `@JsonIgnoreProperties` | Loại trừ nhóm property theo cấu hình | Phải kiểm tra chiều đọc/ghi và getter/setter |
-| JSON view/mixin/serializer riêng | Quy định định dạng theo ngữ cảnh | Dễ cấu hình sai nếu nhiều ObjectMapper/client |
-| DTO công khai riêng | Chỉ chứa field được phép xuất ra ngoài | Ranh giới rõ ràng và thường dễ kiểm tra nhất |
+| `@JsonIgnore` | Skips the property in certain serialize/deserialize paths | Can prevent the field from being read from Vault into the DTO |
+| `@JsonProperty(access = WRITE_ONLY)` | Allows deserialization yet omits the property during Jackson serialization | Unsuitable if the same DTO is serialized to **write** secrets back to Vault |
+| `@JsonIgnoreProperties` | Excludes a set of properties per configuration | Must verify read/write directions and getters/setters |
+| Custom JSON views/mixins/serializers | Controls formatting by context | Easy to misconfigure across multiple `ObjectMapper`s or clients |
+| Dedicated public DTO | Contains only fields permitted for external output | Clearest boundary and usually easiest to test |
 
-### 5.1. Ví dụ `WRITE_ONLY` cho DTO chỉ nhận giá trị từ Vault
+### 5.1. `WRITE_ONLY` Example for an Inbound-Only DTO
 
-Với Jackson 2.x:
+With Jackson 2.x:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -335,17 +335,17 @@ public class InboundCredentialDto {
 }
 ```
 
-Khi một mapper Jackson có nhận diện annotation, `WRITE_ONLY` theo ngữ nghĩa Jackson nghĩa là property có thể được **ghi vào object Java trong quá trình deserialization**, nhưng bị loại khi **serialize object Java thành JSON**. Trong Java, getter vẫn có thể được gọi bởi mã ứng dụng.
+With an annotation-aware Jackson mapper, Jackson's `WRITE_ONLY` semantics mean the property may be **written into the Java object during deserialization**, yet excluded when **serializing the Java object to JSON**. In Java, application code can still call the getter.
 
-Đây không phải cơ chế bảo mật cho mọi serializer hay framework: Gson, một logger dùng reflection hoặc Spring MVC với mapper/annotation khác có thể hành xử khác. Quan trọng hơn, nếu đối tượng cũng được dùng để **ghi secret trở lại Vault**, `WRITE_ONLY` có thể làm cho `api_key` bị bỏ qua khi serialize, gây mất dữ liệu. Do đó:
+This is not a security guarantee across all serializers or frameworks: Gson, reflection-based loggers, or Spring MVC using a different mapper/annotation setup may behave differently. More importantly, if the same object is ever used to **write a secret back to Vault**, `WRITE_ONLY` omits `api_key` during serialization, causing data loss. Therefore:
 
-- Dùng DTO inbound chuyên biệt nếu cần `WRITE_ONLY`.
-- Dùng DTO outbound riêng chứa những field được phép xuất, **không** tái sử dụng DTO chứa secret làm REST response.
-- Kiểm thử đúng `ObjectMapper`/HTTP converter được Spring Vault sử dụng, thay vì cho rằng mapper MVC luôn là cùng một instance.
+- Use a dedicated inbound DTO if `WRITE_ONLY` is desired.
+- Use a separate outbound DTO containing only export-safe fields; **never** reuse a secret-bearing DTO as a REST response.
+- Test with the exact `ObjectMapper`/HTTP converter used by Spring Vault rather than assuming the MVC mapper is the same instance.
 
-### 5.2. DTO trả ra API công khai phải khác DTO đọc secrets
+### 5.2. Public API Response DTOs Must Differ from Secret-Reading DTOs
 
-Không nên trả `GatewaySecretDto` nguyên vẹn từ REST controller. Thay vào đó, xác định response riêng:
+Do not return `GatewaySecretDto` directly from a REST controller. Instead, define a dedicated response type:
 
 ```java
 public record GatewayStatusResponse(
@@ -372,11 +372,11 @@ public final class GatewayStatusMapper {
 }
 ```
 
-Hai kiểu `public` trong ví dụ được đặt trong hai file Java tương ứng (`GatewayStatusResponse.java` và `GatewayStatusMapper.java`) khi đưa vào dự án. `GatewayStatusResponse` không có field `apiKey`, `endpoint` hay thông tin nhạy cảm. Trạng thái `READY` ở đây chỉ xác nhận DTO có API key theo ví dụ tối thiểu, **không** bảo đảm token còn hiệu lực hoặc endpoint đích đang hoạt động. Trong sản phẩm thật cần validator đầy đủ và xác định rõ ý nghĩa của trạng thái.
+In a project, place the two `public` types in their corresponding Java files (`GatewayStatusResponse.java` and `GatewayStatusMapper.java`). `GatewayStatusResponse` contains no `apiKey`, `endpoint`, or sensitive data. `READY` here only reflects that the DTO holds a non-blank API key for this minimal example; it does **not** guarantee the token is still valid or the target endpoint is healthy. Production systems require full validation and clear status semantics.
 
-## 6. Đọc KV v2 và chỉ log dữ liệu quan sát có chọn lọc
+## 6. Reading KV v2 and Logging Only Curated Observability Data
 
-Đoạn code minh họa sử dụng `VaultKeyValueOperations` cho KV v2 mount `secret`. Mã không log DTO hoặc `VaultResponseSupport<T>`.
+The snippet below uses `VaultKeyValueOperations` with KV v2 mount `secret`. It never logs the DTO or `VaultResponseSupport<T>`.
 
 ```java
 import org.slf4j.Logger;
@@ -440,9 +440,9 @@ public final class GatewaySecretLoader {
 }
 ```
 
-Ví dụ giả định có `SecretFailureCode` và `SecretConfigurationException`, được định nghĩa ngay sau đây. Log sử dụng nhãn `resource=gateway` **cố định do ứng dụng định nghĩa**, không lấy tên path động hoặc giá trị credential từ dữ liệu đầu vào. Một ứng dụng thực tế nên đo trạng thái và thời lượng qua công cụ observability phù hợp; đây là cú pháp log dễ đọc để minh họa các trường an toàn.
+The example assumes `SecretFailureCode` and `SecretConfigurationException`, defined next. The log uses an **application-defined constant** label `resource=gateway`, never dynamic paths or credential values from input data. Production applications should record status and latency via appropriate observability tools; the readable log syntax here illustrates safe fields.
 
-### 6.1. Mã lỗi ổn định thay cho nội dung secret
+### 6.1. Stable Error Codes Instead of Secret Content
 
 ```java
 public enum SecretFailureCode {
@@ -469,19 +469,19 @@ public final class SecretConfigurationException
 }
 ```
 
-`SecretConfigurationException` chỉ chứa **mã lỗi không có payload**. Để phân loại thêm lỗi policy (403), authentication, TLS, HTTP hoặc deserialize, thiết kế lớp chuyển lỗi ở ranh giới tích hợp dựa trên **loại/status lỗi**, không ghép raw response vào message.
+`SecretConfigurationException` carries only a **payload-free error code**. To classify policy denials (403), authentication, TLS, HTTP, or deserialization errors further, build an error-translation layer at the integration boundary based on **error type/status**, never appending raw responses into the message.
 
-Một điểm quan trọng: ví dụ loader trên chưa bắt mọi exception phát sinh từ `kv.get(...)`. Các lỗi I/O, Vault policy, xác thực và deserialize có thể đi lên tầng gọi. Trong hệ thống production, cần có **exception boundary** để phân loại và xử lý chúng trước khi log/đưa ra client; không giả định chỉ cần log thành công và thiếu data là đủ bảo vệ toàn bộ đường lỗi.
+One important point: the loader example above does not yet catch exceptions thrown by `kv.get(...)`. I/O, Vault policy, authentication, and deserialization exceptions can propagate to callers. In production, establish an **exception boundary** to classify and handle them before logging or returning client responses; do not assume logging success and missing data alone protects every error path.
 
-### 6.2. Không dùng path hoặc metadata một cách tùy tiện
+### 6.2. Do Not Log Paths or Metadata Indiscriminately
 
-Trong ví dụ, `"payments/gateway"` là path cố định do mã nguồn quyết định. Nếu path chứa tenant ID hay thông tin động của người dùng, **không** đưa nguyên path vào log, exception hoặc metric label. Tạo nhãn ổn định như `resource=gateway` và chỉ ghi metadata đã được đánh giá.
+In the example, `"payments/gateway"` is a fixed path chosen in source code. If a path includes a tenant ID or dynamic user info, **never** place the raw path in logs, exceptions, or metric labels. Use a static label like `resource=gateway` and record only vetted metadata.
 
-Nếu dùng `Versioned<T>` để theo dõi storage version KV v2, có thể đo số phiên bản đã nạp khi mục đích vận hành thực sự yêu cầu, nhưng không log `Versioned<T>` nguyên object. Storage version khác schema version, token lifetime và lease ID; không suy rằng “version tăng” đồng nghĩa credential đã hết hạn hoặc toàn bộ client đã refresh.
+If using `Versioned<T>` to track KV v2 storage versions, you may record the loaded version number when operations genuinely require it, but never log the full `Versioned<T>` object. Storage version differs from schema version, token lifetime, and lease ID; never infer that "version incremented" means credentials expired or all clients refreshed.
 
-## 7. Xử lý exception tại ranh giới API
+## 7. Handling Exceptions at the API Boundary
 
-Trong ứng dụng web, lỗi nội bộ khi đọc Vault nên được chuyển thành **phản hồi công khai được giới hạn thông tin**. Ví dụ với Spring Web:
+In web applications, internal Vault-reading errors should be translated into **information-bounded public responses**. Example with Spring Web:
 
 ```java
 public record PublicError(String code, String message) {
@@ -501,69 +501,69 @@ public class PublicExceptionHandler {
     public ResponseEntity<PublicError> secretUnavailable(
             SecretConfigurationException ex) {
 
-        // Không đưa DTO, secret path, stack trace hoặc cause ra client.
+        // Do not expose DTO, secret path, stack trace, or cause to the client.
         return ResponseEntity
                 .status(HttpStatus.SERVICE_UNAVAILABLE)
                 .body(new PublicError(
                         "SERVICE_CONFIGURATION_UNAVAILABLE",
-                        "Dịch vụ tạm thời chưa sẵn sàng"));
+                        "Service is temporarily unavailable"));
     }
 }
 ```
 
-Đoạn này chỉ xử lý `SecretConfigurationException` do ứng dụng định nghĩa. Các exception khác từ client Vault, converter hoặc hệ thống cần handler/đường xử lý tương ứng; nếu không, framework có thể tạo phản hồi/lỗi log ngoài ý muốn. Không vì thế mà dùng một handler bắt tất cả rồi che sự cố nghiêm trọng; **phân loại nguyên nhân** cho vận hành và **giới hạn nội dung trả ra** cho client là hai mục tiêu cùng tồn tại.
+This snippet handles only the application-defined `SecretConfigurationException`. Other exceptions from the Vault client, converters, or system layers need appropriate handlers/paths; otherwise, the framework may generate unintended responses or error logs. At the same time, do not use a catch-all handler that hides critical outages; **classifying root causes** for operations and **restricting output** to clients coexist as twin goals.
 
-### 7.1. Mẫu xử lý lỗi có phân loại
+### 7.1. Categorized Error-Handling Matrix
 
-| Nhóm lỗi | Điều vận hành cần biết | Điều không nên log hoặc trả về |
+| Error Category | What Operations Need to Know | Must Never Log or Return |
 |---|---|---|
-| Secret không tồn tại | `MISSING_SECRET`, tên adapter cố định | Toàn bộ path động, payload |
-| Secret thiếu trường hoặc sai kiểu | `INVALID_SECRET`, field name an toàn khi phù hợp | Giá trị sai, object DTO/Map, JSON raw |
-| Workload authentication lỗi | Nhóm `AUTHENTICATION_FAILED`, số lần lỗi | Vault token, client secret, request auth body |
-| Vault policy từ chối | Nhóm `ACCESS_DENIED`, vai trò/mount đã được kiểm duyệt nếu cần | Credential và thông tin tenant/path không được phép |
-| Lỗi kết nối/TLS | `VAULT_UNAVAILABLE`, latency, số lần retry | Header, body, thông tin xác thực |
-| Transit decrypt thất bại | `TRANSIT_OPERATION_FAILED`, tên thao tác | Base64 plaintext, ciphertext hoặc context nhạy cảm |
-| PKI issue lỗi | `PKI_ISSUANCE_FAILED`, nhóm lỗi | `private_key`, response issuance nguyên vẹn |
+| Secret does not exist | `MISSING_SECRET`, static adapter name | Full dynamic path, payload |
+| Missing field or wrong type | `INVALID_SECRET`, safe field name when appropriate | Bad values, DTO/Map objects, raw JSON |
+| Workload authentication failed | `AUTHENTICATION_FAILED` category, failure count | Vault token, client secret, auth request body |
+| Vault policy denied | `ACCESS_DENIED` category, vetted role/mount if needed | Credentials and restricted tenant/path info |
+| Connectivity/TLS error | `VAULT_UNAVAILABLE`, latency, retry count | Headers, bodies, authentication details |
+| Transit decrypt failed | `TRANSIT_OPERATION_FAILED`, operation name | Base64 plaintext, ciphertext, or sensitive context |
+| PKI issue failed | `PKI_ISSUANCE_FAILED`, error category | `private_key`, raw issuance response |
 
-**Không chỉ dựa vào `ex.getMessage()` để phân loại**: message là văn bản dành cho mô tả và có thể thay đổi theo phiên bản client. Nên dựa vào loại exception, HTTP status/chi tiết lỗi có cấu trúc khi có thể, rồi chuyển sang enum hoặc mã lỗi nội bộ đã chuẩn hóa.
+**Do not classify purely by `ex.getMessage()`**: messages are descriptive text and can change across client versions. Classify by exception type and structured HTTP status/details when available, then map to a standardized enum or internal error code.
 
-### 7.2. Giữ thông tin chẩn đoán mà không nhân bản bí mật
+### 7.2. Preserving Diagnostic Context Without Duplicating Secrets
 
-Không phải lúc nào cũng nên bỏ hoàn toàn cause; điều đó có thể làm khó điều tra outage. Cách thực tế là có hai kênh:
+Dropping the `cause` completely is not always desirable; doing so can hinder outage investigation. A practical pattern uses two channels:
 
-1. **Kênh công khai/thu thập log thông thường:** mã lỗi, loại thao tác, thời lượng, kết quả, định danh theo dõi đã kiểm duyệt.
-2. **Kênh chẩn đoán quyền hạn cao:** thông tin exception đã được đánh giá, kiểm soát truy cập và thời gian lưu; không tự động cho phép log toàn bộ request/response hay credential.
+1. **Standard/public log sink:** error code, operation type, duration, outcome, and vetted correlation identifiers.
+2. **Restricted high-privilege diagnostic channel:** vetted exception details with strict access controls and retention; still never blindly logging full requests/responses or credentials.
 
-Nếu không thể bảo đảm nội dung của exception gốc an toàn, **không** gọi `log.error("...", ex)` ở sink chung. Một chính sách xử lý lỗi không chỉ là câu lệnh Java mà còn là cấu hình của web framework, log appender, APM agent và công cụ thu thập.
+If you cannot guarantee the safety of an underlying exception's contents, **do not** call `log.error("...", ex)` on a general sink. An error-handling policy encompasses not only Java statements, but also web framework settings, log appenders, APM agents, and log collectors.
 
-## 8. Các đường rò rỉ ngoài `toString()` cần kiểm tra
+## 8. Leak Paths Beyond `toString()` to Audit
 
-### 8.1. HTTP wire logging
+### 8.1. HTTP Wire Logging
 
-Một HTTP client gửi:
+An HTTP client sends:
 
 ```text
 GET /v1/secret/data/payments/gateway
 X-Vault-Token: <vault-auth-token>
 ```
 
-hoặc POST Transit encrypt có body chứa `plaintext` Base64. Nếu bật **wire logging** hoặc logging toàn bộ request/response, hệ thống có thể ghi:
+or a Transit encrypt POST whose body contains Base64 `plaintext`. Enabling **wire logging** or full request/response logging can record:
 
-- Header `X-Vault-Token` và các thông tin auth khác.
-- Body KV chứa API key/password.
-- Base64 plaintext trước Transit encryption hoặc sau Transit decryption.
-- PKI private key khi issuance trả private key.
-- Path/role/namespace có ngữ cảnh nội bộ.
+- `X-Vault-Token` headers and other auth material.
+- KV bodies containing API keys/passwords.
+- Base64 plaintext before Transit encryption or after Transit decryption.
+- PKI private keys when issuance returns a private key.
+- Paths/roles/namespaces with internal context.
 
-Không mặc định rằng log cấp debug của Spring, RestTemplate, RestClient, Reactor Netty hoặc proxy chỉ chứa metadata. Hãy kiểm tra chính xác cấu hình logger, interceptor, HTTP request/response logging và redaction của thư viện **đang được sử dụng**.
+Never assume debug logging in Spring, `RestTemplate`, `RestClient`, Reactor Netty, or proxies outputs only metadata. Check the exact logger configuration, interceptors, HTTP request/response logging, and redaction features of the libraries **actually in use**.
 
-**Cách tiếp cận an toàn:** tắt body/header logging cho client Vault theo mặc định; dùng event mức nghiệp vụ đã giới hạn như `kv_read.success` hoặc `transit_encrypt.failed`. Nếu buộc phải theo dõi một phần header, cấu hình danh sách cho phép (allowlist) thay vì ghi tất cả rồi cố che bằng regex.
+**Safe approach:** disable body and header logging on the Vault client by default; emit bounded business-level events like `kv_read.success` or `transit_encrypt.failed`. If specific headers must be inspected, configure an explicit allowlist rather than logging everything and trying to scrub it with regexes.
 
-### 8.2. APM, distributed tracing và baggage
+### 8.2. APM, Distributed Tracing, and Baggage
 
-Một tracing agent có thể ghi URL, query parameters, exception, header, body hoặc thuộc tính tùy chỉnh do lập trình viên gắn. Không đưa token, path động có tenant ID hoặc secret vào `Span.setAttribute(...)`, MDC hay baggage. Baggage có thể được truyền qua nhiều dịch vụ và lan rộng hơn một dòng log tại chỗ.
+Tracing agents can capture URLs, query parameters, exceptions, headers, bodies, or developer-added custom attributes. Never put tokens, dynamic paths with tenant IDs, or secrets into `Span.setAttribute(...)`, MDC, or baggage. Baggage propagates across services and spreads far beyond a single local log line.
 
-Ví dụ event cấu trúc **được phép**:
+Example of **allowed** structured attributes:
 
 ```text
 span.name = "vault.kv.read"
@@ -572,19 +572,19 @@ attribute["vault.resource"]  = "gateway"
 attribute["vault.outcome"]   = "success"
 ```
 
-Tránh:
+Avoid:
 
 ```text
-attribute["vault.secret"] = "<gia-tri-bi-mat>"
+attribute["vault.secret"] = "<secret-value>"
 attribute["http.request.header.x-vault-token"] = "<vault-token>"
 attribute["vault.raw_response"] = "{...}"
 ```
 
-Các dòng trên chỉ minh họa thuộc tính nguy hiểm, không phải gợi ý cấu hình agent thực tế.
+These lines illustrate dangerous attributes, not real agent configuration recommendations.
 
-### 8.3. Metric labels và cardinality
+### 8.3. Metric Labels and Cardinality
 
-Không dùng `apiKey`, email, user ID, path secret động hoặc request ID làm metric label. Điều này vừa có rủi ro bảo mật, vừa tạo số lượng tổ hợp nhãn rất lớn, gây tăng chi phí và giảm khả năng quan sát. Ví dụ một metric hợp lý:
+Never use `apiKey`, emails, user IDs, dynamic secret paths, or request IDs as metric labels. Beyond the security risk, high-cardinality label combinations drive up cost and degrade observability. Example of a reasonable metric:
 
 ```text
 vault_client_operations_total{
@@ -594,28 +594,28 @@ vault_client_operations_total{
 }
 ```
 
-Nhãn `resource` trong ví dụ là **tập hữu hạn do mã ứng dụng định nghĩa**, không lấy từ nội dung secret. Với Micrometer hoặc hệ thống tương đương, xem xét cả histogram/timer, exemplars và tag tự động của client HTTP.
+The `resource` label here comes from a **finite set defined in application code**, never from secret contents. With Micrometer or similar systems, also review histograms/timers, exemplars, and automatic HTTP client tags.
 
-### 8.4. Actuator, cấu hình và diagnostic endpoints
+### 8.4. Actuator, Configuration, and Diagnostic Endpoints
 
-Spring Boot Actuator hoặc các endpoint hỗ trợ có thể hiển thị thông tin cấu hình, bean, exception hay môi trường. Cần áp dụng kiểm soát truy cập, cấu hình ẩn/che giá trị nhạy cảm và hạn chế những endpoint không cần thiết. Cơ chế hiển thị configuration properties **không thay thế** việc giữ DTO chứa Vault secret khỏi REST serialization và log.
+Spring Boot Actuator or diagnostic endpoints can expose configuration properties, beans, exceptions, or environment details. Enforce access controls, sanitize/hide sensitive values, and disable unnecessary endpoints. Configuration property masking **does not replace** keeping Vault-secret DTOs out of REST serialization and logs.
 
-### 8.5. Test failure, assertion và snapshot
+### 8.5. Test Failures, Assertions, and Snapshots
 
-Ngay cả môi trường test/CI cũng có thể làm lộ secret nếu dùng dữ liệu thật trong:
+Even test and CI environments can leak secrets if real data is used in:
 
 ```java
-// Không sử dụng với secret thật:
+// Never use with real secrets:
 // assertEquals(expectedSecret, actualSecret);
 // assertThat(dto).isEqualTo(expectedDto);
 // System.out.println(vaultResponse);
 ```
 
-Khi assertion thất bại, framework có thể in cả giá trị kỳ vọng và thực tế. Chỉ dùng fixture giả và kiểm tra các property không nhạy cảm hoặc hành vi công khai; tránh snapshot toàn bộ phản hồi Vault.
+When an assertion fails, test frameworks often print both expected and actual values. Use dummy fixtures only, assert on non-sensitive properties or public behavior, and avoid snapshotting entire Vault responses.
 
-## 9. Một lớp tóm tắt log được thiết kế riêng
+## 9. A Purpose-Built Safe Log Summary Type
 
-Thay vì đưa cả DTO vào logger, hãy định nghĩa **sự kiện an toàn có chủ đích**. Ví dụ:
+Instead of passing full DTOs to a logger, define **explicitly safe log events**. For example:
 
 ```java
 public enum SecretOperation {
@@ -645,19 +645,19 @@ public record SafeSecretLogEvent(
     public SafeSecretLogEvent {
         if (operation == null || outcome == null) {
             throw new IllegalArgumentException(
-                    "Thiếu operation/outcome");
+                    "Missing operation/outcome");
         }
         if (elapsedMillis < 0) {
             throw new IllegalArgumentException(
-                    "elapsedMillis không thể âm");
+                    "elapsedMillis cannot be negative");
         }
     }
 }
 ```
 
-Vì record này **không có field secret, path hay exception**, `toString()` tự sinh của nó không thể in secret value. Cách tiếp cận **allowlist trường** thường an toàn hơn “serialize DTO nguyên bản rồi dùng regex để mask”.
+Because this record **contains no secret, path, or exception fields**, its auto-generated `toString()` cannot print secret values. A **field allowlist** approach is usually far safer than "serializing raw DTOs and hoping regex masking catches everything".
 
-Ví dụ:
+Example:
 
 ```java
 SafeSecretLogEvent event = new SafeSecretLogEvent(
@@ -668,24 +668,24 @@ SafeSecretLogEvent event = new SafeSecretLogEvent(
 log.info("{}", event);
 ```
 
-Việc định nghĩa kiểu log riêng còn giúp code review: nếu một lập trình viên muốn thêm `String token` vào `SafeSecretLogEvent`, thay đổi đó sẽ hiển thị rõ ở schema event và có thể bị từ chối trước khi triển khai.
+Defining a dedicated log type also helps code reviews: if someone tries to add `String token` to `SafeSecretLogEvent`, the change stands out immediately in the event schema and can be rejected before deployment.
 
-### 9.1. Vì sao “masking regex” không nên là lớp bảo vệ duy nhất?
+### 9.1. Why "Regex Masking" Should Not Be the Only Defense
 
-Giả sử log formatter chỉ tìm các tên trường `password` hoặc `token` để thay bằng `***`. DTO vẫn có thể chứa:
+Suppose a log formatter only looks for field names `password` or `token` and replaces them with `***`. A DTO may still contain:
 
-- `apiKey`, `clientSecret`, `privateKey`, `authorization` hoặc tên trường legacy không khớp regex.
-- Nested `Map` với key do bên ngoài tạo ra.
-- Base64 plaintext hoặc PEM nhiều dòng.
-- Chuỗi secret đi qua exception dưới hình thức không có tên field.
+- `apiKey`, `clientSecret`, `privateKey`, `authorization`, or legacy field names missing from the regex.
+- Nested `Map`s with externally supplied keys.
+- Multi-line Base64 plaintext or PEM blocks.
+- Secret strings passed inside exceptions without field labels.
 
-Regex masking tại appender/collector có thể là biện pháp phòng vệ bổ sung, nhưng không đủ để chứng minh “không có secret nào được log”. Tốt nhất **không đưa secret vào đối tượng log ngay từ đầu**.
+Regex masking in appenders or collectors can serve as defense in depth, but it is insufficient to prove "no secret is ever logged". The best defense is **never placing secrets into logged objects in the first place**.
 
-## 10. Đặc thù Spring Vault: KV, Versioned, Transit, PKI và lease
+## 10. Spring Vault Specifics: KV, Versioned, Transit, PKI, and Leases
 
-### 10.1. KV và DTO có kiểu
+### 10.1. KV and Typed DTOs
 
-`VaultResponseSupport<GatewaySecretDto>` cho phép ánh xạ dữ liệu thành DTO. Adapter có thể validate field bắt buộc mà **chỉ báo tên trường**:
+`VaultResponseSupport<GatewaySecretDto>` maps payloads into DTOs. Adapters can validate required fields while **reporting only field names**:
 
 ```java
 if (dto.getApiKey() == null || dto.getApiKey().isBlank()) {
@@ -694,50 +694,50 @@ if (dto.getApiKey() == null || dto.getApiKey().isBlank()) {
 }
 ```
 
-Đừng nối `dto.getApiKey()` vào exception để “dễ debug”. Nếu JSON thiếu/đổi kiểu, cần kiểm tra naming convention, converter và schema bằng dữ liệu giả hoặc metadata được phép, không bằng cách bật log raw response trong production.
+Never concatenate `dto.getApiKey()` into an exception "to make debugging easier". When JSON has missing fields or type changes, investigate naming conventions, converters, and schemas using dummy data or permitted metadata—not by turning on raw response logging in production.
 
-### 10.2. `Versioned<T>` và metadata KV v2
+### 10.2. `Versioned<T>` and KV v2 Metadata
 
-Với `VaultVersionedKeyValueOperations`, ứng dụng có thể nhận `Versioned<T>` chứa phần `data` và thông tin phiên bản. Có thể tách:
+With `VaultVersionedKeyValueOperations`, applications receive `Versioned<T>` containing `data` and version details. Separate them cleanly:
 
 ```text
 Versioned<GatewaySecretDto>
-  ├── getData()       → DTO chứa secret, KHÔNG LOG
-  ├── getVersion()    → version lưu trữ, cân nhắc log theo policy
-  └── getMetadata()   → metadata chọn lọc, cần phân loại trước khi log
+  ├── getData()       → DTO containing secret, DO NOT LOG
+  ├── getVersion()    → storage version, evaluate against logging policy
+  └── getMetadata()   → curated metadata, classify before logging
 ```
 
-Không log nguyên `Versioned<T>` để lấy version. Hãy truy xuất đúng trường version cần thiết, đánh giá xem version có cần thiết trong log/metric hay không, và giữ metadata ngoài DTO nghiệp vụ.
+Never log the entire `Versioned<T>` just to capture the version. Extract only the version field needed, evaluate whether logging/metrics actually need it, and keep metadata out of business DTOs.
 
-### 10.3. Dynamic secrets và token/lease
+### 10.3. Dynamic Secrets and Tokens/Leases
 
-Một phản hồi cấp dynamic database credentials có thể chứa username, password cùng thông tin lease. Token/lease ID là định danh quản trị phiên hoặc truy cập, không phải dữ liệu nên xuất hiện trong log thường. Nếu cần quan sát renewal/revocation, theo dõi loại thao tác, trạng thái, độ trễ và nhóm lỗi thay vì in credential hay lease ID nguyên dạng.
+A dynamic database credentials response may hold a username, password, and lease info. Token and lease IDs are session/access management identifiers, not values to emit in routine logs. When observing renewals or revocations, record operation type, status, latency, and error category rather than raw credentials or lease IDs.
 
-Không suy từ việc một DTO có field `expiresAt` hay `leaseDuration` rằng Spring Vault sẽ tự renew/revoke. Cần cơ chế vòng đời token/lease tương ứng. Logging an toàn và lifecycle management là hai trách nhiệm riêng.
+Never assume that having an `expiresAt` or `leaseDuration` field on a DTO means Spring Vault automatically renews or revokes it. Dedicated token/lease lifecycle mechanisms are required. Safe logging and lifecycle management are separate responsibilities.
 
-### 10.4. Transit encrypt/decrypt
+### 10.4. Transit Encrypt/Decrypt
 
-Trong Vault Transit, `plaintext` ở request encrypt hoặc response decrypt thường là Base64 của bytes ban đầu. **Base64 có thể decode dễ dàng**, nên phải coi nó nhạy cảm tương đương plaintext. Không log:
+In Vault Transit, `plaintext` in an encrypt request or decrypt response is typically Base64 of the original bytes. **Base64 is trivial to decode**, so treat it as equally sensitive as plaintext. Never log:
 
 ```java
-// Không an toàn:
+// Unsafe:
 // log.debug("plaintextBase64={}", plaintextBase64);
 // log.debug("decrypt response={}", response.getData());
 ```
 
-Ciphertext `vault:vN:...` cũng không nên được in mặc định. Nếu cần theo dõi, log `operation=transit_decrypt`, `outcome=failed` và một mã lỗi ổn định. Nếu key sử dụng `context`, cần bảo vệ cả context có thể chứa thông tin tenant hoặc dữ liệu phân loại nhạy cảm.
+Transit ciphertext `vault:vN:...` should not be printed by default either. To track failures, log `operation=transit_decrypt`, `outcome=failed`, and a stable error code. If a key uses `context`, protect context values as well when they contain tenant identifiers or sensitive classifications.
 
-### 10.5. PKI issue và private key
+### 10.5. PKI Issuance and Private Keys
 
-Phản hồi cấp chứng chỉ có thể chứa `certificate`, `issuing_ca`, `serial_number`, `private_key` và `ca_chain`. Trong đó `private_key` là dữ liệu đặc biệt nhạy cảm. Không in toàn bộ `VaultResponse` hoặc DTO issuance.
+Certificate issuance responses may contain `certificate`, `issuing_ca`, `serial_number`, `private_key`, and `ca_chain`. Among these, `private_key` is critically sensitive. Never print the full `VaultResponse` or issuance DTO.
 
-Để giám sát hạn chứng chỉ, có thể parse certificate bằng `CertificateFactory` và sử dụng trường hạn `notAfter` đã được cho phép quan sát; không cần log private key hoặc PEM nguyên bản. Chỉ công bố thông tin issuer/subject/serial nếu chính sách bảo mật cho phép.
+To monitor certificate expiration, parse the certificate with `CertificateFactory` and inspect the allowed `notAfter` field; there is no need to log private keys or raw PEM blocks. Expose issuer/subject/serial details only when permitted by security policy.
 
-## 11. Kiểm thử ngăn lộ secret qua biểu diễn và lỗi
+## 11. Testing Against Secret Leaks via Representations and Errors
 
-### 11.1. Unit test cho `toString()`
+### 11.1. Unit Test for `toString()`
 
-Đặt một chuỗi **giả** dễ nhận diện trong DTO và xác nhận biểu diễn log không chứa nó:
+Place a recognizable **dummy** sentinel string in the DTO and verify that log-facing string representations omit it:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -776,11 +776,11 @@ class GatewaySecretDtoSafetyTest {
 }
 ```
 
-Trong test này, `GatewayStatusMapper.toPublicStatus(dto)` là helper ở mục 5.2. Đây là cách xác nhận luồng xuất ra công khai **không chứa vật liệu bí mật**, không phải lý do để dùng credential sản xuất trong fixture.
+In this test, `GatewayStatusMapper.toPublicStatus(dto)` is the helper from Section 5.2. This verifies that public output paths **contain no secret material**, never as an excuse to use production credentials in fixtures.
 
-### 11.2. Kiểm thử serialized JSON của DTO công khai
+### 11.2. Testing Serialized JSON of Public DTOs
 
-`toString()` an toàn chưa đủ; cần chứng minh JSON response công khai không có secret:
+A safe `toString()` alone is not enough; verify that serialized public JSON contains no secrets:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -809,9 +809,9 @@ class PublicStatusJsonTest {
 }
 ```
 
-Kịch bản này chỉ kiểm tra **một mapper và một DTO cụ thể**. Trong ứng dụng web, hãy kiểm thử HTTP serialization đúng converter và configuration thực tế, đồng thời xác nhận response không bao gồm DTO secrets qua field lồng nhau.
+This scenario tests only **one specific mapper and DTO**. In a web application, test HTTP serialization with the actual converter and configuration, and ensure responses never include secret DTOs through nested fields.
 
-### 11.3. Kiểm thử exception và mã lỗi
+### 11.3. Testing Exceptions and Error Codes
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -835,11 +835,11 @@ class SecretConfigurationErrorTest {
 }
 ```
 
-Đây là test thông điệp exception do ứng dụng tạo. Để kiểm tra cả **exception cause của Spring Vault/client HTTP**, cần thêm bài test tích hợp hoặc giả lập lỗi cụ thể, đưa kết quả qua exception boundary và quan sát đúng nơi hệ thống ghi log/HTTP response.
+This tests the application-created exception message. To test **Spring Vault/HTTP client exception causes** as well, add integration or fault-injection tests, route outcomes through the exception boundary, and inspect actual logs and HTTP responses.
 
-### 11.4. Capture log thay vì chỉ đọc code
+### 11.4. Capture Logs Rather Than Only Reading Code
 
-Trong dự án dùng SLF4J + Logback, có thể dùng appender kiểm thử như `ListAppender<ILoggingEvent>` để thu log của một logger, sau đó xác nhận không chứa chuỗi sentinel:
+In projects using SLF4J + Logback, attach a test appender such as `ListAppender<ILoggingEvent>` to capture logs from a logger and assert the sentinel string never appears:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -888,46 +888,46 @@ class SecretLoggingTest {
 }
 ```
 
-Đoạn test này cần `logback-classic` trên test runtime và chỉ kiểm tra logger được cấu hình trong test. Nó minh họa việc ghi **trạng thái đã được chọn lọc** thay vì DTO chứa secret; trong ứng dụng thực tế, hãy gọi đường mã xử lý thật giữa các bước attach và assert. Với nhiều appender/agent, hãy kiểm thử ở từng sink quan trọng hoặc có kiểm tra cấu hình tập trung. Không được cho rằng một test đơn giản chứng minh mọi framework/agent đều đã được cấu hình an toàn.
+This snippet requires `logback-classic` on the test classpath and tests only the logger configured in the test. It illustrates logging **curated status** instead of secret-bearing DTOs; in real applications, invoke the actual processing path between attaching the appender and asserting. When multiple appenders or agents are active, test each critical sink or enforce centralized config checks. Never assume one simple unit test proves every framework and agent is configured safely.
 
-### 11.5. Ma trận kiểm thử cần có
+### 11.5. Essential Test Matrix
 
-| Kịch bản | Điều cần xác nhận |
+| Scenario | What to Verify |
 |---|---|
-| DTO chứa `apiKey`, password | `toString()` không lộ giá trị |
-| Lombok/record được thêm mới | Chính sách sinh `toString()` vẫn an toàn |
-| Jackson serialize đối tượng trả ra API | Response DTO công khai không có secrets |
-| Mất field khi đọc KV | Thông báo lỗi chỉ có mã/trường, không có payload |
-| Mapping JSON sai kiểu | Exception/cause không bị log nguyên vẹn ngoài chính sách |
-| Vault trả 403 hoặc token hết hạn | Log mã lỗi và trạng thái, không có token/header |
-| HTTP wire logging bật nhầm | Kiểm tra config hoặc test phát hiện body/header bị ghi |
-| Transit encrypt/decrypt | Không log Base64 plaintext, ciphertext, context |
-| PKI issue | Không log PEM private key hoặc phản hồi nguyên bản |
-| Metric/trace | Không có secret trong tag, MDC, baggage, span attributes |
-| CI assertion/snapshot thất bại | Không in secret thật; dùng fixture giả |
+| DTO containing `apiKey`, password | `toString()` exposes no values |
+| Newly added Lombok/`record` types | Generated `toString()` policy remains safe |
+| Jackson serializes API response objects | Public response DTOs contain no secrets |
+| Missing field during KV read | Error messages contain only codes/field names, no payloads |
+| JSON mapping type mismatch | Exceptions/causes are not logged raw outside policy |
+| Vault returns 403 or token expires | Logs error code and status without tokens/headers |
+| HTTP wire logging enabled accidentally | Config check or test catches logged bodies/headers |
+| Transit encrypt/decrypt | No Base64 plaintext, ciphertext, or context logged |
+| PKI issue | No PEM private key or raw issuance response logged |
+| Metrics/traces | No secrets in tags, MDC, baggage, or span attributes |
+| Failing CI assertions/snapshots | Never prints real secrets; uses dummy fixtures |
 
-## 12. Checklist review trước khi triển khai
+## 12. Pre-Deployment Review Checklist
 
-Khi review một thay đổi liên quan Spring Vault, hãy tự kiểm tra:
+When reviewing a Spring Vault change, verify:
 
-1. **Đường dữ liệu:** secret đi từ Vault tới DTO nào, service nào và logger/serializer nào có thể nhìn thấy?
-2. **DTO:** có `record.toString()`, Lombok `@Data`, getter public hoặc nested object chứa secrets không?
-3. **Thông báo lỗi:** có chuỗi ghép với `dto`, `response`, `value`, body JSON hoặc `ex.getMessage()` không?
-4. **Exception boundary:** lỗi 403, lỗi mạng, lỗi mapping và lỗi secret thiếu có được phân loại và trả thông điệp công khai an toàn?
-5. **HTTP client:** có interceptor/wire logger/debug config nào ghi header `X-Vault-Token` hay request/response body không?
-6. **Observability:** metric, trace, MDC, baggage, tag và request ID có được phân loại/giới hạn không?
-7. **PKI/Transit:** plaintext Base64, ciphertext, PEM private key và context có được bảo vệ ở mọi đoạn xử lý?
-8. **Kiểm thử:** có test với chuỗi sentinel giả để phát hiện rò rỉ qua `toString()`, JSON, exception và sink log chính?
-9. **Vận hành:** hệ thống thu thập log, thời hạn lưu, phân quyền truy cập và công cụ hỗ trợ có tuân theo chính sách secrets không?
-10. **Rotation:** khi secret đổi, hệ thống cập nhật client/cache và tiếp tục ghi log **trạng thái** thay vì giá trị credential chứ?
+1. **Data path:** which DTOs, services, loggers, and serializers can see the secret after it leaves Vault?
+2. **DTOs:** are there `record.toString()`, Lombok `@Data`, public getters, or nested objects exposing secrets?
+3. **Error messages:** is anything concatenated with `dto`, `response`, `value`, JSON bodies, or `ex.getMessage()`?
+4. **Exception boundaries:** are 403s, network errors, mapping errors, and missing secrets categorized with safe public messages?
+5. **HTTP client:** do any interceptors, wire loggers, or debug configs log `X-Vault-Token` or request/response bodies?
+6. **Observability:** are metrics, traces, MDC, baggage, tags, and request IDs vetted and bounded?
+7. **PKI/Transit:** are Base64 plaintext, ciphertext, PEM private keys, and contexts protected across every step?
+8. **Tests:** do tests with dummy sentinels verify no leaks through `toString()`, JSON, exceptions, and primary log sinks?
+9. **Operations:** do log collectors, retention periods, access controls, and support tools comply with secret policies?
+10. **Rotation:** when secrets rotate, do clients/caches update and continue logging **status** instead of credential values?
 
-Ưu tiên phòng ngừa ngay tại nguồn. Redaction/masking của collector là lớp bổ sung, không phải lý do để log toàn bộ DTO rồi hy vọng bộ lọc che được tất cả.
+Prevent leaks at the source first. Collector-side redaction or masking is a secondary safety net, not a justification to log entire DTOs and hope filters catch everything.
 
-## 13. Bài tập thực hành
+## 13. Practice Exercises
 
-### Bài tập 1 — Sửa logger làm lộ DTO
+### Exercise 1 — Fixing a Logger That Exposes a DTO
 
-Cho đoạn mã:
+Given:
 
 ```java
 VaultResponseSupport<GatewaySecretDto> response =
@@ -937,18 +937,18 @@ log.info("Vault response={}", response);
 log.debug("Secret data={}", response.getData());
 ```
 
-Hãy viết lại để:
+Rewrite this to:
 
-- Kiểm tra `response == null` trước khi đọc `getData()`.
-- Kiểm tra DTO hợp lệ mà không đưa giá trị trường vào exception.
-- Chỉ ghi loại thao tác, kết quả và thời lượng hoặc nhãn tài nguyên cố định.
-- Không ghi nguyên `response`, DTO, `Map` hoặc token.
+- Check `response == null` before calling `getData()`.
+- Validate the DTO without putting field values into exceptions.
+- Log only operation type, outcome, and duration or a fixed resource label.
+- Never log raw `response`, DTOs, `Map`s, or tokens.
 
-**Gợi ý:** Áp dụng `GatewaySecretLoader` và một event thuộc allowlist ở mục 6/9.
+**Hint:** Apply `GatewaySecretLoader` and an allowlisted event from Sections 6 and 9.
 
-### Bài tập 2 — Lombok và JSON
+### Exercise 2 — Lombok and JSON
 
-Một DTO có:
+Given the DTO:
 
 ```java
 @lombok.Data
@@ -959,11 +959,11 @@ public class CredentialsDto {
 }
 ```
 
-Hãy chỉ ra rủi ro của `@Data`, hai cách thiết kế lại `toString()`, và vì sao chỉ thêm `@ToString.Exclude` chưa đảm bảo serializer JSON không xuất password. Nếu class phải dùng để ghi credentials vào Vault, giải thích rủi ro khi áp dụng `@JsonProperty(access = WRITE_ONLY)` mà không kiểm thử chiều serialize.
+Identify the risks of `@Data`, two ways to redesign `toString()`, and why adding `@ToString.Exclude` alone does not stop a JSON serializer from outputting `password`. If the class must also write credentials into Vault, explain the risk of applying `@JsonProperty(access = WRITE_ONLY)` without testing serialization.
 
-### Bài tập 3 — Exception an toàn nhưng vẫn chẩn đoán được
+### Exercise 3 — Safe Yet Diagnosable Exceptions
 
-Một adapter đang dùng:
+An adapter currently does:
 
 ```java
 try {
@@ -975,11 +975,11 @@ try {
 }
 ```
 
-Đề xuất quy tắc thay thế có mã lỗi, phân loại lỗi truy cập/schema, không ghi raw response và không đẩy cause chưa được đánh giá ra HTTP. Trường hợp nào cần giữ thêm thông tin chẩn đoán ở một sink có phân quyền?
+Propose replacement rules with error codes, access/schema error classification, no raw response logging, and no unvetted cause exposed over HTTP. When should richer diagnostic info be sent to an access-controlled sink?
 
-### Bài tập 4 — Transit, PKI và observability
+### Exercise 4 — Transit, PKI, and Observability
 
-Một hệ thống có hai span:
+A system emits two spans:
 
 ```text
 span A: transit.decrypt
@@ -989,31 +989,31 @@ span B: pki.issue
   attribute private_key_pem = ...
 ```
 
-Tại sao cả hai thuộc tính đều không phù hợp? Thiết kế lại các thuộc tính span chỉ có loại thao tác, kết quả, latency và mã lỗi ổn định. Đề xuất test phát hiện sentinel giả xuất hiện trong span, log hoặc error body.
+Why are both attributes inappropriate? Redesign the span attributes to contain only operation type, outcome, latency, and a stable error code. Propose a test that detects a dummy sentinel appearing in spans, logs, or error bodies.
 
-### Bài tập 5 — Chính sách dữ liệu tối thiểu
+### Exercise 5 — Data Minimization Policy
 
-Chọn ba nhóm thông tin: `apiKey`, `metadata.version` KV v2 và `request_id`. Xác định nhóm nào có thể đi vào log thông thường, nhóm nào cần chính sách bổ sung và nhóm nào phải tránh. Giải thích vì sao version và request ID dù không phải credential cũng không được tự động coi là công khai tuyệt đối.
+Take three categories of info: `apiKey`, KV v2 `metadata.version`, and `request_id`. Decide which may enter standard logs, which require additional policy review, and which must be excluded. Explain why version and request ID—even though they are not credentials—must not automatically be treated as unconditionally public.
 
-## 14. Những điểm cần ghi nhớ
+## 14. Key Takeaways
 
-- **Đừng log DTO chứa secret**, dù đó là `GatewaySecretDto`, `VaultResponse`, `VaultResponseSupport<T>`, `Versioned<T>` hoặc `Map<String, Object>`.
-- SLF4J `{}`, `toString()` tự sinh của record và Lombok, JSON serialization, exception cause, HTTP wire logging, APM và metric labels đều có thể trở thành đường thoát dữ liệu.
-- Ghi đè `toString()` thành thông điệp redacted là một lớp bảo vệ cần thiết, nhưng **không** ngăn mọi serializer hay reflection truy cập trường bí mật.
-- Với Jackson, `WRITE_ONLY` có thể hỗ trợ DTO chỉ nhận dữ liệu, nhưng cũng có thể làm mất secret khi cùng DTO được dùng để **ghi**. Ưu tiên DTO inbound/outbound tách biệt và kiểm thử đúng mapper.
-- Thay vì tạo log từ DTO rồi mask, hãy **định nghĩa sự kiện log riêng** chỉ chứa các trường an toàn thuộc allowlist.
-- Exception công khai nên dùng mã lỗi ổn định; nguyên nhân nội bộ cần được phân loại và lưu có kiểm soát, không để payload/cause chưa đánh giá lan qua logger, framework hoặc HTTP response.
-- Base64 plaintext Transit không được phép log. PKI `private_key`, token Vault, dynamic credentials và lease/auth metadata cần được bảo vệ theo vai trò.
-- Bảo vệ secrets trong observability, CI và support workflow quan trọng không kém Vault policy và TLS; kiểm thử chống rò rỉ với **dữ liệu giả** trước khi triển khai.
+- **Never log secret-bearing DTOs**, whether `GatewaySecretDto`, `VaultResponse`, `VaultResponseSupport<T>`, `Versioned<T>`, or `Map<String, Object>`.
+- SLF4J `{}`, auto-generated `record`/Lombok `toString()`, JSON serialization, exception causes, HTTP wire logging, APM traces, and metric labels can all leak data.
+- Overriding `toString()` to a redacted string is a necessary defense, yet **does not** prevent serializers or reflection from reading secret fields.
+- In Jackson, `WRITE_ONLY` can help inbound-only DTOs, but causes secret loss if the same DTO is used for **writes**. Prefer separate inbound/outbound DTOs and test the actual mapper.
+- Rather than logging DTOs and masking afterward, **define dedicated log event types** containing only allowlisted safe fields.
+- Public exceptions should carry stable error codes; internal causes should be classified and stored under access controls without letting unvetted payloads or causes escape through loggers, frameworks, or HTTP responses.
+- Transit Base64 plaintext must never be logged. PKI `private_key`, Vault tokens, dynamic credentials, and lease/auth metadata must be protected according to their roles.
+- Protecting secrets in observability, CI, and support workflows is just as critical as Vault policies and TLS; test against leaks with **dummy data** before shipping.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Vault — Vault Operations](https://docs.spring.io/spring-vault/reference/vault/imperative-template.html): `VaultTemplate`, `VaultOperations` và phản hồi Vault.
-- [Spring Vault — Vault Secrets Engines](https://docs.spring.io/spring-vault/reference/vault/vault-secret-engines.html): KV, Transit, PKI và phương thức truy cập.
-- [Spring Vault — `VaultResponseSupport<T>` API](https://docs.spring.io/spring-vault/docs/current/api/org/springframework/vault/support/VaultResponseSupport.html): dữ liệu có kiểu trong phản hồi.
-- [Spring Vault — `Versioned<T>` API](https://docs.spring.io/spring-vault/docs/current/api/org/springframework/vault/support/Versioned.html): dữ liệu và metadata phiên bản KV v2.
-- [HashiCorp Vault — Audit Devices](https://developer.hashicorp.com/vault/docs/audit): audit logging của Vault và chính sách bảo vệ thông tin.
-- [HashiCorp Vault — Transit API](https://developer.hashicorp.com/vault/api-docs/secret/transit): `plaintext` Base64, ciphertext và context.
-- [HashiCorp Vault — PKI API](https://developer.hashicorp.com/vault/api-docs/secret/pki): các trường response khi cấp chứng chỉ.
-- [Jackson — `JsonProperty.Access`](https://fasterxml.github.io/jackson-annotations/javadoc/2.15/com/fasterxml/jackson/annotation/JsonProperty.Access.html): điều khiển deserialize/serialize theo hướng.
-- [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): phân loại nội dung log, tránh ghi dữ liệu nhạy cảm.
+- [Spring Vault — Vault Operations](https://docs.spring.io/spring-vault/reference/vault/imperative-template.html): `VaultTemplate`, `VaultOperations`, and Vault responses.
+- [Spring Vault — Vault Secrets Engines](https://docs.spring.io/spring-vault/reference/vault/vault-secret-engines.html): KV, Transit, PKI, and access APIs.
+- [Spring Vault — `VaultResponseSupport<T>` API](https://docs.spring.io/spring-vault/docs/current/api/org/springframework/vault/support/VaultResponseSupport.html): typed data in responses.
+- [Spring Vault — `Versioned<T>` API](https://docs.spring.io/spring-vault/docs/current/api/org/springframework/vault/support/Versioned.html): KV v2 versioned data and metadata.
+- [HashiCorp Vault — Audit Devices](https://developer.hashicorp.com/vault/docs/audit): Vault audit logging and information protection policies.
+- [HashiCorp Vault — Transit API](https://developer.hashicorp.com/vault/api-docs/secret/transit): Base64 `plaintext`, ciphertext, and context.
+- [HashiCorp Vault — PKI API](https://developer.hashicorp.com/vault/api-docs/secret/pki): response fields when issuing certificates.
+- [Jackson — `JsonProperty.Access`](https://fasterxml.github.io/jackson-annotations/javadoc/2.15/com/fasterxml/jackson/annotation/JsonProperty.Access.html): controlling deserialization/serialization direction.
+- [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): classifying log contents and avoiding sensitive data logging.

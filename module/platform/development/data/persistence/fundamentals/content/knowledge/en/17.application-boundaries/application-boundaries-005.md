@@ -1,207 +1,207 @@
-# Đơn vị công việc (unit of work) và theo dõi thay đổi
+# Unit of Work and Change Tracking
 
-Một yêu cầu đặt hàng có thể cần trừ tồn kho, chuyển trạng thái đơn và ghi lịch sử thao tác. Nếu từng repository ghi ngay và xác nhận dữ liệu riêng lẻ, lỗi ở bước cuối sẽ để lại trạng thái nghiệp vụ dở dang. Mặt khác, khi dùng JPA/Hibernate, lập trình viên có thể chỉ sửa thuộc tính của một đối tượng Java mà không gọi UPDATE trực tiếp, nhưng cơ sở dữ liệu vẫn nhận câu SQL khi giao dịch được đồng bộ.
+An order placement request may need to decrement inventory, transition order status, and record an audit log entry. If each repository writes immediately and commits independently, an error in the final step leaves the business state half-finished. On the other hand, when using JPA/Hibernate, a developer might merely modify a field on a Java object without calling `UPDATE` directly, yet the database still receives the SQL statement when the transaction synchronizes.
 
-Để lý giải hai vấn đề này, cần hiểu **đơn vị công việc (unit of work – UoW)** và **theo dõi thay đổi (change tracking/dirty checking)**. Đây là những khái niệm quan trọng trong chương **Ranh giới ứng dụng** thuộc module **DATA_PERSISTENCE_FUNDAMENTALS**: thiết kế tầng persistence cho Java, kết nối mô hình dữ liệu, lược đồ và truy vấn với giao dịch, tính cô lập, xử lý lỗi và hiệu năng. Bài tập trung vào nguyên lý chung và cách triển khai bằng **JPA/Hibernate, Spring** và **JDBC**; một vài chi tiết như thời điểm phát SQL và thứ tự thực thi thay đổi tùy nhà cung cấp ORM, flush mode và cấu hình.
+To explain both behaviors, we must understand the **unit of work (UoW)** and **change tracking (dirty checking)**. These are core concepts in the **Application Boundaries** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module: designing a Java persistence layer that connects data models, schemas, and queries with transactions, isolation, error handling, and performance. This lesson focuses on general principles and implementations using **JPA/Hibernate, Spring**, and **JDBC**; specific details such as exact SQL emission timing and execution order depend on the ORM provider, flush mode, and configuration.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích UoW xác định **tập thay đổi cần xử lý cùng nhau** và vai trò của nó trong một thao tác nghiệp vụ.
-- Phân biệt **UoW, persistence context, transaction và repository**; biết chúng liên quan nhưng không hoàn toàn đồng nghĩa.
-- Mô tả vòng đời entity **new/transient, managed, detached, removed** trong JPA.
-- Hiểu **dirty checking**, identity map, cách ORM phát hiện thay đổi và phát SQL tại **flush**.
-- Phân biệt **flush** với **commit**; dự đoán kết quả khi rollback hoặc khi flush phát hiện lỗi.
-- Đặt transaction boundary ở tầng ứng dụng phù hợp, giải quyết tranh chấp bằng optimistic locking hoặc cập nhật có điều kiện.
-- Nhận diện những lối đi vượt qua tracking như **bulk update**, native SQL, thao tác qua DataSource khác, hoặc serialize đối tượng detached.
+- Explain how a UoW defines **the set of changes to be processed together** and its role in a business operation.
+- Distinguish **UoW, persistence context, transaction, and repository**; recognize that they relate closely without being identical.
+- Describe the JPA entity lifecycle states: **new/transient, managed, detached, and removed**.
+- Understand **dirty checking**, the identity map, how an ORM detects changes, and how it emits SQL at **flush**.
+- Distinguish **flush** from **commit**; predict outcomes upon rollback or when flush detects an error.
+- Place transaction boundaries at the appropriate application layer and resolve contention via optimistic locking or conditional updates.
+- Recognize write paths that bypass tracking, such as **bulk updates**, native SQL, operations through another `DataSource`, or serializing detached objects.
 
-## 2. Unit of work là một đơn vị thay đổi có chủ đích
+## 2. A Unit of Work Is an Intentional Unit of Change
 
-**Unit of work** là mẫu tổ chức trong đó các thay đổi liên quan tới một công việc được **ghi nhận và phối hợp xử lý** trước khi đưa xuống nơi lưu trữ. Trong ORM, một UoW thường theo dõi đối tượng đã được nạp, đối tượng mới, đối tượng sửa và đối tượng sẽ bị xóa, rồi phát các câu SQL phù hợp khi đồng bộ.
+A **unit of work** is an organizational pattern in which changes belonging to a single task are **tracked and coordinated** before being sent to storage. In an ORM, a UoW typically tracks loaded objects, new objects, modified objects, and objects marked for deletion, then emits the corresponding SQL statements during synchronization.
 
-Hãy xét use case **xác nhận đơn hàng**:
+Consider the **confirm order** use case:
 
 ~~~text
-Người dùng xác nhận đơn
+User confirms order
           |
           v
 Application service: ConfirmOrder
           |
-          +-- Nạp order
-          +-- Kiểm tra trạng thái và quyền tenant
-          +-- Nạp inventory
-          +-- Kiểm tra còn hàng, trừ số lượng
-          +-- Đánh dấu order = CONFIRMED
-          +-- Ghi audit/outbox nếu nghiệp vụ yêu cầu
+          +-- Load order
+          +-- Verify status and tenant permission
+          +-- Load inventory
+          +-- Check stock availability, decrement quantity
+          +-- Mark order = CONFIRMED
+          +-- Write audit/outbox if business rules require
           |
           v
-Đồng bộ các thay đổi xuống database
+Synchronize changes to database
           |
           v
-COMMIT toàn bộ hoặc ROLLBACK toàn bộ
+COMMIT all or ROLLBACK all
 ~~~
 
-Đơn vị công việc ở đây là **một ý định nghiệp vụ**, không đơn giản là “một câu UPDATE” hay “một lời gọi repository”. Nếu xác nhận đơn thành công thì những thay đổi bắt buộc phải nhất quán; nếu một bước thất bại, transaction phải hoàn tác phần chưa commit.
+The unit of work here is **one business intent**, not simply "one `UPDATE` statement" or "one repository call." If order confirmation succeeds, the mandatory changes must be consistent; if any step fails, the transaction must undo all uncommitted work.
 
-UoW có hai mặt:
+A UoW has two aspects:
 
-1. **Mặt tổ chức trong ứng dụng:** quyết định thay đổi nào thuộc cùng use case, ai sở hữu các thực thể và khi nào có thể lưu.
-2. **Mặt đồng bộ với DB:** theo dõi và chuyển thay đổi thành INSERT/UPDATE/DELETE, phối hợp commit/rollback với cơ chế giao dịch.
+1. **Application organization aspect:** deciding which changes belong to the same use case, who owns the entities, and when persistence occurs.
+2. **DB synchronization aspect:** tracking and translating changes into `INSERT`/`UPDATE`/`DELETE`, coordinating commit/rollback with the transaction mechanism.
 
-Không phải mọi UoW đều có change tracker tự động. **JDBC thuần** vẫn có thể thực hiện một unit of work bằng cách điều phối một Connection và transaction, nhưng ứng dụng tự quyết định câu SQL cần chạy. Ngược lại, **JPA** có persistence context để theo dõi entity, song ứng dụng vẫn phải thiết kế ranh giới nghiệp vụ đúng.
+Not every UoW has an automatic change tracker. **Plain JDBC** can still implement a unit of work by coordinating a single `Connection` and transaction, with the application explicitly choosing the SQL to run. Conversely, **JPA** provides a persistence context to track entities, yet the application still must design proper business boundaries.
 
-## 3. Phân biệt các khái niệm dễ bị gộp chung
+## 3. Distinguishing Concepts Commonly Conflated
 
-| Khái niệm | Trách nhiệm chính | Không tự bảo đảm |
+| Concept | Primary Responsibility | What It Does Not Automatically Guarantee |
 | --- | --- | --- |
-| **Application service/use case** | Xác định một công việc nghiệp vụ và thứ tự các bước | Không tự tạo transaction nếu chưa cấu hình |
-| **Unit of work** | Gom, theo dõi, phối hợp các thay đổi của công việc | Không tự tạo bảo đảm ACID trên nhiều hệ thống độc lập |
-| **Persistence context (JPA)** | Quản lý các entity, danh tính và thay đổi cần đồng bộ | Không đồng nghĩa một transaction đang mở ở mọi mô hình scope |
-| **EntityManager** | API tương tác persistence context, nạp, persist, remove, flush | Không tự biết mọi quy tắc nghiệp vụ |
-| **Repository/DAO** | Đọc/ghi dữ liệu theo abstraction được chọn | Không nên tự ý quyết định commit của toàn use case |
-| **Database transaction** | Cung cấp ranh giới ACID theo hệ quản trị và mức cô lập | Không quản lý tác dụng phụ như email/API ngoài DB |
-| **Connection/DataSource** | Kênh truy cập và quản lý tài nguyên kết nối | Không tự gộp nhiều connection thành một transaction |
+| **Application service / use case** | Defines one business task and step sequence | Does not automatically create a transaction unless configured |
+| **Unit of work** | Collects, tracks, and coordinates a task's changes | Does not automatically create ACID across independent systems |
+| **Persistence context (JPA)** | Manages entities, identities, and changes to synchronize | Does not mean a transaction is open in every scope model |
+| **EntityManager** | API to interact with persistence context: find, persist, remove, flush | Does not know all business rules on its own |
+| **Repository / DAO** | Reads/writes data per chosen abstraction | Should not unilaterally commit the whole use case |
+| **Database transaction** | Provides ACID boundaries per DBMS and isolation level | Does not manage side effects like emails or external APIs |
+| **Connection / DataSource** | Access channel and connection resource management | Does not automatically combine multiple connections into one transaction |
 
-Trong cách tổ chức phổ biến với Spring và JPA, một lời gọi application service có **@Transactional** tạo ranh giới transaction; các repository sử dụng EntityManager tham gia cùng transaction. Persistence context thường gắn với transaction đó. Tuy nhiên, JPA còn cho phép các mô hình context khác như **extended persistence context**; vì vậy không thể định nghĩa “persistence context = transaction” trong mọi trường hợp.
+In the common Spring + JPA organization, an application service call annotated with **@Transactional** establishes a transaction boundary; repositories using `EntityManager` join that transaction. The persistence context is typically bound to that transaction. However, JPA also supports other context scopes such as **extended persistence contexts**; therefore, you cannot equate "persistence context = transaction" in every situation.
 
-## 4. Vòng đời entity và phạm vi được theo dõi
+## 4. Entity Lifecycle and What Is Tracked
 
-Entity trong JPA có những trạng thái chính:
+An entity in JPA moves through four main states:
 
-| Trạng thái | Đặc điểm | Thay đổi thuộc tính có tự đồng bộ? |
+| State | Characteristics | Are Property Changes Auto-Synced? |
 | --- | --- | --- |
-| **New/transient** | Object Java mới, chưa được persistence context quản lý | Chưa; cần persist hoặc cascade phù hợp |
-| **Managed** | Được persistence context hiện tại quản lý | Thường có: dirty checking sẽ phát hiện và đưa thay đổi xuống DB lúc flush |
-| **Detached** | Từng được quản lý nhưng hiện ở ngoài context đang xét | Không tự đồng bộ; cần nạp lại hoặc merge theo chủ đích |
-| **Removed** | Entity được đánh dấu xóa trong context | ORM sẽ phát DELETE theo quy tắc flush, có thể chưa chạy ngay |
+| **New / transient** | Fresh Java object, not yet managed by a persistence context | Not yet; requires `persist` or appropriate cascade |
+| **Managed** | Managed by the current persistence context | Usually yes: dirty checking detects and sends changes to the DB at flush |
+| **Detached** | Previously managed, now outside the context in question | Not auto-synced; must be reloaded or intentionally merged |
+| **Removed** | Entity marked for deletion within the context | ORM emits `DELETE` per flush rules, possibly not immediately |
 
-Ví dụ dưới đây minh họa một entity được nạp rồi sửa:
+The example below illustrates loading and then modifying an entity:
 
 ~~~java
 PurchaseOrder order = entityManager.find(PurchaseOrder.class, orderId);
-order.confirm();                  // Sửa object managed.
-// Không nhất thiết phải gọi entityManager.persist(order).
-// Khi flush, ORM có thể phát UPDATE cho trạng thái mới.
+order.confirm();                  // Mutates a managed object.
+// Calling entityManager.persist(order) is unnecessary.
+// On flush, the ORM can emit an UPDATE for the new state.
 ~~~
 
-Nếu object đã **detached**:
+If the object is **detached**:
 
 ~~~java
 PurchaseOrder detachedOrder = loadInOldPersistenceContext();
-// Context cũ đã kết thúc, object này hiện không được quản lý.
+// The old context has ended; this object is no longer managed.
 detachedOrder.confirm();
-// Thay đổi ở đây chưa chắc được lưu vào DB.
+// Changes here are not automatically saved to the DB.
 ~~~
 
-Tên method **loadInOldPersistenceContext** chỉ đại diện cách ứng dụng nạp dữ liệu trước đó. Ví dụ nhằm phân biệt trạng thái object; một đoạn mã hoàn chỉnh phải định nghĩa method và quản lý vòng đời EntityManager rõ ràng.
+The method name **loadInOldPersistenceContext** merely represents how the application loaded data earlier. The example contrasts object states; complete code must define the method and manage the `EntityManager` lifecycle explicitly.
 
-Hãy nhớ: **đã có ID của hàng không đồng nghĩa object đang managed**. Hai object Java có cùng primary key nhưng thuộc các context khác nhau không phải cùng một instance được quản lý.
+Remember: **having a row's ID does not mean the object is managed**. Two Java objects with the same primary key belonging to different contexts are not the same managed instance.
 
-## 5. Identity map: một bản thể managed cho một danh tính
+## 5. Identity Map: One Managed Instance per Identity
 
-Trong một persistence context, JPA duy trì nguyên tắc **một entity instance được quản lý cho một cặp loại entity và primary key**. Đây thường được gọi là **identity map** hoặc cache cấp một:
+Within a persistence context, JPA maintains the rule of **one managed entity instance per entity type and primary key pair**. This is commonly called the **identity map** or first-level cache:
 
 ~~~java
 PurchaseOrder first = entityManager.find(PurchaseOrder.class, 100L);
 PurchaseOrder again = entityManager.find(PurchaseOrder.class, 100L);
 
-boolean sameReference = first == again; // Thường là true trong cùng context.
+boolean sameReference = first == again; // Usually true within the same context.
 ~~~
 
-Điều này giúp UoW có một đối tượng đại diện nhất quán cho hàng đang theo dõi. Nếu hai phần của use case cùng sửa một entity managed, chúng đang tác động lên cùng instance.
+This gives the UoW a single consistent representative for each tracked row. If two parts of a use case both modify a managed entity, they operate on the exact same instance.
 
-Tuy nhiên:
+However:
 
-- Identity map **không phải cache toàn ứng dụng**; nó có phạm vi persistence context.
-- Identity map không tự cập nhật dữ liệu do một transaction khác vừa commit.
-- Truy vấn JPQL vẫn có thể gửi SQL dù một số entity đã được quản lý; identity map không có nghĩa mọi truy vấn đều được phục vụ từ RAM.
-- Một entity managed có thể chứa dữ liệu cũ theo snapshot/cách nạp trước đó. Khi cần, phải xem **refresh**, lock hoặc chiến lược đồng thời phù hợp, chứ không giả định một lần find luôn mới nhất.
+- The identity map is **not an application-wide cache**; its scope is the persistence context.
+- The identity map does not automatically refresh data just committed by another transaction.
+- JPQL queries can still send SQL even when some entities are already managed; the identity map does not mean every query is served from RAM.
+- A managed entity may hold stale data from an earlier snapshot/load. When freshness matters, consider **refresh**, locking, or a suitable concurrency strategy rather than assuming `find` is always up to date.
 
-## 6. Dirty checking hoạt động thế nào?
+## 6. How Does Dirty Checking Work?
 
-**Dirty checking** là cơ chế ORM phát hiện entity managed đã thay đổi so với trạng thái nó theo dõi. Trong Hibernate, quá trình này thường dựa trên snapshot trạng thái của entity, hoặc cơ chế tăng cường bytecode/chiến lược tracking khác tùy cấu hình.
+**Dirty checking** is the ORM mechanism that detects whether a managed entity has changed relative to the state it is tracking. In Hibernate, this typically relies on a state snapshot of the entity, or bytecode enhancement/other tracking strategies depending on configuration.
 
 ~~~text
-Nạp entity managed
+Load managed entity
     |
     +-- DB: status = NEW, total = 500
-    +-- Context ghi nhận trạng thái ban đầu
+    +-- Context records initial state
     |
-Code Java gọi order.confirm()
+Java code calls order.confirm()
     |
-    +-- Entity hiện tại: status = CONFIRMED, total = 500
+    +-- Current entity: status = CONFIRMED, total = 500
     |
 Flush
     |
-    +-- Kiểm tra thuộc tính cần đồng bộ
-    +-- Xếp lệnh UPDATE thích hợp
-    +-- Gửi SQL tới DB
+    +-- Check attributes needing synchronization
+    +-- Queue appropriate UPDATE statement
+    +-- Send SQL to DB
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 @Transactional
 public void confirmOrder(long id) {
     PurchaseOrder order = entityManager.find(PurchaseOrder.class, id);
     if (order == null) {
-        throw new IllegalArgumentException("Đơn không tồn tại");
+        throw new IllegalArgumentException("Order does not exist");
     }
     order.confirm();
-    // Không có lệnh update() thủ công ở đây.
+    // No manual update() call here.
 }
 ~~~
 
-Khi transaction manager hoàn tất method và tiến tới commit, persistence context thường được flush; thay đổi hợp lệ được đồng bộ xuống DB. Việc **không thấy câu UPDATE ngay tại dòng order.confirm() là bình thường**.
+When the transaction manager finishes the method and proceeds to commit, the persistence context is normally flushed and valid changes are synchronized to the DB. **Not seeing an `UPDATE` statement immediately at the `order.confirm()` line is normal.**
 
-Ba giới hạn cần nhớ:
+Three limits to remember:
 
-1. Dirty checking áp dụng cho **entity managed** và thuộc tính/quan hệ mà provider có thể theo dõi; nó không tự theo dõi mọi object Java tùy ý.
-2. Đổi dữ liệu trong một collection, quan hệ hoặc embeddable phải phù hợp quy tắc mapping/cascade/ownership. Đừng suy từ việc danh sách Java đã đổi rằng foreign key hay bảng liên kết chắc chắn đổi theo.
-3. ORM có quyền tối ưu việc phát SQL. Một giá trị được gán lại bằng chính giá trị cũ có thể không tạo UPDATE; số và thứ tự SQL cụ thể phụ thuộc provider, mapping và flush mode.
+1. Dirty checking applies to **managed entities** and attributes/associations trackable by the provider; it does not track arbitrary Java objects.
+2. Mutating a collection, association, or embeddable must obey mapping/cascade/ownership rules. Do not infer from modifying a Java list that a foreign key or join table will automatically update.
+3. The ORM may optimize SQL emission. Re-assigning the same old value might emit no `UPDATE`; exact SQL count and ordering depend on the provider, mappings, and flush mode.
 
-## 7. Persist, remove, flush và commit không có cùng ý nghĩa
+## 7. Persist, Remove, Flush, and Commit Do Not Mean the Same Thing
 
-| Thao tác | Ý nghĩa trong JPA | Có đồng nghĩa commit? |
+| Operation | Meaning in JPA | Equivalent to Commit? |
 | --- | --- | --- |
-| **persist(entity)** | Đưa entity mới vào trạng thái managed, lên lịch chèn khi cần | Không |
-| **find(...)** | Nạp entity theo ID, thường trả về managed entity nếu tồn tại | Không |
-| **remove(entity)** | Đánh dấu entity managed để xóa khi đồng bộ | Không |
-| **flush()** | Đồng bộ các thay đổi đang chờ của context xuống DB trong transaction | **Không** |
-| **clear()** | Tách toàn bộ entity khỏi context hiện tại | Không; cũng không phải rollback |
-| **detach(entity)** | Tách một entity khỏi context | Không |
-| **merge(detached)** | Sao chép trạng thái vào managed instance và trả instance đó | Không |
-| **transaction commit** | Xác nhận transaction DB theo cơ chế quản lý đang dùng | Có: ranh giới xác nhận DB |
-| **transaction rollback** | Hủy tác động SQL chưa commit của transaction | Không tự phục hồi mọi object Java trong RAM về trạng thái cũ |
+| **persist(entity)** | Makes a new entity managed, scheduling insert as needed | No |
+| **find(...)** | Loads entity by ID, usually returning a managed entity if present | No |
+| **remove(entity)** | Marks a managed entity for deletion upon sync | No |
+| **flush()** | Synchronizes pending context changes to the DB inside the transaction | **No** |
+| **clear()** | Detaches all entities from the current context | No; also not a rollback |
+| **detach(entity)** | Detaches one entity from the context | No |
+| **merge(detached)** | Copies state into a managed instance and returns that instance | No |
+| **transaction commit** | Commits the DB transaction per the active management mechanism | Yes: DB confirmation boundary |
+| **transaction rollback** | Reverts uncommitted SQL effects of the transaction | Does not revert in-memory Java objects back to old values |
 
-### 7.1. Flush là đồng bộ câu SQL, không phải xác nhận bền vững
+### 7.1. Flush Is SQL Synchronization, Not Durable Confirmation
 
 ~~~text
 BEGIN
-    order.confirm()       (đổi object managed)
-    entityManager.flush() (DB có thể nhận UPDATE)
-    ... lỗi nghiệp vụ ...
-ROLLBACK                 (UPDATE chưa commit bị hủy)
+    order.confirm()       (mutates managed object)
+    entityManager.flush() (DB may receive UPDATE)
+    ... business error ...
+ROLLBACK                 (uncommitted UPDATE is undone)
 ~~~
 
-**Flush thành công không có nghĩa dữ liệu đã commit.** Các transaction khác còn tuân theo mức cô lập và có thể chưa nhìn thấy thay đổi. Sau rollback, DB hủy kết quả chưa commit, nhưng object Java đang giữ có thể vẫn chứa trạng thái vừa sửa; không tiếp tục dùng object đó như bằng chứng DB đã xác nhận.
+**A successful flush does not mean data is committed.** Other transactions still obey isolation levels and may not yet see the changes. After rollback, the DB discards uncommitted results, yet any Java object reference you still hold may retain the mutated state; do not keep using that object as proof the DB confirmed the change.
 
-### 7.2. Khi nào ORM tự flush?
+### 7.2. When Does an ORM Auto-Flush?
 
-Ở flush mode **AUTO** thông dụng, ORM có thể flush trước khi commit và trong những tình huống cần bảo đảm truy vấn thấy kết quả phù hợp của các thay đổi đang chờ. Chi tiết phụ thuộc loại truy vấn, provider và cách mapping; đừng mặc định **mỗi SELECT đều flush** hoặc **không SELECT nào flush**.
+In the common **AUTO** flush mode, the ORM may flush before commit and when needed so queries observe pending changes consistently. Details depend on query type, provider, and mapping; do not assume **every `SELECT` flushes** or **no `SELECT` flushes**.
 
-Với JPA **FlushModeType.COMMIT**, việc đồng bộ thường được trì hoãn nhiều hơn, nhưng tác động chính xác đến kết quả query trước commit được quy định có giới hạn. Hibernate còn có những flush mode riêng. Nếu bài toán cần một ranh giới SQL rõ ràng, dùng **flush()** có chủ đích rồi kiểm tra lỗi, không dựa vào suy đoán.
+With JPA **FlushModeType.COMMIT**, synchronization is typically deferred further, though exact effects on pre-commit query results are specification-bounded. Hibernate also offers provider-specific flush modes. If a problem needs an explicit SQL boundary, call **flush()** intentionally and inspect errors rather than guessing.
 
-Một số chiến lược tạo ID, ví dụ dùng cột **IDENTITY**, có thể làm ORM cần INSERT sớm để lấy khóa, ngay trước lúc bạn nghĩ tới flush. Vì vậy, **persist không cam kết luôn trì hoãn SQL cho tới cuối method**.
+Certain ID generation strategies, such as **IDENTITY** columns, can force the ORM to `INSERT` early to obtain the generated key—well before you expect flush. Thus, **persist does not guarantee delaying SQL until the end of the method**.
 
-## 8. Ví dụ thực tế: xác nhận đơn hàng bằng một UoW
+## 8. Practical Example: Confirming an Order in One UoW
 
-Giả sử một tenant có đơn hàng ở trạng thái NEW và một dòng tồn kho cho sản phẩm. Xác nhận đơn cần kiểm tra quyền tenant, giảm tồn kho, đổi trạng thái đơn, và lưu một sự kiện nghiệp vụ để phát sau khi commit.
+Suppose a tenant has an order in `NEW` status and an inventory row for a product. Confirming the order must verify tenant ownership, decrement inventory, change order status, and save a business event to publish after commit.
 
-### 8.1. Các entity tối giản
+### 8.1. Minimal Entities
 
-Ví dụ dùng Jakarta Persistence và Java hiện đại. Các class rút gọn để minh họa UoW, chưa thể hiện đầy đủ constructor, getter và mapping cho mọi domain:
+This example uses Jakarta Persistence and modern Java. Classes are abbreviated to illustrate UoW, omitting full constructors, getters, and mappings for every domain:
 
 ~~~java
 import jakarta.persistence.Column;
@@ -244,7 +244,7 @@ class PurchaseOrder {
 
     public void confirm() {
         if (status != OrderStatus.NEW) {
-            throw new IllegalStateException("Chỉ xác nhận đơn NEW");
+            throw new IllegalStateException("Only NEW orders can be confirmed");
         }
         status = OrderStatus.CONFIRMED;
     }
@@ -262,7 +262,7 @@ import jakarta.persistence.Version;
 @Table(name = "inventory_stock")
 class InventoryStock {
     @Id
-    private Long productId; // Ví dụ: productId là định danh toàn cục.
+    private Long productId; // Example: productId is a global identifier.
 
     @Column(name = "tenant_id", nullable = false)
     private long tenantId;
@@ -279,16 +279,16 @@ class InventoryStock {
 
     public void decrease(long quantity) {
         if (quantity <= 0 || available < quantity) {
-            throw new IllegalStateException("Không đủ tồn kho");
+            throw new IllegalStateException("Insufficient stock");
         }
         available -= quantity;
     }
 }
 ~~~
 
-**Lưu ý mô hình:** ví dụ dùng **productId toàn cục** để làm primary key của InventoryStock. Nếu mỗi tenant có thể có cùng productId, hãy dùng khóa ghép (**tenant_id**, **product_id**) hoặc ID riêng và unique constraint phù hợp. Thuộc tính tenantId không thể thay thế xác thực và kiểm soát quyền truy cập.
+**Modeling note:** this example uses a **global `productId`** as the primary key of `InventoryStock`. If different tenants can share the same `productId`, use a composite key (**tenant_id**, **product_id**) or a surrogate ID with an appropriate unique constraint. A `tenantId` attribute cannot replace authentication and access control.
 
-### 8.2. Application service định nghĩa ranh giới
+### 8.2. Application Service Defining the Boundary
 
 ~~~java
 import jakarta.persistence.EntityManager;
@@ -306,39 +306,39 @@ public class ConfirmOrderService {
         PurchaseOrder order =
                 entityManager.find(PurchaseOrder.class, orderId);
         if (order == null || order.tenantId() != tenantId) {
-            throw new IllegalArgumentException("Không tìm thấy đơn hợp lệ");
+            throw new IllegalArgumentException("Valid order not found");
         }
 
         InventoryStock stock =
                 entityManager.find(InventoryStock.class, order.productId());
         if (stock == null || stock.tenantId() != tenantId) {
-            throw new IllegalStateException("Không tìm thấy tồn kho");
+            throw new IllegalStateException("Inventory not found");
         }
 
         stock.decrease(order.quantity());
         order.confirm();
 
-        // Cả stock và order đang là managed entities.
-        // Dirty checking sẽ đồng bộ thay đổi của cả hai.
-        // Ghi audit/outbox qua cùng EntityManager khi nghiệp vụ yêu cầu.
+        // Both stock and order are managed entities.
+        // Dirty checking will synchronize changes for both.
+        // Write audit/outbox via the same EntityManager when business rules require.
     }
 }
 ~~~
 
-Luồng ở trên có một điểm điều phối **@Transactional** rõ ràng: cùng EntityManager/persistence context, cùng transaction, cùng đơn vị nghiệp vụ. Lập trình viên sửa object, còn JPA/Hibernate theo dõi và phát UPDATE cho **stock.available** và **order.status** lúc flush.
+The flow above has a clear **@Transactional** coordination point: same `EntityManager`/persistence context, same transaction, same business unit. The developer mutates objects, while JPA/Hibernate tracks and emits `UPDATE`s for **stock.available** and **order.status** at flush.
 
-Những điểm cần lưu ý để đưa ví dụ thành ứng dụng thực tế:
+Points to address when taking this example into a real application:
 
-- Cần kiểm tra **tenantId** dựa trên danh tính đã xác thực, không tin ID do client tự chọn.
-- **@Version** trên cả hai entity giúp phát hiện một số cập nhật tranh chấp. Hai transaction cùng đọc tồn kho rồi cùng trừ có thể khiến một transaction bị lỗi optimistic locking; ứng dụng cần rollback và xử lý hoặc retry toàn bộ use case theo chính sách.
-- Ví dụ chưa lưu idempotency key, kết quả đơn hàng và outbox; đó là những yêu cầu bổ sung nếu endpoint được tự động retry hoặc phát sự kiện.
-- Nếu phải chống việc đơn được xác nhận hai lần, kiểm tra **status == NEW** kết hợp version/ràng buộc giao dịch là cần thiết. Không mặc định request lặp là thao tác mới hợp lệ.
-- Dù business method không gọi commit(), transaction manager vẫn có thể thất bại lúc flush/commit **sau khi method body kết thúc**; người gọi cần xử lý exception tại ranh giới transaction.
+- Verify **tenantId** from an authenticated identity rather than trusting a client-supplied ID.
+- **@Version** on both entities detects certain concurrent updates. Two transactions reading stock and both decrementing can trigger an optimistic locking error for one of them; the application must roll back and handle or retry the entire use case per policy.
+- This example omits storing an idempotency key, order outcome, and outbox; those are additional requirements if the endpoint is auto-retried or emits events.
+- To prevent an order from being confirmed twice, checking **status == NEW** combined with version/transactional constraints is necessary. Never assume duplicate requests are valid new operations.
+- Even though the business method does not call `commit()`, the transaction manager can still fail at flush/commit **after the method body returns**; callers must handle exceptions at the transaction boundary.
 
-### 8.3. Đường đi các thay đổi trong UoW
+### 8.3. Path of Changes Inside the UoW
 
 ~~~text
-@Transactional bắt đầu
+@Transactional starts
       |
 EntityManager.find(order)    -> managed order
 EntityManager.find(stock)    -> managed stock
@@ -346,22 +346,22 @@ EntityManager.find(stock)    -> managed stock
 stock.decrease(qty)          -> stock dirty
 order.confirm()              -> order dirty
       |
-flush (tự động hoặc chủ động)
+flush (automatic or explicit)
       |
 UPDATE inventory_stock ... WHERE id = ? AND version = ?
 UPDATE purchase_orders ... WHERE id = ? AND version = ?
       |
-Nếu không xung đột/lỗi -> COMMIT
-Nếu lỗi/rollback-only  -> ROLLBACK
+If no conflict/error -> COMMIT
+If error/rollback-only -> ROLLBACK
 ~~~
 
-SQL là sơ đồ ý tưởng, không cam kết thứ tự hai UPDATE, danh sách cột hay cú pháp đúng của từng dialect Hibernate. Nếu cần đảm bảo **thứ tự khóa** để giảm deadlock, hãy thiết kế cụ thể ở tầng truy cập dữ liệu thay vì mặc định ORM phát SQL theo thứ tự gọi setter.
+This SQL is a conceptual sketch and does not promise the order of the two `UPDATE`s, exact column lists, or specific Hibernate dialect syntax. If **lock ordering** must be guaranteed to reduce deadlocks, design it explicitly in the data access layer rather than assuming the ORM emits SQL in setter-call order.
 
-## 9. Change tracking và optimistic locking giải quyết hai vấn đề khác nhau
+## 9. Change Tracking and Optimistic Locking Solve Different Problems
 
-**Dirty checking** trả lời: “entity managed nào đã thay đổi để cần đồng bộ?”. **Optimistic locking** trả lời: “trạng thái mà transaction dựa vào đã bị transaction khác thay đổi theo cơ chế version chưa?”.
+**Dirty checking** answers: "Which managed entities changed and need synchronization?" **Optimistic locking** answers: "Has the state this transaction relied upon already been modified by another transaction according to the version mechanism?"
 
-Với **@Version**, Hibernate/JPA thường phát UPDATE tương đương:
+With **@Version**, Hibernate/JPA typically emits an `UPDATE` equivalent to:
 
 ~~~sql
 UPDATE inventory_stock
@@ -371,25 +371,25 @@ WHERE product_id = :productId
   AND version = :oldVersion;
 ~~~
 
-Nếu câu UPDATE có **0 hàng** vì version đã thay đổi, provider phát hiện xung đột optimistic locking và transaction cần rollback. Lỗi có thể xuất hiện lúc **flush hoặc commit**, không nhất thiết ngay khi gọi **stock.decrease()**.
+If the `UPDATE` affects **0 rows** because the version changed, the provider detects an optimistic locking conflict and the transaction must roll back. The failure may surface at **flush or commit**, not necessarily when `stock.decrease()` is called.
 
-Ví dụ hai transaction:
+Two-transaction example:
 
 ~~~text
-Ban đầu: stock.available = 1, version = 3
+Initial: stock.available = 1, version = 3
 
-T1 đọc available=1, version=3
-T2 đọc available=1, version=3
+T1 reads available=1, version=3
+T2 reads available=1, version=3
 
-T1 giảm xuống 0, UPDATE ... WHERE version=3 --> thành công
-T1 COMMIT, version thành 4
+T1 decrements to 0, UPDATE ... WHERE version=3 --> succeeds
+T1 COMMITS, version becomes 4
 
-T2 giảm xuống 0 trong object của mình
-T2 UPDATE ... WHERE version=3 --> 0 hàng, optimistic conflict
-T2 ROLLBACK
+T2 decrements to 0 in its own object
+T2 UPDATE ... WHERE version=3 --> 0 rows, optimistic conflict
+T2 ROLLS BACK
 ~~~
 
-Nếu không có kiểm soát phiên bản hoặc cách khóa tương đương, hai lần read–modify–write trên cùng hàng có thể ghi đè kết quả của nhau ở một số mức cô lập/đường truy cập. Với thao tác giảm tồn kho đơn giản, lựa chọn khác là câu **UPDATE có điều kiện** ở DB:
+Without version control or equivalent locking, two read–modify–write flows on the same row can overwrite each other under several isolation levels/access paths. For a simple stock decrement, another option is a **conditional `UPDATE`** in the DB:
 
 ~~~sql
 UPDATE inventory_stock
@@ -399,44 +399,44 @@ WHERE product_id = :productId
   AND available >= :quantity;
 ~~~
 
-Kiểm tra **số hàng cập nhật** rồi thực hiện phần còn lại trong cùng transaction. Lựa chọn giữa ORM dirty checking + version và SQL atomic update tùy nhu cầu: mô hình domain, mức tranh chấp, số hàng, việc cần kiểm tra điều kiện và cách ứng dụng quản lý version. **Nếu pha trộn bulk SQL với entity managed, phải xử lý đồng bộ trạng thái context** như phần sau.
+Check the **updated row count** and continue within the same transaction. Choosing between ORM dirty checking + version vs. atomic SQL update depends on needs: domain model, contention level, row count, precondition checks, and how the application manages versions. **If mixing bulk SQL with managed entities, you must handle context state synchronization**, as covered next.
 
-## 10. Detached entity và rủi ro của merge
+## 10. Detached Entities and the Risks of Merge
 
-Một object entity được đưa từ repository qua nhiều lớp, lưu trong session web hoặc serialize thành JSON có thể trở thành **detached** sau khi persistence context kết thúc. Thay đổi detached object không được UoW hiện tại tự theo dõi.
+An entity object passed from a repository through multiple layers, stored in a web session, or serialized to JSON can become **detached** after the persistence context ends. Changes to a detached object are not automatically tracked by the current UoW.
 
-JPA có **merge**:
+JPA provides **merge**:
 
 ~~~java
 PurchaseOrder managedCopy = entityManager.merge(detachedOrder);
-// Giá trị từ detachedOrder được sao chép vào managedCopy theo quy tắc JPA.
-// detachedOrder vẫn detached; merge không biến nó thành cùng instance managed.
+// Values from detachedOrder are copied into managedCopy per JPA rules.
+// detachedOrder remains detached; merge does not turn it into the managed instance.
 ~~~
 
-Lạm dụng merge có rủi ro:
+Overusing `merge` carries risks:
 
-- Một object detached chứa **dữ liệu cũ** có thể ghi đè giá trị mới hơn nếu không có version/ràng buộc đồng thời phù hợp.
-- Payload HTTP thường chỉ mang một số trường. Chuyển thẳng nó thành entity rồi merge có thể khiến giá trị **null/mặc định** vô tình đè lên dữ liệu đang có.
-- Merge có thể kéo theo cascade đến các quan hệ được mapping, dẫn tới SQL ngoài dự định.
+- A detached object holding **stale data** can overwrite newer values without proper version/concurrency checks.
+- HTTP payloads often carry only a subset of fields. Turning one directly into an entity and calling `merge` can let **null/default** values accidentally overwrite existing data.
+- `merge` can cascade across mapped associations, causing unintended SQL.
 
-Cách tiếp cận rõ ràng hơn cho use case sửa hồ sơ:
+A clearer approach for a profile-edit use case:
 
 ~~~java
 @Transactional
 public void rename(long id, String newName) {
     Customer customer = entityManager.find(Customer.class, id);
     if (customer == null) {
-        throw new IllegalArgumentException("Không tìm thấy khách hàng");
+        throw new IllegalArgumentException("Customer not found");
     }
-    customer.rename(newName); // Chỉ đổi trường được nghiệp vụ cho phép.
+    customer.rename(newName); // Changes only the field allowed by business rules.
 }
 ~~~
 
-**Customer** ở đây là một entity giả định của ứng dụng. Tư tưởng là **nạp managed entity rồi gọi hành vi domain có kiểm tra**, không trộn DTO thiếu trường với toàn bộ trạng thái persistence.
+**Customer** here is a hypothetical application entity. The idea is to **load the managed entity and invoke checked domain behavior**, rather than mixing an incomplete DTO with full persistence state.
 
-## 11. Bulk update/native SQL có thể đi ngoài change tracker
+## 11. Bulk Updates / Native SQL Can Bypass the Change Tracker
 
-Khi chạy JPQL bulk UPDATE/DELETE hoặc native SQL trực tiếp, các thay đổi có thể xảy ra trong DB **mà không cập nhật ngay các entity đã managed trong persistence context**:
+When executing JPQL bulk `UPDATE`/`DELETE` or native SQL directly, changes can happen in the DB **without immediately updating managed entities already in the persistence context**:
 
 ~~~java
 PurchaseOrder order = entityManager.find(PurchaseOrder.class, orderId);
@@ -448,32 +448,32 @@ entityManager.createQuery(
 .setParameter("id", orderId)
 .executeUpdate();
 
-// order trong context có thể vẫn giữ status cũ.
+// order in the context may still hold the old status.
 ~~~
 
-Đó là điểm khác biệt quan trọng:
+That is a critical distinction:
 
-| Đường ghi | Theo dõi dirty checking? | Lưu ý |
+| Write Path | Tracked by Dirty Checking? | Notes |
 | --- | --- | --- |
-| Đổi thuộc tính entity managed | Có theo cơ chế ORM | SQL có thể chờ đến flush |
-| **entityManager.persist/remove** | Quản lý entity mới/xóa | Cascade và thứ tự flush cần kiểm tra |
-| JPQL bulk UPDATE/DELETE | Bỏ qua cơ chế cập nhật từng entity managed thông thường | Context có thể stale; xử lý flush/clear/refresh |
-| Native SQL/JdbcTemplate cùng DB | DB được cập nhật trực tiếp | Context JPA có thể không biết thay đổi |
-| Ghi từ ứng dụng hoặc service khác | Ngoài context hiện tại | Dùng version, reload, cache invalidation hoặc isolation phù hợp |
+| Mutating properties of a managed entity | Yes per ORM mechanism | SQL may wait until flush |
+| **entityManager.persist/remove** | Manages new/removed entities | Check cascades and flush order |
+| JPQL bulk `UPDATE`/`DELETE` | Bypasses usual per-managed-entity updates | Context can go stale; handle flush/clear/refresh |
+| Native SQL/`JdbcTemplate` on same DB | Updates DB directly | JPA context may be unaware of changes |
+| Writes from another app or service | Outside current context | Use versions, reload, cache invalidation, or suitable isolation |
 
-Trước bulk SQL, cần quyết định có phải **flush** những thay đổi đang chờ không; sau bulk SQL, có thể cần **clear() hoặc refresh()** để tránh dùng dữ liệu stale. Nhưng **clear() tách mọi entity khỏi context**, có nguy cơ làm mất những thay đổi managed **chưa flush**. Không gọi clear một cách vô điều kiện mà không hiểu hệ quả.
+Before bulk SQL, decide whether pending changes must be **flushed**; after bulk SQL, you may need **clear() or refresh()** to avoid using stale data. Yet **clear() detaches every entity from the context**, risking loss of **unflushed** managed changes. Never call `clear()` unconditionally without understanding its effects.
 
-Một số đường bulk update còn không tự tăng trường **@Version** theo cách cập nhật managed entity thường làm. Nếu phải duy trì optimistic locking với các đường ghi khác, cần thiết kế cập nhật version, truy vấn và cơ chế đồng bộ một cách nhất quán.
+Some bulk update paths also do not auto-increment **@Version** the way standard managed entity updates do. If optimistic locking must hold across other write paths, design version updates, queries, and synchronization consistently.
 
-## 12. Transaction boundary nên nằm ở đâu trong kiến trúc Java?
+## 12. Where Should the Transaction Boundary Live in a Java Architecture?
 
-Một mô hình dễ bảo trì:
+A maintainable structure:
 
 ~~~text
 HTTP Controller
       |
       v
-Application Service / Use Case  <-- quyết định transaction boundary
+Application Service / Use Case  <-- decides transaction boundary
       |
       +-- Repository A
       +-- Repository B
@@ -483,36 +483,36 @@ Application Service / Use Case  <-- quyết định transaction boundary
 Database transaction
 ~~~
 
-**Controller** nhận và xác thực request ở mức giao thức; **application service** kiểm tra điều kiện và điều phối công việc; **repository** tập trung truy cập dữ liệu. Với use case nhiều thay đổi bắt buộc commit cùng nhau, transaction thường đặt ở **service**.
+The **Controller** receives and validates requests at the protocol level; the **application service** checks preconditions and orchestrates work; the **repository** focuses on data access. For use cases where multiple changes must commit together, the transaction usually belongs on the **service**.
 
-Không nên để từng repository method tự mở và commit giao dịch riêng nếu các kết quả phải nguyên tử với nhau:
+Do not let individual repository methods open and commit separate transactions when results must be atomic together:
 
 ~~~text
-Sai về ranh giới:
+Wrong boundary:
   orderRepository.save(order)   --> COMMIT #1
   stockRepository.save(stock)   --> COMMIT #2
-  auditRepository.save(audit)   --> lỗi
+  auditRepository.save(audit)   --> error
 
-Đúng về ý tưởng:
+Right concept:
   BEGIN UoW/transaction
-    cập nhật order, stock, audit
-  COMMIT nếu mọi bước đạt, ngược lại ROLLBACK
+    update order, stock, audit
+  COMMIT if all steps succeed, otherwise ROLLBACK
 ~~~
 
-Đặt UoW quá rộng cũng có hại. Không giữ transaction mở trong lúc chờ người dùng nhập thông tin, thực thi CPU lâu hoặc gọi API ngoài chậm. Giữ transaction **ngắn, có chủ đích, đủ rộng để giữ đúng bất biến nghiệp vụ**.
+Making the UoW too wide is harmful as well. Never hold a transaction open while waiting on user input, long CPU work, or slow external API calls. Keep transactions **short, intentional, and wide enough to uphold business invariants**.
 
-## 13. Spring @Transactional và propagation
+## 13. Spring `@Transactional` and Propagation
 
-Spring thường dùng transaction interceptor để xác lập phạm vi giao dịch. Một số quy tắc quan trọng:
+Spring typically uses a transaction interceptor to establish transaction scope. Important rules:
 
-- Propagation mặc định **REQUIRED**: tham gia transaction hiện có, hoặc bắt đầu transaction mới nếu chưa có.
-- **REQUIRES_NEW** tạo transaction độc lập. Nếu audit dùng REQUIRES_NEW và commit trước khi transaction đặt hàng rollback, audit có thể tồn tại dù đơn không thành công. Đó có thể là hành vi mong muốn cho nhật ký kỹ thuật, nhưng không bảo đảm atomicity với đơn.
-- **NESTED** có thể dựa trên savepoint khi transaction manager/driver hỗ trợ; nó không giống một transaction độc lập.
-- Trong chế độ proxy phổ biến, một method gọi **this.someTransactionalMethod()** trong cùng bean thường bỏ qua transaction interceptor của lời gọi nội bộ.
-- Theo mặc định phổ biến, Spring rollback với **RuntimeException**/**Error**; checked exception có thể cần **rollbackFor** hoặc cấu hình rollback rule khác.
-- **@Transactional(readOnly = true)** là một gợi ý/hành vi tối ưu tùy provider và transaction manager; không phải cơ chế ủy quyền hoặc lời cam kết mọi lệnh ghi đều bất khả thi.
+- Default propagation **REQUIRED**: joins an existing transaction or starts a new one if none exists.
+- **REQUIRES_NEW** starts an independent transaction. If audit uses `REQUIRES_NEW` and commits before the order transaction rolls back, the audit record may persist even though the order failed. That can be desirable for technical logs, but does not preserve atomicity with the order.
+- **NESTED** can use savepoints when supported by the transaction manager/driver; it is not the same as an independent transaction.
+- In common proxy mode, a method calling **this.someTransactionalMethod()** within the same bean typically bypasses the transaction interceptor for the internal call.
+- By common default, Spring rolls back on **RuntimeException**/**Error**; checked exceptions may require **rollbackFor** or different rollback configuration.
+- **@Transactional(readOnly = true)** is an optimization hint/behavior depending on provider and transaction manager; it is neither an authorization mechanism nor a guarantee that every write is impossible.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Service
@@ -536,17 +536,17 @@ public class OrderApplicationService {
 }
 ~~~
 
-Ví dụ giả định **orders.findRequired** trả managed entity và **inventory.reserve** tham gia cùng transaction; cũng cần kiểm tra tenant, phiên bản và điều kiện nghiệp vụ ở triển khai thực tế. Khi dùng repository Spring Data JPA, method **save** có thể cần cho entity mới hoặc detached, nhưng **không phải cứ sửa managed entity là bắt buộc gọi save**.
+This example assumes **orders.findRequired** returns a managed entity and **inventory.reserve** joins the same transaction; real implementations must also check tenant, version, and business conditions. When using Spring Data JPA repositories, **save** can be needed for new or detached entities, though **mutating a managed entity does not always require calling `save`**.
 
-### Khi dùng nhiều database hoặc tài nguyên
+### When Using Multiple Databases or Resources
 
-Một transaction manager cho database A không tự tạo giao dịch nguyên tử trên database B, broker, object storage hoặc HTTP API. Nếu thao tác cần cùng lúc ghi DB và phát sự kiện, có thể dùng **transactional outbox** để ghi ý định phát trong cùng transaction DB, sau đó phát bất đồng bộ. Consumer cần idempotency vì sự kiện có thể lặp.
+A transaction manager for database A does not create atomic transactions across database B, a message broker, object storage, or HTTP APIs. If an operation must simultaneously write to the DB and publish an event, use a **transactional outbox** to persist the publish intent in the same DB transaction, then publish asynchronously. Consumers need idempotency because events may be delivered more than once.
 
-Với nhiều DataSource, cần xác nhận repository thực sự tham gia đúng manager. “Cùng có @Transactional” không có nghĩa mọi connection tới các database độc lập cùng được commit atomically.
+With multiple `DataSource`s, verify which transaction manager each repository actually participates in. "Both having `@Transactional`" does not mean connections to independent databases commit atomically together.
 
-## 14. Ví dụ JDBC: unit of work nhưng không có dirty checking tự động
+## 14. JDBC Example: Unit of Work Without Automatic Dirty Checking
 
-JDBC không tự biết một entity Java vừa đổi thuộc tính. Ứng dụng phải phát câu SQL và dùng **một Connection** để phối hợp nhiều bước trong một transaction:
+JDBC does not automatically detect that a Java entity's property changed. The application must issue SQL and use **a single `Connection`** to coordinate multiple steps inside one transaction:
 
 ~~~java
 import java.sql.Connection;
@@ -564,7 +564,7 @@ public final class JdbcOrderUnitOfWork {
     public void reserve(long tenantId, long productId,
                         long orderId, long quantity) throws SQLException {
         if (quantity <= 0) {
-            throw new IllegalArgumentException("Số lượng phải dương");
+            throw new IllegalArgumentException("Quantity must be positive");
         }
 
         try (Connection connection = dataSource.getConnection()) {
@@ -583,7 +583,7 @@ public final class JdbcOrderUnitOfWork {
                     st.setLong(3, productId);
                     st.setLong(4, quantity);
                     if (st.executeUpdate() != 1) {
-                        throw new IllegalStateException("Không đủ tồn kho");
+                        throw new IllegalStateException("Insufficient stock");
                     }
                 }
 
@@ -598,7 +598,7 @@ public final class JdbcOrderUnitOfWork {
                     st.setLong(2, tenantId);
                     if (st.executeUpdate() != 1) {
                         throw new IllegalStateException(
-                                "Đơn không tồn tại hoặc đã xử lý");
+                                "Order missing or already processed");
                     }
                 }
 
@@ -616,124 +616,124 @@ public final class JdbcOrderUnitOfWork {
 }
 ~~~
 
-Ưu điểm của cách viết này là **rõ câu SQL, điều kiện và số hàng tác động**. Ví dụ chỉ tập trung vào transaction của hai UPDATE; hệ thống thật còn cần bảo đảm **đơn hàng đúng sản phẩm/số lượng cần trừ**, tránh ghi nhận sai khi caller gửi ID không phù hợp, có idempotency key và trạng thái nghiệp vụ đáng tin cậy. Khi một quy tắc trải qua nhiều hàng, cần kiểm soát đồng thời hoặc ràng buộc bổ sung phù hợp.
+The strength of this style is **explicit SQL, conditions, and affected row counts**. The example focuses solely on the transaction of two `UPDATE`s; a real system must also ensure **the order matches the product/quantity being deducted**, prevent invalid deductions when callers supply mismatched IDs, maintain idempotency keys, and enforce reliable business states. When a rule spans multiple rows, apply suitable concurrency controls or extra constraints.
 
-Trong đoạn code, **rollback** được gọi khi SQL hoặc kiểm tra nghiệp vụ thất bại. Nếu kết nối mất đúng lúc **commit()**, client có thể không biết commit thành công hay chưa; không tự động chạy lại thao tác không lũy đẳng nếu thiếu cơ chế request ID và đối soát.
+In this code, **rollback** is called if SQL or a business check fails. If the connection drops right at **commit()**, the client may not know whether the commit succeeded; never automatically re-run non-idempotent operations without a request ID and reconciliation mechanism.
 
-Với JDBC, mỗi repository có thể nhận cùng Connection thông qua một tham số hoặc một unit-of-work/context do service quản lý. Không tạo connection mới cho từng bước rồi mặc định các bước nằm trong cùng giao dịch.
+With JDBC, repositories can receive the same `Connection` via a parameter or a service-managed unit-of-work/context. Do not open a new connection per step and assume the steps share the same transaction.
 
-## 15. Theo dõi thay đổi và kiểm soát đồng thời
+## 15. Change Tracking and Concurrency Control
 
-Change tracking không tự ngăn **lost update**, **write skew** hoặc những xung đột nghiệp vụ khác. Nếu hai transaction cùng đọc trạng thái ban đầu, việc mỗi transaction có persistence context riêng không buộc chúng đồng ý về kết quả cuối.
+Change tracking does not automatically prevent **lost updates**, **write skew**, or other business conflicts. If two transactions read the same initial state, having separate persistence contexts does not force them to agree on the final outcome.
 
-### 15.1. Cập nhật cùng một hàng
+### 15.1. Updating the Same Row
 
-**@Version**/optimistic locking thường phù hợp cho hành vi “đọc entity, chỉnh thuộc tính, lưu lại”. Nếu version không khớp, transaction bị từ chối; phải quyết định trả lỗi xung đột hay retry toàn use case theo điều kiện nghiệp vụ.
+**@Version**/optimistic locking usually fits "load entity, edit property, save back." If the version mismatches, the transaction is rejected; you must decide whether to return a conflict error or retry the whole use case per business rules.
 
-### 15.2. Quy tắc xuyên nhiều hàng
+### 15.2. Rules Spanning Multiple Rows
 
-Ví dụ hai bác sĩ trong cùng ca đều đọc “còn 2 người trực” rồi mỗi người đánh dấu mình nghỉ. Hai UoW riêng, mỗi UoW theo dõi một entity khác nhau, **có thể đều commit** dưới một số mức cô lập dù sau cùng không còn ai trực. Đó là **write skew**, không thể giải quyết chỉ bằng dirty checking.
+For instance, two doctors on the same shift both read "2 doctors on call" and each marks themselves on leave. Two separate UoWs, each tracking a different entity, **can both commit** under some isolation levels, leaving nobody on call. That is **write skew**, which dirty checking alone cannot solve.
 
-Cách bảo vệ gồm **transaction SERIALIZABLE** và retry, **khóa tài nguyên chung**, hoặc mô hình dữ liệu/ràng buộc có thể thực thi chính bất biến. Phải kiểm tra cách thực thi của DBMS đang dùng.
+Protections include **SERIALIZABLE transactions** with retries, **locking a shared resource**, or a data model/constraint capable of enforcing the invariant directly. Always verify your DBMS's exact behavior.
 
-### 15.3. Truy vấn và version
+### 15.3. Queries and Versions
 
-Khi có nhiều luồng ghi, lỗi optimistic locking có thể xuất hiện **muộn khi flush/commit**. Không chỉ bắt exception ở method setter. Sau khi transaction bị đánh dấu rollback-only, phải kết thúc và tạo transaction mới nếu nghiệp vụ cho phép thử lại.
+Under concurrent writers, optimistic locking failures can appear **late at flush/commit**. Do not catch exceptions only around setter methods. Once a transaction is marked rollback-only, end it and start a new transaction if business rules allow retrying.
 
-## 16. Quan hệ giữa UoW với kiểm thử và khả năng quan sát
+## 16. How UoW Relates to Testing and Observability
 
-Một kiểm thử đúng không chỉ kiểm tra entity Java có giá trị mới trước commit. Cần quan sát trạng thái DB **sau khi transaction thực sự hoàn tất**.
+A proper test does not merely verify that a Java entity holds the new value before commit. You must inspect DB state **after the transaction genuinely completes**.
 
-Những kịch bản hữu ích:
+Useful scenarios:
 
-1. **Thành công:** xác nhận đơn và giảm tồn kho cùng commit; trạng thái DB và các ràng buộc hợp lệ.
-2. **Lỗi giữa chừng:** gây lỗi ở bước thứ hai và xác minh transaction rollback cả bước thứ nhất.
-3. **Đồng thời:** hai transaction riêng cùng cố giữ đơn vị hàng cuối; chỉ số yêu cầu thành công phù hợp với tồn kho cuối.
-4. **Version conflict:** hai transaction đọc cùng version rồi cùng cập nhật; xác minh exception và rollback theo provider.
-5. **Bulk SQL:** thay đổi DB qua bulk update rồi kiểm tra context có dữ liệu stale; dùng refresh/clear có chủ đích.
-6. **Detached input:** gửi DTO thiếu trường và bảo đảm chỉ cập nhật trường được cho phép, không mất dữ liệu khác.
-7. **Commit không chắc chắn:** mô phỏng phản hồi commit bị mất và xác minh idempotency key ngăn tác động lặp.
+1. **Success:** order confirmation and inventory deduction commit together; DB state and constraints are valid.
+2. **Mid-flight error:** force an error in step two and verify the transaction rolls back step one.
+3. **Concurrency:** two separate transactions race to reserve the last unit of stock; only valid requests succeed relative to final stock.
+4. **Version conflict:** two transactions read the same version and both update; verify the provider's exception and rollback.
+5. **Bulk SQL:** mutate the DB via bulk update and observe stale context data; use `refresh`/`clear` intentionally.
+6. **Detached input:** submit a partial DTO and verify only allowed fields change without losing other data.
+7. **Uncertain commit:** simulate a lost commit response and verify idempotency keys prevent duplicate effects.
 
-Về vận hành, có thể theo dõi:
+In operations, monitor:
 
-- **Transaction duration** và tỷ lệ commit/rollback.
-- Số **INSERT/UPDATE/DELETE** phát ra cho mỗi use case, nhận biết write amplification.
-- Số entity loaded, số truy vấn và tình trạng **N+1** khi ORM nạp quan hệ.
-- Tỷ lệ **optimistic lock failure**, deadlock, lock wait, timeout.
-- Số connection active/pending trong pool và thời gian giữ connection.
-- Thời gian flush/commit và độ trễ query ở DB.
+- **Transaction duration** and commit/rollback rates.
+- Number of **INSERT/UPDATE/DELETE** statements emitted per use case to spot write amplification.
+- Entities loaded, query count, and **N+1** patterns when ORMs load associations.
+- **Optimistic lock failure** rate, deadlocks, lock waits, and timeouts.
+- Active/pending pool connections and connection hold times.
+- Flush/commit duration and DB query latency.
 
-Nếu thấy service chỉ sửa một entity nhưng phát rất nhiều UPDATE/SELECT, cần xem mapping, cascade, flush mode, lazy loading và logic domain thay vì vội tăng connection pool.
+If a service edits a single entity yet emits many `UPDATE`/`SELECT` statements, inspect mappings, cascades, flush modes, lazy loading, and domain logic instead of hastily increasing pool size.
 
-## 17. Các lỗi phổ biến khi đặt ranh giới UoW
+## 17. Common Mistakes When Placing UoW Boundaries
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Mỗi repository tự commit | Các bước trong một nghiệp vụ có thể thành công một phần | Đặt transaction ở application service |
-| Coi mọi object có ID là managed | Sửa detached object nhưng DB không đổi | Hiểu entity lifecycle, nạp managed entity hoặc merge có chủ đích |
-| Coi **flush = commit** | Tưởng dữ liệu đã bền vững dù transaction còn có thể rollback | Phân biệt đồng bộ SQL và xác nhận giao dịch |
-| Chỉ dựa vào dirty checking để xử lý tranh chấp | Có thể gặp lost update hoặc write skew | Version, conditional UPDATE, khóa hoặc isolation phù hợp |
-| Merge DTO trực tiếp vào entity | Ghi đè trường không được gửi hoặc dữ liệu cũ | Map các command hợp lệ lên entity managed |
-| Bulk SQL nhưng tiếp tục dùng entity stale | Quyết định nghiệp vụ dựa trên dữ liệu không nhất quán trong context | Flush/refresh/clear đúng thời điểm |
-| Gọi **clear()** trước khi flush | Làm mất các thay đổi managed chưa đồng bộ | Flush có chủ đích hoặc tổ chức lại UoW |
-| Giữ transaction trong cả vòng xử lý HTTP | Chiếm connection/khóa lâu, ảnh hưởng tải và MVCC | Transaction ngắn theo use case |
-| Gọi API ngoài trước khi commit và nghĩ rollback sẽ hoàn tác nó | Email, message hoặc thanh toán ngoài DB vẫn xảy ra | Outbox, idempotency hoặc cơ chế phối hợp |
-| **@Transactional** bị bỏ qua do self-invocation | Không có transaction như kỳ vọng | Gọi qua proxy/ranh giới được framework quản lý |
-| Dùng **REQUIRES_NEW** cho bước phải commit cùng use case | Có thể lưu một phần dù transaction cha rollback | Chỉ tách transaction khi đó là chủ đích nghiệp vụ |
-| Cho rằng nhiều DataSource cùng @Transactional là nguyên tử | Các nguồn dữ liệu có thể commit độc lập | Thiết kế giao dịch phân tán hoặc eventual consistency thích hợp |
+| Every repository commits independently | Steps in one business flow can partially succeed | Place transaction in application service |
+| Treating any object with an ID as managed | Editing detached object leaves DB unchanged | Understand entity lifecycle; load managed entity or merge intentionally |
+| Equating **flush = commit** | Thinking data is durable when transaction can still roll back | Distinguish SQL synchronization from transaction commit |
+| Relying solely on dirty checking for contention | Can suffer lost updates or write skew | Versions, conditional `UPDATE`, locks, or appropriate isolation |
+| Merging DTOs straight into entities | Overwrites omitted fields or stale data | Map valid commands onto managed entities |
+| Running bulk SQL and continuing with stale entities | Business decisions rely on inconsistent context state | Flush/refresh/clear at the right times |
+| Calling **clear()** before flush | Discards pending managed changes | Flush intentionally or restructure UoW |
+| Holding transactions across entire HTTP request | Occupies connections/locks long, hurts load and MVCC | Short transactions per use case |
+| Calling external APIs pre-commit assuming rollback undoes them | Emails, messages, or payments still happen | Outbox, idempotency, or coordination mechanism |
+| **@Transactional** skipped due to self-invocation | Transaction never starts as expected | Call through proxy/framework-managed boundary |
+| Using **REQUIRES_NEW** for work tied atomically to use case | Partial save persists even if parent rolls back | Split transactions only when business-intended |
+| Assuming `@Transactional` makes multiple DataSources atomic | Data sources can commit independently | Design distributed transactions or suitable eventual consistency |
 
-## 18. Bài tập tự kiểm tra
+## 18. Self-Check Exercises
 
-### Bài 1. Managed và detached
+### Exercise 1. Managed vs. Detached
 
-Trong một method **@Transactional**, bạn gọi **entityManager.find()** rồi sửa **order.status**. Có cần gọi **entityManager.persist(order)** để lưu thay đổi không? Nếu sửa object sau khi context đóng thì sao?
+Inside a **@Transactional** method, you call **entityManager.find()** and mutate **order.status**. Do you need to call **entityManager.persist(order)** to save the change? What happens if you mutate the object after the context closes?
 
-**Gợi ý:** Entity đang managed thường được dirty checking theo dõi và đồng bộ ở flush, không cần persist lại. Sau khi detached, sửa thuộc tính không tự lưu; cần nạp lại managed entity rồi cập nhật, hoặc merge một cách có kiểm soát.
+**Hint:** A managed entity is typically tracked by dirty checking and synced at flush without re-persisting. Once detached, property changes are not auto-saved; reload the managed entity to update, or merge in a controlled way.
 
-### Bài 2. Flush rồi lỗi
+### Exercise 2. Flush Followed by Error
 
-Trong transaction, application service thay đổi order, gọi **flush()** thành công, sau đó kiểm tra nghiệp vụ thất bại và rollback. DB có giữ order.status mới không?
+Inside a transaction, an application service mutates an order, calls **flush()** successfully, then fails a business check and rolls back. Does the DB keep the new `order.status`?
 
-**Gợi ý:** Không. Flush có thể đã gửi UPDATE nhưng chưa commit; rollback hủy tác động thuộc transaction. Object Java đang giữ có thể vẫn mang trạng thái vừa sửa, nên không dùng nó làm bằng chứng DB đã lưu.
+**Hint:** No. Flush may have sent the `UPDATE`, but it has not committed; rollback cancels the transaction's effects. The Java object reference may still hold the edited state, so never treat it as proof the DB persisted it.
 
-### Bài 3. Hai repository, hai connection
+### Exercise 3. Two Repositories, Two Connections
 
-Service gọi **orderRepository.update()** và **stockRepository.update()**. Mỗi repository tự mở Connection, bật auto-commit, chạy một UPDATE rồi đóng. Nếu bước stock lỗi, vì sao không có UoW nguyên tử?
+A service calls **orderRepository.update()** and **stockRepository.update()**. Each repository opens its own `Connection`, leaves auto-commit on, runs one `UPDATE`, and closes. If the stock step fails, why is there no atomic UoW?
 
-**Gợi ý:** Hai UPDATE là hai giao dịch riêng; order có thể đã commit. Cần một transaction/connection hoặc transaction manager điều phối đúng các bước.
+**Hint:** The two `UPDATE`s are separate transactions; the order may already be committed. One shared transaction/connection or transaction manager must coordinate the steps properly.
 
-### Bài 4. Lost update
+### Exercise 4. Lost Update
 
-Hai transaction cùng nạp stock.available = 1 rồi cùng giảm còn 0 bằng dirty checking. Có chắc chỉ một transaction được chấp nhận không?
+Two transactions both load `stock.available = 1` and both decrement it to 0 via dirty checking. Is only one transaction guaranteed to succeed?
 
-**Gợi ý:** Không thể chắc nếu thiếu cơ chế đồng thời. @Version có thể phát hiện xung đột; UPDATE có điều kiện **available >= 1** cũng là lựa chọn phù hợp khi chỉ giảm một hàng. Phải xử lý xung đột và kết quả commit theo đúng isolation/DBMS.
+**Hint:** Not without a concurrency mechanism. `@Version` can detect conflicts; conditional `UPDATE` with **available >= 1** is also fitting when decrementing a single row. Handle conflicts and commit outcomes properly per isolation/DBMS.
 
-### Bài 5. Bulk update
+### Exercise 5. Bulk Update
 
-Bạn đã nạp một entity managed có status NEW, rồi chạy JPQL bulk UPDATE để đổi status sang CANCELED. Ngay sau đó, code tiếp tục kiểm tra entity đang có trong context. Có thể thấy giá trị nào?
+You load a managed entity with status `NEW`, then execute a JPQL bulk `UPDATE` changing status to `CANCELED`. Immediately afterward, code inspects the entity in the context. Which value might it see?
 
-**Gợi ý:** Entity managed có thể vẫn là NEW vì bulk operation bỏ qua việc đồng bộ từng entity trong context. Cần chọn chiến lược refresh/clear và flush hợp lý.
+**Hint:** The managed entity may still show `NEW` because bulk operations bypass per-entity context synchronization. Choose an appropriate flush and refresh/clear strategy.
 
-### Bài 6. REQUIRES_NEW
+### Exercise 6. REQUIRES_NEW
 
-Một use case xác nhận đơn có bước ghi audit dùng **REQUIRES_NEW** và commit thành công. Sau đó transaction chính rollback. Audit còn không?
+An order confirmation use case has an audit step using **REQUIRES_NEW** that commits successfully. Afterward, the main transaction rolls back. Does the audit record remain?
 
-**Gợi ý:** Có thể vẫn còn vì audit nằm trong transaction độc lập. Chỉ dùng khi mong muốn giữ nhật ký cả yêu cầu thất bại; nếu audit phải gắn nguyên tử với đơn thì không tách kiểu này.
+**Hint:** Yes, it may persist because audit ran in an independent transaction. Use this only when logging failed attempts is desired; if audit must stay atomic with the order, do not split it this way.
 
-### Bài 7. Phản hồi commit bị mất
+### Exercise 7. Lost Commit Response
 
-Transaction gồm trừ kho và tạo order đã commit trên DB, nhưng mạng đứt trước khi API nhận được kết quả. Client retry với cùng payload. Chỉ có UoW và transaction có đủ chống tạo trùng không?
+A transaction deducting stock and creating an order commits in the DB, but the network drops before the API receives the result. The client retries with the same payload. Are UoW and transactions alone enough to prevent duplicate creation?
 
-**Gợi ý:** Chưa đủ. Mỗi lần retry có thể mở một transaction hợp lệ mới. Cần request ID ổn định, ràng buộc duy nhất, lưu kết quả và đối chiếu khi lặp.
+**Hint:** Not enough. Each retry can start a new valid transaction. You need a stable request ID, unique constraints, persisted outcomes, and reconciliation on duplicate attempts.
 
-### Bài 8. Đặt phạm vi
+### Exercise 8. Setting Scope
 
-Một service mở transaction, sửa một entity rồi gọi API vận chuyển ngoài DB mất 20 giây, sau đó mới commit. Những rủi ro chính là gì?
+A service opens a transaction, edits an entity, calls an external shipping API taking 20 seconds, and only then commits. What are the main risks?
 
-**Gợi ý:** Connection và khóa có thể bị giữ lâu; các phiên bản MVCC có thể tồn tại lâu hơn, timeout tăng; API ngoài đã có tác động dù DB có thể rollback. Nên thu ngắn UoW và dùng outbox/cơ chế phối hợp thích hợp.
+**Hint:** Connections and locks are held too long; MVCC versions accumulate longer, timeouts increase; the external API already took effect even if the DB rolls back. Shorten the UoW and use outbox/appropriate coordination.
 
-## 19. Ghi nhớ khi thiết kế persistence
+## 19. Takeaways for Designing Persistence
 
-**Unit of work** giúp ứng dụng xác định những thay đổi thuộc cùng một ý định nghiệp vụ. **Persistence context và dirty checking** giúp JPA/Hibernate ghi nhận thay đổi của các entity managed mà không cần phát UPDATE trực tiếp ở từng setter. **Flush** đưa thay đổi xuống DB theo quy tắc ORM, còn **commit** mới xác nhận transaction; rollback vẫn có thể hủy SQL đã flush.
+A **unit of work** helps the application identify changes belonging to one business intent. The **persistence context and dirty checking** let JPA/Hibernate track edits on managed entities without issuing explicit `UPDATE`s on every setter. **Flush** sends changes to the DB per ORM rules, while **commit** confirms the transaction; rollbacks still cancel flushed SQL.
 
-Đặt ranh giới transaction ở application service đủ bao trùm các bước bắt buộc, giữ transaction ngắn, quản lý vòng đời entity và hiểu những đường ghi vượt khỏi change tracker. Khi có đồng thời, kết hợp **version, atomic UPDATE, ràng buộc hoặc isolation** phù hợp; khi có retry hoặc tác dụng ngoài DB, bổ sung **idempotency và outbox**. Những quyết định đó giúp tầng persistence Java vừa phản ánh đúng nghiệp vụ, vừa có cơ sở kiểm soát lỗi, tài nguyên và hiệu năng khi hệ thống vận hành thật.
+Place transaction boundaries in application services wide enough to cover mandatory steps, keep transactions short, manage entity lifecycles carefully, and understand write paths that bypass the change tracker. Under concurrency, combine **versions, conditional atomic `UPDATE`s, constraints, or suitable isolation**; under retries or external side effects, add **idempotency and outbox**. Together, these decisions keep a Java persistence layer faithful to business rules while giving clear control over errors, resources, and real-world production performance.

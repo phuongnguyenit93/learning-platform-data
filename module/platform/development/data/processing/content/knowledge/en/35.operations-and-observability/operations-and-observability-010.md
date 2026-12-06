@@ -1,58 +1,58 @@
-# Quản lý lịch chạy, công việc phụ thuộc và lần chạy chồng lấn
+# Managing Schedules, Job Dependencies, and Overlapping Runs
 
-Một pipeline **DATA_PROCESSING** có thể được cấu hình chạy lúc 02:00 hằng ngày để đọc dữ liệu bán hàng, chuẩn hóa khách hàng, join với danh mục sản phẩm, tính doanh thu và xuất báo cáo. Nhưng việc **đồng hồ điểm 02:00** không bảo đảm các tệp đã đến đủ, các tác vụ trước đã hoàn thành hoặc một lần chạy hôm qua đã kết thúc.
+A **DATA_PROCESSING** pipeline may be configured to run daily at 02:00 to read sales data, normalize customers, join with the product catalog, calculate revenue, and export reports. Yet **the clock striking 02:00** does not guarantee all files arrived, upstream jobs finished, or yesterday's run has already ended.
 
-Giả sử batch ngày 28-11 mất ba giờ thay vì một giờ như thường lệ. Đến giờ kích hoạt kế tiếp, hệ thống có thể tạo thêm một lần chạy, hai worker cùng ghi bảng đích, báo cáo bị nhân đôi hoặc một job đọc dữ liệu nguồn đang được tải dở. Bài toán không chỉ là cú pháp cron mà là **điều phối có trạng thái**: chạy *khi nào*, *sau điều kiện gì*, *được phép chạy đồng thời với cái gì* và *làm thế nào chứng minh kết quả đã được xuất bản đúng*.
+Suppose the November 28 batch takes three hours instead of its usual one hour. When the next trigger fires, the system could spawn a second run, two workers could concurrently write the target table, reports could double, or a job could read partially uploaded source files. The problem is not cron syntax alone, but **stateful coordination**: *when* to run, *after which conditions*, *what may run concurrently*, and *how to prove results published properly*.
 
-Bài này thuộc chương **Quan sát và vận hành**. Trọng tâm là thiết kế lịch chạy, công việc phụ thuộc và chính sách chống chồng lấn cho pipeline batch, đồng thời chỉ ra các trường hợp liên quan đến streaming, xử lý phân tán, Java Collections/Stream API, kiểm soát trạng thái, cửa sổ thời gian, lỗi và kiểm chứng kết quả.
+This lesson belongs to **Operations and Observability**. It focuses on designing schedules, job dependencies, and overlap-prevention policies for batch pipelines, while noting relevant considerations for streaming, distributed processing, Java Collections/Stream API, state control, time windows, failures, and result verification.
 
-## 1. Tách lịch chạy, điều kiện sẵn sàng và lần thực thi
+## 1. Separating Schedule, Readiness, and Execution
 
-Ba câu hỏi sau cần được trả lời độc lập:
+Answer three questions independently:
 
-1. **Schedule – khi nào nên xem xét khởi chạy?** Ví dụ 02:00 mỗi ngày theo múi giờ nghiệp vụ, hoặc 15 phút một lần.
-2. **Readiness/dependencies – đã đủ điều kiện chạy chưa?** Tệp nguồn đã nhận đủ và xác nhận checksum chưa? Job ingest của **cùng ngày dữ liệu** đã hoàn thành chưa? Bảng dimension tương ứng có đúng phiên bản không?
-3. **Execution/concurrency – có thể bắt đầu một lần thực thi mới không?** Một job cùng khóa nghiệp vụ đã RUNNING hoặc COMPLETED chưa? Có worker khác đang sở hữu lượt chạy không? Chính sách retry/backfill là gì?
+1. **Schedule – when should launching be considered?** E.g., 02:00 daily in the business timezone, or every 15 minutes.
+2. **Readiness/dependencies – are prerequisites met?** Did source files finish arriving and pass checksum verification? Did ingestion for the **same data date** complete? Is the matching dimension table version ready?
+3. **Execution/concurrency – may a new run start?** Is a job for the same business key already RUNNING or COMPLETED? Does another worker already hold ownership? What is the retry/backfill policy?
 
-Một cron trigger có thể phát sinh đúng giờ mà **không được phép chạy** vì thiếu điều kiện đầu vào; ngược lại, dữ liệu sẵn sàng có thể đến trễ và cần khởi động một lượt chạy bổ sung ngoài lịch thông thường.
+A cron trigger can fire on schedule yet **must not run** because inputs are missing; conversely, late-arriving data may require launching an extra run outside the regular schedule.
 
-### Các mốc thời gian không nên đồng nhất
+### Do Not Conflate These Timestamps
 
-| Mốc | Ý nghĩa | Dùng để đo |
+| Milestone | Meaning | Used to measure |
 | --- | --- | --- |
-| `scheduledAt` | Thời điểm kỳ vọng theo lịch. | Schedule lag và missed trigger. |
-| `triggeredAt` | Thời điểm scheduler phát tín hiệu. | Độ lệch lịch và sự cố scheduler. |
-| `readyAt` | Thời điểm các phụ thuộc và hợp đồng đầu vào đạt yêu cầu. | Data readiness/freshness lag. |
-| `startedAt` | Thời điểm worker thật sự nhận quyền xử lý. | Queue wait và thời gian chờ tài nguyên. |
-| `finishedAt` | Thời điểm mã xử lý kết thúc với trạng thái cụ thể. | Runtime và thất bại. |
-| `publishedAt` | Thời điểm phiên bản đầu ra đã được kiểm tra và công bố. | Thời gian dữ liệu sẵn sàng cho downstream. |
+| `scheduledAt` | Expected schedule timestamp | Schedule lag and missed triggers |
+| `triggeredAt` | When the scheduler fired | Schedule drift and scheduler outages |
+| `readyAt` | When dependencies and input contracts pass | Data readiness/freshness lag |
+| `startedAt` | When a worker actually acquires execution | Queue wait and resource wait |
+| `finishedAt` | When processing code exits with a status | Runtime and failures |
+| `publishedAt` | When the output version passes checks and publishes | Time until downstream data availability |
 
-**Job chạy xong không đồng nghĩa dữ liệu đã publish.** Một bước tổng hợp có thể tạo bảng staging thành công nhưng bước đối soát chưa đạt. Dashboard cần phân biệt cả trạng thái job lẫn trạng thái dataset.
+**Job completion does not equal data publication.** An aggregation step may build a staging table cleanly while reconciliation fails. Dashboards should track both job status and dataset status.
 
-## 2. Scheduler khác với orchestration
+## 2. Schedulers vs. Orchestration
 
-**Scheduler** quyết định thời điểm kích hoạt. **Orchestrator** điều phối các bước, phụ thuộc, retry, trạng thái, lịch sử và hành động khi một bước lỗi.
+A **scheduler** decides when to trigger. An **orchestrator** coordinates steps, dependencies, retries, state, history, and failure handling.
 
-| Công cụ / cách làm | Chức năng chính | Điều cần tự bổ sung hoặc kiểm tra |
+| Tool / approach | Primary role | What you must add or verify |
 | --- | --- | --- |
-| `ScheduledExecutorService` của Java | Gọi tác vụ sau một khoảng chờ hoặc định kỳ trong một JVM. | Bền vững lịch, lưu lịch sử, trigger khi tiến trình chết, phụ thuộc, lock nhiều node. |
-| Spring `@Scheduled` | Khai báo lịch fixed-delay, fixed-rate hoặc cron trong ứng dụng Spring. | Trạng thái nghiệp vụ, phân quyền nhiều replica, không chạy chồng giữa các phiên bản triển khai. |
-| cron hệ điều hành / Kubernetes CronJob | Kích hoạt theo lịch ở tầng hệ điều hành/cluster. | Phụ thuộc theo dữ liệu, semantics restart, kiểm soát ghi đích và chứng nhận kết quả. |
-| Spring Batch | Mô hình Job/Step, trạng thái lần chạy, checkpoint, retry/skip theo cấu hình. | Lịch kích hoạt và quản lý phụ thuộc liên hệ tới nguồn ngoài nếu không có orchestration. |
-| Workflow orchestrator (ví dụ Airflow/Dagster/Argo) | Định nghĩa DAG, dependency, scheduling, retry và quan sát workflow. | Tính đúng dữ liệu, tính idempotent, chất lượng nguồn và transaction đầu ra. |
-| Streaming engine / consumer liên tục | Xử lý sự kiện theo dòng, checkpoint, state và watermark. | Lịch backfill, tác vụ downstream theo cửa sổ, phiên bản snapshot và publication gate. |
+| Java `ScheduledExecutorService` | Runs tasks after a delay or periodically inside one JVM | Schedule durability, run history, crash recovery, dependencies, multi-node locks |
+| Spring `@Scheduled` | Declares fixed-delay, fixed-rate, or cron triggers in Spring apps | Business state, multi-replica coordination, preventing overlap across deployments |
+| OS cron / Kubernetes CronJob | Triggers on schedule at OS/cluster level | Data dependencies, restart semantics, sink write control, result certification |
+| Spring Batch | Job/Step model, run state, checkpoints, configurable retry/skip | Triggers and external data dependencies unless paired with orchestration |
+| Workflow orchestrators (e.g., Airflow/Dagster/Argo) | DAG definitions, dependencies, scheduling, retries, workflow visibility | Data correctness, idempotency, source quality, output transactions |
+| Streaming engines / continuous consumers | Continuous event processing, checkpoints, state, watermarks | Backfill schedules, downstream windowed tasks, snapshot versions, publication gates |
 
-Không cần sử dụng đồng thời mọi công cụ. Chọn theo mức độ phức tạp: một tác vụ nội bộ nhỏ có thể dùng `@Scheduled` với lưu trạng thái phù hợp; pipeline nhiều nguồn và nhiều job phụ thuộc thường cần bộ điều phối và metadata bền vững.
+You do not need every tool at once. Match complexity: a small internal task may use `@Scheduled` backed by durable state; multi-source, multi-job pipelines usually need an orchestrator and durable metadata.
 
-## 3. Cron, múi giờ, daylight saving và lịch nghiệp vụ
+## 3. Cron, Timezones, Daylight Saving Time, and Business Calendars
 
-Một cron expression mô tả **thời điểm dự kiến kích hoạt**, không phải thời điểm dữ liệu chắc chắn đã có. Cú pháp có thể khác giữa công cụ:
+A cron expression describes **when to consider firing**, not when data is guaranteed present. Syntax also varies by tool:
 
-- Unix cron thường có **5 trường**: phút, giờ, ngày trong tháng, tháng, thứ.
-- Spring `@Scheduled(cron = ...)` dùng **6 trường**: giây, phút, giờ, ngày trong tháng, tháng, thứ.
-- Một số nền tảng khác có trường năm hoặc quy tắc đặc biệt; không sao chép cron mà chưa kiểm tra cú pháp của scheduler đích.
+- Unix cron typically uses **5 fields**: minute, hour, day of month, month, day of week.
+- Spring `@Scheduled(cron = ...)` uses **6 fields**: second, minute, hour, day of month, month, day of week.
+- Other platforms add year fields or special extensions; never copy cron expressions without checking target scheduler syntax.
 
-Ví dụ Spring:
+Spring example:
 
 ```java
 @Scheduled(cron = "0 15 2 * * *", zone = "Asia/Ho_Chi_Minh")
@@ -61,11 +61,11 @@ public void requestDailyAggregation() {
 }
 ```
 
-Đây là đoạn trích trong một Spring bean đã bật scheduling. Nó yêu cầu kích hoạt khoảng **02:15 mỗi ngày theo múi giờ Asia/Ho_Chi_Minh**; phương thức `coordinator` phải tự xử lý dependency, claim và overlap. Lịch không bảo đảm chạy chính xác đến từng mili giây hoặc bảo đảm chỉ một replica thực thi trên toàn cluster.
+This snippet lives inside a Spring bean with scheduling enabled. It requests execution around **02:15 daily in `Asia/Ho_Chi_Minh`**; `coordinator` must handle dependencies, claims, and overlaps itself. Schedules guarantee neither millisecond precision nor single-replica execution across a cluster.
 
-### Chọn đúng múi giờ
+### Choosing the Right Timezone
 
-`LocalDate` là **ngày nghiệp vụ**, còn `Instant` là mốc thời gian tuyệt đối. Để chọn ngày cần xử lý, phải dùng múi giờ nghiệp vụ:
+`LocalDate` is a **business date**, whereas `Instant` is an absolute point in time. To select the target processing date, use the business timezone:
 
 ```java
 ZoneId businessZone = ZoneId.of("Asia/Ho_Chi_Minh");
@@ -74,31 +74,31 @@ Clock clock = Clock.system(businessZone);
 LocalDate businessDate = LocalDate.now(clock).minusDays(1);
 ```
 
-Nếu dùng `LocalDate.now()` không có `Clock` hoặc `ZoneId`, kết quả phụ thuộc múi giờ mặc định của JVM/container. Nếu chạy ở UTC và xử lý dữ liệu theo ngày Việt Nam, việc lấy ngày lùi một có thể không đúng ở thời điểm giao ngày.
+Calling `LocalDate.now()` without `Clock` or `ZoneId` depends on the JVM/container default timezone. Running in UTC while processing Vietnam business dates can miscalculate yesterday around midnight crossings.
 
-**Daylight Saving Time (DST):** với múi giờ có đổi giờ, một số giờ địa phương không tồn tại hoặc lặp hai lần trong năm. Không mặc định “cron 02:30 mỗi ngày” luôn có đúng một lần kích hoạt. Phải xác định chính sách cho giờ bị bỏ qua và giờ bị lặp, rồi kiểm tra theo scheduler/version thực dùng. Múi giờ `Asia/Ho_Chi_Minh` hiện không có thay đổi DST thường niên, nhưng pipeline có thể vẫn xử lý dữ liệu từ các múi giờ khác.
+**Daylight Saving Time (DST):** in DST-observing zones, certain local times are skipped or occur twice per year. Never assume "cron 02:30 daily" always fires once per day. Define policies for skipped and repeated hours and verify them against your scheduler/version. `Asia/Ho_Chi_Minh` currently observes no annual DST transitions, though pipelines may still process data from other timezones.
 
-### Lịch bị bỏ lỡ và catch-up
+### Missed Triggers and Catch-Up
 
-Nếu scheduler ngừng từ 02:00 hôm qua tới 10:00 hôm nay, phải lựa chọn:
+If the scheduler was down from 02:00 yesterday until 10:00 today, choose a policy:
 
-- **Skip missed trigger:** không khởi chạy bù; phù hợp một số phép kiểm tra tức thời.
-- **Catch up từng kỳ:** chạy bù các ngày/cửa sổ chưa hoàn thành.
-- **Coalesce:** gộp nhiều trigger bỏ lỡ thành một lượt tính trạng thái mới nhất, nếu nghiệp vụ cho phép.
-- **Backfill có kiểm soát:** tạo yêu cầu chạy bù theo khoảng ngày, giới hạn số job đồng thời và ưu tiên.
+- **Skip missed triggers:** do not catch up; fits certain point-in-time checks.
+- **Catch up per period:** run each missed day/window sequentially.
+- **Coalesce:** collapse missed triggers into a single latest-state run, if business rules allow.
+- **Controlled backfill:** submit backfill requests by date range with concurrency limits and priority.
 
-Không suy ra chính sách catch-up từ tên cron; cần cấu hình scheduler/orchestrator và metadata riêng. Một lịch chạy bù có thể đụng dữ liệu đang được xử lý bởi lịch bình thường, nên quy tắc chồng lấn vẫn áp dụng.
+Never infer catch-up behavior from cron expressions; configure scheduler/orchestrator policies and metadata explicitly. Catch-up runs can collide with normal scheduled runs, so overlap rules still apply.
 
-## 4. Công việc phụ thuộc là DAG có phiên bản dữ liệu
+## 4. Job Dependencies as a Data-Versioned DAG
 
-Giả sử báo cáo doanh thu ngày D cần ba nguồn:
+Suppose daily revenue reporting for day D requires three sources:
 
-1. `ingestOrders(D)`: tải đủ giao dịch ngày D và xác nhận manifest.
-2. `loadProductCatalog(version)`: chuẩn bị danh mục sản phẩm có hiệu lực trong ngày D.
-3. `validateOrders(D)`: kiểm tra schema, số lượng, duplicate và các quality gate.
-4. `joinAndAggregate(D)`: join, lọc và tổng hợp.
-5. `reconcile(D)`: đối soát kết quả với đầu vào.
-6. `publish(D)`: công bố snapshot kết quả đã chứng nhận.
+1. `ingestOrders(D)`: load all transactions for day D and confirm manifest.
+2. `loadProductCatalog(version)`: prepare the product catalog effective on day D.
+3. `validateOrders(D)`: check schemas, counts, duplicates, and quality gates.
+4. `joinAndAggregate(D)`: join, filter, and aggregate.
+5. `reconcile(D)`: reconcile outputs against inputs.
+6. `publish(D)`: publish the certified output snapshot.
 
 ```mermaid
 flowchart LR
@@ -106,22 +106,22 @@ flowchart LR
     B[Product catalog version] --> D[Join + aggregate D]
     C --> D
     D --> E[Reconcile D]
-    E --> F{Quality gate đạt?}
-    F -->|Có| G[Publish snapshot D]
-    F -->|Không| H[Giữ staging + điều tra]
+    E --> F{Quality gate passed?}
+    F -->|Yes| G[Publish snapshot D]
+    F -->|No| H[Hold staging + investigate]
 ```
 
-Đồ thị trên là **DAG – Directed Acyclic Graph**: các bước không tạo vòng phụ thuộc; thứ tự chạy được xác định bởi việc phụ thuộc đã hoàn thành và các điều kiện dữ liệu.
+This graph is a **DAG – Directed Acyclic Graph**: steps contain no dependency cycles; execution order follows completed dependencies and data readiness conditions.
 
-### Đúng Job nhưng sai ngày vẫn là sai dependency
+### Right Job, Wrong Date Is Still a Broken Dependency
 
-Sai lầm phổ biến:
+Common mistake:
 
 ```text
-Nếu "ingestOrders" có trạng thái COMPLETED bất kỳ → cho aggregate chạy.
+If "ingestOrders" has any COMPLETED status → run aggregate.
 ```
 
-Cách này có thể ghép dữ liệu ngày D với bảng ngày D−1. Điều kiện đúng phải gắn **khóa phân vùng/ngày nghiệp vụ và input version**:
+That rule could join day D data with day D−1 tables. Correct conditions bind **partition key / business date and input version**:
 
 ```text
 ingestOrders(businessDate=D, sourceVersion=V) == COMPLETED
@@ -130,34 +130,34 @@ AND catalogVersionApplicableTo(D) == READY
 AND qualityGate(orders, D, V) == PASS_OR_APPROVED_WARN
 ```
 
-`COMPLETED` của bước kỹ thuật chưa đủ nếu dữ liệu chưa được xác nhận đầy đủ hoặc chưa vượt quality gate. Ở nhiều hệ thống, cần quan sát **dataset dependency** thay vì chỉ **job dependency**.
+Technical `COMPLETED` status is insufficient if data completeness or quality gates have not passed. Many systems should observe **dataset dependencies** rather than **job dependencies** alone.
 
-### Khi nào được coi là dữ liệu sẵn sàng?
+### When Is Data Considered Ready?
 
-Có thể xác định bằng một hoặc nhiều tín hiệu:
+Determine readiness via one or more signals:
 
-- Manifest/sentinel file được nguồn ghi **sau khi** upload xong, kèm danh sách tệp và checksum.
-- Bảng staging có trạng thái `READY` cho ngày D cùng version đã đối soát.
-- CDC/Kafka đã xử lý đến offset hoặc watermark phù hợp cho mốc cần publish.
-- Kiểm tra nguồn dữ liệu đã ổn định trong một khoảng thời gian, nếu contract cho phép.
-- Quy tắc schema, phân phối khóa, null, duplicate và completeness đạt ngưỡng chấp nhận.
+- A manifest/sentinel file written by the source **after** upload finishes, including file list and checksums.
+- A staging table reaching `READY` for day D with a reconciled version.
+- CDC/Kafka advancing past the target offset or watermark needed for publication.
+- Source stability verified over a quiet window, if permitted by contract.
+- Schema, key distribution, nulls, duplicates, and completeness passing thresholds.
 
-Không nên dựa duy nhất vào điều kiện “tệp đã xuất hiện” khi nhà cung cấp còn đang ghi dở. Tương tự, sự kiện có timestamp D có thể đến sau nửa đêm hôm sau; phải có chính sách lateness và snapshot cutoff nếu cần kết quả cuối.
+Do not trigger solely on "a file appeared" while an uploader is still writing it. Likewise, events stamped with date D can arrive after midnight the next day; define lateness policies and snapshot cutoffs for final results.
 
-## 5. Mô hình Job, lần chạy và lịch sử thử lại
+## 5. Modeling Jobs, Runs, and Retry History
 
-Để điều phối chính xác, phân biệt **định nghĩa công việc**, **đơn vị công việc logic** và **lần thử thực thi**.
+To coordinate accurately, separate **job definition**, **logical unit of work**, and **execution attempts**.
 
-| Thành phần | Ví dụ | Ý nghĩa |
+| Component | Example | Meaning |
 | --- | --- | --- |
-| Job definition | `aggregateSales` | Loại công việc/pipeline. |
-| Business key | `2026-11-28, source-A, version-17` | Dữ liệu và phiên bản mà công việc xử lý. |
-| Logical run / job instance | `aggregateSales|2026-11-28|v17` | Một đơn vị đầu ra không nên được publish hai lần ngoài chính sách. |
-| Execution attempt | attempt 1, 2, 3 | Các lần chạy/khôi phục để hoàn thành cùng logical run. |
-| Worker/lease owner | `worker-5` | Ai đang nhận trách nhiệm thực thi ở thời điểm hiện tại. |
-| Publication version | `sales_daily@2026-11-28/v17` | Snapshot đầu ra cụ thể đã được chấp nhận. |
+| Job definition | `aggregateSales` | Pipeline/job type |
+| Business key | `2026-11-28, source-A, version-17` | Data slice and version processed |
+| Logical run / job instance | `aggregateSales|2026-11-28|v17` | Output unit that must not publish twice outside policy |
+| Execution attempt | attempt 1, 2, 3 | Tries/recoveries completing the same logical run |
+| Worker/lease owner | `worker-5` | Who currently holds execution responsibility |
+| Publication version | `sales_daily@2026-11-28/v17` | Concrete accepted output snapshot |
 
-Một trạng thái tổng quát có thể gồm:
+A general state model may include:
 
 ```mermaid
 stateDiagram-v2
@@ -168,14 +168,14 @@ stateDiagram-v2
     RUNNING --> COMPLETED
     RUNNING --> FAILED
     RUNNING --> CANCELLED
-    FAILED --> READY: Retry có kiểm soát
+    FAILED --> READY: Controlled retry
     COMPLETED --> [*]
     CANCELLED --> [*]
 ```
 
-Đây là mô hình minh họa, không phải tên trạng thái chuẩn chung của mọi framework. Cần ghi riêng trạng thái **publication**, vì `COMPLETED` của mã xử lý có thể chưa bao gồm đối soát và ghi đích thành công.
+This is an illustrative model, not universal state names across all frameworks. Track **publication** status separately, because code `COMPLETED` may exclude reconciliation and final sink commit.
 
-Một schema logic có thể được chia thành:
+A logical metadata schema can split into:
 
 ```text
 job_instance:
@@ -195,46 +195,46 @@ job_publication:
   quality_status, published_at, lineage_ref
 ```
 
-**Bất biến quan trọng:** khóa logic `(job_name, business_date, input_version)` có ràng buộc duy nhất ở nơi lưu trạng thái bền vững. Lượt retry **không** tự tạo một dữ liệu nguồn hoặc phiên bản kết quả mới, trừ khi nghiệp vụ chủ động đổi input version. Mỗi attempt nên được giữ lại để truy vết, không ghi đè lịch sử lỗi bằng trạng thái cuối.
+**Key invariant:** logical key `(job_name, business_date, input_version)` has a unique constraint in durable state storage. Retries **do not** invent a new source dataset or output version unless the business explicitly increments input version. Preserve every attempt for auditability; never overwrite error history with the final status.
 
-## 6. Các chính sách xử lý chạy chồng lấn
+## 6. Overlap-Handling Policies
 
-“Overlap” xảy ra khi một lượt kích hoạt mới đến lúc lượt trước vẫn đang chạy hoặc một worker khác đã nhận cùng đơn vị công việc.
+"Overlap" happens when a new trigger fires while an earlier run is still active, or when another worker already claimed the same work unit.
 
-| Chính sách | Hành vi | Khi phù hợp | Rủi ro / lưu ý |
+| Policy | Behavior | When suitable | Risks / caveats |
 | --- | --- | --- | --- |
-| **FORBID / SKIP** | Không bắt đầu lượt mới khi đã có lượt xung đột. | Job ghi đích không idempotent hoặc không thể chạy song song cùng partition. | Nếu bỏ trigger vĩnh viễn sẽ mất kỳ dữ liệu; cần ghi nhận và catch-up. |
-| **QUEUE** | Ghi yêu cầu mới vào hàng đợi bền vững để chạy sau. | Cần xử lý đủ mọi kỳ/ngày, nhưng chỉ cho một lượt đồng thời. | Queue có thể tăng không giới hạn; cần giới hạn backlog và ưu tiên. |
-| **ALLOW** | Cho chạy song song. | Các kỳ dữ liệu độc lập, output partition tách biệt, đủ tài nguyên. | Nếu cùng bảng/khóa hoặc update chung state sẽ tạo race. |
-| **REPLACE / CANCEL** | Yêu cầu dừng lượt cũ rồi chạy lượt mới. | Tác vụ làm mới snapshot có thể hủy và thay thế an toàn. | Yêu cầu hủy không đồng nghĩa worker đã dừng; cần fence, cleanup và publish an toàn. |
-| **COALESCE** | Gộp nhiều yêu cầu cùng phạm vi thành một lượt cập nhật. | Tính lại trạng thái mới nhất, không cần lưu từng kỳ riêng. | Không phù hợp khi mọi kỳ phải được kiểm toán hoặc có dữ liệu tách biệt. |
+| **FORBID / SKIP** | Do not start a new run while a conflicting one exists | Non-idempotent sinks or partitions unsafe for parallel runs | Permanently skipping triggers drops periods unless tracked and caught up |
+| **QUEUE** | Enqueue new request durably to run sequentially later | Every period/day must run, one at a time | Queues can grow unbounded; cap backlog and prioritize |
+| **ALLOW** | Run concurrently | Independent data periods, disjoint output partitions, ample resources | Shared tables/keys or shared state cause races |
+| **REPLACE / CANCEL** | Request stopping old run then launch new one | Snapshot refreshes safely cancellable and replaceable | Cancel request does not mean worker stopped; enforce fencing, cleanup, safe publish |
+| **COALESCE** | Merge multiple requests for the same scope into one refresh | Recomputing latest state without preserving per-trigger history | Unsuitable when every period requires separate auditing or isolated data |
 
-**Chạy cùng loại job** không nhất thiết là chồng lấn nguy hiểm. Hai lượt xử lý ngày 27 và 28 có thể chạy đồng thời nếu đọc/ghi partition riêng và không tranh chấp trạng thái chung. Ngược lại, hai lượt cùng ngày D nhưng có version nguồn khác nhau có thể xung đột ở `publish(D)` nếu cả hai cố cập nhật con trỏ “latest”.
+**Running the same job type** is not automatically dangerous overlap. Runs for day 27 and day 28 can run concurrently if reading/writing separate partitions with no shared mutable state. Conversely, two runs for the same day D with different source versions can collide at `publish(D)` if both update the "latest" pointer.
 
-Nên định nghĩa một **concurrency key** riêng:
+Define a distinct **concurrency key**:
 
 ```text
 concurrencyKey = jobName + businessDate + outputDataset
 
-Ví dụ:
+Example:
 aggregateSales|2026-11-28|sales_daily
 ```
 
-Khóa này có thể rộng hơn hoặc hẹp hơn logical run key. Chính sách phải bảo đảm **cùng một output partition không bị ghi bởi hai owner trái phép**, kể cả khi request xuất phát từ retry, nút khác, nút mới triển khai hoặc backfill.
+This key can be broader or narrower than the logical run key. Policies must ensure **no output partition is written concurrently by unauthorized owners**, even across retries, other nodes, newly deployed pods, or backfills.
 
-### Chọn chính sách theo điểm ghi dữ liệu
+### Choosing Policies by Write Boundary
 
-- Đọc nhiều nguồn độc lập có thể ALLOW song song.
-- Ghi cùng một bảng staging có version khác nhau có thể ALLOW nếu key/namespace tách biệt.
-- Ghi đè bảng đích chung hoặc chuyển con trỏ “current” nên có **publication gate** tuần tự.
-- Với streaming, hai consumer group độc lập có thể cùng đọc nhưng nếu cùng ghi một sink không idempotent sẽ có nguy cơ trùng kết quả.
-- Với job nặng, cần giới hạn **max active runs toàn hệ thống**, không chỉ cấm overlap cùng khóa.
+- Independent multi-source reads can use ALLOW concurrently.
+- Version-isolated staging table writes can use ALLOW if keys/namespaces are disjoint.
+- Overwriting shared target tables or flipping "current" pointers requires a serialized **publication gate**.
+- In streaming, two independent consumer groups reading together yet writing one non-idempotent sink still risk duplicate results.
+- For heavy jobs, cap **system-wide max active runs**, not merely per-key overlap.
 
-## 7. Java 17: ví dụ điều phối cục bộ với chống overlap và dependency
+## 7. Java 17: Local Coordination Example with Overlap Prevention and Dependencies
 
-Ví dụ tự chứa sau minh họa một coordinator nhận yêu cầu tính doanh thu ngày hôm trước. Job `aggregate` chỉ được bắt đầu khi `ingest` của **đúng ngày** đã `COMPLETED`. Một `AtomicBoolean` ngăn hai lời gọi `tick()` trong cùng JVM cùng vào vùng xử lý; một bảng trạng thái trong bộ nhớ ngăn claim trùng logical run.
+This self-contained example illustrates a coordinator handling requests to aggregate the previous day's revenue. `aggregate` only starts once `ingest` for the **exact same date** is `COMPLETED`. An `AtomicBoolean` prevents two local `tick()` calls from overlapping in the same JVM; an in-memory state table prevents double-claiming a logical run.
 
-Ví dụ được thiết kế để học **quy tắc điều phối**, **không phải bộ khóa phân tán cho production**.
+This example teaches **coordination rules**, **not production distributed locking**.
 
 ```java
 import java.time.Clock;
@@ -343,33 +343,33 @@ public final class LocalJobCoordinatorDemo {
                 clock, runs, date ->
                     System.out.println("Aggregating for " + date));
 
-        coordinator.tick(); // WAIT: ingest chưa xong.
+        coordinator.tick(); // WAIT: ingest not finished yet.
         LocalDate date = LocalDate.now(clock).minusDays(1);
         JobKey ingest = new JobKey("ingest", date);
         runs.claim(ingest);
         runs.complete(ingest);
 
-        coordinator.tick(); // Chạy aggregate đúng một lần.
-        coordinator.tick(); // SKIP: đã COMPLETED.
+        coordinator.tick(); // Runs aggregate exactly once.
+        coordinator.tick(); // SKIP: already COMPLETED.
     }
 }
 ```
 
-### Vì sao ví dụ chưa đủ cho production?
+### Why Is This Example Insufficient for Production?
 
-- `ConcurrentHashMap` và `AtomicBoolean` chỉ có tác dụng **bên trong một JVM**. Khi scale thành hai replica, mỗi tiến trình có registry riêng và cùng có thể chạy.
-- Nếu JVM chết giữa công việc, registry trong RAM mất hết trạng thái; không có lịch sử, lease hay khả năng khôi phục.
-- `claim` cho retry khi trạng thái là FAILED, nhưng không có attempt ID, retry limit, backoff hoặc chính sách kết quả đã ghi một phần.
-- Khi downstream cần **sẵn sàng dữ liệu**, trạng thái ingest COMPLETED chưa đủ; production phải kiểm tra manifest/quality gate/output version.
-- Ví dụ xử lý một **ngày hôm trước tại thời điểm tick**, không tự điền mọi ngày bị bỏ lỡ. Backfill phải tạo và claim từng business date cụ thể.
-- `aggregate.accept` được giả định đồng bộ. Nếu nó chỉ gửi tác vụ bất đồng bộ rồi trả về, không được đánh dấu COMPLETED trước khi có xác nhận kết quả cuối.
-- Nếu lỗi là `Error` hoặc tiến trình bị kill, ví dụ không bảo đảm chuyển trạng thái FAILED; production cần recovery/heartbeat thay vì dựa vào `catch`.
+- `ConcurrentHashMap` and `AtomicBoolean` work only **inside one JVM**. Scaling to two replicas gives each process its own registry, letting both run.
+- If the JVM crashes mid-job, the in-RAM registry loses all state; there is no history, lease, or recovery.
+- `claim` permits retrying `FAILED` runs yet lacks attempt IDs, retry limits, backoff, or partial-write handling.
+- When downstream needs **data readiness**, ingest `COMPLETED` alone is insufficient; production must check manifests, quality gates, and output versions.
+- The demo targets **yesterday at tick time** rather than filling missed days. Backfills must explicitly generate and claim each target business date.
+- `aggregate.accept` is assumed synchronous. If it dispatches async work and returns immediately, do not mark `COMPLETED` before final confirmation.
+- On `Error` or hard kill, `FAILED` transition is not guaranteed; production needs recovery/heartbeats rather than relying solely on `catch`.
 
-Dù có giới hạn, ví dụ minh họa rõ ba phép kiểm tra khác nhau: **dependency → overlap/claim → chạy và cập nhật trạng thái**.
+Despite those limits, the example clearly separates three checks: **dependencies → overlap/claim → execute and update state**.
 
-## 8. Đưa coordinator vào lịch mà không trộn lẫn trách nhiệm
+## 8. Integrating Coordinators into Schedules Without Mixing Responsibilities
 
-Trong ứng dụng Spring, lịch kích hoạt có thể gọi vào coordinator:
+In a Spring application, the schedule trigger calls into the coordinator:
 
 ```java
 import org.springframework.scheduling.annotation.Scheduled;
@@ -393,80 +393,80 @@ public class DailyTrigger {
 }
 ```
 
-Đoạn trích giả định có `DailyJobService` thuộc ứng dụng và cấu hình scheduling đã bật. `DailyJobService` phải kiểm tra sẵn sàng dữ liệu, claim bền vững, overlap, retry và trạng thái cuối. Sử dụng `Clock`/`ZoneId` được inject sẽ giúp kiểm thử ngày nghiệp vụ xác định hơn việc gọi `LocalDate.now(...)` trực tiếp trong production code.
+This snippet assumes an application `DailyJobService` with scheduling enabled. `DailyJobService` must handle data readiness, durable claims, overlaps, retries, and terminal status. Injecting `Clock`/`ZoneId` makes testing business dates deterministic compared to calling `LocalDate.now(...)` inline in production code.
 
-**Không mặc định `@Scheduled` tạo distributed lock:** mỗi replica ứng dụng có thể thực hiện trigger riêng. Nếu cần chỉ một instance phát trigger, có thể dùng scheduler bên ngoài hoặc cơ chế leader election phù hợp, nhưng **dù chỉ có một trigger**, worker xử lý vẫn nên có idempotency/claim để chống retry, gửi lặp và lỗi failover.
+**Never assume `@Scheduled` provides a distributed lock:** every application replica fires its own trigger. If only one instance should fire, use an external scheduler or proper leader election—and **even with a single trigger**, workers still need idempotency/claims against retries, duplicate dispatches, and failover.
 
-### Fixed delay khác fixed rate
+### Fixed Delay vs. Fixed Rate
 
-- **Fixed delay:** chờ một khoảng sau khi lượt gọi trước kết thúc rồi mới bắt đầu lượt tiếp theo trong phạm vi tác vụ được lập lịch.
-- **Fixed rate:** cố duy trì khoảng thời gian giữa các lần kích hoạt theo lịch; thực thi có thể trễ khi tác vụ trước quá lâu hoặc executor không đủ luồng.
-- **Cron:** kích hoạt theo thời gian lịch, chịu tác động của zone, DST, cấu hình cron và khả năng scheduler sẵn sàng.
+- **Fixed delay:** waits a fixed interval after the previous invocation finishes before starting the next invocation of that scheduled task.
+- **Fixed rate:** aims to keep a constant period between scheduled start times; executions delay if the prior run overruns or the executor lacks threads.
+- **Cron:** triggers by wall-clock calendar time, affected by timezone, DST, cron syntax, and scheduler availability.
 
-Một số scheduler có hành vi không chạy chồng **các lần thực thi của cùng một tác vụ định kỳ** trong nội bộ executor, nhưng **không** suy ra toàn hệ thống an toàn khi có trigger thủ công, nhiều job definition hoặc nhiều ứng dụng chạy trên các node khác nhau.
+Some schedulers avoid overlapping **executions of the same periodic task** within one local executor, yet **never** infer whole-system safety when manual triggers, multiple job definitions, or multiple nodes exist.
 
-## 9. Chống chạy trùng trên nhiều worker: claim bền vững, lease và fencing
+## 9. Preventing Multi-Worker Duplicates: Durable Claims, Leases, and Fencing
 
-Khi có nhiều replica hoặc cluster, cần một **nơi phân xử trạng thái dùng chung** như cơ sở dữ liệu với transaction/ràng buộc duy nhất, hoặc một cơ chế điều phối phân tán được thiết kế cho mục đích này.
+Across replicas or clusters, use a **shared state arbiter** such as a transactional database with unique constraints or a purpose-built distributed coordinator.
 
-### Quy trình claim theo khóa logic
+### Claim Workflow by Logical Key
 
 ```mermaid
 flowchart TD
-    T[Trigger mới / Retry / Backfill] --> K[Tính logicalRunKey + concurrencyKey]
-    K --> R{Dependencies đã sẵn sàng?}
-    R -->|Chưa| W[WAIT; ghi lý do và kiểm tra lại]
-    R -->|Có| C{Atomic claim trong store chung}
-    C -->|Thất bại| S[SKIP hoặc QUEUE theo policy]
-    C -->|Thành công| L[Nhận owner + lease + fencing token]
-    L --> P[Xử lý staging / checkpoint]
-    P --> Q[Quality gate + đối soát]
-    Q -->|Đạt| U[Commit/publish có kiểm tra ownership]
-    Q -->|Không| F[FAILED/HOLD + bằng chứng]
-    U --> D[COMPLETED + lịch sử attempt]
+    T[New trigger / Retry / Backfill] --> K[Compute logicalRunKey + concurrencyKey]
+    K --> R{Dependencies ready?}
+    R -->|No| W[WAIT; log reason and recheck]
+    R -->|Yes| C{Atomic claim in shared store}
+    C -->|Failed| S[SKIP or QUEUE per policy]
+    C -->|Succeeded| L[Receive owner + lease + fencing token]
+    L --> P[Process staging / checkpoint]
+    P --> Q[Quality gate + reconciliation]
+    Q -->|Passed| U[Commit/publish checking ownership]
+    Q -->|Failed| F[FAILED/HOLD + evidence]
+    U --> D[COMPLETED + attempt history]
 ```
 
-Các bước quan trọng:
+Key steps:
 
-1. Tạo **unique key** cho logical run và phạm vi output. Thiết lập ràng buộc duy nhất ở store bền vững.
-2. Claim bằng thao tác **atomic** (transaction/conditional update) để chỉ một owner thắng cho khóa xung đột.
-3. Ghi `attemptId`, `ownerId`, thời gian bắt đầu, `leaseUntil` và một **fencing token tăng đơn điệu** nếu kiến trúc có thể có worker bị treo rồi chạy lại.
-4. Worker gia hạn lease/heartbeat trong lúc thực thi. Nếu mất quyền, worker cần dừng an toàn; không được mặc định nó nhận được tín hiệu dừng ngay.
-5. Khi ghi kết quả, phải kiểm tra owner/fencing token **tại điểm ghi có hiệu lực**, hoặc dùng một cơ chế publish/commit giao dịch ngăn owner cũ tác động.
-6. Sau khi xác nhận đích đã commit và quality gate đạt, cập nhật trạng thái kết thúc tương ứng.
-7. Nếu worker chết hoặc lease hết hạn, recovery tạo **attempt mới**, không xóa lịch sử attempt cũ.
+1. Create **unique keys** for the logical run and output scope. Enforce unique constraints in durable storage.
+2. Claim via an **atomic** operation (transaction/conditional update) so only one owner wins for conflicting keys.
+3. Persist `attemptId`, `ownerId`, start timestamp, `leaseUntil`, and a **monotonically increasing fencing token** if stalled workers might wake up later.
+4. Workers renew leases/heartbeats during execution. Upon losing ownership, workers must stop safely; never assume stop signals arrive instantly.
+5. Check owner/fencing tokens **at the authoritative write point**, or use a transactional commit/publish mechanism blocking stale owners.
+6. After confirming sink commit and quality gates pass, update terminal status.
+7. If a worker dies or its lease expires, recovery creates a **new attempt** without deleting prior attempt history.
 
-### Vì sao lease một mình chưa đủ?
+### Why Leases Alone Are Insufficient
 
-Giả sử worker A giữ lock 60 giây. A bị stop-the-world GC trong 90 giây. Lease hết hạn, worker B nhận quyền xử lý. A tỉnh dậy và tiếp tục ghi dữ liệu. Nếu chỉ dựa vào “lock hết hạn nên B chạy”, **cả A lẫn B đều có thể cùng ghi**.
+Suppose worker A holds a 60-second lock. A pauses in a 90-second stop-the-world GC. The lease expires and worker B acquires ownership. A wakes up and resumes writing data. Relying solely on "lease expired so B runs" allows **both A and B to write concurrently**.
 
-**Fencing token** giải quyết bằng cách gắn số thế hệ tăng dần với quyền sở hữu. Sink hoặc publication gate phải **từ chối thao tác từ token cũ**. Nếu sink không hỗ trợ kiểm tra token, cần xây dựng một điểm commit/publish có tính nguyên tử và giới hạn quyền ghi để ngăn owner cũ công bố. Chỉ tạo một số token rồi ghi vào log không tự bảo vệ dữ liệu.
+**Fencing tokens** solve this by attaching an increasing generation number to ownership. The sink or publication gate must **reject operations carrying stale tokens**. If a sink cannot check tokens, introduce an atomic commit/publish point with restricted write authority blocking old owners. Merely generating a token and logging it protects nothing.
 
-### Trạng thái và dữ liệu phải nhất quán
+### State and Data Must Agree
 
-Không nên ghi `COMPLETED` vào metadata trước khi dữ liệu đích thực sự được publish. Nếu metadata và dữ liệu ở hai hệ thống khác nhau, không mặc định có transaction nguyên tử xuyên hệ thống. Những phương án thường dùng:
+Never record `COMPLETED` in metadata before target data is actually published. When metadata and data reside in separate systems, cross-system atomicity is not automatic. Common patterns:
 
-- Ghi output vào **staging có version**, kiểm tra chất lượng, rồi đổi con trỏ publication bằng thao tác nguyên tử có điều kiện.
-- Ghi với khóa idempotency, kiểm tra kết quả đã tồn tại trước khi retry.
-- Dùng transaction/outbox hoặc protocol commit do sink hỗ trợ khi áp dụng được.
-- Giữ trạng thái `COMMIT_UNKNOWN` hoặc tương đương khi không thể khẳng định kết quả sau mất kết nối, rồi đối soát trước khi retry.
+- Write output to **versioned staging**, validate quality, then flip the publication pointer via an atomic conditional update.
+- Write with idempotency keys and check existing results before retrying.
+- Use transactions/outboxes or sink-supported commit protocols where applicable.
+- Hold a `COMMIT_UNKNOWN` or equivalent state after connection drops, then reconcile before retrying.
 
-Ví dụ, timeout khi gọi ghi database có thể xảy ra **sau** khi DB đã commit. Retry ngay không kiểm tra có thể tạo duplicate dù scheduler và lock hoạt động đúng.
+For example, a database write timeout can happen **after** the DB already committed. Blindly retrying without checking can create duplicates even when schedulers and locks work perfectly.
 
-## 10. Retry, backoff, timeout và dead-letter phải theo loại lỗi
+## 10. Retries, Backoff, Timeouts, and Dead-Letters Must Match Error Class
 
-Không phải lỗi nào cũng nên retry:
+Not every error should be retried:
 
-| Lỗi | Ví dụ | Chính sách gợi ý |
+| Error | Example | Suggested policy |
 | --- | --- | --- |
-| **Lỗi tạm thời** | Network timeout, broker unavailable, DB throttle. | Retry có giới hạn, exponential backoff có jitter, theo dõi SLA. |
-| **Thiếu phụ thuộc** | Tệp chưa hoàn chỉnh, upstream chưa publish. | WAIT và kiểm tra lại theo sự kiện hoặc lịch; không xem là lỗi xử lý dữ liệu. |
-| **Lỗi dữ liệu cố định** | Sai schema, khóa bắt buộc rỗng, duplicate vi phạm contract. | FAIL/HOLD hoặc quarantine; không retry vô hạn cùng dữ liệu. |
-| **Xung đột ownership** | Logical run đã RUNNING ở worker khác. | SKIP/QUEUE theo overlap policy; không tự tạo instance mới để “né lock”. |
-| **Timeout không rõ commit** | Sink có thể đã xử lý dù caller không nhận phản hồi. | Đối soát/idempotency trước khi retry. |
-| **Mất quyền do fencing** | Worker cũ phát hiện token hết hiệu lực. | Dừng tác dụng phụ, ghi nhận lỗi owner; không cố ghi tiếp. |
+| **Transient failure** | Network timeout, broker unavailable, DB throttle | Bounded retry, exponential backoff with jitter, watch SLA |
+| **Missing dependency** | Incomplete file, upstream unpublished | WAIT and recheck on event or poll; do not count as data processing failure |
+| **Permanent data error** | Bad schema, null required key, contract-breaking duplicate | FAIL/HOLD or quarantine; never retry identical data forever |
+| **Ownership conflict** | Logical run already RUNNING on another worker | SKIP/QUEUE per overlap policy; never invent a new instance key to bypass locks |
+| **Ambiguous commit timeout** | Sink may have processed despite missing response | Reconcile/idempotency check before retry |
+| **Fenced out** | Stale worker detects expired token | Halt side effects, log owner loss; stop writing |
 
-Một chính sách retry nên chỉ rõ `maxAttempts`, điều kiện retryable, delay/backoff, jitter, timeout cho từng attempt và giới hạn deadline cho **toàn logical run**. Ví dụ minh họa:
+A retry policy should specify `maxAttempts`, retryable conditions, delay/backoff, jitter, per-attempt timeout, and an **overall logical-run deadline**. Illustrative example:
 
 ```text
 maxAttempts = 4
@@ -477,15 +477,15 @@ retryable = network_timeout, connection_reset, rate_limited
 nonRetryable = invalid_schema, duplicate_business_key
 ```
 
-Các giá trị là ví dụ, không phải mặc định của framework. Nếu nhiều worker retry đồng loạt sau cùng một sự cố, jitter giúp giảm tải dồn lên DB/API.
+These values are examples, not framework defaults. When many workers retry simultaneously after an outage, jitter prevents thundering herds on DBs/APIs.
 
-**Timeout không đồng nghĩa tác vụ đã dừng.** `Future.get(timeout)` ngừng chờ nhưng worker có thể tiếp tục. Khi thay owner, phải kiểm soát tác dụng phụ bằng idempotency/fencing và có cơ chế hủy hợp tác hoặc đóng tài nguyên phù hợp.
+**Timeout does not mean the task stopped.** `Future.get(timeout)` stops waiting while the worker may keep running. When transferring ownership, guard side effects with idempotency/fencing and add cooperative cancellation or resource-closing hooks.
 
-## 11. Backfill và chạy bù: độc lập với trigger thường kỳ
+## 11. Backfills and Catch-Up: Independent of Routine Triggers
 
-Backfill có thể được yêu cầu vì job bị lỗi, nguồn đến muộn hoặc thay đổi logic nghiệp vụ. Đừng tạo backfill bằng cách sửa đồng hồ hệ thống hoặc chạy lại “ngày hôm qua” nhiều lần.
+Backfills may be requested due to failed jobs, late sources, or business logic updates. Never trigger backfills by altering system clocks or rerunning "yesterday" repeatedly.
 
-### Mỗi lượt chạy bù phải có phạm vi dữ liệu cụ thể
+### Each Backfill Must Specify Exact Data Scope
 
 ```text
 backfillRequest:
@@ -498,65 +498,65 @@ backfillRequest:
   reason: upstream_correction
 ```
 
-Quy trình:
+Workflow:
 
-1. Lấy danh sách business date/version cần bù, không phụ thuộc thời điểm scheduler hiện tại.
-2. Kiểm tra dependency cho **từng ngày**; ngày chưa sẵn sàng vào WAIT thay vì đánh dấu COMPLETED.
-3. Đối chiếu logical run đã có: **không** chạy lại instance đã publish nếu chính sách không cho phép.
-4. Giới hạn số backfill hoạt động, ưu tiên lịch định kỳ đang cần SLA nếu hợp đồng yêu cầu.
-5. Ghi vào phiên bản staging riêng, đối soát rồi publish theo policy để không ghi đè dữ liệu mới hơn một cách vô ý.
-6. Lưu nguyên nhân, người yêu cầu và liên kết lineage tới input snapshot.
+1. Enumerate target business dates/versions independently of current scheduler time.
+2. Check dependencies for **each date**; unready dates enter WAIT rather than being marked COMPLETED.
+3. Cross-check existing logical runs: do **not** rerun already-published instances unless policy allows it.
+4. Cap concurrent backfills and prioritize routine scheduled runs meeting SLAs if required.
+5. Write to isolated staging versions, reconcile, and publish per policy so newer data is never accidentally overwritten.
+6. Record reason, requester, and lineage links to input snapshots.
 
-Nếu dữ liệu nguồn được sửa sau khi một ngày đã COMPLETED, không nên âm thầm ghi đè metadata của lần cũ. Hãy xác định một **input version mới** và quan hệ thay thế đầu ra, đồng thời kiểm soát publication pointer.
+If source data was corrected after a day already completed, never silently overwrite the old run's metadata. Define a **new input version** and superseding output relationship, controlling the publication pointer cleanly.
 
-### Backfill có thể tranh chấp với lịch hiện tại
+### Backfills Can Contend with Live Schedules
 
-Ví dụ backfill của ngày D và daily trigger cho cùng ngày D đến gần nhau. Nếu concurrency key bao gồm `job + businessDate + outputDataset`, cả hai phải tranh cùng quyền sở hữu/publish. Nếu lịch bù tạo một key tùy ý mới để tránh claim, cơ chế chống chạy trùng không còn ý nghĩa.
+Suppose a backfill for day D and the daily trigger for day D arrive close together. When concurrency keys include `job + businessDate + outputDataset`, both contend for the same ownership/publish gate. If backfills invent arbitrary new keys to bypass claims, overlap protection breaks down.
 
-## 12. Batch, streaming và cửa sổ thời gian cần cách điều phối khác nhau
+## 12. Batch, Streaming, and Time Windows Require Different Coordination
 
-| Bối cảnh | Lịch/phụ thuộc | Overlap cần kiểm soát |
+| Context | Schedule / dependency | Overlap to control |
 | --- | --- | --- |
-| **Batch ETL** | Theo cron hoặc sự kiện input ready; DAG theo business date. | Hai lượt cùng partition hoặc cùng bảng output. |
-| **Báo cáo sau streaming** | Chờ watermark/cutoff và quality gate của cửa sổ. | Nhiều lượt tổng hợp/publish cùng cửa sổ. |
-| **Streaming liên tục** | Consumer/job thường chạy dài hạn, không cần cron mỗi vài phút để “xử lý lại tất cả”. | Hai consumer cùng xử lý và ghi trùng, failover, replay sau restart. |
-| **Job phân tán** | Worker nhận task từ orchestrator/queue. | Lease, fencing, atomic claim và idempotency tại sink. |
-| **CDC + snapshot/backfill** | Snapshot và luồng thay đổi phải có mốc chuyển tiếp nhất quán. | Hai đường dữ liệu cùng tạo record tương ứng, dễ duplicate hoặc bỏ sót. |
+| **Batch ETL** | Cron or input-ready event; DAG by business date | Two runs on the same partition or output table |
+| **Post-streaming reports** | Wait for window watermark/cutoff and quality gate | Multiple aggregate/publish runs for the same window |
+| **Continuous streaming** | Long-lived consumer/job, no cron every few minutes to "reprocess all" | Two consumers processing and double-writing, failover, post-restart replay |
+| **Distributed jobs** | Workers pulling tasks from orchestrator/queue | Leases, fencing, atomic claims, sink idempotency |
+| **CDC + snapshot/backfill** | Snapshot and change stream need consistent handoff point | Both paths emitting overlapping records, risking duplicates or gaps |
 
-Một vấn đề phổ biến là muốn báo cáo ngày D kết thúc đúng 00:00, trong khi dữ liệu có **event time** thuộc D nhưng đến muộn. Thay vì giả định cron nửa đêm đồng nghĩa đầu vào đã đầy đủ, cần định nghĩa:
+A common challenge is wanting day D's report at 00:00 while events with **event time** in D arrive late. Instead of assuming midnight cron implies complete inputs, define:
 
-- Cutoff nghiệp vụ và độ trễ được phép chấp nhận.
-- Watermark/offset/manifest làm tín hiệu “đủ dữ liệu để publish”.
-- Khả năng cập nhật bản đã publish khi có sự kiện muộn (correction/revision).
-- Concurrency key cho cùng cửa sổ hoặc phiên bản báo cáo.
-- Phạm vi state cần giữ để replay, deduplication và khôi phục.
+- Business cutoff and allowed lateness.
+- Watermark/offset/manifest signals indicating "sufficient data to publish."
+- Revision/correction semantics when late events update published outputs.
+- Concurrency keys covering the same window or report version.
+- Required state retention for replays, deduplication, and recovery.
 
-Với Flink/Spark streaming, checkpoint giúp khôi phục trạng thái theo semantics của engine nhưng **không thay thế** khóa publication hoặc giao thức idempotent ở đích. Hai job khác nhau đọc cùng một sự kiện và cùng ghi vào một DB vẫn cần thiết kế chống trùng.
+In Flink/Spark streaming, checkpoints recover state per engine semantics yet **do not replace** publication locks or idempotent sinks. Two distinct jobs reading the same event and writing one DB still require deduplication.
 
-## 13. Quan sát và vận hành: log, metrics, tracing và cảnh báo
+## 13. Operations and Observability: Logs, Metrics, Traces, and Alerts
 
-Cần quan sát cả **scheduler**, **dependency** và **execution**, thay vì chỉ log dòng “job started” và “job finished”.
+Monitor **scheduler**, **dependencies**, and **execution** together rather than logging only "job started" and "job finished."
 
-### Bộ chỉ số tối thiểu
+### Minimum Metric Set
 
-| Metric / tín hiệu | Ý nghĩa | Gợi ý hành động |
+| Metric / signal | Meaning | Suggested action |
 | --- | --- | --- |
-| `scheduler_trigger_total` | Số trigger đã phát, theo loại lịch/manual/backfill. | Phát hiện scheduler dừng hoặc kích hoạt bất thường. |
-| `scheduled_to_start_seconds` | Độ trễ từ lịch tới lúc worker thực sự chạy. | Kiểm tra queue, resource và dependency. |
-| `dependency_wait_seconds` | Thời gian chờ input/upstream sẵn sàng. | Xác định nguồn bị chậm hoặc quality gate bị chặn. |
-| `active_runs` | Số logical run đang thực thi. | Kiểm soát tài nguyên và overlap. |
-| `queued_runs` / `oldest_pending_age` | Độ dài và tuổi hàng đợi. | Nhận biết backlog, thiếu năng lực hoặc job bị kẹt. |
-| `overlap_rejected_total` | Số trigger không nhận claim do xung đột. | Phân biệt hoạt động bình thường với lịch bị bỏ lỡ. |
-| `run_duration_seconds` | Thời gian xử lý mỗi attempt. | Theo dõi p50/p95/p99 và regression. |
-| `retry_total` / `failed_runs` | Retry và lỗi theo loại. | Cảnh báo lỗi nguồn/đích, tránh retry storm. |
-| `heartbeat_age_seconds` | Độ tuổi heartbeat owner. | Phát hiện worker có khả năng mất kết nối. |
-| `input_freshness_seconds` | Độ trễ nguồn so với mốc dữ liệu kỳ vọng. | Cảnh báo upstream và SLA dữ liệu. |
-| `published_lag_seconds` | Độ trễ đến khi snapshot hợp lệ được công bố. | Đo mục tiêu nghiệp vụ thực sự. |
-| `reconciliation_mismatch_total` | Số lần đầu ra không khớp hợp đồng. | Chặn publish và điều tra dữ liệu. |
+| `scheduler_trigger_total` | Triggers fired by schedule/manual/backfill | Detect stopped schedulers or abnormal firing |
+| `scheduled_to_start_seconds` | Delay from schedule until worker starts | Check queues, resources, and dependencies |
+| `dependency_wait_seconds` | Time waiting for inputs/upstream readiness | Spot slow sources or blocked quality gates |
+| `active_runs` | Logical runs currently executing | Manage resource limits and overlap |
+| `queued_runs` / `oldest_pending_age` | Queue length and age | Spot backlogs, capacity shortfalls, or stuck jobs |
+| `overlap_rejected_total` | Triggers denied claim due to conflict | Distinguish normal overlap prevention from missed runs |
+| `run_duration_seconds` | Execution duration per attempt | Track p50/p95/p99 and regressions |
+| `retry_total` / `failed_runs` | Retries and errors by category | Alert on source/sink failures, prevent retry storms |
+| `heartbeat_age_seconds` | Age of owner heartbeat | Spot disconnected workers |
+| `input_freshness_seconds` | Source lag behind expected data milestone | Alert on upstream delays and data SLAs |
+| `published_lag_seconds` | Delay until valid snapshot publishes | Measures true business objective |
+| `reconciliation_mismatch_total` | Output failing contract reconciliation | Block publication and investigate data |
 
-Các tên chỉ số là ví dụ để thiết kế, không phải tiêu chuẩn bắt buộc. Khi gắn label vào metric, **không dùng runId/batchId/customerId tùy ý** nếu gây cardinality rất cao. Dùng nhóm label ổn định (`job_name`, `status`, `error_class`, `source_system`) và đưa ID chi tiết vào log/tracing có kiểm soát.
+Metric names are illustrative design examples, not mandatory standards. When labeling metrics, **avoid unbounded runId/batchId/customerId labels** that blow up cardinality. Use stable labels (`job_name`, `status`, `error_class`, `source_system`) and store detailed IDs in controlled logs/traces.
 
-### Log theo cấu trúc và correlation
+### Structured Logs and Correlation
 
 ```json
 {
@@ -573,42 +573,42 @@ Các tên chỉ số là ví dụ để thiết kế, không phải tiêu chuẩ
 }
 ```
 
-Đây là ví dụ log, không phải schema chuẩn. Trong một triển khai thực, nếu claim thất bại, trường `owner` có thể là worker đang sở hữu hoặc worker mới gửi yêu cầu; phải đặt tên rõ để tránh hiểu nhầm. Không log thông tin nhạy cảm của khách hàng, khóa truy cập hoặc toàn bộ payload đầu vào.
+This is a log example, not a standard schema. In real code, when a claim fails, `owner` could mean the existing owner or the requesting worker; name fields clearly to avoid ambiguity. Never log sensitive customer info, access keys, or full input payloads.
 
-Trace có thể liên kết `trigger → dependency check → claim → processing step → quality gate → publish`. Với batch dài, không nhất thiết giữ một span mở hàng giờ nếu gây gánh nặng quan sát; có thể dùng trace/link hoặc event theo từng giai đoạn và một `runId` bền vững.
+Traces can connect `trigger → dependency check → claim → processing step → quality gate → publish`. For multi-hour batches, avoid holding one span open for hours if it strains tracing; emit stage-level traces/links connected by a durable `runId`.
 
-### Cảnh báo phải dẫn tới hành động cụ thể
+### Alerts Must Drive Concrete Actions
 
-- Không có snapshot mới sau deadline → kiểm tra dependency wait, queue và owner.
-- Overlap rejection liên tục → kiểm tra run lâu, claim/lease và scheduler nhiều replica.
-- Attempt RUNNING không có heartbeat → kiểm tra worker trước khi recovery; **không giả định quyền ghi cũ đã mất**.
-- Reconcile thất bại → giữ staging, chặn publication, không xem pipeline thành công chỉ vì task cuối không ném exception.
-- Queue backfill tăng → giới hạn đồng thời và điều chỉnh lịch ưu tiên.
+- No new snapshot past deadline → check dependency waits, queues, and owners.
+- Repeated overlap rejections → inspect long-running jobs, claim/leases, and multi-replica schedulers.
+- `RUNNING` attempt without heartbeat → inspect worker before recovery; **never assume old write authority vanished**.
+- Reconciliation failed → hold staging, block publication, never call a pipeline succeeded merely because the final task threw no exception.
+- Backfill queue growing → cap concurrency and prioritize routine SLAs.
 
-Thông báo cảnh báo cần có run key, data date, input/output version, lần thử, owner, thời điểm và đường truy cập bằng chứng. Nếu thiếu các thông tin này, người vận hành có thể bấm “rerun” nhầm một job đang tiếp tục ghi dữ liệu.
+Alert notifications should carry run key, data date, input/output version, attempt number, owner, timestamp, and links to evidence. Without these, on-call responders may accidentally click "rerun" on a job still actively writing data.
 
-## 14. Kiểm thử lịch chạy, dependency và overlap
+## 14. Testing Schedules, Dependencies, and Overlaps
 
-Không thể chỉ viết một test với `Thread.sleep` và hy vọng đúng giờ. Nên tiêm `Clock` khi tính ngày nghiệp vụ và tạo fake repository/worker để chủ động điều khiển các trạng thái.
+Never write tests that merely `Thread.sleep` and hope timing lines up. Inject `Clock` for business-date logic and use fake repositories/workers to drive states deterministically.
 
-| Ca kiểm thử | Thiết lập | Điều phải khẳng định |
+| Test case | Setup | Assertion |
 | --- | --- | --- |
-| Chưa đủ dependency | Ingest D chưa COMPLETED hoặc dataset chưa READY. | Aggregate D không được claim/chạy; lý do WAIT được ghi. |
-| Đủ dependency | Ingest D completed, quality pass, input version đúng. | Chỉ một attempt hợp lệ được nhận quyền. |
-| Hai trigger đồng thời | Hai worker cùng claim logical run D. | Đúng một owner nhận quyền tại store chung. |
-| Hai ngày độc lập | D và D+1 cùng ready, output partition tách biệt. | ALLOW khi chính sách cho phép, không khóa thừa. |
-| Trigger khi RUNNING | Cùng concurrency key đã có owner. | SKIP/QUEUE/REPLACE đúng policy, không ghi đè dữ liệu. |
-| Job FAILED rồi retry | Attempt trước lỗi sau khi đã ghi một phần. | Attempt mới dùng idempotency/checkpoint, không nhân đôi đầu ra. |
-| Worker mất lease | A bị treo, B claim token mới; A tỉnh lại. | Sink/publication từ A bị từ chối bởi fence, nếu dùng fencing. |
-| Scheduler offline | Một số ngày bị bỏ lỡ. | Catch-up/backfill theo chính sách, không chỉ chạy ngày gần nhất. |
-| DST hoặc đổi zone | Lịch 02:30 ở vùng đổi giờ. | Quy tắc missed/duplicate fire được xác nhận cho scheduler cụ thể. |
-| Input đến muộn | Snapshot D chưa đủ lúc trigger, sau đó READY. | Không publish sớm; có thể chạy khi input đã sẵn sàng. |
-| Quality gate thất bại | Join/aggregate xong nhưng đối soát lệch. | Không publish; giữ staging, báo trạng thái và bằng chứng. |
-| Mất kết nối lúc commit | Sink có thể đã commit khi caller timeout. | Đối soát trước retry, không ghi trùng. |
+| Missing dependency | Ingest D not COMPLETED or dataset not READY | Aggregate D cannot claim/run; WAIT reason recorded |
+| Satisfied dependency | Ingest D completed, quality passed, right input version | Exactly one valid attempt claims ownership |
+| Two concurrent triggers | Two workers race to claim logical run D | Exactly one owner wins in shared store |
+| Two independent dates | D and D+1 both ready, disjoint output partitions | ALLOW runs concurrently when permitted, no unnecessary locks |
+| Trigger while RUNNING | Same concurrency key already owned | SKIP/QUEUE/REPLACE matches policy, zero overwrites |
+| FAILED job then retry | Prior attempt failed after partial write | New attempt uses idempotency/checkpoints, zero duplicate output |
+| Worker loses lease | A hangs, B claims higher token; A wakes up | Sink/publication from A rejected by fence, when fencing is used |
+| Scheduler offline | Multiple days missed | Catch-up/backfill follows policy rather than running only latest day |
+| DST or timezone shift | 02:30 schedule across DST transition | Skipped/repeated fire rules verified for exact scheduler |
+| Late-arriving input | Snapshot D incomplete at trigger, later becomes READY | Does not publish early; runs once ready |
+| Quality gate failure | Join/aggregate succeeds yet reconciliation disagrees | Does not publish; keeps staging, reports status and evidence |
+| Connection lost at commit | Sink may have committed when caller timed out | Reconciles before retry, zero duplicate writes |
 
-### Ví dụ JUnit 5: kiểm tra dependency trước claim
+### JUnit 5 Example: Testing Dependency Before Claim
 
-Với lớp `LocalJobCoordinatorDemo` ở mục 7 và cấu hình clock cố định, ta có thể xác nhận không xử lý trước khi upstream hoàn thành:
+Using `LocalJobCoordinatorDemo` from section 7 and a fixed clock, we verify nothing runs before upstream completes:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -652,51 +652,50 @@ class LocalJobCoordinatorDemoTest {
 }
 ```
 
-Test này chứng minh logic **trong một JVM**, không phải tính đúng của claim phân tán. Kiểm thử concurrency thật cần một store chung có transaction, hai owner cạnh tranh claim và một điểm publish kiểm tra fencing/idempotency.
+This test proves logic **within one JVM**, not correctness of distributed claims. Real concurrency tests require a transactional shared store, two competing owners racing to claim, and a publish boundary checking fencing/idempotency.
 
-Khi kiểm thử cron theo DST hay scheduler engine cụ thể, cần dùng API/tài liệu phiên bản đó để tính các mốc kích hoạt kỳ vọng. Không dùng logic tự tính cộng `Duration.ofHours(24)` làm đại diện cho “ngày tiếp theo” ở mọi múi giờ.
+When testing cron across DST or specific scheduler engines, consult that exact version's API/docs to determine expected firing times. Never assume adding `Duration.ofHours(24)` yields "the next day" across every timezone.
 
-## 15. Tình huống vận hành và cách phân tích
+## 15. Operational Scenarios and Analysis
 
-**Tình huống A.** Cron đã kích hoạt `aggregateSales(D)` đúng 02:00 nhưng file đầu vào của ngày D chỉ được upload xong lúc 02:20. Có nên coi 02:00 là một lần FAILED và retry liên tục?
+**Scenario A.** Cron triggered `aggregateSales(D)` at 02:00, yet day D's input file finishes uploading at 02:20. Should 02:00 be treated as `FAILED` and retried continuously?
 
-**Phân tích:** Đây có thể là trạng thái `WAITING_DEPENDENCIES`, không phải lỗi xử lý dữ liệu. Theo dõi thời gian chờ, dùng manifest/quality gate để xác nhận sẵn sàng và khởi chạy khi có tín hiệu phù hợp. Cảnh báo nếu vượt SLA.
+**Analysis:** This belongs in `WAITING_DEPENDENCIES`, not a processing error. Monitor wait time, use manifests/quality gates to confirm readiness, and launch upon readiness signals. Alert if wait exceeds SLA.
 
-**Tình huống B.** Hai pod Spring Boot cùng chạy `@Scheduled` và cả hai bắt đầu ghi bảng `sales_daily` của cùng ngày. Thêm `synchronized` vào phương thức có đủ không?
+**Scenario B.** Two Spring Boot pods both run `@Scheduled` and start writing day D into `sales_daily`. Is adding `synchronized` to the method sufficient?
 
-**Phân tích:** Không. `synchronized` chỉ khóa trong một JVM. Cần atomic claim/lock dùng chung, concurrency key rõ ràng và cơ chế commit/idempotency hoặc fencing ở điểm ghi.
+**Analysis:** No. `synchronized` locks only within one JVM. You need shared atomic claims/locks, clear concurrency keys, and commit/idempotency or fencing at the write boundary.
 
-**Tình huống C.** Worker A bị mất kết nối, lease hết hạn và B nhận lại job. A khôi phục và ghi phần dữ liệu còn dở. Chính sách lease đã giải quyết hết vấn đề?
+**Scenario C.** Worker A lost connectivity, its lease expired, and B picked up the job. A recovers and writes remaining data. Did leases solve everything?
 
-**Phân tích:** Chưa. Lease giúp chuyển quyền sở hữu, nhưng owner cũ vẫn có thể tiếp tục. Cần token thế hệ được kiểm tra tại sink/publication gate hoặc một cơ chế bảo vệ tương đương.
+**Analysis:** Not yet. Leases transfer ownership, yet the old owner can still keep executing. You need generation tokens enforced at the sink/publication gate or an equivalent safeguard.
 
-**Tình huống D.** Job ngày 27 FAILED, lịch ngày 28 vẫn chạy và publish kết quả ngày 28. Có đúng không?
+**Scenario D.** Day 27's job FAILED, yet day 28's schedule runs and publishes day 28. Is that valid?
 
-**Phân tích:** Tùy dependency. Nếu ngày 28 độc lập và dữ liệu đầy đủ, có thể cho chạy. Nếu báo cáo ngày 28 phụ thuộc tổng lũy kế hoặc checkpoint ngày 27, phải chặn/chờ hoặc xây kế hoạch tái tính đúng. Không mặc định mọi ngày phụ thuộc nối tiếp hay luôn độc lập.
+**Analysis:** Depends on dependencies. If day 28 is independent and its inputs are complete, running may be fine. If day 28 depends on cumulative totals or checkpoints from day 27, block/wait or plan proper recomputation. Never assume days are always chained or always independent.
 
-**Tình huống E.** Sau backfill ngày D, job tạo một phiên bản snapshot mới nhưng có một job đã publish phiên bản cũ cho cùng D. Làm thế nào không mất lineage?
+**Scenario E.** After backfilling day D, the job emits a new snapshot version while an earlier job already published an old version for D. How do you preserve lineage?
 
-**Phân tích:** Giữ mỗi input/output version, attempt và quan hệ supersede, cập nhật publication pointer có điều kiện. Không xóa lịch sử cũ hoặc ghi đè dữ liệu không có version.
+**Analysis:** Keep each input/output version, attempt, and supersede link, updating publication pointers conditionally. Never delete history or overwrite unversioned data.
 
-**Tình huống F.** Dashboard báo “job COMPLETED”, nhưng số tiền sau join không khớp số liệu nguồn. Có nên cho downstream đọc?
+**Scenario F.** Dashboard shows "job COMPLETED," yet post-join totals mismatch source figures. Should downstream be allowed to read?
 
-**Phân tích:** Không nếu hợp đồng yêu cầu đối soát chính xác. Trạng thái execution và trạng thái quality/publication phải tách nhau; giữ staging và chặn công bố theo quality gate.
+**Analysis:** Not if the contract requires exact reconciliation. Separate execution status from quality/publication status; hold staging and block publication via quality gates.
 
-## 16. Checklist thiết kế điều phối có thể vận hành
+## 16. Operable Coordination Design Checklist
 
-- Đã xác định schedule, time zone, DST/misfire policy và data cutoff theo ngày nghiệp vụ chưa?
-- Scheduler có tách khỏi kiểm tra dependency và quyền nhận job không?
-- Mọi dependency có gắn **đúng business date, source version và trạng thái dữ liệu READY** không?
-- Đã định nghĩa logical run key, execution attempt và concurrency key khác nhau khi cần chưa?
-- Có chính sách SKIP/QUEUE/ALLOW/REPLACE/COALESCE cho từng loại xung đột không?
-- Khi bị SKIP, kỳ dữ liệu đó có được catch-up hoặc ghi nhận missed-run để xử lý sau không?
-- Nếu chạy nhiều replica, atomic claim có store chung, ràng buộc duy nhất, lease/heartbeat và fencing phù hợp không?
-- Worker cũ bị treo có thể ghi vào sink sau khi mất quyền không? Điểm publish bảo vệ thế nào?
-- Retry/backoff có giới hạn, phân biệt thiếu dependency với lỗi tạm thời và lỗi dữ liệu cố định không?
-- Backfill có khóa phiên bản, giới hạn đồng thời, quyền phê duyệt và cơ chế publish an toàn không?
-- Khi job hoàn thành, đã đối soát quality, số bản ghi, tiền và trạng thái commit trước khi đánh dấu published chưa?
-- Dashboard có đủ schedule lag, dependency wait, backlog, active runs, overlap, heartbeat, attempt history và published lag không?
-- Đã kiểm thử crash, retry, timeout không rõ commit, hai worker claim đồng thời, DST, sự kiện đến muộn và phục hồi chưa?
+- Are schedules, timezones, DST/misfire policies, and business-date data cutoffs defined?
+- Is scheduling separated from dependency verification and job claiming?
+- Does every dependency bind **exact business date, source version, and READY dataset status**?
+- Are logical run keys, execution attempts, and concurrency keys separated where needed?
+- Are SKIP/QUEUE/ALLOW/REPLACE/COALESCE policies assigned per conflict type?
+- When SKIPped, are missed periods caught up or logged as missed runs for follow-up?
+- Across multiple replicas, do atomic claims use shared storage, unique constraints, leases/heartbeats, and fencing?
+- Can a stalled legacy worker write to the sink after losing ownership? How does the publish point protect against it?
+- Are retries/backoffs bounded, distinguishing missing dependencies from transient errors and permanent data errors?
+- Do backfills enforce version locks, concurrency caps, approvals, and safe publication?
+- Upon completion, are quality, record counts, monetary totals, and commits reconciled before marking published?
+- Does the dashboard show schedule lag, dependency wait, backlog, active runs, overlaps, heartbeats, attempt history, and publish lag?
+- Have crashes, retries, ambiguous commit timeouts, concurrent worker claims, DST, late events, and recovery been tested?
 
-**Ghi nhớ:** Một pipeline đáng tin cậy không chỉ “chạy theo cron”. **Lịch** cho biết thời điểm xem xét bắt đầu; **phụ thuộc và chất lượng dữ liệu** quyết định đã đủ điều kiện hay chưa; **claim, concurrency key và chính sách overlap** quyết định có được phép chạy đồng thời không; **idempotency, fencing, checkpoint và publication gate** bảo vệ kết quả khi retry, backfill hoặc worker gặp sự cố. Với DATA_PROCESSING, hãy theo dõi đến khi **dữ liệu đúng đã được công bố**, không chỉ đến khi một hàm Java trả về.
-
+**Takeaway:** a reliable pipeline does more than "run on cron." **Schedules** specify when to evaluate starting; **dependencies and data quality** decide readiness; **claims, concurrency keys, and overlap policies** govern concurrency; and **idempotency, fencing, checkpoints, and publication gates** protect outputs across retries, backfills, and worker failures. In DATA_PROCESSING, track pipelines until **accurate data is published**, not merely until a Java method returns.

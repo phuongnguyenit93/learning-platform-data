@@ -1,30 +1,30 @@
-# Triển khai cuốn chiếu theo nhóm và rút máy khỏi bộ cân bằng tải
+# Rolling Deployment by Group and Draining Machines from the Load Balancer
 
-Với một cụm máy chủ ảo (VM) đang phục vụ production, cập nhật từng máy một hoặc từng nhóm nhỏ giúp dịch vụ tiếp tục hoạt động trong khi phần mềm mới được triển khai. Tuy nhiên, trước khi dừng dịch vụ hoặc thay image/package trên một VM, máy đó cần được rút khỏi bộ cân bằng tải (load balancer, LB). LB phải ngừng đưa request mới tới máy, các kết nối hiện hữu cần được drain trong giới hạn thời gian, rồi máy mới được cập nhật, kiểm tra và đưa trở lại pool.
+For a cluster of virtual machines (VMs) serving production, updating one machine at a time or in small batches keeps the service running while new software is deployed. However, before stopping the service or replacing an image/package on a VM, that machine must be removed from the load balancer (LB). The LB must stop sending new requests to the machine, existing connections must be drained within a time limit, and only then should the machine be updated, verified, and returned to the pool.
 
-Triển khai cuốn chiếu (rolling deployment) chỉ an toàn khi còn đủ capacity phục vụ trong suốt quá trình. Việc rút máy khỏi LB cũng không tự động kết thúc các kết nối đang mở; HTTP keep-alive, HTTP/2, WebSocket, TCP session và request dài có thể tiếp tục tồn tại. Ứng dụng, LB và automation phải phối hợp để hoàn tất công việc đang chạy, tránh request reset, xử lý trùng hoặc mất dữ liệu.
+A rolling deployment is only safe when sufficient serving capacity remains throughout the process. Removing a machine from the LB also does not automatically terminate open connections; HTTP keep-alive, HTTP/2, WebSocket, TCP sessions, and long-running requests can persist. The application, LB, and automation must coordinate to complete in-flight work and prevent connection resets, duplicate processing, or data loss.
 
-Bài này hướng dẫn tổ chức rollout theo batch trên VM/server, tính headroom, kiểm tra sức khỏe, deregister/drain target, cập nhật máy, xác minh phiên bản mới rồi đăng ký lại vào LB. Các nguyên tắc có thể áp dụng với cloud instance group, autoscaling group, virtual machine scale set, máy chủ vật lý hoặc cụm HAProxy/Nginx; tên thao tác cụ thể phụ thuộc nền tảng.
+This lesson guides how to organize batch rollouts on VMs/servers, calculate headroom, run health checks, deregister/drain targets, update machines, verify the new version, and re-register them with the LB. These principles apply to cloud instance groups, autoscaling groups, virtual machine scale sets, physical servers, or HAProxy/Nginx clusters; exact operation names depend on the platform.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích rolling deployment theo nhóm và vai trò của load balancer.
-2. Tính batch size và capacity dự phòng để không làm cụm quá tải khi rút máy.
-3. Phân biệt health check, deregistration, connection draining và shutdown ứng dụng.
-4. Thiết kế trình tự drain → update → verify → register lại cho từng VM.
-5. Xử lý HTTP keep-alive, HTTP/2, WebSocket, TCP connection và background job.
-6. Dùng startup/readiness/health checks để quyết định khi nào VM được nhận traffic.
-7. Tự động hóa rollout có giới hạn batch, pause, timeout và rollback.
-8. Bảo đảm tương thích dữ liệu/cấu hình khi phiên bản cũ và mới cùng tồn tại.
-9. Quan sát release theo version, instance, LB target health, latency và error rate.
+1. Explain batch-based rolling deployment and the role of the load balancer.
+2. Calculate batch size and reserve capacity to avoid overloading the cluster when draining machines.
+3. Distinguish health checks, deregistration, connection draining, and application shutdown.
+4. Design the drain → update → verify → re-register sequence for each VM.
+5. Handle HTTP keep-alive, HTTP/2, WebSocket, TCP connections, and background jobs.
+6. Use startup/readiness/health checks to decide when a VM may receive traffic.
+7. Automate rollouts with batch limits, pauses, timeouts, and rollback.
+8. Ensure data/configuration compatibility while old and new versions coexist.
+9. Observe releases by version, instance, LB target health, latency, and error rate.
 
-## 1. Rolling deployment trên cụm VM là gì?
+## 1. What Is Rolling Deployment on a VM Cluster?
 
-### 1.1. Cụm máy chủ phía sau load balancer
+### 1.1. Server Cluster Behind a Load Balancer
 
-Một mô hình phổ biến gồm client, load balancer và một pool nhiều VM cùng chạy dịch vụ:
+A common topology consists of clients, a load balancer, and a pool of multiple VMs running the service:
 
 ```text
                  +--------------------+
@@ -40,233 +40,233 @@ Clients -------->| Load Balancer      |
           +-----+       +-----+       +-----+
 ```
 
-Rolling deployment thay phiên bản trên một nhóm nhỏ VM trong khi các VM còn lại tiếp tục phục vụ. Khi VM trong batch đã được cập nhật và vượt qua kiểm tra, nó được đưa lại vào LB pool; sau đó mới chuyển sang batch kế tiếp.
+Rolling deployment replaces the version on a small group of VMs while the remaining VMs continue serving. Once the VMs in a batch are updated and pass verification, they are returned to the LB pool; only then does the rollout proceed to the next batch.
 
-### 1.2. Các trạng thái của một VM trong rollout
+### 1.2. VM States During a Rollout
 
-Một VM thường đi qua các trạng thái logic:
+A VM typically transitions through the following logical states:
 
-| Trạng thái | Ý nghĩa | Có nhận request mới? |
+| State | Meaning | Receives New Requests? |
 | --- | --- | --- |
-| `IN_SERVICE` | Đã đăng ký và khỏe trong LB pool | Có |
-| `DRAINING` | Đang rút khỏi pool, chờ kết nối/công việc hiện hữu | Không nên nhận luồng mới; hành vi còn tùy LB và connection đã mở |
-| `DEREGISTERED` | Đã bị loại khỏi tập target được chọn | Không qua routing thông thường |
-| `UPDATING` | Cài package, thay image hoặc cập nhật cấu hình | Không |
-| `STARTING` | Dịch vụ mới đang khởi động/warm-up | Không |
-| `VERIFYING` | Đang chạy smoke test và health checks | Chưa |
-| `IN_SERVICE` | Đã đăng ký lại và nhận traffic có kiểm soát | Có |
+| `IN_SERVICE` | Registered and healthy in the LB pool | Yes |
+| `DRAINING` | Withdrawing from the pool, waiting for existing connections/work | Should not receive new flows; behavior depends on the LB and open connections |
+| `DEREGISTERED` | Removed from the eligible target set | Not via normal routing |
+| `UPDATING` | Installing packages, replacing image, or updating config | No |
+| `STARTING` | New service is starting/warming up | No |
+| `VERIFYING` | Running smoke tests and health checks | Not yet |
+| `IN_SERVICE` | Re-registered and receiving controlled traffic | Yes |
 
-Đây là state model khái niệm; tên trạng thái trong AWS, Azure, Google Cloud hoặc LB tự quản lý có thể khác nhau. Automation cần phân biệt “đã yêu cầu deregister” với “LB đã hoàn tất drain”.
+This is a conceptual state model; actual state names in AWS, Azure, Google Cloud, or self-managed LBs may differ. Automation must distinguish "deregistration requested" from "LB drain completed".
 
-### 1.3. Mục tiêu của rolling deployment
+### 1.3. Goals of Rolling Deployment
 
-- Duy trì đủ capacity và availability trong lúc thay máy.
-- Giới hạn số VM bị ảnh hưởng cùng lúc.
-- Phát hiện lỗi ở batch nhỏ trước khi lan ra toàn cụm.
-- Xác minh máy mới khỏe trước khi đưa trở lại phục vụ.
-- Có điểm dừng và đường rollback rõ ràng.
-- Giữ tương thích giữa phiên bản cũ/mới và dữ liệu dùng chung.
+- Maintain sufficient capacity and availability while replacing machines.
+- Limit the number of VMs affected simultaneously.
+- Detect errors in a small batch before spreading across the entire cluster.
+- Verify new machines are healthy before returning them to service.
+- Establish clear stop conditions and rollback paths.
+- Maintain compatibility between old/new versions and shared data.
 
-Rolling deployment giảm blast radius nhưng không tự bảo đảm zero downtime. Nếu batch quá lớn, LB drain sai, health check quá lỏng hoặc capacity dự phòng không đủ, người dùng vẫn có thể gặp lỗi.
+Rolling deployment reduces blast radius but does not guarantee zero downtime on its own. If batches are too large, LB draining is misconfigured, health checks are too lenient, or reserve capacity is insufficient, users can still experience errors.
 
-### 1.4. Rolling theo nhóm trong bốn chiến lược triển khai
+### 1.4. Batch Rolling Among the Four Deployment Strategies
 
-| Chiến lược | Cách thay VM/server | Vai trò của load balancer | Downtime và tài nguyên |
+| Strategy | How VMs/Servers Are Replaced | Role of the Load Balancer | Downtime and Resources |
 | --- | --- | --- | --- |
-| **Recreate** | Rút toàn bộ máy cũ, dừng chúng rồi triển khai phiên bản mới | LB có thể không còn target healthy trong khoảng chuyển đổi nếu không có pool dự phòng | Đơn giản, ít cần capacity song song nhưng có nguy cơ downtime |
-| **Rolling Update** | Rút từng máy hoặc batch nhỏ, cập nhật rồi đưa lại vào pool | Deregister/drain từng batch; giữ các target còn lại phục vụ | Thường giảm downtime; cần đủ headroom và tương thích version trong giai đoạn overlap |
-| **Blue-Green** | Dựng pool VM mới song song với pool cũ | Chuẩn bị target group/pool mới, kiểm tra rồi chuyển routing; giữ pool cũ cho rollback | Cần capacity gần gấp đôi trong giai đoạn song song; cutover nhanh nếu đã warm-up |
-| **Canary** | Dựng một số VM candidate nhỏ hoặc một pool riêng | Chuyển một phần traffic theo weight/cohort, tăng dần khi gate đạt | Tốn thêm capacity cho candidate; giảm blast radius nhưng cần routing và quan sát chi tiết |
+| **Recreate** | Drain and stop all old machines, then deploy the new version | LB may have no healthy targets during the transition if no backup pool exists | Simple, low parallel capacity required, but risks downtime |
+| **Rolling Update** | Drain one machine or small batch at a time, update, then return to pool | Deregister/drain per batch; keep remaining targets serving | Typically reduces downtime; requires sufficient headroom and version compatibility during overlap |
+| **Blue-Green** | Provision a new VM pool alongside the old pool | Prepare new target group/pool, verify, then switch routing; keep old pool for rollback | Needs nearly double capacity during overlap; fast cutover if warmed up |
+| **Canary** | Provision a small set of candidate VMs or a separate pool | Shift a portion of traffic by weight/cohort, ramping up as gates pass | Costs extra capacity for candidate; reduces blast radius but requires granular routing and observability |
 
-Rolling theo batch là cách cập nhật dần pool hiện có. Blue-Green và Canary cũng có thể chạy trên VM/server nhưng thường cần pool/target group hoặc routing weight riêng. Dù chọn chiến lược nào, rút target khỏi LB và xử lý connection đang mở vẫn cần được thiết kế rõ ràng.
+Batch rolling incrementally updates the existing pool. Blue-Green and Canary can also run on VMs/servers but usually require separate pools/target groups or weighted routing. Regardless of strategy, removing targets from the LB and handling open connections must be explicitly designed.
 
-## 2. Tính batch size và capacity dự phòng
+## 2. Calculating Batch Size and Reserve Capacity
 
-### 2.1. Không chỉ chọn batch theo số lượng máy
+### 2.1. Do Not Choose Batch Size by Machine Count Alone
 
-Giả sử cụm có 10 VM giống nhau, mỗi máy có thể phục vụ 100 request/giây ở mức tải đã kiểm chứng. Nếu rút 3 máy cùng lúc, capacity còn lại tối đa khoảng 700 request/giây. Nếu tải thực tế là 650 request/giây, các máy còn lại chỉ còn ít headroom; một spike nhỏ có thể làm latency tăng hoặc queue đầy.
+Suppose a cluster has 10 identical VMs, each safely serving 100 requests/second at tested load. Draining 3 machines at once leaves a maximum capacity of about 700 requests/second. If actual traffic is 650 requests/second, the remaining machines have very little headroom; a small spike can increase latency or saturate queues.
 
-Batch size phải dựa trên:
+Batch size must be based on:
 
-- Số VM đang healthy và thực sự nhận traffic.
-- Capacity đo được của mỗi VM ở mức latency/SLO chấp nhận được.
-- Traffic hiện tại, peak load và biến động trong cửa sổ rollout.
-- Mức dự phòng cho lỗi bất ngờ hoặc một VM khác bị unhealthy.
-- Thời gian drain/update/verify và tốc độ khôi phục nếu batch fail.
+- The number of VMs that are healthy and actively receiving traffic.
+- Measured capacity per VM at acceptable latency/SLO.
+- Current traffic, peak load, and fluctuations during the rollout window.
+- Reserve margin for unexpected failures or another VM becoming unhealthy.
+- Drain/update/verify duration and recovery speed if a batch fails.
 
-### 2.2. Công thức ước lượng đơn giản
+### 2.2. Simple Estimation Formula
 
-Với VM đồng nhất, đặt:
+For homogeneous VMs, let:
 
-- (N): số VM healthy trước khi rollout.
-- (b): số VM rút khỏi LB trong một batch.
-- (C): capacity an toàn của một VM, đo ở mức SLO mục tiêu.
-- (D): demand dự kiến trong giai đoạn rollout.
-- (u_{max}): utilization tối đa mong muốn trên các VM còn phục vụ, ví dụ 0,7.
+- \(N\): number of healthy VMs before rollout.
+- \(b\): number of VMs drained from the LB in one batch.
+- \(C\): safe capacity of one VM, measured at target SLO.
+- \(D\): expected demand during the rollout period.
+- \(u_{max}\): maximum desired utilization on remaining serving VMs, e.g., 0.7.
 
-Điều kiện capacity tối thiểu:
+Minimum capacity condition:
 
 \[
 (N-b) \times C \times u_{max} \ge D
 \]
 
-Suy ra batch size tối đa theo ước lượng:
+Derive maximum estimated batch size:
 
 \[
 b \le N - \frac{D}{C \times u_{max}}
 \]
 
-Lấy phần nguyên phù hợp và trừ thêm headroom cho sự cố. Đây chỉ là mô hình đơn giản; cần tính cả phân phối traffic, connection concurrency, CPU/memory, dependency bottleneck và capacity không đồng nhất.
+Take an appropriate integer floor and subtract additional headroom for failures. This is only a simplified model; traffic distribution, connection concurrency, CPU/memory, dependency bottlenecks, and heterogeneous capacity must also be accounted for.
 
-### 2.3. Ví dụ tính batch
+### 2.3. Batch Calculation Example
 
-Giả sử có 12 VM healthy, mỗi VM phục vụ an toàn 80 request/giây; demand dự kiến trong giờ rollout là 500 request/giây; mục tiêu utilization tối đa là 70%.
+Suppose there are 12 healthy VMs, each safely serving 80 requests/second; expected demand during the rollout hour is 500 requests/second; target maximum utilization is 70%.
 
-Capacity an toàn của một VM theo utilization mục tiêu là (80 \times 0,7 = 56) request/giây. Cần ít nhất:
-
-\[
-\lceil 500 / 56 \rceil = 9\ VM
-\]
-
-Do đó chỉ nên rút tối đa 3 VM cùng lúc theo mô hình này. Nếu muốn dự phòng thêm một VM bất ngờ lỗi, batch ban đầu nên nhỏ hơn, ví dụ 1–2 VM, rồi đánh giá lại theo metrics.
-
-### 2.4. VM không đồng nhất
-
-Nếu VM có loại instance hoặc capacity khác nhau, không dùng phép nhân đơn giản `số VM × capacity trung bình`. Tính tổng capacity an toàn của các target còn lại:
+Safe capacity of one VM at target utilization is \(80 \times 0.7 = 56\) requests/second. At least this many VMs are needed:
 
 \[
-\sum_{i \in Healthy\ targets\ after\ drain} C_i \times u_i \ge D
+\lceil 500 / 56 \rceil = 9\text{ VMs}
 \]
 
-Trong đó (C_i) là capacity đã đo của từng target và (u_i) là utilization ceiling tương ứng. Nếu LB phân phối theo weight, hãy dùng weight thực tế trong tính toán. Một VM lớn không nhất thiết tương đương hai VM nhỏ trong mọi workload.
+Therefore, at most 3 VMs should be drained simultaneously under this model. To reserve margin for one unexpected VM failure, the initial batch should be smaller, such as 1–2 VMs, then re-evaluated against metrics.
 
-### 2.5. Chọn batch size theo rủi ro
+### 2.4. Heterogeneous VMs
 
-| Cách chia batch | Khi phù hợp | Rủi ro/đổi lại |
+If VMs have different instance types or capacities, do not multiply `VM count × average capacity`. Sum the safe capacity of the remaining targets:
+
+\[
+\sum_{i \in \text{Healthy targets after drain}} C_i \times u_i \ge D
+\]
+
+Where \(C_i\) is the measured capacity of each target and \(u_i\) is its corresponding utilization ceiling. If the LB distributes by weight, use the actual weights in the calculation. One large VM is not necessarily equivalent to two small VMs across all workloads.
+
+### 2.5. Choosing Batch Size by Risk
+
+| Batching Approach | When Appropriate | Risk / Trade-off |
 | --- | --- | --- |
-| Một VM mỗi lần | Dịch vụ critical, release rủi ro cao, capacity hạn chế | Rollout lâu hơn nhưng blast radius nhỏ |
-| 10–20% pool | Cụm đủ headroom, đã có test và telemetry tốt | Cần theo dõi capacity sau mỗi batch |
-| 25–33% pool | Chỉ khi capacity và rollback đã kiểm chứng | Một lỗi có thể ảnh hưởng một phần lớn traffic |
-| Toàn bộ pool | Không còn là rolling theo nhóm; phù hợp hơn với downtime có kế hoạch | Có thể gây gián đoạn toàn dịch vụ |
+| One VM at a time | Critical services, high-risk releases, constrained capacity | Longer rollout, small blast radius |
+| 10–20% of pool | Cluster has sufficient headroom, solid tests and telemetry | Must monitor capacity after each batch |
+| 25–33% of pool | Only when capacity and rollback are proven | A failure can affect a large share of traffic |
+| Entire pool | No longer batch rolling; fits planned downtime better | Risks full-service outage |
 
-Không có tỷ lệ batch cố định phù hợp mọi cụm. Bắt đầu nhỏ, đo thời gian và tác động thực tế, sau đó mới cân nhắc tăng batch.
+No fixed batch percentage fits every cluster. Start small, measure duration and actual impact, and only then consider increasing batch size.
 
-## 3. Health check: máy đã sẵn sàng phục vụ chưa?
+## 3. Health Checks: Is the Machine Ready to Serve?
 
-### 3.1. Phân biệt process health và service readiness
+### 3.1. Distinguish Process Health from Service Readiness
 
-Một process có thể đang chạy nhưng chưa sẵn sàng nhận traffic: config chưa nạp, cache chưa warm, listener chưa bind hoặc connection pool chưa khởi tạo. Ngược lại, một dependency optional có thể lỗi nhưng service vẫn phục vụ được một số route.
+A process may be running yet not ready to accept traffic: configuration has not loaded, caches are cold, the listener is not bound, or connection pools are uninitialized. Conversely, an optional dependency may fail while the service can still serve certain routes.
 
-Nên tách:
+Separate:
 
-- **Liveness/process check:** process có phản hồi và không deadlock không?
-- **Readiness check:** instance có thể nhận loại traffic đã cam kết không?
-- **Dependency diagnostics:** database/cache/queue/API ngoài đang khỏe đến đâu?
-- **Synthetic smoke test:** luồng nghiệp vụ cơ bản có thực hiện được không?
+- **Liveness/process check:** is the process responsive and not deadlocked?
+- **Readiness check:** can the instance handle its committed traffic?
+- **Dependency diagnostics:** how healthy are databases/caches/queues/external APIs?
+- **Synthetic smoke test:** do core business flows execute properly?
 
-Không nên để LB health check gọi một chuỗi dependency sâu và nặng trên mỗi lần probe. Dependency dùng chung bị chậm có thể làm toàn bộ VM bị loại khỏi pool cùng lúc.
+Do not configure LB health checks to call a deep, heavy chain of dependencies on every probe. A slow shared dependency can cause all VMs to be ejected from the pool simultaneously.
 
-### 3.2. LB active health check
+### 3.2. LB Active Health Checks
 
-LB thường kiểm tra target theo interval, timeout, success/failure threshold và path/port đã cấu hình. Cần biết:
+LBs typically probe targets according to configured interval, timeout, success/failure thresholds, and path/port. Know:
 
-- Probe đi tới port/path nào?
-- Probe chạy từ đâu và có bị firewall/network policy chặn không?
-- Bao nhiêu lần thất bại thì target bị unhealthy?
-- Bao nhiêu lần thành công thì target healthy lại?
-- Có warm-up/slow-start sau khi target healthy không?
-- Khi không còn healthy target, LB fail-open, trả lỗi hay dùng hành vi nào?
+- Which port/path is probed?
+- Where probes originate from and whether firewalls/network policies block them?
+- How many failures mark a target unhealthy?
+- How many successes restore a target to healthy?
+- Is there warm-up/slow-start after a target becomes healthy?
+- When zero healthy targets remain, does the LB fail open, return errors, or take another behavior?
 
-Hành vi phụ thuộc sản phẩm và cấu hình. Kiểm thử bằng cách làm một target lỗi có kiểm soát trong staging, quan sát target state và routing thực tế.
+Behavior depends on the product and configuration. Test by inducing a controlled failure on one target in staging and observing target state and actual routing.
 
-### 3.3. Readiness endpoint nên nhẹ và nhanh
+### 3.3. Readiness Endpoints Should Be Lightweight and Fast
 
-Ví dụ endpoint `/ready` có thể kiểm tra:
+For example, a `/ready` endpoint can verify:
 
-- Ứng dụng đã hoàn tất startup.
-- Listener và router nội bộ hoạt động.
-- Config bắt buộc hợp lệ.
-- Instance không ở trạng thái drain.
-- Connection pool thiết yếu đã khởi tạo và chưa bị đóng.
+- The application has finished startup.
+- Internal listeners and routers are operational.
+- Required configuration is valid.
+- The instance is not in a draining state.
+- Essential connection pools are initialized and not closed.
 
-Nếu một dependency là điều kiện bắt buộc để xử lý mọi request an toàn, có thể đưa trạng thái dependency vào readiness theo policy có timeout và hysteresis. Nếu service có degraded mode hoặc fallback, hãy cân nhắc giữ Ready và xử lý lỗi theo route.
+If a dependency is strictly required to process every request safely, its status may be included in readiness with a timeout and hysteresis policy. If the service supports degraded mode or fallback, consider remaining Ready and handling errors per route.
 
-### 3.4. Slow start và warm-up
+### 3.4. Slow Start and Warm-up
 
-Sau khi target healthy, LB có thể gửi traffic dần thay vì đưa toàn bộ weight ngay lập tức. Tính năng thường được gọi là slow start, warm-up hoặc gradual weight ramp tùy LB. Nó hữu ích khi ứng dụng cần:
+Once a target becomes healthy, the LB may send traffic gradually instead of assigning full weight immediately. This feature is commonly called slow start, warm-up, or gradual weight ramp depending on the LB. It is useful when the application needs to:
 
-- Nạp cache hoặc JIT compilation.
-- Tạo connection pool tới database.
-- Load model/config lớn.
-- Làm nóng local index hoặc data structure.
+- Populate caches or perform JIT compilation.
+- Establish database connection pools.
+- Load large models/configurations.
+- Warm up local indexes or data structures.
 
-Slow start không thay thế readiness. Target phải thực sự sẵn sàng trước khi bắt đầu nhận traffic; sau đó tăng traffic theo capacity đã đo.
+Slow start does not replace readiness. A target must genuinely be ready before receiving any traffic; traffic then ramps up in line with measured capacity.
 
-## 4. Rút máy khỏi load balancer và connection draining
+## 4. Removing Machines from the Load Balancer and Connection Draining
 
-### 4.1. Deregister khác với terminate
+### 4.1. Deregister Is Distinct from Terminate
 
-Deregister/remove khỏi pool là thao tác yêu cầu LB ngừng chọn target cho traffic mới. Terminate/shutdown là dừng VM hoặc service. Hai việc cần tách:
+Deregistering/removing from the pool tells the LB to stop selecting a target for new traffic. Terminating/shutting down stops the VM or service. Keep the two separate:
 
-1. Đánh dấu target `DRAINING` hoặc bắt đầu deregistration.
-2. LB ngừng phân phối request/connection mới theo semantics của nó.
-3. Kết nối hiện hữu được cho thời gian hoàn tất theo drain timeout.
-4. Ứng dụng ngừng nhận công việc mới và xử lý công việc đang chạy.
-5. Xác minh active connection/request đã về mức an toàn.
-6. Dừng service hoặc cập nhật máy.
+1. Mark the target `DRAINING` or initiate deregistration.
+2. The LB stops routing new requests/connections according to its semantics.
+3. Existing connections are given time to finish within the drain timeout.
+4. The application stops accepting new work and completes in-flight work.
+5. Verify active connections/requests have dropped to a safe level.
+6. Stop the service or update the machine.
 
-Nếu terminate VM trước khi LB hoàn tất drain, request đang xử lý có thể bị reset. Nếu chỉ deregister nhưng application tiếp tục nhận task từ queue/scheduler, workload nền vẫn có thể bắt đầu công việc mới trong lúc máy sắp dừng.
+Terminating a VM before the LB completes draining can reset in-flight requests. Deregistering without stopping queue/scheduler consumption allows background workloads to pick up new tasks while the machine is about to shut down.
 
-### 4.2. Connection draining là gì?
+### 4.2. What Is Connection Draining?
 
-Connection draining (hay deregistration delay/connection termination policy tùy nền tảng) cho phép các kết nối đang tồn tại hoàn tất trong một khoảng thời gian sau khi target được rút khỏi pool. LB không nên đưa luồng mới vào target, nhưng có thể giữ kết nối cũ tới khi:
+Connection draining (or deregistration delay/connection termination policy depending on the platform) allows existing connections to complete during a grace period after a target is removed from the pool. The LB should not route new streams to the target, while keeping existing connections open until:
 
-- Request hiện tại hoàn tất.
-- Client đóng connection.
-- Hết drain timeout.
-- Ứng dụng chủ động gửi tín hiệu đóng hoặc LB buộc kết thúc theo policy.
+- The current request completes.
+- The client closes the connection.
+- The drain timeout expires.
+- The application actively signals closure or the LB forces termination per policy.
 
-Drain timeout phải phù hợp với request/stream duration. Nếu timeout quá ngắn, người dùng thấy reset/5xx; quá dài, rollout kéo dài và target giữ tài nguyên. Với kết nối vô hạn như WebSocket, cần có giới hạn session hoặc cơ chế reconnect/resume.
+Drain timeout must match request/stream duration. If the timeout is too short, users see resets/5xx errors; if too long, rollouts drag on and targets hold resources. For unbounded connections like WebSockets, enforce session limits or reconnect/resume mechanisms.
 
-### 4.3. Keep-alive và HTTP/2
+### 4.3. Keep-Alive and HTTP/2
 
-HTTP keep-alive có thể tái sử dụng TCP connection cho nhiều request. Rút target khỏi pool thường không tự đóng connection đã được proxy/client mở. HTTP/2 multiplex nhiều stream trên một connection; đóng socket ngay có thể cắt nhiều request.
+HTTP keep-alive can reuse a TCP connection across multiple requests. Removing a target from the pool often does not close connections already opened by proxies/clients. HTTP/2 multiplexes multiple streams over one connection; closing the socket abruptly can break multiple requests.
 
-Ứng dụng/proxy cần graceful shutdown ở tầng protocol:
+The application/proxy needs protocol-level graceful shutdown:
 
-- Ngừng accept connection mới.
-- Không nhận stream/request mới trên connection cũ theo policy.
-- Với HTTP/2/gRPC, dùng GOAWAY/graceful stop nếu framework hỗ trợ.
-- Cho request đang chạy hoàn tất tới deadline.
-- Trả response hoặc close code phù hợp để client reconnect.
+- Stop accepting new connections.
+- Reject new streams/requests on existing connections per policy.
+- For HTTP/2/gRPC, send GOAWAY/graceful stop if supported by the framework.
+- Allow in-flight requests to finish up to a deadline.
+- Return appropriate responses or close codes so clients reconnect.
 
-### 4.4. WebSocket, TCP và session affinity
+### 4.4. WebSocket, TCP, and Session Affinity
 
-WebSocket/TCP session có thể sống lâu. Session affinity/sticky session có thể tiếp tục gửi request của một client về target cũ nếu LB/proxy giữ mapping. Khi drain:
+WebSocket/TCP sessions can be long-lived. Session affinity/sticky sessions may continue routing a client's requests to the old target if the LB/proxy preserves the mapping. During draining:
 
-- Xác định sticky session có bị giữ trong thời gian deregistration không.
-- Gửi thông báo reconnect nếu giao thức ứng dụng hỗ trợ.
-- Lưu session state bên ngoài VM nếu cần resume.
-- Đặt max connection/session lifetime.
-- Có retry/backoff và idempotency cho thao tác có side effect.
+- Verify whether sticky sessions remain pinned during deregistration.
+- Send a reconnect notice if supported by the application protocol.
+- Store session state outside the VM if resumption is needed.
+- Set a maximum connection/session lifetime.
+- Implement retries/backoff and idempotency for operations with side effects.
 
-Không giả định mọi LB có cùng cách xử lý sticky session hoặc WebSocket trong drain. Kiểm tra tài liệu sản phẩm và thử nghiệm trên đúng loại LB.
+Do not assume all LBs handle sticky sessions or WebSockets identically during draining. Check product documentation and test on the exact LB in use.
 
-### 4.5. Drain background job
+### 4.5. Draining Background Jobs
 
-Nếu VM vừa phục vụ HTTP vừa chạy worker, việc rút khỏi LB không dừng queue consumer. Cần thêm quy trình riêng:
+If a VM serves HTTP and also runs workers, removing it from the LB does not stop queue consumers. A separate procedure is required:
 
-1. Ngừng nhận message/task mới.
-2. Hoàn tất task đang chạy hoặc lưu checkpoint.
-3. Ack sau khi kết quả đã commit.
-4. Release/nack task dang dở hoặc để visibility timeout theo broker.
-5. Đóng consumer và xác minh không còn lease do worker cũ giữ.
+1. Stop fetching new messages/tasks.
+2. Complete in-flight tasks or persist checkpoints.
+3. Ack after results are committed.
+4. Release/nack unfinished tasks or let broker visibility timeouts expire.
+5. Close consumers and verify no leases remain held by the old worker.
 
-HTTP target state và worker consumer state là hai mặt phẳng riêng; rollout chỉ hoàn tất khi cả hai đã drain đúng cách.
+HTTP target state and worker consumer state are two separate planes; rollout is only complete when both drain properly.
 
-### 4.6. Graceful stop với systemd trên Linux
+### 4.6. Graceful Stop with systemd on Linux
 
-Trên VM Linux, systemd thường quản lý vòng đời service. Ứng dụng cần xử lý SIGTERM; systemd chờ service dừng trong `TimeoutStopSec`, sau đó có thể gửi SIGKILL nếu process vẫn còn. Ví dụ unit file tối giản:
+On Linux VMs, systemd usually manages the service lifecycle. The application must handle SIGTERM; systemd waits for the service to stop within `TimeoutStopSec`, after which it may send SIGKILL if the process persists. Minimal unit file example:
 
 ```ini
 [Service]
@@ -276,102 +276,102 @@ TimeoutStopSec=45s
 Restart=on-failure
 ```
 
-`TimeoutStopSec` là giới hạn cho quá trình stop do systemd quản lý; nó không thay thế LB deregistration delay. Hãy bảo đảm thời gian stop của ứng dụng nhỏ hơn khoảng drain/deadline mà orchestration dành cho VM. Nếu ứng dụng chạy nhiều process con, kiểm tra `KillMode` và cách supervisor forward signal để tránh process con sống sót sau khi service chính đã dừng.
+`TimeoutStopSec` bounds the stop process managed by systemd; it does not replace LB deregistration delay. Ensure the application's stop time is shorter than the drain/deadline budget allocated by orchestration for the VM. If the application spawns child processes, verify `KillMode` and how the supervisor forwards signals so child processes do not survive after the main service stops.
 
-## 5. Trình tự rolling deployment cho một batch
+## 5. Rolling Deployment Sequence for a Batch
 
-### 5.1. Quy trình chuẩn
+### 5.1. Standard Procedure
 
-Với từng batch, thực hiện theo thứ tự:
+For each batch, execute in order:
 
-1. **Preflight:** xác minh capacity, release artifact, backup/rollback và health của toàn pool.
-2. **Select batch:** chọn VM theo zone/rack/failure domain để không rút quá nhiều máy cùng vùng.
-3. **Deregister:** yêu cầu LB rút target khỏi traffic mới.
-4. **Wait for drain:** chờ trạng thái deregister/draining và connection/task count về ngưỡng an toàn.
-5. **Stop service:** dừng service theo graceful shutdown; xác minh process thoát.
-6. **Update:** cài package, thay image/snapshot hoặc cập nhật config theo immutable release.
-7. **Start:** khởi động service, kiểm tra startup và local readiness.
-8. **Verify:** chạy health checks, smoke test và business check trên target chưa nhận traffic công khai.
-9. **Register:** đưa target trở lại LB pool.
-10. **Warm up:** dùng slow start hoặc tăng weight từ từ nếu có.
-11. **Observe:** theo dõi error rate, latency, capacity và business metrics đủ lâu.
-12. **Continue:** chỉ chuyển sang batch tiếp theo khi gate đạt.
+1. **Preflight:** verify capacity, release artifact, backup/rollback, and overall pool health.
+2. **Select batch:** choose VMs by zone/rack/failure domain so too many machines in one domain are not drained together.
+3. **Deregister:** instruct the LB to remove targets from new traffic.
+4. **Wait for drain:** wait for deregistering/draining state and connection/task counts to fall below safe thresholds.
+5. **Stop service:** perform graceful shutdown; verify the process exits.
+6. **Update:** install packages, replace image/snapshot, or update config as an immutable release.
+7. **Start:** start the service and verify startup and local readiness.
+8. **Verify:** run health checks, smoke tests, and business checks on targets not yet receiving public traffic.
+9. **Register:** return targets to the LB pool.
+10. **Warm up:** use slow start or gradual weight ramping if available.
+11. **Observe:** monitor error rates, latency, capacity, and business metrics long enough.
+12. **Continue:** proceed to the next batch only when gates pass.
 
-### 5.2. Sơ đồ trình tự
+### 5.2. Sequence Diagram
 
 ```mermaid
 sequenceDiagram
     participant R as Rollout Controller
     participant LB as Load Balancer
-    participant VM as VM trong batch
+    participant VM as VMs in batch
     participant APP as Application
     R->>LB: Deregister target
     LB-->>R: Target draining / deregistering
-    LB->>LB: Ngừng chọn target cho traffic mới
-    VM->>APP: Bắt đầu drain
-    APP->>APP: Hoàn tất request/stream/task hiện hữu
+    LB->>LB: Stop selecting target for new traffic
+    VM->>APP: Begin drain
+    APP->>APP: Finish in-flight requests/streams/tasks
     APP-->>R: Drain complete
-    R->>VM: Stop service và update artifact
+    R->>VM: Stop service and update artifact
     R->>VM: Start service
     VM->>APP: Startup + readiness + smoke test
     APP-->>R: Healthy
     R->>LB: Register target
     LB->>LB: Health check + slow start
     LB-->>R: Target in service
-    R->>R: Observe quality gate trước batch tiếp theo
+    R->>R: Observe quality gate before next batch
 ```
 
-Sơ đồ là luồng logic. API và state cụ thể của LB khác nhau; rollout controller cần chờ xác nhận trạng thái thay vì chỉ gửi lệnh rồi giả định đã xong.
+The diagram shows the logical flow. Specific LB APIs and states vary; the rollout controller must wait for state confirmation rather than issuing a command and assuming completion.
 
-### 5.3. Chọn thứ tự VM trong batch
+### 5.3. Choosing VM Order Within Batches
 
-Không nhất thiết cập nhật theo thứ tự tên máy. Cần xét:
+Do not update strictly in hostname order. Consider:
 
-- Availability zone, rack, subnet hoặc failure domain.
-- Vai trò leader/follower hoặc primary/replica.
+- Availability zone, rack, subnet, or failure domain.
+- Leader/follower or primary/replica roles.
 - Shard/partition ownership.
-- Loại instance và capacity.
-- Phiên bản runtime/OS hoặc hardware khác nhau.
-- VM đang giữ session/task dài hoặc có maintenance riêng.
+- Instance type and capacity.
+- Different runtime/OS versions or hardware.
+- VMs holding long-lived sessions/tasks or separate maintenance windows.
 
-Tránh rút cùng lúc toàn bộ VM trong một zone hoặc các node cùng giữ một shard quan trọng. Nếu workload có leader election, cần chuyển leader/failover có kiểm soát trước khi update node đang giữ vai trò primary.
+Avoid draining all VMs in one zone or nodes holding a critical shard simultaneously. If the workload uses leader election, perform controlled leader transfer/failover before updating the primary node.
 
-### 5.4. Không cập nhật batch kế tiếp khi chưa có bằng chứng
+### 5.4. Do Not Proceed to the Next Batch Without Evidence
 
-Các điều kiện tối thiểu trước khi tiếp tục:
+Minimum conditions before proceeding:
 
-- Tất cả target trong batch đã healthy và được LB nhận.
-- Request count thực tế tăng trên target mới.
-- Error rate/latency không vượt quality gate.
-- Capacity còn đủ headroom.
-- Không có task/message bị mất hoặc redelivery bất thường.
-- Business smoke test và data invariant đạt.
-- Không có dấu hiệu config drift hoặc digest không đúng.
+- All targets in the batch are healthy and accepted by the LB.
+- Actual request count increases on the new targets.
+- Error rate/latency remain within quality gates.
+- Sufficient capacity headroom remains.
+- No lost tasks/messages or abnormal redeliveries.
+- Business smoke tests and data invariants pass.
+- No signs of config drift or digest mismatch.
 
-Nếu metric chưa đủ mẫu hoặc telemetry bị stale, giữ rollout ở trạng thái hold; không coi thiếu dữ liệu là pass.
+If metrics lack sufficient samples or telemetry is stale, hold the rollout; never treat missing data as a pass.
 
-## 6. Tự động hóa rollout theo batch
+## 6. Automating Batch Rollouts
 
-### 6.1. Các tham số policy
+### 6.1. Policy Parameters
 
-Một rollout policy nên khai báo:
+A rollout policy should declare:
 
-| Tham số | Ý nghĩa |
+| Parameter | Meaning |
 | --- | --- |
-| `batchSize` | Số hoặc tỷ lệ VM cập nhật cùng lúc |
-| `maxUnavailable` | Số VM tối đa được phép không phục vụ |
-| `minHealthyTargets` | Số target tối thiểu phải healthy trước/sau mỗi batch |
-| `drainTimeout` | Thời gian tối đa chờ connection/task drain |
-| `startupTimeout` | Thời gian tối đa chờ service mới khởi động |
-| `healthThreshold` | Số lần probe thành công/thất bại cần thiết |
-| `observationWindow` | Thời gian theo dõi sau khi batch trở lại pool |
-| `minRequestSamples` | Số request tối thiểu để đánh giá chất lượng |
-| `failureAction` | Pause, rollback batch, rollback release hoặc roll-forward |
-| `zonePolicy` | Giới hạn số VM bị rút trong từng failure domain |
+| `batchSize` | Number or percentage of VMs updated concurrently |
+| `maxUnavailable` | Maximum number of VMs allowed out of service |
+| `minHealthyTargets` | Minimum targets that must be healthy before/after each batch |
+| `drainTimeout` | Maximum time to wait for connections/tasks to drain |
+| `startupTimeout` | Maximum time to wait for the new service to start |
+| `healthThreshold` | Required number of successful/failed probes |
+| `observationWindow` | Observation period after the batch returns to the pool |
+| `minRequestSamples` | Minimum requests required to evaluate quality |
+| `failureAction` | Pause, roll back batch, roll back release, or roll forward |
+| `zonePolicy` | Limit on VMs drained per failure domain |
 
-Tên field có thể khác trong công cụ orchestration. Policy cần version hóa và review như code.
+Field names may vary by orchestration tool. Policies must be versioned and reviewed like code.
 
-### 6.2. Pseudocode rollout controller
+### 6.2. Rollout Controller Pseudocode
 
 ```text
 assert all_targets_healthy()
@@ -411,11 +411,11 @@ for batch in batches:
         break
 ```
 
-Đây là pseudocode, không phải CLI/API của một LB cụ thể. Trong triển khai thật, mỗi thao tác cần idempotency, retry giới hạn, timeout và lưu state bền vững để controller có thể resume sau khi chính controller bị restart.
+This is pseudocode, not the CLI/API of any specific LB. In real implementations, each step needs idempotency, bounded retries, timeouts, and durable state persistence so the controller can resume after a controller restart.
 
-### 6.3. Ví dụ Ansible theo batch
+### 6.3. Batch Ansible Example
 
-Ansible hỗ trợ `serial` để chạy play theo từng nhóm host. Ví dụ cấu trúc minh họa:
+Ansible supports `serial` to run plays across host batches. Illustrative structure:
 
 ```yaml
 ---
@@ -472,372 +472,372 @@ Ansible hỗ trợ `serial` để chạy play theo từng nhóm host. Ví dụ c
       delegate_to: localhost
 ```
 
-`lb-admin` trong ví dụ là wrapper nội bộ giả định, không phải command chuẩn của Ansible hay cloud provider. Cần thay bằng module/API chính thức của LB đang dùng và kiểm tra target state. `serial: 2` chỉ giới hạn số host Ansible xử lý cùng lúc; nó không tự tính capacity, không tự bảo đảm failure-domain policy và không thay thế quality gate sau batch. Trong production, thêm task kiểm tra SLO/capacity và pause trước khi sang nhóm kế tiếp.
+`lb-admin` in this example is a hypothetical internal wrapper, not a standard Ansible or cloud provider command. Replace it with the official module/API for your LB and verify target states. `serial: 2` only limits the number of hosts Ansible processes concurrently; it does not calculate capacity, enforce failure-domain policies, or replace post-batch quality gates. In production, add SLO/capacity checks and pause before advancing to the next batch.
 
-### 6.4. Xử lý lỗi giữa batch
+### 6.4. Handling Mid-Batch Failures
 
-Nếu một VM không drain được, không tự ý bỏ qua và tiếp tục rút thêm máy. Dừng batch, giữ VM ở trạng thái an toàn và điều tra:
+If a VM fails to drain, do not bypass it and keep draining additional machines. Halt the batch, keep the VM in a safe state, and investigate:
 
-- Connection/task count có còn cao không?
-- Có client giữ keep-alive hoặc WebSocket không?
-- LB state có cập nhật không?
-- Drain timeout có phù hợp không?
-- Process có nhận SIGTERM và thoát không?
-- VM có đủ disk/CPU để cài artifact không?
-- Startup/health check có fail do config/dependency không?
+- Are connection/task counts still elevated?
+- Are clients holding keep-alive or WebSocket connections?
+- Has the LB state updated?
+- Is the drain timeout appropriate?
+- Did the process receive SIGTERM and exit?
+- Does the VM have sufficient disk/CPU to install the artifact?
+- Are startup/health checks failing due to config/dependencies?
 
-Nếu một VM cập nhật xong nhưng không healthy, giữ nó ngoài LB, khôi phục artifact trước đó hoặc thay bằng VM mới theo recovery plan. Không đăng ký lại một máy chưa đạt readiness chỉ để đủ số target.
+If a VM finishes updating but is unhealthy, keep it out of the LB, restore the previous artifact, or replace it with a new VM per the recovery plan. Never re-register an unready machine simply to meet target count.
 
-## 7. Rút máy khỏi LB theo từng loại hạ tầng
+## 7. Draining Machines Across Infrastructure Types
 
-### 7.1. Cloud load balancer
+### 7.1. Cloud Load Balancers
 
-Các cloud LB thường có thao tác deregister/detach target và tham số thời gian drain/deregistration delay. Khái niệm phổ biến:
+Cloud LBs typically provide target deregistration/detachment operations and drain/deregistration delay parameters. Common concepts:
 
 - Target group/backend pool.
 - Target health state.
-- Deregistration hoặc connection draining timeout.
+- Deregistration or connection draining timeout.
 - Health check interval/threshold.
-- Slow start hoặc gradual weight.
+- Slow start or gradual weights.
 - Cross-zone/load distribution behavior.
 
-Tên API và semantics khác nhau theo AWS, Azure, Google Cloud và dịch vụ cụ thể. Trước rollout, xác minh:
+API names and semantics differ across AWS, Azure, Google Cloud, and specific services. Before rollout, verify:
 
-1. Lệnh/API deregister có đồng bộ hay chỉ trả về sau khi yêu cầu được chấp nhận?
-2. Có trạng thái `draining` để chờ không?
-3. Drain timeout áp dụng cho request hay connection?
-4. Hết timeout thì LB đóng connection hay chỉ ngừng chờ?
-5. Sticky session và WebSocket được xử lý thế nào?
-6. Target healthy lại có slow start không?
-7. Nếu toàn pool không healthy, LB xử lý ra sao?
+1. Is the deregister command/API synchronous, or does it return as soon as the request is accepted?
+2. Is there a `draining` state to poll for?
+3. Does the drain timeout apply per request or per connection?
+4. When the timeout expires, does the LB close connections or merely stop waiting?
+5. How are sticky sessions and WebSockets handled during drain?
+6. Do returning healthy targets undergo slow start?
+7. If the entire pool becomes unhealthy, how does the LB behave?
 
-Không suy luận từ tên tính năng. Kiểm tra tài liệu chính thức và thử trên staging với traffic mô phỏng.
+Do not infer behavior from feature names. Check official documentation and test in staging with simulated traffic.
 
 ### 7.2. HAProxy
 
-Trong HAProxy, backend server có thể được đưa vào trạng thái drain/maint qua runtime socket hoặc cấu hình/reload tùy cách quản lý. Drain thường giữ các kết nối hiện hữu nhưng không nhận kết nối mới theo semantics của chế độ được chọn. Cần xác minh phiên bản HAProxy và cấu hình health check, persistence, timeout client/server.
+In HAProxy, backend servers can be placed into drain/maint state via the runtime socket or config/reload depending on management setup. Draining typically preserves existing connections while rejecting new ones per the selected mode's semantics. Verify the HAProxy version and health check, persistence, and client/server timeout configurations.
 
-Không chỉnh file config trực tiếp rồi giả định LB đã áp dụng. Xác minh cấu hình được load, runtime state, active sessions và log. Nếu reload HAProxy, hiểu rõ graceful reload và vòng đời worker cũ.
+Do not edit the config file directly and assume the LB has applied it. Verify that the configuration loaded, along with runtime state, active sessions, and logs. When reloading HAProxy, understand graceful reload and old worker lifecycles.
 
 ### 7.3. Nginx
 
-Với Nginx, upstream membership và graceful reload có semantics riêng. Reload cấu hình có thể tạo worker mới trong khi worker cũ tiếp tục xử lý connection đang mở rồi thoát. Tuy nhiên, thay đổi upstream không nhất thiết rút ngay mọi connection đang tồn tại hoặc giải quyết sticky session theo ý muốn. Cần xác minh active connections, keepalive cache, upstream retry và hành vi worker shutdown.
+In Nginx, upstream membership and graceful reloads have specific semantics. Reloading configuration spawns new workers while old workers continue handling open connections before exiting. However, changing an upstream does not necessarily drain all existing connections immediately or resolve sticky sessions as expected. Verify active connections, keepalive caches, upstream retries, and worker shutdown behavior.
 
-Nếu Nginx đóng vai trò reverse proxy nội bộ trên từng VM thay vì LB tập trung, quy trình drain có thể khác. Phân biệt edge LB với local proxy trên host.
+If Nginx acts as a local reverse proxy on each VM rather than a centralized LB, the drain process may differ. Distinguish edge LBs from host-local proxies.
 
-### 7.4. Cloud instance group / autoscaling group
+### 7.4. Cloud Instance Groups / Autoscaling Groups
 
-Instance group có thể hỗ trợ rolling replacement, surge capacity, health-based replacement và lifecycle hook. Trước khi dùng cơ chế built-in, xác minh:
+Instance groups may support rolling replacement, surge capacity, health-based replacement, and lifecycle hooks. Before relying on built-in mechanisms, verify:
 
-- Có tạo máy mới trước khi xóa máy cũ không?
-- Có lifecycle hook để drain target không?
-- Có giới hạn số instance unavailable hoặc surge không?
-- Health check dùng LB health hay VM health?
-- Có tự thay VM unhealthy trong lúc rollout không?
-- Rollback có khôi phục đúng image/template revision không?
+- Are new machines created before old machines are deleted?
+- Are lifecycle hooks available to drain targets?
+- Are maximum unavailable or surge counts bounded?
+- Do health checks use LB health or VM health?
+- Are unhealthy VMs replaced automatically during rollout?
+- Does rollback restore the exact image/template revision?
 
-Nếu autoscaler có thể scale in trong lúc rollout, phối hợp scale-in protection hoặc maintenance policy phù hợp để tránh VM đang cập nhật bị xóa ngoài dự kiến.
+If an autoscaler can scale in during rollout, coordinate scale-in protection or maintenance policies to prevent VMs undergoing updates from being terminated unexpectedly.
 
-## 8. Tương thích giữa phiên bản cũ và mới
+## 8. Compatibility Between Old and New Versions
 
-### 8.1. Hai version có thể cùng tồn tại
+### 8.1. Two Versions May Coexist
 
-Trong rolling deployment, một thời gian cụm có cả v1 và v2. Cả hai có thể cùng đọc/ghi database, publish message và gọi API downstream. Vì vậy, thay đổi cần backward/forward compatible trong khoảng overlap.
+During a rolling deployment, the cluster temporarily runs both v1 and v2. Both may read/write the database, publish messages, and call downstream APIs. Changes must therefore be backward/forward compatible during the overlap window.
 
-Kiểm tra:
+Verify:
 
-- Database schema có được code cũ và mới cùng hỗ trợ không?
-- API request/response có giữ contract cũ không?
-- Enum/field mới có làm consumer cũ parse lỗi không?
-- Cache key/serialization có tương thích không?
-- Message queue có payload versioning không?
-- Feature flag có thể tắt mà không làm dữ liệu mất nghĩa không?
+- Does the database schema support both old and new code?
+- Do API requests/responses preserve the old contract?
+- Do new enums/fields break parsing in old consumers?
+- Are cache keys/serialization compatible?
+- Do message queues support payload versioning?
+- Can feature flags be toggled off without invalidating data?
 
-### 8.2. Expand-migrate-contract
+### 8.2. Expand-Migrate-Contract
 
-Một chiến lược migration thường dùng:
+A common migration strategy:
 
-1. **Expand:** thêm cột/bảng/field mới theo cách code cũ vẫn hoạt động.
-2. **Deploy compatible code:** code mới có thể đọc/ghi schema cũ và mới trong giai đoạn chuyển đổi.
-3. **Migrate/backfill:** chuyển dữ liệu theo batch, có checkpoint và đối soát.
-4. **Switch reads/writes:** chuyển sang schema/field mới khi đã đủ điều kiện.
-5. **Contract:** chỉ xóa field cũ ở release sau, khi không còn consumer cũ và rollback window đã kết thúc.
+1. **Expand:** add new columns/tables/fields in a way that keeps old code working.
+2. **Deploy compatible code:** new code can read/write both old and new schemas during the transition.
+3. **Migrate/backfill:** migrate data in batches with checkpoints and reconciliation.
+4. **Switch reads/writes:** move to the new schema/fields once conditions are met.
+5. **Contract:** drop old fields only in a subsequent release once no old consumers remain and the rollback window has closed.
 
-Không chạy migration destructive trước khi toàn bộ VM cũ đã rút khỏi traffic và mọi worker/consumer cũ đã dừng. Ngay cả khi traffic đã chuyển, background process hoặc batch job cũ có thể còn sử dụng schema cũ.
+Do not run destructive migrations before all old VMs have been drained from traffic and all old workers/consumers have stopped. Even after traffic shifts, old background processes or batch jobs may still use the old schema.
 
-### 8.3. Message và background worker
+### 8.3. Messages and Background Workers
 
-Nếu API v2 publish message mới nhưng worker v1 vẫn đang chạy, payload cần tương thích hoặc có versioning/adapter. Có thể triển khai consumer hỗ trợ schema mới trước producer; sau đó mới phát message mới. Khi rollback, worker cũ phải xử lý được message đã phát hoặc có quy trình chuyển đổi/replay an toàn.
+If API v2 publishes new messages while worker v1 is still running, payloads must remain compatible or use versioning/adapters. Consumers supporting the new schema can be deployed before producers; only then should new messages be emitted. On rollback, old workers must be able to process already-published messages, or a safe conversion/replay workflow must exist.
 
-### 8.4. Session và cache
+### 8.4. Sessions and Caches
 
-Nếu session state nằm trong local memory, rút VM có thể làm mất session hoặc buộc client đăng nhập lại. Dùng shared session store hoặc token/stateless session nếu phù hợp. Cache key/serialized object cần tương thích giữa version; tránh thay format cache mà không có namespace/version hoặc rollout plan.
+If session state lives in local memory, draining a VM can drop sessions or force clients to log in again. Use a shared session store or stateless tokens where appropriate. Cache keys/serialized objects must be version-compatible; avoid changing cache formats without namespacing/versioning or a rollout plan.
 
-## 9. Quan sát rollout theo VM, batch và release
+## 9. Observing Rollouts by VM, Batch, and Release
 
-### 9.1. Metrics cần theo dõi
+### 9.1. Metrics to Track
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Healthy target count | Số VM đang được LB coi là healthy |
-| Registered/draining target count | Tiến độ rút/đưa máy vào pool |
-| Request rate theo target/version | Xác nhận traffic thực sự chuyển tới máy mới |
-| 4xx/5xx/timeout rate | Phát hiện lỗi theo release/route |
-| p50/p95/p99 latency | Phát hiện regression latency và tail latency |
-| Active connections/in-flight requests | Xác định drain đã hoàn tất chưa |
-| Drain duration / forced close count | Đánh giá timeout drain |
-| CPU, memory, disk, network | Phát hiện saturation trên máy còn phục vụ |
-| Dependency latency/error | Phát hiện candidate làm tăng tải downstream |
-| Queue lag/redelivery | Tác động tới worker/background job |
-| Version/image digest | Phân biệt máy cũ và máy mới |
+| Healthy target count | Number of VMs the LB considers healthy |
+| Registered/draining target count | Progress of removing/returning machines to the pool |
+| Request rate by target/version | Confirms traffic actually shifts to new machines |
+| 4xx/5xx/timeout rate | Detects errors by release/route |
+| p50/p95/p99 latency | Detects latency and tail-latency regressions |
+| Active connections/in-flight requests | Determines whether draining is complete |
+| Drain duration / forced close count | Evaluates drain timeouts |
+| CPU, memory, disk, network | Detects saturation on remaining serving machines |
+| Dependency latency/errors | Detects whether candidates increase downstream load |
+| Queue lag/redelivery | Impact on workers/background jobs |
+| Version/image digest | Distinguishes old and new machines |
 
-Metrics nên có label cardinality giới hạn như service, release version, zone và target group. ID từng request/connection phù hợp hơn với log/trace, không nên làm metric label.
+Metrics should use bounded-cardinality labels such as service, release version, zone, and target group. Per-request/connection IDs belong in logs/traces rather than metric labels.
 
-### 9.2. Logs và traces
+### 9.2. Logs and Traces
 
-Ghi lại:
+Record:
 
-- Release ID, version, image/package digest và config revision.
-- VM ID, zone, LB target ID và batch number.
-- Thời điểm deregister, drain start/end, service stop/start và register.
-- Hook/shutdown result, active request count và lỗi.
-- Trace ID/span ID cho request bị reset, timeout hoặc retry.
-- Business event và reconciliation nếu có giao dịch không rõ kết quả.
+- Release ID, version, image/package digest, and config revision.
+- VM ID, zone, LB target ID, and batch number.
+- Timestamps for deregister, drain start/end, service stop/start, and register.
+- Hook/shutdown outcomes, active request counts, and errors.
+- Trace ID/span ID for requests that were reset, timed out, or retried.
+- Business events and reconciliation if transactions have uncertain outcomes.
 
-Gắn deployment event lên dashboard để đối chiếu thời điểm mỗi batch được đưa ra/vào pool với error rate, latency và capacity.
+Annotate deployment events on dashboards to correlate when each batch leaves/enters the pool with error rates, latency, and capacity.
 
-### 9.3. Quality gate sau mỗi batch
+### 9.3. Quality Gate After Each Batch
 
-Chỉ tiếp tục khi:
+Proceed only when:
 
-- Healthy target count đạt minHealthyTargets.
-- Candidate có đủ request samples và observation duration.
-- Error rate và latency trong absolute threshold.
-- Regression so với batch/Stable nằm trong giới hạn.
-- Capacity và dependency saturation còn an toàn.
-- Không có business invariant critical bị vi phạm.
-- Log/metrics pipeline fresh và có version mapping đáng tin.
+- Healthy target count meets `minHealthyTargets`.
+- Candidates have sufficient request samples and observation duration.
+- Error rates and latency are within absolute thresholds.
+- Regressions relative to baseline/Stable are within limits.
+- Capacity and dependency saturation remain safe.
+- No critical business invariants are violated.
+- Log/metrics pipelines are fresh with reliable version mapping.
 
-Nếu thiếu telemetry hoặc traffic quá thấp, trạng thái là Hold/Unknown, không phải Pass. Không mở rộng rollout dựa trên dashboard phẳng khi exporter hoặc LB metrics đang lỗi.
+If telemetry is missing or traffic is too low, the status is Hold/Unknown, not Pass. Never advance a rollout based on flat dashboards when exporters or LB metrics are broken.
 
-## 10. Rollback khi một batch không đạt
+## 10. Rolling Back When a Batch Fails
 
-### 10.1. Rollback một VM
+### 10.1. Rolling Back a Single VM
 
-Nếu chỉ một VM fail startup/health:
+If only one VM fails startup/health:
 
-1. Giữ VM ngoài LB.
-2. Thu thập log, package/image digest, config và startup error.
-3. Khôi phục artifact/config trước đó hoặc tạo VM thay thế từ image đã biết là tốt.
-4. Chạy local readiness và smoke test.
-5. Register lại khi target healthy.
-6. Pause batch kế tiếp và điều tra nguyên nhân.
+1. Keep the VM out of the LB.
+2. Collect logs, package/image digest, config, and startup errors.
+3. Restore the previous artifact/config or replace with a VM from a known-good image.
+4. Run local readiness and smoke tests.
+5. Re-register once the target is healthy.
+6. Pause the next batch and investigate the root cause.
 
-### 10.2. Regression sau khi VM đã nhận traffic
+### 10.2. Regression After VMs Receive Traffic
 
-Nếu batch đã được register và bắt đầu nhận traffic nhưng error/latency vượt ngưỡng:
+If a batch has been registered and begins receiving traffic, and errors/latency exceed thresholds:
 
-- Dừng rollout và ngừng promote batch tiếp theo.
-- Rút candidate khỏi LB theo drain procedure.
-- Chuyển traffic về các target ổn định.
-- Kiểm tra request/task đang chạy và side effect.
-- Rollback artifact hoặc roll-forward nếu schema/data không tương thích.
-- Xác minh SLO và business invariant trước khi tiếp tục.
+- Halt the rollout and stop promoting subsequent batches.
+- Drain the candidates from the LB following the drain procedure.
+- Shift traffic back to stable targets.
+- Inspect in-flight requests/tasks and side effects.
+- Roll back the artifact or roll forward if schema/data are incompatible.
+- Verify SLOs and business invariants before proceeding.
 
-Không dừng VM ngay khi có alert nếu nó vẫn đang xử lý giao dịch; dùng containment và drain phù hợp để tránh tạo lỗi thứ cấp.
+Do not kill a VM immediately upon an alert if it is still processing transactions; use proper containment and draining to avoid secondary failures.
 
-### 10.3. Rollback không chỉ là đổi binary
+### 10.3. Rollback Is More Than Swapping Binaries
 
-Rollback cần kiểm tra:
+Rollback must check:
 
-- Config revision có quay về đúng trạng thái không?
-- Database migration có tương thích với code cũ không?
-- Cache/session format có đọc được không?
-- Message mới có được worker cũ hỗ trợ không?
-- Side effect như payment/webhook/email đã thực hiện chưa?
-- LB routing/target weights có trở lại đúng không?
-- Automation/GitOps có đưa release lỗi trở lại không?
+- Does the config revision revert to the right state?
+- Are database migrations compatible with the old code?
+- Can cache/session formats still be read?
+- Do old workers support new messages?
+- Have side effects like payments/webhooks/emails already fired?
+- Have LB routing/target weights reverted properly?
+- Will automation/GitOps re-deploy the faulty release?
 
-Nếu schema đã contract hoặc dữ liệu đã được ghi theo semantics mới, roll-forward/adapter có thể an toàn hơn rollback code. Giữ release identity và evidence để không vô tình tái triển khai artifact lỗi.
+If schemas were already contracted or data written under new semantics, rolling forward/adapting may be safer than rolling back code. Preserve release identities and evidence to avoid accidentally redeploying a broken artifact.
 
-## 11. Các failure mode thường gặp
+## 11. Common Failure Modes
 
-### 11.1. Rút quá nhiều máy cùng lúc
+### 11.1. Draining Too Many Machines Simultaneously
 
-Batch lớn làm capacity còn lại thấp, CPU/connection pool tăng và p99 latency xấu đi. Cách xử lý là tính lại capacity theo peak demand, giảm batch và giữ reserve cho một target failure bất ngờ.
+Large batches reduce remaining capacity, spike CPU/connection pools, and degrade p99 latency. Fix this by recalculating capacity against peak demand, shrinking batches, and reserving margin for an unexpected target failure.
 
-### 11.2. LB báo deregister nhưng connection vẫn còn
+### 11.2. LB Reports Deregistered While Connections Persist
 
-Deregister thường ngăn routing mới theo semantics LB, nhưng connection cũ có thể tồn tại tới hết timeout. Cần theo dõi active connection và drain state, không chỉ dựa vào lệnh deregister đã trả về.
+Deregistration generally stops new routing per LB semantics, but old connections can survive until timeout expiry. Monitor active connections and drain states rather than relying solely on the deregister call returning.
 
-### 11.3. Health check pass quá sớm
+### 11.3. Health Checks Pass Too Early
 
-Port mở nhưng app chưa load config/cache hoặc chưa kết nối được dependency thiết yếu. Tách startup/readiness, chạy smoke test và chỉ register sau khi điều kiện phục vụ đạt.
+Ports open before the app finishes loading configs/caches or connecting to essential dependencies. Separate startup/local readiness, run smoke tests, and register only after serving conditions are met.
 
-### 11.4. Health check quá sâu làm cả pool unhealthy
+### 11.4. Deep Health Checks Mark the Entire Pool Unhealthy
 
-Readiness gọi database/API ngoài; dependency dùng chung chậm làm mọi VM fail check cùng lúc. Dùng local readiness nhẹ, theo dõi dependency riêng và định nghĩa degraded mode.
+Readiness calls external databases/APIs; a slow shared dependency makes every VM fail probes simultaneously. Keep local readiness lightweight, monitor dependencies separately, and define degraded modes.
 
-### 11.5. Drain timeout ngắn hơn request dài nhất
+### 11.5. Drain Timeout Shorter Than Longest Request
 
-Request upload, export hoặc transaction dài bị cắt khi LB hết drain timeout. Xác định request deadline, cho client retry an toàn hoặc chuyển workload dài sang async job; cấu hình timeout theo SLO và protocol.
+Long upload, export, or transaction requests get severed when the LB drain timeout expires. Define request deadlines, support safe client retries or move long workloads to async jobs; align timeouts with SLOs and protocols.
 
-### 11.6. Sticky session giữ client ở VM cũ
+### 11.6. Sticky Sessions Pin Clients to Old VMs
 
-Client tiếp tục gửi về target đang drain do persistence/session affinity. Kiểm tra policy, thời hạn affinity và hành vi khi deregister; dùng reconnect hoặc shared session state nếu cần.
+Clients keep hitting draining targets due to persistence/session affinity. Check policies, affinity durations, and deregistration behavior; use reconnect mechanisms or shared session state if needed.
 
-### 11.7. Automation tiếp tục dù batch fail
+### 11.7. Automation Continues Despite Batch Failure
 
-Pipeline có thể bỏ qua lỗi một host hoặc xem task timeout là warning rồi chạy batch sau. Cấu hình fail-fast, `max_fail_percentage`, explicit gate và trạng thái bền vững; không để controller coi `UNKNOWN` là `PASS`.
+Pipelines might ignore single-host failures or treat task timeouts as warnings and move to the next batch. Configure fail-fast, `max_fail_percentage`, explicit gates, and durable state; never let the controller treat `UNKNOWN` as `PASS`.
 
-### 11.8. VM được register trước khi warm-up xong
+### 11.8. VMs Registered Before Warm-up Finishes
 
-Health endpoint trả 200 quá sớm trong khi cache lạnh hoặc pool chưa ổn định. Thêm startup readiness và slow start, theo dõi p95/p99 khi traffic tăng.
+Health endpoints return 200 prematurely while caches are cold or pools unstable. Add startup readiness and slow start, and watch p95/p99 as traffic ramps.
 
-## 12. Ví dụ triển khai theo nền tảng
+## 12. Platform-Specific Implementation Examples
 
-### 12.1. Cụm VM tự quản lý với HAProxy
+### 12.1. Self-Managed VM Cluster with HAProxy
 
-Một quy trình khái niệm:
+A conceptual workflow:
 
-1. Dùng runtime API/socket hoặc automation được kiểm soát để đặt server vào drain.
-2. Theo dõi session/connection còn lại và chờ tới ngưỡng hoặc timeout.
-3. Dừng service bằng systemd với `TimeoutStopSec` phù hợp.
-4. Cập nhật package/image và config.
-5. Khởi động service, kiểm tra local readiness.
-6. Đưa server trở lại trạng thái nhận traffic và xác minh health.
+1. Use the runtime API/socket or controlled automation to place the server into drain mode.
+2. Monitor remaining sessions/connections and wait until threshold or timeout.
+3. Stop the service via systemd with an appropriate `TimeoutStopSec`.
+4. Update packages/images and configuration.
+5. Start the service and verify local readiness.
+6. Return the server to traffic-receiving state and verify health.
 
-Nếu thay đổi file cấu hình HAProxy, validate config trước khi reload và xác minh runtime state sau reload. Không dùng thao tác `disable` nếu semantics của nó đóng ngay connection trong khi mục tiêu là drain.
+If modifying HAProxy config files, validate syntax before reloading and verify runtime state afterward. Avoid using `disable` if its semantics immediately drop active connections when draining is intended.
 
-### 12.2. Cụm VM sau cloud load balancer
+### 12.2. VM Cluster Behind a Cloud Load Balancer
 
-Một workflow phổ biến:
+A common workflow:
 
-1. Gọi API deregister target khỏi target group/backend pool.
-2. Poll target state tới `draining`/`unused` hoặc trạng thái tương đương theo sản phẩm.
-3. Chờ connection draining/deregistration delay và app in-flight count.
-4. Update VM image/package.
-5. Kiểm tra service, agent, health endpoint và dependency.
-6. Register target trở lại.
-7. Chờ health checks pass và gradual traffic warm-up.
+1. Call the API to deregister targets from the target group/backend pool.
+2. Poll target state until `draining`/`unused` or the product's equivalent state.
+3. Wait for connection draining/deregistration delay and app in-flight counts.
+4. Update the VM image/package.
+5. Verify services, agents, health endpoints, and dependencies.
+6. Re-register targets.
+7. Wait for health checks to pass and gradual traffic warm-up.
 
-Tên trạng thái và cách polling phải lấy từ tài liệu của cloud LB cụ thể. Một API trả thành công có thể chỉ xác nhận yêu cầu đã nhận, chưa xác nhận target đã rút khỏi traffic.
+Exact state names and polling methods must come from the specific cloud LB documentation. A successful API response may only acknowledge request receipt, not confirm the target is out of rotation.
 
-### 12.3. Instance group rolling replacement
+### 12.3. Instance Group Rolling Replacement
 
-Instance group có thể tạo VM mới từ template/image mới rồi mới giảm VM cũ. Cách này thường cần surge capacity và quota đủ lớn. Xác minh:
+Instance groups can provision new VMs from a new template/image before scaling down old VMs. This usually requires sufficient surge capacity and quotas. Verify:
 
-- Template revision và image digest mới.
-- Số VM surge tối đa và unavailable tối đa.
-- Health check trước khi instance được coi là available.
-- Lifecycle hook để drain target cũ.
-- Cách rollback template revision.
+- New template revision and image digest.
+- Maximum surge and maximum unavailable VMs.
+- Health checks before an instance is considered available.
+- Lifecycle hooks to drain old targets.
+- How template revision rollback works.
 
-Không để autoscaler scale-in xóa VM đang giữ session hoặc task mà không có lifecycle drain.
+Do not let autoscaler scale-in terminate VMs holding active sessions or tasks without lifecycle draining.
 
-## 13. Runbook rolling update theo batch
+## 13. Batch Rolling Update Runbook
 
-| Bước | Hành động | Điều kiện hoàn tất |
+| Step | Action | Completion Criteria |
 | --- | --- | --- |
-| 1. Preflight | Xác minh release, capacity, health pool, rollback và data compatibility | Tất cả gate ban đầu pass |
-| 2. Select batch | Chọn VM theo zone/rack và capacity | Không vi phạm failure-domain policy |
-| 3. Deregister | Rút target khỏi LB | LB xác nhận trạng thái drain/deregister phù hợp |
-| 4. Drain | Chờ connection, request và task hiện hữu | Active count về ngưỡng an toàn hoặc timeout policy được kích hoạt |
-| 5. Update | Stop service và cài artifact mới | Package/image/config đúng release record |
-| 6. Start/verify | Khởi động, readiness, smoke và business check | Target local healthy |
-| 7. Register | Đưa target lại vào pool | LB health pass, traffic weight đúng |
-| 8. Observe | Theo dõi đủ sample/window | Error/latency/capacity/business gate pass |
-| 9. Continue/stop | Chuyển batch tiếp theo hoặc pause/rollback | Có quyết định và evidence |
-| 10. Close | Xác minh toàn pool cùng release, lưu audit | Release record hoàn chỉnh |
+| 1. Preflight | Verify release, capacity, pool health, rollback, and data compatibility | All initial gates pass |
+| 2. Select batch | Choose VMs by zone/rack and capacity | No failure-domain policy violations |
+| 3. Deregister | Remove target from LB | LB confirms appropriate drain/deregister state |
+| 4. Drain | Wait for existing connections, requests, and tasks | Active count drops to safe threshold or timeout policy triggers |
+| 5. Update | Stop service and install new artifact | Package/image/config matches release record |
+| 6. Start/verify | Start up, run readiness, smoke, and business checks | Target locally healthy |
+| 7. Register | Return target to pool | LB health passes, traffic weight correct |
+| 8. Observe | Monitor sufficient samples/window | Error/latency/capacity/business gates pass |
+| 9. Continue/stop | Advance to next batch or pause/roll back | Decision and evidence recorded |
+| 10. Close | Verify entire pool on same release, archive audit | Release record complete |
 
-### 13.1. Điều kiện dừng rollout ngay
+### 13.1. Immediate Rollout Stop Conditions
 
-- Healthy target count xuống dưới minHealthyTargets.
-- Error rate hoặc p95/p99 vượt hard threshold.
-- Dependency saturation hoặc connection pool chạm giới hạn nguy hiểm.
-- Một business invariant critical bị vi phạm.
-- Không thể xác minh artifact/config đang chạy.
-- Drain hoặc startup timeout lặp lại trên nhiều VM.
-- Telemetry pipeline mất dữ liệu khiến quality gate không đáng tin.
+- Healthy target count drops below `minHealthyTargets`.
+- Error rates or p95/p99 exceed hard thresholds.
+- Dependency saturation or connection pools reach dangerous limits.
+- A critical business invariant is violated.
+- Running artifact/config cannot be verified.
+- Repeated drain or startup timeouts across multiple VMs.
+- Telemetry pipeline loses data, rendering quality gates unreliable.
 
-Khi dừng, giữ trạng thái pool ổn định, ngăn automation chạy batch kế tiếp và thông báo owner. Không tăng batch để “hoàn tất cho nhanh”.
+When stopping, stabilize the pool state, prevent automation from launching the next batch, and notify owners. Never enlarge batches to "finish faster".
 
-## 14. Checklist trước, trong và sau rollout
+## 14. Pre-, During-, and Post-Rollout Checklist
 
-### Trước rollout
+### Before Rollout
 
-- [ ] Artifact/version đã được kiểm thử và xác định bằng digest/checksum.
-- [ ] Capacity model tính theo peak demand và headroom.
-- [ ] Batch size và failure-domain policy được duyệt.
-- [ ] LB health check, deregistration và drain timeout đã được kiểm thử.
-- [ ] Ứng dụng hỗ trợ graceful shutdown và xử lý connection dài.
-- [ ] Worker/scheduler có quy trình drain riêng.
-- [ ] Database/API/message compatibility được xác minh.
-- [ ] Có rollback/roll-forward plan và release owner.
-- [ ] Dashboard có metrics theo VM, version, zone và target group.
+- [ ] Artifact/version tested and identified by digest/checksum.
+- [ ] Capacity model accounts for peak demand and headroom.
+- [ ] Batch size and failure-domain policy approved.
+- [ ] LB health checks, deregistration, and drain timeouts tested.
+- [ ] Application supports graceful shutdown and handles long-lived connections.
+- [ ] Workers/schedulers have a separate drain procedure.
+- [ ] Database/API/message compatibility verified.
+- [ ] Rollback/roll-forward plan and release owner assigned.
+- [ ] Dashboards display metrics by VM, version, zone, and target group.
 
-### Trong rollout
+### During Rollout
 
-- [ ] Chỉ rút một batch trong giới hạn capacity.
-- [ ] Chờ xác nhận LB drain, không chỉ gửi lệnh deregister.
-- [ ] Xác minh active connections/tasks trước khi stop service.
-- [ ] Kiểm tra artifact/config sau update.
-- [ ] Chỉ register sau local readiness và smoke test.
-- [ ] Dùng slow start/weight ramp nếu cần warm-up.
-- [ ] Quan sát đủ request samples và thời gian.
-- [ ] Pause khi gate Hold/Unknown/Fail.
+- [ ] Drain only one batch within capacity limits.
+- [ ] Wait for LB drain confirmation, not just the deregister command.
+- [ ] Verify active connections/tasks before stopping the service.
+- [ ] Verify artifact/config after update.
+- [ ] Register only after local readiness and smoke tests.
+- [ ] Use slow start/weight ramping if warm-up is required.
+- [ ] Observe sufficient request samples and duration.
+- [ ] Pause when gates are Hold/Unknown/Fail.
 
-### Sau rollout
+### After Rollout
 
-- [ ] Tất cả target healthy và chạy đúng release digest.
-- [ ] Error rate/latency/capacity ổn định trên các zone.
-- [ ] Queue, task, session và side effect được đối soát.
-- [ ] Không còn VM ngoài dự kiến ở trạng thái drain/maintenance.
-- [ ] Automation/GitOps desired state đã đồng bộ.
-- [ ] Lưu release record, timeline và kết quả quality gate.
-- [ ] Ghi action item nếu phát hiện false positive hoặc drain bất thường.
+- [ ] All targets healthy and running the exact release digest.
+- [ ] Error rates/latency/capacity stable across zones.
+- [ ] Queues, tasks, sessions, and side effects reconciled.
+- [ ] No unexpected VMs stuck in drain/maintenance.
+- [ ] Automation/GitOps desired state synchronized.
+- [ ] Release record, timeline, and quality gate results archived.
+- [ ] Action items logged if false positives or abnormal draining occurred.
 
-## 15. Bài tập thực hành
+## 15. Practice Exercises
 
-### Bài tập 1 — Tính batch size
+### Exercise 1 — Calculate Batch Size
 
-Một pool có 15 VM, mỗi VM phục vụ an toàn 60 request/giây. Demand dự kiến trong rollout là 500 request/giây và utilization ceiling là 75%. Hãy tính số VM tối thiểu cần giữ trong pool và batch size tối đa theo mô hình đơn giản. Sau đó đề xuất batch ban đầu có thêm một VM dự phòng.
+A pool has 15 VMs, each safely serving 60 requests/second. Expected demand during rollout is 500 requests/second and the utilization ceiling is 75%. Calculate the minimum VMs to retain in the pool and the maximum batch size under the simple model. Then recommend an initial batch size allowing one extra reserve VM.
 
-**Gợi ý:** capacity theo utilization là 45 request/giây/VM; cần ít nhất `ceil(500/45) = 12` VM. Theo mô hình, tối đa 3 VM có thể được rút; nếu dự phòng một VM lỗi, batch đầu nên nhỏ hơn, ví dụ 1–2 VM.
+**Hint:** effective capacity per VM is 45 requests/second; at least `ceil(500/45) = 12` VMs are needed. Under the model, at most 3 VMs can be drained; reserving one VM for failure, the initial batch should be smaller, e.g., 1–2 VMs.
 
-### Bài tập 2 — Target đã deregister nhưng request vẫn tới
+### Exercise 2 — Target Deregistered Yet Requests Still Arrive
 
-Automation nhận response thành công từ API deregister. Trong 4 giây tiếp theo, VM vẫn có request. Hãy nêu ít nhất ba nguyên nhân và dữ liệu cần kiểm tra.
+Automation receives a success response from the deregister API. For the next 4 seconds, requests continue reaching the VM. List at least three causes and what data to inspect.
 
-**Gợi ý:** API chỉ xác nhận yêu cầu; propagation tới proxy/LB chưa xong; connection keep-alive/HTTP2 đã mở; sticky session; WebSocket. Kiểm tra target state, active connection, LB access log và app in-flight count.
+**Hint:** the API only acknowledged the request; propagation to proxies/LBs is incomplete; existing keep-alive/HTTP2 connections remain open; sticky sessions; WebSockets. Inspect target state, active connections, LB access logs, and app in-flight counts.
 
-### Bài tập 3 — Readiness và health check
+### Exercise 3 — Readiness and Health Checks
 
-Service trên VM trả 200 ở `/health` ngay khi process chạy, nhưng cần 20 giây để warm cache và mở database pool. LB register target ngay nên p99 tăng mạnh. Hãy đề xuất health model và trình tự sửa.
+A service on a VM returns 200 on `/health` as soon as the process starts, but requires 20 seconds to warm caches and open database pools. The LB registers the target immediately, spiking p99 latency. Propose a health model and remediation sequence.
 
-**Gợi ý:** tách startup/local readiness khỏi liveness; chỉ trả Ready sau init bắt buộc; chạy smoke test; register sau readiness; dùng slow start để tăng traffic dần. Dependency diagnostics không nên tạo probe storm.
+**Hint:** separate startup/local readiness from liveness; return Ready only after required initialization; run smoke tests; register after readiness; use slow start to ramp traffic gradually. Dependency diagnostics should not trigger probe storms.
 
-### Bài tập 4 — Request dài và drain timeout
+### Exercise 4 — Long Requests and Drain Timeout
 
-Một export request có thể chạy 3 phút, nhưng LB drain timeout là 60 giây. Hãy đề xuất cách xử lý để giảm request reset và không giữ VM vô hạn.
+An export request can run for 3 minutes, while the LB drain timeout is 60 seconds. Propose ways to reduce request resets without holding VMs indefinitely.
 
-**Gợi ý:** chuyển export sang async job, đặt request deadline, hỗ trợ resume/download token, hoặc chọn drain timeout phù hợp với policy. Client retry phải idempotent; không mặc định tăng timeout vô hạn.
+**Hint:** move exports to async jobs, enforce request deadlines, support resume/download tokens, or choose drain timeouts aligned with policy. Client retries must be idempotent; avoid extending timeouts indefinitely by default.
 
-### Bài tập 5 — Rolling update có migration
+### Exercise 5 — Rolling Update with Migration
 
-Phiên bản v2 thêm cột mới và bắt đầu ghi dữ liệu vào cột đó. Một số VM v1 vẫn đang phục vụ. Hãy xác định thứ tự migration/deploy an toàn và điều kiện rollback.
+Version v2 adds a new column and begins writing data to it while some v1 VMs are still serving. Determine a safe migration/deployment sequence and rollback conditions.
 
-**Gợi ý:** expand schema trước, bảo đảm v1 không lỗi khi cột mới tồn tại; deploy code tương thích; backfill và đối soát; chuyển reads/writes; chỉ contract cột cũ sau khi hết VM/worker v1 và rollback window. Kiểm tra dữ liệu mới trước khi rollback code.
+**Hint:** expand schema first, ensuring v1 does not break when the new column exists; deploy compatible code; backfill and reconcile; switch reads/writes; contract the old column only after all v1 VMs/workers are gone and the rollback window closes. Inspect new data before rolling back code.
 
-## Ghi nhớ
+## Key Takeaways
 
-- Rolling deployment thay VM theo batch; batch size phải dựa trên capacity, peak demand và failure-domain headroom.
-- Rút target khỏi LB là bước riêng trước khi stop/update VM; API deregister thành công chưa chắc drain đã hoàn tất.
-- Connection draining cho request/connection hiện hữu thời gian kết thúc; HTTP/2, WebSocket và sticky session cần policy riêng.
-- Readiness phải phản ánh khả năng phục vụ; health check quá sâu có thể làm cả pool bị loại khỏi routing.
-- Chỉ register VM sau startup, readiness, smoke test và kiểm tra artifact/config đúng release.
-- Sau mỗi batch, quan sát đủ sample/window và chỉ tiếp tục khi quality gate pass.
-- VM chạy worker cần dừng nhận task, checkpoint/ack/release lease độc lập với LB drain.
-- Trong giai đoạn v1/v2 cùng tồn tại, database, API, cache và message contract phải tương thích.
-- Rollback phải kiểm tra schema, side effect, session, queue và desired state; không chỉ đổi binary.
-- Lưu release ID, digest, batch, target state, metrics và quyết định để điều tra và audit.
+- Rolling deployment replaces VMs in batches; batch size must be based on capacity, peak demand, and failure-domain headroom.
+- Removing targets from the LB is a distinct step before stopping/updating VMs; a successful deregister API call does not guarantee draining has finished.
+- Connection draining gives existing requests/connections time to finish; HTTP/2, WebSockets, and sticky sessions require dedicated policies.
+- Readiness must reflect serving ability; overly deep health checks can eject the entire pool from routing.
+- Register VMs only after startup, readiness, smoke tests, and verifying the artifact/config match the release.
+- After each batch, observe sufficient samples/windows and proceed only when quality gates pass.
+- VMs running workers must stop accepting tasks and checkpoint/ack/release leases independently of LB draining.
+- While v1/v2 coexist, database, API, cache, and message contracts must remain compatible.
+- Rollback must check schemas, side effects, sessions, queues, and desired state—not merely swap binaries.
+- Record release IDs, digests, batches, target states, metrics, and decisions for investigation and auditing.

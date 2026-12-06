@@ -1,36 +1,36 @@
-# Dọn dữ liệu khi chuyển bước, kết thúc hoặc hết phiên
+# Cleaning Up Data on Step Transitions, Flow End, or Session Expiration
 
-Trong chương **Dữ liệu và scope**, việc chọn đúng scope giúp dữ liệu tồn tại đúng khoảng thời gian của một hành trình web. Với **SPRING_WEB_FLOW**, dữ liệu có thể thuộc request, flash, view, flow hoặc conversation scope. Mỗi scope có vòng đời riêng. Khi người dùng chuyển bước, kết thúc flow hoặc phiên HTTP hết hạn, dữ liệu và tài nguyên tạm cần được giải phóng đúng lúc để tránh giữ thông tin quá lâu, chiếm bộ nhớ hoặc để lại trạng thái nghiệp vụ dang dở.
+In the **Data and Scopes** chapter, choosing the right scope keeps data alive for the exact timespan of a web journey. In **SPRING_WEB_FLOW**, data can live in `request`, `flash`, `view`, `flow`, or `conversation` scope. Each scope has its own lifecycle. When users transition between steps, finish a flow, or let their HTTP session expire, temporary data and resources must be released promptly to avoid retaining information too long, wasting memory, or leaving half-finished business state behind.
 
-Bài học dùng quy trình đặt chỗ làm ví dụ. Trong lúc nhập thông tin, flow có thể giữ bản nháp, kết quả tìm kiếm và mã giữ chỗ tạm thời. Ta sẽ xác định dữ liệu nào tự hết hạn theo scope, dữ liệu nào cần xóa chủ động và tài nguyên nào phải được dọn ngay cả khi phiên bị mất đột ngột.
+This lesson uses a booking process as an example. During input, the flow may hold a draft, search results, and a temporary reservation hold ID. We will determine which data expires automatically with its scope, which data requires proactive removal, and which resources must be cleaned up even when a session disappears abruptly.
 
-## 1. Vòng đời của các scope
+## 1. Scope Lifecycles
 
-Spring Web Flow cung cấp nhiều scope để lưu dữ liệu trong những khoảng thời gian khác nhau:
+Spring Web Flow provides multiple scopes to store data for different durations:
 
-| Scope | Vòng đời | Ví dụ phù hợp |
+| Scope | Lifecycle | Suitable example |
 |---|---|---|
-| `requestScope` | Trong một HTTP request hiện tại. | Giá trị chỉ dùng khi xử lý một request, chẳng hạn thông tin phục vụ một action. |
-| `flashScope` | Dữ liệu ngắn hạn đi qua thời điểm flow tạm dừng và được xóa khi flow được resume. | Thông báo một lần cần hiển thị ở view kế tiếp. |
-| `viewScope` | Trong thời gian flow ở cùng một `view-state`; bị hủy khi rời view state. | Trạng thái giao diện tạm thời của một màn hình, như tab đang chọn. |
-| `flowScope` | Trong suốt một flow execution; được giải phóng khi flow kết thúc. | Bản nháp đặt chỗ hoặc dữ liệu cần dùng qua nhiều bước của cùng flow. |
-| `conversationScope` | Trong suốt conversation bắt đầu từ top-level flow, bao gồm các subflow; được giải phóng khi flow gốc kết thúc. | Dữ liệu thật sự cần chia sẻ giữa flow cha và các subflow. |
+| `requestScope` | Within the current HTTP request. | Values used only while handling one request, such as input for a single action. |
+| `flashScope` | Short-lived data crossing a flow pause point and cleared after the flow resumes and renders. | A one-time message to display on the next view. |
+| `viewScope` | While the flow stays in the same `view-state`; destroyed when leaving the view state. | Temporary UI state of a single screen, such as an active tab. |
+| `flowScope` | Throughout one flow execution; released when the flow ends. | A booking draft or data needed across multiple steps of the same flow. |
+| `conversationScope` | Throughout the conversation starting from the top-level flow, including subflows; released when the root flow ends. | Data genuinely shared between the parent flow and subflows. |
 
-Hãy chọn scope có vòng đời ngắn nhất vẫn đáp ứng được nhu cầu. Ví dụ, kết quả tìm kiếm chỉ dùng ở màn hình hiện tại có thể đặt trong `viewScope`; bản nháp cần đi qua nhiều màn hình có thể đặt trong `flowScope`. Không nên đưa mọi dữ liệu vào `conversationScope` hoặc lưu tất cả trong HTTP session vì chúng có thể tồn tại lâu hơn mức cần thiết.
+Pick the shortest-lived scope that satisfies your requirement. For example, search results used only on the current screen belong in `viewScope`; a draft spanning multiple screens belongs in `flowScope`. Do not place everything in `conversationScope` or store everything in the HTTP session, as that keeps data alive longer than necessary.
 
-Lưu ý rằng `requestScope`, `flashScope`, `viewScope`, `flowScope` và `conversationScope` là các scope do Web Flow quản lý. Vòng đời của chúng khác với vòng đời của một bean có Spring session scope hoặc của chính `HttpSession`.
+Note that `requestScope`, `flashScope`, `viewScope`, `flowScope`, and `conversationScope` are Web Flow-managed scopes. Their lifecycles differ from Spring session-scoped beans or `HttpSession` itself.
 
-## 2. Dữ liệu tự được giải phóng khi chuyển bước
+## 2. Data Automatically Released on Step Transitions
 
-Không phải dữ liệu nào cũng cần gọi lệnh xóa thủ công. Nếu dữ liệu được đặt đúng scope, Web Flow tự quản lý phần lớn vòng đời:
+Not all data requires manual deletion calls. When placed in the right scope, Web Flow handles most of the lifecycle automatically:
 
-- Khi một request kết thúc, dữ liệu trong `requestScope` không còn được giữ cho request tiếp theo.
-- Khi flow resume, dữ liệu một lần trong `flashScope` được xóa theo vòng đời flash.
-- Khi flow rời một `view-state`, `viewScope` của state đó kết thúc.
-- Khi một flow kết thúc, `flowScope` của flow đó kết thúc.
-- Khi top-level flow kết thúc, `conversationScope` của conversation kết thúc, kể cả dữ liệu được chia sẻ với các subflow.
+- When a request completes, data in `requestScope` is not carried to the next request.
+- When the flow resumes and renders, one-time data in `flashScope` is cleared per the flash lifecycle.
+- When the flow leaves a `view-state`, that state's `viewScope` ends.
+- When a flow finishes, that flow's `flowScope` ends.
+- When the top-level flow finishes, the conversation's `conversationScope` ends, including data shared with subflows.
 
-Ví dụ, trạng thái tab chỉ cần dùng trong màn hình nhập thông tin có thể khai báo ở view scope:
+For example, tab state needed only on the details screen can live in view scope:
 
 ```xml
 <view-state id="enterDetails">
@@ -42,23 +42,23 @@ Ví dụ, trạng thái tab chỉ cần dùng trong màn hình nhập thông tin
 </view-state>
 ```
 
-Khi flow chuyển từ `enterDetails` sang `review`, `viewScope.activeTab` của màn hình cũ không còn là dữ liệu của view state mới. Không cần thêm một lệnh xóa riêng cho giá trị giao diện này.
+When the flow moves from `enterDetails` to `review`, `viewScope.activeTab` from the old screen is no longer part of the new view state. No extra delete statement is needed for this UI value.
 
-Thông báo ngắn hạn có thể đặt trong flash scope trước khi chuyển sang view kế tiếp:
+Short-lived notifications can be placed in flash scope before moving to the next view:
 
 ```xml
 <transition on="save" to="saved">
-    <set name="flashScope.notice" value="'Đã lưu bản nháp.'" />
+    <set name="flashScope.notice" value="'Draft saved.'" />
 </transition>
 ```
 
-View đích có thể hiển thị thông báo trong lần resume kế tiếp. Flash scope phù hợp với dữ liệu chỉ cần xuất hiện một lần; không dùng nó làm nơi lưu trạng thái nghiệp vụ lâu dài.
+The target view can display the message on the next resume. Flash scope fits one-time display data; never use it to hold long-lived business state.
 
-## 3. Xóa dữ liệu sớm khi rời một bước
+## 3. Removing Data Early When Leaving a Step
 
-Đôi khi dữ liệu vẫn thuộc `flowScope` nhưng chỉ cần trong một phần của hành trình. Ví dụ, danh sách kết quả tìm kiếm chỉ cần trong màn hình chọn chỗ. Sau khi người dùng chọn xong, ta có thể xóa ngay để giảm thời gian giữ dữ liệu.
+Sometimes data belongs to `flowScope` yet is needed only for part of the journey. For instance, a list of search results is needed only on the room-selection screen. Once the user picks a room, you can remove it immediately to shorten retention.
 
-Có thể dùng action ở transition hoặc `on-exit` của state để thực hiện cleanup. Ví dụ dùng `on-exit`:
+You can use transition actions or a state's `on-exit` for cleanup. Example using `on-exit`:
 
 ```xml
 <view-state id="chooseRoom">
@@ -71,9 +71,9 @@ Có thể dùng action ở transition hoặc `on-exit` của state để thực 
 </view-state>
 ```
 
-Khi rời `chooseRoom`, hai thuộc tính được xóa khỏi flow scope. Dùng `flowScope.remove('attributeName')` khi cần xóa một thuộc tính cụ thể trước khi toàn bộ flow kết thúc. Nếu dữ liệu chỉ thuộc riêng màn hình, cân nhắc đặt nó trong `viewScope` ngay từ đầu để Web Flow tự giải phóng khi state kết thúc.
+Upon leaving `chooseRoom`, both attributes are removed from flow scope. Use `flowScope.remove('attributeName')` when a specific attribute must be cleared before the whole flow finishes. If the data belongs strictly to one screen, consider placing it in `viewScope` from the start so Web Flow releases it automatically when the state ends.
 
-Một lựa chọn khác là đặt action trực tiếp trên transition để cleanup gắn với một event cụ thể:
+Another option is placing the action directly on a transition so cleanup ties to a specific event:
 
 ```xml
 <transition on="selected" to="guestDetails">
@@ -81,13 +81,13 @@ Một lựa chọn khác là đặt action trực tiếp trên transition để 
 </transition>
 ```
 
-Chỉ xóa dữ liệu sau khi đã dùng xong. Nếu state đích hoặc action tiếp theo còn cần dữ liệu đó, hãy giữ nó trong scope thích hợp hoặc chuyển kết quả cần thiết sang một thuộc tính có vòng đời dài hơn.
+Delete data only after it is no longer needed. If the target state or a downstream action still requires that data, keep it in the appropriate scope or transfer needed results to an attribute with a longer lifecycle.
 
-## 4. Cleanup khi flow kết thúc
+## 4. Cleanup When the Flow Ends
 
-Khi flow đi đến `end-state`, Web Flow kết thúc flow execution và giải phóng `flowScope`. Nếu flow là top-level flow, conversation của nó cũng kết thúc. Tuy nhiên, một flow thường tạo ra tài nguyên bên ngoài bộ nhớ của flow, chẳng hạn mã giữ chỗ trong kho, tệp tải lên tạm thời hoặc bản ghi nháp trong cơ sở dữ liệu. Những tài nguyên này không tự biến mất chỉ vì scope bị hủy.
+When a flow reaches an `end-state`, Web Flow terminates the flow execution and releases `flowScope`. If it is a top-level flow, its conversation also ends. However, a flow often creates resources outside flow memory—such as an inventory hold ID, a temporary uploaded file, or a database draft record. Those external resources do not disappear automatically just because scopes are destroyed.
 
-Flow definition có thể dùng callback `<on-end>` để gọi logic cleanup trước khi flow kết thúc:
+A flow definition can use the `<on-end>` callback to run cleanup logic before the flow ends:
 
 ```xml
 <flow>
@@ -97,11 +97,11 @@ Flow definition có thể dùng callback `<on-end>` để gọi logic cleanup tr
         <evaluate expression="bookingFlowCleanup.releaseTemporaryResources(flowRequestContext)" />
     </on-end>
 
-    <!-- Các state và transition của flow -->
+    <!-- Flow states and transitions -->
 </flow>
 ```
 
-Bean cleanup có thể đọc mã tài nguyên từ flow scope, gọi service giải phóng và xóa các tham chiếu không còn cần thiết:
+The cleanup bean can read the resource ID from flow scope, call a service to release it, and remove unneeded references:
 
 ```java
 public class BookingFlowCleanup {
@@ -123,110 +123,110 @@ public class BookingFlowCleanup {
 }
 ```
 
-Trong cấu hình thực tế, bean `bookingFlowCleanup` phải được đăng ký để biểu thức trong flow definition gọi được. `releaseIfActive` nên là thao tác idempotent: gọi lại khi tài nguyên đã được giải phóng vẫn an toàn. Điều này quan trọng vì người dùng có thể hủy flow, gửi lại request hoặc gặp lỗi giữa các bước.
+In real configuration, the `bookingFlowCleanup` bean must be registered so flow expressions can resolve it. `releaseIfActive` should be idempotent: calling it again after the resource was already released remains safe. This matters because users can cancel the flow, resubmit requests, or hit errors partway through.
 
-`<on-end>` là nơi phù hợp để giải phóng tài nguyên tạm gắn với việc kết thúc flow. Đừng dựa vào callback này để xử lý mọi trường hợp mất phiên đột ngột; session timeout hoặc máy chủ dừng bất thường có thể khiến flow không đi qua một end state bình thường.
+`<on-end>` is the right place to release temporary resources tied to normal flow completion. Do not rely on this callback to cover every abrupt session loss; session timeouts or unexpected server shutdowns can prevent the flow from passing through a normal end state.
 
-## 5. Scope của flow cha và subflow
+## 5. Parent Flow and Subflow Scopes
 
-Subflow có flow scope riêng, còn conversation scope được chia sẻ trong cùng một conversation. Vì vậy, khi subflow kết thúc:
+A subflow has its own `flowScope`, whereas `conversationScope` is shared across the same conversation. Therefore, when a subflow ends:
 
-- Dữ liệu thuộc `flowScope` của subflow được giải phóng.
-- Dữ liệu trong `conversationScope` vẫn có thể được flow cha và subflow khác sử dụng cho đến khi top-level flow kết thúc.
-- Dữ liệu được ánh xạ qua input/output của subflow có thể được flow cha nhận theo cấu hình của `subflow-state`.
+- Data in the subflow's `flowScope` is released.
+- Data in `conversationScope` stays usable by the parent flow and other subflows until the top-level flow finishes.
+- Data mapped via subflow `input`/`output` is received by the parent flow per the `subflow-state` configuration.
 
-Ví dụ, flow đặt chỗ gọi subflow thanh toán. Mã giao dịch tạm chỉ dùng trong subflow có thể ở flow scope của subflow; mã tham chiếu mà flow cha cần hiển thị ở trang xác nhận nên được trả qua output hoặc lưu ở scope của flow cha.
+For example, the booking flow calls a payment subflow. A temporary transaction token used only inside the subflow belongs in the subflow's `flowScope`; a reference code the parent flow needs to show on the confirmation page should return via `output` or live in the parent flow's scope.
 
 ```xml
-<!-- Trong flow thanh toán -->
+<!-- Inside the payment flow -->
 <end-state id="paid">
     <output name="paymentReference" value="payment.reference" />
 </end-state>
 
-<!-- Trong flow đặt chỗ -->
+<!-- Inside the booking flow -->
 <subflow-state id="payment" subflow="payment">
     <transition on="paid" to="completeBooking" />
     <transition on="cancelled" to="cancelBooking" />
 </subflow-state>
 ```
 
-Không xóa dữ liệu trong `conversationScope` ở callback kết thúc của subflow nếu flow cha còn cần dữ liệu đó. Nếu cần loại bỏ một giá trị chia sẻ sớm, hãy thống nhất rõ flow nào sở hữu giá trị và thời điểm các flow khác không còn sử dụng nó.
+Do not wipe data in `conversationScope` inside a subflow's end callback if the parent flow still needs it. Whenever a shared value must be cleared early, document clearly which flow owns it and when other flows stop reading it.
 
-## 6. Điều gì xảy ra khi HTTP session hết hạn?
+## 6. What Happens When the HTTP Session Expires?
 
-Trong cấu hình thường dùng, repository của Web Flow lưu trạng thái thực thi flow gắn với HTTP session. Khi session hết hạn hoặc bị invalidated, trình duyệt không còn phiên hợp lệ để resume flow execution cũ. Dữ liệu gắn với session cũng bị loại bỏ theo vòng đời của session.
+In standard setups, Web Flow's repository stores flow execution state in association with the HTTP session. When the session expires or is invalidated, the browser no longer has a valid session to resume the old flow execution. Session-bound data is also discarded along with the session lifecycle.
 
-Điều này khác với việc flow đi đến một `end-state`:
+This differs from a flow reaching an `end-state`:
 
-| Tình huống | Điều gì xảy ra | Cách xử lý |
+| Situation | What happens | How to handle |
 |---|---|---|
-| Người dùng chọn Hủy hoặc hoàn tất bình thường | Flow đi qua transition và end state; callback kết thúc có thể chạy. | Dùng transition rõ ràng và `<on-end>` để giải phóng tài nguyên tạm. |
-| Người dùng đóng trình duyệt hoặc bỏ flow | Flow có thể không nhận thêm request và không đi đến end state. | Đặt thời hạn cho bản nháp và tài nguyên tạm; giải phóng khi hết hạn. |
-| HTTP session hết hạn | Session không còn hợp lệ; flow execution lưu trong session không thể resume. | Cho phép bắt đầu flow mới và dọn tài nguyên bên ngoài theo TTL hoặc tiến trình cleanup độc lập. |
-| Máy chủ dừng đột ngột | Callback trong flow có thể không chạy. | Không phụ thuộc duy nhất vào callback; dùng cơ chế phục hồi và cleanup có thể chạy lại an toàn. |
+| User clicks Cancel or completes normally | Flow passes through transitions and an end state; end callbacks can run. | Use explicit transitions and `<on-end>` to release temporary resources. |
+| User closes the browser or abandons the flow | Flow receives no further requests and never reaches an end state. | Assign expiration times to drafts and temporary holds; release on expiry. |
+| HTTP session expires | Session is invalid; session-backed flow executions cannot resume. | Allow starting a fresh flow and clean external resources via TTL or background cleanup. |
+| Server stops abruptly | Flow callbacks may not execute. | Never rely solely on callbacks; use recovery and safely repeatable cleanup. |
 
-Không nên coi session timeout là một transition của flow. Nếu cần phản hồi thân thiện, ứng dụng có thể đưa người dùng đến trang thông báo phiên đã hết hạn và hướng dẫn bắt đầu lại. Việc đó thuộc xử lý phiên và bảo mật ở tầng web, không phải một event được gửi vào flow execution đã mất.
+Never treat a session timeout as a flow transition. To give a friendly response, the app can send the user to a session-expired page with instructions to start over. That belongs to web-layer session and security handling, not an event dispatched to a lost flow execution.
 
-Nếu cần biết thời điểm session bị invalidated, ứng dụng có thể tích hợp listener của Servlet như `HttpSessionListener`. Tuy nhiên, listener chỉ giúp nhận sự kiện vòng đời session trong tiến trình đang chạy; nó không thay thế được cơ chế dọn dữ liệu bền vững khi máy chủ bị dừng hoặc tài nguyên đã được tạo ở hệ thống ngoài.
+To observe session invalidation, an app can register Servlet listeners such as `HttpSessionListener`. However, a listener only receives session lifecycle events in a running process; it does not replace durable cleanup when a server crashes or resources were created in external systems.
 
-## 7. Thiết kế cleanup bền vững cho tài nguyên bên ngoài
+## 7. Designing Durable Cleanup for External Resources
 
-Tài nguyên trong cơ sở dữ liệu, kho tệp hoặc dịch vụ bên ngoài có thể tồn tại lâu hơn flow. Hãy thiết kế cleanup độc lập với vòng đời của HTTP session:
+Resources in databases, file stores, or external services can outlive a flow. Design cleanup independently of the HTTP session lifecycle:
 
-1. Khi tạo tài nguyên tạm, lưu thời điểm hết hạn (`expiresAt`) cùng trạng thái của tài nguyên.
-2. Khi người dùng hoàn tất hoặc hủy, cập nhật trạng thái và giải phóng tài nguyên qua service.
-3. Chạy một tác vụ định kỳ tìm tài nguyên tạm đã hết hạn nhưng chưa được giải phóng.
-4. Dùng thao tác idempotent và cập nhật trạng thái có kiểm soát để nhiều lần cleanup không gây hỏng dữ liệu.
-5. Chỉ xóa dữ liệu sau khi đã xác nhận không còn flow hoặc nghiệp vụ hợp lệ nào cần đến nó.
+1. When creating a temporary resource, store an expiration timestamp (`expiresAt`) alongside its status.
+2. When the user completes or cancels, update status and release the resource through a service.
+3. Run a periodic job to find expired temporary resources that have not yet been released.
+4. Use idempotent operations and controlled status transitions so repeated cleanup runs never corrupt data.
+5. Delete data only after confirming no active flow or valid business process still needs it.
 
-Ví dụ, một mã giữ chỗ có thể có trạng thái `ACTIVE`, `CONFIRMED` hoặc `RELEASED`. Flow xác nhận chuyển sang `CONFIRMED`; flow hủy chuyển sang `RELEASED`; tác vụ nền giải phóng những mã `ACTIVE` đã quá hạn. Nhờ vậy, nếu session mất trước khi callback chạy, tài nguyên vẫn được thu hồi.
+For example, a hold record might use statuses `ACTIVE`, `CONFIRMED`, or `RELEASED`. The confirmation flow transitions it to `CONFIRMED`; the cancellation flow moves it to `RELEASED`; a background job releases expired `ACTIVE` holds. That way, even if a session disappears before callbacks run, resources are still reclaimed.
 
-Với tệp tải lên, nên lưu tệp tạm trong vùng lưu trữ có chính sách TTL và chỉ giữ định danh tệp trong flow scope. Khi flow thành công, chuyển tệp sang vùng lưu trữ chính thức; khi flow bị bỏ dở, tác vụ nền xóa tệp tạm đã hết hạn. Tránh giữ byte array lớn trong flow hoặc conversation scope vì nó làm tăng dung lượng trạng thái phải lưu.
+For file uploads, save temporary files in storage with a TTL policy and keep only the file ID in flow scope. On flow completion, promote the file to permanent storage; on abandonment, a background job deletes expired temporary files. Avoid keeping large byte arrays in flow or conversation scope, which bloats stored state.
 
-## 8. Sơ đồ vòng đời và cleanup
+## 8. Lifecycle and Cleanup Diagram
 
 ```mermaid
 flowchart TD
-    A[Top-level flow bắt đầu] --> B[Flow scope và conversation scope tồn tại]
-    B --> C[Người dùng ở một view-state]
-    C --> D[View scope tồn tại]
-    D --> E{Chuyển sang state khác?}
-    E -->|Có| F[View scope cũ kết thúc]
-    F --> G[Flow scope tiếp tục]
+    A[Top-level flow starts] --> B[Flow scope and conversation scope exist]
+    B --> C[User is in a view-state]
+    C --> D[View scope exists]
+    D --> E{Transition to another state?}
+    E -->|Yes| F[Old view scope ends]
+    F --> G[Flow scope continues]
     G --> C
-    E -->|Kết thúc flow| H[Chạy on-end nếu flow kết thúc bình thường]
-    H --> I[Giải phóng flow scope]
-    I --> J[Top-level flow kết thúc: giải phóng conversation scope]
-    B --> K[HTTP session hết hạn hoặc bị invalidated]
-    K --> L[Flow execution gắn session không thể resume]
-    L --> M[Cleanup tài nguyên ngoài bằng TTL và tác vụ độc lập]
+    E -->|End flow| H[Run on-end on normal completion]
+    H --> I[Release flow scope]
+    I --> J[Top-level flow ends: release conversation scope]
+    B --> K[HTTP session expires or is invalidated]
+    K --> L[Session-bound flow execution cannot resume]
+    L --> M[Clean external resources via TTL and independent job]
 ```
 
-Sơ đồ nhấn mạnh hai đường kết thúc khác nhau: kết thúc flow bình thường có thể chạy callback; mất session là tình huống vòng đời bên ngoài flow. Cleanup tài nguyên quan trọng phải xử lý được cả hai đường.
+The diagram highlights two distinct ending paths: normal flow termination can run callbacks; session loss happens outside the flow's lifecycle. Critical resource cleanup must handle both paths.
 
-## 9. Những lỗi thường gặp
+## 9. Common Mistakes
 
-| Hiện tượng | Nguyên nhân cần kiểm tra |
+| Symptom | Cause to check |
 |---|---|
-| Dữ liệu cũ vẫn xuất hiện ở màn hình khác | Dữ liệu được đặt trong `flowScope` hoặc `conversationScope` dù chỉ cần ở một view; cân nhắc `viewScope` hoặc xóa sớm. |
-| Dữ liệu dùng chung biến mất khi subflow kết thúc | Dữ liệu được lưu trong flow scope của subflow thay vì output hoặc conversation scope phù hợp. |
-| Tài nguyên tạm không được giải phóng khi người dùng đóng trình duyệt | Cleanup chỉ được đặt trong transition hủy hoặc `<on-end>`; flow không nhận event để chạy các action này. |
-| Flow không thể tiếp tục sau một thời gian không hoạt động | HTTP session đã hết hạn hoặc flow execution không còn trong repository. Hướng dẫn người dùng bắt đầu lại và phục hồi dữ liệu cần thiết từ nơi lưu bền vững. |
-| Cleanup chạy nhiều lần gây lỗi | Service giải phóng tài nguyên chưa idempotent hoặc cập nhật trạng thái không nguyên tử. |
-| Bộ nhớ tăng khi có nhiều flow đang mở | Dữ liệu lớn hoặc không cần thiết được giữ trong flow/conversation scope; chỉ lưu ID hoặc tham chiếu khi có thể. |
+| Stale data still appears on another screen | Data placed in `flowScope` or `conversationScope` even though needed only on one view; consider `viewScope` or early removal. |
+| Shared data vanishes when a subflow ends | Data stored in the subflow's `flowScope` instead of `output` or `conversationScope`. |
+| Temporary resources leak when users close browsers | Cleanup placed only in cancel transitions or `<on-end>`; the flow never received an event to trigger them. |
+| Flow cannot resume after inactivity | HTTP session expired or flow execution evicted from repository. Guide user to restart and recover needed data from durable storage. |
+| Repeated cleanup runs cause errors | Resource-release service is not idempotent or state updates are non-atomic. |
+| Memory climbs with many open flows | Bulky or unneeded data retained in flow/conversation scope; store IDs or references where possible. |
 
-Khi điều tra, hãy xác định dữ liệu nằm ở scope nào, flow nào sở hữu nó và vòng đời kết thúc vào thời điểm nào. Tiếp đó, kiểm tra tài nguyên có nằm ngoài bộ nhớ flow hay không và cleanup có thể chạy lại an toàn không.
+When investigating, identify which scope holds the data, which flow owns it, and when its lifecycle ends. Then check whether resources live outside flow memory and whether cleanup can repeat safely.
 
-## 10. Thực hành
+## 10. Practice Exercise
 
-Xây dựng flow đặt chỗ có bước tìm phòng, nhập thông tin khách và xác nhận.
+Build a booking flow with steps for room search, guest details, and confirmation.
 
-1. Đặt `activeTab` trong `viewScope` của màn hình nhập thông tin và xác nhận giá trị không còn sau khi rời state.
-2. Đặt `bookingDraft` trong `flowScope` vì bản nháp cần tồn tại qua nhiều bước.
-3. Đặt thông báo một lần trong `flashScope` khi lưu bản nháp và hiển thị ở view kế tiếp.
-4. Khi người dùng chọn phòng, xóa `searchResults` khỏi flow scope bằng `on-exit` hoặc action của transition.
-5. Tạo `BookingFlowCleanup` và gọi từ `<on-end>` để giải phóng mã giữ chỗ tạm khi flow kết thúc bình thường.
-6. Nếu flow gọi subflow thanh toán, trả mã giao dịch qua output; giữ dữ liệu mà flow cha cần ở scope của flow cha hoặc conversation scope phù hợp.
-7. Gắn `expiresAt` cho mã giữ chỗ và thử mô phỏng session hết hạn trước khi người dùng xác nhận. Xác nhận tác vụ cleanup độc lập vẫn giải phóng được mã đã quá hạn.
+1. Place `activeTab` in the `viewScope` of the guest-details screen and confirm the value is gone after leaving the state.
+2. Place `bookingDraft` in `flowScope` because the draft must survive across multiple steps.
+3. Put a one-time notice in `flashScope` when saving the draft and display it on the next view.
+4. When the user selects a room, remove `searchResults` from flow scope using `on-exit` or a transition action.
+5. Create `BookingFlowCleanup` and call it from `<on-end>` to release temporary reservation holds on normal flow end.
+6. If the flow invokes a payment subflow, return the transaction reference via `output`; keep data needed by the parent flow in parent scope or `conversationScope` as appropriate.
+7. Attach `expiresAt` to reservation holds and simulate session expiration before confirmation. Verify an independent cleanup task still releases expired holds.
 
-Bạn hoàn thành bài khi giải thích được vòng đời của năm scope, phân biệt cleanup khi flow kết thúc với cleanup khi session hết hạn, và thiết kế được cách thu hồi tài nguyên tạm ngay cả khi người dùng bỏ dở hành trình.
+You complete this lesson when you can explain the lifecycles of all five scopes, distinguish flow-end cleanup from session-expiration cleanup, and design temporary resource reclamation even when users abandon the journey partway.

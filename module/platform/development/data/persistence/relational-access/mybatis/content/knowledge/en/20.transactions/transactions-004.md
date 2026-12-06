@@ -1,85 +1,85 @@
-# Phân biệt flushStatements với commit giao dịch
+# Distinguishing flushStatements from transaction commit
 
-`flushStatements()` và `commit()` giải quyết hai việc khác nhau. Với batch executor, flush gửi các statement đang chờ tới JDBC để thực thi và nhận kết quả. Commit hoàn thành giao dịch theo transaction manager đang sử dụng.
+`flushStatements()` and `commit()` solve two different tasks. With a batch executor, flush sends pending statements to JDBC to execute and retrieve results. Commit completes the transaction according to the transaction manager in use.
 
-Một statement đã thực thi trong cơ sở dữ liệu chưa nhất thiết đã được commit. Nếu nó nằm trong một JDBC transaction không auto-commit, ứng dụng vẫn có thể rollback sau khi flush. Ngược lại, commit trên session batch thường phải thực thi các statement còn chờ trước khi hoàn thành giao dịch.
+A statement executed in the database is not necessarily committed. If it is inside a non-auto-commit JDBC transaction, the application can still roll back after flushing. Conversely, committing on a batch session typically must execute any remaining pending statements before completing the transaction.
 
-Bài học chủ yếu xét MyBatis thuần với `JdbcTransactionFactory` và `autoCommit = false`. Khi dùng Spring hoặc coordinator khác, bên có quyền commit thay đổi, nhưng sự khác biệt giữa thực thi batch và hoàn thành transaction vẫn còn.
+This lesson primarily examines plain MyBatis with `JdbcTransactionFactory` and `autoCommit = false`. When using Spring or another coordinator, the party holding commit authority changes, but the distinction between batch execution and transaction completion remains.
 
-## 1. Ba trạng thái cần phân biệt
+## 1. Three states to distinguish
 
 ```mermaid
 flowchart LR
-    A[Mapper call xếp statement vào batch] --> B[flushStatements]
-    B --> C[Statement đã thực thi trong transaction]
+    A[Mapper call queues statement in batch] --> B[flushStatements]
+    B --> C[Statements executed inside transaction]
     C --> D[commit]
-    D --> E[Thay đổi đã commit]
+    D --> E[Changes committed]
     C --> F[rollback]
-    F --> G[Thay đổi chưa commit bị hủy]
+    F --> G[Uncommitted changes canceled]
 ```
 
-| Trạng thái | Điều đã xảy ra | Điều chưa thể kết luận |
+| State | What has happened | What cannot yet be concluded |
 | --- | --- | --- |
-| Đã xếp batch | MyBatis/JDBC đang giữ thao tác chờ | DB đã thực thi hoặc ràng buộc đã được kiểm tra đầy đủ |
-| Đã flush | Batch đang chờ đã được yêu cầu thực thi và có kết quả hoặc lỗi | Giao dịch đã commit |
-| Đã commit thành công theo giao thức đang dùng | Đơn vị transaction đã được hoàn thành | Các cache hoặc hệ thống ngoài DB tự động đồng bộ mọi trạng thái |
+| Queued in batch | MyBatis/JDBC is holding pending operations | DB has executed them or constraints have been fully checked |
+| Flushed | Pending batch was requested to execute and returned results or errors | Transaction is committed |
+| Committed per active protocol | Transaction unit has been completed | Caches or external systems automatically synchronize every state |
 
-Nếu có lỗi kết nối tại thời điểm commit, caller còn có thể gặp tình huống chưa xác định được kết quả phía server. Vì vậy, không biến một exception commit thành bằng chứng chắc chắn rằng mọi thay đổi chưa được lưu.
+If a connection error occurs at commit time, the caller can also face an undetermined server-side outcome. Therefore, do not turn a commit exception into definitive proof that no changes were saved.
 
-## 2. Executor type quyết định có batch đang chờ hay không
+## 2. Executor type determines whether a pending batch exists
 
-| Executor | Cách thực thi DML thông thường | Vai trò của flushStatements |
+| Executor | Typical DML execution behavior | Role of flushStatements |
 | --- | --- | --- |
-| SIMPLE | Statement được thực thi khi gọi thao tác | Thường không có hàng chờ batch để trả kết quả |
-| REUSE | Tái sử dụng JDBC statement phù hợp nhưng vẫn thực thi thao tác theo cơ chế tương ứng | Không phải chế độ gom batch chỉ vì có reuse |
-| BATCH | Có thể gom statement để thực thi theo batch | Chủ động thực thi batch đang chờ và trả BatchResult |
+| SIMPLE | Statement executes when the operation is called | Usually no batch queue to return results from |
+| REUSE | Reuses matching JDBC statements but still executes operations under that mechanism | Not a batch-accumulation mode merely because of reuse |
+| BATCH | Can accumulate statements to execute in batches | Actively executes pending batch and returns BatchResult |
 
-Mở phiên batch trong MyBatis JDBC thuần:
+Opening a batch session in plain MyBatis JDBC:
 
 ```java
 try (SqlSession session = sqlSessionFactory.openSession(
         ExecutorType.BATCH, false)) {
-    // Xếp statement, flush và commit theo thiết kế.
+    // Queue statements, flush, and commit according to design.
 }
 ```
 
-`ExecutorType` và `SqlSession` thuộc `org.apache.ibatis.session`.
+`ExecutorType` and `SqlSession` belong to `org.apache.ibatis.session`.
 
-Chọn BATCH không tự bật auto-commit. Tắt auto-commit cũng không tự tạo batch. Đây là hai lựa chọn độc lập: một lựa chọn về cách gửi thao tác, một lựa chọn về ranh giới giao dịch.
+Choosing BATCH does not automatically enable auto-commit. Turning off auto-commit also does not automatically enable batch. These are two independent choices: one about how operations are sent, and one about transaction boundaries.
 
-## 3. Hợp đồng của flushStatements
+## 3. Contract of flushStatements
 
-Chữ ký:
+Signature:
 
 ```java
 List<BatchResult> flushStatements();
 ```
 
-`BatchResult` thuộc `org.apache.ibatis.executor`.
+`BatchResult` belongs to `org.apache.ibatis.executor`.
 
-Với batch đang chờ, lời gọi này có thể:
+With a pending batch, this call can:
 
-- Thực thi các nhóm statement đã được tích lũy.
-- Nhận update counts từ driver.
-- Gán generated keys cho các object tham số khi cấu hình và driver hỗ trợ.
-- Phát hiện lỗi như vi phạm unique constraint hoặc lỗi JDBC khác.
-- Giải phóng phần tài nguyên batch đã được xử lý theo cơ chế executor.
+- Execute the accumulated groups of statements.
+- Receive update counts from the driver.
+- Populate generated keys on parameter objects when configuration and driver support it.
+- Surface errors such as unique constraint violations or other JDBC errors.
+- Release batch resources already processed according to executor behavior.
 
-Nó không phải một lệnh commit. Các thay đổi vừa thực thi vẫn chịu giao dịch hiện tại nếu connection đang không auto-commit.
+It is not a commit command. The newly executed changes remain subject to the current transaction if the connection is non-auto-commit.
 
-Nếu không có batch chờ, danh sách kết quả có thể rỗng. Điều đó không chứng minh transaction không có thay đổi: các statement có thể đã được thực thi trước đó bằng SIMPLE, hoặc đã được flush ở một thời điểm khác.
+If no batch is pending, the returned list may be empty. That does not prove the transaction has no changes: statements may have been executed earlier via SIMPLE, or flushed at another point.
 
-## 4. Giá trị trả ngay từ mapper không phải kết quả batch cuối cùng
+## 4. Immediate return value from a mapper is not the final batch result
 
-Ví dụ:
+Example:
 
 ```java
 int result = mapper.insert(account);
 ```
 
-Với SIMPLE, `result` thường là số hàng tác động. Với BATCH, nó có thể là một giá trị nội bộ thể hiện thao tác được xếp batch, chưa phải số hàng mà DB đã xử lý thành công.
+With SIMPLE, `result` is usually the affected row count. With BATCH, it may be an internal value indicating the operation was queued in the batch, not the number of rows the DB successfully processed.
 
-Không dùng logic sau cho batch:
+Do not use the following logic for batch:
 
 ```java
 if (mapper.insert(account) != 1) {
@@ -87,31 +87,31 @@ if (mapper.insert(account) != 1) {
 }
 ```
 
-Kết quả cần được xem sau khi batch được thực thi:
+Results need to be inspected after the batch executes:
 
 ```java
 List<BatchResult> results = session.flushStatements();
 for (BatchResult result : results) {
     int[] updateCounts = result.getUpdateCounts();
-    // Diễn giải theo hợp đồng JDBC và nghiệp vụ.
+    // Interpret per JDBC and business contract.
 }
 ```
 
-Một `BatchResult` có thể đại diện một nhóm thực thi với nhiều object tham số, không nhất thiết tương ứng đúng một hàng hoặc một mapper call đơn lẻ.
+One `BatchResult` may represent an execution group with multiple parameter objects, not necessarily corresponding to a single row or a single mapper call.
 
-## 5. Đọc update counts theo quy tắc JDBC
+## 5. Reading update counts according to JDBC rules
 
-Các phần tử trong update counts không phải luôn là số không âm:
+Elements in update counts are not always non-negative integers:
 
-| Giá trị | Ý nghĩa cần xử lý |
+| Value | Meaning to handle |
 | --- | --- |
-| Số không âm | Số hàng driver báo cho thao tác tương ứng |
-| `Statement.SUCCESS_NO_INFO` | Thao tác thành công nhưng driver không cung cấp số đếm cụ thể |
-| `Statement.EXECUTE_FAILED` | Mã thể hiện thao tác thất bại trong cơ chế batch tương ứng |
+| Non-negative integer | Row count reported by driver for the corresponding operation |
+| `Statement.SUCCESS_NO_INFO` | Operation succeeded but driver does not provide a specific count |
+| `Statement.EXECUTE_FAILED` | Code indicating the operation failed in the corresponding batch mechanism |
 
-`Statement` thuộc `java.sql`. Khi batch thất bại, driver còn có thể ném exception và cung cấp kết quả từng phần; không mặc định luôn nhận một mảng đầy đủ có một phần tử cho mọi thao tác đã xếp.
+`Statement` belongs to `java.sql`. When a batch fails, the driver may also throw an exception and provide partial results; do not assume you always receive a full array with one element per queued operation.
 
-Một chính sách kiểm tra minh họa cho INSERT một hàng, trong đó ứng dụng chấp nhận thành công không có số đếm:
+An illustrative check policy for single-row INSERT, where the application accepts success without a specific count:
 
 ```java
 private static void verifyInsertResults(List<BatchResult> results) {
@@ -126,13 +126,13 @@ private static void verifyInsertResults(List<BatchResult> results) {
 }
 ```
 
-Đây là chính sách của ví dụ, không phải một bộ kiểm tra chung cho mọi DML. UPDATE nhiều hàng hoặc INSERT có quy tắc bỏ qua xung đột có hợp đồng khác. Nếu nghiệp vụ bắt buộc biết số hàng chính xác, không thể coi `SUCCESS_NO_INFO` là bằng chứng số hàng bằng 1.
+This is the example's policy, not a universal validator for every DML statement. Multi-row UPDATEs or INSERTs with conflict-skipping rules have different contracts. If business logic strictly requires knowing the exact row count, `SUCCESS_NO_INFO` cannot be treated as proof that the count is 1.
 
-Khi driver đã ném exception tại execute batch, đường catch phải xử lý thất bại và giao dịch; không chỉ duyệt những kết quả đã nhận rồi coi phần trước là đã commit.
+When the driver throws an exception during batch execution, the catch path must handle the failure and transaction; do not merely iterate over received partial results and treat earlier parts as committed.
 
-## 6. Ví dụ flush từng lô, commit một lần
+## 6. Example: flush per chunk, commit once
 
-Giả sử bảng `app_account` có khóa `id` do DB sinh và cột `email` duy nhất. Mapper:
+Suppose table `app_account` has a DB-generated key `id` and a unique `email` column. Mapper:
 
 ```java
 public interface AccountBatchMapper {
@@ -167,9 +167,9 @@ public class NewAccount {
 }
 ```
 
-Các annotation thuộc `org.apache.ibatis.annotations`. Mapper được đăng ký trong factory có cấu hình JDBC transaction.
+The annotations belong to `org.apache.ibatis.annotations`. The mapper is registered in a factory configured with JDBC transactions.
 
-Đơn vị import:
+Import unit:
 
 ```java
 public void importAccounts(List<NewAccount> accounts) {
@@ -205,161 +205,161 @@ public void importAccounts(List<NewAccount> accounts) {
 }
 ```
 
-Các import còn lại là `java.util.List`, `java.sql.Statement`, `org.apache.ibatis.executor.BatchResult`, `org.apache.ibatis.session.SqlSession` và `ExecutorType`.
+The remaining imports are `java.util.List`, `java.sql.Statement`, `org.apache.ibatis.executor.BatchResult`, `org.apache.ibatis.session.SqlSession`, and `ExecutorType`.
 
-Ví dụ có nhiều lần flush nhưng chỉ một điểm commit. Nếu lô cuối lỗi trước commit và rollback được thực hiện trong transaction hợp lệ, những lô đã flush trước đó vẫn thuộc phần thay đổi chưa commit cần được hủy.
+The example has multiple flushes but only one commit point. If the last chunk fails before commit and rollback runs within a valid transaction, the chunks flushed earlier still belong to uncommitted changes that will be canceled.
 
-Mốc 500 chỉ là ví dụ, không phải kích thước tối ưu cho mọi driver. Cần chọn theo loại statement, lượng tham số, bộ nhớ và hành vi DB thực tế.
+The threshold 500 is only an example, not an optimal size for every driver. Choose based on statement type, parameter volume, memory, and actual DB behavior.
 
-## 7. Flush giúp giới hạn hàng chờ, không giải phóng toàn bộ transaction
+## 7. Flush bounds the queue, not the entire transaction
 
-Flush theo lô có thể giảm số object tham số và statement đang được executor giữ để chờ thực thi. Tuy nhiên:
+Flushing in chunks can reduce the number of parameter objects and statements held waiting by the executor. However:
 
-- Transaction vẫn đang mở cho tới commit hoặc rollback.
-- Khóa ghi và tài nguyên DB có thể tiếp tục được giữ.
-- Dữ liệu undo, log và các chi phí transaction có thể tiếp tục tăng.
-- Một list đầu vào đã nạp toàn bộ vẫn chiếm bộ nhớ dù batch nội bộ đã được flush.
+- The transaction remains open until commit or rollback.
+- Write locks and DB resources may continue to be held.
+- Undo data, logs, and transaction overhead can continue growing.
+- A fully loaded input list still consumes memory even after the internal batch is flushed.
 
-Vì vậy, “flush mỗi 500” không đồng nghĩa “bộ nhớ và khóa luôn chỉ tương đương 500 hàng”. Cần quan sát cả phía ứng dụng và phía cơ sở dữ liệu.
+Therefore, "flush every 500" does not mean "memory and locks are always equivalent to 500 rows." Observe both the application side and the database side.
 
-Nếu phải giữ atomicity cho toàn bộ công việc, chấp nhận một transaction dài có thể là một đánh đổi cần đánh giá. Nếu chia commit để rút ngắn transaction, hợp đồng nghiệp vụ cũng thay đổi.
+If atomicity must be preserved for the entire job, accepting a long transaction may be a trade-off to evaluate. If splitting commits to shorten transactions, the business contract also changes.
 
-## 8. Commit từng lô là một ranh giới khác
+## 8. Committing per chunk is a different boundary
 
-So sánh:
+Comparison:
 
 ```text
-Phương án A
-  xếp lô 1 -> flush
-  xếp lô 2 -> flush
-  xếp lô 3 -> flush
-  commit tất cả
+Option A
+  queue chunk 1 -> flush
+  queue chunk 2 -> flush
+  queue chunk 3 -> flush
+  commit all
 
-Phương án B
-  xếp lô 1 -> flush -> commit
-  xếp lô 2 -> flush -> commit
-  xếp lô 3 -> lỗi
+Option B
+  queue chunk 1 -> flush -> commit
+  queue chunk 2 -> flush -> commit
+  queue chunk 3 -> error
 ```
 
-Trong phương án A, các lô trước vẫn chưa commit tại thời điểm lô 3 đang chạy. Trong phương án B, rollback lô 3 không thể hoàn tác các lô 1 và 2 đã commit.
+In Option A, earlier chunks are still uncommitted when chunk 3 runs. In Option B, rolling back chunk 3 cannot undo chunks 1 and 2 that have already committed.
 
-Commit theo lô có thể phù hợp với import lớn khi ứng dụng có checkpoint, phát hiện dữ liệu đã xử lý và cơ chế tiếp tục. Nó không phù hợp nếu hợp đồng yêu cầu toàn bộ file phải được áp dụng hoặc bị hủy cùng nhau mà không có thiết kế bổ sung.
+Per-chunk commits can fit large imports when the application has checkpoints, detection of processed data, and a resume mechanism. It is unsuitable if the contract requires the entire file to be applied or canceled together without additional design.
 
-Đừng thay `flushStatements()` bằng `commit()` chỉ để giảm bộ nhớ rồi mặc định tính atomicity không đổi.
+Do not replace `flushStatements()` with `commit()` just to reduce memory and assume atomicity stays unchanged.
 
-## 9. Commit có thể tự flush phần batch còn chờ
+## 9. Commit can automatically flush remaining pending batch statements
 
-Trong MyBatis JDBC thông thường, đường commit của executor xử lý các statement còn chờ trước khi hoàn thành giao dịch khi cần. Vì vậy, batch có thể được thực thi ngay tại:
+In standard MyBatis JDBC, the executor's commit path processes pending statements before completing the transaction when needed. Thus, a batch may be executed right at:
 
 ```java
 session.commit();
 ```
 
-Điều đó giải thích vì sao một vòng lặp mapper call không báo lỗi, nhưng commit lại ném exception ràng buộc.
+That explains why a loop of mapper calls throws no error, yet commit throws a constraint exception.
 
-Gọi flush chủ động trước commit có lợi khi cần:
+Explicitly calling flush before commit is useful when you need to:
 
-- Phát hiện lỗi sớm ở ranh giới lô.
-- Đọc `BatchResult` và kiểm tra update counts.
-- Nhận generated keys trước các bước tiếp theo theo hợp đồng được driver hỗ trợ.
-- Giới hạn lượng thao tác còn xếp hàng.
+- Detect errors early at chunk boundaries.
+- Read `BatchResult` and verify update counts.
+- Receive generated keys before subsequent steps under driver-supported contracts.
+- Bound the volume of queued operations.
 
-Nếu chỉ để commit tự flush, caller không nhận danh sách BatchResult trực tiếp từ giá trị trả về của `commit()`. Chọn cách nào phải dựa vào điều cần quan sát, không chỉ số dòng code.
+If you let commit flush automatically, the caller does not receive the `BatchResult` list directly from the return value of `commit()`. Choose based on what needs to be observed, not just line count.
 
-## 10. Một số truy vấn có thể khiến batch được flush
+## 10. Some queries can trigger a batch flush
 
-Batch executor cần bảo đảm các thao tác đang chờ được xử lý trước một truy vấn JDBC thích hợp để duy trì thứ tự công việc. Vì vậy, một SELECT thực sự được batch executor gửi tới DB có thể làm flush batch trước khi đọc.
+The batch executor must ensure pending operations are processed before an eligible JDBC query to preserve operation order. Thus, a SELECT actually sent to the DB by the batch executor can trigger a batch flush prior to reading.
 
 ```java
 mapper.insert(account);
 mapper.findById(someId);
 ```
 
-Không dùng SELECT như một cách thay thế mơ hồ cho `flushStatements()`. Kết quả cache hoặc đường thực thi khác có thể ảnh hưởng việc truy vấn có thật sự đi qua JDBC hay không, và caller không nhận được BatchResult một cách rõ ràng từ ý định flush.
+Do not use SELECT as an ambiguous substitute for `flushStatements()`. Caching or another execution path can affect whether the query truly hits JDBC, and the caller does not receive `BatchResult` cleanly from a flush intent.
 
-Cũng không kết luận rằng `clearCache()` flush batch chỉ vì sau đó có một SELECT làm các câu ghi xuất hiện trong log. Clear local cache và thực thi batch là hai thao tác riêng.
+Nor should you conclude that `clearCache()` flushes the batch simply because a subsequent SELECT caused write statements to appear in logs. Clearing local cache and executing batch are two separate operations.
 
-## 11. Thứ tự, nhóm statement và generated keys
+## 11. Ordering, statement grouping, and generated keys
 
-Batch executor có thể nhóm những thao tác liên tiếp có cùng mapped statement và SQL phù hợp. Nó không tự sắp xếp lại toàn bộ công việc thành một nhóm duy nhất theo loại bảng.
+The batch executor can group consecutive operations sharing the same mapped statement and matching SQL. It does not automatically reorder all work into one single group by table type.
 
-SQL động tạo nhiều hình dạng UPDATE hoặc INSERT khác nhau có thể làm xuất hiện nhiều nhóm BatchResult. Một batch có nhiều nhóm không đồng nghĩa có nhiều commit.
+Dynamic SQL producing multiple UPDATE or INSERT shapes can produce multiple `BatchResult` groups. A batch having multiple groups does not mean multiple commits.
 
-Với generated keys:
+Regarding generated keys:
 
-- ID có thể chưa được gán ngay sau mapper call.
-- Khóa thường chỉ có thể được lấy khi phần batch tương ứng đã thực thi và driver trả keys.
-- ID được gán sau flush vẫn chưa chứng minh transaction đã commit.
-- Nếu rollback, object Java có thể tiếp tục giữ ID đã nhận.
+- IDs may not be populated immediately after the mapper call.
+- Keys can usually only be retrieved once the corresponding batch portion has executed and the driver returns keys.
+- An ID assigned after flush still does not prove the transaction has committed.
+- If rolled back, Java objects may continue holding the assigned IDs.
 
-Không suy ra thứ tự hoặc số lượng generated keys cho mọi driver. Cần kiểm thử việc gán đúng từng object, đặc biệt khi dùng INSERT nhiều hàng hoặc các cơ chế đặc thù của DB.
+Do not assume key ordering or key counts across all drivers. Test accurate assignment per object, especially with multi-row INSERTs or DB-specific mechanisms.
 
-## 12. Rollback xử lý cả phần đã flush và phần còn chờ theo hai cách
+## 12. Rollback handles flushed and pending parts in two ways
 
-Trong transaction JDBC không auto-commit, hai loại công việc có thể cùng tồn tại:
+In a non-auto-commit JDBC transaction, two types of work can coexist:
 
 ```text
-lô A: đã flush, đang là thay đổi chưa commit trong DB
-lô B: vẫn còn xếp trong executor/JDBC batch
+chunk A: already flushed, currently uncommitted changes in DB
+chunk B: still queued in executor/JDBC batch
 ```
 
-Khi rollback theo cơ chế đúng:
+When rolling back via the proper mechanism:
 
-- Phần A được yêu cầu rollback ở DB.
-- Phần B cần được loại bỏ, không phải thực thi thêm chỉ để rollback.
+- Part A is requested to roll back in the DB.
+- Part B needs to be discarded, not executed just to be rolled back.
 
-Đây là lý do rollback không đồng nghĩa gọi flush thông thường rồi mới xử lý kết quả. Executor có đường xử lý riêng cho việc kết thúc thất bại.
+This is why rollback does not mean calling regular flush and then processing results. The executor has a dedicated path for terminating on failure.
 
-Nếu một nhóm batch đã thực thi thành công nhưng nhóm sau lỗi, thành công của nhóm trước mới là thành công thực thi, chưa phải thành công commit. Với local transaction hợp lệ, ứng dụng thường rollback cả đơn vị công việc thay vì cố suy ra một phần đã hoàn tất từ update counts.
+If one batch group executed successfully but a later group failed, the earlier group's success is only execution success, not commit success. Under a valid local transaction, the application typically rolls back the entire unit of work rather than trying to infer partial completion from update counts.
 
-Nếu connection đang auto-commit hoặc có thành phần đã commit trước, khả năng rollback tất cả không còn như giả định trên. Phải xác định trạng thái transaction trước khi diễn giải lỗi batch.
+If the connection is auto-commit or a component already committed earlier, the ability to roll back everything no longer holds as assumed above. Determine transaction state before interpreting batch errors.
 
-## 13. Gọi flush qua Mapper hoặc trong ứng dụng Spring
+## 13. Calling flush via Mapper or in a Spring application
 
-MyBatis có annotation `@Flush` để khai báo một phương thức mapper làm điểm flush:
+MyBatis provides the `@Flush` annotation to declare a mapper method as a flush point:
 
 ```java
 @Flush
 List<BatchResult> flush();
 ```
 
-`@Flush` thuộc `org.apache.ibatis.annotations`. Phương thức này không cần SQL riêng; nó chuyển tới thao tác flush của session. Tên `flush` không có nghĩa commit.
+`@Flush` belongs to `org.apache.ibatis.annotations`. This method needs no separate SQL; it delegates to the session's flush operation. The name `flush` does not mean commit.
 
-Trong MyBatis-Spring, có thể cấu hình template hoặc mapper với executor BATCH và sử dụng transaction do Spring quản lý. Khi cần flush chủ động, có thể dùng API được hỗ trợ tương ứng, nhưng không gọi `commit()` hoặc `rollback()` thủ công trên `SqlSessionTemplate`.
+In MyBatis-Spring, a template or mapper can be configured with the BATCH executor and use Spring-managed transactions. When an explicit flush is needed, the corresponding supported API can be used, but do not manually call `commit()` or `rollback()` on `SqlSessionTemplate`.
 
-Nếu dùng batch template, phải giữ executor type nhất quán trong phạm vi session/transaction gắn với factory. Tạo thêm một template không tự cho phép đổi executor type tùy tiện giữa cùng transaction.
+If using a batch template, keep the executor type consistent within the session/transaction scope bound to the factory. Creating another template does not automatically permit switching executor types arbitrarily within the same transaction.
 
-`@Transactional` bao quanh nhiều lần flush vẫn có thể là một giao dịch duy nhất nếu cấu hình và đường gọi đúng. Ngược lại, nhiều phương thức được thực thi trong các transaction độc lập không tự trở thành atomic chỉ vì cùng dùng một batch mapper.
+`@Transactional` surrounding multiple flushes can still be a single transaction if configured and invoked properly. Conversely, multiple methods executed in independent transactions do not automatically become atomic just because they share a batch mapper.
 
-## 14. Kiểm thử sự khác biệt bằng một lỗi sau lần flush đầu
+## 14. Testing the difference via an error after the first flush
 
-Một ca kiểm thử có giá trị:
+A valuable test case:
 
-1. Chuẩn bị các email duy nhất cho lô 500 tài khoản đầu.
-2. Flush lô đầu nhưng chưa commit.
-3. Ở lô tiếp theo, tạo một INSERT vi phạm unique constraint.
-4. Khi flush thất bại, rollback đơn vị công việc.
-5. Dùng một transaction quan sát phù hợp để xác nhận 500 hàng đầu không được giữ lại.
+1. Prepare unique emails for the first chunk of 500 accounts.
+2. Flush the first chunk without committing.
+3. In the next chunk, create an INSERT that violates a unique constraint.
+4. When flush fails, roll back the unit of work.
+5. Use an appropriate observing transaction to verify the first 500 rows were not retained.
 
-Sau đó có thể kiểm tra riêng phương án commit từng lô và xác nhận 500 hàng đầu vẫn tồn tại khi lô sau lỗi. Hai kết quả khác nhau thể hiện ranh giới transaction đã thay đổi.
+Afterward, you can separately test the commit-per-chunk option and verify the first 500 rows persist when the later chunk fails. The two different outcomes demonstrate that the transaction boundary changed.
 
-Các kiểm thử bổ sung:
+Additional tests:
 
-| Trường hợp | Điều cần xác nhận |
+| Case | What to verify |
 | --- | --- |
-| Flush không có batch chờ | Kết quả phù hợp, không suy ra đã commit |
-| Flush rồi rollback | Dữ liệu đã thực thi nhưng chưa commit bị hủy |
-| Commit không flush tường minh | Batch còn chờ được xử lý và lỗi có thể xuất hiện ở commit |
-| Generated keys sau flush | Khóa gán đúng object nhưng rollback vẫn không lưu hàng |
-| Driver trả SUCCESS_NO_INFO | Chính sách nghiệp vụ không giả định số đếm bằng 1 |
-| Nhiều hình dạng SQL | Có thể có nhiều BatchResult trong một transaction |
-| SELECT xen giữa | Không làm mất nhận thức về thời điểm batch thực thi |
-| Spring quản lý | Flush và ranh giới commit của service phối hợp đúng |
+| Flush with no pending batch | Appropriate result; do not infer committed |
+| Flush then rollback | Executed but uncommitted data is canceled |
+| Commit without explicit flush | Pending batch is processed and errors may appear at commit |
+| Generated keys after flush | Keys assigned to proper objects, yet rollback still persists no rows |
+| Driver returns SUCCESS_NO_INFO | Business policy does not assume count equals 1 |
+| Multiple SQL shapes | Multiple BatchResults can occur within one transaction |
+| Interleaved SELECT | Does not lose awareness of when batch executes |
+| Spring-managed | Flush and service commit boundary coordinate properly |
 
-Khi quan sát từ connection khác, chọn isolation phù hợp với mục tiêu kiểm tra. Không dùng khả năng đọc bẩn làm bằng chứng rằng một lô đã commit chỉ vì nó nhìn thấy thay đổi chưa hoàn thành.
+When observing from another connection, choose an isolation level suited to the test goal. Do not use dirty-read capability as proof that a chunk committed merely because it sees incomplete changes.
 
-## 15. Những điểm cần nhớ
+## 15. Key takeaways
 
-Flush là ranh giới thực thi batch; commit là ranh giới hoàn thành giao dịch. Có thể flush nhiều lần rồi commit một lần, và các thay đổi đã flush vẫn rollback được trong một transaction không auto-commit hợp lệ.
+Flush is a batch execution boundary; commit is a transaction completion boundary. You can flush multiple times and commit once, and flushed changes can still be rolled back in a valid non-auto-commit transaction.
 
-Đọc kết quả batch sau thời điểm thực thi, xử lý các mã JDBC đúng nghĩa và không xem generated key là bằng chứng commit. Khi thay đổi từ flush theo lô sang commit theo lô, hãy coi đó là thay đổi hợp đồng atomicity và kiểm thử toàn bộ đường thất bại tương ứng.
+Read batch results after execution time, handle JDBC codes properly, and do not treat generated keys as proof of commit. When changing from per-chunk flush to per-chunk commit, treat it as a change to the atomicity contract and test all corresponding failure paths.

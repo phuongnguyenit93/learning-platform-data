@@ -1,14 +1,14 @@
-# Property cho selector, định tuyến và dấu vết xử lý
+# Properties for Selectors, Routing, and Execution Tracing
 
-> **Chương:** Thiết kế thông điệp  
-> **Ngữ cảnh:** Apache ActiveMQ Classic, Apache ActiveMQ Artemis và ứng dụng Java sử dụng JMS/Jakarta Messaging.  
-> **Mục tiêu:** Thiết kế bộ property có kiểu dữ liệu rõ ràng để lọc đúng message, cấu hình đường đi tới queue/subscription, liên kết log giữa producer–broker–consumer và chẩn đoán redelivery mà không phụ thuộc vào body.
+> **Chapter:** Message Design  
+> **Context:** Apache ActiveMQ Classic, Apache ActiveMQ Artemis, and Java applications using JMS/Jakarta Messaging.  
+> **Goal:** Design cleanly typed properties to filter the right messages, configure routing to queues/subscriptions, correlate logs across producer–broker–consumer, and diagnose redeliveries without depending on the body.
 
-## 1. Bài toán xuyên suốt: sự kiện `OrderPlaced`
+## 1. End-to-end scenario: the `OrderPlaced` event
 
-Một dịch vụ đặt hàng publish sự kiện `OrderPlaced` tới topic `orders.events`. Billing chỉ muốn sự kiện có `schemaVersion >= 2` ở khu vực `VN` hoặc `SG`; Analytics muốn nhận tất cả; worker cần lần theo sự kiện khi retry hay đi DLQ.
+An order service publishes an `OrderPlaced` event to the `orders.events` topic. Billing wants only events with `schemaVersion >= 2` in region `VN` or `SG`; Analytics wants all events; workers need to trace events through retries or DLQs.
 
-Thông điệp nên phân chia dữ liệu thành hai lớp:
+The message should divide data into two layers:
 
 ```text
 JMS destination: Topic orders.events
@@ -26,76 +26,76 @@ JMS destination: Topic orders.events
   |     eventId        = "evt-0042"      (String)
   |     traceparent    = "00-...-...-01" (String)
   |
-  +-- Body: JSON/Avro/Protobuf theo hợp đồng nghiệp vụ,
-        chứa orderId, items, currency, totals, ...
+  +-- Body: JSON/Avro/Protobuf per business contract,
+        containing orderId, items, currency, totals, ...
 ```
 
-Trong đó:
+Specifically:
 
-- **Destination** cho biết producer gửi tới queue/topic nào. Chỉ thêm property `region="VN"` **không tự chuyển message** tới queue riêng cho VN.
-- **Property** là metadata có kiểu dữ liệu; broker/JMS provider có thể đánh giá selector hoặc queue filter trước khi giao message.
-- **JMS header** mang các trường giao thức chuẩn. Một số header do client đặt, một số do provider/broker tạo hoặc cập nhật.
-- **Body** là nội dung nghiệp vụ. **JMS selector không đọc JSON body**; trường cần lọc phải được đưa thành property thích hợp.
+- **Destination** tells the producer which queue/topic to send to. Simply adding `region="VN"` **does not automatically route the message** to a VN-specific queue.
+- **Properties** are typed metadata; brokers/JMS providers can evaluate selectors or queue filters before delivering messages.
+- **JMS headers** carry standard protocol fields. Some headers are set by the client, while others are generated or updated by the provider/broker.
+- **Body** holds the business content. **JMS selectors do not read JSON bodies**; filterable fields must be placed in appropriate properties.
 
-Việc lặp một ít trường như `eventType` hoặc `orderId` giữa body và property có thể chấp nhận nếu có lý do định tuyến/quan sát, nhưng phải định nghĩa **nguồn chân lý** và bảo đảm producer không ghi hai giá trị mâu thuẫn.
+Duplicating a few fields like `eventType` or `orderId` between body and properties is acceptable when justified by routing or observability, provided you define the **source of truth** and ensure the producer never writes conflicting values.
 
-## 2. Chọn JMS header, custom property hay nội dung body?
+## 2. JMS header, custom property, or body content?
 
-| Trường | Đặt ở đâu? | Ai tạo/quản lý? | Dùng để làm gì? |
+| Field | Where to put it? | Who creates/manages it? | What is it used for? |
 |---|---|---|---|
-| `JMSMessageID` | JMS header | Provider sau send | ID message do provider cấp, hỗ trợ chẩn đoán |
-| `JMSTimestamp` | JMS header | Provider theo chính sách timestamp | Thời điểm send theo JMS; không phải thời điểm nghiệp vụ phát sinh |
-| `JMSCorrelationID` | JMS header | Ứng dụng có thể đặt | Liên hệ request/reply hoặc nhiều message trong một workflow |
-| `JMSReplyTo` | JMS header | Ứng dụng đặt khi cần | Destination để trả lời request/reply |
-| `JMSPriority`, `JMSDeliveryMode` | JMS header | Producer/provider | Chính sách delivery, không thay contract nghiệp vụ |
-| `JMSRedelivered` | JMS header | Provider | Gợi ý message đang được giao lại |
-| `JMSXDeliveryCount` | JMSX property | Provider đặt khi nhận, theo khả năng/phiên bản | Số lượt delivery để log và chẩn đoán retry |
-| `JMSXGroupID` | JMSX property | Producer | Nhóm message cho cơ chế grouping của broker |
-| `eventType`, `schemaVersion` | Custom JMS properties | Producer theo message contract | Selector, compatibility, router/filter |
-| `region`, `tenantId` | Custom JMS properties | Producer theo contract | Lọc message theo phân khúc; **không thay thế phân quyền** |
-| `eventId` | Custom property, có thể lặp trong body | Hệ thống phát event | Idempotency, audit, đối soát qua redrive |
-| `traceparent`, `tracestate` | Custom properties | Tracing instrumentation/producer | Liên kết distributed tracing qua async boundary |
-| `orderId`, `items`, `customer` | Body | Nghiệp vụ | Dữ liệu xử lý; chỉ copy thành property khi thực sự cần selector/grouping |
+| `JMSMessageID` | JMS header | Provider after send | Provider-assigned message ID for diagnostics |
+| `JMSTimestamp` | JMS header | Provider per timestamp policy | JMS send time; not business occurrence time |
+| `JMSCorrelationID` | JMS header | Settable by application | Linking request/reply or messages in a workflow |
+| `JMSReplyTo` | JMS header | Set by application when needed | Destination for request/reply responses |
+| `JMSPriority`, `JMSDeliveryMode` | JMS header | Producer/provider | Delivery policies; never replaces business contracts |
+| `JMSRedelivered` | JMS header | Provider | Hint that the message may be redelivered |
+| `JMSXDeliveryCount` | JMSX property | Set by provider on receive, per capability/version | Delivery attempt count for logging and retry diagnostics |
+| `JMSXGroupID` | JMSX property | Producer | Groups messages for broker message-grouping mechanisms |
+| `eventType`, `schemaVersion` | Custom JMS properties | Producer per message contract | Selectors, compatibility, routers/filters |
+| `region`, `tenantId` | Custom JMS properties | Producer per contract | Segment filtering; **never replaces authorization** |
+| `eventId` | Custom property, optionally mirrored in body | Event-emitting system | Idempotency, auditing, reconciliation across redrives |
+| `traceparent`, `tracestate` | Custom properties | Tracing instrumentation/producer | Propagating distributed tracing across async boundaries |
+| `orderId`, `items`, `customer` | Body | Business domain | Processing data; copy to property only if truly needed for selector/grouping |
 
-**Hai loại ID dễ nhầm:**
+**Two easily confused IDs:**
 
-- `JMSMessageID` giúp chẩn đoán **lần gửi JMS**. Khi message được bridge, republish hoặc redrive, message mới có thể có JMSMessageID khác.
-- `eventId` là **ID nghiệp vụ bền vững qua retry/republish**, do ứng dụng cấp khi tạo event lần đầu; phù hợp khóa chống xử lý trùng.
+- `JMSMessageID` diagnoses a **JMS send**. When a message is bridged, republished, or redriven, the new message can get a different `JMSMessageID`.
+- `eventId` is a **business ID stable across retries and republishes**, assigned by the application when first creating the event; suited as a deduplication key.
 
-`JMSCorrelationID` dùng để liên kết luồng yêu cầu hoặc workflow. Nó **không mặc nhiên là khóa idempotency** và cũng không mặc nhiên là trace ID của OpenTelemetry.
+`JMSCorrelationID` links request flows or workflows. It is **not automatically an idempotency key**, nor is it automatically an OpenTelemetry trace ID.
 
-### 2.1. Ai được đặt trường nào?
+### 2.1. Who may set which field?
 
-Một số JMS header có setter trên `Message` nhưng provider có thể ghi đè chúng lúc send. Không tự đặt `JMSMessageID` để làm event ID; dùng `setStringProperty("eventId", ...)`. Các header được ứng dụng đặt có ý nghĩa điển hình: `JMSCorrelationID`, `JMSReplyTo`, `JMSType` (nếu contract sử dụng). `JMSRedelivered`, `JMSXDeliveryCount` được quan sát ở phía consumer, không giả làm trường producer tự điều khiển retry.
+Some JMS headers expose setters on `Message`, yet the provider overwrites them at send time. Never set `JMSMessageID` manually as an event ID; use `setStringProperty("eventId", ...)`. Application-set headers with standard roles are `JMSCorrelationID`, `JMSReplyTo`, and `JMSType` (if used by the contract). `JMSRedelivered` and `JMSXDeliveryCount` are observed on the consumer side, not faked by producers to drive retries.
 
-Trong JMS 1.1, JMSX là nhóm property đặc biệt, không phải không gian tên tùy ý cho ứng dụng. Chỉ dùng những property được JMS/provider định nghĩa (ví dụ `JMSXGroupID`) theo đúng semantics.
+In JMS 1.1, `JMSX` is a special property group, not a free-form application namespace. Only use JMS/provider-defined properties (such as `JMSXGroupID`) strictly according to their semantics.
 
-## 3. Quy tắc đặt tên và kiểu dữ liệu property
+## 3. Property naming and data-type rules
 
-### 3.1. Kiểu value dùng được trong JMS
+### 3.1. Supported value types in JMS
 
-Custom property JMS hỗ trợ các kiểu nguyên thủy tương ứng Java và chuỗi:
+Custom JMS properties support Java primitive equivalents and strings:
 
-| Java setter | Kiểu JMS property | Ví dụ thiết kế |
+| Java setter | JMS property type | Design example |
 |---|---|---|
 | `setStringProperty` | `String` | `eventType="OrderPlaced"`, `region="VN"` |
 | `setIntProperty` | `int` | `schemaVersion=2` |
 | `setLongProperty` | `long` | `amountCents=159900L`, `occurredAtEpochMs` |
 | `setBooleanProperty` | `boolean` | `requiresReview=true` |
-| `setByteProperty`, `setShortProperty` | `byte`, `short` | Cờ/giá trị nhỏ khi hợp đồng cần |
-| `setFloatProperty`, `setDoubleProperty` | `float`, `double` | Số đo; tránh dùng floating-point cho tiền |
+| `setByteProperty`, `setShortProperty` | `byte`, `short` | Small flags/values if contract calls for them |
+| `setFloatProperty`, `setDoubleProperty` | `float`, `double` | Measurements; avoid floating-point for money |
 
-JMS property không phải nơi lưu object tùy ý, mảng JSON hay `Map`. Với giá tiền, dùng **đơn vị nhỏ nhất dạng số nguyên** (ví dụ cents), hoặc để biểu diễn tiền tệ chính xác trong body bằng schema phù hợp. Không dùng `double` để so sánh số tiền nếu có thể tránh.
+JMS properties are not for arbitrary objects, JSON arrays, or `Map`s. For money, use **integer minor units** (e.g., cents), or represent exact currency in the body via an appropriate schema. Avoid `double` for monetary comparisons whenever possible.
 
-### 3.2. Tên property phải hợp lệ cho selector
+### 3.2. Property names must be valid in selectors
 
-Tên property theo quy tắc định danh JMS, thông thường dùng dạng Java identifier. Đặt tên dạng `eventType`, `schemaVersion`, `tenantId`, `traceparent` hoặc `trace_id`.
+Property names follow JMS identifier rules, typically Java identifier syntax. Use names like `eventType`, `schemaVersion`, `tenantId`, `traceparent`, or `trace_id`.
 
-Không chọn các tên như `x-trace-id` hoặc `order.id` nếu muốn tương thích với JMS selector: dấu `-`/`.` có ý nghĩa cú pháp hoặc không phải identifier chuẩn. Tránh tên trùng **keyword của selector** (`AND`, `OR`, `NULL`, `TRUE`, `FALSE`, `LIKE`, `IN`, `BETWEEN`...) và các namespace chuẩn/reserved như `JMS...` khi đặt custom key.
+Avoid names like `x-trace-id` or `order.id` if selector compatibility is needed: `-` and `.` have syntactic meaning or are not standard identifiers. Avoid **selector keywords** (`AND`, `OR`, `NULL`, `TRUE`, `FALSE`, `LIKE`, `IN`, `BETWEEN`, etc.) and standard/reserved namespaces such as `JMS...` for custom keys.
 
-Tên **phân biệt hoa/thường**: `eventType` và `EventType` khác nhau. Định nghĩa constants/schema chung thay vì để mỗi service tự chọn tên.
+Names are **case-sensitive**: `eventType` and `EventType` differ. Define shared constants/schemas instead of letting each service invent names ad hoc.
 
-### 3.3. Kiểu property là một phần của contract
+### 3.3. Property type is part of the contract
 
 ```java
 message.setIntProperty("schemaVersion", 2);
@@ -109,28 +109,28 @@ Selector:
 schemaVersion >= 2 AND amountCents >= 100000 AND region = 'VN'
 ```
 
-Không gửi `schemaVersion="2"` dạng chuỗi nếu consumer/router kỳ vọng số. Đổi từ số sang chuỗi có thể khiến selector không match, dù log in ra cùng ký tự `2`. Với trường enum như `eventType`, công bố tập giá trị hợp lệ, dạng chữ hoa/thường và chính sách xử lý unknown value.
+Never send `schemaVersion="2"` as a string if consumers/routers expect a number. Changing from numeric to string can make selectors stop matching, even though logs print the same characters `2`. For enum fields like `eventType`, publish valid values, casing rules, and unknown-value handling policy.
 
-**Quy ước khuyến nghị cho event:**
+**Recommended event conventions:**
 
-| Key | Kiểu | Bắt buộc? | Ràng buộc |
+| Key | Type | Required? | Constraints |
 |---|---|---|---|
-| `eventType` | String | Có | Giá trị từ allowlist: `OrderPlaced`, `OrderCancelled`... |
-| `schemaVersion` | int | Có | Số nguyên dương; phiên bản schema body |
-| `eventId` | String | Có | Unique trong miền event; giữ nguyên qua retry/replay |
-| `region` | String | Nếu có routing theo vùng | Enum ổn định: `VN`, `SG`... |
-| `tenantId` | String | Nếu hệ thống đa tenant | ID canonical, tránh dữ liệu cá nhân |
-| `amountCents` | long | Nếu có rule theo số tiền | Đơn vị cents và currency trong body/contract |
-| `traceparent` | String | Khi tracing được bật | W3C Trace Context hợp lệ, không bịa trace ID |
-| `occurredAtEpochMs` | long | Nếu cần event time | Millisecond UTC khi event nghiệp vụ phát sinh |
+| `eventType` | String | Yes | Value from allowlist: `OrderPlaced`, `OrderCancelled`... |
+| `schemaVersion` | int | Yes | Positive integer; body schema version |
+| `eventId` | String | Yes | Unique within event domain; preserved across retry/replay |
+| `region` | String | If regional routing is used | Stable enum: `VN`, `SG`... |
+| `tenantId` | String | If multi-tenant | Canonical ID; avoid personal data |
+| `amountCents` | long | If rules filter by amount | Cents unit, with currency in body/contract |
+| `traceparent` | String | When tracing enabled | Valid W3C Trace Context; never fabricate trace IDs |
+| `occurredAtEpochMs` | long | If event time needed | UTC milliseconds when business event occurred |
 
-Không nhồi quá nhiều thuộc tính vào mỗi message: mỗi property làm tăng kích thước wire/storage và chi phí đánh giá selector. Đặt property khi có **consumer, broker filter, metric hoặc cơ chế audit cụ thể** cần nó.
+Do not stuff excessive properties onto every message: each property adds wire/storage overhead and selector evaluation cost. Add a property only when a **specific consumer, broker filter, metric, or audit need** requires it.
 
-## 4. Cơ chế JMS selector: lọc trên metadata, không đọc body
+## 4. JMS selectors: filtering on metadata, never reading the body
 
-JMS selector là biểu thức điều kiện có cú pháp tương tự một tập con của SQL-92, được đánh giá dựa trên header/property có thể truy cập bởi selector.
+A JMS selector is a boolean expression using a subset of SQL-92 syntax, evaluated against selector-accessible headers and properties.
 
-Ví dụ:
+Example:
 
 ```sql
 eventType = 'OrderPlaced'
@@ -138,26 +138,26 @@ eventType = 'OrderPlaced'
   AND region IN ('VN', 'SG')
 ```
 
-**Ý nghĩa:** một consumer/subscription chỉ nhận message được selector đánh giá là `TRUE`. Nó không chuyển message sang destination khác và không chỉnh sửa body.
+**Meaning:** a consumer/subscription receives only messages for which the selector evaluates to `TRUE`. It does not move messages to another destination and does not modify the body.
 
-### 4.1. Toán tử và kiểu biểu thức thường dùng
+### 4.1. Common selector operators and expressions
 
-| Mẫu selector | Chức năng |
+| Selector pattern | Function |
 |---|---|
-| `eventType = 'OrderPlaced'` | So sánh string, có phân biệt chữ hoa/thường |
-| `schemaVersion >= 2` | So sánh số |
-| `amountCents BETWEEN 100000 AND 500000` | Khoảng số, bao gồm hai đầu |
-| `region IN ('VN', 'SG')` | Tập giá trị |
-| `eventType LIKE 'Order%'` | Pattern theo cú pháp LIKE; `%` là chuỗi bất kỳ |
-| `requiresReview = TRUE` | So sánh boolean |
-| `region IS NULL` | Property không hiện diện hoặc có giá trị NULL theo semantics |
-| `NOT (region = 'VN')` | Phủ định biểu thức logic, vẫn chịu quy tắc UNKNOWN |
-| `JMSType = 'OrderPlaced'` | Có thể xét header JMS chuẩn nếu contract đặt |
-| `JMSPriority >= 5` | Ví dụ lọc theo header hỗ trợ; không dùng làm business priority thay `eventType` |
+| `eventType = 'OrderPlaced'` | Case-sensitive string comparison |
+| `schemaVersion >= 2` | Numeric comparison |
+| `amountCents BETWEEN 100000 AND 500000` | Inclusive numeric range |
+| `region IN ('VN', 'SG')` | Set membership |
+| `eventType LIKE 'Order%'` | `LIKE` pattern; `%` matches any sequence |
+| `requiresReview = TRUE` | Boolean comparison |
+| `region IS NULL` | Property absent or NULL per semantics |
+| `NOT (region = 'VN')` | Logical negation, still subject to `UNKNOWN` rules |
+| `JMSType = 'OrderPlaced'` | Can inspect standard JMS header if set by contract |
+| `JMSPriority >= 5` | Example header filter; never use as business priority in place of `eventType` |
 
-Selector dùng dấu nháy đơn cho chuỗi: `region = 'VN'`. Dấu nháy kép thường không thay thế được SQL string literal. Cẩn thận escape khi ghép chuỗi Java/XML.
+Selectors use single quotes for strings: `region = 'VN'`. Double quotes generally do not substitute for SQL string literals. Watch escaping when embedding selectors in Java strings or XML.
 
-**JMS selector không kiểm tra `orderId` nằm trong JSON body**:
+**JMS selectors do not inspect `orderId` inside a JSON body**:
 
 ```json
 {
@@ -166,53 +166,53 @@ Selector dùng dấu nháy đơn cho chuỗi: `region = 'VN'`. Dấu nháy kép 
 }
 ```
 
-Nếu producer chỉ có `"region":"VN"` trong JSON mà không gọi `setStringProperty("region","VN")`, selector `region = 'VN'` không tự mở JSON để đọc.
+If the producer puts `"region":"VN"` only inside JSON without calling `setStringProperty("region","VN")`, the selector `region = 'VN'` will not open the JSON to read it.
 
-### 4.2. Logic ba giá trị: TRUE, FALSE, UNKNOWN
+### 4.2. Three-valued logic: TRUE, FALSE, UNKNOWN
 
-Selector tuân theo logic có **UNKNOWN** khi giá trị không có/một biểu thức không xác định. Chỉ `TRUE` được chọn.
+Selectors follow three-valued logic with **UNKNOWN** when a property is absent or an expression cannot be determined. Only `TRUE` matches.
 
-Giả sử selector:
+Suppose the selector is:
 
 ```sql
 eventType = 'OrderPlaced' AND region = 'VN'
 ```
 
-| eventType | region | Kết quả |
+| eventType | region | Result |
 |---|---|---|
-| `OrderPlaced` | `VN` | TRUE → nhận |
-| `OrderCancelled` | `VN` | FALSE → không nhận |
-| `OrderPlaced` | `SG` | FALSE → không nhận |
-| `OrderPlaced` | **không có property** | UNKNOWN → không nhận |
-| **không có property** | `VN` | UNKNOWN → không nhận |
+| `OrderPlaced` | `VN` | TRUE → delivered |
+| `OrderCancelled` | `VN` | FALSE → not delivered |
+| `OrderPlaced` | `SG` | FALSE → not delivered |
+| `OrderPlaced` | **property missing** | UNKNOWN → not delivered |
+| **property missing** | `VN` | UNKNOWN → not delivered |
 
-Một số phép kết hợp UNKNOWN với FALSE/TRUE có kết quả theo bảng logic ba giá trị; không được suy diễn rằng `NOT (region = 'VN')` sẽ match message thiếu `region`. Nếu cần match cả missing region, viết rõ:
+Combining `UNKNOWN` with `FALSE`/`TRUE` follows three-valued truth tables; never assume `NOT (region = 'VN')` matches a message missing `region`. To match missing `region` too, write explicitly:
 
 ```sql
 region IS NULL OR region <> 'VN'
 ```
 
-Tốt hơn là định nghĩa các property **bắt buộc** trên producer và kiểm chứng schema trước publish, tránh dựa vào missing property để quyết định routing nghiệp vụ.
+Even better, define **required** properties on producers and validate schemas before publishing, avoiding reliance on missing properties for business routing.
 
-### 4.3. Kiểu dữ liệu không tự được ép theo ý ứng dụng
+### 4.3. Data types are not coerced to match app intent
 
-Với dữ liệu:
+Given:
 
 ```java
 message.setStringProperty("amountCents", "150000");
 ```
 
-Selector số:
+The numeric selector:
 
 ```sql
 amountCents >= 100000
 ```
 
-không đáng tin để match: property thực là `String`, còn literal là số. **Không coi conversion do `getStringProperty()` ở client là bảo đảm broker sẽ ép kiểu trong selector.** Cần dùng setter cùng kiểu và viết test với provider/version mục tiêu.
+cannot be relied on to match: the property is `String`, whereas the literal is numeric. **Do not treat client-side `getStringProperty()` conversions as a guarantee that the broker will coerce types inside selectors.** Use matching typed setters and write tests against your target provider/version.
 
-### 4.4. Selector là bất biến của consumer/subscription đang sống
+### 4.4. Selectors are immutable for a live consumer/subscription
 
-Selector được truyền lúc tạo consumer/subscription:
+A selector is passed when creating the consumer/subscription:
 
 ```java
 MessageConsumer consumer = session.createConsumer(
@@ -221,73 +221,73 @@ MessageConsumer consumer = session.createConsumer(
 );
 ```
 
-Muốn đổi selector, thường phải đóng và tạo lại consumer hoặc quản lý lại durable subscription theo quy tắc provider. Với durable topic subscription, thay selector có thể đụng identity/backlog cũ. Đừng cập nhật rule trong cấu hình ứng dụng mà mặc định queue đang tồn tại sẽ đổi filter đúng ý.
+To change a selector, you generally must close and recreate the consumer or manage durable subscription lifecycle per provider rules. On durable topic subscriptions, changing selectors can affect identity or retained backlogs. Never update a rule in app config assuming existing broker queues automatically switch filters.
 
-### 4.5. Selector không phải hệ thống bảo mật
+### 4.5. Selectors are not a security boundary
 
-`tenantId = 'tenant-17'` chỉ là **bộ lọc message**, không chứng minh user được quyền xem tenant đó. Một client có quyền consume rộng có thể tạo selector khác hoặc không dùng selector. Muốn cô lập dữ liệu, phải áp **authentication, authorization và cách phân vùng destination** ở broker và/hoặc tầng nghiệp vụ; không dựa vào selector tự chọn bởi client.
+`tenantId = 'tenant-17'` is purely a **message filter**, not proof a user is authorized for that tenant. Any client with broad consume permissions can pass a different selector or omit one altogether. To isolate tenant data, enforce **authentication, authorization, and destination partitioning** at the broker and/or application layer rather than trusting client-supplied selectors.
 
-## 5. Routing trong Classic và Artemis: property đi vào quyết định nào?
+## 5. Routing in Classic vs. Artemis: where do properties take effect?
 
-Khác nhau giữa **chọn destination** và **lọc trong destination** là mấu chốt.
+Distinguishing **choosing a destination** from **filtering within a destination** is essential.
 
 ```mermaid
 flowchart LR
-  P["Producer send tới orders.events<br/>properties: region, eventType"] --> A["Topic/Address đã chọn"]
-  A --> B["Subscription Billing<br/>selector eventType và region"]
-  A --> C["Subscription Analytics<br/>không selector"]
-  B --> D["Billing nhận message match"]
-  C --> E["Analytics nhận tất cả event phù hợp"]
-  B -.-> F["Message không match bị loại khỏi<br/>luồng subscription Billing"]
+  P["Producer sends to orders.events<br/>properties: region, eventType"] --> A["Target Topic/Address"]
+  A --> B["Billing Subscription<br/>eventType and region selector"]
+  A --> C["Analytics Subscription<br/>no selector"]
+  B --> D["Billing receives matching messages"]
+  C --> E["Analytics receives all matching events"]
+  B -.-> F["Non-matching messages excluded from<br/>Billing subscription stream"]
 ```
 
-### 5.1. ActiveMQ Classic: destination trước, selector sau
+### 5.1. ActiveMQ Classic: destination first, selector second
 
-Trong Classic:
+In Classic:
 
-- Producer chọn `Queue` hoặc `Topic` (hoặc cơ chế routing/virtual destination được cấu hình trước).
-- Consumer tạo selector để nhận subset message trên queue/topic.
-- Với **queue**, nhiều consumer có selector khác nhau vẫn dùng **cùng backlog queue**. Message không match consumer A có thể phù hợp consumer B; nếu không ai match, message có thể tiếp tục chờ.
-- Với **topic**, mỗi subscription có đường nhận riêng; selector xác định event phù hợp cho subscription đó. Durable subscription phải được đăng ký trước khi offline nếu muốn broker giữ backlog tương ứng.
+- Producers pick a `Queue` or `Topic` (or preconfigured routing/virtual destinations).
+- Consumers attach selectors to receive a subset of messages on that queue/topic.
+- On a **queue**, multiple consumers with different selectors share the **same queue backlog**. Messages skipped by consumer A may match consumer B; if nobody matches, messages stay queued.
+- On a **topic**, each subscription has its own stream; selectors choose which events enter that subscription. Durable subscriptions must be registered before going offline so the broker retains their backlog.
 
-**Không nhầm:** hai consumer trên cùng queue, mỗi consumer dùng selector theo `region`, không có nghĩa Classic tự sinh `queue.VN` và `queue.SG`. Nếu cần hai queue có backlog độc lập, phải chủ động thiết kế destination/virtual destination hoặc phần chuyển tiếp message.
+**Do not confuse:** two consumers on one queue using selectors by `region` does not cause Classic to automatically create `queue.VN` and `queue.SG`. If you need separate queues with independent backlogs, design explicit destinations, virtual destinations, or a message router.
 
-Các cơ chế riêng như **Virtual Topics**, broker plugins hoặc Camel có thể dùng property làm một phần rule phức tạp; phải mô tả rõ cấu hình, không suy ra từ JMS API mặc định.
+Features such as **Virtual Topics**, broker plugins, or Camel can use properties in complex routing rules; document those configurations explicitly rather than inferring them from standard JMS APIs.
 
-### 5.2. Artemis: address routing rồi queue filter/consumer selector
+### 5.2. Artemis: address routing then queue filters / consumer selectors
 
-Artemis phân biệt:
+Artemis distinguishes:
 
-- **Address** và kiểu routing `ANYCAST` hoặc `MULTICAST`.
-- **Queue gắn với address** có thể có **filter** lưu trong broker configuration.
-- **JMS consumer selector** áp cho consumer/subscription theo hợp đồng JMS.
+- **Address** and routing type `ANYCAST` or `MULTICAST`.
+- **Queues bound to an address**, which may carry a broker-configured **filter**.
+- **JMS consumer selectors**, applied per consumer/subscription per the JMS contract.
 
-Ví dụ publish `OrderPlaced` vào **JMS Topic `orders.events`** trên Artemis: address `orders.events` dùng `MULTICAST`, queue cho Billing có filter `region = 'VN'`, queue Analytics không filter. Billing chỉ được enqueue message match; Analytics nhận bản sao của mọi event phù hợp với address.
+For instance, publishing `OrderPlaced` to **JMS Topic `orders.events`** on Artemis: address `orders.events` uses `MULTICAST`, Billing's queue has filter `region = 'VN'`, and Analytics's queue has no filter. Billing only enqueues matching messages; Analytics receives a copy of every event sent to the address.
 
-**Đừng đồng nhất queue filter với consumer selector:**
+**Never equate an Artemis queue filter with a consumer selector:**
 
-| Đặc tính | Queue filter ở Artemis | JMS consumer selector |
+| Characteristic | Artemis queue filter | JMS consumer selector |
 |---|---|---|
-| Nơi khai báo | Queue/broker configuration hoặc management | Khi tạo JMS consumer/subscription |
-| Khi nào áp dụng | Thường trong quá trình routing/enqueue vào queue | Trong việc chọn message cho consumer/subscription |
-| Message không match | Không được thêm vào queue đã có filter đó | Với queue dùng chung, message có thể vẫn tồn tại để consumer khác nhận |
-| Thay đổi điều kiện | Cần quản lý cấu hình/queue lifecycle | Cần tạo lại consumer; durable subscription có ràng buộc identity |
-| Phạm vi | Tất cả consumer của queue bị ảnh hưởng | Consumer/subscription xác định |
+| Where declared | Queue/broker configuration or management | When creating JMS consumer/subscription |
+| When evaluated | Typically during routing/enqueue into the queue | When selecting messages for the consumer/subscription |
+| Non-matching messages | Not added to that filtered queue | On a shared queue, remain in the queue for other consumers |
+| Changing condition | Requires managing queue config/lifecycle | Recreating consumer; durable subscriptions have identity constraints |
+| Scope | Affects every consumer reading that queue | Scoped to specific consumer/subscription |
 
-Không cấu hình cả **JMS-managed durable subscription** và một **broker-managed multicast queue** cùng mục tiêu mà không đối chiếu queue thực. Hai cơ chế có thể sinh **hai bản sao độc lập**, tăng storage và gây xử lý trùng.
+Never configure both a **JMS-managed durable subscription** and a **broker-managed multicast queue** for the same purpose without inspecting actual queues. Both mechanisms can produce **two independent copies**, increasing storage and causing duplicate processing.
 
-## 6. Ví dụ Artemis `broker.xml`: fan-out theo property
+## 6. Artemis `broker.xml` example: property-based fan-out
 
-Giả sử cần:
+Requirements:
 
-- Queue Billing chỉ nhận `OrderPlaced` schema v2+, khu vực `VN` hoặc `SG`.
-- Queue Analytics nhận mọi event trong topic.
-- Các instance Billing cùng đọc **một queue** để chia tải.
+- Billing queue receives only `OrderPlaced` schema v2+ in region `VN` or `SG`.
+- Analytics queue receives all events published to the topic.
+- Multiple Billing instances read from **one queue** to share load.
 
-Tạo hai queue dưới một multicast address:
+Define two queues under a multicast address:
 
 ```xml
-<!-- Đoạn đặt trong phần <addresses> của broker.xml Artemis -->
+<!-- Snippet inside <addresses> of Artemis broker.xml -->
 <addresses>
   <address name="orders.events">
     <multicast>
@@ -303,16 +303,16 @@ Tạo hai queue dưới một multicast address:
 </addresses>
 ```
 
-**Cần lưu ý khi áp dụng:**
+**Implementation notes:**
 
-1. Đây là **broker-managed multicast queues**, không phải queue tự động được tạo khi dùng `Session.createDurableSubscriber`. JMS client muốn đọc chính queue này có thể dùng **FQQN** của Artemis.
-2. `filter` đọc các **message properties** tương ứng: `eventType` (String), `schemaVersion` (int), `region` (String).
-3. Message không match filter **không vào queue Billing**, dù có thể vào Analytics.
-4. `&gt;=` là cách escape ký tự `>` trong XML attribute; broker nhìn thấy biểu thức `>=`.
-5. Queue bền vững (`durable="true"`) không đồng nghĩa mọi message tự trở thành persistent. Producer vẫn cần delivery mode/transaction/persistence đáp ứng hợp đồng.
-6. `orders.events` phải thực sự được publisher gửi như **JMS Topic**/MULTICAST. Nếu producer tạo JMS Queue cùng tên hoặc gửi từ protocol khác, phải kiểm tra routing type.
+1. These are **broker-managed multicast queues**, not queues auto-created by `Session.createDurableSubscriber`. A JMS client reading this exact queue can use Artemis's **FQQN**.
+2. `filter` inspects the corresponding **message properties**: `eventType` (String), `schemaVersion` (int), and `region` (String).
+3. Messages failing the filter **never enter the Billing queue**, though they still enter Analytics.
+4. `&gt;=` escapes `>` inside an XML attribute; the broker parses the expression as `>=`.
+5. A durable queue (`durable="true"`) does not force messages to be persistent. Producers must still set delivery modes, transactions, and persistence per contract.
+6. `orders.events` must actually be published as a **JMS Topic**/MULTICAST. If a producer creates a JMS Queue with the same name or uses another protocol, verify routing types.
 
-Consumer JMS Artemis đọc queue đã được quản trị với **Fully Qualified Queue Name**:
+An Artemis JMS consumer opens the pre-configured queue using its **Fully Qualified Queue Name**:
 
 ```java
 Queue billingQueue =
@@ -321,26 +321,26 @@ MessageConsumer billingConsumer =
     session.createConsumer(billingQueue);
 ```
 
-Hai instance Billing dùng cùng FQQN và mỗi instance có Session/consumer riêng sẽ cạnh tranh nhận message trong **một** queue Billing. Analytics dùng `orders.events::analytics.orders.all`.
+Two Billing instances using the same FQQN with separate Sessions/consumers compete for messages on that **single** Billing queue. Analytics uses `orders.events::analytics.orders.all`.
 
-**Không có routing tự động theo property nếu queue filter chưa tồn tại.** Việc producer gửi `region="VN"` đơn thuần không tự tạo queue `billing.orders.v2` hay chuyển tên destination.
+**No automatic property-based routing exists without a configured queue filter.** Sending `region="VN"` does not create `billing.orders.v2` or rewrite destination names on its own.
 
-### 6.1. Kiểm thử mapping property
+### 6.1. Testing property mapping
 
-| Message | `eventType` | `schemaVersion` | `region` | Queue Billing | Queue Analytics |
+| Message | `eventType` | `schemaVersion` | `region` | Billing Queue | Analytics Queue |
 |---|---|---:|---|---|---|
-| M1 | OrderPlaced | 2 | VN | Có | Có |
-| M2 | OrderPlaced | 3 | SG | Có | Có |
-| M3 | OrderPlaced | 1 | VN | Không | Có |
-| M4 | OrderCancelled | 2 | VN | Không | Có |
-| M5 | OrderPlaced | 2 | US | Không | Có |
-| M6 | OrderPlaced | 2 | *thiếu property* | Không (UNKNOWN) | Có |
+| M1 | OrderPlaced | 2 | VN | Yes | Yes |
+| M2 | OrderPlaced | 3 | SG | Yes | Yes |
+| M3 | OrderPlaced | 1 | VN | No | Yes |
+| M4 | OrderCancelled | 2 | VN | No | Yes |
+| M5 | OrderPlaced | 2 | US | No | Yes |
+| M6 | OrderPlaced | 2 | *missing property* | No (UNKNOWN) | Yes |
 
-Nếu chưa có consumer, các số đo mong đợi là **Billing: 2**, **Analytics: 6** message pending sau khi publish đủ sáu message trong môi trường queue mới/sạch, không TTL và không có lỗi. Khi đã bật consumer, số pending có thể giảm; đối chiếu thêm enqueue/ack counters thay vì suy từ pending đơn lẻ.
+With no consumers running, expected pending counts are **Billing: 2** and **Analytics: 6** after publishing all six messages into a clean environment with no TTL or errors. Once consumers start, pending counts drop; cross-check enqueue/ack counters rather than relying solely on pending depth.
 
-### 6.2. Khi JMS durable subscription tự tạo queue
+### 6.2. When JMS durable subscriptions auto-create queues
 
-Nếu chọn **JMS-managed durable subscriptions** thay vì queue thủ công, dùng:
+If using **JMS-managed durable subscriptions** instead of manually declared queues:
 
 ```java
 connection.setClientID("billing-service");
@@ -355,13 +355,13 @@ MessageConsumer subscription = session.createDurableSubscriber(
 );
 ```
 
-Lúc này JMS provider tạo/quản lý subscription queue theo identity và selector. **Không đồng thời cấu hình queue `billing.orders.v2` cho cùng một mục tiêu nếu không chủ động muốn hai queues.** Tên queue durable do provider đặt có thể khác tên tùy chọn ở ví dụ XML; hãy xem broker management để xác nhận.
+Here the JMS provider creates and manages the subscription queue by identity and selector. **Do not simultaneously configure a `billing.orders.v2` queue for the same goal unless you intentionally want two separate queues.** The provider-generated durable queue name can differ from the XML example; inspect broker management to confirm.
 
-## 7. Java JMS: producer đặt property có kiểu và định danh truy vết
+## 7. Java JMS: producer setting typed properties and trace identifiers
 
-Ví dụ dùng **JMS 1.1-style `javax.jms`** để áp dụng cho client ActiveMQ Classic hoặc Artemis tương ứng. `ConnectionFactory` được inject/cấp bởi ứng dụng; dependency và endpoint phụ thuộc provider. Nếu dùng Jakarta Messaging 3.x, chuyển import và client artifact sang `jakarta.jms`.
+Examples use **JMS 1.1-style `javax.jms`** applicable to ActiveMQ Classic or corresponding Artemis clients. `ConnectionFactory` is supplied/injected by the application; dependencies and endpoints depend on your provider. For Jakarta Messaging 3.x, switch imports and client artifacts to `jakarta.jms`.
 
-### 7.1. Producer publish một event persistent
+### 7.1. Producer publishing a persistent event
 
 ```java
 import javax.jms.Connection;
@@ -376,8 +376,8 @@ import javax.jms.Topic;
 public final class OrderEventPublisher {
     public static void publish(
             ConnectionFactory factory,
-            String eventId,          // giữ nguyên qua retry/outbox relay
-            String workflowId,       // id tương quan của workflow
+            String eventId,          // preserved across retry/outbox relay
+            String workflowId,       // workflow correlation ID
             String tenantId,
             String region,
             long amountCents,
@@ -405,7 +405,7 @@ public final class OrderEventPublisher {
                             "occurredAtEpochMs", System.currentTimeMillis());
 
                     if (traceparent != null && !traceparent.isEmpty()) {
-                        // Trong app thật: validate theo W3C Trace Context.
+                        // In real apps: validate per W3C Trace Context.
                         m.setStringProperty("traceparent", traceparent);
                     }
                     if (workflowId != null && !workflowId.isEmpty()) {
@@ -413,8 +413,8 @@ public final class OrderEventPublisher {
                     }
 
                     try {
-                        producer.send(m);    // destination là JMS Topic
-                        session.commit();   // commit transaction JMS
+                        producer.send(m);    // destination is a JMS Topic
+                        session.commit();   // commit JMS transaction
                         System.out.println("sent JMSMessageID="
                                 + m.getJMSMessageID()
                                 + ", eventId=" + eventId);
@@ -439,16 +439,16 @@ public final class OrderEventPublisher {
 }
 ```
 
-Trong mã thật:
+In production code:
 
-- `eventId` được sinh **một lần khi tạo event/outbox record**, rồi được relay giữ nguyên qua những lần retry. Không tạo UUID mới trước mỗi lần republish cùng một event.
-- `occurredAtEpochMs` nên lấy từ **thời điểm sự kiện nghiệp vụ** (trong code trên là thời điểm publish minh họa); nếu relay publish muộn, dùng event time đã lưu trong outbox.
-- `traceparent` phải được tracing library **inject đúng context của thao tác publish**; không dùng chuỗi giả hoặc copy span ID bừa bãi.
-- `tenantId`, `region`, `eventType` được validate theo allowlist/hợp đồng trước khi send.
-- `JMSCorrelationID` có thể là workflow ID; nếu hệ thống request/reply dùng quy ước khác, cần ghi rõ contract.
-- `session.commit()` xác nhận transaction JMS theo provider/config; chưa chứng minh các consumer đã xử lý event.
+- `eventId` is generated **once when creating the event/outbox record**, then preserved by the relay across retries. Never generate a fresh UUID before each republish of the same event.
+- `occurredAtEpochMs` should reflect **business event occurrence time** (publish time is shown here for illustration); if an outbox relay publishes later, use the timestamp persisted in the outbox.
+- `traceparent` must be **injected by the tracing library** for the publish operation; never fabricate strings or copy span IDs casually.
+- `tenantId`, `region`, and `eventType` are validated against allowlists/contracts before send.
+- `JMSCorrelationID` may carry a workflow ID; if request/reply uses another convention, document it in the contract.
+- `session.commit()` commits the JMS transaction per provider/config; it does not prove consumers have processed the event.
 
-### 7.2. In thông tin trên phía consumer và kiểm tra property
+### 7.2. Printing metadata on the consumer and checking properties
 
 ```java
 import javax.jms.JMSException;
@@ -484,13 +484,13 @@ public final class MessageAudit {
 }
 ```
 
-Đây là mã để học cách đọc metadata; trong production, chỉ ghi **trường được phép log**, có giới hạn độ dài/sampling và không lộ trace baggage/PII hoặc secret. Tốt hơn là đưa `eventId`, `workflowId`, `traceId` đã trích xuất vào structured logging context thay vì format string tự do.
+This snippet illustrates reading metadata; in production, log only **permitted fields**, apply length caps/sampling, and never leak trace baggage, PII, or secrets. Better yet, push extracted `eventId`, `workflowId`, and `traceId` into structured logging context rather than free-form `printf` lines.
 
-**Không chỉ dựa vào `JMSXDeliveryCount` để bảo đảm số lần xử lý nghiệp vụ.** Giá trị có thể chịu provider/redelivery/bridge behavior; counter chưa bằng số business side effects. Dùng DB idempotency/audit để xác định event nào đã thực sự được xử lý.
+**Never rely solely on `JMSXDeliveryCount` to track business execution count.** Its value reflects provider/redelivery/bridge behavior, not actual business side effects. Use DB idempotency/audit tables to determine which events actually executed.
 
-## 8. Consumer selector: ví dụ queue và durable topic
+## 8. Consumer selectors: queue and durable topic examples
 
-### 8.1. Queue consumer với selector
+### 8.1. Queue consumer with selector
 
 ```java
 Session session = connection.createSession(
@@ -504,9 +504,9 @@ MessageConsumer vnConsumer = session.createConsumer(
 );
 ```
 
-Giả sử queue có message region VN và SG, `vnConsumer` chỉ đủ điều kiện nhận VN. **Message SG không bị xóa vì không match** và có thể tiếp tục chờ consumer khác. Nếu không có consumer phù hợp, queue có thể tích tụ message, tạo backlog/flow control. Với nhiều tenant/vùng lớn, cân nhắc chia destination rõ ràng thay vì một queue chứa hàng loạt message không có consumer phù hợp.
+If the queue holds messages for regions VN and SG, `vnConsumer` is only eligible to receive VN messages. **SG messages are not deleted for failing to match** and remain queued for another consumer. If no consumer matches, the queue accumulates unmatched messages, causing backlog/flow-control pressure. For large tenant/region counts, prefer separate destinations over one queue full of unmatched messages.
 
-### 8.2. Topic durable subscriber với selector
+### 8.2. Durable topic subscriber with selector
 
 ```java
 Connection connection = factory.createConnection();
@@ -531,8 +531,8 @@ try {
             if (m != null) {
                 try {
                     MessageAudit.logReceived(m);
-                    // Production: ghi DB idempotent theo eventId
-                    // rồi mới commit JMS.
+                    // Production: write idempotent DB record by eventId
+                    // BEFORE committing JMS.
                     session.commit();
                 } catch (JMSException | RuntimeException e) {
                     session.rollback();
@@ -550,23 +550,23 @@ try {
 }
 ```
 
-Tạo durable subscription **trước** khi publisher phát message mà Billing cần nhận trong lúc offline. Một topic không có subscription phù hợp không tự lưu lịch sử để subscriber tạo sau đọc lại. Nếu thay `clientID`/subscription name hoặc selector, phải có kế hoạch subscription lifecycle/backlog; việc tạo tên mới có thể sinh queue mới, không tiếp tục backlog cũ.
+Create the durable subscription **before** the publisher emits messages Billing must receive while offline. A topic without an active or durable subscription does not retain history for subscribers created later. Changing `clientID`, subscription name, or selector requires planning for subscription lifecycle and backlogs; a new name can create a fresh queue instead of draining the old backlog.
 
-Khi dùng shared subscription JMS 2.0/Jakarta để scale nhiều instance, **mỗi instance có Session/consumer riêng** nhưng cùng shared subscription identity; không chia sẻ cùng một đối tượng `MessageConsumer` giữa nhiều thread.
+When using JMS 2.0/Jakarta shared subscriptions to scale across instances, **each instance has its own Session/consumer** sharing one subscription identity; never share a single `MessageConsumer` object across multiple threads.
 
-## 9. Trace và correlation xuyên producer → broker → consumer
+## 9. Tracing and correlation across producer → broker → consumer
 
-Cần phân biệt ít nhất **bốn mức định danh**:
+Distinguish at least **four identifier levels**:
 
-| Định danh | Phạm vi | Trường khuyến nghị | Có nên giữ nguyên qua retry/redrive? |
+| Identifier | Scope | Recommended field | Preserve across retry/redrive? |
 |---|---|---|---|
-| Business entity ID | Một đơn hàng/hóa đơn | `orderId` trong body (property nếu phải group/filter) | Có, theo nghiệp vụ |
-| Business event ID | Một lần thay đổi trạng thái/event logic | `eventId` trong property/body | **Có**, dùng dedupe |
-| Workflow/correlation ID | Một chuỗi thao tác hoặc request/reply | `JMSCorrelationID` hoặc property có hợp đồng riêng | Thường có, theo workflow |
-| Distributed trace context | Một chuỗi spans có quan hệ nhân quả | `traceparent`/`tracestate` | Trích xuất và tạo child/link span theo tracing; **không tái sử dụng cứng một span ID** |
-| Broker message ID | Một message được JMS provider gửi | `JMSMessageID` | Không giả định; republish có thể cấp ID mới |
+| Business entity ID | One order or invoice | `orderId` in body (property only if grouping/filtering) | Yes, per business domain |
+| Business event ID | One logical state change/event | `eventId` in property/body | **Yes**, used for deduplication |
+| Workflow/correlation ID | A sequence of operations or request/reply | `JMSCorrelationID` or contracted property | Usually yes, per workflow |
+| Distributed trace context | A causal chain of spans | `traceparent`/`tracestate` | Extract and start child/link spans per tracing rules; **never rigidly reuse one span ID** |
+| Broker message ID | One message sent by JMS provider | `JMSMessageID` | Do not assume; republishing can assign a new ID |
 
-### 9.1. Ví dụ dòng đời để điều tra DLQ
+### 9.1. Lifecycle example for DLQ investigation
 
 ```mermaid
 sequenceDiagram
@@ -577,32 +577,32 @@ sequenceDiagram
     O->>B: send(eventId=evt-42, correlationId=wf-19, traceparent=...)
     B->>C: deliver JMSMessageID=ID:abc, deliveryCount=1
     C->>D: processOnce(evt-42)
-    D-->>C: timeout / trạng thái chưa rõ
+    D-->>C: timeout / unknown outcome
     C->>B: rollback
-    B->>C: redeliver eventId=evt-42, deliveryCount tăng
-    C->>D: processOnce(evt-42) idempotent
-    D-->>C: đã xử lý / commit
+    B->>C: redeliver eventId=evt-42, deliveryCount increases
+    C->>D: processOnce(evt-42) idempotently
+    D-->>C: already applied / commit
     C->>B: JMS commit/ack
 ```
 
-**Các khóa dùng khi tra log:**
+**Log query keys:**
 
 ```text
 eventId:       evt-42
 correlationId: wf-19
-traceId:       lấy từ traceparent theo W3C
+traceId:       extracted from W3C traceparent
 jmsMessageId:  ID:abc
-destination:   orders.events -> queue Billing
+destination:   orders.events -> Billing queue
 consumer:      billing-instance-3
 deliveryCount: 2
 outcome:       DB_ALREADY_APPLIED / JMS_COMMITTED
 ```
 
-Khi message chuyển DLQ hoặc redrive qua một producer mới, `JMSMessageID` có thể thay đổi nhưng `eventId` nên giữ nguyên. Cần lưu nguồn ban đầu (`originalDestination` hay metadata do broker cung cấp) và quan hệ với lần xử lý mới; **tên trường broker-origin khác giữa Classic và Artemis**, không tạo giả định rằng hai broker cùng một bộ DLQ properties.
+When a message enters a DLQ or is redriven by a new producer, `JMSMessageID` can change while `eventId` should stay the same. Record the original source (`originalDestination` or broker-supplied metadata) and link it to the redrive attempt; **broker-origin property names differ between Classic and Artemis**, so never assume both brokers emit identical DLQ properties.
 
-### 9.2. Propagation của W3C Trace Context
+### 9.2. W3C Trace Context propagation
 
-Một chuỗi `traceparent` hợp lệ có dạng:
+A valid `traceparent` string looks like:
 
 ```text
 00-0123456789abcdef0123456789abcdef-0123456789abcdef-01
@@ -610,19 +610,19 @@ Một chuỗi `traceparent` hợp lệ có dạng:
 ver trace-id                         parent-id        flags
 ```
 
-Trong một hệ thống đã dùng OpenTelemetry:
+In an OpenTelemetry-instrumented system:
 
-1. Producer có span hiện tại; instrumentation **inject** trace context vào property JMS khi gửi.
-2. Consumer **extract** context từ message trước khi xử lý.
-3. Consumer tạo span riêng phù hợp ngữ nghĩa messaging: parent-child hoặc span link theo tracing convention và loại xử lý.
-4. Log trong consumer gắn `traceId`/`spanId` từ span hiện tại, đồng thời gắn `eventId` và `JMSMessageID`.
-5. Khi retry, bản message có thể mang cùng extracted context; mỗi lần xử lý có **span mới**, giúp nhìn thấy từng attempt thay vì ghi đè dấu vết.
+1. Producer holds an active span; instrumentation **injects** trace context into JMS properties on send.
+2. Consumer **extracts** context from the message before processing.
+3. Consumer creates its own span matching messaging semantics: parent-child or span link per tracing conventions and processing pattern.
+4. Consumer logs attach `traceId`/`spanId` from the current span alongside `eventId` and `JMSMessageID`.
+5. On retry, the message carries the same extracted context while each processing attempt gets a **new span**, keeping individual attempts visible rather than overwriting trace history.
 
-`traceparent` phục vụ **tracing**, không phải unique message key hoặc token bảo mật. `tracestate` có thể chứa dữ liệu từ các tracing vendor; hạn chế giá trị không tin cậy và tuyệt đối không đưa credential vào metadata.
+`traceparent` serves **tracing**, not message deduplication or security tokens. `tracestate` can carry vendor tracing data; constrain untrusted input and never embed credentials in metadata.
 
-### 9.3. Khi nào dùng `JMSCorrelationID` trong request/reply?
+### 9.3. When to use `JMSCorrelationID` in request/reply
 
-Với request/reply JMS, producer có thể đặt một correlation ID ứng dụng; responder thường trả lại ID đó để requester ghép reply với request. Một số integration quy ước correlation ID bằng JMSMessageID của request; **đây là hai quy ước khác nhau**, phải thống nhất cả hai đầu.
+In JMS request/reply, the producer can set an application correlation ID; the responder echoes it back so the requester matches replies to requests. Some integrations use the request's `JMSMessageID` as the correlation ID; **these are two different conventions**, and both ends must agree.
 
 ```java
 request.setJMSCorrelationID("wf-19");
@@ -635,100 +635,100 @@ reply.setJMSCorrelationID(correlationId);
 producer.send(received.getJMSReplyTo(), reply);
 ```
 
-Nếu phản hồi dùng `JMSMessageID` của request làm correlation, responder phải đọc đúng header **sau khi message thực sự được gửi**, không tạo ID giả trước send. Với reply queue dùng chung, requester có thể tạo selector `JMSCorrelationID = 'wf-19'`, nhưng cần tránh selector ghép từ input không kiểm soát.
+If replies correlate via the request's `JMSMessageID`, read that header **after the message is actually sent** rather than fabricating an ID before send. On shared reply queues, requesters can use `JMSCorrelationID = 'wf-19'`, while guarding against building selectors from untrusted input.
 
-## 10. Tương tác của property với retry, DLQ và transaction
+## 10. How properties interact with retries, DLQs, and transactions
 
-Một thiết kế property tốt giúp chẩn đoán sự cố nhưng không thay thế cơ chế giao nhận.
+Good property design aids failure diagnosis, but does not replace delivery guarantees.
 
-### 10.1. Redelivery và lần xử lý nghiệp vụ
+### 10.1. Redelivery and business execution attempts
 
-- `JMSRedelivered` là header báo message có khả năng đang được giao lại.
-- `JMSXDeliveryCount` biểu diễn số lần delivery theo JMS/provider.
-- `eventId` giúp consumer quyết định event đã được xử lý ở database hay chưa.
-- `JMSCorrelationID`/`traceparent` giúp nhóm các log và trace của quá trình.
+- `JMSRedelivered` indicates the message may have been delivered previously.
+- `JMSXDeliveryCount` reports JMS/provider delivery attempts.
+- `eventId` lets the consumer check in the database whether the event already ran.
+- `JMSCorrelationID`/`traceparent` group logs and traces across the workflow.
 
-Với `SESSION_TRANSACTED`, nếu consumer rollback, broker có thể redeliver theo policy và cuối cùng route tới DLQ. Khi consumer đã commit DB nhưng chết trước JMS commit, event có thể được giao lại. **Đánh dấu event đã xử lý trong cùng DB transaction với side effect**; không chỉ giữ một `Set<String>` trong RAM JVM.
+With `SESSION_TRANSACTED`, rolling back lets the broker redeliver per policy and eventually route to a DLQ. If the consumer commits to the DB and crashes before JMS commit, the event can be redelivered. **Record processed event IDs inside the same DB transaction as business side effects**, never merely in an in-memory JVM `Set<String>`.
 
-### 10.2. Property là metadata để lọc, không phải nơi chứa bí mật
+### 10.2. Properties are filter metadata, not secret storage
 
-Các property được truyền qua broker, có thể xuất hiện trong console, JMX, log, DLQ, tracing exporter hoặc công cụ support. Tránh:
+Properties travel through the broker and appear in consoles, JMX, logs, DLQs, trace exporters, and support tools. Avoid putting:
 
-- `accessToken`, mật khẩu, full payment card, nội dung cá nhân nhạy cảm.
-- SQL/selector fragments nhận trực tiếp từ người dùng.
-- Dữ liệu định danh cá nhân ở property khi không thực sự cần.
-- Trace baggage quá lớn, số lượng custom property không giới hạn.
+- `accessToken`, passwords, full payment card numbers, or sensitive personal content.
+- Raw SQL/selector fragments supplied by end users.
+- Personally identifiable data in properties unless strictly required.
+- Oversized trace baggage or unbounded numbers of custom properties.
 
-Dùng TLS/ACL cho client-broker, quyền consume riêng theo destination/tenant và masking/logging policy. **Một selector theo `tenantId` không tạo ra isolation bảo mật.**
+Use TLS/ACLs between clients and brokers, destination/tenant-scoped consume permissions, and log-masking policies. **A selector on `tenantId` provides zero security isolation.**
 
-### 10.3. Gửi lại từ DLQ: giữ business ID, quản lý transport ID
+### 10.3. Redriving from a DLQ: keep business IDs, manage transport IDs
 
-Khi redrive:
+When redriving:
 
-1. Đọc message gốc trong DLQ; trích xuất `eventId`, `eventType`, `schemaVersion` và metadata nguồn.
-2. Xác minh nguyên nhân poison message đã được xử lý (schema, rule, dependency hoặc permissions).
-3. Gửi lại tới đích được phê duyệt với **cùng `eventId`**, có thể bổ sung metadata audit redrive.
-4. Không kỳ vọng giữ nguyên `JMSMessageID`, `JMSTimestamp` và mọi header provider-generated.
-5. Quan sát kết quả xử lý theo `eventId` và lưu mapping attempt/original message nếu cần điều tra.
-6. Cân nhắc `JMSCorrelationID` và trace context; tạo span cho thao tác redrive, tránh làm sai chuỗi nhân quả.
+1. Inspect the original DLQ message; extract `eventId`, `eventType`, `schemaVersion`, and origin metadata.
+2. Verify the root cause of the poison message has been fixed (schema, business rule, dependency, or permissions).
+3. Republish to the approved target with the **same `eventId`**, optionally adding redrive audit metadata.
+4. Do not expect `JMSMessageID`, `JMSTimestamp`, or provider-generated headers to stay unchanged.
+5. Track processing results by `eventId` and record the attempt/original-message mapping for auditability.
+6. Handle `JMSCorrelationID` and trace context carefully; start a fresh span for the redrive operation rather than corrupting causal links.
 
-Một bộ property thiếu `eventId` có thể khiến consumer không biết message redrive là event cũ hay event mới, từ đó dễ tạo tác dụng phụ trùng lặp.
+Without `eventId` in properties/body, consumers cannot tell a redriven old event from a new one, risking duplicate side effects.
 
-## 11. Hiệu năng và quản trị schema của property
+## 11. Performance and property schema governance
 
-### 11.1. Chỉ filter ở broker khi có lợi ích thực
+### 11.1. Filter at the broker only when it yields real value
 
-Lợi ích của selector: consumer không cần deserialize/xử lý những message không phù hợp, và với multicast queue filter, message không phù hợp có thể không bị lưu trong queue đó.
+Benefits of selectors: consumers avoid deserializing/processing irrelevant messages, and with multicast queue filters, unmatched messages are not stored in that queue at all.
 
-Chi phí: broker phải đọc/evaluate metadata cho message, giữ selector/subscription state và có thể bị ảnh hưởng khi rule phức tạp hoặc tạo quá nhiều subscriptions/queues. Với hàng trăm tenant và hàng chục rule thay đổi liên tục, chưa chắc một topic với rất nhiều selector là phương án hiệu quả nhất.
+Costs: the broker parses/evaluates metadata per message and maintains selector/subscription state, which can degrade under complex rules or excessive subscriptions/queues. With hundreds of tenants and rapidly changing rules, a single topic with dozens of selectors is rarely the most efficient choice.
 
-**Khi đánh giá lựa chọn:**
+**Evaluating options:**
 
-| Nhu cầu | Cách thường phù hợp |
+| Requirement | Commonly appropriate approach |
 |---|---|
-| 2–5 nhóm subscriber, filter ổn định | Topic + durable subscriptions có selector hoặc multicast queue filters |
-| Một nhóm worker cùng làm một loại tác vụ | Queue + consumer cạnh tranh, ít selector |
-| Tenant cần cô lập bảo mật mạnh | Destination/namespace/ACL tách biệt theo kiến trúc, không chỉ selector |
-| Quy tắc phụ thuộc dữ liệu sâu trong JSON | Ứng dụng/router chuyên trách hoặc biến trường cần thiết thành property |
-| Filter thay đổi thường xuyên và cần replay lịch sử | Thiết kế event store/commit log hoặc lưu trữ bổ sung; JMS topic không mặc định replay lịch sử |
-| Phân phối theo `orderId` để giữ thứ tự từng nhóm | Message grouping/partitioning có kiểm chứng, không chỉ selector |
+| 2–5 subscriber groups with stable filters | Topic + durable subscriptions with selectors, or multicast queue filters |
+| One worker pool performing a single task type | Queue + competing consumers, minimal selectors |
+| Strong multi-tenant security isolation | Separate destinations/namespaces/ACLs by architecture, not selectors |
+| Rules depending on deep JSON fields | Dedicated router app, or promote required fields to properties |
+| Frequently changing filters needing historical replay | Event store/commit log or supplementary storage; JMS topics do not replay history by default |
+| Per-`orderId` ordering within groups | Verified message grouping/partitioning, not selectors alone |
 
-### 11.2. Versioning property và selector
+### 11.2. Versioning properties and selectors
 
-Giả sử v1 có `eventType="OrderPlaced"` nhưng không có `schemaVersion`. Consumer mới dùng:
+Suppose v1 has `eventType="OrderPlaced"` with no `schemaVersion`. A new consumer uses:
 
 ```sql
 eventType = 'OrderPlaced' AND schemaVersion >= 2
 ```
 
-Message v1 không match vì missing `schemaVersion` trả UNKNOWN. Đây có thể là **chủ đích** nếu chỉ muốn v2; nếu consumer cần nhận cả v1 để migrate, phải có rule tương thích:
+v1 messages fail to match because missing `schemaVersion` evaluates to `UNKNOWN`. This may be **intentional** to process only v2; if the consumer must also read v1 for migration, write a compatible rule:
 
 ```sql
 eventType = 'OrderPlaced' AND
 (schemaVersion IS NULL OR schemaVersion >= 2)
 ```
 
-Không phải rule nào cũng nên mở cho v1: nếu body schema không tương thích, nhận message rồi xử lý sai còn nguy hiểm hơn bỏ qua. Nên khai báo rõ:
+Not every rule should accept v1: if body schemas are incompatible, consuming and misprocessing old messages is worse than skipping them. Document clearly:
 
-- Property nào **required** từ version nào?
-- Giá trị mặc định của message legacy có hợp lệ không?
-- Selector mới có bỏ sót durable backlog cũ không?
-- Điều gì xảy ra khi nâng cấp producer trước consumer hoặc ngược lại?
-- Có cần tạo subscription v2 song song rồi drain v1 không?
+- Which properties are **required** starting from which version?
+- Are legacy defaults valid?
+- Will a new selector orphan an older durable backlog?
+- What happens if producers upgrade before consumers or vice versa?
+- Should a parallel v2 subscription be created while draining v1?
 
-Thay đổi tên/kiểu property trong hệ thống đa consumer là **thay đổi giao thức ứng dụng**, cần contract tests và kế hoạch rollout.
+Changing property names or types in multi-consumer environments is an **application protocol change**, requiring contract tests and a rollout plan.
 
-### 11.3. Lọc quá nhiều bằng selector có thể tạo backlog “không ai muốn”
+### 11.3. Over-filtering on a queue can leave an orphaned backlog
 
-Nếu một queue nhận cả VN, SG và US, nhưng tất cả consumers chỉ có selector `region='VN'`, message SG/US vẫn có thể nằm chờ trong queue và làm đầy tài nguyên. Trong queue point-to-point, selector không nhất thiết tương đương route sang queue khác.
+If a queue receives VN, SG, and US messages while every consumer uses `region='VN'`, SG and US messages remain stuck in the queue, consuming storage/memory. On a point-to-point queue, a selector does not route unmatched messages to another queue.
 
-Cần dashboard cảnh báo queue pending tăng, consumer count, message age và kiểm tra có vùng nào không có consumer/selector match. Với multicast, queue filter rõ ràng thường phù hợp hơn khi muốn mỗi nhóm có backlog riêng và một tập message xác định.
+Configure dashboards alerting on rising queue pending depth, consumer count, and message age, and monitor for regions with no matching consumers. For multicast fan-out, explicit queue filters are usually cleaner when each group needs an isolated backlog and defined message subset.
 
-## 12. Kịch bản kiểm chứng cụ thể
+## 12. Concrete verification scenarios
 
-### Bài thực hành A — Kiểu dữ liệu và logic ba giá trị
+### Lab A — Data types and three-valued logic
 
-Chuẩn bị queue test sạch, tạo consumer với:
+Prepare a clean test queue and create a consumer with:
 
 ```sql
 eventType = 'OrderPlaced' AND
@@ -736,100 +736,100 @@ schemaVersion >= 2 AND
 region IN ('VN', 'SG')
 ```
 
-Gửi 6 message như bảng phần 6.1: có trường hợp thiếu `region`, khác `eventType`, sai version. Sau đó gửi thêm một message có `schemaVersion` dưới dạng String `"2"`.
+Send the 6 messages from Section 6.1: including missing `region`, a different `eventType`, and an older version. Then send an extra message with `schemaVersion` set as String `"2"`.
 
-**Kiểm tra:** chỉ message thực sự match mới được consumer selector nhận. Không coi string `"2"` tương đương numeric `2`. Với message không match trong queue, hãy thêm consumer không selector để kiểm chứng chúng vẫn có thể nằm ở queue.
+**Check:** only truly matching messages are delivered to the selector consumer. String `"2"` does not match numeric `2`. Attach a selector-free consumer afterward to prove non-matching messages still sit in the queue.
 
-### Bài thực hành B — Artemis multicast queue filters
+### Lab B — Artemis multicast queue filters
 
-Cấu hình `orders.events` với hai multicast queues như phần 6, chưa bật consumers. Gửi M1–M6 theo bảng.
+Configure `orders.events` with the two multicast queues from Section 6 while consumers are stopped. Send M1–M6 per the table.
 
-**Tiêu chí chấp nhận:** queue Billing được enqueued 2 message, queue Analytics được enqueued 6 message. Kiểm tra count theo queue và routing type `MULTICAST`; không chỉ nhìn tổng count ở address.
+**Acceptance criteria:** Billing queue enqueues 2 messages, Analytics queue enqueues 6 messages. Inspect per-queue counts and `MULTICAST` routing type rather than checking only the address-level aggregate count.
 
-### Bài thực hành C — So sánh queue filter và consumer selector
+### Lab C — Comparing queue filter vs. consumer selector
 
-1. Với queue Billing có broker-side filter, thử gửi M5 `region='US'`. Xác nhận M5 **không được enqueue** vào Billing.
-2. Với queue work chung chứa M5, tạo consumer có selector `region='VN'`. Xác nhận M5 không được consumer đó nhận nhưng message vẫn có thể còn pending.
-3. Dùng consumer khác không selector để nhận M5.
+1. On the broker-filtered Billing queue, send M5 `region='US'`. Confirm M5 **is not enqueued** into Billing.
+2. On a shared work queue containing M5, attach a consumer with `region='VN'`. Confirm that consumer skips M5 while the message stays pending.
+3. Attach another consumer without a selector to consume M5.
 
-**Tiêu chí chấp nhận:** giải thích được vị trí áp filter khác nhau và khả năng giữ backlog khác nhau.
+**Acceptance criteria:** able to explain where each filter runs and how backlog behavior differs.
 
-### Bài thực hành D — Trace ID, event ID và JMSMessageID qua retry
+### Lab D — Trace ID, event ID, and JMSMessageID across retries
 
-1. Publish event `eventId='evt-42'`, `JMSCorrelationID='wf-19'` và `traceparent` hợp lệ.
-2. Consumer ghi log sau receive: `eventId`, `JMSMessageID`, `JMSRedelivered`, `JMSXDeliveryCount` (nếu hỗ trợ), correlation ID, trace.
-3. Cố tình rollback một lần rồi commit lần nhận tiếp theo.
-4. Đối chiếu cùng `eventId` qua các attempts; kiểm tra cờ redelivery/counter và số bản ghi DB đã xử lý.
-5. Trong môi trường test riêng, redrive message qua producer mới và quan sát `JMSMessageID` có thể thay đổi.
+1. Publish an event with `eventId='evt-42'`, `JMSCorrelationID='wf-19'`, and a valid `traceparent`.
+2. Consumer logs upon receipt: `eventId`, `JMSMessageID`, `JMSRedelivered`, `JMSXDeliveryCount` (if supported), correlation ID, and trace.
+3. Intentionally roll back once, then commit on the next delivery.
+4. Correlate the same `eventId` across attempts; check redelivery flag/counter and verify only one processed DB row exists.
+5. In a dedicated test, redrive the message via a new producer and observe `JMSMessageID` can change.
 
-**Tiêu chí chấp nhận:** business side effect không nhân đôi; log có thể nối các attempts bằng `eventId`/correlation, kể cả khi transport message ID thay đổi.
+**Acceptance criteria:** business side effects are not duplicated; logs link all attempts by `eventId`/correlation even when transport message IDs change.
 
-### Bài thực hành E — Selector không phải authorization
+### Lab E — Selectors are not authorization
 
-Trên broker test, cho một consumer đã xác thực quyền rộng trên một queue; thử selector `tenantId='tenant-17'` rồi selector `tenantId='tenant-18'`.
+On a test broker, give an authenticated consumer broad queue permission; run it with `tenantId='tenant-17'` and then `tenantId='tenant-18'`.
 
-**Tiêu chí chấp nhận:** quan sát rằng selector là tham số do client chọn; nếu quyền consume ở broker không phân tách tenant, selector không có chức năng bảo mật. Thiết kế ACL/destination phù hợp trước khi triển khai đa tenant.
+**Acceptance criteria:** observe that selectors are client-supplied parameters; if broker consume permissions do not isolate tenants, selectors provide zero security. Design proper ACLs/destinations before multi-tenant rollout.
 
-### Bài thực hành F — Thay đổi property khi nâng schema
+### Lab F — Property changes during schema upgrades
 
-Cho producer v1 thiếu `schemaVersion` và producer v2 đặt `schemaVersion=2` cùng gửi vào topic test.
+Have a v1 producer omitting `schemaVersion` and a v2 producer setting `schemaVersion=2` both send to a test topic.
 
 - Durable subscription S1: `eventType='OrderPlaced'`.
 - Durable subscription S2: `eventType='OrderPlaced' AND schemaVersion >= 2`.
 - Durable subscription S3: `eventType='OrderPlaced' AND (schemaVersion IS NULL OR schemaVersion >= 2)`.
 
-**Tiêu chí chấp nhận:** xác minh S1 và S3 nhận cả v1/v2 trong điều kiện phù hợp, S2 chỉ nhận v2; đồng thời consumer thật sự hiểu được body version tương ứng. Tạo subscription **trước** các lần publish muốn kiểm thử offline delivery.
+**Acceptance criteria:** verify S1 and S3 receive both v1/v2 under matching conditions while S2 receives only v2, and consumers actually handle the respective body versions. Create subscriptions **before** publishing to test offline retention.
 
-### Mẫu kết quả thí nghiệm
+### Experiment result template
 
-| Test case | Destination / Routing | Selector hoặc filter | Property thực tế | Số enqueued/received | Nhận xét |
+| Test case | Destination / Routing | Selector or filter | Actual property | Enqueued/received count | Notes |
 |---|---|---|---|---|---|
 | A: numeric property | Queue, consumer selector | `schemaVersion >= 2` | `int=2` | | |
-| A: sai kiểu | Queue, consumer selector | `schemaVersion >= 2` | `String="2"` | | |
+| A: wrong type | Queue, consumer selector | `schemaVersion >= 2` | `String="2"` | | |
 | B: queue filter | Topic/MULTICAST | Billing: `region IN (...)` | `region='US'` | | |
 | C: consumer selector | Queue/ANYCAST | `region='VN'` | `region='US'` | | |
-| D: redelivery | Queue/topic subscription | Không | `eventId='evt-42'` | | |
-| F: legacy schema | Topic/MULTICAST | `schemaVersion IS NULL OR ...` | Thiếu property | | |
+| D: redelivery | Queue/topic subscription | None | `eventId='evt-42'` | | |
+| F: legacy schema | Topic/MULTICAST | `schemaVersion IS NULL OR ...` | Missing property | | |
 
-## 13. Những lỗi thiết kế thường gặp
+## 13. Common design mistakes
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Đặt `region` trong JSON body nhưng không đặt JMS property | Selector luôn UNKNOWN/không match | Copy vào typed property ở producer theo contract |
-| `schemaVersion` lúc int lúc String | Routing/selector không nhất quán | Schema validation, thống nhất `setIntProperty` |
-| Dùng `JMSMessageID` làm idempotency key xuyên republish | Event logic được xử lý trùng sau redrive | Dùng `eventId` ổn định |
-| Chỉ dựa vào `JMSXDeliveryCount` để đếm số lần business xử lý | Nhầm delivery attempts với DB transactions | Dùng audit/idempotency trong DB |
-| Dùng `tenantId` selector làm quyền truy cập | Client khác có thể đổi selector | Authorization theo destination/role và business checks |
-| Thay selector durable subscription mà không quản lý backlog | Bỏ sót/tạo queue mới hoặc orphan subscription | Rollout plan, inventory queues, drain/reconcile |
-| Cho mọi consumer selector khác nhau trên một queue duy nhất | Message không match tồn đọng | Queue filtering/routing có thiết kế, monitor backlog |
-| Chèn secret vào `traceparent`/custom property | Rò rỉ qua DLQ/console/logs | W3C format + data-minimization |
-| Tự set `JMSMessageID` hoặc `JMSXDeliveryCount` | Sai semantics transport | Để provider quản lý, dùng property app riêng |
-| Dùng `traceId` như `eventId` | Một trace có thể chứa nhiều events; retry khó dedupe | Tách trace context và business event identity |
-| Tạo selector động từ user input không escape/allowlist | Selector sai cú pháp hoặc chọn dữ liệu không mong muốn | Dùng selector tĩnh/allowlist, validation, ACL |
-| Nhiều property per-message không có nhu cầu | Tăng wire/store và chi phí filter | Giữ tập metadata tối thiểu có mục đích rõ |
+| Putting `region` in JSON body without setting a JMS property | Selector evaluates to `UNKNOWN`/never matches | Copy to typed property at producer per contract |
+| Sending `schemaVersion` sometimes as int, sometimes as String | Inconsistent routing/selectors | Enforce schema validation; standardize on `setIntProperty` |
+| Using `JMSMessageID` as an idempotency key across republishes | Logical event runs twice after redrive | Use a stable `eventId` |
+| Relying solely on `JMSXDeliveryCount` to count business executions | Confuses delivery attempts with DB commits | Track audit/idempotency in the DB |
+| Using a `tenantId` selector as access control | Any client can alter its selector | Enforce destination/role authorization and business checks |
+| Changing a durable subscription's selector without backlog planning | Drops backlog, creates new queue, or orphans subscriptions | Plan rollouts, inventory queues, drain/reconcile |
+| Placing mismatched consumer selectors on one shared queue | Unmatched messages pile up | Design explicit queue filtering/routing and monitor backlog |
+| Putting secrets into `traceparent`/custom properties | Leaks via DLQ, console, and logs | Stick to W3C format + data minimization |
+| Setting `JMSMessageID` or `JMSXDeliveryCount` manually | Breaks transport semantics | Let the provider manage them; use app properties |
+| Using `traceId` as `eventId` | One trace can span multiple events; hard to deduplicate retries | Separate trace context from business event identity |
+| Building dynamic selectors from unescaped user input | Syntax errors or unintended data access | Use static/allowlisted selectors, validation, and ACLs |
+| Adding unnecessary per-message properties | Increases wire/store size and filter cost | Keep a minimal, purposeful metadata set |
 
-## 14. Checklist khi chốt hợp đồng message
+## 14. Message contract sign-off checklist
 
-- [ ] Mỗi property có **tên, kiểu, ý nghĩa, required/optional và enum/range** rõ ràng.
-- [ ] Selector được viết trên **header/property**, không dựa vào field chỉ nằm trong body.
-- [ ] Test đủ `TRUE`, `FALSE`, `UNKNOWN`, thiếu property và sai kiểu.
-- [ ] Broker destination/routing type được cấu hình; property **không tự tạo tuyến**.
-- [ ] Với Artemis, phân biệt **queue filter** và **JMS consumer selector**.
-- [ ] Với Classic, hiểu selector trên queue chung không tạo bản sao độc lập.
-- [ ] Durable subscription được tạo đúng thời điểm, có kế hoạch đổi selector/identity.
-- [ ] Có `eventId` ổn định xuyên retry/redrive, idempotency phía consumer.
-- [ ] Phân biệt `JMSMessageID`, `JMSCorrelationID` và W3C `traceparent`.
-- [ ] Metadata logging đủ để chẩn đoán DLQ nhưng không lộ dữ liệu nhạy cảm.
-- [ ] Multi-tenant có ACL/broker isolation; selector không được dùng như tường bảo mật.
-- [ ] Contract tests chạy trên **đúng client + broker + protocol + version** của production.
-- [ ] Property được kiểm chứng khi nâng schema và khi consumer/producers deploy lệch phiên bản.
+- [ ] Every property has a clear **name, type, meaning, required/optional status, and enum/range**.
+- [ ] Selectors operate solely on **headers/properties**, never fields existing only in the body.
+- [ ] Tested `TRUE`, `FALSE`, `UNKNOWN`, missing properties, and type mismatches.
+- [ ] Broker destinations/routing types are explicitly configured; properties **do not auto-create routes**.
+- [ ] On Artemis, distinguished **queue filters** from **JMS consumer selectors**.
+- [ ] On Classic, understood that selectors on a shared queue do not create isolated copies.
+- [ ] Durable subscriptions are created before offline publishing, with a plan for changing selectors/identities.
+- [ ] Stable `eventId` preserved across retries/redrives with consumer idempotency.
+- [ ] Distinguished `JMSMessageID`, `JMSCorrelationID`, and W3C `traceparent`.
+- [ ] Metadata logging suffices for DLQ diagnostics without exposing sensitive data.
+- [ ] Multi-tenancy uses broker ACLs/isolation; selectors are never treated as security boundaries.
+- [ ] Contract tests run against the **actual client, broker, protocol, and versions** used in production.
+- [ ] Properties verified across schema upgrades and mixed producer/consumer versions.
 
-## 15. Tài liệu tham khảo
+## 15. References
 
-1. [Jakarta Messaging Specification](https://jakarta.ee/specifications/messaging/): hợp đồng JMS/Jakarta headers, properties, message selectors và delivery.
-2. [ActiveMQ Classic — Selectors](https://activemq.apache.org/components/classic/documentation/selectors): biểu thức selectors và ngữ nghĩa lọc.
-3. [Apache ActiveMQ Artemis — Filter Expressions](https://artemis.apache.org/components/artemis/documentation/latest/filter-expressions.html): queue filters và cú pháp điều kiện.
-4. [Apache ActiveMQ Artemis — Address Model](https://artemis.apache.org/components/artemis/documentation/latest/address-model.html): address, anycast/multicast queue và routing.
-5. [W3C Trace Context](https://www.w3.org/TR/trace-context/): `traceparent`, `tracestate` và cách truyền ngữ cảnh truy vết.
+1. [Jakarta Messaging Specification](https://jakarta.ee/specifications/messaging/): contracts for JMS/Jakarta headers, properties, message selectors, and delivery.
+2. [ActiveMQ Classic — Selectors](https://activemq.apache.org/components/classic/documentation/selectors): selector expressions and filtering semantics.
+3. [Apache ActiveMQ Artemis — Filter Expressions](https://artemis.apache.org/components/artemis/documentation/latest/filter-expressions.html): queue filters and expression syntax.
+4. [Apache ActiveMQ Artemis — Address Model](https://artemis.apache.org/components/artemis/documentation/latest/address-model.html): addresses, anycast/multicast queues, and routing.
+5. [W3C Trace Context](https://www.w3.org/TR/trace-context/): `traceparent`, `tracestate`, and trace context propagation.
 
-> **Ghi nhớ:** **Destination xác định nơi message được gửi; property/selector xác định message nào phù hợp trong tuyến đã thiết kế; `eventId`, correlation ID và trace context giúp chứng minh chuyện gì xảy ra sau đó.** Đúng tên *và* đúng kiểu property, hiểu ba giá trị của selector, và giữ ID nghiệp vụ ổn định qua retry mới tạo được một hợp đồng message đáng tin cậy.
+> **Takeaway:** **Destinations determine where messages are sent; properties and selectors determine which messages match along designed routes; `eventId`, correlation IDs, and trace context prove what happened afterward.** Getting both property names *and* types right, understanding three-valued selector logic, and keeping business IDs stable across retries form the basis of a trustworthy message contract.

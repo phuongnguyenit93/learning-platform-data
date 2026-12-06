@@ -1,50 +1,50 @@
-# Giám sát proxy bị chặn, upstream lỗi và tỷ lệ dùng cache
+# Monitoring Blocked Proxies, Upstream Errors, and Cache Hit Ratio
 
-## 1. Bài toán vận hành
+## 1. Operational Problem
 
-Một tổ chức dùng Sonatype Nexus Repository làm điểm truy cập dependency chung cho hàng trăm pipeline. Developer và CI tải Maven package, npm module, container image và artifact khác qua proxy/group repository. Một buổi sáng, build bắt đầu chậm và một số job báo lỗi tải dependency. Repository vẫn hiển thị Online, nhưng upstream registry có lúc timeout; một proxy khác chuyển sang trạng thái Remote Auto Blocked and Unavailable. Đồng thời, lưu lượng outbound tăng nhanh vì cache hit giảm.
+An organization uses Sonatype Nexus Repository as a shared dependency access point for hundreds of pipelines. Developers and CI download Maven packages, npm modules, container images, and other artifacts through proxy/group repositories. One morning, builds begin slowing down and several jobs report dependency download failures. A repository still shows as Online, yet the upstream registry intermittently times out; another proxy transitions to `Remote Auto Blocked and Unavailable`. Meanwhile, outbound traffic surges because cache hits drop.
 
-Nhóm vận hành cần trả lời:
-- Proxy nào đang bị block thủ công, auto-block hay remote unavailable?
-- Upstream lỗi do DNS, TLS, timeout, rate limit hay upstream trả 5xx?
-- Nexus có đang cache artifact hay mọi request đều đi ra upstream?
-- Cache hit/miss có tăng giảm theo giờ hoặc theo repository?
-- Vì sao tỷ lệ cache hit thấp sau khi thêm proxy node?
-- Có thể dùng Status API để chứng minh disk và database đều khỏe không?
-- Metrics endpoint nào đúng với Nexus version đang chạy?
-- Làm sao đối chiếu Prometheus metrics với request log và Nexus log?
-- Alert nào báo sự cố thật, tránh báo động khi cache mới đang warm-up?
+The operations team needs to answer:
+- Which proxies are manually blocked, auto-blocked, or remote unavailable?
+- Are upstream errors caused by DNS, TLS, timeouts, rate limits, or upstream 5xx responses?
+- Is Nexus caching artifacts or sending every request to upstream?
+- Do cache hits/misses fluctuate by hour or by repository?
+- Why is the cache hit ratio low after adding a proxy node?
+- Can the Status API prove that disk and database are both healthy?
+- Which metrics endpoint matches the running Nexus version?
+- How do you correlate Prometheus metrics with request logs and Nexus logs?
+- Which alerts indicate real incidents without paging during new cache warm-ups?
 
-Bài học tập trung vào ba tín hiệu:
-1. **Proxy state và health:** repository có được phép truy cập remote hay đã bị block/auto-block/remote unavailable.
-2. **Upstream errors:** request ra remote gặp DNS, TLS, timeout, HTTP status hoặc rate limit.
-3. **Cache effectiveness:** tỷ lệ request được đáp ứng từ cache so với request cần đi ra upstream, tính trên cửa sổ đo rõ ràng.
+This lesson focuses on three signals:
+1. **Proxy state and health:** whether a repository is allowed to reach its remote or has been blocked/auto-blocked/remote unavailable.
+2. **Upstream errors:** outbound requests encountering DNS, TLS, timeout, HTTP status, or rate-limit errors.
+3. **Cache effectiveness:** proportion of requests served from cache versus requests going upstream, measured over a clearly defined window.
 
-Không có một metric duy nhất trả lời toàn bộ ba câu hỏi. Cần ghép repository state, Prometheus metrics, request log, nexus log và kiểm tra từ phía client.
+No single metric answers all three questions. You need to combine repository state, Prometheus metrics, request logs, nexus logs, and client-side checks.
 
-Bài thuộc chương **Quan sát hệ thống** trong module vận hành Sonatype Nexus Repository để quản lý, phân phối và kiểm soát artifact trong chuỗi build/phát hành. Đề bài trực tiếp là **giám sát proxy bị chặn, upstream lỗi và tỷ lệ dùng cache**.
+This lesson belongs to the **System Observability** chapter in the Sonatype Nexus Repository operations module for managing, distributing, and controlling artifacts in build/release pipelines. The direct topic is **monitoring blocked proxies, upstream errors, and cache hit ratio**.
 
-Sau bài này, bạn có thể:
-1. Phân biệt các trạng thái proxy Online, Remote Available, Remote Unavailable, manually blocked và auto-blocked.
-2. Kiểm tra health-check và tình trạng upstream bằng UI/API.
-3. Xác định Prometheus metrics endpoint theo Nexus version.
-4. Cấp quyền metrics tối thiểu để Prometheus scrape an toàn.
-5. Đọc request log và nexus log để tìm lỗi upstream.
-6. Tính cache hit/miss proxy theo định nghĩa và cửa sổ thời gian.
-7. Thiết kế dashboard/alert cho blocked proxy, upstream errors, latency và cache.
-8. Phân biệt Nexus status endpoint với monitoring hạ tầng và external database.
-9. Chẩn đoán cache miss do cold cache, workload mới, node mới hoặc upstream churn.
-10. Xử lý sự cố theo runbook mà không tắt auto-block hoặc xóa cache tùy tiện.
+After this lesson, you can:
+1. Distinguish proxy states: Online, Remote Available, Remote Unavailable, manually blocked, and auto-blocked.
+2. Check health checks and upstream status via UI/API.
+3. Identify the Prometheus metrics endpoint for your Nexus version.
+4. Grant least-privilege metrics permissions so Prometheus scrapes safely.
+5. Read request logs and nexus logs to find upstream errors.
+6. Calculate proxy cache hit/miss ratios using clear definitions and time windows.
+7. Design dashboards/alerts for blocked proxies, upstream errors, latency, and caching.
+8. Distinguish Nexus status endpoints from infrastructure and external database monitoring.
+9. Diagnose cache misses caused by cold caches, new workloads, new nodes, or upstream churn.
+10. Troubleshoot by runbook without arbitrarily disabling auto-block or deleting caches.
 
-> Endpoint, metric names, UI và privilege phụ thuộc Nexus Repository version/deployment. Từ Nexus Repository 3.81.0, đường dẫn Prometheus và metrics data đã thay đổi. Luôn xem Swagger/metrics endpoint của chính instance trước khi cấu hình. Tên repository và ngưỡng alert trong bài là ví dụ, không phải ngưỡng mặc định Sonatype.
+> Endpoints, metric names, UI, and privileges depend on the Nexus Repository version/deployment. Starting in Nexus Repository 3.81.0, Prometheus and metrics data paths changed. Always inspect your instance's own Swagger/metrics endpoints before configuring. Repository names and alert thresholds in this lesson are examples, not Sonatype defaults.
 
-## 2. Hiểu trạng thái của proxy repository
+## 2. Understanding Proxy Repository States
 
-### 2.1. Repository type và remote dependency
+### 2.1. Repository type and remote dependencies
 
-Proxy repository lưu cấu hình remote URL và cache component khi consumer yêu cầu. Request đầu tiên cho một asset có thể cần truy cập upstream; request sau có thể được đáp ứng từ cache nếu nội dung còn hợp lệ và policy không yêu cầu revalidation.
+A proxy repository stores a remote URL configuration and caches components as consumers request them. The first request for an asset may require reaching upstream; subsequent requests can be served from cache if the content remains valid and policies do not require revalidation.
 
-Ví dụ:
+Examples:
 
 ~~~text
 maven-central (proxy)
@@ -57,41 +57,41 @@ docker-hub (proxy)
   remote: upstream registry endpoint
 ~~~
 
-Group repository có thể chứa nhiều proxy và hosted repository. Khi điều tra lỗi consumer, xác định request đi trực tiếp vào proxy hay qua group; trạng thái group không cho biết đầy đủ nguyên nhân upstream tại từng member.
+A group repository can contain multiple proxy and hosted repositories. When investigating consumer errors, determine whether requests hit a proxy directly or go through a group; a group's status does not fully reveal upstream causes on individual members.
 
-### 2.2. Các trạng thái proxy cần phân biệt
+### 2.2. Proxy states to distinguish
 
-Repository Management trong Nexus thể hiện các trạng thái khác nhau:
+Repository Management in Nexus displays different states:
 
-| Trạng thái | Ý nghĩa vận hành | Hướng kiểm tra |
+| State | Operational meaning | What to check |
 | --- | --- | --- |
-| Online - Uninitialized | Proxy mới, chưa khởi tạo hoạt động với remote | Request đầu, remote URL, network/TLS |
-| Online - Ready to Connect | Sẵn sàng kết nối remote | Gửi request test an toàn và xem log |
-| Online - Remote Available | Proxy đã có request thành công tới remote | Theo dõi lỗi/latency tiếp theo |
-| Online - Remote Manually Blocked | Cấu hình block thủ công ngăn request đi remote | Xác minh change/owner và lý do block |
-| Online - Remote Auto Blocked and Unavailable | Auto-block ngăn truy cập vì remote không reachable | Xác minh upstream/network rồi mới bỏ block |
-| Online - Remote Unavailable | Remote không khả dụng nhưng repository không auto-block theo cấu hình | Kiểm tra request failure và cấu hình autoblock |
-| Offline - Repository Offline | Repository bị đặt Offline trong settings | Kiểm tra change và trạng thái repository |
+| Online - Uninitialized | New proxy, has not yet initialized remote activity | First request, remote URL, network/TLS |
+| Online - Ready to Connect | Ready to connect to remote | Send a safe test request and check logs |
+| Online - Remote Available | Proxy has completed successful requests to remote | Monitor ongoing errors/latency |
+| Online - Remote Manually Blocked | Manual block setting prevents remote requests | Verify change/owner and reason for block |
+| Online - Remote Auto Blocked and Unavailable | Auto-block prevents access because remote is unreachable | Verify upstream/network before unblocking |
+| Online - Remote Unavailable | Remote unavailable, but repository is not configured to auto-block | Check request failures and auto-block settings |
+| Offline - Repository Offline | Repository set Offline in settings | Check changes and repository state |
 
-Các trạng thái có thể khác cách trình bày theo version/UI. Không suy ra Online có nghĩa upstream luôn khỏe: Online - Remote Auto Blocked and Unavailable vẫn là repository được cấu hình online nhưng request remote bị ngăn.
+State presentation may vary slightly by version/UI. Do not assume Online means upstream is always healthy: `Online - Remote Auto Blocked and Unavailable` is still an online-configured repository whose remote requests are blocked.
 
-Nguồn: [Sonatype Repository Management](https://help.sonatype.com/en/repository-management.html).
+Source: [Sonatype Repository Management](https://help.sonatype.com/en/repository-management.html).
 
-### 2.3. Manual block và auto-block khác nhau
+### 2.3. Manual block vs. auto-block
 
-**Manual block** là quyết định vận hành có chủ đích. Operator có thể block một remote khi đang bảo trì, nghi ngờ upstream hoặc cần ngăn request ra ngoài.
+**Manual block** is an intentional operational decision. An operator may block a remote during maintenance, when an upstream is suspect, or when outbound requests must be halted.
 
-**Auto-block** là hành vi tự động của proxy khi Nexus xác định remote không khả dụng theo điều kiện/cấu hình.
+**Auto-block** is automatic proxy behavior when Nexus determines the remote is unavailable per configured conditions.
 
-Vì vậy:
-- Trạng thái manually blocked cần change record hoặc owner xác nhận khi nào bỏ.
-- Auto-block cần điều tra lý do remote unavailable trước khi re-enable.
-- Bỏ block mà upstream vẫn lỗi có thể làm tăng timeout và request failure.
-- Không đổi manual block thành auto-block (hoặc ngược lại) để che symptom.
+Therefore:
+- Manually blocked states require a change record or owner confirmation before unblocking.
+- Auto-block requires investigating why the remote is unavailable before re-enabling.
+- Unblocking while upstream is still failing can increase timeouts and request failures.
+- Do not switch manual block to auto-block (or vice versa) to hide symptoms.
 
-### 2.4. Group làm phức tạp quan sát
+### 2.4. Groups complicate observability
 
-Một group có thể chứa nhiều proxy member. Một artifact có thể được tìm thấy ở hosted member hoặc proxy member khác trước khi tới upstream đang lỗi.
+A group can contain multiple proxy members. An artifact may be found in a hosted member or another proxy member before reaching a failing upstream.
 
 ~~~text
 maven-public (group)
@@ -100,85 +100,85 @@ maven-public (group)
   3. vendor-proxy (proxy)
 ~~~
 
-Một request qua group trả thành công chưa chứng minh mọi proxy member khỏe. Một member lỗi có thể không ảnh hưởng request nếu artifact được tìm thấy ở member khác.
+A successful request through a group does not prove every proxy member is healthy. A failing member might not impact a request if the artifact is found in another member.
 
-Dashboard nên quan sát theo repository member, và log cần ghi endpoint/group cùng repository được phục vụ nếu dữ liệu hỗ trợ.
+Dashboards should observe per member repository, and logs should capture both the group endpoint and serving repository where data permits.
 
-## 3. Health check của proxy
+## 3. Proxy Health Checks
 
 ### 3.1. Repository health check
 
-Nexus hỗ trợ repository health check cho proxy repositories. API Reference hiện liệt kê:
+Nexus supports repository health checks for proxy repositories. The current API Reference lists:
 
 ~~~http
 POST   /service/rest/v1/repositories/{repositoryName}/health-check
 DELETE /service/rest/v1/repositories/{repositoryName}/health-check
 ~~~
 
-POST bật health check cho proxy; DELETE tắt. Đây là thao tác cấu hình repository và cần privilege phù hợp. Kiểm tra API Reference của instance trước khi tự động hóa.
+`POST` enables health checks for a proxy; `DELETE` disables them. These are repository configuration operations requiring appropriate privileges. Check your instance's API Reference before automating.
 
-Không gọi POST/DELETE liên tục như một probe đơn giản. Bật health check có thể tạo hoạt động kiểm tra và kết quả phân tích; cần hiểu tác động, trạng thái lưu và cách hiển thị trong UI.
+Do not repeatedly call `POST`/`DELETE` as a simple liveness probe. Enabling health checks can trigger analysis activity and stored results; understand the impact, stored state, and UI display.
 
-Nguồn: [Nexus Repository API Reference](https://help.sonatype.com/en/api-reference.html).
+Source: [Nexus Repository API Reference](https://help.sonatype.com/en/api-reference.html).
 
-### 3.2. Health check khác request test
+### 3.2. Health checks vs. test requests
 
-Health check giúp đánh giá repository/remote theo khả năng sản phẩm. Request test từ client có thể chứng minh một URL cụ thể đang resolve được, nhưng không đo toàn diện mọi format/path hoặc remote capabilities.
+Health checks evaluate repositories/remotes according to product capabilities. Client test requests can prove a specific URL resolves, but they do not comprehensively test every format/path or remote capability.
 
-Dùng kết hợp:
+Use in combination:
 - Repository health check status.
 - Proxy repository state.
-- Request test tới artifact đã biết và không gây thay đổi.
+- Non-mutating test requests to a known artifact.
 - Nexus request/nexus logs.
-- Network checks từ cùng vùng mạng của Nexus node.
+- Network checks from the same network zone as the Nexus node.
 
-### 3.3. Kiểm tra upstream ngoài Nexus
+### 3.3. Checking upstream outside Nexus
 
-Khi remote lỗi, kiểm tra theo lớp:
-1. DNS resolve remote hostname từ Nexus node.
-2. TCP connect tới remote port.
-3. TLS handshake và CA chain/hostname validation.
-4. Proxy/firewall/egress route.
-5. HTTP response code từ upstream.
-6. Authentication/token của remote nếu có.
-7. Rate limit/quota hoặc maintenance từ upstream.
-8. Độ trễ và packet loss.
+When a remote fails, test layer by layer:
+1. DNS resolution of the remote hostname from the Nexus node.
+2. TCP connection to the remote port.
+3. TLS handshake and CA chain/hostname validation.
+4. Proxy/firewall/egress routing.
+5. HTTP response code from upstream.
+6. Remote authentication/tokens if configured.
+7. Upstream rate limits/quotas or maintenance.
+8. Latency and packet loss.
 
-Một curl từ laptop developer không chứng minh Nexus server có cùng DNS, route, outbound proxy hoặc CA trust.
+A `curl` from a developer laptop does not prove the Nexus server shares the same DNS, route, outbound proxy, or CA trust.
 
-### 3.4. Không tắt TLS verification để chữa upstream error
+### 3.4. Do not disable TLS verification to fix upstream errors
 
-Nếu TLS handshake lỗi, kiểm tra certificate hết hạn, hostname mismatch, intermediate CA chain, proxy TLS inspection và trust store. Không tắt certificate verification hoặc chấp nhận insecure TLS để làm proxy xanh.
+If the TLS handshake fails, check expired certificates, hostname mismatches, intermediate CA chains, proxy TLS inspection, and trust stores. Do not disable certificate verification or accept insecure TLS just to turn a proxy green.
 
-## 4. Metrics endpoint theo Nexus version
+## 4. Metrics Endpoints by Nexus Version
 
 ### 4.1. Prometheus endpoint
 
-Nexus Repository có thể xuất metrics theo định dạng Prometheus.
+Nexus Repository can export metrics in Prometheus format.
 
 | Nexus version | Prometheus metrics path |
 | --- | --- |
-| Trước 3.81.0 | /service/metrics/prometheus |
-| 3.81.0 trở lên | /service/rest/metrics/prometheus |
+| Before 3.81.0 | `/service/metrics/prometheus` |
+| 3.81.0 and later | `/service/rest/metrics/prometheus` |
 
-Endpoint yêu cầu privilege nx-metrics-all. Cấu hình monitor cần dùng đúng endpoint theo version; URL cũ trên phiên bản mới có thể trả 404.
+The endpoint requires the `nx-metrics-all` privilege. Monitor configurations must use the version-appropriate endpoint; the old URL on newer versions may return 404.
 
-Nguồn: [Sonatype Prometheus](https://help.sonatype.com/en/prometheus.html).
+Source: [Sonatype Prometheus](https://help.sonatype.com/en/prometheus.html).
 
 ### 4.2. Metrics data endpoint
 
 | Nexus version | Metrics data path |
 | --- | --- |
-| Trước 3.81.0 | /service/metrics/data |
-| 3.81.0 trở lên | /service/rest/metrics/data |
+| Before 3.81.0 | `/service/metrics/data` |
+| 3.81.0 and later | `/service/rest/metrics/data` |
 
-Endpoint từ 3.81.0 trở lên yêu cầu nexus:metrics:read. Dữ liệu metrics cũng có thể được xem trong metrics.json của Support ZIP theo tài liệu Sonatype.
+From 3.81.0 onward, the endpoint requires `nexus:metrics:read`. Metrics data can also be inspected in `metrics.json` inside a Support ZIP per Sonatype documentation.
 
-Nguồn: [Nexus Repository Telemetry](https://help.sonatype.com/en/nexus-repository-telemetry.html).
+Source: [Nexus Repository Telemetry](https://help.sonatype.com/en/nexus-repository-telemetry.html).
 
-### 4.3. Cấu hình Prometheus scrape
+### 4.3. Prometheus scrape configuration
 
-Ví dụ cho Nexus 3.81+:
+Example for Nexus 3.81+:
 
 ~~~yaml
 scrape_configs:
@@ -195,57 +195,57 @@ scrape_configs:
           - nexus.example.internal:443
 ~~~
 
-Cấu hình cần:
-- Tạo user/service identity riêng.
-- Cấp nx-metrics-all theo tài liệu endpoint.
-- Lưu credential ngoài version control.
-- Xác minh TLS CA.
-- Giới hạn network access tới metrics endpoint.
-- Không cấp nx-admin cho Prometheus.
-- Kiểm tra Prometheus target ở trạng thái UP và scrape error.
+Configuration checklist:
+- Create a dedicated user/service identity.
+- Grant `nx-metrics-all` per endpoint documentation.
+- Store credentials outside version control.
+- Verify the TLS CA.
+- Restrict network access to the metrics endpoint.
+- Do not grant `nx-admin` to Prometheus.
+- Verify the Prometheus target is UP with no scrape errors.
 
-Đối với version trước 3.81, chỉ thay metrics_path theo endpoint cũ; không dùng đồng thời hai đường dẫn nếu không cần thiết.
+For versions before 3.81, simply change `metrics_path` to the legacy endpoint; do not scrape both paths unnecessarily.
 
-### 4.4. Kiểm tra scrape target
+### 4.4. Checking scrape targets
 
-Trong Prometheus, mở trang Targets và xác minh state UP, last scrape gần đây, scrape duration hợp lý, error trống, samples được thu thập và labels node/instance/environment không bị trùng giữa các Nexus instance.
+In Prometheus, open the Targets page and verify state UP, recent last scrape, reasonable scrape duration, empty error field, collected samples, and unique `node`/`instance`/`environment` labels across Nexus instances.
 
-Nếu target DOWN, phân biệt 401/403, 404, TLS, timeout và kết nối TCP. Không kết luận Nexus down chỉ từ metrics scrape failure.
+If a target is DOWN, distinguish 401/403, 404, TLS, timeout, and TCP connection failures. Do not conclude Nexus is down solely from a metrics scrape failure.
 
-### 4.5. Bảo vệ metrics endpoint
+### 4.5. Protecting metrics endpoints
 
-Metrics có thể tiết lộ throughput, request volume, JVM, thread pool, storage và hoạt động repository. Hạn chế người được đọc, không expose endpoint ra Internet công khai và tránh đưa credentials vào dashboard variable hoặc URL query.
+Metrics can reveal throughput, request volume, JVM, thread pools, storage, and repository activity. Restrict read access, do not expose the endpoint to the public Internet, and avoid placing credentials into dashboard variables or URL queries.
 
-## 5. Đo cache hit và cache miss
+## 5. Measuring Cache Hits and Cache Misses
 
-### 5.1. Định nghĩa trước khi đo
+### 5.1. Define before measuring
 
-Với proxy repository, một request từ consumer có thể được đáp ứng từ cached content, cần fetch/validate từ upstream, thất bại trước khi có nội dung hoặc được phục vụ bởi member khác trong group.
+For a proxy repository, a consumer request may be served from cached content, require fetching/validating upstream, fail before content is obtained, or be served by another member in a group.
 
-Một tỷ lệ đơn giản theo inbound/outbound request có thể dùng để theo dõi xu hướng proxy node:
+A simple ratio based on inbound/outbound requests can track proxy node trends:
 
 ~~~text
 cache_hit_ratio = cache_hits / (cache_hits + cache_misses)
 cache_miss_ratio = cache_misses / (cache_hits + cache_misses)
 ~~~
 
-Tài liệu Sonatype về scaling with proxy nodes nêu có thể tính cache hit/miss rate từ metrics endpoint dữ liệu bằng cách so sánh inbound và outbound requests qua proxy node. Phương pháp chính xác cần phù hợp metric có trên phiên bản và workload.
+Sonatype's documentation on scaling with proxy nodes notes that cache hit/miss rates can be derived from metrics endpoint data by comparing inbound and outbound requests through a proxy node. The exact method must match the metrics available in your version and workload.
 
-Nguồn: [Scaling with Proxy Nodes](https://help.sonatype.com/en/scaling-with-proxy-nodes.html).
+Source: [Scaling with Proxy Nodes](https://help.sonatype.com/en/scaling-with-proxy-nodes.html).
 
-### 5.2. Phân biệt request với artifact download
+### 5.2. Distinguish requests from artifact downloads
 
-Một component download có thể tạo nhiều HTTP request: metadata, checksum, manifest, asset hoặc retry. Vì vậy:
-- HTTP requests không bằng số component.
-- Inbound request count không bằng số package download.
-- Outbound request count có thể gồm request validate/metadata chứ không chỉ miss binary.
-- Group request có thể được phục vụ bởi member khác.
+A single component download can produce multiple HTTP requests: metadata, checksums, manifests, assets, or retries. Therefore:
+- HTTP requests do not equal component count.
+- Inbound request count does not equal package download count.
+- Outbound request count may include validation/metadata requests rather than only binary misses.
+- Group requests may be served by another member.
 
-Không gọi tỷ lệ request đơn giản là tỷ lệ bytes cache nếu chưa đo bytes. Không so cache ratio giữa hai hệ thống nếu numerator/denominator khác định nghĩa.
+Do not call a simple request ratio a byte cache ratio unless bytes were actually measured. Do not compare cache ratios across two systems if their numerators/denominators use different definitions.
 
-### 5.3. Tính theo cửa sổ thời gian
+### 5.3. Calculate over a time window
 
-Tỷ lệ nên tính trên counter delta trong cùng cửa sổ:
+Ratios should be computed on counter deltas within the same window:
 
 ~~~text
 hits_5m  = hit_counter(now) - hit_counter(5m_ago)
@@ -254,137 +254,137 @@ miss_5m  = miss_counter(now) - miss_counter(5m_ago)
 hit_ratio_5m = hits_5m / (hits_5m + miss_5m)
 ~~~
 
-Nếu counters reset do restart, rolling update hoặc scrape gap, delta âm/không hợp lệ phải được xử lý. Với Prometheus counters, dùng rate/increase functions theo metric thật được export, không tự lấy gauge cuối rồi trừ như counter.
+If counters reset due to restarts, rolling updates, or scrape gaps, negative/invalid deltas must be handled. For Prometheus counters, use `rate`/`increase` functions on actual exported metrics rather than manually subtracting final gauge values as counters.
 
-### 5.4. Ví dụ số liệu
+### 5.4. Numerical example
 
-Giả sử trong 15 phút có 9.000 request được đáp ứng từ cache và 1.000 request được phân loại cache miss:
+Suppose in 15 minutes 9,000 requests are served from cache and 1,000 requests are classified as cache misses:
 
 ~~~text
 cache_hit_ratio = 9000 / (9000 + 1000) = 90%
 cache_miss_ratio = 10%
 ~~~
 
-90% chỉ có nghĩa theo cách phân loại và phạm vi request đã chọn. Nó không có nghĩa 90% bytes được cache, 90% artifact duy nhất đã có hoặc upstream khỏe.
+90% is only meaningful under the chosen classification and request scope. It does not mean 90% of bytes were cached, 90% of unique artifacts are present, or the upstream is healthy.
 
-### 5.5. Theo dõi thêm bytes và latency
+### 5.5. Also track bytes and latency
 
-Để hiểu hiệu quả thực tế, quan sát inbound request rate, outbound request rate, inbound/response bytes, outbound bytes, upstream latency, consumer response latency, 4xx/5xx/timeout, blob store read/write và cache warm-up/node-local state nếu metric có.
+To understand real-world effectiveness, observe inbound request rate, outbound request rate, inbound/response bytes, outbound bytes, upstream latency, consumer response latency, 4xx/5xx/timeouts, blob store reads/writes, and cache warm-up/node-local state if metrics exist.
 
-Một cache có hit count cao nhưng bytes nhỏ có thể không giảm đáng kể outbound bandwidth nếu các artifact lớn luôn miss.
+A cache with a high hit count on small files may not meaningfully reduce outbound bandwidth if large artifacts consistently miss.
 
-## 6. Request log và Nexus application log
+## 6. Request Logs and Nexus Application Logs
 
 ### 6.1. nexus.log
 
-Nexus application log ghi sự kiện hệ thống, hoạt động ứng dụng, warning, error, startup/shutdown và debug details. Log files nằm trong data directory dưới thư mục log; nexus.log thường được rotate và nén hằng ngày.
+The Nexus application log records system events, application activity, warnings, errors, startup/shutdown, and debug details. Log files reside in the data directory under `log`; `nexus.log` is typically rotated and compressed daily.
 
-Dùng nexus.log để tìm:
+Use `nexus.log` to find:
 - Remote connection exceptions.
 - DNS/TLS errors.
-- Timeout.
-- Authentication failure với upstream.
+- Timeouts.
+- Authentication failures with upstream.
 - Auto-block transitions.
 - Proxy repository exceptions.
 - Repository/task errors.
-- Startup/restart hoặc thread/resource warning.
+- Startup/restart or thread/resource warnings.
 
-Không bật DEBUG toàn hệ thống dài hạn khi chưa đánh giá dung lượng và hiệu năng. Tăng log level có mục tiêu, trong thời hạn và theo hướng dẫn version.
+Do not leave system-wide DEBUG enabled long-term without evaluating disk space and performance. Raise log levels selectively, for a bounded duration, per version guidance.
 
 ### 6.2. request.log
 
-request.log ghi inbound HTTP request. Các trường Sonatype mô tả gồm timestamp, client IP, authenticated user ID, User-Agent, HTTP response status, bytes sent và total response time.
+`request.log` records inbound HTTP requests. Fields described by Sonatype include timestamp, client IP, authenticated user ID, User-Agent, HTTP response status, bytes sent, and total response time.
 
-Dữ liệu này giúp trả lời:
-- Consumer nào gặp lỗi?
-- Lỗi tập trung ở runner/segment hay toàn bộ?
-- Endpoint/repository nào bị ảnh hưởng?
-- Response time tăng từ lúc nào?
-- 403 do policy/auth hay 5xx do backend?
-- Byte volume tăng cùng cache miss không?
+This data helps answer:
+- Which consumers are experiencing errors?
+- Are errors concentrated in one runner/segment or affecting everyone?
+- Which endpoints/repositories are impacted?
+- When did response times begin rising?
+- Are 403s caused by policy/auth or 5xx caused by the backend?
+- Does byte volume rise alongside cache misses?
 
-request.log là inbound request; nó không nhất thiết cung cấp toàn bộ HTTP exchange tới upstream. Ghép với nexus.log và metrics để tìm nguyên nhân remote.
+`request.log` covers inbound requests; it does not necessarily capture the full HTTP exchange to upstream. Combine it with `nexus.log` and metrics to pinpoint remote causes.
 
-Nguồn: [Sonatype Logging](https://help.sonatype.com/en/logging.html).
+Source: [Sonatype Logging](https://help.sonatype.com/en/logging.html).
 
-### 6.3. Log Viewer và HA
+### 6.3. Log Viewer and HA
 
-Nexus có Log Viewer trong UI cho admin với privilege phù hợp. Trong HA deployment, Log Viewer không có trong UI theo tài liệu Sonatype; log lưu riêng trên từng node.
+Nexus includes Log Viewer in the UI for administrators with appropriate privileges. In HA deployments, Log Viewer is absent from the UI per Sonatype documentation; logs are stored separately on each node.
 
-Khi điều tra:
-- Xác định node nhận request.
-- Thu thập log từng node.
-- Dùng central log platform để hợp nhất.
-- Đồng bộ clock/NTP.
-- Giữ correlation bằng timestamp, request path, client IP và status.
+When investigating:
+- Identify which node received the request.
+- Collect logs from every node.
+- Use a central logging platform to aggregate.
+- Synchronize clocks/NTP.
+- Maintain correlation via timestamp, request path, client IP, and status.
 
-Không giả định log của node A chứa lỗi xảy ra trên node B.
+Do not assume node A's logs contain errors that happened on node B.
 
-### 6.4. Che dữ liệu nhạy cảm
+### 6.4. Masking sensitive data
 
-Request path hoặc user-agent có thể chứa thông tin nội bộ. Không gửi raw log có Authorization header, token, signed URL hoặc query secret vào chat/ticket công khai. Redact credential và dữ liệu private nhưng giữ timestamp/status/request ID cần thiết.
+Request paths or user-agents may contain internal details. Do not paste raw logs containing Authorization headers, tokens, signed URLs, or query secrets into public chats/tickets. Redact credentials and private data while preserving timestamps/statuses/request IDs needed for troubleshooting.
 
-## 7. Proxy monitoring dashboard
+## 7. Proxy Monitoring Dashboard
 
-### 7.1. Nhóm panel đề xuất
+### 7.1. Recommended panel groups
 
-| Dashboard panel | Dữ liệu | Mục đích |
+| Dashboard panel | Data | Purpose |
 | --- | --- | --- |
-| Proxy repository states | Repository Management/API status | Nhận diện unavailable/manual block/auto-block |
-| Proxy upstream errors | nexus.log parsed events, error counter nếu có | Phát hiện lỗi remote |
-| Upstream latency | Request/connection metrics và log | Phát hiện remote chậm |
-| Cache hit/miss ratio | Proxy inbound/outbound request metrics | Theo dõi cache effectiveness |
-| Request rate | Prometheus/request log | Nhận diện spike |
-| 4xx/5xx rate | HTTP status trong request.log/metrics | Phân biệt auth/client/backend |
-| Bytes in/out | Metrics và request log | Đo bandwidth |
-| Repository health check | Health-check result | Đánh giá remote health |
-| JVM/thread/heap | Prometheus | Tìm resource saturation |
-| Blob store usage/quota | Blob store API/metrics | Phát hiện storage pressure |
+| Proxy repository states | Repository Management/API status | Identify unavailable/manual block/auto-block |
+| Proxy upstream errors | Parsed `nexus.log` events, error counters if available | Detect remote errors |
+| Upstream latency | Request/connection metrics and logs | Detect slow remotes |
+| Cache hit/miss ratio | Proxy inbound/outbound request metrics | Track cache effectiveness |
+| Request rate | Prometheus/request log | Detect spikes |
+| 4xx/5xx rate | HTTP status in `request.log`/metrics | Distinguish auth/client/backend |
+| Bytes in/out | Metrics and request log | Measure bandwidth |
+| Repository health check | Health-check results | Assess remote health |
+| JVM/threads/heap | Prometheus | Identify resource saturation |
+| Blob store usage/quota | Blob store API/metrics | Detect storage pressure |
 
-Không bắt buộc mọi version export đúng tên metric giống nhau. Trước khi viết PromQL, lấy sample metrics thật từ instance và chọn tên/label đang có.
+Not all versions export the exact same metric names. Before writing PromQL, collect real sample metrics from your instance and select existing names/labels.
 
-### 7.2. Dashboard theo repository và node
+### 7.2. Dashboards by repository and node
 
-Dashboard nên filter theo environment, Nexus instance, node (nếu HA), repository name, format, upstream hostname, status class và client/application/team khi log cho phép.
+Dashboards should filter by environment, Nexus instance, node (if HA), repository name, format, upstream hostname, status class, and client/application/team where logs allow.
 
-Đặc biệt trong HA hoặc proxy node pool, aggregate cluster có thể che node lỗi. Hiển thị per-node và total song song.
+Especially in HA or proxy node pools, cluster aggregates can hide an unhealthy node. Display per-node and total views side by side.
 
-### 7.3. Baseline trước khi đặt alert
+### 7.3. Baseline before alerting
 
-Thu thập dữ liệu qua workload đại diện: giờ cao/thấp điểm, CI release peak, weekend/maintenance, cache warm-up sau deployment, thời điểm upstream bảo trì và các job download lớn.
+Collect data across representative workloads: peak/off-peak hours, CI release peaks, weekends/maintenance, post-deployment cache warm-ups, upstream maintenance windows, and large download jobs.
 
-Đặt threshold theo baseline và SLO, không lấy một phần trăm tùy ý cho mọi repository.
+Set thresholds from baselines and SLOs rather than choosing an arbitrary percentage for all repositories.
 
-## 8. Alerting cho proxy, upstream và cache
+## 8. Alerting for Proxies, Upstreams, and Cache
 
-### 8.1. Alert proxy blocked
+### 8.1. Blocked proxy alerts
 
-Alert khi:
-- Proxy chuyển sang Remote Auto Blocked and Unavailable.
-- Proxy bị Manual Block quá thời gian dự kiến.
-- Proxy Remote Unavailable kéo dài.
-- Consumer request tới endpoint thất bại liên tục.
+Alert when:
+- A proxy transitions to `Remote Auto Blocked and Unavailable`.
+- A proxy stays Manually Blocked longer than planned.
+- A proxy remains `Remote Unavailable` persistently.
+- Consumer requests to the endpoint fail repeatedly.
 
-Nội dung alert nên gồm repository, remote URL/hostname được phép hiển thị, trạng thái, thời điểm chuyển, node và owner.
+Alert payloads should include repository, permitted remote URL/hostname, state, transition time, node, and owner.
 
-Không alert đơn thuần theo trạng thái Offline nếu repository chủ ý offline trong change window. Đối chiếu maintenance schedule hoặc label expected-state.
+Do not alert purely on Offline status if the repository is intentionally offline during a change window. Cross-check maintenance schedules or expected-state labels.
 
-### 8.2. Alert upstream errors
+### 8.2. Upstream error alerts
 
-Theo dõi timeout rate vượt baseline, TLS/DNS connection errors, upstream 5xx, 429/rate limit, connection refused, latency p95/p99 và auto-block transition.
+Watch for timeout rates above baseline, TLS/DNS connection errors, upstream 5xx, 429/rate limits, connection refused, p95/p99 latency, and auto-block transitions.
 
-Phân biệt:
-- 401/403 ở Nexus có thể do identity/role.
-- 5xx/timeout có thể do Nexus hoặc upstream.
-- Remote unavailable state kèm log connection error giúp thu hẹp phạm vi.
+Distinguish:
+- 401/403 at Nexus may stem from identity/roles.
+- 5xx/timeouts may stem from Nexus or upstream.
+- `Remote Unavailable` state paired with connection error logs narrows the scope.
 
-### 8.3. Alert cache hit ratio thấp
+### 8.3. Low cache hit ratio alerts
 
-Đánh giá cùng request volume, cache warm-up time, repository vừa tạo, remote metadata revalidation, workload nhiều version mới, node mới, cache state và upstream request volume/bytes.
+Evaluate alongside request volume, cache warm-up time, newly created repositories, remote metadata revalidation, workloads pulling many new versions, new nodes, cache state, and upstream request volume/bytes.
 
-Không page team ngay khi ratio thấp trong 5 phút sau deploy node mới. Dùng duration, request minimum và baseline.
+Do not page the team if the ratio is low for 5 minutes after deploying a new node. Use durations, minimum request counts, and baselines.
 
-### 8.4. Ví dụ điều kiện alert logic
+### 8.4. Example alert logic conditions
 
 ~~~text
 ALERT ProxyAutoBlocked
@@ -404,85 +404,85 @@ AND cache_request_count > minimum_sample
 FOR 15m
 ~~~
 
-Đây là pseudo-rule. Triển khai thật phải dùng metric/labels của instance và Prometheus rule syntax đúng.
+These are pseudo-rules. Real implementations must use your instance's metrics/labels and valid Prometheus rule syntax.
 
-### 8.5. Alert phải có hành động cụ thể
+### 8.5. Alerts must be actionable
 
-Mỗi alert nên chỉ rõ điều gì xảy ra, phạm vi ảnh hưởng, bằng chứng metric/log, repository owner, runbook, cần rollback hay observe, ai được phép đổi block state và điều kiện đóng alert.
+Each alert should specify what happened, scope of impact, metric/log evidence, repository owner, runbook, whether to roll back or observe, who is authorized to change block state, and resolution criteria.
 
-Alert “cache ratio thấp” không đủ để on-call hành động nếu không biết repository, workload, upstream và baseline.
+A generic "low cache ratio" alert is insufficient for on-call action without repository, workload, upstream, and baseline context.
 
-## 9. Điều tra upstream lỗi
+## 9. Investigating Upstream Errors
 
-### 9.1. Từ symptom đến nguyên nhân
+### 9.1. From symptom to cause
 
-Khi consumer báo download chậm hoặc fail:
-1. Ghi endpoint, repository, timestamp, client IP và response status.
-2. Xác định request đi group hay proxy trực tiếp.
-3. Xem repository state.
-4. Kiểm tra manual/auto block.
-5. Tìm cùng thời điểm trong nexus.log.
-6. Kiểm tra request.log để biết client impact/latency.
-7. Kiểm tra DNS/TCP/TLS từ Nexus node.
-8. Gọi upstream health endpoint nếu remote cung cấp.
-9. Đối chiếu rate limit/maintenance.
-10. Xác định cache hit hay miss và artifact đã có hay chưa.
+When consumers report slow or failing downloads:
+1. Record endpoint, repository, timestamp, client IP, and response status.
+2. Determine if the request goes through a group or directly to a proxy.
+3. Check the repository state.
+4. Check for manual/auto blocks.
+5. Check the same timeframe in `nexus.log`.
+6. Inspect `request.log` for client impact/latency.
+7. Test DNS/TCP/TLS from the Nexus node.
+8. Query the upstream health endpoint if provided by the remote.
+9. Check rate limits/maintenance.
+10. Determine cache hit vs. miss and whether the artifact is already cached.
 
-### 9.2. DNS và network
+### 9.2. DNS and network
 
-Các dấu hiệu gồm UnknownHost/name resolution error, connect timeout, connection refused và no route. Kiểm tra trên Nexus host/container/network namespace. Một lệnh curl từ jumpbox khác không chứng minh Nexus có route tương đương. Kiểm tra egress firewall, NAT, DNS resolver và outbound proxy.
+Symptoms include UnknownHost/name resolution errors, connect timeouts, connection refused, and no route to host. Test on the Nexus host/container/network namespace. A `curl` from a separate jumpbox does not prove Nexus has the same route. Check egress firewalls, NAT, DNS resolvers, and outbound proxies.
 
-### 9.3. TLS/certificate
+### 9.3. TLS/certificates
 
-Các dấu hiệu gồm certificate expired, hostname mismatch, PKIX path building failed, unknown CA/intermediate hoặc remote đổi certificate.
+Symptoms include expired certificates, hostname mismatches, PKIX path building failed, unknown CA/intermediate, or remote certificate changes.
 
-Khắc phục certificate chain và trust configuration. Không tắt TLS validation hoặc nhập CA không tin cậy chỉ để hết lỗi.
+Fix certificate chains and trust configuration. Never disable TLS validation or import untrusted CAs just to clear errors.
 
-### 9.4. HTTP 429 và 5xx
+### 9.4. HTTP 429 and 5xx
 
-429 thường liên quan rate limit/quota; 5xx cho thấy remote hoặc gateway lỗi. Kiểm tra response headers/retry-after khi log có, remote status page và request volume. Dùng retry/backoff phù hợp, tránh retry storm từ hàng trăm build đồng thời.
+429s typically indicate rate limits/quotas; 5xx indicates remote or gateway errors. Check response headers/`Retry-After` if logged, remote status pages, and request volume. Use appropriate retries/backoff and avoid retry storms from hundreds of concurrent builds.
 
 ### 9.5. Auto-block
 
-Nếu remote auto-blocked:
-- Xác định thời điểm chuyển trạng thái.
-- Kiểm tra connection failures trước đó.
-- Xác minh upstream hồi phục từ Nexus network path.
-- Không chỉ dựa trên một lần curl thành công.
-- Re-enable/unblock theo cấu hình/version khi có bằng chứng.
-- Theo dõi request đầu tiên sau khi bỏ block.
+If a remote is auto-blocked:
+- Determine when the state transition occurred.
+- Inspect preceding connection failures.
+- Verify upstream recovery from Nexus's network path.
+- Do not rely on a single successful curl.
+- Re-enable/unblock per version/configuration once evidence confirms recovery.
+- Monitor initial requests after unblocking.
 
-Không đổi trạng thái hàng loạt trên mọi proxy nếu chỉ một upstream/credential lỗi.
+Do not change states in bulk across all proxies if only one upstream/credential failed.
 
-## 10. Cache miss và hiệu năng proxy
+## 10. Cache Misses and Proxy Performance
 
-### 10.1. Cold cache sau deployment
+### 10.1. Cold cache after deployment
 
-Proxy node mới hoặc repository mới bắt đầu với cache trống. Trong warm-up, cache miss cao, outbound request tăng, latency phụ thuộc upstream và consumer performance có thể kém hơn bình thường.
+A new proxy node or new repository starts with an empty cache. During warm-up, cache misses are high, outbound requests rise, latency depends on upstream, and consumer performance may trail normal levels.
 
-Sonatype lưu ý proxy node mới thêm vào pool có cache rỗng; cache miss ban đầu thường nhiều cho đến khi cache ấm dần. Điều này có thể tạm thời làm giảm performance downstream. Có thể clone node có warm cache qua backup/restore hoặc snapshot phù hợp, nhưng cloud blob store cần tách bucket/storage reference để hai instance không cùng thao tác một bucket ngoài thiết kế.
+Sonatype notes that a new proxy node added to a pool has an empty cache; initial cache misses are often high until the cache warms up. This can temporarily degrade downstream performance. You can clone a warm-cache node via backup/restore or an appropriate snapshot, though cloud blob stores require separate buckets/storage references so two instances do not manipulate the same bucket outside supported design.
 
-Nguồn: [Scaling with Proxy Nodes](https://help.sonatype.com/en/scaling-with-proxy-nodes.html).
+Source: [Scaling with Proxy Nodes](https://help.sonatype.com/en/scaling-with-proxy-nodes.html).
 
-### 10.2. Cache miss tăng bất thường
+### 10.2. Abnormally rising cache misses
 
-Nguyên nhân có thể là client yêu cầu version mới liên tục, cache TTL/metadata policy không phù hợp, upstream content thay đổi, node vừa restart/replace, workload chuyển group/repository mới, cache store/eviction/cleanup, request path không nhất quán hoặc consumer bypass Nexus.
+Causes may include clients continuously requesting new versions, misconfigured cache TTL/metadata policies, changing upstream content, recent node restarts/replacements, workloads shifting to new groups/repositories, cache eviction/cleanup, inconsistent request paths, or consumers bypassing Nexus.
 
-Đối chiếu top request path, remote host, version churn và inbound/outbound metrics.
+Inspect top request paths, remote hosts, version churn, and inbound/outbound metrics.
 
-### 10.3. Cache ratio tốt không đồng nghĩa upstream hoàn toàn ổn
+### 10.3. Good cache ratio does not mean upstream is completely fine
 
-Nếu phần lớn request được cache, upstream có thể lỗi nhưng consumer vẫn tải artifact đã có. Khi artifact mới cần upstream, request vẫn fail. Vì vậy vẫn monitor upstream health ngay cả khi hit ratio cao.
+If most requests hit cache, upstream may be broken while consumers still download existing artifacts. When a new artifact requires upstream, requests will fail. Therefore, keep monitoring upstream health even when hit ratios are high.
 
-### 10.4. Cache ratio thấp không luôn là sự cố
+### 10.4. Low cache ratio is not always an incident
 
-Workload có nhiều build ephemeral, snapshot/version mới hoặc image tag mới có thể tự nhiên có nhiều cache miss. Đánh giá theo format, tính ổn định version, tỷ lệ artifact tái sử dụng, TTL, kích thước asset, số lần revalidation và số node chia sẻ cache.
+Workloads with many ephemeral builds, snapshots/new versions, or new image tags naturally incur more cache misses. Evaluate by format, version stability, artifact reuse rate, TTL, asset size, revalidation frequency, and number of nodes sharing cache.
 
-## 11. Status API và giới hạn của health signal
+## 11. Status API and Health Signal Limits
 
-### 11.1. Ba endpoint Status
+### 11.1. Three Status endpoints
 
-REST API Reference cung cấp:
+The REST API Reference provides:
 
 ~~~http
 GET /service/rest/v1/status
@@ -490,202 +490,202 @@ GET /service/rest/v1/status/writable
 GET /service/rest/v1/status/check
 ~~~
 
-Ý nghĩa:
-- /status: kiểm tra server có thể đáp ứng read request.
-- /status/writable: kiểm tra server có thể đáp ứng read và write request, tức không ở chế độ read-only.
-- /status/check: trả kết quả các system status checks.
+Meaning:
+- `/status`: checks whether the server can handle read requests.
+- `/status/writable`: checks whether the server can handle read and write requests, i.e., is not in read-only mode.
+- `/status/check`: returns results of system status checks.
 
-Nguồn: [Status API](https://help.sonatype.com/en/status-api.html), [API Reference](https://help.sonatype.com/en/api-reference.html).
+Sources: [Status API](https://help.sonatype.com/en/status-api.html), [API Reference](https://help.sonatype.com/en/api-reference.html).
 
-### 11.2. Không phải hardware/database health check
+### 11.2. Not a hardware/database health check
 
-Sonatype nêu rõ Status endpoints chỉ relay trạng thái nội bộ của Nexus. Chúng không xác thực hardware, external database connection/reachability hoặc disk access.
+Sonatype explicitly states that Status endpoints only relay Nexus's internal status. They do not validate hardware, external database connectivity/reachability, or disk access.
 
-Vì vậy:
-- /status 200 không chứng minh disk còn đủ dung lượng.
-- /status 200 không chứng minh external database khỏe nếu deployment dùng external DB.
-- /status/writable 200 không chứng minh remote upstream khỏe.
-- /status/check cần đọc từng registered check, không chỉ status code tổng quát.
+Therefore:
+- `/status` 200 does not prove the disk has enough free space.
+- `/status` 200 does not prove an external database is healthy if the deployment uses an external DB.
+- `/status/writable` 200 does not prove remote upstreams are healthy.
+- `/status/check` requires inspecting each registered check, not just the overall HTTP status code.
 
-Dùng monitoring riêng cho filesystem, JVM host, external database, object storage và network.
+Use separate monitoring for filesystems, JVM hosts, external databases, object storage, and networks.
 
-### 11.3. Status check theo node trong HA
+### 11.3. Node-level status checks in HA
 
-API hiện hành có cluster/node health check endpoint beta. Trong HA, kiểm tra từng node và tổng cluster theo tài liệu version. Một node có thể có lỗi local trong khi request qua load balancer vẫn thành công nhờ node khác.
+Current APIs include beta cluster/node health check endpoints. In HA, inspect each node and the overall cluster per version documentation. One node may have local errors while requests through the load balancer still succeed via other nodes.
 
-Không gom tất cả thành một uptime boolean.
+Do not collapse everything into a single uptime boolean.
 
-## 12. Usage Metrics không phải cache hit ratio
+## 12. Usage Metrics Are Not Cache Hit Ratio
 
 ### 12.1. Usage Center
 
-Usage Metrics trong Usage Center cung cấp thông tin về quy mô/usage của deployment. Theo tài liệu Sonatype:
-- Nhiều usage metrics cập nhật trong vòng một giờ sau thay đổi.
-- Monthly requests cập nhật một lần mỗi ngày.
-- HA support có từ Nexus Repository 3.80.0.
+Usage Metrics in Usage Center provide information about deployment scale/usage. According to Sonatype documentation:
+- Many usage metrics update within an hour of a change.
+- Monthly requests update once per day.
+- HA support was added in Nexus Repository 3.80.0.
 
-Request dùng trong usage analytics là HTTP request tới repository endpoints; một component download có thể tạo nhiều request.
+Requests counted in usage analytics are HTTP requests to repository endpoints; a single component download can generate multiple requests.
 
-Nguồn: [Usage Metrics](https://help.sonatype.com/en/usage-metrics.html), [Usage Center](https://help.sonatype.com/en/usage-center.html).
+Sources: [Usage Metrics](https://help.sonatype.com/en/usage-metrics.html), [Usage Center](https://help.sonatype.com/en/usage-center.html).
 
-### 12.2. Không dùng Usage Center thay Prometheus
+### 12.2. Do not use Usage Center in place of Prometheus
 
-Usage Metrics hỗ trợ hiểu scale/quota/usage. Nó không phải cache hit ratio realtime. Để điều tra proxy:
-- Dùng Prometheus/metrics data.
-- Ghép với request log và nexus.log.
-- Dùng repository status/health-check.
-- Dùng Usage Center cho request/component usage theo chu kỳ cập nhật của nó.
+Usage Metrics helps track scale/quotas/usage. It is not a real-time cache hit ratio. To investigate proxies:
+- Use Prometheus/metrics data.
+- Correlate with request logs and `nexus.log`.
+- Use repository status/health-checks.
+- Use Usage Center for request/component usage on its update cadence.
 
-## 13. Dashboard thực hành: Prometheus và Grafana
+## 13. Practical Dashboard: Prometheus and Grafana
 
-### 13.1. Xác minh version và endpoint
+### 13.1. Verify version and endpoint
 
-1. Ghi Nexus version.
-2. Nếu từ 3.81.0, dùng /service/rest/metrics/prometheus.
-3. Nếu cũ hơn, dùng /service/metrics/prometheus.
-4. Kiểm tra nx-metrics-all.
-5. Thử scrape từ Prometheus host.
-6. Kiểm tra TLS và HTTP status.
+1. Record the Nexus version.
+2. If 3.81.0+, use `/service/rest/metrics/prometheus`.
+3. If older, use `/service/metrics/prometheus`.
+4. Verify `nx-metrics-all`.
+5. Test scraping from the Prometheus host.
+6. Verify TLS and HTTP status.
 
-### 13.2. Đưa metrics vào Prometheus
+### 13.2. Ingest metrics into Prometheus
 
-Dùng job name/labels tách instance, môi trường và node. Không dùng cùng target label cho hai instance khác nhau. Thiết lập scrape timeout nhỏ hơn interval và kiểm tra scrape health.
+Use job names/labels to separate instances, environments, and nodes. Do not use the same target label for two different instances. Set scrape timeout shorter than interval and monitor scrape health.
 
-### 13.3. Khám phá metric thực tế
+### 13.3. Discover actual metrics
 
-Lấy danh sách metric names từ endpoint. Tìm nhóm repository/proxy requests, inbound/outbound request counters, HTTP server status/latency, JVM/memory/thread, blob store/storage và database/cache nếu có metric hỗ trợ.
+List metric names from the endpoint. Locate repository/proxy request groups, inbound/outbound request counters, HTTP server status/latency, JVM/memory/threads, blob store/storage, and database/cache metrics if supported.
 
-Metric names thay đổi; không copy PromQL từ version khác mà không xác minh metric type, labels và reset behavior.
+Metric names change; do not copy PromQL from another version without verifying metric types, labels, and reset behavior.
 
-### 13.4. Thêm log
+### 13.4. Add logs
 
-Thu thập nexus.log và request.log vào central log platform:
-- Parse timestamp/timezone.
-- Gắn instance/node.
-- Trích status, duration, bytes, user-agent, client IP theo policy.
-- Mask dữ liệu nhạy cảm.
-- Retain log theo security/operational policy.
+Collect `nexus.log` and `request.log` into a central logging platform:
+- Parse timestamps/timezones.
+- Tag instance/node.
+- Extract status, duration, bytes, user-agent, and client IP per policy.
+- Mask sensitive data.
+- Retain logs per security/operational policy.
 
-Trong HA, thu log mọi node.
+In HA, collect logs from every node.
 
-### 13.5. Tạo dashboard
+### 13.5. Build the dashboard
 
-Tối thiểu có:
-1. Proxy state theo repository.
+Include at minimum:
+1. Proxy state by repository.
 2. Upstream error count/rate.
 3. Inbound/outbound requests.
 4. Cache hit/miss trend.
-5. p50/p95/p99 response time.
+5. p50/p95/p99 response times.
 6. Bytes in/out.
 7. HTTP status distribution.
-8. JVM/memory/thread.
+8. JVM/memory/threads.
 9. Blob store usage/quota.
 10. Node health.
 
-### 13.6. Tạo alert và chạy game day
+### 13.6. Configure alerts and run a game day
 
-Dùng một proxy lab:
-- Thử remote không reachable trong môi trường kiểm soát.
-- Quan sát status chuyển đổi.
-- Kiểm tra error logs/metrics.
-- Thử phục hồi upstream.
-- Xác minh bước unblock/recovery.
-- Đảm bảo alert có owner/runbook.
-- Không tạo outage trên upstream production.
+Use a lab proxy:
+- Make the remote unreachable in a controlled environment.
+- Observe state transitions.
+- Inspect error logs/metrics.
+- Restore upstream.
+- Verify unblock/recovery steps.
+- Ensure alerts have owners/runbooks.
+- Never induce outages on production upstreams.
 
-## 14. Troubleshooting theo triệu chứng
+## 14. Symptom-Based Troubleshooting
 
-| Triệu chứng | Khả năng | Cách kiểm tra |
+| Symptom | Possibility | How to check |
 | --- | --- | --- |
-| Proxy Remote Auto Blocked and Unavailable | Remote unreachable và auto-block bật | State, nexus.log, DNS/TLS/network |
-| Proxy Remote Unavailable | Remote lỗi nhưng không auto-block | Request failure, remote status, settings |
-| Proxy Manually Blocked | Operator/change đặt block | Change record, owner, repository configuration |
-| Build chậm nhưng request thành công | Upstream latency hoặc cache miss cao | p95/p99, outbound, bytes, log |
-| Cache hit ratio giảm sau scale-out | Node mới cold cache | Node age, per-node request, warm-up |
-| Cache hit ratio thấp liên tục | Workload churn, TTL, bypass Nexus | Paths, client config, remote requests |
-| Prometheus target 404 | Endpoint trước/sau 3.81 sai | Nexus version và metrics_path |
-| Prometheus target 401/403 | Credential/privilege thiếu | nx-metrics-all, secret, auth realm |
-| Metrics data 403 | Thiếu nexus:metrics:read | Role/permission |
-| /status 200 nhưng user không tải được | Status chỉ xác minh read response tổng quát | Repository state, RBAC, upstream |
-| /status/writable fail | Read-only mode hoặc write path issue | Status check và application log |
-| Disk đầy nhưng /status 200 | Status API không phải disk check | OS/filesystem/blobstore monitoring |
-| Một node lỗi, cluster vẫn phục vụ | HA load balancer route sang node khác | Node-level status/logs |
-| Upstream 429 | Rate limit/quota | Response header, remote policy, retry/backoff |
-| Upstream TLS error | CA/hostname/expiry/proxy inspection | TLS chain từ Nexus node |
-| request.log nhiều 403 | Authorization hoặc IP policy | User/role, IP allow list, audit |
-| Group vẫn tải được khi một proxy lỗi | Artifact có ở member khác | Group order và per-member state |
-| RHC báo violation nhưng pull vẫn thành công | RHC là analysis/report, enforcement khác | Firewall capability/quarantine policy |
+| Proxy Remote Auto Blocked and Unavailable | Remote unreachable and auto-block enabled | State, `nexus.log`, DNS/TLS/network |
+| Proxy Remote Unavailable | Remote failing but auto-block disabled | Request failures, remote status, settings |
+| Proxy Manually Blocked | Operator/change placed a block | Change record, owner, repository configuration |
+| Slow builds yet requests succeed | Upstream latency or high cache misses | p95/p99, outbound, bytes, logs |
+| Cache hit ratio drops after scale-out | New node cold cache | Node age, per-node requests, warm-up |
+| Cache hit ratio persistently low | Workload churn, TTL, bypassing Nexus | Paths, client config, remote requests |
+| Prometheus target 404 | Wrong pre/post-3.81 endpoint | Nexus version and `metrics_path` |
+| Prometheus target 401/403 | Missing credentials/privileges | `nx-metrics-all`, secrets, auth realm |
+| Metrics data 403 | Missing `nexus:metrics:read` | Role/permissions |
+| `/status` 200 yet users cannot download | Status only verifies general read response | Repository state, RBAC, upstream |
+| `/status/writable` fails | Read-only mode or write path issue | Status checks and application logs |
+| Disk full while `/status` 200 | Status API is not a disk check | OS/filesystem/blob store monitoring |
+| One node fails, cluster still serves | HA load balancer routes to other nodes | Node-level status/logs |
+| Upstream 429 | Rate limit/quota | Response headers, remote policy, retry/backoff |
+| Upstream TLS error | CA/hostname/expiry/proxy inspection | TLS chain from Nexus node |
+| Many 403s in `request.log` | Authorization or IP policy | User/role, IP allowlist, audit |
+| Group still downloads when one proxy fails | Artifact exists in another member | Group order and per-member state |
+| RHC reports violation while pull succeeds | RHC is analysis/reporting, enforcement is separate | Firewall capability/quarantine policy |
 
-### 14.1. Runbook on-call
+### 14.1. On-call runbook
 
-1. Xác định consumer, repository URL, format và timestamp.
-2. Xác định request đi qua group hay proxy trực tiếp.
-3. Kiểm tra trạng thái từng proxy member.
-4. Xác định manual block, auto-block hay remote unavailable.
-5. Kiểm tra Prometheus target và metric freshness.
-6. Đối chiếu request.log với nexus.log.
-7. Kiểm tra DNS/TCP/TLS/HTTP tới upstream từ Nexus node.
-8. Đánh giá cache hit/miss và node warm-up.
-9. Nếu cần unblock, xác minh upstream hồi phục và change authorization.
-10. Kiểm tra request test sau phục hồi.
-11. Cập nhật dashboard/alert khi phát hiện thiếu tín hiệu.
-12. Ghi incident timeline, impact, root cause và action.
+1. Identify consumer, repository URL, format, and timestamp.
+2. Determine if the request went through a group or direct proxy.
+3. Check the state of each proxy member.
+4. Determine manual block, auto-block, or remote unavailable.
+5. Check Prometheus target and metric freshness.
+6. Correlate `request.log` with `nexus.log`.
+7. Test DNS/TCP/TLS/HTTP to upstream from the Nexus node.
+8. Evaluate cache hits/misses and node warm-up.
+9. If unblocking is needed, verify upstream recovery and change authorization.
+10. Run a test request after recovery.
+11. Update dashboards/alerts if missing signals are found.
+12. Record incident timeline, impact, root cause, and actions.
 
-### 14.2. Khi nào escalate?
+### 14.2. When to escalate?
 
-Escalate upstream provider khi lỗi được xác nhận ngoài Nexus (429/5xx/maintenance/TLS rollout phía họ). Escalate network/platform khi DNS, egress, load balancer, disk, DB hoặc object storage bất thường. Escalate Nexus support khi log/API chỉ ra lỗi nội bộ, trạng thái không nhất quán hoặc metric/task bất thường sau khi đã thu thập support data.
+Escalate to the upstream provider when errors are confirmed outside Nexus (429/5xx/maintenance/TLS rollout on their side). Escalate to network/platform when DNS, egress, load balancers, disks, DB, or object storage are abnormal. Escalate to Nexus support when logs/APIs show internal errors, inconsistent states, or abnormal metrics/tasks after collecting support data.
 
-## 15. Bài thực hành: đo trạng thái proxy và cache
+## 15. Hands-On Exercise: Measuring Proxy State and Cache
 
-### 15.1. Bối cảnh lab
+### 15.1. Lab context
 
-Nexus lab có một Maven proxy tới upstream public, một npm proxy, một group chứa proxy, Prometheus và Grafana. Có central log hoặc khả năng tải nexus.log/request.log.
+The Nexus lab has a Maven proxy to a public upstream, an npm proxy, a group containing proxies, Prometheus, and Grafana. Central logging or access to `nexus.log`/`request.log` is available.
 
-Tạo identity riêng có nx-metrics-all; không dùng admin credential của operator cho Prometheus.
+Create a dedicated identity with `nx-metrics-all`; do not use an operator's admin credentials for Prometheus.
 
-### 15.2. Phần A — Metrics endpoint
+### 15.2. Part A — Metrics endpoint
 
-1. Ghi Nexus version.
-2. Chọn endpoint đúng theo version.
-3. Kiểm tra quyền nx-metrics-all.
-4. Thử scrape từ Prometheus host.
-5. Xác nhận Prometheus target UP.
-6. Lưu sample metric names và labels.
+1. Record the Nexus version.
+2. Select the version-appropriate endpoint.
+3. Verify the `nx-metrics-all` privilege.
+4. Test scraping from the Prometheus host.
+5. Confirm the Prometheus target is UP.
+6. Save sample metric names and labels.
 
-### 15.3. Phần B — Proxy states
+### 15.3. Part B — Proxy states
 
-1. Ghi remote URL và auto-block settings.
-2. Kiểm tra initial status/health-check.
-3. Dùng request tới artifact đã biết.
-4. Đối chiếu request.log và nexus.log.
-5. Trong lab, thử manual block nếu được phép và xác nhận state/log.
-6. Nếu có môi trường mô phỏng upstream unavailable, quan sát auto-block behavior.
-7. Khôi phục và xác nhận remote available.
+1. Record the remote URL and auto-block settings.
+2. Check initial status/health-check.
+3. Request a known artifact.
+4. Correlate `request.log` and `nexus.log`.
+5. In the lab, test manual blocking if permitted and confirm state/logs.
+6. If an environment to simulate an unavailable upstream exists, observe auto-block behavior.
+7. Restore and confirm remote available.
 
-Không chủ ý làm hỏng DNS/TLS của Nexus production.
+Never intentionally break production Nexus DNS/TLS.
 
-### 15.4. Phần C — Cache hit/miss
+### 15.4. Part C — Cache hits/misses
 
-1. Chọn artifact test chưa cache.
-2. Gửi request đầu qua proxy.
-3. Gửi request lặp lại cùng path.
-4. Thu metrics inbound/outbound trước/sau.
-5. So request.log, bytes và latency.
-6. Tính hit/miss theo định nghĩa và cửa sổ đo đã công bố.
-7. Lặp với nhiều artifact và workload khác nhau.
-8. Ghi rõ đây là request ratio hay byte ratio.
+1. Pick an uncached test artifact.
+2. Send the first request through the proxy.
+3. Repeat the request to the same path.
+4. Capture inbound/outbound metrics before and after.
+5. Compare `request.log`, bytes, and latency.
+6. Compute hit/miss using your published definition and measurement window.
+7. Repeat across multiple artifacts and workloads.
+8. Explicitly state whether this is a request ratio or byte ratio.
 
-### 15.5. Phần D — Alert test
+### 15.5. Part D — Alert test
 
-Tạo alert lab cho proxy auto-blocked, upstream error rate tăng, cache hit ratio giảm dưới baseline trong cửa sổ tối thiểu và Prometheus scrape target down.
+Create lab alerts for auto-blocked proxy, rising upstream error rate, cache hit ratio dropping below baseline over a minimum window, and Prometheus scrape target down.
 
-Kiểm tra thông báo có instance/repository/node, owner, timestamp và runbook.
+Verify notifications contain instance/repository/node, owner, timestamp, and runbook.
 
-### 15.6. Phần E — Dashboard và kết luận
+### 15.6. Part E — Dashboard and conclusions
 
-Dashboard tối thiểu phải cho biết proxy nào blocked/unavailable, upstream error tăng ở đâu, cache hit/miss trend, request/bytes/latency, node nào có vấn đề và metrics có mới hay scrape stale.
+At a minimum, the dashboard must show which proxy is blocked/unavailable, where upstream errors are rising, cache hit/miss trends, requests/bytes/latency, which node has issues, and whether metrics are fresh or scrapes are stale.
 
-### 15.7. Phiếu bằng chứng
+### 15.7. Evidence Sheet
 
 ~~~text
 Nexus version/edition/deployment:
@@ -715,41 +715,41 @@ Known gaps:
 Reviewer/owner:
 ~~~
 
-### 15.8. Checklist nghiệm thu
+### 15.8. Acceptance Checklist
 
-| Hạng mục | Bằng chứng đạt |
+| Item | Passing evidence |
 | --- | --- |
-| Proxy state | Phân biệt manual block, auto-block, remote unavailable |
-| Upstream health | Có health-check/test và network evidence |
-| Metrics endpoint | Chọn đúng theo Nexus version |
-| Metrics privilege | Không dùng admin credential |
-| Prometheus | Target UP và samples mới |
-| Logs | Có request.log và nexus.log được đối chiếu |
-| Cache ratio | Có định nghĩa, cửa sổ và sample minimum |
-| Bytes/latency | Theo dõi song song request ratio |
-| Group behavior | Biết member lỗi có thể bị member khác che |
-| Alert | Có owner, runbook và recovery condition |
-| Status API | Hiểu giới hạn với disk/database/upstream |
-| HA | Theo dõi riêng node |
-| Recovery | Unblock sau khi upstream được xác minh |
-| Audit | Có timeline, log reference và incident evidence |
+| Proxy state | Distinguish manual block, auto-block, remote unavailable |
+| Upstream health | Health-check/test and network evidence collected |
+| Metrics endpoint | Selected correctly per Nexus version |
+| Metrics privilege | No admin credentials used |
+| Prometheus | Target UP with fresh samples |
+| Logs | `request.log` and `nexus.log` correlated |
+| Cache ratio | Defined with window and minimum sample size |
+| Bytes/latency | Monitored alongside request ratio |
+| Group behavior | Aware failing member can be masked by another member |
+| Alerts | Have owners, runbooks, and recovery conditions |
+| Status API | Understand limitations with disk/database/upstream |
+| HA | Monitored per node |
+| Recovery | Unblocked after upstream verification |
+| Audit | Timeline, log references, and incident evidence recorded |
 
-## 16. Câu hỏi tự đánh giá
+## 16. Self-Assessment Questions
 
-1. Proxy repository khác hosted repository ở vai trò nào?
-2. Remote Auto Blocked and Unavailable có ý nghĩa gì?
-3. Manual block và auto-block khác nhau thế nào?
-4. Vì sao group request thành công không chứng minh mọi proxy member khỏe?
-5. Prometheus endpoint đổi đường dẫn từ Nexus version nào?
-6. Prometheus endpoint cần privilege nào?
-7. Metrics data endpoint cần privilege nào và đổi đường dẫn khi nào?
-8. Vì sao /status 200 không chứng minh external database hoặc disk khỏe?
-9. request.log và nexus.log hỗ trợ điều tra khác nhau ra sao?
-10. Có thể tính cache hit/miss từ inbound/outbound metrics như thế nào?
-11. Vì sao request hit ratio không đồng nghĩa byte hit ratio?
-12. Vì sao cache miss cao sau khi thêm proxy node có thể là bình thường?
-13. Cần kiểm tra điều gì trước khi bỏ auto-block?
-14. Usage Center có thay thế Prometheus cache metrics được không?
-15. Làm sao chứng minh sau khi upstream phục hồi consumer tải lại được artifact?
+1. How does a proxy repository's role differ from a hosted repository?
+2. What does `Remote Auto Blocked and Unavailable` mean?
+3. How do manual block and auto-block differ?
+4. Why does a successful group request not prove every proxy member is healthy?
+5. In which Nexus version did the Prometheus endpoint path change?
+6. Which privilege does the Prometheus endpoint require?
+7. Which privilege does the metrics data endpoint require and when did its path change?
+8. Why does `/status` 200 not prove an external database or disk is healthy?
+9. How do `request.log` and `nexus.log` assist investigations differently?
+10. How can cache hits/misses be calculated from inbound/outbound metrics?
+11. Why does request hit ratio not equal byte hit ratio?
+12. Why can high cache misses after adding a proxy node be normal?
+13. What must be verified before clearing an auto-block?
+14. Can Usage Center replace Prometheus cache metrics?
+15. How do you verify consumers can download artifacts again after upstream recovery?
 
-**Tiêu chí hoàn thành:** người học phân biệt được các trạng thái proxy, xác định được nguyên nhân upstream failure, cấu hình đúng metrics endpoint và quyền theo Nexus version, tính cache hit/miss có định nghĩa rõ, xây dựng dashboard/alert từ metrics và logs, đồng thời xử lý sự cố theo runbook mà không đánh đồng Nexus status với sức khỏe hạ tầng bên ngoài.
+**Completion criteria:** learners can distinguish proxy states, identify upstream failure causes, configure the right metrics endpoints and privileges for their Nexus version, calculate cache hit/miss ratios with clear definitions, build dashboards/alerts from metrics and logs, and troubleshoot via runbooks without equating Nexus status to external infrastructure health.

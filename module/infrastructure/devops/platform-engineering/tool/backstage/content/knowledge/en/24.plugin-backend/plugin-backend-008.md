@@ -1,56 +1,56 @@
-# Gọi plugin khác bằng giao thức API và thông tin xác thực phù hợp
+# Calling Other Plugins Using API Protocols and Appropriate Authentication
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Backend plugin trong Backstage được thiết kế như các dịch vụ độc lập. Mỗi plugin công bố một API, còn plugin khác gọi API đó qua network. Ngay cả khi nhiều plugin được cài trong cùng một backend process, chúng vẫn không nên gọi trực tiếp hàm nội bộ, import router hoặc truy cập database của nhau. Cách giao tiếp qua API giữ ranh giới trách nhiệm, cho phép triển khai plugin trên các backend node khác nhau và thay đổi topology mà không phải sửa logic nghiệp vụ của caller.
+Backend plugins in Backstage are designed as independent services. Each plugin exposes an API, and other plugins call that API over the network. Even when multiple plugins are installed inside the same backend process, they must never invoke each other's internal functions directly, import each other's routers, or access each other's databases. Communicating via APIs preserves responsibility boundaries, enables deploying plugins across separate backend nodes, and allows changing topology without modifying caller business logic.
 
-Để gọi một backend plugin khác đúng cách, caller cần hai thông tin: địa chỉ của plugin đích và credentials mà plugin đích chấp nhận. Backstage cung cấp `DiscoveryService` để tìm base URL và `AuthService` để tạo service-to-service token. Khi xử lý một HTTP request đến, `HttpAuthService` lấy credentials đã được xác thực để caller có thể gọi tiếp thay mặt người dùng hoặc service ban đầu.
+To call another backend plugin properly, a caller needs two pieces of information: the target plugin's address and credentials accepted by the target plugin. Backstage provides `DiscoveryService` to resolve base URLs and `AuthService` to issue service-to-service tokens. When handling an incoming HTTP request, `HttpAuthService` extracts verified credentials so the caller can make downstream calls on behalf of the original user or service.
 
-Bài học thuộc chương **Plugin backend** của module **DEVOPS_BACKSTAGE**. Module xây dựng cổng thông tin lập trình viên với Software Catalog, metadata sở hữu, Software Templates và TechDocs; backend plugin kết nối các hệ thống DevOps để tổng hợp dữ liệu và cung cấp API cho frontend. Sau bài này, bạn có thể:
+This lesson belongs to the **Plugin backend** chapter of the **DEVOPS_BACKSTAGE** module. The module builds a developer portal combining Software Catalog, ownership metadata, Software Templates, and TechDocs; backend plugins integrate DevOps systems to aggregate data and serve APIs to the frontend. After this lesson, you will be able to:
 
-- Giải thích vì sao backend plugin giao tiếp qua network API thay vì gọi code trực tiếp.
-- Phân biệt internal base URL và external base URL của plugin.
-- Dùng `DiscoveryService` để tìm địa chỉ plugin đích.
-- Dùng `HttpAuthService` để lấy credentials từ request hiện tại.
-- Dùng `AuthService` để tạo token hướng tới đúng `targetPluginId`.
-- Chọn giữa gọi thay mặt người dùng và gọi bằng service credentials của plugin.
-- Gửi token qua HTTP Authorization header và xử lý response.
-- Thiết kế endpoint nhận request từ plugin khác bằng `httpAuth.credentials`.
-- Phân biệt authentication với authorization.
-- Gọi Catalog API hoặc API của plugin nội bộ bằng REST/JSON.
-- Phân biệt plugin-to-plugin auth với xác thực API của hệ thống bên thứ ba và external callers.
-- Xử lý timeout, lỗi upstream, retry, pagination, logging và kiểm thử.
+- Explain why backend plugins communicate over network APIs rather than direct code calls.
+- Distinguish a plugin's internal base URL from its external base URL.
+- Use `DiscoveryService` to locate the target plugin's address.
+- Use `HttpAuthService` to extract credentials from the incoming request.
+- Use `AuthService` to mint a token targeting the right `targetPluginId`.
+- Choose between calling on behalf of a user and calling with the plugin's own service credentials.
+- Send tokens in the HTTP Authorization header and process responses.
+- Design endpoints that accept requests from other plugins using `httpAuth.credentials`.
+- Distinguish authentication from authorization.
+- Call the Catalog API or internal plugin APIs using REST/JSON.
+- Distinguish plugin-to-plugin auth from third-party API authentication and external callers.
+- Handle timeouts, upstream errors, retries, pagination, logging, and testing.
 
-## 2. Mô hình giao tiếp giữa backend plugin
+## 2. Communication Model Between Backend Plugins
 
-### 2.1. Plugin là dịch vụ độc lập
+### 2.1. Plugins Are Independent Services
 
-Mỗi backend plugin có plugin ID, API và phần dữ liệu/logic riêng. Backstage xem plugin như một ranh giới dịch vụ; các plugin chỉ giao tiếp với nhau qua network calls. Một dự án mặc định có thể chạy nhiều plugin trong cùng một backend, nhưng vẫn giữ mô hình giao tiếp giống như khi tách chúng thành nhiều backend.
+Each backend plugin has its own plugin ID, API, and data/logic. Backstage treats each plugin as a service boundary; plugins communicate only via network calls. A default project may run many plugins in a single backend, yet retains the same communication model as when splitting them into separate backends.
 
-Điều này tạo ra một số lợi ích:
+This provides several advantages:
 
-- **Cô lập**: plugin không phụ thuộc vào implementation nội bộ hoặc database schema của plugin khác.
-- **Triển khai linh hoạt**: có thể đặt plugin ở backend node hoặc service khác nhau.
-- **Hợp đồng rõ ràng**: API request/response có thể được versioning, kiểm thử và tài liệu hóa.
-- **Quyền truy cập có kiểm soát**: plugin nhận biết caller và quyết định cho phép thao tác nào.
-- **Khả năng thay thế**: implementation có thể thay đổi miễn API contract được giữ tương thích.
+- **Isolation**: plugins do not depend on another plugin's internal implementation or database schema.
+- **Deployment flexibility**: plugins can be placed on separate backend nodes or services.
+- **Clear contracts**: API requests and responses can be versioned, tested, and documented.
+- **Controlled access**: plugins identify callers and decide which operations are permitted.
+- **Replaceability**: internal implementations can evolve as long as the API contract stays compatible.
 
-Không import router, service implementation hoặc repository nội bộ của plugin khác để gọi trực tiếp. Nếu cần chia sẻ kiểu dữ liệu hoặc client API, hãy dùng một node library package được thiết kế như client cho API của plugin đích.
+Do not import another plugin's router, service implementation, or internal repository to call directly. If you need to share types or API clients, use a node library package designed as a client for the target plugin's API.
 
-### 2.2. Các thành phần của một lời gọi
+### 2.2. Components of a Cross-Plugin Call
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| Caller plugin | Plugin khởi tạo request |
-| Target plugin | Plugin nhận request, ví dụ `catalog` |
-| API contract | HTTP method, path, query, body và response schema |
-| Discovery service | Tìm internal base URL của target plugin |
-| HTTP auth service | Lấy credentials đã xác thực từ request đến |
-| Auth service | Cấp plugin request token có audience là target plugin |
-| HTTP client | Gửi request, thường dùng `fetch` |
-| Permission policy | Quyết định caller được thực hiện thao tác nào |
+| Caller plugin | Plugin initiating the request |
+| Target plugin | Plugin receiving the request, e.g. `catalog` |
+| API contract | HTTP method, path, query, body, and response schema |
+| Discovery service | Resolves the target plugin's internal base URL |
+| HTTP auth service | Extracts verified credentials from incoming requests |
+| Auth service | Issues a plugin request token whose audience is the target plugin |
+| HTTP client | Sends the request, commonly using `fetch` |
+| Permission policy | Decides which operations the caller is permitted to perform |
 
-Luồng cơ bản:
+Basic flow:
 
 ```mermaid
 sequenceDiagram
@@ -59,35 +59,35 @@ sequenceDiagram
     participant D as DiscoveryService
     participant H as AuthService
     participant B as Target plugin
-    U->>A: Request hoặc job
-    A->>H: Lấy credentials / tạo token
-    H-->>A: Token cho target plugin
+    U->>A: Request or job
+    A->>H: Obtain credentials / mint token
+    H-->>A: Token for target plugin
     A->>D: getBaseUrl(targetPluginId)
     D-->>A: Internal base URL
     A->>B: HTTP request + Bearer token
-    B->>B: Verify token và authorize action
+    B->>B: Verify token and authorize action
     B-->>A: JSON response / HTTP error
-    A-->>U: Kết quả đã xử lý
+    A-->>U: Processed result
 ```
 
-Trong một request chain có người dùng, caller nên giữ danh tính ban đầu bằng cách tạo token on-behalf-of. Với background job do plugin tự khởi tạo, caller dùng service credentials của chính nó.
+In a request chain initiated by a user, the caller should preserve the original identity by creating an on-behalf-of token. For background jobs initiated by the plugin itself, the caller uses its own service credentials.
 
-## 3. Tìm địa chỉ plugin đích bằng DiscoveryService
+## 3. Finding Target Plugin Addresses with DiscoveryService
 
-### 3.1. Không hard-code URL
+### 3.1. Do Not Hard-Code URLs
 
-Địa chỉ API của plugin có thể thay đổi giữa local development, staging, production, reverse proxy hoặc khi plugin được tách sang backend riêng. Không nên tự ghép URL theo mẫu `/api/<pluginId>` trong code nghiệp vụ.
+A plugin's API address can vary across local development, staging, production, reverse proxies, or when split into separate backends. Do not manually construct URLs like `/api/<pluginId>` in business logic.
 
-`DiscoveryService` cung cấp hai phương thức:
+`DiscoveryService` provides two methods:
 
-- `getBaseUrl(pluginId)`: trả về internal HTTP base URL dùng cho giao tiếp giữa backend plugin.
-- `getExternalBaseUrl(pluginId)`: trả về external HTTP base URL có thể truy cập từ frontend hoặc hệ thống bên ngoài, ví dụ URL callback/webhook.
+- `getBaseUrl(pluginId)`: returns the internal HTTP base URL for communication between backend plugins.
+- `getExternalBaseUrl(pluginId)`: returns the external HTTP base URL reachable from the frontend or external systems, such as callback/webhook URLs.
 
-Khi backend plugin gọi backend plugin khác, dùng `getBaseUrl`. Địa chỉ này có thể là một URL nội bộ như `http://10.1.2.3/api/catalog`, tùy topology.
+When one backend plugin calls another backend plugin, use `getBaseUrl`. Depending on topology, this may resolve to an internal URL such as `http://10.1.2.3/api/catalog`.
 
-### 3.2. Khai báo dependency
+### 3.2. Declaring the Dependency
 
-Trong New Backend System, plugin khai báo `coreServices.discovery` ở `registerInit`:
+In the New Backend System, a plugin declares `coreServices.discovery` in `registerInit`:
 
 ```ts
 import {
@@ -104,18 +104,18 @@ export default createBackendPlugin({
       },
       async init({ discovery }) {
         const catalogUrl = await discovery.getBaseUrl('catalog');
-        // Sử dụng catalogUrl khi chuẩn bị request tới Catalog.
+        // Use catalogUrl when preparing requests to Catalog.
       },
     });
   },
 });
 ```
 
-Đây chỉ là ví dụ khai báo service dependency. Khi gọi API thực tế, hãy lấy URL ngay trước mỗi request.
+This only demonstrates declaring the service dependency. When making real API calls, resolve the URL right before each request.
 
-### 3.3. Lấy URL ngay trước khi gọi
+### 3.3. Resolving the URL Immediately Before Each Call
 
-`getBaseUrl` cần được gọi ngay trước mỗi request, thay vì lưu kết quả khi khởi tạo API client. Discovery có thể trả về địa chỉ khác theo từng lần gọi để hỗ trợ các cách routing linh hoạt.
+`getBaseUrl` should be called right before every request rather than stored once when initializing an API client. Discovery may return different addresses across calls to support flexible routing.
 
 ```ts
 const catalogBaseUrl = await discovery.getBaseUrl('catalog');
@@ -125,29 +125,29 @@ const response = await fetch(
 );
 ```
 
-Không cache `catalogBaseUrl` lâu dài trong singleton nếu việc routing có thể thay đổi. Có thể cache dữ liệu nghiệp vụ hoặc kết quả query theo chiến lược riêng, nhưng cần tuân theo chính sách cache và invalidation của ứng dụng.
+Do not cache `catalogBaseUrl` indefinitely in a singleton when routing can change. You may cache business data or query results under a dedicated strategy, following the application's caching and invalidation policies.
 
-### 3.4. Khi nào dùng external base URL?
+### 3.4. When to Use External Base URLs
 
-`getExternalBaseUrl` dành cho URL cần được truy cập từ bên ngoài backend, ví dụ tạo webhook callback URL hoặc link mà hệ thống CI/CD bên ngoài phải gọi. Nó không phải lựa chọn mặc định cho lời gọi giữa hai backend plugin trong cùng hệ thống.
+`getExternalBaseUrl` is for URLs that must be reached from outside the backend, such as generating webhook callback URLs or links that an external CI/CD system calls. It is not the default choice for calls between two backend plugins within the same system.
 
-## 4. Xác thực plugin-to-plugin bằng AuthService
+## 4. Plugin-to-Plugin Authentication with AuthService
 
-### 4.1. Plugin request token
+### 4.1. Plugin Request Tokens
 
-`AuthService` tạo token dành cho lời gọi tới một backend plugin cụ thể bằng `getPluginRequestToken`. Token được tạo cho `targetPluginId`, giúp hệ thống xác định plugin nhận request.
+`AuthService` creates tokens intended for calls to a specific backend plugin via `getPluginRequestToken`. Tokens are scoped to `targetPluginId`, allowing the system to verify the intended receiving plugin.
 
-Các credentials được dùng trong lời gọi có thể đại diện cho:
+Credentials used in a call may represent:
 
-- User ban đầu đã gửi request tới caller plugin.
-- Service principal của một plugin.
-- Một service identity khác đã được Backstage xác thực.
+- The original user who sent the request to the caller plugin.
+- A plugin's service principal.
+- Another service identity already authenticated by Backstage.
 
-Backend System mặc định hỗ trợ plugin-to-plugin auth an toàn. Các plugin sử dụng `auth` và `httpAuth` sẽ tạo token tự ký; plugin nhận xác minh token dựa trên public key set của caller. Với cấu hình mặc định, không cần tự tạo một shared API key riêng cho từng plugin.
+The Backend System securely supports plugin-to-plugin auth by default. Plugins using `auth` and `httpAuth` issue self-signed tokens; the receiving plugin verifies tokens using the caller's public key set. Under default configuration, you do not need to create separate shared API keys per plugin.
 
-### 4.2. Gọi thay mặt người dùng
+### 4.2. Calling on Behalf of a User
 
-Khi caller xử lý một HTTP request của người dùng và cần gọi plugin khác, lấy credentials từ request bằng `httpAuth.credentials(req)`, sau đó tạo token on-behalf-of:
+When a caller handles a user's HTTP request and needs to call another plugin, extract credentials from the request with `httpAuth.credentials(req)` and issue an on-behalf-of token:
 
 ```ts
 const callerCredentials = await httpAuth.credentials(req);
@@ -158,13 +158,13 @@ const { token } = await auth.getPluginRequestToken({
 });
 ```
 
-Cách này giữ lại principal của request ban đầu trong request chain. Plugin đích có thể phân biệt user hoặc service caller và thực hiện kiểm tra quyền tương ứng.
+This preserves the original request's principal across the request chain. The target plugin can distinguish user vs. service callers and enforce corresponding permission checks.
 
-Ưu tiên mô hình này khi có incoming request chứa credentials. Không tự tạo service token của caller nếu thao tác thực tế cần phản ánh danh tính người dùng.
+Prefer this pattern whenever an incoming request carries credentials. Never mint the caller's own service token if the operation must reflect the user's identity.
 
-### 4.3. Gọi bằng service credentials của plugin
+### 4.3. Calling with the Plugin's Own Service Credentials
 
-Một background task hoặc scheduled job không có incoming user request có thể gọi bằng service identity của chính plugin:
+A background task or scheduled job with no incoming user request can call using the plugin's own service identity:
 
 ```ts
 const { token } = await auth.getPluginRequestToken({
@@ -173,19 +173,19 @@ const { token } = await auth.getPluginRequestToken({
 });
 ```
 
-Target plugin sẽ nhận biết caller là service principal. Quyền của service phải được thiết kế theo mục tiêu của tác vụ và policy ở plugin nhận.
+The target plugin sees the caller as a service principal. Service permissions must be designed around the job's purpose and the receiving plugin's policy.
 
-Không dùng service credentials để né quyền người dùng. Nếu thao tác được thực hiện theo yêu cầu của một người dùng, hãy chuyển tiếp credentials của request ban đầu.
+Never use service credentials to bypass user permissions. If an operation is performed at a user's request, forward the incoming request's credentials.
 
-### 4.4. Không lưu hoặc tái sử dụng token
+### 4.4. Do Not Store or Reuse Tokens
 
-Token do `getPluginRequestToken` cấp có thời hạn. Hãy tạo token ngay trước khi thực hiện request và gửi token đó trong request tương ứng. Không lưu token trong database, cache dài hạn, cấu hình hoặc singleton.
+Tokens issued by `getPluginRequestToken` are time-limited. Mint the token immediately before sending the request and attach it to that request. Never persist tokens in a database, long-lived cache, config, or singleton.
 
-Nếu cần gọi nhiều endpoint trong một chuỗi xử lý ngắn, chỉ tái sử dụng token trong phạm vi request flow phù hợp với lifetime của token; với cách triển khai thông thường, tạo token mới ngay trước lời gọi sẽ đơn giản và an toàn hơn.
+If multiple endpoints are called within a single short-lived request flow, only reuse a token within the scope of that flow if appropriate for its lifetime; in standard implementations, minting a fresh token right before each call is simpler and safer.
 
-### 4.5. Truyền token trong Authorization header
+### 4.5. Sending the Token in the Authorization Header
 
-Gửi token nguyên vẹn dưới dạng Bearer token:
+Send the token verbatim as a Bearer token:
 
 ```ts
 const response = await fetch(targetUrl, {
@@ -196,21 +196,21 @@ const response = await fetch(targetUrl, {
 });
 ```
 
-Không đổi token, tự decode rồi ký lại, đưa token vào query string hoặc ghi token vào log. HTTPS/TLS cần được bật trên các đường truyền qua network không tin cậy.
+Do not modify the token, decode and re-sign it yourself, place it in query strings, or log it. HTTPS/TLS must be enabled on traffic traversing untrusted networks.
 
-### 4.6. Ví dụ cũ dùng TokenManager
+### 4.6. Legacy Examples Using TokenManager
 
-Một số plugin hoặc bài hướng dẫn legacy có thể dùng `TokenManager` và `tokenManager.getToken()`. Trong Core Backend Services hiện hành, Token Manager đã được đánh dấu deprecated; luồng mới nên dùng `AuthService` để tạo token và `HttpAuthService` để lấy credentials từ request. Khi nâng cấp plugin cũ, hãy chuyển cả dependency injection và cách chọn principal sang hai service mới, thay vì chỉ đổi tên biến.
+Some legacy plugins or guides use `TokenManager` and `tokenManager.getToken()`. In current Core Backend Services, Token Manager is deprecated; new code should use `AuthService` to mint tokens and `HttpAuthService` to extract request credentials. When upgrading legacy plugins, migrate both dependency injection and principal selection to these two services rather than just renaming variables.
 
-## 5. Tích hợp DiscoveryService, AuthService và HTTP client
+## 5. Combining DiscoveryService, AuthService, and HTTP Clients
 
-### 5.1. Ví dụ đầy đủ: Service Health gọi Catalog
+### 5.1. Complete Example: Service Health Calling Catalog
 
-Giả sử plugin `service-health` cần đọc entity Component từ Catalog để lấy owner, lifecycle và annotation. API Catalog cung cấp endpoint:
+Suppose the `service-health` plugin needs to read a Component entity from Catalog to fetch its owner, lifecycle, and annotations. The Catalog API provides:
 
 `GET /entities/by-name/{kind}/{namespace}/{name}`
 
-Plugin cần khai báo dependency `auth`, `discovery`, `httpAuth` và `httpRouter`. Đoạn dưới minh họa một route đọc entity thay mặt caller ban đầu:
+The plugin must declare dependencies on `auth`, `discovery`, `httpAuth`, and `httpRouter`. The snippet below illustrates a route reading an entity on behalf of the original caller:
 
 ```ts
 import { Router } from 'express';
@@ -276,21 +276,21 @@ export default createBackendPlugin({
 });
 ```
 
-Trong ví dụ:
+In this example:
 
-1. `httpAuth.credentials(req)` lấy credentials đã xác thực của request đến `service-health`.
-2. `auth.getPluginRequestToken` tạo token có `targetPluginId: 'catalog'`.
-3. `discovery.getBaseUrl('catalog')` tìm internal URL của Catalog.
-4. Caller gọi Catalog REST API và gửi Bearer token.
-5. Response được trả về cho client của `service-health`.
+1. `httpAuth.credentials(req)` extracts the verified credentials of the request to `service-health`.
+2. `auth.getPluginRequestToken` issues a token with `targetPluginId: 'catalog'`.
+3. `discovery.getBaseUrl('catalog')` resolves Catalog's internal URL.
+4. The caller invokes the Catalog REST API with the Bearer token.
+5. The response is returned to `service-health`'s client.
 
-Ví dụ tập trung vào luồng giao tiếp. Plugin thực tế cần bổ sung validation input, schema response, logging, timeout, error mapping và permission check phù hợp với nghiệp vụ.
+This example focuses on the communication flow. Real plugins must add input validation, response schemas, logging, timeouts, error mapping, and business permission checks.
 
-### 5.2. Giới hạn dữ liệu cần lấy
+### 5.2. Limiting Retrieved Data
 
-Không tải toàn bộ entity hoặc trường dữ liệu không cần thiết. Catalog API hỗ trợ query, filter, fields và pagination. Ví dụ nếu cần danh sách service production:
+Do not load entire entities or unnecessary fields. The Catalog API supports queries, filters, field selection, and pagination. For example, to retrieve a list of production services:
 
-Đoạn ví dụ dùng service credentials vì phù hợp với scheduled indexing do plugin chủ động chạy. Nếu lời gọi nằm trong request handler của người dùng, thay phần tạo token bằng `httpAuth.credentials(req)` và truyền credentials đó vào `onBehalfOf`.
+The snippet below uses service credentials, suitable for scheduled indexing initiated by the plugin. If the call runs inside a user request handler, replace token generation with `httpAuth.credentials(req)` passed as `onBehalfOf`.
 
 ```ts
 const query = new URLSearchParams({
@@ -317,37 +317,37 @@ const response = await fetch(
 );
 ```
 
-Với dữ liệu lớn, tiếp tục đọc theo cursor trong `pageInfo.nextCursor`. Không tăng limit không giới hạn hoặc tải mọi entity vào memory chỉ để lọc ở caller.
+For large datasets, continue paging using the cursor in `pageInfo.nextCursor`. Never set unbounded limits or load every entity into memory just to filter on the caller side.
 
-### 5.3. Tách API client khỏi route handler
+### 5.3. Separating API Clients from Route Handlers
 
-Khi nhiều route hoặc service cần gọi cùng một target plugin, đóng gói lời gọi thành client riêng. Client có thể nhận các service cần thiết qua dependency injection và cung cấp method nghiệp vụ như `getEntity`, `listComponents` hoặc `getDeployment`.
+When multiple routes or services call the same target plugin, encapsulate the calls in a dedicated client. The client can receive required services via dependency injection and expose domain methods such as `getEntity`, `listComponents`, or `getDeployment`.
 
-Client vẫn cần gọi `discovery.getBaseUrl` ngay trước mỗi request và tạo token phù hợp với credentials của từng request. Không gắn user credentials vào singleton dùng chung giữa nhiều request.
+The client must still call `discovery.getBaseUrl` right before each request and mint tokens matching each request's credentials. Never bind user credentials onto a shared singleton across requests.
 
-Một client tốt nên:
+A well-designed client should:
 
-- Che giấu HTTP path và query construction khỏi route handler.
-- Định nghĩa TypeScript type cho request/response.
-- Kiểm tra status code và parse response có kiểm soát.
-- Hỗ trợ timeout và cancellation.
-- Không log token hoặc payload nhạy cảm.
-- Có unit test với mock `DiscoveryService`, `AuthService` và HTTP response.
+- Hide HTTP paths and query construction from route handlers.
+- Define TypeScript types for requests and responses.
+- Check status codes and parse responses safely.
+- Support timeouts and cancellation.
+- Never log tokens or sensitive payloads.
+- Have unit tests mocking `DiscoveryService`, `AuthService`, and HTTP responses.
 
-## 6. Nhận và xử lý request ở plugin đích
+## 6. Receiving and Handling Requests in the Target Plugin
 
-### 6.1. Backend framework xác thực request
+### 6.1. Backend Framework Authenticates Requests
 
-Trong New Backend System, HTTP router áp dụng default auth policy để request tới backend plugin phải có credentials hợp lệ. Backend framework xác minh token trước khi handler chạy. Plugin không cần tự parse header Bearer hoặc tự decode JWT.
+In the New Backend System, the HTTP router applies a default auth policy so requests to backend plugins must carry valid credentials. The backend framework verifies tokens before handlers run. Plugins do not need to manually parse Bearer headers or decode JWTs.
 
-Khi handler cần biết caller là ai, dùng `httpAuth.credentials(req)`:
+When a handler needs to identify the caller, use `httpAuth.credentials(req)`:
 
 ```ts
 router.get('/details', async (req, res) => {
   const credentials = await httpAuth.credentials(req);
 
   if (auth.isPrincipal(credentials, 'user')) {
-    // credentials đã được thu hẹp thành user principal.
+    // credentials is narrowed to the user principal.
     res.json({
       callerType: 'user',
       userRef: credentials.principal.userEntityRef,
@@ -361,46 +361,46 @@ router.get('/details', async (req, res) => {
 });
 ```
 
-Mặc định `httpAuth.credentials(req)` chấp nhận user và service credentials, không chấp nhận limited-access credentials. Nếu endpoint chỉ phục vụ một loại principal, có thể khai báo `allow` để giới hạn và thu hẹp kiểu TypeScript. Chỉ bật limited access cho những luồng cookie đặc biệt thực sự cần thiết.
+By default, `httpAuth.credentials(req)` accepts user and service credentials and rejects limited-access credentials. If an endpoint serves only one principal type, pass `allow` to restrict access and narrow TypeScript types. Enable limited access only for special cookie flows where genuinely required.
 
-### 6.2. Authentication khác authorization
+### 6.2. Authentication Differs from Authorization
 
-Authentication trả lời câu hỏi “ai đang gọi?”. Authorization trả lời “caller này được phép làm gì với tài nguyên nào?”.
+Authentication answers "who is calling?". Authorization answers "what is this caller permitted to do on which resource?".
 
-Một token hợp lệ không tự động cấp quyền đọc mọi entity, chạy mọi thao tác Scaffolder hoặc thay đổi cấu hình production. Plugin nhận cần kiểm tra:
+A valid token does not automatically grant permission to read all entities, trigger all Scaffolder actions, or modify production config. The receiving plugin must check:
 
-- Principal là user hay service.
-- User có quyền nghiệp vụ tương ứng không.
-- Service caller có nằm trong trust boundary của endpoint không.
-- Permission policy có cho phép hành động không.
-- Entity/resource được yêu cầu có thuộc phạm vi của caller không.
-- External system có quyền riêng cần được kiểm tra không.
+- Whether the principal is a user or a service.
+- Whether the user holds the required business permissions.
+- Whether the service caller sits within the endpoint's trust boundary.
+- Whether the permission policy permits the action.
+- Whether the requested entity/resource belongs to the caller's scope.
+- Whether external systems enforce additional permissions.
 
-Đặc biệt, service credentials không đồng nghĩa với administrator. Cấp quyền cho service principal theo đúng use case và giới hạn thao tác.
+In particular, service credentials do not imply administrator privileges. Grant service principals permissions tailored to their exact use case and restrict their operations.
 
-### 6.3. Giữ nguyên quyền của người dùng
+### 6.3. Preserving User Permissions
 
-Nếu `service-health` nhận request từ user rồi gọi `catalog` on-behalf-of user, Catalog có thể áp dụng policy với principal gốc. Không thay credentials của user bằng service identity của caller trừ khi đây thực sự là một tác vụ service-initiated.
+If `service-health` receives a request from a user and calls `catalog` on-behalf-of that user, Catalog can evaluate its policy against the original principal. Never replace user credentials with the caller's service identity unless the operation is truly service-initiated.
 
-Nếu caller không có incoming user request, service principal là danh tính phù hợp. Khi target plugin cần biết thông tin ownership của user, có thể dùng `UserInfoService` sau khi credentials đã xác định là user principal.
+When a caller has no incoming user request, a service principal is appropriate. When the target plugin needs a user's ownership claims, it can invoke `UserInfoService` once credentials are verified as a user principal.
 
-## 7. Phân biệt lời gọi nội bộ, external caller và hệ thống bên thứ ba
+## 7. Distinguishing Internal Calls, External Callers, and Third-Party Systems
 
-### 7.1. Plugin-to-plugin
+### 7.1. Plugin-to-Plugin
 
-Đây là luồng giữa hai backend plugin của Backstage:
+This is the flow between two Backstage backend plugins:
 
-- Dùng `DiscoveryService.getBaseUrl(targetPluginId)`.
-- Dùng `AuthService.getPluginRequestToken`.
-- Truyền token trong `Authorization: Bearer`.
-- Target plugin xác minh token qua Backend System.
-- Không cần phát một static API key riêng cho từng plugin trong cấu hình thông thường.
+- Use `DiscoveryService.getBaseUrl(targetPluginId)`.
+- Use `AuthService.getPluginRequestToken`.
+- Send the token in `Authorization: Bearer`.
+- The target plugin verifies the token through the Backend System.
+- No custom per-plugin static API keys are needed in standard configurations.
 
-### 7.2. External caller gọi vào Backstage
+### 7.2. External Callers Calling into Backstage
 
-CI/CD webhook, script quản trị hoặc hệ thống bên ngoài không thể dùng internal plugin-to-plugin token flow. Với external caller, Backstage có cơ chế `backend.auth.externalAccess`, ví dụ static token hoặc JWKS token.
+CI/CD webhooks, administrative scripts, or external systems cannot use the internal plugin-to-plugin token flow. For external callers, Backstage provides `backend.auth.externalAccess`, supporting static tokens or JWKS tokens.
 
-Ví dụ static token chỉ cho phép CI/CD gọi plugin `events`:
+Example static token permitting CI/CD to call only the `events` plugin:
 
 ```yaml
 backend:
@@ -414,50 +414,50 @@ backend:
           - plugin: events
 ```
 
-Token phải đủ ngẫu nhiên, được lưu trong secret manager và gửi qua HTTPS. `subject` định danh external caller. Nên khai báo `accessRestrictions`; nếu không giới hạn, một external access entry có thể được phép gọi mọi plugin và chức năng mà policy cho phép. Có thể giới hạn thêm theo permission name hoặc permission attributes khi permission framework được bật.
+Tokens must have high entropy, be stored in a secret manager, and be sent over HTTPS. `subject` identifies the external caller. Always configure `accessRestrictions`; without restrictions, an external access entry may be able to invoke any plugin and action allowed by policy. You can further restrict by permission name or permission attributes when the permission framework is enabled.
 
-JWKS phù hợp khi external caller phát hành JWT và Backstage cần xác minh token bằng public key set. Cần cấu hình đúng issuer, algorithm và audience. Không dùng static token dài hạn cho người dùng cuối nếu hệ thống đã có cơ chế identity phù hợp.
+JWKS is appropriate when the external caller issues JWTs and Backstage must verify tokens against a public key set. Configure the exact issuer, algorithm, and audience. Never use long-lived static tokens for human users when a proper identity mechanism exists.
 
-### 7.3. Backend plugin gọi hệ thống bên thứ ba
+### 7.3. Backend Plugins Calling Third-Party Systems
 
-Khi target là GitHub, GitLab, Jira, Kubernetes hoặc một API bên ngoài, `targetPluginId` không phải tên hệ thống đó. Plugin-to-plugin token chỉ dành cho backend plugin Backstage.
+When the target is GitHub, GitLab, Jira, Kubernetes, or an external API, `targetPluginId` is not that system's name. Plugin-to-plugin tokens are exclusively for Backstage backend plugins.
 
-Đối với external service, dùng cơ chế xác thực mà API đích yêu cầu:
+For external services, use the authentication mechanism required by the target API:
 
-- OAuth access token hoặc provider-specific auth API.
-- Personal access token hoặc application token được lưu ở backend.
-- Workload identity hoặc cloud IAM.
-- Integration configuration của Backstage.
-- Connections framework khi plugin hỗ trợ connection type tương ứng.
+- OAuth access tokens or provider-specific auth APIs.
+- Personal access tokens or application tokens stored on the backend.
+- Workload identity or cloud IAM.
+- Backstage integration configuration.
+- The Connections framework when the plugin supports the corresponding connection type.
 
-Connections framework cho phép khai báo endpoint/credential ở cấu hình root và giới hạn connection theo plugin ID. Ví dụ một GitHub connection có thể dùng token read-only và chỉ hiển thị cho Catalog plugin. Cơ chế này giúp cô lập credential giữa các plugin, nhưng không thay thế permission framework hoặc quyền do GitHub kiểm soát.
+The Connections framework allows declaring endpoints/credentials in root configuration and scoping connections by plugin ID. For example, a GitHub connection can use a read-only token and be visible only to the Catalog plugin. This isolates credentials across plugins, though it does not replace the permission framework or permissions enforced by GitHub.
 
-### 7.4. Bảng chọn cơ chế xác thực
+### 7.4. Authentication Mechanism Selection Table
 
-| Caller | Target | Cơ chế phù hợp |
+| Caller | Target | Appropriate Mechanism |
 | --- | --- | --- |
-| Backend plugin | Backend plugin Backstage | DiscoveryService + AuthService plugin request token |
-| Backend plugin xử lý request user | Backend plugin Backstage | httpAuth.credentials(req) + AuthService on-behalf-of |
-| Scheduler/background job | Backend plugin Backstage | AuthService với getOwnServiceCredentials |
-| CI/CD hoặc webhook | Backend plugin Backstage | externalAccess static/JWKS và accessRestrictions |
-| Backend plugin | GitHub/GitLab/Jira/Kubernetes | OAuth, integration credential, cloud identity hoặc Connections |
-| Browser frontend | Backend plugin Backstage | Fetch API/Backstage user token theo frontend auth flow |
+| Backend plugin | Backstage backend plugin | DiscoveryService + AuthService plugin request token |
+| Backend plugin handling a user request | Backstage backend plugin | httpAuth.credentials(req) + AuthService on-behalf-of |
+| Scheduler/background job | Backstage backend plugin | AuthService with getOwnServiceCredentials |
+| CI/CD or webhook | Backstage backend plugin | externalAccess static/JWKS and accessRestrictions |
+| Backend plugin | GitHub/GitLab/Jira/Kubernetes | OAuth, integration credentials, cloud identity, or Connections |
+| Browser frontend | Backstage backend plugin | Fetch API/Backstage user token via frontend auth flow |
 
-## 8. Thiết kế API contract giữa các plugin
+## 8. Designing API Contracts Between Plugins
 
-### 8.1. Dùng giao thức và định dạng rõ ràng
+### 8.1. Use Clear Protocols and Formats
 
-HTTP/REST với JSON là lựa chọn phổ biến cho API backend plugin. Một contract nên xác định:
+HTTP/REST with JSON is the standard choice for backend plugin APIs. A contract should define:
 
-- HTTP method và resource path.
-- Request path parameters, query parameters và body.
-- Response schema, status code và error format.
-- Authentication principal được chấp nhận.
-- Permission cần thiết.
-- Pagination, sorting và filtering.
-- Versioning và chính sách tương thích.
+- HTTP methods and resource paths.
+- Request path parameters, query parameters, and body.
+- Response schemas, status codes, and error formats.
+- Accepted authentication principals.
+- Required permissions.
+- Pagination, sorting, and filtering.
+- Versioning and compatibility guarantees.
 
-Ví dụ API đọc trạng thái deployment:
+Example deployment status read API:
 
 ```text
 GET /api/deployments/entities/component/default/payments-api
@@ -473,32 +473,32 @@ Content-Type: application/json
 }
 ```
 
-Không để caller truy cập database hoặc internal model của target plugin. API response nên chỉ công bố dữ liệu mà caller cần.
+Never let callers access the target plugin's database or internal models. API responses should expose only the data callers actually need.
 
-### 8.2. Versioning và tương thích
+### 8.2. Versioning and Compatibility
 
-Khi thay đổi API, giữ tương thích với caller hiện có nếu có thể:
+When evolving an API, maintain backward compatibility for existing callers whenever possible:
 
-- Thêm field optional thay vì đổi tên field đang dùng.
-- Không thay đổi ý nghĩa enum hoặc status mà caller đã xử lý.
-- Version endpoint hoặc schema khi có breaking change.
-- Công bố OpenAPI spec nếu nhiều team cần tích hợp.
-- Viết contract test giữa client và server.
-- Theo dõi caller đang dùng phiên bản API cũ trước khi loại bỏ.
+- Add optional fields instead of renaming active fields.
+- Do not change the semantics of enums or statuses already consumed by callers.
+- Version endpoints or schemas for breaking changes.
+- Publish an OpenAPI spec when multiple teams integrate.
+- Write contract tests between client and server.
+- Track callers still using older API versions before deprecation.
 
-Nếu hai plugin cùng thuộc một repository, điều đó không loại bỏ nhu cầu giữ API contract ổn định. Chúng có thể được triển khai ở thời điểm khác nhau hoặc nằm trên các backend node khác nhau.
+Even when two plugins live in the same repository, that does not remove the need for stable API contracts. They may be deployed at different times or run on separate backend nodes.
 
-### 8.3. Tránh gọi vòng và chuỗi phụ thuộc dài
+### 8.3. Avoiding Circular Calls and Long Dependency Chains
 
-Thiết kế call graph có hướng rõ ràng. Ví dụ `service-health` gọi `catalog`, `catalog` không gọi ngược `service-health` trong cùng luồng. Nếu A gọi B và B gọi lại A, hệ thống có thể tạo vòng lặp, deadlock logic hoặc request chain khó debug.
+Design a directed, acyclic call graph. For example, `service-health` calls `catalog`, and `catalog` does not call back into `service-health` within the same flow. If A calls B and B calls A, the system risks infinite loops, logical deadlocks, or hard-to-debug request chains.
 
-Hạn chế chuỗi gọi đồng bộ quá dài. Nếu cần phối hợp nhiều hệ thống hoặc xử lý mất nhiều thời gian, cân nhắc job bất đồng bộ, event hoặc workflow có trạng thái thay vì giữ HTTP request mở.
+Avoid excessively long synchronous call chains. If coordination across many systems or long-running work is needed, prefer asynchronous jobs, events, or stateful workflows instead of holding HTTP requests open.
 
-## 9. Timeout, lỗi và retry
+## 9. Timeouts, Errors, and Retries
 
-### 9.1. Timeout mỗi request
+### 9.1. Per-Request Timeouts
 
-Không để lời gọi plugin khác chờ vô hạn. Đặt timeout phù hợp với SLA của API đích:
+Never let calls to another plugin wait indefinitely. Set timeouts matching the target API's SLA:
 
 ```ts
 const response = await fetch(targetUrl, {
@@ -510,243 +510,243 @@ const response = await fetch(targetUrl, {
 });
 ```
 
-Timeout cần được chọn theo latency thực tế và budget của request tổng thể. Nếu caller có nhiều upstream dependency, tổng thời gian chờ phải nằm trong giới hạn mà frontend hoặc gateway chấp nhận.
+Select timeouts based on realistic latency and the overall request budget. If a caller invokes multiple upstream dependencies, total wait time must stay within limits accepted by the frontend or gateway.
 
-### 9.2. Phân loại lỗi upstream
+### 9.2. Classifying Upstream Errors
 
-| HTTP status / lỗi | Ý nghĩa thường gặp | Cách xử lý |
+| HTTP Status / Error | Typical Meaning | Handling |
 | --- | --- | --- |
-| 400 | Request sai schema hoặc tham số | Kiểm tra input và contract |
-| 401 | Token thiếu, hết hạn hoặc không hợp lệ | Tạo token mới và kiểm tra auth chain |
-| 403 | Caller không đủ quyền | Kiểm tra principal và permission policy |
-| 404 | Plugin/route/entity không tồn tại | Kiểm tra plugin ID, path và entity reference |
-| 409 | Xung đột trạng thái nghiệp vụ | Đọc response và giải quyết conflict |
-| 429 | Bị giới hạn tốc độ | Tôn trọng Retry-After và giới hạn retry |
-| 5xx | Plugin đích hoặc dependency của nó lỗi | Retry có giới hạn nếu thao tác an toàn |
-| Timeout/network | Không nhận được response đúng hạn | Kiểm tra discovery, DNS, network và health |
+| 400 | Request violates schema or parameters | Fix inputs and contract alignment |
+| 401 | Missing, expired, or invalid token | Mint a fresh token and check auth chain |
+| 403 | Caller lacks sufficient permissions | Check principal and permission policy |
+| 404 | Plugin, route, or entity does not exist | Check plugin ID, path, and entity reference |
+| 409 | Business state conflict | Inspect response and resolve conflict |
+| 429 | Rate limited | Respect Retry-After and cap retries |
+| 5xx | Target plugin or its dependency failed | Bounded retry if the operation is safe |
+| Timeout/network | No response within deadline | Check discovery, DNS, network, and health |
 
-Không trả nguyên stack trace hoặc nội dung nhạy cảm của upstream cho frontend. Ghi log đủ correlation ID, target plugin, endpoint và status code; loại bỏ Bearer token và secret.
+Never return raw upstream stack traces or sensitive upstream details to the frontend. Log correlation ID, target plugin, endpoint, and status code; strip Bearer tokens and secrets.
 
-### 9.3. Retry có giới hạn
+### 9.3. Bounded Retries
 
-Chỉ retry khi lỗi có thể tạm thời và thao tác an toàn. GET thường dễ retry hơn POST/PUT/DELETE. Với write request, cần idempotency key hoặc contract bảo đảm không tạo tác dụng phụ lặp lại.
+Retry only when errors may be transient and the operation is safe to repeat. GET requests are generally safer to retry than POST/PUT/DELETE. For write requests, require idempotency keys or contracts guaranteeing no duplicate side effects.
 
-Một chính sách retry nên có:
+A retry policy should define:
 
-- Số lần retry tối đa.
-- Exponential backoff và jitter.
-- Tôn trọng `Retry-After` khi có.
-- Không retry vô hạn hoặc đồng thời dồn tải vào target plugin.
-- Không retry lỗi 400/401/403 một cách mù quáng.
-- Ghi metric về số lần retry và tỷ lệ upstream failure.
+- Maximum retry attempts.
+- Exponential backoff with jitter.
+- Respecting `Retry-After` headers when present.
+- Never retrying infinitely or hammering the target plugin simultaneously.
+- Never blindly retrying 400/401/403 responses.
+- Recording metrics for retry counts and upstream failure rates.
 
-### 9.4. Circuit breaker và bulkhead
+### 9.4. Circuit Breakers and Bulkheads
 
-Với API quan trọng hoặc traffic lớn, có thể dùng circuit breaker để tạm ngừng gọi target plugin khi tỷ lệ lỗi vượt ngưỡng. Bulkhead giới hạn số request đồng thời tới một dependency để lỗi ở một plugin không làm cạn tài nguyên của toàn backend.
+For critical or high-traffic APIs, a circuit breaker can temporarily halt calls to a failing target plugin when error rates exceed a threshold. A bulkhead limits concurrent requests to a dependency so failure in one plugin does not exhaust resources across the entire backend.
 
-Đây là các cơ chế thiết kế ứng dụng; hãy chọn thư viện và cấu hình theo runtime của dự án. Không tự viết circuit breaker sơ sài chỉ để che lỗi API.
+These are application-level resilience patterns; choose libraries and settings fitting your project runtime. Do not write a naive circuit breaker merely to mask API errors.
 
-## 10. Logging, metrics và bảo mật
+## 10. Logging, Metrics, and Security
 
 ### 10.1. Logging
 
-Log một lời gọi nên có:
+Call logs should record:
 
-- Caller plugin ID và target plugin ID.
-- HTTP method và route template.
-- Thời gian xử lý.
-- Status code và phân loại lỗi.
-- Correlation/request ID nếu có.
-- Số lần retry.
+- Caller plugin ID and target plugin ID.
+- HTTP method and route template.
+- Processing duration.
+- Status code and error classification.
+- Correlation/request ID if present.
+- Retry attempt count.
 
-Không log:
+Never log:
 
-- Bearer token hoặc refresh token.
-- API key, password, private key.
-- Header `Authorization`.
-- Payload chứa secret hoặc dữ liệu cá nhân không cần thiết.
-- Full response body của hệ thống ngoài nếu có thông tin nhạy cảm.
+- Bearer tokens or refresh tokens.
+- API keys, passwords, or private keys.
+- The `Authorization` header.
+- Payloads containing secrets or unnecessary personal data.
+- Full external response bodies if they may contain sensitive info.
 
-### 10.2. Metrics và tracing
+### 10.2. Metrics and Tracing
 
-Theo dõi số request, latency, error rate, timeout và retry theo target plugin. Nếu tracing được bật, truyền trace context qua HTTP client theo cơ chế tracing của Backstage để có thể theo dõi request từ frontend qua caller tới target plugin.
+Track request counts, latency, error rates, timeouts, and retries per target plugin. If tracing is enabled, propagate trace context across HTTP clients via Backstage's tracing mechanism to follow requests from frontend through callers to target plugins.
 
-Một dashboard hữu ích có thể hiển thị p50/p95/p99 latency, tỷ lệ 4xx/5xx, số timeout, số request đang chờ và độ sẵn sàng của dependency.
+A useful dashboard shows p50/p95/p99 latency, 4xx/5xx rates, timeout counts, in-flight requests, and dependency availability.
 
-### 10.3. Bảo vệ credentials
+### 10.3. Protecting Credentials
 
-- Tạo token đúng lúc và đúng target plugin.
-- Không lưu token vào cấu hình hoặc database.
-- Không chuyển user token thành service token nếu cần giữ user context.
-- Không chia sẻ credential giữa các plugin nếu không có lý do.
-- Dùng service principal có quyền tối thiểu.
-- Dùng HTTPS/TLS cho network calls.
-- Quản lý key và secret qua secret manager.
-- Luân chuyển key theo quy trình có overlap khi cần.
-- Giới hạn external access theo plugin và permission.
-- Không tắt default auth policy trong production.
+- Mint tokens just in time for the exact target plugin.
+- Never persist tokens in config or databases.
+- Never convert user tokens into service tokens when user context must be preserved.
+- Never share credentials across plugins without justification.
+- Use least-privilege service principals.
+- Use HTTPS/TLS for network calls.
+- Manage keys and secrets via a secret manager.
+- Rotate keys with overlap windows when needed.
+- Restrict external access by plugin and permission.
+- Never disable the default auth policy in production.
 
-`backend.auth.dangerouslyDisableDefaultAuthPolicy: true` sẽ làm mất cơ chế chặn request chưa xác thực ở backend. Đây không phải cách sửa lỗi 401/403 và không nên bật để đơn giản hóa giao tiếp plugin.
+`backend.auth.dangerouslyDisableDefaultAuthPolicy: true` removes backend protection against unauthenticated requests. It is not a fix for 401/403 errors and should never be enabled to simplify plugin communication.
 
-## 11. Cấu hình key và các trường hợp triển khai đặc biệt
+## 11. Key Configuration and Special Deployment Topologies
 
-### 11.1. Cơ chế mặc định
+### 11.1. Default Mechanism
 
-Plugin-to-plugin auth mặc định dùng cơ chế ký và xác minh token được Backstage quản lý. Trong cấu hình thông thường, không cần tạo static key cho từng plugin.
+Plugin-to-plugin auth defaults to Backstage-managed token signing and verification. Under standard deployments, you do not need to provision static keys per plugin.
 
-### 11.2. Static key cho trường hợp đặc biệt
+### 11.2. Static Keys for Special Topologies
 
-Một số topology đặc biệt, chẳng hạn worker chạy trên database replica chỉ đọc, có thể cần dùng static key store thay cho public-key scheme mặc định. Khi đó cần cấu hình cùng bộ key trên các node liên quan và có quy trình rotation.
+Certain topologies—such as workers running against a read-only database replica—may require a static key store instead of the default public-key scheme. In those setups, configure the same key set across participating nodes and establish a rotation procedure.
 
-Đây là lựa chọn triển khai chuyên biệt. Không dùng static key chỉ vì muốn đơn giản hóa lời gọi API trong một Backstage deployment thông thường.
+This is a specialized deployment option. Never use static keys simply to simplify API calls in an ordinary Backstage deployment.
 
-### 11.3. Key rotation
+### 11.3. Key Rotation
 
-Nếu dùng static key:
+When using static keys:
 
-- Key đầu tiên trong cấu hình được dùng để ký token.
-- Các key tiếp theo vẫn được chấp nhận để xác minh trong giai đoạn chuyển tiếp.
-- Đưa key mới lên đầu danh sách và giữ key cũ trong thời gian overlap.
-- Sau khi tất cả node dùng key mới và token cũ hết hạn, loại bỏ key cũ.
-- Giới hạn quyền đọc private key và không đưa key vào source control.
+- The first key in the configuration signs new tokens.
+- Subsequent keys remain accepted for verification during transition.
+- Prepend the new key to the list and keep the old key during the overlap window.
+- Remove the old key once all nodes have adopted the new key and old tokens have expired.
+- Restrict read access to private keys and keep keys out of source control.
 
-## 12. Kiểm thử lời gọi plugin-to-plugin
+## 12. Testing Plugin-to-Plugin Calls
 
-### 12.1. Unit test caller
+### 12.1. Unit Testing the Caller
 
-Mock `DiscoveryService`, `AuthService` và HTTP client để xác minh:
+Mock `DiscoveryService`, `AuthService`, and the HTTP client to verify:
 
-- Caller yêu cầu đúng target plugin ID.
-- Request credentials được dùng khi on-behalf-of.
-- Background job dùng own service credentials.
-- Discovery URL được lấy ngay trước request.
-- Token được gửi đúng Bearer header.
-- Error status và timeout được chuyển thành lỗi nghiệp vụ phù hợp.
-- Token và secret không xuất hiện trong log.
+- The caller requests the correct target plugin ID.
+- Request credentials are forwarded for on-behalf-of calls.
+- Background jobs use own service credentials.
+- Discovery URL is resolved right before the request.
+- The token is sent in the Bearer Authorization header.
+- Error statuses and timeouts map to appropriate domain errors.
+- Tokens and secrets never appear in logs.
 
-### 12.2. Integration test hai plugin
+### 12.2. Integration Testing Two Plugins
 
-Chạy caller và target trong test backend hoặc môi trường integration. Kiểm tra:
+Run both caller and target in a test backend or integration environment. Verify:
 
-1. Target plugin đăng ký route và auth policy.
-2. Caller tìm được internal URL.
-3. Token được cấp đúng target plugin.
-4. Target xác minh token thành công.
-5. User/service principal được giữ đúng.
-6. Permission được đánh giá đúng.
-7. Response schema khớp contract.
-8. Trường hợp token sai, thiếu quyền hoặc target unavailable trả lỗi phù hợp.
+1. The target plugin registers its routes and auth policy.
+2. The caller resolves the internal URL.
+3. A token is issued for the exact target plugin.
+4. The target successfully verifies the token.
+5. User/service principals are preserved accurately.
+6. Permissions are evaluated properly.
+7. Response schemas match the contract.
+8. Invalid tokens, insufficient permissions, or unavailable targets produce expected errors.
 
-### 12.3. Test tình huống lỗi
+### 12.3. Testing Failure Modes
 
-Tối thiểu cần kiểm thử:
+At minimum, test:
 
-- Target plugin trả 401, 403, 404 và 500.
-- Target plugin không phản hồi trong timeout.
-- Discovery service không tìm thấy target.
-- Target plugin bị tách sang backend khác.
-- Token hết hạn hoặc sai audience.
-- Caller user không có quyền đọc entity.
-- Background service principal bị từ chối thao tác không được cấp.
-- External caller chỉ được phép gọi plugin nằm trong access restriction.
+- Target plugin returning 401, 403, 404, and 500.
+- Target plugin failing to respond within timeout.
+- Discovery service failing to locate target.
+- Target plugin deployed on a separate backend.
+- Expired token or wrong audience.
+- Caller user lacking permission to read an entity.
+- Background service principal denied unauthorized operations.
+- External caller permitted only for plugins listed in access restrictions.
 
 ## 13. Troubleshooting
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| `getBaseUrl` không tìm thấy plugin | Plugin ID sai hoặc plugin chưa được đăng ký | Kiểm tra plugin ID thực tế và backend topology |
-| URL đúng nhưng trả 404 | Path hoặc API prefix sai | Đọc API contract của target plugin |
-| Target trả 401 | Thiếu Bearer token, token hết hạn hoặc sai audience | Tạo token mới với đúng `targetPluginId` |
-| Target trả 403 | Principal hợp lệ nhưng không có quyền | Kiểm tra permission policy và service/user principal |
-| Lỗi xác minh plugin token | Public key discovery hoặc key store không đồng nhất | Kiểm tra cấu hình auth và kết nối giữa các node |
-| Chạy local được nhưng production lỗi | Discovery topology, proxy, TLS hoặc network khác nhau | Dùng discovery service, kiểm tra endpoint nội bộ và chứng chỉ |
-| Request chậm hoặc treo | Thiếu timeout hoặc dependency chậm | Đặt timeout và theo dõi upstream latency |
-| Retry làm tăng tải | Retry không giới hạn hoặc không có backoff | Giới hạn retry, exponential backoff và jitter |
-| User bị đổi thành service | Caller dùng `getOwnServiceCredentials` trong user request flow | Dùng `httpAuth.credentials(req)` và on-behalf-of |
-| API gọi được nhưng dữ liệu bị từ chối | Authentication thành công nhưng authorization thất bại | Kiểm tra permission và quyền tài nguyên |
-| CI/CD gọi plugin nhận 401 | Dùng internal plugin token flow cho external caller | Cấu hình externalAccess static/JWKS |
-| API GitHub nhận plugin token và từ chối | Nhầm Backstage plugin token với token của GitHub | Dùng OAuth/integration credential/Connections |
-| Token cũ gây lỗi ngẫu nhiên | Token bị lưu và tái sử dụng sau khi hết hạn | Tạo token mới ngay trước request |
-| Plugin phụ thuộc nhau theo vòng | A gọi B và B gọi lại A | Thiết kế call graph một chiều hoặc dùng workflow/event |
+| `getBaseUrl` cannot find plugin | Wrong plugin ID or plugin not registered | Verify actual plugin ID and backend topology |
+| URL is valid but returns 404 | Wrong path or API prefix | Check the target plugin's API contract |
+| Target returns 401 | Missing Bearer token, expired token, or wrong audience | Mint a fresh token with the exact `targetPluginId` |
+| Target returns 403 | Valid principal but lacks permission | Inspect permission policy and service/user principal |
+| Plugin token verification error | Inconsistent public key discovery or key store | Inspect auth configuration and inter-node connectivity |
+| Works locally but fails in production | Different discovery topology, proxy, TLS, or network | Use discovery service and check internal endpoints and certs |
+| Requests hang or run slowly | Missing timeout or slow dependency | Add timeouts and monitor upstream latency |
+| Retries amplify load | Unbounded retries or missing backoff | Bound retries and use exponential backoff with jitter |
+| User turns into a service | Caller used `getOwnServiceCredentials` in a user flow | Use `httpAuth.credentials(req)` and on-behalf-of |
+| API call succeeds but data denied | Authentication succeeded while authorization failed | Inspect permissions and resource-level access |
+| CI/CD call to plugin gets 401 | Using internal plugin token flow for an external caller | Configure externalAccess static/JWKS |
+| GitHub API rejects plugin token | Confusing Backstage plugin tokens with GitHub tokens | Use OAuth, integration credentials, or Connections |
+| Old token causes intermittent failures | Token cached and reused past expiration | Mint a new token right before each request |
+| Cyclic plugin dependency | A calls B and B calls back into A | Design a one-way call graph or use workflows/events |
 
-## 14. Bài thực hành: Service Health đọc entity từ Catalog
+## 14. Hands-on Exercise: Service Health Reading Entities from Catalog
 
-### Bối cảnh
+### Context
 
-Nhóm Platform Engineering xây dựng plugin `service-health` để tổng hợp trạng thái service. Plugin cần đọc entity metadata từ Software Catalog trước khi truy vấn dữ liệu deployment. Catalog có thể nằm trong cùng backend hoặc một backend service riêng trong production.
+The Platform Engineering team is building the `service-health` plugin to aggregate service status. The plugin must read entity metadata from the Software Catalog before querying deployment data. Catalog may live in the same backend or in a separate backend service in production.
 
-### Các bước thực hiện
+### Implementation Steps
 
-1. Xác định plugin ID của caller là `service-health` và target là `catalog`.
-2. Xác định Catalog API cần dùng, ví dụ `GET /entities/by-name/{kind}/{namespace}/{name}`.
-3. Khai báo dependency `coreServices.discovery`, `coreServices.auth`, `coreServices.httpAuth` và `coreServices.httpRouter`.
-4. Tạo route nhận entity namespace và name.
-5. Lấy incoming credentials bằng `httpAuth.credentials(req)`.
-6. Tạo plugin request token với `onBehalfOf` là credentials vừa lấy và `targetPluginId: 'catalog'`.
-7. Lấy URL bằng `discovery.getBaseUrl('catalog')` ngay trước request.
-8. Gửi GET request với Bearer token và xử lý JSON response.
-9. Kiểm tra Catalog có trả đúng entity và field cần dùng.
-10. Thử với user không có quyền để xác minh authorization được giữ trong request chain.
-11. Tạo một scheduled task đọc danh sách entity; ở luồng này dùng `auth.getOwnServiceCredentials()`.
-12. Đặt timeout, xử lý 401/403/404/5xx và ghi log không chứa token.
-13. Mock DiscoveryService/AuthService trong unit test.
-14. Chạy integration test khi Catalog nằm ở backend riêng.
-15. Ghi lại API contract, principal được phép, timeout và cách xử lý lỗi.
+1. Identify the caller plugin ID as `service-health` and target as `catalog`.
+2. Identify the required Catalog API, e.g. `GET /entities/by-name/{kind}/{namespace}/{name}`.
+3. Declare dependencies on `coreServices.discovery`, `coreServices.auth`, `coreServices.httpAuth`, and `coreServices.httpRouter`.
+4. Create a route accepting entity namespace and name.
+5. Extract incoming credentials via `httpAuth.credentials(req)`.
+6. Issue a plugin request token with `onBehalfOf` set to those credentials and `targetPluginId: 'catalog'`.
+7. Resolve the URL via `discovery.getBaseUrl('catalog')` immediately before the request.
+8. Send the GET request with the Bearer token and process the JSON response.
+9. Verify Catalog returns the expected entity and required fields.
+10. Test with an unauthorized user to confirm authorization is preserved across the call chain.
+11. Add a scheduled task listing entities; in that flow, use `auth.getOwnServiceCredentials()`.
+12. Set timeouts, handle 401/403/404/5xx, and write logs without tokens.
+13. Mock DiscoveryService/AuthService in unit tests.
+14. Run an integration test with Catalog running in a separate backend.
+15. Document the API contract, accepted principals, timeouts, and error handling.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- Caller không import trực tiếp code hoặc truy cập database của Catalog.
-- Internal URL được lấy qua DiscoveryService.
-- Token được tạo đúng target plugin.
-- Request theo user giữ user credentials; background task dùng service credentials.
-- Token không được lưu hoặc ghi log.
-- Target plugin xác thực caller và kiểm tra authorization.
-- API response có schema và lỗi được xử lý rõ ràng.
-- Có timeout và retry policy hợp lý.
-- Unit test và integration test bao phủ luồng thành công cùng các lỗi quan trọng.
-- Có tài liệu về quyền truy cập và API contract.
+- Caller does not import Catalog's code directly or access Catalog's database.
+- Internal URLs are resolved through DiscoveryService.
+- Tokens are minted for the exact target plugin.
+- User requests preserve user credentials; background tasks use service credentials.
+- Tokens are never stored or logged.
+- Target plugin authenticates callers and enforces authorization.
+- API responses adhere to schemas and errors are handled cleanly.
+- Appropriate timeouts and retry policies are configured.
+- Unit and integration tests cover happy paths and key failure modes.
+- Access permissions and API contracts are documented.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao hai backend plugin trong cùng process vẫn nên giao tiếp qua network API?
-2. DiscoveryService khác với việc tự ghép /api/pluginId như thế nào?
-3. Khi nào dùng getBaseUrl và khi nào dùng getExternalBaseUrl?
-4. targetPluginId trong getPluginRequestToken có ý nghĩa gì?
-5. Vì sao request user cần dùng httpAuth.credentials(req)?
-6. Khi nào dùng auth.getOwnServiceCredentials()?
-7. Vì sao không nên lưu plugin request token?
-8. Target plugin nhận credentials bằng service nào?
-9. Authentication khác authorization ra sao?
-10. Vì sao plugin-to-plugin token không thể dùng thay GitHub token?
-11. External CI/CD gọi Backstage cần cơ chế nào?
-12. Vì sao cần timeout, bounded retry và idempotency cho upstream request?
+1. Why should two backend plugins in the same process still communicate over network APIs?
+2. How does DiscoveryService differ from manually concatenating /api/pluginId?
+3. When do you use getBaseUrl vs. getExternalBaseUrl?
+4. What is the purpose of targetPluginId in getPluginRequestToken?
+5. Why must user-initiated requests use httpAuth.credentials(req)?
+6. When should auth.getOwnServiceCredentials() be used?
+7. Why should plugin request tokens not be persisted?
+8. Which service does the target plugin use to read caller credentials?
+9. How does authentication differ from authorization?
+10. Why cannot a plugin-to-plugin token replace a GitHub token?
+11. Which mechanism is required for external CI/CD systems calling Backstage?
+12. Why are timeouts, bounded retries, and idempotency needed for upstream requests?
 
-## 15. Nguyên tắc gọi plugin khác an toàn và có thể vận hành
+## 15. Principles for Safe and Operable Cross-Plugin Calls
 
-- Gọi backend plugin qua network API; không import trực tiếp implementation của plugin đích.
-- Dùng DiscoveryService để tìm internal base URL.
-- Lấy URL ngay trước mỗi request.
-- Dùng AuthService để tạo token hướng tới đúng targetPluginId.
-- Trong request user, chuyển tiếp credentials bằng httpAuth.credentials(req).
-- Trong background job, dùng auth.getOwnServiceCredentials().
-- Không lưu hoặc ghi log token.
-- Gửi token trong Authorization Bearer header.
-- Target plugin dùng httpAuth.credentials khi cần truy cập principal.
-- Kiểm tra authorization riêng cho từng thao tác và tài nguyên.
-- Phân biệt plugin-to-plugin auth, external caller auth và credential của third-party API.
-- Đặt timeout, retry có giới hạn, pagination và error mapping.
-- Theo dõi latency, error rate và request chain.
-- Duy trì API contract, versioning và integration tests.
-- Không tắt default auth policy để xử lý lỗi xác thực.
+- Call backend plugins over network APIs; never import the target plugin's internal implementation.
+- Use DiscoveryService to resolve internal base URLs.
+- Resolve the URL right before each request.
+- Use AuthService to mint tokens scoped to the exact targetPluginId.
+- In user requests, forward credentials via httpAuth.credentials(req).
+- In background jobs, use auth.getOwnServiceCredentials().
+- Never store or log tokens.
+- Send tokens in the Authorization Bearer header.
+- Target plugins use httpAuth.credentials when inspecting the principal.
+- Enforce authorization independently per operation and resource.
+- Distinguish plugin-to-plugin auth, external caller auth, and third-party API credentials.
+- Enforce timeouts, bounded retries, pagination, and error mapping.
+- Monitor latency, error rates, and request chains.
+- Maintain API contracts, versioning, and integration tests.
+- Never disable the default auth policy to work around authentication failures.
 
-## Tài liệu tham khảo
+## References
 
-- [Backstage — Backend Plugins](https://backstage.io/docs/backend-system/architecture/plugins/): ranh giới plugin và quy tắc giao tiếp qua network.
-- [Backstage — Discovery Service](https://backstage.io/docs/backend-system/core-services/discovery/): tìm internal và external base URL theo plugin ID.
-- [Backstage — Auth Service](https://backstage.io/docs/backend-system/core-services/auth/): tạo request token và xử lý credentials.
-- [Backstage — Http Auth Service](https://backstage.io/docs/backend-system/core-services/http-auth/): trích xuất credentials từ HTTP request.
-- [Backstage — Service to Service Auth](https://backstage.io/docs/auth/service-to-service-auth/): plugin-to-plugin auth, static keys, external static/JWKS tokens và access restrictions.
-- [Backstage — Core Backend Service APIs](https://backstage.io/docs/backend-system/core-services/): danh mục core services và service dependency.
-- [Backstage — Software Catalog API](https://backstage.io/docs/features/software-catalog/software-catalog-api/): REST endpoints, entity query và pagination.
-- [Backstage — Connections Concepts](https://backstage.io/docs/backend-system/core-services/connections/concepts/): cấu hình connection, auth method và plugin scoping cho external services.
-- [Backstage — Auth Service Migration](https://backstage.io/docs/tutorials/auth-service-migration/): chuyển từ TokenManager sang AuthService.
+- [Backstage — Backend Plugins](https://backstage.io/docs/backend-system/architecture/plugins/): plugin boundaries and network communication rules.
+- [Backstage — Discovery Service](https://backstage.io/docs/backend-system/core-services/discovery/): resolving internal and external base URLs by plugin ID.
+- [Backstage — Auth Service](https://backstage.io/docs/backend-system/core-services/auth/): minting request tokens and handling credentials.
+- [Backstage — Http Auth Service](https://backstage.io/docs/backend-system/core-services/http-auth/): extracting credentials from HTTP requests.
+- [Backstage — Service to Service Auth](https://backstage.io/docs/auth/service-to-service-auth/): plugin-to-plugin auth, static keys, external static/JWKS tokens, and access restrictions.
+- [Backstage — Core Backend Service APIs](https://backstage.io/docs/backend-system/core-services/): catalog of core services and service dependencies.
+- [Backstage — Software Catalog API](https://backstage.io/docs/features/software-catalog/software-catalog-api/): REST endpoints, entity queries, and pagination.
+- [Backstage — Connections Concepts](https://backstage.io/docs/backend-system/core-services/connections/concepts/): connection config, auth methods, and plugin scoping for external services.
+- [Backstage — Auth Service Migration](https://backstage.io/docs/tutorials/auth-service-migration/): migrating from TokenManager to AuthService.

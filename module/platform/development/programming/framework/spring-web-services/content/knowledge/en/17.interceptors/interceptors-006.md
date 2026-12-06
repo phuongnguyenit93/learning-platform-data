@@ -1,29 +1,29 @@
-# PayloadLoggingInterceptor và ghi nội dung payload
+# PayloadLoggingInterceptor and Payload Content Logging
 
-Khi một dịch vụ SOAP đang tích hợp với đối tác gặp lỗi “request gửi đúng nhưng server trả Fault”, lập trình viên thường muốn xem **XML thực sự đi qua Spring Web Services**. `PayloadLoggingInterceptor` giúp quan sát **payload XML** mà Spring-WS đang xử lý. Tuy nhiên, ghi nội dung SOAP Body có thể làm lộ mã định danh, dữ liệu khách hàng, thông tin đơn hàng hoặc những phần nghiệp vụ vốn được bảo vệ bằng TLS/WS-Security. Một interceptor hữu ích khi phát triển có thể trở thành lỗ hổng bảo mật hoặc nút thắt hiệu năng khi bật đại trà trong production.
+When a SOAP service integrated with a partner encounters an error like "the request was sent properly, yet the server returned a Fault," developers often want to inspect **the actual XML passing through Spring Web Services**. `PayloadLoggingInterceptor` helps observe the **XML payload** processed by Spring-WS. However, logging the contents of a SOAP Body can expose identifiers, customer data, order details, or business fields normally protected by TLS/WS-Security. An interceptor helpful in development can become a security vulnerability or performance bottleneck when enabled indiscriminately in production.
 
-Bài học thuộc chương **Interceptor** của module **SPRING_WEB_SERVICES**. Trong quy trình **contract-first**, nhóm thiết kế XSD/WSDL, sinh JAXB, xây dựng `@Endpoint` và `WebServiceTemplate`, rồi kiểm tra SOAP Fault, interceptor, XML security, WS-Security và chứng chỉ. **Payload logging** nằm trong bức tranh đó như một công cụ **quan sát/chẩn đoán**, không phải công cụ validate XSD, xác thực chữ ký hay bảo đảm hợp đồng.
+This lesson belongs to the **Interceptors** chapter of the **SPRING_WEB_SERVICES** module. Within a **contract-first** workflow, teams design XSD/WSDL, generate JAXB, build `@Endpoint` and `WebServiceTemplate`, and verify SOAP Faults, interceptors, XML security, WS-Security, and certificates. **Payload logging** fits into that picture as an **observability/diagnostic tool**, not as an XSD validator, signature verifier, or contract enforcer.
 
-Trọng tâm: `PayloadLoggingInterceptor` thực sự thấy phần nào của thông điệp, khi nào callback được chạy, cách cấu hình trong Spring-WS, cách tránh ghi dữ liệu nhạy cảm và chiến lược thay thế bằng **metadata-only logging** để vận hành an toàn.
+Focus: what part of the message `PayloadLoggingInterceptor` actually sees, when callbacks run, how to configure it in Spring-WS, how to avoid logging sensitive data, and an alternative **metadata-only logging** strategy for safe operations.
 
-> Nguyên tắc: **không bật ghi toàn bộ SOAP payload ở production chỉ để “dễ debug”**. Trước tiên hãy ghi metadata đã kiểm soát; chỉ thu payload có giới hạn, có quyền truy cập và thời hạn lưu rõ ràng khi quy trình xử lý sự cố thật sự cần.
+> Principle: **do not enable full SOAP payload logging in production just to "make debugging easier."** Log controlled metadata first; capture bounded payloads with strict access controls and clear retention limits only when an incident procedure genuinely requires it.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt `PayloadLoggingInterceptor`, `SoapEnvelopeLoggingInterceptor`, Spring-WS message tracing, HTTP access logs và application logs.
-- Cấu hình `PayloadLoggingInterceptor` trong chuỗi `EndpointInterceptor` bằng `WsConfigurer` và chỉ kích hoạt ở profile chẩn đoán phù hợp.
-- Hiểu ba tình huống **request**, **response** và **SOAP Fault**, cùng các đường lỗi có thể không đi qua endpoint interceptor.
-- Giải thích vì sao payload logging **không** mặc định ghi HTTP headers, SOAP Header hay toàn Envelope.
-- Nhận biết các rủi ro PII, bí mật nghiệp vụ, token xuất hiện trong Body, lưu trữ log, correlation ID và XML Signature.
-- Lựa chọn logging theo **mức độ nhạy cảm**, **mục tiêu chẩn đoán** và **ngân sách hiệu năng**.
-- Xây dựng một interceptor thay thế chỉ ghi metadata, không serialize raw payload.
-- Thiết kế kiểm thử xác nhận logger không lộ thông tin nhạy cảm, không làm hỏng SOAP message và không lẫn trạng thái giữa các request.
+- Distinguish `PayloadLoggingInterceptor`, `SoapEnvelopeLoggingInterceptor`, Spring-WS message tracing, HTTP access logs, and application logs.
+- Configure `PayloadLoggingInterceptor` in the `EndpointInterceptor` chain via `WsConfigurer` and activate it only under an appropriate diagnostic profile.
+- Understand the three cases **request**, **response**, and **SOAP Fault**, along with failure paths that may bypass endpoint interceptors.
+- Explain why payload logging **does not** by default log HTTP headers, SOAP Headers, or the entire Envelope.
+- Identify risks involving PII, business secrets, tokens appearing in the Body, log storage, correlation IDs, and XML Signatures.
+- Select logging strategies based on **sensitivity level**, **diagnostic objective**, and **performance budget**.
+- Build an alternative interceptor that logs metadata only without serializing raw payloads.
+- Design tests verifying that loggers do not leak sensitive data, do not corrupt SOAP messages, and do not mix state across requests.
 
-## 2. Payload là gì trong một SOAP message?
+## 2. What Is the Payload in a SOAP Message?
 
-Một SOAP 1.1 request có dạng:
+A SOAP 1.1 request looks like:
 
 ```xml
 <soap:Envelope
@@ -41,7 +41,7 @@ Một SOAP 1.1 request có dạng:
 </soap:Envelope>
 ```
 
-Ở đây, **SOAP Envelope** bao gồm Header và Body, còn **payload** thường chỉ **phần tử nghiệp vụ đầu tiên trong SOAP Body**:
+Here, the **SOAP Envelope** encompasses Header and Body, whereas the **payload** usually refers only to **the first business element inside the SOAP Body**:
 
 ```xml
 <ord:GetOrderStatusRequest xmlns:ord="urn:example:order:v1">
@@ -49,38 +49,38 @@ Một SOAP 1.1 request có dạng:
 </ord:GetOrderStatusRequest>
 ```
 
-`PayloadLoggingInterceptor` tập trung ghi payload đó từ nguồn XML của SOAP message. Nó **không phải bộ chụp toàn bộ HTTP request** và không phải cách mặc định để xem `ctx:CorrelationId` trong SOAP Header hay HTTP `SOAPAction`.
+`PayloadLoggingInterceptor` focuses on logging that payload from the SOAP message's XML source. It is **not a full HTTP request capturer** and is not the standard way to inspect `ctx:CorrelationId` in the SOAP Header or HTTP `SOAPAction`.
 
-### 2.1. So sánh các phạm vi log
+### 2.1. Comparing Logging Scopes
 
-| Cơ chế | Thông tin quan sát chính | Điểm cần lưu ý |
+| Mechanism | Primary Observed Data | Key Caveats |
 |---|---|---|
-| **`PayloadLoggingInterceptor`** | Payload XML trong SOAP Body theo callback server | Có thể chứa PII/dữ liệu nghiệp vụ, thường không gồm SOAP Header |
-| **`SoapEnvelopeLoggingInterceptor`** | SOAP Envelope rộng hơn, gồm Header/Body | Nguy cơ lộ WS-Security token, chữ ký, header nhạy cảm cao hơn |
-| **Spring-WS message tracing** | Thông điệp theo logger tracing của framework | Mức chi tiết phụ thuộc level, cấu hình, phiên bản; phải xem log thực tế |
-| **HTTP access log** | URL, phương thức, status, thời gian, địa chỉ mạng | Không tự hiểu payload QName hoặc SOAP Fault detail |
-| **Ứng dụng nghiệp vụ** | Operation, correlation ID, mã trạng thái, thời gian xử lý | Nên dùng dữ liệu đã chuẩn hóa, có giới hạn và đã lọc |
-| **Gateway/proxy logs** | Hành vi transport, TLS, authentication, routing | Có thể bỏ sót request bị chặn ở tầng khác; quản lý quyền riêng |
+| **`PayloadLoggingInterceptor`** | XML payload in SOAP Body via server callbacks | Can contain PII/business data; usually excludes SOAP Headers |
+| **`SoapEnvelopeLoggingInterceptor`** | Broader SOAP Envelope, including Header/Body | Much higher risk of exposing WS-Security tokens, signatures, and sensitive headers |
+| **Spring-WS message tracing** | Messages via framework tracing loggers | Detail depends on log level, config, and version; verify actual output |
+| **HTTP access logs** | URL, method, status, duration, network address | Does not understand payload QNames or SOAP Fault details |
+| **Business application logs** | Operation, correlation ID, status codes, duration | Should use normalized, bounded, filtered data |
+| **Gateway/proxy logs** | Transport behavior, TLS, authentication, routing | May miss failures at other layers; governed by separate access controls |
 
-Không nên bật đồng thời tất cả các loại log trên ở mức chi tiết tối đa mà không xác định **dữ liệu nào được ghi trùng** và ai có quyền đọc.
+Do not enable all of these logs simultaneously at maximum verbosity without identifying **which data is duplicated** and who has read access.
 
-### 2.2. QName của payload vẫn là căn cứ hợp đồng
+### 2.2. Payload QName Remains the Contract Anchor
 
-Trong hệ thống **contract-first**, XSD khai báo global element, WSDL `wsdl:part/@element` tham chiếu QName đó, còn `@PayloadRoot` thường dùng QName của payload để tìm endpoint.
+In a **contract-first** system, XSD declares global elements, WSDL `wsdl:part/@element` references that QName, and `@PayloadRoot` typically resolves endpoints by the payload's QName.
 
 ```text
 XSD:  {urn:example:order:v1}GetOrderStatusRequest
 WSDL: part element="ord:GetOrderStatusRequest"
-SOAP: Body chứa ord:GetOrderStatusRequest
+SOAP: Body contains ord:GetOrderStatusRequest
 Java: @PayloadRoot(namespace="urn:example:order:v1",
                    localPart="GetOrderStatusRequest")
 ```
 
-Prefix `ord` có thể thành `x` hoặc dùng default namespace mà **không đổi QName**. Vì vậy không nên so sánh raw log XML theo chuỗi prefix rồi kết luận client sai contract; cần dùng XML parser namespace-aware, matcher QName hoặc XSD validation.
+The prefix `ord` can change to `x` or use a default namespace without **changing the QName**. Therefore, never compare raw logged XML by prefix strings and conclude a client broke the contract; use namespace-aware XML parsers, QName matchers, or XSD validation.
 
-## 3. Hợp đồng ví dụ để quan sát request và response
+## 3. Sample Contract for Observing Requests and Responses
 
-Một XSD rút gọn `orders-v1.xsd`:
+A condensed XSD `orders-v1.xsd`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -111,7 +111,7 @@ Một XSD rút gọn `orders-v1.xsd`:
 </xs:schema>
 ```
 
-Ví dụ payload request:
+Sample request payload:
 
 ```xml
 <ord:GetOrderStatusRequest xmlns:ord="urn:example:order:v1">
@@ -119,7 +119,7 @@ Ví dụ payload request:
 </ord:GetOrderStatusRequest>
 ```
 
-Ví dụ response:
+Sample response:
 
 ```xml
 <ord:GetOrderStatusResponse xmlns:ord="urn:example:order:v1">
@@ -129,23 +129,23 @@ Ví dụ response:
 </ord:GetOrderStatusResponse>
 ```
 
-Trường `customerEmail` là **dữ liệu giả định để minh họa rủi ro**. Trong log production, ngay cả khi client được phép nhận giá trị này trong SOAP response, hệ thống logging vẫn phải có chính sách riêng: nhân sự vận hành hoặc nhà cung cấp hệ thống log **không tự có quyền** xem mọi dữ liệu khách hàng.
+The `customerEmail` field is **synthetic data illustrating risk**. In production logs, even when a client is authorized to receive this value in the SOAP response, the logging system must enforce its own policy: operations staff or log-platform vendors **do not automatically have permission** to view all customer data.
 
-WSDL sẽ liên kết các global elements với input/output của một operation. Việc thêm logging interceptor **không sửa WSDL, không đổi QName và không tự validate schema**.
+The WSDL binds global elements to an operation's input/output. Adding a logging interceptor **does not alter the WSDL, change QNames, or validate schemas**.
 
-## 4. `PayloadLoggingInterceptor` nằm ở đâu trong luồng Spring-WS?
+## 4. Where Does `PayloadLoggingInterceptor` Sit in the Spring-WS Flow?
 
-Trong server Spring-WS sử dụng servlet HTTP:
+In a Spring-WS server using an HTTP servlet:
 
 ```mermaid
 flowchart TD
-    C["SOAP client"] --> H["HTTP/TLS và security filter"]
+    C["SOAP client"] --> H["HTTP/TLS and security filters"]
     H --> S["MessageDispatcherServlet / MessageFactory"]
     S --> M["Endpoint mapping"]
     M --> I["EndpointInterceptor chain"]
     I --> P["PayloadLoggingInterceptor"]
     I --> V["PayloadValidatingInterceptor"]
-    I --> W["WS-Security interceptor nếu cấu hình"]
+    I --> W["WS-Security interceptor if configured"]
     I --> E["@Endpoint / JAXB adapter"]
     E --> B["Business service"]
     B --> E
@@ -154,21 +154,21 @@ flowchart TD
     S --> C
 ```
 
-Sơ đồ nêu **các trách nhiệm có thể có**, không cam kết thứ tự chính xác giữa security, validation và logging. Thứ tự thực tế phụ thuộc cấu hình interceptor, Spring-WS version và điểm hook được sử dụng.
+This diagram shows **possible responsibilities**, not a guaranteed ordering among security, validation, and logging. Actual ordering depends on interceptor configuration, Spring-WS version, and registered hooks.
 
-`PayloadLoggingInterceptor` thuộc loại **server-side `EndpointInterceptor`**. Nó thường được đăng ký qua cấu hình endpoint interceptor chain, sau khi Spring-WS đã tìm được endpoint phù hợp. Vì vậy có các trường hợp:
+`PayloadLoggingInterceptor` is a **server-side `EndpointInterceptor`**. It is normally registered via the endpoint interceptor chain configuration and runs after Spring-WS has located an eligible endpoint. Thus:
 
-- **SOAP hợp lệ, mapping thành công:** interceptor có cơ hội ghi request và response/Fault theo cấu hình.
-- **HTTP 401/403 hoặc TLS handshake thất bại:** SOAP dispatcher có thể chưa nhận message; endpoint interceptor không chạy.
-- **XML malformed hoặc Envelope sai version:** parser/message factory có thể dừng trước khi map endpoint.
-- **Payload root QName không match bất kỳ endpoint nào:** chuỗi interceptor gắn với endpoint có thể không được gọi.
-- **Interceptor trước đó chặn request:** các interceptor đứng sau có thể không nhận callback bình thường.
+- **Valid SOAP, mapping succeeds:** the interceptor gets to log requests and responses/Faults per config.
+- **HTTP 401/403 or TLS handshake fails:** the SOAP dispatcher may never receive the message; endpoint interceptors do not run.
+- **Malformed XML or wrong Envelope version:** parser/message factory may fail prior to endpoint mapping.
+- **Payload root QName matches no endpoint:** the endpoint-bound interceptor chain may not be called.
+- **An earlier interceptor blocks the request:** downstream interceptors may not receive normal callbacks.
 
-Do đó, không bao giờ coi log của `PayloadLoggingInterceptor` là **bằng chứng đầy đủ của mọi request đã đi tới cổng mạng**. Muốn đếm request bị chặn sớm, cần HTTP/gateway/transport metrics an toàn và log ở các điểm phù hợp khác.
+Consequently, never treat `PayloadLoggingInterceptor` logs as a **complete record of every request arriving at the network port**. To count early-rejected requests, use safe HTTP/gateway/transport metrics and logging at earlier points.
 
-## 5. Các callback request, response, fault và completion
+## 5. Request, Response, Fault, and Completion Callbacks
 
-Một `EndpointInterceptor` trong Spring-WS tham gia những pha như:
+An `EndpointInterceptor` in Spring-WS participates in these phases:
 
 ```java
 boolean handleRequest(MessageContext context, Object endpoint);
@@ -181,39 +181,39 @@ void afterCompletion(
 );
 ```
 
-Các method trên là **chữ ký rút gọn** để giải thích vòng đời; một số implementation/interface có khai báo `throws Exception` theo version.
+These methods are **abbreviated signatures** to illustrate lifecycle; specific implementations/interfaces declare `throws Exception` depending on version.
 
-| Callback | Khi nào có ý nghĩa? | Thứ thường cần quan sát |
+| Callback | When Is It Meaningful? | What Is Typically Observed |
 |---|---|---|
-| `handleRequest` | Request đã vào chuỗi interceptor được áp dụng | QName payload, ID yêu cầu đã lọc, thời điểm bắt đầu |
-| `handleResponse` | Luồng trả response bình thường | QName response, trạng thái thành công |
-| `handleFault` | Luồng xử lý SOAP Fault | Loại Fault, mã lỗi ứng dụng đã chuẩn hóa |
-| `afterCompletion` | Dọn dẹp/ghi thời gian sau quá trình xử lý liên quan endpoint | Latency, outcome, release context nếu có |
+| `handleRequest` | Request entered the applied interceptor chain | Payload QName, filtered request ID, start time |
+| `handleResponse` | Normal response path | Response QName, success status |
+| `handleFault` | SOAP Fault handling path | Fault type, normalized application error code |
+| `afterCompletion` | Cleanup/timing after endpoint-related processing | Latency, outcome, releasing context if any |
 
-Các callback không nhất thiết đồng loạt chạy cho **mọi** request mạng. Một exception trong parser, transport, security filter hoặc trước khi chọn endpoint có thể đi theo đường khác. Việc `handleRequest` trả `false` hoặc ném lỗi có thể thay đổi callback tiếp theo; không nên dựa vào `afterCompletion` như điểm cleanup duy nhất cho dữ liệu do một filter tầng HTTP tạo.
+Callbacks do not automatically fire together for **every** network request. Exceptions in parsers, transport, security filters, or prior to endpoint selection can take different paths. Returning `false` or throwing in `handleRequest` alters subsequent callbacks; never rely on `afterCompletion` as the sole cleanup point for data created by an HTTP-layer filter.
 
-### 5.1. Cấu hình logger và callback không đồng nghĩa nội dung sẽ xuất hiện
+### 5.1. Configuring the Logger and Callbacks Does Not Guarantee Output Appears
 
-Ngay cả khi `setLogRequest(true)`, bạn còn cần:
+Even with `setLogRequest(true)`, you also need:
 
-- Interceptor đã **được đăng ký** trong chain thực.
-- Có request **đi tới endpoint** và qua callback đó.
-- Logging backend **cho phép mức log** và category tương ứng.
-- Appender/collector chưa lọc hoặc giới hạn bỏ dòng.
-- Nội dung XML có payload đọc được theo message factory/transformer.
-- Chính sách bảo mật cho phép ghi dữ liệu đó trong môi trường đang chạy.
+- The interceptor actually **registered** in the active chain.
+- A request **reaching the endpoint** and traversing that callback.
+- The logging backend **permitting the log level** and category.
+- Appenders/collectors not filtering or dropping the lines.
+- XML content having a readable payload under the message factory/transformer.
+- Security policies allowing that logging in the running environment.
 
-Nếu một trong các điều kiện không đạt, “không thấy dòng payload log” chưa đủ để kết luận server không nhận request.
+If any of these conditions fails, "not seeing payload log lines" is insufficient to conclude the server never received the request.
 
-## 6. Cấu hình `PayloadLoggingInterceptor` qua `WsConfigurer`
+## 6. Configuring `PayloadLoggingInterceptor` via `WsConfigurer`
 
-Với stack Spring Web Services, lớp thường dùng là:
+In the Spring Web Services stack, the typical class is:
 
 ```java
 import org.springframework.ws.server.endpoint.interceptor.PayloadLoggingInterceptor;
 ```
 
-Một cấu hình điển hình cho môi trường **chẩn đoán có kiểm soát**:
+A typical configuration for a **controlled diagnostic** environment:
 
 ```java
 package org.example.orders.config;
@@ -246,32 +246,32 @@ public class SoapPayloadLoggingConfiguration implements WsConfigurer {
 }
 ```
 
-Giải thích:
+Explanation:
 
-1. `WsConfigurer` cung cấp hook `addInterceptors` để đăng ký interceptor vào hạ tầng Spring-WS được cấu hình bằng annotation.
-2. `@Profile("soap-payload-diagnostics")` chỉ tạo cấu hình này khi profile **được kích hoạt có chủ đích**. Đây là ví dụ kiểm soát phạm vi, không phải tên profile mặc định của Spring.
-3. `setLogRequest(true)` bật ý định ghi payload request; `setLogResponse(true)` bật ghi payload response bình thường.
-4. `setLogFault(false)` minh họa việc **không ghi toàn bộ payload Fault** theo chế độ chẩn đoán này. Bạn có thể cấu hình theo nhu cầu test riêng nhưng không nên bật log raw Fault ở production theo mặc định.
-5. Interceptor được đăng ký **một lần** ở cấu hình phù hợp; tránh đăng ký trùng bằng cả Java config, XML config và bean registration nếu chúng cùng nằm trong một chain.
-6. Cần có `@EnableWs`/hạ tầng Spring-WS, servlet hoặc transport và `@Endpoint` riêng. Chỉ tạo cấu hình logging **không** sinh dịch vụ SOAP.
+1. `WsConfigurer` provides the `addInterceptors` hook to register interceptors with annotation-configured Spring-WS infrastructure.
+2. `@Profile("soap-payload-diagnostics")` activates this config only when that profile is **deliberately enabled**. This is a scope-control example, not a built-in Spring profile name.
+3. `setLogRequest(true)` enables request payload logging; `setLogResponse(true)` enables normal response payload logging.
+4. `setLogFault(false)` illustrates **disabling full Fault payload logging** in this diagnostic mode. Adjust for isolated testing, but avoid logging raw Faults in production by default.
+5. Register the interceptor **once** in the right configuration; avoid duplicate registration across Java config, XML config, and bean registration in the same chain.
+6. Separate `@EnableWs`/Spring-WS infrastructure, servlet or transport, and `@Endpoint`s are still required. Creating a logging config alone **does not** expose a SOAP service.
 
-Đoạn code phù hợp với cơ chế Spring-WS hỗ trợ setter `setLogRequest`, `setLogResponse` và `setLogFault`. Khi dự án dùng phiên bản khác, hãy kiểm API công khai của phiên bản đã resolve; không áp dụng class/method signature của một thế hệ không tương thích.
+This code targets Spring-WS versions supporting `setLogRequest`, `setLogResponse`, and `setLogFault`. When using another version, verify the public API of your resolved dependency rather than assuming signatures across generations.
 
-### 6.1. Kích hoạt profile chỉ khi có quyền
+### 6.1. Activate the Profile Only with Authorization
 
-Ví dụ trong môi trường test cô lập:
+In an isolated test environment:
 
 ```properties
 spring.profiles.active=soap-payload-diagnostics
 ```
 
-Cấu hình trên **chỉ minh họa một cách kích hoạt profile**; với hệ thống có nhiều profile, hãy dùng cơ chế cấu hình vận hành thích hợp thay vì ghi đè danh sách profile đang có. Quan trọng hơn, cần có **quyền truy cập log**, vùng lưu có kiểm soát, giới hạn thời gian và dữ liệu giả/synthetic nếu có thể.
+This property **illustrates one way to activate the profile**; in systems with multiple active profiles, use operational configuration mechanisms that append rather than overwrite existing profiles. More importantly, enforce **log access control**, controlled storage, time bounds, and synthetic data wherever possible.
 
-Trong production, không cấp cho mọi người khả năng bật profile payload logging bằng cách sửa môi trường tùy tiện. Việc bật chẩn đoán phải qua quy trình phê duyệt, hạn chế phạm vi và thu hồi sau khi hoàn tất sự cố.
+In production, never allow arbitrary toggling of the payload-logging profile via unchecked environment edits. Diagnostic activation must require approval, narrow scope, and revocation once the incident is resolved.
 
-### 6.2. Không nhầm bean declaration với interceptor registration
+### 6.2. Do Not Confuse Bean Declaration with Interceptor Registration
 
-Đoạn sau **chỉ tạo bean**, chưa chắc đã được Spring-WS tự thêm vào endpoint interceptor chain:
+The snippet below **only creates a bean**; Spring-WS does not automatically insert it into endpoint interceptor chains:
 
 ```java
 @Bean
@@ -280,11 +280,11 @@ public PayloadLoggingInterceptor payloadLoggingInterceptor() {
 }
 ```
 
-Để chắc chắn endpoint sử dụng, hãy **đăng ký qua cấu hình `WsConfigurer`** hoặc cơ chế tương đương của stack đang dùng. Nếu bạn vừa khai báo bean vừa thêm chính bean ấy bằng `addInterceptors`, đó có thể là cách hợp lệ, nhưng cần biết rõ nó được thêm **một lần**. Không suy đoán mọi bean `EndpointInterceptor` tự động được áp dụng cho mọi endpoint.
+To ensure endpoints use it, **register it via `WsConfigurer`** or your stack's equivalent mechanism. Declaring a `@Bean` and adding that exact bean via `addInterceptors` is valid, provided it is added **once**. Never assume every `EndpointInterceptor` bean automatically applies to every endpoint.
 
-## 7. Payload logging hiển thị điều gì, và không hiển thị điều gì?
+## 7. What Does Payload Logging Show, and What Does It Omit?
 
-Giả sử request ở mục 2 và response ở mục 3. Nội dung ghi log sẽ liên quan các payload:
+Given the request in section 2 and response in section 3, logged content pertains to the payloads:
 
 ```xml
 <ord:GetOrderStatusRequest xmlns:ord="urn:example:order:v1">
@@ -300,22 +300,22 @@ Giả sử request ở mục 2 và response ở mục 3. Nội dung ghi log sẽ
 </ord:GetOrderStatusResponse>
 ```
 
-Đây là **hình dạng dữ liệu**, không phải bản sao chính xác dòng log Spring-WS: thông điệp text, prefix XML, whitespace, mức log và logger category phụ thuộc phiên bản, serializer và cấu hình.
+This shows the **data shape**, not a verbatim Spring-WS log line: text formatting, XML prefixes, whitespace, log level, and logger category depend on version, serializer, and configuration.
 
-**Không nên kỳ vọng** interceptor payload tự in:
+**Do not expect** the payload interceptor to print:
 
-- HTTP `Authorization`, cookies, TLS certificate hay header `SOAPAction`.
-- SOAP `Header` gồm `wsse:Security`, `wsa:Action` hoặc correlation ID nằm ngoài Body.
-- Toàn bộ HTTP status line, proxy headers hay thông tin kết nối.
-- Một XML element không tồn tại trong message.
-- Dữ liệu trước khi XML parser/transport thất bại.
-- “Dữ liệu đã được xác thực” hoặc “XSD-valid” — logging chỉ là quan sát.
+- HTTP `Authorization`, cookies, TLS certificates, or the `SOAPAction` header.
+- SOAP `Header` elements such as `wsse:Security`, `wsa:Action`, or correlation IDs outside the Body.
+- Full HTTP status lines, proxy headers, or connection metadata.
+- XML elements absent from the message.
+- Data prior to an XML parser/transport failure.
+- Whether "data was authenticated" or "XSD-valid"—logging is purely observational.
 
-Nếu cần chẩn đoán SOAP Header, có thể dùng công cụ khác hoặc kiểm tra header qua `SoapMessage.getSoapHeader()`, nhưng phải xem đây là **đường xử lý nhạy cảm**, nhất là khi có WS-Security. `SoapEnvelopeLoggingInterceptor` ghi phạm vi rộng hơn và có rủi ro lộ credential/token cao hơn nhiều; không nên bật tùy tiện.
+To inspect SOAP Headers during diagnostics, use dedicated tools or inspect headers via `SoapMessage.getSoapHeader()`, treating them as **sensitive paths**, especially with WS-Security. `SoapEnvelopeLoggingInterceptor` captures a wider envelope and carries far greater risk of leaking credentials/tokens; never enable it casually.
 
-## 8. Logging SOAP Fault có khác logging response không?
+## 8. Is Logging SOAP Faults Different from Logging Responses?
 
-SOAP Fault cũng nằm trong SOAP Body nhưng có cấu trúc giao thức riêng. Ví dụ SOAP 1.1:
+SOAP Faults also reside in the SOAP Body, yet follow a dedicated protocol structure. SOAP 1.1 example:
 
 ```xml
 <soap:Envelope
@@ -329,149 +329,149 @@ SOAP Fault cũng nằm trong SOAP Body nhưng có cấu trúc giao thức riêng
 </soap:Envelope>
 ```
 
-Nếu dùng SOAP 1.2, Fault có `Code`, `Reason`, `Detail` với namespace SOAP 1.2; không dùng nguyên cấu trúc SOAP 1.1.
+In SOAP 1.2, Faults use `Code`, `Reason`, and `Detail` in the SOAP 1.2 namespace rather than the SOAP 1.1 layout.
 
-### 8.1. Các con đường tạo Fault
+### 8.1. Paths That Create Faults
 
-| Lỗi | Điểm phát sinh có thể có | Có chắc payload interceptor nhìn thấy? |
+| Failure | Likely Origin | Guaranteed Visible to Payload Interceptor? |
 |---|---|---|
-| Nghiệp vụ ném exception, resolver tạo SOAP Fault | Sau khi đã chọn endpoint | Có thể, phụ thuộc chain và cấu hình `handleFault` |
-| `PayloadValidatingInterceptor` từ chối request sai XSD | Trong endpoint interceptor chain | Phụ thuộc thứ tự/short-circuit và callback |
-| Không có endpoint cho root QName | Endpoint mapping | **Không chắc**, có thể chưa vào chain |
-| XML không well-formed | XML parser/message factory | Thường chưa vào endpoint interceptor |
-| SOAP version mismatch | SOAP protocol/message factory | Có thể thất bại trước callback |
-| WS-Security token/signature sai | Security interceptor hoặc tầng bảo mật khác | Phụ thuộc thứ tự và policy |
-| HTTP auth/TLS thất bại | Transport/security filter | Không được bảo đảm có SOAP message hay callback |
+| Business throws exception; resolver creates SOAP Fault | After endpoint selection | Possibly, depending on chain and `handleFault` config |
+| `PayloadValidatingInterceptor` rejects XSD-invalid request | Inside endpoint interceptor chain | Depends on order/short-circuiting and callbacks |
+| No endpoint for root QName | Endpoint mapping | **Not guaranteed**; may not have entered chain |
+| Non-well-formed XML | XML parser/message factory | Usually before endpoint interceptors |
+| SOAP version mismatch | SOAP protocol/message factory | Can fail before callbacks |
+| Invalid WS-Security token/signature | Security interceptor or earlier security layer | Depends on order and policy |
+| HTTP auth/TLS failure | Transport/security filter | Not guaranteed to have a SOAP message or callback |
 
-Cần tách **SOAP Fault đã tạo thành message** với **exception hoặc HTTP error không tạo SOAP Fault**. Bật `setLogFault(true)` không có nghĩa mọi lỗi server sẽ tự có XML Fault để in.
+Distinguish **SOAP Faults built as messages** from **exceptions or HTTP errors that never produce a SOAP Fault**. Setting `setLogFault(true)` does not mean every server error automatically has Fault XML to print.
 
-### 8.2. Vì sao không nên log nguyên Fault detail?
+### 8.2. Why Not Log Raw Fault Details?
 
-Fault detail đôi khi chứa:
+Fault details sometimes contain:
 
-- Giá trị field không hợp lệ do người dùng gửi, có thể là PII.
-- Thông tin nghiệp vụ như mã khách hàng, số hợp đồng, hạn mức.
-- Message của exception hoặc dữ liệu từ hệ thống backend.
-- Thông tin mà API trả cho đúng client nhưng hệ thống log không được phép lưu.
+- Invalid field values submitted by users, which may be PII.
+- Business details such as customer IDs, contract numbers, or credit limits.
+- Exception messages or backend system details.
+- Information the API may return to an authorized client that the log pipeline is prohibited from storing.
 
-Trong production, thường nên log **mã lỗi ứng dụng**, **operation**, **correlation ID đã chuẩn hóa** và **thời gian xử lý**, thay vì raw `faultstring`/`detail`. Đồng thời, không để logging interceptor vô tình thay đổi Fault hoặc nuốt exception gây sai HTTP/SOAP behavior.
+In production, prefer logging **normalized error codes**, **operation**, **sanitized correlation IDs**, and **processing duration** instead of raw `faultstring`/`detail`. Also ensure logging interceptors never accidentally mutate Faults or swallow exceptions and break HTTP/SOAP behavior.
 
-## 9. Log level, logger category và hệ thống thu thập log
+## 9. Log Levels, Logger Categories, and Log Collectors
 
-`PayloadLoggingInterceptor` dựa trên cơ chế logging của framework và backend mà ứng dụng sử dụng. Để quan sát thực tế, cần kiểm:
+`PayloadLoggingInterceptor` relies on the application's logging framework and backend. To observe output reliably, verify:
 
-1. Interceptor đã được đăng ký vào Spring-WS hay chưa.
-2. Logger name/category nào được instance dùng, gồm cấu hình riêng nếu version hỗ trợ.
-3. Mức log mà interceptor phát ra, và mức tối thiểu do ứng dụng/collector cho phép.
-4. Appender ghi về console, file hay hệ thống tập trung.
-5. Chính sách **lọc nội dung**, retention, quyền truy cập và encryption-at-rest của nơi lưu log.
+1. Whether the interceptor is registered in Spring-WS.
+2. Which logger name/category the instance uses, including custom config if supported by your version.
+3. The log level emitted by the interceptor vs. the minimum level allowed by app/collector config.
+4. Whether appenders write to console, file, or a centralized system.
+5. **Content filtering**, retention, access control, and encryption-at-rest policies at the log store.
 
-Một cấu hình dạng properties để thử log trong môi trường kiểm soát có thể đặt category phù hợp với namespace lớp:
+A sample properties setting for controlled testing might configure the class namespace category:
 
 ```properties
 logging.level.org.springframework.ws.server.endpoint.interceptor=DEBUG
 ```
 
-**Cảnh báo:** giá trị này không cam kết interceptor ở mọi phiên bản sẽ phát raw payload ở mức DEBUG; cần kiểm implementation/mức phát log thực tế và category đang sử dụng. Nếu cần thay đổi cấu hình logging, làm ở **môi trường test có dữ liệu giả**, không bật cả gói Spring-WS ở TRACE trong production để dò thông điệp.
+**Warning:** this setting does not guarantee every Spring-WS version emits raw payloads at `DEBUG`; verify the actual implementation, emitted log level, and category. Make logging changes in **test environments with synthetic data**, never by turning all of Spring-WS to `TRACE` in production to hunt for messages.
 
-### Tại sao console log cũng là lưu trữ dữ liệu?
+### Why Is Console Logging Also Data Storage?
 
-Trong container/cloud, stdout thường được agent gửi vào dịch vụ log tập trung. Một dòng XML in console có thể được:
+In container/cloud environments, stdout is typically shipped by an agent to centralized log aggregation. A single XML line printed to the console can be:
 
-- Nhân bản sang nhiều hệ thống quan sát.
-- Giữ lâu hơn SOAP message thực tế.
-- Tìm kiếm và tải xuống bởi nhiều vai trò.
-- Đưa vào alert, ticket hoặc công cụ hỗ trợ có quyền rộng.
-- Lưu trong bản snapshot, backup hoặc hệ thống phân tích dữ liệu.
+- Replicated across multiple observability systems.
+- Retained far longer than the actual SOAP message.
+- Searched and downloaded by many roles.
+- Copied into alerts, tickets, or broad-access support tools.
+- Persisted inside snapshots, backups, or analytics pipelines.
 
-Vì vậy, **“chỉ log để debug” không có nghĩa là dữ liệu chỉ tồn tại trong máy phát triển**. Hãy áp dụng nguyên tắc hạn chế thu thập, phân quyền, mã hóa, retention và xóa khi hết mục đích.
+Therefore, **"only logging for debug" does not keep data confined to a developer's machine**. Apply data minimization, RBAC, encryption, retention limits, and deletion policies.
 
-## 10. Vì sao raw payload logging là điểm rủi ro bảo mật?
+## 10. Why Is Raw Payload Logging a Security Risk?
 
-Dù `PayloadLoggingInterceptor` không chủ động ghi `wsse:Security` trong Header, Body vẫn có thể chứa thông tin cực kỳ nhạy cảm:
+Even though `PayloadLoggingInterceptor` does not actively dump `wsse:Security` from Headers, the Body itself can hold highly sensitive data:
 
-| Nhóm dữ liệu | Ví dụ trong SOAP Body | Nguy cơ nếu log thô |
+| Data Category | Example in SOAP Body | Risk if Logged Raw |
 |---|---|---|
-| Định danh | Số đơn hàng, ID khách hàng, mã hợp đồng | Liên kết dữ liệu giữa người dùng |
-| PII | Email, điện thoại, địa chỉ giao hàng | Lộ thông tin cá nhân |
-| Tài chính | Số tài khoản, thông tin thanh toán, số dư | Rủi ro gian lận/tuân thủ |
-| Hồ sơ nghiệp vụ | Nội dung yêu cầu, văn bản hợp đồng | Lộ bí mật thương mại |
-| Token không đặt đúng chỗ | Session token, one-time code trong Body | Credential leakage |
-| File/đính kèm | Dữ liệu nhị phân/MTOM hoặc nội dung được tham chiếu | Tăng kích thước và rủi ro dữ liệu |
-| Fault detail | Giá trị field sai, exception message | Lộ đầu vào hoặc nội bộ hệ thống |
+| Identifiers | Order numbers, customer IDs, contract IDs | Cross-user data correlation |
+| PII | Email, phone number, shipping address | Personal data exposure |
+| Financial | Account numbers, payment details, balances | Fraud / compliance exposure |
+| Business records | Request content, contract text | Trade secret exposure |
+| Misplaced tokens | Session tokens, one-time codes inside Body | Credential leakage |
+| Files/attachments | Binary/MTOM data or referenced contents | Volume explosion and data risk |
+| Fault details | Bad field values, exception messages | Input or internal system exposure |
 
-**TLS không bảo vệ bản log sau khi SOAP đã được giải mã tại server.** Nếu WS-Security dùng XML Encryption, thứ tự interceptor có thể ảnh hưởng log nhìn thấy ciphertext hay plaintext sau giải mã; **không được** xem “đã dùng WS-Security” là bằng chứng raw logging an toàn.
+**TLS does not protect logs after SOAP messages are decrypted on the server.** With WS-Security XML Encryption, interceptor order determines whether logs see ciphertext or decrypted plaintext; **never** assume "we use WS-Security" makes raw logging safe.
 
-Chữ ký WS-Security cũng không biến thông điệp thành không nhạy cảm. Một thông điệp đã được xác thực hợp lệ vẫn có thể chứa dữ liệu không nên lưu lâu.
+Nor does a WS-Security signature render a message non-sensitive. An authenticated message can still contain data that must not be retained long-term.
 
-### 10.1. Rủi ro từ logging ở phía trước xác thực
+### 10.1. Risks of Logging Before Authentication
 
-Khi ghi XML của request chưa được xác minh danh tính/chữ ký:
+When logging XML from requests whose identity/signature has not yet been verified:
 
-- Kẻ gửi có thể cố ý tạo nội dung rất dài nhằm làm đầy log.
-- Dữ liệu chứa ký tự điều khiển/newline có thể gây nhiễu dòng log nếu backend xử lý không an toàn.
-- Payload giả mạo có thể khiến hệ thống quan sát nhầm đối tác đã gửi request.
-- Log raw XML quá sớm có thể kéo theo việc parse/transform một tài liệu không đáng tin thêm lần nữa.
+- Callers can craft huge payloads to flood logs.
+- Control characters/newlines can forge or disrupt log entries if the backend handles them unsafely.
+- Spoofed payloads can mislead observability systems about which partner sent a request.
+- Early raw XML logging may force re-parsing/transforming an untrusted document.
 
-Khi cần log trước xác thực, nên giới hạn ở **transport metadata**, kích thước, thời gian, kết quả chặn và thông tin đã được kiểm soát định dạng. Không sử dụng `sourceSystem` hoặc `tenantId` do client tự ghi để định danh caller trong log bảo mật.
+When pre-auth logging is required, restrict it to **transport metadata**, sizes, timestamps, rejection outcomes, and format-validated values. Never use client-supplied `sourceSystem` or `tenantId` to identify callers in security logs.
 
-## 11. Chính sách logging theo môi trường
+## 11. Environment-Based Logging Policies
 
-Thay vì một cờ `logPayload=true` dùng cho mọi nơi, hãy định nghĩa chính sách:
+Instead of a single global `logPayload=true` flag, define an explicit policy:
 
-| Môi trường / tình huống | Khuyến nghị | Điều kiện |
+| Environment / Situation | Recommendation | Conditions |
 |---|---|---|
-| Unit/integration test với XML giả | Có thể bật PayloadLoggingInterceptor khi cần | Test-only config, không dùng dữ liệu thật |
-| Local developer | Bật tạm theo profile riêng | Fixture giả, log local an toàn, tắt sau chẩn đoán |
-| Staging với dữ liệu đã ẩn danh | Có thể bật ngắn hạn, có kiểm soát | Phân quyền, giới hạn dung lượng, retention ngắn |
-| Production bình thường | **Metadata-only** | Không log toàn payload/credential |
-| Production incident đặc biệt | Chỉ xem xét cơ chế chụp payload có kiểm duyệt | Phê duyệt, scope hẹp, masking, giới hạn thời gian và audit |
-| Audit bảo mật | Ghi sự kiện bảo mật chuẩn hóa | Không lưu secret/token hay signed XML tùy tiện |
+| Unit/integration tests with fake XML | May enable `PayloadLoggingInterceptor` when needed | Test-only config, zero real data |
+| Local developer | Enable temporarily via dedicated profile | Synthetic fixtures, safe local logs, disable after debugging |
+| Staging with anonymized data | Temporary, controlled activation | Access control, size caps, short retention |
+| Normal production | **Metadata-only** | Never log full payloads/credentials |
+| Special production incident | Only consider vetted payload capture | Approval, narrow scope, masking, time limit, and audit |
+| Security audit | Log standardized security events | Never store arbitrary secrets/tokens or signed XML |
 
-### 11.1. Những thứ nên log mặc định
+### 11.1. What Should Be Logged by Default
 
-- Timestamp, service/environment và một event name ổn định.
-- Operation/endpoint **được server xác định**, nếu có.
-- QName payload đã được lấy bằng cơ chế an toàn, không phải raw XML nguyên văn.
-- Correlation ID có giới hạn độ dài/ký tự, ưu tiên do server sinh hoặc chuẩn hóa.
-- Kết quả thành công/Fault ở dạng mã ổn định.
-- Thời gian xử lý, kích thước/nhóm kích thước, số lượng yêu cầu theo metric.
-- Caller identity/tenant **đã xác thực** nếu thật sự cần và theo chính sách riêng tư.
+- Timestamp, service/environment, and a stable event name.
+- Operation/endpoint **resolved by the server**, if available.
+- Payload QName obtained safely, not verbatim raw XML.
+- Length/character-bounded correlation ID, preferably server-generated or normalized.
+- Success/Fault outcome as a stable code.
+- Processing duration, size/size bucket, and request counts as metrics.
+- **Authenticated** caller identity/tenant only if genuinely required and allowed by privacy policy.
 
-### 11.2. Những thứ không nên log mặc định
+### 11.2. What Should Not Be Logged by Default
 
-- Toàn bộ SOAP Body, SOAP Header hay Envelope.
-- HTTP `Authorization`, cookies, password, API key, private key, OAuth token.
-- WS-Security UsernameToken/Nonce/signature value hoặc thông tin bí mật.
-- Email, số điện thoại, địa chỉ, thông tin thanh toán.
-- SOAP Fault detail chứa raw invalid value hoặc stack trace.
-- Một số lượng không giới hạn bản XML tương tự khi đối tác retry.
-- XML attachment/MTOM và nội dung file.
+- Entire SOAP Body, SOAP Header, or Envelope.
+- HTTP `Authorization`, cookies, passwords, API keys, private keys, OAuth tokens.
+- WS-Security UsernameToken/Nonce/signature values or secrets.
+- Email addresses, phone numbers, physical addresses, payment details.
+- SOAP Fault details containing raw invalid inputs or stack traces.
+- Unbounded copies of identical XML during partner retries.
+- XML attachments/MTOM and file contents.
 
-Đôi khi doanh nghiệp có nghĩa vụ lưu **hồ sơ giao dịch** theo quy định. Đó là bài toán **audit archive** với chính sách lưu trữ, quyền truy cập, tính toàn vẹn và retention riêng — không nên giải quyết bằng cách bật logger raw payload không kiểm soát.
+Sometimes regulations require storing **transaction records**. That is an **audit archive** problem with dedicated storage, access control, integrity, and retention policies—never solve it by turning on uncontrolled raw payload loggers.
 
-## 12. Che dữ liệu (redaction): không chỉ tìm và thay bằng regex
+## 12. Redaction: Not Just Regex Find-and-Replace
 
-Nếu quy trình đặc biệt cần lưu một phần XML payload, giải pháp an toàn phải hiểu cấu trúc XML:
+If a special workflow requires storing part of an XML payload, a safe solution must understand XML structure:
 
-1. Xác định **allowlist** các QName/field **được phép** đưa vào log. Mặc định loại bỏ field lạ.
-2. Parse bằng cơ chế **namespace-aware** và **hardened**; không tin prefix cố định như `ord`.
-3. Giới hạn input size, số element, độ sâu và thời gian xử lý; không làm thêm công vô hạn chỉ để log.
-4. Làm việc trên **bản sao dành cho quan sát**, không sửa SOAP message gốc.
-5. Mask các field như email, địa chỉ, số tài khoản, token và phần nội dung nghiệp vụ nhạy cảm.
-6. Giới hạn độ dài từng giá trị, số item collection, tổng số ký tự log và tốc độ phát event.
-7. Không lưu bản **raw** rồi mới cố xóa về sau; lọc **trước khi dữ liệu đến collector**.
-8. Có regression tests khi XSD/WSDL thay đổi và field mới được thêm vào.
+1. Define an **allowlist** of QNames/fields **permitted** in logs; drop unknown fields by default.
+2. Parse using a **namespace-aware** and **hardened** parser; never assume fixed prefixes like `ord`.
+3. Bound input size, element count, depth, and processing time; avoid unbounded work just for logging.
+4. Operate on an **observability copy**, never mutating the live SOAP message.
+5. Mask fields like email, address, account numbers, tokens, and sensitive business content.
+6. Bound value lengths, collection item counts, total log characters, and emission rate.
+7. Never store a **raw** copy first and redact later; filter **before data reaches the collector**.
+8. Maintain regression tests whenever XSD/WSDL changes add new fields.
 
-### 12.1. Ví dụ vì sao regex theo prefix thất bại
+### 12.1. Why Prefix-Based Regex Fails
 
-Giả sử code chỉ thay:
+Suppose code only replaces:
 
 ```text
 <ord:customerEmail>...</ord:customerEmail>
 ```
 
-Nhưng đối tác có thể gửi:
+A partner can validly send:
 
 ```xml
 <x:customerEmail xmlns:x="urn:example:order:v1">
@@ -479,7 +479,7 @@ Nhưng đối tác có thể gửi:
 </x:customerEmail>
 ```
 
-hoặc:
+or:
 
 ```xml
 <customerEmail xmlns="urn:example:order:v1">
@@ -487,25 +487,25 @@ hoặc:
 </customerEmail>
 ```
 
-Cả ba cùng QName nhưng regex tìm chuỗi `<ord:customerEmail>` sẽ bỏ sót hai trường hợp. Bản XML log có thể lộ dữ liệu cho dù chức năng SOAP vẫn hoạt động chính xác.
+All three share the exact same QName, yet a regex matching `<ord:customerEmail>` misses the other two. The log still leaks data even though SOAP processing works normally.
 
-**Chiến lược tốt hơn:** xác định trường cần ẩn bằng expanded QName `{urn:example:order:v1}customerEmail` trên một cây XML đã được parse an toàn, hoặc dựng một **log event từ dữ liệu được chọn lọc** mà không serialize toàn bộ Body.
+**Better strategy:** match fields to redact by expanded QName `{urn:example:order:v1}customerEmail` on a safely parsed XML tree, or build a **log event from selected fields** without serializing the entire Body.
 
-### 12.2. Redaction không được làm hỏng WS-Security
+### 12.2. Redaction Must Never Break WS-Security
 
-Thay đổi SOAP XML **trước khi xác minh hoặc sau khi ký** có thể làm thay đổi canonicalized octets, mất hiệu lực chữ ký hoặc làm sai giá trị nghiệp vụ. Vì thế:
+Modifying SOAP XML **before verification or after signing** alters canonicalized octets, invalidates signatures, or corrupts business values. Therefore:
 
-- Redact **bản sao phục vụ log**, không sửa message đang gửi/nhận.
-- Không viết interceptor “xóa node nhạy cảm khỏi request” rồi trả cùng request đó cho endpoint.
-- Không mặc định cùng QName nhưng đổi prefix thì **XML Signature luôn còn hợp lệ**; signature/canonicalization có thể nhạy với biểu diễn namespace.
-- Để WS-Security/WSS4J thực hiện xác minh, giải mã và áp policy; logger không phải lớp bảo mật.
-- Nếu thư viện logging đọc `Source` theo dạng streaming, cần kiểm cơ chế giữ/replay payload; không tự tiêu thụ stream trước khi JAXB unmarshalling.
+- Redact **a logging copy**, never the message being sent/received.
+- Never write an interceptor that "strips sensitive nodes from the request" before passing that same request to the endpoint.
+- Never assume changing prefixes while keeping the QName leaves **XML Signatures valid**; signatures/canonicalization can be sensitive to namespace declarations.
+- Let WS-Security/WSS4J handle verification, decryption, and policy; the logger is not a security layer.
+- If a logging utility reads a streaming `Source`, verify payload caching/replay support; never consume the stream before JAXB unmarshalling.
 
-Một giải pháp log event metadata-only thường đơn giản và đáng tin hơn rất nhiều so với một bộ redaction XML viết vội.
+A metadata-only event logger is usually far simpler and more reliable than a hastily written XML redactor.
 
-## 13. Tạo interceptor chỉ ghi metadata cho production
+## 13. Building a Metadata-Only Interceptor for Production
 
-Trong ứng dụng thường xuyên tiếp nhận SOAP, nên có một interceptor **không chép raw XML vào logger**. Ví dụ dưới đây ghi các sự kiện theo vòng đời và dùng `MessageContext` để lưu thời điểm bắt đầu của **một lần dispatch**, thay vì dùng instance field mutable:
+Services handling routine SOAP traffic should use an interceptor that **never copies raw XML into logs**. The example below logs lifecycle events and stores the start timestamp per **dispatch** inside `MessageContext` instead of a mutable instance field:
 
 ```java
 package org.example.orders.observability;
@@ -569,20 +569,20 @@ public final class SoapMetadataLoggingInterceptor
 }
 ```
 
-Đây là ví dụ Java 17 ở mức **điểm mở rộng server**; hành vi thời điểm gọi `afterCompletion` vẫn phụ thuộc chain. Nó cố ý **không** in `SoapMessage`, payload, token, `endpoint.toString()` hoặc exception message. Muốn log operation chính xác, hãy lấy từ mapping/metadata đã được server xác định theo một API phù hợp, hoặc gắn một mã operation ổn định trong service; không lấy bừa text trong XML không tin cậy.
+This Java 17 example sits at the **server extension point**; exact `afterCompletion` timing still depends on the chain. It deliberately **avoids** printing `SoapMessage`, payloads, tokens, `endpoint.toString()`, or exception messages. To log the exact operation, obtain it from server-resolved mapping/metadata via an appropriate API or attach a stable operation code in the service—never pull arbitrary untrusted text from XML.
 
-### 13.1. Vì sao cách này an toàn hơn?
+### 13.1. Why Is This Approach Safer?
 
-- Không có field `currentRequest` hoặc `lastPayload` bị ghi đồng thời.
-- Mỗi request lưu thời điểm trong **MessageContext riêng**.
-- Chỉ log event name/latency/outcome đơn giản.
-- Không có serialize XML thứ hai chỉ để ghi log.
-- Giảm nguy cơ lưu PII và không phụ thuộc serializer chọn prefix nào.
-- Có thể kết hợp với metrics tracing để đếm requests/errors.
+- No `currentRequest` or `lastPayload` field overwritten by concurrent requests.
+- Each request stores its timestamp in its **own `MessageContext`**.
+- Logs only simple event names, latency, and outcome.
+- Zero second XML serialization just for logging.
+- Minimizes PII exposure and is independent of serializer prefix choices.
+- Pairs cleanly with metrics/tracing to count requests and errors.
 
-Tuy nhiên, ngay cả metadata cũng cần chính sách. Một correlation ID lấy từ SOAP Header phải được giới hạn và chuẩn hóa; không tự động xem nó là danh tính đã xác thực. Nếu bổ sung tenant ID, dùng giá trị đã qua authentication/authorization, không dùng `tenantHint` từ XML thô.
+Still, even metadata needs policies. A correlation ID read from a SOAP Header must be bounded and sanitized; never treat it as an authenticated identity. If adding a tenant ID, use the post-authentication/authorization value rather than an unverified `tenantHint` from raw XML.
 
-### 13.2. Đăng ký một interceptor trong `WsConfigurer`
+### 13.2. Registering the Interceptor in `WsConfigurer`
 
 ```java
 import java.util.List;
@@ -603,42 +603,42 @@ public class ObservabilityConfiguration implements WsConfigurer {
 }
 ```
 
-Đây là **phương án production** tách biệt với cấu hình `@Profile("soap-payload-diagnostics")`. Nếu đồng thời kích hoạt cả hai, ứng dụng vẫn có thể log raw payload từ `PayloadLoggingInterceptor`; do đó chính sách triển khai phải bảo đảm profile chẩn đoán **không được bật ngoài phạm vi cho phép**.
+This **production approach** is separate from the `@Profile("soap-payload-diagnostics")` config. If both are active simultaneously, `PayloadLoggingInterceptor` will still log raw payloads; deployment policies must ensure the diagnostic profile **cannot be enabled outside permitted environments**.
 
-Mã này trình bày cách đăng ký một interceptor mà không giữ state trong singleton. Đối với dự án thực, có thể khai báo interceptor thành bean ở cấu hình độc lập nếu cần inject các dependency theo constructor, nhưng vẫn chỉ đăng ký **một lần** vào chain.
+This snippet shows registering an interceptor without singleton state. In real projects, declare the interceptor as a bean in a separate configuration if constructor dependencies are needed, while still registering it **once** in the chain.
 
-## 14. So sánh với interceptor phía SOAP client
+## 14. Comparison with SOAP Client Interceptors
 
-Tên lớp **`PayloadLoggingInterceptor`** trong chương này thuộc nhánh `org.springframework.ws.server.endpoint.interceptor` và triển khai vai trò **server endpoint interceptor**.
+`PayloadLoggingInterceptor` in this chapter lives under `org.springframework.ws.server.endpoint.interceptor` and serves as a **server endpoint interceptor**.
 
-Client `WebServiceTemplate` có cơ chế interceptor khác: `org.springframework.ws.client.support.interceptor.ClientInterceptor`. Hai interface có **chữ ký callback khác nhau**; không thể mặc nhiên gắn server `PayloadLoggingInterceptor` trực tiếp vào mảng client interceptor.
+`WebServiceTemplate` clients use a separate mechanism: `org.springframework.ws.client.support.interceptor.ClientInterceptor`. The two interfaces have **different callback signatures**; you cannot attach a server `PayloadLoggingInterceptor` directly to a client interceptor array.
 
-Với client, flow thường là:
+On the client side, the flow typically runs:
 
 ```text
 Business code / WebServiceTemplate
-    -> marshal request JAXB
+    -> marshal JAXB request
     -> client interceptor / callback
     -> HTTP/TLS + WS-Security transport
     -> SOAP server
     <- SOAP response / Fault
     -> client interceptor / fault resolver
-    -> unmarshal về Java
+    -> unmarshal to Java
 ```
 
-Muốn chẩn đoán client, có thể:
+For client diagnostics, you can:
 
-- Sử dụng một **ClientInterceptor** riêng, với cùng chính sách không log raw XML.
-- Chạy mock SOAP server bằng `MockWebServiceServer` để assert request XML mà template gửi ra, thay vì lưu XML production.
-- Bật message tracing của Spring-WS trong môi trường test đã cô lập, khi thực sự cần bản XML.
-- Kiểm tra SOAPAction, endpoint URI, TLS handshake, timeout và security policy ở lớp transport.
-- Dùng correlation ID/các mã event chuẩn hóa để nối log hai phía.
+- Use a dedicated **`ClientInterceptor`** under the same no-raw-XML policy.
+- Run a mock SOAP server with `MockWebServiceServer` to assert outbound request XML sent by the template instead of logging production XML.
+- Enable Spring-WS message tracing in an isolated test environment when raw XML is genuinely needed.
+- Inspect SOAPAction, endpoint URI, TLS handshake, timeouts, and security policy at the transport layer.
+- Use correlation IDs and standardized event codes to link logs across client and server.
 
-Không vì không thấy log từ server `PayloadLoggingInterceptor` mà kết luận client không gửi request: thông điệp có thể bị chặn trên mạng, tại HTTP security, SOAP parser hoặc endpoint mapping.
+Never conclude a client failed to send a request solely because server `PayloadLoggingInterceptor` logged nothing: the message may have been dropped on the network or rejected at HTTP security, the SOAP parser, or endpoint mapping.
 
-## 15. Thứ tự interceptor: logging, validation, WS-Security
+## 15. Interceptor Ordering: Logging, Validation, WS-Security
 
-Một server có thể có nhiều interceptors:
+A server may register multiple interceptors:
 
 ```java
 @Override
@@ -651,92 +651,92 @@ public void addInterceptors(
 }
 ```
 
-Đoạn này là **mã cấu trúc giả định**: ba biến `securityInterceptor`, `validationInterceptor` và `metadataInterceptor` phải là những bean/instance đã được cấu hình theo chính sách thật. Không coi thứ tự trên là công thức đúng cho mọi hệ thống.
+This is **illustrative structural code**: `securityInterceptor`, `validationInterceptor`, and `metadataInterceptor` must be beans/instances configured per real policies. Do not treat this order as a universal formula for every system.
 
-Những câu hỏi cần giải đáp trước khi chọn thứ tự:
+Questions to answer before choosing order:
 
-1. Security interceptor nào xác minh chữ ký và giải mã payload? Nó có thay đổi dạng message trước khi validator đọc không?
-2. XSD validator chạy trên **plaintext đã xác minh** hay trên ciphertext/định dạng chưa đúng?
-3. Logger chỉ ghi metadata hay serialize toàn bộ XML?
-4. Nếu một interceptor trả `false`, interceptor nào không chạy tiếp?
-5. Response và Fault callbacks đi qua chain theo thứ tự nào trong version đang chạy?
-6. Nếu SOAP signature được tạo ở outbound, logging/transform có thay đổi message trước/sau khi ký không?
+1. Which security interceptor verifies signatures and decrypts payloads? Does it alter message form before the validator reads it?
+2. Does the XSD validator run on **verified plaintext** or on ciphertext/malformed input?
+3. Does the logger record metadata only or serialize full XML?
+4. If an interceptor returns `false`, which downstream interceptors skip execution?
+5. In what order do response and Fault callbacks traverse the chain in your active version?
+6. If SOAP signatures are applied outbound, does logging/transformation alter the message before or after signing?
 
-Đừng dựa vào việc “log trước security để xem XML thật” nếu điều đó thu thập token hoặc input chưa xác thực. Cũng đừng coi “log sau security” tự động an toàn vì payload đã được giải mã và có thể **càng nhạy cảm hơn**.
+Do not "log before security to see the raw XML" if doing so captures tokens or unauthenticated inputs. Nor assume "logging after security" is automatically safe, because decrypted payloads can be **even more sensitive**.
 
-### 15.1. Ghi nguyên văn payload có thể tác động tới hiệu năng và stream
+### 15.1. Logging Raw Payloads Can Impact Performance and Streams
 
-Một số SOAP message source được backing bởi buffer, một số khác có thể gắn với stream tùy message factory và transport. Việc đọc XML để log có thể:
+Some SOAP message sources are buffer-backed while others are stream-backed depending on the message factory and transport. Reading XML for logging can:
 
-- Buộc thực hiện thêm một lần transform/serialize.
-- Phân bổ thêm bộ nhớ tương đương kích thước payload.
-- Làm tăng CPU, GC và latency.
-- Phải xử lý namespace declarations và encoding lại.
-- Với custom streaming code, có thể tiêu thụ nguồn XML trước khi JAXB xử lý.
+- Force an extra transform/serialization pass.
+- Allocate additional memory proportional to payload size.
+- Increase CPU usage, GC pressure, and latency.
+- Reprocess namespace declarations and character encodings.
+- In custom streaming code, consume the XML source before JAXB processes it.
 
-`PayloadLoggingInterceptor` do framework cung cấp thường xử lý theo API của framework, nhưng việc thêm **custom logging/redaction interceptor** tự đọc `Source` cần được kiểm thử kỹ với message factory thực. **Không tự giả định một `Source` bất kỳ có thể đọc lại nhiều lần**.
+Framework-provided `PayloadLoggingInterceptor` normally works with framework APIs, whereas adding a **custom logging/redaction interceptor** that reads `Source` directly must be tested thoroughly against your real message factory. **Never assume an arbitrary `Source` can be read multiple times.**
 
-### 15.2. Logging không được thay đổi kết quả nghiệp vụ
+### 15.2. Logging Must Not Alter Business Outcomes
 
-Interceptor quan sát nên không tạo side effect:
+Observability interceptors should produce zero side effects:
 
-- Không thay QName, XML Body hay SOAP Header.
-- Không tự thêm/bỏ phần tử vào thông điệp đang được xác minh chữ ký.
-- Không đổi schema validation policy theo việc bật log.
-- Không biến response thành Fault chỉ vì collector không khả dụng.
-- Không làm SOAP request block vô hạn khi log backend chậm.
-- Không giữ mutable request data ở instance field giữa các thread.
+- Never modify QNames, XML Bodies, or SOAP Headers.
+- Never add or remove elements inside messages undergoing signature verification.
+- Never alter schema validation behavior depending on whether logging is enabled.
+- Never turn a normal response into a Fault just because a log collector is unavailable.
+- Never block SOAP requests indefinitely when the log backend slows down.
+- Never hold mutable request data in instance fields across threads.
 
-Nếu logging bị lỗi do transformer/IO/collector, cần chính sách vận hành rõ: log lỗi một cách an toàn và vẫn giữ tính toàn vẹn của nghiệp vụ trong phạm vi cho phép. Với audit bắt buộc theo pháp lý, đây là yêu cầu riêng cần thiết kế transaction/audit trail, không trộn với debug payload logger.
+If logging fails due to transformer/IO/collector issues, follow a clear operational policy: record the logging error safely while preserving business integrity where permitted. For legally mandated auditing, design dedicated transactional/audit trails rather than mixing them with debug payload loggers.
 
-## 16. Giới hạn kích thước, tốc độ và khả năng chống DoS
+## 16. Size Limits, Rate Limits, and DoS Resistance
 
-Trong production, một SOAP request có thể chứa hàng nghìn phần tử lặp hoặc attachments lớn. Nếu ghi toàn bộ payload, chỉ một request bất thường có thể tạo nhiều MB log, nhiều bản sao trong RAM và chi phí lưu trữ cao.
+In production, a SOAP request may contain thousands of repeated elements or large attachments. If full payloads are logged, a single anomalous request can produce megabytes of logs, multiple RAM copies, and high storage costs.
 
-| Rủi ro | Biểu hiện | Biện pháp |
+| Risk | Manifestation | Mitigation |
 |---|---|---|
-| Payload quá lớn | Tăng heap/GC và dung lượng log | Giới hạn request size từ gateway/server, không raw log |
-| Nhiều request lặp | Log flood và tăng chi phí collector | Rate limit, metric aggregation, sampling có chủ đích |
-| XML quá sâu | Parser/transformer dùng CPU/tài nguyên lớn | XML parser hardening và depth/element limits |
-| Attachment/MTOM | Dữ liệu nhị phân hoặc nội dung tham chiếu quá lớn | Metadata về size/content type, không ghi file |
-| Logging đồng bộ | Latency tăng khi disk/collector chậm | Backend bất đồng bộ có giới hạn hàng đợi và drop policy rõ |
-| Thông điệp lỗi hàng loạt | Fault logging bùng nổ | Ghi mã lỗi ổn định + count, không toàn `detail` |
-| Payload giả chứa newline/text log | Làm nhiễu log hoặc cảnh báo | Structured fields, validate/sanitize inputs |
-| Retention lâu | Dữ liệu nhạy cảm tồn tại lâu hơn nhu cầu | TTL, RBAC, encryption, deletion policy |
+| Oversized payload | Heap/GC spikes and log volume surge | Enforce request size limits at gateway/server; disable raw logs |
+| Repeated requests | Log flooding and collector cost spikes | Rate limiting, metric aggregation, deliberate sampling |
+| Deeply nested XML | Heavy CPU/resource use in parser/transformer | XML parser hardening and depth/element limits |
+| Attachments/MTOM | Huge binary data or referenced content | Log size/content-type metadata only, never file bytes |
+| Synchronous logging | Latency spikes when disk/collector slows | Asynchronous backend with bounded queue and explicit drop policy |
+| Mass error bursts | Fault logging explosion | Log stable error codes + counts, not full `detail` |
+| Fake payloads with newlines/log text | Log forging or noisy alerts | Structured fields, input validation/sanitization |
+| Long retention | Sensitive data outlives operational need | TTL, RBAC, encryption, deletion policies |
 
-**Sampling không tự giải quyết privacy.** Nếu 1% payload được ghi mà mỗi payload vẫn chứa dữ liệu thanh toán, các bản ghi ấy vẫn là dữ liệu nhạy cảm phải bảo vệ. Cân nhắc lấy mẫu **metadata events** trước khi lấy mẫu raw XML.
+**Sampling alone does not solve privacy.** If 1% of payloads are logged and each still contains payment details, those records remain sensitive data requiring protection. Prefer sampling **metadata events** before considering raw XML sampling.
 
-### 16.1. Không dùng log thô để đo số lượng nghiệp vụ
+### 16.1. Never Use Raw Logs to Measure Business Volume
 
-Đếm số đơn/độ trễ nên dựa trên metrics/counters đã được xác định, ví dụ số SOAP calls theo operation/outcome, không dựa vào số dòng `PayloadLoggingInterceptor`. Một request có thể sinh nhiều dòng log, còn một số request thất bại trước interceptor sẽ **không có** dòng nào.
+Counting orders or latency should rely on defined metrics/counters—such as SOAP calls by operation and outcome—never on counting `PayloadLoggingInterceptor` log lines. One request can emit multiple log lines, while requests failing before the interceptor emit **none**.
 
-## 17. Kiểm thử chức năng và bảo mật của payload logging
+## 17. Testing Functionality and Security of Payload Logging
 
-Trong môi trường test, hãy kiểm tra **cả việc có log khi muốn, và không có log khi không được phép**.
+In tests, verify **both that logs appear when intended and do not appear when prohibited**.
 
-| Mã | Ca kiểm thử | Kỳ vọng |
+| ID | Test Case | Expected Behavior |
 |---|---|---|
-| P01 | Profile chẩn đoán bật, request hợp lệ | Interceptor được đăng ký và ghi payload request trong test |
-| P02 | Profile chẩn đoán bật, response hợp lệ | Ghi payload response nếu cấu hình cho phép |
-| P03 | Prefix XML đổi nhưng URI/local name giữ nguyên | Endpoint/validator xử lý như cùng QName |
-| P04 | Metadata-only interceptor ở môi trường thường | Chỉ log event/latency, không chứa XML Body |
-| P05 | Hai request với ID khác nhau chạy đồng thời | Event, correlation và response không lẫn |
-| N01 | Profile chẩn đoán tắt | Không có raw payload log từ interceptor này |
-| N02 | Response chứa email giả `private@example.org` | Log production **không chứa** địa chỉ ấy |
-| N03 | SOAP Header chứa UsernameToken giả | Không ghi raw SOAP Header trong policy thông thường |
-| N04 | Root QName không match endpoint | Không giả định payload interceptor sẽ thấy request |
-| N05 | XML không well-formed | Parser có thể chặn trước interceptor; vẫn có metric/lỗi an toàn |
-| N06 | HTTP auth/TLS thất bại | Không đòi phải có SOAP payload log |
-| N07 | SOAP Fault có detail nhạy cảm | Chỉ log mã lỗi/metadata theo policy |
-| N08 | Client gửi payload rất lớn | Không làm đầy log/heap; giới hạn size có hiệu lực |
-| N09 | WS-Security signature sai | Business service không được gọi, không raw log secret |
-| N10 | Bật cả hai cấu hình logging | Không vi phạm chính sách do profile chẩn đoán bị bật ngoài ý muốn |
+| P01 | Diagnostic profile enabled, valid request | Interceptor registered and logs request payload in test |
+| P02 | Diagnostic profile enabled, valid response | Logs response payload when configured |
+| P03 | XML prefix changes while URI/local name stay identical | Endpoint/validator treats it as the same QName |
+| P04 | Metadata-only interceptor in normal environment | Logs only events/latency, no XML Body |
+| P05 | Two requests with different IDs run concurrently | Events, correlation, and responses do not mix |
+| N01 | Diagnostic profile disabled | Zero raw payload logs from this interceptor |
+| N02 | Response contains synthetic email `private@example.org` | Production logs **do not contain** that address |
+| N03 | SOAP Header contains synthetic UsernameToken | Raw SOAP Header is not logged under normal policy |
+| N04 | Root QName matches no endpoint | Do not assume payload interceptor sees the request |
+| N05 | Non-well-formed XML | Parser may block before interceptor; safe metrics/errors still recorded |
+| N06 | HTTP auth/TLS fails | Do not expect SOAP payload logs |
+| N07 | SOAP Fault has sensitive detail | Logs only error code/metadata per policy |
+| N08 | Client sends very large payload | Does not exhaust logs/heap; size limits apply |
+| N09 | Invalid WS-Security signature | Business service not invoked; no raw secret logged |
+| N10 | Both logging configs enabled | Policy not violated by accidentally enabling diagnostic profile |
 
-### 17.1. Kiểm thử endpoint bằng `MockWebServiceClient`
+### 17.1. Testing Endpoints with `MockWebServiceClient`
 
-`MockWebServiceClient` gửi payload vào Spring-WS application context để kiểm tra endpoint và interceptor; không cần HTTP server thực cho những ca này.
+`MockWebServiceClient` sends payloads into the Spring-WS application context to test endpoints and interceptors without a real HTTP server.
 
-Ví dụ test ý tưởng với XSD mục 3:
+Conceptual test example using the XSD from section 3:
 
 ```java
 import static org.springframework.ws.test.server.RequestCreators.withPayload;
@@ -764,13 +764,13 @@ client.sendRequest(withPayload(request))
       ));
 ```
 
-Đây là **đoạn test lõi**, không phải class JUnit standalone: `applicationContext` phải đến từ Spring test context; XSD, `@Endpoint`, mapper và service nghiệp vụ phải tồn tại. Test này chỉ xác nhận response không là SOAP Fault và hợp lệ với XSD; muốn kiểm riêng log, cần instrument/capture **logger appender trong môi trường test** theo logging backend hoặc kiểm cấu hình interceptor.
+This is a **core test snippet**, not a standalone JUnit class: `applicationContext` must come from a Spring test context with XSD, `@Endpoint`, mappers, and business services present. This test only verifies the response has no SOAP Fault and matches the XSD; to verify logs directly, attach/capture a **test logger appender** for your logging backend or verify interceptor configuration.
 
-**Đừng đưa XML chứa dữ liệu thật vào test fixture** chỉ để xác minh interceptor có hoạt động. Dùng thông tin giả và clear log appender/test context giữa các ca để tránh kết quả test này bị ảnh hưởng ca khác.
+**Never put real production data inside test fixtures** just to verify logging works. Use synthetic values and clear log appenders/test contexts between cases to avoid cross-test interference.
 
-### 17.2. Kiểm thử “không có dữ liệu nhạy cảm” có ý nghĩa hơn test raw log
+### 17.2. Testing "No Sensitive Data Logged" Matters More Than Testing Raw Logs
 
-Với cấu hình production metadata-only, có thể tạo SOAP response chứa email giả `private@example.org`, gửi request, rồi kiểm tra output của test appender:
+With a production metadata-only setup, return a SOAP response containing synthetic email `private@example.org`, send a request, and assert test appender output:
 
 ```text
 Expected:
@@ -785,114 +785,114 @@ Must NOT appear:
   Authorization: Bearer
 ```
 
-Đây là mục tiêu test, không phải bản log cố định của framework. Với backend logging khác nhau, cách capture appender sẽ khác. Nếu policy áp dụng masking cho trường nào, thêm các biến thể namespace/prefix để tránh lỗ hổng regex.
+This expresses test assertions, not a fixed framework log format. Capture mechanisms vary across logging backends. If masking policies apply to specific fields, test namespace/prefix variants to catch regex gaps.
 
-### 17.3. Kiểm thử integration qua HTTP/TLS
+### 17.3. Integration Testing Over HTTP/TLS
 
-Mock test không xác minh:
+Mock tests do not verify:
 
-- Access log/gateway log có raw body hay không.
-- TLS/mTLS certificate và HTTP security.
-- SOAPAction và content type của binding.
-- Error trước endpoint mapping hoặc parsing.
-- Response/Fault qua message factory trên network thật.
-- Giao tiếp với đối tác và logger backend trong môi trường triển khai.
+- Whether access/gateway logs capture raw bodies.
+- TLS/mTLS certificates and HTTP security.
+- SOAPAction and binding content types.
+- Errors prior to endpoint mapping or parsing.
+- Responses/Faults via the real network message factory.
+- Interoperability with partners and log backends in the deployment environment.
 
-Cần integration test với server thực, request hợp lệ/sai hợp đồng và proxy nếu hệ thống có gateway. Từ đó bảo đảm log không bị nhân bản ngoài chủ đích và endpoint vẫn xử lý SOAP đúng.
+Run integration tests against a real server using valid/contract-violating requests and proxies if a gateway exists. That confirms logs are not unintentionally duplicated and endpoints still process SOAP properly.
 
-## 18. Chẩn đoán: có interceptor nhưng không thấy log
+## 18. Troubleshooting: Interceptor Configured Yet No Logs Appear
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm |
+| Symptom | Common Cause | How to Check |
 |---|---|---|
-| Không có payload log | Profile chưa bật hoặc `WsConfigurer` chưa được nạp | Kiểm component scan/profile và danh sách interceptor |
-| Có log metadata nhưng không có XML | Production config cố tình không raw log | Xác nhận chính sách trước khi bật chẩn đoán |
-| Request hợp lệ nhưng không thấy log | Logger category/level lọc hoặc interceptor không trong chain | Kiểm cấu hình backend và mapping |
-| WSDL tải được nhưng SOAP POST không log | WSDL publication khác endpoint dispatch | Kiểm servlet mapping, `@PayloadRoot` |
-| HTTP 401/403 | HTTP/TLS security chặn trước interceptor | Kiểm gateway/filter/certificate |
-| No endpoint mapping | QName root sai `targetNamespace`/local name | Dùng parser namespace-aware, đối chiếu XSD/WSDL |
-| Request xuất log nhưng response không | Interceptor chain hoặc `setLogResponse(false)`, lỗi xử lý | Kiểm callback/outcome và configuration |
-| Fault không xuất log | `setLogFault(false)` hoặc Fault xảy ra trước chain | Phân loại giai đoạn lỗi |
-| Log thiếu SOAP Header | Đúng phạm vi của PayloadLoggingInterceptor | Không vội chuyển sang Envelope raw logging production |
-| Log XML khác prefix trong mẫu | Serializer chọn namespace prefix khác | So QName và validation, không raw string |
-| CPU/GC tăng khi debug | Serialize XML thêm, payload lớn, logger chậm | Tắt raw log, đo latency, áp size/rate limits |
-| Xuất hiện email/token trong log | Chính sách masking/collector không phù hợp | Dừng raw logging, cô lập/xử lý log đã thu, rà soát truy cập |
-| Không có log cho request malformed | Parser lỗi trước endpoint interceptor | Quan sát error ở tầng transport/parser an toàn |
-| Trùng dòng payload | Đăng ký interceptor hai lần hoặc bật tracing khác | Rà soát cấu hình Java/XML/logger levels |
+| No payload logs | Profile disabled or `WsConfigurer` not loaded | Check component scan/profile and interceptor list |
+| Metadata logs appear but no XML | Production config intentionally avoids raw logs | Confirm policy before enabling diagnostics |
+| Valid request produces no logs | Logger category/level filtered or interceptor not in chain | Inspect logging backend config and mapping |
+| WSDL loads yet SOAP POST logs nothing | WSDL publication differs from endpoint dispatch | Check servlet mapping, `@PayloadRoot` |
+| HTTP 401/403 | HTTP/TLS security blocks before interceptor | Inspect gateway/filter/certificates |
+| No endpoint mapping | Root QName has wrong `targetNamespace`/local name | Use namespace-aware parser; compare against XSD/WSDL |
+| Request logs appear but response does not | Interceptor chain or `setLogResponse(false)` or processing failure | Check callbacks/outcome and configuration |
+| Faults produce no logs | `setLogFault(false)` or Fault occurred before chain | Classify failure stage |
+| Logs omit SOAP Headers | Expected behavior of `PayloadLoggingInterceptor` | Do not jump straight to production raw Envelope logging |
+| Logged XML uses different prefixes than sample | Serializer chose different namespace prefixes | Compare QNames and validation, not raw strings |
+| CPU/GC spikes during debugging | Extra XML serialization, large payloads, slow logger | Disable raw logs, measure latency, apply size/rate limits |
+| Emails/tokens appear in logs | Inadequate masking/collector policy | Stop raw logging, quarantine/clean collected logs, review access |
+| No logs for malformed requests | Parser failed before endpoint interceptors | Observe errors safely at transport/parser layer |
+| Duplicate payload lines | Interceptor registered twice or extra tracing enabled | Audit Java/XML configs and logger levels |
 
-### 18.1. Quy trình debug theo thứ tự
+### 18.1. Step-by-Step Debugging Workflow
 
-1. Kiểm request có tới host/port/servlet mapping không, TLS/HTTP auth có chặn không.
-2. Kiểm SOAP Envelope và phiên bản binding.
-3. Đọc expanded QName của payload root và so với `@PayloadRoot`/WSDL part.
-4. Xác nhận endpoint mapping thành công; khi chưa có endpoint, interceptor payload có thể chưa chạy.
-5. Kiểm profile, `WsConfigurer` và interceptor được đăng ký **một lần**.
-6. Kiểm logger category, level, appender và collector; không tự bật mức TRACE tràn lan.
-7. Nếu thấy payload request nhưng không thấy response, kiểm callback response/Fault, validation và exception resolver.
-8. Đối chiếu dữ liệu XML với XSD/JAXB; logging không thay việc validate.
-9. Khi sự cố liên quan security, kiểm logs của tầng WS-Security và transport ở **dạng đã lọc**, không ghi token/chữ ký.
-10. Tắt chẩn đoán, kiểm policy retention và hậu kiểm dữ liệu đã phát sinh.
+1. Verify the request reaches the host/port/servlet mapping and is not blocked by TLS/HTTP auth.
+2. Inspect the SOAP Envelope and binding version.
+3. Read the expanded QName of the payload root and compare with `@PayloadRoot`/WSDL part.
+4. Confirm endpoint mapping succeeded; without an endpoint, payload interceptors may not run.
+5. Check profiles, `WsConfigurer`, and that the interceptor is registered **once**.
+6. Check logger category, level, appenders, and collectors; never blindly set `TRACE` across everything.
+7. If request payloads appear without responses, check response/Fault callbacks, validation, and exception resolvers.
+8. Validate XML against XSD/JAXB; logging does not replace validation.
+9. For security issues, inspect **filtered** WS-Security and transport logs without recording tokens/signatures.
+10. Turn diagnostics back off, check retention policies, and clean up generated logs.
 
-## 19. Bài thực hành: xây dựng chính sách quan sát cho SOAP service
+## 19. Practice Exercise: Designing an Observability Policy for a SOAP Service
 
-**Bối cảnh:** service SOAP contract-first cung cấp operation `GetOrderStatus`. Request chỉ chứa `orderId`, response chứa `status` và có thể chứa `customerEmail`. Hệ thống dùng HTTPS/mTLS và WS-Security Signature cho những đối tác cần xác thực mức message. Nhóm muốn phát hiện request sai namespace và SOAP Fault trong production, nhưng không được lưu email/credential.
+**Context:** A contract-first SOAP service provides `GetOrderStatus`. Requests carry only `orderId`; responses carry `status` and optionally `customerEmail`. The system uses HTTPS/mTLS and WS-Security Signatures for partners needing message-level authentication. The team wants to detect wrong-namespace requests and SOAP Faults in production without ever storing emails or credentials.
 
-### 19.1. Yêu cầu thiết kế
+### 19.1. Design Requirements
 
-1. Trong môi trường local với dữ liệu giả, cho phép bật `PayloadLoggingInterceptor` bằng profile `soap-payload-diagnostics`.
-2. Production mặc định chỉ chạy `SoapMetadataLoggingInterceptor`; raw payload log phải tắt.
-3. Event log có operation name đã xác định, outcome, latency và correlation ID đã qua lọc nếu cần.
-4. Không ghi `customerEmail`, `wsse:Security`, HTTP `Authorization` hoặc raw SOAP Fault detail.
-5. Khi request có QName sai và không tìm được endpoint, hệ thống vẫn có metric lỗi ở tầng HTTP/dispatcher phù hợp mà không phụ thuộc `PayloadLoggingInterceptor`.
-6. Khi SOAP Fault phát sinh, ghi fault category/code chuẩn hóa, không ghi raw exception stack trace cho client.
-7. Chạy test SOAP 1.1 request đúng, request sai namespace, request lỗi validation và lỗi chữ ký.
-8. Kiểm payload logging không làm thay đổi XML hoặc vi phạm WS-Security signature.
-9. Có quy trình phê duyệt, expiration và dọn dẹp log khi cần bật chẩn đoán đặc biệt.
+1. In local environments with synthetic data, allow enabling `PayloadLoggingInterceptor` via the `soap-payload-diagnostics` profile.
+2. Production must run only `SoapMetadataLoggingInterceptor` by default; raw payload logging must stay off.
+3. Log events include resolved operation name, outcome, latency, and a sanitized correlation ID if applicable.
+4. Never log `customerEmail`, `wsse:Security`, HTTP `Authorization`, or raw SOAP Fault details.
+5. When a request has a wrong QName and matches no endpoint, the system still records error metrics at the appropriate HTTP/dispatcher layer without relying on `PayloadLoggingInterceptor`.
+6. When a SOAP Fault occurs, log a normalized fault category/code without exposing raw exception stack traces to clients.
+7. Test valid SOAP 1.1 requests, wrong-namespace requests, validation failures, and signature failures.
+8. Verify payload logging does not alter XML or break WS-Security signatures.
+9. Establish an approval, expiration, and log-cleanup workflow whenever special diagnostics are needed.
 
-### 19.2. Chọn cơ chế đúng với nhu cầu
+### 19.2. Choosing the Right Mechanism for Each Need
 
-| Nhu cầu | Cơ chế nên ưu tiên |
+| Need | Preferred Mechanism |
 |---|---|
-| Xem payload để xác nhận QName/XSD khi phát triển | `PayloadLoggingInterceptor` trong test/local có kiểm soát |
-| Quan sát số request và latency production | Metadata-only interceptor + metrics |
-| Kiểm XSD của request/response | `PayloadValidatingInterceptor` |
-| Xác minh token/chữ ký | WS-Security interceptor và security policy |
-| Kiểm URL, TLS, HTTP 401/403 | HTTP/gateway/transport observability |
-| Kiểm SOAP Header trong test | SOAP-aware matcher/interceptor test fixture, không raw log production |
-| Kiểm client gửi đúng payload | `MockWebServiceServer` hoặc client integration test |
-| Kiểm server xử lý đúng | `MockWebServiceClient` và HTTP integration test |
-| Lưu audit transaction có giá trị pháp lý | Hệ thống audit riêng với quyền/retention/tính toàn vẹn |
+| Inspecting payloads during development to verify QName/XSD | `PayloadLoggingInterceptor` in controlled local/test environments |
+| Observing production request counts and latency | Metadata-only interceptor + metrics |
+| Validating request/response XSDs | `PayloadValidatingInterceptor` |
+| Verifying tokens/signatures | WS-Security interceptor and security policy |
+| Monitoring URL, TLS, HTTP 401/403 | HTTP/gateway/transport observability |
+| Checking SOAP Headers in tests | SOAP-aware matchers/interceptor test fixtures, never production raw logs |
+| Verifying client sends the right payload | `MockWebServiceServer` or client integration tests |
+| Verifying server processes correctly | `MockWebServiceClient` and HTTP integration tests |
+| Storing legally binding transaction audits | Dedicated audit system with access control/retention/integrity |
 
-### 19.3. Câu hỏi tự kiểm tra
+### 19.3. Self-Check Questions
 
-1. `PayloadLoggingInterceptor` chủ yếu ghi gì: toàn SOAP Envelope, HTTP headers hay SOAP Body payload?
-2. Vì sao `soap:Header` có WS-Security UsernameToken không nên bị ghi nguyên văn để “điều tra lỗi”?
-3. Vì sao một request bị HTTP 401 có thể không xuất hiện trong log của interceptor này?
-4. Nếu root QName sai, endpoint interceptor có chắc chạy không?
-5. `setLogResponse(true)` có đồng nghĩa mọi SOAP Fault đều được log không?
-6. Vì sao việc đổi prefix `ord` thành `x` không nhất thiết làm request sai hợp đồng?
-7. Vì sao regex tìm `<ord:customerEmail>` không bảo đảm mask dữ liệu?
-8. Một signed SOAP message có được sửa payload trực tiếp để xóa email trước khi endpoint xử lý không?
-9. Khi production chỉ log `soap_dispatch_completed durationMs`, làm sao vẫn kiểm được độ trễ và tỷ lệ lỗi?
-10. Server và client interceptor có dùng cùng interface hay không?
-11. Khi bật payload logging làm heap tăng đột ngột, nên kiểm những chi phí nào?
-12. Metadata-only logging có tự thay việc validate XSD, xác thực token hoặc phân quyền người gọi không?
+1. What does `PayloadLoggingInterceptor` primarily log: the full SOAP Envelope, HTTP headers, or the SOAP Body payload?
+2. Why should a `soap:Header` containing a WS-Security UsernameToken not be logged verbatim to "investigate errors"?
+3. Why might a request rejected with HTTP 401 never appear in this interceptor's logs?
+4. If the root QName is wrong, is the endpoint interceptor guaranteed to run?
+5. Does `setLogResponse(true)` mean every SOAP Fault is logged?
+6. Why does changing prefix `ord` to `x` not necessarily make a request violate the contract?
+7. Why does a regex matching `<ord:customerEmail>` fail to guarantee data masking?
+8. Should a signed SOAP message have its payload edited directly to strip an email before reaching the endpoint?
+9. When production only logs `soap_dispatch_completed durationMs`, how can latency and error rates still be monitored?
+10. Do server and client interceptors share the same interface?
+11. If enabling payload logging causes a sudden heap spike, which costs should be examined?
+12. Does metadata-only logging replace XSD validation, token authentication, or caller authorization?
 
-**Đáp án tham khảo:** (1) SOAP Body payload; (2) lộ token/chữ ký và dữ liệu an ninh; (3) chặn ở HTTP trước SOAP endpoint; (4) không; (5) không, phụ thuộc callback/điểm lỗi và cấu hình; (6) QName vẫn cùng URI/local part; (7) prefix và default namespace có thể khác; (8) không, có thể phá chữ ký và contract; (9) đo metrics/structured events không chứa payload; (10) không, server `EndpointInterceptor` khác client `ClientInterceptor`; (11) serialize XML thêm, buffering, GC, appender/collector chậm; (12) không.
+**Reference Answers:** (1) SOAP Body payload; (2) exposes tokens/signatures and security data; (3) blocked at HTTP before SOAP endpoints; (4) no; (5) no, depends on callbacks/failure points and config; (6) QName still has the same URI/local part; (7) prefixes and default namespaces can vary; (8) no, it can break signatures and contracts; (9) payload-free metrics/structured events; (10) no, server `EndpointInterceptor` differs from client `ClientInterceptor`; (11) extra XML serialization, buffering, GC, slow appenders/collectors; (12) no.
 
-### 19.4. Thử nghiệm mở rộng
+### 19.4. Extended Verification
 
-Thực hiện ba lượt test trên cùng bộ cấu hình:
+Run three test passes on the same configuration set:
 
-- **Local chẩn đoán:** bật profile, dùng dữ liệu giả; xác minh request/response payload được log và không có dữ liệu thật.
-- **Production giả lập:** tắt profile; chạy request có `customerEmail=private@example.org` trong response và kiểm toàn bộ log không chứa giá trị đó.
-- **Tải đồng thời:** gửi nhiều yêu cầu với orderId khác nhau, có một nhóm lỗi Fault; kiểm metadata không bị trộn giữa request, request duration ổn định và log volume không tăng theo kích thước Body.
+- **Local diagnostics:** profile enabled, synthetic data; confirm request/response payloads appear in logs and zero real data is present.
+- **Simulated production:** profile disabled; execute a request returning `customerEmail=private@example.org` and verify zero logs anywhere contain that address.
+- **Concurrent load:** send many concurrent requests with distinct order IDs, including a Fault subset; verify metadata never mixes across requests, latency stays stable, and log volume does not scale with Body size.
 
-Trong mỗi lượt, phải xác nhận SOAP response/Fault **vẫn đúng XSD/WSDL**; không được đổi nghiệp vụ chỉ vì bật/tắt logger.
+In every pass, confirm SOAP responses/Faults **still conform to XSD/WSDL**; business behavior must never change merely because a logger is enabled or disabled.
 
-## 20. Tổng kết
+## 20. Summary
 
-`PayloadLoggingInterceptor` là công cụ Spring Web Services hữu ích để **ghi nội dung payload XML** khi server xử lý một endpoint SOAP. Nó giúp quan sát request/response trong quá trình phát triển và gỡ lỗi QName/JAXB/contract, nhưng **không phải** một cơ chế ghi trọn Envelope, một bộ kiểm XSD hay lớp bảo mật. Một số lỗi — TLS, HTTP auth, parser, SOAP version, endpoint mapping — có thể xảy ra trước khi interceptor được gọi.
+`PayloadLoggingInterceptor` is a helpful Spring Web Services tool for **logging XML payload contents** while the server processes a SOAP endpoint. It aids development and debugging of QNames, JAXB, and contracts, yet **it is neither** a full Envelope recorder, an XSD validator, nor a security layer. Failures such as TLS, HTTP auth, parsing, SOAP version mismatches, or endpoint mapping misses can occur before the interceptor is ever invoked.
 
-Vì SOAP Body có thể chứa PII, bí mật nghiệp vụ hoặc dữ liệu bị bảo vệ, **raw payload logging chỉ nên bật trong môi trường và khoảng thời gian được kiểm soát**. Trong production, ưu tiên event/metrics đã chuẩn hóa, correlation ID đã lọc, mã lỗi ổn định và thời gian xử lý. Khi phải thu XML, hãy dùng bản sao, allowlist QName, masking an toàn, giới hạn tài nguyên và chính sách truy cập/retention nghiêm ngặt; không dùng regex theo prefix hay chỉnh message đã ký.
+Because SOAP Bodies can contain PII, trade secrets, or protected records, **raw payload logging must only be enabled in controlled environments and bounded time windows**. In production, prefer standardized events/metrics, sanitized correlation IDs, stable error codes, and processing durations. Whenever XML must be captured, work on a copy, enforce a QName allowlist, mask safely, bound resources, and enforce strict access/retention policies—never rely on prefix regexes or modify signed messages.
 
-Kết hợp quan sát đúng phạm vi với **XSD/WSDL contract-first**, JAXB/OXM, `@PayloadRoot`, `PayloadValidatingInterceptor`, SOAP Fault, XML parser hardening, TLS và WS-Security giúp hệ thống tích hợp doanh nghiệp vừa dễ chẩn đoán vừa bảo vệ dữ liệu, không đánh đổi bảo mật để lấy sự tiện lợi của log.
+Combining properly scoped observability with **contract-first XSD/WSDL**, JAXB/OXM, `@PayloadRoot`, `PayloadValidatingInterceptor`, SOAP Faults, XML parser hardening, TLS, and WS-Security keeps enterprise integrations easy to diagnose without trading away security for log convenience.

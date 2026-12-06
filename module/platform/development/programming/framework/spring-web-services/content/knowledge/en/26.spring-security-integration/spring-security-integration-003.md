@@ -1,35 +1,35 @@
-# UserDetailsService và callback xác minh danh tính cho WS-Security
+# UserDetailsService and Identity Verification Callbacks for WS-Security
 
-Trong Spring Web Services (Spring-WS), một SOAP request có thể chứa **WS-Security UsernameToken** ở SOAP Header thay vì sử dụng HTTP Basic hoặc OAuth token trong HTTP headers. Để xác thực người gửi, hệ thống phải đọc token, kiểm chính sách mật khẩu/nonce/timestamp, tra cứu danh tính, kiểm mật khẩu theo đúng cơ chế, xác lập **Authentication** và cuối cùng **phân quyền nghiệp vụ**. Đây là nơi **Apache WSS4J**, **Spring Security**, `UserDetailsService` và **callback xác minh danh tính** gặp nhau.
+In Spring Web Services (Spring-WS), a SOAP request may carry a **WS-Security UsernameToken** in the SOAP Header instead of using HTTP Basic or an OAuth token in HTTP headers. To authenticate the sender, the system must read the token, check password/nonce/timestamp policies, look up the identity, verify the password under the right mechanism, establish an **Authentication**, and finally enforce **business authorization**. This is where **Apache WSS4J**, **Spring Security**, `UserDetailsService`, and **identity verification callbacks** meet.
 
-Một lỗi thiết kế thường gặp là tưởng `UserDetailsService.loadUserByUsername(...)` đã “đăng nhập” người dùng, hoặc tưởng việc WSS4J báo UsernameToken hợp lệ đã tự trao quyền gọi mọi SOAP operation. Một lỗi khó hơn xuất hiện khi hệ thống lưu mật khẩu **BCrypt/Argon2** nhưng lại yêu cầu nhận **UsernameToken PasswordDigest**: cơ chế digest trong chuẩn UsernameToken cần một bí mật dùng để tính lại digest, trong khi hash thích ứng một chiều không thể đơn giản biến ngược thành mật khẩu gốc.
+A common design mistake is assuming `UserDetailsService.loadUserByUsername(...)` already "logs the user in," or assuming that WSS4J reporting a valid UsernameToken automatically grants permission to invoke any SOAP operation. A trickier bug arises when a system stores **BCrypt/Argon2** passwords yet expects to accept **UsernameToken PasswordDigest**: the standard UsernameToken digest requires a secret to recompute the digest, whereas a one-way adaptive hash cannot simply be reversed back into the original password.
 
-Bài thuộc chương **Tích hợp Spring Security** trong module **SPRING_WEB_SERVICES**, đặt trong kiến trúc SOAP **contract-first** với XSD/WSDL, JAXB/OXM, `@Endpoint` và `WebServiceTemplate`. Chúng ta sẽ kết nối xử lý WS-Security với Spring Security và đồng thời giữ đúng các lớp bảo vệ khác: SOAP Fault, interceptor, XML hardening, TLS/mTLS, XML Signature, chứng chỉ, kiểm thử tương thích và chống replay.
+This lesson belongs to the **Spring Security Integration** chapter in the **SPRING_WEB_SERVICES** module, situated within a **contract-first** SOAP architecture with XSD/WSDL, JAXB/OXM, `@Endpoint`, and `WebServiceTemplate`. We will connect WS-Security processing to Spring Security while keeping the other protection layers intact: SOAP Faults, interceptors, XML hardening, TLS/mTLS, XML Signature, certificates, interoperability testing, and replay protection.
 
-> **Nguyên tắc:** `UserDetailsService` là **nguồn tải thông tin người dùng**, không phải bộ kiểm mật khẩu; `AuthenticationManager`/`AuthenticationProvider` chịu trách nhiệm xác thực; WSS4J callback bridge chuyển thông tin token tới cơ chế phù hợp; **authorization** phải kiểm thêm quyền, tenant và operation. Không nhận `UsernameToken PasswordDigest` chỉ vì có username trong database.
+> **Principle:** `UserDetailsService` is a **user-details loader**, not a password verifier; `AuthenticationManager`/`AuthenticationProvider` is responsible for authentication; the WSS4J callback bridge passes token details to the right mechanism; **authorization** must additionally check permissions, tenant, and operation. Never accept `UsernameToken PasswordDigest` merely because a username exists in the database.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Hoàn thành bài, bạn có thể:
+Upon completing this lesson, you will be able to:
 
-1. Mô tả đường đi của một SOAP request có `wsse:UsernameToken` qua HTTP/TLS, Spring-WS, WSS4J, Spring Security và endpoint.
-2. Phân biệt **UsernameToken PasswordText**, **UsernameToken PasswordDigest**, **nonce**, `wsu:Created` và các yêu cầu replay protection.
-3. Giải thích trách nhiệm của `UserDetailsService`, `UserDetails`, `PasswordEncoder`, `DaoAuthenticationProvider`, `AuthenticationManager` và `SecurityContextHolder`.
-4. Nhận diện vai trò của `CallbackHandler`/`WSPasswordCallback` và các integration callback handler trong Spring-WS.
-5. Cấu hình `Wss4jSecurityInterceptor` theo hướng yêu cầu xác thực inbound UsernameToken, không bỏ qua token thiếu/sai.
-6. Hiểu vì sao so sánh `PasswordDigest` với một BCrypt hash như một chuỗi thường **không đúng**, và chọn phương án an toàn, tương thích.
-7. Ánh xạ danh tính đã xác thực tới authorities, kiểm quyền thao tác SOAP và tenant/resource-level authorization.
-8. Phân biệt xác thực HTTP filter chain với xác thực message-level của SOAP interceptor, tránh tạo đường đi bỏ qua bảo mật.
-9. Thiết kế SOAP Fault/transport error an toàn, không lộ chi tiết tài khoản hoặc mật khẩu.
-10. Viết unit/integration/negative tests cho sai mật khẩu, tài khoản bị khóa, replay, token thiếu, quyền không đủ và nhiều request đồng thời.
+1. Trace the path of a SOAP request carrying `wsse:UsernameToken` through HTTP/TLS, Spring-WS, WSS4J, Spring Security, and the endpoint.
+2. Distinguish **UsernameToken PasswordText**, **UsernameToken PasswordDigest**, **nonce**, `wsu:Created`, and replay-protection requirements.
+3. Explain the responsibilities of `UserDetailsService`, `UserDetails`, `PasswordEncoder`, `DaoAuthenticationProvider`, `AuthenticationManager`, and `SecurityContextHolder`.
+4. Identify the role of `CallbackHandler`/`WSPasswordCallback` and Spring-WS integration callback handlers.
+5. Configure `Wss4jSecurityInterceptor` to mandate inbound UsernameToken validation without skipping missing/invalid tokens.
+6. Understand why comparing a `PasswordDigest` against a BCrypt hash as plain strings is **wrong**, and choose a safe, compatible alternative.
+7. Map verified identities to authorities, enforcing SOAP operation permissions and tenant/resource-level authorization.
+8. Distinguish HTTP filter-chain authentication from SOAP interceptor message-level authentication, avoiding security bypass routes.
+9. Design safe SOAP Faults/transport errors that do not leak account or password details.
+10. Write unit, integration, and negative tests for bad passwords, locked accounts, replays, missing tokens, insufficient permissions, and concurrent requests.
 
-## 2. Bức tranh tổng thể: ba quyết định khác nhau
+## 2. The Big Picture: Three Distinct Decisions
 
-Một request đi qua tối thiểu ba câu hỏi:
+A request faces at least three questions:
 
-- **Authentication — người gửi là ai?** UsernameToken được xử lý theo policy; thông tin tài khoản được tải, mật khẩu/credential được xác thực, account status được kiểm.
-- **Authorization — được làm gì?** User đã xác thực có `GrantedAuthority`/role nào, có được gọi operation và tác động tới tenant/đơn hàng này không?
-- **Message integrity/freshness — có thể tin nội dung nào?** Token/Body/header có được bảo vệ bằng TLS và, nếu cần end-to-end, bằng XML Signature, Timestamp/replay policy không?
+- **Authentication — who is the sender?** UsernameToken is processed per policy; account details are loaded, password/credentials are verified, and account status is checked.
+- **Authorization — what may they do?** Which `GrantedAuthority`/roles does the authenticated user hold, and are they permitted to invoke this operation and affect this tenant/order?
+- **Message integrity/freshness — what content can be trusted?** Are the token/Body/headers protected by TLS and, if needed end-to-end, by XML Signature and Timestamp/replay policies?
 
 ```mermaid
 sequenceDiagram
@@ -41,45 +41,45 @@ sequenceDiagram
     participant U as UserDetailsService
     participant E as Secured business service
     C->>H: HTTP POST + SOAP Envelope
-    H->>W: Request qua transport controls
-    W->>W: Đọc wsse:Security / UsernameToken
-    W->>B: Xác minh credential theo token policy
+    H->>W: Request past transport controls
+    W->>W: Read wsse:Security / UsernameToken
+    W->>B: Verify credential per token policy
     B->>A: authenticate(username, credential)
     A->>U: loadUserByUsername(username)
     U-->>A: UserDetails + password hash + authorities
-    A-->>B: Authentication hoặc lỗi
-    B-->>W: Kết quả xác thực
+    A-->>B: Authentication or error
+    B-->>W: Authentication result
     W->>E: Invoke endpoint → secured service
-    E->>E: Kiểm operation + tenant/resource
-    E-->>C: SOAP response hoặc Fault an toàn
+    E->>E: Check operation + tenant/resource
+    E-->>C: SOAP response or safe Fault
 ```
 
-Sơ đồ mô tả **đường tích hợp PasswordText với Spring Security**. Với PasswordDigest, WSS4J có thể cần **lookup bí mật qua callback rồi tự kiểm digest** thay vì gọi `AuthenticationManager` bằng password gốc; đây là hai mô hình xác thực khác nhau. Cách đưa `Authentication` vào `SecurityContextHolder` cũng phụ thuộc integration handler và request lifecycle được cấu hình — **không tự suy ra mọi callback đều làm việc đó**.
+The diagram depicts the **PasswordText integration path with Spring Security**. For PasswordDigest, WSS4J may need to **look up a secret via the callback and verify the digest itself** instead of calling `AuthenticationManager` with a raw password; these are two distinct authentication models. How `Authentication` is placed into `SecurityContextHolder` also depends on the configured integration handler and request lifecycle—**never assume every callback does that automatically**.
 
-### Phân tách trách nhiệm
+### Separation of Responsibilities
 
-| Thành phần | Làm gì? | Không tự làm |
+| Component | What It Does | What It Does Not Do Automatically |
 |---|---|---|
-| HTTP TLS/mTLS + `SecurityFilterChain` | Bảo vệ transport, áp HTTP authentication/policy | Parse và verify UsernameToken theo WS-Security mặc định |
-| Spring-WS `MessageDispatcherServlet` | Nhận SOAP, ánh xạ endpoint và message processing | Tự xác thực mọi user/token |
-| `Wss4jSecurityInterceptor` | Xử lý WSS4J security actions theo cấu hình | Cấp quyền nghiệp vụ cho tenant |
-| `CallbackHandler`/WSS4J validator | Cung cấp/kiểm credential theo token type | Tự biết mọi mật khẩu và role nếu chưa được nối |
-| `UserDetailsService` | Tải user + hash + status + authorities | So sánh mật khẩu và đăng nhập |
-| `PasswordEncoder` | Kiểm raw password với stored hash trong flow phù hợp | Tự kiểm UsernameToken PasswordDigest từ bcrypt hash |
-| `AuthenticationManager` | Xác thực bằng `AuthenticationProvider` | Xác định quyền vào từng object nghiệp vụ |
-| `SecurityContextHolder` | Giữ `Authentication` hiện tại trong scope phù hợp | Tự tạo hoặc dọn context trên mọi custom thread |
-| `@PreAuthorize`/service policy | Kiểm quyền/role/tenant khi thực thi | Thay XSD validation hoặc WS-Security signature |
-| `FaultMessageResolver` / exception handling | Chuyển lỗi theo SOAP client/server policy | Biến lỗi mật khẩu thành chi tiết lộ tài khoản |
+| HTTP TLS/mTLS + `SecurityFilterChain` | Protects transport, enforces HTTP authentication/policy | Parse and verify UsernameToken per WS-Security by default |
+| Spring-WS `MessageDispatcherServlet` | Receives SOAP, maps endpoints, processes messages | Automatically authenticate every user/token |
+| `Wss4jSecurityInterceptor` | Executes configured WSS4J security actions | Grant business permissions for a tenant |
+| `CallbackHandler`/WSS4J validator | Supplies/verifies credentials per token type | Know passwords and roles unless wired |
+| `UserDetailsService` | Loads user + hash + status + authorities | Compare passwords or log users in |
+| `PasswordEncoder` | Checks raw password against stored hash in the proper flow | Verify UsernameToken PasswordDigest directly from a bcrypt hash |
+| `AuthenticationManager` | Authenticates via `AuthenticationProvider` | Determine access to specific business objects |
+| `SecurityContextHolder` | Holds current `Authentication` within the proper scope | Automatically create or clean up context on custom threads |
+| `@PreAuthorize`/service policy | Enforces permissions/roles/tenant on execution | Replace XSD validation or WS-Security signatures |
+| `FaultMessageResolver` / exception handling | Translates errors per SOAP client/server policy | Expose account existence details on password errors |
 
-## 3. Hợp đồng SOAP và bảo mật: Body khác Security Header
+## 3. SOAP Contract and Security: Body vs. Security Header
 
-Giả sử operation `SubmitPayment` có hợp đồng document/literal với Body element:
+Suppose operation `SubmitPayment` has a document/literal contract with Body element:
 
 ```text
 {urn:example:payments:v1}SubmitPaymentRequest
 ```
 
-XSD tối giản:
+Minimal XSD:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -112,17 +112,17 @@ XSD tối giản:
 </xs:schema>
 ```
 
-WSDL xác định operation, input/output `wsdl:part` và SOAP binding. **UsernameToken không được thêm như một child của `SubmitPaymentRequest`**: WS-Security token nằm trong `wsse:Security` thuộc **SOAP Header**, và yêu cầu bảo mật của operation được mô tả qua **WS-SecurityPolicy** hoặc profile tài liệu tích hợp tương đương.
+WSDL defines operations, input/output `wsdl:part` elements, and the SOAP binding. **UsernameToken is not added as a child of `SubmitPaymentRequest`**: the WS-Security token resides inside `wsse:Security` in the **SOAP Header**, and the operation's security requirements are described via **WS-SecurityPolicy** or an equivalent integration profile document.
 
-### Vì sao không tin `tenantId` trong Body như danh tính?
+### Why Not Trust `tenantId` in the Body as Identity?
 
-`tenantId` là giá trị do client gửi. Kẻ gọi có username của tenant A có thể tự ghi `TENANT-B` nếu không có kiểm tra. Dù password đúng, server vẫn phải xác minh **user có quyền giao dịch cho tenant B hay không**. Đây là **object-level authorization**, hoàn toàn tách với kết quả UsernameToken authentication.
+`tenantId` is a client-supplied value. A caller holding credentials for tenant A could easily write `TENANT-B` if unchecked. Even with a valid password, the server must verify **whether the user is permitted to transact for tenant B**. This is **object-level authorization**, completely separate from UsernameToken authentication.
 
-Một WSDL/XSD đúng cũng không xác thực caller: XSD chỉ kiểm `amount` có kiểu decimal và các child đúng sequence; nó không biết signing identity hoặc role.
+A valid WSDL/XSD does not authenticate the caller either: XSD only checks that `amount` is a decimal and child elements follow the sequence; it knows nothing about signing identity or roles.
 
-## 4. Cấu trúc UsernameToken ở SOAP Header
+## 4. Structure of UsernameToken in the SOAP Header
 
-Một UsernameToken dạng PasswordText thường được serialize như sau:
+A PasswordText UsernameToken is typically serialized as follows:
 
 ```xml
 <soap:Envelope
@@ -154,44 +154,44 @@ Một UsernameToken dạng PasswordText thường được serialize như sau:
 </soap:Envelope>
 ```
 
-**Chỉ là XML minh họa**, không phải message xác thực được: `REDACTED_TEST_SECRET`/`BASE64_TEST_NONCE` là placeholders. Chữ ký X.509, Timestamp độc lập và nonce verification không được mô tả đầy đủ trong ví dụ này. Date/time chỉ là dữ liệu ví dụ lịch sử; khi chạy test nên sinh Created/Nonce theo thời gian và entropy thích hợp.
+**Illustrative XML only**, not an authenticatable message: `REDACTED_TEST_SECRET`/`BASE64_TEST_NONCE` are placeholders. X.509 signatures, standalone Timestamps, and nonce verification are not fully shown in this example. Date/time values are historical example data; tests should generate Created/Nonce using appropriate current time and entropy.
 
-Nhận diện:
+Key elements:
 
-- `wsse:Security`: vùng SOAP Header dành cho WS-Security; phải xử lý đúng SOAP role/`mustUnderstand`.
-- `wsse:UsernameToken`: token mang username, password proof/secret cùng optional Nonce/Created.
-- `Password Type`: xác định PasswordText hay PasswordDigest theo profile.
-- `Nonce`: giá trị ngẫu nhiên dùng để giảm khả năng tái sử dụng token; cần kiểm replay.
-- `wsu:Created`: thời điểm phát token, phục vụ giới hạn tuổi.
-- `soap:Body`: request nghiệp vụ, **không được mặc nhiên coi là đã ký chỉ vì có UsernameToken**.
+- `wsse:Security`: SOAP Header block dedicated to WS-Security; must honor SOAP role/`mustUnderstand`.
+- `wsse:UsernameToken`: token carrying username, password proof/secret, and optional Nonce/Created.
+- `Password Type`: identifies PasswordText or PasswordDigest per profile.
+- `Nonce`: random value reducing token reuse risk; requires replay checking.
+- `wsu:Created`: token creation timestamp, used for age-window checks.
+- `soap:Body`: business request, **never assumed signed merely because UsernameToken is present**.
 
-### UsernameToken không phải XML Signature
+### UsernameToken Is Not XML Signature
 
-UsernameToken với password có thể giúp xác thực credential, nhưng **không đồng nghĩa Body được bảo vệ bằng chữ ký XML**. Nếu cần integrity end-to-end qua nhiều intermediaries, phải có WS-Security Signature trên Body và các header quan trọng theo policy. HTTPS bảo vệ chặng TLS; khi có trung gian kết thúc TLS và tạo kết nối mới, phải đánh giá trust boundary.
+UsernameToken with a password authenticates credentials, yet **does not imply the Body is protected by an XML Signature**. If end-to-end integrity across multiple intermediaries is needed, add a WS-Security Signature covering the Body and critical headers per policy. HTTPS protects each TLS hop; when an intermediary terminates TLS and opens a new connection, evaluate the trust boundary.
 
-## 5. PasswordText và PasswordDigest: hai đường kiểm khác nhau
+## 5. PasswordText and PasswordDigest: Two Different Verification Paths
 
-| Đặc điểm | UsernameToken PasswordText | UsernameToken PasswordDigest |
+| Characteristic | UsernameToken PasswordText | UsernameToken PasswordDigest |
 |---|---|---|
-| Nội dung `wsse:Password` | Mật khẩu/secret như text theo profile | Base64 của digest tạo từ nonce, created và secret |
-| Điểm xử lý | Có raw credential tại server security layer | Có digest proof, thường **không có raw password** |
-| Kết nối `PasswordEncoder` | Có thể dùng `matches(raw, storedHash)` qua AuthenticationManager | Không lấy được raw password từ digest để matches với BCrypt hash |
-| Nguồn credential trong `UserDetailsService` | Lưu BCrypt/Argon2 phù hợp với PasswordText+TLS | Hash một chiều thường **không đủ** để tái tạo digest chuẩn |
-| Replay | Vẫn cần policy; PasswordText có thể bị replay nếu thiếu kiểm soát | Nonce/Created + replay cache bắt buộc cho policy an toàn |
-| Chống sửa SOAP Body | Không tự bảo vệ Body | Không tự bảo vệ Body |
-| Transport | **Bắt buộc TLS** theo policy thực tế | Vẫn **nên dùng TLS**, digest không thay TLS |
-| Legacy interoperability | Nhiều stacks hỗ trợ | Tùy stack, password storage và proof algorithm |
-| Phù hợp ứng dụng lưu adaptive hashes | **Phù hợp hơn** khi đối tác chấp nhận | Cần thiết kế credential backend/validation riêng và đánh giá rủi ro |
+| `wsse:Password` content | Text password/secret per profile | Base64 of digest built from nonce, created, and secret |
+| At server security layer | Raw credential is available | Digest proof is available, usually **without raw password** |
+| Integration with `PasswordEncoder` | Can call `matches(raw, storedHash)` via AuthenticationManager | Cannot extract raw password from digest to match against BCrypt hash |
+| Credential source in `UserDetailsService` | Storing BCrypt/Argon2 works well with PasswordText + TLS | One-way hashes are usually **insufficient** to recompute standard digests |
+| Replay | Still requires policy; PasswordText can be replayed if unchecked | Nonce/Created + replay cache mandatory for a safe policy |
+| Protects SOAP Body from tampering | Does not protect Body itself | Does not protect Body itself |
+| Transport | **TLS mandatory** in real deployments | **TLS still recommended**; digest does not replace TLS |
+| Legacy interoperability | Widely supported across stacks | Depends on stack, password storage, and proof algorithm |
+| Fit for apps storing adaptive hashes | **Better fit** when partner accepts it | Requires dedicated credential backend/validation and risk assessment |
 
-### 5.1. Vì sao PasswordText không có nghĩa “không an toàn” nếu làm đúng?
+### 5.1. Why PasswordText Is Not "Insecure" When Done Properly
 
-`PasswordText` là dạng credential có thể đọc dưới dạng XML. Vì vậy phải bảo vệ transport bằng HTTPS/TLS, không log SOAP Header, không lưu raw request, giới hạn quyền và tránh gửi secret qua intermediaries không đáng tin. Với TLS xác minh hostname/trust đúng và endpoint bảo vệ thông điệp theo policy, AuthenticationManager vẫn có thể kiểm `PasswordEncoder.matches(raw, bcryptHash)` mà **không** lưu plaintext password.
+`PasswordText` is a readable credential in XML form. Thus you must protect transport with HTTPS/TLS, never log SOAP Headers, never persist raw requests, apply least privilege, and avoid routing secrets through untrusted intermediaries. With proper TLS hostname/trust validation and policy-enforced endpoints, `AuthenticationManager` can verify `PasswordEncoder.matches(raw, bcryptHash)` **without** storing plaintext passwords.
 
-Không dùng PasswordText qua HTTP plaintext hoặc qua một gateway ghi raw SOAP traffic. Chỉ chọn nó khi policy giữa đối tác và hệ thống thực sự cho phép.
+Never send PasswordText over plaintext HTTP or through a gateway that logs raw SOAP traffic. Choose it only when the partner and system policy explicitly permit it.
 
-### 5.2. Công thức chuẩn PasswordDigest cần hiểu đúng
+### 5.2. Understanding the Standard PasswordDigest Formula
 
-UsernameToken Profile thường dùng:
+UsernameToken Profile typically uses:
 
 ```text
 PasswordDigest =
@@ -204,9 +204,9 @@ PasswordDigest =
   )
 ```
 
-`||` là phép nối chuỗi bytes, không phải Java string concatenation. `nonce-decoded-bytes` là bytes sau khi giải Base64 từ `Nonce`. Đây là cơ chế **legacy WS-Security UsernameToken PasswordDigest**, **không phải** khuyến nghị dùng SHA-1 để lưu mật khẩu. Nó khác BCrypt/Argon2 và khác XML Signature SHA-256.
+`||` denotes byte concatenation, not Java string concatenation. `nonce-decoded-bytes` are the bytes after Base64-decoding `Nonce`. This is a **legacy WS-Security UsernameToken PasswordDigest** mechanism, **not** a recommendation to use SHA-1 for storing passwords. It differs from BCrypt/Argon2 and from XML Signature SHA-256.
 
-Ví dụ UsernameToken PasswordDigest (giá trị không có hiệu lực):
+Example UsernameToken PasswordDigest (values invalid):
 
 ```xml
 <wsse:UsernameToken
@@ -221,38 +221,38 @@ Ví dụ UsernameToken PasswordDigest (giá trị không có hiệu lực):
 </wsse:UsernameToken>
 ```
 
-Một server chỉ lưu `BCrypt(password)` **không có đủ dữ liệu** để tính lại SHA-1 của `nonce || Created || password` chuẩn, vì không thể đảo bcrypt thành password. **Không dùng `PasswordEncoder.matches(digest, bcryptHash)` và tưởng đã xác minh PasswordDigest.** Các phương án phải được thống nhất từ contract/security policy, không tự thay thuật toán digest trên wire.
+A server storing only `BCrypt(password)` **lacks sufficient data** to recompute the standard SHA-1 of `nonce || Created || password`, because bcrypt cannot be reversed into the password. **Never call `PasswordEncoder.matches(digest, bcryptHash)` thinking you verified PasswordDigest.** Approaches must be agreed upon via contract/security policy rather than inventing custom wire digest algorithms.
 
-## 6. Nonce, Created, Timestamp và chống replay
+## 6. Nonce, Created, Timestamp, and Replay Protection
 
-Một PasswordDigest có nonce và Created giúp khó tái sử dụng digest trong các ngữ cảnh khác nhau, nhưng **không tự chặn replay** nếu server chấp nhận cùng bộ `username + nonce + created + digest` nhiều lần.
+A PasswordDigest with nonce and Created makes digest reuse across contexts harder, yet **does not stop replay by itself** if the server accepts the same `username + nonce + created + digest` tuple multiple times.
 
-Cần:
+You need:
 
-1. Nonce có entropy đủ, được sinh mới cho mỗi message theo profile.
-2. `Created` nằm trong cửa sổ thời gian chấp nhận với clock skew có giới hạn.
-3. Replay cache lưu nonce/token fingerprint đã thấy **theo identity/tenant và TTL**.
-4. Replay cache hoạt động trên **toàn cụm** nếu có nhiều replica (hoặc có biện pháp chống replay tương đương).
-5. Cơ chế từ chối token thiếu nonce/created khi policy bắt buộc, không tự fallback.
-6. Cache có giới hạn số entry/dung lượng, bảo vệ chống DoS.
-7. Operation ghi dữ liệu có **business idempotency** riêng, không coi nonce là requestId nghiệp vụ.
+1. A high-entropy Nonce generated freshly per message per profile.
+2. `Created` within an acceptable time window with bounded clock skew.
+3. A replay cache recording seen nonce/token fingerprints **scoped by identity/tenant and TTL**.
+4. A **cluster-wide** replay cache across multiple replicas (or an equivalent replay defense).
+5. Rejection of tokens missing nonce/created when required by policy, with no silent fallback.
+6. Bounded cache capacity/entries to protect against DoS.
+7. Separate **business idempotency** on write operations—never treat nonce as a business `requestId`.
 
-### Nonce khác business idempotency key
+### Nonce vs. Business Idempotency Key
 
-| Giá trị | Dùng để | Có nên dùng lại khi retry? |
+| Value | Purpose | Should It Be Reused on Retry? |
 |---|---|---|
-| Nonce WS-Security | Chống phát lại token/message theo policy | **Không**, tạo nonce mới cho message mới |
-| `wsu:Created` | Tính mới theo thời gian | **Không**, tạo theo thời gian gửi mới |
-| WS-Addressing `MessageID` | Nhận dạng SOAP message/correlation | Thường message mới có ID mới, theo contract |
-| `requestId` nghiệp vụ | Idempotent retry cùng giao dịch | **Có**, giữ nguyên cho cùng thao tác |
-| TLS session ID | Transport/session | Không dùng làm idempotency hoặc username |
-| JWT `jti` nếu dùng token khác | Nhận diện token theo policy | Không tự thay nonce WS-Security |
+| WS-Security Nonce | Prevents token/message replay per policy | **No**, generate a fresh nonce for the new message |
+| `wsu:Created` | Time freshness | **No**, generate with the new send time |
+| WS-Addressing `MessageID` | SOAP message identification/correlation | Usually a new message gets a new ID per contract |
+| Business `requestId` | Idempotent retry of the same transaction | **Yes**, keep unchanged for the same operation |
+| TLS session ID | Transport/session | Never use as idempotency key or username |
+| JWT `jti` (if using another token) | Token identification per policy | Does not automatically replace WS-Security nonce |
 
-Khi client timeout sau khi gửi `SubmitPayment`, server **có thể đã ghi giao dịch**. Lần gửi lại dùng Timestamp/Nonce mới nhưng **giữ cùng requestId nghiệp vụ**, và server phải deduplicate atomically. Chỉ replay cache không ngăn được một request mới có token khác nhưng mang cùng payment action.
+When a client times out after sending `SubmitPayment`, the server **may already have recorded the transaction**. Retrying uses a new Timestamp/Nonce while **keeping the same business `requestId`**, and the server must deduplicate atomically. A replay cache alone cannot stop a new request carrying a fresh token from repeating the same payment intent.
 
-## 7. UserDetailsService thực sự làm gì?
+## 7. What Does UserDetailsService Actually Do?
 
-Trong Spring Security, `UserDetailsService` có trách nhiệm tìm user theo tên:
+In Spring Security, `UserDetailsService` looks up a user by name:
 
 ```java
 import org.springframework.security.core.userdetails.UserDetails;
@@ -265,51 +265,51 @@ public interface UserDetailsService {
 }
 ```
 
-Đây là **chữ ký interface minh họa**, không phải định nghĩa lại interface trong ứng dụng. `UserDetails` thường chứa:
+This is an **illustrative interface signature**, not a redefinition in application code. `UserDetails` typically contains:
 
-- Username được chuẩn hóa theo chính sách.
-- Password hash được lưu (ví dụ BCrypt/Argon2).
-- Các flags: enabled, accountNonLocked, accountNonExpired, credentialsNonExpired.
-- Tập `GrantedAuthority` dành cho những thao tác được phép.
+- Normalized username per policy.
+- Stored password hash (e.g., BCrypt/Argon2).
+- Status flags: `enabled`, `accountNonLocked`, `accountNonExpired`, `credentialsNonExpired`.
+- Set of `GrantedAuthority` values for permitted operations.
 
-**Không** coi `UserDetailsService` là nơi xác thực mật khẩu. Nó có thể trả `UserDetails` cho một username hợp lệ ngay cả khi caller đưa sai password; xác thực còn phụ thuộc `AuthenticationProvider` và `PasswordEncoder`.
+**Never** treat `UserDetailsService` as the place that checks passwords. It returns `UserDetails` for a valid username even when the caller supplied a wrong password; verification still depends on `AuthenticationProvider` and `PasswordEncoder`.
 
-### Những gì không nên đặt trong loadUserByUsername
+### What Not to Put Inside loadUserByUsername
 
-- Không lấy raw SOAP PasswordText rồi log.
-- Không trả một user “anonymous” với role mặc định khi không tìm thấy username.
-- Không bỏ qua account disabled/locked để “tránh lỗi liên thông”.
-- Không gọi network ngoài không giới hạn thời gian trong hot path.
-- Không dùng `tenantId` từ SOAP Body để tìm tùy ý account mà chưa xác thực.
-- Không map username từ header chưa ký sang quyền của tenant khác.
-- Không để exception `UserNotFound` lộ thông tin tồn tại tài khoản qua Fault detail.
+- Never read raw SOAP PasswordText and log it.
+- Never return an "anonymous" user with default roles when the username is missing.
+- Never bypass disabled/locked account flags "to avoid integration errors."
+- Never make unbounded external network calls on the hot path.
+- Never use `tenantId` from the SOAP Body to look up arbitrary accounts before authentication.
+- Never map a username from an unsigned header to another tenant's permissions.
+- Never let a `UserNotFound` exception leak account existence through Fault details.
 
-## 8. Thiết kế kho danh tính cho đối tác SOAP
+## 8. Designing an Identity Store for SOAP Partners
 
-Một hệ thống production thường có **service accounts dành cho đối tác**, không dùng tài khoản cá nhân. Các trường cần quản lý:
+A production system typically uses **partner service accounts**, not personal user accounts. Fields to manage:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `username` hoặc principalId | Định danh service client duy nhất trong trust domain |
-| `passwordHash` | Hash thích ứng của PasswordText secret (nếu dùng cơ chế này) |
-| `enabled` | Tài khoản có được chấp nhận không |
-| `locked` / `expiresAt` | Chính sách khóa/thu hồi |
-| `authorities` | Ví dụ `SOAP_PAYMENT_READ`, `SOAP_PAYMENT_WRITE` |
-| `allowedTenants` | Danh sách tenant có quyền hoặc liên kết policy |
-| `credentialVersion` | Hỗ trợ rotation/audit, không lưu raw secret |
-| `partnerId` | Liên kết danh tính với tổ chức đối tác |
-| `rateLimitTier` | Quota, chống brute force và overload |
-| `revokedAt` | Đặt trạng thái thu hồi theo policy |
+| `username` or `principalId` | Unique service client identifier within a trust domain |
+| `passwordHash` | Adaptive hash of the PasswordText secret (if using this mechanism) |
+| `enabled` | Whether the account is active |
+| `locked` / `expiresAt` | Lockout/revocation policy |
+| `authorities` | E.g., `SOAP_PAYMENT_READ`, `SOAP_PAYMENT_WRITE` |
+| `allowedTenants` | Authorized tenant list or policy link |
+| `credentialVersion` | Supports rotation/auditing without storing raw secrets |
+| `partnerId` | Links identity to the partner organization |
+| `rateLimitTier` | Quotas, brute-force and overload protection |
+| `revokedAt` | Revocation state per policy |
 
-**Tách role khỏi tenant membership**: `SOAP_PAYMENT_WRITE` nói user được phép thực hiện loại thao tác; nó **không** tự cho phép thao tác trên tài khoản ở mọi tenant. Trong các hệ thống nhiều tenant, kiểm quyền cần dựa vào principal đã xác thực và object/context thật.
+**Separate roles from tenant membership**: `SOAP_PAYMENT_WRITE` indicates the user may perform write-type operations; it **does not** automatically permit acting on accounts in every tenant. In multi-tenant systems, authorization must evaluate both the verified principal and the actual object/context.
 
-### Vấn đề tên người dùng trùng giữa đối tác
+### Duplicate Usernames Across Partners
 
-Nếu hai đối tác cùng chọn username `service`, không được suy rằng đó là cùng identity. Cần trust domain/namespace rõ ràng, ví dụ username được cấp duy nhất, principal key gồm partner realm, hoặc định danh từ mTLS certificate xác thực. Không được tạo identity bằng cách lấy `tenantId` chưa xác thực trong SOAP Body rồi ghép với username.
+If two partners both choose the username `service`, do not assume they represent the same identity. Enforce a clear trust domain/namespace—such as globally unique issued usernames, principal keys scoped by partner realm, or identities bound to verified mTLS certificates. Never construct an identity by concatenating an unauthenticated `tenantId` from the SOAP Body with the username.
 
-## 9. UserDetailsService với repository và UserDetails
+## 9. UserDetailsService With a Repository and UserDetails
 
-Ví dụ ứng dụng dùng một repository đọc tài khoản từ database. Spring Security nhận password **hash đã được lưu**, không password gốc.
+Example of an application loading accounts from a database repository. Spring Security receives the **stored password hash**, not the original password.
 
 ```java
 package org.example.payments.security;
@@ -343,28 +343,28 @@ public class SoapIdentityConfiguration {
 }
 ```
 
-**Giả định:** `SoapAccountRepository` là interface của ứng dụng với `findByUsername(String)` trả `Optional<SoapAccount>`; `SoapAccount` có `username()`, `passwordHash()`, `enabled()`, `locked()` và `authorities()` trả tập `String`. Chúng **chưa được định nghĩa trong code fragment**. Username normalization, duplicate handling, lookup timeout và audit cần triển khai theo schema dữ liệu của dự án.
+**Assumptions:** `SoapAccountRepository` is an application interface with `findByUsername(String)` returning `Optional<SoapAccount>`; `SoapAccount` exposes `username()`, `passwordHash()`, `enabled()`, `locked()`, and `authorities()` returning a collection of `String`. They are **not defined in this code fragment**. Username normalization, duplicate handling, lookup timeouts, and auditing must follow your project's data schema.
 
-**Không đưa `passwordHash` vào SOAP response, Fault hoặc logs.** Nếu ứng dụng yêu cầu tenant-specific accounts, repository phải áp trust namespace/realm do server xác định, không nhận tenant do caller khai làm bằng chứng xác thực.
+**Never place `passwordHash` into SOAP responses, Faults, or logs.** If the app uses tenant-specific accounts, the repository must enforce a server-determined trust namespace/realm rather than trusting a caller-supplied tenant as authentication proof.
 
-### 9.1. Không tạo default users “cứu hộ” trong production
+### 9.1. Never Ship Default "Rescue" Users in Production
 
-`InMemoryUserDetailsManager` hữu ích cho test và demo, nhưng production phải có lifecycle cấp/thu hồi credential, password rotation và kho dữ liệu được bảo vệ. Một hard-coded user/password trong `@Configuration` sẽ rất khó thu hồi hoặc có thể lộ qua Git/log/build artifact.
+`InMemoryUserDetailsManager` is handy for tests and demos, but production requires credential provisioning/revocation lifecycles, password rotation, and a secured data store. Hard-coded users/passwords in `@Configuration` are difficult to revoke and risk leaking via Git, logs, or build artifacts.
 
-### 9.2. Cache UserDetails có những đánh đổi nào?
+### 9.2. Trade-Offs of Caching UserDetails
 
-`UserDetailsService` có thể đi qua cache để giảm độ trễ, nhưng:
+`UserDetailsService` may sit behind a cache to cut latency, but:
 
-- Khoản khóa/thu hồi tài khoản cần có **invalidation/TTL ngắn** theo policy.
-- Authorities đổi phải có cơ chế cập nhật, tránh user đã bị thu hồi quyền vẫn gọi SOAP.
-- Không cache raw password từ request.
-- Cache key cần bao gồm trust realm nếu username không global unique.
-- Không để cache miss trở thành anonymous success.
-- Theo dõi latency database/cache vì authentication diễn ra trên **mỗi SOAP message** hoặc mỗi session theo policy.
+- Account locks/revocations need **invalidation or short TTLs** per policy.
+- Authority changes must invalidate/refresh so revoked callers cannot keep invoking SOAP.
+- Never cache raw request passwords.
+- Cache keys must include the trust realm if usernames are not globally unique.
+- Never let a cache miss fall through to anonymous success.
+- Monitor database/cache latency because authentication runs on **every SOAP message** or per session per policy.
 
-## 10. PasswordEncoder và DaoAuthenticationProvider
+## 10. PasswordEncoder and DaoAuthenticationProvider
 
-Với PasswordText được truyền qua TLS đúng chính sách, Spring Security có thể dùng `PasswordEncoder` so sánh raw credential với adaptive stored hash.
+With PasswordText transported over policy-compliant TLS, Spring Security can use `PasswordEncoder` to verify the raw credential against an adaptive stored hash.
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -403,9 +403,9 @@ public class SoapAuthenticationConfiguration {
 }
 ```
 
-**Phiên bản:** ví dụ nhắm tới Spring Security 6.x hỗ trợ constructor `DaoAuthenticationProvider(UserDetailsService)`; một số phiên bản dùng constructor mặc định kết hợp setter. Phải kiểm BOM và API cụ thể ở build thực. Không cố trộn Spring Security 5/`javax.servlet` với Spring Security 6/`jakarta.servlet` chỉ bằng thay imports.
+**Version note:** this example targets Spring Security 6.x supporting the `DaoAuthenticationProvider(UserDetailsService)` constructor; some versions use the no-arg constructor plus setter. Check the exact BOM and APIs in your actual build. Never mix Spring Security 5/`javax.servlet` with Spring Security 6/`jakarta.servlet` merely by swapping imports.
 
-Luồng thực:
+Execution flow:
 
 ```mermaid
 flowchart LR
@@ -414,41 +414,41 @@ flowchart LR
     C --> D["UserDetailsService"]
     D --> E["Stored bcrypt/Argon2 hash + authorities"]
     E --> F["PasswordEncoder.matches(raw, hash)"]
-    F --> G{"Password và account status OK?"}
+    F --> G{"Password and account status OK?"}
     G -- "Yes" --> H["Authenticated principal + authorities"]
     G -- "No" --> I["AuthenticationException"]
 ```
 
-Cần hiểu: `PasswordEncoder.matches(raw, storedHash)` phù hợp **raw PasswordText**, không phải **WS-Security PasswordDigest**. Nếu dùng `DelegatingPasswordEncoder` với prefix `{bcrypt}`/`{argon2}`, phải quản lý migration/hash format theo chính sách. Không tự phát minh một chuỗi “encrypted password” để bỏ qua hashing.
+Understand that `PasswordEncoder.matches(raw, storedHash)` fits **raw PasswordText**, not **WS-Security PasswordDigest**. If using `DelegatingPasswordEncoder` with `{bcrypt}`/`{argon2}` prefixes, manage hash format migrations per policy. Never invent a custom "encrypted password" string to skip hashing.
 
-### 10.1. Khả năng brute-force và password spraying
+### 10.1. Brute-Force and Password-Spraying Exposure
 
-Một service endpoint SOAP công khai có thể bị thử nhiều username/password. Ngoài password hashing cần:
+A public SOAP endpoint can be targeted with repeated username/password guesses. Beyond password hashing, enforce:
 
-- TLS/mTLS hoặc network allowlist theo threat model.
-- Rate limit ở API gateway theo signer/IP/partner, không chỉ IP đơn lẻ sau proxy.
-- Lockout/backoff theo identity có kiểm soát để tránh bị dùng như DoS.
-- Giới hạn số request/timeout của UserDetailsService/DB.
-- Không trả Fault khác nhau cho “user không tồn tại” và “password sai” nếu tạo user enumeration.
-- Audit failed authentication với correlation ID và metadata đã lọc.
-- Cảnh báo khi có nhiều lần thất bại hoặc nonce replay.
+- TLS/mTLS or network allowlists per threat model.
+- API gateway rate limiting by signer/IP/partner, not just a single proxied IP.
+- Controlled per-identity lockout/backoff to avoid enabling trivial DoS.
+- Concurrency/timeout limits on `UserDetailsService`/DB.
+- Identical Faults for "unknown user" and "wrong password" to prevent user enumeration.
+- Auditing of failed authentications with correlation IDs and sanitized metadata.
+- Alerting on spikes in failures or nonce replays.
 
-## 11. AuthenticationManager không tự đọc SOAP UsernameToken
+## 11. AuthenticationManager Does Not Read SOAP UsernameToken by Itself
 
-`AuthenticationManager` nhận một `Authentication` object, ví dụ `UsernamePasswordAuthenticationToken`; nó **không biết** phần tử `wsse:UsernameToken` nằm ở đâu trong SOAP Header.
+`AuthenticationManager` accepts an `Authentication` object such as `UsernamePasswordAuthenticationToken`; it **has no idea** where `wsse:UsernameToken` sits inside a SOAP Header.
 
-Một lớp bridge cần:
+A bridge layer must:
 
-1. Nhận thông tin WSS4J đã parse theo UsernameToken profile.
-2. Xác định PasswordText/PasswordDigest và các policy liên quan.
-3. Với PasswordText, chuyển username + raw credential tới `AuthenticationManager` bằng đúng token class.
-4. Khi authenticate thành công, xác định principal/authorities.
-5. Đảm bảo security context ở request thread nếu endpoint sử dụng method security.
-6. Khi thất bại, từ chối message bằng lỗi WSS4J/SOAP security thích hợp.
-7. Không giữ password/Authentication trong mutable singleton fields.
-8. Không tự mở đường “skip authentication” khi callback không tìm thấy provider.
+1. Receive the UsernameToken parsed by WSS4J per profile.
+2. Identify PasswordText/PasswordDigest and related policies.
+3. For PasswordText, submit username + raw credential to `AuthenticationManager` using the proper token class.
+4. On success, extract the verified principal and authorities.
+5. Populate the security context on the request thread if endpoints rely on method security.
+6. On failure, reject the message with the appropriate WSS4J/SOAP security error.
+7. Never retain passwords or `Authentication` in mutable singleton fields.
+8. Never silently "skip authentication" if a callback finds no matching provider.
 
-Ví dụ Spring Security authentication call:
+Example Spring Security authentication call:
 
 ```java
 import org.springframework.security.authentication.AuthenticationManager;
@@ -477,18 +477,18 @@ public final class CredentialVerifier {
 }
 ```
 
-**Đây là lớp dịch vụ xác thực chung, chưa phải WSS4J `CallbackHandler`.** Code bên nhận UsernameToken phải gọi nó tại điểm hook phù hợp; đồng thời phải áp policy Nonce/Created/Replay và quản lý SecurityContext. Nếu WSS4J đã xử lý một kiểu token mà callback cung cấp secret để WSS4J so sánh, không tự gọi phương thức trên lần nữa mà không hiểu trình tự xác minh.
+**This is a generic authentication service class, not a WSS4J `CallbackHandler`.** Code on the UsernameToken receiver side must invoke it at the proper hook while also enforcing Nonce/Created/Replay policies and managing `SecurityContext`. If WSS4J handles a token type where the callback provides a secret for WSS4J to compare, do not redundantly invoke this method without understanding the verification sequence.
 
-## 12. CallbackHandler trong WSS4J: callback có nhiều mục đích
+## 12. CallbackHandler in WSS4J: One Callback, Multiple Purposes
 
-WSS4J dựa trên Java `javax.security.auth.callback.CallbackHandler` trong nhiều security actions. Callback object `WSPasswordCallback` có những usage/purpose khác nhau: yêu cầu secret để **ký/giải mã**, để **xác minh UsernameToken** hoặc phục vụ loại token khác.
+WSS4J relies on Java's `javax.security.auth.callback.CallbackHandler` across multiple security actions. `WSPasswordCallback` carries different usages/purposes: requesting secrets to **sign/decrypt**, to **verify UsernameToken**, or to serve other token types.
 
-Điều này dẫn tới hai sai lầm:
+This leads to two frequent bugs:
 
-- Một handler dành cho **outbound signing private-key password** bị gắn làm inbound UsernameToken validator.
-- Một handler thấy username và trả raw password hash của database bất kể token type, khiến WSS4J hiểu nhầm đó là **password gốc**.
+- A handler meant for **outbound signing private-key passwords** gets wired as the inbound UsernameToken validator.
+- A handler sees a username and returns the raw database password hash regardless of token type, causing WSS4J to treat the hash as the **original password**.
 
-### 12.1. Chữ ký khái niệm
+### 12.1. Conceptual Signature
 
 ```java
 import java.io.IOException;
@@ -505,31 +505,31 @@ public final class ExampleCallbackHandler
             throws IOException, UnsupportedCallbackException {
 
         for (Callback callback : callbacks) {
-            // Kiểm chính xác class + usage, rồi xử lý
-            // theo credential type và policy đã cấu hình.
+            // Inspect exact class + usage, then handle
+            // per configured credential type and policy.
         }
     }
 }
 ```
 
-`CallbackHandler` là interface của Java Authentication and Authorization Service (JAAS callback API), vẫn thuộc `javax.security.auth.callback.*` trên JDK hiện đại. Nó **không** phải `jakarta.security.*` và không cần đổi package thành Jakarta vì Spring Boot 3 dùng Jakarta Servlet/JAXB.
+`CallbackHandler` belongs to the Java Authentication and Authorization Service (JAAS callback API), which remains in `javax.security.auth.callback.*` on modern JDKs. It is **not** `jakarta.security.*` and does not switch to a `jakarta` package merely because Spring Boot 3 uses Jakarta Servlet/JAXB.
 
-### 12.2. Đọc đúng ý nghĩa của WSPasswordCallback
+### 12.2. Interpreting WSPasswordCallback Accurately
 
-Một `WSPasswordCallback` có thể mang username/identifier và `usage`. Tùy WSS4J version, các usage constants và processing paths khác nhau; khi implement handler custom phải đọc contract phiên bản thực, chẳng hạn:
+A `WSPasswordCallback` carries an identifier/username and a `usage`. Usage constants and processing paths vary slightly across WSS4J versions; when writing a custom handler, verify your version's exact contract, for example:
 
-- Inbound UsernameToken PasswordText có thể được đưa cho custom **validator** để authenticate trực tiếp.
-- Inbound UsernameToken PasswordDigest thường khiến engine cần **credential secret** để tái tính digest theo UsernameToken Profile.
-- Outbound UsernameToken PasswordText/Digest có thể dùng callback lấy secret phía gửi.
-- XML Signature/Decryption callbacks có thể yêu cầu key password phục vụ crypto, **không phải password xác thực user**.
+- Inbound UsernameToken PasswordText may be passed to a custom **validator** for direct authentication.
+- Inbound UsernameToken PasswordDigest typically causes the engine to request the **credential secret** so it can recompute the digest per UsernameToken Profile.
+- Outbound UsernameToken PasswordText/Digest may invoke the callback to obtain the sender's secret.
+- XML Signature/Decryption callbacks request crypto key passwords, **not user authentication passwords**.
 
-**Không chấp nhận mọi `WSPasswordCallback` và trả cùng một secret.** Phân nhánh theo usage/type, không lộ credential, và **fail closed** khi không hỗ trợ.
+**Never accept every `WSPasswordCallback` and return the same secret.** Branch strictly by usage/type, never leak credentials, and **fail closed** on unsupported callbacks.
 
-## 13. Bridge tiêu chuẩn: Spring Security Password Validation Callback Handler
+## 13. Standard Bridge: Spring Security Password Validation Callback Handler
 
-Trên những phiên bản Spring-WS có integration handler tương ứng với WSS4J2, có thể dùng **`SpringSecurityPasswordValidationCallbackHandler`** để nối inbound UsernameToken PasswordText tới `AuthenticationManager`. Đây là lựa chọn ưu tiên hơn tự viết thuật toán kiểm UsernameToken, **nếu** phiên bản Spring-WS, token profile và yêu cầu thiết lập Authentication context đã được kiểm chứng.
+In Spring-WS versions providing WSS4J2 integration handlers, **`SpringSecurityPasswordValidationCallbackHandler`** can bridge inbound UsernameToken PasswordText to `AuthenticationManager`. This is preferable to writing custom UsernameToken verification logic, **provided** your Spring-WS version, token profile, and `Authentication` context requirements have been verified.
 
-Mẫu cấu hình minh họa:
+Illustrative configuration:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -557,31 +557,31 @@ public class UsernameTokenCallbackConfiguration {
 }
 ```
 
-**API/version caveat:** package/name/method availability và hỗ trợ PasswordText/PasswordDigest của Spring-WS integration có thể khác giữa Spring-WS/WSS4J releases. Code này là **mẫu kết nối handler**, không thay việc xác minh API resolved trong dự án.
+**API/version caveat:** package/class/method availability and PasswordText/PasswordDigest support in Spring-WS integration can vary across Spring-WS/WSS4J releases. This snippet is a **handler wiring pattern**, not a substitute for verifying resolved APIs in your project.
 
-**Đừng suy ra** handler này tự hỗ trợ PasswordDigest với BCrypt. Nếu triển khai chỉ lưu one-way adaptive hashes, cách an toàn là xác minh token profile cho phép **PasswordText qua TLS** kết hợp `AuthenticationManager`, hoặc chuyển sang X.509 Signature/token scheme khác được cả hai bên chấp nhận.
+**Do not infer** that this handler automatically supports PasswordDigest with BCrypt. If your deployment stores only one-way adaptive hashes, the safe paths are confirming the token profile permits **PasswordText over TLS** with `AuthenticationManager`, or moving to an X.509 Signature/token scheme agreed upon by both sides.
 
-### 13.1. Vì sao không tự compare chuỗi password ở handler?
+### 13.1. Why Not Compare Password Strings Yourself in a Handler?
 
-Phản mẫu:
+Anti-pattern:
 
 ```java
-String passwordFromSoap = /* trích UsernameToken */;
+String passwordFromSoap = /* extract UsernameToken */;
 String stored = accountRepository.findPasswordByUsername(user);
 
-// Không làm: so sánh raw plaintext hoặc hash bằng String.equals
+// DO NOT DO THIS: comparing raw plaintext or hashes with String.equals
 if (passwordFromSoap.equals(stored)) {
-    return; // "Authenticated" sai thiết kế.
+    return; // Broken "authenticated" design.
 }
 ```
 
-Nếu stored là BCrypt, so sánh chuỗi sẽ không đúng. Nếu stored là plaintext, kiến trúc lưu secret đã có rủi ro nghiêm trọng. Hơn nữa, đoạn code không kiểm account lock, expiration, nonce/replay, trust realm và không xây principal/authorities đúng cách.
+If `stored` is BCrypt, string equality will fail. If `stored` is plaintext, your credential storage architecture already has a severe flaw. Moreover, such code skips account lockouts, expiration, nonce/replay checks, trust realms, and proper principal/authority construction.
 
-**Dùng AuthenticationManager/PasswordEncoder cho PasswordText**, dùng WSS4J validator theo chuẩn cho các token type khác khi chính sách cho phép.
+**Use `AuthenticationManager`/`PasswordEncoder` for PasswordText**, and use standard WSS4J validators for other token types when policy permits.
 
-## 14. Wss4jSecurityInterceptor ở phía nhận SOAP
+## 14. Wss4jSecurityInterceptor on the SOAP Receiving Side
 
-Spring-WS có lớp `org.springframework.ws.soap.security.wss4j2.Wss4jSecurityInterceptor` dành cho WS-Security processing. Ở inbound, một cấu hình bắt buộc UsernameToken có thể có dạng:
+Spring-WS provides `org.springframework.ws.soap.security.wss4j2.Wss4jSecurityInterceptor` for WS-Security processing. On the inbound side, a configuration mandating UsernameToken may look like:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -612,17 +612,17 @@ public class InboundSoapSecurityConfiguration {
 }
 ```
 
-**Mục đích đoạn code:** cấu hình **policy xác thực inbound**. Cần kiểm thêm:
+**Snippet intent:** configures the **inbound validation policy**. Also verify:
 
-- `validationActions` phải thực sự khiến thiếu/malformed UsernameToken bị từ chối, không chỉ “nếu có thì xử lý”.
-- Handler phải đúng **WSS4J token type** và version, không chỉ đúng interface Java.
-- Nonce/Created replay cache và timestamp policy được bật theo yêu cầu.
-- `Authentication` có được đặt vào `SecurityContextHolder` của thread chạy endpoint không — và có được clear sau request không?
-- Nếu endpoint yêu cầu **XML Signature** trên Body, phải cấu hình thêm hành động và signed-parts enforcement đúng. `UsernameToken` **không tự ký Body**.
-- SOAP version và WS-Security profile phải khớp đối tác.
-- Fault từ security layer được trả an toàn và không gọi business method khi token sai.
+- `validationActions` actually rejects missing/malformed UsernameTokens rather than merely "processing if present."
+- The handler matches your exact **WSS4J token type** and version, not just the Java interface.
+- Nonce/Created replay cache and timestamp policy are enabled as required.
+- Whether `Authentication` is placed into `SecurityContextHolder` on the endpoint thread—and cleared afterward.
+- If the endpoint requires an **XML Signature** on the Body, configure the additional action and signed-parts enforcement; `UsernameToken` **does not sign the Body**.
+- SOAP version and WS-Security profile match the partner.
+- Security-layer Faults are returned safely and business methods never execute on invalid tokens.
 
-### 14.1. Đăng ký interceptor vào server endpoint chain
+### 14.1. Registering the Interceptor on the Server Endpoint Chain
 
 ```java
 import java.util.List;
@@ -654,15 +654,15 @@ public class SoapServerInterceptors implements WsConfigurer {
 }
 ```
 
-Đây là một cấu hình khung server, cần `MessageDispatcherServlet`/`@EnableWs`/`@Endpoint` và bean security phù hợp. Nếu có các interceptor XSD validation, logging, WS-Addressing hoặc custom audit, phải kiểm **thứ tự** để không sử dụng dữ liệu chưa xác thực nhằm thực hiện business side effect.
+This is a server skeleton requiring `MessageDispatcherServlet`/`@EnableWs`/`@Endpoint` and appropriate security beans. When combining XSD validation, logging, WS-Addressing, or custom audit interceptors, verify the **ordering** so unauthenticated data cannot trigger business side effects.
 
-### 14.2. Cần kiểm trường hợp bypass
+### 14.2. Checking for Bypass Paths
 
-Một số lỗi **chưa tới interceptor này**: HTTP route khác, SOAP parsing fail, endpoint mapping không có, transport authentication fail. Ngược lại, một HTTP route **được phép truy cập** mà Spring-WS endpoint chain không gắn interceptor security có thể trở thành lỗ hổng. Test toàn bộ SOAP operations và servlet mapping, không chỉ một endpoint mẫu.
+Some errors **never reach this interceptor**: alternate HTTP routes, SOAP parsing failures, missing endpoint mappings, or failed transport authentication. Conversely, an HTTP route **permitted through** without the security interceptor attached to the Spring-WS endpoint chain becomes a vulnerability. Test every SOAP operation and servlet mapping, not just one sample endpoint.
 
-## 15. SecurityContextHolder và danh tính theo request
+## 15. SecurityContextHolder and Per-Request Identity
 
-Một callback trả về credential hợp lệ **không tự chứng minh** rằng business service đã thấy `Authentication`. `SecurityContextHolder` là điểm Spring Security thường dùng để giữ thông tin principal và authorities trong request thread.
+A callback returning a valid credential **does not automatically prove** the business service sees `Authentication`. `SecurityContextHolder` is where Spring Security normally holds the principal and authorities on the request thread.
 
 ```java
 import org.springframework.security.core.Authentication;
@@ -676,19 +676,19 @@ if (authentication == null || !authentication.isAuthenticated()) {
 }
 ```
 
-Đoạn code chỉ kiểm cơ bản: **anonymous Authentication** trong một số cấu hình có thể báo authenticated, nên business authorization phải yêu cầu authority cụ thể và identity đáng tin.
+This snippet is only a baseline check: an **anonymous Authentication** can report `isAuthenticated() == true` in some setups, so business authorization must require specific authorities and a trusted identity.
 
-Một `CallbackHandler` thuần có thể chỉ trả secret cho WSS4J mà **không** gọi `AuthenticationManager` hay đặt `SecurityContextHolder`. Với integration handler có hỗ trợ Spring Security, phải kiểm:
+A plain `CallbackHandler` might only hand a secret to WSS4J without calling `AuthenticationManager` or updating `SecurityContextHolder`. When using an integration handler with Spring Security support, verify:
 
-1. Callback nhận đúng UsernameToken type và validate đúng credential.
-2. AuthenticationManager/provider thực sự được gọi trong PasswordText path.
-3. Kết quả có principal/authorities của **request hiện tại**.
-4. Endpoint/service đọc được Authentication trên đúng thread.
-5. Khi fail/token thiếu, service không chạy với anonymous identity.
-6. Context được dọn sau SOAP Fault, parser error và thành công.
-7. Thread pool không giữ identity user A cho request user B.
+1. The callback receives the expected UsernameToken type and validates credentials properly.
+2. `AuthenticationManager`/provider is actually invoked on the PasswordText path.
+3. The result holds the principal/authorities for the **current request**.
+4. The endpoint/service reads `Authentication` on the right thread.
+5. On failure or missing token, the service never runs under an anonymous identity.
+6. Context is cleared after SOAP Faults, parser errors, and normal completion.
+7. Thread-pool reuse never carries user A's identity into user B's request.
 
-### 15.1. Cài đặt context đúng scope
+### 15.1. Scoping the Context Properly
 
 ```java
 import org.springframework.security.core.Authentication;
@@ -708,9 +708,9 @@ public static void installVerifiedIdentity(
 }
 ```
 
-Đây chỉ là **helper minh họa**, không phải WSS4J handler hoàn chỉnh. Nó **chưa** đóng scope. Phải đặt sau khi verify và dùng cơ chế request-boundary `try/finally` để restore/clear. Trong Servlet applications, `SecurityContextHolderFilter` quản lý một phần lifecycle, nhưng cần integration test xác nhận nó thực sự bao quanh mọi SOAP execution path.
+This is only an **illustrative helper**, not a complete WSS4J handler. It **does not** close the scope itself. Invoke it only after verification and use a request-boundary `try/finally` mechanism to restore/clear it. In Servlet apps, `SecurityContextHolderFilter` manages part of the lifecycle, but integration tests must confirm it wraps every SOAP execution path.
 
-Một helper scope dễ thấy cleanup hơn:
+A scope helper that makes cleanup explicit:
 
 ```java
 import java.util.function.Supplier;
@@ -736,25 +736,25 @@ public static <T> T runWithVerifiedIdentity(
 }
 ```
 
-**Không** gọi `runWithVerifiedIdentity` bên trong callback rồi cho nó kết thúc **trước khi endpoint chạy**; khi đó context bị khôi phục quá sớm. Phải tích hợp với scope bao trùm endpoint invocation hoặc cơ chế chuẩn của framework.
+**Never** call `runWithVerifiedIdentity` inside the callback and let it finish **before the endpoint executes**; doing so restores the context too early. Integrate with a scope wrapping the endpoint invocation or standard framework lifecycle mechanisms.
 
-### 15.2. ThreadPool/async và SecurityContext
+### 15.2. Thread Pools, Async, and SecurityContext
 
-`SecurityContextHolder` mặc định dựa trên ThreadLocal. Khi endpoint đẩy job sang `@Async` hoặc Executor, không mặc định security context đi cùng. Dùng `DelegatingSecurityContextExecutor`/TaskDecorator có kiểm soát cho tác vụ ngắn; với long-running jobs, lưu **actorId/tenantId** đã xác thực và decision/audit metadata, kiểm quyền lại nếu cần. Không gửi raw UsernameToken hay lưu nguyên SecurityContext trong queue.
+`SecurityContextHolder` defaults to `ThreadLocal`. When an endpoint hands work to `@Async` or an `Executor`, do not assume the security context follows automatically. Use a controlled `DelegatingSecurityContextExecutor`/`TaskDecorator` for short tasks; for long-running jobs, persist the verified **actorId/tenantId** and decision/audit metadata and re-check permissions if needed. Never enqueue raw UsernameTokens or serialize entire `SecurityContext` objects into background queues.
 
-## 16. Method security và phân quyền theo tenant
+## 16. Method Security and Tenant Authorization
 
-Sau authentication, một principal có thể có `SOAP_PAYMENT_READ` và `SOAP_PAYMENT_WRITE`. Nhưng `SOAP_PAYMENT_WRITE` **không** cho phép mặc định thanh toán từ mọi tài khoản ở mọi tenant.
+After authentication, a principal may hold `SOAP_PAYMENT_READ` and `SOAP_PAYMENT_WRITE`. Yet `SOAP_PAYMENT_WRITE` **does not** grant default permission to pay from any account in any tenant.
 
-Ứng dụng cần kiểm:
+The application must verify:
 
-- Operation permission (`SOAP_PAYMENT_WRITE` cho `SubmitPayment`).
-- Tenant membership theo identity store của server.
-- Object ownership/`accountId` thuộc tenant được phép.
-- Business limits/amount/status và request idempotency.
-- Message integrity nếu contract yêu cầu signed Body/headers.
+- Operation permission (`SOAP_PAYMENT_WRITE` for `SubmitPayment`).
+- Tenant membership against the server's identity store.
+- Object ownership/`accountId` belonging to the authorized tenant.
+- Business limits/amounts/status and request idempotency.
+- Message integrity if the contract mandates a signed Body/headers.
 
-### 16.1. Service được bảo vệ bằng `@PreAuthorize`
+### 16.1. Service Protected With `@PreAuthorize`
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -823,26 +823,26 @@ public final class PaymentEndpoint {
 }
 ```
 
-**Giả định:** `PaymentAuthorizationPolicy`, `PaymentRepository`, `PaymentReceipt`, generated JAXB types và `createSoapResponse` là các thành phần ứng dụng chưa được định nghĩa. Hai fragment minh họa kiến trúc, không phải project hoàn chỉnh.
+**Assumptions:** `PaymentAuthorizationPolicy`, `PaymentRepository`, `PaymentReceipt`, generated JAXB types, and `createSoapResponse` are undefined application components. These fragments illustrate architecture, not a runnable project.
 
-Đặt `@PreAuthorize` ở **service bean riêng** giúp Spring AOP proxy có cơ hội chặn lời gọi từ endpoint. Nếu method protected được gọi bằng `this.method(...)` trong chính cùng bean, **self-invocation** có thể bypass proxy. Test endpoint gọi service thật qua Spring context.
+Putting `@PreAuthorize` on a **separate service bean** allows the Spring AOP proxy to intercept calls from the endpoint. If a protected method is called via `this.method(...)` inside the same bean, **self-invocation** can bypass the proxy. Test the endpoint invoking the real service through the Spring context.
 
-### 16.2. Không tin tenant trong SOAP Body để cấp quyền
+### 16.2. Never Trust Tenant Values in the SOAP Body for Authorization
 
-`tenantId` là giá trị đầu vào do caller kiểm soát, dù hợp lệ theo XSD. Authorization phải dựa vào principal đã authenticated và membership/ownership trong data store đáng tin. Không viết:
+`tenantId` is a caller-controlled input, even when XSD-valid. Authorization must rely on the authenticated principal and trusted membership/ownership records. Never write:
 
 ```java
-// Phản mẫu:
+// Anti-pattern:
 if (request.getTenantId() != null) {
     allowPayment();
 }
 ```
 
-Một Header `TenantContext` cũng không tự đáng tin chỉ vì UsernameToken đã valid. Nếu đi qua intermediaries, header dùng để quyết định quyền phải được bảo vệ integrity theo policy và ràng buộc với identity.
+A `TenantContext` header is not automatically trustworthy either just because UsernameToken passed. When traversing intermediaries, headers used in authorization decisions must be integrity-protected per policy and bound to the verified identity.
 
-## 17. HTTP filter chain và SOAP interceptor là hai ranh giới khác nhau
+## 17. HTTP Filter Chain and SOAP Interceptor Are Two Different Boundaries
 
-SOAP HTTP request vào `MessageDispatcherServlet` đi qua `SecurityFilterChain` trước. HTTP filters có thể kiểm mTLS/HTTP Basic/OAuth2/CSRF; `Wss4jSecurityInterceptor` kiểm `wsse:Security` sau khi SOAP message được parse.
+An HTTP SOAP request reaching `MessageDispatcherServlet` passes through `SecurityFilterChain` first. HTTP filters can enforce mTLS/HTTP Basic/OAuth2/CSRF; `Wss4jSecurityInterceptor` inspects `wsse:Security` after the SOAP message is parsed.
 
 ```mermaid
 flowchart TD
@@ -859,23 +859,23 @@ flowchart TD
     J -- "Yes" --> L["Business SOAP response"]
 ```
 
-Hai mô hình tích hợp:
+Two integration models:
 
-**HTTP authentication là lớp bắt buộc:** filter yêu cầu mTLS/HTTP credentials, UsernameToken có thể là điều kiện bổ sung của SOAP contract. Nếu HTTP identity khác SOAP identity, phải có policy kiểm consistency.
+**HTTP authentication as a mandatory layer:** the filter requires mTLS/HTTP credentials, and UsernameToken may be an additional SOAP contract requirement. If the HTTP identity differs from the SOAP identity, enforce a consistency policy.
 
-**UsernameToken là cơ chế xác thực chính:** HTTP request phải được phép đến SOAP processor; một `permitAll()` trên HTTP route chỉ có ý nghĩa ở **transport filter**, không làm SOAP endpoint thành public. Cần WSS4J và method security **bắt buộc**, test token thiếu ở mọi SOAP URL/operation.
+**UsernameToken as the primary authentication mechanism:** HTTP requests must be allowed to reach the SOAP processor; a `permitAll()` on the HTTP route applies only at the **transport filter**, and does not make the SOAP endpoint public. WSS4J and method security must be **mandatory**, with missing-token tests across all SOAP URLs/operations.
 
-### CSRF và cookie-based authentication
+### CSRF and Cookie-Based Authentication
 
-SOAP integration stateless thường không cần cookie-based browser session; chỉ khi đã đánh giá đúng mô hình mới nên cấu hình CSRF exception cho **route SOAP cụ thể**, không tắt CSRF toàn ứng dụng. Khi app đồng thời phục vụ giao diện browser, cần phân biệt SecurityFilterChains/matchers và kiểm thứ tự ưu tiên để không làm rò lỗ hổng sang form endpoints.
+Stateless SOAP integrations normally do not need cookie-based browser sessions; configure a CSRF exemption only after assessing the model and strictly for **specific SOAP routes**, never disabling CSRF app-wide. When the app also serves a browser UI, separate `SecurityFilterChain`/matcher beans and verify precedence so no vulnerability leaks to form endpoints.
 
-### HTTPS sau reverse proxy
+### HTTPS Behind a Reverse Proxy
 
-Nếu TLS kết thúc ở gateway, backend chỉ được tin forwarded headers (`X-Forwarded-Proto`, client-certificate metadata) từ proxy đã được kiểm soát. Không tin header do caller gửi tự do, và không dùng thông tin proxy chưa xác thực để bỏ qua WSS4J.
+If TLS terminates at a gateway, the backend must trust forwarded headers (`X-Forwarded-Proto`, client-certificate metadata) only from controlled proxies. Never trust arbitrary client-sent headers, and never use unverified proxy metadata to skip WSS4J.
 
-## 18. PasswordDigest và BCrypt/Argon2: chọn đúng mô hình xác minh
+## 18. PasswordDigest and BCrypt/Argon2: Choosing the Right Verification Model
 
-PasswordDigest theo UsernameToken Profile cần secret để tái tính:
+UsernameToken Profile PasswordDigest needs the secret to recompute:
 
 ```text
 Base64(
@@ -883,80 +883,80 @@ Base64(
 )
 ```
 
-Trong khi database có thể chỉ lưu:
+Meanwhile, the database might store only:
 
 ```text
 BCrypt(rawSecret)
 ```
 
-Không thể đảo BCrypt để có secret gốc; cũng không thể lấy chính chuỗi BCrypt làm secret thay thế và kỳ vọng tương thích PasswordDigest chuẩn. **Không dùng `PasswordEncoder.matches(tokenDigest, bcryptHash)`.**
+BCrypt cannot be reversed to recover the original secret; nor can you pass the BCrypt hash string itself as a stand-in secret and expect standard PasswordDigest compatibility. **Never call `PasswordEncoder.matches(tokenDigest, bcryptHash)`.**
 
-| Lựa chọn | Tình huống | Đánh đổi |
+| Option | Scenario | Trade-Off |
 |---|---|---|
-| PasswordText + TLS + adaptive hash | Đối tác cho phép và HTTPS/log policy đúng | Raw PasswordText có mặt tạm thời trong message |
-| X.509 WS-Security Signature | Cần message-level integrity/trust | PKI, signed-parts verification, rotation |
-| mTLS + server authorization | Đủ theo transport trust model | Không tự bảo vệ Body qua intermediaries |
-| PasswordDigest + secret backend | Legacy contract buộc digest, đã phê duyệt | Server cần quyền lấy secret/secret-equivalent |
-| Token/profile khác | Hai bên thỏa thuận chuẩn | Phụ thuộc validator/trust policy cụ thể |
+| PasswordText + TLS + adaptive hash | Partner permits it and HTTPS/logging policies are sound | Raw PasswordText appears transiently in the message |
+| X.509 WS-Security Signature | Message-level integrity/trust needed | PKI, signed-parts verification, rotation |
+| mTLS + server authorization | Sufficient under transport trust model | Does not protect Body across intermediaries |
+| PasswordDigest + secret backend | Legacy contract mandates digest, approved | Server must retrieve secret/secret-equivalent |
+| Other token/profile | Both parties agree on a standard | Depends on specific validator/trust policy |
 
-**Không giảm bảo vệ mật khẩu bằng cách lưu plaintext trong database chỉ vì một legacy SOAP client.** Nếu bắt buộc dùng digest, cần vault/HSM hoặc secret backend tương thích được phê duyệt, rotation, least privilege và WSS4J verification chính xác.
+**Never weaken password storage by keeping plaintext in the database just to appease a legacy SOAP client.** If digest is mandatory, use an approved vault/HSM or compatible secret backend with rotation, least privilege, and proper WSS4J verification.
 
-### Callback path và Authentication của Digest
+### Callback Path and Authentication for Digest
 
-WSS4J có thể hỏi callback một secret dùng cho digest verification. Callback **không được set authenticated principal trước khi digest/nonce/timestamp được WSS4J xác minh**. Sau khi verify, integration layer mới kết nối trusted identity với UserDetails/authorities và SecurityContext. Một handler thiết kế cho PasswordText+AuthenticationManager không mặc nhiên hỗ trợ PasswordDigest.
+WSS4J can ask the callback for a secret to verify the digest. The callback **must not set an authenticated principal before WSS4J verifies the digest, nonce, and timestamp**. Only after verification should the integration layer connect the trusted identity to `UserDetails`/authorities and `SecurityContext`. A handler built for PasswordText + `AuthenticationManager` does not automatically support PasswordDigest.
 
-### Không viết custom “SHA-1 password encoder”
+### Do Not Write a Custom "SHA-1 Password Encoder"
 
-Digest của WS-Security là một proof format legacy, không phải thuật toán password hashing thích hợp để lưu mật khẩu. Không thay BCrypt/Argon2 bằng một `SHA-1(password)` tự viết; không bỏ Nonce/Created hoặc replay cache để vượt lỗi tương thích.
+The WS-Security digest is a legacy proof format, not a suitable password-storage hashing algorithm. Never replace BCrypt/Argon2 with a homegrown `SHA-1(password)`, and never drop Nonce/Created or replay caches to work around compatibility issues.
 
-## 19. UsernameToken và XML Signature có nhiệm vụ riêng
+## 19. UsernameToken and XML Signature Have Separate Jobs
 
-UsernameToken **xác thực credential**; nó không tự ký `soap:Body`. Với SOAP messages qua gateway/intermediaries, nếu policy yêu cầu end-to-end integrity, cần thêm WS-Security Signature trên:
+UsernameToken **authenticates credentials**; it does not sign `soap:Body`. For SOAP messages traversing gateways/intermediaries, if policy demands end-to-end integrity, add a WS-Security Signature covering:
 
-- SOAP Body nghiệp vụ thực sự được endpoint xử lý.
-- Timestamp nếu dùng làm security decision.
-- WS-Addressing `To`/`Action` nếu ảnh hưởng route/operation.
-- Custom tenant/authorization headers nếu chúng ảnh hưởng quyết định quyền.
-- MTOM/SwA attachment bytes theo profile nếu dữ liệu nhị phân cần toàn vẹn.
+- The actual business SOAP Body processed by the endpoint.
+- The Timestamp if used for security decisions.
+- WS-Addressing `To`/`Action` if they affect routing/operation.
+- Custom tenant/authorization headers if they influence permission checks.
+- MTOM/SwA attachment bytes per profile if binary payloads require integrity.
 
-Người nhận phải kiểm **signature cryptography + trust + required signed parts + identity binding**, không chỉ “có `ds:Signature`”. Không áp dụng `validationActions="UsernameToken"` rồi kết luận mọi Body/Headers đã được ký.
+The receiver must verify **signature cryptography + trust + required signed parts + identity binding**, not merely "presence of `ds:Signature`." Never configure `validationActions="UsernameToken"` and assume the Body and Headers are signed.
 
-## 20. Phân loại SOAP Fault, HTTP error và lỗi xác thực
+## 20. Classifying SOAP Faults, HTTP Errors, and Authentication Failures
 
-| Sự cố | Tầng lỗi | Hành vi phù hợp |
+| Failure | Layer | Appropriate Behavior |
 |---|---|---|
-| Thiếu `wsse:Security` | WSS4J | Security rejection; endpoint không chạy |
-| Username không tồn tại | Repository/provider | Reject, không user enumeration |
-| PasswordText sai | AuthenticationManager/PasswordEncoder | Reject, không log raw secret |
-| Account disabled/locked | UserDetails/provider | Reject dù password đúng |
-| PasswordDigest sai | WSS4J verifier | Reject, không fallback |
-| Nonce/Created replay/expired | Replay/freshness policy | Reject |
-| Đúng credential, thiếu authority | Method security | AccessDenied, không commit |
-| Đúng role, sai tenant/account | Application authorization | Reject, không commit |
-| XML Body sai XSD | Parser/XSD/JAXB | Validation/contract Fault |
-| XML malformed/DOCTYPE cấm | Message factory/parser | Protocol/parser failure |
-| HTTP 401/403 trước SOAP | HTTP filter/gateway | Có thể không có SOAP Envelope |
-| TLS/mTLS fail | Transport | Không có SOAP Fault |
-| HTTP 500 + SOAP 1.1 Fault | SOAP binding | Client phân loại SOAP Fault hợp lệ |
-| Read timeout sau payment | Transport/outcome | Chưa biết server có commit; reconcile |
+| Missing `wsse:Security` | WSS4J | Security rejection; endpoint does not run |
+| Unknown username | Repository/provider | Reject without user enumeration |
+| Wrong PasswordText | AuthenticationManager/PasswordEncoder | Reject without logging raw secrets |
+| Disabled/locked account | UserDetails/provider | Reject even if password matches |
+| Wrong PasswordDigest | WSS4J verifier | Reject with no fallback |
+| Replayed/expired Nonce/Created | Replay/freshness policy | Reject |
+| Valid credential, missing authority | Method security | AccessDenied, no commit |
+| Valid role, wrong tenant/account | Application authorization | Reject, no commit |
+| XML Body violates XSD | Parser/XSD/JAXB | Validation/contract Fault |
+| Malformed XML/forbidden DOCTYPE | Message factory/parser | Protocol/parser failure |
+| HTTP 401/403 before SOAP | HTTP filter/gateway | May contain no SOAP Envelope |
+| TLS/mTLS failure | Transport | No SOAP Fault |
+| HTTP 500 + SOAP 1.1 Fault | SOAP binding | Client classifies as valid SOAP Fault |
+| Read timeout after payment | Transport/outcome | Server commit status unknown; reconcile |
 
-Không đưa thông báo “user tồn tại nhưng sai mật khẩu”, stored password hash, token, keystore hoặc nội bộ repository vào SOAP Fault. Dùng mã lỗi nhóm, correlation ID và logs metadata-only. Một security failure **không được** bị catch rồi tiếp tục xử lý như anonymous success.
+Never include "user exists, wrong password," stored password hashes, tokens, keystores, or repository internals in SOAP Faults. Use grouped error codes, correlation IDs, and metadata-only logs. A security failure **must never** be caught and allowed to proceed as an anonymous success.
 
 ```java
-// Phản mẫu: TUYỆT ĐỐI KHÔNG làm.
+// Anti-pattern: NEVER DO THIS.
 try {
     verifyUsernameToken();
 } catch (org.springframework.security.core.AuthenticationException ex) {
-    // Bỏ qua lỗi.
+    // Swallowed error.
 }
 submitPayment();
 ```
 
-Các helper trên là tên minh họa cho anti-pattern. Khi token sai, business must not run; integration tests cần assert DB không có side effect.
+These helper names illustrate the anti-pattern. When a token is invalid, business logic must not run; integration tests should assert zero DB side effects.
 
-## 21. Phía client: gửi UsernameToken trong WebServiceTemplate
+## 21. Client Side: Sending UsernameToken With WebServiceTemplate
 
-Đối với client SOAP, `WebServiceTemplate` marshal JAXB payload, một client-side `Wss4jSecurityInterceptor` có thể sinh UsernameToken outbound:
+For a SOAP client, `WebServiceTemplate` marshals the JAXB payload, while a client-side `Wss4jSecurityInterceptor` generates the outbound UsernameToken:
 
 ```java
 import org.springframework.ws.soap.security.wss4j2.Wss4jSecurityInterceptor;
@@ -967,47 +967,47 @@ Wss4jSecurityInterceptor outbound =
 outbound.setSecurementActions("UsernameToken");
 outbound.setSecurementUsername("partner-service-account");
 
-// Chưa hoàn chỉnh: secret được cung cấp qua approved
-// secrets manager/callback theo WSS4J version.
-// Không hard-code password ở @Configuration.
+// Incomplete: secret supplied via approved
+// secrets manager/callback per WSS4J version.
+// Never hard-code passwords in @Configuration.
 ```
 
-Mẫu chỉ cho biết vị trí securement và username; **chưa đầy đủ** vì phải cấu hình secret/callback, PasswordText/Digest và Nonce/Created theo policy. Không cache `UsernameToken` đã serialize để tái sử dụng; mỗi SOAP message cần token/freshness mới theo profile. Vẫn phải dùng TLS/hostname verification, HTTP timeouts và WS-Security Signature nếu contract yêu cầu.
+This snippet shows only where securement and username sit; it is **incomplete** because secret/callback, PasswordText/Digest, and Nonce/Created must be configured per policy. Never cache a serialized `UsernameToken` for reuse; each SOAP message needs a fresh token/freshness metadata per profile. You still need TLS/hostname verification, HTTP timeouts, and WS-Security Signature if required by contract.
 
-### PasswordText trong logs
+### PasswordText in Logs
 
-`WebServiceTemplate`/interceptors có thể logging SOAP Envelope để debug. **Không bật raw SOAP Header logging ở production** vì sẽ lộ PasswordText/nonce/token; nếu cần chẩn đoán, chỉ log operation, partner, outcome, duration, correlationId đã lọc.
+`WebServiceTemplate`/interceptors can log SOAP Envelopes for debugging. **Never enable raw SOAP Header logging in production**, as it exposes PasswordText/nonces/tokens; for diagnostics, log only filtered operation, partner, outcome, duration, and correlationId.
 
-## 22. Hiệu năng, rate limit và quản lý tài nguyên
+## 22. Performance, Rate Limiting, and Resource Management
 
-Mỗi PasswordText authentication có thể khiến server tra DB và chạy BCrypt/Argon2, vốn **cố tình tốn CPU** để chống password cracking. Thiết kế chống DoS:
+Every PasswordText authentication can trigger a DB lookup and BCrypt/Argon2 verification, which is **intentionally CPU-intensive** to deter password cracking. Design against DoS:
 
-| Tài nguyên | Rủi ro | Kiểm soát |
+| Resource | Risk | Control |
 |---|---|---|
-| CPU password hashing | Password spraying/brute force | Rate limit theo partner, concurrency cap |
-| DB connection pool | UserDetails lookups quá nhiều | Bounded pool, timeout, indexes |
-| UserDetails cache | Revoked users/roles stale | TTL/invalidation, không cache raw secrets |
-| Replay cache | Nonce flood hoặc multi-replica bypass | Capacity/TTL, distributed consistency |
+| Password hashing CPU | Password spraying/brute force | Per-partner rate limits, concurrency caps |
+| DB connection pool | Excessive UserDetails lookups | Bounded pool, timeouts, indexes |
+| UserDetails cache | Stale revoked users/roles | Short TTL/invalidation, never cache raw secrets |
+| Replay cache | Nonce floods or multi-replica bypass | Capacity/TTL caps, distributed consistency |
 | XML parser | XXE, huge/deep XML | DTD off, size/depth limits |
-| MTOM attachments | Large streams/heap/disk | Per-part/total quotas, streaming |
-| SecurityContext | Rò user giữa threads | Cleanup/restore theo request |
-| HTTP pooled connections | Chờ backend/remote | Lease/connect/read timeouts |
-| Logs | Lộ SOAP password/hash | Masking, metadata-only logs |
+| MTOM attachments | Large streams/heap/disk exhaustion | Per-part/total quotas, streaming |
+| SecurityContext | User leakage across threads | Per-request cleanup/restore |
+| HTTP pooled connections | Hanging on backend/remote | Lease/connect/read timeouts |
+| Logs | Exposure of SOAP passwords/hashes | Masking, metadata-only logs |
 
-Không dùng một biến `synchronized` toàn cục quanh mọi `authenticate(...)`; sẽ tạo nút thắt dễ DoS. Không cache một `Authentication` đã thành công theo username rồi dùng cho request mới **mà không verify token mới**. Không giữ `currentUsername`/`currentPassword`/`lastAuthentication` mutable trong interceptor singleton.
+Never wrap every `authenticate(...)` call in a global `synchronized` block; it creates an easy DoS bottleneck. Never cache a successful `Authentication` by username and reuse it on a subsequent request **without verifying the new token**. Never store mutable `currentUsername`/`currentPassword`/`lastAuthentication` fields on a singleton interceptor.
 
-## 23. Unit test: UserDetailsService, PasswordEncoder và AuthenticationManager
+## 23. Unit Testing: UserDetailsService, PasswordEncoder, and AuthenticationManager
 
-Trước khi kiểm SOAP, cần chứng minh core Spring Security đúng:
+Before testing SOAP, prove core Spring Security behavior works:
 
-- Username tồn tại tải đúng password hash/authorities.
-- PasswordText được `PasswordEncoder.matches(raw, storedHash)` kiểm đúng.
-- Username không tồn tại/bad password/account disabled/locked bị từ chối.
-- User hợp lệ nhưng thiếu authority WRITE không được phép gọi `SubmitPayment`.
-- Repository timeout không được biến thành authenticated/anonymous success.
-- Tài khoản bị thu hồi và thay đổi authorities có cơ chế cache invalidation.
+- Existing username loads the expected password hash and authorities.
+- PasswordText is verified accurately by `PasswordEncoder.matches(raw, storedHash)`.
+- Missing username, bad password, disabled, and locked accounts are rejected.
+- Valid user lacking WRITE authority cannot invoke `SubmitPayment`.
+- Repository timeouts never degrade into authenticated or anonymous success.
+- Revoked accounts and authority updates have cache invalidation.
 
-Ví dụ unit test với fixture tự cấu hình:
+Example unit test with a self-configured fixture:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -1052,37 +1052,37 @@ class SoapIdentityTest {
 }
 ```
 
-Đây là **JUnit fragment**, `manager` còn cần được inject/khởi tạo trong fixture dùng `UserDetailsService` có **BCrypt hash được sinh từ password test**, không phải bean có password production. Không chạy class nguyên trạng với field null. Test này chỉ kiểm provider, **chưa** kiểm WSS4J/UsernameToken.
+This is a **JUnit fragment**; `manager` must still be injected/initialized in a fixture backed by a `UserDetailsService` with a **BCrypt hash generated from a test password**, never a bean holding production passwords. Do not run the class as-is with a null field. This test checks only the provider—it does **not** yet test WSS4J/UsernameToken.
 
-### Test trạng thái account
+### Account State Tests
 
-| Dữ liệu test | Kỳ vọng |
+| Test Data | Expected Result |
 |---|---|
-| User enabled, hash đúng | Authentication thành công |
-| Username không tồn tại | AuthenticationException, không user enumeration |
-| Password sai | AuthenticationException, không trả UserDetails |
-| Account locked | Reject dù password đúng |
-| Account disabled | Reject dù password đúng |
-| Password hash format không đúng encoder | Reject, không auto NoOp fallback |
-| Authorities chỉ READ | Authentication pass; method WRITE bị từ chối |
-| User bị revoke trong cache | Request sau khi policy invalidates phải fail |
+| Enabled user, valid hash | Authentication succeeds |
+| Nonexistent username | `AuthenticationException`, no user enumeration |
+| Wrong password | `AuthenticationException`, no `UserDetails` leaked |
+| Locked account | Rejected even with correct password |
+| Disabled account | Rejected even with correct password |
+| Hash format mismatched with encoder | Rejected, no automatic NoOp fallback |
+| READ-only authorities | Authentication passes; WRITE method denied |
+| Revoked user still in cache | Request fails once policy invalidates cache |
 
-## 24. Kiểm thử callback WSS4J và SecurityContext
+## 24. Testing WSS4J Callbacks and SecurityContext
 
-Một suite đúng scope cần assert:
+A well-scoped suite should assert:
 
-1. PasswordText đúng → callback/bridge thực sự dùng AuthenticationManager.
-2. PasswordText sai → security failure, endpoint không chạy.
-3. User disabled/locked → không chuyển thành principal thành công.
-4. PasswordDigest không bị chấp nhận bởi PasswordText-only handler qua một fallback vô tình.
-5. Handler nhận callback usage cho Signature/decryption → không trả password người dùng.
-6. Authenticated principal trong secured service đúng request.
-7. Request thiếu token → không có authenticated principal được dùng để xử lý.
-8. Sau Fault/exception → SecurityContext được clear/restore.
-9. Concurrent clients A/B → không lẫn username/authorities.
-10. Callback/shared bean không lưu raw secret hoặc `SoapMessage` sau lượt gọi.
+1. Valid PasswordText → callback/bridge genuinely invokes `AuthenticationManager`.
+2. Wrong PasswordText → security failure, endpoint does not run.
+3. Disabled/locked user → never becomes an authenticated principal.
+4. PasswordDigest is not accidentally accepted by a PasswordText-only handler via fallback.
+5. Handler receiving Signature/decryption callback usages → never returns user passwords.
+6. Authenticated principal inside the secured service matches the request.
+7. Request missing a token → never runs under an authenticated principal.
+8. After Fault/exception → `SecurityContext` is cleared/restored.
+9. Concurrent clients A/B → usernames/authorities never mix.
+10. Callback/shared beans never retain raw secrets or `SoapMessage` across calls.
 
-### Kịch bản đặc biệt: ba request nối tiếp
+### Special Scenario: Three Sequential Requests
 
 ```text
 Request A:
@@ -1099,62 +1099,62 @@ Request C:
   secured service sees userC, not userA
 ```
 
-Một unit test tạo thread mới cho từng request có thể không phát hiện ThreadLocal leak. Cần test qua **server thread pool tái sử dụng threads**, bao gồm error paths.
+A unit test spawning a fresh thread per request can miss a `ThreadLocal` leak. Test through a **server thread pool reusing threads**, including error paths.
 
-### MockWebServiceClient và MockWebServiceServer
+### MockWebServiceClient and MockWebServiceServer
 
-`MockWebServiceClient` dùng kiểm **server-side `@Endpoint`/interceptor chain** trong Spring application context. Nếu dùng test helper `withPayload(...)` chỉ gửi Body, message **không tự có UsernameToken**; với security bắt buộc, đây phải là test âm.
+`MockWebServiceClient` tests the **server-side `@Endpoint`/interceptor chain** in a Spring application context. Calling the helper `withPayload(...)` sends only the Body, so the message **lacks a UsernameToken**; with mandatory security, this must serve as a negative test.
 
-`MockWebServiceServer` mô phỏng remote server cho **outbound `WebServiceTemplate`**. Một matcher `payload(...)` chỉ kiểm XML Body và không chứng minh client đã gửi `wsse:Security`, nonce/Created/PasswordText profile chính xác hoặc được đối tác xác thực.
+`MockWebServiceServer` mocks a remote server for **outbound `WebServiceTemplate`**. A `payload(...)` matcher inspects only the XML Body and does not prove the client sent `wsse:Security`, exact nonce/Created/PasswordText profile, or that a real partner accepts it.
 
-Để kiểm SOAP Header bảo mật, dùng WSS4J test client tạo UsernameToken hợp lệ, một matcher có hiểu security hoặc HTTP/TLS integration test với verifier server thật. Không dùng raw production password trong fixture.
+To test security SOAP Headers, use a WSS4J test client generating valid UsernameTokens, a security-aware matcher, or an HTTP/TLS integration test against a real verifier server. Never put real production passwords in fixtures.
 
-## 25. Ma trận kiểm thử positive/negative
+## 25. Positive/Negative Test Matrix
 
-| ID | Điều kiện | Kỳ vọng |
+| ID | Condition | Expectation |
 |---|---|---|
-| P01 | HTTPS + PasswordText đúng + enabled user | Authenticated principal đúng |
-| P02 | User READ gọi operation READ | Pass nếu object policy cho phép |
-| P03 | User WRITE gọi `SubmitPayment` TENANT-A | Pass khi tenant/resource policy đạt |
-| P04 | UsernameToken Nonce/Created mới | Freshness checks pass |
-| P05 | Prefix XML khác nhưng QName giữ nguyên | Endpoint/XSD mapping vẫn đúng |
-| P06 | Retry với nonce mới, business requestId cũ | Không double-submit |
-| P07 | Legacy PasswordDigest + approved secret backend | WSS4J verification đúng profile |
-| P08 | Khi policy yêu cầu, signed Body hợp lệ | Integrity verification pass |
-| N01 | Thiếu `wsse:Security` | Reject trước business |
-| N02 | Có Security Header nhưng thiếu UsernameToken | Reject |
-| N03 | Username không tồn tại | Reject, không enumeration |
-| N04 | PasswordText sai | Reject, không log raw secret |
-| N05 | Account disabled/locked/expired | Reject dù password đúng |
-| N06 | PasswordText qua HTTP plaintext | Transport policy reject |
-| N07 | PasswordDigest gửi tới PasswordText-only service | Reject, không fallback |
-| N08 | BCrypt hash bị dùng như raw secret của digest | Test phát hiện sai, không accept |
-| N09 | Replay cùng Nonce/Created | Reject theo replay cache |
-| N10 | Created hết hạn hoặc quá xa tương lai | Reject |
-| N11 | User READ gọi `SubmitPayment` | AccessDenied |
-| N12 | User WRITE nhưng tenant trái quyền | Object authorization reject |
-| N13 | User WRITE nhưng accountId thuộc tenant khác | Reject, không commit |
-| N14 | Request XML sai root QName/sequence/type | Contract validation failure |
-| N15 | Policy yêu cầu XML Signature nhưng chỉ có UsernameToken | Reject |
-| N16 | Callback hợp lệ nhưng SecurityContext không chứa Authentication | Fail closed, không anonymous access |
-| N17 | Request B kế thừa principal userA từ thread cũ | SecurityContext leak test fail |
-| N18 | Hai request đồng thời ghi `currentUsername` chung | Isolation test fail |
-| N19 | Callback handler trả secret cho unsupported usage | Reject, không tiết lộ secret |
-| N20 | HTTP route/operation không đi qua WSS4J | Security bypass test fail |
-| N21 | HTTP 401/403 trước SOAP | Client phân loại HTTP error đúng |
-| N22 | TLS certificate untrusted | Handshake fail, không bỏ verify |
-| N23 | SOAP Fault có account existence/password/hash | Privacy test fail |
-| N24 | Same `requestId` được retry | Atomic idempotency, không tạo payment trùng |
-| N25 | Password spraying/high error rate | Rate limits và alerting hoạt động |
-| N26 | Account vừa bị revoke nhưng cache cũ | Invalidated theo policy, không accept |
-| N27 | UserB gửi custom TenantContext giả mạo TENANT-A | Reject theo identity/integrity policy |
-| N28 | Async worker dùng `SecurityContext` cũ | Context/job scope test fail |
+| P01 | HTTPS + valid PasswordText + enabled user | Correct authenticated principal |
+| P02 | READ user calls READ operation | Passes if object policy permits |
+| P03 | WRITE user calls `SubmitPayment` for TENANT-A | Passes when tenant/resource policy holds |
+| P04 | Fresh UsernameToken Nonce/Created | Freshness checks pass |
+| P05 | Different XML prefix, identical QName | Endpoint/XSD mapping still succeeds |
+| P06 | Retry with new nonce, same business `requestId` | No double submission |
+| P07 | Legacy PasswordDigest + approved secret backend | Profile-compliant WSS4J verification |
+| P08 | When required by policy, valid signed Body | Integrity verification passes |
+| N01 | Missing `wsse:Security` | Rejected before business logic |
+| N02 | Security Header present without UsernameToken | Rejected |
+| N03 | Nonexistent username | Rejected without enumeration |
+| N04 | Wrong PasswordText | Rejected without logging raw secret |
+| N05 | Disabled/locked/expired account | Rejected even with correct password |
+| N06 | PasswordText over plaintext HTTP | Transport policy rejects |
+| N07 | PasswordDigest sent to PasswordText-only service | Rejected with no fallback |
+| N08 | BCrypt hash used as raw secret for digest | Test catches flaw, refuses to accept |
+| N09 | Replay of identical Nonce/Created | Rejected by replay cache |
+| N10 | Expired Created or too far in the future | Rejected |
+| N11 | READ user calls `SubmitPayment` | AccessDenied |
+| N12 | WRITE user for unauthorized tenant | Object authorization rejects |
+| N13 | WRITE user, `accountId` belongs to another tenant | Rejected without commit |
+| N14 | Request XML invalid root QName/sequence/type | Contract validation failure |
+| N15 | Policy requires XML Signature but only UsernameToken sent | Rejected |
+| N16 | Valid callback yet `SecurityContext` lacks `Authentication` | Fails closed, no anonymous access |
+| N17 | Request B inherits userA principal from reused thread | SecurityContext leak test catches failure |
+| N18 | Concurrent requests overwrite shared `currentUsername` | Isolation test catches failure |
+| N19 | Callback handler returns secret for unsupported usage | Rejected without leaking secret |
+| N20 | HTTP route/operation bypasses WSS4J | Security bypass test catches failure |
+| N21 | HTTP 401/403 before SOAP | Client classifies HTTP error properly |
+| N22 | Untrusted TLS certificate | Handshake fails; verification never disabled |
+| N23 | SOAP Fault leaks account existence/password/hash | Privacy test catches failure |
+| N24 | Same `requestId` retried | Atomic idempotency; no duplicate payment |
+| N25 | Password spraying / high error rate | Rate limits and alerting trigger |
+| N26 | Recently revoked account with stale cache | Invalidated per policy; rejected |
+| N27 | UserB sends spoofed `TenantContext` claiming TENANT-A | Rejected by identity/integrity policy |
+| N28 | Async worker uses stale `SecurityContext` | Context/job scope test catches failure |
 
-**N11–N13/N27 kiểm authorization**, không phải authentication; **N16–N18** kiểm đúng ngữ cảnh thread và principal. Đừng chỉ assert HTTP status: kiểm **business service không chạy và DB không commit** cho các ca bị từ chối.
+**N11–N13/N27 verify authorization**, not authentication; **N16–N18** verify thread context and principal isolation. Never assert HTTP status alone: verify **the business service did not run and the DB did not commit** for rejected cases.
 
-## 26. HTTP/TLS integration test: chứng minh end-to-end security
+## 26. HTTP/TLS Integration Test: Proving End-to-End Security
 
-Một test server cô lập nên dùng stack thực: `SecurityFilterChain`, `MessageDispatcherServlet`, WSS4J, Spring Security provider, endpoint bean và HTTP/TLS sender.
+An isolated test server should wire the real stack: `SecurityFilterChain`, `MessageDispatcherServlet`, WSS4J, Spring Security provider, endpoint bean, and HTTP/TLS sender.
 
 ```mermaid
 sequenceDiagram
@@ -1176,65 +1176,65 @@ sequenceDiagram
     end
 ```
 
-Bộ test tối thiểu:
+Minimum test suite:
 
-1. UsernameToken PasswordText qua HTTPS thành công.
-2. TLS certificate không tin/hostname sai/mTLS sai bị từ chối.
-3. HTTP request thiếu `wsse:Security` bị từ chối trên mọi SOAP mapping.
-4. Sai password hoặc disabled/locked user bị từ chối.
-5. User READ không gọi được WRITE.
-6. User WRITE chỉ thao tác được trên tenant được cấp.
-7. Nonce replay bị chặn trên nhiều replica nếu topology yêu cầu.
-8. Legitimate retry với nonce mới, cùng requestId không double-charge.
-9. SOAP 1.1/1.2 theo binding được dùng; không chỉ đổi Content-Type.
-10. Body chưa ký khi policy yêu cầu signature → reject.
-11. Request A/B/C trên thread pool → SecurityContext không leak.
-12. Account rotation/revocation và cache invalidation.
-13. HTTP 401/403 khác với SOAP Fault từ WSS4J.
-14. Lỗi parser/authentication không giữ connection lease hoặc raw stream.
-15. Logs/audit không chứa raw PasswordText, stored hash hoặc toàn SOAP Envelope.
+1. UsernameToken PasswordText over HTTPS succeeds.
+2. Untrusted TLS certificate / wrong hostname / invalid mTLS rejected.
+3. HTTP request missing `wsse:Security` rejected across all SOAP mappings.
+4. Wrong password or disabled/locked user rejected.
+5. READ user cannot invoke WRITE.
+6. WRITE user can act only on assigned tenants.
+7. Nonce replay blocked across multiple replicas if topology requires it.
+8. Legitimate retry with new nonce and same `requestId` does not double-charge.
+9. SOAP 1.1/1.2 matches the binding in use—not merely tweaking Content-Type.
+10. Unsigned Body when policy requires signature → rejected.
+11. Sequential A/B/C requests on a thread pool → no `SecurityContext` leak.
+12. Account rotation/revocation and cache invalidation.
+13. HTTP 401/403 distinguished from WSS4J SOAP Faults.
+14. Parser/authentication failures do not leak connection leases or raw streams.
+15. Logs/audit contain no raw PasswordText, stored hashes, or full SOAP Envelopes.
 
-**Không chỉ dùng mock in-memory** để kết luận TLS, nonce cache, thread reuse và policy giữa filter chain với Spring-WS đều hoạt động đúng.
+**Never rely solely on in-memory mocks** to conclude that TLS, nonce caches, thread reuse, and filter-chain-to-Spring-WS policies work properly.
 
-## 27. Troubleshooting: username đúng nhưng SOAP vẫn lỗi
+## 27. Troubleshooting: Valid Username Yet SOAP Still Fails
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách kiểm |
+| Symptom | Possible Cause | What to Check |
 |---|---|---|
-| HTTP 401 trước SOAP | Filter đang yêu cầu HTTP auth khác | Rà `SecurityFilterChain` |
-| HTTP 403 với token đúng | CSRF/method security/HTTP policy | Phân biệt HTTP vs SOAP reject |
-| SOAP Fault thiếu UsernameToken | Client chưa tạo `wsse:Security` | Kiểm outbound securement |
-| Callback không được gọi | Interceptor/validationActions không gắn | Kiểm server chain |
-| UserDetailsService không được gọi | Digest path dùng secret lookup khác | Kiểm PasswordText vs Digest |
-| UserDetails được tải nhưng auth fail | Encoder/hash/status sai | Kiểm provider và account flags |
-| Digest luôn fail dù username đúng | Backend chỉ lưu BCrypt | Chọn phương án tương thích |
-| `@PreAuthorize` fail khi token đúng | Context chưa được populated hoặc thiếu role | Kiểm Authentication trong service |
-| `@PreAuthorize` không chạy | Self-invocation hoặc proxy bỏ qua | Gọi secured bean riêng |
-| Role đủ nhưng tenant bị từ chối | Object authorization đang chặn | Rà membership/ownership |
-| Fail khi tăng concurrent requests | Shared callback state/context leak | Per-request state, cleanup |
-| User revoked vẫn gọi được | Cache stale | TTL/invalidation |
-| Replay được qua nhiều replicas | Cache chỉ local JVM | Shared replay state |
-| Fault lộ account status | Mapper quá chi tiết | Sanitize |
-| HTTP 500 HTML bị parse SOAP | Gateway/proxy lỗi | Kiểm Content-Type/Envelope |
-| UsernameToken pass nhưng Signature fail | Message integrity policy riêng | Kiểm signed parts/trust |
-| Retry tạo giao dịch trùng | Thiếu idempotency | Atomic dedup + reconciliation |
+| HTTP 401 before SOAP | Filter requires another HTTP auth | Inspect `SecurityFilterChain` |
+| HTTP 403 with valid token | CSRF/method security/HTTP policy | Distinguish HTTP vs. SOAP rejection |
+| SOAP Fault missing UsernameToken | Client didn't generate `wsse:Security` | Check outbound securement |
+| Callback never invoked | Interceptor/`validationActions` not attached | Inspect server chain |
+| `UserDetailsService` never called | Digest path uses different secret lookup | Check PasswordText vs. Digest |
+| `UserDetails` loaded, auth still fails | Encoder/hash/status mismatch | Inspect provider and account flags |
+| Digest always fails for valid username | Backend stores only BCrypt | Pick a compatible architecture |
+| `@PreAuthorize` fails on valid token | Context not populated or missing role | Check `Authentication` inside service |
+| `@PreAuthorize` doesn't run at all | Self-invocation or bypassed proxy | Invoke a separate secured bean |
+| Role sufficient, tenant denied | Object authorization blocking | Check membership/ownership |
+| Failures spike under concurrency | Shared callback state/context leak | Per-request state and cleanup |
+| Revoked user still succeeds | Stale cache | TTL/invalidation |
+| Replay succeeds across replicas | Local JVM cache only | Shared replay state |
+| Fault reveals account status | Overly detailed mapper | Sanitize |
+| HTTP 500 HTML parsed as SOAP | Gateway/proxy error | Check Content-Type/Envelope |
+| UsernameToken passes, Signature fails | Separate message integrity policy | Check signed parts/trust |
+| Retry creates duplicate transaction | Missing idempotency | Atomic dedup + reconciliation |
 
-### Quy trình debug theo tầng
+### Layered Debugging Procedure
 
-1. Kiểm TLS/HTTP filter trước SOAP.
-2. Kiểm Envelope version và `wsse:Security`/UsernameToken type.
-3. Xác nhận WSS4J yêu cầu UsernameToken và callback handler đúng version.
-4. Với PasswordText, kiểm AuthenticationManager/UserDetailsService/PasswordEncoder.
-5. Với Digest, kiểm secret source/digest verification path; không lấy bcryptHash làm raw.
-6. Kiểm nonce, Created, replay cache và rate limit.
-7. Kiểm principal/authorities có đúng trong secured service.
-8. Kiểm `@PreAuthorize`, tenant membership và account ownership.
-9. Kiểm XSD QName và Signature nếu policy cần.
-10. Phân loại SOAP Fault/HTTP 401/transport errors; không log token.
-11. Reproduce một case có kiểm soát và thêm regression test.
+1. Check TLS/HTTP filters before SOAP.
+2. Inspect Envelope version and `wsse:Security`/UsernameToken type.
+3. Confirm WSS4J requires UsernameToken and uses a version-compatible callback handler.
+4. For PasswordText, verify `AuthenticationManager`/`UserDetailsService`/`PasswordEncoder`.
+5. For Digest, verify secret source/digest path; never pass `bcryptHash` as raw secret.
+6. Check nonce, Created, replay cache, and rate limits.
+7. Verify principal/authorities inside the secured service.
+8. Verify `@PreAuthorize`, tenant membership, and account ownership.
+9. Verify XSD QName and Signature if policy requires them.
+10. Classify SOAP Faults, HTTP 401s, and transport errors without logging tokens.
+11. Reproduce cleanly in a controlled test and add a regression test.
 
-## 28. Bài thực hành: xác thực hai service accounts cho SubmitPayment
+## 28. Hands-On Exercise: Authenticating Two Service Accounts for SubmitPayment
 
-**Bối cảnh:** SOAP service có hai service accounts, production lưu **adaptive hashes**, credentials được cấp/rotation qua quy trình riêng:
+**Context:** A SOAP service has two service accounts; production stores **adaptive hashes**, and credentials are issued/rotated via a dedicated pipeline:
 
 ```text
 partner-readonly:
@@ -1246,103 +1246,102 @@ partner-payments:
   tenants: TENANT-A, TENANT-B
 ```
 
-Hợp đồng XSD `SubmitPaymentRequest` gồm `requestId`, `tenantId`, `accountId`, `amount` và `currency`.
+The XSD contract `SubmitPaymentRequest` contains `requestId`, `tenantId`, `accountId`, `amount`, and `currency`.
 
-### Nhiệm vụ
+### Tasks
 
-1. Tạo UserDetailsService tra cứu username/hash/status/authorities.
-2. Cấu hình PasswordEncoder và AuthenticationManager/DaoAuthenticationProvider.
-3. Tạo callback bridge dùng đúng WSS4J UsernameToken PasswordText.
-4. Gắn `Wss4jSecurityInterceptor` vào mọi endpoint cần bảo vệ.
-5. Cấu hình TLS/mTLS nếu cần; không log raw UsernameToken.
-6. Kiểm Nonce/Created/replay và rate limit theo partner.
-7. Đảm bảo Authentication context đến đúng service và cleanup.
-8. Bật `@EnableMethodSecurity`, bảo vệ `SubmitPayment` bằng `@PreAuthorize`.
-9. Kiểm tenant/account từ principal đáng tin, không tin Body string.
-10. Áp XSD validation và idempotency với cùng requestId khi retry.
-11. Test missing token, bad password, disabled/locked user.
-12. Test read-only user gửi payment → reject.
-13. Test payment user cho TENANT-A pass, TENANT-C fail.
-14. Test replay và valid retry có nonce mới.
-15. Test concurrent A/B không lẫn SecurityContext.
-16. Test PasswordDigest không được fallback sang PasswordText.
-17. Test SOAP Fault an toàn và HTTP error classification.
-18. Test trên HTTP/TLS thực, không chỉ matcher Body.
+1. Create a `UserDetailsService` loading username/hash/status/authorities.
+2. Configure `PasswordEncoder` and `AuthenticationManager`/`DaoAuthenticationProvider`.
+3. Build a callback bridge properly handling WSS4J UsernameToken PasswordText.
+4. Attach `Wss4jSecurityInterceptor` to all protected endpoints.
+5. Configure TLS/mTLS as required; never log raw UsernameTokens.
+6. Enforce Nonce/Created/replay and per-partner rate limits.
+7. Ensure `Authentication` context reaches the service and is cleaned up afterward.
+8. Enable `@EnableMethodSecurity` and protect `SubmitPayment` with `@PreAuthorize`.
+9. Verify tenant/account from the trusted principal rather than trusting Body strings.
+10. Enforce XSD validation and idempotency using the same `requestId` on retries.
+11. Test missing token, wrong password, disabled/locked user.
+12. Test read-only user submitting a payment → rejected.
+13. Test payment user on TENANT-A passes, TENANT-C fails.
+14. Test replay and a valid retry with a fresh nonce.
+15. Test concurrent A/B requests without `SecurityContext` cross-talk.
+16. Test that PasswordDigest does not silently fall back to PasswordText.
+17. Test safe SOAP Faults and HTTP error classification.
+18. Test over real HTTP/TLS, not just Body matchers.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. `UserDetailsService` có tự so mật khẩu không?
-2. AuthenticationManager khác UserDetailsService thế nào?
-3. Vì sao PasswordText trên TLS có thể dùng BCrypt hash?
-4. Vì sao Digest chuẩn không verify được chỉ với stored BCrypt hash?
-5. UsernameToken có tự ký SOAP Body không?
-6. Nonce/Created có chặn replay nếu không lưu nonce đã thấy?
-7. Role WRITE có cho phép mọi tenant không?
-8. Callback success có chứng minh SecurityContextHolder populated không?
-9. Vì sao không dùng mutable `currentUser` trong singleton interceptor?
-10. Vì sao `@PreAuthorize` có thể không chạy khi self-invocation?
-11. HTTP filter trả 401 có bắt buộc tạo SOAP Fault không?
-12. `permitAll()` ở HTTP filter có làm SOAP endpoint public không?
-13. Retry cùng payment nên tạo nonce mới hay requestId mới?
-14. Vì sao không giữ SecurityContext của SOAP request vào background queue?
-15. Có nên trả “user có tồn tại, password sai” cho client không?
-16. Test chỉ `payload(...)` có chứng minh UsernameToken được gửi không?
-17. Khi nào cần WS-Security XML Signature ngoài UsernameToken?
-18. Test nào phát hiện userA rò sang request B?
+1. Does `UserDetailsService` compare passwords itself?
+2. How does `AuthenticationManager` differ from `UserDetailsService`?
+3. Why can PasswordText over TLS use BCrypt hashes?
+4. Why cannot standard Digest be verified using only a stored BCrypt hash?
+5. Does UsernameToken automatically sign the SOAP Body?
+6. Do Nonce/Created stop replay without recording seen nonces?
+7. Does a WRITE role grant access to every tenant?
+8. Does callback success prove `SecurityContextHolder` is populated?
+9. Why shouldn't a mutable `currentUser` field live on a singleton interceptor?
+10. Why might `@PreAuthorize` fail to run during self-invocation?
+11. Must an HTTP filter returning 401 produce a SOAP Fault?
+12. Does `permitAll()` on an HTTP filter make the SOAP endpoint public?
+13. Should retrying the same payment generate a new nonce or a new `requestId`?
+14. Why shouldn't a SOAP request's `SecurityContext` be placed directly into a background queue?
+15. Should you tell the client "user exists, wrong password"?
+16. Does a `payload(...)`-only test prove UsernameToken was sent?
+17. When is WS-Security XML Signature needed in addition to UsernameToken?
+18. Which test detects userA leaking into request B?
 
-### Đáp án tham khảo
+### Reference Answers
 
-| Câu | Đáp án |
+| Question | Answer |
 |---|---|
-| 1 | Không; nó tải UserDetails/hash/status/authorities. |
-| 2 | Manager điều phối providers kiểm credentials; service tải user. |
-| 3 | `PasswordEncoder.matches(raw,hash)` qua AuthenticationManager; TLS/log bảo vệ raw token. |
-| 4 | Digest cần secret để tái tính theo nonce + Created; bcrypt không đảo được. |
-| 5 | Không; Signature cần hành động/policy riêng. |
-| 6 | Không; phải có replay cache/time window. |
-| 7 | Không; tenant/resource-level authorization là điều kiện riêng. |
-| 8 | Không; callback thuần có thể chỉ trả secret. |
-| 9 | Có thể lẫn user giữa concurrent requests. |
-| 10 | Self-invocation có thể bỏ qua Spring AOP proxy. |
-| 11 | Không; HTTP filter có thể reject trước Spring-WS. |
-| 12 | Chỉ cho request tới SOAP; WSS4J+authorization vẫn phải chặn anonymous. |
-| 13 | Nonce mới; giữ cùng business requestId cho cùng giao dịch. |
-| 14 | Context thuộc request scope, có thể hết hiệu lực/rò identity. |
-| 15 | Không; chống user enumeration. |
-| 16 | Không; chỉ kiểm Body, không đầy đủ Security Header. |
-| 17 | Khi yêu cầu end-to-end message integrity/signed parts. |
-| 18 | A valid, B missing token reject, C userC valid trên reused threads. |
+| 1 | No; it loads `UserDetails`/hash/status/authorities. |
+| 2 | Manager orchestrates providers to verify credentials; service loads user data. |
+| 3 | `PasswordEncoder.matches(raw,hash)` via AuthenticationManager; TLS/logs protect raw tokens. |
+| 4 | Digest needs the secret to recompute over nonce + Created; bcrypt cannot be reversed. |
+| 5 | No; Signature requires a separate action/policy. |
+| 6 | No; a replay cache and time window are required. |
+| 7 | No; tenant/resource-level authorization is a separate condition. |
+| 8 | No; a plain callback may only return a secret. |
+| 9 | Concurrent requests can mix up users. |
+| 10 | Self-invocation can bypass the Spring AOP proxy. |
+| 11 | No; HTTP filters can reject before Spring-WS runs. |
+| 12 | Only allows requests to reach SOAP; WSS4J + authorization must still block anonymous access. |
+| 13 | Fresh nonce; keep the same business `requestId` for the same transaction. |
+| 14 | Context is request-scoped and may expire or leak identities. |
+| 15 | No; prevent user enumeration. |
+| 16 | No; it only checks the Body, not the full Security Header. |
+| 17 | When end-to-end message integrity/signed parts are required. |
+| 18 | Valid A, rejected missing-token B, valid userC on reused threads. |
 
-## 29. Checklist production
+## 29. Production Checklist
 
-- [ ] XSD/WSDL, SOAP version và QNames đúng hợp đồng.
-- [ ] UsernameToken PasswordText/Digest profile được hai bên thống nhất.
-- [ ] TLS/mTLS/truststore/hostname validation đã được kiểm thử.
-- [ ] HTTP filter và Spring-WS mapping không có đường bypass.
-- [ ] WSS4J validation bắt buộc token, fail closed khi thiếu/sai.
-- [ ] Callback handler tương thích Spring-WS/WSS4J version/token type.
-- [ ] UserDetailsService tải hash/status/authorities từ trusted repository.
-- [ ] AuthenticationManager/provider dùng PasswordEncoder; không compare hash bằng equals.
-- [ ] PasswordDigest không được dùng BCrypt hash như raw secret.
-- [ ] Không truyền PasswordText qua HTTP hoặc log nguyên SOAP Header.
-- [ ] Nonce/Created, replay TTL/cache, clock skew, rate limit đã có policy.
-- [ ] Authentication/authorities hiện diện đúng SecurityContext trong request.
-- [ ] SecurityContext được clear/restore sau Fault/exception; concurrency test đạt.
-- [ ] Method security qua bean proxy và authority names nhất quán.
-- [ ] Tenant/resource authorization dùng identity đã xác minh, không tin Body hint.
-- [ ] Account revoke/lock, credential rotation và cache invalidation có runbook.
-- [ ] XML parser, schema import, SOAP Body/MTOM resource limits được harden.
-- [ ] Nếu cần, WS-Security Signature bảo vệ Body và header quan trọng.
-- [ ] Idempotency/reconciliation xử lý retry sau timeout.
-- [ ] SOAP Fault/HTTP error không lộ account existence/token/password/hash.
-- [ ] Unit/mock/integration tests bao gồm negative cases và context isolation.
-- [ ] Logging/metrics P95/P99, auth failures, replay/denials theo metadata an toàn.
+- [ ] XSD/WSDL, SOAP version, and QNames match the contract.
+- [ ] UsernameToken PasswordText/Digest profile agreed upon by both sides.
+- [ ] TLS/mTLS/truststore/hostname validation tested.
+- [ ] HTTP filters and Spring-WS mappings have no bypass paths.
+- [ ] WSS4J validation mandates the token and fails closed when missing/invalid.
+- [ ] Callback handler matches the Spring-WS/WSS4J version and token type.
+- [ ] `UserDetailsService` loads hashes/status/authorities from a trusted repository.
+- [ ] `AuthenticationManager`/provider uses `PasswordEncoder`; never compare hashes with `equals`.
+- [ ] PasswordDigest never treats a BCrypt hash as the raw secret.
+- [ ] Never transmit PasswordText over plaintext HTTP or log full SOAP Headers.
+- [ ] Nonce/Created, replay TTL/cache, clock skew, and rate limits have explicit policies.
+- [ ] `Authentication`/authorities are present in the request's `SecurityContext`.
+- [ ] `SecurityContext` cleared/restored after Faults/exceptions; concurrency tests pass.
+- [ ] Method security invoked via bean proxies with consistent authority names.
+- [ ] Tenant/resource authorization uses verified identity, never trusting Body hints.
+- [ ] Account revocation/lockout, credential rotation, and cache invalidation have runbooks.
+- [ ] XML parser, schema imports, and SOAP Body/MTOM resource limits are hardened.
+- [ ] If needed, WS-Security Signature protects the Body and critical headers.
+- [ ] Idempotency/reconciliation handles post-timeout retries.
+- [ ] SOAP Faults/HTTP errors never leak account existence/tokens/passwords/hashes.
+- [ ] Unit/mock/integration tests cover negative cases and context isolation.
+- [ ] Logging/metrics track P95/P99, auth failures, and replays/denials with safe metadata.
 
-## 30. Tổng kết
+## 30. Summary
 
-`UserDetailsService` trong Spring Security **không tự xác minh SOAP UsernameToken**. Nó chỉ nạp `UserDetails`: username, password hash, account status và authorities. `AuthenticationManager`/`DaoAuthenticationProvider` cùng `PasswordEncoder` kiểm credential trong luồng **PasswordText** phù hợp; `Wss4jSecurityInterceptor` và callback integration kết nối WS-Security SOAP Header với hệ thống xác thực. Việc hỗ trợ **PasswordDigest**, truyền Authentication vào `SecurityContextHolder` và cleanup phải được kiểm theo token path/phiên bản đang sử dụng.
+Spring Security's `UserDetailsService` **does not verify SOAP UsernameTokens by itself**. It only loads `UserDetails`: username, password hash, account status, and authorities. `AuthenticationManager`/`DaoAuthenticationProvider` together with `PasswordEncoder` verify credentials in the proper **PasswordText** flow; `Wss4jSecurityInterceptor` and callback integrations connect WS-Security SOAP Headers to the authentication system. Supporting **PasswordDigest**, propagating `Authentication` into `SecurityContextHolder`, and cleaning up afterward must be verified against your exact token path and library version.
 
-**PasswordText và PasswordDigest không tương đương.** PasswordText qua TLS cùng BCrypt/Argon2 có thể phù hợp nếu contract cho phép; PasswordDigest chuẩn cần một secret để tính lại digest từ nonce + Created, không thể đơn giản lấy stored bcrypt hash làm password. Cả hai còn cần chống replay, hạn chế tài nguyên và secret management. UsernameToken cũng không tự ký SOAP Body hoặc thay TLS/mTLS.
+**PasswordText and PasswordDigest are not equivalent.** PasswordText over TLS with BCrypt/Argon2 can be a sound choice when the contract permits; standard PasswordDigest requires a secret to recompute the digest from nonce + Created and cannot simply substitute a stored bcrypt hash as the password. Both still require replay protection, resource limits, and secret management. UsernameToken also does not sign the SOAP Body or replace TLS/mTLS.
 
-Một hệ thống SOAP an toàn cần **đúng principal trong đúng request**, `@PreAuthorize`/business service kiểm authority và tenant/resource, fail closed khi token thiếu/sai và không có side effect trước authentication/authorization. Kết hợp contract-first XSD/WSDL, WSS4J callbacks, Spring Security, SOAP Fault an toàn và kiểm thử HTTP/TLS nhiều tình huống sẽ giúp hệ thống xác minh danh tính nhất quán, tránh rò SecurityContext và thực hiện đúng quyền của từng đối tác.
-
+A secure SOAP system requires the **right principal on the right request**, `@PreAuthorize`/business services enforcing authorities and tenant/resource ownership, failing closed when tokens are missing/invalid, and zero side effects before authentication/authorization. Combining contract-first XSD/WSDL, WSS4J callbacks, Spring Security, safe SOAP Faults, and thorough HTTP/TLS testing ensures consistent identity verification, prevents `SecurityContext` leaks, and enforces each partner's exact permissions.

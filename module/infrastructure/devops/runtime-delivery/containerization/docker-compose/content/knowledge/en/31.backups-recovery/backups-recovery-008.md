@@ -1,54 +1,54 @@
-# Sao lưu và phục hồi
+# Backups and Recovery
 
-## Phân biệt quay lui image với khôi phục dữ liệu sau migration
+## Distinguishing Image Rollback from Post-Migration Data Recovery
 
-Khi cập nhật ứng dụng Docker Compose, một lần triển khai thường thay đổi **hai loại trạng thái độc lập**:
+When updating a Docker Compose application, a single deployment typically modifies **two independent kinds of state**:
 
-1. **Ứng dụng**: image, command, environment, service definition và container được tạo từ image đó.
-2. **Dữ liệu**: schema, bản ghi, transaction, file và volumes của PostgreSQL/Redis hoặc dịch vụ lưu trữ khác.
+1. **Application:** the image, command, environment, service definition, and the container created from that image.
+2. **Data:** schemas, records, transactions, files, and volumes in PostgreSQL, Redis, or other storage services.
 
-Vì vậy, **quay lui image** (đưa service về image ứng dụng cũ) **không đồng nghĩa khôi phục database**. Docker Compose có thể tạo lại container API từ image v1, nhưng những câu SQL migration đã commit trong PostgreSQL vẫn nằm trong database volume; những bản ghi mà app v2 vừa ghi cũng không tự biến mất.
+Therefore, **rolling back an image** (reverting a service to an older application image) **is not equivalent to restoring the database**. Docker Compose can recreate the API container from the `v1` image, yet SQL migrations already committed in PostgreSQL remain in the database volume; records just written by the `v2` app do not automatically vanish either.
 
-Ngược lại, **khôi phục database từ backup trước migration** có thể đưa schema và dữ liệu về thời điểm snapshot cũ, nhưng **không tự đổi image ứng dụng** đang chạy. Nếu image v2 cần cột vừa thêm bởi migration mà database bị restore về schema v1, API v2 có thể không khởi động đúng hoặc trả lỗi truy vấn. Khôi phục backup cũ cũng có thể **làm mất các giao dịch được ghi sau thời điểm backup**.
+Conversely, **restoring a database from a pre-migration backup** returns the schema and data to an earlier snapshot timestamp, yet **does not automatically change the running application image**. If the `v2` image requires a column added by a migration while the database was restored to the `v1` schema, the `v2` API may fail to start properly or return query errors. Restoring an old backup can also **lose transactions written after the backup timestamp**.
 
-Bài học thuộc chương **Sao lưu và phục hồi**, module **DEVOPS_DOCKER_COMPOSE**: khai báo và vận hành ứng dụng nhiều container với service, network, volume, biến môi trường, healthcheck, phụ thuộc, secrets và dữ liệu bền vững; tạo stack phát triển/kiểm thử tích hợp có thể tái tạo và xử lý sự cố runtime. Chủ đề trực tiếp là **phân biệt quyết định rollback image với quyết định restore dữ liệu sau migration**, không thực hiện khôi phục phá hủy trên database thật.
+This lesson belongs to the **Backups and Recovery** chapter of the **DEVOPS_DOCKER_COMPOSE** module: declaring and operating multi-container applications with services, networks, volumes, environment variables, healthchecks, dependencies, secrets, and persistent data; building reproducible dev/integration test stacks and troubleshooting runtime incidents. The specific focus is **distinguishing an image rollback decision from a post-migration data restore decision**, without performing destructive restores on real databases.
 
-> **Nguyên tắc cần nhớ:** Rollback image thay **mã chương trình đang chạy**; restore database thay **trạng thái dữ liệu**. Chúng là hai thao tác khác nhau, có rủi ro, điểm kiểm chứng và điều kiện tương thích riêng. Không dùng **docker compose down -v** hoặc xóa volume làm cách “rollback database”.
+> **Core rule:** Rolling back an image changes **the running program code**; restoring a database changes **the data state**. They are two distinct operations with separate risks, verification gates, and compatibility conditions. Never use **`docker compose down -v`** or delete volumes as a way to “roll back a database.”
 
-### 1. Mục tiêu học tập
+### 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **image rollback**, **container recreate**, **schema migration rollback**, **database restore** và **point-in-time recovery (PITR)**.
-2. Hiểu lý do **docker compose restart** không tự áp dụng image mới/cũ và **docker compose up** không tự đảo ngược database migration.
-3. Xác định điều kiện **backward-compatible schema** khi quay từ image v2 về v1.
-4. Giải thích nguy cơ khi migration **DROP/RENAME column**, thay kiểu dữ liệu, cập nhật hàng loạt hoặc loại bỏ thông tin không thể tạo lại.
-5. Tạo **backup trước migration** bằng PostgreSQL **pg_dump -Fc** và sao chép binary archive ra ngoài container.
-6. Kiểm tra tính đọc được và phạm vi của backup; hiểu vì sao **backup artifact chưa qua restore drill** chưa đủ bảo đảm khôi phục.
-7. Vận hành lab có **PostgreSQL, API image v1/v2** và một **restore_db** độc lập trên Docker Compose.
-8. Thực hiện migration thêm cột tương thích, triển khai image v2, ghi dữ liệu mới, rồi quay về image v1 mà không làm mất dữ liệu.
-9. Restore **pre-migration backup** vào database riêng, kiểm chứng schema v1 và số bản ghi cũ.
-10. So sánh tình trạng **live DB vẫn v2** với **restored DB v1**, tính tác động RPO của những giao dịch sau backup.
-11. Chọn **rollback app**, **fix forward**, **data repair**, **restore/PITR** dựa trên sự cố thực tế thay vì một mệnh lệnh chung.
-12. Lập runbook về cửa sổ bảo trì, writer freeze, backup, compatibility, kiểm chứng và giao tiếp sự cố.
+1. Distinguish **image rollback**, **container recreate**, **schema migration rollback**, **database restore**, and **point-in-time recovery (PITR)**.
+2. Explain why **`docker compose restart`** does not automatically apply a new/old image and **`docker compose up`** does not automatically reverse database migrations.
+3. Determine **backward-compatible schema** conditions when rolling back from image `v2` to `v1`.
+4. Explain the hazards when migrations **DROP/RENAME columns**, change data types, perform bulk updates, or discard non-reconstructible information.
+5. Create a **pre-migration backup** using PostgreSQL **`pg_dump -Fc`** and copy the binary archive out of the container.
+6. Verify backup readability and scope; understand why a **backup artifact without a restore drill** does not sufficiently guarantee recovery.
+7. Operate a lab with **PostgreSQL, `v1`/`v2` API images**, and an isolated **`restore_db`** in Docker Compose.
+8. Run an additive column migration, deploy image `v2`, write new data, and roll back to image `v1` without losing data.
+9. Restore the **pre-migration backup** into a separate database and verify schema `v1` and old record counts.
+10. Compare the **live DB remaining on `v2`** against the **restored DB on `v1`**, calculating the RPO impact of post-backup transactions.
+11. Choose between **app rollback**, **fix forward**, **data repair**, and **restore/PITR** based on the actual incident rather than a single generic command.
+12. Build a runbook covering maintenance windows, writer freezes, backups, compatibility, verification, and incident communication.
 
-### 2. Năm cơ chế thường bị nhầm
+### 2. Five Commonly Confused Mechanisms
 
-| Thao tác | Cái gì thay đổi? | Cái gì **không** tự thay đổi? | Ví dụ |
+| Operation | What Changes? | What Does **Not** Change Automatically? | Example |
 |---|---|---|---|
-| **Rollback image** | API container chạy image/release cũ | Volume DB, schema, records và migration history | app v2 → app v1 |
-| **Recreate container** | Container process, config, image được áp dụng lại | Named volume vẫn tồn tại trừ khi có thao tác xóa riêng | docker compose up -d app |
-| **Rollback migration logic** | SQL/schema/data nếu có script đảo ngược an toàn | App image không tự được quay về | DROP cột vừa thêm, chỉ nếu không mất dữ liệu cần giữ |
-| **Restore database backup** | DB được xây lại từ snapshot/backup | App image và traffic routing không tự đổi | pg_restore pre_v2.dump |
-| **PITR** | DB được phục hồi tới một điểm thời gian/LSN khả thi từ base backup + log | Image/Compose config không tự đổi | Phục hồi PostgreSQL đến trước transaction lỗi |
+| **Image rollback** | API container runs older image/release | DB volume, schema, records, and migration history | app v2 → app v1 |
+| **Container recreate** | Container process, config, image re-applied | Named volume persists unless explicitly deleted | `docker compose up -d app` |
+| **Logical migration rollback** | SQL/schema/data if a safe reverse script exists | App image does not automatically revert | DROP newly added column, only if no needed data is lost |
+| **Database backup restore** | DB rebuilt from snapshot/backup | App image and traffic routing do not auto-switch | `pg_restore pre_v2.dump` |
+| **PITR** | DB recovered to a feasible timestamp/LSN from base backup + logs | Image/Compose config does not auto-revert | Recover PostgreSQL to right before a bad transaction |
 
-Một migration trong **transaction chưa commit** có thể được **ROLLBACK** ở cấp SQL; sau khi **COMMIT**, việc triển khai image cũ **không thể hoàn tác transaction đó**. Một migration đảo ngược bằng SQL mới cũng không chắc thu hồi được thông tin đã mất do thao tác phá hủy.
+A migration inside an **uncommitted transaction** can be **rolled back** at the SQL level; once **COMMIT** runs, deploying an old image **cannot undo that transaction**. A reverse SQL migration also cannot necessarily recover information destroyed by a destructive change.
 
-**Khác biệt trọng tâm:** Image là artifact có thể thay đổi qua Compose; database là trạng thái có vòng đời độc lập gắn với volume, backup và transaction log.
+**Key distinction:** An image is a replaceable artifact via Compose; a database is persistent state with an independent lifecycle tied to volumes, backups, and transaction logs.
 
-### 3. Tại sao Docker Compose không rollback database?
+### 3. Why Doesn't Docker Compose Roll Back the Database?
 
-Ví dụ service:
+Example services:
 
 ~~~yaml
 services:
@@ -67,114 +67,114 @@ volumes:
   db_data:
 ~~~
 
-Sau khi migration v2 chạy thành công trong **db**, database volume **db_data** có schema/dữ liệu v2. Nếu chỉ thay app image reference thành **v1** rồi chạy:
+After migration `v2` succeeds inside **`db`**, volume **`db_data`** holds the `v2` schema and data. If you only revert the app image reference to **`v1`** and run:
 
 ~~~bash
 docker compose up -d --no-deps app
 ~~~
 
-Compose có thể tạo lại API container với image cũ nếu cấu hình/image thay đổi, nhưng nó **không chạy reverse SQL migration**, **không tự restore backup** và **không xóa db_data**. Database vẫn ở trạng thái đã được migration.
+Compose recreates the API container with the older image when config/image changed, yet it **does not run reverse SQL migrations**, **does not restore backups**, and **does not delete `db_data`**. The database stays in its migrated state.
 
-**Cờ --no-deps** chỉ phù hợp khi DB/service phụ thuộc đã chạy và được xác minh sẵn sàng; nó không bảo đảm DB có schema tương thích với image mới/cũ.
+**The `--no-deps` flag** is appropriate only when `db`/dependent services are already running and verified ready; it does not ensure the DB schema matches the new or old image.
 
-Ngược lại, **docker compose restart app** chỉ restart container app hiện có; không phải cách chắc chắn để đổi image/config/environment. Muốn áp dụng release mới/cũ từ Compose, phải kiểm tra model hiệu lực và tạo lại container khi cần.
+Conversely, **`docker compose restart app`** only restarts the existing app container; it is not a reliable way to swap images, configs, or environments. To apply a newer or older Compose release, inspect the effective model and recreate containers as needed.
 
-### 4. Ma trận tương thích app và database
+### 4. App and Database Compatibility Matrix
 
-Ta gọi **v1** là API cũ chỉ dùng hai cột **id, email**, và **v2** là API mới dùng thêm **display_name**.
+Call **`v1`** the old API using only columns **`id, email`**, and **`v2`** the new API also using **`display_name`**.
 
-| App image | DB schema | Kết quả kỳ vọng | Ghi chú |
+| App Image | DB Schema | Expected Outcome | Notes |
 |---|---|---|---|
-| **v1** | **v1**: id, email | **Hoạt động** | Trạng thái trước migration |
-| **v2** | **v1**: chưa có display_name | **Có thể lỗi** | Code v2 query cột chưa tồn tại |
-| **v2** | **v2 additive**: thêm display_name nullable | **Hoạt động** | Đã expand schema |
-| **v1** | **v2 additive**: vẫn giữ id, email | **Hoạt động** | Image rollback không cần data restore |
-| **v1** | **v2 breaking**: email bị drop/rename | **Lỗi** | Image rollback một mình không đủ |
-| **v2** | DB được restore về **v1** | **Có thể lỗi** | Image v2 yêu cầu migration phải chạy lại theo kế hoạch |
+| **`v1`** | **`v1`**: `id`, `email` | **Works** | Pre-migration state |
+| **`v2`** | **`v1`**: lacks `display_name` | **Likely fails** | `v2` code queries a non-existent column |
+| **`v2`** | **`v2` additive**: adds nullable `display_name` | **Works** | Schema expanded |
+| **`v1`** | **`v2` additive**: preserves `id`, `email` | **Works** | Image rollback needs no data restore |
+| **`v1`** | **`v2` breaking**: `email` dropped/renamed | **Fails** | Image rollback alone is insufficient |
+| **`v2`** | DB restored to **`v1`** | **Likely fails** | `v2` image requires planned migration re-application |
 
-**Tương thích là thuộc tính thực của code + SQL schema + dữ liệu**, không phải bảo đảm của một số phiên bản. Với migration phức tạp, cần cả test đọc/ghi, defaults, constraints, indexes, triggers, views và dependency khác.
+**Compatibility is an actual property of code + SQL schema + data**, not a guarantee of version numbers. Complex migrations require testing reads/writes, defaults, constraints, indexes, triggers, views, and other dependencies.
 
-### 5. Expand–migrate–contract để giữ đường quay lui
+### 5. Expand–Migrate–Contract to Preserve a Rollback Path
 
-Một chiến lược cập nhật database có thể chia thành ba pha:
+A database update strategy can be split into three phases:
 
 ~~~mermaid
 flowchart LR
-    A["Schema v1<br/>app v1"] --> B["EXPAND<br/>thêm cột nullable"]
-    B --> C["Deploy app v2<br/>đọc/ghi schema mới"]
-    C --> D["MIGRATE DATA<br/>backfill, dual-write khi cần"]
-    D --> E["CONTRACT<br/>bỏ cột cũ sau khi an toàn"]
-    C -->|"Rollback image nếu tương thích"| B
-    E -. "Không mặc định rollback app v1" .-> C
+    A["Schema v1<br/>app v1"] --> B["EXPAND<br/>add nullable column"]
+    B --> C["Deploy app v2<br/>read/write new schema"]
+    C --> D["MIGRATE DATA<br/>backfill, dual-write if needed"]
+    D --> E["CONTRACT<br/>drop old column once safe"]
+    C -->|"Image rollback if compatible"| B
+    E -. "Cannot roll back app v1 by default" .-> C
 ~~~
 
-Trong pha **expand**, tránh phá những cột/ràng buộc mà app v1 còn cần. Có thể thêm cột nullable, backfill dữ liệu, bảo đảm app v1 tiếp tục đọc/ghi được và dùng feature flag/dual-read/dual-write khi thiết kế cần.
+In the **expand** phase, avoid breaking columns or constraints still required by `app v1`. You can add nullable columns, backfill data, keep `app v1` able to read/write, and use feature flags or dual-read/dual-write where needed.
 
-Trong pha **contract**, ví dụ **DROP COLUMN email** sau khi các consumer đã chuyển đi, app v1 không còn đường quay lui đơn giản. Contract cần được coi là một thay đổi có cửa sổ và quyết định rủi ro riêng; không nên ghép mù vào cùng deployment với image mới.
+In the **contract** phase—for example **`DROP COLUMN email`** after all consumers have moved—`app v1` loses its simple rollback path. Treat contraction as a separate change with its own window and risk decision; never blindly bundle it into the same deployment as the new image.
 
-**SQL DDL PostgreSQL có tính transaction ở nhiều thao tác**, nhưng một migration đã commit không được “undo” chỉ bằng thay tag ứng dụng. Một ALTER TABLE lớn cũng có thể giữ lock và ảnh hưởng traffic; cần review locking, thời gian chạy và backup.
+**PostgreSQL SQL DDL is transactional for many operations**, yet a committed migration is not “undone” by swapping an application tag. A large `ALTER TABLE` can also hold locks and impact traffic; review locking, runtime, and backups.
 
-### 6. Recovery Point Objective, Recovery Time Objective và sự mất giao dịch
+### 6. Recovery Point Objective, Recovery Time Objective, and Transaction Loss
 
-**RPO — Recovery Point Objective** là mức mất dữ liệu theo thời gian tối đa được chấp nhận đối với một tình huống phục hồi. **RTO — Recovery Time Objective** là khoảng thời gian khôi phục dịch vụ được chấp nhận.
+**RPO — Recovery Point Objective** is the maximum acceptable data loss measured in time for a recovery scenario. **RTO — Recovery Time Objective** is the acceptable duration to restore the service.
 
-Giả sử:
+Suppose:
 
 ~~~text
-09:00 — backup trước migration
-09:10 — migration v2 commit
-09:20 — app v2 nhận một đơn hàng mới
-09:40 — phát hiện app bug
-09:50 — phục hồi backup 09:00
+09:00 — pre-migration backup
+09:10 — migration v2 commits
+09:20 — app v2 accepts a new order
+09:40 — app bug discovered
+09:50 — restore 09:00 backup
 ~~~
 
-Nếu chỉ restore backup **09:00**, bản ghi ở **09:20** không có trong snapshot và có nguy cơ bị mất khi thay database live. Tác động thực tế phụ thuộc toàn bộ các writes sau backup, không chỉ một đơn hàng minh họa. Một backup dạng **pg_dump -Fc** không tự cho khả năng recovery tới **09:19** bằng WAL; muốn PostgreSQL PITR cần thiết kế **base backup + continuous WAL archiving** và restore process tương thích.
+Restoring only the **09:00** backup omits the **09:20** record, risking its loss if replacing the live database. Actual impact spans all writes after the backup, not just one illustrative order. A **`pg_dump -Fc`** backup cannot recover to **09:19** via WAL on its own; PostgreSQL PITR requires designing **base backups + continuous WAL archiving** and a compatible restore procedure.
 
-**Image rollback lúc 09:40**, nếu schema vẫn tương thích và dữ liệu không hỏng, có thể giữ nguyên bản ghi 09:20. Vì vậy việc **restore DB cũ chỉ vì app có lỗi** có thể tạo mất dữ liệu không cần thiết.
+**An image rollback at 09:40**, provided the schema stays compatible and data is uncorrupted, preserves the 09:20 record. Thus **restoring an old DB backup just because the app has a bug** can cause unnecessary data loss.
 
-### 7. Bảng chọn hành động khi phát hiện lỗi sau migration
+### 7. Action Selection Matrix When Post-Migration Errors Occur
 
-| Tình huống | Hướng ưu tiên để đánh giá | Cảnh báo |
+| Scenario | Primary Option to Evaluate | Warning |
 |---|---|---|
-| App v2 lỗi logic, schema v2 vẫn tương thích v1, dữ liệu không bị hỏng | **Rollback image v1** | Cần kiểm tra dữ liệu đã được v2 ghi vẫn được v1 chấp nhận |
-| App v2 lỗi nhỏ, rollback image v1 không tương thích DB mới | **Fix forward** app/schema hoặc restore có kế hoạch | Không đưa image v1 lên DB mà code không hiểu |
-| Migration thất bại khi transaction chưa commit | Để transaction rollback, kiểm tra DB state và rerun kế hoạch | Không suy schema đã quay về nếu migration gồm bước ngoài transaction |
-| Migration đã commit và làm hỏng dữ liệu | **Data repair, restore/PITR** tùy RPO/RTO | Cần cô lập writers, đánh giá giao dịch mới |
-| Backup tồn tại nhưng chưa thử restore | **Restore drill trên instance riêng** | Không ghi đè live DB trước khi xác minh archive |
-| Image v2 vẫn chạy nhưng DB được restore về schema v1 | Chuyển app về phiên bản tương thích hoặc reapply migration theo kế hoạch | Restore không tự đổi app image |
-| Container DB bị recreate, volume vẫn còn | Không phải restore | Named volume được giữ, phải đánh giá DB cụ thể |
+| `app v2` has logic bug; `v2` schema stays `v1`-compatible; data intact | **Rollback to image `v1`** | Verify data written by `v2` is still accepted by `v1` |
+| `app v2` has minor bug; rolling back to `v1` breaks on new DB | **Fix forward** app/schema, or planned restore | Do not run `v1` image against a DB its code cannot understand |
+| Migration failed before transaction committed | Let transaction roll back, inspect DB state, re-run plan | Do not assume schema reverted if migration had non-transactional steps |
+| Migration committed and corrupted data | **Data repair, restore/PITR** per RPO/RTO | Isolate writers and assess recent transactions |
+| Backup exists yet restore was never tested | **Restore drill on separate instance** | Never overwrite live DB before verifying the archive |
+| Image `v2` still running while DB restored to `v1` | Switch app to compatible version or re-apply migration per plan | Restoring does not automatically swap app images |
+| DB container recreated while volume remains intact | Not a restore | Named volume was preserved; inspect exact DB state |
 
-### 8. Ranh giới trách nhiệm của Compose, migration tool và backup tool
+### 8. Responsibility Boundaries Between Compose, Migration Tools, and Backup Tools
 
-**Docker Compose** quản lý service/container/network/volume và truyền env/secrets. Nó hỗ trợ healthcheck/dependencies lúc startup, nhưng không tự bảo đảm schema DB đã đúng hay migration an toàn.
+**Docker Compose** manages services, containers, networks, volumes, and passes env/secrets. It supports startup healthchecks/dependencies, yet does not verify DB schema correctness or migration safety.
 
-**Migration tool** (Alembic, Flyway, Liquibase, Rails migrations hoặc SQL có kiểm soát) quản lý version schema, ordering và lịch sử thay đổi. Migration cần có cơ chế khóa/chạy một lần, tránh mọi API replica cùng chạy migration lúc khởi động.
+**Migration tools** (Alembic, Flyway, Liquibase, Rails migrations, or controlled SQL) manage schema versions, ordering, and change history. Migrations need locking / single-execution guarantees so multiple API replicas do not race migrations at startup.
 
-**Backup tool** (pg_dump, pg_basebackup/WAL archive, snapshot được thiết kế nhất quán, giải pháp DB chuyên dụng) tạo khả năng phục hồi dữ liệu. Nó có các yếu tố retention, encryption, restore validation và off-host storage.
+**Backup tools** (`pg_dump`, `pg_basebackup`/WAL archives, properly designed consistent snapshots, dedicated DB solutions) enable data recovery. They encompass retention, encryption, restore validation, and off-host storage.
 
-**Ứng dụng** phải có chiến lược tương thích code/schema, timeout, retry, transaction và xử lý lỗi. Healthcheck **database ready** không đồng nghĩa **schema ở đúng version**. Trong production có thể dùng một **one-shot migration job** riêng với điều kiện **service_completed_successfully** trước khi app v2 khởi tạo; dù vậy, việc migration thành công vẫn phải được kiểm chứng theo schema/data.
+**Applications** need code/schema compatibility strategies, timeouts, retries, transactions, and error handling. A **database ready** healthcheck does not equal **schema at the right version**. Production can use a separate **one-shot migration job** with **`service_completed_successfully`** before starting `app v2`; even then, migration success must be verified at the schema/data level.
 
-### 9. Cảnh báo trước bài thực hành
+### 9. Warnings Before the Practical Lab
 
-Phần lab dưới đây chỉ dùng **dữ liệu mẫu vô hại**, local host ports **127.0.0.1**, Docker volumes riêng và image demo. **Không chạy các lệnh pg_restore, DROP hoặc down -v trên production database**. Không kết nối bài lab tới DB có dữ liệu khách hàng hoặc credential thật.
+The lab below uses only **harmless sample data**, loopback host ports **`127.0.0.1`**, dedicated Docker volumes, and demo images. **Never run `pg_restore`, `DROP`, or `down -v` commands against production databases**. Never connect the lab to DBs holding real customer data or credentials.
 
-Các mục tiêu của lab là:
+Lab objectives:
 
-1. Đứng ở trạng thái **app image v1 + schema v1** với 2 tài khoản mẫu.
-2. Tạo **backup PostgreSQL custom format** trước thay đổi.
-3. Chạy migration **additive** thêm **display_name**, rồi triển khai image v2.
-4. Ghi tài khoản thứ ba trên v2.
-5. Quay image API về v1 và chứng minh **database vẫn có 3 records + cột mới**.
-6. Restore backup vào **restore_db riêng**, dùng **recovery_app v1** và chứng minh database khôi phục chỉ có **2 records + schema v1**.
-7. So sánh những gì được giữ khi rollback image với những gì mất khi restore snapshot cũ.
+1. Start in state **`app image v1 + schema v1`** with 2 sample accounts.
+2. Create a **PostgreSQL custom-format backup** before making changes.
+3. Run an **additive** migration adding **`display_name`**, then deploy image `v2`.
+4. Insert a third account on `v2`.
+5. Roll the API image back to `v1` and prove the **database still has 3 records + the new column**.
+6. Restore the backup into a **separate `restore_db`**, attach **`recovery_app v1`**, and prove the restored database has only **2 records + schema `v1`**.
+7. Compare what is preserved by an image rollback versus what is lost when restoring an older snapshot.
 
-Lab tập trung vào cơ chế kỹ thuật; sản phẩm thật cần phương án backup/off-host, writer freeze, PITR, secret manager và phê duyệt trước restore.
+The lab focuses on technical mechanics; real production needs off-host backups, writer freezes, PITR, secret managers, and pre-restore approvals.
 
-### 10. Điều kiện và cấu trúc lab
+### 10. Prerequisites and Lab Structure
 
-Cần Docker Engine/Compose plugin v2 hiện đại, terminal, editor, dung lượng đủ cho hai PostgreSQL named volumes và Internet lần đầu để tải image/cài Python dependency. Các ví dụ có thể chạy trên Linux/macOS và Docker Desktop; **các lệnh shell tạo thư mục** dưới đây dùng POSIX shell. Với Windows PowerShell, tạo thư mục bằng File Explorer hoặc cmdlet tương đương.
+Requires a modern Docker Engine / Compose plugin v2, terminal, editor, disk space for two PostgreSQL named volumes, and initial Internet access to pull images / install Python dependencies. Examples work on Linux/macOS and Docker Desktop; **directory creation shell commands** below use POSIX shell. On Windows PowerShell, create directories via File Explorer or equivalent cmdlets.
 
-Kiểm tra:
+Check:
 
 ~~~bash
 docker version
@@ -182,7 +182,7 @@ docker compose version
 docker info
 ~~~
 
-Tạo cấu trúc:
+Create structure:
 
 ~~~text
 image-vs-data-recovery-lab/
@@ -198,12 +198,12 @@ image-vs-data-recovery-lab/
 │   └── migrations/
 │       └── 002_expand.sql
 └── backups/
-    └── (để trống trước khi sao lưu)
+    └── (empty before taking backup)
 ~~~
 
-**Chỉ chạy các lệnh Compose ở dưới từ thư mục image-vs-data-recovery-lab.** Sử dụng project name tường minh **restore-lab** cho tất cả các thao tác. Không tạo tên container hay volume external cố định. Một project name mới ở lần thực hành sau giúp bạn không vô tình dùng lại database cũ.
+**Run all Compose commands below from inside `image-vs-data-recovery-lab`.** Use the explicit project name **`restore-lab`** for every operation. Do not set fixed container names or external volumes. Using a fresh project name on later runs avoids accidentally reusing an old database.
 
-Tạo **.gitignore**:
+Create **`.gitignore`**:
 
 ~~~gitignore
 .env
@@ -212,11 +212,11 @@ backups/
 __pycache__/
 ~~~
 
-Trong lab **.env** chỉ chứa image tag và một password **giả dùng cho test**, nhưng vẫn nên giữ ngoài Git để thực hành thói quen bảo mật. **Không sử dụng password minh họa này ở bất kỳ mạng hay hệ thống thật nào**.
+In the lab **`.env`** holds only the image tag and a **dummy test password**, yet keeping it out of Git builds good security habits. **Never use this illustrative password on any real network or system**.
 
-### 11. Cấu trúc data schema v1 và migration v2
+### 11. Data Schema `v1` and Migration `v2`
 
-Tạo **db/init/001_accounts.sql**:
+Create **`db/init/001_accounts.sql`**:
 
 ~~~sql
 CREATE TABLE public.accounts (
@@ -229,9 +229,9 @@ INSERT INTO public.accounts (email) VALUES
     ('bob@example.test');
 ~~~
 
-Đây là schema v1, có **2 records** và các cột **id, email**. Đường dẫn **/docker-entrypoint-initdb.d** của PostgreSQL official image chỉ xử lý init scripts khi **PGDATA chưa được khởi tạo**; **docker compose restart db** hoặc recreate container dùng lại named volume **không chạy lại các script init này**.
+This is schema `v1` with **2 records** and columns **`id, email`**. The PostgreSQL official image's **`/docker-entrypoint-initdb.d`** path executes init scripts only when **PGDATA is uninitialized**; **`docker compose restart db`** or recreating the container with the existing named volume **does not re-run these init scripts**.
 
-Tạo migration **db/migrations/002_expand.sql**:
+Create migration **`db/migrations/002_expand.sql`**:
 
 ~~~sql
 BEGIN;
@@ -246,25 +246,25 @@ WHERE display_name IS NULL;
 COMMIT;
 ~~~
 
-Tác dụng:
+Effects:
 
-- Thêm cột **display_name nullable**, giữ nguyên **email** để API v1 vẫn query được.
-- Backfill tên từ phần trước dấu **@** cho records hiện tại.
-- Gói DDL và UPDATE trong một PostgreSQL transaction, giúp lỗi trước COMMIT rollback các thay đổi nằm trong transaction.
-- **IF NOT EXISTS** không có nghĩa migration luôn an toàn để chạy lặp trong mọi tình huống; cần migration history/locking trong môi trường thực.
+- Adds a **nullable `display_name`** column while keeping **`email`** so API `v1` can still query.
+- Backfills display names from the portion before **`@`** for existing records.
+- Wraps DDL and `UPDATE` inside one PostgreSQL transaction so any error before `COMMIT` rolls back changes within that transaction.
+- **`IF NOT EXISTS`** does not make a migration universally safe to re-run in every scenario; real environments need migration history and locking.
 
-**Không cần hoặc không nên DROP email trong migration này.** Nếu bỏ cột email, API v1 không còn tương thích và rollback image không đủ.
+**Do not `DROP email` in this migration.** Dropping `email` breaks API `v1` compatibility and makes image rollback alone insufficient.
 
-### 12. API v1/v2: cùng code source nhưng image artifact khác
+### 12. API `v1`/`v2`: Same Source Code, Different Image Artifacts
 
-Lab dùng Python HTTP app và PostgreSQL driver **psycopg 3**. Một Dockerfile build thành **hai image tags**, thay **APP_VERSION** ở build-time:
+The lab uses a Python HTTP app and the **`psycopg` 3** PostgreSQL driver. One Dockerfile builds **two image tags** by varying **`APP_VERSION`** at build time:
 
-- **rollback-lab-app:v1** chỉ truy vấn **id, email**.
-- **rollback-lab-app:v2** truy vấn thêm **display_name** và cho phép POST tài khoản mới.
+- **`rollback-lab-app:v1`** queries only **`id, email`**.
+- **`rollback-lab-app:v2`** additionally queries **`display_name`** and enables `POST` to create new accounts.
 
-Hai images có cùng source Python nhưng metadata và code path v1/v2 khác do build argument được đóng gói trong image **ENV**. Đây là mô phỏng có kiểm soát của quá trình phát hành hai phiên bản ứng dụng; không phải một thao tác đổi volume/database.
+Both images share the same Python source, while metadata and `v1`/`v2` code paths differ via a build argument baked into image **`ENV`**. This is a controlled simulation of releasing two application versions, not a volume/database swap.
 
-Tạo **app/Dockerfile**:
+Create **`app/Dockerfile`**:
 
 ~~~dockerfile
 FROM python:3.12-slim
@@ -289,13 +289,13 @@ EXPOSE 8000
 CMD ["python", "-u", "/app/app.py"]
 ~~~
 
-**Ghi chú:** Pin một phiên bản thư viện giúp lab có tính nhất quán hơn so với cài latest, nhưng bản image cơ sở vẫn có thể thay đổi theo tag. Với CI production cần lock dependency, pin base image digest, scan và quản lý builder.
+**Note:** Pinning the library version gives the lab greater consistency than installing latest, though the base image tag itself can still shift. Production CI should lock dependencies, pin base image digests, scan images, and manage builders.
 
-Trong lab database password chỉ là chuỗi giả để tránh phức tạp quyền file-backed secrets trên host khác nhau. **Không xem cách truyền password bằng environment trong demo là quy trình production**: env có thể xuất hiện trong inspect/diagnostics. Với môi trường thật phải sử dụng secret manager hoặc Compose secrets đúng scope và kiểm tra file ownership/permission của runtime non-root.
+In the lab, the database password is a dummy string to avoid host-specific file-backed secret permission issues. **Do not treat passing passwords via `environment` in this demo as a production pattern**: environment variables can surface in `inspect` and diagnostics. Real environments must use a secret manager or properly scoped Compose secrets, verifying non-root runtime ownership and file permissions.
 
-### 13. Viết API v1/v2 bằng Python và psycopg
+### 13. Write API `v1`/`v2` in Python and `psycopg`
 
-Tạo **app/app.py**:
+Create **`app/app.py`**:
 
 ~~~python
 import json
@@ -429,20 +429,20 @@ if __name__ == "__main__":
     ThreadingHTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
 ~~~
 
-**Cách bài lab sử dụng API:**
+**How the lab uses the API:**
 
-- Ở image **v1**, **GET /accounts** chỉ đọc **id, email**; **GET /health** truy vấn cột **email**. Nó vẫn hoạt động sau migration v2 **nếu email chưa bị xóa**.
-- Ở image **v2**, **GET /accounts** đọc thêm **display_name**, healthcheck query trực tiếp cột mới. Nếu schema còn v1, endpoint có thể trả HTTP 503.
-- **POST /accounts** chỉ được kích hoạt ở v2, tạo một bản ghi mới sau thời điểm backup. Đây là bằng chứng dễ thấy về **writes after backup**.
-- SQL parameterization với **%s** dùng để truyền dữ liệu vào INSERT; không nối trực tiếp email vào câu SQL.
-- Response lỗi không in DB password hoặc query có secrets. Lab chưa có authentication và không nên publish API ra Internet.
-- PostgreSQL transaction được commit khi rời context manager **with connect_db()** thành công. Nếu SQL ném lỗi, context rollback transaction chưa commit.
+- On image **`v1`**, **`GET /accounts`** reads only **`id, email`**; **`GET /health`** queries **`email`**. It keeps working after the `v2` migration **provided `email` was not deleted**.
+- On image **`v2`**, **`GET /accounts`** also reads **`display_name`**, and the healthcheck queries the new column directly. If the schema is still `v1`, the endpoint returns HTTP 503.
+- **`POST /accounts`** is enabled only in `v2`, inserting a new record after the backup timestamp. This gives clear evidence of **writes after backup**.
+- SQL parameterization with **`%s`** passes data safely into `INSERT`; never concatenate `email` directly into SQL strings.
+- Error responses never leak the DB password or queries containing secrets. The lab has no authentication and should never be published to the Internet.
+- The PostgreSQL transaction commits upon exiting the **`with connect_db()`** context manager cleanly. If SQL raises an exception, the context rolls back uncommitted work.
 
-**Hạn chế cố ý của demo:** Client xử lý request đơn giản, chưa có connection pool, rate limit, authentication, migrations lock hay schema version contract. App production cần các cơ chế đó và phải định nghĩa rõ HTTP/API compatibility trước khi dùng rollback image làm chiến lược khôi phục.
+**Intentional demo limitations:** The request handler is minimal—no connection pool, rate limiting, authentication, migration locking, or schema version contract. Production apps need those mechanisms and an explicit HTTP/API compatibility contract before relying on image rollback as a recovery strategy.
 
-### 14. Compose model: database nguồn và nơi restore độc lập
+### 14. Compose Model: Source Database and Independent Restore Target
 
-Tạo **compose.yaml**:
+Create **`compose.yaml`**:
 
 ~~~yaml
 services:
@@ -532,38 +532,38 @@ volumes:
   restore_data:
 ~~~
 
-**Những chi tiết bảo vệ dữ liệu:**
+**Data-protection details:**
 
-| Phần cấu hình | Ý nghĩa |
+| Config Element | Meaning |
 |---|---|
-| **source_data** | Named volume PostgreSQL live của lab; sẽ được migration |
-| **restore_data** | Named volume **khác hẳn** để phục hồi/test; không được trỏ vào source_data |
-| **restore_db profiles: recovery** | Không khởi động khi chỉ chạy các service mặc định |
-| **recovery_app image v1** | Chạy đúng API v1 lên database đã restore |
-| **db/init chỉ trên db** | Seed SQL cho source DB khi PGDATA rỗng |
-| **restore_db không mount db/init** | Khi tạo mới, database appdb rỗng để nhận pg_restore |
-| **app image từ APP_IMAGE** | Có thể chuyển image v1/v2 bằng release metadata mà không đổi database volume |
-| **Port 8088 và 8089 chỉ loopback** | Giữ cả API source/recovery ngoài truy cập public theo thiết kế lab |
-| **Không publish DB 5432** | Các container dùng Docker DNS và mạng nội bộ |
-| **db health kiểm tra bảng accounts** | Tránh bắt đầu app trước khi init schema mẫu hoàn tất |
-| **restore_db health chỉ pg_isready** | Chưa có bảng accounts trước restore, vẫn cho phép thao tác pg_restore |
+| **`source_data`** | Live PostgreSQL named volume for the lab; will be migrated |
+| **`restore_data`** | **Completely separate** named volume for recovery/testing; must never point to `source_data` |
+| **`restore_db` profile `recovery`** | Does not start when launching only default services |
+| **`recovery_app` image `v1`** | Runs matching API `v1` against the restored database |
+| **`db/init` only on `db`** | Seeds SQL on source DB when PGDATA is empty |
+| **`restore_db` omits `db/init`** | When newly created, `appdb` starts empty to receive `pg_restore` |
+| **`app` image from `APP_IMAGE`** | Switches `v1`/`v2` via release metadata without altering the database volume |
+| **Ports 8088 and 8089 loopback-only** | Keeps both source and recovery APIs off public interfaces per lab design |
+| **No DB port 5432 published** | Containers communicate via Docker DNS and internal networking |
+| **`db` health checks `accounts` table** | Avoids starting `app` before sample schema init completes |
+| **`restore_db` health runs only `pg_isready`** | `accounts` table does not exist before restore, still allowing `pg_restore` |
 
-**Không tự đưa profile recovery vào production stack một cách thiếu kiểm soát.** Lab đặt source và restored database cùng Docker Engine nhưng **khác named volumes** để dạy cơ chế. Với dữ liệu thật, nên restore vào host/cluster hoặc môi trường cô lập về credential, network và quyền truy cập; không chỉ khác service name.
+**Never add a `recovery` profile casually to a production stack.** The lab puts source and restored databases on the same Docker Engine with **different named volumes** to teach the mechanics. For real data, restore on a separate host/cluster or an environment isolated by credentials, networking, and access controls—not merely a different service name.
 
-**Bảo mật:** LAB_DB_PASSWORD là password demo **không được sử dụng trong hệ thống thật**. Truyền password qua environment trong Compose giúp lab dễ chạy, nhưng nó có thể lộ qua inspect, logs hoặc config. Với production dùng secret manager hoặc file-backed Compose secret phù hợp, phân quyền đúng service, secret rotation và không in nội dung vào logs.
+**Security:** `LAB_DB_PASSWORD` is a demo password **never to be used in real systems**. Passing passwords via Compose environment makes the lab easy to run, yet exposes them in `inspect`, logs, or `config`. Production must use a secret manager or properly scoped file-backed Compose secrets, rotation, and log redaction.
 
-### 15. Tạo .env và build image v1/v2
+### 15. Create `.env` and Build Images `v1`/`v2`
 
-Tạo **.env** trong thư mục lab:
+Create **`.env`** in the lab folder:
 
 ~~~dotenv
 APP_IMAGE=rollback-lab-app:v1
 LAB_DB_PASSWORD=local-lab-only-not-secret
 ~~~
 
-**APP_IMAGE** là biến cho Compose nội suy chọn image ở service app. **APP_VERSION** nằm trong Docker image đã build, không lấy từ .env; điều này giúp demo phân biệt image artifacts. Khi đổi image v1 ↔ v2, phải **sửa APP_IMAGE** rồi recreate app container.
+**`APP_IMAGE`** is the Compose interpolation variable selecting the `app` service image. **`APP_VERSION`** is baked into the built Docker image rather than read from `.env`, which helps distinguish image artifacts. Switching `v1` ↔ `v2` requires **updating `APP_IMAGE`** and recreating the `app` container.
 
-Build hai image từ cùng source:
+Build both images from the same source:
 
 ~~~bash
 docker build \
@@ -575,9 +575,9 @@ docker build \
   -t rollback-lab-app:v2 ./app
 ~~~
 
-Hai lệnh build này tạo hai artifacts có version path khác nhau trong image config. Cả hai cần thư viện **psycopg** để kết nối DB; build lần đầu có thể cần network để tải Python packages.
+These two builds produce two artifacts with different version paths in image config. Both require **`psycopg`** to connect to the DB; the first build needs network access to fetch Python packages.
 
-Kiểm tra:
+Verify:
 
 ~~~bash
 docker image inspect rollback-lab-app:v1 \
@@ -587,11 +587,11 @@ docker image inspect rollback-lab-app:v2 \
   --format '{{.Id}} {{json .Config.Env}}'
 ~~~
 
-**Đừng in metadata chứa credentials trong production logs.** Image demo chỉ chứa APP_VERSION, không có DB_PASSWORD trong image layers; DB_PASSWORD được Compose cấp lúc runtime.
+**Never print metadata containing credentials in production logs.** The demo image contains only `APP_VERSION`, with no `DB_PASSWORD` in image layers; `DB_PASSWORD` is injected by Compose at runtime.
 
-### 16. Kiểm tra Compose model và project name
+### 16. Verify the Compose Model and Project Name
 
-Từ thư mục lab:
+From the lab folder:
 
 ~~~bash
 docker compose -p restore-lab config --quiet
@@ -601,22 +601,22 @@ docker compose -p restore-lab config --images
 docker compose -p restore-lab --profile recovery config --services
 ~~~
 
-Bảng expected:
+Expected table:
 
-| Tình huống | Service được chọn |
+| Scenario | Selected Services |
 |---|---|
-| **Mặc định** | **db, app** |
-| **--profile recovery** | **db, app, restore_db, recovery_app** |
-| **APP_IMAGE v1** | app dùng **rollback-lab-app:v1** |
-| **APP_IMAGE v2** sau khi sửa .env | app dùng **rollback-lab-app:v2** |
+| **Default** | **`db, app`** |
+| **`--profile recovery`** | **`db, app, restore_db, recovery_app`** |
+| **`APP_IMAGE` `v1`** | `app` uses **`rollback-lab-app:v1`** |
+| **`APP_IMAGE` `v2`** after editing `.env` | `app` uses **`rollback-lab-app:v2`** |
 
-**config --quiet** xác minh model về schema, không kết nối DB và không cho biết dữ liệu đã được restore đúng. **config --images** phải được kiểm tra trước thao tác recreate: đây là cách phát hiện bạn đang chọn nhầm image/version.
+**`config --quiet`** validates the schema model, does not connect to the DB, and cannot verify restored data. Always check **`config --images`** before recreating containers to catch wrong image/version selections early.
 
-**Cảnh báo về quyền project:** Không chạy project này trên host chứa một Compose project thực có cùng tên hoặc external resources trùng đường dẫn. Dùng tên duy nhất và chỉ các named volumes của lab.
+**Project ownership warning:** Never run this project on a host holding a real Compose project with the same name or colliding external paths. Use unique names and lab-only named volumes.
 
-### 17. Khởi động app v1 và schema v1
+### 17. Start App `v1` and Schema `v1`
 
-Khi .env còn **APP_IMAGE=rollback-lab-app:v1**, chạy:
+While `.env` still has **`APP_IMAGE=rollback-lab-app:v1`**, run:
 
 ~~~bash
 docker compose -p restore-lab up -d db app
@@ -624,22 +624,22 @@ docker compose -p restore-lab ps -a
 docker compose -p restore-lab logs --tail=80 db app
 ~~~
 
-Compose tạo:
+Compose creates:
 
-1. Docker network riêng của project.
-2. Named volume **restore-lab_source_data** (tên thực tùy Compose và project).
-3. Container **db**; PostgreSQL khởi tạo appdb và thực thi **001_accounts.sql** khi volume chưa có PGDATA.
-4. Healthcheck DB query được bảng **accounts**.
-5. App image v1, được truyền DB_HOST=db và password demo.
+1. A project-scoped Docker network.
+2. Named volume **`restore-lab_source_data`** (exact name depends on Compose and project).
+3. Container **`db`**; PostgreSQL initializes `appdb` and runs **`001_accounts.sql`** when the volume has no PGDATA yet.
+4. DB healthcheck querying **`accounts`**.
+5. App image `v1`, receiving `DB_HOST=db` and the demo password.
 
-Smoke test trên Docker host:
+Smoke test on the Docker host:
 
 ~~~bash
 curl -i http://127.0.0.1:8088/health
 curl -fsS http://127.0.0.1:8088/accounts
 ~~~
 
-Phản hồi minh họa:
+Sample response:
 
 ~~~json
 {
@@ -651,9 +651,9 @@ Phản hồi minh họa:
 }
 ~~~
 
-**id** được sequence identity cấp theo dữ liệu mẫu; với volume mới kết quả dự kiến là 1 và 2. Nếu bạn dùng lại **source_data** từ lần thực hành trước, schema/rows có thể khác. Đừng xóa volume bừa bãi để “reset”; chỉ sử dụng một project lab mới hoàn toàn, hoặc backup/dọn chính xác tài nguyên test sau khi xác minh không có dữ liệu cần giữ.
+**`id`** is assigned by the identity sequence from sample data; on a fresh volume, expect `1` and `2`. If reusing **`source_data`** from a prior run, schemas/rows may differ. Never delete volumes recklessly to “reset”; use a brand-new lab project name, or back up and clean only verified test resources holding no data to preserve.
 
-Kiểm tra trực tiếp DB source:
+Query source DB directly:
 
 ~~~bash
 docker compose -p restore-lab exec -T db \
@@ -665,7 +665,7 @@ docker compose -p restore-lab exec -T db \
   "SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name='accounts' ORDER BY ordinal_position;"
 ~~~
 
-Kỳ vọng trước migration:
+Expected before migration:
 
 ~~~text
 2
@@ -673,50 +673,50 @@ id
 email
 ~~~
 
-**Đây là baseline** cần ghi nhận trước backup/migration. Lệnh truy vấn chỉ đọc; nó không thay đổi dữ liệu.
+**This is the baseline** to record before backup/migration. The queries are read-only and modify no data.
 
-### 18. Tạo recovery point trước migration
+### 18. Create a Pre-Migration Recovery Point
 
-Để có artifact backup PostgreSQL portable dưới dạng custom format, dùng **pg_dump -Fc** trong container DB rồi **docker compose cp** bản binary sang thư mục **backups** trên host. Cách này tránh rủi ro redirection binary qua các shell có encoding khác nhau.
+To produce a portable PostgreSQL custom-format backup artifact, run **`pg_dump -Fc`** inside the DB container and **`docker compose cp`** the binary file to **`backups`** on the host. This avoids binary redirection risks across shells with differing encodings.
 
-Đảm bảo thư mục **backups/** tồn tại (đã tạo ở mục 10). Trên POSIX shell có thể dùng:
+Ensure **`backups/`** exists (created in Section 10). On a POSIX shell you can run:
 
 ~~~bash
 mkdir -p backups
 ~~~
 
-Tạo archive trong DB container:
+Create the archive inside the DB container:
 
 ~~~bash
 docker compose -p restore-lab exec -T db \
   pg_dump -U app -d appdb -Fc -f /tmp/pre_v2.dump
 ~~~
 
-**Chỉ sau khi pg_dump thành công**, sao chép ra host:
+**Only after `pg_dump` succeeds**, copy it to the host:
 
 ~~~bash
 docker compose -p restore-lab cp \
   db:/tmp/pre_v2.dump ./backups/pre_v2.dump
 ~~~
 
-Kiểm tra backup artifact có thể liệt kê nội dung:
+Verify the backup artifact's TOC can be listed:
 
 ~~~bash
 docker compose -p restore-lab exec -T db \
   pg_restore --list /tmp/pre_v2.dump
 ~~~
 
-Lệnh **pg_restore --list** kiểm tra archive đọc được và liệt kê cấu trúc, **chưa chứng minh data restore thành công**. Bước sau sẽ thực hiện restore drill trên **restore_db**.
+**`pg_restore --list`** checks that the archive is readable and lists its structure, yet **does not prove data restores cleanly**. Later steps run a restore drill on **`restore_db`**.
 
-Có thể ghi SHA-256 cho file host:
+Record SHA-256 on the host file:
 
 ~~~bash
 sha256sum ./backups/pre_v2.dump
 ~~~
 
-Trên PowerShell thay bằng **Get-FileHash ./backups/pre_v2.dump -Algorithm SHA256**. Hash hỗ trợ kiểm tra archive không đổi trong quá trình sao chép/lưu trữ, **không bảo đảm SQL/schema/records khôi phục đúng**.
+On PowerShell, use **`Get-FileHash ./backups/pre_v2.dump -Algorithm SHA256`**. Hashes detect archive changes during copy/storage, **not** whether SQL/schemas/records restore accurately.
 
-Ghi metadata backup:
+Record backup metadata:
 
 ~~~text
 Backup artifact: backups/pre_v2.dump
@@ -726,25 +726,25 @@ Schema version: v1 (id, email)
 Rows at baseline: 2
 Backup format: PostgreSQL custom (-Fc)
 Image/source version: rollback-lab-app:v1
-Time UTC: <ghi thực tế>
-SHA-256: <ghi giá trị thực>
-Restore drill: PENDING đến khi kiểm chứng trên restore_db
+Time UTC: <record actual>
+SHA-256: <record actual>
+Restore drill: PENDING until verified on restore_db
 ~~~
 
-**Một backup tốt không chỉ là file .dump tồn tại.** Đối với dữ liệu production cần mã hóa, backup off-host, retention, permissions, backup job monitoring, test restore, RPO/RTO và phương án nếu host mất hoàn toàn. File nằm trong **backups/** của cùng host chỉ là bản sao để học, không phải bảo vệ trước host failure.
+**A good backup is not merely a `.dump` file existing.** Production data needs encryption, off-host backups, retention, permissions, backup job monitoring, restore testing, RPO/RTO, and a plan if the host is completely lost. A file in **`backups/`** on the same host is only a copy for learning, not protection against host failure.
 
-### 19. Migration expand schema v2 trên database nguồn
+### 19. Run the `v2` Schema Expand Migration on Source DB
 
-**Quan trọng:** Migration được chạy **sau khi** backup đã tạo và artifact đã được sao chép ra host. Không chạy migration nếu chưa xác minh project/context DB nguồn.
+**Important:** Run the migration **after** creating the backup and copying the artifact to the host. Never run migrations without verifying the source project/context DB.
 
-Sao chép migration SQL vào DB container:
+Copy the migration SQL into the DB container:
 
 ~~~bash
 docker compose -p restore-lab cp \
   ./db/migrations/002_expand.sql db:/tmp/002_expand.sql
 ~~~
 
-Chạy dưới database user app và để psql dừng khi lỗi:
+Execute as database user `app` with `psql` stopping on error:
 
 ~~~bash
 docker compose -p restore-lab exec -T db \
@@ -752,9 +752,9 @@ docker compose -p restore-lab exec -T db \
   -f /tmp/002_expand.sql
 ~~~
 
-Kỳ vọng các bước trả **BEGIN**, **ALTER TABLE**, **UPDATE 2**, **COMMIT** (thứ tự output tùy psql). Nếu migration lỗi trước COMMIT trong transaction, PostgreSQL rollback những thay đổi của transaction đó khi giao dịch bị hủy. **Đừng suy điều này áp dụng với mọi công cụ migration hoặc thao tác ngoài transaction**.
+Expected output includes **`BEGIN`**, **`ALTER TABLE`**, **`UPDATE 2`**, and **`COMMIT`** (exact order depends on `psql`). If the migration errors before `COMMIT` inside the transaction, PostgreSQL rolls back all changes in that transaction when aborted. **Do not assume this holds for every migration tool or non-transactional operation**.
 
-Kiểm tra schema/data ngay sau migration:
+Verify schema and data right after migration:
 
 ~~~bash
 docker compose -p restore-lab exec -T db \
@@ -766,7 +766,7 @@ docker compose -p restore-lab exec -T db \
   "SELECT id || '|' || email || '|' || display_name FROM public.accounts ORDER BY id;"
 ~~~
 
-Kỳ vọng:
+Expected:
 
 ~~~text
 id
@@ -777,24 +777,24 @@ display_name
 2|bob@example.test|bob
 ~~~
 
-Giữa các truy vấn ở trên có thể là một dòng trống do hai lệnh khác nhau. **DB schema giờ đã là v2, dù app image vẫn là v1.** Vì migration chỉ thêm cột nullable và giữ **id,email**, app v1 vẫn đọc được. Đây là pha **expand** giữ đường rollback.
+The blank line above merely separates outputs from two distinct commands. **The DB schema is now `v2`, even though the app image is still `v1`.** Because the migration only added a nullable column and kept **`id,email`**, `app v1` still reads cleanly. That is the **expand** phase preserving a rollback path.
 
-### 20. Đổi image ứng dụng sang v2
+### 20. Switch Application Image to `v2`
 
-Mở file **.env**, đổi duy nhất:
+Open **`.env`** and change only:
 
 ~~~dotenv
 APP_IMAGE=rollback-lab-app:v2
 LAB_DB_PASSWORD=local-lab-only-not-secret
 ~~~
 
-Kiểm tra Compose đã chọn image v2:
+Verify Compose selected image `v2`:
 
 ~~~bash
 docker compose -p restore-lab config --images
 ~~~
 
-Sau khi DB có schema v2 và đang healthy, recreate riêng app:
+Once DB has schema `v2` and is healthy, recreate only `app`:
 
 ~~~bash
 docker compose -p restore-lab up -d \
@@ -804,16 +804,16 @@ docker compose -p restore-lab ps -a
 docker compose -p restore-lab logs --tail=80 app
 ~~~
 
-**--no-deps** có chủ đích: DB đã chạy và migration xong. **--force-recreate** bảo đảm app container được tạo lại để sử dụng image/config theo model hiệu lực. Trong deployment thật, đánh giá downtime/cutover, readiness và tránh recreate nhiều replicas một cách không có kế hoạch.
+**`--no-deps`** is intentional: DB is already running and migrated. **`--force-recreate`** ensures the `app` container is rebuilt using the effective model's image/config. In real deployments, assess downtime/cutover, readiness, and avoid unplanned recreation across multiple replicas.
 
-Kiểm tra:
+Verify:
 
 ~~~bash
 curl -i http://127.0.0.1:8088/health
 curl -fsS http://127.0.0.1:8088/accounts
 ~~~
 
-Phản hồi minh họa:
+Sample response:
 
 ~~~json
 {
@@ -833,11 +833,11 @@ Phản hồi minh họa:
 }
 ~~~
 
-Kết quả chứng minh image v2 nhìn thấy cột display_name sau migration. **Đừng dùng một status 200 làm chứng minh toàn bộ nghiệp vụ đúng**; với production cần kiểm tra các request đọc/ghi, migration history và quan sát lỗi.
+This confirms image `v2` sees the `display_name` column after migration. **Do not treat a 200 status as proof all business logic works**; production needs read/write request checks, migration history checks, and error monitoring.
 
-### 21. Tạo một giao dịch sau backup
+### 21. Create a Post-Backup Transaction
 
-Ở image v2, gửi một POST tạo tài khoản mới:
+On image `v2`, send a `POST` creating a new account:
 
 ~~~bash
 curl -i -X POST http://127.0.0.1:8088/accounts \
@@ -845,9 +845,9 @@ curl -i -X POST http://127.0.0.1:8088/accounts \
   -d '{"email":"charlie@example.test","display_name":"Charlie"}'
 ~~~
 
-Kỳ vọng HTTP **201 Created** và body có **id=3**, **app_version=v2** khi DB source sạch.
+Expect HTTP **`201 Created`** and body containing **`id=3`**, **`app_version=v2`** on a clean source DB.
 
-Kiểm tra lại:
+Verify again:
 
 ~~~bash
 curl -fsS http://127.0.0.1:8088/accounts
@@ -857,24 +857,24 @@ docker compose -p restore-lab exec -T db \
   "SELECT count(*) FROM public.accounts;"
 ~~~
 
-Kỳ vọng count:
+Expected count:
 
 ~~~text
 3
 ~~~
 
-**Đây là giao dịch được ghi sau backup pre_v2.dump.** Nó không tồn tại trong snapshot trước migration. Đừng làm bài này với dữ liệu thật; ở production writes sau backup có thể gồm đơn hàng, thanh toán hoặc cập nhật khách hàng cần giữ.
+**This transaction was written after the `pre_v2.dump` backup.** It does not exist in the pre-migration snapshot. Never practice this against real data; in production, post-backup writes can include orders, payments, or customer updates that must be kept.
 
-### 22. Quay image về v1 mà không restore database
+### 22. Roll Image Back to `v1` Without Restoring the Database
 
-Giả sử v2 xuất hiện lỗi ứng dụng, nhưng migration đã thêm cột mà **không phá giao diện DB của v1**. Trong lab, thay **.env**:
+Suppose `v2` exhibits an application bug, yet the migration only added a column **without breaking `v1`'s DB interface**. In the lab, update **`.env`**:
 
 ~~~dotenv
 APP_IMAGE=rollback-lab-app:v1
 LAB_DB_PASSWORD=local-lab-only-not-secret
 ~~~
 
-Xác minh image reference rồi recreate app:
+Verify the image reference and recreate `app`:
 
 ~~~bash
 docker compose -p restore-lab config --images
@@ -885,14 +885,14 @@ docker compose -p restore-lab up -d \
 docker compose -p restore-lab ps -a
 ~~~
 
-Kiểm tra endpoint:
+Test endpoints:
 
 ~~~bash
 curl -i http://127.0.0.1:8088/health
 curl -fsS http://127.0.0.1:8088/accounts
 ~~~
 
-Response ví dụ sau rollback:
+Example response after rollback:
 
 ~~~json
 {
@@ -905,9 +905,9 @@ Response ví dụ sau rollback:
 }
 ~~~
 
-**Bằng chứng cốt lõi:** Image API đã về v1, nhưng **bản ghi charlie từ v2 vẫn còn trong DB**. Cột **display_name** cũng vẫn tồn tại, mặc dù app v1 không trả field này trong JSON.
+**Core proof:** The API image is back on `v1`, yet **Charlie's record from `v2` remains in the DB**. The **`display_name`** column also remains, even though `app v1` omits it from the JSON response.
 
-Xem schema và count từ DB source:
+Inspect schema and count on source DB:
 
 ~~~bash
 docker compose -p restore-lab exec -T db \
@@ -919,7 +919,7 @@ docker compose -p restore-lab exec -T db \
   "SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name='accounts' ORDER BY ordinal_position;"
 ~~~
 
-Kỳ vọng:
+Expected:
 
 ~~~text
 3
@@ -929,24 +929,24 @@ email
 display_name
 ~~~
 
-Hai lệnh xuất riêng; dòng trống trên chỉ để phân biệt outputs. Không có **pg_restore**, không có migration down, không có xóa volume. Đó là lý do **rollback image an toàn hơn việc restore backup cũ khi dữ liệu mới còn hợp lệ**, với điều kiện app/schema thật sự tương thích.
+These two commands output separately; the blank line separates their results. There was no **`pg_restore`**, no down migration, and no volume deletion. That is why **image rollback is safer than restoring an old backup whenever new data is valid**, provided the app and schema are genuinely compatible.
 
-### 23. Ghi nhận sự khác biệt trước khi restore
+### 23. Record Differences Before Restoring
 
-Ở thời điểm này, có hai đối tượng khác nhau:
+At this moment, two distinct things exist:
 
-| Đối tượng | App image | Schema | Số accounts | Có charlie@example.test? |
+| Artifact | App Image | Schema | Account Count | Has `charlie@example.test`? |
 |---|---|---|---|---|
-| **Live source DB** | app v1 (sau image rollback) | **v2 additive** | **3** | **Có** |
-| **Backup pre_v2.dump** | Không chứa app image | **v1** | **2** | **Không** |
+| **Live source DB** | app `v1` (after image rollback) | **`v2` additive** | **3** | **Yes** |
+| **Backup `pre_v2.dump`** | Contains no app image | **`v1`** | **2** | **No** |
 
-**Backup .dump chỉ chứa DB state**, không chứa container image, Compose YAML, registry credentials hay app release metadata. Muốn khôi phục toàn hệ thống phải quản lý cả **image artifacts** và **database backup/recovery** cùng một release record.
+**A `.dump` backup holds only DB state**, not container images, Compose YAML, registry credentials, or app release metadata. Recovering an entire system requires tracking both **image artifacts** and **database backups/recovery** in the same release record.
 
-Bước tiếp theo sẽ restore backup thành một **database khác**, không ghi đè source DB. Điều này cho phép kiểm tra archive và nhìn rõ sự khác biệt mà không phá dữ liệu phát sinh sau backup.
+Next we restore the backup into a **different database** without overwriting source DB. This lets us inspect the archive and clearly see the difference without destroying post-backup writes.
 
-### 24. Khởi động database khôi phục trên volume riêng
+### 24. Start the Recovery Database on a Separate Volume
 
-Chỉ định profile **recovery** và nhắm tường minh service **restore_db**:
+Specify profile **`recovery`** and target service **`restore_db`** explicitly:
 
 ~~~bash
 docker compose -p restore-lab --profile recovery \
@@ -956,9 +956,9 @@ docker compose -p restore-lab --profile recovery \
   ps -a
 ~~~
 
-**restore_db** dùng named volume **restore_data**, khác hoàn toàn **source_data**. Trong lần tạo đầu khi volume restore_data còn rỗng, PostgreSQL init sẽ tạo role **app** và database **appdb**, nhưng **không chạy 001_accounts.sql**, vì restore_db không mount thư mục init.
+**`restore_db`** uses named volume **`restore_data`**, completely distinct from **`source_data`**. On initial startup when `restore_data` is empty, PostgreSQL init creates role **`app`** and database **`appdb`**, yet **does not run `001_accounts.sql`** because `restore_db` omits the `init` bind mount.
 
-Kiểm tra database restore đang chạy và chưa có bảng accounts:
+Verify the recovery database is running and does not yet have table `accounts`:
 
 ~~~bash
 docker compose -p restore-lab --profile recovery \
@@ -967,24 +967,24 @@ docker compose -p restore-lab --profile recovery \
   "SELECT count(*) FROM information_schema.tables WHERE table_schema='public' AND table_name='accounts';"
 ~~~
 
-Kỳ vọng trước restore là:
+Expected pre-restore result:
 
 ~~~text
 0
 ~~~
 
-**Nếu bảng đã có từ một lần chạy trước**, volume restore_data không còn mới. Dừng quy trình để kiểm tra tài nguyên, không xóa volume theo phản xạ. Trong một recovery drill mới, dùng project riêng hoặc chuẩn bị một target thực sự rỗng có chủ đích.
+**If the table already exists from an earlier run**, `restore_data` is no longer fresh. Stop to inspect resources—never delete volumes reflexively. In a new recovery drill, use a separate project or prepare a purposefully empty target.
 
-### 25. Sao chép backup vào target restore và kiểm tra archive
+### 25. Copy the Backup to the Restore Target and Inspect the Archive
 
-Sao chép file backup **từ host vào restore_db**, không copy bằng cách chạm source_data:
+Copy the backup file **from host into `restore_db`**, never touching `source_data`:
 
 ~~~bash
 docker compose -p restore-lab --profile recovery \
   cp ./backups/pre_v2.dump restore_db:/tmp/pre_v2.dump
 ~~~
 
-Kiểm tra custom format archive có thể liệt kê:
+Verify the custom-format archive TOC is listable:
 
 ~~~bash
 docker compose -p restore-lab --profile recovery \
@@ -992,11 +992,11 @@ docker compose -p restore-lab --profile recovery \
   pg_restore --list /tmp/pre_v2.dump
 ~~~
 
-Nếu **pg_restore --list** báo file không hợp lệ hoặc version unsupported, **không tiếp tục** thao tác restore. Kiểm tra version PostgreSQL client/server, artifact checksum, định dạng **-Fc** và đường copy. Một archive có thể đọc TOC mà vẫn chứa dữ liệu hỏng/chưa đầy đủ; vì thế cần chạy restore + so sánh sau đó.
+If **`pg_restore --list`** reports an invalid file or unsupported version, **do not continue** restoring. Check PostgreSQL client/server versions, artifact checksum, **`-Fc`** format, and copy path. An archive may list its TOC yet still hold corrupt/incomplete data, so restore and verify afterward.
 
-### 26. Restore vào database cô lập, tuyệt đối không vào source DB
+### 26. Restore into the Isolated Database—Never into Source DB
 
-**Chỉ trên restore_db của lab** đã xác nhận là mục tiêu phục hồi, chạy:
+**Only on the lab's `restore_db`** confirmed as the recovery target, run:
 
 ~~~bash
 docker compose -p restore-lab --profile recovery \
@@ -1013,25 +1013,25 @@ docker compose -p restore-lab --profile recovery \
     /tmp/pre_v2.dump
 ~~~
 
-Ý nghĩa các lựa chọn:
+Meaning of the flags:
 
-| Tùy chọn | Ý nghĩa |
+| Flag | Meaning |
 |---|---|
-| **-U app -d appdb** | Kết nối vào database đích, ở đây là appdb trên **restore_db** |
-| **--no-owner** | Không cố khôi phục quyền sở hữu theo owner trên host nguồn |
-| **--no-acl** | Không áp dụng GRANT/REVOKE từ archive |
-| **--clean --if-exists** | Gỡ những objects được dump khi đã tồn tại, **có tác động xóa** |
-| **--single-transaction** | Thực hiện các lệnh restore trong một transaction khi được hỗ trợ |
-| **--exit-on-error** | Dừng khi gặp lỗi SQL thay vì bỏ qua và tiếp tục |
-| **/tmp/pre_v2.dump** | Archive pre-migration đã copy vào restore_db |
+| **`-U app -d appdb`** | Connects to target database, here `appdb` on **`restore_db`** |
+| **`--no-owner`** | Skips restoring object ownership from the source host |
+| **`--no-acl`** | Skips applying `GRANT`/`REVOKE` statements from the archive |
+| **`--clean --if-exists`** | Drops dumped objects if they already exist—**destructive** |
+| **`--single-transaction`** | Executes restore inside a single transaction when supported |
+| **`--exit-on-error`** | Halts on SQL errors rather than ignoring and continuing |
+| **`/tmp/pre_v2.dump`** | Pre-migration archive copied into `restore_db` |
 
-**Cảnh báo quyết định:** Cặp **--clean/--if-exists** có thể xóa các đối tượng hiện có trong database target; chỉ chạy khi bạn chắc target **là restore_db cô lập**, không phải db nguồn, và đã phê duyệt mọi dữ liệu đang có ở target là có thể thay thế. **Không sao chép lệnh này vào database production** chỉ vì người dùng muốn quay image.
+**Critical warning:** **`--clean/--if-exists`** can drop existing objects in the target database; run it only when certain target is **isolated `restore_db`**, not source `db`, and any data currently on target is approved for replacement. **Never copy this command onto a production database** just because someone wants to revert an image.
 
-**--single-transaction** giúp tránh tình trạng nhiều đối tượng được restore một phần rồi commit rời rạc trong trường hợp tương thích, nhưng nó không thay thế checksum, tính nhất quán của backup, quyền truy cập và kiểm chứng ứng dụng. Ở hệ thống thật, restore có thể cần xử lý extensions, roles, tablespaces, replication, sequences, ownership và version compatibility.
+**`--single-transaction`** prevents partial object restores from committing half-done in compatible scenarios, yet it does not replace checksums, backup consistency, permissions, or application verification. Real systems may require handling extensions, roles, tablespaces, replication, sequences, ownership, and version compatibility.
 
-### 27. Xác minh restored schema v1 và dữ liệu v1
+### 27. Verify Restored Schema `v1` and Data `v1`
 
-Trên **restore_db**, kiểm tra số bản ghi:
+On **`restore_db`**, check the row count:
 
 ~~~bash
 docker compose -p restore-lab --profile recovery \
@@ -1040,13 +1040,13 @@ docker compose -p restore-lab --profile recovery \
   "SELECT count(*) FROM public.accounts;"
 ~~~
 
-Kỳ vọng:
+Expected:
 
 ~~~text
 2
 ~~~
 
-Kiểm tra schema:
+Inspect schema:
 
 ~~~bash
 docker compose -p restore-lab --profile recovery \
@@ -1055,14 +1055,14 @@ docker compose -p restore-lab --profile recovery \
   "SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name='accounts' ORDER BY ordinal_position;"
 ~~~
 
-Kỳ vọng:
+Expected:
 
 ~~~text
 id
 email
 ~~~
 
-Kiểm tra dữ liệu theo key:
+Verify records by key:
 
 ~~~bash
 docker compose -p restore-lab --profile recovery \
@@ -1071,20 +1071,20 @@ docker compose -p restore-lab --profile recovery \
   "SELECT id || '|' || email FROM public.accounts ORDER BY id;"
 ~~~
 
-Kỳ vọng:
+Expected:
 
 ~~~text
 1|alice@example.test
 2|bob@example.test
 ~~~
 
-**Không có charlie@example.test và không có display_name** vì backup được tạo khi database còn schema v1, có 2 records. Đó là sự khác biệt giữa **restore snapshot** với **rollback image**: restore đưa **database state** về trước migration; image rollback chỉ đổi API container.
+**Neither `charlie@example.test` nor `display_name` is present** because the backup was taken while the database was still on schema `v1` with 2 records. That is the difference between **snapshot restore** and **image rollback**: restore returns **database state** to pre-migration; image rollback only swaps the API container.
 
-Đừng dừng ở phép kiểm tra count 2. Với production, cần đối chiếu nhiều invariant nghiệp vụ: tổng tiền, số orders, khóa ngoại, sequence, bảng migration history, schema objects, indexes, constraints, permissions và các dữ liệu có thể bị cập nhật trước/ sau backup.
+Do not stop at `count = 2`. In production, reconcile multiple business invariants: monetary totals, order counts, foreign keys, sequences, migration history tables, schema objects, indexes, constraints, permissions, and records updated before/after the backup.
 
-### 28. Chạy một API v1 riêng lên restored database
+### 28. Run a Separate `v1` API Against the Restored Database
 
-Chỉ sau khi **pg_restore** thành công, khởi động recovery_app:
+Only after **`pg_restore`** succeeds, start `recovery_app`:
 
 ~~~bash
 docker compose -p restore-lab --profile recovery \
@@ -1094,16 +1094,16 @@ docker compose -p restore-lab --profile recovery \
   ps -a
 ~~~
 
-recovery_app được pin **image rollback-lab-app:v1**, kết nối **DB_HOST=restore_db** và chỉ publish host loopback **127.0.0.1:8089**. Nó không dùng database source.
+`recovery_app` is pinned to **image `rollback-lab-app:v1`**, connects to **`DB_HOST=restore_db`**, and publishes only host loopback **`127.0.0.1:8089`**. It never touches the source database.
 
-Kiểm tra:
+Verify:
 
 ~~~bash
 curl -i http://127.0.0.1:8089/health
 curl -fsS http://127.0.0.1:8089/accounts
 ~~~
 
-Kỳ vọng:
+Expected:
 
 ~~~json
 {
@@ -1115,73 +1115,73 @@ Kỳ vọng:
 }
 ~~~
 
-Đây là **restore drill thực sự**: archive được load vào DB khác và app v1 đọc được dữ liệu/schema như kỳ vọng. Việc API ở cổng 8088 và recovery_app ở 8089 giúp quan sát hai trạng thái cùng lúc trong lab.
+This is an **actual restore drill**: the archive loaded into a separate DB and `app v1` read the schema and data as expected. Having `api` on port 8088 and `recovery_app` on 8089 lets you compare both states side by side in the lab.
 
-### 29. So sánh kết quả hai chiến lược trên cùng thời điểm
+### 29. Side-by-Side Comparison of Both Strategies
 
-Trong khi source DB và recovery DB cùng hoạt động:
+While both source DB and recovery DB are running:
 
 ~~~bash
 curl -fsS http://127.0.0.1:8088/accounts
 curl -fsS http://127.0.0.1:8089/accounts
 ~~~
 
-| Kiểm chứng | **Rollback image** trên source DB | **Restore pre-migration backup** trên restore_db |
+| Check | **Image Rollback** on Source DB | **Restore Pre-Migration Backup** on `restore_db` |
 |---|---|---|
-| Image của app | **v1** | **v1** |
-| Nguồn dữ liệu | **source_data** | **restore_data** |
-| Database schema | **v2 additive**, có display_name | **v1**, không có display_name |
-| Bản ghi | **3** | **2** |
-| charlie@example.test | **Có** | **Không** |
-| Writes sau thời điểm backup | **Được giữ** | **Không có trong snapshot** |
-| Mất dữ liệu vì thao tác demo | Không, nếu app không ghi sai và rollback tương thích | Chỉ target restore_db trở về snapshot, source DB không bị chạm |
-| Khả năng dùng làm production rollback | Phụ thuộc compatibility với DB v2 | Cần quy trình cutover/khôi phục và chấp nhận RPO |
+| App image | **`v1`** | **`v1`** |
+| Data source | **`source_data`** | **`restore_data`** |
+| Database schema | **`v2` additive**, has `display_name` | **`v1`**, lacks `display_name` |
+| Record count | **3** | **2** |
+| `charlie@example.test` | **Present** | **Absent** |
+| Post-backup writes | **Preserved** | **Absent from snapshot** |
+| Data loss from demo action | None, provided app didn't write bad data and rollback is compatible | Only target `restore_db` reverted to snapshot; source DB untouched |
+| Suitability as production rollback | Depends on compatibility with DB `v2` | Requires cutover/recovery workflow and accepting RPO |
 
-**Kết luận thực nghiệm:** Cùng là API image v1 nhưng **hai databases khác nhau cho trạng thái dữ liệu khác nhau**. Không thể đánh giá thành công chỉ bằng nhãn app_version=v1; cần kiểm chứng schema, rows và business invariants.
+**Empirical conclusion:** The exact same `v1` API image **yields different data states across two databases**. You cannot declare success solely from `app_version=v1`; inspect schemas, rows, and business invariants.
 
-### 30. Vì sao không restore thẳng vào live database?
+### 30. Why Not Restore Directly into the Live Database?
 
-Một câu lệnh restore có **--clean** vào source appdb có thể xóa/ghi đè schema và dữ liệu hiện tại. Những transaction mới sau backup có nguy cơ biến mất khỏi trạng thái được khôi phục. Đồng thời các app processes vẫn có thể ghi, mở transactions hoặc giữ connections vào DB đang bị thay đổi, gây xung đột, lỗi và dữ liệu không nhất quán.
+Running a restore with **`--clean`** on source `appdb` drops/overwrites existing schemas and data. Recent transactions after the backup risk vanishing from the restored state. Meanwhile, running app processes may continue writing, holding open transactions, or maintaining connections against a shifting DB, causing conflicts, errors, and corrupted state.
 
-Quy trình production thường cần:
+Production workflows typically require:
 
-1. **Phê duyệt recovery plan** gồm RPO/RTO và phạm vi mất dữ liệu được chấp nhận.
-2. **Ngăn writes mới** có chủ đích: maintenance mode, đóng producers, queue/drain requests và ngắt các đường ghi theo topology hệ thống.
-3. **Chụp recovery point hiện tại** trước khi áp một phương án restore có tác động phá hủy, nếu còn khả thi.
-4. **Khôi phục vào instance/volume riêng** để xác minh artifact, schema/data và app compatibility.
-5. **Xử lý transaction giữa backup và sự cố**: replay WAL/PITR, merge dữ liệu theo quy tắc nghiệp vụ hoặc chấp nhận mất dữ liệu có phê duyệt.
-6. **Lập kế hoạch chuyển traffic/cutover** tới DB đã khôi phục, cập nhật credentials/DNS/config và xác minh.
-7. **Giám sát sau khôi phục** và giữ lại bằng chứng điều tra, backup trước khi sửa.
-8. **Ghi nhận thời điểm, actor, artifact, checksum, số liệu và quyết định** trong incident log.
+1. **Approved recovery plan** specifying RPO/RTO and acceptable data loss.
+2. **Intentional write freeze:** maintenance mode, stopping producers, draining queues/requests, and cutting off write paths per topology.
+3. **Current recovery point capture** before any destructive restore, if still feasible.
+4. **Restore to an isolated instance/volume** to validate artifacts, schema/data, and app compatibility.
+5. **Handle transactions between backup and incident:** WAL/PITR replay, business-rule merging, or approved data loss.
+6. **Plan traffic cutover** to the restored DB, update credentials/DNS/configs, and verify.
+7. **Post-recovery monitoring** and retaining investigative evidence and pre-fix backups.
+8. **Log timestamps, actors, artifacts, checksums, metrics, and decisions** in the incident log.
 
-Không có một lệnh **docker compose down** hay **pg_restore** đơn lẻ nào thay được toàn bộ quy trình này. Một lỗi hạ tầng vẫn có thể đòi failover/HA ngoài năng lực Compose single-host.
+No single **`docker compose down`** or **`pg_restore`** command replaces this workflow. Infrastructure failures may still require failover/HA beyond single-host Compose.
 
-### 31. Migration phá vỡ tương thích: tại sao image rollback có thể thất bại?
+### 31. Breaking Migrations: Why Image Rollback Can Fail
 
-Một ví dụ **chỉ để phân tích, không chạy trên database của lab hoặc production**:
+An example **for analysis only—never run on the lab or production database**:
 
 ~~~sql
--- Ví dụ phá vỡ tương thích: KHÔNG CHẠY.
+-- Breaking compatibility example: DO NOT RUN.
 ALTER TABLE public.accounts DROP COLUMN email;
 ~~~
 
-Nếu thay đổi này được commit và API v1 vẫn cần SELECT **email**, v1 sẽ fail dù image rollback thành công về mặt container lifecycle. Một migration đổi tên cột, chuẩn hóa lại dữ liệu, xóa giá trị cũ hoặc chỉnh constraint cũng có thể phá vỡ logic v1 dù tên cột còn tồn tại.
+If committed and API `v1` still runs `SELECT email`, `v1` fails even though the container lifecycle rollback succeeded. A migration that renames a column, reformats data, deletes legacy values, or alters constraints can break `v1` logic even if the column name survives.
 
-Trước khi quyết định rollback v2 → v1, phải hỏi:
+Before choosing `v2` → `v1` rollback, ask:
 
-- API v1 có thể đọc schema v2 mà không query cột/bảng đã bị xóa?
-- API v1 có thể ghi dữ liệu phù hợp các constraints mới?
-- Dữ liệu do v2 vừa ghi có semantic mà v1 không hiểu không?
-- API v1 có thể phản hồi đúng với clients đang dùng API v2?
-- Có background jobs, queue workers, cache keys, events hoặc replicas khác vẫn chạy v2 không?
-- Có thể giữ schema expanded trong một thời gian để rollback an toàn không?
-- Nếu không tương thích, có bản **v2 hotfix/fix-forward** thay vì restore và mất dữ liệu không?
+- Can API `v1` read schema `v2` without querying removed columns/tables?
+- Can API `v1` write rows satisfying new constraints?
+- Does data just written by `v2` have semantics `v1` cannot understand?
+- Can API `v1` serve clients already speaking the `v2` API?
+- Are other background jobs, queue workers, cache keys, events, or replicas still running `v2`?
+- Can the expanded schema remain in place temporarily to preserve safe rollback?
+- If incompatible, is there a **`v2` hotfix / fix-forward** instead of restoring and losing data?
 
-**Đừng tự động chạy migration down** nếu nó bỏ dữ liệu do migration v2 tạo. Một down migration có vẻ đối xứng về cú pháp (ADD rồi DROP) nhưng có thể **không đảo ngược thông tin đã được viết**.
+**Never blindly run down migrations** that discard data created by `v2`. A down migration looks syntactically symmetric (`ADD` then `DROP`) yet can **irreversibly destroy written information**.
 
-### 32. SQL transaction rollback khác restore backup
+### 32. SQL Transaction Rollback Differs from Backup Restore
 
-Một transaction có thể được hủy trước commit:
+A transaction can be aborted before commit:
 
 ~~~sql
 BEGIN;
@@ -1192,286 +1192,286 @@ WHERE id = 1;
 ROLLBACK;
 ~~~
 
-Ví dụ này chỉ là minh họa cú pháp rollback trong một session PostgreSQL; **không chạy trên DB production để học thử**. Vì có ROLLBACK trước COMMIT, cập nhật trong transaction không được giữ.
+This merely illustrates rollback syntax in one PostgreSQL session; **never run it on production DBs to experiment**. Because `ROLLBACK` ran before `COMMIT`, the update is discarded.
 
-Nếu transaction đã **COMMIT**, chạy ROLLBACK ở một transaction khác **không đảo ngược commit trước đó**. Khi ấy có các lựa chọn: một SQL compensation/data repair có kiểm soát, restore snapshot hoặc PITR tùy cơ chế backup/log; không có khái niệm “Docker image tự undo transaction”.
+Once a transaction has **COMMIT**ted, running `ROLLBACK` in another transaction **does not undo the prior commit**. Your choices then are controlled SQL compensation/data repair, snapshot restore, or PITR depending on backups/logs; there is no such thing as “a Docker image undoing a transaction.”
 
-**Một migration tool có thể gồm nhiều câu lệnh/transactions**, một số DDL hoặc external side effects không nằm trong một transaction chung, và DB engines khác PostgreSQL có semantics khác. Cần đọc execution history thực tế, không suy từ tên file migration.
+**Migration tools can execute multiple statements/transactions**, some DDL or external side effects execute outside a single shared transaction, and engines other than PostgreSQL have different semantics. Inspect actual execution history—never infer behavior from migration filenames.
 
-### 33. PITR cần gì khác pg_dump -Fc?
+### 33. What Does PITR Require Beyond `pg_dump -Fc`?
 
-**pg_dump -Fc** tạo logical snapshot của database tại thời điểm có hiệu lực; phục hồi archive dựng lại trạng thái theo snapshot, không tự áp dụng những ghi chép giao dịch sau đó.
+**`pg_dump -Fc`** captures a logical snapshot of the database as of its snapshot point; restoring the archive rebuilds that state without applying subsequent transactions.
 
-**PostgreSQL PITR** thường yêu cầu:
+**PostgreSQL PITR** typically requires:
 
-- Một **physical base backup** nhất quán.
-- **Continuous WAL archiving** từ thời điểm cần thiết, được lưu và bảo vệ phù hợp.
-- Quy trình recovery target theo thời gian hoặc LSN.
-- Version/compatibility của PostgreSQL server, tablespaces, replication và backup set.
-- Đảm bảo **WAL đầy đủ**; nếu thiếu đoạn WAL quan trọng, có thể không phục hồi đến điểm mong muốn.
-- Môi trường thử restore, kiểm tra consistency và ứng dụng.
-- Retention/encryption/access control/monitoring của toàn bộ chuỗi base backup và WAL.
+- A consistent **physical base backup**.
+- **Continuous WAL archiving** from the required point onward, securely stored and protected.
+- A recovery target workflow by timestamp or LSN.
+- Version/compatibility across PostgreSQL server, tablespaces, replication, and backup sets.
+- **Complete WAL segments**; missing a critical WAL segment can prevent recovering to the desired target.
+- A test environment for restoring, checking consistency, and testing the app.
+- Retention, encryption, access controls, and monitoring across the entire base backup + WAL chain.
 
-**Không thể lấy pre_v2.dump trong lab rồi yêu cầu nó tự phục hồi tới 09:19** nếu không có các artifact/cơ chế tương ứng. Khi cần RPO nhỏ, lập chiến lược PITR hoặc database replication/backup khác ngay từ trước sự cố, không phải sau khi đã mất transaction logs.
+**You cannot take the lab's `pre_v2.dump` and demand recovery to 09:19** without the corresponding artifacts and mechanisms. When low RPO is required, put PITR or appropriate DB replication/backup in place ahead of an incident—not after transaction logs are gone.
 
-### 34. Những khoảng trống của backup logic
+### 34. Gaps in Logical Backups
 
-Một backup custom-format PostgreSQL không mặc nhiên chứa mọi thứ cần cho khôi phục toàn hệ thống:
+A PostgreSQL custom-format backup does not automatically hold everything required to recover the full system:
 
-| Thành phần | Có trong pg_dump của một database? | Cần chuẩn bị thêm? |
+| Component | Included in Single-DB `pg_dump`? | What Else Is Needed? |
 |---|---|---|
-| Tables, rows, indexes, constraints trong DB đã dump | Thường có theo phạm vi và options | Restore/test/permission compatibility |
-| PostgreSQL cluster-wide roles | Không đầy đủ trong pg_dump một database | Quản lý roles/privileges riêng hoặc công cụ phù hợp |
-| Other databases trong cùng cluster | Không | Backup riêng hoặc phương án cluster |
-| WAL cho PITR | Không | Base backup + WAL archive |
-| Docker image và Compose YAML | Không | Git, registry, release metadata |
-| Service credentials/secrets | Không như một nguồn bí mật độc lập | Secret manager + rotation |
-| Uploaded files/object storage | Không | Backup riêng và consistency với DB |
-| Queue messages, Redis state | Không | Thiết kế backup/replication riêng |
-| External APIs và business events | Không | Idempotency/replay/reconciliation |
-| Actual recovery instructions | Không | Runbook, RTO/RPO và restore drill |
+| Tables, rows, indexes, constraints in dumped DB | Usually yes, per scope and flags | Restore/test/permission compatibility |
+| Cluster-wide PostgreSQL roles | Incomplete in single-DB `pg_dump` | Separate role/privilege management or `pg_dumpall --globals-only` |
+| Other databases in the cluster | No | Separate backup or cluster-level plan |
+| WAL for PITR | No | Base backup + WAL archive |
+| Docker images and Compose YAML | No | Git, registry, release metadata |
+| Service credentials/secrets | Not as an independent secret store | Secret manager + rotation |
+| Uploaded files/object storage | No | Separate backup coordinated with DB |
+| Queue messages, Redis state | No | Dedicated backup/replication design |
+| External APIs and business events | No | Idempotency/replay/reconciliation |
+| Actual recovery instructions | No | Runbooks, RTO/RPO, and restore drills |
 
-Với hệ thống có database, object storage và queue, một timestamp DB snapshot không tự đảm bảo mọi subsystem được khôi phục nhất quán. Cần thiết kế snapshot boundaries, event replay và consistency checks theo nghiệp vụ.
+In systems spanning databases, object storage, and queues, a single DB snapshot timestamp does not make every subsystem consistent. Design snapshot boundaries, event replay, and business consistency checks.
 
-### 35. Đối chiếu dữ liệu trước và sau khôi phục
+### 35. Reconciling Data Before and After Recovery
 
-Một restore drill có bằng chứng nên kiểm tra nhiều lớp:
+An evidence-backed restore drill should check multiple layers:
 
-1. **Backup identity:** file name, SHA-256, tạo bởi host/DB nào, thời điểm UTC, retention policy.
-2. **Archive readability:** pg_restore --list và logs backup/restore.
-3. **Schema:** tables, columns, indexes, constraints, sequences, extensions và migration version.
-4. **Row counts:** đếm records ở các bảng quan trọng, không chỉ một bảng.
-5. **Business invariants:** tổng giao dịch, unique constraints, foreign keys, order totals, đối chiếu dữ liệu giữa tables.
-6. **Application compatibility:** chạy đúng image v1/v2 tương ứng với schema vừa restore.
-7. **Security:** roles, grants, secrets, TLS, network isolation, access audit.
-8. **Operational metrics:** thời gian restore thực tế, disk usage, downtime, RPO/RTO đạt hay không.
-9. **Post-recovery:** kiểm tra writes mới không gây lỗi, queue/replay/replication nếu cần.
-10. **Evidence:** lưu kết quả smoke, người thực hiện và quyết định go/no-go.
+1. **Backup identity:** filename, SHA-256, originating host/DB, UTC timestamp, retention policy.
+2. **Archive readability:** `pg_restore --list` and backup/restore logs.
+3. **Schema:** tables, columns, indexes, constraints, sequences, extensions, and migration version.
+4. **Row counts:** verify counts across key tables, not just one table.
+5. **Business invariants:** transaction totals, unique constraints, foreign keys, order totals, cross-table reconciliation.
+6. **Application compatibility:** run the matching `v1`/`v2` image for the restored schema.
+7. **Security:** roles, grants, secrets, TLS, network isolation, access audits.
+8. **Operational metrics:** actual restore time, disk usage, downtime, whether RPO/RTO passed.
+9. **Post-recovery:** verify new writes succeed without error, plus queue/replay/replication if needed.
+10. **Evidence:** archive smoke results, operator identity, and go/no-go decision.
 
-Trong lab, ta dùng **count=2**, cột **id,email** và response recovery_app v1. Với production, ba tín hiệu đó chỉ là ví dụ nhỏ, không đủ thay một data reconciliation plan.
+In the lab, we used **`count=2`**, columns **`id,email`**, and `recovery_app v1` responses. In production, those three checks are tiny examples—not a substitute for a full data reconciliation plan.
 
-### 36. Đừng dùng healthcheck thay kiểm tra schema/data
+### 36. Do Not Replace Schema/Data Verification with Healthchecks
 
-Trong Compose, **db** healthcheck gồm **pg_isready** và truy vấn bảng accounts. **restore_db** healthcheck chỉ dùng **pg_isready** vì table accounts chưa tồn tại trước restore.
+In Compose, **`db`**'s healthcheck runs **`pg_isready`** plus querying `accounts`. **`restore_db`**'s healthcheck runs only **`pg_isready`** because `accounts` does not exist before restore.
 
-Ba trạng thái khác nhau:
+Four distinct states:
 
-| Kiểm tra | Chứng minh | Chưa chứng minh |
+| Check | Proves | Does Not Prove |
 |---|---|---|
-| DB container **running** | PostgreSQL process đang chạy | Kết nối truy vấn/scheme đúng |
-| **pg_isready** | PostgreSQL đang chấp nhận kết nối theo probe | Bảng/cột nghiệp vụ tồn tại, dữ liệu chính xác |
-| Query app **/health** | App query được schema cần thiết cho version của nó | Toàn bộ dữ liệu/transactions không hỏng |
-| Restore drill + invariant checks | Backup có thể được restore và đáp ứng kiểm tra đặt ra | Đảm bảo mọi tình huống production đều an toàn |
+| DB container **`running`** | PostgreSQL process is alive | Queries succeed or schema matches |
+| **`pg_isready`** | PostgreSQL accepts connections per probe | Business tables/columns exist or data is accurate |
+| App **`/health`** query | App can query the schema required by its version | All data/transactions are uncorrupted |
+| Restore drill + invariant checks | Backup restores and satisfies defined assertions | Every production edge case is safe |
 
-**depends_on: service_healthy** kiểm soát thứ tự khởi tạo, **không là migration manager**. Nếu bạn bật image v2 trước khi schema expand, nó có thể bị unhealthy; Compose không tự chạy **002_expand.sql** chỉ vì DB đã healthy.
+**`depends_on: service_healthy`** orders startup; it **is not a migration manager**. Starting image `v2` before expanding the schema leaves `app` unhealthy; Compose will not run **`002_expand.sql`** just because `db` is healthy.
 
-### 37. Quản lý image rollback đúng cách
+### 37. Managing Image Rollback Properly
 
-Quay về app v1 trong lab sử dụng hai động tác **tách biệt**:
+Rolling back to `app v1` in the lab uses two **separate** actions:
 
-1. Chọn lại **APP_IMAGE=rollback-lab-app:v1** trong .env.
-2. Chạy **docker compose up -d --no-deps --force-recreate app** với project đúng.
+1. Set **`APP_IMAGE=rollback-lab-app:v1`** back in `.env`.
+2. Run **`docker compose up -d --no-deps --force-recreate app`** on the right project.
 
-Trên production, thay việc chọn tag local bằng **digest release đã duyệt**, ví dụ placeholder:
+In production, replace local tags with **approved release digests**, for example (placeholder):
 
 ~~~text
-registry.example.org/team/app@sha256:<digest-v1-thực>
+registry.example.org/team/app@sha256:<actual-v1-digest>
 ~~~
 
-Sau rollback cần kiểm tra:
+After rollback, verify:
 
-- Compose model đã chỉ image v1/digest dự kiến chưa?
-- Container đã recreate chưa, image ID thực là gì?
-- App version endpoint và logs tương ứng v1?
-- App v1 có đọc/ghi DB v2 đúng không?
-- Có workers, cron, queue consumers vẫn chạy v2 không?
-- Schema version và data invariants có được giữ?
-- Traffic, error rates, latency và transactions mới có bình thường?
+- Does the Compose model point to the expected `v1` image/digest?
+- Was the container recreated, and what is its actual image ID?
+- Do the app version endpoint and logs report `v1`?
+- Does `app v1` read/write the `v2` DB cleanly?
+- Are any workers, cron jobs, or queue consumers still running `v2`?
+- Are schema versions and data invariants intact?
+- Are traffic, error rates, latency, and new transactions healthy?
 
-**Không chỉ chạy docker compose restart** rồi kết luận rollback xong. Restart không tự sửa image reference hoặc database schema.
+**Never just run `docker compose restart`** and declare rollback finished. Restarting neither updates the image reference nor changes the database schema.
 
-### 38. Khi nào sửa tiếp thay vì quay lui?
+### 38. When to Fix Forward Instead of Rolling Back?
 
-**Fix forward** có thể là lựa chọn phù hợp nếu:
+**Fix forward** may be preferable when:
 
-- Migration đã commit và thay đổi schema không còn tương thích v1.
-- App v2 có lỗi cụ thể có thể sửa nhanh, nhưng dữ liệu v2 đã hợp lệ và phải được giữ.
-- Một số clients hoặc workers đã phụ thuộc format v2.
-- Restore backup sẽ làm mất giao dịch có giá trị cao, vượt RPO.
-- Có thể phát hành hotfix/migration bổ sung được review, test và quan sát.
-- Feature flag hoặc compatibility layer có thể khôi phục chức năng mà không phá dữ liệu.
+- The committed migration altered the schema in a way incompatible with `v1`.
+- `app v2` has a specific bug with a fast fix, while `v2` data is valid and must be preserved.
+- Clients or workers already depend on the `v2` format.
+- Restoring a backup would drop high-value transactions, breaching RPO.
+- A reviewed, tested, observable hotfix or follow-up migration can be shipped.
+- A feature flag or compatibility layer can restore function without harming data.
 
-**Fix forward không mặc định luôn tốt hơn rollback.** Nó vẫn là thay đổi mới trong lúc sự cố; cần đánh giá độ tin cậy, test, phạm vi ảnh hưởng và cửa sổ khôi phục. Nếu dữ liệu đã bị phá hủy hoặc tiếp tục ghi sẽ làm lỗi tăng, cần cô lập writers và dùng kế hoạch data repair/restore/PITR phù hợp.
+**Fix forward is not inherently safer than rollback.** It still introduces a new change during an incident; weigh confidence, test coverage, blast radius, and recovery windows. If data is corrupted or ongoing writes worsen damage, isolate writers and follow an appropriate data repair/restore/PITR plan.
 
-### 39. Giữ chứng cứ và ngăn writes khi cần restore thật
+### 39. Preserving Evidence and Blocking Writes When a Real Restore Is Needed
 
-Trước khi thay database live:
+Before modifying a live database:
 
-1. Xác nhận ai có quyền ra quyết định, RPO/RTO và mức mất dữ liệu được chấp nhận.
-2. Ghi mốc thời gian và nhận diện lỗi (migration nào, app release nào, transactions nào).
-3. Dừng hoặc cô lập các **writers** theo thiết kế nghiệp vụ: API, background jobs, workers, scheduled tasks, external importers.
-4. Snapshot hiện trạng còn lại, nếu an toàn và khả thi, để giữ khả năng điều tra/merge.
-5. Thử phục hồi backup ở môi trường khác; không chạy thử trực tiếp trên production PGDATA.
-6. Xác định dữ liệu/transactions nào không có trong snapshot và cách replay/compensate.
-7. Chỉ sau phê duyệt mới thiết kế cutover/restore theo runbook.
-8. Giám sát sau phục hồi và cập nhật các trạng thái bên ngoài DB (cache, queues, search index).
-9. Giữ logs/audit và bằng chứng backup/restore theo retention policy.
+1. Confirm who holds decision authority, RPO/RTO, and acceptable data loss.
+2. Record timestamps and identify the fault (which migration, app release, or transactions).
+3. Stop or isolate **writers** per business design: APIs, background jobs, workers, scheduled tasks, external importers.
+4. Snapshot remaining current state if safe and feasible to preserve investigative/merge capabilities.
+5. Test restoring the backup in a separate environment; never experiment on production PGDATA.
+6. Identify data/transactions absent from the snapshot and how to replay or compensate them.
+7. Design cutover/restore per the runbook only after formal approval.
+8. Monitor post-recovery and reconcile state outside the DB (caches, queues, search indexes).
+9. Retain logs/audits and backup/restore evidence per retention policy.
 
-**Không tự động dùng docker compose down -v để “đưa DB về mặc định”.** Xóa volume là thao tác có khả năng phá hủy dữ liệu, và database init scripts chạy lại trên volume rỗng cũng **không khôi phục dữ liệu cũ**.
+**Never reflexively run `docker compose down -v` to “reset the DB to defaults.”** Deleting volumes can destroy data, and init scripts re-running on an empty volume **never recover old data**.
 
-### 40. Troubleshooting theo hiện tượng
+### 40. Symptom-Based Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Kiểm chứng/hành động |
+| Symptom | Possible Cause | Verification / Action |
 |---|---|---|
-| App v2 unhealthy, v1 healthy | Schema v1 chưa có display_name | Query schema, chạy migration đã review trước khi bật v2 |
-| App v1 fail sau rollback | Migration đã drop/rename cột v1 cần | Xem schema compatibility, cân nhắc fix-forward/restore |
-| Đã revert image nhưng DB vẫn có display_name | Image rollback không thay DB | Hành vi đúng; không cần xóa cột nếu tương thích |
-| Đã revert image nhưng vẫn có record mới | Record thuộc volume DB, không thuộc image | Hành vi đúng; đừng restore snapshot cũ vô cớ |
-| Restore pre_v2.dump thấy thiếu charlie | charlie ghi sau backup | Phân tích RPO và chiến lược replay/PITR |
-| **pg_restore --list** lỗi | Archive hỏng/sai file/version không tương thích | Checksum, nguồn backup, PostgreSQL tool version |
-| **pg_restore** lỗi object already exists | Target có schema/data sẵn, clean/recreate policy không khớp | Xác minh target, chỉ dọn trên restore environment được phê duyệt |
-| **pg_restore** báo permission denied | Role app thiếu quyền hoặc ownership/ACL | Kiểm tra database role, --no-owner/--no-acl và policy |
-| restore_db healthy nhưng recovery_app 503 | Database appdb chưa có schema v1 | Thực hiện restore vào đúng target, kiểm tra schema |
-| Target restore có accounts trước khi bắt đầu | restore_data không sạch | Dừng, tránh ghi đè, chuẩn bị target mới |
-| App v1 vẫn trả 2 accounts sau POST v2 | Đã dùng sai DB/project hoặc request không commit | Xem .env, service DB_HOST, logs và SQL count |
-| DB init script không chạy lại | PGDATA volume đã tồn tại | Hành vi expected; migrations không phụ thuộc init scripts |
-| Image v2 vẫn chạy dù .env đã đổi về v1 | Chưa recreate, sai Compose project hoặc context | config --images, ps/inspect, up --force-recreate |
-| Source DB và restore_db có cùng dữ liệu ngoài dự kiến | Reused external volume hoặc nhắm sai target | Xem volumes/mounts và project name trước thao tác |
-| Backup file chỉ còn 0 byte | Backup/copy lỗi hoặc shell redirection sai | Kiểm tra exit code, file size, binary archive và pg_restore --list |
-| Health DB green nhưng migration sai | pg_isready không kiểm schema | Query actual columns/migration history |
-| PostgreSQL thiếu disk khi restore | Image/data-root/restore_data hết chỗ | df, docker system df, capacity/retention |
-| Schema rollback script làm mất dữ liệu | DROP/overwrite không reversible | Dừng, đánh giá backup/PITR và mất dữ liệu |
-| **docker compose down** giữ lại rows | Named volume còn tồn tại | Hành vi đúng, không tự xóa data |
-| **down --volumes** xóa dữ liệu | Xóa named volume của project | Chỉ dùng với môi trường disposable có xác minh; không dùng production |
+| `app v2` unhealthy while `v1` healthy | Schema `v1` lacks `display_name` | Query schema; run reviewed migration before starting `v2` |
+| `app v1` fails after rollback | Migration dropped/renamed a column `v1` needs | Check schema compatibility; weigh fix-forward vs. restore |
+| Reverted image yet DB still has `display_name` | Image rollback does not alter DB | Expected behavior; no need to drop column if compatible |
+| Reverted image yet new record remains | Record lives in DB volume, not image | Expected behavior; do not restore old snapshot needlessly |
+| Restoring `pre_v2.dump` lacks Charlie | Charlie was written after backup | Evaluate RPO and replay/PITR strategy |
+| **`pg_restore --list`** fails | Corrupt archive, wrong file, or incompatible version | Check checksum, backup origin, PostgreSQL tool version |
+| **`pg_restore`** fails with `already exists` | Target already has schema/data; clean/recreate policy mismatch | Verify target; clean only on approved restore targets |
+| **`pg_restore`** fails with `permission denied` | App role lacks rights or ownership/ACL issue | Check DB roles, `--no-owner`/`--no-acl`, and policy |
+| `restore_db` healthy yet `recovery_app` returns 503 | `appdb` lacks schema `v1` | Restore into exact target; check schema |
+| Restore target already has accounts before starting | `restore_data` not clean | Stop, avoid overwriting, provision a fresh target |
+| `app v1` still returns 2 accounts after `v2` POST | Wrong DB/project or uncommitted request | Check `.env`, `DB_HOST`, logs, and SQL count |
+| DB init script did not re-run | PGDATA volume already existed | Expected behavior; migrations must not depend on init scripts |
+| `v2` image still running after `.env` changed to `v1` | Container not recreated, wrong Compose project/context | `config --images`, `ps`/`inspect`, `up --force-recreate` |
+| Source DB and `restore_db` unexpectedly share data | Reused external volume or targeted wrong service | Check volumes/mounts and project name before acting |
+| Backup file is 0 bytes | Backup/copy failed or bad shell redirection | Check exit code, file size, binary archive, `pg_restore --list` |
+| Green DB health yet wrong migration | `pg_isready` does not check schema | Query actual columns and migration history |
+| PostgreSQL runs out of disk during restore | Image/data-root/`restore_data` full | `df`, `docker system df`, capacity/retention |
+| Schema rollback script lost data | Non-reversible `DROP`/overwrite | Stop, assess backups/PITR and data loss |
+| **`docker compose down`** preserved rows | Named volume remains | Expected behavior; data is not auto-deleted |
+| **`down --volumes`** wiped data | Deleted project named volumes | Use only on verified disposable environments; never production |
 
-Một trình tự điều tra hữu ích:
+A useful investigation order:
 
 ~~~text
-1. Xác minh Docker context, project name, Compose file set.
-2. Kiểm tra APP_IMAGE thực tế và image ID container.
-3. Đọc ps -a / logs của app và DB.
-4. Query schema, migration history, DB version và row counts.
-5. Xác định app v1/v2 có tương thích schema hiện tại không.
-6. Xác minh backup archive và thử restore trên target độc lập.
-7. Tính writes sau backup, RPO/RTO, phụ thuộc dữ liệu ngoài DB.
-8. Chọn image rollback, fix forward, data repair hoặc restore/PITR.
-9. Kiểm chứng chức năng, dữ liệu và ghi nhận bằng chứng.
+1. Confirm Docker context, project name, and Compose file set.
+2. Check actual APP_IMAGE and container image ID.
+3. Read ps -a / logs for app and DB.
+4. Query schema, migration history, DB version, and row counts.
+5. Determine whether app v1/v2 is compatible with current schema.
+6. Verify backup archive and test-restore on an isolated target.
+7. Account for post-backup writes, RPO/RTO, and external data dependencies.
+8. Select image rollback, fix forward, data repair, or restore/PITR.
+9. Verify functionality, data, and record evidence.
 ~~~
 
-### 41. Những sai lầm cần tránh
+### 41. Common Pitfalls to Avoid
 
-**Sai lầm A — “Rollback image đồng nghĩa rollback migration”.** Không. Compose thay container/image, không tự chạy SQL đảo ngược hoặc restore volume.
+**Pitfall A — “Image rollback equals migration rollback.”** No. Compose swaps containers/images; it never runs reverse SQL or restores volumes.
 
-**Sai lầm B — “Mọi lỗi app đều phải restore database”.** Không. Nếu DB tốt và schema tương thích image v1, restore backup cũ có thể gây mất transactions mới không cần thiết.
+**Pitfall B — “Every app bug requires restoring the database.”** No. If the DB is healthy and schema-compatible with `v1`, restoring an older backup needlessly discards newer transactions.
 
-**Sai lầm C — “Migration down luôn hoàn tác được”.** Không. SQL đảo ngược schema có thể làm mất dữ liệu của cột/bảng mới; data transform không luôn reversible.
+**Pitfall C — “Down migrations can always undo changes.”** No. Reversing schema with SQL can delete data in new columns/tables; data transforms are not always reversible.
 
-**Sai lầm D — “Volume vẫn còn nghĩa là đã backup”.** Không. Volume cùng host có thể bị xóa, corruption hoặc hỏng disk.
+**Pitfall D — “The volume survived, so we have a backup.”** No. A single-host volume can still be deleted, corrupted, or lost in a disk failure.
 
-**Sai lầm E — “pg_dump -Fc cho PITR tới bất cứ thời gian nào”.** Không. Logical dump là snapshot, không phải chuỗi physical base backup + WAL archive.
+**Pitfall E — “`pg_dump -Fc` gives PITR to any timestamp.”** No. A logical dump is a point-in-time snapshot, not a continuous physical base backup + WAL chain.
 
-**Sai lầm F — “pg_isready healthy nghĩa schema đúng”.** Không. Query metadata/schema/ứng dụng phải được kiểm tra thêm.
+**Pitfall F — “`pg_isready` healthy means the schema is right.”** No. Metadata, schemas, and application checks must also be verified.
 
-**Sai lầm G — “Backup có file, restore chắc thành công”.** Không. Archive có thể lỗi, thiếu roles, không phù hợp version, thiếu external state hoặc có dữ liệu không nhất quán với hệ khác.
+**Pitfall G — “We have a backup file, so restore is guaranteed to work.”** No. The archive could be corrupt, missing roles, version-incompatible, missing external state, or inconsistent with other systems.
 
-**Sai lầm H — “Nếu image v1 chạy được thì migration v2 có thể bị xóa”.** Không. Có thể app v2/worker khác vẫn sử dụng schema/data mới và một DROP làm mất dữ liệu.
+**Pitfall H — “Since image `v1` works, the `v2` migration can be dropped.”** No. Other `v2` apps/workers may still rely on new schemas/data, and a `DROP` destroys data.
 
-**Sai lầm I — “Restore DB tự sửa version app”.** Không. Image và DB có release lifecycle khác nhau.
+**Pitfall I — “Restoring the DB fixes the app version.”** No. Images and databases follow separate release lifecycles.
 
-**Sai lầm J — “Docker project name khác là đủ cô lập production restore”.** Không. Host context, external volumes, bind mounts, port conflicts và quyền daemon vẫn phải được xác minh.
+**Pitfall J — “A different Docker project name is enough to isolate production restores.”** No. Host context, external volumes, bind mounts, port conflicts, and daemon permissions still require verification.
 
-### 42. Bài tập ứng dụng
+### 42. Applied Exercises
 
-**Bài 1 — Phân loại state.** Nêu ba ví dụ thuộc image/container state và ba ví dụ thuộc database/volume state. Vì sao thay image tag không làm thay đổi records?
+**Exercise 1 — Classifying State.** Give three examples of image/container state and three examples of database/volume state. Why does changing an image tag not alter database records?
 
-**Bài 2 — Tương thích schema.** API v1 SELECT id,email. Migration v2 chỉ ADD display_name nullable. Có thể rollback v1 sau deploy v2 không? Những điều kiện ngoài schema còn cần kiểm tra?
+**Exercise 2 — Schema Compatibility.** API `v1` runs `SELECT id,email`. Migration `v2` only runs `ADD display_name` nullable. Can you roll back to `v1` after deploying `v2`? What non-schema conditions still need checking?
 
-**Bài 3 — Breaking migration.** Nếu migration v2 đã DROP email, điều gì xảy ra khi rollback image v1? So sánh fix-forward và restore.
+**Exercise 3 — Breaking Migration.** If migration `v2` ran `DROP email`, what happens on an image rollback to `v1`? Compare fix-forward and restore.
 
-**Bài 4 — Baseline.** Trước migration lab có bao nhiêu rows, cột gì? Viết lệnh kiểm tra count và information_schema.
+**Exercise 4 — Baseline.** Before the lab migration, how many rows and columns exist? Write commands to inspect count and `information_schema`.
 
-**Bài 5 — Backup artifact.** Vì sao dùng **pg_dump -Fc -f** trong DB container rồi **docker compose cp** ra host an toàn hơn việc chuyển trực tiếp binary qua một số shell redirection?
+**Exercise 5 — Backup Artifact.** Why is writing **`pg_dump -Fc -f`** inside the DB container and **`docker compose cp`** to the host safer than streaming binary output directly through certain shell redirections?
 
-**Bài 6 — Restore drill.** Vì sao phải khôi phục vào **restore_db** trên **restore_data**, không nên chạy pg_restore --clean trực tiếp vào DB nguồn chỉ để kiểm chứng backup?
+**Exercise 6 — Restore Drill.** Why must you restore into **`restore_db`** on **`restore_data`** instead of running `pg_restore --clean` against the source DB just to test the backup?
 
-**Bài 7 — So sánh hai chiến lược.** Sau khi v2 tạo charlie và rollback image v1, DB nguồn có mấy rows? Sau restore pre_v2.dump, DB phụ có mấy rows? Giải thích.
+**Exercise 7 — Comparing Both Strategies.** After `v2` created Charlie and you rolled back to image `v1`, how many rows are in source DB? After restoring `pre_v2.dump`, how many rows are in the secondary DB? Explain.
 
-**Bài 8 — RPO.** Backup lúc 09:00, writes lúc 09:20, restore backup 09:00. Những dữ liệu nào có thể mất? RPO liên quan thế nào?
+**Exercise 8 — RPO.** Backup at 09:00, writes at 09:20, restore of 09:00 backup. Which data can be lost? How does RPO relate?
 
-**Bài 9 — PITR.** Pg_dump custom format có cho phục hồi tới 09:19 không? Muốn PostgreSQL PITR cần những artifacts và cấu hình nào?
+**Exercise 9 — PITR.** Does custom-format `pg_dump` support recovering to 09:19? What artifacts and configuration does PostgreSQL PITR require?
 
-**Bài 10 — Transaction.** Phân biệt SQL ROLLBACK trước COMMIT với restore backup sau khi migration đã commit.
+**Exercise 10 — Transactions.** Distinguish SQL `ROLLBACK` before `COMMIT` from restoring a backup after a migration has committed.
 
-**Bài 11 — Docker CLI.** Người vận hành đổi APP_IMAGE nhưng chỉ chạy docker compose restart. Vì sao image container có thể vẫn cũ? Cách kiểm tra Config.Image và Image ID?
+**Exercise 11 — Docker CLI.** An operator updates `APP_IMAGE` yet only runs `docker compose restart`. Why can the container keep running the old image? How do you inspect `Config.Image` and Image ID?
 
-**Bài 12 — Healthcheck.** Vì sao pg_isready chưa đủ chứng minh schema đã migration xong? Nêu readiness probe thích hợp cho API v2.
+**Exercise 12 — Healthchecks.** Why is `pg_isready` insufficient to prove a migration finished? Describe a suitable readiness probe for API `v2`.
 
-**Bài 13 — Init script.** Vì sao file trong /docker-entrypoint-initdb.d không chạy lại khi restart container DB với volume cũ? Migration cần cơ chế nào?
+**Exercise 13 — Init Scripts.** Why don't files in `/docker-entrypoint-initdb.d` re-run when restarting the DB container with an existing volume? What mechanism do migrations need instead?
 
-**Bài 14 — Data repair.** Migration đã ghi sai display_name vào 2.000 rows nhưng hàng nghìn writes mới vẫn hợp lệ. Vì sao restore snapshot trước migration có thể tệ hơn một data repair được kiểm soát?
+**Exercise 14 — Data Repair.** A migration wrote incorrect `display_name` values into 2,000 rows while thousands of newer writes are valid. Why might restoring a pre-migration snapshot be worse than a controlled data repair?
 
-**Bài 15 — Writers.** Trước restore production, cần xử lý API, background workers, queue consumers và scheduled jobs như thế nào để không ghi vào DB đang đổi state?
+**Exercise 15 — Writers.** Before a production restore, how must APIs, background workers, queue consumers, and scheduled jobs be handled so they stop writing to a DB mid-recovery?
 
-**Bài 16 — Secret handling.** Password demo có trong .env và Compose environment. Vì sao điều này không thích hợp cho production? Nêu hướng secret manager và log redaction.
+**Exercise 16 — Secret Handling.** The demo password sits in `.env` and Compose `environment`. Why is this unsuitable for production? Outline secret managers and log redaction.
 
-**Bài 17 — RTO/RPO.** Nếu restore drill mất 25 phút nhưng RTO yêu cầu dưới 10 phút, cần xem lại kiến trúc/backup hoặc chiến lược nào?
+**Exercise 17 — RTO/RPO.** If a restore drill takes 25 minutes while required RTO is under 10 minutes, what architecture, backup, or operational changes must be reviewed?
 
-**Bài 18 — Backup completeness.** Pg_dump một database có chứa files trong object storage, Redis cache, cluster-wide roles và Docker images không? Cần kế hoạch gì thêm?
+**Exercise 18 — Backup Completeness.** Does a single-database `pg_dump` capture object storage files, Redis caches, cluster-wide roles, and Docker images? What extra plans are needed?
 
-**Bài 19 — Ownership.** Nếu restore archive có owners/ACL từ môi trường khác, vì sao lab dùng --no-owner --no-acl? Những quyền nào cần được thiết lập lại một cách có kiểm soát?
+**Exercise 19 — Ownership.** When restoring an archive holding owners/ACLs from another environment, why does the lab pass `--no-owner --no-acl`? Which permissions must be re-established in a controlled way?
 
-**Bài 20 — Go/no-go.** Image v2 lỗi, nhưng schema đã phá v1 và backup trước migration đã cũ 3 giờ. Hãy lập bảng lựa chọn: fix-forward, maintenance/data repair, PITR hay full restore; nêu điều kiện quyết định và ảnh hưởng mất dữ liệu.
+**Exercise 20 — Go/No-Go.** Image `v2` is buggy, the schema already broke `v1`, and the pre-migration backup is 3 hours old. Build a decision table comparing fix-forward, maintenance/data repair, PITR, and full restore, stating decision criteria and data loss impacts.
 
-### 43. Checklist cuối bài
+### 43. End-of-Lesson Checklist
 
-- [ ] Tôi phân biệt rollback image, recreate container, migration rollback, restore và PITR.
-- [ ] Tôi biết Compose không tự đảo ngược migration đã commit.
-- [ ] Tôi biết **docker compose restart** không tự đổi image/config.
-- [ ] Tôi xác minh app/schema/data compatibility trước khi rollback.
-- [ ] Tôi hiểu additive migration giúp giữ đường quay lui v1.
-- [ ] Tôi biết DROP/RENAME/data transform có thể phá rollback.
-- [ ] Tôi hiểu RPO/RTO và tác động của writes sau backup.
-- [ ] Tôi biết pg_dump -Fc là logical snapshot, không phải PITR.
-- [ ] Tôi biết PostgreSQL PITR cần base backup và WAL archive liên tục.
-- [ ] Tôi đã kiểm tra đúng host/context/project/file set trước thao tác DB.
-- [ ] Tôi không nhầm named volume persistence với backup.
-- [ ] Tôi tạo được pre-migration backup dưới dạng binary archive.
-- [ ] Tôi biết kiểm tra archive và ghi checksum/metadata.
-- [ ] Tôi đã chạy migration additive trong transaction có kiểm soát.
-- [ ] Tôi kiểm chứng schema v2 và app image v2.
-- [ ] Tôi đã ghi một row mới sau backup, biết đây là ví dụ writes at risk.
-- [ ] Tôi đã rollback image v1 và thấy row mới vẫn tồn tại trên source DB.
-- [ ] Tôi restore backup trên restore_db/restore_data độc lập.
-- [ ] Tôi kiểm tra restored schema v1 và hai records ban đầu.
-- [ ] Tôi chạy recovery_app v1 trên DB restore và kiểm tra endpoint.
-- [ ] Tôi biết vì sao không chạy pg_restore --clean trên source DB để thử backup.
-- [ ] Tôi không dùng docker compose down -v để rollback schema/data.
-- [ ] Tôi có kế hoạch writer freeze, data reconciliation và cutover nếu restore thật.
-- [ ] Tôi phân biệt fixing forward với rollback/restore và biết không có lựa chọn mặc định cho mọi sự cố.
-- [ ] Tôi lưu release image digest cùng backup metadata và DB migration version.
-- [ ] Tôi hiểu các rủi ro về backups, roles, secrets, files, queues và monitoring ngoài database.
+- [ ] I distinguish image rollback, container recreate, migration rollback, restore, and PITR.
+- [ ] I know Compose does not reverse committed migrations automatically.
+- [ ] I know **`docker compose restart`** does not swap images or configs.
+- [ ] I verify app/schema/data compatibility before rolling back.
+- [ ] I understand additive migrations preserve a `v1` rollback path.
+- [ ] I know `DROP`/`RENAME`/data transforms can break rollback.
+- [ ] I understand RPO/RTO and the impact of post-backup writes.
+- [ ] I know `pg_dump -Fc` is a logical snapshot, not PITR.
+- [ ] I know PostgreSQL PITR requires base backups and continuous WAL archiving.
+- [ ] I verified the right host/context/project/file set before touching the DB.
+- [ ] I do not confuse named volume persistence with backups.
+- [ ] I created a pre-migration backup as a binary archive.
+- [ ] I know how to validate archives and record checksums/metadata.
+- [ ] I ran an additive migration inside a controlled transaction.
+- [ ] I verified schema `v2` and app image `v2`.
+- [ ] I inserted a new row post-backup and recognize it as writes at risk.
+- [ ] I rolled back to image `v1` and confirmed the new row remained in source DB.
+- [ ] I restored the backup onto an independent `restore_db`/`restore_data`.
+- [ ] I verified restored schema `v1` and the two original records.
+- [ ] I ran `recovery_app v1` against the restored DB and checked endpoints.
+- [ ] I know why not to run `pg_restore --clean` on source DB just to test a backup.
+- [ ] I do not use `docker compose down -v` to roll back schemas or data.
+- [ ] I have a plan for writer freezes, data reconciliation, and cutover for real restores.
+- [ ] I distinguish fixing forward from rollback/restore and know no single default fits every incident.
+- [ ] I record release image digests alongside backup metadata and DB migration versions.
+- [ ] I understand risks around backups, roles, secrets, files, queues, and monitoring outside the database.
 
-### 44. Kết thúc lab, không xóa dữ liệu nguồn
+### 44. Ending the Lab Without Deleting Source Data
 
-Khi đã hoàn thành cả phần source và restore, dùng cùng project name:
+After finishing both source and restore parts, pass the same project name:
 
 ~~~bash
 docker compose -p restore-lab --profile recovery down
 ~~~
 
-Lệnh **down** mặc định xóa các containers và project network nhưng **giữ named volumes source_data/restore_data**. Sau đó, nếu bạn khởi động lại cùng project, database có thể vẫn giữ schema/records của lần thử trước — đó là hành vi persistence bình thường.
+Default **`down`** removes containers and the project network while **preserving named volumes `source_data` and `restore_data`**. Restarting the same project later retains schemas/records from earlier runs—that is normal persistence behavior.
 
-**Không thêm --volumes hoặc -v trong bài học** để tránh hình thành thói quen xóa dữ liệu khi chỉ muốn dừng container. Nếu cần xóa các volumes thử nghiệm không chứa dữ liệu cần giữ, phải xác định project/volume/backup thật sự và thực hiện thao tác xóa riêng có chủ đích, không áp dụng lên production.
+**Do not add `--volumes` or `-v` in this lesson** to avoid building a habit of wiping data when simply stopping containers. If test volumes holding no needed data must be removed later, confirm the exact project, volumes, and backups first and run an explicit deletion—never against production.
 
-File **./backups/pre_v2.dump** nằm ngoài containers, nên **down** không tự xóa file đó. Tuy nhiên, bản sao nằm trên cùng host cũng không phải một chiến lược backup an toàn khi host hỏng; với hệ thống thật, archive phải được lưu ở storage độc lập, mã hóa/kiểm soát quyền và có restore drill định kỳ.
+**`./backups/pre_v2.dump`** sits outside containers, so **`down`** leaves it intact. However, a copy on the same host is not a safe strategy against host failure; in real systems, archives belong in independent, encrypted, access-controlled storage with periodic restore drills.
 
-### 45. Tổng kết
+### 45. Summary
 
-Tình huống thực hành đã thể hiện hai kết quả khác nhau:
+The practical scenario demonstrated two distinct outcomes:
 
-- **Rollback API image v2 → v1** sau migration additive: API trở về mã phiên bản cũ nhưng PostgreSQL **vẫn giữ schema v2 và record charlie đã ghi sau backup**.
-- **Restore pre_v2.dump** vào database khác: database trở về **schema v1 với 2 records**, không có column display_name và không có record charlie. API v1 hoạt động trên restored DB, nhưng đó là **database state cũ**.
+- **API image rollback `v2` → `v1`** after an additive migration: the API returned to older code while PostgreSQL **kept schema `v2` and Charlie's post-backup record**.
+- **Restoring `pre_v2.dump`** into a separate database: the database reverted to **schema `v1` with 2 records**, lacking `display_name` and Charlie. API `v1` worked against the restored DB, yet that represents **an older database state**.
 
-Vì vậy, không thể chọn recovery strategy chỉ bằng cách hỏi “có quay image về v1 được không?”. Cần hỏi **schema có tương thích không, dữ liệu mới có hợp lệ không, backup ở thời điểm nào, RPO/RTO ra sao, có PITR hay không và restore đã được thử chưa**.
+Therefore, you cannot pick a recovery strategy merely by asking “can we roll the image back to `v1`?” You must ask **whether the schema is compatible, whether new data is valid, what timestamp the backup reflects, what RPO/RTO apply, whether PITR exists, and whether restore has been tested**.
 
-**Kết quả mong đợi:** Bạn có thể đưa ra quyết định có căn cứ giữa **image rollback**, **fix-forward**, **data repair** và **database restore/PITR** sau migration, dựa trên trạng thái dữ liệu và mức độ tương thích thực tế, thay vì dùng lệnh xóa volume hoặc đổi image mà không đánh giá hậu quả.
+**Expected outcome:** You can make evidence-based decisions among **image rollback**, **fix-forward**, **data repair**, and **database restore/PITR** after migrations—grounded in actual data state and compatibility—instead of deleting volumes or swapping images without evaluating consequences.

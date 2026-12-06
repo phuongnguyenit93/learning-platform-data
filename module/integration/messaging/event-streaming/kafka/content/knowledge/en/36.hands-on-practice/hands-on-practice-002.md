@@ -1,33 +1,33 @@
-# Nhiều consumer group cùng xử lý một nguồn sự kiện
+# Multiple Consumer Groups Processing the Same Event Source
 
-Một hệ thống thường có nhiều nghiệp vụ cần phản ứng với cùng một sự kiện. Khi đơn hàng được tạo, dịch vụ thanh toán cần ghi nhận khoản phải thu, dịch vụ phân tích cần cập nhật số liệu, còn dịch vụ thông báo cần gửi email hoặc tin nhắn cho khách hàng. Các nghiệp vụ này cần đọc cùng nguồn sự kiện nhưng tiến độ xử lý, tốc độ và thời điểm triển khai của chúng độc lập nhau.
+A system often has multiple business domains that need to react to the same event. When an order is created, the billing service needs to record receivables, the analytics service needs to update metrics, and the notification service needs to send an email or message to the customer. These domains need to read from the same event source, yet their processing progress, speed, and deployment schedules are independent of one another.
 
-Kafka giải quyết mô hình này bằng **nhiều consumer group cùng subscribe một topic**. Mỗi group có offset riêng và nhận toàn bộ luồng bản ghi của topic. Bên trong một group, các consumer chia nhau partition để mở rộng năng lực xử lý. Nhờ vậy, một topic có thể phục vụ nhiều ứng dụng độc lập mà không cần tạo một bản sao topic cho từng ứng dụng.
+Kafka solves this pattern through **multiple consumer groups subscribing to the same topic**. Each group maintains its own offsets and receives the full stream of records from the topic. Within a group, consumers share partitions to scale processing capacity. As a result, a single topic can serve multiple independent applications without creating a separate topic copy for each application.
 
-Bài thực hành xây dựng luồng `order-events` với ba consumer group: `billing-service`, `analytics-service` và `notification-service`. Người học sẽ tạo topic, chạy consumer bằng Kafka CLI, gửi sự kiện, mở rộng số consumer trong một group, quan sát offset và lag, sau đó triển khai cùng mô hình bằng Spring Kafka.
+This hands-on lab builds an `order-events` stream with three consumer groups: `billing-service`, `analytics-service`, and `notification-service`. You will create the topic, run consumers using Kafka CLI, publish events, scale the number of consumers in a group, observe offsets and lag, and then implement the same pattern using Spring Kafka.
 
-## Mục tiêu và kết quả cần đạt
+## Objectives and Expected Outcomes
 
-Sau bài thực hành, người học có thể:
+After completing this lab, you will be able to:
 
-- Giải thích vì sao nhiều consumer group có thể đọc độc lập cùng một topic.
-- Phân biệt broadcast giữa các group với load balancing giữa các consumer trong cùng group.
-- Tạo group ID ổn định cho từng ứng dụng nghiệp vụ và mở rộng số instance của một ứng dụng.
-- Quan sát offset, lag và trạng thái thành viên theo từng consumer group.
-- Kiểm tra hành vi khi một group chậm, dừng hoặc cần đọc lại dữ liệu.
-- Viết các listener Spring Kafka có group ID riêng và xử lý bản ghi theo hướng idempotent.
+- Explain why multiple consumer groups can independently read the same topic.
+- Distinguish between broadcasting across groups and load balancing among consumers within the same group.
+- Create stable group IDs for each business application and scale the number of instances of an application.
+- Observe offsets, lag, and member state per consumer group.
+- Verify behavior when a group slows down, stops, or needs to replay data.
+- Write Spring Kafka listeners with distinct group IDs and process records idempotently.
 
-Kết quả mong đợi là khi producer gửi một sự kiện vào `order-events`, cả ba group đều nhận được sự kiện đó. Nếu tăng số consumer của `billing-service`, các consumer trong group thanh toán chia nhau partition; `analytics-service` và `notification-service` vẫn tiếp tục nhận luồng sự kiện độc lập.
+The expected outcome is that when a producer sends an event to `order-events`, all three groups receive that event. If you increase the number of consumers in `billing-service`, the consumers within the billing group divide the partitions among themselves, while `analytics-service` and `notification-service` continue receiving the event stream independently.
 
-## 1. Mô hình cần xây dựng
+## 1. Model to Build
 
-Giả sử hệ thống bán hàng phát ra sự kiện `OrderCreated`. Topic `order-events` có ba partition và được ghi bởi một producer. Ba ứng dụng đăng ký cùng topic với các group ID khác nhau:
+Suppose an e-commerce system emits an `OrderCreated` event. The `order-events` topic has three partitions and is written to by a producer. Three applications subscribe to the same topic using different group IDs:
 
-| Consumer group | Trách nhiệm | Tiến độ riêng |
+| Consumer group | Responsibility | Independent progress |
 |---|---|---|
-| `billing-service` | Tạo khoản phải thu, kiểm tra thanh toán hoặc chuyển đơn hàng sang bước tính tiền. | Offset của group thanh toán. |
-| `analytics-service` | Cập nhật số đơn hàng, doanh thu và số liệu theo ngày. | Offset của group phân tích. |
-| `notification-service` | Gửi email, SMS hoặc thông báo trong ứng dụng. | Offset của group thông báo. |
+| `billing-service` | Create receivables, verify payment, or advance the order to the billing step. | Billing group's offset. |
+| `analytics-service` | Update order counts, revenue, and daily metrics. | Analytics group's offset. |
+| `notification-service` | Send email, SMS, or in-app notifications. | Notification group's offset. |
 
 ```mermaid
 flowchart LR
@@ -41,31 +41,31 @@ flowchart LR
     N --> N1[Notification consumer]
 ```
 
-Topic là nguồn sự kiện chung. Kafka duy trì vị trí đọc riêng theo cặp consumer group và partition. Do đó, một bản ghi trong topic có thể được đọc một lần bởi mỗi group theo tiến độ của group đó. Bên trong `billing-service`, hai consumer là thành viên của cùng một group nên chúng chia nhau các partition. Cả hai không cùng nhận mọi bản ghi như hai group độc lập.
+The topic is the shared event source. Kafka tracks the read position separately per consumer group and partition pair. Therefore, a record in the topic can be read once by each group according to that group's progress. Inside `billing-service`, the two consumers belong to the same group, so they divide the partitions between them. Both do not receive every record as two independent groups would.
 
-Fan-out ở đây không có nghĩa Kafka tạo thêm một bản sao vật lý của topic cho từng group. Các group đọc cùng log partition; phần độc lập nằm ở vị trí đọc và trạng thái thành viên của từng group. Trong mô hình at-least-once, một group vẫn có thể nhận lại bản ghi nếu xử lý xong nhưng chưa commit offset trước khi gặp lỗi.
+Fan-out here does not mean Kafka creates an additional physical copy of the topic for each group. The groups read the same partition logs; independence comes from each group's read position and membership state. Under the at-least-once model, a group may still receive a record again if processing completes but the offset is not committed before a failure occurs.
 
-### 1.1. Phân biệt fan-out và load balancing
+### 1.1. Distinguishing Fan-Out and Load Balancing
 
-| Cách đăng ký | Hành vi | Khi nào dùng |
+| Subscription pattern | Behavior | When to use |
 |---|---|---|
-| Nhiều ứng dụng dùng group ID khác nhau | Mỗi group đọc toàn bộ luồng topic theo offset riêng. Đây là fan-out ở tầng consumer group. | Nhiều nghiệp vụ độc lập cùng phản ứng với một sự kiện. |
-| Nhiều instance dùng chung một group ID | Các instance chia nhau partition; mỗi partition tại một thời điểm được giao cho một consumer trong group. | Mở rộng năng lực xử lý của cùng một nghiệp vụ. |
-| Mỗi instance dùng group ID riêng | Mỗi instance trở thành một group độc lập và tự đọc toàn bộ luồng. | Chỉ dùng khi thật sự muốn mỗi instance có một bản đọc độc lập, không dùng để scale một dịch vụ thông thường. |
+| Multiple applications using different group IDs | Each group reads the full topic stream at its own offset. This is fan-out at the consumer group layer. | Multiple independent business domains reacting to the same event. |
+| Multiple instances sharing the same group ID | Instances divide the partitions among themselves; each partition at any given time is assigned to one consumer in the group. | Scaling processing capacity for the same business domain. |
+| Each instance using its own group ID | Each instance becomes an independent group and reads the entire stream on its own. | Only when each instance truly needs an independent copy of the stream, not for scaling a typical service. |
 
-Quy tắc đặt group ID rất quan trọng: các replica của cùng một dịch vụ phải dùng chung group ID; các dịch vụ có trách nhiệm nghiệp vụ khác nhau phải dùng group ID khác nhau. Nếu tạo group ID ngẫu nhiên cho từng replica, mỗi replica sẽ nhận toàn bộ sự kiện và có thể thực hiện cùng một nghiệp vụ nhiều lần.
+The group ID naming rule is critical: replicas of the same service must share the same group ID; services with different business responsibilities must use different group IDs. If a random group ID is generated for each replica, every replica will receive all events and may execute the same business action multiple times.
 
-### 1.2. Offset và lag độc lập
+### 1.2. Independent Offsets and Lag
 
-Kafka lưu committed offset theo consumer group và partition. Nếu `billing-service` đã commit offset kế tiếp là `120` trong partition 0, điều đó không làm thay đổi offset của `analytics-service` hay `notification-service`. Một group có thể xử lý đến cuối log trong khi group khác còn lag nhiều bản ghi.
+Kafka stores committed offsets per consumer group and partition. If `billing-service` has committed the next offset as `120` in partition 0, that does not change the offset of `analytics-service` or `notification-service`. One group can be caught up to the end of the log while another group lags by many records.
 
-Offset commit là vị trí tiếp theo cần đọc. Nếu bản ghi offset `119` đã được xử lý thành công, group commit `120`. Lag thường được tính từ log end offset trừ đi committed offset; cách diễn giải chính xác của số liệu phụ thuộc trạng thái group và công cụ quan sát. Mỗi group có lag riêng trên từng partition.
+The committed offset represents the next position to read. If the record at offset `119` has been processed successfully, the group commits `120`. Lag is typically calculated as log end offset minus committed offset; exact interpretation of the figures depends on group state and the inspection tool. Each group has its own lag on each partition.
 
-## 2. Chuẩn bị môi trường và tạo topic
+## 2. Environment Setup and Topic Creation
 
-Bài thực hành giả định Kafka broker đang chạy và có thể truy cập tại `localhost:9092`. Các lệnh dưới đây dùng tên script `.sh` trên Linux/macOS hoặc trong môi trường container. Nếu dùng Windows, thay bằng script `.bat` tương ứng trong thư mục `bin\windows` của bản Kafka đang cài.
+This lab assumes a Kafka broker is running and reachable at `localhost:9092`. The commands below use `.sh` script names on Linux/macOS or inside containers. On Windows, substitute the corresponding `.bat` scripts in the `bin\windows` directory of your Kafka installation.
 
-Tạo topic có ba partition. Với cụm Kafka local chỉ có một broker, replication factor phải là `1`:
+Create a topic with three partitions. For a local single-broker cluster, the replication factor must be `1`:
 
 ```bash
 kafka-topics.sh --bootstrap-server localhost:9092 \
@@ -73,22 +73,22 @@ kafka-topics.sh --bootstrap-server localhost:9092 \
   --partitions 3 --replication-factor 1
 ```
 
-Kiểm tra cấu trúc topic:
+Inspect the topic structure:
 
 ```bash
 kafka-topics.sh --bootstrap-server localhost:9092 \
   --describe --topic order-events
 ```
 
-Kết quả cần cho biết topic có ba partition. Trong cụm nhiều broker, nên chọn replication factor phù hợp với số broker và yêu cầu độ bền dữ liệu; không đặt replication factor lớn hơn số broker khả dụng.
+The output should indicate that the topic has three partitions. In a multi-broker cluster, choose a replication factor suited to the broker count and data durability requirements; never set a replication factor higher than the number of available brokers.
 
-Nếu topic đã tồn tại, không cần tạo lại. Hãy kiểm tra đúng cluster bootstrap và cấu hình partition trước khi tiếp tục. Tránh xóa topic đang có dữ liệu của môi trường dùng chung chỉ để chạy lại bài lab.
+If the topic already exists, there is no need to recreate it. Verify the correct cluster bootstrap server and partition configuration before proceeding. Avoid deleting topics containing data in shared environments just to rerun the lab.
 
-## 3. Chạy ba consumer group bằng Kafka CLI
+## 3. Run Three Consumer Groups via Kafka CLI
 
-Mở ba terminal riêng. Mỗi terminal chạy một consumer với cùng topic nhưng group ID khác nhau. Chạy consumer trước khi gửi dữ liệu để dễ quan sát luồng mới.
+Open three separate terminals. Each terminal runs a consumer on the same topic with a different group ID. Start the consumers before sending data to easily observe the new stream.
 
-**Terminal 1 — thanh toán:**
+**Terminal 1 — billing:**
 
 ```bash
 kafka-console-consumer.sh --bootstrap-server localhost:9092 \
@@ -99,7 +99,7 @@ kafka-console-consumer.sh --bootstrap-server localhost:9092 \
   --property print.offset=true
 ```
 
-**Terminal 2 — phân tích:**
+**Terminal 2 — analytics:**
 
 ```bash
 kafka-console-consumer.sh --bootstrap-server localhost:9092 \
@@ -110,7 +110,7 @@ kafka-console-consumer.sh --bootstrap-server localhost:9092 \
   --property print.offset=true
 ```
 
-**Terminal 3 — thông báo:**
+**Terminal 3 — notification:**
 
 ```bash
 kafka-console-consumer.sh --bootstrap-server localhost:9092 \
@@ -121,13 +121,13 @@ kafka-console-consumer.sh --bootstrap-server localhost:9092 \
   --property print.offset=true
 ```
 
-`--from-beginning` có tác dụng khi group chưa có committed offset hợp lệ. Nếu group đã có offset, consumer tiếp tục từ tiến độ đã commit; tùy chọn này không tự đặt lại offset của group đang tồn tại.
+`--from-beginning` applies when the group has no valid committed offset yet. If the group already has an offset, the consumer resumes from its committed position; this flag does not automatically reset an existing group's offset.
 
-Mỗi lệnh tạo hoặc tham gia một group khác nhau. Các terminal có thể đang hiển thị cùng một bản ghi, nhưng mỗi group duy trì tiến độ riêng. Việc đọc của terminal thanh toán không làm terminal phân tích hoặc thông báo bỏ qua bản ghi.
+Each command creates or joins a different group. The terminals may display the same records, yet each group maintains independent progress. Reading by the billing terminal does not cause the analytics or notification terminal to skip records.
 
-## 4. Gửi sự kiện vào topic
+## 4. Publish Events to the Topic
 
-Mở terminal thứ tư và chạy console producer với chế độ đọc key. Dấu `:` đầu tiên phân tách key và value; phần JSON sau dấu phân tách được giữ làm value:
+Open a fourth terminal and start the console producer in keyed mode. The first `:` separates the key and value; the JSON portion after the separator is kept as the value:
 
 ```bash
 kafka-console-producer.sh --bootstrap-server localhost:9092 \
@@ -136,7 +136,7 @@ kafka-console-producer.sh --bootstrap-server localhost:9092 \
   --property key.separator=:
 ```
 
-Nhập lần lượt các sự kiện sau, mỗi sự kiện trên một dòng:
+Enter the following events one per line:
 
 ```text
 order-1001:{"eventId":"evt-001","type":"OrderCreated","orderId":"order-1001","amount":125000,"currency":"VND"}
@@ -145,13 +145,13 @@ order-1003:{"eventId":"evt-003","type":"OrderCreated","orderId":"order-1003","am
 order-1001:{"eventId":"evt-004","type":"OrderPaid","orderId":"order-1001","amount":125000,"currency":"VND"}
 ```
 
-Quan sát cả ba terminal. Mỗi group cần hiển thị đủ bốn sự kiện, dù thứ tự xen kẽ giữa các partition có thể khác nhau. Cùng một key `order-1001` được partitioner mặc định ánh xạ ổn định vào cùng partition trong điều kiện cấu hình partitioner và số partition không thay đổi. Vì vậy, các sự kiện của cùng đơn hàng có thể giữ thứ tự trong partition đó.
+Observe all three terminals. Each group should display all four events, even though the interleaved order across partitions may differ. The same key `order-1001` is deterministically mapped by the default partitioner to the same partition as long as the partitioner configuration and partition count remain unchanged. Therefore, events for the same order can preserve ordering within that partition.
 
-Nếu một terminal không nhận được dữ liệu, kiểm tra group ID, topic, bootstrap server và trạng thái consumer trước khi kết luận producer gửi thất bại. Việc một group đang dừng không ngăn các group còn lại đọc topic; tuy nhiên, tất cả vẫn dùng chung tài nguyên broker và chịu ảnh hưởng của retention.
+If a terminal does not receive data, verify the group ID, topic, bootstrap server, and consumer state before concluding that the producer failed to send. One group being stopped does not prevent the remaining groups from reading the topic; however, all groups still share broker resources and are subject to retention.
 
-## 5. Mở rộng số consumer trong cùng một group
+## 5. Scale Up Consumers Within the Same Group
 
-Hiện tại `billing-service` có một consumer. Mở terminal thứ năm và chạy thêm consumer với **cùng** group ID:
+Currently `billing-service` has one consumer. Open a fifth terminal and run an additional consumer with the **same** group ID:
 
 ```bash
 kafka-console-consumer.sh --bootstrap-server localhost:9092 \
@@ -161,64 +161,64 @@ kafka-console-consumer.sh --bootstrap-server localhost:9092 \
   --property print.offset=true
 ```
 
-Kafka thực hiện rebalance trong group `billing-service` để phân phối partition cho hai thành viên. Tùy thời điểm khởi chạy và assignment strategy, mỗi consumer có thể nhận một hoặc nhiều partition. Vì topic có ba partition, group có tối đa ba consumer cùng lúc được giao ít nhất một partition; nếu có nhiều hơn ba consumer, một số consumer sẽ không được giao partition và không nhận bản ghi cho đến khi assignment thay đổi.
+Kafka performs a rebalance in the `billing-service` group to distribute partitions between the two members. Depending on startup timing and assignment strategy, each consumer may receive one or more partitions. Since the topic has three partitions, the group can have at most three consumers simultaneously assigned at least one partition; if there are more than three consumers, some consumers will receive no partitions and will not consume records until the assignment changes.
 
-Gửi thêm một số sự kiện với các key khác nhau. Quan sát hai terminal thuộc `billing-service`: các bản ghi được chia theo partition, và một bản ghi cụ thể được xử lý bởi thành viên đang sở hữu partition của nó. Hai group `analytics-service` và `notification-service` vẫn nhận các sự kiện mới theo tiến độ riêng.
+Send additional events with different keys. Observe the two terminals belonging to `billing-service`: records are split by partition, and any specific record is processed by the member currently owning its partition. The `analytics-service` and `notification-service` groups continue receiving new events at their own pace.
 
-Điều cần xác nhận:
+What to confirm:
 
-- Cả hai consumer thanh toán có thể nhận bản ghi, nhưng không phải mỗi consumer đều nhận mọi bản ghi.
-- Mỗi sự kiện vẫn được đọc bởi group phân tích và group thông báo.
-- Thêm consumer vào `billing-service` chỉ làm thay đổi assignment trong group thanh toán; nó không biến các group khác thành thành viên của group này.
-- Tăng số consumer vượt quá số partition không làm tăng mức song song hữu ích của group cho topic đó.
+- Both billing consumers can receive records, but not every consumer receives every record.
+- Every event is still read by the analytics group and the notification group.
+- Adding a consumer to `billing-service` only changes the assignment within the billing group; it does not turn the other groups into members of this group.
+- Increasing the number of consumers beyond the partition count does not increase useful parallelism for that topic within the group.
 
-## 6. Quan sát group, offset và lag
+## 6. Inspect Groups, Offsets, and Lag
 
-Liệt kê các group đã được broker ghi nhận:
+List the groups known to the broker:
 
 ```bash
 kafka-consumer-groups.sh --bootstrap-server localhost:9092 --list
 ```
 
-Xem offset và lag của group thanh toán:
+Inspect offsets and lag for the billing group:
 
 ```bash
 kafka-consumer-groups.sh --bootstrap-server localhost:9092 \
   --describe --group billing-service
 ```
 
-Lặp lại với `analytics-service` và `notification-service`. Kết quả thường có các cột như `TOPIC`, `PARTITION`, `CURRENT-OFFSET`, `LOG-END-OFFSET`, `LAG`, `CONSUMER-ID`, `HOST` và `CLIENT-ID`. Tên hoặc cách hiển thị một số cột có thể khác theo phiên bản Kafka.
+Repeat for `analytics-service` and `notification-service`. The output typically includes columns such as `TOPIC`, `PARTITION`, `CURRENT-OFFSET`, `LOG-END-OFFSET`, `LAG`, `CONSUMER-ID`, `HOST`, and `CLIENT-ID`. Exact column names or formatting may vary by Kafka version.
 
-Đối chiếu các kết quả:
+Compare the results:
 
-1. Cùng một topic và partition xuất hiện trong cả ba group.
-2. Mỗi group có `CURRENT-OFFSET` riêng.
-3. Khi cả ba group xử lý xong, lag của từng group có thể về `0`.
-4. Nếu dừng consumer phân tích trong khi vẫn gửi dữ liệu, lag của `analytics-service` tăng; hai group còn lại vẫn có thể tiếp tục tiến độ.
-5. Khi khởi động lại consumer phân tích với đúng group ID, nó tiếp tục từ committed offset của group nếu offset còn hợp lệ và dữ liệu vẫn nằm trong retention.
+1. The same topic and partitions appear across all three groups.
+2. Each group has its own `CURRENT-OFFSET`.
+3. Once all three groups finish processing, each group's lag can drop to `0`.
+4. If you stop the analytics consumer while continuing to publish data, lag for `analytics-service` increases while the other two groups continue making progress.
+5. When restarting the analytics consumer with the exact same group ID, it resumes from the group's committed offset provided the offset is still valid and the data remains within retention.
 
-Có thể quan sát thành viên của group thanh toán bằng lệnh sau trên các phiên bản CLI hỗ trợ tùy chọn `--members`:
+You can inspect members of the billing group using the following command on CLI versions that support the `--members` option:
 
 ```bash
 kafka-consumer-groups.sh --bootstrap-server localhost:9092 \
   --describe --group billing-service --members --verbose
 ```
 
-Đừng so sánh offset giữa các group như thể chúng phải luôn bằng nhau. Mỗi ứng dụng có tốc độ, thời gian xử lý và chính sách commit riêng. Điều quan trọng là theo dõi lag của từng group so với yêu cầu nghiệp vụ của chính group đó.
+Do not compare offsets across groups as though they must always be equal. Each application has its own processing speed, duration, and commit policy. What matters is monitoring each group's lag against that group's own business requirements.
 
-## 7. Thử nghiệm group chậm và đọc lại dữ liệu
+## 7. Experiment with a Slow Group and Replaying Data
 
-### 7.1. Một group bị dừng
+### 7.1. Stopping One Group
 
-Giữ producer hoạt động và dừng terminal của `analytics-service` bằng `Ctrl+C`. Tiếp tục gửi thêm sự kiện. Sau đó chạy lệnh describe cho cả ba group.
+Keep the producer running and stop the `analytics-service` terminal with `Ctrl+C`. Continue sending more events. Then run the describe command for all three groups.
 
-Kết quả mong đợi là lag của `analytics-service` tăng trong khi consumer group thanh toán và thông báo tiếp tục xử lý. Khởi động lại consumer phân tích với group ID cũ. Nó sẽ tiếp tục từ offset đã commit, không bắt đầu lại toàn bộ topic nếu offset vẫn tồn tại.
+The expected result is that lag for `analytics-service` increases while the billing and notification consumer groups continue processing. Restart the analytics consumer with its previous group ID. It will resume from its committed offset rather than re-reading the entire topic, provided the offset still exists.
 
-Sự độc lập này là độc lập về tiến độ và assignment. Các group vẫn chia sẻ cluster, network, disk, quota, topic retention và năng lực broker. Một group tiêu thụ quá chậm có thể bị mất khả năng đọc lại dữ liệu nếu bản ghi hết hạn theo retention trước khi group bắt kịp.
+This independence applies to progress and partition assignment. Groups still share the cluster, network, disk, quotas, topic retention, and broker capacity. A group that consumes too slowly can lose the ability to read old data if records expire under retention before the group catches up.
 
-### 7.2. Tạo một group mới để đọc lịch sử
+### 7.2. Creating a New Group to Read History
 
-Để kiểm tra khả năng một ứng dụng mới nhận lại lịch sử còn được lưu, chạy một consumer với group ID mới:
+To test a new application receiving the historical data still retained in the log, start a consumer with a new group ID:
 
 ```bash
 kafka-console-consumer.sh --bootstrap-server localhost:9092 \
@@ -229,11 +229,11 @@ kafka-console-consumer.sh --bootstrap-server localhost:9092 \
   --property print.offset=true
 ```
 
-Vì `audit-replay-lab` chưa có committed offset, consumer bắt đầu từ đầu log còn được lưu. Đây là cách kiểm thử fan-out cho một subscriber mới. Nó không thay đổi offset của ba group ban đầu.
+Because `audit-replay-lab` has no committed offset yet, the consumer starts from the beginning of the retained log. This is how you test fan-out for a new subscriber. It does not alter the offsets of the original three groups.
 
-### 7.3. Đặt lại offset của một group hiện có
+### 7.3. Resetting the Offset of an Existing Group
 
-Nếu cần chạy lại dữ liệu trong `analytics-service`, có thể đặt offset về đầu log. Trước tiên, dừng **tất cả** consumer đang là thành viên của group đó. Chạy chế độ xem trước:
+If you need to reprocess data in `analytics-service`, you can reset its offset to the start of the log. First, stop **all** consumers belonging to that group. Run a dry run first:
 
 ```bash
 kafka-consumer-groups.sh --bootstrap-server localhost:9092 \
@@ -241,7 +241,7 @@ kafka-consumer-groups.sh --bootstrap-server localhost:9092 \
   --reset-offsets --to-earliest --dry-run
 ```
 
-Chỉ khi kết quả xem trước đúng topic, partition và group mới thực thi:
+Only execute once the dry-run output shows the right topic, partitions, and group:
 
 ```bash
 kafka-consumer-groups.sh --bootstrap-server localhost:9092 \
@@ -249,13 +249,13 @@ kafka-consumer-groups.sh --bootstrap-server localhost:9092 \
   --reset-offsets --to-earliest --execute
 ```
 
-Khởi động lại consumer `analytics-service` để đọc lại. Việc reset offset làm thay đổi tiến độ của riêng group này; nó có thể khiến nghiệp vụ được thực hiện lại. Chỉ thực hiện trong môi trường lab hoặc khi đã có kế hoạch xử lý trùng lặp. Không reset group đang hoạt động và không chạy lệnh reset trên group sản xuất khi chưa đánh giá side effect.
+Restart the `analytics-service` consumer to re-read. Resetting offsets modifies the progress of this group alone; it can cause business logic to execute again. Only perform this in a lab environment or when you have a plan to handle duplicates. Do not reset an active group and do not run a reset command on a production group without evaluating side effects.
 
-## 8. Triển khai nhiều group bằng Spring Kafka
+## 8. Implementing Multiple Groups with Spring Kafka
 
-Trong ứng dụng Spring Boot, có thể tạo các `@KafkaListener` cùng subscribe `order-events` nhưng dùng `groupId` khác nhau. Mỗi listener container tham gia một consumer group độc lập.
+In a Spring Boot application, you can define multiple `@KafkaListener` methods subscribed to `order-events` using different `groupId` values. Each listener container participates in an independent consumer group.
 
-Ví dụ cấu hình tối thiểu cho payload dạng chuỗi:
+Minimal configuration example for string payloads:
 
 ```yaml
 spring:
@@ -267,7 +267,7 @@ spring:
       value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
 ```
 
-Không đặt một group ID duy nhất ở cấu hình chung nếu các listener trong ứng dụng cần thuộc những group khác nhau; hãy chỉ định `groupId` tại từng listener như ví dụ dưới đây. Nếu ứng dụng chỉ có một subscriber logic, có thể đặt `spring.kafka.consumer.group-id` làm giá trị mặc định.
+Do not set a single global group ID in the shared configuration if listeners in the application need to belong to different groups; specify `groupId` on each listener as shown below. If the application has only one logical subscriber, you can set `spring.kafka.consumer.group-id` as the default.
 
 ```java
 import org.apache.kafka.clients.consumer.ConsumerRecord;
@@ -286,7 +286,7 @@ public class OrderEventSubscribers {
         System.out.printf(
             "billing partition=%d offset=%d key=%s value=%s%n",
             record.partition(), record.offset(), record.key(), record.value());
-        // Gọi nghiệp vụ thanh toán và lưu kết quả idempotent.
+        // Invoke billing logic and persist result idempotently.
     }
 
     @KafkaListener(
@@ -297,7 +297,7 @@ public class OrderEventSubscribers {
         System.out.printf(
             "analytics partition=%d offset=%d key=%s%n",
             record.partition(), record.offset(), record.key());
-        // Cập nhật số liệu phân tích.
+        // Update analytics metrics.
     }
 
     @KafkaListener(
@@ -308,18 +308,18 @@ public class OrderEventSubscribers {
         System.out.printf(
             "notification partition=%d offset=%d key=%s%n",
             record.partition(), record.offset(), record.key());
-        // Gửi thông báo hoặc tạo notification job.
+        // Send notification or create a notification job.
     }
 }
 ```
 
-`concurrency = "2"` yêu cầu listener thanh toán tạo hai consumer trong cùng group `billing-service`. Hai listener còn lại mỗi listener tạo một consumer theo cấu hình mặc định. Trong triển khai thực tế, mỗi nghiệp vụ thường được đặt ở service hoặc module riêng để triển khai, cấp quyền và mở rộng độc lập; ví dụ gộp trong một class chỉ nhằm minh họa cách khai báo group ID.
+`concurrency = "2"` instructs the billing listener to create two consumers within the `billing-service` group. The remaining two listeners each create one consumer by default. In real-world deployments, each business domain is usually placed in its own service or module for independent deployment, permissions, and scaling; combining them in one class here is solely to demonstrate `groupId` declarations.
 
-Nếu chạy nhiều replica của ứng dụng thanh toán, tất cả replica cần dùng cùng `billing-service`. Khi đó Kafka phân phối partition của group giữa các replica và các consumer concurrency. Không gắn hậu tố pod ID hoặc UUID vào group ID của từng replica trừ khi mục tiêu là tạo một subscriber độc lập cho từng instance.
+If running multiple replicas of the billing application, all replicas must use the same `billing-service` group ID. Kafka will then distribute the group's partitions across the replicas and concurrent consumers. Do not append a pod ID or UUID suffix to the group ID per replica unless your goal is to create an independent subscriber for each instance.
 
-### 8.1. Gửi sự kiện bằng KafkaTemplate
+### 8.1. Publishing Events with KafkaTemplate
 
-Producer chỉ cần gửi một lần vào topic. Kafka phân phối cùng bản ghi cho mỗi consumer group đang subscribe topic đó:
+The producer only needs to send once to the topic. Kafka delivers the same record to each consumer group subscribed to that topic:
 
 ```java
 import org.springframework.kafka.core.KafkaTemplate;
@@ -339,86 +339,86 @@ public class OrderEventPublisher {
 }
 ```
 
-Key là `orderId`, giúp các sự kiện của cùng đơn hàng được gửi về cùng partition theo partitioner mặc định. Producer không cần gửi ba bản sao cho ba group. Nếu cần kiểm tra lỗi gửi, hãy quan sát kết quả future/callback của `send()` theo API Spring Kafka đang dùng và ghi nhận lỗi publish phù hợp.
+Using `orderId` as the key routes events for the same order to the same partition under the default partitioner. The producer does not need to send three copies for the three groups. If you need to check for send errors, inspect the future/callback returned by `send()` according to the Spring Kafka API version you are using and log publish failures appropriately.
 
-### 8.2. Commit offset và xử lý idempotent
+### 8.2. Offset Commits and Idempotent Processing
 
-Các listener trên là ví dụ minh họa nhận bản ghi. Trong ứng dụng thật, phải xác định rõ khi nào một nghiệp vụ được xem là xử lý thành công và cấu hình acknowledgment/commit phù hợp. Nếu consumer hoàn tất side effect nhưng chết trước khi offset được commit, Kafka có thể giao lại bản ghi. Vì vậy, mỗi subscriber cần thiết kế idempotency riêng.
+The listeners above are illustrative examples for receiving records. In production applications, you must clearly define when a business operation is considered successfully processed and configure acknowledgment/commit accordingly. If a consumer completes a side effect but crashes before the offset is committed, Kafka may redeliver the record. Therefore, each subscriber must design its own idempotency mechanism.
 
-Ví dụ, `billing-service` lưu `eventId` đã áp dụng vào bảng inbox hoặc bảng ledger có ràng buộc duy nhất. Khi nhận lại `evt-001`, dịch vụ kiểm tra event đã được áp dụng hay chưa trước khi tạo bút toán mới. `analytics-service` có thể dùng upsert hoặc cập nhật aggregate theo event ID; `notification-service` có thể lưu notification job với unique key. Mỗi group có side effect khác nhau nên cần cơ chế chống trùng lặp phù hợp với nghiệp vụ của group đó.
+For example, `billing-service` stores the applied `eventId` in an inbox table or ledger table with a unique constraint. When `evt-001` arrives again, the service checks whether the event has already been applied before creating a new entry. `analytics-service` can use an upsert or update aggregates keyed by event ID; `notification-service` can store a notification job with a unique key. Each group has different side effects and therefore needs deduplication tailored to its domain.
 
-Nhiều consumer group không tự tạo ra exactly-once cho side effect ở database, email hoặc hệ thống bên ngoài. Kafka offset và transaction của hệ thống đích cần được phối hợp theo thiết kế cụ thể; không nên suy ra rằng mỗi group chỉ có thể xử lý một lần.
+Multiple consumer groups do not automatically provide exactly-once guarantees for side effects in databases, email, or external systems. Kafka offsets and target system transactions must be coordinated according to the specific design; never assume each group will process a record only once.
 
-## 9. Ordering, partition và năng lực xử lý
+## 9. Ordering, Partitions, and Throughput
 
-Thứ tự bản ghi được bảo đảm trong một partition. Với key `orderId`, producer thường đưa các sự kiện của cùng đơn hàng vào cùng partition, nhờ đó từng group có thể quan sát thứ tự của các sự kiện đó trong partition. Các group có thể xử lý cùng partition ở những consumer khác nhau, nhưng mỗi group vẫn theo thứ tự log của partition khi xử lý tuần tự.
+Record ordering is guaranteed within a single partition. With `orderId` as the key, the producer typically places events for the same order in the same partition, allowing each group to observe those events in order within that partition. Different groups can process the same partition on different consumers, and each group follows the partition's log order when processing sequentially.
 
-Nếu listener gửi công việc sang thread pool và xử lý bất đồng bộ, thứ tự hoàn tất side effect có thể khác thứ tự nhận bản ghi. Khi nghiệp vụ yêu cầu ordering nghiêm ngặt theo đơn hàng, cần tuần tự hóa xử lý theo key hoặc dùng cơ chế phân luồng bảo toàn thứ tự. Không nên giả định Kafka tự bảo toàn thứ tự cho các tác vụ đã được ứng dụng tách sang nhiều thread.
+If a listener hands work off to a thread pool for asynchronous processing, the completion order of side effects may differ from the record arrival order. When business logic requires strict per-order ordering, serialize processing by key or use an order-preserving dispatching mechanism. Never assume Kafka preserves ordering for tasks that the application splits across multiple threads.
 
-Số partition giới hạn mức song song tối đa hữu ích của một consumer group cho topic đó. Ví dụ topic có ba partition thì group có thể dùng tối đa ba consumer cùng lúc để đọc các partition này. Mỗi group được phân phối độc lập, vì thế ba group có thể cùng có tối đa ba consumer đang hoạt động mà không chia sẻ offset với nhau. Tăng partition có ảnh hưởng đến phân phối key và cần cân nhắc khi yêu cầu ordering.
+The number of partitions caps the maximum useful parallelism of a single consumer group for that topic. For example, a topic with three partitions allows a group to use at most three active consumers concurrently to read those partitions. Each group is assigned independently, so three groups can each have up to three active consumers without sharing offsets with one another. Increasing partitions affects key distribution and requires careful consideration when ordering is required.
 
-## 10. Ma trận kiểm thử và kết quả mong đợi
+## 10. Test Matrix and Expected Results
 
-| Thử nghiệm | Thao tác | Kết quả cần quan sát |
+| Test | Action | Expected observation |
 |---|---|---|
-| Fan-out cơ bản | Gửi một sự kiện khi cả ba group đang chạy. | Mỗi group đều đọc được sự kiện. |
-| Load balancing | Thêm consumer thứ hai vào `billing-service`. | Các partition được chia giữa thành viên của group thanh toán; group khác vẫn đọc đầy đủ. |
-| Group độc lập | Dừng `analytics-service`, tiếp tục publish. | Lag phân tích tăng; hai group còn lại vẫn tiến triển. |
-| Resume | Khởi động lại `analytics-service` với group ID cũ. | Tiếp tục từ committed offset nếu offset và dữ liệu còn hợp lệ. |
-| Subscriber mới | Khởi chạy `audit-replay-lab` với `--from-beginning`. | Group mới đọc lịch sử còn trong log; offset các group cũ không đổi. |
-| Replay có chủ đích | Dừng group phân tích và reset offset về earliest. | Chỉ group phân tích đọc lại dữ liệu. |
-| Scale vượt partition | Tăng số consumer trong một group lên lớn hơn ba. | Một số consumer không được gán partition và không xử lý bản ghi. |
-| Idempotency | Làm cho một sự kiện được giao lại sau khi side effect hoàn tất nhưng trước commit. | Subscriber không tạo side effect nghiệp vụ trùng lặp. |
+| Basic fan-out | Send an event while all three groups are running. | Every group reads the event. |
+| Load balancing | Add a second consumer to `billing-service`. | Partitions are divided among billing group members; other groups still read everything. |
+| Group independence | Stop `analytics-service`, continue publishing. | Analytics lag grows; the other two groups continue progressing. |
+| Resume | Restart `analytics-service` with the old group ID. | Resumes from committed offset if the offset and data are still valid. |
+| New subscriber | Start `audit-replay-lab` with `--from-beginning`. | The new group reads retained history; existing groups' offsets do not change. |
+| Intentional replay | Stop analytics group and reset offsets to earliest. | Only the analytics group re-reads the data. |
+| Scaling past partitions | Increase consumers in one group above three. | Some consumers are not assigned any partition and process no records. |
+| Idempotency | Cause an event to be redelivered after side effect completion but before commit. | The subscriber does not produce duplicate business side effects. |
 
-Trong mỗi thử nghiệm, ghi lại group ID, topic, partition, offset, consumer ID và lag. So sánh kết quả giữa các group thay vì chỉ xem một terminal consumer.
+In each test, record the group ID, topic, partition, offset, consumer ID, and lag. Compare results across groups rather than watching only a single consumer terminal.
 
-## 11. Lỗi thường gặp
+## 11. Common Pitfalls
 
-| Triệu chứng hoặc cấu hình sai | Nguyên nhân | Hướng xử lý |
+| Symptom or misconfiguration | Cause | Resolution |
 |---|---|---|
-| Chỉ một ứng dụng nhận được sự kiện. | Các ứng dụng vô tình dùng cùng group ID nên đang chia partition với nhau. | Dùng group ID khác nhau cho các subscriber nghiệp vụ độc lập. |
-| Mỗi replica đều xử lý toàn bộ sự kiện. | Mỗi replica dùng group ID riêng hoặc group ID sinh ngẫu nhiên. | Dùng một group ID ổn định cho mọi replica của cùng dịch vụ. |
-| Consumer mới không đọc lịch sử. | Group đã có committed offset hoặc `auto.offset.reset` là `latest`. | Kiểm tra committed offset; dùng group mới hoặc reset offset có kiểm soát nếu cần replay. |
-| Group chậm mất dữ liệu cũ. | Bản ghi đã hết retention trước khi group bắt kịp. | Theo dõi lag, điều chỉnh năng lực xử lý và retention theo yêu cầu lưu giữ. |
-| Thêm consumer nhưng throughput không tăng. | Số consumer đã bằng hoặc lớn hơn số partition; hoặc nút thắt nằm ở nghiệp vụ/downstream. | Đánh giá partition count và thời gian xử lý trước khi scale tiếp. |
-| Một group xử lý cùng sự kiện nhiều lần. | Retry, crash trước commit hoặc commit policy tạo at-least-once delivery. | Thiết kế idempotency và kiểm tra vị trí commit. |
-| Group ID không xuất hiện khi liệt kê. | Group chưa commit offset, chưa hoạt động hoặc broker chưa có metadata group cần hiển thị. | Khởi chạy consumer, kiểm tra subscription và quan sát lại sau khi group có hoạt động. |
-| Consumer không tham gia đúng group. | Sai bootstrap server, cấu hình group ID hoặc lỗi xác thực/ACL. | Kiểm tra cluster, cấu hình client, quyền đọc topic và quyền sử dụng group. |
+| Only one application receives events. | Applications accidentally share the same group ID and are splitting partitions. | Use distinct group IDs for independent business subscribers. |
+| Every replica processes all events. | Each replica uses its own or a randomly generated group ID. | Use one stable group ID across all replicas of the same service. |
+| A new consumer does not read history. | The group already has committed offsets or `auto.offset.reset` is `latest`. | Check committed offsets; use a new group or perform a controlled offset reset if replay is needed. |
+| A slow group loses old data. | Records expired under retention before the group caught up. | Monitor lag, adjust processing capacity, and tune retention to match retention needs. |
+| Adding consumers does not increase throughput. | Consumer count already equals or exceeds partition count, or the bottleneck is in business logic/downstream systems. | Evaluate partition count and processing latency before scaling further. |
+| A group processes the same event multiple times. | Retries, crash before commit, or commit policy resulting in at-least-once delivery. | Design idempotency and review commit timing. |
+| Group ID does not appear in list output. | The group has not committed offsets yet, is inactive, or the broker lacks displayable group metadata. | Start the consumer, verify the subscription, and check again after group activity. |
+| Consumer fails to join the expected group. | Wrong bootstrap server, group ID config, or authentication/ACL errors. | Check cluster settings, client config, topic read permissions, and group permissions. |
 
-## 12. Bài tập mở rộng
+## 12. Extended Exercises
 
-1. Thêm group `fraud-detection` để phát hiện giao dịch bất thường. Xác nhận group này đọc được toàn bộ sự kiện mà không làm thay đổi offset của ba group hiện tại.
-2. Tăng topic lên sáu partition trong một môi trường lab riêng. Chạy ba consumer trong `billing-service`, sau đó quan sát assignment và lag.
-3. Dừng `notification-service` trong một khoảng thời gian, tiếp tục publish rồi khởi động lại. Đánh giá liệu retention hiện tại có đủ để group bắt kịp hay không.
-4. Cố ý làm cho `billing-service` xử lý một `eventId` hai lần. Bổ sung inbox table hoặc unique constraint để side effect chỉ được áp dụng một lần.
-5. Đổi group ID của một subscriber trong môi trường lab và quan sát hành vi của group mới với `auto.offset.reset=earliest` và `latest`.
-6. Thử key khác nhau và key giống nhau, ghi lại partition để giải thích tác động của key tới ordering và phân phối tải.
+1. Add a `fraud-detection` group to detect anomalous transactions. Verify that this group reads all events without changing the offsets of the three existing groups.
+2. Increase the topic to six partitions in a separate lab environment. Run three consumers in `billing-service`, then observe assignment and lag.
+3. Stop `notification-service` for a period of time, continue publishing, and then restart it. Evaluate whether the current retention is sufficient for the group to catch up.
+4. Intentionally make `billing-service` process an `eventId` twice. Add an inbox table or unique constraint so the side effect is applied only once.
+5. Change the group ID of a subscriber in a lab environment and observe the new group's behavior with `auto.offset.reset=earliest` versus `latest`.
+6. Test different keys and identical keys, recording partitions to explain how keys impact ordering and load distribution.
 
-## 13. Checklist hoàn thành
+## 13. Completion Checklist
 
-- [ ] Topic `order-events` có ba partition và được mô tả đúng.
-- [ ] Ba consumer group có group ID riêng và cùng subscribe topic.
-- [ ] Một sự kiện producer gửi được cả ba group đọc.
-- [ ] Hai consumer trong `billing-service` chia nhau partition.
-- [ ] Đã xác nhận một group dừng không làm offset của group khác thay đổi.
-- [ ] Đã quan sát committed offset và lag riêng của từng group.
-- [ ] Đã thử tạo group mới để đọc lịch sử và hiểu giới hạn retention.
-- [ ] Đã biết điều kiện dừng group trước khi reset offset.
-- [ ] Spring Kafka listener chỉ định group ID đúng theo subscriber.
-- [ ] Side effect của mỗi subscriber có cơ chế idempotency phù hợp.
-- [ ] Đã xác định yêu cầu ordering theo key và giới hạn song song theo partition.
+- [ ] Topic `order-events` has three partitions and is properly described.
+- [ ] Three consumer groups have distinct group IDs and subscribe to the same topic.
+- [ ] An event sent by the producer is read by all three groups.
+- [ ] Two consumers in `billing-service` divide the partitions between them.
+- [ ] Confirmed that stopping one group does not alter other groups' offsets.
+- [ ] Observed independent committed offsets and lag for each group.
+- [ ] Tested creating a new group to read history and understand retention limits.
+- [ ] Understood the requirement to stop a group before resetting its offsets.
+- [ ] Spring Kafka listeners specify the appropriate group ID per subscriber.
+- [ ] Side effects of each subscriber have an appropriate idempotency mechanism.
+- [ ] Identified keyed ordering requirements and partition-level parallelism limits.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. Vì sao ba consumer group khác nhau đều có thể đọc cùng một bản ghi trong `order-events`?
-2. Nếu hai instance của `billing-service` dùng hai group ID khác nhau, điều gì xảy ra?
-3. Offset của `analytics-service` có thay đổi khi `billing-service` commit không? Giải thích.
-4. Topic có ba partition thì điều gì xảy ra nếu một group có năm consumer?
-5. Một group dừng trong hai giờ có chắc chắn đọc lại được mọi bản ghi khi khởi động lại không? Yếu tố nào quyết định?
-6. Vì sao `--from-beginning` không đồng nghĩa với việc reset offset của group đã có committed offset?
-7. Cần làm gì để tránh side effect trùng lặp khi consumer nhận lại một sự kiện?
-8. Khi nào nên tạo group ID mới và khi nào nên giữ group ID hiện tại?
+1. Why can three different consumer groups read the same record in `order-events`?
+2. If two instances of `billing-service` use two different group IDs, what happens?
+3. Does the offset of `analytics-service` change when `billing-service` commits? Explain.
+4. If a topic has three partitions, what happens when a group has five consumers?
+5. Is a group stopped for two hours guaranteed to re-read all records upon restart? What factor determines this?
+6. Why is `--from-beginning` not equivalent to resetting offsets for a group that already has committed offsets?
+7. What needs to be done to prevent duplicate side effects when a consumer receives an event again?
+8. When should you create a new group ID versus keeping the existing group ID?
 
-## Kết luận
+## Conclusion
 
-Nhiều consumer group cho phép nhiều nghiệp vụ độc lập cùng khai thác một nguồn sự kiện Kafka. Mỗi group có offset và lag riêng, còn các consumer trong cùng group chia nhau partition để mở rộng xử lý. Thiết kế đúng group ID, key, commit policy, retention và idempotency giúp hệ thống vừa fan-out sự kiện cho nhiều subscriber, vừa scale từng subscriber theo nhu cầu riêng.
+Multiple consumer groups allow independent business domains to consume the same Kafka event source. Each group tracks its own offsets and lag, while consumers within the same group divide partitions to scale processing. Proper design of group IDs, keys, commit policies, retention, and idempotency enables a system to both fan out events to multiple subscribers and scale each subscriber independently according to its needs.

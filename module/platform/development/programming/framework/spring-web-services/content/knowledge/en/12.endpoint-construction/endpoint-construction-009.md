@@ -1,12 +1,12 @@
-# @XPathParam và khai báo namespace cho biểu thức XPath
+# `@XPathParam` and Declaring Namespaces for XPath Expressions
 
-## 1. Vì sao Spring-WS hỗ trợ lấy dữ liệu trực tiếp bằng XPath?
+## 1. Why Does Spring-WS Support Extracting Data Directly via XPath?
 
-Trong dịch vụ SOAP theo hướng **contract-first**, XSD/WSDL mô tả rõ cấu trúc thông điệp XML, còn Spring Web Services (Spring-WS) định tuyến request đến endpoint dựa trên QName của phần tử gốc trong SOAP Body. Khi xử lý một request đơn giản, đôi khi endpoint chỉ cần lấy một vài thông tin nhỏ, chẳng hạn `orderId`, `correlationId` hoặc một node XML, mà không cần ánh xạ toàn bộ payload thành các Java object bằng JAXB.
+In **contract-first** SOAP services, the XSD/WSDL defines the XML message structure clearly, and Spring Web Services (Spring-WS) routes requests to endpoints using the QName of the root element in the SOAP Body. When handling a simple request, an endpoint sometimes needs only a few small pieces of data—such as `orderId`, `correlationId`, or an XML node—without mapping the entire payload into Java objects via JAXB.
 
-Spring-WS cung cấp annotation **`@XPathParam`** để gán kết quả biểu thức XPath vào tham số phương thức endpoint. Các prefix xuất hiện trong XPath được khai báo bằng **`@Namespace`** hoặc **`@Namespaces`**.
+Spring-WS provides **`@XPathParam`** to bind an XPath expression's result directly to an endpoint method parameter. Prefixes referenced inside XPath are declared with **`@Namespace`** or **`@Namespaces`**.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ~~~java
 @PayloadRoot(
@@ -17,30 +17,30 @@ Ví dụ ý tưởng:
 public void handle(
         @XPathParam("string(/ord:GetOrderRequest/ord:orderId)")
         String orderId) {
-    // orderId lấy từ XML payload của SOAP request.
+    // orderId extracted from the SOAP request's XML payload.
 }
 ~~~
 
-**Điều quan trọng:** XPath không chỉ dựa vào tên `orderId` hiển thị trên XML. Với XML sử dụng namespace, XPath cần định danh đúng **namespace URI và local name**. Nếu quên khai báo prefix hoặc nhầm URI, XPath có thể không chọn được node nào dù SOAP request vẫn hợp lệ theo XSD.
+**Crucial point:** XPath does not match merely by the visible name `orderId` in XML. For namespaced XML, XPath must identify the exact **namespace URI and local name**. If you forget to declare a prefix or specify the wrong URI, XPath may select zero nodes even though the SOAP request is completely valid per XSD.
 
-Bài thuộc chương **Xây dựng endpoint** của module **SPRING_WEB_SERVICES**. Sau bài học, bạn sẽ hiểu cách `@XPathParam` hoạt động, cách khai báo namespace ở nhiều phạm vi, cách xử lý kết quả XPath an toàn, cách kết hợp schema validation, JAXB/OXM và cách kiểm thử tương thích SOAP.
+This lesson belongs to the **Endpoint Construction** chapter of the **SPRING_WEB_SERVICES** module. After completing it, you will understand how `@XPathParam` works, how to declare namespaces across scopes, how to process XPath results safely, how to combine schema validation and JAXB/OXM, and how to test SOAP interoperability.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-- Phân biệt vai trò `@PayloadRoot`, `@XPathParam` và `@Namespace`.
-- Viết XPath đúng cho XML có default namespace, nhiều prefix và attribute.
-- Dùng `@Namespace` hoặc `@Namespaces` ở method, class và package.
-- Nhận dữ liệu vào `String`, `boolean`, `double`, `Node` hoặc `NodeList`; hiểu giới hạn của conversion.
-- Tránh nhầm XML payload với toàn bộ SOAP Envelope trong biểu thức XPath.
-- Phát hiện các tình huống không tìm thấy node, node rỗng, XPath chọn nhiều node, giá trị sai XSD và đổi namespace.
-- Kiểm thử endpoint với `MockWebServiceClient` và XML fixtures độc lập với Java binding.
-- Biết khi nào nên dùng XPath và khi nào nên dùng JAXB để giữ hợp đồng dễ bảo trì.
+- Distinguish the roles of `@PayloadRoot`, `@XPathParam`, and `@Namespace`.
+- Write accurate XPath expressions for XML with default namespaces, multiple prefixes, and attributes.
+- Apply `@Namespace` or `@Namespaces` at the method, class, and package levels.
+- Bind results to `String`, `boolean`, `double`, `Node`, or `NodeList`, understanding conversion limits.
+- Avoid confusing the XML payload with the entire SOAP Envelope inside XPath expressions.
+- Spot missing nodes, empty nodes, multi-node selections, XSD violations, and namespace changes.
+- Test endpoints using `MockWebServiceClient` and XML fixtures independent of Java bindings.
+- Know when to use XPath vs. JAXB to keep contracts maintainable.
 
-## 2. Nền tảng: QName, namespace và SOAP payload
+## 2. Foundations: QName, Namespaces, and SOAP Payloads
 
-### 2.1. SOAP Envelope bao bọc payload nghiệp vụ
+### 2.1. The SOAP Envelope Wraps the Business Payload
 
-Xét SOAP 1.1 request:
+Consider a SOAP 1.1 request:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -59,50 +59,50 @@ Xét SOAP 1.1 request:
 </soap:Envelope>
 ~~~
 
-Có hai namespace với hai nhiệm vụ riêng:
+There are two namespaces with distinct roles:
 
-| Namespace | Ý nghĩa |
+| Namespace | Purpose |
 |---|---|
-| `http://schemas.xmlsoap.org/soap/envelope/` | Cấu trúc `Envelope`, `Header`, `Body` của SOAP 1.1 |
-| `urn:example:orders:v1` | Các element nghiệp vụ `GetOrderRequest`, `orderId`, `includeHistory` |
+| `http://schemas.xmlsoap.org/soap/envelope/` | SOAP 1.1 `Envelope`, `Header`, and `Body` structure |
+| `urn:example:orders:v1` | Business elements `GetOrderRequest`, `orderId`, `includeHistory` |
 
-Root payload trong SOAP Body có QName:
+The root payload in the SOAP Body has QName:
 
 ~~~text
 {urn:example:orders:v1}GetOrderRequest
 ~~~
 
-Trong Spring-WS, `@PayloadRoot(namespace=..., localPart=...)` được dùng để chọn method có trách nhiệm xử lý QName này.
+In Spring-WS, `@PayloadRoot(namespace=..., localPart=...)` selects the method responsible for handling this QName.
 
-### 2.2. @XPathParam được đánh giá trên request payload
+### 2.2. `@XPathParam` Is Evaluated Against the Request Payload
 
-Với `@XPathParam`, điểm bắt đầu XPath ở ví dụ endpoint thông thường là tài liệu/cây **payload** được Spring-WS cung cấp, không phải cả `soap:Envelope` như trong HTTP message nguyên bản.
+With `@XPathParam`, the starting point in typical endpoint evaluations is the **payload** document/tree supplied by Spring-WS—not the full `soap:Envelope` from the raw HTTP message.
 
-Vì vậy, XPath đúng để lấy order ID là:
+Therefore, the right XPath for the order ID is:
 
 ~~~xpath
 /ord:GetOrderRequest/ord:orderId
 ~~~
 
-hoặc nếu muốn kết quả chuỗi:
+or, if you want a string result:
 
 ~~~xpath
 string(/ord:GetOrderRequest/ord:orderId)
 ~~~
 
-Đừng viết biểu thức dựa trên toàn bộ Envelope như:
+Do not write expressions anchored at the full Envelope such as:
 
 ~~~xpath
 /soap:Envelope/soap:Body/ord:GetOrderRequest/ord:orderId
 ~~~
 
-rồi mong `@XPathParam` luôn tìm thấy dữ liệu. XPath này chỉ phù hợp nếu đầu vào mà XPath đánh giá thật sự là cây XML có `soap:Envelope` ở root. Với argument resolver của Spring-WS, hãy xây biểu thức theo **payload root**.
+expecting `@XPathParam` to always find data. That expression works only if the XML tree fed into XPath actually has `soap:Envelope` as its root. For Spring-WS's argument resolver, anchor expressions at the **payload root**.
 
-**Không nhầm:** `@XPathParam` đọc XML thuộc phần payload. Nếu cần lấy dữ liệu trong SOAP Header như security token, correlation ID ở header hoặc actor/role, sử dụng API SOAP Header, `MessageContext` hay interceptor thích hợp; không giả định XPath đang đọc được mọi node của Envelope.
+**Do not confuse:** `@XPathParam` reads the payload XML. When you need data from SOAP Headers—such as security tokens, header correlation IDs, or `actor`/`role`—use SOAP Header APIs, `MessageContext`, or appropriate interceptors; never assume XPath can inspect the entire Envelope.
 
-### 2.3. Prefix khác nhau nhưng QName có thể giống nhau
+### 2.3. Different Prefixes Can Share the Same QName
 
-Hai XML sau biểu diễn cùng phần tử nghiệp vụ:
+These two XML payloads represent the exact same business element:
 
 ~~~xml
 <ord:GetOrderRequest xmlns:ord="urn:example:orders:v1">
@@ -116,13 +116,13 @@ Hai XML sau biểu diễn cùng phần tử nghiệp vụ:
 </x:GetOrderRequest>
 ~~~
 
-Trong XPath Java, ta có thể dùng prefix `ord` cho cả hai nếu `ord` được ánh xạ đến URI `urn:example:orders:v1`. Prefix trong biểu thức XPath **không cần trùng** với prefix trong XML request. Điều cần trùng là **namespace URI**.
+In Java XPath, we can use prefix `ord` for both as long as `ord` is mapped to URI `urn:example:orders:v1`. The prefix in the XPath expression **does not need to match** the prefix in the incoming XML request. What must match is the **namespace URI**.
 
-Ngược lại, nếu đổi namespace thành `urn:example:orders:v2`, QName đã khác và biểu thức XPath cho v1 sẽ không còn chọn các element đó một cách chính xác.
+Conversely, changing the namespace to `urn:example:orders:v2` produces a different QName, and v1 XPath expressions will no longer select those elements accurately.
 
-## 3. Viết XSD nhỏ để có hợp đồng kiểm thử rõ ràng
+## 3. Writing a Small XSD for Clear Testing Contracts
 
-XSD minh họa cho `GetOrderRequest`:
+Sample XSD for `GetOrderRequest`:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -158,48 +158,48 @@ XSD minh họa cho `GetOrderRequest`:
 </xs:schema>
 ~~~
 
-Những thông tin ảnh hưởng trực tiếp đến XPath:
+Details directly affecting XPath:
 
-1. `elementFormDefault="qualified"`: các local elements `orderId` và `includeHistory` thuộc namespace `urn:example:orders:v1`.
-2. `attributeFormDefault="unqualified"`: attribute `correlationId` không có namespace trừ khi khai báo form riêng.
-3. `includeHistory` có thể vắng mặt, do `minOccurs="0"`.
-4. `orderId` bắt buộc có element, nhưng `xs:string` chưa cấm chuỗi rỗng. Muốn cấm rỗng thì cần facet như `xs:minLength` hoặc business validation.
-5. Root request và root response là **global elements**; endpoint phải dùng đúng QName.
+1. `elementFormDefault="qualified"`: local elements `orderId` and `includeHistory` belong to namespace `urn:example:orders:v1`.
+2. `attributeFormDefault="unqualified"`: attribute `correlationId` has no namespace unless explicitly declared qualified.
+3. `includeHistory` may be absent due to `minOccurs="0"`.
+4. `orderId` element presence is required, though `xs:string` still allows empty strings. To forbid empty values, add facets like `xs:minLength` or business validation.
+5. Both request and response roots are **global elements**; endpoints must match exact QNames.
 
-### 3.1. XPath tương ứng từng trường
+### 3.1. XPath Expressions for Each Field
 
-| Muốn lấy | XPath | Kết quả mong đợi |
+| Goal | XPath | Expected Result |
 |---|---|---|
-| Mã đơn | `string(/ord:GetOrderRequest/ord:orderId)` | `ORD-2048` |
-| Attribute correlation | `string(/ord:GetOrderRequest/@correlationId)` | `REQ-1001` |
-| Có phần tử `includeHistory` hay không | `boolean(/ord:GetOrderRequest/ord:includeHistory)` | `true` nếu node tồn tại |
-| Giá trị `includeHistory` có bằng `true` hay không | `boolean(/ord:GetOrderRequest/ord:includeHistory = 'true')` | `true` nếu chuỗi giá trị đúng `true` |
-| Lấy element `orderId` | `/ord:GetOrderRequest/ord:orderId` | Node/NodeList theo kiểu tham số |
-| Lấy text node của `orderId` | `/ord:GetOrderRequest/ord:orderId/text()` | Text node |
+| Order ID | `string(/ord:GetOrderRequest/ord:orderId)` | `ORD-2048` |
+| Correlation attribute | `string(/ord:GetOrderRequest/@correlationId)` | `REQ-1001` |
+| Whether `includeHistory` element exists | `boolean(/ord:GetOrderRequest/ord:includeHistory)` | `true` if the node exists |
+| Whether `includeHistory` value equals `true` | `boolean(/ord:GetOrderRequest/ord:includeHistory = 'true')` | `true` if string value is literally `true` |
+| Fetch `orderId` element | `/ord:GetOrderRequest/ord:orderId` | `Node`/`NodeList` per parameter type |
+| Fetch `orderId` text node | `/ord:GetOrderRequest/ord:orderId/text()` | Text node |
 
-**Chú ý:** XPath 1.0 có quy tắc riêng về kiểu kết quả và ép kiểu. Biểu thức `boolean(node-set)` cho biết **node có tồn tại**, không phải đang mang giá trị true/false. Với XML:
+**Note:** XPath 1.0 has its own rules for result types and casting. `boolean(node-set)` checks **whether a node exists**, not whether its text is true/false. Given:
 
 ~~~xml
 <ord:includeHistory xmlns:ord="urn:example:orders:v1">false</ord:includeHistory>
 ~~~
 
-biểu thức:
+the expression:
 
 ~~~xpath
 boolean(/ord:GetOrderRequest/ord:includeHistory)
 ~~~
 
-vẫn trả **true**, vì element có tồn tại. Muốn kiểm tra giá trị, cần biểu thức so sánh hoặc nhận string rồi parse/validate ở tầng phù hợp.
+still returns **`true`**, because the element exists. To test its value, use a comparison expression or read the string and parse/validate at the appropriate layer.
 
-## 4. @Namespace: khai báo prefix cho XPath
+## 4. `@Namespace`: Declaring Prefixes for XPath
 
-Spring-WS cung cấp annotation:
+Spring-WS provides the annotation:
 
 ~~~java
 import org.springframework.ws.server.endpoint.annotation.Namespace;
 ~~~
 
-Một ví dụ khai báo ở method:
+Example placed on a method:
 
 ~~~java
 @PayloadRoot(
@@ -217,25 +217,25 @@ public void handle(
 }
 ~~~
 
-Ở đây:
+Here:
 
-- `@PayloadRoot` quyết định **request nào được dispatch** vào method.
-- `@Namespace` định nghĩa prefix `ord` sẽ được XPath resolver hiểu là URI nào.
-- `@XPathParam` định nghĩa **trường dữ liệu nào** cần lấy từ payload.
+- `@PayloadRoot` determines **which request is dispatched** to the method.
+- `@Namespace` defines which URI the XPath resolver binds to prefix `ord`.
+- `@XPathParam` defines **which data** to extract from the payload.
 
-Nếu chỉ có `@PayloadRoot(namespace=...)` mà thiếu `@Namespace`, đừng mặc định resolver tự biết prefix `ord` trong XPath. Hai annotation phục vụ hai mục đích khác nhau.
+Having `@PayloadRoot(namespace=...)` without `@Namespace` does not automatically teach the resolver what `ord` means inside XPath. The two annotations serve separate purposes.
 
-### 4.1. Khai báo ở method, class hoặc package
+### 4.1. Declaring at Method, Class, or Package Scope
 
-`@Namespace` có thể đặt ở ba phạm vi:
+`@Namespace` can be placed at three scopes:
 
-| Phạm vi | Cách dùng | Phù hợp khi |
+| Scope | Placement | Best When |
 |---|---|---|
-| Method | Ngay trên method `@PayloadRoot` | Một operation có namespace hoặc prefix riêng |
-| Class | Ngay trên class `@Endpoint` | Nhiều operation cùng dùng một bộ namespace |
-| Package | Trong `package-info.java` | Nhiều endpoint thuộc cùng contract namespace |
+| Method | Directly on `@PayloadRoot` method | One operation has its own namespace or prefix |
+| Class | Directly on `@Endpoint` class | Multiple operations share one set of namespaces |
+| Package | Inside `package-info.java` | Multiple endpoints share the same contract namespace |
 
-Ví dụ ở class:
+Class-level example:
 
 ~~~java
 @Endpoint
@@ -264,7 +264,7 @@ public class OrderEndpoint {
 }
 ~~~
 
-Ví dụ ở package, tệp `package-info.java`:
+Package-level example in `package-info.java`:
 
 ~~~java
 @org.springframework.ws.server.endpoint.annotation.Namespace(
@@ -274,47 +274,47 @@ Ví dụ ở package, tệp `package-info.java`:
 package com.example.orders.soap;
 ~~~
 
-Khi dùng package annotation, cần đảm bảo file này được biên dịch đúng package chứa các endpoint. Nó khác với JAXB `package-info.java` dùng `@XmlSchema`; một package có thể cần nhiều annotation phục vụ mục đích khác nhau.
+When using a package annotation, ensure `package-info.java` compiles inside the exact package containing the endpoints. It differs from a JAXB `package-info.java` using `@XmlSchema`; a package may carry multiple annotations for different roles.
 
-### 4.2. Quy tắc ưu tiên phạm vi
+### 4.2. Scope Precedence Rules
 
-Trong Spring-WS, các annotation namespace được tìm từ package, class và method; **khai báo ở method có thể ghi đè mapping cùng prefix ở class, và class có thể ghi đè package**.
+In Spring-WS, namespace annotations are discovered across package, class, and method; **a method declaration can override the same prefix on the class, and a class declaration can override the package**.
 
-Ví dụ giả sử package khai báo:
+For instance, if the package declares:
 
 ~~~java
 @Namespace(prefix = "ord", uri = "urn:example:orders:v1")
 ~~~
 
-nhưng method được đánh dấu:
+while a method is annotated with:
 
 ~~~java
 @Namespace(prefix = "ord", uri = "urn:example:orders:v2")
 ~~~
 
-thì những XPath chạy trong method này dùng mapping hiệu lực tại method. Điều đó có thể dẫn tới lỗi khó thấy khi `@PayloadRoot` vẫn nhận QName v1. Khi quản lý v1/v2, nên đặt namespace annotation tường minh và nhất quán, tránh ghi đè prefix âm thầm.
+then XPath expressions in that method use the method's active mapping. This can cause subtle bugs if `@PayloadRoot` still matches v1 QNames. When maintaining v1/v2, keep namespace annotations explicit and consistent rather than silently shadowing prefixes.
 
-### 4.3. Tên prefix là lựa chọn của code, không phải API public
+### 4.3. Prefix Names Are a Code Choice, Not a Public API
 
-Bạn có thể chọn:
+You may write:
 
 ~~~java
 @Namespace(prefix = "o", uri = "urn:example:orders:v1")
 ~~~
 
-và dùng:
+and use:
 
 ~~~xpath
 /o:GetOrderRequest/o:orderId
 ~~~
 
-dù request XML sử dụng prefix `ord`. Tuy nhiên, nên chọn prefix rõ nghĩa và nhất quán trong code để dễ bảo trì. Điều không được tự ý thay là **URI namespace của contract**.
+even when incoming XML uses prefix `ord`. Still, choose clear, consistent prefixes in code for maintainability. What must never change arbitrarily is **the contract's namespace URI**.
 
-## 5. @Namespaces: nhiều namespace trong cùng biểu thức XPath
+## 5. `@Namespaces`: Multiple Namespaces in the Same XPath Expression
 
-Trong hợp đồng doanh nghiệp, request có thể sử dụng kiểu dùng chung từ một namespace khác.
+In enterprise contracts, requests may reuse shared types from another namespace.
 
-Ví dụ payload:
+Sample payload:
 
 ~~~xml
 <ord:GetOrderRequest
@@ -331,9 +331,9 @@ Ví dụ payload:
 </ord:GetOrderRequest>
 ~~~
 
-Đây là biến thể **mở rộng XSD** so với schema đơn giản ở phần 3: để hợp lệ, XSD phải khai báo `meta` và import kiểu `common` tương ứng. Payload này chỉ minh họa cách biểu thức XPath xử lý nhiều namespace, không được tự coi là hợp lệ với XSD ban đầu.
+This is an **extended XSD variant** beyond section 3's simple schema: to be valid, the XSD must declare `meta` and import the `common` types. This payload only illustrates multi-namespace XPath resolution and is not valid against the initial XSD.
 
-Spring-WS có `@Namespaces` để khai báo nhiều mapping:
+Spring-WS provides `@Namespaces` to declare multiple mappings:
 
 ~~~java
 import org.springframework.ws.server.endpoint.annotation.Namespace;
@@ -367,16 +367,16 @@ public class MultiNamespaceEndpoint {
                 "string(/ord:GetOrderRequest/ord:meta/com:tenantId)"
             ) String tenantId) {
 
-        // Dùng dữ liệu sau khi kiểm tra hợp đồng và quyền truy cập.
+        // Use data after contract validation and authorization checks.
     }
 }
 ~~~
 
-Hai đường XPath khác nhau được giải qua **hai namespace URI**. Đừng gắn `com:` vào `meta` chỉ vì các phần tử con bên trong có prefix `com:`: QName của `meta` phụ thuộc vào vị trí khai báo element trong XSD.
+Both XPath paths resolve through **two namespace URIs**. Do not write `com:meta` simply because its child elements use `com:`: `meta`'s QName depends on where `meta` is declared in the XSD.
 
-### 5.1. Phạm vi package cho nhiều namespace
+### 5.1. Package Scope for Multiple Namespaces
 
-Ví dụ `package-info.java`:
+Example `package-info.java`:
 
 ~~~java
 @org.springframework.ws.server.endpoint.annotation.Namespaces({
@@ -392,15 +392,15 @@ Ví dụ `package-info.java`:
 package com.example.orders.soap;
 ~~~
 
-Khi package chứa nhiều class `@Endpoint` đều cần hai prefix này, cấu hình chung có thể giảm lặp lại. Nhưng việc khai báo ở package quá rộng cũng có thể làm người đọc khó thấy namespace thật của một operation; nên thiết kế theo ranh giới contract rõ ràng.
+When a package holds several `@Endpoint` classes needing both prefixes, shared package config cuts repetition. However, overly broad package declarations can obscure an operation's true namespaces; organize packages along clear contract boundaries.
 
-### 5.2. Khi nào cần nhiều namespace?
+### 5.2. When Are Multiple Namespaces Needed?
 
-Không phải mọi SOAP request đều cần `@Namespaces`. Dùng khi biểu thức thực sự tham chiếu các element/attribute thuộc nhiều namespace, chẳng hạn một payload orders có child elements từ schema common. Nếu XPath chỉ truy cập `/ord:GetOrderRequest/@correlationId`, chỉ một mapping `ord` là đủ vì attribute `correlationId` không có namespace trong XSD minh họa.
+Not every SOAP request needs `@Namespaces`. Use it when expressions actually reference elements/attributes across multiple namespaces, such as an orders payload embedding elements from a common schema. If XPath only reads `/ord:GetOrderRequest/@correlationId`, a single `ord` mapping suffices because `correlationId` is unqualified in the sample XSD.
 
-## 6. Bẫy lớn nhất: default namespace của XML không áp dụng cho XPath
+## 6. The Biggest Trap: XML's Default Namespace Does Not Apply to XPath
 
-Xét XML dùng default namespace, không có prefix trong văn bản:
+Consider XML using a default namespace, with no prefixes in the text:
 
 ~~~xml
 <GetOrderRequest xmlns="urn:example:orders:v1"
@@ -410,59 +410,59 @@ Xét XML dùng default namespace, không có prefix trong văn bản:
 </GetOrderRequest>
 ~~~
 
-Các element `GetOrderRequest`, `orderId`, `includeHistory` **vẫn thuộc namespace `urn:example:orders:v1`**.
+Elements `GetOrderRequest`, `orderId`, and `includeHistory` **still belong to namespace `urn:example:orders:v1`**.
 
-Trong XPath 1.0, tên element không có prefix trong biểu thức như:
+In XPath 1.0, unprefixed element names inside an expression such as:
 
 ~~~xpath
 /GetOrderRequest/orderId
 ~~~
 
-thường được hiểu là các tên **không có namespace**. Vì vậy, biểu thức trên không chọn được các element XML trong ví dụ.
+are interpreted as **no-namespace** names. Thus, this expression selects nothing from the XML above.
 
-Cách đúng:
+The right approach:
 
 ~~~xpath
 /ord:GetOrderRequest/ord:orderId
 ~~~
 
-với:
+with:
 
 ~~~java
 @Namespace(prefix = "ord", uri = "urn:example:orders:v1")
 ~~~
 
-**Không suy luận rằng XML không viết prefix thì XPath cũng không cần prefix.** XML namespace default là một phần của XML instance, còn namespace context của XPath là hệ ánh xạ prefix riêng.
+**Never assume that because XML omits prefixes, XPath can omit prefixes too.** Default XML namespaces govern the XML instance, whereas XPath's namespace context is an independent prefix-to-URI map.
 
-### 6.1. Phân biệt element và attribute không có prefix
+### 6.1. Distinguishing Elements from Unprefixed Attributes
 
-Xét:
+Consider:
 
 ~~~xml
 <GetOrderRequest xmlns="urn:example:orders:v1"
                  correlationId="REQ-1001"/>
 ~~~
 
-Ở đây:
+Here:
 
-- `GetOrderRequest` có QName `{urn:example:orders:v1}GetOrderRequest`.
-- `correlationId` là **unqualified attribute** vì default namespace không tự áp dụng cho attribute không có prefix.
+- `GetOrderRequest` has QName `{urn:example:orders:v1}GetOrderRequest`.
+- `correlationId` is an **unqualified attribute** because default namespaces do not automatically apply to unprefixed attributes.
 
-XPath đúng để đọc attribute:
+Correct XPath to read the attribute:
 
 ~~~xpath
 string(/ord:GetOrderRequest/@correlationId)
 ~~~
 
-Không dùng:
+Do not write:
 
 ~~~xpath
 string(/ord:GetOrderRequest/@ord:correlationId)
 ~~~
 
-trừ khi XSD thực sự khai báo attribute qualified và request XML cũng dùng namespace đó.
+unless the XSD explicitly declares the attribute qualified and incoming XML includes the prefix on the attribute.
 
-Một trường hợp attribute qualified có dạng:
+A qualified attribute looks like:
 
 ~~~xml
 <ord:GetOrderRequest
@@ -470,24 +470,24 @@ Một trường hợp attribute qualified có dạng:
     ord:correlationId="REQ-1001"/>
 ~~~
 
-Khi đó XPath `@ord:correlationId` mới phù hợp. Hai attribute cùng local name nhưng một cái có namespace và một cái không có namespace là **hai QName khác nhau**.
+Only then does `@ord:correlationId` match. Two attributes with the same local name—one namespaced and one unnamespaced—have **two different QNames**.
 
-### 6.2. Không nên sửa XPath bằng local-name() tùy tiện
+### 6.2. Avoid Circumventing Namespaces with `local-name()`
 
-Một cách né namespace thường thấy:
+A common workaround to dodge namespaces:
 
 ~~~xpath
 /*[local-name()='GetOrderRequest']
   /*[local-name()='orderId']
 ~~~
 
-Biểu thức này bỏ qua URI namespace nên có thể nhận nhầm payload v2 hoặc phần tử của miền nghiệp vụ khác có cùng local name. Trong SOAP contract-first, namespace chính là ranh giới tương thích.
+This expression ignores namespace URIs and can accidentally accept a v2 payload or an element from another domain sharing the same local name. In contract-first SOAP, namespaces are compatibility boundaries.
 
-Chỉ cân nhắc `local-name()` trong một thao tác chẩn đoán hoặc bài toán thật sự cần xử lý nhiều namespace theo chính sách được kiểm soát. Không dùng nó làm giải pháp mặc định để “chữa lỗi” quên `@Namespace`.
+Consider `local-name()` only in diagnostics or genuinely multi-namespace scenarios governed by strict policy—never as a default patch for forgetting `@Namespace`.
 
-## 7. Một endpoint thực hành có @XPathParam và trả về XML
+## 7. A Practical Endpoint Using `@XPathParam` and Returning XML
 
-Giả sử service nghiệp vụ có interface:
+Suppose the business service exposes:
 
 ~~~java
 public interface OrderLookupService {
@@ -495,7 +495,7 @@ public interface OrderLookupService {
 }
 ~~~
 
-Một endpoint có thể lấy hai giá trị XPath và xây XML response bằng DOM. Ví dụ sau chủ ý dùng `Source` thay vì JAXB để người học thấy rõ hoạt động của `@XPathParam`.
+An endpoint can extract two XPath values and build the XML response via DOM. The example intentionally returns `Source` instead of JAXB so `@XPathParam` stands out clearly.
 
 ~~~java
 package com.example.orders.soap;
@@ -539,7 +539,7 @@ public class GetOrderEndpoint {
 
         if (orderId == null || orderId.isBlank()) {
             throw new IllegalArgumentException(
-                "orderId không được rỗng"
+                "orderId must not be blank"
             );
         }
 
@@ -549,7 +549,7 @@ public class GetOrderEndpoint {
             DocumentBuilderFactory.newInstance();
         factory.setNamespaceAware(true);
 
-        // Chỉ tạo Document mới, không parse XML không tin cậy tại đây.
+        // Only creating a fresh Document; not parsing untrusted XML here.
         Document document =
             factory.newDocumentBuilder().newDocument();
 
@@ -578,41 +578,41 @@ public class GetOrderEndpoint {
 }
 ~~~
 
-Giải thích điểm chính:
+Key mechanics:
 
-1. `@Endpoint` đánh dấu Spring-WS endpoint.
-2. `@Namespace` cho phép các biểu thức `ord:` được giải đến namespace URI v1.
-3. `@PayloadRoot` định tuyến request có QName `GetOrderRequest`.
-4. Mỗi `@XPathParam` đánh giá một biểu thức trên payload đầu vào.
-5. Kết quả XPath được đưa vào `String` tương ứng.
-6. Response được xây bằng DOM namespace-aware và trả dưới dạng `DOMSource` để Spring-WS tạo payload response.
+1. `@Endpoint` registers the Spring-WS endpoint.
+2. `@Namespace` resolves `ord:` prefixes in XPath to the v1 namespace URI.
+3. `@PayloadRoot` routes requests matching QName `GetOrderRequest`.
+4. Each `@XPathParam` evaluates an expression against the inbound payload.
+5. Each XPath result binds to the corresponding `String` parameter.
+6. The response is built with a namespace-aware DOM and returned as `DOMSource` so Spring-WS writes the response payload.
 
-Biến `correlationId` có trong chữ ký để minh họa chọn attribute; endpoint hiện chưa sử dụng nó. Trong ứng dụng thật, nên dùng để logging/correlation theo chính sách hoặc bỏ hẳn tham số nếu không cần.
+`correlationId` appears in the signature to demonstrate attribute selection; this endpoint does not use it yet. In a real app, pass it to logging/correlation per policy or remove the parameter if unused.
 
-Cách tạo response bằng DOM ở đây có lợi khi học namespace và XPath, nhưng trong dự án lớn **thường nên tạo JAXB response theo XSD** vì JAXB có cấu trúc type rõ ràng, tránh viết tay nhiều element. Bất kể dùng DOM hay JAXB, response phải được kiểm tra với XSD và WSDL đã công bố.
+Building responses with DOM here helps illustrate namespaces and XPath, though larger projects **usually prefer returning XSD-generated JAXB responses** for strong typing instead of hand-coding many elements. Whether using DOM or JAXB, verify responses against the published XSD and WSDL.
 
-### 7.1. Vì sao dùng setTextContent, không nối chuỗi XML?
+### 7.1. Why Use `setTextContent` Instead of XML String Concatenation?
 
-Không nên làm:
+Never write:
 
 ~~~java
 String xml =
     "<ord:status>" + status + "</ord:status>";
 ~~~
 
-Nếu status hoặc dữ liệu khác chứa `&`, `<` hay ký tự đặc biệt, chuỗi XML có thể không well-formed. Dùng DOM `setTextContent` hoặc JAXB marshaller giúp escaping đúng và tránh lỗi injection dạng tạo XML bằng string concatenation.
+If `status` or other data contains `&`, `<`, or special characters, the XML becomes malformed. Using DOM `setTextContent` or a JAXB marshaller handles escaping properly and prevents XML injection via string concatenation.
 
-Bảo vệ này không có nghĩa tất cả XML parser đều an toàn: những nơi **parse XML từ nguồn không tin cậy** vẫn cần cấu hình chống XXE, external entity và resource exhaustion.
+This protection does not make every XML parser safe: anywhere you **parse XML from untrusted sources**, configure protections against XXE, external entities, and resource exhaustion.
 
-### 7.2. Không dùng @XPathParam làm validator nghiệp vụ
+### 7.2. Do Not Use `@XPathParam` as a Business Validator
 
-Trong ví dụ, `orderId.isBlank()` chỉ là kiểm tra cơ bản. XSD có thể quy định `minLength`, `pattern`, `maxLength` và kiểu dữ liệu khác. Phần kiểm tra có thể triển khai bằng `PayloadValidatingInterceptor`.
+In the example, `orderId.isBlank()` is only a basic check. The XSD can specify `minLength`, `pattern`, `maxLength`, and other types, enforced via `PayloadValidatingInterceptor`.
 
-Sau khi XSD hợp lệ, domain service vẫn có thể cần kiểm tra orderId tồn tại, người gọi có quyền truy cập hay không và trạng thái đơn hàng có được phép truy vấn không. `@XPathParam` không tự thực hiện những kiểm tra đó.
+Even after XSD validation succeeds, the domain service still needs to verify whether `orderId` exists, whether the caller has access permissions, and whether the order's state allows lookup. `@XPathParam` performs none of those checks.
 
-### 7.3. Trả JAXB response thay vì DOM
+### 7.3. Returning a JAXB Response Instead of DOM
 
-Với dự án đã sinh JAXB classes từ XSD, một method có thể nhận tham số qua `@XPathParam` nhưng **trả về JAXB object**:
+In projects with XSD-generated JAXB classes, a method can accept inputs via `@XPathParam` and **return a JAXB object**:
 
 ~~~java
 @PayloadRoot(
@@ -634,58 +634,58 @@ public GetOrderResponse getOrder(
 }
 ~~~
 
-Đoạn trên giả định XJC sinh class `GetOrderResponse` có `@XmlRootElement` đúng QName và Spring-WS có return value processor JAXB phù hợp. Nếu schema sinh `GetOrderResponseType` với global element declaration, hãy dùng `ObjectFactory.createGetOrderResponse(...)` để trả `JAXBElement<...>`.
+This snippet assumes XJC generated `GetOrderResponse` with `@XmlRootElement` matching the QName and Spring-WS has a compatible JAXB return-value processor. If the schema generated `GetOrderResponseType` with a global element declaration, use `ObjectFactory.createGetOrderResponse(...)` to return `JAXBElement<...>`.
 
-**Bài học quan trọng:** Sử dụng XPath ở **chiều request** không bắt buộc phải dùng XPath/DOM ở **chiều response**.
+**Key takeaway:** Using XPath on the **request side** does not force you to use XPath/DOM on the **response side**.
 
-## 8. Kiểu dữ liệu mà @XPathParam hỗ trợ
+## 8. Parameter Types Supported by `@XPathParam`
 
-Trong Spring-WS, các kiểu được hỗ trợ trực tiếp từ kết quả XPath gồm:
+In Spring-WS, types directly supported from XPath evaluation results include:
 
-- `boolean` hoặc `Boolean`.
-- `double` hoặc `Double`.
+- `boolean` or `Boolean`.
+- `double` or `Double`.
 - `String`.
 - `org.w3c.dom.Node`.
 - `org.w3c.dom.NodeList`.
 
-Ngoài ra, một số kiểu có thể được nhận thông qua **Spring ConversionService** chuyển từ kết quả kiểu chuỗi, tùy cấu hình và khả năng converter của runtime. Ví dụ tài liệu Spring-WS có minh họa tham số số nguyên `int` khi converter phù hợp.
+Additionally, other types can be converted from string results via **Spring `ConversionService`** depending on runtime configuration and registered converters. For instance, the Spring-WS documentation illustrates binding an `int` parameter when a suitable converter is available.
 
-| Mục tiêu | Ví dụ biểu thức | Kiểu Java thường phù hợp | Lưu ý |
+| Goal | Sample Expression | Typical Java Type | Notes |
 |---|---|---|---|
-| Giá trị text | `string(/ord:GetOrderRequest/ord:orderId)` | `String` | Missing node thường cho `""` theo hàm `string()` XPath 1.0 |
-| Có node hay không | `boolean(/ord:GetOrderRequest/ord:note)` | `boolean` | Kiểm tra presence, không phải nội dung `true` |
-| So sánh boolean | `boolean(/ord:GetOrderRequest/ord:includeHistory = 'true')` | `boolean` | Không tự coi `1` là `true` như kiểu `xs:boolean` |
-| Số XPath | `number(/ord:GetOrderRequest/ord:quantity)` | `double` | XPath 1.0 dùng số dấu chấm động, không dùng cho tiền tệ cần chính xác |
-| Element đầu tiên | `/ord:GetOrderRequest/ord:orderId` | `Node` | Có thể không có node, kiểm tra null |
-| Danh sách element | `/ord:GetOrderRequest/ord:item` | `NodeList` | Xử lý namespace và thứ tự node |
+| Text value | `string(/ord:GetOrderRequest/ord:orderId)` | `String` | Missing node returns `""` per XPath 1.0 `string()` |
+| Node presence | `boolean(/ord:GetOrderRequest/ord:note)` | `boolean` | Checks presence, not whether text is `true` |
+| Boolean comparison | `boolean(/ord:GetOrderRequest/ord:includeHistory = 'true')` | `boolean` | Does not automatically treat `1` as `true` like `xs:boolean` |
+| XPath number | `number(/ord:GetOrderRequest/ord:quantity)` | `double` | XPath 1.0 uses floating-point numbers; unsafe for exact currency |
+| First matching element | `/ord:GetOrderRequest/ord:orderId` | `Node` | May be missing; check for `null` |
+| Element list | `/ord:GetOrderRequest/ord:item` | `NodeList` | Handle namespaces and node ordering |
 
-### 8.1. Boolean XPath khác boolean XSD
+### 8.1. XPath Booleans Differ from XSD Booleans
 
-Trong XSD, `xs:boolean` có lexical values hợp lệ bao gồm `true`, `false`, `1`, `0`. Nếu code viết:
+In XSD, `xs:boolean` permits four lexical values: `true`, `false`, `1`, and `0`. If code writes:
 
 ~~~xpath
 /ord:GetOrderRequest/ord:includeHistory = 'true'
 ~~~
 
-thì XML:
+then XML:
 
 ~~~xml
 <ord:includeHistory xmlns:ord="urn:example:orders:v1">1</ord:includeHistory>
 ~~~
 
-hợp lệ theo `xs:boolean` nhưng biểu thức so sánh chuỗi với `'true'` sẽ cho `false`.
+is valid per `xs:boolean`, yet comparing string equality with `'true'` evaluates to `false`.
 
-Cách giải quyết phụ thuộc yêu cầu:
+Choose the right fix based on requirements:
 
-- Nếu cần semantics XSD chuẩn, đọc giá trị và dùng bước validation/conversion phù hợp.
-- Nếu hợp đồng thực tế buộc chỉ dùng `true`/`false`, hãy ghi rõ constraint bổ sung phù hợp thay vì mặc định mọi `xs:boolean` đều chỉ có hai lexical forms.
-- Với field optional, đừng gộp tự động “không gửi” và “gửi false” nếu nghiệp vụ phân biệt hai trạng thái.
+- If full XSD semantics are required, read the raw string and run proper validation/conversion.
+- If the actual contract allows only `true`/`false`, document an explicit constraint rather than assuming `xs:boolean` only has two lexical forms.
+- For optional fields, avoid silently merging "omitted" and "sent `false`" if business rules distinguish them.
 
-### 8.2. Số tiền không nên lấy bằng XPath double
+### 8.2. Do Not Read Monetary Amounts via XPath `double`
 
-XPath 1.0 dùng kiểu `number` với phép biểu diễn số dạng double. Khi xử lý tiền tệ `xs:decimal`, lấy `double` rồi chuyển sang `BigDecimal` có thể gây sai số.
+XPath 1.0's `number` type uses double-precision floating-point representation. Reading an `xs:decimal` currency value as `double` and converting to `BigDecimal` can introduce precision errors.
 
-Ví dụ an toàn hơn:
+Safer pattern:
 
 ~~~java
 @XPathParam(
@@ -694,17 +694,17 @@ Ví dụ an toàn hơn:
 String amountText
 ~~~
 
-Sau khi schema validation, có thể parse:
+After schema validation, parse:
 
 ~~~java
 BigDecimal amount = new BigDecimal(amountText);
 ~~~
 
-và áp dụng kiểm tra business/scale phù hợp. `BigDecimal` giữ độ chính xác thập phân, nhưng XPath annotation **không tự xác nhận** `totalDigits`, `fractionDigits` hoặc min/max của XSD.
+and apply appropriate business/scale checks. `BigDecimal` preserves exact decimal precision, though `@XPathParam` **does not enforce** XSD `totalDigits`, `fractionDigits`, or min/max bounds on its own.
 
-### 8.3. Node và NodeList cho dữ liệu phức tạp
+### 8.3. `Node` and `NodeList` for Complex Data
 
-Khi một request có danh sách `item`:
+When a request carries a list of `item` elements:
 
 ~~~xml
 <ord:SubmitOrderRequest xmlns:ord="urn:example:orders:v1">
@@ -717,7 +717,7 @@ Khi một request có danh sách `item`:
 </ord:SubmitOrderRequest>
 ~~~
 
-Có thể nhận:
+You can bind:
 
 ~~~java
 public void submit(
@@ -727,31 +727,31 @@ public void submit(
 
     for (int i = 0; i < items.getLength(); i++) {
         Node itemNode = items.item(i);
-        // Xử lý node theo QName và schema, không dựa vào prefix.
+        // Inspect node by QName and schema, not by prefix.
     }
 }
 ~~~
 
-Đoạn chỉ minh họa tham số `NodeList`; để trở thành endpoint cần đủ `@Endpoint`, `@PayloadRoot`, `@Namespace` và khai báo response thích hợp.
+This snippet illustrates only the `NodeList` parameter; a complete endpoint needs `@Endpoint`, `@PayloadRoot`, `@Namespace`, and appropriate response handling.
 
-Với payload lớn hoặc nested collections phức tạp, việc viết nhiều XPath/DOM traversal có thể khiến code khó kiểm soát. Hãy cân nhắc JAXB hoặc StAX nếu cần một mô hình dữ liệu rõ ràng hoặc xử lý streaming.
+For large payloads or deeply nested collections, maintaining numerous XPath expressions and DOM traversals quickly becomes unwieldy. Prefer JAXB for clear data models, or StAX for streaming.
 
-## 9. Khi XPath không tìm thấy node: không vội kết luận dữ liệu null
+## 9. When XPath Finds No Node: Do Not Jump to "The Value Is Null"
 
-Một XPath có thể không chọn được node vì nhiều nguyên nhân:
+An XPath expression can select zero nodes for several reasons:
 
-1. Element thật sự vắng mặt theo `minOccurs="0"`.
-2. XPath chọn sai namespace URI.
-3. XPath chọn sai local name, ví dụ `orderID` thay `orderId`.
-4. XPath có thêm `soap:Envelope/soap:Body` dù resolver đang chạy trên payload.
-5. Element nằm ở nhánh khác hoặc đường dẫn sai theo `xs:sequence`/model XML.
-6. Attribute thực tế không có namespace nhưng XPath lại dùng prefix.
-7. Client gửi contract v2 nhưng endpoint/XPath dùng namespace v1.
-8. XML không hợp lệ và chưa được schema validation từ chối đúng.
+1. The element is genuinely absent (`minOccurs="0"`).
+2. XPath uses the wrong namespace URI.
+3. XPath uses the wrong local name, e.g., `orderID` instead of `orderId`.
+4. XPath prepends `soap:Envelope/soap:Body` even though the resolver runs on the payload.
+5. The element sits in a different branch or path than the `xs:sequence`/XML model.
+6. The attribute has no namespace while XPath prefixes it.
+7. Client sends a v2 payload while the endpoint/XPath expects v1.
+8. XML is invalid and was not rejected by schema validation.
 
-### 9.1. So sánh missing, empty và nil
+### 9.1. Comparing Missing, Empty, and Nil
 
-XSD có thể khai báo:
+An XSD may declare:
 
 ~~~xml
 <xs:element name="note"
@@ -760,10 +760,10 @@ XSD có thể khai báo:
             nillable="true"/>
 ~~~
 
-Ba trường hợp:
+Three distinct cases:
 
 ~~~xml
-<!-- 1. note vắng mặt -->
+<!-- 1. note omitted -->
 ~~~
 
 ~~~xml
@@ -777,15 +777,15 @@ Ba trường hợp:
     xsi:nil="true"/>
 ~~~
 
-Nếu XPath chỉ lấy:
+If XPath only evaluates:
 
 ~~~xpath
 string(/ord:UpdateOrderRequest/ord:note)
 ~~~
 
-thì cả ba trường hợp có thể cho chuỗi rỗng. Điều đó **không chứng minh** chúng có cùng ngữ nghĩa.
+all three return an empty string. That **does not mean** they carry identical semantics.
 
-Để phân biệt, cần kiểm tra **sự tồn tại của node** và **trạng thái `xsi:nil`**:
+To distinguish them, check both **node existence** and **`xsi:nil` status**:
 
 ~~~xpath
 boolean(/ord:UpdateOrderRequest/ord:note)
@@ -797,7 +797,7 @@ boolean(
 )
 ~~~
 
-Biểu thức thứ hai cần khai báo thêm:
+The second expression requires declaring:
 
 ~~~java
 @Namespace(
@@ -806,31 +806,31 @@ Biểu thức thứ hai cần khai báo thêm:
 )
 ~~~
 
-hoặc đặt trong `@Namespaces` cùng prefix nghiệp vụ. Cũng phải bảo đảm XSD cho phép nillable và XML instance hợp lệ. Nếu ý nghĩa absent/nil/empty quan trọng trong nhiều field, binding JAXB có thể là lựa chọn dễ bảo trì hơn việc truyền nhiều boolean/XPath params rời rạc.
+or placing it inside `@Namespaces` alongside your business prefixes. Ensure the XSD allows `nillable` and incoming XML instances are valid. When absent/nil/empty semantics matter across many fields, JAXB bindings are often easier to maintain than scattered boolean XPath parameters.
 
-### 9.2. String() không tự phân biệt “missing” và “empty”
+### 9.2. `string()` Does Not Distinguish "Missing" from "Empty"
 
-XPath 1.0:
+In XPath 1.0:
 
 ~~~xpath
 string(/ord:GetOrderRequest/ord:orderId)
 ~~~
 
-cho chuỗi rỗng nếu node-set không có node phù hợp. Nếu node `orderId` tồn tại nhưng nội dung rỗng, kết quả cũng là `""`.
+returns `""` if the node-set is empty. If `orderId` exists with empty text, the result is also `""`.
 
-Đừng dùng `String.isEmpty()` làm cách duy nhất để xác định payload có element hay không. Với `minOccurs=1`, schema validation sẽ phát hiện trường hợp element vắng mặt. Với ứng dụng cập nhật một phần, cần tách presence khỏi value.
+Never rely solely on `String.isEmpty()` to test whether an element was provided. With `minOccurs=1`, schema validation catches missing elements. For partial-update operations, separate presence checks from value checks.
 
-### 9.3. Node-set có nhiều phần tử
+### 9.3. Node-Sets with Multiple Elements
 
-Nếu biểu thức XPath dùng `string(node-set)`, XPath 1.0 sẽ lấy string-value của node đầu tiên theo thứ tự tài liệu. Nếu contract cho phép nhiều `item`, việc dùng `String` cho XPath tới tất cả `item` có thể âm thầm bỏ những item còn lại.
+When an XPath expression wraps a multi-node selection in `string(node-set)`, XPath 1.0 returns only the string value of the first node in document order. If the contract permits multiple `item` elements, binding to `String` silently discards all remaining items.
 
-Hãy dùng `NodeList` hoặc dữ liệu JAXB `List<T>`, đồng thời kiểm tra `minOccurs`/`maxOccurs` của XSD.
+Use `NodeList` or JAXB `List<T>`, and verify `minOccurs`/`maxOccurs` in the XSD.
 
-## 10. Kết hợp XPath với schema validation
+## 10. Combining XPath with Schema Validation
 
-Một endpoint có `@XPathParam` vẫn cần xử lý request hợp đồng chuẩn. `@XPathParam` không thay thế kiểm tra XSD.
+An endpoint using `@XPathParam` must still enforce contract-compliant requests. `@XPathParam` does not replace XSD validation.
 
-Có thể khai báo Spring-WS interceptor:
+Configure Spring-WS's interceptor:
 
 ~~~java
 import java.util.List;
@@ -870,9 +870,9 @@ public class SoapValidationConfiguration implements WsConfigurer {
 }
 ~~~
 
-Giả định `ordersSchema` đã là bean `XsdSchema` chứa đầy đủ request/response và các import/include được phân giải. Khi XSD chỉ mô tả request, bật validateResponse sẽ cần bổ sung schema response tương ứng.
+This assumes `ordersSchema` is an `XsdSchema` bean covering both request and response schemas with imports/includes resolved. If the XSD only defines requests, enabling `validateResponse` requires supplying the response schema as well.
 
-Quy trình mong muốn:
+Desired processing flow:
 
 ~~~mermaid
 flowchart TD
@@ -885,32 +885,32 @@ flowchart TD
     G --> H["Response payload / SOAP Fault"]
 ~~~
 
-Thứ tự thực tế của mapping, interceptor, resolver và marshalling phụ thuộc cấu hình Spring-WS; sơ đồ chỉ trình bày các lớp trách nhiệm. Trong ứng dụng, phải kiểm tra rằng **request sai XSD bị từ chối trước khi nghiệp vụ thực hiện side effect**.
+Exact execution order of mapping, interceptors, resolvers, and marshalling depends on Spring-WS configuration; this diagram depicts logical responsibilities. Verify in tests that **XSD-invalid requests are rejected before business logic causes side effects**.
 
-### 10.1. XPath chỉ lấy dữ liệu, không bảo đảm hợp đồng
+### 10.1. XPath Only Extracts Data—It Does Not Guarantee Contract Compliance
 
-Dù `@XPathParam` có thể đọc `orderId`, request vẫn có thể:
+Even when `@XPathParam` successfully reads `orderId`, the request might still:
 
-- Thiếu required attribute.
-- Gửi `includeHistory` không phải `xs:boolean`.
-- Chứa element thừa không có trong XSD.
-- Sai thứ tự `xs:sequence`.
-- Có QName v2 trong khi schema hỗ trợ v1.
-- Có giá trị vi phạm `pattern`, `minLength`, `maxLength`.
+- Omit a required attribute.
+- Pass a non-`xs:boolean` value for `includeHistory`.
+- Contain unexpected elements forbidden by the XSD.
+- Violate `xs:sequence` element order.
+- Carry a v2 QName when the schema supports v1.
+- Violate `pattern`, `minLength`, or `maxLength` facets.
 
-Vì vậy, kiểm thử cả **happy path** và **negative cases** với payload độc lập từ đối tác.
+Test both **happy paths** and **negative cases** using partner-independent XML payloads.
 
-### 10.2. Fault cần được thiết kế, không lộ chi tiết nội bộ
+### 10.2. Faults Must Be Designed Without Exposing Internals
 
-Nếu XPath không tìm được một field bắt buộc, hoặc application service phát hiện orderId không tồn tại, server nên trả SOAP Fault theo chính sách đã công bố. Lỗi xác thực XSD, lỗi nghiệp vụ và lỗi hạ tầng có thể cần mã và detail khác nhau.
+If XPath finds no required field or the application service determines `orderId` does not exist, the server should return a SOAP Fault per published policy. Schema errors, business errors, and infrastructure failures may need distinct fault codes and details.
 
-Không trả raw stack trace, XPath expression nội bộ quá chi tiết, SQL, access token hoặc thông tin WS-Security nhạy cảm trong Fault. SOAP 1.1 và SOAP 1.2 có cấu trúc Fault khác nhau; phải kiểm thử theo phiên bản thực tế.
+Never leak raw stack traces, detailed internal XPath expressions, SQL, access tokens, or sensitive WS-Security info inside Faults. SOAP 1.1 and SOAP 1.2 use different Fault structures; test against your actual SOAP version.
 
-## 11. Cấu hình endpoint: Java và XML
+## 11. Endpoint Configuration: Java vs. XML
 
 ### 11.1. Java Config
 
-Một ứng dụng Spring Boot/Spring-WS có thể kích hoạt hạ tầng annotation endpoint:
+A Spring Boot / Spring-WS app enables annotation-driven endpoint support via:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -922,13 +922,13 @@ public class SoapEndpointConfig {
 }
 ~~~
 
-Kèm component scan bao phủ package có class `@Endpoint`, framework sẽ đăng ký mapping/adapter tương ứng. Với Spring-WS hiện đại, `DefaultMethodEndpointAdapter` và `XPathParamMethodArgumentResolver` tham gia cơ chế xử lý tham số.
+Combined with component scanning over the `@Endpoint` package, the framework registers the matching mappings and adapters. In modern Spring-WS, `DefaultMethodEndpointAdapter` and `XPathParamMethodArgumentResolver` participate in argument resolution.
 
-Nếu một ứng dụng đã có cấu hình Spring Boot tự động hoặc các bean Spring-WS do thư viện nội bộ đăng ký, cần kiểm tra tránh trùng mapping/adapter. Chỉ có class `@Endpoint` tồn tại trong source chưa đảm bảo nó đã được scan hoặc được kết nối đúng vào `MessageDispatcherServlet`.
+If your project already uses Spring Boot auto-configuration or internal starter libraries registering Spring-WS beans, verify you do not duplicate mappings/adapters. Merely having an `@Endpoint` class in source code does not guarantee it is scanned or wired into `MessageDispatcherServlet`.
 
-### 11.2. Spring XML trong hệ thống hiện hữu
+### 11.2. Spring XML in Legacy Systems
 
-Hệ thống sử dụng Spring XML có thể bật annotation-driven:
+Systems using Spring XML configuration can enable annotation-driven endpoints with:
 
 ~~~xml
 <beans
@@ -951,65 +951,65 @@ Hệ thống sử dụng Spring XML có thể bật annotation-driven:
 </beans>
 ~~~
 
-Các class `@Endpoint`, `@PayloadRoot`, `@XPathParam`, `@Namespace` vẫn có thể được dùng trong endpoint Java dù bean infrastructure được khai báo bằng XML.
+Java endpoints can still use `@Endpoint`, `@PayloadRoot`, `@XPathParam`, and `@Namespace` even when infrastructure beans are declared in XML.
 
-Với những Spring-WS phiên bản rất cũ, có thể gặp `XPathParamAnnotationMethodEndpointAdapter` và cách đăng ký namespace map trong XML. Những API đó thuộc mô hình cũ; Spring-WS hiện đại sử dụng `XPathParamMethodArgumentResolver` cùng namespace annotations. Khi nâng cấp, đối chiếu version và migration path thay vì sao chép cấu hình đã lỗi thời.
+In very old Spring-WS releases, you might encounter `XPathParamAnnotationMethodEndpointAdapter` and XML-registered namespace maps. Those belong to legacy models; modern Spring-WS uses `XPathParamMethodArgumentResolver` with namespace annotations. When upgrading, follow version-specific migration guides instead of copying outdated XML configs.
 
-## 12. Khi nào chọn XPath, khi nào chọn JAXB/OXM?
+## 12. When to Choose XPath vs. JAXB/OXM?
 
-Không có quy tắc XPath luôn nhanh hơn hoặc JAXB luôn tốt hơn. Hãy đánh giá từ hợp đồng và độ phức tạp của việc xử lý.
+There is no rule that XPath is always faster or JAXB is always better. Evaluate based on the contract and processing complexity.
 
-| Tiêu chí | @XPathParam | JAXB/OXM |
+| Criterion | `@XPathParam` | JAXB/OXM |
 |---|---|---|
-| Request rất nhỏ, chỉ vài field | Gọn, chọn trực tiếp field cần dùng | Có thể cần tạo/sinh binding classes |
-| Request có cấu trúc lồng nhau | Nhiều biểu thức XPath khó bảo trì | Object graph thể hiện cấu trúc rõ |
-| Danh sách lớn | `NodeList`/DOM có thể tốn bộ nhớ | JAXB cũng có overhead; streaming có thể cần StAX |
-| Optional/nil/empty nhiều trường | Phải tự kiểm tra presence/nil/value | Binding phù hợp có thể bảo toàn rõ qua JAXBElement |
-| Kiểu dữ liệu và enum | XPath trả kiểu hạn chế, cần convert | XJC sinh kiểu Java phù hợp XSD |
-| Namespace nhiều miền | Cần `@Namespaces` và XPath cẩn thận | JAXB/XSD cũng cần namespace đúng, nhưng thường sinh tự động |
-| Thay đổi contract | XPath string literal phải cập nhật thủ công | Binding được sinh lại, thay đổi hiện rõ ở compile/test |
-| Debug giá trị một node | Tiện kiểm tra chọn node | Cần inspect object |
-| XSD validation | Phải cấu hình độc lập | Vẫn nên có validation, không tự động đảm bảo |
-| Tích hợp Spring-WS | Có resolver annotation chuyên dụng | Có JAXB argument/return value processors |
+| Very small request with a few fields | Concise; extracts needed fields directly | Requires generating/maintaining binding classes |
+| Deeply nested request structures | Many XPath expressions become hard to maintain | Object graph models structure clearly |
+| Large repeating lists | `NodeList`/DOM can consume significant memory | JAXB also adds overhead; streaming may need StAX |
+| Many optional/nil/empty fields | Must check presence/nil/value manually | Proper bindings preserve `JAXBElement` cleanly |
+| Rich data types and enums | XPath returns limited types requiring conversion | XJC generates XSD-aligned Java types |
+| Multi-domain namespaces | Requires careful `@Namespaces` and XPath | JAXB/XSD still need exact namespaces, mostly auto-generated |
+| Contract changes | String-literal XPath expressions updated manually | Regenerated bindings surface changes at compile/test time |
+| Debugging a single node's value | Convenient node inspection | Must inspect object graph |
+| XSD validation | Must be configured independently | Still needs validation; not guaranteed automatically |
+| Spring-WS integration | Dedicated annotation argument resolver | Built-in JAXB argument/return-value processors |
 
-### 12.1. Trường hợp dùng XPath hợp lý
+### 12.1. When XPath Fits Well
 
-Endpoint chỉ cần đọc `orderId` từ một request nhỏ và gọi domain service. Biểu thức rõ ràng, stable theo XSD và có test QName đầy đủ. `@XPathParam` giúp giảm mã ánh xạ object cho một vài field.
+An endpoint only needs to extract `orderId` from a compact request and call a domain service. Expressions are simple, stable per XSD, and fully covered by QName tests. `@XPathParam` avoids object-mapping boilerplate for just one or two fields.
 
-### 12.2. Trường hợp nên cân nhắc JAXB
+### 12.2. When to Prefer JAXB
 
-Endpoint nhận `SubmitOrderRequest` chứa nhiều item, các nhánh `xs:choice`, enum, số tiền, ngày giờ, dữ liệu tùy chọn/nillable và nhiều kiểu từ nhiều namespace. JAXB/XJC giúp giữ cấu trúc hợp đồng rõ ràng hơn, giảm rủi ro bỏ sót khi copy nhiều XPath.
+An endpoint accepts `SubmitOrderRequest` with many line items, `xs:choice` branches, enums, monetary decimals, timestamps, optional/nillable fields, and types from multiple namespaces. JAXB/XJC keeps the contract structure explicit and reduces copy-paste errors across numerous XPath expressions.
 
-### 12.3. Có thể kết hợp hai cách
+### 12.3. Mixing Both Approaches
 
-Một endpoint có thể dùng XPath cho metadata/correlation hoặc field rất nhỏ, còn các endpoint khác sử dụng JAXB. Trong cùng một dịch vụ, việc chọn cách ánh xạ nên có tiêu chí nhất quán, không chỉ dựa vào sở thích của từng developer.
+One endpoint can use XPath for small metadata/correlation lookups while others use JAXB. Within a single service, apply consistent criteria rather than letting individual developer preference decide randomly.
 
-## 13. Kiểm thử @XPathParam với dữ liệu biên
+## 13. Testing `@XPathParam` with Edge-Case Inputs
 
-Một bộ kiểm thử cần chứng minh XPath hoạt động với **namespace URI**, không phụ thuộc prefix do client chọn.
+A test suite must prove XPath resolves by **namespace URI**, independent of client-chosen prefixes.
 
-### 13.1. Ma trận hợp đồng và dữ liệu
+### 13.1. Contract and Input Matrix
 
-| Ca | XML request | Kỳ vọng |
+| Case | XML Request | Expectation |
 |---|---|---|
-| T1 | Prefix `ord`, URI v1, orderId hợp lệ | Đúng endpoint, XPath lấy đúng orderId |
-| T2 | Đổi prefix `ord` thành `x`, URI v1 giữ nguyên | Hành vi không đổi |
-| T3 | Default namespace v1, element không có prefix | XPath prefix trong Java vẫn chọn được |
-| T4 | URI đổi thành v2 | Không được định tuyến như payload v1 |
-| T5 | Thiếu `orderId` | Bị schema validation từ chối nếu XSD yêu cầu |
-| T6 | `orderId` rỗng | Kiểm tra theo facet hoặc nghiệp vụ; XSD minh họa chưa cấm rỗng |
-| T7 | Thiếu `correlationId` | Bị XSD từ chối vì attribute required |
-| T8 | `correlationId` là attribute unqualified | XPath `@correlationId` lấy đúng |
-| T9 | `includeHistory=false` | XPath presence true, giá trị boolean false |
-| T10 | `includeHistory=1` | Hợp lệ theo xs:boolean; so text với `'true'` không tự thành true |
-| T11 | Gửi child element sai namespace | Không hợp schema v1 |
-| T12 | XML không well-formed hoặc dữ liệu xâm nhập | Không chạy nghiệp vụ; phản hồi an toàn |
+| T1 | Prefix `ord`, v1 URI, valid `orderId` | Matches endpoint; XPath extracts `orderId` |
+| T2 | Prefix changed from `ord` to `x`, v1 URI unchanged | Identical behavior |
+| T3 | Default namespace v1, unprefixed elements | Prefixed XPath in Java still selects nodes |
+| T4 | URI changed to v2 | Never routed as a v1 payload |
+| T5 | Missing `orderId` | Rejected by schema validation when required by XSD |
+| T6 | Empty `orderId` | Enforced via facet or business validation; sample XSD allows empty |
+| T7 | Missing `correlationId` | Rejected by XSD because attribute is required |
+| T8 | `correlationId` unqualified attribute | XPath `@correlationId` reads it cleanly |
+| T9 | `includeHistory=false` | XPath presence is `true`; boolean value is `false` |
+| T10 | `includeHistory=1` | Valid `xs:boolean`; comparing text to `'true'` does not return `true` |
+| T11 | Child element uses wrong namespace | Fails v1 schema validation |
+| T12 | Malformed XML or injection attempt | Business logic never runs; safe error response |
 
-Ngoài các trường hợp này, nếu dùng `NodeList` cần test số lượng node 0/1/nhiều và thứ tự; nếu dùng nil cần test absent/nil/empty.
+In addition, if using `NodeList`, test 0, 1, and multiple nodes plus ordering; if using `nillable`, test absent, nil, and empty cases.
 
-### 13.2. Dùng MockWebServiceClient kiểm thử không qua HTTP
+### 13.2. Testing Without HTTP Using `MockWebServiceClient`
 
-Spring-WS cung cấp `MockWebServiceClient` từ `spring-ws-test` để gửi payload tới application context chứa endpoint. Một skeleton test có thể như sau:
+Spring-WS provides `MockWebServiceClient` in `spring-ws-test` to dispatch payloads against an application context containing the endpoint. A test skeleton looks like:
 
 ~~~java
 import static org.springframework.ws.test.server.RequestCreators.withPayload;
@@ -1052,13 +1052,13 @@ class OrderXPathEndpointTest {
 }
 ~~~
 
-**Đây là test skeleton**, chưa phải một class JUnit chạy độc lập nếu thiếu cấu hình inject `ApplicationContext`, Spring test extension và test bean `OrderLookupService` trả giá trị `PAID`. Cũng cần endpoint được component scan, `@EnableWs`, dependency `spring-ws-test` và framework version tương thích.
+**This is a test skeleton**, not a standalone runnable JUnit class without `ApplicationContext` injection, Spring Test extensions, and a test `OrderLookupService` bean returning `PAID`. It also requires endpoint component scanning, `@EnableWs`, `spring-ws-test`, and compatible framework versions.
 
-Bộ test hoàn chỉnh nên có **ít nhất một case dùng default namespace**, một case dùng prefix khác nhưng cùng URI và một case sai namespace. Khi so XML, nên dùng comparator/matcher hiểu XML namespace thay vì ép string prefix giống từng byte.
+A thorough suite should include **at least one default-namespace case**, one case with an alternate prefix sharing the same URI, and one wrong-namespace case. When comparing XML, use namespace-aware comparators/matchers rather than byte-for-byte prefix matching.
 
-### 13.3. Test trực tiếp XPath độc lập với Spring
+### 13.3. Testing XPath Expressions Independently of Spring
 
-Nếu muốn kiểm tra một biểu thức dài trước khi đưa vào annotation, có thể dùng JAXP XPath API:
+To test a complex expression before placing it into annotations, use the JAXP XPath API:
 
 ~~~java
 import javax.xml.XMLConstants;
@@ -1067,7 +1067,7 @@ import javax.xml.xpath.XPath;
 import javax.xml.xpath.XPathConstants;
 import javax.xml.xpath.XPathFactory;
 
-// document là DOM Document đã parse an toàn và namespace-aware.
+// document is a safely parsed, namespace-aware DOM Document.
 XPath xpath = XPathFactory.newInstance().newXPath();
 
 xpath.setNamespaceContext(new NamespaceContext() {
@@ -1100,30 +1100,30 @@ String orderId = (String) xpath.evaluate(
 );
 ~~~
 
-Đoạn trên minh họa namespace context của **JAXP**, không phải replacement bắt buộc cho `@Namespace` của Spring-WS. Nó giả định bạn đã có DOM `document` được parse an toàn; với những hệ thống cần xử lý nhiều prefix, nên viết một NamespaceContext hoàn chỉnh theo contract thay vì coi skeleton này là component production.
+This illustrates a **JAXP** `NamespaceContext`, not a mandatory replacement for Spring-WS `@Namespace`. It assumes a safely parsed DOM `document`; for production systems handling multiple prefixes, implement a complete `NamespaceContext` per contract rather than treating this skeleton as production code.
 
-Điểm đáng chú ý: prefix `ord` được ánh xạ trong code sang URI v1; nó không cần trùng prefix thật trong XML document.
+Notice: prefix `ord` maps to the v1 URI in code; it need not match whatever prefix the XML document used.
 
-### 13.4. Test qua SOAP HTTP thật vẫn cần thiết
+### 13.4. Real SOAP-over-HTTP Tests Are Still Essential
 
-`MockWebServiceClient` không kiểm tra tất cả:
+`MockWebServiceClient` does not verify everything:
 
-- `MessageDispatcherServlet` mapping.
-- HTTP Content-Type `text/xml` hay `application/soap+xml`.
-- SOAPAction/action của binding.
-- SOAP Envelope namespace và lỗi phiên bản.
-- Proxy, TLS, xác thực HTTP, timeout.
-- WS-Security Header/chữ ký/chứng chỉ được triển khai trong pipeline thực tế.
+- `MessageDispatcherServlet` URL mappings.
+- HTTP `Content-Type` (`text/xml` vs. `application/soap+xml`).
+- Binding `SOAPAction`/action headers.
+- SOAP Envelope namespaces and version mismatches.
+- Proxies, TLS, HTTP authentication, timeouts.
+- WS-Security headers/signatures/certificates in the real pipeline.
 
-Một integration test qua HTTP SOAP phải xác nhận XPath được đánh giá đúng sau khi message đã đi qua transport, interceptor và security stack. XSD/WSDL công bố cũng cần được kiểm tra bằng công cụ client độc lập.
+An HTTP SOAP integration test must verify XPath evaluates cleanly after messages pass through transport, interceptors, and the security stack. Published XSDs/WSDLs should also be tested with independent client tools.
 
-## 14. An toàn khi dùng XPath và XML đầu vào
+## 14. Security When Using XPath and Untrusted XML Input
 
-### 14.1. XPath injection và biểu thức động
+### 14.1. XPath Injection and Dynamic Expressions
 
-`@XPathParam` sử dụng biểu thức được khai báo tĩnh trong annotation; đây là cách tốt để tránh việc nối input người dùng vào XPath expression.
+`@XPathParam` uses static expressions in annotations, which safely prevents concatenating user input into XPath expressions.
 
-Không nên lấy một giá trị từ SOAP request rồi xây XPath theo cách:
+Never take a value from a SOAP request and build an XPath string like:
 
 ~~~java
 String expression =
@@ -1132,76 +1132,76 @@ String expression =
     "']";
 ~~~
 
-Nếu `userSuppliedSku` chứa ký tự XPath đặc biệt, biểu thức có thể bị thay đổi ý nghĩa, gây lỗi hoặc XPath injection. Khi thật sự cần XPath động, hãy sử dụng biến XPath hoặc xử lý dữ liệu theo một cách không đưa raw input vào cú pháp XPath.
+If `userSuppliedSku` contains XPath metacharacters, the expression's meaning can change, fail, or suffer XPath injection. If dynamic XPath is genuinely needed, use XPath variables or filter data without embedding raw input into XPath syntax.
 
-Trong bài toán chỉ cần lấy dữ liệu từ payload đã có schema, thường nên dùng một XPath **cố định** hoặc chuyển sang JAXB/domain filtering.
+When merely extracting data from schema-governed payloads, prefer **fixed static XPath** expressions or switch to JAXB/domain filtering.
 
-### 14.2. XXE và external entities
+### 14.2. XXE and External Entities
 
-XPath evaluation phụ thuộc vào việc XML được parse thành DOM/nguồn tương đương. Với XML từ nguồn không tin cậy, phải cấu hình XML parser/SOAP message stack để hạn chế DTD, external entities và truy cập tài nguyên ngoài.
+XPath evaluation depends on parsing XML into DOM or an equivalent source. For untrusted XML, configure XML parsers and the SOAP message stack to block DTDs, external entities, and external resource lookups.
 
-Không thể chống XXE chỉ bằng việc kiểm tra namespace trong XPath. Nếu sử dụng `DocumentBuilderFactory` để parse XML tự làm, cần bật secure-processing và cấm các tính năng external entity không cần thiết theo JAXP/runtime. Với Spring-WS, cần kiểm tra cấu hình SOAP message factory và các thư viện XML được dùng.
+Checking namespaces in XPath does not defend against XXE. If using `DocumentBuilderFactory` manually, enable secure processing and disallow unnecessary external entity features per JAXP/runtime. In Spring-WS, audit SOAP message factory settings and underlying XML libraries.
 
-### 14.3. XPath phức tạp có thể tốn tài nguyên
+### 14.3. Expensive XPath Expressions Can Exhaust Resources
 
-Các biểu thức dùng `//` quét nhiều node, predicates phức tạp hoặc materialize `NodeList` lớn có thể tăng chi phí CPU/bộ nhớ. Với request nhiều MB hoặc danh sách lớn, nên cân nhắc JAXB/StAX, streaming, giới hạn kích thước payload và số phần tử.
+Expressions using `//` across large trees, complex predicates, or materializing huge `NodeList`s can spike CPU and memory. For multi-megabyte requests or huge lists, consider JAXB/StAX, streaming, payload size caps, and element-count limits.
 
-Một đường dẫn cụ thể như:
+An explicit path like:
 
 ~~~xpath
 /ord:GetOrderRequest/ord:orderId
 ~~~
 
-thường dễ hiểu và ít rủi ro hơn:
+is clearer and less risky than:
 
 ~~~xpath
 //ord:orderId
 ~~~
 
-vì biểu thức thứ hai có thể chọn một `orderId` nằm ở nhánh khác ngoài ý định.
+because the second form can match an unintended `orderId` nested in another branch.
 
-### 14.4. Không dựa vào XPath để xác thực quyền hoặc chữ ký
+### 14.4. Do Not Rely on XPath to Verify Authorization or Signatures
 
-SOAP Header có thể chứa WS-Security tokens/chữ ký, còn payload chứa dữ liệu nghiệp vụ. Việc XPath chọn đúng `orderId` **không chứng minh** người gọi có quyền xem đơn hoặc thông điệp có chữ ký hợp lệ.
+SOAP Headers may carry WS-Security tokens/signatures while the Body carries business data. XPath locating `orderId` **never proves** the caller is authorized to view the order or that the signature is valid.
 
-Hãy đặt xác thực/trust policy, WS-Security và domain authorization đúng tầng. Nếu SOAP Body được ký, đảm bảo toàn bộ pipeline kiểm tra chữ ký trước khi ứng dụng tin cậy dữ liệu; không sửa XML đã ký theo cách vô tình làm mất hiệu lực chữ ký.
+Place authentication/trust policies, WS-Security, and domain authorization in their proper layers. If the SOAP Body is signed, ensure the pipeline verifies signatures before trusting data, and never mutate signed XML in ways that invalidate signatures.
 
-## 15. Những lỗi thường gặp và cách chẩn đoán
+## 15. Common Pitfalls and How to Diagnose Them
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng kiểm tra |
+| Symptom | Possible Cause | Where to Check |
 |---|---|---|
-| XPath trả chuỗi rỗng dù XML có element | Thiếu `@Namespace`, sai prefix mapping | Kiểm tra `targetNamespace`, `@Namespace` và XPath |
-| XPath không chọn element khi XML dùng default namespace | Viết XPath không prefix | Dùng prefix trong XPath và ánh xạ URI đúng |
-| Gửi prefix khác làm test fail | So prefix/string thay vì QName | So URI namespace + local name |
-| @PayloadRoot nhận request nhưng XPath không có dữ liệu | XPath viết theo SOAP Envelope hoặc đường dẫn sai | Bắt đầu từ payload root |
-| XPath attribute trả rỗng | Attribute unqualified nhưng XPath có prefix, hoặc ngược lại | Kiểm tra `attributeFormDefault`, `form` |
-| Boolean trả true khi XML chứa false | Dùng `boolean(node-set)` để kiểm tra giá trị | Phân biệt node presence và giá trị xs:boolean |
-| XML `<x/>` và absent cùng ra `""` | Dùng `string(...)` | Kiểm tra presence/nil trước khi diễn giải |
-| Trả chỉ item đầu tiên | Dùng String XPath cho node-set nhiều phần tử | Sử dụng `NodeList` hoặc JAXB List |
-| Converter không xử lý được kiểu tham số | Chọn kiểu ngoài hỗ trợ và ConversionService không có converter | Thử String/Node/NodeList hoặc cấu hình converter |
-| Request vi phạm XSD vẫn vào nghiệp vụ | Chưa bật validation hoặc schema không đầy đủ | PayloadValidatingInterceptor, test negative |
-| Runtime báo không có endpoint adapter | Annotation infrastructure/bean context thiếu | `@EnableWs`, `<sws:annotation-driven/>`, resolver |
-| Request v2 đến endpoint v1 | QName/versioning bị bỏ qua hoặc bypass mapping | Không dùng local-name-only workaround |
-| SOAP Fault khác kỳ vọng | SOAP version/resolver/interceptor cấu hình khác | Kiểm tra binding, Fault và HTTP status |
+| XPath returns empty string despite XML having the element | Missing `@Namespace` or wrong prefix mapping | Check `targetNamespace`, `@Namespace`, and XPath |
+| XPath misses element when XML uses default namespace | Unprefixed XPath written | Add prefix in XPath mapped to the right URI |
+| Sending a different prefix breaks tests | Comparing prefix strings instead of QNames | Match namespace URI + local name |
+| `@PayloadRoot` matches yet XPath returns nothing | XPath anchored at SOAP Envelope or wrong path | Anchor from payload root |
+| Attribute XPath returns empty | Unqualified attribute queried with prefix, or vice versa | Check `attributeFormDefault` and `form` |
+| Boolean returns `true` when XML says `false` | Using `boolean(node-set)` to test value | Distinguish node presence from `xs:boolean` value |
+| `<x/>` and absent element both return `""` | Using `string(...)` | Check presence/`nil` before interpreting value |
+| Only the first item is returned | Binding multi-node XPath to `String` | Use `NodeList` or JAXB `List` |
+| Converter fails for parameter type | Unsupported type with no `ConversionService` converter | Use `String`/`Node`/`NodeList` or register converter |
+| XSD-invalid request reaches business logic | Validation disabled or incomplete schema | `PayloadValidatingInterceptor` and negative tests |
+| Runtime reports missing endpoint adapter | Missing annotation infra or bean context | `@EnableWs`, `<sws:annotation-driven/>`, resolvers |
+| v2 request hits v1 endpoint | QName/versioning bypassed | Eliminate `local-name()` workarounds |
+| Unexpected SOAP Fault | Differing SOAP version/resolver/interceptor config | Check bindings, Fault mapping, and HTTP status |
 
-### 15.1. Quy trình debug ngắn
+### 15.1. Short Debugging Workflow
 
-Nếu endpoint nhận được request nhưng `orderId` rỗng:
+If the endpoint receives requests yet `orderId` arrives empty:
 
-1. Xác nhận raw SOAP payload (đã che dữ liệu nhạy cảm), QName root và namespace URI.
-2. Kiểm tra `@PayloadRoot(namespace=..., localPart=...)`.
-3. Kiểm tra biểu thức XPath bắt đầu từ payload root.
-4. Kiểm tra `@Namespace`/ `@Namespaces` trong method/class/package và thứ tự override.
-5. Kiểm tra local element/attribute thực sự có namespace nào theo XSD.
-6. Tạo fixture XML tối giản và thử XPath namespace-aware độc lập.
-7. Kiểm tra schema validation đã bật và chặn dữ liệu không hợp lệ.
-8. Chạy lại integration test qua Spring-WS và một client SOAP độc lập.
+1. Inspect the raw SOAP payload (masking sensitive data), root QName, and namespace URI.
+2. Verify `@PayloadRoot(namespace=..., localPart=...)`.
+3. Confirm XPath starts from the payload root.
+4. Check `@Namespace`/`@Namespaces` on method, class, and package plus override order.
+5. Check which elements/attributes actually carry namespaces per XSD.
+6. Build a minimal XML fixture and test namespace-aware XPath standalone.
+7. Confirm schema validation is enabled and blocking invalid payloads.
+8. Re-run integration tests through Spring-WS and an independent SOAP client.
 
-Không sửa bằng cách bỏ namespace khỏi XPath hoặc lấy phần tử đầu tiên tên `orderId` ở bất cứ vị trí nào mà không có contract cho phép.
+Never "fix" this by stripping namespaces from XPath or grabbing the first `orderId` anywhere in the document without contract approval.
 
-## 16. Thực hành nâng cao: nhiều namespace và giá trị boolean
+## 16. Advanced Practice: Multiple Namespaces and Boolean Values
 
-Cho payload:
+Given payload:
 
 ~~~xml
 <ord:SubmitOrderRequest
@@ -1220,59 +1220,58 @@ Cho payload:
 </ord:SubmitOrderRequest>
 ~~~
 
-Giả sử XSD đã khai báo các elements tương ứng, includeHistory kiểu xs:boolean và note nillable.
+Assume the XSD declares these elements accordingly, with `includeHistory` as `xs:boolean` and `note` as `nillable`.
 
-Hãy hoàn thành:
+Complete the following:
 
-1. Khai báo `@PayloadRoot` cho `SubmitOrderRequest`.
-2. Khai báo `@Namespaces` cho `ord`, `com`, `xsi`.
-3. Viết `@XPathParam` lấy `orderId` dạng String.
-4. Viết `@XPathParam` lấy `tenantId` trong `ord:meta/com:tenantId`.
-5. Viết XPath kiểm tra `note` có hiện diện hay không.
-6. Viết XPath xác định `note` có `xsi:nil="true"` hay `"1"` không.
-7. Giải thích tại sao phép so sánh `includeHistory = 'true'` không đủ để đọc mọi lexical form hợp lệ của xs:boolean.
-8. Viết test đổi prefix trong XML nhưng giữ namespace, và test đổi URI namespace thì phải không còn được định tuyến như v1.
-9. Gửi request vi phạm XSD; xác nhận service không xử lý side effect.
-10. Chọn giữa XPath và JAXB nếu số item tăng lên hàng trăm và xuất hiện nhiều nhánh xs:choice.
+1. Declare `@PayloadRoot` for `SubmitOrderRequest`.
+2. Declare `@Namespaces` for `ord`, `com`, and `xsi`.
+3. Write `@XPathParam` to extract `orderId` as a `String`.
+4. Write `@XPathParam` to extract `tenantId` at `ord:meta/com:tenantId`.
+5. Write XPath checking whether `note` is present.
+6. Write XPath determining whether `note` has `xsi:nil="true"` or `"1"`.
+7. Explain why comparing `includeHistory = 'true'` is insufficient for all valid lexical forms of `xs:boolean`.
+8. Write a test changing XML prefixes while keeping namespaces intact, and a test changing the namespace URI to ensure it no longer routes as v1.
+9. Send an XSD-invalid request and verify the service causes zero side effects.
+10. Choose between XPath and JAXB if `item` count grows into the hundreds and multiple `xs:choice` branches appear.
 
-**Tiêu chí hoàn thành:** Kết quả lấy dữ liệu không phụ thuộc prefix trong XML, không âm thầm bỏ qua namespace, phân biệt rõ trường hợp vắng mặt/nil và từ chối request sai hợp đồng theo đúng cấu hình.
+**Completion criteria:** extraction is independent of XML prefixes, never silently drops namespaces, clearly distinguishes absent/nil cases, and rejects contract-invalid requests per configuration.
 
-## 17. Checklist khi dùng @XPathParam trong sản xuất
+## 17. Production Checklist for `@XPathParam`
 
-- [ ] `@Endpoint` được component scan và annotation infrastructure đã kích hoạt.
-- [ ] `@PayloadRoot` khớp QName của payload root trong XSD/WSDL.
-- [ ] XPath được viết từ **payload**, không mặc định từ SOAP Envelope.
-- [ ] Mọi prefix dùng trong XPath đều được khai báo bằng `@Namespace` hoặc `@Namespaces`.
-- [ ] Đã kiểm tra annotation ở method/class/package và trường hợp override prefix.
-- [ ] XML default namespace được xử lý bằng prefix trong XPath.
-- [ ] Attribute có/không namespace được chọn đúng theo XSD.
-- [ ] Kiểu `@XPathParam` có hỗ trợ trực tiếp hoặc qua ConversionService.
-- [ ] Không dùng `boolean(node-set)` khi muốn đọc giá trị xs:boolean.
-- [ ] Không dùng `double` cho tiền tệ cần độ chính xác thập phân.
-- [ ] Có xử lý rõ ràng missing/empty/nil và danh sách nhiều node.
-- [ ] `PayloadValidatingInterceptor`/schema validation và domain validation được áp dụng đúng.
-- [ ] Biểu thức XPath tĩnh hoặc có cơ chế tránh injection khi thực sự cần XPath động.
-- [ ] XML parser và SOAP stack được cấu hình bảo mật, giới hạn tài nguyên.
-- [ ] Có test đổi prefix, default namespace, sai namespace, sai QName và negative XSD.
-- [ ] Có integration test SOAP/HTTP và interoperability test với client độc lập khi cần.
+- [ ] `@Endpoint` is component-scanned and annotation infrastructure is enabled.
+- [ ] `@PayloadRoot` matches the payload root QName in XSD/WSDL.
+- [ ] XPath expressions start from the **payload**, never assuming SOAP Envelope.
+- [ ] Every prefix in XPath is declared with `@Namespace` or `@Namespaces`.
+- [ ] Method/class/package annotations and prefix overrides have been audited.
+- [ ] Default XML namespaces are handled via prefixes in XPath.
+- [ ] Namespaced vs. unnamespaced attributes match the XSD.
+- [ ] `@XPathParam` parameter types are supported directly or via `ConversionService`.
+- [ ] `boolean(node-set)` is never misused to read `xs:boolean` values.
+- [ ] `double` is never used for monetary amounts requiring decimal precision.
+- [ ] Missing/empty/nil and multi-node lists are handled explicitly.
+- [ ] `PayloadValidatingInterceptor`/schema validation and domain validation are enforced properly.
+- [ ] XPath expressions are static, or protected against injection if dynamic XPath is truly required.
+- [ ] XML parsers and the SOAP stack are hardened with resource limits.
+- [ ] Tests cover prefix changes, default namespaces, wrong namespaces, wrong QNames, and negative XSD cases.
+- [ ] SOAP/HTTP integration tests and independent client interoperability tests run when required.
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-- **`@XPathParam`** đưa kết quả XPath vào tham số endpoint; nó không phải cơ chế định tuyến endpoint hay trình xác thực XSD.
-- **`@PayloadRoot`** chọn endpoint theo QName payload; **`@Namespace`/`@Namespaces`** gắn prefix của XPath với namespace URI.
-- **Prefix trong XML không cần trùng prefix trong Java XPath**. Quan trọng là URI namespace và local name.
-- **Default namespace của XML không tự áp dụng cho tên unprefixed trong XPath 1.0**; dùng prefix khai báo tường minh.
-- **Attribute không có prefix thường không thuộc default namespace**, khác với element.
-- **XPath boolean, string và node-set có semantics riêng**; đặc biệt cần cẩn thận khi node vắng mặt, rỗng, nil hoặc lặp lại.
-- **XPath thích hợp cho việc trích một vài trường đơn giản**; với payload phức tạp nên cân nhắc JAXB/OXM hoặc cách xử lý XML thích hợp.
-- **Contract-first và security không phụ thuộc cách trích dữ liệu**: vẫn cần XSD validation, SOAP Fault, kiểm tra quyền và WS-Security khi hợp đồng yêu cầu.
+- **`@XPathParam`** injects XPath evaluation results into endpoint parameters; it is neither an endpoint routing mechanism nor an XSD validator.
+- **`@PayloadRoot`** selects endpoints by payload QName; **`@Namespace`/`@Namespaces`** bind XPath prefixes to namespace URIs.
+- **Prefixes in XML do not have to match prefixes in Java XPath.** Only namespace URIs and local names matter.
+- **XML default namespaces do not automatically apply to unprefixed names in XPath 1.0**; declare and use prefixes explicitly.
+- **Unprefixed attributes generally do not belong to the default namespace**, unlike elements.
+- **XPath booleans, strings, and node-sets have distinct semantics**; be careful with absent, empty, nil, and repeating nodes.
+- **XPath suits extracting a few simple fields**; for complex payloads, favor JAXB/OXM or structured XML processing.
+- **Contract-first and security do not depend on the extraction technique**: XSD validation, SOAP Faults, authorization, and WS-Security remain mandatory per contract.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
 - [Spring-WS Reference — `@XPathParam`](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/)
 - [Spring-WS API — `XPathParam`](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/server/endpoint/annotation/XPathParam.html)
 - [Spring-WS API — `Namespace`](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/server/endpoint/annotation/Namespace.html)
 - [Spring-WS API — `Namespaces`](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/server/endpoint/annotation/Namespaces.html)
 
-**Câu hỏi tự kiểm tra:** Một SOAP client gửi `GetOrderRequest` dưới dạng default namespace `xmlns="urn:example:orders:v1"` và có `orderId` hợp lệ. Endpoint dùng `@PayloadRoot(namespace="urn:example:orders:v1", localPart="GetOrderRequest")` nhưng `@XPathParam("/GetOrderRequest/orderId")` trả giá trị rỗng. Vì sao request vẫn được định tuyến đúng nhưng XPath không tìm thấy dữ liệu? Hãy sửa annotation, phân biệt thêm trường hợp `@correlationId` và nêu một test bảo đảm cách sửa không phụ thuộc prefix trong XML.
-
+**Self-check question:** A SOAP client sends `GetOrderRequest` using default namespace `xmlns="urn:example:orders:v1"` with a valid `orderId`. The endpoint uses `@PayloadRoot(namespace="urn:example:orders:v1", localPart="GetOrderRequest")`, yet `@XPathParam("/GetOrderRequest/orderId")` returns empty. Why did routing succeed while XPath found nothing? Fix the annotations, distinguish the `@correlationId` attribute case, and describe a test confirming the fix does not depend on XML prefixes.

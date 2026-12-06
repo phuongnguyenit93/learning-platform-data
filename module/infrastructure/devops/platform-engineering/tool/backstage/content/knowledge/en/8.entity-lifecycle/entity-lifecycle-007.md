@@ -1,28 +1,28 @@
-# Đổi tên, chuyển namespace hoặc thay chủ sở hữu có đánh giá tác động
+# Renaming, Changing Namespaces, or Transferring Ownership with Impact Assessment
 
-> **Chương: Vòng đời entity.** Trong **DEVOPS_BACKSTAGE**, entity của Software Catalog là định danh được các Component, API, Resource, Group, System và plugin cùng tham chiếu. Đổi tên, chuyển namespace hoặc thay owner có thể ảnh hưởng tới nhiều entity và công cụ tích hợp. Thực hiện thay đổi an toàn cần hiểu entity reference, tìm toàn bộ nơi đang dùng reference đó, lập kế hoạch migration và xác minh kết quả sau khi Catalog xử lý.
+> **Chapter: Entity Lifecycle.** In **DEVOPS_BACKSTAGE**, a Software Catalog entity serves as an identifier referenced jointly by Components, APIs, Resources, Groups, Systems, and plugins. Renaming, changing namespaces, or changing the owner can affect multiple entities and integrated tools. Executing changes safely requires understanding entity references, locating all places using that reference, planning the migration, and verifying results after Catalog processing.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao đổi `metadata.name` hoặc `metadata.namespace` làm thay đổi định danh entity.
-2. Phân biệt thay đổi định danh với thay đổi ownership.
-3. Tìm các entity và tích hợp đang tham chiếu tới entity sắp thay đổi.
-4. Lập kế hoạch chuyển đổi cho owner, dependency, Group membership, links và công cụ bên ngoài.
-5. Thực hiện migration qua nguồn dữ liệu có thẩm quyền, kiểm tra Catalog processing và xử lý entity cũ.
-6. Thiết kế rollback, kiểm soát duplicate và tiêu chí hoàn thành migration.
-7. Nhận biết rằng metadata ownership không tự đồng bộ quyền trên Git, Kubernetes, CI/CD hoặc hệ thống khác.
+1. Explain why changing `metadata.name` or `metadata.namespace` alters entity identity.
+2. Distinguish identity changes from ownership changes.
+3. Find entities and integrations referencing the entity about to change.
+4. Plan migrations for owners, dependencies, Group memberships, links, and external tools.
+5. Execute migrations through authoritative data sources, verify Catalog processing, and handle old entities.
+6. Design rollbacks, duplicate controls, and migration completion criteria.
+7. Recognize that metadata ownership does not automatically synchronize permissions in Git, Kubernetes, CI/CD, or other systems.
 
-## 2. Entity reference là định danh được nhiều thành phần sử dụng
+## 2. Entity References Are Identifiers Used Across Multiple Components
 
-Một entity trong Catalog có định danh chuẩn được hình thành từ ba phần:
+An entity in the Catalog has a canonical identifier formed from three parts:
 
 ```text
 <kind>:<namespace>/<name>
 ```
 
-Ví dụ:
+Examples:
 
 | Entity | Entity reference |
 |---|---|
@@ -31,7 +31,7 @@ Ví dụ:
 | API | `api:default/notification-api` |
 | Resource | `resource:default/notification-db` |
 
-Trong descriptor:
+In a descriptor:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -45,85 +45,85 @@ spec:
   owner: group:default/platform-team
 ```
 
-`metadata.name` và `metadata.namespace` xác định phần tên và namespace của entity. Nếu không khai báo namespace, Backstage thường dùng namespace mặc định `default`. `kind` cũng là một phần của reference: Component và Resource cùng tên vẫn là hai entity khác nhau.
+`metadata.name` and `metadata.namespace` define the name and namespace segments of the entity. If namespace is omitted, Backstage typically uses the default namespace `default`. `kind` is also part of the reference: a Component and a Resource with the same name are still two distinct entities.
 
-Entity reference được dùng trong nhiều nơi:
+Entity references are used in many places:
 
-- `spec.owner` tham chiếu Group hoặc User chịu trách nhiệm.
-- `spec.system` tham chiếu System chứa Component.
-- `spec.subcomponentOf` tham chiếu Component cha.
-- `spec.dependsOn` tham chiếu entity mà Component phụ thuộc.
-- `spec.providesApis` và `spec.consumesApis` tham chiếu API.
-- `spec.members`, `spec.children` trong Group mô tả quan hệ thành viên và nhóm con.
-- Plugin, route, link, automation hoặc file cấu hình bên ngoài có thể lưu entity reference.
+- `spec.owner` references the responsible Group or User.
+- `spec.system` references the System containing the Component.
+- `spec.subcomponentOf` references the parent Component.
+- `spec.dependsOn` references entities the Component depends on.
+- `spec.providesApis` and `spec.consumesApis` reference APIs.
+- `spec.members` and `spec.children` in a Group describe membership and child group relationships.
+- Plugins, routes, links, automation, or external configuration files may store entity references.
 
-Vì vậy một entity reference không chỉ là chuỗi xuất hiện trong một YAML. Nó là hợp đồng định danh được các phần khác của portal và tổ chức sử dụng.
+Therefore, an entity reference is not merely a string appearing in one YAML file. It is an identity contract relied upon by other parts of the portal and organization.
 
-## 3. Ba loại thay đổi và mức ảnh hưởng
+## 3. Three Types of Changes and Their Impact Scope
 
-| Thay đổi | Field thường sửa | Entity reference có đổi? | Phạm vi tác động chính |
+| Change | Typically Edited Field | Does Entity Reference Change? | Primary Impact Scope |
 |---|---|---|---|
-| Đổi tên | `metadata.name` | **Có** | Tất cả tham chiếu tới tên cũ, URL, automation và liên kết |
-| Chuyển namespace | `metadata.namespace` | **Có** | Tất cả tham chiếu đang dùng namespace cũ |
-| Thay owner | `spec.owner` | **Không** đổi định danh Component | Ownership relation, quy trình vận hành và quyền ở hệ thống ngoài nếu có tích hợp |
+| Rename | `metadata.name` | **Yes** | All references to the old name, URLs, automation, and links |
+| Change namespace | `metadata.namespace` | **Yes** | All references using the old namespace |
+| Change owner | `spec.owner` | **No** (Component identity unchanged) | Ownership relations, operational workflows, and external system permissions if integrated |
 
-Ví dụ:
+Example:
 
 ```text
 component:default/notification-service
         |
-        | đổi metadata.name
+        | change metadata.name
         v
 component:default/messaging-service
 
 component:default/notification-service
         |
-        | đổi metadata.namespace
+        | change metadata.namespace
         v
 component:platform/notification-service
 
 component:default/notification-service
         |
-        | đổi spec.owner
+        | change spec.owner
         v
 component:default/notification-service
   owner: group:default/messaging-team
 ```
 
-Đổi `metadata.title` hoặc `metadata.description` chỉ thay nội dung hiển thị, không thay entity reference. Đây thường là lựa chọn phù hợp khi chỉ muốn đổi tên thân thiện trên portal.
+Changing `metadata.title` or `metadata.description` only alters displayed content without changing the entity reference. This is often the right choice when you only want to change the friendly display name on the portal.
 
-### 3.1 Phân biệt identity và ownership
+### 3.1 Distinguishing Identity and Ownership
 
-- **Identity** trả lời: entity nào đang được tham chiếu?
-- **Ownership** trả lời: ai chịu trách nhiệm với entity đó?
-- **Authorization** trả lời: principal nào được phép thực hiện hành động nào?
+- **Identity** answers: which entity is being referenced?
+- **Ownership** answers: who is responsible for that entity?
+- **Authorization** answers: which principal is permitted to perform which action?
 
-Ba câu hỏi này có liên quan nhưng không thể thay thế nhau. Đổi owner không tự chuyển quyền truy cập repository, cloud account hoặc Kubernetes namespace. Đổi entity reference cũng không tự cập nhật mọi plugin hoặc hệ thống ngoài.
+These three questions are related but not interchangeable. Changing the owner does not automatically transfer repository, cloud account, or Kubernetes namespace access permissions. Changing an entity reference also does not automatically update every plugin or external system.
 
-## 4. Đánh giá tác động trước khi sửa
+## 4. Assessing Impact Before Making Edits
 
-Không bắt đầu migration bằng cách sửa ngay một file. Trước tiên hãy lập danh sách các nơi sử dụng entity reference cũ.
+Do not begin a migration by immediately editing one file. First compile a list of places using the old entity reference.
 
-### 4.1 Những nơi cần tìm
+### 4.1 Where to Search
 
-| Vị trí | Ví dụ tham chiếu | Rủi ro nếu bỏ sót |
+| Location | Example Reference | Risk If Missed |
 |---|---|---|
-| Component descriptor khác | `dependsOn`, `subcomponentOf`, `system` | Dependency graph thiếu hoặc sai |
-| API descriptor | `spec.owner`, quan hệ provider/consumer | API không còn gắn đúng service/team |
-| Group descriptor | `members`, `children` | Thành viên/nhóm con không phân giải |
-| System/Domain descriptor | `owner`, `domain` | Cấu trúc hệ thống và trách nhiệm bị lệch |
-| Software Template | Giá trị owner mặc định, tham số hoặc output | Entity mới được tạo vẫn trỏ tới owner cũ |
-| TechDocs và links | URL entity hoặc link nội bộ | Liên kết tới trang cũ |
-| Permission policy | Điều kiện theo entity ref hoặc owner | Quyền được tính sai hoặc bị từ chối |
-| CI/CD và automation | Entity ref trong config, webhook, job | Pipeline cập nhật sai service |
-| Dashboard/monitoring | Label, annotation hoặc URL chứa ref | Trang tích hợp không tìm đúng entity |
-| Tài liệu và runbook | Tên, URL và ví dụ tham chiếu | Người vận hành dùng định danh lỗi thời |
+| Other Component descriptors | `dependsOn`, `subcomponentOf`, `system` | Incomplete or broken dependency graph |
+| API descriptors | `spec.owner`, provider/consumer relations | APIs no longer linked to the right service/team |
+| Group descriptors | `members`, `children` | Members/sub-groups fail to resolve |
+| System/Domain descriptors | `owner`, `domain` | System structure and accountability diverge |
+| Software Templates | Default owner values, parameters, or outputs | Newly created entities still point to the old owner |
+| TechDocs and links | Entity URLs or internal links | Links lead to old pages |
+| Permission policies | Conditions by entity ref or owner | Permissions computed wrongly or denied |
+| CI/CD and automation | Entity refs in configs, webhooks, jobs | Pipelines update the wrong service |
+| Dashboards/monitoring | Labels, annotations, or URLs containing refs | Integration pages fail to locate the right entity |
+| Documentation and runbooks | Names, URLs, and reference examples | Operators use outdated identifiers |
 
-Không phải mọi hệ thống đều dùng entity reference trực tiếp. Một số nơi chỉ dùng repository slug, service ID hoặc URL. Hãy xác định khóa mà từng tích hợp thực sự lưu.
+Not every system uses entity references directly. Some places only store a repository slug, service ID, or URL. Identify the exact keys stored by each integration.
 
-### 4.2 Tìm tham chiếu trong repository
+### 4.2 Searching References in Repositories
 
-Trong repository chứa catalog descriptors và cấu hình có liên quan, có thể tìm chuỗi reference cũ:
+In repositories containing catalog descriptors and related configurations, search for the old reference strings:
 
 ```bash
 rg -n -i "notification-service" .
@@ -131,33 +131,33 @@ rg -n -i "group:default/platform-team" .
 rg -n -i "component:default/notification-service" .
 ```
 
-Lệnh tìm kiếm chỉ giúp phát hiện tham chiếu trong các file nằm trong phạm vi repository. Nó không tìm được mọi nơi trong database, Git provider, permission service, dashboard, ticket system hoặc các repository mà bạn không có quyền truy cập.
+Search commands only detect references in files within repository scope. They will not find occurrences in databases, Git providers, permission services, dashboards, ticketing systems, or repositories you lack access to.
 
-Ghi lại kết quả theo loại tài nguyên, owner của file, nơi cập nhật và cách xác minh. Đặc biệt kiểm tra các template sinh entity mới vì chúng có thể tiếp tục tạo ra reference cũ sau khi migration hoàn tất.
+Record findings by resource type, file owner, update location, and verification method. In particular, check templates that generate new entities because they can keep producing the old reference after migration finishes.
 
-### 4.3 Lập impact map
+### 4.3 Building an Impact Map
 
 ```mermaid
 flowchart TD
   OLD["component:default/notification-service"]
-  OLD --> C["Component / API / Resource<br/>đang tham chiếu"]
-  OLD --> G["System / Group / Domain<br/>và quan hệ"]
-  OLD --> T["Software Templates<br/>và scaffolder outputs"]
-  OLD --> P["Permission policy<br/>và automation"]
-  OLD --> D["Docs / dashboard / links"]
-  C --> PLAN["Danh sách migration"]
+  OLD --> C["Referencing Components / APIs / Resources"]
+  OLD --> G["Systems / Groups / Domains<br/>and relations"]
+  OLD --> T["Software Templates<br/>and scaffolder outputs"]
+  OLD --> P["Permission policies<br/>and automation"]
+  OLD --> D["Docs / dashboards / links"]
+  C --> PLAN["Migration list"]
   G --> PLAN
   T --> PLAN
   P --> PLAN
   D --> PLAN
-  PLAN --> VERIFY["Xác minh refs mới<br/>và xử lý refs cũ"]
+  PLAN --> VERIFY["Verify new refs<br/>and handle old refs"]
 ```
 
-Impact map cần ghi rõ từng reference cũ có được thay bằng reference mới hay được giữ lại có chủ đích. Không xóa entity đích trước khi biết các consumer còn phụ thuộc.
+The impact map should specify whether each old reference is replaced by the new reference or intentionally retained. Do not delete the target entity before knowing which consumers still depend on it.
 
-## 5. Đổi tên entity: thay metadata.name
+## 5. Renaming an Entity: Changing `metadata.name`
 
-Giả sử Component hiện tại:
+Suppose the current Component is:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -172,16 +172,16 @@ spec:
   owner: group:default/platform-team
 ```
 
-Đội sản phẩm muốn đổi định danh thành `messaging-service`.
+The product team wants to change its technical identifier to `messaging-service`.
 
-### 5.1 Reference cũ và mới
+### 5.1 Old and New References
 
 ```text
-Cũ: component:default/notification-service
-Mới: component:default/messaging-service
+Old: component:default/notification-service
+New: component:default/messaging-service
 ```
 
-Descriptor sau thay đổi:
+Descriptor after the change:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -196,13 +196,13 @@ spec:
   owner: group:default/platform-team
 ```
 
-Thay đổi `metadata.name` tạo ra một entity reference khác. Những entity đang tham chiếu `component:default/notification-service` không tự động chuyển sang `component:default/messaging-service`.
+Changing `metadata.name` produces a different entity reference. Entities currently referencing `component:default/notification-service` do not automatically switch to `component:default/messaging-service`.
 
-### 5.2 Cập nhật consumer references
+### 5.2 Updating Consumer References
 
-Ví dụ một Component khác phụ thuộc vào service:
+Example of another Component depending on the service:
 
-Trước:
+Before:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -217,7 +217,7 @@ spec:
     - component:default/notification-service
 ```
 
-Sau:
+After:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -232,34 +232,34 @@ spec:
     - component:default/messaging-service
 ```
 
-Tương tự, tìm và cập nhật `subcomponentOf`, `system`, `providesApis`, `consumesApis`, `owner` nếu owner đích cũng đổi, cùng các field reference khác có trong schema.
+Similarly, find and update `subcomponentOf`, `system`, `providesApis`, `consumesApis`, `owner` if the target owner also changed, and any other reference fields present in the schema.
 
-### 5.3 Migration theo các bước
+### 5.3 Step-by-Step Migration
 
-1. Xác nhận tên mới chưa được dùng bởi một entity cùng kind/namespace.
-2. Kiểm tra entity reference cũ trong tất cả descriptor, template và cấu hình liên quan.
-3. Chọn thời điểm migration và thông báo cho team sở hữu consumer.
-4. Cập nhật descriptor nguồn có thẩm quyền và toàn bộ consumer references trong các pull request có liên quan.
-5. Cập nhật các plugin, permission policy, automation và URL ngoài Catalog.
-6. Để Catalog xử lý các thay đổi; kiểm tra entity mới và quan hệ.
-7. Xác minh không còn consumer hợp lệ nào phụ thuộc reference cũ.
-8. Xử lý entity cũ theo cách quản lý nguồn tương ứng và xác nhận Catalog không còn bản ghi stale.
+1. Confirm the new name is not already used by an entity of the same kind/namespace.
+2. Audit the old entity reference across all descriptors, templates, and related configs.
+3. Pick a migration window and notify consumer owning teams.
+4. Update the authoritative source descriptor and all consumer references in related pull requests.
+5. Update plugins, permission policies, automation, and URLs outside the Catalog.
+6. Let the Catalog process the changes; inspect the new entity and relations.
+7. Verify no valid consumer still depends on the old reference.
+8. Handle the old entity per its source management mechanism and confirm the Catalog retains no stale records.
 
-Không giả định Catalog sẽ luôn tự xóa entity cũ theo cùng một cách. Kết quả phụ thuộc cách entity được cung cấp: location tĩnh, GitHub Discovery, entity provider hay provider tùy chỉnh. Kiểm tra nguồn sở hữu entity và semantics của provider trước khi cleanup.
+Do not assume the Catalog will always auto-delete the old entity in the same way. Behavior depends on how the entity is supplied: static location, GitHub Discovery, entity provider, or custom provider. Verify source ownership and provider semantics before cleanup.
 
-### 5.4 URL và liên kết người dùng
+### 5.4 URLs and User Links
 
-Route trang entity thường chứa kind, namespace và name. Đổi name có thể làm thay đổi URL. Hãy tìm những nơi chia sẻ URL entity: tài liệu, chat nội bộ, ticket, bookmark, dashboard và output link của Software Template.
+Entity page routes typically include kind, namespace, and name. Changing the name can change the URL. Track down shared entity URLs: documentation, internal chats, tickets, bookmarks, dashboards, and Software Template output links.
 
-Nếu portal có redirect hoặc alias do tổ chức tự triển khai, hãy xác minh hành vi đó. Không mặc định Backstage cung cấp alias tự động cho entity ref cũ.
+If the portal has organization-implemented redirects or aliases, verify that behavior. Do not assume Backstage provides automatic aliases for old entity refs.
 
-## 6. Chuyển namespace: thay metadata.namespace
+## 6. Changing Namespace: Editing `metadata.namespace`
 
-Namespace giúp phân vùng entity name. Chuyển namespace thường được dùng khi tổ chức thay đổi cấu trúc quản lý, tách tenant hoặc chuyển entity vào phạm vi tên khác.
+Namespaces partition entity names. Changing namespaces is often done when an organization restructures governance, separates tenants, or moves entities into a different naming scope.
 
-Ví dụ:
+Example:
 
-Trước:
+Before:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -273,7 +273,7 @@ spec:
   owner: group:default/platform-team
 ```
 
-Sau:
+After:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -287,36 +287,36 @@ spec:
   owner: group:default/platform-team
 ```
 
-Entity reference thay đổi:
+Entity reference changes:
 
 ```text
 component:default/notification-service
 component:platform/notification-service
 ```
 
-### 6.1 Kiểm tra các reference liên quan namespace
+### 6.1 Checking Namespace-Related References
 
-Khi chuyển namespace, không chỉ cập nhật URL của Component. Kiểm tra:
+When changing namespaces, do not just update the Component's URL. Check:
 
-- Mọi reference có prefix `component:default/notification-service`.
-- Các owner/system/API/resource references nếu chính những entity đó cũng được chuyển namespace.
-- Các reference không ghi namespace rõ ràng; giá trị mặc định có thể được hiểu là `default`.
-- Template, automation, permission policy và config có giả định entity nằm trong `default`.
-- Các tích hợp bên ngoài lưu entity ref dạng chuỗi.
+- Every reference prefixed with `component:default/notification-service`.
+- Owner/system/API/resource references if those entities themselves are also changing namespaces.
+- References that omit an explicit namespace; the default may be interpreted as `default`.
+- Templates, automation, permission policies, and configs assuming the entity resides in `default`.
+- External integrations storing entity refs as strings.
 
-Nếu Group owner vẫn ở namespace `default`, giữ nguyên `group:default/platform-team`. Chỉ thay namespace của owner khi Group cũng được chuyển và đã có kế hoạch migration riêng.
+If the owner Group remains in the `default` namespace, keep `group:default/platform-team`. Change the owner's namespace only if the Group itself is also moving with its own migration plan.
 
-### 6.2 Namespace không phải môi trường triển khai
+### 6.2 Namespace Is Not Deployment Environment
 
-Không dùng namespace Catalog để thay thế `dev`, `staging`, `production` nếu tổ chức chưa có mô hình namespace như vậy. Namespace là thành phần của entity identity; lifecycle là giai đoạn phần mềm; môi trường triển khai là một khái niệm khác.
+Do not use Catalog namespaces to replace `dev`, `staging`, `production` unless your organization deliberately models namespaces that way. Namespace is part of entity identity; lifecycle is the software stage; deployment environment is a separate concept.
 
-Một Component có thể có namespace `platform`, lifecycle `production`, nhưng đang được triển khai ở nhiều Kubernetes namespace hoặc nhiều region.
+One Component can have namespace `platform` and lifecycle `production`, yet be deployed across multiple Kubernetes namespaces or regions.
 
-## 7. Thay owner: cập nhật spec.owner
+## 7. Transferring Ownership: Updating `spec.owner`
 
-Owner transfer thường không đổi entity identity. Đây là thay đổi trách nhiệm quản lý, có thể xảy ra khi service chuyển từ đội Platform sang đội Messaging hoặc khi tổ chức tái cơ cấu.
+An owner transfer usually does not change entity identity. This is a shift in management accountability, occurring when a service moves from the Platform team to the Messaging team or during organizational restructuring.
 
-Trước:
+Before:
 
 ```yaml
 spec:
@@ -325,7 +325,7 @@ spec:
   owner: group:default/platform-team
 ```
 
-Sau:
+After:
 
 ```yaml
 spec:
@@ -334,158 +334,158 @@ spec:
   owner: group:default/messaging-team
 ```
 
-Entity ref vẫn là:
+Entity ref remains:
 
 ```text
 component:default/notification-service
 ```
 
-### 7.1 Kiểm tra Group mới trước khi chuyển
+### 7.1 Verifying the New Group Before Transferring
 
-Đảm bảo `group:default/messaging-team` đã tồn tại trong Catalog, có tên và namespace chính xác, được đồng bộ từ nguồn danh tính có thẩm quyền và có thành viên phù hợp.
+Ensure `group:default/messaging-team` already exists in the Catalog with the exact name and namespace, is synced from an authoritative identity source, and has the right members.
 
-Không tạo Group mới chỉ để làm cho reference resolve nếu tổ chức đã có Group chính thức. Nếu Group chưa được đồng bộ, xử lý nguồn directory/provider trước.
+Do not create a new Group just to make a reference resolve if the organization already has an official Group. If the Group is not synced yet, fix the directory/provider source first.
 
-### 7.2 Bàn giao trách nhiệm
+### 7.2 Handing Over Responsibilities
 
-Owner transfer nên bao gồm nhiều hơn một thay đổi YAML:
+An owner transfer should involve more than a YAML edit:
 
-| Hạng mục bàn giao | Cần xác nhận |
+| Handover Item | What to Confirm |
 |---|---|
-| Repository | Team mới có quyền đọc/ghi và review |
-| CI/CD | Pipeline, deploy permission và secrets đã được bàn giao |
-| Runtime | Quyền truy cập cluster, cloud account và resource |
-| Monitoring | Dashboard, alert routing và on-call |
-| Tài liệu | Runbook, TechDocs, incident procedure |
-| Dependency | Team mới hiểu các consumer/provider liên quan |
-| Hỗ trợ | Kênh liên lạc và escalation path |
-| Catalog | `spec.owner` trỏ tới Group mới và quan hệ được cập nhật |
+| Repository | New team has read/write and review permissions |
+| CI/CD | Pipelines, deploy permissions, and secrets handed over |
+| Runtime | Access to clusters, cloud accounts, and resources |
+| Monitoring | Dashboards, alert routing, and on-call |
+| Documentation | Runbooks, TechDocs, incident procedures |
+| Dependencies | New team understands related consumers/providers |
+| Support | Communication channels and escalation paths |
+| Catalog | `spec.owner` points to new Group and relations are updated |
 
-Catalog phản ánh owner sau khi descriptor được xử lý. Quyền trên Git, Kubernetes, cloud, CI/CD hoặc hệ thống monitoring cần được chuyển riêng theo quy trình của từng nền tảng.
+The Catalog reflects the owner after the descriptor is processed. Permissions in Git, Kubernetes, cloud, CI/CD, or monitoring systems must be transferred separately per each platform's workflow.
 
-### 7.3 Quyền và permission policy
+### 7.3 Permissions and Permission Policies
 
-Nếu permission policy hoặc plugin tùy chỉnh quyết định quyền dựa trên ownership, owner transfer có thể làm thay đổi kết quả authorization khi policy đánh giá lại entity. Tuy nhiên, điều này phụ thuộc implementation và cache của permission system.
+If permission policies or custom plugins grant access based on ownership, an owner transfer can alter authorization outcomes when policies re-evaluate the entity. However, this depends on the permission system's implementation and caching.
 
-Sau khi đổi owner:
+After changing the owner:
 
-1. Kiểm tra policy có dùng owner relation/entity ref hay không.
-2. Xác minh quyền của nhóm cũ và nhóm mới trên từng hệ thống ngoài.
-3. Thu hồi quyền cũ khi bàn giao đã hoàn tất và được phê duyệt.
-4. Kiểm tra lại các thao tác nhạy cảm ở backend, không chỉ trạng thái nút trên frontend.
-5. Kiểm tra audit log để bảo đảm thay đổi quyền có thể truy vết.
+1. Check whether policies use owner relations or entity refs.
+2. Verify permissions of both the old and new teams on each external system.
+3. Revoke old permissions once handover is complete and approved.
+4. Re-test sensitive operations at the backend, not just frontend button states.
+5. Check audit logs to ensure permission changes are traceable.
 
-Không tự động cấp quyền mới chỉ vì một Group xuất hiện trong `spec.owner`.
+Do not automatically grant new permissions merely because a Group appears in `spec.owner`.
 
-## 8. Kết hợp nhiều thay đổi: chọn thứ tự migration
+## 8. Combining Multiple Changes: Choosing Migration Order
 
-Có trường hợp một service vừa đổi tên, chuyển namespace và chuyển owner. Không nên gộp mọi thay đổi mà không có kế hoạch, vì khi xảy ra lỗi sẽ khó xác định thay đổi nào làm đứt liên kết.
+Sometimes a service simultaneously renames, changes namespaces, and changes owners. Do not bundle all changes without a plan, as failures make it difficult to tell which change broke links.
 
-Một thứ tự có thể áp dụng:
+A practical sequence:
 
-1. **Chuẩn bị Group owner mới:** bảo đảm entity đích tồn tại và danh tính đã đồng bộ.
-2. **Lập inventory:** tìm tất cả entity refs, URL, automation và policy phụ thuộc.
-3. **Chuyển ownership:** nếu owner mới đã sẵn sàng, thay `spec.owner` và xác minh quan hệ.
-4. **Đổi name/namespace:** thực hiện thay đổi identity theo một kế hoạch rõ ràng, cập nhật mọi consumer.
-5. **Xác minh hệ thống ngoài:** Git, CI/CD, runtime, dashboard, TechDocs và permission.
-6. **Cleanup:** xử lý entity/location cũ sau khi consumer đã chuyển và nguồn sở hữu cũ không còn phát entity.
+1. **Prepare the new owner Group:** ensure the target entity exists and identities are synced.
+2. **Build inventory:** find all dependent entity refs, URLs, automation, and policies.
+3. **Transfer ownership:** once the new owner is ready, update `spec.owner` and verify relations.
+4. **Change name/namespace:** execute the identity change under a clear plan, updating all consumers.
+5. **Verify external systems:** Git, CI/CD, runtime, dashboards, TechDocs, and permissions.
+6. **Cleanup:** handle old entities/locations after consumers have migrated and the old owning source stops emitting the entity.
 
-Thứ tự có thể thay đổi tùy nguồn dữ liệu và quy trình tổ chức. Điều quan trọng là owner mới phải tồn tại trước khi Component tham chiếu tới nó, và entity cũ chỉ được cleanup sau khi đã xác nhận không còn consumer cần nó.
+The order can vary depending on data sources and organizational processes. What matters is that the new owner exists before the Component references it, and the old entity is cleaned up only after confirming no consumer still needs it.
 
-## 9. Migration checklist và bảng theo dõi tác động
+## 9. Migration Checklist and Impact Tracking Table
 
-Dùng bảng này làm hồ sơ thay đổi:
+Use this table as a change record:
 
-| Hạng mục | Reference/giá trị cũ | Giá trị mới | Owner cập nhật | Bằng chứng |
+| Item | Old Reference/Value | New Value | Update Owner | Evidence |
 |---|---|---|---|---|
 | Component descriptor | `component:default/notification-service` | `component:default/messaging-service` | Service team | Catalog entity page |
 | Owner | `group:default/platform-team` | `group:default/messaging-team` | Team leads | Owner relation |
-| Consumer dependency | Reference cũ | Reference mới | Consumer team | Relations tab |
-| Template defaults | Owner/name cũ | Owner/name mới | Portal team | Test task |
-| Permission policy | Ref/group cũ | Ref/group mới | Platform security | Authorization test |
-| External links | URL cũ | URL mới | Integration owner | Link verification |
-| Monitoring/CI | Entity ref cũ | Entity ref mới | DevOps team | Dashboard/job run |
+| Consumer dependency | Old reference | New reference | Consumer team | Relations tab |
+| Template defaults | Old owner/name | New owner/name | Portal team | Test task |
+| Permission policy | Old ref/group | New ref/group | Platform security | Authorization test |
+| External links | Old URL | New URL | Integration owner | Link verification |
+| Monitoring/CI | Old entity ref | New entity ref | DevOps team | Dashboard/job run |
 
-### 9.1 Checklist trước migration
+### 9.1 Pre-Migration Checklist
 
-- [ ] Xác nhận lý do và phạm vi thay đổi.
-- [ ] Xác định entity ref cũ và ref mới.
-- [ ] Kiểm tra ref mới chưa bị entity khác sử dụng.
-- [ ] Tìm toàn bộ references trong repository và hệ thống ngoài.
-- [ ] Xác định nguồn có thẩm quyền cho entity.
-- [ ] Xác nhận Group owner mới tồn tại nếu có owner transfer.
-- [ ] Kiểm tra permission policy và automation phụ thuộc ref/owner.
-- [ ] Có kế hoạch rollback và người chịu trách nhiệm.
-- [ ] Thông báo cho các team sở hữu consumer.
+- [ ] Confirm the reason and scope of the change.
+- [ ] Identify the old and new entity refs.
+- [ ] Verify the new ref is not already used by another entity.
+- [ ] Locate all references in repositories and external systems.
+- [ ] Identify the authoritative source for the entity.
+- [ ] Confirm the new owner Group exists if transferring ownership.
+- [ ] Check permission policies and automation depending on ref/owner.
+- [ ] Have a rollback plan and designated owner ready.
+- [ ] Notify consumer owning teams.
 
-### 9.2 Checklist sau migration
+### 9.2 Post-Migration Checklist
 
-- [ ] Entity mới xuất hiện đúng kind, namespace và name.
-- [ ] Entity page hiển thị owner mới và owner relation được phân giải.
-- [ ] Các `dependsOn`, `system`, `subcomponentOf`, `providesApis`, `consumesApis` cần thiết trỏ tới entity đúng.
-- [ ] Template không còn sinh ra reference cũ.
-- [ ] Permission policy và thao tác backend được kiểm thử.
-- [ ] Repository, pipeline, dashboard, TechDocs và link hoạt động.
-- [ ] Không còn entity trùng hoặc stale ngoài kế hoạch.
-- [ ] Entity cũ được xử lý theo semantics của location/provider.
-- [ ] Tài liệu và runbook được cập nhật.
+- [ ] New entity appears with the right kind, namespace, and name.
+- [ ] Entity page shows the new owner and the owner relation resolves.
+- [ ] Required `dependsOn`, `system`, `subcomponentOf`, `providesApis`, and `consumesApis` point to the right entities.
+- [ ] Templates no longer generate the old reference.
+- [ ] Permission policies and backend operations are tested.
+- [ ] Repositories, pipelines, dashboards, TechDocs, and links work.
+- [ ] No unplanned duplicate or stale entities remain.
+- [ ] Old entity is handled per location/provider semantics.
+- [ ] Documentation and runbooks are updated.
 
-## 10. Rollback và xử lý sự cố
+## 10. Rollback and Incident Handling
 
-Rollback cần được chuẩn bị trước khi merge. Lưu lại descriptor cũ, danh sách consumer, policy và trạng thái location/provider trước thay đổi.
+Rollback should be prepared before merging. Save the old descriptor, consumer list, policies, and location/provider state prior to the change.
 
-### 10.1 Rollback khi đổi name/namespace
+### 10.1 Rollback When Changing Name/Namespace
 
-Nếu entity mới không được xử lý hoặc nhiều consumer vẫn dùng ref cũ:
+If the new entity fails to process or many consumers still use the old ref:
 
-1. Dừng các thay đổi tiếp theo và xác định nguồn lỗi.
-2. Khôi phục descriptor về name/namespace cũ trong nguồn có thẩm quyền nếu quyết định rollback.
-3. Khôi phục consumer references đã đổi nếu chúng không thể tiếp tục dùng entity mới.
-4. Chờ Catalog xử lý và xác nhận entity ref cũ hoạt động.
-5. Kiểm tra entity mới có còn tồn tại do provider/location hay không; cleanup theo nguồn sở hữu.
-6. Kiểm tra URL và các tích hợp ngoài.
+1. Halt further changes and pinpoint the error source.
+2. Restore the descriptor to the old name/namespace in the authoritative source if rolling back.
+3. Restore modified consumer references if they cannot continue using the new entity.
+4. Wait for Catalog processing and confirm the old entity ref works.
+5. Check whether the new entity still persists via provider/location; clean up per owning source.
+6. Verify URLs and external integrations.
 
-Đổi ngược `metadata.name` hoặc `metadata.namespace` cũng là một thay đổi identity. Không coi rollback là thao tác xóa một field đơn giản.
+Reverting `metadata.name` or `metadata.namespace` is itself an identity change. Do not treat rollback as a simple single-field deletion.
 
-### 10.2 Rollback khi chuyển owner
+### 10.2 Rollback When Transferring Owner
 
-Nếu Group mới chưa sẵn sàng hoặc quyền chưa được bàn giao:
+If the new Group is not ready or permissions have not been handed over:
 
-1. Khôi phục `spec.owner` về Group cũ trong descriptor có thẩm quyền.
-2. Chờ Catalog xử lý và xác nhận owner relation.
-3. Kiểm tra permission policy và quyền hệ thống ngoài đã thay đổi chưa.
-4. Nếu quyền Git/cloud/CI đã được chuyển, thực hiện rollback riêng theo quy trình từng nền tảng.
-5. Ghi lại nguyên nhân và điều kiện cần hoàn tất trước lần chuyển tiếp tiếp theo.
+1. Restore `spec.owner` to the old Group in the authoritative descriptor.
+2. Wait for Catalog processing and confirm the owner relation.
+3. Check whether permission policies and external system permissions already changed.
+4. If Git/cloud/CI permissions were already transferred, roll them back separately per each platform's workflow.
+5. Record the root cause and prerequisites to complete before the next transfer attempt.
 
-### 10.3 Triệu chứng và nguyên nhân
+### 10.3 Symptoms and Causes
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| Entity mới không xuất hiện | Location/provider không đọc được descriptor mới | Kiểm tra source URL, provider logs và processing status |
-| Entity cũ vẫn còn | Source cũ vẫn phát entity hoặc cleanup chưa hoàn tất | Kiểm tra location/provider ownership và mutation semantics |
-| Dependency bị mất | Consumer vẫn tham chiếu ref cũ | Tìm reference và kiểm tra Relations |
-| Owner không resolve | Group/User mới chưa tồn tại hoặc sai namespace | Kiểm tra entity đích và directory sync |
-| Permission bị từ chối sau owner transfer | Policy dựa trên owner relation hoặc quyền ngoài chưa bàn giao | Kiểm tra backend policy, ACL và audit |
-| Dashboard/Docs link lỗi | URL hoặc cấu hình vẫn chứa identity cũ | Tìm link trong descriptor, template và hệ thống ngoài |
-| Xuất hiện hai entity đại diện cùng service | Entity cũ và mới cùng tồn tại trong giai đoạn migration | Kiểm tra nguồn sở hữu và kế hoạch cleanup |
-| Thay đổi YAML nhưng Catalog chưa đổi | Refresh/processing chưa hoàn tất hoặc provider cache | Kiểm tra lịch refresh, scheduler và logs |
+| New entity does not appear | Location/provider cannot read new descriptor | Check source URL, provider logs, and processing status |
+| Old entity still remains | Old source still emits entity or cleanup incomplete | Check location/provider ownership and mutation semantics |
+| Dependency missing | Consumer still references old ref | Search references and inspect Relations |
+| Owner fails to resolve | New Group/User does not exist yet or wrong namespace | Check target entity and directory sync |
+| Permission denied after owner transfer | Policy relies on owner relation or external permissions not handed over | Check backend policies, ACLs, and audit logs |
+| Dashboard/Docs link broken | URL or config still contains old identity | Search links in descriptors, templates, and external systems |
+| Two entities represent the same service | Old and new entities coexist during migration | Check owning sources and cleanup plan |
+| YAML changed, but Catalog unchanged | Refresh/processing incomplete or provider cache | Check refresh schedule, scheduler, and logs |
 
-## 11. Bài thực hành: đổi tên và chuyển owner cho một service
+## 11. Hands-on Exercise: Renaming and Transferring Ownership of a Service
 
-### Bối cảnh
+### Context
 
-Một Component `notification-service` đang thuộc Group `platform-team`. Service được chuyển sang nhóm `messaging-team` và đổi tên kỹ thuật thành `messaging-service`. Có một Component `customer-portal` đang khai báo dependency tới service cũ.
+Component `notification-service` currently belongs to Group `platform-team`. The service is moving to the `messaging-team` group and changing its technical name to `messaging-service`. Component `customer-portal` declares a dependency on the old service.
 
-### Phần A — Inventory
+### Part A — Inventory
 
-1. Tìm `component:default/notification-service` trong các descriptor.
-2. Tìm `group:default/platform-team` trong owner, Group membership và template defaults.
-3. Liệt kê các dependency, API, System, TechDocs, dashboard và automation liên quan.
-4. Xác nhận `group:default/messaging-team` đã có trong Catalog.
+1. Search for `component:default/notification-service` across descriptors.
+2. Search for `group:default/platform-team` in owners, Group memberships, and template defaults.
+3. List related dependencies, APIs, Systems, TechDocs, dashboards, and automation.
+4. Confirm `group:default/messaging-team` is already in the Catalog.
 
-### Phần B — Thay đổi descriptor
+### Part B — Descriptor Changes
 
-Component sau migration:
+Component after migration:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -494,14 +494,14 @@ metadata:
   name: messaging-service
   namespace: default
   title: Messaging Service
-  description: Service gửi thông báo cho các ứng dụng nội bộ
+  description: Service for sending notifications to internal applications
 spec:
   type: service
   lifecycle: production
   owner: group:default/messaging-team
 ```
 
-Cập nhật dependency của `customer-portal`:
+Update `customer-portal`'s dependency:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -516,36 +516,36 @@ spec:
     - component:default/messaging-service
 ```
 
-### Phần C — Xác minh
+### Part C — Verification
 
-- Mở entity mới `component:default/messaging-service`.
-- Xác nhận owner là `group:default/messaging-team`.
-- Mở `customer-portal` và kiểm tra dependency.
-- Kiểm tra Group cũ không còn là owner của service sau khi Catalog xử lý.
-- Tìm reference cũ trong repository, template và cấu hình liên quan.
-- Kiểm tra link TechDocs, dashboard và pipeline.
-- Xác định cách cleanup entity cũ theo nguồn sở hữu thực tế.
+- Open the new entity `component:default/messaging-service`.
+- Confirm the owner is `group:default/messaging-team`.
+- Open `customer-portal` and check the dependency.
+- Verify the old Group is no longer the service's owner after Catalog processing.
+- Search for old references across repositories, templates, and related configurations.
+- Test TechDocs, dashboard, and pipeline links.
+- Determine how to clean up the old entity based on the actual owning source.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- Entity reference mới chính xác và không xung đột.
-- Consumer references đã được cập nhật.
-- Owner mới tồn tại và quan hệ ownership được phân giải.
-- Permission và quyền trên hệ thống ngoài đã được kiểm tra riêng.
-- Không còn reference cũ ngoài những trường hợp được giữ lại có chủ đích.
-- Có bằng chứng rollback và cleanup.
+- New entity reference is accurate and conflict-free.
+- Consumer references are updated.
+- New owner exists and ownership relations resolve.
+- Permissions and external system access are verified separately.
+- No old references remain except those intentionally retained.
+- Evidence of rollback readiness and cleanup exists.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao đổi `metadata.name` làm thay đổi entity reference?
-2. Chuyển namespace có ảnh hưởng đến owner reference không nếu Group owner vẫn ở namespace `default`?
-3. Vì sao đổi `metadata.title` thường không cần migration entity reference?
-4. Khi rename Component, field quan hệ nào trong consumer cần rà soát?
-5. Vì sao đổi `spec.owner` không tự chuyển quyền trên Git hoặc Kubernetes?
-6. Khi nào được cleanup entity cũ do provider quản lý?
-7. Nếu entity cũ và entity mới cùng xuất hiện sau migration, cần kiểm tra nguồn nào trước?
+1. Why does changing `metadata.name` alter the entity reference?
+2. Does changing namespace affect the owner reference if the owner Group stays in the `default` namespace?
+3. Why does changing `metadata.title` typically not require migrating entity references?
+4. When renaming a Component, which relation fields in consumers need auditing?
+5. Why does changing `spec.owner` not automatically transfer permissions in Git or Kubernetes?
+6. When is it safe to clean up an old entity managed by a provider?
+7. If both old and new entities appear after migration, which source should you inspect first?
 
-## 12. Tài liệu tham khảo
+## 12. References
 
 - [Software Catalog — Descriptor Format](https://backstage.io/docs/features/software-catalog/descriptor-format/)
 - [Software Catalog — Entity References](https://backstage.io/docs/features/software-catalog/references/)
@@ -553,5 +553,4 @@ spec:
 - [Software Catalog — The Life of an Entity](https://backstage.io/docs/features/software-catalog/life-of-an-entity/)
 - [Software Catalog — Configuration](https://backstage.io/docs/features/software-catalog/configuration/)
 
-> **Lưu ý phiên bản:** cách entity được cập nhật và cleanup phụ thuộc nguồn cung cấp (static location, SCM discovery hay custom Entity Provider), provider ownership và cấu hình Catalog. Không giả định mọi nguồn có cùng semantics xóa entity. Hãy kiểm tra tài liệu của Backstage instance đang chạy và quy trình quản trị nội bộ. Bài này tập trung vào đánh giá tác động và lập kế hoạch migration; chưa thực hiện vòng Content QA chuyên môn.
-
+> **Version note:** How entities are updated and cleaned up depends on the supply source (static location, SCM discovery, or custom Entity Provider), provider ownership, and Catalog configuration. Do not assume all sources share identical entity deletion semantics. Check the documentation of your running Backstage instance and internal governance workflows. This lesson focuses on impact assessment and migration planning; dedicated Content QA review has not yet been performed.

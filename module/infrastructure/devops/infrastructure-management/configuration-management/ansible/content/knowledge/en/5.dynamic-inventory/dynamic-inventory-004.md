@@ -1,137 +1,137 @@
-# Xác thực tới nguồn inventory động bằng quyền chỉ đọc cần thiết
+# Authenticating to Dynamic Inventory Sources with Necessary Read-Only Permissions
 
-Trong hạ tầng có máy ảo và container thường xuyên được tạo, xóa hoặc đổi địa chỉ, **dynamic inventory** giúp Ansible truy vấn một nguồn dữ liệu như AWS, Azure, Google Cloud, VMware hoặc CMDB để lấy danh sách máy và nhóm trước khi chạy playbook. Để làm việc đó, tiến trình Ansible cần một danh tính có quyền truy cập API của nguồn inventory.
+In infrastructure where virtual machines and containers are frequently created, deleted, or re-addressed, **dynamic inventory** lets Ansible query a data source such as AWS, Azure, Google Cloud, VMware, or a CMDB to obtain the machine list and groups before running a playbook. To do this, the Ansible process needs an identity authorized to access the inventory source's API.
 
-Một sai lầm dễ gặp là cấp cho tài khoản truy vấn inventory quyền quản trị toàn bộ hạ tầng vì cho rằng Ansible cuối cùng sẽ cần thay đổi máy chủ. Hai loại quyền này phục vụ **hai giai đoạn khác nhau**: quyền API đọc danh sách tài nguyên và quyền kết nối/thực thi tác vụ trên các máy đã được chọn. Khi chỉ cần lấy danh sách host, danh tính truy vấn inventory nên có **quyền đọc tối thiểu**; quyền thay đổi hạ tầng phải được cấp riêng cho những thao tác thực sự cần đến nó.
+A common mistake is granting the inventory query account full administrative permissions over the entire infrastructure because Ansible will eventually modify servers. These two permission sets serve **two different stages**: API permission to read the resource list, and permission to connect and execute tasks on the selected machines. When only fetching the host list, the inventory query identity should have **least-privilege read-only access**; permissions to modify infrastructure must be granted separately for operations that genuinely require them.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao dynamic inventory cần xác thực tới API nguồn và phân biệt danh tính API với tài khoản SSH hoặc `become`.
-- Xác định những thao tác đọc cần thiết để truy vấn host, nhãn, nhóm và địa chỉ kết nối; loại bỏ quyền tạo, sửa, xóa tài nguyên không liên quan.
-- Chọn phương thức cấp danh tính phù hợp: role/managed identity/workload identity, token ngắn hạn hoặc profile được bảo vệ.
-- Cấu hình ví dụ inventory động với `amazon.aws.aws_ec2` mà không đưa khóa bí mật vào file inventory.
-- Kiểm tra danh tính đang sử dụng, phạm vi dữ liệu trả về và lỗi xác thực hoặc phân quyền trước khi chạy playbook.
-- Nhận biết giới hạn của bộ lọc inventory: lọc host **không đồng nghĩa** với giới hạn quyền đọc tại phía API.
+- Explain why dynamic inventory must authenticate to the source API and distinguish the API identity from SSH or `become` accounts.
+- Identify the read operations needed to query hosts, tags, groups, and connection addresses, while removing unrelated create, modify, and delete permissions.
+- Choose an appropriate identity delivery method: role/managed identity/workload identity, short-lived tokens, or protected profiles.
+- Configure a dynamic inventory example with `amazon.aws.aws_ec2` without placing secret keys in the inventory file.
+- Verify the active identity, returned data scope, and authentication or authorization errors before running a playbook.
+- Recognize the limits of inventory filters: filtering hosts **is not equivalent** to restricting read permissions at the API layer.
 
-## 1. Những danh tính nào tham gia quá trình dùng dynamic inventory?
+## 1. Which Identities Participate When Using Dynamic Inventory?
 
-Hãy xét một công việc cập nhật cấu hình cho các máy EC2 có nhãn `Environment=lab`. Trước khi kết nối SSH, plugin dynamic inventory cần gọi API EC2 để truy vấn danh sách instance. Đây là bước **khám phá tài nguyên**.
+Consider a task updating configuration on EC2 instances tagged `Environment=lab`. Before connecting via SSH, the dynamic inventory plugin must call the EC2 API to query the instance list. This is the **resource discovery** step.
 
 ```text
-Máy điều khiển / CI runner
+Control node / CI runner
   |
-  | (1) Danh tính API: role/service identity có quyền đọc
+  | (1) API identity: read-only role/service identity
   v
-AWS EC2 / Azure / CMDB / nền tảng quản lý hạ tầng
+AWS EC2 / Azure / CMDB / infrastructure management platform
   |
-  | (2) Trả về metadata: instance ID, IP/DNS, tags, group...
+  | (2) Return metadata: instance ID, IP/DNS, tags, groups...
   v
-Inventory do Ansible dựng trong bộ nhớ
+In-memory inventory built by Ansible
   |
-  | (3) hosts: ... và --limit chọn tập máy mục tiêu
+  | (3) hosts: ... and --limit select target host set
   v
-Máy được quản lý
+Managed nodes
   |
-  | (4) Kết nối SSH/WinRM bằng tài khoản máy đích
-  | (5) Tùy tác vụ, become đổi sang tài khoản thực thi
+  | (4) Connect via SSH/WinRM using target host account
+  | (5) Depending on task, become switches to execution account
   v
-Module/role chạy để kiểm tra hoặc thay đổi cấu hình
+Modules/roles run to check or change configuration
 ```
 
-| Vai trò | Danh tính dùng làm gì? | Ví dụ | Phạm vi quyền |
+| Role | What is the identity used for? | Example | Permission scope |
 | --- | --- | --- | --- |
-| **Danh tính truy vấn inventory** | Đọc danh sách máy, địa chỉ, nhãn và thông tin phân nhóm từ API nguồn. | IAM role `ansible-inventory-reader` | Các hành động `List`/`Describe`/`Get` thật sự cần thiết trên nguồn dữ liệu được phép. |
-| **Tài khoản kết nối** | Đăng nhập vào máy nằm trong inventory. | `ansible_user=deploy`, SSH key | Quyền đăng nhập máy đích. |
-| **Tài khoản thực thi tác vụ** | Chạy module dưới danh tính thường hoặc đặc quyền. | `become: true`, `become_user: root` | Quyền trên hệ điều hành của máy đích. |
+| **Inventory query identity** | Reads machine list, addresses, labels, and grouping info from the source API. | IAM role `ansible-inventory-reader` | Only the `List`/`Describe`/`Get` actions actually needed on authorized data sources. |
+| **Connection account** | Logs into machines listed in the inventory. | `ansible_user=deploy`, SSH key | Login permissions on target machines. |
+| **Task execution account** | Runs modules under a normal or privileged identity. | `become: true`, `become_user: root` | OS-level permissions on target machines. |
 
-Một IAM role chỉ có `ec2:DescribeInstances` có thể đủ cho phần khám phá đơn giản nhưng **không tự cấp quyền SSH hoặc sudo**. Ngược lại, một SSH key của tài khoản `deploy` cũng **không cho phép** truy vấn API EC2 nếu chưa có danh tính API hợp lệ.
+An IAM role with only `ec2:DescribeInstances` may be enough for basic discovery, yet it **does not grant SSH or sudo access**. Conversely, an SSH key for the `deploy` account **does not allow** querying the EC2 API without a valid API identity.
 
-Điểm quan trọng trong bảo mật Ansible là tách ba nhóm quyền này theo nhiệm vụ. Ví dụ một pipeline có thể đọc EC2 bằng role chỉ đọc, sau đó dùng một cơ chế xác thực máy đích được kiểm soát độc lập để chạy playbook. Một công việc chỉ kiểm tra inventory thậm chí không cần quyền kết nối máy đích.
+A key principle in Ansible security is separating these three permission groups by responsibility. For example, a pipeline can read EC2 using a read-only role, then use an independently controlled target-host authentication mechanism to run the playbook. A job that only inspects inventory does not even need target host connection permissions.
 
-## 2. Thiết kế quyền đọc tối thiểu cho nguồn inventory
+## 2. Designing Least-Privilege Read Permissions for Inventory Sources
 
-*Least privilege* nghĩa là danh tính chỉ có những quyền cần để hoàn thành công việc đã giao, trong phạm vi tài nguyên, dự án hoặc tài khoản phù hợp và trong thời gian cần thiết. Với inventory động, bắt đầu bằng các câu hỏi sau:
+*Least privilege* means an identity holds only the permissions required to finish its assigned task, within the appropriate resources, projects, or accounts, and for the required duration. For dynamic inventory, start with these questions:
 
-1. Plugin phải gọi **những API nào** để tìm máy, xác định trạng thái, vùng và nhãn?
-2. Cần truy vấn **tài khoản, subscription, project, region hoặc nhóm tài nguyên nào**?
-3. Có bắt buộc đọc thêm thông tin DNS, hệ thống quản lý cấu hình hoặc metadata từ dịch vụ khác không?
-4. Plugin được chạy **bởi ai, từ môi trường nào và trong bao lâu**?
-5. Có thể tách danh tính chỉ đọc inventory khỏi danh tính triển khai có quyền thay đổi hạ tầng không?
+1. **Which APIs** must the plugin call to find machines and determine state, region, and tags?
+2. **Which accounts, subscriptions, projects, regions, or resource groups** need to be queried?
+3. Is it strictly necessary to read additional DNS records, configuration management systems, or metadata from other services?
+4. **Who** runs the plugin, **from which environment**, and **for how long**?
+5. Can the read-only inventory identity be separated from the deployment identity that modifies infrastructure?
 
-### 2.1. Phân loại các quyền
+### 2.1. Classifying Permissions
 
-| Loại quyền/API | Ví dụ công việc | Có cần cho truy vấn inventory cơ bản? |
+| Permission/API type | Example work | Needed for basic inventory queries? |
 | --- | --- | --- |
-| `List` / `Describe` / `Get` | Liệt kê instance, đọc IP, nhãn, trạng thái. | Thường có, tùy plugin và nguồn. |
-| Đọc thêm dịch vụ phụ | Truy vấn bản ghi DNS, metadata SSM, thông tin network. | Chỉ khi bật chức năng thực sự sử dụng những nguồn đó. |
-| `Create` / `Run` / `Update` / `Modify` | Tạo máy, đổi tag hoặc sửa cấu hình tài nguyên cloud. | **Không** cần cho bước chỉ đọc inventory. |
-| `Delete` / `Terminate` / `Stop` | Xóa, dừng hoặc hủy máy. | **Không** cần cho bước chỉ đọc inventory. |
-| Quản lý IAM/role hoặc cấp quyền | Tạo hoặc thay đổi chính sách quyền truy cập. | **Không** cần cho bước chỉ đọc inventory. |
+| `List` / `Describe` / `Get` | List instances, read IPs, tags, state. | Usually yes, depending on plugin and source. |
+| Reading auxiliary services | Query DNS records, SSM metadata, network details. | Only when enabling features that actually use those sources. |
+| `Create` / `Run` / `Update` / `Modify` | Create machines, change tags, or edit cloud resource settings. | **Not** needed for read-only inventory steps. |
+| `Delete` / `Terminate` / `Stop` | Delete, stop, or terminate machines. | **Not** needed for read-only inventory steps. |
+| Managing IAM/roles or granting access | Create or modify access policies. | **Not** needed for read-only inventory steps. |
 
-**Không đồng nhất “chỉ đọc” với “an toàn tuyệt đối”.** API đọc có thể trả về IP nội bộ, tên máy, nhãn mô tả ứng dụng, kiến trúc mạng hoặc metadata nhạy cảm. Tài khoản đọc toàn bộ tổ chức có thể tiết lộ nhiều thông tin hơn yêu cầu dù không thể tạo hay xóa tài nguyên.
+**Do not equate "read-only" with "completely harmless."** Read APIs can expose internal IPs, hostnames, labels describing applications, network topology, or sensitive metadata. An account that can read an entire organization may expose more information than necessary even though it cannot create or delete resources.
 
-### 2.2. Giới hạn phạm vi tại hệ thống cấp quyền
+### 2.2. Scoping Access at the Authorization System
 
-Ưu tiên giới hạn theo account/subscription/project, region, resource group, tổ chức hoặc điều kiện IAM/RBAC mà nhà cung cấp hỗ trợ. Quyền truy cập **tại API** mới quyết định một danh tính có thể đọc tài nguyên nào.
+Prefer scoping by account/subscription/project, region, resource group, organization, or IAM/RBAC conditions supported by the provider. Access control **at the API** is what determines which resources an identity can read.
 
-Ví dụ, cấu hình plugin có `filters: tag:Environment: lab` chỉ yêu cầu inventory trả về các máy khớp nhãn. Bộ lọc này **không nhất thiết ngăn** cùng danh tính API gọi một câu truy vấn khác để xem máy production. Vì thế, không coi filter trong inventory là biện pháp thay thế IAM/RBAC.
+For example, setting `filters: tag:Environment: lab` in plugin configuration only asks inventory to return hosts matching the label. That filter **does not necessarily prevent** the same API identity from issuing another query to view production instances. Therefore, do not treat inventory filters as a substitute for IAM/RBAC.
 
-Một số API liệt kê, như nhiều hành động `ec2:Describe*` của AWS, **không hỗ trợ giới hạn quyền theo ARN từng instance**. Khi buộc phải dùng `Resource: "*"` cho những hành động đó, cần xem xét thêm ranh giới account, điều kiện region nếu áp dụng được, chính sách tổ chức, danh tính riêng cho từng môi trường và hạn chế người có thể sử dụng credential. Ký tự `*` trong policy đọc không cấp quyền ghi, nhưng vẫn có thể cho phép đọc phạm vi rất rộng.
+Some listing APIs, such as many AWS `ec2:Describe*` actions, **do not support resource-level ARN restrictions per instance**. When forced to use `Resource: "*"` for those actions, examine additional controls: account boundaries, region conditions where supported, organization policies, separate identities per environment, and restricting who can use the credentials. A `*` in a read policy does not grant write access, yet it can still allow very broad reading.
 
-### 2.3. Tránh quyền quá rộng để “cho chạy được”
+### 2.3. Avoiding Overly Broad Permissions Just to "Make It Work"
 
-Khi plugin báo `AccessDenied`, đừng lập tức cấp `AdministratorAccess`, `ec2:*` hay quyền quản trị tương đương. Hãy xác định API cụ thể bị từ chối và so sánh với chức năng plugin đang bật. Nếu chức năng đó không cần thiết, có thể tắt thay vì mở rộng quyền. Nếu thật sự cần, bổ sung **chỉ hành động đọc còn thiếu**, kiểm tra nguồn tài nguyên và giới hạn thời gian sử dụng.
+When a plugin reports `AccessDenied`, do not immediately grant `AdministratorAccess`, `ec2:*`, or equivalent admin permissions. Identify the exact denied API call and compare it against enabled plugin features. If that feature is unnecessary, disable it instead of expanding permissions. If genuinely needed, add **only the missing read action**, verify the target resources, and limit its duration.
 
-Tương tự, một chính sách có tên “ReadOnlyAccess” của nhà cung cấp có thể cấp quyền xem **nhiều dịch vụ hơn** nhu cầu của inventory. Hãy ưu tiên chính sách được thu hẹp theo API và phạm vi truy vấn thực tế.
+Similarly, a provider-managed policy named "ReadOnlyAccess" may grant read permissions to **far more services** than inventory needs. Prefer a custom policy narrowed to the actual APIs and query scope.
 
-## 3. Chọn phương thức xác thực không làm lộ bí mật
+## 3. Choosing an Authentication Method Without Exposing Secrets
 
-Plugin inventory thường chạy trên **máy điều khiển** hoặc trong **execution environment/CI runner**. Danh tính được nạp từ môi trường thực thi đó, không phải từ các host chưa được khám phá.
+Inventory plugins typically run on the **control node** or inside an **execution environment/CI runner**. The identity is loaded from that execution environment, not from undiscovered hosts.
 
-| Cách xác thực | Trường hợp phù hợp | Điều cần kiểm soát |
+| Authentication method | Suitable scenario | What to control |
 | --- | --- | --- |
-| Role/instance profile/managed identity | Runner hoặc máy điều khiển chạy trong nền tảng cloud. | Gắn đúng role chỉ đọc; giới hạn trust policy và phạm vi sử dụng. |
-| Workload identity / OIDC / federation | CI/CD cần nhận credential tạm thời theo job. | Ràng buộc identity theo repository, nhánh, environment và đối tượng được tin cậy; dùng thời hạn ngắn. |
-| Profile cục bộ | Kỹ sư thử nghiệm trên máy cá nhân được cấp quyền. | Giới hạn quyền đọc và bảo vệ profile; tránh đưa file credentials vào Git. |
-| Token API riêng cho CMDB | Nguồn inventory là hệ thống quản lý tài sản hoặc dịch vụ khác. | Chọn scope `inventory:read` hoặc quyền tương đương, ngày hết hạn và phương thức thu hồi. |
-| Khóa API dài hạn | Chỉ khi nguồn chưa hỗ trợ cơ chế tốt hơn. | Lưu ở kho bí mật, định kỳ xoay vòng, không ghi vào mã nguồn, log hoặc output CI. |
+| Role / instance profile / managed identity | Runner or control node running inside the cloud platform. | Attach an exact read-only role; restrict trust policy and usage scope. |
+| Workload identity / OIDC / federation | CI/CD receiving temporary credentials per job. | Bind identity to repository, branch, environment, and trusted subjects; use short lifetimes. |
+| Local profile | Engineer testing on an authorized workstation. | Restrict read permissions and protect profile; avoid committing credential files to Git. |
+| Dedicated CMDB API token | Inventory source is an asset management system or other service. | Pick `inventory:read` scope or equivalent, expiration date, and revocation method. |
+| Long-lived API key | Only when the source lacks a better mechanism. | Store in a secret manager, rotate periodically, never put in source code, logs, or CI output. |
 
-**Thứ tự lựa chọn thực tế:** ưu tiên danh tính workload/role với credential ngắn hạn và cơ chế tự cấp phát; dùng profile hoặc token được quản lý khi chưa có phương án identity tích hợp.
+**Practical preference order:** prioritize workload/role identities with short-lived, automatically issued credentials; use managed profiles or tokens when integrated identity options are unavailable.
 
-Không đặt `access_key`, `secret_key`, `password`, `token` dạng plaintext vào file inventory rồi commit cùng playbook. Ansible Vault có thể hỗ trợ lưu bí mật dạng mã hóa khi thực sự cần, nhưng **không phải mọi inventory plugin đều tự động đọc biến Vault để lấy credential**. Cần làm theo cơ chế credential của plugin và môi trường chạy; Vault chỉ bảo vệ bí mật khi lưu trữ, còn khi giải mã để sử dụng vẫn phải kiểm soát quyền và log.
+Never put plaintext `access_key`, `secret_key`, `password`, or `token` in an inventory file and commit it alongside playbooks. Ansible Vault can help store encrypted secrets when truly needed, but **not every inventory plugin automatically reads Vault variables for credentials**. Follow the credential mechanism of your plugin and runtime environment; Vault only protects secrets at rest, and once decrypted for use you must still control access and logs.
 
-### Phân biệt chứng thực nguồn với chứng thực máy đích
+### Distinguishing Source Authentication from Target Host Authentication
 
-Ví dụ, trong Ansible:
+For example, in Ansible:
 
 ```ini
-# Đây là biến kết nối tới host, KHÔNG phải credential API cloud.
+# These are host connection variables, NOT cloud API credentials.
 [web]
 web01 ansible_host=192.0.2.10 ansible_user=deploy
 ```
 
-Trong khi đó, danh tính AWS API có thể đến từ IAM role của runner hoặc profile. **`ansible_user` không được dùng để đăng nhập API cloud**, và AWS role đọc instance không quyết định `become_user` khi chạy module. Phân tách rõ giúp tránh lưu chung SSH password và cloud API token trong một file có thể bị chia sẻ quá rộng.
+Meanwhile, the AWS API identity may come from the runner's IAM role or a profile. **`ansible_user` is not used to log into the cloud API**, and the AWS role reading instances does not determine `become_user` when running modules. Clear separation keeps SSH passwords and cloud API tokens out of shared files that might be exposed too broadly.
 
-## 4. Ví dụ: dynamic inventory EC2 với IAM role chỉ đọc
+## 4. Example: Dynamic EC2 Inventory with a Read-Only IAM Role
 
-Giả sử một đội vận hành muốn lấy danh sách các máy EC2 đang chạy, có tag `Environment=lab` tại region `ap-southeast-1`. Đội muốn truy vấn inventory và kiểm tra tập host trước khi triển khai, nhưng danh tính dùng để truy vấn không được phép khởi tạo, dừng, xóa hoặc sửa instance.
+Suppose an operations team wants to list running EC2 instances tagged `Environment=lab` in region `ap-southeast-1`. The team wants to query inventory and inspect the host set before deploying, but the querying identity must not be able to launch, stop, terminate, or modify instances.
 
-### 4.1. Chuẩn bị trên máy điều khiển
+### 4.1. Preparing the Control Node
 
-Cần có `ansible-core`, collection `amazon.aws`, cùng thư viện Python phía controller do plugin yêu cầu (thông thường gồm `boto3`/`botocore`). Collection này không phải lúc nào cũng đi kèm khi chỉ cài `ansible-core`.
+You need `ansible-core`, the `amazon.aws` collection, and controller-side Python libraries required by the plugin (commonly `boto3`/`botocore`). This collection is not always included when installing `ansible-core` alone.
 
 ```bash
-# Kiểm tra môi trường Ansible và plugin inventory.
+# Check Ansible environment and inventory plugin.
 ansible --version
 ansible-galaxy collection list amazon.aws
 ansible-doc -t inventory amazon.aws.aws_ec2
 ```
 
-Nếu chưa có collection hoặc thư viện, thực hiện cài đặt theo phiên bản Ansible và tài liệu yêu cầu của plugin trong môi trường được quản lý. Cần bảo đảm thư viện Python được cài **vào môi trường chạy plugin**.
+If the collection or libraries are missing, install them according to your Ansible version and the plugin's requirements inside a managed environment. Ensure the Python libraries are installed **in the exact environment running the plugin**.
 
-Tạo file `inventory/lab.aws_ec2.yml`:
+Create `inventory/lab.aws_ec2.yml`:
 
 ```yaml
 plugin: amazon.aws.aws_ec2
@@ -147,19 +147,19 @@ compose:
 strict_permissions: true
 ```
 
-Giải thích từng trường:
+Explanation of each field:
 
-- `plugin` chọn implementation inventory của collection `amazon.aws`. Tên file nguồn **phải kết thúc bằng `aws_ec2.yml` hoặc `aws_ec2.yaml`**, ví dụ `lab.aws_ec2.yml`.
-- `regions` giới hạn vùng cần truy vấn cho ví dụ này. Không truy vấn mọi vùng khi chỉ quản lý một vùng xác định.
-- `filters` chọn các instance đang chạy và mang nhãn `Environment=lab`. Đây là bộ lọc dữ liệu inventory, **không phải chính sách phân quyền**.
-- `hostnames` dùng instance ID làm tên inventory; `compose` gán IP riêng vào `ansible_host` để dùng cho kết nối khi có thể định tuyến tới mạng riêng đó.
-- `strict_permissions: true` giữ lỗi từ chối quyền ở trạng thái thất bại thay vì bỏ qua một số lỗi `403`. Không nên che lỗi `AccessDenied` vì điều đó có thể khiến inventory thiếu host mà người vận hành không nhận ra.
+- `plugin` selects the inventory implementation from the `amazon.aws` collection. The source filename **must end with `aws_ec2.yml` or `aws_ec2.yaml`**, such as `lab.aws_ec2.yml`.
+- `regions` limits the region to query for this example. Do not query all regions when managing a specific region.
+- `filters` selects running instances tagged `Environment=lab`. This is an inventory data filter, **not an authorization policy**.
+- `hostnames` uses the instance ID as the inventory name; `compose` assigns the private IP to `ansible_host` for connections when that private network is routable.
+- `strict_permissions: true` keeps permission denials as failures instead of ignoring certain `403` errors. Do not swallow `AccessDenied` errors because that can silently omit hosts without the operator noticing.
 
-Không có access key hoặc secret key trong YAML này. Plugin dùng chuỗi tìm kiếm credential phù hợp của AWS SDK hoặc các tùy chọn xác thực được cấu hình ở môi trường máy điều khiển.
+There is no access key or secret key in this YAML. The plugin uses the AWS SDK credential search chain or authentication options configured in the control node's environment.
 
-### 4.2. Ví dụ policy chỉ đọc ban đầu
+### 4.2. Initial Read-Only Policy Example
 
-Một chính sách IAM minh họa cho việc khám phá EC2 trong một region được chỉ định:
+An illustrative IAM policy for discovering EC2 instances in a designated region:
 
 ```json
 {
@@ -178,31 +178,31 @@ Một chính sách IAM minh họa cho việc khám phá EC2 trong một region �
 }
 ```
 
-Chính sách trên chỉ liệt kê **hành động đọc** và là một **điểm khởi đầu**, không phải cam kết quyền tối thiểu cho mọi phiên bản hoặc mọi chức năng của plugin. Khi bật các tính năng như truy vấn DNS hoặc metadata từ dịch vụ khác, plugin có thể cần thêm hành động đọc. Phải kiểm tra yêu cầu thực tế, chỉ bổ sung quyền cần thiết và rà soát lại khi nâng cấp collection.
+This policy lists only **read actions** and is a **starting point**, not a guaranteed minimal permission set for every plugin version or feature. When enabling features such as querying DNS or metadata from other services, the plugin may require additional read actions. Verify actual requirements, add only necessary permissions, and review when upgrading collections.
 
-**Vì sao `Resource: "*"`?** Các hành động `Describe*` EC2 thường không hỗ trợ giới hạn quyền trên từng ARN instance. Cần bảo vệ bằng việc gắn role vào đúng tài khoản môi trường, giới hạn region hoặc điều kiện khi chính sách hỗ trợ và giới hạn nơi role được giả định. Chỉ lọc `Environment=lab` trong plugin sẽ **không** làm policy ở trên chỉ cho phép xem các instance mang nhãn `lab`.
+**Why `Resource: "*"`?** EC2 `Describe*` actions generally do not support per-instance ARN restrictions. Protect access by placing the role in the right environment account, restricting regions or conditions where supported, and limiting where the role can be assumed. Simply filtering `Environment=lab` in the plugin **will not** restrict the policy above to viewing only `lab`-tagged instances.
 
-Ngoài ra, nếu role nhận thêm quyền qua các policy khác, quyền thực tế của nó có thể **rộng hơn** nội dung policy ví dụ. Muốn kết luận một danh tính thật sự chỉ đọc, phải xem **tập quyền hiệu lực**, bao gồm các policy gắn vào danh tính, permission boundary và chính sách tổ chức liên quan.
+Furthermore, if the role inherits additional permissions through other policies, its effective permissions may be **broader** than the example policy. To verify an identity is truly read-only, evaluate its **effective permissions**, including all attached policies, permission boundaries, and relevant organization policies.
 
-### 4.3. Cấp danh tính cho tiến trình truy vấn
+### 4.3. Providing Identity to the Query Process
 
-**Phương án A — Runtime có IAM role:** Gắn role chỉ đọc, ví dụ `ansible-inventory-reader`, vào runner hoặc service identity phù hợp. Không chèn khóa tĩnh trong repository. Plugin có thể lấy credential ngắn hạn theo cơ chế của môi trường thực thi.
+**Option A — Runtime with IAM role:** Attach a read-only role, such as `ansible-inventory-reader`, to the appropriate runner or service identity. Do not embed static keys in the repository. The plugin obtains short-lived credentials through the execution environment's mechanism.
 
-**Phương án B — Profile trên máy điều khiển:** Nếu đã được cấp profile `inventory-reader-lab` và profile này có quyền đọc:
+**Option B — Profile on the control node:** If granted a profile `inventory-reader-lab` with read permissions:
 
 ```bash
-# Lệnh AWS CLI bên dưới là tùy chọn, yêu cầu AWS CLI đã cài đặt.
+# The AWS CLI command below is optional and requires AWS CLI installed.
 aws sts get-caller-identity --profile inventory-reader-lab
 
-# Chỉ định profile khi truy vấn inventory trong một lần chạy.
+# Specify the profile when querying inventory in a single run.
 AWS_PROFILE=inventory-reader-lab ansible-inventory -i inventory/lab.aws_ec2.yml --graph
 ```
 
-Đầu ra `get-caller-identity` cho biết account và danh tính AWS thực tế, giúp tránh nhầm tài khoản production với lab. Nếu môi trường đã export `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` hoặc session token khác, hãy kiểm tra nguồn credential đang được AWS SDK ưu tiên; đặt `AWS_PROFILE` một mình không đảm bảo ghi đè tất cả credential đã tồn tại.
+The `get-caller-identity` output shows the actual AWS account and identity, helping prevent confusing a production account with lab. If `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, or another session token is already exported in the environment, check which credential source the AWS SDK prioritizes; setting `AWS_PROFILE` alone does not guarantee overriding all existing environment credentials.
 
-Một cách khác là dùng role tạm thời do hệ thống CI cấp thông qua federation. Quan trọng là xác thực **đúng danh tính đã định** trước khi đọc inventory và không dùng chung credential quản trị cho bước khám phá.
+Another approach is using a temporary role issued by CI via federation. The critical step is verifying **the intended identity** before reading inventory and never sharing admin credentials for the discovery step.
 
-### 4.4. Xác nhận kết quả mà chưa kết nối SSH
+### 4.4. Confirming Results Without SSH Connections
 
 ```bash
 AWS_PROFILE=inventory-reader-lab ansible-inventory -i inventory/lab.aws_ec2.yml --graph
@@ -210,106 +210,106 @@ AWS_PROFILE=inventory-reader-lab ansible-inventory -i inventory/lab.aws_ec2.yml 
 AWS_PROFILE=inventory-reader-lab ansible-inventory -i inventory/lab.aws_ec2.yml --list
 ```
 
-Hai lệnh trên yêu cầu API truy vấn metadata, nhưng **không chạy playbook lên các máy EC2**. Phần `--list` có thể in ra IP, tags và host vars nhạy cảm; nên kiểm tra trong môi trường bảo vệ và không đăng nguyên văn vào ticket hoặc CI log công khai.
+Both commands call the API to query metadata, without **running any playbook against the EC2 instances**. `--list` may print IPs, tags, and sensitive host vars; inspect it in a protected environment and do not paste it verbatim into tickets or public CI logs.
 
-Sau khi xem group và host trả về, có thể thử:
+After reviewing returned groups and hosts, you can check:
 
 ```bash
 AWS_PROFILE=inventory-reader-lab ansible -i inventory/lab.aws_ec2.yml all --list-hosts
 ```
 
-`--list-hosts` giúp kiểm tra phạm vi logic. Chỉ khi cần triển khai thật mới dùng playbook có `hosts:` và `--limit` phù hợp, đồng thời cần **credential kết nối máy đích** được cấp riêng.
+`--list-hosts` checks logical scope. Only when actually deploying should you run a playbook with appropriate `hosts:` and `--limit`, using separately provisioned **target host connection credentials**.
 
-Nếu không có AWS account hoặc quyền lab phù hợp, bạn vẫn có thể đọc và phân tích ví dụ; không cần cấp credential cloud mới chỉ để hoàn thành phần lý thuyết này.
+If you do not have an AWS account or appropriate lab access, you can still read and analyze the example; there is no need to provision new cloud credentials solely to complete this conceptual material.
 
-## 5. Nguyên tắc tương tự với Azure, Google Cloud và CMDB
+## 5. Similar Principles for Azure, Google Cloud, and CMDBs
 
-Hình thức credential khác nhau, nhưng yêu cầu xác thực và phân quyền ở API nguồn vẫn giống nhau.
+Credential formats vary, but authentication and authorization requirements at the source API remain the same.
 
-| Nguồn inventory | Danh tính thường dùng | Cách giới hạn quyền |
+| Inventory source | Typical identity | How to restrict permissions |
 | --- | --- | --- |
-| AWS EC2 | IAM role trên runtime, role được assume qua OIDC hoặc profile cục bộ | Chỉ các API `Describe`/`List` cần thiết; ranh giới tài khoản, region và trust policy phù hợp. |
-| Azure | Managed identity, workload identity hoặc service principal | Role đọc ở subscription/resource group phù hợp; cân nhắc custom role nếu `Reader` quá rộng. |
-| Google Cloud | Service account/workload identity | Các quyền đọc Compute API cần thiết tại project/folder phù hợp; tránh cấp role chỉnh sửa VM. |
-| VMware/vCenter | Tài khoản dịch vụ chuyên đọc inventory | Quyền xem VM, folder, host, network tối thiểu trên đối tượng được phép. |
-| CMDB hoặc API tài sản nội bộ | Token dịch vụ có scope chỉ đọc | Endpoint `GET`/scope xem tài sản, lọc tenant và nhóm phù hợp; hạn chế dữ liệu nhạy cảm trong phản hồi. |
+| AWS EC2 | Runtime IAM role, OIDC-assumed role, or local profile | Only needed `Describe`/`List` APIs; appropriate account, region, and trust policy boundaries. |
+| Azure | Managed identity, workload identity, or service principal | Read role at the right subscription/resource group; consider custom roles if `Reader` is too broad. |
+| Google Cloud | Service account / workload identity | Required Compute API read permissions at the right project/folder; avoid VM modification roles. |
+| VMware/vCenter | Dedicated inventory-reading service account | Minimal permissions to view VMs, folders, hosts, and networks on authorized objects. |
+| CMDB or internal asset API | Read-only scoped service token | `GET` endpoints/asset-read scopes, appropriate tenant and group filtering; minimize sensitive fields in responses. |
 
-Không có một tên role chung cho mọi nền tảng. Một quyền `Reader` có thể bao gồm nhiều loại tài nguyên hơn inventory cần. Khi lựa chọn role dựng sẵn, phải so sánh những API plugin thật sự gọi với quyền mà role cung cấp và phạm vi hiệu lực của nó.
+There is no universal role name across platforms. A built-in `Reader` role may cover far more resource types than inventory requires. When selecting built-in roles, compare the APIs the plugin actually calls against what the role grants and its effective scope.
 
-## 6. Kiểm chứng quyền hiệu lực và độ tin cậy của inventory
+## 6. Verifying Effective Permissions and Inventory Reliability
 
-Một quy trình xác minh nên có **ba lớp độc lập**:
+A verification process should have **three independent layers**:
 
-1. **Xác thực:** Tiến trình inventory đang dùng đúng identity, account/project/tenant và thời hạn credential; không rơi về credential quản trị khác.
-2. **Phân quyền:** Identity có các hành động đọc được yêu cầu và không có hành động ghi hay quyền IAM bổ sung ngoài chủ đích. Kiểm tra IAM/RBAC hiệu lực và policy simulator/audit phù hợp. Không thử bằng một lệnh tạo hoặc xóa tài nguyên thực tế.
-3. **Phạm vi kết quả:** Inventory trả về đúng host, group và metadata được phép; không vô tình bao gồm production khi chạy lab. So sánh số lượng host từ `ansible-inventory --graph` với nguồn quản lý.
+1. **Authentication:** The inventory process is using the intended identity, account/project/tenant, and credential lifetime; it does not fall back to another admin credential.
+2. **Authorization:** The identity holds the required read actions and has no unintended write actions or extra IAM privileges. Inspect effective IAM/RBAC and use a policy simulator or audit tool. Never test by executing an actual resource create or delete command.
+3. **Result scope:** The inventory returns only authorized hosts, groups, and metadata; it does not accidentally include production during a lab run. Compare the host count from `ansible-inventory --graph` against the management source.
 
-Quyền đọc thành công không chứng minh inventory đã **đầy đủ**. Nó vẫn có thể thiếu host do bộ lọc tag sai, region không khớp, credential truy cập sai account, API bị throttling, plugin bị lỗi hoặc dùng cache đã cũ.
+Successful read access does not prove the inventory is **complete**. It can still miss hosts due to wrong tag filters, mismatched regions, credentials pointing to the wrong account, API throttling, plugin errors, or stale caches.
 
-### Phân biệt API read-only với phạm vi chạy playbook
+### Distinguishing Read-Only APIs from Playbook Execution Scope
 
-Giả sử policy IAM cho phép `ec2:DescribeInstances` trên account lab và plugin trả về ba host. Nếu playbook dùng `hosts: all` thì cả ba host có thể được chọn; nếu dùng `--limit env_lab` thì phạm vi được thu hẹp theo group có thật. Nhưng **quyền API đọc** không ngăn một người được cấp SSH/sudo tiếp tục thực thi tác vụ thay đổi trên những host đã chọn.
+Suppose an IAM policy grants `ec2:DescribeInstances` on the lab account and the plugin returns three hosts. If the playbook specifies `hosts: all`, all three hosts may be targeted; `--limit env_lab` narrows execution to a real group. However, **read-only API permissions** do not stop someone who holds SSH/sudo access from executing modifying tasks on those selected hosts.
 
-Mô hình an toàn cần cả hai: quyền đọc inventory đúng nguồn **và** quyền kết nối/thực thi đúng máy, đúng tác vụ. Cùng với đó, nên sử dụng `ansible-playbook --list-hosts` và kiểm tra thay đổi trước khi chạy theo quy trình triển khai.
+A secure model needs both: read-only inventory access on the right source **and** connection/execution permissions scoped to the right hosts and tasks. Along with this, use `ansible-playbook --list-hosts` and inspect changes before running per deployment procedures.
 
-### Bảo vệ dữ liệu metadata, log và cache
+### Protecting Metadata, Logs, and Cache Data
 
-- Không đặt mật khẩu, token, private key hoặc thông tin bí mật khác trong **tags** của cloud hay thuộc tính CMDB có thể trở thành host vars.
-- Không in tràn lan kết quả `ansible-inventory --list` vào log công khai. Dùng quyền truy cập và cơ chế che bí mật phù hợp cho log.
-- Nếu bật cache inventory, thiết lập thời hạn làm mới theo tốc độ thay đổi hạ tầng; bảo vệ thư mục/cache backend vì nó có thể lưu thông tin mạng và metadata nội bộ.
-- Giới hạn người hoặc job được phép giả định role inventory; thu hồi credential khi hết nhiệm vụ, theo dõi truy vấn bất thường và xoay vòng các token dài hạn nếu bắt buộc dùng.
-- Với truy vấn định kỳ, chú ý quota API và xử lý lỗi phân trang/throttling theo khả năng của plugin. Tránh chuyển lỗi không có quyền thành inventory rỗng một cách âm thầm.
+- Never place passwords, tokens, private keys, or other secrets in cloud **tags** or CMDB attributes that could become host vars.
+- Do not dump `ansible-inventory --list` output freely into public logs. Use access controls and secret masking on logs.
+- If inventory caching is enabled, set refresh intervals matching infrastructure churn; protect the cache directory/backend since it can store network details and internal metadata.
+- Restrict which users or jobs can assume the inventory role; revoke credentials when tasks end, monitor anomalous queries, and rotate long-lived tokens when their use is unavoidable.
+- For periodic queries, monitor API quotas and handle pagination/throttling according to plugin capabilities. Avoid silently turning permission errors into an empty inventory.
 
-## 7. Xử lý sự cố khi truy vấn nguồn inventory
+## 7. Troubleshooting Inventory Source Queries
 
-| Hiện tượng | Nguyên nhân cần xem | Cách kiểm tra |
+| Symptom | Likely cause | How to check |
 | --- | --- | --- |
-| `Unable to parse ... as an inventory source` | File chưa đúng mẫu tên, thiếu collection, sai cú pháp YAML hoặc plugin không được bật. | Xác nhận đuôi file `aws_ec2.yml`, `plugin: amazon.aws.aws_ec2`, `ansible-doc -t inventory` và phiên bản collection. |
-| `NoCredentialsError` hoặc lỗi thiếu token | Runner không có credential, profile sai tên hoặc thông tin credential hết hạn. | Kiểm tra nguồn credential trên **máy điều khiển**, role được gắn và thời hạn token. |
-| `AccessDenied`, `UnauthorizedOperation` hoặc `403` | Danh tính hợp lệ nhưng thiếu API đọc cần thiết hoặc bị ràng buộc bởi chính sách tổ chức. | Xác nhận danh tính và hành động API bị từ chối; rà soát policy hiệu lực trước khi thay đổi quyền. |
-| Inventory rỗng nhưng API không báo lỗi | Region/account không đúng, filter tag khác giá trị thực tế, không có instance chạy hoặc cache cũ. | Dùng `--graph`/`--list`, đối chiếu với nguồn quản lý và điều kiện lọc. |
-| Thấy host production khi chỉ muốn lab | Trỏ sai account, thiếu filter, nhãn sai hoặc account có nhiều môi trường. | Kiểm tra `get-caller-identity`, `regions`, `filters`, giới hạn account và `--list-hosts`. |
-| Lệnh chạy bằng role quản trị ngoài ý muốn | Credential khác đang ưu tiên hơn profile/role mong muốn. | Xem cấu hình AWS SDK, biến môi trường, profile và identity thực tế của tiến trình. |
-| Plugin trả về host nhưng SSH thất bại | Credential cloud chỉ đọc metadata, không cung cấp quyền kết nối máy đích; IP riêng không định tuyến được. | Kiểm tra `ansible_host`, mạng, SSH/WinRM, `ansible_user` và key; phân biệt lỗi API với lỗi máy đích. |
-| Kết quả đôi khi thiếu host hoặc lỗi chậm | Cloud API eventual consistency, throttling, pagination/caching hoặc phiên bản plugin. | Kiểm tra log truy vấn, timeout, hạn mức, dữ liệu cloud và chính sách cache. |
+| `Unable to parse ... as an inventory source` | Filename does not match pattern, missing collection, invalid YAML, or plugin not enabled. | Confirm `aws_ec2.yml` suffix, `plugin: amazon.aws.aws_ec2`, `ansible-doc -t inventory`, and collection version. |
+| `NoCredentialsError` or missing token error | Runner lacks credentials, wrong profile name, or expired credentials. | Check credential sources on the **control node**, attached role, and token expiration. |
+| `AccessDenied`, `UnauthorizedOperation`, or `403` | Valid identity but missing required read API or blocked by org policy. | Confirm identity and denied API action; audit effective policies before changing permissions. |
+| Empty inventory without API error | Wrong region/account, tag filter mismatches actual values, no running instances, or stale cache. | Use `--graph`/`--list`, compare with management source and filter conditions. |
+| Production hosts appear when expecting lab | Pointing to wrong account, missing filter, wrong tags, or multi-env account. | Check `get-caller-identity`, `regions`, `filters`, account boundaries, and `--list-hosts`. |
+| Command unexpectedly runs with an admin role | Another credential takes precedence over the intended profile/role. | Inspect AWS SDK config, environment variables, profiles, and actual process identity. |
+| Plugin returns hosts but SSH fails | Cloud credentials only read metadata, granting no target host access; unroutable private IP. | Check `ansible_host`, network, SSH/WinRM, `ansible_user`, and keys; separate API errors from host errors. |
+| Occasionally missing hosts or slow failures | Cloud API eventual consistency, throttling, pagination/caching, or plugin version. | Inspect query logs, timeouts, rate limits, cloud data, and cache policy. |
 
-Để điều tra lỗi plugin, có thể dùng mức verbose phù hợp trên máy điều khiển:
+To investigate plugin errors, use an appropriate verbosity level on the control node:
 
 ```bash
 AWS_PROFILE=inventory-reader-lab ansible-inventory -i inventory/lab.aws_ec2.yml --graph -v
 ```
 
-Chỉ tăng mức chi tiết khi cần và không chia sẻ nguyên trạng log nếu chúng chứa thông tin tài khoản, metadata hạ tầng hoặc chuỗi xác thực.
+Increase verbosity only when needed and avoid sharing raw logs if they contain account IDs, infrastructure metadata, or auth details.
 
-## 8. Bài thực hành: đánh giá thiết kế quyền chỉ đọc
+## 8. Practice Exercise: Reviewing a Read-Only Permission Design
 
-**Bối cảnh:** Một pipeline lấy inventory EC2 của môi trường lab mỗi lần chuẩn bị triển khai. Nhóm đang đề xuất dùng chung một role với cả `ec2:DescribeInstances`, `ec2:RunInstances`, `ec2:TerminateInstances` và quyền quản lý IAM. Hãy thiết kế lại theo mục tiêu chỉ đọc inventory.
+**Context:** A pipeline fetches lab EC2 inventory before each deployment. The team currently proposes sharing a single role with `ec2:DescribeInstances`, `ec2:RunInstances`, `ec2:TerminateInstances`, and IAM management permissions. Redesign it for read-only inventory.
 
-**Bước 1 — Xác định nhu cầu:** Pipeline chỉ cần instance ID, IP riêng, trạng thái `running` và tag `Environment`. Từ đó xác định các API đọc cần cho phiên bản plugin, giới hạn region và account lab.
+**Step 1 — Identify requirements:** The pipeline only needs instance ID, private IP, `running` state, and the `Environment` tag. From there, determine the read APIs required for the plugin version, and restrict to the lab region and account.
 
-**Bước 2 — Rà soát quyền:** Tách role `inventory-reader-lab` khỏi role triển khai. Bỏ các hành động tạo, dừng, xóa và quản lý IAM khỏi danh tính inventory. Kiểm tra các policy khác có vô tình mở rộng quyền của role không.
+**Step 2 — Review permissions:** Separate the `inventory-reader-lab` role from the deployment role. Remove create, stop, delete, and IAM management actions from the inventory identity. Check whether other attached policies accidentally broaden the role's access.
 
-**Bước 3 — Lựa chọn xác thực:** Dùng role/credential tạm thời trên CI runner; nếu thực hành cục bộ, sử dụng profile có quyền tương đương. Không lưu khóa bí mật trong `lab.aws_ec2.yml`.
+**Step 3 — Choose authentication:** Use a temporary role/credentials on the CI runner; for local testing, use a profile with equivalent permissions. Do not store secret keys in `lab.aws_ec2.yml`.
 
-**Bước 4 — Kiểm tra bằng thao tác đọc:** Nếu có account lab và quyền được cấp, chạy `aws sts get-caller-identity`, rồi `ansible-inventory --graph` như mục 4.3–4.4. Xác nhận đúng account, đúng tập host. Không gọi API ghi chỉ để kiểm chứng một role bị từ chối quyền ghi; hãy xem chính sách hiệu lực hoặc dùng công cụ đánh giá quyền phù hợp.
+**Step 4 — Verify with read operations:** If you have a lab account and granted permissions, run `aws sts get-caller-identity`, then `ansible-inventory --graph` as in sections 4.3–4.4. Confirm the right account and host set. Never call a write API solely to prove a role lacks write permissions; inspect effective policies or use an appropriate policy evaluation tool.
 
-**Bước 5 — Đánh giá tình huống thay đổi:** Nếu sau này plugin cần thêm dữ liệu DNS để tạo tên host, chỉ xem xét cấp quyền đọc DNS tương ứng sau khi xác nhận tính năng thật sự được bật, phạm vi nguồn DNS và mức độ nhạy cảm của metadata.
+**Step 5 — Evaluate change scenarios:** If the plugin later needs DNS data to build hostnames, consider adding the corresponding DNS read permissions only after confirming the feature is enabled, the DNS source scope, and metadata sensitivity.
 
-**Bằng chứng mong đợi:** Mô tả danh tính API, nguồn credential và hạn dùng; danh sách các quyền đọc được cấp; vùng/tài khoản được phép; kết quả kiểm tra số host và lý do các API ghi bị loại bỏ. Với môi trường có quy trình thay đổi quyền, bằng chứng phê duyệt chính sách cũng nên được lưu.
+**Expected evidence:** Description of API identity, credential source, and lifetime; list of granted read permissions; allowed regions/accounts; host-count check results; and rationale for removing write APIs. In environments with permission change governance, policy approval records should also be retained.
 
-## 9. Tự kiểm tra kiến thức
+## 9. Knowledge Self-Check
 
-1. Vì sao IAM role chỉ đọc EC2 vẫn có thể phục vụ Ansible trong một playbook cuối cùng phải cấu hình máy Linux?
-2. Khai báo `filters: tag:Environment: lab` có khiến danh tính API chỉ nhìn thấy host lab hay không?
-3. Tại sao `Resource: "*"` có thể xuất hiện trong chính sách chỉ có `ec2:DescribeInstances`, và điều gì cần kiểm soát bổ sung?
-4. Nếu `ansible-inventory --graph` báo `AccessDenied`, vì sao không nên cấp `AdministratorAccess` ngay?
-5. Vì sao `ansible-inventory --list` có thể làm lộ thông tin ngay cả khi chỉ sử dụng API đọc?
-6. Nếu inventory truy vấn thành công nhưng `ansible.builtin.ping` báo lỗi SSH, nên điều tra nhóm credential nào trước?
-7. Một role đã gắn policy chỉ có `DescribeInstances` có chắc chắn chỉ đọc hay không nếu còn những policy khác?
+1. Why can an EC2 read-only IAM role still serve Ansible in a playbook that ultimately configures Linux machines?
+2. Does declaring `filters: tag:Environment: lab` make the API identity only able to see lab hosts?
+3. Why might `Resource: "*"` appear in a policy containing only `ec2:DescribeInstances`, and what additional controls are needed?
+4. If `ansible-inventory --graph` reports `AccessDenied`, why should you not immediately grant `AdministratorAccess`?
+5. Why can `ansible-inventory --list` expose sensitive information even when using only read APIs?
+6. If inventory querying succeeds but `ansible.builtin.ping` reports an SSH error, which credential group should you investigate first?
+7. Is a role with an attached policy containing only `DescribeInstances` guaranteed to be read-only if other policies exist?
 
-**Gợi ý trả lời:** (1) API đọc chỉ phục vụ khám phá, còn kết nối và thực thi có danh tính/quyền khác; (2) không, đó là bộ lọc kết quả; (3) vì nhiều hành động EC2 Describe không có quyền cấp theo từng instance, cần khoanh account/region và kiểm soát người dùng role; (4) phải xác định API thiếu và cấp đúng quyền đọc cần thiết; (5) metadata có thể chứa tên máy, IP, nhãn và host vars nhạy cảm; (6) SSH/WinRM và tài khoản máy đích; (7) không, phải xem toàn bộ quyền hiệu lực.
+**Suggested answers:** (1) Read APIs only perform discovery, while connection and execution use separate identities/permissions; (2) no, it is a result filter; (3) because many EC2 Describe actions lack per-instance permissions, so you must scope accounts/regions and control who can use the role; (4) identify the missing API and grant only the required read permission; (5) metadata can contain hostnames, IPs, tags, and sensitive host vars; (6) SSH/WinRM and target host accounts; (7) no, you must check all effective permissions.
 
-## Tài liệu tham khảo
+## References
 
 - [Ansible — Inventory plugins](https://docs.ansible.com/projects/ansible/latest/plugins/inventory.html)
 - [Ansible — `amazon.aws.aws_ec2` inventory plugin](https://docs.ansible.com/projects/ansible/latest/collections/amazon/aws/aws_ec2_inventory.html)

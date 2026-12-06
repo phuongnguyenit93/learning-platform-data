@@ -1,123 +1,123 @@
-# Đơn vị tiền tệ và đơn vị đo trong phép tổng hợp
+# Currencies and Measurement Units in Aggregation
 
-Một pipeline DATA_PROCESSING có thể nhận các đơn hàng từ nhiều quốc gia và nhiều hệ thống kho. Nguồn A ghi doanh thu bằng USD, nguồn B ghi bằng VND; kho thứ nhất ghi khối lượng theo gram (`g`), kho thứ hai theo kilogram (`kg`). Nếu chương trình chỉ nhìn vào kiểu dữ liệu `BigDecimal` hoặc `long` rồi gọi `sum()`, các con số có thể cộng được **về cú pháp** nhưng lại sai **về ngữ nghĩa**. Ví dụ, `12,50 USD + 250.000 VND` không phải một tổng tiền hợp lệ khi chưa có tỷ giá và quy tắc quy đổi; `750 g + 1,25 kg` phải được đưa về một đơn vị thống nhất trước khi cộng.
+A DATA_PROCESSING pipeline may receive orders from multiple countries and warehouse systems. Source A records revenue in USD while Source B records in VND; Warehouse 1 records mass in grams (`g`) while Warehouse 2 records in kilograms (`kg`). If a program looks only at the `BigDecimal` or `long` data types and calls `sum()`, numbers may be **syntactically** summable yet **semantically** wrong. For example, `12.50 USD + 250,000 VND` is not a valid monetary total without an exchange rate and conversion rule; `750 g + 1.25 kg` must be converted to a single unit before adding.
 
-Bài học thuộc chương **Số và thời gian** của module **DATA_PROCESSING**. Mục tiêu là giữ đúng **đơn vị và thứ nguyên của dữ liệu** xuyên suốt chuẩn hóa, lọc, biến đổi, nhóm, join và tổng hợp bằng Java Collections/Stream API; đồng thời nhận diện các rủi ro về độ chính xác số học, thời điểm áp dụng tỷ giá, cửa sổ thời gian, trạng thái, batch, streaming, phân tán và kiểm chứng kết quả.
+This lesson belongs to the **Numbers and Time** chapter of the **DATA_PROCESSING** module. Its goal is to preserve **units and dimensionality of data** across normalization, filtering, transformation, grouping, joining, and aggregation using Java Collections and the Stream API—while identifying risks around arithmetic precision, exchange rate effective times, time windows, state, batch, streaming, distributed execution, and result verification.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **giá trị số**, **đơn vị đo**, **thứ nguyên**, **loại tiền tệ** và **đơn vị của kết quả tổng hợp**.
-2. Xác định khi nào được cộng trực tiếp, khi nào phải đổi đơn vị và khi nào cần tách nhóm.
-3. Sử dụng `BigDecimal`, `Currency`, `RoundingMode` và các kiểu dữ liệu có đơn vị để giảm lỗi số học.
-4. Thiết kế phép đổi đơn vị khối lượng, thể tích hoặc năng lượng theo quy tắc đã xác nhận, tránh làm mất đơn vị nguồn.
-5. Tính doanh thu theo từng loại tiền, hoặc quy đổi sang đồng tiền báo cáo bằng tỷ giá **có thời điểm hiệu lực và phiên bản**.
-6. Phân biệt tổng, trung bình, tỷ lệ, đơn giá và các phép đo không thể cộng trực tiếp.
-7. Xây dựng kiểm chứng cho batch, streaming và xử lý phân tán, kể cả lỗi làm tròn, dữ liệu đến muộn và retry.
+1. Distinguish **numeric value**, **measurement unit**, **dimension**, **currency**, and **unit of the aggregated result**.
+2. Determine when quantities can be summed directly, when unit conversion is required, and when groups must be kept separate.
+3. Use `BigDecimal`, `Currency`, `RoundingMode`, and unit-carrying data types to reduce arithmetic errors.
+4. Design conversions for mass, volume, or energy using approved rules without losing source unit provenance.
+5. Aggregate revenue per currency, or convert to a reporting currency using exchange rates **with effective timestamps and versions**.
+6. Distinguish sums, averages, ratios, unit prices, and measurements that cannot be summed directly.
+7. Build verification checks for batch, streaming, and distributed processing, including rounding errors, late data, and retries.
 
-## 2. Con số không đủ để xác định ý nghĩa
+## 2. Numbers Alone Cannot Determine Meaning
 
-Xem các giá trị sau:
+Consider these values:
 
-| Dữ liệu nguồn | Kiểu lưu nếu chỉ nhìn cú pháp | Thông tin ngữ nghĩa còn thiếu |
+| Source Data | Storage Type Looking Only at Syntax | Missing Semantic Metadata |
 |---|---|---|
-| `12.50` | `BigDecimal` | 12,50 **USD**, **EUR** hay đơn vị khác? |
-| `250000` | `long` | 250.000 **VND**, **đồng nhỏ nhất**, hay một số đếm? |
-| `750` | `int` | 750 **g**, **kg**, **mL** hay **đơn vị sản phẩm**? |
-| `1.25` | `BigDecimal` | 1,25 **kg** hay **lít**? |
-| `0.05` | `double` | Tỷ lệ 5%, 0,05 USD/đơn vị hay 0,05 kg? |
-| `2026-11-29T10:00:00Z` | `String` | Một mốc thời gian, không phải khoảng thời gian có thể cộng vào tiền |
+| `12.50` | `BigDecimal` | 12.50 **USD**, **EUR**, or another unit? |
+| `250000` | `long` | 250,000 **VND**, **minor units**, or a count? |
+| `750` | `int` | 750 **g**, **kg**, **mL**, or **product units**? |
+| `1.25` | `BigDecimal` | 1.25 **kg** or **liters**? |
+| `0.05` | `double` | A 5% rate, 0.05 USD/unit, or 0.05 kg? |
+| `2026-11-29T10:00:00Z` | `String` | A point in time, not a duration that can be added to money |
 
-Một phép tổng hợp tốt không chỉ có biểu thức:
+A sound aggregation is not merely the expression:
 
 ```text
 SUM(value)
 ```
 
-mà phải có một hợp đồng đầy đủ:
+but a complete contract:
 
 ```text
-SUM(value có cùng thứ nguyên và cùng đơn vị chuẩn)
-  theo nhóm và phạm vi thời gian đã định nghĩa
-  với chính sách thiếu dữ liệu, làm tròn, overflow và phiên bản rõ ràng.
+SUM(values of the same dimension and canonical unit)
+  over defined groups and time scope
+  with explicit policies for missing data, rounding, overflow, and versioning.
 ```
 
-Trong ứng dụng thực tế, **metadata đơn vị phải đi cùng số liệu**. Không nên suy đơn vị từ việc một cột tên `amount`, từ máy chủ triển khai ở Việt Nam, hoặc từ cách hiển thị dấu phẩy/dấu chấm.
+In real applications, **unit metadata must travel with numeric figures**. Never infer units from a column named `amount`, from a server deployed in Vietnam, or from comma/dot formatting conventions.
 
-### 2.1. Thứ nguyên và đơn vị không giống nhau
+### 2.1. Dimension and Unit Are Not the Same
 
-**Thứ nguyên** mô tả loại đại lượng: khối lượng, chiều dài, thời gian, năng lượng, tiền, số lượng sự kiện. **Đơn vị** biểu diễn một giá trị thuộc thứ nguyên đó: `g` và `kg` đều đo khối lượng; `Wh` và `kWh` đều đo năng lượng.
+A **dimension** describes the kind of quantity: mass, length, time, energy, money, or event count. A **unit** expresses a value within that dimension: `g` and `kg` both measure mass; `Wh` and `kWh` both measure energy.
 
-| Đại lượng | Đơn vị có thể quy đổi trực tiếp | Có được cộng sau quy đổi? |
+| Quantity | Directly Convertible Units | Can Be Summed After Conversion? |
 |---|---|---|
-| Khối lượng | g ↔ kg | Có, nếu cùng nghĩa nghiệp vụ |
-| Chiều dài | cm ↔ m | Có |
-| Năng lượng | Wh ↔ kWh | Có |
-| Thể tích | mL ↔ L | Có |
-| Tiền | USD ↔ VND | **Chỉ sau khi** có tỷ giá hợp lệ và hợp đồng quy đổi |
-| Khối lượng và thể tích | kg ↔ L | Không thể đổi tổng quát nếu không biết mật độ/chất |
-| Số sản phẩm và khối lượng | item ↔ kg | Không thể đổi tổng quát nếu thiếu định mức khối lượng theo sản phẩm |
-| Nhiệt độ tuyệt đối | °C ↔ K | Có thể đổi thang đo nhưng **không cộng nhiệt độ** như một đại lượng mở rộng |
+| Mass | g ↔ kg | Yes, if business meaning matches |
+| Length | cm ↔ m | Yes |
+| Energy | Wh ↔ kWh | Yes |
+| Volume | mL ↔ L | Yes |
+| Money | USD ↔ VND | **Only after** applying an approved exchange rate and conversion contract |
+| Mass and volume | kg ↔ L | Cannot convert generally without density/substance |
+| Item count and mass | item ↔ kg | Cannot convert generally without per-product weight specs |
+| Absolute temperature | °C ↔ K | Scales can convert, yet **temperatures do not sum** as an extensive quantity |
 
-Một số phép quy đổi có thể cần **offset** chứ không chỉ nhân hệ số, như `°C ↔ K` cho nhiệt độ tuyệt đối. Khi cộng hoặc lấy trung bình nhiệt độ, phải dùng hợp đồng đo cụ thể; không thể lấy quy tắc chuyển đổi đơn vị khối lượng áp dụng nguyên xi.
+Some conversions require an **offset** rather than just a multiplier, such as `°C ↔ K` for absolute temperatures. When summing or averaging temperatures, follow the specific measurement contract; never blindly copy mass conversion rules.
 
-## 3. Khi nào phép SUM có ý nghĩa?
+## 3. When Is `SUM` Meaningful?
 
-Điều kiện tối thiểu để cộng các giá trị:
+Minimum requirements for summing values:
 
-1. Các đại lượng có **cùng thứ nguyên**.
-2. Chúng đã được đưa về **cùng đơn vị chuẩn**, hoặc đang ở cùng đơn vị.
-3. Các bản ghi được phép đóng góp theo **cùng quy tắc nghiệp vụ**, ví dụ chỉ đơn đã thanh toán.
-4. Không nhân đôi bản ghi vì join một-nhiều hoặc retry; nếu có bút toán hoàn tiền, quy tắc dấu âm/dương đã xác định.
-5. Cùng phạm vi nhóm và cửa sổ thời gian phù hợp với câu hỏi cần trả lời.
+1. Quantities share the **same dimension**.
+2. They have been converted to the **same canonical unit**, or already share one unit.
+3. Records are eligible under the **same business rules**, e.g., paid orders only.
+4. No record duplication from one-to-many joins or retries; if refund entries exist, sign rules are defined.
+5. Same group scope and time window matching the question being answered.
 
-Ví dụ:
-
-```text
-750 g + 1,25 kg
-= 0,750 kg + 1,25 kg
-= 2,000 kg
-```
-
-Nhưng:
+Example:
 
 ```text
-12,50 USD + 250.000 VND = ?   (không được phép cộng trực tiếp)
-12,50 USD + 7,25 USD = 19,75 USD
+750 g + 1.25 kg
+= 0.750 kg + 1.25 kg
+= 2.000 kg
 ```
 
-Một phép `SUM` trên cột `amount` chỉ chính xác nếu tất cả giá trị thực sự cùng loại tiền hoặc đã được quy đổi theo cùng hợp đồng. Với SQL hay Java, việc cú pháp hợp lệ **không chứng minh** tổng tiền có ý nghĩa.
+Whereas:
 
-## 4. Hợp đồng tiền tệ: amount, currency và đơn vị nhỏ nhất
+```text
+12.50 USD + 250,000 VND = ?   (direct addition is forbidden)
+12.50 USD + 7.25 USD = 19.75 USD
+```
 
-Có hai cách biểu diễn tiền phổ biến:
+A `SUM` over an `amount` column is accurate only if every value genuinely has the same currency or was converted under the same contract. In SQL or Java, syntactic validity **does not prove** a monetary sum makes sense.
 
-| Biểu diễn | Ví dụ | Ưu điểm | Rủi ro cần kiểm soát |
+## 4. Monetary Contracts: Amount, Currency, and Minor Units
+
+Two common monetary representations exist:
+
+| Representation | Example | Advantages | Risks to Control |
 |---|---|---|---|
-| `BigDecimal` theo đơn vị chính | `12.50` với `USD` | Phù hợp số thập phân chính xác, dễ diễn giải | Phải định nghĩa scale/rounding và currency |
-| Số nguyên theo đơn vị nhỏ nhất | `1250` cent cho `12.50 USD` | Cộng nhanh, không có lỗi nhị phân của `double` | Hệ số đổi theo tiền tệ; `long` có thể overflow |
+| `BigDecimal` in major units | `12.50` with `USD` | Suits exact decimals, easy to interpret | Must define scale/rounding and currency |
+| Integer in minor units | `1250` cents for `12.50 USD` | Fast integer addition, no binary `double` error | Conversion factor varies by currency; `long` can overflow |
 
-**Không có quy tắc “mọi loại tiền đều nhân 100”.** USD thường có hai chữ số thập phân ở đơn vị nhỏ nhất, nhưng VND trong biểu diễn tiêu chuẩn thông dụng có thể có scale 0; các đơn vị tiền khác có scale khác. Đơn vị nhỏ nhất theo metadata tiền tệ cũng chưa nhất thiết phản ánh chính sách thanh toán tiền mặt hoặc làm tròn của doanh nghiệp. Cần lưu **mã tiền tệ**, **scale hoặc đơn vị lưu** theo hợp đồng và **phiên bản quy tắc** nếu thay đổi.
+**There is no rule that "every currency multiplies by 100."** USD typically uses two decimal places in minor units, whereas VND in common standard usage has scale 0; other currencies have different scales. Minor-unit currency metadata does not necessarily match cash settlement or corporate rounding policies either. Always store **currency code**, **contracted storage scale/unit**, and **rule version** if rules change.
 
-### 4.1. Vì sao tránh `double` trong tiền?
+### 4.1. Why Avoid `double` for Money?
 
-`double` lưu số theo biểu diễn nhị phân dấu phẩy động, nên nhiều số thập phân như 0,1 không biểu diễn chính xác tuyệt đối. Ví dụ:
+`double` stores numbers in binary floating point, so many decimal values such as 0.1 cannot be represented with absolute exactness. For example:
 
 ```java
 double floating = 0.1 + 0.2;
-System.out.println(floating); // Có thể in 0.30000000000000004.
+System.out.println(floating); // May print 0.30000000000000004.
 
 BigDecimal exact = new BigDecimal("0.1")
         .add(new BigDecimal("0.2"));
 System.out.println(exact.toPlainString()); // 0.3
 ```
 
-Với tiền, ưu tiên `BigDecimal` được tạo từ **chuỗi thập phân đã kiểm tra**, `BigDecimal.valueOf(long)` hoặc kiểu tiền chuyên dụng. Tránh `new BigDecimal(0.1)` vì nó mang theo biểu diễn gần đúng của literal `double`.
+For money, prefer `BigDecimal` constructed from **validated decimal strings**, `BigDecimal.valueOf(long)`, or a dedicated money type. Avoid `new BigDecimal(0.1)` because it carries the binary approximation of the `double` literal.
 
-### 4.2. Scale, precision và phép so sánh
+### 4.2. Scale, Precision, and Comparisons
 
-`new BigDecimal("12.50")` có scale 2, trong khi `new BigDecimal("12.500")` có scale 3. Hai đối tượng có thể **bằng nhau về giá trị số** nhưng khác theo `equals()`. Khi cần so số học, dùng `compareTo()`:
+`new BigDecimal("12.50")` has scale 2, while `new BigDecimal("12.500")` has scale 3. The two objects are **numerically equal** yet differ under `equals()`. When comparing numeric values, use `compareTo()`:
 
 ```java
 BigDecimal a = new BigDecimal("12.50");
@@ -127,11 +127,11 @@ System.out.println(a.equals(b));              // false
 System.out.println(a.compareTo(b) == 0);       // true
 ```
 
-Đừng dùng `stripTrailingZeros()` như giải pháp vô điều kiện cho mọi loại tiền nếu contract hoặc serialization yêu cầu giữ scale cố định. Trong `HashMap`, `BigDecimal` cũng có `equals/hashCode` xét scale; vì thế dùng `BigDecimal` làm khóa nhóm cần có chính sách canonical rõ.
+Do not use `stripTrailingZeros()` unconditionally for all currencies if contracts or serialization require preserving fixed scale. In `HashMap`, `BigDecimal`'s `equals/hashCode` also considers scale; therefore, using `BigDecimal` as a group key requires an explicit canonicalization policy.
 
-### 4.3. Làm tròn phải được định nghĩa ở đúng ranh giới
+### 4.3. Rounding Must Be Defined at the Right Boundary
 
-`setScale(2, RoundingMode.HALF_EVEN)` là **một lựa chọn chính sách** (làm tròn nửa về chữ số chẵn), không phải quy tắc đúng cho mọi tình huống tài chính.
+`setScale(2, RoundingMode.HALF_EVEN)` is **one policy choice** (round half to even), not a universal rule for all financial situations.
 
 ```java
 BigDecimal amount = new BigDecimal("12.345");
@@ -141,66 +141,66 @@ BigDecimal rounded =
 System.out.println(rounded); // 12.34
 ```
 
-Với một hệ thống thanh toán, hợp đồng có thể yêu cầu làm tròn từng dòng hóa đơn, từng khoản thuế hoặc chỉ tại tổng cuối. Hai cách có thể cho số khác nhau:
+In a payment system, the contract might mandate rounding each invoice line, each tax item, or only the final total. Both approaches can give different numbers:
 
 ```text
-Các giá trị chính xác: 0.005 + 0.005 = 0.010
+Exact values: 0.005 + 0.005 = 0.010
 
-HALF_UP từng dòng ở 2 chữ số: 0.01 + 0.01 = 0.02
-HALF_UP sau khi cộng:          0.010 -> 0.01
+HALF_UP per line to 2 decimals: 0.01 + 0.01 = 0.02
+HALF_UP after summing:          0.010 -> 0.01
 ```
 
-Vì vậy, **đổi vị trí làm tròn không nhất thiết bảo toàn kết quả**. Đặt rõ nơi làm tròn theo hợp đồng, lưu nguyên bản giá trị cần đối soát và không để mỗi worker tự chọn chính sách khác.
+Therefore, **changing the rounding point does not necessarily preserve the result**. Specify where rounding occurs in the contract, preserve raw values needed for reconciliation, and never let individual workers pick different policies.
 
-`BigDecimal` không tự giới hạn số chữ số như một cột `DECIMAL(p,s)` của cơ sở dữ liệu. Khi ghi xuống sink, cần kiểm tra độ chính xác, scale và trường hợp vượt phạm vi. Với số nguyên cent lưu trong `long`, dùng `Math.addExact()` hoặc kiểm soát overflow tương đương.
+`BigDecimal` does not automatically cap digits like a database `DECIMAL(p,s)` column. When writing to sinks, validate precision, scale, and range limits. With integer cents stored in `long`, use `Math.addExact()` or equivalent overflow control.
 
-## 5. Hợp đồng đơn vị đo và đổi đơn vị chuẩn
+## 5. Measurement Unit Contracts and Canonical Conversion
 
-Đối với khối lượng, chọn `kg` làm đơn vị chuẩn:
+For mass, choose `kg` as the canonical unit:
 
 ```text
-1 kg = 1.000 g
-massKg = massGrams / 1.000
+1 kg = 1,000 g
+massKg = massGrams / 1,000
 ```
 
-Đối với năng lượng, chọn `kWh`:
+For energy, choose `kWh`:
 
 ```text
-1 kWh = 1.000 Wh
-750 Wh + 1,25 kWh = 0,750 kWh + 1,25 kWh = 2,000 kWh
+1 kWh = 1,000 Wh
+750 Wh + 1.25 kWh = 0.750 kWh + 1.25 kWh = 2.000 kWh
 ```
 
-Các hệ số chuyển đổi nói trên là **chính xác theo định nghĩa đơn vị**. Ngược lại, từ `kg` sang `L` cần biết vật liệu và mật độ phù hợp, có thể phụ thuộc nhiệt độ hoặc áp suất; không được hard-code `1 kg = 1 L` cho mọi sản phẩm.
+These conversion factors are **exact by unit definition**. Conversely, converting `kg` to `L` requires knowing the material and appropriate density, which may depend on temperature or pressure; never hardcode `1 kg = 1 L` across all products.
 
-### 5.1. Nên lưu đơn vị nguồn và đơn vị chuẩn
+### 5.1. Store Both Source Unit and Canonical Unit
 
-Một bản ghi sau chuẩn hóa có thể chứa:
+A normalized record can contain:
 
-| Trường | Ví dụ | Mục đích |
+| Field | Example | Purpose |
 |---|---|---|
-| `rawQuantity` | `"750"` | Đối soát dữ liệu nguồn |
-| `rawUnit` | `"g"` | Truy vết đơn vị gốc |
-| `canonicalQuantity` | `0.750` | Đại lượng đã quy đổi |
-| `canonicalUnit` | `"kg"` | Đơn vị báo cáo |
-| `conversionRuleVersion` | `"mass-v1"` | Tái lập kết quả nếu quy tắc thay đổi |
+| `rawQuantity` | `"750"` | Reconcile against source data |
+| `rawUnit` | `"g"` | Trace original unit |
+| `canonicalQuantity` | `0.750` | Converted quantity |
+| `canonicalUnit` | `"kg"` | Reporting unit |
+| `conversionRuleVersion` | `"mass-v1"` | Reproduce results if rules change |
 
-Khi có nhiều hệ thống, phải kiểm tra **mã đơn vị** và loại đại lượng; `t` có thể là tấn trong một hợp đồng, nhưng một chuỗi ngắn ngoài ngữ cảnh không nên được suy đoán. Khi một nguồn gửi số lượng theo `piece`, chỉ đổi sang kilogram khi có trọng lượng chuẩn theo mã sản phẩm và quy tắc xử lý thực tế.
+Across multiple systems, validate **unit codes** and quantity types; `t` may mean metric tons in one contract, yet an out-of-context short string should never be guessed. When a source sends quantities in `piece`, convert to kilograms only when an authoritative per-product weight spec and handling rule exist.
 
-### 5.2. Số tiền và số lượng tạo ra đơn giá có đơn vị kép
+### 5.2. Money and Quantity Create Compound Unit Prices
 
-Ví dụ:
+Example:
 
 ```text
-19,75 USD / 2,000 kg = 9,875 USD/kg
+19.75 USD / 2.000 kg = 9.875 USD/kg
 ```
 
-Đại lượng `USD/kg` **không phải USD**. Không thể cộng `9,875 USD/kg` vào `19,75 USD`. Nếu hai nhóm có đơn giá khác nhau, đơn giá tổng phải dựa trên **tổng tiền/tổng lượng** (hoặc một công thức bình quân có trọng số tương đương), không dùng trung bình đơn giản của các đơn giá nhóm.
+The quantity `USD/kg` **is not USD**. You cannot add `9.875 USD/kg` to `19.75 USD`. If two groups have different unit prices, the combined unit price must be computed from **total money / total quantity** (or an equivalent weighted-average formula), not the simple average of group unit prices.
 
-Điều kiện cũng phải được xác định: tổng lượng dùng làm mẫu số có thể bằng 0 nếu hoàn trả bù trừ hoặc dữ liệu âm; phép chia cần chính sách trường hợp 0. Khi trộn nhiều sản phẩm, tổng khối lượng có ý nghĩa vật lý nhưng **đơn giá/kg của nhiều nhóm sản phẩm** có thể không phải chỉ số kinh doanh hữu ích; phải xét mục tiêu báo cáo.
+Boundary conditions must also be specified: total quantity in the denominator can be 0 due to offsetting returns or negative entries; division requires a zero-denominator policy. When mixing multiple product types, total mass has physical meaning, whereas **price/kg across unrelated product categories** may not be a useful business metric; consider the reporting intent.
 
-## 6. Ví dụ Java 17: tổng hợp doanh thu nhiều tiền tệ và khối lượng nhiều đơn vị
+## 6. Java 17 Example: Aggregating Multi-Currency Revenue and Multi-Unit Mass
 
-Ví dụ sau sử dụng dữ liệu đầu vào:
+The following example uses these input rows:
 
 | `eventId` | `currency` | `amount` | `quantity` | `unit` |
 |---|---|---:|---:|---|
@@ -208,13 +208,13 @@ Ví dụ sau sử dụng dữ liệu đầu vào:
 | E-02 | USD | 7.25 | 1.25 | kg |
 | E-03 | VND | 250000 | 500 | g |
 
-Hợp đồng minh họa:
+Illustrative contract:
 
-- Mỗi dòng đã được kiểm tra ID và loại tiền; mỗi dòng chỉ đóng góp **một lần**.
-- Số tiền không âm, biểu diễn theo **đơn vị chính** của tiền tệ; chỉ chấp nhận độ chính xác phù hợp với metadata scale của `Currency` (không tự làm tròn).
-- Khối lượng dương, có đơn vị `GRAM` hoặc `KILOGRAM`; kết quả khối lượng chuẩn là `kg`.
-- Doanh thu được tổng hợp **theo currency**; không cộng tiền USD và VND trực tiếp.
-- Đơn giá/kg chỉ là chỉ số minh họa, làm tròn **2 chữ số** khi hiển thị; chính sách thực tế có thể khác.
+- Each row already has validated ID and currency; each row contributes **once**.
+- Amounts are non-negative, expressed in the **major unit** of the currency; only precision matching `Currency` scale metadata is accepted (no implicit rounding).
+- Mass is positive, in `GRAM` or `KILOGRAM`; canonical output mass is `kg`.
+- Revenue is aggregated **per currency**; USD and VND are never summed directly.
+- Price/kg is an illustrative metric only, rounded to **2 decimals** for display; real policies may differ.
 
 ```java
 import java.math.BigDecimal;
@@ -244,7 +244,7 @@ public class MoneyAndUnitAggregation {
         Summary plus(Summary other) {
             if (!currency.equals(other.currency())) {
                 throw new IllegalArgumentException(
-                        "Không cộng hai loại tiền khác nhau");
+                        "Cannot add two different currencies");
             }
             return new Summary(
                     currency,
@@ -257,27 +257,27 @@ public class MoneyAndUnitAggregation {
         BigDecimal pricePerKilogram() {
             if (totalKilograms.signum() <= 0) {
                 throw new IllegalStateException(
-                        "Khối lượng không đủ để tính đơn giá");
+                        "Insufficient mass to compute unit price");
             }
             return totalMoney.divide(
                     totalKilograms, 2, RoundingMode.HALF_EVEN);
         }
     }
 
-    // Ví dụ kiểm tra tiền theo metadata của Currency.
-    // Quy tắc tiền mặt / hệ kế toán thật có thể chặt hơn.
+    // Example validating money using Currency metadata.
+    // Real cash/accounting systems may enforce stricter rules.
     static BigDecimal normalizeMoney(
             BigDecimal amount, Currency currency
     ) {
         if (amount == null || currency == null || amount.signum() < 0) {
-            throw new IllegalArgumentException("Tiền không hợp lệ");
+            throw new IllegalArgumentException("Invalid money");
         }
         int digits = currency.getDefaultFractionDigits();
         if (digits < 0) {
             throw new IllegalArgumentException(
-                    "Loại tiền không có fraction digits cố định");
+                    "Currency has no fixed fraction digits");
         }
-        // Chỉ cho phép scale hợp lệ; không làm tròn âm thầm.
+        // Allow only valid scale; no silent rounding.
         return amount.setScale(digits, RoundingMode.UNNECESSARY);
     }
 
@@ -287,7 +287,7 @@ public class MoneyAndUnitAggregation {
         if (quantity == null || unit == null
                 || quantity.signum() <= 0) {
             throw new IllegalArgumentException(
-                    "Khối lượng phải dương và có đơn vị");
+                    "Mass must be positive and have a unit");
         }
         return switch (unit) {
             case GRAM -> quantity.movePointLeft(3);
@@ -301,7 +301,7 @@ public class MoneyAndUnitAggregation {
             if (sale == null || sale.eventId() == null
                     || sale.eventId().isBlank()) {
                 throw new IllegalArgumentException(
-                        "Thiếu định danh sự kiện");
+                        "Missing event identifier");
             }
             Currency currency = sale.currency();
             BigDecimal amount = normalizeMoney(
@@ -342,8 +342,8 @@ public class MoneyAndUnitAggregation {
         printSummary(result.get(usd));
         printSummary(result.get(vnd));
 
-        // Khối lượng vật lý có thể cộng giữa các nhóm tiền
-        // sau khi mọi lượng đều đã về kg.
+        // Physical mass can be summed across currency groups
+        // once every quantity has been converted to kg.
         BigDecimal totalMass = result.values().stream()
                 .map(Summary::totalKilograms)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
@@ -353,7 +353,7 @@ public class MoneyAndUnitAggregation {
 }
 ```
 
-Kết quả kỳ vọng theo dữ liệu ví dụ:
+Expected output on the sample data:
 
 ```text
 USD | money=19.75 | massKg=2.000 | events=2 | pricePerKg=9.88
@@ -361,43 +361,43 @@ VND | money=250000 | massKg=0.500 | events=1 | pricePerKg=500000.00
 totalMassKg=2.500
 ```
 
-**Giải thích:**
+**Explanation:**
 
-1. Hai dòng USD được cộng thành `12.50 + 7.25 = 19.75 USD`.
-2. Một dòng VND đứng riêng với `250000 VND`; không tạo “grand total amount” từ hai loại tiền.
-3. `750 g = 0.750 kg`, `500 g = 0.500 kg`; ba dòng cho tổng khối lượng `2.500 kg`.
-4. Nhóm USD có `2.000 kg` và số tiền `19.75 USD`, nên đơn giá trung bình theo khối lượng là `9.875 USD/kg`, hiển thị thành `9.88 USD/kg` theo `HALF_EVEN`.
-5. Nhóm VND có `250000 / 0.500 = 500000 VND/kg`.
-6. `Summary.plus()` kiểm tra loại tiền trùng nhau; do đó nếu vô tình dùng chung một accumulator cho USD và VND, phép gộp sẽ báo lỗi thay vì cộng tiền sai.
+1. The two USD rows sum to `12.50 + 7.25 = 19.75 USD`.
+2. The single VND row remains separate at `250000 VND`; no "grand total amount" is constructed across two currencies.
+3. `750 g = 0.750 kg`, `500 g = 0.500 kg`; all three rows yield total mass `2.500 kg`.
+4. The USD group has `2.000 kg` and `19.75 USD`, so the mass-weighted average price is `9.875 USD/kg`, displayed as `9.88 USD/kg` under `HALF_EVEN`.
+5. The VND group has `250000 / 0.500 = 500000 VND/kg`.
+6. `Summary.plus()` checks currency equality; thus, accidentally sharing an accumulator across USD and VND raises an error instead of summing mismatched currencies.
 
-Ví dụ này chưa thực hiện I/O, retry hay dedup. Khi đưa vào pipeline thật, phải giữ định danh sự kiện, chuẩn hóa dữ liệu đầu vào, xác định trạng thái lỗi và đặt ranh giới commit/checkpoint phù hợp.
+This example does not yet implement I/O, retries, or deduplication. In a real pipeline, preserve event identities, normalize inputs, define error states, and establish appropriate commit/checkpoint boundaries.
 
-### 6.1. Vì sao dùng kiểu dữ liệu có đơn vị?
+### 6.1. Why Use Unit-Bearing Data Types?
 
-Một trường `amount` trần không cho biết tiền tệ. Một trường `quantity` trần không cho biết gram hay kilogram. `Sale(currency, amount, quantity, unit)` buộc dữ liệu mang theo thông tin cần để đổi đơn vị và tổng hợp. Với hệ thống lớn, có thể xây dựng kiểu `Money(amount, currency)` và `Quantity(value, unit)` với constructor kiểm tra bất biến, nhưng không cần tạo thư viện đơn vị phức tạp cho mọi chương trình nhỏ.
+A bare `amount` field does not tell you the currency. A bare `quantity` field does not tell you grams vs. kilograms. `Sale(currency, amount, quantity, unit)` forces data to carry the context needed to convert units and aggregate. In larger systems, you can define `Money(amount, currency)` and `Quantity(value, unit)` types with invariant-enforcing constructors, though small programs do not need heavy unit libraries.
 
-Trong ví dụ, `BigDecimal` giữ độ chính xác thập phân theo đầu vào. `movePointLeft(3)` giúp đổi gram sang kilogram đúng hệ số 1000 mà không cần dùng `double`. `Map.copyOf()` cố định cấu trúc map kết quả; `record` và `BigDecimal` trong ví dụ không chứa trạng thái mutable cần chia sẻ.
+In the example, `BigDecimal` preserves input decimal precision. `movePointLeft(3)` converts grams to kilograms by an exact factor of 1000 without touching `double`. `Map.copyOf()` freezes the result map; `record` and `BigDecimal` here hold no shared mutable state.
 
-## 7. Tổng hợp bằng Stream API và khóa nhiều thành phần
+## 7. Stream API Aggregation and Composite Keys
 
-Nếu cùng pipeline có nhiều vùng và nhiều loại tiền, khóa báo cáo có thể là:
+When a pipeline spans multiple regions and currencies, a report key might be:
 
 ```java
 record GroupKey(String region, Currency currency) {}
 ```
 
-Tuyệt đối tránh:
+Strictly avoid:
 
 ```java
-// Không đúng khi orders có cả USD và VND:
+// Incorrect when orders include both USD and VND:
 BigDecimal unsafe = sales.stream()
         .map(Sale::amount)
         .reduce(BigDecimal.ZERO, BigDecimal::add);
 ```
 
-Về số học, `unsafe` có thể trả về một `BigDecimal` mà không ném lỗi. Nhưng kết quả **không có loại tiền hợp lệ**, nên không thể dùng làm doanh thu.
+Syntactically, `unsafe` returns a `BigDecimal` without throwing. Yet the result **has no valid currency**, so it cannot serve as revenue.
 
-Thay bằng phép nhóm theo currency, rồi chỉ cộng các lượng tiền cùng loại:
+Instead, group by currency and sum only amounts of the same currency:
 
 ```java
 Map<Currency, BigDecimal> totals =
@@ -414,38 +414,38 @@ Map<Currency, BigDecimal> totals =
         );
 ```
 
-Khi sử dụng `groupingBy`, khóa `null` không được hỗ trợ bởi collector này; nên xác thực trước. Mỗi nhóm phải chứa cùng đơn vị hoặc đã được chuyển đổi về cùng đơn vị; với những hệ thống có nhiều `unit` cho cùng thứ nguyên, cần **đổi đơn vị trong mapper** hoặc thêm `unit` vào khóa.
+When using `groupingBy`, `null` keys are unsupported by this collector; validate first. Each group must hold the same unit or already be converted to one canonical unit; in systems with multiple `unit` values for the same dimension, **convert units in the mapper** or include `unit` in the key.
 
-**Không sắp xếp được tiền nhiều loại bằng cách so trực tiếp số `amount`.** Để xếp hạng doanh thu vùng trên cùng thước đo, phải chọn đồng tiền báo cáo và hợp đồng tỷ giá, hoặc chỉ xếp hạng **trong từng currency**.
+**You cannot rank multi-currency money by comparing raw `amount` numbers directly.** To rank regional revenue on a single scale, choose a reporting currency and FX contract, or rank **within each currency**.
 
-## 8. Quy đổi tiền tệ cho báo cáo: tỷ giá có đơn vị và thời điểm hiệu lực
+## 8. Currency Conversion for Reporting: Rates Have Direction and Effective Time
 
-Nếu báo cáo cần tổng doanh thu bằng VND nhưng có giao dịch USD, phải đưa ra **quy tắc quy đổi**, không chỉ lấy một hệ số tùy ý:
+If a report requires total revenue in VND while some transactions are in USD, establish a **conversion rule**, not an arbitrary multiplier:
 
-| Thành phần | Câu hỏi bắt buộc |
+| Component | Mandatory Question |
 |---|---|
-| Đồng tiền nguồn/đích | Quy đổi `USD → VND` hay chiều ngược lại? |
-| Chiều và đơn vị tỷ giá | `1 USD = r VND` hay `1 VND = r USD`? |
-| Loại tỷ giá | Tỷ giá tham chiếu, giao dịch, kế toán, mua/bán hay theo hợp đồng? |
-| Thời điểm | Theo ngày giao dịch, ngày ghi sổ, cuối kỳ hay thời điểm xử lý? |
-| Hiệu lực và phiên bản | Tỷ giá nào có hiệu lực cho event, snapshot/version nào? |
-| Làm tròn | Làm tròn mỗi giao dịch, từng dòng thuế hay tổng cuối? |
-| Thiếu tỷ giá | Dừng, quarantine hoặc chờ bổ sung; không tự giả định tỷ giá 1 |
+| Source/target currency | Converting `USD → VND` or the reverse? |
+| Rate direction and unit | `1 USD = r VND` or `1 VND = r USD`? |
+| Rate type | Reference, transaction, accounting, buy/sell, or contracted rate? |
+| Timing | Transaction date, posting date, period-end, or processing time? |
+| Validity and version | Which rate is effective for the event, and which snapshot/version? |
+| Rounding | Round per transaction, per tax line, or at the final total? |
+| Missing rate | Halt, quarantine, or await backfill; never assume rate 1 |
 
-### 8.1. Ví dụ minh họa với tỷ giá giả định
+### 8.1. Illustrative Example with an Assumed Rate
 
-**Giả sử**, chỉ để học phương pháp, báo cáo áp dụng một tỷ giá cố định `1 USD = 25.000 VND` cho cả hai giao dịch USD:
+**Suppose**, strictly to demonstrate the method, the report applies a fixed rate `1 USD = 25,000 VND` to both USD transactions:
 
 ```text
-Doanh thu USD: 19,75 USD
-Tỷ giá giả định: 25.000 VND / USD
+USD revenue: 19.75 USD
+Assumed rate: 25,000 VND / USD
 
-19,75 USD × 25.000 VND/USD = 493.750 VND
-Doanh thu VND sẵn có:              250.000 VND
-Tổng sau quy đổi:                  743.750 VND
+19.75 USD × 25,000 VND/USD = 493,750 VND
+Existing VND revenue:        250,000 VND
+Converted total:             743,750 VND
 ```
 
-Đây **không phải tỷ giá thị trường được xác minh**, cũng không phải hướng dẫn chọn tỷ giá kế toán. Nó chỉ chứng minh phép nhân có đơn vị `USD × VND/USD = VND` và phải cho kết quả có mã tiền tệ đích.
+This is **not a verified market rate**, nor guidance on selecting accounting rates. It simply demonstrates unit-safe multiplication `USD × VND/USD = VND` and that the output carries the target currency code.
 
 Java:
 
@@ -460,27 +460,27 @@ BigDecimal totalVnd = convertedVnd.add(
 System.out.println(totalVnd); // 743750
 ```
 
-Trong hệ thống thật, một sự kiện ngày 1 và một sự kiện ngày 2 có thể có **hai tỷ giá khác nhau**. Khi hợp đồng quy định quy đổi tại event time, không được tự cộng toàn bộ USD ở nhiều ngày rồi áp một tỷ giá hôm nay:
+In real systems, an event on day 1 and an event on day 2 may have **two different exchange rates**. When the contract requires conversion at event time, never sum all USD across multiple days and apply today's rate:
 
 ```text
-Đúng theo hợp đồng event time:
+Correct per event-time contract:
   totalVND = SUM( round(amount_i × rate(eventTime_i), policy) )
 
-Chỉ hợp lệ trong trường hợp riêng khi cùng tỷ giá và chính sách:
+Valid only in the special case of identical rate and policy:
   totalVND = round(SUM(amount_i) × rate, policy)
 ```
 
-Hai biểu thức cũng có thể khác nhau do **ranh giới làm tròn**, ngay cả khi tỷ giá không đổi. Đơn vị tỷ giá phải được lưu chính xác: `VND/USD` không thể hoán đổi với `USD/VND` mà quên nghịch đảo và precision.
+The two expressions can also differ due to **rounding boundaries**, even when the rate stays constant. Rate units must be stored accurately: `VND/USD` cannot be swapped with `USD/VND` without inverting and accounting for precision.
 
-### 8.2. Join bảng tỷ giá theo thời gian
+### 8.2. Joining Exchange Rate Tables by Effective Time
 
-Một bảng tỷ giá tham chiếu có thể gồm:
+A reference FX table may look like:
 
 | `fromCurrency` | `toCurrency` | `validFrom` | `validTo` | `rate` | `rateVersion` |
 |---|---|---|---|---:|---|
-| USD | VND | 2026-11-01 | 2026-12-01 | *giá trị được phê duyệt* | FX-v1 |
+| USD | VND | 2026-11-01 | 2026-12-01 | *approved value* | FX-v1 |
 
-Join theo:
+Join on:
 
 ```text
 event.currency = rate.fromCurrency
@@ -489,54 +489,54 @@ AND rate.validFrom <= event.eventTime
 AND event.eventTime < rate.validTo
 ```
 
-Sử dụng khoảng hiệu lực nửa mở để các mốc liên tiếp không chồng lấn, đồng thời xác định múi giờ, độ chính xác timestamp và cách biểu diễn `validTo` không giới hạn. Nếu một sự kiện khớp **nhiều tỷ giá**, phép join có thể nhân đôi tiền; nếu không khớp tỷ giá nào, bản ghi phải mang trạng thái thiếu tỷ giá chứ không tự động loại khỏi báo cáo.
+Use half-open validity intervals so consecutive periods never overlap, while explicitly defining timezone, timestamp precision, and how unbounded `validTo` is represented. If an event matches **multiple rates**, the join can duplicate money; if it matches none, the record must receive a missing-rate status rather than being silently dropped from reports.
 
-Giữ `rateVersion`, nguồn tỷ giá, mã tiền nguồn/đích, thời điểm áp dụng và chính sách làm tròn để kết quả batch có thể tái lập khi chạy lại.
+Retain `rateVersion`, rate source, source/target currency codes, effective timestamp, and rounding policy so batch outputs are reproducible on reruns.
 
-## 9. Trung bình, đơn giá, tỷ lệ và phép tổng hợp nhiều cấp
+## 9. Averages, Unit Prices, Ratios, and Multi-Level Aggregation
 
-Không phải mọi chỉ số có thể gộp bằng cách cộng các con số hiển thị.
+Not every metric merges by summing displayed numbers.
 
-| Chỉ số | Có thể cộng trực tiếp giữa các nhóm cùng phạm vi không? | Trạng thái tối thiểu để hợp nhất |
+| Metric | Directly Summable Across Groups in Same Scope? | Minimum Mergeable State |
 |---|---|---|
-| `SUM(amount)` cùng currency | Có | Tổng tiền theo currency |
-| `SUM(mass)` cùng đơn vị kg | Có | Tổng khối lượng theo kg |
-| `COUNT(*)` | Có nếu các nhóm không chồng lấn và cùng quy tắc | Số bản ghi |
-| `AVG(amount)` | Không cộng/trung bình đơn giản các AVG nhóm | `sumAmount` + `count` |
-| Đơn giá `currency/kg` | Không cộng đơn giá các nhóm | `sumMoney` + `sumKg` theo currency |
-| Tỷ lệ thành công | Không cộng hoặc lấy trung bình không trọng số | `successCount` + `totalCount` |
-| `COUNT(DISTINCT customerId)` | Không cộng trực tiếp nếu một khách xuất hiện ở nhiều nhóm | Set ID, dedup hoặc cấu trúc distinct có thể merge |
-| Phần trăm thuế hoặc tỷ giá | Không cộng các %/tỷ giá rồi gọi đó là tổng | Cơ sở trọng số và quy tắc tính chỉ số |
+| `SUM(amount)` same currency | Yes | Total money per currency |
+| `SUM(mass)` same unit kg | Yes | Total mass in kg |
+| `COUNT(*)` | Yes if groups are non-overlapping under same rules | Record count |
+| `AVG(amount)` | Do not sum or simply average group AVGs | `sumAmount` + `count` |
+| Unit price `currency/kg` | Do not sum group unit prices | `sumMoney` + `sumKg` per currency |
+| Success rate | Do not sum or take unweighted average | `successCount` + `totalCount` |
+| `COUNT(DISTINCT customerId)` | Do not sum directly if a customer spans groups | ID set, dedup, or mergeable distinct structure |
+| Tax % or exchange rate | Do not sum %/rates and call it a total | Weighting basis and metric formula |
 
-**Ví dụ đơn giá bình quân có trọng số:** nếu nhóm A bán `1 kg` với `10 USD/kg`, nhóm B bán `3 kg` với `20 USD/kg`:
+**Weighted unit price example:** if group A sells `1 kg` at `10 USD/kg` and group B sells `3 kg` at `20 USD/kg`:
 
 ```text
-Tổng tiền  = 1×10 + 3×20 = 70 USD
-Tổng lượng = 1 + 3 = 4 kg
-Đơn giá chung = 70 / 4 = 17,5 USD/kg
+Total money    = 1×10 + 3×20 = 70 USD
+Total quantity = 1 + 3 = 4 kg
+Combined price = 70 / 4 = 17.5 USD/kg
 
-Sai nếu lấy (10 + 20) / 2 = 15 USD/kg
+Wrong if computing (10 + 20) / 2 = 15 USD/kg
 ```
 
-Nếu nhóm A là USD/kg và nhóm B là VND/kg, việc tính bình quân đơn giá phải **đồng nhất đồng tiền trước**, không chỉ cộng khối lượng. Tương tự, không cộng `5%` và `7%` thành `12%` để tính tỷ lệ tổng.
+If group A is in USD/kg and group B is in VND/kg, computing an average unit price requires **aligning currencies first**, not merely summing masses. Likewise, never add `5%` and `7%` to get `12%` as a combined rate.
 
-### 9.1. Dữ liệu hoàn trả và số âm
+### 9.1. Refunds and Negative Numbers
 
-Ví dụ Java ở mục 6 cố ý chỉ nhận số tiền không âm và khối lượng dương. Với nghiệp vụ bán hàng thực, **hoàn trả, giảm giá, điều chỉnh sổ sách** có thể là số âm. Cần đưa ra mô hình rõ ràng:
+The Java example in section 6 deliberately accepts only non-negative money and positive mass. In real sales operations, **refunds, discounts, and ledger adjustments** can be negative. Model them explicitly:
 
-- Sự kiện hoàn tiền có mã nghiệp vụ, số tiền và đơn vị tiền tệ.
-- Có hay không đảo dấu khối lượng theo cùng nghiệp vụ.
-- Net revenue là `grossSales - refunds` hay một công thức kế toán khác.
-- Đơn giá trên **net quantity** có thể không xác định nếu tổng lượng bằng 0 hoặc âm.
+- Refund events carry a business type code, monetary amount, and currency.
+- Specify whether mass signs flip under the same business rule.
+- Clarify whether net revenue is `grossSales - refunds` or another accounting formula.
+- Unit price over **net quantity** can become undefined if net quantity is 0 or negative.
 
-Không áp dụng kiểm tra “phải dương” của ví dụ đơn giản cho mọi bút toán; nhưng cũng không cho phép số âm vô điều kiện khi nguồn chỉ được phép báo khối lượng xuất kho dương.
+Do not blindly apply the simple demo's "must be positive" check to every posting; conversely, do not allow negative values unconditionally where a source is only allowed to report positive outbound shipment weights.
 
-## 10. SQL: giữ đơn vị trong khóa tổng hợp
+## 10. SQL: Keeping Units in the Aggregation Key
 
-Nếu nguồn lưu tiền theo đơn vị chính và có `currency_code`:
+When sources store money in major units with `currency_code`:
 
 ```sql
--- Tổng hợp doanh thu tách riêng theo loại tiền.
+-- Aggregate revenue separately by currency.
 SELECT
     currency_code,
     COUNT(*) AS event_count,
@@ -547,12 +547,12 @@ GROUP BY currency_code
 ORDER BY currency_code;
 ```
 
-Kết quả `total_amount` có **đơn vị tương ứng với từng `currency_code`**, không phải “doanh thu toàn cầu”. Muốn nhóm thêm theo cửa sổ và vùng thì đưa `window_start`, `region` cùng `currency_code` vào khóa nhóm; không được bỏ currency ở một cấp subtotal mà cộng tất cả các số tiền vào một con số.
+The `total_amount` result has the **unit corresponding to each `currency_code`**, not "global revenue." When adding windows or regions, include `window_start` and `region` alongside `currency_code` in the group key; never drop currency at a subtotal level and collapse all amounts into one figure.
 
-Với các đơn vị khối lượng:
+For mass units:
 
 ```sql
--- Ví dụ minh họa; dùng DECIMAL đủ precision/scale theo hệ DB.
+-- Illustrative example; use DECIMAL with sufficient precision/scale for your DB.
 SELECT
     SUM(
         CASE
@@ -566,43 +566,43 @@ FROM sales_event
 WHERE status = 'PAID';
 ```
 
-**Lưu ý:** `SUM` bỏ qua `NULL` trong nhiều hệ SQL. Vì thế, đơn vị không hợp lệ rơi vào nhánh `ELSE NULL` có thể làm kết quả **thiếu khối lượng nhưng vẫn có vẻ hợp lệ**. Trước khi công bố tổng, cần kiểm tra số dòng `mass_unit` không được nhận diện và áp chính sách từ chối/quarantine. Phép chia và `CAST` có ngữ nghĩa precision/rounding phụ thuộc hệ quản trị; phải kiểm chứng trên DB thực tế.
+**Note:** `SUM` ignores `NULL` in most SQL engines. Consequently, unrecognized units falling into `ELSE NULL` can make the output **under-report mass while looking completely valid**. Before publishing totals, check the count of unrecognized `mass_unit` rows and apply rejection/quarantine policies. Division and `CAST` precision/rounding semantics vary by DBMS; verify on the target database.
 
-Khi có nhiều đại lượng khác nhau trong một cột `quantity_value`, hãy nhóm theo **dimension** hoặc tách cột, thay vì dùng cùng CASE để biến khối lượng và thể tích thành một “tổng lượng” không có đơn vị.
+When a single `quantity_value` column holds different dimensions, group by **dimension** or split columns rather than using one `CASE` expression to collapse mass and volume into a unitless "total quantity."
 
-## 11. Batch, streaming và hệ phân tán: đơn vị phải nhất quán
+## 11. Batch, Streaming, and Distributed Systems: Units Must Stay Consistent
 
 ### 11.1. Batch
 
-Trong batch hữu hạn, quy trình đề xuất:
+In bounded batches, recommended steps:
 
-1. Đọc giá trị thô, currency, unit, timestamp và định danh bản ghi.
-2. Kiểm tra trường bắt buộc, parse số bằng định dạng thống nhất, loại/chuyển bản ghi lỗi theo chính sách.
-3. Chuẩn hóa đơn vị đo về đơn vị chuẩn; không tự ý đổi loại tiền khi chưa có hợp đồng FX.
-4. Nếu cần currency báo cáo, chốt **snapshot tỷ giá** và áp tại đúng thời điểm hiệu lực.
-5. Khử trùng lặp và kiểm tra cardinality của các join bảng tham chiếu để tránh cộng hai lần.
-6. Nhóm theo khóa nghiệp vụ, currency/đơn vị chuẩn và cửa sổ nếu có; tổng hợp bằng các accumulator hợp nhất được.
-7. Đối soát với đầu vào, ghi phiên bản chuyển đổi và công bố kết quả.
+1. Read raw values, currency, unit, timestamp, and record identifier.
+2. Validate required fields, parse numbers consistently, and route/reject bad records per policy.
+3. Normalize measurement units to canonical units; never convert currencies without an FX contract.
+4. If a reporting currency is required, lock an **FX snapshot** and apply rates at the proper effective time.
+5. Deduplicate and verify reference-join cardinality to avoid double-counting.
+6. Group by business key, currency/canonical unit, and window if applicable; aggregate with mergeable accumulators.
+7. Reconcile against inputs, record conversion versions, and publish results.
 
-Nếu kết quả chỉ cần tổng theo currency, không cần đưa toàn bộ bản ghi vào `List` trong bộ nhớ: đọc theo batch và cập nhật `Map<Currency, Summary>`, bộ nhớ tăng chủ yếu theo số nhóm và state cần thiết. Mặc dù tiền có thể cộng theo nhóm, danh sách ID để dedup hoặc tập distinct vẫn có thể tăng mạnh và cần giới hạn riêng.
+If only per-currency totals are needed, there is no need to load all records into an in-memory `List`: read in batches and update `Map<Currency, Summary>`, so memory grows primarily with group count and required state. Even when money sums per group, ID lists for dedup or distinct sets can grow substantially and need separate bounds.
 
-### 11.2. Streaming và cửa sổ thời gian
+### 11.2. Streaming and Time Windows
 
-Với stream vô hạn, phải xác định phạm vi tổng hợp như cửa sổ `[10:00, 10:05)` theo **event time**, thay vì cố tính một tổng không có điểm kết thúc.
+In unbounded streams, define aggregation bounds such as `[10:00, 10:05)` windows by **event time**, rather than trying to compute an endless sum.
 
-Khóa state có thể là:
+A state key might look like:
 
 ```text
 (windowStart, region, currencyCode, canonicalUnit) -> Sum/Count
 ```
 
-Nếu bước chuyển FX dùng tỷ giá tại thời điểm sự kiện, cùng một cửa sổ có thể chứa các sự kiện khớp **nhiều rateVersion**. Tính đúng có thể yêu cầu đổi từng sự kiện trước khi tổng hợp, lưu version đã áp hoặc tách theo version để đối soát. Khi sự kiện đến muộn, pipeline phải áp tỷ giá có hiệu lực cho **event time** (nếu hợp đồng yêu cầu), không âm thầm lấy tỷ giá mới theo processing time.
+If FX conversion uses the rate at event time, a single window may contain events matching **multiple `rateVersion` values**. Correctness may require converting each event before aggregating, storing applied versions, or partitioning by version for reconciliation. When late events arrive, the pipeline must apply the rate effective for **event time** (if required by contract), not silently use the latest processing-time rate.
 
-Watermark và allowed lateness xác định khi nào một cửa sổ có thể chốt/dọn state theo chính sách. Late event được chấp nhận có thể làm thay đổi tổng tiền hoặc tổng khối lượng và cần cập nhật/upsert/retraction ở sink. Việc chuẩn hóa đơn vị không tự bảo đảm exactly-once: nếu sự kiện bị phát lại sau lỗi, phải có dedup/checkpoint và cơ chế sink phù hợp.
+Watermarks and allowed lateness dictate when a window can finalize/purge state per policy. Accepted late events can change total money or mass and require sink updates/upserts/retractions. Unit normalization alone does not ensure exactly-once semantics: if events are replayed after failures, dedup/checkpointing and idempotent sinks are still required.
 
-### 11.3. Hệ phân tán và partial aggregation
+### 11.3. Distributed Systems and Partial Aggregation
 
-`SUM` cho cùng currency và cùng đơn vị chuẩn có thể được tính cục bộ rồi hợp nhất:
+`SUM` for the same currency and canonical unit can be computed locally and merged:
 
 ```text
 Worker A: USD = 12.50; mass = 0.750 kg
@@ -612,125 +612,125 @@ Merge:    USD = 19.75; mass = 2.000 kg
 
 ```mermaid
 flowchart LR
-    A[File / event nguồn] --> B[Parse số + xác thực currency/unit]
-    B --> C[Chuẩn hóa đơn vị, FX theo hợp đồng]
-    C --> D[Filter + dedup + join đúng cardinality]
-    D --> E[Phân vùng theo khóa nhóm có currency/unit]
-    E --> F[Partial SUM/COUNT tại worker]
-    F --> G[Merge theo cùng khóa và phiên bản]
-    G --> H[Tính tỷ lệ/đơn giá từ tổng tiền và tổng lượng]
-    H --> I[Sink + đối soát]
+    A[Source files / events] --> B[Parse numbers + validate currency/unit]
+    B --> C[Normalize units, FX per contract]
+    C --> D[Filter + dedup + cardinality-safe join]
+    D --> E[Partition by group key with currency/unit]
+    E --> F[Partial SUM/COUNT on worker]
+    F --> G[Merge by matching key and version]
+    G --> H[Compute ratios/unit prices from total money and mass]
+    H --> I[Sink + reconcile]
 ```
 
-Với `BigDecimal` và các phép cộng **không làm tròn ở giữa**, việc gộp partial theo thứ tự khác nhau giữ đúng tổng thập phân, trong phạm vi năng lực biểu diễn và hợp đồng. Nếu dùng `double` hoặc làm tròn mỗi partial theo cách khác nhau, kết quả có thể phụ thuộc thứ tự gộp/ranh giới partition.
+With `BigDecimal` and additions **without intermediate rounding**, merging partials in any order preserves the exact decimal sum within representation limits and contract bounds. Using `double` or rounding partials differently makes results depend on merge order and partition boundaries.
 
-Các worker phải dùng cùng quy tắc đơn vị, cùng dữ liệu tỷ giá tham chiếu và chính sách xử lý lỗi. Nếu một worker dùng `g` còn worker khác dùng `kg` trong cùng khóa state, merge sẽ sai dù `Math.addExact` không phát hiện được. Với tỷ giá thay đổi, cần kiểm soát version và chuyển đổi state/backfill nếu đổi hợp đồng giữa chừng.
+All workers must run identical unit rules, FX reference data, and error policies. If one worker emits `g` while another emits `kg` under the same state key, merging produces wrong results that `Math.addExact` cannot catch. When FX rules change mid-stream, control versions and plan state migration/backfill.
 
-Khi một loại tiền hoặc một vùng chứa gần như toàn bộ dữ liệu, nhóm đó có thể là **hot key**. Có thể thêm cấp partial shard rồi hợp nhất cho phép `SUM/COUNT`, nhưng phải giữ nguyên currency và đơn vị trong khóa; không “salt” dữ liệu rồi trộn các đơn vị khác nhau.
+When one currency or region dominates traffic, that group becomes a **hot key**. You can add a partial-sharding stage before merging `SUM/COUNT`, provided currency and unit stay intact in the key; never "salt" keys in a way that mixes different units.
 
-## 12. Kiểm chứng bằng bất biến và đối soát đơn vị
+## 12. Verification Through Invariants and Unit Reconciliation
 
-### 12.1. Bất biến về số dòng
+### 12.1. Row-Count Invariants
 
-Nếu mọi bản ghi đi qua một bước kiểm tra có trạng thái cuối duy nhất:
+When every record passes through validation to a single terminal status:
 
 ```text
 inputCount = validCount + invalidCount
 ```
 
-Trong đó bản ghi lỗi currency, unit, parse amount, thiếu FX hoặc timestamp không hợp lệ cần phân loại **theo chính sách**, tránh vừa bỏ khỏi tổng vừa biến mất khỏi metrics. Nếu một bản ghi có nhiều lỗi, bất biến phân loại phải chọn một trạng thái chính hoặc quy định cách đếm để không tính trùng.
+Records failing currency, unit, amount parsing, missing FX, or invalid timestamps must be classified **per policy** so they are neither included in sums nor vanished from metrics. If a record has multiple errors, classification invariants must assign one primary status or define counting rules to avoid double-counting.
 
-### 12.2. Bất biến về giá trị
+### 12.2. Value Invariants
 
-Với các bản ghi hợp lệ theo cùng currency:
+For valid records in the same currency:
 
 ```text
-SUM(amount của USD hợp lệ)
-  = SUM(partialAmountUSD trên mọi partition)
-  = totalAmountUSD trong báo cáo
+SUM(amount of valid USD)
+  = SUM(partialAmountUSD across all partitions)
+  = totalAmountUSD in report
 ```
 
-Với khối lượng đã đổi:
+For converted mass:
 
 ```text
 SUM(toKg(quantity_i, unit_i)) = totalMassKg
 ```
 
-Với conversion FX đã áp **theo từng dòng**, có thể đối chiếu:
+For **line-level** FX conversions, reconcile:
 
 ```text
 SUM(convertAndRound(event_i, approvedRate_i))
   = reportedAmountInTargetCurrency
 ```
 
-Không so giá trị sau quy đổi về currency báo cáo với giá trị thô khác currency mà không tính đến tỷ giá và mức làm tròn.
+Never compare values converted into a reporting currency against raw multi-currency totals without accounting for exchange rates and rounding levels.
 
-### 12.3. Kịch bản kiểm thử cần có
+### 12.3. Required Test Scenarios
 
-| Dữ liệu hoặc tình huống | Kết quả kỳ vọng |
+| Data or Scenario | Expected Result |
 |---|---|
-| `750 g + 1.25 kg` | `2.000 kg` sau chuẩn hóa |
+| `750 g + 1.25 kg` | `2.000 kg` after normalization |
 | `750 Wh + 1.25 kWh` | `2.000 kWh` |
-| `1 kg + 1 L` | Từ chối phép cộng trực tiếp nếu không có quy tắc đặc thù |
+| `1 kg + 1 L` | Reject direct addition without domain density rule |
 | `12.50 USD + 7.25 USD` | `19.75 USD` |
-| `12.50 USD + 250000 VND` | Giữ hai nhóm hoặc quy đổi bằng FX được phê duyệt |
-| `0.1 + 0.2` trong biểu diễn tiền | Dùng decimal chính xác, không dựa vào `double` |
-| `12.50` và `12.500` dạng `BigDecimal` | `compareTo == 0`; `equals` có thể khác |
-| Số tiền vượt giới hạn cột DB hoặc `long` cents | Phát hiện lỗi, không chấp nhận wrap/truncate |
-| Đơn vị trống hoặc ký hiệu không nhận diện | Báo lỗi dữ liệu, không tự xem là kg |
-| Không có tỷ giá cho `eventTime` | Không tự quy đổi tỷ giá 1 hoặc 0 |
-| Hai khoảng tỷ giá cùng khớp một event | Phát hiện mapping chồng lấn, tránh nhân đôi doanh thu |
-| Tỷ giá được cập nhật trong lúc xử lý batch | Dùng snapshot đã chốt, có thể replay |
-| Một khoản refund âm | Xử lý theo quy tắc nghiệp vụ riêng, không dùng giả định nonnegative của demo |
-| Kết quả tách thành nhiều worker | Gộp partial theo cùng currency, unit, version |
-| Retry/replay một event | Không cộng đóng góp lần hai nếu bảo đảm dedup/idempotency |
-| Late event thuộc cửa sổ đã công bố | Áp chính sách late data và điều chỉnh tổng nếu được phép |
+| `12.50 USD + 250000 VND` | Keep two groups or convert via approved FX |
+| `0.1 + 0.2` in money representation | Exact decimal used, not `double` |
+| `12.50` and `12.500` as `BigDecimal` | `compareTo == 0`; `equals` may differ |
+| Amount exceeding DB column or `long` cents | Error detected, no silent wrap/truncate |
+| Empty or unrecognized unit symbol | Data error raised, not silently treated as kg |
+| No FX rate for `eventTime` | Never default to rate 1 or 0 |
+| Two FX validity intervals match one event | Overlapping mapping caught, prevents double revenue |
+| FX rate updated while batch runs | Uses locked snapshot, reproducible |
+| Negative refund entry | Handled by dedicated rule, not demo's non-negative assumption |
+| Work split across multiple workers | Partials merge by matching currency, unit, version |
+| Event retry/replay | Contribution not added twice under dedup/idempotency |
+| Late event in published window | Late-data policy applied and total updated if permitted |
 
-### 12.4. Chỉ số vận hành
+### 12.4. Operational Metrics
 
-Nên đo số bản ghi theo currency và unit, số lỗi parse/scale, lỗi đơn vị, số giao dịch thiếu FX, số khoảng tỷ giá chồng lấn, số trường hợp phải làm tròn, chênh lệch đối soát do rounding, thời gian tra tỷ giá, state size theo nhóm/cửa sổ, độ lệch partition, consumer lag và số lần replay.
+Track record counts by currency and unit, parse/scale error counts, unit errors, transactions missing FX, overlapping FX intervals, rounding counts, rounding reconciliation deltas, FX lookup latency, state size per group/window, partition skew, consumer lag, and replay counts.
 
-Không dùng `eventId` làm nhãn metric vì số lượng giá trị quá lớn. Khi truy vết lỗi tài chính, cần lưu log/traces phù hợp quy định bảo mật và quyền truy cập.
+Never put `eventId` into metric labels due to high cardinality. For financial audit trails, write logs/traces to access-controlled storage.
 
-## 13. Những sai lầm phổ biến
+## 13. Common Mistakes
 
-1. **Cộng mọi `amount` vào một tổng** mà bỏ qua `currencyCode`.
-2. **Nhân mọi loại tiền với 100** rồi coi đơn vị nhỏ nhất đều giống nhau.
-3. **Dùng `double` để tính tiền hoặc tỷ giá**, rồi kết luận sai số rất nhỏ nên không ảnh hưởng tổng.
-4. **Làm tròn ở mỗi công đoạn một cách khác nhau**, khiến kết quả thay đổi khi chia batch/partition.
-5. **Cộng `750 g` với `1,25 kg` mà không đổi đơn vị**, hoặc cộng khối lượng với thể tích.
-6. **Dùng tỷ giá hiện tại cho giao dịch lịch sử** mà không kiểm tra event time và chính sách báo cáo.
-7. **Quên rằng tỷ giá cũng có đơn vị chiều**, nhầm `VND/USD` thành `USD/VND`.
-8. **Cộng các đơn giá hoặc các tỷ lệ** thay vì gộp tử số và mẫu số thích hợp.
-9. **Đưa giá trị `null` vào `SUM` SQL và coi đó là zero hợp lệ**, khiến lỗi đơn vị bị che giấu.
-10. **Không lưu đơn vị thô và phiên bản chuyển đổi**, không thể giải thích vì sao báo cáo chạy lại khác.
-11. **Đổi FX sau khi nhóm nhiều ngày với nhiều tỷ giá**, làm mất thông tin thời điểm áp dụng.
-12. **Gộp partial aggregates khác loại tiền hoặc khác unit**, dù chúng đều dùng kiểu `BigDecimal`.
-13. **Chỉ đối soát tổng tiền mà bỏ số dòng**, không phát hiện bản ghi bị lặp do join/đọc lại.
-14. **Tính đơn giá khi mẫu số bằng 0**, dẫn tới lỗi chia hoặc số liệu không có nghĩa.
+1. **Summing every `amount` into one total** while ignoring `currencyCode`.
+2. **Multiplying every currency by 100** and assuming all minor units are identical.
+3. **Using `double` for money or exchange rates**, assuming tiny errors won't affect totals.
+4. **Rounding differently at every stage**, causing outputs to change when batches/partitions shift.
+5. **Adding `750 g` and `1.25 kg` without converting units**, or adding mass to volume.
+6. **Applying today's exchange rate to historical transactions** without checking event time and reporting policy.
+7. **Forgetting FX rate directionality**, confusing `VND/USD` with `USD/VND`.
+8. **Summing unit prices or ratios** instead of merging numerators and denominators properly.
+9. **Letting `null` into SQL `SUM` as an effective zero**, masking unit errors.
+10. **Failing to store raw units and conversion versions**, making rerun differences unexplainable.
+11. **Converting FX after grouping across days with different rates**, losing effective-time context.
+12. **Merging partial aggregates of different currencies or units**, simply because both are `BigDecimal`.
+13. **Reconciling only total money while ignoring row counts**, missing duplicates from joins or re-reads.
+14. **Computing unit prices when denominator is 0**, causing division errors or meaningless outputs.
 
-## 14. Bài tập vận dụng
+## 14. Practice Exercises
 
-**Bài 1 — Chuẩn hóa khối lượng.** Một batch có `1200 g`, `0.8 kg` và `250 g`. Tính tổng theo kilogram; giải thích vì sao `1200 + 0.8 + 250` không phải phép tổng hợp hợp lệ khi chưa đổi đơn vị.
+**Exercise 1 — Mass normalization.** A batch has `1200 g`, `0.8 kg`, and `250 g`. Compute the total in kilograms; explain why `1200 + 0.8 + 250` is invalid without unit conversion.
 
-**Bài 2 — Tiền tệ.** Một báo cáo có `15.20 USD`, `4.80 USD` và `300000 VND`. Hãy trình bày kết quả đúng khi **không có tỷ giá**, và mô tả các thông tin cần có nếu báo cáo bắt buộc dùng VND.
+**Exercise 2 — Currencies.** A report has `15.20 USD`, `4.80 USD`, and `300000 VND`. Present the correct output when **no exchange rate is available**, and describe what metadata is needed if the report must be emitted in VND.
 
-**Bài 3 — Đơn giá có trọng số.** Hai nhóm đều bán một sản phẩm theo kg: nhóm A bán `2 kg` giá `4 USD/kg`, nhóm B bán `3 kg` giá `8 USD/kg`. Tính đơn giá chung, so sánh với trung bình không trọng số và giải thích vì sao hai số khác nhau.
+**Exercise 3 — Weighted unit price.** Two groups sell a product by kg: group A sells `2 kg` at `4 USD/kg`, group B sells `3 kg` at `8 USD/kg`. Compute the combined unit price, compare with the unweighted average, and explain why they differ.
 
-**Bài 4 — Làm tròn.** Với hai dòng `0.005 USD` và `0.005 USD`, hãy tính kết quả nếu dùng `HALF_UP` làm tròn mỗi dòng đến 2 chữ số và nếu cộng chính xác rồi mới làm tròn tổng. Bài học nào về ranh giới rounding áp dụng khi xử lý phân tán?
+**Exercise 4 — Rounding.** Given two rows `0.005 USD` and `0.005 USD`, compute the result using `HALF_UP` rounded per row to 2 decimals versus summing exact values first and rounding the total. What rounding-boundary lesson applies in distributed processing?
 
-**Bài 5 — Currency minor unit.** Giả sử hệ thống lưu tất cả tiền dưới dạng `long minorUnits`. Vì sao không thể suy ra giá trị tiền chỉ từ `1250` nếu thiếu currency và scale? Thiết kế một `record` để tránh nhầm lẫn.
+**Exercise 5 — Currency minor units.** Suppose a system stores all money as `long minorUnits`. Why can't you infer the monetary value of `1250` without currency and scale? Design a `record` to prevent confusion.
 
-**Bài 6 — SQL.** Viết truy vấn tổng hợp doanh thu theo `(region, currency_code)` và khối lượng theo kg, đồng thời tách số bản ghi có đơn vị không được nhận diện. Tại sao chỉ gọi `SUM(CASE ... ELSE NULL END)` chưa đủ để đảm bảo chất lượng?
+**Exercise 6 — SQL.** Write a query aggregating revenue by `(region, currency_code)` and mass in kg, while separately counting records with unrecognized units. Why is `SUM(CASE ... ELSE NULL END)` alone insufficient for data quality?
 
-**Bài 7 — Tỷ giá theo thời gian.** Một hóa đơn USD ngày 1 có tỷ giá tham chiếu A, hóa đơn USD ngày 2 có tỷ giá B. Nếu cần báo cáo doanh thu VND theo ngày phát sinh, nêu bước join tỷ giá, thời điểm làm tròn và thông tin phải lưu để replay.
+**Exercise 7 — Time-varying FX.** A USD invoice on day 1 uses reference rate A, and a USD invoice on day 2 uses rate B. If reporting VND revenue by occurrence date, describe the FX join step, rounding point, and metadata required for replay.
 
-**Bài 8 — Streaming.** Trong một cửa sổ 5 phút, các sự kiện USD, VND, g và kg đến không đúng thứ tự. Thiết kế khóa state và phép cập nhật cho tổng theo currency và khối lượng theo kg; nêu cách xử lý event đến muộn và bản ghi retry.
+**Exercise 8 — Streaming.** In a 5-minute window, USD, VND, g, and kg events arrive out of order. Design the state key and update logic for per-currency totals and mass in kg; describe how to handle late events and retried deliveries.
 
-**Bài 9 — Kiểm chứng.** Một job nhận 10.000 sự kiện, trong đó 9.800 hợp lệ, 120 thiếu currency, 50 sai unit và 30 lỗi parse (các nhóm lỗi đã được phân loại không chồng nhau). Viết bất biến số dòng và mô tả cách đối chiếu tổng tiền theo currency với partial aggregates.
+**Exercise 9 — Verification.** A job receives 10,000 events: 9,800 valid, 120 missing currency, 50 bad unit, and 30 parse errors (mutually exclusive error classes). Write the row-count invariant and describe how to reconcile per-currency money totals against partial aggregates.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-**Không có một con số “tự đủ nghĩa” khi tổng hợp dữ liệu.** Trong DATA_PROCESSING, phải đi kèm số liệu với **thứ nguyên, đơn vị, loại tiền, thời điểm và phiên bản quy tắc chuyển đổi**. Chỉ cộng trực tiếp những đại lượng thực sự cùng đơn vị; đổi `g ↔ kg` hoặc `Wh ↔ kWh` theo hệ số được xác nhận, và chỉ đổi `USD ↔ VND` bằng tỷ giá phù hợp với hợp đồng thời gian và làm tròn.
+**No number is "self-explanatory" in data aggregation.** In DATA_PROCESSING, pair numbers with **dimension, unit, currency, timestamp, and conversion rule version**. Directly sum only quantities sharing the exact same unit; convert `g ↔ kg` or `Wh ↔ kWh` via verified factors, and convert `USD ↔ VND` only via exchange rates matching time and rounding contracts.
 
-Với Java, `BigDecimal` giúp biểu diễn thập phân chính xác, nhưng **không thay thế** kiểm tra currency/unit, tránh overflow, lựa chọn thời điểm rounding và xử lý dữ liệu lỗi. Trong batch, streaming hay phân tán, hãy chuẩn hóa trước `groupBy`, lưu tiền theo từng currency hoặc chuyển đổi theo phiên bản có thể tái lập, giữ tử số/mẫu số cho đơn giá và tỷ lệ, rồi đối soát **số dòng, tổng theo đơn vị và kết quả sau retry**. Một phép `SUM` chỉ đúng khi cả phép toán **lẫn đơn vị của nó** đều đúng.
+In Java, `BigDecimal` gives exact decimal representation, yet **does not replace** currency/unit checks, overflow prevention, rounding-point selection, or error handling. Across batch, streaming, and distributed pipelines, normalize before `groupBy`, preserve money per currency or convert with reproducible versions, retain numerators/denominators for unit prices and ratios, and reconcile **row counts, per-unit sums, and post-retry results**. A `SUM` is right only when both the arithmetic **and its units** are right.

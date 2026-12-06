@@ -1,8 +1,8 @@
-# State đích tĩnh và đích được xác định bằng biểu thức
+# Static Target States and Expression-Resolved Targets
 
-## 1. Vai trò của state đích trong transition
+## 1. The Role of the Target State in a Transition
 
-Trong Spring Web Flow (SWF), **state** biểu diễn một bước của hành trình; **transition** xác định bước tiếp theo khi flow nhận event phù hợp. Ví dụ quy trình đặt lịch:
+In Spring Web Flow (SWF), a **state** represents a step in a journey; a **transition** determines the next step when the flow receives a matching event. For example, a booking workflow:
 
 ```text
 enterDetails --submit--> review
@@ -11,12 +11,12 @@ review       --revise--> enterDetails
 review       --cancel--> cancelled
 ```
 
-Hai thuộc tính quan trọng của transition:
+Two essential attributes of a transition:
 
-- `on`: event ID kích hoạt transition.
-- `to`: state ID mà flow sẽ đi tới sau khi transition được thực hiện.
+- `on`: the event ID that triggers the transition.
+- `to`: the state ID the flow moves to after the transition executes.
 
-Ví dụ:
+Example:
 
 ```xml
 <view-state id="enterDetails" view="booking/details">
@@ -24,13 +24,13 @@ Ví dụ:
 </view-state>
 ```
 
-Event `submit` đưa execution từ state `enterDetails` tới state `review`. Ở đây, `review` là một chuỗi cố định đã được khai báo trong flow definition.
+The `submit` event moves the execution from `enterDetails` to `review`. Here, `review` is a fixed string declared in the flow definition.
 
-Nhiều quy trình có đường đi cố định, nhưng cũng có quy trình phải chọn bước tiếp theo theo dữ liệu hoặc kết quả xử lý tại thời điểm chạy. Spring Web Flow hỗ trợ **đích tĩnh** và **đích được xác định bằng biểu thức**.
+Many workflows have fixed paths, but others must select the next step based on runtime data or processing outcomes. Spring Web Flow supports both **static targets** and **expression-resolved targets**.
 
-## 2. Đích tĩnh: khai báo trực tiếp state ID
+## 2. Static Targets: Declaring a State ID Directly
 
-Đích tĩnh là tên state được ghi trực tiếp trong thuộc tính `to`:
+A static target is a state name written directly inside the `to` attribute:
 
 ```xml
 <view-state id="enterDetails" view="booking/details">
@@ -47,28 +47,28 @@ Nhiều quy trình có đường đi cố định, nhưng cũng có quy trình p
 <end-state id="cancelled" />
 ```
 
-Flow này thể hiện rõ các đường đi. Khi người dùng submit thông tin, flow chuyển sang review; khi xác nhận, flow kết thúc ở completed; khi sửa, flow quay lại enterDetails.
+This flow makes all routes explicit. When the user submits information, the flow moves to `review`; upon confirmation, it finishes at `completed`; when revising, it goes back to `enterDetails`.
 
-### 2.1. Khi nào nên dùng đích tĩnh?
+### 2.1. When Should You Use a Static Target?
 
-Đích tĩnh phù hợp khi:
+Static targets fit when:
 
-- Quy tắc điều hướng đã biết trước và ít thay đổi.
-- Mỗi event có một state đích rõ ràng.
-- Các nhánh hữu hạn, dễ liệt kê trong XML.
-- Người đọc cần hiểu toàn bộ đường đi mà không phải lần theo biểu thức hoặc code Java.
+- Routing rules are known upfront and rarely change.
+- Each event maps to one clear target state.
+- Branches are finite and easy to list in XML.
+- Readers need to understand the entire path without tracing expressions or Java code.
 
-Ví dụ đăng ký luôn đi qua thông tin cá nhân, xác minh email và hoàn tất. Không cần biểu thức động nếu thứ tự các bước không phụ thuộc dữ liệu runtime.
+For instance, a registration flow always goes through personal details, email verification, and completion. No dynamic expression is needed if step ordering does not depend on runtime data.
 
-### 2.2. State ID phải tồn tại trong flow
+### 2.2. The State ID Must Exist in the Flow
 
-Giá trị `to="review"` tham chiếu một state ID trong **cùng flow definition**. Nó không phải tên JSP, URL controller, flow ID khác hoặc tên state sẽ được tạo tự động khi request tới.
+The value `to="review"` references a state ID within the **same flow definition**. It is not a JSP filename, controller URL, another flow ID, or a state name created dynamically when a request arrives.
 
-Nếu flow không có state tương ứng, quá trình build hoặc thực thi sẽ báo lỗi tùy thời điểm phát hiện. State ID phải nhất quán và duy nhất trong phạm vi flow chứa nó.
+If the flow lacks the matching state, building or execution fails depending on when it is detected. State IDs must be consistent and unique within their containing flow.
 
-### 2.3. Event và target là hai khái niệm riêng
+### 2.3. Events and Targets Are Two Separate Concepts
 
-Một state có thể có nhiều transition:
+A state can declare multiple transitions:
 
 ```xml
 <view-state id="review" view="booking/review">
@@ -78,13 +78,13 @@ Một state có thể có nhiều transition:
 </view-state>
 ```
 
-`confirm`, `revise` và `cancel` là event ID; `completed`, `enterDetails` và `cancelled` là state ID. Tên event không cần trùng tên state đích.
+`confirm`, `revise`, and `cancel` are event IDs; `completed`, `enterDetails`, and `cancelled` are state IDs. Event names do not have to match target state names.
 
-**Event được gửi từ view; flow definition quyết định state đích.**
+**Events are sent from the view; the flow definition decides the target state.**
 
-## 3. Đích động: biểu thức trả về state ID khi chạy
+## 3. Dynamic Targets: Expressions Returning a State ID at Runtime
 
-Khi target phụ thuộc dữ liệu runtime, thuộc tính `to` có thể dùng một template expression. Với Spring EL mặc định, khối biểu thức được đặt trong `#{...}`:
+When the target depends on runtime data, the `to` attribute can use a template expression. With default Spring EL, expression blocks are enclosed in `#{...}`:
 
 ```xml
 <view-state id="confirmRoute" view="routing/confirm">
@@ -93,62 +93,62 @@ Khi target phụ thuộc dữ liệu runtime, thuộc tính `to` có thể dùng
 </view-state>
 ```
 
-Khi event `continue` được xử lý, Web Flow đánh giá biểu thức `flowScope.nextStateId`. Kết quả phải là **state ID hợp lệ** trong flow hiện tại.
+When the `continue` event is handled, Web Flow evaluates `flowScope.nextStateId`. The result must be a **valid state ID** in the current flow.
 
-Ví dụ:
+For example:
 
-| Giá trị runtime của nextStateId | State đích |
+| Runtime Value of `nextStateId` | Target State |
 | --- | --- |
 | `manualReview` | `manualReview` |
 | `automaticReview` | `automaticReview` |
 
 ```mermaid
 flowchart TD
-    A["confirmRoute"] -->|"continue"| B["Đánh giá biểu thức to"]
+    A["confirmRoute"] -->|"continue"| B["Evaluate `to` expression"]
     B --> C{"nextStateId"}
     C -->|"manualReview"| D["manualReview"]
     C -->|"automaticReview"| E["automaticReview"]
 ```
 
-Khác với đích tĩnh, flow không cần khai báo một transition riêng trong state nguồn cho từng target. **Biểu thức chọn target ID tại thời điểm thực thi transition.**
+Unlike static targets, the flow does not need a separate transition in the source state for each target. **The expression selects the target ID when the transition executes.**
 
-### 3.1. So sánh literal và expression
+### 3.1. Comparing Literals and Expressions
 
-| Khai báo | Ý nghĩa |
+| Declaration | Meaning |
 | --- | --- |
-| `to="review"` | Dùng literal state ID `review` |
-| `to="#{flowScope.nextStateId}"` | Đánh giá biểu thức rồi dùng kết quả làm state ID |
-| `to="flowScope.nextStateId"` | Chuỗi literal, không tự đọc biến |
-| `to="#{flowScope.priority ? 'priorityReview' : 'standardReview'}"` | Chọn một trong hai state ID bằng biểu thức điều kiện |
+| `to="review"` | Uses the literal state ID `review` |
+| `to="#{flowScope.nextStateId}"` | Evaluates the expression and uses its result as the state ID |
+| `to="flowScope.nextStateId"` | Literal string; does not read the variable automatically |
+| `to="#{flowScope.priority ? 'priorityReview' : 'standardReview'}"` | Selects one of two state IDs using a conditional expression |
 
-Không bỏ dấu phân cách `#{...}` rồi mong Web Flow tự hiểu tên biến. Cú pháp biểu thức còn phụ thuộc expression parser được cấu hình; Spring EL là mặc định và được khuyến nghị trong tài liệu hiện hành.
+Do not omit the `#{...}` delimiters and expect Web Flow to guess variable names. Expression syntax also depends on the configured expression parser; Spring EL is the default and is recommended in current documentation.
 
-### 3.2. Các dạng biểu thức thường dùng
+### 3.2. Common Expression Forms
 
 ```xml
-<!-- Đọc state ID đã được tính và lưu trong flow scope. -->
+<!-- Read a state ID previously computed and stored in flow scope. -->
 <transition on="continue"
             to="#{flowScope.nextStateId}" />
 
-<!-- Chọn một trong hai state ID bằng toán tử điều kiện. -->
+<!-- Choose one of two state IDs via a conditional operator. -->
 <transition on="continue"
             to="#{flowScope.priority ? 'priorityReview' : 'standardReview'}" />
 
-<!-- Gọi phương thức chỉ tính toán target từ ngữ cảnh hiện tại. -->
+<!-- Invoke a method that only computes the target from current context. -->
 <transition on="continue"
             to="#{routingPolicy.targetFor(flowScope.caseType)}" />
 ```
 
-Nên giữ biểu thức ngắn, dễ đọc và có kết quả xác định. Nếu cần truy vấn dữ liệu, kiểm tra nhiều điều kiện hoặc xử lý nghiệp vụ, hãy chuẩn bị kết quả trong service/action trước rồi để `to` chỉ đọc state ID đã được kiểm tra.
+Keep expressions short, readable, and deterministic. If data queries, multi-condition checks, or domain logic are required, prepare the outcome in a service/action beforehand and let `to` read the verified state ID.
 
-## 4. Ví dụ: định tuyến hồ sơ sang duyệt thủ công hoặc tự động
+## 4. Example: Routing a Case to Manual or Automatic Review
 
-Một ứng dụng tiếp nhận hồ sơ có hai đường xử lý:
+An application intake system has two processing paths:
 
-- Hồ sơ cần kiểm tra tài liệu đi đến `manualReview`.
-- Hồ sơ thông thường đi đến `automaticReview`.
+- Cases requiring document inspection go to `manualReview`.
+- Standard cases go to `automaticReview`.
 
-Hai state đích đều được khai báo trong flow. Dữ liệu loại hồ sơ được truyền vào khi launch; service chính sách ánh xạ loại hồ sơ sang một state ID hợp lệ.
+Both target states are declared in the flow. Case type data is passed in at launch; a policy service maps the case type to a valid state ID.
 
 ### 4.1. Flow XML
 
@@ -191,9 +191,9 @@ Hai state đích đều được khai báo trong flow. Dữ liệu loại hồ s
 </flow>
 ```
 
-Ví dụ giả định ứng dụng đã đăng ký bean `routingPolicy`, flow registry, view resolver và các view cần thiết. Phương thức `targetFor(caseType)` chỉ được trả về `automaticReview` hoặc `manualReview` sau khi áp dụng chính sách hợp lệ.
+This example assumes the application registers the `routingPolicy` bean, flow registry, view resolver, and required views. `targetFor(caseType)` must return only `automaticReview` or `manualReview` after applying valid policy rules.
 
-### 4.2. Service chính sách
+### 4.2. Policy Service
 
 ```java
 public class RoutingPolicy {
@@ -211,33 +211,33 @@ public class RoutingPolicy {
 }
 ```
 
-Đây là ví dụ minh họa. Ứng dụng thật cần quyết định cách xử lý input không hợp lệ bằng validation hoặc nhánh lỗi phù hợp. Service không nên trả một state ID tùy ý từ request; nó phải ánh xạ dữ liệu đầu vào sang **tập target được cho phép**.
+This is an illustrative example. A production app must decide how to handle invalid inputs via validation or an explicit error branch. The service must never return an arbitrary state ID from a request; it must map input data onto an **allowed set of targets**.
 
-### 4.3. Dòng thực thi
+### 4.3. Execution Flow
 
-1. Flow nhận input `caseType` khi launch.
-2. `on-start` gọi `routingPolicy.targetFor(caseType)`.
-3. Kết quả được lưu vào `flowScope.nextStateId`.
-4. Flow hiển thị `confirmRoute`.
-5. Khi người dùng gửi event `continue`, biểu thức trong `to` được đánh giá.
-6. Execution đi tới `manualReview` hoặc `automaticReview`.
+1. The flow receives the `caseType` input at launch.
+2. `on-start` invokes `routingPolicy.targetFor(caseType)`.
+3. The result is stored in `flowScope.nextStateId`.
+4. The flow displays `confirmRoute`.
+5. When the user submits the `continue` event, the expression in `to` is evaluated.
+6. The execution moves to `manualReview` or `automaticReview`.
 
-Tính target trong `on-start` có nghĩa chính sách được đánh giá một lần cho lần chạy đó. Nếu nghiệp vụ cần tính lại tại thời điểm người dùng bấm Continue, hãy dùng dữ liệu hiện hành hoặc một phương thức resolver thuần. Xác định rõ **thời điểm quyết định** để tránh dùng kết quả cũ.
+Computing the target in `on-start` means the policy is evaluated once for that run. If business logic requires recalculating when the user clicks Continue, use current data or a pure resolver method. Establish the exact **decision point** to avoid acting on stale values.
 
-### 4.4. Biểu thức điều kiện trực tiếp
+### 4.4. Direct Conditional Expressions
 
-Nếu quy tắc chỉ có một điều kiện đơn giản, có thể viết:
+If the rule has only a single simple condition, you can write:
 
 ```xml
 <transition on="continue"
             to="#{flowScope.caseType == 'HIGH_RISK' ? 'manualReview' : 'automaticReview'}" />
 ```
 
-Biểu thức này đưa mọi giá trị khác `HIGH_RISK` tới `automaticReview`. Nếu input có thể chứa giá trị lạ, cách viết đó có thể che giấu lỗi dữ liệu bằng cách chọn nhánh mặc định. Với quy trình quan trọng, hãy validate rõ ràng hoặc dùng service phân loại có allowlist.
+This expression routes every value other than `HIGH_RISK` to `automaticReview`. If inputs may contain unexpected values, writing it this way can mask data errors by falling into the default branch. For critical workflows, validate explicitly or use an allowlist-based classification service.
 
-## 5. Đích động khác gì decision-state?
+## 5. How Do Dynamic Targets Differ from `decision-state`?
 
-Spring Web Flow cung cấp `decision-state` để mô tả rẽ nhánh bằng điều kiện `if/else`. Đây thường là lựa chọn rõ ràng khi có số nhánh hữu hạn:
+Spring Web Flow provides `decision-state` to model `if/else` branching. It is usually the clearest choice when there is a finite number of branches:
 
 ```xml
 <decision-state id="chooseReview">
@@ -247,19 +247,19 @@ Spring Web Flow cung cấp `decision-state` để mô tả rẽ nhánh bằng đ
 </decision-state>
 ```
 
-Khi flow đi vào `chooseReview`, điều kiện được đánh giá; nhánh `then` hoặc `else` chọn một state đích tĩnh.
+When the flow enters `chooseReview`, the condition is evaluated; the `then` or `else` branch picks a static target state.
 
-### 5.1. So sánh ba cách định tuyến
+### 5.1. Comparing Three Routing Approaches
 
-| Cách | Cơ chế | Phù hợp khi |
+| Approach | Mechanism | Best Fit When |
 | --- | --- | --- |
-| Transition đích tĩnh | `<transition on="submit" to="review" />` | Đường đi đã biết trước |
-| Transition đích động | `to="#{flowScope.nextStateId}"` | Target ID được tính từ dữ liệu runtime |
-| Decision-state | `<if test="..." then="..." else="..." />` | Rẽ nhánh theo điều kiện với các đích hữu hạn |
+| Static-target transition | `<transition on="submit" to="review" />` | Path is known in advance |
+| Dynamic-target transition | `to="#{flowScope.nextStateId}"` | Target ID is computed from runtime data |
+| Decision-state | `<if test="..." then="..." else="..." />` | Conditional branching across finite targets |
 
-### 5.2. Khi nào nên chọn decision-state?
+### 5.2. When to Choose `decision-state`
 
-Nếu chỉ có hai trường hợp, decision-state thường dễ đọc hơn việc lưu chuỗi state ID rồi dùng biểu thức trong `to`:
+If there are only two cases, a `decision-state` is usually easier to read than storing a state ID string and using an expression in `to`:
 
 ```xml
 <decision-state id="checkAge">
@@ -269,9 +269,9 @@ Nếu chỉ có hai trường hợp, decision-state thường dễ đọc hơn v
 </decision-state>
 ```
 
-### 5.3. Khi nào nên chọn action-state?
+### 5.3. When to Choose `action-state`
 
-Nếu logic phân loại nằm trong service Java và trả về một kết quả nghiệp vụ, có thể dùng action-state rồi ánh xạ kết quả sang các transition tĩnh:
+If classification logic lives in a Java service and returns a business outcome, you can use an `action-state` and map outcomes to static transitions:
 
 ```xml
 <action-state id="classifyCase">
@@ -282,80 +282,80 @@ Nếu logic phân loại nằm trong service Java và trả về một kết qu�
 </action-state>
 ```
 
-Khi action trả về chuỗi, Web Flow có thể ánh xạ giá trị đó thành event ID. Các transition của action-state sau đó ánh xạ event tới target tĩnh. Cách này hữu ích khi flow muốn thể hiện tường minh mọi kết quả có thể có.
+When an action returns a string, Web Flow can map that value to an event ID. The `action-state`'s transitions then map the event to a static target. This works well when the flow should explicitly display every possible outcome.
 
-### 5.4. Khi nào đích động thực sự có ích?
+### 5.4. When Are Dynamic Targets Truly Useful?
 
-Đích động hữu ích khi:
+Dynamic targets shine when:
 
-- Nhiều ngữ cảnh runtime cần chọn target theo cùng một chính sách.
-- Target ID được quyết định từ cấu hình hoặc dữ liệu đã được kiểm tra.
-- Một bước điều phối cần trả về state ID trong tập state hợp lệ.
-- Việc tính target thay đổi theo ngữ cảnh nhưng các state đích vẫn được khai báo trong flow.
+- Multiple runtime contexts need to choose a target using the same policy.
+- The target ID is determined by configuration or validated data.
+- An orchestration step needs to return a state ID from a valid set of states.
+- Target calculation varies by context, while all target states remain declared in the flow.
 
-Không nên dùng đích động chỉ để rút ngắn vài dòng XML. Nếu các nhánh cố định và có ý nghĩa rõ ràng, transition tĩnh hoặc decision-state dễ đọc, dễ kiểm tra hơn.
+Do not use dynamic targets merely to save a few lines of XML. When branches are fixed and meaningful, static transitions or `decision-state`s are easier to read and verify.
 
-## 6. Biểu thức trong thuộc tính to và Expression Language
+## 6. Expressions in the `to` Attribute and Expression Language
 
-Spring Web Flow dùng Expression Language (EL) để truy cập flow data và gọi phương thức.
+Spring Web Flow uses an Expression Language (EL) to access flow data and invoke methods.
 
-### 6.1. Standard expression
+### 6.1. Standard Expressions
 
-Standard expression được đánh giá trực tiếp:
+Standard expressions are evaluated directly:
 
 ```xml
 <evaluate expression="searchCriteria.nextPage()" />
 ```
 
-Nó không cần dấu phân cách `#{...}` trong thuộc tính `expression`. Không thêm delimiter vào một standard expression nếu ngữ cảnh không yêu cầu.
+They do not need `#{...}` delimiters inside the `expression` attribute. Do not add delimiters to a standard expression when the context does not expect them.
 
-### 6.2. Template expression
+### 6.2. Template Expressions
 
-Template expression cho phép kết hợp văn bản literal với một hay nhiều standard expression. Mỗi khối biểu thức được đặt trong `#{...}`:
+Template expressions combine literal text with one or more standard expressions. Each expression block is enclosed in `#{...}`:
 
 ```xml
 <view-state id="error"
             view="error-#{externalContext.locale}.xhtml" />
 ```
 
-Với target động, thuộc tính `to` có thể dùng biểu thức trả về state ID:
+For dynamic targets, the `to` attribute can use an expression returning a state ID:
 
 ```xml
 <transition on="continue"
             to="#{flowScope.nextStateId}" />
 ```
 
-Spring EL là parser mặc định và được khuyến nghị trong tài liệu Web Flow hiện hành. Ứng dụng có thể cấu hình Unified EL; cú pháp và cách phân tích biểu thức khi nâng cấp giữa các parser có khác biệt. Hãy kiểm tra `flow-builder-services` và expression parser của dự án trước khi đổi delimiter.
+Spring EL is the default parser and is recommended in current Web Flow documentation. Applications may configure Unified EL; syntax and expression parsing differ when migrating between parsers. Check the project's `flow-builder-services` and expression parser before changing delimiters.
 
-### 6.3. Dữ liệu nào có thể dùng trong biểu thức?
+### 6.3. What Data Can Be Used in Expressions?
 
-Biểu thức có thể tham chiếu biến và bean mà flow expression context cho phép, ví dụ:
+Expressions can reference variables and beans permitted by the flow expression context, such as:
 
-- `flowScope.nextStateId`: target ID đã lưu trong flow scope.
-- `flowScope.caseType`: loại hồ sơ của flow.
-- `routingPolicy.targetFor(...)`: phương thức bean dùng để tính target.
-- `currentEvent.id`: event hiện tại nếu chính sách điều hướng cần xét event.
+- `flowScope.nextStateId`: target ID saved in flow scope.
+- `flowScope.caseType`: the flow's case type.
+- `routingPolicy.targetFor(...)`: bean method used to compute the target.
+- `currentEvent.id`: the current event if routing policy needs to inspect the event.
 
-Nên giữ biểu thức ngắn và dễ kiểm tra. Nếu phải truy vấn nhiều nguồn dữ liệu hoặc xử lý nghiệp vụ, hãy gọi service/action ở điểm phù hợp rồi lưu kết quả.
+Keep expressions concise and easy to test. If multiple data sources must be queried or domain logic executed, invoke a service/action at the appropriate point and store the result.
 
-## 7. Target động không tạo state mới
+## 7. Dynamic Targets Do Not Create New States
 
-**Biểu thức chỉ chọn một state đã tồn tại trong flow definition.** Nó không tạo thêm state, không tải một flow XML tùy ý và không tự chuyển sang flow definition khác.
+**An expression only selects an existing state in the flow definition.** It does not create new states, load arbitrary flow XML files, or jump directly to a different flow definition.
 
-Ví dụ:
+Example:
 
 ```xml
 <view-state id="manualReview" view="case/manual-review" />
 <view-state id="automaticReview" view="case/automatic-review" />
 ```
 
-Biểu thức trả `manualReview` hoặc `automaticReview` có thể phân giải tới hai state đó. Nếu trả `paymentFlow` nhưng flow hiện tại không có state ID `paymentFlow`, việc phân giải target sẽ thất bại.
+An expression returning `manualReview` or `automaticReview` resolves to those two states. If it returns `paymentFlow` when the current flow has no state with ID `paymentFlow`, target resolution will fail.
 
-### 7.1. State ID có phạm vi cục bộ
+### 7.1. State IDs Are Locally Scoped
 
-State ID là định danh trong flow chứa state. Một flow khác có state cùng tên `review` không khiến target expression tự động chuyển sang flow kia.
+A state ID is an identifier within its containing flow. Another flow having a state named `review` does not cause a target expression to switch into that other flow automatically.
 
-Nếu cần gọi flow definition khác, hãy khai báo `<subflow-state>` và truyền input/output theo hợp đồng subflow:
+If you need to call another flow definition, declare a `<subflow-state>` and pass input/output per the subflow contract:
 
 ```xml
 <subflow-state id="payment" subflow="paymentFlow">
@@ -365,37 +365,37 @@ Nếu cần gọi flow definition khác, hãy khai báo `<subflow-state>` và tr
 </subflow-state>
 ```
 
-Không dùng target động như một cách thay thế cơ chế gọi subflow.
+Never use dynamic targets as a substitute for calling subflows.
 
-### 7.2. Target null, rỗng hoặc không tồn tại
+### 7.2. Null, Empty, or Non-Existent Targets
 
-Biểu thức target cần trả về state ID hợp lệ. Những trường hợp cần xử lý:
+A target expression must return a valid state ID. Edge cases that must be handled:
 
-- Giá trị null hoặc chuỗi rỗng.
-- Giá trị không nằm trong tập target được phép.
-- Sai chữ hoa/chữ thường hoặc sai chính tả.
-- State đã đổi tên nhưng service vẫn trả tên cũ.
-- Dữ liệu runtime không đủ để xác định đường đi.
+- Null or empty string values.
+- Values outside the allowed target set.
+- Case mismatches or typos.
+- A renamed state where a service still returns the old name.
+- Runtime data insufficient to determine a path.
 
-Tùy implementation, lỗi có thể xuất hiện khi build/resolve hoặc khi transition được thực hiện. Không nên dựa vào một mã HTTP cố định; hãy xử lý exception theo cấu hình và cung cấp thông báo phù hợp.
+Depending on the implementation, errors may surface during build/resolution or when the transition runs. Do not rely on a fixed HTTP status code; handle exceptions per configuration and show an appropriate message.
 
-## 8. Bảo mật khi dùng target động
+## 8. Security When Using Dynamic Targets
 
-Target expression là một phần của flow routing. Nếu target ID lấy trực tiếp từ request, người dùng có thể thử gửi một giá trị khác với lựa chọn trên giao diện.
+Target expressions are part of flow routing. If the target ID comes directly from a request, a user could try sending a value other than what the UI offered.
 
-Ví dụ rủi ro:
+Risky example:
 
 ```xml
-<!-- Không dùng trực tiếp dữ liệu client làm state ID. -->
+<!-- Never use client-supplied data directly as a state ID. -->
 <transition on="continue"
             to="#{requestParameters.nextState}" />
 ```
 
-Nếu client gửi `nextState=adminApproval` và flow có state tương ứng, request có thể cố điều hướng tới state đó. Việc state tồn tại không chứng minh người dùng có quyền đi vào nó.
+If a client sends `nextState=adminApproval` and the flow has a state with that name, the request can attempt to route to it. The mere existence of a state does not prove the user is authorized to enter it.
 
-### 8.1. Ánh xạ qua allowlist
+### 8.1. Mapping Through an Allowlist
 
-Thay vì dùng raw request value:
+Instead of using raw request values:
 
 ```java
 public String targetFor(String requestedType) {
@@ -409,76 +409,76 @@ public String targetFor(String requestedType) {
 }
 ```
 
-Service chỉ trả target ID đã được định nghĩa trước. Với nghiệp vụ có quyền truy cập khác nhau, cần kiểm tra authorization độc lập ở service hoặc flow security rule.
+The service returns only predefined target IDs. For workflows with differing access levels, enforce authorization independently in services or flow security rules.
 
-### 8.2. Target state không phải cơ chế phân quyền
+### 8.2. Target States Are Not an Authorization Mechanism
 
-Việc người dùng đi tới `manualReview` hay `automaticReview` chỉ mô tả điều hướng. Nó không thay thế:
+Routing a user to `manualReview` or `automaticReview` only describes navigation. It does not replace:
 
-- Xác thực danh tính người dùng.
-- Kiểm tra vai trò/quyền được phép thực hiện thao tác.
-- Kiểm tra chủ sở hữu hồ sơ hoặc đơn hàng.
-- Kiểm tra điều kiện nghiệp vụ trước khi cập nhật database.
+- User identity authentication.
+- Role/permission checks for performing the action.
+- Ownership checks on the case or order.
+- Business precondition checks prior to database updates.
 
-Event có thể được gửi trực tiếp bằng HTTP request; người dùng không nhất thiết phải bấm nút đúng trên giao diện. Mỗi action nhạy cảm phải kiểm tra quyền ở phía server.
+Events can be submitted directly via raw HTTP requests; users do not have to click UI buttons. Every sensitive action must verify permissions on the server side.
 
-### 8.3. Tránh side effect trong biểu thức target
+### 8.3. Avoid Side Effects in Target Expressions
 
-Không nên gọi phương thức tạo đơn hàng, gửi thanh toán, gửi email hoặc cập nhật dữ liệu trong biểu thức target. Logic điều hướng nên có tính xác định và không gây tác dụng phụ.
+Never call methods that create orders, submit payments, send emails, or update records inside a target expression. Routing logic should be deterministic and side-effect-free.
 
-Hãy dùng biểu thức để **đọc hoặc tính target**. Thực hiện side effect trong action/service được đặt tại state hoặc transition có chủ đích, với transaction và idempotency phù hợp.
+Use expressions to **read or compute the target**. Execute side effects inside actions/services placed on intentional states or transitions, with proper transactions and idempotency.
 
-## 9. Lỗi thường gặp khi dùng state đích động
+## 9. Common Errors with Dynamic Target States
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | How to Fix |
 | --- | --- | --- |
-| Flow không hiểu tên biến trong to | Viết tên biến như literal, thiếu delimiter | Dùng template expression đúng parser |
-| Target không được tìm thấy | Biểu thức trả ID không tồn tại trong flow | Kiểm tra state ID và giá trị runtime |
-| Chạy nhầm nhánh mặc định | Điều kiện không bao quát input không hợp lệ | Validate input, không để giá trị lạ rơi vào nhánh mặc định |
-| Lỗi sau khi đổi expression parser | Khác biệt cú pháp Spring EL và Unified EL | Kiểm tra parser và delimiter |
-| Target vẫn là giá trị cũ | Tính target quá sớm hoặc không cập nhật khi ngữ cảnh đổi | Xác định thời điểm quyết định và tính lại khi cần |
-| Điều hướng vượt bước | Client có thể kiểm soát target ID | Ánh xạ qua allowlist, kiểm tra authorization |
-| Biểu thức khó đọc | Nhồi nhiều điều kiện/lời gọi method vào thuộc tính to | Tách logic sang service/action hoặc decision-state |
-| Cố gọi flow khác bằng to | Nhầm state ID với flow ID | Dùng subflow-state |
-| Service bị gọi nhiều lần | Biểu thức target có side effect | Giữ biểu thức thuần, chuyển side effect sang action |
-| Chỉ lỗi lúc chạy | Giá trị target chỉ xác định ở runtime | Viết test cho từng nhánh và target không hợp lệ |
+| Flow does not recognize variable in `to` | Written like a literal without delimiters | Use template expression syntax matching the parser |
+| Target not found | Expression returns an ID not present in the flow | Check state IDs and runtime values |
+| Takes default branch by mistake | Condition does not cover invalid input | Validate input; do not let unknown values fall into default |
+| Errors after changing expression parser | Syntax differences between Spring EL and Unified EL | Inspect parser and delimiters |
+| Target holds an outdated value | Target computed too early or not refreshed on context change | Clarify decision point and recompute when needed |
+| Step-skipping navigation | Client can control the target ID | Map through an allowlist and enforce authorization |
+| Hard-to-read expression | Too many conditions/method calls stuffed into `to` | Move logic to a service/action or `decision-state` |
+| Attempting to call another flow via `to` | Confusing state ID with flow ID | Use `subflow-state` |
+| Service called multiple times | Target expression has side effects | Keep expressions pure; move side effects to actions |
+| Fails only at runtime | Target value is only known at runtime | Write tests for every branch and invalid targets |
 
-### 9.1. Quy trình debug
+### 9.1. Debugging Workflow
 
-Khi transition không đến đúng state:
+When a transition does not reach the expected state:
 
-1. Xác nhận request gửi đúng event ID.
-2. Xác nhận transition được khai báo trong state hiện tại.
-3. Kiểm tra thuộc tính `to` đang là literal hay expression.
-4. Ghi nhận giá trị expression sau khi đánh giá, không ghi dữ liệu nhạy cảm.
-5. Đối chiếu target ID với state trong flow hiện tại.
-6. Kiểm tra expression parser và cú pháp delimiter.
-7. Nếu target đến từ service, kiểm tra allowlist và input không hợp lệ.
-8. Xác nhận action nghiệp vụ chỉ chạy ở state/transition dự kiến.
+1. Confirm the request sends the right event ID.
+2. Confirm the transition is declared on the current state.
+3. Check whether `to` is a literal or an expression.
+4. Observe the evaluated expression value without logging sensitive data.
+5. Compare the target ID against states in the current flow.
+6. Check the expression parser and delimiter syntax.
+7. If the target comes from a service, verify the allowlist and invalid-input handling.
+8. Confirm domain actions run only on the intended state/transition.
 
-Phân biệt lỗi **event không khớp**, **expression không đánh giá được**, **target không tồn tại** và **service từ chối nghiệp vụ**. Chúng có nguyên nhân và hướng sửa khác nhau.
+Distinguish among **unmatched event**, **failed expression evaluation**, **non-existent target**, and **service business rejection**. Each has different causes and remedies.
 
-## 10. Kiểm thử target tĩnh và target động
+## 10. Testing Static and Dynamic Targets
 
-Kiểm thử flow nên xác minh **state hiện tại sau event**, không chỉ kiểm tra HTTP request trả status 200.
+Flow tests should verify **the current state after an event**, not just that an HTTP request returned status 200.
 
-### 10.1. Ma trận kiểm thử
+### 10.1. Test Matrix
 
-| Ca thử | Cấu hình/đầu vào | Kết quả mong đợi |
+| Test Case | Configuration / Input | Expected Result |
 | --- | --- | --- |
-| Target tĩnh | `on="submit" to="review"` | Event submit đi tới review |
-| Target động nhánh thủ công | `nextStateId=manualReview` | Event continue đi tới manualReview |
-| Target động nhánh tự động | `nextStateId=automaticReview` | Event continue đi tới automaticReview |
-| Target expression điều kiện | caseType là HIGH_RISK | Chọn manualReview |
-| Input không hỗ trợ | caseType ngoài allowlist | Từ chối hoặc đi nhánh lỗi rõ ràng |
-| Target rỗng | nextStateId null/rỗng | Không đi nhầm state; lỗi được xử lý |
-| Target không tồn tại | nextStateId là ID chưa khai báo | Phát hiện lỗi target resolution |
-| Event không đúng | Gửi event chưa khai báo | Không đi qua transition khác ngoài ý muốn |
-| Quyền không đủ | Người dùng không có quyền xử lý hồ sơ | Bị chặn dù target ID hợp lệ |
-| Service lỗi | Service phân loại ném exception | Xử lý theo exception policy |
-| Flow khác có state cùng tên | Target ID trùng ở flow khác nhưng không có trong flow hiện tại | Không tự chuyển sang flow kia |
+| Static target | `on="submit" to="review"` | `submit` event moves to `review` |
+| Dynamic target manual branch | `nextStateId=manualReview` | `continue` event moves to `manualReview` |
+| Dynamic target automatic branch | `nextStateId=automaticReview` | `continue` event moves to `automaticReview` |
+| Conditional target expression | `caseType` is `HIGH_RISK` | Selects `manualReview` |
+| Unsupported input | `caseType` outside allowlist | Rejected or enters explicit error branch |
+| Empty target | `nextStateId` null/empty | Does not navigate to wrong state; error handled |
+| Non-existent target | `nextStateId` is an undeclared ID | Catches target resolution failure |
+| Wrong event | Send an undeclared event | Does not traverse unintended transitions |
+| Insufficient permissions | User lacks permission for the case | Blocked even if target ID is valid |
+| Service failure | Classification service throws exception | Handled per exception policy |
+| Another flow has same-named state | Target ID exists in another flow but not the current one | Does not jump to that other flow |
 
-### 10.2. Pseudocode kiểm thử
+### 10.2. Test Pseudocode
 
 ```text
 startFlow("caseRouting", input = { caseType: "HIGH_RISK" })
@@ -492,34 +492,34 @@ signalEvent("continue")
 assertCurrentState("automaticReview")
 ```
 
-Đây là pseudocode mô tả ý tưởng kiểm thử, không phải API có thể chạy nguyên văn. Dùng test support của phiên bản Spring Web Flow trong dự án, đăng ký bean phụ thuộc và xác minh state thực tế sau mỗi event.
+This is pseudocode illustrating the test idea, not runnable API code. Use the test support for your project's Spring Web Flow version, register dependent beans, and verify the actual state after each event.
 
-### 10.3. Kiểm thử target tĩnh
+### 10.3. Testing Static Targets
 
-Với flow tĩnh, test cần xác minh:
+For static flows, tests should verify:
 
-- Event khớp đúng transition.
-- State đích đúng như khai báo.
-- Event khác không vô tình kích hoạt cùng transition.
-- Action nằm trong transition chỉ chạy khi event đó được gửi.
+- The event matches the intended transition.
+- The destination state matches what is declared.
+- Other events do not accidentally trigger the same transition.
+- Actions inside the transition run only when that event is sent.
 
-### 10.4. Kiểm thử target động
+### 10.4. Testing Dynamic Targets
 
-Với target expression, bổ sung:
+For target expressions, additionally verify:
 
-- Mỗi giá trị runtime hợp lệ trả về đúng state ID.
-- Giá trị không hợp lệ không thể chọn state ngoài allowlist.
-- Null/empty/unknown target được xử lý có kiểm soát.
-- Thay đổi dữ liệu trước thời điểm transition có ảnh hưởng đúng theo chính sách.
-- Không có side effect bị gọi chỉ vì expression được đánh giá.
+- Each valid runtime value returns the right state ID.
+- Invalid values cannot select states outside the allowlist.
+- Null/empty/unknown targets are handled cleanly.
+- Data changes prior to the transition take effect according to policy.
+- No side effects are triggered merely by evaluating the expression.
 
-Nếu flow có nhiều state đích, hãy kiểm thử từng nhánh độc lập để tránh trường hợp một nhánh chạy đúng còn nhánh khác sai tên state.
+If a flow has many target states, test each branch independently to catch typos in one branch while another passes.
 
-## 11. Bài tập thực hành
+## 11. Hands-On Exercises
 
-### Bài 1 — Đọc transition tĩnh
+### Exercise 1 — Reading a Static Transition
 
-Cho:
+Given:
 
 ```xml
 <view-state id="enterDetails">
@@ -527,26 +527,26 @@ Cho:
 </view-state>
 ```
 
-**Câu hỏi:** đâu là event, đâu là target?
+**Question:** Which is the event, and which is the target?
 
-**Đáp án:** `submit` là event ID; `review` là state ID đích tĩnh.
+**Answer:** `submit` is the event ID; `review` is the static target state ID.
 
-### Bài 2 — Chuyển sang target động
+### Exercise 2 — Switching to a Dynamic Target
 
-Flow có hai state `manualReview` và `automaticReview`. Biến `flowScope.nextStateId` chứa một trong hai ID. Hãy khai báo transition:
+A flow has two states: `manualReview` and `automaticReview`. The variable `flowScope.nextStateId` holds one of those two IDs. Declare the transition:
 
 ```xml
 <transition on="continue"
             to="#{flowScope.nextStateId}" />
 ```
 
-**Giải thích:** biểu thức được đánh giá khi transition chạy và kết quả được dùng làm target state ID.
+**Explanation:** The expression is evaluated when the transition runs, and its result is used as the target state ID.
 
-### Bài 3 — Chọn decision-state hay target expression
+### Exercise 3 — Choosing `decision-state` vs. Target Expression
 
-Một flow chỉ có hai nhánh dựa trên điều kiện `age >= 18`.
+A flow has only two branches based on `age >= 18`.
 
-**Gợi ý:** dùng decision-state để thể hiện rõ hai đích tĩnh:
+**Suggestion:** Use a `decision-state` to make the two static targets explicit:
 
 ```xml
 <decision-state id="checkAge">
@@ -556,32 +556,32 @@ Một flow chỉ có hai nhánh dựa trên điều kiện `age >= 18`.
 </decision-state>
 ```
 
-Đây là lựa chọn dễ đọc hơn khi chỉ có một điều kiện và hai đích đã biết.
+This is easier to read when there is one condition and two known destinations.
 
-### Bài 4 — Phát hiện lỗ hổng định tuyến
+### Exercise 4 — Spotting a Routing Vulnerability
 
-Một flow dùng:
+A flow uses:
 
 ```xml
 <transition on="continue"
             to="#{requestParameters.nextState}" />
 ```
 
-**Câu hỏi:** vì sao thiết kế này rủi ro?
+**Question:** Why is this design risky?
 
-**Đáp án:** client có thể tự gửi giá trị target. Nếu flow có state nhạy cảm, việc điều hướng có thể bỏ qua bước kiểm tra dự kiến. Hãy xác thực input và ánh xạ qua allowlist ở service; kiểm tra quyền ở action/service trước khi cho phép thao tác.
+**Answer:** Clients can supply arbitrary target values. If the flow contains sensitive states, navigation can bypass intended checks. Validate inputs and map through an allowlist in a service; enforce permissions in actions/services before allowing operations.
 
-### Bài 5 — Xử lý target không hợp lệ
+### Exercise 5 — Handling an Invalid Target
 
-Service có thể trả `manualReview`, `automaticReview` hoặc null. Hãy đề xuất cách xử lý null.
+A service can return `manualReview`, `automaticReview`, or null. Propose how to handle null.
 
-**Gợi ý:** không để null trở thành target. Kiểm tra kết quả ở service/action trước khi transition, đưa vào state lỗi có chủ đích hoặc ném exception nghiệp vụ được xử lý theo chính sách. Bổ sung test cho trường hợp null.
+**Suggestion:** Never let null become a target. Check the result in the service/action prior to the transition, route to an explicit error state, or throw a business exception handled per policy. Add a test for the null case.
 
-### Bài 6 — Chọn action-state hay target động
+### Exercise 6 — Choosing `action-state` vs. Dynamic Target
 
-Một phương thức phân loại trả về `manual`, `automatic` hoặc `rejected`. Flow có ba state đích tương ứng.
+A classification method returns `manual`, `automatic`, or `rejected`. The flow has three corresponding target states.
 
-**Gợi ý:** action-state với ba transition tĩnh thường rõ ràng:
+**Suggestion:** An `action-state` with three static transitions is usually clearest:
 
 ```xml
 <action-state id="classify">
@@ -592,20 +592,20 @@ Một phương thức phân loại trả về `manual`, `automatic` hoặc `reje
 </action-state>
 ```
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-- `on` chọn **event kích hoạt**; `to` chọn **state đích**.
-- Đích tĩnh là literal state ID, ví dụ `to="review"`.
-- Đích động dùng biểu thức để trả về state ID lúc chạy, ví dụ `to="#{flowScope.nextStateId}"` với Spring EL mặc định.
-- Biểu thức chỉ chọn state đã khai báo trong **flow hiện tại**; nó không tạo state mới hoặc thay thế `subflow-state`.
-- Với rẽ nhánh hữu hạn, `decision-state` hoặc `action-state` với các transition đích tĩnh thường dễ đọc và dễ kiểm thử hơn.
-- Target expression nên ngắn, xác định và không có side effect. Logic nghiệp vụ phức tạp nên đặt trong service/action.
-- Không lấy raw target ID từ request. Hãy ánh xạ qua allowlist, xác minh target tồn tại và kiểm tra quyền độc lập.
-- Kiểm thử target hợp lệ, target null/unknown, event sai, service lỗi và quyền truy cập.
+- `on` chooses the **triggering event**; `to` chooses the **target state**.
+- A static target is a literal state ID, such as `to="review"`.
+- A dynamic target uses an expression to return a state ID at runtime, such as `to="#{flowScope.nextStateId}"` with default Spring EL.
+- Expressions only select states declared in the **current flow**; they do not create new states or replace `subflow-state`.
+- For finite branching, `decision-state` or `action-state` with static-target transitions is usually easier to read and test.
+- Target expressions should be concise, deterministic, and side-effect-free. Complex business logic belongs in services/actions.
+- Never take raw target IDs from requests. Map via an allowlist, verify the target exists, and enforce authorization independently.
+- Test valid targets, null/unknown targets, wrong events, service failures, and access permissions.
 
-## Tài liệu tham khảo
+## References
 
-- Spring Web Flow 3.0 Reference Guide — Expression Language, Standard Expressions và Template Expressions: https://docs.spring.io/spring-webflow/docs/3.0.x/reference/
+- Spring Web Flow 3.0 Reference Guide — Expression Language, Standard Expressions, and Template Expressions: https://docs.spring.io/spring-webflow/docs/3.0.x/reference/
 - Spring Web Flow 3.0.1 API — TransitionDefinition.getTargetStateId(): https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/definition/TransitionDefinition.html
 - Spring Web Flow 3.0.1 API — DefaultTargetStateResolver: https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/engine/support/DefaultTargetStateResolver.html
 - Spring Web Flow 3.0.1 API — TargetStateResolver: https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/engine/TargetStateResolver.html

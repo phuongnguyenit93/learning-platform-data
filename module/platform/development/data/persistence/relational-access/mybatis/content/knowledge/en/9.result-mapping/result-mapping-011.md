@@ -1,23 +1,23 @@
-# Tránh trùng nhãn cột khi truy vấn nhiều bảng
+# Avoiding Duplicate Column Labels in Multi-Table Queries
 
-Trong MYBATIS, ứng dụng chủ động viết SQL rồi khai báo cách ánh xạ kết quả về đối tượng Java. Khi truy vấn nhiều bảng, những cột quen thuộc như `id`, `status`, `name`, `created_at` rất dễ xuất hiện nhiều lần. Câu SQL có thể hợp lệ, nhưng tập kết quả lại có các nhãn trùng nhau khiến ánh xạ không còn thể hiện rõ dữ liệu thuộc đối tượng nào.
+In MYBATIS, the application takes ownership of writing SQL and declaring how results map to Java objects. When querying multiple tables, common columns like `id`, `status`, `name`, and `created_at` easily appear multiple times. The SQL query may be valid, yet the result set carries duplicate labels so mapping no longer clearly expresses which object each piece of data belongs to.
 
-Bài học thuộc chương **Ánh xạ kết quả**, tập trung vào cách thiết kế nhãn cột duy nhất, dùng `resultMap` và `columnPrefix` cho các vai trò trong phép join. Nắm rõ phần này giúp viết Mapper nhất quán, kiểm thử kết quả có chủ đích và tiếp tục dùng SQL động, SqlSession hoặc tích hợp Spring Boot mà không phụ thuộc vào cách driver xử lý nhãn trùng.
+This lesson belongs to the **Result Mapping** chapter and focuses on designing unique column labels and using `resultMap` and `columnPrefix` for roles in a join. Mastering this helps write consistent Mappers, test results intentionally, and continue using dynamic SQL, `SqlSession`, or Spring Boot integration without depending on how a driver resolves duplicate labels.
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt tên cột không mơ hồ trong SQL với nhãn cột không trùng trong kết quả.
-- Giải thích vì sao bí danh bảng chưa đủ để giải quyết trùng nhãn.
-- Đặt alias theo đối tượng hoặc vai trò nghiệp vụ.
-- Ánh xạ kết quả phẳng và kết quả có `association` mà không tranh chấp các cột `id`, `status`.
-- Dùng `columnPrefix` để tái sử dụng một resultMap cho nhiều vai trò.
-- Kiểm tra cả giá trị được ánh xạ và tình huống không có dòng liên quan khi `LEFT JOIN`.
+- Distinguish unambiguous column references in SQL from non-duplicate column labels in results.
+- Explain why table aliases alone are not enough to solve duplicate labels.
+- Name aliases according to object or domain role.
+- Map flat results and `association` results without contention on `id` and `status` columns.
+- Use `columnPrefix` to reuse a single `resultMap` across multiple roles.
+- Verify both mapped values and absent related rows under `LEFT JOIN`.
 
-## 2. SQL không mơ hồ vẫn có thể trả nhãn trùng
+## 2. Unambiguous SQL Can Still Return Duplicate Labels
 
-Xét câu truy vấn:
+Consider the query:
 
 ```sql
 SELECT
@@ -30,29 +30,29 @@ JOIN trading_party buyer
     ON buyer.id = po.buyer_id;
 ```
 
-Trong SQL, `po.id` và `buyer.id` là hai biểu thức nguồn rõ ràng. Cơ sở dữ liệu biết phải lấy từng cột từ đâu.
+In SQL, `po.id` and `buyer.id` are two unambiguous source expressions. The database knows where to fetch each column.
 
-Nhưng trong metadata của tập kết quả, nhãn cột có thể là:
+However, in the result set's metadata, the column labels can be:
 
 ```text
-Vị trí    Nhãn
+Position  Label
 1         id
 2         status
 3         id
 4         status
 ```
 
-Một cấu hình ánh xạ đọc `column="id"` không công bố được ý định muốn `po.id` hay `buyer.id`. Không nên dựa vào cột nào được driver ưu tiên khi truy cập nhãn trùng, cũng không nên đổi thứ tự `SELECT` để cố chọn cột mong muốn.
+A mapping configuration reading `column="id"` fails to state whether it wants `po.id` or `buyer.id`. Do not rely on which column a driver prioritizes when accessing duplicate labels, nor reorder `SELECT` columns trying to pick the desired one.
 
-### 2.1. Hai loại bí danh có vai trò khác nhau
+### 2.1. Two kinds of aliases serve different roles
 
-| Cách viết | Giải quyết việc gì? |
+| Syntax | What does it solve? |
 | --- | --- |
-| `FROM purchase_order po` | Đặt tên ngắn cho bảng trong câu SQL |
-| `po.id` | Chỉ rõ cột nguồn thuộc bảng nào |
-| `po.id AS order_id` | Đặt nhãn cho cột trong kết quả |
+| `FROM purchase_order po` | Gives a short name to a table inside the SQL statement |
+| `po.id` | Specifies which table the source column belongs to |
+| `po.id AS order_id` | Sets the label for the column in the result |
 
-Cách viết ổn định hơn:
+More stable version:
 
 ```sql
 SELECT
@@ -65,7 +65,7 @@ JOIN trading_party buyer
     ON buyer.id = po.buyer_id;
 ```
 
-Kết quả công bố bốn nhãn khác nhau:
+The result publishes four distinct labels:
 
 ```text
 order_id
@@ -74,11 +74,11 @@ buyer_id
 buyer_status
 ```
 
-Ý nghĩa được thể hiện bằng tên, không phải vị trí.
+Meaning is expressed by name, not position.
 
-## 3. Những nguồn gây trùng nhãn thường gặp
+## 3. Common Sources of Duplicate Labels
 
-### 3.1. SELECT * khi join
+### 3.1. `SELECT *` in a join
 
 ```sql
 SELECT *
@@ -87,11 +87,11 @@ JOIN trading_party buyer
     ON buyer.id = po.buyer_id;
 ```
 
-Nếu cả hai bảng có `id`, `status`, tập kết quả chứa các nhãn lặp. Thêm cột mới vào một bảng còn có thể làm thay đổi tập kết quả của Mapper dù câu SQL trong mã nguồn không đổi.
+If both tables have `id` and `status`, the result set contains repeated labels. Adding a new column to one table can also alter the Mapper's result set even though the SQL in source code did not change.
 
-Viết `SELECT po.*, buyer.*` vẫn mang cùng vấn đề về nhãn. Tiền tố bảng giúp chọn nguồn, không tự thêm tiền tố vào tên kết quả.
+Writing `SELECT po.*, buyer.*` carries the exact same label issue. Table qualifiers select the source; they do not automatically prefix result labels.
 
-### 3.2. Hai biểu thức cùng được đặt một alias
+### 3.2. Two expressions given the same alias
 
 ```sql
 SELECT
@@ -99,11 +99,11 @@ SELECT
     buyer.id AS entity_id
 ```
 
-Có `AS` chưa đủ. Alias cần thể hiện các vai trò khác nhau và duy nhất trong hợp đồng kết quả đang dùng.
+Having `AS` is not enough. Aliases must reflect different roles and be unique within the active result contract.
 
-### 3.3. Cùng một bảng được join nhiều lần
+### 3.3. The same table joined multiple times
 
-Một đơn hàng có người mua và người bán, đều lưu trong `trading_party`:
+An order has a buyer and a seller, both stored in `trading_party`:
 
 ```sql
 FROM purchase_order po
@@ -113,15 +113,15 @@ LEFT JOIN trading_party seller
     ON seller.id = po.seller_id
 ```
 
-Nếu chỉ dùng `party_id` cho cả hai vai trò, kết quả vẫn nhập nhằng. Những tên như `buyer_id`, `seller_id` giữ được ý nghĩa đến tận DTO Java.
+If you use `party_id` for both roles, the result remains ambiguous. Names like `buyer_id` and `seller_id` preserve meaning all the way to the Java DTO.
 
-### 3.4. Fragment SQL được ghép mà chưa có quy ước
+### 3.4. SQL fragments composed without convention
 
-Hai fragment đều công bố `id`, `name`, `status` có thể hoạt động riêng nhưng trùng khi được include vào một truy vấn. Tái sử dụng SQL phải xem cả hợp đồng nhãn đầu ra, không chỉ xem biểu thức nguồn có đúng hay không.
+Two fragments that both expose `id`, `name`, and `status` may work individually yet collide when included into a single query. SQL reuse must consider the output label contract, not only whether source expressions are valid.
 
-## 4. Ví dụ: một đơn hàng với người mua và người bán
+## 4. Example: An Order with Buyer and Seller
 
-### 4.1. Schema minh họa
+### 4.1. Illustrative schema
 
 ```sql
 CREATE TABLE trading_party (
@@ -140,9 +140,9 @@ CREATE TABLE purchase_order (
 );
 ```
 
-Mô hình cho phép thiếu một vai trò để minh họa `LEFT JOIN`. Ràng buộc bắt buộc hay tùy chọn trong ứng dụng thật cần theo nghiệp vụ.
+The model allows a role to be absent to illustrate `LEFT JOIN`. Whether constraints are required or optional in a production application must follow business rules.
 
-Dữ liệu dùng để đối chiếu:
+Data for comparison:
 
 ```sql
 INSERT INTO trading_party (id, display_name, status)
@@ -158,9 +158,9 @@ INSERT INTO purchase_order (id, status, buyer_id, seller_id)
 VALUES (101, 'DRAFT', 20, NULL);
 ```
 
-Id và trạng thái của từng đối tượng được chọn khác nhau. Nếu tất cả cùng là `1` và `ACTIVE`, một lỗi lấy nhầm cột có thể khó lộ ra trong kiểm thử.
+IDs and statuses of each object are chosen to be distinct. If everything were `1` and `ACTIVE`, a swapped-column bug could go unnoticed in tests.
 
-### 4.2. Hình dạng đối tượng Java
+### 4.2. Java object shape
 
 ```text
 OrderView
@@ -176,7 +176,7 @@ OrderView
         status
 ```
 
-Lớp `PartyView`:
+`PartyView` class:
 
 ```java
 package com.example.order;
@@ -212,7 +212,7 @@ public class PartyView {
 }
 ```
 
-Lớp `OrderView`:
+`OrderView` class:
 
 ```java
 package com.example.order;
@@ -257,11 +257,11 @@ public class OrderView {
 }
 ```
 
-## 5. Thiết kế danh sách nhãn trước khi viết resultMap
+## 5. Design the Label List Before Writing `resultMap`
 
-Hợp đồng kết quả của ví dụ:
+Result contract for the example:
 
-| Biểu thức nguồn | Nhãn kết quả | Đích Java |
+| Source expression | Result label | Java target |
 | --- | --- | --- |
 | `po.id` | `order_id` | `orderId` |
 | `po.status` | `order_status` | `orderStatus` |
@@ -292,11 +292,11 @@ LEFT JOIN trading_party seller
 WHERE po.id = ?;
 ```
 
-Tên `buyer_id` được lấy từ `buyer.id`, tức phía bảng được nối. Khi không có dòng người mua phù hợp, giá trị này có thể `NULL` và phản ánh đúng việc đối tượng con không hiện diện trong kết quả.
+The name `buyer_id` is taken from `buyer.id`, i.e., the joined table side. When no matching buyer row exists, this value can be `NULL` and accurately reflects that the child object is absent in the result.
 
-Đừng chọn đồng thời `po.buyer_id AS buyer_id` và `buyer.id AS buyer_id`. Dù chúng thường có cùng giá trị khi join thành công, hai nhãn trùng vẫn tồn tại. Nếu thật sự cần cả khóa tham chiếu lẫn khóa của dòng được nối, hãy dùng hai nhãn có ý nghĩa khác nhau, chẳng hạn `buyer_reference_id` và `buyer_id`.
+Do not select both `po.buyer_id AS buyer_id` and `buyer.id AS buyer_id` simultaneously. Even though they normally share the same value when the join matches, two duplicate labels still exist. If you truly need both the foreign-key reference and the joined row's key, use two distinct labels such as `buyer_reference_id` and `buyer_id`.
 
-## 6. Dùng columnPrefix để tái sử dụng ánh xạ đối tượng con
+## 6. Using `columnPrefix` to Reuse Child Object Mappings
 
 Mapper interface:
 
@@ -366,9 +366,9 @@ Mapper XML:
 </mapper>
 ```
 
-### 6.1. Cách ghép prefix với tên cột
+### 6.1. How prefixes combine with column names
 
-`partyViewMap` khai báo các tên tương đối `id`, `display_name`, `status`. Khi dùng cho `buyer`:
+`partyViewMap` declares relative names `id`, `display_name`, and `status`. When used for `buyer`:
 
 ```text
 columnPrefix = buyer_
@@ -378,7 +378,7 @@ display_name → buyer_display_name
 status       → buyer_status
 ```
 
-Khi dùng cho `seller`:
+When used for `seller`:
 
 ```text
 columnPrefix = seller_
@@ -388,37 +388,37 @@ display_name → seller_display_name
 status       → seller_status
 ```
 
-Một resultMap được tái sử dụng mà mỗi vai trò vẫn có vùng nhãn riêng trong cùng ResultSet.
+One `resultMap` is reused while each role keeps its own label namespace in the same `ResultSet`.
 
-### 6.2. Prefix không tự đổi nhãn trong SQL
+### 6.2. Prefixes do not automatically rename labels in SQL
 
-`columnPrefix="buyer_"` nói cho MyBatis cách tìm các nhãn đã có. Nó không sửa câu `SELECT` để thêm alias và không biến một cột tên `id` thành `buyer_id` ở phía cơ sở dữ liệu.
+`columnPrefix="buyer_"` tells MyBatis how to look up existing labels. It does not edit the `SELECT` clause to add aliases and does not turn a column named `id` into `buyer_id` on the database side.
 
-Nếu SQL vẫn chỉ trả `buyer.id` với nhãn `id`, prefix không tự giải quyết được vấn đề. Cần khai báo cả hai phía nhất quán.
+If SQL still returns `buyer.id` labeled `id`, the prefix will not resolve the issue by itself. Both sides must be declared consistently.
 
-### 6.3. Không lặp prefix hai lần
+### 6.3. Do not apply the prefix twice
 
-Với `columnPrefix="buyer_"`, resultMap con dùng:
+With `columnPrefix="buyer_"`, the child `resultMap` uses:
 
 ```xml
 <id property="id" column="id" />
 ```
 
-Nếu đổi cột trong resultMap con thành `buyer_id` mà vẫn giữ prefix, cấu hình sẽ đi tìm tên có tiền tố được ghép thêm, không còn hợp đồng tương đối dự kiến.
+If you change the column in the child `resultMap` to `buyer_id` while keeping the prefix, the configuration looks up a doubly prefixed name, breaking the intended relative contract.
 
-Hãy chọn một cách rõ ràng: resultMap riêng chứa tên đầy đủ, hoặc resultMap tái sử dụng chứa tên tương đối và được truyền `columnPrefix`.
+Pick one clear approach: separate `resultMap`s with full names, or a reusable `resultMap` with relative names passed with `columnPrefix`.
 
-### 6.4. notNullColumn cho đối tượng tùy chọn
+### 6.4. `notNullColumn` for optional objects
 
-Trong ví dụ, `notNullColumn="id"` được dùng cùng prefix của từng association. MyBatis kiểm tra cột định danh tương ứng như `buyer_id`, `seller_id` để quyết định đối tượng con có dữ liệu hiện diện hay không.
+In the example, `notNullColumn="id"` is used alongside each association's prefix. MyBatis checks the corresponding identifier column (`buyer_id`, `seller_id`) to decide whether the child object has present data.
 
-Đơn hàng `101` không có người bán, nên kỳ vọng `seller` là `null`, không phải một `PartyView` giả có id bằng `0` hoặc các trường rỗng.
+Order `101` has no seller, so `seller` is expected to be `null`, not a fake `PartyView` with id `0` or empty fields.
 
-Không dùng `COALESCE(seller.id, 0) AS seller_id` chỉ để tránh `NULL` nếu `NULL` đang biểu diễn đúng sự vắng mặt của quan hệ. Biến nó thành `0` có thể làm mất tín hiệu dùng để nhận biết đối tượng không tồn tại.
+Do not write `COALESCE(seller.id, 0) AS seller_id` just to avoid `NULL` if `NULL` accurately represents the absence of the relationship. Turning it into `0` removes the signal used to tell that the object does not exist.
 
-## 7. Kết quả phẳng cũng cần nhãn theo vai trò
+## 7. Flat Results Also Need Role-Based Labels
 
-Không phải mọi truy vấn đều cần object lồng nhau. Một DTO phẳng có thể chứa:
+Not every query needs nested objects. A flat DTO might contain:
 
 ```text
 orderId
@@ -429,7 +429,7 @@ sellerId
 sellerDisplayName
 ```
 
-`resultMap` khi đó ánh xạ trực tiếp các nhãn đầy đủ:
+The `resultMap` then maps the full labels directly:
 
 ```xml
 <resultMap id="orderSummaryMap"
@@ -444,59 +444,59 @@ sellerDisplayName
 </resultMap>
 ```
 
-Ví dụ giả định có lớp `OrderSummary` với các thuộc tính ghi được tương ứng. `columnPrefix` không cần thiết cho từng `<result>` phẳng như trên; nó đặc biệt hữu ích khi tái sử dụng ánh xạ lồng nhau theo vai trò.
+The example assumes an `OrderSummary` class with matching writable properties. `columnPrefix` is unnecessary for individual flat `<result>` elements like above; it is especially useful when reusing nested mappings across roles.
 
-Việc chọn DTO phẳng hay đối tượng lồng nhau thuộc nhu cầu dữ liệu của use case. Cả hai đều cần cùng một nguyên tắc: mỗi nhãn trả về phải được hiểu rõ và không tranh chấp với nhãn khác.
+Choosing a flat DTO or nested objects depends on the use case's data needs. Both require the same principle: every returned label must be clearly understood and free of contention with other labels.
 
-## 8. Những cấu hình không tự sửa được nhãn trùng
+## 8. Configurations That Do Not Automatically Fix Duplicate Labels
 
-### 8.1. Viết tên bảng vào resultMap.column
+### 8.1. Putting table names in `resultMap.column`
 
 ```xml
 <result property="orderId" column="po.id" />
 ```
 
-không phải cách tổng quát để lấy cột từ alias bảng `po`. `column` tham chiếu tên/nhãn trong kết quả, không thực thi một biểu thức SQL mới.
+is not a general way to pick a column from table alias `po`. `column` references a name/label in the result, not a new SQL expression evaluation.
 
-Hãy đặt `po.id AS order_id` rồi ánh xạ `column="order_id"`.
+Write `po.id AS order_id` and map `column="order_id"`.
 
-### 8.2. Khai báo nhiều thẻ id cùng đọc id
+### 8.2. Declaring multiple `id` tags both reading `id`
 
 ```xml
 <id property="orderId" column="id" />
 ```
 
-và trong đối tượng con:
+and inside the child object:
 
 ```xml
 <id property="id" column="id" />
 ```
 
-không công bố được hai nguồn khác nhau nếu tập kết quả có hai nhãn `id` trùng. Thẻ `<id>` có vai trò định danh đối tượng trong ánh xạ; nó không phân giải hộ một nhãn cột nhập nhằng.
+cannot specify two different sources if the result set has two duplicate `id` labels. The `<id>` tag identifies objects in the mapping; it does not disambiguate an ambiguous column label.
 
-### 8.3. Bật mapUnderscoreToCamelCase
+### 8.3. Enabling `mapUnderscoreToCamelCase`
 
-Quy tắc đổi `buyer_id` thành `buyerId` hữu ích khi nhãn đã được thiết kế đúng. Nó không biến hai cột cùng tên `id` thành `buyerId` và `sellerId`.
+The rule turning `buyer_id` into `buyerId` helps when labels are already properly designed. It does not turn two columns both named `id` into `buyerId` and `sellerId`.
 
-### 8.4. Bật auto-mapping rộng hơn
+### 8.4. Enabling broader auto-mapping
 
-Tự động ánh xạ nhiều hơn không giúp biết hai nhãn giống nhau thuộc hai đối tượng nào. Với kết quả join phức tạp, cấu hình quá rộng còn có thể làm dữ liệu được ghép vào thuộc tính ngoài ý muốn.
+More auto-mapping does not tell MyBatis which of two identical labels belongs to which object. With complex join results, an overly broad configuration can even match data into unintended properties.
 
-Hãy làm rõ nhãn và phạm vi resultMap trước khi điều chỉnh chính sách tự động.
+Clarify labels and `resultMap` scope before adjusting auto-mapping policies.
 
-### 8.5. Thêm DISTINCT
+### 8.5. Adding `DISTINCT`
 
-`DISTINCT` xử lý sự trùng nhau của các dòng theo các biểu thức được chọn. Nó không đổi tên các cột và không làm `id`, `id` trở thành hai nhãn duy nhất.
+`DISTINCT` deduplicates rows across the selected expressions. It does not rename columns and does not turn `id`, `id` into two unique labels.
 
-### 8.6. Đổi thứ tự SELECT
+### 8.6. Reordering `SELECT`
 
-Không giải quyết ánh xạ bằng cách đưa cột “muốn lấy” lên trước. Cách này tạo phụ thuộc vào xử lý nhãn trùng của driver và có thể làm một đối tượng khác nhận sai dữ liệu.
+Do not solve mapping by placing the column you "want to read" first. This creates reliance on how the driver handles duplicate labels and can cause another object to receive the wrong data.
 
-## 9. Tương tác với JDBC và useColumnLabel
+## 9. Interaction with JDBC and `useColumnLabel`
 
-Bí danh cột được công bố dưới dạng column label trong metadata JDBC. Khi hợp đồng Mapper dựa vào alias, cần bảo đảm cấu hình và driver dùng nhãn như dự kiến.
+Column aliases are published as column labels in JDBC metadata. When a Mapper contract relies on aliases, ensure configuration and the driver use labels as expected.
 
-Một fragment cấu hình có thể thể hiện ý định đó:
+A configuration fragment can express that intent:
 
 ```xml
 <settings>
@@ -504,9 +504,9 @@ Một fragment cấu hình có thể thể hiện ý định đó:
 </settings>
 ```
 
-Không đổi thuộc tính này trên toàn dự án như một cách sửa tạm một câu join. Cần xác nhận những Mapper khác cũng phù hợp với hợp đồng nhãn đang chọn.
+Do not toggle this setting project-wide as a quick workaround for a single join query. Confirm other Mappers also match the chosen label contract.
 
-Khi gặp vấn đề khó hiểu, có thể quan sát metadata trong một kiểm thử JDBC chẩn đoán:
+When encountering puzzling behavior, inspect metadata in a diagnostic JDBC test:
 
 ```java
 java.sql.ResultSetMetaData metadata = resultSet.getMetaData();
@@ -521,15 +521,15 @@ for (int index = 1; index <= metadata.getColumnCount(); index++) {
 }
 ```
 
-Đoạn mã giả định `resultSet` được mở từ đúng truy vấn đang kiểm tra. Nó giúp xác định driver đang cung cấp nhãn nào; không thay thế kiểm tra dữ liệu trong đối tượng Java.
+This snippet assumes `resultSet` is opened from the exact query under inspection. It identifies which labels the driver provides; it does not replace checking data inside Java objects.
 
-Ưu tiên các alias rõ ràng, nhất quán như chữ thường và dấu gạch dưới nếu phù hợp với dự án. Nếu dùng identifier có quote hoặc yêu cầu giữ nguyên chữ hoa/thường, cần theo quy tắc của cơ sở dữ liệu và cách phía nhận sử dụng nhãn.
+Prefer clear, consistent aliases such as lowercase and underscores when suitable for the project. If using quoted identifiers or requiring case preservation, follow the database's rules and how consumers read the labels.
 
-## 10. Kiểm chứng rằng từng đối tượng nhận đúng cột
+## 10. Verifying Each Object Receives the Right Columns
 
-### 10.1. Ca có đủ hai vai trò
+### 10.1. Case with both roles present
 
-Với dữ liệu đã chuẩn bị cho đơn hàng `100`, kiểm tra qua Mapper thật:
+With prepared data for order `100`, verify through the real Mapper:
 
 ```java
 OrderView order = mapper.findById(100L);
@@ -549,9 +549,9 @@ assertEquals("Người bán Bình", order.getSeller().getDisplayName());
 assertEquals("SUSPENDED", order.getSeller().getStatus());
 ```
 
-Các hàm assert thuộc framework kiểm thử của ứng dụng. Kiểm tra chỉ `order != null` không phát hiện được người mua nhận nhầm id đơn hàng hoặc người bán nhận nhầm trạng thái người mua.
+Assertions belong to the application's test framework. Checking only `order != null` will not detect the buyer receiving the order ID or the seller receiving the buyer's status.
 
-### 10.2. Ca thiếu quan hệ tùy chọn
+### 10.2. Case with an optional relationship missing
 
 ```java
 OrderView order = mapper.findById(101L);
@@ -564,11 +564,11 @@ assertEquals(Long.valueOf(20L), order.getBuyer().getId());
 assertNull(order.getSeller());
 ```
 
-Ca này xác nhận nhãn/prefix không chỉ ánh xạ đúng khi có đủ dữ liệu mà còn giữ được ý nghĩa của phép nối ngoài.
+This case confirms labels/prefixes not only map properly when all data is present, but also preserve outer-join semantics.
 
-### 10.3. Kiểm tra tập nhãn nếu hợp đồng yêu cầu
+### 10.3. Verifying the label set if required by the contract
 
-Trong một phép kiểm thử metadata phù hợp, có thể phát hiện nhãn trùng bằng một tập hợp:
+In an appropriate metadata test, duplicate labels can be detected using a set:
 
 ```java
 java.util.Set<String> labels = new java.util.HashSet<>();
@@ -578,48 +578,48 @@ for (int index = 1; index <= metadata.getColumnCount(); index++) {
     String label = metadata.getColumnLabel(index)
         .toLowerCase(java.util.Locale.ROOT);
 
-    assertTrue(labels.add(label), "Nhãn cột bị trùng: " + label);
+    assertTrue(labels.add(label), "Duplicate column label: " + label);
 }
 ```
 
-Chuẩn hóa chữ thường là một chính sách kiểm tra theo quy ước của ví dụ. Nếu hợp đồng phụ thuộc cách viết chính xác của nhãn, điều chỉnh phép so sánh tương ứng.
+Lowercase normalization is a test policy following the example's convention. If the contract depends on exact label casing, adjust the comparison accordingly.
 
-Phép kiểm tra nhãn phát hiện trùng tên. Phép kiểm tra DTO phát hiện lấy nhầm biểu thức nguồn dưới một alias hợp lệ. Cả hai kiểm tra những khía cạnh khác nhau.
+Label checking detects duplicate names. DTO checking detects fetching the wrong source expression under a valid alias. Both test different aspects.
 
-## 11. Duy trì quy ước khi truy vấn mở rộng
+## 11. Maintaining Conventions as Queries Grow
 
-Khi thêm một bảng hoặc một vai trò vào truy vấn, hãy làm rõ:
+When adding a table or role to a query, clarify:
 
-1. Vai trò của nguồn dữ liệu mới là gì?
-2. Những cột nào thực sự cần trả về?
-3. Prefix nào thể hiện vai trò và không trùng với nhãn hiện có?
-4. DTO hoặc association nào nhận dữ liệu?
-5. Quan hệ có thể vắng mặt không và được biểu diễn thế nào?
+1. What is the role of the new data source?
+2. Which columns actually need to be returned?
+3. What prefix expresses the role without colliding with existing labels?
+4. Which DTO or association receives the data?
+5. Can the relationship be absent and how is it represented?
 
-Ví dụ thêm người duyệt, dùng `reviewer_id`, `reviewer_display_name`, `reviewer_status` nếu đó là vai trò đúng. Không dùng những tên như `id3`, `name2` chỉ vì dễ thêm nhanh.
+For example, when adding a reviewer, use `reviewer_id`, `reviewer_display_name`, and `reviewer_status` if that is the real role. Avoid names like `id3` or `name2` just because they are quick to add.
 
-Với nhiều tầng association, prefix có thể được ghép qua các tầng. Hãy thiết kế bảng nhãn và đối chiếu tên đầy đủ thay vì chỉ nhìn từng resultMap riêng lẻ. Một cấu hình con đúng khi đứng độc lập vẫn có thể sai khi được sử dụng dưới một prefix khác.
+With multi-level associations, prefixes can compose across levels. Design a label table and verify full composed names rather than viewing each `resultMap` in isolation. A child configuration that works standalone can still fail when used under another prefix.
 
-Nếu tái sử dụng fragment SQL, giữ rõ cả alias bảng mà fragment tham chiếu và các nhãn nó công bố. Không nhận prefix hoặc tên cột trực tiếp từ dữ liệu người dùng để chèn vào SQL. Tái sử dụng cấu trúc nên dựa vào các lựa chọn đã kiểm soát trong mã nguồn.
+If reusing SQL fragments, keep both the table aliases the fragment references and the labels it publishes clear. Do not take prefixes or column names directly from user input to interpolate into SQL. Structural reuse should rely on controlled choices in source code.
 
-## 12. Trùng nhãn khác với trùng dòng
+## 12. Duplicate Labels Differ from Duplicate Rows
 
-Một đơn hàng join với nhiều dòng chi tiết có thể xuất hiện nhiều lần trong ResultSet. Đây là vấn đề số lượng dòng và cách biểu diễn quan hệ, khác với nhãn cột trùng.
+An order joined with multiple line items can appear multiple times in a `ResultSet`. That is a row-count and relationship-representation problem, distinct from duplicate column labels.
 
-| Vấn đề | Cách xử lý thuộc phạm vi nào? |
+| Issue | Which scope handles it? |
 | --- | --- |
-| `order_id` và `buyer_id` đều bị đặt là `id` | Thiết kế alias và ánh xạ |
-| Một đơn hàng xuất hiện một dòng cho mỗi chi tiết | Thiết kế truy vấn và ánh xạ quan hệ một–nhiều |
-| Nhiều dòng chi tiết cần gom vào một collection | `collection`, khóa định danh đối tượng và hợp đồng truy vấn |
-| Chỉ cần một dòng thống kê cho mỗi đơn hàng | Tổng hợp dữ liệu hoặc truy vấn phù hợp |
+| `order_id` and `buyer_id` both named `id` | Alias and mapping design |
+| An order appears once per line item | Query design and one-to-many relationship mapping |
+| Multiple line items need merging into a collection | `collection`, object identity keys, and query contract |
+| Only one summary row per order is needed | Data aggregation or appropriate query |
 
-Đặt nhãn duy nhất là điều kiện để ánh xạ rõ ràng, nhưng không tự quyết định cách gộp dòng. Ngược lại, một resultMap quan hệ đúng cũng không nên phải dựa vào những nhãn nhập nhằng.
+Assigning unique labels is a prerequisite for clear mapping, yet it does not determine how rows merge. Conversely, a proper relationship `resultMap` should not have to rely on ambiguous labels.
 
-## 13. Bài tập thực hành
+## 13. Practice Exercises
 
-### Bài tập 1: sửa SELECT *
+### Exercise 1: Fix `SELECT *`
 
-Cho truy vấn:
+Given the query:
 
 ```sql
 SELECT po.*, buyer.*, seller.*
@@ -628,15 +628,15 @@ LEFT JOIN trading_party buyer ON buyer.id = po.buyer_id
 LEFT JOIN trading_party seller ON seller.id = po.seller_id;
 ```
 
-Hãy chỉ lấy id, trạng thái đơn hàng, tên và id của hai vai trò. Viết lại danh sách cột với nhãn duy nhất rồi chọn DTO phẳng hoặc đối tượng lồng nhau phù hợp.
+Select only the order ID, order status, and the name and ID of both roles. Rewrite the column list with unique labels, then choose an appropriate flat DTO or nested objects.
 
-### Bài tập 2: tái sử dụng resultMap
+### Exercise 2: Reuse a `resultMap`
 
-Một resultMap `partyViewMap` dùng các cột `id`, `display_name`, `status`. Hãy khai báo hai association `buyer`, `seller` và xác định đầy đủ những nhãn SQL phải trả để dùng cùng resultMap đó.
+A `partyViewMap` uses columns `id`, `display_name`, and `status`. Declare two associations `buyer` and `seller`, and list all SQL labels the query must return to reuse that `resultMap`.
 
-### Bài tập 3: tìm lỗi prefix
+### Exercise 3: Find the prefix bug
 
-Cấu hình:
+Configuration:
 
 ```xml
 <association property="buyer"
@@ -644,25 +644,25 @@ Cấu hình:
              columnPrefix="buyer_" />
 ```
 
-Trong `partyViewMap` lại có:
+Meanwhile `partyViewMap` contains:
 
 ```xml
 <id property="id" column="buyer_id" />
 ```
 
-Hãy giải thích điểm không nhất quán và sửa theo cách dùng tên tương đối trong resultMap con.
+Explain the inconsistency and fix it using relative names inside the child `resultMap`.
 
-### Bài tập 4: thiết kế dữ liệu kiểm thử
+### Exercise 4: Design test data
 
-Hãy tạo một bộ dữ liệu có id và trạng thái khác nhau cho đơn hàng, người mua, người bán. Viết các kỳ vọng giúp phát hiện:
+Create a dataset with distinct IDs and statuses for the order, buyer, and seller. Write assertions that detect:
 
-1. Người mua nhận id đơn hàng.
-2. Người bán nhận trạng thái người mua.
-3. Đơn hàng không có người bán nhưng lại nhận một đối tượng người bán giả.
-4. Hai nhãn bị trùng dù truy vấn vẫn chạy thành công.
+1. Buyer receiving the order ID.
+2. Seller receiving the buyer's status.
+3. An order without a seller receiving a fake seller object instead.
+4. Two duplicate labels even though the query still runs without error.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-Tiền tố bảng làm rõ nguồn trong SQL; alias cột làm rõ tên dữ liệu trong kết quả. Khi truy vấn nhiều bảng, hãy thiết kế nhãn theo vai trò và giữ chúng duy nhất trong hợp đồng ánh xạ.
+Table prefixes clarify the source in SQL; column aliases clarify data names in the result. When querying multiple tables, design labels by role and keep them unique within the mapping contract.
 
-Với đối tượng lồng nhau, `columnPrefix` giúp dùng lại resultMap mà vẫn tách dữ liệu từng vai trò. Đối chiếu giá trị cụ thể và quan hệ tùy chọn trong kiểm thử để xác nhận mỗi đối tượng nhận đúng phần dữ liệu của mình.
+With nested objects, `columnPrefix` allows reusing a `resultMap` while separating each role's data. Verify concrete values and optional relationships in tests to confirm every object receives its exact share of the data.

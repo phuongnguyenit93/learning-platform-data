@@ -1,58 +1,58 @@
-# Mức READ COMMITTED và thay đổi giữa các lần đọc
+# READ COMMITTED Level and Changes Between Reads
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, người học có thể:
+After this lesson, learners can:
 
-- Diễn giải ý nghĩa của mức cô lập **READ COMMITTED** trong giao dịch cơ sở dữ liệu.
-- Giải thích vì sao hai lần `SELECT` trong **cùng một giao dịch** có thể trả kết quả khác nhau khi một giao dịch khác đã `COMMIT`.
-- Phân biệt **dirty read**, **non-repeatable read**, **phantom read** và sai lệch khi ghép kết quả của nhiều lần đọc.
-- Tái hiện hiện tượng bằng hai phiên PostgreSQL, phân tích thứ tự thao tác và xác định phần nào là cam kết chung, phần nào phụ thuộc hệ quản trị.
-- Lựa chọn cách xử lý trong Java/JDBC: đọc trong một câu SQL, nâng mức cô lập khi cần, khóa hàng, cập nhật nguyên tử hoặc kiểm soát phiên bản.
+- Explain the meaning of the **READ COMMITTED** isolation level in database transactions.
+- Explain why two `SELECT` calls within **the same transaction** can return different results when another transaction executes `COMMIT`.
+- Distinguish **dirty read**, **non-repeatable read**, **phantom read**, and skew when combining results across multiple reads.
+- Reproduce the phenomenon using two PostgreSQL sessions, analyze operation ordering, and identify which guarantees are general versus DBMS-specific.
+- Choose how to handle this in Java/JDBC: reading in one SQL statement, raising the isolation level when needed, row locking, atomic updates, or version checking.
 
-Bài thuộc chương **Tính cô lập** của module **DATA_PERSISTENCE_FUNDAMENTALS**. Khi thiết kế ranh giới persistence cho Java, cần hiểu không chỉ lúc ghi dữ liệu mà cả **những phiên bản dữ liệu** mà một giao dịch được phép nhìn thấy. Quyết định này ảnh hưởng trực tiếp đến tính đúng đắn của nghiệp vụ, kiểm soát đồng thời, độ trễ, khả năng retry và vận hành hệ thống.
+This lesson belongs to the **Isolation** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module. When designing persistence boundaries for Java, you must understand not only data writes, but also **which data versions** a transaction is permitted to see. This decision directly affects business correctness, concurrency control, latency, retryability, and system operations.
 
-## 1. READ COMMITTED là gì?
+## 1. What Is READ COMMITTED?
 
-**READ COMMITTED** là một mức cô lập giao dịch trong đó một thao tác đọc không được quan sát những thay đổi **chưa được commit** từ giao dịch khác. Nói cách khác, nó ngăn **dirty read**: một giao dịch không thấy dữ liệu tạm của giao dịch khác nếu giao dịch kia cuối cùng `ROLLBACK`.
+**READ COMMITTED** is a transaction isolation level in which a read operation cannot observe **uncommitted** changes from other transactions. In other words, it prevents **dirty reads**: a transaction will not see temporary data from another transaction if that other transaction ends up executing `ROLLBACK`.
 
-Tuy nhiên, READ COMMITTED **không cam kết rằng dữ liệu đã đọc lần thứ nhất sẽ giữ nguyên ở lần đọc thứ hai**, dù hai lần đọc nằm trong cùng giao dịch. Nếu giao dịch khác commit một thay đổi ở giữa, lần đọc sau có thể thấy giá trị mới.
+However, READ COMMITTED **does not guarantee that data read the first time will stay the same on a second read**, even when both reads are inside the same transaction. If another transaction commits a change in between, the later read can see the new value.
 
-Trong **PostgreSQL**, với những câu `SELECT` thông thường, READ COMMITTED dùng một ảnh chụp dữ liệu (*snapshot*) mới ở đầu **mỗi câu lệnh**. Ảnh chụp đó xác định những phiên bản hàng được nhìn thấy bởi câu lệnh; một `SELECT` bắt đầu sau `COMMIT` của giao dịch khác có thể thấy thay đổi mới.
+In **PostgreSQL**, for regular `SELECT` statements, READ COMMITTED uses a fresh data *snapshot* at the start of **each statement**. That snapshot determines which row versions are visible to the statement; a `SELECT` that starts after another transaction's `COMMIT` can see the new change.
 
-Ba ý cần ghi nhớ:
+Three points to remember:
 
-1. **Chưa commit** ở giao dịch khác: `SELECT` thông thường không thấy thay đổi đó.
-2. **Đã commit trước khi `SELECT` kế tiếp bắt đầu**: lần `SELECT` mới trong PostgreSQL READ COMMITTED có thể thấy thay đổi.
-3. **Chính giao dịch đang đọc tự sửa dữ liệu**: các lệnh tiếp theo của giao dịch thấy thay đổi do chính nó thực hiện, dù chưa commit cho các giao dịch khác.
+1. **Uncommitted** in another transaction: a regular `SELECT` does not see that change.
+2. **Committed before the next `SELECT` begins**: the new `SELECT` in PostgreSQL READ COMMITTED can see the change.
+3. **The reading transaction itself modifies data**: subsequent statements in that transaction see the changes it made itself, even though not yet committed to other transactions.
 
-Đừng hiểu “committed” là “chốt trạng thái cho cả giao dịch”. Ở mức READ COMMITTED, tính nhìn thấy của các phiên bản dữ liệu có thể được đánh giá lại theo từng câu lệnh.
+Do not interpret "committed" as "locking state for the entire transaction." At READ COMMITTED, visibility of data versions can be re-evaluated statement by statement.
 
-### 1.1. Phân biệt ba thời điểm
+### 1.1. Distinguishing Three Points in Time
 
 ~~~text
-Thời gian  ----->
+Time  ----->
 
-Giao dịch A: BEGIN ---- SELECT #1 ---------------- SELECT #2 ---- COMMIT
-                            |                          |
-                         thấy 1000                  thấy 1200
-                            |                          |
-Giao dịch B:         BEGIN ---- UPDATE 1200 ---- COMMIT
-                                          |
-                               thay đổi mới được công bố
+Transaction A: BEGIN ---- SELECT #1 ---------------- SELECT #2 ---- COMMIT
+                              |                          |
+                          sees 1000                  sees 1200
+                              |                          |
+Transaction B:         BEGIN ---- UPDATE 1200 ---- COMMIT
+                                            |
+                                 new change published
 ~~~
 
-Sơ đồ minh họa tình huống PostgreSQL: `SELECT #1` bắt đầu trước khi B commit; `SELECT #2` bắt đầu sau khi B commit. Chính việc mở ảnh chụp mới ở câu lệnh thứ hai giải thích sự khác biệt.
+The diagram illustrates the PostgreSQL scenario: `SELECT #1` starts before B commits; `SELECT #2` starts after B commits. Opening a fresh snapshot for the second statement explains the difference.
 
-**Lưu ý về phạm vi:** SQL chuẩn mô tả mức READ COMMITTED qua những hiện tượng cô lập được phép hoặc ngăn chặn; chi tiết snapshot và locking khác nhau giữa DBMS. Bài sử dụng PostgreSQL làm môi trường thực hành chính, sau đó nêu những khác biệt cần kiểm chứng ở engine khác.
+**Scope note:** the SQL standard describes READ COMMITTED via the isolation phenomena allowed or prevented; snapshot and locking details differ across DBMSs. This lesson uses PostgreSQL as the primary hands-on environment, then notes differences that must be verified on other engines.
 
-## 2. Thực hành: cùng một hàng nhưng hai lần đọc khác nhau
+## 2. Hands-On: Same Row, Two Different Reads
 
-Thực hiện thí nghiệm trong **cơ sở dữ liệu thử nghiệm** với hai kết nối độc lập, gọi là **Phiên A** và **Phiên B**. Các câu lệnh dưới đây viết cho PostgreSQL.
+Run this experiment in a **test database** with two independent connections, called **Session A** and **Session B**. The statements below are written for PostgreSQL.
 
-### 2.1. Chuẩn bị dữ liệu
+### 2.1. Preparing the Data
 
-Chạy một lần, trước khi mở hai giao dịch:
+Run once, before opening the two transactions:
 
 ~~~sql
 CREATE TABLE rc_demo_accounts (
@@ -65,9 +65,9 @@ INSERT INTO rc_demo_accounts (id, balance)
 VALUES (101, 1000.00);
 ~~~
 
-Khởi đầu, tài khoản `id = 101` có `balance = 1000.00`. Cột `version` dành cho ví dụ kiểm soát đồng thời ở phần sau.
+Initially, account `id = 101` has `balance = 1000.00`. The `version` column is for the concurrency control example later.
 
-### 2.2. Phiên A bắt đầu và đọc lần thứ nhất
+### 2.2. Session A Begins and Reads the First Time
 
 ~~~sql
 BEGIN TRANSACTION ISOLATION LEVEL READ COMMITTED;
@@ -75,14 +75,14 @@ BEGIN TRANSACTION ISOLATION LEVEL READ COMMITTED;
 SELECT balance
 FROM rc_demo_accounts
 WHERE id = 101;
--- Kết quả mong đợi: 1000.00
+-- Expected result: 1000.00
 ~~~
 
-**Chưa commit hoặc rollback Phiên A.** Phiên A đang ở trong một transaction mở.
+**Do not commit or roll back Session A yet.** Session A is inside an open transaction.
 
-### 2.3. Phiên B cập nhật nhưng chưa commit
+### 2.3. Session B Updates Without Committing
 
-Ở kết nối thứ hai:
+In the second connection:
 
 ~~~sql
 BEGIN TRANSACTION ISOLATION LEVEL READ COMMITTED;
@@ -92,51 +92,51 @@ SET balance = 1200.00,
     version = version + 1
 WHERE id = 101;
 
--- Tạm dừng tại đây: chưa COMMIT.
+-- Pause here: do not COMMIT yet.
 ~~~
 
-Phiên B đã thực hiện cập nhật trong giao dịch của nó. Với một câu `SELECT` thông thường ở Phiên A, dữ liệu mới của B vẫn **chưa được nhìn thấy**.
+Session B has executed an update inside its transaction. For a regular `SELECT` in Session A, B's new data is still **not visible**.
 
-Quay về Phiên A, có thể đọc thêm một lần trước lúc B commit:
+Back in Session A, you can read once more before B commits:
 
 ~~~sql
 SELECT balance
 FROM rc_demo_accounts
 WHERE id = 101;
--- Vẫn là 1000.00
+-- Still 1000.00
 ~~~
 
-Đây là biểu hiện của việc **không đọc dữ liệu chưa commit** từ phiên khác.
+This demonstrates **not reading uncommitted data** from another session.
 
-### 2.4. Phiên B commit; Phiên A đọc lại
+### 2.4. Session B Commits; Session A Re-reads
 
-Ở Phiên B:
+In Session B:
 
 ~~~sql
 COMMIT;
 ~~~
 
-Quay về Phiên A, **vẫn trong cùng giao dịch ban đầu**:
+Back in Session A, **still within the original transaction**:
 
 ~~~sql
 SELECT balance
 FROM rc_demo_accounts
 WHERE id = 101;
--- Bây giờ là 1200.00
+-- Now 1200.00
 
 COMMIT;
 ~~~
 
-Phiên A đã đọc `1000.00`, sau đó đọc `1200.00` từ **cùng một hàng** mà không tự sửa nó. Đây là **non-repeatable read** (*đọc không lặp lại*).
+Session A read `1000.00`, then read `1200.00` from **the same row** without modifying it itself. This is a **non-repeatable read**.
 
-| Thời điểm | Phiên A | Phiên B | Giá trị A đọc |
+| Time | Session A | Session B | Value A reads |
 | --- | --- | --- | --- |
-| T1 | BEGIN READ COMMITTED; SELECT | Chưa làm gì | 1000.00 |
-| T2 | SELECT lần nữa | UPDATE chưa COMMIT | 1000.00 |
-| T3 | Chờ | COMMIT bản cập nhật 1200.00 | — |
-| T4 | SELECT lần tiếp theo | Đã kết thúc | 1200.00 |
+| T1 | BEGIN READ COMMITTED; SELECT | Has done nothing | 1000.00 |
+| T2 | SELECT again | UPDATE not yet COMMITted | 1000.00 |
+| T3 | Waits | COMMIT update 1200.00 | — |
+| T4 | Next SELECT | Finished | 1200.00 |
 
-Nếu Phiên B `ROLLBACK` thay vì `COMMIT`, các lần `SELECT` ở A sẽ không thấy `1200.00` từ thay đổi đó. Muốn chạy lại thí nghiệm từ đầu, khôi phục dữ liệu mẫu trong một giao dịch riêng sau khi cả hai phiên đã kết thúc:
+If Session B `ROLLBACK`s instead of `COMMIT`ting, A's `SELECT` statements will not see `1200.00` from that change. To re-run the experiment from the beginning, reset the sample data in a separate transaction after both sessions have ended:
 
 ~~~sql
 UPDATE rc_demo_accounts
@@ -145,31 +145,31 @@ SET balance = 1000.00,
 WHERE id = 101;
 ~~~
 
-Không chạy bước reset khi giao dịch đang thử nghiệm còn mở.
+Do not run the reset step while a test transaction is still open.
 
-## 3. Một câu SELECT có khác hai câu SELECT không?
+## 3. Is One SELECT Different from Two SELECTs?
 
-Trong PostgreSQL READ COMMITTED, **mỗi `SELECT` thông thường** thấy một snapshot tính ở đầu câu lệnh. Vì vậy:
+In PostgreSQL READ COMMITTED, **each regular `SELECT`** sees a snapshot computed at the start of the statement. Therefore:
 
-- Câu `SELECT` đầu tiên bắt đầu trước khi Phiên B commit sẽ không đột ngột thấy phiên bản mới chỉ vì B commit khi câu lệnh đó đang chạy.
-- Câu `SELECT` tiếp theo, bắt đầu sau khi B commit, có thể thấy phiên bản mới.
-- `BEGIN` không tự cố định snapshot cho toàn bộ transaction ở mức READ COMMITTED.
+- The first `SELECT`, which began before Session B committed, will not suddenly see the new version merely because B committed while that statement was running.
+- The next `SELECT`, starting after B committed, can see the new version.
+- `BEGIN` does not by itself freeze a snapshot for the entire transaction at READ COMMITTED.
 
-Ví dụ, thay vì hai truy vấn tách rời:
+For example, instead of two separate queries:
 
 ~~~sql
 SELECT balance
 FROM rc_demo_accounts
 WHERE id = 101;
 
--- Một giao dịch khác có thể COMMIT ở đây.
+-- Another transaction can COMMIT right here.
 
 SELECT version
 FROM rc_demo_accounts
 WHERE id = 101;
 ~~~
 
-có thể đọc hai thuộc tính cần sử dụng cùng nhau trong **một** câu truy vấn:
+you can read both attributes that need to be used together in **one** query:
 
 ~~~sql
 SELECT balance, version
@@ -177,25 +177,25 @@ FROM rc_demo_accounts
 WHERE id = 101;
 ~~~
 
-Trong PostgreSQL, hai giá trị ở truy vấn thứ hai được lấy theo cùng ảnh chụp của câu `SELECT` đó. Cách này loại bỏ khoảng xen giữa **hai statement** ở ví dụ nhưng chưa đủ cho những nghiệp vụ phải thực hiện **nhiều câu lệnh ghi và đọc** trong một giao dịch.
+In PostgreSQL, both values in the second query are retrieved under the same snapshot of that `SELECT`. This removes the interleaving gap between **the two statements** in the example, though it is not enough for business flows that must execute **multiple writes and reads** within a transaction.
 
-Một snapshot nhất quán cho một `SELECT` không có nghĩa nó sẽ thấy mọi giao dịch commit trong lúc câu SQL đang thực thi. Đặc biệt, câu lệnh thay đổi dữ liệu và các truy vấn khóa như `SELECT FOR UPDATE` có thể gặp quy tắc chờ/đánh giá lại hàng khác với `SELECT` thông thường. Không suy rộng diễn giải snapshot của SELECT sang mọi loại lệnh SQL.
+A consistent snapshot for a single `SELECT` does not mean it sees every transaction that commits while the SQL statement is executing. In particular, data-modifying statements and locking queries such as `SELECT FOR UPDATE` can have different waiting/row re-evaluation rules than a regular `SELECT`. Do not generalize SELECT's snapshot interpretation to every kind of SQL command.
 
-## 4. READ COMMITTED cho phép những hiện tượng gì?
+## 4. Which Phenomena Does READ COMMITTED Allow?
 
-### 4.1. Dirty read: bị ngăn
+### 4.1. Dirty Read: Prevented
 
-**Dirty read** là đọc dữ liệu mà giao dịch khác đã thay đổi nhưng chưa commit. READ COMMITTED ngăn hiện tượng này. Ví dụ, nếu B sửa số dư thành 1200 rồi rollback, A không nên dựa vào 1200 trong một `SELECT` thông thường.
+A **dirty read** is reading data that another transaction changed but has not committed. READ COMMITTED prevents this phenomenon. For instance, if B updates the balance to 1200 and then rolls back, A should not rely on 1200 in a regular `SELECT`.
 
-### 4.2. Non-repeatable read: có thể xảy ra
+### 4.2. Non-Repeatable Read: Can Occur
 
-**Non-repeatable read** là hai lần đọc cùng một hàng theo cùng tiêu chí nhưng thấy giá trị khác vì một giao dịch khác commit cập nhật hoặc xóa ở giữa. Thí nghiệm mục 2 là ví dụ trực tiếp.
+A **non-repeatable read** is two reads of the same row under the same criteria seeing different values because another transaction committed an update or delete in between. The experiment in section 2 is a direct example.
 
-Một lần đọc trước thấy hàng tồn tại; lần đọc sau có thể không còn thấy hàng nếu phiên khác xóa và commit. Điều quan trọng là **giá trị/kết quả của cùng đối tượng đọc có thể thay đổi giữa các câu lệnh**.
+An earlier read sees the row exist; a later read may no longer see the row if another session deleted and committed. The key point is that **the value/result for the same read target can change between statements**.
 
-### 4.3. Phantom read: có thể xảy ra
+### 4.3. Phantom Read: Can Occur
 
-**Phantom read** là chạy lại cùng một truy vấn theo **điều kiện lọc** nhưng có thêm hoặc mất hàng phù hợp do giao dịch khác commit thao tác thêm/xóa/sửa. Ví dụ, với bảng:
+A **phantom read** is re-running the same query with a **filter condition** and seeing matching rows added or lost because another transaction committed inserts, deletes, or updates. For example, with the table:
 
 ~~~sql
 CREATE TABLE rc_demo_orders (
@@ -210,7 +210,7 @@ VALUES
     (2, 42, 'PENDING');
 ~~~
 
-Phiên A:
+Session A:
 
 ~~~sql
 BEGIN ISOLATION LEVEL READ COMMITTED;
@@ -221,7 +221,7 @@ WHERE tenant_id = 42 AND status = 'PENDING';
 -- 2
 ~~~
 
-Phiên B, trên kết nối khác:
+Session B, on another connection:
 
 ~~~sql
 BEGIN;
@@ -232,7 +232,7 @@ VALUES (3, 42, 'PENDING');
 COMMIT;
 ~~~
 
-Phiên A đọc lại:
+Session A reads again:
 
 ~~~sql
 SELECT COUNT(*)
@@ -243,36 +243,36 @@ WHERE tenant_id = 42 AND status = 'PENDING';
 COMMIT;
 ~~~
 
-Lần đọc sau chứa hàng `id = 3` chưa xuất hiện trong kết quả trước. Đây là phantom. Trường hợp một hàng chuyển vào/ra tập điều kiện `WHERE` do UPDATE cũng làm tập kết quả thay đổi.
+The later read includes row `id = 3`, which did not appear in the previous result. That is a phantom. A row moving into or out of the `WHERE` condition due to an UPDATE also changes the result set.
 
-### 4.4. Read skew: kết quả ghép từ nhiều thời điểm
+### 4.4. Read Skew: Result Combined from Multiple Points in Time
 
-Tưởng tượng hai tài khoản A và B có tổng tiền ban đầu 2.000:
+Imagine two accounts A and B with an initial total of 2,000:
 
-- Giao dịch T1 đọc số dư A = 1.000.
-- Giao dịch T2 chuyển 200 từ A sang B trong **một giao dịch**, sau đó commit: A = 800, B = 1.200.
-- T1 đọc số dư B = 1.200, rồi cộng hai số đã đọc được: **2.200**.
+- Transaction T1 reads balance A = 1,000.
+- Transaction T2 transfers 200 from A to B in **one transaction**, then commits: A = 800, B = 1,200.
+- T1 reads balance B = 1,200, then adds the two numbers it read: **2,200**.
 
-Tổng thực tế ở cả trước và sau chuyển tiền là 2.000. Sai lệch 2.200 do ứng dụng ghép hai lần đọc từ **hai snapshot khác nhau**, không phải vì giao dịch chuyển tiền mất tính nguyên tử.
+The actual total both before and after the transfer is 2,000. The 2,200 discrepancy arose because the application combined two reads from **two different snapshots**, not because the transfer transaction lost atomicity.
 
-Nếu nghiệp vụ cần tổng nhất quán tại một thời điểm, hãy cân nhắc truy vấn tổng trong **một câu SQL** hoặc mức cô lập phù hợp cho nhiều câu SQL. Không nên giải quyết bằng cách đọc lại ngẫu nhiên cho đến khi “có vẻ đúng”.
+If the business requires a consistent sum at one point in time, consider querying the sum in **one SQL statement** or an appropriate isolation level across multiple SQL statements. Do not solve this by retrying reads randomly until they "look right."
 
-## 5. READ COMMITTED có ngăn mất cập nhật không?
+## 5. Does READ COMMITTED Prevent Lost Updates?
 
-**Không nên dựa vào READ COMMITTED để bảo vệ thao tác đọc – tính – ghi ở tầng Java.** Nhiều phiên cùng đọc giá trị cũ, tự tính giá trị mới rồi ghi đè có thể gây **lost update**.
+**Do not rely on READ COMMITTED to protect read–compute–write operations at the Java layer.** Multiple sessions reading an old value, computing a new value on their own, and overwriting can cause a **lost update**.
 
-Ví dụ số dư ban đầu 1.000:
+Example with initial balance 1,000:
 
-1. Giao dịch A đọc 1.000, dự định cộng 100 và tạo giá trị 1.100 trong Java.
-2. Giao dịch B cũng đọc 1.000, dự định cộng 200 và tạo giá trị 1.200.
-3. A gửi `UPDATE ... SET balance = 1100` và commit.
-4. B gửi `UPDATE ... SET balance = 1200` dựa trên giá trị cũ và commit.
+1. Transaction A reads 1,000, intends to add 100, and creates the value 1,100 in Java.
+2. Transaction B also reads 1,000, intends to add 200, and creates the value 1,200.
+3. A sends `UPDATE ... SET balance = 1100` and commits.
+4. B sends `UPDATE ... SET balance = 1200` based on the stale value and commits.
 
-Kết quả cuối có thể là 1.200, trong khi hai phép cộng được chấp nhận sẽ cho 1.300. Cơ chế khóa hàng của database có thể làm một lệnh đợi lệnh kia, nhưng **đợi khóa không tự làm mới phép tính đã thực hiện bằng giá trị cũ trong Java**.
+The final result can be 1,200, whereas two accepted additions should yield 1,300. The database's row-locking mechanism may make one statement wait for the other, yet **waiting on a lock does not refresh a calculation already performed in Java using a stale value**.
 
-### 5.1. Cập nhật nguyên tử trong SQL
+### 5.1. Atomic Updates in SQL
 
-Khi nghiệp vụ là **tăng số dư thêm một lượng**, thay vì đọc số dư rồi ghi lại giá trị tuyệt đối, có thể biểu diễn phép biến đổi ngay trong một lệnh SQL:
+When the business operation is **incrementing a balance by an amount**, instead of reading the balance and writing back an absolute value, you can express the transformation directly inside one SQL statement:
 
 ~~~sql
 UPDATE rc_demo_accounts
@@ -281,9 +281,9 @@ SET balance = balance + 100.00,
 WHERE id = 101;
 ~~~
 
-Ở PostgreSQL READ COMMITTED, những `UPDATE` cùng một hàng thường phải tuần tự hóa qua row lock; lệnh đến sau có thể chờ, rồi áp dụng biểu thức cập nhật trên phiên bản thích hợp sau khi lệnh trước commit. Vì thế, hai lệnh cộng 100 và 200 như trên thường cho kết quả cộng dồn 300, miễn cả hai giao dịch thành công.
+In PostgreSQL READ COMMITTED, `UPDATE` statements on the same row normally serialize via row locks; the later statement can wait and then apply the update expression on the appropriate version after the earlier statement commits. Therefore, two statements adding 100 and 200 as above usually yield a cumulative +300, provided both transactions succeed.
 
-Với nghiệp vụ **trừ tiền**, đưa bất biến vào điều kiện của lệnh:
+For **debiting money**, put the invariant into the statement's condition:
 
 ~~~sql
 UPDATE rc_demo_accounts
@@ -293,24 +293,24 @@ WHERE id = 101
   AND balance >= 200.00;
 ~~~
 
-Ứng dụng phải kiểm tra **số hàng cập nhật**: `1` nghĩa là thao tác được áp dụng; `0` nghĩa là không thấy hàng phù hợp hoặc không đủ số dư. Ràng buộc `CHECK` là lớp bảo vệ bổ sung.
+The application must check the **updated row count**: `1` means the operation applied; `0` means no matching row was found or the balance was insufficient. A `CHECK` constraint acts as an extra safeguard.
 
-Đối với chuyển tiền giữa hai hàng, cần đặt **cả phần trừ và cộng trong cùng một giao dịch** và xử lý khóa, deadlock hoặc lỗi có thể xảy ra. Một câu SQL nguyên tử cho một hàng không tự khiến hai câu lệnh trên hai hàng trở thành một nghiệp vụ nguyên tử nếu không có transaction bao quanh.
+For transferring money between two rows, place **both the debit and the credit inside the same transaction** and handle potential locks, deadlocks, or errors. An atomic SQL statement on one row does not make two statements on two rows an atomic business operation without a surrounding transaction.
 
-### 5.2. Optimistic locking bằng số phiên bản
+### 5.2. Optimistic Locking with Version Numbers
 
-Khi nghiệp vụ thực sự cần đọc dữ liệu, tính toán hoặc yêu cầu người dùng duyệt trước khi ghi, có thể dùng số phiên bản:
+When the business flow genuinely needs to read data, compute, or require user approval before writing, you can use a version number:
 
 ~~~sql
--- Bước 1: lấy dữ liệu và số phiên bản.
+-- Step 1: fetch data and version number.
 SELECT balance, version
 FROM rc_demo_accounts
 WHERE id = 101;
 
--- Giả sử ứng dụng đọc được version = 0
--- và sau khi tính toán quyết định balance mới = 1100.
+-- Suppose the application reads version = 0
+-- and after computation decides the new balance = 1100.
 
--- Bước 2: chỉ ghi nếu dữ liệu chưa bị cập nhật kể từ lúc đọc.
+-- Step 2: write only if the data has not been updated since the read.
 UPDATE rc_demo_accounts
 SET balance = 1100.00,
     version = version + 1
@@ -318,13 +318,13 @@ WHERE id = 101
   AND version = 0;
 ~~~
 
-Nếu một giao dịch khác đã tăng `version`, `UPDATE` sẽ tác động **0 hàng**. Ứng dụng phải thông báo xung đột hoặc đọc dữ liệu mới để tính lại, thay vì âm thầm coi là thành công. Đây là cơ chế kiểm soát đồng thời lạc quan, cũng là ý tưởng thường được hiện thực qua `@Version` trong JPA/Hibernate.
+If another transaction already incremented `version`, the `UPDATE` affects **0 rows**. The application must report a conflict or read fresh data to recompute, rather than silently treating it as success. This is optimistic concurrency control, also the idea commonly implemented via `@Version` in JPA/Hibernate.
 
-**Không tự động retry một thao tác không thể lặp an toàn**, ví dụ nghiệp vụ đã gọi dịch vụ ngoài hoặc đã gửi thông báo không thể thu hồi. Cần thiết kế idempotency và ranh giới side effect trước khi retry toàn bộ transaction.
+**Do not automatically retry an operation that cannot be repeated safely**, such as business logic that already called an external service or sent an irreversible notification. Design idempotency and side-effect boundaries before retrying an entire transaction.
 
-### 5.3. SELECT FOR UPDATE để khóa hàng cần xử lý
+### 5.3. SELECT FOR UPDATE to Lock the Target Row
 
-Nếu cần khóa một hàng đã tìm trước khi ra quyết định, PostgreSQL hỗ trợ:
+If you need to lock a found row before making a decision, PostgreSQL supports:
 
 ~~~sql
 BEGIN ISOLATION LEVEL READ COMMITTED;
@@ -334,7 +334,7 @@ FROM rc_demo_accounts
 WHERE id = 101
 FOR UPDATE;
 
--- Kiểm tra điều kiện nghiệp vụ và cập nhật hàng đã khóa.
+-- Check business conditions and update the locked row.
 UPDATE rc_demo_accounts
 SET balance = balance - 200.00,
     version = version + 1
@@ -344,46 +344,46 @@ WHERE id = 101
 COMMIT;
 ~~~
 
-`FOR UPDATE` có thể buộc phiên khác chờ khi muốn cập nhật cùng hàng cho đến khi giao dịch hiện tại kết thúc. Cách này có thể phù hợp khi logic cần đọc và cập nhật một hàng, nhưng tăng nguy cơ chờ khóa/deadlock nếu giữ transaction quá lâu. **Khóa các hàng đã chọn không tự ngăn phantom của những hàng chưa tồn tại hoặc chưa thuộc tập được khóa.** Nếu nghiệp vụ cần một bất biến trên cả tập hàng, phải xem xét thiết kế ràng buộc, khóa thích hợp hoặc mức SERIALIZABLE.
+`FOR UPDATE` can force another session wanting to update the same row to wait until the current transaction finishes. This approach can fit when logic must read and update a single row, but increases lock-wait/deadlock risk if transactions are held too long. **Locking selected rows does not automatically prevent phantoms of rows that do not yet exist or were not in the locked set.** If the business requires an invariant across an entire set of rows, consider constraint design, appropriate locking, or SERIALIZABLE.
 
-## 6. So sánh READ COMMITTED với các mức cô lập khác
+## 6. Comparing READ COMMITTED with Other Isolation Levels
 
-Bảng sau mô tả **hướng phân biệt theo hiện tượng trong chuẩn SQL**, không thay thế tài liệu của DBMS cụ thể:
+The following table describes **phenomenon-based distinctions in the SQL standard**; it does not replace documentation for a specific DBMS:
 
-| Mức cô lập | Dirty read | Non-repeatable read | Phantom read | Ghi chú |
+| Isolation level | Dirty read | Non-repeatable read | Phantom read | Notes |
 | --- | --- | --- | --- | --- |
-| READ UNCOMMITTED | Có thể | Có thể | Có thể | Một số DBMS thực thi mạnh hơn tên mức |
-| **READ COMMITTED** | **Ngăn** | Có thể | Có thể | Không giữ cùng kết quả giữa các statement |
-| REPEATABLE READ | Ngăn | Ngăn | Theo chuẩn có thể | Engine dùng snapshot/khóa theo cách khác nhau |
-| SERIALIZABLE | Ngăn | Ngăn | Ngăn theo nghĩa lịch biểu tương đương tuần tự | Có thể tăng chờ, từ chối/abort transaction, cần retry an toàn |
+| READ UNCOMMITTED | Possible | Possible | Possible | Some DBMSs enforce stronger than the level name |
+| **READ COMMITTED** | **Prevented** | Possible | Possible | Does not preserve the same result across statements |
+| REPEATABLE READ | Prevented | Prevented | Possible per standard | Engines use snapshots/locks differently |
+| SERIALIZABLE | Prevented | Prevented | Prevented in the sense of serial-equivalent schedules | May increase waits, rejections/aborts; requires safe retries |
 
-**Ngoại lệ quan trọng của PostgreSQL:** PostgreSQL thực thi `READ UNCOMMITTED` tương đương `READ COMMITTED`. Ở `REPEATABLE READ`, PostgreSQL dùng ảnh chụp nhất quán cho transaction (được thiết lập theo quy tắc của engine), nên cũng tránh phantom kiểu hai lần SELECT trong một giao dịch. Ở `SERIALIZABLE`, PostgreSQL thêm cơ chế phát hiện cấu trúc phụ thuộc nguy hiểm và có thể báo `serialization_failure`, buộc ứng dụng quyết định retry.
+**Important PostgreSQL exceptions:** PostgreSQL executes `READ UNCOMMITTED` equivalently to `READ COMMITTED`. At `REPEATABLE READ`, PostgreSQL uses a transaction-consistent snapshot (established per engine rules), so it also avoids two-SELECT-style phantoms within a transaction. At `SERIALIZABLE`, PostgreSQL adds dangerous-dependency detection and can raise `serialization_failure`, forcing the application to decide on retrying.
 
-**Không có nghĩa mọi DBMS đều dùng snapshot giống nhau:**
+**Not every DBMS uses snapshots the same way:**
 
-- **PostgreSQL:** READ COMMITTED dùng snapshot riêng cho những `SELECT` thông thường; một số thao tác ghi/khóa có quy tắc đợi và đánh giá lại phiên bản hàng.
-- **MySQL InnoDB:** ở READ COMMITTED, các lượt đọc nhất quán (*consistent nonlocking reads*) lấy snapshot mới theo từng lần đọc; **locking reads** và cập nhật sử dụng cơ chế khóa riêng.
-- **SQL Server:** `READ COMMITTED` có thể dùng cơ chế khóa đọc mặc định hoặc cách đọc phiên bản hàng khi bật tùy chọn `READ_COMMITTED_SNAPSHOT`. Khác biệt này làm thay đổi chi tiết quan sát và chờ khóa.
+- **PostgreSQL:** READ COMMITTED uses a separate snapshot for regular `SELECT`s; certain writes/locks have row-waiting and re-evaluation rules.
+- **MySQL InnoDB:** at READ COMMITTED, *consistent nonlocking reads* take a fresh snapshot for each read; **locking reads** and updates use separate locking mechanisms.
+- **SQL Server:** `READ COMMITTED` can use default read locks or row versioning when `READ_COMMITTED_SNAPSHOT` is enabled. This difference changes visibility and lock-wait details.
 
-Khi chuyển hệ quản trị hoặc driver, kiểm chứng hành vi bằng transaction thật. Không áp đặt mô hình “mỗi statement có một snapshot” cho mọi cách triển khai READ COMMITTED.
+When switching DBMSs or drivers, verify behavior with real transactions. Do not impose the "one snapshot per statement" model onto every READ COMMITTED implementation.
 
-### 6.1. Khi nào READ COMMITTED là hợp lý?
+### 6.1. When Is READ COMMITTED Reasonable?
 
-Phù hợp với nhiều API CRUD khi mỗi thao tác có thể chấp nhận dữ liệu đã commit gần nhất, hoặc tính đúng đắn được bảo vệ bằng **câu lệnh nguyên tử, constraint, khóa hay kiểm tra phiên bản**. Mức này thường giảm việc giữ một snapshot dài và các chi phí liên quan, nhưng không xóa hết nguy cơ chờ khóa hay xung đột ghi.
+It fits many CRUD APIs where each operation can accept the latest committed data, or correctness is protected via **atomic statements, constraints, locks, or version checks**. This level generally avoids holding long snapshots and associated overhead, though it does not eliminate lock waits or write conflicts.
 
-Cần cân nhắc mức mạnh hơn hoặc thiết kế lại truy vấn khi:
+Consider a stronger level or query redesign when:
 
-- Một báo cáo phải đọc nhiều bảng trong nhiều câu SQL mà vẫn cần nhìn thấy một trạng thái chung.
-- Quy tắc nghiệp vụ phụ thuộc vào tập hàng và không thể kiểm tra an toàn bằng một lệnh cập nhật có điều kiện.
-- Giao dịch cần bảo đảm quan sát nhất quán nhiều lần đọc trong thời gian xử lý.
+- A report must read multiple tables across multiple SQL statements while still needing to see one unified state.
+- A business rule depends on a set of rows and cannot be safely checked by a single conditional update statement.
+- A transaction needs consistent observation across multiple reads during processing.
 
-**REPEATABLE READ không đồng nghĩa tự động bảo vệ mọi bất biến nghiệp vụ.** Chẳng hạn, hai giao dịch cùng kiểm tra một điều kiện rồi ghi lên **hai hàng khác nhau** có thể gây write skew ở những triển khai snapshot isolation. Với bất biến liên hàng cần tính tuần tự thực sự, hãy đánh giá `SERIALIZABLE` hoặc một cơ chế đồng bộ cụ thể.
+**REPEATABLE READ does not mean automatically protecting every business invariant.** For instance, two transactions checking a condition and then writing to **two different rows** can still cause write skew in snapshot isolation implementations. For cross-row invariants requiring true serializability, evaluate `SERIALIZABLE` or a specific synchronization mechanism.
 
-## 7. Sử dụng READ COMMITTED trong Java/JDBC
+## 7. Using READ COMMITTED in Java/JDBC
 
-Một `Connection` JDBC có mức cô lập giao dịch riêng. Có thể dùng `Connection.TRANSACTION_READ_COMMITTED`, nhưng phải chú ý **autocommit** và ranh giới transaction.
+A JDBC `Connection` has its own transaction isolation level. You can use `Connection.TRANSACTION_READ_COMMITTED`, while paying attention to **autocommit** and transaction boundaries.
 
-Ví dụ sau đọc hai lần trong một transaction để người học thấy rằng hai giá trị **có thể khác nhau** nếu giao dịch ngoài commit đúng lúc ở giữa:
+The following example reads twice within one transaction to let learners see that both values **can differ** if an external transaction commits right in between:
 
 ~~~java
 import java.math.BigDecimal;
@@ -404,7 +404,7 @@ public final class IsolationDemo {
 
     public TwoReads readTwice(long accountId) throws SQLException {
         try (Connection connection = dataSource.getConnection()) {
-            // Thiết lập trước khi bắt đầu transaction.
+            // Configure before starting the transaction.
             connection.setTransactionIsolation(
                     Connection.TRANSACTION_READ_COMMITTED);
             connection.setAutoCommit(false);
@@ -412,8 +412,8 @@ public final class IsolationDemo {
             try {
                 BigDecimal first = readBalance(connection, accountId);
 
-                // Để tái hiện thay đổi, một kết nối B độc lập
-                // phải UPDATE và COMMIT giữa hai lần đọc.
+                // To reproduce the change, an independent connection B
+                // must UPDATE and COMMIT between the two reads.
                 BigDecimal second = readBalance(connection, accountId);
 
                 connection.commit();
@@ -450,20 +450,20 @@ public final class IsolationDemo {
 }
 ~~~
 
-Ví dụ dùng Java 17 (`record`, text block). Hai lần đọc liên tiếp **không tự tạo** ra khác biệt: cần một giao dịch khác commit ở khoảng xen giữa. Trong hệ thống thực, khoảng này có thể xuất hiện do xử lý nghiệp vụ, truy vấn khác hoặc việc ứng dụng chờ một thao tác.
+The example uses Java 17 (`record`, text block). Two consecutive reads **do not by themselves create** a difference: another transaction must commit in the gap between them. In real systems, this gap can arise from business processing, other queries, or the application waiting on an operation.
 
-**Những điểm cần kiểm tra khi triển khai:**
+**Points to verify in deployment:**
 
-- `autoCommit = true` thường khiến mỗi statement tự là một transaction; muốn **so sánh hai câu SELECT trong cùng transaction**, phải kiểm soát transaction trên một connection.
-- Đặt mức cô lập **trước** khi bắt đầu transaction để tránh khác biệt hoặc lỗi theo driver/DBMS.
-- Dùng **cùng một Connection** cho các lời gọi repository phải thuộc một transaction; tạo connection mới ở giữa sẽ thay đổi ngữ cảnh.
-- Trong môi trường connection pool, xác minh pool/transaction manager trả lại thuộc tính isolation và autocommit đúng cấu hình khi connection được hoàn trả. Không thay đổi trạng thái pool một cách tùy tiện.
-- `PreparedStatement` bảo vệ cách truyền tham số SQL; phân quyền truy cập tài khoản và tenant vẫn là trách nhiệm nghiệp vụ/bảo mật riêng.
-- Nếu giao dịch gặp `SQLTransientException`, deadlock hoặc serialization failure, đánh giá khả năng retry với backoff và idempotency theo mã lỗi engine thay vì retry tất cả `SQLException` vô điều kiện.
+- `autoCommit = true` typically makes each statement its own transaction; to **compare two SELECTs within the same transaction**, manage the transaction on a single connection.
+- Set the isolation level **before** starting the transaction to avoid driver/DBMS differences or errors.
+- Use **the same Connection** for repository calls that belong to one transaction; opening a new connection mid-flow changes the context.
+- In a connection pool environment, verify that the pool/transaction manager restores isolation and autocommit properties properly when the connection is returned. Do not mutate pooled state carelessly.
+- `PreparedStatement` protects SQL parameter binding; account and tenant access authorization remain separate business/security responsibilities.
+- If a transaction hits `SQLTransientException`, deadlock, or serialization failure, evaluate retrying with backoff and idempotency based on engine error codes rather than retrying every `SQLException` unconditionally.
 
-### 7.1. Framework quản lý transaction
+### 7.1. Transaction Management Frameworks
 
-Trong Spring, một service có thể khai báo:
+In Spring, a service can declare:
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -480,38 +480,38 @@ public class AccountReadService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED, readOnly = true)
     public AccountSnapshot readAccount(long accountId) {
-        // Một câu truy vấn ở đây chỉ minh họa ranh giới transaction.
+        // A single query here only illustrates the transaction boundary.
         return repository.findSnapshot(accountId);
     }
 }
 ~~~
 
-`AccountRepository` và `AccountSnapshot` đại diện cho các thành phần của ứng dụng, không phải class chuẩn của Java. Đoạn mã chỉ minh họa khai báo transaction; không phải ví dụ đầy đủ có thể biên dịch độc lập.
+`AccountRepository` and `AccountSnapshot` represent application components, not standard Java classes. The snippet only illustrates transaction declaration; it is not a complete standalone compilable example.
 
-Chú ý rằng `@Transactional` cần được gọi qua cơ chế proxy/transaction manager thích hợp; phương thức tự gọi trong cùng object có thể không đi qua interceptor ở cấu hình proxy thông dụng. `readOnly = true` thường là gợi ý tối ưu, **không biến READ COMMITTED thành một snapshot cố định**. Cần kiểm tra transaction manager và mức cô lập thực mà database đang dùng.
+Note that `@Transactional` must be invoked through the appropriate proxy/transaction manager; self-invocation within the same object may bypass the interceptor under common proxy configurations. `readOnly = true` is usually an optimization hint and **does not turn READ COMMITTED into a fixed snapshot**. Verify the transaction manager and actual isolation level the database is using.
 
-## 8. Thiết kế nghiệp vụ khi dữ liệu có thể đổi giữa hai lần đọc
+## 8. Designing Business Logic When Data Can Change Between Reads
 
-Đừng hỏi chỉ “READ COMMITTED có an toàn không?”, mà xác định **bất biến nghiệp vụ** cần được bảo vệ:
+Do not just ask "Is READ COMMITTED safe?"; identify **the business invariant** that needs protection:
 
-| Tình huống | Nguy cơ khi đọc nhiều lần | Hướng xử lý thường dùng |
+| Scenario | Risk when reading multiple times | Common handling approach |
 | --- | --- | --- |
-| Trang chi tiết đơn hàng đọc lại trạng thái | Hiển thị trạng thái mới sau khi người khác cập nhật | Thường chấp nhận được; cập nhật UI theo trạng thái gần nhất |
-| Thực hiện phép cộng/trừ số dư | Tính từ số dư cũ, ghi đè mất thay đổi | Cập nhật nguyên tử và kiểm tra điều kiện trong SQL |
-| Người dùng sửa biểu mẫu nhiều phút | Dữ liệu đã đổi khi bấm lưu | Optimistic locking với `version`; thông báo xung đột |
-| Báo cáo tổng hợp nhiều câu SQL | Các con số phản ánh những thời điểm khác nhau | Gom thành một SQL, dùng snapshot nhất quán hoặc quy trình báo cáo |
-| Chọn tài nguyên theo tiêu chí “còn chỗ” | Giao dịch khác cùng chọn lúc này | Ràng buộc UNIQUE, conditional UPDATE, locking hoặc SERIALIZABLE tùy bất biến |
-| Phân trang danh sách đang thay đổi | Trang kế tiếp thấy thêm/bớt mục | Keyset pagination; nếu cần ảnh chụp cố định, thiết kế snapshot riêng |
+| Order detail page re-reading status | Displays new status after someone else updates | Usually acceptable; update UI to latest status |
+| Balance addition/subtraction | Computes from stale balance, overwrites and loses changes | Atomic update and condition check in SQL |
+| User editing a form over several minutes | Data changed by the time Save is clicked | Optimistic locking with `version`; report conflict |
+| Multi-SQL summary report | Numbers reflect different points in time | Combine into one SQL statement, use a consistent snapshot, or a reporting workflow |
+| Selecting a resource with "space available" | Another transaction selects concurrently | `UNIQUE` constraint, conditional `UPDATE`, locking, or `SERIALIZABLE` depending on the invariant |
+| Paginating a changing list | Next page shows added/removed items | Keyset pagination; if a fixed snapshot is needed, design a dedicated snapshot |
 
-**Chỉ số `version`, constraint và phép cập nhật có điều kiện thường rẻ và rõ ràng hơn việc nâng mức isolation cho toàn bộ hệ thống mà không biết nguy cơ cụ thể.** Nhưng khi bất biến liên quan tập hàng phức tạp, chỉ tăng `version` trên một hàng chưa đủ.
+**A `version` column, constraints, and conditional updates are often cheaper and clearer than raising isolation system-wide without understanding the specific risk.** However, when an invariant spans a complex set of rows, incrementing `version` on one row is not enough.
 
-Đối với dữ liệu nhiều tenant, luôn giữ điều kiện tenant trong các lệnh đọc/ghi và xác thực quyền ở tầng ứng dụng; READ COMMITTED **không phải cơ chế phân quyền**. Với những transaction dài, việc giữ connection và snapshot/lock quá lâu còn có thể tác động đến throughput và cơ chế dọn dẹp phiên bản; nên giữ transaction gọn và tránh chờ HTTP bên ngoài khi đang giữ khóa.
+For multi-tenant data, always keep the tenant filter in read/write statements and verify permissions at the application layer; READ COMMITTED **is not an authorization mechanism**. For long-running transactions, holding connections and snapshots/locks too long can also affect throughput and version cleanup; keep transactions compact and avoid waiting on external HTTP calls while holding locks.
 
-## 9. Bài tập thực hành
+## 9. Practice Exercises
 
-### Bài tập 1: xác định loại hiện tượng
+### Exercise 1: Identify the Phenomenon Type
 
-Cho chuỗi thao tác:
+Given the operation sequence:
 
 ~~~text
 T1: BEGIN READ COMMITTED
@@ -523,43 +523,43 @@ T1: SELECT price FROM products WHERE id = 7     -> 550
 T1: COMMIT
 ~~~
 
-**Hỏi:** Có dirty read hay không? Hiện tượng nào xảy ra?
+**Question:** Is there a dirty read? Which phenomenon occurred?
 
-*Đáp án gợi ý:* Không có dirty read vì T1 thấy giá trị mới sau khi T2 đã commit. Hai lần đọc cùng hàng trả kết quả khác nhau, nên đây là non-repeatable read.
+*Suggested answer:* There is no dirty read because T1 saw the new value after T2 committed. Two reads of the same row returned different results, so this is a non-repeatable read.
 
-### Bài tập 2: kiểm tra phantom
+### Exercise 2: Checking Phantoms
 
-T1 đọc `COUNT(*)` của các đơn hàng `PENDING` trong tenant 42, được 7. T2 insert một đơn `PENDING` mới, commit; T1 đọc lại cùng điều kiện được 8. Đây là thay đổi trên tập kết quả, nên được xem là phantom read.
+T1 reads `COUNT(*)` of `PENDING` orders in tenant 42 and gets 7. T2 inserts a new `PENDING` order and commits; T1 re-reads the same condition and gets 8. This is a change to the result set, so it is considered a phantom read.
 
-**Hỏi thêm:** Vì sao tạo chỉ mục trên `(tenant_id, status)` không tự ngăn phantom?
+**Follow-up question:** Why does creating an index on `(tenant_id, status)` not automatically prevent phantoms?
 
-*Gợi ý:* Chỉ mục tăng tốc đường tìm hàng; nó không tự bảo đảm hai câu SELECT sử dụng một snapshot chung hay khóa toàn bộ phạm vi điều kiện ở READ COMMITTED.
+*Hint:* An index speeds up locating rows; it does not automatically make two `SELECT` statements share a single snapshot or lock the entire condition range at READ COMMITTED.
 
-### Bài tập 3: thiết kế cập nhật an toàn
+### Exercise 3: Designing Safe Updates
 
-Hai request cùng cộng điểm thưởng vào một tài khoản. Mỗi request đang làm:
+Two requests concurrently add reward points to an account. Each request currently does:
 
 ~~~text
-SELECT points -> tính points + delta trong Java -> UPDATE SET points = ?
+SELECT points -> compute points + delta in Java -> UPDATE SET points = ?
 ~~~
 
-Hãy viết lại bằng `UPDATE SET points = points + ? WHERE id = ?` và nêu cách đọc số hàng cập nhật. Nếu cần xét giới hạn điểm tối đa, hãy đưa điều kiện nghiệp vụ vào `WHERE` hoặc kiểm tra ràng buộc phù hợp. So sánh với phương án dùng cột `version`.
+Rewrite using `UPDATE SET points = points + ? WHERE id = ?` and explain how to inspect the updated row count. If a maximum points cap must be enforced, place the business condition in `WHERE` or check an appropriate constraint. Compare with using a `version` column.
 
-### Bài tập 4: thử mức cô lập
+### Exercise 4: Testing Isolation Levels
 
-Lặp lại bài thực hành ở phần 2 với `REPEATABLE READ` của **PostgreSQL**. Xác định kết quả hai lần `SELECT` sau khi Phiên B commit, đồng thời tìm hiểu một số kịch bản cập nhật đồng thời có thể phát sinh lỗi serialization ở PostgreSQL. Chú ý kết quả này là đặc trưng triển khai cụ thể, không được tự suy ra cho mọi DBMS.
+Repeat the hands-on exercise in section 2 with **PostgreSQL** `REPEATABLE READ`. Determine the results of both `SELECT` statements after Session B commits, and explore concurrent update scenarios that can raise a serialization error in PostgreSQL. Note that this result is specific to that implementation and cannot be automatically assumed for all DBMSs.
 
-## 10. Những nhầm lẫn cần tránh
+## 10. Misconceptions to Avoid
 
-- **“READ COMMITTED khóa giá trị đến COMMIT.”** Sai: cùng một hàng có thể được nhìn thấy với phiên bản mới ở statement sau.
-- **“Không dirty read tức là mọi phép tính trong transaction nhất quán.”** Sai: hai `SELECT` có thể ghép dữ liệu ở hai thời điểm.
-- **“Có transaction là tránh lost update.”** Sai với mẫu đọc – tính – ghi giá trị tuyệt đối; cần thiết kế bảo vệ cụ thể.
-- **“Dùng SELECT FOR UPDATE sẽ ngăn mọi phantom.”** Sai: khóa những hàng đã thấy không mặc định khóa mọi hàng có thể xuất hiện sau.
-- **“Tăng isolation là giải pháp duy nhất.”** Chưa chắc: một SQL tổng hợp, conditional UPDATE, constraint hoặc optimistic locking có thể giải quyết chính xác hơn.
-- **“READ COMMITTED ở mọi database đều dùng cùng snapshot/lock.”** Sai: PostgreSQL, MySQL/InnoDB và SQL Server có khác biệt đáng kể.
+- **"READ COMMITTED locks values until COMMIT."** False: the same row can be seen with a new version in a later statement.
+- **"No dirty reads means all calculations in a transaction are consistent."** False: two `SELECT` statements can combine data from two points in time.
+- **"Having a transaction prevents lost updates."** False for the read–compute–write absolute-value pattern; explicit protective design is required.
+- **"Using SELECT FOR UPDATE prevents all phantoms."** False: locking already-seen rows does not automatically lock rows that may appear later.
+- **"Raising isolation is the only solution."** Not necessarily: an aggregate SQL query, conditional UPDATE, constraint, or optimistic locking may solve it more accurately.
+- **"READ COMMITTED uses the same snapshots/locks in every database."** False: PostgreSQL, MySQL/InnoDB, and SQL Server differ significantly.
 
-## Ghi nhớ
+## Key Takeaways
 
-Ở mức **READ COMMITTED**, một transaction không được đọc thay đổi chưa commit của transaction khác, nhưng **kết quả đọc có thể thay đổi giữa các câu lệnh** sau khi giao dịch khác commit. Trong PostgreSQL, `SELECT` thông thường dùng snapshot mới cho từng câu lệnh, nên non-repeatable read và phantom read là những hiện tượng có thể quan sát được.
+At the **READ COMMITTED** level, a transaction cannot read uncommitted changes from another transaction, yet **read results can change between statements** after another transaction commits. In PostgreSQL, regular `SELECT`s use a fresh snapshot per statement, so non-repeatable reads and phantom reads are observable phenomena.
 
-Khi xây dựng persistence cho Java, hãy quyết định theo **bất biến cần giữ**: một truy vấn thống nhất cho dữ liệu cần đọc cùng thời điểm, cập nhật nguyên tử cho thay đổi số lượng, kiểm soát phiên bản cho thao tác sửa dựa trên dữ liệu cũ, hoặc mức cô lập/khóa cao hơn khi cần bảo vệ quy tắc liên giao dịch. Kiểm chứng bằng hai kết nối độc lập và trên đúng DBMS đang vận hành.
+When building persistence for Java, decide according to **the invariant to preserve**: a single unified query for data needed at one point in time, atomic updates for quantity changes, version checks for edits based on prior reads, or higher isolation/locks when cross-transaction rules must be protected. Verify with two independent connections on the exact DBMS running in production.
